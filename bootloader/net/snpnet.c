@@ -120,6 +120,9 @@ typedef struct _SNP_HTTP
     ULONG HeaderLength;
     BOOLEAN HeaderDone;
     BOOLEAN Failed;
+    BOOLEAN Unwanted;
+    PFW_DOWNLOAD_WANTED Wanted;
+    PVOID WantedContext;
     ULONG StatusCode;
     PUCHAR Image;
     ULONG ImageSize;
@@ -1492,6 +1495,15 @@ SnpHttpTransfer(
         if (Connection->AckNow || (Connection->PendingSegments && Idle >= SNP_TCP_IDLE_POLLS))
             SnpTcpSend(SNP_TCP_ACK, Connection->SndNxt, NULL, 0);
 
+        if (Http->Wanted && Http->HeaderDone && !Http->Failed &&
+            Http->Received >= min(Http->ImageSize, FW_DOWNLOAD_START_BYTES))
+        {
+            Http->Unwanted = !Http->Wanted(Http->WantedContext, Http->Image, Http->Received);
+            Http->Wanted = NULL;
+            if (Http->Unwanted)
+                break;
+        }
+
         if (Http->HeaderDone && Http->Received == Http->ImageSize)
             break;
 
@@ -1522,7 +1534,7 @@ SnpHttpTransfer(
         }
     }
 
-    Complete = Http->HeaderDone && !Http->Failed && Http->ImageSize && Http->Received == Http->ImageSize;
+    Complete = Http->HeaderDone && !Http->Failed && !Http->Unwanted && Http->ImageSize && Http->Received == Http->ImageSize;
     if (Complete && (Connection->AckNow || Connection->PendingSegments))
         SnpTcpSend(SNP_TCP_ACK, Connection->SndNxt, NULL, 0);
 
@@ -1742,6 +1754,8 @@ EFI_STATUS
 SnpHttpDownload(
     _In_ PCSTR Url,
     _In_opt_ PCSTR StaticIp,
+    _In_opt_ PFW_DOWNLOAD_WANTED Wanted,
+    _In_opt_ PVOID Context,
     _Out_ PVOID* Image,
     _Out_ PULONG ImageSize)
 {
@@ -1818,18 +1832,26 @@ SnpHttpDownload(
         FwPrint(L"Address %u.%u.%u.%u, downloading %hs\r\n",
                 SnpNet.Address[0], SnpNet.Address[1], SnpNet.Address[2], SnpNet.Address[3], Url);
 
+        SnpNet.Http.Wanted = Wanted;
+        SnpNet.Http.WantedContext = Context;
         Start = SnpNow();
         for (Attempt = 0;
-             Attempt < SNP_HTTP_ATTEMPTS && !SnpNet.Http.Failed && !SnpHttpTransfer(Server, Port, Authority, Path);
+             Attempt < SNP_HTTP_ATTEMPTS && !SnpNet.Http.Failed && !SnpNet.Http.Unwanted &&
+             !SnpHttpTransfer(Server, Port, Authority, Path);
              Attempt++)
         {
         }
 
         Elapsed = SnpNow() - Start;
-        if (Attempt < SNP_HTTP_ATTEMPTS && !SnpNet.Http.Failed)
+        if (SnpNet.Http.Unwanted)
         {
-            FwPrint(L"\rDownloaded %lu MiB in %lu.%02lu s (%lu MiB/s).\r\n",
-                    SnpNet.Http.ImageSize >> 20,
+            Status = EFI_ALREADY_STARTED;
+        }
+        else if (Attempt < SNP_HTTP_ATTEMPTS && !SnpNet.Http.Failed)
+        {
+            FwPrint(L"\rDownloaded %lu %hs in %lu.%02lu s (%lu MiB/s).\r\n",
+                    SnpNet.Http.ImageSize >> (SnpNet.Http.ImageSize < (1 << 20) ? 10 : 20),
+                    SnpNet.Http.ImageSize < (1 << 20) ? "KiB" : "MiB",
                     Elapsed / SNP_TICKS_PER_SECOND,
                     Elapsed % SNP_TICKS_PER_SECOND,
                     (ULONG)(((ULONGLONG)SnpNet.Http.ImageSize * SNP_TICKS_PER_SECOND / max(Elapsed, 1)) >> 20));

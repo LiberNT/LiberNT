@@ -274,6 +274,8 @@ LocalAddPortEx(PWSTR pName, DWORD Level, PBYTE lpBuffer, PWSTR lpMonitorName)
     if ( res )
     {
         res = CreatePortEntry( pi->pName, pPrintMonitor );
+        if ( res )
+            NotifyChange(PRINTER_CHANGE_ADD_PORT, NULL, 0, NULL, 0);
     }
 
     return res;
@@ -345,7 +347,8 @@ LocalAddPort(LPWSTR pName, HWND hWnd, LPWSTR pMonitorName)
                     {
                         if ( !FindPort( pPorts[i].pName ) )
                         {
-                            CreatePortEntry( pPorts[i].pName, pPrintMonitor );
+                            if ( CreatePortEntry( pPorts[i].pName, pPrintMonitor ) )
+                                NotifyChange(PRINTER_CHANGE_ADD_PORT, NULL, 0, NULL, 0);
                         }
                     }
                 }
@@ -404,6 +407,9 @@ LocalConfigurePort(PWSTR pName, HWND hWnd, PWSTR pPortName)
         SetLastError(ERROR_INVALID_PARAMETER);
     }
 
+    if ( res )
+        NotifyChange(PRINTER_CHANGE_CONFIGURE_PORT, NULL, 0, NULL, 0);
+
     return res;
 }
 
@@ -452,6 +458,8 @@ LocalDeletePort(PWSTR pName, HWND hWnd, PWSTR pPortName)
     RemoveEntryList(&pPrintPort->Entry);
 
     DllFreeSplMem(pPrintPort);
+
+    NotifyChange(PRINTER_CHANGE_DELETE_PORT, NULL, 0, NULL, 0);
 
     return res;
 }

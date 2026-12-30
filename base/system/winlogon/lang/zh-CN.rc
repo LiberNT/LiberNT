@@ -60,7 +60,7 @@ BEGIN
     IDS_PREPARETOHIBERNATE "正在准备休眠"
     IDS_SAVEYOURSETTINGS "正在保存设置"
     IDS_REACTOSISSTARTINGUP "LiberNT 正在启动"
-    IDS_LOGGINGOFF "Logging off"
+    IDS_LOGGINGOFF "正在注销"
     IDS_TIMEOUTSHORTFORMAT "%02d:%02d:%02d"
     IDS_TIMEOUTLONGFORMAT "%d 天"
 END
@@ -68,4 +68,11 @@ END
 STRINGTABLE
 BEGIN
     IDS_FAILEDACTIVATEUSERSHELL "Winlogon 激活用户操作界面失败！"
+    IDS_CONSOLE_CONTENTION "其他用户已登录。如果继续，将断开他们的连接。是否要登录？"
+    IDS_CONSOLE_CONTENTION_TITLE "登录"
+    IDS_CONSOLE_CONTENTION_WAIT "正在等待 %s 响应。"
+    IDS_CONTENTION_REFUSED "%s 拒绝了断开连接的请求。"
+    IDS_REMOTE_CONTENTION_ASK "是否允许 %s 连接到这台电脑？\n\n单击“确定”立即断开你的会话，或单击“取消”保持连接。\n\n如果不执行任何操作，你的会话将在 30 秒后断开连接。"
+    IDS_REMOTE_CONTENTION_TITLE "远程桌面连接"
+    IDS_SESSION_BUSY "无法登录，因为你已登录到另一个被阻止的会话。\n阻止会话者：本地会话管理器\n被阻止的分钟数：%s\n\n是否要注销此会话以便继续？"
 END

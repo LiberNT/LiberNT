@@ -138,6 +138,9 @@ ACCESS_MASK IopSetOperationAccess[FileMaximumInformation] =
     [FileCaseSensitiveInformation] = FILE_WRITE_ATTRIBUTES
 };
 
+C_ASSERT(sizeof(FILE_FS_FULL_SIZE_INFORMATION_EX) == 96);
+C_ASSERT(FIELD_OFFSET(FILE_FS_FULL_SIZE_INFORMATION_EX, SectorsPerAllocationUnit) == 88);
+
 UCHAR IopQueryFsOperationLength[FileFsMaximumInformation] =
 {
     [FileFsVolumeInformation] = sizeof(FILE_FS_VOLUME_INFORMATION),
@@ -149,7 +152,8 @@ UCHAR IopQueryFsOperationLength[FileFsMaximumInformation] =
     [FileFsObjectIdInformation] = sizeof(FILE_FS_OBJECTID_INFORMATION),
     [FileFsDriverPathInformation] = sizeof(FILE_FS_DRIVER_PATH_INFORMATION),
     [FileFsVolumeFlagsInformation] = 0xFF,
-    [FileFsSectorSizeInformation] = sizeof(FILE_FS_SECTOR_SIZE_INFORMATION)
+    [FileFsSectorSizeInformation] = sizeof(FILE_FS_SECTOR_SIZE_INFORMATION),
+    [FileFsFullSizeInformationEx] = sizeof(FILE_FS_FULL_SIZE_INFORMATION_EX)
 };
 
 UCHAR IopSetFsOperationLength[FileFsMaximumInformation] =
@@ -257,17 +261,12 @@ typedef struct _IOP_FILE_USER_SEARCH
  */
 static
 BOOLEAN
-NTAPI
 IopIsOtherOpenOfFile(
     _In_ PHANDLE_TABLE_ENTRY HandleTableEntry,
-    _In_ HANDLE Handle,
-    _In_opt_ PVOID Context)
+    _In_ PIOP_FILE_USER_SEARCH Search)
 {
-    PIOP_FILE_USER_SEARCH Search = Context;
     POBJECT_HEADER Header;
     PFILE_OBJECT Other;
-
-    UNREFERENCED_PARAMETER(Handle);
 
     ASSERT(Search != NULL);
     ASSERT(Search->FileObject != NULL);
@@ -280,10 +279,25 @@ IopIsOtherOpenOfFile(
     Other = (PFILE_OBJECT)&Header->Body;
     if (Other == Search->FileObject) return FALSE;
     if (Other->DeviceObject != Search->FileObject->DeviceObject) return FALSE;
-    if (Other->FsContext != Search->FileObject->FsContext) return FALSE;
+    return Other->FsContext == Search->FileObject->FsContext;
+}
 
-    Search->Found = TRUE;
-    return TRUE;
+static
+BOOLEAN
+NTAPI
+IopFindOtherOpenOfFile(
+    _In_ PHANDLE_TABLE HandleTable,
+    _Inout_ PHANDLE_TABLE_ENTRY HandleTableEntry,
+    _In_ HANDLE Handle,
+    _In_opt_ PVOID Context)
+{
+    PIOP_FILE_USER_SEARCH Search = Context;
+
+    UNREFERENCED_PARAMETER(Handle);
+
+    Search->Found = IopIsOtherOpenOfFile(HandleTableEntry, Search);
+    ExUnlockHandleTableEntry(HandleTable, HandleTableEntry);
+    return Search->Found;
 }
 
 /*
@@ -322,7 +336,7 @@ IopQueryProcessIdsUsingFile(
         if (HandleTable == NULL) continue;
 
         Search.Found = FALSE;
-        ExEnumHandleTable(HandleTable, IopIsOtherOpenOfFile, &Search, NULL);
+        ExEnumHandleTable(HandleTable, IopFindOtherOpenOfFile, &Search, NULL);
         ObDereferenceProcessHandleTable(Process);
 
         if (!Search.Found) continue;
@@ -1209,6 +1223,31 @@ NtQueryInformationFile(
     return Status;
 }
 
+static
+BOOLEAN
+IopIsTargetNameValid(
+    _In_ FILE_INFORMATION_CLASS FileInformationClass,
+    _In_reads_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Length)
+{
+    PFILE_RENAME_INFORMATION Information = Buffer;
+
+    switch (FileInformationClass)
+    {
+        case FileRenameInformation:
+        case FileLinkInformation:
+        case FileMoveClusterInformation:
+        case FileRenameInformationEx:
+        case FileLinkInformationEx:
+            return Information->FileNameLength != 0 &&
+                   Information->FileNameLength % sizeof(WCHAR) == 0 &&
+                   Information->FileNameLength <= Length - FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName);
+
+        default:
+            return TRUE;
+    }
+}
+
 NTSTATUS
 NTAPI
 NtSetInformationFile(
@@ -1307,6 +1346,13 @@ NtSetInformationFile(
         ExFreePoolWithTag(Buffer, TAG_IOBUF);
         ObDereferenceObject(FileObject);
         return Status;
+    }
+
+    if (!IopIsTargetNameValid(FileInformationClass, Buffer, Length))
+    {
+        ExFreePoolWithTag(Buffer, TAG_IOBUF);
+        ObDereferenceObject(FileObject);
+        return STATUS_INVALID_PARAMETER;
     }
 
     if (FileInformationClass == FileCompletionInformation)
@@ -1451,7 +1497,7 @@ NtSetInformationFile(
 
         Extension = FileObject->FileObjectExtension;
         Extension->PriorityHint = Hint->PriorityHint;
-        Extension->FoExtFlags |= IOP_FILE_OBJECT_EXT_PRIORITY_HINT;
+        InterlockedOr((PLONG)&Extension->FoExtFlags, IOP_FILE_OBJECT_EXT_PRIORITY_HINT);
 
         ExFreePoolWithTag(Buffer, TAG_IOBUF);
 
@@ -1753,6 +1799,7 @@ NtQueryVolumeInformationFile(
 
     PAGED_CODE();
 
+    /* FIXME: kernel-mode callers still get the class checks; only user-mode callers should */
     if (FsInformationClass >= FileFsMaximumInformation)
     {
         return STATUS_INVALID_INFO_CLASS;
@@ -1763,14 +1810,14 @@ NtQueryVolumeInformationFile(
         return STATUS_INVALID_INFO_CLASS;
     }
 
-    if (Length < IopQueryFsOperationLength[FsInformationClass] &&
-        IopQueryFsOperationLength[FsInformationClass] != 0xFF)
-    {
-        return STATUS_INFO_LENGTH_MISMATCH;
-    }
-
     if (PreviousMode != KernelMode)
     {
+        if (Length < IopQueryFsOperationLength[FsInformationClass] &&
+            IopQueryFsOperationLength[FsInformationClass] != 0xFF)
+        {
+            return STATUS_INFO_LENGTH_MISMATCH;
+        }
+
         _SEH2_TRY
         {
             ProbeForWrite(FsInformation, Length, sizeof(ULONG));
@@ -1801,7 +1848,10 @@ NtQueryVolumeInformationFile(
 
     if (FsInformationClass == FileFsDeviceInformation)
     {
-        Status = IopQueryFsDeviceInformation(FileObject, IoStatusBlock, FsInformation, PreviousMode);
+        if (Length < sizeof(FILE_FS_DEVICE_INFORMATION))
+            Status = STATUS_INFO_LENGTH_MISMATCH;
+        else
+            Status = IopQueryFsDeviceInformation(FileObject, IoStatusBlock, FsInformation, PreviousMode);
         ObDereferenceObject(FileObject);
         return Status;
     }

@@ -407,20 +407,12 @@ Cleanup:
     return hHandle;
 }
 
-BOOL WINAPI
-ClosePrinter(HANDLE hPrinter)
+BOOL
+ClosePrinterWorker(PSPOOLER_HANDLE pHandle)
 {
-    DWORD dwErrorCode = 0;
-    PSPOOLER_HANDLE pHandle = (PSPOOLER_HANDLE)hPrinter;
+    DWORD dwErrorCode;
 
-    TRACE("ClosePrinter(%p)\n", hPrinter);
-
-    // Sanity checks.
-    if ( IntProtectHandle( hPrinter, TRUE ) )
-    {
-        dwErrorCode = ERROR_INVALID_HANDLE;
-        goto Cleanup;
-    }
+    ForgetPrinterChange(pHandle);
 
     // Do the RPC call.
     RpcTryExcept
@@ -443,9 +435,26 @@ ClosePrinter(HANDLE hPrinter)
     // Free the memory for the handle.
     HeapFree(hProcessHeap, 0, pHandle);
 
-Cleanup:
     SetLastError(dwErrorCode);
     return (dwErrorCode == ERROR_SUCCESS);
+}
+
+BOOL WINAPI
+ClosePrinter(HANDLE hPrinter)
+{
+    LONG lProtect;
+
+    TRACE("ClosePrinter(%p)\n", hPrinter);
+
+    lProtect = IntProtectHandle(hPrinter, TRUE);
+    if (lProtect == 1)
+        return FALSE;
+
+    // The last user of a shared handle closes it.
+    if (lProtect == 2)
+        return TRUE;
+
+    return ClosePrinterWorker((PSPOOLER_HANDLE)hPrinter);
 }
 
 BOOL WINAPI
@@ -2648,6 +2657,24 @@ Cleanup:
         HeapFree(hProcessHeap, 0, pwszPrinterName);
 
     return bReturnValue;
+}
+
+BOOL WINAPI
+OpenPrinter2A(LPCSTR pPrinterName, LPHANDLE phPrinter, LPPRINTER_DEFAULTSA pDefault, PPRINTER_OPTIONSA pOptions)
+{
+    TRACE("OpenPrinter2A(%s, %p, %p, %p)\n", pPrinterName, phPrinter, pDefault, pOptions);
+
+    SetLastError(ERROR_NOT_SUPPORTED);
+    return FALSE;
+}
+
+BOOL WINAPI
+OpenPrinter2W(LPCWSTR pPrinterName, LPHANDLE phPrinter, LPPRINTER_DEFAULTSW pDefault, PPRINTER_OPTIONSW pOptions)
+{
+    TRACE("OpenPrinter2W(%S, %p, %p, %p)\n", pPrinterName, phPrinter, pDefault, pOptions);
+
+    /* TODO: Honour the PRINTER_OPTION_* cache flags once printer connections are cached */
+    return OpenPrinterW((LPWSTR)pPrinterName, phPrinter, pDefault);
 }
 
 BOOL WINAPI

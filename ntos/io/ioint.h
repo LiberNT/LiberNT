@@ -80,6 +80,7 @@ typedef struct _IOP_DEVICE_INTERFACE
 {
     LIST_ENTRY ListEntry;
     UNICODE_STRING SymbolicLinkName;
+    UNICODE_STRING LinkObjectName;
     GUID ClassGuid;
     PDEVICE_OBJECT PhysicalDeviceObject;
     BOOLEAN Enabled;
@@ -142,6 +143,15 @@ extern POBJECT_TYPE IoDeviceHandlerObjectType;
 extern BOOLEAN PnPBootDriversLoaded;
 extern BOOLEAN PnPBootDriversInitialized;
 extern BOOLEAN IopSystemDriversInitialized;
+
+VOID
+IopCompleteSystemStart(VOID);
+
+VOID
+PiQueueSystemStart(VOID);
+
+VOID
+IopReinitializeLoadedDrivers(VOID);
 extern ANSI_STRING IoArcBootDeviceName;
 extern ANSI_STRING IoArcHalDeviceName;
 extern PCHAR IoLoaderArcBootDeviceName;
@@ -171,16 +181,6 @@ NTSTATUS IopSetDeviceSecurityDescriptor(_In_ PDEVICE_OBJECT DeviceObject,
                                         _In_ PULONG BufferLength,
                                         _In_ POOL_TYPE PoolType,
                                         _In_ PGENERIC_MAPPING GenericMapping);
-
-/* devqueue.c */
-
-VOID IopStartNextPacket(_In_ PDEVICE_OBJECT DeviceObject, _In_ BOOLEAN Cancelable);
-VOID IopStartNextPacketByKey(_In_ PDEVICE_OBJECT DeviceObject,
-                             _In_ BOOLEAN Cancelable,
-                             _In_ ULONG Key);
-VOID IopStartNextPacketByKeyEx(_In_ PDEVICE_OBJECT DeviceObject,
-                               _In_ ULONG Key,
-                               _In_ ULONG Flags);
 
 /* iopacket.c */
 
@@ -405,16 +405,14 @@ NTSTATUS IopNormalizeImagePath(_Inout_ PUNICODE_STRING ImagePath,
 BOOLEAN IopCheckSafeBootDriver(_In_ HANDLE ServiceHandle, _In_ PUNICODE_STRING ServiceName);
 BOOLEAN IopIsSafeBootDeviceClass(_In_ PUNICODE_STRING ClassGuid);
 NTSTATUS IopLoadDriverForDevice(_In_ HANDLE ServiceHandle, _In_ BOOLEAN SafeBootClassAllowed,
-                                _Out_ PDRIVER_OBJECT *DriverObject);
+                                _Out_ PDRIVER_OBJECT *DriverObject, _Out_ PBOOLEAN EntryFailed);
 BOOLEAN NTAPI IopConfigureDeviceFromDriverDatabase(_In_ PDEVICE_NODE DeviceNode);
 VOID IopEnsureDeviceDriverKey(_In_ HANDLE InstanceKey);
 
 extern LIST_ENTRY DriverReinitListHead;
 extern KSPIN_LOCK DriverReinitListLock;
-extern PLIST_ENTRY DriverReinitTailEntry;
 extern LIST_ENTRY DriverBootReinitListHead;
 extern KSPIN_LOCK DriverBootReinitListLock;
-extern PLIST_ENTRY DriverBootReinitTailEntry;
 
 /* drvinit.c */
 
@@ -427,7 +425,7 @@ NTSTATUS LdrProcessDriverModule(_In_ PKLDR_DATA_TABLE_ENTRY LdrEntry,
                                 _In_ PUNICODE_STRING FileName,
                                 _Out_ PKLDR_DATA_TABLE_ENTRY *ModuleObject);
 NTSTATUS IopLoadServiceModule(_In_ HANDLE ServiceHandle,
-                              _Out_ PDRIVER_OBJECT *DriverObject);
+                              _Out_ PDRIVER_OBJECT *DriverObject, _Out_ PBOOLEAN EntryFailed);
 
 extern ULONG InitSafeBootMode;
 
@@ -464,6 +462,7 @@ extern LIST_ENTRY PpDeviceReferenceTable;
 extern KGUARDED_MUTEX PpDeviceReferenceTableLock;
 extern ERESOURCE PpRegistryDeviceResource;
 
+VOID PiSetDevNodeProblemStatus(_In_ PDEVICE_NODE DeviceNode, _In_ UINT32 Problem, _In_ NTSTATUS Status);
 VOID PpInitializeDeviceReferenceTable(VOID);
 PIOP_DEVICE_REFERENCE PiAllocateGenericTableEntry(_In_ PUNICODE_STRING InstancePath);
 VOID PiFreeGenericTableEntry(_In_ PIOP_DEVICE_REFERENCE Entry);
@@ -490,6 +489,11 @@ VOID PiEnumerationFinished(_In_opt_ PDEVICE_NODE DeviceNode);
 /* pnpquery.c */
 
 NTSTATUS NTAPI IopInvalidDeviceRequest(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp);
+NTSTATUS NTAPI IoCreateDeviceSecure(_In_ PDRIVER_OBJECT DriverObject, _In_ ULONG DeviceExtensionSize,
+                                    _In_opt_ PUNICODE_STRING DeviceName, _In_ DEVICE_TYPE DeviceType,
+                                    _In_ ULONG DeviceCharacteristics, _In_ BOOLEAN Exclusive,
+                                    _In_ PCUNICODE_STRING DefaultSDDLString, _In_opt_ LPCGUID DeviceClassGuid,
+                                    _Outptr_ PDEVICE_OBJECT *DeviceObject);
 
 /* pnpregutil.c */
 
@@ -577,5 +581,6 @@ NTSTATUS PpSetCustomTargetEvent(
 NTSTATUS IopCreateArcName(_In_ PUNICODE_STRING ArcName,
                           _In_ PUNICODE_STRING DeviceName);
 VOID IopMarkBootPartition(_In_ PLOADER_PARAMETER_BLOCK LoaderBlock);
+NTSTATUS IopAnnounceBootDevice(_In_ PDEVICE_OBJECT DeviceObject);
 
 #endif /* _IOINT_H */

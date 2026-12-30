@@ -2,13 +2,13 @@
 add_definitions(
     -D_NTHALDLL_
     -D_NTHAL_
-    -DNTDDI_VERSION=${REACTOS_TARGET_NTDDI})
+    -DNTDDI_VERSION=${LIBERNT_TARGET_NTDDI})
 
 include_directories(
     include
-    ${REACTOS_SOURCE_DIR}/hal/arch/common/include
-    ${REACTOS_SOURCE_DIR}/ntos/include
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/fast486)
+    ${LIBERNT_SOURCE_DIR}/hal/arch/common/include
+    ${LIBERNT_SOURCE_DIR}/ntos/include
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/fast486)
 
 function(add_hal _halname)
     cmake_parse_arguments(_haldata "" "" "SOURCES;COMPONENTS" ${ARGN})
@@ -35,7 +35,7 @@ function(add_hal _halname)
     #add_pch(${_halname} include/hal.h)
     add_dependencies(${_halname} psdk asm)
     set_module_type(${_halname} kerneldll ENTRYPOINT HalInitSystem 8)
-    add_cd_file(TARGET ${_halname} DESTINATION reactos/system32 NO_CAB FOR all)
+    add_cd_file(TARGET ${_halname} DESTINATION libernt/system32 NO_CAB FOR all)
     if(MSVC)
         target_link_options(${_halname} PRIVATE /ignore:4216 /SECTION:INIT,ERWD)
     endif()
@@ -46,10 +46,6 @@ include(generic.cmake)
 include(acpi.cmake)
 include(apic.cmake)
 include(smp.cmake)
-
-if(ARCH STREQUAL "i386" AND (SARCH STREQUAL "pc98" OR SARCH STREQUAL "xbox"))
-    message(FATAL_ERROR "The SMP HAL does not support ${SARCH}")
-endif()
 
 if(ARCH STREQUAL "i386")
     add_subdirectory(minihal)

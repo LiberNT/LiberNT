@@ -12,6 +12,7 @@
 #include <usb.h>
 #include <usbdlib.h>
 #include <usbioctl.h>
+#include <libernt/drivers/dumpstor.h>
 
 #define UAS_POOL_TAG                'saUL'
 
@@ -98,6 +99,20 @@ typedef struct _UAS_TASK
     BOOLEAN DrainHeld;
 } UAS_TASK, *PUAS_TASK;
 
+typedef struct _UAS_DUMP
+{
+    struct _UAS_ADAPTER *Adapter;
+    ROS_USB_DUMP_INTERFACE Usb;
+    ULONG BytesPerSector;
+    ULONG MaximumTransferLength;
+    USHORT Tag;
+    UCHAR Lun;
+    UCHAR SenseKey;
+    UCHAR AdditionalSenseCode;
+    UCHAR CommandIu[UAS_COMMAND_IU_SIZE];
+    UCHAR StatusIu[UAS_STATUS_IU_SIZE];
+} UAS_DUMP, *PUAS_DUMP;
+
 typedef struct _UAS_ADAPTER
 {
     PDEVICE_OBJECT AdapterDevice;
@@ -131,7 +146,16 @@ typedef struct _UAS_ADAPTER
     KEVENT Quiesced;
     KEVENT PortResetIdle;
     PIO_WORKITEM PortResetWorkItem;
+    PUAS_DUMP Dump;
 } UAS_ADAPTER, *PUAS_ADAPTER;
+
+FORCEINLINE
+BOOLEAN
+UasTmfSucceeded(
+    _In_ UCHAR ResponseCode)
+{
+    return ResponseCode == UAS_RC_TMF_COMPLETE || ResponseCode == UAS_RC_TMF_SUCCEEDED;
+}
 
 KDEFERRED_ROUTINE UasTmfTimeoutDpc;
 
@@ -172,3 +196,9 @@ UasStopAdapter(
 VOID
 UasWaitQuiesced(
     _In_ PUAS_ADAPTER Adapter);
+
+NTSTATUS
+UasGetDumpInterface(
+    _In_ PUAS_ADAPTER Adapter,
+    _In_ UCHAR Lun,
+    _Inout_ PROS_STORAGE_DUMP_INTERFACE Interface);

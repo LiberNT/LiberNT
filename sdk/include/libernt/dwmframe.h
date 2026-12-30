@@ -23,8 +23,9 @@
 #pragma once
 
 #define DWM_FRAME_MAGIC   0x384d5744u
-#define DWM_MAX_WINDOWS    256
-#define DWM_MAX_SURFACES   512          /* every DWM_WIN SurfaceId is below */
+#define DWM_MAX_TOP_LEVEL_WINDOWS 256
+#define DWM_MAX_WINDOWS    2048
+#define DWM_MAX_SURFACES   2304         /* every DWM_WIN SurfaceId is below */
 
 /* NtUserCallOneParam routine numbers of the DWM entry points (must match
  * win32ss/include/ntuser.h, which owns the routine numbering). */
@@ -38,6 +39,21 @@
 #define DWM_ROUTINE_FLUSH        0xfffe001b
 #define DWM_ROUTINE_PRESENTED    0xfffe001c
 #define DWM_ROUTINE_DCOMP        0xfffe0022
+#define DWM_ROUTINE_CHROME       0xfffe0024
+#define DWM_ROUTINE_CLOAK        0xfffd005a /* NtUserCallTwoParam(window, cloaked) */
+
+typedef struct _DWM_CHROME_COPY
+{
+    ULONGLONG Request;
+    ULONGLONG Pixels;
+    ULONG Pitch;
+    ULONG Width;
+    ULONG Height;
+} DWM_CHROME_COPY;
+
+#define DWM_READ_CLIENT  0x00000001u /* the client's DirectX or OpenGL frame */
+#define DWM_READ_VISUALS 0x00000002u /* the DirectComposition visuals */
+#define DWM_READ_CHILDREN 0x00000004u /* the frames of child windows that are not from a flip chain */
 
 #define DWM_DCOMP_TARGET_NORMAL  0x00000001u
 #define DWM_DCOMP_TARGET_TOPMOST 0x00000002u
@@ -139,6 +155,17 @@ typedef struct _CDD_PRESENT_SOURCE
     CTL_CODE(FILE_DEVICE_VIDEO, 0x929, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_VIDEO_DXGK_CAPTURE_DESKTOP \
     CTL_CODE(FILE_DEVICE_VIDEO, 0x92b, METHOD_BUFFERED, FILE_ANY_ACCESS)
+/* Kernel-only: a ULONG, nonzero when a monitor is connected to an output the source drives, or to an output
+ * no source drives that pairs with this source by order among the sources the committed VidPN does not use */
+#define IOCTL_VIDEO_DXGK_QUERY_SOURCE_MONITOR \
+    CTL_CODE(FILE_DEVICE_VIDEO, 0x92c, METHOD_BUFFERED, FILE_ANY_ACCESS)
+/* Kernel-only: a ULONG, zero when the source left the desktop and its outputs turn off, nonzero when it rejoins */
+#define IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP \
+    CTL_CODE(FILE_DEVICE_VIDEO, 0x92d, METHOD_BUFFERED, FILE_ANY_ACCESS)
+/* Kernel-only: a ULONG, zero when the source was taken off the desktop, by whichever session. A request to switch a source on
+ * holds even when it fails, so whoever gives the source up asks here first and switches it off again */
+#define IOCTL_VIDEO_DXGK_QUERY_SOURCE_ON_DESKTOP \
+    CTL_CODE(FILE_DEVICE_VIDEO, 0x92e, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #pragma pack(push, 4)
 
 /* Kernel-only CDD readback. Destination is a caller-owned kernel bitmap,
@@ -226,6 +253,8 @@ typedef struct _DXGK_REDIRECTION_SURFACE_CREATE
     ULONGLONG CpuAddress;
 } DXGK_REDIRECTION_SURFACE_CREATE, *PDXGK_REDIRECTION_SURFACE_CREATE;
 
+#define DXGK_REDIRECTION_SURFACE_VIDEO_MEMORY 0x00000001u
+
 typedef struct _DXGK_REDIRECTION_SURFACE_DESTROY
 {
     ULONG StructSize;
@@ -271,58 +300,140 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_LWA_ALPHA    0x00000002u
 
 /* Compositor-owned attributes carried in the unused high LayerFlags bits. */
+#define DWM_WINDOW_HAS_CHILD_LAYERS 0x00200000u /* its topmost composition target is drawn with the last child */
+#define DWM_WINDOW_LAST_CHILD_LAYER 0x00400000u
+#define DWM_WINDOW_DX_FLIP     0x00040000u /* the frame is not part of the window for GDI */
+#define DWM_WINDOW_SHAPED      0x00800000u /* shown only inside ShapeRectCount rectangles */
 #define DWM_WINDOW_FRAME_ALPHA 0x01000000u
 #define DWM_WINDOW_DX_SCANOUT  0x02000000u /* see DWM_DX_PUBLISH_SCANOUT */
 #define DWM_WINDOW_DX_RETAINED 0x04000000u /* see DWM_DX_PUBLISH_RETAINED */
+#define DWM_WINDOW_DX_CLIPPED 0x00080000u /* the frame is shown only inside DxShownCount rectangles */
 #define DWM_WINDOW_DX_PREMULTIPLIED_ALPHA 0x08000000u
 #define DWM_WINDOW_PREMULTIPLIED_ALPHA 0x10000000u
 #define DWM_WINDOW_DARK      0x20000000u
 #define DWM_WINDOW_ACTIVE    0x40000000u
 #define DWM_WINDOW_NC_SHADOW 0x80000000u
+#define DWM_WINDOW_DX_UNSCALED 0x00100000u /* see DWM_DX_PUBLISH_UNSCALED */
 
 /* Private window properties shared by UXTheme, win32k and the compositor. */
-#define DWM_PROP_SYSTEM_BACKDROP_TYPE L"ReactOS.Dwm.SystemBackdropType"
-#define DWM_PROP_UXTHEME_BACKDROP_TYPE L"ReactOS.Dwm.UxthemeBackdropType"
-#define DWM_PROP_BACKDROP_OPACITY     L"ReactOS.Dwm.BackdropOpacity"
-#define DWM_PROP_BACKDROP_COLOR       L"ReactOS.Dwm.BackdropColor"
-#define DWM_PROP_BACKDROP_COLORIZATION L"ReactOS.Dwm.BackdropColorization"
-#define DWM_PROP_BACKDROP_REGION      L"ReactOS.Dwm.BackdropRegion"
-#define DWM_PROP_CONTENT_BACKDROP     L"ReactOS.Dwm.ContentBackdrop"
-#define DWM_PROP_BORDER_COLOR         L"ReactOS.Dwm.BorderColor"
-#define DWM_PROP_CAPTION_COLOR        L"ReactOS.Dwm.CaptionColor"
-#define DWM_PROP_TEXT_COLOR           L"ReactOS.Dwm.TextColor"
-#define DWM_PROP_MICA_EFFECT          L"ReactOS.Dwm.MicaEffect"
-#define DWM_PROP_NC_RTL_LAYOUT        L"ReactOS.Dwm.NcRtlLayout"
-#define DWM_PROP_BACKDROP_NC_EXTEND   L"ReactOS.Dwm.BackdropNcExtend"
-#define DWM_PROP_BACKDROP_NC_EXTEND_LEFT L"ReactOS.Dwm.BackdropNcExtendLeft"
-#define DWM_PROP_BACKDROP_NC_EXTEND_RIGHT L"ReactOS.Dwm.BackdropNcExtendRight"
-#define DWM_PROP_BACKDROP_NC_EXTEND_BOTTOM L"ReactOS.Dwm.BackdropNcExtendBottom"
-#define DWM_PROP_FRAME_ALPHA          L"ReactOS.Dwm.FrameAlpha"
-#define DWM_PROP_CAPTION_CLOSE        L"ReactOS.Dwm.CaptionClose"
-#define DWM_PROP_CAPTION_MAXIMIZE     L"ReactOS.Dwm.CaptionMaximize"
-#define DWM_PROP_CAPTION_MINIMIZE     L"ReactOS.Dwm.CaptionMinimize"
-#define DWM_PROP_CAPTION_ROW          L"ReactOS.Dwm.CaptionRow"
-#define DWM_PROP_CAPTION_STATE        L"ReactOS.Dwm.CaptionState"
+#define DWM_PROP_SYSTEM_BACKDROP_TYPE L"LiberNT.Dwm.SystemBackdropType"
+#define DWM_PROP_UXTHEME_BACKDROP_TYPE L"LiberNT.Dwm.UxthemeBackdropType"
+#define DWM_PROP_BACKDROP_OPACITY     L"LiberNT.Dwm.BackdropOpacity"
+#define DWM_PROP_BACKDROP_COLOR       L"LiberNT.Dwm.BackdropColor"
+#define DWM_PROP_BACKDROP_COLORIZATION L"LiberNT.Dwm.BackdropColorization"
+#define DWM_PROP_BACKDROP_REGION      L"LiberNT.Dwm.BackdropRegion"
+#define DWM_PROP_BACKDROP_GLASS       L"LiberNT.Dwm.BackdropGlass"
+#define DWM_PROP_CONTENT_BACKDROP     L"LiberNT.Dwm.ContentBackdrop"
+#define DWM_PROP_BORDER_COLOR         L"LiberNT.Dwm.BorderColor"
+#define DWM_PROP_CAPTION_COLOR        L"LiberNT.Dwm.CaptionColor"
+#define DWM_PROP_TEXT_COLOR           L"LiberNT.Dwm.TextColor"
+#define DWM_PROP_MICA_EFFECT          L"LiberNT.Dwm.MicaEffect"
+#define DWM_PROP_NC_RTL_LAYOUT        L"LiberNT.Dwm.NcRtlLayout"
+#define DWM_PROP_BACKDROP_NC_EXTEND   L"LiberNT.Dwm.BackdropNcExtend"
+#define DWM_PROP_BACKDROP_NC_EXTEND_LEFT L"LiberNT.Dwm.BackdropNcExtendLeft"
+#define DWM_PROP_BACKDROP_NC_EXTEND_RIGHT L"LiberNT.Dwm.BackdropNcExtendRight"
+#define DWM_PROP_BACKDROP_NC_EXTEND_BOTTOM L"LiberNT.Dwm.BackdropNcExtendBottom"
+#define DWM_PROP_FRAME_ALPHA          L"LiberNT.Dwm.FrameAlpha"
+/* The window's GDI painting in its extended frame is opaque, black aside, as LiberNT's shell windows expect */
+#define DWM_PROP_OPAQUE_FRAME_PAINT   L"LiberNT.Dwm.OpaqueFramePaint"
+#define DWM_PROP_CAPTION_CLOSE        L"LiberNT.Dwm.CaptionClose"
+#define DWM_PROP_CAPTION_MAXIMIZE     L"LiberNT.Dwm.CaptionMaximize"
+#define DWM_PROP_CAPTION_MINIMIZE     L"LiberNT.Dwm.CaptionMinimize"
+#define DWM_PROP_CAPTION_ROW          L"LiberNT.Dwm.CaptionRow"
+#define DWM_PROP_CAPTION_STATE        L"LiberNT.Dwm.CaptionState"
 #define DWM_CAPTION_PACK(Low, High) \
     ((((ULONG)(Low)) & 0xFFFFu) | ((((ULONG)(High)) & 0xFFFFu) << 16))
-#define DWM_PROP_SHEET_OF_GLASS       L"ReactOS.Dwm.SheetOfGlass"
-#define DWM_PROP_FRAME_EXTEND_TOP     L"ReactOS.Dwm.FrameExtendTop"
-#define DWM_PROP_CORNER_RADIUS        L"ReactOS.Dwm.CornerRadius"
-#define DWM_PROP_WINDOW_CORNER_PREFERENCE L"ReactOS.Dwm.WindowCornerPreference"
-#define DWM_PROP_THEMED_FRAME         L"ReactOS.Dwm.ThemedFrame"
-#define DWM_PROP_NC_RENDERING_POLICY  L"ReactOS.Dwm.NcRenderingPolicy"
-#define DWM_PROP_TRANSITION           L"ReactOS.Dwm.Transition"
-#define DWM_PROP_TRANSITION_FROM_LT   L"ReactOS.Dwm.TransitionFromLT"
-#define DWM_PROP_TRANSITION_FROM_RB   L"ReactOS.Dwm.TransitionFromRB"
+#define DWM_PROP_SHEET_OF_GLASS       L"LiberNT.Dwm.SheetOfGlass"
+#define DWM_PROP_FRAME_EXTEND_TOP     L"LiberNT.Dwm.FrameExtendTop"
+#define DWM_PROP_CORNER_RADIUS        L"LiberNT.Dwm.CornerRadius"
+#define DWM_PROP_BACKGROUND_EFFECT    L"LiberNT.Dwm.BackgroundEffect"
+#define DWM_BACKGROUND_EFFECT_BLUR    1u
+/* The spec's progressive blur over the blur-behind window: 5 layers of Strength / 16 .. Strength px toward Side */
+#define DWM_BACKGROUND_EFFECT_PROGRESSIVE(Side, Strength) (2u | (((ULONG)(Side) & 0xFFu) << 8) | (((ULONG)(Strength) & 0xFFu) << 16))
+#define DWM_BACKGROUND_EFFECT_KIND(Value) ((ULONG)(Value) & 0xFFu)
+#define DWM_PROGRESSIVE_SIDE(Value)       (((ULONG)(Value) >> 8) & 0xFFu)
+#define DWM_PROGRESSIVE_STRENGTH(Value)   (((ULONG)(Value) >> 16) & 0xFFu)
+#define DWM_PROGRESSIVE_TOP           0u
+#define DWM_PROGRESSIVE_BOTTOM        1u
+#define DWM_PROP_WINDOW_CORNER_PREFERENCE L"LiberNT.Dwm.WindowCornerPreference"
+#define DWM_PROP_THEMED_FRAME         L"LiberNT.Dwm.ThemedFrame"
+#define DWM_PROP_RESIZE_ONLY_FRAME    L"LiberNT.Dwm.ResizeOnlyFrame"
+#define DWM_PROP_NC_RENDERING_POLICY  L"LiberNT.Dwm.NcRenderingPolicy"
+#define DWM_PROP_CLOAK                L"LiberNT.Dwm.Cloak"
+#define DWM_PROP_TRANSITION           L"LiberNT.Dwm.Transition"
+#define DWM_PROP_TRANSITION_FROM_LT   L"LiberNT.Dwm.TransitionFromLT"
+#define DWM_PROP_TRANSITION_FROM_RB   L"LiberNT.Dwm.TransitionFromRB"
 #define DWM_TRANSITION_UNIT_MS        5u
 #define DWM_TRANSITION_PACK(Seq, FromAlpha, ToAlpha, Ms) \
     ((((ULONG)(Seq) & 0xFFu) << 24) | \
      ((((ULONG)(Ms) / DWM_TRANSITION_UNIT_MS) & 0xFFu) << 16) | \
      (((ULONG)(ToAlpha) & 0xFFu) << 8) | ((ULONG)(FromAlpha) & 0xFFu))
+#define DWM_PROP_TRANSITION_CURVE     L"LiberNT.Dwm.TransitionCurve"
+#define DWM_PROP_TRANSITION_PROGRESS  L"LiberNT.Dwm.TransitionProgress"
+#define DWM_PROP_OPEN_TRANSITION      L"LiberNT.Dwm.OpenTransition"
+#define DWM_PROP_COMPOSITION_HOLD     L"LiberNT.Dwm.CompositionHold"
+/* The taskbar's own hold: ending it leaves the hold of a theme change in place */
+#define DWM_PROP_SHELL_HOLD           L"LiberNT.Dwm.ShellHold"
+#define DWM_COMPOSITION_HOLD_MS       5000u
+/* On the desktop window: how long window, menu and flyout animations take, in percent of their own duration */
+#define DWM_PROP_ANIMATION_SCALE      L"LiberNT.Dwm.AnimationScale"
+#define DWM_ANIMATION_SCALE_MIN       25u
+#define DWM_ANIMATION_SCALE_MAX       200u
+
+static __inline LONGLONG
+DwmScaleAnimation(LONGLONG Duration, ULONG_PTR Percent)
+{
+    if (Percent < DWM_ANIMATION_SCALE_MIN || Percent > DWM_ANIMATION_SCALE_MAX)
+        return Duration;
+    return Duration * (LONGLONG)Percent / 100;
+}
+
+static __inline ULONG
+DwmScaleTransitionUnits(ULONG Units, ULONG_PTR Percent)
+{
+    LONGLONG Scaled = DwmScaleAnimation(Units, Percent);
+
+    return Scaled > 0xFF ? 0xFFu : Scaled == 0 && Units != 0 ? 1u : (ULONG)Scaled;
+}
+
+/* On the desktop window: DWM_BLUR_SCALE(percent) of every theme glass and material blur, absent = 100 */
+#define DWM_PROP_BLUR_SCALE           L"LiberNT.Dwm.BlurScale"
+#define DWM_BLUR_SCALE_MAX            200u
+#define DWM_BLUR_SCALE(Percent)       ((ULONG_PTR)(Percent) + 1u)
+
+static __inline ULONG
+DwmScaleBlur(ULONG Radius, ULONG_PTR Scale)
+{
+    if (Scale == 0 || Scale > DWM_BLUR_SCALE(DWM_BLUR_SCALE_MAX))
+        return Radius;
+    return (ULONG)(Radius * (Scale - 1) / 100);
+}
+
+#define DWM_PROP_WALLPAPER_DIM        L"LiberNT.Dwm.WallpaperDim"
+/* On the desktop window: theme glass blurs only the backdrop under its window, mirrored at the edges, as CSS does */
+#define DWM_PROP_GLASS_CLIP           L"LiberNT.Dwm.GlassClip"
+#define DWM_PROP_CLOSE_TRANSITION     L"LiberNT.Dwm.CloseTransition"
+#define DWM_PROP_CLOSE_TRANSITION_CURVE L"LiberNT.Dwm.CloseTransitionCurve"
+#define DWM_PROP_CLOSE_TRANSITION_PROGRESS L"LiberNT.Dwm.CloseTransitionProgress"
+#define DWM_PROP_OPEN_TRANSITION_CURVE L"LiberNT.Dwm.OpenTransitionCurve"
+#define DWM_TRANSITION_CURVE(X1, Y1, X2, Y2) \
+    ((((ULONG)(X1) & 0xFFu) << 24) | (((ULONG)(Y1) & 0xFFu) << 16) | (((ULONG)(X2) & 0xFFu) << 8) | ((ULONG)(Y2) & 0xFFu))
+#define DWM_OPEN_TRANSITION_PACK(ScaleMilli, Ms) \
+    (((ULONG)(ScaleMilli) & 0x3FFu) | ((((ULONG)(Ms) / DWM_TRANSITION_UNIT_MS) & 0xFFu) << 10))
+#define DWM_PROP_MENU_TRANSITION      L"LiberNT.Dwm.MenuTransition"
+#define DWM_PROP_MENU_TRANSITION_CURVE L"LiberNT.Dwm.MenuTransitionCurve"
+#define DWM_MENU_TRANSITION_PACK(ScaleMilli, Ms, OffsetY) \
+    (DWM_OPEN_TRANSITION_PACK(ScaleMilli, Ms) | ((((ULONG)(LONG)(OffsetY)) & 0xFFu) << 18))
 #define DWM_TRANSITION_POINT(x, y) \
     ((((ULONG)((LONG)(x) + 0x8000)) & 0xFFFFu) | \
      ((((ULONG)((LONG)(y) + 0x8000)) & 0xFFFFu) << 16))
-#define DWM_PROP_GPU_OUTPUT           L"ReactOS.Dwm.GpuOutput"
+#define DWM_PROP_GPU_OUTPUT           L"LiberNT.Dwm.GpuOutput"
+/* Set by win32k on a window that mixes GDI drawing with presents: DWM_DX_SURFACE_DIRECT asks for the next frame */
+#define DWM_PROP_DIRECT_PRESENT       L"LiberNT.Dwm.DirectPresent"
+#define DWM_DX_SURFACE_DIRECT  14u
+/* Presents that go into the window after GDI drew over a frame, and after it did so again within that many */
+#define DWM_DX_DIRECT_PRESENTS 8
+#define DWM_DX_DIRECT_REPEAT   128
 
 /* Values intentionally match DWM_SYSTEMBACKDROP_TYPE in dwmapi.h. */
 #define DWM_BACKDROP_NONE       1u
@@ -339,6 +450,14 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 
 #define DWM_CORNER_RADIUS_96        7u
 #define DWM_CORNER_RADIUS_SMALL_96  4u
+#define DWM_CORNER_RADIUS_MAX       64u
+
+/* Theme glass: the backdrop blurred by a Gaussian of Blur96 pixels at 96 DPI and saturated like CSS saturate(), in
+ * percent, without noise; the material colour, opacity and region still come from the other backdrop properties */
+#define DWM_BACKDROP_GLASS(Blur96, Saturation100) \
+    ((ULONG)(((ULONG)(Saturation100) << 16) | ((ULONG)(Blur96) & 0xFFFFu)))
+#define DWM_BACKDROP_GLASS_BLUR(Glass)       ((ULONG)(Glass) & 0xFFFFu)
+#define DWM_BACKDROP_GLASS_SATURATION(Glass) ((ULONG)(Glass) >> 16)
 
 #define DWM_CAPTION_BUTTON_CLOSE    0u
 #define DWM_CAPTION_BUTTON_MAXIMIZE 1u
@@ -355,6 +474,7 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 
 #define DWM_BACKDROP_REGION_NONCLIENT 1u
 #define DWM_BACKDROP_REGION_WINDOW    2u
+#define DWM_MATERIAL_TINT_BAND 48u
 
 #define DWM_COLOR_DEFAULT      0xFFFFFFFFu
 #define DWM_COLOR_NONE         0xFFFFFFFEu
@@ -369,6 +489,10 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_CHROME_MAXIMIZED      0x00000040u
 #define DWM_CHROME_THEMED         0x00000080u
 #define DWM_CHROME_KEEP_RESIZE_BORDERS 0x00000100u
+#define DWM_CHROME_DWM_CAPTION    0x00000200u
+#define DWM_CHROME_CLASSIC        0x00000400u
+#define DWM_CHROME_DWM_FRAME      0x00000800u
+#define DWM_CHROME_OPAQUE_PAINT   0x00001000u /* see DWM_PROP_OPAQUE_FRAME_PAINT */
 
 #define DWM_ANIM_MINIMIZE 1u
 #define DWM_ANIM_RESTORE  2u
@@ -381,12 +505,68 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_BLUR_TRANSITION_ON_MAXIMIZED 0x00000004u
 /* Compositor-local preference; does not change application pixel alpha. */
 #define DWM_BLUR_DISABLE_FILTER          0x00000008u
+#define DWM_BLUR_BACKGROUND_EFFECT       0x00000010u
+#define DWM_BLUR_PROGRESSIVE             0x00000020u
+/* Compositor-local: the glass blur reads nothing outside its window. */
+#define DWM_BLUR_INSIDE_WINDOW           0x00000040u
 #define DWM_BLUR_REQUEST_ENABLE          0x00000001u
 #define DWM_BLUR_REQUEST_REGION          0x00000002u
 #define DWM_BLUR_REQUEST_TRANSITION      0x00000004u
 #define DWM_BLUR_REQUEST_VALID_FLAGS     0x00000007u
 #define DWM_MAX_BLUR_RECTS               4096u
+#define DWM_MAX_SHAPE_RECTS              4096u
 #define DWM_MAX_NC_EXTEND                4096u
+
+#define DWM_MAX_DX_DIRTY_RECTS 8u
+
+typedef struct _DWM_DX_DIRTY
+{
+    ULONG Count;
+    RECTL Rects[DWM_MAX_DX_DIRTY_RECTS];
+} DWM_DX_DIRTY, *PDWM_DX_DIRTY;
+
+static __inline LONGLONG
+DwmDxDirtyUnionArea(const RECTL *A, const RECTL *B, RECTL *Union)
+{
+    Union->left = A->left < B->left ? A->left : B->left;
+    Union->top = A->top < B->top ? A->top : B->top;
+    Union->right = A->right > B->right ? A->right : B->right;
+    Union->bottom = A->bottom > B->bottom ? A->bottom : B->bottom;
+    return ((LONGLONG)Union->right - Union->left) * ((LONGLONG)Union->bottom - Union->top);
+}
+
+static __inline void
+DwmDxDirtyAdd(PDWM_DX_DIRTY Dirty, const RECTL *Rect)
+{
+    RECTL Added = *Rect, Union;
+
+    for (;;)
+    {
+        LONGLONG Area = DwmDxDirtyUnionArea(&Added, &Added, &Union), Least = 0;
+        ULONG Index, Best = 0;
+
+        for (Index = 0; Index < Dirty->Count; ++Index)
+        {
+            RECTL Other;
+            LONGLONG Waste = DwmDxDirtyUnionArea(&Added, &Dirty->Rects[Index], &Other) - Area -
+                             DwmDxDirtyUnionArea(&Dirty->Rects[Index], &Dirty->Rects[Index], &Union);
+
+            if (Index == 0 || Waste < Least)
+            {
+                Least = Waste;
+                Best = Index;
+            }
+        }
+        if (Dirty->Count == 0 || (Least > 0 && Dirty->Count < DWM_MAX_DX_DIRTY_RECTS))
+        {
+            Dirty->Rects[Dirty->Count++] = Added;
+            return;
+        }
+        (void)DwmDxDirtyUnionArea(&Added, &Dirty->Rects[Best], &Union);
+        Added = Union;
+        Dirty->Rects[Best] = Dirty->Rects[--Dirty->Count];
+    }
+}
 
 typedef struct _DWM_WIN
 {
@@ -452,9 +632,12 @@ typedef struct _DWM_WIN
     ULONG DxSourceY;
     ULONG DxSourceWidth; /* top-left texels shown over the draw size */
     ULONG DxSourceHeight;
+    ULONG DxRotation;    /* DXGI_MODE_ROTATION, or 0 */
+    ULONG DxColorSpace;  /* DXGI_COLOR_SPACE_TYPE */
     LONG  ResizeBorderLeft;
     LONG  ResizeBorderRight;
     LONG  ResizeBorderBottom;
+    LONG  ResizeBorderTop;
     LONG  SourceX;
     LONG  SourceY;
     ULONGLONG WindowHandle;
@@ -465,7 +648,38 @@ typedef struct _DWM_WIN
     ULONG TextColor;
     ULONG TitleStamp;
     ULONGLONG IconHandle;
+    ULONG ShapeRectBase;  /* index in the frame's RECTL shape array, window coordinates */
+    ULONG ShapeRectCount;
+    ULONG DxShownBase;    /* index in the frame's RECTL shape array, window coordinates */
+    ULONG DxShownCount;
+    ULONG BackdropGlass;  /* DWM_BACKDROP_GLASS, or 0 for the system material */
+    ULONG ProgressiveBlur; /* DWM_BACKGROUND_EFFECT_PROGRESSIVE with DWM_BLUR_PROGRESSIVE */
+    ULONG BaseClientWidth; /* logical client pixels in backing when DPI-virtualized, or 0 */
+    ULONG BaseClientHeight;
+    LONG  CaptionHeight;   /* top frame + caption bar height in physical px (excludes menu bar) */
+    LONG  FrameBorderX;    /* outer left/right frame border thickness in physical px */
+    LONG  FrameBorderY;    /* outer top/bottom frame border thickness in physical px */
+    /* DxDirty is what changed in the client layer after DxPreviousUpdateId; 0 there means all of it */
+    ULONGLONG DxPreviousUpdateId;
+    DWM_DX_DIRTY DxDirty;
 } DWM_WIN, *PDWM_WIN;
+
+#define DWM_MAX_CLOSED_WINDOWS 4u
+
+typedef struct _DWM_CLOSED_WINDOW
+{
+    ULONG SurfaceId;
+    ULONG Generation;
+    ULONG Transition;         /* DWM_OPEN_TRANSITION_PACK of the end scale and duration */
+    ULONG Curve;              /* DWM_TRANSITION_CURVE, 0 = ease */
+} DWM_CLOSED_WINDOW, *PDWM_CLOSED_WINDOW;
+
+typedef struct _DWM_SHADOW_LAYER
+{
+    LONG OffsetY;             /* px at 96 DPI */
+    ULONG Blur;               /* CSS blur radius in px at 96 DPI: Gaussian sigma = Blur / 2 */
+    ULONG Alpha;              /* 0..255 */
+} DWM_SHADOW_LAYER, *PDWM_SHADOW_LAYER;
 
 typedef struct _DWM_FRAME_HEADER
 {
@@ -493,6 +707,22 @@ typedef struct _DWM_FRAME_HEADER
     ULONG ScreenReadRequest;  /* out: a screen read waits for a mirror */
     ULONG IdleRetryMs;
     ULONG DCompPending;
+    ULONG ShapeRectArrayBase; /* out: byte offset of the shape RECTL[0] */
+    ULONG ShapeRectCount;     /* out: total shape rectangles in frame */
+    ULONG Held;               /* out: composition is held, present nothing and pull again after IdleRetryMs */
+    ULONG CloseProgress;      /* out: DWM_PROP_CLOSE_TRANSITION_PROGRESS, 0 = the transitions follow the clock */
+    ULONG ClosedCount;        /* out: windows hidden since the last frame that play the close transition */
+    DWM_CLOSED_WINDOW Closed[DWM_MAX_CLOSED_WINDOWS];
+    DWM_SHADOW_LAYER Shadow[4]; /* out: SPI_SETLNTWINDOWSHADOW active then inactive layers, all 0 = system shadow */
+    ULONG GlassClip;          /* out: DWM_PROP_GLASS_CLIP is set on the desktop window */
+    ULONGLONG ChromeRequest;
+    ULONGLONG ChromeWindow;
+    ULONG Displays;           /* out: displays the desktop is on, each of a duplicated group */
+    ULONG ChromeContent;      /* out: DWM_READ_* parts that ChromeRequest wants besides the frame */
+    ULONG FlipWindow;         /* out: 1 + the DWM_WIN that alone covers the monitor below, 0 = none */
+    ULONG FlipDirect;         /* out: a window outside this frame is shown on the monitor below without dwm */
+    LONG  FlipL, FlipT;       /* out: that monitor, screen px */
+    LONG  FlipR, FlipB;
 } DWM_FRAME_HEADER, *PDWM_FRAME_HEADER;
 
 #define DWM_DEFERRED_RETRY_MS 200
@@ -541,6 +771,7 @@ typedef struct _DWM_GPU_OUTPUT
     ULONGLONG Window;
     ULONG Width;
     ULONG Height;
+    WCHAR Device[32];
 } DWM_GPU_OUTPUT, *PDWM_GPU_OUTPUT;
 
 /* Version 1 also serves as runtime-private metadata for a linear D3DKMT
@@ -576,8 +807,11 @@ typedef struct _DWM_DX_SHARED_SURFACE_INFO
 #define DWM_DX_SURFACE_RELEASE    9u
 #define DWM_DX_SURFACE_PLACE      10u
 #define DWM_DX_SURFACE_UPDATE_GDI 11u
+#define DWM_DX_SURFACE_IDLE       12u
+#define DWM_DX_SURFACE_RESERVE    13u /* fails when a child window can get no surface */
 
 #define DWM_DX_REDIRECTION_GDI_SURFACE 0x00000010u
+#define DWM_DX_ISSUE_GDI_SYSTEM_MEMORY 0x00000020u
 
 #define DWM_DX_PUBLISH_PREMULTIPLIED 0x00000001u
 #define DWM_DX_PUBLISH_RETAINED      0x00000002u
@@ -586,6 +820,26 @@ typedef struct _DWM_DX_SHARED_SURFACE_INFO
 #define DWM_DX_PUBLISH_LAYER         0x00000008u
 /* SourceWidth x SourceHeight at the texture origin is stretched over the client. */
 #define DWM_DX_PUBLISH_SOURCE_REGION 0x00000010u
+/* A flip chain: a hidden window keeps the frame and shows it once it is visible. */
+#define DWM_DX_PUBLISH_FLIP          0x00000020u
+/* GlobalShare holds the producer's NT handle to an NT-shared resource. */
+#define DWM_DX_PUBLISH_NT_HANDLE     0x00000040u
+/* The texels keep their size at the top left of the client; the bottom right texel fills the rest. */
+#define DWM_DX_PUBLISH_UNSCALED      0x00000080u
+
+/* DXGI_MODE_ROTATION */
+#define DWM_DX_ROTATION_IDENTITY 1u
+#define DWM_DX_ROTATION_270      4u
+
+/* The DXGI_COLOR_SPACE_TYPE values that a window can show for a buffer format. */
+static __inline BOOLEAN
+DwmDxColorSpaceSupported(ULONG Format, ULONG ColorSpace)
+{
+    if (Format == 10u /* DWM_DX_FORMAT_R16G16B16A16_FLOAT */)
+        return ColorSpace == 1;
+    return ColorSpace == 0 || ColorSpace == 2 || ColorSpace == 3 || ColorSpace == 12 || ColorSpace == 14 ||
+           ColorSpace == 17 || ColorSpace == 20 || ColorSpace == 21;
+}
 
 #define DWM_DX_UPDATE_PREMULTIPLIED 0x00000100u
 #define DWM_DX_UPDATE_CANCEL     0x80000000u
@@ -598,18 +852,23 @@ typedef struct _DWM_DX_SHARED_SURFACE_INFO
  * reset ReadyEvent remains clear until DWM has finished copying that texture;
  * neither replacement nor UNREGISTER may retire an unconsumed publication.
  * The producer must finish GPU writes before PUBLISH and keep its resource
- * alive and unchanged until consumption. PUBLISH currently requires the
- * complete client rectangle; partial client publications need a damage
- * history contract that this frame format does not carry.
+ * alive and unchanged until consumption. UpdateRect is the complete client
+ * rectangle. A producer that knows which pixels differ from its previous
+ * publication passes them in Dirty, and that publication's id in UpdateId;
+ * without either, or when another publication came between, all of them do.
  *
  * A RETAINED publication comes from a producer that owns other buffers. The
  * compositor samples it directly and owns it from the GETFRAME that reports
  * it; CONSUMED then only acknowledges the frame. The compositor RELEASEs it
  * after a later GETFRAME reports a newer frame of that surface, and calls
  * GETFRAME only once its GPU reads of earlier frames are complete. Window
- * teardown releases it too. RELEASE sets the ReadyEvent. A newer retained
- * publication supersedes one no GETFRAME reported yet, releasing it at once,
- * so a producer never waits for more than the frame on screen. */
+ * teardown releases it too, but a delivered SCANOUT frame can be on the
+ * display: after a teardown only RELEASE, IDLE or the compositor's exit
+ * releases it. RELEASE sets the ReadyEvent. A newer retained
+ * publication supersedes one no GETFRAME reported yet, releasing it at once.
+ * IDLE says that the compositor finished reading a retained frame and reads it
+ * again only if a later GETFRAME reports it: the next publication releases it
+ * at once too, so a producer does not wait for the display to refresh. */
 typedef struct _DWM_DX_SURFACE_EXCHANGE
 {
     ULONG StructSize;
@@ -631,6 +890,9 @@ typedef struct _DWM_DX_SURFACE_EXCHANGE
     ULONG SourceY;
     ULONG SourceWidth;
     ULONG SourceHeight;
+    ULONG Rotation;   /* DXGI_MODE_ROTATION */
+    ULONG ColorSpace; /* DXGI_COLOR_SPACE_TYPE */
+    DWM_DX_DIRTY Dirty; /* PUBLISH: in pixels of the shared texture */
 } DWM_DX_SURFACE_EXCHANGE, *PDWM_DX_SURFACE_EXCHANGE;
 
 #define DWM_DCOMP_OP_WAIT_CHANNEL     1u
@@ -643,12 +905,15 @@ typedef struct _DWM_DX_SURFACE_EXCHANGE
 #define DWM_DCOMP_OP_PULL_BATCHES     8u
 #define DWM_DCOMP_OP_COMPLETE_BATCHES 9u
 #define DWM_DCOMP_OP_SURFACE_OPEN     10u
+#define DWM_DCOMP_OP_SET_INPUT_REGIONS 11u
 
 #define DWM_DCOMP_SURFACE_PREMULTIPLIED  0x00000001u
 #define DWM_DCOMP_SURFACE_RETAINED       0x00000002u
 #define DWM_DCOMP_SURFACE_DESTROYED      0x00000004u
 #define DWM_DCOMP_SURFACE_STRAIGHT_ALPHA 0x00000008u
 #define DWM_DCOMP_SURFACE_CLEAR          0x00000010u
+/* GlobalShare holds the producer's NT handle to an NT-shared resource. */
+#define DWM_DCOMP_SURFACE_NT_HANDLE      0x00000020u
 
 typedef struct _DWM_DCOMP_EXCHANGE
 {
@@ -672,7 +937,27 @@ typedef struct _DWM_DCOMP_EXCHANGE
     ULONGLONG BatchSeq;
     ULONG HasMore;
     ULONG TimeoutMs;
+    ULONG SourceWidth; /* top-left texels the surface shows, 0 for all */
+    ULONG SourceHeight;
 } DWM_DCOMP_EXCHANGE, *PDWM_DCOMP_EXCHANGE;
+
+#define DWM_DCOMP_INPUT_MAX_REGIONS 4096u
+#define DWM_DCOMP_INPUT_MAX_POINTS  32u
+#define DWM_DCOMP_INPUT_SCALE       256
+
+/* A convex polygon, clockwise, in 1/256 pixels of the client area of Window. SET_INPUT_REGIONS
+ * passes all of them in Buffer, topmost first. Sink is the value of DCompMilSetInputSink, 0 for
+ * a visual that takes no input but hides what is below it. Transform holds the bits of a 4x4
+ * float matrix from the visual with the sink to the client area. */
+typedef struct _DWM_DCOMP_INPUT_REGION
+{
+    ULONGLONG Window;
+    ULONGLONG Sink;
+    ULONG Topmost;
+    ULONG PointCount;
+    POINTL Points[DWM_DCOMP_INPUT_MAX_POINTS];
+    ULONG Transform[16];
+} DWM_DCOMP_INPUT_REGION, *PDWM_DCOMP_INPUT_REGION;
 
 #define DWM_DCOMP_RECORD_BATCH_OPEN      1u
 #define DWM_DCOMP_RECORD_BATCH_CLOSE     2u
@@ -700,6 +985,8 @@ typedef struct _DWM_DCOMP_SURFACE_UPDATE_RECORD
     ULONG Height;
     ULONG Format;
     ULONG Flags;
+    ULONG SourceWidth;
+    ULONG SourceHeight;
 } DWM_DCOMP_SURFACE_UPDATE_RECORD, *PDWM_DCOMP_SURFACE_UPDATE_RECORD;
 
 typedef struct _DWM_DCOMP_TARGET_DETACHED_RECORD
@@ -716,5 +1003,7 @@ typedef struct _DWM_DCOMP_TARGET_DETACHED_RECORD
 #define DWM_WINARRAY_BASE  ((ULONG)sizeof(DWM_FRAME_HEADER))
 #define DWM_BLURRECTARRAY_BASE \
     (DWM_WINARRAY_BASE + DWM_MAX_WINDOWS * (ULONG)sizeof(DWM_WIN))
-#define DWM_FRAME_BYTES \
+#define DWM_SHAPERECTARRAY_BASE \
     (DWM_BLURRECTARRAY_BASE + DWM_MAX_BLUR_RECTS * (ULONG)sizeof(RECTL))
+#define DWM_FRAME_BYTES \
+    (DWM_SHAPERECTARRAY_BASE + DWM_MAX_SHAPE_RECTS * (ULONG)sizeof(RECTL))

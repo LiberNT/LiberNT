@@ -55,6 +55,9 @@ typedef struct _DXGK_NODE_STATS
     volatile LONG64 PreemptionsCompleted;
 } DXGK_NODE_STATS, *PDXGK_NODE_STATS;
 
+VOID DxgkNodeStatsCoreResume(_Inout_ PDXGK_NODE_STATS Stats, _In_ LONG64 Now);
+VOID DxgkNodeStatsCorePause(_Inout_ PDXGK_NODE_STATS Stats, _In_ LONG64 Now);
+
 /*
  * Open a charge for one dispatched packet.  Only the first concurrent packet
  * starts the clock: a node executing two packets is busy once, not twice.

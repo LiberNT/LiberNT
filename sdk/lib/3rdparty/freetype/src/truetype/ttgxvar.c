@@ -1484,6 +1484,9 @@
                       FT_UInt  gindex,
                       FT_Int  *avalue )
   {
+    if ( ( (TT_Face)face )->ignore_vvar )
+      return FT_Err_Ok;
+
     return tt_hvadvance_adjust( (TT_Face)face, gindex, avalue, 1 );
   }
 
@@ -2198,7 +2201,7 @@
    *   static-font case where VARC addresses component-internal axes and no
    *   'fvar' table is present.
    */
-#if !defined(__REACTOS__) || defined(TT_CONFIG_OPTION_VARC)
+#if !defined(__LIBERNT__) || defined(TT_CONFIG_OPTION_VARC)
   FT_LOCAL_DEF( FT_Error )
   tt_var_init_gvar( FT_Face  face )
   {

@@ -19,7 +19,7 @@
 #include <stdarg.h>
 #include "windef.h"
 #include "winbase.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "objbase.h"
 #endif
 #include "vss.h"
@@ -90,7 +90,7 @@ HRESULT __thiscall VSSAPI_CVssWriter_Unsubscribe( struct CVssWriter *writer )
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 void WINAPI VssFreeSnapshotPropertiesInternal(VSS_SNAPSHOT_PROP *prop)
 {
     TRACE("(%p)\n", prop);

@@ -47,4 +47,10 @@ START_TEST(CreateDC)
     CreateDcExpect(Device.DeviceName, NULL, TRUE);
     CreateDcExpect(NULL, Lower, TRUE);
     CreateDcExpect(Lower, NULL, TRUE);
+    CreateDcExpect(L"DISPLAY", L"deadbeef", TRUE);
+    CreateDcExpect(L"DISPLAY", Device.DeviceName, TRUE);
+    CreateDcExpect(L"DISPLAY", L"\\\\.\\DISPLAY99", FALSE);
+    CreateDcExpect(L"display", L"\\\\.\\display99", FALSE);
+    CreateDcExpect(NULL, L"\\\\.\\DISPLAY99", FALSE);
+    CreateDcExpect(L"\\\\.\\DISPLAY99", NULL, FALSE);
 }

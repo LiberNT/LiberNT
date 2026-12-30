@@ -1,9 +1,9 @@
 
-include_directories(BEFORE ${REACTOS_SOURCE_DIR}/sdk/include/wine)
+include_directories(BEFORE ${LIBERNT_SOURCE_DIR}/sdk/include/wine)
 get_property(INCLUDE_DIRS DIRECTORY . PROPERTY INCLUDE_DIRECTORIES)
-list(REMOVE_ITEM INCLUDE_DIRS "${REACTOS_SOURCE_DIR}/sdk/include/crt")
+list(REMOVE_ITEM INCLUDE_DIRS "${LIBERNT_SOURCE_DIR}/sdk/include/crt")
 set_property(DIRECTORY . PROPERTY INCLUDE_DIRECTORIES ${INCLUDE_DIRS})
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/ucrt)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/ucrt)
 
 spec2def(vcruntime140.dll vcruntime140.spec ADD_IMPORTLIB)
 
@@ -20,5 +20,5 @@ add_library(vcruntime140 MODULE
 set_module_type(vcruntime140 win32dll ENTRYPOINT 0)
 target_link_libraries(vcruntime140 wine)
 add_importlibs(vcruntime140 ucrtbase kernel32 ntdll)
-add_cd_file(TARGET vcruntime140 DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET vcruntime140 DESTINATION libernt/system32 FOR all)
 set_wine_module(vcruntime140)

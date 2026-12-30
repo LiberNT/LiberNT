@@ -14,6 +14,9 @@
 #define NDEBUG
 #include <debug.h>
 
+#define RTLP_ACQUIRE_STATE_IMPERSONATED 0x1
+#define RTLP_ACQUIRE_STATE_PROCESS      0x2
+
 /* FUNCTIONS ***************************************************************/
 
 /*
@@ -122,15 +125,14 @@ RtlAcquirePrivilege(IN PULONG Privilege,
     DPRINT("RtlAcquirePrivilege(%p, %u, %u, %p)\n", Privilege, NumPriv, Flags, ReturnedState);
 
     /* Validate flags */
-    if (Flags & ~(RTL_ACQUIRE_PRIVILEGE_PROCESS | RTL_ACQUIRE_PRIVILEGE_IMPERSONATE))
+    if (Flags & ~(RTL_ACQUIRE_PRIVILEGE_PROCESS | RTL_ACQUIRE_PRIVILEGE_REVERT))
     {
         return STATUS_INVALID_PARAMETER;
     }
 
-    /* If user wants to acquire privileges for the process, we have to impersonate him */
     if (Flags & RTL_ACQUIRE_PRIVILEGE_PROCESS)
     {
-        Flags |= RTL_ACQUIRE_PRIVILEGE_IMPERSONATE;
+        Flags |= RTL_ACQUIRE_PRIVILEGE_REVERT;
     }
 
     /* Allocate enough memory to hold: old privileges (fixed buffer size, might not be enough)
@@ -153,7 +155,7 @@ RtlAcquirePrivilege(IN PULONG Privilege,
     if (NtCurrentTeb()->IsImpersonating)
     {
         /* Check whether we want to impersonate */
-        if (Flags & RTL_ACQUIRE_PRIVILEGE_IMPERSONATE)
+        if (!(Flags & RTL_ACQUIRE_PRIVILEGE_REVERT))
         {
             /* That's all fine, just get the token.
              * We need access for: adjust (obvious...) but also
@@ -179,7 +181,7 @@ RtlAcquirePrivilege(IN PULONG Privilege,
             }
 
             /* Remember the fact we had an active impersonation */
-            State->Flags |= RTL_ACQUIRE_PRIVILEGE_IMPERSONATE;
+            State->Flags |= RTLP_ACQUIRE_STATE_IMPERSONATED;
 
             /* Revert impersonation (ie, give 0 as handle) */
             Status = ZwSetInformationThread(NtCurrentThread(),
@@ -201,6 +203,7 @@ RtlAcquirePrivilege(IN PULONG Privilege,
             {
                 goto Cleanup;
             }
+            State->Flags |= RTLP_ACQUIRE_STATE_PROCESS;
         }
         else
         {
@@ -248,7 +251,7 @@ RtlAcquirePrivilege(IN PULONG Privilege,
 
             /* Save said token and the fact we have impersonated */
             State->Token = ImpersonationToken;
-            State->Flags |= RTL_ACQUIRE_PRIVILEGE_IMPERSONATE;
+            State->Flags |= RTLP_ACQUIRE_STATE_IMPERSONATED;
 
             ZwClose(ProcessToken);
         }
@@ -330,7 +333,7 @@ Cleanup:
     }
 
     /* Do we have to restore previously active impersonation? */
-    if (State->Flags & RTL_ACQUIRE_PRIVILEGE_IMPERSONATE)
+    if (State->Flags & RTLP_ACQUIRE_STATE_IMPERSONATED)
     {
         IntStatus = ZwSetInformationThread(NtCurrentThread(), ThreadImpersonationToken,
                                            &State->OldImpersonationToken, sizeof(HANDLE));
@@ -367,10 +370,20 @@ RtlReleasePrivilege(IN PVOID ReturnedState)
 
     DPRINT("RtlReleasePrivilege(%p)\n", ReturnedState);
 
+    if (!(State->Flags & RTLP_ACQUIRE_STATE_IMPERSONATED) || (State->Flags & RTLP_ACQUIRE_STATE_PROCESS))
+    {
+        Status = ZwAdjustPrivilegesToken(State->Token, FALSE,
+                                         State->OldPrivileges, 0, NULL, NULL);
+        if (!NT_SUCCESS(Status))
+        {
+            RtlRaiseStatus(Status);
+        }
+    }
+
     /* If we had an active impersonation before we acquired privileges
      * Or if we have impersonated, quit it
      */
-    if (State->Flags & RTL_ACQUIRE_PRIVILEGE_IMPERSONATE)
+    if (State->Flags & RTLP_ACQUIRE_STATE_IMPERSONATED)
     {
         /* Restore it for the current thread */
         Status = ZwSetInformationThread(NtCurrentThread(), ThreadImpersonationToken,
@@ -383,16 +396,6 @@ RtlReleasePrivilege(IN PVOID ReturnedState)
         /* And close the token if needed */
         if (State->OldImpersonationToken)
             ZwClose(State->OldImpersonationToken);
-    }
-    else
-    {
-        /* Otherwise, restore old state */
-        Status = ZwAdjustPrivilegesToken(State->Token, FALSE,
-                                         State->OldPrivileges, 0, NULL, NULL);
-        if (!NT_SUCCESS(Status))
-        {
-            RtlRaiseStatus(Status);
-        }
     }
 
     /* If we used a different buffer for old privileges, just free it */

@@ -118,6 +118,7 @@ C_ASSERT(sizeof(AdvapiTokenSourceName) == RTL_FIELD_SIZE(TOKEN_SOURCE, SourceNam
 
 HANDLE LsaHandle = NULL;
 ULONG AuthenticationPackage = 0;
+static BOOLEAN LsaHandleTrusted = FALSE;
 
 /* FUNCTIONS ***************************************************************/
 
@@ -151,6 +152,7 @@ OpenLogonLsaHandle(VOID)
     Status = LsaRegisterLogonProcess(&LogonProcessName,
                                      &LsaHandle,
                                      &SecurityMode);
+    LsaHandleTrusted = NT_SUCCESS(Status);
     if (Status == STATUS_PORT_CONNECTION_REFUSED)
         Status = LsaConnectUntrusted(&LsaHandle);
     if (!NT_SUCCESS(Status))
@@ -542,42 +544,59 @@ Quit:
  * to be changed by setting up a new security descriptor.
  *
  * @param[in] ProcessSecurity
- * A pointer to a security descriptor that is for the process.
+ * A pointer to a security descriptor that is for the process,
+ * or NULL to keep the one it was created with.
  *
  * @param[in] ThreadSecurity
- * A pointer to a security descriptor that is for the thread.
+ * A pointer to a security descriptor that is for the thread,
+ * or NULL to keep the one it was created with.
  *
  * @return
- * Return TRUE if new security information has been set, FALSE
- * otherwise.
+ * Returns STATUS_SUCCESS if new security information has been set,
+ * a failure status otherwise.
  */
 static
-BOOL
+NTSTATUS
 InsertProcessSecurityCommon(
     _In_ HANDLE ProcessHandle,
     _In_ HANDLE ThreadHandle,
-    _In_ PSECURITY_DESCRIPTOR ProcessSecurity,
-    _In_ PSECURITY_DESCRIPTOR ThreadSecurity)
+    _In_opt_ PSECURITY_DESCRIPTOR ProcessSecurity,
+    _In_opt_ PSECURITY_DESCRIPTOR ThreadSecurity)
 {
-    /* Set new security data for the process */
-    if (!SetKernelObjectSecurity(ProcessHandle,
-                                 DACL_SECURITY_INFORMATION | OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION,
-                                 ProcessSecurity))
+    SECURITY_INFORMATION Information = DACL_SECURITY_INFORMATION | OWNER_SECURITY_INFORMATION |
+                                       GROUP_SECURITY_INFORMATION;
+    HANDLE NullToken = NULL;
+    BOOLEAN PrivilegeSet;
+    NTSTATUS Status;
+
+    /* Only a holder of the restore privilege can make another account the owner, others keep the objects */
+    Status = RtlImpersonateSelf(SecurityImpersonation);
+    if (!NT_SUCCESS(Status))
     {
-        ERR("InsertProcessSecurityCommon(): Failed to set security for process (error %lu)\n", GetLastError());
-        return FALSE;
+        ERR("RtlImpersonateSelf(SecurityImpersonation) failed, Status 0x%08lx\n", Status);
+        return Status;
+    }
+    if (!NT_SUCCESS(RtlAdjustPrivilege(SE_RESTORE_PRIVILEGE, TRUE, TRUE, &PrivilegeSet)))
+        Information &= ~OWNER_SECURITY_INFORMATION;
+
+    /* Set new security data for the process */
+    if (ProcessSecurity != NULL)
+    {
+        Status = NtSetSecurityObject(ProcessHandle, Information, ProcessSecurity);
+        if (!NT_SUCCESS(Status))
+            ERR("InsertProcessSecurityCommon(): Failed to set security for process (Status 0x%08lx)\n", Status);
     }
 
     /* Set new security data for the thread */
-    if (!SetKernelObjectSecurity(ThreadHandle,
-                                 DACL_SECURITY_INFORMATION | OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION,
-                                 ThreadSecurity))
+    if (NT_SUCCESS(Status) && ThreadSecurity != NULL)
     {
-        ERR("InsertProcessSecurityCommon(): Failed to set security for thread (error %lu)\n", GetLastError());
-        return FALSE;
+        Status = NtSetSecurityObject(ThreadHandle, Information, ThreadSecurity);
+        if (!NT_SUCCESS(Status))
+            ERR("InsertProcessSecurityCommon(): Failed to set security for thread (Status 0x%08lx)\n", Status);
     }
 
-    return TRUE;
+    NtSetInformationThread(NtCurrentThread(), ThreadImpersonationToken, &NullToken, sizeof(NullToken));
+    return Status;
 }
 
 
@@ -982,10 +1001,9 @@ CreateProcessAsUserCommon(
          * it is time that we set up new security information for both
          * the process and its thread as well, that is, these securable
          * objects will grant a security descriptor. The security descriptors
-         * provided by the caller take precedence so we should use theirs
-         * if possible in this case. Otherwise both the process and thread
-         * will receive the default security descriptor that we have created
-         * ourselves.
+         * provided by the caller take precedence, and the objects were created
+         * with them. Otherwise both the process and thread will receive the
+         * default security descriptor that we have created ourselves.
          *
          * BEAR IN MIND!!! AT THE MOMENT when these securable objects get new
          * security information, the process (and the thread) can't be opened
@@ -996,7 +1014,7 @@ CreateProcessAsUserCommon(
          */
         if (lpProcessAttributes && lpProcessAttributes->lpSecurityDescriptor)
         {
-            ProcessSd = lpProcessAttributes->lpSecurityDescriptor;
+            ProcessSd = NULL;
         }
         else
         {
@@ -1005,7 +1023,7 @@ CreateProcessAsUserCommon(
 
         if (lpThreadAttributes && lpThreadAttributes->lpSecurityDescriptor)
         {
-            ThreadSd = lpThreadAttributes->lpSecurityDescriptor;
+            ThreadSd = NULL;
         }
         else
         {
@@ -1013,10 +1031,11 @@ CreateProcessAsUserCommon(
         }
 
         /* Set new security info to the process and thread now */
-        if (!InsertProcessSecurityCommon(lpProcessInformation->hProcess,
-                                         lpProcessInformation->hThread,
-                                         ProcessSd,
-                                         ThreadSd))
+        Status = InsertProcessSecurityCommon(lpProcessInformation->hProcess,
+                                             lpProcessInformation->hThread,
+                                             ProcessSd,
+                                             ThreadSd);
+        if (!NT_SUCCESS(Status))
         {
             ERR("Failed to set new security information for process and thread\n");
             Success = FALSE;
@@ -1405,6 +1424,50 @@ LogonUserExW(
 }
 
 
+static
+NTSTATUS
+GetTokenLogonSid(
+    _In_ HANDLE TokenHandle,
+    _Out_ PSID *LogonSid)
+{
+    PTOKEN_GROUPS Groups;
+    ULONG Length = 0;
+    ULONG Index;
+    NTSTATUS Status;
+
+    *LogonSid = NULL;
+
+    Status = NtQueryInformationToken(TokenHandle, TokenGroups, NULL, 0, &Length);
+    if (Status != STATUS_BUFFER_TOO_SMALL)
+        return NT_SUCCESS(Status) ? STATUS_NOT_FOUND : Status;
+
+    Groups = RtlAllocateHeap(RtlGetProcessHeap(), 0, Length);
+    if (Groups == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    Status = NtQueryInformationToken(TokenHandle, TokenGroups, Groups, Length, &Length);
+    if (NT_SUCCESS(Status))
+    {
+        Status = STATUS_NOT_FOUND;
+        for (Index = 0; Index < Groups->GroupCount; Index++)
+        {
+            if ((Groups->Groups[Index].Attributes & SE_GROUP_LOGON_ID) == SE_GROUP_LOGON_ID)
+            {
+                Length = RtlLengthSid(Groups->Groups[Index].Sid);
+                *LogonSid = RtlAllocateHeap(RtlGetProcessHeap(), 0, Length);
+                Status = (*LogonSid != NULL) ?
+                         RtlCopySid(Length, *LogonSid, Groups->Groups[Index].Sid) :
+                         STATUS_INSUFFICIENT_RESOURCES;
+                break;
+            }
+        }
+    }
+
+    RtlFreeHeap(RtlGetProcessHeap(), 0, Groups);
+    return Status;
+}
+
+
 /*
  * @implemented
  */
@@ -1561,67 +1624,70 @@ LogonUserExExW(
                       Password.Buffer,
                       Password.MaximumLength);
 
-    /* Create the Logon SID */
-    AllocateLocallyUniqueId(&LogonId);
-    Status = RtlAllocateAndInitializeSid(&SystemAuthority,
-                                         SECURITY_LOGON_IDS_RID_COUNT,
-                                         SECURITY_LOGON_IDS_RID,
-                                         LogonId.HighPart,
-                                         LogonId.LowPart,
-                                         SECURITY_NULL_RID,
-                                         SECURITY_NULL_RID,
-                                         SECURITY_NULL_RID,
-                                         SECURITY_NULL_RID,
-                                         SECURITY_NULL_RID,
-                                         &LogonSid);
-    if (!NT_SUCCESS(Status))
-        goto done;
-
-    /* Create the Local SID */
-    Status = RtlAllocateAndInitializeSid(&LocalAuthority,
-                                         1,
-                                         SECURITY_LOCAL_RID,
-                                         SECURITY_NULL_RID,
-                                         SECURITY_NULL_RID,
-                                         SECURITY_NULL_RID,
-                                         SECURITY_NULL_RID,
-                                         SECURITY_NULL_RID,
-                                         SECURITY_NULL_RID,
-                                         SECURITY_NULL_RID,
-                                         &LocalSid);
-    if (!NT_SUCCESS(Status))
-        goto done;
-
-    /* Allocate and set the token groups */
-    TokenGroups = RtlAllocateHeap(RtlGetProcessHeap(),
-                                  HEAP_ZERO_MEMORY,
-                                  sizeof(TOKEN_GROUPS) + ((2 + ((pTokenGroups != NULL) ? pTokenGroups->GroupCount : 0) - ANYSIZE_ARRAY) * sizeof(SID_AND_ATTRIBUTES)));
-    if (TokenGroups == NULL)
+    if (LsaHandleTrusted)
     {
-        Status = STATUS_INSUFFICIENT_RESOURCES;
-        goto done;
-    }
+        /* Create the Logon SID */
+        AllocateLocallyUniqueId(&LogonId);
+        Status = RtlAllocateAndInitializeSid(&SystemAuthority,
+                                             SECURITY_LOGON_IDS_RID_COUNT,
+                                             SECURITY_LOGON_IDS_RID,
+                                             LogonId.HighPart,
+                                             LogonId.LowPart,
+                                             SECURITY_NULL_RID,
+                                             SECURITY_NULL_RID,
+                                             SECURITY_NULL_RID,
+                                             SECURITY_NULL_RID,
+                                             SECURITY_NULL_RID,
+                                             &LogonSid);
+        if (!NT_SUCCESS(Status))
+            goto done;
 
-    TokenGroups->GroupCount = 2;
-    Groups = TokenGroups->Groups;
-    Groups[0].Sid = LogonSid;
-    Groups[0].Attributes = SE_GROUP_MANDATORY | SE_GROUP_ENABLED |
-                           SE_GROUP_ENABLED_BY_DEFAULT | SE_GROUP_LOGON_ID;
-    Groups[1].Sid = LocalSid;
-    Groups[1].Attributes = SE_GROUP_MANDATORY | SE_GROUP_ENABLED |
-                           SE_GROUP_ENABLED_BY_DEFAULT;
+        /* Create the Local SID */
+        Status = RtlAllocateAndInitializeSid(&LocalAuthority,
+                                             1,
+                                             SECURITY_LOCAL_RID,
+                                             SECURITY_NULL_RID,
+                                             SECURITY_NULL_RID,
+                                             SECURITY_NULL_RID,
+                                             SECURITY_NULL_RID,
+                                             SECURITY_NULL_RID,
+                                             SECURITY_NULL_RID,
+                                             SECURITY_NULL_RID,
+                                             &LocalSid);
+        if (!NT_SUCCESS(Status))
+            goto done;
 
-    /* Append the caller-supplied groups, if any */
-    if (pTokenGroups != NULL)
-    {
-        ULONG GroupIndex;
-
-        for (GroupIndex = 0; GroupIndex < pTokenGroups->GroupCount; GroupIndex++)
+        /* Allocate and set the token groups */
+        TokenGroups = RtlAllocateHeap(RtlGetProcessHeap(),
+                                      HEAP_ZERO_MEMORY,
+                                      sizeof(TOKEN_GROUPS) + ((2 + ((pTokenGroups != NULL) ? pTokenGroups->GroupCount : 0) - ANYSIZE_ARRAY) * sizeof(SID_AND_ATTRIBUTES)));
+        if (TokenGroups == NULL)
         {
-            Groups[2 + GroupIndex].Sid = pTokenGroups->Groups[GroupIndex].Sid;
-            Groups[2 + GroupIndex].Attributes = pTokenGroups->Groups[GroupIndex].Attributes;
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+            goto done;
         }
-        TokenGroups->GroupCount += pTokenGroups->GroupCount;
+
+        TokenGroups->GroupCount = 2;
+        Groups = TokenGroups->Groups;
+        Groups[0].Sid = LogonSid;
+        Groups[0].Attributes = SE_GROUP_MANDATORY | SE_GROUP_ENABLED |
+                               SE_GROUP_ENABLED_BY_DEFAULT | SE_GROUP_LOGON_ID;
+        Groups[1].Sid = LocalSid;
+        Groups[1].Attributes = SE_GROUP_MANDATORY | SE_GROUP_ENABLED |
+                               SE_GROUP_ENABLED_BY_DEFAULT;
+
+        /* Append the caller-supplied groups, if any */
+        if (pTokenGroups != NULL)
+        {
+            ULONG GroupIndex;
+
+            for (GroupIndex = 0; GroupIndex < pTokenGroups->GroupCount; GroupIndex++)
+            {
+                Groups[2 + GroupIndex].Sid = pTokenGroups->Groups[GroupIndex].Sid;
+                Groups[2 + GroupIndex].Attributes = pTokenGroups->Groups[GroupIndex].Attributes;
+            }
+            TokenGroups->GroupCount += pTokenGroups->GroupCount;
+        }
     }
 
     /* Set the token source */
@@ -1636,7 +1702,7 @@ LogonUserExExW(
                           AuthenticationPackage,
                           (PVOID)AuthInfo,
                           AuthInfoLength,
-                          TokenGroups,
+                          LsaHandleTrusted ? TokenGroups : pTokenGroups,
                           &TokenSource,
                           (PVOID*)&ProfileBuffer,
                           &ProfileBufferLength,
@@ -1648,6 +1714,13 @@ LogonUserExExW(
     {
         ERR("LsaLogonUser failed (Status 0x%08lx)\n", Status);
         goto done;
+    }
+
+    if (ppLogonSid != NULL && LogonSid == NULL)
+    {
+        Status = GetTokenLogonSid(TokenHandle, &LogonSid);
+        if (!NT_SUCCESS(Status))
+            goto done;
     }
 
     if (ProfileBuffer != NULL)

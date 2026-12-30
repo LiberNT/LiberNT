@@ -10,6 +10,8 @@
 
 #include "cmlib.h"
 
+C_ASSERT(PAGE_SIZE == sizeof(HBASE_BLOCK));
+
 #ifndef REG_BINARY
 #define REG_BINARY 3
 #endif

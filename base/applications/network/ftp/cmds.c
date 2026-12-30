@@ -61,7 +61,7 @@ void setpeer(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(to) ");
 		(void) fflush(stdout);
-		(void) gets(&line[strlen(line)]);
+		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -291,7 +291,7 @@ void put(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(local-file) ");
 		(void) fflush(stdout);
-		(void) gets(&line[strlen(line)]);
+		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -307,7 +307,7 @@ usage:
 		(void) strcat(line, " ");
 		printf("(remote-file) ");
 		(void) fflush(stdout);
-		(void) gets(&line[strlen(line)]);
+		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -352,7 +352,7 @@ void mput(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(local-files) ");
 		(void) fflush(stdout);
-		(void) gets(&line[strlen(line)]);
+		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -488,7 +488,8 @@ void get(int argc, const char *argv[])
 int getit(int argc, const char *argv[], int restartit, const char *mode)
 {
 	int loc = 0;
-	const char *oldargv1, *oldargv2;
+	const char *oldargv1, *oldargv2, *locfile;
+	char tmpbuf[MAXPATHLEN];
 
 	if (argc == 2) {
 		argc++;
@@ -499,7 +500,7 @@ int getit(int argc, const char *argv[], int restartit, const char *mode)
 		(void) strcat(line, " ");
 		printf("(remote-file) ");
 		(void) fflush(stdout);
-		(void) gets(&line[strlen(line)]);
+		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -515,7 +516,7 @@ usage:
 		(void) strcat(line, " ");
 		printf("(local-file) ");
 		(void) fflush(stdout);
-		(void) gets(&line[strlen(line)]);
+		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -528,9 +529,10 @@ usage:
 		code = -1;
 		return (0);
 	}
+	locfile = argv[2];
 	if (loc && mcase) {
 		const char *tp = argv[1];
-        char *tp2, tmpbuf[MAXPATHLEN];
+		char *tp2;
 
 		while (*tp && !islower(*tp)) {
 			tp++;
@@ -545,21 +547,21 @@ usage:
 				tp++;
 				tp2++;
 			}
-			argv[2] = tmpbuf;
+			locfile = tmpbuf;
 		}
 	}
 	if (loc && ntflag)
-		argv[2] = dotrans(argv[2]);
+		locfile = dotrans(locfile);
 	if (loc && mapflag)
-		argv[2] = domap(argv[2]);
+		locfile = domap(locfile);
 	if (restartit) {
 		struct stat stbuf;
 		int ret;
 
-		ret = stat(argv[2], &stbuf);
+		ret = stat(locfile, &stbuf);
 		if (restartit == 1) {
 			if (ret < 0) {
-				perror(argv[2]);
+				perror(locfile);
 				return (0);
 			}
 			restart_point = stbuf.st_size;
@@ -607,8 +609,8 @@ usage:
 		}
 	}
 
-	recvrequest("RETR", argv[2], argv[1], mode,
-	    argv[1] != oldargv1 || argv[2] != oldargv2);
+	recvrequest("RETR", locfile, argv[1], mode,
+	    argv[1] != oldargv1 || locfile != oldargv2);
 	restart_point = 0;
 	return (0);
 }
@@ -637,11 +639,43 @@ mabort()
 #endif
 
 /*
+ * Take the file name out of a name that the server sent.
+ */
+static const char *
+localname(const char *name)
+{
+	static const char *devices[] = { "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "CLOCK$" };
+	const char *cp;
+	size_t i, len;
+
+	for (cp = name; *cp; cp++) {
+		if (*cp == '/' || *cp == '\\' || *cp == ':')
+			name = cp + 1;
+		else if ((unsigned char)*cp < ' ' || strchr("|<>\"*?", *cp))
+			return (NULL);
+	}
+	len = cp - name;
+	if (len == 0 || name[len - 1] == '.' || name[len - 1] == ' ' || !strcmp(name, "-"))
+		return (NULL);
+	len = strcspn(name, ".");
+	while (len && name[len - 1] == ' ')
+		len--;
+	for (i = 0; i < sizeof(devices) / sizeof(devices[0]); i++) {
+		if (len == strlen(devices[i]) && !_strnicmp(name, devices[i], len))
+			return (NULL);
+	}
+	if (len == 4 && isdigit((unsigned char)name[3]) &&
+	    (!_strnicmp(name, "COM", 3) || !_strnicmp(name, "LPT", 3)))
+		return (NULL);
+	return (name);
+}
+
+/*
  * Get multiple files.
  */
 void mget(int argc, const char *argv[])
 {
-	const char *cp, *tp;
+	const char *cp, *tp, *first;
     char *tp2, tmpbuf[MAXPATHLEN];
 	int ointer;
 	extern jmp_buf jabort;
@@ -650,7 +684,7 @@ void mget(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(remote-files) ");
 		(void) fflush(stdout);
-		(void) gets(&line[strlen(line)]);
+		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -671,13 +705,18 @@ void mget(int argc, const char *argv[])
 			continue;
 		}
 		if (mflag && confirm(argv[0], cp)) {
-			tp = cp;
+			tp = first = doglob ? localname(cp) : cp;
+			if (tp == NULL) {
+				printf("%s: not a local file name, skipped\n", cp);
+				(void) fflush(stdout);
+				continue;
+			}
 			if (mcase) {
 				while (*tp && !islower(*tp)) {
 					tp++;
 				}
 				if (!*tp) {
-					tp = cp;
+					tp = first;
 					tp2 = tmpbuf;
 					while ((*tp2 = *tp)) {
 						if (isupper(*tp2)) {
@@ -764,13 +803,19 @@ remglob(const char *argv[], int doswitch)
 			return (NULL);
 		}
 	}
-	if (fgets(buf, sizeof (buf), ftemp) == NULL) {
-		(void) fclose(ftemp), ftemp = NULL;
-		return (NULL);
+	for (;;) {
+		if (fgets(buf, sizeof (buf), ftemp) == NULL) {
+			(void) fclose(ftemp), ftemp = NULL;
+			return (NULL);
+		}
+		if ((terminator = index(buf, '\n')) != NULL)
+			*terminator = '\0';
+		for (cp = buf; *cp && (unsigned char)*cp >= ' '; cp++);
+		if (!*cp)
+			return (buf);
+		printf("skipped a file whose name has control characters\n");
+		(void) fflush(stdout);
 	}
-	if ((terminator = index(buf, '\n')) != NULL)
-		*terminator = '\0';
-	return (buf);
 }
 
 static const char *
@@ -969,7 +1014,7 @@ void cd(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(remote-directory) ");
 		(void) fflush(stdout);
-		(void) gets(&line[strlen(line)]);
+		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -1029,7 +1074,7 @@ void delete(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(remote-file) ");
 		(void) fflush(stdout);
-		(void) gets(&line[strlen(line)]);
+		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -1056,7 +1101,7 @@ void mdelete(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(remote-files) ");
 		(void) fflush(stdout);
-		(void) gets(&line[strlen(line)]);
+		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -1102,7 +1147,7 @@ void renamefile(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(from-name) ");
 		(void) fflush(stdout);
-		(void) gets(&line[strlen(line)]);
+		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -1118,7 +1163,7 @@ usage:
 		(void) strcat(line, " ");
 		printf("(to-name) ");
 		(void) fflush(stdout);
-		(void) gets(&line[strlen(line)]);
+		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -1176,7 +1221,7 @@ void mls(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(remote-files) ");
 		(void) fflush(stdout);
-		(void) gets(&line[strlen(line)]);
+		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -1185,7 +1230,7 @@ void mls(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(local-file) ");
 		(void) fflush(stdout);
-		(void) gets(&line[strlen(line)]);
+		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -1350,13 +1395,14 @@ void shell(int argc, const char *argv[])
 void user(int argc, const char *argv[])
 {
 	char acct[80];
+	const char *acctarg;
 	int n, aflag = 0;
 
 	if (argc < 2) {
 		(void) strcat(line, " ");
 		printf("(username) ");
 		(void) fflush(stdout);
-		(void) gets(&line[strlen(line)]);
+		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -1379,9 +1425,11 @@ void user(int argc, const char *argv[])
 			(void) fflush(stdout);
 			(void) fgets(acct, sizeof(acct) - 1, stdin);
 			acct[strlen(acct) - 1] = '\0';
-			argv[3] = acct; argc++;
+			acctarg = acct;
+		} else {
+			acctarg = argv[3];
 		}
-		n = command("ACCT %s", argv[3]);
+		n = command("ACCT %s", acctarg);
 		aflag++;
 	}
 	if (n != COMPLETE) {
@@ -1424,7 +1472,7 @@ void makedir(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(directory-name) ");
 		(void) fflush(stdout);
-		(void) gets(&line[strlen(line)]);
+		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -1454,7 +1502,7 @@ void removedir(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(directory-name) ");
 		(void) fflush(stdout);
-		(void) gets(&line[strlen(line)]);
+		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -1486,7 +1534,7 @@ void quote(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(command line to send) ");
 		(void) fflush(stdout);
-		(void) gets(&line[strlen(line)]);
+		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -1502,7 +1550,7 @@ void quote(int argc, const char *argv[])
 		(void) strcat(buf, " ");
 		(void) strcat(buf, argv[i]);
 	}
-	if (command(buf) == PRELIM) {
+	if (command("%s", buf) == PRELIM) {
 		while (getreply(0) == PRELIM);
 	}
 }
@@ -1521,7 +1569,7 @@ void site(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(arguments to SITE command) ");
 		(void) fflush(stdout);
-		(void) gets(&line[strlen(line)]);
+		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -1538,7 +1586,7 @@ void site(int argc, const char *argv[])
 		(void) strcat(buf, " ");
 		(void) strcat(buf, argv[i]);
 	}
-	if (command(buf) == PRELIM) {
+	if (command("%s", buf) == PRELIM) {
 		while (getreply(0) == PRELIM);
 	}
 }
@@ -1555,7 +1603,7 @@ void do_chmod(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(mode and file-name) ");
 		(void) fflush(stdout);
-		(void) gets(&line[strlen(line)]);
+		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -1636,12 +1684,15 @@ void disconnect(int argc, const char *argv[])
 int confirm(const char *cmd, const char *file)
 {
 	char line[BUFSIZ];
+	FTP_INPUT_STATUS status;
 
 	if (!interactive)
 		return (1);
 	printf("%s %s? ", cmd, file);
 	(void) fflush(stdout);
-	(void) gets(line);
+	status = ftp_gets(line, sizeof(line));
+	if (status != FTP_INPUT_LINE)
+		return (0);
 	return (*line != 'n' && *line != 'N');
 }
 
@@ -1741,7 +1792,7 @@ void doproxy(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(command) ");
 		(void) fflush(stdout);
-		(void) gets(&line[strlen(line)]);
+		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -1884,7 +1935,7 @@ void setnmap(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(mapout) ");
 		(void) fflush(stdout);
-		(void) gets(&line[strlen(line)]);
+		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -1907,6 +1958,13 @@ void setnmap(int argc, const char *argv[])
 	(void) strncpy(mapin, altarg, MAXPATHLEN - 1);
 	while (*++cp == ' ');
 	(void) strncpy(mapout, cp, MAXPATHLEN - 1);
+}
+
+static void
+addchar(char **cpp, const char *end, char c)
+{
+	if (*cpp < end)
+		*(*cpp)++ = c;
 }
 
 const char *
@@ -1967,7 +2025,7 @@ domap(const char *name)
 		switch (*cp2) {
 			case '\\':
 				if (*(cp2 + 1)) {
-					*cpn++ = *++cp2;
+					addchar(&cpn, new + sizeof(new) - 1, *++cp2);
 				}
 				break;
 			case '[':
@@ -1977,7 +2035,7 @@ LOOP:
 						const char *cp3 = name;
 
 						while (*cp3) {
-							*cpn++ = *cp3++;
+							addchar(&cpn, new + sizeof(new) - 1, *cp3++);
 						}
 						match = 1;
 					}
@@ -1985,7 +2043,7 @@ LOOP:
 						const char *cp3 = tp[toknum];
 
 						while (cp3 != te[toknum]) {
-							*cpn++ = *cp3++;
+							addchar(&cpn, new + sizeof(new) - 1, *cp3++);
 						}
 						match = 1;
 					}
@@ -2002,7 +2060,7 @@ LOOP:
 							   const char *cp3 = name;
 
 							   while (*cp3) {
-								*cpn++ = *cp3++;
+								addchar(&cpn, new + sizeof(new) - 1, *cp3++);
 							   }
 							}
 							else if (toks[toknum =
@@ -2011,12 +2069,12 @@ LOOP:
 
 							   while (cp3 !=
 								  te[toknum]) {
-								*cpn++ = *cp3++;
+								addchar(&cpn, new + sizeof(new) - 1, *cp3++);
 							   }
 							}
 						}
 						else if (*cp2) {
-							*cpn++ = *cp2++;
+							addchar(&cpn, new + sizeof(new) - 1, *cp2++);
 						}
 					}
 					if (!*cp2) {
@@ -2056,24 +2114,29 @@ LOOP:
 						const char *cp3 = name;
 
 						while (*cp3) {
-							*cpn++ = *cp3++;
+							addchar(&cpn, new + sizeof(new) - 1, *cp3++);
 						}
 					}
 					else if (toks[toknum = *cp2 - '1']) {
 						const char *cp3 = tp[toknum];
 
 						while (cp3 != te[toknum]) {
-							*cpn++ = *cp3++;
+							addchar(&cpn, new + sizeof(new) - 1, *cp3++);
 						}
 					}
 					break;
 				}
 				/* intentional drop through */
 			default:
-				*cpn++ = *cp2;
+				addchar(&cpn, new + sizeof(new) - 1, *cp2);
 				break;
 		}
 		cp2++;
+	}
+	if (cpn == new + sizeof(new) - 1) {
+		printf("nmap: the name is too long\n");
+		(void) fflush(stdout);
+		return(name);
 	}
 	*cpn = '\0';
 	if (!*new) {
@@ -2144,7 +2207,7 @@ void macdef(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(macro name) ");
 		(void) fflush(stdout);
-		(void) gets(&line[strlen(line)]);
+		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -2211,7 +2274,7 @@ void sizecmd(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(filename) ");
 		(void) fflush(stdout);
-		(void) gets(&line[strlen(line)]);
+		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;
@@ -2236,7 +2299,7 @@ void modtime(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(filename) ");
 		(void) fflush(stdout);
-		(void) gets(&line[strlen(line)]);
+		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;

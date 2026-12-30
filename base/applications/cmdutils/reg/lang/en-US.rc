@@ -5,7 +5,8 @@ STRINGTABLE
     STRING_USAGE, "Usage:\n\
   REG [operation] [parameters]\n\n\
 Supported operations:\n\
-  ADD | COPY | DELETE | EXPORT | IMPORT | QUERY\n\n\
+  ADD | COPY | DELETE | EXPORT | IMPORT | LOAD |\n\
+  QUERY | UNLOAD\n\n\
 For help on a specific operation, type:\n\
   REG [operation] /?\n\n"
 
@@ -178,4 +179,29 @@ For help on a specific operation, type:\n\
 
     STRING_COPY_SRC_DEST_SAME, "reg: The source and destination keys cannot be the same\n"
     STRING_COPY_CONFIRM, "The value '%1\\%2' already exists in the destination key. Do you want to overwrite it?"
+
+    STRING_LOAD_USAGE, "REG LOAD <key> <file>\n\n\
+  Loads a registry hive from a file into a new key.\n\n\
+  <key>\n\
+     The registry key to create for the hive.\n\n\
+     Format: ROOT\\Subkey\n\n\
+     ROOT: A predefined registry key. This must be one of the following:\n\n\
+         HKEY_LOCAL_MACHINE  | HKLM\n\
+         HKEY_USERS          | HKU\n\n\
+     Subkey: The name of a key directly under the given ROOT key.\n\n\
+  <file>\n\
+     The name and path of the hive file. If it does not exist, an empty\n\
+     hive is created.\n\n"
+
+    STRING_UNLOAD_USAGE, "REG UNLOAD <key>\n\n\
+  Unloads a registry hive that was loaded with REG LOAD.\n\n\
+  <key>\n\
+     The registry key the hive was loaded into.\n\n\
+     Format: ROOT\\Subkey\n\n\
+     ROOT: A predefined registry key. This must be one of the following:\n\n\
+         HKEY_LOCAL_MACHINE  | HKLM\n\
+         HKEY_USERS          | HKU\n\n\
+     Subkey: The name of a key directly under the given ROOT key.\n\n"
+
+    STRING_HIVE_ROOT, "reg: Hives can only be loaded under HKEY_LOCAL_MACHINE or HKEY_USERS\n"
 }

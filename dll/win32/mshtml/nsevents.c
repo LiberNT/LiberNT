@@ -333,7 +333,7 @@ static nsresult handle_load(HTMLDocumentNode *doc, nsIDOMEvent *event)
     if(!is_detached_window(doc->window))
         set_ready_state(doc->window->base.outer_window, READYSTATE_COMPLETE);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(!doc_obj && doc->doc_obj && doc->doc_obj->doc_object_service && !is_detached_window(doc->window) &&
        doc->window->base.outer_window->parent && !(doc->window->base.outer_window->load_flags & BINDING_REFRESH)) {
         HTMLDocumentObj *top_doc = doc->doc_obj;
@@ -357,7 +357,7 @@ static nsresult handle_load(HTMLDocumentNode *doc, nsIDOMEvent *event)
             IDocObjectService_FireDocumentComplete(doc_obj->doc_object_service,
                     &doc->window->base.outer_window->base.IHTMLWindow2_iface, 0);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if(doc_obj->doc_object_service && !is_detached_window(doc->window)) {
             IHTMLElement *active = NULL;
 

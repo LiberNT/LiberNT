@@ -1,0 +1,90 @@
+; PROJECT:     LiberNT XInput HID filter
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; PURPOSE:     Bluetooth gamepads that XInput reads
+; COPYRIGHT:   Copyright 2026 LiberNT
+
+[Version]
+Signature = "$Windows NT$"
+Class = HIDClass
+ClassGUID = {745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+Provider = %LiberNT%
+DriverVer = 12/27/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[Manufacturer]
+%StdMfg% = StdMfg
+
+[StdMfg]
+%Classic.DeviceDesc% = Classic_Inst,BTHENUM\{00001124-0000-1000-8000-00805f9b34fb}_VID&0002045e_PID&02e0
+%Classic.DeviceDesc% = Classic_Inst,BTHENUM\{00001124-0000-1000-8000-00805f9b34fb}_VID&0002045e_PID&02fd
+%Classic.DeviceDesc% = Classic_Inst,BTHENUM\{00001124-0000-1000-8000-00805f9b34fb}_VID&0002045e_PID&0b02
+%Classic.DeviceDesc% = Classic_Inst,BTHENUM\{00001124-0000-1000-8000-00805f9b34fb}_VID&0002045e_PID&0b05
+%Classic.DeviceDesc% = Classic_Inst,BTHENUM\{00001124-0000-1000-8000-00805f9b34fb}_VID&0002045e_PID&0b0c
+%Classic.DeviceDesc% = Classic_Inst,BTHENUM\{00001124-0000-1000-8000-00805f9b34fb}_VID&0002045e_PID&0b28
+%Classic.DeviceDesc% = Classic_Inst,BTHENUM\{00001124-0000-1000-8000-00805f9b34fb}_VID&0002045e_PID&0b29
+%Classic.DeviceDesc% = Classic_Inst,BTHENUM\{00001124-0000-1000-8000-00805f9b34fb}_VID&0002045e_PID&0b2a
+%Classic.DeviceDesc% = Classic_Inst,BTHENUM\{00001124-0000-1000-8000-00805f9b34fb}_VID&0002045e_PID&0b2b
+%Classic.DeviceDesc% = Classic_Inst,BTHENUM\{00001124-0000-1000-8000-00805f9b34fb}_VID&0002045e_PID&0b2c
+%Classic.DeviceDesc% = Classic_Inst,BTHENUM\{00001124-0000-1000-8000-00805f9b34fb}_VID&0002045e_PID&0b2d
+%Classic.DeviceDesc% = Classic_Inst,BTHENUM\{00001124-0000-1000-8000-00805f9b34fb}_VID&0002045e_PID&0b2e
+%Classic.DeviceDesc% = Classic_Inst,BTHENUM\{00001124-0000-1000-8000-00805f9b34fb}_VID&0002045e_PID&0b2f
+%LowEnergy.DeviceDesc% = LowEnergy_Inst,BTHLEDevice\{00001812-0000-1000-8000-00805f9b34fb}_Dev_VID&02045e_PID&0b13
+%LowEnergy.DeviceDesc% = LowEnergy_Inst,BTHLEDevice\{00001812-0000-1000-8000-00805f9b34fb}_Dev_VID&02045e_PID&0b20
+%LowEnergy.DeviceDesc% = LowEnergy_Inst,BTHLEDevice\{00001812-0000-1000-8000-00805f9b34fb}_Dev_VID&02045e_PID&0b21
+%LowEnergy.DeviceDesc% = LowEnergy_Inst,BTHLEDevice\{00001812-0000-1000-8000-00805f9b34fb}_Dev_VID&02045e_PID&0b22
+%LowEnergy.DeviceDesc% = LowEnergy_Inst,BTHLEDevice\{00001812-0000-1000-8000-00805f9b34fb}_Dev_VID&02045e_PID&0b23
+%LowEnergy.DeviceDesc% = LowEnergy_Inst,BTHLEDevice\{00001812-0000-1000-8000-00805f9b34fb}_Dev_VID&02045e_PID&0b24
+%LowEnergy.DeviceDesc% = LowEnergy_Inst,BTHLEDevice\{00001812-0000-1000-8000-00805f9b34fb}_Dev_VID&02045e_PID&0b25
+%LowEnergy.DeviceDesc% = LowEnergy_Inst,BTHLEDevice\{00001812-0000-1000-8000-00805f9b34fb}_Dev_VID&02045e_PID&0b26
+%LowEnergy.DeviceDesc% = LowEnergy_Inst,BTHLEDevice\{00001812-0000-1000-8000-00805f9b34fb}_Dev_VID&02045e_PID&0b27
+
+[Classic_Inst.NT]
+Include = hidbth.inf
+Needs = HidBth_Inst.NT
+CopyFiles = XInputHid_CopyFiles
+
+[Classic_Inst.NT.HW]
+AddReg = XInputHid_AddReg
+
+[Classic_Inst.NT.Services]
+Include = hidbth.inf
+Needs = HidBth_Inst.NT.Services
+AddService = xinputhid,,XInputHid_Service
+
+[LowEnergy_Inst.NT]
+Include = hidbthle.inf
+Needs = HidBthLE_Inst.NT
+CopyFiles = XInputHid_CopyFiles
+
+[LowEnergy_Inst.NT.HW]
+Include = hidbthle.inf
+Needs = HidBthLE_Inst.NT.HW
+AddReg = XInputHid_AddReg
+
+[LowEnergy_Inst.NT.Services]
+Include = hidbthle.inf
+Needs = HidBthLE_Inst.NT.Services
+AddService = xinputhid,,XInputHid_Service
+
+[XInputHid_CopyFiles]
+xinputhid.sys
+
+[XInputHid_AddReg]
+HKR,,"LowerFilters",0x00010008,"xinputhid"
+
+[XInputHid_Service]
+DisplayName = %XInputHid.ServiceDesc%
+ServiceType = 1
+StartType = 3
+ErrorControl = 1
+ServiceBinary = %12%\xinputhid.sys
+LoadOrderGroup = Base
+
+[Strings]
+LiberNT = "LiberNT Project"
+StdMfg = "(Standard system devices)"
+Classic.DeviceDesc = "Bluetooth XInput compatible input device"
+LowEnergy.DeviceDesc = "Bluetooth LE XInput compatible input device"
+XInputHid.ServiceDesc = "XInput HID Filter Driver"

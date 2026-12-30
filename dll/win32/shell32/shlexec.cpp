@@ -1723,6 +1723,7 @@ static HRESULT shellex_run_context_menu_default(IShellExtInit *obj,
     ici.lpVerb = MAKEINTRESOURCEA(def);
     ici.hwnd = sei->hwnd;
     ici.lpParametersW = sei->lpParameters;
+    SeeMonitorToCmicPoint(sei, &ici);
 
     r = cm->InvokeCommand((LPCMINVOKECOMMANDINFO)&ici);
 
@@ -1844,6 +1845,7 @@ static HRESULT ShellExecute_ContextMenuVerb(LPSHELLEXECUTEINFOW sei)
     ici.hIcon = sei->hIcon;
     if (ici.fMask & (CMIC_MASK_HASLINKNAME | CMIC_MASK_HASTITLE))
         ici.lpTitleW = sei->lpClass;
+    SeeMonitorToCmicPoint(sei, &ici);
 
     enum { idFirst = 1, idLast = 0x7fff };
     HMENU hMenu = CreatePopupMenu();
@@ -2000,6 +2002,16 @@ static LONG ShellExecute_FromContextMenuHandlers( LPSHELLEXECUTEINFOW sei )
                 hr = shellex_load_object_and_run(hkey, &guid, sei);
                 if (SUCCEEDED(hr))
                     break;
+                if (hr == HRESULT_FROM_WIN32(ERROR_CANCELLED))
+                {
+                    r = ERROR_CANCELLED;
+                    break;
+                }
+                if (hr == E_ACCESSDENIED && IsEqualGUID(guid, CLSID_ShellLink))
+                {
+                    r = ERROR_ACCESS_DENIED;
+                    break;
+                }
             }
         }
         RegCloseKey(hkeycm);
@@ -2266,6 +2278,13 @@ static UINT_PTR SHELL_execute_url(LPCWSTR lpFile, LPCWSTR wcmd, LPSHELLEXECUTEIN
     if (lProtocolErr != ERROR_SUCCESS)
         return SE_ERR_NOASSOC;
 
+    WCHAR szChoice[MAX_PATH];
+    if (HCR_GetUrlUserChoiceProgIdW(strScheme, szChoice, _countof(szChoice)))
+    {
+        strScheme = szChoice;
+        iSize = strScheme.GetLength();
+    }
+
     /* Looking for ...<protocol>\shell\<lpVerb>\command */
     len = iSize + lstrlenW(L"\\shell\\") + lstrlenW(L"\\command") + 1;
     if (psei->lpVerb && *psei->lpVerb)
@@ -2273,7 +2292,7 @@ static UINT_PTR SHELL_execute_url(LPCWSTR lpFile, LPCWSTR wcmd, LPSHELLEXECUTEIN
     else
         len += lstrlenW(L"open"); // FIXME: Use HCR_GetExecuteCommandW or AssocAPI
     lpstrProtocol.Allocate(len);
-    memcpy(lpstrProtocol, lpFile, iSize * sizeof(WCHAR));
+    memcpy(lpstrProtocol, (LPCWSTR)strScheme, iSize * sizeof(WCHAR));
     lpstrProtocol[iSize] = '\0';
     strcatW(lpstrProtocol, L"\\shell\\");
     strcatW(lpstrProtocol, psei->lpVerb && *psei->lpVerb ? psei->lpVerb : L"open");
@@ -2351,27 +2370,38 @@ static BOOL ShellExecute_ShellLinkWithProcess(LPSHELLEXECUTEINFOW psei)
 
     CComPtr<IPersistFile> file;
     if (FAILED(link->QueryInterface(IID_PPV_ARG(IPersistFile, &file))) ||
-        FAILED(file->Load(psei->lpFile, STGM_READ)))
+        FAILED(file->Load(psei->lpFile, STGM_READ)) ||
+        link->Resolve(psei->hwnd, SLR_NO_UI) != S_OK)
+    {
         return FALSE;
+    }
 
-    WCHAR target[MAX_PATH], args[MAX_PATH * 4], dir[MAX_PATH];
+    WCHAR target[MAX_PATH], args[MAX_PATH * 4], dir[MAX_PATH], expanded[MAX_PATH];
     INT show = SW_SHOWNORMAL;
-    if (FAILED(link->GetPath(target, _countof(target), NULL, SLGP_RAWPATH)) || !target[0])
+    if (FAILED(link->GetPath(target, _countof(target), NULL, 0)) || !target[0])
         return FALSE;
     if (FAILED(link->GetArguments(args, _countof(args))))
         args[0] = UNICODE_NULL;
     if (FAILED(link->GetWorkingDirectory(dir, _countof(dir))))
         dir[0] = UNICODE_NULL;
+    DWORD length = ExpandEnvironmentStringsW(dir, expanded, _countof(expanded));
+    if (length && length <= _countof(expanded))
+        StringCchCopyW(dir, _countof(dir), expanded);
     link->GetShowCmd(&show);
 
     SHELLEXECUTEINFOW sei = { sizeof(sei) };
-    sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_DOENVSUBST |
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS |
                 (psei->fMask & (SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI));
     sei.hwnd = psei->hwnd;
     sei.lpFile = target;
     sei.lpParameters = args[0] ? args : NULL;
     sei.lpDirectory = dir[0] ? dir : NULL;
     sei.nShow = show;
+    if ((psei->fMask & (SEE_MASK_HMONITOR | SEE_MASK_ICON)) == SEE_MASK_HMONITOR)
+    {
+        sei.fMask |= SEE_MASK_HMONITOR;
+        sei.hMonitor = psei->hMonitor;
+    }
     if (!ShellExecuteExW(&sei))
         return FALSE;
 
@@ -2592,6 +2622,12 @@ static BOOL SHELL_execute(LPSHELLEXECUTEINFOW sei, SHELL_ExecuteW32 execfunc)
             return TRUE;
         }
         UINT err = HRESULT_FACILITY(hr) == FACILITY_WIN32 ? HRESULT_CODE(hr) : GetLastError();
+        if (err == ERROR_CANCELLED)
+        {
+            sei->hInstApp = (HINSTANCE)SE_ERR_ACCESSDENIED;
+            SetLastError(ERROR_CANCELLED);
+            return FALSE;
+        }
         SetLastError(err ? err : ERROR_ACCESS_DENIED);
         return ExecuteFailed(retval, *sei, NULL, FALSE) > 32;
     }
@@ -2605,10 +2641,22 @@ static BOOL SHELL_execute(LPSHELLEXECUTEINFOW sei, SHELL_ExecuteW32 execfunc)
         return TRUE;
     }
 
-    if (ERROR_SUCCESS == ShellExecute_FromContextMenuHandlers(&sei_tmp))
+    LONG error = ShellExecute_FromContextMenuHandlers(&sei_tmp);
+    if (error == ERROR_SUCCESS)
     {
         sei->hInstApp = (HINSTANCE) 33;
         return TRUE;
+    }
+    if (error == ERROR_CANCELLED)
+    {
+        sei->hInstApp = (HINSTANCE)SE_ERR_ACCESSDENIED;
+        SetLastError(ERROR_CANCELLED);
+        return FALSE;
+    }
+    if (error == ERROR_ACCESS_DENIED)
+    {
+        SetLastError(ERROR_ACCESS_DENIED);
+        return ExecuteFailed(SE_ERR_ACCESSDENIED, *sei, NULL, FALSE) > 32;
     }
 
     if (sei_tmp.fMask & SEE_MASK_CLASSALL)

@@ -207,10 +207,98 @@ TestGdiDriverWithoutImageLength(VOID)
     ok_eq_pointer(Info.SectionPointer, NULL);
 }
 
+typedef struct _BASIC_MEMORY_PERFORMANCE
+{
+    SIZE_T AvailablePages;
+    SIZE_T CommittedPages;
+    SIZE_T CommitLimit;
+    SIZE_T PeakCommitment;
+} BASIC_MEMORY_PERFORMANCE;
+
+static
+VOID
+TestNativeArchitecture(VOID)
+{
+    SYSTEM_PROCESSOR_INFORMATION Processor;
+    NTSTATUS Status;
+
+    Status = ZwQuerySystemInformation(SystemProcessorInformation, &Processor, sizeof(Processor), NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    ok_eq_uint(SharedUserData->NativeProcessorArchitecture, Processor.ProcessorArchitecture);
+}
+
+static
+VOID
+TestPhysicalPages(VOID)
+{
+    SYSTEM_BASIC_INFORMATION Basic;
+    NTSTATUS Status;
+
+    Status = ZwQuerySystemInformation(SystemBasicInformation, &Basic, sizeof(Basic), NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    ok_eq_ulonglong(SharedUserData->FullNumberOfPhysicalPages, (ULONGLONG)Basic.NumberOfPhysicalPages);
+    ok_eq_ulong(SharedUserData->NumberOfPhysicalPages, Basic.NumberOfPhysicalPages);
+}
+
+static
+VOID
+TestBasicPerformance(VOID)
+{
+    static const ULONG Lengths[] =
+    {
+        0,
+        sizeof(BASIC_MEMORY_PERFORMANCE) - 1,
+        sizeof(BASIC_MEMORY_PERFORMANCE),
+        sizeof(BASIC_MEMORY_PERFORMANCE) + sizeof(ULONG64)
+    };
+    const ULONG64 Guard = 0xccccccccccccccccULL;
+    BASIC_MEMORY_PERFORMANCE Untouched;
+    struct
+    {
+        BASIC_MEMORY_PERFORMANCE Info;
+        ULONG64 Guard;
+    } Buffer;
+    NTSTATUS Status;
+    ULONG Index;
+    ULONG Returned;
+
+    RtlFillMemory(&Untouched, sizeof(Untouched), 0xcc);
+    for (Index = 0; Index < RTL_NUMBER_OF(Lengths); ++Index)
+    {
+        RtlFillMemory(&Buffer, sizeof(Buffer), 0xcc);
+        Returned = 0xdeadbeef;
+        Status = ZwQuerySystemInformation(SystemBasicPerformanceInformation, &Buffer, Lengths[Index], &Returned);
+        ok_eq_ulong(Returned, (ULONG)sizeof(Buffer.Info));
+        ok_eq_ulonglong(Buffer.Guard, Guard);
+        if (Lengths[Index] != sizeof(Buffer.Info))
+        {
+            ok_eq_hex(Status, STATUS_INFO_LENGTH_MISMATCH);
+            ok(RtlEqualMemory(&Buffer.Info, &Untouched, sizeof(Untouched)), "Length %lu changed the output fields\n", Lengths[Index]);
+            continue;
+        }
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (!NT_SUCCESS(Status))
+            continue;
+
+        ok(Buffer.Info.AvailablePages <= SharedUserData->FullNumberOfPhysicalPages, "Available pages exceed the installed memory\n");
+        ok(Buffer.Info.CommitLimit != 0, "The commit limit is zero\n");
+        ok(Buffer.Info.PeakCommitment >= Buffer.Info.CommittedPages, "Peak commitment is below current commitment\n");
+    }
+}
+
 START_TEST(ExSystemInformation)
 {
     TestLogicalProcessorInformation();
     TestPoolCounts();
     TestDeviceCounts();
     TestGdiDriverWithoutImageLength();
+    TestNativeArchitecture();
+    TestPhysicalPages();
+    TestBasicPerformance();
 }

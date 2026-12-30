@@ -60,6 +60,7 @@
 #define CCID_VOLTAGE_1V8                0x04
 
 #define CCID_TRANSFER_TIMEOUT_MS        10000
+#define CCID_INTERRUPT_RETRIES          3
 
 typedef struct _READER_EXTENSION
 {
@@ -77,6 +78,8 @@ typedef struct _READER_EXTENSION
     PUCHAR Command;
     PUCHAR Response;
     PIRP InterruptIrp;
+    PIO_WORKITEM InterruptWork;
+    ULONG InterruptFailures;
     URB InterruptUrb;
     UCHAR InterruptBuffer[8];
     KEVENT InterruptStopped;
@@ -89,6 +92,11 @@ typedef struct _CCID_DEVICE
     PDEVICE_OBJECT LowerDevice;
     PDEVICE_OBJECT Pdo;
     IO_REMOVE_LOCK RemoveLock;
+    PIO_WORKITEM PowerWork;
+    KMUTEX ReaderLock;
+    LIST_ENTRY Held;
+    BOOLEAN Suspended;
+    BOOLEAN WakeFailed;
     UNICODE_STRING InterfaceName;
     volatile LONG OpenCount;
     BOOLEAN Started;
@@ -104,6 +112,14 @@ CcidStartReader(
     _In_ PCCID_DEVICE Device,
     _In_ PUSB_DEVICE_DESCRIPTOR DeviceDescriptor,
     _In_ PUCHAR ClassDescriptor);
+
+VOID
+CcidPauseReader(
+    _Inout_ PREADER_EXTENSION Reader);
+
+VOID
+CcidResumeReader(
+    _Inout_ PREADER_EXTENSION Reader);
 
 VOID
 CcidStopReader(

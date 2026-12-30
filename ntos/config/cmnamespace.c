@@ -648,7 +648,7 @@ CmpCreateLinkNode(
         return STATUS_INVALID_PARAMETER;
     }
 
-    if (Hive != &CmiVolatileHive->Hive) return STATUS_INVALID_PARAMETER;
+    if (Hive != &CmiVolatileHive->Hive) return STATUS_ACCESS_DENIED;
 
     ParentNode = (PCM_KEY_NODE)HvGetCell(Hive, Cell);
     if (ParentNode == NULL) return STATUS_INSUFFICIENT_RESOURCES;
@@ -824,6 +824,7 @@ CmpParseKeyWorker(
     BOOLEAN OpenLink;
     BOOLEAN Last;
     NTSTATUS Status;
+    ULONG Length;
 
     UNREFERENCED_PARAMETER(SecurityQos);
     UNREFERENCED_PARAMETER(ExtendedParameters);
@@ -890,6 +891,12 @@ CmpParseKeyWorker(
                 break;
             }
 
+            if (Create && ParseContext->CreateLink)
+            {
+                Status = STATUS_ACCESS_DENIED;
+                break;
+            }
+
             if (Create) ParseContext->Disposition = REG_OPENED_EXISTING_KEY;
 
             Status = CmpCheckOpenAccess(Current, AccessState, AccessMode, ParseContext);
@@ -947,6 +954,14 @@ CmpParseKeyWorker(
                 break;
             }
 
+            Length = CmpGetNameLength(Current);
+            if (Length > CMP_KEY_PATH_MAX - sizeof(WCHAR) ||
+                Component.Length > CMP_KEY_PATH_MAX - sizeof(WCHAR) - Length)
+            {
+                Status = STATUS_INVALID_PARAMETER;
+                break;
+            }
+
             if (ParseContext->CreateLink)
             {
                 Status = CmpCreateLinkNode(Hive,
@@ -975,6 +990,13 @@ CmpParseKeyWorker(
 
         HvReleaseCell(Hive, Cell);
 
+        /* A hive is only loaded into a key of its own, never over one that exists */
+        if (Last && Create && ParseContext->CreateLink)
+        {
+            Status = STATUS_ACCESS_DENIED;
+            break;
+        }
+
         Child = (PCM_KEY_NODE)HvGetCell(Hive, ChildCell);
         if (Child == NULL)
         {
@@ -996,6 +1018,14 @@ CmpParseKeyWorker(
 
             Hive = NextHive;
             ChildCell = NextCell;
+
+            if (AccessMode != KernelMode &&
+                (CONTAINING_RECORD(Hive, CMHIVE, Hive)->Flags & CMHIVE_FLAG_APPLICATION_HIVE))
+            {
+                HvReleaseCell(Hive, ChildCell);
+                Status = STATUS_ACCESS_DENIED;
+                break;
+            }
         }
 
         if (Last && Create && (ParseContext->CreateOptions & REG_OPTION_CREATE_LINK))

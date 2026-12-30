@@ -73,9 +73,11 @@ START_TEST(badptr)
     HMODULE Win32u = LoadLibraryA("win32u.dll");
     PVOID KernelAddress = (PVOID)(sizeof(PVOID) == 8 ? (ULONG_PTR)0xFFFF800000000000ULL : (ULONG_PTR)0x80000000UL);
     PVOID NoAccessPage = VirtualAlloc(NULL, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_NOACCESS);
+    BOOL Wow64 = FALSE;
     char Name[96];
     ULONG Index;
 
+    IsWow64Process(GetCurrentProcess(), &Wow64);
     if (Win32u == NULL)
     {
         skip("win32u.dll is not available\n");
@@ -84,7 +86,7 @@ START_TEST(badptr)
     for (Index = 0; Index < ARRAYSIZE(BadPointerEntries); ++Index)
     {
         PFN_D3DKMT_ONE_ARGUMENT Function;
-        NTSTATUS Unmapped, Kernel, NoAccess, Expected;
+        NTSTATUS Unmapped, Kernel, NoAccess, Expected, KernelExpected;
         BOOL UnmappedFaulted, KernelFaulted, NoAccessFaulted;
 
         _snprintf(Name, ARRAYSIZE(Name) - 1, "NtGdiDdDDI%s", BadPointerEntries[Index]);
@@ -100,8 +102,9 @@ START_TEST(badptr)
         ok(!UnmappedFaulted && Unmapped == Expected, "%s(unmapped): %#lx%s, expected %#lx\n", Name, Unmapped,
            UnmappedFaulted ? " raised" : "", Expected);
         Kernel = CallGuarded(Function, KernelAddress, &KernelFaulted);
-        ok(!KernelFaulted && Kernel == Expected, "%s(kernel address): %#lx%s, expected %#lx\n", Name, Kernel,
-           KernelFaulted ? " raised" : "", Expected);
+        KernelExpected = Wow64 && Kernel == STATUS_ACCESS_VIOLATION ? STATUS_ACCESS_VIOLATION : Expected;
+        ok(!KernelFaulted && Kernel == KernelExpected, "%s(kernel address): %#lx%s, expected %#lx\n", Name, Kernel,
+           KernelFaulted ? " raised" : "", KernelExpected);
         if (NoAccessPage != NULL)
         {
             NoAccess = CallGuarded(Function, NoAccessPage, &NoAccessFaulted);

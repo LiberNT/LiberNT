@@ -224,6 +224,34 @@ ExpSystemErrorHandler(
                  0);
 }
 
+static
+BOOLEAN
+ExpThreadModeHidesHardErrors(VOID)
+{
+    PTEB Teb = PsGetCurrentThreadTeb();
+    ULONG Mode;
+
+    PAGED_CODE();
+
+    if (Teb == NULL || KeIsAttachedProcess())
+    {
+        return FALSE;
+    }
+
+    _SEH2_TRY
+    {
+        ProbeForRead(&Teb->HardErrorMode, sizeof(ULONG), sizeof(ULONG));
+        Mode = Teb->HardErrorMode;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+
+    return (Mode & RTL_SEM_FAILCRITICALERRORS) != 0;
+}
+
 /*
  * Carries a hard error to whoever is listening for them, and waits for the
  * answer. Nothing listening, or a caller that cannot wait, means the error is
@@ -243,6 +271,8 @@ ExpRaiseHardError(
     PETHREAD Thread = PsGetCurrentThread();
     HARDERROR_MSG Message;
     SIZE_T BufferLength = sizeof(Message);
+    ULONG Flags = ALPC_MSGFLG_SYNC_REQUEST;
+    PVOID ErrorPort;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -273,7 +303,8 @@ ExpRaiseHardError(
      */
     if (Thread->HardErrorsAreDisabled ||
         (!(Process->DefaultHardErrorProcessing & SEM_FAILCRITICALERRORS) &&
-         !(ErrorStatus & HARDERROR_OVERRIDE_ERRORMODE)))
+         !(ErrorStatus & HARDERROR_OVERRIDE_ERRORMODE)) ||
+        ExpThreadModeHidesHardErrors())
     {
         *Response = ResponseReturnToCaller;
         return STATUS_SUCCESS;
@@ -286,8 +317,17 @@ ExpRaiseHardError(
      * raised by the listening process itself, has nowhere to go but the
      * debugger.
      */
-    if (!ExReadyForErrors || (ExpDefaultErrorPort == NULL) ||
-        (Process == ExpDefaultErrorPortProcess))
+    ErrorPort = NULL;
+    if (ExReadyForErrors && (Process != ExpDefaultErrorPortProcess))
+    {
+        ErrorPort = ReadPointerAcquire((PVOID volatile *)&Process->ExceptionPortData);
+        if (ErrorPort == NULL)
+        {
+            ErrorPort = ExpDefaultErrorPort;
+        }
+    }
+
+    if (ErrorPort == NULL)
     {
         ExpSystemErrorHandler(ErrorStatus,
                               NumberOfParameters,
@@ -302,6 +342,11 @@ ExpRaiseHardError(
     {
         return STATUS_UNSUCCESSFUL;
     }
+
+    ASSERT(ExReadyForErrors);
+    ASSERT(Process != ExpDefaultErrorPortProcess);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ObReferenceObject(ErrorPort);
 
     RtlZeroMemory(&Message, sizeof(Message));
 
@@ -326,12 +371,18 @@ ExpRaiseHardError(
                       NumberOfParameters * sizeof(ULONG_PTR));
     }
 
-    Status = LpcSendWaitReceivePort(ExpDefaultErrorPort,
-                                    ALPC_MSGFLG_SYNC_REQUEST,
+    if (ExGetPreviousMode() != KernelMode)
+    {
+        Flags |= ALPC_MSGFLG_WAIT_USER_MODE;
+    }
+
+    Status = LpcSendWaitReceivePort(ErrorPort,
+                                    Flags,
                                     &Message.h,
                                     &Message.h,
                                     &BufferLength,
                                     NULL);
+    ObDereferenceObject(ErrorPort);
     if (!NT_SUCCESS(Status))
     {
         ExpSystemErrorHandler(ErrorStatus,
