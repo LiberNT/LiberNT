@@ -44,4 +44,8 @@ SetupLocale(
     _In_ ULONG OemCode,
     _In_ ULONG Unicode);
 
+/* TokenPrivileges.c */
+BOOLEAN
+BorrowCreateToken(VOID);
+
 #endif /* _NTDLL_APITEST_PRECOMP_H_ */

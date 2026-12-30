@@ -1727,15 +1727,99 @@ AccpPropagateRegistrySecurity(HKEY KeyHandle,
     return Ret;
 }
 
+static NTSTATUS
+AccpOpenParentKey(HKEY Key,
+                  PHANDLE Parent)
+{
+    POBJECT_NAME_INFORMATION Name = NULL;
+    OBJECT_ATTRIBUTES Attributes;
+    UNICODE_STRING ParentName;
+    ULONG Length = 0, Attempt, Separators = 0, i;
+    NTSTATUS Status;
+
+    Status = NtQueryObject(Key, ObjectNameInformation, NULL, 0, &Length);
+    for (Attempt = 0; Attempt < 3 &&
+         (Status == STATUS_INFO_LENGTH_MISMATCH || Status == STATUS_BUFFER_TOO_SMALL ||
+          Status == STATUS_BUFFER_OVERFLOW); ++Attempt)
+    {
+        HeapFree(GetProcessHeap(), 0, Name);
+        Name = HeapAlloc(GetProcessHeap(), 0, Length);
+        if (!Name) return STATUS_NO_MEMORY;
+        Status = NtQueryObject(Key, ObjectNameInformation, Name, Length, &Length);
+    }
+    if (!NT_SUCCESS(Status)) goto Cleanup;
+    ParentName = Name->Name;
+    while (ParentName.Length && ParentName.Buffer[ParentName.Length / sizeof(WCHAR) - 1] != L'\\')
+        ParentName.Length -= sizeof(WCHAR);
+    if (ParentName.Length) ParentName.Length -= sizeof(WCHAR);
+    for (i = 0; i < ParentName.Length / sizeof(WCHAR); ++i)
+        if (ParentName.Buffer[i] == L'\\') ++Separators;
+    /* MACHINE and USER are the roots of the names that a caller can use */
+    if (Separators < 2)
+    {
+        Status = STATUS_OBJECT_PATH_NOT_FOUND;
+        goto Cleanup;
+    }
+    InitializeObjectAttributes(&Attributes, &ParentName, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = NtOpenKey(Parent, READ_CONTROL, &Attributes);
+
+Cleanup:
+    HeapFree(GetProcessHeap(), 0, Name);
+    return Status;
+}
+
+/* The DACL a key gets: the caller's own entries, followed by what the parent key hands down */
+static NTSTATUS
+AccpInheritParentKeyDacl(HKEY Key,
+                         PSECURITY_DESCRIPTOR Current,
+                         PSECURITY_DESCRIPTOR Descriptor,
+                         SECURITY_INFORMATION Information,
+                         PSECURITY_DESCRIPTOR *Inherited)
+{
+    GENERIC_MAPPING Mapping = {KEY_READ, KEY_WRITE, KEY_EXECUTE, KEY_ALL_ACCESS};
+    PSECURITY_DESCRIPTOR Parent = NULL;
+    SECURITY_DESCRIPTOR Creator;
+    BOOLEAN Present, Defaulted;
+    HANDLE ParentHandle;
+    NTSTATUS Status;
+    DWORD Ret;
+
+    *Inherited = NULL;
+    Status = AccpOpenParentKey(Key, &ParentHandle);
+    if (!NT_SUCCESS(Status)) return Status == STATUS_NO_MEMORY ? Status : STATUS_SUCCESS;
+    Ret = AccpQueryRegistrySecurity(ParentHandle, DACL_SECURITY_INFORMATION, &Parent);
+    NtClose(ParentHandle);
+    if (Ret != ERROR_SUCCESS) return Ret == ERROR_NOT_ENOUGH_MEMORY ? STATUS_NO_MEMORY : STATUS_SUCCESS;
+
+    RtlCreateSecurityDescriptor(&Creator, SECURITY_DESCRIPTOR_REVISION);
+    Status = RtlGetOwnerSecurityDescriptor((Information & OWNER_SECURITY_INFORMATION) ? Descriptor : Current,
+                                           &Creator.Owner, &Defaulted);
+    if (!NT_SUCCESS(Status)) goto Cleanup;
+    Status = RtlGetGroupSecurityDescriptor((Information & GROUP_SECURITY_INFORMATION) ? Descriptor : Current,
+                                           &Creator.Group, &Defaulted);
+    if (!NT_SUCCESS(Status)) goto Cleanup;
+    Status = RtlGetDaclSecurityDescriptor(Descriptor, &Present, &Creator.Dacl, &Defaulted);
+    if (!NT_SUCCESS(Status)) goto Cleanup;
+    Creator.Control |= SE_DACL_PRESENT | SE_SACL_PRESENT | SE_SACL_PROTECTED;
+    Status = RtlNewSecurityObjectEx(Parent, &Creator, Inherited, NULL, TRUE,
+                                    SEF_DACL_AUTO_INHERIT | SEF_AVOID_OWNER_CHECK |
+                                    SEF_AVOID_PRIVILEGE_CHECK | SEF_AVOID_OWNER_RESTRICTION,
+                                    NULL, &Mapping);
+
+Cleanup:
+    HeapFree(GetProcessHeap(), 0, Parent);
+    return Status;
+}
+
 static DWORD
 AccpSetAndPropagateRegistrySecurity(HKEY Key,
                                    SECURITY_INFORMATION Information,
                                    PSECURITY_DESCRIPTOR Descriptor)
 {
-    PSECURITY_DESCRIPTOR OldDescriptor = NULL, NewDescriptor = NULL;
+    PSECURITY_DESCRIPTOR OldDescriptor = NULL, NewDescriptor = NULL, Inherited = NULL;
     HKEY SecurityHandle = NULL, QueryHandle = NULL, EnumerationHandle = NULL;
     SECURITY_DESCRIPTOR Published;
-    SECURITY_DESCRIPTOR_CONTROL Control;
+    SECURITY_DESCRIPTOR_CONTROL Control, OldControl;
     BOOLEAN Present, Defaulted;
     ULONG Revision;
     NTSTATUS Status;
@@ -1778,6 +1862,25 @@ AccpSetAndPropagateRegistrySecurity(HKEY Key,
     if (!NT_SUCCESS(Status)) goto Failed;
     Status = RtlGetSaclSecurityDescriptor(Descriptor, &Present, &Published.Sacl, &Defaulted);
     if (!NT_SUCCESS(Status)) goto Failed;
+    if ((Information & DACL_SECURITY_INFORMATION) && !(Information & PROTECTED_DACL_SECURITY_INFORMATION))
+    {
+        Status = RtlGetControlSecurityDescriptor(OldDescriptor, &OldControl, &Revision);
+        if (!NT_SUCCESS(Status)) goto Failed;
+        if ((OldControl & SE_DACL_PROTECTED) && !(Information & UNPROTECTED_DACL_SECURITY_INFORMATION))
+        {
+            Published.Control |= SE_DACL_PROTECTED;
+        }
+        else if (Published.Dacl)
+        {
+            Status = AccpInheritParentKeyDacl(Key, OldDescriptor, Descriptor, Information, &Inherited);
+            if (!NT_SUCCESS(Status)) goto Failed;
+            if (Inherited)
+            {
+                Status = RtlGetDaclSecurityDescriptor(Inherited, &Present, &Published.Dacl, &Defaulted);
+                if (!NT_SUCCESS(Status)) goto Failed;
+            }
+        }
+    }
     Ret = RegSetKeySecurity(SecurityHandle, Information, &Published);
     if (Ret != ERROR_SUCCESS) goto Cleanup;
     if (!EnumerationHandle)
@@ -1801,6 +1904,7 @@ Cleanup:
     if (EnumerationHandle) RegCloseKey(EnumerationHandle);
     if (QueryHandle) RegCloseKey(QueryHandle);
     if (SecurityHandle) RegCloseKey(SecurityHandle);
+    if (Inherited) RtlDeleteSecurityObject(&Inherited);
     HeapFree(GetProcessHeap(), 0, OldDescriptor);
     HeapFree(GetProcessHeap(), 0, NewDescriptor);
     return Ret;

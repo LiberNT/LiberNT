@@ -308,7 +308,7 @@ IoCancelFileOpen(
 
     FileObject->DeviceObject = NULL;
     FileObject->Vpb = NULL;
-    FileObject->Flags |= FO_FILE_OPEN_CANCELLED;
+    InterlockedOr((PLONG)&FileObject->Flags, FO_FILE_OPEN_CANCELLED);
 }
 
 NTSTATUS

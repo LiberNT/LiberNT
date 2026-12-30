@@ -36,6 +36,7 @@ typedef struct _VolumeContextBlock
     ULONGLONG MetadataMoveGeneration;
     EX_RUNDOWN_REF FileWrites;
     EX_RUNDOWN_REF PagingWrites;
+    EX_RUNDOWN_REF ShutdownFlushes;
     FAST_MUTEX VolumeStateMutex;
     SHARE_ACCESS VolumeShareAccess;
     LONG OpenHandleCount;
@@ -56,8 +57,13 @@ typedef struct _VolumeContextBlock
     LIST_ENTRY LinkHash[256];
     /* Open links change under the exclusive metadata lock, or under the shared one while this is held */
     FAST_MUTEX OpenLinkMutex;
-    /* Opens registered without a link, such as opens by file id */
-    volatile LONG LinklessOpenCount;
+    LIST_ENTRY IdOpens;
+    struct
+    {
+        LIST_ENTRY Active;
+        ULONGLONG Reference;
+        ULONGLONG Parent;
+    } OpenParents[256];
     PNOTIFY_SYNC NotifySync;
     LIST_ENTRY NotifyList;
     FAST_MUTEX UsnMutex;
@@ -293,6 +299,7 @@ typedef struct _NTFS_LCB_ENTRY
 {
     NTFS_NATIVE_LCB Lcb;
     LIST_ENTRY HashEntry;
+    struct _NTFS_OPEN_PARENT *OpenParent;
 } NTFS_LCB_ENTRY, *PNTFS_LCB_ENTRY;
 
 /* A link whose name was removed while handles stay open is in no parent or hash list. */
@@ -346,6 +353,7 @@ typedef struct _SCB
     LONG TrimOnClose;
     BOOLEAN Deleted;
     BOOLEAN DeletePending;
+    BOOLEAN FinalizingDelete;
     BOOLEAN Unlinked;
     BOOLEAN PagingFile;
     LONG UncleanCount;
@@ -726,6 +734,12 @@ VOID
 NtfsCleanupFailedCreate(_In_ PVolumeContextBlock VolCB,
                         _In_ PFileContextBlock FileCB,
                         _In_ PFILE_OBJECT FileObject);
+
+VOID
+NtfsFinalizePendingDelete(_In_ PVolumeContextBlock VolCB,
+                          _In_ PFileContextBlock FileCB,
+                          _In_ PFILE_OBJECT FileObject,
+                          _In_ BOOLEAN DeleteLink);
 
 VOID
 NtfsRemoveOpenLink(_In_ PVolumeContextBlock VolCB,
@@ -1112,3 +1126,14 @@ NtfsTxfNextDirectoryEntry(_In_ PVolumeContextBlock VolCB,
                           _Out_writes_bytes_(*Length) PVOID Buffer,
                           _Inout_ PULONG Length,
                           _Out_ PULONG EntrySize);
+
+/* A cached write may use up the allocation of a stream. Each write to a compressed one needs new clusters, so what is
+ * reserved behind its end is not for the cache. */
+FORCEINLINE
+LONGLONG
+NtfsGetCachedAllocation(_In_ PAttribute Attribute)
+{
+    ASSERT(Attribute->IsNonResident);
+    return (LONGLONG)((Attribute->Flags & ATTR_COMPRESSION_MASK) ? Attribute->NonResident.DataSize
+                                                                 : NtfsAttributeGetPhysicalAllocationSize(Attribute));
+}

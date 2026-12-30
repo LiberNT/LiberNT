@@ -21,6 +21,7 @@
 #include <winreg.h>
 #include <winuser.h>
 
+#include "../textinput.h"
 #include "resource.h"
 
 #define MORE_READ_SIZE 65536
@@ -57,6 +58,8 @@ typedef struct _MORE_OPTIONS
 typedef struct _MORE_INPUT
 {
     HANDLE Handle;
+    BOOL Pipe;
+    BOOL PendingBlank;
     BOOL Detected;
     BOOL Unicode;
     BOOL Ended;
@@ -468,7 +471,18 @@ FillInput(VOID)
     if (Input.Ended)
         return FALSE;
     /* FIXME: a read error ends the file as its end would, with no message */
-    if (!ReadFile(Input.Handle, Input.Buffer, sizeof(Input.Buffer), &Read, NULL) || !Read)
+    if (!ReadFile(Input.Handle, Input.Buffer, sizeof(Input.Buffer), &Read, NULL))
+    {
+        DWORD Error = GetLastError();
+
+        if (Error != ERROR_BROKEN_PIPE && Error != ERROR_HANDLE_EOF)
+        {
+            Input.Pipe = FALSE;
+            Input.PendingBlank = FALSE;
+        }
+        Read = 0;
+    }
+    if (!Read)
     {
         Input.Ended = TRUE;
         return FALSE;
@@ -481,12 +495,13 @@ FillInput(VOID)
         if (Read >= 2 && Input.Buffer[0] == 0xFF && Input.Buffer[1] == 0xFE)
         {
             Input.Unicode = TRUE;
+            Input.PendingBlank = Input.Pipe;
             Input.Used = 2;
             Input.Consumed = 2;
         }
         else
         {
-            Input.Unicode = IsTextUnicode(Input.Buffer, (int)Read, NULL);
+            Input.Unicode = IsUnmarkedUnicode(Input.Buffer, Read, Input.Pipe, NULL);
         }
     }
     return Input.Used < Input.Filled || FillInput();
@@ -496,12 +511,20 @@ FillInput(VOID)
 static BOOL
 ReadLine(size_t *Length)
 {
+    ULONGLONG Start = Input.Consumed;
     size_t Raw = 0;
-    BOOL Any = FALSE, Ended = FALSE;
+    BOOL Ended = FALSE;
     PBYTE Bytes;
     PWSTR Text;
     int Converted;
 
+    /* A pipe ends the current line at EOF, with one more blank line for a UTF-16 BOM. */
+    if (Input.Ended)
+    {
+        if (!Input.PendingBlank)
+            return FALSE;
+        Input.PendingBlank = FALSE;
+    }
     while (!Ended && FillInput())
     {
         while (Input.Used < Input.Filled)
@@ -509,7 +532,6 @@ ReadLine(size_t *Length)
             BYTE Byte = Input.Buffer[Input.Used++];
 
             ++Input.Consumed;
-            Any = TRUE;
             if (!Reserve(&RawLine, Raw + 1))
                 return FALSE;
             Bytes = RawLine.Data;
@@ -531,12 +553,14 @@ ReadLine(size_t *Length)
             }
         }
     }
-    if (!Any)
+    if (Input.Consumed == Start && !Input.Pipe)
         return FALSE;
     Bytes = RawLine.Data;
     if (Input.Unicode)
     {
         /* FIXME: an odd byte left at the end of a UTF-16 line is dropped */
+        if (Raw & 1)
+            Input.PendingBlank = FALSE;
         *Length = Raw / 2;
         if (!Reserve(&Line, (*Length + 1) * sizeof(WCHAR)))
             return FALSE;
@@ -1062,6 +1086,7 @@ wmain(int argc, WCHAR *argv[])
     {
         memset(&Input, 0, FIELD_OFFSET(MORE_INPUT, Buffer));
         Input.Handle = In;
+        Input.Pipe = GetFileType(In) == FILE_TYPE_PIPE;
         ShowStream(FALSE, Options.Start, &Shown);
         Result = 0;
     }

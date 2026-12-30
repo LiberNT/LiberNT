@@ -539,12 +539,18 @@ static ULONG WINAPI CommonDecoder_Release(IWICBitmapDecoder *iface)
 
     if (ref == 0)
     {
+#ifndef __LIBERNT__
         if (This->stream)
             IStream_Release(This->stream);
+#endif
         This->lock.DebugInfo->Spare[0] = 0;
         DeleteCriticalSection(&This->lock);
         metadata_block_reader_cleanup(&This->block_reader);
         decoder_destroy(This->decoder);
+#ifdef __LIBERNT__
+        if (This->stream)
+            IStream_Release(This->stream);
+#endif
         free(This);
     }
 
@@ -941,7 +947,9 @@ static HRESULT WINAPI CommonDecoderFrame_CopyPixels(IWICBitmapFrameDecode *iface
 {
     CommonDecoderFrame *This = impl_from_IWICBitmapFrameDecode(iface);
     HRESULT hr;
+#ifndef __LIBERNT__
     UINT bytesperrow;
+#endif
     WICRect rect;
 
     TRACE("(%p,%s,%u,%u,%p)\n", iface, debug_wic_rect(prc), cbStride, cbBufferSize, pbBuffer);
@@ -965,6 +973,10 @@ static HRESULT WINAPI CommonDecoderFrame_CopyPixels(IWICBitmapFrameDecode *iface
             return E_INVALIDARG;
     }
 
+#ifdef __LIBERNT__
+    if (!pixel_buffer_fits(This->decoder_frame.bpp, prc, cbStride, cbBufferSize))
+        return E_INVALIDARG;
+#else
     bytesperrow = ((This->decoder_frame.bpp * prc->Width)+7)/8;
 
     if (cbStride < bytesperrow)
@@ -972,6 +984,7 @@ static HRESULT WINAPI CommonDecoderFrame_CopyPixels(IWICBitmapFrameDecode *iface
 
     if ((cbStride * (prc->Height-1)) + bytesperrow > cbBufferSize)
         return E_INVALIDARG;
+#endif
 
     EnterCriticalSection(&This->parent->lock);
 

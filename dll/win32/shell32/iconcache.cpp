@@ -22,7 +22,7 @@ typedef struct
     DWORD dwSourceIndex;    /* index within the file, if it is a resoure ID it will be negated */
     DWORD dwListIndex;    /* index within the iconlist */
     DWORD dwFlags;        /* GIL_* flags */
-    DWORD dwAccessTime;
+    FILETIME lastWrite;
     HICON hSource;        /* what new sizes are made from where the file is slow, or NULL */
 } SIC_ENTRY, * LPSIC_ENTRY;
 
@@ -394,6 +394,7 @@ public:
     ~CIconSizes() { Clear(); }
     BOOL Need();
     void Load();
+    BOOL LoadHandler(IExtractIconW *handler, LPCWSTR location);
     BOOL Copy(LPCWSTR file, INT index, INT size, HICON *icon) const;
 
 private:
@@ -639,6 +640,25 @@ SIC_PutPaddedIcon(const ViewIconList *list, INT index, BOOL replace)
 }
 
 static VOID
+SIC_ReplaceEntryIcons(const SIC_ENTRY *entry)
+{
+    SIC_ReplaceSizedIcon(ShellSmallIconList, entry);
+    SIC_ReplaceSizedIcon(ShellBigIconList, entry);
+    SIC_ReplaceSizedIcon(ShellExtraLargeIconList, entry);
+    SIC_ReplaceSizedIcon(ShellJumboIconList, entry);
+    for (ViewIconList *list = s_ViewIconLists; list; list = list->next)
+    {
+        if (!list->base)
+            SIC_ReplaceSizedIcon(list->icons, entry);
+    }
+    for (ViewIconList *list = s_ViewIconLists; list; list = list->next)
+    {
+        if (list->base)
+            SIC_PutPaddedIcon(list, (INT)entry->dwListIndex, TRUE);
+    }
+}
+
+static VOID
 SIC_ReplaceIcons(BOOL derived)
 {
     for (INT i = 0; i < DPA_GetPtrCount(sic_hdpa); i++)
@@ -650,20 +670,7 @@ SIC_ReplaceIcons(BOOL derived)
         {
             continue;
         }
-        SIC_ReplaceSizedIcon(ShellSmallIconList, entry);
-        SIC_ReplaceSizedIcon(ShellBigIconList, entry);
-        SIC_ReplaceSizedIcon(ShellExtraLargeIconList, entry);
-        SIC_ReplaceSizedIcon(ShellJumboIconList, entry);
-        for (ViewIconList *list = s_ViewIconLists; list; list = list->next)
-        {
-            if (!list->base)
-                SIC_ReplaceSizedIcon(list->icons, entry);
-        }
-        for (ViewIconList *list = s_ViewIconLists; list; list = list->next)
-        {
-            if (list->base)
-                SIC_PutPaddedIcon(list, (INT)entry->dwListIndex, TRUE);
-        }
+        SIC_ReplaceEntryIcons(entry);
     }
 }
 
@@ -736,6 +743,7 @@ static INT SIC_IconAppend (LPCWSTR sSourceFile, INT dwSourceIndex, HICON hSmallI
 
     lpsice->dwSourceIndex = dwSourceIndex;
     lpsice->dwFlags = dwFlags;
+    lpsice->lastWrite = {};
     lpsice->hSource = NULL;
 
     EnterCriticalSection(&SHELL32_SicCS);
@@ -1131,6 +1139,9 @@ BOOL WINAPI Shell_GetImageLists(HIMAGELIST * lpBigList, HIMAGELIST * lpSmallList
 
     return ready;
 }
+
+#include "handlericons.h"
+
 /*************************************************************************
  * PidlToSicIndex            [INTERNAL]
  *
@@ -1165,9 +1176,9 @@ BOOL PidlToSicIndex (
 
     if (SUCCEEDED (sh->GetUIObjectOf(0, 1, &pidl, IID_NULL_PPV_ARG(IExtractIconW, &ei))))
     {
-      if (SUCCEEDED(ei->GetIconLocation(uFlags &~ GIL_FORSHORTCUT, szIconFile, MAX_PATH, &iSourceIndex, &dwFlags)))
+      if (ei->GetIconLocation(uFlags &~ GIL_FORSHORTCUT, szIconFile, MAX_PATH, &iSourceIndex, &dwFlags) == S_OK)
       {
-        *pIndex = SIC_GetIconIndex(szIconFile, iSourceIndex, uFlags);
+        *pIndex = SIC_GetHandlerIconIndex(ei, szIconFile, iSourceIndex, dwFlags, uFlags);
         if (INVALID_INDEX == *pIndex && (dwFlags & GIL_NOTFILENAME) && (dwFlags & GIL_PERINSTANCE) &&
             PathIsExeW(szIconFile))
         {

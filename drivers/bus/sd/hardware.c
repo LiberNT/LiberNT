@@ -539,6 +539,31 @@ static const SDBUS_HARDWARE_OPS SdBusBcm2847Ops =
     SdBusBcm2847GetSlotCapabilities
 };
 
+static VOID
+SdBusAmdEmmcGetSlotCapabilities(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _Inout_ PULONG Capabilities,
+    _Inout_ PULONG Capabilities2)
+{
+    UNREFERENCED_PARAMETER(FdoExtension);
+    UNREFERENCED_PARAMETER(Capabilities2);
+
+    /* AMD AMDI0040/AMDI0041 eMMC controllers have broken 64-bit DMA and an 8-bit non-removable slot */
+    *Capabilities &= ~(SDHCI_CAP_64BIT_SYSTEM_BUS | SDHCI_CAP_SLOT_TYPE_MASK);
+    *Capabilities |= SDHCI_CAP_SLOT_TYPE_EMBEDDED | SDHCI_CAP_8BIT_SUPPORT;
+}
+
+static const SDBUS_HARDWARE_OPS SdBusAmdEmmcOps =
+{
+    NULL,
+    NULL,
+    NULL,
+    NULL,
+    NULL,
+    NULL,
+    SdBusAmdEmmcGetSlotCapabilities
+};
+
 static BOOLEAN
 SdBusStringContainsId(
     _In_ PCWSTR String,
@@ -588,11 +613,41 @@ SdBusStringContainsId(
 }
 
 static BOOLEAN
+SdBusStringEqualsId(
+    _In_ PCWSTR String,
+    _In_ PCWSTR Id)
+{
+    SIZE_T i;
+
+    for (i = 0; String[i] != L'\0' && Id[i] != L'\0'; i++)
+    {
+        WCHAR a = String[i];
+        WCHAR b = Id[i];
+
+        if (a >= L'a' && a <= L'z')
+        {
+            a = a - L'a' + L'A';
+        }
+        if (b >= L'a' && b <= L'z')
+        {
+            b = b - L'a' + L'A';
+        }
+        if (a != b)
+        {
+            return FALSE;
+        }
+    }
+
+    return String[i] == L'\0' && Id[i] == L'\0';
+}
+
+static BOOLEAN
 SdBusMultiSzContainsAnyId(
     _In_ PCWSTR MultiSz,
     _In_ ULONG ByteLength,
     _In_reads_(IdCount) const PCWSTR *Ids,
-    _In_ ULONG IdCount)
+    _In_ ULONG IdCount,
+    _In_ BOOLEAN Exact)
 {
     ULONG Chars;
     ULONG Index;
@@ -608,7 +663,8 @@ SdBusMultiSzContainsAnyId(
 
         for (IdIndex = 0; IdIndex < IdCount; IdIndex++)
         {
-            if (SdBusStringContainsId(Current, Ids[IdIndex]))
+            if (Exact ? SdBusStringEqualsId(Current, Ids[IdIndex]) :
+                        SdBusStringContainsId(Current, Ids[IdIndex]))
             {
                 return TRUE;
             }
@@ -625,7 +681,8 @@ SdBusDevicePropertyContainsAnyId(
     _In_ PDEVICE_OBJECT Pdo,
     _In_ DEVICE_REGISTRY_PROPERTY Property,
     _In_reads_(IdCount) const PCWSTR *Ids,
-    _In_ ULONG IdCount)
+    _In_ ULONG IdCount,
+    _In_ BOOLEAN Exact)
 {
     NTSTATUS Status;
     ULONG Length = 0;
@@ -649,7 +706,7 @@ SdBusDevicePropertyContainsAnyId(
     Status = IoGetDeviceProperty(Pdo, Property, Length, Buffer, &Length);
     if (NT_SUCCESS(Status))
     {
-        Match = SdBusMultiSzContainsAnyId(Buffer, Length, Ids, IdCount);
+        Match = SdBusMultiSzContainsAnyId(Buffer, Length, Ids, IdCount, Exact);
     }
 
     ExFreePoolWithTag(Buffer, TAG_SDBUS);
@@ -662,8 +719,18 @@ SdBusDeviceMatchesAnyId(
     _In_reads_(IdCount) const PCWSTR *Ids,
     _In_ ULONG IdCount)
 {
-    return SdBusDevicePropertyContainsAnyId(Pdo, DevicePropertyHardwareID, Ids, IdCount) ||
-           SdBusDevicePropertyContainsAnyId(Pdo, DevicePropertyCompatibleIDs, Ids, IdCount);
+    return SdBusDevicePropertyContainsAnyId(Pdo, DevicePropertyHardwareID, Ids, IdCount, FALSE) ||
+           SdBusDevicePropertyContainsAnyId(Pdo, DevicePropertyCompatibleIDs, Ids, IdCount, FALSE);
+}
+
+static BOOLEAN
+SdBusDeviceMatchesAnyExactId(
+    _In_ PDEVICE_OBJECT Pdo,
+    _In_reads_(IdCount) const PCWSTR *Ids,
+    _In_ ULONG IdCount)
+{
+    return SdBusDevicePropertyContainsAnyId(Pdo, DevicePropertyHardwareID, Ids, IdCount, TRUE) ||
+           SdBusDevicePropertyContainsAnyId(Pdo, DevicePropertyCompatibleIDs, Ids, IdCount, TRUE);
 }
 
 static NTSTATUS
@@ -907,9 +974,14 @@ SdBusHardwareAttach(
     static const PCWSTR BrcmstbIds[] = { L"BRCM5D12", L"80860F16" };
     static const PCWSTR Bcm2711Emmc2Ids[] = { L"BRCME88C" };
     static const PCWSTR Tegra3Ids[] = { L"NVDA0112" };
+    static const PCWSTR AmdEmmcIds[] = {
+        L"ACPI\\AMDI0040", L"*AMDI0040",
+        L"ACPI\\AMDI0041", L"*AMDI0041"
+    };
     static const PCWSTR Bcm2847Ids[] = { L"BCM2847", L"brcm_bcm2835-sdhci" };
     static const PCWSTR GenesysGl975xIds[] = { L"VEN_17A0&DEV_9750", L"VEN_17A0&DEV_9755" };
     PDEVICE_OBJECT Pdo;
+    BOOLEAN IsAcpiDevice = FALSE;
     ULONG SupportedModes = 0;
     NTSTATUS Status;
 
@@ -928,10 +1000,16 @@ SdBusHardwareAttach(
         GUID BusType;
         ULONG Length;
 
-        if (NT_SUCCESS(IoGetDeviceProperty(Pdo, DevicePropertyBusTypeGuid, sizeof(BusType), &BusType, &Length)) &&
-            IsEqualGUID(&BusType, &GUID_BUS_TYPE_PCI))
+        if (NT_SUCCESS(IoGetDeviceProperty(Pdo, DevicePropertyBusTypeGuid, sizeof(BusType), &BusType, &Length)))
         {
-            FdoExtension->PciDevice = TRUE;
+            if (IsEqualGUID(&BusType, &GUID_BUS_TYPE_PCI))
+            {
+                FdoExtension->PciDevice = TRUE;
+            }
+            else if (IsEqualGUID(&BusType, &GUID_BUS_TYPE_ACPI))
+            {
+                IsAcpiDevice = TRUE;
+            }
         }
     }
 
@@ -982,6 +1060,18 @@ SdBusHardwareAttach(
         FdoExtension->Adma2ViaAdapter = TRUE;
         /* Tegra 3 SDHCI fails a 64 KiB ADMA2 descriptor, which the spec encodes as length 0. */
         FdoExtension->Adma2NoZeroLengthDescriptor = TRUE;
+        return STATUS_SUCCESS;
+    }
+
+    if (IsAcpiDevice &&
+        SdBusDeviceMatchesAnyExactId(Pdo, AmdEmmcIds, RTL_NUMBER_OF(AmdEmmcIds)))
+    {
+        ASSERT(!FdoExtension->PciDevice);
+        Status = SdBusHardwareAttachOps(FdoExtension, &SdBusAmdEmmcOps);
+        if (!NT_SUCCESS(Status))
+        {
+            return Status;
+        }
         return STATUS_SUCCESS;
     }
 

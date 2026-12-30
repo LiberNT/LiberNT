@@ -92,6 +92,11 @@ CmpDoFlushNextHive(
     if (DirtyCount != NULL) *DirtyCount = 0;
 
     CmpLockRegistry();
+    if (!ForceFlush && HvShutdownComplete)
+    {
+        CmpUnlockRegistry();
+        return FALSE;
+    }
 
     ExAcquirePushLockShared(&CmpHiveListHeadLock);
 
@@ -205,6 +210,15 @@ CmpLazyFlushWorker(
 
     InterlockedExchange(&CmpLazyFlushPending, 0);
 
+    CmpLockRegistry();
+    if (HvShutdownComplete)
+    {
+        CmpUnlockRegistry();
+        InterlockedExchange(&CmpLazyWorkItemActive, 0);
+        return;
+    }
+    CmpUnlockRegistry();
+
     CmpFlushSelfHealQueue();
 
     while (Flushed < CmpLazyFlushHiveCount && Flushed < CMP_LAZY_FLUSH_HIVES)
@@ -244,7 +258,9 @@ CmpLazyFlushDpcRoutine(
 
     if (InterlockedCompareExchange(&CmpLazyWorkItemActive, 1, 0) != 0)
     {
+        InterlockedExchange(&CmpLazyFlushPending, 0);
         KeReleaseSpinLock(&CmpLazyFlushTimerLock, OldIrql);
+        CmpLazyFlush();
         return;
     }
 

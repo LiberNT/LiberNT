@@ -136,6 +136,8 @@ function(add_cd_file)
             get_target_property(_ci_module_type ${_CD_TARGET} REACTOS_MODULE_TYPE)
             if(_ci_module_type MATCHES "^(nativedll|win32dll|win32ocx|cpl|module)$")
                 set_property(GLOBAL APPEND PROPERTY CI_SYSTEM_TARGETS ${_CD_TARGET})
+            elseif(_ci_module_type MATCHES "^(kerneldll|kernelmodedriver|kmdfdriver|wdmdriver)$")
+                set_property(GLOBAL APPEND PROPERTY CI_SYSTEM_DRIVERS ${_CD_TARGET})
             endif()
         endif()
     endif()
@@ -228,17 +230,22 @@ function(add_cd_file)
     endif() #end preinstall
 endfunction()
 
-function(create_txtsetup_sif)
+function(create_txtsetup_sif output)
     set(_source ${REACTOS_SOURCE_DIR}/image/data/txtsetup.sif)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_source})
 
-    file(GENERATE
-         OUTPUT ${REACTOS_BINARY_DIR}/boot/bootdata/txtsetup.$<CONFIG>.sif
-         INPUT ${_source})
+    if(ARCH STREQUAL "i386")
+        set(ICU_NATIVE_LICENSE ICU-LICENSE-x86)
+    else()
+        set(ICU_NATIVE_LICENSE ICU-LICENSE)
+    endif()
+    file(READ "${_source}" _content)
+    string(CONFIGURE "${_content}" _content @ONLY)
+    file(GENERATE OUTPUT "${output}" CONTENT "${_content}")
 endfunction()
 
 function(create_iso_lists)
-    create_txtsetup_sif()
+    create_txtsetup_sif("${REACTOS_BINARY_DIR}/boot/bootdata/txtsetup.$<CONFIG>.sif")
 
 if(FALSE) ## Disabled until we want a RAMDISK ISO
     # Add the LiveImage into the BootCD
@@ -1307,6 +1314,17 @@ function(add_neutral_resource_file _target _module_rc _neutral_rc)
 endfunction()
 
 add_custom_target(rostests_install COMMAND ${CMAKE_COMMAND} -DCOMPONENT=rostests -P ${CMAKE_BINARY_DIR}/cmake_install.cmake)
+# Builds the tests of an application into its debug builds, where "<application> /selftest [test]" runs them
+macro(add_self_test _sources)
+    if(DBG)
+        include_directories(. ${REACTOS_SOURCE_DIR}/modules/rostests/apitests/include)
+        list(APPEND ${_sources} ${ARGN} ${REACTOS_SOURCE_DIR}/modules/rostests/apitests/include/selftest.c)
+        if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+            add_link_options("-Wl,-T,${REACTOS_SOURCE_DIR}/modules/rostests/test-section.lds")
+        endif()
+    endif()
+endmacro()
+
 function(add_rostests_file)
     cmake_parse_arguments(_ROSTESTS "" "RENAME;SUBDIR;TARGET" "FILE" ${ARGN})
     if(NOT (_ROSTESTS_TARGET OR _ROSTESTS_FILE))

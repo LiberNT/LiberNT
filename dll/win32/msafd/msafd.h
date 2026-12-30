@@ -443,6 +443,16 @@ WSPTransmitFile(
     IN LPTRANSMIT_FILE_BUFFERS lpTransmitBuffers,
     IN DWORD dwFlags);
 
+BOOL
+WSPAPI
+WSPTransmitPackets(
+    IN SOCKET hSocket,
+    IN LPTRANSMIT_PACKETS_ELEMENT lpPacketArray,
+    IN DWORD nElementCount,
+    IN DWORD nSendSize,
+    IN LPOVERLAPPED lpOverlapped,
+    IN DWORD dwFlags);
+
 INT
 PASCAL
 WSPRecvMsg(
@@ -536,6 +546,11 @@ BOOLEAN SockGetAsyncSelectHelperAfdHandle(
 VOID SockProcessQueuedAsyncSelect(
 	PVOID Context,
 	PIO_STATUS_BLOCK IoStatusBlock
+);
+
+PSOCKET_INFORMATION
+SockFindAndReferenceSocket(
+    SOCKET Handle
 );
 
 VOID

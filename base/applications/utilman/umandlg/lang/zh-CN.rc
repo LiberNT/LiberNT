@@ -43,5 +43,5 @@ STRINGTABLE
 BEGIN
     IDM_ABOUT "关于辅助工具管理器..."
     IDS_APP_NAME "辅助工具管理器"
-    IDS_AUTHORS "Copyright 2019 George Bișoc, Hermes Belusca-Maito"
+    IDS_AUTHORS "版权所有 2019 George Bișoc, Hermes Belusca-Maito"
 END

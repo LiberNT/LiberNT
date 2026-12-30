@@ -223,8 +223,6 @@ set(BCD_WINPE_ELEMENT
 
 function(bootloader_media _target _directory _image)
     bootloader_bcd_store(${_directory})
-    string(UUID _disk NAMESPACE ${BOOTLOADER_ID_NAMESPACE} NAME "LiberNT ${_target}" TYPE SHA1)
-    string(SUBSTRING "${_disk}" 0 8 _signature)
 
     set(_bios_boot_options)
     set(_bios_media_files)
@@ -275,7 +273,7 @@ function(bootloader_media _target _directory _image)
             -hide boot.catalog
             -duplicates-once -no-cache-inodes -graft-points
             -path-list ${_directory}/files.lst
-        COMMAND native-mkdiskimg -cd ${_image} ${_bios_hybrid_mbr} -signature ${_signature} -diskid ${_disk}
+        COMMAND native-mkdiskimg -cd ${_image} ${_bios_hybrid_mbr}
         DEPENDS native-fatten native-mkisofs native-mkdiskimg native-wimage bootmgfw winload ${_directory}/BCD ${_bios_depends}
         VERBATIM)
 

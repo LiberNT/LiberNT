@@ -1,0 +1,194 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test that slow timers of the DHCP service don't keep it from its events
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+#include <limits.h>
+#include <setjmp.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+
+typedef int BOOL;
+typedef void *HANDLE;
+typedef uint64_t ULONGLONG;
+typedef int SOCKET;
+typedef HANDLE WSAEVENT;
+#define FALSE 0
+#define INFINITE 0xffffffffu
+#define WAIT_OBJECT_0 0
+#define WAIT_TIMEOUT 258
+#define NO_ERROR 0
+#define INVALID_SOCKET (-1)
+#define WSA_INVALID_EVENT ((WSAEVENT)0)
+#define FD_READ 1
+#define FD_CLOSE 32
+#define DPRINT(...)
+#define DH_DbgPrint(level, args)
+
+struct interface_info { int dead; };
+struct protocol { struct protocol *next; void (*handler)(struct protocol *); void *local; };
+struct timeout { struct timeout *next; ULONGLONG when_ms; void (*func)(void *); void *what; };
+
+static struct protocol *protocols;
+static struct timeout *timeouts, *free_timeouts;
+static SOCKET DhcpSocket = 5;
+static int adapter_event, stop_event, packet_event;
+static HANDLE hAdapterStateChangedEvent = &adapter_event;
+static ULONGLONG clock_ms;
+static int lock_depth, releases, timer_runs, reads, stuck, waits;
+static unsigned last_wait;
+static jmp_buf escape;
+static unsigned checks, failures;
+
+#define CHECK(condition) \
+    do { checks++; if (!(condition)) { failures++; printf("line %d: %s\n", __LINE__, #condition); } } while (0)
+
+static void ApiLock(void) { CHECK(lock_depth == 0); lock_depth++; }
+static void ApiUnlock(void) { CHECK(lock_depth == 1); lock_depth--; releases++; }
+static ULONGLONG GetTickCount64(void) { return clock_ms; }
+static WSAEVENT WSACreateEvent(void) { return &packet_event; }
+static BOOL WSACloseEvent(WSAEVENT event) { CHECK(event == &packet_event); return 1; }
+static BOOL WSAResetEvent(WSAEVENT event) { *(int *)event = 0; return 1; }
+static int WSAEventSelect(SOCKET s, WSAEVENT event, long mask)
+{
+    CHECK(s == DhcpSocket && event == &packet_event && mask == (FD_READ | FD_CLOSE));
+    return NO_ERROR;
+}
+
+static unsigned WaitForMultipleObjects(unsigned count, HANDLE *events, BOOL all, unsigned ms)
+{
+    unsigned i;
+
+    CHECK(lock_depth == 0 && !all && count == 3);
+    waits++;
+    last_wait = ms;
+    for (i = 0; i < count; i++)
+    {
+        if (!*(int *)events[i])
+            continue;
+        if (i == 0)
+            *(int *)events[i] = 0;
+        return WAIT_OBJECT_0 + i;
+    }
+    if (ms == INFINITE)
+        longjmp(escape, 1);
+    clock_ms += ms;
+    return WAIT_TIMEOUT;
+}
+
+static void arm(struct timeout *t, ULONGLONG when)
+{
+    struct timeout **p = &timeouts;
+
+    while (*p && (*p)->when_ms <= when)
+        p = &(*p)->next;
+    t->when_ms = when;
+    t->next = *p;
+    *p = t;
+}
+
+static struct timeout pool[8];
+static unsigned used, cost, limit;
+
+static struct timeout *spare(void (*func)(void *), void *what)
+{
+    struct timeout *t = free_timeouts;
+
+    if (t)
+        free_timeouts = t->next;
+    else
+    {
+        if (used == 8)
+            longjmp(escape, 2);
+        t = &pool[used++];
+    }
+    t->func = func;
+    t->what = what;
+    return t;
+}
+
+/* Like the timer that looks for an address of the adapter: due again 500 ms after it began, whatever it took */
+static void watch(void *what)
+{
+    ULONGLONG begin = clock_ms;
+
+    CHECK(lock_depth == 1);
+    if (++timer_runs > (int)limit)
+        longjmp(escape, 3);
+    clock_ms += cost;
+    arm(spare(watch, what), begin + 500);
+}
+
+static void got_one(struct protocol *l)
+{
+    CHECK(lock_depth == 1 && l->local != NULL);
+    reads++;
+    stop_event = 1;
+}
+
+@implementation@
+static void run(unsigned timers, unsigned timer_cost, int packet, int stop)
+{
+    static struct interface_info info;
+    static struct protocol reader;
+    unsigned i;
+
+    reader.handler = got_one;
+    reader.local = &info;
+    reader.next = NULL;
+    protocols = &reader;
+    timeouts = free_timeouts = NULL;
+    used = 0;
+    lock_depth = releases = timer_runs = reads = waits = 0;
+    adapter_event = 0;
+    packet_event = packet;
+    stop_event = stop;
+    clock_ms = 1000;
+    cost = timer_cost;
+    limit = 40;
+    for (i = 0; i < timers; i++)
+        arm(spare(watch, (void *)(uintptr_t)(i + 1)), clock_ms + i);
+    stuck = setjmp(escape);
+    if (!stuck)
+        dispatch(&stop_event);
+}
+
+int main(void)
+{
+    unsigned timers, timer_cost;
+
+    for (timers = 1; timers <= 4; timers++)
+    {
+        for (timer_cost = 0; timer_cost <= 700; timer_cost += 100)
+        {
+            run(timers, timer_cost, 1, 0);
+            CHECK(!stuck);
+            CHECK(reads == 1);
+            CHECK(timer_runs <= 2);
+            CHECK(releases >= timer_runs);
+
+            run(timers, timer_cost, 0, 1);
+            CHECK(!stuck);
+            CHECK(reads == 0);
+            CHECK(timer_runs <= 1);
+        }
+    }
+
+    /* Every due timer still runs, and an idle service waits exactly until the next one */
+    run(3, 0, 0, 0);
+    CHECK(stuck == 3);
+    CHECK(timer_runs == 41);
+    CHECK(clock_ms == 1000 + 13 * 500 + 1);
+    CHECK(last_wait <= 499);
+
+    run(0, 0, 0, 0);
+    CHECK(stuck == 1);
+    CHECK(waits == 1);
+    CHECK(last_wait == INFINITE);
+
+    printf("%u checks, %u failures\n", checks, failures);
+    return failures != 0;
+}

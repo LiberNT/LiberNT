@@ -383,6 +383,28 @@ static void test_digit_redirections(void)
     delete_file("digitredir.cmd");
 }
 
+static void test_numeric_for_modifiers(void)
+{
+    write_file("numeric.cmd",
+        "@echo off\r\n"
+        "for %%0 in (item.txt) do echo [%~nx0][%%~nx0]\r\n"
+        "for %%1 in (item.txt) do echo [%~nx1][%%~nx1]\r\n"
+        "for %%9 in (item.txt) do echo [%~nx9][%%~nx9]\r\n"
+        "shift /1\r\n"
+        "for %%0 in (item.txt) do echo [%~nx0][%%~nx0]\r\n"
+        "for %%1 in (item.txt) do echo [%~nx1][%%~nx1]\r\n"
+        "for %%9 in (item.txt) do echo [%~nx9][%%~nx9]\r\n");
+    check_cmd(__LINE__, "cmd /d /a /e:on /c numeric.cmd one.txt two.txt 3 4 5 6 7 8 nine.txt ten.txt",
+              NULL, 0,
+              "[numeric.cmd][item.txt]\r\n"
+              "[one.txt][item.txt]\r\n"
+              "[nine.txt][item.txt]\r\n"
+              "[numeric.cmd][item.txt]\r\n"
+              "[two.txt][item.txt]\r\n"
+              "[ten.txt][item.txt]\r\n", TRUE);
+    delete_file("numeric.cmd");
+}
+
 static void test_all_arguments(void)
 {
     write_file("bar.bat", "@echo [%*]\r\n");
@@ -472,6 +494,10 @@ static void test_exit_codes(void)
     check_cmd(__LINE__, "cmd /c \"call bat1.cmd\"", NULL, 1, "x\r\n", TRUE);
     check_cmd(__LINE__, "cmd /c \"bat1.cmd & echo y\"", NULL, 0, "x\r\ny\r\n", TRUE);
     check_cmd(__LINE__, "cmd /c bat6.cmd", NULL, 0, "x\r\nback 1\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c cmd /d /c exit 258", NULL, 258, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c cmd /d /c exit 259", NULL, 259, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c cmd /d /c exit 260", NULL, 260, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c start /b /wait cmd /d /c exit 259 & if errorlevel 259 if not errorlevel 260 echo 259", NULL, 0, "259\r\n", TRUE);
     delete_file("bat7.cmd");
     delete_file("bat6.cmd");
     delete_file("bat5.cmd");
@@ -794,6 +820,50 @@ static void test_set_p_prompt(void)
     delete_file("sp.txt");
 }
 
+static void check_prompt_after(int line, const char *cmdline, BOOL expected)
+{
+    static char output[4096];
+    DWORD exit_code;
+
+    if (!run_cmd(cmdline, "set /a 6*7\r\nexit\r\n", &exit_code, output, sizeof(output)))
+    {
+        ok_(__FILE__, line)(FALSE, "Running %s failed with %lu\n", cmdline, GetLastError());
+        return;
+    }
+    ok_(__FILE__, line)(strstr(output, "42") != NULL, "%s: output '%s' lacks '42'\n", cmdline, output);
+    ok_(__FILE__, line)((strstr(output, "[P]") != NULL) == expected, "%s: output '%s', expected %s prompt\n",
+                        cmdline, output, expected ? "a" : "no");
+}
+
+static void test_echo_after_initial_script(void)
+{
+    write_file("echooff.cmd", "@echo off\r\nprompt [P]\r\n");
+    write_file("echoon.cmd", "@prompt [P]\r\n@echo on\r\n");
+    write_file("outer.cmd", "@echo off\r\ncall echooff.cmd\r\necho hidden\r\n");
+    check_prompt_after(__LINE__, "cmd /d /k echooff.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /k call echooff.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /k \"echooff.cmd & echo next\"", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /k outer.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /k \"prompt [P]& echo off\"", FALSE);
+    check_prompt_after(__LINE__, "cmd /d /k \"echo off & echoon.cmd\"", FALSE);
+    /* /q hides the commands as they run, but it is not ECHO OFF: the prompt stays */
+    check_prompt_after(__LINE__, "cmd /d /q /k echoon.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /q /k call echoon.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /q /k echooff.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /q /k outer.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /q /k \"prompt [P]& echo off\"", FALSE);
+    check_prompt_after(__LINE__, "cmd /d /q /k \"echo off & echoon.cmd\"", FALSE);
+    check_cmd(__LINE__, "cmd /d /c outer.cmd", NULL, 0, "hidden\r\n", TRUE);
+    write_file("shown.cmd", "rem shown\r\n");
+    check_cmd(__LINE__, "cmd /d /c \"echooff.cmd & shown.cmd\"", NULL, 0, "rem shown", FALSE);
+    check_cmd(__LINE__, "cmd /d /q /c \"echo on & shown.cmd\"", NULL, 0, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /q /c \"for %a in (1) do rem %a\"", NULL, 0, "", TRUE);
+    delete_file("shown.cmd");
+    delete_file("outer.cmd");
+    delete_file("echoon.cmd");
+    delete_file("echooff.cmd");
+}
+
 START_TEST(chcp)
 {
     static const struct
@@ -832,6 +902,8 @@ START_TEST(chcp)
         { "--1252", 1, 437, "Invalid code page\r\n" },
         { "+-1252", 1, 437, "Invalid code page\r\n" },
         { "1+252", 1, 437, "Invalid code page\r\n" },
+        { "/? hi", 1, 437, "Parameter format not correct - hi\r\n" },
+        { "1252+5", 0, 1252, "Active code page: 1252\r\n" },
         { "1252+", 0, 1252, "Active code page: 1252\r\n" },
         { "1252-", 0, 1252, "Active code page: 1252\r\n" },
         { "+1252+", 0, 1252, "Active code page: 1252\r\n" },
@@ -912,6 +984,7 @@ START_TEST(script)
     test_set_filter_redirections();
     test_echo_on_noecho_chains();
     test_digit_redirections();
+    test_numeric_for_modifiers();
     test_all_arguments();
     test_syntax_errors();
     test_choice_options();
@@ -926,6 +999,94 @@ START_TEST(script)
     test_nul_bytes();
     test_choice_prompt();
     test_set_p_prompt();
+    test_echo_after_initial_script();
 
+    RemoveDirectoryA(s_dir);
+}
+
+static void test_pushd_listing(void)
+{
+    char output[3 * MAX_PATH + 16];
+
+    StringCbPrintfA(output, sizeof(output), "%s\\A\r\n%s\r\n%s\r\n", s_dir, s_dir, s_dir);
+    check_cmd(__LINE__,
+              "cmd /d /a /e:on /c \"pushd A && pushd ..\\B && pushd && popd && pushd && popd && pushd\"",
+              NULL, 0, output, TRUE);
+    check_cmd(__LINE__,
+              "cmd /d /a /e:off /c \"pushd A && pushd ..\\B && pushd && popd && pushd && popd && pushd\"",
+              NULL, 0, output, TRUE);
+    check_cmd(__LINE__, "cmd /d /a /c pushd", NULL, 0, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /a /c \"pushd \"\" && popd\"", NULL, 1, "", TRUE);
+    StringCbPrintfA(output, sizeof(output), "%s\r\n", s_dir);
+    check_cmd(__LINE__, "cmd /d /a /c \"pushd A && pushd \"\" && popd\"", NULL, 0, output, TRUE);
+}
+
+static void test_pushd_stack_switches(void)
+{
+    char output[MAX_PATH + 64];
+    static const char syntax[] = "The syntax of the command is incorrect.\r\n";
+
+    StringCbPrintfA(output, sizeof(output), "%s\\A\r\n", s_dir);
+    check_cmd(__LINE__, "cmd /d /a /c \"pushd A && popd /x & cd & popd\"", NULL, 0, output, TRUE);
+    check_cmd(__LINE__, "cmd /d /a /c \"pushd A && popd \"/x\" & cd & popd\"", NULL, 0, output, TRUE);
+    check_cmd(__LINE__, "cmd /d /a /c \"pushd A && popd a/x & cd & popd\"", NULL, 0, output, TRUE);
+    StringCbPrintfA(output, sizeof(output), "%s\r\n", s_dir);
+    check_cmd(__LINE__, "cmd /d /a /c \"pushd A && popd \"a /x\" && cd\"", NULL, 0, output, TRUE);
+
+    if (PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ENGLISH)
+    {
+        check_cmd(__LINE__, "cmd /d /a /c \"pushd /x 2>&1\"", NULL, 1, syntax, TRUE);
+        check_cmd(__LINE__, "cmd /d /a /c \"pushd A/B 2>&1\"", NULL, 1, syntax, TRUE);
+        check_cmd(__LINE__, "cmd /d /a /c \"popd /x 2>&1\"", NULL, 1, syntax, TRUE);
+    }
+}
+
+static void test_popd_restore(void)
+{
+    char output[MAX_PATH + 32];
+
+    StringCbPrintfA(output, sizeof(output), "restore-failed\r\n%s\r\n", s_dir);
+    check_cmd(__LINE__,
+              "cmd /d /a /c \"pushd A && pushd ..\\B && rd ..\\A && "
+              "(popd && echo restore-succeeded || echo restore-failed)&md ..\\A&popd&cd\"",
+              NULL, 0, output, TRUE);
+}
+
+START_TEST(pushd_stack)
+{
+    char temp[MAX_PATH], first[MAX_PATH], second[MAX_PATH];
+    BOOL made_first, made_second;
+    UINT created;
+
+    created = GetTempPathA(sizeof(temp), temp);
+    ok(created && created < sizeof(temp), "GetTempPathA returned %u\n", created);
+    if (!created || created >= sizeof(temp))
+        return;
+    created = GetTempFileNameA(temp, "psh", 0, s_dir);
+    ok(created, "GetTempFileNameA failed with %lu\n", GetLastError());
+    if (!created)
+        return;
+    if (!DeleteFileA(s_dir) || !CreateDirectoryA(s_dir, NULL))
+    {
+        ok(0, "could not create fixture directory, error %lu\n", GetLastError());
+        return;
+    }
+
+    StringCbPrintfA(first, sizeof(first), "%s\\A", s_dir);
+    StringCbPrintfA(second, sizeof(second), "%s\\B", s_dir);
+    made_first = CreateDirectoryA(first, NULL);
+    ok(made_first, "could not create %s, error %lu\n", first, GetLastError());
+    made_second = CreateDirectoryA(second, NULL);
+    ok(made_second, "could not create %s, error %lu\n", second, GetLastError());
+    if (made_first && made_second)
+    {
+        test_pushd_listing();
+        test_pushd_stack_switches();
+        test_popd_restore();
+    }
+    if (made_second)
+        RemoveDirectoryA(second);
+    if (made_first)
+        RemoveDirectoryA(first);
     RemoveDirectoryA(s_dir);
 }

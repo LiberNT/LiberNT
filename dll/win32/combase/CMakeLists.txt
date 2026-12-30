@@ -18,11 +18,13 @@ list(APPEND SOURCE
     hglobalstream.c
     malloc.c
     marshal.c
+    parameterizediid.c
     restrictederror.c
     roapi.c
     rpc.c
     string.c
     stubmanager.c
+    surrogate.c
     usrmarshal.c
     ${CMAKE_CURRENT_BINARY_DIR}/combase_stubs.c
     ${CMAKE_CURRENT_BINARY_DIR}/irpcss_c.c

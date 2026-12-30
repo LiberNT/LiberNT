@@ -3,6 +3,7 @@
 @ stdcall BCryptDecrypt(ptr ptr long ptr ptr long ptr long ptr long) ksecdd.BCryptDecrypt
 @ stdcall BCryptDestroyHash(ptr) ksecdd.BCryptDestroyHash
 @ stdcall BCryptDestroyKey(ptr) ksecdd.BCryptDestroyKey
+@ stdcall BCryptDuplicateHash(ptr ptr ptr long long) ksecdd.BCryptDuplicateHash
 @ stdcall BCryptEncrypt(ptr ptr long ptr ptr long ptr long ptr long) ksecdd.BCryptEncrypt
 @ stdcall BCryptFinishHash(ptr ptr long long) ksecdd.BCryptFinishHash
 @ stdcall BCryptGenRandom(ptr ptr long long) ksecdd.BCryptGenRandom
@@ -14,6 +15,7 @@
 @ stdcall BCryptKeyDerivation(ptr ptr ptr long ptr long) ksecdd.BCryptKeyDerivation
 @ stdcall BCryptOpenAlgorithmProvider(ptr wstr wstr long) ksecdd.BCryptOpenAlgorithmProvider
 @ stdcall BCryptSetProperty(ptr wstr ptr long long) ksecdd.BCryptSetProperty
+@ stdcall BCryptSignHash(ptr ptr ptr long ptr long ptr long) ksecdd.BCryptSignHash
 @ stdcall BCryptVerifySignature(ptr ptr ptr long ptr long long) ksecdd.BCryptVerifySignature
 @ stdcall BCryptGenerateKeyPair(ptr ptr long long) ksecdd.BCryptGenerateKeyPair
 @ stdcall BCryptFinalizeKeyPair(ptr long) ksecdd.BCryptFinalizeKeyPair

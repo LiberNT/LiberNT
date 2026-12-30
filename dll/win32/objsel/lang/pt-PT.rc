@@ -1,0 +1,64 @@
+/*
+ * PROJECT:     LiberNT Object Picker
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Portuguese (Portugal) resource file
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_PORTUGUESE, SUBLANG_NEUTRAL
+
+STRINGTABLE
+BEGIN
+    IDS_RIGHT_TO_LEFT "0"
+    IDS_SELECT_USERS "Selecionar utilizadores"
+    IDS_SELECT_GROUPS "Selecionar grupos"
+    IDS_SELECT_BOTH "Selecionar utilizadores ou grupos"
+    IDS_SELECT_USER "Selecionar utilizador"
+    IDS_SELECT_GROUP "Selecionar grupo"
+    IDS_SELECT_ONE "Selecionar utilizador ou grupo"
+    IDS_ADVANCED_TITLE "%1 (Avançadas)"
+    IDS_NOT_FOUND_TITLE "Nome não encontrado"
+    IDS_MULTIPLE_TITLE "Vários nomes encontrados"
+    IDS_TYPES_TITLE "Tipos de objeto"
+    IDS_LOCATIONS_TITLE "Localizações"
+    IDS_KINDS + 1 "Utilizadores"
+    IDS_KINDS + 2 "Grupos"
+    IDS_KINDS + 3 "Utilizadores ou Grupos"
+    IDS_KINDS + 4 "Principais de segurança incorporados"
+    IDS_KINDS + 5 "Utilizadores ou Principais de segurança incorporados"
+    IDS_KINDS + 6 "Grupos ou Principais de segurança incorporados"
+    IDS_KINDS + 7 "Utilizadores, Grupos ou Principais de segurança incorporados"
+    IDS_LABEL_TYPES "&Selecione este tipo de objeto:"
+    IDS_LABEL_LOCATION "&A partir desta localização:"
+    IDS_LABEL_NAMES "&Introduza os nomes de objetos a selecionar:"
+    IDS_LABEL_NAME "&Introduza o nome do objeto:"
+    IDS_BUTTON_TYPES "Tipos de &objeto..."
+    IDS_BUTTON_LOCATIONS "&Localizações..."
+    IDS_BUTTON_CHECK "&Verificar nomes"
+    IDS_BUTTON_ADVANCED "A&vançadas..."
+    IDS_BUTTON_FIND "Localizar a&gora"
+    IDS_BUTTON_STOP "&Parar"
+    IDS_BUTTON_OK "OK"
+    IDS_BUTTON_CANCEL "Cancelar"
+    IDS_BUTTON_CLOSE "Fechar"
+    IDS_CORRECT "&Corrigir as informações deste objeto e procurar novamente"
+    IDS_REMOVE "&Remover ""%1"" da seleção"
+    IDS_MATCHES "&Nomes correspondentes:"
+    IDS_RESULTS "Res&ultados da procura:"
+    IDS_TYPES_TOP "Selecione os tipos de objetos que pretende localizar."
+    IDS_TYPES_LIST "Tipos de &objeto:"
+    IDS_LOCATIONS_TOP "Selecione a localização onde pretende procurar."
+    IDS_LOCATIONS_LIST "&Localização:"
+    IDS_COLUMN_NAME "Nome"
+    IDS_COLUMN_FOLDER "Na pasta"
+    IDS_NOT_FOUND "Não é possível localizar um objeto com o nome ""%1"". Verifique os tipos de objeto, a localização e se o nome está escrito corretamente, ou remova este objeto da seleção."
+    IDS_OTHER_PLACE "O seguinte objeto não pertence à localização selecionada e, por isso, não é válido:\n%1"
+    IDS_MULTIPLE "Mais do que um objeto corresponde ao nome ""%1"". Selecione um ou mais nomes desta lista ou introduza o nome novamente."
+    IDS_ONE_NAME "Só é possível introduzir um nome e este não pode conter ponto e vírgula. Introduza um nome válido."
+    IDS_CHECKING "A verificar nomes..."
+    IDS_SEARCHING "A procurar..."
+    IDS_FOUND "Encontrados: %1!Iu!"
+    IDS_NO_ANSWER "Não foi possível verificar os nomes em %1.\n%2"
+    IDS_CANNOT_LIST "%1 não mostra todos os utilizadores e grupos. Pode, ainda assim, escrever um nome.\n%2"
+    IDS_NO_MEMORY "Não existe memória suficiente para procurar."
+END
