@@ -85,8 +85,10 @@ static volatile LONG g_SharedPrimaryScanoutTraceCount = 0;
 typedef struct _DXGKP_PRESENT_QUEUE_RUN
 {
     PDXGKRNL_PRESENT_QUEUE Queue;
-    /* A present that a change of the screens ended, or 0 */
-    ULONG64 DroppedPresentId;
+    /* The present that left the queue, or 0 */
+    ULONG64 PresentId;
+    /* A change of the screens ended that present */
+    BOOLEAN Dropped;
 } DXGKP_PRESENT_QUEUE_RUN, *PDXGKP_PRESENT_QUEUE_RUN;
 
 typedef struct _DXGKRNL_VBLANK_WAITER
@@ -7818,10 +7820,7 @@ DxgkpQueuePresent(
         NTSTATUS Status;
 
         Status = DxgkpProcessPresentQueue(Adapter, Entry->VidPnSourceId, Entry->PresentId);
-        /* Enqueue already transferred ownership. The VSync worker may have
-         * consumed the entry before this opportunistic drain acquired the
-         * queue lock; an empty queue is not a rejected present. */
-        if (!NT_SUCCESS(Status) && Status != STATUS_NO_MORE_ENTRIES)
+        if (!NT_SUCCESS(Status))
         {
             DxgkpReleasePresentQueues(Adapter);
             return Status;
@@ -8092,6 +8091,8 @@ DxgkpProcessPresentQueueLocked(_In_ PVOID Context)
 
     KeReleaseSpinLock(&Queue->QueueLock, OldIrql);
 
+    ASSERT(Entry.PresentId != 0);
+    Run->PresentId = Entry.PresentId;
     ASSERT(!Entry.UsesSharedSurface || Entry.CrossAdapterQueue == NULL);
     if (Entry.UsesSharedSurface)
     {
@@ -8100,11 +8101,7 @@ DxgkpProcessPresentQueueLocked(_In_ PVOID Context)
 
         Status = DxgkpRenewQueuedPresent(Adapter, &Entry);
         ASSERT(Entry.SharedSurface.RundownHeld);
-        if (!NT_SUCCESS(Status) && Changed)
-        {
-            ASSERT(Entry.PresentId != 0);
-            Run->DroppedPresentId = Entry.PresentId;
-        }
+        Run->Dropped = !NT_SUCCESS(Status) && Changed;
     }
     else
     {
@@ -8195,13 +8192,15 @@ static NTSTATUS
 DxgkpRunPresentQueueHead(
     _In_ PDXGKRNL_ADAPTER                  Adapter,
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID    VidPnSourceId,
-    _Out_ PULONG64                         DroppedPresentId)
+    _Out_ PULONG64                         PresentId,
+    _Out_ PBOOLEAN                         Dropped)
 {
     DXGKP_PRESENT_QUEUE_RUN Run = {0};
     NTSTATUS Status;
     PAGED_CODE();
 
-    *DroppedPresentId = 0;
+    *PresentId = 0;
+    *Dropped = FALSE;
     if (Adapter == NULL)
         return STATUS_INVALID_PARAMETER;
 
@@ -8235,7 +8234,9 @@ DxgkpRunPresentQueueHead(
     Status = DxgkPresentQueueCoreProcess(&Run.Queue->ExecutionMutex,
                                        DxgkpProcessPresentQueueLocked,
                                        &Run);
-    *DroppedPresentId = Run.DroppedPresentId;
+    ASSERT(!Run.Dropped || Run.PresentId != 0);
+    *PresentId = Run.PresentId;
+    *Dropped = Run.Dropped;
     DxgkpReleasePresentQueues(Adapter);
     return Status;
 }
@@ -8246,19 +8247,20 @@ DxgkpProcessPresentQueue(
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID    VidPnSourceId,
     _In_ ULONG64                           OwnPresentId)
 {
-    BOOLEAN Foreign = FALSE;
-    ULONG64 Dropped;
+    BOOLEAN Dropped, FrameWanted = FALSE;
+    ULONG64 PresentId;
     NTSTATUS Status;
 
-    for (;;)
+    ASSERT(OwnPresentId != 0);
+    /* Older presents may come first. Their results are not the caller's, and neither is that of a newer one. */
+    do
     {
-        Status = DxgkpRunPresentQueueHead(Adapter, VidPnSourceId, &Dropped);
-        if (Dropped == 0 || Dropped == OwnPresentId)
-            break;
-        /* The caller learns nothing about another program's present, whose program believes that it is shown. */
-        Foreign = TRUE;
-    }
-    if (Foreign && DxgkpAcquirePresentQueues(Adapter))
+        Status = DxgkpRunPresentQueueHead(Adapter, VidPnSourceId, &PresentId, &Dropped);
+        /* The program of another present believes that its picture is shown */
+        if (Dropped && PresentId != OwnPresentId)
+            FrameWanted = TRUE;
+    } while (PresentId != 0 && PresentId < OwnPresentId);
+    if (FrameWanted && DxgkpAcquirePresentQueues(Adapter))
     {
         PDXGKRNL_PRESENT_QUEUE Queue = &((PDXGKRNL_PRESENT_QUEUE)Adapter->PresentQueues)[VidPnSourceId];
 
@@ -8266,7 +8268,7 @@ DxgkpProcessPresentQueue(
         InterlockedExchange(&Queue->RunRequested, 1);
         DxgkpStartVSyncWorker(Queue);
     }
-    return Status;
+    return PresentId == OwnPresentId ? Status : STATUS_PENDING;
 }
 
 static BOOLEAN
@@ -8486,7 +8488,8 @@ DxgkpVSyncWorker(
 {
     PDXGKRNL_PRESENT_QUEUE Queue = Context;
     PDXGKRNL_ADAPTER Adapter;
-    ULONG64 Dropped;
+    BOOLEAN Dropped;
+    ULONG64 PresentId;
     NTSTATUS Status;
 
     ASSERT(Queue != NULL);
@@ -8502,8 +8505,8 @@ DxgkpVSyncWorker(
         {
             do
             {
-                Status = DxgkpRunPresentQueueHead(Adapter, Queue->VidPnSourceId, &Dropped);
-                if (Dropped != 0)
+                Status = DxgkpRunPresentQueueHead(Adapter, Queue->VidPnSourceId, &PresentId, &Dropped);
+                if (Dropped)
                     InterlockedExchange(&Queue->FrameWanted, 1);
             } while (Status != STATUS_PENDING && Status != STATUS_NO_MORE_ENTRIES && Status != STATUS_DELETE_PENDING);
         }
@@ -8517,8 +8520,8 @@ DxgkpVSyncWorker(
             DxgkSyncAdvancePeriodicFences(Adapter, Queue->VidPnSourceId);
             do
             {
-                Status = DxgkpRunPresentQueueHead(Adapter, Queue->VidPnSourceId, &Dropped);
-                if (Dropped != 0)
+                Status = DxgkpRunPresentQueueHead(Adapter, Queue->VidPnSourceId, &PresentId, &Dropped);
+                if (Dropped)
                     InterlockedExchange(&Queue->FrameWanted, 1);
             } while (Status != STATUS_PENDING && Status != STATUS_NO_MORE_ENTRIES && Status != STATUS_DELETE_PENDING);
         }
