@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     DriverLoad.c
     ImaAdpcm.c
+    Mp3Size.c
     MsAdpcm.c
     testlist.c)
 
