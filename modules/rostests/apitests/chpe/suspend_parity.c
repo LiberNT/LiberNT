@@ -27,6 +27,14 @@
 #define REDIRECT_TIME 30000
 #define REDIRECT_DEPTH 9
 #define REDIRECT_INPUTS 64
+#define FLAG_ROUNDS 300
+#define FLAG_REQUEST 0x40000000
+#define FLAG_REPORTING 0x80000000
+#define FLAG_SERVICE_ACTIVE 0x10000000
+#define REWRITE_THREADS 3
+#define REWRITE_TIME 10000
+#define REWRITE_SIZE 128
+#define REWRITE_BLOCKS 5
 
 typedef INT (WINAPI *PCODE_FUNCTION)(VOID);
 typedef VOID (NTAPI *PRESTORE_CONTEXT)(PCONTEXT, PVOID);
@@ -455,6 +463,190 @@ test_redirection(void)
     report(ResultErrors == 0, "its results are right, %ld wrong", ResultErrors);
 }
 
+static DWORD WINAPI
+count_thread(PVOID Parameter)
+{
+    volatile LONG64 *Counter = Parameter;
+
+    while (!StopWorkers)
+        (*Counter)++;
+
+    return 0;
+}
+
+static DWORD WINAPI
+wait_thread(PVOID Parameter)
+{
+    return WaitForSingleObject((HANDLE)Parameter, INFINITE);
+}
+
+static void
+check_flags(HANDLE Thread, PCSTR Name, DWORD Asked, DWORD Wanted)
+{
+    LONG Errors = 0, Round;
+    DWORD FirstBad = 0;
+    CONTEXT Context;
+
+    for (Round = 0; Round < FLAG_ROUNDS; Round++)
+    {
+        Progress++;
+        ZeroMemory(&Context, sizeof(Context));
+        Context.ContextFlags = Asked;
+        SuspendThread(Thread);
+        if (!GetThreadContext(Thread, &Context) || Context.ContextFlags != Wanted)
+        {
+            if (Errors++ == 0)
+                FirstBad = Context.ContextFlags;
+        }
+        ResumeThread(Thread);
+        Sleep(0);
+    }
+
+    report(Errors == 0, "a %s thread asked for 0x%08lx returns 0x%08lx, %ld of %d wrong, first 0x%08lx", Name, Asked, Wanted, Errors, FLAG_ROUNDS, FirstBad);
+}
+
+static void
+test_context_flags(void)
+{
+    static volatile LONG64 Counter;
+    HANDLE Event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    HANDLE Running, Waiting;
+
+    StopWorkers = 0;
+    Running = CreateThread(NULL, 0, count_thread, (PVOID)&Counter, 0, NULL);
+    Waiting = CreateThread(NULL, 0, wait_thread, Event, 0, NULL);
+    report(wait_for_change(&Counter), "the counting thread runs");
+    Sleep(200);
+
+    check_flags(Running, "running", CONTEXT_FULL, CONTEXT_FULL);
+    check_flags(Running, "running", CONTEXT_FULL | FLAG_REQUEST, CONTEXT_FULL | FLAG_REQUEST | FLAG_REPORTING);
+    check_flags(Waiting, "waiting", CONTEXT_FULL, CONTEXT_FULL);
+    check_flags(Waiting, "waiting", CONTEXT_FULL | FLAG_REQUEST, CONTEXT_FULL | FLAG_REQUEST | FLAG_REPORTING | FLAG_SERVICE_ACTIVE);
+
+    StopWorkers = 1;
+    SetEvent(Event);
+    report(WaitForSingleObject(Running, 5000) == WAIT_OBJECT_0 && WaitForSingleObject(Waiting, 5000) == WAIT_OBJECT_0, "both threads end");
+    CloseHandle(Running);
+    CloseHandle(Waiting);
+    CloseHandle(Event);
+}
+
+static PBYTE RewriteCode;
+
+static void
+build_version(PBYTE Code, BYTE Version)
+{
+    INT Block, Position = 0, Padding;
+
+    memset(Code, 0xCC, REWRITE_SIZE);
+    Code[Position] = 0xB8;
+    Code[Position + 1] = Code[Position + 2] = Code[Position + 3] = 0;
+    Code[Position + 4] = Version;
+    Position += 5;
+    for (Block = 0; Block < REWRITE_BLOCKS; Block++)
+    {
+        Padding = (Version * 5 + Block * 3) % 11;
+        Code[Position++] = 0x85;
+        Code[Position++] = 0xC9;
+        Code[Position++] = 0x75;
+        Code[Position++] = (BYTE)(Padding + 1);
+        Code[Position++] = 0xC3;
+        memset(Code + Position, 0x90, Padding);
+        Position += Padding;
+        Code[Position++] = 0x83;
+        Code[Position++] = 0xC0;
+        Code[Position++] = Version;
+    }
+    Code[Position] = 0xC3;
+}
+
+static DWORD WINAPI
+rewrite_thread(PVOID Parameter)
+{
+    PWORKER Worker = Parameter;
+    UINT Result;
+    INT i;
+
+    while (!StopWorkers)
+    {
+        for (i = 0; i < 200; i++)
+        {
+            Result = ((UINT (WINAPI *)(UINT))RewriteCode)(1);
+            if ((Result & 0xFFFFFF) != REWRITE_BLOCKS * (Result >> 24))
+                Worker->Errors++;
+        }
+        Worker->Calls += 200;
+    }
+
+    return 0;
+}
+
+static void
+test_code_rewrite(void)
+{
+    static WORKER Workers[REWRITE_THREADS];
+    BYTE Version = 1, NewCode[REWRITE_SIZE];
+    LONG Rewrites = 0, Inside = 0, Errors = 0;
+    DWORD Start;
+    CONTEXT Context;
+    BOOL Busy, Ended = TRUE;
+    INT i;
+
+    RewriteCode = VirtualAlloc(NULL, REWRITE_SIZE, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    build_version(RewriteCode, Version);
+    FlushInstructionCache(GetCurrentProcess(), RewriteCode, REWRITE_SIZE);
+    StopWorkers = 0;
+    for (i = 0; i < REWRITE_THREADS; i++)
+        Workers[i].Thread = CreateThread(NULL, 0, rewrite_thread, &Workers[i], 0, NULL);
+    for (i = 0; i < REWRITE_THREADS; i++)
+        report(wait_for_change(&Workers[i].Calls), "thread %d calls the function", i);
+
+    Start = GetTickCount();
+    while (GetTickCount() - Start < REWRITE_TIME)
+    {
+        Progress++;
+        Busy = FALSE;
+        for (i = 0; i < REWRITE_THREADS; i++)
+        {
+            ZeroMemory(&Context, sizeof(Context));
+            Context.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+            SuspendThread(Workers[i].Thread);
+            if (!GetThreadContext(Workers[i].Thread, &Context) || Context.Rip == 0 || Context.Rip - (ULONG64)(ULONG_PTR)RewriteCode < REWRITE_SIZE)
+                Busy = TRUE;
+        }
+
+        if (Busy)
+        {
+            Inside++;
+        }
+        else
+        {
+            Version = Version % 7 + 1;
+            build_version(NewCode, Version);
+            memcpy(RewriteCode, NewCode, REWRITE_SIZE);
+            FlushInstructionCache(GetCurrentProcess(), RewriteCode, REWRITE_SIZE);
+            Rewrites++;
+        }
+
+        for (i = 0; i < REWRITE_THREADS; i++)
+            ResumeThread(Workers[i].Thread);
+        if (Inside % 8 == 0)
+            Sleep(0);
+    }
+
+    StopWorkers = 1;
+    for (i = 0; i < REWRITE_THREADS; i++)
+    {
+        Ended = Ended && WaitForSingleObject(Workers[i].Thread, 5000) == WAIT_OBJECT_0;
+        Errors += Workers[i].Errors;
+        CloseHandle(Workers[i].Thread);
+    }
+    printf("%ld rewrites, %ld times a thread was inside\n", Rewrites, Inside);
+    report(Rewrites != 0 && Inside != 0, "threads were seen inside and outside the function");
+    report(Errors == 0, "%ld calls ran two versions of the function", Errors);
+    report(Ended, "the calling threads end");
+}
+
 int
 main(int argc, char **argv)
 {
@@ -469,6 +661,10 @@ main(int argc, char **argv)
         test_code_generation();
     if (argc < 2 || strcmp(argv[1], "redirect") == 0)
         test_redirection();
+    if (argc < 2 || strcmp(argv[1], "flags") == 0)
+        test_context_flags();
+    if (argc < 2 || strcmp(argv[1], "rewrite") == 0)
+        test_code_rewrite();
 
     Finished = 1;
     CloseHandle(Watchdog);

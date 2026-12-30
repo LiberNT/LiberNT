@@ -134,6 +134,7 @@ KiContinueService(
 #ifdef _M_ARM64
     if (PreviousMode != KernelMode)
     {
+        TrapFrame->ExceptionActive = KEXCEPTION_ACTIVE_INTERRUPT_FRAME;
         KiChpeSuspendCheckpoint(Thread);
         KeEnterGuardedRegion();
         KiChpeContinueToEmulation(TrapFrame, ExceptionFrame);
