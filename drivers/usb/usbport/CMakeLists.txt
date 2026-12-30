@@ -2,14 +2,18 @@
 spec2def(usbport.sys usbport.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
+    bandwidth.c
     debug.c
     device.c
     dispatch.c
-    endpoint.c
+    eplife.c
+    epstate.c
+    epworker.c
     iface.c
     ioctl.c
     iso.c
     fdostart.c
+    pipe.c
     pnp.c
     power.c
     queue.c

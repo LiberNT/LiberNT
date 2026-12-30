@@ -8,7 +8,7 @@
 #include "drivers/usb/usbport/usbport.h"
 #include "drivers/usb/usbport/usbport.c"
 #include "drivers/usb/usbport/dispatch.c"
-#include "drivers/usb/usbport/endpoint.c"
+#include "usbport_endpoint.h"
 #include "drivers/usb/usbport/pnp.c"
 #include "drivers/usb/usbport/debug.c"
 #include <hostrt.h>

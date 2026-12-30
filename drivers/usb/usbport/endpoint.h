@@ -1,0 +1,45 @@
+/*
+ * PROJECT:     LiberNT USB Port Driver
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     What the files that open, run and delete endpoints share
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#pragma once
+
+/* The miniport knows nothing of such an endpoint; hold MiniportSpinLock to call the miniport for any other one */
+FORCEINLINE
+BOOLEAN
+USBPORT_IsEndpointLost(
+    _In_ PUSBPORT_ENDPOINT Endpoint)
+{
+    return (Endpoint->Flags & (ENDPOINT_FLAG_NUKE | ENDPOINT_FLAG_CLOSED)) != 0;
+}
+
+/* No frame and no answer of the miniport is waited for when the state of such an endpoint changes */
+FORCEINLINE
+BOOLEAN
+USBPORT_IsEndpointGivenUp(
+    _In_ PUSBPORT_ENDPOINT Endpoint,
+    _In_ PUSBPORT_REGISTRATION_PACKET Packet)
+{
+    return USBPORT_IsEndpointLost(Endpoint) ||
+           ((Endpoint->Flags & ENDPOINT_FLAG_ABORTING) && !USBPORT_EndpointHasAsyncState(Endpoint, Packet));
+}
+
+FORCEINLINE
+BOOLEAN
+USBPORT_IsPeriodicEndpoint(
+    _In_ PUSBPORT_ENDPOINT Endpoint)
+{
+    return Endpoint->EndpointProperties.TransferType == USBPORT_TRANSFER_TYPE_ISOCHRONOUS ||
+           Endpoint->EndpointProperties.TransferType == USBPORT_TRANSFER_TYPE_INTERRUPT;
+}
+
+/* bandwidth.c */
+BOOLEAN USBPORT_AllocateBandwidth(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_ENDPOINT Endpoint);
+
+/* epstate.c */
+VOID USBPORT_PurgeEndpointStateChange(_In_ PUSBPORT_ENDPOINT Endpoint);
+KIRQL USBPORT_BlockStateChanges(_In_ PDEVICE_OBJECT FdoDevice);
+BOOLEAN USBPORT_UnblockStateChanges(_In_ PDEVICE_OBJECT FdoDevice, _In_ KIRQL OldIrql);
