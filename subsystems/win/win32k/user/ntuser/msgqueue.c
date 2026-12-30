@@ -605,7 +605,7 @@ ClearMsgBitsMask(PTHREADINFO pti, UINT MessageBits)
    if (MessageBits & QS_SENDMESSAGE)
    {
       ASSERT(pti->nCntsQBits[QSRosSendMessage] != 0);
-      if (--pti->nCntsQBits[QSRosSendMessage] == 0 && pti->nCntsQBits[QSRosEvent] == 0) ClrMask |= QS_SENDMESSAGE;
+      if (--pti->nCntsQBits[QSRosSendMessage] == 0) ClrMask |= QS_SENDMESSAGE;
    }
    if (MessageBits & QS_HOTKEY)
    {
