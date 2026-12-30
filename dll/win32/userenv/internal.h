@@ -45,36 +45,6 @@ RemoveDirectoryPath(LPCWSTR lpPathName);
 extern SID_IDENTIFIER_AUTHORITY LocalSystemAuthority;
 extern SID_IDENTIFIER_AUTHORITY WorldAuthority;
 
-typedef struct _DYN_FUNCS
-{
-  HMODULE hModule;
-  union
-  {
-    PVOID foo;
-    struct
-    {
-      HRESULT (WINAPI *CoInitialize)(LPVOID pvReserved);
-      HRESULT (WINAPI *CoCreateInstance)(REFCLSID rclsid, LPUNKNOWN pUnkOuter, DWORD dwClsContext, REFIID riid, LPVOID * ppv);
-      HRESULT (WINAPI *CoUninitialize)(VOID);
-    };
-  } fn;
-} DYN_FUNCS, *PDYN_FUNCS;
-
-typedef struct _DYN_MODULE
-{
-  LPWSTR Library;    /* dll file name */
-  LPSTR Functions[]; /* function names */
-} DYN_MODULE, *PDYN_MODULE;
-
-extern DYN_MODULE DynOle32;
-
-BOOL
-LoadDynamicImports(PDYN_MODULE Module,
-                   PDYN_FUNCS DynFuncs);
-
-VOID
-UnloadDynamicImports(PDYN_FUNCS DynFuncs);
-
 LPWSTR
 AppendBackslash(LPWSTR String);
 
