@@ -287,6 +287,7 @@ KMT_TESTFUNC Test_AcpiPciLinkRouting;
 KMT_TESTFUNC Test_HalBusData;
 KMT_TESTFUNC Test_HalMessageState;
 KMT_TESTFUNC Test_HalPortIo;
+KMT_TESTFUNC Test_KeCurrentThread;
 #endif
 KMT_TESTFUNC Test_HalBusDataIrql;
 KMT_TESTFUNC Test_HalDmaAlignment;
@@ -1228,6 +1229,7 @@ const KMT_TEST TestList[] =
     { "IoSafeBootPolicy",                   Test_IoSafeBootPolicy },
     { "IoStackKM",                          Test_IoStackKM },
     { "IoTimerKM",                          Test_IoTimerKM },
+    { "KeCurrentThread",                    Test_KeCurrentThread },
 #endif
     { "KeAffinityKM",                       Test_KeAffinityKM },
     { "KeBugCheckCbKM",                     Test_KeBugCheckCbKM },
