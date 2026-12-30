@@ -21,6 +21,13 @@
         return D3DKMT##Name(Data); \
     }
 
+#define W32K_DXG_SERVICE_AS(Name, Target) \
+    NTSTATUS NTAPI NtGdiDdDDI##Name(_Inout_opt_ PVOID Data) \
+    { \
+        PAGED_CODE(); \
+        return D3DKMT##Target(Data); \
+    }
+
 NTSTATUS
 NTAPI
 NtGdiDdDDIGetProcessSchedulingPriorityClass(
@@ -54,7 +61,7 @@ W32K_DXG_SERVICE(CheckSharedResourceAccess)
 W32K_DXG_SERVICE(CheckVidPnExclusiveOwnership)
 W32K_DXG_SERVICE(CloseAdapter)
 W32K_DXG_SERVICE(ConfigureSharedResource)
-W32K_DXG_SERVICE(CreateAllocation)
+W32K_DXG_SERVICE_AS(CreateAllocation, CreateAllocation2)
 W32K_DXG_SERVICE(CreateBundleObject)
 W32K_DXG_SERVICE(CreateContext)
 W32K_DXG_SERVICE(CreateContextVirtual)
@@ -68,7 +75,7 @@ W32K_DXG_SERVICE(CreateOverlay)
 W32K_DXG_SERVICE(CreatePagingQueue)
 W32K_DXG_SERVICE(CreateProtectedSession)
 W32K_DXG_SERVICE(CreateSwapChain)
-W32K_DXG_SERVICE(CreateSynchronizationObject)
+W32K_DXG_SERVICE_AS(CreateSynchronizationObject, CreateSynchronizationObject2)
 W32K_DXG_SERVICE(DestroyAllocation)
 W32K_DXG_SERVICE(DestroyAllocation2)
 W32K_DXG_SERVICE(DestroyContext)
@@ -164,9 +171,9 @@ W32K_DXG_SERVICE(SetQueuedLimit)
 W32K_DXG_SERVICE(SetStablePowerState)
 W32K_DXG_SERVICE(SetSyncRefreshCountWaitTarget)
 W32K_DXG_SERVICE(SetVidPnSourceHwProtection)
-W32K_DXG_SERVICE(SetVidPnSourceOwner)
+W32K_DXG_SERVICE_AS(SetVidPnSourceOwner, SetVidPnSourceOwner2)
 W32K_DXG_SERVICE(SharedPrimaryUnLockNotification)
-W32K_DXG_SERVICE(SignalSynchronizationObject)
+W32K_DXG_SERVICE_AS(SignalSynchronizationObject, SignalSynchronizationObject2)
 W32K_DXG_SERVICE(SignalSynchronizationObjectFromCpu)
 W32K_DXG_SERVICE(SignalSynchronizationObjectFromGpu)
 W32K_DXG_SERVICE(SignalSynchronizationObjectFromGpu2)
@@ -182,7 +189,7 @@ W32K_DXG_SERVICE(UpdateAllocationProperty)
 W32K_DXG_SERVICE(UpdateGpuVirtualAddress)
 W32K_DXG_SERVICE(UpdateOverlay)
 W32K_DXG_SERVICE(WaitForIdle)
-W32K_DXG_SERVICE(WaitForSynchronizationObject)
+W32K_DXG_SERVICE_AS(WaitForSynchronizationObject, WaitForSynchronizationObject2)
 W32K_DXG_SERVICE(WaitForSynchronizationObjectFromCpu)
 W32K_DXG_SERVICE(WaitForSynchronizationObjectFromGpu)
 W32K_DXG_SERVICE(WaitForVerticalBlankEvent)
