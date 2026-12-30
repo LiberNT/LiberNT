@@ -48,6 +48,7 @@ PHOOK FASTCALL IntGetNextHook(PHOOK Hook);
 LRESULT APIENTRY UserCallNextHookEx( PHOOK pHook, int Code, WPARAM wParam, LPARAM lParam, BOOL Ansi);
 BOOL FASTCALL IntUnhookWindowsHook(int,HOOKPROC);
 BOOLEAN IntRemoveHook(PVOID Object);
+VOID FASTCALL IntRemoveThreadHooks(PTHREADINFO pti);
 BOOLEAN IntRemoveEvent(PVOID Object);
 
 BOOL FASTCALL UserLoadApiHook(VOID);

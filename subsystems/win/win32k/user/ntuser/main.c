@@ -1095,11 +1095,11 @@ ExitThreadCallback(PETHREAD Thread)
         }
 
         DceFreeThreadDCE(ptiCurrent);
-        DestroyTimersForThread(ptiCurrent);
         KeSetEvent(ptiCurrent->pEventQueueServer, IO_NO_INCREMENT, FALSE);
         UnregisterThreadHotKeys(ptiCurrent);
         RawInputCleanupThread(ptiCurrent);
 
+        IntRemoveThreadHooks(ptiCurrent);
         if (!UserDestroyObjectsForOwner(gHandleTable, ptiCurrent))
         {
             DPRINT1("Failed to delete objects belonging to thread %p. This is VERY BAD!.\n", ptiCurrent);

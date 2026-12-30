@@ -1030,12 +1030,12 @@ NtUserValidateHandleSecure(
        case TYPE_WINDOW:
        case TYPE_INPUTCONTEXT:
        case TYPE_SETWINDOWPOS:
+       case TYPE_HOOK:
           ppi = ((PTHREADINFO)entry->pi)->ppi;
           break;
        case TYPE_MENU:
        case TYPE_ACCELTABLE:
        case TYPE_CURSOR:
-       case TYPE_HOOK:
        case TYPE_CALLPROC:
           ppi = entry->pi;
           break;
