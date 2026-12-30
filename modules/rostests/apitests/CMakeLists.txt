@@ -269,6 +269,7 @@ add_subdirectory(wscript)
 add_subdirectory(wshom)
 add_subdirectory(wtsapi32)
 add_subdirectory(wusa)
+add_subdirectory(xaudio2)
 add_subdirectory(zipfldr)
 
 add_subdirectory(runtimeexports)
