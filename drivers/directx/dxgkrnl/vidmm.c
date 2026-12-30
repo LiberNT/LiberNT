@@ -90,6 +90,7 @@ static VOID DxgkpVidMmReleaseSegmentPlacement(_In_ PDXGKVMM_ALLOCATION Allocatio
 static BOOLEAN DxgkpVidMmFollowPlacement(_In_ PDXGKVMM_ALLOCATION Allocation);
 static VOID DxgkpVidMmDropSegmentCpuMapping(_In_ PDXGKVMM_ALLOCATION Allocation);
 static VOID DxgkpVidMmReleaseSystemBacking(_In_ PDXGKVMM_ALLOCATION Allocation);
+static VOID DxgkpVidMmRetireUnfinishedBacking(_Inout_ PDXGKVMM_ALLOCATION Allocation);
 static VOID DxgkpVidMmFinalizeAllocation(_In_ PDXGKVMM_ALLOCATION Allocation);
 static VOID DxgkpVidMmFreeRetiredBacking(_In_ PDXGKVMM_RETIRED_BACKING Retired);
 static VOID DxgkpVidMmDestroyUserMappingStorage(_In_ PDXGKVMM_USER_MAPPING Mapping);
@@ -704,6 +705,16 @@ DxgkpVidMmReservePlacement(
     return VidMm->ReservePlacement(VidMm->VidMmHandle, SegmentIndex, Info, Offset);
 }
 
+/* Paging work of the allocation was given up, and the GPU may still do it */
+static BOOLEAN
+DxgkpVidMmHasUnfinishedWork(
+    _In_ PDXGKVMM_ALLOCATION Allocation)
+{
+    ULONG FenceId = (ULONG)InterlockedCompareExchange(&Allocation->UnfinishedPagingFenceId, 0, 0);
+
+    return FenceId != 0 && !DxgkPagingFenceCompleted(Allocation->Adapter, FenceId);
+}
+
 /* The GPU may still write a range whose paging work was given up */
 static VOID
 DxgkpVidMmGiveBackPlacement(
@@ -716,7 +727,7 @@ DxgkpVidMmGiveBackPlacement(
     ULONG FenceId = (ULONG)Allocation->UnfinishedPagingFenceId;
     NTSTATUS Status;
 
-    if (FenceId == 0 || DxgkPagingFenceCompleted(Adapter, FenceId))
+    if (!DxgkpVidMmHasUnfinishedWork(Allocation))
     {
         (VOID)VidMm->ReleasePlacement(VidMm->VidMmHandle, SegmentIndex, OwnerCookie);
         return;
@@ -4683,6 +4694,7 @@ DxgkpVidMmReleaseSystemBacking(
 {
     /* A dormant D3DKMTLock mapping must not outlive its backing pages. */
     (VOID)DxgkpVidMmUnmapUserMappings(Allocation, TRUE);
+    DxgkpVidMmRetireUnfinishedBacking(Allocation);
     Allocation->SysMem64KBacking = FALSE;
     if (Allocation->SysMemContiguousWc && Allocation->SystemMemory != NULL)
     {
@@ -4760,24 +4772,77 @@ DxgkpVidMmDrainResidencyReferences(
 #endif
 }
 
+/* Pages of a program stay locked with a reference on its process, which their unlock updates */
+static VOID
+DxgkpVidMmMoveBacking(
+    _Inout_ PDXGKVMM_ALLOCATION Allocation,
+    _Inout_ PDXGKVMM_RETIRED_BACKING Retired)
+{
+    Retired->SystemMemory = Allocation->SystemMemory;
+    Retired->SysMemMdl = Allocation->SysMemMdl;
+    Retired->SysMemPagesMdl = Allocation->SysMemPagesMdl;
+    Retired->Size = Allocation->Size;
+    Retired->SysMemContiguousWc = Allocation->SysMemContiguousWc;
+    Retired->SysMemContiguousCached = Allocation->SysMemContiguousCached;
+    Retired->UnfinishedPagingFenceId = (ULONG)Allocation->UnfinishedPagingFenceId;
+    if (Retired->SysMemMdl != NULL && Retired->SysMemMdl->Process != NULL)
+        ObReferenceObject(Retired->SysMemMdl->Process);
+
+    Allocation->SystemMemory = NULL;
+    Allocation->CpuAddress = NULL;
+    Allocation->SysMemMdl = NULL;
+    Allocation->SysMemPagesMdl = NULL;
+    Allocation->SysMemContiguousWc = FALSE;
+    Allocation->SysMemContiguousCached = FALSE;
+}
+
+static VOID
+DxgkpVidMmQueueRetiredBacking(
+    _Inout_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGKVMM_RETIRED_BACKING Retired)
+{
+    ExAcquireFastMutex(&Adapter->RetiredBackingLock);
+    Retired->RefEpoch = InterlockedCompareExchange(&Adapter->SubmittedFenceIdentityEpoch, 0, 0);
+    InsertTailList(&Adapter->RetiredBackingListHead, &Retired->ListEntry);
+    Adapter->RetiredBackingBytes += Retired->Size;
+    ExReleaseFastMutex(&Adapter->RetiredBackingLock);
+}
+
+/* The GPU may still write system memory when paging work was given up */
+static VOID
+DxgkpVidMmRetireUnfinishedBacking(
+    _Inout_ PDXGKVMM_ALLOCATION Allocation)
+{
+    DXGKVMM_RETIRED_BACKING *Retired;
+    DXGKVMM_RETIRED_BACKING Lost;
+
+    if (Allocation->SystemMemory == NULL || !DxgkpVidMmHasUnfinishedWork(Allocation))
+        return;
+    Retired = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Retired), TAG_VIDMM_ALLOC);
+    if (Retired == NULL)
+    {
+        DXGKRNL_WARN("Allocation %p: %Iu bytes are not freed, the GPU may still write them\n", Allocation, Allocation->Size);
+        DxgkpVidMmMoveBacking(Allocation, &Lost);
+        return;
+    }
+    RtlZeroMemory(Retired, sizeof(*Retired));
+    DxgkpVidMmMoveBacking(Allocation, Retired);
+    DxgkpVidMmQueueRetiredBacking(Allocation->Adapter, Retired);
+}
+
 static VOID
 DxgkpVidMmReleaseKeptMappingsLocked(
     _Inout_ PDXGKVMM_KEPT_MAPPINGS Kept)
 {
     ASSERT(Kept->BackingAttached);
     ASSERT(IsListEmpty(&Kept->MappingList));
-    ASSERT((Kept->Backing != NULL) != (Kept->SysMemMdl != NULL));
+    ASSERT(Kept->Backing != NULL);
 
     RemoveEntryList(&Kept->ListEntry);
-    if (Kept->SysMemMdl != NULL)
-    {
-        MmUnlockPages(Kept->SysMemMdl);
-        IoFreeMdl(Kept->SysMemMdl);
-    }
+    if (Kept->Adapter != NULL)
+        DxgkpVidMmQueueRetiredBacking(Kept->Adapter, Kept->Backing);
     else
-    {
         DxgkpVidMmFreeRetiredBacking(Kept->Backing);
-    }
     ExFreePoolWithTag(Kept, TAG_VIDMM_ALLOC);
 }
 
@@ -4855,16 +4920,13 @@ DxgkpVidMmKeepLockedMappingsLocked(
         return NULL;
     RtlZeroMemory(Kept, sizeof(*Kept));
     InitializeListHead(&Kept->MappingList);
-    if (Allocation->SysMemMdl == NULL)
+    Kept->Backing = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Kept->Backing), TAG_VIDMM_ALLOC);
+    if (Kept->Backing == NULL)
     {
-        Kept->Backing = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Kept->Backing), TAG_VIDMM_ALLOC);
-        if (Kept->Backing == NULL)
-        {
-            ExFreePoolWithTag(Kept, TAG_VIDMM_ALLOC);
-            return NULL;
-        }
-        RtlZeroMemory(Kept->Backing, sizeof(*Kept->Backing));
+        ExFreePoolWithTag(Kept, TAG_VIDMM_ALLOC);
+        return NULL;
     }
+    RtlZeroMemory(Kept->Backing, sizeof(*Kept->Backing));
 
     (VOID)KeWaitForSingleObject(&Allocation->UserModeLock, Executive, KernelMode, FALSE, NULL);
     Entry = Allocation->UserModeMappingList.Flink;
@@ -4886,8 +4948,7 @@ DxgkpVidMmKeepLockedMappingsLocked(
 
     if (IsListEmpty(&Kept->MappingList))
     {
-        if (Kept->Backing != NULL)
-            ExFreePoolWithTag(Kept->Backing, TAG_VIDMM_ALLOC);
+        ExFreePoolWithTag(Kept->Backing, TAG_VIDMM_ALLOC);
         ExFreePoolWithTag(Kept, TAG_VIDMM_ALLOC);
         return NULL;
     }
@@ -4905,31 +4966,13 @@ DxgkpVidMmAttachKeptBacking(
 
     ExAcquireFastMutex(&DxgkVidMmUserMappingListLock);
     ASSERT(!Kept->BackingAttached);
-    if (Kept->Backing != NULL)
-    {
-        ASSERT(Allocation->SysMemMdl == NULL);
-        Kept->Backing->SystemMemory = Allocation->SystemMemory;
-        Kept->Backing->SysMemPagesMdl = Allocation->SysMemPagesMdl;
-        Kept->Backing->Size = Allocation->Size;
-        Kept->Backing->SysMemContiguousWc = Allocation->SysMemContiguousWc;
-        Kept->Backing->SysMemContiguousCached = Allocation->SysMemContiguousCached;
-    }
-    else
-    {
-        ASSERT(Allocation->SysMemMdl != NULL);
-        Kept->SysMemMdl = Allocation->SysMemMdl;
-    }
+    if (DxgkpVidMmHasUnfinishedWork(Allocation))
+        Kept->Adapter = Allocation->Adapter;
+    DxgkpVidMmMoveBacking(Allocation, Kept->Backing);
     Kept->BackingAttached = TRUE;
     if (IsListEmpty(&Kept->MappingList))
         DxgkpVidMmReleaseKeptMappingsLocked(Kept);
     ExReleaseFastMutex(&DxgkVidMmUserMappingListLock);
-
-    Allocation->SystemMemory = NULL;
-    Allocation->CpuAddress = NULL;
-    Allocation->SysMemPagesMdl = NULL;
-    Allocation->SysMemMdl = NULL;
-    Allocation->SysMemContiguousWc = FALSE;
-    Allocation->SysMemContiguousCached = FALSE;
 }
 
 static VOID
@@ -6646,7 +6689,19 @@ DxgkpVidMmRetireOwnerLedger(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
     PDXGMMS2_VIDMM_INTERFACE_V1 VidMm = DxgkpVidMmOwner(Adapter);
+    PLIST_ENTRY Entry;
 
+    /* The stopped card writes nothing any more, so memory that is still mapped needs no adapter */
+    ExAcquireFastMutex(&DxgkVidMmUserMappingListLock);
+    for (Entry = DxgkVidMmKeptMappingsListHead.Flink; Entry != &DxgkVidMmKeptMappingsListHead; Entry = Entry->Flink)
+    {
+        PDXGKVMM_KEPT_MAPPINGS Kept = CONTAINING_RECORD(Entry, DXGKVMM_KEPT_MAPPINGS, ListEntry);
+
+        if (Kept->Adapter == Adapter)
+            Kept->Adapter = NULL;
+    }
+    ExReleaseFastMutex(&DxgkVidMmUserMappingListLock);
+    DxgkVidMmReapRetiredBackings(Adapter, TRUE);
     if (VidMm == NULL)
         return;
     DxgkpVidMmReleaseHeldPlacements(Adapter, VidMm, TRUE);
@@ -11614,7 +11669,8 @@ DxgkpVidMmEndSegmentPlacement(
     VidMm = DxgkpVidMmOwner(Adapter);
     if (VidMm != NULL)
         DxgkpVidMmGiveBackPlacement(Allocation, VidMm, SegmentIndex);
-    Allocation->UnfinishedPagingFenceId = 0;
+    if (!DxgkpVidMmHasUnfinishedWork(Allocation))
+        Allocation->UnfinishedPagingFenceId = 0;
 
     /* A new page table may only fit into the space that was just given back. */
     if (!Rewritten)
@@ -12664,7 +12720,16 @@ DxgkpVidMmFreeRetiredBacking(
     ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
     ASSERT(Retired != NULL);
 
-    if (Retired->SysMemContiguousWc && Retired->SystemMemory != NULL)
+    if (Retired->SysMemMdl != NULL)
+    {
+        PEPROCESS Process = Retired->SysMemMdl->Process;
+
+        MmUnlockPages(Retired->SysMemMdl);
+        IoFreeMdl(Retired->SysMemMdl);
+        if (Process != NULL)
+            ObDereferenceObject(Process);
+    }
+    else if (Retired->SysMemContiguousWc && Retired->SystemMemory != NULL)
     {
         MmFreeContiguousMemorySpecifyCache(Retired->SystemMemory,
                                            Retired->Size,
@@ -12708,6 +12773,7 @@ DxgkVidMmReapRetiredBackings(
 
     InitializeListHead(&FreeList);
 
+    ExAcquireFastMutex(&Adapter->RetiredBackingLock);
     if (!Force)
     {
         KeAcquireSpinLock(&Adapter->SubmitDmaLock, &OldIrql);
@@ -12717,8 +12783,6 @@ DxgkVidMmReapRetiredBackings(
                       sizeof(CompletedFence));
         KeReleaseSpinLock(&Adapter->SubmitDmaLock, OldIrql);
     }
-
-    ExAcquireFastMutex(&Adapter->RetiredBackingLock);
     Link = Adapter->RetiredBackingListHead.Flink;
     while (Link != &Adapter->RetiredBackingListHead)
     {
@@ -12736,7 +12800,7 @@ DxgkVidMmReapRetiredBackings(
             else
             {
                 ULONG Node;
-                Ready = TRUE;
+                Ready = DxgkPagingFenceCompleted(Adapter, Retired->UnfinishedPagingFenceId);
                 for (Node = 0; Node < DXGK_MAX_TRACKED_NODES; ++Node)
                 {
                     ULONG Ref = Retired->LastRefFenceId[Node];
@@ -12886,12 +12950,14 @@ DxgkVidMmTryRenameForDiscard(
     Retired->Size = Allocation->Size;
     Retired->SysMemContiguousWc = OldContiguousWc;
     Retired->SysMemContiguousCached = OldContiguousCached;
+    Retired->UnfinishedPagingFenceId = (ULONG)Allocation->UnfinishedPagingFenceId;
 
     KeAcquireSpinLock(&Adapter->SubmitDmaLock, &OldIrql);
-    Retired->RefEpoch = Allocation->LastRefEpoch;
-    RtlCopyMemory(Retired->LastRefFenceId,
-                  (const VOID *)Allocation->LastRefFenceId,
-                  sizeof(Retired->LastRefFenceId));
+    Retired->RefEpoch = InterlockedCompareExchange(&Adapter->SubmittedFenceIdentityEpoch, 0, 0);
+    if (Allocation->LastRefEpoch == Retired->RefEpoch)
+        RtlCopyMemory(Retired->LastRefFenceId,
+                      (const VOID *)Allocation->LastRefFenceId,
+                      sizeof(Retired->LastRefFenceId));
     RtlZeroMemory((PVOID)Allocation->LastRefFenceId,
                   sizeof(Allocation->LastRefFenceId));
     RtlZeroMemory((PVOID)Allocation->LastWriteFenceId,
