@@ -166,42 +166,55 @@ BOOL get_config_path(const WCHAR *exefile, WCHAR *config_path)
 
 static void RuntimeHost_InitializeDomainManager(RuntimeHost *This, MonoDomain *domain);
 
+static void free_private_path(WCHAR **folders)
+{
+    SIZE_T i;
+
+    for (i = 0; folders[i]; i++)
+        free(folders[i]);
+    free(folders);
+}
+
+static BOOL set_private_path(WCHAR *names, const WCHAR *base_dir, SIZE_T base_dir_size)
+{
+    WCHAR *name, *save, **folders;
+    SIZE_T i, count = 1;
+
+    for (i = 0; names[i]; i++)
+        if (names[i] == ';') count++;
+
+    folders = malloc((count + 1) * sizeof(*folders));
+    if (!folders)
+        return FALSE;
+
+    count = 0;
+    for (name = wcstok_s(names, L";", &save); name; name = wcstok_s(NULL, L";", &save))
+    {
+        folders[count] = malloc((base_dir_size + wcslen(name) + 1) * sizeof(WCHAR));
+        if (!folders[count])
+        {
+            free_private_path(folders);
+            return FALSE;
+        }
+        memcpy(folders[count], base_dir, base_dir_size * sizeof(WCHAR));
+        wcscpy(folders[count] + base_dir_size, name);
+        count++;
+    }
+    folders[count] = NULL;
+
+    if (!count || InterlockedCompareExchangePointer((void **)&private_path, folders, NULL))
+        free_private_path(folders);
+    return TRUE;
+}
+
 static void RuntimeHost_SetAssemblyProbing(const WCHAR *config_path, const WCHAR *base_dir, SIZE_T base_dir_size)
 {
     parsed_config_file parsed_config;
-    WCHAR *temp, *save, **priv_path;
-    int i, count = 0;
     HRESULT hr;
 
     hr = parse_config_file(config_path, &parsed_config);
-    if (SUCCEEDED(hr) && parsed_config.private_path && parsed_config.private_path[0])
-    {
-        for (i = 0; parsed_config.private_path[i] != 0; i++)
-            if (parsed_config.private_path[i] == ';') count++;
-        if (parsed_config.private_path[wcslen(parsed_config.private_path) - 1] != ';') count++;
-
-        priv_path = calloc(count + 1, sizeof(WCHAR *));
-        if (priv_path)
-        {
-            temp = wcstok_s(parsed_config.private_path, L";", &save);
-            for (i = 0; i < count && temp; i++)
-            {
-                priv_path[i] = malloc((base_dir_size + wcslen(temp) + 1) * sizeof(WCHAR));
-                if (!priv_path[i])
-                    break;
-                memcpy(priv_path[i], base_dir, base_dir_size * sizeof(WCHAR));
-                wcscpy(priv_path[i] + base_dir_size, temp);
-                temp = wcstok_s(NULL, L";", &save);
-            }
-
-            if (InterlockedCompareExchangePointer((void **)&private_path, priv_path, NULL))
-            {
-                for (i = 0; priv_path[i]; i++)
-                    free(priv_path[i]);
-                free(priv_path);
-            }
-        }
-    }
+    if (SUCCEEDED(hr) && parsed_config.private_path)
+        set_private_path(parsed_config.private_path, base_dir, base_dir_size);
 
     if (SUCCEEDED(hr))
         set_app_assembly_bindings(&parsed_config.assembly_bindings, base_dir, base_dir_size);
@@ -2089,8 +2102,8 @@ __int32 WINAPI _CorExeMain(void)
 {
 #ifndef __LIBERNT__
     static const WCHAR dotconfig[] = {'.','c','o','n','f','i','g',0};
-#endif
     static const WCHAR scW[] = {';',0};
+#endif
     int exit_code;
     int argc;
     char **argv;
@@ -2100,17 +2113,19 @@ __int32 WINAPI _CorExeMain(void)
     MonoAssembly *assembly=NULL;
     void *attach_cookie;
 #ifdef __LIBERNT__
-    WCHAR filename[MAX_PATH], config_file[CONFIG_PATH_SIZE], *temp, **priv_path;
+    WCHAR filename[MAX_PATH], config_file[CONFIG_PATH_SIZE];
 #else
     WCHAR filename[MAX_PATH], config_file[MAX_PATH], *temp, **priv_path;
-#endif
     SIZE_T config_file_dir_size;
+#endif
     char *filenameA;
     ICLRRuntimeInfo *info;
     RuntimeHost *host;
     parsed_config_file parsed_config;
     HRESULT hr;
+#ifndef __LIBERNT__
     int i, number_of_private_paths = 0;
+#endif
 
 #ifdef __LIBERNT__
     if (!get_utf8_args(&argc, &argv)) return -1;
@@ -2144,6 +2159,13 @@ __int32 WINAPI _CorExeMain(void)
 #endif
 
     hr = parse_config_file(config_file, &parsed_config);
+#ifdef __LIBERNT__
+    if (SUCCEEDED(hr) && parsed_config.private_path &&
+        !set_private_path(parsed_config.private_path, config_file, wcsrchr(config_file, '\\') - config_file + 1))
+    {
+        RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
+    }
+#else
     if (SUCCEEDED(hr) && parsed_config.private_path && parsed_config.private_path[0])
     {
         WCHAR *save;
@@ -2152,10 +2174,6 @@ __int32 WINAPI _CorExeMain(void)
         if (parsed_config.private_path[wcslen(parsed_config.private_path) - 1] != ';') number_of_private_paths++;
         config_file_dir_size = (wcsrchr(config_file, '\\') - config_file) + 1;
         priv_path = malloc((number_of_private_paths + 1) * sizeof(WCHAR *));
-#ifdef __LIBERNT__
-        if (!priv_path)
-            RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
-#endif
         /* wcstok ignores trailing semicolons */
         temp = wcstok_s(parsed_config.private_path, scW, &save);
         for (i = 0; i < number_of_private_paths; i++)
@@ -2169,6 +2187,7 @@ __int32 WINAPI _CorExeMain(void)
         if (InterlockedCompareExchangePointer((void **)&private_path, priv_path, NULL))
             ERR("private_path was already set\n");
     }
+#endif
 
     free_parsed_config_file(&parsed_config);
 

@@ -32,7 +32,7 @@ static void *TestMalloc(size_t Size) { return ++Allocations == FailedAllocation 
 #define CONFIG_OF  ((MonoMethod *)(ULONG_PTR)0x74)
 #define FOLDER     L"C:\\Program\\"
 
-static const WCHAR *Class, *CodeBase, *Assembly, *Global, *Identity, *Program;
+static const WCHAR *Class, *CodeBase, *Assembly, *Global, *Identity, *Program, *Private;
 static LONG OpenStatus;
 static DWORD LastError;
 static BOOL QueryFails;
@@ -44,6 +44,20 @@ static WCHAR Parsed[600];
 static jmp_buf Exit;
 static char Space[400], Name[400];
 static WCHAR Opened[600];
+static DWORD Raised;
+
+/* Separators side by side count as one, and those at either end are skipped */
+wchar_t *wcstok_s(wchar_t *Text, const wchar_t *Separators, wchar_t **Rest)
+{
+    wchar_t *Start = Text ? Text : *Rest, *End;
+
+    while (*Start && wcschr(Separators, *Start))
+        Start++;
+    for (End = Start; *End && !wcschr(Separators, *End); End++) ;
+    *Rest = *End ? End + 1 : End;
+    *End = 0;
+    return End == Start ? NULL : Start;
+}
 
 DWORD WINAPI GetLastError(void) { return LastError; }
 void WINAPI EnterCriticalSection(CRITICAL_SECTION *Lock) { Locks++; }
@@ -207,9 +221,14 @@ HRESULT parse_config_file(LPCWSTR File, parsed_config_file *Result)
 {
     lstrcpyW(Parsed, File);
     memset(Result, 0, sizeof(*Result));
+    if (Private != NULL)
+    {
+        Result->private_path = malloc((lstrlenW(Private) + 1) * sizeof(WCHAR));
+        lstrcpyW(Result->private_path, Private);
+    }
     return ParseResult;
 }
-void free_parsed_config_file(parsed_config_file *Result) { }
+void free_parsed_config_file(parsed_config_file *Result) { free(Result->private_path); }
 void set_app_assembly_bindings(struct list *Bindings, const WCHAR *Folder, SIZE_T Size) { }
 void replace_app_assembly_bindings(struct list *Bindings) { Replaced++; }
 
@@ -226,6 +245,7 @@ HLOCAL WINAPI LocalFree(HLOCAL Memory) { return NULL; }
 HMODULE WINAPI GetModuleHandleW(LPCWSTR Module) { return NULL; }
 HRESULT assembly_from_hmodule(ASSEMBLY **Result, HMODULE Module) { return E_FAIL; }
 void WINAPI ExitProcess(UINT Code) { ExitCode = Code; longjmp(Exit, 1); }
+void WINAPI RaiseException(DWORD Code, DWORD Flags, DWORD Count, const ULONG_PTR *Arguments) { Raised = Code; longjmp(Exit, 1); }
 INT WINAPI WideCharToMultiByte(UINT Page, DWORD Flags, LPCWCH Wide, INT Length, LPSTR Narrow, INT Size, LPCCH Default, LPBOOL Lost)
 {
     int i, Needed = lstrlenW(Wide) + 1;
@@ -362,7 +382,7 @@ static void
 Reset(void)
 {
     Class = L"Company.Tools.Widget";
-    CodeBase = Assembly = Global = Identity = NULL;
+    CodeBase = Assembly = Global = Identity = Private = NULL;
     Program = FOLDER L"app.exe";
     OpenStatus = ERROR_SUCCESS;
     LastError = 0;
@@ -375,6 +395,7 @@ Reset(void)
     Parsed[0] = 0;
     Space[0] = Name[0] = 0;
     Opened[0] = 0;
+    Raised = 0;
 }
 
 static void
@@ -611,6 +632,64 @@ static void StartProgram(int Length)
     HOST_CHECK(Locks == 0 && Attached == 0 && Infos == 0);
 }
 
+static const struct { const WCHAR *Path, *Parts[4]; } PrivatePaths[] =
+{
+    { L"bin", { FOLDER L"bin" } },
+    { L"a;b", { FOLDER L"a", FOLDER L"b" } },
+    { L"a;b;", { FOLDER L"a", FOLDER L"b" } },
+    { L"a;;b", { FOLDER L"a", FOLDER L"b" } },
+    { L";a", { FOLDER L"a" } },
+    { L";;a;;;b;;c;;", { FOLDER L"a", FOLDER L"b", FOLDER L"c" } },
+    { L"a\\b;c d", { FOLDER L"a\\b", FOLDER L"c d" } },
+    { L";", { NULL } },
+    { L";;;", { NULL } },
+    { L"", { NULL } },
+};
+
+static void CheckPrivatePath(int Which)
+{
+    int i;
+
+    for (i = 0; private_path && private_path[i]; i++)
+        HOST_CHECK(i < 4 && PrivatePaths[Which].Parts[i] && !wcscmp(private_path[i], PrivatePaths[Which].Parts[i]));
+    HOST_CHECK_MSG(i == 4 || !PrivatePaths[Which].Parts[i], "%d folders", i);
+}
+
+/* The folders of the program that its configuration names; an empty name is none */
+static void StartPrivatePath(int Which)
+{
+    Private = PrivatePaths[Which].Path;
+    ParseResult = S_OK;
+    if (setjmp(Exit) == 0)
+        _CorExeMain();
+    HOST_CHECK(ExitCode == -1 && Raised == 0 && Configured == 1);
+    CheckPrivatePath(Which);
+}
+
+static void DomainPrivatePath(int Which)
+{
+    Private = PrivatePaths[Which].Path;
+    ParseResult = S_OK;
+    CodeBase = L"C:\\Lib\\Widget.dll";
+    Create(S_OK, CodeBase);
+    HOST_CHECK(Configured == 1);
+    CheckPrivatePath(Which);
+}
+
+/* The arguments of the program, the list and its two folders are allocated in this order */
+static void NoMemoryForPrivatePath(int Which)
+{
+    int Returned = 0;
+
+    Private = L"a;b";
+    ParseResult = S_OK;
+    FailedAllocation = Which;
+    if (setjmp(Exit) == 0)
+        Returned = _CorExeMain();
+    HOST_CHECK(Allocations >= Which && Configured == 0 && private_path == NULL);
+    HOST_CHECK(Which == 1 ? Returned == -1 : Raised == STATUS_NO_MEMORY);
+}
+
 int
 main(void)
 {
@@ -634,5 +713,8 @@ main(void)
     Run("domain manager, program path of this length", ManagerProgram, 248, 264);
     Run("domain manager with the same configuration, 1000 + length", ManagerProgram, 1248, 1259);
     Run("program start, path of this length", StartProgram, 248, 264);
+    Run("program start, private path", StartPrivatePath, 0, ARRAY_SIZE(PrivatePaths) - 1);
+    Run("default domain, private path", DomainPrivatePath, 0, ARRAY_SIZE(PrivatePaths) - 1);
+    Run("no memory for the private path", NoMemoryForPrivatePath, 1, 4);
     return HOST_CHECK_DONE();
 }
