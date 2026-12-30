@@ -726,8 +726,13 @@ static HRESULT WINAPI IAVIStream_fnSetFormat(IAVIStream *iface, LONG pos, void *
   TRACE("(%p,%ld,%p,%ld)\n", iface, pos, format, formatsize);
 
   /* check parameters */
+#ifdef __LIBERNT__
+  if (format == NULL || formatsize < (LONG)sizeof(PCMWAVEFORMAT))
+    return AVIERR_BADPARAM;
+#else
   if (format == NULL || formatsize <= sizeof(PCMWAVEFORMAT))
     return AVIERR_BADPARAM;
+#endif
 
   /* We can only do this to an empty wave file, but ignore call
    * if still same format */
@@ -759,9 +764,11 @@ static HRESULT WINAPI IAVIStream_fnSetFormat(IAVIStream *iface, LONG pos, void *
   This->ckData.dwDataOffset = formatsize + 7 * sizeof(DWORD);
   This->ckData.cksize       = 0;
 
+#ifndef __LIBERNT__
   /* for non-pcm format we need also a 'fact' chunk */
   if (This->lpFormat->wFormatTag != WAVE_FORMAT_PCM)
     This->ckData.dwDataOffset += 3 * sizeof(DWORD);
+#endif
 
   /* update stream and file info */
   This->sInfo.dwSampleSize = This->lpFormat->nBlockAlign;
@@ -870,9 +877,11 @@ static HRESULT WINAPI IAVIStream_fnWrite(IAVIStream *iface, LONG start, LONG sam
   if (start < 0)
     start = This->sInfo.dwStart + This->sInfo.dwLength;
 
+#ifndef __LIBERNT__
   /* check buffersize -- must multiple of samplesize */
   if (buffersize & ~(This->sInfo.dwSampleSize - 1))
     return AVIERR_BADSIZE;
+#endif
 
   /* do we have anything to write? */
   if (buffer != NULL && buffersize > 0) {
@@ -1247,6 +1256,7 @@ static HRESULT AVIFILE_SaveFile(const IAVIFileImpl *This)
   if (mmioAscend(This->hmmio, &ck, 0) != S_OK)
     return AVIERR_FILEWRITE;
 
+#ifndef __LIBERNT__
   /* fact chunk is needed for non-pcm waveforms */
   if (This->lpFormat != NULL && This->cbFormat > sizeof(PCMWAVEFORMAT) &&
       This->lpFormat->wFormatTag != WAVE_FORMAT_PCM) {
@@ -1283,6 +1293,7 @@ static HRESULT AVIFILE_SaveFile(const IAVIFileImpl *This)
     } else
       ERR(": fact chunk is needed for non-pcm files -- currently no codec found, so skipped!\n");
   }
+#endif
 
   /* if there was extra stuff, we need to fill it with JUNK */
   if (mmioSeek(This->hmmio, 0, SEEK_CUR) + 2 * sizeof(DWORD) < This->ckData.dwDataOffset) {

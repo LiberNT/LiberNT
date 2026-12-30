@@ -12,6 +12,7 @@ extern void func_AcmStream(void);
 extern void func_AviHeaders(void);
 extern void func_StreamTime(void);
 extern void func_WaveFormat(void);
+extern void func_WaveWrite(void);
 
 const struct test winetest_testlist[] =
 {
@@ -19,5 +20,6 @@ const struct test winetest_testlist[] =
     { "AviHeaders", func_AviHeaders },
     { "StreamTime", func_StreamTime },
     { "WaveFormat", func_WaveFormat },
+    { "WaveWrite", func_WaveWrite },
     { 0, 0 }
 };
