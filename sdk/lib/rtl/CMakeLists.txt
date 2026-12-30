@@ -41,9 +41,11 @@ list(APPEND SOURCE
     srw.c
     utf8.c
     utf8string.c
+    rtlextras.c
     waitaddr.c
     wine_debug.c
     access.c
+    aceutil.c
     acl.c
     altitude.c
     appverifier.c
@@ -51,6 +53,7 @@ list(APPEND SOURCE
     atom.c
     avltable.c
     bitmap.c
+    bitmaprun.c
     bootdata.c
     cmresource.c
     compress.c
@@ -74,6 +77,7 @@ list(APPEND SOURCE
     heapuser.c
     image.c
     interlck.c
+    istextunicode.c
     largeint.c
     locale.c
     luid.c
@@ -90,14 +94,17 @@ list(APPEND SOURCE
     propvar.c
     random.c
     rangelist.c
+    rbtree.c
     regquery.c
     registry.c
     res.c
     resource.c
     rxact.c
     sd.c
+    sectoken.c
     security.c
     sid.c
+    sidhash.c
     boundary.c
     slist.c
     splaytree.c

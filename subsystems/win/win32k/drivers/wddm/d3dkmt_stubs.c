@@ -28,6 +28,7 @@
 #include <d3dkmthk.h>
 #include <libernt/rddm/rxgkinterface.h>
 #include <libernt/rddm/rxgkioctl.h>
+#include <libernt/ntdcomp.h>
 
 struct _D3DKMT_ISFEATUREENABLED;
 struct _D3DKMT_QUERYFSEBLOCK;
@@ -302,6 +303,8 @@ typedef struct _DXGKP_PROCESS_PRIORITY_REQUEST
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x131, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_D3DKMT_LOCK \
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x132, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define IOCTL_D3DKMT_LOCK2 \
+    CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x139, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_D3DKMT_UNLOCK \
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x133, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_D3DKMT_QUERYRESOURCEINFO \
@@ -361,23 +364,88 @@ WddmBridgeRejectBadBuffer(
     return (Status == STATUS_ACCESS_VIOLATION) ? STATUS_INVALID_PARAMETER : Status;
 }
 
-/*
- * A pointer this bridge receives is either a user-mode buffer (the caller came
- * straight from a thunk that has not captured yet) or win32k's own kernel copy
- * (the thunk already probed the user buffer and captured it). ExGetPreviousMode
- * still reports UserMode for the latter, because it describes who entered the
- * syscall, not where this pointer lives -- probing a kernel address on that
- * basis fails the whole call with STATUS_ACCESS_VIOLATION. Probe on the
- * pointer's own range instead. This is safe: a user-supplied pointer is always
- * a user address here (the thunk rejected anything else before copying).
- */
-FORCEINLINE
+static LIST_ENTRY WddmBridgeTrustedBuffers = { &WddmBridgeTrustedBuffers, &WddmBridgeTrustedBuffers };
+static KSPIN_LOCK WddmBridgeTrustedBuffersLock;
+
+VOID
+WddmBridgeTrustKernelBuffer(
+    _Out_ PWDDM_BRIDGE_TRUSTED_BUFFER Trusted,
+    _In_reads_bytes_(Size) CONST VOID *Buffer,
+    _In_ SIZE_T Size)
+{
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(Trusted != NULL);
+    ASSERT(Buffer != NULL);
+    ASSERT((PVOID)Buffer > MmHighestUserAddress);
+    ASSERT(Size != 0);
+    ASSERT((ULONG_PTR)Buffer <= MAXULONG_PTR - Size);
+
+    Trusted->Thread = PsGetCurrentThread();
+    Trusted->Start = (ULONG_PTR)Buffer;
+    Trusted->End = (ULONG_PTR)Buffer + Size;
+    KeAcquireSpinLock(&WddmBridgeTrustedBuffersLock, &OldIrql);
+    InsertHeadList(&WddmBridgeTrustedBuffers, &Trusted->Link);
+    KeReleaseSpinLock(&WddmBridgeTrustedBuffersLock, OldIrql);
+}
+
+VOID
+WddmBridgeDistrustKernelBuffer(
+    _Inout_ PWDDM_BRIDGE_TRUSTED_BUFFER Trusted)
+{
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(Trusted != NULL);
+    ASSERT(Trusted->Thread == PsGetCurrentThread());
+    ASSERT(Trusted->Start < Trusted->End);
+
+    KeAcquireSpinLock(&WddmBridgeTrustedBuffersLock, &OldIrql);
+    ASSERT(!IsListEmpty(&WddmBridgeTrustedBuffers));
+    RemoveEntryList(&Trusted->Link);
+    KeReleaseSpinLock(&WddmBridgeTrustedBuffersLock, OldIrql);
+}
+
+static BOOLEAN
+WddmBridgeIsTrustedKernelBuffer(
+    _In_ CONST VOID *Address,
+    _In_ SIZE_T Size)
+{
+    PETHREAD Thread = PsGetCurrentThread();
+    ULONG_PTR Start = (ULONG_PTR)Address;
+    PLIST_ENTRY Entry;
+    BOOLEAN Trusted = FALSE;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&WddmBridgeTrustedBuffersLock, &OldIrql);
+    for (Entry = WddmBridgeTrustedBuffers.Flink; Entry != &WddmBridgeTrustedBuffers; Entry = Entry->Flink)
+    {
+        PWDDM_BRIDGE_TRUSTED_BUFFER Buffer = CONTAINING_RECORD(Entry, WDDM_BRIDGE_TRUSTED_BUFFER, Link);
+
+        ASSERT(Buffer->Start < Buffer->End);
+        if (Buffer->Thread == Thread && Start >= Buffer->Start && Start < Buffer->End && Size <= Buffer->End - Start)
+        {
+            Trusted = TRUE;
+            break;
+        }
+    }
+    KeReleaseSpinLock(&WddmBridgeTrustedBuffersLock, OldIrql);
+    return Trusted;
+}
+
+/* For a user-mode caller only win32k's own copies registered as trusted escape the probe */
+static
 BOOLEAN
 WddmBridgeNeedsProbe(
-    _In_opt_ CONST VOID *Address)
+    _In_opt_ CONST VOID *Address,
+    _In_ SIZE_T Size)
 {
-    return (ExGetPreviousMode() != KernelMode) &&
-           (Address == NULL || (PVOID)Address <= MmHighestUserAddress);
+    if (ExGetPreviousMode() == KernelMode)
+        return FALSE;
+    if (Address == NULL || (PVOID)Address <= MmHighestUserAddress)
+        return TRUE;
+    return !WddmBridgeIsTrustedKernelBuffer(Address, Size);
 }
 
 static NTSTATUS
@@ -396,7 +464,7 @@ WddmBridgeSafeCopyFrom(
 
     _SEH2_TRY
     {
-        if (WddmBridgeNeedsProbe(Source))
+        if (WddmBridgeNeedsProbe(Source, Size))
             ProbeForRead(Source, Size, 1);
         RtlCopyMemory(Destination, Source, Size);
     }
@@ -425,7 +493,7 @@ WddmBridgeSafeCopyTo(
 
     _SEH2_TRY
     {
-        if (WddmBridgeNeedsProbe(Destination))
+        if (WddmBridgeNeedsProbe(Destination, Size))
             ProbeForWrite(Destination, Size, 1);
         RtlCopyMemory(Destination, Source, Size);
     }
@@ -451,7 +519,7 @@ WddmBridgeSafeProbeForWrite(
     if (Destination == NULL)
         return STATUS_INVALID_PARAMETER;
 
-    if (!WddmBridgeNeedsProbe(Destination))
+    if (!WddmBridgeNeedsProbe(Destination, Size))
         return STATUS_SUCCESS;
 
     _SEH2_TRY
@@ -1514,6 +1582,7 @@ D3DKMTDestroyAllocation(
     _In_ CONST D3DKMT_DESTROYALLOCATION *pData)
 {
     D3DKMT_DESTROYALLOCATION Captured;
+    D3DKMT_DESTROYALLOCATION2 DestroyAllocation;
     D3DKMT_HANDLE *AllocationList = NULL;
     SIZE_T AllocationListSize = 0;
     NTSTATUS Status;
@@ -1528,8 +1597,13 @@ D3DKMTDestroyAllocation(
     if (!NT_SUCCESS(Status))
         return Status;
 
-    Captured.phAllocationList = AllocationList;
-    Status = WddmBridgeSendIoctl(IOCTL_D3DKMT_DESTROYALLOCATION, &Captured, sizeof(Captured), NULL, 0);
+    /* The first form's tail padding overlaps the second form's flags. */
+    DestroyAllocation.hDevice = Captured.hDevice;
+    DestroyAllocation.hResource = Captured.hResource;
+    DestroyAllocation.phAllocationList = AllocationList;
+    DestroyAllocation.AllocationCount = Captured.AllocationCount;
+    DestroyAllocation.Flags.Value = 0;
+    Status = WddmBridgeSendIoctl(IOCTL_D3DKMT_DESTROYALLOCATION, &DestroyAllocation, sizeof(DestroyAllocation), NULL, 0);
     if (AllocationList != NULL)
         ExFreePoolWithTag(AllocationList, TAG_WDDM_BRIDGE);
     return Status;
@@ -1631,36 +1705,46 @@ Cleanup:
     return Status;
 }
 
-/* The caller's entries are D3DDDI_OPENALLOCATIONINFO or, for an NT handle open, D3DDDI_OPENALLOCATIONINFO2; dxgkrnl takes the first */
+/* Of a D3DDDI_OPENALLOCATIONINFO2 entry only the leading D3DDDI_OPENALLOCATIONINFO fields are read and written */
+#define D3DKMT_BRIDGE_OPEN_ENTRY2_FIELDS FIELD_OFFSET(D3DDDI_OPENALLOCATIONINFO2, GpuVirtualAddress)
+
 static NTSTATUS
-D3dkmtBridgeNarrowOpenEntries(
-    _In_reads_bytes_opt_(Count * EntrySize) PVOID Entries,
+D3dkmtBridgeCaptureOpenEntries2(
+    _In_reads_opt_(Count) CONST D3DDDI_OPENALLOCATIONINFO2 *UserEntries,
     _In_ UINT Count,
-    _In_ SIZE_T EntrySize,
     _Outptr_result_maybenull_ D3DDDI_OPENALLOCATIONINFO **OpenAllocationInfo)
 {
-    D3DDDI_OPENALLOCATIONINFO2 *Entries2 = Entries;
+    D3DDDI_OPENALLOCATIONINFO2 Entry;
     D3DDDI_OPENALLOCATIONINFO *Narrow;
+    SIZE_T Size;
+    NTSTATUS Status;
     UINT Index;
 
-    ASSERT(EntrySize == sizeof(D3DDDI_OPENALLOCATIONINFO) || EntrySize == sizeof(D3DDDI_OPENALLOCATIONINFO2));
-    ASSERT(Count == 0 || Entries != NULL);
-    if (EntrySize == sizeof(D3DDDI_OPENALLOCATIONINFO) || Count == 0)
-    {
-        *OpenAllocationInfo = Entries;
+    *OpenAllocationInfo = NULL;
+    if (Count == 0)
         return STATUS_SUCCESS;
-    }
-    Narrow = ExAllocatePoolWithTag(NonPagedPool, (SIZE_T)Count * sizeof(*Narrow), TAG_WDDM_BRIDGE);
+    if (Count > D3DKMT_BRIDGE_MAX_ALLOCATIONS || UserEntries == NULL)
+        return STATUS_INVALID_PARAMETER;
+    Status = WddmBridgeSizeForCount(Count, sizeof(*Narrow), &Size);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Narrow = ExAllocatePoolWithTag(NonPagedPool, Size, TAG_WDDM_BRIDGE);
     if (Narrow == NULL)
-    {
-        *OpenAllocationInfo = NULL;
         return STATUS_INSUFFICIENT_RESOURCES;
-    }
     for (Index = 0; Index < Count; ++Index)
     {
-        Narrow[Index].hAllocation = Entries2[Index].hAllocation;
-        Narrow[Index].pPrivateDriverData = Entries2[Index].pPrivateDriverData;
-        Narrow[Index].PrivateDriverDataSize = Entries2[Index].PrivateDriverDataSize;
+        RtlZeroMemory(&Entry, sizeof(Entry));
+        Status = WddmBridgeSafeCopyFrom(&Entry, &UserEntries[Index], D3DKMT_BRIDGE_OPEN_ENTRY2_FIELDS);
+        if (NT_SUCCESS(Status))
+            Status = WddmBridgeSafeProbeForWrite((PVOID)&UserEntries[Index], D3DKMT_BRIDGE_OPEN_ENTRY2_FIELDS);
+        if (!NT_SUCCESS(Status))
+        {
+            ExFreePoolWithTag(Narrow, TAG_WDDM_BRIDGE);
+            return Status;
+        }
+        Narrow[Index].hAllocation = Entry.hAllocation;
+        Narrow[Index].pPrivateDriverData = Entry.pPrivateDriverData;
+        Narrow[Index].PrivateDriverDataSize = Entry.PrivateDriverDataSize;
     }
     *OpenAllocationInfo = Narrow;
     return STATUS_SUCCESS;
@@ -1669,28 +1753,32 @@ D3dkmtBridgeNarrowOpenEntries(
 static NTSTATUS
 D3dkmtBridgeReturnOpenEntries(
     _Out_writes_bytes_(Count * EntrySize) PVOID UserEntries,
-    _Inout_updates_bytes_(Count * EntrySize) PVOID Entries,
     _In_reads_(Count) CONST D3DDDI_OPENALLOCATIONINFO *OpenAllocationInfo,
     _In_ UINT Count,
     _In_ SIZE_T EntrySize)
 {
-    D3DDDI_OPENALLOCATIONINFO2 *Entries2 = Entries;
+    D3DDDI_OPENALLOCATIONINFO2 *UserEntries2 = UserEntries;
+    D3DDDI_OPENALLOCATIONINFO2 Entry;
+    NTSTATUS Status;
     UINT Index;
 
     ASSERT(Count != 0);
-    ASSERT(EntrySize == sizeof(D3DDDI_OPENALLOCATIONINFO) || (Entries != (PVOID)OpenAllocationInfo && EntrySize == sizeof(D3DDDI_OPENALLOCATIONINFO2)));
-    if (EntrySize == sizeof(D3DDDI_OPENALLOCATIONINFO2))
+    ASSERT(OpenAllocationInfo != NULL);
+    ASSERT(EntrySize == sizeof(D3DDDI_OPENALLOCATIONINFO) || EntrySize == sizeof(D3DDDI_OPENALLOCATIONINFO2));
+    if (EntrySize == sizeof(D3DDDI_OPENALLOCATIONINFO))
+        return WddmBridgeSafeCopyTo(UserEntries, OpenAllocationInfo, (SIZE_T)Count * EntrySize);
+    for (Index = 0; Index < Count; ++Index)
     {
-        for (Index = 0; Index < Count; ++Index)
-        {
-            Entries2[Index].hAllocation = OpenAllocationInfo[Index].hAllocation;
-            Entries2[Index].pPrivateDriverData = OpenAllocationInfo[Index].pPrivateDriverData;
-            Entries2[Index].PrivateDriverDataSize = OpenAllocationInfo[Index].PrivateDriverDataSize;
-            /* TODO: report the GPU virtual address of the opened allocation */
-            Entries2[Index].GpuVirtualAddress = 0;
-        }
+        RtlZeroMemory(&Entry, sizeof(Entry));
+        Entry.hAllocation = OpenAllocationInfo[Index].hAllocation;
+        Entry.pPrivateDriverData = OpenAllocationInfo[Index].pPrivateDriverData;
+        Entry.PrivateDriverDataSize = OpenAllocationInfo[Index].PrivateDriverDataSize;
+        /* TODO: report the GPU virtual address of an opened allocation that has one */
+        Status = WddmBridgeSafeCopyTo(&UserEntries2[Index], &Entry, D3DKMT_BRIDGE_OPEN_ENTRY2_FIELDS);
+        if (!NT_SUCCESS(Status))
+            return Status;
     }
-    return WddmBridgeSafeCopyTo(UserEntries, Entries, (SIZE_T)Count * EntrySize);
+    return STATUS_SUCCESS;
 }
 
 static NTSTATUS
@@ -1736,9 +1824,16 @@ D3dkmtBridgeOpenResource(
     ResourcePrivateDriverDataCapacity = Captured.ResourcePrivateDriverDataSize;
     TotalPrivateDriverDataCapacity = Captured.TotalPrivateDriverDataBufferSize;
 
-    Status = WddmBridgeCaptureArray(UserOpenAllocationInfo, AllocationCapacity, EntrySize, D3DKMT_BRIDGE_MAX_ALLOCATIONS, TRUE, TRUE, &CapturedEntries, &OpenAllocationInfoSize);
-    if (NT_SUCCESS(Status))
-        Status = D3dkmtBridgeNarrowOpenEntries(CapturedEntries, AllocationCapacity, EntrySize, &OpenAllocationInfo);
+    ASSERT(EntrySize == sizeof(D3DDDI_OPENALLOCATIONINFO) || EntrySize == sizeof(D3DDDI_OPENALLOCATIONINFO2));
+    if (EntrySize == sizeof(D3DDDI_OPENALLOCATIONINFO2))
+    {
+        Status = D3dkmtBridgeCaptureOpenEntries2(UserOpenAllocationInfo, AllocationCapacity, &OpenAllocationInfo);
+    }
+    else
+    {
+        Status = WddmBridgeCaptureArray(UserOpenAllocationInfo, AllocationCapacity, EntrySize, D3DKMT_BRIDGE_MAX_ALLOCATIONS, TRUE, TRUE, &CapturedEntries, &OpenAllocationInfoSize);
+        OpenAllocationInfo = CapturedEntries;
+    }
     if (!NT_SUCCESS(Status))
         goto Cleanup;
     Status = WddmBridgeCaptureArray(UserPrivateRuntimeData, PrivateRuntimeDataCapacity, sizeof(UCHAR), D3DKMT_BRIDGE_MAX_PRIVATE_BYTES, TRUE, TRUE, &PrivateRuntimeData, &PrivateRuntimeDataSize);
@@ -1818,7 +1913,7 @@ D3dkmtBridgeOpenResource(
     if (NT_SUCCESS(Status) && Captured.TotalPrivateDriverDataBufferSize != 0)
         Status = WddmBridgeSafeCopyTo(UserTotalPrivateDriverData, TotalPrivateDriverData, Captured.TotalPrivateDriverDataBufferSize);
     if (NT_SUCCESS(Status) && Captured.NumAllocations != 0)
-        Status = D3dkmtBridgeReturnOpenEntries(UserOpenAllocationInfo, CapturedEntries, OpenAllocationInfo, Captured.NumAllocations, EntrySize);
+        Status = D3dkmtBridgeReturnOpenEntries(UserOpenAllocationInfo, OpenAllocationInfo, Captured.NumAllocations, EntrySize);
     if (NT_SUCCESS(Status))
     {
         Captured.pOpenAllocationInfo = UserOpenAllocationInfo;
@@ -2235,7 +2330,7 @@ D3DKMTLock2(
     Lock.hAllocation = Captured.hAllocation;
     Lock.Flags.LockEntire = 1;
     Lock.Flags.IgnoreSync = 1;
-    Status = WddmBridgeSendIoctlWithInformation(IOCTL_D3DKMT_LOCK, &Lock, sizeof(Lock), &Lock, sizeof(Lock), &Information);
+    Status = WddmBridgeSendIoctlWithInformation(IOCTL_D3DKMT_LOCK2, &Lock, sizeof(Lock), &Lock, sizeof(Lock), &Information);
     if (!NT_SUCCESS(Status))
         return Status;
     if (Information != sizeof(Lock))
@@ -2676,10 +2771,6 @@ D3DKMTGetDeviceState(
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x1BB, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_D3DKMT_SIGNALSYNCHRONIZATIONOBJECTFROMCPU \
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x18A, METHOD_BUFFERED, FILE_ANY_ACCESS)
-#define IOCTL_DXGKRNL_PREPAREMAPGPUVIRTUALADDRESS \
-    CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x18E, METHOD_BUFFERED, FILE_ANY_ACCESS)
-#define IOCTL_DXGKRNL_PREPARERESERVEGPUVIRTUALADDRESS \
-    CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x18F, METHOD_BUFFERED, FILE_ANY_ACCESS)
 
 #define IOCTL_D3DKMT_CHECKMONITORPOWERSTATE \
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x168, METHOD_BUFFERED, FILE_ANY_ACCESS)
@@ -4052,8 +4143,8 @@ D3DKMTSetVidPnSourceOwner2(
     Status = WddmBridgeSafeCopyFrom(&Captured, pData, sizeof(Captured));
     if (!NT_SUCCESS(Status))
         return Status;
+    /* A zero count is a release-all request; the arrays are then ignored. */
     if (Captured.Version1.Version0.VidPnSourceCount > D3DKMT_BRIDGE_MAX_ALLOCATIONS ||
-        (Captured.Version1.Version0.VidPnSourceCount == 0 && (Captured.Version1.Version0.pType != NULL || Captured.Version1.Version0.pVidPnSourceId != NULL || Captured.pVidPnSourceNtHandles != NULL)) ||
         (Captured.Version1.Version0.VidPnSourceCount != 0 && (Captured.Version1.Version0.pType == NULL || Captured.Version1.Version0.pVidPnSourceId == NULL)))
     {
         return STATUS_INVALID_PARAMETER;
@@ -4062,9 +4153,13 @@ D3DKMTSetVidPnSourceOwner2(
     if (Captured.Version1.Version0.VidPnSourceCount != 0 && Captured.Version1.Version0.pType != NULL && Captured.Version1.Version0.pVidPnSourceId != NULL)
     {
         Status = WddmBridgeCaptureArray(Captured.Version1.Version0.pType, Captured.Version1.Version0.VidPnSourceCount, sizeof(*OwnerTypes), D3DKMT_BRIDGE_MAX_ALLOCATIONS, TRUE, FALSE, (PVOID *)&OwnerTypes, &OwnerTypesSize);
+        if (Status == STATUS_ACCESS_VIOLATION)
+            Status = STATUS_INVALID_PARAMETER;
         if (!NT_SUCCESS(Status))
             goto Cleanup;
         Status = WddmBridgeCaptureArray(Captured.Version1.Version0.pVidPnSourceId, Captured.Version1.Version0.VidPnSourceCount, sizeof(*SourceIds), D3DKMT_BRIDGE_MAX_ALLOCATIONS, TRUE, FALSE, (PVOID *)&SourceIds, &SourceIdsSize);
+        if (Status == STATUS_ACCESS_VIOLATION)
+            Status = STATUS_INVALID_PARAMETER;
         if (!NT_SUCCESS(Status))
             goto Cleanup;
         Captured.Version1.Version0.pType = OwnerTypes;
@@ -4580,7 +4675,6 @@ D3DKMTReserveGpuVirtualAddress(
     _Inout_ D3DDDI_RESERVEGPUVIRTUALADDRESS *pData)
 {
     D3DDDI_RESERVEGPUVIRTUALADDRESS Captured;
-    D3DDDI_RESERVEGPUVIRTUALADDRESS Commit;
     ULONG_PTR Information = 0;
     NTSTATUS Status;
 
@@ -4596,22 +4690,23 @@ D3DKMTReserveGpuVirtualAddress(
     if (!NT_SUCCESS(Status))
         return Status;
 
-    Status = WddmBridgeSendIoctlWithInformation(IOCTL_DXGKRNL_PREPARERESERVEGPUVIRTUALADDRESS, &Captured, sizeof(Captured), &Captured, sizeof(Captured), &Information);
-    if (NT_SUCCESS(Status) && (Information != sizeof(Captured) || Captured.VirtualAddress == 0))
-        Status = STATUS_INVALID_DEVICE_STATE;
-    if (NT_SUCCESS(Status))
-        Status = WddmBridgeSafeCopyTo((PUCHAR)pData + FIELD_OFFSET(D3DDDI_RESERVEGPUVIRTUALADDRESS, VirtualAddress), &Captured.VirtualAddress, sizeof(Captured.VirtualAddress));
+    /* Nothing takes a reservation back once it exists, so the outputs have to be writable before. */
+    Status = WddmBridgeSafeCopyTo((PUCHAR)pData + FIELD_OFFSET(D3DDDI_RESERVEGPUVIRTUALADDRESS, VirtualAddress), &Captured.VirtualAddress, sizeof(Captured.VirtualAddress));
     if (NT_SUCCESS(Status))
         Status = WddmBridgeSafeCopyTo((PUCHAR)pData + FIELD_OFFSET(D3DDDI_RESERVEGPUVIRTUALADDRESS, PagingFenceValue), &Captured.PagingFenceValue, sizeof(Captured.PagingFenceValue));
     if (!NT_SUCCESS(Status))
         return Status;
 
-    Commit = Captured;
-    Commit.BaseAddress = Captured.VirtualAddress;
-    Information = 0;
-    Status = WddmBridgeSendIoctlWithInformation(IOCTL_D3DKMT_RESERVEGPUVIRTUALADDRESS, &Commit, sizeof(Commit), &Commit, sizeof(Commit), &Information);
-    if (NT_SUCCESS(Status) && (Information != sizeof(Commit) || Commit.VirtualAddress != Captured.VirtualAddress))
-        Status = STATUS_INVALID_DEVICE_STATE;
+    /* dxgkrnl chooses the address and reserves it under one lock. */
+    Captured.VirtualAddress = 0;
+    Status = WddmBridgeSendIoctlWithInformation(IOCTL_D3DKMT_RESERVEGPUVIRTUALADDRESS, &Captured, sizeof(Captured), &Captured, sizeof(Captured), &Information);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Information != sizeof(Captured) || Captured.VirtualAddress == 0)
+        return STATUS_INVALID_DEVICE_STATE;
+    Status = WddmBridgeSafeCopyTo((PUCHAR)pData + FIELD_OFFSET(D3DDDI_RESERVEGPUVIRTUALADDRESS, VirtualAddress), &Captured.VirtualAddress, sizeof(Captured.VirtualAddress));
+    if (NT_SUCCESS(Status))
+        Status = WddmBridgeSafeCopyTo((PUCHAR)pData + FIELD_OFFSET(D3DDDI_RESERVEGPUVIRTUALADDRESS, PagingFenceValue), &Captured.PagingFenceValue, sizeof(Captured.PagingFenceValue));
     return Status;
 }
 
@@ -4621,10 +4716,8 @@ D3DKMTMapGpuVirtualAddress(
     _Inout_ D3DDDI_MAPGPUVIRTUALADDRESS *pData)
 {
     D3DDDI_MAPGPUVIRTUALADDRESS Captured;
-    D3DDDI_MAPGPUVIRTUALADDRESS Commit;
     ULONG_PTR Information = 0;
     NTSTATUS Status;
-    ULONG Attempts = 0;
 
     if (pData == NULL)
         return STATUS_INVALID_PARAMETER;
@@ -4638,9 +4731,16 @@ D3DKMTMapGpuVirtualAddress(
     if (!NT_SUCCESS(Status))
         return Status;
 
-Retry:
-    Information = 0;
-    Status = WddmBridgeSendIoctlWithInformation(IOCTL_DXGKRNL_PREPAREMAPGPUVIRTUALADDRESS, &Captured, sizeof(Captured), &Captured, sizeof(Captured), &Information);
+    /* Nothing takes a mapping back once it exists, so the outputs have to be writable before. */
+    Status = WddmBridgeSafeCopyTo((PUCHAR)pData + FIELD_OFFSET(D3DDDI_MAPGPUVIRTUALADDRESS, VirtualAddress), &Captured.VirtualAddress, sizeof(Captured.VirtualAddress));
+    if (NT_SUCCESS(Status))
+        Status = WddmBridgeSafeCopyTo((PUCHAR)pData + FIELD_OFFSET(D3DDDI_MAPGPUVIRTUALADDRESS, PagingFenceValue), &Captured.PagingFenceValue, sizeof(Captured.PagingFenceValue));
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    /* dxgkrnl chooses the address and maps it under one lock. */
+    Captured.VirtualAddress = 0;
+    Status = WddmBridgeSendIoctlWithInformation(IOCTL_D3DKMT_MAPGPUVIRTUALADDRESS, &Captured, sizeof(Captured), &Captured, sizeof(Captured), &Information);
     if (!NT_SUCCESS(Status))
         return Status;
     if (Information != sizeof(Captured) || Captured.VirtualAddress == 0)
@@ -4648,19 +4748,8 @@ Retry:
     Status = WddmBridgeSafeCopyTo((PUCHAR)pData + FIELD_OFFSET(D3DDDI_MAPGPUVIRTUALADDRESS, VirtualAddress), &Captured.VirtualAddress, sizeof(Captured.VirtualAddress));
     if (NT_SUCCESS(Status))
         Status = WddmBridgeSafeCopyTo((PUCHAR)pData + FIELD_OFFSET(D3DDDI_MAPGPUVIRTUALADDRESS, PagingFenceValue), &Captured.PagingFenceValue, sizeof(Captured.PagingFenceValue));
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-    Commit = Captured;
-    /* Preserve BaseAddress == 0. VirtualAddress is the provisional choice;
-     * dxgkrnl must reject a competing reservation instead of treating it as
-     * an explicit remap of another thread's allocation. */
-    Information = 0;
-    Status = WddmBridgeSendIoctlWithInformation(IOCTL_D3DKMT_MAPGPUVIRTUALADDRESS, &Commit, sizeof(Commit), &Commit, sizeof(Commit), &Information);
-    if (Status == STATUS_CONFLICTING_ADDRESSES && Captured.BaseAddress == 0 && ++Attempts < 64)
-        goto Retry;
-    if (NT_SUCCESS(Status) && (Information != sizeof(Commit) || Commit.VirtualAddress != Captured.VirtualAddress))
-        Status = STATUS_INVALID_DEVICE_STATE;
+    if (NT_SUCCESS(Status) && Captured.PagingFenceValue != 0)
+        Status = STATUS_PENDING;
     return Status;
 }
 
@@ -5158,12 +5247,56 @@ D3DKMTCreateKeyedMutex(
     return WddmBridgeRejectBadBuffer(WddmBridgeCaptureFixedIoctl(IOCTL_D3DKMT_CREATEKEYEDMUTEX, pData, sizeof(*pData), TRUE));
 }
 
+static NTSTATUS
+WddmBridgeCaptureRuntimeData(
+    _In_opt_ CONST VOID *UserBuffer,
+    _In_ UINT Size,
+    _Outptr_result_maybenull_ PVOID *Captured)
+{
+    SIZE_T CapturedSize;
+    NTSTATUS Status;
+
+    Status = WddmBridgeCaptureArray(UserBuffer, Size, sizeof(UCHAR), D3DKMT_BRIDGE_MAX_PRIVATE_BYTES, TRUE, FALSE, Captured, &CapturedSize);
+    ASSERT(!NT_SUCCESS(Status) || (*Captured == NULL) == (Size == 0));
+    return WddmBridgeRejectBadBuffer(Status);
+}
+
 NTSTATUS
 APIENTRY
 D3DKMTCreateKeyedMutex2(
     _Inout_ D3DKMT_CREATEKEYEDMUTEX2 *pData)
 {
-    return WddmBridgeRejectBadBuffer(WddmBridgeCaptureFixedIoctl(IOCTL_D3DKMT_CREATEKEYEDMUTEX2, pData, sizeof(*pData), TRUE));
+    D3DKMT_CREATEKEYEDMUTEX2 Captured;
+    PVOID UserPrivateData;
+    PVOID PrivateData = NULL;
+    ULONG_PTR Information = 0;
+    NTSTATUS Status;
+
+    if (pData == NULL)
+        return STATUS_INVALID_PARAMETER;
+    Status = WddmBridgeRejectBadBuffer(WddmBridgeSafeCopyFrom(&Captured, pData, sizeof(Captured)));
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = WddmBridgeRejectBadBuffer(WddmBridgeSafeProbeForWrite(pData, sizeof(*pData)));
+    if (!NT_SUCCESS(Status))
+        return Status;
+    UserPrivateData = Captured.pPrivateRuntimeData;
+    Status = WddmBridgeCaptureRuntimeData(UserPrivateData, Captured.PrivateRuntimeDataSize, &PrivateData);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Captured.pPrivateRuntimeData = PrivateData;
+    Status = WddmBridgeSendIoctlWithInformation(IOCTL_D3DKMT_CREATEKEYEDMUTEX2, &Captured, sizeof(Captured), &Captured, sizeof(Captured), &Information);
+    if (PrivateData != NULL)
+        ExFreePoolWithTag(PrivateData, TAG_WDDM_BRIDGE);
+    if (NT_SUCCESS(Status) && Information != sizeof(Captured))
+        Status = STATUS_INFO_LENGTH_MISMATCH;
+    if (NT_SUCCESS(Status))
+    {
+        Captured.pPrivateRuntimeData = UserPrivateData;
+        Status = WddmBridgeRejectBadBuffer(WddmBridgeSafeCopyTo(pData, &Captured, sizeof(Captured)));
+    }
+    return Status;
 }
 
 NTSTATUS
@@ -5179,7 +5312,79 @@ APIENTRY
 D3DKMTOpenKeyedMutex2(
     _Inout_ D3DKMT_OPENKEYEDMUTEX2 *pData)
 {
-    return WddmBridgeRejectBadBuffer(WddmBridgeCaptureFixedIoctl(IOCTL_D3DKMT_OPENKEYEDMUTEX2, pData, sizeof(*pData), TRUE));
+    D3DKMT_OPENKEYEDMUTEX2 Captured;
+    PVOID UserPrivateData;
+    PVOID PrivateData = NULL;
+    ULONG_PTR Information = 0;
+    NTSTATUS Status;
+
+    if (pData == NULL)
+        return STATUS_INVALID_PARAMETER;
+    Status = WddmBridgeRejectBadBuffer(WddmBridgeSafeCopyFrom(&Captured, pData, sizeof(Captured)));
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = WddmBridgeRejectBadBuffer(WddmBridgeSafeProbeForWrite(pData, sizeof(*pData)));
+    if (!NT_SUCCESS(Status))
+        return Status;
+    UserPrivateData = Captured.pPrivateRuntimeData;
+    Status = WddmBridgeCaptureRuntimeData(UserPrivateData, Captured.PrivateRuntimeDataSize, &PrivateData);
+    if (Status == STATUS_INSUFFICIENT_RESOURCES)
+        return Status;
+    /* Windows reads the opener's data only for a mutex created without any, so an unreadable buffer is dxgkrnl's call. */
+    if (!NT_SUCCESS(Status))
+        PrivateData = NULL;
+
+    Captured.pPrivateRuntimeData = PrivateData;
+    Status = WddmBridgeSendIoctlWithInformation(IOCTL_D3DKMT_OPENKEYEDMUTEX2, &Captured, sizeof(Captured), &Captured, sizeof(Captured), &Information);
+    if (PrivateData != NULL)
+        ExFreePoolWithTag(PrivateData, TAG_WDDM_BRIDGE);
+    if (NT_SUCCESS(Status) && Information != sizeof(Captured))
+        Status = STATUS_INFO_LENGTH_MISMATCH;
+    if (NT_SUCCESS(Status))
+    {
+        Captured.pPrivateRuntimeData = UserPrivateData;
+        Status = WddmBridgeRejectBadBuffer(WddmBridgeSafeCopyTo(pData, &Captured, sizeof(Captured)));
+    }
+    return Status;
+}
+
+/* Opens the keyed mutex and synchronization object Open->hNtHandle carries next to its resource.
+ * Open is a kernel copy whose private data pointer still belongs to the caller. */
+NTSTATUS
+WddmBridgeOpenSharedBundle(
+    _Inout_ D3DKMT_OPENRESOURCEFROMNTHANDLE *Open)
+{
+    RXGK_OPENSHAREDBUNDLE_PACKET Packet;
+    PVOID PrivateData = NULL;
+    ULONG_PTR Information = 0;
+    NTSTATUS Status;
+
+    ASSERT((PVOID)Open > MmHighestUserAddress);
+    Open->hKeyedMutex = 0;
+    Open->hSyncObject = 0;
+    Status = WddmBridgeCaptureRuntimeData(Open->pKeyedMutexPrivateRuntimeData, Open->KeyedMutexPrivateRuntimeDataSize, &PrivateData);
+    if (Status == STATUS_INSUFFICIENT_RESOURCES)
+        return Status;
+    if (!NT_SUCCESS(Status))
+        PrivateData = NULL;
+
+    RtlZeroMemory(&Packet, sizeof(Packet));
+    Packet.Size = RXGK_OPENSHAREDBUNDLE_PACKET_V1_SIZE;
+    Packet.Version = RXGK_WDDM_PACKET_VERSION_1;
+    Packet.NtHandle = (ULONGLONG)(ULONG_PTR)Open->hNtHandle;
+    Packet.hDevice = Open->hDevice;
+    Packet.PrivateRuntimeData = (ULONGLONG)(ULONG_PTR)PrivateData;
+    Packet.PrivateRuntimeDataSize = Open->KeyedMutexPrivateRuntimeDataSize;
+    Status = WddmBridgeSendIoctlWithInformation(IOCTL_RXGK_OPENSHAREDBUNDLE, &Packet, sizeof(Packet), &Packet, sizeof(Packet), &Information);
+    if (PrivateData != NULL)
+        ExFreePoolWithTag(PrivateData, TAG_WDDM_BRIDGE);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    ASSERT(Information == sizeof(Packet));
+    ASSERT((Packet.hKeyedMutex == 0) == (Packet.hSyncObject == 0));
+    Open->hKeyedMutex = Packet.hKeyedMutex;
+    Open->hSyncObject = Packet.hSyncObject;
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS
@@ -5288,9 +5493,24 @@ APIENTRY
 D3DKMTReleaseKeyedMutex2(
     _Inout_ D3DKMT_RELEASEKEYEDMUTEX2 *pData)
 {
+    D3DKMT_RELEASEKEYEDMUTEX2 Captured;
+    PVOID PrivateData = NULL;
+    NTSTATUS Status;
+
     if (pData == NULL)
         return STATUS_INVALID_PARAMETER;
-    return WddmBridgeRejectBadBuffer(WddmBridgeCaptureFixedIoctl(IOCTL_D3DKMT_RELEASEKEYEDMUTEX2, pData, sizeof(*pData), FALSE));
+    Status = WddmBridgeRejectBadBuffer(WddmBridgeSafeCopyFrom(&Captured, pData, sizeof(Captured)));
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = WddmBridgeCaptureRuntimeData(Captured.pPrivateRuntimeData, Captured.PrivateRuntimeDataSize, &PrivateData);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Captured.pPrivateRuntimeData = PrivateData;
+    Status = WddmBridgeSendIoctl(IOCTL_D3DKMT_RELEASEKEYEDMUTEX2, &Captured, sizeof(Captured), NULL, 0);
+    if (PrivateData != NULL)
+        ExFreePoolWithTag(PrivateData, TAG_WDDM_BRIDGE);
+    return Status;
 }
 
 
@@ -6613,6 +6833,64 @@ D3DKMTExtractBundleObject(_Inout_ D3DKMT_EXTRACTBUNDLEOBJECT *pData)
     ObDereferenceObject(Object);
     /* TODO: DxgkSharedBundleObject; no bundle can be created, so every valid handle names another object type */
     return STATUS_OBJECT_TYPE_MISMATCH;
+}
+
+NTSTATUS
+NTAPI
+NtCreateCompositionSurfaceHandle(
+    _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _In_ ACCESS_MASK DesiredAccess,
+    _Out_ PHANDLE Handle)
+{
+    KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
+    RXGK_COMPOSITIONSURFACE_PACKET Packet;
+    ULONG_PTR Information = 0;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (Handle == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    _SEH2_TRY
+    {
+        if (PreviousMode != KernelMode)
+            ProbeForWrite(Handle, sizeof(*Handle), sizeof(*Handle));
+        *Handle = (HANDLE)(LONG_PTR)-1;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+
+    RtlZeroMemory(&Packet, sizeof(Packet));
+    Packet.Size = sizeof(Packet);
+    Packet.Version = RXGK_WDDM_PACKET_VERSION_1;
+    Packet.DesiredAccess = DesiredAccess;
+    Packet.ObjectAttributes = (ULONGLONG)(ULONG_PTR)ObjectAttributes;
+    Packet.Result = STATUS_UNSUCCESSFUL;
+    Status = WddmBridgeSendIoctlWithInformation(IOCTL_RXGK_COMPOSITIONSURFACE, &Packet, sizeof(Packet),
+                                                &Packet, sizeof(Packet), &Information);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Information != sizeof(Packet))
+        return STATUS_INFO_LENGTH_MISMATCH;
+    ASSERT(NT_SUCCESS(Packet.Result) ? Packet.Handle != 0 && Packet.Handle != (ULONGLONG)(LONGLONG)-1 :
+                                       Packet.Handle == 0 || Packet.Handle == (ULONGLONG)(LONGLONG)-1);
+
+    _SEH2_TRY
+    {
+        *Handle = (HANDLE)(LONG_PTR)Packet.Handle;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        if (NT_SUCCESS(Packet.Result))
+            ZwClose((HANDLE)(ULONG_PTR)Packet.Handle);
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+    return Packet.Result;
 }
 
 /* EOF */

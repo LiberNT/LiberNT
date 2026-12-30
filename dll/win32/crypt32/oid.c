@@ -69,7 +69,7 @@ static const LPCWSTR LocalizedKeys[] =
     L"CA",
     L"ADDRESSBOOK",
     L"TrustedPublisher",
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     L"Disallowed",
     L"Trust",
     L"UserDS",
@@ -1247,6 +1247,15 @@ static const CRYPT_DATA_BLOB mosaicSignBlob = { sizeof(mosaicSign),
  (LPBYTE)mosaicSign };
 static const CRYPT_DATA_BLOB ecdsaSignBlob = { sizeof(ecdsaSign), (BYTE *)ecdsaSign };
 
+#ifdef __LIBERNT__
+static const DWORD aes128Bits = 128;
+static const CRYPT_DATA_BLOB aes128Blob = { sizeof(aes128Bits), (BYTE *)&aes128Bits };
+static const DWORD aes192Bits = 192;
+static const CRYPT_DATA_BLOB aes192Blob = { sizeof(aes192Bits), (BYTE *)&aes192Bits };
+static const DWORD aes256Bits = 256;
+static const CRYPT_DATA_BLOB aes256Blob = { sizeof(aes256Bits), (BYTE *)&aes256Bits };
+
+#endif
 static const DWORD ia5String[] = { CERT_RDN_IA5_STRING, 0 };
 static const DWORD numericString[] = { CERT_RDN_NUMERIC_STRING, 0 };
 static const DWORD printableString[] = { CERT_RDN_PRINTABLE_STRING, 0 };
@@ -1281,12 +1290,27 @@ static const struct OIDInfoConstructor {
  { 1, szOID_NIST_sha384,               CALG_SHA_384,  L"sha384", NULL, BCRYPT_SHA384_ALGORITHM },
  { 1, szOID_NIST_sha512,               CALG_SHA_512,  L"sha512", NULL, BCRYPT_SHA512_ALGORITHM },
 
+#ifdef __LIBERNT__
+ { 2, szOID_OIWSEC_desCBC,             CALG_DES,      L"des", NULL, BCRYPT_DES_ALGORITHM },
+ { 2, szOID_RSA_DES_EDE3_CBC,          CALG_3DES,     L"3des", NULL, BCRYPT_3DES_ALGORITHM },
+ { 2, szOID_RSA_RC2CBC,                CALG_RC2,      L"rc2", NULL, BCRYPT_RC2_ALGORITHM },
+ { 2, szOID_RSA_RC4,                   CALG_RC4,      L"rc4", NULL, BCRYPT_RC4_ALGORITHM },
+ { 2, szOID_RSA_SMIMEalgCMS3DESwrap,   CALG_3DES,     L"CMS3DESwrap", NULL, BCRYPT_3DES_ALGORITHM },
+ { 2, szOID_RSA_SMIMEalgCMSRC2wrap,    CALG_RC2,      L"CMSRC2wrap", NULL, BCRYPT_RC2_ALGORITHM },
+ { 2, szOID_NIST_AES128_CBC,             CALG_OID_INFO_CNG_ONLY, L"aes128", &aes128Blob, BCRYPT_AES_ALGORITHM },
+ { 2, szOID_NIST_AES192_CBC,             CALG_OID_INFO_CNG_ONLY, L"aes192", &aes192Blob, BCRYPT_AES_ALGORITHM },
+ { 2, szOID_NIST_AES256_CBC,             CALG_OID_INFO_CNG_ONLY, L"aes256", &aes256Blob, BCRYPT_AES_ALGORITHM },
+ { 2, szOID_NIST_AES128_WRAP,            CALG_OID_INFO_CNG_ONLY, L"aes128wrap", &aes128Blob, BCRYPT_AES_ALGORITHM },
+ { 2, szOID_NIST_AES192_WRAP,            CALG_OID_INFO_CNG_ONLY, L"aes192wrap", &aes192Blob, BCRYPT_AES_ALGORITHM },
+ { 2, szOID_NIST_AES256_WRAP,            CALG_OID_INFO_CNG_ONLY, L"aes256wrap", &aes256Blob, BCRYPT_AES_ALGORITHM },
+#else
  { 2, szOID_OIWSEC_desCBC,             CALG_DES,      L"des", NULL },
  { 2, szOID_RSA_DES_EDE3_CBC,          CALG_3DES,     L"3des", NULL },
  { 2, szOID_RSA_RC2CBC,                CALG_RC2,      L"rc2", NULL },
  { 2, szOID_RSA_RC4,                   CALG_RC4,      L"rc4", NULL },
  { 2, szOID_RSA_SMIMEalgCMS3DESwrap,   CALG_3DES,     L"CMS3DESwrap", NULL },
  { 2, szOID_RSA_SMIMEalgCMSRC2wrap,    CALG_RC2,      L"CMSRC2wrap", NULL },
+#endif
 
  { 3, szOID_RSA_RSA,                   CALG_RSA_KEYX, L"RSA", NULL },
  { 3, szOID_X957_DSA,                  CALG_DSS_SIGN, L"DSA", &noNullBlob },
@@ -1305,13 +1329,20 @@ static const struct OIDInfoConstructor {
  { 3, szOID_ECC_PUBLIC_KEY,            CALG_OID_INFO_PARAMETERS, L"ECC", NULL,
    CRYPT_OID_INFO_ECC_PARAMETERS_ALGORITHM, L"" },
 
- { 4, szOID_RSA_SHA1RSA,               CALG_SHA1,     L"sha1RSA", &rsaSignBlob },
- { 4, szOID_RSA_SHA256RSA,             CALG_SHA_256,  L"sha256RSA", &rsaSignBlob },
- { 4, szOID_RSA_SHA384RSA,             CALG_SHA_384,  L"sha384RSA", &rsaSignBlob },
- { 4, szOID_RSA_SHA512RSA,             CALG_SHA_512,  L"sha512RSA", &rsaSignBlob },
- { 4, szOID_RSA_MD5RSA,                CALG_MD5,      L"md5RSA", &rsaSignBlob },
- { 4, szOID_X957_SHA1DSA,              CALG_SHA1,     L"sha1DSA", &dssSignBlob },
- { 4, szOID_OIWSEC_sha1RSASign,        CALG_SHA1,     L"sha1RSA", &rsaSignBlob },
+ { 4, szOID_RSA_SHA1RSA,               CALG_SHA1,     L"sha1RSA", &rsaSignBlob,
+   BCRYPT_SHA1_ALGORITHM, BCRYPT_RSA_ALGORITHM },
+ { 4, szOID_RSA_SHA256RSA,             CALG_SHA_256,  L"sha256RSA", &rsaSignBlob,
+   BCRYPT_SHA256_ALGORITHM, BCRYPT_RSA_ALGORITHM },
+ { 4, szOID_RSA_SHA384RSA,             CALG_SHA_384,  L"sha384RSA", &rsaSignBlob,
+   BCRYPT_SHA384_ALGORITHM, BCRYPT_RSA_ALGORITHM },
+ { 4, szOID_RSA_SHA512RSA,             CALG_SHA_512,  L"sha512RSA", &rsaSignBlob,
+   BCRYPT_SHA512_ALGORITHM, BCRYPT_RSA_ALGORITHM },
+ { 4, szOID_RSA_MD5RSA,                CALG_MD5,      L"md5RSA", &rsaSignBlob,
+   BCRYPT_MD5_ALGORITHM, BCRYPT_RSA_ALGORITHM },
+ { 4, szOID_X957_SHA1DSA,              CALG_SHA1,     L"sha1DSA", &dssSignBlob,
+   BCRYPT_SHA1_ALGORITHM, BCRYPT_DSA_ALGORITHM },
+ { 4, szOID_OIWSEC_sha1RSASign,        CALG_SHA1,     L"sha1RSA", &rsaSignBlob,
+   BCRYPT_SHA1_ALGORITHM, BCRYPT_RSA_ALGORITHM },
  { 4, szOID_OIWSEC_sha1RSASign,        CALG_SHA1,     L"shaRSA", &rsaSignBlob },
  { 4, szOID_OIWSEC_shaRSA,             CALG_SHA1,     L"shaRSA", &rsaSignBlob },
  { 4, szOID_OIWSEC_md5RSA,             CALG_MD5,      L"md5RSA", &rsaSignBlob },
@@ -1324,10 +1355,14 @@ static const struct OIDInfoConstructor {
  { 4, szOID_OIWSEC_shaDSA,             CALG_SHA1,     L"shaDSA", &dssSignBlob },
  { 4, szOID_OIWSEC_dsaSHA1,            CALG_SHA1,     L"dsaSHA1", &dssSignBlob },
  { 4, szOID_INFOSEC_mosaicUpdatedSig,  CALG_SHA1,     L"mosaicUpdatedSig", &mosaicSignBlob },
+ { 4, szOID_ECDSA_SHA1,                CALG_OID_INFO_CNG_ONLY, L"sha1ECDSA", &ecdsaSignBlob,
+   BCRYPT_SHA1_ALGORITHM, CRYPT_OID_INFO_ECC_PARAMETERS_ALGORITHM },
  { 4, szOID_ECDSA_SHA256,              CALG_OID_INFO_CNG_ONLY, L"sha256ECDSA", &ecdsaSignBlob,
    BCRYPT_SHA256_ALGORITHM, CRYPT_OID_INFO_ECC_PARAMETERS_ALGORITHM },
  { 4, szOID_ECDSA_SHA384,              CALG_OID_INFO_CNG_ONLY, L"sha384ECDSA", &ecdsaSignBlob,
    BCRYPT_SHA384_ALGORITHM, CRYPT_OID_INFO_ECC_PARAMETERS_ALGORITHM },
+ { 4, szOID_ECDSA_SHA512,              CALG_OID_INFO_CNG_ONLY, L"sha512ECDSA", &ecdsaSignBlob,
+   BCRYPT_SHA512_ALGORITHM, CRYPT_OID_INFO_ECC_PARAMETERS_ALGORITHM },
 
  { 5, szOID_COMMON_NAME,              0, L"CN", NULL },
  { 5, szOID_LOCALITY_NAME,            0, L"L", NULL },

@@ -73,3 +73,23 @@ RtlRestoreContext(
 
     RtlpRestoreContextInternal(ContextRecord);
 }
+
+BOOLEAN
+NTAPI
+RtlpGetCurrentProcessorNumberFast(
+    _Out_ PPROCESSOR_NUMBER ProcessorNumber)
+{
+    UNREFERENCED_PARAMETER(ProcessorNumber);
+    return FALSE;
+}
+
+BOOLEAN
+NTAPI
+RtlpIsProcessorFeaturePresentArch(
+    _In_ ULONG ProcessorFeature,
+    _Out_ PBOOLEAN Present)
+{
+    UNREFERENCED_PARAMETER(ProcessorFeature);
+    UNREFERENCED_PARAMETER(Present);
+    return FALSE;
+}

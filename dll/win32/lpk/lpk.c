@@ -4,6 +4,7 @@
  * PURPOSE:     Language Pack DLL.
  * PROGRAMMERS: Magnus Olsen  (greatlrd)
  *              Baruch Rutman (peterooch at gmail dot com)
+ *              Ahmed ARIF (arif.ing at outlook dot com)
  */
 
 #include "ros_lpk.h"
@@ -62,11 +63,202 @@ static void PSM_PrepareToDraw(LPCWSTR str, INT count, LPWSTR new_str, LPINT new_
     *new_count = len;
 }
 
+static BOOL LPK_FontCanShape(HDC hdc, LPCWSTR str, int count)
+{
+    SCRIPT_CACHE cache = NULL;
+    SCRIPT_ITEM *items;
+    SCRIPT_VISATTR *attrs;
+    WORD *glyphs, *clusters;
+    int items_count = 0, max_glyphs = 3 * count / 2 + 16, glyphs_count, i;
+    BOOL can_shape = TRUE;
+
+    items = HeapAlloc(GetProcessHeap(), 0, (count + 1) * sizeof(*items));
+    glyphs = HeapAlloc(GetProcessHeap(), 0, max_glyphs * sizeof(*glyphs));
+    clusters = HeapAlloc(GetProcessHeap(), 0, count * sizeof(*clusters));
+    attrs = HeapAlloc(GetProcessHeap(), 0, max_glyphs * sizeof(*attrs));
+
+    if (items && glyphs && clusters && attrs &&
+        ScriptItemize(str, count, count + 1, NULL, NULL, items, &items_count) == S_OK)
+    {
+        for (i = 0; i < items_count && can_shape; i++)
+        {
+            int start = items[i].iCharPos, length = items[i + 1].iCharPos - start;
+
+            if (ScriptGetCMap(hdc, &cache, str + start, length, 0, glyphs) == S_FALSE ||
+                ScriptShape(hdc, &cache, str + start, length, max_glyphs, &items[i].a, glyphs, clusters, attrs,
+                            &glyphs_count) == USP_E_SCRIPT_NOT_IN_FONT)
+            {
+                can_shape = FALSE;
+            }
+        }
+    }
+
+    ScriptFreeCache(&cache);
+    HeapFree(GetProcessHeap(), 0, attrs);
+    HeapFree(GetProcessHeap(), 0, clusters);
+    HeapFree(GetProcessHeap(), 0, glyphs);
+    HeapFree(GetProcessHeap(), 0, items);
+    return can_shape;
+}
+
+/* A mirrored DC turns the reading direction around, so with text read right to left it is left to right again */
+static BOOL LPK_IsReadRightToLeft(HDC hdc, UINT options)
+{
+    BOOL mirrored = (GetLayout(hdc) & LAYOUT_RTL) != 0;
+    BOOL reading = (options & ETO_RTLREADING) || (GetTextAlign(hdc) & TA_RTLREADING);
+
+    return reading != mirrored;
+}
+
+static HRESULT LPK_AnalyseWithFallback(HDC hdc, LPCWSTR str, int count, BOOL rtl, const INT *dx,
+                                       SCRIPT_STRING_ANALYSIS *ssa)
+{
+    SCRIPT_CONTROL control = {0};
+    SCRIPT_STATE state = {0};
+    BOOL mirrored = (GetLayout(hdc) & LAYOUT_RTL) != 0;
+
+    return ScriptStringAnalyse(hdc, str, count, 3 * count / 2 + 16, -1, SSA_GLYPHS | SSA_FALLBACK | (rtl != mirrored ? SSA_RTL : 0),
+                               0, &control, &state, dx, NULL, NULL, ssa);
+}
+
+/* Moves a point along the line of the text and down from it, for a turned font and for axes that point the other way */
+static void LPK_MoveTextPoint(HDC hdc, int escapement, int along, int down, POINT *point)
+{
+    int move_x = along, move_y = down;
+    SIZE window, viewport;
+
+    if (escapement % 3600)
+    {
+        double angle = escapement * 3.14159265358979323846 / 1800.0;
+
+        move_x = (int)floor(along * cos(angle) + down * sin(angle) + 0.5);
+        move_y = (int)floor(down * cos(angle) - along * sin(angle) + 0.5);
+    }
+    /* the advanced mode turns and mirrors the letters together with the place of the text */
+    if (GetGraphicsMode(hdc) != GM_ADVANCED && GetMapMode(hdc) != MM_TEXT &&
+        GetWindowExtEx(hdc, &window) && GetViewportExtEx(hdc, &viewport))
+    {
+        if ((window.cx < 0) != (viewport.cx < 0))
+            move_x = -move_x;
+        if ((window.cy < 0) != (viewport.cy < 0))
+            move_y = -move_y;
+    }
+    point->x += move_x;
+    point->y += move_y;
+}
+
+static BOOL LPK_DrawWithFallback(HDC hdc, int x, int y, UINT options, const RECT *rect, LPCWSTR str, int count,
+                                 const INT *dx, BOOL *result)
+{
+    SCRIPT_STRING_ANALYSIS ssa;
+    UINT align = GetTextAlign(hdc), side = align;
+    TEXTMETRICW tm;
+    LOGFONTW lf;
+    RECT cell, clip;
+    POINT position = {x, y}, start, corner;
+    int width, clipped = 0, mode = GetBkMode(hdc);
+    const SIZE *size;
+    DWORD layout = GetLayout(hdc);
+    HRGN region = NULL;
+
+    if ((options & ETO_PDY) ||
+        !GetObjectW(GetCurrentObject(hdc, OBJ_FONT), sizeof(lf), &lf) || !GetTextMetricsW(hdc, &tm))
+    {
+        return FALSE;
+    }
+    if (rect && (options & ETO_CLIPPED) && !(region = CreateRectRgn(0, 0, 0, 0)))
+        return FALSE;
+    if (LPK_AnalyseWithFallback(hdc, str, count, (options & ETO_RTLREADING) != 0, dx, &ssa) != S_OK)
+    {
+        if (region)
+            DeleteObject(region);
+        return FALSE;
+    }
+    size = ScriptString_pSize(ssa);
+    width = size ? size->cx : 0;
+
+    if (align & TA_UPDATECP)
+        GetCurrentPositionEx(hdc, &position);
+    start = position;
+    if (rect)
+        clip = *rect;
+
+    /* ScriptStringOut places the parts from left to right, also in a mirrored DC: there the text ends where it is put */
+    if (layout & LAYOUT_RTL)
+    {
+        LONG left;
+
+        LPtoDP(hdc, &start, 1);
+        LPtoDP(hdc, (POINT *)&clip, rect ? 2 : 0);
+        SetLayout(hdc, 0);
+        DPtoLP(hdc, &start, 1);
+        DPtoLP(hdc, (POINT *)&clip, rect ? 2 : 0);
+        start.x++;
+        if (rect)
+        {
+            left = clip.right + 1;
+            clip.right = clip.left + 1;
+            clip.left = left;
+        }
+        if ((align & TA_CENTER) != TA_CENTER)
+            side ^= TA_RIGHT;
+    }
+
+    LPK_MoveTextPoint(hdc, lf.lfEscapement,
+                      (side & TA_CENTER) == TA_CENTER ? -(width / 2) : (side & TA_RIGHT) ? -width : 0,
+                      (align & TA_BASELINE) == TA_BASELINE ? 0 : (align & TA_BOTTOM) ? -tm.tmDescent : tm.tmAscent, &start);
+    corner = start;
+    LPK_MoveTextPoint(hdc, 0, 0, -tm.tmAscent, &corner);
+    cell.left = corner.x;
+    cell.top = corner.y;
+    LPK_MoveTextPoint(hdc, 0, width, tm.tmHeight, &corner);
+    cell.right = corner.x;
+    cell.bottom = corner.y;
+    if (region)
+        clipped = GetClipRgn(hdc, region);
+    if (region)
+        IntersectClipRect(hdc, clip.left, clip.top, clip.right, clip.bottom);
+    if (rect && (options & ETO_OPAQUE))
+        ExtTextOutW(hdc, 0, 0, ETO_OPAQUE | ETO_IGNORELANGUAGE, &clip, NULL, 0, NULL);
+    else if (mode == OPAQUE && !(lf.lfEscapement % 3600))
+        ExtTextOutW(hdc, 0, 0, ETO_OPAQUE | ETO_IGNORELANGUAGE, &cell, NULL, 0, NULL);
+    if (!(lf.lfEscapement % 3600) || (rect && (options & ETO_OPAQUE)))
+        SetBkMode(hdc, TRANSPARENT);
+    SetTextAlign(hdc, TA_LEFT | TA_BASELINE | TA_NOUPDATECP);
+    *result = ScriptStringOut(ssa, start.x, start.y, 0, NULL, 0, 0, FALSE) == S_OK;
+    SetTextAlign(hdc, align);
+    SetBkMode(hdc, mode);
+    if (layout & LAYOUT_RTL)
+        SetLayout(hdc, layout);
+    if (region)
+    {
+        SelectClipRgn(hdc, clipped == 1 ? region : NULL);
+        DeleteObject(region);
+    }
+    ScriptStringFree(&ssa);
+
+    if ((align & TA_UPDATECP) && (align & TA_CENTER) != TA_CENTER)
+    {
+        LPK_MoveTextPoint(hdc, lf.lfEscapement, (align & TA_RIGHT) ? -width : width,
+                          0, &position);
+        MoveToEx(hdc, position.x, position.y, NULL);
+    }
+    return TRUE;
+}
+
+/* The letters of a symbol font are pictures, which have no reading order and no substitute in another font */
+static BOOL LPK_IsSymbolFont(HDC hdc)
+{
+    TEXTMETRICW tm;
+
+    return GetTextMetricsW(hdc, &tm) && tm.tmCharSet == SYMBOL_CHARSET;
+}
+
 /* Can be used with also LpkDrawTextEx() if it will be implemented */
 static void LPK_DrawUnderscore(HDC hdc, int x, int y, LPCWSTR str, int count, int offset)
 {
     SCRIPT_STRING_ANALYSIS ssa;
-    DWORD dwSSAFlags = SSA_GLYPHS;
+    BOOL rtl = LPK_IsReadRightToLeft(hdc, 0);
     int prefix_x;
     int prefix_end;
     int pos;
@@ -78,14 +270,8 @@ static void LPK_DrawUnderscore(HDC hdc, int x, int y, LPCWSTR str, int count, in
     if (offset == -1)
         return;
 
-    if (ScriptIsComplex(str, count, SIC_COMPLEX) == S_OK)
-    {
-        if (GetLayout(hdc) & LAYOUT_RTL || GetTextAlign(hdc) & TA_RTLREADING)
-            dwSSAFlags |= SSA_RTL;
-
-        hr = ScriptStringAnalyse(hdc, str, count, (3 * count / 2 + 16),
-                                 -1, dwSSAFlags, -1, NULL, NULL, NULL, NULL, NULL, &ssa);
-    }
+    if (rtl || ScriptIsComplex(str, count, SIC_COMPLEX) == S_OK)
+        hr = LPK_AnalyseWithFallback(hdc, str, count, rtl, NULL, &ssa);
 
     if (hr == S_OK)
     {
@@ -93,6 +279,13 @@ static void LPK_DrawUnderscore(HDC hdc, int x, int y, LPCWSTR str, int count, in
         prefix_x = x + pos;
         ScriptStringCPtoX(ssa, offset, TRUE, &pos);
         prefix_end = x + pos;
+        if (GetLayout(hdc) & LAYOUT_RTL)
+        {
+            const SIZE *extent = ScriptString_pSize(ssa);
+
+            prefix_x = 2 * x + extent->cx - prefix_x;
+            prefix_end = 2 * x + extent->cx - prefix_end;
+        }
         ScriptStringFree(&ssa);
     }
     else
@@ -251,24 +444,32 @@ LpkExtTextOut(
     LPWORD glyphs = NULL;
     LPWSTR reordered_str = NULL;
     INT cGlyphs;
-    DWORD dwSICFlags = SIC_COMPLEX;
-    BOOL bResult, bReorder;
+    BOOL bResult, bReorder, bComplex;
 
     UNREFERENCED_PARAMETER(unknown);
 
     fuOptions |= ETO_IGNORELANGUAGE;
 
     /* Check text direction */
-    if ((GetLayout(hdc) & LAYOUT_RTL) || (GetTextAlign(hdc) & TA_RTLREADING))
+    if (LPK_IsReadRightToLeft(hdc, fuOptions))
         fuOptions |= ETO_RTLREADING;
+    else
+        fuOptions &= ~ETO_RTLREADING;
 
-    /* If text direction is RTL change flag to account neutral characters */
-    if (fuOptions & ETO_RTLREADING)
-        dwSICFlags |= SIC_NEUTRAL;
+    /* Text read right to left is always reordered, whatever its characters are */
+    bComplex = ScriptIsComplex(lpString, uCount, SIC_COMPLEX) == S_OK ||
+               ((fuOptions & ETO_RTLREADING) && lpString && (INT)uCount > 0);
 
     /* Check if the string requires complex script processing and not a "glyph indices" array */
-    if (ScriptIsComplex(lpString, uCount, dwSICFlags) == S_OK && !(fuOptions & ETO_GLYPH_INDEX))
+    if (bComplex && !(fuOptions & ETO_GLYPH_INDEX) && !LPK_IsSymbolFont(hdc))
     {
+        /* A metafile has recorded the text already, with none of the steps to draw it */
+        if ((INT)uCount > 0 && GetObjectType(hdc) != OBJ_ENHMETADC && !LPK_FontCanShape(hdc, lpString, uCount) &&
+            LPK_DrawWithFallback(hdc, x, y, fuOptions, lprc, lpString, uCount, lpDx, &bResult))
+        {
+            return bResult;
+        }
+
         /* reordered_str is used as fallback in case the glyphs array fails to generate,
            BIDI_Reorder() doesn't attempt to write into reordered_str if memory allocation fails */
         reordered_str = HeapAlloc(GetProcessHeap(), 0, uCount * sizeof(WCHAR));
@@ -337,7 +538,8 @@ LpkGetCharacterPlacement(
         nSet = lpResults->nGlyphs;
 
     cGlyphs = (INT)nSet;
-    BIDI_Reorder(hdc, lpString, uCount, dwFlags, WINE_GCPW_FORCE_LTR, lpResults->lpOutString,
+    BIDI_Reorder(hdc, lpString, uCount, dwFlags,
+                 LPK_IsReadRightToLeft(hdc, 0) ? WINE_GCPW_FORCE_RTL : WINE_GCPW_FORCE_LTR, lpResults->lpOutString,
                  nSet, lpResults->lpOrder, &lpGlyphs, &cGlyphs);
 
     lpResults->nGlyphs = (UINT)cGlyphs;
@@ -384,7 +586,8 @@ LpkGetCharacterPlacement(
     {
         int pos = 0;
 
-        hr = ScriptStringAnalyse(hdc, lpString, nSet, (3 * nSet / 2 + 16), -1, SSA_GLYPHS, -1,
+        hr = ScriptStringAnalyse(hdc, lpString, nSet, (3 * nSet / 2 + 16), -1,
+                                 SSA_GLYPHS | ((GetTextAlign(hdc) & TA_RTLREADING) ? SSA_RTL : 0), -1,
                                  NULL, NULL, NULL, NULL, NULL, &ssa);
         if (hr == S_OK)
         {
@@ -507,7 +710,7 @@ LpkGetTextExtentExPoint(
         goto fallback;
 
     hr = ScriptStringAnalyse(hdc, lpString, cString, 3 * cString / 2 + 16, -1,
-                             SSA_GLYPHS, 0, NULL, NULL, NULL, NULL, NULL, &ssa);
+                             SSA_GLYPHS | SSA_FALLBACK, 0, NULL, NULL, NULL, NULL, NULL, &ssa);
     if (hr != S_OK)
         goto fallback;
 

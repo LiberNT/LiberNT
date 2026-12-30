@@ -10,7 +10,6 @@ cpu.inf
 disk.inf
 display.inf
 fdc.inf
-flpydisk.inf
 hal.inf
 hdc.inf
 input.inf
@@ -25,10 +24,10 @@ scsi.inf
 unknown.inf
 usbport.inf
 volume.inf
-audio.inf
 c_extension.inf
 c_firmware.inf
 c_image.inf
+c_media.inf
 c_smartcardreader.inf
 c_swcomponent.inf
 c_wpd.inf
@@ -76,10 +75,14 @@ RegisterDlls = Wow64RegisterDlls
 11,,colorcnv.dll,1
 11,,mp3dmod.dll,1
 11,,msvproc.dll,1
+11,,mfaacenc.dll,1
+11,,mfh264enc.dll,1
 11,,mmdevapi.dll,1
+11,,audioses.dll,1
 11,,mscat32.dll,1
 11,,mshtml.dll,3
 11,,msisip.dll,1
+11,,pwrshsip.dll,1
 11,,mydocs.dll,1
 11,,qcap.dll,1
 11,,qedit.dll,1
@@ -99,8 +102,21 @@ RegisterDlls = Wow64RegisterDlls
 11,,adsnt.dll,1
 11,,atl.dll,1
 11,,actxprxy.dll,1
+11,,ddrawex.dll,1
+11,,dmband.dll,1
+11,,dmcompos.dll,1
+11,,dmime.dll,1
+11,,dmloader.dll,1
+11,,dmscript.dll,1
+11,,dmstyle.dll,1
+11,,dmsynth.dll,1
+11,,dpnet.dll,1
+11,,dpnhupnp.dll,1
+11,,dpvoice.dll,1
+11,,dswave.dll,1
 11,,msctfp.dll,1
 11,,acppage.dll,1
+11,,rshx32.dll,1
 11,,amstream.dll,1
 11,,avifil32.dll,1
 11,,windows.storage.dll,1
@@ -108,9 +124,11 @@ RegisterDlls = Wow64RegisterDlls
 11,,cabview.dll,1
 11,,certmgr.dll,1
 11,,comcat.dll,1
+11,,comsvcs.dll,1
 11,,comdlg32.dll,1
 11,,cryptdlg.dll,1
 11,,cryptnet.dll,1
+11,,dataclen.dll,1
 11,,d3dxof.dll,1
 11,,ddraw.dll,1
 11,,evr.dll,1
@@ -128,6 +146,7 @@ RegisterDlls = Wow64RegisterDlls
 11,,dssenh.dll,1
 11,,dxdiagn.dll,1
 11,,fontext.dll,1
+11,,gameux.dll,1
 11,,hhctrl.ocx,1
 11,,hlink.dll,1
 11,,hnetcfg.dll,1
@@ -138,7 +157,6 @@ RegisterDlls = Wow64RegisterDlls
 11,,inseng.dll,1
 11,,itss.dll,1
 11,,jscript.dll,1
-;11,,ksproxy.ax,1
 11,,mlang.dll,1
 11,,mmcshext.dll,1
 11,,mf.dll,1
@@ -146,20 +164,25 @@ RegisterDlls = Wow64RegisterDlls
 11,,colorcnv.dll,1
 11,,mp3dmod.dll,1
 11,,msvproc.dll,1
+11,,mfaacenc.dll,1
+11,,mfh264enc.dll,1
 11,,mfmediaengine.dll,1
 11,,mfmp4srcsnk.dll,1
 11,,mfplay.dll,1
 11,,mfreadwrite.dll,1
 11,,mfsrcsnk.dll,1
 11,,mmdevapi.dll,1
+11,,audioses.dll,1
 11,,mscat32.dll,1
 11,,mscoree.dll,1
+11,,msado15.dll,1
 11,,msdaps.dll,1
 11,,msctf.dll,1
 11,,mshtml.dll,3
 11,,msi.dll,1
 11,,msimtf.dll,1
 11,,msisip.dll,1
+11,,pwrshsip.dll,1
 11,,msmpeg2vdec.dll,1
 11,,mssprxy.dll,1
 11,,mstask.dll,1
@@ -175,7 +198,6 @@ RegisterDlls = Wow64RegisterDlls
 11,,windows.networking.connectivity.dll,1
 11,,windows.networking.hostname.dll,1
 11,,netshell.dll,1
-11,,ntobjshex.dll,1
 11,,objsel.dll,1
 11,,oleacc.dll,1
 11,,opcservices.dll,1
@@ -188,6 +210,7 @@ RegisterDlls = Wow64RegisterDlls
 11,,directmanipulation.dll,1
 11,,propsys.dll,1
 11,,photometadatahandler.dll,1
+11,,pid.dll,1
 11,,pstorec.dll,1
 11,,qcap.dll,1
 11,,qedit.dll,1
@@ -208,6 +231,7 @@ RegisterDlls = Wow64RegisterDlls
 11,,softpub.dll,1
 11,,sti.dll,1
 11,,stobject.dll,1
+11,,uianimation.dll,1
 11,,uiautomationcore.dll,1
 11,,urlmon.dll,3
 11,,vbscript.dll,1
@@ -222,6 +246,26 @@ RegisterDlls = Wow64RegisterDlls
 11,,wuapi.dll,1
 11,wbem,wbemdisp.dll,1
 11,wbem,wbemprox.dll,1
+11,,xactengine2_0.dll,1
+11,,xactengine2_4.dll,1
+11,,xactengine2_7.dll,1
+11,,xactengine2_9.dll,1
+11,,xactengine3_0.dll,1
+11,,xactengine3_1.dll,1
+11,,xactengine3_2.dll,1
+11,,xactengine3_3.dll,1
+11,,xactengine3_4.dll,1
+11,,xactengine3_5.dll,1
+11,,xactengine3_6.dll,1
+11,,xactengine3_7.dll,1
+11,,xaudio2_0.dll,1
+11,,xaudio2_1.dll,1
+11,,xaudio2_2.dll,1
+11,,xaudio2_3.dll,1
+11,,xaudio2_4.dll,1
+11,,xaudio2_5.dll,1
+11,,xaudio2_6.dll,1
+11,,xaudio2_7.dll,1
 11,,zipfldr.dll,1
 
 [OleControlDllsCode]
@@ -236,10 +280,14 @@ RegisterDlls = Wow64RegisterDlls
 11,,colorcnv.dll,1
 11,,mp3dmod.dll,1
 11,,msvproc.dll,1
+11,,mfaacenc.dll,1
+11,,mfh264enc.dll,1
 11,,mmdevapi.dll,1
+11,,audioses.dll,1
 11,,mscat32.dll,1
 11,,mshtml.dll,3
 11,,msisip.dll,1
+11,,pwrshsip.dll,1
 11,,mydocs.dll,1
 11,,wpdshext.dll,1
 11,,qcap.dll,1
@@ -263,7 +311,9 @@ stdole2.tlb
 stdole32.tlb
 mshtml.tlb
 coremessaging.dll
+appxdeploymentclient.dll
 cryptowinrt.dll
+graphicscapture.dll
 installservice.dll
 threadpoolwinrt.dll
 windows.applicationmodel.dll
@@ -271,6 +321,7 @@ windows.devices.bluetooth.dll
 windows.devices.enumeration.dll
 windows.devices.radios.dll
 windows.devices.usb.dll
+windows.energy.dll
 windows.gaming.input.dll
 windows.gaming.ui.gamebar.dll
 windows.globalization.dll
@@ -313,29 +364,12 @@ HKLM,%CurrentVersion%\Installer,"InstallerLocation",,"%11%\"
 HKLM,%CurrentVersion%\Installer,"InstallerLocation",0x00004000,"%16425%\"
 
 [DestinationDirs]
-IECopy=16422,Internet Explorer
 
 [Finalize] ; Executed by RunOnceEx on first normal boot
 ; FIXME: This should be moved to ie.inf,DefaultInstall and executed by [Infs.Always]
-CopyFiles=IECopy
-AddReg=IEAssoc
-RegisterDlls=IEReg,MonoReg
+RegisterDlls=MonoReg
 
 [MonoReg]
 11,,mscoree.dll,1
 
-[IECopy]
-iexplore.exe,..\iexplore.exe,,0x00002000
-
-[IEAssoc]
-HKCR,"ftp\shell\open\command",,,"""%16422%\Internet Explorer\iexplore.exe"" ""%1"""
-HKCR,"gopher\shell\open\command",,,"""%16422%\Internet Explorer\iexplore.exe"" ""%1"""
-HKCR,"http\shell\open\command",,,"""%16422%\Internet Explorer\iexplore.exe"" ""%1"""
-HKCR,"https\shell\open\command",,,"""%16422%\Internet Explorer\iexplore.exe"" ""%1"""
-HKCR,"htmlfile\shell\open\command",,,"""%16422%\Internet Explorer\iexplore.exe"" ""%1"""
-HKCR,"htafile\shell\open\command",,,"""%16422%\Internet Explorer\iexplore.exe"" %1"
-HKCR,"Applications\iexplore.exe\shell\open\command",,,"""%16422%\Internet Explorer\iexplore.exe"" ""%1"""
-
-[IEReg]
-16422,Internet Explorer,iexplore.exe
 11,,rundll32.exe,,,"advpack.dll,DelNodeRunDLL32 ""%10%\iexplore.exe"""

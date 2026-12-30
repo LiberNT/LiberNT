@@ -34,26 +34,27 @@
 #include "winuser.h"
 #include "winnls.h"
 #include "commctrl.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "windowsx.h"
 
 #undef COMCTL32_VERSION
 #if __WINE_COMCTL32_VERSION == 6
 #define COMCTL32_VERSION 6
-#define COMCTL32_VERSION_MINOR 0
+#define COMCTL32_VERSION_MINOR 16
 #define COMCTL32_TTTOOLINFOW_SIZE sizeof(TTTOOLINFOW)
 #else
 #define COMCTL32_VERSION 5
 #define COMCTL32_VERSION_MINOR 82
 #define COMCTL32_TTTOOLINFOW_SIZE TTTOOLINFOW_V2_SIZE
 #endif
+#define COMCTL32_VERSION_BUILD 10586
 #endif
 #include "uxtheme.h"
 #include "vsstyle.h"
 #include "vssym32.h"
 
 extern HMODULE COMCTL32_hModule;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static inline ATOM COMCTL32_RegisterClassW(const WNDCLASSW *pWndClass)
 {
     WNDCLASSW wndClass = *pWndClass;
@@ -144,7 +145,7 @@ extern HBRUSH  COMCTL32_hPattern55AABrush;
 #define IDS_TD_EXPANDED   3020
 #define IDS_TD_COLLAPSED  3021
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #define WM_SYSTIMER     0x0118
 #endif
 
@@ -275,8 +276,11 @@ extern void COMBOLBOX_Register(void);
 extern void EDIT_Register(void);
 extern void LISTBOX_Register(void);
 extern void SYSLINK_Register(void);
+#ifdef __LIBERNT__
+extern void SCROLLBAR_Register(void);
+#endif
 extern void STATIC_Register(void);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 int WINAPI COMCTL32_ReactOSDrawShadowText(HDC hdc, const WCHAR *text, UINT length, RECT *rect,
         DWORD flags, COLORREF text_color, COLORREF shadow_color, int offset_x, int offset_y);
 #endif
@@ -306,7 +310,7 @@ int MONTHCAL_MonthLength(int month, int year);
 int MONTHCAL_CalculateDayOfWeek(SYSTEMTIME *date, BOOL inplace);
 LONG MONTHCAL_CompareSystemTime(const SYSTEMTIME *first, const SYSTEMTIME *second);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define wcsnicmp _wcsnicmp
 #define GetDpiForWindow(PVOID) 96
 #endif

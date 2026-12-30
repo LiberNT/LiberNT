@@ -6,12 +6,11 @@
 spec2def(rpi3vc4um.dll rpi3vc4um.spec)
 
 add_library(rpi3vc4um MODULE
-    ../softgpuum/softgpuum.c
+    rpi3vc4um_base.c
     rpi3vc4um_video.c
     ${CMAKE_CURRENT_BINARY_DIR}/rpi3vc4um.def)
 
 target_include_directories(rpi3vc4um PRIVATE
-    ../softgpuum
     ../rpi3mmal)
 set_module_type(rpi3vc4um win32dll ENTRYPOINT DllMain 12)
 add_importlibs(rpi3vc4um rpi3mmal msvcrt kernel32 ntdll)

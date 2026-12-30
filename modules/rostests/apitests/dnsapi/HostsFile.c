@@ -12,6 +12,7 @@
 #define HOSTS_WAIT_MS 5000
 #define HOSTS_TEST_ADDRESS "192.0.2.77"
 #define HOSTS_TEST_ADDRESS_BE 0x4D0200C0
+#define HOSTS_TEST_REVERSE L"77.2.0.192.in-addr.arpa"
 
 static BOOL GetHostsPath(PWSTR Path, DWORD Count)
 {
@@ -78,6 +79,27 @@ static DNS_STATUS QueryCachedA(PCWSTR Name, PDWORD Address)
     return Status;
 }
 
+static DNS_STATUS QueryCachedPtr(PCWSTR Name, PCWSTR Expected, PWSTR Host, int Count)
+{
+    PDNS_RECORDW Records = NULL, Record;
+    DNS_STATUS Status;
+
+    Host[0] = UNICODE_NULL;
+    Status = DnsQuery_W(Name, DNS_TYPE_PTR, DNS_QUERY_NO_WIRE_QUERY, NULL, (PDNS_RECORD *)&Records, NULL);
+    if (Status == ERROR_SUCCESS)
+    {
+        for (Record = Records; Record; Record = Record->pNext)
+        {
+            if (Record->wType != DNS_TYPE_PTR || !Record->Data.PTR.pNameHost)
+                continue;
+            if (!Host[0] || !_wcsicmp(Record->Data.PTR.pNameHost, Expected))
+                lstrcpynW(Host, Record->Data.PTR.pNameHost, Count);
+        }
+        DnsRecordListFree((PDNS_RECORD)Records, DnsFreeRecordList);
+    }
+    return Status;
+}
+
 static BOOL WaitForName(PCWSTR Name, BOOL Present, PDWORD Address, PDWORD Elapsed)
 {
     DWORD Start = GetTickCount();
@@ -97,10 +119,11 @@ static BOOL WaitForName(PCWSTR Name, BOOL Present, PDWORD Address, PDWORD Elapse
 
 START_TEST(HostsFile)
 {
-    WCHAR Path[MAX_PATH], Name[64];
+    WCHAR Path[MAX_PATH], Name[64], Dotted[64], Host[256];
     CHAR Line[128];
     PBYTE Original;
     DWORD OriginalSize, Address, Elapsed, Error;
+    DNS_STATUS Status;
     BOOL Found;
 
     ok(GetHostsPath(Path, ARRAYSIZE(Path)), "GetHostsPath failed\n");
@@ -130,6 +153,21 @@ START_TEST(HostsFile)
     ok(Found, "%ls was not in the resolver cache %lu ms after it was added to hosts\n", Name, Elapsed);
     ok(Address == HOSTS_TEST_ADDRESS_BE, "%ls resolved to 0x%08lx\n", Name, Address);
     trace("Added entry visible after %lu ms\n", Elapsed);
+
+    _snwprintf(Dotted, ARRAYSIZE(Dotted) - 1, L"%ls.", Name);
+    Dotted[ARRAYSIZE(Dotted) - 1] = L'\0';
+    Address = 0;
+    Status = QueryCachedA(Dotted, &Address);
+    ok(Status == ERROR_SUCCESS, "A query for %ls failed with %ld\n", Dotted, Status);
+    ok(Address == HOSTS_TEST_ADDRESS_BE, "%ls resolved to 0x%08lx\n", Dotted, Address);
+
+    Status = QueryCachedPtr(HOSTS_TEST_REVERSE, Name, Host, ARRAYSIZE(Host));
+    ok(Status == ERROR_SUCCESS, "PTR query for %ls failed with %ld\n", HOSTS_TEST_REVERSE, Status);
+    ok(!_wcsicmp(Host, Name), "PTR query for %ls returned '%ls', expected '%ls'\n", HOSTS_TEST_REVERSE, Host, Name);
+
+    Status = QueryCachedPtr(HOSTS_TEST_REVERSE L".", Name, Host, ARRAYSIZE(Host));
+    ok(Status == ERROR_SUCCESS, "PTR query for %ls. failed with %ld\n", HOSTS_TEST_REVERSE, Status);
+    ok(!_wcsicmp(Host, Name), "PTR query for %ls. returned '%ls', expected '%ls'\n", HOSTS_TEST_REVERSE, Host, Name);
 
     Error = WriteHostsFile(Path, GENERIC_WRITE, Original, OriginalSize, TRUE);
     ok(Error == ERROR_SUCCESS, "Restoring %ls failed with %lu\n", Path, Error);

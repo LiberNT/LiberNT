@@ -8,8 +8,6 @@
 #include <ntoskrnl.h>
 #include <libernt/smpdbg.h>
 
-#define MAX_SYSCALL_PARAMS 16
-#define KI_REGISTER_PARAMS 4
 
 VOID
 KiRetireDpcListInDpcStack(
@@ -181,20 +179,26 @@ KiFlushGdiBatch(VOID)
 }
 
 static
-PKSERVICE_TABLE_DESCRIPTOR
-KiServiceTableOf(
-    _In_ PKTHREAD Thread,
-    _In_ ULONG TableIndex)
+PVOID
+KiServiceRoutineOf(
+    _In_ PKSERVICE_TABLE_DESCRIPTOR Table,
+    _In_ ULONG TableIndex,
+    _In_ ULONG ServiceNumber)
 {
-    /* TODO: the table follows GuiThread; not yet checked against Windows 11 */
-    PKSERVICE_TABLE_DESCRIPTOR Tables = Thread->GuiThread ? KeServiceDescriptorTableShadow : KeServiceDescriptorTable;
+    ASSERT(ServiceNumber < Table->Limit);
 
-    return &Tables[TableIndex];
+    /* TODO: the window manager still registers full pointers instead of a compact table */
+    if (TableIndex == WIN32K_SERVICE_INDEX)
+        return (PVOID)Table->Base[ServiceNumber];
+
+    return KiCompactServiceRoutine((PLONG)Table->Base, ServiceNumber);
 }
 
 PVOID
 KiSystemCallHandler(
-    _Inout_ PKTRAP_FRAME TrapFrame)
+    _Inout_ PKTRAP_FRAME TrapFrame,
+    _In_reads_(SSDT_MAX_ENTRIES) PKSERVICE_TABLE_DESCRIPTOR Tables,
+    _In_reads_(SSDT_MAX_ENTRIES) PKSERVICE_TABLE_DESCRIPTOR GuiTables)
 {
     PKTHREAD Thread = KiEnterSystemService(TrapFrame);
     PKSERVICE_TABLE_DESCRIPTOR Table;
@@ -215,13 +219,19 @@ KiSystemCallHandler(
     KernelParams = (PULONG64)TrapFrame - MAX_SYSCALL_PARAMS;
 
     ServiceNumber = (ULONG)TrapFrame->Rax;
+    Thread->SystemCallNumber = ServiceNumber;
+    Thread->FirstArgument = (PVOID)TrapFrame->Rcx;
     TableIndex = (ServiceNumber >> TABLE_OFFSET_BITS) & ((1 << TABLE_NUMBER_BITS) - 1);
     ServiceNumber &= SERVICE_NUMBER_MASK;
 
     if (TableIndex == WIN32K_SERVICE_INDEX)
         KiFlushGdiBatch();
 
-    Table = KiServiceTableOf(Thread, TableIndex);
+    ASSERT(Tables == KeServiceDescriptorTable);
+    ASSERT(GuiTables == KeServiceDescriptorTableShadow);
+
+    /* TODO: the table follows GuiThread; not yet checked against Windows 11 */
+    Table = Thread->GuiThread ? &GuiTables[TableIndex] : &Tables[TableIndex];
 
     if ((TableIndex == WIN32K_SERVICE_INDEX) &&
         PsGetCurrentProcess()->MitigationFlagsValues.DisallowWin32kSystemCalls)
@@ -259,5 +269,5 @@ KiSystemCallHandler(
     }
     _SEH2_END;
 
-    return (PVOID)Table->Base[ServiceNumber];
+    return KiServiceRoutineOf(Table, TableIndex, ServiceNumber);
 }

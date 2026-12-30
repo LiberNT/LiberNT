@@ -661,7 +661,7 @@ static uint32_t d3d9_opcode(uint32_t bwriter_opcode)
 
 static uint32_t d3dsp_register(D3DSHADER_PARAM_REGISTER_TYPE type, uint32_t num)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return (((uint32_t)type << D3DSP_REGTYPE_SHIFT) & D3DSP_REGTYPE_MASK) |
            (((uint32_t)type << D3DSP_REGTYPE_SHIFT2) & D3DSP_REGTYPE_MASK2) |
 #else
@@ -896,7 +896,7 @@ static HRESULT find_ps_builtin_semantics(struct bc_writer *writer, const struct 
                 break;
 
             case BWRITERDECLUSAGE_TEXCOORD:
-                if (usage_idx > texcoords)
+                if (usage_idx >= texcoords)
                 {
                     WARN("dcl_texcoord%u not supported in this shader version\n", usage_idx);
                     return E_INVALIDARG;

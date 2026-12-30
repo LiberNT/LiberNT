@@ -1,6 +1,6 @@
 #include "precomp.h"
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
 int WINAPI COMCTL32_ReactOSDrawShadowText(HDC hdc, const WCHAR *text, UINT length, RECT *rect,
                                          DWORD flags, COLORREF text_color, COLORREF shadow_color,
@@ -96,4 +96,4 @@ int WINAPI COMCTL32_ReactOSDrawShadowText(HDC hdc, const WCHAR *text, UINT lengt
     return ret;
 }
 
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */

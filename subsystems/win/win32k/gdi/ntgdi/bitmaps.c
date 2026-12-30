@@ -438,7 +438,7 @@ NtGdiCreateCompatibleBitmap(
     PDC Dc;
 
     /* Check parameters */
-    if ((Width <= 0) || (Height <= 0) || ((Width * Height) > 0x3FFFFFFF))
+    if ((Width <= 0) || (Height <= 0) || (((ULONGLONG)Width * (ULONGLONG)Height) > 0x3FFFFFFF))
     {
         EngSetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
@@ -453,10 +453,7 @@ NtGdiCreateCompatibleBitmap(
            hDC, Width, Height, Dc->ppdev->gdiinfo.cBitsPixel);
 
     if (NULL == Dc)
-    {
-        EngSetLastError(ERROR_INVALID_HANDLE);
         return NULL;
-    }
 
     Bmp = IntCreateCompatibleBitmap(Dc, Width, Height, 0, 0);
 

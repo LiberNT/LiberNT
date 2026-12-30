@@ -23,6 +23,50 @@
 #define WM_LANG_CHANGED    (WM_USER + 10200)
 #define WM_WINDOW_ACTIVATE (WM_USER + 10300)
 
+typedef struct tagSPECIAL_ID
+{
+    DWORD dwLayoutId;
+    HKL hKL;
+    TCHAR szKLID[CCH_LAYOUT_ID + 1];
+} SPECIAL_ID, *PSPECIAL_ID;
+
+#define KBSWITCH_LOT_DEFAULT  0x0001
+#define KBSWITCH_LOT_DISABLED 0x0002
+
+typedef struct tagKBSWITCH_PROFILE
+{
+    DWORD dwProfileType;
+    LANGID langid;
+    GUID clsid;
+    GUID guidProfile;
+    GUID catid;
+    DWORD dwSubstituteLayout;
+    DWORD dwFlags;
+    WCHAR szId[MAX_PATH];
+} KBSWITCH_PROFILE;
+
+VOID
+GetKLIDFromHKLAndIds(HKL hKL, const SPECIAL_ID *pSpecialIds, INT cSpecialIds, LPTSTR szKLID, SIZE_T KLIDLength);
+
+VOID
+GetLanguageIndicatorAbbrev(
+    _In_ LANGID wLangID,
+    _Out_writes_(cchBuf) LPTSTR pszBuf,
+    _In_ SIZE_T cchBuf);
+
+UINT
+FilterEnabledProfiles(
+    _In_reads_opt_(cIn) const KBSWITCH_PROFILE *pIn,
+    _In_ UINT cIn,
+    _Out_writes_(cOutMax) KBSWITCH_PROFILE *pOut,
+    _In_ UINT cOutMax);
+
+BOOL
+ShouldShowLanguageIndicator(
+    _In_ BOOL bHasProfileEnum,
+    _In_ UINT cEnabledProfiles,
+    _In_ UINT cLoadedLayouts);
+
 #define IME_STATUS_NO_IME 0
 #define IME_STATUS_IME_CLOSED 1
 #define IME_STATUS_IME_OPEN 2

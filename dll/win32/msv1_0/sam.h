@@ -20,6 +20,7 @@ typedef struct _LSA_SAM_PWD_DATA
        FALSE: LmPwd and NtPwd is filled */
     BOOL IsNetwork;
     BOOL TrustedClient;
+    BOOL ConsoleLogon;
     PUNICODE_STRING PlainPwd;
 
     /* Input (IsNetwork = TRUE) */
@@ -46,4 +47,5 @@ SamValidateUser(
     _Out_ PRPC_SID* AccountDomainSidPtr,
     _Out_ SAMPR_HANDLE* UserHandlePtr,
     _Out_ PSAMPR_USER_INFO_BUFFER* UserInfoPtr,
-    _Out_ PNTSTATUS SubStatus);
+    _Out_ PNTSTATUS SubStatus,
+    _In_ BOOLEAN PasswordlessLogon);

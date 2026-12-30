@@ -49,8 +49,6 @@ extern "C" {
 typedef enum _ARCHITECTURE_TYPE
 {
     ARCH_PcAT,      //< Standard BIOS-based PC-AT
-    ARCH_NEC98x86,  //< NEC PC-98
-    ARCH_Xbox,      //< Original Xbox
     ARCH_Arc,       //< ARC-based (MIPS, SGI)
     ARCH_Efi,       //< EFI and UEFI
 // Place other architectures supported by the Setup below.
@@ -135,7 +133,6 @@ typedef struct _USETUP_DATA
 
 /* Settings lists *****/
     PGENERIC_LIST ComputerList;
-    PGENERIC_LIST DisplayList;
     PGENERIC_LIST KeyboardList;
     PGENERIC_LIST LayoutList;
     PGENERIC_LIST LanguageList;
@@ -143,7 +140,6 @@ typedef struct _USETUP_DATA
 /* Settings *****/
     ARCHITECTURE_TYPE ArchType; //< Target architecture (MachineType)
     PCWSTR ComputerType;
-    PCWSTR DisplayType;
     // PCWSTR KeyboardDriver;
     // PCWSTR MouseDriver;
     PCWSTR LayoutId; // DefaultKBLayout
@@ -154,6 +150,14 @@ typedef struct _USETUP_DATA
 
     ULONG RequiredPartitionDiskSpace;
     WCHAR InstallationDirectory[MAX_PATH];
+
+    /* Account settings of the unattend.inf that enabled the unattended setup, for the front end that
+     * creates the account: empty strings and -1 when that file leaves them out */
+    WCHAR UnattendComputerName[MAX_PATH];
+    WCHAR UnattendUserName[MAX_PATH];
+    WCHAR UnattendUserPassword[MAX_PATH];
+    LONG UnattendTimeZoneIndex;
+    LONG UnattendDisableAutoDaylightTimeSet;
 } USETUP_DATA, *PUSETUP_DATA;
 
 
@@ -161,8 +165,6 @@ typedef struct _USETUP_DATA
 
 
 /* FUNCTIONS ****************************************************************/
-
-#include "substset.h"
 
 BOOLEAN
 NTAPI
@@ -232,7 +234,6 @@ typedef enum _REGISTRY_STATUS
     Success = 0,
     RegHiveUpdate,
     ImportRegHive,
-    DisplaySettingsUpdate,
     LocaleSettingsUpdate,
     KeybLayouts,
     KeybSettingsUpdate,
@@ -250,8 +251,7 @@ UpdateRegistry(
     /**/IN PPARTLIST PartitionList,      /* HACK HACK! */
     /**/IN WCHAR DestinationDriveLetter, /* HACK HACK! */
     /**/IN PCWSTR SelectedLanguageId,    /* HACK HACK! */
-    IN PREGISTRY_STATUS_ROUTINE StatusRoutine OPTIONAL,
-    IN PFONTSUBSTSETTINGS SubstSettings OPTIONAL);
+    IN PREGISTRY_STATUS_ROUTINE StatusRoutine OPTIONAL);
 
 PVOID
 RegSaveKeptSettings(

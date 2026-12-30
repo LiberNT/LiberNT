@@ -8,10 +8,12 @@
  *             Copyright 2023 Katayama Hirofumi MZ <katayama.hirofumi.mz@gmail.com>
  */
 
+#define COBJMACROS
 #include "notepad.h"
 
 #include <assert.h>
 #include <commctrl.h>
+#include <shobjidl.h>
 #include <strsafe.h>
 
 LRESULT CALLBACK EDIT_WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -470,92 +472,168 @@ BOOL DIALOG_FileSave(VOID)
     return FALSE;
 }
 
-static UINT_PTR
-CALLBACK
-DIALOG_FileSaveAs_Hook(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lParam)
+#define SAVEAS_ENCODING_GROUP 1
+#define SAVEAS_EOLN_GROUP     2
+
+static const UINT EncodingStrId[] =
 {
-    TCHAR szText[128];
-    HWND hCombo;
+    STRING_ANSI, STRING_UNICODE, STRING_UNICODE_BE, STRING_UTF8, STRING_UTF8_BOM
+};
 
-    UNREFERENCED_PARAMETER(wParam);
+static const UINT EolnStrId[] =
+{
+    STRING_CRLF, STRING_LF, STRING_CR
+};
 
-    switch(msg)
+C_ASSERT(_countof(EncodingStrId) == ENCODING_UTF8BOM + 1);
+C_ASSERT(_countof(EolnStrId) == EOLN_CR + 1);
+
+static HRESULT AddSaveAsChoice(IFileDialogCustomize *pCustomize, DWORD dwGroup, UINT uLabel,
+                               DWORD dwCombo, const UINT *pStrIds, UINT cStrIds, DWORD dwSelected)
+{
+    WCHAR szText[128];
+    HRESULT hr;
+    UINT i;
+
+    LoadStringW(Globals.hInstance, uLabel, szText, _countof(szText));
+    hr = IFileDialogCustomize_StartVisualGroup(pCustomize, dwGroup, szText);
+    if (FAILED(hr))
+        return hr;
+    hr = IFileDialogCustomize_AddComboBox(pCustomize, dwCombo);
+    for (i = 0; SUCCEEDED(hr) && i < cStrIds; i++)
     {
-        case WM_INITDIALOG:
-            hCombo = GetDlgItem(hDlg, ID_ENCODING);
-
-            LoadString(Globals.hInstance, STRING_ANSI, szText, _countof(szText));
-            SendMessage(hCombo, CB_ADDSTRING, 0, (LPARAM) szText);
-
-            LoadString(Globals.hInstance, STRING_UNICODE, szText, _countof(szText));
-            SendMessage(hCombo, CB_ADDSTRING, 0, (LPARAM) szText);
-
-            LoadString(Globals.hInstance, STRING_UNICODE_BE, szText, _countof(szText));
-            SendMessage(hCombo, CB_ADDSTRING, 0, (LPARAM) szText);
-
-            LoadString(Globals.hInstance, STRING_UTF8, szText, _countof(szText));
-            SendMessage(hCombo, CB_ADDSTRING, 0, (LPARAM) szText);
-
-            LoadString(Globals.hInstance, STRING_UTF8_BOM, szText, _countof(szText));
-            SendMessage(hCombo, CB_ADDSTRING, 0, (LPARAM) szText);
-
-            SendMessage(hCombo, CB_SETCURSEL, Globals.encFile, 0);
-
-            hCombo = GetDlgItem(hDlg, ID_EOLN);
-
-            LoadString(Globals.hInstance, STRING_CRLF, szText, _countof(szText));
-            SendMessage(hCombo, CB_ADDSTRING, 0, (LPARAM) szText);
-
-            LoadString(Globals.hInstance, STRING_LF, szText, _countof(szText));
-            SendMessage(hCombo, CB_ADDSTRING, 0, (LPARAM) szText);
-
-            LoadString(Globals.hInstance, STRING_CR, szText, _countof(szText));
-            SendMessage(hCombo, CB_ADDSTRING, 0, (LPARAM) szText);
-
-            SendMessage(hCombo, CB_SETCURSEL, Globals.iEoln, 0);
-            break;
-
-        case WM_NOTIFY:
-            if (((NMHDR *) lParam)->code == CDN_FILEOK)
-            {
-                hCombo = GetDlgItem(hDlg, ID_ENCODING);
-                if (hCombo)
-                    Globals.encFile = (ENCODING) SendMessage(hCombo, CB_GETCURSEL, 0, 0);
-
-                hCombo = GetDlgItem(hDlg, ID_EOLN);
-                if (hCombo)
-                    Globals.iEoln = (EOLN)SendMessage(hCombo, CB_GETCURSEL, 0, 0);
-            }
-            break;
+        LoadStringW(Globals.hInstance, pStrIds[i], szText, _countof(szText));
+        hr = IFileDialogCustomize_AddControlItem(pCustomize, dwCombo, i, szText);
     }
-    return 0;
+    if (SUCCEEDED(hr))
+        hr = IFileDialogCustomize_SetSelectedControlItem(pCustomize, dwCombo, dwSelected);
+    IFileDialogCustomize_EndVisualGroup(pCustomize);
+    return hr;
+}
+
+static HRESULT SetSaveAsFileTypes(IFileSaveDialog *pDialog)
+{
+    COMDLG_FILTERSPEC aSpecs[8];
+    LPCWSTR psz = Globals.szFilter;
+    UINT cSpecs = 0;
+
+    while (*psz && cSpecs < _countof(aSpecs))
+    {
+        aSpecs[cSpecs].pszName = psz;
+        psz += wcslen(psz) + 1;
+        if (!*psz)
+            break;
+        aSpecs[cSpecs].pszSpec = psz;
+        psz += wcslen(psz) + 1;
+        cSpecs++;
+    }
+    return cSpecs ? IFileSaveDialog_SetFileTypes(pDialog, cSpecs, aSpecs) : S_OK;
+}
+
+static HRESULT SetSaveAsLocation(IFileSaveDialog *pDialog)
+{
+    IShellItem *pItem;
+    HRESULT hr;
+
+    if (Globals.szFileName[0] == 0)
+        return IFileSaveDialog_SetFileName(pDialog, txt_files);
+
+    hr = SHCreateItemFromParsingName(Globals.szFileName, NULL, &IID_IShellItem, (void **)&pItem);
+    if (SUCCEEDED(hr))
+    {
+        hr = IFileSaveDialog_SetSaveAsItem(pDialog, pItem);
+        IShellItem_Release(pItem);
+    }
+    if (FAILED(hr))
+    {
+        LPCWSTR pszName = wcsrchr(Globals.szFileName, L'\\');
+        hr = IFileSaveDialog_SetFileName(pDialog, pszName ? pszName + 1 : Globals.szFileName);
+    }
+    return hr;
+}
+
+static BOOL ShowSaveAsDialog(LPWSTR pszPath, UINT cchPath)
+{
+    IFileSaveDialog *pDialog;
+    IFileDialogCustomize *pCustomize;
+    IShellItem *pResult;
+    FILEOPENDIALOGOPTIONS fos;
+    DWORD dwEncoding = (DWORD)Globals.encFile, dwEoln = (DWORD)Globals.iEoln;
+    LPWSTR pszResult;
+    BOOL bSaved = FALSE;
+    HRESULT hr;
+
+    if (dwEncoding > ENCODING_UTF8BOM)
+        dwEncoding = ENCODING_DEFAULT;
+    if (dwEoln > EOLN_CR)
+        dwEoln = EOLN_CRLF;
+
+    hr = CoCreateInstance(&CLSID_FileSaveDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileSaveDialog, (void **)&pDialog);
+    if (FAILED(hr))
+        return FALSE;
+
+    hr = IFileSaveDialog_GetOptions(pDialog, &fos);
+    if (SUCCEEDED(hr))
+        hr = IFileSaveDialog_SetOptions(pDialog, fos | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST);
+    if (SUCCEEDED(hr))
+        hr = SetSaveAsFileTypes(pDialog);
+    if (SUCCEEDED(hr))
+        hr = IFileSaveDialog_SetDefaultExtension(pDialog, szDefaultExt);
+    if (SUCCEEDED(hr))
+        hr = SetSaveAsLocation(pDialog);
+    if (SUCCEEDED(hr))
+        hr = IFileSaveDialog_QueryInterface(pDialog, &IID_IFileDialogCustomize, (void **)&pCustomize);
+    if (SUCCEEDED(hr))
+    {
+        hr = AddSaveAsChoice(pCustomize, SAVEAS_ENCODING_GROUP, STRING_ENCODING_LABEL, ID_ENCODING,
+                             EncodingStrId, _countof(EncodingStrId), dwEncoding);
+        if (SUCCEEDED(hr))
+            hr = AddSaveAsChoice(pCustomize, SAVEAS_EOLN_GROUP, STRING_EOLN_LABEL, ID_EOLN,
+                                 EolnStrId, _countof(EolnStrId), dwEoln);
+        if (SUCCEEDED(hr))
+            hr = IFileSaveDialog_Show(pDialog, Globals.hMainWnd);
+        if (SUCCEEDED(hr))
+        {
+            IFileDialogCustomize_GetSelectedControlItem(pCustomize, ID_ENCODING, &dwEncoding);
+            IFileDialogCustomize_GetSelectedControlItem(pCustomize, ID_EOLN, &dwEoln);
+        }
+        IFileDialogCustomize_Release(pCustomize);
+    }
+    if (SUCCEEDED(hr))
+        hr = IFileSaveDialog_GetResult(pDialog, &pResult);
+    if (SUCCEEDED(hr))
+    {
+        hr = IShellItem_GetDisplayName(pResult, SIGDN_FILESYSPATH, &pszResult);
+        IShellItem_Release(pResult);
+    }
+    if (SUCCEEDED(hr))
+    {
+        bSaved = SUCCEEDED(StringCchCopyW(pszPath, cchPath, pszResult));
+        CoTaskMemFree(pszResult);
+    }
+    IFileSaveDialog_Release(pDialog);
+
+    if (bSaved)
+    {
+        assert(dwEncoding <= ENCODING_UTF8BOM && dwEoln <= EOLN_CR);
+        Globals.encFile = (ENCODING)dwEncoding;
+        Globals.iEoln = (EOLN)dwEoln;
+    }
+    return bSaved;
 }
 
 BOOL DIALOG_FileSaveAs(VOID)
 {
-    OPENFILENAME saveas;
-    TCHAR szPath[MAX_PATH];
+    WCHAR szPath[MAX_PATH];
+    HRESULT hrInit;
+    BOOL bChosen;
 
-    ZeroMemory(&saveas, sizeof(saveas));
+    hrInit = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    bChosen = ShowSaveAsDialog(szPath, _countof(szPath));
+    if (SUCCEEDED(hrInit))
+        CoUninitialize();
 
-    if (Globals.szFileName[0] == 0)
-        _tcscpy(szPath, txt_files);
-    else
-        _tcscpy(szPath, Globals.szFileName);
-
-    saveas.lStructSize = sizeof(OPENFILENAME);
-    saveas.hwndOwner = Globals.hMainWnd;
-    saveas.hInstance = Globals.hInstance;
-    saveas.lpstrFilter = Globals.szFilter;
-    saveas.lpstrFile = szPath;
-    saveas.nMaxFile = _countof(szPath);
-    saveas.Flags = OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT | OFN_HIDEREADONLY |
-                   OFN_EXPLORER | OFN_ENABLETEMPLATE | OFN_ENABLEHOOK;
-    saveas.lpstrDefExt = szDefaultExt;
-    saveas.lpTemplateName = MAKEINTRESOURCE(DIALOG_ENCODING);
-    saveas.lpfnHook = DIALOG_FileSaveAs_Hook;
-
-    if (GetSaveFileName(&saveas))
+    if (bChosen)
     {
         /* HACK: Because in ROS, Save-As boxes don't check the validity
          * of file names and thus, here, szPath can be invalid !! We only

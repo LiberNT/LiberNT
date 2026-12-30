@@ -11,6 +11,7 @@
 #include <winbase_undoc.h>
 #include "dcomposition.h"
 #include "composition.h"
+#include "drivers/wddm/wddm_bridge.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -233,6 +234,8 @@ UserProcessDestroy(PEPROCESS Process)
         gpwlCache = NULL;
     }
 
+    DceFreeProcessCreateDCs(ppiCurrent);
+
     /* Destroy user objects */
     UserDestroyObjectsForOwner(gHandleTable, ppiCurrent);
     IntUipiFreeProcessFilters(ppiCurrent);
@@ -267,11 +270,18 @@ UserProcessDestroy(PEPROCESS Process)
     UserSetProcessWindowStation(NULL);
 
     if (gppiInputProvider == ppiCurrent) gppiInputProvider = NULL;
+    if (gppiLastInput == ppiCurrent) gppiLastInput = NULL;
 
     if (ppiCurrent->hdeskStartup)
     {
-        ZwClose(ppiCurrent->hdeskStartup);
+        HDESK hdeskStartup = ppiCurrent->hdeskStartup;
+
+        IntLockDesktopHandles();
         ppiCurrent->hdeskStartup = NULL;
+        IntUnlockDesktopHandles();
+        /* A process that created its startup desktop holds it protected from close, as CreateDesktop returned it */
+        IntSetDesktopHandleProtection(hdeskStartup, FALSE);
+        ZwClose(hdeskStartup);
     }
 
     /* Clean up the process icon cache */
@@ -354,6 +364,8 @@ InitProcessCallback(PEPROCESS Process)
         goto error;
     }
 
+    WddmHandOverProcessCallout(&ppiCurrent->DxgProcess, TRUE);
+
     return STATUS_SUCCESS;
 
 error:
@@ -390,6 +402,8 @@ ExitProcessCallback(PEPROCESS Process)
     }
     ASSERT(*pppi == ppiCurrent);
     *pppi = ppiCurrent->ppiNext;
+
+    WddmHandOverProcessCallout(&ppiCurrent->DxgProcess, FALSE);
 
     /* Retire compositor ownership and channel mappings before GDI teardown. */
     IntCompositionCleanupProcess(Process);
@@ -598,6 +612,41 @@ UserSyncWow64ClientInfo(PTHREADINFO pti)
 #endif
 }
 
+VOID
+UserSetMessageSource(
+    _In_ PTHREADINFO pti,
+    _In_ INPUT_MESSAGE_SOURCE Source)
+{
+    if (!pti->pClientInfo)
+        return;
+
+    pti->pClientInfo->MsgSource = Source;
+
+#ifdef _WIN64
+    if (PsGetCurrentProcessWow64Process())
+    {
+        _SEH2_TRY
+        {
+            PTEB Teb = NtCurrentTeb();
+            LONG Offset = *(volatile LONG *)&Teb->WowTebOffset;
+
+            if (Offset > 0)
+            {
+                PCLIENTINFO32 ClientInfo = (PCLIENTINFO32)((PTEB32)((PUCHAR)Teb + Offset))->Win32ClientInfo;
+
+                ProbeForWrite(&ClientInfo->MsgSource, sizeof(ClientInfo->MsgSource), sizeof(ULONG));
+                ClientInfo->MsgSource = Source;
+            }
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            NOTHING;
+        }
+        _SEH2_END;
+    }
+#endif
+}
+
 static
 BOOL
 IntIsGuiImage(
@@ -710,13 +759,17 @@ InitThreadCallback(PETHREAD Thread)
     InitializeListHead(&ptiCurrent->W32CallbackListHead);
     InitializeListHead(&ptiCurrent->PostedMessagesListHead);
     InitializeListHead(&ptiCurrent->SentMessagesListHead);
+    CoreMsgInitThread(ptiCurrent);
     InitializeListHead(&ptiCurrent->PtiLink);
     for (i = 0; i < NB_HOOKS; i++)
     {
         InitializeListHead(&ptiCurrent->aphkStart[i]);
     }
+    ASSERT(ptiCurrent->hdesk == NULL);
+    IntLockDesktopHandles();
     ptiCurrent->ptiSibling = ptiCurrent->ppi->ptiList;
     ptiCurrent->ppi->ptiList = ptiCurrent;
+    IntUnlockDesktopHandles();
     ptiCurrent->ppi->cThreads++;
 
     ptiCurrent->hEventQueueClient = NULL;
@@ -748,7 +801,8 @@ InitThreadCallback(PETHREAD Thread)
         goto error;
     }
 
-    pDefKL = W32kGetDefaultKeyLayout();
+    co_UserInitFallbackKeyLayout();
+    pDefKL = IntGetNewThreadKeyboardLayout();
     UserAssignmentLock((PVOID*)&(ptiCurrent->KeyboardLayout), pDefKL);
 
     ptiCurrent->TIF_flags &= ~TIF_INCLEANUP;
@@ -892,7 +946,9 @@ InitThreadCallback(PETHREAD Thread)
         /* Store the parsed desktop as the initial desktop */
         ASSERT(ptiCurrent->ppi->hdeskStartup == NULL);
         ASSERT(!UserIsLogonProcess(PsGetProcessId(Process)));
+        IntLockDesktopHandles();
         ptiCurrent->ppi->hdeskStartup = hDesk;
+        IntUnlockDesktopHandles();
         ptiCurrent->ppi->rpdeskStartup = pdesk;
     }
 
@@ -977,12 +1033,16 @@ ExitThreadCallback(PETHREAD Thread)
 
     ptiCurrent->TIF_flags |= TIF_INCLEANUP;
     ptiCurrent->pClientInfo->dwTIFlags = ptiCurrent->TIF_flags;
+    if (ptiCurrent == ptiRawInput)
+        ptiRawInput = NULL;
     IntCompositionEndThreadPaints(ptiCurrent);
 
     ppiCurrent = ptiCurrent->ppi;
     ASSERT(ppiCurrent);
 
     IsRemoveAttachThread(ptiCurrent);
+
+    co_UserEndDesktopThread(ptiCurrent);
 
     if (gpwlList)
     {
@@ -1101,7 +1161,9 @@ ExitThreadCallback(PETHREAD Thread)
     ASSERT(*ppti == ptiCurrent);
 
     /* Remove it from the list */
+    IntLockDesktopHandles();
     *ppti = ptiCurrent->ptiSibling;
+    IntUnlockDesktopHandles();
 
     if (!UserAssignmentUnlock((PVOID*)&(ptiCurrent->KeyboardLayout)))
         ptiCurrent->pClientInfo->hKL = NULL;
@@ -1132,6 +1194,9 @@ ExitThreadCallback(PETHREAD Thread)
     TRACE_CH(UserThread, "Freeing pti 0x%p\n", ptiCurrent);
 
     IntSetThreadDesktop(NULL, TRUE);
+
+    CoreMsgCleanupThread(ptiCurrent);
+    DelegateThreadExit(ptiCurrent);
 
     if (ptiCurrent->hEventQueueClient != NULL)
     {
@@ -1184,14 +1249,44 @@ DriverUnload(IN PDRIVER_OBJECT DriverObject)
 {
     // TODO: Do more cleanup!
 
+    UserEnterExclusive();
+    UserBeginSessionsEnd();
+    IntReleaseSessionCursors();
+    IntReleaseInputDesktop();
+    DceEmptyCache();
+    UserLeave();
+
+    GDIOBJ_vDeleteSessionObjects(GDIObjType_DC_TYPE);
+    if (gpmdev != NULL)
+    {
+        MDEVOBJ_vDestroy(gpmdev);
+        gpmdev = NULL;
+    }
+    if (gppdevDetached != NULL)
+    {
+        PDEVOBJ_vRelease(gppdevDetached);
+        gppdevDetached = NULL;
+    }
+    EngpReleaseAllGraphicsDevices();
+    GDIOBJ_vDeleteSessionObjects(GDIObjType_DEF_TYPE);
+    FreeDcImpl();
+    FreePaletteImpl();
     FreeFontSupport();
     IntCompositionUnload();
-    if (gpDisplaySession)
-    {
-        ResetCsrApiPort(gpDisplaySession);
-        ResetCsrProcess(gpDisplaySession);
-    }
+    UserReleaseSessions();
     IntWin32PowerManagementCleanup();
+    MsqFreeImpl();
+    GDIOBJ_vFreeHandleTable();
+    FreeLDEVImpl();
+    FreePDEVImpl();
+    FreeDeviceImpl();
+    WddmBridgeCleanup();
+    FreeSafeSemaphoreImpl();
+    FreeInputImpl();
+    FreeTimerImpl();
+    FreeSessionImpl();
+    gpsi = NULL;
+    UserDestroyGlobalHeap();
 }
 
 // Return on failure
@@ -1281,10 +1376,10 @@ DriverEntry(
     KdSystemDebugControl('CsoR', DbgPostServiceHook, ID_Win32PostServiceHook, 0, 0, 0, 0);
 #endif
 
-    /* Create the global USER heap */
+    /* Create the global USER heap. The handle table takes 768 KB of it. */
     GlobalUserHeap = UserCreateHeap(&GlobalUserHeapSection,
                                     &GlobalUserHeapBase,
-                                    1 * 1024 * 1024); /* FIXME: 1 MB for now... */
+                                    4 * 1024 * 1024);
     if (GlobalUserHeap == NULL)
     {
         DPRINT1("Failed to initialize the global heap!\n");
@@ -1322,7 +1417,7 @@ DriverEntry(
     NT_ROF(InitSafeSemaphoreImpl());
     NT_ROF(InitPDEVImpl());
     NT_ROF(InitLDEVImpl());
-    NT_ROF(InitDeviceImpl());
+    NT_ROF(InitDeviceImpl(DriverObject));
     NT_ROF(InitDcImpl());
     USERLOCK_AND_ROF(InitUserImpl());
     NT_ROF(InitWindowStationImpl());

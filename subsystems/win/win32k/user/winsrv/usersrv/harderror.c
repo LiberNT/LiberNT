@@ -1025,6 +1025,7 @@ UserpMessageBox(
     /* Return response value */
     switch (MessageBoxResponse)
     {
+        case IDTIMEOUT:
         case IDOK:       return ResponseOk;
         case IDCANCEL:   return ResponseCancel;
         case IDYES:      return ResponseYes;
@@ -1120,7 +1121,7 @@ UserServerHardError(
     }
 
 #ifdef _M_ARM64
-    DPRINT1("[arm64][harderr] usersrv clientPid=%p clientTid=%p status=0x%08lx params=%lu mask=0x%lx opts=%lu p0=%p p1=%p p2=%p activeThread=%p\n",
+    DPRINT("[arm64][harderr] usersrv clientPid=%p clientTid=%p status=0x%08lx params=%lu mask=0x%lx opts=%lu p0=%p p1=%p p2=%p activeThread=%p\n",
             ThreadData ? ThreadData->ClientId.UniqueProcess : NULL,
             ThreadData ? ThreadData->ClientId.UniqueThread : NULL,
             Message->Status,
@@ -1179,6 +1180,7 @@ UserServerHardError(
             Message->Response = ResponseOk;
             goto Quit;
         }
+        /* FIXME: OptionOkNoWait should be answered before the message box is shown, not after it closes */
     }
 
     /* Display the message box */

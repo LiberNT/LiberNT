@@ -15,11 +15,11 @@
 @ stdcall D3D10GetOutputSignatureBlob(ptr long ptr) d3dcompiler_43.D3DGetOutputSignatureBlob
 @ stdcall D3D10GetPixelShaderProfile(ptr)
 @ stdcall D3D10GetShaderDebugInfo(ptr long ptr) d3dcompiler_43.D3DGetDebugInfo
-@ stub D3D10GetVersion
+@ stdcall -ret64 D3D10GetVersion() d3d10core.D3D10CoreGetVersion
 @ stdcall D3D10GetVertexShaderProfile(ptr)
 @ stub D3D10PreprocessShader
 @ stdcall D3D10ReflectShader(ptr long ptr)
-@ stub D3D10RegisterLayers
+@ stdcall D3D10RegisterLayers() d3d10core.D3D10CoreRegisterLayers
 @ stdcall D3D10StateBlockMaskDifference(ptr ptr ptr)
 @ stdcall D3D10StateBlockMaskDisableAll(ptr)
 @ stdcall D3D10StateBlockMaskDisableCapture(ptr long long long)
@@ -28,3 +28,5 @@
 @ stdcall D3D10StateBlockMaskGetSetting(ptr long long)
 @ stdcall D3D10StateBlockMaskIntersect(ptr ptr ptr)
 @ stdcall D3D10StateBlockMaskUnion(ptr ptr ptr)
+@ stdcall -private RosD3D10CreateEffectFromMemory1(ptr long long ptr ptr ptr)
+@ stdcall -private RosD3D10CreateEffectPoolFromMemory1(ptr long long ptr ptr)

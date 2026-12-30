@@ -10,6 +10,4 @@ if not defined DRIVE (
 )
 
 xcopy /Y /H /E %DRIVE%:\AHK-Tests\*.* %SystemRoot%\bin
-REM Download Amine's rosautotest from svn
-dwnl http://svn.reactos.org/amine/rosautotest.exe %SystemRoot%\system32\rosautotest.exe
 dbgprint "....AHK Application testing suite added."

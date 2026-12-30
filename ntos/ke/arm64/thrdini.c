@@ -495,21 +495,17 @@ KiSwapContextResume(
     /* KiSwapContext saves and restores the complete eager per-thread VFP image. */
 
     /*
-     * ARM64 ABI: Do NOT set x18=TEB or tpidr_el0=TEB here.
+     * ARM64 ABI: Do NOT set x18=TEB here.
      *
      * Per Microsoft's ARM64 Windows ABI conventions:
      *   - In kernel mode (EL1): x18 = KPCR  (platform register)
      *   - In user mode  (EL0): x18 = TEB
-     *   - TPIDR_EL0: reserved (not part of the ABI contract)
+     *   - TPIDR_EL0: user-mode thread state, saved and restored per thread
      *
      * Setting x18=TEB while still executing in EL1 violates the ABI and
      * corrupts the kernel's platform register.  The correct location for
-     * x18=TEB and tpidr_el0=TEB is KiTrapReturn (trapret.S), which sets
-     * them immediately before ERET to EL0.
-     *
-     * TPIDR_EL0 is written in trapret.S as an internal convenience for
-     * user-mode NtCurrentTeb() implementations, but it is NOT backed by
-     * Microsoft's ABI contract (they mark it as "reserved").
+     * x18=TEB is KiTrapReturn (trapret.S), which loads it from the trap
+     * frame immediately before ERET to EL0.
      */
 
     if (NewThread->ApcState.KernelApcPending &&

@@ -1,0 +1,189 @@
+LANGUAGE LANG_ARABIC, SUBLANG_NEUTRAL
+
+IDD_NETPROPERTIES DIALOGEX 0, 0, 246, 216
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION
+CAPTION "عام"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL "", IDC_COMPONENTSLIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOCOLUMNHEADER | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP, 9, 51, 230, 52
+    LTEXT "الاتصال باستخدام:", -1, 9, 9, 217, 8
+    EDITTEXT IDC_NETCARDNAME, 9, 21, 165, 12, WS_BORDER | WS_TABSTOP | ES_READONLY
+    PUSHBUTTON "&تكوين", IDC_CONFIGURE, 179, 20, 60, 14
+    LTEXT "المكونات المحددة يستخدمها هذا الاتصال:", -1, 9, 39, 217, 8
+    PUSHBUTTON "ت&ثبيت", IDC_INSTALL, 9, 105, 65, 14, WS_DISABLED | WS_TABSTOP
+    PUSHBUTTON "إ&لغاء التثبيت", IDC_UNINSTALL, 90, 105, 65, 14, WS_DISABLED | WS_TABSTOP
+    PUSHBUTTON "&خصائص", IDC_PROPERTIES, 174, 105, 65, 14
+    GROUPBOX "الوصف", -1, 9, 128, 230, 46, BS_GROUPBOX
+    LTEXT "", IDC_DESCRIPTION, 15, 140, 217, 28, WS_GROUP
+    AUTOCHECKBOX "إ&ظهار رمز في شريط المهام عند الاتصال", IDC_SHOWTASKBAR, 9, 181, 230, 12, WS_TABSTOP
+    AUTOCHECKBOX "إ&علامي عندما يكون الاتصال محدودًا أو منعدمًا لهذا الاتصال", IDC_NOTIFYNOCONNECTION, 9, 195, 230, 20, BS_MULTILINE | BS_TOP | WS_TABSTOP
+END
+
+IDD_STATUS DIALOGEX 0, 0, 200, 180
+STYLE DS_SHELLFONT | WS_POPUP | WS_CAPTION | DS_MODALFRAME | WS_SYSMENU
+CAPTION "عام"
+FONT 8, "MS Shell Dlg"
+BEGIN
+END
+
+IDD_LAN_NETSTATUS DIALOGEX 0, 0, 200, 180
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION
+CAPTION "عام"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "الاتصال", -1, 9, 8, 190, 58, BS_GROUPBOX
+    LTEXT "الحالة:", -1, 22, 20, 65, 8
+    LTEXT "المدة:", -1, 22, 34, 65, 8
+    LTEXT "السرعة:", -1, 22, 48, 65, 8
+    GROUPBOX "النشاط", -1, 9, 74, 190, 70, BS_GROUPBOX
+    LTEXT "المرسل", -1, 60, 90, 60, 8
+    ICON "", IDC_NETSTAT, 110, 85, 32, 32
+    RTEXT "المستلم", -1, 146, 90, 44, 8
+    LTEXT "وحدات البايت:", -1, 22, 115, 32, 8
+    LTEXT "000.000.000", IDC_SEND, 60, 115, 44, 8
+    RTEXT "000.000.000", IDC_RECEIVED, 146, 115, 44, 8
+    PUSHBUTTON "&خصائص", IDC_STATUS_PROPERTIES, 10, 150, 60, 14
+    PUSHBUTTON "&تعطيل", IDC_ENDISABLE, 76, 150, 60, 14
+    RTEXT "", IDC_STATUS, 90, 20, 100, 8
+    RTEXT "", IDC_DURATION, 90, 34, 100, 8
+    RTEXT "", IDC_SPEED, 90, 48, 100, 8
+END
+
+IDD_LAN_NETSTATUSADVANCED DIALOGEX 0, 0, 200, 180
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "الدعم"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "حالة الاتصال", -1, 9, 8, 190, 88, BS_GROUPBOX
+    LTEXT "نوع العنوان:", -1, 22, 20, 80, 8
+    LTEXT "عنوان IP:", -1, 22, 34, 80, 8
+    LTEXT "قناع الشبكة الفرعية:", -1, 22, 48, 80, 8
+    LTEXT "البوابة الافتراضية:", -1, 22, 62, 80, 8
+    RTEXT "N/A", IDC_DETAILSTYPE, 110, 20, 80, 8
+    RTEXT "000.000.000.000", IDC_DETAILSIP, 110, 34, 80, 8
+    RTEXT "000.000.000.000", IDC_DETAILSSUBNET, 110, 48, 80, 8
+    RTEXT "", IDC_DETAILSGATEWAY, 110, 62, 80, 8
+    PUSHBUTTON "ال&تفاصيل...", IDC_DETAILS, 22, 76, 62, 14
+END
+
+IDD_LAN_NETSTATUSDETAILS DIALOGEX 0, 0, 190, 175
+STYLE DS_SHELLFONT | WS_POPUP | WS_CAPTION | DS_MODALFRAME
+CAPTION "تفاصيل اتصال الشبكة"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "ت&فاصيل اتصال الشبكة:", -1, 10, 4, 170, 12
+    CONTROL "", IDC_DETAILS, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP, 10, 15, 170, 130
+    DEFPUSHBUTTON "إ&غلاق", IDCANCEL, 120, 155, 60, 14
+END
+
+IDD_NETWORKINITPAGE DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "إعداد LiberNT"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON IDI_NET_SETUP, IDC_STATIC, 21, 10, 20, 20
+    LTEXT "يرجى الانتظار بينما يثبّت LiberNT مكونات الشبكة.", IDC_STATIC, 53, 7, 240, 20
+    CONTROL "", IDC_INSTALL_PROGRESS, "msctls_progress32", PBS_SMOOTH | WS_CHILD | WS_VISIBLE | WS_BORDER, 21, 58, 275, 11
+END
+
+IDD_NETWORKSETTINGSPAGE DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "إعداد LiberNT"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON IDI_NET_SETUP, IDC_STATIC, 21, 10, 20, 20
+    LTEXT "اختر ما إذا كنت تريد استخدام الإعدادات النموذجية أو المخصصة:", IDC_STATIC, 53, 7, 240, 20
+    AUTORADIOBUTTON "الإعدادات النموذجية", IDC_NETWORK_TYPICAL, 53, 27, 253, 18, WS_TABSTOP | WS_GROUP
+    AUTORADIOBUTTON "الإعدادات المخصصة", IDC_NETWORK_CUSTOM, 53, 72, 253, 18, WS_TABSTOP
+    LTEXT "ينشئ اتصالات الشبكة باستخدام عميل شبكات LiberNT ومشاركة الملفات والطابعات لشبكات LiberNT وبروتوكول النقل TCP/IP مع العنونة التلقائية.", IDC_STATIC, 65, 45, 240, 30
+    LTEXT "يتيح لك تكوين مكونات الشبكة يدويًا.", IDC_STATIC, 65, 90, 243, 20
+END
+
+IDD_NETWORKCOMPONENTPAGE DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "إعداد LiberNT"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "للجهاز:", IDC_STATIC, 33, 2, 100, 20
+    LTEXT "n/a", IDC_NETWORK_DEVICE, 75, 2, 253, 20
+    LTEXT "المكونات المحددة يستخدمها هذا الاتصال:", IDC_STATIC, 33, 12, 253, 20
+    CONTROL "", IDC_COMPONENT_LIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOCOLUMNHEADER | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP, 33, 22, 250, 50
+    PUSHBUTTON "ت&ثبيت...", IDC_NETWORK_INSTALL, 122, 75, 50, 14, WS_DISABLED | WS_TABSTOP
+    PUSHBUTTON "إ&لغاء التثبيت", IDC_NETWORK_UNINSTALL, 177, 75, 50, 14, WS_DISABLED | WS_TABSTOP
+    PUSHBUTTON "&خصائص", IDC_NETWORK_PROPERTIES, 232, 75, 50, 14, WS_DISABLED | WS_TABSTOP
+    GROUPBOX "الوصف", IDC_STATIC, 33, 90, 250, 50, BS_GROUPBOX
+END
+
+IDD_NETWORKDOMAINPAGE DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "إعداد LiberNT"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "هل تريد أن يكون هذا الكمبيوتر عضوًا في مجال؟\n\
+(يمكنك الحصول على هذه المعلومات من مسؤول الشبكة.)", IDC_STATIC, 33, 2, 263, 50
+    AUTORADIOBUTTON "لا، سيكون هذا الكمبيوتر جزءًا من مجموعة عمل بدلاً من ذلك.", IDC_SELECT_WORKGROUP, 33, 32, 253, 20, WS_TABSTOP | WS_GROUP
+    AUTORADIOBUTTON "نعم، سيكون هذا الكمبيوتر جزءًا من مجال.", IDC_SELECT_DOMAIN, 33, 47, 253, 20, WS_TABSTOP
+    LTEXT "اسم مجموعة العمل أو المجال:", IDC_STATIC, 33, 72, 126, 10
+    EDITTEXT IDC_DOMAIN_NAME, 33, 82, 126, 14, WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL
+    LTEXT "ملاحظة: إذا لم يكن هذا الكمبيوتر سيصبح جزءًا من شبكة، أو لم تكن لديك حقوق كافية للانضمام إلى مجال، أو لم تكن تعرف ما يجب إدخاله، فاختر مجموعة العمل الآن. يمكن تغيير هذه الخيارات لاحقًا.", IDC_STATIC, 33, 107, 263, 50
+END
+
+STRINGTABLE
+BEGIN
+    IDS_PHYSICAL_ADDRESS "العنوان الفعلي"
+    IDS_IP_ADDRESS "عنوان IP"
+    IDS_SUBNET_MASK "قناع الشبكة الفرعية"
+    IDS_DEF_GATEWAY "البوابة الافتراضية"
+    IDS_DHCP_SERVER "خادم DHCP"
+    IDS_LEASE_OBTAINED "تاريخ الحصول على عقد الإيجار"
+    IDS_LEASE_EXPIRES "تاريخ انتهاء عقد الإيجار"
+    IDS_DNS_SERVERS "خوادم DNS"
+    IDS_WINS_SERVERS "خوادم WINS"
+    IDS_PROPERTY "الخاصية"
+    IDS_VALUE "القيمة"
+    IDS_NETWORKCONNECTION "اتصالات الشبكة"
+    IDS_SHV_COLUMN_NAME "الاسم"
+    IDS_SHV_COLUMN_TYPE "النوع"
+    IDS_SHV_COLUMN_STATE "الحالة"
+    IDS_SHV_COLUMN_DEVNAME "اسم الجهاز"
+    IDS_SHV_COLUMN_PHONE "رقم الهاتف أو عنوان المضيف"
+    IDS_SHV_COLUMN_OWNER "المالك"
+    IDS_TYPE_ETHERNET "شبكة LAN أو إنترنت عالي السرعة"
+    IDS_STATUS_NON_OPERATIONAL "معطّل"
+    IDS_STATUS_UNREACHABLE "غير متصل"
+    IDS_STATUS_DISCONNECTED "كابل الشبكة غير موصول"
+    IDS_STATUS_CONNECTING "جارٍ الحصول على عنوان الشبكة"
+    IDS_STATUS_CONNECTED "متصل"
+    IDS_STATUS_OPERATIONAL "متصل"
+    IDS_NET_ACTIVATE "تمكين"
+    IDS_NET_DEACTIVATE "تعطيل"
+    IDS_NET_STATUS "الحالة"
+    IDS_NET_REPAIR "إصلاح"
+    IDS_NET_CREATELINK "إنشاء اختصار"
+    IDS_NET_DELETE "حذف"
+    IDS_NET_RENAME "إعادة تسمية"
+    IDS_NET_PROPERTIES "خصائص"
+    IDS_NET_OPEN_CONNECTIONS "فتح اتصالات الشبكة"
+    IDS_FORMAT_BIT "%u بت/ث"
+    IDS_FORMAT_KBIT "%u كيلوبت/ث"
+    IDS_FORMAT_MBIT "%u ميغابت/ث"
+    IDS_FORMAT_GBIT "%u غيغابت/ث"
+    IDS_DURATION_DAY "%d يوم %s"
+    IDS_DURATION_DAYS "%d أيام %s"
+    IDS_ASSIGNED_DHCP "معيّن بواسطة DHCP"
+    IDS_ASSIGNED_MANUAL "مكوّن يدويًا"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_NETWORKINITTITLE "تثبيت الشبكة"
+    IDS_NETWORKINITSUBTITLE "يثبّت مكونات الشبكة المطلوبة."
+    IDS_NETWORKSETTINGSTITLE "إعدادات الشبكة"
+    IDS_NETWORKSETTINGSSUBTITLE "يثبّت برامج الشبكة المستخدمة للاتصال بالشبكات وأجهزة الكمبيوتر الأخرى والإنترنت."
+    IDS_NETWORKCOMPONENTTITLE "مكونات الشبكة"
+    IDS_NETWORKCOMPONENTSUBTITLE "حدد مكونات الشبكة المستخدمة على الكمبيوتر. لإضافة مكونات جديدة، انقر فوق تثبيت."
+    IDS_NETWORKDOMAINTITLE "مجموعة العمل أو مجال الشبكة"
+    IDS_NETWORKDOMAINSUBTITLE "حدد طريقة استخدام الكمبيوتر - كجزء من مجموعة عمل أو كجزء من مجال شبكة."
+    IDS_REACTOS_SETUP "إعداد LiberNT"
+    IDS_WZD_DOMAIN_NAME "لا يمكن متابعة الإعداد حتى\nتُدخل اسم المجال\nأو مجموعة العمل."
+END

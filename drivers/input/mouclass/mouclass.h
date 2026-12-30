@@ -14,6 +14,9 @@
 #define CLASS_WAKE_IDLE       0
 #define CLASS_WAKE_ARMED      1
 #define CLASS_WAKE_CANCELLING 2
+#define CLASS_WAKE_SENT       3 /* passed down, WakeIrp can be cancelled */
+#define CLASS_WAKE_STOPPING   4 /* IoCancelIrp is called for it */
+#define CLASS_WAKE_HELD       5 /* it ended meanwhile, whoever cancels completes it */
 
 typedef enum
 {
@@ -69,7 +72,8 @@ typedef struct _CLASS_DEVICE_EXTENSION
 	LIST_ENTRY ListHead;
 	KSPIN_LOCK ListSpinLock;
 	KSPIN_LOCK SpinLock;
-	PIRP PendingIrp;
+	LIST_ENTRY PendingReads;
+	BOOLEAN ReadsStopped;
 	SIZE_T InputCount;
 	PMOUSE_INPUT_DATA PortData;
 	LPCWSTR DeviceName;

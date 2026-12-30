@@ -86,7 +86,7 @@ ULONG_PTR get_exception_pc( DISPATCHER_CONTEXT *dispatch )
 }
 
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 /*******************************************************************
  *		longjmp (MSVCRT.@)
  */
@@ -109,7 +109,7 @@ void __cdecl longjmp( _JUMP_BUFFER *jmp, int retval )
     __wine_longjmp( (__wine_jmp_buf *)jmp, retval );
 }
 #endif
-#endif // __REACTOS__
+#endif // __LIBERNT__
 
 /*******************************************************************
  *		_local_unwind (MSVCRT.@)
@@ -131,6 +131,9 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
 }
 
 #if _MSVCR_VER>=110 && _MSVCR_VER<=120
+/* FIXME: winnt.h does not declare RtlVirtualUnwind2 */
+NTSYSAPI NTSTATUS WINAPI RtlVirtualUnwind2(ULONG,ULONG_PTR,ULONG_PTR,RUNTIME_FUNCTION*,CONTEXT*,BOOLEAN*,void**,ULONG_PTR*,KNONVOLATILE_CONTEXT_POINTERS*,ULONG_PTR*,ULONG_PTR*,PEXCEPTION_ROUTINE*,ULONG);
+
 /*********************************************************************
  *  __crtCapturePreviousContext (MSVCR110.@)
  */

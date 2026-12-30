@@ -16,9 +16,15 @@
 
 /* Data */
 #define IDR_FILESECURITY    120
+#define IDR_COMPONENTFILES  121
 
 /* Icons */
 #define IDI_MAIN            3000
+#define IDI_PKGQ_WAITING    3001
+#define IDI_PKGQ_DOWNLOAD   3002
+#define IDI_PKGQ_DONE       3003
+#define IDI_PKGQ_FAILED     3004
+#define IDI_PKGQ_INSTALLING 3005
 
 
 #define IDC_STATIC          -1
@@ -28,6 +34,7 @@
 #define IDC_ACTIVITY         2061
 #define IDC_ITEM             2062
 #define IDC_PROCESSPROGRESS  2063
+#define IDC_COMPONENTTABLE   2064
 
 #define IDD_FINISHPAGE       2070
 #define IDC_FINISHTEXT       2072
@@ -61,6 +68,7 @@
 #define IDC_DISKERASE        2218
 #define IDC_DISKREFRESH      2219
 #define IDC_DISKNOTE         2220
+#define IDC_DISKSHOWEXT      2221
 
 #define IDD_NEWPARTITION     2230
 #define IDC_NEWSIZE          2231
@@ -70,6 +78,10 @@
 #define IDD_LANGUAGEPAGE     2250
 #define IDC_LANGUAGELIST     2251
 #define IDC_LAYOUTLIST       2252
+#define IDC_SECONDLAYOUTLABEL 2253
+#define IDC_SECONDLAYOUTLIST 2254
+#define IDC_IMEHINT          2255
+#define IDC_SECONDHINT       2256
 
 #define IDD_APPSPAGE         2260
 #define IDC_APPLIST          2261
@@ -113,6 +125,11 @@
 #define IDC_UPDATE_LATER         2323
 #define IDD_UPDATEREADYPAGE      2330
 #define IDC_UPDATE_READYTEXT     2331
+
+#define IDD_LICENSE              2340
+#define IDC_LICENSE_INTRO        2341
+#define IDC_LICENSE_TERMS        2342
+#define IDC_LICENSE_CONFIRM      2343
 
 #define IDD_READYPAGE        2240
 #define IDC_READY_SUMMARY    2241
@@ -186,7 +203,6 @@
 #define IDS_REG_DONE                    5220
 #define IDS_REG_REGHIVEUPDATE           5221
 #define IDS_REG_IMPORTFILE              5222
-#define IDS_REG_DISPLAYSETTINGSUPDATE   5223
 #define IDS_REG_LOCALESETTINGSUPDATE    5224
 #define IDS_REG_ADDKBLAYOUTS            5225
 #define IDS_REG_KEYBOARDSETTINGSUPDATE  5226
@@ -305,6 +321,7 @@
 #define IDS_FORMAT_FAILED           5586
 #define IDS_CHECK_FAILED            5587
 #define IDS_SETUPLIB_MISSING        5588
+#define IDS_SETUP_ON_LIBERNT        5589
 #define IDS_OOBE_REGIONTITLE        5600
 #define IDS_OOBE_REGIONSUBTITLE     5601
 #define IDS_APPSTITLE               5602
@@ -330,7 +347,29 @@
 #define IDS_OOBE_APPS_SPACE         5624
 #define IDS_OOBE_APPS_NOSPACE       5625
 #define IDS_OOBE_APPS_NOSPACE_TEXT  5626
+#define IDS_OOBE_NO_SOFTGPU         5627
 #define IDS_APPS_INSTALLED          5628
+#define IDS_OOBE_NO_SOFTGPU_TEXT    5629
+#define IDS_PKGQ_QUEUED             5630
+#define IDS_PKGQ_DOWNLOADING        5631
+#define IDS_PKGQ_PERCENT            5632
+#define IDS_PKGQ_DOWNLOADED         5633
+#define IDS_PKGQ_INSTALLING         5634
+#define IDS_PKGQ_INSTALLED          5635
+#define IDS_PKGQ_FAILED             5636
+#define IDS_PKGQ_CANCELLED          5637
+#define IDS_OOBE_RESTART_REQUIRED   5638
+#define IDS_PKGQ_SUMMARY            5639
+#define IDS_PKGQ_ACTIVE             5640
+#define IDS_LICENSE_CAPTION         5641
+#define IDS_LICENSE_INTRO           5642
+#define IDS_LICENSE_CONFIRM         5643
+#define IDS_LICENSE_ACCEPT          5644
+#define IDS_LICENSE_DECLINE         5645
+#define IDS_OOBE_APP_SUBSTITUTED    5646
+#define IDS_TERMS_INTRO             5647
+#define IDS_TERMS_CONFIRM           5648
+#define IDS_OOBE_SECOND_NONE        5649
 
 #define IDS_TYPETITLE               5700
 #define IDS_TYPESUBTITLE            5701
@@ -402,6 +441,7 @@
 #define IDS_UPDATE_COMPLETE_RETRYLOGON 5881
 #define IDS_UPDATE_COMPLETE_NOSPACE    5882
 #define IDS_UPDATE_COMPLETE_DAMAGED    5883
+#define IDS_UPDATE_UNKNOWNBUILD        5884
 
 #define IDS_HOST_STARTTITLE          5900
 #define IDS_HOST_STARTSUBTITLE       5901

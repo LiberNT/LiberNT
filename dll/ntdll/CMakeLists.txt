@@ -20,6 +20,7 @@ include_directories(
 
 add_library(rtl_um OBJECT
     rtl/libsupp.c
+    rtl/tokenmembership.c
     rtl/uilist.c
     rtl/version.c)
 target_link_libraries(rtl_um apisets ${PSEH_LIB})
@@ -39,11 +40,13 @@ list(APPEND SOURCE
     ldr/ldrapi.c
     ldr/ldrcfg.c
     ldr/ldremul.c
+    ldr/ldrfind.c
     ldr/ldrguard.c
     ldr/ldrimgidx.c
     ldr/ldrinit.c
     ldr/ldrnotify.c
     ldr/ldrmui.c
+    ldr/ldrpath.c
     ldr/ldrpe.c
     ldr/ldrddag.c
     ldr/ldrutils.c
@@ -52,7 +55,10 @@ list(APPEND SOURCE
     rtl/exit.c
     rtl/mui.c
     rtl/nls.c
+    rtl/placeholder.c
+    rtl/reflect.c
     rtl/secmem.c
+    rtl/sku.c
     rtl/telemetry.c
     rtl/transaction.c
     rtl/userpfn.c

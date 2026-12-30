@@ -1,0 +1,8 @@
+
+[board-type=0x8]
+# 32-bit: the firmware starts U-Boot, whose EFI loader runs EFI/BOOT/bootarm.efi.
+arm_64bit=0
+kernel=uboot-rpi3-32.bin
+# The 32-bit drivers find the GPU and the audio PWM in the device tree.
+dtoverlay=vc4-fkms-v3d
+dtoverlay=pwm-2chan,pin=40,func=4,pin2=45,func2=4

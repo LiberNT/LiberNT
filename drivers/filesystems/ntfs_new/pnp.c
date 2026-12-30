@@ -1,20 +1,15 @@
 /*
- * PROJECT:     ReactOS Kernel
+ * PROJECT:     LiberNT NTFS File System Driver
  * LICENSE:     MIT (https://spdx.org/licenses/MIT)
- * PURPOSE:     Source file for the ntfs_new entry point
- * COPYRIGHT:   Copyright 2024 Justin Miller <justin.miller@reactos.org>
- *              Copyright 2024 Carl J. Bialorucki <carl.bialorucki@reactos.org>
+ * PURPOSE:     Plug and Play requests sent to a mounted volume
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "ntfspch.h"
 
-/* GLOBALS *****************************************************************/
-
 #ifdef ALLOC_PRAGMA
 #pragma alloc_text(PAGE, NtfsFsdPnp)
 #endif
-
-/* FUNCTIONS ****************************************************************/
 
 static
 VOID
@@ -28,7 +23,7 @@ NtfsUnlockVolumeForPnp(
     if (VolCB->VolumeLockOwner &&
         VolCB->VolumeLockOwner == VolCB->StreamFileObject)
     {
-        VolCB->VolumeLockOwner = NULL;
+        NtfsDropVolumeLock(VolCB);
         IoAcquireVpbSpinLock(&OldIrql);
         VolumeDeviceObject->Vpb->Flags &= ~VPB_LOCKED;
         IoReleaseVpbSpinLock(OldIrql);
@@ -49,13 +44,11 @@ NtfsLockVolumeForPnp(
     if (VolCB->Dismounted)
         Status = STATUS_VOLUME_DISMOUNTED;
     else if (VolCB->Dismounting ||
-             VolCB->VolumeLockOwner ||
-             VolCB->OpenHandleCount != 0 ||
-             !VolCB->StreamFileObject)
+             !VolCB->StreamFileObject ||
+             !NtfsClaimVolumeLock(VolCB, VolCB->StreamFileObject, 0))
         Status = STATUS_ACCESS_DENIED;
     else
     {
-        VolCB->VolumeLockOwner = VolCB->StreamFileObject;
         IoAcquireVpbSpinLock(&OldIrql);
         VolumeDeviceObject->Vpb->Flags |= VPB_LOCKED;
         IoReleaseVpbSpinLock(OldIrql);
@@ -83,17 +76,19 @@ NtfsMarkVolumeRemoved(
     KIRQL OldIrql;
 
     ExAcquireFastMutex(&VolCB->VolumeStateMutex);
-    VolCB->Dismounted = TRUE;
+    WriteBooleanRelease(&VolCB->DeviceRemoved, TRUE);
+    WriteBooleanRelease(&VolCB->Dismounted, TRUE);
+    IoAcquireVpbSpinLock(&OldIrql);
+    VolumeDeviceObject->Vpb->Flags &= ~(VPB_MOUNTED | VPB_DIRECT_WRITES_ALLOWED);
+    IoReleaseVpbSpinLock(OldIrql);
     ExReleaseFastMutex(&VolCB->VolumeStateMutex);
 
+    ExWaitForRundownProtectionRelease(&VolCB->ShutdownFlushes);
     KeEnterCriticalRegion();
     NtfsAcquireMetadata(VolCB);
     NtfsReleaseMetadata(VolCB);
     KeLeaveCriticalRegion();
-
-    IoAcquireVpbSpinLock(&OldIrql);
-    VolumeDeviceObject->Vpb->Flags &= ~VPB_MOUNTED;
-    IoReleaseVpbSpinLock(OldIrql);
+    NtfsUsnDismountVolume(VolCB);
 }
 
 VOID
@@ -106,13 +101,13 @@ NtfsReleaseDismountedVolume(
     KIRQL OldIrql;
 
     ExAcquireFastMutex(&VolCB->VolumeStateMutex);
-    if (VolCB->Dismounted && VolCB->OpenHandleCount == 0)
+    if (VolCB->Dismounted && ReadAcquire(&VolCB->OpenHandleCount) == 0)
     {
         StreamFileObject = VolCB->StreamFileObject;
         VolCB->StreamFileObject = NULL;
         if (StreamFileObject && VolCB->VolumeLockOwner == StreamFileObject)
         {
-            VolCB->VolumeLockOwner = NULL;
+            NtfsDropVolumeLock(VolCB);
             IoAcquireVpbSpinLock(&OldIrql);
             VolumeDeviceObject->Vpb->Flags &= ~VPB_LOCKED;
             IoReleaseVpbSpinLock(OldIrql);
@@ -122,10 +117,25 @@ NtfsReleaseDismountedVolume(
 
     if (StreamFileObject)
     {
-        NtfsFlushVolume(VolCB, TRUE);
         ObDereferenceObject(StreamFileObject);
         /* FIXME: Delete the volume device and free the volume context once its last file object is closed. */
     }
+}
+
+static
+NTSTATUS
+NtfsForwardPnpSynchronously(_In_ PVolumeContextBlock VolCB,
+                            _Inout_ PIRP Irp)
+{
+    ASSERT(VolCB->StorageDevice != NULL);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    if (!IoForwardIrpSynchronously(VolCB->StorageDevice, Irp) &&
+        IoGetCurrentIrpStackLocation(Irp)->MinorFunction == IRP_MN_QUERY_REMOVE_DEVICE)
+    {
+        return STATUS_UNSUCCESSFUL;
+    }
+    return Irp->IoStatus.Status;
 }
 
 _Function_class_(IRP_MJ_PNP)
@@ -135,11 +145,6 @@ NTAPI
 NtfsFsdPnp(_In_ PDEVICE_OBJECT VolumeDeviceObject,
            _Inout_ PIRP Irp)
 {
-    /* Overview:
-     * Handles PnP requests.
-     * See: https://learn.microsoft.com/en-us/windows-hardware/drivers/ifs/irp-mj-pnp
-     */
-    PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
     PVolumeContextBlock VolCB;
     NTSTATUS Status;
 
@@ -154,32 +159,27 @@ NtfsFsdPnp(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     }
 
     VolCB = (PVolumeContextBlock)VolumeDeviceObject->DeviceExtension;
-    NtfsBindVolumeDisk(VolCB);
-
-    switch (IrpSp->MinorFunction)
+    ASSERT(VolCB != NULL);
+    switch (IoGetCurrentIrpStackLocation(Irp)->MinorFunction)
     {
         case IRP_MN_QUERY_REMOVE_DEVICE:
             Status = NtfsLockVolumeForPnp(VolumeDeviceObject, VolCB);
-            if (NT_SUCCESS(Status))
-            {
-                IoForwardIrpSynchronously(VolCB->StorageDevice, Irp);
-                Status = Irp->IoStatus.Status;
-                if (!NT_SUCCESS(Status))
-                    NtfsUnlockVolumeForPnp(VolumeDeviceObject, VolCB);
-            }
+            if (!NT_SUCCESS(Status))
+                break;
+            Status = NtfsForwardPnpSynchronously(VolCB, Irp);
+            if (!NT_SUCCESS(Status))
+                NtfsUnlockVolumeForPnp(VolumeDeviceObject, VolCB);
             break;
 
         case IRP_MN_CANCEL_REMOVE_DEVICE:
-            IoForwardIrpSynchronously(VolCB->StorageDevice, Irp);
-            Status = Irp->IoStatus.Status;
+            Status = NtfsForwardPnpSynchronously(VolCB, Irp);
             NtfsUnlockVolumeForPnp(VolumeDeviceObject, VolCB);
             break;
 
         case IRP_MN_SURPRISE_REMOVAL:
         case IRP_MN_REMOVE_DEVICE:
             NtfsMarkVolumeRemoved(VolumeDeviceObject, VolCB);
-            IoForwardIrpSynchronously(VolCB->StorageDevice, Irp);
-            Status = Irp->IoStatus.Status;
+            Status = NtfsForwardPnpSynchronously(VolCB, Irp);
             IoCompleteRequest(Irp, IO_NO_INCREMENT);
             NtfsReleaseDismountedVolume(VolumeDeviceObject);
             return Status;

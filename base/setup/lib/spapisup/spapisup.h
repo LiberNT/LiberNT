@@ -9,7 +9,7 @@
 #pragma once
 
 /* Make setupapi.h to not define the API as exports to the DLL */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define _SETUPAPI_
 #endif
 

@@ -18,6 +18,9 @@
 #include <d3dkmthk.h>
 #include <d3d12umddi.h>
 #include <drivers/directx/umd_adapter.h>
+#include "d3d12_runtime.h"
+
+extern const struct d3d12_runtime_callbacks Native12RuntimeCallbacks;
 #include <wine/debug.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -38,12 +41,27 @@ static inline HRESULT Native12StatusToHresult(NTSTATUS status)
 
 extern const GUID Native12DebugObjectNameW;
 
+struct Native12DriverPart
+{
+    SIZE_T offset, size;
+};
+
 class Native12Allocation
 {
 public:
     static void *operator new(size_t size) noexcept { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size); }
+    static void *operator new(size_t size, const Native12DriverPart &part) noexcept
+    {
+        if (part.offset < size || part.size > ~(SIZE_T)0 - part.offset) return NULL;
+        return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, part.offset + (part.size ? part.size : 1));
+    }
     static void operator delete(void *ptr) noexcept { HeapFree(GetProcessHeap(), 0, ptr); }
 };
+
+template<typename T> constexpr SIZE_T Native12PartOffset()
+{
+    return (sizeof(T) + MEMORY_ALLOCATION_ALIGNMENT - 1) & ~static_cast<SIZE_T>(MEMORY_ALLOCATION_ALIGNMENT - 1);
+}
 
 class Native12PrivateData
 {
@@ -71,7 +89,7 @@ class Native12Device;
 
 HRESULT Native12CreateDevice(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_level, BOOL factory_device, UINT factory_flags,
         D3D12_DRED_ENABLEMENT auto_breadcrumbs, D3D12_DRED_ENABLEMENT page_fault, UINT configuration, REFIID iid,
-        void **out);
+        void **out, BOOL *driver_found);
 extern "C" void d3d12_dred_enablement(D3D12_DRED_ENABLEMENT *auto_breadcrumbs, D3D12_DRED_ENABLEMENT *page_fault);
 extern "C" UINT d3d12_device_configuration_flags(void);
 extern "C" void vkd3d_shader_cache_control(UINT control);

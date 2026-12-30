@@ -136,6 +136,8 @@ function(add_cd_file)
             get_target_property(_ci_module_type ${_CD_TARGET} REACTOS_MODULE_TYPE)
             if(_ci_module_type MATCHES "^(nativedll|win32dll|win32ocx|cpl|module)$")
                 set_property(GLOBAL APPEND PROPERTY CI_SYSTEM_TARGETS ${_CD_TARGET})
+            elseif(_ci_module_type MATCHES "^(kerneldll|kernelmodedriver|kmdfdriver|wdmdriver)$")
+                set_property(GLOBAL APPEND PROPERTY CI_SYSTEM_DRIVERS ${_CD_TARGET})
             endif()
         endif()
     endif()
@@ -228,17 +230,22 @@ function(add_cd_file)
     endif() #end preinstall
 endfunction()
 
-function(create_txtsetup_sif)
+function(create_txtsetup_sif output)
     set(_source ${REACTOS_SOURCE_DIR}/image/data/txtsetup.sif)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_source})
 
-    file(GENERATE
-         OUTPUT ${REACTOS_BINARY_DIR}/boot/bootdata/txtsetup.$<CONFIG>.sif
-         INPUT ${_source})
+    if(ARCH STREQUAL "i386")
+        set(ICU_NATIVE_LICENSE ICU-LICENSE-x86)
+    else()
+        set(ICU_NATIVE_LICENSE ICU-LICENSE)
+    endif()
+    file(READ "${_source}" _content)
+    string(CONFIGURE "${_content}" _content @ONLY)
+    file(GENERATE OUTPUT "${output}" CONTENT "${_content}")
 endfunction()
 
 function(create_iso_lists)
-    create_txtsetup_sif()
+    create_txtsetup_sif("${REACTOS_BINARY_DIR}/boot/bootdata/txtsetup.$<CONFIG>.sif")
 
 if(FALSE) ## Disabled until we want a RAMDISK ISO
     # Add the LiveImage into the BootCD
@@ -409,15 +416,13 @@ endif()
 
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
     function(concatenate_files _output _file1)
-        file(TO_NATIVE_PATH "${_output}" _real_output)
-        file(TO_NATIVE_PATH "${_file1}" _file_list)
+        set(_file_list "$<SHELL_PATH:${_file1}>")
         foreach(_file ${ARGN})
-            file(TO_NATIVE_PATH "${_file}" _real_file)
-            set(_file_list "${_file_list} + ${_real_file}")
+            set(_file_list "${_file_list} + $<SHELL_PATH:${_file}>")
         endforeach()
         add_custom_command(
             OUTPUT ${_output}
-            COMMAND cmd.exe /C "copy /Y /B ${_file_list} ${_real_output} > nul"
+            COMMAND cmd.exe /C "copy /Y /B ${_file_list} $<SHELL_PATH:${_output}> > nul"
             DEPENDS ${_file1} ${ARGN})
     endfunction()
 else()
@@ -488,10 +493,37 @@ endfunction()
 # set_module_type(my_driver kernelmodedriver)
 # sign_driver_if_needed(my_driver)
 
+function(add_kernel_access_checks target)
+    if(NOT (ENABLE_KERNEL_ASAN OR ENABLE_KERNEL_KCSAN))
+        return()
+    endif()
+    set(checks)
+    set(flags)
+    if(ENABLE_KERNEL_ASAN)
+        list(APPEND checks kernel-address)
+        list(APPEND flags -mllvm=-asan-instrumentation-with-call-threshold=0
+             -mllvm=-asan-stack=0 -mllvm=-asan-globals=0
+             -mllvm=-asan-memory-access-callback-prefix=__ksan_
+             -mllvm=-asan-kernel-mem-intrinsic-prefix=1)
+    endif()
+    if(ENABLE_KERNEL_KCSAN)
+        list(APPEND checks thread)
+        list(APPEND flags -mllvm=-tsan-instrument-atomics=0 -mllvm=-tsan-instrument-func-entry-exit=0
+             -mllvm=-tsan-distinguish-volatile=1 -mllvm=-tsan-handle-cxx-exceptions=0)
+    endif()
+    list(APPEND flags "-Xclang=-fsanitize-ignorelist=${REACTOS_SOURCE_DIR}/ntos/ksan/ignorelist.txt")
+    list(JOIN checks "," checks)
+    target_compile_options(${target} PRIVATE
+        "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:C,CXX>>:-O1>"
+        "$<$<COMPILE_LANGUAGE:C,CXX>:-Xclang=-fsanitize=${checks};${flags};-fno-autolink>")
+endfunction()
+
 function(add_kernel_ubsan TARGET)
+    add_kernel_access_checks(${TARGET})
     if(ENABLE_KERNEL_UBSAN)
         target_compile_options(${TARGET} PRIVATE
             "$<$<COMPILE_LANGUAGE:C,CXX>:-fsanitize=shift,integer-divide-by-zero,signed-integer-overflow,bounds,bool,enum,vla-bound,builtin,float-cast-overflow,nonnull-attribute,returns-nonnull-attribute,pointer-overflow;-fno-autolink>")
+        target_compile_definitions(${TARGET} PRIVATE KERNEL_UBSAN)
         if(KERNEL_UBSAN_NULL)
             target_compile_options(${TARGET} PRIVATE
                 "$<$<COMPILE_LANGUAGE:C,CXX>:-fsanitize=null;-fno-autolink>")
@@ -507,11 +539,21 @@ function(add_kernel_module_ubsan MODULE TYPE)
     get_target_property(_ubsan_libraries ${MODULE} LINK_LIBRARIES)
     if(TYPE STREQUAL kernel)
         add_kernel_ubsan(${MODULE})
-        target_link_libraries(${MODULE} kubsan_ntos)
+        if(ENABLE_KERNEL_UBSAN)
+            target_link_libraries(${MODULE} kubsan_ntos)
+        endif()
         set_property(GLOBAL APPEND PROPERTY KERNEL_UBSAN_MODULES ${MODULE})
-    elseif("libntoskrnl" IN_LIST _ubsan_libraries)
+    elseif("libntoskrnl" IN_LIST _ubsan_libraries OR
+           ((ENABLE_KERNEL_ASAN OR ENABLE_KERNEL_KCSAN) AND TYPE MATCHES "^(kerneldll|kernelmodedriver|wdmdriver|kmdfdriver)$"))
         add_kernel_ubsan(${MODULE})
-        target_link_libraries(${MODULE} kubsan)
+        if(ENABLE_KERNEL_UBSAN AND "libntoskrnl" IN_LIST _ubsan_libraries)
+            target_link_libraries(${MODULE} kubsan)
+        elseif(ENABLE_KERNEL_UBSAN)
+            target_link_libraries(${MODULE} kubsan libntoskrnl)
+        endif()
+        if(ENABLE_KERNEL_ASAN OR ENABLE_KERNEL_KCSAN)
+            target_link_libraries(${MODULE} libksan)
+        endif()
         set_property(GLOBAL APPEND PROPERTY KERNEL_UBSAN_MODULES ${MODULE})
     endif()
 endfunction()
@@ -561,16 +603,46 @@ function(add_kernel_library_ubsan)
     foreach(_library IN LISTS _kernel_libraries)
         get_target_property(_source_dir ${_library} SOURCE_DIR)
         get_target_property(_imported ${_library} IMPORTED)
+        if(ENABLE_KERNEL_ASAN OR ENABLE_KERNEL_KCSAN)
+            set(_kernel_source_dirs "(sdk/lib|drivers|hal)")
+        else()
+            set(_kernel_source_dirs "sdk/lib")
+        endif()
         if(_imported OR _library IN_LIST _other_libraries OR _library MATCHES "^kubsan" OR
-           NOT _source_dir MATCHES "^${REACTOS_SOURCE_DIR}/sdk/lib/")
+           NOT _source_dir MATCHES "^${REACTOS_SOURCE_DIR}/${_kernel_source_dirs}/")
             continue()
         endif()
         add_kernel_ubsan(${_library})
     endforeach()
 endfunction()
 
-if(ENABLE_KERNEL_UBSAN)
+if(ENABLE_KERNEL_UBSAN OR ENABLE_KERNEL_ASAN OR ENABLE_KERNEL_KCSAN)
     cmake_language(DEFER DIRECTORY ${CMAKE_SOURCE_DIR} CALL add_kernel_library_ubsan)
+endif()
+
+# NEON accesses carry a type's declared alignment as a hint; ARM32 kernel and UEFI pools only guarantee 8 bytes.
+function(add_pool_alignment_options TARGET)
+    if(ARCH STREQUAL "arm" AND NOT MSVC)
+        target_compile_options(${TARGET} PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX>:-mfpu=vfpv3>")
+    endif()
+endfunction()
+
+function(add_library_pool_alignment_options)
+    get_property(_modules GLOBAL PROPERTY POOL_ALIGNMENT_MODULES)
+    foreach(_module IN LISTS _modules)
+        _kernel_ubsan_static_closure(${_module} POOL_ALIGNMENT_LIBRARIES)
+    endforeach()
+    get_property(_libraries GLOBAL PROPERTY POOL_ALIGNMENT_LIBRARIES)
+    foreach(_library IN LISTS _libraries)
+        get_target_property(_imported ${_library} IMPORTED)
+        if(NOT _imported)
+            add_pool_alignment_options(${_library})
+        endif()
+    endforeach()
+endfunction()
+
+if(ARCH STREQUAL "arm" AND NOT MSVC)
+    cmake_language(DEFER DIRECTORY ${CMAKE_SOURCE_DIR} CALL add_library_pool_alignment_options)
 endif()
 
 set(LIBERNT_CODESIGN_CERT "" CACHE FILEPATH "Certificate that signs the built modules")
@@ -581,7 +653,7 @@ if(LIBERNT_CODESIGN_CERT AND LIBERNT_CODESIGN_KEY)
 endif()
 
 function(set_module_type MODULE TYPE)
-    cmake_parse_arguments(__module "UNICODE;ANYHOST;HOSTBOUND" "IMAGEBASE;KMDF_VERSION;KMDF_MINIMUM_VERSION" "ENTRYPOINT" ${ARGN})
+    cmake_parse_arguments(__module "UNICODE;ANYHOST;HOSTBOUND" "IMAGEBASE;KMDF_VERSION;KMDF_MINIMUM_VERSION;SUBSYSTEM_VERSION" "ENTRYPOINT" ${ARGN})
 
     if(__module_UNPARSED_ARGUMENTS)
         message(STATUS "set_module_type : unparsed arguments ${__module_UNPARSED_ARGUMENTS}, module : ${MODULE}")
@@ -602,11 +674,11 @@ function(set_module_type MODULE TYPE)
 
     # Set subsystem.
     if(TYPE IN_LIST NATIVE_MODULE_TYPES)
-        set_subsystem(${MODULE} native)
+        set_subsystem(${MODULE} native "${__module_SUBSYSTEM_VERSION}")
     elseif(${TYPE} STREQUAL win32cui)
-        set_subsystem(${MODULE} console)
+        set_subsystem(${MODULE} console "${__module_SUBSYSTEM_VERSION}")
     else()
-        set_subsystem(${MODULE} windows)
+        set_subsystem(${MODULE} windows "${__module_SUBSYSTEM_VERSION}")
     endif()
 
     # Set unicode definitions
@@ -615,10 +687,18 @@ function(set_module_type MODULE TYPE)
     endif()
 
     if(TYPE IN_LIST KERNEL_MODULE_TYPES)
+        if(ENABLE_KERNEL_ASAN OR ENABLE_KERNEL_KCSAN)
+            if(NOT TARGET kernel-sanitized-drivers)
+                add_custom_target(kernel-sanitized-drivers)
+            endif()
+            add_dependencies(kernel-sanitized-drivers ${MODULE})
+        endif()
         target_compile_definitions(${MODULE} PRIVATE _GCC_SAL_CHECK_RETURN)
         set_target_properties(${MODULE} PROPERTIES RV64X_EXCLUDE ON)
+        add_pool_alignment_options(${MODULE})
+        set_property(GLOBAL APPEND PROPERTY POOL_ALIGNMENT_MODULES ${MODULE})
         # The debugger transports and boot video print the reports, so they stay uninstrumented.
-        if(ENABLE_KERNEL_UBSAN AND NOT MODULE MATCHES "^(kd|bootvid)")
+        if((ENABLE_KERNEL_UBSAN OR ENABLE_KERNEL_ASAN OR ENABLE_KERNEL_KCSAN) AND NOT MODULE MATCHES "^(kd|bootvid)")
             cmake_language(EVAL CODE "cmake_language(DEFER CALL add_kernel_module_ubsan [[${MODULE}]] [[${TYPE}]])")
         endif()
     endif()
@@ -828,6 +908,7 @@ endfunction()
 function(export_sdk_libraries _target _directory)
     cmake_parse_arguments(_export "" "FROM" "LIBRARIES;FILES;DEPENDS" ${ARGN})
     set(_commands)
+    set(_inputs ${_export_FILES} ${_export_DEPENDS})
     foreach(_file IN LISTS _export_FILES)
         get_filename_component(_name "${_file}" NAME)
         list(APPEND _commands
@@ -840,16 +921,30 @@ function(export_sdk_libraries _target _directory)
             set(_source "${_export_FROM}/$<PATH:RELATIVE_PATH,$<TARGET_FILE:${_library}>,${REACTOS_BINARY_DIR}>")
         endif()
         set(_archive "${_directory}/$<TARGET_FILE_NAME:${_library}>")
+        list(APPEND _inputs ${_library} "${_source}")
         list(APPEND _commands
             COMMAND ${CMAKE_COMMAND} -E rm -f "${_archive}"
             COMMAND ${CMAKE_AR} qcL "${_archive}" "${_source}")
     endforeach()
-    add_custom_target(${_target}
+    if(_export_FROM OR _export_FILES)
+        # FIXME: files of a nested build tree have no rule here, so their export reruns on every build
+        add_custom_target(${_target}
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${_directory}"
+            ${_commands}
+            DEPENDS ${_export_DEPENDS}
+            COMMENT "Exporting SDK libraries to ${_directory}"
+            VERBATIM)
+        return()
+    endif()
+    set(_stamp "${_directory}/${_target}.stamp")
+    add_custom_command(OUTPUT "${_stamp}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${_directory}"
         ${_commands}
-        DEPENDS ${_export_DEPENDS}
+        COMMAND ${CMAKE_COMMAND} -E touch "${_stamp}"
+        DEPENDS ${_inputs}
         COMMENT "Exporting SDK libraries to ${_directory}"
         VERBATIM)
+    add_custom_target(${_target} DEPENDS "${_stamp}")
 endfunction()
 
 # Wine marks a small number of sources with `#pragma makedep arm64ec_x64`.
@@ -1013,7 +1108,8 @@ function(create_registry_hives)
     file(WRITE ${CMAKE_BINARY_DIR}/boot/bootdata/registry_optional.txt "${_optional_inf_list}")
 
     add_custom_command(
-        OUTPUT ${_registry_inf} ${_registry_inf}.always
+        OUTPUT ${_registry_inf}.always
+        BYPRODUCTS ${_registry_inf}
         COMMAND ${CMAKE_COMMAND} -DMODE=binary
             -DBASE=${_registry_base_inf}
             -DOPTIONAL=${CMAKE_BINARY_DIR}/boot/bootdata/registry_optional.txt
@@ -1024,7 +1120,7 @@ function(create_registry_hives)
     set_source_files_properties(${_registry_inf}.always PROPERTIES SYMBOLIC TRUE)
 
     # Add registry.inf to bootcd
-    add_custom_target(registry_inf DEPENDS ${_registry_inf})
+    add_custom_target(registry_inf DEPENDS ${_registry_inf} ${_registry_inf}.always)
     add_cd_file(TARGET registry_inf
                 FILE ${_registry_inf}
                 DESTINATION reactos
@@ -1073,16 +1169,8 @@ function(create_registry_hives)
         ${_registry_inf}
         ${CMAKE_SOURCE_DIR}/image/data/livecd.inf
         ${CMAKE_SOURCE_DIR}/image/data/caroots.inf)
-    if(REACTOS_USE_XPDM AND (SARCH STREQUAL "xbox"))
-        list(APPEND _livecd_inf_files
-            ${CMAKE_SOURCE_DIR}/image/data/hiveinst_xbox.inf)
-    elseif(REACTOS_USE_XPDM AND (SARCH STREQUAL "pc98"))
-        list(APPEND _livecd_inf_files
-            ${CMAKE_SOURCE_DIR}/image/data/hiveinst_pc98.inf)
-    else()
-        list(APPEND _livecd_inf_files
-            ${CMAKE_SOURCE_DIR}/image/data/hiveinst.inf)
-    endif()
+    list(APPEND _livecd_inf_files
+        ${CMAKE_SOURCE_DIR}/image/data/hiveinst.inf)
     foreach(_livecd_extra_registry_inf IN LISTS LIVECD_EXTRA_REGISTRY_INF)
         if(_livecd_extra_registry_inf STREQUAL "")
             continue()
@@ -1132,16 +1220,8 @@ function(create_registry_hives)
         ${CMAKE_SOURCE_DIR}/image/data/caroots.inf)
     list(APPEND _preinstall_inf_files
         ${CMAKE_SOURCE_DIR}/image/data/app_launcher.inf)
-    if(REACTOS_USE_XPDM AND (SARCH STREQUAL "xbox"))
-        list(APPEND _preinstall_inf_files
-            ${CMAKE_SOURCE_DIR}/image/data/hiveinst_xbox.inf)
-    elseif(REACTOS_USE_XPDM AND (SARCH STREQUAL "pc98"))
-        list(APPEND _preinstall_inf_files
-            ${CMAKE_SOURCE_DIR}/image/data/hiveinst_pc98.inf)
-    else()
-        list(APPEND _preinstall_inf_files
-            ${CMAKE_SOURCE_DIR}/image/data/hiveinst.inf)
-    endif()
+    list(APPEND _preinstall_inf_files
+        ${CMAKE_SOURCE_DIR}/image/data/hiveinst.inf)
     list(APPEND _preinstall_inf_files ${_comreg_inf})
     if(ENABLE_WOW64)
         list(APPEND _preinstall_inf_files ${CMAKE_SOURCE_DIR}/image/data/hivewow64_live.inf)
@@ -1177,7 +1257,7 @@ function(create_registry_hives)
 
     # BCD hive (for EFI-compatible platforms)
     get_property(_bootloader_uefi GLOBAL PROPERTY BOOTLOADER_UEFI)
-    if(NOT _bootloader_uefi AND (NOT ARCH STREQUAL "i386" OR NOT (SARCH STREQUAL "pc98" OR SARCH STREQUAL "xbox")))
+    if(NOT _bootloader_uefi)
         add_custom_command(
             OUTPUT ${CMAKE_BINARY_DIR}/boot/bootdata/BCD
             COMMAND native-mkhive -h:BCD -u -d:${CMAKE_BINARY_DIR}/boot/bootdata ${CMAKE_BINARY_DIR}/image/data/hivebcd_utf16.inf
@@ -1234,6 +1314,17 @@ function(add_neutral_resource_file _target _module_rc _neutral_rc)
 endfunction()
 
 add_custom_target(rostests_install COMMAND ${CMAKE_COMMAND} -DCOMPONENT=rostests -P ${CMAKE_BINARY_DIR}/cmake_install.cmake)
+# Builds the tests of an application into its debug builds, where "<application> /selftest [test]" runs them
+macro(add_self_test _sources)
+    if(DBG)
+        include_directories(. ${REACTOS_SOURCE_DIR}/modules/rostests/apitests/include)
+        list(APPEND ${_sources} ${ARGN} ${REACTOS_SOURCE_DIR}/modules/rostests/apitests/include/selftest.c)
+        if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+            add_link_options("-Wl,-T,${REACTOS_SOURCE_DIR}/modules/rostests/test-section.lds")
+        endif()
+    endif()
+endmacro()
+
 function(add_rostests_file)
     cmake_parse_arguments(_ROSTESTS "" "RENAME;SUBDIR;TARGET" "FILE" ${ARGN})
     if(NOT (_ROSTESTS_TARGET OR _ROSTESTS_FILE))

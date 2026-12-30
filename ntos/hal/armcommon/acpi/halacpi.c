@@ -92,7 +92,7 @@ HalpAcpiEcamOffsetInAllocation(
 {
     ULONGLONG Offset;
 
-    Offset = ((ULONGLONG)(BusNumber - Allocation->StartBusNumber) << 20);
+    Offset = ((ULONGLONG)BusNumber << 20);
     Offset += ((ULONGLONG)DeviceNumber << 15);
     Offset += ((ULONGLONG)FunctionNumber << 12);
     Offset += RegisterOffset;
@@ -770,7 +770,7 @@ HaliAcpiTimerInit(IN ULONG TimerPort,
         }
         else
         {
-            DPRINT1("ACPI Timer resource unavailable (EXT: %u)\n", TimerExtended ? 1U : 0U);
+            DPRINT("ACPI Timer resource unavailable (EXT: %u)\n", TimerExtended ? 1U : 0U);
             return;
         }
     }
@@ -1106,6 +1106,8 @@ HalpAcpiAccessConfigEcam(
                                                   Slot.u.bits.DeviceNumber,
                                                   Slot.u.bits.FunctionNumber,
                                                   Offset);
+
+    AccessOffset -= ((ULONGLONG)Allocation->StartBusNumber << 20);
 
     if ((AccessOffset + Length) > WindowLength)
     {
@@ -2353,8 +2355,9 @@ HalpAcpiMcfgFromDeviceTree(
             !FdtReadCells(Property, Length, Base + 3, ParentCells, &CpuAddress) ||
             !FdtReadCells(Property, Length, Base + 3 + ParentCells, 2, &WindowSize))
             break;
-        if (((Flags >> 24) & 3) < 2 || !WindowSize)
+        if (((Flags >> 24) & 3) == 0 || !WindowSize)
             continue;
+        HalpArm64PciWindows[HalpArm64PciWindowCount].Io = (((Flags >> 24) & 3) == 1);
         HalpArm64PciWindows[HalpArm64PciWindowCount].FirstBus = FirstBus;
         HalpArm64PciWindows[HalpArm64PciWindowCount].LastBus = LastBus;
         HalpArm64PciWindows[HalpArm64PciWindowCount].BusBase = BusAddress;

@@ -200,8 +200,15 @@ AfdCaptureTransferRequest32(ULONG Code, PVOID Destination, const VOID *Source, U
 }
 #endif
 
+/* Stream sends and receives have the same native and WoW64 layout. */
+C_ASSERT(sizeof(AFD_SEND_INFO) == sizeof(AFD_RECV_INFO));
+C_ASSERT(FIELD_OFFSET(AFD_SEND_INFO, BufferArray) == FIELD_OFFSET(AFD_RECV_INFO, BufferArray));
+C_ASSERT(FIELD_OFFSET(AFD_SEND_INFO, BufferCount) == FIELD_OFFSET(AFD_RECV_INFO, BufferCount));
+C_ASSERT(FIELD_OFFSET(AFD_SEND_INFO, AfdFlags) == FIELD_OFFSET(AFD_RECV_INFO, AfdFlags));
+C_ASSERT(FIELD_OFFSET(AFD_SEND_INFO, TdiFlags) == FIELD_OFFSET(AFD_RECV_INFO, TdiFlags));
+
 BOOLEAN
-AfdCaptureRecvRequest(
+AfdCaptureStreamRequest(
     _In_opt_ PVOID InputBuffer,
     _In_ ULONG InputBufferLength,
     _In_ KPROCESSOR_MODE Mode,
@@ -668,7 +675,7 @@ PAFD_HANDLE LockHandles( PAFD_HANDLE HandleArray, UINT HandleCount, PDEVICE_OBJE
     NTSTATUS Status = STATUS_SUCCESS;
 
     PAFD_HANDLE FileObjects = ExAllocatePoolWithTag(NonPagedPool,
-                                                    HandleCount * sizeof(AFD_HANDLE),
+                                                    max(HandleCount, 1) * sizeof(AFD_HANDLE),
                                                     TAG_AFD_POLL_HANDLE);
 
     for( i = 0; FileObjects && i < HandleCount; i++ ) {

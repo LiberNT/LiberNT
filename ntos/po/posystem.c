@@ -65,7 +65,8 @@ PopAskDevice(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_ UCHAR MinorFunction,
     _In_ SYSTEM_POWER_STATE SystemState,
-    _In_ POWER_ACTION PowerAction)
+    _In_ POWER_ACTION PowerAction,
+    _In_ ULONG SystemContext)
 {
     IO_STATUS_BLOCK IoStatusBlock;
     PIO_STACK_LOCATION Stack;
@@ -96,6 +97,7 @@ PopAskDevice(
     Stack = IoGetNextIrpStackLocation(Irp);
     Stack->MajorFunction = IRP_MJ_POWER;
     Stack->MinorFunction = MinorFunction;
+    Stack->Parameters.Power.SystemContext = SystemContext;
     Stack->Parameters.Power.Type = SystemPowerState;
     Stack->Parameters.Power.State.SystemState = SystemState;
     Stack->Parameters.Power.ShutdownType = PowerAction;
@@ -116,24 +118,28 @@ NTSTATUS
 PopSendQuerySystemPowerState(
     PDEVICE_OBJECT DeviceObject,
     SYSTEM_POWER_STATE SystemState,
-    POWER_ACTION PowerAction)
+    POWER_ACTION PowerAction,
+    ULONG SystemContext)
 {
     return PopAskDevice(DeviceObject,
                         IRP_MN_QUERY_POWER,
                         SystemState,
-                        PowerAction);
+                        PowerAction,
+                        SystemContext);
 }
 
 NTSTATUS
 PopSendSetSystemPowerState(
     PDEVICE_OBJECT DeviceObject,
     SYSTEM_POWER_STATE SystemState,
-    POWER_ACTION PowerAction)
+    POWER_ACTION PowerAction,
+    ULONG SystemContext)
 {
     return PopAskDevice(DeviceObject,
                         IRP_MN_SET_POWER,
                         SystemState,
-                        PowerAction);
+                        PowerAction,
+                        SystemContext);
 }
 
 /*
@@ -167,7 +173,8 @@ PopWalkDevices(
     return PopAskDevice(Node->PhysicalDeviceObject,
                         MinorFunction,
                         SystemState,
-                        PowerAction);
+                        PowerAction,
+                        0);
 }
 
 NTSTATUS
@@ -213,9 +220,6 @@ PopSetSystemPowerState(
     NTSTATUS Status;
 
     PAGED_CODE();
-
-    PopAction.Action = PowerAction;
-    PopAction.SystemState = PowerState;
 
     if (PopSystemPowerDeviceNode == NULL) return STATUS_SUCCESS;
 
@@ -810,6 +814,7 @@ PoInitSystem(
         PopInitializeVolumes();
         PopInitializeEventSupport();
         PopInitializeThermalRequests();
+        PopInitializeEffectivePowerMode();
         if (!PopInitializePowerRequests()) return FALSE;
         PopInitShutdownList();
 
@@ -833,8 +838,13 @@ PoInitSystem(
         if (KeLoaderBlock != NULL)
             PopHiberCaptureLoaderBlock(KeLoaderBlock);
 
+        /* The boot drivers have registered their sleep states by now; without S4 this deletes an old file */
+        PopHiberStart();
+
         PopInitializeButtons();
         PopInitializePowerSource();
+        PopInitializeWakeAlarm();
+        PopInitializeThermalZones();
         return TRUE;
     }
 
@@ -920,6 +930,50 @@ PopRequestUserShutdown(
     PopLeaveConsoleSession(Session, &ApcState);
 
     return NT_SUCCESS(Status);
+}
+
+/* The value the power source in use has for a setting, after a header: record size, a field left 0, data length */
+/* FIXME: Windows returns a 36-byte record for a 4-byte value; only the data length (offset 8) and the data (offset 12) match */
+static
+NTSTATUS
+PopQueryPowerSettingValue(
+    _In_reads_bytes_opt_(InputLength) PVOID Input,
+    _In_ ULONG InputLength,
+    _Out_writes_bytes_opt_(OutputLength) PVOID Output,
+    _In_ ULONG OutputLength)
+{
+    UCHAR Value[POP_MAX_POWER_SETTING_VALUE_LENGTH];
+    PPOP_CACHED_SETTING Cached;
+    ULONG Length = 0, Needed;
+    GUID Setting;
+
+    PAGED_CODE();
+
+    if (Output == NULL || OutputLength == 0)
+        return STATUS_INVALID_PARAMETER;
+    if (Input == NULL || InputLength < sizeof(GUID))
+        return STATUS_BUFFER_TOO_SMALL;
+    RtlCopyMemory(&Setting, Input, sizeof(Setting));
+
+    KeAcquireGuardedMutex(&PopSettingLock);
+    Cached = PopFindCachedSetting(&Setting);
+    if (Cached != NULL && Cached->Value[PopPowerSource] != NULL && Cached->Length[PopPowerSource] <= sizeof(Value))
+    {
+        Length = Cached->Length[PopPowerSource];
+        RtlCopyMemory(Value, Cached->Value[PopPowerSource], Length);
+    }
+    KeReleaseGuardedMutex(&PopSettingLock);
+
+    if (Length == 0)
+        return STATUS_INVALID_PARAMETER;
+    Needed = 3 * sizeof(ULONG) + Length;
+    if (OutputLength < Needed)
+        return STATUS_BUFFER_TOO_SMALL;
+    ((PULONG)Output)[0] = Needed;
+    ((PULONG)Output)[1] = 0;
+    ((PULONG)Output)[2] = Length;
+    RtlCopyMemory((PUCHAR)Output + 3 * sizeof(ULONG), Value, Length);
+    return STATUS_SUCCESS;
 }
 
 /* SYSTEM CALLS ***************************************************************/
@@ -1376,7 +1430,6 @@ PopReadBattery(
     return Read;
 }
 
-static
 VOID
 PopQueryBatteryState(
     _Inout_ PSYSTEM_BATTERY_STATE State)
@@ -1598,6 +1651,10 @@ NtPowerInformation(
                                                        InputBufferLength,
                                                        OutputBuffer,
                                                        OutputBufferLength);
+                break;
+
+            case GetPowerSettingValue:
+                Status = PopQueryPowerSettingValue(InputBuffer, InputBufferLength, OutputBuffer, OutputBufferLength);
                 break;
 
             case LastSleepTime:

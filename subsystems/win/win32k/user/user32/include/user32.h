@@ -75,4 +75,6 @@ typedef struct _PATRECT
     HBRUSH hBrush;
 } PATRECT, * PPATRECT;
 
+BOOL WINAPI PolyPatBlt(HDC,DWORD,PPATRECT,INT,ULONG);
+
 #endif /* _USER32_PCH_ */

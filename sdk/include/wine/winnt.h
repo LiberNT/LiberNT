@@ -1,7 +1,7 @@
 
 #pragma once
 
-#if defined(__REACTOS__) && defined(_NTSTATUS_) && !defined(WIN32_NO_STATUS)
+#if defined(__LIBERNT__) && defined(_NTSTATUS_) && !defined(WIN32_NO_STATUS)
 #define WIN32_NO_STATUS
 #define __WINE_RESTORE_WIN32_NO_STATUS
 #endif
@@ -137,7 +137,7 @@ typedef struct DECLSPEC_ALIGN(16) _AMD64_CONTEXT {
     DWORD64 LastExceptionFromRip; /* 4c8 */
 } AMD64_CONTEXT;
 
-#if !defined(__REACTOS__) || !defined(CONTEXT_ARM)
+#if !defined(__LIBERNT__) || !defined(CONTEXT_ARM)
 #define CONTEXT_ARM                 0x0200000
 #endif
 #define CONTEXT_ARM_CONTROL         (CONTEXT_ARM | 0x00000001)
@@ -202,8 +202,7 @@ typedef struct _ARM_CONTEXT
 #define CONTEXT_ARM64_FLOATING_POINT_LOW  (CONTEXT_ARM64 | 0x00000040)
 #define CONTEXT_ARM64_FLOATING_POINT_HIGH (CONTEXT_ARM64 | 0x00000080)
 #define CONTEXT_ARM64_FULL            (CONTEXT_ARM64_CONTROL | CONTEXT_ARM64_INTEGER | CONTEXT_ARM64_FLOATING_POINT)
-#define CONTEXT_ARM64_ALL             (CONTEXT_ARM64_FULL | CONTEXT_ARM64_DEBUG_REGISTERS | CONTEXT_ARM64_X18 | \
-                                       CONTEXT_ARM64_FLOATING_POINT_LOW | CONTEXT_ARM64_FLOATING_POINT_HIGH)
+#define CONTEXT_ARM64_ALL             (CONTEXT_ARM64_FULL | CONTEXT_ARM64_DEBUG_REGISTERS | CONTEXT_ARM64_X18)
 #endif
 
 typedef struct _YMMCONTEXT

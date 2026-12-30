@@ -6,9 +6,12 @@
  */
 
 #include <blefi.h>
+#include <UsbIo.h>
+#include <PciIo.h>
 
 #define FW_FILE_NAME_CHARS 260
 #define FW_MAX_USB_DEVICES 64
+#define FW_USB_CLASS_MASS_STORAGE 0x08
 #define FW_USABLE_MEMORY_STEP 0x200000
 
 EFI_HANDLE GlobalImageHandle;
@@ -20,6 +23,8 @@ static EFI_GUID FwFileSystemGuid = EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID;
 static EFI_GUID FwFileInfoGuid = EFI_FILE_INFO_ID;
 static EFI_GUID FwBlockIoGuid = EFI_BLOCK_IO_PROTOCOL_GUID;
 static EFI_GUID FwDevicePathGuid = EFI_DEVICE_PATH_PROTOCOL_GUID;
+static EFI_GUID FwUsbIoGuid = EFI_USB_IO_PROTOCOL_GUID;
+static EFI_GUID FwPciIoGuid = EFI_PCI_IO_PROTOCOL_GUID;
 static EFI_GUID FwVolumeLabelGuid = EFI_FILE_SYSTEM_VOLUME_LABEL_ID;
 static ULONGLONG FwUsableMemoryEnd = MAXULONGLONG;
 
@@ -370,12 +375,24 @@ FwReadBlocks(
     _Out_ PVOID Buffer)
 {
     EFI_BLOCK_IO_PROTOCOL* BlockIo = Firmware;
+    EFI_STATUS Status;
 
-    return !EFI_ERROR(BlockIo->ReadBlocks(BlockIo,
-                                          BlockIo->Media->MediaId,
-                                          Block,
-                                          (UINTN)Count * BlockIo->Media->BlockSize,
-                                          Buffer));
+    Status = BlockIo->ReadBlocks(BlockIo,
+                                 BlockIo->Media->MediaId,
+                                 Block,
+                                 (UINTN)Count * BlockIo->Media->BlockSize,
+                                 Buffer);
+    if (EFI_ERROR(Status))
+    {
+        DbgPrint("UEFI: block device %p could not read %lu blocks at block %llu (Status %llx)\n",
+                 BlockIo,
+                 (unsigned long)Count,
+                 (unsigned long long)Block,
+                 (unsigned long long)Status);
+        return FALSE;
+    }
+
+    return TRUE;
 }
 
 BOOLEAN
@@ -568,6 +585,31 @@ FwReadBootFile(
     return FwReadDeviceFile(FwGetBootDeviceHandle(), Path, Size);
 }
 
+static
+BOOLEAN
+FwBootVolumeIsWritable(
+    _In_ EFI_HANDLE Device)
+{
+    EFI_BOOT_SERVICES* BootServices = GlobalSystemTable->BootServices;
+    EFI_BLOCK_IO_PROTOCOL* BlockIo;
+    EFI_DEVICE_PATH_PROTOCOL* Node;
+
+    if (!EFI_ERROR(BootServices->HandleProtocol(Device, &FwBlockIoGuid, (VOID**)&BlockIo)) &&
+        BlockIo->Media->ReadOnly)
+    {
+        return FALSE;
+    }
+    if (!EFI_ERROR(BootServices->HandleProtocol(Device, &FwDevicePathGuid, (VOID**)&Node)))
+    {
+        for (; !IsDevicePathEnd(Node); Node = NextDevicePathNode(Node))
+        {
+            if (DevicePathType(Node) == MEDIA_DEVICE_PATH && DevicePathSubType(Node) == MEDIA_CDROM_DP)
+                return FALSE;
+        }
+    }
+    return TRUE;
+}
+
 BOOLEAN
 FwWriteBootFile(
     _In_ PCWSTR Path,
@@ -583,6 +625,7 @@ FwWriteBootFile(
     BOOLEAN Written = FALSE;
 
     if (!Device ||
+        !FwBootVolumeIsWritable(Device) ||
         EFI_ERROR(BootServices->HandleProtocol(Device, &FwFileSystemGuid, (VOID**)&FileSystem)) ||
         EFI_ERROR(FileSystem->OpenVolume(FileSystem, &Root)))
     {
@@ -599,6 +642,40 @@ FwWriteBootFile(
                               0)))
     {
         Written = !EFI_ERROR(File->Write(File, &Length, (VOID*)Data)) && Length == Size &&
+                  !EFI_ERROR(File->Flush(File));
+        File->Close(File);
+    }
+
+    Root->Close(Root);
+    return Written;
+}
+
+BOOLEAN
+FwRewriteBootFile(
+    _In_ PCWSTR Path,
+    _In_reads_bytes_(Size) const VOID* Data,
+    _In_ ULONG Size)
+{
+    EFI_BOOT_SERVICES* BootServices = GlobalSystemTable->BootServices;
+    EFI_SIMPLE_FILE_SYSTEM_PROTOCOL* FileSystem;
+    EFI_FILE_PROTOCOL* Root;
+    EFI_FILE_PROTOCOL* File;
+    EFI_HANDLE Device = FwGetBootDeviceHandle();
+    UINTN Length = Size;
+    BOOLEAN Written = FALSE;
+
+    if (!Device ||
+        !FwBootVolumeIsWritable(Device) ||
+        EFI_ERROR(BootServices->HandleProtocol(Device, &FwFileSystemGuid, (VOID**)&FileSystem)) ||
+        EFI_ERROR(FileSystem->OpenVolume(FileSystem, &Root)))
+    {
+        return FALSE;
+    }
+
+    if (!EFI_ERROR(Root->Open(Root, &File, (CHAR16*)Path, EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0)))
+    {
+        Written = !EFI_ERROR(File->SetPosition(File, 0)) &&
+                  !EFI_ERROR(File->Write(File, &Length, (VOID*)Data)) && Length == Size &&
                   !EFI_ERROR(File->Flush(File));
         File->Close(File);
     }
@@ -669,36 +746,111 @@ FwIsUsbVolume(
     return FALSE;
 }
 
+BOOLEAN
+FwIsUsbDisk(
+    _In_ PDK_DEVICE Device,
+    _Out_ PBOOLEAN Xhci)
+{
+    EFI_BOOT_SERVICES* BootServices = GlobalSystemTable->BootServices;
+    EFI_DEVICE_PATH_PROTOCOL* Path;
+    EFI_BLOCK_IO_PROTOCOL* BlockIo;
+    EFI_PCI_IO_PROTOCOL* PciIo;
+    EFI_HANDLE Handle = NULL;
+    EFI_HANDLE PciHandle;
+    EFI_HANDLE* Handles;
+    UINTN HandleCount, i;
+    UINT8 ClassCode[3];
+
+    *Xhci = FALSE;
+    if (Device->Firmware == NULL ||
+        EFI_ERROR(BootServices->LocateHandleBuffer(ByProtocol, &FwBlockIoGuid, NULL, &HandleCount, &Handles)))
+    {
+        return FALSE;
+    }
+
+    for (i = 0; i < HandleCount; i++)
+    {
+        if (!EFI_ERROR(BootServices->HandleProtocol(Handles[i], &FwBlockIoGuid, (VOID**)&BlockIo)) &&
+            BlockIo == Device->Firmware)
+        {
+            Handle = Handles[i];
+            break;
+        }
+    }
+    BootServices->FreePool(Handles);
+
+    if (Handle == NULL || !FwIsUsbVolume(Handle))
+        return FALSE;
+
+    /* PCI class 0C, subclass 03, interface 30: an xHCI controller */
+    if (!EFI_ERROR(BootServices->HandleProtocol(Handle, &FwDevicePathGuid, (VOID**)&Path)) &&
+        !EFI_ERROR(BootServices->LocateDevicePath(&FwPciIoGuid, &Path, &PciHandle)) &&
+        !EFI_ERROR(BootServices->HandleProtocol(PciHandle, &FwPciIoGuid, (VOID**)&PciIo)) &&
+        !EFI_ERROR(PciIo->Pci.Read(PciIo, EfiPciIoWidthUint8, 0x09, RTL_NUMBER_OF(ClassCode), ClassCode)))
+    {
+        *Xhci = (ClassCode[2] == 0x0C && ClassCode[1] == 0x03 && ClassCode[0] == 0x30);
+    }
+
+    return TRUE;
+}
+
 static
-VOID
-FwConnectUsbDevices(VOID)
+BOOLEAN
+FwConnectNextUsbStorage(VOID)
 {
     EFI_BOOT_SERVICES* BootServices = GlobalSystemTable->BootServices;
     EFI_HANDLE Present[FW_MAX_USB_DEVICES];
+    EFI_USB_INTERFACE_DESCRIPTOR Interface;
+    EFI_USB_IO_PROTOCOL* UsbIo;
     EFI_HANDLE* Handles;
+    EFI_HANDLE Next = NULL;
     UINTN HandleCount, i;
     ULONG Count = 0, j;
     BOOLEAN Known;
 
-    if (EFI_ERROR(BootServices->LocateHandleBuffer(ByProtocol, &FwDevicePathGuid, NULL, &HandleCount, &Handles)))
-        return;
-
-    for (i = 0; i < HandleCount && Count < RTL_NUMBER_OF(Present); i++)
+    if (EFI_ERROR(BootServices->LocateHandleBuffer(ByProtocol, &FwUsbIoGuid, NULL, &HandleCount, &Handles)))
     {
-        if (!FwIsUsbVolume(Handles[i]))
+        FwUsbDeviceCount = 0;
+        return FALSE;
+    }
+
+    for (i = 0; i < HandleCount; i++)
+    {
+        if (EFI_ERROR(BootServices->HandleProtocol(Handles[i], &FwUsbIoGuid, (VOID**)&UsbIo)) ||
+            EFI_ERROR(UsbIo->UsbGetInterfaceDescriptor(UsbIo, &Interface)) ||
+            Interface.InterfaceClass != FW_USB_CLASS_MASS_STORAGE)
+        {
             continue;
+        }
 
         Known = FALSE;
         for (j = 0; j < FwUsbDeviceCount && !Known; j++)
             Known = (FwUsbDevices[j] == Handles[i]);
-        if (!Known)
-            BootServices->ConnectController(Handles[i], NULL, NULL, TRUE);
-        Present[Count++] = Handles[i];
+
+        if (Known)
+        {
+            if (Count < RTL_NUMBER_OF(Present))
+                Present[Count++] = Handles[i];
+        }
+        else if (!Next)
+        {
+            Next = Handles[i];
+        }
     }
 
+    if (Next && Count < RTL_NUMBER_OF(Present))
+        Present[Count++] = Next;
+    else
+        Next = NULL;
+
     BootServices->FreePool(Handles);
+    ASSERT(Count <= RTL_NUMBER_OF(FwUsbDevices));
     RtlCopyMemory(FwUsbDevices, Present, Count * sizeof(Present[0]));
     FwUsbDeviceCount = Count;
+
+    if (Next)
+        BootServices->ConnectController(Next, NULL, NULL, TRUE);
+    return Next != NULL;
 }
 
 static
@@ -903,8 +1055,8 @@ FwScanFileVolumes(
 
     if (!Scan->Handles)
     {
-        if (Scan->State == FwVolumeScanVolumes)
-            FwConnectUsbDevices();
+        if (Scan->State == FwVolumeScanVolumes && FwConnectNextUsbStorage())
+            return TRUE;
 
         if (EFI_ERROR(BootServices->LocateHandleBuffer(ByProtocol,
                                                        Scan->State == FwVolumeScanConnect ? &FwBlockIoGuid : &FwFileSystemGuid,

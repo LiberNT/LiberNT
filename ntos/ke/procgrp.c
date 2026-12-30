@@ -20,9 +20,6 @@ NTKERNELAPI PKPRCB NTAPI KeQueryPrcbAddress(_In_ ULONG Number);
 NTKERNELAPI ULONG NTAPI KeQueryActiveProcessorAffinity(_Out_ PKAFFINITY_EX Affinity);
 NTKERNELAPI NTSTATUS NTAPI KeQueryActiveProcessorAffinity2(_Out_ PGROUP_AFFINITY GroupAffinities, _Inout_ PUSHORT Count);
 NTKERNELAPI KHETERO_CPU_POLICY NTAPI KeSetHeteroCpuPolicyThread(_Inout_ PKTHREAD Thread, _In_ KHETERO_CPU_POLICY Policy, _In_ LOGICAL Reset);
-#if (NTDDI_VERSION >= NTDDI_WINBLUE)
-NTKERNELAPI BOOLEAN NTAPI KeSetTimer2(_Inout_ PKTIMER Timer, _In_ LARGE_INTEGER DueTime, _In_ LONGLONG Period, _In_opt_ PEXT_SET_PARAMETERS Parameters);
-#endif
 NTKERNELAPI ULONG64 NTAPI KeQueryUnbiasedInterruptTimePrecise(_Out_ PULONG64 QpcTimeStamp);
 NTKERNELAPI NTSTATUS NTAPI KeQueryAuxiliaryCounterFrequency(_Out_opt_ PULONG64 AuxiliaryCounterFrequency);
 
@@ -1938,27 +1935,6 @@ KeSetTargetProcessorDpcEx(
     return STATUS_SUCCESS;
 }
 
-#if (NTDDI_VERSION >= NTDDI_WINBLUE)
-
-/*
- * @implemented
- */
-BOOLEAN
-NTAPI
-KeSetTimer2(
-    _Inout_ PKTIMER Timer,
-    _In_ LARGE_INTEGER DueTime,
-    _In_ LONGLONG Period,
-    _In_opt_ PEXT_SET_PARAMETERS Parameters)
-{
-    /* Coalescing tolerance / no-wake hints are advisory and ignored here. */
-    UNREFERENCED_PARAMETER(Parameters);
-
-    return KeSetTimerEx(Timer, DueTime, KiExtTimerPeriodToMilliseconds(Period), NULL);
-}
-
-#endif /* NTDDI_VERSION >= NTDDI_WINBLUE */
-
 /*
  * @implemented
  */
@@ -2074,11 +2050,7 @@ NTAPI
 KeQueryAuxiliaryCounterFrequency(
     _Out_opt_ PULONG64 AuxiliaryCounterFrequency)
 {
-    /* No dedicated auxiliary counter for cross-timestamping is exposed. */
-    if (AuxiliaryCounterFrequency != NULL)
-        *AuxiliaryCounterFrequency = 0;
-
-    return STATUS_NOT_SUPPORTED;
+    return HalTimerQueryAuxiliaryCounterFrequency(AuxiliaryCounterFrequency);
 }
 
 NTSTATUS
@@ -2088,12 +2060,19 @@ KeConvertAuxiliaryCounterToPerformanceCounter(
     _Out_ PULONG64 PerformanceCounterValue,
     _Out_opt_ PULONG64 ConversionError)
 {
-    UNREFERENCED_PARAMETER(AuxiliaryCounterValue);
+    return HalTimerConvertAuxiliaryCounterToPerformanceCounter(AuxiliaryCounterValue,
+                                                               PerformanceCounterValue,
+                                                               ConversionError);
+}
 
-    if (PerformanceCounterValue != NULL)
-        *PerformanceCounterValue = 0;
-    if (ConversionError != NULL)
-        *ConversionError = 0;
-
-    return STATUS_NOT_SUPPORTED;
+NTSTATUS
+NTAPI
+KeConvertPerformanceCounterToAuxiliaryCounter(
+    _In_ ULONG64 PerformanceCounterValue,
+    _Out_ PULONG64 AuxiliaryCounterValue,
+    _Out_opt_ PULONG64 ConversionError)
+{
+    return HalTimerConvertPerformanceCounterToAuxiliaryCounter(PerformanceCounterValue,
+                                                               AuxiliaryCounterValue,
+                                                               ConversionError);
 }

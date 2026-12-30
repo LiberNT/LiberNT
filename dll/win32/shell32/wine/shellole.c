@@ -48,7 +48,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(shell);
 extern INT WINAPI SHStringFromGUIDW(REFGUID guid, LPWSTR lpszDest, INT cchMax);  /* shlwapi.24 */
 static HRESULT WINAPI ShellImageDataFactory_Constructor(IUnknown *outer, REFIID riid, void **obj);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const CLSID CLSID_ShellImageDataFactory =
     {0x66e4e4fb, 0xf385, 0x4dd0, {0x8d, 0x74, 0xa2, 0xef, 0xd1, 0xbc, 0x61, 0x78}};
 #endif
@@ -57,7 +57,7 @@ static const CLSID CLSID_ShellImageDataFactory =
  * Default ClassFactory types
  */
 typedef HRESULT (CALLBACK *LPFNCREATEINSTANCE)(IUnknown* pUnkOuter, REFIID riid, LPVOID* ppvObject);
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static IClassFactory * IDefClF_fnConstructor(LPFNCREATEINSTANCE lpfnCI, PLONG pcRefDll, REFIID riidInst);
 
 /* this table contains all CLSIDs of shell32 objects */
@@ -96,7 +96,7 @@ static const struct {
 	{&CLSID_EnumerableObjectCollection, EnumerableObjectCollection_Constructor},
 	{NULL, NULL}
 };
-#endif /* !__REACTOS__ */
+#endif /* !__LIBERNT__ */
 
 /*************************************************************************
  * SHCoCreateInstance [SHELL32.102]
@@ -114,7 +114,7 @@ static const struct {
  * SEE ALSO
  *     CoCreateInstance, SHLoadOLE
  */
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 HRESULT WINAPI SHCoCreateInstance(
 	LPCWSTR aclsid,
 	const CLSID *clsid,
@@ -211,7 +211,14 @@ static HRESULT SH32_GetStorageClassObject(REFCLSID clsid, REFIID riid, void **ob
     typedef HRESULT (WINAPI *get_class_object_func)(REFCLSID, REFIID, void **);
     get_class_object_func get_class_object;
     HMODULE module = GetModuleHandleW(L"windows.storage.dll");
+    WCHAR path[MAX_PATH];
+    UINT length;
 
+    if (!module && (length = GetSystemDirectoryW(path, ARRAY_SIZE(path))) && length < ARRAY_SIZE(path) - 20)
+    {
+        lstrcpyW(path + length, L"\\windows.storage.dll");
+        module = LoadLibraryW(path);
+    }
     if (!module || !(get_class_object = (get_class_object_func)GetProcAddress(module, "DllGetClassObject")))
         return CLASS_E_CLASSNOTAVAILABLE;
     return get_class_object(clsid, riid, obj);
@@ -352,9 +359,9 @@ HRESULT WINAPI SHExtCoCreateInstance(LPCWSTR aclsid, const CLSID *clsid, IUnknow
 {
     return SH32_ExtCoCreateInstance(aclsid, clsid, outer, CLSCTX_INPROC_SERVER, riid, obj);
 }
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 /*************************************************************************
  * DllGetClassObject     [SHELL32.@]
  * SHDllGetClassObject   [SHELL32.128]
@@ -390,7 +397,7 @@ HRESULT WINAPI DllGetClassObject(REFCLSID rclsid, REFIID iid, LPVOID *ppv)
 	TRACE("-- pointer to class factory: %p\n",*ppv);
 	return hres;
 }
-#endif /* !__REACTOS__ */
+#endif /* !__LIBERNT__ */
 
 /*************************************************************************
  * SHCLSIDFromString				[SHELL32.147]
@@ -463,7 +470,7 @@ HRESULT WINAPI SHGetMalloc(LPMALLOC *lpmal)
  *     CoTaskMemAlloc, SHLoadOLE
  */
 LPVOID WINAPI SHAlloc(
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SIZE_T len)
 #else
     DWORD len)
@@ -498,7 +505,7 @@ void WINAPI SHFree(LPVOID pv)
 /*************************************************************************
  * SHGetDesktopFolder			[SHELL32.@]
  */
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 HRESULT WINAPI SHGetDesktopFolder(IShellFolder **psf)
 {
 	HRESULT	hres;
@@ -513,7 +520,7 @@ HRESULT WINAPI SHGetDesktopFolder(IShellFolder **psf)
 	TRACE("-- %p->(%p) 0x%08lx\n", psf, *psf, hres);
 	return hres;
 }
-#endif /* !__REACTOS__ */
+#endif /* !__LIBERNT__ */
 /**************************************************************************
  * Default ClassFactory Implementation
  *
@@ -525,7 +532,7 @@ HRESULT WINAPI SHGetDesktopFolder(IShellFolder **psf)
  *  When the CreateInstance of the cf is called the callback is executed.
  */
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 typedef struct
 {
     IClassFactory               IClassFactory_iface;
@@ -677,7 +684,7 @@ HRESULT WINAPI SHCreateDefClassObject(
 	*ppv = pcf;
 	return S_OK;
 }
-#endif /* !__REACTOS__ */
+#endif /* !__LIBERNT__ */
 
 /*************************************************************************
  *  DragAcceptFiles		[SHELL32.@]
@@ -1408,7 +1415,7 @@ static HRESULT create_shellimagedata_from_path(const WCHAR *path, IShellImageDat
     ShellImageData *This;
 
     This = malloc(sizeof(*This));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!This)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1511,7 +1518,7 @@ HRESULT WINAPI ShellImageDataFactory_Constructor(IUnknown *outer, REFIID riid, v
     return IShellImageDataFactory_QueryInterface(&ShellImageDataFactoryObject, riid, obj);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 typedef struct
 {
     IClassFactory IClassFactory_iface;
@@ -1617,4 +1624,4 @@ HRESULT WINAPI WineShell32_GetClassObject(REFCLSID clsid, REFIID riid, void **ob
     IClassFactory_Release(&factory->IClassFactory_iface);
     return hr;
 }
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */

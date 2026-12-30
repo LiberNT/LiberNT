@@ -4,6 +4,8 @@ if(ARCH STREQUAL "i386")
     set(IDL_FLAGS -m32 --win32 -b i386-x-y -nostdinc)
 elseif(ARCH STREQUAL "amd64")
     set(IDL_FLAGS -m64 --win64 -b amd64-x-y -nostdinc)
+elseif(ARM64EC_RUNTIME)
+    set(IDL_FLAGS -b arm64ec-x-y -nostdinc)
 else()
     set(IDL_FLAGS -b ${ARCH}-x-y -nostdinc)
 endif()
@@ -70,10 +72,11 @@ function(add_idl_headers TARGET)
     foreach(FILE ${ARGN})
         get_filename_component(NAME ${FILE} NAME_WLE)
         set(HEADER ${CMAKE_CURRENT_BINARY_DIR}/${NAME}.h)
+        get_idl_includes(${FILE} __idl_includes)
         add_custom_command(
             OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${NAME}.h
             COMMAND native-widl ${INCLUDES} ${DEFINES} ${IDL_FLAGS} -Oicf -h -o ${CMAKE_CURRENT_BINARY_DIR}/${NAME}.h ${FILE}
-            DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${FILE} native-widl
+            DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${FILE} ${__idl_includes} native-widl
             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
         list(APPEND HEADERS ${HEADER})
     endforeach()

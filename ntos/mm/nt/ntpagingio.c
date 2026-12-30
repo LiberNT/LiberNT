@@ -198,13 +198,12 @@ MiPagingIoFrames(
 
     *Transferred = 0;
     /* PE section data can start at a sector-aligned, non-page-aligned offset. */
-    if (PageCount == 0 || PageCount > (Write ? MI_MAX_FILE_FLUSH_PAGES : MI_MAX_FILE_IO_PAGES) || Frames == NULL ||
+    if (PageCount == 0 || PageCount > (Write ? MI_MAX_FILE_FLUSH_PAGES : MI_MAX_FILE_PREFETCH_PAGES) || Frames == NULL ||
         (Offset & (Write ? PAGE_SIZE - 1 : (1u << MI_SECTOR_SHIFT) - 1)) != 0)
         return STATUS_INVALID_PARAMETER;
 
     if (PageCount > MI_MAX_FILE_WRITE_PAGES)
     {
-        ASSERT(Write);
         Mdl = ExAllocatePoolWithTag(NonPagedPoolNx, MmSizeOfMdl(NULL, (SIZE_T)PageCount * PAGE_SIZE), 'wPmM');
         if (Mdl == NULL)
         {
@@ -214,7 +213,7 @@ MiPagingIoFrames(
             {
                 ULONG Chunk = min(PageCount - i, (ULONG)MI_MAX_FILE_WRITE_PAGES);
 
-                Status = MiPagingIoFrames(FileObject, Offset + (ULONG64)i * PAGE_SIZE, &Frames[i], Chunk, TRUE, &Done);
+                Status = MiPagingIoFrames(FileObject, Offset + (ULONG64)i * PAGE_SIZE, &Frames[i], Chunk, Write, &Done);
                 if (!NT_SUCCESS(Status))
                     return Status;
                 *Transferred += Done;

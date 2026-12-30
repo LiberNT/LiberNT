@@ -79,6 +79,7 @@ extern ULONG HalpIoApicMaxIrq;
 
 extern UCHAR HalpVectorToIndex[256];
 extern BOOLEAN HalpApicHvMsrs;
+extern BOOLEAN HalpApicX2Eoi;
 extern BOOLEAN HalpX2ApicMode;
 
 VOID HalpRequestSelfInterrupt(_In_ UCHAR Vector);
@@ -148,6 +149,7 @@ typedef enum _APIC_REGISTER
 #define MSR_X2APIC_BASE 0x00000800
 #define MSR_X2APIC_ICR  0x00000830
 #define MSR_X2APIC_SELF 0x0000083F
+#define MSR_X2APIC_EOI  0x0000080B
 #define HV_X64_MSR_EOI 0x40000070
 #define HV_X64_MSR_ICR 0x40000071
 #define HV_CPUID_INTERFACE_HV1 0x31237648

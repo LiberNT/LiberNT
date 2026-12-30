@@ -94,6 +94,12 @@ RpcServerThread(LPVOID lpParameter)
         return 0;
     }
 
+    Status = RpcServerRegisterIf(pnpsw_v1_0_s_ifspec,
+                                 NULL,
+                                 NULL);
+    if (Status != RPC_S_OK)
+        DPRINT1("Software device interface not registered (Status %lx)\n", Status);
+
     Status = RpcServerUseProtseqEpW(L"ncacn_np",
                                     20,
                                     L"\\pipe\\wine_plugplay",
@@ -136,7 +142,7 @@ void __RPC_USER midl_user_free(void __RPC_FAR * ptr)
 }
 
 
-static CONFIGRET WINAPI
+CONFIGRET WINAPI
 NtStatusToCrError(NTSTATUS Status)
 {
     switch (Status)
@@ -213,7 +219,6 @@ SplitDeviceInstanceID(IN LPWSTR pszDeviceInstanceID,
 }
 
 
-static
 CONFIGRET
 ClearDeviceStatus(
     _In_ LPWSTR pszDeviceID,
@@ -243,7 +248,6 @@ ClearDeviceStatus(
 }
 
 
-static
 CONFIGRET
 GetDeviceStatus(
     _In_ LPWSTR pszDeviceID,
@@ -278,7 +282,6 @@ GetDeviceStatus(
 }
 
 
-static
 CONFIGRET
 SetDeviceStatus(
     _In_ LPWSTR pszDeviceID,
@@ -487,7 +490,6 @@ CancelRemovalApplications(
 }
 
 
-static
 CONFIGRET
 DisableDeviceInstance(
     _In_ LPWSTR pszDeviceInstance,
@@ -546,7 +548,6 @@ DisableDeviceInstance(
 }
 
 
-static
 BOOL
 IsValidDeviceInstanceID(
     _In_ PWSTR pszDeviceInstanceID)
@@ -623,7 +624,6 @@ IsRootDeviceInstanceID(
 }
 
 
-static
 BOOL
 IsPresentDeviceInstanceID(
     _In_ LPWSTR pszDeviceInstanceID)
@@ -2919,7 +2919,8 @@ PNP_GetInterfaceDeviceAlias(
             pszAliasInterfaceDevice[0] = UNICODE_NULL;
             *pulTransferLen = 1;
         }
-        ret = (Status == STATUS_OBJECT_NAME_NOT_FOUND) ? CR_NO_SUCH_DEVICE_INTERFACE : NtStatusToCrError(Status);
+        ret = (Status == STATUS_OBJECT_NAME_NOT_FOUND || Status == STATUS_NOINTERFACE) ?
+              CR_NO_SUCH_DEVICE_INTERFACE : NtStatusToCrError(Status);
     }
 
     DPRINT("PNP_GetInterfaceDeviceAlias() done (returns %lx)\n", ret);
@@ -3726,62 +3727,6 @@ done:
 }
 
 
-static
-VOID
-UpdateDeviceConfigFlags(
-    _In_ LPWSTR pszDeviceID,
-    _In_ DWORD dwSetFlags,
-    _In_ DWORD dwClearFlags)
-{
-    HKEY hDeviceKey;
-    DWORD dwConfigFlags = 0;
-    DWORD dwNewFlags;
-    DWORD dwSize = sizeof(dwConfigFlags);
-    DWORD dwType;
-
-    if (RegOpenKeyExW(hEnumKey, pszDeviceID, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &hDeviceKey) != ERROR_SUCCESS)
-        return;
-
-    if (RegQueryValueExW(hDeviceKey, L"ConfigFlags", NULL, &dwType, (LPBYTE)&dwConfigFlags, &dwSize) != ERROR_SUCCESS ||
-        dwType != REG_DWORD)
-        dwConfigFlags = 0;
-
-    dwNewFlags = (dwConfigFlags | dwSetFlags) & ~dwClearFlags;
-    if (dwNewFlags != dwConfigFlags)
-        RegSetValueExW(hDeviceKey, L"ConfigFlags", 0, REG_DWORD, (LPBYTE)&dwNewFlags, sizeof(dwNewFlags));
-    RegCloseKey(hDeviceKey);
-}
-
-
-static CONFIGRET
-EnableDeviceInstance(
-    _In_ LPWSTR pszDeviceInstance)
-{
-    PLUGPLAY_CONTROL_DEVICE_CONTROL_DATA ControlData;
-    CONFIGRET ret = CR_SUCCESS;
-    DWORD ulStatus, ulProblem;
-    NTSTATUS Status;
-
-    DPRINT("Enable device instance %S\n", pszDeviceInstance);
-
-    UpdateDeviceConfigFlags(pszDeviceInstance, 0, CONFIGFLAG_DISABLED);
-
-    if (GetDeviceStatus(pszDeviceInstance, &ulStatus, &ulProblem) == CR_SUCCESS &&
-        (ulStatus & DN_HAS_PROBLEM) &&
-        ulProblem == CM_PROB_DISABLED)
-    {
-        ClearDeviceStatus(pszDeviceInstance, DN_HAS_PROBLEM, ulProblem);
-    }
-
-    RtlInitUnicodeString(&ControlData.DeviceInstance, pszDeviceInstance);
-    Status = NtPlugPlayControl(PlugPlayControlStartDevice, &ControlData, sizeof(ControlData));
-    if (!NT_SUCCESS(Status))
-        ret = NtStatusToCrError(Status);
-
-    return ret;
-}
-
-
 /* The install thread skips the devices of the subtree that need no installation */
 static
 BOOL
@@ -4069,42 +4014,6 @@ PNP_SetDeviceProblem(
                               DN_HAS_PROBLEM,
                               ulProblem);
     }
-
-    return ret;
-}
-
-
-/* Function 32 */
-DWORD
-WINAPI
-PNP_DisableDevInst(
-    handle_t hBinding,
-    LPWSTR pDeviceID,
-    PPNP_VETO_TYPE pVetoType,
-    LPWSTR pszVetoName,
-    DWORD ulNameLength,
-    DWORD ulFlags)
-{
-    CONFIGRET ret;
-
-    UNREFERENCED_PARAMETER(hBinding);
-
-    DPRINT1("PNP_DisableDevInst(%p %S %p %p %lu 0x%08lx)\n",
-            hBinding, pDeviceID, pVetoType, pszVetoName, ulNameLength, ulFlags);
-
-    if (ulFlags & ~CM_DISABLE_BITS)
-        return CR_INVALID_FLAG;
-
-    if (!IsValidDeviceInstanceID(pDeviceID) ||
-        IsRootDeviceInstanceID(pDeviceID))
-        return CR_INVALID_DEVINST;
-
-    ret = DisableDeviceInstance(pDeviceID,
-                                pVetoType,
-                                pszVetoName,
-                                ulNameLength);
-    if (ret == CR_SUCCESS && (ulFlags & CM_DISABLE_PERSIST))
-        UpdateDeviceConfigFlags(pDeviceID, CONFIGFLAG_DISABLED, 0);
 
     return ret;
 }
@@ -4535,6 +4444,10 @@ PNP_RequestDeviceEject(
     if (pszVetoName != NULL && ulNameLength > 0)
         *pszVetoName = UNICODE_NULL;
 
+    ret = CheckDeviceEjectable(pszDeviceID, pVetoType, pszVetoName, ulNameLength);
+    if (ret != CR_SUCCESS)
+        return ret;
+
     ret = QueryRemovalApplications(pszDeviceID, &Devices, pVetoType, pszVetoName, ulNameLength);
     if (ret != CR_SUCCESS)
         return ret;
@@ -4549,6 +4462,8 @@ PNP_RequestDeviceEject(
     Status = NtPlugPlayControl(PlugPlayControlQueryAndRemoveDevice,
                                &PlugPlayData,
                                sizeof(PlugPlayData));
+    if (pVetoType != NULL)
+        *pVetoType = PlugPlayData.VetoType;
     if (!NT_SUCCESS(Status))
     {
         ret = NtStatusToCrError(Status);
@@ -4667,37 +4582,53 @@ PNP_HwProfFlags(
     HKEY hKey;
     HKEY hDeviceKey;
     DWORD dwSize;
+    LSTATUS Error;
 
     UNREFERENCED_PARAMETER(hBinding);
 
     DPRINT("PNP_HwProfFlags() called\n");
 
     if (!IsValidDeviceInstanceID(pDeviceID))
-        return CR_INVALID_DEVINST;
+        return ulAction == PNP_GET_HWPROFFLAGS ? CR_INVALID_DEVICE_ID : CR_INVALID_DEVINST;
+
+    if (ulAction == PNP_GET_HWPROFFLAGS)
+    {
+        if (pulValue == NULL)
+            return CR_INVALID_POINTER;
+
+        *pulValue = 0;
+        if (ulConfig == MAXDWORD)
+            return CR_REGISTRY_ERROR;
+    }
 
     if (ulConfig == 0)
     {
         wcscpy(szKeyName,
-               L"System\\CurrentControlSet\\HardwareProfiles\\Current\\System\\CurrentControlSet\\Enum");
+               L"System\\CurrentControlSet\\Hardware Profiles\\Current");
     }
     else
     {
         _swprintf(szKeyName,
-                  L"System\\CurrentControlSet\\HardwareProfiles\\%04lu\\System\\CurrentControlSet\\Enum",
+                  L"System\\CurrentControlSet\\Hardware Profiles\\%04lu",
                   ulConfig);
     }
 
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,
-                      szKeyName,
-                      0,
-                      KEY_QUERY_VALUE,
-                      &hKey) != ERROR_SUCCESS)
+    Error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, szKeyName, 0, KEY_QUERY_VALUE, &hKey);
+    if (Error != ERROR_SUCCESS)
+    {
+        if (ulAction == PNP_GET_HWPROFFLAGS &&
+            (Error == ERROR_FILE_NOT_FOUND || Error == ERROR_PATH_NOT_FOUND))
+            return CR_SUCCESS;
+
         return CR_REGISTRY_ERROR;
+    }
 
     if (ulAction == PNP_GET_HWPROFFLAGS)
     {
+        _snwprintf(szKeyName, _countof(szKeyName), L"System\\CurrentControlSet\\Enum\\%s", pDeviceID);
+        szKeyName[_countof(szKeyName) - 1] = UNICODE_NULL;
         if (RegOpenKeyExW(hKey,
-                          pDeviceID,
+                          szKeyName,
                           0,
                           KEY_QUERY_VALUE,
                           &hDeviceKey) != ERROR_SUCCESS)
@@ -6512,7 +6443,7 @@ PNP_RegisterNotification(
     PNOTIFY_ENTRY pNotifyData = NULL;
     DWORD ret = CR_SUCCESS;
 
-    DPRINT1("PNP_RegisterNotification(%p %p '%S' %p %lu 0x%lx %p %lx %p)\n",
+    DPRINT("PNP_RegisterNotification(%p %p '%S' %p %lu 0x%lx %p %lx %p)\n",
            hBinding, hRecipient, pszName, pNotificationFilter,
            ulNotificationFilterSize, ulFlags, pNotifyHandle, ulProcessId, pulUnknown9);
 
@@ -6534,7 +6465,7 @@ PNP_RegisterNotification(
 
     if (((PDEV_BROADCAST_HDR)pNotificationFilter)->dbch_devicetype == DBT_DEVTYP_DEVICEINTERFACE)
     {
-        DPRINT1("DBT_DEVTYP_DEVICEINTERFACE\n");
+        DPRINT("DBT_DEVTYP_DEVICEINTERFACE\n");
         pBroadcastDeviceInterface = (PDEV_BROADCAST_DEVICEINTERFACE_W)pNotificationFilter;
 
         if ((ulNotificationFilterSize < sizeof(DEV_BROADCAST_DEVICEINTERFACE_W)) ||

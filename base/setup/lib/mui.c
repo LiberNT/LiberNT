@@ -28,10 +28,8 @@
 
 #include "precomp.h"
 #include "mui.h"
-#include "muifonts.h"
 #include "muilanguages.h"
 #include "registry.h"
-#include "substset.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -216,6 +214,7 @@ AddKbLayoutsToRegistry(
     NTSTATUS Status;
     ULONG Disposition;
     ULONG uIndex;
+    ULONG uPrevious;
     ULONG uCount;
     WCHAR szKeyName[48] = L".DEFAULT\\Keyboard Layout";
     WCHAR szValueName[3 + 1];
@@ -292,7 +291,6 @@ AddKbLayoutsToRegistry(
         goto Quit;
     }
 
-    uCount = 0;
     for (uIndex = 0; (uIndex <= 19) && (MuiLayouts[uIndex].LangID != 0); ++uIndex)
     {
         RtlStringCchPrintfW(szValueName, _countof(szValueName), L"%u", uIndex + 1);
@@ -318,8 +316,18 @@ AddKbLayoutsToRegistry(
         else
         {
             /* Generate a substitute keyboard layout ID */
+            uCount = 1;
+            for (uPrevious = 0; uPrevious < uIndex; ++uPrevious)
+            {
+                if (MuiLayouts[uPrevious].LangID == MuiLayouts[uIndex].LangID &&
+                    (KLID)MuiLayouts[uPrevious].LangID != MuiLayouts[uPrevious].LayoutID)
+                {
+                    ++uCount;
+                }
+            }
+            ASSERT(uCount <= 0xFF);
             RtlStringCchPrintfW(szSubstID, _countof(szSubstID), L"%08lx",
-                                (0xD0000000/*SUBST_MASK*/ | ((USHORT)uCount << 4) | MuiLayouts[uIndex].LangID));
+                                (0xD0000000/*SUBST_MASK*/ | (uCount << 16) | MuiLayouts[uIndex].LangID));
             Status = NtSetValueKey(KeyHandle,
                                    &ValueName,
                                    0,
@@ -345,8 +353,6 @@ AddKbLayoutsToRegistry(
                 DPRINT1("NtSetValueKey() failed (Status = %lx, uIndex = %u)\n", Status, uIndex);
                 goto Quit;
             }
-
-            ++uCount;
         }
     }
 
@@ -467,69 +473,6 @@ Quit:
     return NT_SUCCESS(Status);
 }
 
-static
-BOOLEAN
-AddFontsSettingsToRegistry(
-    IN const MUI_SUBFONT * MuiSubFonts)
-{
-    OBJECT_ATTRIBUTES ObjectAttributes;
-    UNICODE_STRING KeyName;
-    UNICODE_STRING ValueName;
-    HANDLE KeyHandle;
-    NTSTATUS Status;
-    ULONG uIndex = 0;
-
-    RtlInitUnicodeString(&KeyName,
-                         L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontSubstitutes");
-    InitializeObjectAttributes(&ObjectAttributes,
-                               &KeyName,
-                               OBJ_CASE_INSENSITIVE,
-                               GetRootKeyByPredefKey(HKEY_LOCAL_MACHINE, NULL),
-                               NULL);
-    Status = NtOpenKey(&KeyHandle,
-                       KEY_WRITE,
-                       &ObjectAttributes);
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("NtOpenKey() failed (Status %lx)\n", Status);
-        return FALSE;
-    }
-
-    while (MuiSubFonts[uIndex].FontName != NULL)
-    {
-        RtlInitUnicodeString(&ValueName, MuiSubFonts[uIndex].FontName);
-        if (MuiSubFonts[uIndex].SubFontName)
-        {
-            Status = NtSetValueKey(KeyHandle,
-                                   &ValueName,
-                                   0,
-                                   REG_SZ,
-                                   (PVOID)MuiSubFonts[uIndex].SubFontName,
-                                   (wcslen(MuiSubFonts[uIndex].SubFontName)+1) * sizeof(WCHAR));
-            if (!NT_SUCCESS(Status))
-            {
-                DPRINT1("NtSetValueKey() failed (Status = %lx, uIndex = %d)\n", Status, uIndex);
-                NtClose(KeyHandle);
-                return FALSE;
-            }
-        }
-        else
-        {
-            Status = NtDeleteValueKey(KeyHandle, &ValueName);
-            if (!NT_SUCCESS(Status))
-            {
-                DPRINT1("NtDeleteValueKey failed, Status = %lx\n", Status);
-            }
-        }
-
-        uIndex++;
-    }
-
-    NtClose(KeyHandle);
-
-    return TRUE;
-}
-
 BOOLEAN
 AddCodePage(
     IN PCWSTR LanguageId)
@@ -540,17 +483,9 @@ AddCodePage(
     {
         if (_wcsicmp(MUILanguageList[lngIndex].LanguageID, LanguageId) == 0)
         {
-            if (AddCodepageToRegistry(MUILanguageList[lngIndex].ACPage,
-                                      MUILanguageList[lngIndex].OEMCPage,
-                                      MUILanguageList[lngIndex].MACCPage) &&
-                AddFontsSettingsToRegistry(MUILanguageList[lngIndex].MuiSubFonts))
-            {
-                return TRUE;
-            }
-            else
-            {
-                return FALSE;
-            }
+            return AddCodepageToRegistry(MUILanguageList[lngIndex].ACPage,
+                                         MUILanguageList[lngIndex].OEMCPage,
+                                         MUILanguageList[lngIndex].MACCPage);
         }
 
         lngIndex++;
@@ -558,54 +493,5 @@ AddCodePage(
 
     return FALSE;
 }
-
-#ifdef __REACTOS__ /* HACK */
-BOOL
-DoRegistryFontFixup(PFONTSUBSTSETTINGS pSettings, LANGID LangID)
-{
-    if (pSettings->bFoundFontMINGLIU)
-        AddFontsSettingsToRegistry(FontFixupMINGLIU);
-    if (pSettings->bFoundFontSIMSUN)
-        AddFontsSettingsToRegistry(FontFixupSIMSUN);
-    if (pSettings->bFoundFontMSSONG)
-        AddFontsSettingsToRegistry(FontFixupMSSONG);
-    if (pSettings->bFoundFontMSGOTHIC)
-        AddFontsSettingsToRegistry(FontFixupMSGOTHIC);
-    if (pSettings->bFoundFontMSMINCHO)
-        AddFontsSettingsToRegistry(FontFixupMSMINCHO);
-    if (pSettings->bFoundFontGULIM)
-        AddFontsSettingsToRegistry(FontFixupGULIM);
-    if (pSettings->bFoundFontBATANG)
-        AddFontsSettingsToRegistry(FontFixupBATANG);
-
-    switch (PRIMARYLANGID(LangID))
-    {
-        case LANG_CHINESE:
-            if (SUBLANGID(LangID) == SUBLANG_CHINESE_SIMPLIFIED)
-            {
-                if (pSettings->bFoundFontSIMSUN)
-                    AddFontsSettingsToRegistry(SimplifiedChineseFontFixup);
-            }
-            else
-            {
-                if (pSettings->bFoundFontMINGLIU)
-                    AddFontsSettingsToRegistry(TraditionalChineseFontFixup);
-            }
-            break;
-
-        case LANG_JAPANESE:
-            if (pSettings->bFoundFontMSGOTHIC)
-                AddFontsSettingsToRegistry(JapaneseFontFixup);
-            break;
-
-        case LANG_KOREAN:
-            if (pSettings->bFoundFontBATANG)
-                AddFontsSettingsToRegistry(KoreanFontFixup);
-            break;
-    }
-
-    return TRUE;
-}
-#endif /* HACK */
 
 /* EOF */

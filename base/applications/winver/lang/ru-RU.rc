@@ -1,0 +1,15 @@
+/*
+ * PROJECT:      ReactOS Version Program
+ * LICENSE:      MIT (https://spdx.org/licenses/MIT)
+ * PURPOSE:      English (United States) resource file
+ * TRANSLATOR:   Copyright 2025 Thamatip Chitpong <thamatip.chitpong@reactos.org>
+ * TRANSLATOR:   Copyright 2025 Armen Mkrtchyan <mkrtchyanarmen200@gmail.com>
+ */
+
+LANGUAGE LANG_RUSSIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_OSINFO_COMPAT_FORMAT "Представляется как NT %s (сборка %s%s)"
+    IDS_OSINFO_SPK_FORMAT ": %s"
+END

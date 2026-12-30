@@ -16,9 +16,12 @@ add_rpc_files(client
     ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/winreg.idl)
 
 list(APPEND SOURCE
+    misc/appmgmt.c
+    misc/traceguids.c
     misc/dllmain.c
-    misc/efs.c
+    misc/encryption.c
     misc/evntrace.c
+    misc/tracecallback.c
     misc/hwprofiles.c
     misc/logon.c
     misc/msi.c
@@ -27,10 +30,12 @@ list(APPEND SOURCE
     misc/shutdown.c
     misc/sysfunc.c
     misc/unicode.c
+    misc/wct.c
     misc/wmi.c
     sec/ac.c
     sec/audit.c
     sec/lsa.c
+    sec/credprotect.c
     sec/misc.c
     sec/safer.c
     sec/sec.c
@@ -39,6 +44,7 @@ list(APPEND SOURCE
     service/rpc.c
     service/scm.c
     service/sctrl.c
+    service/svcsecurity.c
     service/winreg.c
     token/token.c
     wine/cred.c
@@ -73,6 +79,7 @@ target_compile_definitions(win32_registry_hkcr PRIVATE _KERNEL32_ UNICODE _UNICO
 # This static library is for kernelbase and vista APIs in kernel32
 add_library(win32_registry STATIC
     reg/reg.c
+    reg/regtx.c
 )
 
 add_dependencies(win32_registry advapi32_rpc_headers xdk)

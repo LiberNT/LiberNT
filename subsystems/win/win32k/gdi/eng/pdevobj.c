@@ -8,11 +8,47 @@
  */
 
 #include <win32k.h>
+#include "multilayout.h"
 #define NDEBUG
 #include <debug.h>
 DBG_DEFAULT_CHANNEL(EngPDev);
 
+/* Displays saved for other monitors can leave a gap, an overlap or no primary at the origin; lay them in a row */
+static VOID
+PDEVOBJ_vRepairBootLayout(
+    _Inout_ PMDEVOBJ pmdev)
+{
+    RECTL arcl[MULTI_LAYOUT_MAX_DISPLAYS];
+    ULONG i;
+
+    ASSERT(pmdev->cDev > 1);
+    if (pmdev->cDev > MULTI_LAYOUT_MAX_DISPLAYS)
+        return;
+    for (i = 0; i < pmdev->cDev; i++)
+    {
+        if (pmdev->dev[i].ppdev->pdmwDev == NULL)
+            return;
+        MultiDisplayRect(pmdev->dev[i].ppdev, &arcl[i]);
+        if (arcl[i].right <= arcl[i].left || arcl[i].bottom <= arcl[i].top)
+            return;
+    }
+    MultiLayoutToOrigin(arcl, pmdev->cDev);
+    if (!MultiLayoutValid(arcl, pmdev->cDev))
+        MultiLayoutClose(arcl, pmdev->cDev);
+    ASSERT(MultiLayoutValid(arcl, pmdev->cDev));
+    for (i = 0; i < pmdev->cDev; i++)
+    {
+        PDEVMODEW pdm = pmdev->dev[i].ppdev->pdmwDev;
+
+        pdm->dmPosition.x = arcl[i].left;
+        pdm->dmPosition.y = arcl[i].top;
+        pdm->dmFields |= DM_POSITION;
+    }
+    WARN("The saved display layout had gaps or no primary at the origin; the displays were moved to close them\n");
+}
+
 static PPDEVOBJ gppdevList = NULL;
+PPDEVOBJ gppdevDetached = NULL;
 static HSEMAPHORE ghsemPDEV;
 
 BOOL
@@ -25,6 +61,11 @@ MultiEnableDriver(
 extern DRVFN gPanDispDrvFn[];
 extern ULONG gPanDispDrvCount;
 
+VOID
+NTAPI
+ScaleSetDriverFunctions(
+    _Inout_ PPDEVOBJ ppdev);
+
 CODE_SEG("INIT")
 NTSTATUS
 NTAPI
@@ -32,7 +73,22 @@ InitPDEVImpl(VOID)
 {
     ghsemPDEV = EngCreateSemaphore();
     if (!ghsemPDEV) return STATUS_INSUFFICIENT_RESOURCES;
-    return STATUS_SUCCESS;
+    if (!NT_SUCCESS(InitRedirectionSurfaces())) return STATUS_INSUFFICIENT_RESOURCES;
+    return InitUMPDImpl();
+}
+
+VOID
+NTAPI
+FreePDEVImpl(VOID)
+{
+    ASSERT(gppdevList == NULL);
+    ASSERT(gppdevDetached == NULL);
+    if (ghsemPDEV)
+    {
+        EngDeleteSemaphore(ghsemPDEV);
+        ghsemPDEV = NULL;
+    }
+    FreeRedirectionSurfaces();
 }
 
 #if DBG
@@ -109,11 +165,44 @@ PDEVOBJ_vDeletePDEV(
     ExFreePoolWithTag(ppdev, GDITAG_PDEV);
 }
 
+static
+VOID
+PDEVOBJ_vDisableDriver(
+    _Inout_ PPDEVOBJ ppdev)
+{
+    /* Do we have a surface? */
+    if (ppdev->pSurface)
+    {
+        /* Release the surface and let the driver free it */
+        SURFACE_ShareUnlockSurface(ppdev->pSurface);
+        ppdev->pSurface = NULL;
+        TRACE("DrvDisableSurface(dhpdev %p)\n", ppdev->dhpdev);
+        ppdev->pfn.DisableSurface(ppdev->dhpdev);
+    }
+
+    /* Do we have a palette? */
+    if (ppdev->ppalSurf)
+    {
+        PALETTE_ShareUnlockPalette(ppdev->ppalSurf);
+        ppdev->ppalSurf = NULL;
+    }
+
+    /* Check if the PDEV was enabled */
+    if (ppdev->dhpdev != NULL)
+    {
+        /* Disable the PDEV */
+        TRACE("DrvDisablePDEV(dhpdev %p)\n", ppdev->dhpdev);
+        ppdev->pfn.DisablePDEV(ppdev->dhpdev);
+    }
+}
+
 VOID
 NTAPI
 PDEVOBJ_vRelease(
     _Inout_ PPDEVOBJ ppdev)
 {
+    BOOL bUpdate = FALSE;
+
     /* Lock loader */
     EngAcquireSemaphore(ghsemPDEV);
 
@@ -124,29 +213,10 @@ PDEVOBJ_vRelease(
     /* Check if references are left */
     if (ppdev->cPdevRefs == 0)
     {
-        EngpReleasePointer(ppdev);
-
-        /* Do we have a surface? */
-        if (ppdev->pSurface)
+        if (!(ppdev->flFlags & PDEV_UMPD))
         {
-            /* Release the surface and let the driver free it */
-            SURFACE_ShareUnlockSurface(ppdev->pSurface);
-            TRACE("DrvDisableSurface(dhpdev %p)\n", ppdev->dhpdev);
-            ppdev->pfn.DisableSurface(ppdev->dhpdev);
-        }
-
-        /* Do we have a palette? */
-        if (ppdev->ppalSurf)
-        {
-            PALETTE_ShareUnlockPalette(ppdev->ppalSurf);
-        }
-
-        /* Check if the PDEV was enabled */
-        if (ppdev->dhpdev != NULL)
-        {
-            /* Disable the PDEV */
-            TRACE("DrvDisablePDEV(dhpdev %p)\n", ppdev->dhpdev);
-            ppdev->pfn.DisablePDEV(ppdev->dhpdev);
+            EngpReleasePointer(ppdev);
+            PDEVOBJ_vDisableDriver(ppdev);
         }
 
         /* Remove it from list */
@@ -169,6 +239,22 @@ PDEVOBJ_vRelease(
                 ppdevCurrent->ppdevNext = ppdev->ppdevNext;
         }
 
+        if (ppdev->flFlags & PDEV_UMPD)
+        {
+            /* The user-mode driver is called back without the PDEV list lock */
+            EngReleaseSemaphore(ghsemPDEV);
+            PDEVOBJ_vDisableDriver(ppdev);
+            UMPD_vDeleteContext(ppdev);
+            EngUnloadImage(ppdev->pldev);
+            PDEVOBJ_vDeletePDEV(ppdev);
+            return;
+        }
+
+        /* Nothing else would free a removed device that was still in use at its removal */
+        bUpdate = ppdev->pGraphicsDevice != NULL && ppdev->pGraphicsDevice->bRemoved;
+
+        SURFACE_vMoveRedirection(ppdev, NULL);
+
         /* Unload display driver */
         EngUnloadImage(ppdev->pldev);
 
@@ -178,6 +264,9 @@ PDEVOBJ_vRelease(
 
     /* Unlock loader */
     EngReleaseSemaphore(ghsemPDEV);
+
+    if (bUpdate)
+        UserQueueDisplayConfigurationUpdate();
 }
 
 BOOL
@@ -271,6 +360,109 @@ PDEVOBJ_vCompletePDEV(
     /* Call the drivers DrvCompletePDEV function */
     TRACE("DrvCompletePDEV(dhpdev %p hdev %p)\n", ppdev->dhpdev, ppdev);
     ppdev->pfn.CompletePDEV(ppdev->dhpdev, (HDEV)ppdev);
+}
+
+PPDEVOBJ
+NTAPI
+PDEVOBJ_pCreatePrinterPDEV(
+    _In_ PUNICODE_STRING pustrDevice,
+    _In_ PDEVMODEW pdm,
+    _In_opt_ PUNICODE_STRING pustrLogAddr,
+    _In_ HANDLE hSpool,
+    _In_ BOOL bSurface)
+{
+    PPDEVOBJ ppdev;
+    PLDEVOBJ pldev;
+    HSURF hsurf;
+    ULONG cjDevMode;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(pustrDevice);
+    ASSERT(pdm);
+    ASSERT(hSpool);
+
+    cjDevMode = (ULONG)pdm->dmSize + pdm->dmDriverExtra;
+    if (cjDevMode < FIELD_OFFSET(DEVMODEW, dmFields))
+        return NULL;
+
+    pldev = UMPD_pldevLoad();
+    if (!pldev)
+        return NULL;
+
+    ppdev = PDEVOBJ_AllocPDEV();
+    if (!ppdev)
+    {
+        EngUnloadImage(pldev);
+        return NULL;
+    }
+
+    ppdev->flFlags = PDEV_PRINTER | PDEV_UMPD;
+    ppdev->pldev = pldev;
+    ppdev->pfn = pldev->pfn;
+    ppdev->hSpooler = hSpool;
+    ppdev->Pointer.Exclude.right = -1;
+
+    ppdev->pdmwDev = ExAllocatePoolWithTag(PagedPool, max(cjDevMode, sizeof(DEVMODEW)), GDITAG_DEVMODE);
+    if (!ppdev->pdmwDev || !UMPD_bCreateContext(ppdev, hSpool, pustrDevice, pustrLogAddr))
+    {
+        EngUnloadImage(pldev);
+        PDEVOBJ_vDeletePDEV(ppdev);
+        return NULL;
+    }
+    RtlZeroMemory(ppdev->pdmwDev, max(cjDevMode, sizeof(DEVMODEW)));
+    RtlCopyMemory(ppdev->pdmwDev, pdm, cjDevMode);
+
+    if (!PDEVOBJ_bEnablePDEV(ppdev, ppdev->pdmwDev, NULL))
+    {
+        ERR("The user-mode printer driver did not enable its device\n");
+        UMPD_vDeleteContext(ppdev);
+        EngUnloadImage(pldev);
+        PDEVOBJ_vDeletePDEV(ppdev);
+        return NULL;
+    }
+
+    PDEVOBJ_vCompletePDEV(ppdev);
+
+    EngAcquireSemaphore(ghsemPDEV);
+    ppdev->ppdevNext = gppdevList;
+    gppdevList = ppdev;
+    EngReleaseSemaphore(ghsemPDEV);
+
+    if (bSurface)
+    {
+        hsurf = ppdev->pfn.EnableSurface(ppdev->dhpdev);
+        ppdev->pSurface = hsurf ? SURFACE_ShareLockSurface(hsurf) : NULL;
+        if (!ppdev->pSurface)
+        {
+            ERR("The user-mode printer driver did not enable its surface\n");
+            PDEVOBJ_vRelease(ppdev);
+            return NULL;
+        }
+    }
+
+    return ppdev;
+}
+
+BOOL
+NTAPI
+PDEVOBJ_bIsUserModePrinterDevice(
+    _In_ HDEV hdev)
+{
+    PPDEVOBJ ppdev;
+    BOOL bFound = FALSE;
+
+    EngAcquireSemaphoreShared(ghsemPDEV);
+    for (ppdev = gppdevList; ppdev; ppdev = ppdev->ppdevNext)
+    {
+        if (ppdev == (PPDEVOBJ)hdev)
+        {
+            bFound = (ppdev->flFlags & PDEV_UMPD) && UMPD_bIsCurrentProcessDevice(ppdev);
+            break;
+        }
+    }
+    EngReleaseSemaphore(ghsemPDEV);
+
+    return bFound;
 }
 
 static
@@ -501,16 +693,33 @@ PDEVOBJ_vRefreshModeList(
     EngReleaseSemaphore(ppdev->hsemDevLock);
 }
 
-PPDEVOBJ
-PDEVOBJ_Create(
+BOOL
+PDEVOBJ_bGraphicsDeviceInUse(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    PPDEVOBJ ppdev;
+    BOOL bInUse = FALSE;
+
+    EngAcquireSemaphoreShared(ghsemPDEV);
+    for (ppdev = gppdevList; ppdev && !bInUse; ppdev = ppdev->ppdevNext)
+        bInUse = ppdev->pGraphicsDevice == pGraphicsDevice;
+    EngReleaseSemaphore(ghsemPDEV);
+
+    return bInUse;
+}
+
+static PPDEVOBJ
+PDEVOBJ_CreateOrReuse(
     _In_opt_ PGRAPHICS_DEVICE pGraphicsDevice,
     _In_opt_ PDEVMODEW pdm,
     _In_ ULONG dwAccelerationLevel,
-    _In_ ULONG ldevtype)
+    _In_ ULONG ldevtype,
+    _In_ BOOL bReuse)
 {
     PPDEVOBJ ppdev, ppdevMatch = NULL;
     PLDEVOBJ pldev;
     PSURFACE pSurface;
+    PDEVMODEW pdmScreen;
 
     TRACE("PDEVOBJ_Create(%p %p %d)\n", pGraphicsDevice, pdm, ldevtype);
 
@@ -533,7 +742,7 @@ PDEVOBJ_Create(
             {
                 PDEVOBJ_vReference(ppdev);
 
-                if (RtlEqualMemory(pdm, ppdev->pdmwDev, sizeof(DEVMODEW)) &&
+                if (bReuse && RtlEqualMemory(pdm, ppdev->pdmwDev, sizeof(DEVMODEW)) &&
                     ppdev->dwAccelerationLevel == dwAccelerationLevel)
                 {
                     PDEVOBJ_vReference(ppdev);
@@ -551,6 +760,7 @@ PDEVOBJ_Create(
         if (ppdevMatch)
         {
             PDEVOBJ_vEnableDisplay(ppdevMatch);
+            pGraphicsDevice->StateFlags |= DISPLAY_DEVICE_ATTACHED_TO_DESKTOP;
 
             return ppdevMatch;
         }
@@ -573,6 +783,7 @@ PDEVOBJ_Create(
     if (!ppdev)
     {
         ERR("failed to allocate a PDEV\n");
+        EngUnloadImage(pldev);
         return NULL;
     }
 
@@ -621,6 +832,11 @@ PDEVOBJ_Create(
         for (i = 0; i < gPanDispDrvCount; i++)
             ppdev->apfn[gPanDispDrvFn[i].iFunc] = gPanDispDrvFn[i].pfn;
     }
+    else if (ldevtype == LDEV_DEVICE_DISPLAY && LDEVOBJ_bCaptureScreenMode(pGraphicsDevice, pdm, &pdmScreen))
+    {
+        ExFreePoolWithTag(pdmScreen, GDITAG_DEVMODE);
+        ScaleSetDriverFunctions(ppdev);
+    }
     else
     {
         ppdev->pfn = ppdev->pldev->pfn;
@@ -631,7 +847,6 @@ PDEVOBJ_Create(
     {
         ERR("Failed to enable PDEV!\n");
         PDEVOBJ_vRelease(ppdev);
-        EngUnloadImage(pldev);
         return NULL;
     }
 
@@ -644,16 +859,15 @@ PDEVOBJ_Create(
     {
         ERR("Failed to create surface\n");
         PDEVOBJ_vRelease(ppdev);
-        EngUnloadImage(pldev);
         return NULL;
     }
+    SURFACE_ShareUnlockSurface(pSurface);
 
     /* Enable DirectDraw */
     if (!PDEVOBJ_bEnableDirectDraw(ppdev))
     {
         ERR("Failed to enable DirectDraw\n");
         PDEVOBJ_vRelease(ppdev);
-        EngUnloadImage(pldev);
         return NULL;
     }
 
@@ -670,6 +884,22 @@ PDEVOBJ_Create(
     gppdevList = ppdev;
 
     /* Return the PDEV */
+    return ppdev;
+}
+
+PPDEVOBJ
+PDEVOBJ_Create(
+    _In_opt_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_opt_ PDEVMODEW pdm,
+    _In_ ULONG dwAccelerationLevel,
+    _In_ ULONG ldevtype)
+{
+    FLONG StateFlags = pGraphicsDevice != NULL ? pGraphicsDevice->StateFlags : 0;
+    PPDEVOBJ ppdev = PDEVOBJ_CreateOrReuse(pGraphicsDevice, pdm, dwAccelerationLevel, ldevtype, TRUE);
+
+    /* A display that cannot be set up is not on the desktop */
+    if (ppdev == NULL && pGraphicsDevice != NULL)
+        pGraphicsDevice->StateFlags = StateFlags;
     return ppdev;
 }
 
@@ -757,6 +987,8 @@ PDEVOBJ_bDynamicModeChange(
     /* Switch DirectDraw mode */
     PDEVOBJ_vSwitchDirectDraw(ppdev, ppdev2);
 
+    InterlockedIncrement((PLONG)&GdiHandleTable->flDeviceUniq);
+
     EngReleaseSemaphore(ppdevSecond->hsemPointer);
     EngReleaseSemaphore(ppdevFirst->hsemPointer);
     return TRUE;
@@ -770,7 +1002,6 @@ PDEVOBJ_bSwitchMode(
     PDEVMODEW pdm)
 {
     PPDEVOBJ ppdevTmp;
-    PSURFACE pSurface;
     BOOL retval = FALSE;
 
     /* Lock the PDEV */
@@ -798,15 +1029,6 @@ PDEVOBJ_bSwitchMode(
     if (!ppdevTmp)
     {
         DPRINT1("Failed to create a new PDEV\n");
-        goto leave2;
-    }
-
-    /* 3. Create a new surface */
-    pSurface = PDEVOBJ_pSurface(ppdevTmp);
-    if (!pSurface)
-    {
-        DPRINT1("PDEVOBJ_pSurface failed\n");
-        PDEVOBJ_vRelease(ppdevTmp);
         goto leave2;
     }
 
@@ -873,6 +1095,7 @@ PDEVOBJ_bAttachDisplay(
     PPDEVOBJ ppdevDisplay, ppdevMeta;
     BOOL bSingle = pmdevOld->cDev == 1;
     BOOL bSuccess = FALSE;
+    DWORD StateFlags;
     ULONG i;
 
     ASSERT(pmdevOld->cDev != 0);
@@ -886,8 +1109,10 @@ PDEVOBJ_bAttachDisplay(
 
     EngAcquireSemaphore(ppdevGlobal->hsemDevLock);
     EngAcquireSemaphore(ghsemPDEV);
-    ppdevDisplay = PDEVOBJ_Create(pGraphicsDevice, pdm, EngpGetDisplayDriverAccelerationLevel(pGraphicsDevice),
-                                  LDEV_DEVICE_DISPLAY);
+    StateFlags = pGraphicsDevice->StateFlags;
+    /* A PDEV still open from before the display left was not disabled, and its mode is no longer set on the device */
+    ppdevDisplay = PDEVOBJ_CreateOrReuse(pGraphicsDevice, pdm, EngpGetDisplayDriverAccelerationLevel(pGraphicsDevice),
+                                         LDEV_DEVICE_DISPLAY, FALSE);
     if (ppdevDisplay != NULL && PDEVOBJ_pSurface(ppdevDisplay) != NULL)
     {
         for (i = 0; i < pmdevOld->cDev; i++)
@@ -918,6 +1143,7 @@ PDEVOBJ_bAttachDisplay(
             ASSERT(ppdevGlobal->pGraphicsDevice == NULL);
             ASSERT(pmdevNew->dev[0].ppdev == ppdevGlobal);
             pmdevNew->dev[0].ppdev = ppdevMeta;
+            SURFACE_vMoveRedirection(ppdevGlobal, ppdevMeta);
             PDEVOBJ_vRelease(ppdevGlobal);
             ppdevMeta = NULL;
         }
@@ -941,6 +1167,8 @@ PDEVOBJ_bAttachDisplay(
     {
         PDEVOBJ_vRelease(ppdevDisplay);
     }
+    if (!bSuccess)
+        pGraphicsDevice->StateFlags = StateFlags;
     EngReleaseSemaphore(ghsemPDEV);
     EngReleaseSemaphore(ppdevGlobal->hsemDevLock);
 
@@ -1010,11 +1238,17 @@ PDEVOBJ_bDetachDisplay(
             SwitchPointer(&ppdevGlobal->ppalSurf, &ppdevSwap->ppalSurf);
             ppdevGlobal->dwAccelerationLevel = ppdevSwap->dwAccelerationLevel;
             ppdevSwap->dwAccelerationLevel = 0;
+            /* A desktop of one display starts at its display */
+            ppdevGlobal->ptlOrigion.x = 0;
+            ppdevGlobal->ptlOrigion.y = 0;
             ASSERT(ppdevSwap->pGraphicsDevice == NULL);
             PDEVOBJ_vReference(ppdevGlobal);
             pmdevNew->dev[0].ppdev = ppdevGlobal;
             pmdevNew->ppdevGlobal = ppdevGlobal;
             *pppdevRemaining = ppdevSwap;
+            SURFACE_vMoveRedirection(ppdevSwap, ppdevGlobal);
+            SURFACE_vMoveRedirection(ppdevDisplay, ppdevGlobal);
+            MultiDetachDisplays(ppdevSwap->dhpdev);
             /* The old MDEV still references the PDEV that now holds the multi-display internals */
             PDEVOBJ_vRelease(ppdevSwap);
         }
@@ -1036,6 +1270,9 @@ PDEVOBJ_bDetachDisplay(
         {
             PDEVOBJ_vReference(ppdevGlobal);
             pmdevNew->ppdevGlobal = ppdevGlobal;
+            for (i = 0; i < pmdevNew->cDev - 1 && pmdevNew->dev[i].ppdev->DriverFunctions.DeleteDeviceBitmapEx == NULL; i++)
+                ;
+            SURFACE_vMoveRedirection(ppdevDisplay, pmdevNew->dev[i].ppdev);
         }
     }
     if (bSuccess)
@@ -1058,39 +1295,56 @@ PDEVOBJ_bDetachDisplay(
     return TRUE;
 }
 
-/* Switches one display of a multi-display desktop, then rebuilds the desktop surface for the new layout */
+/* Switches displays of a multi-display desktop, then rebuilds the desktop surface once for the new layout */
 BOOL
 NTAPI
 PDEVOBJ_bSwitchMultiDisplayMode(
     _Inout_ PMDEVOBJ pmdev,
-    _Inout_ PPDEVOBJ ppdevDisplay,
-    _In_ PDEVMODEW pdm)
+    _In_ ULONG cDisplays,
+    _In_reads_(cDisplays) PPDEVOBJ *appdevDisplay,
+    _In_reads_(cDisplays) PDEVMODEW *apdm)
 {
     PPDEVOBJ ppdevGlobal = pmdev->ppdevGlobal;
     PPDEVOBJ ppdevTmp;
-    PDEVMODEW pdmOld = NULL;
+    PDEVMODEW *apdmOld;
     BOOL bSuccess = FALSE;
-    ULONG i;
+    ULONG cSwitched = 0, i, j;
 
     ASSERT(pmdev->cDev > 1);
-    ASSERT(ppdevGlobal != ppdevDisplay);
     ASSERT(ppdevGlobal->pGraphicsDevice == NULL);
-    ASSERT(ppdevDisplay->pGraphicsDevice != NULL);
-    for (i = 0; i < pmdev->cDev && pmdev->dev[i].ppdev != ppdevDisplay; i++)
-        ;
-    ASSERT(i < pmdev->cDev);
-    if (i == pmdev->cDev || ppdevDisplay->pdmwDev == NULL)
-        return FALSE;
+    ASSERT(cDisplays != 0 && cDisplays <= pmdev->cDev);
+    for (i = 0; i < cDisplays; i++)
+    {
+        ASSERT(appdevDisplay[i] != ppdevGlobal);
+        ASSERT(appdevDisplay[i]->pGraphicsDevice != NULL);
+        for (j = 0; j < i; j++)
+            ASSERT(appdevDisplay[j] != appdevDisplay[i]);
+        for (j = 0; j < pmdev->cDev && pmdev->dev[j].ppdev != appdevDisplay[i]; j++)
+            ;
+        ASSERT(j < pmdev->cDev);
+        if (j == pmdev->cDev || appdevDisplay[i]->pdmwDev == NULL)
+            return FALSE;
+    }
 
-    pdmOld = ExAllocatePoolWithTag(PagedPool, ppdevDisplay->pdmwDev->dmSize + ppdevDisplay->pdmwDev->dmDriverExtra, GDITAG_DEVMODE);
-    if (pdmOld == NULL)
+    apdmOld = ExAllocatePoolZero(PagedPool, cDisplays * sizeof(*apdmOld), GDITAG_DEVMODE);
+    if (apdmOld == NULL)
         return FALSE;
-    RtlCopyMemory(pdmOld, ppdevDisplay->pdmwDev, ppdevDisplay->pdmwDev->dmSize + ppdevDisplay->pdmwDev->dmDriverExtra);
+    for (i = 0; i < cDisplays; i++)
+    {
+        PDEVMODEW pdmwDev = appdevDisplay[i]->pdmwDev;
+
+        apdmOld[i] = ExAllocatePoolWithTag(PagedPool, pdmwDev->dmSize + pdmwDev->dmDriverExtra, GDITAG_DEVMODE);
+        if (apdmOld[i] == NULL)
+            goto Cleanup;
+        RtlCopyMemory(apdmOld[i], pdmwDev, pdmwDev->dmSize + pdmwDev->dmDriverExtra);
+    }
 
     /* Drawing to the desktop waits on its device lock until the new desktop surface is in place */
     EngAcquireSemaphore(ppdevGlobal->hsemDevLock);
     EngAcquireSemaphore(ghsemPDEV);
-    if (PDEVOBJ_bSwitchMode(ppdevDisplay, pdm))
+    while (cSwitched < cDisplays && PDEVOBJ_bSwitchMode(appdevDisplay[cSwitched], apdm[cSwitched]))
+        cSwitched++;
+    if (cSwitched == cDisplays)
     {
         ppdevTmp = PDEVOBJ_Create(NULL, (PDEVMODEW)pmdev, 0, LDEV_DEVICE_META);
         if (ppdevTmp != NULL)
@@ -1105,41 +1359,192 @@ PDEVOBJ_bSwitchMultiDisplayMode(
             }
             PDEVOBJ_vRelease(ppdevTmp);
         }
-        if (!bSuccess && !PDEVOBJ_bSwitchMode(ppdevDisplay, pdmOld))
+    }
+    while (!bSuccess && cSwitched > 0)
+    {
+        cSwitched--;
+        if (!PDEVOBJ_bSwitchMode(appdevDisplay[cSwitched], apdmOld[cSwitched]))
         {
             /* FIXME: the display keeps its new mode while the desktop surface keeps the old layout */
-            ERR("Failed to restore the mode of display %p\n", ppdevDisplay);
+            ERR("Failed to restore the mode of display %p\n", appdevDisplay[cSwitched]);
         }
     }
     if (bSuccess)
         PDEVOBJ_vGetDeviceCaps(ppdevGlobal, &GdiHandleTable->DevCaps);
     EngReleaseSemaphore(ghsemPDEV);
     EngReleaseSemaphore(ppdevGlobal->hsemDevLock);
-    ExFreePoolWithTag(pdmOld, GDITAG_DEVMODE);
+
+Cleanup:
+    for (i = 0; i < cDisplays; i++)
+    {
+        if (apdmOld[i] != NULL)
+            ExFreePoolWithTag(apdmOld[i], GDITAG_DEVMODE);
+    }
+    ExFreePoolWithTag(apdmOld, GDITAG_DEVMODE);
     return bSuccess;
 }
 
-NTSTATUS
-NTAPI
-EngpGetPrimaryDisplayNtName(
-    _Out_writes_(cchName) PWSTR pwszName,
-    _In_ SIZE_T cchName)
+static
+BOOL
+PDEVOBJ_bExchangeDisplay(
+    _Inout_ PPDEVOBJ ppdev,
+    _Inout_ PPDEVOBJ ppdev2)
 {
-    PPDEVOBJ ppdevPrimary;
-    NTSTATUS Status = STATUS_NOT_FOUND;
+    PGRAPHICS_DEVICE pGraphicsDevice;
+    DWORD StateFlags, StateFlags2;
 
-    ASSERT(pwszName != NULL);
-    ASSERT(cchName != 0);
-    EngAcquireSemaphoreShared(ghsemPDEV);
-    if (gpmdev && gpmdev->cDev != 0)
+    ASSERT(ppdev->pGraphicsDevice != NULL && ppdev2->pGraphicsDevice != NULL);
+    ASSERT(ppdev->pGraphicsDevice != ppdev2->pGraphicsDevice);
+    StateFlags = ppdev->pGraphicsDevice->StateFlags;
+    StateFlags2 = ppdev2->pGraphicsDevice->StateFlags;
+    PDEVOBJ_vSuspendDirectDraw(ppdev);
+    PDEVOBJ_vSuspendDirectDraw(ppdev2);
+    if (!PDEVOBJ_bDynamicModeChange(ppdev, ppdev2))
     {
-        ppdevPrimary = MultiPrimaryDisplay(gpmdev);
-        ASSERT(ppdevPrimary != NULL);
-        if (ppdevPrimary->pGraphicsDevice && ppdevPrimary->pGraphicsDevice->szNtDeviceName[0] != L'\0')
-            Status = RtlStringCchCopyW(pwszName, cchName, ppdevPrimary->pGraphicsDevice->szNtDeviceName);
+        PDEVOBJ_vResumeDirectDraw(ppdev);
+        PDEVOBJ_vResumeDirectDraw(ppdev2);
+        return FALSE;
+    }
+    PDEVOBJ_vResumeDirectDraw(ppdev);
+    PDEVOBJ_vResumeDirectDraw(ppdev2);
+
+    /* Each graphics device keeps its own state flags and moves with the driver instance it backs */
+    ppdev->pGraphicsDevice->StateFlags = StateFlags;
+    ppdev2->pGraphicsDevice->StateFlags = StateFlags2;
+    SwitchPointer(&ppdev->pGraphicsDevice, &ppdev2->pGraphicsDevice);
+    SwitchPointer(&ppdev->hSpooler, &ppdev2->hSpooler);
+
+    if (ppdev->pEDDgpl)
+    {
+        ppdev->pEDDgpl->hDev = (HDEV)ppdev;
+        ppdev->pEDDgpl->dhpdev = ppdev->dhpdev;
+    }
+    if (ppdev2->pEDDgpl)
+    {
+        ppdev2->pEDDgpl->hDev = (HDEV)ppdev2;
+        ppdev2->pEDDgpl->dhpdev = ppdev2->dhpdev;
+    }
+
+    pGraphicsDevice = ppdev2->pGraphicsDevice;
+    pGraphicsDevice->StateFlags &= ~(DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE);
+    pGraphicsDevice = ppdev->pGraphicsDevice;
+    pGraphicsDevice->StateFlags |= DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE;
+    PDEVOBJ_vGetDeviceCaps(ppdev, &GdiHandleTable->DevCaps);
+    return TRUE;
+}
+
+BOOL
+NTAPI
+PDEVOBJ_bMoveToDisplay(
+    _Inout_ PPDEVOBJ ppdev,
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ PDEVMODEW pdm)
+{
+    PPDEVOBJ ppdevNew;
+    DWORD StateFlags;
+    BOOL bRet = FALSE;
+
+    EngAcquireSemaphore(ppdev->hsemDevLock);
+    EngAcquireSemaphore(ghsemPDEV);
+
+    if (!gppdevDetached)
+    {
+        StateFlags = pGraphicsDevice->StateFlags;
+        /* As for a display that joins, the mode of a PDEV still open is no longer set on the device */
+        ppdevNew = PDEVOBJ_CreateOrReuse(pGraphicsDevice, pdm, 0, LDEV_DEVICE_DISPLAY, FALSE);
+        pGraphicsDevice->StateFlags = StateFlags;
+        if (ppdevNew && PDEVOBJ_bExchangeDisplay(ppdev, ppdevNew))
+        {
+            gppdevDetached = ppdevNew;
+            bRet = TRUE;
+        }
+        else if (ppdevNew)
+        {
+            PDEVOBJ_vRelease(ppdevNew);
+        }
+    }
+
+    EngReleaseSemaphore(ghsemPDEV);
+    EngReleaseSemaphore(ppdev->hsemDevLock);
+    return bRet;
+}
+
+BOOL
+NTAPI
+PDEVOBJ_bReturnToDetachedDisplay(
+    _Inout_ PPDEVOBJ ppdev)
+{
+    PPDEVOBJ ppdevOld = NULL;
+    BOOL bRet = FALSE;
+
+    EngAcquireSemaphore(ppdev->hsemDevLock);
+    EngAcquireSemaphore(ghsemPDEV);
+
+    if (gppdevDetached && PDEVOBJ_bExchangeDisplay(ppdev, gppdevDetached))
+    {
+        ppdevOld = gppdevDetached;
+        gppdevDetached = NULL;
+        bRet = TRUE;
+    }
+
+    EngReleaseSemaphore(ghsemPDEV);
+    EngReleaseSemaphore(ppdev->hsemDevLock);
+
+    if (ppdevOld)
+        PDEVOBJ_vRelease(ppdevOld);
+    return bRet;
+}
+
+BOOL
+NTAPI
+PDEVOBJ_bParkDetachedDisplay(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ PDEVMODEW pdm)
+{
+    PPDEVOBJ ppdevNew;
+    DWORD StateFlags;
+    BOOL bRet = FALSE;
+
+    EngAcquireSemaphore(ghsemPDEV);
+    if (!gppdevDetached)
+    {
+        StateFlags = pGraphicsDevice->StateFlags;
+        ppdevNew = PDEVOBJ_Create(pGraphicsDevice, pdm, 0, LDEV_DEVICE_DISPLAY);
+        pGraphicsDevice->StateFlags = StateFlags;
+        gppdevDetached = ppdevNew;
+        bRet = ppdevNew != NULL;
     }
     EngReleaseSemaphore(ghsemPDEV);
-    return Status;
+    return bRet;
+}
+
+VOID
+NTAPI
+PDEVOBJ_vReleaseDetachedDisplay(VOID)
+{
+    PPDEVOBJ ppdevOld;
+
+    EngAcquireSemaphore(ghsemPDEV);
+    ppdevOld = gppdevDetached;
+    gppdevDetached = NULL;
+    EngReleaseSemaphore(ghsemPDEV);
+
+    if (ppdevOld)
+        PDEVOBJ_vRelease(ppdevOld);
+}
+
+PPDEVOBJ
+NTAPI
+EngpGetDetachedPDEV(VOID)
+{
+    PPDEVOBJ ppdev;
+
+    EngAcquireSemaphoreShared(ghsemPDEV);
+    ppdev = gppdevDetached;
+    if (ppdev)
+        PDEVOBJ_vReference(ppdev);
+    EngReleaseSemaphore(ghsemPDEV);
+    return ppdev;
 }
 
 PPDEVOBJ
@@ -1166,12 +1571,19 @@ EngpGetPDEV(
 
             /* Compare the name */
             RtlInitUnicodeString(&ustrCurrent, pGraphicsDevice->szWinDeviceName);
-            if (RtlEqualUnicodeString(pustrDeviceName, &ustrCurrent, FALSE))
+            if (RtlEqualUnicodeString(pustrDeviceName, &ustrCurrent, TRUE))
             {
                 /* Found! */
                 ppdev = gpmdev->dev[i].ppdev;
                 break;
             }
+        }
+
+        if (!ppdev && gppdevDetached && UserIsLogonProcess(PsGetCurrentProcessId()))
+        {
+            RtlInitUnicodeString(&ustrCurrent, gppdevDetached->pGraphicsDevice->szWinDeviceName);
+            if (RtlEqualUnicodeString(pustrDeviceName, &ustrCurrent, TRUE))
+                ppdev = gppdevDetached;
         }
     }
     else if (gpmdev)
@@ -1317,9 +1729,16 @@ PDEVOBJ_lChangeDisplaySettings(
         if (pmdev->cDev == 1)
         {
             pmdev->ppdevGlobal = pmdev->dev[0].ppdev;
+            if (pmdevOld == NULL && pmdev->ppdevGlobal->pdmwDev != NULL)
+            {
+                pmdev->ppdevGlobal->pdmwDev->dmPosition.x = 0;
+                pmdev->ppdevGlobal->pdmwDev->dmPosition.y = 0;
+            }
         }
         else
         {
+            if (pmdevOld == NULL)
+                PDEVOBJ_vRepairBootLayout(pmdev);
             /* Enable MultiDriver */
             pmdev->ppdevGlobal = PDEVOBJ_Create(NULL, (PDEVMODEW)pmdev, 0, LDEV_DEVICE_META);
             if (!pmdev->ppdevGlobal)
@@ -1387,6 +1806,7 @@ PDEVOBJ_vGetDeviceCaps(
     OUT PDEVCAPS pDevCaps)
 {
     PGDIINFO pGdiInfo = &ppdev->gdiinfo;
+    PGDIINFO pScreenInfo = &MultiScreenDevice(ppdev)->gdiinfo;
 
     pDevCaps->ulVersion = pGdiInfo->ulVersion;
     pDevCaps->ulTechnology = pGdiInfo->ulTechnology;
@@ -1394,8 +1814,8 @@ PDEVOBJ_vGetDeviceCaps(
     pDevCaps->ulVertSizeM = (pGdiInfo->ulVertSize + 500) / 1000;
     pDevCaps->ulHorzSize = pGdiInfo->ulHorzSize;
     pDevCaps->ulVertSize = pGdiInfo->ulVertSize;
-    pDevCaps->ulHorzRes = pGdiInfo->ulHorzRes;
-    pDevCaps->ulVertRes = pGdiInfo->ulVertRes;
+    pDevCaps->ulHorzRes = pScreenInfo->ulHorzRes;
+    pDevCaps->ulVertRes = pScreenInfo->ulVertRes;
     pDevCaps->ulBitsPixel = pGdiInfo->cBitsPixel;
     if (pDevCaps->ulBitsPixel == 15) pDevCaps->ulBitsPixel = 16;
     pDevCaps->ulPlanes = pGdiInfo->cPlanes;
@@ -1422,8 +1842,8 @@ PDEVOBJ_vGetDeviceCaps(
     if (pGdiInfo->ulTechnology != DT_PLOTTER)
         pDevCaps->ulTextCaps |= TC_VA_ABLE;
     pDevCaps->ulVRefresh = pGdiInfo->ulVRefresh;
-    pDevCaps->ulDesktopHorzRes = pGdiInfo->ulHorzRes;
-    pDevCaps->ulDesktopVertRes = pGdiInfo->ulVertRes;
+    pDevCaps->ulDesktopHorzRes = pScreenInfo->ulHorzRes;
+    pDevCaps->ulDesktopVertRes = pScreenInfo->ulVertRes;
     pDevCaps->ulBltAlignment = pGdiInfo->ulBltAlignment;
     pDevCaps->ulPanningHorzRes = pGdiInfo->ulPanningHorzRes;
     pDevCaps->ulPanningVertRes = pGdiInfo->ulPanningVertRes;
@@ -1586,10 +2006,10 @@ NtGdiGetDeviceCaps(
             return devcaps.ulColorRes;
 
         case DESKTOPVERTRES:
-            return devcaps.ulVertRes;
+            return devcaps.ulDesktopVertRes;
 
         case DESKTOPHORZRES:
-            return devcaps.ulHorzRes;
+            return devcaps.ulDesktopHorzRes;
 
         case BLTALIGNMENT:
             return devcaps.ulBltAlignment;
@@ -1733,4 +2153,20 @@ PDEVOBJ_sizl(PPDEVOBJ ppdev, PSIZEL psizl)
         psizl->cy = ppdev->gdiinfo.ulVertRes;
     }
     return psizl;
+}
+
+VOID
+NTAPI
+PDEVOBJ_vGetDeviceSize(
+    _In_ PPDEVOBJ ppdev,
+    _Out_ PSIZEL pszlPixel,
+    _Out_ PSIZEL pszlMm)
+{
+    /* Every mode change exchanges gdiinfo under this lock, and nobody locks a DC while holding it */
+    EngAcquireSemaphore(ppdev->hsemPointer);
+    pszlPixel->cx = ppdev->gdiinfo.ulHorzRes;
+    pszlPixel->cy = ppdev->gdiinfo.ulVertRes;
+    pszlMm->cx = ppdev->gdiinfo.ulHorzSize;
+    pszlMm->cy = ppdev->gdiinfo.ulVertSize;
+    EngReleaseSemaphore(ppdev->hsemPointer);
 }

@@ -1059,6 +1059,13 @@ static BOOL IcuIsInvariant(UChar Char)
     return Char < 0x7f && strchr("!#$@[\\]^`{|}~", (char)Char) == NULL;
 }
 
+void U_EXPORT2 u_getVersion(uint8_t VersionArray[4])
+{
+    static const uint8_t Version[4] = { ICU_VERSION_BYTES };
+
+    memcpy(VersionArray, Version, sizeof(Version));
+}
+
 void U_EXPORT2 u_charsToUChars(const char *Source, UChar *Target, int32_t Length)
 {
     int32_t i;

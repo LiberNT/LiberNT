@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include <ntwmi.h>
+
 extern POBJECT_TYPE WmipGuidObjectType;
 
 extern GENERIC_MAPPING WmipGenericMapping;
@@ -73,6 +75,10 @@ EtwpTraceHandleFromLoggerId(
 NTSTATUS
 NTAPI
 EtwpInitializeRegistrations(VOID);
+
+NTSTATUS
+NTAPI
+EtwpInitializeConsumers(VOID);
 
 NTSTATUS
 NTAPI
@@ -180,6 +186,11 @@ NTAPI
 WmipIsDataBlockRegistered(
     _In_ LPCGUID Guid);
 
+ULONG
+EtwpCollectKernelProviderGuids(
+    _Out_writes_opt_(Capacity) GUID *Guids,
+    _In_ ULONG Capacity);
+
 NTSTATUS
 EtwpEnumTraceGuidList(
     _In_reads_bytes_opt_(InBufferLen) PVOID InBuffer,
@@ -202,6 +213,72 @@ EtwpGetTraceGuidInfo(
     _In_ ULONG OutBufferLen,
     _Out_opt_ PULONG ReturnSize,
     _In_ KPROCESSOR_MODE PreviousMode);
+
+VOID
+EtwpInitializeEnable(VOID);
+
+ULONG
+EtwpLookupEnables(
+    _In_ LPCGUID ProviderId,
+    _Out_writes_to_(Capacity, return) PETW_SESSION_ENABLE Sessions,
+    _In_ ULONG Capacity);
+
+VOID
+EtwpNotifyRegistrations(
+    _In_ LPCGUID Guid,
+    _In_ ULONG ControlCode,
+    _In_ const ETW_SESSION_ENABLE *Session);
+
+NTSTATUS
+EtwpQueryRegistrationState(
+    _In_reads_bytes_opt_(InBufferLen) PVOID InBuffer,
+    _In_ ULONG InBufferLen,
+    _Out_writes_bytes_opt_(OutBufferLen) PVOID OutBuffer,
+    _In_ ULONG OutBufferLen,
+    _Out_opt_ PULONG ReturnSize,
+    _In_ KPROCESSOR_MODE PreviousMode);
+
+NTSTATUS
+EtwpAckRegistrationState(
+    _In_reads_bytes_opt_(InBufferLen) PVOID InBuffer,
+    _In_ ULONG InBufferLen,
+    _In_ KPROCESSOR_MODE PreviousMode);
+
+NTSTATUS
+EtwpWaitForRegistrations(
+    _In_ LPCGUID Guid,
+    _In_ ULONG Timeout,
+    _In_ KPROCESSOR_MODE PreviousMode);
+
+NTSTATUS
+EtwpEnableGuid(
+    _In_reads_bytes_opt_(InBufferLen) PVOID InBuffer,
+    _In_ ULONG InBufferLen,
+    _In_ KPROCESSOR_MODE PreviousMode);
+
+NTSTATUS
+EtwpSetPeriodicCapture(
+    _In_reads_bytes_opt_(InBufferLen) PVOID InBuffer,
+    _In_ ULONG InBufferLen,
+    _In_ KPROCESSOR_MODE PreviousMode);
+
+NTSTATUS
+EtwpQueryProfileSources(
+    _Out_writes_bytes_opt_(OutBufferLen) PVOID OutBuffer,
+    _In_ ULONG OutBufferLen,
+    _Out_opt_ PULONG ReturnSize,
+    _In_ KPROCESSOR_MODE PreviousMode);
+
+NTSTATUS
+EtwpTraceEventRecord(
+    _In_opt_ HANDLE TraceHandle,
+    _In_ ULONG InfoSize,
+    _In_ PVOID Info,
+    _In_ KPROCESSOR_MODE PreviousMode);
+
+VOID
+EtwpLoggerStopped(
+    _In_ ULONG LoggerId);
 
 NTSTATUS
 EtwpRegisterGuid(

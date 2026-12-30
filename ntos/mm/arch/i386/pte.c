@@ -205,6 +205,12 @@ MiArchPteSetAccessed(MI_PTE Pte, BOOLEAN Accessed)
 }
 
 BOOLEAN
+MiArchPteMayBeCached(_In_ MI_PTE Pte)
+{
+    return MiArchPteIsAccessed(Pte);
+}
+
+BOOLEAN
 MiArchPteNeedsBreak(MI_PTE Old, MI_PTE New)
 {
     UNREFERENCED_PARAMETER(Old);

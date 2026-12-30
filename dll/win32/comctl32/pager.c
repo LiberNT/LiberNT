@@ -307,7 +307,11 @@ PAGER_GetScrollRange(PAGER_INFO* infoPtr, BOOL calc_size)
     return scrollRange;
 }
 
+#ifdef __LIBERNT__
+static BOOL
+#else
 static void
+#endif
 PAGER_UpdateBtns(PAGER_INFO *infoPtr, INT scrollRange, BOOL hideGrayBtns)
 {
     BOOL resizeClient;
@@ -364,11 +368,30 @@ PAGER_UpdateBtns(PAGER_INFO *infoPtr, INT scrollRange, BOOL hideGrayBtns)
                   (oldBRbtnState != infoPtr->BRbtnState);
     if (repaintBtns)
         SendMessageW(infoPtr->hwndSelf, WM_NCPAINT, 0, 0);
+#ifdef __LIBERNT__
+    return resizeClient;
+#endif
 }
 
 static LRESULT
 PAGER_SetPos(PAGER_INFO* infoPtr, INT newPos, BOOL fromBtnPress, BOOL calc_size)
 {
+#ifdef __LIBERNT__
+    INT scrollRange = PAGER_GetScrollRange(infoPtr, FALSE);
+    INT oldPos = infoPtr->nPos;
+
+    if (fromBtnPress)
+    {
+        if ((scrollRange <= 0) || (newPos < 0))
+            infoPtr->nPos = 0;
+        else if (newPos > scrollRange)
+            infoPtr->nPos = scrollRange;
+        else
+            infoPtr->nPos = newPos;
+    }
+    else
+        infoPtr->nPos = (newPos < 0) ? 0 : newPos;
+#else
     INT scrollRange = PAGER_GetScrollRange(infoPtr, calc_size);
     INT oldPos = infoPtr->nPos;
 
@@ -378,13 +401,22 @@ PAGER_SetPos(PAGER_INFO* infoPtr, INT newPos, BOOL fromBtnPress, BOOL calc_size)
         infoPtr->nPos = scrollRange;
     else
         infoPtr->nPos = newPos;
+#endif
 
     TRACE("[%p] pos=%d, oldpos=%d\n", infoPtr->hwndSelf, infoPtr->nPos, oldPos);
 
     if (infoPtr->nPos != oldPos)
     {
         /* gray and restore btns, and if from WM_SETPOS, hide the gray btns */
+#ifdef __LIBERNT__
+        BOOL resized = PAGER_UpdateBtns(infoPtr, scrollRange, !fromBtnPress);
+        if (calc_size && !resized)
+            SetWindowPos(infoPtr->hwndSelf, 0, 0, 0, 0, 0,
+                         SWP_FRAMECHANGED | SWP_NOSIZE | SWP_NOMOVE |
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+#else
         PAGER_UpdateBtns(infoPtr, scrollRange, !fromBtnPress);
+#endif
         PAGER_PositionChildWnd(infoPtr);
     }
 
@@ -415,7 +447,11 @@ PAGER_RecalcSize(PAGER_INFO *infoPtr)
         if (scrollRange <= 0)
         {
             infoPtr->nPos = -1;
+#ifdef __LIBERNT__
+            PAGER_SetPos(infoPtr, 0, FALSE, FALSE);
+#else
             PAGER_SetPos(infoPtr, 0, FALSE, TRUE);
+#endif
         }
         else
             PAGER_PositionChildWnd(infoPtr);
@@ -1007,6 +1043,9 @@ PAGER_StyleChanged(PAGER_INFO *infoPtr, WPARAM wStyleType, const STYLESTRUCT *lp
     {
         PAGER_RecalcSize(infoPtr);
     }
+#ifdef __LIBERNT__
+    RedrawWindow(infoPtr->hwndSelf, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME);
+#endif
 
     return 0;
 }
@@ -1156,7 +1195,7 @@ PAGER_Register (void)
     wndClass.cbWndExtra    = sizeof(PAGER_INFO *);
     wndClass.hCursor       = LoadCursorW (0, (LPWSTR)IDC_ARROW);
     wndClass.hbrBackground = (HBRUSH)(COLOR_BTNFACE+1);
-#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION == 6
+#if defined(__LIBERNT__) && __WINE_COMCTL32_VERSION == 6
     /* Explorer owns a private class with the same name.  Keep the common
        control associated with this module so lazy v6 registration does not
        mistake Explorer's class for an existing registration. */

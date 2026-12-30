@@ -251,7 +251,6 @@ KeInitializeProcess(
     Process->QuantumReset = 6;
     KiProcessThreadSeed(Process) = 0;
     KiProcessIdealNode(Process) = 0;
-    Process->State = ProcessInMemory;
     Process->StackCount = 0;
     Process->ProcessFlags = 0;
     Process->AutoAlignment = Enable;
@@ -261,6 +260,7 @@ KeInitializeProcess(
     Process->CycleTime = 0;
     Process->ContextSwitches = 0;
     Process->FreezeCount = 0;
+    KiArchInitializeProcess(Process);
 
     KPROCESS_DTB0(Process) = DirectoryTableBase[0];
     KPROCESS_DTB1(Process) = DirectoryTableBase[1];
@@ -320,7 +320,7 @@ KeSetProcess(
     else
     {
         Thread = KeGetCurrentThread();
-        Thread->WaitNext = TRUE;
+        KiSetThreadMiscFlag(Thread, KTHREAD_WAIT_NEXT_BIT);
         Thread->WaitIrql = OldIrql;
     }
 
@@ -500,11 +500,16 @@ KeSetDisableBoostProcess(
     PLIST_ENTRY Entry;
 
     ASSERT_PROCESS(Process);
+    ASSERT((Disable == FALSE) || (Disable == TRUE));
 
     KiAcquireProcessLockRaiseToSynch(Process, &ProcessLock);
 
-    Previous = (BOOLEAN)Process->DisableBoost;
-    Process->DisableBoost = Disable;
+    Previous = (BOOLEAN)(Process->DisableBoost != 0);
+    if (Disable)
+        InterlockedOr(&Process->ProcessFlags, 1 << KPSF_DISABLE_BOOST_BIT);
+    else
+        InterlockedAnd(&Process->ProcessFlags, ~(1 << KPSF_DISABLE_BOOST_BIT));
+    ASSERT((BOOLEAN)(Process->DisableBoost != 0) == Disable);
 
     for (Entry = Process->ThreadListHead.Flink;
          Entry != &Process->ThreadListHead;
@@ -532,8 +537,11 @@ KeSetAutoAlignmentProcess(
 
     ASSERT_PROCESS(Process);
 
-    Previous = (BOOLEAN)Process->AutoAlignment;
-    Process->AutoAlignment = Enable;
+    Previous = (BOOLEAN)(Process->AutoAlignment != 0);
+    if (Enable)
+        InterlockedOr(&Process->ProcessFlags, 1 << KPSF_AUTO_ALIGNMENT_BIT);
+    else
+        InterlockedAnd(&Process->ProcessFlags, ~(1 << KPSF_AUTO_ALIGNMENT_BIT));
 
     return Previous;
 }
@@ -552,8 +560,11 @@ KeSetCheckStackExtentsProcess(
 
     ASSERT_PROCESS(Process);
 
-    Previous = (BOOLEAN)Process->CheckStackExtents;
-    Process->CheckStackExtents = Enable;
+    Previous = (BOOLEAN)(Process->CheckStackExtents != 0);
+    if (Enable)
+        InterlockedOr(&Process->ProcessFlags, 1 << KPSF_CHECK_STACK_EXTENTS_BIT);
+    else
+        InterlockedAnd(&Process->ProcessFlags, ~(1 << KPSF_CHECK_STACK_EXTENTS_BIT));
 
     return Previous;
 }
@@ -957,6 +968,106 @@ KiExpandInitialProcessAffinities(VOID)
 
     KiReleaseFlagLock(&KiProcessListLock);
     KiExitDispatcher(OldIrql);
+}
+
+typedef struct _KI_FLUSH_WRITE_BUFFERS
+{
+    volatile LONG Pending;
+    KDPC Dpc[ANYSIZE_ARRAY];
+} KI_FLUSH_WRITE_BUFFERS, *PKI_FLUSH_WRITE_BUFFERS;
+
+static
+VOID
+NTAPI
+KiFlushWriteBuffersDpc(
+    _In_ PKDPC Dpc,
+    _In_opt_ PVOID DeferredContext,
+    _In_opt_ PVOID SystemArgument1,
+    _In_opt_ PVOID SystemArgument2)
+{
+    PKI_FLUSH_WRITE_BUFFERS Flush = DeferredContext;
+
+    UNREFERENCED_PARAMETER(Dpc);
+    UNREFERENCED_PARAMETER(SystemArgument1);
+    UNREFERENCED_PARAMETER(SystemArgument2);
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(Flush->Pending > 0);
+
+    KeFlushWriteBuffer();
+    InterlockedDecrement(&Flush->Pending);
+}
+
+static
+ULONG_PTR
+NTAPI
+KiFlushWriteBuffersIpi(
+    _In_ ULONG_PTR Argument)
+{
+    UNREFERENCED_PARAMETER(Argument);
+    KeFlushWriteBuffer();
+    return 0;
+}
+
+VOID
+NTAPI
+KeFlushProcessWriteBuffers(VOID)
+{
+    PKPROCESS Process = KeGetCurrentThread()->ApcState.Process;
+    PKI_FLUSH_WRITE_BUFFERS Flush;
+    PROCESSOR_NUMBER Target;
+    ULONG Capacity = KeProcessorCount;
+    ULONG Current, Index, First = 0, Queued = 0;
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(Capacity != 0);
+
+    Flush = ExAllocatePoolWithTag(NonPagedPoolNx,
+                                  FIELD_OFFSET(KI_FLUSH_WRITE_BUFFERS, Dpc[Capacity]),
+                                  'bwFK');
+    if (Flush == NULL)
+    {
+        KeIpiGenericCall(KiFlushWriteBuffersIpi, 0);
+        return;
+    }
+    Flush->Pending = 0;
+
+    KeFlushWriteBuffer();
+    OldIrql = KeRaiseIrqlToDpcLevel();
+    Current = KeGetCurrentPrcb()->Number;
+    while (KiFindProcessorInSet(KiProcessActiveProcessors(Process), First, &Index))
+    {
+        First = Index + 1;
+        if (Index == Current)
+            continue;
+        ASSERT(Index < Capacity);
+        if ((Index >= Capacity) || !NT_SUCCESS(KeGetProcessorNumberFromIndex(Index, &Target)))
+            continue;
+
+        KeInitializeDpc(&Flush->Dpc[Queued], KiFlushWriteBuffersDpc, Flush);
+        KeSetImportanceDpc(&Flush->Dpc[Queued], HighImportance);
+        if (!NT_SUCCESS(KeSetTargetProcessorDpcEx(&Flush->Dpc[Queued], &Target)))
+        {
+            ASSERT(FALSE);
+            continue;
+        }
+        InterlockedIncrement(&Flush->Pending);
+        if (!KeInsertQueueDpc(&Flush->Dpc[Queued], NULL, NULL))
+        {
+            ASSERT(FALSE);
+            InterlockedDecrement(&Flush->Pending);
+            continue;
+        }
+        Queued++;
+    }
+    KeLowerIrql(OldIrql);
+
+    while (ReadNoFence(&Flush->Pending) != 0)
+        YieldProcessor();
+    KeFlushWriteBuffer();
+
+    ASSERT(Queued <= Capacity);
+    ExFreePoolWithTag(Flush, 'bwFK');
 }
 
 /* EOF */

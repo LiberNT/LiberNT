@@ -1,0 +1,8 @@
+#pragma once
+
+#define IDR_LINKEDOM 100
+#define IDR_BOOTSTRAP 101
+#define IDR_IELAYOUT 102
+#define IDD_PROMPT 200
+#define IDC_PROMPT_TEXT 201
+#define IDC_PROMPT_EDIT 202

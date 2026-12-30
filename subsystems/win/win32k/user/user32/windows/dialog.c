@@ -36,6 +36,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(user32);
 
 #define DF_END  0x0001
 #define DF_ANSIDLGPROC 0x0002
+#define DF_WAITING 0x0004
 #define DF_DIALOGACTIVE 0x4000 // ReactOS
 #define GETDLGINFO(hwnd) DIALOG_get_info(hwnd, FALSE)
 #define GET_WORD(ptr)  (*(WORD *)(ptr))
@@ -536,14 +537,15 @@ static BOOL DIALOG_IsAccelerator( HWND hwnd, HWND hwndDlg, WPARAM wParam )
   * The messages that IsDialogMessage sends may not go to the dialog
   * calling IsDialogMessage if that dialog is a child, and it has the
   * WS_EX_CONTROLPARENT style set.
-  * We propagate up until we hit one that does not have WS_EX_CONTROLPARENT, or
-  * whose parent is not a dialog.
+  * We propagate up until we hit one that does not have WS_EX_CONTROLPARENT, is
+  * not a child window, or whose parent is not a dialog.
   *
   * This is undocumented behaviour.
   */
 static HWND DIALOG_FindMsgDestination( HWND hwndDlg )
 {
-    while (GetWindowLongA(hwndDlg, GWL_EXSTYLE) & WS_EX_CONTROLPARENT)
+    while ((GetWindowLongA(hwndDlg, GWL_EXSTYLE) & WS_EX_CONTROLPARENT) &&
+           (GetWindowLongA(hwndDlg, GWL_STYLE) & WS_CHILD))
     {
 #ifndef WOW64_I386_RUNTIME
         PWND pWnd;
@@ -606,6 +608,8 @@ INT DIALOG_DoDialogBox( HWND hwnd, HWND owner )
         {
             if (!PeekMessageW( &msg, 0, 0, 0, PM_REMOVE ))
             {
+                if (!IsWindow( hwnd )) return 0;
+                dlgInfo->flags |= DF_WAITING;
                 if (bFirstEmpty)
                 {
                     /* ShowWindow the first time the queue goes empty */
@@ -619,6 +623,7 @@ INT DIALOG_DoDialogBox( HWND hwnd, HWND owner )
                     SendMessageW( owner, WM_ENTERIDLE, MSGF_DIALOGBOX, (LPARAM)hwnd );
                 }
                 GetMessageW( &msg, 0, 0, 0 );
+                if (IsWindow( hwnd )) dlgInfo->flags &= ~DF_WAITING;
             }
 
             if (msg.message == WM_QUIT)
@@ -912,10 +917,17 @@ static HWND DIALOG_CreateIndirect( HINSTANCE hInst, LPCVOID dlgTemplate,
             /* We convert the size to pixels and then make it -ve.  This works
              * for both +ve and -ve template.pointSize */
             int pixels = MulDiv(template.pointSize, GetDeviceCaps(dc , LOGPIXELSY), 72);
+            LPCWSTR faceName = template.faceName;
+
+            if (template.dialogEx && (template.style & DS_SHELLFONT) == DS_SHELLFONT &&
+                !lstrcmpiW(faceName, L"MS Shell Dlg"))
+            {
+                faceName = L"MS Shell Dlg 2";
+            }
             hUserFont = CreateFontW( -pixels, 0, 0, 0, template.weight,
                                               template.italic, FALSE, FALSE, DEFAULT_CHARSET, 0, 0,
                                               PROOF_QUALITY, FF_DONTCARE,
-                                              template.faceName );
+                                              faceName );
         }
 
         if (hUserFont)
@@ -1280,7 +1292,7 @@ static BOOL DEFDLG_SetDefButton( HWND hwndDlg, DIALOGINFO *dlgInfo, HWND hwndNew
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void DEFDLG_Reposition(HWND hwnd)
 {
     HMONITOR hMon;
@@ -1358,6 +1370,7 @@ static LRESULT DEFDLG_Proc( HWND hwnd, UINT msg, WPARAM wParam,
             {
                 if (dlgInfo->hUserFont) DeleteObject( dlgInfo->hUserFont );
                 if (dlgInfo->hMenu) DestroyMenu( dlgInfo->hMenu );
+                if (dlgInfo->flags & DF_WAITING) PostThreadMessageW( GetCurrentThreadId(), WM_NULL, 0, 0 );
                 HeapFree( GetProcessHeap(), 0, dlgInfo );
                 NtUserSetThreadState(0,DF_DIALOGACTIVE);
                 NtUserxSetDialogPointer( hwnd, 0 );
@@ -1401,7 +1414,7 @@ static LRESULT DEFDLG_Proc( HWND hwnd, UINT msg, WPARAM wParam,
             }
             return 0;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case DM_REPOSITION:
             DEFDLG_Reposition(hwnd);
             return 0;
@@ -1816,29 +1829,65 @@ CreateDialogParamW(
 /*
  * @implemented
  */
-LRESULT
-WINAPI
-DefDlgProcA(
+static LRESULT
+DefDlgProcInt(
   HWND hDlg,
   UINT Msg,
   WPARAM wParam,
-  LPARAM lParam)
+  LPARAM lParam,
+  BOOL Ansi)
 {
     DIALOGINFO *dlgInfo;
     WNDPROC dlgproc;
     BOOL result = FALSE;
+    BOOL Hook, msgOverride = FALSE;
+    LRESULT Result = 0;
+    DWORD Data = 0;
+
+    LoadUserApiHook();
+
+    Hook = BeginIfHookedUserApiHook();
+    if (Hook)
+    {
+        msgOverride = IsMsgOverride(Msg, &guah.DlgProcArray);
+        if (!msgOverride)
+        {
+            EndUserApiHook();
+        }
+        else
+        {
+            BOOL PreResult = FALSE;
+
+            _SEH2_TRY
+            {
+                PreResult = guah.PreDefDlgProc(hDlg, Msg, wParam, lParam, (ULONG_PTR)&Result, &Data);
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                ERR("Got exception in hooked PreDefDlgProc\n");
+            }
+            _SEH2_END;
+
+            if (PreResult)
+            {
+                EndUserApiHook();
+                return Result;
+            }
+        }
+    }
 
     /* Perform DIALOGINFO initialization if not done */
-    if(!(dlgInfo = DIALOG_get_info( hDlg, TRUE ))) return 0; //// REACTOS : Always TRUE! See RealGetWindowClass.
+    if(!(dlgInfo = DIALOG_get_info( hDlg, TRUE ))) //// REACTOS : Always TRUE! See RealGetWindowClass.
+        goto finish;
 
     SetWindowLongPtrW( hDlg, DWLP_MSGRESULT, 0 );
 
     if ((dlgproc = (WNDPROC)IntGetWindowLong( hDlg, DWLP_DLGPROC, sizeof(LONG_PTR), !(dlgInfo->flags & DF_ANSIDLGPROC) )))
     {
         /* Call dialog procedure */
-        result = CallWindowProcA( dlgproc, hDlg, Msg, wParam, lParam );
+        result = Ansi ? CallWindowProcA( dlgproc, hDlg, Msg, wParam, lParam )
+                      : CallWindowProcW( dlgproc, hDlg, Msg, wParam, lParam );
     }
-
     if (!result && IsWindow(hDlg))
     {
         /* callback didn't process this message */
@@ -1851,7 +1900,7 @@ DefDlgProcA(
             case WM_SETFOCUS:
             case DM_SETDEFID:
             case DM_GETDEFID:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             case DM_REPOSITION:
 #endif
             case WM_NEXTDLGCTL:
@@ -1861,7 +1910,8 @@ DefDlgProcA(
             case WM_ENTERMENULOOP:
             case WM_LBUTTONDOWN:
             case WM_NCLBUTTONDOWN:
-                 return DEFDLG_Proc( hDlg, Msg, wParam, lParam, dlgInfo );
+                 Result = DEFDLG_Proc( hDlg, Msg, wParam, lParam, dlgInfo );
+                 goto finish;
             case WM_INITDIALOG:
             case WM_VKEYTOITEM:
             case WM_COMPAREITEM:
@@ -1869,10 +1919,42 @@ DefDlgProcA(
                  break;
 
             default:
-                 return DefWindowProcA( hDlg, Msg, wParam, lParam );
+                 Result = Ansi ? DefWindowProcA( hDlg, Msg, wParam, lParam )
+                               : DefWindowProcW( hDlg, Msg, wParam, lParam );
+                 goto finish;
         }
     }
-    return DEFDLG_Epilog(hDlg, Msg, wParam, lParam, result, TRUE);
+    Result = DEFDLG_Epilog(hDlg, Msg, wParam, lParam, result, Ansi);
+
+finish:
+    if (Hook && msgOverride)
+    {
+        _SEH2_TRY
+        {
+            guah.PostDefDlgProc(hDlg, Msg, wParam, lParam, (ULONG_PTR)&Result, &Data);
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            ERR("Got exception in hooked PostDefDlgProc\n");
+        }
+        _SEH2_END;
+        EndUserApiHook();
+    }
+    return Result;
+}
+
+/*
+ * @implemented
+ */
+LRESULT
+WINAPI
+DefDlgProcA(
+  HWND hDlg,
+  UINT Msg,
+  WPARAM wParam,
+  LPARAM lParam)
+{
+    return DefDlgProcInt(hDlg, Msg, wParam, lParam, TRUE);
 }
 
 
@@ -1887,54 +1969,7 @@ DefDlgProcW(
   WPARAM wParam,
   LPARAM lParam)
 {
-    DIALOGINFO *dlgInfo;
-    WNDPROC dlgproc;
-    BOOL result = FALSE;
-
-    /* Perform DIALOGINFO initialization if not done */
-    if(!(dlgInfo = DIALOG_get_info( hDlg, TRUE ))) return 0; //// REACTOS : Always TRUE! See RealGetWindowClass.
-
-    SetWindowLongPtrW( hDlg, DWLP_MSGRESULT, 0 );
-
-    if ((dlgproc = (WNDPROC)IntGetWindowLong( hDlg, DWLP_DLGPROC, sizeof(LONG_PTR), !(dlgInfo->flags & DF_ANSIDLGPROC) )))
-    {
-        /* Call dialog procedure */
-        result = CallWindowProcW( dlgproc, hDlg, Msg, wParam, lParam );
-    }
-    if (!result && IsWindow(hDlg))
-    {
-        /* callback didn't process this message */
-
-        switch(Msg)
-        {
-            case WM_ERASEBKGND:
-            case WM_SHOWWINDOW:
-            case WM_ACTIVATE:
-            case WM_SETFOCUS:
-            case DM_SETDEFID:
-            case DM_GETDEFID:
-#ifdef __REACTOS__
-            case DM_REPOSITION:
-#endif
-            case WM_NEXTDLGCTL:
-            case WM_GETFONT:
-            case WM_CLOSE:
-            case WM_NCDESTROY:
-            case WM_ENTERMENULOOP:
-            case WM_LBUTTONDOWN:
-            case WM_NCLBUTTONDOWN:
-                 return DEFDLG_Proc( hDlg, Msg, wParam, lParam, dlgInfo );
-            case WM_INITDIALOG:
-            case WM_VKEYTOITEM:
-            case WM_COMPAREITEM:
-            case WM_CHARTOITEM:
-                 break;
-
-            default:
-                 return DefWindowProcW( hDlg, Msg, wParam, lParam );
-        }
-    }
-    return DEFDLG_Epilog(hDlg, Msg, wParam, lParam, result, FALSE);
+    return DefDlgProcInt(hDlg, Msg, wParam, lParam, FALSE);
 }
 
 

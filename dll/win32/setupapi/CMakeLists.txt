@@ -13,13 +13,18 @@ add_definitions(
 spec2def(setupapi.dll setupapi.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
+    addprop.c
+    classprop.c
     devclass.c
     devinst.c
+    devstate.c
+    devrecord.c
     dialog.c
     dirid.c
     diskspace.c
     driver.c
     drvstore.c
+    infusers.c
     install.c
     interface.c
     misc.c
@@ -29,7 +34,8 @@ list(APPEND SOURCE
     setupcab.c
     stringtable.c
     srclist.c
-    stubs.c)
+    stubs.c
+    textlog.c)
 
 list(APPEND PCH_SKIP_SOURCE
     ${CMAKE_CURRENT_BINARY_DIR}/setupapi_stubs.c)

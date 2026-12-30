@@ -44,6 +44,8 @@
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x104, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_D3DKMT_PRESENT \
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x141, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define IOCTL_D3DKMT_ESCAPE \
+    CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x170, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_D3DKMT_MAPGPUVIRTUALADDRESS \
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x182, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_D3DKMT_CHECKVIDPNEXCLUSIVEOWNERSHIP \
@@ -73,11 +75,7 @@ C_ASSERT(FIELD_OFFSET(RXGK_SETCOMPOSITORSOURCEOWNER_PACKET, Generation) == 40);
  */
 PFILE_OBJECT   g_DxgkrnlFileObject   = NULL;
 PDEVICE_OBJECT g_DxgkrnlDeviceObject = NULL;
-#if defined(REACTOS_GRAPHICS_DRIVER_MODEL_XPDM)
-static NTSTATUS g_WddmBridgeStatus = STATUS_NOT_SUPPORTED;
-#else
 static NTSTATUS g_WddmBridgeStatus = STATUS_DEVICE_NOT_CONNECTED;
-#endif
 static REACTOS_WIN32K_DXGKRNL_INTERFACE g_DxgkrnlInterface;
 static BOOLEAN g_DxgkrnlInterfaceValid = FALSE;
 static ULONG g_DxgkrnlInterfaceVersion = 0;
@@ -330,13 +328,27 @@ WddmBridgeUnboundService(
     return Services[ArgumentCount];
 }
 
+/* win32k serves these itself; a graphics kernel exports none of them */
+static const PCSTR WddmBridgeWin32kServices[] =
+{
+    "NtGdiDdDDICreateDCFromMemory",
+    "NtGdiDdDDIDestroyDCFromMemory",
+    "NtGdiDdDDIGetPresentQueueEvent",
+    "NtGdiDdDDISharedPrimaryLockNotification",
+    "NtGdiDdDDISharedPrimaryUnLockNotification",
+};
+
 static BOOLEAN
 WddmBridgeIsProviderService(
     _In_z_ PCSTR Name)
 {
-    /* The memory DC services are GDI's own on Windows as well */
-    if (strcmp(Name, "NtGdiDdDDICreateDCFromMemory") == 0 || strcmp(Name, "NtGdiDdDDIDestroyDCFromMemory") == 0)
-        return FALSE;
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(WddmBridgeWin32kServices); Index++)
+    {
+        if (strcmp(Name, WddmBridgeWin32kServices[Index]) == 0)
+            return FALSE;
+    }
     return strncmp(Name, "NtGdiDdDDI", 10) == 0 || strncmp(Name, "NtDxgk", 6) == 0;
 }
 
@@ -786,7 +798,10 @@ WddmBridgeInit(VOID)
     {
         DPRINT1("WddmBridgeInit: interface exchange failed with 0x%08lX\n", Status);
         if (Status == STATUS_INVALID_DEVICE_REQUEST)
+        {
             WddmBridgeBindProviderServices(FileObject, DeviceObject);
+            WddmHandOverInit(DeviceObject);
+        }
         ObDereferenceObject(FileObject);
         g_WddmBridgeStatus = Status;
         WddmBridgeReleaseLock();
@@ -896,6 +911,33 @@ WddmBridgeValidateSharedResourceOwner(
     Packet.AdapterLuidHighPart = AdapterLuid->HighPart;
     return WddmBridgeSendIoctl(IOCTL_RXGK_VALIDATESHAREDRESOURCEOWNER,
                                &Packet, sizeof(Packet), NULL, 0);
+}
+
+NTSTATUS
+WddmBridgeResolveSharedResourceNtHandle(
+    _In_ HANDLE NtHandle,
+    _Out_ PULONG GlobalShare)
+{
+    RXGK_RESOLVESHAREDRESOURCENTHANDLE_PACKET Packet;
+    ULONG_PTR Information = 0;
+    NTSTATUS Status;
+
+    ASSERT(GlobalShare != NULL);
+    *GlobalShare = 0;
+    if (NtHandle == NULL)
+        return STATUS_INVALID_HANDLE;
+    RtlZeroMemory(&Packet, sizeof(Packet));
+    Packet.Size = RXGK_RESOLVESHAREDRESOURCENTHANDLE_PACKET_V1_SIZE;
+    Packet.Version = RXGK_WDDM_PACKET_VERSION_1;
+    Packet.NtHandle = (ULONGLONG)(ULONG_PTR)NtHandle;
+    Status = WddmBridgeSendIoctlWithInformation(IOCTL_RXGK_RESOLVESHAREDRESOURCENTHANDLE,
+                                                &Packet, sizeof(Packet), &Packet, sizeof(Packet), &Information);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Information != sizeof(Packet) || Packet.GlobalShareHandle == 0)
+        return STATUS_INVALID_HANDLE;
+    *GlobalShare = Packet.GlobalShareHandle;
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS
@@ -1052,6 +1094,9 @@ WddmBridgeIsExpectedControlStatus(
      * reservation.  The caller reports a conflict only if retries fail. */
     if (IoControlCode == IOCTL_D3DKMT_MAPGPUVIRTUALADDRESS &&
         Status == STATUS_CONFLICTING_ADDRESSES)
+        return TRUE;
+    /* A driver-private escape fails with the driver's own answer, which its caller handles */
+    if (IoControlCode == IOCTL_D3DKMT_ESCAPE)
         return TRUE;
     if (IoControlCode == IOCTL_D3DKMT_PUBLIC_OPERATION && (Status == STATUS_INVALID_HANDLE || Status == STATUS_INVALID_PARAMETER || Status == STATUS_GRAPHICS_VAIL_STATE_CHANGED))
         return TRUE;

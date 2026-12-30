@@ -281,7 +281,12 @@ START_TEST(PoSetSystemState)
     NTSTATUS Status;
 
     DisplayHandle = Watch(&GUID_CONSOLE_DISPLAY_STATE, &DisplayWatch);
-    ok_eq_long(DisplayWatch.Value, PowerMonitorOn);
+
+    /* The display has idled out when the machine got no input for the video timeout */
+    State = PowerMonitorOn;
+    Status = SetDisplayState(&State, sizeof(State));
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(WaitForValue(&DisplayWatch, PowerMonitorOn, 2000), "the display did not turn on, state %ld\n", DisplayWatch.Value);
 
     State = PowerMonitorOff;
     Status = SetDisplayState(&State, sizeof(State));

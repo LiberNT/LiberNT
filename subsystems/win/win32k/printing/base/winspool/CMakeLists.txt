@@ -11,6 +11,7 @@ list(APPEND SOURCE
     jobs.c
     main.c
     monitors.c
+    notifications.c
     ports.c
     printerdata.c
     printerdrivers.c

@@ -306,6 +306,80 @@ static void Test_ScsiPassThroughDirectBadBuffer(void)
     CloseHandle(Disk);
 }
 
+static void Test_IsVolumeMounted(void)
+{
+    WCHAR Root[] = L"?:\\";
+    WCHAR VolumePath[] = L"\\\\.\\?:";
+    WCHAR WindowsDir[MAX_PATH];
+    WCHAR FsName[MAX_PATH];
+    DWORD DriveMap, Current, Returned;
+    HANDLE Handle;
+    BOOL Ret;
+
+    ok(GetWindowsDirectoryW(WindowsDir, ARRAYSIZE(WindowsDir)) != 0, "GetWindowsDirectoryW failed: %lu\n", GetLastError());
+    VolumePath[4] = WindowsDir[0];
+    Handle = CreateFileW(VolumePath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                         NULL, OPEN_EXISTING, 0, NULL);
+    ok(Handle != INVALID_HANDLE_VALUE, "Read/write open of %S failed: %lu\n", VolumePath, GetLastError());
+    if (Handle != INVALID_HANDLE_VALUE)
+    {
+        Returned = 0xdeadbeef;
+        Ret = DeviceIoControl(Handle, FSCTL_IS_VOLUME_MOUNTED, NULL, 0, NULL, 0, &Returned, NULL);
+        ok(Ret, "FSCTL_IS_VOLUME_MOUNTED on the system volume failed: %lu\n", GetLastError());
+        ok(Returned == 0, "Returned %lu\n", Returned);
+        CloseHandle(Handle);
+    }
+
+    DriveMap = GetLogicalDrives();
+    for (Current = 0; Current < 26; ++Current)
+    {
+        if (!(DriveMap & (1 << Current)))
+            continue;
+        Root[0] = (WCHAR)(L'A' + Current);
+        if (GetDriveTypeW(Root) != DRIVE_FIXED)
+            continue;
+        if (!GetVolumeInformationW(Root, NULL, 0, NULL, NULL, NULL, FsName, ARRAYSIZE(FsName)))
+            continue;
+
+        VolumePath[4] = Root[0];
+        Handle = CreateFileW(VolumePath, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                             NULL, OPEN_EXISTING, 0, NULL);
+        ok(Handle != INVALID_HANDLE_VALUE, "Open of %S (%S) failed: %lu\n", VolumePath, FsName, GetLastError());
+        if (Handle != INVALID_HANDLE_VALUE)
+        {
+            SetLastError(0xdeadbeef);
+            Ret = DeviceIoControl(Handle, FSCTL_IS_VOLUME_MOUNTED, NULL, 0, NULL, 0, &Returned, NULL);
+            ok(!Ret, "FSCTL_IS_VOLUME_MOUNTED reached the file system of %S (%S) without data access\n", VolumePath, FsName);
+            ok(GetLastError() == ERROR_INVALID_FUNCTION, "%S (%S): error %lu\n", VolumePath, FsName, GetLastError());
+            CloseHandle(Handle);
+        }
+
+        Handle = CreateFileW(VolumePath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                             NULL, OPEN_EXISTING, 0, NULL);
+        ok(Handle != INVALID_HANDLE_VALUE, "Read open of %S (%S) failed: %lu\n", VolumePath, FsName, GetLastError());
+        if (Handle != INVALID_HANDLE_VALUE)
+        {
+            Returned = 0xdeadbeef;
+            Ret = DeviceIoControl(Handle, FSCTL_IS_VOLUME_MOUNTED, NULL, 0, NULL, 0, &Returned, NULL);
+            ok(Ret, "FSCTL_IS_VOLUME_MOUNTED on %S (%S) failed: %lu\n", VolumePath, FsName, GetLastError());
+            ok(Returned == 0, "%S (%S): returned %lu\n", VolumePath, FsName, Returned);
+            CloseHandle(Handle);
+        }
+
+        Handle = CreateFileW(Root, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                             NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+        ok(Handle != INVALID_HANDLE_VALUE, "Open of %S (%S) failed: %lu\n", Root, FsName, GetLastError());
+        if (Handle != INVALID_HANDLE_VALUE)
+        {
+            Returned = 0xdeadbeef;
+            Ret = DeviceIoControl(Handle, FSCTL_IS_VOLUME_MOUNTED, NULL, 0, NULL, 0, &Returned, NULL);
+            ok(Ret, "FSCTL_IS_VOLUME_MOUNTED on directory %S (%S) failed: %lu\n", Root, FsName, GetLastError());
+            ok(Returned == 0, "%S (%S): returned %lu\n", Root, FsName, Returned);
+            CloseHandle(Handle);
+        }
+    }
+}
+
 START_TEST(DeviceIoControl)
 {
     UINT Ret;
@@ -315,6 +389,7 @@ START_TEST(DeviceIoControl)
 
     Test_DeviceIoControl_Parameters();
     Test_ScsiPassThroughDirectBadBuffer();
+    Test_IsVolumeMounted();
 
     DiskDone = FALSE;
     CdRomDone = FALSE;

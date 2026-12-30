@@ -549,6 +549,8 @@ Volume::Initialize(_In_ PUCHAR BootSectorData,
                                                   PartitionBootSector->ClustersPerFileRecord);
     if (!MFT)
         return STATUS_INSUFFICIENT_RESOURCES;
+    if (!MFT->IsInitialized())
+        return STATUS_DISK_CORRUPT_ERROR;
 
     // Get the NTFS Major and Minor versions from $Volume.
     Status = MFT->GetFileAttributeFromFileRecordNumber(TypeVolumeInformation,
@@ -559,6 +561,13 @@ Volume::Initialize(_In_ PUCHAR BootSectorData,
 
     if (!NT_SUCCESS(Status))
         return Status;
+
+    if (VolumeInfoAttribute->IsNonResident ||
+        VolumeInfoAttribute->Resident.DataLength < FIELD_OFFSET(VolumeInformationEx, Reserved2))
+    {
+        delete VolumeFile;
+        return STATUS_DISK_CORRUPT_ERROR;
+    }
 
     VolumeInfo = (PVolumeInformationEx)GetResidentDataPointer(VolumeInfoAttribute);
 
@@ -617,6 +626,8 @@ Volume::Initialize(_In_ PUCHAR BootSectorData,
                                                       PartitionBootSector->ClustersPerFileRecord);
         if (!MFT)
             return STATUS_INSUFFICIENT_RESOURCES;
+        if (!MFT->IsInitialized())
+            return STATUS_DISK_CORRUPT_ERROR;
     }
 
     return Status;
@@ -712,18 +723,20 @@ Volume::QueryInformation(
 }
 
 ULONGLONG
-Volume::GetReservedClusters()
+Volume::GetReservedClusters(_Out_opt_ PULONGLONG StorageReserve)
 {
     if (!ReservedClustersKnown)
     {
-        ReservedClusters = ComputeReservedClusters();
+        ReservedClusters = ComputeReservedClusters(&StorageReserveClusters);
         ReservedClustersKnown = TRUE;
     }
+    if (StorageReserve)
+        *StorageReserve = StorageReserveClusters < ClustersInVolume ? StorageReserveClusters : ClustersInVolume;
     return ReservedClusters < ClustersInVolume ? ReservedClusters : ClustersInVolume;
 }
 
 ULONGLONG
-Volume::ComputeReservedClusters()
+Volume::ComputeReservedClusters(_Out_ PULONGLONG StorageReserve)
 {
     WCHAR Name[] = L"$SRAT";
     PFileRecord File = NULL;
@@ -732,6 +745,7 @@ Volume::ComputeReservedClusters()
     ULONGLONG Reserved = 0;
     ULONG Length, Count, EntryOffset, EntrySize, UsedCount, UsedOffset, Index;
 
+    *StorageReserve = 0;
     if (!MFT || !NT_SUCCESS(MFT->GetFileRecord(_Bitmap, &File)))
         return 0;
 
@@ -767,6 +781,7 @@ Volume::ComputeReservedClusters()
 
     delete File;
 
+    *StorageReserve = Reserved;
     Reserved += GetJournalReserveClusters();
     Reserved += NTFS_BASELINE_RESERVE_BYTES / ((ULONG)BytesPerSector * SectorsPerCluster);
     return Reserved;

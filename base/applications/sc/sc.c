@@ -11,6 +11,9 @@
 
 SC_HANDLE hSCManager;
 
+/* The error of the failed command: sc exits with it, as on Windows (scripts test errorlevel 1056, 1060, ...) */
+static DWORD ScExitCode = ERROR_SUCCESS;
+
 VOID
 ReportLastError(VOID)
 {
@@ -20,6 +23,7 @@ ReportLastError(VOID)
     DWORD ErrorCode = GetLastError();
     if (ErrorCode != ERROR_SUCCESS)
     {
+        ScExitCode = ErrorCode;
         RetVal = FormatMessage(FORMAT_MESSAGE_ALLOCATE_BUFFER |
                                FORMAT_MESSAGE_FROM_SYSTEM |
                                FORMAT_MESSAGE_IGNORE_INSERTS,
@@ -351,7 +355,8 @@ ScControl(LPCTSTR Server,       // remote machine name
         MainUsage();
     }
 
-    return 0;
+    /* TODO: a failed command that does not go through ReportLastError still exits with 0 */
+    return (INT)ScExitCode;
 }
 
 int _tmain(int argc, LPCTSTR argv[])

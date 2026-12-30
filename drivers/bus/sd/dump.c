@@ -7,6 +7,7 @@
 
 #include "sdbus.h"
 #include <libernt/drivers/dumpstor.h>
+#include <acpiioct.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -386,6 +387,7 @@ SdBusDispatchDeviceControl(
 
     Irp->IoStatus.Information = 0;
     if (!Common->IsFdo &&
+        (Irp->RequestorMode == KernelMode) &&
         (IoStack->Parameters.DeviceIoControl.IoControlCode == IOCTL_REACTOS_STORAGE_GET_DUMP_INTERFACE))
     {
         if ((Irp->AssociatedIrp.SystemBuffer == NULL) ||
@@ -400,6 +402,11 @@ SdBusDispatchDeviceControl(
             if (NT_SUCCESS(Status))
                 Irp->IoStatus.Information = sizeof(ROS_STORAGE_DUMP_INTERFACE);
         }
+    }
+    else if (!Common->IsFdo &&
+             IoStack->Parameters.DeviceIoControl.IoControlCode == IOCTL_ACPI_EVAL_METHOD)
+    {
+        Status = SdBusPdoEvaluateAcpiMethod(DeviceObject->DeviceExtension, Irp);
     }
 
     Irp->IoStatus.Status = Status;

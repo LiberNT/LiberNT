@@ -361,6 +361,10 @@ typedef struct _LX_SCHED_ATTR
 #define LX_TCSETS           0x5402
 #define LX_TCSETSW          0x5403
 #define LX_TCSETSF          0x5404
+#define LX_TCGETA           0x5405
+#define LX_TCSETA           0x5406
+#define LX_TCSETAW          0x5407
+#define LX_TCSETAF          0x5408
 #define LX_TCSBRK           0x5409
 #define LX_TCXONC           0x540A
 #define LX_TCFLSH           0x540B
@@ -372,12 +376,19 @@ typedef struct _LX_SCHED_ATTR
 #define LX_TIOCSWINSZ       0x5414
 #define LX_FIONREAD         0x541B
 #define LX_SIOCATMARK       0x8905
+#define LX_TIOCPKT          0x5420
 #define LX_TIOCNOTTY        0x5422
+#define LX_TIOCSETD         0x5423
+#define LX_TIOCGETD         0x5424
+#define LX_TCSBRKP          0x5425
+#define LX_TIOCSBRK         0x5427
+#define LX_TIOCCBRK         0x5428
 #define LX_TIOCGSID         0x5429
 #define LX_TIOCGPTN         0x80045430
 #define LX_TIOCSPTLCK       0x40045431
 #define LX_TIOCGPTPEER      0x5441
 #define LX_TIOCVHANGUP      0x5437
+#define LX_TIOCGPKT         0x80045438
 #define LX_TIOCEXCL         0x540C
 #define LX_TIOCNXCL         0x540D
 #define LX_TIOCSTI          0x5412
@@ -409,13 +420,39 @@ typedef struct _LX_SCHED_ATTR
 #define LX_VLNEXT           15
 #define LX_VEOL2            16
 #define LX_KERNEL_NCCS      19
+#define LX_NCC              8
+#define LX_N_TTY            0
+#define LX_TCOOFF           0
+#define LX_TCOON            1
+#define LX_TCIOFF           2
+#define LX_TCION            3
+#define LX_TCIFLUSH         0
+#define LX_TCOFLUSH         1
+#define LX_TCIOFLUSH        2
+#define LX_TIOCPKT_FLUSHREAD  0x01
+#define LX_TIOCPKT_FLUSHWRITE 0x02
+#define LX_TIOCPKT_STOP       0x04
+#define LX_TIOCPKT_START      0x08
+#define LX_TIOCPKT_NOSTOP     0x10
+#define LX_TIOCPKT_DOSTOP     0x20
+#define LX_TIOCPKT_IOCTL      0x40
 
+#define LX_ISTRIP           0000040
 #define LX_INLCR            0000100
 #define LX_IGNCR            0000200
 #define LX_ICRNL            0000400
+#define LX_IUCLC            0001000
 #define LX_IXON             0002000
+#define LX_IXANY            0004000
+#define LX_IUTF8            0040000
 #define LX_OPOST            0000001
+#define LX_OLCUC            0000002
 #define LX_ONLCR            0000004
+#define LX_OCRNL            0000010
+#define LX_ONOCR            0000020
+#define LX_ONLRET           0000040
+#define LX_TABDLY           0014000
+#define LX_XTABS            0014000
 #define LX_B38400           0000017
 #define LX_CS8              0000060
 #define LX_CREAD            0000200
@@ -431,6 +468,7 @@ typedef struct _LX_SCHED_ATTR
 #define LX_IEXTEN           0100000
 #define LX_ECHOCTL          0001000
 #define LX_ECHOKE           0004000
+#define LX_EXTPROC          0200000
 
 #define LX_SIGHUP           1
 #define LX_SIGINT           2
@@ -1120,6 +1158,18 @@ typedef struct _LX_TERMIOS
 
 C_ASSERT(sizeof(LX_TERMIOS) == 36);
 
+typedef struct _LX_TERMIO
+{
+    USHORT Iflag;
+    USHORT Oflag;
+    USHORT Cflag;
+    USHORT Lflag;
+    UCHAR Line;
+    UCHAR Cc[LX_NCC];
+} LX_TERMIO, *PLX_TERMIO;
+
+C_ASSERT(sizeof(LX_TERMIO) == 18);
+
 typedef struct _LX_WINSIZE
 {
     USHORT Rows;
@@ -1145,6 +1195,8 @@ typedef struct _LX_WINSIZE
 #define LX_IPPROTO_IP       0
 #define LX_IPPROTO_ICMP     1
 #define LX_IPPROTO_TCP      6
+#define LX_IPPROTO_MPTCP    262
+#define LX_SOL_MPTCP        284
 #define LX_IPPROTO_UDP      17
 #define LX_IPPROTO_IPV6     41
 #define LX_IPPROTO_ICMPV6   58
@@ -1199,6 +1251,12 @@ typedef struct _LX_WINSIZE
 #define LX_TCP_FASTOPEN     23
 #define LX_TCP_NOTSENT_LOWAT 25
 #define LX_TCP_FASTOPEN_CONNECT 30
+#define LX_TCP_IS_MPTCP     43
+#define LX_MPTCP_INFO       1
+#define LX_MPTCP_TCPINFO    2
+#define LX_MPTCP_SUBFLOW_ADDRS 3
+#define LX_MPTCP_FULL_INFO  4
+#define LX_MPTCP_REMOTE_KEY_RECEIVED 2
 
 typedef struct _LX_SOCKADDR_IN
 {
@@ -1216,6 +1274,140 @@ typedef struct _LX_SOCKADDR_IN6
     UCHAR Address[16];
     ULONG ScopeId;
 } LX_SOCKADDR_IN6, *PLX_SOCKADDR_IN6;
+
+typedef struct _LX_MPTCP_SOCKET_INFO
+{
+    UCHAR Subflows;
+    UCHAR Announced;
+    UCHAR Accepted;
+    UCHAR MaxSubflows;
+    UCHAR MaxAnnounced;
+    UCHAR MaxAccepted;
+    ULONG Flags;
+    ULONG Token;
+    ULONG64 WriteSeq;
+    ULONG64 SendUna;
+    ULONG64 ReceiveNext;
+    UCHAR LocalUsed;
+    UCHAR MaxLocal;
+    UCHAR Checksum;
+    ULONG Retransmits;
+    ULONG64 BytesRetransmitted;
+    ULONG64 BytesSent;
+    ULONG64 BytesReceived;
+    ULONG64 BytesAcked;
+    UCHAR Total;
+    UCHAR Reserved[3];
+    ULONG LastDataSent;
+    ULONG LastDataReceived;
+    ULONG LastAckReceived;
+} LX_MPTCP_SOCKET_INFO;
+
+typedef struct _LX_MPTCP_HEADER
+{
+    ULONG HeaderSize;
+    ULONG Count;
+    ULONG KernelSize;
+    ULONG UserSize;
+} LX_MPTCP_HEADER;
+
+typedef union _LX_MPTCP_ADDRESS
+{
+    LX_SOCKADDR_IN V4;
+    LX_SOCKADDR_IN6 V6;
+    ULONG64 Storage[16];
+} LX_MPTCP_ADDRESS;
+
+typedef struct _LX_MPTCP_SUBFLOW
+{
+    ULONG Id;
+    LX_MPTCP_ADDRESS Local;
+    LX_MPTCP_ADDRESS Remote;
+} LX_MPTCP_SUBFLOW;
+
+typedef struct _LX_MPTCP_FULL
+{
+    ULONG TcpKernelSize;
+    ULONG TcpUserSize;
+    ULONG PathKernelSize;
+    ULONG PathUserSize;
+    ULONG Count;
+    ULONG Capacity;
+    ULONG64 Paths;
+    ULONG64 Tcp;
+    LX_MPTCP_SOCKET_INFO Info;
+} LX_MPTCP_FULL;
+
+typedef struct _LX_TCP_PATH_INFO
+{
+    UCHAR State;
+    UCHAR CongestionState;
+    UCHAR Retries;
+    UCHAR Probes;
+    UCHAR Backoff;
+    UCHAR Options;
+    UCHAR Scale;
+    UCHAR Delivery;
+    ULONG Rto;
+    ULONG Ato;
+    ULONG SendMss;
+    ULONG ReceiveMss;
+    ULONG Unacked;
+    ULONG Sack[4];
+    ULONG Times[4];
+    ULONG PathMtu;
+    ULONG ReceiveThreshold;
+    ULONG Rtt;
+    ULONG RttVariance;
+    ULONG SendThreshold;
+    ULONG Cwnd;
+    ULONG AdvertisedMss;
+    ULONG Reordering;
+    ULONG ReceiveRtt;
+    ULONG ReceiveSpace;
+    ULONG TotalRetrans;
+    ULONG64 PacingRate;
+    ULONG64 MaxPacingRate;
+    ULONG64 BytesAcked;
+    ULONG64 BytesReceived;
+    ULONG SegmentsOut;
+    ULONG SegmentsIn;
+    ULONG Pending;
+    ULONG MinRtt;
+    ULONG DataIn;
+    ULONG DataOut;
+    ULONG64 DeliveryRate;
+    ULONG64 BusyTime;
+    ULONG64 ReceiveLimited;
+    ULONG64 SendLimited;
+    ULONG Delivered;
+    ULONG DeliveredCe;
+    ULONG64 BytesSent;
+    ULONG64 BytesRetransmitted;
+    ULONG DsackDuplicates;
+    ULONG Reordered;
+    ULONG OutOfOrder;
+    ULONG SendWindow;
+    ULONG ReceiveWindow;
+    ULONG Rehash;
+    USHORT TotalRto;
+    USHORT Recoveries;
+    ULONG RtoTime;
+} LX_TCP_PATH_INFO;
+
+C_ASSERT(sizeof(LX_MPTCP_SOCKET_INFO) == 96);
+C_ASSERT(FIELD_OFFSET(LX_MPTCP_SOCKET_INFO, Flags) == 8);
+C_ASSERT(FIELD_OFFSET(LX_MPTCP_SOCKET_INFO, BytesSent) == 56);
+C_ASSERT(sizeof(LX_MPTCP_HEADER) == 16);
+C_ASSERT(sizeof(LX_MPTCP_ADDRESS) == 128);
+C_ASSERT(sizeof(LX_MPTCP_SUBFLOW) == 264);
+C_ASSERT(sizeof(LX_MPTCP_FULL) == 136);
+C_ASSERT(FIELD_OFFSET(LX_MPTCP_FULL, Info) == 40);
+C_ASSERT(sizeof(LX_TCP_PATH_INFO) == 248);
+C_ASSERT(FIELD_OFFSET(LX_TCP_PATH_INFO, BytesAcked) == 120);
+C_ASSERT(FIELD_OFFSET(LX_TCP_PATH_INFO, BytesSent) == 200);
+C_ASSERT(FIELD_OFFSET(LX_TCP_PATH_INFO, SendWindow) == 228);
+C_ASSERT(FIELD_OFFSET(LX_TCP_PATH_INFO, Rtt) == 68);
 
 #define LX_SO_DEBUG         1
 #define LX_SO_REUSEADDR     2

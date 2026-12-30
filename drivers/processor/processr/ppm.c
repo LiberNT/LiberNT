@@ -44,6 +44,7 @@ ProcQueryConstraints(
 
     if ((Thermal >= 0) && (Thermal < PROC_PERCENT))
     {
+        /* TODO: throttle states (_TSS, _PTC) do not take a thermal limit below the lowest performance state */
         Limit = max(Device->Lowest, (ULONG)(((ULONGLONG)Device->Highest * (ULONG)Thermal) / PROC_PERCENT));
         if (Limit < Constraints->GuaranteedPerformanceLimit)
         {
@@ -363,7 +364,10 @@ ProcAcceptProcessorNotification(
 
         case PEP_NOTIFY_PPM_QUERY_AUTONOMOUS_SUPPORT:
             Autonomous = Data;
-            Autonomous->AutonomousCapability = Device->AutonomousSupported ?
+            Autonomous->AutonomousCapability = ((Device->PerfMethod == ProcPerfHwp) ||
+                                                ((Device->PerfMethod == ProcPerfCppc) && Device->Cppc.AutonomousFixed)) ?
+                                               PROCESSOR_AUTONOMOUS_CAPABILITY_EXCLUSIVE :
+                                               Device->AutonomousSupported ?
                                                PROCESSOR_AUTONOMOUS_CAPABILITY_SUPPORTED :
                                                PROCESSOR_AUTONOMOUS_CAPABILITY_UNSUPPORTED;
             return TRUE;

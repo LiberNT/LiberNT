@@ -39,6 +39,14 @@ RtlpCheckForActiveDebugger(VOID)
 
 BOOLEAN
 NTAPI
+RtlpWaitCouldDeadlock(VOID)
+{
+    return LdrpShutdownInProgress &&
+           LdrpShutdownThreadId == NtCurrentTeb()->RealClientId.UniqueThread;
+}
+
+BOOLEAN
+NTAPI
 RtlpKernelDebuggerEnabled(VOID)
 {
     return (SharedUserData->KdDebuggerEnabled & 1) != 0;
@@ -113,6 +121,38 @@ NTAPI
 RtlpGetMode(VOID)
 {
    return UserMode;
+}
+
+/* The Nt entries report the range to the emulator of an x64 process; the Zw entries bypass it */
+NTSTATUS
+NTAPI
+RtlpAllocateExecutableMemory(
+    _Inout_ PVOID *BaseAddress,
+    _Inout_ PSIZE_T Size,
+    _In_ ULONG AllocationType)
+{
+    return NtAllocateVirtualMemory(NtCurrentProcess(), BaseAddress, 0, Size, AllocationType, PAGE_EXECUTE_READWRITE);
+}
+
+NTSTATUS
+NTAPI
+RtlpFreeExecutableMemory(
+    _Inout_ PVOID *BaseAddress,
+    _Inout_ PSIZE_T Size,
+    _In_ ULONG FreeType)
+{
+    return NtFreeVirtualMemory(NtCurrentProcess(), BaseAddress, Size, FreeType);
+}
+
+NTSTATUS
+NTAPI
+RtlpProtectExecutableMemory(
+    _Inout_ PVOID *BaseAddress,
+    _Inout_ PSIZE_T Size,
+    _In_ ULONG NewProtection,
+    _Out_ PULONG OldProtection)
+{
+    return NtProtectVirtualMemory(NtCurrentProcess(), BaseAddress, Size, NewProtection, OldProtection);
 }
 
 /*
@@ -777,6 +817,32 @@ static BOOLEAN LdrpIsResourceNotFound( NTSTATUS Status )
            Status == STATUS_RESOURCE_LANG_NOT_FOUND;
 }
 
+static INT LdrpResourceNotFoundRank( NTSTATUS Status )
+{
+    switch (Status)
+    {
+        case STATUS_RESOURCE_LANG_NOT_FOUND: return 3;
+        case STATUS_RESOURCE_NAME_NOT_FOUND: return 2;
+        case STATUS_RESOURCE_TYPE_NOT_FOUND: return 1;
+        case STATUS_RESOURCE_DATA_NOT_FOUND: return 0;
+        default: return -1;
+    }
+}
+
+static NTSTATUS LdrpPickResourceStatus( NTSTATUS Primary, NTSTATUS Secondary )
+{
+    if (NT_SUCCESS(Primary) ||
+        (!LdrpIsResourceNotFound(Primary) && Primary != STATUS_RESOURCE_DATA_NOT_FOUND))
+    {
+        return Primary;
+    }
+    if (NT_SUCCESS(Secondary))
+        return Secondary;
+    if (LdrpResourceNotFoundRank(Secondary) > LdrpResourceNotFoundRank(Primary))
+        return Secondary;
+    return Primary;
+}
+
 static BOOLEAN LdrpIsNeutralFirstResourceType( ULONG_PTR Type )
 {
     if (IS_INTRESOURCE(Type))
@@ -788,6 +854,7 @@ static NTSTATUS LdrpFindLocalizedResourceEntry( PVOID BaseAddress, LDR_RESOURCE_
                                                 ULONG level, void **ret, int want_dir )
 {
     NTSTATUS Status, MuiStatus;
+    NTSTATUS MuiResStatus = STATUS_RESOURCE_DATA_NOT_FOUND;
     PVOID ResourceBase;
     USHORT Language = level > 2 ? (USHORT)info->Language : 0;
 
@@ -806,7 +873,8 @@ static NTSTATUS LdrpFindLocalizedResourceEntry( PVOID BaseAddress, LDR_RESOURCE_
         if (!NT_SUCCESS(MuiStatus))
             return MuiStatus;
 
-        return LdrpFindModuleResourceEntry( ResourceBase, info, level, ret, FALSE );
+        return LdrpPickResourceStatus( LdrpFindModuleResourceEntry( ResourceBase, info, level, ret, FALSE ),
+                                       Status );
     }
 
     MuiStatus = LdrpGetAlternateResourceModule( BaseAddress, info->Type, Language, &ResourceBase );
@@ -815,13 +883,15 @@ static NTSTATUS LdrpFindLocalizedResourceEntry( PVOID BaseAddress, LDR_RESOURCE_
 
     if (NT_SUCCESS(MuiStatus))
     {
-        Status = LdrpFindModuleResourceEntry( ResourceBase, info, level, ret, FALSE );
-        if (!LdrpIsResourceNotFound( Status ))
-            return Status;
+        MuiResStatus = LdrpFindModuleResourceEntry( ResourceBase, info, level, ret, FALSE );
+        if (!LdrpIsResourceNotFound( MuiResStatus ) && MuiResStatus != STATUS_RESOURCE_DATA_NOT_FOUND)
+            return MuiResStatus;
     }
 
     Status = LdrpFindModuleResourceEntry( BaseAddress, info, level, ret, FALSE );
-    if (NT_SUCCESS(MuiStatus) || !LdrpIsResourceNotFound( Status ))
+    if (NT_SUCCESS(MuiStatus))
+        return LdrpPickResourceStatus( Status, MuiResStatus );
+    if (!LdrpIsResourceNotFound( Status ))
         return Status;
     return MuiStatus;
 }
@@ -853,7 +923,7 @@ NTSTATUS find_entry( PVOID BaseAddress, LDR_RESOURCE_INFO *info,
     }
 
     NeutralStatus = LdrpFindModuleResourceEntry( ResourceBase, info, level, ret, !!want_dir );
-    return NT_SUCCESS(NeutralStatus) ? NeutralStatus : Status;
+    return LdrpPickResourceStatus( NeutralStatus, Status );
 }
 
 PVOID
@@ -872,8 +942,6 @@ PVOID NTAPI
 RtlPcToFileHeader(IN PVOID PcValue,
                   PVOID* BaseOfImage)
 {
-    PLIST_ENTRY ModuleListHead;
-    PLIST_ENTRY Entry;
     PLDR_DATA_TABLE_ENTRY Module;
     PVOID ImageBase = NULL;
     BOOLEAN Shared = !LdrpOwnsLoaderLock();
@@ -881,26 +949,9 @@ RtlPcToFileHeader(IN PVOID PcValue,
     if (Shared)
         RtlAcquireSRWLockShared(&LdrpModuleDatatableLock);
 
-    if (LdrpFindImageByAddress(PcValue, &Module))
-    {
-        if (Module != NULL)
-            ImageBase = Module->DllBase;
-    }
-    else
-    {
-        ModuleListHead = &NtCurrentPeb()->Ldr->InLoadOrderModuleList;
-        for (Entry = ModuleListHead->Flink; Entry != ModuleListHead; Entry = Entry->Flink)
-        {
-            Module = CONTAINING_RECORD(Entry, LDR_DATA_TABLE_ENTRY, InLoadOrderLinks);
-
-            if ((ULONG_PTR)PcValue >= (ULONG_PTR)Module->DllBase &&
-                    (ULONG_PTR)PcValue < (ULONG_PTR)Module->DllBase + Module->SizeOfImage)
-            {
-                ImageBase = Module->DllBase;
-                break;
-            }
-        }
-    }
+    Module = LdrpFindImageByAddress(PcValue);
+    if (Module != NULL)
+        ImageBase = Module->DllBase;
 
     if (Shared)
         RtlReleaseSRWLockShared(&LdrpModuleDatatableLock);
@@ -1645,125 +1696,6 @@ RtlGetTickCount(VOID)
 
     /* Convert to milliseconds */
     return KiTickCountToMs(TickCount);
-}
-
-static
-NTSTATUS
-RtlpQueryTokenBuffer(
-    _In_ HANDLE Token,
-    _In_ TOKEN_INFORMATION_CLASS Class,
-    _Out_ PVOID *Buffer)
-{
-    ULONG Length = 0;
-    NTSTATUS Status;
-
-    *Buffer = NULL;
-    Status = NtQueryInformationToken(Token, Class, NULL, 0, &Length);
-    if (Status != STATUS_BUFFER_TOO_SMALL && !NT_SUCCESS(Status))
-        return Status;
-    *Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, Length);
-    if (!*Buffer)
-        return STATUS_NO_MEMORY;
-    Status = NtQueryInformationToken(Token, Class, *Buffer, Length, &Length);
-    if (!NT_SUCCESS(Status))
-    {
-        RtlFreeHeap(RtlGetProcessHeap(), 0, *Buffer);
-        *Buffer = NULL;
-    }
-    return Status;
-}
-
-static
-BOOLEAN
-RtlpSidCountsInGroups(
-    _In_ PTOKEN_GROUPS Groups,
-    _In_ PSID Sid)
-{
-    ULONG Index;
-
-    for (Index = 0; Index < Groups->GroupCount; Index++)
-    {
-        if ((Groups->Groups[Index].Attributes & SE_GROUP_ENABLED) &&
-            !(Groups->Groups[Index].Attributes & SE_GROUP_USE_FOR_DENY_ONLY) &&
-            RtlEqualSid(Groups->Groups[Index].Sid, Sid))
-        {
-            return TRUE;
-        }
-    }
-    return FALSE;
-}
-
-static
-NTSTATUS
-RtlpCheckTokenMembership(
-    _In_ HANDLE Token,
-    _In_ PSID SidToCheck,
-    _Out_ PBOOLEAN IsMember)
-{
-    PTOKEN_USER User;
-    PTOKEN_GROUPS Groups;
-    PTOKEN_GROUPS Restricted;
-    BOOLEAN Member;
-    NTSTATUS Status;
-
-    Status = RtlpQueryTokenBuffer(Token, TokenUser, (PVOID*)&User);
-    if (!NT_SUCCESS(Status))
-        return Status;
-    Status = RtlpQueryTokenBuffer(Token, TokenGroups, (PVOID*)&Groups);
-    if (!NT_SUCCESS(Status))
-    {
-        RtlFreeHeap(RtlGetProcessHeap(), 0, User);
-        return Status;
-    }
-    Status = RtlpQueryTokenBuffer(Token, TokenRestrictedSids, (PVOID*)&Restricted);
-    if (NT_SUCCESS(Status))
-    {
-        Member = (RtlEqualSid(User->User.Sid, SidToCheck) &&
-                  !(User->User.Attributes & SE_GROUP_USE_FOR_DENY_ONLY)) ||
-                 RtlpSidCountsInGroups(Groups, SidToCheck);
-        *IsMember = Member && (Restricted->GroupCount == 0 || RtlpSidCountsInGroups(Restricted, SidToCheck));
-        RtlFreeHeap(RtlGetProcessHeap(), 0, Restricted);
-    }
-    RtlFreeHeap(RtlGetProcessHeap(), 0, Groups);
-    RtlFreeHeap(RtlGetProcessHeap(), 0, User);
-    return Status;
-}
-
-NTSTATUS
-NTAPI
-RtlCheckTokenMembershipEx(
-    _In_opt_ HANDLE TokenHandle,
-    _In_ PSID SidToCheck,
-    _In_ ULONG Flags,
-    _Out_ PBOOLEAN IsMember)
-{
-    HANDLE Token;
-    TOKEN_TYPE Type;
-    ULONG Length;
-    NTSTATUS Status;
-
-    if (!IsMember || !SidToCheck || (Flags & ~3))
-        return STATUS_INVALID_PARAMETER;
-    *IsMember = FALSE;
-
-    if (TokenHandle)
-    {
-        Status = NtQueryInformationToken(TokenHandle, TokenType, &Type, sizeof(Type), &Length);
-        if (!NT_SUCCESS(Status))
-            return Status;
-        if (Type != TokenImpersonation)
-            return STATUS_NO_IMPERSONATION_TOKEN;
-        return RtlpCheckTokenMembership(TokenHandle, SidToCheck, IsMember);
-    }
-
-    Status = NtOpenThreadTokenEx(NtCurrentThread(), TOKEN_QUERY, TRUE, 0, &Token);
-    if (!NT_SUCCESS(Status))
-        Status = NtOpenProcessTokenEx(NtCurrentProcess(), TOKEN_QUERY, 0, &Token);
-    if (!NT_SUCCESS(Status))
-        return Status;
-    Status = RtlpCheckTokenMembership(Token, SidToCheck, IsMember);
-    NtClose(Token);
-    return Status;
 }
 
 /* EOF */

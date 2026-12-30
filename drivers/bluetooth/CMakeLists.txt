@@ -1,6 +1,7 @@
 
 set(REALTEK_BT_FIRMWARE_DIR "" CACHE PATH "Directory holding Realtek Bluetooth rtl*_fw.bin and rtl*_config.bin files")
 set(INTEL_BT_FIRMWARE_DIR "" CACHE PATH "Directory holding Intel Bluetooth ibt-*.sfi and ibt-*.ddc files")
+set(BROADCOM_BT_FIRMWARE_DIR "" CACHE PATH "Directory holding Broadcom Bluetooth BCM*.hcd patch RAM files")
 
 if(INTEL_BT_FIRMWARE_DIR)
     file(GLOB _intel_bt_firmware ${INTEL_BT_FIRMWARE_DIR}/ibt-*.sfi ${INTEL_BT_FIRMWARE_DIR}/ibt-*.ddc ${INTEL_BT_FIRMWARE_DIR}/LICENCE.ibt_firmware)
@@ -16,11 +17,19 @@ if(REALTEK_BT_FIRMWARE_DIR)
     endforeach()
 endif()
 
+if(BROADCOM_BT_FIRMWARE_DIR)
+    file(GLOB _broadcom_bt_firmware ${BROADCOM_BT_FIRMWARE_DIR}/BCM*.hcd)
+    foreach(_broadcom_bt_file ${_broadcom_bt_firmware})
+        add_cd_file(FILE ${_broadcom_bt_file} DESTINATION reactos/system32/drivers/broadcom NO_CAB FOR all)
+    endforeach()
+endif()
+
 if((ARCH STREQUAL "arm64") AND APPLE_SILICON_SUPPORT)
     add_subdirectory(bcmpcibt)
 endif()
 add_subdirectory(btha2dp)
 add_subdirectory(bthmini)
+add_subdirectory(bcmh4bt)
 add_subdirectory(bthusb)
 add_subdirectory(hidavrcp)
 add_subdirectory(hidbth)

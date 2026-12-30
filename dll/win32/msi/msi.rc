@@ -19,7 +19,7 @@
  */
 
 #include "windef.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "winuser.h"
 #include "commctrl.h"
 #endif
@@ -46,7 +46,7 @@ LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 /* @makedep: instlocal.bmp */
 0x1003 BITMAP instlocal.bmp
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 IDD_BASIC_UI DIALOGEX 0, 0, 305, 73
 STYLE DS_MODALFRAME | DS_SETFONT | DS_3DLOOK | DS_NOIDLEMSG | DS_CENTER | WS_POPUP | WS_CAPTION | WS_CLIPSIBLINGS
 FONT 8, "MS Shell Dlg"

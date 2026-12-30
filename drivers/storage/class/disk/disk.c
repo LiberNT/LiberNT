@@ -1261,7 +1261,7 @@ Return Value:
                         InsertTailList(&diskData->FlushContext.CurrList, listEntry);
                     }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
                     // ReactOS hits this assert, because CurrIrp can already be freed at this point
                     // and it's possible that NextIrp has the same pointer value
                     NT_ASSERT(diskData->FlushContext.CurrIrp != diskData->FlushContext.NextIrp);
@@ -2363,7 +2363,7 @@ Return Value:
             // Update the error count for the device.
             //
 
-            fdoExtension->ErrorCount++;
+            InterlockedIncrement((PLONG)&fdoExtension->ErrorCount);
 
     } else if (SRB_STATUS(Srb->SrbStatus) == SRB_STATUS_ERROR &&
                scsiStatus == SCSISTAT_BUSY) {
@@ -2379,7 +2379,7 @@ Return Value:
         // Update the error count for the device.
         //
 
-        fdoExtension->ErrorCount++;
+        InterlockedIncrement((PLONG)&fdoExtension->ErrorCount);
 
     } else {
 
@@ -2592,7 +2592,7 @@ Return Value:
             // on this disk is in need of verification
             //
 
-            SET_FLAG(Fdo->Flags, DO_VERIFY_VOLUME);
+            InterlockedOr((PLONG)&Fdo->Flags, DO_VERIFY_VOLUME);
         }
     }
 
@@ -2967,7 +2967,9 @@ DiskGetInfoExceptionInformation(
                                  MODE_PAGE_FAULT_REPORTING,
                                  TRUE);
 
-    if (pageData != NULL) {
+    if ((pageData != NULL) &&
+        (pageData->PageLength >=
+         sizeof(*pageData) - RTL_SIZEOF_THROUGH_FIELD(MODE_INFO_EXCEPTIONS, PageLength))) {
         RtlCopyMemory(ReturnPageData, pageData, sizeof(MODE_INFO_EXCEPTIONS));
         status =  STATUS_SUCCESS;
     } else {
@@ -3114,7 +3116,9 @@ Return Value:
     // Check if valid caching page exists.
     //
 
-    if (pageData == NULL) {
+    if ((pageData == NULL) ||
+        (pageData->PageLength <
+         sizeof(*pageData) - RTL_SIZEOF_THROUGH_FIELD(MODE_CACHING_PAGE, PageLength))) {
         TracePrint((TRACE_LEVEL_ERROR, TRACE_FLAG_IOCTL, "DiskGetCacheInformation: Unable to find caching mode page.\n"));
         FREE_POOL(modeData);
         return STATUS_NOT_SUPPORTED;
@@ -3259,7 +3263,9 @@ Return Value:
     // Check if valid caching page exists.
     //
 
-    if (pageData == NULL) {
+    if ((pageData == NULL) ||
+        (pageData->PageLength <
+         sizeof(*pageData) - RTL_SIZEOF_THROUGH_FIELD(MODE_CACHING_PAGE, PageLength))) {
         FREE_POOL(modeData);
         return STATUS_NOT_SUPPORTED;
     }
@@ -3765,6 +3771,7 @@ Return Value:
     //
 
     geometryEx = (PDISK_GEOMETRY_EX_INTERNAL)Irp->AssociatedIrp.SystemBuffer;
+    RtlZeroMemory(geometryEx, min(OutputBufferLength, sizeof(DISK_GEOMETRY_EX_INTERNAL)));
     geometryEx->Geometry = fdoExtension->DiskGeometry;
     if (geometryEx->Geometry.BytesPerSector == 0) {
         geometryEx->Geometry.BytesPerSector = 512;
@@ -5305,7 +5312,7 @@ Return Value:
 
     if (Irp->RequestorMode == KernelMode) {
 
-        SET_FLAG(DeviceObject->Flags, DO_VERIFY_VOLUME);
+        InterlockedOr((PLONG)&DeviceObject->Flags, DO_VERIFY_VOLUME);
         status = STATUS_SUCCESS;
 
     }
@@ -5354,7 +5361,7 @@ Return Value:
 
     if (Irp->RequestorMode == KernelMode) {
 
-        CLEAR_FLAG(DeviceObject->Flags, DO_VERIFY_VOLUME);
+        InterlockedAnd((PLONG)&DeviceObject->Flags, ~DO_VERIFY_VOLUME);
         status = STATUS_SUCCESS;
 
     }

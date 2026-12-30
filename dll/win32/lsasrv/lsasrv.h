@@ -80,6 +80,7 @@ typedef struct _LSAP_LOGON_CONTEXT
     HANDLE ClientProcessHandle;
     HANDLE ConnectionHandle;
     BOOL TrustedCaller;
+    BOOL SspiNetworkLogon;
 } LSAP_LOGON_CONTEXT, *PLSAP_LOGON_CONTEXT;
 
 typedef struct _SAMPR_ULONG_ARRAY
@@ -105,6 +106,7 @@ extern PSID LsapWorldSid;
 extern PSID LsapNetworkSid;
 extern PSID LsapBatchSid;
 extern PSID LsapInteractiveSid;
+extern PSID LsapRemoteInteractiveSid;
 extern PSID LsapServiceSid;
 extern PSID LsapLocalSystemSid;
 extern PSID LsapAdministratorsSid;
@@ -125,6 +127,10 @@ LsapCallAuthenticationPackage(PLSA_API_MSG RequestMsg,
 NTSTATUS
 LsapLogonUser(PLSA_API_MSG RequestMsg,
               PLSAP_LOGON_CONTEXT LogonContext);
+
+NTSTATUS
+LsapSspiNetworkLogon(PLSA_API_MSG RequestMsg,
+                     PLSAP_LOGON_CONTEXT LogonContext);
 
 VOID
 LsapTerminateLogon(
@@ -200,6 +206,9 @@ LsapInitSids(VOID);
 ULONG
 LsapGetRelativeIdFromSid(PSID Sid);
 
+SID_NAME_USE
+LsapTranslateRelativeId(PLSAPR_TRANSLATED_SID_EX2 Translation, PULONG Rid);
+
 NTSTATUS
 LsapLookupNames(DWORD Count,
                 PRPC_UNICODE_STRING Names,
@@ -220,6 +229,10 @@ LsapLookupSids(PLSAPR_SID_ENUM_BUFFER SidEnumBuffer,
                DWORD ClientRevision);
 
 /* lsarpc.c */
+extern GENERIC_MAPPING LsapPolicyMapping;
+extern GENERIC_MAPPING LsapAccountMapping;
+extern GENERIC_MAPPING LsapSecretMapping;
+
 NTSTATUS
 LsarStartRpcServer(VOID);
 
@@ -236,6 +249,10 @@ LsapNotifyPolicyChange(
     POLICY_NOTIFICATION_INFORMATION_CLASS InformationClass);
 
 /* policy.c */
+NTSTATUS
+WINAPI
+LsaIOpenPolicyTrusted(OUT LSAPR_HANDLE *PolicyHandle);
+
 NTSTATUS
 LsarQueryAuditLog(PLSA_DB_OBJECT PolicyObject,
                   PLSAPR_POLICY_INFORMATION *PolicyInformation);

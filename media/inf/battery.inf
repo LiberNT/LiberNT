@@ -13,6 +13,7 @@ DriverVer  = 02/28/2010,1.00
 DefaultDestDir = 12
 
 [ClassInstall32.NT]
+AddProperty=ClassProperties.AddProperty
 AddReg = BatteryClass.NT.AddReg
 
 [BatteryClass.NT.AddReg]
@@ -62,6 +63,11 @@ StartType     = 3
 ErrorControl  = 1
 ServiceBinary = %12%\cmbatt.sys
 
+[ClassProperties.AddProperty]
+{6a3433f4-5626-40e8-a9b9-dbd9ecd2884b},3,0x11,,1
+{6a3433f4-5626-40e8-a9b9-dbd9ecd2884b},4,0x11,,1
+{6a3433f4-5626-40e8-a9b9-dbd9ecd2884b},6,0x11,,1
+
 [Strings]
 ; Non-localizable
 ReactOS = "LiberNT Project"
@@ -81,6 +87,7 @@ BatteryClassName = "電池"
 GenericMfg = "(標準電池)"
 ACPI\PNP0C0A.DeviceDesc = "ACPI 相容控制模式電池"
 ACPI\ACPI0003.DeviceDesc = "交流配接器"
+ReactOS = "LiberNT 專案"
 
 [Strings.0405]
 BatteryClassName = "Baterie"
@@ -158,6 +165,7 @@ BatteryClassName = "电池"
 GenericMfg = "(通用电池)"
 ACPI\PNP0C0A.DeviceDesc = "ACPI 兼容控制模式电池"
 ACPI\ACPI0003.DeviceDesc = "交流适配器"
+ReactOS = "LiberNT 项目"
 
 [Strings.0816]
 BatteryClassName = "Baterias"

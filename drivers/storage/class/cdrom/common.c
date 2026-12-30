@@ -3013,7 +3013,7 @@ Return Value:
     // Set up the CDB
     cdb.MODE_SENSE.OperationCode = SCSIOP_MODE_SENSE;
     cdb.MODE_SENSE.PageCode = PageCode;
-    cdb.MODE_SENSE.Pc = PageControl;
+    cdb.MODE_SENSE.Pc = (PageControl > 3) ? (PageControl >> 6) : PageControl;
     cdb.MODE_SENSE.AllocationLength = (UCHAR)transferSize;
 
     status = ScratchBuffer_ExecuteCdb(DeviceExtension, NULL, transferSize, TRUE, &cdb, 6);
@@ -3394,7 +3394,7 @@ Return Value:
         // Set DO_VERIFY_VOLUME so that the file system will remount on it.
         if (IsVolumeMounted(DeviceExtension->DeviceObject))
         {
-            SET_FLAG(DeviceExtension->DeviceObject->Flags, DO_VERIFY_VOLUME);
+            InterlockedOr((PLONG)&DeviceExtension->DeviceObject->Flags, DO_VERIFY_VOLUME);
         }
 
         // Set MMC state to update required

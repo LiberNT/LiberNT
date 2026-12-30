@@ -41,7 +41,7 @@ NwifiFree(
 /* The caller uses the result only while servicing an IOCTL; interface
  * teardown is serialised by NDIS unbind at PASSIVE_LEVEL. */
 PNWIFI_ADAPTER
-NwifiFindAdapterByIndex(
+NwifiReferenceAdapterByIndex(
     _In_ ULONG InterfaceIndex)
 {
     PLIST_ENTRY Entry;
@@ -55,12 +55,20 @@ NwifiFindAdapterByIndex(
         PNWIFI_ADAPTER Adapter = CONTAINING_RECORD(Entry, NWIFI_ADAPTER, Link);
         if (Adapter->InterfaceIndex == InterfaceIndex)
         {
-            Found = Adapter;
+            if (ExAcquireRundownProtection(&Adapter->Rundown))
+                Found = Adapter;
             break;
         }
     }
     NdisReleaseSpinLock(&gNwifi.AdapterLock);
     return Found;
+}
+
+VOID
+NwifiDereferenceAdapter(
+    _In_ PNWIFI_ADAPTER Adapter)
+{
+    ExReleaseRundownProtection(&Adapter->Rundown);
 }
 
 static const WCHAR NwifiFilterFriendlyName[] = L"LiberNT Native WiFi Filter";
@@ -137,6 +145,8 @@ NwifiUnload(
 
     DPRINT1("NWIFI: Unload\n");
 
+    NwifiPowerUnregister();
+
     /* Remove the control device + drain any pended notification IRPs first. */
     NwifiDeleteControlDevice();
 
@@ -161,7 +171,7 @@ DriverEntry(
 {
     NDIS_STATUS Status;
 
-    DPRINT1("NWIFI: DriverEntry\n");
+    DPRINT("NWIFI: DriverEntry\n");
 
     RtlZeroMemory(&gNwifi, sizeof(gNwifi));
     gNwifi.DriverObject = DriverObject;
@@ -181,6 +191,8 @@ DriverEntry(
         return (NTSTATUS)Status;
     }
 
+    NwifiPowerRegister();
+
     /* Non-fatal on failure: the data path works without the wlansvc channel. */
     Status = NwifiCreateControlDevice();
     if (Status != NDIS_STATUS_SUCCESS)
@@ -188,6 +200,6 @@ DriverEntry(
         DPRINT1("NWIFI: control device creation failed 0x%08X (continuing)\n", Status);
     }
 
-    DPRINT1("NWIFI: DriverEntry succeeded\n");
+    DPRINT("NWIFI: DriverEntry succeeded\n");
     return STATUS_SUCCESS;
 }

@@ -146,7 +146,7 @@
 /* RXUBR is normal backpressure while NDIS owns receive descriptors. */
 #define RP1GEM_INT_MASK (MACB_INT_RCOMP | MACB_INT_TXUBR | \
                          MACB_INT_TUND | MACB_INT_RLE | MACB_INT_TXERR | \
-                         MACB_INT_TCOMP | MACB_INT_ROVR | MACB_INT_HRESP)
+                         MACB_INT_ROVR | MACB_INT_HRESP)
 
 #define MACB_RX_USED (1u << 0)
 #define MACB_RX_WRAP (1u << 1)
@@ -288,6 +288,8 @@ typedef struct _RP1GEM_ADAPTER
     RP1GEM_RX_BUFFER RxBuffers[RP1GEM_RX_RING_SIZE];
     ULONG RxTail;
     volatile LONG RxReturnedSinceKick;
+    volatile LONG RxPollOwner;
+    volatile LONG RxPollAgain;
 
     PRP1GEM_DMA_DESCRIPTOR TxRing;
     NDIS_PHYSICAL_ADDRESS TxRingPhysical;

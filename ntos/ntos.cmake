@@ -50,9 +50,12 @@ if(ARCH STREQUAL "arm" OR ARCH STREQUAL "arm64")
         ${_arm_hal_common_dir}/halarm64.c
         ${_arm_hal_common_dir}/halarm64_acpi_int.c
         ${_arm_hal_common_dir}/halext.c
+        ${_arm_hal_common_dir}/pciroutecache.c
         ${_arm_hal_common_dir}/sysinfo.c
+        ${_arm_hal_common_dir}/timer.c
         ${_arm_hal_common_dir}/devtree.c
         ${_arm_hal_common_dir}/smp.c
+        ${_arm_hal_arch_dir}/firmware.c
         ${_arm_hal_arch_dir}/psci.c
         ${_arm_hal_arch_dir}/start.c
         ${_arm_hal_common_dir}/kernstubs.c
@@ -61,10 +64,8 @@ if(ARCH STREQUAL "arm" OR ARCH STREQUAL "arm64")
         ${_arm_hal_common_dir}/gic/gic_its.c
         ${_arm_hal_common_dir}/gic/gic_redist.c
         ${_arm_hal_common_dir}/gic/gicv2.c
-        ${_arm_hal_common_dir}/gic/gicv3.c)
-    if(ARCH STREQUAL "arm")
-        list(APPEND _arm_hal_sources ${_arm_hal_arch_dir}/pciconfig.c)
-    endif()
+        ${_arm_hal_common_dir}/gic/gicv3.c
+        ${_arm_hal_common_dir}/pciconfig.c)
     set_property(SOURCE ${_arm_hal_sources} PROPERTY SKIP_PRECOMPILE_HEADERS ON)
     set_property(SOURCE ${_arm_hal_sources} APPEND PROPERTY COMPILE_DEFINITIONS _NTHAL_)
     set_property(SOURCE ${_arm_hal_sources} APPEND PROPERTY INCLUDE_DIRECTORIES
@@ -116,6 +117,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/ex/wddm.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/wnf.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exatom.c
+    ${REACTOS_SOURCE_DIR}/ntos/ex/exbootdev.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/excallback.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exdbgctrl.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exevent.c
@@ -131,9 +133,14 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/ex/exlocale.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exlookaside.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exprofile.c
+    ${REACTOS_SOURCE_DIR}/ntos/ex/expushauto.c
+    ${REACTOS_SOURCE_DIR}/ntos/ex/expushcache.c
+    ${REACTOS_SOURCE_DIR}/ntos/em/em.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/expushlock.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exresource.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exrundown.c
+    ${REACTOS_SOURCE_DIR}/ntos/ex/exsecpool.c
+    ${REACTOS_SOURCE_DIR}/ntos/whea/wheaapi.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exsemaphore.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exshutdown.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exsyshandle.c
@@ -161,6 +168,8 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/fsrtl/exception.c
     ${REACTOS_SOURCE_DIR}/ntos/fsrtl/fastpath.c
     ${REACTOS_SOURCE_DIR}/ntos/fsrtl/filesize.c
+    ${REACTOS_SOURCE_DIR}/ntos/fsrtl/eoflock.c
+    ${REACTOS_SOURCE_DIR}/ntos/fsrtl/fsrtlextras.c
     ${REACTOS_SOURCE_DIR}/ntos/fsrtl/kernelea.c
     ${REACTOS_SOURCE_DIR}/ntos/fsrtl/fsfilterctrl.c
     ${REACTOS_SOURCE_DIR}/ntos/fsrtl/fsinit.c
@@ -203,6 +212,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/ioadapter.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/ioarcname.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iobootlog.c
+    ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iobootpath.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iobuild.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iocall.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iocancel.c
@@ -214,9 +224,11 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/ioecp.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/ioerrlog.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/ioevents.c
+    ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/copychunk.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iofileinfo.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/ioinit.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iointr.c
+    ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/ioextras.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iomisc.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iopacket.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/ioparse.c
@@ -237,8 +249,11 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/devinterface.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/devprop.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpdetect.c
+    ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpcompletion.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpcontrol.c
+    ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpdevapi.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpevent.c
+    ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpdepend.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpnode.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpnotif.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpquery.c
@@ -265,8 +280,11 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/kd64/kddump.c
     ${REACTOS_SOURCE_DIR}/ntos/kd64/kdfile.c
     ${REACTOS_SOURCE_DIR}/ntos/kd64/kdlog.c
+    ${REACTOS_SOURCE_DIR}/ntos/kd64/kdlink.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/passint.c
+    ${REACTOS_SOURCE_DIR}/ntos/ke/kercu.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/procgrp.c
+    ${REACTOS_SOURCE_DIR}/ntos/ke/timer2.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/smpdbg.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/apcobj.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/arcconfig.c
@@ -287,9 +305,11 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/ke/schedule.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/syncobj.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/thrdctrl.c
+    ${REACTOS_SOURCE_DIR}/ntos/ke/triagedump.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/waitobj.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/workqueue.c
     ${REACTOS_SOURCE_DIR}/ntos/kse/kse.c
+    ${REACTOS_SOURCE_DIR}/ntos/mm/nt/ntunloaded.c
     ${REACTOS_SOURCE_DIR}/ntos/mm/pool/va/varegion.c
     ${REACTOS_SOURCE_DIR}/ntos/mm/pool/heap/heapcore.c
     ${REACTOS_SOURCE_DIR}/ntos/mm/pool/heap/heapseg.c
@@ -319,14 +339,17 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/po/pep.c
     ${REACTOS_SOURCE_DIR}/ntos/po/pobutton.c
     ${REACTOS_SOURCE_DIR}/ntos/po/pofx.c
+    ${REACTOS_SOURCE_DIR}/ntos/po/epm.c
     ${REACTOS_SOURCE_DIR}/ntos/po/powerlimit.c
     ${REACTOS_SOURCE_DIR}/ntos/po/hiber.c
     ${REACTOS_SOURCE_DIR}/ntos/po/sleep.c
     ${REACTOS_SOURCE_DIR}/ntos/po/standby.c
     ${REACTOS_SOURCE_DIR}/ntos/po/thermal.c
+    ${REACTOS_SOURCE_DIR}/ntos/po/thermzone.c
     ${REACTOS_SOURCE_DIR}/ntos/po/ttm.c
     ${REACTOS_SOURCE_DIR}/ntos/po/podevice.c
     ${REACTOS_SOURCE_DIR}/ntos/po/poshutdown.c
+    ${REACTOS_SOURCE_DIR}/ntos/po/pocoalesce.c
     ${REACTOS_SOURCE_DIR}/ntos/po/posystem.c
     ${REACTOS_SOURCE_DIR}/ntos/po/popowerreq.c
     ${REACTOS_SOURCE_DIR}/ntos/po/povolumes.c
@@ -338,6 +361,8 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/ps/property.c
     ${REACTOS_SOURCE_DIR}/ntos/ps/tls.c
     ${REACTOS_SOURCE_DIR}/ntos/ps/psaccessors.c
+    ${REACTOS_SOURCE_DIR}/ntos/ps/psavailcpus.c
+    ${REACTOS_SOURCE_DIR}/ntos/ps/pssilo.c
     ${REACTOS_SOURCE_DIR}/ntos/ps/pscallback.c
     ${REACTOS_SOURCE_DIR}/ntos/ps/pscid.c
     ${REACTOS_SOURCE_DIR}/ntos/ps/pscpuset.c
@@ -360,8 +385,8 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/ps/psuserprocess.c
     ${REACTOS_SOURCE_DIR}/ntos/ps/psw32callout.c
     ${REACTOS_SOURCE_DIR}/ntos/rtl/avltree.c
-    ${REACTOS_SOURCE_DIR}/ntos/rtl/rbtree.c
     ${REACTOS_SOURCE_DIR}/ntos/rtl/guid.c
+    ${REACTOS_SOURCE_DIR}/ntos/rtl/rtlextras.c
     ${REACTOS_SOURCE_DIR}/ntos/rtl/rtlsupp.c
     ${REACTOS_SOURCE_DIR}/ntos/rtl/locale.c
     ${REACTOS_SOURCE_DIR}/ntos/rtl/misc.c
@@ -375,19 +400,23 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/se/seaccesschk.c
     ${REACTOS_SOURCE_DIR}/ntos/se/seacl.c
     ${REACTOS_SOURCE_DIR}/ntos/se/seclient.c
+    ${REACTOS_SOURCE_DIR}/ntos/se/seextras.c
     ${REACTOS_SOURCE_DIR}/ntos/se/seobjtype.c
     ${REACTOS_SOURCE_DIR}/ntos/se/seprivilege.c
     ${REACTOS_SOURCE_DIR}/ntos/se/sesd.c
     ${REACTOS_SOURCE_DIR}/ntos/se/sesddl.c
     ${REACTOS_SOURCE_DIR}/ntos/se/seaudit.c
     ${REACTOS_SOURCE_DIR}/ntos/se/seinit.c
+    ${REACTOS_SOURCE_DIR}/ntos/se/selowbox.c
     ${REACTOS_SOURCE_DIR}/ntos/se/seobject.c
     ${REACTOS_SOURCE_DIR}/ntos/se/sesid.c
     ${REACTOS_SOURCE_DIR}/ntos/se/seqos.c
     ${REACTOS_SOURCE_DIR}/ntos/se/sesrm.c
     ${REACTOS_SOURCE_DIR}/ntos/se/sesubject.c
+    ${REACTOS_SOURCE_DIR}/ntos/se/seelevate.c
     ${REACTOS_SOURCE_DIR}/ntos/se/setoken.c
     ${REACTOS_SOURCE_DIR}/ntos/se/setokenadj.c
+    ${REACTOS_SOURCE_DIR}/ntos/se/setokenattr.c
     ${REACTOS_SOURCE_DIR}/ntos/se/setokenquery.c
     ${REACTOS_SOURCE_DIR}/ntos/se/setokenbind.c
     ${REACTOS_SOURCE_DIR}/ntos/tm/enlist.c
@@ -395,6 +424,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/tm/tm.c
     ${REACTOS_SOURCE_DIR}/ntos/tm/tx.c
     ${REACTOS_SOURCE_DIR}/ntos/vf/vfddi.c
+    ${REACTOS_SOURCE_DIR}/ntos/wmi/etwenable.c
     ${REACTOS_SOURCE_DIR}/ntos/wmi/etwlog.c
     ${REACTOS_SOURCE_DIR}/ntos/wmi/etwreg.c
     ${REACTOS_SOURCE_DIR}/ntos/wmi/pcw.c
@@ -473,6 +503,7 @@ elseif(ARCH STREQUAL "amd64")
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/zeropage.c
         ${REACTOS_SOURCE_DIR}/ntos/kd64/amd64/kdx64.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/context.c
+        ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/boundcb.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/cpu.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/except.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/freeze.c
@@ -485,6 +516,7 @@ elseif(ARCH STREQUAL "amd64")
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/thrdini.c
     ${REACTOS_SOURCE_DIR}/ntos/ps/amd64/psarchctx.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/stubs.c
+        ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/svctable.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/traphandler.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/usercall.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/xstate.c)
@@ -600,6 +632,7 @@ elseif(ARCH STREQUAL "arm")
         ${REACTOS_SOURCE_DIR}/ntos/ke/arm/console.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/arm/context.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/arm/cpu.c
+        ${REACTOS_SOURCE_DIR}/ntos/ke/arm/firmware.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/arm/interrupt.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/arm/irql.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/arm/kiinit.c
@@ -649,6 +682,7 @@ if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64" OR ARCH STREQUAL "arm64" OR ARC
     list(APPEND SOURCE
         ${REACTOS_SOURCE_DIR}/ntos/ke/callout.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/excdispatch.c
+        ${REACTOS_SOURCE_DIR}/ntos/ke/faultreport.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/intobj.c)
 endif()
 

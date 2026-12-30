@@ -552,8 +552,6 @@ NTAPI
 NtfsFsdQueryEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
               _Inout_ PIRP Irp)
 {
-    if (VolumeDeviceObject != NtfsDiskFileSystemDeviceObject)
-        NtfsBindVolumeDisk((PVolumeContextBlock)VolumeDeviceObject->DeviceExtension);
     /* Overview:
      * Reads extended attributes of files.
      * See: https://learn.microsoft.com/en-us/windows-hardware/drivers/ifs/irp-mj-query-ea
@@ -601,6 +599,11 @@ NtfsFsdQueryEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     KeEnterCriticalRegion();
     ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
     NtfsAcquireMetadata(VolCB);
+    if (NtfsVolumeDismountStarted(VolCB))
+    {
+        Status = STATUS_VOLUME_DISMOUNTED;
+        goto Release;
+    }
     _SEH2_TRY
     {
         if (IrpSp->Parameters.QueryEa.Length != 0)
@@ -620,6 +623,8 @@ NtfsFsdQueryEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         BytesWritten = 0;
     }
     _SEH2_END;
+
+Release:
     NtfsReleaseMetadata(VolCB);
     ExReleaseResourceLite(NtfsGetMainResource(FileCB));
     KeLeaveCriticalRegion();
@@ -639,8 +644,6 @@ NTAPI
 NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             _Inout_ PIRP Irp)
 {
-    if (VolumeDeviceObject != NtfsDiskFileSystemDeviceObject)
-        NtfsBindVolumeDisk((PVolumeContextBlock)VolumeDeviceObject->DeviceExtension);
     /* Overview:
      * Sets extended attributes of files.
      * See: https://learn.microsoft.com/en-us/windows-hardware/drivers/ifs/irp-mj-set-ea
@@ -683,6 +686,11 @@ NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         !(FileCB->DesiredAccess & FILE_WRITE_EA))
     {
         Status = STATUS_ACCESS_DENIED;
+        goto Done;
+    }
+    if (NtfsVolumeDismountStarted(VolCB))
+    {
+        Status = STATUS_VOLUME_DISMOUNTED;
         goto Done;
     }
     if (NtfsVolumeIsReadOnly(VolCB->DiskVolume))
@@ -810,7 +818,8 @@ NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
         ResourceAcquired = TRUE;
         NtfsAcquireMetadata(VolCB);
-        Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
+        Status = NtfsVolumeDismountStarted(VolCB) ? STATUS_VOLUME_DISMOUNTED :
+                 NtfsRefreshDirectoryRecord(VolCB, FileCB);
     }
     if (UpdateCount != 0 && NT_SUCCESS(Status))
     {
@@ -823,7 +832,7 @@ NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     {
         InterlockedIncrement(&VolCB->DirGeneration);
         FileCB->EaIndex = 1;
-        FileObject->Flags |= FO_FILE_MODIFIED;
+        InterlockedOr((volatile LONG *)&FileObject->Flags, FO_FILE_MODIFIED);
     }
 
 Done:
@@ -835,6 +844,8 @@ Done:
     }
     if (Updates)
         ExFreePoolWithTag(Updates, TAG_NTFS);
+    if (NT_SUCCESS(Status) && UpdateCount != 0)
+        NtfsUsnPostChange(VolCB, FileCB, USN_REASON_EA_CHANGE, NULL);
     Irp->IoStatus.Status = Status;
     if (NT_SUCCESS(Status))
         Irp->IoStatus.Information = 0;

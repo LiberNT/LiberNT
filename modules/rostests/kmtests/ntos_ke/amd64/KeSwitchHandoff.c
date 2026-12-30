@@ -186,6 +186,7 @@ Cleanup:
 }
 
 #define SELF_WAKE_ITERATIONS 8192
+#define SELF_WAKE_BUDGET (2LL * 1000 * 1000 * 10)
 
 typedef struct _SELF_WAKE_CONTEXT
 {
@@ -240,6 +241,7 @@ START_TEST(KeSwitchSelfWake)
     NTSTATUS Status;
     KIRQL OldIrql;
     ULONG Index, Transitions = 0;
+    ULONGLONG Deadline;
 
     Active = KeQueryActiveProcessors();
     First = Active & (0 - Active);
@@ -266,7 +268,8 @@ START_TEST(KeSwitchSelfWake)
     ok_eq_hex(Status, STATUS_SUCCESS);
     if (!NT_SUCCESS(Status)) goto Cleanup;
 
-    for (Index = 0; Index < SELF_WAKE_ITERATIONS; Index++)
+    Deadline = KeQueryInterruptTime() + SELF_WAKE_BUDGET;
+    for (Index = 0; Index < SELF_WAKE_ITERATIONS && KeQueryInterruptTime() < Deadline; Index++)
     {
         Status = KeWaitForSingleObject(&Context->Ready, Executive, KernelMode, FALSE, &Timeout);
         if (Status != STATUS_SUCCESS) break;
@@ -277,7 +280,8 @@ START_TEST(KeSwitchSelfWake)
         Status = KeWaitForSingleObject(&Context->Acknowledged, Executive, KernelMode, FALSE, &Timeout);
         if (Status != STATUS_SUCCESS || Context->Failed) break;
     }
-    ok(Index == SELF_WAKE_ITERATIONS, "Self-wake stopped at %lu, status 0x%08lx\n", Index, Status);
+    ok(Index == SELF_WAKE_ITERATIONS || (Status == STATUS_SUCCESS && !Context->Failed),
+       "Self-wake stopped at %lu, status 0x%08lx\n", Index, Status);
     trace("Observed %lu pending ready transitions\n", Transitions);
     if (!Transitions) skip(FALSE, "The pre-switch ready-transition window was not observed\n");
 

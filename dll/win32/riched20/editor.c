@@ -231,13 +231,13 @@
 #include "shlwapi.h"
 #include "rtf.h"
 #include "imm.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   #include <immdev.h>
   #include <imm32_undoc.h>
 #endif
 #include "res.h"
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <libernt/undocuser.h>
 #endif
 
@@ -255,7 +255,7 @@ BOOL me_debug = FALSE;
 
 static ME_TextBuffer *ME_MakeText(void) {
   ME_TextBuffer *buf = malloc(sizeof(*buf));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!buf)
       RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -620,7 +620,7 @@ void ME_RTFParAttrHook(RTF_Info *info)
       while (info->rtfParam > info->nestingLevel)
       {
         RTFTable *tableDef = calloc(1, sizeof(*tableDef));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!tableDef)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -659,7 +659,7 @@ void ME_RTFParAttrHook(RTF_Info *info)
         if (!info->tableDef)
             info->tableDef = calloc(1, sizeof(*info->tableDef));
         tableDef = info->tableDef;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!tableDef)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1261,7 +1261,7 @@ static DWORD read_hex_data( RTF_Info *info, BYTE **out )
         {
             if (read >= size)
             {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 BYTE *new_buf;
 
                 if (size > MAXDWORD / 2)
@@ -1271,7 +1271,7 @@ static DWORD read_hex_data( RTF_Info *info, BYTE **out )
                 }
 #endif
                 size *= 2;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 new_buf = realloc(buf, size);
                 if (!new_buf)
                 {
@@ -1300,7 +1300,7 @@ static void ME_RTFReadPictGroup(RTF_Info *info)
     SIZEL sz;
     BYTE *buffer = NULL;
     DWORD size = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     METAFILEPICT mfp = {0};
 #else
     METAFILEPICT mfp;
@@ -1330,7 +1330,7 @@ static void ME_RTFReadPictGroup(RTF_Info *info)
             }
         } /* We potentially have a new token so fall through. */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (info->rtfClass == rtfEOF)
         {
             free(buffer);
@@ -1397,7 +1397,7 @@ static void ME_RTFReadPictGroup(RTF_Info *info)
         case gfx_dib:
         {
             BITMAPINFO *bi = (BITMAPINFO*)buffer;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             HDC hdc;
             unsigned nc, offset;
             ULONGLONG image_size;
@@ -1419,7 +1419,7 @@ static void ME_RTFReadPictGroup(RTF_Info *info)
 #endif
 
             /* not quite right, especially for bitfields type of compression */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!nc && bi->bmiHeader.biBitCount && bi->bmiHeader.biBitCount <= 8)
                 nc = 1u << bi->bmiHeader.biBitCount;
             if (nc > (size - offset) / sizeof(RGBQUAD)) break;
@@ -1443,7 +1443,7 @@ static void ME_RTFReadPictGroup(RTF_Info *info)
                 nc = 1 << bi->bmiHeader.biBitCount;
 #endif
             if ((hbmp = CreateDIBitmap( hdc, &bi->bmiHeader,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                                         CBM_INIT, buffer + offset,
 #else
                                         CBM_INIT, (char*)(bi + 1) + nc * sizeof(RGBQUAD),
@@ -2298,6 +2298,9 @@ int set_selection( ME_TextEditor *editor, int to, int from )
 
     if (!editor->bHideSelection) ME_InvalidateSelection( editor );
     end = set_selection_cursors( editor, to, from );
+#ifdef __LIBERNT__
+    if (editor->bHaveFocus || !(editor->props & TXTBIT_HIDESELECTION))
+#endif
     editor_ensure_visible( editor, &editor->pCursors[0] );
     if (!editor->bHideSelection) ME_InvalidateSelection( editor );
     update_caret( editor );
@@ -2311,7 +2314,7 @@ typedef struct tagME_GlobalDestStruct
 {
   HGLOBAL hData;
   int nLength;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   DWORD edit_style;
 #endif
 } ME_GlobalDestStruct;
@@ -2331,7 +2334,7 @@ static DWORD CALLBACK ME_ReadFromHGLOBALUnicode(DWORD_PTR dwCookie, LPBYTE lpBuf
   pData->nLength += i;
   *pcb = 2*i;
   GlobalUnlock(pData->hData);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (pData->edit_style & SES_UPPERCASE)
     CharUpperBuffW((WCHAR *)pDest, i);
   else if (pData->edit_style & SES_LOWERCASE)
@@ -2380,7 +2383,7 @@ static HRESULT paste_text(ME_TextEditor *editor, FORMATETC *fmt, STGMEDIUM *med)
 
     gds.hData = med->hGlobal;
     gds.nLength = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     gds.edit_style = editor->edit_style;
 #endif
     es.dwCookie = (DWORD_PTR)&gds;
@@ -2464,6 +2467,9 @@ static BOOL paste_special(ME_TextEditor *editor, UINT cf, REPASTESPECIAL *ps, BO
     for (format = paste_formats; format->fmt.cfFormat; format++)
     {
         if (cf && cf != format->fmt.cfFormat) continue;
+#ifdef __LIBERNT__
+        if (!cf && (editor->mode & TM_PLAINTEXT) && format->fmt.cfFormat != CF_UNICODETEXT) continue;
+#endif
         hr = IDataObject_QueryGetData( data, &format->fmt );
         if (hr == S_OK)
         {
@@ -2911,7 +2917,7 @@ static LRESULT handle_wm_char( ME_TextEditor *editor, WCHAR wstr, LPARAM flags )
     if(editor->nTextLimit > ME_GetTextLength(editor) - (to-from))
     {
       ME_Style *style = style_get_insert_style( editor, editor->pCursors );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       if (editor->edit_style & SES_UPPERCASE)
         wstr = LOWORD(CharUpperW( (WCHAR *)(ULONG_PTR)wstr ));
       else if (editor->edit_style & SES_LOWERCASE)
@@ -3074,7 +3080,7 @@ static LONG ME_GetSelectionType(ME_TextEditor *editor)
 static BOOL ME_ShowContextMenu(ME_TextEditor *editor, int x, int y)
 {
     CHARRANGE selrange;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HMENU menu = NULL;
 #else
     HMENU menu;
@@ -3089,7 +3095,7 @@ static BOOL ME_ShowContextMenu(ME_TextEditor *editor, int x, int y)
 
     ME_GetSelectionOfs( editor, &selrange.cpMin, &selrange.cpMax );
     seltype = ME_GetSelectionType( editor );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (SUCCEEDED( IRichEditOleCallback_GetContextMenu( editor->lpOleCallback, seltype, NULL, &selrange, &menu ) ) && menu)
 #else
     if (SUCCEEDED( IRichEditOleCallback_GetContextMenu( editor->lpOleCallback, seltype, NULL, &selrange, &menu ) ))
@@ -3104,7 +3110,7 @@ static BOOL ME_ShowContextMenu(ME_TextEditor *editor, int x, int y)
 ME_TextEditor *ME_MakeEditor(ITextHost *texthost, BOOL bEmulateVersion10)
 {
   ME_TextEditor *ed = malloc( sizeof(*ed) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!ed)
       RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -3125,7 +3131,7 @@ ME_TextEditor *ME_MakeEditor(ITextHost *texthost, BOOL bEmulateVersion10)
     ed->have_texthost2 = FALSE;
   }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   ed->hWnd = NULL;
   if (ed->have_texthost2 && FAILED( ITextHost2_TxGetWindow( ed->texthost, &ed->hWnd ) ))
     ed->hWnd = NULL;
@@ -3165,6 +3171,9 @@ ME_TextEditor *ME_MakeEditor(ITextHost *texthost, BOOL bEmulateVersion10)
   ed->nUDArrowX = -1;
   ed->nEventMask = 0;
   ed->nModifyStep = 0;
+#ifdef __LIBERNT__
+  ed->has_char_format_runs = FALSE;
+#endif
   ed->nTextLimit = TEXT_LIMIT_DEFAULT;
   list_init( &ed->undo_stack );
   list_init( &ed->redo_stack );
@@ -3379,7 +3388,14 @@ static void ME_SetText(ME_TextEditor *editor, void *text, BOOL unicode)
   int textLen;
 
   LPWSTR wszText = ME_ToUnicode(codepage, text, &textLen);
+#ifdef __LIBERNT__
+  ME_Cursor start;
+
+  ME_SetCursorToStart(editor, &start);
+  ME_InsertTextFromCursor(editor, 0, wszText, textLen, start.run->style);
+#else
   ME_InsertTextFromCursor(editor, 0, wszText, textLen, editor->pBuffer->pDefaultStyle);
+#endif
   ME_EndToUnicode(codepage, wszText);
 }
 
@@ -3402,11 +3418,17 @@ static LRESULT handle_EM_SETCHARFORMAT( ME_TextEditor *editor, WPARAM flags, con
             ME_SetCursorToStart( editor, &start );
             ME_SetCharFormat( editor, &start, NULL, &fmt );
             editor->nModifyStep = 1;
+#ifdef __LIBERNT__
+            editor->has_char_format_runs = TRUE;
+#endif
         }
     }
     else if (flags & SCF_SELECTION)
     {
         if (editor->mode & TM_PLAINTEXT) return 0;
+#ifdef __LIBERNT__
+        editor->has_char_format_runs = TRUE;
+#endif
         if (flags & SCF_WORD)
         {
             end = editor->pCursors[0];
@@ -3421,6 +3443,16 @@ static LRESULT handle_EM_SETCHARFORMAT( ME_TextEditor *editor, WPARAM flags, con
     }
     else /* SCF_DEFAULT */
     {
+#ifdef __LIBERNT__
+        /* Once text carries its own character formats, the format goes to the whole text as an undoable change */
+        /* TODO: track the formats RTF input and other formatting paths give text, and their removal */
+        if (!(editor->mode & TM_PLAINTEXT) && editor->has_char_format_runs)
+        {
+            ME_SetCursorToStart( editor, &start );
+            ME_SetCharFormat( editor, &start, NULL, &fmt );
+            editor->nModifyStep = 1;
+        }
+#endif
         ME_SetDefaultCharFormat( editor, &fmt );
     }
 
@@ -3439,6 +3471,85 @@ static LRESULT handle_EM_SETCHARFORMAT( ME_TextEditor *editor, WPARAM flags, con
     *phresult = S_FALSE;   \
     return 0;
 
+#ifdef __LIBERNT__
+static LRESULT editor_format_range( ME_TextEditor *editor, BOOL render, FORMATRANGE *fr )
+{
+  HDC target;
+  ME_Cursor cursor;
+  ME_Row *row;
+  int saved_avail_width, dpi_x, dpi_y, page_height, doc_top, doc_bottom, end_ofs, limit;
+  BOOL saved_word_wrap;
+
+  if (!fr)
+    return ME_GetTextLength( editor );
+
+  target = fr->hdcTarget ? fr->hdcTarget : fr->hdc;
+  if (!target || fr->rc.right <= fr->rc.left || fr->rc.bottom <= fr->rc.top)
+    return fr->chrg.cpMin;
+
+  dpi_x = GetDeviceCaps( target, LOGPIXELSX );
+  dpi_y = GetDeviceCaps( target, LOGPIXELSY );
+  assert(dpi_x > 0);
+  assert(dpi_y > 0);
+  page_height = MulDiv( fr->rc.bottom - fr->rc.top, dpi_y, 1440 );
+
+  saved_avail_width = editor->nAvailWidth;
+  saved_word_wrap = editor->bWordWrap;
+  editor->nAvailWidth = fr->rc.right - fr->rc.left;
+  editor->bWordWrap = TRUE;
+  editor_mark_rewrap_all( editor );
+  wrap_marked_paras_dc( editor, target, FALSE );
+
+  limit = ME_GetTextLength( editor ) + 1;
+  if (fr->chrg.cpMax >= 0 && fr->chrg.cpMax < limit)
+    limit = fr->chrg.cpMax;
+
+  cursor_from_char_ofs( editor, max( fr->chrg.cpMin, 0 ), &cursor );
+  row = row_from_cursor( &cursor );
+  doc_top = row_para( row )->pt.y + row->pt.y;
+  doc_bottom = doc_top;
+  end_ofs = max( fr->chrg.cpMin, 0 );
+
+  /* FIXME: a row taller than the page is still placed on it, so every call makes progress */
+  while (row && end_ofs < limit)
+  {
+    int row_top = row_para( row )->pt.y + row->pt.y;
+
+    if (doc_bottom > doc_top && row_top + row->nHeight - doc_top > page_height)
+      break;
+    doc_bottom = row_top + row->nHeight;
+    row_end_cursor( row, &cursor, TRUE );
+    end_ofs = min( ME_GetCursorOfs( &cursor ), limit );
+    row = row_next_all_paras( row );
+  }
+  assert(doc_bottom >= doc_top);
+
+  fr->rc.bottom = fr->rc.top + MulDiv( doc_bottom - doc_top, 1440, dpi_y );
+
+  if (render && fr->hdc)
+  {
+    RECT page;
+    int hdc_dpi_x = GetDeviceCaps( fr->hdc, LOGPIXELSX );
+    int hdc_dpi_y = GetDeviceCaps( fr->hdc, LOGPIXELSY );
+
+    /* FIXME: rows are laid out for hdcTarget and drawn unscaled when hdc has another resolution */
+    page.left = MulDiv( fr->rc.left, hdc_dpi_x, 1440 );
+    page.top = MulDiv( fr->rc.top, hdc_dpi_y, 1440 );
+    page.right = MulDiv( fr->rc.right, hdc_dpi_x, 1440 );
+    page.bottom = MulDiv( fr->rc.bottom, hdc_dpi_y, 1440 );
+    editor_draw_page( editor, fr->hdc, &page, doc_top, doc_bottom );
+  }
+
+  editor->nAvailWidth = saved_avail_width;
+  editor->bWordWrap = saved_word_wrap;
+  editor_mark_rewrap_all( editor );
+  ME_WrapMarkedParagraphs( editor );
+  ME_UpdateScrollBar( editor );
+
+  return end_ofs;
+}
+#endif
+
 /* Handle messages for windowless and windowed richedit controls.
  *
  * The LRESULT that is returned is a return value for window procs,
@@ -3452,13 +3563,17 @@ LRESULT editor_handle_message( ME_TextEditor *editor, UINT msg, WPARAM wParam,
   switch(msg) {
 
   UNSUPPORTED_MSG(EM_DISPLAYBAND)
+#ifndef __LIBERNT__
   UNSUPPORTED_MSG(EM_FINDWORDBREAK)
+#endif
   UNSUPPORTED_MSG(EM_FMTLINES)
+#ifndef __LIBERNT__
   UNSUPPORTED_MSG(EM_FORMATRANGE)
-#ifndef __REACTOS__
+#endif
+#ifndef __LIBERNT__
   UNSUPPORTED_MSG(EM_GETBIDIOPTIONS)
 #endif
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
   UNSUPPORTED_MSG(EM_GETEDITSTYLE)
 #endif
   UNSUPPORTED_MSG(EM_GETIMECOMPMODE)
@@ -3469,10 +3584,10 @@ LRESULT editor_handle_message( ME_TextEditor *editor, UINT msg, WPARAM wParam,
   UNSUPPORTED_MSG(EM_GETTYPOGRAPHYOPTIONS)
   UNSUPPORTED_MSG(EM_GETUNDONAME)
   UNSUPPORTED_MSG(EM_GETWORDBREAKPROCEX)
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
   UNSUPPORTED_MSG(EM_SETBIDIOPTIONS)
 #endif
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
   UNSUPPORTED_MSG(EM_SETEDITSTYLE)
 #endif
   UNSUPPORTED_MSG(EM_SETLANGOPTIONS)
@@ -3637,11 +3752,18 @@ LRESULT editor_handle_message( ME_TextEditor *editor, UINT msg, WPARAM wParam,
     }
 
     if (bRtf) {
+#ifdef __LIBERNT__
+      int length_before = ME_GetTextLength(editor);
+#endif
       ME_StreamInRTFString(editor, bSelection, (char *)lParam);
       if (bSelection) {
+#ifdef __LIBERNT__
+        len = ME_GetTextLength(editor) - length_before;
+#else
         /* FIXME: The length returned doesn't include the rtf control
          * characters, only the actual text. */
         len = lParam ? strlen((char *)lParam) : 0;
+#endif
       }
     } else {
       if (bUTF8 && !bUnicode) {
@@ -3810,7 +3932,7 @@ LRESULT editor_handle_message( ME_TextEditor *editor, UINT msg, WPARAM wParam,
     ME_UpdateScrollBar(editor);
     if (bRepaint)
       ME_Repaint(editor);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (ImmIsIME(GetKeyboardLayout(0)))
     {
       HIMC hIMC = ImmGetContext(editor->hWnd);
@@ -3828,6 +3950,9 @@ LRESULT editor_handle_message( ME_TextEditor *editor, UINT msg, WPARAM wParam,
     ME_Cursor cursor;
     ME_SetCursorToStart(editor, &cursor);
     ME_InternalDeleteText(editor, &cursor, ME_GetTextLength(editor), FALSE);
+#ifdef __LIBERNT__
+    editor->has_char_format_runs = FALSE;
+#endif
     if (lParam)
     {
       TRACE("WM_SETTEXT lParam==%Ix\n",lParam);
@@ -3872,6 +3997,10 @@ LRESULT editor_handle_message( ME_TextEditor *editor, UINT msg, WPARAM wParam,
     how.codepage = CP_UNICODE;
     return ME_GetTextLengthEx(editor, &how);
   }
+#ifdef __LIBERNT__
+  case EM_FORMATRANGE:
+    return editor_format_range( editor, wParam != 0, (FORMATRANGE *)lParam );
+#endif
   case EM_GETTEXTLENGTHEX:
     return ME_GetTextLengthEx(editor, (GETTEXTLENGTHEX *)wParam);
   case WM_GETTEXT:
@@ -4094,8 +4223,18 @@ LRESULT editor_handle_message( ME_TextEditor *editor, UINT msg, WPARAM wParam,
   {
     ME_Cursor cursor;
     POINTL *pt = (POINTL *)lParam;
+#ifdef __LIBERNT__
+    RECT client;
+    LONG x = pt->x;
 
+    /* FIXME: RichEdit 5.0 windows return other indexes for points above or below the client area */
+    if (SUCCEEDED(ITextHost_TxGetClientRect( editor->texthost, &client )) &&
+        (pt->y < client.top || pt->y > client.bottom))
+      x = client.left;
+    cursor_from_coords(editor, x, pt->y, &cursor);
+#else
     cursor_from_coords(editor, pt->x, pt->y, &cursor);
+#endif
     return ME_GetCursorOfs(&cursor);
   }
   case EM_POSFROMCHAR:
@@ -4331,11 +4470,11 @@ LRESULT editor_handle_message( ME_TextEditor *editor, UINT msg, WPARAM wParam,
   case EM_REQUESTRESIZE:
     ME_SendRequestResize(editor, TRUE);
     return 0;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
   /* IME messages to make richedit controls IME aware */
 #endif
   case WM_IME_SETCONTEXT:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   {
     if (FALSE) /* FIXME: Condition */
       lParam &= ~ISC_SHOWUICOMPOSITIONWINDOW;
@@ -4361,18 +4500,18 @@ LRESULT editor_handle_message( ME_TextEditor *editor, UINT msg, WPARAM wParam,
   }
 #endif
   case WM_IME_CONTROL:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return DefWindowProcW(editor->hWnd, msg, wParam, lParam);
 #endif
   case WM_IME_SELECT:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return DefWindowProcW(editor->hWnd, msg, wParam, lParam);
 #endif
   case WM_IME_COMPOSITIONFULL:
     return 0;
   case WM_IME_STARTCOMPOSITION:
   {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return DefWindowProcW(editor->hWnd, msg, wParam, lParam);
 #else
     ME_DeleteSelection(editor);
@@ -4400,18 +4539,18 @@ LRESULT editor_handle_message( ME_TextEditor *editor, UINT msg, WPARAM wParam,
 
         dwBufLen = ImmGetCompositionStringW(hIMC, dwIndex, NULL, 0);
         lpCompStr = malloc(dwBufLen + sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!lpCompStr)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
         ImmGetCompositionStringW(hIMC, dwIndex, lpCompStr, dwBufLen);
         lpCompStr[dwBufLen/sizeof(WCHAR)] = 0;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         ME_InsertTextFromCursor(editor,0,lpCompStr,dwBufLen/sizeof(WCHAR),style);
 #endif
         free(lpCompStr);
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         if (dwIndex == GCS_COMPSTR)
           set_selection_cursors(editor,editor->imeStartIndex,
                           editor->imeStartIndex + dwBufLen/sizeof(WCHAR));
@@ -4423,7 +4562,7 @@ LRESULT editor_handle_message( ME_TextEditor *editor, UINT msg, WPARAM wParam,
     ME_ReleaseStyle(style);
     ME_CommitUndo(editor);
     ME_UpdateRepaint(editor, FALSE);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return DefWindowProcW(editor->hWnd, msg, wParam, lParam);
 #else
     return 0;
@@ -4431,7 +4570,7 @@ LRESULT editor_handle_message( ME_TextEditor *editor, UINT msg, WPARAM wParam,
   }
   case WM_IME_ENDCOMPOSITION:
   {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return DefWindowProcW(editor->hWnd, msg, wParam, lParam);
 #else
     ME_DeleteSelection(editor);
@@ -4460,7 +4599,31 @@ LRESULT editor_handle_message( ME_TextEditor *editor, UINT msg, WPARAM wParam,
     editor->pfnWordBreak = (EDITWORDBREAKPROCW)lParam;
     return (LRESULT)pfnOld;
   }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
+  case EM_FINDWORDBREAK:
+  {
+    ME_Cursor cursor;
+    WCHAR ch;
+
+    if (wParam != WB_ISDELIMITER)
+    {
+      /* TODO: WB_CLASSIFY, WB_LEFT, WB_LEFTBREAK, WB_MOVEWORDLEFT, WB_MOVEWORDRIGHT, WB_RIGHT and WB_RIGHTBREAK */
+      FIXME("EM_FINDWORDBREAK %Id: stub\n", wParam);
+      return 0;
+    }
+    if (lParam < 0 || lParam >= ME_GetTextLength(editor))
+      return FALSE;
+
+    cursor_from_char_ofs( editor, lParam, &cursor );
+    if (editor->pfnWordBreak)
+      return ME_CallWordBreakProc( editor, get_text( cursor.run, 0 ), cursor.run->len, cursor.nOffset, WB_ISDELIMITER );
+
+    ch = *get_text( cursor.run, cursor.nOffset );
+    /* TODO: delimiter class of the characters other than U+0020 and U+F020 */
+    return ch == ' ' || ch == 0xf020;
+  }
+#endif
+#ifdef __LIBERNT__
   case EM_GETEDITSTYLE:
     return editor->edit_style;
   case EM_SETEDITSTYLE:
@@ -4763,7 +4926,7 @@ static BOOL ME_IsCandidateAnURL(ME_TextEditor *editor, const ME_Cursor *start, i
 #define MAX_PREFIX_LEN 9
 #define X(str)  str, ARRAY_SIZE(str) - 1
   struct prefix_s {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     const WCHAR text[MAX_PREFIX_LEN + 1];
 #else
     const WCHAR text[MAX_PREFIX_LEN];
@@ -4787,7 +4950,7 @@ static BOOL ME_IsCandidateAnURL(ME_TextEditor *editor, const ME_Cursor *start, i
   WCHAR bufferW[MAX_PREFIX_LEN + 1];
   unsigned int i;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   nChars = ME_GetTextW(editor, bufferW, MAX_PREFIX_LEN, start, nChars, FALSE, FALSE);
 #else
   ME_GetTextW(editor, bufferW, MAX_PREFIX_LEN, start, nChars, FALSE, FALSE);

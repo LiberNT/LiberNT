@@ -9,7 +9,6 @@
 #pragma once
 
 #define LDR_HASH_TABLE_ENTRIES 32
-#define LDR_GET_HASH_ENTRY(x) (RtlUpcaseUnicodeChar((x)) & (LDR_HASH_TABLE_ENTRIES - 1))
 
 /* Loader flags */
 #define IMAGE_LOADER_FLAGS_COMPLUS 0x00000001
@@ -80,10 +79,12 @@ extern ULONG LdrpNumberOfProcessors;
 extern ULONG LdrpFatalHardErrorCount;
 extern PUNICODE_STRING LdrpTopLevelDllBeingLoaded;
 extern PLDR_DATA_TABLE_ENTRY LdrpCurrentDllInitializer;
+extern PLDR_DATA_TABLE_ENTRY LdrpNtDllDataTableEntry;
 extern UNICODE_STRING LdrApiDefaultExtension;
 extern BOOLEAN LdrpLdrDatabaseIsSetup;
 extern ULONG LdrpActiveUnloadCount;
 extern BOOLEAN LdrpShutdownInProgress;
+extern HANDLE LdrpShutdownThreadId;
 extern UNICODE_STRING LdrpKnownDllPath;
 extern PLDR_DATA_TABLE_ENTRY LdrpGetModuleHandleCache, LdrpLoadedDllHandleCache;
 extern BOOLEAN RtlpPageHeapEnabled;
@@ -154,6 +155,34 @@ NTSTATUS NTAPI
 LdrpWalkImportDescriptor(IN LPWSTR DllPath OPTIONAL,
                          IN PLDR_DATA_TABLE_ENTRY LdrEntry);
 
+/* ldrfind.c */
+BOOLEAN
+NTAPI
+LdrpCheckForLoadedDll(
+    _In_opt_ PWSTR DllPath,
+    _In_ PUNICODE_STRING DllName,
+    _In_ BOOLEAN BaseNameOnly,
+    _In_ BOOLEAN Redirected,
+    _Out_ PLDR_DATA_TABLE_ENTRY *LdrEntry);
+
+BOOLEAN
+NTAPI
+LdrpFindForwarderTarget(
+    _In_ PVOID OwnerBase,
+    _In_opt_ PWSTR DllPath,
+    _In_ PUNICODE_STRING DllName,
+    _In_ BOOLEAN Redirected,
+    _Out_ PVOID *TargetBase);
+
+NTSTATUS
+NTAPI
+LdrpFindReferencedForwarder(
+    _In_ PVOID OwnerBase,
+    _In_opt_ PWSTR DllPath,
+    _In_ PUNICODE_STRING DllName,
+    _In_ BOOLEAN Redirected,
+    _Out_ PVOID *TargetBase);
+
 BOOLEAN
 NTAPI
 LdrpReferenceLoadedDll(
@@ -223,10 +252,9 @@ VOID
 LdrpRemoveImageRange(
     _In_ PLDR_DATA_TABLE_ENTRY Entry);
 
-BOOLEAN
+PLDR_DATA_TABLE_ENTRY
 LdrpFindImageByAddress(
-    _In_ PVOID Address,
-    _Out_ PLDR_DATA_TABLE_ENTRY *Entry);
+    _In_ PVOID Address);
 
 FORCEINLINE
 BOOLEAN
@@ -235,11 +263,18 @@ LdrpOwnsLoaderLock(VOID)
     return LdrpLoaderLock.OwningThread == NtCurrentTeb()->ClientId.UniqueThread;
 }
 
+typedef struct _LDRP_PENDING_IMPORT
+{
+    struct _LDRP_PENDING_IMPORT *Next;
+    PLDR_DATA_TABLE_ENTRY Target;
+} LDRP_PENDING_IMPORT, *PLDRP_PENDING_IMPORT;
+
 typedef struct _LDRP_MODULE_ENTRY
 {
     LDR_DATA_TABLE_ENTRY Entry;
     LONG InitializationScheduled;
     PVOID ScpFunctionTable;
+    PLDRP_PENDING_IMPORT PendingImports;
 } LDRP_MODULE_ENTRY, *PLDRP_MODULE_ENTRY;
 
 FORCEINLINE
@@ -265,6 +300,35 @@ LdrpIsModuleInitialized(
     return ReadAcquire((volatile LONG *)&LdrEntry->DdagNode->State) == LdrModulesReadyToRun;
 }
 
+FORCEINLINE
+BOOLEAN
+LdrpIsInitializationPending(
+    _In_ PLDR_DATA_TABLE_ENTRY LdrEntry)
+{
+    LONG State;
+
+    if ((LdrEntry->Flags & (LDRP_IMAGE_DLL | LDRP_PROCESS_ATTACH_CALLED | LDRP_PROCESS_ATTACH_FAILED)) !=
+        LDRP_IMAGE_DLL)
+    {
+        return FALSE;
+    }
+    if (!LdrpIsModuleReady(LdrEntry))
+        return FALSE;
+    State = ReadAcquire((volatile LONG *)&LdrEntry->DdagNode->State);
+    return State >= LdrModulesMapped && State < LdrModulesInitializing;
+}
+
+FORCEINLINE
+PLDRP_PENDING_IMPORT *
+LdrpPendingImports(
+    _In_ PLDR_DATA_TABLE_ENTRY LdrEntry)
+{
+    return &CONTAINING_RECORD(LdrEntry, LDRP_MODULE_ENTRY, Entry)->PendingImports;
+}
+
+VOID LdrpFreePendingImports(_In_ PLDR_DATA_TABLE_ENTRY LdrEntry);
+NTSTATUS LdrpInitializePendingModule(_In_ PLDR_DATA_TABLE_ENTRY LdrEntry);
+
 NTSTATUS NTAPI
 LdrpLoadDll(IN BOOLEAN Redirected,
             IN PWSTR DllPath OPTIONAL,
@@ -279,6 +343,7 @@ BOOLEAN LdrpInitializeNode(PLDR_DATA_TABLE_ENTRY Entry);
 VOID LdrpDestroyNode(PLDR_DATA_TABLE_ENTRY Entry);
 BOOLEAN LdrpAdjustReference(PLDR_DATA_TABLE_ENTRY Entry, BOOLEAN Release, BOOLEAN AllowLast);
 BOOLEAN LdrpReferenceModule(PLDR_DATA_TABLE_ENTRY Entry, BOOLEAN Pin);
+BOOLEAN LdrpReferenceModuleLocked(PLDR_DATA_TABLE_ENTRY Entry, BOOLEAN Pin);
 BOOLEAN LdrpHasDependency(PLDR_DATA_TABLE_ENTRY Owner, PLDR_DATA_TABLE_ENTRY Target);
 NTSTATUS LdrpAddDependency(PLDR_DATA_TABLE_ENTRY Owner, PLDR_DATA_TABLE_ENTRY Target, LDR_DLL_LOAD_REASON Reason);
 
@@ -295,12 +360,15 @@ NTAPI
 LdrpCheckForLoadedDllHandle(IN PVOID Base,
                             OUT PLDR_DATA_TABLE_ENTRY *LdrEntry);
 
-BOOLEAN NTAPI
-LdrpCheckForLoadedDll(IN PWSTR DllPath,
-                      IN PUNICODE_STRING DllName,
-                      IN BOOLEAN Flag,
-                      IN BOOLEAN RedirectedDll,
-                      OUT PLDR_DATA_TABLE_ENTRY *LdrEntry);
+extern const UNICODE_STRING LdrpWow64Directory;
+extern const UNICODE_STRING LdrpLogicalDirectory;
+
+BOOLEAN
+NTAPI
+LdrpGetWow64SystemDllSuffix(
+    _In_ PCUNICODE_STRING Name,
+    _In_ PCUNICODE_STRING Directory,
+    _Out_ PUNICODE_STRING Suffix);
 
 NTSTATUS NTAPI
 LdrpMapDll(IN PWSTR SearchPath OPTIONAL,
@@ -447,6 +515,30 @@ NTAPI
 ChpeInitializeThread(
     VOID);
 
+typedef enum _CHPE_PATCHABLE_CALL
+{
+    ChpePatchableNtOpenFile,
+    ChpePatchableNtQueryAttributesFile,
+    ChpePatchableNtClose,
+    ChpePatchableCallMaximum
+} CHPE_PATCHABLE_CALL;
+
+PVOID
+NTAPI
+ChpeGetPatchedCall(
+    CHPE_PATCHABLE_CALL Call);
+
+ULONG_PTR
+NTAPI
+ChpeCallPatchedCall(
+    PVOID Entry,
+    ULONG_PTR Arg0,
+    ULONG_PTR Arg1,
+    ULONG_PTR Arg2,
+    ULONG_PTR Arg3,
+    ULONG_PTR Arg4,
+    ULONG_PTR Arg5);
+
 VOID
 NTAPI
 ChpeCleanupThread(
@@ -465,12 +557,6 @@ ChpeNotifyProcessTermination(
     HANDLE ProcessHandle,
     BOOLEAN After,
     NTSTATUS Status);
-
-VOID
-NTAPI
-ChpeCleanupProcess(
-    HANDLE ProcessHandle,
-    NTSTATUS ExitStatus);
 
 BOOLEAN
 NTAPI
@@ -636,6 +722,16 @@ ChpeCallX64DllMain(
     PVOID BaseAddress,
     ULONG Reason,
     PVOID Context);
+
+ULONG_PTR
+NTAPI
+ChpeCallArm64Routine(
+    PVOID EntryPoint,
+    ULONG_PTR Arg0,
+    ULONG_PTR Arg1,
+    ULONG_PTR Arg2,
+    ULONG_PTR Arg3,
+    ULONG_PTR Arg4);
 
 VOID
 NTAPI

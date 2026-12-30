@@ -1,0 +1,353 @@
+LANGUAGE LANG_ARABIC, SUBLANG_NEUTRAL
+
+STRINGTABLE
+BEGIN
+    IDS_NAME "الاسم"
+    IDS_TYPE "النوع"
+    IDS_MANUFACTURER "الشركة المصنعة: %1"
+    IDS_LOCATION "الموقع: %1"
+    IDS_STATUS "حالة الجهاز: %1"
+    IDS_UNKNOWN "غير معروف"
+    IDS_LOCATIONSTR "الموقع %1!u! (%2)"
+    IDS_DEVCODE " (الرمز %1!u!)"
+    IDS_DEVCODE2 " (الرمز %2!u!)"
+    IDS_ENABLEDEVICE "استخدام هذا الجهاز (تمكين)"
+    IDS_DISABLEDEVICE "عدم استخدام هذا الجهاز (تعطيل)"
+    IDS_UNKNOWNDEVICE "جهاز غير معروف"
+    IDS_NODRIVERLOADED "لا توجد برامج تشغيل مثبتة لهذا الجهاز."
+    IDS_DEVONPARENT "على %1"
+    IDS_TROUBLESHOOTDEV "ا&ستكشاف الأخطاء وإصلاحها..."
+    IDS_ENABLEDEV "&تمكين الجهاز"
+    IDS_REINSTALLDRV "إعادة ت&ثبيت برنامج التشغيل"
+    IDS_PROPERTIES "&خصائص"
+    IDS_UPDATEDRV "&تحديث برنامج التشغيل..."
+    IDS_REBOOT "إعادة تشغيل الك&مبيوتر..."
+    IDS_NOTAVAILABLE "غير متوفر"
+    IDS_NOTDIGITALLYSIGNED "غير موقّع رقميًا"
+    IDS_NODRIVERS "لا توجد ملفات برامج تشغيل مطلوبة أو تم تحميلها لهذا الجهاز."
+    IDS_RESOURCE_COLUMN "نوع المورد"
+    IDS_SETTING_COLUMN "الإعداد"
+    IDS_RESOURCE_MEMORY_RANGE "نطاق الذاكرة"
+    IDS_RESOURCE_INTERRUPT "IRQ"
+    IDS_RESOURCE_DMA "DMA"
+    IDS_RESOURCE_PORT "نطاق الإدخال/الإخراج"
+    IDS_COPY "&نسخ"
+END
+
+/* error messages, source: http://www.z123.org/techsupport/medm.htm */
+STRINGTABLE
+BEGIN
+    IDS_DEV_NO_PROBLEM "هذا الجهاز يعمل بشكل صحيح."
+    IDS_DEV_NOT_CONFIGURED "لم يتم تكوين هذا الجهاز بشكل صحيح."
+    IDS_DEV_DEVLOADER_FAILED "تعذّر على LiberNT تحميل برنامج تشغيل هذا الجهاز لأن الكمبيوتر يُبلغ عن نوعين من ناقل %1."
+    IDS_DEV_DEVLOADER_FAILED2 "تعذّر على أداة (أدوات) تحميل الجهاز %1 لهذا الجهاز تحميل برنامج تشغيل الجهاز."
+    IDS_DEV_OUT_OF_MEMORY "قد يكون برنامج تشغيل هذا الجهاز تالفًا، أو قد يكون النظام على وشك نفاد الذاكرة أو الموارد الأخرى."
+    IDS_DEV_ENTRY_IS_WRONG_TYPE "لا يعمل هذا الجهاز بشكل صحيح لأن أحد برامج التشغيل الخاصة به قد يكون تالفًا، أو قد يكون السجل تالفًا."
+    IDS_DEV_LACKED_ARBITRATOR "طلب برنامج تشغيل هذا الجهاز موردًا لا يعرف LiberNT كيفية التعامل معه."
+    IDS_DEV_BOOT_CONFIG_CONFLICT "يستخدم جهاز آخر الموارد التي يحتاجها هذا الجهاز."
+    IDS_DEV_FAILED_FILTER "يجب إعادة تثبيت برامج تشغيل هذا الجهاز."
+    IDS_DEV_DEVLOADER_NOT_FOUND "لا يعمل هذا الجهاز بشكل صحيح لأن LiberNT لا يستطيع تحميل الملف %1 الذي يحمّل برامج تشغيل الجهاز."
+    IDS_DEV_DEVLOADER_NOT_FOUND2 "لا يعمل هذا الجهاز بشكل صحيح لأن الملف %1 الذي يحمّل برامج تشغيل هذا الجهاز تالف."
+    IDS_DEV_DEVLOADER_NOT_FOUND3 "فشل الجهاز: جرّب تغيير برنامج تشغيل هذا الجهاز. إذا لم ينجح ذلك، فراجع وثائق الأجهزة."
+    IDS_DEV_INVALID_DATA "لا يعمل هذا الجهاز بشكل صحيح لأن BIOS في الكمبيوتر يُبلغ عن موارد الجهاز بشكل غير صحيح."
+    IDS_DEV_INVALID_DATA2 "لا يعمل هذا الجهاز بشكل صحيح لأن BIOS في الجهاز يُبلغ عن موارد الجهاز بشكل غير صحيح."
+    IDS_DEV_FAILED_START "هذا الجهاز إما غير موجود أو لا يعمل بشكل صحيح أو لم يتم تثبيت كل برامج التشغيل الخاصة به."
+    IDS_DEV_LIAR "توقف LiberNT عن الاستجابة أثناء محاولة بدء هذا الجهاز، لذلك لن يحاول بدء هذا الجهاز مرة أخرى أبدًا."
+    IDS_DEV_NORMAL_CONFLICT "لا يستطيع هذا الجهاز العثور على أي موارد %1 حرة لاستخدامها."
+    IDS_DEV_NOT_VERIFIED "هذا الجهاز إما غير موجود أو لا يعمل بشكل صحيح أو لم يتم تثبيت كل برامج التشغيل الخاصة به."
+    IDS_DEV_NEED_RESTART "لا يمكن لهذا الجهاز العمل بشكل صحيح حتى تعيد تشغيل الكمبيوتر."
+    IDS_DEV_REENUMERATION "يتسبب هذا الجهاز في تعارض في الموارد."
+    IDS_DEV_PARTIAL_LOG_CONF "تعذّر على LiberNT تحديد كل الموارد التي يستخدمها هذا الجهاز."
+    IDS_DEV_UNKNOWN_RESOURCE "يطلب ملف معلومات برنامج التشغيل %1 من هذا الجهاز التابع استخدام مورد لا يملكه الجهاز الأصل أو لا يتعرف عليه."
+    IDS_DEV_REINSTALL "يجب إعادة تثبيت برامج تشغيل هذا الجهاز."
+    IDS_DEV_REGISTRY "قد يكون السجل تالفًا."
+    IDS_DEV_WILL_BE_REMOVED "يزيل LiberNT هذا الجهاز."
+    IDS_DEV_DISABLED "لم يتم بدء هذا الجهاز."
+    IDS_DEV_DISABLED2 "هذا الجهاز معطّل."
+    IDS_DEV_DEVLOADER_NOT_READY "لا تستطيع أدوات تحميل هذا الجهاز تحميل برامج التشغيل المطلوبة."
+    IDS_DEV_DEVLOADER_NOT_READY2 "" /* unused */
+    IDS_DEV_DEVLOADER_NOT_READY3 "" /* unused */
+    IDS_DEV_DEVICE_NOT_THERE "هذا الجهاز إما غير موجود أو لا يعمل بشكل صحيح أو لم يتم تثبيت كل برامج التشغيل الخاصة به."
+    IDS_DEV_MOVED "يقوم LiberNT بإعداد هذا الجهاز."
+    IDS_DEV_TOO_EARLY "يقوم LiberNT بإعداد هذا الجهاز."
+    IDS_DEV_NO_VALID_LOG_CONF "لا يستطيع LiberNT تحديد الموارد لهذا الجهاز."
+    IDS_DEV_FAILED_INSTALL "برامج تشغيل هذا الجهاز غير مثبتة."
+    IDS_DEV_HARDWARE_DISABLED "هذا الجهاز معطّل لأن BIOS الخاص بالجهاز لم يمنحه أي موارد."
+    IDS_DEV_CANT_SHARE_IRQ "يستخدم هذا الجهاز مورد طلب مقاطعة (IRQ) يستخدمه جهاز آخر ولا يمكن مشاركته.\nيجب تغيير الإعداد المتعارض أو إزالة برنامج تشغيل الوضع الحقيقي المسبب للتعارض."
+    IDS_DEV_FAILED_ADD "لا يعمل هذا الجهاز بشكل صحيح لأن LiberNT لا يستطيع تحميل برامج التشغيل المطلوبة لهذا الجهاز."
+    IDS_DEV_DISABLED_SERVICE "لا يستطيع LiberNT تثبيت برامج تشغيل هذا الجهاز لأنه لا يستطيع الوصول إلى محرك الأقراص أو موقع الشبكة الذي يحتوي على ملفات الإعداد."
+    IDS_DEV_TRANSLATION_FAILED "لا يستجيب هذا الجهاز لبرنامج التشغيل الخاص به."
+    IDS_DEV_NO_SOFTCONFIG "لا يستطيع LiberNT تحديد إعدادات هذا الجهاز. راجع الوثائق المرفقة بهذا الجهاز واستخدم علامة التبويب الموارد لتعيين التكوين."
+    IDS_DEV_BIOS_TABLE "لا تتضمن البرامج الثابتة لنظام الكمبيوتر معلومات كافية لتكوين هذا الجهاز واستخدامه بشكل صحيح.\nلاستخدام هذا الجهاز، اتصل بالشركة المصنعة للكمبيوتر للحصول على تحديث للبرامج الثابتة أو BIOS."
+    IDS_DEV_IRQ_TRANSLATION_FAILED "يطلب هذا الجهاز مقاطعة PCI لكنه مكوّن لمقاطعة ISA (أو العكس).\nاستخدم برنامج إعداد النظام في الكمبيوتر لإعادة تكوين المقاطعة لهذا الجهاز."
+    IDS_DEV_FAILED_DRIVER_ENTRY "لا يستطيع LiberNT تهيئة برنامج تشغيل الجهاز لهذه الأجهزة."
+    IDS_DEV_DRIVER_FAILED_PRIOR_UNLOAD "لا يستطيع LiberNT تحميل برنامج تشغيل الجهاز لهذه الأجهزة لأن مثيلاً سابقًا من برنامج التشغيل لا يزال في الذاكرة."
+    IDS_DEV_DRIVER_FAILED_LOAD "لا يستطيع LiberNT تحميل برنامج تشغيل الجهاز لهذه الأجهزة. قد يكون برنامج التشغيل تالفًا أو مفقودًا."
+    IDS_DEV_DRIVER_SERVICE_KEY_INVALID "لا يستطيع LiberNT الوصول إلى هذه الأجهزة لأن معلومات مفتاح الخدمة الخاصة بها في السجل مفقودة أو مسجلة بشكل غير صحيح."
+    IDS_DEV_LEGACY_SERVICE_NO_DEVICES "حمّل LiberNT برنامج تشغيل الجهاز لهذه الأجهزة بنجاح لكنه لا يستطيع العثور على الجهاز."
+    IDS_DEV_DUPLICATE_DEVICE "لا يستطيع LiberNT تحميل برنامج تشغيل الجهاز لهذه الأجهزة لأن هناك جهازًا مكررًا يعمل بالفعل في النظام."
+    IDS_DEV_FAILED_POST_START "أوقف LiberNT هذا الجهاز لأنه أبلغ عن مشكلات."
+    IDS_DEV_HALTED "أوقف تطبيق أو خدمة تشغيل هذا الجهاز."
+    IDS_DEV_PHANTOM "هذا الجهاز غير متصل بالكمبيوتر حاليًا."
+    IDS_DEV_PHANTOM_RESOLUTION "لإصلاح هذه المشكلة، أعد توصيل هذا الجهاز بالكمبيوتر."
+    IDS_DEV_SYSTEM_SHUTDOWN "لا يستطيع LiberNT الوصول إلى هذا الجهاز لأن نظام التشغيل قيد إيقاف التشغيل."
+    IDS_DEV_HELD_FOR_EJECT "لا يستطيع LiberNT استخدام هذا الجهاز لأنه تم تجهيزه للإزالة الآمنة، لكن لم تتم إزالته من الكمبيوتر"
+    IDS_DEV_DRIVER_BLOCKED "تم حظر بدء برنامج هذا الجهاز لأنه معروف بوجود مشكلات فيه مع LiberNT. اتصل بمورّد الأجهزة للحصول على برنامج تشغيل جديد."
+    IDS_DEV_REGISTRY_TOO_LARGE "لا يستطيع LiberNT بدء أجهزة جديدة لأن خلية النظام كبيرة جدًا (تتجاوز حد حجم السجل)."
+    IDS_DEV_SETPROPERTIES_FAILED "لم يتمكن LiberNT من تغيير إعدادات هذا الجهاز."
+END
+
+STRINGTABLE
+BEGIN
+    IDS_PROP_DEVICEID "معرّف مثيل الجهاز"
+    IDS_PROP_HARDWAREIDS "معرّفات الأجهزة"
+    IDS_PROP_COMPATIBLEIDS "المعرّفات المتوافقة"
+    IDS_PROP_MATCHINGDEVICEID "معرّف الجهاز المطابق"
+    IDS_PROP_SERVICE "الخدمة"
+    IDS_PROP_ENUMERATOR "العدّاد"
+    IDS_PROP_CAPABILITIES "القدرات"
+    IDS_PROP_DEVNODEFLAGS "علامات Devnode"
+    IDS_PROP_CONFIGFLAGS "علامات التكوين"
+    IDS_PROP_CSCONFIGFLAGS "علامات CSConfig"
+    IDS_PROP_EJECTIONRELATIONS "علاقات الإخراج"
+    IDS_PROP_REMOVALRELATIONS "علاقات الإزالة"
+    IDS_PROP_BUSRELATIONS "علاقات الناقل"
+    IDS_PROP_DEVUPPERFILTERS "عوامل التصفية العليا للجهاز"
+    IDS_PROP_DEVLOWERFILTERS "عوامل التصفية الدنيا للجهاز"
+    IDS_PROP_CLASSUPPERFILTERS "عوامل التصفية العليا للفئة"
+    IDS_PROP_CLASSLOWERFILTERS "عوامل التصفية الدنيا للفئة"
+    IDS_PROP_CLASSINSTALLER "أدوات تثبيت الفئة"
+    IDS_PROP_CLASSCOINSTALLER "أدوات التثبيت المساعدة للفئة"
+    IDS_PROP_DEVICECOINSTALLER "أدوات التثبيت المساعدة للجهاز"
+    IDS_PROP_FIRMWAREREVISION "مراجعة البرامج الثابتة"
+    IDS_PROP_CURRENTPOWERSTATE "حالة الطاقة الحالية"
+    IDS_PROP_POWERCAPABILITIES "قدرات الطاقة"
+    IDS_PROP_POWERSTATEMAPPINGS "تعيينات حالة الطاقة"
+END
+
+IDD_HARDWARE DIALOGEX 0, 0, 300, 400
+STYLE DS_CONTROL | WS_CHILD | WS_VISIBLE | WS_CAPTION | DS_SHELLFONT
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "الأ&جهزة:", IDC_DEVICES, 7, 6, 196, 10
+    CONTROL "", IDC_LV_DEVICES, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS |
+            LVS_SHAREIMAGELISTS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP, 7, 16, 196, 50
+    GROUPBOX "خصائص الجهاز", IDC_PROPERTIESGROUP, 7, 76, 196, 105
+    LTEXT "", IDC_MANUFACTURER, 14, 88, 183, 10, SS_ENDELLIPSIS
+    LTEXT "", IDC_LOCATION, 14, 100, 183, 10, SS_ENDELLIPSIS
+    LTEXT "", IDC_STATUS, 14, 112, 183, 30
+    PUSHBUTTON "ا&ستكشاف الأخطاء وإصلاحها...", IDC_TROUBLESHOOT, 80, 140, 60, 14, BS_PUSHBUTTON | WS_CHILD | WS_DISABLED | WS_TABSTOP
+    PUSHBUTTON "&خصائص", IDC_PROPERTIES, 146, 140, 50, 14
+END
+
+IDD_DEVICEGENERAL DIALOGEX 0, 0, 252, 218
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "عام"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON "", IDC_DEVICON, 7, 7, 20, 20
+    LTEXT "", IDC_DEVNAME, 37, 9, 174, 16, SS_NOPREFIX
+    LTEXT "نوع الجهاز:", -1, 37, 39, 60, 8, SS_NOPREFIX
+    EDITTEXT IDC_DEVTYPE, 100, 39, 146, 12, NOT WS_TABSTOP | NOT WS_BORDER | ES_AUTOHSCROLL | ES_READONLY
+    LTEXT "الشركة المصنعة:", -1, 37, 53, 60, 8, SS_NOPREFIX
+    EDITTEXT IDC_DEVMANUFACTURER, 100, 53, 145, 12, NOT WS_TABSTOP | NOT WS_BORDER | ES_AUTOHSCROLL | ES_READONLY
+    LTEXT "الموقع:", -1, 37, 67, 60, 8, SS_NOPREFIX
+    EDITTEXT IDC_DEVLOCATION, 100, 67, 145, 12, NOT WS_TABSTOP | NOT WS_BORDER | ES_AUTOHSCROLL | ES_READONLY
+    GROUPBOX "حالة الجهاز", IDC_DEVSTATUSGROUP, 7, 83, 238, 100
+    EDITTEXT IDC_DEVSTATUS, 14, 96, 224, 61, NOT WS_TABSTOP | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | WS_VSCROLL
+    PUSHBUTTON "ا&ستكشاف الأخطاء وإصلاحها...", IDC_DEVPROBLEM, 148, 163, 90, 15
+    LTEXT "ا&ستخدام الجهاز:", IDC_DEVUSAGELABEL, 7, 188, 222, 8, WS_DISABLED
+    COMBOBOX IDC_DEVUSAGE, 7, 198, 239, 40, CBS_DROPDOWNLIST | WS_VSCROLL | WS_DISABLED
+END
+
+IDD_DEVICEDRIVER DIALOGEX 0, 0, 252, 218
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "برنامج التشغيل"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON "", IDC_DEVICON, 7, 7, 20, 20
+    LTEXT "", IDC_DEVNAME, 37, 9, 174, 16, SS_NOPREFIX
+    LTEXT "موفر برنامج التشغيل:", -1, 37, 39, 60, 8, SS_NOPREFIX
+    EDITTEXT IDC_DRVPROVIDER, 100, 39, 146, 12, NOT WS_TABSTOP | NOT WS_BORDER | ES_AUTOHSCROLL | ES_READONLY
+    LTEXT "تاريخ برنامج التشغيل:", -1, 37, 53, 60, 8, SS_NOPREFIX
+    EDITTEXT IDC_DRVDATE, 100, 53, 145, 12, NOT WS_TABSTOP | NOT WS_BORDER | ES_AUTOHSCROLL | ES_READONLY
+    LTEXT "إصدار برنامج التشغيل:", -1, 37, 67, 60, 8, SS_NOPREFIX
+    EDITTEXT IDC_DRVVERSION, 100, 67, 145, 12, NOT WS_TABSTOP | NOT WS_BORDER | ES_AUTOHSCROLL | ES_READONLY
+    LTEXT "الموقّع الرقمي:", -1, 37, 81, 60, 8, SS_NOPREFIX
+    EDITTEXT IDC_DIGITALSIGNER, 100, 81, 145, 12, NOT WS_TABSTOP | NOT WS_BORDER | ES_AUTOHSCROLL | ES_READONLY
+    PUSHBUTTON "&تفاصيل برنامج التشغيل...", IDC_DRIVERDETAILS, 7, 106, 75, 15
+    LTEXT "لعرض تفاصيل ملفات برنامج التشغيل.", -1, 91, 110, 154, 17, SS_NOPREFIX
+    PUSHBUTTON "&تحديث برنامج التشغيل...", IDC_UPDATEDRIVER, 7, 134, 75, 15
+    LTEXT "تحديث برنامج تشغيل الجهاز.", -1, 91, 138, 154, 17, SS_NOPREFIX
+    PUSHBUTTON "ال&رجوع إلى برنامج التشغيل السابق", IDC_ROLLBACKDRIVER, 7, 162, 75, 15
+    LTEXT "إذا فشل الجهاز بعد تحديث برنامج التشغيل، فارجع إلى برنامج التشغيل المثبت سابقًا.", -1, 91, 162, 154, 25, SS_NOPREFIX
+    PUSHBUTTON "إ&لغاء التثبيت", IDC_UNINSTALLDRIVER, 7, 190, 75, 15
+    LTEXT "لإلغاء تثبيت برنامج التشغيل (متقدم).", -1, 91, 194, 154, 17, SS_NOPREFIX
+END
+
+IDD_DRIVERDETAILS DIALOGEX 0, 0, 224, 230
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CONTEXTHELP | WS_POPUPWINDOW | WS_VISIBLE | WS_DLGFRAME
+CAPTION "تفاصيل ملف برنامج التشغيل"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON "", IDC_DEVICON, 7, 7, 20, 20
+    LTEXT "", IDC_DEVNAME, 37, 9, 174, 16, SS_NOPREFIX
+    LTEXT "&ملفات برنامج التشغيل:", -1, 7, 36, 204, 8
+    CONTROL "", IDC_DRIVERFILES, "SysListView32", LVS_REPORT | LVS_NOCOLUMNHEADER |
+            LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_SHAREIMAGELISTS | LVS_SORTASCENDING |
+            LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP, 7, 46, 209, 80
+    LTEXT "الموفر:", -1, 14, 134, 50, 8
+    EDITTEXT IDC_FILEPROVIDER, 66, 134, 155, 8, NOT WS_TABSTOP | NOT WS_BORDER | ES_AUTOHSCROLL | ES_READONLY
+    LTEXT "إصدار الملف:", -1, 14, 150, 50, 8
+    EDITTEXT IDC_FILEVERSION, 66, 150, 155, 8, NOT WS_TABSTOP | NOT WS_BORDER | ES_AUTOHSCROLL | ES_READONLY
+    LTEXT "حقوق النشر:", -1, 14, 166, 50, 8
+    EDITTEXT IDC_FILECOPYRIGHT, 66, 166, 155, 8, NOT WS_TABSTOP | NOT WS_BORDER | ES_AUTOHSCROLL | ES_READONLY
+    LTEXT "الموقّع الرقمي:", -1, 14, 182, 50, 8
+    EDITTEXT IDC_DIGITALSIGNER, 66, 182, 155, 8, NOT WS_TABSTOP | NOT WS_BORDER | ES_AUTOHSCROLL | ES_READONLY
+    DEFPUSHBUTTON "موافق", IDOK, 167, 208, 50, 14
+END
+
+IDD_DEVICEDETAILS DIALOGEX 0, 0, 252, 218
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "التفاصيل"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON "", IDC_DEVICON, 7, 7, 20, 20
+    LTEXT "", IDC_DEVNAME, 37, 9, 174, 16, SS_NOPREFIX
+    COMBOBOX IDC_DETAILSPROPNAME, 7, 36, 238, 165, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    CONTROL "", IDC_DETAILSPROPVALUE, "SysListView32", LVS_REPORT | LVS_NOCOLUMNHEADER |
+            LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_SHAREIMAGELISTS |
+            LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP, 7, 58, 238, 155
+END
+
+IDD_DEVICERESOURCES DIALOGEX 0, 0, 252, 218
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "الموارد"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON "", IDC_DEVICON, 7, 7, 20, 20
+    LTEXT "", IDC_DEVNAME, 37, 9, 174, 16, SS_NOPREFIX
+    LTEXT "إعدادات الموارد:", -1, 7, 36, 204, 8
+    CONTROL "", IDC_DRIVERRESOURCES, "SysListView32", LVS_REPORT |
+            LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_SHAREIMAGELISTS | LVS_SORTASCENDING |
+            LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP, 7, 46, 238, 80
+END
+
+IDD_DEVICEPOWER DIALOGEX 0, 0, 252, 218
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "الطاقة"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON "", IDC_DEVICON, 7, 7, 20, 20
+    LTEXT "", IDC_DEVNAME, 37, 9, 174, 16, SS_NOPREFIX
+END
+
+IDD_UNINSTALLDRIVER DIALOGEX 0, 0, 224, 121
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CONTEXTHELP | WS_POPUPWINDOW | WS_VISIBLE | WS_DLGFRAME
+CAPTION "تأكيد إزالة الجهاز"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON "", IDC_DEVICON, 7, 7, 20, 20
+    LTEXT "", IDC_DEVNAME, 40, 9, 174, 16, SS_NOPREFIX
+    LTEXT "تحذير: أنت على وشك إلغاء تثبيت هذا الجهاز من النظام.", -1, 7, 37, 204, 50
+    DEFPUSHBUTTON "موافق", IDOK, 110, 100, 50, 14
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 166, 100, 50, 14
+END
+
+
+/*
+ This code relates to the device manager GUI
+ */
+
+IDM_MAINMENU MENU
+BEGIN
+    POPUP "&ملف"
+    BEGIN
+        MENUITEM "إ&نهاء",                       IDM_EXIT
+    END
+    POPUP "&إجراء"
+    BEGIN
+        MENUITEM "البحث عن تغييرات الأجهزة",   IDM_SCAN_HARDWARE
+        MENUITEM "إضافة أجهزة",                IDM_ADD_HARDWARE
+    END
+    POPUP "&عرض"
+    BEGIN
+        MENUITEM "الأ&جهزة حسب النوع",             IDM_DEVBYTYPE
+        MENUITEM "الأجهزة حسب الا&تصال",       IDM_DEVBYCONN
+        MENUITEM "الموارد حسب الن&وع",           IDM_RESBYTYPE
+        MENUITEM "الموارد حسب الات&صال",     IDM_RESBYCONN, GRAYED
+        MENUITEM SEPARATOR
+        MENUITEM "إظهار الأجهزة الم&خفية",         IDM_SHOWHIDDEN
+    END
+    POPUP "&تعليمات"
+    BEGIN
+        MENUITEM "&حول",                       IDM_ABOUT
+    END
+END
+
+
+STRINGTABLE
+BEGIN
+  IDS_APPNAME               "إدارة أجهزة LiberNT"
+  IDS_APP_AUTHORS           "Copyright 2015 Ged Murphy"
+  IDS_CONFIRM_DISABLE       "سيؤدي تعطيل هذا الجهاز إلى توقفه عن العمل.\nهل تريد حقًا تعطيله؟"
+  IDS_CONFIRM_UNINSTALL     "تحذير: أنت على وشك إلغاء تثبيت هذا الجهاز من النظام.\nهل تريد المتابعة؟"
+END
+
+STRINGTABLE
+BEGIN
+  IDS_MENU_UPDATE           "تحديث برنامج تشغيل الجهاز..."
+  IDS_MENU_ENABLE           "تمكين"
+  IDS_MENU_DISABLE          "تعطيل"
+  IDS_MENU_UNINSTALL        "إلغاء التثبيت"
+  IDS_MENU_SCAN             "البحث عن تغييرات الأجهزة"
+  IDS_MENU_ADD              "إضافة أجهزة"
+  IDS_MENU_PROPERTIES       "خصائص"
+END
+
+STRINGTABLE
+BEGIN
+  IDS_TOOLTIP_PROPERTIES    "خصائص"
+  IDS_TOOLTIP_SCAN          "البحث عن تغييرات الأجهزة"
+  IDS_TOOLTIP_ENABLE        "تمكين"
+  IDS_TOOLTIP_DISABLE       "تعطيل"
+  IDS_TOOLTIP_UPDATE        "تحديث برنامج تشغيل الجهاز"
+  IDS_TOOLTIP_UNINSTALL     "إلغاء التثبيت"
+END
+
+STRINGTABLE
+BEGIN
+  IDS_TYPE_MEMORY           "الذاكرة"
+  IDS_TYPE_PORT             "الإدخال/الإخراج (IO)"
+  IDS_TYPE_DMA              "الوصول المباشر إلى الذاكرة (DMA)"
+  IDS_TYPE_IRQ              "طلب المقاطعة (IRQ)"
+  IDS_TYPE_LARGEMEMORY      "ذاكرة كبيرة"
+END
+
+/* Hints */
+STRINGTABLE
+BEGIN
+  IDS_HINT_BLANK        " "
+  IDS_HINT_PROPERTIES   " فتح مربع حوار الخصائص للتحديد الحالي."
+  IDS_HINT_SCAN         " البحث عن أجهزة التوصيل والتشغيل المتغيرة أو الجديدة."
+  IDS_HINT_ENABLE       " تمكين الجهاز المحدد."
+  IDS_HINT_DISABLE      " تعطيل الجهاز المحدد."
+  IDS_HINT_UPDATE       " تشغيل معالج تحديث برنامج تشغيل الجهاز للجهاز المحدد."
+  IDS_HINT_UNINSTALL    " إلغاء تثبيت برنامج تشغيل الجهاز المحدد."
+  IDS_HINT_ADD          " إضافة جهاز قديم (غير قابل للتوصيل والتشغيل) إلى الكمبيوتر."
+  IDS_HINT_ABOUT        " حول إدارة أجهزة LiberNT."
+  IDS_HINT_EXIT         " إنهاء البرنامج."
+
+  IDS_HINT_DEV_BY_TYPE  " عرض الأجهزة حسب نوع الأجهزة."
+  IDS_HINT_DEV_BY_CONN  " عرض الأجهزة حسب الاتصال."
+  IDS_HINT_RES_BY_TYPE  " عرض الموارد حسب النوع."
+  IDS_HINT_RES_BY_CONN  " عرض الموارد حسب نوع الاتصال."
+  IDS_HINT_SHOW_HIDDEN  " عرض الأجهزة القديمة والأجهزة التي لم تعد مثبتة."
+
+  IDS_HINT_SYS_RESTORE  " استعادة هذه النافذة إلى الحجم العادي."
+  IDS_HINT_SYS_MOVE     " نقل هذه النافذة."
+  IDS_HINT_SYS_SIZE     " تغيير حجم هذه النافذة."
+  IDS_HINT_SYS_MINIMIZE " طي هذه النافذة إلى رمز."
+  IDS_HINT_SYS_MAXIMIZE " توسيع هذه النافذة لملء الشاشة."
+  IDS_HINT_SYS_CLOSE    " إغلاق هذه النافذة."
+END

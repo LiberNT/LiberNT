@@ -29,10 +29,10 @@
 @ stdcall CM_Delete_Class_Key_Ex(ptr long ptr)
 @ stdcall CM_Delete_DevNode_Key(long long long)
 @ stdcall CM_Delete_DevNode_Key_Ex(long long long ptr)
-@ stub CM_Delete_Device_Interface_KeyA
-@ stub CM_Delete_Device_Interface_KeyW
-@ stub CM_Delete_Device_Interface_Key_ExA
-@ stub CM_Delete_Device_Interface_Key_ExW
+@ stdcall CM_Delete_Device_Interface_KeyA(str long)
+@ stdcall CM_Delete_Device_Interface_KeyW(wstr long)
+@ stdcall CM_Delete_Device_Interface_Key_ExA(str long ptr)
+@ stdcall CM_Delete_Device_Interface_Key_ExW(wstr long ptr)
 @ stub CM_Delete_Driver_PackageW
 @ stub CM_Delete_Driver_Package_ExW
 @ stub CM_Delete_PowerScheme
@@ -219,20 +219,20 @@
 @ stdcall CM_Run_Detection(long)
 @ stdcall CM_Run_Detection_Ex(long ptr)
 @ stub CM_Set_ActiveScheme
-@ stub CM_Set_Class_PropertyW
-@ stub CM_Set_Class_Property_ExW
+@ stdcall CM_Set_Class_PropertyW(ptr ptr long ptr long long)
+@ stdcall CM_Set_Class_Property_ExW(ptr ptr long ptr long long ptr)
 @ stdcall CM_Set_Class_Registry_PropertyA(ptr long ptr long long ptr)
 @ stdcall CM_Set_Class_Registry_PropertyW(ptr long ptr long long ptr)
 @ stdcall CM_Set_DevNode_Problem(long long long)
 @ stdcall CM_Set_DevNode_Problem_Ex(long long long ptr)
-@ stub CM_Set_DevNode_PropertyW
-@ stub CM_Set_DevNode_Property_ExW
+@ stdcall CM_Set_DevNode_PropertyW(long ptr long ptr long long)
+@ stdcall CM_Set_DevNode_Property_ExW(long ptr long ptr long long ptr)
 @ stdcall CM_Set_DevNode_Registry_PropertyA(long long ptr long long)
 @ stdcall CM_Set_DevNode_Registry_PropertyW(long long ptr long long)
 @ stdcall CM_Set_DevNode_Registry_Property_ExA(long long ptr long long ptr)
 @ stdcall CM_Set_DevNode_Registry_Property_ExW(long long ptr long long ptr)
-@ stub CM_Set_Device_Interface_PropertyW
-@ stub CM_Set_Device_Interface_Property_ExW
+@ stdcall CM_Set_Device_Interface_PropertyW(wstr ptr long ptr long long)
+@ stdcall CM_Set_Device_Interface_Property_ExW(wstr ptr long ptr long long ptr)
 @ stdcall CM_Set_HW_Prof(long long)
 @ stdcall CM_Set_HW_Prof_Ex(long long ptr)
 @ stdcall CM_Set_HW_Prof_FlagsA(str long long long)
@@ -265,15 +265,15 @@
 @ stdcall DevGetObjects(long long long ptr long ptr ptr ptr)
 @ stdcall DevGetObjectsEx(long long long ptr long ptr long ptr ptr ptr)
 @ stub DevSetObjectProperties
-@ stub SwDeviceClose
-@ stub SwDeviceCreate
-@ stub SwDeviceGetLifetime
+@ stdcall SwDeviceClose(ptr)
+@ stdcall SwDeviceCreate(wstr wstr ptr long ptr ptr ptr ptr)
+@ stdcall SwDeviceGetLifetime(ptr ptr)
 @ stub SwDeviceInterfacePropertySet
 @ stub SwDeviceInterfaceRegister
 @ stub SwDeviceInterfaceSetState
 @ stub SwDevicePropertySet
-@ stub SwDeviceSetLifetime
-@ stub SwMemFree
+@ stdcall SwDeviceSetLifetime(ptr long)
+@ stdcall SwMemFree(ptr)
 
 # ReactOS retains legacy Configuration Manager exports that Wine no longer exposes.
 @ stdcall CMP_RegisterNotification(ptr ptr long ptr)

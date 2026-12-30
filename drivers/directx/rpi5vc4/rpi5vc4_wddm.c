@@ -1682,6 +1682,8 @@ Rpi5Vc4DdiQueryAdapterInfo(
             Caps->ApertureSegmentCommitLimit =
                 (SIZE_T)RPI5VC4_APERTURE_SIZE;
             Caps->SchedulingCaps.MultiEngineAware = TRUE;
+            Caps->MemoryManagementCaps.VirtualAddressingSupported = TRUE;
+            Caps->MemoryManagementCaps.GpuMmuSupported = TRUE;
             Caps->GpuEngineTopology.NbAsymetricProcessingNodes =
                 RPI5VC4_GPU_NODE_COUNT;
             Caps->FlipCaps.FlipOnVSyncMmIo = DeviceExtension->MmioFlips;
@@ -2478,6 +2480,10 @@ Rpi5Vc4DdiCreateAllocation(
             AllocationData->Size != 0)
         {
             Size = AllocationData->Size;
+        }
+        else if (Info->Size == 0 && StandardAllocation && ResourceDataValid && ResourceData->AllocationSize != 0)
+        {
+            Size = ResourceData->AllocationSize;
         }
         /* Kernel present copies reach only the slab, so a CPU-visible GDI
          * staging surface, which a present copy fills for the CPU, lives

@@ -295,6 +295,23 @@ typedef struct
 
 typedef struct
 {
+    UNICODE_STRING32 IsolationPrefix;
+    ULONG HandleCount;
+    ULONG Handles;
+    BOOLEAN IsolationEnabled;
+} PS_BNO_ISOLATION_PARAMETERS32;
+
+/* Wine's winternl.h does not have the native one */
+typedef struct
+{
+    UNICODE_STRING IsolationPrefix;
+    ULONG HandleCount;
+    HANDLE *Handles;
+    BOOLEAN IsolationEnabled;
+} PS_BNO_ISOLATION_PARAMETERS;
+
+typedef struct
+{
     ULONG  Section;
     ULONG  MappedBaseAddress;
     ULONG  ImageBaseAddress;
@@ -387,7 +404,7 @@ typedef struct
     SID_AND_ATTRIBUTES32 User;
 } TOKEN_USER32;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 typedef struct
 {
     ULONG   IsolationPrefix;
@@ -440,6 +457,53 @@ typedef struct
     ULONG PeakPagefileUsage;
     ULONG PrivateUsage;
 } VM_COUNTERS_EX32;
+
+#ifdef __LIBERNT__
+typedef struct
+{
+    VM_COUNTERS_EX32 CountersEx;
+    ULONG PrivateWorkingSetSize;
+    ULONGLONG DECLSPEC_ALIGN(8) SharedCommitUsage;
+} VM_COUNTERS_EX2_32;
+
+typedef struct
+{
+    ULONG Size;
+    PROCESS_BASIC_INFORMATION32 BasicInfo;
+    ULONG Flags;
+} PROCESS_EXTENDED_BASIC_INFORMATION32;
+
+typedef struct
+{
+    union
+    {
+        struct
+        {
+            ULONG DirectoryHandle;
+        } Set;
+        struct
+        {
+            ULONG DriveMap;
+            UCHAR DriveType[32];
+        } Query;
+    };
+} PROCESS_DEVICEMAP_INFORMATION32;
+
+typedef struct
+{
+    ULONG FirstArgument;
+    USHORT SystemCallNumber;
+    USHORT Pad[1];
+    ULONGLONG DECLSPEC_ALIGN(8) WaitTime;
+} THREAD_LAST_SYSCALL_INFORMATION32;
+
+typedef struct
+{
+    ULONG TebInformation;
+    ULONG TebOffset;
+    ULONG BytesToRead;
+} THREAD_TEB_INFORMATION32;
+#endif
 
 typedef struct
 {
@@ -554,6 +618,15 @@ typedef struct
     ULONG RegistryQuotaUsed;
     ULONG Reserved1;
 } SYSTEM_REGISTRY_QUOTA_INFORMATION32;
+
+typedef struct
+{
+    ULONG NextEntryOffset;
+    ULONG TotalSize;
+    ULONG TotalInUse;
+    ULONG PeakUsage;
+    UNICODE_STRING32 PageFileName;
+} SYSTEM_PAGEFILE_INFORMATION32;
 
 typedef struct
 {
@@ -857,7 +930,7 @@ typedef struct
     ULONG CallbackId;
 } ALPC_CONTEXT_ATTR32, *PALPC_CONTEXT_ATTR32;
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 typedef struct
 {
     ULONG Flags;
@@ -883,5 +956,16 @@ typedef struct
 {
     ULONGLONG Ticket;
 } ALPC_WORK_ON_BEHALF_ATTR32, *PALPC_WORK_ON_BEHALF_ATTR32;
+
+typedef struct
+{
+    LARGE_INTEGER DueTime;
+    ULONG TimerApcRoutine;
+    ULONG TimerContext;
+    ULONG WakeContext;
+    ULONG Period;
+    ULONG TolerableDelay;
+    ULONG PreviousState;
+} TIMER_SET_COALESCABLE_TIMER_INFO32;
 
 #endif /* __WOW64_STRUCT32_H */

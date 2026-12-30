@@ -308,7 +308,7 @@ IoCancelFileOpen(
 
     FileObject->DeviceObject = NULL;
     FileObject->Vpb = NULL;
-    FileObject->Flags |= FO_FILE_OPEN_CANCELLED;
+    InterlockedOr((PLONG)&FileObject->Flags, FO_FILE_OPEN_CANCELLED);
 }
 
 NTSTATUS
@@ -348,8 +348,7 @@ NtCancelIoFile(
     IopCancelThreadIrpsForFile(FileObject, NULL);
     IopCancelFileIrps(FileObject, NULL, PsGetCurrentThread(), NULL);
 
-    KernelIosb.Status = STATUS_SUCCESS;
-    KernelIosb.Information = 0;
+    RtlZeroMemory(&KernelIosb, sizeof(KernelIosb));
 
     if (PreviousMode != KernelMode)
     {
@@ -427,8 +426,7 @@ NtCancelIoFileEx(
         return STATUS_NOT_FOUND;
     }
 
-    KernelIosb.Status = STATUS_SUCCESS;
-    KernelIosb.Information = 0;
+    RtlZeroMemory(&KernelIosb, sizeof(KernelIosb));
 
     if (PreviousMode != KernelMode)
     {
@@ -506,8 +504,7 @@ NtCancelSynchronousIoFile(
 
     if (!Found) return STATUS_NOT_FOUND;
 
-    KernelIosb.Status = STATUS_SUCCESS;
-    KernelIosb.Information = 0;
+    RtlZeroMemory(&KernelIosb, sizeof(KernelIosb));
 
     if (PreviousMode != KernelMode)
     {

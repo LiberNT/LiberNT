@@ -396,8 +396,13 @@ typedef struct _TRACE_GUID_PROPERTIES {
 } TRACE_GUID_PROPERTIES, *PTRACE_GUID_PROPERTIES;
 
 typedef struct _ETW_BUFFER_CONTEXT {
-  UCHAR ProcessorNumber;
-  UCHAR Alignment;
+  union {
+    struct {
+      UCHAR ProcessorNumber;
+      UCHAR Alignment;
+    } DUMMYSTRUCTNAME;
+    USHORT ProcessorIndex;
+  } DUMMYUNIONNAME;
   USHORT LoggerId;
 } ETW_BUFFER_CONTEXT, *PETW_BUFFER_CONTEXT;
 
@@ -698,12 +703,75 @@ struct _EVENT_TRACE_LOGFILEA {
 #endif /* defined(_UNICODE) || defined(UNICODE) */
 
 typedef enum _TRACE_QUERY_INFO_CLASS {
-  TraceGuidQueryList,
-  TraceGuidQueryInfo,
-  TraceGuidQueryProcess,
-  TraceStackTracingInfo,
+  TraceGuidQueryList = 0,
+  TraceGuidQueryInfo = 1,
+  TraceGuidQueryProcess = 2,
+  TraceStackTracingInfo = 3,
+  TraceSystemTraceEnableFlagsInfo = 4,
+  TraceSampledProfileIntervalInfo = 5,
+  TraceProfileSourceConfigInfo = 6,
+  TraceProfileSourceListInfo = 7,
+  TracePmcEventListInfo = 8,
+  TracePmcCounterListInfo = 9,
+  TraceSetDisallowList = 10,
+  TraceVersionInfo = 11,
+  TraceGroupQueryList = 12,
+  TraceGroupQueryInfo = 13,
+  TraceDisallowListQuery = 14,
+  TraceInfoReserved15 = 15,
+  TracePeriodicCaptureStateListInfo = 16,
+  TracePeriodicCaptureStateInfo = 17,
+  TraceProviderBinaryTracking = 18,
+  TraceMaxLoggersQuery = 19,
+  TraceLbrConfigurationInfo = 20,
+  TraceLbrEventListInfo = 21,
+  TraceMaxPmcCounterQuery = 22,
+  TraceStreamCount = 23,
+  TraceStackCachingInfo = 24,
+  TracePmcCounterOwners = 25,
+  TraceUnifiedStackCachingInfo = 26,
+  TracePmcSessionInformation = 27,
+  TraceContextRegisterInfo = 28,
   MaxTraceSetInfoClass
 } TRACE_QUERY_INFO_CLASS, TRACE_INFO_CLASS;
+
+typedef struct _TRACE_PROFILE_INTERVAL {
+  ULONG Source;
+  ULONG Interval;
+} TRACE_PROFILE_INTERVAL, *PTRACE_PROFILE_INTERVAL;
+
+typedef struct _TRACE_VERSION_INFO {
+  UINT EtwTraceProcessingVersion;
+  UINT Reserved;
+} TRACE_VERSION_INFO, *PTRACE_VERSION_INFO;
+
+typedef struct _TRACE_PERIODIC_CAPTURE_STATE_INFO {
+  ULONG CaptureStateFrequencyInSeconds;
+  USHORT ProviderCount;
+  USHORT Reserved;
+} TRACE_PERIODIC_CAPTURE_STATE_INFO, *PTRACE_PERIODIC_CAPTURE_STATE_INFO;
+
+typedef enum _ETW_PROCESS_HANDLE_INFO_TYPE {
+  EtwQueryPartitionInformation = 1,
+  EtwQueryPartitionInformationV2 = 2,
+  EtwQueryLastDroppedTimes = 3,
+  EtwQueryLogFileHeader = 4,
+  EtwQueryProcessHandleInfoMax
+} ETW_PROCESS_HANDLE_INFO_TYPE;
+
+typedef struct _ETW_TRACE_PARTITION_INFORMATION {
+  GUID PartitionId;
+  GUID ParentId;
+  LONG64 QpcOffsetFromRoot;
+  ULONG PartitionType;
+} ETW_TRACE_PARTITION_INFORMATION, *PETW_TRACE_PARTITION_INFORMATION;
+
+typedef struct _ETW_TRACE_PARTITION_INFORMATION_V2 {
+  LONG64 QpcOffsetFromRoot;
+  ULONG PartitionType;
+  PWSTR PartitionId;
+  PWSTR ParentId;
+} ETW_TRACE_PARTITION_INFORMATION_V2, *PETW_TRACE_PARTITION_INFORMATION_V2;
 
 typedef struct _CLASSIC_EVENT_ID {
   GUID EventGuid;
@@ -1098,6 +1166,28 @@ TraceSetInformation(
   IN TRACE_INFO_CLASS InformationClass,
   IN PVOID TraceInformation,
   IN ULONG InformationLength);
+
+EXTERN_C
+ULONG
+WMIAPI
+TraceQueryInformation(
+  IN TRACEHANDLE TraceId,
+  IN TRACE_INFO_CLASS InformationClass,
+  OUT PVOID TraceInformation,
+  IN ULONG InformationLength,
+  OUT PULONG ReturnLength OPTIONAL);
+
+EXTERN_C
+ULONG
+WMIAPI
+QueryTraceProcessingHandle(
+  IN TRACEHANDLE ProcessingHandle,
+  IN ETW_PROCESS_HANDLE_INFO_TYPE InformationClass,
+  IN PVOID InBuffer OPTIONAL,
+  IN ULONG InBufferSize,
+  OUT PVOID OutBuffer OPTIONAL,
+  IN ULONG OutBufferSize,
+  IN OUT PULONG ReturnLength);
 
 #endif /* (WINVER >= _WIN32_WINNT_WIN7) */
 

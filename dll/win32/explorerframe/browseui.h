@@ -1,7 +1,5 @@
 #pragma once
 
-#define USE_CUSTOM_MENUBAND 1
-#define USE_CUSTOM_MERGEDFOLDER 1
 #define USE_CUSTOM_ADDRESSBAND 1
 #define USE_CUSTOM_ADDRESSEDITBOX 1
 #define USE_CUSTOM_BANDPROXY 1
@@ -34,7 +32,7 @@ HRESULT CSearchBar_CreateInstance(REFIID riid, LPVOID *ppv);
 HRESULT CInternetToolbar_CreateInstance(REFIID riid, void **ppv);
 HRESULT CMergedFolder_CreateInstance(REFIID riid, void **ppv);
 HRESULT CMenuBand_CreateInstance(REFIID iid, LPVOID *ppv);
-HRESULT Cabinet_RunWindow(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd);
+HRESULT Cabinet_RunWindow(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd, PCWSTR readyEvent);
 HRESULT CTravelLog_CreateInstance(REFIID riid, void **ppv);
 HRESULT CBaseBar_CreateInstance(REFIID riid, void **ppv, BOOL vertical);
 HRESULT CBaseBarSite_CreateInstance(REFIID riid, void **ppv, BOOL bVertical);

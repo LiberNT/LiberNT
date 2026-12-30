@@ -30,15 +30,20 @@ ItemsViewColor(HWND hWnd, int Property)
     return Color;
 }
 
+typedef BOOLEAN (WINAPI *PFN_SHOULD_APPS_USE_DARK_MODE)(void);
+
 START_TEST(PreferredAppMode)
 {
     HMODULE hUxTheme = GetModuleHandleW(L"uxtheme.dll");
     PFN_SET_PREFERRED_APP_MODE pSetPreferredAppMode;
     PFN_ALLOW_DARK_MODE_FOR_WINDOW pAllowDarkModeForWindow;
     PFN_IS_DARK_MODE_ALLOWED_FOR_WINDOW pIsDarkModeAllowedForWindow;
+    PFN_SHOULD_APPS_USE_DARK_MODE pShouldAppsUseDarkMode;
     COLORREF DarkText, LightText, DarkFill, LightFill;
     HWND hWnd;
-    int Previous;
+    int OriginalMode, Previous;
+    BOOLEAN WasAllowed;
+    DWORD Error;
 
     pSetPreferredAppMode = (PFN_SET_PREFERRED_APP_MODE)GetProcAddress(hUxTheme, MAKEINTRESOURCEA(135));
     pAllowDarkModeForWindow = (PFN_ALLOW_DARK_MODE_FOR_WINDOW)GetProcAddress(hUxTheme, MAKEINTRESOURCEA(133));
@@ -49,8 +54,8 @@ START_TEST(PreferredAppMode)
         return;
     }
 
-    Previous = pSetPreferredAppMode(AppModeAllowDark);
-    ok(Previous == AppModeDefault, "first SetPreferredAppMode returned %d\n", Previous);
+    OriginalMode = pSetPreferredAppMode(AppModeAllowDark);
+    ok(OriginalMode == AppModeDefault, "first SetPreferredAppMode returned %d\n", OriginalMode);
     Previous = pSetPreferredAppMode(AppModeForceDark);
     ok(Previous == AppModeAllowDark, "SetPreferredAppMode returned %d, expected the previous mode\n", Previous);
 
@@ -58,13 +63,38 @@ START_TEST(PreferredAppMode)
                            NULL, NULL, NULL, NULL);
     ok(hWnd != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
     if (!hWnd)
+    {
+        pSetPreferredAppMode(OriginalMode);
         return;
+    }
 
     ok(!pIsDarkModeAllowedForWindow(hWnd), "a new window allows dark mode\n");
-    ok(pAllowDarkModeForWindow(hWnd, TRUE), "AllowDarkModeForWindow(TRUE) failed\n");
+    SetLastError(0xdeadbeef);
+    WasAllowed = pAllowDarkModeForWindow(hWnd, TRUE);
+    Error = GetLastError();
+    ok(!WasAllowed, "First opt-in reported an existing opt-in\n");
+    ok(Error == 0xdeadbeef, "Opt-in set last error to %#lx\n", Error);
     ok(pIsDarkModeAllowedForWindow(hWnd), "IsDarkModeAllowedForWindow is FALSE after allowing\n");
-    ok(pAllowDarkModeForWindow(hWnd, FALSE), "AllowDarkModeForWindow(FALSE) failed\n");
+    ok(pAllowDarkModeForWindow(hWnd, TRUE), "Repeated opt-in did not report the previous opt-in\n");
+    ok(pAllowDarkModeForWindow(hWnd, FALSE), "Opt-out did not report the previous opt-in\n");
     ok(!pIsDarkModeAllowedForWindow(hWnd), "IsDarkModeAllowedForWindow is TRUE after disallowing\n");
+    SetLastError(0xdeadbeef);
+    WasAllowed = pAllowDarkModeForWindow(hWnd, FALSE);
+    Error = GetLastError();
+    ok(!WasAllowed, "Repeated opt-out reported a previous opt-in\n");
+    ok(Error == 0xdeadbeef, "Repeated opt-out set last error to %#lx\n", Error);
+
+    pSetPreferredAppMode(AppModeForceLight);
+    ok(!pAllowDarkModeForWindow(hWnd, TRUE), "ForceLight opt-in reported an existing opt-in\n");
+    ok(!pIsDarkModeAllowedForWindow(hWnd), "ForceLight allowed the opted-in window\n");
+    ok(pAllowDarkModeForWindow(hWnd, TRUE), "Repeated ForceLight opt-in lost the earlier request\n");
+    pSetPreferredAppMode(AppModeDefault);
+    ok(!pIsDarkModeAllowedForWindow(hWnd), "Default allowed the opted-in window\n");
+    pSetPreferredAppMode(AppModeAllowDark);
+    ok(pIsDarkModeAllowedForWindow(hWnd), "AllowDark did not expose the earlier opt-in\n");
+    pSetPreferredAppMode(AppModeForceDark);
+    ok(pIsDarkModeAllowedForWindow(hWnd), "ForceDark did not expose the earlier opt-in\n");
+    ok(pAllowDarkModeForWindow(hWnd, FALSE), "Opt-out did not report the retained opt-in\n");
 
     if (IsThemeActive())
     {
@@ -84,6 +114,19 @@ START_TEST(PreferredAppMode)
         skip("Theme not active\n");
     }
 
-    pSetPreferredAppMode(AppModeDefault);
+    pShouldAppsUseDarkMode = (PFN_SHOULD_APPS_USE_DARK_MODE)GetProcAddress(hUxTheme, MAKEINTRESOURCEA(132));
+    if (pShouldAppsUseDarkMode)
+    {
+        pSetPreferredAppMode(AppModeForceDark);
+        ok(pShouldAppsUseDarkMode(), "ForceDark did not request dark app colors\n");
+        pSetPreferredAppMode(AppModeForceLight);
+        ok(!pShouldAppsUseDarkMode(), "ForceLight requested dark app colors\n");
+    }
+    else
+    {
+        win_skip("ShouldAppsUseDarkMode is not exported\n");
+    }
+
+    pSetPreferredAppMode(OriginalMode);
     DestroyWindow(hWnd);
 }

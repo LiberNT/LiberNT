@@ -23,11 +23,11 @@ BOOLEAN ExpKdbgExtPfn(ULONG Argc, PCHAR Argv[]);
 BOOLEAN ExpKdbgExtVad(ULONG Argc, PCHAR Argv[]);
 BOOLEAN ExpKdbgExtAddress(ULONG Argc, PCHAR Argv[]);
 BOOLEAN ExpKdbgExtVm(ULONG Argc, PCHAR Argv[]);
-#if DBG
-BOOLEAN ExpKdbgExtHandle(ULONG Argc, PCHAR Argv[]);
 BOOLEAN ExpKdbgExtPool(ULONG Argc, PCHAR Argv[]);
 BOOLEAN ExpKdbgExtPoolUsed(ULONG Argc, PCHAR Argv[]);
 BOOLEAN ExpKdbgExtPoolFind(ULONG Argc, PCHAR Argv[]);
+#if DBG
+BOOLEAN ExpKdbgExtHandle(ULONG Argc, PCHAR Argv[]);
 #endif
 #endif
 
@@ -652,6 +652,7 @@ KdbpCmdBreakPointList(
         PEPROCESS Process = NULL;
         PCHAR Condition = NULL;
         PCSTR Commands = NULL;
+        PCSTR Pending;
         ULONG Hits = 0;
         ULONG Ignore = 0;
 
@@ -690,6 +691,9 @@ KdbpCmdBreakPointList(
             if (!Global)
                 KdbpPrint(" in process %p", Process);
 
+            Pending = KdbpPendingBreakPointAction(Index);
+            if (Pending)
+                KdbpPrint(" %s", Pending);
             KdbpPrint(" hits %lu", Hits);
 
             if (Ignore != 0)
@@ -863,7 +867,7 @@ KdbpCmdBreakPointSet(
                                   0,
                                   KdbAccessExec,
                                   (Condition[0] != ANSI_NULL) ? Condition : NULL,
-                                  KdbpIsSystemAddress(Address),
+                                  KdbpIsSystemAddress(Address) && !MmIsSessionAddress((PVOID)Address),
                                   &Number);
     if (!NT_SUCCESS(Status))
     {
@@ -904,7 +908,10 @@ KdbpCmdBreakPointMemory(
     else if (_stricmp(Argv[1], "rw") == 0)
         AccessType = KdbAccessReadWrite;
     else if (_stricmp(Argv[1], "x") == 0)
+    {
         AccessType = KdbAccessExec;
+        Size = 1;
+    }
     else
     {
         KdbPuts("The access type is one of r, w, rw or x\n");
@@ -931,7 +938,13 @@ KdbpCmdBreakPointMemory(
         return TRUE;
     }
 
-    if ((AccessType != KdbAccessExec) && ((Address & (Size - 1)) != 0))
+    if (AccessType == KdbAccessExec && Size != 1)
+    {
+        KdbPuts("An execute breakpoint watches one byte\n");
+        return TRUE;
+    }
+
+    if ((Address & (Size - 1)) != 0)
     {
         KdbpPrint("%p is not aligned to the %Iu bytes watched\n", (PVOID)Address, Size);
         return TRUE;
@@ -942,7 +955,7 @@ KdbpCmdBreakPointMemory(
                                   (UCHAR)Size,
                                   AccessType,
                                   (Condition[0] != ANSI_NULL) ? Condition : NULL,
-                                  TRUE,
+                                  KdbpIsSystemAddress(Address) && !MmIsSessionAddress((PVOID)Address),
                                   &Number);
     if (!NT_SUCCESS(Status))
     {
@@ -968,6 +981,7 @@ KdbpBreakPointAction(
 {
     ULONG_PTR Number;
     LONG Index;
+    BOOLEAN All;
 
     if (Argc < 2)
     {
@@ -975,50 +989,33 @@ KdbpBreakPointAction(
         return TRUE;
     }
 
-    if (strcmp(Argv[1], "*") == 0)
-    {
-        for (Index = KdbpGetNextBreakPointNr(0);
-             Index >= 0;
-             Index = KdbpGetNextBreakPointNr((ULONG)Index + 1))
-        {
-            if (Action == 0)
-            {
-                KdbpDeleteBreakPoint(Index, NULL);
-
-                /* The numbers shift as they go, so start over */
-                Index = -1;
-                continue;
-            }
-
-            if (Action == 1)
-                KdbpDisableBreakPoint(Index, NULL);
-            else
-                KdbpEnableBreakPoint(Index, NULL);
-        }
-
-        return TRUE;
-    }
-
-    if (!KdbpGetHexNumber(Argv[1], &Number))
-    {
-        KdbpPrint("%s is not a breakpoint number\n", Argv[1]);
-        return TRUE;
-    }
-
-    if (Action == 0)
-    {
-        if (!KdbpDeleteBreakPoint((LONG)Number, NULL))
-            KdbpPrint("There is no breakpoint %s\n", Argv[1]);
-    }
-    else if (Action == 1)
-    {
-        if (!KdbpDisableBreakPoint((LONG)Number, NULL))
-            KdbpPrint("There is no breakpoint %s\n", Argv[1]);
-    }
+    All = strcmp(Argv[1], "*") == 0;
+    if (All)
+        Index = KdbpGetNextBreakPointNr(0);
     else
     {
-        if (!KdbpEnableBreakPoint((LONG)Number, NULL))
+        if (!KdbpGetHexNumber(Argv[1], &Number))
+        {
+            KdbpPrint("%s is not a breakpoint number\n", Argv[1]);
+            return TRUE;
+        }
+
+        if (Number > MAXLONG || KdbpGetNextBreakPointNr((ULONG)Number) != (LONG)Number)
+        {
             KdbpPrint("There is no breakpoint %s\n", Argv[1]);
+            return TRUE;
+        }
+        Index = (LONG)Number;
+    }
+
+    for (; Index >= 0; Index = All ? KdbpGetNextBreakPointNr((ULONG)Index + 1) : -1)
+    {
+        if (Action == 0)
+            KdbpDeleteBreakPoint(Index, NULL);
+        else if (Action == 1)
+            KdbpDisableBreakPoint(Index, NULL);
+        else if (!KdbpEnableBreakPoint(Index, NULL))
+            KdbpPrint("Cannot enable breakpoint %ld\n", Index);
     }
 
     return TRUE;
@@ -1521,6 +1518,8 @@ KdbpCmdBackTrace(
 /* What a dump shows besides the values, and where it reads them */
 #define KDB_DUMP_TEXT       0x1
 #define KDB_DUMP_PHYSICAL   0x2
+#define KDB_DUMP_UNCACHED   0x4
+#define KDB_DUMP_COMBINED   0x8
 
 static
 NTSTATUS
@@ -1532,12 +1531,13 @@ KdbpReadDumpValue(
 {
     if (Flags & KDB_DUMP_PHYSICAL)
     {
-        /* TODO: device memory is read cached, as the host debugger's physical reads are */
         return KdpCopyMemoryChunks((ULONG64)Address,
                                    Value,
                                    Width,
                                    0,
-                                   MMDBG_COPY_UNSAFE | MMDBG_COPY_PHYSICAL | MMDBG_COPY_CACHED,
+                                   MMDBG_COPY_UNSAFE | MMDBG_COPY_PHYSICAL |
+                                       ((Flags & KDB_DUMP_UNCACHED) ? MMDBG_COPY_UNCACHED :
+                                        (Flags & KDB_DUMP_COMBINED) ? MMDBG_COPY_WRITE_COMBINED : MMDBG_COPY_CACHED),
                                    NULL);
     }
 
@@ -1580,6 +1580,19 @@ KdbpDumpMemory(
     ULONG_PTR Count = (Flags & KDB_DUMP_TEXT) ? (KDB_DUMP_BYTES_PER_LINE * 8 / Width) : 8;
     ULONG_PTR Index;
     ULONG InLine = 0;
+
+    if ((Flags & KDB_DUMP_PHYSICAL) && (Argc > 1))
+    {
+        if (!_stricmp(Argv[1], "uc"))
+            Flags |= KDB_DUMP_UNCACHED;
+        else if (!_stricmp(Argv[1], "wc"))
+            Flags |= KDB_DUMP_COMBINED;
+        if (!_stricmp(Argv[1], "c") || !_stricmp(Argv[1], "uc") || !_stricmp(Argv[1], "wc"))
+        {
+            Argv++;
+            Argc--;
+        }
+    }
 
     if ((Flags & KDB_DUMP_PHYSICAL) && (Argc < 2))
     {
@@ -3244,9 +3257,9 @@ static const KDB_COMMAND KdbpCommands[] =
     {".formats", ".formats <expression>", "Shows a value as hex, decimal, octal, binary and text", KdbpCmdFormats},
     {"!list", "!list <head> [count] [command]", "Walks a list, running a command for each $entry", KdbpCmdList},
     {"!vtop", "!vtop <address>", "Says where an address is in physical memory", KdbpCmdVirtualToPhysical},
-    {"!db", "!db <physical address> [count]", "Shows physical memory as bytes", KdbpCmdDumpPhysicalBytes},
-    {"!dd", "!dd <physical address> [count]", "Shows physical memory as double words", KdbpCmdDumpPhysicalDwords},
-    {"!dq", "!dq <physical address> [count]", "Shows physical memory as quad words", KdbpCmdDumpPhysicalQwords},
+    {"!db", "!db [c|uc|wc] <physical address> [count]", "Shows physical memory as bytes", KdbpCmdDumpPhysicalBytes},
+    {"!dd", "!dd [c|uc|wc] <physical address> [count]", "Shows physical memory as double words", KdbpCmdDumpPhysicalDwords},
+    {"!dq", "!dq [c|uc|wc] <physical address> [count]", "Shows physical memory as quad words", KdbpCmdDumpPhysicalQwords},
     {"search", "search <address> <length> <byte>...", "Looks for bytes in memory", KdbpCmdSearchMemory},
     {"compare", "compare <address> <address> <length>", "Compares two ranges of memory", KdbpCmdCompareMemory},
     {"fill", "fill <address> <length> <byte>...", "Fills memory with bytes", KdbpCmdFillMemory},
@@ -3316,11 +3329,11 @@ static const KDB_COMMAND KdbpCommands[] =
     {"!vm", "!vm", "Shows what memory is being used for", ExpKdbgExtVm},
     {"!filecache", "!filecache", "Shows the file cache", ExpKdbgExtFileCache},
     {"!defwrites", "!defwrites", "Shows the writes being held back", ExpKdbgExtDefWrites},
-#if DBG
-    {"!handle", "!handle [address]", "Shows a handle table", ExpKdbgExtHandle},
     {"!pool", "!pool [address]", "Shows the pool, or one block of it", ExpKdbgExtPool},
     {"!poolused", "!poolused [tag]", "Shows what the pool is used for", ExpKdbgExtPoolUsed},
     {"!poolfind", "!poolfind <tag>", "Looks for pool blocks by tag", ExpKdbgExtPoolFind},
+#if DBG
+    {"!handle", "!handle [address]", "Shows a handle table", ExpKdbgExtHandle},
 #endif
 #endif
 

@@ -473,6 +473,50 @@ static void Test_SetProcessSchedulingPriorityClass_InvalidClass(void)
                         "D3DKMTSetProcessSchedulingPriorityClass(bad class)");
 }
 
+static void Test_SetProcessSchedulingPriorityClass_Realtime(void)
+{
+    D3DKMT_SCHEDULINGPRIORITYCLASS cls = D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL;
+    PFND3DKMT_GETPROCESSSCHEDULINGPRIORITYCLASS pGet;
+    TOKEN_PRIVILEGES Privileges;
+    HANDLE Token;
+    NTSTATUS Status;
+    BOOL Held;
+
+    LOADFN(PFND3DKMT_SETPROCESSSCHEDULINGPRIORITYCLASS, pSet,
+           "D3DKMTSetProcessSchedulingPriorityClass");
+    pGet = (PFND3DKMT_GETPROCESSSCHEDULINGPRIORITYCLASS)
+           LoadD3DKMTProc("D3DKMTGetProcessSchedulingPriorityClass");
+    if (!pGet)
+    {
+        skip("D3DKMTGetProcessSchedulingPriorityClass is unavailable\n");
+        return;
+    }
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &Token))
+    {
+        skip("OpenProcessToken failed: %lu\n", GetLastError());
+        return;
+    }
+    Privileges.PrivilegeCount = 1;
+    Privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+    Held = LookupPrivilegeValueW(NULL, L"SeIncreaseBasePriorityPrivilege", &Privileges.Privileges[0].Luid) &&
+           AdjustTokenPrivileges(Token, FALSE, &Privileges, sizeof(Privileges), NULL, NULL) &&
+           GetLastError() == ERROR_SUCCESS;
+    CloseHandle(Token);
+    if (!Held)
+    {
+        skip("SeIncreaseBasePriorityPrivilege is not held\n");
+        return;
+    }
+
+    Status = pSet(GetCurrentProcess(), D3DKMT_SCHEDULINGPRIORITYCLASS_REALTIME);
+    ok(Status == STATUS_SUCCESS, "REALTIME with SeIncreaseBasePriorityPrivilege: 0x%08lX\n", (long)Status);
+    Status = pGet(GetCurrentProcess(), &cls);
+    ok(Status == STATUS_SUCCESS, "Get after REALTIME: 0x%08lX\n", (long)Status);
+    ok(cls == D3DKMT_SCHEDULINGPRIORITYCLASS_REALTIME, "class after REALTIME: %d\n", (int)cls);
+    Status = pSet(GetCurrentProcess(), D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL);
+    ok(Status == STATUS_SUCCESS, "NORMAL: 0x%08lX\n", (long)Status);
+}
+
 /* =====================================================================
  *  In-process context scheduling priority
  * ===================================================================== */
@@ -1107,6 +1151,7 @@ START_TEST(misc)
     Test_SetProcessSchedulingPriorityClass_RoundTrip();
     Test_SetProcessSchedulingPriorityClass_BadHandle();
     Test_SetProcessSchedulingPriorityClass_InvalidClass();
+    Test_SetProcessSchedulingPriorityClass_Realtime();
 
     /* In-process context scheduling priority */
 #if defined(REACTOS_WDDM_TARGET_LEVEL) && \

@@ -257,6 +257,29 @@ Done:
 }
 #endif
 
+#define MI_HIGHEST_PAGE_PRIORITY 5
+
+static
+NTSTATUS
+MiCheckRangeAllocated(
+    _Inout_ PMI_ADDRESS_SPACE Space,
+    _In_ ULONG64 Base,
+    _In_ ULONG64 Size)
+{
+    MI_MEMORY_INFORMATION Info;
+    ULONG64 Va = Base & ~((ULONG64)PAGE_SIZE - 1);
+    NTSTATUS Status;
+
+    while (Va < Base + Size)
+    {
+        Status = MiQueryVirtualMemory(Space, Va, &Info);
+        if (!NT_SUCCESS(Status) || Info.State == MI_MEM_FREE || Info.RegionSize == 0)
+            return STATUS_MEMORY_NOT_ALLOCATED;
+        Va = Info.BaseAddress + Info.RegionSize;
+    }
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 NTAPI
 NtSetInformationVirtualMemory(
@@ -284,7 +307,7 @@ NtSetInformationVirtualMemory(
         return MiSetCfgCallTargetInformation(ProcessHandle, NumberOfEntries, VirtualAddresses,
                                              VmInformation, VmInformationLength);
 #endif
-    if (VmInformationClass == VmPrefetchInformation)
+    if (VmInformationClass == VmPrefetchInformation || VmInformationClass == VmPagePriorityInformation)
     {
         if (VmInformation == NULL)
             return STATUS_INVALID_PARAMETER_5;
@@ -295,25 +318,76 @@ NtSetInformationVirtualMemory(
         if (VirtualAddresses == NULL)
             return STATUS_ACCESS_VIOLATION;
 
+        Bytes = NumberOfEntries * sizeof(MEMORY_RANGE_ENTRY);
+        Ranges = NULL;
         Status = STATUS_SUCCESS;
         _SEH2_TRY
         {
             if (ExGetPreviousMode() != KernelMode)
-                ProbeForRead(VirtualAddresses, NumberOfEntries * sizeof(MEMORY_RANGE_ENTRY), sizeof(PVOID));
-            for (Index = 0; Index < NumberOfEntries; Index++)
+                ProbeForRead(VirtualAddresses, Bytes, sizeof(PVOID));
+            if (VmInformationClass == VmPagePriorityInformation)
             {
-                if (VirtualAddresses[Index].NumberOfBytes == 0)
-                {
-                    Status = STATUS_INVALID_PARAMETER_4;
-                    break;
-                }
+                if (ExGetPreviousMode() != KernelMode)
+                    ProbeForRead(VmInformation, sizeof(Flag), sizeof(Flag));
+                Flag = *(PULONG)VmInformation;
             }
+            Ranges = ExAllocatePoolWithQuotaTag(PagedPool | POOL_QUOTA_FAIL_INSTEAD_OF_RAISE, Bytes, 'rMvN');
+            if (Ranges != NULL)
+                RtlCopyMemory(Ranges, VirtualAddresses, Bytes);
+            else
+                Status = STATUS_INSUFFICIENT_RESOURCES;
         }
         _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
         {
             Status = _SEH2_GetExceptionCode();
         }
         _SEH2_END;
+        if (Ranges == NULL)
+        {
+            MI_ASSERT(!NT_SUCCESS(Status));
+            return Status;
+        }
+        if (Flag > MI_HIGHEST_PAGE_PRIORITY)
+            Status = STATUS_INVALID_PARAMETER_5;
+
+        for (Index = 0; NT_SUCCESS(Status) && Index < NumberOfEntries; Index++)
+        {
+            ULONG_PTR Start = (ULONG_PTR)Ranges[Index].VirtualAddress;
+            SIZE_T Length = Ranges[Index].NumberOfBytes;
+
+            if (Length == 0 || Start + Length - 1 < Start ||
+                Start + Length - 1 > (ULONG_PTR)MM_HIGHEST_USER_ADDRESS)
+            {
+                Status = STATUS_INVALID_PARAMETER_4;
+            }
+        }
+
+        if (NT_SUCCESS(Status))
+            Status = MiReferenceTargetProcess(ProcessHandle, PROCESS_VM_OPERATION, &Target);
+        if (NT_SUCCESS(Status))
+        {
+            for (Index = 0; Index < NumberOfEntries; Index++)
+            {
+                if (VmInformationClass == VmPagePriorityInformation)
+                {
+                    /* TODO: pages have no priority; the range is only validated */
+                    Status = MiCheckRangeAllocated(MiSpaceOfProcess(Target.Process),
+                                                   (ULONG64)(ULONG_PTR)Ranges[Index].VirtualAddress,
+                                                   (ULONG64)Ranges[Index].NumberOfBytes);
+                }
+                else
+                {
+                    Status = MiPrefetchVirtualRange(MiSpaceOfProcess(Target.Process),
+                                                    (ULONG64)(ULONG_PTR)Ranges[Index].VirtualAddress,
+                                                    (ULONG64)Ranges[Index].NumberOfBytes);
+                }
+                if (!NT_SUCCESS(Status))
+                    break;
+            }
+            MiReleaseTargetProcess(&Target);
+        }
+
+        ExFreePoolWithTag(Ranges, 'rMvN');
         return Status;
     }
 
@@ -448,3 +522,51 @@ MiIsEcCodeAddress(
 #endif
 }
 #endif
+
+/* The request as the crash dump driver fills it and the kernel validates it; what the field at 0x10 carries is not known */
+typedef struct _MI_MEMORY_RANGES_REQUEST
+{
+    ULONG Version;
+    ULONG Flags;
+    HANDLE Partition;
+    ULONG_PTR Unknown10;
+    ULONG64 Granularity;
+    ULONG Node;
+    ULONG64 RangeCount;
+    PVOID Ranges;
+} MI_MEMORY_RANGES_REQUEST, *PMI_MEMORY_RANGES_REQUEST;
+
+#ifdef _WIN64
+C_ASSERT(FIELD_OFFSET(MI_MEMORY_RANGES_REQUEST, Granularity) == 0x18);
+C_ASSERT(FIELD_OFFSET(MI_MEMORY_RANGES_REQUEST, RangeCount) == 0x28);
+C_ASSERT(sizeof(MI_MEMORY_RANGES_REQUEST) == 0x38);
+#endif
+
+#define MI_MEMORY_RANGES_VERSION     1
+#define MI_MEMORY_RANGES_FLAGS_LIMIT 0x40
+#define MI_MEMORY_RANGES_REQUIRED    0x1
+#define MI_MEMORY_RANGES_GRANULARITY 0x40000000ULL
+
+NTSTATUS
+NTAPI
+MmQueryMemoryRanges(
+    _Inout_ PVOID Request)
+{
+    PMI_MEMORY_RANGES_REQUEST Asked = Request;
+
+    if (Asked->Version != MI_MEMORY_RANGES_VERSION ||
+        Asked->RangeCount != 0 ||
+        Asked->Flags >= MI_MEMORY_RANGES_FLAGS_LIMIT ||
+        KeGetCurrentIrql() != PASSIVE_LEVEL ||
+        (Asked->Node & 0x7FFFFFFF) >= KeNumberNodes ||
+        !(Asked->Flags & MI_MEMORY_RANGES_REQUIRED) ||
+        Asked->Granularity != MI_MEMORY_RANGES_GRANULARITY)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    /* TODO: no memory is tracked in ranges of this granularity, so the answer is that there are none */
+    Asked->RangeCount = 0;
+    Asked->Ranges = NULL;
+    return STATUS_SUCCESS;
+}

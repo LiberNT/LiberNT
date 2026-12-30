@@ -43,9 +43,32 @@ BOOLEAN
 NTAPI
 InbvDisplayNeedsDriverReset(VOID);
 
+typedef
+VOID
+(NTAPI *PINBV_RESTORE_DISPLAY_ROUTINE)(VOID);
+
+VOID
+NTAPI
+InbvSetRestoreDisplayRoutine(
+    _In_opt_ PINBV_RESTORE_DISPLAY_ROUTINE Routine);
+
+VOID
+NTAPI
+InbvRestoreDriverDisplay(VOID);
+
 INBV_DISPLAY_STATE
 NTAPI
 InbvGetDisplayState(VOID);
+
+VOID
+NTAPI
+InbvNotifyDisplayOwnershipChange(
+    _In_ BOOLEAN DisplayOwned);
+
+VOID
+NTAPI
+InbvSetResetDisplayRoutine(
+    _In_ INBV_RESET_DISPLAY_PARAMETERS Callback);
 
 BOOLEAN
 NTAPI
@@ -57,10 +80,25 @@ NTAPI
 InbvGetGopFrameBufferTransform(
     _Out_ PLOADER_PARAMETER_FRAMEBUFFER_TRANSFORM Transform);
 
+BOOLEAN
+NTAPI
+InbvGetGopPciLocation(
+    _Out_ PULONG Segment,
+    _Out_ PULONG BusNumber,
+    _Out_ PULONG Address);
+
 PUCHAR
 NTAPI
 InbvGetResourceAddress(
     _In_ ULONG ResourceNumber);
+
+extern PCALLBACK_OBJECT BootScreenGivenUpCallback;
+
+NTSTATUS
+NTAPI
+InbvGiveUpScreenMemory(
+    _In_ ULONG64 Address,
+    _In_ ULONG64 Length);
 
 BOOLEAN
 NTAPI

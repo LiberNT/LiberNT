@@ -345,6 +345,7 @@ UserRename(HWND hwndDlg)
     nItem = ListView_GetNextItem(hwndLV, -1, LVNI_SELECTED);
     if (nItem != -1)
     {
+        SetFocus(hwndLV);
         (void)ListView_EditLabel(hwndLV, nItem);
     }
 }

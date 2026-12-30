@@ -215,14 +215,7 @@ InternetUrlParseDisplayName(IShellFolder *psfDesktop, HWND hwndOwner, LPBC pbc, 
 {
     CComHeapPtr<ITEMIDLIST> pidlInternet, pidlUrl;
     CComPtr<IShellFolder> psfInternet;
-    CComHeapPtr<WCHAR> pszCanonical;
-    DWORD cch = lstrlenW(pszUrl) * 3 + 16;
     HRESULT hr;
-
-    if (!pszCanonical.Allocate(cch))
-        return E_OUTOFMEMORY;
-    if (FAILED(UrlCanonicalizeW(pszUrl, pszCanonical, &cch, 0)))
-        StringCchCopyW(pszCanonical, lstrlenW(pszUrl) * 3 + 16, pszUrl);
 
     hr = psfDesktop->ParseDisplayName(hwndOwner, NULL, const_cast<LPWSTR>(L"::{871C5380-42A0-1069-A2EA-08002B30309D}"),
                                       NULL, &pidlInternet, NULL);
@@ -231,7 +224,7 @@ InternetUrlParseDisplayName(IShellFolder *psfDesktop, HWND hwndOwner, LPBC pbc, 
     hr = psfDesktop->BindToObject(pidlInternet, NULL, IID_PPV_ARG(IShellFolder, &psfInternet));
     if (FAILED(hr))
         return hr;
-    hr = psfInternet->ParseDisplayName(hwndOwner, pbc, pszCanonical, pchEaten, &pidlUrl, pdwAttributes);
+    hr = psfInternet->ParseDisplayName(hwndOwner, pbc, const_cast<LPWSTR>(pszUrl), pchEaten, &pidlUrl, pdwAttributes);
     if (FAILED(hr))
         return hr;
     *ppidl = ILCombine(pidlInternet, pidlUrl);
@@ -427,8 +420,10 @@ HRESULT CDesktopFolder::_ParseDisplayNameByParent(
             WCHAR szPath[MAX_PATH];
             DWORD cchPath = _countof(szPath);
             HRESULT hr = PathCreateFromUrlW(lpszDisplayName, szPath, &cchPath, 0);
-            if (FAILED_UNEXPECTEDLY(hr))
-                return hr;
+            if (FAILED(hr))
+                return HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
+            if (!PathIsUNCW(szPath) && PathGetDriveNumberW(szPath) < 0)
+                return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
 
             CComPtr<IShellFolder> psfDesktop;
             hr = SHGetDesktopFolder(&psfDesktop);
@@ -969,15 +964,8 @@ HRESULT WINAPI CDesktopFolder::GetDefaultColumnState(UINT iColumn, SHCOLSTATEF *
         return E_INVALIDARG;
 
     hr = CFSFolder::GetDefaultFSColumnState(iColumn, *pcsFlags);
-    /*
-    // CDesktopFolder may override the flags if desired (future)
-    switch(iColumn)
-    {
-    case SHFSF_COL_FATTS:
+    if (SUCCEEDED(hr) && iColumn == SHFSF_COL_FATTS)
         *pcsFlags &= ~SHCOLSTATE_ONBYDEFAULT;
-        break;
-    }
-    */
     return hr;
 }
 
@@ -1072,27 +1060,14 @@ HRESULT WINAPI CDesktopFolder::GetCurFolder(PIDLIST_ABSOLUTE * pidl)
 
 HRESULT WINAPI CDesktopFolder::CallBack(IShellFolder *psf, HWND hwndOwner, IDataObject *pdtobj, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
-    enum { IDC_PROPERTIES };
-    if (uMsg == DFM_INVOKECOMMAND && wParam == (pdtobj ? DFM_CMD_PROPERTIES : IDC_PROPERTIES))
+    if (uMsg == DFM_INVOKECOMMAND && pdtobj && wParam == DFM_CMD_PROPERTIES)
     {
-        if (pdtobj)
-        {
-            PIDLIST_ABSOLUTE pidl = SHELL_DataObject_ILCloneFullItem(pdtobj, 0);
-            BOOL bIsSelf = _ILIsDesktop(pidl); // Context menu on Desktop item in the shell tree?
-            ILFree(pidl);
-            if (!bIsSelf)
-                return SHELL32_ShowPropertiesDialog(pdtobj); // File selection
-        }
-        return SHELL_ExecuteControlPanelCPL(hwndOwner, L"desk.cpl") ? S_OK : E_FAIL; // Background
-    }
-    else if (uMsg == DFM_MERGECONTEXTMENU && !pdtobj) // Add Properties item when called for directory background
-    {
-        QCMINFO *pqcminfo = (QCMINFO *)lParam;
-        HMENU hpopup = CreatePopupMenu();
-        _InsertMenuItemW(hpopup, 0, TRUE, IDC_PROPERTIES, MFT_STRING, MAKEINTRESOURCEW(IDS_PROPERTIES), MFS_ENABLED);
-        pqcminfo->idCmdFirst = Shell_MergeMenus(pqcminfo->hmenu, hpopup, pqcminfo->indexMenu, pqcminfo->idCmdFirst, pqcminfo->idCmdLast, MM_ADDSEPARATOR);
-        DestroyMenu(hpopup);
-        return S_OK;
+        PIDLIST_ABSOLUTE pidl = SHELL_DataObject_ILCloneFullItem(pdtobj, 0);
+        BOOL bIsSelf = _ILIsDesktop(pidl); // Context menu on Desktop item in the shell tree?
+        ILFree(pidl);
+        if (!bIsSelf)
+            return SHELL32_ShowPropertiesDialog(pdtobj); // File selection
+        return SHELL_ExecuteControlPanelCPL(hwndOwner, L"desk.cpl") ? S_OK : E_FAIL;
     }
     return SHELL32_DefaultContextMenuCallBack(psf, pdtobj, uMsg);
 }

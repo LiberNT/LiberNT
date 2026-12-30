@@ -1,5 +1,6 @@
 set(USER32_API_SOURCE
     misc/dpi.c
+    misc/touchprox.c
     windows/pointer.c
     wine/input.c
     wine/misc.c
@@ -85,6 +86,9 @@ list(APPEND SOURCE
 if(ARCH STREQUAL "i386")
     list(APPEND ASM_SOURCE
         windows/wndproc_fixup.S)
+elseif(ARCH STREQUAL "amd64")
+    list(APPEND ASM_SOURCE
+        windows/callwndproc_amd64.S)
 endif()
 
 add_asm_files(user32_asm ${ASM_SOURCE})

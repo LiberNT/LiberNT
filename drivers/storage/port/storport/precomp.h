@@ -27,6 +27,7 @@
 
 /* Memory Tags */
 #define TAG_GLOBAL_DATA     'DGtS'
+#define TAG_MESSAGE_ORDER   'OMtS'
 #define TAG_INIT_DATA       'DItS'
 #define TAG_MINIPORT_DATA   'DMtS'
 #define TAG_ACCRESS_RANGE   'RAtS'
@@ -44,6 +45,12 @@
 #define TAG_RESET_REQUEST   'RRtS'
 #define TAG_LU_EXTENSION    'ULtS'
 #define TAG_REGISTRY_BUFFER 'BRtS'
+
+/* Each SRB extension must be contiguous for the device, the whole pool need not be */
+#define PORT_SRB_EXTENSION_BLOCK (4 * 1024 * 1024)
+
+/* Extensions above RequestLimit: a logical unit reset and an adapter PnP request can be outstanding together */
+#define PORT_RESERVED_REQUESTS 2
 
 typedef enum
 {
@@ -170,8 +177,12 @@ typedef struct _FDO_DEVICE_EXTENSION
     /* Non-NULL when the adapter is connected message-based; each entry owns
      * the KINTERRUPT whose lock serializes that message. */
     PIO_INTERRUPT_MESSAGE_INFO MessageInfo;
+    /* Message indexes by ascending IRQL, the order every message lock is taken in. */
+    PULONG MessageLockOrder;
     ULONG PerfFlags;
     ULONG PerfConcurrentChannels;
+    ULONG PerfFirstMessage;
+    ULONG PerfLastMessage;
     BOOLEAN PerfConfigured;
 
     /* CPU-only per-request state. Device-visible extensions use DMA buffers. */
@@ -271,6 +282,14 @@ PortStartIoSerialized(
     _In_ PFDO_DEVICE_EXTENSION DeviceExtension)
 {
     return !DeviceExtension->Miniport.PortConfig.VirtualDevice && (DeviceExtension->PerfConcurrentChannels <= 1);
+}
+
+FORCEINLINE
+BOOLEAN
+PortHalfDuplex(
+    _In_ PFDO_DEVICE_EXTENSION DeviceExtension)
+{
+    return DeviceExtension->Miniport.PortConfig.SynchronizationModel == StorSynchronizeHalfDuplex;
 }
 
 NTSTATUS PortInitializeDma(_In_ PFDO_DEVICE_EXTENSION FdoExtension,
@@ -426,6 +445,12 @@ VOID PortDeleteScsiPortLinks(_Inout_ PFDO_DEVICE_EXTENSION DeviceExtension);
 VOID PortRegisterAdapterMap(_In_ PFDO_DEVICE_EXTENSION DeviceExtension);
 
 VOID PortRegisterLunMap(_In_ PPDO_DEVICE_EXTENSION PdoExtension);
+
+NTSTATUS
+PortAdapterDeviceControl(
+    _In_ PFDO_DEVICE_EXTENSION Adapter,
+    _Inout_ PIRP Irp,
+    _In_ ULONG MaximumPhysicalPages);
 
 /* fdo.c */
 
@@ -660,7 +685,8 @@ TranslateResourceListAddress(
     STOR_PHYSICAL_ADDRESS IoAddress,
     ULONG NumberOfBytes,
     BOOLEAN InIoSpace,
-    PPHYSICAL_ADDRESS TranslatedAddress);
+    PPHYSICAL_ADDRESS TranslatedAddress,
+    PBOOLEAN TranslatedInIoSpace);
 
 NTSTATUS
 GetResourceListInterrupt(

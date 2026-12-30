@@ -54,7 +54,8 @@ SdBusInterruptService(
         return FALSE;
     }
 
-    if (FdoExtension->Common.DeviceState != SdBusDeviceStateStarted)
+    if (FdoExtension->Common.DeviceState != SdBusDeviceStateStarted ||
+        FdoExtension->Common.DevicePowerState != PowerDeviceD0)
     {
         return FALSE;
     }
@@ -286,8 +287,12 @@ SdBusEnumerateInsertedCard(
 
     if (!NT_SUCCESS(Status))
     {
-        DPRINT1("SdBusEnumerateInsertedCard: card enumeration failed "
-                "(0x%08lx)\n", Status);
+        /* A slot without card detect reports an empty slot as no card answering */
+        if (Status != STATUS_SD_CARD_NOT_DETECTED)
+        {
+            DPRINT1("SdBusEnumerateInsertedCard: card enumeration failed "
+                    "(0x%08lx)\n", Status);
+        }
         IoDeleteDevice(NewPdo->Common.Self);
         return Status;
     }
@@ -295,11 +300,14 @@ SdBusEnumerateInsertedCard(
     /* A pure-SDIO card exposes only its function PDOs to PnP. */
     NewPdo->IsInternalSdioHost = (NewPdo->CardType == SdCardTypeSdio);
 
-    Status = SdBusSetTransferClock(FdoExtension, NewPdo);
-    if (!NT_SUCCESS(Status))
+    if (NewPdo->CardType != SdCardTypeEmmc && NewPdo->CardType != SdCardTypeMmc)
     {
-        DPRINT1("SdBusEnumerateInsertedCard: clock raise failed "
-                "(0x%08lx), continuing at init speed\n", Status);
+        Status = SdBusSetTransferClock(FdoExtension, NewPdo, FALSE);
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("SdBusEnumerateInsertedCard: clock raise failed "
+                    "(0x%08lx), continuing at init speed\n", Status);
+        }
     }
 
     KeAcquireSpinLock(&FdoExtension->Lock, &OldIrql);
@@ -400,12 +408,16 @@ SdBusCardDetectWorker(
      * when removal was the only latched edge but the socket is present again;
      * some controllers coalesce a rapid remove/reinsert transition.
      */
-    if ((PendingStatus & SDHCI_INT_CARD_INSERTION) ||
-        ((PendingStatus & SDHCI_INT_CARD_REMOVAL) &&
-         (SdBusReadReg32(FdoExtension, SDHCI_PRESENT_STATE) &
-          SDHCI_PS_CARD_INSERTED)))
+    if ((PendingStatus & (SDHCI_INT_CARD_INSERTION | SDHCI_INT_CARD_REMOVAL)) &&
+        NT_SUCCESS(SdBusAcquireRequestAdmission(FdoExtension)))
     {
-        (VOID)SdBusEnumerateInsertedCard(FdoExtension, TRUE, TRUE);
+        if ((PendingStatus & SDHCI_INT_CARD_INSERTION) ||
+            (SdBusReadReg32(FdoExtension, SDHCI_PRESENT_STATE) &
+             SDHCI_PS_CARD_INSERTED))
+        {
+            (VOID)SdBusEnumerateInsertedCard(FdoExtension, TRUE, TRUE);
+        }
+        SdBusReleaseRequestAdmission(FdoExtension);
     }
 
     /*

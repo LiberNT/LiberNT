@@ -32,8 +32,9 @@ typedef enum _DCFLAGS
     DC_REDIRECTION       = 0x2000,
     DC_SHAREACCESS       = 0x4000,
 #if DBG
-    DC_PREPARED          = 0x8000
+    DC_PREPARED          = 0x8000,
 #endif
+    DC_PHYSICAL_DPI      = 0x10000
 } DCFLAGS;
 
 typedef enum _DCTYPE
@@ -189,6 +190,7 @@ int FASTCALL GreGetGraphicsMode(HDC);
 BOOL FASTCALL GreSetBrushOrg(HDC,INT,INT,LPPOINT);
 
 CODE_SEG("INIT") NTSTATUS NTAPI InitDcImpl(VOID);
+VOID NTAPI FreeDcImpl(VOID);
 PPDEVOBJ FASTCALL IntEnumHDev(VOID);
 PDC NTAPI DC_AllocDcWithHandle(GDILOOBJTYPE eDcObjType);
 BOOL NTAPI DC_bAllocDcAttr(PDC pdc);

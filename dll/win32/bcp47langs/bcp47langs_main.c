@@ -56,3 +56,47 @@ SqmLanguageProfileData(VOID)
     DPRINT1("SqmLanguageProfileData: stub\n");
     return E_NOTIMPL;
 }
+
+/* Public symbols: GetApplicationLanguages@12; the Windows App SDK framework imports it. */
+HRESULT
+WINAPI
+GetApplicationLanguages(PVOID Arg1, PVOID Arg2, PVOID Arg3)
+{
+    UNREFERENCED_PARAMETER(Arg1);
+    UNREFERENCED_PARAMETER(Arg2);
+    UNREFERENCED_PARAMETER(Arg3);
+
+    /* TODO: return the languages of the calling application; the parameters are undocumented */
+    DPRINT1("GetApplicationLanguages: stub\n");
+    return E_NOTIMPL;
+}
+
+/* Public symbols: GetFontFallbackLanguageList@16; the Windows App SDK framework imports it. */
+HRESULT
+WINAPI
+GetFontFallbackLanguageList(PVOID Arg1, PVOID Arg2, PVOID Arg3, PVOID Arg4)
+{
+    UNREFERENCED_PARAMETER(Arg1);
+    UNREFERENCED_PARAMETER(Arg2);
+    UNREFERENCED_PARAMETER(Arg3);
+    UNREFERENCED_PARAMETER(Arg4);
+
+    /* TODO: return the font fallback order of a language list; the parameters are undocumented */
+    DPRINT1("GetFontFallbackLanguageList: stub\n");
+    return E_NOTIMPL;
+}
+
+/* Public symbols: LanguageListAsMuiForm@16; the Windows App SDK framework imports it. */
+HRESULT
+WINAPI
+LanguageListAsMuiForm(PVOID Arg1, PVOID Arg2, PVOID Arg3, PVOID Arg4)
+{
+    UNREFERENCED_PARAMETER(Arg1);
+    UNREFERENCED_PARAMETER(Arg2);
+    UNREFERENCED_PARAMETER(Arg3);
+    UNREFERENCED_PARAMETER(Arg4);
+
+    /* TODO: return a language list in MUI form; the parameters are undocumented */
+    DPRINT1("LanguageListAsMuiForm: stub\n");
+    return E_NOTIMPL;
+}

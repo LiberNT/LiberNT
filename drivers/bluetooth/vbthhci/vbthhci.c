@@ -1132,18 +1132,25 @@ VBthEvtD0Exit(
     _In_ WDF_POWER_DEVICE_STATE TargetState)
 {
     PVBTH_DEVICE Dev = VBthGetDevice(Device);
+    LIST_ENTRY Ready;
+    KIRQL OldIrql;
     ULONG Kind;
 
     UNREFERENCED_PARAMETER(TargetState);
     Dev->Running = FALSE;
     WdfTimerStop(Dev->Timer, TRUE);
     VBthCancelTagged(Dev, VBTH_TAG_NONE);
+    InitializeListHead(&Ready);
+    KeAcquireSpinLock(&Dev->Lock, &OldIrql);
     for (Kind = 0; Kind < VBthKinds; Kind++)
     {
         while (!IsListEmpty(&Dev->Ready[Kind]))
-            ExFreePoolWithTag(CONTAINING_RECORD(RemoveHeadList(&Dev->Ready[Kind]), VBTH_PACKET, Link), VBTH_TAG);
+            InsertTailList(&Ready, RemoveHeadList(&Dev->Ready[Kind]));
         Dev->ReadyCount[Kind] = 0;
     }
+    KeReleaseSpinLock(&Dev->Lock, OldIrql);
+    while (!IsListEmpty(&Ready))
+        ExFreePoolWithTag(CONTAINING_RECORD(RemoveHeadList(&Ready), VBTH_PACKET, Link), VBTH_TAG);
     return STATUS_SUCCESS;
 }
 

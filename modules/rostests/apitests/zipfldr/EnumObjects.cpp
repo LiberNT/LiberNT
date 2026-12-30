@@ -254,9 +254,6 @@ static void test_EnumObjects(const WCHAR* Filename)
 
 START_TEST(EnumObjects)
 {
-    skip("Code in zipfldr not implemented yet\n");
-    return;
-
     HRESULT hr = CoInitialize(NULL);
 
     ok_hr(hr, S_OK);

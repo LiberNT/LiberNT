@@ -1,0 +1,64 @@
+; PROJECT:     LiberNT SpacemiT K1 EHCI Filter Driver
+; LICENSE:     See COPYING in the top-level directory
+; PURPOSE:     Installation file for the SpacemiT K1 USB 2.0 host port
+; COPYRIGHT:   Copyright 2026 Matt Coburn <matt@coburntechsolutions.com.au>
+
+[Version]
+Signature="$Windows NT$"
+Class=USB
+ClassGUID={36FC9E60-C465-11CF-8056-444553540000}
+Provider=%ProviderName%
+CatalogFile=k1xehci.cat
+DriverVer=12/02/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir=12
+
+[Manufacturer]
+%ManufacturerName%=SpacemitMfg,NTRISCV64
+
+[SpacemitMfg.NTRISCV64]
+%K1_EHCI.DeviceDesc%=K1_EHCI_Inst,FDT\spacemit_mv-ehci
+
+[K1_EHCI_Inst.NT]
+Include=usbport.inf
+Needs=EHCI_Inst.NT
+CopyFiles=K1_EHCI_CopyFiles.NT
+
+[K1_EHCI_CopyFiles.NT]
+k1xehci.sys
+
+[K1_EHCI_Inst.NT.HW]
+AddReg=K1_EHCI_HW_AddReg
+
+[K1_EHCI_HW_AddReg]
+HKR,,IntegratedTT,0x00010001,1
+
+[K1_EHCI_Inst.NT.Filters]
+AddFilter=k1xehci,,K1XEHCI_Filter
+
+[K1XEHCI_Filter]
+FilterPosition=Lower
+
+[K1_EHCI_Inst.NT.Services]
+Include=usbport.inf
+Needs=EHCI_Inst.NT.Services
+AddService=k1xehci,0x00000000,K1XEHCI_Service_Inst
+
+[K1XEHCI_Service_Inst]
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\k1xehci.sys
+
+[SourceDisksNames]
+1=%DiskName%,,,
+
+[SourceDisksFiles]
+k1xehci.sys=1
+
+[Strings]
+ProviderName="LiberNT"
+ManufacturerName="SpacemiT"
+DiskName="SpacemiT K1 USB Driver Disk"
+K1_EHCI.DeviceDesc="SpacemiT K1 USB 2.0 Host Controller"

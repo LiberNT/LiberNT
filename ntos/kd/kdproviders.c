@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/kdlink.h>
 #include "kd.h"
 #include "kdterminal.h"
 #ifdef KDBG
@@ -43,9 +44,6 @@ PKDP_INIT_ROUTINE InitRoutines[KdMax] =
 /* The line KdIoPrintf builds, and the lock that keeps two of them apart */
 static CHAR KdpIoBuffer[512];
 static KSPIN_LOCK KdpIoLock;
-
-#define KDP_BUGCHECK_DEBUGGER_SECONDS 3
-#define KDP_BUGCHECK_POLLS_PER_SECOND 100
 
 /* PRIVATE FUNCTIONS **********************************************************/
 
@@ -216,6 +214,9 @@ KdpInitializeProviders(
 {
     ULONG Index;
 
+    if (KdpExternalDebugger())
+        return STATUS_SUCCESS;
+
     for (Index = 0; Index < KdMax; Index++)
     {
         PKD_DISPATCH_TABLE Table = &DispatchTable[Index];
@@ -385,33 +386,21 @@ KdEnableBugCheckDebugger(VOID)
     KdpScreenEnterBugCheck(!KdDebuggerEnabled);
 }
 
+/* One look, without waiting, for a request to enter the debugger during a bug check */
 BOOLEAN
 NTAPI
-KdBugCheckDebuggerRequested(VOID)
+KdBugCheckBreakInPending(VOID)
 {
-    ULONG Tick;
-
     if (KdPitchDebugger || !KdDebuggerEnabled || KdDebuggerNotPresent)
         return FALSE;
 
-    DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "\nPress Ctrl+Alt+B+K within %lu seconds to enter the debugger.\n",
-             (ULONG)KDP_BUGCHECK_DEBUGGER_SECONDS);
+    if (KdpKeyboardChordHeld() || KdpUsbKeyboardChordHeld())
+        return TRUE;
 
-    for (Tick = 0; Tick < KDP_BUGCHECK_DEBUGGER_SECONDS * KDP_BUGCHECK_POLLS_PER_SECOND; Tick++)
-    {
-        if (KdpKeyboardChordHeld() || KdpUsbKeyboardChordHeld())
-            return TRUE;
+    if (KdTermSerial && (KdbpTryGetCharSerial(0) == 0x03))
+        return TRUE;
 
-        if (KdTermSerial && (KdbpTryGetCharSerial(1) == 0x03))
-            return TRUE;
-
-        if (KdpDebugMode.Net && KdpNetPollBreakIn())
-            return TRUE;
-
-        KeStallExecutionProcessor(1000000 / KDP_BUGCHECK_POLLS_PER_SECOND);
-    }
-
-    return FALSE;
+    return (BOOLEAN)(KdpDebugMode.Net && KdpNetPollBreakIn());
 }
 
 /*

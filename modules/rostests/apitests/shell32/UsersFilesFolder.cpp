@@ -68,3 +68,80 @@ START_TEST(UsersFilesFolder)
 
     CoUninitialize();
 }
+
+static void CheckDesktopRenameAvailability(IShellFolder *desktop, PCWSTR parsingName, BOOL expected)
+{
+    CComHeapPtr<ITEMIDLIST> pidl;
+    HRESULT hr = SHParseDisplayName(parsingName, NULL, &pidl, 0, NULL);
+    ok(SUCCEEDED(hr) && pidl, "Could not parse %S: %#lx\n", parsingName, hr);
+    if (FAILED(hr) || !pidl)
+        return;
+
+    PCUITEMID_CHILD child = pidl;
+    SFGAOF attributes = SFGAO_CANRENAME;
+    hr = desktop->GetAttributesOf(1, &child, &attributes);
+    ok_hr(hr, S_OK);
+    ok(!!(attributes & SFGAO_CANRENAME) == expected, "Unexpected Rename attribute for %S: %#lx\n",
+       parsingName, attributes);
+
+    CComPtr<IContextMenu> menu;
+    hr = desktop->GetUIObjectOf(NULL, 1, &child, IID_IContextMenu, NULL, reinterpret_cast<void **>(&menu));
+    ok(SUCCEEDED(hr) && menu, "Could not obtain context menu for %S: %#lx\n", parsingName, hr);
+    if (FAILED(hr) || !menu)
+        return;
+
+    HMENU popup = CreatePopupMenu();
+    ok(popup != NULL, "Could not create popup menu\n");
+    if (!popup)
+        return;
+
+    hr = menu->QueryContextMenu(popup, 0, 1, 0x7fff, CMF_CANRENAME);
+    ok(SUCCEEDED(hr), "QueryContextMenu failed for %S: %#lx\n", parsingName, hr);
+    if (SUCCEEDED(hr))
+    {
+        UINT matches = 0;
+        const INT count = GetMenuItemCount(popup);
+        for (INT index = 0; index < count; ++index)
+        {
+            WCHAR caption[64];
+            INT length = GetMenuStringW(popup, index, caption, _countof(caption), MF_BYPOSITION);
+            if (!length)
+                continue;
+            WCHAR *marker = wcschr(caption, L'&');
+            if (marker)
+                memmove(marker, marker + 1, (caption + length - marker) * sizeof(*marker));
+            if (!_wcsicmp(caption, L"Rename"))
+                ++matches;
+        }
+        ok(matches == static_cast<UINT>(expected), "Unexpected Rename menu count for %S: %u\n",
+           parsingName, matches);
+    }
+    DestroyMenu(popup);
+}
+
+START_TEST(DesktopRenameAvailability)
+{
+    if (GetUserDefaultUILanguage() != MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US))
+    {
+        skip("Rename menu text requires US English\n");
+        return;
+    }
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok(SUCCEEDED(hr), "Could not initialize COM: %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+    {
+        CComPtr<IShellFolder> desktop;
+        hr = SHGetDesktopFolder(&desktop);
+        ok(SUCCEEDED(hr) && desktop, "Could not get the desktop folder: %#lx\n", hr);
+        if (SUCCEEDED(hr) && desktop)
+        {
+            CheckDesktopRenameAvailability(desktop, L"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", TRUE);
+            CheckDesktopRenameAvailability(desktop, L"::{208D2C60-3AEA-1069-A2D7-08002B30309D}", TRUE);
+            CheckDesktopRenameAvailability(desktop, L"::{645FF040-5081-101B-9F08-00AA002F954E}", TRUE);
+            CheckDesktopRenameAvailability(desktop, L"::{59031A47-3F72-44A7-89C5-5595FE6B30EE}", FALSE);
+            CheckDesktopRenameAvailability(desktop, L"::{5399E694-6CE5-4D6C-8FCE-1D8870FDCBA0}", FALSE);
+        }
+    }
+    CoUninitialize();
+}

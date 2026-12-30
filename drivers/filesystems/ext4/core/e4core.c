@@ -535,6 +535,99 @@ E4SetLabel(
     return E4Sync(Volume);
 }
 
+static
+int
+E4NtAttrMarker(
+    struct ext4_inode_ref *Ref,
+    uint32_t *NtAttrs,
+    bool *Present,
+    bool Write)
+{
+    static const char Name[] = "trusted.libernt.dosattrib";
+    static const char Hex[] = "0123456789abcdef";
+    const char *Short;
+    char Buffer[10];
+    size_t Length;
+    uint8_t Index;
+    bool Found;
+    uint32_t Value = 0;
+    int Result, Digit;
+
+    if (!ext4_sb_feature_com(&Ref->fs->sb, EXT4_FCOM_EXT_ATTR))
+        return Write ? ENOTSUP : EOK;
+
+    Short = ext4_extract_xattr_name(Name, sizeof(Name) - 1, &Index, &Length, &Found);
+    if (!Found)
+        return ENOTSUP;
+    if (!Write)
+    {
+        size_t DataLength = 0;
+
+        Result = ext4_xattr_get(Ref, Index, Short, Length, Buffer, sizeof(Buffer), &DataLength);
+        if (Result == ENODATA)
+        {
+            *Present = false;
+            return EOK;
+        }
+        if (Result != EOK)
+            return Result;
+        if (DataLength < 3 || DataLength > sizeof(Buffer) || Buffer[0] != '0' || (Buffer[1] != 'x' && Buffer[1] != 'X'))
+            return EOK;
+        for (Digit = 2; Digit < (int)DataLength; Digit++)
+        {
+            char C = Buffer[Digit];
+            uint32_t Nibble;
+
+            if (C >= '0' && C <= '9') Nibble = C - '0';
+            else if (C >= 'a' && C <= 'f') Nibble = C - 'a' + 10;
+            else if (C >= 'A' && C <= 'F') Nibble = C - 'A' + 10;
+            else return EOK;
+            Value = (Value << 4) | Nibble;
+        }
+        *NtAttrs = Value;
+        *Present = true;
+        return EOK;
+    }
+    Buffer[0] = '0';
+    Buffer[1] = 'x';
+    for (Digit = 0; Digit < 8; Digit++)
+        Buffer[2 + Digit] = Hex[(*NtAttrs >> (28 - Digit * 4)) & 15];
+    return ext4_xattr_set(Ref, Index, Short, Length, Buffer, sizeof(Buffer));
+}
+
+static
+int
+E4ArchiveMarker(
+    struct ext4_inode_ref *Ref,
+    bool *Cleared,
+    bool Write)
+{
+    static const char Name[] = "trusted.libernt.noarchive";
+    const char *Short;
+    size_t Length;
+    uint8_t Index;
+    bool Found;
+    int Result;
+
+    if (!ext4_sb_feature_com(&Ref->fs->sb, EXT4_FCOM_EXT_ATTR))
+        return Write ? ENOTSUP : EOK;
+
+    Short = ext4_extract_xattr_name(Name, sizeof(Name) - 1, &Index, &Length, &Found);
+    if (!Found)
+        return ENOTSUP;
+    if (!Write)
+    {
+        Result = ext4_xattr_get(Ref, Index, Short, Length, NULL, 0, NULL);
+        *Cleared = Result == EOK;
+    }
+    else if (*Cleared)
+        return ext4_xattr_set(Ref, Index, Short, Length, "1", 1);
+    else
+        Result = ext4_xattr_remove(Ref, Index, Short, Length);
+
+    return Result == ENODATA ? EOK : Result;
+}
+
 int
 E4GetAttr(
     E4_VOLUME *Volume,
@@ -553,6 +646,21 @@ E4GetAttr(
 
     memset(Attr, 0, sizeof(*Attr));
     Attr->Mode = ext4_inode_get_mode(Sb, Raw) & 0xFFFF;
+    if ((Attr->Mode & E4_S_IFMT) == E4_S_IFREG)
+    {
+        Result = E4ArchiveMarker(&Ref, &Attr->ArchiveCleared, false);
+        if (Result != EOK)
+        {
+            ext4_fs_put_inode_ref(&Ref);
+            return Result;
+        }
+    }
+    Result = E4NtAttrMarker(&Ref, &Attr->NtAttrs, &Attr->HasNtAttrs, false);
+    if (Result != EOK)
+    {
+        ext4_fs_put_inode_ref(&Ref);
+        return Result;
+    }
     Attr->Uid = ext4_inode_get_uid(Raw);
     Attr->Gid = ext4_inode_get_gid(Raw);
     Attr->Links = ext4_inode_get_links_cnt(Raw);
@@ -596,6 +704,29 @@ E4SetAttr(
     if (Result != EOK)
         return E4End(Volume, Result);
 
+    if (Mask & E4_SET_ARCHIVE)
+    {
+        bool Cleared = Attr->ArchiveCleared;
+
+        Result = E4ArchiveMarker(&Ref, &Cleared, true);
+        if (Result != EOK)
+        {
+            ext4_fs_put_inode_ref(&Ref);
+            return E4End(Volume, Result);
+        }
+    }
+    if (Mask & E4_SET_NTATTR)
+    {
+        uint32_t NtAttrs = Attr->NtAttrs;
+        bool Present = true;
+
+        Result = E4NtAttrMarker(&Ref, &NtAttrs, &Present, true);
+        if (Result != EOK)
+        {
+            ext4_fs_put_inode_ref(&Ref);
+            return E4End(Volume, Result);
+        }
+    }
     if (Mask & E4_SET_MODE)
     {
         uint32_t Mode = ext4_inode_get_mode(Sb, Ref.inode);
@@ -622,14 +753,62 @@ E4SetAttr(
     return E4End(Volume, Result);
 }
 
+static
 int
-E4SetType(
+E4StoreLinkTarget(
+    E4_VOLUME *Volume,
+    struct ext4_inode_ref *Ref,
+    const char *Target,
+    uint32_t Length)
+{
+    struct ext4_sblock *Sb = &Volume->Fs.sb;
+    int Result = EOK;
+
+    ext4_inode_clear_flag(Ref->inode, EXT4_INODE_FLAG_EXTENTS);
+    memset(Ref->inode->blocks, 0, sizeof(Ref->inode->blocks));
+    if (Length < E4_FAST_LINK_MAX)
+    {
+        memcpy(Ref->inode->blocks, Target, Length);
+    }
+    else
+    {
+        struct ext4_block Block;
+        ext4_fsblk_t Physical;
+        ext4_lblk_t Logical;
+
+        if (ext4_sb_feature_incom(Sb, EXT4_FINCOM_EXTENTS))
+        {
+            ext4_inode_set_flag(Ref->inode, EXT4_INODE_FLAG_EXTENTS);
+            ext4_extent_tree_init(Ref);
+        }
+        Result = ext4_fs_append_inode_dblk(Ref, &Physical, &Logical);
+        if (Result == EOK)
+            Result = ext4_trans_block_get_noread(&Volume->Device, &Block, Physical);
+        if (Result == EOK)
+        {
+            memset(Block.data, 0, Volume->BlockSize);
+            memcpy(Block.data, Target, Length);
+            ext4_bcache_set_flag(Block.buf, BC_UPTODATE);
+            ext4_trans_set_block_dirty(Block.buf);
+            Result = ext4_block_set(&Volume->Device, &Block);
+        }
+    }
+    if (Result == EOK)
+        ext4_inode_set_size(Ref->inode, Length);
+    return Result;
+}
+
+static
+int
+E4SetTypeNode(
     E4_VOLUME *Volume,
     uint32_t Directory,
     const char *Name,
     uint32_t NameLength,
     uint32_t Inode,
-    uint32_t Mode)
+    uint32_t Mode,
+    const char *LinkTarget,
+    uint32_t LinkTargetLength)
 {
     struct ext4_sblock *Sb = &Volume->Fs.sb;
     struct ext4_dir_search_result Found;
@@ -638,8 +817,15 @@ E4SetType(
     uint64_t Sectors, AttributeSectors;
     int Result;
 
-    if ((NewType != E4_S_IFLNK) && (NewType != E4_S_IFIFO) && (NewType != E4_S_IFCHR) && (NewType != E4_S_IFBLK) &&
-        (NewType != E4_S_IFSOCK))
+    if (LinkTarget != NULL)
+    {
+        if (NewType != E4_S_IFLNK)
+            return EINVAL;
+        if ((LinkTargetLength == 0) || (LinkTargetLength > E4_SYMLINK_MAX) || (LinkTargetLength > Volume->BlockSize))
+            return ENAMETOOLONG;
+    }
+    else if ((NewType != E4_S_IFIFO) && (NewType != E4_S_IFCHR) && (NewType != E4_S_IFBLK) &&
+             (NewType != E4_S_IFSOCK))
     {
         return EINVAL;
     }
@@ -674,30 +860,64 @@ E4SetType(
             Result = ENOENT;
         if (Result == EOK)
         {
+            if (LinkTarget != NULL)
+            {
+                Result = E4StoreLinkTarget(Volume, &Child, LinkTarget, LinkTargetLength);
+            }
+            else
+            {
+                ext4_inode_clear_flag(Child.inode, EXT4_INODE_FLAG_EXTENTS);
+                memset(Child.inode->blocks, 0, sizeof(Child.inode->blocks));
+            }
+        }
+        if (Result == EOK)
+        {
             if (ext4_sb_feature_incom(Sb, EXT4_FINCOM_FILETYPE))
             {
                 ext4_dir_en_set_inode_type(Sb, Found.dentry, E4ModeToEntryType(NewType));
                 ext4_dir_set_csum(&Parent, (struct ext4_dir_en *)Found.block.data);
                 ext4_trans_set_block_dirty(Found.block.buf);
             }
+            ext4_inode_set_mode(Sb, Child.inode, NewType | (Mode & 07777));
+            E4Touch(Volume, &Child, (LinkTarget != NULL) ? (E4_SET_MODIFY | E4_SET_CHANGE) : E4_SET_CHANGE);
         }
         ext4_dir_destroy_result(&Parent, &Found);
     }
 
     if (Result == EOK)
-    {
-        ext4_inode_set_mode(Sb, Child.inode, NewType | (Mode & 07777));
-        ext4_inode_clear_flag(Child.inode, EXT4_INODE_FLAG_EXTENTS);
-        memset(Child.inode->blocks, 0, sizeof(Child.inode->blocks));
-        E4Touch(Volume, &Child, E4_SET_CHANGE);
         Result = ext4_fs_put_inode_ref(&Child);
-    }
     else
-    {
         ext4_fs_put_inode_ref(&Child);
-    }
     ext4_fs_put_inode_ref(&Parent);
     return E4End(Volume, Result);
+}
+
+int
+E4SetType(
+    E4_VOLUME *Volume,
+    uint32_t Directory,
+    const char *Name,
+    uint32_t NameLength,
+    uint32_t Inode,
+    uint32_t Mode)
+{
+    return E4SetTypeNode(Volume, Directory, Name, NameLength, Inode, Mode, NULL, 0);
+}
+
+int
+E4SetSymlink(
+    E4_VOLUME *Volume,
+    uint32_t Directory,
+    const char *Name,
+    uint32_t NameLength,
+    uint32_t Inode,
+    uint32_t Mode,
+    const char *Target,
+    uint32_t TargetLength)
+{
+    if (Target == NULL)
+        return EINVAL;
+    return E4SetTypeNode(Volume, Directory, Name, NameLength, Inode, E4_S_IFLNK | (Mode & 07777), Target, TargetLength);
 }
 
 int
@@ -1883,40 +2103,9 @@ E4WriteLink(
         Result = ext4_fs_truncate_inode(&Ref, 0);
 
     if (Result == EOK)
-    {
-        ext4_inode_clear_flag(Ref.inode, EXT4_INODE_FLAG_EXTENTS);
-        memset(Ref.inode->blocks, 0, sizeof(Ref.inode->blocks));
-        if (Length < E4_FAST_LINK_MAX)
-        {
-            memcpy(Ref.inode->blocks, Target, Length);
-        }
-        else
-        {
-            struct ext4_block Block;
-            ext4_fsblk_t Physical;
-            ext4_lblk_t Logical;
-
-            if (ext4_sb_feature_incom(Sb, EXT4_FINCOM_EXTENTS))
-            {
-                ext4_inode_set_flag(Ref.inode, EXT4_INODE_FLAG_EXTENTS);
-                ext4_extent_tree_init(&Ref);
-            }
-            Result = ext4_fs_append_inode_dblk(&Ref, &Physical, &Logical);
-            if (Result == EOK)
-                Result = ext4_trans_block_get_noread(&Volume->Device, &Block, Physical);
-            if (Result == EOK)
-            {
-                memset(Block.data, 0, Volume->BlockSize);
-                memcpy(Block.data, Target, Length);
-                ext4_bcache_set_flag(Block.buf, BC_UPTODATE);
-                ext4_trans_set_block_dirty(Block.buf);
-                Result = ext4_block_set(&Volume->Device, &Block);
-            }
-        }
-    }
+        Result = E4StoreLinkTarget(Volume, &Ref, Target, Length);
     if (Result == EOK)
     {
-        ext4_inode_set_size(Ref.inode, Length);
         E4Touch(Volume, &Ref, E4_SET_MODIFY | E4_SET_CHANGE);
         Result = ext4_fs_put_inode_ref(&Ref);
     }

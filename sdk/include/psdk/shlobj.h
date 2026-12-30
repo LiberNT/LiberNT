@@ -35,11 +35,11 @@
 extern "C" {
 #endif /* defined(__cplusplus) */
 
-/* Except for specific structs, this header is byte packed */
-#pragma pack(push, 1)
-
 #include <shtypes.h>
 #include <shobjidl.h>
+
+/* Except for specific structs, this header is byte packed */
+#pragma pack(push, 1)
 
 #pragma pack(push, 8)
 
@@ -2309,6 +2309,7 @@ SHGetFolderPathW(
 #define CSIDL_FOLDER_MASK	0x00ff
 #define CSIDL_FLAG_PER_USER_INIT 0x0800
 #define CSIDL_FLAG_NO_ALIAS	0x1000
+#define CSIDL_FLAG_DONT_UNEXPAND 0x2000
 #define CSIDL_FLAG_DONT_VERIFY	0x4000
 #define CSIDL_FLAG_CREATE	0x8000
 

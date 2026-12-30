@@ -22,7 +22,7 @@ PrefetchVirtualMemory(
     SYSTEM_INFO SystemInfo;
     ULONG_PTR EntryIndex;
 
-    if (Flags != 0 || NumberOfEntries == 0 || !VirtualAddresses)
+    if (NumberOfEntries == 0 || !VirtualAddresses)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;

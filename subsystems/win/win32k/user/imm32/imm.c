@@ -391,7 +391,9 @@ Imm32SelectInputContext(HKL hNewKL, HKL hOldKL, HIMC hIMC)
                 pIC->fdwConversion = pNewState->dwConversion;
                 pIC->fdwConversion &= ~IME_CMODE_EUDC;
                 pIC->fdwSentence = pNewState->dwSentence;
-                pIC->fdwInit = pNewState->dwInit;
+                /* The composition font and window belong to the context, not to one IME */
+                pIC->fdwInit = (pNewState->dwInit & ~(INIT_LOGFONT | INIT_COMPFORM)) |
+                               (pIC->fdwInit & (INIT_LOGFONT | INIT_COMPFORM));
             }
         }
 
@@ -1185,6 +1187,9 @@ ImmSetActiveContext(
         TRACE("\n");
         return FALSE;
     }
+
+    if (fActive && IS_CICERO_MODE() && !IS_16BIT_MODE())
+        CtfImmTIMActivate(GetKeyboardLayout(0));
 
     pClientImc = ImmLockClientImc(hIMC);
 

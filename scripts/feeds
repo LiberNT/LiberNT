@@ -22,13 +22,48 @@ fail() {
 	exit 1
 }
 
+# Run a network Git command up to four times: hosts such as sourceware.org answer
+# HTTP 429 or 5xx for a while under load, which failed whole CI builds.
+git_retry() {
+	_try=1
+	while :; do
+		"$@" && return 0
+		[ "$_try" -lt 4 ] || return 1
+		echo "feeds: attempt $_try failed, retrying in $((_try * 30)) s" >&2
+		sleep $((_try * 30))
+		_try=$((_try + 1))
+	done
+}
+
+is_commit() {
+	[ "${#1}" -eq 40 ] || return 1
+	case "$1" in
+		*[!0-9a-f]*) return 1 ;;
+	esac
+}
+
+# git clone takes no commit, so a feed pinned to one is fetched into an empty
+# repository.
+feed_clone() {
+	rm -rf "${3:?}"
+	if is_commit "$1"; then
+		git init --quiet "$3" &&
+			git -C "$3" remote add origin "$2" &&
+			git -C "$3" fetch --depth 1 origin "$1" &&
+			git -C "$3" checkout --quiet --detach FETCH_HEAD
+	else
+		git clone --depth 1 --single-branch --branch "$1" "$2" "$3"
+	fi
+}
+
 usage() {
 	cat >&2 <<'USAGE'
 Usage: scripts/feeds <command> [options] [feed ...]
 
 Commands:
   update [feed ...]   Clone missing feeds and fast-forward them to their branch
-                      head. Without arguments every feed in feeds.conf is used.
+                      head. Without arguments every src-git feed in feeds.conf
+                      is used; a src-git-explicit feed only when it is named.
   status [feed ...]   Report each feed's checked-out revision without network
                       access.
   list                Print the configured feeds.
@@ -46,10 +81,10 @@ command -v git >/dev/null 2>&1 || fail "git is required"
 
 # Emit "name url branch submodules" for the requested feeds, or for all of them.
 feed_lines() {
-	awk -v selection="$*" '
+	awk -v selection="$*" -v named_only="$FEEDS_NAMED_ONLY" '
 		BEGIN { count = split(selection, want, " ") }
 		/^[ \t]*(#|$)/ { next }
-		$1 != "src-git" { printf "feeds: %s:%d: unknown directive %s\n", FILENAME, FNR, $1 > "/dev/stderr"; bad = 1; next }
+		$1 != "src-git" && $1 != "src-git-explicit" { printf "feeds: %s:%d: unknown directive %s\n", FILENAME, FNR, $1 > "/dev/stderr"; bad = 1; next }
 		{
 			name = $2
 			location = $3
@@ -69,6 +104,8 @@ feed_lines() {
 						keep = 1
 				if (!keep)
 					next
+			} else if (named_only && $1 == "src-git-explicit") {
+				next
 			}
 			seen[name] = 1
 			print name, url, branch, nested
@@ -141,7 +178,7 @@ feed_update() {
 		fi
 		echo "feeds: cloning $_name from $_url ($_branch)"
 		mkdir -p "$FEEDS_DIR" || fail "could not create $FEEDS_DIR"
-		git clone --depth 1 --single-branch --branch "$_branch" "$_url" "$_dir" ||
+		git_retry feed_clone "$_branch" "$_url" "$_dir" ||
 			fail "could not clone $_name"
 	else
 		# Never discard local work: a dirty or diverged feed is left as it is.
@@ -150,7 +187,7 @@ feed_update() {
 			return 0
 		fi
 		echo "feeds: updating $_name to $_branch"
-		git -C "$_dir" fetch --depth 1 "$_url" "$_branch" ||
+		git_retry git -C "$_dir" fetch --depth 1 "$_url" "$_branch" ||
 			fail "could not fetch $_branch for $_name"
 		_head=$(git -C "$_dir" rev-parse HEAD)
 		_target=$(git -C "$_dir" rev-parse FETCH_HEAD)
@@ -216,6 +253,8 @@ while [ $# -ge 1 ]; do
 	esac
 done
 
+FEEDS_NAMED_ONLY=0
+[ "$_command" = "update" ] && FEEDS_NAMED_ONLY=1
 _lines=$(feed_lines "$@") || exit 1
 [ -n "$_lines" ] || fail "no feeds configured in $FEEDS_CONF"
 

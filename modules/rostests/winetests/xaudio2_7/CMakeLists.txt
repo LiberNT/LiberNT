@@ -1,0 +1,12 @@
+
+add_definitions(-DUSE_WINE_TODOS -DXAUDIO2_VER=7)
+add_idl_headers(xaudio2_7_winetest_idlheader xaudio_classes.idl)
+include_directories(${CMAKE_CURRENT_BINARY_DIR})
+add_executable(xaudio2_7_winetest xaudio2.c testlist.c)
+add_dependencies(xaudio2_7_winetest xaudio2_7_winetest_idlheader)
+target_compile_definitions(xaudio2_7_winetest PRIVATE COBJMACROS= CONST_VTABLE _USE_MATH_DEFINES)
+target_compile_options(xaudio2_7_winetest PRIVATE -Wno-pragma-pack)
+target_link_libraries(xaudio2_7_winetest wine uuid dxguid)
+set_module_type(xaudio2_7_winetest win32cui)
+add_importlibs(xaudio2_7_winetest ole32 msvcrt kernel32)
+add_rostests_file(TARGET xaudio2_7_winetest)

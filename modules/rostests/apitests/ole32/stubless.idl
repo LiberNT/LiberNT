@@ -1,0 +1,25 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     See COPYING in the top-level directory
+ * PURPOSE:     Interface with a stubless proxy for the combase proxy thunks
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+#pragma makedep proxy
+
+import "oleidl.idl";
+
+[
+    uuid(5b4a3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d),
+    object
+]
+interface ITestStubless : IPersist
+{
+    int Square(int x);
+    int Add3(int a, int b, int c);
+}
+
+[
+    uuid(5b4a3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1e)
+]
+coclass TestStublessPS { interface IPSFactoryBuffer; }

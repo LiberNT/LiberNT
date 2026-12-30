@@ -23,7 +23,13 @@
 #include "ddk/hidsdi.h"
 #include "dinput.h"
 #include "provider.h"
+#include "weakref.h"
 #include "hidusage.h"
+#include "setupapi.h"
+#ifdef __LIBERNT__
+#include "bcrypt.h"
+#include "../xinput1_3/hidpad.h"
+#endif
 
 #include "wine/debug.h"
 
@@ -46,7 +52,8 @@ struct provider
 {
     IWineGameControllerProvider IWineGameControllerProvider_iface;
     IGameControllerProvider IGameControllerProvider_iface;
-    LONG ref;
+    IHidGameControllerProvider IHidGameControllerProvider_iface;
+    struct weak_reference_source weak_reference_source;
 
     IDirectInputDevice8W *dinput_device;
     WCHAR device_path[MAX_PATH];
@@ -63,8 +70,24 @@ struct provider
     BYTE haptics_report;
     HIDP_CAPS caps;
     HANDLE device;
+#ifdef __LIBERNT__
+    HIDPAD pad;
+    BOOL gamepad;
+#endif
 };
 
+#ifdef __LIBERNT__
+#define SECOND_VIEW_BUTTON 10
+
+/* the buttons of the gamepad class, in the order it reads them */
+static const WORD gamepad_buttons[] =
+{
+    XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_B, XINPUT_GAMEPAD_X, XINPUT_GAMEPAD_Y, XINPUT_GAMEPAD_LEFT_SHOULDER,
+    XINPUT_GAMEPAD_RIGHT_SHOULDER, XINPUT_GAMEPAD_BACK, XINPUT_GAMEPAD_START, XINPUT_GAMEPAD_LEFT_THUMB,
+    XINPUT_GAMEPAD_RIGHT_THUMB
+};
+
+#endif
 static inline struct provider *impl_from_IWineGameControllerProvider( IWineGameControllerProvider *iface )
 {
     return CONTAINING_RECORD( iface, struct provider, IWineGameControllerProvider_iface );
@@ -91,6 +114,18 @@ static HRESULT WINAPI wine_provider_QueryInterface( IWineGameControllerProvider 
         return S_OK;
     }
 
+    if (IsEqualGUID( iid, &IID_IHidGameControllerProvider ))
+    {
+        IInspectable_AddRef( (*out = &impl->IHidGameControllerProvider_iface) );
+        return S_OK;
+    }
+
+    if (IsEqualGUID( iid, &IID_IWeakReferenceSource ))
+    {
+        IWeakReferenceSource_AddRef( (*out = &impl->weak_reference_source.IWeakReferenceSource_iface) );
+        return S_OK;
+    }
+
     FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
     *out = NULL;
     return E_NOINTERFACE;
@@ -99,7 +134,7 @@ static HRESULT WINAPI wine_provider_QueryInterface( IWineGameControllerProvider 
 static ULONG WINAPI wine_provider_AddRef( IWineGameControllerProvider *iface )
 {
     struct provider *impl = impl_from_IWineGameControllerProvider( iface );
-    ULONG ref = InterlockedIncrement( &impl->ref );
+    ULONG ref = weak_reference_strong_add_ref( &impl->weak_reference_source );
     TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
     return ref;
 }
@@ -107,7 +142,7 @@ static ULONG WINAPI wine_provider_AddRef( IWineGameControllerProvider *iface )
 static ULONG WINAPI wine_provider_Release( IWineGameControllerProvider *iface )
 {
     struct provider *impl = impl_from_IWineGameControllerProvider( iface );
-    ULONG ref = InterlockedDecrement( &impl->ref );
+    ULONG ref = weak_reference_strong_release( &impl->weak_reference_source );
 
     TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
 
@@ -143,20 +178,74 @@ static HRESULT WINAPI wine_provider_GetTrustLevel( IWineGameControllerProvider *
 
 static HRESULT WINAPI wine_provider_get_NonRoamableId( IWineGameControllerProvider *iface, HSTRING *value )
 {
+#ifdef __LIBERNT__
+    struct provider *impl = impl_from_IWineGameControllerProvider( iface );
+    WCHAR path[MAX_PATH], id[64];
+    BCRYPT_ALG_HANDLE alg;
+    BCRYPT_HASH_HANDLE hash;
+    UCHAR digest[32];
+    DWORD len, i, n, carry = 0;
+    NTSTATUS status;
+
+    TRACE( "iface %p, value %p.\n", iface, value );
+
+    if (!(len = GetModuleFileNameW( NULL, path, ARRAY_SIZE(path) ))) return HRESULT_FROM_WIN32( GetLastError() );
+    if ((status = BCryptOpenAlgorithmProvider( &alg, BCRYPT_SHA256_ALGORITHM, NULL, 0 ))) return HRESULT_FROM_NT( status );
+    if (!(status = BCryptCreateHash( alg, &hash, NULL, 0, NULL, 0, 0 )))
+    {
+        /* FIXME: the system identifier is left out of the hash */
+        status = BCryptHashData( hash, (UCHAR *)path, len * sizeof(WCHAR), 0 );
+        if (!status) status = BCryptHashData( hash, (UCHAR *)impl->device_path, wcslen( impl->device_path ) * sizeof(WCHAR), 0 );
+        if (!status) status = BCryptFinishHash( hash, digest, sizeof(digest), 0 );
+        BCryptDestroyHash( hash );
+    }
+    BCryptCloseAlgorithmProvider( alg, 0 );
+    if (status) return HRESULT_FROM_NT( status );
+
+    n = swprintf( id, ARRAY_SIZE(id), L"{wgi/nrid/" );
+    for (i = 0; i < ARRAY_SIZE(digest); i++)
+    {
+        id[n++] = L'0' + (digest[i] & 0x3f);
+        carry += digest[i] >> 6;
+        if (carry > 7)
+        {
+            carry -= 8;
+            id[n++] = L'-';
+        }
+    }
+    id[n++] = L'}';
+    id[n] = 0;
+
+    return WindowsCreateString( id, n + 1, value );
+#else
     FIXME( "iface %p, value %p stub!\n", iface, value );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI wine_provider_get_DisplayName( IWineGameControllerProvider *iface, HSTRING *value )
 {
     struct provider *impl = impl_from_IWineGameControllerProvider( iface );
-    DIDEVICEINSTANCEW instance = {.dwSize = sizeof(DIDEVICEINSTANCEW)};
-    HRESULT hr;
+    SP_DEVICE_INTERFACE_DATA iface_data = {.cbSize = sizeof(iface_data)};
+    SP_DEVINFO_DATA device_data = {.cbSize = sizeof(device_data)};
+    WCHAR description[MAX_PATH];
+    HDEVINFO set;
+    DWORD error;
+    BOOL ret;
 
     TRACE( "iface %p, value %p\n", iface, value );
 
-    if (FAILED(hr = IDirectInputDevice8_GetDeviceInfo( impl->dinput_device, &instance ))) return hr;
-    return WindowsCreateString( instance.tszProductName, wcslen( instance.tszProductName ), value );
+    set = SetupDiCreateDeviceInfoList( NULL, NULL );
+    if (set == INVALID_HANDLE_VALUE) return HRESULT_FROM_WIN32( GetLastError() );
+    ret = SetupDiOpenDeviceInterfaceW( set, impl->device_path, 0, &iface_data ) &&
+          SetupDiEnumDeviceInfo( set, 0, &device_data ) &&
+          SetupDiGetDeviceRegistryPropertyW( set, &device_data, SPDRP_DEVICEDESC, NULL, (BYTE *)description,
+                                             sizeof(description), NULL );
+    error = GetLastError();
+    SetupDiDestroyDeviceInfoList( set );
+    if (!ret) return HRESULT_FROM_WIN32( error );
+
+    return WindowsCreateString( description, wcslen( description ), value );
 }
 
 static BOOL CALLBACK count_ffb_axes( const DIDEVICEOBJECTINSTANCEW *obj, void *args )
@@ -170,14 +259,20 @@ static HRESULT WINAPI wine_provider_get_Type( IWineGameControllerProvider *iface
 {
     struct provider *impl = impl_from_IWineGameControllerProvider( iface );
     DIDEVICEINSTANCEW instance = {.dwSize = sizeof(DIDEVICEINSTANCEW)};
+#ifndef __LIBERNT__
     const WCHAR *tmp;
+#endif
     HRESULT hr;
 
     TRACE( "iface %p, value %p.\n", iface, value );
 
     if (FAILED(hr = IDirectInputDevice8_GetDeviceInfo( impl->dinput_device, &instance ))) return hr;
 
+#ifdef __LIBERNT__
+    if (impl->gamepad)
+#else
     if ((tmp = wcschr( impl->device_path + 8, '#' )) && !wcsnicmp( tmp - 6, L"&XI_", 4 ))
+#endif
         *value = WineGameControllerType_Gamepad;
     else switch (GET_DIDEVICE_TYPE( instance.dwDevType ))
     {
@@ -294,6 +389,18 @@ static HRESULT WINAPI wine_provider_get_State( IWineGameControllerProvider *ifac
     out->axes[i++] = state.rglFSlider[1] / 65535.;
     out->timestamp = GetTickCount64();
 
+#ifdef __LIBERNT__
+    if (impl->pad.Active)
+    {
+        out->axes[0] = 1. - out->axes[0];
+        out->axes[2] = 1. - out->axes[2];
+    }
+    if (impl->gamepad)
+    {
+        out->buttons[6] |= out->buttons[SECOND_VIEW_BUTTON];
+        out->buttons[SECOND_VIEW_BUTTON] = FALSE;
+    }
+#endif
     return S_OK;
 }
 
@@ -304,6 +411,42 @@ static HRESULT WINAPI wine_provider_get_Vibration( IWineGameControllerProvider *
     *out = impl->vibration;
     return S_OK;
 }
+
+#ifdef __LIBERNT__
+static BOOL write_pad_vibration( struct provider *impl, const struct WineGameControllerVibration *value )
+{
+    const XINPUT_VIBRATION motors = {value->rumble, value->buzz};
+    const HIDPAD_TRIGGERS triggers = {value->left, value->right};
+    ULONG report_len = impl->caps.OutputReportByteLength;
+    OVERLAPPED ovl = {0};
+    DWORD written;
+    char *report;
+    BOOL ret;
+
+    if (!impl->pad.Rumble) return TRUE;
+    if (!(report = malloc( report_len ))) return FALSE;
+    if (!(ovl.hEvent = CreateEventW( NULL, TRUE, FALSE, NULL )))
+    {
+        free( report );
+        return FALSE;
+    }
+
+    if ((ret = HidPadBuildRumble( &impl->pad, impl->preparsed, &motors, &triggers, report, report_len )))
+    {
+        ret = WriteFile( impl->device, report, report_len, NULL, &ovl );
+        if (!ret && GetLastError() == ERROR_IO_PENDING)
+        {
+            if (WaitForSingleObject( ovl.hEvent, 1000 )) CancelIoEx( impl->device, &ovl );
+            ret = GetOverlappedResult( impl->device, &ovl, &written, TRUE );
+        }
+        if (!ret) WARN( "Failed to write the vibration report, error %lu\n", GetLastError() );
+    }
+
+    CloseHandle( ovl.hEvent );
+    free( report );
+    return ret;
+}
+#endif
 
 static HRESULT WINAPI wine_provider_put_Vibration( IWineGameControllerProvider *iface, struct WineGameControllerVibration value )
 {
@@ -318,6 +461,13 @@ static HRESULT WINAPI wine_provider_put_Vibration( IWineGameControllerProvider *
     TRACE( "iface %p, value %p.\n", iface, &value );
 
     if (!memcmp( &impl->vibration, &value, sizeof(value) )) return S_OK;
+#ifdef __LIBERNT__
+    if (impl->pad.Active)
+    {
+        if (write_pad_vibration( impl, &value )) impl->vibration = value;
+        return S_OK;
+    }
+#endif
     impl->vibration = value;
 
     status = HidP_InitializeReportForID( HidP_Output, impl->haptics_report, preparsed, report_buf, report_len );
@@ -449,6 +599,66 @@ static const struct IGameControllerProviderVtbl game_provider_vtbl =
     game_provider_get_IsConnected,
 };
 
+DEFINE_IINSPECTABLE( hid_provider, IHidGameControllerProvider, struct provider, IWineGameControllerProvider_iface )
+
+static HRESULT WINAPI hid_provider_get_UsageId( IHidGameControllerProvider *iface, UINT16 *value )
+{
+    struct provider *impl = impl_from_IHidGameControllerProvider( iface );
+
+    TRACE( "iface %p, value %p.\n", iface, value );
+
+    *value = impl->caps.Usage;
+    return S_OK;
+}
+
+static HRESULT WINAPI hid_provider_get_UsagePage( IHidGameControllerProvider *iface, UINT16 *value )
+{
+    struct provider *impl = impl_from_IHidGameControllerProvider( iface );
+
+    TRACE( "iface %p, value %p.\n", iface, value );
+
+    *value = impl->caps.UsagePage;
+    return S_OK;
+}
+
+static HRESULT WINAPI hid_provider_GetFeatureReport( IHidGameControllerProvider *iface, BYTE id, UINT32 report_len, BYTE *report_buf )
+{
+    /* TODO: read the feature report from the HID device */
+    FIXME( "iface %p, id %u, report_len %u, report_buf %p stub!\n", iface, id, report_len, report_buf );
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI hid_provider_SendFeatureReport( IHidGameControllerProvider *iface, BYTE id, UINT32 report_len, BYTE *report_buf )
+{
+    /* TODO: write the feature report to the HID device */
+    FIXME( "iface %p, id %u, report_len %u, report_buf %p stub!\n", iface, id, report_len, report_buf );
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI hid_provider_SendOutputReport( IHidGameControllerProvider *iface, BYTE id, UINT32 report_len, BYTE *report_buf )
+{
+    /* TODO: write the output report to the HID device */
+    FIXME( "iface %p, id %u, report_len %u, report_buf %p stub!\n", iface, id, report_len, report_buf );
+    return E_NOTIMPL;
+}
+
+static const struct IHidGameControllerProviderVtbl hid_provider_vtbl =
+{
+    hid_provider_QueryInterface,
+    hid_provider_AddRef,
+    hid_provider_Release,
+    /* IInspectable methods */
+    hid_provider_GetIids,
+    hid_provider_GetRuntimeClassName,
+    hid_provider_GetTrustLevel,
+    /* IHidGameControllerProvider methods */
+    hid_provider_get_UsageId,
+    hid_provider_get_UsagePage,
+    hid_provider_GetFeatureReport,
+    hid_provider_SendFeatureReport,
+    hid_provider_SendOutputReport,
+};
+
 static void check_haptics_caps( struct provider *provider, HANDLE device, PHIDP_PREPARSED_DATA preparsed,
                                 HIDP_LINK_COLLECTION_NODE *collections, HIDP_VALUE_CAPS *caps )
 {
@@ -565,6 +775,7 @@ failed:
     CloseHandle( device );
 }
 
+#ifndef __LIBERNT__
 static const DIOBJECTDATAFORMAT data_format_xusb_objs[] =
 {
     {NULL,DIJOFS_X,DIDFT_OPTIONAL|DIDFT_AXIS|DIDFT_ANYINSTANCE},
@@ -602,6 +813,7 @@ static const DIDATAFORMAT data_format_xusb =
     (LPDIOBJECTDATAFORMAT)data_format_xusb_objs
 };
 
+#endif
 static const DIOBJECTDATAFORMAT data_format_hid_objs[] =
 {
     {&GUID_XAxis,DIJOFS_X,DIDFT_OPTIONAL|DIDFT_AXIS|DIDFT_ANYINSTANCE},
@@ -756,22 +968,134 @@ static const DIDATAFORMAT data_format_hid =
     (LPDIOBJECTDATAFORMAT)data_format_hid_objs
 };
 
+#ifdef __LIBERNT__
+static BOOL is_device_kind( const WCHAR *device_path, const WCHAR *kind )
+{
+    const WCHAR *tmp = device_path + 8, *end = wcschr( tmp, '#' );
+
+    for (; end && tmp < end; tmp++) if (!wcsnicmp( tmp, kind, wcslen( kind ) )) return TRUE;
+    return FALSE;
+}
+
+/* The XInput collection of a USB gamepad has the usages of the second Bluetooth layout, but signed axes */
+static void init_xinput_usages( HIDPAD *pad )
+{
+    static const USAGE axes[HidPadAxes] =
+    {
+        HID_USAGE_GENERIC_X, HID_USAGE_GENERIC_Y, HID_USAGE_GENERIC_RX, HID_USAGE_GENERIC_RY,
+        HID_USAGE_GENERIC_Z, HID_USAGE_GENERIC_RZ, HID_USAGE_GENERIC_HATSWITCH
+    };
+    UINT i;
+
+    for (i = 0; i < ARRAY_SIZE(axes); i++)
+    {
+        pad->Axes[i].UsagePage = HID_USAGE_PAGE_GENERIC;
+        pad->Axes[i].Usage = axes[i];
+    }
+    for (i = 0; i < ARRAY_SIZE(gamepad_buttons); i++)
+    {
+        pad->Buttons[i].UsagePage = HID_USAGE_PAGE_BUTTON;
+        pad->Buttons[i].Usage = i + 1;
+        pad->Buttons[i].Button = gamepad_buttons[i];
+    }
+    pad->ButtonCount = i;
+}
+
+struct gamepad_format
+{
+    const HIDPAD *pad;
+    DIDATAFORMAT format;
+    DIOBJECTDATAFORMAT objects[HidPadAxes + HIDPAD_BUTTONS];
+};
+
+/* where the gamepad class reads a control, whatever order the device declares its controls in */
+static BOOL get_gamepad_offset( const HIDPAD *pad, USAGE page, USAGE usage, DWORD *offset )
+{
+    static const DWORD axes[HidPadAxes] =
+    {
+        DIJOFS_Y, DIJOFS_X, DIJOFS_RX, DIJOFS_Z, DIJOFS_RY, DIJOFS_RZ, DIJOFS_POV(0)
+    };
+    UINT i, j, views = 0;
+
+    for (i = 0; i < HidPadAxes; i++)
+    {
+        if (pad->Axes[i].UsagePage != page || pad->Axes[i].Usage != usage) continue;
+        *offset = axes[i];
+        return TRUE;
+    }
+    for (i = 0; i < pad->ButtonCount; i++)
+    {
+        if (pad->Buttons[i].Button == XINPUT_GAMEPAD_BACK) views++;
+        if (pad->Buttons[i].UsagePage != page || pad->Buttons[i].Usage != usage) continue;
+        for (j = 0; j < ARRAY_SIZE(gamepad_buttons); j++) if (gamepad_buttons[j] == pad->Buttons[i].Button) break;
+        if (j == ARRAY_SIZE(gamepad_buttons)) return FALSE;
+        if (pad->Buttons[i].Button == XINPUT_GAMEPAD_BACK && views > 1) j = SECOND_VIEW_BUTTON;
+        *offset = DIJOFS_BUTTON(j);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOL CALLBACK add_gamepad_object( const DIDEVICEOBJECTINSTANCEW *instance, void *context )
+{
+    struct gamepad_format *gamepad = context;
+    DIOBJECTDATAFORMAT *object = gamepad->objects + gamepad->format.dwNumObjs;
+
+    if (gamepad->format.dwNumObjs == ARRAY_SIZE(gamepad->objects)) return DIENUM_STOP;
+    if (!get_gamepad_offset( gamepad->pad, instance->wUsagePage, instance->wUsage, &object->dwOfs )) return DIENUM_CONTINUE;
+    object->dwType = instance->dwType & (DIDFT_AXIS | DIDFT_BUTTON | DIDFT_POV | DIDFT_ANYINSTANCE);
+    gamepad->format.dwNumObjs++;
+    return DIENUM_CONTINUE;
+}
+
+static HRESULT set_gamepad_format( IDirectInputDevice8W *device, const HIDPAD *pad )
+{
+    struct gamepad_format gamepad =
+    {
+        .pad = pad,
+        .format =
+        {
+            .dwSize = sizeof(DIDATAFORMAT),
+            .dwObjSize = sizeof(DIOBJECTDATAFORMAT),
+            .dwFlags = DIDF_ABSAXIS,
+            .dwDataSize = sizeof(DIJOYSTATE2),
+        },
+    };
+    HRESULT hr;
+
+    gamepad.format.rgodf = gamepad.objects;
+    if (FAILED(hr = IDirectInputDevice8_EnumObjects( device, add_gamepad_object, &gamepad, DIDFT_AXIS | DIDFT_POV | DIDFT_BUTTON ))) return hr;
+    return IDirectInputDevice8_SetDataFormat( device, &gamepad.format );
+}
+
+#endif
 void provider_create( const WCHAR *device_path )
 {
     IDirectInputDevice8W *dinput_device;
     IGameControllerProvider *provider;
     struct provider *impl, *entry;
     GUID guid = device_path_guid;
+#ifndef __LIBERNT__
     const DIDATAFORMAT *format;
+#endif
     IDirectInput8W *dinput;
     BOOL found = FALSE;
+#ifdef __LIBERNT__
+    XINPUT_CAPABILITIES caps;
+#else
     const WCHAR *tmp;
+#endif
     HRESULT hr;
 
     if (wcsnicmp( device_path, L"\\\\?\\HID#", 8 )) return;
+#ifdef __LIBERNT__
+    /* Only a USB gamepad has a second device for XInput, a Bluetooth one is read directly */
+    if (is_device_kind( device_path, L"&IG_" ) && !HidPadIsCandidate( device_path )) return;
+#else
     if ((tmp = wcschr( device_path + 8, '#' )) && !wcsnicmp( tmp - 6, L"&IG_", 4 )) return;
     if (tmp && !wcsnicmp( tmp - 6, L"&XI_", 4 )) format = &data_format_xusb;
     else format = &data_format_hid;
+#endif
 
     TRACE( "device_path %s\n", debugstr_w( device_path ) );
 
@@ -783,21 +1107,42 @@ void provider_create( const WCHAR *device_path )
     if (FAILED(hr)) return;
 
     if (FAILED(hr = IDirectInputDevice8_SetCooperativeLevel( dinput_device, 0, DISCL_BACKGROUND | DISCL_NONEXCLUSIVE ))) goto done;
+#ifndef __LIBERNT__
     if (FAILED(hr = IDirectInputDevice8_SetDataFormat( dinput_device, format ))) goto done;
     if (FAILED(hr = IDirectInputDevice8_Acquire( dinput_device ))) goto done;
+#endif
 
     if (!(impl = calloc( 1, sizeof(*impl) ))) goto done;
     impl->IWineGameControllerProvider_iface.lpVtbl = &wine_provider_vtbl;
     impl->IGameControllerProvider_iface.lpVtbl = &game_provider_vtbl;
+    impl->IHidGameControllerProvider_iface.lpVtbl = &hid_provider_vtbl;
+    if (FAILED(weak_reference_source_init( &impl->weak_reference_source, (IUnknown *)&impl->IWineGameControllerProvider_iface )))
+    {
+        free( impl );
+        IDirectInputDevice_Release( dinput_device );
+        return;
+    }
     IDirectInputDevice_AddRef( dinput_device );
     impl->dinput_device = dinput_device;
-    impl->ref = 1;
 
     wcscpy( impl->device_path, device_path );
     list_init( &impl->entry );
     open_haptics_device( impl );
 
     provider = &impl->IGameControllerProvider_iface;
+#ifdef __LIBERNT__
+    if ((impl->gamepad = is_device_kind( device_path, L"&XI_" ))) init_xinput_usages( &impl->pad );
+    else if (HidPadIsCandidate( device_path ) && impl->device)
+        impl->gamepad = HidPadInitialize( &impl->pad, impl->preparsed, &impl->caps, &caps );
+
+    if (impl->gamepad) hr = set_gamepad_format( dinput_device, &impl->pad );
+    else hr = IDirectInputDevice8_SetDataFormat( dinput_device, &data_format_hid );
+    if (FAILED(hr) || FAILED(hr = IDirectInputDevice8_Acquire( dinput_device )))
+    {
+        IGameControllerProvider_Release( provider );
+        goto done;
+    }
+#endif
     TRACE( "created WineGameControllerProvider %p\n", provider );
 
     EnterCriticalSection( &provider_cs );

@@ -57,13 +57,13 @@
 #include <wine/debug.h>
 WINE_DEFAULT_DEBUG_CHANNEL(setupapi);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #ifndef ARRAY_SIZE
 #define ARRAY_SIZE(array) (sizeof(array) / sizeof((array)[0]))
 #endif
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #undef __WINESRC__
 #endif
 
@@ -276,7 +276,7 @@ struct FileLog /* HSPFILELOG */
 };
 
 extern HINSTANCE hInstance;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define SETUPAPI_hInstance hInstance
 #endif
 extern OSVERSIONINFOEXW OsVersionInfo;
@@ -331,6 +331,9 @@ UINT CALLBACK QUEUE_callback_WtoA( void *context, UINT notification, UINT_PTR, U
 #define _S_IWRITE 0x0080
 #define _S_IREAD  0x0100
 
+BOOL SETUPAPI_ChangeGlobalState(struct DeviceInfoSet *Set, struct DeviceInfo *Device, DWORD Change);
+VOID SETUPAPI_RecordDeviceInstall(HDEVINFO Set, PSP_DEVINFO_DATA Data, struct DriverInfoElement *Driver, PCWSTR Section);
+
 /* devinst.c */
 
 DWORD
@@ -376,6 +379,11 @@ ReferenceInfFile(struct InfFileDetails* infFile);
 VOID
 DereferenceInfFile(struct InfFileDetails* infFile);
 
+struct DriverInfoElement;
+BOOL
+SETUPAPI_PublishSelectedDriver(
+    IN struct DriverInfoElement *SelectedDriver);
+
 BOOL
 DestroyDriverInfoElement(struct DriverInfoElement* driverInfo);
 
@@ -410,6 +418,11 @@ SETUPAPI_GetDriverPackageId(
     OUT PWSTR PackageId,
     IN DWORD PackageIdSize);
 
+BOOL
+SETUPAPI_IsDriverPackageRecorded(
+    IN PCWSTR PublishedInfFileName,
+    IN PCWSTR SourceInfFileName);
+
 VOID
 SETUPAPI_RecordPublishedDriverPackage(
     IN PCWSTR PublishedInfFileName,
@@ -425,6 +438,8 @@ SETUPAPI_RecordDriverDatabasePackage(
     IN PCWSTR PublishedName,
     IN PCWSTR InfName,
     IN PCWSTR OemPath OPTIONAL);
+
+DWORD WINAPI pSetupInstallCatalog(LPCWSTR catalog, LPCWSTR basename, LPWSTR fullname);
 
 BOOL
 SETUPAPI_GetInfCatalogFile(
@@ -443,6 +458,14 @@ SETUPAPI_GetCatalogSignerScore(
 VOID
 SETUPAPI_DeleteDriverDatabasePackage(
     IN PCWSTR PublishedName);
+
+BOOL
+SETUPAPI_IsInfInUse(
+    IN PCWSTR InfFileName);
+
+DWORD
+SETUPAPI_DetachInf(
+    IN PCWSTR InfFileName);
 
 VOID
 SETUPAPI_InstallFilters(
@@ -479,6 +502,15 @@ CreateSymbolicLink(
 BOOL
 DestroyDeviceInterface(
     struct DeviceInterface* deviceInterface);
+
+PWSTR
+SETUP_GetPresentInterfaces(
+    CONST GUID *InterfaceGuid);
+
+BOOL
+SETUP_IsInterfacePresent(
+    PCWSTR Present,
+    PCWSTR SymbolicLink);
 
 LONG
 SETUP_CreateInterfaceList(
@@ -532,7 +564,9 @@ typedef BOOL (*FIND_CALLBACK)(LPCWSTR SectionName, PVOID Context);
 BOOL EnumerateSectionsStartingWith(HINF hInf, LPCWSTR pStr, FIND_CALLBACK Callback, PVOID Context);
 BOOL SETUPAPI_GetRawStringField(PINFCONTEXT context, DWORD index, PWSTR buffer, DWORD size);
 
-BOOL SETUPAPI_RecordRelativeRegistry(HINF hinf, PCWSTR section, HKEY key_root);
+BOOL SETUPAPI_RecordRelativeRegistry(HINF hinf, PCWSTR section, HKEY key_root, HKEY property_root);
+
+BOOL SETUP_InstallClassProperties(HINF InfHandle, PCWSTR SectionName);
 
 BOOL SETUPAPI_InstallFromInfSectionWithIncludes(HWND owner, HINF hinf, PCWSTR section, UINT flags,
                                                 HKEY key_root, PCWSTR src_root, UINT copy_flags,

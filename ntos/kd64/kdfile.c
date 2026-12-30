@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/kdlink.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -33,7 +34,7 @@ KdpSendFileIo(
         *FileIo = Request;
         Header.Length = sizeof(DBGKD_FILE_IO);
         Header.Buffer = (PCHAR)FileIo;
-        KdSendPacket(PACKET_TYPE_KD_FILE_IO, &Header, RequestData, &KdpContext);
+        KdpDebugLink->Send(PACKET_TYPE_KD_FILE_IO, &Header, RequestData, &KdpContext);
 
         Header.MaximumLength = sizeof(DBGKD_FILE_IO);
         if (ResponseData)
@@ -49,7 +50,7 @@ KdpSendFileIo(
 
         do
         {
-            Status = KdReceivePacket(PACKET_TYPE_KD_FILE_IO,
+            Status = KdpDebugLink->Receive(PACKET_TYPE_KD_FILE_IO,
                                      &Header,
                                      &Data,
                                      &Length,
@@ -66,6 +67,93 @@ KdpSendFileIo(
         ResponseData->Length = (USHORT)min(Length, ResponseData->MaximumLength);
 
     return TRUE;
+}
+
+static
+NTSTATUS
+KdpMoveBusyFileAside(
+    _In_ PUNICODE_STRING FileName)
+{
+    static const WCHAR KdOldSuffix[] = L".kdold";
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    IO_STATUS_BLOCK IoStatusBlock;
+    PFILE_RENAME_INFORMATION RenameInfo;
+    HANDLE OldHandle;
+    USHORT TotalChars, LeafStart, LeafChars, Attempt;
+    ULONG MaxNameBytes, RenameInfoSize;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    TotalChars = FileName->Length / sizeof(WCHAR);
+    LeafStart = TotalChars;
+    while (LeafStart > 0 && FileName->Buffer[LeafStart - 1] != L'\\')
+        LeafStart--;
+    LeafChars = TotalChars - LeafStart;
+    if (LeafChars == 0)
+        return STATUS_OBJECT_NAME_INVALID;
+
+    InitializeObjectAttributes(&ObjectAttributes,
+                               FileName,
+                               OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
+                               NULL,
+                               NULL);
+    Status = ZwOpenFile(&OldHandle,
+                        DELETE | SYNCHRONIZE,
+                        &ObjectAttributes,
+                        &IoStatusBlock,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                        FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    MaxNameBytes = (ULONG)(LeafChars + RTL_NUMBER_OF(KdOldSuffix) + 1) * sizeof(WCHAR);
+    RenameInfoSize = FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName) + MaxNameBytes;
+    RenameInfo = ExAllocatePoolWithTag(PagedPool, RenameInfoSize, TAG_KDBG);
+    if (!RenameInfo)
+    {
+        ZwClose(OldHandle);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    for (Attempt = 0; Attempt < 8; Attempt++)
+    {
+        USHORT OutChars = LeafChars;
+        ULONG InfoBytes;
+
+        RtlZeroMemory(RenameInfo, RenameInfoSize);
+        RenameInfo->ReplaceIfExists = TRUE;
+        RenameInfo->RootDirectory = NULL;
+        RtlCopyMemory(RenameInfo->FileName,
+                      FileName->Buffer + LeafStart,
+                      LeafChars * sizeof(WCHAR));
+        RtlCopyMemory(RenameInfo->FileName + OutChars,
+                      KdOldSuffix,
+                      sizeof(KdOldSuffix) - sizeof(WCHAR));
+        OutChars += (USHORT)(RTL_NUMBER_OF(KdOldSuffix) - 1);
+        if (Attempt > 0)
+            RenameInfo->FileName[OutChars++] = (WCHAR)(L'0' + Attempt);
+        RenameInfo->FileNameLength = (ULONG)OutChars * sizeof(WCHAR);
+        InfoBytes = FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName) + RenameInfo->FileNameLength;
+
+        Status = ZwSetInformationFile(OldHandle,
+                                      &IoStatusBlock,
+                                      RenameInfo,
+                                      InfoBytes,
+                                      FileRenameInformation);
+        if (NT_SUCCESS(Status))
+        {
+            DPRINT1("KD: Moved busy %wZ aside to %.*ws\n",
+                    FileName,
+                    OutChars,
+                    RenameInfo->FileName);
+            break;
+        }
+    }
+
+    ExFreePoolWithTag(RenameInfo, TAG_KDBG);
+    ZwClose(OldHandle);
+    return Status;
 }
 
 NTSTATUS
@@ -170,6 +258,20 @@ KdPullRemoteFile(
                               FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT,
                               NULL,
                               0);
+        if (Status == STATUS_SHARING_VIOLATION && NT_SUCCESS(KdpMoveBusyFileAside(FileName)))
+        {
+            Status = ZwCreateFile(&FileHandle,
+                                  FILE_GENERIC_WRITE,
+                                  &ObjectAttributes,
+                                  &IoStatusBlock,
+                                  &AllocationSize,
+                                  FILE_ATTRIBUTE_NORMAL,
+                                  0,
+                                  FILE_OVERWRITE_IF,
+                                  FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT,
+                                  NULL,
+                                  0);
+        }
         if (NT_SUCCESS(Status))
         {
             if (FileData)

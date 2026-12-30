@@ -2,6 +2,36 @@ HKCR
 {
     NoRemove Interface
     {
+        '{027947E1-D731-11CE-A357-000000000001}' = s 'IEnumWbemClassObject'
+        {
+            NumMethods = s '5'
+            ProxyStubClsid32 = s '{1B1CAD8C-2DAB-11D2-B604-00104B703EFD}'
+        }
+        '{1CFABA8C-1523-11D1-AD79-00C04FD8FDFF}' = s 'IUnsecuredApartment'
+        {
+            NumMethods = s '4'
+            ProxyStubClsid32 = s '{7C857801-7381-11CF-884D-00AA004B2E24}'
+        }
+        '{31739D04-3471-4CF4-9A7C-57A44AE71956}' = s 'IWbemUnsecuredApartment'
+        {
+            NumMethods = s '5'
+            ProxyStubClsid32 = s '{7C857801-7381-11CF-884D-00AA004B2E24}'
+        }
+        '{44ACA675-E8FC-11D0-A07C-00C04FB68820}' = s 'IWbemCallResult'
+        {
+            NumMethods = s '7'
+            ProxyStubClsid32 = s '{7C857801-7381-11CF-884D-00AA004B2E24}'
+        }
+        '{7C857801-7381-11CF-884D-00AA004B2E24}' = s 'IWbemObjectSink'
+        {
+            NumMethods = s '5'
+            ProxyStubClsid32 = s '{71285C44-1DC0-11D2-B5FB-00104B703EFD}'
+        }
+        '{9556DC99-828C-11CF-A37E-00AA003240C7}' = s 'IWbemServices'
+        {
+            NumMethods = s '40'
+            ProxyStubClsid32 = s '{D68AF00A-29CB-43FA-8504-CE99A996D9EA}'
+        }
     }
     NoRemove CLSID
     {
@@ -26,6 +56,26 @@ HKCR
             InprocServer32 = s '%MODULE%' { val ThreadingModel = s 'Both' }
         }
         '{F5F75737-2843-4F22-933D-C76A97CDA62F}' = s 'Microsoft WMI Provider Subsystem Decoupled Basic Event Provider'
+        {
+            InprocServer32 = s '%MODULE%' { val ThreadingModel = s 'Both' }
+        }
+        '{4590F812-1D3A-11D0-891F-00AA004B2E24}' = s 'Microsoft WBEM WbemClassObject Marshalling proxy'
+        {
+            InprocServer32 = s '%MODULE%' { val ThreadingModel = s 'Both' }
+        }
+        '{71285C44-1DC0-11D2-B5FB-00104B703EFD}' = s 'Microsoft WBEM (non)Standard Marshaling for IWbemObjectSink'
+        {
+            InprocServer32 = s '%MODULE%' { val ThreadingModel = s 'Both' }
+        }
+        '{D68AF00A-29CB-43FA-8504-CE99A996D9EA}' = s 'Microsoft WBEM (non)Standard Marshaling for IWbemServices'
+        {
+            InprocServer32 = s '%MODULE%' { val ThreadingModel = s 'Both' }
+        }
+        '{1B1CAD8C-2DAB-11D2-B604-00104B703EFD}' = s 'Microsoft WBEM (non)Standard Marshaling for IEnumWbemClassObject'
+        {
+            InprocServer32 = s '%MODULE%' { val ThreadingModel = s 'Both' }
+        }
+        '{7C857801-7381-11CF-884D-00AA004B2E24}' = s 'PSFactoryBuffer'
         {
             InprocServer32 = s '%MODULE%' { val ThreadingModel = s 'Both' }
         }

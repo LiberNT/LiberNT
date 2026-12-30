@@ -1567,10 +1567,21 @@ USBH_SyncGetHubDescriptor(IN PUSBHUB_FDO_EXTENSION HubExtension)
         RtlZeroMemory(HubDescriptor, NumberOfBytes);
     }
 
+    if (!NT_SUCCESS(Status))
+    {
+        goto ErrorExit;
+    }
+
     NumberPorts = HubDescriptor->bNumberOfPorts;
 
     if (HubExtension->PortData)
     {
+        if (NumberPorts != HubExtension->PortDataCount)
+        {
+            Status = STATUS_DEVICE_DATA_ERROR;
+            goto ErrorExit;
+        }
+
         PortData = HubExtension->PortData;
 
         for (ix = 0; ix < NumberPorts; ix++)
@@ -1632,6 +1643,7 @@ USBH_SyncGetHubDescriptor(IN PUSBHUB_FDO_EXTENSION HubExtension)
     HubExtension->HubDescriptor = HubDescriptor;
 
     HubExtension->PortData = PortData;
+    HubExtension->PortDataCount = NumberPorts;
 
     if (ExtendedHubInfo)
     {
@@ -5102,6 +5114,7 @@ USBH_PdoSetCapabilities(IN PUSBHUB_PORT_PDO_EXTENSION PortExtension)
     PortExtension->Capabilities.Version = 1;
 
     PortExtension->Capabilities.Removable = 1;
+    PortExtension->Capabilities.SurpriseRemovalOK = 1;
     PortExtension->Capabilities.Address = PortExtension->PortNumber;
 
     if (PortExtension->SerialNumber)
@@ -6391,14 +6404,15 @@ USBH_GetSerialNumberString(IN PDEVICE_OBJECT DeviceObject,
                                           TRUE);
 
     if (!NT_SUCCESS(Status) ||
-        Descriptor->bLength <= sizeof(USB_COMMON_DESCRIPTOR))
+        Descriptor->bLength < sizeof(USB_STRING_DESCRIPTOR))
     {
         Status = STATUS_INSUFFICIENT_RESOURCES;
         goto Exit;
     }
 
-    StringLength = Descriptor->bLength -
-                   FIELD_OFFSET(USB_STRING_DESCRIPTOR, bString);
+    /* An odd length ends with half a character, which is left out */
+    StringLength = (Descriptor->bLength -
+                    FIELD_OFFSET(USB_STRING_DESCRIPTOR, bString)) & ~(sizeof(WCHAR) - 1);
 
     Length = StringLength + sizeof(UNICODE_NULL);
 
@@ -6406,6 +6420,7 @@ USBH_GetSerialNumberString(IN PDEVICE_OBJECT DeviceObject,
 
     if (!SerialNumberBuffer)
     {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
         goto Exit;
     }
 
@@ -6467,13 +6482,14 @@ USBH_AllocDeviceString(IN PDEVICE_OBJECT DeviceObject,
                                           TRUE);
 
     if (!NT_SUCCESS(Status) ||
-        Descriptor->bLength <= sizeof(USB_COMMON_DESCRIPTOR))
+        Descriptor->bLength < sizeof(USB_STRING_DESCRIPTOR))
     {
         goto Exit;
     }
 
-    StringLength = Descriptor->bLength -
-                   FIELD_OFFSET(USB_STRING_DESCRIPTOR, bString);
+    /* An odd length ends with half a character, which is left out */
+    StringLength = (Descriptor->bLength -
+                    FIELD_OFFSET(USB_STRING_DESCRIPTOR, bString)) & ~(sizeof(WCHAR) - 1);
 
     Length = StringLength + sizeof(UNICODE_NULL);
 
@@ -6902,6 +6918,119 @@ Exit:
     return Status;
 }
 
+static
+NTSTATUS
+USBH_ResetAndEnumeratePort(
+    _In_ PUSBHUB_FDO_EXTENSION HubExtension,
+    _In_ USHORT Port,
+    _In_ PUSBHUB_PORT_PDO_EXTENSION PortExtension,
+    _Inout_ PUSB_DEVICE_HANDLE *DeviceHandle,
+    _In_ BOOLEAN IsWait)
+{
+    USB_PORT_STATUS_AND_CHANGE PortStatus;
+    NTSTATUS Status;
+
+    ASSERT(*DeviceHandle == NULL);
+
+    Status = USBH_SyncResetPort(HubExtension, Port);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = USBH_SyncGetPortStatus(HubExtension,
+                                    Port,
+                                    &PortStatus,
+                                    sizeof(USB_PORT_STATUS_AND_CHANGE));
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (!USBH_PortStatusIsConnected(&PortStatus))
+        return STATUS_DEVICE_NOT_CONNECTED;
+
+    Status = USBD_CreateDeviceEx(HubExtension,
+                                 DeviceHandle,
+                                 PortStatus.PortStatus,
+                                 Port);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (IsWait)
+        USBH_Wait(50);
+
+    Status = USBD_InitializeDeviceEx(HubExtension,
+                                     *DeviceHandle,
+                                     &PortExtension->DeviceDescriptor.bLength,
+                                     sizeof(PortExtension->DeviceDescriptor),
+                                     &PortExtension->ConfigDescriptor.bLength,
+                                     sizeof(PortExtension->ConfigDescriptor));
+    if (!NT_SUCCESS(Status))
+        *DeviceHandle = NULL;
+
+    return Status;
+}
+
+NTSTATUS
+NTAPI
+USBH_CyclePort(
+    _In_ PUSBHUB_FDO_EXTENSION HubExtension,
+    _In_ USHORT Port)
+{
+    PUSBHUB_PORT_PDO_EXTENSION PortExtension = NULL;
+    PUSBHUB_PORT_DATA PortData;
+    PDEVICE_OBJECT PortDevice;
+    PVOID DeviceHandle;
+    LONG Pending;
+    KIRQL Irql;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(HubExtension->HubDescriptor != NULL);
+
+    if (Port == 0 || Port > HubExtension->HubDescriptor->bNumberOfPorts)
+        return STATUS_INVALID_PARAMETER;
+
+    Pending = InterlockedIncrement(&HubExtension->PendingRequestCount);
+    ASSERT(Pending > 0);
+    KeWaitForSingleObject(&HubExtension->HubSemaphore, Executive, KernelMode, FALSE, NULL);
+    KeWaitForSingleObject(&HubExtension->ResetDeviceSemaphore, Executive, KernelMode, FALSE, NULL);
+
+    PortData = &HubExtension->PortData[Port - 1];
+    KeAcquireSpinLock(&HubExtension->RelationsWorkerSpinLock, &Irql);
+    PortDevice = PortData->DeviceObject;
+    if (PortDevice)
+    {
+        PortExtension = PortDevice->DeviceExtension;
+        ASSERT(PortExtension->PortNumber == Port);
+        PortData->DeviceObject = NULL;
+        PortData->ConnectionStatus = DeviceConnected;
+        PortData->SynthConnectPending = FALSE;
+        HubExtension->HubFlags |= USBHUB_FDO_FLAG_STATE_CHANGING;
+        InsertTailList(&HubExtension->PdoList, &PortExtension->PortLink);
+    }
+    KeReleaseSpinLock(&HubExtension->RelationsWorkerSpinLock, Irql);
+
+    if (PortDevice)
+    {
+        USBH_ReleaseSerialNumber(PortExtension);
+        USBH_FreeCachedStrings(PortExtension);
+        DeviceHandle = InterlockedExchangePointer(&PortExtension->DeviceHandle, NULL);
+        if (DeviceHandle)
+        {
+            USBD_RemoveDeviceEx(HubExtension, DeviceHandle, 0);
+            USBH_SyncDisablePort(HubExtension, Port);
+        }
+        HubExtension->HubFlags |= USBHUB_FDO_FLAG_DO_ENUMERATION;
+        IoInvalidateDeviceRelations(HubExtension->LowerPDO, BusRelations);
+    }
+
+    KeReleaseSemaphore(&HubExtension->ResetDeviceSemaphore, LOW_REALTIME_PRIORITY, 1, FALSE);
+    KeReleaseSemaphore(&HubExtension->HubSemaphore, LOW_REALTIME_PRIORITY, 1, FALSE);
+    Pending = InterlockedDecrement(&HubExtension->PendingRequestCount);
+    ASSERT(Pending >= 0);
+    if (Pending == 0)
+        KeSetEvent(&HubExtension->PendingRequestEvent, EVENT_INCREMENT, FALSE);
+
+    return PortDevice ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
+}
+
 NTSTATUS
 NTAPI
 USBH_ResetDevice(IN PUSBHUB_FDO_EXTENSION HubExtension,
@@ -6995,44 +7124,13 @@ USBH_ResetDevice(IN PUSBHUB_FDO_EXTENSION HubExtension,
         goto ErrorExit;
     }
 
-    Status = USBH_SyncResetPort(HubExtension, Port);
-
-    if (!NT_SUCCESS(Status))
+    Status = USBH_ResetAndEnumeratePort(HubExtension, Port, PortExtension, DeviceHandle, IsWait);
+    if (!NT_SUCCESS(Status) && (*DeviceHandle == NULL) && USBH_WaitForPortReattach(HubExtension, PortExtension))
     {
-        goto ErrorExit;
+        DPRINT1("USBH_ResetDevice: port %u device attached again after its reset (0x%08lx), enumerating it again\n",
+                Port, Status);
+        Status = USBH_ResetAndEnumeratePort(HubExtension, Port, PortExtension, DeviceHandle, IsWait);
     }
-
-    Status = USBH_SyncGetPortStatus(HubExtension,
-                                    Port,
-                                    &PortStatus,
-                                    sizeof(USB_PORT_STATUS_AND_CHANGE));
-
-    if (!NT_SUCCESS(Status))
-    {
-        goto ErrorExit;
-    }
-
-    Status = USBD_CreateDeviceEx(HubExtension,
-                                 DeviceHandle,
-                                 PortStatus.PortStatus,
-                                 Port);
-
-    if (!NT_SUCCESS(Status))
-    {
-        goto ErrorExit;
-    }
-
-    if (IsWait)
-    {
-        USBH_Wait(50);
-    }
-
-    Status = USBD_InitializeDeviceEx(HubExtension,
-                                     *DeviceHandle,
-                                     &PortExtension->DeviceDescriptor.bLength,
-                                     sizeof(PortExtension->DeviceDescriptor),
-                                     &PortExtension->ConfigDescriptor.bLength,
-                                     sizeof(PortExtension->ConfigDescriptor));
 
     if (NT_SUCCESS(Status))
     {
@@ -7059,8 +7157,6 @@ USBH_ResetDevice(IN PUSBHUB_FDO_EXTENSION HubExtension,
 
         goto Exit;
     }
-
-    *DeviceHandle = NULL;
 
 ErrorExit:
 

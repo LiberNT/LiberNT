@@ -15,6 +15,7 @@ DriverVer  = 09/10/2008,1.0.0.0
 DefaultDestDir = 12
 
 [ClassInstall32.NT]
+AddProperty=ClassProperties.AddProperty
 AddReg = Volume.NT.AddReg
 
 [Volume.NT.AddReg]
@@ -38,6 +39,11 @@ HKR, , SilentInstall,   0, "1"
 
 ;-------------------------------- STRINGS -------------------------------
 
+[ClassProperties.AddProperty]
+{6a3433f4-5626-40e8-a9b9-dbd9ecd2884b},3,0x11,,1
+{6a3433f4-5626-40e8-a9b9-dbd9ecd2884b},4,0x11,,1
+{6a3433f4-5626-40e8-a9b9-dbd9ecd2884b},6,0x11,,1
+
 [Strings]
 ; Non-localizable
 ReactOS = "LiberNT Project"
@@ -51,6 +57,7 @@ STORAGE\Volume.DeviceDesc = "Storage volume"
 VolumeClassName = "存放磁碟區"
 GenericMfg = "（標準存放磁碟區）"
 STORAGE\Volume.DeviceDesc = "存放磁碟區"
+ReactOS = "LiberNT 專案"
 
 [Strings.0419]
 VolumeClassName = "Тома хранения"
@@ -66,6 +73,7 @@ STORAGE\Volume.DeviceDesc = "Volume de armazenamento"
 VolumeClassName = "存储卷"
 GenericMfg = "（通用存储卷）"
 STORAGE\Volume.DeviceDesc = "存储卷"
+ReactOS = "LiberNT 项目"
 
 [Strings.0c04]
 VolumeClassName = "存放磁碟區"

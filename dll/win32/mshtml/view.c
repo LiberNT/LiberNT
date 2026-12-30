@@ -39,7 +39,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(mshtml);
 
 static ATOM serverwnd_class = 0;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void fire_visibilitychange_proc(task_t *_task)
 {
     docobj_task_t *task = (docobj_task_t*)_task;
@@ -357,7 +357,7 @@ static HRESULT activate_window(HTMLDocumentObj *This)
         activate_gecko(This->nscontainer);
 
     This->in_place_active = TRUE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     register_visibility_doc(This);
 #endif
     hres = IOleInPlaceSite_QueryInterface(This->ipsite, &IID_IOleInPlaceSiteEx, (void**)&ipsiteex);
@@ -374,7 +374,7 @@ static HRESULT activate_window(HTMLDocumentObj *This)
     if(FAILED(hres)) {
         WARN("OnInPlaceActivate failed: %08lx\n", hres);
         This->in_place_active = FALSE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         unregister_visibility_doc(This);
 #endif
         return hres;
@@ -438,7 +438,7 @@ static LRESULT WINAPI tooltips_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
 static void create_tooltips_window(HTMLDocumentObj *This)
 {
     tooltip_data *data = malloc(sizeof(*data));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!data)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1067,7 +1067,7 @@ static HRESULT WINAPI WindowForBindingUI_GetWindow(IWindowForBindingUI *iface, R
 
     TRACE("(%p)->(%s %p)\n", This, debugstr_guid(rguidReason), phwnd);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* A document not activated yet has no window of its own; binding UI is owned by the thread's hidden window */
     *phwnd = This->hwnd ? This->hwnd : get_thread_hwnd();
 #else

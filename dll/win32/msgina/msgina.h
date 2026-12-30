@@ -35,7 +35,7 @@ typedef struct
 {
     HANDLE hWlx;
     LPWSTR station;
-    PWLX_DISPATCH_VERSION_1_3 pWlxFuncs;
+    PWLX_DISPATCH_VERSION_1_4 pWlxFuncs;
     HANDLE hDllInstance;
     HWND hStatusWindow;
     HANDLE LsaHandle;
@@ -46,6 +46,7 @@ typedef struct
     BOOL bShutdownWithoutLogon;
     BOOL bIgnoreShiftOverride;
     BOOL bRefreshSettings;
+    BOOL bLiveSystem;
 
     ULONG nShutdownAction;
     INT nPendingAction;
@@ -132,12 +133,17 @@ BOOL
 IsUserPasswordBlank(
     IN PCWSTR UserName);
 
+BOOL
+IsLogonUserPasswordBlank(
+    _In_ PCWSTR UserName);
+
 NTSTATUS
 DoLoginTasks(
     IN OUT PGINA_CONTEXT pgContext,
     IN PWSTR UserName,
     IN PWSTR Domain,
     IN PWSTR Password,
+    IN SECURITY_LOGON_TYPE LogonType,
     OUT PNTSTATUS SubStatus);
 
 BOOL
@@ -192,6 +198,9 @@ ReadRegSzValue(
     _In_ HKEY hKey,
     _In_ PCWSTR pszValue,
     _Out_ PWSTR* pValue);
+
+BOOL
+IsLiveSystem(VOID);
 
 LONG
 ReadRegDwordValue(

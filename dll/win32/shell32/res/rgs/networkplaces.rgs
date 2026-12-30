@@ -21,6 +21,7 @@ HKCR
 				'find' = e '@%%SystemRoot%%\system32\SHELL32.dll,-29188'
 				{
 					val 'SuppressionPolicy' = d '&H00000080'
+					val 'ProgrammaticAccessOnly' = s ''
 					'command' = e '%%SystemRoot%%\Explorer.exe'
 					'ddeexec' =  s '[FindFolder("%%l", %%I)]'
 					{

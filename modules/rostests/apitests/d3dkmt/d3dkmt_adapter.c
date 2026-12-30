@@ -10,6 +10,7 @@
  */
 
 #include "precomp.h"
+#include <winuser.h>
 
 static void Test_EnumAdapters(void)
 {
@@ -115,6 +116,116 @@ static void Test_OpenAdapterFromHdc(void)
     ok_succeeded(Status, "CloseAdapter failed with 0x%lx\n", Status);
 }
 
+static void Test_OpenAdapterFromDisplayDeviceHdc(void)
+{
+    D3DKMT_OPENADAPTERFROMHDC OpenData;
+    D3DKMT_CLOSEADAPTER CloseData;
+    DISPLAY_DEVICEW Device;
+    NTSTATUS Status;
+    DWORD Index;
+    HDC hDC;
+
+    LOAD_D3DKMT(D3DKMTOpenAdapterFromHdc);
+    LOAD_D3DKMT(D3DKMTCloseAdapter);
+
+    for (Index = 0;; Index++)
+    {
+        memset(&Device, 0, sizeof(Device));
+        Device.cb = sizeof(Device);
+        if (!EnumDisplayDevicesW(NULL, Index, &Device, 0))
+        {
+            skip("no display device on the desktop\n");
+            return;
+        }
+        if (Device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)
+            break;
+    }
+    hDC = CreateDCW(NULL, Device.DeviceName, NULL, NULL);
+    ok(hDC != NULL, "CreateDCW(%ls) failed with %lu\n", Device.DeviceName, GetLastError());
+    if (!hDC)
+        return;
+
+    memset(&OpenData, 0, sizeof(OpenData));
+    OpenData.hDc = hDC;
+    Status = pfnD3DKMTOpenAdapterFromHdc(&OpenData);
+    DeleteDC(hDC);
+    ok_succeeded(Status, "OpenAdapterFromHdc(%ls DC) failed with 0x%lx\n", Device.DeviceName, Status);
+    if (!NT_SUCCESS(Status))
+        return;
+    ok(OpenData.hAdapter != 0, "OpenAdapterFromHdc returned zero handle\n");
+    ok(OpenData.AdapterLuid.LowPart != 0 || OpenData.AdapterLuid.HighPart != 0, "Adapter LUID is zero\n");
+    if (Index == 0)
+        ok(OpenData.VidPnSourceId == 0, "first display device has source %u\n", OpenData.VidPnSourceId);
+
+    memset(&CloseData, 0, sizeof(CloseData));
+    CloseData.hAdapter = OpenData.hAdapter;
+    Status = pfnD3DKMTCloseAdapter(&CloseData);
+    ok_succeeded(Status, "CloseAdapter failed with 0x%lx\n", Status);
+}
+
+/* Windows 11 26200 refuses every DC of a desktop with two displays except one made for a display's own name */
+static void Test_OpenAdapterFromDesktopDc(void)
+{
+    D3DKMT_OPENADAPTERFROMHDC OpenData;
+    DISPLAY_DEVICEW Device;
+    NTSTATUS Status, Expected;
+    UINT Attached = 0;
+    DWORD Index;
+    HWND hWnd;
+    HDC hDC[3];
+
+    LOAD_D3DKMT(D3DKMTOpenAdapterFromHdc);
+    LOAD_D3DKMT(D3DKMTCloseAdapter);
+
+    for (Index = 0;; Index++)
+    {
+        memset(&Device, 0, sizeof(Device));
+        Device.cb = sizeof(Device);
+        if (!EnumDisplayDevicesW(NULL, Index, &Device, 0))
+            break;
+        if (Device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)
+            Attached++;
+    }
+    Expected = Attached > 1 ? STATUS_INVALID_PARAMETER : STATUS_SUCCESS;
+
+    hWnd = CreateWindowW(L"STATIC", L"desktop dc", WS_POPUP, 0, 0, 64, 64, NULL, NULL, NULL, NULL);
+    ok(hWnd != NULL, "CreateWindowW failed with %lu\n", GetLastError());
+    hDC[0] = GetDC(NULL);
+    hDC[1] = CreateDCW(L"DISPLAY", NULL, NULL, NULL);
+    hDC[2] = hWnd ? GetDC(hWnd) : NULL;
+    for (Index = 0; Index < ARRAYSIZE(hDC); Index++)
+    {
+        ok(hDC[Index] != NULL, "no DC %lu\n", Index);
+        if (!hDC[Index])
+            continue;
+        memset(&OpenData, 0, sizeof(OpenData));
+        OpenData.hDc = hDC[Index];
+        Status = pfnD3DKMTOpenAdapterFromHdc(&OpenData);
+        ok(Status == Expected, "DC %lu with %u displays: got 0x%lx, expected 0x%lx\n", Index, Attached, Status, Expected);
+        if (NT_SUCCESS(Status))
+        {
+            D3DKMT_CLOSEADAPTER CloseData = { OpenData.hAdapter };
+
+            ok(OpenData.hAdapter != 0, "DC %lu: zero handle\n", Index);
+            Status = pfnD3DKMTCloseAdapter(&CloseData);
+            ok_succeeded(Status, "CloseAdapter failed with 0x%lx\n", Status);
+        }
+        else
+        {
+            ok(OpenData.hAdapter == 0 && OpenData.AdapterLuid.LowPart == 0 && OpenData.AdapterLuid.HighPart == 0,
+               "DC %lu: outputs written\n", Index);
+        }
+    }
+    if (hDC[0])
+        ReleaseDC(NULL, hDC[0]);
+    if (hDC[1])
+        DeleteDC(hDC[1]);
+    if (hDC[2])
+        ReleaseDC(hWnd, hDC[2]);
+    if (hWnd)
+        DestroyWindow(hWnd);
+}
+
 static void Test_OpenAdapterFromGdiDisplayName(void)
 {
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME OpenData;
@@ -128,7 +239,7 @@ static void Test_OpenAdapterFromGdiDisplayName(void)
 
     /* Valid display name */
     memset(&OpenData, 0, sizeof(OpenData));
-    wcscpy(OpenData.DeviceName, L"\\\\.\\DISPLAY1");
+    (void)GetMainDisplayName(&OpenData.DeviceName);
     Status = pfnD3DKMTOpenAdapterFromGdiDisplayName(&OpenData);
 
     if (Status == STATUS_PROCEDURE_NOT_FOUND || Status == STATUS_UNSUCCESSFUL)
@@ -362,6 +473,8 @@ START_TEST(D3dkmtAdapter)
 {
     Test_EnumAdapters();
     Test_OpenAdapterFromHdc();
+    Test_OpenAdapterFromDisplayDeviceHdc();
+    Test_OpenAdapterFromDesktopDc();
     Test_OpenAdapterFromGdiDisplayName();
     Test_OpenAdapterFromDeviceName();
     Test_CloseAdapter();

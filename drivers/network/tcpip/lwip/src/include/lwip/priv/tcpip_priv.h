@@ -127,6 +127,10 @@ enum tcpip_msg_type {
   TCPIP_MSG_CALLBACK_STATIC_WAIT
 };
 
+#ifdef LWIP_HOOK_TCPIP_APPEND_INPUT
+int LWIP_HOOK_TCPIP_APPEND_INPUT(sys_mbox_t *box, struct netif *inp, struct pbuf *p, netif_input_fn input_fn);
+#endif
+
 struct tcpip_msg {
   enum tcpip_msg_type type;
   union {
@@ -151,6 +155,10 @@ struct tcpip_msg {
       struct pbuf *p;
       struct netif *netif;
       netif_input_fn input_fn;
+#ifdef LWIP_HOOK_TCPIP_APPEND_INPUT
+      struct pbuf *pending[LWIP_TCPIP_INPUT_BATCH - 1];
+      unsigned extra;
+#endif
     } inp;
 #endif /* !LWIP_TCPIP_CORE_LOCKING_INPUT */
     struct {
