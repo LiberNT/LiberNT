@@ -131,7 +131,7 @@ BOOL WINAPI QueryPerformanceCounter(LARGE_INTEGER *Counter)
 static void *FactoryMethods[64];
 static struct { void **Methods; } Factory = { FactoryMethods };
 
-static ULONG FactoryReference(void *) { return 1; }
+static ULONG WINAPI FactoryReference(void *) { return 1; }
 
 static HRESULT APIENTRY
 DriverPresent(DXGI_DDI_ARG_PRESENT *Args)
@@ -154,6 +154,8 @@ static HRESULT APIENTRY DriverRotate(DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *) 
 static SIZE_T APIENTRY DriverResourceSize(D3D10DDI_HDEVICE, const D3D11DDIARG_CREATERESOURCE *) { return 1; }
 static VOID APIENTRY DriverDestroy(D3D10DDI_HDEVICE, D3D10DDI_HRESOURCE) { }
 static HRESULT WINAPI RuntimeRegister(HANDLE, HANDLE, D3DKMT_CREATEALLOCATIONFLAGS, const void *, UINT) { return S_OK; }
+static HRESULT WINAPI RuntimeRotate(HANDLE, const HANDLE *, UINT) { return S_OK; }
+static HRESULT WINAPI RuntimeRelease(HANDLE, HANDLE) { return S_OK; }
 
 static VOID APIENTRY
 DriverCreate(D3D10DDI_HDEVICE, const D3D11DDIARG_CREATERESOURCE *Args, D3D10DDI_HRESOURCE, D3D10DDI_HRTRESOURCE)
@@ -240,8 +242,7 @@ main(void)
     DXGI_SWAP_CHAIN_DESC1 Desc = {};
     IDXGISwapChain1 *Chain = NULL;
 
-    for (UINT i = 0; i < ARRAYSIZE(FactoryMethods); i++)
-        FactoryMethods[i] = (void *)FactoryReference;
+    FactoryMethods[1] = FactoryMethods[2] = (void *)FactoryReference;
     Device = new NativeDevice;
     Device->feature_level = D3D_FEATURE_LEVEL_11_0;
     Device->context = new NativeContext(Device);
@@ -249,14 +250,14 @@ main(void)
     Device->software_render = true;
     Device->dxgi_functions.pfnPresent = DriverPresent;
     Device->dxgi_functions.pfnRotateResourceIdentities = DriverRotate;
-    Device->rotate_resources = reinterpret_cast<decltype(Device->rotate_resources)>((void *)FactoryReference);
+    Device->rotate_resources = RuntimeRotate;
     Device->functions.pfnCalcPrivateResourceSize = DriverResourceSize;
     Device->functions.pfnCreateResource = DriverCreate;
     Device->functions.pfnDestroyResource = DriverDestroy;
     Device->register_resource = RuntimeRegister;
     Device->get_single_allocation = RuntimeAllocation;
     Device->get_resource_handles = RuntimeHandles;
-    Device->release_resource = reinterpret_cast<decltype(Device->release_resource)>((void *)FactoryReference);
+    Device->release_resource = RuntimeRelease;
 
     Fullscreen.Windowed = TRUE;
     Desc.Width = DisplayWidth;
