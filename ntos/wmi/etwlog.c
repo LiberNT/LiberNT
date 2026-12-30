@@ -141,6 +141,12 @@ EtwpCheckControlAccess(
         return STATUS_SUCCESS;
 
     SeCaptureSubjectContext(&SubjectContext);
+    if (!SepCanActForClient(&SubjectContext))
+    {
+        SeReleaseSubjectContext(&SubjectContext);
+        return STATUS_BAD_IMPERSONATION_LEVEL;
+    }
+
     SeLockSubjectContext(&SubjectContext);
     Token = SeQuerySubjectContextToken(&SubjectContext);
     Allowed = SepSidInToken(Token, SeLocalSystemSid) ||

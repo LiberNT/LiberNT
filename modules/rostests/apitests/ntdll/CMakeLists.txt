@@ -85,6 +85,7 @@ list(APPEND SOURCE
     ImpersonationPrivilege.c
     CreatorSacl.c
     JobAffinity.c
+    TraceControl.c
     KernelDebuggerSwitch.c
     ExFatRename.c
     CutCachedFile.c
