@@ -60,6 +60,7 @@ extern void func_FilterManagerErrors(void);
 extern void func_ImpersonationPrivilege(void);
 extern void func_CreatorSacl(void);
 extern void func_JobAffinity(void);
+extern void func_JobLimits(void);
 extern void func_TraceControl(void);
 extern void func_LdrBaseAddressIndex(void);
 extern void func_LdrBoundImports(void);
@@ -536,6 +537,7 @@ const struct test winetest_testlist[] =
     { "ImpersonationPrivilege",         func_ImpersonationPrivilege },
     { "CreatorSacl",                    func_CreatorSacl },
     { "JobAffinity",                    func_JobAffinity },
+    { "JobLimits",                      func_JobLimits },
     { "TraceControl",                   func_TraceControl },
     { "LdrBaseAddressIndex",            func_LdrBaseAddressIndex },
     { "LdrBoundImports",                func_LdrBoundImports },

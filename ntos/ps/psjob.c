@@ -29,6 +29,9 @@ BOOLEAN PspUseJobSchedulingClasses;
 /* How many jobs one set may hold */
 #define PSP_MAX_JOB_SET_MEMBERS 64
 
+/* The smallest minimum a job may give the working sets of its processes */
+#define PSP_JOB_LOWEST_WORKING_SET ((SIZE_T)20 * PAGE_SIZE)
+
 /*
  * How much of a quantum a job's processes are given, by scheduling class.
  * The middle class is what a job gets unless it asks for another.
@@ -2028,6 +2031,113 @@ PspJobInformationAlignment(
     }
 }
 
+/*
+ * Looks at the limits a caller asks for, one after the other, the first that
+ * cannot be taken being the answer. What is not asked for is not looked at and
+ * is handed back as what a job without that limit says.
+ */
+static
+NTSTATUS
+PspSettleJobLimits(
+    _Inout_ PJOBOBJECT_EXTENDED_LIMIT_INFORMATION Limits,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    PJOBOBJECT_BASIC_LIMIT_INFORMATION Basic = &Limits->BasicLimitInformation;
+    const ULONG Flags = Basic->LimitFlags;
+
+    PAGED_CODE();
+
+    /* A class above the normal ones for a whole job needs the privilege to raise priority. One process may have the high class without it. */
+    if ((Flags & JOB_OBJECT_LIMIT_PRIORITY_CLASS) == 0)
+    {
+        Basic->PriorityClass = PROCESS_PRIORITY_CLASS_INVALID;
+    }
+    else
+    {
+        if (Basic->PriorityClass > PROCESS_PRIORITY_CLASS_ABOVE_NORMAL) return STATUS_INVALID_PARAMETER;
+
+        if ((Basic->PriorityClass == PROCESS_PRIORITY_CLASS_HIGH ||
+             Basic->PriorityClass == PROCESS_PRIORITY_CLASS_REALTIME) &&
+            !SeSinglePrivilegeCheck(SeIncreaseBasePriorityPrivilege, PreviousMode))
+        {
+            return STATUS_PRIVILEGE_NOT_HELD;
+        }
+    }
+
+    if ((Flags & JOB_OBJECT_LIMIT_SCHEDULING_CLASS) == 0)
+    {
+        Basic->SchedulingClass = PSP_JOB_SCHEDULING_CLASS_DEFAULT;
+    }
+    else
+    {
+        if (Basic->SchedulingClass >= PSP_JOB_SCHEDULING_CLASSES) return STATUS_INVALID_PARAMETER;
+
+        if (Basic->SchedulingClass > PSP_JOB_SCHEDULING_CLASS_DEFAULT &&
+            !SeSinglePrivilegeCheck(SeIncreaseBasePriorityPrivilege, PreviousMode))
+        {
+            return STATUS_PRIVILEGE_NOT_HELD;
+        }
+    }
+
+    if ((Flags & JOB_OBJECT_LIMIT_PROCESS_TIME) == 0)
+        Basic->PerProcessUserTimeLimit.QuadPart = 0;
+    else if (Basic->PerProcessUserTimeLimit.QuadPart == 0)
+        return STATUS_INVALID_PARAMETER;
+
+    if ((Flags & JOB_OBJECT_LIMIT_JOB_TIME) == 0)
+        Basic->PerJobUserTimeLimit.QuadPart = 0;
+    else if (Basic->PerJobUserTimeLimit.QuadPart == 0)
+        return STATUS_INVALID_PARAMETER;
+
+    if ((Flags & JOB_OBJECT_LIMIT_WORKINGSET) == 0)
+    {
+        Basic->MinimumWorkingSetSize = 0;
+        Basic->MaximumWorkingSetSize = 0;
+    }
+    else
+    {
+        /* Both at their highest would empty a working set, which is nothing a job can ask for */
+        if (Basic->MinimumWorkingSetSize > Basic->MaximumWorkingSetSize ||
+            Basic->MinimumWorkingSetSize < PSP_JOB_LOWEST_WORKING_SET ||
+            Basic->MinimumWorkingSetSize == MAXSIZE_T)
+        {
+            return STATUS_INVALID_PARAMETER;
+        }
+
+        /* Every minimum a job can have is one that takes memory from the others */
+        if (!SeSinglePrivilegeCheck(SeIncreaseBasePriorityPrivilege, PreviousMode)) return STATUS_PRIVILEGE_NOT_HELD;
+    }
+
+    /* A memory limit counts in whole pages */
+    if ((Flags & JOB_OBJECT_LIMIT_PROCESS_MEMORY) == 0)
+        Limits->ProcessMemoryLimit = 0;
+    else if (Limits->ProcessMemoryLimit < PAGE_SIZE)
+        return STATUS_INVALID_PARAMETER;
+
+    if ((Flags & JOB_OBJECT_LIMIT_JOB_MEMORY) == 0)
+        Limits->JobMemoryLimit = 0;
+    else if (Limits->JobMemoryLimit < PAGE_SIZE)
+        return STATUS_INVALID_PARAMETER;
+
+    Limits->ProcessMemoryLimit &= ~(SIZE_T)(PAGE_SIZE - 1);
+    Limits->JobMemoryLimit &= ~(SIZE_T)(PAGE_SIZE - 1);
+
+    if ((Flags & JOB_OBJECT_LIMIT_ACTIVE_PROCESS) == 0) Basic->ActiveProcessLimit = 0;
+
+    if ((Flags & JOB_OBJECT_LIMIT_AFFINITY) == 0)
+    {
+        /* Taking a part of the job's processors needs a job that names them */
+        if ((Flags & JOB_OBJECT_LIMIT_SUBSET_AFFINITY) != 0) return STATUS_INVALID_PARAMETER;
+        Basic->Affinity = 0;
+    }
+    else if (Basic->Affinity == 0 || (Basic->Affinity & ~KeQueryGroupAffinity(0)) != 0)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 NTAPI
 NtSetInformationJobObject(
@@ -2106,72 +2216,8 @@ NtSetInformationJobObject(
                 break;
             }
 
-            /* Taking a part of the job's processors needs a job that names them */
-            if ((Extended.BasicLimitInformation.LimitFlags &
-                 (JOB_OBJECT_LIMIT_AFFINITY | JOB_OBJECT_LIMIT_SUBSET_AFFINITY)) ==
-                JOB_OBJECT_LIMIT_SUBSET_AFFINITY)
-            {
-                Status = STATUS_INVALID_PARAMETER;
-                break;
-            }
-
-            /* A field is only looked at when its limit is asked for */
-            if ((Extended.BasicLimitInformation.LimitFlags &
-                 JOB_OBJECT_LIMIT_PRIORITY_CLASS) != 0 &&
-                Extended.BasicLimitInformation.PriorityClass >
-                PROCESS_PRIORITY_CLASS_ABOVE_NORMAL)
-            {
-                Status = STATUS_INVALID_PARAMETER;
-                break;
-            }
-
-            if ((Extended.BasicLimitInformation.LimitFlags &
-                 JOB_OBJECT_LIMIT_SCHEDULING_CLASS) != 0 &&
-                Extended.BasicLimitInformation.SchedulingClass >=
-                PSP_JOB_SCHEDULING_CLASSES)
-            {
-                Status = STATUS_INVALID_PARAMETER;
-                break;
-            }
-
-            if ((Extended.BasicLimitInformation.LimitFlags &
-                 JOB_OBJECT_LIMIT_AFFINITY) != 0 &&
-                (Extended.BasicLimitInformation.Affinity == 0 ||
-                 (Extended.BasicLimitInformation.Affinity &
-                  ~KeQueryGroupAffinity(0)) != 0))
-            {
-                Status = STATUS_INVALID_PARAMETER;
-                break;
-            }
-
-            /*
-             * Asking for a class above the normal ones for a whole job needs
-             * the privilege to raise priority. One process may have the high
-             * class without it.
-             */
-            if ((Extended.BasicLimitInformation.LimitFlags &
-                 JOB_OBJECT_LIMIT_PRIORITY_CLASS) != 0 &&
-                (Extended.BasicLimitInformation.PriorityClass ==
-                     PROCESS_PRIORITY_CLASS_HIGH ||
-                 Extended.BasicLimitInformation.PriorityClass ==
-                     PROCESS_PRIORITY_CLASS_REALTIME) &&
-                !SeSinglePrivilegeCheck(SeIncreaseBasePriorityPrivilege,
-                                        PreviousMode))
-            {
-                Status = STATUS_PRIVILEGE_NOT_HELD;
-                break;
-            }
-
-            if ((Extended.BasicLimitInformation.LimitFlags &
-                 JOB_OBJECT_LIMIT_SCHEDULING_CLASS) != 0 &&
-                Extended.BasicLimitInformation.SchedulingClass >
-                    PSP_JOB_SCHEDULING_CLASS_DEFAULT &&
-                !SeSinglePrivilegeCheck(SeIncreaseBasePriorityPrivilege,
-                                        PreviousMode))
-            {
-                Status = STATUS_PRIVILEGE_NOT_HELD;
-                break;
-            }
+            Status = PspSettleJobLimits(&Extended, PreviousMode);
+            if (!NT_SUCCESS(Status)) break;
 
             KeEnterCriticalRegion();
             ExAcquireResourceExclusiveLite(&PspJobListLock, TRUE);
@@ -2180,6 +2226,17 @@ NtSetInformationJobObject(
 
             /* What the class cannot name stays as it is. A limit that goes is applied once more, as the job above has it. */
             Changed = Job->LimitFlags | Extended.BasicLimitInformation.LimitFlags;
+
+            /* To preserve the job time is a wish for this call: a job time that is set stays, and nothing else is kept of it */
+            if ((Extended.BasicLimitInformation.LimitFlags &
+                 (JOB_OBJECT_LIMIT_PRESERVE_JOB_TIME | JOB_OBJECT_LIMIT_JOB_TIME)) == JOB_OBJECT_LIMIT_PRESERVE_JOB_TIME &&
+                (Job->LimitFlags & JOB_OBJECT_LIMIT_JOB_TIME) != 0)
+            {
+                Extended.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_JOB_TIME;
+                Extended.BasicLimitInformation.PerJobUserTimeLimit = Job->PerJobUserTimeLimit;
+            }
+            Extended.BasicLimitInformation.LimitFlags &= ~JOB_OBJECT_LIMIT_PRESERVE_JOB_TIME;
+
             Job->LimitFlags = (Job->LimitFlags & ~Valid) | Extended.BasicLimitInformation.LimitFlags;
             /* TODO: the user time limits are recorded but not enforced, so no process is terminated for one and TotalTerminatedProcesses stays 0 */
             /* TODO: a per-job user time limit set without JOB_OBJECT_LIMIT_PRESERVE_JOB_TIME does not restart ThisPeriodTotal* */
