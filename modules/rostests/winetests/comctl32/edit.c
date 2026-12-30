@@ -953,6 +953,19 @@ do { \
 
 static LRESULT CALLBACK edit3_wnd_procA(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
+#ifdef __LIBERNT__
+    DWORD expected = GetWindowLongPtrA(hWnd, GWLP_USERDATA);
+
+    if (expected && msg == WM_COMMAND && (HIWORD(wParam) == EN_UPDATE || HIWORD(wParam) == EN_CHANGE))
+    {
+        DWORD sel = SendMessageW((HWND)lParam, EM_GETSEL, 0, 0);
+
+        ok(sel == expected, "Notification %#x saw selection %u,%u, expected %u,%u\n",
+           HIWORD(wParam), LOWORD(sel), HIWORD(sel), LOWORD(expected), HIWORD(expected));
+        if (HIWORD(wParam) == EN_CHANGE)
+            ok(notifications.en_update == 1, "EN_CHANGE after %d updates\n", notifications.en_update);
+    }
+#endif
     switch (msg)
     {
         case WM_COMMAND:
@@ -2360,6 +2373,56 @@ static void test_espassword(void)
 
     DestroyWindow(hwEdit);
 }
+
+#ifdef __LIBERNT__
+static void test_undo_notifications(void)
+{
+    static const struct
+    {
+        DWORD style;
+        UINT message;
+        int end;
+    } tests[] =
+    {
+        { 0, EM_UNDO, 1 },
+        { 0, WM_UNDO, 4 },
+        { ES_MULTILINE, EM_UNDO, 1 },
+        { ES_MULTILINE, WM_UNDO, 1 }
+    };
+    HWND parent, edit;
+    WCHAR text[16];
+    unsigned int i;
+
+    parent = CreateWindowA(szEditTest3Class, NULL, WS_POPUP, 0, 0, 300, 100, NULL, NULL, hinst, NULL);
+    ok(!!parent, "Failed to create control parent.\n");
+    if (!parent) return;
+
+    for (i = 0; i < ARRAY_SIZE(tests); ++i)
+    {
+        winetest_push_context("style %#lx, message %#x", tests[i].style, tests[i].message);
+        edit = CreateWindowW(WC_EDITW, L"ABCDEF", WS_CHILD | tests[i].style, 0, 0, 300, 100,
+                             parent, NULL, hinst, NULL);
+        ok(!!edit, "Failed to create edit control.\n");
+        if (edit)
+        {
+            SendMessageW(edit, EM_SETSEL, 1, tests[i].end);
+            SendMessageW(edit, EM_REPLACESEL, TRUE, (LPARAM)L"x");
+            ok(SendMessageW(edit, EM_CANUNDO, 0, 0), "Cannot undo replacement.\n");
+
+            zero_notify();
+            SetWindowLongPtrA(parent, GWLP_USERDATA, MAKELONG(1, tests[i].end));
+            ok(SendMessageW(edit, tests[i].message, 0, 0), "Undo failed.\n");
+            SetWindowLongPtrA(parent, GWLP_USERDATA, 0);
+            test_notify(1, 0, 1);
+            GetWindowTextW(edit, text, ARRAY_SIZE(text));
+            ok(!lstrcmpW(text, L"ABCDEF"), "Unexpected text %s.\n", wine_dbgstr_w(text));
+            DestroyWindow(edit);
+        }
+        winetest_pop_context();
+    }
+    DestroyWindow(parent);
+}
+#endif
 
 static void test_undo(void)
 {
@@ -3977,6 +4040,9 @@ START_TEST(edit)
     test_text_position();
     test_espassword();
     test_undo();
+#ifdef __LIBERNT__
+    test_undo_notifications();
+#endif
     test_enter();
     test_tab();
     test_edit_dialog();

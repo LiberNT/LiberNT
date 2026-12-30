@@ -2925,12 +2925,27 @@ static BOOL EDIT_EM_Undo(EDITSTATE *es)
 
 	EDIT_EM_SetSel(es, es->undo_position, es->undo_position + es->undo_insert_count, FALSE);
 	EDIT_EM_EmptyUndoBuffer(es);
+#ifdef __LIBERNT__
+        {
+            HWND hwnd = es->hwndSelf;
+
+            EDIT_EM_ReplaceSel(es, TRUE, utext, ulength, FALSE, TRUE);
+            Free(utext);
+            if (!IsWindow(hwnd)) return TRUE;
+        }
+#else
 	EDIT_EM_ReplaceSel(es, TRUE, utext, ulength, TRUE, TRUE);
+#endif
 	EDIT_EM_SetSel(es, es->undo_position, es->undo_position + es->undo_insert_count, FALSE);
         /* send the notification after the selection start and end are set */
+#ifdef __LIBERNT__
+        if (EDIT_EM_CanUndo(es) && !notify_parent(es, EN_UPDATE)) return TRUE;
+#endif
         if (!notify_parent(es, EN_CHANGE)) return TRUE;
 	EDIT_EM_ScrollCaret(es);
+#ifndef __LIBERNT__
 	Free(utext);
+#endif
 
 	NotifyWinEvent(EVENT_OBJECT_VALUECHANGE, es->hwndSelf, OBJID_CLIENT, 0);
 	TRACE("after UNDO:insertion length = %d, deletion buffer = %s\n",
