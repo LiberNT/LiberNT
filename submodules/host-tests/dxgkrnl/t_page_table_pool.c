@@ -445,6 +445,7 @@ typedef enum _TABLES_END
 {
     CardFinishes,
     CardFinishesFirst,
+    NextLeaves,
     DriverStops,
     DriverStoppedFirst
 } TABLES_END;
@@ -517,6 +518,13 @@ ProcessLeaves(PCSTR Name, ULONG Operations, ULONG FailedPacket, TABLES_END End)
         }
         HOST_CHECK_MSG(Shared == OLD_TABLES, "%s: %u of the old places are used again", Name, Shared);
     }
+    if (End == NextLeaves)
+    {
+        FinishedFence = NextFence;
+        DxgkGpuVaDestroyProcess(&Adapter, &Client);
+        HOST_CHECK_MSG(TablesFreed == Freed + 2 * OLD_TABLES, "%s: %u tables are freed when the next process leaves", Name, TablesFreed - Freed);
+        HOST_CHECK(Adapter.RetiredPageTables.Next == NULL);
+    }
     Adapter.MiniportDeviceStopped = TRUE;
     if (End == DriverStops)
     {
@@ -524,7 +532,7 @@ ProcessLeaves(PCSTR Name, ULONG Operations, ULONG FailedPacket, TABLES_END End)
         DxgkGpuVaReapRetiredPageTables(&Adapter, TRUE);
         HOST_CHECK_MSG(TablesFreed == Freed + OLD_TABLES, "%s: %u tables are freed after the stop", Name, TablesFreed - Freed);
     }
-    if (End == DriverStoppedFirst || End == CardFinishesFirst)
+    if (End == DriverStoppedFirst || End == CardFinishesFirst || End == NextLeaves)
     {
         RtlZeroMemory(&Client, sizeof(Client));
         InitializeProcess(&Client);
@@ -538,6 +546,7 @@ main(void)
 {
     ProcessLeaves("an update that is not done in time", 1, 0, CardFinishes);
     ProcessLeaves("an update that is done before its process leaves", 1, 0, CardFinishesFirst);
+    ProcessLeaves("an update that is done before the next process leaves", 1, 0, NextLeaves);
     ProcessLeaves("an update that the driver stop ends", 1, 0, DriverStops);
     ProcessLeaves("a process that leaves after the driver stop", 1, 0, DriverStoppedFirst);
     ProcessLeaves("an update whose second packet is refused", 2, 2, CardFinishes);
