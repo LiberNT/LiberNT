@@ -80,3 +80,10 @@ host_extract("${sort_output}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/base/applicati
 add_executable(cmdutils_sort_output sort_output.c "${sort_output}")
 target_include_directories(cmdutils_sort_output PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME cmdutils.sort_output COMMAND cmdutils_sort_output)
+
+host_extract("${CMAKE_CURRENT_BINARY_DIR}/xcopy_restartable.h"
+    SOURCE "${REACTOS_HOST_SOURCE_ROOT}/base/applications/cmdutils/xcopy/xcopy.c"
+    BLOCKS "static int XCOPY_DoCopy(" "}"
+    FUNCTIONS is_whitespace skip_whitespace is_digit get_arg strip_quotes XCOPY_ParseValueSwitch XCOPY_ParseCommandLine)
+host_c_test(NAME cmdutils.xcopy_restartable SOURCE xcopy_restartable.c INCLUDES "${CMAKE_CURRENT_BINARY_DIR}"
+    SOURCES "${CMAKE_CURRENT_BINARY_DIR}/xcopy_restartable.h")
