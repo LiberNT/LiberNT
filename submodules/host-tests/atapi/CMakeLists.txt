@@ -16,5 +16,6 @@ set(ATAPI_PORT ${ATAPI_SOURCE}/portstate.c ${ATAPI_SOURCE}/portqueue.c ${ATAPI_S
     ${ATAPI_SOURCE}/reqcomplete.c ${ATAPI_SOURCE}/scsi.c ${ATAPI_SOURCE}/dev_error.c ${ATAPI_SOURCE}/dev_power.c
     ${ATAPI_SOURCE}/enum.c ${ATAPI_SOURCE}/pdo.c ${ATAPI_SOURCE}/dev_timings.c)
 host_c_test(NAME atapi.port_state SOURCE t_port_state.c COMPONENT atapi SOURCES ${ATAPI_PORT} ${ATAPI_CHANNEL} LIBS pthread)
+host_c_test(NAME atapi.power SOURCE t_power.c COMPONENT atapi SOURCES ${ATAPI_PORT} ${ATAPI_CHANNEL} LIBS pthread)
 host_c_test(NAME atapi.channel SOURCE t_channel.c COMPONENT atapi DEFINES _vsnprintf=ChannelPrint
     SOURCES ${ATAPI_CHANNEL} ${ATAPI_SOURCE}/atapi.c ${ATAPI_SOURCE}/enum.c ${ATAPI_SOURCE}/pdo.c)
