@@ -183,11 +183,26 @@ static BYTE MSRLE32_GetNearestPaletteIndex(UINT count, const RGBQUAD *clrs, RGBQ
   return idx;
 }
 
+#ifdef __LIBERNT__
+static DWORD MSRLE32_GetColorCount(LPCBITMAPINFOHEADER lpbi)
+{
+  DWORD count = 1u << lpbi->biBitCount;
+
+  if (lpbi->biClrUsed != 0 && lpbi->biClrUsed < count)
+    count = lpbi->biClrUsed;
+  return count;
+}
+#endif
+
 /*****************************************************************************/
 
 void computeInternalFrame(CodecInfo *pi, LPCBITMAPINFOHEADER lpbiIn, const BYTE *lpIn)
 {
+#ifdef __LIBERNT__
+  WORD   wIntensityTbl[256] = { 0 };
+#else
   WORD   wIntensityTbl[256];
+#endif
   DWORD  lInLine, lOutLine;
   LPWORD lpOut;
   UINT   i;
@@ -201,13 +216,19 @@ void computeInternalFrame(CodecInfo *pi, LPCBITMAPINFOHEADER lpbiIn, const BYTE 
   lOutLine = WIDTHBYTES((WORD)lpbiIn->biWidth * 8u * sizeof(WORD)) / 2u;
   lpOut    = pi->pCurFrame;
 
+#ifndef __LIBERNT__
   assert(lpbiIn->biClrUsed != 0);
+#endif
 
   {
     const RGBQUAD *lp =
       (const RGBQUAD *)((const BYTE*)lpbiIn + lpbiIn->biSize);
 
+#ifdef __LIBERNT__
+    for (i = 0; i < MSRLE32_GetColorCount(lpbiIn); i++)
+#else
     for (i = 0; i < lpbiIn->biClrUsed; i++)
+#endif
       wIntensityTbl[i] = Intensity(lp[i]);
   }
 
@@ -1400,15 +1421,25 @@ static LRESULT CompressBegin(CodecInfo *pi, LPCBITMAPINFOHEADER lpbiIn,
   switch (lpbiOut->biBitCount) {
   case 4:
   case 8:
+#ifdef __LIBERNT__
+    pi->palette_map = LocalAlloc(LPTR, 1u << lpbiIn->biBitCount);
+#else
     pi->palette_map = LocalAlloc(LPTR, lpbiIn->biClrUsed);
+#endif
     if (pi->palette_map == NULL) {
       CompressEnd(pi);
       return ICERR_MEMORY;
     }
 
+#ifdef __LIBERNT__
+    for (i = 0; i < MSRLE32_GetColorCount(lpbiIn); i++) {
+      pi->palette_map[i] = MSRLE32_GetNearestPaletteIndex(MSRLE32_GetColorCount(lpbiOut), rgbOut, rgbIn[i]);
+    }
+#else
     for (i = 0; i < lpbiIn->biClrUsed; i++) {
       pi->palette_map[i] = MSRLE32_GetNearestPaletteIndex(lpbiOut->biClrUsed, rgbOut, rgbIn[i]);
     }
+#endif
     break;
   };
 
