@@ -209,11 +209,20 @@ static INT_PTR CALLBACK COMDLG32_FindReplaceDlgProc(HWND hDlgWnd, UINT iMsg, WPA
 			DestroyWindow(hDlgWnd);
                         return FALSE;
                 }
+#ifdef __LIBERNT__
+                SendDlgItemMessageA(hDlgWnd, edt1, EM_SETLIMITTEXT, pdata->fr.wFindWhatLen - 1, 0);
+#else
                SendDlgItemMessageA(hDlgWnd, edt1, EM_SETLIMITTEXT, pdata->fr.wFindWhatLen, 0);
+#endif
 	        SendDlgItemMessageA(hDlgWnd, edt1, WM_SETTEXT, 0, (LPARAM)pdata->fr.lpstrFindWhat);
                 if(pdata->fr.Flags & FR_WINE_REPLACE)
                 {
+#ifdef __LIBERNT__
+                        SendDlgItemMessageA(hDlgWnd, edt2, EM_SETLIMITTEXT,
+                                            pdata->fr.wReplaceWithLen ? pdata->fr.wReplaceWithLen - 1 : 0, 0);
+#else
                        SendDlgItemMessageA(hDlgWnd, edt2, EM_SETLIMITTEXT, pdata->fr.wReplaceWithLen, 0);
+#endif
 		        SendDlgItemMessageA(hDlgWnd, edt2, WM_SETTEXT, 0, (LPARAM)pdata->fr.lpstrReplaceWith);
                 }
 

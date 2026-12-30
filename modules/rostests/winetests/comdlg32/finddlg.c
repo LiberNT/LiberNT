@@ -22,6 +22,9 @@
 #include "windows.h"
 #include "commdlg.h"
 #include "cderr.h"
+#ifdef __LIBERNT__
+#include "dlgs.h"
+#endif
 #include "wine/test.h"
 
 static UINT ID_FINDMSGSTRING;
@@ -140,9 +143,79 @@ static void test_param_check(void)
     DestroyWindow(fr.hwndOwner);
 }
 
+#ifdef __LIBERNT__
+static void check_edit_limit(HWND dialog, int id, int expected)
+{
+    int limit, length;
+
+    limit = SendDlgItemMessageA(dialog, id, EM_GETLIMITTEXT, 0, 0);
+    ok(limit == expected, "Control %x: expected limit %d, got %d.\n", id, expected, limit);
+
+    if (expected == 0x7ffffffe) return;
+
+    SendDlgItemMessageA(dialog, id, EM_REPLACESEL, FALSE, (LPARAM)"abcdefghijklmnop");
+    length = SendDlgItemMessageA(dialog, id, WM_GETTEXTLENGTH, 0, 0);
+    ok(length == expected, "Control %x: expected length %d, got %d.\n", id, expected, length);
+}
+
+static void check_dialog_limits(HWND dialog, const char *name, int find_limit, int replace_limit)
+{
+    ok(!!dialog, "%s failed.\n", name);
+    if (!dialog) return;
+
+    winetest_push_context("%s", name);
+    check_edit_limit(dialog, edt1, find_limit);
+    if (replace_limit) check_edit_limit(dialog, edt2, replace_limit);
+    winetest_pop_context();
+    DestroyWindow(dialog);
+}
+
+static void test_edit_limits(void)
+{
+    char find_a[8] = {0}, replace_a[13] = {0};
+    WCHAR find_w[8] = {0}, replace_w[13] = {0};
+    FINDREPLACEA fra = {0};
+    FINDREPLACEW frw = {0};
+    HWND owner;
+
+    owner = CreateWindowA("Static", NULL, WS_POPUP, 0, 0, 0, 0, NULL, NULL, NULL, NULL);
+    ok(!!owner, "Failed to create owner window.\n");
+    if (!owner) return;
+
+    fra.lStructSize = sizeof(fra);
+    fra.hwndOwner = owner;
+    fra.lpstrFindWhat = find_a;
+    fra.wFindWhatLen = ARRAY_SIZE(find_a);
+    fra.lpstrReplaceWith = replace_a;
+    fra.wReplaceWithLen = ARRAY_SIZE(replace_a);
+    check_dialog_limits(FindTextA(&fra), "FindTextA", 7, 0);
+    check_dialog_limits(ReplaceTextA(&fra), "ReplaceTextA", 7, 12);
+
+    frw.lStructSize = sizeof(frw);
+    frw.hwndOwner = owner;
+    frw.lpstrFindWhat = find_w;
+    frw.wFindWhatLen = ARRAY_SIZE(find_w);
+    frw.lpstrReplaceWith = replace_w;
+    frw.wReplaceWithLen = ARRAY_SIZE(replace_w);
+    check_dialog_limits(FindTextW(&frw), "FindTextW", 7, 0);
+    check_dialog_limits(ReplaceTextW(&frw), "ReplaceTextW", 7, 12);
+
+    fra.wFindWhatLen = 1;
+    fra.wReplaceWithLen = 0;
+    check_dialog_limits(ReplaceTextA(&fra), "ReplaceTextA (1, 0)", 0x7ffffffe, 0x7ffffffe);
+    frw.wFindWhatLen = 1;
+    frw.wReplaceWithLen = 1;
+    check_dialog_limits(ReplaceTextW(&frw), "ReplaceTextW (1, 1)", 0x7ffffffe, 0x7ffffffe);
+    DestroyWindow(owner);
+}
+#endif
+
 START_TEST(finddlg)
 {
     ID_FINDMSGSTRING = RegisterWindowMessageA(FINDMSGSTRINGA);
 
     test_param_check();
+#ifdef __LIBERNT__
+    test_edit_limits();
+#endif
 }
