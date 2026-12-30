@@ -27,11 +27,27 @@ VOID WINAPI DeleteCriticalSection(LPCRITICAL_SECTION Lock) { (void)Lock; }
 VOID WINAPI EnterCriticalSection(LPCRITICAL_SECTION Lock) { (void)Lock; }
 VOID WINAPI LeaveCriticalSection(LPCRITICAL_SECTION Lock) { (void)Lock; }
 DWORD WINAPI GetLastError(VOID) { return ERROR_FILE_NOT_FOUND; }
+HANDLE WINAPI GetCurrentProcess(VOID) { return (HANDLE)(ULONG_PTR)-1; }
+BOOL WINAPI IsWow64Process(HANDLE Process, PBOOL Wow64)
+{
+    (void)Process;
+    if (!Wow64)
+        return FALSE;
+    *Wow64 = FALSE;
+    return TRUE;
+}
 UINT WINAPI GetSystemDirectoryW(LPWSTR Path, UINT Size)
 {
     if (Size < 4)
         return 0;
     wcscpy(Path, L"sys");
+    return 3;
+}
+UINT WINAPI GetSystemWindowsDirectoryW(LPWSTR Path, UINT Size)
+{
+    if (Size < 4)
+        return 0;
+    wcscpy(Path, L"win");
     return 3;
 }
 HANDLE WINAPI CreateFileW(LPCWSTR Name, DWORD Access, DWORD Share, LPSECURITY_ATTRIBUTES Attr,
