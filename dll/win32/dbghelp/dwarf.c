@@ -999,6 +999,20 @@ static BOOL dwarf2_stack_fits(unsigned char op, const unsigned char* data, unsig
     }
     return depth >= needed && depth < size;
 }
+
+#define DWARF2_MAX_JUMPS 0x10000
+
+static BOOL dwarf2_jump(dwarf2_traverse_context_t* ctx, const unsigned char* start, BOOL taken, unsigned* jumps)
+{
+    short offset;
+
+    if (ctx->end_data - ctx->data < 2) return FALSE;
+    offset = (short)dwarf2_parse_u2(ctx);
+    if (!taken) return TRUE;
+    if (offset < start - ctx->data || offset > ctx->end_data - ctx->data || ++*jumps > DWARF2_MAX_JUMPS) return FALSE;
+    ctx->data += offset;
+    return TRUE;
+}
 #endif
 
 static enum location_error
@@ -1010,6 +1024,10 @@ compute_location(const struct module *module, const dwarf2_cuhead_t* head,
     unsigned stk;
     unsigned char op;
     BOOL piece_found = FALSE;
+#ifdef __LIBERNT__
+    const unsigned char* start = ctx->data;
+    unsigned jumps = 0;
+#endif
 
     stack[stk = 0] = 0;
 
@@ -1126,11 +1144,20 @@ compute_location(const struct module *module, const dwarf2_cuhead_t* head,
         case DW_OP_lt:          stack[stk-1] = ((LONG_PTR)stack[stk-1] <  (LONG_PTR)stack[stk]); stk--; break;
         case DW_OP_eq:          stack[stk-1] = (stack[stk-1] == stack[stk]); stk--; break;
         case DW_OP_ne:          stack[stk-1] = (stack[stk-1] != stack[stk]); stk--; break;
+#ifdef __LIBERNT__
+        case DW_OP_skip:
+            if (!dwarf2_jump(ctx, start, TRUE, &jumps)) return loc_err_internal;
+            break;
+        case DW_OP_bra:
+            if (!dwarf2_jump(ctx, start, stack[stk--] != 0, &jumps)) return loc_err_internal;
+            break;
+#else
         case DW_OP_skip:        tmp = dwarf2_parse_u2(ctx); ctx->data += tmp; break;
         case DW_OP_bra:
             tmp = dwarf2_parse_u2(ctx);
             if (!stack[stk--]) ctx->data += tmp;
             break;
+#endif
         case DW_OP_regx:
             tmp = dwarf2_leb128_as_unsigned(ctx);
             if (!piece_found)
@@ -3870,12 +3897,19 @@ static ULONG_PTR eval_expression(const struct module* module, struct cpu_stack_w
     DWORD64 stack[64];
     int sp = -1;
     ULONG_PTR len;
+#ifdef __LIBERNT__
+    const unsigned char* start;
+    unsigned jumps = 0;
+#endif
 
     if (csw->cpu != module->cpu) FIXME("mismatch in cpu\n");
     ctx.data = zp;
     ctx.end_data = zp + 4;
     len = dwarf2_leb128_as_unsigned(&ctx);
     ctx.end_data = ctx.data + len;
+#ifdef __LIBERNT__
+    start = ctx.data;
+#endif
 
     while (ctx.data < ctx.end_data)
     {
@@ -3961,8 +3995,17 @@ static ULONG_PTR eval_expression(const struct module* module, struct cpu_stack_w
         case DW_OP_lt:          stack[sp-1] = ((LONG_PTR)stack[sp-1] <  (LONG_PTR)stack[sp]); sp--; break;
         case DW_OP_eq:          stack[sp-1] = (stack[sp-1] == stack[sp]); sp--; break;
         case DW_OP_ne:          stack[sp-1] = (stack[sp-1] != stack[sp]); sp--; break;
+#ifdef __LIBERNT__
+        case DW_OP_skip:
+            if (!dwarf2_jump(&ctx, start, TRUE, &jumps)) return 0;
+            break;
+        case DW_OP_bra:
+            if (!dwarf2_jump(&ctx, start, stack[sp--] != 0, &jumps)) return 0;
+            break;
+#else
         case DW_OP_skip:        tmp = (short)dwarf2_parse_u2(&ctx); ctx.data += tmp; break;
         case DW_OP_bra:         tmp = (short)dwarf2_parse_u2(&ctx); if (!stack[sp--]) ctx.data += tmp; break;
+#endif
         case DW_OP_GNU_encoded_addr:
             tmp = dwarf2_parse_byte(&ctx);
             stack[++sp] = dwarf2_parse_augmentation_ptr(&ctx, tmp, module->format_info[DFI_DWARF]->u.dwarf2_info->word_size);

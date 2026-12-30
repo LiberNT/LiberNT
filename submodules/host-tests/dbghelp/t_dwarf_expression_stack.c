@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A DWARF expression reads and writes only the entries that are on its stack
+ * PURPOSE:     A DWARF expression reads and writes only the entries that are on its stack, and jumps only inside itself
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -124,6 +124,19 @@ static VOID TestGoodExpressions(VOID)
     HOST_CHECK(Locate(MemberOffset, sizeof(MemberOffset), &Value) == 0 && Value == 0x18);
 }
 
+static VOID TestGoodJumps(VOID)
+{
+    CHECK_VALUE(1, DW_OP_lit1, DW_OP_skip, 1, 0, DW_OP_lit2);
+    CHECK_VALUE(2, DW_OP_lit1, DW_OP_skip, 0, 0, DW_OP_lit2);
+    CHECK_VALUE(8, DW_OP_lit5, DW_OP_skip, 5, 0, DW_OP_plus_uconst, 3, DW_OP_skip, 3, 0, DW_OP_skip, 0xf8, 0xff);
+
+    CHECK_VALUE(5, DW_OP_lit5, DW_OP_lit1, DW_OP_bra, 1, 0, DW_OP_lit9);
+    CHECK_VALUE(9, DW_OP_lit5, DW_OP_lit0, DW_OP_bra, 1, 0, DW_OP_lit9);
+    CHECK_VALUE(9, DW_OP_lit5, DW_OP_lit0, DW_OP_bra, 0, 0x80, DW_OP_lit9);
+    CHECK_VALUE(12, DW_OP_lit0, DW_OP_lit4, DW_OP_swap, DW_OP_plus_uconst, 3, DW_OP_swap, DW_OP_lit1, DW_OP_minus, DW_OP_dup,
+                DW_OP_bra, 0xf6, 0xff, DW_OP_drop);
+}
+
 static VOID CheckRefused(const unsigned char *Code, size_t Size, BOOL Location)
 {
     ULONG_PTR Value;
@@ -170,6 +183,13 @@ REFUSED(TestDivide, DW_OP_drop, DW_OP_lit1, DW_OP_div)
 REFUSED(TestCompare, DW_OP_drop, DW_OP_lit1, DW_OP_eq)
 REFUSED(TestBranch, DW_OP_drop, DW_OP_bra, 0, 0, DW_OP_lit1)
 REFUSED(TestWideRead, DW_OP_lit1, DW_OP_deref_size, 200)
+REFUSED(TestSkipBeforeStart, DW_OP_lit1, DW_OP_skip, 0xfb, 0xff)
+REFUSED(TestBranchBeforeStart, DW_OP_lit2, DW_OP_lit1, DW_OP_bra, 0xfa, 0xff)
+REFUSED(TestSkipPastEnd, DW_OP_lit1, DW_OP_skip, 1, 0)
+REFUSED(TestBranchPastEnd, DW_OP_lit2, DW_OP_lit1, DW_OP_bra, 0xff, 0x7f)
+REFUSED(TestSkipForever, DW_OP_lit1, DW_OP_skip, 0xfd, 0xff)
+REFUSED(TestBranchForever, DW_OP_lit2, DW_OP_lit1, DW_OP_bra, 0xfc, 0xff)
+REFUSED(TestCutSkip, DW_OP_lit1, DW_OP_skip, 0)
 
 static VOID TestWideWord(BOOL Location)
 {
@@ -204,6 +224,12 @@ static VOID RunValues(BOOL Unused)
     TestGoodExpressions();
 }
 
+static VOID RunJumps(BOOL Unused)
+{
+    (void)Unused;
+    TestGoodJumps();
+}
+
 static VOID Run(const char *Name, VOID (*Test)(BOOL), BOOL Location)
 {
     int Status;
@@ -215,6 +241,7 @@ static VOID Run(const char *Name, VOID (*Test)(BOOL), BOOL Location)
     if (Child == 0)
     {
         HostCheckFailures = 0;
+        alarm(10);
         Test(Location);
         fflush(stderr);
         _exit(HostCheckFailures != 0);
@@ -235,6 +262,9 @@ int main(void)
         { "pick", TestPick }, { "swap", TestSwap }, { "rot", TestRot }, { "plus", TestPlus }, { "plus constant", TestPlusConstant },
         { "divide", TestDivide }, { "compare", TestCompare }, { "branch", TestBranch }, { "wide read", TestWideRead },
         { "wide word", TestWideWord }, { "empty stack", TestEmptyFrameStack },
+        { "skip before the start", TestSkipBeforeStart }, { "branch before the start", TestBranchBeforeStart },
+        { "skip past the end", TestSkipPastEnd }, { "branch past the end", TestBranchPastEnd },
+        { "skip forever", TestSkipForever }, { "branch forever", TestBranchForever }, { "cut skip", TestCutSkip },
     };
     ULONG Index;
 
@@ -251,6 +281,7 @@ int main(void)
     Head.word_size = 8;
 
     Run("values", RunValues, TRUE);
+    Run("jumps", RunJumps, TRUE);
     for (Index = 0; Index < ARRAY_SIZE(Tests); Index++)
     {
         Run(Tests[Index].Name, Tests[Index].Test, TRUE);
