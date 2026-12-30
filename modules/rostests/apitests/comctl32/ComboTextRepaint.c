@@ -10,6 +10,7 @@
 #include <winuser.h>
 #include <commctrl.h>
 #include <uxtheme.h>
+#include <vsstyle.h>
 
 #define COMBO_WIDTH 160
 #define COMBO_HEIGHT 24
@@ -149,6 +150,7 @@ TestCombo(
 {
     COMBOBOXINFO Info = { sizeof(Info) };
     HWND Combo;
+    HTHEME Theme;
     INT Item;
 
     Combo = CreateWindowExW(0, WC_COMBOBOXW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST,
@@ -156,7 +158,11 @@ TestCombo(
     ok(Combo != NULL, "%s: CreateWindowExW failed: %lu\n", Context, GetLastError());
     if (!Combo)
         return;
-    ok(!!GetWindowTheme(Combo) == Themed, "%s: theme %p\n", Context, GetWindowTheme(Combo));
+    Theme = GetWindowTheme(Combo);
+    ok(!!Theme == Themed, "%s: theme %p\n", Context, Theme);
+    if (Themed && Theme && !IsThemePartDefined(Theme, CP_READONLY, 0))
+        skip("%s: CP_READONLY is missing, testing only the fallback repaint\n", Context);
+
     SendMessageW(Combo, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), FALSE);
     SendMessageW(Combo, CB_ADDSTRING, 0, (LPARAM)L"MWMWMWMWMW");
     SendMessageW(Combo, CB_ADDSTRING, 0, (LPARAM)L"ililililil");
