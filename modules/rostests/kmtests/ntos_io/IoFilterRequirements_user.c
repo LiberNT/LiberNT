@@ -33,7 +33,7 @@ static const GUID TestClass = {0x4d36e97d, 0xe325, 0x11ce, {0xbf, 0xc1, 0x08, 0x
 static const GUID ChildInterfaceGuid = { 0x5e1a6a42, 0x8c3b, 0x4b21, { 0x9c, 0x7e, 0x3f, 0x2d, 0x8a, 0x61, 0xb0, 0xc4 } };
 static const WCHAR BusHardwareIds[] = L"ROOT\\KMTESTFILTERREQ\0";
 static const WCHAR ChildHardwareIds[] = L"KMTEST\\FILTERREQCHILD\0";
-static const WCHAR ChildInstance[] = L"KMTEST\\FILTERREQCHILD\\0";
+static const WCHAR ChildDeviceIds[] = L"KMTEST\\FILTERREQ";
 static const WCHAR NullDeviceId[] = L"KMTEST\\FILTERREQNULL\\";
 enum { FixtureFull, FixtureMessages, FixtureReregister };
 
@@ -1016,6 +1016,16 @@ static VOID CheckMessageBlock(DEVINST Bus)
 
     SetRequest(L"MessageBlock", 4);
     RestartChild(Bus);
+#ifdef _M_ARM64
+    /* Windows on ARM64 starts the child but connects no messages for it */
+    if (skip(!ReadValue(L"MessageBlockStatus", &Value) || Value != (DWORD)STATUS_NOT_SUPPORTED,
+             "The system connects no messages for this device\n"))
+    {
+        SetRequest(L"MessageBlock", 0);
+        RestartChild(Bus);
+        return;
+    }
+#endif
     ok(ReadValue(L"MessageBlockStatus", &Value) && Value == 0, "Connecting the message block failed (0x%lx)\n", Value);
     ok(ReadValue(L"MessageBlockCount", &Value) && Value == 4, "The child got %lu messages instead of 4\n", Value);
     Value = 0;
@@ -1147,9 +1157,15 @@ static VOID CheckMessageFallback(DEVINST Bus)
     {
         Sleep(10);
     }
+#ifdef _M_ARM64
+    /* Windows on ARM64 starts the child, whatever number of messages it asks for */
+    ok(Status & DN_STARTED, "The child that asks for 32 messages did not start (status 0x%lx, problem %lu)\n", Status,
+       Problem);
+#else
     ok(!(Status & DN_STARTED), "The child that asks for 32 messages started (status 0x%lx)\n", Status);
     ok((Status & DN_HAS_PROBLEM) && Problem == CM_PROB_NORMAL_CONFLICT,
        "The child that asks for 32 messages has problem %lu (status 0x%lx), expected a resource conflict\n", Problem, Status);
+#endif
 
     SetRequest(L"MessageBlock", 0);
     ok_once(CM_Disable_DevNode(Child, CM_DISABLE_UI_NOT_OK), (ULONG)CR_SUCCESS);
@@ -1304,6 +1320,32 @@ static VOID RemoveInstance(PCWSTR Instance)
     if (SetupDiOpenDeviceInfoW(Devices, Instance, NULL, 0, &Device))
         SetupDiCallClassInstaller(DIF_REMOVE, Devices, &Device);
     SetupDiDestroyDeviceInfoList(Devices);
+}
+
+static VOID RemoveChildInstances(VOID)
+{
+    PWSTR List, Instance;
+    ULONG Length;
+    CONFIGRET Result;
+
+    Result = CM_Get_Device_ID_List_SizeW(&Length, L"KMTEST", CM_GETIDLIST_FILTER_ENUMERATOR);
+    ok(Result == CR_SUCCESS, "CM_Get_Device_ID_List_Size failed: %lu\n", Result);
+    if (Result != CR_SUCCESS)
+        return;
+    List = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (Length + 1) * sizeof(WCHAR));
+    if (!List)
+    {
+        ok(FALSE, "No memory for the device list\n");
+        return;
+    }
+    Result = CM_Get_Device_ID_ListW(L"KMTEST", List, Length, CM_GETIDLIST_FILTER_ENUMERATOR);
+    ok(Result == CR_SUCCESS, "CM_Get_Device_ID_List failed: %lu\n", Result);
+    for (Instance = List; Result == CR_SUCCESS && *Instance; Instance += wcslen(Instance) + 1)
+    {
+        if (!_wcsnicmp(Instance, ChildDeviceIds, wcslen(ChildDeviceIds)))
+            RemoveInstance(Instance);
+    }
+    HeapFree(GetProcessHeap(), 0, List);
 }
 
 static BOOL FindNullChild(DEVINST Bus, PDEVINST Child, PWSTR Instance, ULONG Length)
@@ -1695,7 +1737,7 @@ static VOID RunFixture(HDEVINFO Devices, PSP_DEVINFO_DATA Device, PCWSTR InfPath
 
     Success = SetupDiCallClassInstaller(DIF_REMOVE, Devices, Device);
     ok(Success, "Removing the test devnode failed: %lu\n", GetLastError());
-    RemoveInstance(ChildInstance);
+    RemoveChildInstances();
 
     if (Staged)
         ok(SetupUninstallOEMInfW(OemName, SUOI_FORCEDELETE, NULL), "Removing the staged INF failed: %lu\n", GetLastError());
