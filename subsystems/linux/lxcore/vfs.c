@@ -3615,7 +3615,7 @@ LxLookupWalk(
             RtlMoveMemory(Rest, NextRest, strlen(NextRest) + 1);
             continue;
         }
-        if (strlen(Component) > 255)
+        if ((strlen(Component) > 255) || (strlen(Current) + 1 + strlen(Component) >= LX_PATH_MAX))
         {
             Error = -LX_ENAMETOOLONG;
             break;
@@ -3624,7 +3624,7 @@ LxLookupWalk(
         Candidate = LxPathJoin(Current, Component);
         if (Candidate == NULL)
         {
-            Error = -LX_ENAMETOOLONG;
+            Error = -LX_ENOMEM;
             break;
         }
 

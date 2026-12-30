@@ -10,7 +10,8 @@
 static const TEST_FILE Table[] =
 {
     { "/", NULL, LX_S_IFDIR | 0755 }, { "/dir", NULL, LX_S_IFDIR | 0755 }, { "/dir/file", NULL, LX_S_IFREG | 0644 },
-    { "/absolute", "/dir", LX_S_IFLNK | 0777 }, { "/relative", "dir", LX_S_IFLNK | 0777 }
+    { "/absolute", "/dir", LX_S_IFLNK | 0777 }, { "/relative", "dir", LX_S_IFLNK | 0777 },
+    { "/deep", NULL, LX_S_IFDIR | 0755, TRUE }
 };
 
 static ULONG Allocations;
@@ -48,6 +49,29 @@ Left(void)
     return Allocated() - Before;
 }
 
+static void
+TooLong(void)
+{
+    static CHAR Path[LX_PATH_MAX];
+    LX_NODE Node = {0};
+    BOOLEAN Faulted;
+    LONG Error;
+    ULONG Index;
+
+    memset(Path, 'd', sizeof(Path) - 3);
+    for (Index = 200; Index < sizeof(Path) - 3; Index += 200)
+        Path[Index] = '/';
+    Process.Cwd = "/deep";
+    Error = Walk(Path, 0, &Node, &Faulted);
+    HOST_CHECK_MSG(!Faulted && Error == -LX_ENAMETOOLONG, "a path that is too long gives %d", (int)Error);
+    HOST_CHECK(Left() == 0);
+    Path[sizeof(Path) - 3 - sizeof("/deep")] = '\0';
+    Error = Walk(Path, 0, &Node, &Faulted);
+    HOST_CHECK_MSG(!Faulted && Error == 0, "a path that just fits gives %d", (int)Error);
+    LxNodeFree(&Node);
+    HOST_CHECK(Left() == 0);
+}
+
 int
 main(void)
 {
@@ -74,8 +98,8 @@ main(void)
                 continue;
             if (Fail == 0)
                 Count = Allocations;
-            HOST_CHECK_MSG(Error == 0 || (Fail != 0 && (Error == -LX_ENOMEM || Error == -LX_ENAMETOOLONG)),
-                           "'%s' with allocation %u missing gives %d", Paths[Index], (unsigned)Fail, (int)Error);
+            HOST_CHECK_MSG(Error == 0 || (Fail != 0 && Error == -LX_ENOMEM), "'%s' with allocation %u missing gives %d",
+                           Paths[Index], (unsigned)Fail, (int)Error);
             if (Error == 0)
             {
                 HOST_CHECK(Node.Exists && Node.Type == LX_S_IFREG && !strcmp(Node.Path, "/dir/file"));
@@ -86,5 +110,6 @@ main(void)
                            (unsigned)Fail, (int)Left());
         }
     }
+    TooLong();
     return HOST_CHECK_DONE();
 }
