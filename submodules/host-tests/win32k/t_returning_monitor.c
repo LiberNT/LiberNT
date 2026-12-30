@@ -1065,8 +1065,9 @@ static VOID TestColorDepth(VOID)
     for (i = 0; i < 3; i++)
     {
         GlobalPdev.gdiinfo.cBitsPixel = Depths[i];
-        Redraws = 0;
+        Redraws = PictureRedraws = 0;
         UserDisplayChangeDone(NULL);
+        HOST_CHECK_MSG(PictureRedraws == 1, "%u: the lost pictures were painted %u times", i, PictureRedraws);
         HOST_CHECK_MSG(Redraws == ExpectedRedraws[i], "%u: the desktop was painted %u times", i, Redraws);
         HOST_CHECK_MSG(BroadcastDepth == Depths[i], "%u: the windows were told %u bits", i, BroadcastDepth);
         HOST_CHECK(ServerInfo.BitCount == Depths[i] && ServerInfo.BitsPixel == Depths[i] && ServerInfo.Planes == 1);

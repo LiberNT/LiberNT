@@ -255,6 +255,7 @@ static PWND_REDIRECT Open(BOOL Device)
     g_RedirectHighWater = 1;
     g_DwmGpuOutputs[0].Window = Device ? (PVOID)&Desktop : NULL;
     gbCompositionEnabled = g_DwmAttached = TRUE;
+    g_LostPicturesOwed = FALSE;
     RefuseBuffers = RefuseCopies = HeldDc = HeldDirect = FALSE;
     DrawAfterUnlock = DrawBeforeReset = 0;
     SyncResult = 0;

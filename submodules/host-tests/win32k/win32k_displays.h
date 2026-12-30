@@ -36,6 +36,7 @@ static USER_SESSION DisplaySession;
 static PVOID Cursor = &Cursor;
 static ULONG ModeSets, FailedModeSets, Broadcasts, BroadcastDepth, Redraws, RemovedReleases, Messages;
 static BOOL PicturesKept;
+static ULONG PictureRedraws;
 static VOID (*Unlocked)(VOID);
 
 PMDEVOBJ gpmdev;
@@ -495,7 +496,7 @@ PMONITOR NTAPI UserMonitorFromPoint(POINTL Point, DWORD Flags) { return (PMONITO
 VOID FASTCALL IntUpdateMaximizedWindows(PWND Window) { }
 VOID UserDpiDisplaysChanged(PWND Window) { }
 VOID FASTCALL UserRedrawDesktop(VOID) { Redraws++; }
-BOOL IntCompositionRedrawLostPictures(VOID) { return PicturesKept; }
+BOOL IntCompositionRedrawLostPictures(VOID) { PictureRedraws++; return PicturesKept; }
 PMONITOR NTAPI UserGetMonitorFromHDev(HDEV hDev) { return (PMONITOR)&InputDesktop; }
 NTSTATUS NTAPI UserUpdateMonitorSize(HDEV hDev) { return STATUS_SUCCESS; }
 NTSTATUS NTAPI UserAttachMonitor(HDEV hDev) { return STATUS_SUCCESS; }
