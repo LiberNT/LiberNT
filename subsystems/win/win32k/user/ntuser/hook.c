@@ -1861,7 +1861,6 @@ NtUserSetWindowsHookEx( HINSTANCE Mod,
     if (ThreadId)  /* Thread-local hook */
     {
        InsertHeadList(&ptiHook->aphkStart[HOOKID_TO_INDEX(HookId)], &Hook->Chain);
-       ptiHook->sphkCurrent = NULL;
        Hook->ptiHooked = ptiHook;
        ptiHook->fsHooks |= HOOKID_TO_FLAG(HookId);
 
@@ -1872,7 +1871,6 @@ NtUserSetWindowsHookEx( HINSTANCE Mod,
              _SEH2_TRY
              {
                 ptiHook->pClientInfo->fsHooks = ptiHook->fsHooks;
-                ptiHook->pClientInfo->phkCurrent = NULL;
              }
              _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
              {
@@ -1888,7 +1886,6 @@ NtUserSetWindowsHookEx( HINSTANCE Mod,
              _SEH2_TRY
              {
                 ptiHook->pClientInfo->fsHooks = ptiHook->fsHooks;
-                ptiHook->pClientInfo->phkCurrent = NULL;
              }
              _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
              {
@@ -1905,8 +1902,6 @@ NtUserSetWindowsHookEx( HINSTANCE Mod,
        Hook->ptiHooked = NULL;
        //gptiCurrent->pDeskInfo->fsHooks |= HOOKID_TO_FLAG(HookId);
        ptiHook->rpdesk->pDeskInfo->fsHooks |= HOOKID_TO_FLAG(HookId);
-       ptiHook->sphkCurrent = NULL;
-       ptiHook->pClientInfo->phkCurrent = NULL;
     }
 
     Hook->ModuleName = ModuleName;
