@@ -14,6 +14,10 @@ target_include_directories(crt_div PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include $
 target_compile_options(crt_div PRIVATE -fno-builtin -Wall -Wextra -Werror)
 add_test(NAME crt.div COMMAND crt_div)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/crt_tzset.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/msvcrt/time.c FUNCTIONS _tzset)
+host_c_test(NAME crt.tzset SOURCE t_tzset.c SOURCES ${CMAKE_CURRENT_BINARY_DIR}/crt_tzset.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
+    DEFINES __LIBERNT__ OPTIONS -fshort-wchar)
+
 if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
     return()
 endif()
