@@ -32,6 +32,7 @@ VOID __writecr3(ULONG64 Data);
 VOID __writecr4(ULONG64 Data);
 VOID __cpuid(int CpuInfo[4], int Function);
 VOID __cpuidex(int CpuInfo[4], int Function, int SubFunction);
+VOID _xsetbv(ULONG Register, ULONG64 Value);
 VOID __invlpg(PVOID Address);
 VOID __wbinvd(VOID);
 unsigned __int64 __readdr(unsigned int DebugRegister);

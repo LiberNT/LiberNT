@@ -24,9 +24,13 @@
 #define select host_select
 #define gethostname host_gethostname
 #define u_long host_u_long
+#define ulong host_ulong
 #include <sys/types.h>
 #include <sys/select.h>
 #include <sys/time.h>
+#ifdef __cplusplus
+#include <time.h>
+#endif
 #ifdef __APPLE__
 #include <sys/_types/_uuid_t.h>
 #include <sys/_endian.h>
@@ -41,6 +45,7 @@
 #undef select
 #undef gethostname
 #undef u_long
+#undef ulong
 #undef FD_CLR
 #undef FD_ISSET
 #undef FD_SET
@@ -99,7 +104,9 @@
 #define __HOST_DECLSPEC_empty_bases
 #define __HOST_DECLSPEC_intrin_type
 #define _WIN32 1
+#ifndef HOST_32BIT_SOURCE
 #define _WIN64 1
+#endif
 #define WIN32 1
 #define _MSC_EXTENSIONS 0
 #define _CRT_STRINGIZE_(_Value) #_Value

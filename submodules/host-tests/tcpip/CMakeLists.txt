@@ -119,16 +119,8 @@ target_compile_definitions(tcpip_pool PRIVATE NO_SYS=1 LWIP_IPV6=1 LWIP_DONT_PRO
 target_compile_features(tcpip_pool PRIVATE c_std_11)
 add_test(NAME tcpip.pool COMMAND tcpip_pool)
 
-set(worker "${CMAKE_CURRENT_BINARY_DIR}/tcpip-thread.h")
-host_extract("${worker}" SOURCE "${core}/../api/tcpip.c" FUNCTIONS tcpip_thread)
-set(append_input "${CMAKE_CURRENT_BINARY_DIR}/tcpip-append.h")
-host_extract("${append_input}" SOURCE "${tcpip}/ip/lwip_glue/input.c" FUNCTIONS LibIPAppendInput)
-set(dispatch_input "${CMAKE_CURRENT_BINARY_DIR}/tcpip-dispatch.h")
-host_extract("${dispatch_input}" SOURCE "${core}/../api/tcpip.c" FUNCTIONS tcpip_thread_input)
-add_executable(tcpip_input_batch input-batch.c "${worker}" "${append_input}" "${dispatch_input}")
-target_include_directories(tcpip_input_batch PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-target_compile_options(tcpip_input_batch PRIVATE -UNDEBUG)
-add_test(NAME tcpip.input_batch COMMAND tcpip_input_batch)
+host_c_test(NAME tcpip.input_worker SOURCE t_input_worker.c COMPONENT ip)
+host_c_test(NAME tcpip.input_append SOURCE t_input_append.c COMPONENT ip)
 
 foreach(header precomp.h lwip/tcpip.h lwip/priv/tcp_priv.h)
     file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/requests/${header}" CONTENT "")
@@ -196,55 +188,22 @@ if(OpenSSL_FOUND)
     add_test(NAME tcpip.mptcp COMMAND tcpip_mptcp)
 endif()
 
-file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/wfp/precomp.h" CONTENT "")
-file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/wfp/lwipopts.h" CONTENT
-    "${timers}\n#include <stddef.h>\nvoid *WfpTestMalloc(size_t);\n#define mem_clib_malloc WfpTestMalloc\n")
+set(LWIP_CORE "${core}/tcp.c" "${core}/tcp_out.c" "${core}/pbuf.c" "${core}/mem.c" "${core}/memp.c" "${core}/inet_chksum.c"
+    "${core}/def.c" "${core}/stats.c" "${core}/ipv4/ip4_addr.c"
+    "${inet}/mptcp.c" "${inet}/mptcp_tcp.c" "${inet}/mptcp_paths.c" "${inet}/mptcp_wire.c")
 foreach(test held_receive held_send input_drop bulk_transfer)
     string(REPLACE "_" "-" source ${test})
-    add_executable(tcpip_${test} ${source}.c
-        "${core}/tcp.c" "${core}/tcp_out.c" "${core}/pbuf.c" "${core}/mem.c"
-        "${core}/memp.c" "${core}/inet_chksum.c" "${core}/def.c")
-    target_include_directories(tcpip_${test} PRIVATE
-        "${CMAKE_CURRENT_BINARY_DIR}/wfp" "${tcpip}/ip/stream" "${tcpip}/ip/lwip_glue"
-        "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}" "${tcpip}/lwip/src/include")
-    target_compile_definitions(tcpip_${test} PRIVATE
-        __LIBERNT__=1 NO_SYS=1 SYS_LIGHTWEIGHT_PROT=0 LWIP_TIMERS=0 LWIP_SOCKET=0 LWIP_NETCONN=0
-        MEM_LIBC_MALLOC=1 MEMP_MEM_MALLOC=1 LWIP_STATS=0
-        LWIP_DONT_PROVIDE_BYTEORDER_FUNCTIONS LWIP_HOOK_FILENAME="test-hooks.h")
-    target_compile_features(tcpip_${test} PRIVATE c_std_11)
-    target_compile_options(tcpip_${test} PRIVATE -g -fsanitize=address,undefined -fno-omit-frame-pointer)
-    target_link_options(tcpip_${test} PRIVATE -fsanitize=address,undefined)
-    add_test(NAME tcpip.${test} COMMAND tcpip_${test})
+    set(extra "")
+    set(defines "")
+    if(test STREQUAL input_drop)
+        set(extra "${core}/tcp_in.c")
+        set(defines REAL_TCP_INPUT=1)
+    endif()
+    host_c_test(NAME tcpip.${test} SOURCE ${source}.c COMPONENT ip SOURCES ${LWIP_CORE} ${extra} DEFINES ${defines}
+        OPTIONS "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/wfp-malloc.h" -fsanitize=address,undefined -fno-omit-frame-pointer
+        LIBS -fsanitize=address,undefined)
 endforeach()
-target_sources(tcpip_input_drop PRIVATE "${core}/tcp_in.c")
-set(stream_read "${CMAKE_CURRENT_BINARY_DIR}/stream-read.h")
-host_extract("${stream_read}" SOURCE "${tcpip}/ip/stream/data.c" FUNCTIONS FreeInput ReadStream)
-set(input_join "${CMAKE_CURRENT_BINARY_DIR}/input-join.h")
-host_extract("${input_join}" SOURCE "${tcpip}/ip/lwip_glue/input.c"
-    FUNCTIONS InputTcpChecksum InputSegmentValid JoinedChecksum JoinInputSegments FinishInputSegments)
-target_sources(tcpip_bulk_transfer PRIVATE "${stream_read}" "${input_join}")
-target_compile_definitions(tcpip_bulk_transfer PRIVATE LWIP_WND_SCALE=1 TCP_RCV_SCALE=4
-    "TCP_WND=(512*1024)" "TCP_SND_BUF=(512*1024)" LWIP_TCP_TIMESTAMPS=1)
-target_compile_definitions(tcpip_input_drop PRIVATE
-    REAL_TCP_INPUT=1 CHECKSUM_CHECK_TCP=0 LWIP_WND_SCALE=1 TCP_RCV_SCALE=4 "TCP_WND=(512*1024)")
 
-set(stats "${CMAKE_CURRENT_BINARY_DIR}/interface-stats.h")
-host_extract("${stats}" SOURCE "${tcpip}/include/ip.h"
-    BLOCKS "typedef struct _SEND_RECV_STATS" "} SEND_RECV_STATS")
-add_executable(tcpip_octets octets.c "${stats}")
-target_include_directories(tcpip_octets PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-add_test(NAME tcpip.octets COMMAND tcpip_octets)
-
+host_c_test(NAME tcpip.octets SOURCE t_octets.c COMPONENT ip)
 host_c_test(NAME tcpip.entity_list SOURCE t_entity_list.c COMPONENT tcpip DEFINES _POSIX_C_SOURCE=200809L)
-set(core_lock "${CMAKE_CURRENT_BINARY_DIR}/core-lock.h")
-host_extract("${core_lock}" SOURCE "${tcpip}/ip/lwip_glue/corelock.c"
-    FUNCTIONS LiftThread RestoreThread LibTCPInitCore LibTCPLockCore LibTCPUnlockCore LibTCPCoreHeld
-    BLOCKS "#define LIFTED_INCREMENT" "static BOOLEAN CoreLifted;")
-add_executable(tcpip_core_lock core-lock.c "${core_lock}")
-target_include_directories(tcpip_core_lock PRIVATE "${CMAKE_CURRENT_BINARY_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../hostwdk/include")
-target_compile_features(tcpip_core_lock PRIVATE c_std_11)
-if(APPLE)
-    target_compile_definitions(tcpip_core_lock PRIVATE _XOPEN_SOURCE=600 _DARWIN_C_SOURCE)
-endif()
-add_test(NAME tcpip.core_lock COMMAND tcpip_core_lock)
+host_c_test(NAME tcpip.core_lock SOURCE t_core_lock.c COMPONENT ip)

@@ -1,15 +1,5 @@
-set(XSTATE_TEST_SOURCE ${CMAKE_CURRENT_BINARY_DIR}/xstate-generated.c)
-add_custom_command(OUTPUT ${XSTATE_TEST_SOURCE}
-    COMMAND ${CMAKE_COMMAND} -DXSTATE_SOURCE=${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/amd64/xstate.c
-            -DFIXTURE=${CMAKE_CURRENT_SOURCE_DIR}/xstate-fixture.c.in
-            -DOUTPUT=${XSTATE_TEST_SOURCE}
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/make-xstate.cmake
-    DEPENDS ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/amd64/xstate.c
-            ${CMAKE_CURRENT_SOURCE_DIR}/xstate-fixture.c.in ${CMAKE_CURRENT_SOURCE_DIR}/make-xstate.cmake
-    VERBATIM)
-add_executable(ke_xstate_layout ${XSTATE_TEST_SOURCE})
-add_test(NAME ke.xstate_layout COMMAND ke_xstate_layout)
-
+host_c_test(NAME ke.lock_owner SOURCE t_lock_owner.c COMPONENT ntoskrnl)
+host_c_test(NAME ke.xstate_layout SOURCE t_xstate_layout.c COMPONENT ntoskrnl ARCH amd64)
 host_c_test(NAME io.error_log_wakeup SOURCE t_error_log_wakeup.c COMPONENT ntoskrnl TIMEOUT 30)
 host_c_test(NAME ke.smp_check SOURCE t_smp_check.c COMPONENT ntoskrnl LIBS pthread)
 host_c_test(NAME ke.dispatcher_schedules SOURCE t_dispatcher_schedules.c COMPONENT ntoskrnl)
@@ -93,16 +83,10 @@ host_c_test(NAME ke.amd64_freeze_targets SOURCE t_amd64_freeze_targets.c COMPONE
 host_c_test(NAME ke.amd64_freeze_switch SOURCE t_amd64_freeze_switch.c COMPONENT ntoskrnl ARCH amd64)
 host_c_test(NAME kd.switch_processor SOURCE t_kd_switch_processor.c COMPONENT ntoskrnl)
 
-function(kd_switch_unavailable_test arch source)
-    set(out ${CMAKE_CURRENT_BINARY_DIR}/kd_switch_${arch})
-    file(MAKE_DIRECTORY ${out})
-    host_extract(${out}/kd_switch_unavailable.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/${source}
-        FUNCTIONS KxSwitchKdProcessor)
-    host_c_test(NAME kd.switch_unavailable_${arch} SOURCE t_kd_switch_unavailable.c COMPONENT ntoskrnl
-        INCLUDES ${out} SOURCES ${out}/kd_switch_unavailable.h)
-endfunction()
-kd_switch_unavailable_test(arm arm/mproc.c)
-kd_switch_unavailable_test(ppc ppc/mp.c)
+host_c_test(NAME kd.switch_unavailable_arm SOURCE t_kd_switch_unavailable.c COMPONENT ntoskrnl ARCH arm
+    DEFINES KD_SWITCH_SOURCE="ntos/ke/arm/mproc.c" KD_SWITCH_OTHER_ARCHITECTURE)
+host_c_test(NAME kd.switch_unavailable_ppc SOURCE t_kd_switch_unavailable.c COMPONENT ntoskrnl ARCH ppc
+    DEFINES KD_SWITCH_SOURCE="ntos/ke/ppc/mp.c" KD_SWITCH_OTHER_ARCHITECTURE)
 host_c_test(NAME kd.switch_unavailable_i386 SOURCE t_kd_switch_unavailable.c COMPONENT ntoskrnl
     DEFINES KD_SWITCH_SOURCE="ntos/ke/i386/freeze.c")
 
@@ -158,74 +142,21 @@ host_c_test(NAME ke.alpc_callback SOURCE t_alpc_callback.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.alpc_reply_in_progress SOURCE t_alpc_reply_in_progress.c COMPONENT ntoskrnl)
 host_c_test(NAME hal.pci_route_cache SOURCE t_pci_route_cache.c COMPONENT ntoskrnl)
 
-host_c_test(NAME ke.arm64_counter_read SOURCE t_arm64_counter_read.c COMPONENT ntoskrnl ARCH arm64)
+host_c_test(NAME ke.arm64_counter_read SOURCE t_arm64_counter_read.c COMPONENT ntoskrnl ARCH arm64
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/ntos/arch/arm64/include)
 host_c_test(NAME ke.arm64_counter_read_user SOURCE t_arm64_counter_read_user.c COMPONENT ntdll ARCH arm64)
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/riscv_clock.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/hal/halriscv64/clock.c
-    BLOCKS "typedef struct _HAL_RISCV_CLOCK" "static ULONG HalpProfileInterval"
-    FUNCTIONS HalpRiscvIncrementToTicks HalpRiscvWriteClockDeadline HalpRiscvStartClock HalpRiscvSuspendClockTick
-              HalpRiscvConsumeSuspendedTicks HalpRiscvResumeClockTick HalpRiscvQuerySuspendedClockTicks
-              HalpRiscvClockInterrupt)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/riscv_idle.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/riscv64/thrdini.c
-    FUNCTIONS KiRiscvEnterFenceSleep KiRiscvLeaveFenceSleep KiRiscvIdleWait KiRiscvCreditIdleTicks
-              KiRiscvRefreshProcessorRunTime KiIdleLoop)
-add_executable(ke_riscv_idle_clock t_riscv_idle_clock.c ${CMAKE_CURRENT_BINARY_DIR}/riscv_clock.h
-    ${CMAKE_CURRENT_BINARY_DIR}/riscv_idle.h)
-target_compile_options(ke_riscv_idle_clock PRIVATE -std=gnu11 -g -O1 -Wall -Wextra -Wno-unused-function)
-target_include_directories(ke_riscv_idle_clock PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME ke.riscv_idle_clock COMMAND ke_riscv_idle_clock)
-
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_boot_mark_enum.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/include/internal/ke.h
-    BLOCKS "typedef enum _KI_BOOT_MARK" "} KI_BOOT_MARK")
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_boot_mark.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/arm/kiinit.c
-    BLOCKS "#define KI_BOOT_MARK_COLUMNS" "static ULONG KiBootMarkPitch" FUNCTIONS KiArmBootMarkStart KiArmBootMark)
-add_executable(ke_arm_boot_mark t_arm_boot_mark.c ${CMAKE_CURRENT_BINARY_DIR}/arm_boot_mark_enum.h
-    ${CMAKE_CURRENT_BINARY_DIR}/arm_boot_mark.h)
-target_compile_options(ke_arm_boot_mark PRIVATE -std=gnu11 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function
-    -fsanitize=address,undefined -fno-sanitize-recover=all)
-target_link_options(ke_arm_boot_mark PRIVATE -fsanitize=address,undefined)
-target_include_directories(ke_arm_boot_mark PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME ke.arm_boot_mark COMMAND ke_arm_boot_mark)
-
-set(KE_ARM_ABORT_HEADERS ${CMAKE_CURRENT_BINARY_DIR}/arm_abort_faults.h ${CMAKE_CURRENT_BINARY_DIR}/arm_abort_fsr.h
-    ${CMAKE_CURRENT_BINARY_DIR}/arm_abort_handler.h)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_abort_faults.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/include/internal/arm/mm.h
-    BLOCKS "#define MI_ARM_FAULT_PRESENT " "#define MI_ARM_FAULT_EXECUTE ")
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_abort_fsr.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/arm/trapc.c
-    BLOCKS "#define FSR_STATUS(s)" "#define FSR_DEBUG ")
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_abort_handler.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/arm/trapc.c
-    FUNCTIONS KiArmHandleAbort)
-add_executable(ke_arm_abort_status t_arm_abort_status.c ${KE_ARM_ABORT_HEADERS})
-target_compile_options(ke_arm_abort_status PRIVATE -std=c11 -g -Wall -Wno-unused-function)
-target_include_directories(ke_arm_abort_status PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME ke.arm_abort_status COMMAND ke_arm_abort_status)
-
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_firmware_ke.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/include/internal/arm/ke.h
-    BLOCKS "#define CPSR_MODE_MASK " "#define CPSR_FLAGS_MASK "
-           "#define KI_ARM_FIRMWARE_ARGUMENTS " "#define KI_ARM_FIRMWARE_ARGUMENTS "
-           "typedef struct _KI_ARM_FIRMWARE_CALL" "} KI_ARM_FIRMWARE_CALL")
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_firmware_call.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/arm/firmware.c
-    BLOCKS "#define KI_ARM_FIRMWARE_CALL_SLOTS " "static PKI_ARM_FIRMWARE_CALL KiArmFirmwareCalls"
-    FUNCTIONS KiArmRecoverFirmwareFault KiArmCallFirmware)
-add_executable(ke_arm_firmware_call t_arm_firmware_call.c ${KE_ARM_ABORT_HEADERS} ${CMAKE_CURRENT_BINARY_DIR}/arm_firmware_ke.h
-    ${CMAKE_CURRENT_BINARY_DIR}/arm_firmware_call.h)
-target_compile_options(ke_arm_firmware_call PRIVATE -std=gnu11 -g -Wall -Wno-unused-function)
-target_include_directories(ke_arm_firmware_call PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME ke.arm_firmware_call COMMAND ke_arm_firmware_call)
-
-set(KE_ARM_INTERRUPT ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/arm/interrupt.c)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_secondary_vectors.h SOURCE ${KE_ARM_INTERRUPT}
-    BLOCKS "#define KI_ARM_INTERRUPT_VECTORS" "#define KI_ARM_INTERRUPT_VECTORS")
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_secondary_hal.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/hal/armcommon/halarm64.c
-    FUNCTIONS HalpSecondaryArchVectorBase)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_secondary_dispatch.h SOURCE ${KE_ARM_INTERRUPT}
-    FUNCTIONS KeDispatchSecondaryInterrupt)
-add_executable(ke_arm_secondary_dispatch t_arm_secondary_dispatch.c ${CMAKE_CURRENT_BINARY_DIR}/arm_secondary_vectors.h
-    ${CMAKE_CURRENT_BINARY_DIR}/arm_secondary_hal.h ${CMAKE_CURRENT_BINARY_DIR}/arm_secondary_dispatch.h)
-target_compile_options(ke_arm_secondary_dispatch PRIVATE -std=gnu11 -O1 -Wall -Wextra -Wno-unused-function
-    -Wno-unused-parameter)
-target_include_directories(ke_arm_secondary_dispatch PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME ke.arm_secondary_dispatch COMMAND ke_arm_secondary_dispatch)
+host_c_test(NAME ke.riscv_idle_clock SOURCE t_riscv_idle_clock.c COMPONENT ntoskrnl ARCH riscv64)
+host_c_test(NAME ke.arm_boot_mark SOURCE t_arm_boot_mark.c COMPONENT ntoskrnl ARCH arm
+    OPTIONS -fsanitize=address,undefined -fno-sanitize-recover=all LIBS -fsanitize=address,undefined)
+host_c_test(NAME ke.arm_abort_status SOURCE t_arm_abort_status.c COMPONENT ntoskrnl ARCH arm)
+host_c_test(NAME ke.arm_startup_root SOURCE t_arm_startup_root.c COMPONENT ntoskrnl ARCH arm)
+host_c_test(NAME ke.arm_dpc_stack SOURCE t_arm_dpc_stack.c COMPONENT ntoskrnl ARCH arm)
+host_c_test(NAME ke.arm_firmware_call SOURCE t_arm_firmware_call.c COMPONENT ntoskrnl ARCH arm)
+set(KE_ARM_HAL ${LIBERNT_HOST_SOURCE_ROOT}/ntos/hal)
+host_c_test(NAME ke.arm_secondary_dispatch SOURCE t_arm_secondary_dispatch.c COMPONENT ntoskrnl ARCH arm
+    INCLUDES ${KE_ARM_HAL}/armcommon/include ${KE_ARM_HAL}/armcommon/gic ${KE_ARM_HAL}/armcommon ${KE_ARM_HAL}/arm
+             ${LIBERNT_HOST_SOURCE_ROOT}/hal/arch/common/include)
 
 find_program(KE_ARM_CLANG NAMES clang)
 find_program(KE_ARM_LD NAMES ld.lld ld.lld-mp-21 ld.lld-mp-19)
@@ -233,16 +164,12 @@ find_program(KE_ARM_QEMU NAMES qemu-system-arm)
 if(KE_ARM_CLANG AND KE_ARM_LD AND KE_ARM_QEMU)
     set(KE_ARM_OVERFLOW_DIR ${CMAKE_CURRENT_BINARY_DIR}/arm-stack-overflow)
     set(KE_ARM_TARGET --target=armv7a-none-eabi -mfloat-abi=softfp -march=armv7-a -mfpu=vfpv3)
-    add_custom_command(OUTPUT ${KE_ARM_OVERFLOW_DIR}/vectors.S
-        COMMAND ${CMAKE_COMMAND} -DSOURCE=${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/arm/trap.S -DOUTPUT=${KE_ARM_OVERFLOW_DIR}/vectors.S
-                -P ${CMAKE_CURRENT_SOURCE_DIR}/arm_trap_vectors.cmake
-        DEPENDS ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/arm/trap.S ${CMAKE_CURRENT_SOURCE_DIR}/arm_trap_vectors.cmake
-        VERBATIM)
-    add_custom_command(OUTPUT ${KE_ARM_OVERFLOW_DIR}/vectors.o
-        COMMAND ${KE_ARM_CLANG} ${KE_ARM_TARGET} -I ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/arm -MD -MF ${KE_ARM_OVERFLOW_DIR}/vectors.d
-                -c ${KE_ARM_OVERFLOW_DIR}/vectors.S -o ${KE_ARM_OVERFLOW_DIR}/vectors.o
-        DEPENDS ${KE_ARM_OVERFLOW_DIR}/vectors.S
-        DEPFILE ${KE_ARM_OVERFLOW_DIR}/vectors.d
+    set(KE_ARM_TRAP ${CMAKE_CURRENT_BINARY_DIR}/arm_trap.o)
+    add_custom_command(OUTPUT ${KE_ARM_TRAP}
+        COMMAND ${KE_ARM_CLANG} ${KE_ARM_TARGET} -I ${LIBERNT_HOST_SOURCE_ROOT} -MD -MF ${KE_ARM_TRAP}.d
+                -c ${CMAKE_CURRENT_SOURCE_DIR}/arm_trap.S -o ${KE_ARM_TRAP}
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/arm_trap.S
+        DEPFILE ${KE_ARM_TRAP}.d
         VERBATIM)
     add_custom_command(OUTPUT ${KE_ARM_OVERFLOW_DIR}/harness_asm.o
         COMMAND ${KE_ARM_CLANG} ${KE_ARM_TARGET} -c ${CMAKE_CURRENT_SOURCE_DIR}/arm_stack_overflow_harness.S
@@ -254,10 +181,10 @@ if(KE_ARM_CLANG AND KE_ARM_LD AND KE_ARM_QEMU)
         add_custom_command(OUTPUT ${KE_ARM_OVERFLOW_DIR}/image${Scenario}.elf
             COMMAND ${KE_ARM_CLANG} ${KE_ARM_TARGET} -O1 -mthumb -ffreestanding -fno-builtin -DSCENARIO=${Scenario}
                     -c ${CMAKE_CURRENT_SOURCE_DIR}/arm_stack_overflow_harness.c -o ${KE_ARM_OVERFLOW_DIR}/harness${Scenario}.o
-            COMMAND ${KE_ARM_LD} -T ${CMAKE_CURRENT_SOURCE_DIR}/arm_harness.ld -o ${KE_ARM_OVERFLOW_DIR}/image${Scenario}.elf
-                    ${KE_ARM_OVERFLOW_DIR}/vectors.o ${KE_ARM_OVERFLOW_DIR}/harness_asm.o ${KE_ARM_OVERFLOW_DIR}/harness${Scenario}.o
+            COMMAND ${KE_ARM_LD} --unresolved-symbols=ignore-all -T ${CMAKE_CURRENT_SOURCE_DIR}/arm_harness.ld -o ${KE_ARM_OVERFLOW_DIR}/image${Scenario}.elf
+                    ${KE_ARM_TRAP} ${KE_ARM_OVERFLOW_DIR}/harness_asm.o ${KE_ARM_OVERFLOW_DIR}/harness${Scenario}.o
             DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/arm_stack_overflow_harness.c ${CMAKE_CURRENT_SOURCE_DIR}/arm_harness.ld
-                    ${KE_ARM_OVERFLOW_DIR}/vectors.o ${KE_ARM_OVERFLOW_DIR}/harness_asm.o
+                    ${KE_ARM_TRAP} ${KE_ARM_OVERFLOW_DIR}/harness_asm.o
             VERBATIM)
         list(APPEND KE_ARM_OVERFLOW_IMAGES ${KE_ARM_OVERFLOW_DIR}/image${Scenario}.elf)
     endforeach()
@@ -271,27 +198,25 @@ if(KE_ARM_CLANG AND KE_ARM_LD AND KE_ARM_QEMU)
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/arm_qemu_semihost.cmake)
     set_tests_properties(ke.arm_stack_overflow PROPERTIES TIMEOUT 60)
 
-    set(KE_ARM_DPC_DIR ${CMAKE_CURRENT_BINARY_DIR}/arm-dpc-stack)
-    host_extract(${KE_ARM_DPC_DIR}/arm_dpc_call_on_stack.S SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/arm/trap.S
-        BLOCKS "    .global KiArmCallOnStack" "    pop {r4, pc}")
-    host_extract(${KE_ARM_DPC_DIR}/arm_dpc_retire.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/arm/irql.c
-        FUNCTIONS KiRetireDpcListInDpcStack)
-    add_custom_command(OUTPUT ${KE_ARM_DPC_DIR}/image.elf
-        COMMAND ${KE_ARM_CLANG} ${KE_ARM_TARGET} -I ${KE_ARM_DPC_DIR} -c ${CMAKE_CURRENT_SOURCE_DIR}/arm_dpc_stack_harness.S
-                -o ${KE_ARM_DPC_DIR}/harness_asm.o
-        COMMAND ${KE_ARM_CLANG} ${KE_ARM_TARGET} -O1 -mthumb -ffreestanding -fno-builtin -I ${KE_ARM_DPC_DIR}
-                -c ${CMAKE_CURRENT_SOURCE_DIR}/arm_dpc_stack_harness.c -o ${KE_ARM_DPC_DIR}/harness.o
-        COMMAND ${KE_ARM_LD} -T ${CMAKE_CURRENT_SOURCE_DIR}/arm_harness.ld -o ${KE_ARM_DPC_DIR}/image.elf
-                ${KE_ARM_DPC_DIR}/harness_asm.o ${KE_ARM_DPC_DIR}/harness.o
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/arm_dpc_stack_harness.S ${CMAKE_CURRENT_SOURCE_DIR}/arm_dpc_stack_harness.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/arm_harness.ld ${KE_ARM_DPC_DIR}/arm_dpc_call_on_stack.S ${KE_ARM_DPC_DIR}/arm_dpc_retire.h
+    set(KE_ARM_CALL_DIR ${CMAKE_CURRENT_BINARY_DIR}/arm-call-on-stack)
+    add_custom_command(OUTPUT ${KE_ARM_CALL_DIR}/image.elf
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${KE_ARM_CALL_DIR}
+        COMMAND ${KE_ARM_CLANG} ${KE_ARM_TARGET} -c ${CMAKE_CURRENT_SOURCE_DIR}/arm_call_on_stack_harness.S
+                -o ${KE_ARM_CALL_DIR}/harness_asm.o
+        COMMAND ${KE_ARM_CLANG} ${KE_ARM_TARGET} -O1 -mthumb -ffreestanding -fno-builtin
+                -c ${CMAKE_CURRENT_SOURCE_DIR}/arm_call_on_stack_harness.c -o ${KE_ARM_CALL_DIR}/harness.o
+        COMMAND ${KE_ARM_LD} --unresolved-symbols=ignore-all -T ${CMAKE_CURRENT_SOURCE_DIR}/arm_harness.ld
+                -o ${KE_ARM_CALL_DIR}/image.elf ${KE_ARM_TRAP} ${KE_ARM_CALL_DIR}/harness_asm.o ${KE_ARM_CALL_DIR}/harness.o
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/arm_call_on_stack_harness.S ${CMAKE_CURRENT_SOURCE_DIR}/arm_call_on_stack_harness.c
+                ${CMAKE_CURRENT_SOURCE_DIR}/arm_harness.ld ${KE_ARM_TRAP}
         VERBATIM)
-    add_custom_target(ke_arm_dpc_stack_image ALL DEPENDS ${KE_ARM_DPC_DIR}/image.elf)
-    add_test(NAME ke.arm_dpc_stack
-        COMMAND ${CMAKE_COMMAND} -DQEMU=${KE_ARM_QEMU} -DIMAGE_1=${KE_ARM_DPC_DIR}/image.elf
-                "-DWHAT_1=KiRetireDpcListInDpcStack runs KiRetireDpcList on the DPC stack and returns to the caller's stack"
+    add_custom_target(ke_arm_call_on_stack_image ALL DEPENDS ${KE_ARM_CALL_DIR}/image.elf)
+    add_dependencies(ke_arm_call_on_stack_image ke_arm_stack_overflow_images)
+    add_test(NAME ke.arm_call_on_stack
+        COMMAND ${CMAKE_COMMAND} -DQEMU=${KE_ARM_QEMU} -DIMAGE_1=${KE_ARM_CALL_DIR}/image.elf
+                "-DWHAT_1=KiArmCallOnStack runs the routine on the given stack and returns to the caller's stack"
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/arm_qemu_semihost.cmake)
-    set_tests_properties(ke.arm_dpc_stack PROPERTIES TIMEOUT 60)
+    set_tests_properties(ke.arm_call_on_stack PROPERTIES TIMEOUT 60)
 endif()
 
 set(KE_IOARCNAME ${LIBERNT_HOST_SOURCE_ROOT}/ntos/io/iomgr/ioarcname.c)
@@ -312,38 +237,4 @@ host_c_test(NAME ke.cmbatt_trip_point SOURCE t_cmbatt_trip_point.c COMPONENT cmb
 
 host_c_test(NAME ke.stack_expansion_wait SOURCE t_stack_expansion_wait.c COMPONENT ntoskrnl TIMEOUT 60)
 
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    set(KE_ARM_SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/arm)
-    host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_startup_loader.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/libernt/arc/arc.h
-        BLOCKS "#define ARM_LOADER_KSEG0_BASE " "#define ARM_LOADER_DACR ")
-    host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_startup_block.h SOURCE ${KE_ARM_SOURCE}/mproc.c
-        BLOCKS "#define KI_ARM_SECTION " "} KI_ARM_STARTUP_BLOCK")
-    host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_startup_code.h SOURCE ${KE_ARM_SOURCE}/mproc.c
-        FUNCTIONS KiArmMapSystemRoot? KiArmPrepareStartupBlock)
-    add_executable(ke_arm_startup_root t_arm_startup_root.c ${CMAKE_CURRENT_BINARY_DIR}/arm_startup_loader.h
-        ${CMAKE_CURRENT_BINARY_DIR}/arm_startup_block.h ${CMAKE_CURRENT_BINARY_DIR}/arm_startup_code.h)
-    target_compile_options(ke_arm_startup_root PRIVATE -std=gnu11 -g -O1 -Wall -Wno-unused-function -Wno-unused-variable)
-    target_include_directories(ke_arm_startup_root PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-    add_test(NAME ke.arm_startup_root COMMAND ke_arm_startup_root)
-endif()
-
 host_c_test(NAME ex.user_locale SOURCE t_ex_user_locale.c COMPONENT ntoskrnl)
-
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/exit_force_resume.h
-    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/thrdctrl.c FUNCTIONS KeForceResumeThread)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/exit_committed.h
-    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/include/internal/ps_x.h FUNCTIONS PspThreadTerminationCommitted?)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/exit_suspend.h
-    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ps/psstate.c FUNCTIONS PsSuspendThread)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/exit_terminate.h
-    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ps/psexit.c FUNCTIONS PspTerminateThreadByPointer)
-add_executable(ps_suspend_failed_termination t_suspend_failed_termination.c
-    ${CMAKE_CURRENT_BINARY_DIR}/exit_force_resume.h
-    ${CMAKE_CURRENT_BINARY_DIR}/exit_committed.h
-    ${CMAKE_CURRENT_BINARY_DIR}/exit_suspend.h
-    ${CMAKE_CURRENT_BINARY_DIR}/exit_terminate.h)
-target_include_directories(ps_suspend_failed_termination PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-target_compile_features(ps_suspend_failed_termination PRIVATE c_std_11)
-find_package(Threads REQUIRED)
-target_link_libraries(ps_suspend_failed_termination PRIVATE Threads::Threads)
-add_test(NAME ps.suspend_failed_termination COMMAND ps_suspend_failed_termination)

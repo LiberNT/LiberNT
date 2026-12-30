@@ -24,6 +24,7 @@
 #define __writecr4 HostIntrinsic__writecr4
 #define __cpuid HostIntrinsic__cpuid
 #define __cpuidex HostIntrinsic__cpuidex
+#define _xsetbv HostIntrinsic_xsetbv
 #define __invlpg HostIntrinsic__invlpg
 #define __wbinvd HostIntrinsic__wbinvd
 #define __readdr HostIntrinsic__readdr

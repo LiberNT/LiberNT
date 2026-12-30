@@ -17,6 +17,13 @@ else()
 endif()
 set(HOSTWDK_amd64_DEFINES _M_AMD64 _M_X64 _AMD64_)
 set(HOSTWDK_arm64_DEFINES _M_ARM64 _ARM64_)
+# The architectures no host has. Their sources tell them by the names of the Microsoft compiler: with the names of the
+# host's own compiler, __arm__ for one, the headers of the host C library would lay out their types for that processor.
+set(HOSTWDK_OTHER_ARCHS riscv64 arm ppc)
+set(HOSTWDK_riscv64_DEFINES _M_RISCV64=100 _RISCV64_)
+set(HOSTWDK_arm_DEFINES _M_ARM=7 _M_ARMT=7 _M_THUMB=7 _ARM_)
+set(HOSTWDK_ppc_DEFINES _M_PPC=100 _PPC_)
+set(HOSTWDK_32BIT_ARCHS arm ppc)
 set(LIBERNT_BINARY_DIR "" CACHE PATH "Target build directory, for the headers it generates")
 set(HOSTWDK_TARGET_NTDDI "0x0A000010" CACHE STRING "NTDDI_VERSION of the target build")
 include(${HOSTWDK_DIR}/components.cmake)
@@ -61,7 +68,8 @@ set(HOSTWDK_MIRROR ${CMAKE_BINARY_DIR}/hostwdk-mirror)
 set(MirrorInputs "")
 foreach(Dir ${Build}/sdk/include/psdk ${Build}/sdk/include/ddk ${Build}/sdk/include/xdk ${Build}/sdk/include/libernt
             ${Root}/sdk/include/psdk ${Root}/sdk/include/ddk ${Root}/sdk/include/ndk ${Root}/sdk/include/libernt
-            ${Root}/ntos/include/internal/arm64)
+            ${Root}/ntos/include/internal/arm64 ${Root}/ntos/include/internal/arm ${Root}/ntos/include/internal/riscv64
+            ${Root}/ntos/include/internal/powerpc)
     file(GLOB_RECURSE Headers CONFIGURE_DEPENDS "${Dir}/*.h")
     list(APPEND MirrorInputs ${Headers})
 endforeach()
@@ -71,8 +79,12 @@ if(APPLE)
     set(HOSTWDK_SHARED_USER_DATA "((ULONG_PTR)HostSharedUserPage)")
 endif()
 set(HOSTWDK_NO_X86 OFF)
+set(HOSTWDK_NO_ARM64 OFF)
 if(NOT HOSTWDK_ARCH STREQUAL amd64)
     set(HOSTWDK_NO_X86 ON)
+endif()
+if(NOT HOSTWDK_ARCH STREQUAL arm64)
+    set(HOSTWDK_NO_ARM64 ON)
 endif()
 string(SHA256 MirrorKey "${MirrorInputs}${HOSTWDK_SHARED_USER_DATA}")
 foreach(Header IN LISTS MirrorInputs ITEMS ${HOSTWDK_DIR}/lp64mirror.cmake)
@@ -89,7 +101,7 @@ if(NOT OldKey STREQUAL MirrorKey)
     message(STATUS "hostwdk: mirroring the headers that use long")
     execute_process(COMMAND ${CMAKE_COMMAND}
         "-DDIRS=${Build}/sdk/include/psdk;${Build}/sdk/include/ddk;${Build}/sdk/include/xdk;${Build}/sdk/include/libernt;${Root}/sdk/include/psdk;${Root}/sdk/include/ddk;${Root}/sdk/include/ndk;${Root}/sdk/include/libernt;${Root}/sdk/include/libernt/libs"
-        -DOUT=${HOSTWDK_MIRROR} -DKERNEL_DIR=${Root}/ntos/include "-DSHARED_USER_DATA=${HOSTWDK_SHARED_USER_DATA}" -DNO_X86=${HOSTWDK_NO_X86} -P ${HOSTWDK_DIR}/lp64mirror.cmake
+        -DOUT=${HOSTWDK_MIRROR} -DKERNEL_DIR=${Root}/ntos/include "-DSHARED_USER_DATA=${HOSTWDK_SHARED_USER_DATA}" -DNO_X86=${HOSTWDK_NO_X86} -DNO_ARM64=${HOSTWDK_NO_ARM64} -P ${HOSTWDK_DIR}/lp64mirror.cmake
         RESULT_VARIABLE Result)
     if(Result)
         message(FATAL_ERROR "hostwdk: mirroring the headers failed")
@@ -100,7 +112,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${HOSTWDK_DIR}/lp
 # Sources also include mirrored headers by their SDK directory, as <psdk/winnt.h> or <ndk/rtlfuncs.h>
 foreach(Dir ${Build}/sdk/include/psdk ${Root}/sdk/include/psdk ${Root}/sdk/include/ndk ${Root}/sdk/include/libernt)
     get_filename_component(Sub ${Dir} NAME)
-    file(GLOB Headers RELATIVE ${Dir} ${Dir}/*.h ${Dir}/arm64/*.h)
+    file(GLOB Headers RELATIVE ${Dir} ${Dir}/*.h ${Dir}/arm64/*.h ${Dir}/arm/*.h ${Dir}/riscv64/*.h ${Dir}/ppc/*.h)
     foreach(Header IN LISTS Headers)
         if(EXISTS ${HOSTWDK_MIRROR}/${Header} AND NOT EXISTS ${HOSTWDK_MIRROR}/${Sub}/${Header})
             string(REGEX REPLACE "[^/]+$" "" Up "${Header}")
@@ -125,12 +137,22 @@ function(hostwdk_flags TARGET)
     foreach(Dir IN LISTS HOSTWDK_HEADER_DIRS)
         list(APPEND After "SHELL:-idirafter ${Dir}")
     endforeach()
-    target_include_directories(${TARGET} BEFORE PRIVATE ${HOSTWDK_DIR}/include ${HOSTWDK_DIR}/${ARCH} ${HOSTWDK_MIRROR})
-    target_compile_definitions(${TARGET} PRIVATE __LIBERNT__ ${HOSTWDK_${ARCH}_DEFINES} _WIN64 DBG=1 NTDDI_VERSION=${HOSTWDK_TARGET_NTDDI})
+    set(ArchDirs ${HOSTWDK_DIR}/${ARCH})
+    set(Width _WIN64)
+    if(ARCH IN_LIST HOSTWDK_OTHER_ARCHS)
+        list(APPEND ArchDirs ${HOSTWDK_DIR}/other)
+    endif()
+    if(ARCH IN_LIST HOSTWDK_32BIT_ARCHS)
+        # The pointers stay those of the host, and the types as wide as a pointer with them
+        list(APPEND ArchDirs ${HOSTWDK_DIR}/other/32bit)
+        set(Width HOST_32BIT_SOURCE)
+    endif()
+    target_include_directories(${TARGET} BEFORE PRIVATE ${HOSTWDK_DIR}/include ${ArchDirs} ${HOSTWDK_MIRROR})
+    target_compile_definitions(${TARGET} PRIVATE __LIBERNT__ ${HOSTWDK_${ARCH}_DEFINES} ${Width} DBG=1 NTDDI_VERSION=${HOSTWDK_TARGET_NTDDI})
     # -O0: a guarded block returns through sigsetjmp, so every local its handler reads must live in memory
     if(HOSTWDK_ARCH STREQUAL amd64)
-        target_compile_options(${TARGET} PRIVATE -mcx16)
-    elseif(ARCH STREQUAL amd64)
+        target_compile_options(${TARGET} PRIVATE -mcx16 -mxsave -mxsaves -mxsaveopt)
+    elseif(NOT ARCH STREQUAL arm64)
         # NDK headers also tell ARM64 by the compiler's own name for it
         target_compile_options(${TARGET} PRIVATE -U__aarch64__)
     endif()
@@ -144,22 +166,34 @@ function(hostwdk_flags TARGET)
         -fshort-wchar -fms-extensions -fno-strict-aliasing -g -O0
         -Wall -Wno-unused-function -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unknown-pragmas
         -Wno-missing-braces -Wno-multichar -Wno-pragma-pack -Wno-attributes -Wno-unused-value
-        $<$<COMPILE_LANGUAGE:C>:-Werror=implicit-function-declaration> $<$<COMPILE_LANGUAGE:C>:-Werror=incompatible-pointer-types> $<$<COMPILE_LANGUAGE:C>:-Werror=int-conversion>
+        $<$<COMPILE_LANGUAGE:C>:-Werror=implicit-function-declaration> $<$<COMPILE_LANGUAGE:C>:-Werror=int-conversion>
         "SHELL:-include ${HOSTWDK_DIR}/include/hostprelude.h" "SHELL:-iquote ${Root}" ${After})
+    # A 32-bit source may take a ULONG for a ULONG_PTR, the same type there but not here: a warning, as such a store is wider
+    if(NOT ARCH IN_LIST HOSTWDK_32BIT_ARCHS)
+        target_compile_options(${TARGET} PRIVATE $<$<COMPILE_LANGUAGE:C>:-Werror=incompatible-pointer-types>)
+    else()
+        target_compile_options(${TARGET} PRIVATE $<$<COMPILE_LANGUAGE:C>:-Wno-error=incompatible-pointer-types>)
+    endif()
 endfunction()
 
-foreach(Arch amd64 arm64)
-    add_library(hostwdk_rt_${Arch} OBJECT EXCLUDE_FROM_ALL ${HOSTWDK_DIR}/hostrt.c ${HOSTWDK_DIR}/${Arch}/hostarch.c)
+foreach(Arch amd64 arm64 ${HOSTWDK_OTHER_ARCHS})
+    set(ArchSource ${HOSTWDK_DIR}/${Arch}/hostarch.c)
+    if(Arch IN_LIST HOSTWDK_OTHER_ARCHS)
+        set(ArchSource ${HOSTWDK_DIR}/other/hostarch.c)
+    endif()
+    add_library(hostwdk_rt_${Arch} OBJECT EXCLUDE_FROM_ALL ${HOSTWDK_DIR}/hostrt.c ${ArchSource})
     hostwdk_flags(hostwdk_rt_${Arch} ${Arch})
 endforeach()
 
 # host_c_test(NAME <test name> SOURCE <test.c> [COMPONENT <target>] [INCLUDES <dirs>] [DEFINES <defs>] [OPTIONS <flags>] [LIBS <libs>]
-#             [SOURCES <more .c>] [TIMEOUT <seconds>] [ARCH amd64] [CASES <names>])
+#             [SOURCES <more .c>] [TIMEOUT <seconds>] [ARCH amd64|arm64|riscv64|arm|ppc] [CASES <names>])
 # The test #includes the source it checks; routines it only references resolve to nothing and fault if called.
 # COMPONENT builds it with the include directories, definitions and precompiled headers of that target of the main build
 # (components.cmake).
 # ARCH is for a source of one architecture: the test sees the definitions and layouts of that architecture on every host,
-# and the processor of hostwdk/<arch>.
+# and the processor of hostwdk/<arch>. A source of an architecture no host has goes between <hostasmsource.h> and
+# <hostasmsourceend.h>, which hand its asm statements to HostInstruction; a test replaces the routines of
+# hostwdk/other/hostarch.c it wants to watch. The pointers of a 32-bit one stay as wide as those of the host.
 # CASES registers one test per name, <test name>.<case>, which runs the program with that argument.
 function(host_c_test)
     cmake_parse_arguments(T "" "NAME;SOURCE;TIMEOUT;COMPONENT;ARCH" "INCLUDES;DEFINES;OPTIONS;LIBS;SOURCES;CASES" ${ARGN})
@@ -213,7 +247,7 @@ function(host_c_test)
     if(T_INCLUDES)
         target_include_directories(${Target} BEFORE PRIVATE ${T_INCLUDES})
     endif()
-    if(T_ARCH STREQUAL arm64)
+    if(NOT T_ARCH STREQUAL amd64)
         target_include_directories(${Target} BEFORE PRIVATE ${HOSTWDK_MIRROR}/kernel)
     endif()
     target_compile_definitions(${Target} PRIVATE ${T_DEFINES})

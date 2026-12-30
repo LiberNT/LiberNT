@@ -23,6 +23,7 @@ VOID HostSetSystemTime(ULONG64 Time);
 extern LONG HostPoolFailAfter;
 extern ULONG HostPoolAllocations, HostPoolFrees, HostCompletedIrps, HostWaitCalls, HostDelayCalls;
 extern LONG HostObjectReferences;
+extern ULONG HostPoolLastType;
 
 __attribute__((noreturn)) VOID HostFail(PCSTR Format, ...);
 VOID HostRunDpc(PRKDPC Dpc);

@@ -40,7 +40,10 @@ PEPROCESS PsInitialSystemProcess WEAK;
 ULONG HostWaitCalls, HostDelayCalls;
 
 /* The processor block of the calling host thread, as the architecture lays it out, and the thread it names */
-static _Thread_local ULONG64 HostPcr[0x2000];
+/* It starts on a page, as the kernel allocates it: the ARMv7 one shares its register with other bits */
+#define HOST_PCR_SIZE 0x10000
+static _Thread_local UCHAR HostPcrPages[HOST_PCR_SIZE + PAGE_SIZE];
+#define HostPcr ((PUCHAR)(((ULONG_PTR)HostPcrPages + PAGE_SIZE - 1) & ~(ULONG_PTR)(PAGE_SIZE - 1)))
 static _Thread_local ULONG64 HostThreadObject[0x400];
 static _Thread_local BOOLEAN HostPcrReady;
 static _Thread_local PUCHAR HostBoundPcr;
@@ -55,11 +58,11 @@ PUCHAR HostProcessorBlock(ULONG Offset)
     if (!HostPcrReady)
     {
         HostPcrReady = TRUE;
-        HostArchInitializeProcessorBlock((PUCHAR)HostPcr, HostThreadObject);
+        HostArchInitializeProcessorBlock(HostPcr, HostThreadObject);
     }
-    if (Offset >= sizeof(HostPcr))
+    if (Offset >= HOST_PCR_SIZE)
         HostFail("offset %#x is outside the host processor block", Offset);
-    return (PUCHAR)HostPcr + Offset;
+    return HostPcr + Offset;
 }
 
 /* The shared user data page is where the headers say, for kernel and user code alike */
@@ -287,7 +290,9 @@ __attribute__((constructor)) static VOID HostSehInstall(VOID)
 /* Every host address is a user address, the stack included: the user range ends where the host's 47-bit one does */
 WEAK PVOID MmHighestUserAddress = (PVOID)(ULONG_PTR)0x7FFFFFFFFFFFULL;
 WEAK PVOID MmSystemRangeStart = (PVOID)(ULONG_PTR)0x800000000000ULL;
+#ifndef _M_ARM
 WEAK ULONG64 MmUserProbeAddress = 0x7FFFFFFFF000ULL;
+#endif
 
 /* A probe checks alignment and wrap-around */
 WEAK VOID NTAPI ProbeForRead(const VOID *Address, SIZE_T Length, ULONG Alignment)
@@ -561,6 +566,7 @@ WEAK BOOLEAN ExTryToAcquireFastMutex(PFAST_MUTEX Mutex) { KIRQL Old; if (!(__ato
 /* Pool: the C heap; HostPoolFailAfter makes the n-th later allocation fail */
 LONG HostPoolFailAfter = -1;
 ULONG HostPoolAllocations, HostPoolFrees;
+ULONG HostPoolLastType;
 static BOOLEAN HostPoolFails(VOID)
 {
     if (HostPoolFailAfter < 0)
@@ -576,8 +582,8 @@ static BOOLEAN HostPoolFails(VOID)
 WEAK PVOID ExAllocatePoolWithTag(POOL_TYPE PoolType, SIZE_T NumberOfBytes, ULONG Tag)
 {
     PVOID Block;
-    (void)PoolType;
     (void)Tag;
+    HostPoolLastType = PoolType;
     if (HostPoolFails())
         return NULL;
     Block = malloc(NumberOfBytes ? NumberOfBytes : 1);
@@ -730,27 +736,35 @@ WEAK PSINGLE_LIST_ENTRY ExInterlockedPopEntryList(PSINGLE_LIST_ENTRY ListHead, P
     KeReleaseSpinLock(Lock, Old);
     return Entry;
 }
+/* The first entry and the depth of a list header, which 32-bit headers lay out in their own way */
+#ifdef _WIN64
+#define HOST_SLIST_FIRST(ListHead) (*(PSLIST_ENTRY *)&(ListHead)->Region)
+#define HOST_SLIST_DEPTH(ListHead) (ListHead)->Alignment
+#else
+#define HOST_SLIST_FIRST(ListHead) (*(PSLIST_ENTRY *)&(ListHead)->Next)
+#define HOST_SLIST_DEPTH(ListHead) (ListHead)->Depth
+#endif
 WEAK PSLIST_ENTRY ExpInterlockedPushEntrySList(PSLIST_HEADER ListHead, PSLIST_ENTRY Entry)
 {
-    PSLIST_ENTRY First = (PSLIST_ENTRY)(ULONG_PTR)ListHead->Region;
+    PSLIST_ENTRY First = HOST_SLIST_FIRST(ListHead);
     Entry->Next = First;
-    ListHead->Region = (ULONGLONG)(ULONG_PTR)Entry;
-    ListHead->Alignment++;
+    HOST_SLIST_FIRST(ListHead) = Entry;
+    HOST_SLIST_DEPTH(ListHead)++;
     return First;
 }
 WEAK PSLIST_ENTRY ExpInterlockedPopEntrySList(PSLIST_HEADER ListHead)
 {
-    PSLIST_ENTRY First = (PSLIST_ENTRY)(ULONG_PTR)ListHead->Region;
+    PSLIST_ENTRY First = HOST_SLIST_FIRST(ListHead);
     if (First)
     {
-        ListHead->Region = (ULONGLONG)(ULONG_PTR)First->Next;
-        ListHead->Alignment--;
+        HOST_SLIST_FIRST(ListHead) = First->Next;
+        HOST_SLIST_DEPTH(ListHead)--;
     }
     return First;
 }
-WEAK PSLIST_ENTRY ExpInterlockedFlushSList(PSLIST_HEADER ListHead) { PSLIST_ENTRY First = (PSLIST_ENTRY)(ULONG_PTR)ListHead->Region; ListHead->Region = 0; ListHead->Alignment = 0; return First; }
-WEAK USHORT ExQueryDepthSList(PSLIST_HEADER ListHead) { return (USHORT)ListHead->Alignment; }
-WEAK VOID NTAPI RtlInitializeSListHead(PSLIST_HEADER ListHead) { ListHead->Alignment = 0; ListHead->Region = 0; }
+WEAK PSLIST_ENTRY ExpInterlockedFlushSList(PSLIST_HEADER ListHead) { PSLIST_ENTRY First = HOST_SLIST_FIRST(ListHead); HOST_SLIST_FIRST(ListHead) = NULL; HOST_SLIST_DEPTH(ListHead) = 0; return First; }
+WEAK USHORT ExQueryDepthSList(PSLIST_HEADER ListHead) { return (USHORT)HOST_SLIST_DEPTH(ListHead); }
+WEAK VOID NTAPI RtlInitializeSListHead(PSLIST_HEADER ListHead) { HOST_SLIST_DEPTH(ListHead) = 0; HOST_SLIST_FIRST(ListHead) = NULL; }
 #if defined(_WIN64) && !defined(_NTSYSTEM_) && (defined(_NTDRIVER_) || defined(_NTDDK_) || defined(_NTIFS_) || defined(_NTHAL_) || !defined(_NTOSP_))
 /* Outside the kernel image the 64-bit headers import this routine instead of expanding it */
 WEAK VOID InitializeSListHead(PSLIST_HEADER ListHead) { RtlInitializeSListHead(ListHead); }

@@ -42,6 +42,7 @@ WEAK VOID __halt(VOID) { HostFail("halt"); }
 WEAK ULONG64 __readmsr(ULONG Register) { HostFail("rdmsr %#x", Register); return 0; }
 WEAK VOID __writemsr(ULONG Register, ULONG64 Value) { (void)Value; HostFail("wrmsr %#x", Register); }
 WEAK VOID __cpuidex(int CpuInfo[4], int Function, int SubFunction) { HOST_CPUID(CpuInfo, Function, SubFunction); }
+WEAK VOID _xsetbv(ULONG Register, ULONG64 Value) { (void)Register; (void)Value; }
 WEAK VOID __cpuid(int CpuInfo[4], int Function) { __cpuidex(CpuInfo, Function, 0); }
 WEAK VOID __invlpg(PVOID Address) { (void)Address; }
 WEAK VOID __wbinvd(VOID) { }
