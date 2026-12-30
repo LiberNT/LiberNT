@@ -215,8 +215,7 @@ PspCaptureAttributes(
         return STATUS_INVALID_PARAMETER;
 
     Count = (ULONG)(TotalLength / sizeof(PS_ATTRIBUTE));
-    if (Count > PSP_MAX_ATTRIBUTES) return STATUS_INVALID_PARAMETER;
-    if (Count == 0) return STATUS_SUCCESS;
+    if (Count == 0 || Count > PSP_MAX_ATTRIBUTES) return STATUS_INVALID_PARAMETER;
 
     if (PreviousMode != KernelMode)
     {
@@ -536,30 +535,54 @@ PspCaptureAttributes(
     return STATUS_SUCCESS;
 }
 
+/*
+ * Works out where a new thread is to run. The mask stays empty when the caller
+ * named no processors, and the thread then runs wherever its process runs.
+ */
 NTSTATUS
 NTAPI
 PspCheckThreadAttributes(
     _In_ PEPROCESS Process,
-    _In_ const PSP_CREATE_ATTRIBUTES *Attributes)
+    _In_ const PSP_CREATE_ATTRIBUTES *Attributes,
+    _Out_ PGROUP_AFFINITY Affinity)
 {
     PROCESSOR_NUMBER Ideal = Attributes->IdealProcessor;
+    KAFFINITY Allowed;
 
     PAGED_CODE();
 
+    RtlZeroMemory(Affinity, sizeof(*Affinity));
+    if (!Attributes->HasGroupAffinity && !Attributes->HasIdealProcessor) return STATUS_SUCCESS;
+
+    if (Attributes->HasIdealProcessor)
+    {
+        if (KeGetProcessorIndexFromNumber(&Ideal) == INVALID_PROCESSOR_INDEX) return STATUS_INVALID_PARAMETER;
+
+        Affinity->Group = Ideal.Group;
+        Affinity->Mask = KeQueryGroupAffinity(Ideal.Group);
+    }
+
     if (Attributes->HasGroupAffinity)
     {
-        if (Attributes->GroupAffinity.Group >= KeQueryActiveGroupCount()) return STATUS_INVALID_PARAMETER;
-
-        if ((Attributes->GroupAffinity.Mask & KeQueryGroupAffinity(Attributes->GroupAffinity.Group)) == 0 ||
-            (Attributes->GroupAffinity.Mask &
-             ~KeQueryGroupAffinityProcess(&Process->Pcb, Attributes->GroupAffinity.Group)) != 0)
+        *Affinity = Attributes->GroupAffinity;
+        if (Affinity->Group >= KeQueryActiveGroupCount() ||
+            (Affinity->Reserved[0] | Affinity->Reserved[1] | Affinity->Reserved[2]) != 0 ||
+            (Affinity->Mask & ~KeQueryGroupAffinity(Affinity->Group)) != 0)
         {
             return STATUS_INVALID_PARAMETER;
         }
+
+        if (Attributes->HasIdealProcessor &&
+            (Ideal.Group != Affinity->Group ||
+             (Affinity->Mask != 0 && (Affinity->Mask & ((KAFFINITY)1 << Ideal.Number)) == 0)))
+        {
+            return STATUS_INVALID_PARAMETER_MIX;
+        }
     }
 
-    if (Attributes->HasIdealProcessor && KeGetProcessorIndexFromNumber(&Ideal) == INVALID_PROCESSOR_INDEX)
-        return STATUS_INVALID_PARAMETER;
+    Allowed = PspQueryJobGroupAffinity(Process, Affinity->Group);
+    if (Affinity->Mask == 0) Affinity->Mask = Allowed;
+    if (Affinity->Mask == 0 || (Affinity->Mask & ~Allowed) != 0) return STATUS_UNSUCCESSFUL;
 
     return STATUS_SUCCESS;
 }
@@ -575,10 +598,12 @@ PspApplyThreadAttributes(
     _In_ PETHREAD Thread,
     _In_ const PSP_CREATE_ATTRIBUTES *Attributes)
 {
+    GROUP_AFFINITY Affinity;
+
     PAGED_CODE();
 
-    if (Attributes->HasGroupAffinity && NT_SUCCESS(PspCheckThreadAttributes(THREAD_TO_PROCESS(Thread), Attributes)))
-        KeSetGroupAffinityThread(&Thread->Tcb, Attributes->GroupAffinity.Group, Attributes->GroupAffinity.Mask);
+    if (NT_SUCCESS(PspCheckThreadAttributes(THREAD_TO_PROCESS(Thread), Attributes, &Affinity)) && Affinity.Mask != 0)
+        KeSetGroupAffinityThread(&Thread->Tcb, Affinity.Group, Affinity.Mask);
 
     if (Attributes->HasIdealProcessor)
     {

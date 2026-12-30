@@ -141,7 +141,14 @@ NTSTATUS
 NTAPI
 PspCheckThreadAttributes(
     _In_ PEPROCESS Process,
-    _In_ const PSP_CREATE_ATTRIBUTES *Attributes);
+    _In_ const PSP_CREATE_ATTRIBUTES *Attributes,
+    _Out_ PGROUP_AFFINITY Affinity);
+
+KAFFINITY
+NTAPI
+PspQueryJobGroupAffinity(
+    _In_ PEPROCESS Process,
+    _In_ USHORT Group);
 
 VOID
 NTAPI

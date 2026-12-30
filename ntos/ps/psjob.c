@@ -915,6 +915,34 @@ PsReturnJobCommitment(
     KeLeaveCriticalRegion();
 }
 
+/* The processors of a group that every job of the process allows. A job limits group 0 and closes all others. */
+KAFFINITY
+NTAPI
+PspQueryJobGroupAffinity(
+    _In_ PEPROCESS Process,
+    _In_ USHORT Group)
+{
+    KAFFINITY Affinity = KeQueryGroupAffinity(Group);
+    PEJOB Job;
+
+    PAGED_CODE();
+
+    KeEnterCriticalRegion();
+    ExAcquireResourceSharedLite(&PspJobListLock, TRUE);
+
+    for (Job = Process->Job; Job != NULL; Job = Job->ParentJob)
+    {
+        ExAcquireResourceSharedLite(&Job->JobLock, TRUE);
+        if ((Job->LimitFlags & JOB_OBJECT_LIMIT_AFFINITY) != 0)
+            Affinity &= Group == 0 ? Job->Affinity.Bitmap[0] : 0;
+        ExReleaseResourceLite(&Job->JobLock);
+    }
+
+    ExReleaseResourceLite(&PspJobListLock);
+    KeLeaveCriticalRegion();
+    return Affinity;
+}
+
 PEJOB
 NTAPI
 PsGetProcessJob(
