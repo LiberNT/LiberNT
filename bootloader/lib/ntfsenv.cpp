@@ -119,8 +119,9 @@ NtfsQuerySystemTime(_Out_ PULONGLONG NtfsTime)
     TIME_FIELDS Fields;
     LARGE_INTEGER Time;
 
+    /* Firmware without a clock, such as U-Boot on a board with no RTC driver, fails GetTime */
     if (!FwGetTime(&Fields) || !RtlTimeFieldsToTime(&Fields, &Time))
-        return STATUS_UNSUCCESSFUL;
+        Time.QuadPart = 0;
 
     *NtfsTime = (ULONGLONG)Time.QuadPart;
     return STATUS_SUCCESS;

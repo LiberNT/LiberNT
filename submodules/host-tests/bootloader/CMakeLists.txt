@@ -26,6 +26,16 @@ if(NOT CMAKE_HOST_WIN32)
     add_test(NAME bootloader.ntfs_hostile COMMAND bootloader_ntfs_hostile)
     set_tests_properties(bootloader.ntfs_hostile PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
 
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/ntfs_no_clock.h SOURCE ${BOOTLOADER_TEST_ROOT}/bootloader/lib/ntfsenv.cpp
+        FUNCTIONS NtfsQuerySystemTime)
+    add_executable(bootloader_ntfs_no_clock t_ntfs_no_clock.c ${CMAKE_CURRENT_BINARY_DIR}/ntfs_no_clock.h)
+    target_compile_features(bootloader_ntfs_no_clock PRIVATE c_std_11)
+    target_compile_options(bootloader_ntfs_no_clock PRIVATE -g -O1 -Wall -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(bootloader_ntfs_no_clock PRIVATE -fsanitize=address,undefined)
+    target_include_directories(bootloader_ntfs_no_clock PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    add_test(NAME bootloader.ntfs_no_clock COMMAND bootloader_ntfs_no_clock)
+    set_tests_properties(bootloader.ntfs_no_clock PROPERTIES TIMEOUT 30)
+
     add_executable(bootloader_bios_disk_chs t_bios_disk_chs.c)
     target_compile_features(bootloader_bios_disk_chs PRIVATE c_std_11)
     target_compile_options(bootloader_bios_disk_chs PRIVATE
