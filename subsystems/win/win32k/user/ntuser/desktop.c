@@ -1087,6 +1087,7 @@ IntResolveDesktop(
         if (RtlEqualUnicodeString(&WinStaName, &WinSta0Name, TRUE))
         {
             LUID SystemLuid = SYSTEM_LUID;
+            ULONG SessionId = PsGetProcessSessionId(Process);
 
             /* Interactive window station: check for user LUID */
             WinStaObject = UserGetInputWindowStation(Process);
@@ -1095,9 +1096,9 @@ IntResolveDesktop(
 
             // TODO: Check also that we compare wrt. window station WinSta0
             // which is the only one that can be interactive on the system.
-            /* A process that names the window station got in through its DACL, which is what grants another logon session (CreateProcessWithTokenW) */
-            if ((!bUseDefaultWinSta && Process == PsGetCurrentProcess()) ||
-                (bInherit && RtlEqualLuid(&ProcessLuid, &SystemLuid)) ||
+            /* Outside session 0 the DACL decides who gets in, but it was checked for the caller, so another process still has to be SYSTEM or the user */
+            if ((Process == PsGetCurrentProcess() && (!bUseDefaultWinSta || SessionId != 0)) ||
+                (RtlEqualLuid(&ProcessLuid, &SystemLuid) && (bInherit || SessionId != 0)) ||
                 RtlEqualLuid(&ProcessLuid, &WinStaObject->luidUser))
             {
                 /* We are interactive on this window station */
