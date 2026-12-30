@@ -4,7 +4,7 @@ add_definitions(
     -DNO_RTL_INLINES
     -D_NTSYSTEM_
     -D_NTDLLBUILD_
-    -DNTDDI_VERSION=${REACTOS_TARGET_NTDDI})
+    -DNTDDI_VERSION=${LIBERNT_TARGET_NTDDI})
 
 if(WOW64_I386_RUNTIME)
     set_property(SOURCE processor.c APPEND PROPERTY COMPILE_DEFINITIONS WOW64_I386_RUNTIME)
@@ -41,16 +41,19 @@ list(APPEND SOURCE
     srw.c
     utf8.c
     utf8string.c
+    rtlextras.c
     waitaddr.c
     wine_debug.c
     access.c
+    aceutil.c
     acl.c
     altitude.c
     appverifier.c
     assert.c
     atom.c
     avltable.c
-    bitmap.c
+    bitset.c
+    bitmaprun.c
     bootdata.c
     cmresource.c
     compress.c
@@ -74,6 +77,7 @@ list(APPEND SOURCE
     heapuser.c
     image.c
     interlck.c
+    istextunicode.c
     largeint.c
     locale.c
     luid.c
@@ -97,8 +101,10 @@ list(APPEND SOURCE
     resource.c
     rxact.c
     sd.c
+    sectoken.c
     security.c
     sid.c
+    sidhash.c
     boundary.c
     slist.c
     splaytree.c
@@ -133,7 +139,7 @@ elseif(ARCH STREQUAL "amd64")
         amd64/slist.S
         amd64/unwind-asm.s)
     list(APPEND SOURCE
-        bitmap64.c
+        bitset64.c
         byteswap.c
         dynfntbl.c
         amd64/except.c
@@ -168,7 +174,7 @@ elseif(ARCH STREQUAL "arm64")
         list(APPEND ASM_SOURCE arm64/pacauth_asm.S)
     endif()
     list(APPEND SOURCE
-        bitmap64.c
+        bitset64.c
         arm64/context.c
         arm64/except.c
         arm64/unwind.c
@@ -183,7 +189,7 @@ elseif(ARCH STREQUAL "riscv64")
         riscv64/restore_asm.S
         riscv64/except_asm.S)
     list(APPEND SOURCE
-        bitmap64.c
+        bitset64.c
         byteswap.c
         dynfntbl.c
         mem.c

@@ -116,7 +116,7 @@ PnpRootCreateDeviceObject(
                             &PnpRootDeviceObject);
     if (!NT_SUCCESS(Status)) return Status;
 
-    PnpRootDeviceObject->Flags |= DO_BUS_ENUMERATED_DEVICE;
+    InterlockedOr((PLONG)&PnpRootDeviceObject->Flags, DO_BUS_ENUMERATED_DEVICE);
 
     *DeviceObject = PnpRootDeviceObject;
 
@@ -186,6 +186,7 @@ PnpRootCreateDevice(
     NTSTATUS Status;
     USHORT Length;
     PWCHAR Buffer;
+    PWCHAR PathBuffer = NULL;
     ULONG Number;
 
     PAGED_CODE();
@@ -245,6 +246,20 @@ PnpRootCreateDevice(
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
+    /* Nothing may fail any more once the device is on the list */
+    Length = Device->DeviceId.Length + sizeof(WCHAR) +
+             Device->InstanceId.Length + sizeof(WCHAR);
+
+    if (FullInstancePath != NULL)
+    {
+        PathBuffer = ExAllocatePoolZero(PagedPool, Length, TAG_PNP_ROOT);
+        if (PathBuffer == NULL)
+        {
+            PnpRootFreeRecord(Device);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+    }
+
     Status = IoCreateDevice(PnpRootDriverObject,
                             sizeof(PNPROOT_PDO_EXTENSION),
                             NULL,
@@ -254,6 +269,7 @@ PnpRootCreateDevice(
                             &Pdo);
     if (!NT_SUCCESS(Status))
     {
+        if (PathBuffer != NULL) ExFreePoolWithTag(PathBuffer, TAG_PNP_ROOT);
         PnpRootFreeRecord(Device);
         return Status;
     }
@@ -263,8 +279,8 @@ PnpRootCreateDevice(
 
     Device->PhysicalDeviceObject = Pdo;
 
-    Pdo->Flags |= DO_BUS_ENUMERATED_DEVICE;
-    Pdo->Flags &= ~DO_DEVICE_INITIALIZING;
+    InterlockedOr((PLONG)&Pdo->Flags, DO_BUS_ENUMERATED_DEVICE);
+    InterlockedAnd((PLONG)&Pdo->Flags, ~DO_DEVICE_INITIALIZING);
 
     KeAcquireGuardedMutex(&PnpRootExtension.Lock);
 
@@ -286,6 +302,7 @@ PnpRootCreateDevice(
     {
         PdoExtension->Device = NULL;
         IoDeleteDevice(Pdo);
+        if (PathBuffer != NULL) ExFreePoolWithTag(PathBuffer, TAG_PNP_ROOT);
         PnpRootFreeRecord(Device);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
@@ -294,13 +311,7 @@ PnpRootCreateDevice(
 
     if (FullInstancePath == NULL) return STATUS_SUCCESS;
 
-    Length = Device->DeviceId.Length + sizeof(WCHAR) +
-             Device->InstanceId.Length + sizeof(WCHAR);
-
-    Buffer = ExAllocatePoolZero(PagedPool, Length, TAG_PNP_ROOT);
-    if (Buffer == NULL) return STATUS_INSUFFICIENT_RESOURCES;
-
-    RtlInitEmptyUnicodeString(FullInstancePath, Buffer, Length);
+    RtlInitEmptyUnicodeString(FullInstancePath, PathBuffer, Length);
     RtlAppendUnicodeStringToString(FullInstancePath, &Device->DeviceId);
     RtlAppendUnicodeToString(FullInstancePath, L"\\");
     RtlAppendUnicodeStringToString(FullInstancePath, &Device->InstanceId);
@@ -448,8 +459,8 @@ PnpRootCreateRegistryDevice(
 
     Device->PhysicalDeviceObject = Pdo;
 
-    Pdo->Flags |= DO_BUS_ENUMERATED_DEVICE;
-    Pdo->Flags &= ~DO_DEVICE_INITIALIZING;
+    InterlockedOr((PLONG)&Pdo->Flags, DO_BUS_ENUMERATED_DEVICE);
+    InterlockedAnd((PLONG)&Pdo->Flags, ~DO_DEVICE_INITIALIZING);
 
     KeAcquireGuardedMutex(&PnpRootExtension.Lock);
     InsertTailList(&PnpRootExtension.DeviceListHead, &Device->ListEntry);

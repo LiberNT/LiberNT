@@ -1,8 +1,8 @@
 #pragma once
 
 C_ASSERT(sizeof(FIX) == sizeof(LONG));
-#define FIX2LONG(x) (((x) + 8) >> 4)
-#define LONG2FIX(x) ((x) << 4)
+#define FIX2LONG(x) ((LONG)((ULONG)(x) + 8) >> 4)
+#define LONG2FIX(x) ((LONG)((ULONG)(x) << 4))
 
 #if defined(_M_IX86)
 
@@ -99,11 +99,23 @@ extern const FLOATOBJ gef16;
 
 #else
 
-#define FLOATOBJ_bConvertToLong(pf, pl) (*pl = (LONG)*pf, TRUE)
-#define FLOATOBJ_IsLong(pf) ((FLOAT)((LONG)*(pf)) == *(pf))
+FORCEINLINE
+LONG
+_FLOATOBJ_DoubleToLong(DOUBLE d)
+{
+    if (d >= 2147483648.)
+        return MAXLONG;
+    if (d > -2147483649.)
+        return (LONG)d;
+    return (d < 0.) ? (LONG)MINLONG : 0;
+}
+#undef FLOATOBJ_GetLong
+#define FLOATOBJ_GetLong(pf) _FLOATOBJ_DoubleToLong(*(pf))
+#define FLOATOBJ_GetFix(pf) _FLOATOBJ_DoubleToLong(*(pf) * 16.)
+#define FLOATOBJ_bConvertToLong(pf, pl) (*(pl) = FLOATOBJ_GetLong(pf), TRUE)
+#define FLOATOBJ_IsLong(pf) (*(pf) >= -2147483648.f && *(pf) < 2147483648.f && (FLOAT)((LONG)*(pf)) == *(pf))
 #define FLOATOBJ_Equal0(pf) (*(pf) == 0.)
 #define FLOATOBJ_Equal1(pf) (*(pf) == 1.)
-#define FLOATOBJ_GetFix(pf) ((LONG)(*(pf) * 16.))
 
 #define FLOATOBJ_0 0.
 #define FLOATOBJ_1 1.
@@ -119,3 +131,24 @@ static const FLOATOBJ gef16 = 16.;
 #define FLOATOBJ_Set1(fo) *(fo) = 1;
 
 #endif
+
+/* Rounds to the nearest LONG, halves up, whether the conversion above truncates or rounds */
+FORCEINLINE
+BOOL
+FLOATOBJ_bRoundToLong(FLOATOBJ *pf, PLONG pl)
+{
+    FLOATOBJ tmp, back;
+    LONG l;
+
+    tmp = *pf;
+    FLOATOBJ_SetLong(&back, 1);
+    FLOATOBJ_DivLong(&back, 2);
+    FLOATOBJ_Add(&tmp, &back);
+    if (!FLOATOBJ_bConvertToLong(&tmp, &l))
+        return FALSE;
+    FLOATOBJ_SetLong(&back, l);
+    if (l != (LONG)MINLONG && FLOATOBJ_GreaterThan(&back, &tmp))
+        l--;
+    *pl = l;
+    return TRUE;
+}

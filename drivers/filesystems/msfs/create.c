@@ -300,7 +300,7 @@ MsfsCreateMailslot(PDEVICE_OBJECT DeviceObject,
     FileObject->Flags |= FO_MAILSLOT;
 
     Irp->IoStatus.Status = STATUS_SUCCESS;
-    Irp->IoStatus.Information = 0;
+    Irp->IoStatus.Information = FILE_CREATED;
 
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
 

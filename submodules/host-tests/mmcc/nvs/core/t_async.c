@@ -231,7 +231,7 @@ AsyncExtendRace(ULONG Case)
     CHECK(File.RequestCount == 1 && Segment->PendingReadCount == 1);
     CHECK(NT_SUCCESS(MiSegmentExtend(Segment, Size)));
     CHECK(NT_SUCCESS(MiSegmentExtend(Segment, Size - 1)));
-    CHECK(MiSegmentExtend(Segment, 1ULL << 53) == STATUS_SECTION_TOO_BIG);
+    CHECK(MiSegmentExtend(Segment, (MI_MAXIMUM_SEGMENT_PAGES + 1) * PAGE_SIZE) == STATUS_SECTION_TOO_BIG);
     CHECK(NT_SUCCESS(MiSegmentPrefetch(Segment, PAGE_SIZE, PAGE_SIZE)));
     CHECK(File.Calls == 1 && File.RequestCount == 1);
     CHECK(NT_SUCCESS(MiSegmentExtend(Segment, NewSize)));

@@ -3,7 +3,7 @@ add_definitions(
     -D_COMCTL32_
     -D__WINE_COMCTL32_VERSION=6)
 
-set(COMCTL32_COMMON_DIR ${REACTOS_SOURCE_DIR}/dll/win32/comctl32)
+set(COMCTL32_COMMON_DIR ${LIBERNT_SOURCE_DIR}/dll/win32/comctl32)
 include_directories(BEFORE ${COMCTL32_COMMON_DIR})
 
 spec2def(comctl32.dll comctl32_v6.spec ADD_IMPORTLIB)
@@ -32,6 +32,7 @@ list(APPEND SOURCE
     ${COMCTL32_COMMON_DIR}/progress.c
     ${COMCTL32_COMMON_DIR}/propsheet.c
     ${COMCTL32_COMMON_DIR}/rebar.c
+    scrollbar.c
     ${COMCTL32_COMMON_DIR}/smoothscroll.c
     static.c
     ${COMCTL32_COMMON_DIR}/status.c
@@ -75,7 +76,7 @@ add_dependencies(comctl32_v6 psdk)
 add_cd_file(
     TARGET comctl32_v6
     NAME_ON_CD comctl32.dll
-    DESTINATION reactos/winsxs/${WINARCH}_microsoft.windows.common-controls_6595b64144ccf1df_6.0.2600.2982_none_deadbeef
+    DESTINATION libernt/winsxs/${WINARCH}_microsoft.windows.common-controls_6595b64144ccf1df_6.0.2600.2982_none_deadbeef
     FOR all)
 
 set_wine_module_FIXME(comctl32_v6)

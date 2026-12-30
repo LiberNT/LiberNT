@@ -111,6 +111,50 @@ static void put_logical_proc_info_ex( SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX32 
 
 
 /* TODO: the per-process extension that follows the threads is not repacked for 32-bit callers */
+typedef struct
+{
+    ULONG NextEntryOffset;
+    ULONG TotalSize;
+    ULONG TotalInUse;
+    ULONG PeakUsage;
+    UNICODE_STRING PageFileName;
+} SYSTEM_PAGEFILE_INFORMATION;
+
+static NTSTATUS put_system_pagefile_info( SYSTEM_PAGEFILE_INFORMATION32 *info32,
+                                          const SYSTEM_PAGEFILE_INFORMATION *info,
+                                          ULONG size, ULONG len, ULONG *retlen )
+{
+    SYSTEM_PAGEFILE_INFORMATION32 *prev = NULL;
+    ULONG inpos = 0, outpos = 0;
+
+    while (inpos < size)
+    {
+        const SYSTEM_PAGEFILE_INFORMATION *entry = (const SYSTEM_PAGEFILE_INFORMATION *)((const char *)info + inpos);
+        SYSTEM_PAGEFILE_INFORMATION32 *entry32 = (SYSTEM_PAGEFILE_INFORMATION32 *)((char *)info32 + outpos);
+        ULONG entry_len = sizeof(*entry32) + entry->PageFileName.MaximumLength;
+
+        if (outpos + entry_len <= len)
+        {
+            entry32->NextEntryOffset = 0;
+            entry32->TotalSize = entry->TotalSize;
+            entry32->TotalInUse = entry->TotalInUse;
+            entry32->PeakUsage = entry->PeakUsage;
+            entry32->PageFileName.Length = entry->PageFileName.Length;
+            entry32->PageFileName.MaximumLength = entry->PageFileName.MaximumLength;
+            entry32->PageFileName.Buffer = entry->PageFileName.Buffer ? PtrToUlong( entry32 + 1 ) : 0;
+            if (entry->PageFileName.Buffer)
+                memcpy( entry32 + 1, entry->PageFileName.Buffer, entry->PageFileName.MaximumLength );
+            if (prev) prev->NextEntryOffset = (char *)entry32 - (char *)prev;
+            prev = entry32;
+        }
+        outpos = (outpos + entry_len + 3) & ~3;
+        if (!entry->NextEntryOffset) break;
+        inpos += entry->NextEntryOffset;
+    }
+    if (retlen) *retlen = outpos;
+    return outpos <= len ? STATUS_SUCCESS : STATUS_INFO_LENGTH_MISMATCH;
+}
+
 static NTSTATUS put_system_proc_info( SYSTEM_PROCESS_INFORMATION32 *info32,
                                       const SYSTEM_PROCESS_INFORMATION *info,
                                       BOOL ext_info, ULONG len, ULONG *retlen )
@@ -142,7 +186,7 @@ static NTSTATUS put_system_proc_info( SYSTEM_PROCESS_INFORMATION32 *info32,
             proc32->KernelTime                   = proc->KernelTime;
             proc32->ProcessName.Length           = proc->ProcessName.Length;
             proc32->ProcessName.MaximumLength    = proc->ProcessName.MaximumLength;
-            proc32->ProcessName.Buffer           = PtrToUlong( (char *)proc32 + proc_len );
+            proc32->ProcessName.Buffer           = proc->ProcessName.Buffer ? PtrToUlong( (char *)proc32 + proc_len ) : 0;
             proc32->dwBasePriority               = proc->dwBasePriority;
             proc32->UniqueProcessId              = HandleToULong( proc->UniqueProcessId );
             proc32->ParentProcessId              = HandleToULong( proc->ParentProcessId );
@@ -177,7 +221,8 @@ static NTSTATUS put_system_proc_info( SYSTEM_PROCESS_INFORMATION32 *info32,
                     ti32->Reserved4         = ti->Reserved4;
                 }
             }
-            memcpy( (char *)proc32 + proc_len, proc->ProcessName.Buffer, proc->ProcessName.MaximumLength );
+            if (proc->ProcessName.Buffer)
+                memcpy( (char *)proc32 + proc_len, proc->ProcessName.Buffer, proc->ProcessName.MaximumLength );
 
             if (prev) prev->NextEntryOffset = (char *)proc32 - (char *)prev;
             prev = proc32;
@@ -233,7 +278,7 @@ NTSTATUS WINAPI wow64_NtLoadDriver( UINT *args )
 }
 
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 typedef struct
 {
     ULONG Version;
@@ -308,7 +353,7 @@ NTSTATUS WINAPI wow64_NtPowerInformation( UINT *args )
     case ProcessorInformation:   /* PROCESSOR_POWER_INFORMATION */
         return NtPowerInformation( level, in_buf, in_len, out_buf, out_len );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case PowerRequestCreate:  /* COUNTED_REASON_CONTEXT in, HANDLE out */
     {
         const POWER_REQUEST_CONTEXT32 *ctx32 = in_buf;
@@ -448,7 +493,7 @@ NTSTATUS WINAPI wow64_NtQuerySystemInformation( UINT *args )
     case SystemProcessorBrandString:  /* char[] */
     case SystemProcessorFeaturesInformation:  /* SYSTEM_PROCESSOR_FEATURES_INFORMATION */
     case SystemWineVersionInformation:  /* char[] */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case SystemFlagsInformation:  /* SYSTEM_FLAGS_INFORMATION */
     case SystemNumaProcessorMap:  /* SYSTEM_NUMA_INFORMATION */
     case SystemNumaAvailableMemory:  /* SYSTEM_NUMA_INFORMATION */
@@ -457,7 +502,7 @@ NTSTATUS WINAPI wow64_NtQuerySystemInformation( UINT *args )
 #endif
         return NtQuerySystemInformation( class, ptr, len, retlen );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case SystemRangeStartInformation:  /* ULONG_PTR */
         if (len != sizeof(ULONG)) return STATUS_INFO_LENGTH_MISMATCH;
         *(ULONG *)ptr = (ULONG)(ULONG_PTR)highest_user_address + 1;
@@ -485,6 +530,28 @@ NTSTATUS WINAPI wow64_NtQuerySystemInformation( UINT *args )
         if (retlen) *retlen = sizeof(SYSTEM_BASIC_INFORMATION32);
         return status;
 
+#ifdef __LIBERNT__
+    case SystemBasicPerformanceInformation:
+    {
+        SIZE_T native_values[4];
+        ULONG values32[ARRAY_SIZE(native_values)];
+        UINT i;
+
+        if (len != sizeof(values32)) status = STATUS_INFO_LENGTH_MISMATCH;
+        else
+        {
+            status = NtQuerySystemInformation( class, native_values, sizeof(native_values), NULL );
+            if (!status)
+            {
+                for (i = 0; i < ARRAY_SIZE(values32); i++) values32[i] = (ULONG)native_values[i];
+                memcpy( ptr, values32, sizeof(values32) );
+            }
+        }
+        if (retlen) *retlen = sizeof(values32);
+        return status;
+    }
+#endif
+
     case SystemProcessInformation:  /* SYSTEM_PROCESS_INFORMATION */
     case SystemExtendedProcessInformation:  /* SYSTEM_PROCESS_INFORMATION */
     {
@@ -500,8 +567,22 @@ NTSTATUS WINAPI wow64_NtQuerySystemInformation( UINT *args )
         return put_system_proc_info( ptr, info, class == SystemExtendedProcessInformation, len, retlen );
     }
 
+    case SystemPageFileInformation:  /* SYSTEM_PAGEFILE_INFORMATION */
+    {
+        ULONG size = len * 2 + sizeof(SYSTEM_PAGEFILE_INFORMATION), retsize = 0;
+        SYSTEM_PAGEFILE_INFORMATION *info = Wow64AllocateTemp( size );
+
+        status = NtQuerySystemInformation( class, info, size, &retsize );
+        if (status)
+        {
+            if (status == STATUS_INFO_LENGTH_MISMATCH && retlen) *retlen = retsize;
+            return status;
+        }
+        return put_system_pagefile_info( ptr, info, retsize, len, retlen );
+    }
+
     case SystemModuleInformation:  /* RTL_PROCESS_MODULES */
-        if (len >= sizeof(RTL_PROCESS_MODULES32))
+        if (len >= offsetof( RTL_PROCESS_MODULES32, Modules ))
         {
             RTL_PROCESS_MODULES *info;
             RTL_PROCESS_MODULES32 *info32 = ptr;
@@ -509,7 +590,9 @@ NTSTATUS WINAPI wow64_NtQuerySystemInformation( UINT *args )
             ULONG i, size = offsetof( RTL_PROCESS_MODULES, Modules[count] );
 
             info = Wow64AllocateTemp( size );
-            if (!(status = NtQuerySystemInformation( class, info, size, retlen )))
+            status = NtQuerySystemInformation( class, info, size, retlen );
+            if (status == STATUS_INFO_LENGTH_MISMATCH) info32->ModulesCount = info->ModulesCount;
+            if (!status)
             {
                 info32->ModulesCount = info->ModulesCount;
                 for (i = 0; i < info->ModulesCount; i++)
@@ -531,7 +614,7 @@ NTSTATUS WINAPI wow64_NtQuerySystemInformation( UINT *args )
 
         if (retlen)
         {
-            ULONG count = (*retlen - offsetof(RTL_PROCESS_MODULES, Modules)) / sizeof(RTL_PROCESS_MODULE_INFORMATION32);
+            ULONG count = (*retlen - offsetof(RTL_PROCESS_MODULES, Modules)) / sizeof(RTL_PROCESS_MODULE_INFORMATION);
             *retlen = offsetof( RTL_PROCESS_MODULES32, Modules[count] );
         }
         return status;
@@ -563,7 +646,9 @@ NTSTATUS WINAPI wow64_NtQuerySystemInformation( UINT *args )
             ULONG i, size = offsetof( SYSTEM_HANDLE_INFORMATION, Handle[count] );
 
             info = Wow64AllocateTemp( size );
-            if (!(status = NtQuerySystemInformation( class, info, size, retlen )))
+            status = NtQuerySystemInformation( class, info, size, retlen );
+            if (status == STATUS_INFO_LENGTH_MISMATCH) info32->Count = info->Count;
+            if (!status)
             {
                 info32->Count = info->Count;
                 for (i = 0; i < info->Count; i++)
@@ -731,7 +816,7 @@ NTSTATUS WINAPI wow64_NtQuerySystemInformation( UINT *args )
         return STATUS_INVALID_INFO_CLASS;
 
     default:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         FIXME( "wow64_NtQuerySystemInformation: unsupported class %u\n", class );
 #else
         FIXME( "unsupported class %u\n", class );
@@ -768,7 +853,7 @@ NTSTATUS WINAPI wow64_NtQuerySystemInformationEx( UINT *args )
         ULONG size, size32, pos = 0, pos32 = 0;
 
         if (!query || query_len < sizeof(LONG)) return STATUS_INVALID_PARAMETER;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         status = NtQuerySystemInformationEx( class, query, query_len, NULL, 0, &size );
         if (status != STATUS_INFO_LENGTH_MISMATCH) return status;
         info = Wow64AllocateTemp( size );
@@ -831,7 +916,7 @@ NTSTATUS WINAPI wow64_NtQuerySystemInformationEx( UINT *args )
         return NtQuerySystemInformationEx( class, &handle, sizeof(handle), ptr, len, retlen );
 
     default:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         FIXME( "wow64_NtQuerySystemInformationEx: unsupported class %u\n", class );
 #else
         FIXME( "unsupported class %u\n", class );

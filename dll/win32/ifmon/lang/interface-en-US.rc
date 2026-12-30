@@ -1,0 +1,38 @@
+/*
+ * PROJECT:     LiberNT IF Monitor DLL
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English strings of the interface context
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+STRINGTABLE
+BEGIN
+    IDS_IFCTX_SHOW "Displays information.\n"
+    IDS_IFCTX_SHOW_INTERFACE "Displays interfaces.\n"
+    IDS_IFCTX_SHOW_INTERFACE_USAGE "\nUsage: %1!s! [[name=]string]\n\n\
+Parameters:\n\n\
+      Tag            Value\n\
+      name         - The name of the interface to show.\n\n\
+Remarks: Shows every network interface, or the one named, with its type,\n\
+         administrative state and connection state.\n\n\
+Examples:\n\n\
+       %1!s!\n\
+       %1!s! name=""Ethernet""\n\n"
+    IDS_IFCTX_HEADER "\nAdmin State    State          Type             Interface Name\n\
+-------------------------------------------------------------------------\n"
+    IDS_IFCTX_ROW "%1!-14s! %2!-14s! %3!-16s! %4!s!\n"
+    IDS_IFCTX_DETAILS "\n%4!s!                                      \n\
+   Type:                 %3!s!             \n\
+   Administrative state: %1!s!             \n\
+   Connect state:        %2!s!             \n\n"
+    IDS_IFCTX_NOT_REGISTERED "An interface with this name is not registered with the router.\n\n"
+    IDS_IFCTX_ENABLED "Enabled"
+    IDS_IFCTX_DISABLED "Disabled"
+    IDS_IFCTX_CONNECTED "Connected"
+    IDS_IFCTX_DISCONNECTED "Disconnected"
+    IDS_IFCTX_DEDICATED "Dedicated"
+    IDS_IFCTX_DUMP_HEADER "#========================\n# Interface configuration\n#========================\n"
+    IDS_IFCTX_DUMP_FOOTER "# End of interface configuration\n"
+END

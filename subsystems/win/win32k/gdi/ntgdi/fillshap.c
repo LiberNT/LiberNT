@@ -112,6 +112,8 @@ IntGdiPolygon(PDC    dc,
 
                 /* Begin a path */
                 pPath = PATH_CreatePath(Count + 1);
+                if (!pPath)
+                    return FALSE;
                 dc->dclevel.flPath |= DCPATH_ACTIVE;
                 dc->dclevel.hPath = pPath->BaseObject.hHmgr;
                 pPath->pos = Points[0];
@@ -234,6 +236,7 @@ NtGdiEllipse(
     PBRUSH pFillBrushObj;
     BRUSH tmpFillBrushObj;
 
+    IntCompositionMergeFrame(hDC);
     dc = DC_LockDc(hDC);
     if (dc == NULL)
     {
@@ -451,6 +454,7 @@ NtGdiPolyPolyDraw( IN HDC hDC,
         return FALSE;
     }
 
+    IntCompositionMergeFrame(hDC);
     /* Validate drawing DCs before touching caller buffers. */
     if (iFunc != GdiPolyPolyRgn)
     {
@@ -758,6 +762,11 @@ IntRectangle(PDC dc,
 
             /* Begin a path */
             pPath = PATH_CreatePath(5);
+            if (!pPath)
+            {
+                ret = FALSE;
+                goto cleanup;
+            }
             dc->dclevel.flPath |= DCPATH_ACTIVE;
             dc->dclevel.hPath = pPath->BaseObject.hHmgr;
             pPath->pos.x = LeftRect;
@@ -839,6 +848,7 @@ NtGdiRectangle(HDC  hDC,
     DC   *dc;
     BOOL ret; // Default to failure
 
+    IntCompositionMergeFrame(hDC);
     dc = DC_LockDc(hDC);
     if (!dc)
     {
@@ -1025,8 +1035,11 @@ NtGdiRoundRect(
     int  Width,
     int  Height)
 {
-    DC   *dc = DC_LockDc(hDC);
+    DC   *dc;
     BOOL  ret = FALSE; /* Default to failure */
+
+    IntCompositionMergeFrame(hDC);
+    dc = DC_LockDc(hDC);
 
     DPRINT("NtGdiRoundRect(0x%p,%i,%i,%i,%i,%i,%i)\n",hDC,LeftRect,TopRect,RightRect,BottomRect,Width,Height);
     if ( !dc )
@@ -1201,6 +1214,9 @@ NtGdiGradientFill(
         return FALSE;
     }
 
+    if (nVertex > MAXULONG / 2 / sizeof(TRIVERTEX) || nMesh > MAXULONG / 2 / sizeof(GRADIENT_TRIANGLE))
+        return FALSE;
+
     switch (ulMode)
     {
         case GRADIENT_FILL_RECT_H:
@@ -1215,12 +1231,7 @@ NtGdiGradientFill(
             return FALSE;
     }
 
-    cbVertex = nVertex * sizeof(TRIVERTEX) ;
-    if(cbVertex + cbMesh <= cbVertex)
-    {
-        /* Overflow */
-        return FALSE ;
-    }
+    cbVertex = nVertex * sizeof(TRIVERTEX);
 
     /* Allocate a kernel mode buffer */
     SafeVertex = ExAllocatePoolWithTag(PagedPool, cbVertex + cbMesh, TAG_SHAPE);
@@ -1249,6 +1260,7 @@ NtGdiGradientFill(
     _SEH2_END;
 
     /* Call the internal function */
+    IntCompositionMergeFrame(hdc);
     bRet = GreGradientFill(hdc, SafeVertex, nVertex, SafeMesh, nMesh, ulMode);
 
     /* Cleanup and return result */
@@ -1276,6 +1288,7 @@ NtGdiExtFloodFill(
     ULONG      ConvColor;
     PREGION    prgn;
 
+    IntCompositionMergeFrame(hDC);
     dc = DC_LockDc(hDC);
     if (!dc)
     {

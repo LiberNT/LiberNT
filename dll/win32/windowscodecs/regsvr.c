@@ -2099,7 +2099,7 @@ static struct regsvr_metadatareader const metadatareader_list[] = {
         1, 1, 0,
         app1_containers
     },
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {   &CLSID_WICJpegLuminanceMetadataReader,
         "ReactOS",
         "JPEG Luminance Reader",
@@ -2289,6 +2289,26 @@ static struct regsvr_metadatawriter const metadatawriters_list[] =
         &GUID_VendorMicrosoft,
         &GUID_MetadataFormatApp1,
     },
+#ifdef __LIBERNT__
+    {
+        &CLSID_WICJpegLuminanceMetadataWriter,
+        "ReactOS",
+        "JPEG Luminance Writer",
+        "1.0.0.0",
+        "1.0.0.0",
+        &GUID_VendorMicrosoft,
+        &GUID_MetadataFormatJpegLuminance,
+    },
+    {
+        &CLSID_WICJpegChrominanceMetadataWriter,
+        "ReactOS",
+        "JPEG Chrominance Writer",
+        "1.0.0.0",
+        "1.0.0.0",
+        &GUID_VendorMicrosoft,
+        &GUID_MetadataFormatJpegChrominance,
+    },
+#endif
     {
         &CLSID_WICPngBkgdMetadataWriter,
         "The Wine Project",

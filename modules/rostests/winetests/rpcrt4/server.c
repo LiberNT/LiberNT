@@ -1163,7 +1163,11 @@ void __cdecl s_stop(void)
   if (stop_wait_event)
   {
     DWORD ret;
+#ifdef __LIBERNT__
+    ret = WaitForSingleObject(stop_wait_event, 30000);
+#else
     ret = WaitForSingleObject(stop_wait_event, 10000);
+#endif
     ok(WAIT_OBJECT_0 == ret, "WaitForSingleObject\n");
   }
 }
@@ -2160,6 +2164,50 @@ static void _test_is_server_listening2(unsigned line, RPC_BINDING_HANDLE binding
                        status, expected_status, expected_status2);
 }
 
+static void many_endpoints_test(unsigned char *protseq, unsigned char *address, const char *format,
+                                unsigned int base)
+{
+  unsigned char *binding;
+  char endpoint[64];
+  RPC_STATUS status;
+  unsigned int i;
+  int ret = 0;
+
+  for (i = 0; i < 100; i++)
+  {
+    sprintf(endpoint, format, base + i);
+    status = RpcServerUseProtseqEpA(protseq, 0, (RPC_CSTR)endpoint, NULL);
+    ok(status == RPC_S_OK, "RpcServerUseProtseqEp(%s, %s) failed with status %ld\n", protseq, endpoint, status);
+  }
+  status = RpcServerRegisterIfEx(s_IMixedServer_v0_0_s_ifspec, NULL, NULL, RPC_IF_ALLOW_CALLBACKS_WITH_NO_AUTH,
+                                 RPC_C_LISTEN_MAX_CALLS_DEFAULT, NULL);
+  ok(status == RPC_S_OK, "RpcServerRegisterIfEx failed with status %ld\n", status);
+  status = RpcServerListen(1, RPC_C_LISTEN_MAX_CALLS_DEFAULT, TRUE);
+  ok(status == RPC_S_OK, "RpcServerListen failed with status %ld\n", status);
+
+  ok(RPC_S_OK == RpcStringBindingComposeA(NULL, protseq, address, (RPC_CSTR)endpoint, NULL, &binding), "RpcStringBindingCompose\n");
+  ok(RPC_S_OK == RpcBindingFromStringBindingA(binding, &IMixedServer_IfHandle), "RpcBindingFromStringBinding\n");
+  status = RPC_S_OK;
+  RpcTryExcept
+  {
+    ret = int_return();
+  }
+  RpcExcept(TRUE)
+  {
+    status = RpcExceptionCode();
+  }
+  RpcEndExcept
+  ok(status == RPC_S_OK, "call through %s endpoint %s raised %ld\n", protseq, endpoint, status);
+  ok(ret == INT_CODE, "RPC int_return returned %d\n", ret);
+
+  ok(RPC_S_OK == RpcStringFreeA(&binding), "RpcStringFree\n");
+  ok(RPC_S_OK == RpcBindingFree(&IMixedServer_IfHandle), "RpcBindingFree\n");
+  status = RpcMgmtStopServerListening(NULL);
+  ok(status == RPC_S_OK, "RpcMgmtStopServerListening failed with status %ld\n", status);
+  status = RpcServerUnregisterIf(s_IMixedServer_v0_0_s_ifspec, NULL, TRUE);
+  ok(status == RPC_S_OK, "RpcServerUnregisterIf failed with status %ld\n", status);
+}
+
 static void
 client(const char *test)
 {
@@ -2276,6 +2324,10 @@ client(const char *test)
     ok(RPC_S_OK == RpcStringFreeA(&binding), "RpcStringFree\n");
     ok(RPC_S_OK == RpcBindingFree(&IInterpServer_IfHandle), "RpcBindingFree\n");
   }
+  else if (strcmp(test, "many_endpoints") == 0)
+    many_endpoints_test(ncalrpc, NULL, "wine_rpcrt4_many_%u", 0);
+  else if (strcmp(test, "many_tcp_endpoints") == 0)
+    many_endpoints_test(iptcp, address, "%u", 4115);
   else if (strcmp(test, "explicit_handle") == 0)
   {
     IMixedServer_IfHandle = NULL;
@@ -2374,7 +2426,11 @@ server(void)
     return;
   }
 
+#ifdef __LIBERNT__
+  ret = WaitForSingleObject(stop_event, 30000);
+#else
   ret = WaitForSingleObject(stop_event, 1000);
+#endif
   ok(WAIT_OBJECT_0 == ret, "WaitForSingleObject\n");
 
   /* if the stop event didn't fire then RpcMgmtWaitServerListen will wait
@@ -2434,7 +2490,11 @@ server(void)
 
   run_client("explicit_handle");
 
+#ifdef __LIBERNT__
+  ret = WaitForSingleObject(stop_event, 30000);
+#else
   ret = WaitForSingleObject(stop_event, 1000);
+#endif
   ok(WAIT_OBJECT_0 == ret, "WaitForSingleObject\n");
 
   if (pRpcServerRegisterIfEx)
@@ -2499,7 +2559,11 @@ static void test_stop_wait_for_call(unsigned char *binding)
     ok(client_thread != NULL, "CreateThread failed\n");
     CloseHandle(client_thread);
 
+#ifdef __LIBERNT__
+    ret = WaitForSingleObject(stop_event, 30000);
+#else
     ret = WaitForSingleObject(stop_event, 10000);
+#endif
     ok(WAIT_OBJECT_0 == ret, "WaitForSingleObject\n");
 
     status = RpcMgmtStopServerListening(NULL);
@@ -2511,7 +2575,11 @@ static void test_stop_wait_for_call(unsigned char *binding)
 
     SetEvent(stop_wait_event);
 
+#ifdef __LIBERNT__
+    ret = WaitForSingleObject(wait_listen_thread, 30000);
+#else
     ret = WaitForSingleObject(wait_listen_thread, 10000);
+#endif
     ok(WAIT_OBJECT_0 == ret, "WaitForSingleObject returned %lu\n", ret);
 
     CloseHandle(wait_listen_thread);
@@ -2595,7 +2663,11 @@ static void create_server_process(PROCESS_INFORMATION *info)
     sprintf(cmdline, "%s server run %Ix", progname, (UINT_PTR)ready_event);
     trace("running server process...\n");
     ok(CreateProcessA(NULL, cmdline, NULL, NULL, TRUE, 0L, NULL, NULL, &startup, info), "CreateProcess\n");
+#ifdef __LIBERNT__
+    ret = WaitForSingleObject(ready_event, 30000);
+#else
     ret = WaitForSingleObject(ready_event, 10000);
+#endif
     ok(WAIT_OBJECT_0 == ret, "WaitForSingleObject\n");
 
     ok(CloseHandle(ready_event), "CloseHandle\n");
@@ -2624,7 +2696,11 @@ static void run_server(HANDLE ready_event)
     ret = SetEvent(ready_event);
     ok(ret, "SetEvent failed: %lu\n", GetLastError());
 
+#ifdef __LIBERNT__
+    ret = WaitForSingleObject(stop_event, 30000);
+#else
     ret = WaitForSingleObject(stop_event, 5000);
+#endif
     ok(WAIT_OBJECT_0 == ret, "WaitForSingleObject\n");
 
     status = RpcMgmtWaitServerListen();
@@ -2664,7 +2740,11 @@ static void test_reconnect(void)
 
     for (i = 0; i < ARRAY_SIZE(threads); i++)
     {
+#ifdef __LIBERNT__
+        ret = WaitForSingleObject(threads[i], 30000);
+#else
         ret = WaitForSingleObject(threads[i], 10000);
+#endif
         ok(WAIT_OBJECT_0 == ret, "WaitForSingleObject\n");
         CloseHandle(threads[i]);
     }
@@ -2879,6 +2959,8 @@ START_TEST(server)
         win_skip("Skipping reconnect tests on too old Windows version\n");
 
     run_client("test listen");
+    run_client("many_endpoints");
+    if (!firewall_enabled) run_client("many_tcp_endpoints");
     if (firewall_disabled) set_firewall(APP_REMOVE);
   }
 

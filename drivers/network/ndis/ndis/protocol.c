@@ -206,15 +206,13 @@ NdisCompleteBindAdapter(
  *     - FIXME: partially-implemented
  */
 {
-  PROTOCOL_BINDING *Protocol = (PROTOCOL_BINDING *)BindAdapterContext;
+  PNDIS_BIND_CONTEXT Context = (PNDIS_BIND_CONTEXT)BindAdapterContext;
 
-  if (!NT_SUCCESS(Status)) {
+  if (!NT_SUCCESS(Status))
       NDIS_DbgPrint(MIN_TRACE, ("Binding failed (%x)\n", Status));
-      return;
-  }
 
-  /* Put protocol binding struct on global list */
-  ExInterlockedInsertTailList(&ProtocolListHead, &Protocol->ListEntry, &ProtocolListLock);
+  Context->Status = Status;
+  KeSetEvent(&Context->Event, IO_NO_INCREMENT, FALSE);
 }
 
 /*
@@ -232,40 +230,73 @@ NdisCompleteUnbindAdapter(
   KeSetEvent(&Context->Event, IO_NO_INCREMENT, FALSE);
 }
 
+NTSTATUS
+NTAPI
+ndisReferenceAllProtocols(OUT PPROTOCOL_BINDING **Snapshot, OUT PULONG Count)
+{
+  PPROTOCOL_BINDING *Protocols;
+  PLIST_ENTRY CurrentEntry;
+  ULONG Capacity = 0, Taken = 0;
+  KIRQL OldIrql;
+
+  *Snapshot = NULL;
+  *Count = 0;
+
+  KeAcquireSpinLock(&ProtocolListLock, &OldIrql);
+  for (CurrentEntry = ProtocolListHead.Flink; CurrentEntry != &ProtocolListHead; CurrentEntry = CurrentEntry->Flink)
+      Capacity++;
+  KeReleaseSpinLock(&ProtocolListLock, OldIrql);
+  if (!Capacity)
+      return STATUS_SUCCESS;
+
+  Protocols = ExAllocatePoolWithTag(NonPagedPool, Capacity * sizeof(*Protocols), NDIS_TAG);
+  if (!Protocols)
+      return STATUS_INSUFFICIENT_RESOURCES;
+
+  KeAcquireSpinLock(&ProtocolListLock, &OldIrql);
+  for (CurrentEntry = ProtocolListHead.Flink; CurrentEntry != &ProtocolListHead && Taken < Capacity; CurrentEntry = CurrentEntry->Flink)
+  {
+      PPROTOCOL_BINDING Protocol = CONTAINING_RECORD(CurrentEntry, PROTOCOL_BINDING, ListEntry);
+
+      if (ExAcquireRundownProtection(&Protocol->Rundown))
+          Protocols[Taken++] = Protocol;
+  }
+  KeReleaseSpinLock(&ProtocolListLock, OldIrql);
+
+  *Snapshot = Protocols;
+  *Count = Taken;
+  return STATUS_SUCCESS;
+}
+
+VOID
+NTAPI
+ndisDereferenceProtocols(IN PPROTOCOL_BINDING *Snapshot, IN ULONG Count)
+{
+  ULONG i;
+
+  for (i = 0; i < Count; i++)
+      ExReleaseRundownProtection(&Snapshot[i]->Rundown);
+  if (Snapshot)
+      ExFreePoolWithTag(Snapshot, NDIS_TAG);
+}
+
 static VOID
 NTAPI
 ndisProtocolBindingWorker(IN PVOID Context)
 {
   PPROTOCOL_BINDING *Protocols;
-  PLIST_ENTRY CurrentEntry;
   NDIS_STATUS Status;
-  ULONG Count = 0, i;
-  KIRQL OldIrql;
+  ULONG Count, i;
 
   ExFreePoolWithTag(Context, NDIS_TAG);
 
-  KeAcquireSpinLock(&ProtocolListLock, &OldIrql);
-  for (CurrentEntry = ProtocolListHead.Flink; CurrentEntry != &ProtocolListHead; CurrentEntry = CurrentEntry->Flink)
-      Count++;
-  KeReleaseSpinLock(&ProtocolListLock, OldIrql);
-  if (!Count)
+  if (!NT_SUCCESS(ndisReferenceAllProtocols(&Protocols, &Count)))
       return;
-
-  Protocols = ExAllocatePoolWithTag(NonPagedPool, Count * sizeof(*Protocols), NDIS_TAG);
-  if (!Protocols)
-      return;
-
-  KeAcquireSpinLock(&ProtocolListLock, &OldIrql);
-  i = 0;
-  for (CurrentEntry = ProtocolListHead.Flink; CurrentEntry != &ProtocolListHead && i < Count; CurrentEntry = CurrentEntry->Flink)
-      Protocols[i++] = CONTAINING_RECORD(CurrentEntry, PROTOCOL_BINDING, ListEntry);
-  Count = i;
-  KeReleaseSpinLock(&ProtocolListLock, OldIrql);
 
   for (i = 0; i < Count; i++)
       ndisBindMiniportsToProtocol(&Status, Protocols[i]);
 
-  ExFreePoolWithTag(Protocols, NDIS_TAG);
+  ndisDereferenceProtocols(Protocols, Count);
 }
 
 VOID
@@ -426,6 +457,7 @@ ProRequest(
 
   MacBlock->Binding = &AdapterBinding->NdisOpenBlock;
 
+  /* TODO: merge an NDIS 5 open's OID_GEN_CURRENT_PACKET_FILTER into the union the NDIS 6 opens program */
   Status = MiniStartRequest(Adapter, NdisRequest);
 
   if (Status != NDIS_STATUS_PENDING)
@@ -942,6 +974,8 @@ NdisDeregisterProtocol(
     /* Remove protocol from global list */
     ExInterlockedRemoveEntryList(&Protocol->ListEntry, &ProtocolListLock);
 
+    ExWaitForRundownProtectionRelease(&Protocol->Rundown);
+
     ExFreePool(Protocol);
 
     *Status = NDIS_STATUS_SUCCESS;
@@ -1019,6 +1053,7 @@ NdisOpenAdapter(
   if (!Found)
     {
       NDIS_DbgPrint(MIN_TRACE, ("Medium is not supported.\n"));
+      MiniDereferenceAdapter(Adapter);
       *Status = NDIS_STATUS_UNSUPPORTED_MEDIA;
       return;
     }
@@ -1029,6 +1064,7 @@ NdisOpenAdapter(
   if (!AdapterBinding)
     {
       NDIS_DbgPrint(MIN_TRACE, ("Insufficient resources.\n"));
+      MiniDereferenceAdapter(Adapter);
       *Status = NDIS_STATUS_RESOURCES;
       return;
     }
@@ -1073,19 +1109,48 @@ NdisOpenAdapter(
           ExInterlockedRemoveEntryList(&AdapterBinding->AdapterListEntry, &Adapter->NdisMiniportBlock.Lock);
           ExInterlockedRemoveEntryList(&AdapterBinding->ProtocolListEntry, &Protocol->Lock);
           ExFreePool(AdapterBinding);
+          MiniDereferenceAdapter(Adapter);
           *Status = RestartStatus;
           return;
         }
     }
+
+  MiniDereferenceAdapter(Adapter);
 
   *NdisBindingHandle = (NDIS_HANDLE)AdapterBinding;
 
   *Status = NDIS_STATUS_SUCCESS;
 }
 
+BOOLEAN
+MiniReferenceAdapter(
+    IN PLOGICAL_ADAPTER Adapter)
+{
+    if (Adapter->IsNdis6)
+    {
+        return Ndis6ReferenceAdapterLifecycle(Adapter);
+    }
+
+    return ExAcquireRundownProtection(&Adapter->Ndis6LegacyLifecycleRundown);
+}
+
+VOID
+MiniDereferenceAdapter(
+    IN PLOGICAL_ADAPTER Adapter)
+{
+    if (Adapter->IsNdis6)
+    {
+        Ndis6DereferenceAdapterLifecycle(Adapter);
+    }
+    else
+    {
+        ExReleaseRundownProtection(&Adapter->Ndis6LegacyLifecycleRundown);
+    }
+}
+
 PADAPTER_BINDING
 NTAPI
-LocateAdapterBindingByName(IN PPROTOCOL_BINDING ProtocolBinding, IN PNDIS_STRING AdapterName)
+LocateAdapterBinding(IN PPROTOCOL_BINDING ProtocolBinding, IN PLOGICAL_ADAPTER Adapter)
 {
     PLIST_ENTRY CurrentEntry;
     PADAPTER_BINDING AdapterBinding;
@@ -1099,7 +1164,7 @@ LocateAdapterBindingByName(IN PPROTOCOL_BINDING ProtocolBinding, IN PNDIS_STRING
     {
          AdapterBinding = CONTAINING_RECORD(CurrentEntry, ADAPTER_BINDING, ProtocolListEntry);
 
-         if (RtlCompareUnicodeString(AdapterName, &AdapterBinding->Adapter->NdisMiniportBlock.MiniportName, TRUE) == 0)
+         if (AdapterBinding->Adapter == Adapter)
          {
              KeReleaseSpinLock(&ProtocolBinding->Lock, OldIrql);
              return AdapterBinding;
@@ -1111,6 +1176,55 @@ LocateAdapterBindingByName(IN PPROTOCOL_BINDING ProtocolBinding, IN PNDIS_STRING
     KeReleaseSpinLock(&ProtocolBinding->Lock, OldIrql);
 
     return NULL;
+}
+
+static
+NTSTATUS
+ndisReferenceAllAdapters(
+    OUT PLOGICAL_ADAPTER **Snapshot,
+    OUT PULONG Count)
+{
+    PLOGICAL_ADAPTER *Adapters = NULL;
+    PLIST_ENTRY CurrentEntry;
+    ULONG Capacity = 0;
+    ULONG Taken = 0;
+
+    KeEnterCriticalRegion();
+    ExAcquireResourceSharedLite(&AdapterListResource, TRUE);
+
+    for (CurrentEntry = AdapterListHead.Flink; CurrentEntry != &AdapterListHead; CurrentEntry = CurrentEntry->Flink)
+    {
+        Capacity++;
+    }
+
+    if (Capacity != 0)
+    {
+        Adapters = ExAllocatePoolWithTag(PagedPool, Capacity * sizeof(*Adapters), NDIS_TAG);
+    }
+
+    for (CurrentEntry = AdapterListHead.Flink;
+         Adapters != NULL && CurrentEntry != &AdapterListHead;
+         CurrentEntry = CurrentEntry->Flink)
+    {
+        PLOGICAL_ADAPTER Adapter = CONTAINING_RECORD(CurrentEntry, LOGICAL_ADAPTER, ListEntry);
+
+        if (MiniReferenceAdapter(Adapter))
+        {
+            Adapters[Taken++] = Adapter;
+        }
+    }
+
+    ExReleaseResourceLite(&AdapterListResource);
+    KeLeaveCriticalRegion();
+
+    if (Capacity != 0 && Adapters == NULL)
+    {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    *Snapshot = Adapters;
+    *Count = Taken;
+    return STATUS_SUCCESS;
 }
 
 VOID
@@ -1133,7 +1247,9 @@ ndisBindMiniportsToProtocol(OUT PNDIS_STATUS Status, IN PPROTOCOL_BINDING Protoc
     PNDIS_PROTOCOL_CHARACTERISTICS ProtocolCharacteristics = &Protocol->Chars;
     UNICODE_STRING ValueName;
     ULONG ResultLength;
-    PLIST_ENTRY CurrentEntry = NULL;
+    PLOGICAL_ADAPTER *Snapshot = NULL;
+    ULONG SnapCount = 0;
+    ULONG SnapIndex;
 
     RegistryPathStr = ExAllocatePoolWithTag(PagedPool, sizeof(SERVICES_KEY) + ProtocolCharacteristics->Name.Length + sizeof(LINKAGE_KEY), NDIS_TAG);
     if(!RegistryPathStr)
@@ -1198,7 +1314,11 @@ ndisBindMiniportsToProtocol(OUT PNDIS_STATUS Status, IN PPROTOCOL_BINDING Protoc
     {
         NDIS_DbgPrint(MID_TRACE, ("Performing global bind for protocol '%wZ'\n", &ProtocolCharacteristics->Name));
 
-        CurrentEntry = AdapterListHead.Flink;
+        if (!NT_SUCCESS(ndisReferenceAllAdapters(&Snapshot, &SnapCount)))
+        {
+            *Status = NDIS_STATUS_RESOURCES;
+            return;
+        }
     }
     else
     {
@@ -1209,16 +1329,18 @@ ndisBindMiniportsToProtocol(OUT PNDIS_STATUS Status, IN PPROTOCOL_BINDING Protoc
 
     /* Assume success for now */
     *Status = NDIS_STATUS_SUCCESS;
+    SnapIndex = 0;
 
     while (TRUE)
     {
         /* BindContext is for tracking pending binding operations */
-        VOID *BindContext = 0;
+        NDIS_BIND_CONTEXT BindContext;
         NDIS_STRING DeviceName;
         NDIS_STRING RegistryPath;
         WCHAR *RegistryPathStr = NULL;
         ULONG PathLength = 0;
         PLOGICAL_ADAPTER Adapter;
+        PLOGICAL_ADAPTER Located = NULL;
 
         if (KeyInformation)
         {
@@ -1231,16 +1353,14 @@ ndisBindMiniportsToProtocol(OUT PNDIS_STATUS Status, IN PPROTOCOL_BINDING Protoc
         else
         {
             /* Use the device name from the global adapter list */
-            if (CurrentEntry == &AdapterListHead)
+            if (SnapIndex == SnapCount)
                 break;
 
-            Adapter = CONTAINING_RECORD(CurrentEntry, LOGICAL_ADAPTER, ListEntry);
-
-            DeviceName = Adapter->NdisMiniportBlock.MiniportName;
+            DeviceName = Snapshot[SnapIndex]->NdisMiniportBlock.MiniportName;
         }
 
         /* Make sure the adapter has started */
-        Adapter = MiniLocateDevice(&DeviceName);
+        Located = Adapter = MiniLocateDevice(&DeviceName);
         if (!Adapter ||
             (Adapter->IsNdis6 &&
              (NDIS6_EXT(Adapter) == NULL || !NDIS6_EXT(Adapter)->Initialized)))
@@ -1250,7 +1370,7 @@ ndisBindMiniportsToProtocol(OUT PNDIS_STATUS Status, IN PPROTOCOL_BINDING Protoc
         }
 
         /* Make sure this device isn't already bound to this protocol */
-        if (LocateAdapterBindingByName(Protocol, &DeviceName))
+        if (LocateAdapterBinding(Protocol, Adapter))
         {
             /* It was already in this protocol's bound adapter list, so skip the bind entry */
             goto next;
@@ -1273,6 +1393,7 @@ ndisBindMiniportsToProtocol(OUT PNDIS_STATUS Status, IN PPROTOCOL_BINDING Protoc
         if(!RegistryPathStr)
         {
             NDIS_DbgPrint(MIN_TRACE, ("insufficient resources.\n"));
+            MiniDereferenceAdapter(Located);
             *Status = NDIS_STATUS_RESOURCES;
             break;
         }
@@ -1293,7 +1414,14 @@ ndisBindMiniportsToProtocol(OUT PNDIS_STATUS Status, IN PPROTOCOL_BINDING Protoc
             BIND_HANDLER BindHandler = ProtocolCharacteristics->BindAdapterHandler;
             if(BindHandler)
             {
-                BindHandler(Status, BindContext, &DeviceName, &RegistryPath, 0);
+                KeInitializeEvent(&BindContext.Event, NotificationEvent, FALSE);
+                BindContext.Status = NDIS_STATUS_SUCCESS;
+                BindHandler(Status, &BindContext, &DeviceName, &RegistryPath, 0);
+                if (*Status == NDIS_STATUS_PENDING)
+                {
+                    KeWaitForSingleObject(&BindContext.Event, Executive, KernelMode, FALSE, NULL);
+                    *Status = BindContext.Status;
+                }
                 NDIS_DbgPrint(MID_TRACE, ("%wZ's BindAdapter handler returned 0x%x for %wZ\n", &ProtocolCharacteristics->Name, *Status, &DeviceName));
             }
             else
@@ -1301,6 +1429,9 @@ ndisBindMiniportsToProtocol(OUT PNDIS_STATUS Status, IN PPROTOCOL_BINDING Protoc
         }
 
     next:
+        if (RegistryPathStr)
+            ExFreePool(RegistryPathStr);
+
         if (KeyInformation)
         {
             /* Advance to the next adapter in the REG_MULTI_SZ */
@@ -1309,13 +1440,28 @@ ndisBindMiniportsToProtocol(OUT PNDIS_STATUS Status, IN PPROTOCOL_BINDING Protoc
         else
         {
             /* Advance to the next adapter in the global list */
-            CurrentEntry = CurrentEntry->Flink;
+            SnapIndex++;
+        }
+
+        if (Located)
+        {
+            MiniDereferenceAdapter(Located);
         }
     }
 
     if (KeyInformation)
     {
         ExFreePoolWithTag(KeyInformation, NDIS_TAG);
+    }
+
+    for (SnapIndex = 0; SnapIndex < SnapCount; SnapIndex++)
+    {
+        MiniDereferenceAdapter(Snapshot[SnapIndex]);
+    }
+
+    if (Snapshot)
+    {
+        ExFreePoolWithTag(Snapshot, NDIS_TAG);
     }
 }
 
@@ -1396,6 +1542,7 @@ NdisRegisterProtocol(
     }
 
   RtlZeroMemory(Protocol, sizeof(PROTOCOL_BINDING));
+  ExInitializeRundownProtection(&Protocol->Rundown);
   RtlCopyMemory(&Protocol->Chars, ProtocolCharacteristics, MinSize);
 
   NtStatus = RtlUpcaseUnicodeString(&Protocol->Chars.Name, &ProtocolCharacteristics->Name, TRUE);
@@ -1555,17 +1702,17 @@ NdisReEnumerateProtocolBindings(IN NDIS_HANDLE NdisProtocolHandle)
 VOID
 ndisRebindAllProtocols(VOID)
 {
-    PLIST_ENTRY CurrentEntry;
-    PPROTOCOL_BINDING ProtocolBinding;
+    PPROTOCOL_BINDING *Protocols;
     NDIS_STATUS NdisStatus;
+    ULONG Count, i;
 
-    CurrentEntry = ProtocolListHead.Flink;
-    while (CurrentEntry != &ProtocolListHead)
-    {
-        ProtocolBinding = CONTAINING_RECORD(CurrentEntry, PROTOCOL_BINDING, ListEntry);
-        ndisBindMiniportsToProtocol(&NdisStatus, ProtocolBinding);
-        CurrentEntry = CurrentEntry->Flink;
-    }
+    if (!NT_SUCCESS(ndisReferenceAllProtocols(&Protocols, &Count)))
+        return;
+
+    for (i = 0; i < Count; i++)
+        ndisBindMiniportsToProtocol(&NdisStatus, Protocols[i]);
+
+    ndisDereferenceProtocols(Protocols, Count);
 }
 
 

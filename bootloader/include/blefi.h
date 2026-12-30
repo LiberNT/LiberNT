@@ -30,6 +30,21 @@ VOID
 UefiExitBootServices(VOID);
 
 VOID
+UefiLattePandaPrepareNic(VOID);
+
+EFI_DEVICE_PATH_PROTOCOL*
+UefiFileDevicePath(
+    _In_ EFI_HANDLE Device,
+    _In_z_ PCWSTR Path);
+
+EFI_STATUS
+UefiLoadImage(
+    _In_opt_ EFI_DEVICE_PATH_PROTOCOL* DevicePath,
+    _In_reads_bytes_opt_(Size) PVOID Image,
+    _In_ UINTN Size,
+    _Out_ EFI_HANDLE* Handle);
+
+VOID
 UefiLeaveBootServices(VOID);
 
 VOID
@@ -41,6 +56,12 @@ UdpLogOpen(VOID);
 
 VOID
 UdpLogClose(VOID);
+
+VOID
+UdpLogSuspend(VOID);
+
+VOID
+UdpLogResume(VOID);
 
 VOID
 UdpLogWrite(

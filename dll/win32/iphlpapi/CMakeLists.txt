@@ -1,8 +1,8 @@
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/sdk/include/wine
-    ${REACTOS_SOURCE_DIR}/dll/win32/dhcpcsvc/include
-    ${REACTOS_SOURCE_DIR}/sdk/lib/tdilib)
+    ${LIBERNT_SOURCE_DIR}/sdk/include/wine
+    ${LIBERNT_SOURCE_DIR}/dll/win32/dhcpcsvc/include
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/tdilib)
 
 spec2def(iphlpapi.dll iphlpapi.spec ADD_IMPORTLIB)
 
@@ -23,22 +23,24 @@ target_link_libraries(iphlpapi_native wine tdilib)
 add_pch(iphlpapi_native iphlpapi_private.h NATIVE_SOURCE)
 
 list(APPEND SOURCE
+    dnssettings.c
     icmp.c
+    iferrors.c
     iphlpapi_reactos.c
     iphlpapi_main.c
     media.c
     netio_reactos.c
+    stableaddress.c
     iphlpapi_private.h
     ${CMAKE_CURRENT_BINARY_DIR}/iphlpapi_stubs.c)
 
 add_library(iphlpapi MODULE
     ${SOURCE}
     iphlpapi.rc
-    iphlpapi_fakestubs.c
     iphlpapi.spec
     ${CMAKE_CURRENT_BINARY_DIR}/iphlpapi.def)
 
 set_module_type(iphlpapi win32dll UNICODE)
 target_link_libraries(iphlpapi iphlpapi_native wine tdilib uuid)
 add_importlibs(iphlpapi dhcpcsvc dnsapi nsi advapi32 psapi ws2_32 msvcrt kernel32 ntdll)
-add_cd_file(TARGET iphlpapi DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET iphlpapi DESTINATION libernt/system32 FOR all)

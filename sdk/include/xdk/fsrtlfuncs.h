@@ -1229,7 +1229,7 @@ NTKERNELAPI
 NTSTATUS
 NTAPI
 FsRtlMupGetProviderIdFromName(
-  _In_ PUNICODE_STRING pProviderName,
+  _In_ PCUNICODE_STRING pProviderName,
   _Out_ PULONG32 pProviderId);
 
 NTKERNELAPI

@@ -163,18 +163,19 @@ service_main(DWORD dwArgc, LPWSTR* lpszArgv)
             struct
             {
                 ULONG ProcessId;
-                PVOID ServiceTag;
+                ULONG ServiceTag;
                 ULONG TagType;
                 PWSTR Buffer;
             } ServiceQuery;
 
             /* Set our input parameters */
             ServiceQuery.ProcessId = GetCurrentProcessId();
-            ServiceQuery.ServiceTag = Teb->SubProcessTag;
+            ServiceQuery.ServiceTag = PtrToUlong(Teb->SubProcessTag);
             ServiceQuery.TagType = 0;
             ServiceQuery.Buffer = NULL;
             /* Call ADVAPI32 to query the correctness of our tag */
-            _I_QueryTagInformation(NULL, 1, &ServiceQuery);
+            service_ok(_I_QueryTagInformation(NULL, 1, &ServiceQuery) == ERROR_SUCCESS, "advapi32 tag query failed\n");
+            service_ok(ServiceQuery.Buffer != NULL, "advapi32 tag query returned no name\n");
 
             /* If buffer is not NULL, call succeed */
             if (ServiceQuery.Buffer != NULL)
@@ -184,6 +185,32 @@ service_main(DWORD dwArgc, LPWSTR* lpszArgv)
                 service_ok(ServiceQuery.TagType == 1, "Invalid tag type: %x\n", ServiceQuery.TagType);
                 LocalFree(ServiceQuery.Buffer);
             }
+        }
+
+        _I_QueryTagInformation = (PVOID)GetProcAddress(LoadLibraryA("sechost.dll"), "I_QueryTagInformation");
+        service_ok(_I_QueryTagInformation != NULL, "sechost has no I_QueryTagInformation\n");
+        if (_I_QueryTagInformation != NULL)
+        {
+            struct
+            {
+                ULONG ProcessId;
+                ULONG ServiceTag;
+                ULONG TagType;
+                PWSTR Buffer;
+            } SechostQuery;
+            ULONG Error;
+
+            SechostQuery.ProcessId = GetCurrentProcessId();
+            SechostQuery.ServiceTag = PtrToUlong(Teb->SubProcessTag);
+            SechostQuery.TagType = 0;
+            SechostQuery.Buffer = NULL;
+            Error = _I_QueryTagInformation(NULL, 1, &SechostQuery);
+            service_ok(Error == ERROR_SUCCESS, "sechost I_QueryTagInformation returned %lu\n", Error);
+            service_ok(SechostQuery.Buffer != NULL && wcscmp(lpszArgv[0], SechostQuery.Buffer) == 0,
+                       "sechost tag name %S, expected %S\n", SechostQuery.Buffer, lpszArgv[0]);
+            service_ok(SechostQuery.TagType == 1, "sechost tag type %lu\n", SechostQuery.TagType);
+            if (SechostQuery.Buffer != NULL)
+                LocalFree(SechostQuery.Buffer);
         }
     }
 
@@ -222,6 +249,7 @@ my_test_server(PCSTR service_nameA,
     BOOL bSystemProfile;
     HKEY hKey;
     LONG lError;
+    WCHAR KeyName[MAX_PATH];
 
     /* The LocalSystem profile gives the service its USERPROFILE only once it is loaded (CreateEnvironmentBlock) */
     lError = RegOpenKeyExW(HKEY_USERS, L"S-1-5-18", 0, KEY_QUERY_VALUE, &hKey);
@@ -253,8 +281,8 @@ my_test_server(PCSTR service_nameA,
         goto Cleanup;
     }
 
-    lError = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\ServiceEnv", 0, KEY_SET_VALUE,
-                           &hKey);
+    StringCchPrintfW(KeyName, ARRAYSIZE(KeyName), L"SYSTEM\\CurrentControlSet\\Services\\%s", service_nameW);
+    lError = RegOpenKeyExW(HKEY_LOCAL_MACHINE, KeyName, 0, KEY_SET_VALUE, &hKey);
     ok(lError == ERROR_SUCCESS, "RegOpenKeyExW failed: %ld\n", lError);
     if (lError == ERROR_SUCCESS)
     {

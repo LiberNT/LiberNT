@@ -87,6 +87,10 @@ C_ASSERT(sizeof(EXP_HANDLE_PAGE_INFO) == HANDLE_TABLE_ENTRY_INFO_SIZE);
  */
 #define ExpPageOfEntry(Entry) ((PHANDLE_TABLE_ENTRY)PAGE_ALIGN(Entry))
 
+/* The word of an entry that holds the lock bit and is zero while the entry names nothing */
+#define ExpEntryWord(Entry) ((PVOID volatile *)(Entry))
+#define ExpReadEntryWord(Entry) ((ULONG_PTR)ReadPointerNoFence(ExpEntryWord(Entry)))
+
 typedef struct _EXP_HANDLE_TABLE_BUCKET
 {
     LIST_ENTRY ListHead;
@@ -166,9 +170,10 @@ ExpFreeList(
 
 static
 ULONG
-ExpCurrentFreeList(VOID)
+ExpCurrentFreeList(
+    _In_ PHANDLE_TABLE HandleTable)
 {
-    if (ExpFreeListCount <= 1)
+    if (ExpFreeListCount <= 1 || HandleTable->StrictFIFO)
     {
         return 0;
     }
@@ -488,7 +493,7 @@ ExpPushFreeEntry(
     _In_ PHANDLE_TABLE_ENTRY Entry,
     _In_ BOOLEAN ToTail)
 {
-    Entry->Value = 0;
+    WritePointerNoFence(ExpEntryWord(Entry), NULL);
     Entry->NextFreeHandleEntry = NULL;
 
     if (ToTail)
@@ -613,7 +618,7 @@ ExpAllocateHandleTableEntry(
     _Inout_ PHANDLE_TABLE HandleTable,
     _Out_ PEXHANDLE Handle)
 {
-    ULONG ListIndex = ExpCurrentFreeList();
+    ULONG ListIndex = ExpCurrentFreeList(HandleTable);
     PHANDLE_TABLE_FREE_LIST FreeList = ExpFreeList(HandleTable, ListIndex);
     PHANDLE_TABLE_ENTRY Entry;
 
@@ -648,7 +653,7 @@ ExpFreeHandleTableEntry(
     _Inout_ PHANDLE_TABLE HandleTable,
     _In_ PHANDLE_TABLE_ENTRY Entry)
 {
-    ULONG ListIndex = ExpCurrentFreeList();
+    ULONG ListIndex = ExpCurrentFreeList(HandleTable);
     PHANDLE_TABLE_FREE_LIST FreeList = ExpFreeList(HandleTable, ListIndex);
     PULONG Cached = ExpHandleCachedReference(Entry);
     PHANDLE_TABLE_ENTRY_INFO Audit = ExpHandleAuditMask(Entry);
@@ -694,8 +699,7 @@ ExpBlockOnLockedHandleEntry(
 
     for (Spin = 0; Spin < EXP_HANDLE_CONTENTION_SPINS; Spin++)
     {
-        if ((ULONG_PTR)ReadPointerNoFence(&Entry->Object) &
-            EXHANDLE_TABLE_ENTRY_LOCK_BIT)
+        if (ExpReadEntryWord(Entry) & EXHANDLE_TABLE_ENTRY_LOCK_BIT)
         {
             return;
         }
@@ -827,19 +831,16 @@ ExpFreeHandleTableLevels(
 }
 
 /*
- * Walks every entry that names something, handing each to the caller. A sweep
- * visits them all and leaves each entry to the callback, which destroys it or
- * unlocks it; otherwise the callback only looks, and its TRUE ends the walk.
+ * Hands every entry that names something to the callback, which destroys the
+ * entry or unlocks it.
  */
 static
-BOOLEAN
-ExpWalkHandleTable(
+VOID
+ExpSweepHandleTable(
     _Inout_ PHANDLE_TABLE HandleTable,
     _In_ PEX_SWEEP_HANDLE_CALLBACK Callback,
     _In_opt_ PVOID Context,
-    _In_ BOOLEAN Locked,
-    _In_ BOOLEAN Sweep,
-    _Out_opt_ PHANDLE FoundHandle)
+    _In_ BOOLEAN Locked)
 {
     EXHANDLE Handle;
     PHANDLE_TABLE_ENTRY Entry;
@@ -851,7 +852,7 @@ ExpWalkHandleTable(
         Handle.Index = Index;
 
         Entry = ExpLookupEntry(HandleTable, Handle);
-        if ((Entry == NULL) || (Entry->Value == 0))
+        if ((Entry == NULL) || (ExpReadEntryWord(Entry) == 0))
         {
             continue;
         }
@@ -861,34 +862,8 @@ ExpWalkHandleTable(
             continue;
         }
 
-        if (Sweep)
-        {
-            Callback(Entry, Handle.GenericHandleOverlay, Context);
-            continue;
-        }
-
-        if (Callback(Entry, Handle.GenericHandleOverlay, Context))
-        {
-            if (FoundHandle != NULL)
-            {
-                *FoundHandle = Handle.GenericHandleOverlay;
-            }
-
-            if (Locked)
-            {
-                ExUnlockHandleTableEntry(HandleTable, Entry);
-            }
-
-            return TRUE;
-        }
-
-        if (Locked)
-        {
-            ExUnlockHandleTableEntry(HandleTable, Entry);
-        }
+        Callback(Entry, Handle.GenericHandleOverlay, Context);
     }
-
-    return FALSE;
 }
 
 /*
@@ -927,7 +902,7 @@ ExpRebuildFreeLists(
             continue;
         }
 
-        if (Entry->Value != 0)
+        if (ExpReadEntryWord(Entry) != 0)
         {
             Used++;
             continue;
@@ -1097,12 +1072,10 @@ ExDestroyHandleTable(
 
     if (DestroyHandleProcedure != NULL)
     {
-        ExpWalkHandleTable(HandleTable,
-                           (PEX_SWEEP_HANDLE_CALLBACK)DestroyHandleProcedure,
-                           HandleTable,
-                           FALSE,
-                           TRUE,
-                           NULL);
+        ExpSweepHandleTable(HandleTable,
+                            (PEX_SWEEP_HANDLE_CALLBACK)DestroyHandleProcedure,
+                            HandleTable,
+                            FALSE);
     }
 
     ExpFreeHandleTableLevels(HandleTable);
@@ -1120,7 +1093,11 @@ ExpGetHandleCount(
 
     for (Index = 0; Index < ExpFreeListCount; Index++)
     {
-        Count += ExpFreeList(HandleTable, Index)->HandleCount;
+        PHANDLE_TABLE_FREE_LIST FreeList = ExpFreeList(HandleTable, Index);
+
+        ExAcquirePushLockShared(&FreeList->FreeListLock);
+        Count += FreeList->HandleCount;
+        ExReleasePushLockShared(&FreeList->FreeListLock);
     }
 
     return Count;
@@ -1145,7 +1122,7 @@ ExpLockHandleTableEntry(
 
     for (;;)
     {
-        Value = (ULONG_PTR)ReadPointerNoFence(&HandleTableEntry->Object);
+        Value = ExpReadEntryWord(HandleTableEntry);
 
         /* Nothing is named here, so there is nothing to hold. */
         if (Value == 0)
@@ -1160,7 +1137,7 @@ ExpLockHandleTableEntry(
         }
 
         if ((ULONG_PTR)InterlockedCompareExchangePointer(
-                &HandleTableEntry->Object,
+                ExpEntryWord(HandleTableEntry),
                 (PVOID)(Value & ~(ULONG_PTR)EXHANDLE_TABLE_ENTRY_LOCK_BIT),
                 (PVOID)Value) == Value)
         {
@@ -1179,12 +1156,12 @@ ExUnlockHandleTableEntry(
 
     UNREFERENCED_PARAMETER(HandleTable);
 
-    Value = (ULONG_PTR)ReadPointerNoFence(&HandleTableEntry->Object);
+    Value = ExpReadEntryWord(HandleTableEntry);
 
     ASSERT((Value & EXHANDLE_TABLE_ENTRY_LOCK_BIT) == 0);
 
     InterlockedExchangePointer(
-        &HandleTableEntry->Object,
+        ExpEntryWord(HandleTableEntry),
         (PVOID)(Value | EXHANDLE_TABLE_ENTRY_LOCK_BIT));
 }
 
@@ -1216,8 +1193,8 @@ ExpCreateHandle(
     Entry->HighValue = HandleTableEntry->HighValue;
 
     InterlockedExchangePointer(
-        &Entry->Object,
-        (PVOID)(((ULONG_PTR)HandleTableEntry->Object & ~(ULONG_PTR)EXHANDLE_TABLE_ENTRY_LOCK_BIT) |
+        ExpEntryWord(Entry),
+        (PVOID)((ExpReadEntryWord(HandleTableEntry) & ~(ULONG_PTR)EXHANDLE_TABLE_ENTRY_LOCK_BIT) |
                 ((LockedEntry == NULL) ? EXHANDLE_TABLE_ENTRY_LOCK_BIT : 0)));
 
     if (LockedEntry != NULL)
@@ -1361,9 +1338,13 @@ ExSweepHandleTable(
     _In_ PEX_SWEEP_HANDLE_CALLBACK EnumHandleProcedure,
     _In_opt_ PVOID Context)
 {
-    ExpWalkHandleTable(HandleTable, EnumHandleProcedure, Context, TRUE, TRUE, NULL);
+    ExpSweepHandleTable(HandleTable, EnumHandleProcedure, Context, TRUE);
 }
 
+/*
+ * Shows the callback every entry that names something, until it returns TRUE.
+ * Each entry is handed over locked, and unlocking it is up to the callback.
+ */
 BOOLEAN
 NTAPI
 ExEnumHandleTable(
@@ -1372,12 +1353,36 @@ ExEnumHandleTable(
     _Inout_ PVOID Context,
     _Out_opt_ PHANDLE Handle)
 {
-    return ExpWalkHandleTable(HandleTable,
-                              (PEX_SWEEP_HANDLE_CALLBACK)EnumHandleProcedure,
-                              Context,
-                              TRUE,
-                              FALSE,
-                              Handle);
+    EXHANDLE Current;
+    PHANDLE_TABLE_ENTRY Entry;
+    BOOLEAN Found = FALSE;
+    ULONG Index;
+
+    PAGED_CODE();
+
+    KeEnterCriticalRegion();
+
+    for (Index = 1; !Found && (Index < HandleTable->NextHandleNeedingPool); Index++)
+    {
+        Current.Value = 0;
+        Current.Index = Index;
+
+        Entry = ExpLookupEntry(HandleTable, Current);
+        if ((Entry == NULL) || !ExpLockHandleTableEntry(HandleTable, Entry))
+        {
+            continue;
+        }
+
+        Found = EnumHandleProcedure(HandleTable, Entry, Current.GenericHandleOverlay, Context);
+        if (Found && (Handle != NULL))
+        {
+            *Handle = Current.GenericHandleOverlay;
+        }
+    }
+
+    KeLeaveCriticalRegion();
+
+    return Found;
 }
 
 /*
@@ -1427,7 +1432,7 @@ ExDupHandleTable(
         Handle.Index = Index;
 
         Entry = ExpLookupEntry(HandleTable, Handle);
-        if ((Entry == NULL) || (Entry->Value == 0))
+        if ((Entry == NULL) || (ExpReadEntryWord(Entry) == 0))
         {
             continue;
         }
@@ -1437,15 +1442,13 @@ ExDupHandleTable(
             continue;
         }
 
-        if ((Entry->ObAttributes & Mask) != Mask)
+        if ((ExGetEntryAttributes(Entry) & Mask) != Mask)
         {
             ExUnlockHandleTableEntry(HandleTable, Entry);
             continue;
         }
 
-        Copy.Object = (PVOID)((ULONG_PTR)Entry->Object |
-                              EXHANDLE_TABLE_ENTRY_LOCK_BIT);
-        Copy.HighValue = Entry->HighValue;
+        Copy = *Entry;
 
         /* The procedure unlocks the source entry before it does work that may block */
         if (!DupHandleProcedure(Process, HandleTable, Entry, &Copy))
@@ -1456,9 +1459,8 @@ ExDupHandleTable(
         NewEntry = ExpLookupEntry(NewTable, Handle);
         ASSERT(NewEntry != NULL);
 
-        NewEntry->HighValue = Copy.HighValue;
-        NewEntry->Object = (PVOID)((ULONG_PTR)Copy.Object |
-                                   EXHANDLE_TABLE_ENTRY_LOCK_BIT);
+        Copy.Unlocked = TRUE;
+        *NewEntry = Copy;
     }
 
     ExReleasePushLockExclusive(&HandleTable->HandleTableLock);
@@ -1528,7 +1530,7 @@ ExpKdbgPrintHandle(
     _In_ HANDLE Handle,
     _In_ const HANDLE_TABLE_ENTRY *Entry)
 {
-    POBJECT_HEADER Address = (POBJECT_HEADER)((ULONG_PTR)Entry->Object & ~(ULONG_PTR)OBJ_HANDLE_ATTRIBUTES);
+    POBJECT_HEADER Address = ObpGetHandleObject(Entry);
     OBJECT_HEADER Header;
     OBJECT_TYPE Type;
 
@@ -1550,7 +1552,7 @@ ExpKdbgPrintHandle(
     }
 
     KdbpPrint("  access %08lx  ptr %5ld  hnd %5ld  obj %p\n",
-              Entry->GrantedAccess,
+              Entry->GrantedAccessBits,
               (LONG)Header.PointerCount,
               (LONG)Header.HandleCount,
               &Address->Body);
@@ -1625,7 +1627,7 @@ ExpKdbgExtHandle(
             {
                 if (((Index % LOW_LEVEL_ENTRIES) == 0) ||
                     !ExpKdbgReadEntry(Table.TableCode, Index, &Entry) ||
-                    (Entry.Value == 0))
+                    (Entry.LowValue == 0))
                 {
                     continue;
                 }

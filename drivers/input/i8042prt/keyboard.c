@@ -495,6 +495,8 @@ i8042KbdDeviceControl(
 				Status = STATUS_INVALID_PARAMETER;
 			else
 			{
+				/* The work item can complete the IRP as soon as it is in PowerIrp */
+				IoMarkIrpPending(Irp);
 				WaitingIrp = InterlockedCompareExchangePointer(
 					(PVOID)&DeviceExtension->PowerIrp,
 					Irp,
@@ -504,32 +506,19 @@ i8042KbdDeviceControl(
 				{
 					/* Unable to have a 2nd pending IRP for this IOCTL */
 					WARN_(I8042PRT, "Unable to pend a second IRP for IOCTL_GET_SYS_BUTTON_EVENT\n");
-					Status = STATUS_INVALID_PARAMETER;
-					Irp->IoStatus.Status = Status;
+					Irp->IoStatus.Status = STATUS_INVALID_PARAMETER;
 					IoCompleteRequest(Irp, IO_NO_INCREMENT);
 				}
-				else
+				else if (InterlockedCompareExchange((PLONG)&DeviceExtension->LastPowerKey, 0, 0) != 0 &&
+				         InterlockedCompareExchangePointer((PVOID)&DeviceExtension->PowerIrp, NULL, Irp) == Irp)
 				{
-					ULONG PowerKey;
-					PowerKey = InterlockedExchange((PLONG)&DeviceExtension->LastPowerKey, 0);
-					if (PowerKey != 0)
-					{
-						(VOID)InterlockedCompareExchangePointer((PVOID)&DeviceExtension->PowerIrp, NULL, Irp);
-						*(PULONG)Irp->AssociatedIrp.SystemBuffer = PowerKey;
-						Status = STATUS_SUCCESS;
-						Irp->IoStatus.Status = Status;
-						Irp->IoStatus.Information = sizeof(ULONG);
-						IoCompleteRequest(Irp, IO_NO_INCREMENT);
-					}
-					else
-					{
-						TRACE_(I8042PRT, "Pending IOCTL_GET_SYS_BUTTON_EVENT\n");
-						Status = STATUS_PENDING;
-						Irp->IoStatus.Status = Status;
-						IoMarkIrpPending(Irp);
-					}
+					/* A key was pressed before, and the work item did not take the IRP */
+					*(PULONG)Irp->AssociatedIrp.SystemBuffer = InterlockedExchange((PLONG)&DeviceExtension->LastPowerKey, 0);
+					Irp->IoStatus.Status = STATUS_SUCCESS;
+					Irp->IoStatus.Information = sizeof(ULONG);
+					IoCompleteRequest(Irp, IO_NO_INCREMENT);
 				}
-				return Status;
+				return STATUS_PENDING;
 			}
 			break;
 		}

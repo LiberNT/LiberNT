@@ -44,7 +44,7 @@ static NTSTATUS USBH_ForwardDumpInterfaceRequest(_In_ PUSBHUB_PORT_PDO_EXTENSION
         Status = IoStatus.Status;
     }
     if (!NT_SUCCESS(Status))
-        DPRINT1("USBHUB: USBPORT dump interface request failed (0x%08lx)\n", Status);
+        DPRINT("USBHUB: USBPORT dump interface request failed (0x%08lx)\n", Status);
 
     return Status;
 }
@@ -1828,7 +1828,7 @@ USBH_DeviceControl(IN PUSBHUB_FDO_EXTENSION HubExtension,
                 {
                     Port = (USHORT)(*(PULONG)Irp->AssociatedIrp.SystemBuffer);
                     DPRINT("USBH_DeviceControl: cycle port %u\n", Port);
-                    Status = USBH_ResetDevice(HubExtension, Port, FALSE, TRUE);
+                    Status = USBH_CyclePort(HubExtension, Port);
                 }
             }
 

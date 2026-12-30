@@ -33,6 +33,14 @@
 
 C_ASSERT(A64_TABLE_ATTRIBUTES == 0x00E0000000000F03ULL);
 
+BOOLEAN MiArm64KernelNonGlobal;
+
+VOID
+MiArm64ForceKernelNonGlobal(VOID)
+{
+    MiArm64KernelNonGlobal = TRUE;
+}
+
 MI_PTE
 MiArchPteMakeLeaf(
     _In_ ULONG64 Frame,
@@ -53,7 +61,7 @@ MiArchPteMakeLeaf(
 
     if (Flags & MI_LEAF_USER)
         Pte |= A64_AP_USER | A64_NG;
-    else if (!(Flags & MI_LEAF_GLOBAL))
+    else if (!(Flags & MI_LEAF_GLOBAL) || MiArm64KernelNonGlobal)
         Pte |= A64_NG;
 
     if (MI_PROT_IS_EXECUTE(Protection))

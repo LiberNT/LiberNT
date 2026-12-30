@@ -3,17 +3,22 @@
 # PURPOSE:     Build WinPR, FreeRDP and its server for the RDP server from the freerdp feed
 # COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
 
-set(FREERDP_SOURCE_DIR "${REACTOS_SOURCE_DIR}/submodules/freerdp")
+set(FREERDP_SOURCE_DIR "${LIBERNT_SOURCE_DIR}/submodules/freerdp")
 if(NOT EXISTS "${FREERDP_SOURCE_DIR}/libfreerdp/core/freerdp.c")
     message(FATAL_ERROR "FreeRDP: the freerdp feed is not checked out. "
         "Run scripts/feeds update freerdp, or use -DRDPSERVER_FROM_SOURCE=OFF.")
+endif()
+set(OPENH264_SOURCE_DIR "${LIBERNT_SOURCE_DIR}/submodules/openh264")
+if(NOT EXISTS "${OPENH264_SOURCE_DIR}/codec/api/wels/codec_api.h")
+    message(FATAL_ERROR "FreeRDP: the openh264 feed is not checked out. "
+        "Run scripts/feeds update openh264, or use -DRDPSERVER_FROM_SOURCE=OFF.")
 endif()
 
 find_program(FREERDP_GIT_EXECUTABLE git)
 if(NOT FREERDP_GIT_EXECUTABLE)
     message(FATAL_ERROR "FreeRDP: Git is needed to apply submodules/freerdp-libernt.patch.")
 endif()
-set(_freerdp_patch "${REACTOS_SOURCE_DIR}/submodules/freerdp-libernt.patch")
+set(_freerdp_patch "${LIBERNT_SOURCE_DIR}/submodules/freerdp-libernt.patch")
 execute_process(
     COMMAND "${FREERDP_GIT_EXECUTABLE}" rev-parse --absolute-git-dir
     WORKING_DIRECTORY "${FREERDP_SOURCE_DIR}"
@@ -241,6 +246,7 @@ list(APPEND FREERDP_SOURCE
     libfreerdp/codec/color.c
     libfreerdp/codec/dsp.c
     libfreerdp/codec/h264.c
+    libfreerdp/codec/h264_openh264.c
     libfreerdp/codec/interleaved.c
     libfreerdp/codec/jpeg.c
     libfreerdp/codec/mppc.c
@@ -410,8 +416,12 @@ list(APPEND FREERDP_SOURCE
     libfreerdp/utils/warnings.c)
 
 list(APPEND SERVER_SOURCE
+    channels/disp/disp_common.c
+    channels/disp/server/disp_main.c
     channels/drdynvc/server/drdynvc_main.c
     channels/rdpdr/server/rdpdr_main.c
+    channels/rdpgfx/rdpgfx_common.c
+    channels/rdpgfx/server/rdpgfx_main.c
     channels/server/channels.c
     server/common/server.c)
 
@@ -422,6 +432,8 @@ list(TRANSFORM SERVER_SOURCE PREPEND "${FREERDP_SOURCE_DIR}/")
 add_library(winpr ${WINPR_SOURCE})
 add_library(freerdp ${FREERDP_SOURCE})
 add_library(freerdp-server ${SERVER_SOURCE})
+target_include_directories(freerdp-server PRIVATE ${FREERDP_SOURCE_DIR}/channels/rdpgfx)
+target_include_directories(freerdp PRIVATE ${OPENH264_SOURCE_DIR}/codec/api)
 
 foreach(_target winpr freerdp freerdp-server)
     if(NOT MSVC)

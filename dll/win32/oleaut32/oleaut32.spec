@@ -289,6 +289,19 @@
 292 stdcall LPSAFEARRAY_UserMarshal(ptr ptr ptr)
 293 stdcall LPSAFEARRAY_UserUnmarshal(ptr ptr ptr)
 294 stdcall LPSAFEARRAY_UserFree(ptr ptr)
+# TODO: NDR64 user-marshal routines; the RPC runtime negotiates NDR20 only and never calls them
+@ stub -arch=win64 BSTR_UserSize64
+@ stub -arch=win64 BSTR_UserMarshal64
+@ stub -arch=win64 BSTR_UserUnmarshal64
+@ stub -arch=win64 BSTR_UserFree64
+@ stub -arch=win64 VARIANT_UserSize64
+@ stub -arch=win64 VARIANT_UserMarshal64
+@ stub -arch=win64 VARIANT_UserUnmarshal64
+@ stub -arch=win64 VARIANT_UserFree64
+@ stub -arch=win64 LPSAFEARRAY_UserSize64
+@ stub -arch=win64 LPSAFEARRAY_UserMarshal64
+@ stub -arch=win64 LPSAFEARRAY_UserUnmarshal64
+@ stub -arch=win64 LPSAFEARRAY_UserFree64
 295 stub LPSAFEARRAY_Size
 296 stub LPSAFEARRAY_Marshal
 297 stub LPSAFEARRAY_Unmarshal

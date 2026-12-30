@@ -50,8 +50,10 @@ BasepNotifyCsrOfThread(IN HANDLE ThreadHandle,
     return STATUS_SUCCESS;
 }
 
+/* Hooking code on x86 expects the Windows hot-patch entry here */
 VOID
 FASTCALL
+DECLSPEC_HOTPATCH
 BaseThreadInitThunk(
     _In_ DWORD Unknown,
     _In_ LPTHREAD_START_ROUTINE lpStartAddress,
@@ -958,7 +960,7 @@ GetThreadSelectorEntry(IN HANDLE hThread,
     *lpSelectorEntry = DescriptionTableEntry.Descriptor;
     return TRUE;
 #else
-    DPRINT1("Calling GetThreadSelectorEntry!\n");
+    SetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
 #endif
 }

@@ -66,6 +66,13 @@ typedef struct
     GUID ClassGuid;
 } NOTIFY_ENTRY, *PNOTIFY_ENTRY;
 
+/* disable.c */
+
+CONFIGRET
+EnableDeviceInstance(
+    _In_ PWSTR DeviceId);
+
+
 /* event.c */
 
 DWORD
@@ -145,6 +152,40 @@ WINAPI
 RpcServerThread(
     LPVOID lpParameter);
 
+CONFIGRET
+WINAPI
+NtStatusToCrError(
+    _In_ NTSTATUS Status);
+
+CONFIGRET
+GetDeviceStatus(
+    _In_ LPWSTR pszDeviceID,
+    _Out_ DWORD *pulStatus,
+    _Out_ DWORD *pulProblem);
+
+CONFIGRET
+SetDeviceStatus(
+    _In_ LPWSTR pszDeviceID,
+    _In_ DWORD ulStatus,
+    _In_ DWORD ulProblem);
+
+CONFIGRET
+ClearDeviceStatus(
+    _In_ LPWSTR pszDeviceID,
+    _In_ DWORD ulStatus,
+    _In_ DWORD ulProblem);
+
+CONFIGRET
+DisableDeviceInstance(
+    _In_ LPWSTR pszDeviceInstance,
+    _Inout_opt_ PPNP_VETO_TYPE pVetoType,
+    _Inout_opt_ LPWSTR pszVetoName,
+    _In_ DWORD ulNameLength);
+
+BOOL
+IsValidDeviceInstanceID(
+    _In_ PWSTR pszDeviceInstanceID);
+
 BOOL
 IsRootDeviceInstanceID(
     _In_ PWSTR pszDeviceInstanceID);
@@ -160,5 +201,12 @@ extern HKEY hEnumKey;
 extern HKEY hClassKey;
 extern BOOL g_ShuttingDown;
 extern BOOL g_IsMiniNT;
+
+CONFIGRET
+CheckDeviceEjectable(
+    _In_ PCWSTR DeviceId,
+    _Out_opt_ PPNP_VETO_TYPE VetoType,
+    _Out_writes_opt_(NameLength) PWSTR VetoName,
+    _In_ ULONG NameLength);
 
 #endif /* _UMPNPMGR_PCH_ */

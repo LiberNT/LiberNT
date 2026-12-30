@@ -1113,6 +1113,19 @@ NTSTATUS TdiReceive(
     PIO_COMPLETION_ROUTINE CompletionRoutine,
     PVOID CompletionContext)
 {
+    return TdiReceiveEx(Irp, TransportObject, Flags, Buffer, BufferLength, CompletionRoutine, CompletionContext, FALSE);
+}
+
+NTSTATUS TdiReceiveEx(
+    PIRP *Irp,
+    PFILE_OBJECT TransportObject,
+    USHORT Flags,
+    PCHAR Buffer,
+    UINT BufferLength,
+    PIO_COMPLETION_ROUTINE CompletionRoutine,
+    PVOID CompletionContext,
+    BOOLEAN NonPaged)
+{
     PDEVICE_OBJECT DeviceObject;
     PMDL Mdl;
 
@@ -1150,7 +1163,10 @@ NTSTATUS TdiReceive(
 
     _SEH2_TRY {
         DPRINT("probe and lock\n");
-        MmProbeAndLockPages(Mdl, (*Irp)->RequestorMode, IoModifyAccess);
+        if (NonPaged)
+            MmBuildMdlForNonPagedPool(Mdl);
+        else
+            MmProbeAndLockPages(Mdl, (*Irp)->RequestorMode, IoModifyAccess);
         DPRINT("probe and lock done\n");
     } _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         DPRINT("MmProbeAndLockPages() failed.\n");

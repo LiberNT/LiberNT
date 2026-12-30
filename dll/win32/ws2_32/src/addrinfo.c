@@ -96,7 +96,7 @@ ParseV4Address(IN PCWSTR AddressString,
 
     if (!AddressString)
         return FALSE;
-    if (!NT_SUCCESS(RtlIpv4StringToAddressW(AddressString, TRUE, &Terminator, &Address)) ||
+    if (!NT_SUCCESS(RtlIpv4StringToAddressW(AddressString, FALSE, &Terminator, &Address)) ||
         *Terminator != UNICODE_NULL)
     {
         return FALSE;
@@ -115,22 +115,10 @@ ParseV6Address(IN PCWSTR AddressString,
                OUT PIN6_ADDR pAddress,
                OUT PULONG pScopeId)
 {
-    WCHAR Buffer[INET6_ADDRSTRLEN];
-    PCWSTR End;
     USHORT Port;
 
     if (!AddressString)
         return FALSE;
-    if (AddressString[0] == L'[')
-    {
-        End = wcschr(AddressString + 1, L']');
-        if (!End || (SIZE_T)(End - AddressString - 1) >= ARRAYSIZE(Buffer))
-            return FALSE;
-        RtlCopyMemory(Buffer, AddressString + 1, (End - AddressString - 1) * sizeof(WCHAR));
-        Buffer[End - AddressString - 1] = UNICODE_NULL;
-        AddressString = Buffer;
-    }
-
     return NT_SUCCESS(RtlIpv6StringToAddressExW(AddressString, pAddress, pScopeId, &Port));
 }
 
@@ -263,9 +251,14 @@ LookupNodeByAddr(IN LPWSTR pNodeBuffer,
     PIN_ADDR Ip4Addr = Addr;
     WCHAR ReverseBuffer[76];
     WSAQUERYSETW Restrictions, Reply;
+    struct
+    {
+        WSAQUERYSETW QuerySet;
+        WCHAR Name[NI_MAXHOST];
+    } ReplyBuffer;
     DWORD BufferLength;
     INT ErrorCode;
-    HANDLE LookupHandle;
+    HANDLE LookupHandle = NULL;
 
     /* Validate the address */
     if (!Addr) return WSAEFAULT;
@@ -295,8 +288,11 @@ LookupNodeByAddr(IN LPWSTR pNodeBuffer,
         /* Get the reverse name */
         Dns_Ip4AddressToReverseName_W(ReverseBuffer, *Ip4Addr);
     }
-    /* FIXME: Not implemented for now
-    else if ( */
+    else
+    {
+        /* TODO: look up the ip6.arpa name of an IPv6 address */
+        return WSAHOST_NOT_FOUND;
+    }
 
     /* By this point we have the Reverse Name, so prepare for lookup */
     RtlZeroMemory(&Restrictions, sizeof(Restrictions));
@@ -312,15 +308,15 @@ LookupNodeByAddr(IN LPWSTR pNodeBuffer,
     if (ErrorCode == ERROR_SUCCESS)
     {
         /* Lookup successful, now get the data */
-        BufferLength = (NI_MAXHOST - 1) * sizeof(WCHAR) + sizeof(Restrictions);
+        BufferLength = sizeof(ReplyBuffer);
         ErrorCode = WSALookupServiceNextW(LookupHandle,
                                           0,
                                           &BufferLength,
-                                          &Restrictions);
+                                          &ReplyBuffer.QuerySet);
         if (ErrorCode == ERROR_SUCCESS)
         {
             /* Now check if we have a name back */
-            Reply = Restrictions;
+            Reply = ReplyBuffer.QuerySet;
             if (!Reply.lpszServiceInstanceName)
             {
                 /* Fail */

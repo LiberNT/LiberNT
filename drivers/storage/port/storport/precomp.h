@@ -46,6 +46,12 @@
 #define TAG_LU_EXTENSION    'ULtS'
 #define TAG_REGISTRY_BUFFER 'BRtS'
 
+/* Each SRB extension must be contiguous for the device, the whole pool need not be */
+#define PORT_SRB_EXTENSION_BLOCK (4 * 1024 * 1024)
+
+/* Extensions above RequestLimit: a logical unit reset and an adapter PnP request can be outstanding together */
+#define PORT_RESERVED_REQUESTS 2
+
 typedef enum
 {
     dsStopped,
@@ -278,6 +284,14 @@ PortStartIoSerialized(
     return !DeviceExtension->Miniport.PortConfig.VirtualDevice && (DeviceExtension->PerfConcurrentChannels <= 1);
 }
 
+FORCEINLINE
+BOOLEAN
+PortHalfDuplex(
+    _In_ PFDO_DEVICE_EXTENSION DeviceExtension)
+{
+    return DeviceExtension->Miniport.PortConfig.SynchronizationModel == StorSynchronizeHalfDuplex;
+}
+
 NTSTATUS PortInitializeDma(_In_ PFDO_DEVICE_EXTENSION FdoExtension,
                           _In_ PPORT_CONFIGURATION_INFORMATION Config);
 PVOID PortAllocateDmaBuffer(_In_ PFDO_DEVICE_EXTENSION FdoExtension,
@@ -431,6 +445,12 @@ VOID PortDeleteScsiPortLinks(_Inout_ PFDO_DEVICE_EXTENSION DeviceExtension);
 VOID PortRegisterAdapterMap(_In_ PFDO_DEVICE_EXTENSION DeviceExtension);
 
 VOID PortRegisterLunMap(_In_ PPDO_DEVICE_EXTENSION PdoExtension);
+
+NTSTATUS
+PortAdapterDeviceControl(
+    _In_ PFDO_DEVICE_EXTENSION Adapter,
+    _Inout_ PIRP Irp,
+    _In_ ULONG MaximumPhysicalPages);
 
 /* fdo.c */
 

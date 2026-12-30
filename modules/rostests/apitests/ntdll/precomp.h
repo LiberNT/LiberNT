@@ -19,6 +19,9 @@ typedef enum _ALIGNMENT_PROBE_MODE
     SET
 } ALIGNMENT_PROBE_MODE;
 
+BOOLEAN
+ProbeIsWow64(VOID);
+
 VOID
 QuerySetProcessValidator(
     _In_ ALIGNMENT_PROBE_MODE ValidationMode,
@@ -40,5 +43,9 @@ SetupLocale(
     _In_ ULONG AnsiCode,
     _In_ ULONG OemCode,
     _In_ ULONG Unicode);
+
+/* TokenPrivileges.c */
+BOOLEAN
+BorrowCreateToken(VOID);
 
 #endif /* _NTDLL_APITEST_PRECOMP_H_ */

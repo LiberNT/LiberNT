@@ -69,7 +69,7 @@
 #include "shlwapi.h"
 
 #include "wine/debug.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 EXTERN_C HRESULT DoInitAutoCompleteWithCWD(FileOpenDlgInfos *pInfo, HWND hwndEdit);
 EXTERN_C HRESULT DoReleaseAutoCompleteWithCWD(FileOpenDlgInfos *pInfo);
 #endif
@@ -99,7 +99,7 @@ typedef struct tagLookInInfo
   UINT uSelectedItem;
 } LookInInfos;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* We have to call IShellView::TranslateAccelerator to handle the standard
    key bindings of File Open Dialog. We use hook to realize them. */
 static HHOOK s_hFileDialogHook = NULL;
@@ -266,7 +266,7 @@ static void    FILEDLG95_LOOKIN_Clean(HWND hwnd);
 static void FILEDLG95_MRU_load_filename(LPWSTR stored_path);
 static WCHAR FILEDLG95_MRU_get_slot(LPCWSTR module_name, LPWSTR stored_path, PHKEY hkey_ret);
 static void FILEDLG95_MRU_save_filename(LPCWSTR filename);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void FILEDLG95_MRU_load_ext(LPWSTR stored_path, size_t cchMax, LPCWSTR defext);
 static void FILEDLG95_MRU_save_ext(LPCWSTR filename);
 #endif
@@ -359,7 +359,7 @@ static void filedlg_collect_places_pidls(FileOpenDlgInfos *fodInfos)
 {
     static const int default_places[] =
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         CSIDL_RECENT,
         CSIDL_DESKTOP,
         CSIDL_MYDOCUMENTS,
@@ -531,12 +531,12 @@ static void init_filedlg_infoW(OPENFILENAMEW *ofn, FileOpenDlgInfos *info)
     info->ofnInfos = ofn;
 
     info->title = ofn->lpstrTitle;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (ofn->lpstrDefExt)
     {
         INT cchExt = lstrlenW(ofn->lpstrDefExt);
         LPWSTR pszExt = malloc((cchExt + 1) * sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!pszExt)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -629,6 +629,88 @@ static void init_filedlg_infoA(OPENFILENAMEA *ofn, FileOpenDlgInfos *info)
     free(ofnW.lpstrFile);
 }
 
+#ifdef __LIBERNT__
+/* The initial file name must end in a name, without an empty component, an invalid character or a wildcard folder */
+static BOOL FILEDLG95_IsValidInitialFile(const WCHAR *path)
+{
+    const WCHAR *p = path;
+    const WCHAR *next;
+    BOOL unc = FALSE, wildcard = FALSE;
+    int separators = 0, length = 0;
+
+    if (!*p)
+        return TRUE;
+
+    if (p[1] == ':')
+    {
+        if (!((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= 'A' && p[0] <= 'Z')))
+            return FALSE;
+        p += 2;
+    }
+
+    if (*p == '\\')
+    {
+        if (p[1] == '.')
+        {
+            if (!p[2])
+                return FALSE;
+            p += (p[2] == '\\') ? 3 : 1;
+        }
+        else if (p[1] == '\\')
+        {
+            p += 2;
+            unc = TRUE;
+            separators = -1;
+        }
+        else
+        {
+            p++;
+        }
+    }
+    else if (*p == '.')
+    {
+        next = p + 1;
+        if (*next == '.')
+            next++;
+        if (!*next)
+            return FALSE;
+        if (*next != '\\')
+            return TRUE;
+        p = next + 1;
+    }
+
+    if (!*p)
+        return FALSE;
+
+    while (*p)
+    {
+        if (*p < 0x20 || *p == '"' || *p == ':' || *p == '<' || *p == '|' || *p == '/')
+            return FALSE;
+
+        if (*p == '\\')
+        {
+            separators++;
+            if (wildcard || !length)
+                return FALSE;
+            p++;
+            if (!separators && !*p)
+                return FALSE;
+            length = 0;
+            continue;
+        }
+
+        if (*p == '*' || *p == '?')
+            wildcard = TRUE;
+        length++;
+        p = CharNextW(p);
+    }
+
+    if (separators < 0 || (unc && !separators))
+        return FALSE;
+    return length != 0;
+}
+#endif
+
 /***********************************************************************
  *      GetFileDialog95
  *
@@ -639,6 +721,17 @@ static BOOL GetFileDialog95(FileOpenDlgInfos *info, UINT dlg_type)
     WCHAR *current_dir = NULL;
     unsigned int i;
     BOOL ret;
+#ifdef __LIBERNT__
+    BOOL valid = TRUE;
+
+    if (!(info->ofnInfos->Flags & OFN_NOVALIDATE) && info->filename && *info->filename)
+    {
+        PathRemoveBlanksW(info->filename);
+        valid = FILEDLG95_IsValidInitialFile(info->filename);
+        if (!valid)
+            COMDLG32_SetCommDlgExtendedError(FNERR_INVALIDFILENAME);
+    }
+#endif
 
     /* save current directory */
     if (info->ofnInfos->Flags & OFN_NOCHANGEDIR)
@@ -647,6 +740,15 @@ static BOOL GetFileDialog95(FileOpenDlgInfos *info, UINT dlg_type)
         GetCurrentDirectoryW(MAX_PATH, current_dir);
     }
 
+#ifdef __LIBERNT__
+    if (!valid)
+        dlg_type = 0;
+#endif
+#ifdef __LIBERNT__
+    if ((dlg_type == OPEN_DIALOG || dlg_type == SAVE_DIALOG) && FILEDLG_UseItemDialog(info->ofnInfos))
+        ret = FILEDLG_ItemDialog(info, dlg_type == SAVE_DIALOG);
+    else
+#endif
     switch (dlg_type)
     {
     case OPEN_DIALOG:
@@ -673,7 +775,7 @@ static BOOL GetFileDialog95(FileOpenDlgInfos *info, UINT dlg_type)
         free((void *)info->filter);
         free((void *)info->customfilter);
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else
     {
         free((void *)info->defext);
@@ -764,7 +866,7 @@ int COMDLG32_SplitFileNames(LPWSTR lpstrEdit, UINT nStrLen, LPWSTR *lpstrFileLis
 	/* we might get single filename without any '"',
 	 * so we need nStrLen + terminating \0 + end-of-list \0 */
 	*lpstrFileList = malloc((nStrLen + 2) * sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	if (!*lpstrFileList)
 		RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -961,7 +1063,7 @@ static INT_PTR CALLBACK FileOpenDlgProcUserTemplate(HWND hwnd, UINT uMsg, WPARAM
     return FALSE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static INT_PTR CALLBACK FileOpenDlgProcHookInit(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
     FileOpenDlgInfos *fodInfos = get_filedlg_infoptr(GetParent(hwnd));
@@ -1035,7 +1137,7 @@ static HWND CreateTemplateDialog(FileOpenDlgInfos *fodInfos, HWND hwnd)
           return NULL;
     	}
       }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       if (fodInfos->unicode)
           hChildDlg = CreateDialogIndirectParamW(hinst, template, hwnd,
               is_dialog_hooked(fodInfos) ? FileOpenDlgProcHookInit : FileOpenDlgProcUserTemplate,
@@ -1162,7 +1264,7 @@ static INT_PTR FILEDLG95_HandleCustomDialogMessages(HWND hwnd, UINT uMsg, WPARAM
 {
     FileOpenDlgInfos *fodInfos = get_filedlg_infoptr(hwnd);
     WCHAR lpstrPath[MAX_PATH];
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     INT_PTR retval = FALSE;
 #else
     INT_PTR retval;
@@ -1231,7 +1333,7 @@ static INT_PTR FILEDLG95_HandleCustomDialogMessages(HWND hwnd, UINT uMsg, WPARAM
             else retval = FALSE;
             break;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case CDM_SETDEFEXT:
         {
             LPWSTR olddefext = (LPWSTR)fodInfos->defext;
@@ -1392,6 +1494,7 @@ static LRESULT FILEDLG95_OnWMSize(HWND hwnd, WPARAM wParam)
                             SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER);
                     break;
 #endif
+#ifndef __LIBERNT__
                 /* not resized in windows. Since wine uses this invisible control
                  * to size the browser view it needs to be resized */
                 case IDC_SHELLSTATIC:
@@ -1400,6 +1503,7 @@ static LRESULT FILEDLG95_OnWMSize(HWND hwnd, WPARAM wParam)
                             rc.bottom - rc.top + chgy,
                             SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER);
                     break;
+#endif
                 case IDC_TOOLBARPLACES:
                     DeferWindowPos( hdwp, ctrl, NULL, 0, 0, rc.right - rc.left, rc.bottom - rc.top + chgy,
                                     SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER);
@@ -1554,7 +1658,7 @@ INT_PTR CALLBACK FileOpenDlgProc95(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
          if(fodInfos->ofnInfos->Flags & OFN_EXPLORER)
              SendCustomDlgNotificationMessage(hwnd,CDN_SELCHANGE);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
          /* Enable hook and translate */
          EnterCriticalSection(&COMDLG32_OpenFileLock);
          if (++s_nFileDialogHookCount == 1)
@@ -1602,7 +1706,7 @@ INT_PTR CALLBACK FileOpenDlgProc95(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM l
               SendDlgItemMessageW(hwnd, IDC_TOOLBARPLACES, TB_SETIMAGELIST, 0, 0);
               ImageList_Destroy(himl);
           }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           /* Disable hook and translate */
           EnterCriticalSection(&COMDLG32_OpenFileLock);
           FILEDLG95_AddRemoveTranslate(hwnd, NULL);
@@ -1912,7 +2016,7 @@ static LRESULT FILEDLG95_InitControls(HWND hwnd)
         }
   }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!handledPath && (!fodInfos->initdir || !*fodInfos->initdir))
   {
       /* 2.5. Win2000+: Recently used defext */
@@ -2069,7 +2173,7 @@ static LRESULT FILEDLG95_InitControls(HWND hwnd)
   /* change Open to Save */
   if (fodInfos->DlgInfos.dwDlgProp & FODPROP_SAVEDLG)
   {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       WCHAR buf[24];
 #else
       WCHAR buf[16];
@@ -2082,7 +2186,7 @@ static LRESULT FILEDLG95_InitControls(HWND hwnd)
 
   /* Initialize the filter combo box */
   FILEDLG95_FILETYPE_Init(hwnd);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   DoInitAutoCompleteWithCWD(fodInfos, fodInfos->DlgInfos.hwndFileName);
 #endif
 
@@ -2641,7 +2745,7 @@ static void FILEDLG95_MRU_load_filename(LPWSTR stored_path)
     FILEDLG95_MRU_get_slot(module_name, stored_path, NULL);
     TRACE("got MRU path: %s\n", wine_dbgstr_w(stored_path));
 }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
 static const WCHAR s_subkey[] =
 {
@@ -2861,7 +2965,7 @@ static void FILEDLG95_MRU_save_ext(LPCWSTR filename)
     }
 }
 
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */
 
 void FILEDLG95_OnOpenMessage(HWND hwnd, int idCaption, int idText)
 {
@@ -2875,7 +2979,7 @@ void FILEDLG95_OnOpenMessage(HWND hwnd, int idCaption, int idText)
   MessageBoxW(hwnd,strMsgText, strMsgTitle, MB_OK | MB_ICONHAND);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* The return value needs LocalFree */
 static LPWSTR FILEDLG95_GetFallbackExtension(FileOpenDlgInfos *fodInfos, LPWSTR lpstrPathAndFile)
 {
@@ -3018,7 +3122,7 @@ int FILEDLG95_ValidatePathAction(LPWSTR lpstrPathAndFile, IShellFolder **ppsf,
             PathAddBackslashW(lpwstrTemp);
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         dwAttributes = SFGAO_FOLDER | SFGAO_FILESYSANCESTOR;
 #else
         dwAttributes = SFGAO_FOLDER;
@@ -3027,7 +3131,7 @@ int FILEDLG95_ValidatePathAction(LPWSTR lpstrPathAndFile, IShellFolder **ppsf,
         {
             /* the path component is valid, we have a pidl of the next path component */
             TRACE("parse OK attr=0x%08lx pidl=%p\n", dwAttributes, pidl);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if((dwAttributes & (SFGAO_FOLDER | SFGAO_FILESYSANCESTOR)) ==
                (SFGAO_FOLDER | SFGAO_FILESYSANCESTOR))
 #else
@@ -3156,7 +3260,7 @@ BOOL FILEDLG95_OnOpen(HWND hwnd)
   else
     nOpenAction = ONOPEN_BROWSE;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if ((fodInfos->ofnInfos->Flags & OFN_FILEMUSTEXIST) &&
       !(fodInfos->DlgInfos.dwDlgProp & FODPROP_SAVEDLG))
     FILEDLG95_AddDotExtIfNeeded(fodInfos, lpstrPathAndFile);
@@ -3239,7 +3343,7 @@ BOOL FILEDLG95_OnOpen(HWND hwnd)
     case ONOPEN_OPEN:   /* fill in the return struct and close the dialog */
       TRACE("ONOPEN_OPEN %s\n", debugstr_w(lpstrPathAndFile));
       {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         WCHAR *ext = NULL;
 #endif
 
@@ -3250,12 +3354,12 @@ BOOL FILEDLG95_OnOpen(HWND hwnd)
 	  fodInfos->ofnInfos->Flags &= ~OFN_READONLY;
 
         /* Attach the file extension with file name*/
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* Add extension if necessary */
         FILEDLG95_AddDotExtIfNeeded(fodInfos, lpstrPathAndFile);
         /* update dialog data */
         SetWindowTextW(fodInfos->DlgInfos.hwndFileName, PathFindFileNameW(lpstrPathAndFile));
-#else /* __REACTOS__ */
+#else /* __LIBERNT__ */
         ext = PathFindExtensionW(lpstrPathAndFile);
         if (! *ext && fodInfos->defext)
         {
@@ -3329,7 +3433,7 @@ BOOL FILEDLG95_OnOpen(HWND hwnd)
             else
                 fodInfos->ofnInfos->Flags |= OFN_EXTENSIONDIFFERENT;
 	}
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */
 
 	/* In Save dialog: check if the file already exists */
 	if (fodInfos->DlgInfos.dwDlgProp & FODPROP_SAVEDLG
@@ -3369,8 +3473,14 @@ BOOL FILEDLG95_OnOpen(HWND hwnd)
 
         /* Check that the size of the file does not exceed buffer size.
              (Allow for extra \0 if OFN_MULTISELECT is set.) */
+#ifdef __LIBERNT__
+        if(!fodInfos->ofnInfos->lpstrFile ||
+           lstrlenW(lpstrPathAndFile) < fodInfos->ofnInfos->nMaxFile -
+            ((fodInfos->ofnInfos->Flags & OFN_ALLOWMULTISELECT) ? 1 : 0))
+#else
         if(lstrlenW(lpstrPathAndFile) < fodInfos->ofnInfos->nMaxFile -
             ((fodInfos->ofnInfos->Flags & OFN_ALLOWMULTISELECT) ? 1 : 0))
+#endif
         {
 
           /* fill destination buffer */
@@ -3462,7 +3572,7 @@ BOOL FILEDLG95_OnOpen(HWND hwnd)
 	      goto ret;
 
           FILEDLG95_MRU_save_filename(lpstrPathAndFile);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           FILEDLG95_MRU_save_ext(lpstrPathAndFile);
 #endif
 
@@ -3848,7 +3958,7 @@ static void FILEDLG95_LOOKIN_Init(HWND hwndCombo)
   HDC hdc;
   TEXTMETRICW tm;
   LookInInfos *liInfos = calloc(1, sizeof(*liInfos));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!liInfos)
       RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -4088,7 +4198,7 @@ static int FILEDLG95_LOOKIN_AddItem(HWND hwnd,LPITEMIDLIST pidl, int iInsertId)
     return -1;
 
   tmpFolder = calloc(1, sizeof(*tmpFolder));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!tmpFolder)
       RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -4419,7 +4529,7 @@ static int FILEDLG95_FILENAME_GetFileNames (HWND hwnd, LPWSTR * lpstrFileList, U
 	/* get the filenames from the filename control */
 	nStrLen = GetWindowTextLengthW( fodInfos->DlgInfos.hwndFileName );
 	lpstrEdit = malloc( (nStrLen+1)*sizeof(WCHAR) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	if (!lpstrEdit)
 		RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -4630,7 +4740,7 @@ static LPITEMIDLIST GetPidlFromName(IShellFolder *lpsf,LPWSTR lpcstrFileName)
 */
 static BOOL IsPidlFolder (LPSHELLFOLDER psf, LPCITEMIDLIST pidl)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	ULONG uAttr  = SFGAO_FOLDER | SFGAO_HASSUBFOLDER | SFGAO_FILESYSANCESTOR;
 #else
 	ULONG uAttr  = SFGAO_FOLDER | SFGAO_HASSUBFOLDER;
@@ -4643,7 +4753,7 @@ static BOOL IsPidlFolder (LPSHELLFOLDER psf, LPCITEMIDLIST pidl)
 
 	TRACE("-- 0x%08lx 0x%08lx\n", uAttr, ret);
 	/* see documentation shell 4.1*/
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return (uAttr & (SFGAO_FOLDER | SFGAO_HASSUBFOLDER)) && (uAttr & SFGAO_FILESYSANCESTOR);
 #else
         return uAttr & (SFGAO_FOLDER | SFGAO_HASSUBFOLDER);

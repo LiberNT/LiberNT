@@ -46,7 +46,7 @@ STRINGTABLE
     13 "lipsește unitatea de rețea pentru această caracteristică"
     14 "caracteristică de la:"
     15 "selectați fișierul care conține %s"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     34 "Pachet de instalare LiberNT"
     35 "LiberNT Installer Patch"
     36 "Instalează" //FIXME: add accel

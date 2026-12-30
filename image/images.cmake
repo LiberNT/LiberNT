@@ -3,10 +3,11 @@
 include(${CMAKE_SOURCE_DIR}/media/boot/arm64_boot_media.cmake)
 include(${CMAKE_SOURCE_DIR}/media/boot/riscv64_boot_media.cmake)
 
-option(LATTEPANDAMU_SUPPORT "Enable the LattePanda Mu board profile" OFF)
-if(LATTEPANDAMU_SUPPORT AND NOT ARCH STREQUAL "amd64")
-    message(FATAL_ERROR "The LattePanda Mu profile requires ARCH=amd64")
-endif()
+file(STRINGS ${LIBERNT_SOURCE_DIR}/bootloader/include/bios.h _pcat_image REGEX "^#define BIOS_PCAT_IMAGE_NAME +\"[^\"]+\"")
+string(REGEX REPLACE "^.*\"([^\"]+)\".*$" "\\1" _pcat_image "${_pcat_image}")
+string(TOLOWER "${_pcat_image}" BOOTLOADER_PCAT_IMAGE)
+set_property(GLOBAL PROPERTY BOOTLOADER_PCAT_IMAGE ${BOOTLOADER_PCAT_IMAGE})
+
 set(BOOTLOADER_HTTP_BOOT_URL "" CACHE STRING
     "URL of the live image the boot manager's HTTP boot downloads")
 set(BOOTLOADER_HTTP_BOOT_IP "" CACHE STRING
@@ -30,9 +31,7 @@ set(BOOTLOADER_PREINSTALL_OPTIONS "" CACHE STRING
 
 # EFI platform ID - Used for naming the EFI boot image on supported platforms.
 if(ARCH STREQUAL "i386")
-    if(NOT (SARCH STREQUAL "pc98" OR SARCH STREQUAL "xbox"))
-        set(EFI_PLATFORM_ID "ia32")
-    endif()
+    set(EFI_PLATFORM_ID "ia32")
 elseif(ARCH STREQUAL "amd64")
     set(EFI_PLATFORM_ID "x64")
 elseif(ARCH STREQUAL "ia64")
@@ -50,7 +49,7 @@ else()
     message(FATAL_ERROR "Unknown ARCH '" ${ARCH} "', cannot generate a valid UEFI boot image filename.")
 endif()
 
-if(DEFINED EFI_PLATFORM_ID AND EXISTS "${REACTOS_SOURCE_DIR}/bootloader/arch/${ARCH}")
+if(DEFINED EFI_PLATFORM_ID AND EXISTS "${LIBERNT_SOURCE_DIR}/bootloader/arch/${ARCH}")
     set(BOOTLOADER_UEFI TRUE)
     set(_uefi_loader bootmgfw)
     if(BOOTLOADER_WIM_RAMDISK)
@@ -62,7 +61,7 @@ if(DEFINED EFI_PLATFORM_ID AND EXISTS "${REACTOS_SOURCE_DIR}/bootloader/arch/${A
         -mkdir EFI/LiberNT
         -mkdir EFI/LiberNT/Boot
         -add $<TARGET_FILE:winload> EFI/LiberNT/Boot/winload.efi
-        -add ${REACTOS_BINARY_DIR}/bootloader/image/${_uefi_media_store}/BCD EFI/LiberNT/Boot/BCD)
+        -add ${LIBERNT_BINARY_DIR}/bootloader/image/${_uefi_media_store}/BCD EFI/LiberNT/Boot/BCD)
     set(_uefi_loader_deps bootmgfw winload bootloader${_uefi_media_store}bcd)
     set(_efisys_sectors 16384)
     set_property(GLOBAL PROPERTY BOOTLOADER_UEFI TRUE)
@@ -80,8 +79,8 @@ if(DEFINED EFI_PLATFORM_ID)
     set(_efisys_depends native-fatten ${_uefi_loader_deps})
     set(_uefi_driver_fatten_options)
     set(_uefi_driver_files)
-    if(BOOTLOADER_HTTP_BOOT AND (LATTEPANDAMU_SUPPORT OR RPI_SUPPORT))
-        set(_uefi_driver_dir "${REACTOS_SOURCE_DIR}/media/boot/uefi_drivers/${ARCH}")
+    if(BOOTLOADER_HTTP_BOOT AND (ARCH STREQUAL "amd64" OR RPI_SUPPORT))
+        set(_uefi_driver_dir "${LIBERNT_SOURCE_DIR}/media/boot/uefi_drivers/${ARCH}")
         file(GLOB _uefi_driver_files CONFIGURE_DEPENDS "${_uefi_driver_dir}/*.efi")
         foreach(_driver ${BOOTLOADER_HTTP_BOOT_EXTRA_DRIVERS})
             if(NOT EXISTS "${_driver}")
@@ -185,11 +184,14 @@ endif()
 set(BOOTCD_HYBRID_DEPENDS)
 set(BOOTCD_HYBRID_COMMAND)
 if(DEFINED EFI_PLATFORM_ID)
-    string(UUID _bootcd_disk NAMESPACE 354fa6e5-5e45-49af-91bf-1fd2754e470a NAME "LiberNT boot CD" TYPE SHA1)
-    string(SUBSTRING "${_bootcd_disk}" 0 8 _bootcd_signature)
+    set(_bootcd_hybrid_mbr)
     set(BOOTCD_HYBRID_DEPENDS native-mkdiskimg)
+    if(BOOTLOADER_UEFI AND (ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64") AND NOT MSVC)
+        set(_bootcd_hybrid_mbr -mbr ${LIBERNT_BINARY_DIR}/bootloader/isombr.bin)
+        list(APPEND BOOTCD_HYBRID_DEPENDS biosisombr)
+    endif()
     set(BOOTCD_HYBRID_COMMAND
-        COMMAND native-mkdiskimg -cd ${REACTOS_BINARY_DIR}/LiberNT.iso -signature ${_bootcd_signature} -diskid ${_bootcd_disk})
+        COMMAND native-mkdiskimg -cd ${LIBERNT_BINARY_DIR}/LiberNT.iso ${_bootcd_hybrid_mbr})
 endif()
 
 
@@ -240,7 +242,7 @@ function(add_system_dirs _image_filelist)
             system32/wbem/Performance system32/wbem/Repository/FS
             system32/wbem/mof/bad system32/wbem/mof/good
             system32/wbem/snmp system32/wbem/xml)
-        file(APPEND ${_image_filelist} "reactos/${_dir}=${CMAKE_CURRENT_BINARY_DIR}/empty\n")
+        file(APPEND ${_image_filelist} "libernt/${_dir}=${CMAKE_CURRENT_BINARY_DIR}/empty\n")
     endforeach()
 endfunction()
 
@@ -259,16 +261,20 @@ function(image_list_command _image _var)
         -DOPTIONAL=${CMAKE_CURRENT_BINARY_DIR}/${_image}.optional.$<CONFIG>.lst
         -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/${_image}.effective.lst
         -DSYSTEM_DIR=Windows
+        -DSYSTEM_CATALOG=${CMAKE_CURRENT_BINARY_DIR}/${_image}
         -DINVENTORY=${CMAKE_CURRENT_BINARY_DIR}/${_image}.files
         "-DINVENTORY_HEADER=LiberNT ${KERNEL_VERSION} ${KERNEL_VERSION_BUILD}-${REVISION}"
         -DINVENTORY_BUILD=${LIBERNT_BUILD_NUMBER}
         -DINVENTORY_IMAGE=${_image}
-        -P ${REACTOS_SOURCE_DIR}/sdk/cmake/optional_files.cmake)
+        -P ${LIBERNT_SOURCE_DIR}/sdk/cmake/optional_files.cmake)
     if(LIBERNT_CODESIGN_CERT AND LIBERNT_CODESIGN_KEY)
-        list(APPEND _command COMMAND ${CODESIGN_PYTHON_EXECUTABLE} ${REACTOS_SOURCE_DIR}/sdk/tools/codesign_image.py
+        list(APPEND _command COMMAND ${CODESIGN_PYTHON_EXECUTABLE} ${LIBERNT_SOURCE_DIR}/sdk/tools/codesign_image.py
             --osslsigncode ${OSSLSIGNCODE_PROGRAM} --cert ${LIBERNT_CODESIGN_CERT} --key ${LIBERNT_CODESIGN_KEY}
-            --root ${REACTOS_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/${_image}.effective.lst)
+            --root ${LIBERNT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/${_image}.effective.lst)
     endif()
+    list(APPEND _command COMMAND native-syscatalog sign ${SYSCATALOG_DIR}/key.der ${SYSCATALOG_DIR}/certificate.der
+        ${LIBERNT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/${_image}.effective.lst
+        ${CMAKE_CURRENT_BINARY_DIR}/${_image}.sha1.cat ${CMAKE_CURRENT_BINARY_DIR}/${_image}.sha256.cat)
     set(${_var} ${_command} PARENT_SCOPE)
 endfunction()
 
@@ -277,33 +283,33 @@ add_custom_target(livecd_files)
 # Create the file list
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/livecd.cmake.lst "${CMAKE_CURRENT_BINARY_DIR}/empty\n")
 # Create TEMP directory
-file(APPEND ${CMAKE_CURRENT_BINARY_DIR}/livecd.cmake.lst "reactos/TEMP=${CMAKE_CURRENT_BINARY_DIR}/empty\n")
-file(APPEND ${CMAKE_CURRENT_BINARY_DIR}/livecd.cmake.lst "reactos/SystemTemp=${CMAKE_CURRENT_BINARY_DIR}/empty\n")
+file(APPEND ${CMAKE_CURRENT_BINARY_DIR}/livecd.cmake.lst "libernt/TEMP=${CMAKE_CURRENT_BINARY_DIR}/empty\n")
+file(APPEND ${CMAKE_CURRENT_BINARY_DIR}/livecd.cmake.lst "libernt/SystemTemp=${CMAKE_CURRENT_BINARY_DIR}/empty\n")
 add_system_dirs(${CMAKE_CURRENT_BINARY_DIR}/livecd.cmake.lst)
 add_program_files_dirs(${CMAKE_CURRENT_BINARY_DIR}/livecd.cmake.lst)
-file(APPEND ${CMAKE_CURRENT_BINARY_DIR}/livecd.cmake.lst "reactos/system32/Tasks=${CMAKE_CURRENT_BINARY_DIR}/empty\n")
+file(APPEND ${CMAKE_CURRENT_BINARY_DIR}/livecd.cmake.lst "libernt/system32/Tasks=${CMAKE_CURRENT_BINARY_DIR}/empty\n")
 
 # Create user profile directories
 add_allusers_profile_dirs(${CMAKE_CURRENT_BINARY_DIR}/livecd.cmake.lst "Users")
 add_user_profile_dirs(${CMAKE_CURRENT_BINARY_DIR}/livecd.cmake.lst "Users" "Default")
 # Mini setup runs the shell as LocalSystem, whose profile is resolved by token.
-add_user_profile_dirs(${CMAKE_CURRENT_BINARY_DIR}/livecd.cmake.lst "reactos/system32/config" "systemprofile")
+add_user_profile_dirs(${CMAKE_CURRENT_BINARY_DIR}/livecd.cmake.lst "libernt/system32/config" "systemprofile")
 if(ENABLE_WOW64)
-    add_user_profile_dirs(${CMAKE_CURRENT_BINARY_DIR}/livecd.cmake.lst "reactos/SysWOW64/config" "systemprofile")
+    add_user_profile_dirs(${CMAKE_CURRENT_BINARY_DIR}/livecd.cmake.lst "libernt/SysWOW64/config" "systemprofile")
 endif()
 
 # Optional build-local payload for LiveCD images. Each non-comment line uses
 # the same "image/path=host/path" format as livecd.cmake.lst. This keeps
 # externally supplied diagnostic and hardware payloads outside the source tree
 # while making their contents part of the generated image build graph.
-set(LIVECD_EXTRA_FILE_LIST "" CACHE FILEPATH "Additional file manifest(s) for ReactOS LiveCD images (semicolon separated)")
-set(LIVECD_EXTRA_REGISTRY_INF "" CACHE FILEPATH "Additional registry INF(s) for ReactOS LiveCD hives (semicolon separated)")
+set(LIVECD_EXTRA_FILE_LIST "" CACHE FILEPATH "Additional file manifest(s) for LiberNT LiveCD images (semicolon separated)")
+set(LIVECD_EXTRA_REGISTRY_INF "" CACHE FILEPATH "Additional registry INF(s) for LiberNT LiveCD hives (semicolon separated)")
 set(_livecd_overlay_deps)
 foreach(_livecd_extra_file_list IN LISTS LIVECD_EXTRA_FILE_LIST)
     if(_livecd_extra_file_list STREQUAL "")
         continue()
     endif()
-    get_filename_component(_livecd_extra_file_list "${_livecd_extra_file_list}" ABSOLUTE BASE_DIR "${REACTOS_BINARY_DIR}")
+    get_filename_component(_livecd_extra_file_list "${_livecd_extra_file_list}" ABSOLUTE BASE_DIR "${LIBERNT_BINARY_DIR}")
     if(NOT EXISTS "${_livecd_extra_file_list}")
         message(FATAL_ERROR "LIVECD_EXTRA_FILE_LIST does not exist: ${_livecd_extra_file_list}")
     endif()
@@ -339,7 +345,7 @@ foreach(_livecd_extra_registry_inf IN LISTS LIVECD_EXTRA_REGISTRY_INF)
     if(_livecd_extra_registry_inf STREQUAL "")
         continue()
     endif()
-    get_filename_component(_livecd_extra_registry_inf "${_livecd_extra_registry_inf}" ABSOLUTE BASE_DIR "${REACTOS_BINARY_DIR}")
+    get_filename_component(_livecd_extra_registry_inf "${_livecd_extra_registry_inf}" ABSOLUTE BASE_DIR "${LIBERNT_BINARY_DIR}")
     if(NOT EXISTS "${_livecd_extra_registry_inf}")
         message(FATAL_ERROR "LIVECD_EXTRA_REGISTRY_INF does not exist: ${_livecd_extra_registry_inf}")
     endif()
@@ -360,19 +366,19 @@ if(BOOTLOADER_UEFI AND BOOTLOADER_WIM_RAMDISK)
         COMMAND ${_preinstall_list_command}
         COMMAND ${CMAKE_COMMAND}
             -DLIST=${CMAKE_CURRENT_BINARY_DIR}/bootcd.effective.lst
-            "-DKEEP=^/?(loader/|efi/|boot/|bootmgr=|setup[.]exe=)"
+            "-DKEEP=^/?(loader/|efi/|boot/|bootmgr=|${BOOTLOADER_PCAT_IMAGE}=|setup[.]exe=)"
             -DWIM=${CMAKE_CURRENT_BINARY_DIR}/bootcd.wim
             -DSTAGE=${CMAKE_CURRENT_BINARY_DIR}/bootcd.stage
             -DINSTALL_LIST=${CMAKE_CURRENT_BINARY_DIR}/preinstall.effective.lst
             -DINSTALL_STAGE=${CMAKE_CURRENT_BINARY_DIR}/bootcd.install.stage
             -DWIMAGE=$<TARGET_FILE:native-wimage>
-            -P ${REACTOS_SOURCE_DIR}/image/bcd/medialist.cmake)
+            -P ${LIBERNT_SOURCE_DIR}/image/bcd/medialist.cmake)
     set(_bootcd_wim_depends native-wimage)
 endif()
 add_custom_target(liberntiso ALL
     COMMAND ${_bootcd_list_command}
     ${_bootcd_wim_command}
-    COMMAND native-mkisofs -quiet -o ${REACTOS_BINARY_DIR}/LiberNT.iso
+    COMMAND native-mkisofs -quiet -o ${LIBERNT_BINARY_DIR}/LiberNT.iso
         ${ISO_COMMON_OPTIONS} ${ISO_BOOT_OPTIONS} ${ISO_BOOT_FILES_OPTIONS} ${ISO_LAYOUT_OPTIONS}
         -path-list ${CMAKE_CURRENT_BINARY_DIR}/bootcd.effective.lst
     ${BOOTCD_HYBRID_COMMAND}
@@ -382,6 +388,7 @@ string(ASCII 27 _escape)
 add_custom_target(bootcd
     COMMAND ${CMAKE_COMMAND} -E echo "${_escape}[33mWarning bootcd is deprecated as ninja liberntiso now builds LiberNT.iso${_escape}[0m"
     VERBATIM)
+add_dependencies(liberntiso native-syscatalog)
 add_dependencies(bootcd liberntiso)
 if(_bootcd_wim_command)
     add_dependencies(liberntiso preinstall_files)
@@ -396,9 +403,9 @@ file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/preinstall.cmake.lst "")
 set(_preinstall_boot_partition_file ${CMAKE_CURRENT_BINARY_DIR}/partition.boot.fat)
 set(_preinstall_system_partition_file ${CMAKE_CURRENT_BINARY_DIR}/partition.ntfs)
 set(_preinstall_vhd_partition_file ${CMAKE_CURRENT_BINARY_DIR}/partition.vhd.ntfs)
-set(_preinstall_image_file ${REACTOS_BINARY_DIR}/LiberNT.img)
-set(_preinstall_vhd_file ${REACTOS_BINARY_DIR}/LiberNT.vhd)
-set(_preinstall_vhdx_file ${REACTOS_BINARY_DIR}/LiberNT.vhdx)
+set(_preinstall_image_file ${LIBERNT_BINARY_DIR}/LiberNT.img)
+set(_preinstall_vhd_file ${LIBERNT_BINARY_DIR}/LiberNT.vhd)
+set(_preinstall_vhdx_file ${LIBERNT_BINARY_DIR}/LiberNT.vhdx)
 # Keep ROSBOOT as an active MBR ESP. UEFI discovers it by type, while the BIOS
 # MBR follows the active flag and loads its FAT32 boot sector. The Raspberry Pi
 # 1-3 boot ROM only scans for FAT MBR ids and skips 0xEF, so the Raspberry Pi
@@ -410,10 +417,10 @@ else()
 endif()
 
 # Create TEMP dir
-file(APPEND ${CMAKE_CURRENT_BINARY_DIR}/preinstall.cmake.lst "reactos/TEMP=${CMAKE_CURRENT_BINARY_DIR}/empty\n")
-file(APPEND ${CMAKE_CURRENT_BINARY_DIR}/preinstall.cmake.lst "reactos/SystemTemp=${CMAKE_CURRENT_BINARY_DIR}/empty\n")
+file(APPEND ${CMAKE_CURRENT_BINARY_DIR}/preinstall.cmake.lst "libernt/TEMP=${CMAKE_CURRENT_BINARY_DIR}/empty\n")
+file(APPEND ${CMAKE_CURRENT_BINARY_DIR}/preinstall.cmake.lst "libernt/SystemTemp=${CMAKE_CURRENT_BINARY_DIR}/empty\n")
 add_system_dirs(${CMAKE_CURRENT_BINARY_DIR}/preinstall.cmake.lst)
-file(APPEND ${CMAKE_CURRENT_BINARY_DIR}/preinstall.cmake.lst "reactos/system32/Tasks=${CMAKE_CURRENT_BINARY_DIR}/empty\n")
+file(APPEND ${CMAKE_CURRENT_BINARY_DIR}/preinstall.cmake.lst "libernt/system32/Tasks=${CMAKE_CURRENT_BINARY_DIR}/empty\n")
 
 # Create installed-system directories that second-stage setup normally creates.
 file(APPEND ${CMAKE_CURRENT_BINARY_DIR}/preinstall.cmake.lst "Program Files=${CMAKE_CURRENT_BINARY_DIR}/empty\n")
@@ -423,9 +430,9 @@ file(APPEND ${CMAKE_CURRENT_BINARY_DIR}/preinstall.cmake.lst "Program Files/Comm
 add_allusers_profile_dirs(${CMAKE_CURRENT_BINARY_DIR}/preinstall.cmake.lst "Users")
 add_user_profile_dirs(${CMAKE_CURRENT_BINARY_DIR}/preinstall.cmake.lst "Users" "Default")
 # Mini setup does not run CopySystemProfile from a full installation.
-add_user_profile_dirs(${CMAKE_CURRENT_BINARY_DIR}/preinstall.cmake.lst "reactos/system32/config" "systemprofile")
+add_user_profile_dirs(${CMAKE_CURRENT_BINARY_DIR}/preinstall.cmake.lst "libernt/system32/config" "systemprofile")
 if(ENABLE_WOW64)
-    add_user_profile_dirs(${CMAKE_CURRENT_BINARY_DIR}/preinstall.cmake.lst "reactos/SysWOW64/config" "systemprofile")
+    add_user_profile_dirs(${CMAKE_CURRENT_BINARY_DIR}/preinstall.cmake.lst "libernt/SysWOW64/config" "systemprofile")
 endif()
 
 # Optional build-local payload for preinstalled disk images. Each non-comment
@@ -433,11 +440,11 @@ endif()
 # Keep external payloads outside the source tree while still making their
 # contents and dependencies part of the generated image build graph.
 set(PREINSTALL_EXTRA_FILE_LIST "" CACHE FILEPATH
-    "Additional file manifest for preinstalled ReactOS disk images")
+    "Additional file manifest for preinstalled LiberNT disk images")
 set(_preinstall_overlay_deps)
 if(PREINSTALL_EXTRA_FILE_LIST)
     get_filename_component(_preinstall_extra_file_list
-        "${PREINSTALL_EXTRA_FILE_LIST}" ABSOLUTE BASE_DIR "${REACTOS_BINARY_DIR}")
+        "${PREINSTALL_EXTRA_FILE_LIST}" ABSOLUTE BASE_DIR "${LIBERNT_BINARY_DIR}")
     if(NOT EXISTS "${_preinstall_extra_file_list}")
         message(FATAL_ERROR "PREINSTALL_EXTRA_FILE_LIST does not exist: ${_preinstall_extra_file_list}")
     endif()
@@ -471,85 +478,6 @@ if(PREINSTALL_EXTRA_FILE_LIST)
     list(APPEND _preinstall_overlay_deps "${_preinstall_extra_file_list}")
 endif()
 
-option(PREINSTALL_WINE_MONO
-       "Preinstall the Wine Mono runtime that mscoree uses in the preinstalled disk image" OFF)
-if(PREINSTALL_WINE_MONO)
-    set(_wine_mono_version 11.3.0)
-    if(ARCH STREQUAL "arm64")
-        set(_wine_mono_package arm64)
-        set(_wine_mono_sha256 227cbeef943c71d9bbcbd9d00ea026decbc4ecfb758346f13d2a34a7fd8ecfcf)
-    else()
-        set(_wine_mono_package x86)
-        set(_wine_mono_sha256 54a1b0111c3fe4b785eae688af94d27e64995707ad648b6fee8000381b80d298)
-    endif()
-    set(_wine_mono_dir "${REACTOS_BINARY_DIR}/wine-mono")
-    set(_wine_mono_name "wine-mono-${_wine_mono_version}")
-    set(_wine_mono_archive "${_wine_mono_dir}/${_wine_mono_name}-${_wine_mono_package}.tar.xz")
-    set(_wine_mono_stamp "${_wine_mono_dir}/${_wine_mono_name}.extracted")
-    file(DOWNLOAD "https://dl.winehq.org/wine/wine-mono/${_wine_mono_version}/${_wine_mono_name}-${_wine_mono_package}.tar.xz"
-         "${_wine_mono_archive}" EXPECTED_HASH SHA256=${_wine_mono_sha256} STATUS _wine_mono_status)
-    list(GET _wine_mono_status 0 _wine_mono_result)
-    if(NOT _wine_mono_result EQUAL 0)
-        message(FATAL_ERROR "Downloading ${_wine_mono_name}-${_wine_mono_package}.tar.xz failed: ${_wine_mono_status}. "
-                            "Set PREINSTALL_WINE_MONO=OFF to build the image without Wine Mono.")
-    endif()
-    set(_wine_mono_extracted)
-    if(EXISTS "${_wine_mono_stamp}")
-        file(READ "${_wine_mono_stamp}" _wine_mono_extracted)
-    endif()
-    if(NOT _wine_mono_extracted STREQUAL _wine_mono_sha256)
-        file(REMOVE_RECURSE "${_wine_mono_dir}/${_wine_mono_name}" "${_wine_mono_stamp}")
-        execute_process(COMMAND ${CMAKE_COMMAND} -E tar xf "${_wine_mono_archive}"
-                        WORKING_DIRECTORY "${_wine_mono_dir}" RESULT_VARIABLE _wine_mono_result)
-        if(NOT _wine_mono_result EQUAL 0)
-            message(FATAL_ERROR "Extracting ${_wine_mono_name}-${_wine_mono_package}.tar.xz failed: ${_wine_mono_result}")
-        endif()
-        file(WRITE "${_wine_mono_stamp}" "${_wine_mono_sha256}")
-    endif()
-    file(GLOB_RECURSE _wine_mono_files RELATIVE "${_wine_mono_dir}/${_wine_mono_name}"
-         "${_wine_mono_dir}/${_wine_mono_name}/*")
-    foreach(_wine_mono_file IN LISTS _wine_mono_files)
-        set(_wine_mono_source "${_wine_mono_dir}/${_wine_mono_name}/${_wine_mono_file}")
-        set_property(GLOBAL APPEND PROPERTY PREINSTALL_OVERLAY_FILE_LIST
-            "reactos/mono/mono-2.0/${_wine_mono_file}=${_wine_mono_source}")
-        list(APPEND _preinstall_overlay_deps "${_wine_mono_source}")
-    endforeach()
-
-    find_program(MKMONOSUPPORT_PYTHON_EXECUTABLE NAMES python3 python REQUIRED NO_CMAKE_FIND_ROOT_PATH)
-    set(_wine_mono_support_dir "${_wine_mono_dir}/support-${ARCH}")
-    set(_wine_mono_support_stamp "${_wine_mono_support_dir}.generated")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/sdk/tools/mkmonosupport.py")
-    file(SHA256 "${CMAKE_SOURCE_DIR}/sdk/tools/mkmonosupport.py" _mkmonosupport_sha256)
-    set(_wine_mono_support_key "${_wine_mono_sha256}-${ARCH}-${_mkmonosupport_sha256}")
-    set(_wine_mono_support_done)
-    if(EXISTS "${_wine_mono_support_stamp}")
-        file(READ "${_wine_mono_support_stamp}" _wine_mono_support_done)
-    endif()
-    if(NOT _wine_mono_support_done STREQUAL _wine_mono_support_key)
-        file(REMOVE_RECURSE "${_wine_mono_support_dir}")
-        file(MAKE_DIRECTORY "${_wine_mono_support_dir}")
-        execute_process(
-            COMMAND ${MKMONOSUPPORT_PYTHON_EXECUTABLE} ${CMAKE_SOURCE_DIR}/sdk/tools/mkmonosupport.py
-                    "${_wine_mono_dir}/${_wine_mono_name}/support/winemono-support.msi" ${ARCH} "C:\\Windows"
-                    "${_wine_mono_support_dir}"
-            RESULT_VARIABLE _wine_mono_result)
-        if(NOT _wine_mono_result EQUAL 0)
-            message(FATAL_ERROR "Preparing the Wine Mono support package failed (msitools is required). "
-                                "Set PREINSTALL_WINE_MONO=OFF to build the image without Wine Mono.")
-        endif()
-        file(WRITE "${_wine_mono_support_stamp}" "${_wine_mono_support_key}")
-    endif()
-    file(STRINGS "${_wine_mono_support_dir}/monosupport.lst" _wine_mono_support_entries)
-    foreach(_wine_mono_entry IN LISTS _wine_mono_support_entries)
-        string(FIND "${_wine_mono_entry}" "=" _wine_mono_separator)
-        math(EXPR _wine_mono_start "${_wine_mono_separator} + 1")
-        string(SUBSTRING "${_wine_mono_entry}" ${_wine_mono_start} -1 _wine_mono_source)
-        set_property(GLOBAL APPEND PROPERTY PREINSTALL_OVERLAY_FILE_LIST "reactos/${_wine_mono_entry}")
-        list(APPEND _preinstall_overlay_deps "${_wine_mono_source}")
-    endforeach()
-    set_property(GLOBAL APPEND PROPERTY PREINSTALL_REGISTRY_INF_LIST "${_wine_mono_support_dir}/monosupport.inf")
-endif()
-
 # Disk image size configuration (in MiB). The 1.5-GiB default provides a
 # 1471-MiB NTFS partition after the 1-MiB alignment gap and 64-MiB FAT boot
 # partition.
@@ -572,12 +500,12 @@ set(ROSPROFILER_IMAGE_FS_OVERHEAD_MB 4 CACHE STRING
 set(_rosprofiler_image_symbol_dir
     ${CMAKE_CURRENT_BINARY_DIR}/rosprofiler-image-symbols)
 if(MSVC)
-    set(_rosprofiler_pdb_dir ${REACTOS_BINARY_DIR}/msvc_pdb)
+    set(_rosprofiler_pdb_dir ${LIBERNT_BINARY_DIR}/msvc_pdb)
 else()
-    set(_rosprofiler_pdb_dir ${REACTOS_BINARY_DIR}/symbols)
+    set(_rosprofiler_pdb_dir ${LIBERNT_BINARY_DIR}/symbols)
 endif()
 file(APPEND ${CMAKE_CURRENT_BINARY_DIR}/preinstall.cmake.lst
-     "reactos/symbols=${_rosprofiler_image_symbol_dir}\n")
+     "libernt/symbols=${_rosprofiler_image_symbol_dir}\n")
 # Keep a small FAT volume for BIOS/UEFI boot files and use NTFS for ReactOS.
 # Both partitions start on 1-MB boundaries.
 set(_preinstall_boot_partition_size_mb 64)
@@ -607,8 +535,23 @@ set(_preinstall_boot_partition_files)
 set(_preinstall_rpi_firmware)
 set(_preinstall_rpi_overlays)
 if(NOT SPACEMIT_K1_SUPPORT AND NOT STARFIVE_JH7110_SUPPORT AND NOT BOOTLOADER_OFW)
-    file(GLOB _preinstall_rpi_firmware ${REACTOS_SOURCE_DIR}/media/boot/rpi/*)
-    file(GLOB _preinstall_rpi_overlays ${REACTOS_SOURCE_DIR}/media/boot/rpi/overlays/*)
+    file(GLOB _preinstall_rpi_firmware ${LIBERNT_SOURCE_DIR}/media/boot/rpi/*)
+    file(GLOB _preinstall_rpi_overlays ${LIBERNT_SOURCE_DIR}/media/boot/rpi/overlays/*)
+endif()
+# The 32-bit Raspberry Pi 3 image boots through U-Boot instead of the 64-bit UEFI.
+if(_preinstall_rpi_firmware AND ARCH STREQUAL "arm" AND RPI3_SUPPORT)
+    set(_rpi_arm_dir ${LIBERNT_SOURCE_DIR}/media/boot/rpi-arm)
+    file(READ ${LIBERNT_SOURCE_DIR}/media/boot/rpi/config.txt _rpi_config)
+    file(READ ${_rpi_arm_dir}/config-arm.txt _rpi_config_arm)
+    string(REGEX REPLACE "(\\[pi3\\]\n[^\\[]*)armstub=RPI3_EFI\\.fd\n" "\\1" _rpi_config_32 "${_rpi_config}")
+    if(_rpi_config_32 STREQUAL _rpi_config)
+        message(FATAL_ERROR "media/boot/rpi/config.txt: no armstub line in the [pi3] section to drop for the 32-bit image")
+    endif()
+    file(WRITE ${CMAKE_BINARY_DIR}/rpi-arm/config.txt "${_rpi_config_32}${_rpi_config_arm}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        ${LIBERNT_SOURCE_DIR}/media/boot/rpi/config.txt ${_rpi_arm_dir}/config-arm.txt)
+    list(REMOVE_ITEM _preinstall_rpi_firmware ${LIBERNT_SOURCE_DIR}/media/boot/rpi/config.txt)
+    list(APPEND _preinstall_rpi_firmware ${CMAKE_BINARY_DIR}/rpi-arm/config.txt ${_rpi_arm_dir}/uboot-rpi3-32.bin)
 endif()
 foreach(_rpi_firmware_file ${_preinstall_rpi_firmware})
     if(NOT IS_DIRECTORY ${_rpi_firmware_file})
@@ -629,7 +572,7 @@ if(_preinstall_rpi_overlays)
     endforeach()
 endif()
 set(_preinstall_partition_deps native-fatten native-ntfsimg
-    ${REACTOS_SOURCE_DIR}/image/data/filesecurity.txt ${REACTOS_SOURCE_DIR}/image/data/componentfiles.txt
+    ${LIBERNT_SOURCE_DIR}/image/data/filesecurity.txt ${LIBERNT_SOURCE_DIR}/image/data/componentfiles.txt
     ${_preinstall_overlay_deps} ${ARM64_BOOT_FILE_DEPS})
 set(_liberntimg_mbr_args)
 set(_liberntimg_deps native-mkdiskimg)
@@ -655,7 +598,7 @@ if(SPACEMIT_K1_SUPPORT)
         -at ${SPACEMIT_K1_FSBL_BACKUP_SECTOR})
     set(_preinstall_boot_partition_fs fat32)
     list(APPEND _liberntimg_boot_partition_args -name bootfs)
-    list(APPEND _liberntimg_system_partition_args -name ReactOS)
+    list(APPEND _liberntimg_system_partition_args -name LiberNT)
     list(APPEND _preinstall_boot_partition_files
         -add ${SPACEMIT_K1_UBOOT_ENV} env_k1-x.txt
         -add ${SPACEMIT_K1_BOOT_SCRIPT} boot.scr
@@ -697,21 +640,21 @@ if(BOOTLOADER_OFW)
     set(_preinstall_boot_partition_fs fat32)
     list(APPEND _preinstall_boot_partition_files
         -mkdir Boot
-        -add ${REACTOS_BINARY_DIR}/bootloader/bootmgr.bin bootmgr.bin
-        -add ${REACTOS_BINARY_DIR}/bootloader/image/standard/BCD Boot/BCD)
+        -add ${LIBERNT_BINARY_DIR}/bootloader/bootmgr.bin bootmgr.bin
+        -add ${LIBERNT_BINARY_DIR}/bootloader/image/standard/BCD Boot/BCD)
     list(APPEND _preinstall_partition_deps bootmgrppc bootloaderstandardbcd)
     libernt_standard_disk_ids()
     # TODO: boot the PowerPC boot CD; bootmgr reads no ISO 9660 and LiberNT.iso carries no BCD
 endif()
 if((ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64") AND NOT MSVC)
     set(_preinstall_boot_partition_fs fat32)
-    list(APPEND _preinstall_boot_partition_options -boot ${REACTOS_BINARY_DIR}/bootloader/fat32.bin)
+    list(APPEND _preinstall_boot_partition_options -boot ${LIBERNT_BINARY_DIR}/bootloader/fat32.bin)
     list(APPEND _preinstall_boot_partition_files
-        -add ${REACTOS_BINARY_DIR}/bootloader/bootmgr bootmgr
+        -add ${LIBERNT_BINARY_DIR}/bootloader/bootmgr bootmgr
         -mkdir Boot
-        -add ${REACTOS_BINARY_DIR}/bootloader/image/standardpcat/BCD Boot/BCD)
+        -add ${LIBERNT_BINARY_DIR}/bootloader/image/standardpcat/BCD Boot/BCD)
     list(APPEND _preinstall_partition_deps bootmgrbios bootloaderstandardpcatbcd)
-    list(APPEND _liberntimg_mbr_args -mbr ${REACTOS_BINARY_DIR}/bootloader/mbr.bin)
+    list(APPEND _liberntimg_mbr_args -mbr ${LIBERNT_BINARY_DIR}/bootloader/mbr.bin)
     list(APPEND _liberntimg_deps bootmgrbios)
 endif()
 if(DEFINED EFI_PLATFORM_ID)
@@ -725,7 +668,7 @@ if(DEFINED EFI_PLATFORM_ID)
             -mkdir EFI/LiberNT
             -mkdir EFI/LiberNT/Boot
             -add $<TARGET_FILE:bootmgfw> EFI/LiberNT/Boot/bootmgfw.efi
-            -add ${REACTOS_BINARY_DIR}/bootloader/image/standard/BCD EFI/LiberNT/Boot/BCD)
+            -add ${LIBERNT_BINARY_DIR}/bootloader/image/standard/BCD EFI/LiberNT/Boot/BCD)
         list(APPEND _preinstall_partition_deps bootloaderstandardbcd)
         if((BOOTLOADER_HTTP_BOOT AND BOOTLOADER_HTTP_BOOT_URL) OR BOOTLOADER_HTTP_IMAGE_URL)
             list(APPEND _preinstall_boot_partition_files
@@ -735,9 +678,9 @@ if(DEFINED EFI_PLATFORM_ID)
         libernt_standard_disk_ids()
     endif()
     set(_preinstall_uefi_driver_files ${_uefi_driver_files})
-    if(BOOTLOADER_UEFI AND BOOTLOADER_HTTP_BOOT AND BOOTLOADER_HTTP_SYNC AND NOT _preinstall_uefi_driver_files)
+    if(DBG AND NOT _preinstall_uefi_driver_files)
         file(GLOB _preinstall_uefi_driver_files CONFIGURE_DEPENDS
-            "${REACTOS_SOURCE_DIR}/media/boot/uefi_drivers/${ARCH}/*.efi")
+            "${LIBERNT_SOURCE_DIR}/media/boot/uefi_drivers/${ARCH}/*.efi")
     endif()
     if(_preinstall_uefi_driver_files)
         list(APPEND _preinstall_boot_partition_files -mkdir EFI/BOOT/drivers)
@@ -749,25 +692,112 @@ if(DEFINED EFI_PLATFORM_ID)
     endif()
 endif()
 
-add_custom_target(preinstall_partition
+# TODO: budget the profiler symbols of liberntvhd for its own partition; the fixed system partition leaves none once the payload outgrows it
+set(_preinstall_list_file ${CMAKE_CURRENT_BINARY_DIR}/preinstall.effective.lst)
+set(_preinstall_list_always ${CMAKE_CURRENT_BINARY_DIR}/preinstall.effective.always)
+add_custom_command(
+    OUTPUT ${_preinstall_list_always}
+    BYPRODUCTS ${_preinstall_list_file} ${CMAKE_CURRENT_BINARY_DIR}/preinstall.files
+        ${CMAKE_CURRENT_BINARY_DIR}/preinstall.sha1.cat ${CMAKE_CURRENT_BINARY_DIR}/preinstall.sha256.cat
+        ${_rosprofiler_image_symbol_dir}/rosprofiler-symbols.txt
     COMMAND ${_preinstall_list_command}
-    COMMAND ${CMAKE_COMMAND} -E rm -f
-        ${_preinstall_boot_partition_file}
-        ${_preinstall_system_partition_file}
     COMMAND ${CMAKE_COMMAND}
         -DOUTPUT_DIR=${_rosprofiler_image_symbol_dir}
-        -DPREINSTALL_LIST=${CMAKE_CURRENT_BINARY_DIR}/preinstall.effective.lst
+        -DPREINSTALL_LIST=${_preinstall_list_file}
         -DIMAGE_SIZE_MB=${_preinstall_system_partition_size_mb}
         -DRESERVE_MB=${ROSPROFILER_IMAGE_FREE_RESERVE_MB}
         -DFS_OVERHEAD_MB=${ROSPROFILER_IMAGE_FS_OVERHEAD_MB}
         -DMAX_SYMBOL_MB=${ROSPROFILER_IMAGE_PDB_BUDGET_MB}
         -DPDB_DIR=${_rosprofiler_pdb_dir}
         -DPACKAGE_PDBS=${ROSPROFILER_PACKAGE_IMAGE_PDBS}
-        -P ${REACTOS_SOURCE_DIR}/sdk/cmake/pack_rosprofiler_symbols.cmake
+        -P ${LIBERNT_SOURCE_DIR}/sdk/cmake/pack_rosprofiler_symbols.cmake
+    VERBATIM)
+set_source_files_properties(${_preinstall_list_always} PROPERTIES SYMBOLIC TRUE)
+add_custom_target(preinstall_list DEPENDS ${_preinstall_list_always})
+add_dependencies(preinstall_list preinstall_files native-syscatalog)
+
+# Commands that build a disk image from the payload list read the payload files
+# it names; this depfile makes them depend on every one of those files.
+function(preinstall_payload_depfile _output _depfile _var)
+    file(RELATIVE_PATH _target ${LIBERNT_BINARY_DIR} ${_output})
+    set(${_var}
+        COMMAND ${CMAKE_COMMAND} -DMODE=depfile
+            -DOPTIONAL=${_preinstall_list_file}
+            -DTARGET=${_target}
+            -DBINARY_DIR=${LIBERNT_BINARY_DIR}
+            -DOUTPUT=${_depfile}
+            -P ${LIBERNT_SOURCE_DIR}/sdk/cmake/optional_files.cmake
+        PARENT_SCOPE)
+endfunction()
+
+# A virtual machine that boots an image in place changes it; rebuild an image
+# that no longer matches the state recorded when it was built.
+function(preinstall_image_freshness _name _images _fresh_var _record_var)
+    string(REPLACE ";" "|" _image_arg "${_images}")
+    set(_record ${CMAKE_CURRENT_BINARY_DIR}/${_name}.built)
+    set(_fresh ${CMAKE_CURRENT_BINARY_DIR}/${_name}.fresh)
+    set(_always ${CMAKE_CURRENT_BINARY_DIR}/${_name}.fresh.always)
+    add_custom_command(
+        OUTPUT ${_always}
+        BYPRODUCTS ${_fresh}
+        COMMAND ${CMAKE_COMMAND} -DMODE=fresh
+            -DIMAGES=${_image_arg}
+            -DRECORD=${_record}
+            -DOUTPUT=${_fresh}
+            -P ${LIBERNT_SOURCE_DIR}/sdk/cmake/optional_files.cmake
+        VERBATIM)
+    set_source_files_properties(${_always} PROPERTIES SYMBOLIC TRUE)
+    set(${_fresh_var} ${_fresh} PARENT_SCOPE)
+    set(${_fresh_var}_check ${_always} PARENT_SCOPE)
+    set(${_record_var}
+        COMMAND ${CMAKE_COMMAND} -DMODE=record
+            -DIMAGES=${_image_arg}
+            -DRECORD=${_record}
+            -P ${LIBERNT_SOURCE_DIR}/sdk/cmake/optional_files.cmake
+        PARENT_SCOPE)
+endfunction()
+
+set(_preinstall_boot_partition_inputs)
+set(_preinstall_boot_partition_source OFF)
+foreach(_argument IN LISTS _preinstall_boot_partition_options _preinstall_boot_partition_files)
+    if(_preinstall_boot_partition_source)
+        list(APPEND _preinstall_boot_partition_inputs "${_argument}")
+        set(_preinstall_boot_partition_source OFF)
+    elseif(_argument STREQUAL "-add" OR _argument STREQUAL "-boot")
+        set(_preinstall_boot_partition_source ON)
+    endif()
+endforeach()
+
+set(_liberntimg_inputs)
+set(_liberntimg_source OFF)
+foreach(_argument IN LISTS _liberntimg_mbr_args _liberntimg_leading_args)
+    if(_liberntimg_source)
+        list(APPEND _liberntimg_inputs "${_argument}")
+        set(_liberntimg_source OFF)
+    elseif(_argument STREQUAL "-mbr" OR _argument STREQUAL "-data" OR _argument STREQUAL "-raw")
+        set(_liberntimg_source ON)
+    endif()
+endforeach()
+
+# TODO: budget the profiler symbols of liberntvhd for its own partition; the fixed system partition leaves none once the payload outgrows it
+add_custom_command(
+    OUTPUT ${_preinstall_boot_partition_file}
+    COMMAND ${CMAKE_COMMAND} -E rm -f ${_preinstall_boot_partition_file}
     COMMAND native-fatten ${_preinstall_boot_partition_file}
         -format ${_preinstall_boot_partition_sectors} ${_preinstall_boot_partition_fs} LIBERNTBOOT
         ${_preinstall_boot_partition_options}
         ${_preinstall_boot_partition_files}
+    DEPENDS ${_preinstall_partition_deps} ${_preinstall_boot_partition_inputs}
+    VERBATIM)
+add_custom_target(preinstall_boot_partition DEPENDS ${_preinstall_boot_partition_file})
+add_dependencies(preinstall_boot_partition preinstall_files preinstall_list)
+
+preinstall_payload_depfile(${_preinstall_system_partition_file}
+    ${CMAKE_CURRENT_BINARY_DIR}/partition.ntfs.d _preinstall_partition_depfile_command)
+add_custom_command(
+    OUTPUT ${_preinstall_system_partition_file}
+    COMMAND ${CMAKE_COMMAND} -E rm -f ${_preinstall_system_partition_file}
+    ${_preinstall_partition_depfile_command}
     COMMAND native-ntfsimg
         --format
         ${_preinstall_system_partition_file}
@@ -776,18 +806,23 @@ add_custom_target(preinstall_partition
         ${_preinstall_ntfs_sectors_per_cluster}
         LiberNT
     COMMAND native-ntfsimg
+        --short-names
         --addfiles
         ${_preinstall_system_partition_file}
-        ${CMAKE_CURRENT_BINARY_DIR}/preinstall.effective.lst
+        ${_preinstall_list_file}
     COMMAND native-ntfsimg
         --apply-security
         ${_preinstall_system_partition_file}
-        ${REACTOS_SOURCE_DIR}/image/data/filesecurity.txt
-    DEPENDS ${_preinstall_partition_deps}
+        ${LIBERNT_SOURCE_DIR}/image/data/filesecurity.txt
+    DEPENDS native-ntfsimg ${_preinstall_list_file} ${LIBERNT_SOURCE_DIR}/image/data/filesecurity.txt
+    DEPFILE ${CMAKE_CURRENT_BINARY_DIR}/partition.ntfs.d
     VERBATIM)
-add_dependencies(preinstall_partition preinstall_files)
+add_custom_target(preinstall_partition DEPENDS ${_preinstall_system_partition_file})
+add_dependencies(preinstall_partition preinstall_boot_partition)
 
-add_custom_target(liberntimg
+preinstall_image_freshness(liberntimg "${_preinstall_image_file}" _liberntimg_fresh _liberntimg_record_command)
+add_custom_command(
+    OUTPUT ${_preinstall_image_file}
     COMMAND ${CMAKE_COMMAND} -E rm -f ${_preinstall_image_file}
     COMMAND native-mkdiskimg
         -o ${_preinstall_image_file}
@@ -801,13 +836,16 @@ add_custom_target(liberntimg
         -start ${_preinstall_system_partition_start}
         -type 07
         ${_liberntimg_system_partition_args}
-    DEPENDS ${_liberntimg_deps}
+    ${_liberntimg_record_command}
+    DEPENDS ${_liberntimg_deps} ${_liberntimg_inputs} ${_liberntimg_fresh}
+        ${_preinstall_boot_partition_file} ${_preinstall_system_partition_file}
     VERBATIM)
+add_custom_target(liberntimg DEPENDS ${_preinstall_image_file} ${_liberntimg_fresh_check})
 add_dependencies(liberntimg preinstall_partition)
 
 set(LIBERNT_RAM_IMAGE_FREE_MB 512 CACHE STRING
     "Free space in MB added to the payload of the RAM disk image system partition (liberntramimg)")
-set(_preinstall_ram_image_file ${REACTOS_BINARY_DIR}/LiberNT-ram.img)
+set(_preinstall_ram_image_file ${LIBERNT_BINARY_DIR}/LiberNT-ram.img)
 set(_preinstall_ram_partition_file ${CMAKE_CURRENT_BINARY_DIR}/partition.ram.ntfs)
 if(TARGET native-ntfsimg)
     set(_preinstall_ram_ntfsimg $<TARGET_FILE:native-ntfsimg>)
@@ -826,15 +864,16 @@ add_custom_target(liberntramimg
         -DSECTORS_PER_CLUSTER=${_preinstall_ntfs_sectors_per_cluster}
         -DFREE_MB=${LIBERNT_RAM_IMAGE_FREE_MB}
         -DLABEL=LiberNT
-        -P ${REACTOS_SOURCE_DIR}/sdk/cmake/format_ram_partition.cmake
+        -P ${LIBERNT_SOURCE_DIR}/sdk/cmake/format_ram_partition.cmake
     COMMAND native-ntfsimg
+        --short-names
         --addfiles
         ${_preinstall_ram_partition_file}
         ${CMAKE_CURRENT_BINARY_DIR}/preinstall.effective.lst
     COMMAND native-ntfsimg
         --apply-security
         ${_preinstall_ram_partition_file}
-        ${REACTOS_SOURCE_DIR}/image/data/filesecurity.txt
+        ${LIBERNT_SOURCE_DIR}/image/data/filesecurity.txt
     COMMAND native-mkdiskimg
         -o ${_preinstall_ram_image_file}
         -signature ${_ram_signature}
@@ -844,9 +883,9 @@ add_custom_target(liberntramimg
     COMMAND ${CMAKE_COMMAND} -E rm -f ${_preinstall_ram_partition_file}
     DEPENDS ${_liberntimg_deps} native-ntfsimg native-mkdiskimg
     VERBATIM)
-add_dependencies(liberntramimg preinstall_partition)
+add_dependencies(liberntramimg preinstall_boot_partition)
 
-set(_ntfstest_image_file ${REACTOS_BINARY_DIR}/ntfstest.img)
+set(_ntfstest_image_file ${LIBERNT_BINARY_DIR}/ntfstest.img)
 set(_ntfstest_partition_file ${CMAKE_CURRENT_BINARY_DIR}/ntfstest.ntfs)
 add_custom_command(
     OUTPUT ${_ntfstest_image_file}
@@ -861,7 +900,7 @@ add_dependencies(liberntimg ntfstestimg)
 
 if(STARFIVE_JH7110_SUPPORT)
     set(_jh7110_boot_partition_file ${CMAKE_CURRENT_BINARY_DIR}/jh7110-bootfs.img)
-    set(_jh7110_sd_image_file ${REACTOS_BINARY_DIR}/JH7110-SD.img)
+    set(_jh7110_sd_image_file ${LIBERNT_BINARY_DIR}/JH7110-SD.img)
     add_custom_target(jh7110sdimg
         COMMAND ${CMAKE_COMMAND} -E rm -f ${_jh7110_boot_partition_file} ${_jh7110_sd_image_file}
         COMMAND native-fatten ${_jh7110_boot_partition_file}
@@ -894,9 +933,9 @@ if(STARFIVE_JH7110_SUPPORT)
 endif()
 
 if(NINTENDO_SWITCH_SUPPORT)
-    set(_switch_media_dir ${REACTOS_BINARY_DIR}/bootloader/image/mediawim)
+    set(_switch_media_dir ${LIBERNT_BINARY_DIR}/bootloader/image/mediawim)
     set(_switch_partition_file ${CMAKE_CURRENT_BINARY_DIR}/switch-sd.fat)
-    set(_switch_sd_image_file ${REACTOS_BINARY_DIR}/LiberNT-switch-sd.img)
+    set(_switch_sd_image_file ${LIBERNT_BINARY_DIR}/LiberNT-switch-sd.img)
     add_custom_target(switchsdimg
         COMMAND ${CMAKE_COMMAND} -E rm -f ${_switch_partition_file} ${_switch_sd_image_file}
         COMMAND native-fatten ${_switch_partition_file}
@@ -942,8 +981,13 @@ set(_liberntvhd_layout_args
     -start ${_preinstall_system_partition_start}
     -type 07
     ${_liberntimg_system_partition_args})
-add_custom_target(liberntvhd
+preinstall_payload_depfile(${_preinstall_vhd_file}
+    ${CMAKE_CURRENT_BINARY_DIR}/liberntvhd.d _liberntvhd_depfile_command)
+preinstall_image_freshness(liberntvhd "${_preinstall_vhd_file};${_preinstall_vhdx_file}" _liberntvhd_fresh _liberntvhd_record_command)
+add_custom_command(
+    OUTPUT ${_preinstall_vhd_file} ${_preinstall_vhdx_file}
     COMMAND ${CMAKE_COMMAND} -E rm -f ${_preinstall_vhd_file} ${_preinstall_vhdx_file} ${_preinstall_vhd_partition_file}
+    ${_liberntvhd_depfile_command}
     COMMAND native-ntfsimg
         --format
         ${_preinstall_vhd_partition_file}
@@ -952,19 +996,25 @@ add_custom_target(liberntvhd
         ${_preinstall_ntfs_sectors_per_cluster}
         LiberNT
     COMMAND native-ntfsimg
+        --short-names
         --addfiles
         ${_preinstall_vhd_partition_file}
-        ${CMAKE_CURRENT_BINARY_DIR}/preinstall.effective.lst
+        ${_preinstall_list_file}
     COMMAND native-ntfsimg
         --apply-security
         ${_preinstall_vhd_partition_file}
-        ${REACTOS_SOURCE_DIR}/image/data/filesecurity.txt
+        ${LIBERNT_SOURCE_DIR}/image/data/filesecurity.txt
     COMMAND native-mkdiskimg -o ${_preinstall_vhd_file} ${_liberntvhd_layout_args} -vhd
     COMMAND native-mkdiskimg -o ${_preinstall_vhdx_file} ${_liberntvhd_layout_args} -vhdx
     COMMAND ${CMAKE_COMMAND} -E rm -f ${_preinstall_vhd_partition_file}
-    DEPENDS ${_liberntimg_deps} native-ntfsimg
+    ${_liberntvhd_record_command}
+    DEPENDS ${_liberntimg_deps} ${_liberntimg_inputs} ${_liberntvhd_fresh} native-ntfsimg
+        ${_preinstall_boot_partition_file} ${_preinstall_list_file}
+        ${LIBERNT_SOURCE_DIR}/image/data/filesecurity.txt
+    DEPFILE ${CMAKE_CURRENT_BINARY_DIR}/liberntvhd.d
     VERBATIM)
-add_dependencies(liberntvhd preinstall_partition)
+add_custom_target(liberntvhd DEPENDS ${_preinstall_vhd_file} ${_preinstall_vhdx_file} ${_liberntvhd_fresh_check})
+add_dependencies(liberntvhd preinstall_boot_partition)
 
 
 if(DEFINED EFI_PLATFORM_ID)
@@ -974,19 +1024,20 @@ if(DEFINED EFI_PLATFORM_ID)
     if(BOOTLOADER_UEFI)
         # Setup started on Windows boots this medium from a copy on disk with the same boot entry.
         add_cd_file(TARGET bootloader${_uefi_media_store}bcd
-                    FILE ${REACTOS_BINARY_DIR}/bootloader/image/${_uefi_media_store}/BCD
+                    FILE ${LIBERNT_BINARY_DIR}/bootloader/image/${_uefi_media_store}/BCD
                     DESTINATION loader NO_CAB NAME_ON_CD media.bcd FOR bootcd)
         # A USB drive holding a file copy of this medium starts efi/boot with no access to efisys.bin.
         add_cd_file(TARGET bootloader${_uefi_media_store}bcd
-                    FILE ${REACTOS_BINARY_DIR}/bootloader/image/${_uefi_media_store}/BCD
+                    FILE ${LIBERNT_BINARY_DIR}/bootloader/image/${_uefi_media_store}/BCD
                     DESTINATION efi/LiberNT/Boot NO_CAB NAME_ON_CD BCD FOR bootcd)
         add_cd_file(TARGET winload DESTINATION efi/LiberNT/Boot NO_CAB NAME_ON_CD winload.efi FOR bootcd)
     endif()
     if(BOOTLOADER_UEFI AND (ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64") AND NOT MSVC)
-        add_cd_file(TARGET bootmgrbios FILE ${REACTOS_BINARY_DIR}/bootloader/bootmgr DESTINATION root NO_CAB FOR bootcd)
-        add_cd_file(TARGET bootmgrbios FILE ${REACTOS_BINARY_DIR}/bootloader/etfsboot.com DESTINATION boot NO_CAB FOR bootcd)
+        add_cd_file(TARGET bootmgrbios FILE ${LIBERNT_BINARY_DIR}/bootloader/bootmgr_media DESTINATION root NO_CAB NAME_ON_CD bootmgr FOR bootcd)
+        add_cd_file(TARGET bootmgrbios FILE ${LIBERNT_BINARY_DIR}/bootloader/bootmgr DESTINATION root NO_CAB NAME_ON_CD ${BOOTLOADER_PCAT_IMAGE} FOR bootcd)
+        add_cd_file(TARGET bootmgrbios FILE ${LIBERNT_BINARY_DIR}/bootloader/etfsboot.com DESTINATION boot NO_CAB FOR bootcd)
         add_cd_file(TARGET bootloader${_uefi_media_store}pcatbcd
-                    FILE ${REACTOS_BINARY_DIR}/bootloader/image/${_uefi_media_store}/pcat/BCD
+                    FILE ${LIBERNT_BINARY_DIR}/bootloader/image/${_uefi_media_store}/pcat/BCD
                     DESTINATION boot NO_CAB NAME_ON_CD bcd FOR bootcd)
         add_cd_file(TARGET winloadpcat DESTINATION boot NO_CAB FOR bootcd)
     endif()

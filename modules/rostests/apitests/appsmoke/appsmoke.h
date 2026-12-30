@@ -22,7 +22,7 @@ extern "C" {
 #endif
 
 BOOL AppSmokeIsRole(const char *Role);
-BOOL AppSmokeRunSelf(const char *Test, const char *Role, DWORD BudgetMs, DWORD *ExitCode, DWORD *ElapsedMs);
+BOOL AppSmokeRunSelf(const char *Test, const char *Role, DWORD *ExitCode, DWORD *ElapsedMs);
 HWND AppSmokeCreateWindow(int Width, int Height);
 void AppSmokePumpMessages(void);
 BOOL AppSmokeCycleDisplayMode(void);

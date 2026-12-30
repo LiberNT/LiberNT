@@ -109,9 +109,20 @@ DWORD ParseReasonCode(LPCWSTR code)
 /* Writes the last error as both text and error code to the console */
 VOID DisplayError(DWORD dwError)
 {
-    ConMsgPuts(StdErr, FORMAT_MESSAGE_FROM_SYSTEM,
-               NULL, dwError, LANG_USER_DEFAULT);
-    ConPrintf(StdErr, L"Error code: %lu\n", dwError);
+    LPWSTR lpMessage = NULL;
+    DWORD cchMessage;
+
+    cchMessage = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_ALLOCATE_BUFFER |
+                                FORMAT_MESSAGE_IGNORE_INSERTS,
+                                NULL, dwError, LANG_USER_DEFAULT, (LPWSTR)&lpMessage, 0, NULL);
+    while (cchMessage && (lpMessage[cchMessage - 1] == L'\r' || lpMessage[cchMessage - 1] == L'\n' ||
+                          lpMessage[cchMessage - 1] == L' '))
+    {
+        lpMessage[--cchMessage] = UNICODE_NULL;
+    }
+    ConPrintf(StdErr, L"%s(%lu)\n", cchMessage ? lpMessage : L"", dwError);
+    if (lpMessage)
+        LocalFree(lpMessage);
 }
 
 /* EOF */

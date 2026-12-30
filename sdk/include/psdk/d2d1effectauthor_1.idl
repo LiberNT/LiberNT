@@ -1,0 +1,43 @@
+/*
+ * PROJECT:     LiberNT SDK
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Direct2D effect context interfaces for lookup tables and DXGI or simple color contexts
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+import "d2d1effectauthor.idl";
+import "d2d1_3.idl";
+
+[
+    object,
+    uuid(84ab595a-fc81-4546-bacd-e8ef4d8abe7a),
+    local,
+]
+interface ID2D1EffectContext1 : ID2D1EffectContext
+{
+    HRESULT CreateLookupTable3D(
+        [in] D2D1_BUFFER_PRECISION precision,
+        [in] const UINT32 *extents,
+        [in] const BYTE *data,
+        [in] UINT32 data_count,
+        [in] const UINT32 *strides,
+        [out] ID2D1LookupTable3D **lookup_table
+    );
+}
+
+[
+    object,
+    uuid(577ad2a0-9fc7-4dda-8b18-dab810140052),
+    local,
+]
+interface ID2D1EffectContext2 : ID2D1EffectContext1
+{
+    HRESULT CreateColorContextFromDxgiColorSpace(
+        [in] DXGI_COLOR_SPACE_TYPE color_space,
+        [out] ID2D1ColorContext1 **color_context
+    );
+    HRESULT CreateColorContextFromSimpleColorProfile(
+        [in] const D2D1_SIMPLE_COLOR_PROFILE *simple_profile,
+        [out] ID2D1ColorContext1 **color_context
+    );
+}

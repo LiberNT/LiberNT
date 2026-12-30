@@ -45,11 +45,17 @@ VOID
 KiArmThreadSuspension(
     _Inout_ PKTHREAD Thread)
 {
-    if (Thread->SuspendApc.Inserted)
-        return;
+    ASSERT(KeGetCurrentIrql() == SYNCH_LEVEL);
+    ASSERT(Thread->SuspendCount + Thread->FreezeCount == 1);
 
+    /* An APC still queued from an earlier suspension is reused; the resume that ended that one signalled the event */
     KeClearEvent(&Thread->SuspendEvent);
-    KiInsertQueueApc(&Thread->SuspendApc, KI_RESUME_BOOST);
+    ASSERT(Thread->SuspendEvent.Header.SignalState == 0);
+
+    if (!Thread->SchedulerApc.Inserted)
+        KiInsertQueueApc(&Thread->SchedulerApc, KI_RESUME_BOOST);
+
+    ASSERT(Thread->SchedulerApc.Inserted);
 }
 
 /*
@@ -214,7 +220,7 @@ KeInitThread(
      * The suspend APC lives in the thread, so there is nothing to allocate
      * and nothing for its rundown to free.
      */
-    KeInitializeApc(&Thread->SuspendApc,
+    KeInitializeApc(&Thread->SchedulerApc,
                     Thread,
                     OriginalApcEnvironment,
                     KiSuspendNop,
@@ -346,9 +352,10 @@ KeStartThread(
     Thread->BasePriority = (SCHAR)Process->BasePriority;
     Thread->Priority = Thread->BasePriority;
     Thread->QuantumReset = (UCHAR)Process->QuantumReset;
-    Thread->DisableBoost = Process->DisableBoost;
-    Thread->AutoAlignment = Process->AutoAlignment;
-    Thread->DisableQuantum = Process->DisableQuantum;
+    InterlockedOr((PLONG)&Thread->ThreadFlags,
+                  (Process->DisableBoost ? (1L << KTHREAD_DISABLE_BOOST_BIT) : 0) |
+                  (Process->AutoAlignment ? (1L << KTHREAD_AUTO_ALIGNMENT_BIT) : 0) |
+                  (Process->DisableQuantum ? (1L << KTHREAD_DISABLE_QUANTUM_BIT) : 0));
     KiSetThreadQuantum(Thread, Process->QuantumReset);
 
     Group = KiProcessPrimaryGroup(Process);
@@ -918,7 +925,7 @@ KeAlertThreadByThreadId(
     if ((Thread->State == Waiting) &&
         (Thread->WaitReason == WrAlertByThreadId))
     {
-        KiUnwaitThread(Thread, STATUS_ALERTED, THREAD_ALERT_INCREMENT);
+        KiUnwaitThread(Thread, STATUS_ALERTED, EVENT_INCREMENT);
         Woken = TRUE;
     }
     else
@@ -1518,7 +1525,7 @@ KiSetSystemAffinityThread(
         }
     }
 
-    Thread->SystemAffinityActive = TRUE;
+    KiSetThreadMiscFlag(Thread, KTHREAD_SYSTEM_AFFINITY_ACTIVE_BIT);
     KiSetAffinityThread(Thread, NewAffinity);
 
     KiReleaseThreadLock(Thread);
@@ -1573,7 +1580,7 @@ KiRevertToUserGroupAffinityThread(
     }
     else
     {
-        Thread->SystemAffinityActive = FALSE;
+        KiClearThreadMiscFlag(Thread, KTHREAD_SYSTEM_AFFINITY_ACTIVE_BIT);
         KiThreadCpuSetAffinity(Thread, KiThreadUserAffinity(Thread), NewAffinity);
         KiSetAffinityThread(Thread, NewAffinity);
     }
@@ -1675,12 +1682,15 @@ KeSetKernelStackSwapEnable(
     _In_ BOOLEAN Enable)
 {
     PKTHREAD Thread = KeGetCurrentThread();
-    BOOLEAN Previous;
 
-    Previous = (BOOLEAN)Thread->EnableStackSwap;
-    Thread->EnableStackSwap = Enable;
+    if (Enable)
+    {
+        return InterlockedBitTestAndSet((PLONG)&Thread->ThreadFlags,
+                                        KTHREAD_ENABLE_STACK_SWAP_BIT);
+    }
 
-    return Previous;
+    return InterlockedBitTestAndReset((PLONG)&Thread->ThreadFlags,
+                                      KTHREAD_ENABLE_STACK_SWAP_BIT);
 }
 
 /*
@@ -1694,6 +1704,7 @@ KeSetDisableBoostThread(
     _In_ BOOLEAN Disable)
 {
     ASSERT_THREAD(Thread);
+    ASSERT((Disable == FALSE) || (Disable == TRUE));
 
     if (Disable)
     {
@@ -1748,37 +1759,6 @@ KeFindNextRightSetAffinity(
 
     NT_VERIFY(BitScanForwardAffinity(&Bit, (Above != 0) ? Above : Set));
     return (UCHAR)Bit;
-}
-
-/*
- * Writes the state a crash dump reader needs to find this thread again into a
- * page the caller supplies.
- *
- * FIXME: only the thread and processor pointers are recorded; the triage
- * layout a dump reader expects is not published in any header available here,
- * so the rest of the page is left as the caller passed it.
- */
-VOID
-NTAPI
-KeCapturePersistentThreadState(
-    _In_ PVOID CurrentThread,
-    _In_ ULONG Setting1,
-    _In_ ULONG Setting2,
-    _In_ ULONG Setting3,
-    _In_ ULONG Setting4,
-    _In_ ULONG Setting5,
-    _In_ PVOID DataPage)
-{
-    UNREFERENCED_PARAMETER(Setting1);
-    UNREFERENCED_PARAMETER(Setting2);
-    UNREFERENCED_PARAMETER(Setting3);
-    UNREFERENCED_PARAMETER(Setting4);
-    UNREFERENCED_PARAMETER(Setting5);
-
-    if (DataPage == NULL)
-        return;
-
-    DPRINT1("Persistent thread state for %p not captured\n", CurrentThread);
 }
 
 /* EOF */

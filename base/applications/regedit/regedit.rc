@@ -26,6 +26,61 @@ IDI_REGEDIT ICON "res/regedit.ico"
 IDI_REGFILE ICON "res/regfile.ico"
 IDI_ARROW ICON "res/arrow.ico"
 
+MENUGLYPHS RCDATA
+BEGIN
+    ID_REGISTRY_IMPORTREGISTRYFILE, "arrow_import_16_regular\0",
+    ID_REGISTRY_EXPORTREGISTRYFILE, "arrow_export_ltr_20_regular\0",
+    ID_REGISTRY_LOADHIVE, "folder_open_16_regular\0",
+    ID_REGISTRY_UNLOADHIVE, "arrow_eject_20_regular\0",
+    ID_REGISTRY_CONNECTNETWORKREGISTRY, "plug_connected_20_regular\0",
+    ID_REGISTRY_DISCONNECTNETWORKREGISTRY, "plug_disconnected_16_regular\0",
+    ID_REGISTRY_PRINT, "print_16_regular\0",
+    ID_REGISTRY_EXIT, "arrow_exit_20_regular\0",
+    ID_EDIT_MODIFY, "edit_16_regular\0",
+    ID_EDIT_MODIFY_BIN, "code_20_regular\0",
+    ID_EDIT_NEW_KEY, "folder_add_16_regular\0",
+    ID_EDIT_NEW_STRINGVALUE, "text_font_16_regular\0",
+    ID_EDIT_NEW_BINARYVALUE, "code_20_regular\0",
+    ID_EDIT_NEW_DWORDVALUE, "number_symbol_16_regular\0",
+    ID_EDIT_NEW_MULTISTRINGVALUE, "text_bullet_list_ltr_16_regular\0",
+    ID_EDIT_NEW_EXPANDABLESTRINGVALUE, "text_expand_16_regular\0",
+    ID_EDIT_PERMISSIONS, "lock_closed_16_regular\0",
+    ID_EDIT_DELETE, "delete_16_regular\0",
+    ID_EDIT_RENAME, "rename_16_regular\0",
+    ID_EDIT_COPYKEYNAME, "copy_16_regular\0",
+    ID_EDIT_FIND, "search_16_regular\0",
+    ID_EDIT_FINDNEXT, "document_search_16_regular\0",
+    ID_VIEW_STATUSBAR, "panel_bottom_20_regular\0",
+    ID_VIEW_SPLIT, "panel_left_16_regular\0",
+    ID_VIEW_REFRESH, "arrow_clockwise_16_regular\0",
+    ID_FAVOURITES_ADDTOFAVOURITES, "star_add_16_regular\0",
+    ID_FAVOURITES_REMOVEFAVOURITE, "star_16_regular\0",
+    ID_HELP_HELPTOPICS, "question_circle_16_regular\0",
+    ID_HELP_ABOUT, "info_16_regular\0",
+    ID_TREE_EXPANDBRANCH, "chevron_right_16_regular\0",
+    ID_TREE_COLLAPSEBRANCH, "chevron_down_12_regular\0",
+    ID_TREE_DELETE, "delete_16_regular\0",
+    ID_TREE_RENAME, "rename_16_regular\0",
+    ID_TREE_EXPORT, "arrow_export_ltr_20_regular\0",
+    ID_TREE_PERMISSIONS, "lock_closed_16_regular\0",
+    ID_HEXEDIT_CUT, "cut_16_regular\0",
+    ID_HEXEDIT_COPY, "copy_16_regular\0",
+    ID_HEXEDIT_PASTE, "clipboard_paste_16_regular\0",
+    ID_HEXEDIT_DELETE, "delete_16_regular\0",
+    ID_HEXEDIT_SELECT_ALL, "select_all_on_16_regular\0",
+    ID_EDIT_NEW_KEY, ">add_circle_16_regular\0",
+    32878, "arrow_right_16_regular\0",
+    32879, "arrow_right_16_regular\0",
+    32880, "arrow_right_16_regular\0",
+    32881, "arrow_right_16_regular\0",
+    32882, "arrow_right_16_regular\0",
+    32883, "arrow_right_16_regular\0",
+    32884, "arrow_right_16_regular\0",
+    32885, "arrow_right_16_regular\0",
+    32886, "arrow_right_16_regular\0",
+    32887, "arrow_right_16_regular\0"
+END
+
 /* UTF-8 */
 #pragma code_page(65001)
 

@@ -210,6 +210,7 @@ typedef struct _CYW_DLOAD_DATA
 
 #define BCDC_PROTO_VER                  2
 #define BCDC_DCMD_ERROR                 0x01
+#define BCDC_FIRMWARE_UNSUPPORTED       (-23)
 #define BCDC_DCMD_SET                   0x02
 #define BCDC_DCMD_IF_MASK               0xF000
 #define BCDC_DCMD_IF_SHIFT              12
@@ -1058,7 +1059,7 @@ VOID CywIndicateAssocStart(_In_ PCYW_ADAPTER Adapter);
 VOID CywIndicateAssocComplete(_In_ PCYW_ADAPTER Adapter, _In_ DOT11_ASSOC_STATUS Status);
 VOID CywIndicateConnectComplete(_In_ PCYW_ADAPTER Adapter, _In_ DOT11_ASSOC_STATUS Status);
 VOID CywIndicateLinkState(_In_ PCYW_ADAPTER Adapter, _In_ BOOLEAN Connected, _In_ ULONG64 SpeedBps);
-VOID CywIndicateDisassociation(_In_ PCYW_ADAPTER Adapter);
+VOID CywIndicateDisassociation(_In_ PCYW_ADAPTER Adapter, _In_ ULONG Reason);
 VOID CywIndicateLinkQuality(_In_ PCYW_ADAPTER Adapter);
 VOID CywCompletePendingConnect(_In_ PCYW_ADAPTER Adapter, _In_ NDIS_STATUS Status);
 VOID CywAbortPendingOids(_In_ PCYW_ADAPTER Adapter, _In_ NDIS_STATUS Status);

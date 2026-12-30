@@ -3,9 +3,9 @@ set(CMAKE_CXX_STANDARD 17)
 
 # Replace the old CRT include directory with the UCRT include directory
 get_property(INCLUDE_DIRS DIRECTORY . PROPERTY INCLUDE_DIRECTORIES)
-list(REMOVE_ITEM INCLUDE_DIRS "${REACTOS_SOURCE_DIR}/sdk/include/crt")
+list(REMOVE_ITEM INCLUDE_DIRS "${LIBERNT_SOURCE_DIR}/sdk/include/crt")
 set_property(DIRECTORY . PROPERTY INCLUDE_DIRECTORIES ${INCLUDE_DIRS})
-include_directories(BEFORE ${REACTOS_SOURCE_DIR}/sdk/include/ucrt)
+include_directories(BEFORE ${LIBERNT_SOURCE_DIR}/sdk/include/ucrt)
 
 if(MSVC)
     # Disable warning C4083: expected ')'; found identifier '<warning identifier>'
@@ -110,6 +110,10 @@ add_library(ucrt OBJECT
     ${UCRT_TIME_SOURCES}
     ${UCRT_VCRUNTIME_SOURCES}
 )
+
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND NOT MSVC)
+    target_compile_options(ucrt PRIVATE -fno-auto-import)
+endif()
 
 target_link_libraries(ucrt vcruntime)
 add_dependencies(ucrt psdk asm)

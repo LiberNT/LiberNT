@@ -33,9 +33,19 @@ static void TestStates(IDXCoreAdapter *adapter)
                              &budget);
     ok(hr == S_OK, "local budget: %#lx\n", hr);
     budget_in.segmentGroup = (DXCoreSegmentGroup)2;
+    memset(&budget, 0xcc, sizeof(budget));
     hr = adapter->QueryState(DXCoreAdapterState::AdapterMemoryBudget, sizeof(budget_in), &budget_in, sizeof(budget),
                              &budget);
     ok(hr == E_INVALIDARG, "segment group 2: %#lx\n", hr);
+    ok(!budget.budget && !budget.currentUsage && !budget.availableForReservation && !budget.currentReservation,
+       "segment group 2 left the output untouched\n");
+    {
+        UINT mode = 0xdead;
+
+        hr = adapter->QueryState((DXCoreAdapterState)11, 0, NULL, sizeof(mode), &mode);
+        if (hr == DXGI_ERROR_INVALID_CALL)
+            ok(mode == 0, "unsupported state left the output at %#x\n", mode);
+    }
 
     if (!adapter->IsQueryStateSupported(DXCoreAdapterState::AdapterMemoryUsageBytes))
     {

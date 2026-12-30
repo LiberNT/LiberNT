@@ -163,7 +163,7 @@ $define(USHORT=USHORT)
 #if !defined(USE_DMA_MACROS) && !defined(_NTHAL_)
 #define USE_DMA_MACROS
 #endif
-#if !defined(NO_LEGACY_DRIVERS) && !defined(__REACTOS__)
+#if !defined(NO_LEGACY_DRIVERS) && !defined(__LIBERNT__)
 #define NO_LEGACY_DRIVERS
 #endif
 #endif /* defined(_WIN64) */
@@ -2432,6 +2432,9 @@ NTSYSAPI NTSTATUS NTAPI ZwMapViewOfSectionEx(HANDLE SectionHandle, HANDLE Proces
 
 enum _BOUND_CALLBACK_STATUS
 {
+    BoundExceptionContinueSearch = 0,
+    BoundExceptionHandled = 1,
+    BoundExceptionError = 2,
     BoundExceptionMaximum = 3,
 };
 

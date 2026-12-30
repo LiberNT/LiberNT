@@ -226,8 +226,6 @@ KiRiscvIdleWait(_In_ PKPCR Pcr)
     KiRiscvEnterFenceSleep(Pcr);
     __asm__ __volatile__("wfi" ::: "memory");
     KiRiscvLeaveFenceSleep(Pcr);
-    _enable();
-    _disable();
 }
 
 ULONG KiRiscvIdlePollMicroseconds = 200;
@@ -346,7 +344,7 @@ KiRiscvRefreshProcessorRunTime(
         Ticks = HalpRiscvQuerySuspendedClockTicks(Prcb->Number);
         if (Ticks != 0)
         {
-            PKPROCESS Process = Prcb->IdleThread->ApcState.Process;
+            PKPROCESS Process = Prcb->IdleThread->Process;
 
             ASSERT(Prcb->CurrentThread == Prcb->IdleThread);
             Prcb->KernelTime += Ticks;
@@ -449,6 +447,10 @@ KiIdleLoop(VOID)
 
             if (Ticks)
                 KiRiscvCreditIdleTicks(Ticks);
+
+            /* A clock interrupt can still be pending after the tick was suspended: take it once the tick runs again */
+            _enable();
+            _disable();
         }
         Prcb->Sleeping = FALSE;
         KiRiscvLeaveIdleSubNode(Prcb);

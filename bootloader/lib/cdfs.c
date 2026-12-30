@@ -21,26 +21,62 @@
 #define CDFS_MAX_DIRECTORY      0x400000
 
 static DK_DEVICE CdfsDevice;
+static PVOID CdfsFile;
+static ULONGLONG CdfsFileSize;
 static ULONG CdfsRootBlock;
 static ULONG CdfsRootLength;
 
+static
 BOOLEAN
-CdfsMount(
-    _In_ PDK_DEVICE Device)
+CdfsRead(
+    _In_ ULONGLONG Offset,
+    _In_ ULONG Length,
+    _Out_writes_bytes_(Length) PVOID Buffer)
+{
+    if (!CdfsFile)
+        return DkRead(&CdfsDevice, Offset, Length, Buffer);
+    return Offset <= CdfsFileSize && Length <= CdfsFileSize - Offset &&
+           FsReadFileAt(CdfsFile, Offset, Buffer, Length);
+}
+
+static
+BOOLEAN
+CdfsMountRoot(VOID)
 {
     UCHAR Descriptor[CDFS_BLOCK_SIZE];
 
-    if (!DkRead(Device, CDFS_DESCRIPTOR_BLOCK * CDFS_BLOCK_SIZE, sizeof(Descriptor), Descriptor) ||
+    if (!CdfsRead(CDFS_DESCRIPTOR_BLOCK * CDFS_BLOCK_SIZE, sizeof(Descriptor), Descriptor) ||
         Descriptor[0] != CDFS_PRIMARY ||
         !RtlEqualMemory(Descriptor + 1, "CD001", 5))
     {
         return FALSE;
     }
 
-    CdfsDevice = *Device;
     CdfsRootBlock = LeUlong(Descriptor + CDFS_ROOT_RECORD + CDFS_RECORD_EXTENT);
     CdfsRootLength = LeUlong(Descriptor + CDFS_ROOT_RECORD + CDFS_RECORD_LENGTH);
     return CdfsRootLength != 0 && CdfsRootLength <= CDFS_MAX_DIRECTORY;
+}
+
+BOOLEAN
+CdfsMount(
+    _In_ PDK_DEVICE Device)
+{
+    CdfsDevice = *Device;
+    CdfsFile = NULL;
+    CdfsFileSize = 0;
+    return CdfsMountRoot();
+}
+
+BOOLEAN
+CdfsMountFile(
+    _In_ PVOID File,
+    _In_ ULONGLONG Size)
+{
+    ASSERT(File != NULL);
+    RtlZeroMemory(&CdfsDevice, sizeof(CdfsDevice));
+    CdfsFile = File;
+    CdfsFileSize = Size;
+    return CdfsMountRoot();
 }
 
 static
@@ -87,7 +123,7 @@ CdfsLookup(
     if (!Directory)
         return FALSE;
 
-    if (!DkRead(&CdfsDevice, (ULONGLONG)DirectoryBlock * CDFS_BLOCK_SIZE, DirectoryLength, Directory))
+    if (!CdfsRead((ULONGLONG)DirectoryBlock * CDFS_BLOCK_SIZE, DirectoryLength, Directory))
         Offset = DirectoryLength;
 
     while (!Found && Offset + CDFS_RECORD_NAME < DirectoryLength)
@@ -161,7 +197,7 @@ CdfsReadFile(
     if (!Data)
         return NULL;
 
-    if (!DkRead(&CdfsDevice, (ULONGLONG)Block * CDFS_BLOCK_SIZE, Length, Data))
+    if (!CdfsRead((ULONGLONG)Block * CDFS_BLOCK_SIZE, Length, Data))
     {
         FwFreePages(Data, Length);
         return NULL;

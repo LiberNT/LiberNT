@@ -311,6 +311,15 @@ RtlFindExportedRoutineByName(
     _In_ PVOID ImageBase,
     _In_ PCSTR ExportName);
 
+VOID
+NTAPI
+MmInitializeCodeIntegrity(
+    _In_ BOOLEAN ChecksDisabled);
+
+ULONG
+NTAPI
+MmQueryCodeIntegrityOptions(VOID);
+
 NTSTATUS
 NTAPI
 MmCheckSystemImage(
@@ -510,6 +519,12 @@ MmCreateKernelStack(
     BOOLEAN GuiStack,
     UCHAR Node);
 
+PVOID
+NTAPI
+MmCreateKernelStackNoWait(
+    _In_ BOOLEAN GuiStack,
+    _In_ UCHAR Node);
+
 NTSTATUS
 NTAPI
 MmCreatePeb(
@@ -523,6 +538,13 @@ MmCreateProcessAddressSpace(
     _In_ ULONG MinWs,
     _In_ PEPROCESS Dest,
     _In_ PULONG_PTR DirectoryTableBase);
+
+BOOLEAN
+NTAPI
+MmGetUserStackRange(
+    _In_ PEPROCESS Process,
+    _Out_ PULONG64 LowestAddress,
+    _Out_ PULONG64 HighestAddress);
 
 NTSTATUS
 NTAPI
@@ -606,6 +628,30 @@ NTAPI
 MmSetMemoryPriorityProcess(
     _In_ PEPROCESS Process,
     _In_ UCHAR MemoryPriority);
+
+VOID
+NTAPI
+MmUpdateProcessCounters(
+    _Inout_ PEPROCESS Process);
+
+VOID
+NTAPI
+MmQueryProcessVirtualSize(
+    _In_ PEPROCESS Process,
+    _Out_ PSIZE_T VirtualSize,
+    _Out_ PSIZE_T PeakVirtualSize);
+
+VOID
+NTAPI
+MmSetProcessForegroundMemory(
+    _In_ PEPROCESS Process,
+    _In_ BOOLEAN Foreground);
+
+VOID
+NTAPI
+MmSetProcessCriticalMemory(
+    _In_ PEPROCESS Process,
+    _In_ BOOLEAN Critical);
 
 CODE_SEG("INIT")
 NTSTATUS
@@ -753,6 +799,12 @@ MmCopyVirtualMemory(
     _In_ KPROCESSOR_MODE PreviousMode,
     _Out_ PSIZE_T ReturnSize);
 
+NTSTATUS
+NTAPI
+MmSetMemoryListInformation(
+    _In_ ULONG Command,
+    _In_ KPROCESSOR_MODE PreviousMode);
+
 VOID
 NTAPI
 MmQueryPageListCounts(
@@ -762,6 +814,10 @@ SIZE_T
 NTAPI
 MmQuerySystemCommitCharge(
     _Out_opt_ PSIZE_T PeakCommitment);
+
+PFN_NUMBER
+NTAPI
+MmQueryAvailablePages(VOID);
 
 VOID
 NTAPI
@@ -792,5 +848,19 @@ MmMapViewInSystemSpaceEx(
     _Inout_ PSIZE_T ViewSize,
     _Inout_ PLARGE_INTEGER SectionOffset,
     _In_ ULONG_PTR Flags);
+
+/* Declared here, not in the NDK: user-mode bridge code carries its own untyped declaration of this service */
+NTSTATUS
+NTAPI
+NtCreateSectionEx(
+    _Out_ PHANDLE SectionHandle,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _In_opt_ PLARGE_INTEGER MaximumSize,
+    _In_ ULONG SectionPageProtection,
+    _In_ ULONG AllocationAttributes,
+    _In_opt_ HANDLE FileHandle,
+    _Inout_updates_opt_(ExtendedParameterCount) PMEM_EXTENDED_PARAMETER ExtendedParameters,
+    _In_ ULONG ExtendedParameterCount);
 
 #include <internal/arch/mm.h>

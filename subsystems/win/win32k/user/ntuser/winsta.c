@@ -21,6 +21,7 @@ DBG_DEFAULT_CHANNEL(UserWinsta);
 
 /* Winlogon SAS window */
 HWND hwndSAS = NULL;
+ULONG gulRemoteSessionId = MAXULONG;
 
 /* Full path to WindowStations directory */
 
@@ -125,6 +126,21 @@ IntNotifySessionChange(ULONG Event, ULONG SessionId)
         return FALSE;
     }
 
+    switch (Event)
+    {
+        case WTS_CONSOLE_CONNECT:
+            gulRemoteSessionId = MAXULONG;
+            RtlSetActiveConsoleId(SessionId);
+            break;
+        case WTS_CONSOLE_DISCONNECT:
+            if (RtlGetActiveConsoleId() == SessionId)
+                RtlSetActiveConsoleId(MAXULONG);
+            break;
+        case WTS_REMOTE_CONNECT:
+            gulRemoteSessionId = SessionId;
+            break;
+    }
+
     for (Entry = SessionNotificationList.Flink; Entry != &SessionNotificationList; Entry = Entry->Flink)
     {
         PSESSION_NOTIFICATION Notification = CONTAINING_RECORD(Entry, SESSION_NOTIFICATION, Entry);
@@ -133,7 +149,7 @@ IntNotifySessionChange(ULONG Event, ULONG SessionId)
         if ((Window->state & WNDS_DESTROYED) || (Window->head.pti->TIF_flags & TIF_INCLEANUP))
             continue;
         if (Notification->Flags || PsGetProcessSessionId(Window->head.pti->ppi->peProcess) == SessionId)
-            UserPostMessage(UserHMGetHandle(Window), WM_WTSSESSION_CHANGE, Event, SessionId);
+            UserSendNotifyMessage(UserHMGetHandle(Window), WM_WTSSESSION_CHANGE, Event, SessionId);
     }
     return TRUE;
 }
@@ -512,6 +528,8 @@ co_IntInitializeDesktopGraphics(VOID)
     if (gpmdev->cDev == 1)
     {
         UserAttachMonitor((HDEV)gpmdev->ppdevGlobal);
+        if (gpmdev->ppdevGlobal->pGraphicsDevice != NULL)
+            EngpSetPrimaryGraphicsDevice(gpmdev->ppdevGlobal->pGraphicsDevice);
     }
     else
     {
@@ -519,6 +537,8 @@ co_IntInitializeDesktopGraphics(VOID)
         ULONG i;
 
         UserAttachMonitor((HDEV)ppdevPrimary);
+        if (ppdevPrimary->pGraphicsDevice != NULL)
+            EngpSetPrimaryGraphicsDevice(ppdevPrimary->pGraphicsDevice);
         for (i = 0; i < gpmdev->cDev; i++)
         {
             if (gpmdev->dev[i].ppdev != ppdevPrimary)
@@ -556,23 +576,19 @@ co_IntInitializeDesktopGraphics(VOID)
         }
     }
 
+    UserFirstDesktopShown();
     return TRUE;
 }
 
 VOID FASTCALL
 IntEndDesktopGraphics(VOID)
 {
-    PDESKTOP pdesk;
-
     if (NULL != ScreenDeviceContext)
     {  // No need to allocate a new dcattr.
         GreSetDCOwner(ScreenDeviceContext, GDI_OBJ_HMGR_POWNED);
         GreDeleteObject(ScreenDeviceContext);
         ScreenDeviceContext = NULL;
     }
-    pdesk = IntGetActiveDesktop();
-    if (pdesk != NULL)
-        IntHideDesktop(pdesk);
     IntDestroyPrimarySurface();
 }
 
@@ -614,12 +630,15 @@ CheckWinstaAttributeAccess(ACCESS_MASK DesiredAccess, DWORD NonInteractiveError)
 PWINSTATION_OBJECT FASTCALL
 IntGetProcessWindowStation(HWINSTA *phWinSta OPTIONAL)
 {
-    PWINSTATION_OBJECT pWinSta;
+    NTSTATUS Status;
+    PWINSTATION_OBJECT pWinSta = NULL;
     PPROCESSINFO ppi = GetW32ProcessInfo();
     HWINSTA hWinSta = ppi->hwinsta;
     if (phWinSta)
         *phWinSta = hWinSta;
-    IntValidateWindowStationHandle(hWinSta, UserMode, 0, &pWinSta, 0);
+    Status = IntValidateWindowStationHandle(hWinSta, UserMode, 0, &pWinSta, 0);
+    if (!NT_SUCCESS(Status))
+        return NULL;
     return pWinSta;
 }
 
@@ -1000,8 +1019,7 @@ IntCreateWindowStation(
             InitCursorImpl();
 
         UserCreateSystemThread(ST_DESKTOP_THREAD);
-        if (Session == gpDisplaySession)
-            UserCreateSystemThread(ST_RIT);
+        UserCreateSystemThread(ST_RIT);
 
         /* Desktop functions require the desktop thread running so wait for it to initialize */
         UserLeaveCo();
@@ -1635,10 +1653,12 @@ NtUserGetObjectInformation(
         /* Try desktop */
         TRACE("Trying to open desktop %p\n", hObject);
         WinStaObject = NULL;
-        Status = IntValidateDesktopHandle(hObject,
-                                          UserMode,
-                                          0,
-                                          &DesktopObject);
+        Status = ObReferenceObjectByHandle(hObject,
+                                           0,
+                                           ExDesktopObjectType,
+                                           UserMode,
+                                           (PVOID*)&DesktopObject,
+                                           &HandleInfo);
     }
 
     if (!NT_SUCCESS(Status))
@@ -2052,6 +2072,12 @@ BOOL APIENTRY
 NtUserSetProcessWindowStation(HWINSTA hWindowStation)
 {
     BOOL ret;
+
+    if (hWindowStation == NULL)
+    {
+        SetLastNtError(STATUS_INVALID_HANDLE);
+        return FALSE;
+    }
 
     UserEnterExclusive();
 

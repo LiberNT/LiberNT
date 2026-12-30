@@ -1,4 +1,4 @@
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* @makedep: ihost.tlb */
 1 TYPELIB ihost.tlb
 #endif

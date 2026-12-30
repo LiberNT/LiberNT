@@ -8,4 +8,4 @@ list(APPEND SOURCE
 add_library(winlangdb MODULE ${SOURCE})
 set_module_type(winlangdb win32dll ENTRYPOINT DllMain 12)
 add_importlibs(winlangdb msvcrt kernel32 ntdll)
-add_cd_file(TARGET winlangdb DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET winlangdb DESTINATION libernt/system32 FOR all)

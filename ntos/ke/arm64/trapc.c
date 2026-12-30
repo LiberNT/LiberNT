@@ -408,6 +408,9 @@ KiSystemServiceConvertInPlace(
 #define KI_ARM64_ASID_MAX_COUNT        (1UL << 16)
 
 static volatile LONG KiArm64AsidLock;
+BOOLEAN KiArm64KvaShadow;
+BOOLEAN KiArm64KvaShadowActive;
+ULONG64 KiArm64KvaShadowTtbr1;
 static ULONG KiArm64AsidCount = 1UL << 8;
 static ULONG KiArm64AsidGeneration = 1UL << 8;
 static ULONG KiArm64NextAsid = 1;
@@ -571,6 +574,18 @@ KiArm64InitializeBranchPredictorHardening(VOID)
 static ULONG KiArm64AsidGenerationSeen[MAXIMUM_PROCESSORS];
 static BOOLEAN KiArm64AsidsDisabled;
 
+static
+VOID
+KiArm64ReserveUserAsidsLocked(VOID)
+{
+    ULONG Index;
+
+    if (!KiArm64KvaShadow)
+        return;
+    for (Index = 0; Index < KiArm64AsidCount / 64; Index++)
+        KiArm64AsidBitmap[Index] |= 0xAAAAAAAAAAAAAAAAULL;
+}
+
 VOID
 NTAPI
 KiArm64InitializeAsidSpace(
@@ -583,6 +598,7 @@ KiArm64InitializeAsidSpace(
 
     KiArm64AsidCount = 1UL << AsidBits;
     KiArm64AsidGeneration = KiArm64AsidCount;
+    KiArm64ReserveUserAsidsLocked();
 }
 
 static
@@ -665,6 +681,7 @@ KiArm64RollAsidGenerationLocked(VOID)
 
     RtlZeroMemory(KiArm64AsidBitmap, KiArm64AsidCount / 8);
     KiArm64ReserveAsidLocked(0);
+    KiArm64ReserveUserAsidsLocked();
 
     /* An installed old-generation ASID can keep filling until that CPU next
        switches, so it must not be reused in this generation. */
@@ -679,6 +696,145 @@ KiArm64RollAsidGenerationLocked(VOID)
     KiArm64AsidGeneration = NextGeneration;
     KiArm64NextAsid = 1;
     return TRUE;
+}
+
+extern const UINT64 KiArm64KvaVectorTable[];
+extern const UCHAR KiArm64KvaTrampolineEnd[];
+
+static volatile LONG KiArm64KvaEnableDone;
+static PVOID KiArm64KvaTables[4];
+static ULONG64 KiArm64KvaTablesPhysical[4];
+static BOOLEAN KiArm64KvaShadowNeededLate;
+
+static
+BOOLEAN
+KiArm64MeltdownSafeCore(
+    _In_ ULONG64 Midr)
+{
+    switch (KiArm64CorePart(Midr))
+    {
+        case 0x41D03:
+        case 0x41D04:
+        case 0x41D05:
+        case 0x41D07:
+        case 0x41D08:
+        case 0x41D09:
+        case 0x42100:
+        case 0x42516:
+        case 0x430AF:
+        case 0x48D01:
+        case 0x4E004:
+        case 0x51800:
+        case 0x51801:
+        case 0x51803:
+        case 0x51805:
+            return TRUE;
+        default:
+            return FALSE;
+    }
+}
+
+BOOLEAN
+NTAPI
+KiArm64CpuNeedsKvaShadow(VOID)
+{
+    ULONG64 Pfr0 = ARM64_READ_SYSREG(ID_AA64PFR0_EL1);
+
+    if (((Pfr0 >> 60) & 0xF) != 0)
+        return FALSE;
+    return !KiArm64MeltdownSafeCore(ARM64_READ_SYSREG(MIDR_EL1));
+}
+
+VOID
+NTAPI
+KiArm64NoteKvaShadowNeed(VOID)
+{
+    if (!KiArm64KvaShadow && KiArm64CpuNeedsKvaShadow())
+        KiArm64KvaShadowNeededLate = TRUE;
+}
+
+static
+ULONG_PTR
+NTAPI
+KiArm64EnableKvaShadowIpi(
+    _In_ ULONG_PTR Argument)
+{
+    UNREFERENCED_PARAMETER(Argument);
+
+    if (KeGetCurrentProcessorNumber() == 0)
+    {
+        ULONG64 Converted = MiArm64MakeKernelMappingsNonGlobal();
+        ULONG64 Remaining = MiArm64MakeKernelMappingsNonGlobal();
+
+        ASSERT(Converted != 0);
+        ASSERT(Remaining == 0);
+        UNREFERENCED_PARAMETER(Converted);
+        UNREFERENCED_PARAMETER(Remaining);
+        KiArm64KvaShadowTtbr1 = MiArm64BuildKvaShadow(KiArm64KvaTables, KiArm64KvaTablesPhysical,
+                                                      (ULONG_PTR)KiArm64KvaVectorTable);
+        InterlockedExchange(&KiArm64KvaEnableDone, 1);
+    }
+    else
+    {
+        while (ReadAcquire(&KiArm64KvaEnableDone) == 0)
+            YieldProcessor();
+    }
+
+    ARM64_DSB(ISH);
+    ARM64_TLBI_ALL(VMALLE1);
+    ARM64_DSB(ISH);
+    ARM64_WRITE_SYSREG(VBAR_EL1, (ULONG_PTR)KiArm64KvaVectorTable);
+    ARM64_ISB();
+    return 0;
+}
+
+VOID
+NTAPI
+KiArm64EnableKvaShadow(VOID)
+{
+    ULONG_PTR Trampoline = (ULONG_PTR)KiArm64KvaVectorTable;
+    PHYSICAL_ADDRESS Highest;
+    PUCHAR Pages;
+    ULONG Index;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(!KiArm64KvaShadowActive);
+    if (!KiArm64KvaShadow && !KiArm64KvaShadowNeededLate)
+        return;
+
+    ASSERT((Trampoline & (PAGE_SIZE - 1)) == 0);
+    ASSERT((ULONG_PTR)KiArm64KvaTrampolineEnd - Trampoline <= PAGE_SIZE);
+    if (!KiArm64KvaShadow)
+    {
+        ULONGLONG SavedDaif;
+
+        KiArm64KvaShadow = TRUE;
+        MiArm64ForceKernelNonGlobal();
+        SavedDaif = ARM64_READ_SYSREG(DAIF);
+        ARM64_DAIFSET(0xF);
+        KiArm64AcquireAsidLock();
+        KiArm64RollAsidGenerationLocked();
+        KiArm64ReleaseAsidLock();
+        ARM64_WRITE_SYSREG(DAIF, SavedDaif);
+    }
+
+    Highest.QuadPart = -1;
+    Pages = MmAllocateContiguousMemory(4 * PAGE_SIZE, Highest);
+    if (Pages == NULL)
+        KeBugCheckEx(PHASE1_INITIALIZATION_FAILED, STATUS_NO_MEMORY, 0, 0, 0);
+    RtlZeroMemory(Pages, 4 * PAGE_SIZE);
+    for (Index = 0; Index < 4; Index++)
+    {
+        KiArm64KvaTables[Index] = Pages + Index * PAGE_SIZE;
+        KiArm64KvaTablesPhysical[Index] = (ULONG64)MmGetPhysicalAddress(KiArm64KvaTables[Index]).QuadPart;
+    }
+
+    KeIpiGenericCall(KiArm64EnableKvaShadowIpi, 0);
+    if (KiArm64KvaShadowTtbr1 == 0)
+        KeBugCheckEx(PHASE1_INITIALIZATION_FAILED, STATUS_UNSUCCESSFUL, 0, 0, 0);
+    ASSERT((KiArm64KvaShadowTtbr1 & 0xFFF) == 0x800);
+    WriteBooleanRelease(&KiArm64KvaShadowActive, TRUE);
+    ARM64_DSB(ISH);
 }
 
 static
@@ -766,6 +922,7 @@ KiArm64SwitchAddressSpace(
     }
 
     ASSERT(Asid != 0 && Asid < KiArm64AsidCount);
+    ASSERT(!KiArm64KvaShadow || (Asid & 1) == 0);
     KiArm64WriteUserTtbr(NewUserRoot, NewKernelRoot, (USHORT)Asid, FALSE);
     KiArm64ActiveAsid[Processor] = (USHORT)Asid;
     KiArm64ReleaseAsidLock();

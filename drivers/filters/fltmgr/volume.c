@@ -359,32 +359,38 @@ FltpEnumerateFileSystemVolumes(
 {
     PDEVICE_OBJECT *Devices;
     PDEVICE_OBJECT StorageDevice;
-    ULONG Count = 0, Index;
+    ULONG Count = 0, Capacity, Index;
     NTSTATUS Status;
 
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(FileSystemDevice != NULL);
     Status = IoEnumerateDeviceObjectList(FileSystemDevice->DriverObject, NULL, 0, &Count);
-    if (Status != STATUS_BUFFER_TOO_SMALL || Count == 0)
+    if (Status != STATUS_BUFFER_TOO_SMALL || Count == 0 || Count > MAXULONG / sizeof(*Devices) - 8)
     {
         return;
     }
 
-    Count += 8;
-    Devices = ExAllocatePoolWithTag(PagedPool, Count * sizeof(PDEVICE_OBJECT), FLT_TAG_GENERAL);
+    Capacity = Count + 8;
+    Devices = ExAllocatePoolWithTag(NonPagedPool, Capacity * sizeof(*Devices), FLT_TAG_GENERAL);
     if (Devices == NULL)
     {
         return;
     }
 
-    Status = IoEnumerateDeviceObjectList(FileSystemDevice->DriverObject,
-                                         Devices,
-                                         Count * sizeof(PDEVICE_OBJECT),
-                                         &Count);
+    Status = IoEnumerateDeviceObjectList(FileSystemDevice->DriverObject, Devices, Capacity * sizeof(*Devices), &Count);
     if (!NT_SUCCESS(Status))
     {
+        if (Status == STATUS_BUFFER_TOO_SMALL)
+        {
+            ASSERT(Count > Capacity);
+            for (Index = 0; Index < Capacity; Index++)
+                ObDereferenceObject(Devices[Index]);
+        }
         ExFreePoolWithTag(Devices, FLT_TAG_GENERAL);
         return;
     }
 
+    ASSERT(Count <= Capacity);
     for (Index = 0; Index < Count; Index++)
     {
         if (Devices[Index] != FileSystemDevice &&
@@ -1299,4 +1305,66 @@ FltEnumerateVolumeInformation(
     Status = FltGetVolumeInformation(Volume, InformationClass, Buffer, BufferSize, BytesReturned);
     ExReleaseRundownProtection(&Volume->Base.RundownRef);
     return Status;
+}
+
+NTSTATUS
+FLTAPI
+FltOpenVolume(
+    _In_ PFLT_INSTANCE Instance,
+    _Out_ PHANDLE VolumeHandle,
+    _Outptr_opt_ PFILE_OBJECT *VolumeFileObject)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    IO_STATUS_BLOCK IoStatus;
+    PFILE_OBJECT FileObject;
+    PFLT_VOLUME Volume;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    *VolumeHandle = NULL;
+    if (VolumeFileObject != NULL) *VolumeFileObject = NULL;
+
+    Volume = Instance->Volume;
+    if (Volume == NULL || (Volume->Flags & FLTP_VOLUME_DISMOUNTED))
+    {
+        return STATUS_FLT_VOLUME_NOT_FOUND;
+    }
+
+    InitializeObjectAttributes(&ObjectAttributes,
+                               &Volume->DeviceName,
+                               OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE,
+                               NULL,
+                               NULL);
+    Status = FltCreateFileEx(Instance->Filter,
+                             Instance,
+                             VolumeHandle,
+                             &FileObject,
+                             SYNCHRONIZE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES,
+                             &ObjectAttributes,
+                             &IoStatus,
+                             NULL,
+                             0,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                             FILE_OPEN,
+                             FILE_SYNCHRONOUS_IO_NONALERT,
+                             NULL,
+                             0,
+                             IO_IGNORE_SHARE_ACCESS_CHECK);
+    if (!NT_SUCCESS(Status))
+    {
+        *VolumeHandle = NULL;
+        return Status;
+    }
+    ASSERT(*VolumeHandle != NULL && FileObject != NULL);
+
+    if (VolumeFileObject != NULL)
+    {
+        *VolumeFileObject = FileObject;
+    }
+    else
+    {
+        ObDereferenceObject(FileObject);
+    }
+    return STATUS_SUCCESS;
 }

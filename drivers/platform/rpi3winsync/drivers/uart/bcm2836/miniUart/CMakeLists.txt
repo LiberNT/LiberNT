@@ -47,7 +47,7 @@ endif()
 target_link_libraries(pi_miniuart rtlver libcntpr ${PSEH_LIB})
 add_importlibs(pi_miniuart hal ntoskrnl wmilib)
 
-add_cd_file(TARGET pi_miniuart DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET pi_miniuart DESTINATION libernt/system32/drivers FOR all)
 
 add_driver_inf(pi_miniuart "${_rpi3winsync_root}/reactos-compat/miniuart/pi_miniuart.inf")
 

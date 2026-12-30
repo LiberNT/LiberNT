@@ -11,10 +11,6 @@
 #define NDEBUG
 #include <debug.h>
 
-/* PRIVATE DATA ***************************************************************/
-
-#define FSRTL_VOLUME_TAG 'vRsF'
-
 /* PRIVATE FUNCTIONS **********************************************************/
 
 static
@@ -34,31 +30,14 @@ FsRtlpVolumeEventGuid(
         case FSRTL_VOLUME_PREPARING_EJECT:
             return &GUID_IO_VOLUME_PREPARING_EJECT;
         case FSRTL_VOLUME_CHANGE_SIZE: return &GUID_IO_VOLUME_CHANGE_SIZE;
-
-        /* TODO: the published ioevent.h carries no GUID for NEEDS_CHKDSK, WORM_NEAR_FULL, WEARING_OUT, FORCED_CLOSED, INFO_MAKE_COMPAT or BACKGROUND_FORMAT */
+        case FSRTL_VOLUME_NEEDS_CHKDSK: return &GUID_IO_VOLUME_NEED_CHKDSK;
+        case FSRTL_VOLUME_WORM_NEAR_FULL: return &GUID_IO_VOLUME_WORM_NEAR_FULL;
+        case FSRTL_VOLUME_WEARING_OUT: return &GUID_IO_VOLUME_WEARING_OUT;
+        case FSRTL_VOLUME_FORCED_CLOSED: return &GUID_IO_VOLUME_FORCE_CLOSED;
+        case FSRTL_VOLUME_INFO_MAKE_COMPAT: return &GUID_IO_VOLUME_INFO_MAKE_COMPAT;
+        case FSRTL_VOLUME_BACKGROUND_FORMAT: return &GUID_IO_VOLUME_BACKGROUND_FORMAT;
         default: return NULL;
     }
-}
-
-static
-PVPB
-FsRtlpVpbOf(
-    _In_ PFILE_OBJECT FileObject)
-{
-    if (FileObject->Vpb != NULL) return FileObject->Vpb;
-
-    if (FileObject->DeviceObject != NULL) return FileObject->DeviceObject->Vpb;
-
-    return NULL;
-}
-
-static
-VOID
-NTAPI
-FsRtlpVolumeEventComplete(
-    _Inout_opt_ PVOID Context)
-{
-    if (Context != NULL) ExFreePoolWithTag(Context, FSRTL_VOLUME_TAG);
 }
 
 static
@@ -105,6 +84,44 @@ FsRtlpQueryStorageProperty(
     return Status;
 }
 
+static
+NTSTATUS
+FsRtlpQueryPartitionStart(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Out_ PULONGLONG Start)
+{
+    PARTITION_INFORMATION_EX Partition;
+    IO_STATUS_BLOCK IoStatus;
+    KEVENT Event;
+    PIRP Irp;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    *Start = 0;
+    KeInitializeEvent(&Event, NotificationEvent, FALSE);
+    Irp = IoBuildDeviceIoControlRequest(IOCTL_DISK_GET_PARTITION_INFO_EX,
+                                        DeviceObject,
+                                        NULL,
+                                        0,
+                                        &Partition,
+                                        sizeof(Partition),
+                                        FALSE,
+                                        &Event,
+                                        &IoStatus);
+    if (Irp == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+    Status = IoCallDriver(DeviceObject, Irp);
+    if (Status == STATUS_PENDING)
+    {
+        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+        Status = IoStatus.Status;
+    }
+    if (NT_SUCCESS(Status) && IoStatus.Information < sizeof(Partition)) Status = STATUS_INFO_LENGTH_MISMATCH;
+    if (NT_SUCCESS(Status)) *Start = (ULONGLONG)Partition.StartingOffset.QuadPart;
+    return Status;
+}
+
 /* PUBLIC FUNCTIONS ***********************************************************/
 
 NTSTATUS
@@ -113,39 +130,49 @@ FsRtlNotifyVolumeEvent(
     _In_ PFILE_OBJECT FileObject,
     _In_ ULONG EventCode)
 {
-    PTARGET_DEVICE_CUSTOM_NOTIFICATION Notification;
-    const GUID *Event;
-    PVPB Vpb;
+    TARGET_DEVICE_CUSTOM_NOTIFICATION Notification;
 
     PAGED_CODE();
 
-    Event = FsRtlpVolumeEventGuid(EventCode);
-    if (Event == NULL) return STATUS_INVALID_PARAMETER;
+    RtlZeroMemory(&Notification, sizeof(Notification));
+    Notification.Version = 1;
+    Notification.Size = sizeof(Notification);
+    Notification.FileObject = FileObject;
+    Notification.NameBufferOffset = -1;
+    return FsRtlNotifyVolumeEventEx(FileObject, EventCode, &Notification);
+}
 
-    Vpb = FsRtlpVpbOf(FileObject);
-    if ((Vpb == NULL) || (Vpb->RealDevice == NULL))
+NTSTATUS
+NTAPI
+FsRtlNotifyVolumeEventEx(
+    _In_ PFILE_OBJECT FileObject,
+    _In_ ULONG EventCode,
+    _In_ PTARGET_DEVICE_CUSTOM_NOTIFICATION Event)
+{
+    PDEVICE_OBJECT Target;
+    const GUID *Guid;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (Event == NULL)
+        return FsRtlNotifyVolumeEvent(FileObject, EventCode);
+
+    Status = IoGetRelatedTargetDevice(FileObject, &Target);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Guid = FsRtlpVolumeEventGuid(EventCode);
+    if (Guid == NULL)
     {
+        ObDereferenceObject(Target);
         return STATUS_INVALID_PARAMETER;
     }
-
-    Notification = ExAllocatePoolWithTag(NonPagedPool,
-                                         sizeof(*Notification),
-                                         FSRTL_VOLUME_TAG);
-
-    if (Notification == NULL) return STATUS_INSUFFICIENT_RESOURCES;
-
-    RtlZeroMemory(Notification, sizeof(*Notification));
-    Notification->Version = 1;
-    Notification->Size = sizeof(*Notification);
-    Notification->Event = *Event;
-    Notification->FileObject = FileObject;
-    Notification->NameBufferOffset = -1;
-
-    IoReportTargetDeviceChangeAsynchronous(Vpb->RealDevice,
-                                           Notification,
-                                           FsRtlpVolumeEventComplete,
-                                           Notification);
-
+    Event->Event = *Guid;
+    if (EventCode >= FSRTL_VOLUME_DISMOUNT && EventCode <= FSRTL_VOLUME_UNLOCK)
+        IoReportTargetDeviceChange(Target, Event);
+    else
+        IoReportTargetDeviceChangeAsynchronous(Target, Event, NULL, NULL);
+    ObDereferenceObject(Target);
     return STATUS_SUCCESS;
 }
 
@@ -172,6 +199,7 @@ FsRtlGetSectorSizeInformation(
     STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR Alignment;
     DEVICE_SEEK_PENALTY_DESCRIPTOR SeekPenalty;
     DEVICE_TRIM_DESCRIPTOR Trim;
+    ULONGLONG PartitionStart;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -210,6 +238,21 @@ FsRtlGetSectorSizeInformation(
     if (Alignment.BytesOffsetForSectorAlignment == 0)
     {
         SectorSizeInfo->Flags |= SSINFO_FLAGS_ALIGNED_DEVICE;
+    }
+
+    if (Alignment.BytesOffsetForSectorAlignment != SSINFO_OFFSET_UNKNOWN &&
+        NT_SUCCESS(FsRtlpQueryPartitionStart(DeviceObject, &PartitionStart)))
+    {
+        ULONG Physical = Alignment.BytesPerPhysicalSector;
+        ULONG Offset = (ULONG)((Physical - ((PartitionStart + Physical - Alignment.BytesOffsetForSectorAlignment % Physical) %
+                                            Physical)) % Physical);
+
+        ASSERT(Offset < Physical);
+        SectorSizeInfo->ByteOffsetForPartitionAlignment = Offset;
+        if (Offset == 0)
+        {
+            SectorSizeInfo->Flags |= SSINFO_FLAGS_PARTITION_ALIGNED_ON_DEVICE;
+        }
     }
 
     if (NT_SUCCESS(FsRtlpQueryStorageProperty(DeviceObject,

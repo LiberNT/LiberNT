@@ -58,7 +58,35 @@ static void TEST_LCMapStringW(void)
     ok_wstr(results,L"\x0105");
 }
 
+/* Both Chinese maps over all characters: the number of changed characters and a CRC-32 of the results */
+static void CheckChineseMap(DWORD Flag, UINT Changed, DWORD Checksum)
+{
+    DWORD Value = ~0u, Character;
+    UINT Different = 0, Failed = 0;
+
+    for (Character = 1; Character < 0x10000; Character++)
+    {
+        const WCHAR Source = (WCHAR)Character;
+        WCHAR Result = 0;
+        int Bit;
+
+        if (Character >= 0xd800 && Character < 0xe000)
+            continue;
+        if (LCMapStringEx(L"zh-CN", Flag, &Source, 1, &Result, 1, NULL, NULL, 0) != 1)
+            Failed++;
+        Different += Result != Source;
+        Value ^= Result;
+        for (Bit = 0; Bit < 16; Bit++)
+            Value = (Value >> 1) ^ (0xEDB88320 & (0 - (Value & 1)));
+    }
+    ok(!Failed, "0x%lx fails for %u characters\n", Flag, Failed);
+    ok(Different == Changed, "0x%lx changes %u characters, not %u\n", Flag, Different, Changed);
+    ok(Value == Checksum, "0x%lx has the checksum 0x%08lx\n", Flag, Value);
+}
+
 START_TEST(LCMapString)
 {
     TEST_LCMapStringW();
+    CheckChineseMap(LCMAP_TRADITIONAL_CHINESE, 2191, 0xfdfed435);
+    CheckChineseMap(LCMAP_SIMPLIFIED_CHINESE, 2619, 0x6ea9dc3e);
 }

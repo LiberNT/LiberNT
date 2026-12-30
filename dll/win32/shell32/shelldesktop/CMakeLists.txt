@@ -6,11 +6,12 @@ add_definitions(
 
 
 list(APPEND SOURCE
-    CChangeNotifyServer.cpp
+    notifyserver.cpp
     CDesktopBrowser.cpp
     CDirectoryWatcher.cpp
     CDirectoryList.cpp
-    dde.cpp)
+    dde.cpp
+    volumes.cpp)
 
 add_library(shelldesktop OBJECT ${SOURCE})
 target_link_libraries(shelldesktop PRIVATE atl_classes)

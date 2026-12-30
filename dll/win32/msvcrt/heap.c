@@ -41,6 +41,12 @@ WINE_DEFAULT_DEBUG_CHANNEL(msvcrt);
 
 #define SB_HEAP_ALIGN 16
 
+#if defined(__LIBERNT__) && defined(MSVCRT_ARCH_PROCESS_HEAP)
+#define MSVCRT_PRIVATE_HEAP 0
+#else
+#define MSVCRT_PRIVATE_HEAP (_MSVCR_VER <= 100)
+#endif
+
 static HANDLE heap, sb_heap;
 
 typedef int (CDECL *MSVCRT_new_handler_func)(size_t size);
@@ -580,6 +586,12 @@ void * CDECL _aligned_offset_malloc(size_t size, size_t alignment, size_t offset
     if (alignment < sizeof(void *))
         alignment = sizeof(void *);
 
+    if (size > (size_t)-1 - alignment - sizeof(void *))
+    {
+        *_errno() = ENOMEM;
+        return NULL;
+    }
+
     /* allocate enough space for void pointer and alignment */
     temp = malloc(size + alignment + sizeof(void *));
 
@@ -662,6 +674,12 @@ void * CDECL _aligned_offset_realloc(void *memblock, size_t size,
         return NULL;
     }
     old_size -= old_padding;
+
+    if (size > (size_t)-1 - alignment - sizeof(void *))
+    {
+        *_errno() = ENOMEM;
+        return NULL;
+    }
 
     /* Ensure data is preserved if padding block is shrinked */
     if (alignment + sizeof(void *) < old_padding)
@@ -802,7 +820,7 @@ int CDECL wmemcpy_s(wchar_t *dest, size_t numberOfElements,
 
 BOOL msvcrt_init_heap(void)
 {
-#if _MSVCR_VER <= 100
+#if MSVCRT_PRIVATE_HEAP
     heap = HeapCreate(0, 0, 0);
 #else
     heap = GetProcessHeap();
@@ -812,7 +830,7 @@ BOOL msvcrt_init_heap(void)
 
 void msvcrt_destroy_heap(void)
 {
-#if _MSVCR_VER <= 100
+#if MSVCRT_PRIVATE_HEAP
     HeapDestroy(heap);
 #endif
     if(sb_heap)

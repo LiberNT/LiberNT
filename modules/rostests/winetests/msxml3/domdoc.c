@@ -18350,7 +18350,7 @@ static void test_element_setNamedItem(void)
     free_bstrs();
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void test_loadXML_empty_parse_error(void)
 {
     IXMLDOMParseError *error;
@@ -18464,7 +18464,7 @@ START_TEST(domdoc)
 
     test_createProcessingInstruction();
     test_load_with_site();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     test_loadXML_empty_parse_error();
     test_implied_attribute_namespace_order();
 #endif

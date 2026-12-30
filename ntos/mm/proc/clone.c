@@ -8,6 +8,7 @@
  */
 
 #include <mm/include/mm.h>
+#include "../../kdbg/kdbbreak.h"
 
 typedef struct _MI_CLONE_WORK
 {
@@ -332,13 +333,14 @@ MiCloneAcquirePage(PMI_CLONE_PAGE Page, PULONG Frame)
 }
 
 static NTSTATUS
-MiCloneMakeResident(PMI_CLONE_PAGE Page)
+MiCloneMakeResident(PMI_CLONE_PAGE Page, PBOOLEAN InPage)
 {
     PMI_SYSTEM System = Page->System;
     NTSTATUS Status = STATUS_SUCCESS;
     ULONG Frame;
     MI_PTE Pte;
 
+    *InPage = FALSE;
     MI_MUTEX_ACQUIRE(&Page->Lock);
     if (MiCloneAcquirePage(Page, &Frame))
     {
@@ -373,6 +375,8 @@ MiCloneMakeResident(PMI_CLONE_PAGE Page)
             goto Done;
         }
         MI_ATOMIC_ADD64(&PageFile->PagesRead, 1);
+        MI_COUNT_EVENT(MmPageReadCount, 1);
+        MI_COUNT_EVENT(MmPageReadIoCount, 1);
     }
     if (MI_PROT_LEAF_CACHE(MiSoftProtection(Pte)) != 0)
     {
@@ -385,6 +389,7 @@ MiCloneMakeResident(PMI_CLONE_PAGE Page)
     }
     MiPfnInitializePage(&System->Pfn, Frame, (ULONG64)(ULONG_PTR)&Page->Proto, 0, Pte, MI_PFN_FLAG_PROTOTYPE);
     MiArchPteWrite(&Page->Proto, MiSoftMake(MiSoftResident, MiSoftProtection(Pte), Frame));
+    *InPage = (BOOLEAN)(MiSoftKind(Pte) == MiSoftPageFile);
     MiCloneDropShare(Page, Frame);
 Done:
     MI_MUTEX_RELEASE(&Page->Lock);
@@ -434,6 +439,7 @@ MiCloneFault(PMI_ADDRESS_SPACE Space, ULONG64 Va, ULONG Access, BOOLEAN ConsumeG
     PMI_SYSTEM System = Space->System;
     ULONG Attempts = 0;
     NTSTATUS Status;
+    BOOLEAN InPage;
 
     for (;;)
     {
@@ -475,10 +481,12 @@ MiCloneFault(PMI_ADDRESS_SPACE Space, ULONG64 Va, ULONG Access, BOOLEAN ConsumeG
             {
                 MiCloneReference(Page);
                 MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
-                Status = MiCloneMakeResident(Page);
+                Status = MiCloneMakeResident(Page, &InPage);
                 MiCloneDereference(Page);
                 if (!NT_SUCCESS(Status))
                     return Status;
+                if (InPage)
+                    MI_ATOMIC_ADD64(&Space->HardFaults, 1);
                 if (++Attempts == 64)
                     return STATUS_NO_MEMORY;
                 continue;
@@ -508,7 +516,7 @@ MiCloneFault(PMI_ADDRESS_SPACE Space, ULONG64 Va, ULONG Access, BOOLEAN ConsumeG
             }
             Source = MiPfnMapFrame(&System->Pfn, Frame);
             Target = MiPfnMapFrame(&System->Pfn, NewFrame);
-            RtlCopyMemory(Target, Source, PAGE_SIZE);
+            KdbCopyUserPage(Target, Source, Frame);
             MiPfnUnmapFrame(&System->Pfn, Target);
             MiPfnUnmapFrame(&System->Pfn, Source);
             if (MI_PROT_LEAF_CACHE(Protection) != 0)
@@ -529,6 +537,7 @@ MiCloneFault(PMI_ADDRESS_SPACE Space, ULONG64 Va, ULONG Access, BOOLEAN ConsumeG
             MiMakePageValid(Space, Va, Slot, TableFrame, NewFrame, Protection, TRUE);
             MI_ATOMIC_ADD64(&Space->PrivatePages, 1);
             MI_ATOMIC_ADD64(&Space->CopyOnWriteFaults, 1);
+            MI_COUNT_EVENT(MmCopyOnWriteCount, 1);
             MiCloneForget(Space, Va);
             MiCloneDereference(Page);
         }
@@ -779,7 +788,7 @@ MiClonePublishPage(PMI_ADDRESS_SPACE Source, PMI_ADDRESS_SPACE Target, PMI_CLONE
         PVOID From = MiPfnMapFrame(&Source->System->Pfn, Frame);
         PVOID To = MiPfnMapFrame(&Source->System->Pfn, Work->CopyFrame);
 
-        RtlCopyMemory(To, From, PAGE_SIZE);
+        KdbCopyUserPage(To, From, Frame);
         MiPfnUnmapFrame(&Source->System->Pfn, To);
         MiPfnUnmapFrame(&Source->System->Pfn, From);
         if (!Valid)
@@ -834,6 +843,8 @@ MiClonePublishPage(PMI_ADDRESS_SPACE Source, PMI_ADDRESS_SPACE Target, PMI_CLONE
         else
             MiArchPteWrite(&Page->Proto, MiSoftWithProtection(Pte, PrototypeProtection));
         MI_ATOMIC_ADD64(&Source->PrivatePages, -1);
+        if (Valid)
+            MI_ATOMIC_ADD64(&Source->ResidentPrivatePages, -1);
     }
     Work->Page = NULL;
 TargetReady:
@@ -915,7 +926,9 @@ MiCloneRollback(PMI_ADDRESS_SPACE Target)
         {
             MiAdjustSegmentCount(&Vad->Segment->MappedViews, -1);
             if (!Vad->CacheView)
-                MiAdjustSegmentCount(&Vad->Segment->TruncationViews, -1);
+                MiAdjustTruncationViews(Vad->Segment, -1);
+            if (MiViewWritesFile(Vad))
+                MiAdjustSegmentCount(&Vad->Segment->WritableViews, -1);
             if (Vad->WritableUser)
                 MiAdjustSegmentCount(&Vad->Segment->WritableUserViews, -1);
             MiSegmentDereference(Vad->Segment);
@@ -999,7 +1012,9 @@ MiCloneAddressSpace(PMI_ADDRESS_SPACE Source, PMI_ADDRESS_SPACE Target)
             MiSegmentReference(Vad->Segment);
             MiAdjustSegmentCount(&Vad->Segment->MappedViews, 1);
             if (!Vad->CacheView)
-                MiAdjustSegmentCount(&Vad->Segment->TruncationViews, 1);
+                MiAdjustTruncationViews(Vad->Segment, 1);
+            if (MiViewWritesFile(Vad))
+                MiAdjustSegmentCount(&Vad->Segment->WritableViews, 1);
             if (Vad->WritableUser)
                 MiAdjustSegmentCount(&Vad->Segment->WritableUserViews, 1);
         }

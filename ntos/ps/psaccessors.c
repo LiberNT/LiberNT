@@ -17,8 +17,13 @@
 #define PSP_FAULT_GHOST             0x4
 #define PSP_FAULT_PREFILTER         0x8
 
-/* The counters a process keeps of those reports do not go past this */
-#define PSP_FAULT_COUNT_MAX         7
+/* HangCount, GhostCount and PrefilterException share the byte between Protection and Flags3; the counts stop at their mask */
+#define PSP_FAULT_HANG_COUNT_ONE    0x01
+#define PSP_FAULT_HANG_COUNT_MASK   0x07
+#define PSP_FAULT_GHOST_COUNT_ONE   0x08
+#define PSP_FAULT_GHOST_COUNT_MASK  0x38
+#define PSP_FAULT_PREFILTER_BIT     0x40
+C_ASSERT(FIELD_OFFSET(EPROCESS, Flags3) == FIELD_OFFSET(EPROCESS, Protection) + sizeof(PS_PROTECTION) + 1);
 
 /* GLOBALS ********************************************************************/
 
@@ -422,23 +427,23 @@ PsSetProcessFaultInformation(
     _Inout_ PEPROCESS Process,
     _In_ PVOID FaultInformation)
 {
+    volatile CHAR *Faults = (volatile CHAR *)&Process->Protection + sizeof(Process->Protection);
     ULONG Flags = *(PULONG)FaultInformation;
+    CHAR Old, New;
 
-    if ((Flags & PSP_FAULT_CRASHED) != 0) Process->Crashed = TRUE;
+    if ((Flags & PSP_FAULT_CRASHED) != 0) PspSetProcessFlag3(Process, PSF3_CRASHED_BIT);
 
-    if ((Flags & PSP_FAULT_HANG) != 0 &&
-        Process->HangCount != PSP_FAULT_COUNT_MAX)
+    do
     {
-        Process->HangCount++;
-    }
-
-    if ((Flags & PSP_FAULT_GHOST) != 0 &&
-        Process->GhostCount != PSP_FAULT_COUNT_MAX)
-    {
-        Process->GhostCount++;
-    }
-
-    if ((Flags & PSP_FAULT_PREFILTER) != 0) Process->PrefilterException = TRUE;
+        Old = ReadNoFence8(Faults);
+        New = Old;
+        if ((Flags & PSP_FAULT_HANG) != 0 && (New & PSP_FAULT_HANG_COUNT_MASK) != PSP_FAULT_HANG_COUNT_MASK)
+            New += PSP_FAULT_HANG_COUNT_ONE;
+        if ((Flags & PSP_FAULT_GHOST) != 0 && (New & PSP_FAULT_GHOST_COUNT_MASK) != PSP_FAULT_GHOST_COUNT_MASK)
+            New += PSP_FAULT_GHOST_COUNT_ONE;
+        if ((Flags & PSP_FAULT_PREFILTER) != 0)
+            New |= PSP_FAULT_PREFILTER_BIT;
+    } while (_InterlockedCompareExchange8(Faults, New, Old) != Old);
 }
 
 /*
@@ -520,6 +525,29 @@ PsGetThreadTeb(
     _In_ PETHREAD Thread)
 {
     return Thread->Tcb.Teb;
+}
+
+BOOLEAN
+NTAPI
+PsSetCurrentThreadPrefetching(
+    _In_ BOOLEAN Prefetching)
+{
+    PETHREAD Thread = PsGetCurrentThread();
+    BOOLEAN Previous;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    Previous = (BOOLEAN)Thread->Prefetching;
+    Thread->Prefetching = (Prefetching != FALSE);
+    ASSERT(Thread->Prefetching == (Prefetching != FALSE));
+    return Previous;
+}
+
+BOOLEAN
+NTAPI
+PsIsCurrentThreadPrefetching(VOID)
+{
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    return (BOOLEAN)PsGetCurrentThread()->Prefetching;
 }
 
 PVOID
@@ -728,6 +756,94 @@ PsIsHostSilo(
     return (BOOLEAN)(Silo == NULL);
 }
 
+ULONG
+NTAPI
+PsGetSiloIdentifier(
+    _In_opt_ PESILO Silo)
+{
+    return (Silo != NULL) ? ((PEJOB)Silo)->JobId : 0;
+}
+
+ULONG
+NTAPI
+PsGetProcessActiveThreadCount(
+    _In_ PEPROCESS Process)
+{
+    return ReadULongAcquire(&Process->ActiveThreads);
+}
+
+SE_SIGNING_LEVEL
+NTAPI
+PsGetProcessSignatureLevel(
+    _In_ PEPROCESS Process,
+    _Out_opt_ PSE_SIGNING_LEVEL SectionSignatureLevel)
+{
+    if (SectionSignatureLevel != NULL)
+        *SectionSignatureLevel = Process->SectionSignatureLevel;
+
+    return Process->SignatureLevel;
+}
+
+BOOLEAN
+NTAPI
+PsIsComponentEnabled(
+    _In_ ULONG Component)
+{
+    return (BOOLEAN)((PsGetCurrentProcess()->DisabledComponentFlags & Component) == 0);
+}
+
+NTSTATUS
+NTAPI
+PsGetEffectiveContainerId(
+    _In_ CONTAINER_TYPE ContainerType,
+    _In_ PETHREAD Thread,
+    _Out_ PCONTAINER_ID_INFO ContainerIdInfo)
+{
+    PETHREAD Charged = Thread;
+    PEJOB Job;
+
+    if ((ULONG)ContainerType >= ContainerTypeMaximumList)
+        return STATUS_INVALID_PARAMETER_1;
+    if (Thread == NULL)
+        return STATUS_INVALID_PARAMETER_2;
+
+    RtlZeroMemory(ContainerIdInfo, sizeof(*ContainerIdInfo));
+
+    /* TODO: a thread working on behalf of another is read without holding that other thread */
+    if (Thread->WorkOnBehalfThread != NULL)
+    {
+        Charged = Thread->WorkOnBehalfThread;
+        ContainerIdInfo->Flags |= CONTAINER_INFO_FLAG_CHARGE_ONLY;
+    }
+
+    Job = ReadPointerAcquire((PVOID volatile *)&((PEPROCESS)Charged->Tcb.Process)->Job);
+    if (Job == NULL)
+        return STATUS_SUCCESS;
+
+    switch (ContainerType)
+    {
+        case ContainerTypeCpu:
+        case ContainerTypeImmediate:
+            break;
+
+        case ContainerTypeNetIo:
+            Job = Job->EffectiveNetIoRateLimitJob;
+            break;
+
+        case ContainerTypeHeap:
+            Job = Job->EffectiveHeapAttributionJob;
+            break;
+
+        default:
+            return STATUS_SUCCESS;
+    }
+
+    if (Job != NULL)
+        ContainerIdInfo->ContainerId = Job->ContainerId;
+
+    return STATUS_SUCCESS;
+}
+
 PESILO
 NTAPI
 PsGetCurrentServerSilo(VOID)
@@ -903,6 +1019,7 @@ static const PSP_MITIGATION_LAYOUT PspMitigationLayouts[PSP_EXTENDED_POLICY_COUN
     /* RestrictIndirectBranchPrediction, IsolateSecurityDomain, DisablePageCombine, SpeculativeStoreBypassDisable, RestrictCoreSharing */
     /* FIXME: the side-channel flags are recorded, but no barrier or page-combining rule acts on them */
     [PSP_SIDE_CHANNEL_ISOLATION_POLICY] = {5, 0x1F, {{PSP_MF1, 30}, {PSP_MF1, 31}, {PSP_MF2, 12}, {PSP_MF2, 13}, {PSP_MF3, 0}}},
+    [PSP_REDIRECTION_TRUST_POLICY] = {2, 0x3, {{PSP_ELSEWHERE, 0}, {PSP_ELSEWHERE, 1}}},
 };
 
 static
@@ -956,9 +1073,20 @@ PspQueryOtherMitigationFlags(
             Token = PsReferencePrimaryToken(Process);
             TokenFlags = SepQueryTokenFlags(Token);
             PsDereferencePrimaryToken(Token);
-            if (TokenFlags & (TOKEN_NO_CHILD_PROCESS | TOKEN_NO_CHILD_PROCESS_UNLESS_SECURE)) Flags |= 0x1;
             if (TokenFlags & TOKEN_AUDIT_NO_CHILD_PROCESS) Flags |= 0x2;
-            if (TokenFlags & TOKEN_NO_CHILD_PROCESS_UNLESS_SECURE) Flags |= 0x4;
+            if (TokenFlags & TOKEN_NO_CHILD_PROCESS)
+            {
+                Flags |= 0x1;
+                if (TokenFlags & TOKEN_NO_CHILD_PROCESS_UNLESS_SECURE) Flags |= 0x4;
+            }
+            break;
+
+        case PSP_REDIRECTION_TRUST_POLICY:
+            Token = PsReferencePrimaryToken(Process);
+            TokenFlags = SepQueryTokenFlags(Token);
+            PsDereferencePrimaryToken(Token);
+            if (TokenFlags & TOKEN_ENFORCE_REDIRECTION_TRUST) Flags |= 0x1;
+            if (TokenFlags & TOKEN_AUDIT_REDIRECTION_TRUST) Flags |= 0x2;
             break;
 
         default:
@@ -994,8 +1122,22 @@ PspStoreOtherMitigationFlags(
 
         case PSP_CHILD_PROCESS_POLICY:
             if (Flags & 0x1)
-                TokenFlags |= (Flags & 0x4) ? TOKEN_NO_CHILD_PROCESS_UNLESS_SECURE : TOKEN_NO_CHILD_PROCESS;
+            {
+                TokenFlags |= TOKEN_NO_CHILD_PROCESS;
+                if (Flags & 0x4) TokenFlags |= TOKEN_NO_CHILD_PROCESS_UNLESS_SECURE;
+            }
             if (Flags & 0x2) TokenFlags |= TOKEN_AUDIT_NO_CHILD_PROCESS;
+            if (TokenFlags == 0) break;
+
+            Token = PsReferencePrimaryToken(Process);
+            SepSetTokenFlags(Token, TokenFlags);
+            PsDereferencePrimaryToken(Token);
+            break;
+
+        case PSP_REDIRECTION_TRUST_POLICY:
+            /* TODO: refuse or audit mount points a non-administrator created while the token asks for redirection trust */
+            if (Flags & 0x1) TokenFlags |= TOKEN_ENFORCE_REDIRECTION_TRUST;
+            if (Flags & 0x2) TokenFlags |= TOKEN_AUDIT_REDIRECTION_TRUST;
             if (TokenFlags == 0) break;
 
             Token = PsReferencePrimaryToken(Process);
@@ -1078,6 +1220,7 @@ PspSetExtendedMitigationPolicy(
     PAGED_CODE();
 
     if (Policy >= PSP_EXTENDED_POLICY_COUNT) return STATUS_INVALID_PARAMETER;
+    if (Policy == PSP_DEP_POLICY) return STATUS_NOT_SUPPORTED;
 
     Layout = &PspMitigationLayouts[Policy];
     if (Layout->RuntimeFlags == 0 || (Flags & ~((1UL << Layout->FlagCount) - 1)) != 0)
@@ -1092,6 +1235,14 @@ PspSetExtendedMitigationPolicy(
     {
         PspUnlockMitigationPolicy();
         return STATUS_ACCESS_DENIED;
+    }
+
+    /* A process that already has win32k state can no longer have its win32k calls disallowed or audited */
+    if (Policy == PSP_SYSTEM_CALL_DISABLE_POLICY && ((Flags & ~Current) & 0x3) &&
+        ReadPointerAcquire((PVOID volatile *)&Process->Win32Process) != NULL)
+    {
+        PspUnlockMitigationPolicy();
+        return STATUS_TOO_LATE;
     }
 
     /* Core sharing cannot be restricted here, which a caller is told rather than given a policy that does nothing */
@@ -1314,7 +1465,8 @@ NTAPI
 PsWatchWorkingSet(
     _In_ PEPROCESS Process,
     _In_ PVOID FaultingPc,
-    _In_ PVOID FaultingVa)
+    _In_ PVOID FaultingVa,
+    _In_ BOOLEAN SoftFault)
 {
     PPSP_WS_WATCH Watch = (PPSP_WS_WATCH)Process->WorkingSetWatch;
     KIRQL OldIrql;
@@ -1332,7 +1484,7 @@ PsWatchWorkingSet(
     if (Watch->Count < PSP_WS_WATCH_RECORDS)
     {
         Watch->Records[Watch->Count].FaultingPc = FaultingPc;
-        Watch->Records[Watch->Count].FaultingVa = FaultingVa;
+        Watch->Records[Watch->Count].FaultingVa = (PVOID)(((ULONG_PTR)FaultingVa & ~(ULONG_PTR)1) | (SoftFault != FALSE));
         Watch->Records[Watch->Count].FaultingThreadId = PsGetCurrentThreadId();
         Watch->Count++;
     }
@@ -1467,7 +1619,7 @@ PspSetWorkingSetWatch(
                                            NULL);
         if (Watch == NULL) return STATUS_UNSUCCESSFUL;
 
-        Process->WriteWatch = FALSE;
+        PspClearProcessFlag(Process, PSF_WRITE_WATCH_BIT);
         ExFreePoolWithTag(Watch, TAG_PS_WS_WATCH);
         return STATUS_SUCCESS;
     }
@@ -1487,6 +1639,35 @@ PspSetWorkingSetWatch(
         return STATUS_PORT_ALREADY_SET;
     }
 
-    Process->WriteWatch = TRUE;
+    PspSetProcessFlag(Process, PSF_WRITE_WATCH_BIT);
     return STATUS_SUCCESS;
+}
+
+LONGLONG
+NTAPI
+PsGetThreadCreateTime(
+    _In_ PETHREAD Thread)
+{
+    ASSERT(Thread != NULL);
+    return Thread->CreateTime.QuadPart;
+}
+
+NTSTATUS
+NTAPI
+PsGetThreadExitStatus(
+    _In_ PETHREAD Thread)
+{
+    ASSERT(Thread != NULL);
+    return Thread->ExitStatus;
+}
+
+ULONG64
+NTAPI
+PsQueryTotalCycleTimeProcess(
+    _Inout_ PEPROCESS Process,
+    _Out_ PULONG64 CycleTimeStamp)
+{
+    ASSERT(Process != NULL);
+    ASSERT(CycleTimeStamp != NULL);
+    return KeQueryTotalCycleTimeProcess(&Process->Pcb, CycleTimeStamp);
 }

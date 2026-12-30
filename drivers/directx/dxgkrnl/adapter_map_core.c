@@ -12,7 +12,8 @@ DxgkAdapterMapRangeAssigned(
     _In_opt_ PCM_RESOURCE_LIST TranslatedResources,
     _In_ PHYSICAL_ADDRESS TranslatedAddress,
     _In_ ULONG Length,
-    _In_ BOOLEAN InIoSpace)
+    _In_ BOOLEAN InIoSpace,
+    _In_ BOOLEAN RequireAssigned)
 {
     PCM_FULL_RESOURCE_DESCRIPTOR FullDescriptor;
     ULONGLONG RequestStart;
@@ -26,6 +27,9 @@ DxgkAdapterMapRangeAssigned(
     if (RequestStart > MAXULONGLONG - Length)
         return FALSE;
     RequestEnd = RequestStart + Length;
+
+    if (!RequireAssigned)
+        return TRUE;
 
     FullDescriptor = &TranslatedResources->List[0];
     for (FullIndex = 0; FullIndex < TranslatedResources->Count; ++FullIndex)
@@ -118,13 +122,39 @@ DxgkAdapterHasMemoryResources(
     return FALSE;
 }
 
+DXGK_POST_LOCATION
+DxgkAdapterPostLocation(
+    _In_ BOOLEAN FirmwareKnown,
+    _In_ ULONG FirmwareSegment,
+    _In_ ULONG FirmwareBus,
+    _In_ ULONG FirmwareAddress,
+    _In_ BOOLEAN AdapterKnown,
+    _In_ ULONG AdapterBus,
+    _In_ ULONG AdapterAddress)
+{
+    if (!FirmwareKnown || !AdapterKnown || FirmwareSegment != 0)
+        return DxgkPostLocationUnknown;
+
+    ASSERT(FirmwareBus <= 0xFF && (FirmwareAddress >> 16) <= 31 && (FirmwareAddress & 0xFFFF) <= 7);
+    return (FirmwareBus == AdapterBus && FirmwareAddress == AdapterAddress) ? DxgkPostLocationMatch :
+                                                                             DxgkPostLocationMismatch;
+}
+
 BOOLEAN
 DxgkAdapterIsPostDevice(
     _In_opt_ PCM_RESOURCE_LIST TranslatedResources,
     _In_ PHYSICAL_ADDRESS FrameBufferBase,
     _In_ ULONGLONG FrameBufferLength,
-    _In_ BOOLEAN AcpiEnumerated)
+    _In_ BOOLEAN AcpiEnumerated,
+    _In_ DXGK_POST_LOCATION Location)
 {
+    ASSERT(Location == DxgkPostLocationUnknown ||
+           Location == DxgkPostLocationMatch ||
+           Location == DxgkPostLocationMismatch);
+
+    if (Location != DxgkPostLocationUnknown)
+        return Location == DxgkPostLocationMatch;
+
     /* Root-enumerated adapters have no BAR to match and keep inheriting the boot framebuffer. */
     if (!DxgkAdapterHasMemoryResources(TranslatedResources) ||
         FrameBufferLength == 0 ||
@@ -133,7 +163,7 @@ DxgkAdapterIsPostDevice(
         return TRUE;
     }
 
-    if (DxgkAdapterMapRangeAssigned(TranslatedResources, FrameBufferBase, (ULONG)FrameBufferLength, FALSE))
+    if (DxgkAdapterMapRangeAssigned(TranslatedResources, FrameBufferBase, (ULONG)FrameBufferLength, FALSE, TRUE))
         return TRUE;
 
     return AcpiEnumerated;

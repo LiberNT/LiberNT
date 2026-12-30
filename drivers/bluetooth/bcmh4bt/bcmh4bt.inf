@@ -15,7 +15,7 @@ DriverVer=11/29/2026,1.0.0.0
 DefaultDestDir=12
 
 [Manufacturer]
-%ManufacturerName%=BroadcomMfg,NTx86,NTamd64,NTarm64,NTRISCV64
+%ManufacturerName%=BroadcomMfg,NTx86,NTamd64,NTarm,NTarm64,NTRISCV64
 
 [BroadcomMfg.NTx86]
 %BCMH4BT.DeviceDesc%=BCMH4BT_Inst,ACPI\BCM2EA6
@@ -23,8 +23,13 @@ DefaultDestDir=12
 [BroadcomMfg.NTamd64]
 %BCMH4BT.DeviceDesc%=BCMH4BT_Inst,ACPI\BCM2EA6
 
+[BroadcomMfg.NTarm]
+%BCMH4BT.DeviceDesc%=BCMH4BT_Inst,ACPI\BCM2EA6
+%BCMH4BT.DeviceDesc%=BCMH4BT_Inst,FDT\brcm_bcm43438-bt
+
 [BroadcomMfg.NTarm64]
 %BCMH4BT.DeviceDesc%=BCMH4BT_Inst,ACPI\BCM2EA6
+%BCMH4BT.DeviceDesc%=BCMH4BT_Inst,FDT\brcm_bcm43438-bt
 
 [BroadcomMfg.NTRISCV64]
 %BCMH4BT.DeviceDesc%=BCMH4BT_Inst,ACPI\BCM2EA6

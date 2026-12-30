@@ -164,8 +164,9 @@ ULONG
 CdbGetLogicalBlockAddress6(
     _In_ PCDB Cdb)
 {
-    /* Bytes 2:3 */
-    return (Cdb->CDB6READWRITE.LogicalBlockMsb0 << 8) |
+    /* Byte 1 bits 0-4 and bytes 2:3 */
+    return (Cdb->CDB6READWRITE.LogicalBlockMsb1 << 16) |
+           (Cdb->CDB6READWRITE.LogicalBlockMsb0 << 8) |
            (Cdb->CDB6READWRITE.LogicalBlockLsb << 0);
 }
 

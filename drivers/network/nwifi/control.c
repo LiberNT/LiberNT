@@ -938,7 +938,7 @@ NwifiCreateControlDevice(VOID)
     }
 
     gNwifi.ControlDeviceObject = DeviceObject;
-    DPRINT1("NWIFI: control device \\Device\\Nwifi created\n");
+    DPRINT("NWIFI: control device \\Device\\Nwifi created\n");
     return NDIS_STATUS_SUCCESS;
 }
 

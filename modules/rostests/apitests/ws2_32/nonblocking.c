@@ -23,7 +23,7 @@ START_TEST(nonblocking)
     int addrsize;
     SOCKET sockaccept = INVALID_SOCKET;
     ULONG ulValue = 1;
-    DWORD dwFlags = 0, dwLen, dwAddrLen;
+    DWORD dwFlags = 0, dwLen, dwAddrLen, dwWaited;
     fd_set readfds, writefds, exceptfds;
     struct timeval tval = { 0 };
     char address[100];
@@ -75,15 +75,23 @@ START_TEST(nonblocking)
     nConRes = connect(ClientSocket, (struct sockaddr*)&server_addr_in, sizeof(server_addr_in));
     ok(nConRes == SOCKET_ERROR, "ERROR: client connect() result is not SOCKET_ERROR\n");
     ok(WSAGetLastError() == WSAEWOULDBLOCK, "ERROR: client connect() last error is not WSAEWOULDBLOCK\n");
-    FD_ZERO(&readfds);
-    FD_ZERO(&writefds);
-    FD_ZERO(&exceptfds);
-    FD_SET(ServerSocket, &readfds);
-
-    while (dwFlags != EXIT_FLAGS)
+    tval.tv_usec = 100 * 1000;
+    for (dwWaited = 0; dwFlags != EXIT_FLAGS && dwWaited < WAIT_TIMEOUT_; dwWaited += 100)
     {
+        FD_ZERO(&readfds);
+        FD_ZERO(&writefds);
+        FD_ZERO(&exceptfds);
+        if (!(dwFlags & FD_ACCEPT))
+            FD_SET(ServerSocket, &readfds);
+        if (!(dwFlags & FD_CONNECT))
+            FD_SET(ClientSocket, &writefds);
+        err = select(0, &readfds, &writefds, &exceptfds, &tval);
+        ok(err != SOCKET_ERROR, "ERROR: select failed, error %d\n", WSAGetLastError());
+        if (err == SOCKET_ERROR)
+            break;
+
         addrsize = sizeof(addr_con_loc);
-        err = getsockname(ClientSocket, (struct sockaddr*)&addr_con_loc, &addrsize);
+        err = FD_ISSET(ClientSocket, &writefds) ? getsockname(ClientSocket, (struct sockaddr*)&addr_con_loc, &addrsize) : SOCKET_ERROR;
         if (err == 0)
         {// client connected
             dwLen = sizeof(addr_con_loc);
@@ -105,8 +113,7 @@ START_TEST(nonblocking)
             }
         }
 
-        err = select(1, &readfds, &writefds, &exceptfds, &tval);
-        if (err == 1 && FD_ISSET(ServerSocket, &readfds))
+        if (FD_ISSET(ServerSocket, &readfds))
         {// connection ready to be accepted
             trace("Event FD_ACCEPT...\n");
             addrsize = sizeof(addr_remote);
@@ -122,6 +129,7 @@ START_TEST(nonblocking)
             ok(err == dwAddrLen, "ERROR: error sending data on accepted socket, error %d\n", WSAGetLastError());
         }
     }
+    ok(dwFlags == EXIT_FLAGS, "ERROR: events 0x%lx after %lu ms\n", dwFlags, dwWaited);
 
     closesocket(sockaccept);
     closesocket(ServerSocket);

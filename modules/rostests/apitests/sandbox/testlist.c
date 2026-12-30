@@ -14,6 +14,7 @@ extern void func_Mitigations(void);
 extern void func_PrivateNamespace(void);
 extern void func_RestrictedToken(void);
 extern void func_SecurityApi(void);
+extern void func_StartupImageLoad(void);
 extern void func_Uipi(void);
 
 const struct test winetest_testlist[] =
@@ -31,6 +32,7 @@ const struct test winetest_testlist[] =
     { "PrivateNamespace", func_PrivateNamespace },
     { "RestrictedToken", func_RestrictedToken },
     { "SecurityApi",     func_SecurityApi },
+    { "StartupImageLoad", func_StartupImageLoad },
     { "Uipi",            func_Uipi },
     { 0, 0 }
 };

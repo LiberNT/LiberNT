@@ -40,6 +40,7 @@ extern "C"
 
 LONG NTAPI NtDCompositionCreateConnection(BOOL ConnectionFlag, HANDLE EventHandle, HANDLE *Identifier);
 LONG NTAPI NtDCompositionDestroyConnection(HANDLE Identifier);
+NTSTATUS NTAPI NtCreateCompositionSurfaceHandle(POBJECT_ATTRIBUTES ObjectAttributes, ACCESS_MASK DesiredAccess, PHANDLE Handle);
 LONG NTAPI NtDCompositionCreateChannel(UINT *Identifier, UINT *SectionSize, PVOID *SectionBase);
 LONG NTAPI NtDCompositionProcessChannelBatchBuffer(UINT Identifier, UINT ByteCount, UINT *CommandCount, BOOLEAN *State);
 LONG NTAPI NtDCompositionCommitChannel(UINT Identifier, UINT *CommitId, BOOLEAN *State, ULONG Flags,

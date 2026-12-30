@@ -30,6 +30,8 @@ typedef struct _PCI_DEVICE
     PCI_SLOT_NUMBER SlotNumber;
     // PCI configuration data
     PCI_COMMON_CONFIG PciConfig;
+    // Command register as the bus driver first found it
+    USHORT EnumeratedCommand;
     // Enable memory space
     BOOLEAN EnableMemorySpace;
     // Enable I/O space
@@ -60,6 +62,8 @@ typedef struct _PCI_DEVICE
     ULONG MsixPbaOffset;
     // Power Management capability offset (0 if none)
     UCHAR PmCapability;
+    // Interrupt time (100 ns units) of the last low-power PMCSR write
+    ULONGLONG LowPowerWriteTime;
     // Whether this device has an interrupt connected
     BOOLEAN InterruptConnected;
     // Whether MSI has been allocated/enabled for this device
@@ -138,6 +142,7 @@ typedef struct _PDO_DEVICE_EXTENSION
     LONG WaitWakeState;
     // Spinlock protecting WaitWakeIrp and WaitWakeState
     KSPIN_LOCK WaitWakeSpinLock;
+    SYSTEM_POWER_STATE WaitWakeSystemState;
     PIRP AcpiWakeIrp;
     PIO_WORKITEM AcpiWakeWorkItem;
     BOOLEAN AcpiWakeActive;
@@ -511,6 +516,10 @@ PciDuplicateUnicodeString(
 
 /* pdo.c */
 
+VOID
+PdoDeleteForParentRemoval(
+    _In_ PPCI_DEVICE Device);
+
 NTSTATUS
 PdoPnpControl(
     PDEVICE_OBJECT DeviceObject,
@@ -533,6 +542,12 @@ PciSetPowerLevel(
 DEVICE_POWER_STATE
 PciGetPowerLevel(
     _In_ PPCI_DEVICE Device);
+
+NTSTATUS
+PciPdoEnsureD0ForStart(
+    _In_ PPCI_DEVICE Device,
+    _In_ DEVICE_POWER_STATE TrackedPowerState,
+    _Out_ PBOOLEAN Woke);
 
 VOID
 PciSaveDeviceConfig(

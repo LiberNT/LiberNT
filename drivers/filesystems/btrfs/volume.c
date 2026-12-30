@@ -82,7 +82,7 @@ BtrfsFindDefaultRoot(
 
     if (Vcb->Super.IncompatFlags & BTRFS_INCOMPAT_DEFAULT_SUBVOL)
     {
-        Status = BtrfsLookupName(Vcb, &Vcb->RootTree, Vcb->Super.RootDirObjectId, &DefaultName, FALSE, &Location, &Type);
+        Status = BtrfsLookupName(Vcb, &Vcb->RootTree, Vcb->Super.RootDirObjectId, &DefaultName, FALSE, &Location, &Type, NULL);
         if (NT_SUCCESS(Status) && Location.Type == BTRFS_ROOT_ITEM_KEY) Id = Location.ObjectId;
         else if (Status != STATUS_OBJECT_NAME_NOT_FOUND && !NT_SUCCESS(Status)) return Status;
     }
@@ -308,7 +308,7 @@ BtrfsVerifyVolume(
 
     if (NT_SUCCESS(Status))
     {
-        Vpb->RealDevice->Flags &= ~DO_VERIFY_VOLUME;
+        InterlockedAnd((PLONG)&Vpb->RealDevice->Flags, ~DO_VERIFY_VOLUME);
         return STATUS_SUCCESS;
     }
 

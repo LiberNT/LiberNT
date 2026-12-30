@@ -11,7 +11,7 @@
 #define OSL_IDENTIFIER_CHARS    128
 #define OSL_AFFINITY_ALL        0xFFFFFFFF
 #define OSL_FRAMEBUFFER_VERSION 1
-#define OSL_FRAMEBUFFER_REVISION 5
+#define OSL_FRAMEBUFFER_REVISION 6
 
 static PCONFIGURATION_COMPONENT_DATA OslComponents[OSL_MAX_COMPONENTS];
 static ULONG OslComponentCount;
@@ -225,7 +225,7 @@ VOID
 OslAddAcpi(
     _In_ PCONFIGURATION_COMPONENT_DATA System)
 {
-    PRSDP Rsdp = FwGetAcpiRootPointer();
+    PRSDP Rsdp = OslArchPlaceAcpiTables(FwGetAcpiRootPointer());
     PCM_PARTIAL_RESOURCE_LIST List;
     PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor;
     PACPI_BIOS_MULTI_NODE Node;

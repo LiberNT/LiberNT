@@ -45,9 +45,13 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetFileInformationByHandle( HANDLE file, FILE_INFO
         break;
     case FileRenameInfo:
     case FileRenameInfoEx:
-        if (((FILE_RENAME_INFORMATION *)info)->RootDirectory ||
-            (size >= FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName) + sizeof(WCHAR) &&
-             ((FILE_RENAME_INFORMATION *)info)->FileName[0] == L':'))
+        if (((FILE_RENAME_INFORMATION *)info)->RootDirectory)
+        {
+            SetLastError( ERROR_INVALID_PARAMETER );
+            return FALSE;
+        }
+        if (size >= FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName) + sizeof(WCHAR) &&
+            ((FILE_RENAME_INFORMATION *)info)->FileName[0] == L':')
         {
             status = NtSetInformationFile( file, &io, info, size,
                     class == FileRenameInfo ? FileRenameInformation : FileRenameInformationEx );
@@ -97,7 +101,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetFileInformationByHandle( HANDLE file, FILE_INFO
         SetLastError( ERROR_INVALID_PARAMETER );
         return FALSE;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!NT_SUCCESS(status))
     {
         SetLastError( RtlNtStatusToDosError( status ));

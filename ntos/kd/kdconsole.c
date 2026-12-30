@@ -292,6 +292,8 @@ KdpUpdateTerminalSize(
 {
     ULONG Rows = 0;
     ULONG Columns = 0;
+    BOOLEAN Answered = KdpTerminalAnswered;
+    BOOLEAN Reported;
 
     TermSize->cx = KdTermSize.cx;
     TermSize->cy = KdTermSize.cy;
@@ -316,8 +318,12 @@ KdpUpdateTerminalSize(
 
     /* Save where the cursor is, go looking for the corner, and come back */
     KdbpSendCommandSerial("\x1b[s\x1b[999;999H\x1b[6n");
+    Reported = KdpReadCursorReport(&Rows, &Columns);
 
-    if (!KdpReadCursorReport(&Rows, &Columns))
+    /* A terminal program answers this by itself: nobody has typed, and no host is known to be there */
+    KdpTerminalAnswered = Answered;
+
+    if (!Reported)
     {
         /* A terminal that does not answer is not asked again */
         KdTermReportsSize = FALSE;
@@ -372,7 +378,7 @@ KdpInitTerminal(VOID)
 BOOLEAN
 KdpTerminalPollBreakIn(VOID)
 {
-    CHAR Char;
+    UCHAR Byte;
 
     /* The network terminal keeps its own count of what the host sent */
     if (KdpDebugMode.Net && KdpNetPollBreakIn())
@@ -385,15 +391,20 @@ KdpTerminalPollBreakIn(VOID)
     if (!KdTermSerial && !KdpDebugMode.Net)
         return FALSE;
 
-    Char = KdbpTryGetCharSerial(1);
-
-    if (Char == (CHAR)-1)
+    /* Only a stopped system reads the network terminal, which tells the host so */
+    if (!KdpDebugMode.Serial || !KdPortGetByteEx(&SerialPortInfo, &Byte))
         return FALSE;
 
     KdpTerminalAnswered = TRUE;
 
     /* Ctrl-C, and nothing else: a terminal is also where people type */
-    return (Char == 0x03);
+    return (Byte == 0x03);
+}
+
+BOOLEAN
+KdpTerminalHasAnswered(VOID)
+{
+    return KdpTerminalAnswered;
 }
 
 /* EOF */

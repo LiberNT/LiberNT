@@ -33,6 +33,7 @@ typedef struct _NegoHelper {
     BYTE *challenge_msg;
     ULONG challenge_len;
     BYTE server_challenge[8];
+    BYTE channel_bindings[16];
     HANDLE token;
     BYTE *session_key;
     ULONG neg_flags;

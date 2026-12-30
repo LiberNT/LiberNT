@@ -249,9 +249,7 @@ KiTrapReturn:
     ldr     x16, [x16, #ThTeb]
     str     x16, [x18, #TfX18]
 .Lrestore_frame_x18:
-    ldp     x16, x17, [x18, #TfX16]
-    ldr     x18, [x18, #TfX18]
-    b       .Lx18_restored
+    b       KiArm64ReturnToUserFrameX18
 .Lrestore_kernel_x18:
     ldp     x16, x17, [x18, #TfX16]
     mrs     x18, tpidr_el1

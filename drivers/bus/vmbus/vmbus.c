@@ -453,6 +453,8 @@ VmbusConnect(
 
         Status = VmbusSendControl(Bus, &Contact, sizeof(Contact), VMBUS_MSGTYPE_VERSION_RESPONSE, 0,
                                   &Response, sizeof(Response));
+        if (Status == STATUS_CONNECTION_INVALID && Bus->MessageConnectionId == VMBUS_MESSAGE_CONNECTION_ID_4)
+            continue;
         if (!NT_SUCCESS(Status))
             return Status;
 

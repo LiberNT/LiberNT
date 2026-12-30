@@ -17,7 +17,7 @@ static VOID WriteReport(PCWSTR name, HDESK desktop, DWORD desktopError)
     DEVMODEW mode = { 0 };
     HDC screen;
     DWORD session = 0, written, index;
-    int devices = 0, remote = 0, length;
+    int devices = 0, remote = 0, disconnected = 0, length;
     HANDLE file;
 
     screen = GetDC(NULL);
@@ -25,16 +25,17 @@ static VOID WriteReport(PCWSTR name, HDESK desktop, DWORD desktopError)
     {
         devices++;
         if (wcsstr(device.DeviceString, L"Remote Display")) remote++;
+        if (wcsstr(device.DeviceString, L"Disconnected Display")) disconnected++;
         device.cb = sizeof(device);
     }
     mode.dmSize = sizeof(mode);
     if (!EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &mode)) mode.dmPelsWidth = mode.dmPelsHeight = 0;
     ProcessIdToSessionId(GetCurrentProcessId(), &session);
     length = _snwprintf(text, ARRAYSIZE(text),
-                        L"session %lu console %lu devices %d remote %d screen %dx%d mode %lux%lu desktop %d error %lu",
+                        L"session %lu console %lu devices %d remote %d screen %dx%d mode %lux%lu desktop %d error %lu disconnected %d",
                         session, WTSGetActiveConsoleSessionId(), devices, remote,
                         GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN),
-                        mode.dmPelsWidth, mode.dmPelsHeight, desktop != NULL, desktopError);
+                        mode.dmPelsWidth, mode.dmPelsHeight, desktop != NULL, desktopError, disconnected);
     if (screen) ReleaseDC(NULL, screen);
     GetWindowsDirectoryW(path, MAX_PATH);
     lstrcatW(path, name);

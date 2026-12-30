@@ -45,7 +45,13 @@ int __use_fma3_lib = 0;
 
 int __cdecl _set_FMA3_enable(int flag)
 {
-    if (__fma3_is_available) __use_fma3_lib = flag;
+    if (__fma3_is_available)
+        __use_fma3_lib = flag != 0;
+    return __use_fma3_lib;
+}
+
+int __cdecl _get_FMA3_enable(void)
+{
     return __use_fma3_lib;
 }
 
@@ -57,13 +63,32 @@ _CRTALLOC(".CRT$XIC") static __attribute__((used)) _PIFV init_fma3 = __fma3_lib_
 _CRTALLOC(".CRT$XIC") static _PIFV init_fma3 = __fma3_lib_init;
 #endif
 
+#define CPUID_1_ECX_FMA         (1 << 12)
+#define CPUID_1_ECX_OSXSAVE     (1 << 27)
+#define CPUID_1_ECX_AVX         (1 << 28)
+#define CPUID_1_ECX_FMA3_USABLE (CPUID_1_ECX_FMA | CPUID_1_ECX_OSXSAVE | CPUID_1_ECX_AVX)
+#define XCR0_SSE_AVX_STATE      0x6
+
+static unsigned __int64 fma3_read_xcr0(void)
+{
+#if defined(__GNUC__)
+    unsigned int Low, High;
+
+    __asm__ __volatile__("xgetbv" : "=a"(Low), "=d"(High) : "c"(0));
+    return ((unsigned __int64)High << 32) | Low;
+#else
+    return _xgetbv(0);
+#endif
+}
+
 int __fma3_lib_init(void)
 {
     int CPUID[4]; // CPUID[2] is ECX;
 
     __fma3_is_available = 0;
     __cpuid(CPUID, 1);
-    if (CPUID[2] & (1 << 12)) {
+    if ((CPUID[2] & CPUID_1_ECX_FMA3_USABLE) == CPUID_1_ECX_FMA3_USABLE &&
+        (fma3_read_xcr0() & XCR0_SSE_AVX_STATE) == XCR0_SSE_AVX_STATE) {
         __fma3_is_available = 1;
     }
 

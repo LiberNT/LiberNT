@@ -361,8 +361,8 @@ NwifiInstallPairwiseKey(
     RtlSecureZeroMemory(ByteArray, TotalSize);
     NwifiFree(ByteArray);
     RtlSecureZeroMemory(EncodedKey, sizeof(EncodedKey));
-    DPRINT1("NWIFI: install pairwise key (cipher %u len %u) -> 0x%08X\n",
-            Algorithm, KeyLength, Status);
+    if (Status != NDIS_STATUS_SUCCESS)
+        DPRINT1("NWIFI: install pairwise key (cipher %u len %u) failed 0x%08X\n", Algorithm, KeyLength, Status);
     return Status;
 }
 
@@ -430,8 +430,8 @@ NwifiInstallGroupKey(
                                         sizeof(DefaultKeyId),
                                         NULL);
     }
-    DPRINT1("NWIFI: install group key id %u (cipher %u len %u) -> 0x%08X\n",
-            KeyId, Algorithm, KeyLength, Status);
+    if (Status != NDIS_STATUS_SUCCESS)
+        DPRINT1("NWIFI: install group key id %u (cipher %u len %u) failed 0x%08X\n", KeyId, Algorithm, KeyLength, Status);
     return Status;
 }
 
@@ -535,7 +535,7 @@ NwifiSupplicantSetPassphrase(
     {
         NwifiFree(Candidate);
     }
-    DPRINT1("NWIFI: supplicant passphrase seeded (%u bytes)\n", Length);
+    DPRINT("NWIFI: supplicant passphrase seeded (%u bytes)\n", Length);
     return NDIS_STATUS_SUCCESS;
 }
 
@@ -687,7 +687,7 @@ NwifiSupplicantStart(
     RtlSecureZeroMemory(&NewCtx, sizeof(NewCtx));
     RtlSecureZeroMemory(RandomPool, sizeof(RandomPool));
     RtlSecureZeroMemory(Credential, sizeof(Credential));
-    DPRINT1("NWIFI: supplicant started for SSID len %u\n", Ssid.uSSIDLength);
+    DPRINT("NWIFI: supplicant started for SSID len %u\n", Ssid.uSSIDLength);
     return NDIS_STATUS_SUCCESS;
 
 StartFailed:
@@ -1564,7 +1564,7 @@ NwifiSupplicantRxEapol(
         ReplyUnencrypted = FALSE;
     NdisReleaseSpinLock(&Msm->Lock);
 
-    DPRINT1("NWIFI: sup eapol in %lu out %lu state %d err %d\n",
+    DPRINT("NWIFI: sup eapol in %lu out %lu state %d err %d\n",
             Length, (ULONG)OutLen, NewState, Error);
     if (QueueRefill)
         NwifiSupplicantQueueRefill(Msm);

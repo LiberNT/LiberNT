@@ -508,6 +508,9 @@ NtGdiSelectBitmap(
         SURFACE_ShareUnlockSurface(psurfOld);
     }
 
+    if (pdc->pdcattr->dwLayout & LAYOUT_RTL)
+        IntMirrorWindowOrg(pdc);
+
     /* Mark the DC brushes and the RAO region invalid */
     pdc->pdcattr->ulDirty_ |= DIRTY_FILL | DIRTY_LINE;
     pdc->fs |= DC_DIRTY_RAO;
@@ -567,16 +570,19 @@ NtGdiSelectClipPath(
     if (!RgnPath)
     {
         EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        PATH_UnlockPath(pPath);
         DC_UnlockDc(pdc);
         return FALSE;
     }
 
     pNewPath = PATH_FlattenPath(pPath);
+    if (pNewPath)
+    {
+        success = PATH_PathToRegion(pNewPath, pdcattr->jFillMode, RgnPath);
 
-    success = PATH_PathToRegion(pNewPath, pdcattr->jFillMode, RgnPath);
-
-    PATH_UnlockPath(pNewPath);
-    PATH_Delete(pNewPath->BaseObject.hHmgr);
+        PATH_UnlockPath(pNewPath);
+        PATH_Delete(pNewPath->BaseObject.hHmgr);
+    }
 
     if (success) success = IntGdiExtSelectClipRgn(pdc, RgnPath, Mode) != ERROR;
 

@@ -121,15 +121,20 @@ static BOOL BezierCheck( int level, POINT *Points)
 static void GDI_InternalBezier( POINT *Points, POINT **PtsOut, INT *dwOut,
 				INT *nPtsOut, INT level )
 {
+    if (*PtsOut == NULL)
+        return;
+
     if(*nPtsOut == *dwOut) {
-        *dwOut *= 2;
-        *PtsOut = ExAllocatePoolWithTag(PagedPool, *dwOut * sizeof(POINT), TAG_BEZIER);
-        if (*PtsOut == NULL)
-        {
-            /// \todo FIXME!
-            NT_ASSERT(FALSE);
+        POINT *NewPts;
+
+        NewPts = ExAllocatePoolWithTag(PagedPool, *dwOut * 2 * sizeof(POINT), TAG_BEZIER);
+        if (NewPts)
+            RtlCopyMemory(NewPts, *PtsOut, *nPtsOut * sizeof(POINT));
+        ExFreePoolWithTag(*PtsOut, TAG_BEZIER);
+        *PtsOut = NewPts;
+        if (NewPts == NULL)
             return;
-        }
+        *dwOut *= 2;
     }
 
     if(!level || BezierCheck(level, Points)) {

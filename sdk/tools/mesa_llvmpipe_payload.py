@@ -14,18 +14,18 @@ import zipfile
 CACHE_KEYS = (
     "CMAKE_TOOLCHAIN_FILE",
     "CMAKE_MAKE_PROGRAM",
-    "REACTOS_CLANG_LLVM_MINGW_ROOT",
+    "LIBERNT_CLANG_LLVM_MINGW_ROOT",
     "MESA_LIBERNT_SDK",
     "Python3_EXECUTABLE",
     "BISON_EXECUTABLE",
     "FLEX_EXECUTABLE",
-    "REACTOS_SDK_ARCH",
-    "REACTOS_SDK_TRIPLE",
-    "REACTOS_SDK_ARCH_FLAGS",
-    "REACTOS_SDK_SOURCE_DIR",
-    "REACTOS_SDK_BUILD_DIR",
-    "REACTOS_SDK_LIBDIR",
-    "REACTOS_SDK_CXX_RUNTIME",
+    "LIBERNT_SDK_ARCH",
+    "LIBERNT_SDK_TRIPLE",
+    "LIBERNT_SDK_ARCH_FLAGS",
+    "LIBERNT_SDK_SOURCE_DIR",
+    "LIBERNT_SDK_BUILD_DIR",
+    "LIBERNT_SDK_LIBDIR",
+    "LIBERNT_SDK_CXX_RUNTIME",
     "MESA_LIBERNT_SOURCE_DIR",
     "MESA_LIBERNT_BUILD_DIR",
     "MESA_ARCH",
@@ -38,6 +38,8 @@ WGL_NAME = "mesa_llvmpipe"
 WGL_TARGET = "src/gallium/targets/wgl/%s.dll" % WGL_NAME
 LVP_DLL = "src/gallium/targets/lavapipe/vulkan_lvp.dll"
 LVP_MANIFEST = "src/gallium/targets/lavapipe/lvp_icd.json"
+SOFTGPU_D3D_DLL = "src/gallium/targets/d3d10umd/softgpud3d.dll"
+SOFTGPU_D3D12_DLL = "src/gallium/targets/d3d12umd/softgpud3d12.dll"
 
 
 def run(args, cwd=None):
@@ -81,10 +83,9 @@ def build_mesa(source, mesa_build_dir, work, llvm_root, directx_headers, lavapip
     run(args)
     targets = ["mesa_gallium"]
     if lavapipe:
-        targets += ["vulkan_lvp", "lvp_icd"]
-    env = dict(os.environ, CCACHE_DISABLE="1", SCCACHE_DISABLE="1")
+        targets += ["vulkan_lvp", "lvp_icd", "softgpud3d", "softgpud3d12"]
     print("+ ninja -C %s %s" % (work, " ".join(targets)), flush=True)
-    subprocess.run([cache["CMAKE_MAKE_PROGRAM"][1], "-C", work] + targets, check=True, env=env)
+    subprocess.run([cache["CMAKE_MAKE_PROGRAM"][1], "-C", work] + targets, check=True)
     return cache
 
 
@@ -97,7 +98,7 @@ def sha256(path):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Build the LiberNT LLVMpipe/Lavapipe release payload")
+    parser = argparse.ArgumentParser(description="Build the LiberNT LLVMpipe/Lavapipe/Basic Render D3D release payload")
     parser.add_argument("--arch", required=True, choices=("amd64", "arm64", "riscv64"))
     parser.add_argument("--source-dir", required=True, help="LiberNT source tree")
     parser.add_argument("--build-dir", required=True, help="LiberNT build directory that already built mesa_gallium")
@@ -148,8 +149,9 @@ def main():
     licenses = os.path.join(stage, "licenses")
     os.makedirs(system32)
     os.makedirs(licenses)
-    strip = os.path.join(cache["REACTOS_CLANG_LLVM_MINGW_ROOT"][1], "bin", "llvm-strip")
-    for path in (wgl, os.path.join(native_work, LVP_DLL)):
+    strip = os.path.join(cache["LIBERNT_CLANG_LLVM_MINGW_ROOT"][1], "bin", "llvm-strip")
+    for path in (wgl, os.path.join(native_work, LVP_DLL), os.path.join(native_work, SOFTGPU_D3D_DLL),
+                 os.path.join(native_work, SOFTGPU_D3D12_DLL)):
         target = os.path.join(system32, os.path.basename(path))
         shutil.copyfile(path, target)
         run([strip, "--strip-debug", target])

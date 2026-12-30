@@ -45,6 +45,9 @@
 #define KI_ARM64_TLBI_VA_MASK 0x00000FFFFFFFFFFFULL
 /* The process tag is TTBR1[63:48]; with TCR_EL1.AS clear its upper byte is zero. */
 #define KI_ARM64_TLBI_ASID_MASK 0xFFFF000000000000ULL
+#define KI_ARM64_TLBI_USER_ASID (1ULL << 48)
+
+extern BOOLEAN KiArm64KvaShadow;
 
 #define KI_ARM64_IDLE_POLLING 2
 
@@ -243,6 +246,8 @@ KiArm64InvalidateUserTlbEntry(
     if (Asid != 0)
     {
         ARM64_TLBI(VAE1IS, Operand);
+        if (KiArm64KvaShadow)
+            ARM64_TLBI(VAE1IS, Operand | KI_ARM64_TLBI_USER_ASID);
     }
     else
     {
@@ -320,6 +325,8 @@ KiArm64InvalidateUserTlbRange(
     if (PageCount >= KI_ARM64_TLBI_RANGE_FULL_THRESHOLD)
     {
         ARM64_TLBI(ASIDE1IS, Asid);
+        if (KiArm64KvaShadow)
+            ARM64_TLBI(ASIDE1IS, Asid | KI_ARM64_TLBI_USER_ASID);
     }
     else
     {
@@ -328,6 +335,8 @@ KiArm64InvalidateUserTlbRange(
         for (Index = 0; Index < PageCount; Index++, Operand++)
         {
             ARM64_TLBI(VAE1IS, Operand);
+            if (KiArm64KvaShadow)
+                ARM64_TLBI(VAE1IS, Operand | KI_ARM64_TLBI_USER_ASID);
         }
     }
 
@@ -345,6 +354,8 @@ KeFlushProcessTb(VOID)
     if (Asid != 0)
     {
         ARM64_TLBI(ASIDE1IS, Asid);
+        if (KiArm64KvaShadow)
+            ARM64_TLBI(ASIDE1IS, Asid | KI_ARM64_TLBI_USER_ASID);
     }
     else
     {
@@ -463,6 +474,18 @@ VOID
 NTAPI
 KiArm64InitializeAsidSpace(
     _In_ ULONG AsidBits);
+
+VOID
+NTAPI
+KiArm64EnableKvaShadow(VOID);
+
+BOOLEAN
+NTAPI
+KiArm64CpuNeedsKvaShadow(VOID);
+
+VOID
+NTAPI
+KiArm64NoteKvaShadowNeed(VOID);
 
 FORCEINLINE
 ULONGLONG
@@ -907,7 +930,12 @@ VOID
 NTAPI
 KiArm64QueryClockTickBaseline(
     _Out_ PLARGE_INTEGER Counter,
-    _Out_ PULONGLONG Remainder);
+    _Out_ PULONGLONG Remainder,
+    _Out_ PLONGLONG Stopped);
+
+LONGLONG
+NTAPI
+KiArm64QueryClockStoppedTicks(VOID);
 
 VOID
 NTAPI
@@ -919,6 +947,10 @@ NTAPI
 KiArm64QueryEffectiveClockMHz(
     _In_ ULONG ProcessorNumber);
 #define KiQueryEffectiveProcessorMhz(Number) KiArm64QueryEffectiveClockMHz(Number)
+
+ULONG64
+NTAPI
+KiArm64QueryProcessorCycles(VOID);
 
 /* Current page table root, as recorded in a crash dump header. */
 FORCEINLINE
@@ -1352,9 +1384,12 @@ KiClearDpcThreadState(
 #define KI_PRCB_CPU_TYPE_OFFSET 0
 #define KI_PRCB_VENDOR_STRING_OFFSET 0
 #define KI_PRCB_CONTEXT_OFFSET FIELD_OFFSET(KPRCB, Context)
+#define KI_DEBUGGER_DATA_FIELDS .PaeEnabled = FALSE
+#define KiQueryProcessorCycles() KiArm64QueryProcessorCycles()
 #define KiClockTickSuspended(Prcb) (!KiArm64ClockTimerState(Prcb)->ClockActive)
 #define KiClockTimerInserted(DueTime) KiArm64ClockTimerInserted(DueTime)
 #define KiRefreshProcessorRunTime(Prcb) KiArm64RefreshProcessorRunTime(Prcb)
-#define KiQueryClockTickBaseline(Counter, Remainder) KiArm64QueryClockTickBaseline(Counter, Remainder)
+#define KiQueryClockTickBaseline(Counter, Remainder, Stopped) KiArm64QueryClockTickBaseline(Counter, Remainder, Stopped)
+#define KiQueryClockStoppedTicks() KiArm64QueryClockStoppedTicks()
 
 #define KiIsUserModeTrap(TrapFrame) ((TrapFrame)->PreviousMode == UserMode)
