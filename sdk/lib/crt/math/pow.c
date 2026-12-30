@@ -330,6 +330,13 @@ pow_core(double x, double y)
 	return s*z;
 }
 
+/* 32-bit Windows 11 reports subnormal results as underflow too */
+#ifdef POW_REPORT_SUBNORMAL
+#define POW_UNDERFLOWS(z) (fabs(z) < DBL_MIN)
+#else
+#define POW_UNDERFLOWS(z) ((z) == 0.0)
+#endif
+
 double __cdecl __acrt_report_math_error(int type, char const* name, double arg1, double arg2, double retval, int error);
 
 double
@@ -343,7 +350,7 @@ pow(double x, double y)
             return __acrt_report_math_error(_DOMAIN, "pow", x, y, z, EDOM);
         if (!_finite(z))
             return __acrt_report_math_error((x == 0.0) ? _SING : _OVERFLOW, "pow", x, y, z, ERANGE);
-        if (z == 0.0 && x != 0.0)
+        if (POW_UNDERFLOWS(z) && x != 0.0)
             return __acrt_report_math_error(_UNDERFLOW, "pow", x, y, z, 0);
     }
     return z;
