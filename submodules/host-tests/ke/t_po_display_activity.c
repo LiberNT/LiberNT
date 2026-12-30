@@ -39,6 +39,7 @@ VOID NTAPI PopLeaveConsoleSession(PVOID Session, PKAPC_STATE ApcState) { }
 BOOLEAN NTAPI PopLockConsoleOnWake(VOID) { return FALSE; }
 VOID PopSleepCallWin32(POWERSTATETASK Task, POWER_ACTION SystemAction, SYSTEM_POWER_STATE SystemState, ULONG Flags) { }
 
+VOID NTAPI PopWaitForSettingCalls(VOID) { }
 ULONG NTAPI PopGetVideoTimeout(VOID) { return TIMEOUT; }
 
 NTSTATUS NTAPI PopSetPowerSettingValue(LPCGUID Guid, SYSTEM_POWER_CONDITION Condition, PVOID Value, ULONG Length)
@@ -218,5 +219,12 @@ int main(void)
     PopCheckDisplayChange();
     HOST_CHECK_MSG(Reports == 0, "a change that is over is reported as still running");
     PopDisplayCallback = NULL;
+
+    /* The worker that makes the calls doesn't own the change of the display */
+    HOST_CHECK(PopDisplayLock.OwnerThread != KeGetCurrentThread());
+    PopNoteDisplayCallback(CheckHeld);
+    HOST_CHECK(PopDisplayCallback == CheckHeld);
+    PopNoteDisplayCallback(NULL);
+    HOST_CHECK(PopDisplayCallback == NULL);
     return HOST_CHECK_DONE();
 }

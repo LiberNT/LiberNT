@@ -353,8 +353,7 @@ NTAPI
 PopNoteDisplayCallback(
     _In_opt_ PVOID Callback)
 {
-    if (PopDisplayLock.OwnerThread == KeGetCurrentThread())
-        InterlockedExchangePointer(&PopDisplayCallback, Callback);
+    InterlockedExchangePointer(&PopDisplayCallback, Callback);
 }
 
 static

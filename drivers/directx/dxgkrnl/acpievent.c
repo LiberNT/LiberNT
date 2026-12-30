@@ -489,8 +489,8 @@ DxgkAcpiEventsStart(
     InitializeListHead(&Events->Queue);
 
     /* Everything a callback touches must exist before the first one can
-     * run -- the power manager calls back with the current value from inside
-     * the registration itself. */
+     * run -- the power manager may call back with the current value before
+     * the registration returns. */
     Events->WorkItem = IoAllocateWorkItem(Adapter->FunctionalDeviceObject);
     if (Events->WorkItem == NULL)
     {
