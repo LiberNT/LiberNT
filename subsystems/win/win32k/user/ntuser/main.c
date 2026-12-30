@@ -1137,6 +1137,7 @@ ExitThreadCallback(PETHREAD Thread)
             ptiCurrent->cRefObjectCo--;
 #endif
         }
+        ASSERT(ptiCurrent->sphkCurrent == NULL);
     }
 
     for (Entry = usmList.Flink; Entry != &usmList; Entry = Entry->Flink)

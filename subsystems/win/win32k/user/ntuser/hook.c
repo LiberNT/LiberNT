@@ -1170,7 +1170,10 @@ IntForgetHookCalls(_In_ PTHREADINFO pti)
         Next = Entry->Flink;
         Call = CONTAINING_RECORD(Entry, HOOK_CALL, Entry);
         if (Call->pti == pti)
+        {
             RemoveEntryList(Entry);
+            IntUpdateNextHook(Call->Hook);
+        }
     }
     pti->sphkCurrent = NULL;
 }
