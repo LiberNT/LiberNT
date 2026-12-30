@@ -6,3 +6,7 @@
 host_c_test(NAME lxcore.pci_functions SOURCE t_pci_functions.c COMPONENT lxcore)
 host_c_test(NAME lxcore.sync SOURCE t_sync.c COMPONENT lxcore)
 host_c_test(NAME lxcore.interop SOURCE t_interop.c COMPONENT lxcore)
+
+set(lxcore_dir "${LIBERNT_HOST_SOURCE_ROOT}/subsystems/linux/lxcore")
+host_c_test(NAME lxcore.lock_order SOURCE t_lock_order.c COMPONENT lxcore
+    SOURCES ${lxcore_dir}/process.c ${lxcore_dir}/cred.c ${lxcore_dir}/ns.c ${lxcore_dir}/file.c ${lxcore_dir}/sys.c)
