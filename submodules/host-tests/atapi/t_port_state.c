@@ -27,6 +27,8 @@ typedef struct _TEST_IO
     UCHAR Sense[18];
     ULONG Flags;
     PATA_DEVICE_REQUEST Request;
+    ULONG Device;
+    ULONG Counts;
     ULONG Starts;
     ULONG Done;
 } TEST_IO, *PTEST_IO;
@@ -124,6 +126,7 @@ PSLIST_ENTRY ExpInterlockedFlushSList(PSLIST_HEADER ListHead)
 }
 
 /* DPCs run on the main thread, which stands for all other processors */
+static LONG DpcsRunning;
 BOOLEAN KeInsertQueueDpc(PRKDPC Dpc, PVOID SystemArgument1, PVOID SystemArgument2)
 {
     if (__atomic_load_n(&Dpc->DpcData, __ATOMIC_SEQ_CST))
@@ -135,14 +138,26 @@ BOOLEAN KeInsertQueueDpc(PRKDPC Dpc, PVOID SystemArgument1, PVOID SystemArgument
 }
 static BOOLEAN RunDpc(PRKDPC Dpc)
 {
+    BOOLEAN IsQueued;
     KIRQL Old;
 
-    if (!__atomic_exchange_n(&Dpc->DpcData, NULL, __ATOMIC_SEQ_CST))
-        return FALSE;
-    Old = KfRaiseIrql(DISPATCH_LEVEL);
-    Dpc->DeferredRoutine(Dpc, Dpc->DeferredContext, Dpc->SystemArgument1, Dpc->SystemArgument2);
-    KeLowerIrql(Old);
-    return TRUE;
+    __atomic_add_fetch(&DpcsRunning, 1, __ATOMIC_SEQ_CST);
+    IsQueued = __atomic_exchange_n(&Dpc->DpcData, NULL, __ATOMIC_SEQ_CST) != NULL;
+    if (IsQueued)
+    {
+        Old = KfRaiseIrql(DISPATCH_LEVEL);
+        Dpc->DeferredRoutine(Dpc, Dpc->DeferredContext, Dpc->SystemArgument1, Dpc->SystemArgument2);
+        KeLowerIrql(Old);
+    }
+    __atomic_sub_fetch(&DpcsRunning, 1, __ATOMIC_SEQ_CST);
+    return IsQueued;
+}
+VOID KeFlushQueuedDpcs(VOID)
+{
+    HOST_CHECK(IsPortThread && KeGetCurrentIrql() == PASSIVE_LEVEL);
+    while (__atomic_load_n(&AtapCompletionDpc.DpcData, __ATOMIC_SEQ_CST) || __atomic_load_n(&Port->Worker.Dpc.DpcData, __ATOMIC_SEQ_CST) ||
+           __atomic_load_n(&DpcsRunning, __ATOMIC_SEQ_CST))
+        usleep(20);
 }
 
 /* The port thread. It shows what it waits for, so that the main thread knows when nothing goes on by itself */
@@ -150,12 +165,18 @@ static pthread_t Thread;
 static PRKEVENT Waiting;
 static BOOLEAN ThreadEnded;
 static ULONG Runs, StoppedWaits;
+static VOID PnpWait(PVOID Object);
 
 NTSTATUS KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
 {
     PRKEVENT Event = Object;
 
-    HOST_CHECK(IsPortThread && Mode == KernelMode && !Timeout && KeGetCurrentIrql() == PASSIVE_LEVEL);
+    HOST_CHECK(Mode == KernelMode && !Timeout && KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (!IsPortThread)
+    {
+        PnpWait(Object);
+        return STATUS_SUCCESS;
+    }
     __atomic_store_n(&Waiting, Event, __ATOMIC_SEQ_CST);
     while (!__atomic_load_n(&Event->Header.SignalState, __ATOMIC_SEQ_CST))
         usleep(20);
@@ -187,8 +208,8 @@ static ULONG Targets;
 static BOOLEAN Unanswered;
 static ATA_DEVICE_STATUS IdentifyStatus[DEVICES];
 static VOID (*TimingHook)(VOID), (*CommandHook)(VOID), (*PrepareHook)(VOID);
-static BOOLEAN ReportsReset, LinkFlaps, IsSilent, ControllerBusy, ControllerTaken;
-static ULONG Aborts;
+static BOOLEAN ReportsReset, LinkFlaps, IsSilent, ControllerBusy, ControllerTaken, Detached;
+static ULONG Aborts, Counts;
 static PDRIVER_CONTROL WaitingRoutine;
 static PVOID WaitingContext;
 static ULONG Rescans;
@@ -215,6 +236,7 @@ static BOOLEAN NTAPI StartIo(PVOID Context, PATA_DEVICE_REQUEST Request)
     HOST_CHECK(KeGetCurrentIrql() == HIGH_LEVEL && Port->Slots[Request->Slot] == Request);
     HOST_CHECK(Port->ActiveSlotsBitmap & (1UL << Request->Slot));
     CheckOwner();
+    HOST_CHECK_MSG(!Detached, "a command starts on a channel that is detached");
     if (Request->Flags & REQUEST_FLAG_INTERNAL)
     {
         Note("cmd(%u:%02x)", (unsigned)CONTAINING_RECORD(Request->Device, ATAPORT_DEVICE_EXTENSION, Device)->Device.AtaScsiAddress.TargetId,
@@ -224,13 +246,18 @@ static BOOLEAN NTAPI StartIo(PVOID Context, PATA_DEVICE_REQUEST Request)
     else
     {
         CONTAINING_RECORD(Request->Srb, TEST_IO, Srb)->Starts++;
+        CONTAINING_RECORD(Request->Srb, TEST_IO, Srb)->Counts = Counts;
     }
     return FALSE;
 }
 static VOID NTAPI AbortChannel(PVOID Context, BOOLEAN DisableInterrupts)
 {
     HOST_CHECK(KeGetCurrentIrql() == HIGH_LEVEL && InterruptLock);
+    HOST_CHECK_MSG(!IsPortThread || !Detached, "the registers of a channel that is detached are used");
     Aborts++;
+    /* The command of the port thread has ended, and is not answered once more */
+    if (!(Port->ActiveSlotsBitmap & 1))
+        __atomic_store_n(&Unanswered, FALSE, __ATOMIC_SEQ_CST);
     /* From here on the channel says nothing until it is reset */
     if (DisableInterrupts)
         IsSilent = TRUE;
@@ -240,7 +267,7 @@ static VOID NTAPI ResetChannel(PVOID Context)
 {
     ULONG Before = Aborts;
 
-    HOST_CHECK(Port->InterruptFlags == PORT_INT_FLAG_IGNORE_LINK_IRQ);
+    HOST_CHECK(Port->InterruptFlags == PORT_INT_FLAG_IGNORE_LINK_IRQ && !Detached);
     CheckOwner();
     Note("reset");
     ChangeLink();
@@ -251,6 +278,7 @@ static ULONG NTAPI EnumerateChannel(PVOID Context)
     HOST_CHECK(Port->InterruptFlags == PORT_INT_FLAG_IGNORE_LINK_IRQ);
     CheckOwner();
     Note("count");
+    Counts++;
     IsSilent = FALSE;
     if (ReportsReset)
         AtaPortNotification(AtaResetDetected, Port, MAXULONG);
@@ -258,6 +286,24 @@ static ULONG NTAPI EnumerateChannel(PVOID Context)
         LockHook = ChangeLink;
     LinkFlaps = FALSE;
     return Targets;
+}
+static NTSTATUS NTAPI AttachChannel(PVOID Context, BOOLEAN Attach)
+{
+    HOST_CHECK(!Attach && !Detached && KeGetCurrentIrql() == PASSIVE_LEVEL);
+    Note("detach");
+    Detached = TRUE;
+    return STATUS_SUCCESS;
+}
+/* The slow timings are set for every place, the others for the devices that are there */
+static VOID NTAPI SetTransferMode(PVOID Context, PCHANNEL_DEVICE_CONFIG *List)
+{
+    VOID (*Hook)(VOID) = TimingHook;
+
+    CheckOwner();
+    Note(List[ATA_MAX_DEVICE - 1] ? "slow" : "timings");
+    TimingHook = NULL;
+    if (Hook)
+        Hook();
 }
 
 /* The rest of the driver: every configuration is one command of the port thread */
@@ -281,16 +327,6 @@ ATA_DEVICE_STATUS AtaPortIdentifyDevice(PATAPORT_PORT_DATA PortData, PATAPORT_DE
     return IdentifyStatus[Target];
 }
 NTSTATUS AtaPortDeviceProcessConfig(PATAPORT_PORT_DATA PortData, PATAPORT_DEVICE_EXTENSION DevExt) { return SendCommand(DevExt, IDE_COMMAND_SET_FEATURE); }
-VOID AtaPortSelectTimings(PATAPORT_PORT_DATA PortData, BOOLEAN ForceCompatibleTimings)
-{
-    VOID (*Hook)(VOID) = TimingHook;
-
-    CheckOwner();
-    Note(ForceCompatibleTimings ? "slow" : "timings");
-    TimingHook = NULL;
-    if (Hook)
-        Hook();
-}
 UCHAR AtaReqSetFixedAtaSenseData(PATA_DEVICE_REQUEST Request) { return SRB_STATUS_ERROR | SRB_STATUS_AUTOSENSE_VALID; }
 VOID AtaReqBuildReadLogTaskFile(PATA_DEVICE_REQUEST Request, UCHAR LogAddress, UCHAR PageNumber, USHORT BlockCount)
 {
@@ -315,6 +351,60 @@ VOID IoInvalidateDeviceRelations(PDEVICE_OBJECT DeviceObject, DEVICE_RELATION_TY
 POWER_STATE PoSetPowerState(PDEVICE_OBJECT DeviceObject, POWER_STATE_TYPE Type, POWER_STATE State) { return State; }
 NTSTATUS PoRequestPowerIrp(PDEVICE_OBJECT DeviceObject, UCHAR Minor, POWER_STATE State, PREQUEST_POWER_COMPLETE Routine, PVOID Context, PIRP *Irp) { return STATUS_PENDING; }
 PVOID IoAllocateErrorLogEntry(PVOID IoObject, UCHAR Size) { return NULL; }
+VOID AtaGetRegistryKey(PATAPORT_CHANNEL_EXTENSION ChanExt, UCHAR TargetId, PCWSTR KeyName, PULONG KeyValue, ULONG DefaultValue) { *KeyValue = DefaultValue; }
+VOID AtaSetRegistryKey(PATAPORT_CHANNEL_EXTENSION ChanExt, UCHAR TargetId, PCWSTR KeyName, ULONG KeyValue) { }
+NTSTATUS AtaPdoWmiRegistration(PATAPORT_DEVICE_EXTENSION DevExt, BOOLEAN Register) { return STATUS_SUCCESS; }
+PULONG PoRegisterDeviceForIdleDetection(PDEVICE_OBJECT DeviceObject, ULONG ConservationIdleTime, ULONG PerformanceIdleTime, DEVICE_POWER_STATE State) { return NULL; }
+NTSTATUS IoSetDeviceInterfaceState(PUNICODE_STRING Name, BOOLEAN Enable) { return STATUS_SUCCESS; }
+VOID ExFreePoolWithTag(PVOID Pointer, ULONG Tag) { }
+NTSTATUS IoCreateDevice(PDRIVER_OBJECT DriverObject, ULONG Size, PUNICODE_STRING Name, DEVICE_TYPE Type, ULONG Characteristics, BOOLEAN Exclusive, PDEVICE_OBJECT *DeviceObject)
+{
+    return STATUS_INSUFFICIENT_RESOURCES;
+}
+
+/* What the PnP manager takes away. The port thread has no business with a device after its removal */
+static BOOLEAN TimerStopped, FdoDeleted, Deleted[DEVICES], RemovalWaits;
+static ULONG Waited[DEVICES];
+VOID IoStopTimer(PDEVICE_OBJECT DeviceObject) { TimerStopped = TRUE; }
+VOID IoReleaseRemoveLockAndWaitEx(PIO_REMOVE_LOCK Lock, PVOID Tag, ULONG Size)
+{
+    ULONG i, Tries;
+
+    /* One reference is for the request, and one belongs to every lock; the others are waited for */
+    __atomic_store_n(&Lock->Common.Removed, TRUE, __ATOMIC_SEQ_CST);
+    for (Tries = 0; __atomic_load_n(&Lock->Common.IoCount, __ATOMIC_SEQ_CST) > 2 && Tries < 2000; Tries++)
+    {
+        __atomic_store_n(&RemovalWaits, TRUE, __ATOMIC_SEQ_CST);
+        if (!RunDpc(&AtapCompletionDpc) && !RunDpc(&Port->Worker.Dpc))
+            usleep(1000);
+    }
+    HOST_CHECK_MSG(Lock->Common.IoCount == 2, "a removal waits for good for %d reference(s)", (int)Lock->Common.IoCount - 2);
+    for (i = 0; i < DEVICES; i++)
+        Waited[i] += Lock == &Devices[i].Common.RemoveLock;
+}
+VOID IoDeleteDevice(PDEVICE_OBJECT DeviceObject)
+{
+    ULONG i;
+
+    for (i = 0; i < DEVICES; i++)
+    {
+        if (DeviceObject != &Pdo[i])
+            continue;
+        Deleted[i] = TRUE;
+        memset(&Devices[i].Worker, 0xDD, sizeof(Devices[i].Worker));
+    }
+    if (DeviceObject == &Fdo)
+    {
+        FdoDeleted = TRUE;
+        HOST_CHECK_MSG(!Port->Worker.Dpc.DpcData && !AtapCompletionDpc.DpcData, "a DPC runs after its device is deleted");
+    }
+}
+static NTSTATUS NTAPI LowerPnp(PDEVICE_OBJECT DeviceObject, PIRP Irp)
+{
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    IofCompleteRequest(Irp, IO_NO_INCREMENT);
+    return STATUS_SUCCESS;
+}
 
 /* The controller that the two channels of a simplex adapter share */
 VOID IoAllocateController(PCONTROLLER_OBJECT Object, PDEVICE_OBJECT DeviceObject, PDRIVER_CONTROL Routine, PVOID Context)
@@ -430,9 +520,15 @@ static VOID Tick(ULONG Seconds)
     }
 }
 
+static BOOLEAN PortRemoved;
 static NTSTATUS NTAPI Completed(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
 {
-    ((PTEST_IO)Context)->Done++;
+    PTEST_IO Io = Context;
+
+    Io->Done++;
+    HOST_CHECK_MSG(!Deleted[Io->Device], "a command ends after its device is deleted");
+    /* An AHCI port stops its work when its devices are counted, or when it is detached */
+    HOST_CHECK_MSG(!PortRemoved || !Io->Starts || Detached || Counts != Io->Counts, "the memory of a command is given back while the channel still works");
     return STATUS_MORE_PROCESSING_REQUIRED;
 }
 static PTEST_IO Send(ULONG Device, ULONG Flags)
@@ -441,6 +537,7 @@ static PTEST_IO Send(ULONG Device, ULONG Flags)
     PIO_STACK_LOCATION Stack;
 
     Io->Flags = Flags;
+    Io->Device = Device;
     Io->Irp = HostAllocateIrp(2);
     Io->Srb.Length = sizeof(Io->Srb);
     Io->Srb.Function = SRB_FUNCTION_EXECUTE_SCSI;
@@ -456,18 +553,24 @@ static PTEST_IO Send(ULONG Device, ULONG Flags)
     return Io;
 }
 
+static DRIVER_OBJECT LowerDriver;
+static DEVICE_OBJECT Lower;
 static VOID StartPort(ULONG Depth, ULONG PortFlags)
 {
     ULONG i, j;
 
     Targets = DEVICES;
+    LowerDriver.MajorFunction[IRP_MJ_PNP] = LowerPnp;
+    Lower.DriverObject = &LowerDriver;
+    Channel.Common.LowerDeviceObject = &Lower;
+    IoInitializeRemoveLock(&Channel.Common.RemoveLock, 0, 0, 0);
     Channel.Common.Flags = DO_IS_FDO;
     Channel.Common.Self = &Fdo;
     Channel.Pdo = &Fdo;
     Fdo.DeviceExtension = &Channel;
     Fdo.DriverObject = &Driver;
     Driver.MajorFunction[IRP_MJ_SCSI] = AtaDispatchScsi;
-    Port->PortFlags = PortFlags;
+    Port->PortFlags = PortFlags | PORT_FLAG_IO_TIMER_ACTIVE | PORT_FLAG_CHANNEL_ATTACHED;
     Port->PortNumber = PORT;
     Port->ChannelContext = &Channel;
     Port->ChannelObject = &Fdo;
@@ -478,6 +581,8 @@ static VOID StartPort(ULONG Depth, ULONG PortFlags)
     Port->AbortChannel = AbortChannel;
     Port->ResetChannel = ResetChannel;
     Port->EnumerateChannel = EnumerateChannel;
+    Port->AttachChannel = AttachChannel;
+    Port->SetTransferMode = SetTransferMode;
     Port->DowngradeInterfaceSpeed = DowngradeInterfaceSpeed;
     Port->InterruptFlags = PORT_INT_FLAG_IS_IO_ACTIVE;
     Port->QueueDepth = Depth;
@@ -503,6 +608,7 @@ static VOID StartPort(ULONG Depth, ULONG PortFlags)
         Devices[i].Common.FdoExt = &Channel;
         Devices[i].Common.DevicePowerState = PowerDeviceD0;
         Devices[i].Common.SystemPowerState = PowerSystemWorking;
+        Devices[i].TransferModeAllowedMask = Devices[i].TransferModeUserAllowedMask = MAXULONG;
         IoInitializeRemoveLock(&Devices[i].Common.RemoveLock, 0, 0, 0);
         InitializeListHead(&Devices[i].PowerIrpQueueList);
         KeInitializeEvent(&Devices[i].Worker.EnumerationEvent, NotificationEvent, FALSE);
@@ -1260,7 +1366,7 @@ static VOID TestExit(VOID)
     RemovePort();
     IsPortThread = FALSE;
     HOST_CHECK(Settle() == NULL && ThreadEnded);
-    EXPECT("");
+    EXPECT("detach");
 }
 static VOID TestExitMeetsEvent(VOID)
 {
@@ -1289,6 +1395,428 @@ static VOID TestNoExtraRun(VOID)
     EXPECT(RESET);
     AtaReqThawQueue(&Devices[0], QUEUE_FLAG_FROZEN_QUEUE_FREEZE);
     IDLE();
+}
+
+/* The PnP thread is the main thread: while it waits, everything else goes on */
+static VOID (*WhilePnpWaits)(PVOID Object);
+static BOOLEAN (*PnpMayGoOn)(PVOID Object);
+static PVOID PnpObject;
+
+/* The other channel of a simplex adapter gives the controller back while this port waits for its own command */
+static BOOLEAN GiveController(VOID)
+{
+    KIRQL Old;
+
+    if (!ControllerTaken || __atomic_load_n(&Waiting, __ATOMIC_SEQ_CST) != &Port->QueueStoppedEvent)
+        return FALSE;
+    Old = KfRaiseIrql(DISPATCH_LEVEL);
+    IoFreeController(&Controller);
+    KeLowerIrql(Old);
+    return TRUE;
+}
+
+static VOID PnpWait(PVOID Object)
+{
+    BOOLEAN IsThread = Object == Port->Worker.Thread;
+    VOID (*Hook)(PVOID) = WhilePnpWaits;
+    time_t Limit = time(NULL) + 5;
+
+    __atomic_store_n(&PnpObject, Object, __ATOMIC_SEQ_CST);
+    if (Hook)
+        Hook(Object);
+    while ((IsThread ? !__atomic_load_n(&ThreadEnded, __ATOMIC_SEQ_CST)
+                     : !__atomic_load_n(&((PRKEVENT)Object)->Header.SignalState, __ATOMIC_SEQ_CST)) ||
+           (PnpMayGoOn && !PnpMayGoOn(Object)))
+    {
+        if (RunDpc(&AtapCompletionDpc) || RunDpc(&Port->Worker.Dpc) || AnswerCommand() || GiveController())
+            continue;
+        if (time(NULL) > Limit)
+        {
+            HOST_CHECK_MSG(FALSE, "the PnP thread waits for good for %s", IsThread ? "the port thread" : "an event");
+            fflush(NULL);
+            _exit(4);
+        }
+        usleep(20);
+    }
+    __atomic_store_n(&PnpObject, NULL, __ATOMIC_SEQ_CST);
+}
+
+static PIRP Pnp(PDEVICE_OBJECT DeviceObject, UCHAR Minor)
+{
+    PIRP Irp = HostAllocateIrp(4);
+    PIO_STACK_LOCATION Stack;
+
+    IoSetNextIrpStackLocation(Irp);
+    Stack = IoGetCurrentIrpStackLocation(Irp);
+    Stack->MajorFunction = IRP_MJ_PNP;
+    Stack->MinorFunction = Minor;
+    Stack->DeviceObject = DeviceObject;
+    if (Minor == IRP_MN_QUERY_DEVICE_RELATIONS)
+        Stack->Parameters.QueryDeviceRelations.Type = BusRelations;
+    AtaDispatchPnp(DeviceObject, Irp);
+    return Irp;
+}
+static VOID RemoveMissing(ULONG Device)
+{
+    Pnp(&Pdo[Device], IRP_MN_SURPRISE_REMOVAL);
+    Pnp(&Pdo[Device], IRP_MN_REMOVE_DEVICE);
+    HOST_CHECK(Waited[Device] == 1 && Deleted[Device]);
+}
+
+/* The link is lost while the PnP manager waits for the scan of the last device, and that device does not come back */
+static VOID LinkAtLastScan(PVOID Object)
+{
+    if (Object != &Devices[2].Worker.EnumerationEvent)
+        return;
+    WhilePnpWaits = NULL;
+    IdentifyStatus[2] = DEV_STATUS_NO_DEVICE;
+    ChangeLink();
+}
+static VOID TestScanMeetsReset(VOID)
+{
+    PDEVICE_RELATIONS Relations;
+
+    StartPort(DEPTH, 0);
+    WhilePnpWaits = LinkAtLastScan;
+    Relations = (PDEVICE_RELATIONS)Pnp(&Fdo, IRP_MN_QUERY_DEVICE_RELATIONS)->IoStatus.Information;
+    HOST_CHECK(Relations && Relations->Count == 2 && Devices[2].ReportedMissing);
+    REST("the scan");
+    HOST_CHECK_MSG(Devices[2].Common.RemoveLock.Common.IoCount == 1, "the port thread keeps %d reference(s) to a device that is gone",
+                   (int)Devices[2].Common.RemoveLock.Common.IoCount - 1);
+    RemoveMissing(2);
+}
+
+/* The PnP manager ends its scan, if it can, while the chipset driver sets the timings */
+static BOOLEAN InTimings, ScanDone;
+static VOID WaitForScan(VOID)
+{
+    ULONG Tries;
+
+    __atomic_store_n(&InTimings, TRUE, __ATOMIC_SEQ_CST);
+    for (Tries = 0; !__atomic_load_n(&ScanDone, __ATOMIC_SEQ_CST) && Tries < 300; Tries++)
+        usleep(1000);
+}
+static VOID SkipSlowTimings(VOID) { TimingHook = WaitForScan; }
+static BOOLEAN GoOnInTimings(PVOID Object) { return Object != &Devices[2].Worker.EnumerationEvent || __atomic_load_n(&InTimings, __ATOMIC_SEQ_CST); }
+static VOID TestScanMeetsTimings(VOID)
+{
+    StartPort(DEPTH, 0);
+    WhilePnpWaits = LinkAtLastScan;
+    TimingHook = SkipSlowTimings;
+    PnpMayGoOn = GoOnInTimings;
+    Pnp(&Fdo, IRP_MN_QUERY_DEVICE_RELATIONS);
+    HOST_CHECK(Devices[2].ReportedMissing);
+    __atomic_store_n(&ScanDone, TRUE, __ATOMIC_SEQ_CST);
+    REST("the scan");
+    EXPECT("count " "cmd(0:ec) cmd(1:ec) " "reset count slow " SCAN " timings cmd(0:ef) cmd(1:ef)");
+}
+
+/* The PnP manager has its answer, and the devices go away before it reads how many there are */
+static VOID WaitForReader(VOID)
+{
+    PVOID Object = NULL;
+    ULONG Tries;
+
+    __atomic_store_n(&InTimings, TRUE, __ATOMIC_SEQ_CST);
+    /* It waits for the scan of a device now, or it is done already */
+    for (Tries = 0; !__atomic_load_n(&ScanDone, __ATOMIC_SEQ_CST) && Tries < 3000; Tries++)
+    {
+        Object = __atomic_load_n(&PnpObject, __ATOMIC_SEQ_CST);
+        if (Object && Object != &Port->Worker.EnumerationEvent)
+            break;
+        usleep(1000);
+    }
+}
+static BOOLEAN GoOnAfterCount(PVOID Object)
+{
+    if (Object != &Port->Worker.EnumerationEvent)
+        return TRUE;
+    if (Targets)
+    {
+        Targets = 0;
+        TimingHook = WaitForReader;
+        ChangeLink();
+    }
+    return __atomic_load_n(&InTimings, __ATOMIC_SEQ_CST);
+}
+static VOID TestCountIsReadLate(VOID)
+{
+    ULONG i;
+
+    StartPort(DEPTH, 0);
+    PnpMayGoOn = GoOnAfterCount;
+    Pnp(&Fdo, IRP_MN_QUERY_DEVICE_RELATIONS);
+    __atomic_store_n(&ScanDone, TRUE, __ATOMIC_SEQ_CST);
+    REST("the scan");
+    for (i = 0; i < DEVICES; i++)
+        HOST_CHECK_MSG(Devices[i].ReportedMissing && Devices[i].Common.RemoveLock.Common.IoCount == 1,
+                       "device %u: the port thread keeps %d reference(s)", (unsigned)i, (int)Devices[i].Common.RemoveLock.Common.IoCount - 1);
+}
+
+/* A device that was dropped before is removed while the port thread looks at it once more */
+static BOOLEAN InDrop;
+static VOID WaitForRemoval(VOID)
+{
+    __atomic_store_n(&InDrop, TRUE, __ATOMIC_SEQ_CST);
+    while (!__atomic_load_n(&RemovalWaits, __ATOMIC_SEQ_CST))
+        usleep(20);
+}
+static VOID HookDrop(PVOID Object)
+{
+    if (Object != &Devices[1].Worker.EnumerationEvent)
+        return;
+    WhilePnpWaits = NULL;
+    /* The run before this one is over then, and the next one starts with a DPC */
+    while (__atomic_load_n(&Waiting, __ATOMIC_SEQ_CST) != &Port->Worker.ThreadEvent)
+        usleep(20);
+    HookedLock = &Devices[2].Device.QueueLock;
+    LockHook = WaitForRemoval;
+}
+static BOOLEAN GoOnInDrop(PVOID Object) { return Object != &Devices[1].Worker.EnumerationEvent || __atomic_load_n(&InDrop, __ATOMIC_SEQ_CST); }
+static VOID TestRemovedWhileDropped(VOID)
+{
+    LONG Poison;
+
+    StartPort(DEPTH, 0);
+    Targets = 2;
+    ChangeLink();
+    REST("device gone");
+    HOST_CHECK(Devices[2].RemovalPending && Devices[2].Common.RemoveLock.Common.IoCount == 1);
+    WhilePnpWaits = HookDrop;
+    PnpMayGoOn = GoOnInDrop;
+    Pnp(&Fdo, IRP_MN_QUERY_DEVICE_RELATIONS);
+    HOST_CHECK(Devices[2].ReportedMissing);
+    PnpMayGoOn = NULL;
+    RemoveMissing(2);
+    __atomic_store_n(&RemovalWaits, TRUE, __ATOMIC_SEQ_CST);
+    memset(&Poison, 0xDD, sizeof(Poison));
+    REST("the scan");
+    HOST_CHECK_MSG(Devices[2].Worker.EnumStatus == Poison, "the port thread writes to a device that is deleted");
+}
+
+/* The controller goes away, and every request comes back */
+static VOID SurprisePort(VOID)
+{
+    ULONG i;
+
+    PortRemoved = TRUE;
+    for (i = 0; i < DEVICES; i++)
+        Pnp(&Pdo[i], IRP_MN_SURPRISE_REMOVAL);
+    Pnp(&Fdo, IRP_MN_SURPRISE_REMOVAL);
+    HOST_CHECK(ThreadEnded && TimerStopped && Detached);
+    while (RunDpc(&AtapCompletionDpc) || RunDpc(&Port->Worker.Dpc))
+        ;
+}
+static VOID CheckReturned(PTEST_IO Io, PCSTR What)
+{
+    HOST_CHECK_MSG(Io->Done == 1, "%s is never completed: free slots %#x of %#x", What, Port->FreeSlotsBitmap, Port->MaxSlotsBitmap);
+    HOST_CHECK(!Io->Done || Io->Srb.SrbStatus == (Io->Starts ? SRB_STATUS_NO_DEVICE : SRB_STATUS_ABORTED));
+}
+static VOID CheckClosed(VOID)
+{
+    ULONG i;
+
+    HOST_CHECK(Port->FreeSlotsBitmap == Port->MaxSlotsBitmap && !Port->ActiveSlotsBitmap && !Port->Worker.PausedSlotsBitmap);
+    HOST_CHECK(IsListEmpty(&Port->PortQueueList) && !Rescans);
+    HOST_CHECK_MSG(!ControllerBusy, "the other channel never gets the controller again");
+    for (i = 0; i < DEVICES; i++)
+        HOST_CHECK(Devices[i].Common.RemoveLock.Common.IoCount == 1 && (Devices[i].Device.QueueFlags & QUEUE_FLAG_FROZEN_REMOVED));
+}
+static VOID TestRemovalWithActiveCommand(VOID)
+{
+    PTEST_IO Io, Waits;
+
+    StartPort(1, 0);
+    Io = Send(0, 0);
+    Waits = Send(1, 0);
+    SurprisePort();
+    CheckReturned(Waits, "a command that waits for a slot");
+    CheckReturned(Io, "a command on the channel");
+    CheckClosed();
+}
+static VOID TestRemovalWithPausedCommand(VOID)
+{
+    PTEST_IO Io;
+
+    StartPort(1, 0);
+    Io = Send(0, 0);
+    ChangeLink();
+    SurprisePort();
+    CheckReturned(Io, "a paused command");
+    CheckClosed();
+}
+static VOID TestRemovalWithFailedCommand(VOID)
+{
+    PTEST_IO Io;
+
+    StartPort(1, 0);
+    Io = Send(0, 0);
+    End(Io, SRB_STATUS_ERROR);
+    SurprisePort();
+    CheckReturned(Io, "a command that has failed");
+    CheckClosed();
+}
+static VOID TestRemovalWithController(VOID)
+{
+    PTEST_IO Io;
+
+    StartPort(1, PORT_FLAG_IS_SIMPLEX);
+    Io = Send(0, 0);
+    ChangeLink();
+    SurprisePort();
+    CheckReturned(Io, "a paused command");
+    CheckClosed();
+}
+static VOID TestRemovalWaitsForController(VOID)
+{
+    PTEST_IO Io;
+    KIRQL Old;
+
+    StartPort(1, PORT_FLAG_IS_SIMPLEX);
+    ControllerBusy = ControllerTaken = TRUE;
+    Io = Send(0, 0);
+    SurprisePort();
+    if (ControllerTaken)
+    {
+        Old = KfRaiseIrql(DISPATCH_LEVEL);
+        IoFreeController(&Controller);
+        KeLowerIrql(Old);
+    }
+    HOST_CHECK(!Io->Starts && Io->Done == 1);
+    CheckClosed();
+}
+static VOID TestRemovalWithPowerIrp(VOID)
+{
+    PIRP Irp;
+
+    StartPort(DEPTH, 0);
+    Irp = SetPower(1, PowerDeviceD3);
+    SurprisePort();
+    HOST_CHECK_MSG(Irp->IoStatus.Status != STATUS_NOT_SUPPORTED && IsListEmpty(&Devices[1].PowerIrpQueueList), "a power request is never completed");
+    CheckClosed();
+}
+/* The port thread ends the reset and starts the command again before it looks for the end */
+static VOID TestRemovalDuringReset(VOID)
+{
+    PTEST_IO Io;
+
+    StartPort(1, 0);
+    Io = Send(0, 0);
+    Answer = Hangs;
+    ChangeLink();
+    HOST_CHECK(Settle() == &Port->Worker.CompletionEvent && !Io->Done);
+    Answer = Succeeds;
+    SurprisePort();
+    CheckReturned(Io, "a command that was paused by the reset");
+}
+/* A slot is free again as soon as a command ends, and nothing may be sent then */
+static VOID CompleteNow(VOID)
+{
+    LockHook = CompleteNow;
+    while (RunDpc(&AtapCompletionDpc) || __atomic_load_n(&DpcsRunning, __ATOMIC_SEQ_CST))
+        ;
+}
+static VOID TestRemovalStartsNothing(VOID)
+{
+    PTEST_IO Io, Waits;
+
+    StartPort(1, 0);
+    Io = Send(0, 0);
+    Waits = Send(1, 0);
+    /* Only the port itself is removed so far */
+    HookedLock = &Channel.PdoListLock;
+    LockHook = CompleteNow;
+    PortRemoved = TRUE;
+    Pnp(&Fdo, IRP_MN_SURPRISE_REMOVAL);
+    LockHook = NULL;
+    while (RunDpc(&AtapCompletionDpc) || RunDpc(&Port->Worker.Dpc))
+        ;
+    HOST_CHECK_MSG(!Waits->Starts, "a command starts on a port that goes away");
+    CheckReturned(Waits, "a command that waits for a slot");
+    CheckReturned(Io, "a command on the channel");
+    CheckClosed();
+
+    /* A shared interrupt still calls the interrupt routine of a controller that is gone, and nobody is left to look at the events */
+    ChangeLink();
+    HOST_CHECK_MSG(!Port->Worker.Dpc.DpcData, "a DPC is queued for a port that is closed");
+    Io = Send(0, 0);
+    while (RunDpc(&AtapCompletionDpc))
+        ;
+    HOST_CHECK(!Io->Starts && Io->Done == 1);
+}
+/* After a stop the registers are not mapped any more */
+static VOID TestRemovalAfterStop(VOID)
+{
+    PTEST_IO Io;
+
+    StartPort(1, 0);
+    Io = Send(0, 0);
+    Pnp(&Fdo, IRP_MN_STOP_DEVICE);
+    EXPECT("detach");
+    SurprisePort();
+    EXPECT("");
+    CheckReturned(Io, "a command on the channel");
+    CheckClosed();
+}
+/* The start of the port failed before the channel was attached */
+static VOID TestRemovalAfterFailedStart(VOID)
+{
+    StartPort(1, 0);
+    Port->PortFlags &= ~PORT_FLAG_CHANNEL_ATTACHED;
+    Pnp(&Fdo, IRP_MN_REMOVE_DEVICE);
+    HOST_CHECK(ThreadEnded && FdoDeleted && !Aborts);
+    EXPECT("");
+}
+/* The controller is still there, so it may write to memory until it is stopped */
+static VOID TestRemovalWithoutSurprise(VOID)
+{
+    PTEST_IO Io;
+    ULONG i;
+
+    StartPort(1, 0);
+    Io = Send(0, 0);
+    PortRemoved = TRUE;
+    for (i = 0; i < DEVICES; i++)
+        Pnp(&Pdo[i], IRP_MN_REMOVE_DEVICE);
+    Pnp(&Fdo, IRP_MN_REMOVE_DEVICE);
+    EXPECT("reset detach");
+    HOST_CHECK(ThreadEnded && FdoDeleted && Deleted[0] && Deleted[1] && Deleted[2]);
+    CheckReturned(Io, "a command on the channel");
+}
+
+/* The next power request comes while the one before is completed */
+static PIRP NextPower;
+static NTSTATUS NTAPI FirstPowerDone(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
+{
+    IsPortThread = FALSE;
+    NextPower = SetPower(1, PowerDeviceD0);
+    IsPortThread = TRUE;
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+static VOID TestNextPowerRequest(VOID)
+{
+    PIRP Irp = HostAllocateIrp(3);
+    PIO_STACK_LOCATION Stack;
+    KIRQL Old;
+
+    StartPort(DEPTH, 0);
+    IoSetNextIrpStackLocation(Irp);
+    IoSetCompletionRoutine(Irp, FirstPowerDone, NULL, TRUE, TRUE, TRUE);
+    IoSetNextIrpStackLocation(Irp);
+    Stack = IoGetCurrentIrpStackLocation(Irp);
+    Stack->MajorFunction = IRP_MJ_POWER;
+    Stack->MinorFunction = IRP_MN_SET_POWER;
+    Stack->Parameters.Power.State.DeviceState = PowerDeviceD3;
+    IoAcquireRemoveLock(&Devices[1].Common.RemoveLock, Irp);
+    KeAcquireSpinLock(&Devices[1].Device.QueueLock, &Old);
+    InsertTailList(&Devices[1].PowerIrpQueueList, &Irp->Tail.Overlay.ListEntry);
+    KeReleaseSpinLock(&Devices[1].Device.QueueLock, Old);
+    Request(ACTION_DEVICE_POWER, 1);
+    REST("power down");
+    HOST_CHECK(NextPower);
+    HOST_CHECK_MSG(NextPower->IoStatus.Status == STATUS_SUCCESS, "the next power request is never handled: events of the device %#x, queue %s",
+                   (unsigned)Devices[1].Worker.EventsPending, IsListEmpty(&Devices[1].PowerIrpQueueList) ? "empty" : "not empty");
+    HOST_CHECK(Devices[1].Common.DevicePowerState == PowerDeviceD0);
 }
 
 /* Every case has a process of its own */
@@ -1363,5 +1891,21 @@ int main(void)
     RUN_CASE(TestExit);
     RUN_CASE(TestExitMeetsEvent);
     RUN_CASE(TestNoExtraRun);
+    RUN_CASE(TestScanMeetsReset);
+    RUN_CASE(TestScanMeetsTimings);
+    RUN_CASE(TestCountIsReadLate);
+    RUN_CASE(TestRemovedWhileDropped);
+    RUN_CASE(TestRemovalWithActiveCommand);
+    RUN_CASE(TestRemovalWithPausedCommand);
+    RUN_CASE(TestRemovalWithFailedCommand);
+    RUN_CASE(TestRemovalWithController);
+    RUN_CASE(TestRemovalWaitsForController);
+    RUN_CASE(TestRemovalWithPowerIrp);
+    RUN_CASE(TestRemovalDuringReset);
+    RUN_CASE(TestRemovalStartsNothing);
+    RUN_CASE(TestRemovalAfterStop);
+    RUN_CASE(TestRemovalAfterFailedStart);
+    RUN_CASE(TestRemovalWithoutSurprise);
+    RUN_CASE(TestNextPowerRequest);
     return HOST_CHECK_DONE();
 }
