@@ -15,6 +15,7 @@
 #define BLOCK 0x10000
 #define BLOCKS 0x14001
 #define SAVED 56
+#define COPY_STEP 0x40000
 #define SIZE (8 * 1048576 + 123)
 #define HALF (4 * 1048576)
 #define T0 0x01D9000011111100LL
@@ -31,9 +32,9 @@ static OPENED Opens[4];
 static DWORD LastError;
 static ULONG Sector, Deletes, Operations, DieAt, SavedWrites, Calls;
 static ULONGLONG BytesRead, BytesWritten;
-static BOOL PowerLoss, Unflushed, CancelFlag;
+static BOOL PowerLoss, Unflushed, CancelFlag, TakenWhenWritable;
 static LONGLONG FailRead, FailWrite, ActAt;
-static ULONG FailWriteLength;
+static ULONG FailWriteLength, TornBytes;
 static ACTION Action;
 static CALL Call[200];
 static jmp_buf Death;
@@ -142,6 +143,9 @@ HANDLE WINAPI CreateFileW(LPCWSTR Name, DWORD Access, DWORD Share, LPSECURITY_AT
         return INVALID_HANDLE_VALUE;
     LastError = ERROR_ACCESS_DENIED;
     if (Of->Exists && (Of->Attributes & FILE_ATTRIBUTE_READONLY) && ((Access & GENERIC_WRITE) || Disposition == CREATE_ALWAYS))
+        return INVALID_HANDLE_VALUE;
+    LastError = ERROR_SHARING_VIOLATION;
+    if (Of == &Target && TakenWhenWritable && (Access & GENERIC_WRITE))
         return INVALID_HANDLE_VALUE;
     LastError = Disposition == CREATE_ALWAYS && Of->Exists ? ERROR_ALREADY_EXISTS : NO_ERROR;
     if (Disposition != OPEN_EXISTING)
@@ -290,7 +294,11 @@ NTSTATUS NTAPI NtWriteFile(HANDLE Handle, HANDLE Event, PIO_APC_ROUTINE Apc, PVO
     HOST_CHECK(Opened->Of == &Target && (Opened->Access & GENERIC_WRITE) && At + Length <= (LONGLONG)BLOCKS * BLOCK);
     Operation();
     if (FailWrite >= 0 && FailWrite >= At && FailWrite < At + Length && (FailWriteLength == 0 || FailWriteLength == Length))
+    {
+        for (i = 0; i < TornBytes; i++)
+            SetTargetByte(At + i, ((PUCHAR)Buffer)[i]);
         return STATUS_CONNECTION_DISCONNECTED;
+    }
     if (Position)
     {
         HOST_CHECK_MSG(!Unflushed, "the position %lld is saved before its data", ((PLONGLONG)Buffer)[5]);
@@ -356,7 +364,8 @@ static VOID Start(LONGLONG Size, BOOL SourceRemote, BOOL TargetRemote)
     EmptyTarget();
     Source = (DISK_FILE){ TRUE, SourceRemote, Size, T0, T0, FILE_ATTRIBUTE_ARCHIVE, 0 };
     Target = (DISK_FILE){ FALSE, TargetRemote };
-    Sector = DieAt = FailWriteLength = 0;
+    Sector = DieAt = FailWriteLength = TornBytes = 0;
+    TakenWhenWritable = FALSE;
     FailRead = FailWrite = -1;
 }
 
@@ -575,6 +584,16 @@ static VOID TestExisting(VOID)
     CheckWhole("finished read-only");
 
     Start(SIZE, FALSE, TRUE);
+    Source.Attributes |= FILE_ATTRIBUTE_READONLY;
+    Interrupt("read-only and taken");
+    TakenWhenWritable = TRUE;
+    HOST_CHECK(!Copy(R, NOTHING, 0) && LastError == ERROR_SHARING_VIOLATION);
+    HOST_CHECK_MSG(Target.Exists && Target.Attributes == Source.Attributes, "taken: attributes %x", Target.Attributes);
+    TakenWhenWritable = FALSE;
+    HOST_CHECK(Copy(R, NOTHING, 0) && Call[0].Total == HALF);
+    CheckWhole("read-only and taken");
+
+    Start(SIZE, FALSE, TRUE);
     Interrupt("read-only target");
     Target.Attributes = FILE_ATTRIBUTE_READONLY;
     HOST_CHECK(!Copy(R, NOTHING, 0) && LastError == ERROR_ACCESS_DENIED && Target.Exists && BytesWritten == 0);
@@ -633,25 +652,39 @@ static VOID TestErrors(VOID)
         CheckWhole(Cases[i].Name);
     }
 
-    /* the first bytes cannot be put back: once reading them, once writing them, and the unfinished file must not stay */
-    for (j = 0; j < 2; j++)
+    /* Windows 11 deletes the copy when it cannot read the first bytes again */
+    Start(SIZE, FALSE, TRUE);
+    Interrupt("reading the first bytes");
+    FailRead = 0;
+    HOST_CHECK(!Copy(R, NOTHING, 0) && LastError == ERROR_GEN_FAILURE && !Target.Exists);
+    FailRead = -1;
+    HOST_CHECK(Copy(R, NOTHING, 0));
+    CheckWhole("after reading the first bytes failed");
+
+    /* the share goes away while the first bytes are written, after any number of them */
+    for (i = 0; i <= SAVED; i++)
     {
         Start(SIZE, FALSE, TRUE);
-        Interrupt("putting back");
-        FailRead = j == 0 ? 0 : -1;
-        FailWrite = j == 0 ? -1 : 0;
+        Copy(R, STOP, SIZE);
+        FailWrite = 0;
         FailWriteLength = SAVED;
-        HOST_CHECK(Copy(R, DIE, SIZE) == FALSE);
-        if (j == 1)
-        {
-            FailWrite = -1;
-            Copy(R, STOP, SIZE);
-            FailWrite = 0;
-        }
-        HOST_CHECK_MSG(!Copy(R, NOTHING, 0) && LastError == ERROR_GEN_FAILURE && !Target.Exists, "put back %u: error %u", j, LastError);
-        FailRead = FailWrite = -1;
+        TornBytes = i;
+        HOST_CHECK_MSG(!Copy(R, NOTHING, 0) && LastError == ERROR_GEN_FAILURE, "torn after %u: error %u", i, LastError);
+        HOST_CHECK_MSG(Target.Exists && Deletes == 0, "torn after %u: the copy is gone", i);
+        HOST_CHECK(Target.Written != Source.Written);
+        FailWrite = -1;
         HOST_CHECK(Copy(R, NOTHING, 0));
-        CheckWhole("after putting back failed");
+        HOST_CHECK_MSG(Call[0].Total == (i == 0 ? SIZE / COPY_STEP * COPY_STEP : 0), "torn after %u: from %lld", i, Call[0].Total);
+        CheckWhole("torn");
+    }
+    for (i = 1; i < SAVED; i++)
+    {
+        Start(SIZE, FALSE, TRUE);
+        Interrupt("torn from the end");
+        for (j = i; j < SAVED; j++)
+            SetTargetByte(j, Byte(Source.Seed, j));
+        HOST_CHECK_MSG(Copy(R, NOTHING, 0) && Call[0].Total == 0, "torn from %u: from %lld", i, Call[0].Total);
+        CheckWhole("torn from the end");
     }
 
     Start(SIZE, FALSE, TRUE);

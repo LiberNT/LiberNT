@@ -525,6 +525,8 @@ BasepCopyRestartable(
             Status = NtWriteFile(FileHandleDest, NULL, NULL, NULL, &IoStatusBlock, Buffer, sizeof(*State), &Offset, NULL);
             if (NT_SUCCESS(Status) && IoStatusBlock.Information != sizeof(*State))
                 Status = STATUS_DISK_FULL;
+            if (!NT_SUCCESS(Status))
+                *KeepDest = TRUE;
         }
     }
 
@@ -913,6 +915,12 @@ BasepCopyFileExW(IN LPCWSTR lpExistingFileName,
                 {
                     if (DestExists && GetLastError() == ERROR_FILE_EXISTS)
                         SetLastError(ERROR_ALREADY_EXISTS);
+                    if (ReadOnlyCleared)
+                    {
+                        SystemError = GetLastError();
+                        SetFileAttributesW(lpNewFileName, FileBasic.FileAttributes);
+                        SetLastError(SystemError);
+                    }
                     WARN("Error %lu during opening of dest file\n", GetLastError());
                 }
             }
