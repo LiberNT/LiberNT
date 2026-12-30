@@ -127,6 +127,7 @@ typedef enum _COMPOSITION_DISPLAY_CHANGE
 
 static REDIRECT_ENTRY  g_Redirects[COMPOSITION_MAX_WINDOWS];
 static volatile LONG   g_DisplayChange = CompositionDisplayStable;
+static BOOL g_LostPicturesOwed;
 static ULONG           g_RedirectHighWater = 0;
 static volatile LONG   g_DxFrameSeen = FALSE; /* a frame that GDI may draw over was published */
 /* g_Redirects[i].Wnd, packed so a lookup does not touch every large entry. */
@@ -4634,11 +4635,16 @@ IntCompositionKeepPicture(_Inout_ REDIRECT_ENTRY *Entry, _In_ BOOL Synchronized)
     ASSERT(Entry->PictureSource == NULL);
     Entry->PictureComplete = r->FrontValid && !r->FrontHeld &&
                              !IntCompositionPaintOpen(Entry, (LONGLONG)KeQueryInterruptTime());
-    Entry->PictureLost = FALSE;
+    /* Several changes can share one redraw, a picture stays lost until then */
+    if (!g_LostPicturesOwed)
+        Entry->PictureLost = FALSE;
     if (r->BackSection != NULL)
     {
-        if (r->FrontValid && !r->FrontHeld && !r->Virtual && IntCompositionIsGLWindow(Entry->Wnd))
-            Entry->PictureLost = !IntCompositionRefreshBack(r);
+        if (r->FrontValid && !r->FrontHeld && !r->Virtual && IntCompositionIsGLWindow(Entry->Wnd) &&
+            !IntCompositionRefreshBack(r))
+        {
+            Entry->PictureLost = TRUE;
+        }
         IntCompositionMoveBack(r, &Kept);
     }
     else
@@ -4787,7 +4793,10 @@ IntCompositionOnDisplayChangeEnd(_In_ BOOL Changed)
         if (InterlockedExchange(&e->PictureSourceDrawn, FALSE))
             e->PictureLost = TRUE;
         if (e->PictureLost)
+        {
+            g_LostPicturesOwed = TRUE;
             IntCompositionForgetMergedFrames(e);
+        }
     }
     Change = InterlockedExchange(&g_DisplayChange, CompositionDisplayStable);
     ASSERT(Change == CompositionDisplayRestoring);
@@ -4831,6 +4840,7 @@ IntCompositionRedrawLostPictures(VOID)
         if (e != NULL)
             e->PictureLost = FALSE;
     }
+    g_LostPicturesOwed = !Redrawn;
     UserRedrawDesktopPicture();
     IntCompositionDamageWindow(NULL);
     return Redrawn;

@@ -3406,7 +3406,7 @@ UserNotifyDisplayChange(
 
     //co_IntShowDesktop(pdesk, ppdev->gdiinfo.ulHorzRes, ppdev->gdiinfo.ulVertRes);
 
-    if (gpsi->BitCount != OrigBC || !IntCompositionRedrawLostPictures())
+    if (!IntCompositionRedrawLostPictures() || gpsi->BitCount != OrigBC)
         UserRedrawDesktop();
 }
 
