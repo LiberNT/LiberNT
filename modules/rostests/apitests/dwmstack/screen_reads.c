@@ -277,12 +277,13 @@ IsThreadWaiting(PSYSTEM_PROCESS_INFORMATION Process, DWORD ThreadId)
     for (Index = 0; Index < Process->NumberOfThreads; Index++)
     {
         if (Threads[Index].ClientId.UniqueThread == UlongToHandle(ThreadId))
-            return Threads[Index].ThreadState == Waiting && Threads[Index].WaitReason == Executive;
+            return Threads[Index].ThreadState == Waiting &&
+                   (Threads[Index].WaitReason == Executive || Threads[Index].WaitReason == WrUserRequest);
     }
     return FALSE;
 }
 
-/* A screen read waits for the compositor in an executive wait. Returns FALSE when the read ends without one */
+/* A screen read waits for the compositor as the driver or the window manager does. Returns FALSE when the read ends without one */
 static BOOL
 WaitForWaitingRead(HANDLE Thread, DWORD ThreadId)
 {
