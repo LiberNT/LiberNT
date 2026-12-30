@@ -45,6 +45,7 @@ typedef struct _WINE_REGSTOREINFO
     struct list      ctlsToDelete;
     HANDLE           key_modified_event;
 #ifdef __LIBERNT__
+    BOOL             reread;
     LONG             auto_resync;
     struct list      notify_events;
     WCHAR           *roaming_dir;
@@ -52,6 +53,9 @@ typedef struct _WINE_REGSTOREINFO
 } WINE_REGSTOREINFO;
 
 #ifdef __LIBERNT__
+#define REG_READ_ENTRY_FAILED 0x1
+#define REG_READ_LIST_FAILED  0x2
+
 typedef struct _WINE_REGSTORE_NOTIFY
 {
     struct list entry;
@@ -223,11 +227,18 @@ static void CRYPT_AddSerializedContext(const BYTE *buf, DWORD size, DWORD contex
     }
 }
 
+#ifdef __LIBERNT__
+DWORD CRYPT_RegReadSerializedFromReg(HKEY key, DWORD contextType, HCERTSTORE store, DWORD disposition)
+#else
 void CRYPT_RegReadSerializedFromReg(HKEY key, DWORD contextType, HCERTSTORE store, DWORD disposition)
+#endif
 {
     LONG rc;
     DWORD index = 0;
     WCHAR subKeyName[MAX_PATH];
+#ifdef __LIBERNT__
+    DWORD failed = 0;
+#endif
 
     do {
         DWORD size = ARRAY_SIZE(subKeyName);
@@ -247,6 +258,10 @@ void CRYPT_RegReadSerializedFromReg(HKEY key, DWORD contextType, HCERTSTORE stor
                 rc = RegQueryValueExW(subKey, L"Blob", NULL, NULL, NULL, &size);
                 if (!rc)
                     buf = CryptMemAlloc(size);
+#ifdef __LIBERNT__
+                if (!rc && !buf)
+                    rc = ERROR_OUTOFMEMORY;
+#endif
                 if (buf)
                 {
                     rc = RegQueryValueExW(subKey, L"Blob", NULL, NULL, buf,
@@ -257,14 +272,23 @@ void CRYPT_RegReadSerializedFromReg(HKEY key, DWORD contextType, HCERTSTORE stor
                 }
                 RegCloseKey(subKey);
             }
+#ifdef __LIBERNT__
+            if (rc && rc != ERROR_FILE_NOT_FOUND && rc != ERROR_KEY_DELETED)
+                failed = REG_READ_ENTRY_FAILED;
+#endif
             /* Ignore intermediate errors, continue enumerating */
             rc = ERROR_SUCCESS;
         }
     } while (!rc);
+#ifdef __LIBERNT__
+    if (rc != ERROR_NO_MORE_ITEMS && rc != ERROR_KEY_DELETED)
+        failed |= REG_READ_LIST_FAILED;
+    return failed;
+#endif
 }
 
 #ifdef __LIBERNT__
-static BOOL CRYPT_RegReadFromReg(HKEY key, HCERTSTORE store, DWORD disposition)
+static DWORD CRYPT_RegReadFromReg(HKEY key, HCERTSTORE store, DWORD disposition)
 #else
 static void CRYPT_RegReadFromReg(HKEY key, HCERTSTORE store, DWORD disposition)
 #endif
@@ -274,7 +298,7 @@ static void CRYPT_RegReadFromReg(HKEY key, HCERTSTORE store, DWORD disposition)
      CERT_STORE_CRL_CONTEXT_FLAG, CERT_STORE_CTL_CONTEXT_FLAG };
     DWORD i;
 #ifdef __LIBERNT__
-    BOOL ret = TRUE;
+    DWORD failed = 0;
 #endif
 
     for (i = 0; i < ARRAY_SIZE(subKeys); i++)
@@ -291,16 +315,20 @@ static void CRYPT_RegReadFromReg(HKEY key, HCERTSTORE store, DWORD disposition)
 #endif
         if (!rc)
         {
+#ifdef __LIBERNT__
+            failed |= CRYPT_RegReadSerializedFromReg(hKey, contextFlags[i], store, disposition);
+#else
             CRYPT_RegReadSerializedFromReg(hKey, contextFlags[i], store, disposition);
+#endif
             RegCloseKey(hKey);
         }
 #ifdef __LIBERNT__
         else if (rc != ERROR_FILE_NOT_FOUND && rc != ERROR_KEY_DELETED)
-            ret = FALSE;
+            failed |= REG_READ_LIST_FAILED;
 #endif
     }
 #ifdef __LIBERNT__
-    return ret;
+    return failed;
 #endif
 }
 
@@ -829,7 +857,7 @@ static BOOL WINAPI CRYPT_RegControl(HCERTSTORE hCertStore, DWORD dwFlags,
         HCERTSTORE memStore;
         DWORD ret;
 #ifdef __LIBERNT__
-        BOOL complete = TRUE;
+        DWORD failed = 0;
 #endif
 
         EnterCriticalSection(&store->cs);
@@ -837,14 +865,17 @@ static BOOL WINAPI CRYPT_RegControl(HCERTSTORE hCertStore, DWORD dwFlags,
 #ifdef __LIBERNT__
         if (store->roaming_dir)
             SetEvent(store->key_modified_event);
-#endif
+        ret = WaitForSingleObject(store->key_modified_event, 0);
+        if (ret != WAIT_TIMEOUT || store->reread)
+#else
         if ((ret = WaitForSingleObject(store->key_modified_event, 0)) != WAIT_TIMEOUT)
+#endif
         {
             memStore = CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, CERT_STORE_CREATE_NEW_FLAG, NULL);
 #ifdef __LIBERNT__
             if (!store->key)
                 SetEvent(store->key_modified_event);
-            else
+            else if (ret != WAIT_TIMEOUT)
 #endif
             if (RegNotifyChangeKeyValue(store->key, TRUE, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET,
                 store->key_modified_event, TRUE))
@@ -858,12 +889,11 @@ static BOOL WINAPI CRYPT_RegControl(HCERTSTORE hCertStore, DWORD dwFlags,
             if (store->roaming_dir)
                 CRYPT_RoamingReadFromDir(store->roaming_dir, memStore, CERT_STORE_ADD_REPLACE_EXISTING);
             else
-                complete = CRYPT_RegReadFromReg(store->key, memStore, CERT_STORE_ADD_REPLACE_EXISTING);
+                failed = CRYPT_RegReadFromReg(store->key, memStore, CERT_STORE_ADD_REPLACE_EXISTING);
             /* FIXME: Windows 11 also fails the resync with ERROR_ACCESS_DENIED when the registry cannot be read */
-            if (complete && memStore)
+            if (!(failed & REG_READ_LIST_FAILED) && memStore)
                 I_CertUpdateStore(store->memStore, memStore, 0, 0);
-            else
-                SetEvent(store->key_modified_event);
+            store->reread = failed || !memStore;
 #else
             CRYPT_RegReadFromReg(store->key, memStore, CERT_STORE_ADD_REPLACE_EXISTING);
             I_CertUpdateStore(store->memStore, memStore, 0, 0);
@@ -1105,6 +1135,7 @@ WINECRYPT_CERTSTORE *CRYPT_RegOpenStore(HCRYPTPROV hCryptProv, DWORD dwFlags,
                     list_init(&regInfo->crlsToDelete);
                     list_init(&regInfo->ctlsToDelete);
 #ifdef __LIBERNT__
+                    regInfo->reread = FALSE;
                     regInfo->auto_resync = FALSE;
                     list_init(&regInfo->notify_events);
                     regInfo->roaming_dir = NULL;
@@ -1136,7 +1167,7 @@ WINECRYPT_CERTSTORE *CRYPT_RegOpenStore(HCRYPTPROV hCryptProv, DWORD dwFlags,
                     if (regInfo->roaming_dir)
                         CRYPT_RoamingReadStore(regInfo);
                     else
-                        CRYPT_RegReadFromReg(regInfo->key, regInfo->memStore, CERT_STORE_ADD_ALWAYS);
+                        regInfo->reread = CRYPT_RegReadFromReg(regInfo->key, regInfo->memStore, CERT_STORE_ADD_ALWAYS) != 0;
 #else
                     if (RegNotifyChangeKeyValue(regInfo->key, TRUE, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET,
                         regInfo->key_modified_event, TRUE))

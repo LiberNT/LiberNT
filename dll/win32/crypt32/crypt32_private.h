@@ -393,7 +393,11 @@ WINECRYPT_CERTSTORE *CRYPT_FileNameOpenStoreW(HCRYPTPROV hCryptProv,
 void CRYPT_ImportSystemRootCertsToReg(void);
 BOOL CRYPT_SerializeContextToReg(HKEY key, DWORD flags, const WINE_CONTEXT_INTERFACE *context_iface,
     const void *context);
+#ifdef __LIBERNT__
+DWORD CRYPT_RegReadSerializedFromReg(HKEY key, DWORD contextType,
+#else
 void CRYPT_RegReadSerializedFromReg(HKEY key, DWORD contextType,
+#endif
     HCERTSTORE store, DWORD disposition);
 void CRYPT_RegDeleteFromReg(HKEY key, const BYTE *sha1_hash);
 void CRYPT_HashToStr(const BYTE *hash, LPWSTR asciiHash);

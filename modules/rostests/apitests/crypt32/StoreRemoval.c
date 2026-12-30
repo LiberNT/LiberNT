@@ -407,9 +407,10 @@ TestMissingKeys(VOID)
 static
 VOID
 TestUnreadableStore(
-    _In_ DWORD Flags)
+    _In_ DWORD Flags,
+    _In_ PCWSTR SubKeyName)
 {
-    BYTE Saved[1024];
+    ULONG Saved[256];
     PSECURITY_DESCRIPTOR SavedSd = (PSECURITY_DESCRIPTOR)Saved;
     DWORD Size = sizeof(Saved);
     HCERTSTORE Writer, Reader;
@@ -428,8 +429,13 @@ TestUnreadableStore(
         CertFreeCertificateContext(Root);
     Reader = CertOpenStore(CERT_STORE_PROV_REG, 0, 0, Flags, Key);
     ok(Reader != NULL, "CertOpenStore failed 0x%lx\n", GetLastError());
-    Status = RegOpenKeyExW(Key, L"Certificates", 0, READ_CONTROL | WRITE_DAC, &SubKey);
+    Status = RegOpenKeyExW(Key, SubKeyName, 0, READ_CONTROL | WRITE_DAC, &SubKey);
     ok(Status == ERROR_SUCCESS, "RegOpenKeyExW failed %ld\n", Status);
+    if (Status == ERROR_SUCCESS)
+    {
+        Status = RegGetKeySecurity(SubKey, DACL_SECURITY_INFORMATION, SavedSd, &Size);
+        ok(Status == ERROR_SUCCESS, "RegGetKeySecurity failed %ld\n", Status);
+    }
     if (Writer && Reader && Status == ERROR_SUCCESS)
     {
         CheckContents(Reader, 1, 0, "opened");
@@ -437,8 +443,6 @@ TestUnreadableStore(
            "cannot add the certificate 0x%lx\n", GetLastError());
         ok(CertControlStore(Writer, 0, CERT_STORE_CTRL_COMMIT, NULL), "commit failed 0x%lx\n", GetLastError());
 
-        Status = RegGetKeySecurity(SubKey, DACL_SECURITY_INFORMATION, SavedSd, &Size);
-        ok(Status == ERROR_SUCCESS, "RegGetKeySecurity failed %ld\n", Status);
         SetKeyDacl(SubKey, L"D:P");
         CertControlStore(Reader, 0, CERT_STORE_CTRL_RESYNC, NULL);
         CheckContents(Reader, 1, 0, "unreadable");
@@ -459,6 +463,86 @@ TestUnreadableStore(
         CheckContents(Reader, 0, 0, "store deleted");
         CertCloseStore(Reader, 0);
     }
+}
+
+static
+VOID
+TestUnreadableEntry(
+    _In_ DWORD Flags)
+{
+    HKEY Key, SubKey = NULL, EntryKey = NULL;
+    HCERTSTORE Writer, Reader, Late = NULL;
+    WCHAR Name[64], EntryName[64];
+    ULONG Saved[256];
+    PSECURITY_DESCRIPTOR SavedSd = (PSECURITY_DESCRIPTOR)Saved;
+    DWORD Size = sizeof(Saved), Length = ARRAYSIZE(EntryName), Value = 1;
+    PCCERT_CONTEXT Root;
+    LSTATUS Status;
+
+    Key = CreateStoreKey(Name, ARRAYSIZE(Name));
+    if (!Key)
+        return;
+    Writer = CertOpenStore(CERT_STORE_PROV_REG, 0, 0, 0, Key);
+    ok(Writer != NULL, "CertOpenStore failed 0x%lx\n", GetLastError());
+    if (Writer)
+    {
+        Root = AddRoot(Writer, L"root");
+        if (Root)
+            CertFreeCertificateContext(Root);
+        CertCloseStore(Writer, 0);
+    }
+    Reader = CertOpenStore(CERT_STORE_PROV_REG, 0, 0, Flags, Key);
+    ok(Reader != NULL, "CertOpenStore failed 0x%lx\n", GetLastError());
+    Status = RegOpenKeyExW(Key, L"Certificates", 0, KEY_ALL_ACCESS, &SubKey);
+    ok(Status == ERROR_SUCCESS, "RegOpenKeyExW failed %ld\n", Status);
+    if (Status == ERROR_SUCCESS)
+    {
+        Status = RegEnumKeyExW(SubKey, 0, EntryName, &Length, NULL, NULL, NULL, NULL);
+        ok(Status == ERROR_SUCCESS, "RegEnumKeyExW failed %ld\n", Status);
+    }
+    if (Status == ERROR_SUCCESS)
+    {
+        Status = RegOpenKeyExW(SubKey, EntryName, 0, READ_CONTROL | WRITE_DAC, &EntryKey);
+        ok(Status == ERROR_SUCCESS, "RegOpenKeyExW failed %ld\n", Status);
+    }
+    if (Status == ERROR_SUCCESS)
+    {
+        Status = RegGetKeySecurity(EntryKey, DACL_SECURITY_INFORMATION, SavedSd, &Size);
+        ok(Status == ERROR_SUCCESS, "RegGetKeySecurity failed %ld\n", Status);
+    }
+    if (Reader && Status == ERROR_SUCCESS)
+    {
+        CheckContents(Reader, 1, 0, "opened");
+        SetKeyDacl(EntryKey, L"D:P");
+        Status = RegSetValueExW(SubKey, L"Changed", 0, REG_DWORD, (PBYTE)&Value, sizeof(Value));
+        ok(Status == ERROR_SUCCESS, "RegSetValueExW failed %ld\n", Status);
+        ok(CertControlStore(Reader, 0, CERT_STORE_CTRL_RESYNC, NULL), "resync failed 0x%lx\n", GetLastError());
+        CheckContents(Reader, 0, 0, "unreadable entry");
+        ok(CertControlStore(Reader, 0, CERT_STORE_CTRL_RESYNC, NULL), "resync failed 0x%lx\n", GetLastError());
+        CheckContents(Reader, 0, 0, "still unreadable entry");
+        Late = CertOpenStore(CERT_STORE_PROV_REG, 0, 0, Flags, Key);
+        ok(Late != NULL, "CertOpenStore failed 0x%lx\n", GetLastError());
+        if (Late)
+            CheckContents(Late, 0, 0, "opened with an unreadable entry");
+
+        Status = RegSetKeySecurity(EntryKey, DACL_SECURITY_INFORMATION, SavedSd);
+        ok(Status == ERROR_SUCCESS, "RegSetKeySecurity failed %ld\n", Status);
+        ok(CertControlStore(Reader, 0, CERT_STORE_CTRL_RESYNC, NULL), "resync failed 0x%lx\n", GetLastError());
+        CheckContents(Reader, 1, 0, "readable entry");
+        if (Late)
+        {
+            ok(CertControlStore(Late, 0, CERT_STORE_CTRL_RESYNC, NULL), "resync failed 0x%lx\n", GetLastError());
+            CheckContents(Late, 1, 0, "readable entry, opened while unreadable");
+            CertCloseStore(Late, 0);
+        }
+    }
+    if (EntryKey)
+        RegCloseKey(EntryKey);
+    if (SubKey)
+        RegCloseKey(SubKey);
+    if (Reader)
+        CertCloseStore(Reader, 0);
+    DeleteStoreKey(Key, Name);
 }
 
 static
@@ -549,11 +633,17 @@ START_TEST(StoreRemoval)
 {
     winetest_push_context("writable");
     TestRegistryStore(0);
-    TestUnreadableStore(0);
+    TestUnreadableStore(0, L"Certificates");
+    TestUnreadableStore(0, L"CRLs");
+    TestUnreadableStore(0, L"CTLs");
+    TestUnreadableEntry(0);
     winetest_pop_context();
     winetest_push_context("read-only");
     TestRegistryStore(CERT_STORE_READONLY_FLAG);
-    TestUnreadableStore(CERT_STORE_READONLY_FLAG);
+    TestUnreadableStore(CERT_STORE_READONLY_FLAG, L"Certificates");
+    TestUnreadableStore(CERT_STORE_READONLY_FLAG, L"CRLs");
+    TestUnreadableStore(CERT_STORE_READONLY_FLAG, L"CTLs");
+    TestUnreadableEntry(CERT_STORE_READONLY_FLAG);
     TestMissingKeys();
     winetest_pop_context();
     winetest_push_context("trusted root");
