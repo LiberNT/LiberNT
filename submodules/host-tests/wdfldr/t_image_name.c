@@ -11,10 +11,12 @@
 #include <stdlib.h>
 
 WDFLDR_DIAGS WdfLdrDiags;
+WDF_LDR_GLOBALS WdfLdrGlobals;
 static int OpenKeys;
 static ULONG ValueType;
 static const VOID *ValueData;
 static ULONG ValueLength;
+static WCHAR AfterValue;
 
 NTSTATUS NTAPI ZwOpenKey(PHANDLE KeyHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes)
 {
@@ -44,7 +46,48 @@ NTSTATUS NTAPI ZwQueryValueKey(HANDLE KeyHandle, PUNICODE_STRING ValueName,
     Info->Type = ValueType;
     Info->DataLength = ValueLength;
     memcpy(Info->Data, ValueData, ValueLength);
+    if (Length >= Needed + sizeof(AfterValue))
+        memcpy(Info->Data + ValueLength, &AfterValue, sizeof(AfterValue));
     return STATUS_SUCCESS;
+}
+
+static VOID CheckName(PCSTR What, PCWSTR Value, ULONG Length, PCWSTR Expected)
+{
+    static const WCHAR After[] = { UNICODE_NULL, L'X' };
+    UNICODE_STRING Service = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\Wdf01000");
+    USHORT Size = Expected ? (USHORT)(wcslen(Expected) * sizeof(WCHAR)) : 0;
+    NTSTATUS Status;
+    ULONG i;
+
+    ValueType = REG_EXPAND_SZ;
+    ValueData = Value;
+    ValueLength = Length;
+    for (i = 0; i < RTL_NUMBER_OF(After); i++)
+    {
+        UNICODE_STRING Name = { 0 };
+        ULONG Blocks = HostPoolAllocations - HostPoolFrees;
+
+        AfterValue = After[i];
+        Status = GetImageName(&Service, &Name);
+        if (Expected)
+        {
+            HOST_CHECK_MSG(Status == STATUS_SUCCESS, "%s, %#x after the value: status %#x", What, After[i], (unsigned)Status);
+            HOST_CHECK_MSG(Name.Length == Size && Name.Buffer && !memcmp(Name.Buffer, Expected, min(Size, Name.Length)),
+                           "%s, %#x after the value: %u bytes instead of %u", What, After[i], Name.Length, Size);
+            HOST_CHECK_MSG(Name.MaximumLength == Size + sizeof(WCHAR) && Name.Buffer &&
+                           Name.Buffer[Name.Length / sizeof(WCHAR)] == UNICODE_NULL,
+                           "%s, %#x after the value: the name is not terminated", What, After[i]);
+        }
+        else
+        {
+            HOST_CHECK_MSG(Status == STATUS_INVALID_PARAMETER, "%s, %#x after the value: status %#x", What, After[i], (unsigned)Status);
+        }
+        if (NT_SUCCESS(Status))
+            RtlFreeUnicodeString(&Name);
+        HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == Blocks && OpenKeys == 0,
+                       "%s, %#x after the value: memory or the service key was left behind", What, After[i]);
+    }
+    AfterValue = UNICODE_NULL;
 }
 
 int main(void)
@@ -73,5 +116,17 @@ int main(void)
     Status = GetImageName(&Service, &Name);
     HOST_CHECK_MSG(Status == STATUS_OBJECT_TYPE_MISMATCH && OpenKeys == 0,
                    "an ImagePath that is not a string was taken as a name");
+
+    CheckName("terminated path", Path, sizeof(Path), Expected);
+    CheckName("path without a terminator", Path, sizeof(Path) - sizeof(WCHAR), Expected);
+    CheckName("name alone", Expected, sizeof(Expected), Expected);
+    CheckName("name alone without a terminator", Expected, sizeof(Expected) - sizeof(WCHAR), Expected);
+    CheckName("one character", L"a", 2 * sizeof(WCHAR), L"a");
+    CheckName("one character without a terminator", L"a", sizeof(WCHAR), L"a");
+    CheckName("one character after a backslash", L"\\a", 3 * sizeof(WCHAR), NULL);
+    CheckName("nothing after the backslash", L"drivers\\", 9 * sizeof(WCHAR), NULL);
+    CheckName("only a terminator", L"", sizeof(WCHAR), NULL);
+    CheckName("no data", L"", 0, NULL);
+    CheckName("one byte", L"a", 1, NULL);
     return HOST_CHECK_DONE();
 }
