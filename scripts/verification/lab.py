@@ -266,10 +266,17 @@ def commands(a):
             tool + " /querysettings",
         ]
     if name == "app":
-        target = filename(a.target, "exe")
         extra = getattr(a, "arguments", None) or {}
         if a.os == "libernt":
+            # LiberNT system binaries are not all .exe: format.com is a real
+            # critical application. The .com shape is confined to this lane —
+            # the Windows lane keeps the operator-built-binary .exe contract.
+            try:
+                target = filename(a.target, "exe")
+            except ValueError:
+                target = filename(a.target, "com")
             return _app_libernt_steps(a, target, extra)
+        target = filename(a.target, "exe")
         # Operator-controlled invocation arguments (e.g. '/c dir' for cmd.exe):
         # non-interactive binaries must exit on their own for the lifecycle to
         # complete. Not adversarial input; embedded verbatim like every other

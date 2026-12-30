@@ -1799,6 +1799,26 @@ class LiberntAppGenerationTest(unittest.TestCase):
                 # final cleanup may legitimately be the APP_RC process gate
                 self.assertNotIn('if not "%ERRORLEVEL%"=="0" goto failed', follow, f"cleanup gated: {line}")
 
+    def test_com_target_accepted_on_libernt_rejected_on_win11(self):
+        lines = self._generate({"args": "/?"}, target="format.com")
+        text = "\n".join(lines)
+        self.assertIn('"%windir%\\System32\\format.com" /? >>"%LOG%" 2>&1', text)
+        self.assertIn("format.com\" /v VerifierFlags", text)
+
+        class A:
+            pass
+
+        a = A()
+        a.tool = "app"
+        a.mode = "basics"
+        a.os = "win11"
+        a.run_id = "apptest"
+        a.target = "format.com"
+        a.disposable = True
+        a.arguments = {}
+        with self.assertRaisesRegex(ValueError, "exe"):
+            lab.generate(a)
+
     def test_unvalidated_modes_rejected(self):
         for mode in ("lowres", "cuzz"):
             with self.assertRaisesRegex(ValueError, "Basics minus Locks"):
