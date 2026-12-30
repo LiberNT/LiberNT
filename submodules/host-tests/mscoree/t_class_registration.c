@@ -5,43 +5,40 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#define COBJMACROS
-#include <stdarg.h>
-#include "windef.h"
-#include "winbase.h"
-#include "winuser.h"
-#include "winnls.h"
-#include "winreg.h"
-#include "ole2.h"
-#include "shlwapi.h"
-#include "cor.h"
-#include "mscoree.h"
-#include "metahost.h"
-#include "corhdr.h"
-#include "cordebug.h"
-#include "wine/list.h"
-#include "monohost.h"
-#include "wine/debug.h"
 #include <hostcheck.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
-WINE_DEFAULT_DEBUG_CHANNEL(mscoree);
+/* The C library of the target has it, the host's has not */
+wchar_t *wcstok_s(wchar_t *Text, const wchar_t *Separators, wchar_t **Rest);
+
+static int FailedAllocation, Allocations;
+
+static void *TestMalloc(size_t Size) { return ++Allocations == FailedAllocation ? NULL : malloc(Size); }
+
+#define malloc TestMalloc
+#include "dll/win32/monohost/corruntimehost.c"
+#undef malloc
 
 #define CLASS_KEY  ((HKEY)(ULONG_PTR)0x40)
 #define CONTEXT    ((HANDLE)(ULONG_PTR)0x44)
+#define DOMAIN     ((MonoDomain *)(ULONG_PTR)0x50)
+#define IMAGE      ((MonoImage *)(ULONG_PTR)0x54)
+#define CORLIB     ((MonoImage *)(ULONG_PTR)0x58)
+#define MARSHAL    ((MonoClass *)(ULONG_PTR)0x5C)
+#define CREATED    ((MonoObject *)(ULONG_PTR)0x60)
+#define BOXED      ((MonoObject *)(ULONG_PTR)0x64)
 #define FOLDER     L"C:\\Program\\"
 
 static const WCHAR *Class, *CodeBase, *Assembly, *Global, *Identity, *Program;
 static LONG OpenStatus;
 static DWORD LastError;
 static BOOL QueryFails;
-static int Keys, Contexts, Infos, Objects, FailedAllocation, Allocations;
+static int Keys, Contexts, Infos, Objects, Locks, Attached;
 static char Space[400], Name[400];
 static WCHAR Opened[600];
-
-static void *TestMalloc(size_t Size) { return ++Allocations == FailedAllocation ? NULL : malloc(Size); }
 
 int ros_dbg_log(enum __wine_debug_class c, struct __wine_debug_channel *h, const char *f, const char *u, const int l,
                 const char *t, ...) { return 0; }
@@ -52,6 +49,15 @@ INT WINAPI lstrlenW(LPCWSTR s) { INT n = 0; while (s[n]) n++; return n; }
 LPWSTR WINAPI lstrcpyW(LPWSTR d, LPCWSTR s) { memcpy(d, s, (lstrlenW(s) + 1) * sizeof(WCHAR)); return d; }
 LPWSTR WINAPI lstrcatW(LPWSTR d, LPCWSTR s) { lstrcpyW(d + lstrlenW(d), s); return d; }
 DWORD WINAPI GetLastError(void) { return LastError; }
+void WINAPI EnterCriticalSection(CRITICAL_SECTION *Lock) { Locks++; }
+void WINAPI LeaveCriticalSection(CRITICAL_SECTION *Lock) { Locks--; }
+BOOL WINAPI InitializeCriticalSectionEx(CRITICAL_SECTION *Lock, DWORD Spin, DWORD Flags)
+{
+    static CRITICAL_SECTION_DEBUG Debug;
+
+    Lock->DebugInfo = &Debug;
+    return TRUE;
+}
 INT WINAPI StringFromGUID2(REFGUID g, LPOLESTR s, INT n) { lstrcpyW(s, L"{0}"); return 4; }
 
 LSTATUS WINAPI RegOpenKeyExW(HKEY Key, LPCWSTR SubKey, DWORD Options, REGSAM Access, PHKEY Result)
@@ -198,18 +204,10 @@ HRESULT get_runtime_info(LPCWSTR File, LPCWSTR Version, LPCWSTR Config, IStream 
     return S_OK;
 }
 
-HRESULT ICLRRuntimeInfo_GetRuntimeHost(ICLRRuntimeInfo *This, RuntimeHost **Host) { *Host = NULL; return S_OK; }
-static HRESULT RuntimeHost_GetDefaultDomain(RuntimeHost *This, const WCHAR *Config, MonoDomain **Domain)
-{
-    *Domain = NULL;
-    return S_OK;
-}
-static HRESULT RuntimeHost_GetIUnknownForObject(RuntimeHost *This, MonoObject *Created, IUnknown **Unknown)
-{
-    Objects++;
-    *Unknown = &Object;
-    return S_OK;
-}
+HRESULT ICLRRuntimeInfo_GetRuntimeHost(ICLRRuntimeInfo *This, RuntimeHost **Host) { return RuntimeHost_Construct(NULL, Host); }
+MonoDomain *get_root_domain(void) { return DOMAIN; }
+HRESULT parse_config_file(LPCWSTR File, parsed_config_file *Parsed) { return E_FAIL; }
+void free_parsed_config_file(parsed_config_file *Parsed) { }
 
 char *WtoA(const WCHAR *Wide)
 {
@@ -221,30 +219,58 @@ char *WtoA(const WCHAR *Wide)
     return Text;
 }
 
+static void SetConfig(MonoDomain *Domain, const char *Folder, const char *File) { HOST_CHECK(Domain == DOMAIN); }
 static MonoAssembly *OpenAssembly(const char *File, MonoImageOpenStatus *Status) { return (MonoAssembly *)1; }
-static MonoImage *GetImage(MonoAssembly *From) { return (MonoImage *)1; }
+static MonoImage *GetImage(MonoAssembly *From) { return IMAGE; }
+static MonoImage *GetCorlib(void) { return CORLIB; }
 static MonoClass *FindClass(MonoImage *Image, const char *InSpace, const char *Called)
 {
+    if (Image == CORLIB)
+    {
+        HOST_CHECK(!strcmp(InSpace, "System.Runtime.InteropServices") && !strcmp(Called, "Marshal"));
+        return MARSHAL;
+    }
+    HOST_CHECK(Image == IMAGE);
     strcpy(Space, InSpace);
     strcpy(Name, Called);
     return (MonoClass *)1;
 }
-static MonoObject *NewObject(MonoDomain *Domain, MonoClass *Of) { return (MonoObject *)1; }
-static void InitObject(MonoObject *Created) { }
-static MonoDomain *Attach(MonoDomain *Domain, void *Cookie) { return NULL; }
-static void Detach(MonoDomain *Domain, void *Cookie) { }
+static MonoMethod *FindMethod(MonoClass *Of, const char *Called, int Count)
+{
+    HOST_CHECK(Of == MARSHAL && !strcmp(Called, "GetIUnknownForObject") && Count == 1);
+    return (MonoMethod *)1;
+}
+static MonoObject *NewObject(MonoDomain *Domain, MonoClass *Of) { return CREATED; }
+static void InitObject(MonoObject *Created) { HOST_CHECK(Created == CREATED); }
+static MonoObject *Invoke(MonoMethod *Method, void *This, void **Arguments, MonoObject **Thrown)
+{
+    HOST_CHECK(Arguments[0] == CREATED);
+    Objects++;
+    *Thrown = NULL;
+    return BOXED;
+}
+static void *Unbox(MonoObject *Boxed)
+{
+    static IUnknown *Unknown = &Object;
 
+    HOST_CHECK(Boxed == BOXED);
+    return &Unknown;
+}
+static MonoDomain *Attach(MonoDomain *Domain, void *Cookie) { Attached++; return NULL; }
+static void Detach(MonoDomain *Domain, void *Cookie) { Attached--; }
+
+void (CDECL *mono_domain_set_config)(MonoDomain *, const char *, const char *) = SetConfig;
 MonoAssembly *(CDECL *mono_assembly_open)(const char *, MonoImageOpenStatus *) = OpenAssembly;
 MonoImage *(CDECL *mono_assembly_get_image)(MonoAssembly *) = GetImage;
+MonoImage *(CDECL *mono_get_corlib)(void) = GetCorlib;
 MonoClass *(CDECL *mono_class_from_name)(MonoImage *, const char *, const char *) = FindClass;
+MonoMethod *(CDECL *mono_class_get_method_from_name)(MonoClass *, const char *, int) = FindMethod;
 MonoObject *(CDECL *mono_object_new)(MonoDomain *, MonoClass *) = NewObject;
 void (CDECL *mono_runtime_object_init)(MonoObject *) = InitObject;
+MonoObject *(CDECL *mono_runtime_invoke)(MonoMethod *, void *, void **, MonoObject **) = Invoke;
+void *(CDECL *mono_object_unbox)(MonoObject *) = Unbox;
 MonoDomain *(CDECL *mono_threads_attach_coop)(MonoDomain *, void *) = Attach;
 void (CDECL *mono_threads_detach_coop)(MonoDomain *, void *) = Detach;
-
-#define malloc TestMalloc
-#include "class_registration.h"
-#undef malloc
 
 static struct { struct comclassredirect_data Redirect; struct clrclass_data Clr; WCHAR Class[400]; } Section;
 
@@ -289,7 +315,7 @@ Reset(void)
     OpenStatus = ERROR_SUCCESS;
     LastError = 0;
     QueryFails = FALSE;
-    Keys = Contexts = Infos = Objects = FailedAllocation = Allocations = 0;
+    Keys = Contexts = Infos = Objects = Locks = Attached = FailedAllocation = Allocations = 0;
     Space[0] = Name[0] = 0;
     Opened[0] = 0;
 }
@@ -304,7 +330,7 @@ Create(HRESULT Expected, const WCHAR *File)
     HOST_CHECK_MSG(hr == Expected, "%#x, not %#x", (unsigned)hr, (unsigned)Expected);
     HOST_CHECK_MSG(!wcscmp(Opened, File ? File : L""), "another file is opened, %d characters", (int)lstrlenW(Opened));
     HOST_CHECK((Result != NULL) == SUCCEEDED(hr) && Objects == SUCCEEDED(hr));
-    HOST_CHECK(Keys == 0 && Contexts == 0 && Infos == 0);
+    HOST_CHECK(Keys == 0 && Contexts == 0 && Infos == 0 && Locks == 0 && Attached == 0);
 }
 
 /* A class in a namespace, in a nested one, and in none */
