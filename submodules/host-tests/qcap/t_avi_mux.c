@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     The AVI writer stores the frame time, the frame rate and the number of frames, also for a video format
- *              that does not name a frame time
+ *              that does not name a frame time and for a second file, and takes the color table the format holds
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -43,7 +43,16 @@ static sigjmp_buf Fault;
 static const char *FaultName;
 static UINT Buffers;
 static BYTE File[0x40000];
+static BYTE FirstFile[sizeof(File)];
 static ULONG Position;
+
+void WINAPI EnterCriticalSection(LPCRITICAL_SECTION Section)
+{
+}
+
+void WINAPI LeaveCriticalSection(LPCRITICAL_SECTION Section)
+{
+}
 
 void strmbase_filter_init(struct strmbase_filter *Filter, IUnknown *Outer, const CLSID *Class,
                           const struct strmbase_filter_ops *Operations)
@@ -345,7 +354,7 @@ CheckFile(const TEST_CASE *Case, BOOL Connected)
     VIDEOINFOHEADER Format;
     TEST_SAMPLE *Sample;
     HRESULT Result;
-    UINT Index;
+    UINT Index, Run;
 
     memset(&Format, 0, sizeof(Format));
     Format.AvgTimePerFrame = Case->FrameTime;
@@ -358,9 +367,6 @@ CheckFile(const TEST_CASE *Case, BOOL Connected)
     Type.formattype = FORMAT_VideoInfo;
     Type.cbFormat = sizeof(Format);
     Type.pbFormat = (BYTE *)&Format;
-    memset(File, 0, sizeof(File));
-    Position = 0;
-    Buffers = 0;
     Mux->source.pMemInputPin = &Input;
     Mux->mode = Case->Mode;
 
@@ -382,33 +388,45 @@ CheckFile(const TEST_CASE *Case, BOOL Connected)
         HOST_CHECK_MSG(Result == S_OK, "%s: the connection returned %08x", Case->Name, (unsigned)Result);
         Mux->in[0]->pin.pin.peer = &Peer;
     }
-    Result = avi_mux_init_stream(&Mux->filter);
-    HOST_CHECK_MSG(Result == S_OK, "%s: the start returned %08x", Case->Name, (unsigned)Result);
-    Mux->filter.state = State_Running;
-    for (Index = 0; Index < Case->Count; Index++)
+    for (Run = 1; Run <= 2; Run++)
     {
-        Sample = CreateSample(Case->Times[Index][0], Case->Times[Index][1]);
-        Result = AviMuxIn_Receive(&Mux->in[0]->pin, &Sample->Interface);
-        HOST_CHECK_MSG(Result == S_OK, "%s: sample %u returned %08x", Case->Name, Index, (unsigned)Result);
-        Sample_Release(&Sample->Interface);
-    }
-    Result = avi_mux_cleanup_stream(&Mux->filter);
-    HOST_CHECK_MSG(Result == S_OK, "%s: the end returned %08x", Case->Name, (unsigned)Result);
-    alarm(0);
+        memset(File, 0, sizeof(File));
+        Position = 0;
+        Buffers = 0;
+        Result = avi_mux_init_stream(&Mux->filter);
+        HOST_CHECK_MSG(Result == S_OK, "%s: the start returned %08x", Case->Name, (unsigned)Result);
+        Mux->filter.state = State_Running;
+        for (Index = 0; Index < Case->Count; Index++)
+        {
+            Sample = CreateSample(Case->Times[Index][0], Case->Times[Index][1]);
+            Result = AviMuxIn_Receive(&Mux->in[0]->pin, &Sample->Interface);
+            HOST_CHECK_MSG(Result == S_OK, "%s: sample %u returned %08x", Case->Name, Index, (unsigned)Result);
+            Sample_Release(&Sample->Interface);
+        }
+        Result = avi_mux_cleanup_stream(&Mux->filter);
+        HOST_CHECK_MSG(Result == S_OK, "%s: the end returned %08x", Case->Name, (unsigned)Result);
+        Mux->filter.state = State_Stopped;
 
-    HOST_CHECK_MSG(Main->fcc == ckidMAINAVIHEADER, "%s: there is no main header", Case->Name);
-    HOST_CHECK_MSG(Main->dwMicroSecPerFrame == Case->MicroSeconds, "%s: %u microseconds per frame, expected %u",
-                   Case->Name, (unsigned)Main->dwMicroSecPerFrame, (unsigned)Case->MicroSeconds);
-    HOST_CHECK_MSG(Main->dwTotalFrames == Case->TotalFrames, "%s: %u frames in all, expected %u", Case->Name,
-                   (unsigned)Main->dwTotalFrames, (unsigned)Case->TotalFrames);
-    if (Connected)
-    {
-        HOST_CHECK_MSG(Video->fcc == ckidSTREAMHEADER, "%s: there is no stream header", Case->Name);
-        HOST_CHECK_MSG(Video->dwScale == Case->Scale && Video->dwRate == 10000000, "%s: the rate is %u / %u, expected %u / %u",
-                       Case->Name, (unsigned)Video->dwRate, (unsigned)Video->dwScale, 10000000, (unsigned)Case->Scale);
-        HOST_CHECK_MSG(Video->dwLength == Case->Length, "%s: the stream has %u frames, expected %u", Case->Name,
-                       (unsigned)Video->dwLength, (unsigned)Case->Length);
+        HOST_CHECK_MSG(Main->fcc == ckidMAINAVIHEADER, "%s: there is no main header", Case->Name);
+        HOST_CHECK_MSG(Main->dwMicroSecPerFrame == Case->MicroSeconds, "%s: %u microseconds per frame, expected %u",
+                       Case->Name, (unsigned)Main->dwMicroSecPerFrame, (unsigned)Case->MicroSeconds);
+        HOST_CHECK_MSG(Main->dwTotalFrames == Case->TotalFrames, "%s: %u frames in all, expected %u", Case->Name,
+                       (unsigned)Main->dwTotalFrames, (unsigned)Case->TotalFrames);
+        if (Connected)
+        {
+            HOST_CHECK_MSG(Video->fcc == ckidSTREAMHEADER, "%s: there is no stream header", Case->Name);
+            HOST_CHECK_MSG(Video->dwScale == Case->Scale && Video->dwRate == 10000000,
+                           "%s: the rate is %u / %u, expected %u / %u", Case->Name, (unsigned)Video->dwRate,
+                           (unsigned)Video->dwScale, 10000000, (unsigned)Case->Scale);
+            HOST_CHECK_MSG(Video->dwLength == Case->Length, "%s: the stream has %u frames, expected %u", Case->Name,
+                           (unsigned)Video->dwLength, (unsigned)Case->Length);
+        }
+        if (Run == 1)
+            memcpy(FirstFile, File, sizeof(File));
+        else
+            HOST_CHECK_MSG(!memcmp(FirstFile, File, sizeof(File)), "%s: the second file is not like the first", Case->Name);
     }
+    alarm(0);
     DestroyMux(Mux);
 }
 
@@ -426,6 +444,75 @@ CheckInterleave(void)
     Result = ConfigInterleaving_put_Interleaving(&Mux->IConfigInterleaving_iface, &Interleave, &Preroll);
     HOST_CHECK_MSG(Result == S_OK, "half a second returned %08x", (unsigned)Result);
     HOST_CHECK_MSG(Mux->interleave == 5000000 && Mux->preroll == 5, "half a second was not stored");
+
+    Interleave = 3000000;
+    Preroll = 7;
+    Result = ConfigInterleaving_put_Interleaving(&Mux->IConfigInterleaving_iface, &Interleave, NULL);
+    HOST_CHECK_MSG(Result == E_POINTER, "no preroll returned %08x", (unsigned)Result);
+    Result = ConfigInterleaving_put_Interleaving(&Mux->IConfigInterleaving_iface, NULL, &Preroll);
+    HOST_CHECK_MSG(Result == E_POINTER, "no interleave returned %08x", (unsigned)Result);
+    Mux->filter.state = State_Paused;
+    Result = ConfigInterleaving_put_Interleaving(&Mux->IConfigInterleaving_iface, &Interleave, &Preroll);
+    HOST_CHECK_MSG(Result == VFW_E_WRONG_STATE, "a paused filter returned %08x", (unsigned)Result);
+    Mux->filter.state = State_Running;
+    Interleave = 0;
+    Result = ConfigInterleaving_put_Interleaving(&Mux->IConfigInterleaving_iface, &Interleave, &Preroll);
+    HOST_CHECK_MSG(Result == VFW_E_WRONG_STATE, "a running filter returned %08x", (unsigned)Result);
+    HOST_CHECK_MSG(Mux->interleave == 5000000 && Mux->preroll == 5, "a refused interleave was stored");
+    DestroyMux(Mux);
+}
+
+static void
+CheckColors(const char *Name, WORD Bits, DWORD Compression, DWORD Used, ULONG Given, ULONG Expected)
+{
+    ULONG Length = sizeof(VIDEOINFOHEADER) + Given * sizeof(RGBQUAD);
+    VIDEOINFOHEADER *Format = malloc(Length);
+    AM_MEDIA_TYPE Type = { MEDIATYPE_Video, MEDIASUBTYPE_RGB24 };
+    AviMux *Mux = CreateMux();
+    HRESULT Result;
+
+    memset(Format, 0x33, Length);
+    memset(Format, 0, sizeof(*Format));
+    Format->bmiHeader.biSize = sizeof(Format->bmiHeader);
+    Format->bmiHeader.biWidth = 2;
+    Format->bmiHeader.biHeight = 2;
+    Format->bmiHeader.biPlanes = 1;
+    Format->bmiHeader.biBitCount = Bits;
+    Format->bmiHeader.biCompression = Compression;
+    Format->bmiHeader.biClrUsed = Used;
+    Format->bmiHeader.biSizeImage = FRAME_SIZE;
+    Type.formattype = FORMAT_VideoInfo;
+    Type.cbFormat = Length;
+    Type.pbFormat = (BYTE *)Format;
+    Result = avi_mux_sink_connect(&Mux->in[0]->pin, &Peer, &Type);
+    HOST_CHECK_MSG(Result == S_OK, "%s: the connection returned %08x", Name, (unsigned)Result);
+    HOST_CHECK_MSG(Mux->in[0]->strf->cb == sizeof(BITMAPINFOHEADER) + Expected * sizeof(RGBQUAD),
+                   "%s: the format has %u bytes, expected %u colors", Name, (unsigned)Mux->in[0]->strf->cb,
+                   (unsigned)Expected);
+    if (Mux->in[0]->strf->cb == sizeof(BITMAPINFOHEADER) + Expected * sizeof(RGBQUAD))
+        HOST_CHECK_MSG(!memcmp(Mux->in[0]->strf->data, &Format->bmiHeader, Mux->in[0]->strf->cb), "%s: other data", Name);
+    Mux->in[0]->pin.pin.peer = &Peer;
+    Result = avi_mux_init_stream(&Mux->filter);
+    HOST_CHECK_MSG(Result == S_OK, "%s: the start returned %08x", Name, (unsigned)Result);
+    HOST_CHECK_MSG(Mux->avih.dwWidth == 2 && Mux->avih.dwHeight == 2, "%s: the size is %u x %u", Name,
+                   (unsigned)Mux->avih.dwWidth, (unsigned)Mux->avih.dwHeight);
+    DestroyMux(Mux);
+    free(Format);
+}
+
+static void
+CheckShortFormat(void)
+{
+    AM_MEDIA_TYPE Type = { MEDIATYPE_Video, MEDIASUBTYPE_RGB24 };
+    AviMux *Mux = CreateMux();
+    HRESULT Result;
+
+    Type.formattype = FORMAT_VideoInfo;
+    Type.cbFormat = sizeof(VIDEOINFOHEADER) - 1;
+    Type.pbFormat = calloc(1, Type.cbFormat);
+    Result = avi_mux_sink_connect(&Mux->in[0]->pin, &Peer, &Type);
+    HOST_CHECK_MSG(Result == VFW_E_TYPE_NOT_ACCEPTED, "a short format returned %08x", (unsigned)Result);
+    free(Type.pbFormat);
     DestroyMux(Mux);
 }
 
@@ -440,6 +527,8 @@ int main(void)
         { "full interleaving", 333333, 0, INTERLEAVE_FULL, 3,
           { { 0, 333333 }, { 333333, 666666 }, { 1666665, 1999998 } }, 33333, 6, 333333, 6 },
         { "full interleaving of half a second", 333333, 5000000, INTERLEAVE_FULL, 3,
+          { { 0, 333333 }, { 333333, 666666 }, { 1666665, 1999998 } }, 33333, 6, 333333, 6 },
+        { "full interleaving of a negative time", 333333, -10000000, INTERLEAVE_FULL, 3,
           { { 0, 333333 }, { 333333, 666666 }, { 1666665, 1999998 } }, 33333, 6, 333333, 6 },
         { "an interleave of a microsecond", 333333, 10, INTERLEAVE_NONE, 3,
           { { 0, 333333 }, { 333333, 666666 }, { 1666665, 1999998 } }, 33333, 6, 333333, 6 },
@@ -463,5 +552,16 @@ int main(void)
         CheckFile(&Cases[Index], TRUE);
     CheckFile(&NotConnected, FALSE);
     CheckInterleave();
+    CheckColors("true color", 24, BI_RGB, 0, 0, 0);
+    CheckColors("true color with two colors", 24, BI_RGB, 2, 2, 2);
+    CheckColors("four of 256 colors", 8, BI_RGB, 4, 4, 4);
+    CheckColors("256 colors", 8, BI_RGB, 0, 256, 256);
+    CheckColors("16 colors", 4, BI_RGB, 0, 16, 16);
+    CheckColors("color masks", 16, BI_BITFIELDS, 0, 3, 3);
+    CheckColors("four colors that are missing", 8, BI_RGB, 4, 0, 0);
+    CheckColors("256 colors that are missing", 8, BI_RGB, 0, 0, 0);
+    CheckColors("two of 4096 colors", 24, BI_RGB, 0x1000, 2, 2);
+    CheckColors("a number of colors that overflows", 24, BI_RGB, 0xfffffff6, 0, 0);
+    CheckShortFormat();
     return HOST_CHECK_DONE();
 }

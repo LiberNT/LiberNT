@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     The AVI writer stores the frame time, the frame rate and the number of frames, also for a video format
- *              that does not name a frame time
+ *              that does not name a frame time and for a second file, and stores the color table
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -25,7 +25,18 @@ typedef struct _FRAME_CASE
     DWORD TotalFrames;
     DWORD Scale;
     DWORD Length;
+    REFERENCE_TIME Interleave;
+    WORD Bits;
+    DWORD Compression;
+    DWORD ColorsUsed;
+    ULONG Colors;
 } FRAME_CASE;
+
+typedef struct _TEST_FORMAT
+{
+    VIDEOINFOHEADER Video;
+    RGBQUAD Colors[256];
+} TEST_FORMAT;
 
 static BYTE Header[0x10000];
 
@@ -43,9 +54,10 @@ FindChunk(DWORD Length, FOURCC Code)
 }
 
 static void
-CheckHeader(const WCHAR *Path, const FRAME_CASE *Case)
+CheckHeader(const WCHAR *Path, const FRAME_CASE *Case, const TEST_FORMAT *Expected)
 {
-    const DWORD *Main, *Stream;
+    const DWORD *Main, *Stream, *Format;
+    DWORD FormatLength = sizeof(BITMAPINFOHEADER) + Case->Colors * sizeof(RGBQUAD);
     DWORD Length = 0;
     HANDLE File;
 
@@ -67,6 +79,27 @@ CheckHeader(const WCHAR *Path, const FRAME_CASE *Case)
     ok(Stream[5] == Case->Scale && Stream[6] == 10000000, "%s: the rate is %lu / %lu, expected 10000000 / %lu\n",
        Case->Name, Stream[6], Stream[5], Case->Scale);
     ok(Stream[8] == Case->Length, "%s: the stream has %lu frames, expected %lu\n", Case->Name, Stream[8], Case->Length);
+    Format = FindChunk(Length, mmioFOURCC('s', 't', 'r', 'f'));
+    ok(Format && Format[-1] == FormatLength, "%s: the format has %lu bytes, expected %lu\n", Case->Name,
+       Format ? Format[-1] : 0, FormatLength);
+    if (Format && Format[-1] == FormatLength)
+        ok(!memcmp(Format, &Expected->Video.bmiHeader, FormatLength), "%s: the format has other data\n", Case->Name);
+}
+
+static void
+CheckNotStopped(IBaseFilter *Mux, const FRAME_CASE *Case)
+{
+    REFERENCE_TIME Interleave = 5000000, Preroll = 0;
+    IConfigInterleaving *Config = NULL;
+    HRESULT Result;
+
+    Result = IBaseFilter_QueryInterface(Mux, &IID_IConfigInterleaving, (void **)&Config);
+    ok(Result == S_OK, "%s: there is no interleaving interface, %08lx\n", Case->Name, Result);
+    if (Result != S_OK)
+        return;
+    Result = IConfigInterleaving_put_Interleaving(Config, &Interleave, &Preroll);
+    ok(Result == VFW_E_WRONG_STATE, "%s: the interleave of a paused filter returned %08lx\n", Case->Name, Result);
+    IConfigInterleaving_Release(Config);
 }
 
 static void
@@ -104,6 +137,7 @@ SendFrames(IPin *Input, IBaseFilter *Mux, IBaseFilter *Writer, const FRAME_CASE 
         ok(SUCCEEDED(Result), "%s: the start of the file writer returned %08lx\n", Case->Name, Result);
         Result = IBaseFilter_Pause(Mux);
         ok(SUCCEEDED(Result), "%s: the start returned %08lx\n", Case->Name, Result);
+        CheckNotStopped(Mux, Case);
         IMemAllocator_Commit(Allocator);
         for (Index = 0; SUCCEEDED(Result) && Index < Case->Count; Index++)
         {
@@ -138,9 +172,12 @@ CheckCase(const WCHAR *Path, const FRAME_CASE *Case)
     IPin *Input = NULL, *Output = NULL, *FileInput = NULL;
     IBaseFilter *Mux = NULL, *Writer = NULL;
     IFileSinkFilter *FileSink = NULL;
-    VIDEOINFOHEADER Format;
+    IConfigInterleaving *Config = NULL;
+    REFERENCE_TIME Preroll = 0;
+    TEST_FORMAT Format;
     AM_MEDIA_TYPE Type;
     HRESULT Result;
+    ULONG Run;
 
     Result = CoCreateInstance(&CLSID_AviDest, NULL, CLSCTX_INPROC_SERVER, &IID_IBaseFilter, (void **)&Mux);
     if (Result == S_OK)
@@ -168,22 +205,40 @@ CheckCase(const WCHAR *Path, const FRAME_CASE *Case)
     ok(Input && Output && FileInput, "%s: a pin is missing\n", Case->Name);
     if (Input && Output && FileInput)
     {
-        ZeroMemory(&Format, sizeof(Format));
-        Format.AvgTimePerFrame = Case->FrameTime;
-        Format.bmiHeader.biSize = sizeof(Format.bmiHeader);
-        Format.bmiHeader.biWidth = 2;
-        Format.bmiHeader.biHeight = 2;
-        Format.bmiHeader.biPlanes = 1;
-        Format.bmiHeader.biBitCount = 24;
-        Format.bmiHeader.biSizeImage = FRAME_SIZE;
+        ZeroMemory(&Format.Video, sizeof(Format.Video));
+        FillMemory(Format.Colors, sizeof(Format.Colors), 0x33);
+        Format.Video.AvgTimePerFrame = Case->FrameTime;
+        Format.Video.bmiHeader.biSize = sizeof(Format.Video.bmiHeader);
+        Format.Video.bmiHeader.biWidth = 2;
+        Format.Video.bmiHeader.biHeight = 2;
+        Format.Video.bmiHeader.biPlanes = 1;
+        Format.Video.bmiHeader.biBitCount = Case->Bits ? Case->Bits : 24;
+        Format.Video.bmiHeader.biCompression = Case->Compression;
+        Format.Video.bmiHeader.biClrUsed = Case->ColorsUsed;
+        Format.Video.bmiHeader.biSizeImage = FRAME_SIZE;
         ZeroMemory(&Type, sizeof(Type));
         Type.majortype = MEDIATYPE_Video;
         Type.subtype = MEDIASUBTYPE_RGB24;
+        if (Case->Bits)
+            Type.subtype = Case->Bits == 8 ? MEDIASUBTYPE_RGB8 : MEDIASUBTYPE_RGB565;
         Type.bFixedSizeSamples = TRUE;
         Type.lSampleSize = FRAME_SIZE;
         Type.formattype = FORMAT_VideoInfo;
-        Type.cbFormat = sizeof(Format);
+        Type.cbFormat = sizeof(Format.Video) + Case->Colors * sizeof(RGBQUAD);
         Type.pbFormat = (BYTE *)&Format;
+        if (Case->Interleave)
+        {
+            Result = IBaseFilter_QueryInterface(Mux, &IID_IConfigInterleaving, (void **)&Config);
+            ok(Result == S_OK, "%s: there is no interleaving interface, %08lx\n", Case->Name, Result);
+            if (Result == S_OK)
+            {
+                Result = IConfigInterleaving_put_Mode(Config, INTERLEAVE_FULL);
+                ok(Result == S_OK, "%s: the mode returned %08lx\n", Case->Name, Result);
+                Result = IConfigInterleaving_put_Interleaving(Config, &Case->Interleave, &Preroll);
+                ok(Result == S_OK, "%s: the interleave returned %08lx\n", Case->Name, Result);
+                IConfigInterleaving_Release(Config);
+            }
+        }
         Result = IPin_ReceiveConnection(Input, &TestOutputPin, &Type);
         ok(Result == S_OK, "%s: the input returned %08lx\n", Case->Name, Result);
         if (Result == S_OK)
@@ -191,10 +246,10 @@ CheckCase(const WCHAR *Path, const FRAME_CASE *Case)
             Result = IPin_Connect(Output, FileInput, NULL);
             ok(Result == S_OK, "%s: the output returned %08lx\n", Case->Name, Result);
         }
-        if (Result == S_OK)
+        for (Run = 0; Result == S_OK && Run < 2; Run++)
         {
             SendFrames(Input, Mux, Writer, Case);
-            CheckHeader(Path, Case);
+            CheckHeader(Path, Case, &Format);
         }
         IPin_Disconnect(Output);
         IPin_Disconnect(FileInput);
@@ -231,6 +286,10 @@ CheckInterleave(void)
     Interleave = 10;
     Result = IConfigInterleaving_put_Interleaving(Config, &Interleave, &Preroll);
     ok(Result == S_OK, "An interleave of a microsecond returned %08lx\n", Result);
+    Result = IConfigInterleaving_put_Interleaving(Config, &Interleave, NULL);
+    ok(Result == E_POINTER, "No preroll returned %08lx\n", Result);
+    Result = IConfigInterleaving_put_Interleaving(Config, NULL, &Preroll);
+    ok(Result == E_POINTER, "No interleave returned %08lx\n", Result);
     IConfigInterleaving_Release(Config);
 }
 
@@ -243,6 +302,11 @@ START_TEST(AviFrameTime)
         { "no frame time", 0, 3, { { 0, 400000 }, { 400000, 800000 }, { 800000, 1200000 } }, 40000, 3, 400000, 3 },
         { "no frame time, two lost frames", 0, 2, { { 0, 400000 }, { 1200000, 1600000 } }, 40000, 4, 400000, 4 },
         { "half a microsecond per frame", 5, 2, { { 0, 5 }, { 5, 10 } }, 0, 0, 5, 2 },
+        { "a negative interleave", 333333, 3, { { 0, 333333 }, { 333333, 666666 }, { 666666, 999999 } }, 33333, 3,
+          333333, 3, -10000000 },
+        { "four of 256 colors", 333333, 1, { { 0, 333333 } }, 33333, 1, 333333, 1, 0, 8, BI_RGB, 4, 4 },
+        { "256 colors", 333333, 1, { { 0, 333333 } }, 33333, 1, 333333, 1, 0, 8, BI_RGB, 0, 256 },
+        { "color masks", 333333, 1, { { 0, 333333 } }, 33333, 1, 333333, 1, 0, 16, BI_BITFIELDS, 0, 3 },
     };
     WCHAR Path[MAX_PATH];
     ULONG Index;
