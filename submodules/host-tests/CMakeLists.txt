@@ -206,6 +206,7 @@ option(HOST_TEST_QCAP "Build native DirectShow capture library tests" ON)
 option(HOST_TEST_ROMETADATA "Build native metadata library tests" ON)
 option(HOST_TEST_AVIFIL32 "Build native AVI file library tests" ON)
 option(HOST_TEST_APPHELP "Build native application compatibility library tests" ON)
+option(HOST_TEST_KEYBOARD "Build native keyboard layout tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_EVENTLOG)
     add_subdirectory(eventlog)
@@ -927,4 +928,8 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_APPHELP)
     add_subdirectory(apphelp)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_KEYBOARD)
+    add_subdirectory(keyboard)
 endif()
