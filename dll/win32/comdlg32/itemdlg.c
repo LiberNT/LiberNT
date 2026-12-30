@@ -2569,7 +2569,13 @@ static LRESULT on_wm_initdialog(HWND hwnd, LPARAM lParam)
         events_OnTypeChange(This);
 
     if ((hitem = GetDlgItem(This->dlg_hwnd, IDC_FILENAME)))
+    {
         SetFocus(hitem);
+#ifdef __LIBERNT__
+        /* Windows 11 opens the dialog with the given name selected */
+        SendMessageW(hitem, EM_SETSEL, 0, -1);
+#endif
+    }
 
     return FALSE;
 }
