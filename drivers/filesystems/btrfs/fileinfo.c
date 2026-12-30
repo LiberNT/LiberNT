@@ -8,21 +8,26 @@
 #include "btrfsp.h"
 
 static
-VOID
+NTSTATUS
 BtrfsBasicInformation(
     _In_ PBTRFS_FCB Fcb,
     _Out_ PFILE_BASIC_INFORMATION Info)
 {
-    const BTRFS_INODE_ITEM *Inode = &Fcb->InodeItem;
+    BTRFS_INODE_ITEM Inode;
+    NTSTATUS Status;
 
     RtlZeroMemory(Info, sizeof(*Info));
-    if (Fcb->Volume) return;
+    if (Fcb->Volume) return STATUS_SUCCESS;
 
-    Info->CreationTime = BtrfsTime(Inode->CreateTime.Seconds ? &Inode->CreateTime : &Inode->ChangeTime);
-    Info->LastAccessTime = BtrfsTime(&Inode->AccessTime);
-    Info->LastWriteTime = BtrfsTime(&Inode->ModifyTime);
-    Info->ChangeTime = BtrfsTime(&Inode->ChangeTime);
+    Status = BtrfsCurrentInode(Fcb, &Inode);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    Info->CreationTime = BtrfsTime(Inode.CreateTime.Seconds ? &Inode.CreateTime : &Inode.ChangeTime);
+    Info->LastAccessTime = BtrfsTime(&Inode.AccessTime);
+    Info->LastWriteTime = BtrfsTime(&Inode.ModifyTime);
+    Info->ChangeTime = BtrfsTime(&Inode.ChangeTime);
     Info->FileAttributes = Fcb->Attributes ? Fcb->Attributes : FILE_ATTRIBUTE_NORMAL;
+    return STATUS_SUCCESS;
 }
 
 static
@@ -82,7 +87,8 @@ BtrfsQueryInformationWorker(
     {
         case FileBasicInformation:
             BTRFS_NEED(FILE_BASIC_INFORMATION);
-            BtrfsBasicInformation(Fcb, Buffer);
+            Status = BtrfsBasicInformation(Fcb, Buffer);
+            if (!NT_SUCCESS(Status)) return Status;
             break;
 
         case FileStandardInformation:
@@ -120,7 +126,8 @@ BtrfsQueryInformationWorker(
 
             if (Length < Fixed + FIELD_OFFSET(FILE_NAME_INFORMATION, FileName)) return STATUS_INFO_LENGTH_MISMATCH;
             RtlZeroMemory(All, Fixed);
-            BtrfsBasicInformation(Fcb, &All->BasicInformation);
+            Status = BtrfsBasicInformation(Fcb, &All->BasicInformation);
+            if (!NT_SUCCESS(Status)) return Status;
             BtrfsStandardInformation(Fcb, &All->StandardInformation);
             All->InternalInformation.IndexNumber.QuadPart = Fcb->Volume ? 0 : (LONGLONG)BtrfsFileId(&Fcb->Root, Fcb->Inode);
             All->EaInformation.EaSize = 0;
@@ -137,7 +144,8 @@ BtrfsQueryInformationWorker(
 
             BTRFS_NEED(FILE_NETWORK_OPEN_INFORMATION);
             RtlZeroMemory(Info, sizeof(*Info));
-            BtrfsBasicInformation(Fcb, &Basic);
+            Status = BtrfsBasicInformation(Fcb, &Basic);
+            if (!NT_SUCCESS(Status)) return Status;
             Info->CreationTime = Basic.CreationTime;
             Info->LastAccessTime = Basic.LastAccessTime;
             Info->LastWriteTime = Basic.LastWriteTime;

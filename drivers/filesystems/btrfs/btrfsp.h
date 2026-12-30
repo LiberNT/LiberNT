@@ -430,6 +430,7 @@ NTSTATUS BtrfsWriteFileData(_In_ PBTRFS_FCB Fcb, _In_ ULONGLONG Offset, _In_read
 NTSTATUS BtrfsTruncate(_In_ PBTRFS_FCB Fcb, _In_opt_ const BTRFS_CCB *Ccb, _In_ ULONGLONG NewSize);
 VOID BtrfsNoteModified(_Inout_ PBTRFS_FCB Fcb, _In_opt_ const BTRFS_CCB *Ccb);
 NTSTATUS BtrfsLoadOpenInode(_In_ PBTRFS_FCB Fcb, _Out_ PBTRFS_INODE_ITEM Item);
+NTSTATUS BtrfsCurrentInode(_In_ PBTRFS_FCB Fcb, _Out_ PBTRFS_INODE_ITEM Item);
 NTSTATUS BtrfsRemoveInode(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Inode);
 NTSTATUS BtrfsDeleteLink(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Directory, _In_ PCUNICODE_STRING Name, _In_ ULONGLONG Inode, _Inout_ PBTRFS_INODE_ITEM Item);
 BTRFS_TIME BtrfsNow(VOID);

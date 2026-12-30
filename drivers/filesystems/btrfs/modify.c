@@ -980,6 +980,18 @@ BtrfsLoadOpenInode(
     return Status;
 }
 
+/* What changes in a directory moves its times in the tree only */
+NTSTATUS
+BtrfsCurrentInode(
+    _In_ PBTRFS_FCB Fcb,
+    _Out_ PBTRFS_INODE_ITEM Item)
+{
+    if (Fcb->Directory && !Fcb->Removed) return BtrfsLoadInode(Fcb->Vcb, &Fcb->Root, Fcb->Inode, Item);
+
+    *Item = Fcb->InodeItem;
+    return STATUS_SUCCESS;
+}
+
 static
 NTSTATUS
 BtrfsFinishInodeChange(
