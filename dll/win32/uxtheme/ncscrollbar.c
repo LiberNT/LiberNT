@@ -184,8 +184,6 @@ static VOID SbDrawBeneath(PDRAW_CONTEXT Context, INT Part, INT State, const RECT
 {
     BOOL Transparent;
 
-    BOOL Transparent;
-
     /* On the window's glass the transparent parts show the material: the part blends onto transparent black */
     if (SbInGlassBand(Context, Rect))
     {
