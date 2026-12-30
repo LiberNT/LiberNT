@@ -1,0 +1,5 @@
+include_directories(SYSTEM ${REACTOS_SOURCE_DIR}/drivers/platform/rpi3winsync/drivers/mailbox/bcm2836)
+add_executable(rpiaudiotest rpiaudiotest.c)
+set_module_type(rpiaudiotest win32cui)
+add_importlibs(rpiaudiotest winmm setupapi advapi32 msvcrt kernel32)
+add_cd_file(TARGET rpiaudiotest DESTINATION reactos/system32 FOR all)

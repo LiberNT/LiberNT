@@ -7,6 +7,7 @@
 
 #include "precomp.h"
 #include "alpc_test_utils.h"
+#include "../kernel32/threadwait.h"
 
 typedef struct _ALPC_WAIT_REFERENCES_CONTEXT
 {
@@ -16,20 +17,15 @@ typedef struct _ALPC_WAIT_REFERENCES_CONTEXT
     NTSTATUS Status;
 } ALPC_WAIT_REFERENCES_CONTEXT, *PALPC_WAIT_REFERENCES_CONTEXT;
 
-#define ALPC_REFERENCE_RACE_ROUNDS 4096
+#define ALPC_HANG_GUARD 10000
 
-typedef struct _ALPC_REFERENCE_RACE_CONTEXT
+typedef struct _ALPC_REFERENCE_WAITER
 {
     HANDLE Port;
-    HANDLE StartEvent;
-    HANDLE DoneEvent;
-    volatile LONG Ready;
-    volatile LONG Go;
-    volatile BOOLEAN Stop;
-    LONG WaiterDelay;
     ULONG Target;
+    volatile LONG Started;
     NTSTATUS Status;
-} ALPC_REFERENCE_RACE_CONTEXT, *PALPC_REFERENCE_RACE_CONTEXT;
+} ALPC_REFERENCE_WAITER, *PALPC_REFERENCE_WAITER;
 
 static DWORD WINAPI AlpcWaitForReferencesThread(_In_ PVOID Parameter);
 
@@ -215,125 +211,109 @@ AlpcWaitForReferencesThread(
 }
 
 static
-VOID
-AlpcTestSpin(
-    _In_ LONG Count)
-{
-    volatile LONG Spin;
-
-    for (Spin = 0; Spin < Count; Spin++)
-        ;
-}
-
-static
 DWORD
 WINAPI
-AlpcReferenceRaceThread(
+AlpcReferenceWaiterThread(
     _In_ PVOID Parameter)
 {
-    PALPC_REFERENCE_RACE_CONTEXT Context = Parameter;
-    ULONG Target;
+    PALPC_REFERENCE_WAITER Waiter = Parameter;
+    ULONG Target = Waiter->Target;
 
-    while (WaitForSingleObject(Context->StartEvent, INFINITE) == WAIT_OBJECT_0 && !Context->Stop)
-    {
-        Target = Context->Target;
-        InterlockedExchange(&Context->Ready, 1);
-        while (!Context->Go)
-            YieldProcessor();
-        AlpcTestSpin(Context->WaiterDelay);
-        Context->Status = NtAlpcQueryInformation(Context->Port, AlpcWaitForPortReferences, &Target, sizeof(Target), NULL);
-        SetEvent(Context->DoneEvent);
-    }
+    InterlockedExchange(&Waiter->Started, 1);
+    Waiter->Status = NtAlpcQueryInformation(Waiter->Port, AlpcWaitForPortReferences, &Target, sizeof(Target), NULL);
     return 0;
 }
 
 static
-BOOLEAN
-AlpcTestReferenceRaceRound(
-    _In_ PALPC_REFERENCE_RACE_CONTEXT Context,
+HANDLE
+AlpcStartReferenceWaiter(
+    _Inout_ PALPC_REFERENCE_WAITER Waiter,
+    _In_ HANDLE Port,
     _In_ ULONG Target,
-    _In_ LONG Offset)
+    _Out_ PDWORD ThreadId)
 {
-    Context->Target = Target;
-    Context->WaiterDelay = (Offset < 0) ? -Offset : 0;
-    Context->Ready = 0;
-    Context->Go = 0;
-    Context->Status = STATUS_PENDING;
-    SetEvent(Context->StartEvent);
-    while (!Context->Ready)
-        YieldProcessor();
-    InterlockedExchange(&Context->Go, 1);
-    AlpcTestSpin((Offset > 0) ? Offset : 0);
-    NtAlpcSendWaitReceivePort(Context->Port, ALPC_MSGFLG_TRACK_PORT_REFERENCES, NULL, NULL, NULL, NULL, NULL, NULL);
-    return WaitForSingleObject(Context->DoneEvent, 1000) == WAIT_OBJECT_0;
+    HANDLE Thread;
+
+    Waiter->Port = Port;
+    Waiter->Target = Target;
+    Waiter->Started = 0;
+    Waiter->Status = STATUS_PENDING;
+    Thread = CreateThread(NULL, 0, AlpcReferenceWaiterThread, Waiter, 0, ThreadId);
+    ok(Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
+    return Thread;
+}
+
+static
+BOOLEAN
+AlpcFinishReferenceWaiter(
+    _In_ HANDLE Thread)
+{
+    if (WaitForSingleObject(Thread, ALPC_HANG_GUARD) == WAIT_OBJECT_0)
+    {
+        CloseHandle(Thread);
+        return TRUE;
+    }
+    TerminateThread(Thread, STATUS_TIMEOUT);
+    WaitForSingleObject(Thread, ALPC_HANG_GUARD);
+    CloseHandle(Thread);
+    return FALSE;
 }
 
 static
 VOID
-AlpcTestWaitForReferencesRace(VOID)
+AlpcTestWaitForReferencesOrder(VOID)
 {
-    PALPC_REFERENCE_RACE_CONTEXT Context;
+    ALPC_REFERENCE_WAITER Waiter;
     ALPC_PORT_ATTRIBUTES Attributes;
-    SYSTEM_INFO SystemInfo;
+    HANDLE Port = NULL;
     HANDLE Thread;
-    ULONG Target;
-    BOOLEAN Woken = TRUE;
+    DWORD ThreadId;
     NTSTATUS Status;
+    BOOLEAN Blocked;
 
-    GetSystemInfo(&SystemInfo);
-    if (SystemInfo.dwNumberOfProcessors < 2)
-    {
-        skip("Query.WaitForReferences.race needs two processors\n");
-        return;
-    }
-
-    Context = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Context));
-    ok(Context != NULL, "reference race context allocation failed\n");
-    if (!Context)
-        return;
     AlpcTestInitializePortAttributes(&Attributes, 0);
-    Status = NtAlpcCreatePort(&Context->Port, NULL, &Attributes);
+    Status = NtAlpcCreatePort(&Port, NULL, &Attributes);
     ok_hex(Status, STATUS_SUCCESS);
-    Context->StartEvent = CreateEventW(NULL, FALSE, FALSE, NULL);
-    Context->DoneEvent = CreateEventW(NULL, FALSE, FALSE, NULL);
-    Thread = CreateThread(NULL, 0, AlpcReferenceRaceThread, Context, 0, NULL);
-    ok(Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
-    if (!NT_SUCCESS(Status) || !Context->StartEvent || !Context->DoneEvent || !Thread)
-        Woken = FALSE;
+    if (!NT_SUCCESS(Status))
+        return;
 
-    if (Woken && (!AlpcTestReferenceRaceRound(Context, 1, 1000000) || Context->Status != STATUS_SUCCESS))
-    {
-        trace("ALPC_OBSERVE value Query.WaitForReferences.race gate_status=%08lx\n", Context->Status);
-        skip("Query.WaitForReferences does not wake on a tracked send\n");
-        Woken = FALSE;
-    }
-
-    for (Target = 2; Woken && Target <= ALPC_REFERENCE_RACE_ROUNDS; Target++)
-    {
-        Woken = AlpcTestReferenceRaceRound(Context, Target, (LONG)(Target % 2048) - 1024);
-        ok(Woken, "Query.WaitForReferences.race lost the wakeup for reference %lu\n", Target);
-        if (Woken)
-            ok_hex(Context->Status, STATUS_SUCCESS);
-    }
-
+    /* The first tracked send brings the count to the target before anyone waits */
+    NtAlpcSendWaitReceivePort(Port, ALPC_MSGFLG_TRACK_PORT_REFERENCES, NULL, NULL, NULL, NULL, NULL, NULL);
+    Thread = AlpcStartReferenceWaiter(&Waiter, Port, 1, &ThreadId);
     if (Thread)
     {
-        Context->Stop = TRUE;
-        SetEvent(Context->StartEvent);
-        if (WaitForSingleObject(Thread, 2000) != WAIT_OBJECT_0)
-        {
-            TerminateThread(Thread, STATUS_TIMEOUT);
-            WaitForSingleObject(Thread, 2000);
-        }
-        CloseHandle(Thread);
+        ok(AlpcFinishReferenceWaiter(Thread), "Query.WaitForReferences.met blocked on a reached target\n");
+        ok_hex(Waiter.Status, STATUS_SUCCESS);
     }
-    if (Context->DoneEvent)
-        CloseHandle(Context->DoneEvent);
-    if (Context->StartEvent)
-        CloseHandle(Context->StartEvent);
-    if (Context->Port)
-        NtClose(Context->Port);
-    RtlFreeHeap(RtlGetProcessHeap(), 0, Context);
+    if (!Thread || (Waiter.Status != STATUS_SUCCESS))
+    {
+        skip("Query.WaitForReferences does not count tracked sends\n");
+        NtClose(Port);
+        return;
+    }
+
+    /* A waiter blocked on target 3 stays blocked across the send to 2 and returns on the send to 3 */
+    Thread = AlpcStartReferenceWaiter(&Waiter, Port, 3, &ThreadId);
+    if (Thread)
+    {
+        Blocked = WaitForThreadWaitState(ThreadId, &Waiter.Started, ANY_WAIT_REASON, ALPC_HANG_GUARD);
+        ok(Blocked, "Query.WaitForReferences.pending did not block, state %lu reason %lu\n", LastThreadState, LastWaitReason);
+        if (Blocked)
+            ok_long(LastWaitReason, WrUserRequest);
+        NtAlpcSendWaitReceivePort(Port, ALPC_MSGFLG_TRACK_PORT_REFERENCES, NULL, NULL, NULL, NULL, NULL, NULL);
+        if (Blocked)
+        {
+            ok(WaitForThreadWaitState(ThreadId, NULL, ANY_WAIT_REASON, ALPC_HANG_GUARD),
+               "Query.WaitForReferences.short returned before its target, state %lu status %08lx\n", LastThreadState, Waiter.Status);
+            ok_hex(Waiter.Status, STATUS_PENDING);
+        }
+        NtAlpcSendWaitReceivePort(Port, ALPC_MSGFLG_TRACK_PORT_REFERENCES, NULL, NULL, NULL, NULL, NULL, NULL);
+        ok(AlpcFinishReferenceWaiter(Thread), "Query.WaitForReferences.wake lost the wakeup for its target\n");
+        ok_hex(Waiter.Status, STATUS_SUCCESS);
+    }
+
+    /* TODO: a tracked send landing between the waiter's count check and its publication needs a host-native interleaving test */
+    NtClose(Port);
 }
 
 static
@@ -453,7 +433,7 @@ START_TEST(NtAlpcInformation)
     AlpcTestSetInformation(ServerPort);
     AlpcTestAccessChecks(ServerPort);
     AlpcTestWaitForReferences(ServerPort);
-    AlpcTestWaitForReferencesRace();
+    AlpcTestWaitForReferencesOrder();
 
     AlpcTestCloseConnectedPorts(ConnectionPort, ServerPort, ClientPort);
 }

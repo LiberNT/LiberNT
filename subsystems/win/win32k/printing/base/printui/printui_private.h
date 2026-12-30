@@ -63,4 +63,7 @@ typedef struct tag_context {
     LPWSTR  options[OPT_MAX];
     BOOL    flags[FLAG_MAX];
 } context_t;
+
+BOOL printui_install(context_t *cx);
+BOOL printui_set_default(context_t *cx);
 #endif

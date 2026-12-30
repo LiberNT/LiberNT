@@ -789,73 +789,74 @@ WfpStreamLayerData(
     PWFP_STREAM_DATA Stream = Context;
     static const WFP_SHIM_TAG NoTag;
 
-    if (Stream->Length != 0)
+    /* A disconnect has a buffer without an MDL, which callouts clone like any other */
+    Stream->Packet = WfpCreatePacket(NULL, 0, Stream->Bytes, Stream->Length, 0, &NoTag);
+    if (Stream->Packet != NULL)
     {
-        Stream->Packet = WfpCreatePacket(NULL, 0, Stream->Bytes, Stream->Length, 0, &NoTag);
-        if (Stream->Packet != NULL)
-        {
-            Stream->Data.netBufferListChain = Stream->Packet->NetBufferList;
-            Stream->Data.dataOffset.netBufferList = Stream->Packet->NetBufferList;
-            Stream->Data.dataOffset.netBuffer = NET_BUFFER_LIST_FIRST_NB(Stream->Packet->NetBufferList);
-            Stream->Data.dataOffset.mdl = NET_BUFFER_CURRENT_MDL(Stream->Data.dataOffset.netBuffer);
-            Stream->Data.dataOffset.mdlOffset = NET_BUFFER_CURRENT_MDL_OFFSET(Stream->Data.dataOffset.netBuffer);
-        }
+        Stream->Data.netBufferListChain = Stream->Packet->NetBufferList;
+        Stream->Data.dataOffset.netBufferList = Stream->Packet->NetBufferList;
+        Stream->Data.dataOffset.netBuffer = NET_BUFFER_LIST_FIRST_NB(Stream->Packet->NetBufferList);
+        Stream->Data.dataOffset.mdl = NET_BUFFER_CURRENT_MDL(Stream->Data.dataOffset.netBuffer);
+        Stream->Data.dataOffset.mdlOffset = NET_BUFFER_CURRENT_MDL_OFFSET(Stream->Data.dataOffset.netBuffer);
     }
     return &Stream->IoPacket;
 }
 
+/* A callout can drop the connection, unless its filter lets it only look */
 BOOLEAN
-NTAPI
-WfpShimClassifyStream(
-    _In_ ULONG64 EndpointId,
+WfpStreamDropped(
+    _In_ const WFP_FILTER *Filter,
+    _Inout_ PVOID LayerData)
+{
+    FWPS_STREAM_CALLOUT_IO_PACKET0 *IoPacket = LayerData;
+
+    ASSERT(IoPacket != NULL);
+    ASSERT(Filter->LayerId == FWPS_LAYER_STREAM_V4);
+
+    /* TODO: FWPS_STREAM_ACTION_NEED_MORE_DATA and FWPS_STREAM_ACTION_DEFER, the segment goes on as the action type says */
+    if (IoPacket->streamAction != FWPS_STREAM_ACTION_DROP_CONNECTION)
+    {
+        return FALSE;
+    }
+    if (Filter->Runtime.action.type == FWP_ACTION_CALLOUT_INSPECTION)
+    {
+        IoPacket->streamAction = FWPS_STREAM_ACTION_NONE;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static
+WFP_SHIM_STREAM_ACTION
+WfpClassifyStreamFlow(
+    _In_ const WFP_FLOW *Flow,
     _In_ ULONG StreamFlags,
     _In_reads_bytes_opt_(Length) const VOID *Data,
-    _In_ ULONG Length)
+    _In_ ULONG Length,
+    _In_ UINT32 InjectorCalloutId)
 {
     FWPS_INCOMING_VALUE0 Values[FWPS_FIELD_STREAM_V4_MAX];
     FWPS_INCOMING_METADATA_VALUES0 Metadata;
     FWPS_CLASSIFY_OUT0 ClassifyOut;
     WFP_STREAM_DATA Stream;
-    PLIST_ENTRY Entry;
-    WFP_FLOW Flow;
-    BOOLEAN Found = FALSE;
-    KIRQL OldIrql;
 
-    if (WfpLayerFilters[FWPS_LAYER_STREAM_V4] == 0)
-    {
-        return TRUE;
-    }
-
-    KeAcquireSpinLock(&WfpLock, &OldIrql);
-    for (Entry = WfpFlows.Flink; Entry != &WfpFlows; Entry = Entry->Flink)
-    {
-        Flow = *CONTAINING_RECORD(Entry, WFP_FLOW, Link);
-        if (Flow.EndpointId == EndpointId && Flow.Protocol == IPPROTO_TCP)
-        {
-            Found = TRUE;
-            break;
-        }
-    }
-    KeReleaseSpinLock(&WfpLock, OldIrql);
-    if (!Found)
-    {
-        return TRUE;
-    }
+    ASSERT(Flow->Protocol == IPPROTO_TCP);
+    ASSERT(Data != NULL || Length == 0);
 
     RtlZeroMemory(Values, sizeof(Values));
-    WfpSetValue32(&Values[FWPS_FIELD_STREAM_V4_IP_LOCAL_ADDRESS], Flow.LocalAddress);
+    WfpSetValue32(&Values[FWPS_FIELD_STREAM_V4_IP_LOCAL_ADDRESS], Flow->LocalAddress);
     WfpSetValue8(&Values[FWPS_FIELD_STREAM_V4_IP_LOCAL_ADDRESS_TYPE], WFP_ADDRESS_TYPE_UNICAST);
-    WfpSetValue32(&Values[FWPS_FIELD_STREAM_V4_IP_REMOTE_ADDRESS], Flow.RemoteAddress);
-    WfpSetValue16(&Values[FWPS_FIELD_STREAM_V4_IP_LOCAL_PORT], Flow.LocalPort);
-    WfpSetValue16(&Values[FWPS_FIELD_STREAM_V4_IP_REMOTE_PORT], Flow.RemotePort);
+    WfpSetValue32(&Values[FWPS_FIELD_STREAM_V4_IP_REMOTE_ADDRESS], Flow->RemoteAddress);
+    WfpSetValue16(&Values[FWPS_FIELD_STREAM_V4_IP_LOCAL_PORT], Flow->LocalPort);
+    WfpSetValue16(&Values[FWPS_FIELD_STREAM_V4_IP_REMOTE_PORT], Flow->RemotePort);
     WfpSetValue32(&Values[FWPS_FIELD_STREAM_V4_DIRECTION],
-                  Flow.Outbound ? FWP_DIRECTION_OUTBOUND : FWP_DIRECTION_INBOUND);
-    WfpSetValue32(&Values[FWPS_FIELD_STREAM_V4_FLAGS], Flow.Loopback ? FWP_CONDITION_FLAG_IS_LOOPBACK : 0);
+                  Flow->Outbound ? FWP_DIRECTION_OUTBOUND : FWP_DIRECTION_INBOUND);
+    WfpSetValue32(&Values[FWPS_FIELD_STREAM_V4_FLAGS], Flow->Loopback ? FWP_CONDITION_FLAG_IS_LOOPBACK : 0);
     WfpSetValue32(&Values[FWPS_FIELD_STREAM_V4_COMPARTMENT_ID], WFP_COMPARTMENT_ID);
 
     RtlZeroMemory(&Metadata, sizeof(Metadata));
     Metadata.currentMetadataValues = FWPS_METADATA_FIELD_FLOW_HANDLE | FWPS_METADATA_FIELD_COMPARTMENT_ID;
-    Metadata.flowHandle = Flow.Id;
+    Metadata.flowHandle = Flow->Id;
     Metadata.compartmentId = WFP_COMPARTMENT_ID;
 
     RtlZeroMemory(&Stream, sizeof(Stream));
@@ -876,20 +877,139 @@ WfpShimClassifyStream(
     Stream.IoPacket.streamData = &Stream.Data;
     Stream.IoPacket.streamAction = FWPS_STREAM_ACTION_NONE;
 
-    WfpClassify(FWPS_LAYER_STREAM_V4,
-                Values,
-                FWPS_FIELD_STREAM_V4_MAX,
-                &Metadata,
-                Flow.Id,
-                WfpStreamLayerData,
-                &Stream,
-                &ClassifyOut);
+    WfpClassifyInjected(FWPS_LAYER_STREAM_V4,
+                        Values,
+                        FWPS_FIELD_STREAM_V4_MAX,
+                        &Metadata,
+                        Flow->Id,
+                        InjectorCalloutId,
+                        WfpStreamLayerData,
+                        &Stream,
+                        &ClassifyOut);
     if (Stream.Packet != NULL)
     {
         WfpDereferencePacket(Stream.Packet);
     }
-    return ClassifyOut.actionType != FWP_ACTION_BLOCK &&
-           Stream.IoPacket.streamAction != FWPS_STREAM_ACTION_DROP_CONNECTION;
+    if (Stream.IoPacket.streamAction == FWPS_STREAM_ACTION_DROP_CONNECTION)
+    {
+        ASSERT(ClassifyOut.actionType == FWP_ACTION_BLOCK);
+        return WfpShimStreamDrop;
+    }
+    return ClassifyOut.actionType == FWP_ACTION_BLOCK ? WfpShimStreamBlock : WfpShimStreamPermit;
+}
+
+/* Records that a direction of the stream went past all callouts to its end */
+VOID
+WfpEndStreamDirection(
+    _In_ UINT64 FlowId,
+    _In_ ULONG StreamFlags)
+{
+    PWFP_FLOW Flow;
+    KIRQL OldIrql;
+
+    if (!(StreamFlags & WFP_SHIM_STREAM_DISCONNECT))
+    {
+        return;
+    }
+
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    Flow = WfpFindFlowByIdLocked(FlowId);
+    if (Flow != NULL)
+    {
+        if (StreamFlags & WFP_SHIM_STREAM_SEND)
+        {
+            Flow->SendEnded = TRUE;
+        }
+        else
+        {
+            Flow->ReceiveEnded = TRUE;
+        }
+    }
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+}
+
+WFP_SHIM_STREAM_ACTION
+NTAPI
+WfpShimClassifyStream(
+    _In_ ULONG64 EndpointId,
+    _In_ ULONG StreamFlags,
+    _In_reads_bytes_opt_(Length) const VOID *Data,
+    _In_ ULONG Length)
+{
+    PLIST_ENTRY Entry;
+    WFP_FLOW Flow;
+    WFP_SHIM_STREAM_ACTION Action;
+    BOOLEAN Found = FALSE;
+    KIRQL OldIrql;
+
+    if (WfpLayerFilters[FWPS_LAYER_STREAM_V4] == 0)
+    {
+        return WfpShimStreamPermit;
+    }
+
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    for (Entry = WfpFlows.Flink; Entry != &WfpFlows; Entry = Entry->Flink)
+    {
+        Flow = *CONTAINING_RECORD(Entry, WFP_FLOW, Link);
+        if (Flow.EndpointId == EndpointId && Flow.Protocol == IPPROTO_TCP)
+        {
+            Found = TRUE;
+            break;
+        }
+    }
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+    if (!Found)
+    {
+        return WfpShimStreamPermit;
+    }
+
+    Action = WfpClassifyStreamFlow(&Flow, StreamFlags, Data, Length, 0);
+    if (Action == WfpShimStreamPermit)
+    {
+        WfpEndStreamDirection(Flow.Id, StreamFlags);
+    }
+    return Action;
+}
+
+NTSTATUS
+WfpClassifyStreamInjection(
+    _In_ UINT64 FlowId,
+    _In_ UINT32 InjectorCalloutId,
+    _In_ ULONG StreamFlags,
+    _In_reads_bytes_opt_(Length) const VOID *Data,
+    _In_ ULONG Length,
+    _Out_ PULONG64 EndpointId,
+    _Out_ WFP_SHIM_STREAM_ACTION *Action)
+{
+    PWFP_FLOW Found;
+    WFP_FLOW Flow;
+    KIRQL OldIrql;
+
+    ASSERT(InjectorCalloutId != 0);
+
+    *EndpointId = 0;
+    *Action = WfpShimStreamBlock;
+
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    Found = WfpFindFlowByIdLocked(FlowId);
+    if (Found != NULL)
+    {
+        Flow = *Found;
+    }
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+    if (Found == NULL || (Flow.SendEnded && Flow.ReceiveEnded))
+    {
+        return STATUS_NOT_FOUND;
+    }
+    if (Flow.Protocol != IPPROTO_TCP)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    *EndpointId = Flow.EndpointId;
+    *Action = (StreamFlags & WFP_SHIM_STREAM_ABORT) ? WfpShimStreamPermit :
+              WfpClassifyStreamFlow(&Flow, StreamFlags, Data, Length, InjectorCalloutId);
+    return STATUS_SUCCESS;
 }
 
 BOOLEAN

@@ -66,6 +66,9 @@ struct hostdata
 struct session
 {
     struct object_header hdr;
+#ifdef __LIBERNT__
+    LONG id;
+#endif
     CRITICAL_SECTION cs;
     WCHAR *agent;
     DWORD access;
@@ -118,6 +121,15 @@ struct netconn
     char *peek_msg_mem;
     size_t peek_len;
     HANDLE port;
+#ifdef __LIBERNT__
+    WCHAR *target_host;
+    INTERNET_PORT target_port;
+    LONG session_id;
+    DWORD security_flags;
+    DWORD secure_protocols;
+    BOOL check_revocation;
+    const CERT_CONTEXT *client_cert;
+#endif
 };
 
 struct header
@@ -221,6 +233,10 @@ struct request
     enum request_flags flags;
     WCHAR *verb;
     WCHAR *path;
+#ifdef __LIBERNT__
+    WCHAR *fragment;
+    BOOL redirected;
+#endif
     WCHAR *version;
     WCHAR *raw_headers;
     void *optional;
@@ -259,7 +275,7 @@ struct request
     unsigned int websocket_send_buffer_size, websocket_set_send_buffer_size;
     int reply_len;
     enum request_state state;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR *username;
     WCHAR *password;
 #endif
@@ -434,7 +450,7 @@ void stop_queue( struct queue * );
 DWORD queue_task( struct queue *, TASK_CALLBACK, struct task_header *, struct object_header * );
 BOOL task_needs_completion( struct task_header * );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 void winsock_init(void);
 #endif
 void netconn_addref( struct netconn * );
@@ -449,7 +465,7 @@ BOOL netconn_wait_overlapped_result( struct netconn *conn, WSAOVERLAPPED *ovr, D
 void netconn_cancel_io( struct netconn *conn );
 DWORD netconn_set_timeout( struct netconn *, BOOL, int );
 BOOL netconn_is_alive( struct netconn * );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 DWORD netconn_renegotiate( struct netconn *conn, const WCHAR *hostname, CredHandle *cred_handle );
 #endif
 BOOL netconn_is_valid( struct netconn * );

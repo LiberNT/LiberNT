@@ -5,7 +5,7 @@
  #include <stdint.h>
  
 -#ifndef _MSC_VER
-+#if !defined(_MSC_VER) && !defined(__REACTOS__)
++#if !defined(_MSC_VER) && !defined(__LIBERNT__)
  
  #if !defined(UINT32_MAX)
  # error "The standard header <cstdint> is not C++11 compliant. Must #define "\
@@ -16,7 +16,7 @@
  #endif
  
 -#if defined(_MSC_VER)
-+#if defined(_MSC_VER) || defined(__REACTOS__)
++#if defined(_MSC_VER) || defined(__LIBERNT__)
  #include <io.h>
  #ifndef STDIN_FILENO
  # define STDIN_FILENO 0

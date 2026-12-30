@@ -24,7 +24,7 @@
 #include "winerror.h"
 #include "winuser.h"
 #include "ntdsapi.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "dsparse.h"
 #include "rpc.h"
 #define SECURITY_WIN32
@@ -58,7 +58,7 @@ static inline LPWSTR strdupAtoW(LPCSTR str)
 /***********************************************************************
  *             DsBindA (NTDSAPI.@)
  */
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 DWORD WINAPI DsBindA(LPCSTR controller, LPCSTR domain, HANDLE *handle)
  {
     FIXME("(%s,%s, %p): stub!\n", debugstr_a(controller), debugstr_a(domain), handle);
@@ -186,7 +186,7 @@ DWORD WINAPI DsMakeSpnW(LPCWSTR svc_class, LPCWSTR svc_name,
     return ERROR_SUCCESS;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct spn_parts
 {
     DWORD start[3];
@@ -393,7 +393,7 @@ DWORD WINAPI DsMakeSpnA(LPCSTR svc_class, LPCSTR svc_name,
 /***********************************************************************
  *             DsMakeSpnA (NTDSAPI.@)
  */
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 DWORD WINAPI DsGetSpnA(DS_SPN_NAME_TYPE ServType, LPCSTR Servlass, LPCSTR ServName,
                        USHORT InstPort, USHORT nInstanceNames,
                        LPCSTR *pInstanceNames, const USHORT *pInstancePorts,
@@ -430,7 +430,7 @@ DWORD WINAPI DsServerRegisterSpnW(DS_SPN_WRITE_OP operation, LPCWSTR ServiceClas
 /***********************************************************************
  *             DsClientMakeSpnForTargetServerW (NTDSAPI.@)
  */
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 DWORD WINAPI DsClientMakeSpnForTargetServerW(LPCWSTR class, LPCWSTR name, DWORD *buflen, LPWSTR buf)
 {
     DWORD len;
@@ -461,7 +461,7 @@ DWORD WINAPI DsClientMakeSpnForTargetServerW(LPCWSTR class, LPCWSTR name, DWORD 
 /***********************************************************************
  *             DsCrackNamesA (NTDSAPI.@)
  */
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 DWORD WINAPI DsCrackNamesA(HANDLE handle, DS_NAME_FLAGS flags, DS_NAME_FORMAT offered, DS_NAME_FORMAT desired,
                    DWORD num, const CHAR **names, PDS_NAME_RESULTA *result)
 {
@@ -479,7 +479,7 @@ DWORD WINAPI DsCrackNamesW(HANDLE handle, DS_NAME_FLAGS flags, DS_NAME_FORMAT of
     return ERROR_CALL_NOT_IMPLEMENTED;
 }
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
 static BOOL is_rdn_space(WCHAR c)
 {

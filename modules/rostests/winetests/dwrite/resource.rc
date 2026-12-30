@@ -22,3 +22,39 @@
 
 /* @makedep: wine_test.ttf */
 1 RCDATA wine_test.ttf
+
+2 RCDATA variable_advance_test.ttc
+
+3 RCDATA bold_width_test.ttf
+
+4 RCDATA design_bearings_test.ttf
+
+5 RCDATA zero_advance_test.ttf
+
+6 RCDATA cff_bold_metrics_test.otf
+
+7 RCDATA cff_bounds_test.ttc
+
+8 RCDATA cff_outline_extrema_test.otf
+
+9 RCDATA composite_vertical_test.ttc
+
+10 RCDATA composite_offset_test.ttc
+
+11 RCDATA composite_grid_test.ttc
+
+12 RCDATA variable_composite_vertical_test.ttc
+
+13 RCDATA sideways_gdi_bearings_test.ttc
+
+14 RCDATA instructed_width_test.ttc
+
+15 RCDATA cff_advance_limit_test.ttc
+
+16 RCDATA cleartype_coverage_test.ttf
+
+17 RCDATA cff_grayscale_stem_test.otf
+
+18 RCDATA cff_grayscale_subfonts_test.ttc
+
+19 RCDATA cff_variable_stem_test.otf

@@ -58,6 +58,25 @@ static void CheckVersion(const wchar_t *installed, const wchar_t *offered, Drive
        offered, (int)CompareVersionText(device, offered), (int)expected);
 }
 
+static void CheckPublishedBeforeInstalledDriver()
+{
+    DeviceInfo gpio = Device(L"ACPI\\AMDI0030\\0", { L"ACPI\\AMDI0030", L"*AMDI0030" }, {});
+    const std::vector<std::wstring> sameId = { L"ACPI\\AMDI0030" };
+    SYSTEMTIME installed = { 2026, 10, 0, 22 };
+
+    gpio.Inf = L"amdgpio.inf";
+    gpio.Service = L"amdgpio";
+    gpio.DriverVersion = L"1.0.0.0";
+    gpio.MatchingId = L"ACPI\\AMDI0030";
+    ok(SystemTimeToFileTime(&installed, &gpio.DriverDateData), "SystemTimeToFileTime failed\n");
+    ok(CompareVersionText(gpio, L"2.2.0.121", sameId, L"6/11/2021") == DriverOrder::Older,
+       "update published before the installed driver's date: order %d\n",
+       (int)CompareVersionText(gpio, L"2.2.0.121", sameId, L"6/11/2021"));
+    ok(CompareVersionText(gpio, L"2.2.0.121", sameId, L"12/1/2026") == DriverOrder::Newer,
+       "update published after the installed driver's date: order %d\n",
+       (int)CompareVersionText(gpio, L"2.2.0.121", sameId, L"12/1/2026"));
+}
+
 static void CheckOfferedRank()
 {
     DeviceInfo gpu = Device(L"PCI\\VEN_1002&DEV_15D8&SUBSYS_01231002&REV_C2\\4&8AC26EC8&0&0041",
@@ -212,6 +231,10 @@ static void CheckInstallAllSelection()
     groups = MissingInstallAllGroups({ generic });
     ok(groups.empty(), "a working device on a generic driver is selected for /installall\n");
 
+    groups = MissingInstallAllGroups({ generic }, true);
+    ok(groups.size() == 1 && groups[0].size() == 1,
+       "a working device on a generic driver is not selected for /installall /generic\n");
+
     groups = MissingGroups({ generic }, true, true);
     ok(groups.size() == 1 && groups[0].size() == 1,
        "the interactive generic selection dropped the device\n");
@@ -222,8 +245,57 @@ static void CheckInstallAllSelection()
        "a device that needs a driver is not selected for /installall\n");
 }
 
+static void CheckInstalledSectionRanks()
+{
+    std::vector<DeviceInfo> devices;
+    size_t checked = 0;
+
+    ok(EnumerateDevices(devices) == ERROR_SUCCESS, "EnumerateDevices failed\n");
+    for (const DeviceInfo &device : devices)
+    {
+        /* A device set up from the driver database names its decorated install section */
+        if (!HasDriver(device) || device.InfSection.find(L'.') == std::wstring::npos ||
+            _wcsnicmp(device.Inf.c_str(), L"oem", 3) == 0)
+        {
+            continue;
+        }
+        checked++;
+        ok(InstalledPackageRank(device) != MAXDWORD, "%ls: %ls [%ls] has no rank\n", device.InstanceId.c_str(),
+           device.Inf.c_str(), device.InfSection.c_str());
+    }
+    trace("%u device(s) on a decorated install section\n", (unsigned)checked);
+}
+
+static void CheckDriverlessFunctions()
+{
+    FunctionState before, after;
+
+    before.Working = { L"FUNC_01&VEN_10EC&DEV_0888&SUBSYS_00000000&REV_1003" };
+    after.Working = { L"DSP_CTLR_DEV_7AD0&VEN_8086&DEV_0222&SUBSYS_72708086&REV_0011" };
+    after.Driverless = { L"FUNC_01&VEN_10EC&DEV_0888&SUBSYS_00000000&REV_1003" };
+    ok(LeavesFunctionsDriverless(before, after), "a working function moved to another bus without a driver is not reported\n");
+    ok(FunctionsSettled(before, after), "a function present without a driver is still awaited\n");
+
+    after.Working = { L"FUNC_01&VEN_10EC&DEV_0888&SUBSYS_00000000&REV_1003" };
+    after.Driverless = { L"FUNC_02&VEN_10EC&DEV_0888&SUBSYS_00000000&REV_1003" };
+    ok(!LeavesFunctionsDriverless(before, after), "a new function without a driver next to the working one is reported\n");
+
+    after.Working.clear();
+    after.Driverless.clear();
+    ok(!LeavesFunctionsDriverless(before, after), "a function that has not come back is reported\n");
+    ok(!FunctionsSettled(before, after), "a function that has not come back is not awaited\n");
+
+    before.Working.clear();
+    after.Driverless = { L"FUNC_01&VEN_10EC&DEV_0888&SUBSYS_00000000&REV_1003" };
+    ok(!LeavesFunctionsDriverless(before, after), "a device that had no working function is reported\n");
+    ok(FunctionKey(L"INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0888\\5&9201675&0&0001") == L"FUNC_01&VEN_10EC&DEV_0888",
+       "wrong function key\n");
+}
+
 START_TEST(DeviceRules)
 {
+    CheckDriverlessFunctions();
+    CheckInstalledSectionRanks();
     CheckNullDriver(L"oem27.inf", L"", true);
     CheckNullDriver(L"oem27.inf", L"amdgpio2", false);
     CheckNullDriver(L"", L"", false);
@@ -290,6 +362,7 @@ START_TEST(DeviceRules)
     CheckVersion(L"65535.0.0.0", L"1.0.0.0", DriverOrder::Older);
     CheckVersion(L"1.65535.0.0", L"2.0.0.0", DriverOrder::Newer);
     CheckOfferedRank();
+    CheckPublishedBeforeInstalledDriver();
     CheckCatalogSource();
     CheckCatalogTarget();
     CheckInstallAllSelection();

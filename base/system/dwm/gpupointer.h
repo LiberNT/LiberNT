@@ -8,6 +8,41 @@
 
 #define DWM_POINTER_MAX_SIZE 256
 
+typedef struct _DWM_POINTER
+{
+    BOOL GpuActive, Composed, Valid;
+    ULONGLONG Handle;
+    ULONG Step;
+    LONG HotX, HotY, Width, Height;
+    RECT Rect, Drawn;
+} DWM_POINTER;
+
+static __inline VOID
+DwmPointerOutputChanged(DWM_POINTER *Pointer)
+{
+    Pointer->GpuActive = FALSE;
+    Pointer->Composed = FALSE;
+}
+
+/* TRUE when the caller has to ask the displays whether the compositor draws the pointer */
+static __inline BOOL
+DwmPointerDeviceChanged(DWM_POINTER *Pointer, BOOL Active)
+{
+    if (Active == Pointer->GpuActive)
+        return FALSE;
+    Pointer->GpuActive = Active;
+    Pointer->Composed = FALSE;
+    Pointer->Handle = 0;
+    Pointer->Valid = FALSE;
+    return Active;
+}
+
+static __inline BOOL
+DwmPointerImageChanged(const DWM_POINTER *Pointer, ULONGLONG Handle, ULONG Step, BOOL HasImage)
+{
+    return Handle != Pointer->Handle || Step != Pointer->Step || (Pointer->Valid && !HasImage);
+}
+
 static __inline VOID
 DwmPointerRect(RECT *Rect, LONG X, LONG Y, LONG HotX, LONG HotY, LONG Width, LONG Height)
 {

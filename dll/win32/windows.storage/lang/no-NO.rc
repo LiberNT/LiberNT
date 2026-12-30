@@ -26,6 +26,7 @@ BEGIN
     IDS_CANTDISCONNECT "Unable to disconnect (Error Code: %lu)."
     IDS_SHV_COLUMN_NAME "Navn"
     IDS_SHV_COLUMN_TYPE "Type"
+    IDS_SHV_COLUMN_ITEMTYPE "Type"
     IDS_SHV_COLUMN_DISK_CAPACITY "Størrelse"
     IDS_SHV_COLUMN_DISK_AVAILABLE "Ledig plass"
     IDS_SHV_COLUMN_COMMENTS "Kommentarer"
@@ -46,4 +47,7 @@ BEGIN
     IDS_PROGRAM_FILES "Programfiler"
     IDS_SHORTCUT_INFOTIP_LOCATION "Plassering: %s (%s)"
     IDS_PROGRAM_FILES_COMMON "Programfiler\\Fellesfiler"
+    IDS_QUICKACCESS_NAME "Home"
+    IDS_PINTOHOME "Pin to &Quick access"
+    IDS_UNPINFROMHOME "Unpin from &Quick access"
 END

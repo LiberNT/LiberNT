@@ -87,6 +87,8 @@
 87 stdcall -noname -private D3DKMTOutputDuplReleaseFrame(ptr) win32u.NtGdiDdDDIOutputDuplReleaseFrame
 88 stdcall -noname -private D3DKMTOutputDuplPresent(ptr) win32u.NtGdiDdDDIOutputDuplPresent
 89 stdcall -noname -private D3DKMTGetSharedResourceAdapterLuid(ptr) win32u.NtGdiDdDDIGetSharedResourceAdapterLuid
+95 stdcall -noname -private DxcD3DKMTNetDispStartMiracastDisplayDevice(ptr)
+96 stdcall -noname -private DxcD3DKMTNetDispStartMiracastDisplayDevice2(ptr)
 100 stdcall -noname -private D3DKMTDestroyAllocation2(ptr) win32u.NtGdiDdDDIDestroyAllocation2
 101 stdcall -noname -private D3DKMTMakeResident(ptr) win32u.NtGdiDdDDIMakeResident
 102 stdcall -noname -private D3DKMTEvict(ptr) win32u.NtGdiDdDDIEvict
@@ -122,6 +124,8 @@
 132 stdcall -noname -private D3DKMTChangeVideoMemoryReservation(ptr) win32u.NtGdiDdDDIChangeVideoMemoryReservation
 133 stdcall -noname -private DxcD3DKMTRegisterTrimNotification(ptr)
 134 stdcall -noname -private DxcD3DKMTUnregisterTrimNotification(ptr)
+135 stdcall -noname -private DxcD3DKMTPinDirectFlipResources(ptr)
+136 stdcall -noname -private DxcD3DKMTUnpinDirectFlipResources(ptr)
 137 stdcall -noname -private D3DKMTCheckMultiPlaneOverlaySupport(ptr) win32u.NtGdiDdDDICheckMultiPlaneOverlaySupport
 138 stdcall -noname -private D3DKMTPresentMultiPlaneOverlay(ptr) win32u.NtGdiDdDDIPresentMultiPlaneOverlay
 139 stdcall -noname -private D3DKMTCheckMultiPlaneOverlaySupport2(ptr) win32u.NtGdiDdDDICheckMultiPlaneOverlaySupport2
@@ -179,6 +183,7 @@
 211 stdcall DXCoreCreateAdapterFactory(ptr ptr)
 214 stdcall -noname -private D3DKMTOutputDuplPresentToHwQueue(ptr) win32u.NtDxgkOutputDuplPresentToHwQueue
 217 stdcall -noname -private D3DKMTEnumAdapters3(ptr) win32u.NtDxgkEnumAdapters3
+218 stdcall -noname -private DxcCreateOrdinal218Object(ptr ptr)
 227 stdcall -noname -private D3DKMTCancelPresents(ptr) win32u.NtDxgkCancelPresents
 229 stdcall -noname -private D3DKMTCreateNativeFence(ptr) win32u.NtDxgkCreateNativeFence
 230 stdcall -noname -private D3DKMTOpenNativeFenceFromNtHandle(ptr) win32u.NtDxgkOpenNativeFenceFromNtHandle

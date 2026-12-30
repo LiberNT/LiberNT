@@ -23,8 +23,6 @@ AddReg=QemuVga_SoftwareSettings
 [QemuVga_SoftwareSettings]
 HKR,,InstalledDisplayDrivers,%REG_MULTI_SZ%,framebuf
 HKR,,VgaCompatible,%REG_DWORD%,0
-HKR,,UserModeDriverName,%REG_MULTI_SZ%,softgpuum.dll
-HKR,,UserModeDriverNameWow,%REG_MULTI_SZ%,softgpuum.dll
 HKR,,"Device Description",%REG_SZ%,"%QemuVga.DeviceDesc%"
 
 [QemuVga_Install.Services]

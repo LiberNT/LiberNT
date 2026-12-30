@@ -579,8 +579,7 @@ LdrFindEntryForAddress(
     _In_ PVOID Address,
     _Out_ PLDR_DATA_TABLE_ENTRY *Module)
 {
-    PLIST_ENTRY ListHead, NextEntry;
-    PLDR_DATA_TABLE_ENTRY LdrEntry, Found = NULL;
+    PLDR_DATA_TABLE_ENTRY LdrEntry, Found;
     PIMAGE_NT_HEADERS NtHeader;
     PPEB_LDR_DATA Ldr = NtCurrentPeb()->Ldr;
     ULONG_PTR DllBase, DllEnd;
@@ -618,24 +617,7 @@ LdrFindEntryForAddress(
     if (Shared)
         RtlAcquireSRWLockShared(&LdrpModuleDatatableLock);
 
-    if (!LdrpFindImageByAddress(Address, &Found))
-    {
-        /* Loop the module list */
-        ListHead = &Ldr->InLoadOrderModuleList;
-        for (NextEntry = ListHead->Flink; (NextEntry != ListHead) && (Found == NULL); NextEntry = NextEntry->Flink)
-        {
-            /* Get the entry and NT Headers */
-            LdrEntry = CONTAINING_RECORD(NextEntry, LDR_DATA_TABLE_ENTRY, InLoadOrderLinks);
-            NtHeader = RtlImageNtHeader(LdrEntry->DllBase);
-            if (NtHeader == NULL)
-                continue;
-
-            DllBase = (ULONG_PTR)LdrEntry->DllBase;
-            DllEnd = DllBase + NtHeader->OptionalHeader.SizeOfImage;
-            if (((ULONG_PTR)Address >= DllBase) && ((ULONG_PTR)Address < DllEnd))
-                Found = LdrEntry;
-        }
-    }
+    Found = LdrpFindImageByAddress(Address);
 
     if (Shared)
         RtlReleaseSRWLockShared(&LdrpModuleDatatableLock);
@@ -660,299 +642,19 @@ LdrFindEntryForAddress(
  */
 NTSTATUS
 NTAPI
-LdrGetDllHandleEx(
-    _In_ ULONG Flags,
-    _In_opt_ PWSTR DllPath,
-    _In_opt_ PULONG DllCharacteristics,
-    _In_ PUNICODE_STRING DllName,
-    _Out_opt_ PVOID *DllHandle)
-{
-    NTSTATUS Status;
-    PLDR_DATA_TABLE_ENTRY LdrEntry;
-    UNICODE_STRING RedirectName, DynamicString, RawDllName;
-    PUNICODE_STRING pRedirectName, CompareName;
-    PWCHAR p1, p2, p3;
-    BOOLEAN Locked, RedirectedDll, Shared, SharedHeld = FALSE;
-    PLDR_DATA_TABLE_ENTRY CachedEntry;
-    ULONG_PTR Cookie;
-    ULONG Length;
-
-    /* Initialize the strings */
-    RtlInitEmptyUnicodeString(&DynamicString, NULL, 0);
-    RtlInitEmptyUnicodeString(&RawDllName, NULL, 0);
-    RedirectName = *DllName;
-    pRedirectName = &RedirectName;
-
-    /* Initialize state */
-    RedirectedDll = Locked = FALSE;
-    LdrEntry = NULL;
-    Cookie = 0;
-
-    /* Clear the handle */
-    if (DllHandle) *DllHandle = NULL;
-
-    /* Check for a valid flag combination */
-    if ((Flags & ~(LDR_GET_DLL_HANDLE_EX_PIN | LDR_GET_DLL_HANDLE_EX_UNCHANGED_REFCOUNT | 0x00000004)) ||
-        ((Flags & LDR_GET_DLL_HANDLE_EX_PIN) && (Flags & LDR_GET_DLL_HANDLE_EX_UNCHANGED_REFCOUNT)) ||
-        (!DllHandle && !(Flags & LDR_GET_DLL_HANDLE_EX_PIN)))
-    {
-        DPRINT1("Flags are invalid or no DllHandle given\n");
-        Status = STATUS_INVALID_PARAMETER;
-        goto Quickie;
-    }
-
-    Shared = !LdrpInLdrInit && (Flags & LDR_GET_DLL_HANDLE_EX_UNCHANGED_REFCOUNT) &&
-             !ShowSnaps && !LdrpOwnsLoaderLock();
-
-    /* If not initializing */
-    if (!LdrpInLdrInit && !Shared)
-    {
-        /* Acquire the lock */
-        Status = LdrLockLoaderLock(0, NULL, &Cookie);
-        if (!NT_SUCCESS(Status)) goto Quickie;
-
-        /* Remember we own it */
-        Locked = TRUE;
-    }
-
-    Status = LdrpApplyFileNameRedirection(pRedirectName, &LdrApiDefaultExtension, NULL, &DynamicString, &pRedirectName, &RedirectedDll, NULL);
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("LdrpApplyFileNameRedirection FAILED: (Status 0x%x)\n", Status);
-        goto Quickie;
-    }
-
-    /* Set default failure code */
-    Status = STATUS_DLL_NOT_FOUND;
-
-    if (Shared)
-    {
-        RtlAcquireSRWLockShared(&LdrpModuleDatatableLock);
-        SharedHeld = TRUE;
-    }
-
-    /* Use the cache if we can */
-    CachedEntry = *(PLDR_DATA_TABLE_ENTRY volatile *)&LdrpGetModuleHandleCache;
-    if (CachedEntry)
-    {
-        /* Check if we were redirected */
-        if (RedirectedDll)
-        {
-            /* Check the flag */
-            if (!(CachedEntry->Flags & LDRP_REDIRECTED))
-            {
-                goto DontCompare;
-            }
-
-            /* Use the right name */
-            CompareName = &CachedEntry->FullDllName;
-        }
-        else
-        {
-            /* Check the flag */
-            if (CachedEntry->Flags & LDRP_REDIRECTED)
-            {
-                goto DontCompare;
-            }
-
-            /* Use the right name */
-            CompareName = &CachedEntry->BaseDllName;
-        }
-
-        /* Check if the name matches */
-        if (RtlEqualUnicodeString(pRedirectName,
-                                  CompareName,
-                                  TRUE))
-        {
-            /* Skip the rest */
-            LdrEntry = CachedEntry;
-
-            /* Return success */
-            Status = STATUS_SUCCESS;
-            goto Quickie;
-        }
-    }
-
-DontCompare:
-    /* Find the name without the extension */
-    p1 = pRedirectName->Buffer;
-    p2 = NULL;
-    p3 = &p1[pRedirectName->Length / sizeof(WCHAR)];
-    while (p1 != p3)
-    {
-        if (*p1++ == L'.')
-        {
-            p2 = p1;
-        }
-        else if (*p1 == L'\\')
-        {
-            p2 = NULL;
-        }
-    }
-
-    /* Check if no extension was found or if we got a slash */
-    if (!(p2) || (*p2 == L'\\') || (*p2 == L'/'))
-    {
-        /* Check that we have space to add one */
-        Length = pRedirectName->Length +
-                 LdrApiDefaultExtension.Length + sizeof(UNICODE_NULL);
-        if (Length >= UNICODE_STRING_MAX_BYTES)
-        {
-            /* No space to add the extension */
-            Status = STATUS_NAME_TOO_LONG;
-            goto Quickie;
-        }
-
-        /* Setup the string */
-        RawDllName.MaximumLength = Length;
-        ASSERT(Length >= sizeof(UNICODE_NULL));
-        RawDllName.Buffer = RtlAllocateHeap(RtlGetProcessHeap(),
-                                            0,
-                                            RawDllName.MaximumLength);
-        if (!RawDllName.Buffer)
-        {
-            Status = STATUS_NO_MEMORY;
-            goto Quickie;
-        }
-
-        /* Copy the string and add extension */
-        RtlCopyUnicodeString(&RawDllName, pRedirectName);
-        RtlAppendUnicodeStringToString(&RawDllName, &LdrApiDefaultExtension);
-    }
-    else
-    {
-        /* Check if there's something in the name */
-        Length = pRedirectName->Length;
-        if (Length)
-        {
-            /* Check and remove trailing period */
-            if (pRedirectName->Buffer[Length / sizeof(WCHAR) - sizeof(ANSI_NULL)] == '.')
-            {
-                /* Decrease the size */
-                pRedirectName->Length -= sizeof(WCHAR);
-            }
-        }
-
-        /* Setup the string */
-        RawDllName.MaximumLength = pRedirectName->Length + sizeof(WCHAR);
-        RawDllName.Buffer = RtlAllocateHeap(RtlGetProcessHeap(),
-                                            0,
-                                            RawDllName.MaximumLength);
-        if (!RawDllName.Buffer)
-        {
-            Status = STATUS_NO_MEMORY;
-            goto Quickie;
-        }
-
-        /* Copy the string */
-        RtlCopyUnicodeString(&RawDllName, pRedirectName);
-    }
-
-    /* Display debug string */
-    if (ShowSnaps)
-    {
-        DPRINT1("LDR: LdrGetDllHandleEx, searching for %wZ from %ws\n",
-                &RawDllName,
-                DllPath ? ((ULONG_PTR)DllPath == 1 ? L"" : DllPath) : L"");
-    }
-
-    /* Do the lookup */
-    if (LdrpCheckForLoadedDll(DllPath,
-                              &RawDllName,
-                              ((ULONG_PTR)DllPath == 1) ? TRUE : FALSE,
-                              RedirectedDll,
-                              &LdrEntry))
-    {
-        /* Update cached entry */
-        LdrpGetModuleHandleCache = LdrEntry;
-
-        /* Return success */
-        Status = STATUS_SUCCESS;
-    }
-    else
-    {
-        /* Make sure to NULL this */
-        LdrEntry = NULL;
-    }
-Quickie:
-    if (SharedHeld && LdrEntry && !LdrpIsModuleReady(LdrEntry))
-    {
-        LdrEntry = NULL;
-        Status = STATUS_DLL_NOT_FOUND;
-    }
-
-    /* The success path must have a valid loader entry */
-    ASSERT((LdrEntry != NULL) == NT_SUCCESS(Status));
-
-    /* Check if we got an entry and success */
-    DPRINT("Got LdrEntry->BaseDllName %wZ\n", LdrEntry ? &LdrEntry->BaseDllName : NULL);
-    if ((LdrEntry) && (NT_SUCCESS(Status)))
-    {
-        if (!(Flags & LDR_GET_DLL_HANDLE_EX_UNCHANGED_REFCOUNT) &&
-            !LdrpReferenceModule(LdrEntry, (Flags & LDR_GET_DLL_HANDLE_EX_PIN) != 0))
-            Status = STATUS_DLL_NOT_FOUND;
-
-        /* Check if the caller is requesting the handle */
-        if (DllHandle && NT_SUCCESS(Status)) *DllHandle = LdrEntry->DllBase;
-    }
-
-    if (SharedHeld)
-        RtlReleaseSRWLockShared(&LdrpModuleDatatableLock);
-
-    /* Free string if needed */
-    if (DynamicString.Buffer) RtlFreeUnicodeString(&DynamicString);
-
-    /* Free the raw DLL Name if needed */
-    if (RawDllName.Buffer)
-    {
-        /* Free the heap-allocated buffer */
-        RtlFreeHeap(RtlGetProcessHeap(), 0, RawDllName.Buffer);
-        RawDllName.Buffer = NULL;
-    }
-
-    /* Release lock */
-    if (Locked)
-    {
-        LdrUnlockLoaderLock(LDR_UNLOCK_LOADER_LOCK_FLAG_RAISE_ON_ERRORS,
-                            Cookie);
-    }
-
-    /* Return */
-    return Status;
-}
-
-/*
- * @implemented
- */
-NTSTATUS
-NTAPI
-LdrGetDllHandle(
-    _In_opt_ PWSTR DllPath,
-    _In_opt_ PULONG DllCharacteristics,
-    _In_ PUNICODE_STRING DllName,
-    _Out_ PVOID *DllHandle)
-{
-    /* Call the newer API */
-    return LdrGetDllHandleEx(LDR_GET_DLL_HANDLE_EX_UNCHANGED_REFCOUNT,
-                             DllPath,
-                             DllCharacteristics,
-                             DllName,
-                             DllHandle);
-}
-
-/*
- * @implemented
- */
-NTSTATUS
-NTAPI
 LdrGetProcedureAddress(
     _In_ PVOID BaseAddress,
     _In_opt_ _When_(Ordinal == 0, _Notnull_) PANSI_STRING Name,
     _In_opt_ _When_(Name == NULL, _In_range_(>, 0)) ULONG Ordinal,
     _Out_ PVOID *ProcedureAddress)
 {
+    NTSTATUS Status;
+
     /* Call the internal routine and tell it to execute DllInit */
-    return LdrpGetProcedureAddress(BaseAddress, Name, Ordinal, ProcedureAddress, TRUE, NULL, NULL, BaseAddress);
+    Status = LdrpGetProcedureAddress(BaseAddress, Name, Ordinal, ProcedureAddress, TRUE, NULL, NULL, BaseAddress);
+    if (!NT_SUCCESS(Status))
+        *ProcedureAddress = NULL;
+    return Status;
 }
 
 NTSTATUS
@@ -966,7 +668,12 @@ LdrGetProcedureAddressEx(
 {
     /* Call the internal routine and execute DllInit depending of flags */
     BOOLEAN ExecuteInit = !(Flags & LDR_GET_PROCEDURE_ADDRESS_DONT_RECORD_FORWARDER);
-    return LdrpGetProcedureAddress(BaseAddress, Name, Ordinal, ProcedureAddress, ExecuteInit, NULL, NULL, BaseAddress);
+    NTSTATUS Status;
+
+    Status = LdrpGetProcedureAddress(BaseAddress, Name, Ordinal, ProcedureAddress, ExecuteInit, NULL, NULL, BaseAddress);
+    if (!NT_SUCCESS(Status))
+        *ProcedureAddress = NULL;
+    return Status;
 }
 
 PVOID
@@ -1426,10 +1133,8 @@ LdrAddRefDll(
     _In_ ULONG Flags,
     _In_ PVOID BaseAddress)
 {
-    PLDR_DATA_TABLE_ENTRY LdrEntry;
+    PLDR_DATA_TABLE_ENTRY LdrEntry = NULL;
     NTSTATUS Status = STATUS_SUCCESS;
-    ULONG_PTR Cookie;
-    BOOLEAN Locked = FALSE;
 
     /* Check for invalid flags */
     if (Flags & ~(LDR_ADDREF_DLL_PIN))
@@ -1439,33 +1144,13 @@ LdrAddRefDll(
         goto quickie;
     }
 
-    /* Acquire the loader lock if not in init phase */
-    if (!LdrpInLdrInit)
+    RtlAcquireSRWLockExclusive(&LdrpModuleDatatableLock);
+    if (!LdrpCheckForLoadedDllHandle(BaseAddress, &LdrEntry) ||
+        !LdrpReferenceModuleLocked(LdrEntry, (Flags & LDR_ADDREF_DLL_PIN) != 0))
     {
-        /* Acquire the lock */
-        Status = LdrLockLoaderLock(0, NULL, &Cookie);
-        if (!NT_SUCCESS(Status)) goto quickie;
-        Locked = TRUE;
-    }
-
-    /* Get this module's data table entry */
-    if (LdrpCheckForLoadedDllHandle(BaseAddress, &LdrEntry))
-    {
-        if (!LdrEntry)
-        {
-            /* Shouldn't happen */
-            Status = STATUS_INTERNAL_ERROR;
-            goto quickie;
-        }
-
-        if (!LdrpReferenceModule(LdrEntry, (Flags & LDR_ADDREF_DLL_PIN) != 0))
-            Status = STATUS_INVALID_PARAMETER;
-    }
-    else
-    {
-        /* There was an error getting this module's handle, return invalid param status */
         Status = STATUS_INVALID_PARAMETER;
     }
+    RtlReleaseSRWLockExclusive(&LdrpModuleDatatableLock);
 
 quickie:
     /* Check for error case */
@@ -1480,8 +1165,6 @@ quickie:
         }
     }
 
-    /* Release the lock if needed */
-    if (Locked) LdrUnlockLoaderLock(LDR_UNLOCK_LOADER_LOCK_FLAG_RAISE_ON_ERRORS, Cookie);
     return Status;
 }
 
@@ -1858,6 +1541,9 @@ LdrGetDllHandleByName(
         if (BaseDllName && !RtlEqualUnicodeString(BaseDllName, &LdrEntry->BaseDllName, TRUE))
             continue;
         if (FullDllName && !RtlEqualUnicodeString(FullDllName, &LdrEntry->FullDllName, TRUE))
+            continue;
+        if (!FullDllName && LdrpNtDllDataTableEntry && LdrEntry != LdrpNtDllDataTableEntry &&
+            RtlEqualUnicodeString(BaseDllName, &LdrpNtDllDataTableEntry->BaseDllName, TRUE))
             continue;
 
         if (!LdrpReferenceModule(LdrEntry, FALSE)) continue;

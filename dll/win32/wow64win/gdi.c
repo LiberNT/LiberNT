@@ -29,7 +29,7 @@
 #include "wow64win_private.h"
 #include "native_stubs.h"
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 W32KAPI ULONG WINAPI NtGdiEnumObjects( HDC hdc, INT type, ULONG size, void *buffer );
 W32KAPI DWORD WINAPI NtGdiGetCharacterPlacementW( HDC hdc, const WCHAR *str, INT count, INT max_extent,
                                                   GCP_RESULTSW *results, DWORD flags );
@@ -114,14 +114,14 @@ typedef struct
 } OUTLINETEXTMETRIC32;
 
 
-#if defined(__REACTOS__) && !defined(GDI_OBJECT_TYPE_BITMAP)
+#if defined(__LIBERNT__) && !defined(GDI_OBJECT_TYPE_BITMAP)
 #define GDI_OBJECT_TYPE_BITMAP 0x00050000
 #endif
 
 static DWORD gdi_handle_type( HGDIOBJ obj )
 {
     unsigned int handle = HandleToUlong( obj );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     unsigned int type = handle & NTGDI_HANDLE_TYPE_MASK;
 
     if (type == GDI_OBJECT_TYPE_BITMAP) return NTGDI_OBJ_BITMAP;
@@ -451,11 +451,11 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIAcquireKeyedMutex( UINT *args )
         UINT64 Key;
         ULONG pTimeout;
         UINT64 FenceValue;
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
     D3DKMT_ACQUIREKEYEDMUTEX desc;
     NTSTATUS status;
 
-    if (!desc32) return STATUS_INVALID_PARAMETER;
+    if (!desc32) return NtGdiDdDDIAcquireKeyedMutex( NULL );
     desc.hKeyedMutex = desc32->hKeyedMutex;
     desc.Key = desc32->Key;
     desc.pTimeout = UlongToHandle( desc32->pTimeout );
@@ -476,11 +476,11 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIAcquireKeyedMutex2( UINT *args )
         UINT64 FenceValue;
         ULONG pPrivateRuntimeData;
         UINT PrivateRuntimeDataSize;
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
     D3DKMT_ACQUIREKEYEDMUTEX2 desc;
     NTSTATUS status;
 
-    if (!desc32) return STATUS_INVALID_PARAMETER;
+    if (!desc32) return NtGdiDdDDIAcquireKeyedMutex2( NULL );
     desc.hKeyedMutex = desc32->hKeyedMutex;
     desc.Key = desc32->Key;
     desc.pTimeout = UlongToHandle( desc32->pTimeout );
@@ -498,8 +498,8 @@ NTSTATUS WINAPI wow64_NtGdiDdDDICheckOcclusion( UINT *args )
     struct
     {
         ULONG hWnd;
-    } *desc32 = get_ptr( &args );
-#ifdef __REACTOS__
+    } *desc32 = get_desc( &args );
+#ifdef __LIBERNT__
     D3DKMT_CHECKOCCLUSION desc;
 
     if (!desc32) return NtGdiDdDDICheckOcclusion( NULL );
@@ -512,19 +512,19 @@ NTSTATUS WINAPI wow64_NtGdiDdDDICheckOcclusion( UINT *args )
 
 NTSTATUS WINAPI wow64_NtGdiDdDDICheckVidPnExclusiveOwnership( UINT *args )
 {
-    const D3DKMT_CHECKVIDPNEXCLUSIVEOWNERSHIP *desc = get_ptr( &args );
+    const D3DKMT_CHECKVIDPNEXCLUSIVEOWNERSHIP *desc = get_desc( &args );
 
     return NtGdiDdDDICheckVidPnExclusiveOwnership( desc );
 }
 
 NTSTATUS WINAPI wow64_NtGdiDdDDICloseAdapter( UINT *args )
 {
-    const D3DKMT_CLOSEADAPTER *desc = get_ptr( &args );
+    const D3DKMT_CLOSEADAPTER *desc = get_desc( &args );
 
     return NtGdiDdDDICloseAdapter( desc );
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 NTSTATUS WINAPI wow64_NtGdiDdDDICreateAllocation( UINT *args )
 {
     struct
@@ -575,12 +575,13 @@ NTSTATUS WINAPI wow64_NtGdiDdDDICreateAllocation( UINT *args )
         ULONG pAllocationInfo;
         D3DKMT_CREATEALLOCATIONFLAGS Flags;
         HANDLE hPrivateRuntimeResourceHandle;
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
     D3DKMT_CREATESTANDARDALLOCATION standard;
     D3DKMT_CREATEALLOCATION desc;
     NTSTATUS status;
     UINT i;
 
+    if (!desc32) return NtGdiDdDDICreateAllocation( NULL );
     desc.hDevice = desc32->hDevice;
     desc.hResource = desc32->hResource;
     desc.hGlobalShare = desc32->hGlobalShare;
@@ -631,7 +632,7 @@ NTSTATUS WINAPI wow64_NtGdiDdDDICreateAllocation( UINT *args )
 }
 #endif
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 NTSTATUS WINAPI wow64_NtGdiDdDDICreateAllocation2( UINT *args )
 {
     struct
@@ -686,12 +687,13 @@ NTSTATUS WINAPI wow64_NtGdiDdDDICreateAllocation2( UINT *args )
         ULONG pAllocationInfo2;
         D3DKMT_CREATEALLOCATIONFLAGS Flags;
         HANDLE hPrivateRuntimeResourceHandle;
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
     D3DKMT_CREATESTANDARDALLOCATION standard;
     D3DKMT_CREATEALLOCATION desc;
     NTSTATUS status;
     UINT i;
 
+    if (!desc32) return NtGdiDdDDICreateAllocation2( NULL );
     desc.hDevice = desc32->hDevice;
     desc.hResource = desc32->hResource;
     desc.hGlobalShare = desc32->hGlobalShare;
@@ -759,24 +761,24 @@ NTSTATUS WINAPI wow64_NtGdiDdDDICreateDCFromMemory( UINT *args )
         ULONG pColorTable;
         ULONG hDc;
         ULONG hBitmap;
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
 
     D3DKMT_CREATEDCFROMMEMORY desc;
     NTSTATUS status;
 
-    if (!desc32) return STATUS_INVALID_PARAMETER;
+    if (!desc32) return NtGdiDdDDICreateDCFromMemory( NULL );
     desc.pMemory = UlongToPtr( desc32->pMemory );
     desc.Format = desc32->Format;
     desc.Width = desc32->Width;
     desc.Height = desc32->Height;
     desc.Pitch = desc32->Pitch;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     desc.hDeviceDc = LongToHandle( desc32->hDeviceDc );
 #else
     desc.hDeviceDc = UlongToHandle( desc32->hDeviceDc );
 #endif
     desc.pColorTable = UlongToPtr( desc32->pColorTable );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     desc.hDc = LongToHandle( desc32->hDc );
     desc.hBitmap = LongToHandle( desc32->hBitmap );
 #else
@@ -805,12 +807,12 @@ NTSTATUS WINAPI wow64_NtGdiDdDDICreateDevice( UINT *args )
         UINT AllocationListSize;
         ULONG pPatchLocationList;
         UINT PatchLocationListSize;
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
 
     D3DKMT_CREATEDEVICE desc;
     NTSTATUS status;
 
-    if (!desc32) return STATUS_INVALID_PARAMETER;
+    if (!desc32) return NtGdiDdDDICreateDevice( NULL );
     desc.hAdapter = desc32->hAdapter;
     desc.hDevice = desc32->hDevice;
     desc.Flags = desc32->Flags;
@@ -827,7 +829,7 @@ NTSTATUS WINAPI wow64_NtGdiDdDDICreateDevice( UINT *args )
 
 NTSTATUS WINAPI wow64_NtGdiDdDDICreateKeyedMutex( UINT *args )
 {
-    D3DKMT_CREATEKEYEDMUTEX *desc = get_ptr( &args );
+    D3DKMT_CREATEKEYEDMUTEX *desc = get_desc( &args );
     return NtGdiDdDDICreateKeyedMutex( desc );
 }
 
@@ -841,11 +843,11 @@ NTSTATUS WINAPI wow64_NtGdiDdDDICreateKeyedMutex2( UINT *args )
         ULONG pPrivateRuntimeData;
         UINT PrivateRuntimeDataSize;
         D3DKMT_CREATEKEYEDMUTEX2_FLAGS Flags;
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
     D3DKMT_CREATEKEYEDMUTEX2 desc;
     NTSTATUS status;
 
-    if (!desc32) return STATUS_INVALID_PARAMETER;
+    if (!desc32) return NtGdiDdDDICreateKeyedMutex2( NULL );
 
     desc.InitialValue = desc32->InitialValue;
     desc.hSharedHandle = desc32->hSharedHandle;
@@ -861,10 +863,10 @@ NTSTATUS WINAPI wow64_NtGdiDdDDICreateKeyedMutex2( UINT *args )
 
 NTSTATUS WINAPI wow64_NtGdiDdDDICreateSynchronizationObject( UINT *args )
 {
-#ifdef __REACTOS__
-    D3DKMT_CREATESYNCHRONIZATIONOBJECT2 *desc = get_ptr( &args );
+#ifdef __LIBERNT__
+    D3DKMT_CREATESYNCHRONIZATIONOBJECT2 *desc = get_desc( &args );
 
-    if (!desc) return STATUS_INVALID_PARAMETER;
+    if (!desc) return NtGdiDdDDICreateSynchronizationObject( NULL );
     if (desc->Info.Type == D3DDDI_CPU_NOTIFICATION)
     {
         ULONG event = HandleToUlong( desc->Info.CPUNotification.Event );
@@ -872,20 +874,20 @@ NTSTATUS WINAPI wow64_NtGdiDdDDICreateSynchronizationObject( UINT *args )
     }
     return NtGdiDdDDICreateSynchronizationObject( (D3DKMT_CREATESYNCHRONIZATIONOBJECT *)desc );
 #else
-    D3DKMT_CREATESYNCHRONIZATIONOBJECT *desc = get_ptr( &args );
+    D3DKMT_CREATESYNCHRONIZATIONOBJECT *desc = get_desc( &args );
     return NtGdiDdDDICreateSynchronizationObject( desc );
 #endif
 }
 
 NTSTATUS WINAPI wow64_NtGdiDdDDICreateSynchronizationObject2( UINT *args )
 {
-    D3DKMT_CREATESYNCHRONIZATIONOBJECT2 *desc = get_ptr( &args );
+    D3DKMT_CREATESYNCHRONIZATIONOBJECT2 *desc = get_desc( &args );
 
-    if (!desc) return STATUS_INVALID_PARAMETER;
+    if (!desc) return NtGdiDdDDICreateSynchronizationObject2( NULL );
     if (desc->Info.Type == D3DDDI_CPU_NOTIFICATION)
     {
         ULONG event = HandleToUlong( desc->Info.CPUNotification.Event );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         desc->Info.CPUNotification.Event = LongToHandle( event );
 #else
         desc->Info.CPUNotification.Event = UlongToHandle( event );
@@ -903,9 +905,10 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIDestroyAllocation( UINT *args )
         D3DKMT_HANDLE hResource;
         ULONG phAllocationList;
         UINT AllocationCount;
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
     D3DKMT_DESTROYALLOCATION desc;
 
+    if (!desc32) return NtGdiDdDDIDestroyAllocation( NULL );
     desc.hDevice = desc32->hDevice;
     desc.hResource = desc32->hResource;
     desc.phAllocationList = ULongToPtr( desc32->phAllocationList );
@@ -922,9 +925,10 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIDestroyAllocation2( UINT *args )
         ULONG phAllocationList;
         UINT AllocationCount;
         D3DDDICB_DESTROYALLOCATION2FLAGS Flags;
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
     D3DKMT_DESTROYALLOCATION2 desc;
 
+    if (!desc32) return NtGdiDdDDIDestroyAllocation2( NULL );
     desc.hDevice = desc32->hDevice;
     desc.hResource = desc32->hResource;
     desc.phAllocationList = ULongToPtr( desc32->phAllocationList );
@@ -939,11 +943,11 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIDestroyDCFromMemory( UINT *args )
     {
         ULONG hDc;
         ULONG hBitmap;
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
     D3DKMT_DESTROYDCFROMMEMORY desc;
 
-    if (!desc32) return STATUS_INVALID_PARAMETER;
-#ifdef __REACTOS__
+    if (!desc32) return NtGdiDdDDIDestroyDCFromMemory( NULL );
+#ifdef __LIBERNT__
     desc.hDc = LongToHandle( desc32->hDc );
     desc.hBitmap = LongToHandle( desc32->hBitmap );
 #else
@@ -956,26 +960,26 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIDestroyDCFromMemory( UINT *args )
 
 NTSTATUS WINAPI wow64_NtGdiDdDDIDestroyDevice( UINT *args )
 {
-    const D3DKMT_DESTROYDEVICE *desc = get_ptr( &args );
+    const D3DKMT_DESTROYDEVICE *desc = get_desc( &args );
 
     return NtGdiDdDDIDestroyDevice( desc );
 }
 
 NTSTATUS WINAPI wow64_NtGdiDdDDIDestroyKeyedMutex( UINT *args )
 {
-    D3DKMT_DESTROYKEYEDMUTEX *desc = get_ptr( &args );
+    D3DKMT_DESTROYKEYEDMUTEX *desc = get_desc( &args );
     return NtGdiDdDDIDestroyKeyedMutex( desc );
 }
 
 NTSTATUS WINAPI wow64_NtGdiDdDDIDestroySynchronizationObject( UINT *args )
 {
-    D3DKMT_DESTROYSYNCHRONIZATIONOBJECT *desc = get_ptr( &args );
+    D3DKMT_DESTROYSYNCHRONIZATIONOBJECT *desc = get_desc( &args );
     return NtGdiDdDDIDestroySynchronizationObject( desc );
 }
 
 NTSTATUS WINAPI wow64_NtGdiDdDDIEnumAdapters( UINT *args )
 {
-    D3DKMT_ENUMADAPTERS *desc = get_ptr( &args );
+    D3DKMT_ENUMADAPTERS *desc = get_desc( &args );
 
     return NtGdiDdDDIEnumAdapters( desc );
 }
@@ -986,11 +990,11 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIEnumAdapters2( UINT *args )
     {
         ULONG NumAdapters;
         ULONG pAdapters;
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
     D3DKMT_ENUMADAPTERS2 desc;
     NTSTATUS status;
 
-    if (!desc32) return STATUS_INVALID_PARAMETER;
+    if (!desc32) return NtGdiDdDDIEnumAdapters2( NULL );
 
     desc.NumAdapters = desc32->NumAdapters;
     desc.pAdapters = UlongToPtr( desc32->pAdapters );
@@ -1013,10 +1017,10 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIEscape( UINT *args )
         ULONG              pPrivateDriverData;
         UINT               PrivateDriverDataSize;
         D3DKMT_HANDLE      hContext;
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
     D3DKMT_ESCAPE desc;
 
-    if (!desc32) return STATUS_INVALID_PARAMETER;
+    if (!desc32) return NtGdiDdDDIEscape( NULL );
     desc.hAdapter = desc32->hAdapter;
     desc.hDevice = desc32->hDevice;
     desc.Type = desc32->Type;
@@ -1035,11 +1039,11 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIOpenAdapterFromDeviceName( UINT *args )
         ULONG pDeviceName;
         D3DKMT_HANDLE hAdapter;
         LUID AdapterLuid;
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
     D3DKMT_OPENADAPTERFROMDEVICENAME desc;
     NTSTATUS status;
 
-    if (!desc32) return STATUS_INVALID_PARAMETER;
+    if (!desc32) return NtGdiDdDDIOpenAdapterFromDeviceName( NULL );
     desc.pDeviceName = UlongToPtr( desc32->pDeviceName );
     desc.hAdapter = desc32->hAdapter;
     desc.AdapterLuid = desc32->AdapterLuid;
@@ -1052,10 +1056,10 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIOpenAdapterFromDeviceName( UINT *args )
     return status;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 NTSTATUS WINAPI wow64_NtGdiDdDDIOpenAdapterFromGdiDisplayName( UINT *args )
 {
-    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME *desc = get_ptr( &args );
+    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME *desc = get_desc( &args );
 
     return NtGdiDdDDIOpenAdapterFromGdiDisplayName( desc );
 }
@@ -1069,13 +1073,13 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIOpenAdapterFromHdc( UINT *args )
         D3DKMT_HANDLE hAdapter;
         LUID AdapterLuid;
         D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId;
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
 
     D3DKMT_OPENADAPTERFROMHDC desc;
     NTSTATUS status;
 
-    if (!desc32) return STATUS_INVALID_PARAMETER;
-#ifdef __REACTOS__
+    if (!desc32) return NtGdiDdDDIOpenAdapterFromHdc( NULL );
+#ifdef __LIBERNT__
     desc.hDc = LongToHandle( desc32->hDc );
 #else
     desc.hDc = UlongToHandle( desc32->hDc );
@@ -1095,14 +1099,14 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIOpenAdapterFromHdc( UINT *args )
 
 NTSTATUS WINAPI wow64_NtGdiDdDDIOpenAdapterFromLuid( UINT *args )
 {
-    D3DKMT_OPENADAPTERFROMLUID *desc = get_ptr( &args );
+    D3DKMT_OPENADAPTERFROMLUID *desc = get_desc( &args );
 
     return NtGdiDdDDIOpenAdapterFromLuid( desc );
 }
 
 NTSTATUS WINAPI wow64_NtGdiDdDDIOpenKeyedMutex( UINT *args )
 {
-    D3DKMT_OPENKEYEDMUTEX *desc = get_ptr( &args );
+    D3DKMT_OPENKEYEDMUTEX *desc = get_desc( &args );
     return NtGdiDdDDIOpenKeyedMutex( desc );
 }
 
@@ -1114,10 +1118,11 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIOpenKeyedMutex2( UINT *args )
         D3DKMT_HANDLE hKeyedMutex;
         ULONG pPrivateRuntimeData;
         UINT PrivateRuntimeDataSize;
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
     D3DKMT_OPENKEYEDMUTEX2 desc;
     NTSTATUS status;
 
+    if (!desc32) return NtGdiDdDDIOpenKeyedMutex2( NULL );
     desc.hSharedHandle = desc32->hSharedHandle;
     desc.hKeyedMutex = desc32->hKeyedMutex;
     desc.pPrivateRuntimeData = UlongToPtr( desc32->pPrivateRuntimeData );
@@ -1135,11 +1140,12 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIOpenKeyedMutexFromNtHandle( UINT *args )
         D3DKMT_HANDLE hKeyedMutex;
         ULONG pPrivateRuntimeData;
         UINT PrivateRuntimeDataSize;
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
     D3DKMT_OPENKEYEDMUTEXFROMNTHANDLE desc;
     NTSTATUS status;
 
-#ifdef __REACTOS__
+    if (!desc32) return NtGdiDdDDIOpenKeyedMutexFromNtHandle( NULL );
+#ifdef __LIBERNT__
     desc.hNtHandle = LongToHandle( desc32->hNtHandle );
 #else
     desc.hNtHandle = UlongToHandle( desc32->hNtHandle );
@@ -1159,14 +1165,15 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIOpenNtHandleFromName( UINT *args )
         DWORD dwDesiredAccess;
         ULONG pObjAttrib;
         ULONG hNtHandle;
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
     D3DKMT_OPENNTHANDLEFROMNAME desc;
     struct object_attr64 attr;
     NTSTATUS status;
 
+    if (!desc32) return NtGdiDdDDIOpenNtHandleFromName( NULL );
     desc.dwDesiredAccess = desc32->dwDesiredAccess;
     desc.pObjAttrib = objattr_32to64( &attr, UlongToPtr( desc32->pObjAttrib ) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     desc.hNtHandle = LongToHandle( desc32->hNtHandle );
 #else
     desc.hNtHandle = UlongToHandle( desc32->hNtHandle );
@@ -1176,7 +1183,7 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIOpenNtHandleFromName( UINT *args )
     return status;
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 NTSTATUS WINAPI wow64_NtGdiDdDDIOpenResource( UINT *args )
 {
     struct
@@ -1198,11 +1205,12 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIOpenResource( UINT *args )
         ULONG pTotalPrivateDriverDataBuffer;
         UINT TotalPrivateDriverDataBufferSize;
         D3DKMT_HANDLE hResource;
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
     D3DKMT_OPENRESOURCE desc;
     NTSTATUS status;
     UINT i;
 
+    if (!desc32) return NtGdiDdDDIOpenResource( NULL );
     desc.hDevice = desc32->hDevice;
     desc.hGlobalShare = desc32->hGlobalShare;
     desc.NumAllocations = desc32->NumAllocations;
@@ -1240,7 +1248,7 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIOpenResource( UINT *args )
 }
 #endif
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 NTSTATUS WINAPI wow64_NtGdiDdDDIOpenResource2( UINT *args )
 {
     struct
@@ -1264,11 +1272,12 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIOpenResource2( UINT *args )
         ULONG pTotalPrivateDriverDataBuffer;
         UINT TotalPrivateDriverDataBufferSize;
         D3DKMT_HANDLE hResource;
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
     D3DKMT_OPENRESOURCE desc;
     NTSTATUS status;
     UINT i;
 
+    if (!desc32) return NtGdiDdDDIOpenResource2( NULL );
     desc.hDevice = desc32->hDevice;
     desc.hGlobalShare = desc32->hGlobalShare;
     desc.NumAllocations = desc32->NumAllocations;
@@ -1308,7 +1317,7 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIOpenResource2( UINT *args )
 }
 #endif
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 NTSTATUS WINAPI wow64_NtGdiDdDDIOpenResourceFromNtHandle( UINT *args )
 {
     struct
@@ -1336,11 +1345,12 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIOpenResourceFromNtHandle( UINT *args )
         ULONG pKeyedMutexPrivateRuntimeData;
         UINT KeyedMutexPrivateRuntimeDataSize;
         D3DKMT_HANDLE hSyncObject;
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
     D3DKMT_OPENRESOURCEFROMNTHANDLE desc;
     NTSTATUS status;
     UINT i;
 
+    if (!desc32) return NtGdiDdDDIOpenResourceFromNtHandle( NULL );
     desc.hDevice = desc32->hDevice;
     desc.hNtHandle = LongToHandle( desc32->hNtHandle );
     desc.NumAllocations = desc32->NumAllocations;
@@ -1394,11 +1404,12 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIOpenSyncObjectFromNtHandle( UINT *args )
     {
         ULONG hNtHandle;
         D3DKMT_HANDLE hSyncObject;
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
     D3DKMT_OPENSYNCOBJECTFROMNTHANDLE desc;
     NTSTATUS status;
 
-#ifdef __REACTOS__
+    if (!desc32) return NtGdiDdDDIOpenSyncObjectFromNtHandle( NULL );
+#ifdef __LIBERNT__
     desc.hNtHandle = LongToHandle( desc32->hNtHandle );
 #else
     desc.hNtHandle = UlongToHandle( desc32->hNtHandle );
@@ -1427,11 +1438,12 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIOpenSyncObjectFromNtHandle2( UINT *args )
             } MonitoredFence;
             UINT64 Reserved[8];
         };
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
     D3DKMT_OPENSYNCOBJECTFROMNTHANDLE2 desc;
     NTSTATUS status;
 
-#ifdef __REACTOS__
+    if (!desc32) return NtGdiDdDDIOpenSyncObjectFromNtHandle2( NULL );
+#ifdef __LIBERNT__
     desc.hNtHandle = LongToHandle( desc32->hNtHandle );
 #else
     desc.hNtHandle = ULongToHandle( desc32->hNtHandle );
@@ -1457,14 +1469,15 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIOpenSyncObjectNtHandleFromName( UINT *args )
         DWORD dwDesiredAccess;
         ULONG pObjAttrib;
         ULONG hNtHandle;
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
     D3DKMT_OPENSYNCOBJECTNTHANDLEFROMNAME desc;
     struct object_attr64 attr;
     NTSTATUS status;
 
+    if (!desc32) return NtGdiDdDDIOpenSyncObjectNtHandleFromName( NULL );
     desc.dwDesiredAccess = desc32->dwDesiredAccess;
     desc.pObjAttrib = objattr_32to64( &attr, UlongToPtr( desc32->pObjAttrib ) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     desc.hNtHandle = LongToHandle( desc32->hNtHandle );
 #else
     desc.hNtHandle = UlongToHandle( desc32->hNtHandle );
@@ -1476,7 +1489,7 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIOpenSyncObjectNtHandleFromName( UINT *args )
 
 NTSTATUS WINAPI wow64_NtGdiDdDDIOpenSynchronizationObject( UINT *args )
 {
-    D3DKMT_OPENSYNCHRONIZATIONOBJECT *desc = get_ptr( &args );
+    D3DKMT_OPENSYNCHRONIZATIONOBJECT *desc = get_desc( &args );
     return NtGdiDdDDIOpenSynchronizationObject( desc );
 }
 
@@ -1488,10 +1501,10 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIQueryAdapterInfo( UINT *args )
         KMTQUERYADAPTERINFOTYPE Type;
         ULONG                   pPrivateDriverData;
         UINT                    PrivateDriverDataSize;
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
     D3DKMT_QUERYADAPTERINFO desc;
 
-    if (!desc32) return STATUS_INVALID_PARAMETER;
+    if (!desc32) return NtGdiDdDDIQueryAdapterInfo( NULL );
 
     desc.hAdapter = desc32->hAdapter;
     desc.Type = desc32->Type;
@@ -1512,10 +1525,11 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIQueryResourceInfo( UINT *args )
         UINT TotalPrivateDriverDataSize;
         UINT ResourcePrivateDriverDataSize;
         UINT NumAllocations;
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
     D3DKMT_QUERYRESOURCEINFO desc;
     NTSTATUS status;
 
+    if (!desc32) return NtGdiDdDDIQueryResourceInfo( NULL );
     desc.hDevice = desc32->hDevice;
     desc.hGlobalShare = desc32->hGlobalShare;
     desc.pPrivateRuntimeData = UlongToPtr( desc32->pPrivateRuntimeData );
@@ -1542,12 +1556,13 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIQueryResourceInfoFromNtHandle( UINT *args )
         UINT TotalPrivateDriverDataSize;
         UINT ResourcePrivateDriverDataSize;
         UINT NumAllocations;
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
     D3DKMT_QUERYRESOURCEINFOFROMNTHANDLE desc;
     NTSTATUS status;
 
+    if (!desc32) return NtGdiDdDDIQueryResourceInfoFromNtHandle( NULL );
     desc.hDevice = desc32->hDevice;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     desc.hNtHandle = LongToHandle( desc32->hNtHandle );
 #else
     desc.hNtHandle = UlongToHandle( desc32->hNtHandle );
@@ -1565,12 +1580,14 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIQueryResourceInfoFromNtHandle( UINT *args )
     return status;
 }
 
+#ifndef __LIBERNT__
 NTSTATUS WINAPI wow64_NtGdiDdDDIQueryStatistics( UINT *args )
 {
-    D3DKMT_QUERYSTATISTICS *stats = get_ptr( &args );
+    D3DKMT_QUERYSTATISTICS *stats = get_desc( &args );
 
     return NtGdiDdDDIQueryStatistics( stats );
 }
+#endif
 
 NTSTATUS WINAPI wow64_NtGdiDdDDIQueryVideoMemoryInfo( UINT *args )
 {
@@ -1584,11 +1601,11 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIQueryVideoMemoryInfo( UINT *args )
         UINT64                      CurrentReservation;
         UINT64                      AvailableForReservation;
         UINT                        PhysicalAdapterIndex;
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
     D3DKMT_QUERYVIDEOMEMORYINFO desc;
     NTSTATUS status;
 
-    if (!desc32) return STATUS_INVALID_PARAMETER;
+    if (!desc32) return NtGdiDdDDIQueryVideoMemoryInfo( NULL );
     desc.hProcess = LongToHandle( desc32->hProcess );
     desc.hAdapter = desc32->hAdapter;
     desc.MemorySegmentGroup = desc32->MemorySegmentGroup;
@@ -1610,7 +1627,7 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIQueryVideoMemoryInfo( UINT *args )
 
 NTSTATUS WINAPI wow64_NtGdiDdDDIReleaseKeyedMutex( UINT *args )
 {
-    D3DKMT_RELEASEKEYEDMUTEX *desc = get_ptr( &args );
+    D3DKMT_RELEASEKEYEDMUTEX *desc = get_desc( &args );
     return NtGdiDdDDIReleaseKeyedMutex( desc );
 }
 
@@ -1623,11 +1640,11 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIReleaseKeyedMutex2( UINT *args )
         UINT64 FenceValue;
         ULONG pPrivateRuntimeData;
         UINT PrivateRuntimeDataSize;
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
     D3DKMT_RELEASEKEYEDMUTEX2 desc;
     NTSTATUS status;
 
-    if (!desc32) return STATUS_INVALID_PARAMETER;
+    if (!desc32) return NtGdiDdDDIReleaseKeyedMutex2( NULL );
     desc.hKeyedMutex = desc32->hKeyedMutex;
     desc.Key = desc32->Key;
     desc.FenceValue = desc32->FenceValue;
@@ -1640,12 +1657,12 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIReleaseKeyedMutex2( UINT *args )
 
 NTSTATUS WINAPI wow64_NtGdiDdDDISetQueuedLimit( UINT *args )
 {
-    D3DKMT_SETQUEUEDLIMIT *desc = get_ptr( &args );
+    D3DKMT_SETQUEUEDLIMIT *desc = get_desc( &args );
 
     return NtGdiDdDDISetQueuedLimit( desc );
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 NTSTATUS WINAPI wow64_NtGdiDdDDISetVidPnSourceOwner( UINT *args )
 {
     const struct
@@ -1654,10 +1671,10 @@ NTSTATUS WINAPI wow64_NtGdiDdDDISetVidPnSourceOwner( UINT *args )
         ULONG pType;
         ULONG pVidPnSourceId;
         UINT VidPnSourceCount;
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
     D3DKMT_SETVIDPNSOURCEOWNER desc;
 
-    if (!desc32) return STATUS_INVALID_PARAMETER;
+    if (!desc32) return NtGdiDdDDISetVidPnSourceOwner( NULL );
     desc.hDevice = desc32->hDevice;
     desc.pType = UlongToPtr( desc32->pType );
     desc.pVidPnSourceId = UlongToPtr( desc32->pVidPnSourceId );
@@ -1676,7 +1693,7 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIShareObjects( UINT *args )
     ULONG *handle_ptr = get_ptr( &args );
 
     struct object_attr64 attr;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HANDLE handle = LongToHandle( *handle_ptr );
 #else
     HANDLE handle = UlongToHandle( *handle_ptr );
@@ -1697,10 +1714,10 @@ NTSTATUS WINAPI wow64_NtGdiDdDDISignalSynchronizationObjectFromCpu( UINT *args )
         ULONG ObjectHandleArray;
         ULONG FenceValueArray;
         D3DDDICB_SIGNALFLAGS Flags;
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
     D3DKMT_SIGNALSYNCHRONIZATIONOBJECTFROMCPU desc;
 
-    if (!desc32) return STATUS_INVALID_PARAMETER;
+    if (!desc32) return NtGdiDdDDISignalSynchronizationObjectFromCpu( NULL );
     desc.hDevice = desc32->hDevice;
     desc.ObjectCount = desc32->ObjectCount;
     desc.ObjectHandleArray = UlongToPtr( desc32->ObjectHandleArray );
@@ -1720,15 +1737,15 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIWaitForSynchronizationObjectFromCpu( UINT *args 
         ULONG FenceValueArray;
         ULONG hAsyncEvent;
         D3DDDI_WAITFORSYNCHRONIZATIONOBJECTFROMCPU_FLAGS Flags;
-    } *desc32 = get_ptr( &args );
+    } *desc32 = get_desc( &args );
     D3DKMT_WAITFORSYNCHRONIZATIONOBJECTFROMCPU desc;
 
-    if (!desc32) return STATUS_INVALID_PARAMETER;
+    if (!desc32) return NtGdiDdDDIWaitForSynchronizationObjectFromCpu( NULL );
     desc.hDevice = desc32->hDevice;
     desc.ObjectCount = desc32->ObjectCount;
     desc.ObjectHandleArray = UlongToPtr( desc32->ObjectHandleArray );
     desc.FenceValueArray = UlongToPtr( desc32->FenceValueArray );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     desc.hAsyncEvent = LongToHandle( desc32->hAsyncEvent );
 #else
     desc.hAsyncEvent = UlongToHandle( desc32->hAsyncEvent );
@@ -1987,7 +2004,7 @@ NTSTATUS WINAPI wow64_NtGdiExtGetObjectW( UINT *args )
             return count;
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case NTGDI_OBJ_BRUSH:
         {
             struct
@@ -2420,7 +2437,7 @@ NTSTATUS WINAPI wow64_NtGdiGetRasterizerCaps( UINT *args )
     return NtGdiGetRasterizerCaps( status, size );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 NTSTATUS WINAPI wow64_NtGdiEnumObjects( UINT *args )
 {
     HDC hdc = get_handle( &args );
@@ -2509,7 +2526,7 @@ NTSTATUS WINAPI wow64_NtGdiGetRealizationInfo( UINT *args )
 {
     HDC hdc = get_handle( &args );
     struct font_realization_info *info = get_ptr( &args );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HFONT font = get_handle( &args );
 
     return ((ROS_NTGDI_GET_REALIZATION_INFO)NtGdiGetRealizationInfo)( hdc, info, font );
@@ -2537,7 +2554,7 @@ NTSTATUS WINAPI wow64_NtGdiGetTextCharsetInfo( UINT *args )
     return NtGdiGetTextCharsetInfo( hdc, fs, flags );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 NTSTATUS WINAPI wow64_NtGdiGetTextExtent( UINT *args )
 {
     HDC hdc = get_handle( &args );
@@ -2792,7 +2809,7 @@ NTSTATUS WINAPI wow64_NtGdiHfontCreate( UINT *args )
     return HandleToUlong( NtGdiHfontCreate( logfont, unk2, unk3, unk4, data ));
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 NTSTATUS WINAPI wow64_NtGdiInit( UINT *args )
 {
     return NtGdiInit();
@@ -2841,7 +2858,7 @@ NTSTATUS WINAPI wow64_NtGdiOpenDCW( UINT *args )
     ULONG type = get_ulong( &args );
     BOOL is_display = get_ulong( &args );
     HANDLE hspool = get_handle( &args );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ULONG *dhpdev32 = get_ptr( &args );
     void *dhpdev = NULL;
 
@@ -3329,7 +3346,7 @@ NTSTATUS WINAPI wow64_NtGdiWidenPath( UINT *args )
     return NtGdiWidenPath( hdc );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 NTSTATUS WINAPI wow64_NtGdiGetStockObject( UINT *args )
 {
     INT object = get_ulong( &args );

@@ -967,11 +967,6 @@ SetupDiInstallClassExW(
         }
         else
         {
-            /* Create or open the class registry key 'HKLM\CurrentControlSet\Class\{GUID}' */
-            hRootKey = SETUP_CreateClassKey(hInf);
-            if (hRootKey == INVALID_HANDLE_VALUE)
-                goto cleanup;
-
             /* Retrieve the actual section name */
             ret = SetupDiGetActualSectionToInstallW(
                 hInf,
@@ -985,7 +980,25 @@ SetupDiInstallClassExW(
 
             if (SetupGetLineCountW(hInf, SectionName) == -1)
             {
-                SetLastError(ERROR_SECTION_NOT_FOUND);
+                DWORD RequiredSize;
+
+                if (SetupGetLineTextW(NULL, hInf, L"Version", REGSTR_VAL_CLASSGUID, NULL, 0, &RequiredSize) &&
+                    SetupGetLineTextW(NULL, hInf, L"Version", REGSTR_VAL_CLASS, NULL, 0, &RequiredSize))
+                {
+                    SetLastError(ERROR_SECTION_NOT_FOUND);
+                }
+                else
+                {
+                    SetLastError(ERROR_INVALID_CLASS);
+                }
+                ret = FALSE;
+                goto cleanup;
+            }
+
+            /* Create or open the class registry key 'HKLM\CurrentControlSet\Class\{GUID}' */
+            hRootKey = SETUP_CreateClassKey(hInf);
+            if (hRootKey == INVALID_HANDLE_VALUE)
+            {
                 ret = FALSE;
                 goto cleanup;
             }

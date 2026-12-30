@@ -6,11 +6,18 @@
  */
 
 #include "settings.h"
+#include "arrange.h"
 #ifdef SYSTEMSETTINGS_OPENH264
 #include <openh264.h>
 #endif
 #include <powrprof.h>
+#include <winioctl.h>
+#include <ntddvdeo.h>
 #include <algorithm>
+extern "C"
+{
+#include <libernt/monitordpi.h>
+}
 
 #define WINDOWS_NT_KEY L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"
 
@@ -68,30 +75,6 @@ RenameComputer(HWND owner)
     PromptRestart(owner, Str(IDS_RESTART_RENAME));
 }
 
-void
-BuildSystem(PageBuilder &page)
-{
-    SettingsHost *host = page.Host;
-
-    page.Hero(ComputerName(), ProductName(), L"desktop_20_regular").Action = Str(IDS_RENAME);
-    page.Groups.back().Rows.back().Invoke = [host](int) { RenameComputer(host->Window()); };
-    page.Group();
-    page.Navigate(Str(IDS_PAGE_DISPLAY), Str(IDS_DISPLAY_DESC), L"desktop_20_regular", PageId::Display).Keywords =
-        Str(IDS_DISPLAY_KEYWORDS);
-    page.Navigate(Str(IDS_PAGE_SOUND), Str(IDS_SOUND_DESC), L"speaker_2_20_regular", PageId::Sound).Keywords =
-        Str(IDS_SOUND_KEYWORDS);
-    page.Navigate(Str(IDS_PAGE_POWER), Str(IDS_POWER_DESC), L"power_20_regular", PageId::Power);
-    page.Navigate(Str(IDS_PAGE_STORAGE), Str(IDS_STORAGE_DESC), L"storage_20_regular", PageId::Storage);
-    page.Navigate(Str(IDS_PAGE_MULTITASKING), Str(IDS_MULTITASKING_DESC), L"window_multiple_20_regular",
-                  PageId::Multitasking);
-    page.Navigate(Str(IDS_PAGE_BOOTLOADER), Str(IDS_BOOTLOADER_DESC), L"power_20_regular", PageId::BootLoader).Keywords =
-        Str(IDS_BOOTLOADER_KEYWORDS);
-    if (PageAvailable(FindPage(PageId::RemoteDesktop)))
-        page.Navigate(Str(IDS_PAGE_REMOTE_DESKTOP), Str(IDS_REMOTE_DESKTOP_DESC), L"desktop_20_regular",
-                      PageId::RemoteDesktop);
-    page.Navigate(Str(IDS_PAGE_ABOUT), Str(IDS_ABOUT_DESC), L"info_20_regular", PageId::About);
-}
-
 struct DisplayMode
 {
     DWORD Width;
@@ -146,43 +129,546 @@ ConnectedDisplays()
     return displays;
 }
 
+static size_t
+MainDisplayIndex(const std::vector<ConnectedDisplay> &displays)
+{
+    for (size_t i = 0; i < displays.size(); i++)
+    {
+        if (displays[i].Primary)
+            return i;
+    }
+    return 0;
+}
+
 static bool
-StageDisplay(const std::wstring &name, bool attach, LONG x, LONG y)
+DisplaySettings(const std::wstring &name, bool attached, DEVMODEW &mode)
+{
+    mode = DEVMODEW();
+    mode.dmSize = sizeof(mode);
+    if (attached && EnumDisplaySettingsExW(name.c_str(), ENUM_CURRENT_SETTINGS, &mode, 0))
+        return true;
+    mode = DEVMODEW();
+    mode.dmSize = sizeof(mode);
+    if (EnumDisplaySettingsExW(name.c_str(), ENUM_REGISTRY_SETTINGS, &mode, 0) && mode.dmPelsWidth != 0)
+        return true;
+    mode = DEVMODEW();
+    mode.dmSize = sizeof(mode);
+    return EnumDisplaySettingsExW(name.c_str(), 0, &mode, 0) != FALSE;
+}
+
+struct PlacedDisplay
+{
+    std::wstring Name;
+    RECT Rect;
+};
+
+/* The placed displays become the whole desktop, the one at the origin the main one, and the layout is saved */
+static LONG
+ApplyDisplayLayout(const std::vector<PlacedDisplay> &layout)
+{
+    std::vector<DISPLAYCONFIG_PATH_INFO> all, paths;
+    std::vector<DISPLAYCONFIG_MODE_INFO> allModes, modes;
+    UINT32 pathCount = 0, modeCount = 0;
+    LONG result;
+
+    result = GetDisplayConfigBufferSizes(QDC_ALL_PATHS, &pathCount, &modeCount);
+    if (result != ERROR_SUCCESS)
+        return result;
+    all.resize(pathCount);
+    allModes.resize(modeCount);
+    result = QueryDisplayConfig(QDC_ALL_PATHS, &pathCount, all.data(), &modeCount, allModes.data(), NULL);
+    if (result != ERROR_SUCCESS)
+        return result;
+    all.resize(pathCount);
+    for (const PlacedDisplay &display : layout)
+    {
+        const DISPLAYCONFIG_PATH_INFO *found = NULL;
+        DISPLAYCONFIG_MODE_INFO mode = { };
+
+        for (const DISPLAYCONFIG_PATH_INFO &path : all)
+        {
+            DISPLAYCONFIG_SOURCE_DEVICE_NAME source = { };
+
+            if (!path.targetInfo.targetAvailable)
+                continue;
+            source.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+            source.header.size = sizeof(source);
+            source.header.adapterId = path.sourceInfo.adapterId;
+            source.header.id = path.sourceInfo.id;
+            if (ArrangeTargetTaken(&path, all.data(), (UINT32)all.size(), paths.data(), (UINT32)paths.size()) ||
+                DisplayConfigGetDeviceInfo(&source.header) != ERROR_SUCCESS ||
+                lstrcmpiW(source.viewGdiDeviceName, display.Name.c_str()))
+                continue;
+            if (found == NULL || (path.flags & DISPLAYCONFIG_PATH_ACTIVE))
+                found = &path;
+        }
+        if (found == NULL)
+            return ERROR_NOT_FOUND;
+        paths.push_back(*found);
+        paths.back().flags |= DISPLAYCONFIG_PATH_ACTIVE;
+        paths.back().sourceInfo.modeInfoIdx = (UINT32)modes.size();
+        paths.back().targetInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+        mode.infoType = DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE;
+        mode.id = found->sourceInfo.id;
+        mode.adapterId = found->sourceInfo.adapterId;
+        mode.sourceMode.width = (UINT32)(display.Rect.right - display.Rect.left);
+        mode.sourceMode.height = (UINT32)(display.Rect.bottom - display.Rect.top);
+        mode.sourceMode.pixelFormat = DISPLAYCONFIG_PIXELFORMAT_32BPP;
+        mode.sourceMode.position.x = display.Rect.left;
+        mode.sourceMode.position.y = display.Rect.top;
+        modes.push_back(mode);
+    }
+    if (paths.empty())
+        return ERROR_INVALID_PARAMETER;
+    return SetDisplayConfig((UINT32)paths.size(), paths.data(), (UINT32)modes.size(), modes.data(),
+                            SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_SAVE_TO_DATABASE);
+}
+
+enum class DisplayArrangement
+{
+    Duplicate,
+    Extend,
+    ShowOnly,
+};
+
+static LONG
+MakeMainDisplay(const std::wstring &name);
+
+static bool
+ListsSize(const std::wstring &name, DWORD width, DWORD height)
 {
     DEVMODEW mode = { };
 
     mode.dmSize = sizeof(mode);
-    if (attach)
+    for (DWORD i = 0; EnumDisplaySettingsExW(name.c_str(), i, &mode, 0); i++)
     {
-        if (!EnumDisplaySettingsExW(name.c_str(), ENUM_REGISTRY_SETTINGS, &mode, 0) || mode.dmPelsWidth == 0)
+        if (mode.dmPelsWidth == width && mode.dmPelsHeight == height)
+            return true;
+    }
+    return false;
+}
+
+static const WCHAR ExtendedDisplaysKey[] = L"Software\\LiberNT\\SystemSettings\\ExtendedDisplays";
+
+static void
+RememberExtendedLayout(const std::vector<ConnectedDisplay> &displays)
+{
+    std::vector<PlacedDisplay> layout;
+    HKEY key;
+
+    for (const ConnectedDisplay &display : displays)
+    {
+        DEVMODEW mode;
+        RECT rect, overlap;
+
+        if (!display.Attached || !DisplaySettings(display.Name, true, mode))
+            continue;
+        SetRect(&rect, mode.dmPosition.x, mode.dmPosition.y, mode.dmPosition.x + (LONG)mode.dmPelsWidth,
+                mode.dmPosition.y + (LONG)mode.dmPelsHeight);
+        for (const PlacedDisplay &placed : layout)
         {
-            mode = DEVMODEW();
-            mode.dmSize = sizeof(mode);
-            if (!EnumDisplaySettingsExW(name.c_str(), 0, &mode, 0))
-                return false;
+            if (IntersectRect(&overlap, &rect, &placed.Rect))
+                return;
         }
-        mode.dmPosition.x = x;
-        mode.dmPosition.y = y;
-        mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_POSITION;
+        layout.push_back({ display.Name, rect });
+    }
+    if (layout.size() < 2 || layout.size() != displays.size())
+        return;
+    RegDeleteKeyW(HKEY_CURRENT_USER, ExtendedDisplaysKey);
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, ExtendedDisplaysKey, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL) != ERROR_SUCCESS)
+        return;
+    for (const PlacedDisplay &placed : layout)
+        RegSetValueExW(key, placed.Name.c_str(), 0, REG_BINARY, (const BYTE *)&placed.Rect, sizeof(placed.Rect));
+    RegCloseKey(key);
+}
+
+static bool
+RememberedExtendedLayout(const std::vector<ConnectedDisplay> &displays, std::vector<PlacedDisplay> &layout)
+{
+    HKEY key;
+    DWORD values = 0;
+    bool complete, main = false;
+
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, ExtendedDisplaysKey, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS)
+        return false;
+    complete = RegQueryInfoKeyW(key, NULL, NULL, NULL, NULL, NULL, NULL, &values, NULL, NULL, NULL, NULL) == ERROR_SUCCESS &&
+               values == displays.size();
+    for (size_t i = 0; i < displays.size() && complete; i++)
+    {
+        RECT rect;
+        DWORD type, size = sizeof(rect);
+
+        complete = RegQueryValueExW(key, displays[i].Name.c_str(), NULL, &type, (BYTE *)&rect, &size) == ERROR_SUCCESS &&
+                   type == REG_BINARY && size == sizeof(rect) && rect.right > rect.left && rect.bottom > rect.top &&
+                   ListsSize(displays[i].Name, (DWORD)(rect.right - rect.left), (DWORD)(rect.bottom - rect.top));
+        if (complete)
+        {
+            main = main || (rect.left == 0 && rect.top == 0);
+            layout.push_back({ displays[i].Name, rect });
+        }
+    }
+    RegCloseKey(key);
+    if (!complete || !main)
+        layout.clear();
+    return complete && main;
+}
+
+static LONG
+ArrangeDisplays(DisplayArrangement arrangement, size_t only)
+{
+    std::vector<ConnectedDisplay> displays = ConnectedDisplays();
+    std::vector<PlacedDisplay> layout;
+    DEVMODEW mode;
+
+    RememberExtendedLayout(displays);
+    if (arrangement == DisplayArrangement::Extend && RememberedExtendedLayout(displays, layout))
+        return ApplyDisplayLayout(layout);
+    if (arrangement == DisplayArrangement::ShowOnly)
+    {
+        if (only >= displays.size() || !DisplaySettings(displays[only].Name, displays[only].Attached, mode))
+            return ERROR_INVALID_PARAMETER;
+        layout.push_back({ displays[only].Name, { 0, 0, (LONG)mode.dmPelsWidth, (LONG)mode.dmPelsHeight } });
+    }
+    else if (arrangement == DisplayArrangement::Duplicate)
+    {
+        DWORD width = 0, height = 0;
+        SIZE best = { 0, 0 };
+        bool sourceShared = true;
+
+        if (only >= displays.size())
+            return ERROR_INVALID_PARAMETER;
+        if (!displays[only].Primary)
+        {
+            LONG result = displays[only].Attached ? MakeMainDisplay(displays[only].Name)
+                                                  : ArrangeDisplays(DisplayArrangement::ShowOnly, only);
+
+            if (result != ERROR_SUCCESS)
+                return result;
+            displays = ConnectedDisplays();
+        }
+        std::rotate(displays.begin(), displays.begin() + only, displays.begin() + only + 1);
+        if (DisplaySettings(displays[0].Name, displays[0].Attached, mode))
+        {
+            for (size_t j = 1; j < displays.size() && sourceShared; j++)
+                sourceShared = ListsSize(displays[j].Name, mode.dmPelsWidth, mode.dmPelsHeight);
+            if (sourceShared)
+            {
+                width = mode.dmPelsWidth;
+                height = mode.dmPelsHeight;
+            }
+        }
+        for (DWORD i = 0; width == 0; i++)
+        {
+            DEVMODEW candidate = { };
+            bool shared = true;
+
+            candidate.dmSize = sizeof(candidate);
+            if (!EnumDisplaySettingsExW(displays[0].Name.c_str(), i, &candidate, 0))
+                break;
+            for (size_t j = 1; j < displays.size() && shared; j++)
+                shared = ListsSize(displays[j].Name, candidate.dmPelsWidth, candidate.dmPelsHeight);
+            if (shared && (ULONGLONG)candidate.dmPelsWidth * candidate.dmPelsHeight > (ULONGLONG)best.cx * best.cy)
+            {
+                best.cx = candidate.dmPelsWidth;
+                best.cy = candidate.dmPelsHeight;
+            }
+        }
+        if (width == 0)
+        {
+            width = best.cx;
+            height = best.cy;
+        }
+        if (width == 0)
+            return ERROR_BAD_CONFIGURATION;
+        for (const ConnectedDisplay &display : displays)
+            layout.push_back({ display.Name, { 0, 0, (LONG)width, (LONG)height } });
     }
     else
     {
-        /* A display leaves the desktop with an empty mode */
-        mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_POSITION;
+        LONG right = 0;
+
+        for (int pass = 0; pass < 2; pass++)
+        {
+            for (const ConnectedDisplay &display : displays)
+            {
+                RECT rect, overlap;
+                bool collides = false;
+
+                if ((pass == 0) != display.Primary || !DisplaySettings(display.Name, display.Attached, mode))
+                    continue;
+                SetRect(&rect, 0, 0, (LONG)mode.dmPelsWidth, (LONG)mode.dmPelsHeight);
+                if (display.Attached)
+                    OffsetRect(&rect, mode.dmPosition.x, mode.dmPosition.y);
+                for (const PlacedDisplay &placed : layout)
+                    collides = collides || IntersectRect(&overlap, &rect, &placed.Rect);
+                if (!display.Attached || collides)
+                    OffsetRect(&rect, right - rect.left, -rect.top);
+                right = (std::max)(right, rect.right);
+                layout.push_back({ display.Name, rect });
+            }
+        }
     }
-    return ChangeDisplaySettingsExW(name.c_str(), &mode, NULL, CDS_UPDATEREGISTRY | CDS_NORESET, NULL) ==
-           DISP_CHANGE_SUCCESSFUL;
+    return ApplyDisplayLayout(layout);
 }
 
-static void
-ApplyStagedDisplays(HWND owner)
+static LONG
+MakeMainDisplay(const std::wstring &name)
 {
-    LONG result = ChangeDisplaySettingsExW(NULL, NULL, NULL, 0, NULL);
+    std::vector<ConnectedDisplay> displays = ConnectedDisplays();
+    std::vector<PlacedDisplay> layout;
+    POINT origin = { 0, 0 };
+    bool known = false;
 
-    if (result == DISP_CHANGE_RESTART)
-        PromptRestart(owner, Str(IDS_RESTART_DISPLAYS));
-    else if (result != DISP_CHANGE_SUCCESSFUL)
-        ShowError(owner, ERROR_GEN_FAILURE);
+    for (const ConnectedDisplay &display : displays)
+    {
+        DEVMODEW mode;
+
+        if (!display.Attached || !DisplaySettings(display.Name, true, mode))
+            continue;
+        layout.push_back({ display.Name, { mode.dmPosition.x, mode.dmPosition.y,
+                                           mode.dmPosition.x + (LONG)mode.dmPelsWidth,
+                                           mode.dmPosition.y + (LONG)mode.dmPelsHeight } });
+        if (display.Name == name)
+        {
+            origin.x = mode.dmPosition.x;
+            origin.y = mode.dmPosition.y;
+            known = true;
+        }
+    }
+    if (!known)
+        return ERROR_INVALID_PARAMETER;
+    for (PlacedDisplay &placed : layout)
+        OffsetRect(&placed.Rect, -origin.x, -origin.y);
+    std::stable_partition(layout.begin(), layout.end(), [&name](const PlacedDisplay &placed) { return placed.Name == name; });
+    return ApplyDisplayLayout(layout);
+}
+
+/* The displays on the desktop in the order Identify numbers them, with the main one */
+static bool
+CurrentDisplayDraft(DisplayLayoutDraft &draft)
+{
+    std::vector<ConnectedDisplay> displays = ConnectedDisplays();
+
+    draft = DisplayLayoutDraft();
+    for (size_t i = 0; i < displays.size(); i++)
+    {
+        DEVMODEW mode;
+
+        if (!displays[i].Attached || !DisplaySettings(displays[i].Name, true, mode))
+            continue;
+        if (draft.Rects.size() == ARRANGE_MAX_DISPLAYS)
+            return false;
+        if (displays[i].Primary)
+            draft.Main = (ULONG)draft.Rects.size();
+        draft.Names.push_back(displays[i].Name);
+        draft.Numbers.push_back((UINT)i + 1);
+        draft.Rects.push_back({ mode.dmPosition.x, mode.dmPosition.y, mode.dmPosition.x + (LONG)mode.dmPelsWidth,
+                                mode.dmPosition.y + (LONG)mode.dmPelsHeight });
+    }
+    return !draft.Rects.empty();
+}
+
+static LONG
+ApplyDisplayDraft(const DisplayLayoutDraft &draft)
+{
+    std::vector<PlacedDisplay> layout;
+
+    for (size_t i = 0; i < draft.Names.size() && i < draft.Rects.size(); i++)
+    {
+        layout.push_back({ draft.Names[i], { draft.Rects[i].left, draft.Rects[i].top, draft.Rects[i].right,
+                                             draft.Rects[i].bottom } });
+    }
+    return ApplyDisplayLayout(layout);
+}
+
+static DisplayLayoutDraft DisplayDraft;
+
+static size_t
+DraftLeader(const DisplayLayoutDraft &draft, size_t index)
+{
+    for (size_t i = 0; i < index; i++)
+    {
+        if (MultiLayoutSame(&draft.Rects[i], &draft.Rects[index]))
+            return i;
+    }
+    return index;
+}
+
+/* A move waiting for Apply is kept while the same displays stay on the desktop in the same sizes */
+static void
+RefreshDisplayDraft(const std::wstring &param)
+{
+    DisplayLayoutDraft fresh;
+    std::wstring selected = param;
+
+    if (DisplayDraft.Selected >= 0 && (size_t)DisplayDraft.Selected < DisplayDraft.Names.size())
+        selected = DisplayDraft.Names[DisplayDraft.Selected];
+    if (!CurrentDisplayDraft(fresh))
+    {
+        DisplayDraft = DisplayLayoutDraft();
+        return;
+    }
+    if (DisplayDraft.Moved && fresh.Names == DisplayDraft.Names &&
+        ArrangeMoveHolds(DisplayDraft.Rects.data(), fresh.Rects.data(), (ULONG)fresh.Rects.size()))
+    {
+        return;
+    }
+    fresh.Selected = (LONG)DraftLeader(fresh, fresh.Main);
+    for (size_t i = 0; i < fresh.Names.size(); i++)
+    {
+        if (fresh.Names[i] == selected)
+            fresh.Selected = (LONG)DraftLeader(fresh, i);
+    }
+    DisplayDraft = fresh;
+}
+
+static LONG
+MakeDraftMain(const std::wstring &name)
+{
+    size_t index = (size_t)(std::find(DisplayDraft.Names.begin(), DisplayDraft.Names.end(), name) -
+                            DisplayDraft.Names.begin());
+
+    if (index == DisplayDraft.Names.size())
+        return ERROR_INVALID_PARAMETER;
+    ArrangeNormalize(DisplayDraft.Rects.data(), (ULONG)DisplayDraft.Rects.size(), (ULONG)index);
+    DisplayDraft.Main = (ULONG)index;
+    return ApplyDisplayDraft(DisplayDraft);
+}
+
+/* A display dropped in the picture with its top left corner at (x, y) on the desktop */
+static LONG
+PlaceDisplay(UINT number, LONG x, LONG y)
+{
+    DisplayLayoutDraft draft;
+    ARRANGE_FIT fit;
+    size_t index;
+
+    if (!CurrentDisplayDraft(draft))
+        return ERROR_GEN_FAILURE;
+    index = (size_t)(std::find(draft.Numbers.begin(), draft.Numbers.end(), number) - draft.Numbers.begin());
+    if (index == draft.Numbers.size())
+        return ERROR_INVALID_PARAMETER;
+    ArrangeFit(draft.Rects.data(), (ULONG)draft.Rects.size(), ARRANGE_PICTURE_WIDTH, ARRANGE_PICTURE_HEIGHT,
+               ARRANGE_PICTURE_MARGIN, &fit);
+    if (!ArrangePlace(draft.Rects.data(), (ULONG)draft.Rects.size(), (ULONG)index, draft.Main, x, y,
+                      ArrangeToDesktop(&fit, ARRANGE_SNAP)))
+    {
+        return ERROR_BAD_CONFIGURATION;
+    }
+    return ApplyDisplayDraft(draft);
+}
+
+static const UINT ScaleSteps[] = { 100, 125, 150, 175, 200, 225, 250 };
+
+static BOOL CALLBACK
+FindDisplayMonitor(HMONITOR monitor, HDC, LPRECT, LPARAM param)
+{
+    std::pair<const std::wstring *, HMONITOR> *search = (std::pair<const std::wstring *, HMONITOR> *)param;
+    MONITORINFOEXW info = { };
+
+    info.cbSize = sizeof(info);
+    if (GetMonitorInfoW(monitor, (MONITORINFO *)&info) && !lstrcmpiW(info.szDevice, search->first->c_str()))
+    {
+        search->second = monitor;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static HMONITOR
+DisplayMonitor(const std::wstring &name)
+{
+    std::pair<const std::wstring *, HMONITOR> search(&name, NULL);
+
+    EnumDisplayMonitors(NULL, NULL, FindDisplayMonitor, (LPARAM)&search);
+    /* A display duplicated over another one is on the monitor of that one */
+    DEVMODEW mode = { };
+    mode.dmSize = sizeof(mode);
+    if (search.second == NULL && EnumDisplaySettingsW(name.c_str(), ENUM_CURRENT_SETTINGS, &mode) && mode.dmPelsWidth != 0)
+        search.second = MonitorFromPoint({ mode.dmPosition.x, mode.dmPosition.y }, MONITOR_DEFAULTTONULL);
+    return search.second;
+}
+
+static UINT
+DisplayDpi(const std::wstring &name)
+{
+    HMONITOR monitor = DisplayMonitor(name);
+    UINT dpiX = 0, dpiY = 0;
+
+    if (monitor == NULL || !GetDpiForMonitorInternal(monitor, 0, &dpiX, &dpiY))
+        return 0;
+    return dpiX;
+}
+
+static LONG
+SetDisplayScale(const std::wstring &name, UINT percent)
+{
+    HMONITOR monitor = DisplayMonitor(name);
+
+    if (monitor == NULL ||
+        std::find(ScaleSteps, ScaleSteps + _countof(ScaleSteps), percent) == ScaleSteps + _countof(ScaleSteps))
+    {
+        return ERROR_INVALID_PARAMETER;
+    }
+    if (!NtUserCallTwoParam((DWORD_PTR)monitor, (DWORD_PTR)MulDiv(96, (int)percent, 100), ROS_SET_MONITOR_DPI))
+        return (LONG)GetLastError();
+    return ERROR_SUCCESS;
+}
+
+/* The other displays keep their sizes and close the gap; Extend brings the display back */
+static LONG
+DisconnectDisplay(const std::wstring &name)
+{
+    DisplayLayoutDraft draft;
+    std::vector<PlacedDisplay> layout;
+    ARRANGE_FIT fit;
+    ULONG count, leaving = 0;
+
+    if (!CurrentDisplayDraft(draft))
+        return ERROR_NOT_SUPPORTED;
+    count = (ULONG)draft.Rects.size();
+    while (leaving < count && draft.Names[leaving] != name)
+        leaving++;
+    if (count < 2 || leaving == count)
+        return ERROR_INVALID_PARAMETER;
+    ArrangeFit(draft.Rects.data(), count, ARRANGE_PICTURE_WIDTH, ARRANGE_PICTURE_HEIGHT, ARRANGE_PICTURE_MARGIN, &fit);
+    if (!ArrangeRemove(draft.Rects.data(), &count, leaving, &draft.Main, ArrangeToDesktop(&fit, ARRANGE_SNAP)))
+        return ERROR_BAD_CONFIGURATION;
+    draft.Names.erase(draft.Names.begin() + leaving);
+    for (ULONG i = 0; i < count; i++)
+    {
+        const RECTL &rect = draft.Rects[i];
+
+        layout.push_back({ draft.Names[i], { rect.left, rect.top, rect.right, rect.bottom } });
+    }
+    std::rotate(layout.begin(), layout.begin() + draft.Main, layout.begin() + draft.Main + 1);
+    RememberExtendedLayout(ConnectedDisplays());
+    return ApplyDisplayLayout(layout);
+}
+
+/* systemsettings /selftest display-layout duplicate [n]|extend|only <n>|disconnect <n>|main <n>|scale <n> <percent>|place <n> <x> <y>, n counted from 1 as the page numbers them */
+int
+RunDisplayLayoutSelfTest(int argc, LPWSTR *argv)
+{
+    std::vector<ConnectedDisplay> displays = ConnectedDisplays();
+    size_t index = argc >= 5 ? (size_t)_wtoi(argv[4]) - 1 : displays.size();
+
+    if (argc >= 4 && !lstrcmpiW(argv[3], L"duplicate"))
+        return (int)ArrangeDisplays(DisplayArrangement::Duplicate, argc >= 5 ? index : MainDisplayIndex(displays));
+    if (argc >= 4 && !lstrcmpiW(argv[3], L"extend"))
+        return (int)ArrangeDisplays(DisplayArrangement::Extend, 0);
+    if (argc >= 5 && !lstrcmpiW(argv[3], L"only"))
+        return (int)ArrangeDisplays(DisplayArrangement::ShowOnly, index);
+    if (argc >= 5 && !lstrcmpiW(argv[3], L"disconnect") && index < displays.size())
+        return (int)DisconnectDisplay(displays[index].Name);
+    if (argc >= 5 && !lstrcmpiW(argv[3], L"main") && index < displays.size())
+        return (int)MakeMainDisplay(displays[index].Name);
+    if (argc >= 7 && !lstrcmpiW(argv[3], L"place"))
+        return (int)PlaceDisplay((UINT)_wtoi(argv[4]), _wtol(argv[5]), _wtol(argv[6]));
+    if (argc >= 6 && !lstrcmpiW(argv[3], L"scale"))
+        return index < displays.size() ? (int)SetDisplayScale(displays[index].Name, (UINT)_wtoi(argv[5]))
+                                       : ERROR_INVALID_PARAMETER;
+    return ERROR_INVALID_PARAMETER;
 }
 
 static LRESULT CALLBACK
@@ -326,43 +812,11 @@ ApplyDisplayMode(HWND owner, const std::wstring &device, DEVMODEW mode)
     }
 }
 
-static const UINT ScaleSteps[] = { 100, 125, 150, 175, 200, 225, 250 };
-
-void
-BuildDisplay(PageBuilder &page)
+static void
+DisplayModes(const std::wstring &device, DEVMODEW &current, std::vector<DisplayMode> &modes,
+             std::vector<DisplayMode> &sizes)
 {
-    std::vector<std::wstring> names, labels, options;
-    std::vector<DisplayMode> modes, sizes;
-    std::wstring device;
-    DEVMODEW current = { };
-    DISPLAY_DEVICEW adapter = { sizeof(adapter) };
-    SettingsHost *host = page.Host;
-    int selected = 0, sizeIndex = -1, frequencyIndex = -1;
-    DWORD logPixels;
-
-    if (page.Indexing)
-    {
-        page.Group(Str(IDS_SCALE_LAYOUT));
-        page.Choice(Str(IDS_SCALE), Str(IDS_SCALE_DESC), L"zoom_in_20_regular", options, -1, nullptr);
-        page.Choice(Str(IDS_RESOLUTION), std::wstring(), L"desktop_20_regular", options, -1, nullptr);
-        page.Choice(Str(IDS_ORIENTATION), std::wstring(), L"desktop_20_regular", options, -1, nullptr);
-        page.Choice(Str(IDS_MULTIPLE_DISPLAYS), std::wstring(), L"desktop_20_regular", options, -1, nullptr);
-        page.Choice(Str(IDS_REFRESH_RATE), std::wstring(), L"desktop_pulse_20_regular", options, -1, nullptr);
-        return;
-    }
-    labels = DisplayDevices(names);
-    for (size_t i = 0; i < names.size(); i++)
-    {
-        if (names[i] == page.Param)
-            selected = (int)i;
-    }
-    if (names.empty())
-    {
-        page.Group();
-        page.Text(Str(IDS_NO_DISPLAY));
-        return;
-    }
-    device = names[selected];
+    current = { };
     current.dmSize = sizeof(current);
     EnumDisplaySettingsExW(device.c_str(), ENUM_CURRENT_SETTINGS, &current, 0);
     for (DWORD i = 0; ; i++)
@@ -390,103 +844,20 @@ BuildDisplay(PageBuilder &page)
     }
     std::sort(sizes.begin(), sizes.end(), [](const DisplayMode &a, const DisplayMode &b)
               { return a.Width * a.Height > b.Width * b.Height; });
+}
 
-    if (labels.size() > 1)
-    {
-        page.Group();
-        page.Choice(Str(IDS_SELECT_DISPLAY), Str(IDS_SELECT_DISPLAY_DESC), L"desktop_20_regular", labels, selected,
-                    [host, names](int index) { host->Open(PageId::Display, names[index]); });
-    }
+static void
+AddScaleRow(PageBuilder &page, const std::wstring &device)
+{
+    std::vector<std::wstring> options;
+    SettingsHost *host = page.Host;
+    DWORD logPixels;
+    int sizeIndex = -1;
 
-    {
-        std::vector<ConnectedDisplay> displays = ConnectedDisplays();
-        size_t attached = 0, primary = 0;
-
-        for (size_t i = 0; i < displays.size(); i++)
-        {
-            attached += displays[i].Attached ? 1 : 0;
-            if (displays[i].Primary)
-                primary = i;
-        }
-        if (displays.size() > 1)
-        {
-            page.Group(Str(IDS_MULTIPLE_DISPLAYS));
-            page.Button(Str(IDS_IDENTIFY), Str(IDS_IDENTIFY_DESC), L"desktop_20_regular",
-                        Str(IDS_IDENTIFY_BUTTON), [](int) { IdentifyDisplays(); });
-
-            options.clear();
-            options.push_back(Str(IDS_EXTEND_DISPLAYS));
-            options.push_back(Format(IDS_SHOW_ONLY_ON, (int)primary + 1));
-            /* TODO: duplicating displays and showing only on a display other than the main one */
-            page.Choice(Str(IDS_MULTIPLE_DISPLAYS), Str(IDS_MULTIPLE_DISPLAYS_DESC), L"desktop_20_regular",
-                        options, attached == displays.size() ? 0 : attached == 1 ? 1 : -1,
-                        [host, displays](int index)
-                        {
-                            LONG x = GetSystemMetrics(SM_CXSCREEN);
-                            bool staged = true;
-
-                            for (size_t i = 0; i < displays.size(); i++)
-                            {
-                                DEVMODEW mode = { };
-
-                                if (displays[i].Primary)
-                                    continue;
-                                if (index == 0 && displays[i].Attached)
-                                {
-                                    mode.dmSize = sizeof(mode);
-                                    if (EnumDisplaySettingsExW(displays[i].Name.c_str(), ENUM_CURRENT_SETTINGS, &mode, 0))
-                                        x = (std::max)(x, mode.dmPosition.x + (LONG)mode.dmPelsWidth);
-                                    continue;
-                                }
-                                if (index == 0)
-                                {
-                                    staged = StageDisplay(displays[i].Name, true, x, 0) && staged;
-                                    mode.dmSize = sizeof(mode);
-                                    if (EnumDisplaySettingsExW(displays[i].Name.c_str(), 0, &mode, 0))
-                                        x += (LONG)mode.dmPelsWidth;
-                                }
-                                else if (displays[i].Attached)
-                                {
-                                    staged = StageDisplay(displays[i].Name, false, 0, 0) && staged;
-                                }
-                            }
-                            if (!staged)
-                            {
-                                ShowError(host->Window(), ERROR_GEN_FAILURE);
-                                return;
-                            }
-                            ApplyStagedDisplays(host->Window());
-                        });
-        }
-
-        for (size_t i = 0; i < displays.size(); i++)
-        {
-            if (displays[i].Name != device || displays[i].Primary || !displays[i].Attached)
-                continue;
-            options.clear();
-            options.push_back(Str(IDS_RIGHT_OF_MAIN));
-            options.push_back(Str(IDS_BELOW_MAIN));
-            /* TODO: a display left of or above the main one, which needs a desktop origin below zero */
-            page.Choice(Str(IDS_DISPLAY_POSITION), Str(IDS_DISPLAY_POSITION_DESC), L"desktop_20_regular",
-                        options, current.dmPosition.y > 0 && current.dmPosition.x == 0 ? 1 : 0,
-                        [host, device](int index)
-                        {
-                            LONG x = index == 0 ? GetSystemMetrics(SM_CXSCREEN) : 0;
-                            LONG y = index == 0 ? 0 : GetSystemMetrics(SM_CYSCREEN);
-
-                            if (!StageDisplay(device, true, x, y))
-                            {
-                                ShowError(host->Window(), ERROR_GEN_FAILURE);
-                                return;
-                            }
-                            ApplyStagedDisplays(host->Window());
-                        });
-        }
-    }
-
-    page.Group(Str(IDS_SCALE_LAYOUT));
-    logPixels = GetDpiForSystem();
-    options.clear();
+    logPixels = DisplayDpi(device);
+    if (logPixels == 0)
+        logPixels = ReadDword(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontDPI", L"LogPixels",
+                              GetDpiForSystem());
     for (UINT i = 0; i < _countof(ScaleSteps); i++)
     {
         options.push_back(Printf(L"%u%%", ScaleSteps[i]));
@@ -494,9 +865,21 @@ BuildDisplay(PageBuilder &page)
             sizeIndex = (int)i;
     }
     page.Choice(Str(IDS_SCALE), Str(IDS_SCALE_DESC), L"zoom_in_20_regular", options, sizeIndex,
-                [host](int index)
+                [host, device](int index)
                 {
                     DWORD dpi = (DWORD)MulDiv(96, ScaleSteps[index], 100);
+                    LONG result = SetDisplayScale(device, ScaleSteps[index]);
+
+                    if (result != ERROR_SUCCESS)
+                    {
+                        ShowError(host->Window(), (DWORD)result);
+                        return;
+                    }
+                    if (DisplayMonitor(device) != MonitorFromWindow(NULL, MONITOR_DEFAULTTOPRIMARY) || !IsAdmin())
+                    {
+                        host->Refresh();
+                        return;
+                    }
                     if (!WriteDword(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontDPI",
                                     L"LogPixels", dpi) ||
                         !WriteDword(HKEY_LOCAL_MACHINE,
@@ -508,10 +891,17 @@ BuildDisplay(PageBuilder &page)
                     }
                     WriteDword(HKEY_CURRENT_USER, L"Control Panel\\Desktop\\WindowMetrics", L"AppliedDPI", dpi);
                     PromptRestart(host->Window(), Str(IDS_RESTART_SCALE));
-                }).Enabled = IsAdmin();
+                }).Enabled = DisplayMonitor(device) != NULL;
+}
 
-    options.clear();
-    sizeIndex = -1;
+static void
+AddResolutionRow(PageBuilder &page, const std::wstring &device, const DEVMODEW &current,
+                 const std::vector<DisplayMode> &sizes)
+{
+    std::vector<std::wstring> options;
+    SettingsHost *host = page.Host;
+    int sizeIndex = -1;
+
     for (size_t i = 0; i < sizes.size(); i++)
     {
         options.push_back(Printf(L"%lu \x00D7 %lu", sizes[i].Width, sizes[i].Height));
@@ -527,6 +917,230 @@ BuildDisplay(PageBuilder &page)
                     mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
                     ApplyDisplayMode(host->Window(), device, mode);
                 });
+}
+
+static HANDLE
+OpenBuiltInDisplay()
+{
+    return CreateFileW(L"\\\\.\\LCD", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                       OPEN_EXISTING, 0, NULL);
+}
+
+static bool
+QueryBrightness(int *percent)
+{
+    DISPLAY_BRIGHTNESS display;
+    HANDLE lcd = OpenBuiltInDisplay();
+    DWORD bytes = 0;
+    bool result;
+
+    if (lcd == INVALID_HANDLE_VALUE)
+        return false;
+    result = DeviceIoControl(lcd, IOCTL_VIDEO_QUERY_DISPLAY_BRIGHTNESS, NULL, 0, &display, sizeof(display), &bytes,
+                             NULL) &&
+             bytes >= sizeof(display);
+    CloseHandle(lcd);
+    if (result)
+        *percent = (display.ucDisplayPolicy & DISPLAYPOLICY_DC) ? display.ucDCBrightness : display.ucACBrightness;
+    return result;
+}
+
+static void
+SetBrightness(int percent)
+{
+    DISPLAY_BRIGHTNESS display;
+    HANDLE lcd = OpenBuiltInDisplay();
+    DWORD bytes = 0;
+
+    if (lcd == INVALID_HANDLE_VALUE)
+        return;
+    if (DeviceIoControl(lcd, IOCTL_VIDEO_QUERY_DISPLAY_BRIGHTNESS, NULL, 0, &display, sizeof(display), &bytes, NULL) &&
+        bytes >= sizeof(display))
+    {
+        percent = (std::max)(0, (std::min)(percent, 100));
+        if (display.ucDisplayPolicy & DISPLAYPOLICY_DC)
+        {
+            display.ucDisplayPolicy = DISPLAYPOLICY_DC;
+            display.ucDCBrightness = (UCHAR)percent;
+        }
+        else
+        {
+            display.ucDisplayPolicy = DISPLAYPOLICY_AC;
+            display.ucACBrightness = (UCHAR)percent;
+        }
+        DeviceIoControl(lcd, IOCTL_VIDEO_SET_DISPLAY_BRIGHTNESS, &display, sizeof(display), NULL, 0, &bytes, NULL);
+    }
+    CloseHandle(lcd);
+}
+
+static std::wstring
+PrimaryDisplay()
+{
+    for (DWORD i = 0; ; i++)
+    {
+        DISPLAY_DEVICEW candidate = { sizeof(candidate) };
+
+        if (!EnumDisplayDevicesW(NULL, i, &candidate, 0))
+            break;
+        if (candidate.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE)
+            return candidate.DeviceName;
+    }
+    return std::wstring();
+}
+
+void
+BuildDisplay(PageBuilder &page)
+{
+    std::vector<std::wstring> names, options;
+    std::vector<DisplayMode> modes, sizes;
+    std::wstring device;
+    DEVMODEW current = { };
+    DISPLAY_DEVICEW adapter = { sizeof(adapter) };
+    SettingsHost *host = page.Host;
+    int selected = 0, frequencyIndex = -1;
+
+    if (page.Indexing)
+    {
+        page.Group(Str(IDS_SCALE_LAYOUT));
+        page.Choice(Str(IDS_SCALE), Str(IDS_SCALE_DESC), L"zoom_in_20_regular", options, -1, nullptr);
+        page.Choice(Str(IDS_RESOLUTION), std::wstring(), L"desktop_20_regular", options, -1, nullptr);
+        page.Choice(Str(IDS_ORIENTATION), std::wstring(), L"desktop_20_regular", options, -1, nullptr);
+        page.Choice(Str(IDS_MULTIPLE_DISPLAYS), std::wstring(), L"desktop_20_regular", options, -1, nullptr);
+        page.Toggle(Str(IDS_MAKE_MAIN_DISPLAY), std::wstring(), L"desktop_20_regular", false, nullptr);
+        page.Choice(Str(IDS_REFRESH_RATE), std::wstring(), L"desktop_pulse_20_regular", options, -1, nullptr);
+        return;
+    }
+    DisplayDevices(names);
+    RefreshDisplayDraft(page.Param);
+    for (size_t i = 0; i < names.size(); i++)
+    {
+        if (DisplayDraft.Selected >= 0 && (size_t)DisplayDraft.Selected < DisplayDraft.Names.size() &&
+            names[i] == DisplayDraft.Names[DisplayDraft.Selected])
+        {
+            selected = (int)i;
+        }
+    }
+    if (names.empty())
+    {
+        page.Group();
+        page.Text(Str(IDS_NO_DISPLAY));
+        return;
+    }
+    device = names[selected];
+    DisplayModes(device, current, modes, sizes);
+
+    {
+        std::vector<ConnectedDisplay> displays = ConnectedDisplays();
+        size_t attached = 0, only = 0;
+        bool sameOrigin = true;
+        POINT origin = { 0, 0 };
+        int arrangement = -1;
+
+        for (size_t i = 0; i < displays.size(); i++)
+        {
+            DEVMODEW mode;
+
+            if (!displays[i].Attached)
+                continue;
+            attached++;
+            only = i;
+            if (!DisplaySettings(displays[i].Name, true, mode))
+                continue;
+            if (attached == 1)
+            {
+                origin.x = mode.dmPosition.x;
+                origin.y = mode.dmPosition.y;
+            }
+            sameOrigin = sameOrigin && mode.dmPosition.x == origin.x && mode.dmPosition.y == origin.y;
+        }
+        if (attached == 1)
+            arrangement = 2 + (int)only;
+        else if (attached == displays.size())
+            arrangement = sameOrigin ? 0 : 1;
+        if (displays.size() > 1)
+        {
+            page.Group();
+            page.Arrangement(&DisplayDraft);
+            if (DisplayDraft.Moved)
+            {
+                SettingRow &apply = page.Button(Str(IDS_ARRANGE_CHANGED), Str(IDS_ARRANGE_CHANGED_DESC),
+                                                L"desktop_20_regular", Str(IDS_APPLY_BUTTON),
+                                                [host](int action)
+                                                {
+                                                    LONG result = action == 0 ? ApplyDisplayDraft(DisplayDraft)
+                                                                              : ERROR_SUCCESS;
+
+                                                    DisplayDraft.Moved = false;
+                                                    if (result != ERROR_SUCCESS)
+                                                        ShowError(host->Window(), (DWORD)result);
+                                                });
+                apply.Actions.push_back(Str(IDS_CANCEL));
+                apply.Accent = true;
+            }
+
+            page.Group(Str(IDS_MULTIPLE_DISPLAYS));
+            page.Button(Str(IDS_IDENTIFY), Str(IDS_IDENTIFY_DESC), L"desktop_20_regular",
+                        Str(IDS_IDENTIFY_BUTTON), [](int) { IdentifyDisplays(); });
+
+            options.clear();
+            options.push_back(Str(IDS_DUPLICATE_DISPLAYS));
+            options.push_back(Str(IDS_EXTEND_DISPLAYS));
+            for (size_t i = 0; i < displays.size(); i++)
+                options.push_back(Format(IDS_SHOW_ONLY_ON, (int)i + 1));
+            if (attached > 1)
+                options.push_back(Str(IDS_DISCONNECT_DISPLAY));
+            page.Choice(Str(IDS_MULTIPLE_DISPLAYS), Str(IDS_MULTIPLE_DISPLAYS_DESC), L"desktop_20_regular",
+                        options, arrangement,
+                        [host, device, disconnect = 2 + (int)displays.size()](int index)
+                        {
+                            LONG result = index == 0 ? ArrangeDisplays(DisplayArrangement::Duplicate,
+                                                                       MainDisplayIndex(ConnectedDisplays())) :
+                                          index == 1 ? ArrangeDisplays(DisplayArrangement::Extend, 0) :
+                                          index == disconnect ? DisconnectDisplay(device) :
+                                          ArrangeDisplays(DisplayArrangement::ShowOnly, (size_t)index - 2);
+
+                            DisplayDraft.Moved = false;
+                            if (result != ERROR_SUCCESS)
+                                ShowError(host->Window(), (DWORD)result);
+                        });
+            if (arrangement == 0)
+            {
+                options.clear();
+                for (size_t i = 0; i < displays.size(); i++)
+                    options.push_back(Format(IDS_DISPLAY_NUMBER, (int)i + 1));
+                page.Choice(Str(IDS_DUPLICATE_FROM), Str(IDS_DUPLICATE_FROM_DESC), L"desktop_20_regular",
+                            options, (int)MainDisplayIndex(displays),
+                            [host](int index)
+                            {
+                                LONG result = ArrangeDisplays(DisplayArrangement::Duplicate, (size_t)index);
+
+                                DisplayDraft.Moved = false;
+                                if (result != ERROR_SUCCESS)
+                                    ShowError(host->Window(), (DWORD)result);
+                                host->Refresh();
+                            });
+            }
+            for (size_t i = 0; i < displays.size(); i++)
+            {
+                if (displays[i].Name != device)
+                    continue;
+                page.Toggle(Str(IDS_MAKE_MAIN_DISPLAY), std::wstring(), L"desktop_20_regular", displays[i].Primary,
+                            [host, device](int)
+                            {
+                                LONG result = DisplayDraft.Moved ? MakeDraftMain(device) : MakeMainDisplay(device);
+
+                                DisplayDraft.Moved = false;
+                                if (result != ERROR_SUCCESS)
+                                    ShowError(host->Window(), (DWORD)result);
+                                host->Refresh();
+                            }).Enabled = !displays[i].Primary && attached > 1 && arrangement == 1;
+            }
+        }
+    }
+
+    page.Group(Str(IDS_SCALE_LAYOUT));
+    AddScaleRow(page, device);
+    AddResolutionRow(page, device, current, sizes);
 
     options.clear();
     options.push_back(Str(IDS_LANDSCAPE));
@@ -648,24 +1262,14 @@ AddPowerTime(PageBuilder &page, const GUID &scheme, const GUID &subgroup, const 
                 });
 }
 
-void
-BuildPower(PageBuilder &page)
+static GUID
+AddPowerModeRow(PageBuilder &page)
 {
-    SYSTEM_POWER_STATUS status = { };
     GUID *active = NULL, scheme = { };
-    std::vector<std::wstring> names, actions;
+    std::vector<std::wstring> names;
     std::vector<GUID> schemes;
-    bool battery;
     int selected = -1;
-    DWORD action = 0;
 
-    battery = !page.Indexing && GetSystemPowerStatus(&status) && status.BatteryFlag != 128 &&
-              status.BatteryFlag != 255;
-    if (battery)
-    {
-        std::wstring detail = Str(status.ACLineStatus == 1 ? IDS_PLUGGED_IN : IDS_ON_BATTERY);
-        page.Hero(Format(IDS_BATTERY_PERCENT, status.BatteryLifePercent), detail, L"battery_saver_20_regular");
-    }
     if (!page.Indexing && PowerGetActiveScheme(NULL, &active) == ERROR_SUCCESS && active)
     {
         scheme = *active;
@@ -690,9 +1294,50 @@ BuildPower(PageBuilder &page)
             names.push_back(name);
         }
     }
-    page.Group(Str(IDS_POWER));
     page.Choice(Str(IDS_POWER_MODE), Str(IDS_POWER_MODE_DESC), L"battery_saver_20_regular", names, selected,
                 [schemes](int index) { PowerSetActiveScheme(NULL, &schemes[index]); }).Enabled = !schemes.empty();
+    return scheme;
+}
+
+static void
+AddDriveRow(PageBuilder &page, LPCWSTR drive)
+{
+    ULARGE_INTEGER available, total, freeBytes;
+    WCHAR label[MAX_PATH] = L"", fileSystem[64] = L"";
+    std::wstring root = drive, title;
+
+    if (!GetDiskFreeSpaceExW(drive, &available, &total, &freeBytes) || !total.QuadPart)
+        return;
+    GetVolumeInformationW(drive, label, _countof(label), NULL, NULL, NULL, fileSystem, _countof(fileSystem));
+    title = Printf(L"%s (%c:)", label[0] ? label : Str(IDS_LOCAL_DISK).c_str(), drive[0]);
+    SettingRow &row = page.Link(title,
+                                Format(IDS_DRIVE_USAGE, Bytes(total.QuadPart - freeBytes.QuadPart).c_str(),
+                                       Bytes(total.QuadPart).c_str(), Bytes(freeBytes.QuadPart).c_str(), fileSystem),
+                                L"hard_drive_20_regular",
+                                [root](int) { ShellExecuteW(NULL, L"open", root.c_str(), NULL, NULL, SW_SHOWNORMAL); });
+    row.Bar = true;
+    row.Max = 1000;
+    row.Position = (int)((total.QuadPart - freeBytes.QuadPart) * 1000 / total.QuadPart);
+}
+
+void
+BuildPower(PageBuilder &page)
+{
+    SYSTEM_POWER_STATUS status = { };
+    GUID scheme;
+    std::vector<std::wstring> actions;
+    bool battery;
+    DWORD action = 0;
+
+    battery = !page.Indexing && GetSystemPowerStatus(&status) && status.BatteryFlag != 128 &&
+              status.BatteryFlag != 255;
+    if (battery)
+    {
+        std::wstring detail = Str(status.ACLineStatus == 1 ? IDS_PLUGGED_IN : IDS_ON_BATTERY);
+        page.Hero(Format(IDS_BATTERY_PERCENT, status.BatteryLifePercent), detail, L"battery_saver_20_regular");
+    }
+    page.Group(Str(IDS_POWER));
+    scheme = AddPowerModeRow(page);
 
     page.Group(Str(IDS_SCREEN_SLEEP));
     AddPowerTime(page, scheme, VideoSubgroupGuid, VideoPowerdownTimeoutGuid, true, IDS_SCREEN_OFF_AC,
@@ -878,29 +1523,10 @@ BuildStorage(PageBuilder &page)
     {
         for (LPCWSTR drive = drives; *drive; drive += wcslen(drive) + 1)
         {
-            ULARGE_INTEGER available, total, freeBytes;
-            WCHAR label[MAX_PATH] = L"", fileSystem[64] = L"";
             UINT type = GetDriveTypeW(drive);
-            std::wstring root = drive, title;
 
-            if (type != DRIVE_FIXED && type != DRIVE_REMOVABLE)
-                continue;
-            if (!GetDiskFreeSpaceExW(drive, &available, &total, &freeBytes) || !total.QuadPart)
-                continue;
-            GetVolumeInformationW(drive, label, _countof(label), NULL, NULL, NULL, fileSystem, _countof(fileSystem));
-            title = Printf(L"%s (%c:)", label[0] ? label : Str(IDS_LOCAL_DISK).c_str(), drive[0]);
-            {
-                SettingRow &row = page.Link(title,
-                                            Format(IDS_DRIVE_USAGE, Bytes(total.QuadPart - freeBytes.QuadPart).c_str(),
-                                                   Bytes(total.QuadPart).c_str(), Bytes(freeBytes.QuadPart).c_str(),
-                                                   fileSystem),
-                                            L"hard_drive_20_regular",
-                                            [root](int) { ShellExecuteW(NULL, L"open", root.c_str(), NULL, NULL,
-                                                                        SW_SHOWNORMAL); });
-                row.Bar = true;
-                row.Max = 1000;
-                row.Position = (int)((total.QuadPart - freeBytes.QuadPart) * 1000 / total.QuadPart);
-            }
+            if (type == DRIVE_FIXED || type == DRIVE_REMOVABLE)
+                AddDriveRow(page, drive);
         }
     }
     AddCleanup(page);
@@ -908,6 +1534,106 @@ BuildStorage(PageBuilder &page)
     page.Link(Str(IDS_DISK_MANAGEMENT), Str(IDS_DISK_MANAGEMENT_DESC), L"hard_drive_20_regular",
               [](int) { Launch(L"diskmgmt.exe"); });
 }
+
+void
+BuildSystem(PageBuilder &page)
+{
+    std::wstring model = page.Indexing ? std::wstring()
+                                       : ReadString(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\BIOS",
+                                                    L"SystemProductName");
+    SYSTEM_POWER_STATUS power;
+    bool battery = !page.Indexing && GetSystemPowerStatus(&power) && power.BatteryFlag != 128 && power.BatteryFlag != 255;
+    SettingRow &hero = page.Hero(ComputerName(), model.empty() ? ProductName() : model,
+                                 battery ? L"laptop_48_regular" : L"desktop_48_regular");
+    WCHAR root[MAX_PATH];
+
+    hero.Device = true;
+    if (!page.Indexing)
+    {
+        ULARGE_INTEGER available, total, freeBytes;
+        HeroTile update, storage;
+
+        update.Icon = L"arrow_sync_20_regular";
+        update.Title = Str(IDS_PAGE_UPDATE);
+        update.Detail = UpdateStatus();
+        update.Target = PageId::Update;
+        storage.Icon = L"storage_20_regular";
+        storage.Title = Str(IDS_PAGE_STORAGE);
+        storage.Target = PageId::Storage;
+        if (GetEnvironmentVariableW(L"SystemDrive", root, MAX_PATH - 1) && wcscat_s(root, L"\\") == 0 &&
+            GetDiskFreeSpaceExW(root, &available, &total, &freeBytes) && total.QuadPart)
+            storage.Detail = Format(IDS_STORAGE_USED, Bytes(total.QuadPart - freeBytes.QuadPart).c_str(),
+                                    Bytes(total.QuadPart).c_str());
+        hero.Tiles.push_back(update);
+        hero.Tiles.push_back(storage);
+    }
+    if (!page.Indexing)
+    {
+        std::wstring device = PrimaryDisplay();
+        std::vector<DisplayMode> modes, sizes;
+        DEVMODEW current;
+        int brightness;
+
+        page.Group(Str(IDS_PAGE_DISPLAY));
+        if (QueryBrightness(&brightness))
+        {
+            SettingRow &row = page.Slider(Str(IDS_BRIGHTNESS), Str(IDS_BRIGHTNESS_DESC), L"brightness_high_20_regular",
+                                          0, 100, brightness, [](int value) { SetBrightness(value); });
+            row.Live = true;
+            row.Label = [](int value) { return Printf(L"%d%%", value); };
+        }
+        AddScaleRow(page, device);
+        if (!device.empty())
+        {
+            DisplayModes(device, current, modes, sizes);
+            AddResolutionRow(page, device, current, sizes);
+        }
+
+        page.Group(Str(IDS_PAGE_SOUND));
+        if (!AddOutputAudioRows(page))
+            page.Groups.pop_back();
+
+        page.Group(Str(IDS_POWER_BATTERY));
+        if (battery)
+        {
+            std::wstring detail = Str(power.ACLineStatus == 1 ? IDS_PLUGGED_IN : IDS_ON_BATTERY);
+            int percent = power.BatteryLifePercent <= 100 ? power.BatteryLifePercent : 0;
+
+            if (power.ACLineStatus != 1 && power.BatteryLifeTime != (DWORD)-1)
+                detail = Format(IDS_BATTERY_REMAINING, power.BatteryLifeTime / 3600, power.BatteryLifeTime / 60 % 60);
+            SettingRow &row = page.Info(Str(IDS_BATTERY_LEVEL), Printf(L"%d%%", percent), L"battery_8_20_regular");
+            row.Detail = detail;
+            row.Bar = true;
+            row.Max = 100;
+            row.Position = percent;
+        }
+        AddPowerModeRow(page);
+
+        if (GetEnvironmentVariableW(L"SystemDrive", root, MAX_PATH - 1) && wcscat_s(root, L"\\") == 0)
+        {
+            page.Group(Str(IDS_PAGE_STORAGE));
+            AddDriveRow(page, root);
+            if (page.Groups.back().Rows.empty())
+                page.Groups.pop_back();
+        }
+    }
+    page.Group();
+    page.Navigate(Str(IDS_PAGE_DISPLAY), Str(IDS_DISPLAY_DESC), L"desktop_20_regular", PageId::Display).Keywords =
+        Str(IDS_DISPLAY_KEYWORDS);
+    page.Navigate(Str(IDS_PAGE_SOUND), Str(IDS_SOUND_DESC), L"speaker_2_20_regular", PageId::Sound).Keywords =
+        Str(IDS_SOUND_KEYWORDS);
+    page.Navigate(Str(IDS_PAGE_POWER), Str(IDS_POWER_DESC), L"power_20_regular", PageId::Power);
+    page.Navigate(Str(IDS_PAGE_STORAGE), Str(IDS_STORAGE_DESC), L"storage_20_regular", PageId::Storage);
+    page.Navigate(Str(IDS_PAGE_MULTITASKING), Str(IDS_MULTITASKING_DESC), L"window_multiple_20_regular",
+                  PageId::Multitasking);
+    page.Navigate(Str(IDS_PAGE_BOOTLOADER), Str(IDS_BOOTLOADER_DESC), L"power_20_regular", PageId::BootLoader).Keywords =
+        Str(IDS_BOOTLOADER_KEYWORDS);
+    if (PageAvailable(FindPage(PageId::RemoteDesktop)))
+        page.Navigate(Str(IDS_PAGE_REMOTE_DESKTOP), Str(IDS_REMOTE_DESKTOP_DESC), L"desktop_20_regular",
+                      PageId::RemoteDesktop);
+    page.Navigate(Str(IDS_PAGE_ABOUT), Str(IDS_ABOUT_DESC), L"info_20_regular", PageId::About);
+}
+
 
 static bool
 SpiBool(UINT get, BOOL *value)
@@ -942,7 +1668,6 @@ BuildMultitasking(PageBuilder &page)
                  SPI_SETDRAGFULLWINDOWS, false);
 }
 
-#define TERMINAL_SERVER_KEY L"SYSTEM\\CurrentControlSet\\Control\\Terminal Server"
 #define RDP_SERVICE_KEY L"SYSTEM\\CurrentControlSet\\Services\\LiberNTRDPServer"
 
 bool
@@ -1307,8 +2032,7 @@ WritePagingFile(const std::wstring &entry)
     LONG error;
 
     data.push_back(UNICODE_NULL);
-    if (!entry.empty())
-        data.push_back(UNICODE_NULL);
+    data.push_back(UNICODE_NULL);
     error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, MEMORY_MANAGEMENT_KEY, 0, KEY_SET_VALUE, &key);
     if (error == ERROR_SUCCESS)
     {

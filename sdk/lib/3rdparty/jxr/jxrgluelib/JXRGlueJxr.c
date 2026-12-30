@@ -1527,6 +1527,18 @@ Cleanup:
 //================================================================
 // PKImageDecode_WMP
 //================================================================
+static void KeepPropvarType(ERR errRead, int vt, DPKPROPVARIANT *pvar)
+{
+    if (!Failed(errRead) && vt == (int)pvar->vt)
+        return;
+
+    if ((DPKVT_BYREF | DPKVT_UI1) == (int)pvar->vt)
+        PKFree((void **) &pvar->VT.pbVal);
+    else
+        FreeDescMetadata(pvar);
+    memset(pvar, 0, sizeof(*pvar));
+}
+
 ERR ParsePFDEntry(
     PKImageDecode* pID,
     U16 uTag,
@@ -1569,7 +1581,7 @@ ERR ParsePFDEntry(
 
         case WMP_tagTransformation:
             FailIf(1 != uCount, WMP_errUnsupportedFormat);
-            assert(uValue < O_MAX);
+            FailIf(uValue >= O_MAX, WMP_errUnsupportedFormat);
             pID->WMP.fOrientationFromContainer = TRUE;
             pID->WMP.oOrientationFromContainer = uValue;
             break;
@@ -1654,66 +1666,65 @@ ERR ParsePFDEntry(
         case WMP_tagImageDescription:
             CallIgnoreError(errTmp, ReadPropvar(pWS, uType, uCount, uValue,
                 &pID->WMP.sDescMetadata.pvarImageDescription));
-            assert(DPKVT_LPSTR == pID->WMP.sDescMetadata.pvarImageDescription.vt);
+            KeepPropvarType(errTmp, DPKVT_LPSTR, &pID->WMP.sDescMetadata.pvarImageDescription);
             break;
 
         case WMP_tagCameraMake:
             CallIgnoreError(errTmp, ReadPropvar(pWS, uType, uCount, uValue,
                 &pID->WMP.sDescMetadata.pvarCameraMake));
-            assert(DPKVT_LPSTR == pID->WMP.sDescMetadata.pvarCameraMake.vt);
+            KeepPropvarType(errTmp, DPKVT_LPSTR, &pID->WMP.sDescMetadata.pvarCameraMake);
             break;
 
         case WMP_tagCameraModel:
             CallIgnoreError(errTmp, ReadPropvar(pWS, uType, uCount, uValue,
                 &pID->WMP.sDescMetadata.pvarCameraModel));
-            assert(DPKVT_LPSTR == pID->WMP.sDescMetadata.pvarCameraModel.vt);
+            KeepPropvarType(errTmp, DPKVT_LPSTR, &pID->WMP.sDescMetadata.pvarCameraModel);
             break;
 
         case WMP_tagSoftware:
             CallIgnoreError(errTmp, ReadPropvar(pWS, uType, uCount, uValue,
                 &pID->WMP.sDescMetadata.pvarSoftware));
-            assert(DPKVT_LPSTR == pID->WMP.sDescMetadata.pvarSoftware.vt);
+            KeepPropvarType(errTmp, DPKVT_LPSTR, &pID->WMP.sDescMetadata.pvarSoftware);
             break;
 
         case WMP_tagDateTime:
             CallIgnoreError(errTmp, ReadPropvar(pWS, uType, uCount, uValue,
                 &pID->WMP.sDescMetadata.pvarDateTime));
-            assert(DPKVT_LPSTR == pID->WMP.sDescMetadata.pvarDateTime.vt);
+            KeepPropvarType(errTmp, DPKVT_LPSTR, &pID->WMP.sDescMetadata.pvarDateTime);
             break;
 
         case WMP_tagArtist:
             CallIgnoreError(errTmp, ReadPropvar(pWS, uType, uCount, uValue,
                 &pID->WMP.sDescMetadata.pvarArtist));
-            assert(DPKVT_LPSTR == pID->WMP.sDescMetadata.pvarArtist.vt);
+            KeepPropvarType(errTmp, DPKVT_LPSTR, &pID->WMP.sDescMetadata.pvarArtist);
             break;
 
         case WMP_tagCopyright:
             CallIgnoreError(errTmp, ReadPropvar(pWS, uType, uCount, uValue,
                 &pID->WMP.sDescMetadata.pvarCopyright));
-            assert(DPKVT_LPSTR == pID->WMP.sDescMetadata.pvarCopyright.vt);
+            KeepPropvarType(errTmp, DPKVT_LPSTR, &pID->WMP.sDescMetadata.pvarCopyright);
             break;
 
         case WMP_tagRatingStars:
             CallIgnoreError(errTmp, ReadPropvar(pWS, uType, uCount, uValue,
                 &pID->WMP.sDescMetadata.pvarRatingStars));
-            assert(DPKVT_UI2 == pID->WMP.sDescMetadata.pvarRatingStars.vt);
+            KeepPropvarType(errTmp, DPKVT_UI2, &pID->WMP.sDescMetadata.pvarRatingStars);
             break;
 
         case WMP_tagRatingValue:
             CallIgnoreError(errTmp, ReadPropvar(pWS, uType, uCount, uValue,
                 &pID->WMP.sDescMetadata.pvarRatingValue));
-            assert(DPKVT_UI2 == pID->WMP.sDescMetadata.pvarRatingValue.vt);
+            KeepPropvarType(errTmp, DPKVT_UI2, &pID->WMP.sDescMetadata.pvarRatingValue);
             break;
 
         case WMP_tagCaption:
             CallIgnoreError(errTmp, ReadPropvar(pWS, uType, uCount, uValue,
                 &pID->WMP.sDescMetadata.pvarCaption));
-            assert((DPKVT_BYREF | DPKVT_UI1) == pID->WMP.sDescMetadata.pvarCaption.vt);
+            KeepPropvarType(errTmp, DPKVT_BYREF | DPKVT_UI1, &pID->WMP.sDescMetadata.pvarCaption);
+            if (DPKVT_EMPTY == pID->WMP.sDescMetadata.pvarCaption.vt)
+                break;
 
             // Change type from C-style byte array to LPWSTR
-            assert((U8*)pID->WMP.sDescMetadata.pvarCaption.VT.pwszVal ==
-                pID->WMP.sDescMetadata.pvarCaption.VT.pbVal);
-            assert(0 == pID->WMP.sDescMetadata.pvarCaption.VT.pwszVal[uCount/sizeof(U16) - 1]); // Confirm null-term
             //  make sure null term (ReadPropvar allocated enough space for this)
             pID->WMP.sDescMetadata.pvarCaption.VT.pwszVal[uCount/sizeof(U16)] = 0;
             pID->WMP.sDescMetadata.pvarCaption.vt = DPKVT_LPWSTR;
@@ -1722,25 +1733,25 @@ ERR ParsePFDEntry(
         case WMP_tagDocumentName:
             CallIgnoreError(errTmp, ReadPropvar(pWS, uType, uCount, uValue,
                 &pID->WMP.sDescMetadata.pvarDocumentName));
-            assert(DPKVT_LPSTR == pID->WMP.sDescMetadata.pvarDocumentName.vt);
+            KeepPropvarType(errTmp, DPKVT_LPSTR, &pID->WMP.sDescMetadata.pvarDocumentName);
             break;
 
         case WMP_tagPageName:
             CallIgnoreError(errTmp, ReadPropvar(pWS, uType, uCount, uValue,
                 &pID->WMP.sDescMetadata.pvarPageName));
-            assert(DPKVT_LPSTR == pID->WMP.sDescMetadata.pvarPageName.vt);
+            KeepPropvarType(errTmp, DPKVT_LPSTR, &pID->WMP.sDescMetadata.pvarPageName);
             break;
 
         case WMP_tagPageNumber:
             CallIgnoreError(errTmp, ReadPropvar(pWS, uType, uCount, uValue,
                 &pID->WMP.sDescMetadata.pvarPageNumber));
-            assert(DPKVT_UI4 == pID->WMP.sDescMetadata.pvarPageNumber.vt);
+            KeepPropvarType(errTmp, DPKVT_UI4, &pID->WMP.sDescMetadata.pvarPageNumber);
             break;
 
         case WMP_tagHostComputer:
             CallIgnoreError(errTmp, ReadPropvar(pWS, uType, uCount, uValue,
                 &pID->WMP.sDescMetadata.pvarHostComputer));
-            assert(DPKVT_LPSTR == pID->WMP.sDescMetadata.pvarHostComputer.vt);
+            KeepPropvarType(errTmp, DPKVT_LPSTR, &pID->WMP.sDescMetadata.pvarHostComputer);
             break;
 
         default:
@@ -2106,6 +2117,14 @@ ERR PKImageDecode_Copy_WMP(
 
         pID->WMP.wmiSCP_Alpha.fMeasurePerf = TRUE;
         Call(pWS->SetPos(pWS, pID->WMP.wmiDEMisc.uAlphaOffset));
+        {
+            CWMImageInfo wmiAlpha = { 0 };
+            CWMIStrCodecParam wmiSCPAlpha = pID->WMP.wmiSCP_Alpha;
+
+            FailIf(ICERR_OK != ImageStrDecGetInfo(&wmiAlpha, &wmiSCPAlpha), WMP_errFail);
+            FailIf(wmiAlpha.cWidth != pID->uWidth || wmiAlpha.cHeight != pID->uHeight, WMP_errFail);
+            FailIf(Y_ONLY != wmiSCPAlpha.cfColorFormat, WMP_errFail);
+        }
 #ifdef REENTRANT_MODE
         if (0 == pID->WMP.DecoderCurrAlphaMBRow) // add this to WMP struct!
         {

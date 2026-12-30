@@ -37,9 +37,12 @@ MiPageFileInitialize(
     _In_opt_ PVOID Context,
     _In_ ULONG64 SlotCount)
 {
-    SIZE_T Words = (SIZE_T)((SlotCount + 63) / 64);
+    SIZE_T Words;
 
     MI_ASSERT(SlotCount != 0);
+    if (SlotCount > MI_PAGEFILE_SLOT_LIMIT)
+        SlotCount = MI_PAGEFILE_SLOT_LIMIT;
+    Words = (SIZE_T)((SlotCount + 63) / 64);
     RtlZeroMemory(PageFile, sizeof(*PageFile));
     PageFile->Bitmap = MI_ALLOCATE(Words * sizeof(ULONG64));
     if (PageFile->Bitmap == NULL)
@@ -61,11 +64,14 @@ MiPageFileExtend(
     _Inout_ PMI_PAGEFILE PageFile,
     _In_ ULONG64 SlotCount)
 {
-    SIZE_T Words = (SIZE_T)((SlotCount + 63) / 64);
+    SIZE_T Words;
     PULONG64 Bitmap;
     PULONG64 Old;
     KIRQL OldIrql;
 
+    if (SlotCount > MI_PAGEFILE_SLOT_LIMIT)
+        SlotCount = MI_PAGEFILE_SLOT_LIMIT;
+    Words = (SIZE_T)((SlotCount + 63) / 64);
     Bitmap = MI_ALLOCATE(Words * sizeof(ULONG64));
     if (Bitmap == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -135,6 +141,7 @@ MiPageFileReserveSlot(
     }
 
     MI_ASSERT(Slot != 0 || PageFile->SlotsInUse == PageFile->SlotCount - 1);
+    MI_ASSERT(Slot < MI_PAGEFILE_SLOT_LIMIT);
     MiAssertPageFile(PageFile);
     MI_SPIN_RELEASE(&PageFile->Lock, OldIrql);
     return Slot;

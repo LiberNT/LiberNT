@@ -39,6 +39,7 @@ typedef struct _WDDM_BRIDGE_TRUSTED_BUFFER
 
 VOID WddmBridgeTrustKernelBuffer(_Out_ PWDDM_BRIDGE_TRUSTED_BUFFER Trusted, _In_reads_bytes_(Size) CONST VOID *Buffer, _In_ SIZE_T Size);
 VOID WddmBridgeDistrustKernelBuffer(_Inout_ PWDDM_BRIDGE_TRUSTED_BUFFER Trusted);
+NTSTATUS WddmBridgeOpenSharedBundle(_Inout_ D3DKMT_OPENRESOURCEFROMNTHANDLE *Open);
 
 ULONG_PTR
 NTAPI
@@ -72,6 +73,11 @@ NTSTATUS
 WddmBridgeValidateSharedResourceOwner(
     _In_ const LUID *AdapterLuid,
     _In_ ULONG GlobalShare);
+
+NTSTATUS
+WddmBridgeResolveSharedResourceNtHandle(
+    _In_ HANDLE NtHandle,
+    _Out_ PULONG GlobalShare);
 
 NTSTATUS
 WddmBridgeQueryPrimarySource(

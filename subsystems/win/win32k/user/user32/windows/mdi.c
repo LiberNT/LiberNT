@@ -145,7 +145,7 @@ HWND* WIN_ListChildren (HWND hWndparent)
   HANDLE hHeap;
   NTSTATUS Status;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   HWND hWndFirst = GetWindow(hWndparent, GW_CHILD);
 
   if (!hWndFirst)
@@ -170,7 +170,7 @@ HWND* WIN_ListChildren (HWND hWndparent)
     }
 
   /* now call kernel again to fill the buffer this time */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   Status = NtUserBuildHwndList(NULL, hWndFirst, FALSE, TRUE, 0, dwCount, pHwnd, &dwCount);
 #else
   Status = NtUserBuildHwndList(NULL, hWndparent, FALSE, 0, dwCount, pHwnd, &dwCount);
@@ -183,7 +183,7 @@ HWND* WIN_ListChildren (HWND hWndparent)
       return 0;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (dwCount && pHwnd[dwCount - 1] == HWND_BOTTOM)
     pHwnd[dwCount - 1] = NULL;
   else
@@ -195,7 +195,7 @@ HWND* WIN_ListChildren (HWND hWndparent)
   return pHwnd;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 void WINAPI ScrollChildren(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
 void WINAPI CalcChildScroll(HWND hwnd, INT scroll);
 #endif
@@ -244,7 +244,7 @@ const struct builtin_class_descr MDICLIENT_builtin_class =
 
 static MDICLIENTINFO *get_client_info( HWND client )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return (MDICLIENTINFO *)GetWindowLongPtr(client, GWLP_MDIWND);
 #else
     MDICLIENTINFO *ret = NULL;
@@ -735,7 +735,7 @@ static LONG MDI_ChildActivate( HWND client, HWND child )
     clientInfo->hwndActiveChild = child;
     if (child)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (IsZoomed(prevActiveWnd) && (GetWindowLongW(child, GWL_STYLE) & WS_MAXIMIZEBOX))
 #else
         if (IsZoomed(prevActiveWnd))
@@ -769,29 +769,24 @@ static LONG MDI_ChildActivate( HWND client, HWND child )
  */
 static HBITMAP CreateMDIMenuBitmap(void)
 {
- HDC 		hDCSrc  = CreateCompatibleDC(0);
- HDC		hDCDest	= CreateCompatibleDC(hDCSrc);
- HBITMAP	hbClose = LoadBitmapW(0, MAKEINTRESOURCEW(OBM_OLD_CLOSE) );
- HBITMAP	hbCopy;
- HBITMAP	hobjSrc, hobjDest;
+ HDC hdcScreen = GetDC(NULL);
+ HDC hDCDest = CreateCompatibleDC(hdcScreen);
+ INT cx = GetSystemMetrics(SM_CXSIZE);
+ INT cy = GetSystemMetrics(SM_CYSIZE);
+ INT borderX = max(1, GetSystemMetrics(SM_CXBORDER));
+ HBITMAP hbCopy = CreateCompatibleBitmap(hdcScreen, cx, cy);
+ HBITMAP hobjDest = SelectObject(hDCDest, hbCopy);
+ HBRUSH hOldBrush;
+ RECT rc = { 0, 0, cx, cy };
 
- hobjSrc = SelectObject(hDCSrc, hbClose);
- hbCopy = CreateCompatibleBitmap(hDCSrc,GetSystemMetrics(SM_CXSIZE),GetSystemMetrics(SM_CYSIZE));
- hobjDest = SelectObject(hDCDest, hbCopy);
+ ReleaseDC(NULL, hdcScreen);
 
- BitBlt(hDCDest, 0, 0, GetSystemMetrics(SM_CXSIZE), GetSystemMetrics(SM_CYSIZE),
-          hDCSrc, GetSystemMetrics(SM_CXSIZE), 0, SRCCOPY);
+ DrawFrameControl(hDCDest, &rc, DFC_CAPTION, DFCS_CAPTIONCLOSE);
 
- SelectObject(hDCSrc, hobjSrc);
- DeleteObject(hbClose);
- DeleteDC(hDCSrc);
+ hOldBrush = SelectObject(hDCDest, GetStockObject(BLACK_BRUSH));
+ PatBlt(hDCDest, cx - borderX, 0, borderX, cy, PATCOPY);
+ SelectObject(hDCDest, hOldBrush);
 
- hobjSrc = SelectObject( hDCDest, GetStockObject(BLACK_PEN) );
-
- MoveToEx( hDCDest, GetSystemMetrics(SM_CXSIZE) - 1, 0, NULL );
- LineTo( hDCDest, GetSystemMetrics(SM_CXSIZE) - 1, GetSystemMetrics(SM_CYSIZE) - 1);
-
- SelectObject(hDCDest, hobjSrc );
  SelectObject(hDCDest, hobjDest);
  DeleteDC(hDCDest);
 
@@ -995,7 +990,7 @@ static BOOL MDI_AugmentFrameMenu( HWND frame, HWND hChild )
     if (!hIcon)
         hIcon = (HICON)GetClassLongPtrW(hChild, GCLP_HICON);
     if (!hIcon)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         hIcon = User32LoadOemImage((LPWSTR)IDI_WINLOGO, IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
 #else
         hIcon = LoadImageW(0, (LPWSTR)IDI_WINLOGO, IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
@@ -1184,7 +1179,7 @@ LRESULT WINAPI MDIClientWndProc_common( HWND hwnd, UINT message, WPARAM wParam, 
 
     TRACE("%p %04x (%s) %08lx %08lx\n", hwnd, message, SPY_GetMsgName(message, hwnd), wParam, lParam);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #ifdef WOW64_I386_RUNTIME
     if (message == WM_NCCREATE)
         NtUserSetWindowFNID(hwnd, FNID_MDICLIENT);
@@ -1200,7 +1195,7 @@ LRESULT WINAPI MDIClientWndProc_common( HWND hwnd, UINT message, WPARAM wParam, 
 
     if (!(ci = get_client_info( hwnd )))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (message == WM_NCCREATE)
         {
           if (!(ci = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*ci))))
@@ -1252,14 +1247,14 @@ LRESULT WINAPI MDIClientWndProc_common( HWND hwnd, UINT message, WPARAM wParam, 
 
           HeapFree( GetProcessHeap(), 0, ci->child );
           HeapFree( GetProcessHeap(), 0, ci->frameTitle );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           HeapFree( GetProcessHeap(), 0, ci );
           SetWindowLongPtrW( hwnd, GWLP_MDIWND, 0 );
 #endif
           return 0;
       }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       case WM_NCDESTROY:
       {
           NtUserSetWindowFNID(hwnd, FNID_DESTROY);
@@ -1315,7 +1310,7 @@ LRESULT WINAPI MDIClientWndProc_common( HWND hwnd, UINT message, WPARAM wParam, 
 	ci->mdiFlags |= MDIF_NEEDUPDATE;
         ArrangeIconicWindows( hwnd );
 	ci->sbRecalc = SB_BOTH+1;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	PostMessageA( hwnd, WM_MDICALCCHILDSCROLL, 0, 0 ); //// ReactOS: Post not send!
 #else
         SendMessageW( hwnd, WM_MDICALCCHILDSCROLL, 0, 0 );
@@ -1786,7 +1781,7 @@ LRESULT WINAPI DefMDIChildProcW( HWND hwnd, UINT message,
 
         if (wParam == SIZE_MINIMIZED)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             HWND switchTo = NULL;
 
             if (GetActiveWindow() == GetParent(client))

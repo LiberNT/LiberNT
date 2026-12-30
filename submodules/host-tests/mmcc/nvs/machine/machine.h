@@ -15,6 +15,7 @@
 #define MACHINE_TLB_ENTRIES  64
 
 extern _Thread_local void (*MachineBeforePteUpdate)(PMI_PTE Slot);
+extern _Thread_local void (*MachineBeforeTlbInvalidate)(ULONG64 VirtualAddress, ULONG64 PageCount);
 
 typedef enum _MACHINE_ACCESS
 {
@@ -78,6 +79,8 @@ typedef struct _MACHINE
 
 extern PMACHINE MachineCurrent;
 extern _Thread_local ULONG MachineCpu;
+extern _Thread_local ULONG64 MachinePteReads;
+extern _Thread_local PMI_PTE MachineLastPteRead;
 
 void MachineCreate(PMACHINE Machine, ULONG64 FrameCount, ULONG CpuCount);
 void MachineDestroy(PMACHINE Machine);

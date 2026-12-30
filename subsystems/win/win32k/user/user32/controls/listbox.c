@@ -75,6 +75,8 @@ typedef struct
     BOOL        caret_on;       /* Is caret on? */
     BOOL        captured;       /* Is mouse captured? */
     BOOL        in_focus;
+    BOOL        tracking;
+    INT         track_item;
     HFONT       font;           /* Current font */
     LCID        locale;         /* Current locale for string comparisons */
     HEADCOMBO  *lphc;           /* ComboLBox */
@@ -499,7 +501,7 @@ static void LISTBOX_UpdateSize( LB_DESCR *descr )
          * where the horizontal scrollbar is repeatedly toggled (which could
          * unnecessarily shrink the scrollbar every time it happens). */
         if (GetWindowLongW( descr->self, GWL_STYLE ) & WS_HSCROLL)
-            height += GetSystemMetrics( SM_CYHSCROLL );
+            height += GetSystemMetricsForDpi(SM_CYHSCROLL, GetDpiForWindow(descr->self));
 
         GetWindowRect( descr->self, &rect );
         if(descr->item_height != 0)
@@ -945,7 +947,7 @@ static inline INT LISTBOX_lstrcmpiW( LCID lcid, LPCWSTR str1, LPCWSTR str2, int 
     return -1;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Windows 11 sorts an entry that starts with '[' after any entry that starts with a letter or a digit */
 static INT LISTBOX_CompareSortedW( LCID lcid, LPCWSTR item, LPCWSTR str )
 {
@@ -976,7 +978,7 @@ static INT LISTBOX_FindStringPos( LB_DESCR *descr, LPCWSTR str, BOOL exact )
     {
         index = (min + max) / 2;
         if (HAS_STRINGS(descr))
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             res = LISTBOX_CompareSortedW( descr->locale, get_item_string(descr, index), str );
 #else
             res = LISTBOX_lstrcmpiW( descr->locale, get_item_string(descr, index), str, -1 );
@@ -2302,17 +2304,18 @@ static LRESULT LISTBOX_HandleLButtonDownCombo( LB_DESCR *descr, UINT msg, DWORD 
             /* Check to see the NC is a scrollbar */
             INT nHitTestType=0;
             LONG style = GetWindowLongW( descr->self, GWL_STYLE );
+            UINT dpi = GetDpiForWindow(descr->self);
             /* Check Vertical scroll bar */
             if (style & WS_VSCROLL)
             {
-                clientRect.right += GetSystemMetrics(SM_CXVSCROLL);
+                clientRect.right += GetSystemMetricsForDpi(SM_CXVSCROLL, dpi);
                 if (PtInRect( &clientRect, mousePos ))
                     nHitTestType = HTVSCROLL;
             }
               /* Check horizontal scroll bar */
             if (style & WS_HSCROLL)
             {
-                clientRect.bottom += GetSystemMetrics(SM_CYHSCROLL);
+                clientRect.bottom += GetSystemMetricsForDpi(SM_CYHSCROLL, dpi);
                 if (PtInRect( &clientRect, mousePos ))
                     nHitTestType = HTHSCROLL;
             }
@@ -2349,6 +2352,26 @@ static LRESULT LISTBOX_HandleLButtonUp( LB_DESCR *descr )
             SEND_NOTIFICATION( descr, LBN_SELCHANGE );
     }
     return 0;
+}
+
+
+static void LISTBOX_EndTrack( LB_DESCR *descr, BOOL ok )
+{
+    ASSERT(descr->lphc != NULL);
+    if (!descr->tracking) return;
+    descr->tracking = FALSE;
+    if (GetCapture() == descr->self) ReleaseCapture();
+    if (!ok)
+    {
+        if (descr->track_item >= 0 && descr->track_item < descr->nb_items)
+            LISTBOX_SetCaretIndex( descr, descr->track_item, FALSE );
+        LISTBOX_SetSelection( descr, descr->track_item, TRUE, FALSE );
+    }
+    else if (descr->selected_item != descr->track_item &&
+             (descr->style & LBS_NOTIFY) && descr->nb_items)
+    {
+        SEND_NOTIFICATION( descr, LBN_SELCHANGE );
+    }
 }
 
 
@@ -2642,6 +2665,8 @@ static BOOL LISTBOX_Create( HWND hwnd, LPHEADCOMBO lphc )
     if (descr->style & LBS_NOSEL) descr->caret_on = FALSE;
     descr->in_focus 	 = FALSE;
     descr->captured      = FALSE;
+    descr->tracking      = FALSE;
+    descr->track_item    = -1;
     descr->font          = 0;
     descr->locale        = GetUserDefaultLCID();
     descr->lphc		 = lphc;
@@ -3152,10 +3177,21 @@ LRESULT WINAPI ListBoxWndProc_common( HWND hwnd, UINT msg, WPARAM wParam, LPARAM
     case LB_GETLISTBOXINFO:
         return descr->page_size;
 
+    case LBCB_STARTTRACK:
+        if (!lphc) break;
+        descr->tracking = TRUE;
+        descr->track_item = descr->selected_item;
+        return 0;
+
+    case LBCB_ENDTRACK:
+        if (!lphc) break;
+        LISTBOX_EndTrack( descr, wParam != 0 );
+        return 0;
+
     case WM_DESTROY:
         return LISTBOX_Destroy( descr );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case WM_STYLECHANGED:
         if (wParam == GWL_STYLE)
             InvalidateRect( descr->self, NULL, TRUE );
@@ -3282,6 +3318,8 @@ LRESULT WINAPI ListBoxWndProc_common( HWND hwnd, UINT msg, WPARAM wParam, LPARAM
              */
             if ( (lParam == (LPARAM)-1) || (!PtInRect( &clientRect, mousePos )) )
                 LISTBOX_MoveCaret( descr, lphc->droppedIndex, FALSE );
+            if (descr->captured)
+                descr->tracking = FALSE;
         }
         return LISTBOX_HandleLButtonUp( descr );
     case WM_KEYDOWN:

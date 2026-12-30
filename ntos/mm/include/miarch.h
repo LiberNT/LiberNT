@@ -23,6 +23,7 @@ typedef struct _MI_LEVEL_DESCRIPTOR
     UCHAR IndexBits;
     ULONG64 IndexMask;
     ULONG64 EntryCount;
+    ULONG SlotPtes;
 } MI_LEVEL_DESCRIPTOR, *PMI_LEVEL_DESCRIPTOR;
 
 typedef struct _MI_ARCH_DESCRIPTOR
@@ -69,6 +70,8 @@ typedef struct _MI_ARCH_DESCRIPTOR
     ULONG SessionTopLevelEntries;
     ULONG SessionLevelDepth;
     ULONG64 SystemPteBytes;
+    ULONG64 RecursiveMapBase;
+    ULONG64 SystemImageBase;
 } MI_ARCH_DESCRIPTOR, *PMI_ARCH_DESCRIPTOR;
 
 typedef struct _MI_PHYSICAL_RANGE

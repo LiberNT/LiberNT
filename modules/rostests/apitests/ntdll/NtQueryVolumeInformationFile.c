@@ -287,3 +287,90 @@ START_TEST(NtQueryVolumeInformationFile)
 
     NtClose(handle);
 }
+
+START_TEST(FileFsFullSizeInformationEx)
+{
+    static const ULONG Lengths[] =
+    {
+        0,
+        sizeof(FILE_FS_FULL_SIZE_INFORMATION_EX) - 1,
+        sizeof(FILE_FS_FULL_SIZE_INFORMATION_EX),
+        sizeof(FILE_FS_FULL_SIZE_INFORMATION_EX) + sizeof(ULONGLONG)
+    };
+    const ULONGLONG Sentinel = 0xccccccccccccccccULL;
+    struct
+    {
+        FILE_FS_FULL_SIZE_INFORMATION_EX Information;
+        ULONGLONG Tail;
+    } Buffer;
+    FILE_FS_FULL_SIZE_INFORMATION FullSize;
+    IO_STATUS_BLOCK IoStatusBlock;
+    WCHAR Windows[MAX_PATH], FileSystem[MAX_PATH], Root[] = L"C:\\";
+    HANDLE Handle;
+    NTSTATUS Status;
+    ULONG Index;
+
+    if (!GetWindowsDirectoryW(Windows, ARRAYSIZE(Windows)))
+    {
+        skip("Could not identify the system drive\n");
+        return;
+    }
+    Root[0] = Windows[0];
+    if (!GetVolumeInformationW(Root, NULL, 0, NULL, NULL, NULL, FileSystem, ARRAYSIZE(FileSystem)) ||
+        lstrcmpiW(FileSystem, L"NTFS"))
+    {
+        skip("The system volume is unavailable or uses a different file system\n");
+        return;
+    }
+
+    Handle = CreateFileW(Root, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                         FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    ok(Handle != INVALID_HANDLE_VALUE, "Could not open the system drive, error %lu\n", GetLastError());
+    if (Handle == INVALID_HANDLE_VALUE)
+        return;
+
+    Status = NtQueryVolumeInformationFile(Handle, &IoStatusBlock, &FullSize,
+                                           sizeof(FullSize), FileFsFullSizeInformation);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        CloseHandle(Handle);
+        return;
+    }
+
+    for (Index = 0; Index < ARRAYSIZE(Lengths); ++Index)
+    {
+        const FILE_FS_FULL_SIZE_INFORMATION_EX *Information = &Buffer.Information;
+
+        memset(&Buffer, 0xcc, sizeof(Buffer));
+        memset(&IoStatusBlock, 0xcc, sizeof(IoStatusBlock));
+        Status = NtQueryVolumeInformationFile(Handle, &IoStatusBlock, &Buffer,
+                                               Lengths[Index], FileFsFullSizeInformationEx);
+        ok_eq_ulonglong(Buffer.Tail, Sentinel);
+        if (Lengths[Index] < sizeof(*Information))
+        {
+            ok_ntstatus(Status, STATUS_INFO_LENGTH_MISMATCH);
+            ok_eq_ulong((ULONG)IoStatusBlock.Status, 0xcccccccc);
+            ok_eq_ulonglong(Information->ActualTotalAllocationUnits, Sentinel);
+            continue;
+        }
+        ok_ntstatus(Status, STATUS_SUCCESS);
+        if (!NT_SUCCESS(Status))
+            continue;
+
+        ok_ntstatus(IoStatusBlock.Status, STATUS_SUCCESS);
+        ok_eq_size(IoStatusBlock.Information, sizeof(*Information));
+        ok_eq_ulonglong(Information->CallerTotalAllocationUnits, FullSize.TotalAllocationUnits.QuadPart);
+        ok_eq_ulong(Information->SectorsPerAllocationUnit, FullSize.SectorsPerAllocationUnit);
+        ok_eq_ulong(Information->BytesPerSector, FullSize.BytesPerSector);
+        ok(Information->ActualAvailableAllocationUnits <= Information->ActualTotalAllocationUnits,
+           "Actual available units exceed the actual total\n");
+        ok(Information->CallerAvailableAllocationUnits <= Information->CallerTotalAllocationUnits,
+           "Caller available units exceed the caller total\n");
+        ok(Information->VolumeStorageReserveAllocationUnits <= Information->TotalReservedAllocationUnits,
+           "The storage reserve exceeds the total reserve\n");
+        ok_eq_ulonglong(Information->UsedAllocationUnits + Information->TotalReservedAllocationUnits +
+                        Information->ActualAvailableAllocationUnits, Information->ActualTotalAllocationUnits);
+    }
+    CloseHandle(Handle);
+}

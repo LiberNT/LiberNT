@@ -1175,6 +1175,9 @@ FsRtlpAcknowledgeBreak(
         return STATUS_INVALID_OPLOCK_PROTOCOL;
     }
 
+    if (!FromCacheRequest)
+        NewLevel &= Breaking->CacheLevel;
+
     if (FlagOn(NewLevel, ~Breaking->CacheLevel))
     {
         ExReleaseFastMutex(&State->Mutex);
@@ -1581,8 +1584,12 @@ FsRtlpCreateLostFlags(
 
     if (FlagOn(Desired,
                FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_ATTRIBUTES |
-                   FILE_WRITE_EA) ||
-        (Disposition == FILE_SUPERSEDE) || (Disposition == FILE_OVERWRITE) ||
+                   FILE_WRITE_EA))
+    {
+        Lost |= OPLOCK_LEVEL_CACHE_WRITE;
+    }
+
+    if ((Disposition == FILE_SUPERSEDE) || (Disposition == FILE_OVERWRITE) ||
         (Disposition == FILE_OVERWRITE_IF))
     {
         Lost |= OPLOCK_LEVEL_CACHE_READ | OPLOCK_LEVEL_CACHE_WRITE;
@@ -1705,11 +1712,28 @@ FsRtlpLegacyExclusiveLoss(
 {
     ULONG Disposition;
 
-    if (ForcedLoss != 0 || Stack->MajorFunction != IRP_MJ_CREATE || State->ExclusiveGrant == NULL ||
-        !FlagOn(State->ExclusiveGrant->Kind, FSRTL_OPLOCK_LEVEL_1 | FSRTL_OPLOCK_BATCH))
-    {
+    if (ForcedLoss != 0 || Stack->MajorFunction != IRP_MJ_CREATE || State->ExclusiveGrant == NULL)
         return 0;
+
+    if (FlagOn(State->ExclusiveGrant->Kind, FSRTL_OPLOCK_FILTER))
+    {
+        ACCESS_MASK Desired = 0;
+
+        if (Stack->Parameters.Create.SecurityContext != NULL)
+            Desired = Stack->Parameters.Create.SecurityContext->DesiredAccess;
+        if (!FlagOn(Desired, ~(FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE)))
+            return 0;
+        if (FlagOn(Stack->Parameters.Create.ShareAccess, FILE_SHARE_READ) &&
+            !FlagOn(Desired, ~(FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | FILE_READ_DATA | FILE_READ_EA |
+                               FILE_EXECUTE | SYNCHRONIZE | READ_CONTROL)))
+        {
+            return 0;
+        }
+        return OPLOCK_LEVEL_CACHE_READ | OPLOCK_LEVEL_CACHE_WRITE | OPLOCK_LEVEL_CACHE_HANDLE;
     }
+
+    if (!FlagOn(State->ExclusiveGrant->Kind, FSRTL_OPLOCK_LEVEL_1 | FSRTL_OPLOCK_BATCH))
+        return 0;
 
     Disposition = (Stack->Parameters.Create.Options >> 24) & 0xFF;
     if (Disposition == FILE_SUPERSEDE || Disposition == FILE_OVERWRITE || Disposition == FILE_OVERWRITE_IF)
@@ -1768,6 +1792,14 @@ FsRtlpCheckOplockInternal(
     HasKey = FsRtlpOplockKeyFromIrp(Irp, &Key);
 
     ExAcquireFastMutex(&State->Mutex);
+
+    if ((ForcedLoss == 0) && (Stack->MajorFunction != IRP_MJ_CREATE) &&
+        (((State->ExclusiveGrant != NULL) && (State->ExclusiveGrant->FileObject == Stack->FileObject)) ||
+         (FsRtlpFindBreakingGrant(State, Stack->FileObject) != NULL)))
+    {
+        ExReleaseFastMutex(&State->Mutex);
+        return STATUS_SUCCESS;
+    }
 
     LegacyLost = FsRtlpLegacyExclusiveLoss(State, Stack, ForcedLoss);
     if (((Lost == 0) ||

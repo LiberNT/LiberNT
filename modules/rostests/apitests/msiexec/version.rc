@@ -1,0 +1,12 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     File and product versions for an MSI repair fixture
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+1 VERSIONINFO
+FILEVERSION FILE_MAJOR,0,0,0
+PRODUCTVERSION PRODUCT_MAJOR,0,0,0
+BEGIN
+END

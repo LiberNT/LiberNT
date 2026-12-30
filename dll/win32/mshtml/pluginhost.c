@@ -526,7 +526,7 @@ static void initialize_plugin_object(PluginHost *host)
     if(SUCCEEDED(hres)) {
         QACONTAINER container = {sizeof(container)};
         QACONTROL control = {sizeof(control)};
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         IOleUndoManager *undomgr = NULL;
 #endif
 
@@ -536,7 +536,7 @@ static void initialize_plugin_object(PluginHost *host)
         container.dwAmbientFlags = QACONTAINER_SUPPORTSMNEMONICS|QACONTAINER_MESSAGEREFLECT|QACONTAINER_USERMODE;
         container.pAdviseSink = &host->IAdviseSinkEx_iface;
         container.pPropertyNotifySink = &host->IPropertyNotifySink_iface;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if(host->doc && host->doc->doc_obj &&
            SUCCEEDED(IServiceProvider_QueryService(&host->doc->doc_obj->IServiceProvider_iface, &SID_SOleUndoManager,
                                                    &IID_IOleUndoManager, (void**)&undomgr)))
@@ -546,7 +546,7 @@ static void initialize_plugin_object(PluginHost *host)
 
         hres = IQuickActivate_QuickActivate(quick_activate, &container, &control);
         IQuickActivate_Release(quick_activate);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if(undomgr)
             IOleUndoManager_Release(undomgr);
 #endif
@@ -2326,7 +2326,7 @@ static HRESULT WINAPI PHServiceProvider_QueryService(IServiceProvider *iface, RE
         return E_NOINTERFACE;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(IsEqualGUID(guidService, &IID_IHTMLWindow2)) {
         TRACE("IID_IHTMLWindow2 service\n");
         return IHTMLWindow2_QueryInterface(&This->doc->window->base.IHTMLWindow2_iface, riid, ppv);

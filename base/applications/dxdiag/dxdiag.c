@@ -13,6 +13,8 @@
 HINSTANCE hInst = 0;
 HWND hTabCtrlWnd;
 
+#define IDT_DEFERRED_PAGES 1
+
 ////////////////////////////////////////////////////////////////////////////////
 // Taken from WinSpy++ 1.7
 // http://www.catch22.net/software/winspy
@@ -175,13 +177,21 @@ InitializeTabCtrl(HWND hwndDlg, PDXDIAG_CONTEXT pContext)
 
     /* create the dialogs */
     pContext->hDialogs[0] = CreateDialogParamW(hInst, MAKEINTRESOURCEW(IDD_SYSTEM_DIALOG), pContext->hTabCtrl, SystemPageWndProc, (LPARAM)pContext); EnableDialogTheme(pContext->hDialogs[0]);
+    InsertTabCtrlItem(hTabCtrlWnd, 0, MAKEINTRESOURCEW(IDS_SYSTEM_DIALOG));
+    TabCtrl_OnSelChange(pContext);
+    /* The other pages are built once the window has painted: a timer comes after WM_PAINT */
+    SetTimer(hwndDlg, IDT_DEFERRED_PAGES, 0, NULL);
+}
+
+static VOID
+InitializeDeferredPages(PDXDIAG_CONTEXT pContext)
+{
     pContext->hDialogs[1] = CreateDialogParamW(hInst, MAKEINTRESOURCEW(IDD_MUSIC_DIALOG), pContext->hTabCtrl, MusicPageWndProc, (LPARAM)pContext); EnableDialogTheme(pContext->hDialogs[1]);
     pContext->hDialogs[2] = CreateDialogParamW(hInst, MAKEINTRESOURCEW(IDD_INPUT_DIALOG), pContext->hTabCtrl, InputPageWndProc, (LPARAM)pContext); EnableDialogTheme(pContext->hDialogs[2]);
     pContext->hDialogs[3] = CreateDialogParamW(hInst, MAKEINTRESOURCEW(IDD_NETWORK_DIALOG), pContext->hTabCtrl, NetworkPageWndProc, (LPARAM)pContext); EnableDialogTheme(pContext->hDialogs[3]);
     pContext->hDialogs[4] = CreateDialogParamW(hInst, MAKEINTRESOURCEW(IDD_HELP_DIALOG), pContext->hTabCtrl, HelpPageWndProc, (LPARAM)pContext); EnableDialogTheme(pContext->hDialogs[4]);
 
     /* insert tab ctrl items */
-    InsertTabCtrlItem(hTabCtrlWnd, 0, MAKEINTRESOURCEW(IDS_SYSTEM_DIALOG));
     InitializeDisplayAdapters(pContext);
     InitializeDirectSoundPage(pContext);
     InsertTabCtrlItem(hTabCtrlWnd, pContext->NumDisplayAdapter + pContext->NumSoundAdapter + 1, MAKEINTRESOURCEW(IDS_MUSIC_DIALOG));
@@ -231,6 +241,12 @@ DxDiagWndProc(HWND hwndDlg, UINT message, WPARAM wParam, LPARAM lParam)
     {
         case WM_INITDIALOG:
             InitializeDxDiagDialog(hwndDlg);
+            return TRUE;
+        case WM_TIMER:
+            if (wParam != IDT_DEFERRED_PAGES || !pContext)
+                break;
+            KillTimer(hwndDlg, IDT_DEFERRED_PAGES);
+            InitializeDeferredPages(pContext);
             return TRUE;
         case WM_COMMAND:
             if (LOWORD(wParam) == IDC_BUTTON_SAVE_INFO)
