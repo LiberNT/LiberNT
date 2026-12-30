@@ -7,6 +7,7 @@ extern void func_database(void);
 extern void func_estimatedsize(void);
 extern void func_exeaction(void);
 extern void func_filesource(void);
+extern void func_hyperlink(void);
 extern void func_installend(void);
 extern void func_logfile(void);
 extern void func_logpolicy(void);
@@ -27,6 +28,7 @@ const struct test winetest_testlist[] =
     { "estimatedsize", func_estimatedsize },
     { "exeaction", func_exeaction },
     { "filesource", func_filesource },
+    { "hyperlink", func_hyperlink },
     { "installend", func_installend },
     { "logfile", func_logfile },
     { "logpolicy", func_logpolicy },

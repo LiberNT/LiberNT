@@ -3932,6 +3932,12 @@ static LRESULT dialog_onnotify( msi_dialog *dialog, LPARAM param )
 
     TRACE("%p %p\n", dialog, nmhdr->hwndFrom);
 
+#ifdef __LIBERNT__
+    if ( control && control->handler == dialog_hyperlink_handler &&
+         nmhdr->code != NM_CLICK && nmhdr->code != NM_RETURN )
+        return 0;
+#endif
+
     if ( control && control->handler )
         control->handler( dialog, control, param );
 

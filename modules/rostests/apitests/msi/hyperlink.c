@@ -1,0 +1,291 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Actions that open the address of a Hyperlink control in an installer dialog
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <apitest.h>
+#include <windows.h>
+#include <commctrl.h>
+#include <msi.h>
+#include <msiquery.h>
+#include <strsafe.h>
+
+#define TITLE L"msi_apitest hyperlink"
+#define SCHEME_KEY L"Software\\Classes\\msiapitestlink"
+#define COUNTER L"msi_apitest_hyperlink_opened"
+
+static const PCWSTR Queries[] =
+{
+    L"CREATE TABLE `Property` (`Property` CHAR(72) NOT NULL, `Value` CHAR(0) PRIMARY KEY `Property`)",
+    L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductName', 'msi_apitest hyperlink')",
+    L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductCode', '{B1E07C5D-3A94-4F2E-8D61-7C0F5E92A4B8}')",
+    L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductVersion', '1.0.0')",
+    L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductLanguage', '1033')",
+    L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('Manufacturer', 'LiberNT')",
+    L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('DefaultUIFont', 'Default')",
+    L"CREATE TABLE `Directory` (`Directory` CHAR(72) NOT NULL, `Directory_Parent` CHAR(72), `DefaultDir` CHAR(255) NOT NULL PRIMARY KEY `Directory`)",
+    L"INSERT INTO `Directory` (`Directory`, `DefaultDir`) VALUES ('TARGETDIR', 'SourceDir')",
+    L"CREATE TABLE `TextStyle` (`TextStyle` CHAR(72) NOT NULL, `FaceName` CHAR(32) NOT NULL, `Size` SHORT NOT NULL, `Color` LONG, `StyleBits` SHORT PRIMARY KEY `TextStyle`)",
+    L"INSERT INTO `TextStyle` (`TextStyle`, `FaceName`, `Size`) VALUES ('Default', 'Segoe UI', 12)",
+    L"CREATE TABLE `Dialog` (`Dialog` CHAR(72) NOT NULL, `HCentering` SHORT NOT NULL, `VCentering` SHORT NOT NULL, `Width` SHORT NOT NULL, `Height` SHORT NOT NULL, `Attributes` LONG, `Title` CHAR(128), `Control_First` CHAR(50) NOT NULL, `Control_Default` CHAR(50), `Control_Cancel` CHAR(50) PRIMARY KEY `Dialog`)",
+    L"INSERT INTO `Dialog` (`Dialog`, `HCentering`, `VCentering`, `Width`, `Height`, `Attributes`, `Title`, `Control_First`, `Control_Default`, `Control_Cancel`) VALUES ('Probe', 50, 50, 360, 100, 3, 'msi_apitest hyperlink', 'Cancel', 'Cancel', 'Cancel')",
+    L"CREATE TABLE `Control` (`Dialog_` CHAR(72) NOT NULL, `Control` CHAR(50) NOT NULL, `Type` CHAR(20) NOT NULL, `X` SHORT NOT NULL, `Y` SHORT NOT NULL, `Width` SHORT NOT NULL, `Height` SHORT NOT NULL, `Attributes` LONG, `Property` CHAR(50), `Text` CHAR(0), `Control_Next` CHAR(50), `Help` CHAR(255) PRIMARY KEY `Dialog_`, `Control`)",
+    L"INSERT INTO `Control` (`Dialog_`, `Control`, `Type`, `X`, `Y`, `Width`, `Height`, `Attributes`, `Text`, `Control_Next`) VALUES ('Probe', 'Link', 'Hyperlink', 12, 8, 260, 20, 3, '<a href=\"msiapitestlink:open\">MMMMMMMMMMMM</a>', 'Cancel')",
+    L"INSERT INTO `Control` (`Dialog_`, `Control`, `Type`, `X`, `Y`, `Width`, `Height`, `Attributes`, `Text`, `Control_Next`) VALUES ('Probe', 'Cancel', 'PushButton', 280, 72, 70, 18, 3, 'Cancel', 'Link')",
+    L"CREATE TABLE `ControlEvent` (`Dialog_` CHAR(72) NOT NULL, `Control_` CHAR(50) NOT NULL, `Event` CHAR(50) NOT NULL, `Argument` CHAR(255) NOT NULL, `Condition` CHAR(255), `Ordering` SHORT PRIMARY KEY `Dialog_`, `Control_`, `Event`, `Argument`, `Condition`)",
+    L"INSERT INTO `ControlEvent` (`Dialog_`, `Control_`, `Event`, `Argument`, `Condition`, `Ordering`) VALUES ('Probe', 'Cancel', 'EndDialog', 'Exit', '1', 1)"
+};
+
+static const struct
+{
+    PCSTR Name;
+    LONG Opened;
+} Actions[] =
+{
+    { "draw", 0 },
+    { "focus", 0 },
+    { "click", 1 },
+    { "enter", 1 }
+};
+
+static HWND Dialog;
+
+static UINT create_package(PCWSTR path)
+{
+    MSIHANDLE db, summary, view;
+    UINT i, r;
+
+    r = MsiOpenDatabaseW(path, (LPCWSTR)MSIDBOPEN_CREATE, &db);
+    if (r != ERROR_SUCCESS)
+        return r;
+    for (i = 0; i < ARRAYSIZE(Queries) && r == ERROR_SUCCESS; i++)
+    {
+        r = MsiDatabaseOpenViewW(db, Queries[i], &view);
+        if (r == ERROR_SUCCESS)
+        {
+            r = MsiViewExecute(view, 0);
+            MsiCloseHandle(view);
+        }
+    }
+    if (r == ERROR_SUCCESS)
+        r = MsiGetSummaryInformationW(db, NULL, 3, &summary);
+    if (r == ERROR_SUCCESS)
+    {
+        r = MsiSummaryInfoSetPropertyW(summary, 7, VT_LPSTR, 0, NULL, L";1033");
+        if (r == ERROR_SUCCESS)
+            r = MsiSummaryInfoSetPropertyW(summary, 9, VT_LPSTR, 0, NULL, L"{E4A85B27-60DC-4C13-9F7B-25D8B3C61F0A}");
+        if (r == ERROR_SUCCESS)
+            r = MsiSummaryInfoSetPropertyW(summary, 14, VT_I4, 500, NULL, NULL);
+        if (r == ERROR_SUCCESS)
+            r = MsiSummaryInfoPersist(summary);
+        MsiCloseHandle(summary);
+    }
+    if (r == ERROR_SUCCESS)
+        r = MsiDatabaseCommit(db);
+    MsiCloseHandle(db);
+    return r;
+}
+
+static BOOL activate_msiexec_controls(void)
+{
+    ACTCTXW activation = { sizeof(activation) };
+    WCHAR path[MAX_PATH];
+    ULONG_PTR cookie;
+    HANDLE context;
+
+    if (!GetSystemDirectoryW(path, ARRAYSIZE(path)) || FAILED(StringCchCatW(path, ARRAYSIZE(path), L"\\msiexec.exe")))
+        return FALSE;
+    activation.dwFlags = ACTCTX_FLAG_RESOURCE_NAME_VALID;
+    activation.lpSource = path;
+    activation.lpResourceName = MAKEINTRESOURCEW(1);
+    context = CreateActCtxW(&activation);
+    return context != INVALID_HANDLE_VALUE && ActivateActCtx(context, &cookie);
+}
+
+static DWORD WINAPI dialog_thread(LPVOID context)
+{
+    MSIHANDLE package;
+    UINT r;
+
+    if (!activate_msiexec_controls())
+        return ERROR_SXS_CANT_GEN_ACTCTX;
+    MsiSetInternalUI(INSTALLUILEVEL_FULL, NULL);
+    r = MsiOpenPackageW(context, &package);
+    if (r == ERROR_SUCCESS)
+    {
+        r = MsiDoActionW(package, L"Probe");
+        MsiCloseHandle(package);
+    }
+    return r;
+}
+
+static VOID CALLBACK window_shown(HWINEVENTHOOK hook, DWORD event, HWND hwnd, LONG object, LONG child, DWORD thread, DWORD time)
+{
+    WCHAR title[64];
+
+    if (object == OBJID_WINDOW && GetWindowTextW(hwnd, title, ARRAYSIZE(title)) && !wcscmp(title, TITLE))
+        Dialog = hwnd;
+}
+
+static void act(PCSTR action, HWND link)
+{
+    const LPARAM point = MAKELPARAM(12, 8);
+
+    RedrawWindow(link, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+    if (!strcmp(action, "focus") || !strcmp(action, "enter"))
+        SendMessageW(link, WM_SETFOCUS, 0, 0);
+    if (!strcmp(action, "enter"))
+        SendMessageW(link, WM_KEYDOWN, VK_RETURN, 0x1c0001);
+    if (!strcmp(action, "click"))
+    {
+        SendMessageW(link, WM_LBUTTONDOWN, MK_LBUTTON, point);
+        SendMessageW(link, WM_LBUTTONUP, 0, point);
+    }
+}
+
+static void run_dialog(PCSTR action, PCSTR path)
+{
+    WCHAR package[MAX_PATH];
+    DWORD result = ERROR_GEN_FAILURE;
+    HWND link, cancel;
+    HWINEVENTHOOK hook;
+    HANDLE thread;
+    MSG msg;
+
+    MultiByteToWideChar(CP_ACP, 0, path, -1, package, ARRAYSIZE(package));
+    hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, window_shown, GetCurrentProcessId(), 0,
+                           WINEVENT_OUTOFCONTEXT);
+    if (!hook)
+        ExitProcess(ERROR_GEN_FAILURE);
+    thread = CreateThread(NULL, 0, dialog_thread, package, 0, NULL);
+    if (!thread)
+        ExitProcess(ERROR_GEN_FAILURE);
+    while (!Dialog && MsgWaitForMultipleObjects(1, &thread, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
+    {
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&msg);
+    }
+    UnhookWinEvent(hook);
+    if (Dialog)
+    {
+        link = FindWindowExW(Dialog, NULL, WC_LINK, NULL);
+        cancel = FindWindowExW(Dialog, NULL, WC_BUTTONW, NULL);
+        if (!link || !cancel)
+            ExitProcess(ERROR_NOT_FOUND);
+        act(action, link);
+        PostMessageW(cancel, BM_CLICK, 0, 0);
+    }
+    WaitForSingleObject(thread, INFINITE);
+    GetExitCodeThread(thread, &result);
+    ExitProcess(result);
+}
+
+static void count_opening(void)
+{
+    HANDLE counter = OpenSemaphoreW(SEMAPHORE_MODIFY_STATE, FALSE, COUNTER);
+
+    ExitProcess(counter && ReleaseSemaphore(counter, 1, NULL) ? 0 : 1);
+}
+
+static BOOL register_scheme(PCWSTR executable)
+{
+    WCHAR command[MAX_PATH + 32];
+
+    return SUCCEEDED(StringCchPrintfW(command, ARRAYSIZE(command), L"\"%ls\" hyperlink opened", executable)) &&
+           RegSetKeyValueW(HKEY_CURRENT_USER, SCHEME_KEY, L"URL Protocol", REG_SZ, L"", sizeof(WCHAR)) == ERROR_SUCCESS &&
+           RegSetKeyValueW(HKEY_CURRENT_USER, SCHEME_KEY L"\\shell\\open\\command", NULL, REG_SZ, command,
+                           (lstrlenW(command) + 1) * sizeof(WCHAR)) == ERROR_SUCCESS;
+}
+
+static void test_action(PCWSTR executable, PCWSTR package, HANDLE counter, PCSTR action, LONG expected)
+{
+    JOBOBJECT_ASSOCIATE_COMPLETION_PORT association;
+    WCHAR command[MAX_PATH * 2 + 40];
+    STARTUPINFOW startup = { sizeof(startup) };
+    PROCESS_INFORMATION process;
+    HANDLE job, port;
+    OVERLAPPED *overlapped;
+    ULONG_PTR key;
+    DWORD message, result = 0;
+    LONG opened = 0;
+    BOOL ret;
+
+    job = CreateJobObjectW(NULL, NULL);
+    port = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);
+    association.CompletionKey = job;
+    association.CompletionPort = port;
+    ret = SetInformationJobObject(job, JobObjectAssociateCompletionPortInformation, &association, sizeof(association));
+    ok(ret, "%s: SetInformationJobObject failed with %lu\n", action, GetLastError());
+    if (!ret)
+        goto done;
+    StringCchPrintfW(command, ARRAYSIZE(command), L"\"%ls\" hyperlink %hs \"%ls\"", executable, action, package);
+    ret = CreateProcessW(NULL, command, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, NULL, &startup, &process);
+    ok(ret, "%s: CreateProcessW failed with %lu\n", action, GetLastError());
+    if (!ret)
+        goto done;
+    ret = AssignProcessToJobObject(job, process.hProcess);
+    ok(ret, "%s: AssignProcessToJobObject failed with %lu\n", action, GetLastError());
+    if (!ret)
+    {
+        TerminateProcess(process.hProcess, ERROR_GEN_FAILURE);
+    }
+    else
+    {
+        ResumeThread(process.hThread);
+        do
+            ret = GetQueuedCompletionStatus(port, &message, &key, &overlapped, INFINITE);
+        while (ret && message != JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO);
+        ok(ret, "%s: GetQueuedCompletionStatus failed with %lu\n", action, GetLastError());
+        GetExitCodeProcess(process.hProcess, &result);
+        ok(result == ERROR_INSTALL_USEREXIT, "%s: the dialog returned %lu\n", action, result);
+        while (WaitForSingleObject(counter, 0) == WAIT_OBJECT_0)
+            opened++;
+        ok(opened == expected, "%s: the address was opened %ld times, expected %ld\n", action, opened, expected);
+    }
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+done:
+    CloseHandle(port);
+    CloseHandle(job);
+}
+
+START_TEST(hyperlink)
+{
+    WCHAR executable[MAX_PATH], temp[MAX_PATH], package[MAX_PATH];
+    HANDLE counter;
+    char **argv;
+    int argc;
+    UINT i, r;
+
+    argc = winetest_get_mainargs(&argv);
+    if (argc >= 3 && !strcmp(argv[2], "opened"))
+        count_opening();
+    if (argc >= 4)
+        run_dialog(argv[2], argv[3]);
+
+    GetModuleFileNameW(NULL, executable, ARRAYSIZE(executable));
+    GetTempPathW(ARRAYSIZE(temp), temp);
+    if (!GetTempFileNameW(temp, L"mhl", 0, package))
+    {
+        skip("Cannot create a temporary file\n");
+        return;
+    }
+    counter = CreateSemaphoreW(NULL, 0, MAXLONG, COUNTER);
+    r = create_package(package);
+    ok(r == ERROR_SUCCESS, "Cannot create the package: %u\n", r);
+    if (counter && r == ERROR_SUCCESS && register_scheme(executable))
+    {
+        for (i = 0; i < ARRAYSIZE(Actions); i++)
+            test_action(executable, package, counter, Actions[i].Name, Actions[i].Opened);
+    }
+    else
+    {
+        skip("Cannot prepare the test\n");
+    }
+    RegDeleteTreeW(HKEY_CURRENT_USER, SCHEME_KEY);
+    if (counter)
+        CloseHandle(counter);
+    DeleteFileW(package);
+}
