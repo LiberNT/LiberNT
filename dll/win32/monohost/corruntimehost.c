@@ -2310,6 +2310,27 @@ HRESULT RuntimeHost_GetInterface(RuntimeHost *This, REFCLSID clsid, REFIID riid,
     return CLASS_E_CLASSNOTAVAILABLE;
 }
 
+#ifdef __LIBERNT__
+static BOOL get_application_assembly(const WCHAR *identity, WCHAR *filename, DWORD filename_size)
+{
+    const WCHAR *end = wcschr(identity, ',');
+    SIZE_T folder_len, name_len = end ? end - identity : lstrlenW(identity);
+    DWORD len = GetModuleFileNameW(NULL, filename, filename_size);
+
+    if (!len || len >= filename_size)
+        return FALSE;
+
+    end = wcsrchr(filename, '\\');
+    folder_len = end ? end + 1 - filename : 0;
+    if (folder_len + name_len + ARRAY_SIZE(L".dll") > filename_size)
+        return FALSE;
+
+    memcpy(filename + folder_len, identity, name_len * sizeof(WCHAR));
+    lstrcpyW(filename + folder_len + name_len, L".dll");
+    return TRUE;
+}
+
+#endif
 static BOOL try_create_registration_free_com(REFIID clsid, WCHAR *classname, UINT classname_size, WCHAR *filename, UINT filename_size)
 {
     ACTCTX_SECTION_KEYED_DATA guid_info = { sizeof(ACTCTX_SECTION_KEYED_DATA) };
@@ -2318,9 +2339,11 @@ static BOOL try_create_registration_free_com(REFIID clsid, WCHAR *classname, UIN
     struct comclassredirect_data *redirect_data;
     struct clrclass_data *class_data;
     void *ptr_name;
+#ifndef __LIBERNT__
     const WCHAR *ptr_path_start, *ptr_path_end;
     WCHAR path[MAX_PATH] = {0};
     WCHAR str_dll[] = {'.','d','l','l',0};
+#endif
     BOOL ret = FALSE;
 
     if (!FindActCtxSectionGuid(FIND_ACTCTX_SECTION_KEY_RETURN_HACTCTX, 0, ACTIVATION_CONTEXT_SECTION_COM_SERVER_REDIRECTION, clsid, &guid_info))
@@ -2331,9 +2354,17 @@ static BOOL try_create_registration_free_com(REFIID clsid, WCHAR *classname, UIN
         goto end;
     }
 
+#ifdef __LIBERNT__
+    bytes_assembly_info = 0;
+#endif
     QueryActCtxW(0, guid_info.hActCtx, &guid_info.ulAssemblyRosterIndex, AssemblyDetailedInformationInActivationContext, NULL, 0, &bytes_assembly_info);
+#ifdef __LIBERNT__
+    assembly_info = bytes_assembly_info ? malloc(bytes_assembly_info) : NULL;
+    if (!assembly_info || !QueryActCtxW(0, guid_info.hActCtx, &guid_info.ulAssemblyRosterIndex,
+#else
     assembly_info = malloc(bytes_assembly_info);
     if (!QueryActCtxW(0, guid_info.hActCtx, &guid_info.ulAssemblyRosterIndex,
+#endif
             AssemblyDetailedInformationInActivationContext, assembly_info, bytes_assembly_info, &bytes_assembly_info))
     {
         ERR("QueryActCtxW failed: %ld!\n", GetLastError());
@@ -2351,6 +2382,9 @@ static BOOL try_create_registration_free_com(REFIID clsid, WCHAR *classname, UIN
     }
     lstrcpyW(classname, ptr_name);
 
+#ifdef __LIBERNT__
+    ret = get_application_assembly(assembly_info->lpAssemblyEncodedAssemblyIdentity, filename, filename_size);
+#else
     ptr_path_start = assembly_info->lpAssemblyEncodedAssemblyIdentity;
     ptr_path_end = wcschr(ptr_path_start, ',');
     memcpy(path, ptr_path_start, (char*)ptr_path_end - (char*)ptr_path_start);
@@ -2368,6 +2402,7 @@ static BOOL try_create_registration_free_com(REFIID clsid, WCHAR *classname, UIN
     lstrcatW(filename, str_dll);
 
     ret = TRUE;
+#endif
 
 end:
     free(assembly_info);
@@ -2385,16 +2420,17 @@ HRESULT check_monodata_assembly(REFCLSID clsid)
 {
     WCHAR path[CHARS_IN_GUID + 22], classname[350], filename[MAX_PATH];
     HKEY key;
+    LONG res;
 
     lstrcpyW(path, L"CLSID\\");
     StringFromGUID2(clsid, path + lstrlenW(path), CHARS_IN_GUID);
     lstrcatW(path, L"\\InprocServer32");
 
-    if (RegOpenKeyExW(HKEY_CLASSES_ROOT, path, 0, KEY_READ, &key) != ERROR_FILE_NOT_FOUND)
-    {
+    res = RegOpenKeyExW(HKEY_CLASSES_ROOT, path, 0, KEY_READ, &key);
+    if (res == ERROR_SUCCESS)
         RegCloseKey(key);
+    if (res != ERROR_FILE_NOT_FOUND)
         return S_OK;
-    }
 
     if (try_create_registration_free_com(clsid, classname, ARRAY_SIZE(classname), filename, ARRAY_SIZE(filename)) &&
         GetFileAttributesW(filename) == INVALID_FILE_ATTRIBUTES)
@@ -2415,7 +2451,11 @@ HRESULT create_monodata(REFCLSID clsid, LPVOID *ppObj)
     ICLRRuntimeInfo *info = NULL;
     RuntimeHost *host;
     HRESULT hr;
+#ifdef __LIBERNT__
+    HKEY key = NULL, subkey;
+#else
     HKEY key, subkey;
+#endif
     LONG res;
     int offset = 0;
     HANDLE file = INVALID_HANDLE_VALUE;
@@ -2432,6 +2472,10 @@ HRESULT create_monodata(REFCLSID clsid, LPVOID *ppObj)
     TRACE("Registry key: %s\n", debugstr_w(path));
 
     res = RegOpenKeyExW(HKEY_CLASSES_ROOT, path, 0, KEY_READ, &key);
+#ifdef __LIBERNT__
+    if (res != ERROR_SUCCESS && res != ERROR_FILE_NOT_FOUND)
+        return CLASS_E_CLASSNOTAVAILABLE;
+#endif
     if (res != ERROR_FILE_NOT_FOUND)
     {
         res = RegOpenKeyExW( key, L"Server", 0, KEY_READ, &subkey );
@@ -2499,9 +2543,17 @@ HRESULT create_monodata(REFCLSID clsid, LPVOID *ppObj)
             if(wcsncmp(codebase, wszFileSlash, lstrlenW(wszFileSlash)) == 0)
                 offset = lstrlenW(wszFileSlash);
 
+#ifdef __LIBERNT__
+            if (lstrlenW(codebase + offset) < ARRAY_SIZE(filename))
+            {
+                lstrcpyW(filename, codebase + offset);
+                file = CreateFileW(filename, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, 0);
+            }
+#else
             lstrcpyW(filename, codebase + offset);
 
             file = CreateFileW(filename, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, 0);
+#endif
         }
 
         if (file != INVALID_HANDLE_VALUE)
@@ -2549,6 +2601,14 @@ HRESULT create_monodata(REFCLSID clsid, LPVOID *ppObj)
                  * Use the Assembly Key to retrieve the filename.
                  *    Assembly : REG_SZ : AssemblyName, Version=X.X.X.X, Culture=neutral, PublicKeyToken=null
                  */
+#ifdef __LIBERNT__
+                WARN("Attempt to load from the application directory.\n");
+                if (!get_application_assembly(assemblyname, filename, ARRAY_SIZE(filename)))
+                {
+                    RegCloseKey(key);
+                    return CLASS_E_CLASSNOTAVAILABLE;
+                }
+#else
                 WCHAR *ns;
 
                 WARN("Attempt to load from the application directory.\n");
@@ -2561,6 +2621,7 @@ HRESULT create_monodata(REFCLSID clsid, LPVOID *ppObj)
                 lstrcatW(filename, assemblyname);
                 *(ns) = '.';
                 lstrcatW(filename, L".dll");
+#endif
             }
         }
     }
@@ -2629,9 +2690,16 @@ HRESULT create_monodata(REFCLSID clsid, LPVOID *ppObj)
 
             classA = WtoA(classname);
             ns = strrchr(classA, '.');
+#ifdef __LIBERNT__
+            if (ns)
+                *ns = '\0';
+
+            klass = mono_class_from_name(image, ns ? classA : "", ns ? ns+1 : classA);
+#else
             *ns = '\0';
 
             klass = mono_class_from_name(image, classA, ns+1);
+#endif
             free(classA);
             if (!klass)
             {
@@ -2668,7 +2736,12 @@ cleanup:
     if(info)
         ICLRRuntimeInfo_Release(info);
 
+#ifdef __LIBERNT__
+    if (key)
+        RegCloseKey(key);
+#else
     RegCloseKey(key);
+#endif
 
     return hr;
 }
