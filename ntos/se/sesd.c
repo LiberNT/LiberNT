@@ -491,9 +491,24 @@ SepTokenCanOwn(
     return FALSE;
 }
 
+/* What is created for a client that may only be identified belongs to the process */
+static
+PTOKEN
+SepTokenOfNewOwner(
+    _In_ PSECURITY_SUBJECT_CONTEXT Subject)
+{
+    /* TODO: SE_SERVER_SECURITY in a given descriptor asks for the process as well */
+    if (Subject->ClientToken != NULL && Subject->ImpersonationLevel == SecurityIdentification)
+        return (PTOKEN)Subject->PrimaryToken;
+
+    return (PTOKEN)SeQuerySubjectContextToken(Subject);
+}
+
+/* Whether a caller outside the kernel may name this owner, Token being the one that would own by itself */
 static
 NTSTATUS
 SepCheckNewOwner(
+    _In_ PSECURITY_SUBJECT_CONTEXT Subject,
     _In_opt_ PTOKEN Token,
     _In_ PSID Owner,
     _In_ ULONG AutoInheritFlags)
@@ -502,16 +517,18 @@ SepCheckNewOwner(
 
     if (AutoInheritFlags & (SEF_AVOID_PRIVILEGE_CHECK | SEF_AVOID_OWNER_CHECK)) return STATUS_SUCCESS;
     if (Token == NULL) return STATUS_INVALID_OWNER;
+    if (Token == Subject->ClientToken && !SepCanActForClient(Subject)) return STATUS_INVALID_OWNER;
     if (SepTokenCanOwn(Token, Owner)) return STATUS_SUCCESS;
 
     Restore.Luid = SeRestorePrivilege;
     Restore.Attributes = 0;
 
-    if (SepPrivilegeCheck(Token,
+    if (SepCanActForClient(Subject) &&
+        SepPrivilegeCheck((PTOKEN)SeQuerySubjectContextToken(Subject),
                           &Restore,
                           1,
                           PRIVILEGE_SET_ALL_NECESSARY,
-                          ExGetPreviousMode()))
+                          UserMode))
     {
         return STATUS_SUCCESS;
     }
@@ -815,6 +832,7 @@ SeAssignSecurityEx(
     BOOLEAN SaclDefaulted = FALSE;
     ULONG Control = 0;
     PTOKEN Token;
+    PTOKEN Owning;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -828,6 +846,7 @@ SeAssignSecurityEx(
     SeLockSubjectContext(SubjectContext);
 
     Token = (PTOKEN)SeQuerySubjectContextToken(SubjectContext);
+    Owning = SepTokenOfNewOwner(SubjectContext);
 
     /* Whoever was named, else whoever holds the container, else the caller */
     Settled.Owner = Asked.Owner;
@@ -837,7 +856,9 @@ SeAssignSecurityEx(
 
     if (Settled.Owner != NULL)
     {
-        Status = SepCheckNewOwner(Token, Settled.Owner, AutoInheritFlags);
+        Status = STATUS_SUCCESS;
+        if (ExGetPreviousMode() != KernelMode)
+            Status = SepCheckNewOwner(SubjectContext, Owning, Settled.Owner, AutoInheritFlags);
         if (!NT_SUCCESS(Status))
         {
             SeUnlockSubjectContext(SubjectContext);
@@ -846,13 +867,13 @@ SeAssignSecurityEx(
     }
     else
     {
-        if (Token == NULL)
+        if (Owning == NULL)
         {
             SeUnlockSubjectContext(SubjectContext);
             return STATUS_INVALID_OWNER;
         }
 
-        Settled.Owner = Token->UserAndGroups[Token->DefaultOwnerIndex].Sid;
+        Settled.Owner = Owning->UserAndGroups[Owning->DefaultOwnerIndex].Sid;
         Control |= SE_OWNER_DEFAULTED;
     }
 
@@ -861,9 +882,9 @@ SeAssignSecurityEx(
     if (Settled.Group == NULL && (AutoInheritFlags & SEF_DEFAULT_GROUP_FROM_PARENT))
         Settled.Group = Above.Group;
 
-    if (Settled.Group == NULL && Token != NULL)
+    if (Settled.Group == NULL && Owning != NULL)
     {
-        Settled.Group = Token->PrimaryGroup;
+        Settled.Group = Owning->PrimaryGroup;
         Control |= SE_GROUP_DEFAULTED;
     }
 
@@ -1237,7 +1258,8 @@ SeSetSecurityDescriptorInfoEx(
 
         SeCaptureSubjectContext(&Subject);
         SeLockSubjectContext(&Subject);
-        Status = SepCheckNewOwner((PTOKEN)SeQuerySubjectContextToken(&Subject),
+        Status = SepCheckNewOwner(&Subject,
+                                  (PTOKEN)SeQuerySubjectContextToken(&Subject),
                                   Next.Owner,
                                   AutoInheritFlags);
         SeUnlockSubjectContext(&Subject);

@@ -82,6 +82,7 @@ list(APPEND SOURCE
     DbgCommandString.c
     DpcBehaviorRegistry.c
     DebugRegisters.c
+    ImpersonationPrivilege.c
     JobAffinity.c
     KernelDebuggerSwitch.c
     ExFatRename.c
