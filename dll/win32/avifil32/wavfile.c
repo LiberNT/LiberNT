@@ -1074,7 +1074,9 @@ static HRESULT AVIFILE_LoadFile(IAVIFileImpl *This)
 			     &ckRIFF, MMIO_FINDCHUNK) != S_OK)
     return AVIERR_FILEREAD;
 
+#ifndef __LIBERNT__
   memset(&This->sInfo, 0, sizeof(This->sInfo));
+#endif
   This->sInfo.fccType      = streamtypeAUDIO;
   This->sInfo.dwRate       = This->lpFormat->nAvgBytesPerSec;
   This->sInfo.dwSampleSize =

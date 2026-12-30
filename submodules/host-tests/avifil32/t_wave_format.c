@@ -252,6 +252,22 @@ static VOID CheckName(INT Length)
     free(Loaded.szFileName);
 }
 
+/* The file is the one that was put together last, and reading it leaves the name alone */
+static VOID CheckOpenedName(const char *Kind, DWORD SampleSize)
+{
+    static const WCHAR Name[] = { 'a', '.', 'w', 'a', 'v', 0 };
+    IAVIFileImpl Opened;
+    HRESULT Result;
+
+    memset(&Opened, 0, sizeof(Opened));
+    Position = 0;
+    Result = IPersistFile_fnLoad(&Opened.IPersistFile_iface, Name, OF_READ);
+    CheckLoaded(Kind, Result, &Opened, SampleSize);
+    HOST_CHECK_MSG(!memcmp(Opened.sInfo.szName, Name, sizeof(Name)), "%s: the name is lost", Kind);
+    HOST_CHECK_MSG(Opened.sInfo.fccType == streamtypeAUDIO, "%s: type %#x", Kind, (unsigned)Opened.sInfo.fccType);
+    free(Opened.szFileName);
+}
+
 int main(void)
 {
     IAVIFileImpl Loaded;
@@ -261,6 +277,7 @@ int main(void)
 
     Result = LoadWave(&Loaded, WAVE_FORMAT_PCM, 4, 0, sizeof(PCMWAVEFORMAT));
     CheckLoaded("PCM wave", Result, &Loaded, 4);
+    CheckOpenedName("opened PCM wave", 4);
     Result = LoadWave(&Loaded, WAVE_FORMAT_MULAW, 2, 0, sizeof(WAVEFORMATEX));
     CheckLoaded("u-law wave", Result, &Loaded, 2);
     Result = LoadWave(&Loaded, WAVE_FORMAT_ADPCM, 2, 14, sizeof(WAVEFORMATEX) + 14);
@@ -279,6 +296,7 @@ int main(void)
 
     Result = LoadSun(&Loaded, AU_ENCODING_PCM_16, 2);
     CheckLoaded("stereo au file", Result, &Loaded, 4);
+    CheckOpenedName("opened au file", 4);
     Result = LoadSun(&Loaded, AU_ENCODING_PCM_8, 0x10000);
     CheckLoaded("au file with 65536 channels", Result, &Loaded, 1);
 
