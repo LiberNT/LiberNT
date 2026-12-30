@@ -399,6 +399,7 @@ E1000IndicateReceive(
     ULONG PacketLength;
     ULONG PacketsReceived = 0;
     ULONG WorkDone = 0;
+    ULONG Pass;
     NDIS_TCP_IP_CHECKSUM_NET_BUFFER_LIST_INFO ChecksumInfo;
     volatile E1000_ADV_RECEIVE_DESCRIPTOR *AdvDesc;
     ULONG StatusError;
@@ -421,6 +422,21 @@ E1000IndicateReceive(
 
     NdisAcquireSpinLock(&RxQueue->Lock);
 
+    /* Two interrupt DPCs can run at once, and the frames of a ring reach the protocol drivers in order only from one */
+    if (RxQueue->Indicating)
+    {
+        RxQueue->IndicateAgain = TRUE;
+        NdisReleaseSpinLock(&RxQueue->Lock);
+        return 0;
+    }
+    RxQueue->Indicating = TRUE;
+
+NextPass:
+    RxQueue->IndicateAgain = FALSE;
+    NblChain = NULL;
+    LastNbl = NULL;
+    PacketsReceived = 0;
+    Pass = 0;
     Head = RxQueue->Head;
 
     /*
@@ -431,7 +447,7 @@ E1000IndicateReceive(
     KeMemoryBarrier();
 
     /* Process received descriptors up to budget limit */
-    while (WorkDone < Budget)
+    while (Pass < Budget)
     {
         RxDesc = &RxQueue->Descriptors[Head];
 
@@ -473,6 +489,7 @@ E1000IndicateReceive(
         RxBuffer = &RxQueue->Buffers[Head];
 
         /* Count this as work done regardless of success/failure */
+        Pass++;
         WorkDone++;
 
         /* Check for errors */
@@ -615,6 +632,13 @@ NextDescriptor:
 
     /* Update adapter statistics */
     InterlockedExchangeAdd64((LONG64*)&Adapter->Statistics.RxPackets, PacketsReceived);
+
+    NdisAcquireSpinLock(&RxQueue->Lock);
+    ASSERT(RxQueue->Indicating);
+    if (RxQueue->IndicateAgain && E1000IsAdapterStarted(Adapter) && !E1000IsAdapterPaused(Adapter))
+        goto NextPass;
+    RxQueue->Indicating = FALSE;
+    NdisReleaseSpinLock(&RxQueue->Lock);
 
     return WorkDone;
 }

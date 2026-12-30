@@ -286,6 +286,9 @@ typedef struct DECLSPEC_ALIGN(E1000_CACHE_LINE_SIZE) _E1000_RX_QUEUE
     /* Batched RDT update tracking */
     ULONG                   CleanedCount;   /* Buffers cleaned since last RDT update */
 
+    BOOLEAN                 Indicating;
+    BOOLEAN                 IndicateAgain;
+
 } E1000_RX_QUEUE, *PE1000_RX_QUEUE;
 
 /* ============================================================================
