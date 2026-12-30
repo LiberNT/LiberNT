@@ -154,6 +154,7 @@ list(APPEND SOURCE
     ImeWindowZOrder.c
     HookChainNested.c
     HookChainRemoval.c
+    HookThreadEnds.c
     HookEntry.c
     InitializeLpkHooks.c
     KeyboardAttachedThread.c

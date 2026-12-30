@@ -156,6 +156,7 @@ extern void func_ImeWindow(void);
 extern void func_ImeWindowZOrder(void);
 extern void func_HookChainNested(void);
 extern void func_HookChainRemoval(void);
+extern void func_HookThreadEnds(void);
 extern void func_HookEntry(void);
 extern void func_InitializeLpkHooks(void);
 extern void func_KeyboardAttachedThread(void);
@@ -479,6 +480,7 @@ const struct test winetest_testlist[] =
     { "ImeWindowZOrder", func_ImeWindowZOrder },
     { "HookChainNested", func_HookChainNested },
     { "HookChainRemoval", func_HookChainRemoval },
+    { "HookThreadEnds", func_HookThreadEnds },
     { "HookEntry", func_HookEntry },
     { "InitializeLpkHooks", func_InitializeLpkHooks },
     { "KeyboardAttachedThread", func_KeyboardAttachedThread },
