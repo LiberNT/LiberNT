@@ -2925,6 +2925,20 @@ KiArm64HandleSynchronousException(
                     {
                         USHORT ReturnLength;
 
+                        /* With the debugger off, a prompt is a breakpoint of the process */
+                        if (Mode == UserMode && !KdDebuggerEnabled)
+                        {
+                            EXCEPTION_RECORD ExceptionRecord;
+
+                            RtlZeroMemory(&ExceptionRecord, sizeof(ExceptionRecord));
+                            ExceptionRecord.ExceptionCode = STATUS_BREAKPOINT;
+                            ExceptionRecord.ExceptionAddress = (PVOID)(ULONG_PTR)Context->State.Elr;
+                            ExceptionRecord.NumberParameters = 1;
+                            ExceptionRecord.ExceptionInformation[0] = BREAKPOINT_PROMPT;
+                            KiDispatchException(&ExceptionRecord, Context->ExceptionFramePointer, TrapFrame, Mode, TRUE);
+                            goto HandledExit;
+                        }
+
                         if (!KdpPromptBuffersAccessible((PCHAR)Context->State.Registers.X[1],
                                                         (USHORT)Context->State.Registers.X[2],
                                                         (PCHAR)Context->State.Registers.X[3],
