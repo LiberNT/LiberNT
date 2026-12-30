@@ -1373,13 +1373,30 @@ IntCompositionContentTaken(VOID)
     IntCompositionDropOldChrome();
 }
 
+/* The number comes from dwm, so from user mode: only a request that win32k sent and that is still open counts. */
+static BOOLEAN
+IntCompositionScreenReadIsOpen(_In_ ULONG Request, _In_ LONG Served)
+{
+    return Request != 0 && (LONG)(Request - (ULONG)Served) > 0 &&
+           (LONG)((ULONG)ReadAcquire(&g_ScreenReadRequest) - Request) >= 0;
+}
+
 /* dwm answered the readers up to this request; it reports a request more than once, and also when it has no copy. */
 static VOID
 IntCompositionScreenReadAnswered(_In_ ULONG Request)
 {
-    if (Request == 0 || g_ScreenReadEvent == NULL)
+    LONG Served, Seen;
+
+    if (g_ScreenReadEvent == NULL)
         return;
-    InterlockedExchange(&g_ScreenReadServed, (LONG)Request);
+    for (Served = ReadAcquire(&g_ScreenReadServed);; Served = Seen)
+    {
+        if (!IntCompositionScreenReadIsOpen(Request, Served))
+            return;
+        Seen = InterlockedCompareExchange(&g_ScreenReadServed, (LONG)Request, Served);
+        if (Seen == Served)
+            break;
+    }
     KeSetEvent(g_ScreenReadEvent, IO_NO_INCREMENT, FALSE);
 }
 
@@ -1387,7 +1404,8 @@ IntCompositionScreenReadAnswered(_In_ ULONG Request)
 VOID
 IntCompositionScreenReadServed(_In_ ULONG Request)
 {
-    if (Request == 0 || g_ScreenReadEvent == NULL)
+    if (g_ScreenReadEvent == NULL ||
+        !IntCompositionScreenReadIsOpen(Request, ReadAcquire(&g_ScreenReadServed)))
         return;
     DwmScreenCopyStored(&g_ScreenCopy);
     IntCompositionScreenReadAnswered(Request);
@@ -1396,7 +1414,21 @@ IntCompositionScreenReadServed(_In_ ULONG Request)
 static BOOLEAN
 IntCompositionScreenCopyKept(VOID)
 {
-    return (LONG)(ReadAcquire(&g_ScreenReadServed) - ReadAcquire(&g_ScreenReadDiscarded)) > 0;
+    ULONG Discarded = (ULONG)ReadAcquire(&g_ScreenReadDiscarded);
+
+    return (LONG)((ULONG)ReadAcquire(&g_ScreenReadServed) - Discarded) > 0;
+}
+
+/* Zero stands for no request. */
+static LONG
+IntCompositionRequestScreenRead(VOID)
+{
+    LONG Request;
+
+    do
+        Request = InterlockedIncrement(&g_ScreenReadRequest);
+    while (Request == 0);
+    return Request;
 }
 
 static BOOLEAN
@@ -1435,7 +1467,7 @@ IntCompositionPrepareScreenReadUnlocked(_In_ ULONGLONG MaxWait)
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     Event = g_ScreenReadEvent;
     ASSERT(Event != NULL);
-    Target = InterlockedIncrement(&g_ScreenReadRequest);
+    Target = IntCompositionRequestScreenRead();
     IntCompositionDwmWake();
     if (MaxWait != 0)
         End = KeQueryInterruptTime() + MaxWait;
@@ -1445,11 +1477,11 @@ IntCompositionPrepareScreenReadUnlocked(_In_ ULONGLONG MaxWait)
         KeClearEvent(Event);
         if (!g_DwmAttached || !g_DwmScreenMirror)
             return;
-        if ((LONG)(g_ScreenReadServed - Target) >= 0)
+        if ((LONG)((ULONG)g_ScreenReadServed - (ULONG)Target) >= 0)
         {
             if (IntCompositionScreenCopyKept())
                 return;
-            Target = InterlockedIncrement(&g_ScreenReadRequest);
+            Target = IntCompositionRequestScreenRead();
             IntCompositionDwmWake();
         }
         /* The timeout only recovers a wakeup another reader's clear consumed. */
@@ -4824,7 +4856,6 @@ IntCompositionOnDisplayChangeEnd(_In_ BOOL Changed)
         }
     }
     InterlockedExchange(&g_ScreenReadDiscarded, g_ScreenReadRequest);
-    ASSERT(!IntCompositionScreenCopyKept());
     Change = InterlockedExchange(&g_DisplayChange, CompositionDisplayStable);
     ASSERT(Change == CompositionDisplayRestoring);
     IntCompositionMarkDamage(TRUE);
@@ -6280,6 +6311,9 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
     IntCompositionUpdateCursorSuppression(Input.PointerComposed != 0);
     g_DwmScreenMirror = Input.ScreenMirror != 0;
     IntCompositionScreenReadAnswered(Input.ScreenReadServed);
+    /* Keeps the last discarded request close to the served one, so that their distance never overflows */
+    if (IntCompositionScreenCopyKept())
+        InterlockedExchange(&g_ScreenReadDiscarded, (LONG)((ULONG)g_ScreenReadServed - 1));
     if (g_ScreenReadRequest != g_ScreenReadServed)
         Frame.ScreenReadRequest = (ULONG)g_ScreenReadRequest;
     {
@@ -7248,10 +7282,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         IntCompositionScreenCopyIsCurrent())
     {
         ASSERT(UserIsEnteredExclusive());
-        ASSERT(g_ScreenReadEvent != NULL);
-        ASSERT((LONG)(Frame.ScreenReadRequest - (ULONG)g_ScreenReadServed) > 0);
-        InterlockedExchange(&g_ScreenReadServed, (LONG)Frame.ScreenReadRequest);
-        KeSetEvent(g_ScreenReadEvent, IO_NO_INCREMENT, FALSE);
+        IntCompositionScreenReadAnswered(Frame.ScreenReadRequest);
         Frame.ScreenReadRequest = 0;
     }
     if (!IsListEmpty(&g_ChromeReads))

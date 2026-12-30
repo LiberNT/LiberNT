@@ -154,11 +154,71 @@ static VOID ReportedWithoutCopy(VOID)
     Read("after its copy", FALSE);
 }
 
+/* dwm is a user program: win32k takes no answer to a request that it did not send, or that is answered already */
+static VOID ReportedWrongNumber(VOID)
+{
+    static const ULONG Offsets[] = {1, 100, 0x7FFFFFFF, 0x80000000, 0x80000001, 0xFFFFFF00, 0xFFFFFFFF, 0};
+    ULONG Index, Direct;
+    LONG Last;
+
+    for (Direct = 0; Direct < 2; Direct++)
+    {
+        for (Index = 0; Index < ARRAYSIZE(Offsets); Index++)
+        {
+            Start();
+            Last = g_ScreenReadServed;
+            HOST_CHECK(Last == g_ScreenReadRequest);
+            if (Direct)
+                IntCompositionScreenReadServed(Last + Offsets[Index]);
+            else
+                Pull(Last + Offsets[Index]);
+            HOST_CHECK_MSG(g_ScreenReadServed == Last, "report %#x: win32k took it", Offsets[Index]);
+            Change();
+            if (Direct)
+                IntCompositionScreenReadServed(Last + Offsets[Index]);
+            else
+                Pull(Last + Offsets[Index]);
+            HOST_CHECK_MSG(g_ScreenReadServed == Last, "report %#x after a change: win32k took it", Offsets[Index]);
+            Read("after a wrong number", TRUE);
+        }
+    }
+}
+
+static VOID NumbersWrap(VOID)
+{
+    static const ULONG Numbers[] = {0x7FFFFFFD, 0xFFFFFFFD};
+    ULONG Index, Count;
+
+    for (Index = 0; Index < ARRAYSIZE(Numbers); Index++)
+    {
+        g_ScreenReadRequest = g_ScreenReadServed = g_ScreenReadDiscarded = Numbers[Index];
+        Served = 0;
+        for (Count = 0; Count < 3; Count++)
+        {
+            Start();
+            Change();
+            Pull(Served);
+            Read("near the wrap", TRUE);
+        }
+    }
+
+    Start();
+    for (Count = 0; Count < 5; Count++)
+    {
+        g_ScreenReadRequest += 0x3FFFFFFF;
+        g_ScreenReadServed = g_ScreenReadRequest;
+        Pull(0);
+        Read("long after the last change", FALSE);
+    }
+}
+
 int main(void)
 {
     ReportedAgain();
     ReportedInHold();
     ChangedWhileWaiting();
     ReportedWithoutCopy();
+    ReportedWrongNumber();
+    NumbersWrap();
     return HOST_CHECK_DONE();
 }
