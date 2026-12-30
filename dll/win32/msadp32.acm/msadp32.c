@@ -674,6 +674,20 @@ static	void	ADPCM_Reset(PACMDRVSTREAMINSTANCE adsi, AcmAdpcmData* aad)
 {
 }
 
+#ifdef __LIBERNT__
+static BOOL ADPCM_HasValidBlocks(const ADPCMWAVEFORMAT *awfx)
+{
+    WORD header = 7 * awfx->wfx.nChannels;
+
+    if (awfx->wfx.cbSize < 32 || awfx->wfx.nBlockAlign < header)
+        return FALSE;
+    if (awfx->wSamplesPerBlock != (WORD)((awfx->wfx.nBlockAlign - header) * 2 / awfx->wfx.nChannels + 2))
+        return FALSE;
+    return awfx->wNumCoef == ARRAY_SIZE(MSADPCM_CoeffSet) &&
+           !memcmp(awfx->aCoef, MSADPCM_CoeffSet, sizeof(MSADPCM_CoeffSet));
+}
+
+#endif
 /***********************************************************************
  *           ADPCM_StreamOpen
  *
@@ -705,6 +719,10 @@ static	LRESULT	ADPCM_StreamOpen(PACMDRVSTREAMINSTANCE adsi)
 	if (adsi->pwfxSrc->nSamplesPerSec != adsi->pwfxDst->nSamplesPerSec ||
 	    adsi->pwfxSrc->nChannels != adsi->pwfxDst->nChannels)
 	    goto theEnd;
+#ifdef __LIBERNT__
+	if (!ADPCM_HasValidBlocks((const ADPCMWAVEFORMAT*)adsi->pwfxSrc))
+	    goto theEnd;
+#endif
 
 #if 0
         {

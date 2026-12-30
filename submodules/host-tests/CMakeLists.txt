@@ -188,6 +188,7 @@ option(HOST_TEST_USERENV "Build native user environment library tests" ON)
 option(HOST_TEST_MSXML3 "Build native XML parser tests" ON)
 option(HOST_TEST_WBEMPROX "Build native WMI object tests" ON)
 option(HOST_TEST_ODBC32 "Build native ODBC driver manager tests" ON)
+option(HOST_TEST_MSADP32 "Build native MS ADPCM codec tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_EVENTLOG)
     add_subdirectory(eventlog)
@@ -833,4 +834,8 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_ODBC32)
     add_subdirectory(odbc32)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_MSADP32)
+    add_subdirectory(msadp32)
 endif()

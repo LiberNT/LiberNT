@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     DriverLoad.c
     ImaAdpcm.c
+    MsAdpcm.c
     testlist.c)
 
 add_executable(msacm32_apitest ${SOURCE})
