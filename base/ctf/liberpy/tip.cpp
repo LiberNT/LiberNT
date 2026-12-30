@@ -1824,17 +1824,30 @@ HRESULT CLiberPyTextService::ExecuteEditSession(
         {
             hr = pInsert->InsertTextAtSelection(ec, TF_IAS_QUERYONLY, NULL, 0, &pInsertRange);
             pInsert->Release();
+            if (FAILED(hr) && pInsertRange)
+            {
+                pInsertRange->Release();
+                pInsertRange = NULL;
+            }
         }
-        else
+
+        if (FAILED(hr) || !pInsertRange)
         {
             TF_SELECTION sel;
             ULONG cFetched = 0;
             ZeroMemory(&sel, sizeof(sel));
             hr = pContext->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &sel, &cFetched);
-            if (SUCCEEDED(hr) && cFetched > 0)
+            if (SUCCEEDED(hr) && cFetched > 0 && sel.range)
+            {
                 pInsertRange = sel.range;
-            else if (SUCCEEDED(hr))
-                hr = E_FAIL;
+            }
+            else
+            {
+                if (sel.range)
+                    sel.range->Release();
+                if (SUCCEEDED(hr))
+                    hr = TF_E_NOSELECTION;
+            }
         }
 
         if (SUCCEEDED(hr) && pInsertRange)
