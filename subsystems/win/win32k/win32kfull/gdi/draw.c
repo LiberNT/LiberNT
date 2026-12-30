@@ -1337,6 +1337,7 @@ NtGdiPatBlt(
 
     if (!W32kIsPatBltRop(Rop3))
         return FALSE;
+    W32kMergeFramesUnderRect(Handle, Left, Top, Width, Height);
     Dc = W32kLockDc(Handle);
     if (Dc == NULL)
         return FALSE;
@@ -1386,6 +1387,7 @@ NtGdiPolyPatBlt(
         _SEH2_YIELD(return FALSE);
     }
     _SEH2_END;
+    W32kMergeFramesUnder(Handle, NULL);
     Dc = W32kLockDc(Handle);
     if (Dc == NULL)
     {

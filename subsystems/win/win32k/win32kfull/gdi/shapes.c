@@ -578,6 +578,7 @@ W32kPaintShape(
     PW32K_DC Dc;
     BOOL Result;
 
+    W32kMergeFramesUnder(Handle, NULL);
     Dc = W32kLockDc(Handle);
     if (Dc == NULL)
         return FALSE;
@@ -1129,6 +1130,7 @@ W32kPaintRegionRects(
     BOOLEAN Rotated;
     BOOL Result = TRUE;
 
+    W32kMergeFramesUnder(Handle, NULL);
     Dc = W32kLockDc(Handle);
     if (Dc == NULL)
         return FALSE;
@@ -1445,6 +1447,7 @@ NtGdiExtFloodFill(
 
     if (Type != FLOODFILLBORDER && Type != FLOODFILLSURFACE)
         return FALSE;
+    W32kMergeFramesUnder(Handle, NULL);
     Dc = W32kLockDc(Handle);
     if (Dc == NULL)
         return FALSE;

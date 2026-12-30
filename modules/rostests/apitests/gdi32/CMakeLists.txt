@@ -93,6 +93,7 @@ list(APPEND SOURCE
     LPtoDP.c
     MarlettGlyphs.c
     MaskBlt.c
+    MirroredMapping.c
     NtGdiAddFontResource.c
     OffsetClipRgn.c
     OffsetRgn.c

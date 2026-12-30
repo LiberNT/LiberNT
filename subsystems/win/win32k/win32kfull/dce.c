@@ -982,26 +982,47 @@ NtUserReleaseDC(
     return Result;
 }
 
+/* The window of a DC; Whole: the DC covers the window with its frame */
+PW32K_WINDOW
+W32kWindowOfDc(
+    _In_ HDC Handle,
+    _Out_ PBOOLEAN Whole)
+{
+    PW32K_WINDOW Window = NULL;
+    PW32K_DCE Dce;
+    PW32K_DC Dc;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLocked());
+
+    *Whole = FALSE;
+    Dc = W32kReferenceDc(Handle);
+    if (Dc == NULL)
+        return NULL;
+    Dce = Dc->Dce;
+    if (Dce != NULL && W32kIsDceActive(Dce))
+    {
+        Window = Dce->Window;
+        *Whole = (Dce->Flags & DCX_WINDOW) != 0;
+    }
+    W32kDereferenceGdiObject(Dc);
+    return Window;
+}
+
 HWND
 NTAPI
 NtUserWindowFromDC(
     _In_ HDC Handle)
 {
-    PW32K_DCE Dce;
-    PW32K_DC Dc;
-    HWND Result = NULL;
+    PW32K_WINDOW Window;
+    HWND Result;
+    BOOLEAN Whole;
 
     PAGED_CODE();
 
     W32kEnterUserShared();
-    Dc = W32kReferenceDc(Handle);
-    if (Dc != NULL)
-    {
-        Dce = Dc->Dce;
-        if (Dce != NULL && W32kIsDceActive(Dce))
-            Result = W32kWindowHandle(Dce->Window);
-        W32kDereferenceGdiObject(Dc);
-    }
+    Window = W32kWindowOfDc(Handle, &Whole);
+    Result = Window != NULL ? W32kWindowHandle(Window) : NULL;
     W32kLeaveUser();
     return Result;
 }

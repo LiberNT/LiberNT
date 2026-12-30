@@ -2210,7 +2210,7 @@ W32kDrawMenuItem(
     }
 
     OldClip = NtGdiCreateRectRgn(0, 0, 0, 0);
-    if (OldClip != NULL && NtGdiGetRandomRgn(Dc, OldClip, 1) <= 0)
+    if (OldClip != NULL && NtGdiGetRandomRgn(Dc, OldClip, W32K_RANDOM_RGN_MIRROR_RTL | 1) <= 0)
     {
         NtGdiDeleteObjectApp(OldClip);
         OldClip = NULL;

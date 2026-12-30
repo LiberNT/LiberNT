@@ -293,6 +293,8 @@ W32kFreeDxSurface(
 
     if (Redirection->Dx.Window != 0 && Redirection->Dx.Window == State->Flip.Window)
         W32kFlipEvent(State);
+    if (Redirection->Dx.DirectPresents != 0)
+        W32kSetDirectPresents(Redirection, 0);
     Redirection->Dx.Publication = NULL;
     for (Entry = State->Publications.Flink; Entry != &State->Publications; Entry = Next)
     {
@@ -342,6 +344,91 @@ W32kHasDxContent(
     return Redirection->Dx.GlobalShare != 0 && Redirection->Dx.PublishedUpdateId != 0;
 }
 
+BOOLEAN
+W32kIsFrameMerged(
+    _In_ const W32K_DX_SURFACE *Dx)
+{
+    ASSERT(Dx->MergedUpdateId <= Dx->PublishedUpdateId);
+    return Dx->PublishedUpdateId != 0 && Dx->MergedUpdateId == Dx->PublishedUpdateId;
+}
+
+/* The property tells the producer to ask for its next present; NULL reads as none */
+VOID
+W32kSetDirectPresents(
+    _Inout_ PW32K_REDIRECTION Redirection,
+    _In_ LONG Presents)
+{
+    PW32K_WINDOW Window = Redirection->Window;
+    HANDLE Mark = Presents != 0 ? (HANDLE)(ULONG_PTR)1 : NULL;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Presents >= 0);
+
+    if (W32kGetPropertyByName(Window, DWM_PROP_DIRECT_PRESENT) != Mark &&
+        !W32kSetPropertyByName(Window, DWM_PROP_DIRECT_PRESENT, Mark))
+    {
+        Presents = 0;
+    }
+    InterlockedExchange(&Redirection->Dx.DirectPresents, Presents);
+    Redirection->Dx.DirectWriter = NULL;
+}
+
+/* The window leaves the bitmap that its frames and those of its children were merged into: they are layers of their own
+ * again */
+VOID
+W32kForgetMergedFrames(
+    _Inout_ PW32K_COMPOSE_SESSION State,
+    _In_ PW32K_WINDOW Window)
+{
+    PW32K_REDIRECTION Frame;
+    PW32K_WINDOW Current;
+    PLIST_ENTRY Entry;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    for (Entry = State->Redirections.Flink; Entry != &State->Redirections; Entry = Entry->Flink)
+    {
+        Frame = CONTAINING_RECORD(Entry, W32K_REDIRECTION, Link);
+        if (Frame->Dx.MergedUpdateId == 0)
+            continue;
+        for (Current = Frame->Window; Current != NULL && Current != Window; Current = Current->Parent)
+            ;
+        if (Current == NULL)
+            continue;
+        W32kSetDirectPresents(Frame, 0);
+        W32kForgetDxDirty(&Frame->Dx);
+        Frame->Dx.DirectLinger = 0;
+        Frame->Dx.MergedUpdateId = 0;
+        W32kWakeDxSurface(State, Frame);
+    }
+}
+
+/* Where the frame lies in its top-level window, before anything clips it */
+VOID
+W32kDxDrawnArea(
+    _In_ PW32K_REDIRECTION Redirection,
+    _In_ PW32K_WINDOW TopLevel,
+    _Out_ PRECTL Area)
+{
+    const W32K_DX_SURFACE *Dx = &Redirection->Dx;
+    PW32K_WINDOW Source = Redirection->Window;
+    BOOLEAN Native = (Dx->Flags & DWM_DX_PUBLISH_LAYER) || Dx->Info.Version == DWM_DX_SURFACE_INFO_VERSION;
+
+    ASSERT(W32kIsUserLocked());
+    ASSERT(W32kHasDxContent(Redirection));
+
+    Area->left = Source->ClientRect.left - TopLevel->WindowRect.left;
+    Area->top = Source->ClientRect.top - TopLevel->WindowRect.top;
+    if (Dx->Flags & DWM_DX_PUBLISH_LAYER)
+    {
+        Area->left += Dx->LayerX;
+        Area->top += Dx->LayerY;
+    }
+    Area->right = Area->left + (Native ? (LONG)Dx->Info.Width : Source->ClientRect.right - Source->ClientRect.left);
+    Area->bottom = Area->top + (Native ? (LONG)Dx->Info.Height : Source->ClientRect.bottom - Source->ClientRect.top);
+}
+
 VOID
 W32kFillFrameDx(
     _Inout_ PW32K_COMPOSE_SESSION State,
@@ -351,12 +438,12 @@ W32kFillFrameDx(
     PW32K_WINDOW Source = Redirection->Window;
     PW32K_WINDOW TopLevel = W32kRedirectionTopLevel(Source);
     PW32K_DX_SURFACE Dx = &Redirection->Dx;
+    BOOLEAN Merged = W32kIsFrameMerged(Dx);
     PW32K_WINDOW Window;
     RECTL Backing;
     RECTL Parent;
     RECTL Client;
     RECTL Clip;
-    BOOLEAN Native;
 
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
@@ -375,8 +462,11 @@ W32kFillFrameDx(
     Backing.top = 0;
     Backing.right = Out->cx;
     Backing.bottom = Out->cy;
-    Out->DxClientX = Client.left;
-    Out->DxClientY = Client.top;
+    W32kDxDrawnArea(Redirection, TopLevel, &Clip);
+    Out->DxClientX = Clip.left;
+    Out->DxClientY = Clip.top;
+    Out->DxDrawWidth = (ULONG)(Clip.right - Clip.left);
+    Out->DxDrawHeight = (ULONG)(Clip.bottom - Clip.top);
     (VOID)W32kIntersectRectl(&Out->DxClip, &Client, &Backing);
     for (Window = Source; Window != TopLevel; Window = Window->Parent)
     {
@@ -389,13 +479,8 @@ W32kFillFrameDx(
         Backing = Out->DxClip;
         (VOID)W32kIntersectRectl(&Out->DxClip, &Backing, &Parent);
     }
-    Native = (Dx->Flags & DWM_DX_PUBLISH_LAYER) || Dx->Info.Version == DWM_DX_SURFACE_INFO_VERSION;
-    Out->DxDrawWidth = Native ? Dx->Info.Width : (ULONG)(Client.right - Client.left);
-    Out->DxDrawHeight = Native ? Dx->Info.Height : (ULONG)(Client.bottom - Client.top);
     if (Dx->Flags & DWM_DX_PUBLISH_LAYER)
     {
-        Out->DxClientX += Dx->LayerX;
-        Out->DxClientY += Dx->LayerY;
         Clip = Dx->LayerClip;
         Clip.left += Client.left;
         Clip.top += Client.top;
@@ -408,7 +493,7 @@ W32kFillFrameDx(
     Out->DxGlobalShare = Dx->GlobalShare;
     Out->DxGeneration = Dx->Generation;
     Out->DxAdapterLuid = Dx->AdapterLuid;
-    Out->DxUpdateId = Dx->PublishedUpdateId;
+    Out->DxUpdateId = Merged ? 0 : Dx->PublishedUpdateId;
     Out->DxWidth = Dx->Info.Width;
     Out->DxHeight = Dx->Info.Height;
     Out->DxPitch = Dx->Info.Pitch;
@@ -419,7 +504,8 @@ W32kFillFrameDx(
     Out->DxSourceHeight = Dx->SourceHeight;
     Out->DxRotation = Dx->Rotation;
     Out->DxColorSpace = Dx->ColorSpace;
-    W32kFillFrameDxDirty(Dx, Out);
+    if (!Merged)
+        W32kFillFrameDxDirty(Dx, Out);
     if (Dx->Flags & DWM_DX_PUBLISH_PREMULTIPLIED)
         Out->LayerFlags |= DWM_WINDOW_DX_PREMULTIPLIED_ALPHA;
     if (Dx->Flags & DWM_DX_PUBLISH_RETAINED)
@@ -430,7 +516,7 @@ W32kFillFrameDx(
         Out->LayerFlags |= DWM_WINDOW_DX_FLIP;
     if (Dx->Flags & DWM_DX_PUBLISH_UNSCALED)
         Out->LayerFlags |= DWM_WINDOW_DX_UNSCALED;
-    if (Dx->Publication != NULL)
+    if (Dx->Publication != NULL && !Merged)
     {
         ASSERT(Dx->Publication->UpdateId == Dx->PublishedUpdateId);
         Dx->Publication->Delivered = TRUE;
@@ -739,6 +825,9 @@ W32kDxPublish(
     DWM_DX_DIRTY Dirty;
     BOOLEAN ExactDirty;
     BOOLEAN Supersede;
+    ULONGLONG MergedUpdateId;
+    LONG DirectPresents;
+    LONG DirectLinger;
     ULONGLONG AcceptedUpdateId;
     ULONGLONG FrameUpdateId;
     ULONGLONG UpdateId;
@@ -753,7 +842,7 @@ W32kDxPublish(
     Supersede = (Request->Flags & DWM_DX_PUBLISH_RETAINED) && (Dx->Flags & DWM_DX_PUBLISH_RETAINED);
     if (!Supersede && Dx->IssuedUpdateId > Dx->ConsumedUpdateId)
         return STATUS_DEVICE_BUSY;
-    ExactDirty = W32kIsDxDirtyExact(Dx, Request);
+    ExactDirty = !W32kIsFrameMerged(Dx) && W32kIsDxDirtyExact(Dx, Request);
 
     Request->SurfaceId = Redirection->SurfaceId;
     if (W32kIsSameDxResource(Dx, Request) && RtlEqualMemory(&Dx->Info, &Request->Info, sizeof(Dx->Info)))
@@ -771,7 +860,13 @@ W32kDxPublish(
     FrameUpdateId = Dx->FrameUpdateId;
     Dirty = Dx->Dirty;
     FrameDirty = Dx->FrameDirty;
+    MergedUpdateId = Dx->MergedUpdateId;
+    DirectPresents = Dx->DirectPresents;
+    DirectLinger = Dx->DirectLinger;
     W32kReplaceDxSurface(State, Redirection, FALSE);
+    Dx->MergedUpdateId = MergedUpdateId;
+    Dx->DirectPresents = DirectPresents;
+    Dx->DirectLinger = DirectLinger;
     if (ExactDirty)
     {
         Dx->AcceptedUpdateId = AcceptedUpdateId;
@@ -821,6 +916,7 @@ W32kDxPublish(
     Record->SurfaceId = Redirection->SurfaceId;
     Record->Generation = Dx->Generation;
     Record->UpdateId = UpdateId;
+    Record->Published = KeQueryInterruptTime();
     Record->Retained = (Request->Flags & DWM_DX_PUBLISH_RETAINED) != 0;
     Record->Scanout = (Request->Flags & DWM_DX_PUBLISH_SCANOUT) != 0;
     ASSERT(!Record->Scanout || Record->Retained);
@@ -829,6 +925,9 @@ W32kDxPublish(
     Dx->Publication = Record;
     Dx->IssuedUpdateId = UpdateId;
     Dx->PublishedUpdateId = UpdateId;
+    ASSERT(!W32kIsFrameMerged(Dx));
+    if (!(Request->Flags & DWM_DX_PUBLISH_FLIP))
+        InterlockedExchange(&State->FrameSeen, TRUE);
     if (!W32kFlipPublish(State, Source, Redirection, Request, Primary, &Status))
         W32kWakeDxSurface(State, Redirection);
     return Status;
@@ -919,7 +1018,39 @@ W32kDxUpdate(
     /* TODO: the rectangle an update changed, for a compositor that redraws only what changed; the whole client is redrawn */
     W32kForgetDxDirty(Dx);
     Dx->PublishedUpdateId = Request->UpdateId;
+    InterlockedExchange(&State->FrameSeen, TRUE);
     W32kWakeDxSurface(State, Redirection);
+    return STATUS_SUCCESS;
+}
+
+/* The calling thread draws the next frame of the window with GDI; fails when the frames are layers of their own again */
+static
+NTSTATUS
+W32kDxBeginDirect(
+    _Inout_ PW32K_COMPOSE_SESSION State,
+    _In_ PW32K_WINDOW TopLevel,
+    _Inout_ PW32K_REDIRECTION Redirection)
+{
+    PW32K_DX_SURFACE Dx = &Redirection->Dx;
+    LONG Left = 0;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Dx->DirectPresents != 0 && W32kHasDxContent(Redirection) && !(Dx->Flags & DWM_DX_PUBLISH_FLIP) &&
+        TopLevel->DisplayAffinity == WDA_NONE)
+    {
+        Left = InterlockedDecrement(&Dx->DirectPresents);
+        ASSERT(Left >= 0);
+    }
+    if (Left == 0)
+    {
+        W32kSetDirectPresents(Redirection, 0);
+        return STATUS_NOT_SUPPORTED;
+    }
+    State->Merges++;
+    Dx->MergedUpdateId = Dx->PublishedUpdateId;
+    Dx->DirectWriter = KeGetCurrentThread();
     return STATUS_SUCCESS;
 }
 
@@ -1004,6 +1135,8 @@ W32kDxProducerAction(
             return W32kDxIssue(State, User, Request, NtHandle, Source, Redirection);
         case DWM_DX_SURFACE_UPDATE:
             return W32kDxUpdate(State, Request, Source, Redirection);
+        case DWM_DX_SURFACE_DIRECT:
+            return W32kDxBeginDirect(State, TopLevel, Redirection);
         default:
             ASSERT(FALSE);
             return STATUS_INVALID_PARAMETER;
@@ -1153,6 +1286,7 @@ W32kDwmDxSurfaceRequest(
         case DWM_DX_SURFACE_ISSUE:
         case DWM_DX_SURFACE_UPDATE:
         case DWM_DX_SURFACE_RESERVE:
+        case DWM_DX_SURFACE_DIRECT:
             break;
         case DWM_DX_SURFACE_ISSUE_GDI:
         case DWM_DX_SURFACE_CANCEL_GDI:

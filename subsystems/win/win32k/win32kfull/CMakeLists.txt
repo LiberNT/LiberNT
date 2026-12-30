@@ -82,6 +82,7 @@ add_library(win32kfull MODULE
     gpuout.c
     frameattr.c
     dwmread.c
+    winread.c
     childframe.c
     lntspi.c
     menutheme.c
@@ -131,6 +132,7 @@ add_library(win32kfull MODULE
     font/fontnls.c
     font/fontsvc.c
     font/fonttext.c
+    font/glyphcache.c
     font/umfd.c
     font/vertical.c
     ${CMAKE_CURRENT_BINARY_DIR}/win32kfull.def)

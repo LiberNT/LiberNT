@@ -186,7 +186,6 @@ typedef struct _W32K_DC
 #define W32K_RANDOM_RGN_CLIP 1
 #define W32K_RANDOM_RGN_META 2
 #define W32K_RANDOM_RGN_API 3
-#define W32K_RANDOM_RGN_MIRROR_RTL 0x80000000
 
 #define W32K_DC_DISABLED 0x00000001UL
 #define W32K_DC_MODE_LOCKED 0x00000002UL
@@ -225,6 +224,10 @@ PW32K_DC W32kCreateDc(_In_ W32K_DC_KIND Kind, _In_opt_ PW32K_PDEV Pdev, _In_ BOO
 VOID W32kSetDcVisibleRegion(_Inout_ PW32K_DC Dc, _In_opt_ const W32K_RGN *Vis, _In_ const RECT *Device);
 BOOLEAN W32kSetDcOwner(_Inout_ PW32K_DC Dc, _In_ BOOLEAN Current);
 VOID W32kResetDc(_Inout_ PW32K_DC Dc);
+BOOLEAN W32kResetDcSpace(_In_ HDC Handle);
+VOID W32kMergeFramesInWindow(_In_ HWND Handle);
+VOID W32kMergeFramesUnder(_In_ HDC Target, _In_opt_ const RECT *Bounds);
+VOID W32kMergeFramesUnderRect(_In_ HDC Target, _In_ INT X, _In_ INT Y, _In_ INT Width, _In_ INT Height);
 VOID W32kEnableDc(_Inout_ PW32K_DC Dc, _In_ BOOLEAN Enable);
 VOID W32kSetDcLayout(_Inout_ PW32K_DC Dc, _In_ DWORD Layout);
 VOID W32kRedirectDc(_Inout_ PW32K_DC Dc, _In_opt_ PW32K_SURFACE Surface, _In_opt_ const W32K_RGN *Vis, _In_ const RECT *Device, _In_ POINT ScreenOffset);
@@ -278,6 +281,8 @@ VOID W32kXformIdentity(_Out_ XFORM *Xform);
 BOOLEAN W32kXformIsIdentity(_In_opt_ const XFORM *Xform);
 VOID W32kXformCombine(_Out_ XFORM *Result, _In_ const XFORM *First, _In_ const XFORM *Second);
 BOOLEAN W32kXformInvert(_In_ const XFORM *Source, _Out_ XFORM *Destination);
+LONGLONG W32kXformFloor(_In_ double Value);
+LONGLONG W32kXformMirrorOrigin(_In_ const W32K_DC_ATTR *Attr);
 VOID W32kXformPageToDevice(_In_ const W32K_DC_ATTR *Attr, _Out_ XFORM *Xform);
 VOID W32kXformPoints(_In_ const XFORM *Xform, _Inout_updates_(Count) PPOINT Points, _In_ ULONG Count);
 VOID W32kXformPointsFix(_In_ const XFORM *Xform, _Inout_updates_(Count) PPOINT Points, _In_ ULONG Count);

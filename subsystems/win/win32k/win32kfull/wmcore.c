@@ -625,7 +625,9 @@ static const W32K_FULL_CALLBACKS W32kCallbacks =
     W32kScreenPointerMoved,
     W32kMeasureFont,
     W32kFrameMetricsChanged,
-    W32kDesktopScaleChanged
+    W32kDesktopScaleChanged,
+    W32kCompositionTargetChanged,
+    W32kCompositionContentTaken
 };
 
 #define W32K_TAG_FULL_SESSION 'SF3W'

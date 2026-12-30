@@ -903,9 +903,27 @@ static VOID TestExpose(VOID)
     W32kRgnFree(&OldVisible);
     W32kLeaveUser();
     CheckUpdate(&Child, 0, 0, 98, 98);
-    CheckUpdate(&Parent, 10, 10, 30, 110);
+    CheckUpdate(&Parent, 10, 10, 130, 110);
     HOST_CHECK_MSG(W32kHasUpdate(&Parent) && (Parent.PaintFlags & W32K_PAINT_ERASE),
                    "the area a moved child uncovers is not invalidated on its parent");
+    Flush();
+    LogCount = 0;
+
+    Parent.Style |= WS_CLIPCHILDREN;
+    OldWindow = Child.WindowRect;
+    OldClient = Child.ClientRect;
+    W32kEnterUserExclusive();
+    W32kGetWindowVisibleRegion(&Child, DCX_WINDOW, &OldVisible);
+    W32kOffsetRect(&Child.WindowRect, 5, 0);
+    W32kOffsetRect(&Child.ClientRect, 5, 0);
+    W32kExposeWindowPos(&Child, &OldWindow, &OldClient, &OldVisible, SWP_NOSIZE | SWP_NOZORDER, NULL);
+    W32kRgnFree(&OldVisible);
+    W32kLeaveUser();
+    CheckUpdate(&Child, 0, 0, 98, 98);
+    CheckUpdate(&Parent, 30, 10, 35, 110);
+    W32kOffsetRect(&Child.WindowRect, -5, 0);
+    W32kOffsetRect(&Child.ClientRect, -5, 0);
+    Parent.Style &= ~WS_CLIPCHILDREN;
     Flush();
     LogCount = 0;
 

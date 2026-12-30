@@ -34,11 +34,9 @@ W32kNextChildFrame(
                 return NULL;
             Window = CONTAINING_RECORD(Window->SiblingLink.Blink, W32K_WINDOW, SiblingLink);
         }
-        if (Window->Redirection != NULL && W32kHasDxContent(Window->Redirection))
-        {
-            ASSERT(Window->Redirection->Child);
+        /* A window that was a top-level window until now becomes a child frame with the next composed frame */
+        if (Window->Redirection != NULL && Window->Redirection->Child && W32kHasDxContent(Window->Redirection))
             return Window->Redirection;
-        }
     }
 }
 

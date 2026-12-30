@@ -6,6 +6,7 @@
  */
 
 #include "userp.h"
+#include "composep.h"
 #include "placement.h"
 #include <libernt/dwmframe.h>
 
@@ -1697,6 +1698,11 @@ W32kSetWindowLongLocked(
     {
         case GWL_STYLE:
         case GWL_EXSTYLE:
+            if (Offset == GWL_EXSTYLE && (((ULONG)Value ^ Window->ExStyle) & WS_EX_NOREDIRECTIONBITMAP))
+            {
+                W32kSetLastError(ERROR_INVALID_PARAMETER);
+                return 0;
+            }
             StyleChange.styleOld = (Offset == GWL_STYLE) ? Window->Style : Window->ExStyle;
             StyleChange.styleNew = (ULONG)Value;
             W32kSendMessage(Window, WM_STYLECHANGING, (WPARAM)Offset, (LPARAM)&StyleChange, TRUE);
@@ -1710,8 +1716,9 @@ W32kSetWindowLongLocked(
             }
             else
             {
-                /* WS_EX_TOPMOST is changed only through SetWindowPos */
-                StyleChange.styleNew = (StyleChange.styleNew & ~WS_EX_TOPMOST) | (Window->ExStyle & WS_EX_TOPMOST);
+                /* WS_EX_TOPMOST is changed only through SetWindowPos, and WS_EX_NOREDIRECTIONBITMAP stays as created */
+                StyleChange.styleNew = (StyleChange.styleNew & ~(WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP)) |
+                                       (Window->ExStyle & (WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP));
                 /* A window on the screen keeps its picture when it becomes layered */
                 if (!(Window->ExStyle & WS_EX_LAYERED))
                     Window->LayeredKeepsPicture = (Window->Style & WS_VISIBLE) && Window->Redirection != NULL;
@@ -2809,6 +2816,7 @@ W32kSetParentLocked(
     Rect = Window->WindowRect;
     W32kScreenToParentRect(Window, &Rect);
     OldParent = W32kWindowHandle(Window->Parent);
+    W32kForgetMergedFrames(W32kComposeState(), Window);
     W32kUnlinkWindow(Window);
     W32kLeaveChildInput(Window, Window->Parent);
     Window->Parent = Parent;

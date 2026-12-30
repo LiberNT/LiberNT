@@ -2877,7 +2877,8 @@ DCompOpBindTarget(DWM_DCOMP_EXCHANGE *Request)
 
     if (Binding != NULL)
         ExFreePoolWithTag(Binding, DCOMP_TAG);
-    /* TODO: redirect and damage TopWnd once the composition engine is ported */
+    else if (NT_SUCCESS(Status))
+        W32kFullCallbacks.CompositionTargetChanged(TopWnd);
     return Status;
 }
 
@@ -2922,7 +2923,7 @@ DCompOpUnbindTarget(DWM_DCOMP_EXCHANGE *Request)
     if (Found == NULL)
         return STATUS_NOT_FOUND;
     ExFreePoolWithTag(Found, DCOMP_TAG);
-    /* TODO: damage the desktop once the composition engine is ported */
+    W32kFullCallbacks.CompositionTargetChanged(NULL);
     return STATUS_SUCCESS;
 }
 
@@ -3569,7 +3570,8 @@ DCompOpPullBatches(DWM_DCOMP_EXCHANGE *Request)
         DCompDereferenceConnection(Connection);
     ExFreePoolWithTag(Scratch, DCOMP_TAG);
 
-    /* TODO: tell the composition engine its content was taken once it is ported */
+    if (NT_SUCCESS(Status) && Written != 0)
+        W32kFullCallbacks.CompositionContentTaken();
     if (NT_SUCCESS(Status))
     {
         Request->BytesWritten = Written;

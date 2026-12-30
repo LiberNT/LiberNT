@@ -57,6 +57,7 @@ static PW32K_WINDOW ChangedTopLevel;
 static ULONG ReleasedCalls;
 static PW32K_SURFACE ReleasedSurface;
 static BOOLEAN ReleasedWhileLive;
+static ULONG MergeForgets;
 static ULONG DxFrees;
 static ULONG AttributeFrees;
 static BOOLEAN ChildEntriesFull;
@@ -134,6 +135,18 @@ BOOLEAN W32kMayAddChildFrame(PW32K_COMPOSE_SESSION State, PW32K_WINDOW TopLevel)
 {
     HOST_CHECK(State == &ComposeState && TopLevel == &Top);
     return !ChildEntriesFull;
+}
+
+VOID W32kForgetMergedFrames(PW32K_COMPOSE_SESSION State, PW32K_WINDOW Window)
+{
+    HOST_CHECK(State == &ComposeState && Window->Redirection->Surface != NULL);
+    MergeForgets++;
+}
+
+VOID W32kDropPicture(PW32K_COMPOSE_SESSION State, PW32K_WINDOW Window)
+{
+    UNREFERENCED_PARAMETER(State);
+    HOST_CHECK(Window != NULL);
 }
 
 VOID W32kFreeDwmAttributes(PW32K_REDIRECTION Redirection)

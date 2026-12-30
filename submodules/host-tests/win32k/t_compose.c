@@ -5,6 +5,10 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include "subsystems/win/win32k/win32kfull/gdi/gdip.h"
+#undef KeQueryInterruptTime
+#define KeQueryInterruptTime() Clock
+static unsigned long long Clock = 1;
 #include "subsystems/win/win32k/win32kfull/compose.c"
 #include <hostrt.h>
 #include "session.h"
@@ -62,6 +66,9 @@ static W32K_PDEV Pdev;
 static W32K_SURFACE Primary;
 static W32K_REDIRECTION RA, RB;
 static int SectionA, SectionB, RetiredB;
+
+static BOOLEAN ComposedFrame;
+static W32K_SURFACE UndrawnSurface;
 
 static PEPROCESS SetCompositorProcess;
 static ULONG SetCompositorCalls;
@@ -350,7 +357,10 @@ VOID NTAPI W32kReleaseDynamicModeChangeLockShared(VOID)
     HOST_CHECK(ModeLockDepth > 0);
     ModeLockDepth--;
 }
-BOOLEAN NTAPI W32kDCompositionHasPending(VOID) { return FALSE; }
+static BOOLEAN CommitPending;
+static PW32K_WINDOW ChangedWindow;
+VOID W32kCompositionWindowChanged(PW32K_WINDOW Window) { ChangedWindow = Window; }
+BOOLEAN NTAPI W32kDCompositionHasPending(VOID) { return CommitPending; }
 ULONG NTAPI W32kDCompositionQueryWindowTargets(HWND TopLevel) { (VOID)TopLevel; return 0; }
 VOID NTAPI W32kGetCursorPosition(PPOINT Position)
 {
@@ -576,6 +586,12 @@ VOID W32kFillFrameRead(PW32K_COMPOSE_SESSION State, PDWM_FRAME_HEADER Frame)
     FrameReadFills++;
     Frame->ChromeRequest = 0x5150 + FrameReadFills;
     Frame->ChromeWindow = 0x1234;
+}
+
+VOID W32kPictureFrameBuilt(PW32K_COMPOSE_SESSION State, BOOLEAN Dirty)
+{
+    UNREFERENCED_PARAMETER(State);
+    UNREFERENCED_PARAMETER(Dirty);
 }
 
 VOID W32kFailWindowReads(PW32K_COMPOSE_SESSION State)
@@ -1125,6 +1141,96 @@ static VOID TestFrames(VOID)
     TestChildFrames();
 }
 
+VOID W32kDiscardScreenCopy(PW32K_COMPOSE_SESSION State)
+{
+    HOST_CHECK(W32kIsUserLockedExclusive());
+    State->MirrorCurrent = FALSE;
+}
+
+BOOLEAN W32kHasComposedFrame(PW32K_WINDOW Window)
+{
+    HOST_CHECK(W32kIsUserLocked() && Window != NULL);
+    return ComposedFrame;
+}
+
+/* A program that shows a window and then draws nothing */
+static VOID TestUndrawn(VOID)
+{
+    AddRedirection(&RB, &B, 5, 9, &SectionB);
+    RB.Surface = &UndrawnSurface;
+
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.Count == 1 && Frame.Header.IdleRetryMs == 0, "an undrawn window without a frame is waited for");
+
+    ComposedFrame = TRUE;
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.Count == 1 && Frame.Header.IdleRetryMs == W32K_HOLD_RETRY_MS, "an undrawn window is not waited for");
+    Clock += W32K_FIRST_DRAW_MS * 10000ULL - 1;
+    HOST_CHECK(Pull() == STATUS_SUCCESS && Frame.Header.Count == 1);
+    Clock++;
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.Count == 2 && Frame.Header.IdleRetryMs == 0, "an undrawn window never appears");
+    HOST_CHECK(Win(1)->SurfaceId == 5 && Win(1)->BaseUpdateId != 0 && Win(1)->Damaged);
+    HOST_CHECK(Win(1)->BaseDirtyRect.right == RB.Width && Win(1)->BaseDirtyRect.bottom == RB.Height);
+    HOST_CHECK(Pull() == STATUS_SUCCESS && Frame.Header.Count == 2 && !Frame.Header.Dirty);
+
+    RB.UpdateId = 0;
+    RB.UndrawnSince = 0;
+    HOST_CHECK(Pull() == STATUS_SUCCESS && Frame.Header.Count == 1);
+    SetDirty(&RB, 1, 2, 3, 4);
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.Count == 2 && Win(1)->BaseDirtyRect.left == 1 && Win(1)->BaseDirtyRect.bottom == 4,
+                   "the first drawing does not show the window");
+
+    RB.UpdateId = 0;
+    RB.UndrawnSince = 0;
+    RB.Revealed = TRUE;
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.Count == 2, "a window whose frame a program reads is waited for");
+
+    RB.UpdateId = 0;
+    RB.Revealed = FALSE;
+    B.ExStyle |= WS_EX_LAYERED;
+    Clock += W32K_FIRST_DRAW_MS * 10000ULL;
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.Count == 1, "a layered window appears before it has a picture");
+    B.ExStyle &= ~WS_EX_LAYERED;
+
+    ComposedFrame = FALSE;
+    RemoveEntryList(&RB.Link);
+    W32kComposeState()->Surfaces[5] = NULL;
+    B.Redirection = NULL;
+    HOST_CHECK(Pull() == STATUS_SUCCESS && Frame.Header.Count == 1);
+}
+
+PW32K_WINDOW W32kValidateWindow(HWND Handle)
+{
+    return Handle == A.Header.Handle ? &A : NULL;
+}
+
+/* What a program draws through DirectComposition changes the screen without damage to a window */
+static VOID TestCompositionContent(VOID)
+{
+    HOST_CHECK(Pull() == STATUS_SUCCESS && !Frame.Header.Dirty);
+    CommitPending = TRUE;
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.Dirty && Frame.Header.DCompPending, "a frame with a waiting commit counts as unchanged");
+    CommitPending = FALSE;
+    HOST_CHECK(Pull() == STATUS_SUCCESS && !Frame.Header.Dirty);
+
+    W32kEnterUserExclusive();
+    W32kCompositionTargetChanged(NULL);
+    W32kLeaveUser();
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.FullDamage, "the area of a target that went is not drawn again");
+    W32kEnterUserExclusive();
+    W32kCompositionTargetChanged(A.Header.Handle);
+    W32kLeaveUser();
+    HOST_CHECK_MSG(ChangedWindow == &A, "a new target does not draw its window");
+    ChangedWindow = NULL;
+    HOST_CHECK(Pull() == STATUS_SUCCESS && !Frame.Header.Dirty);
+}
+
 static VOID TestOpenSurface(VOID)
 {
     DWM_OPEN_SURFACE Request;
@@ -1534,6 +1640,8 @@ int main(void)
     TestEscapeShape();
     TestAttach();
     TestFrames();
+    TestUndrawn();
+    TestCompositionContent();
     TestOpenSurface();
     TestClosed();
     TestDesktopSettings();

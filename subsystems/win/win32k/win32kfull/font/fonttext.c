@@ -429,7 +429,6 @@ W32kFontTextGlyphs(
         return FALSE;
     }
 
-    /* TODO: a glyph bitmap cache per realized font; every glyph of every string is asked from the host */
     for (Index = 0; Index < count; Index++)
     {
         if (!W32kTextFetchGlyph(Dev, str[Index], Format, Scratch, &Metrics, &Size, &Source))

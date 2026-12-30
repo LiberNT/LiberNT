@@ -35,17 +35,27 @@ typedef struct _W32K_DRAW
     W32K_DRAW_PALETTE Local;
 } W32K_DRAW, *PW32K_DRAW;
 
-/* A blit source; protected windows are hidden from it when it is the screen or a window of another process */
+/* A blit source; protected windows are hidden from it when it is the screen or a window of another process, and Picture
+ * is drawn over Backing, the bitmap of the window it reads, except on the pixels in Covered */
 typedef struct _W32K_CAPTURE
 {
     W32K_RGN Hidden;
     HSURF Handle;
     SURFOBJ *Surface;
+    struct _W32K_WINDOW_PICTURE *Picture;
+    const SURFOBJ *Backing;
+    W32K_RGN Covered;
 } W32K_CAPTURE, *PW32K_CAPTURE;
 
 VOID W32kBeginCapture(_Out_ PW32K_CAPTURE Capture, _In_opt_ HDC Source);
+VOID W32kBeginWindowCapture(_Out_ PW32K_CAPTURE Capture, _In_ HDC Source, _In_opt_ const POINT *Pixel);
 BOOLEAN W32kDrawBeginCapture(_Inout_ PW32K_CAPTURE Capture, _In_ PW32K_DC Dc, _Out_ PW32K_DRAW Source);
 VOID W32kEndCapture(_Inout_ PW32K_CAPTURE Capture);
+VOID W32kReadWindowPicture(_In_ HDC Source, _In_opt_ const POINT *Pixel, _Inout_ PW32K_CAPTURE Capture);
+VOID W32kEndPictureRead(_Inout_ PW32K_CAPTURE Capture);
+BOOLEAN W32kIsPictureOf(_In_ const W32K_CAPTURE *Capture, _In_ const SURFOBJ *Surface);
+VOID W32kDrawCapturedPicture(_In_ const W32K_CAPTURE *Capture, _Inout_ SURFOBJ *Copy);
+COLORREF W32kCapturedPixel(_In_ const W32K_CAPTURE *Capture, _In_ const SURFOBJ *Surface, _In_ const POINT *Pixel);
 
 BOOLEAN W32kDrawBegin(_In_ PW32K_DC Dc, _Out_ PW32K_DRAW Draw, _In_opt_ const RECTL *Limit);
 VOID W32kDrawEnd(_Inout_ PW32K_DRAW Draw);

@@ -350,6 +350,7 @@ static VOID Deliver(ULONGLONG Update)
     GameEntry.Dx.Generation++;
     Publication.Generation++;
     Publication.Delivered = Publication.Idle = FALSE;
+    Publication.Published = InterruptTime;
 }
 
 static BOOLEAN Publish(ULONGLONG Update, PNTSTATUS Result)
@@ -648,6 +649,52 @@ static VOID TestFastGame(VOID)
     }
 }
 
+/* A picture that waits is on the screen 100 ms after its delivery at the latest, or the compositor draws it first */
+static VOID TestStoppedGame(VOID)
+{
+    static const ULONG Ages[] = { 0, 1, 60, 99, 100, 101, 1000 };
+    ULONG Case, Index, Age;
+
+    for (Case = 0; Case < 2; Case++)
+    {
+        for (Index = 0; Index < RTL_NUMBER_OF(Ages); Index++)
+        {
+            Age = Ages[Index];
+            Reset(0);
+            Build();
+            if (Case == 0)
+                Deliver(88);
+            DwmObserveFlip(&Frame, Windows, NULL, FALSE);
+            if (Case == 1)
+                Deliver(88);
+            InterruptTime += Age * MS;
+            W32kFlipPresented(&State);
+            HOST_CHECK_MSG(State.Flip.Stats.Scanout == (Age < 100), "a picture that waited %u ms: direct %u", Age,
+                           State.Flip.Stats.Scanout);
+            if (Age < 100)
+            {
+                HOST_CHECK_MSG(W32kFlipRetry(&State) == 100 - Age, "a picture that waited %u ms: asked again after %u", Age,
+                               W32kFlipRetry(&State));
+                Damages = 0;
+                InterruptTime += (99 - Age) * MS;
+                W32kFlipRecheck(&State);
+                HOST_CHECK(State.Flip.Stats.Scanout && W32kFlipRetry(&State) == 1);
+                InterruptTime += MS;
+                W32kFlipRecheck(&State);
+                Ended(0, "a picture that waited 100 ms");
+                continue;
+            }
+            HOST_CHECK(W32kFlipRetry(&State) == 0);
+            Build();
+            DwmObserveFlip(&Frame, Windows, NULL, FALSE);
+            Publication.Idle = TRUE;
+            W32kFlipPresented(&State);
+            HOST_CHECK_MSG(State.Flip.Stats.Scanout && Asked.Update == 88 && W32kFlipRetry(&State) == 0,
+                           "the picture that waited is not shown directly once it was composed");
+        }
+    }
+}
+
 static VOID TestPrimaries(VOID)
 {
     DWM_DX_SURFACE_EXCHANGE Request = { 0 };
@@ -788,6 +835,7 @@ int main(void)
     TestPointer();
     TestFrames();
     TestFastGame();
+    TestStoppedGame();
     TestPrimaries();
     TestRefusals();
     TestStats();

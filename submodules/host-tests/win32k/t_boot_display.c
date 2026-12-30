@@ -210,9 +210,10 @@ BOOL W32kFillDcBackground(HDC Handle, const RECT *Device, ULONG_PTR Background)
     return TRUE;
 }
 
-BOOLEAN W32kGetDcSurfaceBounds(HDC Handle, PRECT Bounds)
+BOOLEAN W32kGetDcSurfaceBounds(HDC Handle, PRECT Bounds, PPOINT ScreenOffset)
 {
     (VOID)Handle;
+    ScreenOffset->x = ScreenOffset->y = 0;
     *Bounds = Surface;
     return HaveBounds;
 }

@@ -6,6 +6,7 @@
  */
 
 #include "userp.h"
+#include "gdi/gdip.h"
 
 #define W32K_MAX_TEXT_CHARS 0x7FFF
 
@@ -1688,7 +1689,7 @@ W32kDefPrintClient(
             continue;
         Rect = Child->WindowRect;
         W32kScreenToClientRect(Window, &Rect);
-        HadClip = NtGdiGetRandomRgn(Dc, Saved, 1);
+        HadClip = NtGdiGetRandomRgn(Dc, Saved, W32K_RANDOM_RGN_MIRROR_RTL | 1);
         NtGdiIntersectClipRect(Dc, Rect.left, Rect.top, Rect.right, Rect.bottom);
         if (!W32kKSetViewportOrg(Dc, 0, 0, &Origin))
             break;
@@ -1747,7 +1748,7 @@ W32kDefPrint(
     Client.top = Window->ClientRect.top - Window->WindowRect.top;
     Client.right = Window->ClientRect.right - Window->WindowRect.left;
     Client.bottom = Window->ClientRect.bottom - Window->WindowRect.top;
-    HadClip = NtGdiGetRandomRgn(Dc, Saved, 1);
+    HadClip = NtGdiGetRandomRgn(Dc, Saved, W32K_RANDOM_RGN_MIRROR_RTL | 1);
     NtGdiIntersectClipRect(Dc, Client.left, Client.top, Client.right, Client.bottom);
     if (W32kKSetViewportOrg(Dc, 0, 0, &Origin))
     {
@@ -2122,19 +2123,27 @@ W32kDefWindowProc(
         case WM_ERASEBKGND:
         case WM_ICONERASEBKGND:
         {
+            W32K_THREAD_LOCK WindowLock;
             RECT Client;
+            LRESULT Filled = 0;
 
             if (Window->Class == NULL || Window->Class->Background == 0)
                 return 0;
-            if (Window->Class->Style & CS_PARENTDC)
+            Client.left = 0;
+            Client.top = 0;
+            Client.right = Window->ClientRect.right - Window->ClientRect.left;
+            Client.bottom = Window->ClientRect.bottom - Window->ClientRect.top;
+            W32kThreadLock(Window, &WindowLock);
+            W32kLeaveUser();
+            W32kMergeFramesUnder((HDC)WParam, &Client);
+            W32kEnterUserExclusive();
+            if (W32kWindowAlive(Window) && Window->Class != NULL && Window->Class->Background != 0)
             {
-                Client.left = 0;
-                Client.top = 0;
-                Client.right = Window->ClientRect.right - Window->ClientRect.left;
-                Client.bottom = Window->ClientRect.bottom - Window->ClientRect.top;
-                return W32kFillDcBackground((HDC)WParam, &Client, Window->Class->Background);
+                Filled = W32kFillDcBackground((HDC)WParam, (Window->Class->Style & CS_PARENTDC) ? &Client : NULL,
+                                              Window->Class->Background);
             }
-            return W32kFillDcBackground((HDC)WParam, NULL, Window->Class->Background);
+            W32kThreadUnlock(&WindowLock);
+            return Filled;
         }
 
         case WM_PAINT:

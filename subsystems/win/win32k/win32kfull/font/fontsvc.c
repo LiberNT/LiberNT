@@ -984,6 +984,7 @@ W32kExtTextOutCaptured(
             }
         }
     }
+    W32kMergeFramesUnder(Handle, NULL);
     Result = GreExtTextOutW(Handle, X, Y, Flags, CapturedRect, Captured, Count, CapturedDx, CodePage);
     W32kFontFree(CapturedDx);
     W32kFontFree(Captured);

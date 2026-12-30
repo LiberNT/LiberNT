@@ -1908,7 +1908,8 @@ W32kConnectThreadDesktop(
                 ObDereferenceObject(Interactive);
                 return Status;
             }
-            if (RtlEqualLuid(&Logon, &Interactive->UserLuid))
+            /* Outside session 0 the DACL of the interactive window station decides who gets in, not the logon */
+            if (PsGetCurrentProcessSessionId() != 0 || RtlEqualLuid(&Logon, &Interactive->UserLuid))
             {
                 WindowStationName = W32kInteractiveName;
             }

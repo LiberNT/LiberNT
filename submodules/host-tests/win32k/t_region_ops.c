@@ -246,7 +246,7 @@ static VOID TestRoundRect(VOID)
     LONG Insets[6];
     ULONG Index;
 
-    W32kEllipseInsets(10, 10, Insets);
+    W32kEllipseInsets(10, 10, RTL_NUMBER_OF(Insets), Insets);
     HOST_CHECK_MSG(Insets[0] > Insets[4], "the top row of a circle is not narrower than its middle");
     for (Index = 1; Index <= 5; Index++)
         HOST_CHECK_MSG(Insets[Index] <= Insets[Index - 1], "ellipse rows widen and narrow again");

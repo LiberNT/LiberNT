@@ -1217,6 +1217,11 @@ NtUserSetDisplayConfig(
         {
             Error = W32kCaptureSuppliedConfig(Config, PathCount, UserPaths, 0, NULL, Flags, Request);
         }
+        else if (Config->Count == 1 && !(Topology & SDC_TOPOLOGY_INTERNAL))
+        {
+            /* One display has nothing to be duplicated on, extended to or switched to */
+            Error = ERROR_GEN_FAILURE;
+        }
         else if (Config->Count > 1 && !(Topology & SDC_TOPOLOGY_EXTEND))
         {
             /* FIXME: the clone, internal and external topologies of several displays are not set */

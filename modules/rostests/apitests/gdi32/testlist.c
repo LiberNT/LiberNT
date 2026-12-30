@@ -97,6 +97,7 @@ extern void func_LPtoDP(void);
 extern void func_LongFamilyName(void);
 extern void func_MarlettGlyphs(void);
 extern void func_MaskBlt(void);
+extern void func_MirroredMapping(void);
 extern void func_NtGdiAddFontResource(void);
 extern void func_OffsetClipRgn(void);
 extern void func_OffsetRgn(void);
@@ -247,6 +248,7 @@ const struct test winetest_testlist[] =
     { "LongFamilyName", func_LongFamilyName },
     { "MarlettGlyphs", func_MarlettGlyphs },
     { "MaskBlt", func_MaskBlt },
+    { "MirroredMapping", func_MirroredMapping },
     { "NtGdiAddFontResource", func_NtGdiAddFontResource},
     { "OffsetClipRgn", func_OffsetClipRgn },
     { "OffsetRgn", func_OffsetRgn },

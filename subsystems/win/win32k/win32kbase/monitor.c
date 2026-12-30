@@ -1763,7 +1763,8 @@ W32kReleaseDisplayDesktops(
 static
 VOID
 W32kDisplayModeChanged(
-    _In_ PW32K_PDEV Pdev)
+    _In_ PW32K_PDEV Pdev,
+    _In_ ULONG OldDepth)
 {
     PW32K_DESKTOP *Desktops = NULL;
     PW32K_DESKTOP Fallback = NULL;
@@ -1809,7 +1810,7 @@ W32kDisplayModeChanged(
     {
         Count = W32kSnapshotDisplayDesktopsLocked(&Desktops, &Fallback);
         for (Index = 0; Index < Count; Index++)
-            W32kFullCallbacks.DisplayModeChanged(Desktops[Index], BitsPerPixel, (ULONG)Width, (ULONG)Height);
+            W32kFullCallbacks.DisplayModeChanged(Desktops[Index], BitsPerPixel, BitsPerPixel != OldDepth, (ULONG)Width, (ULONG)Height);
     }
     W32kLeaveUser();
     W32kReleaseDisplayDesktops(Desktops, Count, &Fallback);
@@ -1888,7 +1889,7 @@ W32kApplyDisplayMode(
         return DISP_CHANGE_SUCCESSFUL;
     Result = W32kEngChangePdevMode(Snapshot->Pdev, Mode);
     if (Result == DISP_CHANGE_SUCCESSFUL)
-        W32kDisplayModeChanged(Snapshot->Pdev);
+        W32kDisplayModeChanged(Snapshot->Pdev, Current.dmBitsPerPel);
     return Result;
 }
 

@@ -491,6 +491,7 @@ W32kDropRedirectionBitmap(
         ASSERT(Redirection->RetiredSection == NULL);
         return FALSE;
     }
+    W32kForgetMergedFrames(State, Redirection->Window);
     W32kReleaseRedirectedDces(Surface);
     W32kDestroyRedirectionSurface(State, Surface, Redirection->Handle);
     ObDereferenceObject(Redirection->Section);
@@ -684,6 +685,7 @@ W32kDeleteRedirection(
     ASSERT(Redirection->SurfaceId < DWM_MAX_SURFACES);
     ASSERT(State->Surfaces[Redirection->SurfaceId] == Redirection);
 
+    W32kDropPicture(State, Window);
     W32kFreeDxSurface(State, Redirection);
     W32kFreeDwmAttributes(Redirection);
     (VOID)W32kDropRedirectionBitmap(State, Redirection);

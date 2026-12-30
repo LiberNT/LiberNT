@@ -135,7 +135,8 @@ W32kDisplayEscape(
     {
         ASSERT(SafeInput != NULL);
         ASSERT((ULONG)InputSize >= sizeof(DWM_MIRROR_FRAME));
-        W32kScreenCopyStored(((const DWM_MIRROR_FRAME *)SafeInput)->CaptureStamp);
+        W32kScreenCopyStored(((const DWM_MIRROR_FRAME *)SafeInput)->ReadRequest,
+                             ((const DWM_MIRROR_FRAME *)SafeInput)->CaptureStamp);
     }
     if (SafeOutput != NULL)
     {
@@ -173,24 +174,63 @@ W32kDropScreenCopy(VOID)
         (VOID)W32kCallDriverEscape(Pdev, DWM_ESCAPE_MIRROR_FRAME, sizeof(None), &None, 0, NULL);
 }
 
+static
+BOOLEAN
+W32kClipToSurface(
+    _In_ const RECT *Rect,
+    _In_ const RECTL *Whole,
+    _Out_ PRECTL Part)
+{
+    Part->left = max(Rect->left, Whole->left);
+    Part->top = max(Rect->top, Whole->top);
+    Part->right = min(Rect->right, Whole->right);
+    Part->bottom = min(Rect->bottom, Whole->bottom);
+    return Part->left < Part->right && Part->top < Part->bottom;
+}
+
 VOID
 W32kBeginCapture(
     _Out_ PW32K_CAPTURE Capture,
     _In_opt_ HDC Source)
 {
-    Capture->Handle = NULL;
-    Capture->Surface = NULL;
-    W32kPrepareScreenRead(Source, &Capture->Hidden);
+    RtlZeroMemory(Capture, sizeof(*Capture));
+    W32kRgnInitialize(&Capture->Covered);
+    (VOID)W32kPrepareScreenRead(Source, &Capture->Hidden);
 }
 
-/* Reads the source from a copy with the protected windows blacked out, so no blit ever holds their pixels */
+/* Reads a window DC as it is on screen: with the frame the compositor draws and the frames that GDI can read. Pixel, in
+ * logical coordinates, tells that the caller needs that one alone */
+VOID
+W32kBeginWindowCapture(
+    _Out_ PW32K_CAPTURE Capture,
+    _In_ HDC Source,
+    _In_opt_ const POINT *Pixel)
+{
+    POINT Device;
+
+    RtlZeroMemory(Capture, sizeof(*Capture));
+    W32kRgnInitialize(&Capture->Covered);
+    if (!W32kPrepareScreenRead(Source, &Capture->Hidden))
+        return;
+    if (Pixel != NULL)
+    {
+        Device = *Pixel;
+        if (!W32kDcPointToSurface(Source, &Device))
+            return;
+    }
+    W32kReadWindowPicture(Source, Pixel != NULL ? &Device : NULL, Capture);
+}
+
+/* Reads the source from a copy with the picture of the window in it and the protected windows blacked out, so no blit
+ * ever holds their pixels */
 static
 BOOLEAN
-W32kHideProtectedPixels(
+W32kReplaceSource(
     _Inout_ PW32K_CAPTURE Capture,
     _Inout_ PW32K_DRAW Source)
 {
-    RECTL Whole, Black;
+    BOOLEAN HasPicture = W32kIsPictureOf(Capture, Source->Surface);
+    RECTL Whole, Part;
     POINTL Origin = { 0, 0 };
     const RECT *Rects;
     ULONG Index;
@@ -198,7 +238,7 @@ W32kHideProtectedPixels(
     ASSERT(Source->Active);
     ASSERT(Capture->Surface == NULL);
 
-    if (Capture->Hidden.Count == 0)
+    if (Capture->Hidden.Count == 0 && !HasPicture)
         return TRUE;
     Whole.left = 0;
     Whole.top = 0;
@@ -218,17 +258,31 @@ W32kHideProtectedPixels(
     {
         return FALSE;
     }
+    if (HasPicture)
+    {
+        W32kDrawCapturedPicture(Capture, Capture->Surface);
+        Rects = W32kRgnRects(&Capture->Covered);
+        for (Index = 0; Index < Capture->Covered.Count; Index++)
+        {
+            if (!W32kClipToSurface(&Rects[Index], &Whole, &Part))
+                continue;
+            Origin.x = Part.left;
+            Origin.y = Part.top;
+            if (!W32kEngSurfaceBitBlt(Capture->Surface, Source->Surface, NULL, NULL, NULL, &Part, &Origin, NULL, NULL,
+                                      NULL, 0xCCCC))
+            {
+                return FALSE;
+            }
+        }
+    }
     Rects = W32kRgnRects(&Capture->Hidden);
     for (Index = 0; Index < Capture->Hidden.Count; Index++)
     {
-        Black.left = max(Rects[Index].left, Whole.left);
-        Black.top = max(Rects[Index].top, Whole.top);
-        Black.right = min(Rects[Index].right, Whole.right);
-        Black.bottom = min(Rects[Index].bottom, Whole.bottom);
-        if (Black.left >= Black.right || Black.top >= Black.bottom)
-            continue;
-        if (!W32kEngSurfaceBitBlt(Capture->Surface, NULL, NULL, NULL, NULL, &Black, NULL, NULL, NULL, NULL, 0x0000))
+        if (W32kClipToSurface(&Rects[Index], &Whole, &Part) &&
+            !W32kEngSurfaceBitBlt(Capture->Surface, NULL, NULL, NULL, NULL, &Part, NULL, NULL, NULL, NULL, 0x0000))
+        {
             return FALSE;
+        }
     }
     Source->Surface = Capture->Surface;
     return TRUE;
@@ -242,7 +296,7 @@ W32kDrawBeginCapture(
 {
     if (!W32kDrawBeginSource(Dc, Source))
         return FALSE;
-    if (W32kHideProtectedPixels(Capture, Source))
+    if (W32kReplaceSource(Capture, Source))
         return TRUE;
     W32kDrawEnd(Source);
     return FALSE;
@@ -275,8 +329,8 @@ W32kCopyScreenPicture(
     *Size = 0;
     if (Pdev == NULL || Width == 0 || Height == 0 || Width > MAXSHORT || Height > MAXSHORT)
         return NULL;
-    Capture.Handle = NULL;
-    Capture.Surface = NULL;
+    RtlZeroMemory(&Capture, sizeof(Capture));
+    W32kRgnInitialize(&Capture.Covered);
     W32kPrepareScreenPicture(&Capture.Hidden);
 
     Dc = W32kCreateDc(W32kDcDisplay, Pdev, FALSE, &Handle);
@@ -343,5 +397,6 @@ W32kEndCapture(
         EngDeleteSurface(Capture->Handle);
     Capture->Surface = NULL;
     Capture->Handle = NULL;
+    W32kEndPictureRead(Capture);
     W32kRgnFree(&Capture->Hidden);
 }

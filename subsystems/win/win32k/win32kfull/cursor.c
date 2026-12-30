@@ -1297,6 +1297,7 @@ NtUserDrawIconEx(
     /* FIXME: the tenth and eleventh arguments are not measured and are ignored */
     UNREFERENCED_PARAMETER(Argument10);
     UNREFERENCED_PARAMETER(Argument11);
+    W32kMergeFramesUnder(Dc, NULL);
     W32kEnterUserShared();
     Result = W32kDrawIcon(Dc, X, Y, Handle, Width, Height, Step, Brush, Flags);
     W32kLeaveUser();

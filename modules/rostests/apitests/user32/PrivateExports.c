@@ -161,6 +161,8 @@ static void TestWindowQueries(void)
     WINDOWPLACEMENT Placement = { sizeof(Placement) };
     RECT Rect = { 0 };
     POINT Point = { 0 };
+    HWND Children[3];
+    UINT Index, Command;
 
     ok(WindowDpi && RealOwner && InternalGetWindow && IsGdiScaled && ProcessGdiScaled && IsCoreWindow && InternalPos &&
        BaseUnits, "an export is missing\n");
@@ -174,7 +176,24 @@ static void TestWindowQueries(void)
     ok(GetLastError() == ERROR_INVALID_PARAMETER, "error %lu\n", GetLastError());
 
     ok_int(RealOwner(Window), GetCurrentProcessId());
-    ok(InternalGetWindow(Window, GW_HWNDFIRST) == GetWindow(Window, GW_HWNDFIRST), "another first window\n");
+    for (Index = 0; Index < ARRAYSIZE(Children); Index++)
+    {
+        Children[Index] = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE, 0, 0, 10, 10, Window, NULL,
+                                          GetModuleHandleW(NULL), NULL);
+        ok(Children[Index] != NULL, "error %lu\n", GetLastError());
+    }
+    for (Command = GW_HWNDFIRST; Command <= GW_CHILD; Command++)
+    {
+        for (Index = 0; Index < ARRAYSIZE(Children); Index++)
+        {
+            ok(InternalGetWindow(Children[Index], Command) == GetWindow(Children[Index], Command),
+               "child %u, command %u: another window\n", Index, Command);
+        }
+    }
+    ok(InternalGetWindow(Window, GW_CHILD) == GetWindow(Window, GW_CHILD), "another child\n");
+    ok(InternalGetWindow(Children[1], GW_HWNDFIRST) == InternalGetWindow(Window, GW_CHILD), "another first child\n");
+    for (Index = 0; Index < ARRAYSIZE(Children); Index++)
+        DestroyWindow(Children[Index]);
     SetLastError(0xbeef);
     ok(InternalGetWindow(Window, 7) == NULL, "command 7 succeeded\n");
     ok(GetLastError() == ERROR_INVALID_GW_COMMAND, "error %lu\n", GetLastError());

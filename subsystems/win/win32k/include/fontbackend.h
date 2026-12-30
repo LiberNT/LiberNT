@@ -52,6 +52,7 @@ struct gdi_font
     int                    kern_count;
     /* the following members can be accessed without locking, they are never modified after creation */
     void                  *private;  /* font backend private data */
+    struct _W32K_GLYPH_CACHE *glyph_cache;
     struct list            child_fonts;
     DWORD                  handle;
     DWORD                  cache_num;

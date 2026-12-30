@@ -20,7 +20,7 @@ host_c_test(NAME win32k.session_start SOURCE t_session_start.c COMPONENT win32kb
 host_c_test(NAME win32k.defwnd SOURCE t_defwnd.c COMPONENT win32kfull)
 host_c_test(NAME win32k.dce SOURCE t_dce.c COMPONENT win32kfull SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/region.c)
 host_c_test(NAME win32k.paint SOURCE t_paint.c COMPONENT win32kfull SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/region.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/threadlock.c)
-host_c_test(NAME win32k.font_dc SOURCE t_font_dc.c COMPONENT win32kfull SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/font/fontdc.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/font/fontnls.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/font/umfd.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/font/vertical.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/font/fonttext.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/gdi/draw.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/gdi/xform.c LIBS m)
+host_c_test(NAME win32k.font_dc SOURCE t_font_dc.c COMPONENT win32kfull SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/font/fontdc.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/font/fontnls.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/font/umfd.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/font/glyphcache.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/font/vertical.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/font/fonttext.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/gdi/draw.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/gdi/xform.c LIBS m)
 set(font_gsub_oom ${CMAKE_CURRENT_BINARY_DIR}/font_gsub_oom.h)
 host_extract(${font_gsub_oom}
     SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/font/font.c
@@ -57,6 +57,8 @@ host_c_test(NAME win32k.dwmattr SOURCE t_dwmattr.c COMPONENT win32kfull)
 host_c_test(NAME win32k.gpuout SOURCE t_gpuout.c COMPONENT win32kfull)
 host_c_test(NAME win32k.frameattr SOURCE t_frameattr.c COMPONENT win32kfull)
 host_c_test(NAME win32k.dwmread SOURCE t_dwmread.c COMPONENT win32kfull)
+host_c_test(NAME win32k.winread SOURCE t_winread.c COMPONENT win32kfull)
+host_c_test(NAME win32k.glyph_cache SOURCE t_glyph_cache.c COMPONENT win32kfull)
 host_c_test(NAME win32k.window_prop SOURCE t_window_prop.c COMPONENT win32kfull)
 host_c_test(NAME win32k.system_icon SOURCE t_system_icon.c COMPONENT win32kfull)
 host_c_test(NAME win32k.lntspi SOURCE t_lntspi.c COMPONENT win32kfull)

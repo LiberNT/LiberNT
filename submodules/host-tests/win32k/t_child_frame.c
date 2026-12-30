@@ -133,6 +133,10 @@ static VOID TestOrder(VOID)
     Entries[Low].Dx.PublishedUpdateId = 0;
     HOST_CHECK_MSG(W32kNextChildFrame(&Windows[Top], NULL) == &Entries[LowInner], "a child without a published frame is listed");
     Entries[Low].Dx.PublishedUpdateId = 1;
+    Entries[Low].Child = FALSE;
+    HOST_CHECK_MSG(W32kNextChildFrame(&Windows[Top], NULL) == &Entries[LowInner],
+                   "a window that was a top-level window until now is listed before its entry changed its kind");
+    Entries[Low].Child = TRUE;
 }
 
 static VOID TestLimit(VOID)

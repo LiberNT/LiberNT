@@ -345,6 +345,7 @@ extern void func_UpdateRectMapping(void);
 extern void func_UpdateRegion(void);
 extern void func_UserHandleCount(void);
 extern void func_UserExportTable(void);
+extern void func_UndrawnWindow(void);
 extern void func_UserHandleGrantAccess(void);
 extern void func_UserObjectQuota(void);
 extern void func_VirtualKey(void);
@@ -711,6 +712,7 @@ const struct test winetest_testlist[] =
     { "UpdateRegion", func_UpdateRegion },
     { "UserHandleCount", func_UserHandleCount },
     { "UserExportTable", func_UserExportTable },
+    { "UndrawnWindow", func_UndrawnWindow },
     { "UserHandleGrantAccess", func_UserHandleGrantAccess },
     { "UserObjectQuota", func_UserObjectQuota },
     { "VirtualKey", func_VirtualKey },

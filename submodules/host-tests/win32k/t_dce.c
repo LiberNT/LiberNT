@@ -168,11 +168,11 @@ PW32K_DC W32kCreateDc(W32K_DC_KIND Kind, PW32K_PDEV Pdev, BOOLEAN Public, HDC *H
     return &Fake->Dc;
 }
 
-VOID W32kRedirectDc(PW32K_DC Dc, PW32K_SURFACE Surface, const W32K_RGN *Vis, const RECT *Device)
+VOID W32kRedirectDc(PW32K_DC Dc, PW32K_SURFACE Surface, const W32K_RGN *Vis, const RECT *Device, POINT ScreenOffset)
 {
     PFAKE_DC Fake = CONTAINING_RECORD(Dc, FAKE_DC, Dc);
 
-    HOST_CHECK(Surface == NULL);
+    HOST_CHECK(Surface == NULL && ScreenOffset.x == 0 && ScreenOffset.y == 0);
     HOST_CHECK(Vis != NULL);
     HOST_CHECK(W32kRgnCopy(&Fake->Vis, Vis));
     Fake->Device = *Device;
@@ -278,6 +278,11 @@ static VOID Setup(VOID)
                700, 0);
     W32kEnterUserExclusive();
     W32kInitializeDces();
+    HOST_CHECK(W32kCreateWindowDce(&Top1) && Top1.Dce == NULL);
+    HOST_CHECK(W32kCreateWindowDce(&OwnWindow) && OwnWindow.Dce != NULL);
+    HOST_CHECK(W32kCreateWindowDce(&ClassWindow1) && ClassWindow1.Dce != NULL);
+    HOST_CHECK(W32kCreateWindowDce(&ClassWindow2) && ClassWindow2.Dce == NULL);
+    HOST_CHECK(W32kCreateWindowDce(&OtherOwn) && OtherOwn.Dce != NULL);
     W32kLeaveUser();
 }
 
@@ -351,7 +356,7 @@ static VOID TestOwnAndClassDc(VOID)
     HOST_CHECK(NtUserReleaseDC(Window));
 
     Other = NtUserGetDC(W32kWindowHandle(&OtherOwn));
-    HOST_CHECK(Other != NULL && OtherOwn.Dce == NULL);
+    HOST_CHECK_MSG(Other != NULL && Other != OtherOwn.Dce->Handle, "a process gets the private DC of another one");
     HOST_CHECK(NtUserReleaseDC(Other));
 
     Dc = NtUserGetDC(W32kWindowHandle(&ClassWindow1));
@@ -417,7 +422,10 @@ static VOID TestVisibleRegions(VOID)
     Sibling = NtUserGetDC(W32kWindowHandle(&ChildB));
     HOST_CHECK_MSG(VisContains(Sibling, 210, 210) && VisContains(Sibling, 250, 250), "a child without WS_CLIPSIBLINGS is clipped");
     NtUserReleaseDC(Sibling);
-    Sibling = NtUserGetDCEx(W32kWindowHandle(&ChildB), NULL, DCX_CLIPSIBLINGS);
+    LastError = 0;
+    HOST_CHECK_MSG(NtUserGetDCEx(W32kWindowHandle(&ChildB), NULL, DCX_CLIPSIBLINGS) == NULL &&
+                   LastError == ERROR_INVALID_PARAMETER, "GetDCEx makes up the DC of a window that has none");
+    Sibling = NtUserGetDCEx(W32kWindowHandle(&ChildB), NULL, DCX_CACHE | DCX_CLIPSIBLINGS);
     HOST_CHECK_MSG(!VisContains(Sibling, 210, 210) && VisContains(Sibling, 250, 250), "DCX_CLIPSIBLINGS keeps the sibling above");
     NtUserReleaseDC(Sibling);
     Sibling = NtUserGetDC(W32kWindowHandle(&ChildA));
@@ -456,7 +464,8 @@ static VOID TestDeleteAndTeardown(VOID)
 
     Cache = NtUserGetDC(W32kWindowHandle(&Top1));
     HOST_CHECK_MSG(W32kDeleteDce(Cache), "DeleteDC of a cache DC fails");
-    HOST_CHECK_MSG(!FakeDcOf(Cache)->Live, "DeleteDC leaves a cache DC alive");
+    HOST_CHECK_MSG(FakeDcOf(Cache)->Live && !FakeDcOf(Cache)->Enabled && NtUserWindowFromDC(Cache) == NULL,
+                   "DeleteDC does not give a cache DC back");
     HOST_CHECK(LockDepth == 0);
 
     Own = NtUserGetDC(W32kWindowHandle(&OwnWindow));

@@ -268,6 +268,24 @@ BOOLEAN W32kIsLowerIntegrity(PW32K_THREAD W32Thread, PW32K_THREAD Other)
     return LowerIntegrity;
 }
 
+static HANDLE Mark;
+static ULONG Marks;
+
+HANDLE W32kGetPropertyByName(PW32K_WINDOW Window, PCWSTR Name)
+{
+    HOST_CHECK(Window == &Top && Name[0] == L'L' && LockDepth == 1);
+    return Mark;
+}
+
+BOOLEAN W32kSetPropertyByName(PW32K_WINDOW Window, PCWSTR Name, HANDLE Data)
+{
+    HOST_CHECK(Window == &Top && Name[0] == L'L' && LockDepth == 1);
+    HOST_CHECK_MSG(Data != Mark, "the mark is written again");
+    Marks++;
+    Mark = Data;
+    return TRUE;
+}
+
 static VOID SetRect4(PRECT Rect, LONG Left, LONG TopEdge, LONG Right, LONG Bottom)
 {
     Rect->left = Left;
@@ -706,6 +724,61 @@ static VOID TestCopied(VOID)
     HOST_CHECK(HostPoolAllocations - HostPoolFrees == Outstanding);
 }
 
+static VOID TestDirect(VOID)
+{
+    DWM_DX_SURFACE_EXCHANGE Request;
+    DWM_DX_SURFACE_EXCHANGE Direct;
+    ULONGLONG UpdateId;
+    DWM_WIN Out;
+
+    State.FrameSeen = FALSE;
+    Marks = 0;
+    Request = Gpu(&Top, 284, 161, 0, EVENT_A);
+    HOST_CHECK(AppExchange(&Request) == STATUS_SUCCESS);
+    UpdateId = Request.UpdateId;
+    HOST_CHECK_MSG(State.FrameSeen, "a frame that GDI may draw over is not noted");
+    Direct = Gpu(&Top, 284, 161, 0, 0);
+    Direct.Action = DWM_DX_SURFACE_DIRECT;
+    HOST_CHECK_MSG(AppExchange(&Direct) == STATUS_NOT_SUPPORTED, "a frame nobody drew over is presented with GDI");
+    Fill(&Out);
+    HOST_CHECK(Out.DxUpdateId == UpdateId);
+
+    LockDepth++;
+    RTop.Dx.MergedUpdateId = UpdateId;
+    W32kSetDirectPresents(&RTop, 3);
+    LockDepth--;
+    HOST_CHECK(Marks == 1 && Mark != NULL);
+    Fill(&Out);
+    HOST_CHECK_MSG(Out.DxUpdateId == 0, "a merged frame is still a layer of its own");
+    HOST_CHECK_MSG(DwmExchange(DWM_DX_SURFACE_CONSUMED, Request.Generation, UpdateId) == STATUS_SUCCESS,
+                   "the compositor cannot give back a frame that was merged while it had it");
+    HOST_CHECK(AppExchange(&Direct) == STATUS_SUCCESS && RTop.Dx.DirectPresents == 2);
+    HOST_CHECK(RTop.Dx.DirectWriter == KeGetCurrentThread());
+    HOST_CHECK(AppExchange(&Direct) == STATUS_SUCCESS && RTop.Dx.DirectPresents == 1);
+    HOST_CHECK_MSG(AppExchange(&Direct) == STATUS_NOT_SUPPORTED && RTop.Dx.DirectPresents == 0 && Mark == NULL,
+                   "the last present that GDI draws leaves the mark");
+
+    LockDepth++;
+    W32kSetDirectPresents(&RTop, 8);
+    LockDepth--;
+    Top.DisplayAffinity = WDA_MONITOR;
+    HOST_CHECK_MSG(AppExchange(&Direct) == STATUS_NOT_SUPPORTED && Mark == NULL, "a protected window is drawn with GDI");
+    Top.DisplayAffinity = WDA_NONE;
+
+    LockDepth++;
+    W32kSetDirectPresents(&RTop, 8);
+    W32kForgetMergedFrames(&State, &Foreign);
+    HOST_CHECK_MSG(RTop.Dx.MergedUpdateId != 0, "a frame of another window is forgotten");
+    W32kForgetMergedFrames(&State, &Top);
+    LockDepth--;
+    HOST_CHECK(RTop.Dx.MergedUpdateId == 0 && RTop.Dx.DirectPresents == 0 && RTop.Dx.DirectLinger == 0 && Mark == NULL);
+    Fill(&Out);
+    HOST_CHECK_MSG(Out.DxUpdateId == UpdateId, "a frame is lost with the bitmap it was merged into");
+    LockDepth++;
+    W32kFreeDxSurface(&State, &RTop);
+    LockDepth--;
+}
+
 static VOID TestSourceGone(VOID)
 {
     DWM_DX_SURFACE_EXCHANGE Request;
@@ -1033,5 +1106,6 @@ int main(void)
     HOST_CHECK(LockDepth == 0 && DamageLocks == 0);
     TestRetiredScanout();
     TestChildEntry();
+    TestDirect();
     return HOST_CHECK_DONE();
 }

@@ -697,9 +697,28 @@ W32kIsDisplayDc(
     if (Dc == NULL)
         return FALSE;
     Display = Dc->Kind == W32kDcDisplay;
-    *Screen = Display && Dc->Pdev != NULL && Dc->Surface != NULL && Dc->Surface == Dc->Pdev->PrimarySurface;
+    /* After a display change the DC holds the old primary surface until it is next locked to draw */
+    *Screen = Display && Dc->Pdev != NULL && Dc->Surface != NULL && Dc->Redirection == NULL;
     W32kUnlockDc(Dc);
     return Display;
+}
+
+BOOLEAN
+W32kDcPointToSurface(
+    _In_ HDC Handle,
+    _Inout_ PPOINT Point)
+{
+    PW32K_DC Dc = W32kLockDcQuiet(Handle);
+    W32K_DC_ATTR Attr;
+
+    if (Dc == NULL)
+        return FALSE;
+    W32kDcReadAttr(Dc, &Attr);
+    W32kDcLogicalToDevice(&Attr, &Dc->World, Point, 1);
+    Point->x += Dc->Origin.x;
+    Point->y += Dc->Origin.y;
+    W32kUnlockDc(Dc);
+    return TRUE;
 }
 
 static
@@ -1125,6 +1144,20 @@ W32kDcLogicalToDeviceFix(
     W32kXformPointsFix(&Full, Points, Count);
 }
 
+static
+LONG
+W32kDcMirroredToLogical(
+    _In_ const W32K_DC_ATTR *Attr,
+    _In_ LONG X)
+{
+    double Scale = (double)Attr->WindowExtent.cx / (double)Attr->ViewportExtent.cx;
+    double Origin = (double)(W32kXformMirrorOrigin(Attr) + Attr->WindowOrigin.x) - Scale * Attr->ViewportOrigin.x;
+    double Part = -Scale * X;
+
+    /* The distance and the origin are rounded one after the other */
+    return (LONG)(W32kXformFloor(Origin + 0.5) + (Part < 0 ? -(LONGLONG)(0.5 - Part) : (LONGLONG)(Part + 0.5)));
+}
+
 BOOLEAN
 W32kDcDeviceToLogical(
     _In_ const W32K_DC_ATTR *Attr,
@@ -1136,7 +1169,7 @@ W32kDcDeviceToLogical(
     ULONG Index;
     LONG Height;
 
-    if (!W32kXformIsIdentity(World) || (Attr->Layout & LAYOUT_RTL))
+    if (!W32kXformIsIdentity(World))
     {
         W32kXformPageToDevice(Attr, &Page);
         W32kXformCombine(&Full, World, &Page);
@@ -1150,7 +1183,9 @@ W32kDcDeviceToLogical(
         return FALSE;
     for (Index = 0; Index < Count; Index++)
     {
-        Points[Index].x = W32kScale(Points[Index].x - Attr->ViewportOrigin.x, Attr->WindowExtent.cx,
+        Points[Index].x = (Attr->Layout & LAYOUT_RTL) ?
+                          W32kDcMirroredToLogical(Attr, Points[Index].x) :
+                          W32kScale(Points[Index].x - Attr->ViewportOrigin.x, Attr->WindowExtent.cx,
                                     Attr->ViewportExtent.cx) + Attr->WindowOrigin.x;
         Points[Index].y = W32kScale(Points[Index].y - Attr->ViewportOrigin.y, Attr->WindowExtent.cy,
                                     Height) + Attr->WindowOrigin.y;
@@ -2466,6 +2501,40 @@ W32kResetDc(
         W32kFreeSave(CONTAINING_RECORD(RemoveHeadList(&Saves), W32K_DC_SAVE, Link), Dc->Header.Handle);
 }
 
+/* Gives a DC the coordinates and the clip region of a new one; the caller saved the DC */
+BOOLEAN
+W32kResetDcSpace(
+    _In_ HDC Handle)
+{
+    W32K_DC_ATTR Attr, Reset;
+    PW32K_DC Dc;
+
+    PAGED_CODE();
+
+    Dc = W32kLockDc(Handle);
+    if (Dc == NULL)
+        return FALSE;
+    ASSERT(!IsListEmpty(&Dc->Saves));
+    W32kDcReadAttr(Dc, &Attr);
+    W32kDefaultDcAttr(&Reset, Handle);
+    Attr.GraphicsMode = Reset.GraphicsMode;
+    Attr.Layout = Reset.Layout;
+    Attr.MapMode = Reset.MapMode;
+    Attr.WindowOrigin = Reset.WindowOrigin;
+    Attr.WindowExtent = Reset.WindowExtent;
+    Attr.ViewportOrigin = Reset.ViewportOrigin;
+    Attr.ViewportExtent = Reset.ViewportExtent;
+    W32kDcWriteAttr(Dc, &Attr);
+    W32kXformIdentity(&Dc->World);
+    Dc->HasClip = FALSE;
+    Dc->HasMeta = FALSE;
+    W32kRgnSetRect(&Dc->Clip, 0, 0, 0, 0);
+    W32kRgnSetRect(&Dc->Meta, 0, 0, 0, 0);
+    Dc->RaoDirty = TRUE;
+    W32kUnlockDc(Dc);
+    return TRUE;
+}
+
 BOOL
 APIENTRY
 NtGdiRestoreDC(
@@ -2584,6 +2653,9 @@ W32kSelectClip(
     if (Mode < RGN_MIN || Mode > RGN_MAX)
         return ERROR;
 
+    /* Without a clip region an intersection takes the whole new one, also outside the surface */
+    if (!Dc->HasClip && Mode == RGN_AND)
+        Mode = RGN_COPY;
     if (!Dc->HasClip && Mode != RGN_COPY)
     {
         W32kRgnInitialize(&Device);
@@ -2642,6 +2714,7 @@ NtGdiExtSelectClipRgn(
     _In_ INT Mode)
 {
     PW32K_REGION Region = NULL;
+    W32K_DC_ATTR Attr;
     W32K_RGN Copy;
     PW32K_DC Dc;
     INT Result;
@@ -2683,6 +2756,9 @@ NtGdiExtSelectClipRgn(
         W32kRgnFree(&Copy);
         return ERROR;
     }
+    W32kDcReadAttr(Dc, &Attr);
+    if (Region != NULL && (Attr.Layout & LAYOUT_RTL))
+        W32kRgnMirror(&Copy, Attr.VisRect.right - Attr.VisRect.left);
     Result = W32kSelectClip(Dc, Region != NULL ? &Copy : NULL, Mode);
     W32kUnlockDc(Dc);
     W32kRgnFree(&Copy);

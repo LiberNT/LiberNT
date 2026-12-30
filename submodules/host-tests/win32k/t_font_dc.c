@@ -91,6 +91,17 @@ VOID NTAPI W32kDereferenceGdiObject(PVOID Object)
     Header->References--;
 }
 
+VOID NTAPI W32kSelectGdiObject(PVOID Object)
+{
+    HOST_CHECK(InterlockedIncrement(&((PW32K_GDI_OBJECT)Object)->Selections) > 0);
+}
+
+VOID NTAPI W32kUnselectGdiObject(PVOID Object)
+{
+    HOST_CHECK(InterlockedDecrement(&((PW32K_GDI_OBJECT)Object)->Selections) >= 0);
+    W32kDereferenceGdiObject(Object);
+}
+
 PVOID NTAPI W32kGetStockGdiObject(ULONG Index)
 {
     return Index < RTL_NUMBER_OF(StockObjects) ? &StockObjects[Index] : NULL;
@@ -279,7 +290,7 @@ static LONG SelectFontFailure;
 static int ExerciseAllocGdiFontFailure(void)
 {
     HostPoolFailAfter = FontAllocFailure;
-    return alloc_gdi_font(NULL, &FontDataByte, 1) == NULL ? 0 : 2;
+    return alloc_gdi_font(NULL, &FontDataByte, 1, NULL) == NULL ? 0 : 2;
 }
 
 static int ExerciseAllocGdiFontSuccess(void)
@@ -287,7 +298,7 @@ static int ExerciseAllocGdiFontSuccess(void)
     struct gdi_font *font;
 
     HostPoolFailAfter = -1;
-    font = alloc_gdi_font(NULL, &FontDataByte, 1);
+    font = alloc_gdi_font(NULL, &FontDataByte, 1, NULL);
     if (font == NULL)
         return 2;
     free_gdi_font(font);
@@ -380,7 +391,7 @@ static int ExerciseFontHandleExhaustion(void)
     next_free = NULL;
     next_unused = font_handles + MAX_FONT_HANDLES;
     HostPoolFailAfter = -1;
-    font = alloc_gdi_font(NULL, &FontDataByte, 1);
+    font = alloc_gdi_font(NULL, &FontDataByte, 1, NULL);
     return font == NULL ? 0 : 2;
 }
 

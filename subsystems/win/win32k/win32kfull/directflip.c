@@ -594,7 +594,7 @@ W32kFlipGrant(
         return;
     }
     Behind = W32kFlipIsBehind(State);
-    if (!Behind && !Dx->Publication->Idle)
+    if (Behind ? KeQueryInterruptTime() - Dx->Publication->Published >= W32K_FLIP_BEHIND_MS * 10000ULL : !Dx->Publication->Idle)
         return;
 
     RtlZeroMemory(&Request, sizeof(Request));
@@ -613,7 +613,8 @@ W32kFlipGrant(
     Request.Wake = 0;
     Flip->Grant = Request;
     Flip->Stats.Scanout = TRUE;
-    Flip->BehindSince = Behind ? KeQueryInterruptTime() : 0;
+    ASSERT(!Behind || Dx->Publication->Published != 0);
+    Flip->BehindSince = Behind ? Dx->Publication->Published : 0;
 }
 
 VOID

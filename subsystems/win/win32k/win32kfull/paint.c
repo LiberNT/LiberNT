@@ -956,12 +956,49 @@ W32kSysColorsSet(
         W32kRedrawWindow(DesktopWindow, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
 }
 
+/* The compositor keeps the pictures of the windows across a mode change of the same depth: only what has none is drawn again */
+static
+VOID
+W32kRedrawChangedScreen(
+    _In_ PW32K_DESKTOP Desktop,
+    _In_ PW32K_WINDOW DesktopWindow,
+    _In_ BOOLEAN DepthChanged)
+{
+    W32K_POOL_LOCK HandlesLock;
+    PW32K_WINDOW Window;
+    HWND *Handles;
+    ULONG Count;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(DesktopWindow->Flags & W32K_WINDOW_DESKTOP);
+
+    if (DepthChanged || !W32kIsCompositorAttached())
+    {
+        W32kRedrawWindow(DesktopWindow, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+        return;
+    }
+    W32kCompositionDisplayChanged();
+    W32kRedrawWindow(DesktopWindow, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_NOCHILDREN);
+    Count = W32kSnapshotTopLevel(Desktop, &Handles, &HandlesLock);
+    for (Index = 0; Index < Count; Index++)
+    {
+        Window = W32kValidateWindow(Handles[Index]);
+        if (Window != NULL && (Window->Style & WS_VISIBLE) && Window->Redirection == NULL && W32kIsRedirectedTopLevel(Window))
+            W32kRedrawWindow(Window, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+    }
+    if (Handles != NULL)
+        W32kFreeSnapshot(Handles, &HandlesLock);
+}
+
 /* A display mode change: the desktop window takes the new screen and its top-level windows hear of it */
 VOID
 NTAPI
 W32kDesktopDisplayChanged(
     _In_ PW32K_DESKTOP Desktop,
     _In_ ULONG BitsPerPixel,
+    _In_ BOOLEAN DepthChanged,
     _In_ ULONG Width,
     _In_ ULONG Height)
 {
@@ -1004,7 +1041,7 @@ W32kDesktopDisplayChanged(
         W32kFreeSnapshot(Handles, &HandlesLock);
     DesktopWindow = W32kGetDesktopWindow(Desktop);
     if (DesktopWindow != NULL && Desktop == W32kGetInputDesktop())
-        W32kRedrawWindow(DesktopWindow, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+        W32kRedrawChangedScreen(Desktop, DesktopWindow, DepthChanged);
 }
 
 VOID
@@ -2005,6 +2042,45 @@ NtUserEndPaint(
     return UserPaint != NULL;
 }
 
+/* The full content of a window that is shown ignores the coordinates and the clip region of the target */
+static
+BOOL
+W32kPrintWindowContent(
+    _In_ PW32K_WINDOW Window,
+    _In_ HDC Target,
+    _In_ BOOLEAN ClientOnly,
+    _In_ BOOLEAN Full,
+    _In_ BOOLEAN Readable,
+    _In_ BOOLEAN Bare)
+{
+    const RECT *Area = ClientOnly ? &Window->ClientRect : &Window->WindowRect;
+    LONG Width = Area->right - Area->left;
+    LONG Height = Area->bottom - Area->top;
+    PW32K_WINDOW Root;
+    HDC WindowDc;
+    BOOL Result;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Width >= 0);
+    ASSERT(Height >= 0);
+
+    if (!NtGdiPatBlt(Target, 0, 0, Width, Height, BLACKNESS))
+        return FALSE;
+    if (!Readable || (Full && W32kPrintComposedWindow(Window, Target, ClientOnly)))
+        return TRUE;
+    /* The lock was released: the window can be protected or closed now */
+    Root = W32kWindowAlive(Window) ? W32kRedirectionTopLevel(Window) : NULL;
+    if (Bare || !W32kWindowAlive(Window) || (Full && Root != NULL && Root->DisplayAffinity != WDA_NONE))
+        return TRUE;
+    WindowDc = W32kGetDcEx(Window, NULL, ClientOnly ? DCX_CACHE : (DCX_CACHE | DCX_WINDOW));
+    if (WindowDc == NULL)
+        return FALSE;
+    /* FIXME: without a compositor the parts of the window that other windows cover are copied from the screen */
+    Result = NtGdiBitBlt(Target, 0, 0, Width, Height, WindowDc, 0, 0, SRCCOPY | NOMIRRORBITMAP, CLR_INVALID, 0);
+    W32kReleaseDc(WindowDc, FALSE);
+    return Result;
+}
+
 BOOL
 NTAPI
 NtUserPrintWindow(
@@ -2021,9 +2097,8 @@ NtUserPrintWindow(
     BOOLEAN Shown;
     BOOLEAN Protected;
     BOOLEAN Bare;
-    BOOLEAN Separate;
+    BOOLEAN Separate = FALSE;
     BOOL Result = TRUE;
-    HDC WindowDc;
 
     PAGED_CODE();
 
@@ -2071,32 +2146,33 @@ NtUserPrintWindow(
         return FALSE;
     }
     /* The window paints itself and its image is copied: it never gets WM_PRINT, and a hidden window prints black */
-    if (!NtGdiPatBlt(Dc, 0, 0, Width, Height, BLACKNESS))
+    if (Shown)
     {
-        Result = FALSE;
-    }
-    else if (Shown && !(Protected && (Bare || Full)) &&
-             !(Full && W32kPrintComposedWindow(Window, Dc, (Flags & PW_CLIENTONLY) != 0)) && W32kWindowAlive(Window))
-    {
-        Root = W32kRedirectionTopLevel(Window);
-        Separate = Root == Window && W32kBeginWindowPrint(Window);
+        Separate = !Full && Root == Window && W32kBeginWindowPrint(Window);
         W32kRedrawWindow(Window, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
         if (Separate)
             W32kFinishWindowPaint(Window);
-        /* The lock was released: the window can be protected or closed now */
-        Root = W32kWindowAlive(Window) ? W32kRedirectionTopLevel(Window) : NULL;
-        Protected = Root != NULL && Root->DisplayAffinity != WDA_NONE;
-        WindowDc = W32kWindowAlive(Window) && !Bare && !(Protected && Full) ?
-            W32kGetDcEx(Window, NULL, (Flags & PW_CLIENTONLY) ? W32K_DCX_USESTYLE : (W32K_DCX_USESTYLE | DCX_WINDOW)) : NULL;
-        if (WindowDc != NULL)
-        {
-            /* FIXME: without a compositor the parts of the window that other windows cover are copied from the screen */
-            Result = NtGdiBitBlt(Dc, 0, 0, Width, Height, WindowDc, 0, 0, SRCCOPY, CLR_INVALID, 0);
-            W32kReleaseDc(WindowDc, FALSE);
-        }
-        if (Separate)
-            W32kEndWindowPrint(Window);
     }
+    if (W32kWindowAlive(Window))
+    {
+        Root = W32kRedirectionTopLevel(Window);
+        Shown = W32kIsWindowShown(Window);
+        Protected = Root != NULL && Root->DisplayAffinity != WDA_NONE;
+        Full = Full && Shown;
+        if (Full && (NtGdiSaveDC(Dc) == 0 || !W32kResetDcSpace(Dc)))
+        {
+            Result = FALSE;
+        }
+        else
+        {
+            Result = W32kPrintWindowContent(Window, Dc, (Flags & PW_CLIENTONLY) != 0, Full,
+                                            Shown && !(Protected && (Bare || Full)), Bare);
+            if (Full)
+                NtGdiRestoreDC(Dc, -1);
+        }
+    }
+    if (Separate)
+        W32kEndWindowPrint(Window);
     W32kThreadUnlock(&WindowLock);
     W32kLeaveUser();
     return Result;

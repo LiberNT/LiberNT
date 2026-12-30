@@ -154,6 +154,39 @@ W32kCaptionBarHeight(
     return W32kGetSystemMetric((Window->ExStyle & WS_EX_TOOLWINDOW) ? SM_CYSMCAPTION : SM_CYCAPTION);
 }
 
+/* Whether the compositor draws the caption and the borders of a window */
+BOOLEAN
+W32kHasComposedFrame(
+    _In_ PW32K_WINDOW Window)
+{
+    return !(Window->Style & WS_MINIMIZE) && (Window->Style & WS_CAPTION) == WS_CAPTION &&
+           W32kFrameProperty(Window, DWM_PROP_NC_RENDERING_POLICY) != DWM_NC_RENDERING_DISABLED;
+}
+
+/* Whether a pixel, in window coordinates, lies in the caption or in a border */
+BOOLEAN
+W32kIsPixelInFrame(
+    _In_ PW32K_WINDOW Window,
+    _In_ const POINT *Pixel)
+{
+    LONG ClientY = Window->ClientRect.top - Window->WindowRect.top;
+    LONG CaptionHeight = 0;
+    LONG BorderX;
+    LONG BorderY;
+    RECT Inside;
+
+    ASSERT(W32kIsUserLocked());
+
+    W32kNcInsideRect(Window, &Inside);
+    BorderX = max(0L, Inside.left);
+    BorderY = max(0L, Inside.top);
+    if (ClientY > 0)
+        CaptionHeight = min(ClientY, BorderY + max(1L, W32kCaptionBarHeight(Window)));
+    return Pixel->y < CaptionHeight || Pixel->x < BorderX ||
+           Pixel->x >= Window->WindowRect.right - Window->WindowRect.left - BorderX ||
+           Pixel->y >= Window->WindowRect.bottom - Window->WindowRect.top - BorderY;
+}
+
 static
 VOID
 W32kFillFrameChrome(

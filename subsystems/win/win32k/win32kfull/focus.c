@@ -57,6 +57,7 @@ typedef struct _W32K_FOREGROUND_SESSION
     W32K_PROCESS_MARK W32kAllowedForeground;
     BOOLEAN W32kAllowAnyForeground;
     W32K_PROCESS_MARK W32kLastInputProcess;
+    W32K_PROCESS_MARK W32kThreadForeground;
     W32K_PROCESS_MARK W32kForegroundLock;
     HWND W32kFallbackForeground;
     BOOLEAN DesktopInFront;
@@ -82,6 +83,7 @@ W32K_DEFINE_SESSION_PART(W32kForegroundSession, W32K_FOREGROUND_SESSION, W32kIni
 #define W32kAllowedForeground (W32kForegroundSessionOf()->W32kAllowedForeground)
 #define W32kAllowAnyForeground (W32kForegroundSessionOf()->W32kAllowAnyForeground)
 #define W32kLastInputProcess (W32kForegroundSessionOf()->W32kLastInputProcess)
+#define W32kThreadForeground (W32kForegroundSessionOf()->W32kThreadForeground)
 #define W32kForegroundLock (W32kForegroundSessionOf()->W32kForegroundLock)
 
 BOOLEAN NTAPI PsIsProcessBeingDebugged(_In_ PEPROCESS Process);
@@ -119,6 +121,7 @@ W32kForegroundInputEvent(
 
     Process = Target->Process->Process;
     W32kMarkProcess(&W32kLastInputProcess, Process);
+    W32kMarkProcess(&W32kThreadForeground, Process);
     if (!W32kIsMarkedProcess(&W32kAllowedForeground, Process))
         W32kMarkProcess(&W32kAllowedForeground, NULL);
     W32kAllowAnyForeground = FALSE;
@@ -418,13 +421,17 @@ W32kCanSetForeground(
     return Allowed;
 }
 
-/* A thread of the foreground process starts with the right to one activation in the foreground */
+/* A thread of the foreground process, or of the one with the last input unless it gave the right away, starts with one activation in the foreground */
 BOOLEAN
 W32kStartsInForeground(
     _In_ PW32K_THREAD W32Thread)
 {
     PW32K_WINDOW Window = W32kGetForegroundWindow();
 
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (W32kIsMarkedProcess(&W32kThreadForeground, W32Thread->Process->Process))
+        return TRUE;
     return Window != NULL && Window->Thread != NULL && Window->Thread->Process == W32Thread->Process;
 }
 
@@ -464,7 +471,7 @@ W32kUseForegroundRight(
         if (W32kIsMarkedProcess(&W32kForegroundLock, ForegroundProcess) || W32kThreadInMenuLoop(Window->Thread))
             return FALSE;
     }
-    Allowed = Queue->ForegroundRight || W32kAllowAnyForeground || W32kIsMarkedProcess(&W32kAllowedForeground, Process);
+    Allowed = Queue->ForegroundRight || W32kIsMarkedProcess(&W32kAllowedForeground, Process);
     Queue->ForegroundRight = FALSE;
     if (ForegroundProcess == Process)
         Grant = W32kFindForegroundGrant(&W32kLaunchForegroundGrants, PsGetProcessId(Process));
@@ -478,7 +485,7 @@ W32kUseForegroundRight(
     return Allowed;
 }
 
-/* A shown window takes the foreground when none has it and the desktop was not put there, for the foreground queue, the process of the last input or with a right */
+/* A shown window takes the foreground when none has it and the desktop was not put there, for the foreground queue or with a right */
 static
 BOOLEAN
 W32kMayActivateInForeground(
@@ -493,14 +500,7 @@ W32kMayActivateInForeground(
         return TRUE;
     if (W32kUseForegroundRight(W32Thread))
         return TRUE;
-    if (Window == NULL && !W32kForegroundSessionOf()->DesktopInFront)
-        return TRUE;
-    if (Window != NULL && Window->Thread != NULL &&
-        (W32kIsMarkedProcess(&W32kForegroundLock, Window->Thread->Process->Process) || W32kThreadInMenuLoop(Window->Thread)))
-    {
-        return FALSE;
-    }
-    return W32kIsMarkedProcess(&W32kLastInputProcess, W32Thread->Process->Process);
+    return Window == NULL && !W32kForegroundSessionOf()->DesktopInFront;
 }
 
 static
@@ -2484,6 +2484,7 @@ NtUserAllowSetForegroundWindow(
     }
     W32kAllowAnyForeground = (Process == NULL);
     W32kMarkProcess(&W32kAllowedForeground, Process);
+    W32kMarkProcess(&W32kThreadForeground, Process);
     W32kLeaveUser();
     if (Process != NULL)
         ObDereferenceObject(Process);

@@ -57,6 +57,8 @@ struct gdi_font_face
     WCHAR        *file;
     void         *data_ptr;
     SIZE_T        data_size;
+    BOOL          file_queried;          /* writetime and data_size of the file are known */
+    FILETIME      writetime;
     UINT          face_index;
     FONTSIGNATURE fs;
     UINT          ntmFlags;
@@ -1720,7 +1722,23 @@ static void free_font_handle( DWORD handle )
     }
 }
 
-static struct gdi_font *alloc_gdi_font( const WCHAR *file, void *data_ptr, SIZE_T data_size )
+static BOOL get_font_file_info( const WCHAR *file, FILETIME *writetime, SIZE_T *size )
+{
+    FILE_NETWORK_OPEN_INFORMATION info;
+    UNICODE_STRING nt_name;
+    OBJECT_ATTRIBUTES attr;
+
+    RtlInitUnicodeString( &nt_name, file );
+    InitializeObjectAttributes( &attr, &nt_name, OBJ_CASE_INSENSITIVE, NULL, NULL );
+    if (!NT_SUCCESS(NtQueryFullAttributesFile( &attr, &info ))) return FALSE;
+    writetime->dwLowDateTime  = info.LastWriteTime.LowPart;
+    writetime->dwHighDateTime = info.LastWriteTime.HighPart;
+    *size = info.EndOfFile.QuadPart;
+    return TRUE;
+}
+
+static struct gdi_font *alloc_gdi_font( const WCHAR *file, void *data_ptr, SIZE_T data_size,
+                                        struct gdi_font_face *face )
 {
     UINT len = file ? lstrlenW(file) : 0;
     struct gdi_font *font = W32kFontAlloc(offsetof(struct gdi_font, file[len + 1]), TRUE);
@@ -1734,27 +1752,23 @@ static struct gdi_font *alloc_gdi_font( const WCHAR *file, void *data_ptr, SIZE_
 
     if (file)
     {
-        FILE_NETWORK_OPEN_INFORMATION info;
-        UNICODE_STRING nt_name;
-        OBJECT_ATTRIBUTES attr;
+        BOOL known;
 
-        nt_name.Buffer = (WCHAR *)file;
-        nt_name.Length = nt_name.MaximumLength = len * sizeof(WCHAR);
-
-        attr.Length = sizeof(attr);
-        attr.RootDirectory = 0;
-        attr.Attributes = OBJ_CASE_INSENSITIVE;
-        attr.ObjectName = &nt_name;
-        attr.SecurityDescriptor = NULL;
-        attr.SecurityQualityOfService = NULL;
-
-        if (!NtQueryFullAttributesFile( &attr, &info ))
+        /* A face keeps what its file said: every size of it, and every font linked to it, asks again */
+        ASSERT( !face || ExIsResourceAcquiredExclusiveLite( &font_lock ));
+        if (face && face->file_queried)
         {
-            font->writetime.dwLowDateTime  = info.LastWriteTime.LowPart;
-            font->writetime.dwHighDateTime = info.LastWriteTime.HighPart;
-            font->data_size = info.EndOfFile.QuadPart;
-            memcpy( font->file, file, len * sizeof(WCHAR) );
+            font->writetime = face->writetime;
+            font->data_size = face->data_size;
+            known = TRUE;
         }
+        else if ((known = get_font_file_info( file, &font->writetime, &font->data_size )) && face)
+        {
+            face->writetime = font->writetime;
+            face->data_size = font->data_size;
+            face->file_queried = TRUE;
+        }
+        if (known) memcpy( font->file, file, len * sizeof(WCHAR) );
     }
     else
     {
@@ -1799,12 +1813,12 @@ static inline const WCHAR *get_gdi_font_name( struct gdi_font *font )
     return font->use_logfont_name ? font->lf.lfFaceName : (WCHAR *)font->otm.otmpFamilyName;
 }
 
-static struct gdi_font *create_gdi_font( const struct gdi_font_face *face, const WCHAR *family_name,
+static struct gdi_font *create_gdi_font( struct gdi_font_face *face, const WCHAR *family_name,
                                          const LOGFONTW *lf )
 {
     struct gdi_font *font;
 
-    if (!(font = alloc_gdi_font( face->file, face->data_ptr, face->data_size ))) return NULL;
+    if (!(font = alloc_gdi_font( face->file, face->data_ptr, face->data_size, face ))) return NULL;
     font->fs = face->fs;
     font->lf = *lf;
     font->fake_italic = (lf->lfItalic && !(face->ntmFlags & NTM_ITALIC));
@@ -2186,7 +2200,7 @@ W32K_DEFINE_SESSION_PART(W32kFontCacheSession, W32K_FONT_CACHE_SESSION, W32kInit
 #define gdi_font_list (W32kFontCacheSessionOf()->gdi_font_list)
 #define unused_gdi_font_list (W32kFontCacheSessionOf()->unused_gdi_font_list)
 #define unused_font_count (W32kFontCacheSessionOf()->unused_font_count)
-#define UNUSED_CACHE_SIZE 10
+#define UNUSED_CACHE_SIZE 32
 
 static BOOL fontcmp( const struct gdi_font *font, DWORD hash, const LOGFONTW *lf,
                      const FMAT2 *matrix, BOOL can_use_bitmap )
@@ -5355,7 +5369,7 @@ ULONG GreMakeFontDir( DWORD embed, BYTE *buffer, UINT size, const WCHAR *path, U
     if (!font_funcs) return 0;
 
     W32kFontLock( &font_lock );
-    font = alloc_gdi_font( path, NULL, 0 );
+    font = alloc_gdi_font( path, NULL, 0, NULL );
     if (font)
     {
         font->lf.lfHeight = 100;

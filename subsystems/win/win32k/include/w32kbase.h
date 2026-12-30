@@ -198,13 +198,15 @@ typedef struct _W32K_FULL_CALLBACKS
     BOOLEAN (NTAPI *ThreadHoldsDesktop)(_In_ PW32K_THREAD W32Thread);
     VOID (NTAPI *ThreadDesktopChanged)(_In_ PW32K_THREAD W32Thread);
     VOID (NTAPI *InputDesktopSwitched)(_In_ PW32K_DESKTOP Desktop);
-    VOID (NTAPI *DisplayModeChanged)(_In_ PW32K_DESKTOP Desktop, _In_ ULONG BitsPerPixel, _In_ ULONG Width, _In_ ULONG Height);
+    VOID (NTAPI *DisplayModeChanged)(_In_ PW32K_DESKTOP Desktop, _In_ ULONG BitsPerPixel, _In_ BOOLEAN DepthChanged, _In_ ULONG Width, _In_ ULONG Height);
     BOOLEAN (NTAPI *WindowScreenRect)(_In_ HWND Window, _Out_ PRECT Rect);
     BOOLEAN (NTAPI *PrivateSystemParameter)(_In_ UINT Action, _Inout_updates_bytes_(Size) PVOID Buffer, _In_ ULONG Size);
     VOID (NTAPI *PointerMoved)(_In_ BOOLEAN DisplayChanged);
     BOOLEAN (NTAPI *MeasureFont)(_In_ const struct tagLOGFONTW *Font, _Out_ PLONG Height, _Out_ PLONG AverageWidth);
     VOID (NTAPI *FrameMetricsChanged)(_In_ PW32K_DESKTOP Desktop, _In_ INT Caption, _In_ INT Menu, _In_ INT Border);
     VOID (NTAPI *DisplayScaleChanged)(_In_ PW32K_DESKTOP Desktop, _In_ ULONG BitsPerPixel);
+    VOID (NTAPI *CompositionTargetChanged)(_In_opt_ HWND TopLevel);
+    VOID (NTAPI *CompositionContentTaken)(VOID);
 } W32K_FULL_CALLBACKS, *PW32K_FULL_CALLBACKS;
 
 W32KBASEAPI NTSTATUS NTAPI W32kBaseInitialize(VOID);

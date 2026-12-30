@@ -589,7 +589,6 @@ W32kHoldRuns(
 }
 
 /* The theme and the shell hold the composition while they lay out again: nothing is presented meanwhile */
-static
 BOOLEAN
 W32kCompositionHeld(
     _In_ PW32K_WINDOW Desktop)
@@ -614,7 +613,6 @@ W32kCompositionDesktopChanged(VOID)
     W32kUnlockDamage(State);
 }
 
-/* The next frame reads the place, the order and the visibility of the windows itself, but has to be asked for */
 /* The frame of a window tells whether it is the active one */
 VOID
 W32kCompositionForegroundChanged(VOID)
@@ -649,6 +647,41 @@ W32kCompositionPlacementChanged(
     ASSERT(Window->Redirection->Window == Window);
     W32kLockDamage(State);
     W32kAddDamageLocked(State, NULL, FALSE);
+    W32kUnlockDamage(State);
+}
+
+/* A composition target came to a top-level window, or one went and only the whole screen covers where it was */
+VOID
+NTAPI
+W32kCompositionTargetChanged(
+    _In_opt_ HWND TopLevel)
+{
+    PW32K_WINDOW Window = TopLevel != NULL ? W32kValidateWindow(TopLevel) : NULL;
+    PW32K_COMPOSE_SESSION State = W32kComposeState();
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Window != NULL)
+    {
+        W32kCompositionWindowChanged(Window);
+        return;
+    }
+    W32kLockDamage(State);
+    W32kAddDamageLocked(State, NULL, TRUE);
+    W32kUnlockDamage(State);
+}
+
+/* The next frame draws the whole new screen from the pictures the windows have */
+VOID
+W32kCompositionDisplayChanged(VOID)
+{
+    PW32K_COMPOSE_SESSION State = W32kComposeState();
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kDiscardScreenCopy(State);
+    W32kLockDamage(State);
+    W32kAddDamageLocked(State, NULL, TRUE);
     W32kUnlockDamage(State);
 }
 
@@ -727,6 +760,46 @@ W32kTakeRedirectionDirty(
     return TRUE;
 }
 
+/*
+ * Windows shows a window with a caption or borders before its program has drawn anything. A short wait keeps the
+ * empty client area off the screen when the program is about to draw it.
+ */
+static
+BOOLEAN
+W32kRevealUndrawnWindow(
+    _Inout_ PW32K_COMPOSE_SESSION State,
+    _Inout_ PW32K_REDIRECTION Redirection)
+{
+    ULONGLONG Now;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Redirection->Surface == NULL || Redirection->UpdateId != 0 || !W32kHasComposedFrame(Redirection->Window) ||
+        (Redirection->Window->ExStyle & WS_EX_LAYERED))
+    {
+        return TRUE;
+    }
+    Now = KeQueryInterruptTime();
+    if (Redirection->UndrawnSince == 0)
+        Redirection->UndrawnSince = Now;
+    ASSERT(Now >= Redirection->UndrawnSince);
+    W32kLockDamage(State);
+    if (Redirection->Dirty.left >= Redirection->Dirty.right || Redirection->Dirty.top >= Redirection->Dirty.bottom)
+    {
+        if (!Redirection->Revealed && Now - Redirection->UndrawnSince < W32K_FIRST_DRAW_MS * 10000ULL)
+        {
+            W32kUnlockDamage(State);
+            return FALSE;
+        }
+        Redirection->Dirty.left = 0;
+        Redirection->Dirty.top = 0;
+        Redirection->Dirty.right = Redirection->Width;
+        Redirection->Dirty.bottom = Redirection->Height;
+    }
+    W32kUnlockDamage(State);
+    return TRUE;
+}
+
 static
 NTSTATUS
 W32kBuildFrame(
@@ -798,6 +871,7 @@ W32kBuildFrame(
     {
         Frame->Held = 1;
         Frame->IdleRetryMs = W32K_HOLD_RETRY_MS;
+        W32kFailWindowReads(State);
         W32kFillFrameScreenRead(State, Frame);
         return STATUS_SUCCESS;
     }
@@ -871,6 +945,8 @@ W32kBuildFrame(
         Redirection = Stack[Index]->Redirection;
         ASSERT(Redirection != NULL);
         ASSERT(Redirection->Window == Stack[Index]);
+        if (!W32kRevealUndrawnWindow(State, Redirection))
+            Frame->IdleRetryMs = W32K_HOLD_RETRY_MS;
         Damaged = W32kTakeRedirectionDirty(State, Redirection);
         if (Stack[Index] == Direct || !W32kHasFrameContent(Redirection))
             continue;
@@ -977,10 +1053,12 @@ W32kBuildFrame(
     Frame->BlurRectCount = BlurCount;
     Frame->ShapeRectCount = ShapeCount;
     Frame->FullDamage = Full;
-    Frame->Dirty = Full || (Damage.left < Damage.right && Damage.top < Damage.bottom) || Frame->ClosedCount != 0;
+    Frame->Dirty = Full || (Damage.left < Damage.right && Damage.top < Damage.bottom) || Frame->ClosedCount != 0 ||
+                   Frame->DCompPending;
     W32kSetCopyLeavesOut(State, Excluded);
     Frame->CaptureStamp = State->LeavesOut ? State->CaptureStamp : 0;
     W32kFillFrameScreenRead(State, Frame);
+    W32kPictureFrameBuilt(State, Frame->Dirty != 0);
     Frame->DmgL = Damage.left;
     Frame->DmgT = Damage.top;
     Frame->DmgR = Damage.right;
@@ -996,7 +1074,7 @@ W32kBuildFrame(
         W32kFlipChoose(State, Frame, Windows, Stack, Stacked);
     W32kFlipSnapshot(State, Frame, Windows);
     /* A frame with nothing to draw is what the screen already shows */
-    if (Frame->Dirty == 0 && !Frame->DCompPending)
+    if (Frame->Dirty == 0)
         W32kFrameDone(State);
     return STATUS_SUCCESS;
 }

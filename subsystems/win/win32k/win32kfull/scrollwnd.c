@@ -339,6 +339,7 @@ NtUserScrollDC(
         W32kDereferenceGdiObject(Region);
     }
 
+    W32kMergeFramesUnder(Dc, NULL);
     RtlZeroMemory(&UpdateRect, sizeof(UpdateRect));
     W32kRgnInitialize(&Update);
     W32kEnterUserExclusive();
@@ -635,6 +636,7 @@ NtUserScrollWindowEx(
         return ERROR;
     }
 
+    W32kMergeFramesInWindow(Handle);
     W32kEnterUserExclusive();
     Window = W32kValidateWindow(Handle);
     if (Window == NULL)

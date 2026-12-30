@@ -227,6 +227,7 @@ W32kBltIntersect(
     return Result->left < Result->right && Result->top < Result->bottom;
 }
 
+/* A source is read wherever its surface has pixels, also outside the visible region of its DC */
 static
 BOOLEAN
 W32kBltSourceVisible(
@@ -240,8 +241,6 @@ W32kBltSourceVisible(
     Area.top = 0;
     Area.right = Source->Surface->sizlBitmap.cx;
     Area.bottom = Source->Surface->sizlBitmap.cy;
-    if (Source->Dc != NULL && Source->Dc->Vis.Count != 0 && !W32kBltIntersect(&Area, &Area, &Source->Dc->Vis.Extents))
-        return FALSE;
     Bounds = Coords->visrect;
     return W32kBltIntersect(&Coords->visrect, &Bounds, &Area);
 }
@@ -439,13 +438,19 @@ W32kStretchBlt(
     PW32K_DC TargetDc, SourceDc;
     BOOL Result = TRUE;
     BOOLEAN NoMirror = (Rop & NOMIRRORBITMAP) != 0;
+    /* StretchBlt reads the bitmap of a window alone */
+    BOOLEAN Composed = Plain && (Rop & ~W32K_ROP_FLAGS) == SRCCOPY && TargetHandle != SourceHandle;
 
     if (Rop & CAPTUREBLT)
         Plain = FALSE;
     Rop &= ~W32K_ROP_FLAGS;
     if (!W32kRop3UsesSource((Rop >> 16) & 0xFF))
         return NtGdiPatBlt(TargetHandle, TargetX, TargetY, TargetWidth, TargetHeight, Rop);
-    W32kBeginCapture(&Capture, SourceHandle);
+    W32kMergeFramesUnderRect(TargetHandle, TargetX, TargetY, TargetWidth, TargetHeight);
+    if (Composed)
+        W32kBeginWindowCapture(&Capture, SourceHandle, NULL);
+    else
+        W32kBeginCapture(&Capture, SourceHandle);
     if (!W32kLockDcPair(TargetHandle, SourceHandle, &TargetDc, &SourceDc))
     {
         W32kEndCapture(&Capture);
@@ -610,6 +615,7 @@ NtGdiStretchDIBitsInternal(
         return 0;
     }
     Accepted = (Rop & ~NOMIRRORBITMAP) == SRCCOPY ? Height : Header->biHeight;
+    W32kMergeFramesUnderRect(Handle, TargetX, TargetY, TargetWidth, TargetHeight);
     Dc = W32kLockDc(Handle);
     if (Dc == NULL)
     {
@@ -718,7 +724,9 @@ NtGdiGetPixel(
     POINT Point;
     PW32K_DC Dc;
 
-    W32kBeginCapture(&Capture, hdc);
+    Point.x = x;
+    Point.y = y;
+    W32kBeginWindowCapture(&Capture, hdc, &Point);
     Dc = W32kLockDcQuiet(hdc);
     if (Dc == NULL)
     {
@@ -731,8 +739,6 @@ NtGdiGetPixel(
         W32kEndCapture(&Capture);
         return CLR_INVALID;
     }
-    Point.x = x;
-    Point.y = y;
     W32kDrawLogicalToSurface(&Draw, &Point, 1);
     if (Point.x < 0 || Point.y < 0 || Point.x >= Draw.Surface->sizlBitmap.cx ||
         Point.y >= Draw.Surface->sizlBitmap.cy || !W32kRgnPtIn(W32kDcClipRegion(Dc), Point.x, Point.y))
@@ -748,6 +754,14 @@ NtGdiGetPixel(
         W32kUnlockDc(Dc);
         W32kEndCapture(&Capture);
         return RGB(0, 0, 0);
+    }
+    if (W32kIsPictureOf(&Capture, Draw.Surface))
+    {
+        Color = W32kCapturedPixel(&Capture, Draw.Surface, &Point);
+        W32kDrawEnd(&Draw);
+        W32kUnlockDc(Dc);
+        W32kEndCapture(&Capture);
+        return Color;
     }
     PaletteHandle = EngCreatePalette(PAL_RGB, 0, NULL, 0, 0, 0);
     Palette = PaletteHandle != NULL ? W32kEngReferencePalette(PaletteHandle) : NULL;
@@ -846,6 +860,7 @@ NtGdiSetPixel(
     ULONG Rop3;
     PW32K_DC Dc;
 
+    W32kMergeFramesUnderRect(hdc, x, y, 1, 1);
     Dc = W32kLockDcQuiet(hdc);
     if (Dc == NULL)
         return CLR_INVALID;
@@ -1047,6 +1062,7 @@ NtGdiSetDIBitsToDeviceInternal(
         return Lines;
     }
 
+    W32kMergeFramesUnderRect(hDC, xDst, yDst, (INT)cx, (INT)cy);
     Dc = W32kLockDc(hDC);
     if (Dc == NULL)
     {
@@ -1259,6 +1275,7 @@ NtGdiAlphaBlend(
     UNREFERENCED_PARAMETER(ColorTransform);
     if (SourceHandle == NULL)
         return FALSE;
+    W32kMergeFramesUnderRect(TargetHandle, TargetX, TargetY, TargetWidth, TargetHeight);
     W32kBeginCapture(&Capture, SourceHandle);
     if (!W32kLockDcPair(TargetHandle, SourceHandle, &TargetDc, &SourceDc))
     {
@@ -1699,7 +1716,11 @@ NtGdiMaskBlt(
         Background = Foreground;
     }
 
-    W32kBeginCapture(&Capture, SourceHandle);
+    W32kMergeFramesUnderRect(TargetHandle, TargetX, TargetY, Width, Height);
+    if (Mask == NULL && Foreground == ((SRCCOPY >> 16) & 0xFF) && TargetHandle != SourceHandle)
+        W32kBeginWindowCapture(&Capture, SourceHandle, NULL);
+    else
+        W32kBeginCapture(&Capture, SourceHandle);
     if (!W32kLockDcPair(TargetHandle, SourceHandle, &TargetDc, &SourceDc))
     {
         if (Mask != NULL)
@@ -1781,6 +1802,7 @@ NtGdiTransparentBlt(
         return FALSE;
     }
     W32kDereferenceGdiObject(Probe);
+    W32kMergeFramesUnderRect(TargetHandle, TargetX, TargetY, TargetWidth, TargetHeight);
     W32kBeginCapture(&Capture, SourceHandle);
     if (!W32kLockDcPair(TargetHandle, SourceHandle, &TargetDc, &SourceDc))
     {
@@ -1909,6 +1931,7 @@ NtGdiGradientFill(
     }
     if (Copied)
     {
+        W32kMergeFramesUnder(Handle, NULL);
         Dc = W32kLockDc(Handle);
         if (Dc == NULL)
         {
@@ -2079,6 +2102,7 @@ NtGdiPlgBlt(
         }
     }
 
+    W32kMergeFramesUnder(TargetHandle, NULL);
     W32kBeginCapture(&Capture, SourceHandle);
     if (!W32kLockDcPair(TargetHandle, SourceHandle, &TargetDc, &SourceDc))
     {

@@ -891,8 +891,11 @@ VOID W32kDestroyThreadWindows(_Inout_ PW32K_THREAD W32Thread);
 BOOLEAN NTAPI W32kThreadHoldsDesktop(_In_ PW32K_THREAD W32Thread);
 VOID NTAPI W32kThreadDesktopChanged(_In_ PW32K_THREAD W32Thread);
 VOID NTAPI W32kInputDesktopSwitched(_In_ PW32K_DESKTOP Desktop);
+VOID NTAPI W32kCompositionTargetChanged(_In_opt_ HWND TopLevel);
+VOID NTAPI W32kCompositionContentTaken(VOID);
 VOID NTAPI W32kDesktopScaleChanged(_In_ PW32K_DESKTOP Desktop, _In_ ULONG BitsPerPixel);
-VOID NTAPI W32kDesktopDisplayChanged(_In_ PW32K_DESKTOP Desktop, _In_ ULONG BitsPerPixel, _In_ ULONG Width, _In_ ULONG Height);
+VOID NTAPI W32kDesktopDisplayChanged(_In_ PW32K_DESKTOP Desktop, _In_ ULONG BitsPerPixel, _In_ BOOLEAN DepthChanged, _In_ ULONG Width, _In_ ULONG Height);
+VOID W32kCompositionDisplayChanged(VOID);
 BOOLEAN W32kDestroyWindow(_Inout_ PW32K_WINDOW Window);
 BOOLEAN W32kDestroyWindowUnlessHooked(_Inout_ PW32K_WINDOW Window);
 VOID W32kUpdateWindowView(_In_ PW32K_WINDOW Window);
@@ -966,7 +969,10 @@ BOOLEAN W32kSurfaceHoldsSize(_In_ LONG Width, _In_ LONG Height);
 BOOL W32kUpdateLayerPicture(_In_ PVOID Surface, _In_ const RECT *Rect, _In_ HDC SourceDc, _In_ POINT SourcePoint);
 BOOLEAN W32kPrintComposedWindow(_In_ PW32K_WINDOW Window, _In_ HDC Target, _In_ BOOLEAN ClientOnly);
 HWND NTAPI NtUserWindowFromDC(_In_ HDC Handle);
-VOID W32kPrepareScreenRead(_In_opt_ HDC Source, _Out_ PW32K_RGN Hidden);
+BOOLEAN W32kPrepareScreenRead(_In_opt_ HDC Source, _Out_ PW32K_RGN Hidden);
+PW32K_WINDOW W32kWindowOfDc(_In_ HDC Handle, _Out_ PBOOLEAN Whole);
+BOOLEAN W32kHasComposedFrame(_In_ PW32K_WINDOW Window);
+BOOLEAN W32kIsPixelInFrame(_In_ PW32K_WINDOW Window, _In_ const POINT *Pixel);
 VOID W32kPrepareScreenPicture(_Out_ PW32K_RGN Hidden);
 /* A BITMAP and its rows, as CF_BITMAP is kept, from W32K_TAG_CLIPBOARD pool */
 BITMAP *W32kCopyScreenPicture(_In_ const RECT *Area, _Out_ PSIZE_T Size);
@@ -978,11 +984,12 @@ VOID W32kSystemHotKeyPressed(_In_ UINT Modifiers);
 VOID W32kTrackLayoutToggle(_In_ UCHAR Vk, _In_ BOOLEAN Up);
 VOID W32kSnapshotKeyPressed(_In_ BOOLEAN ActiveWindow);
 BOOLEAN W32kIsDisplayDc(_In_opt_ HDC Handle, _Out_ PBOOLEAN Screen);
+BOOLEAN W32kDcPointToSurface(_In_ HDC Handle, _Inout_ PPOINT Point);
 VOID W32kCaptureChanged(_In_ PW32K_WINDOW Window);
 BOOLEAN W32kGetWindowScreenRegion(_In_ PW32K_WINDOW Window, _Out_ PW32K_RGN Region);
 INT W32kDisplayEscape(_In_opt_ HDC Handle, _In_ INT Escape, _In_ INT InputSize, _In_reads_bytes_opt_(InputSize) const char *Input, _In_ INT OutputSize, _Out_writes_bytes_opt_(OutputSize) char *Output);
 VOID W32kDropScreenCopy(VOID);
-VOID W32kScreenCopyStored(_In_ ULONG CaptureStamp);
+VOID W32kScreenCopyStored(_In_ ULONG ReadRequest, _In_ ULONG CaptureStamp);
 BOOLEAN W32kIsRedirectedTopLevel(_In_ PW32K_WINDOW TopLevel);
 PW32K_REDIRECTION W32kCreateOrGetRedirectionBitmap(_Inout_ PW32K_WINDOW TopLevel);
 PW32K_SURFACE W32kRedirectionSurface(_In_ PW32K_REDIRECTION Redirection);
@@ -1364,6 +1371,7 @@ BOOL W32kKSetViewportOrg(_In_ HDC Handle, _In_ INT X, _In_ INT Y, _Out_opt_ PPOI
 HBITMAP APIENTRY NtGdiCreateBitmap(_In_ INT Width, _In_ INT Height, _In_ UINT Planes, _In_ UINT BitsPerPixel, _In_opt_ PBYTE Bits);
 W32KBASEAPI HRGN APIENTRY NtGdiCreateRectRgn(_In_ INT Left, _In_ INT Top, _In_ INT Right, _In_ INT Bottom);
 W32KBASEAPI INT APIENTRY NtGdiCombineRgn(_In_ HRGN Target, _In_ HRGN Source1, _In_opt_ HRGN Source2, _In_ INT Mode);
+#define W32K_RANDOM_RGN_MIRROR_RTL 0x80000000
 INT APIENTRY NtGdiGetRandomRgn(_In_ HDC Handle, _In_ HRGN RegionHandle, _In_ INT Code);
 INT APIENTRY NtGdiExtSelectClipRgn(_In_ HDC Handle, _In_opt_ HRGN RegionHandle, _In_ INT Mode);
 HFONT W32kKSelectFont(_In_ HDC Dc, _In_ HFONT Font);
@@ -1453,6 +1461,7 @@ HWND W32kCreateSystemClassWindow(_In_ RTL_ATOM Atom, _In_ DWORD ExStyle, _In_ DW
 BOOLEAN W32kShowCaretLocked(_In_opt_ HWND Handle, _In_ BOOLEAN Show);
 
 BOOL APIENTRY NtGdiPatBlt(_In_ HDC Handle, _In_ INT Left, _In_ INT Top, _In_ INT Width, _In_ INT Height, _In_ DWORD Rop);
+DWORD APIENTRY NtGdiSetLayout(_In_ HDC Handle, _In_ LONG Origin, _In_ DWORD Layout);
 HDC APIENTRY NtGdiCreateCompatibleDC(_In_opt_ HDC Handle);
 HGDIOBJ APIENTRY NtGdiSelectBrush(_In_ HDC Handle, _In_ HBRUSH BrushHandle);
 HGDIOBJ APIENTRY NtGdiSelectPen(_In_ HDC Handle, _In_ HPEN PenHandle);

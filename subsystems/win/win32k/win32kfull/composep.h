@@ -16,6 +16,7 @@
 #define W32K_DX_LAYER_DIMENSION_LIMIT 16384
 #define W32K_DX_MAX_PUBLICATIONS (2 * DWM_MAX_SURFACES)
 #define W32K_HOLD_RETRY_MS 4
+#define W32K_FIRST_DRAW_MS 100
 #define W32K_MAX_CHILD_FRAMES (DWM_MAX_WINDOWS - DWM_MAX_TOP_LEVEL_WINDOWS)
 
 C_ASSERT(W32K_MAX_CHILD_FRAMES + 2 * DWM_MAX_TOP_LEVEL_WINDOWS <= DWM_MAX_SURFACES);
@@ -29,6 +30,7 @@ typedef struct _W32K_DX_PUBLICATION
     ULONG SurfaceId;
     ULONG Generation;
     ULONGLONG UpdateId;
+    ULONGLONG Published;
     BOOLEAN Retained;
     BOOLEAN Scanout;
     BOOLEAN Delivered;
@@ -64,6 +66,12 @@ typedef struct _W32K_DX_SURFACE
     LONG LayerX;
     LONG LayerY;
     RECTL LayerClip;
+    /* The last frame that the bitmap of the window holds, below what GDI drew since: it is no layer of its own then */
+    ULONGLONG MergedUpdateId;
+    /* The presents that still go into the bitmap, what a drawing over the frame sets that to, and who draws one now */
+    volatile LONG DirectPresents;
+    LONG DirectLinger;
+    PKTHREAD DirectWriter;
 } W32K_DX_SURFACE, *PW32K_DX_SURFACE;
 
 typedef struct _W32K_DWM_BLUR
@@ -99,6 +107,9 @@ struct _W32K_REDIRECTION
     RECTL PublishedDirty;
     ULONG FrameSequence;
     BOOLEAN Shown;
+    /* A program reads the frame of the window, which must not wait for a first drawing */
+    BOOLEAN Revealed;
+    ULONGLONG UndrawnSince;
     RECT ShownRect;
     W32K_DX_SURFACE Dx;
     W32K_DWM_BLUR Blur;
@@ -162,16 +173,36 @@ typedef struct _W32K_FLIP_STATE
     W32K_GPU_OUTPUT Outputs[DWM_MAX_GPU_OUTPUTS];
 } W32K_FLIP_STATE, *PW32K_FLIP_STATE;
 
+/* The frame a picture shows and where in the window, UpdateId 0 without one */
+typedef struct _W32K_FRAME_PLACE
+{
+    ULONGLONG UpdateId;
+    ULONG Generation;
+    RECTL Area;
+} W32K_FRAME_PLACE, *PW32K_FRAME_PLACE;
+
+/* What the compositor drew for one window, transparent where the bitmap of the window shows; the pixels never change
+ * once the read is done */
+typedef struct _W32K_WINDOW_PICTURE
+{
+    volatile LONG References;
+    HWND Window;
+    ULONG Width;
+    ULONG Height;
+    ULONG Content;
+    W32K_FRAME_PLACE Frame;
+    ULONGLONG ChildStamp;
+    ULONGLONG LastRead;
+    ULONG Merges;
+    ULONG Pixels[ANYSIZE_ARRAY];
+} W32K_WINDOW_PICTURE, *PW32K_WINDOW_PICTURE;
+
 typedef struct _W32K_WINDOW_READ
 {
     LIST_ENTRY Link;
     KEVENT Done;
     ULONGLONG Request;
-    HWND Window;
-    PVOID Bits;
-    ULONG Pitch;
-    ULONG Width;
-    ULONG Height;
+    PW32K_WINDOW_PICTURE Picture;
     BOOLEAN Ready;
 } W32K_WINDOW_READ, *PW32K_WINDOW_READ;
 
@@ -225,8 +256,14 @@ typedef struct _W32K_COMPOSE_SESSION
     ULONGLONG NextOutputGeneration;
     LIST_ENTRY Reads;
     ULONGLONG NextReadRequest;
+    /* The last picture a DC read got; it is current while the compositor takes no newer frame */
+    PW32K_WINDOW_PICTURE KeptPicture;
+    BOOLEAN PictureCurrent;
     LIST_ENTRY ScreenReads;
     ULONG NextScreenRead;
+    /* Answers to a request count once: when the compositor stored a copy for it, or gave up */
+    ULONG ServedScreenRead;
+    volatile LONG StoredScreenRead;
     ULONG MirrorFlags;
     BOOLEAN ScreenMirror;
     BOOLEAN MirrorCurrent;
@@ -260,6 +297,10 @@ typedef struct _W32K_COMPOSE_SESSION
     W32K_FLIP_STATE Flip;
     /* The foreground window the last damage was added for */
     HWND Foreground;
+    /* A frame that GDI may draw over was published once */
+    volatile LONG FrameSeen;
+    /* Counts the merges: a picture asked for before the last one can still show the merged frame */
+    ULONG Merges;
 } W32K_COMPOSE_SESSION, *PW32K_COMPOSE_SESSION;
 
 PW32K_COMPOSE_SESSION W32kComposeState(VOID);
@@ -281,6 +322,9 @@ BOOLEAN W32kFillFrameShown(_Inout_ PW32K_REDIRECTION Redirection, _Inout_ PDWM_W
 VOID W32kFreeDxSurface(_Inout_ PW32K_COMPOSE_SESSION State, _Inout_ PW32K_REDIRECTION Redirection);
 VOID W32kDrainDxPublications(_Inout_ PW32K_COMPOSE_SESSION State, _In_ BOOLEAN RetiredOnly);
 BOOLEAN W32kHasDxContent(_In_ PW32K_REDIRECTION Redirection);
+BOOLEAN W32kIsFrameMerged(_In_ const W32K_DX_SURFACE *Dx);
+VOID W32kSetDirectPresents(_Inout_ PW32K_REDIRECTION Redirection, _In_ LONG Presents);
+VOID W32kForgetMergedFrames(_Inout_ PW32K_COMPOSE_SESSION State, _In_ PW32K_WINDOW Window);
 VOID W32kFillFrameDx(_Inout_ PW32K_COMPOSE_SESSION State, _Inout_ PW32K_REDIRECTION Redirection, _Inout_ PDWM_WIN Out);
 NTSTATUS W32kDwmDxSurfaceRequest(_In_ PVOID User);
 VOID W32kFreeDwmAttributes(_Inout_ PW32K_REDIRECTION Redirection);
@@ -288,12 +332,20 @@ VOID W32kFillFrameBlur(_In_ PW32K_REDIRECTION Redirection, _Inout_ PDWM_WIN Out,
 NTSTATUS W32kDwmSetBlurRequest(_In_ PVOID User);
 VOID W32kFillFrameShape(_In_ PW32K_REDIRECTION Redirection, _Inout_ PDWM_WIN Out, _Inout_updates_(DWM_MAX_SHAPE_RECTS) PRECTL ShapeRects, _Inout_ PULONG ShapeCount);
 VOID W32kFillFrameAttributes(_In_ PW32K_REDIRECTION Redirection, _Inout_ PDWM_WIN Out);
+BOOLEAN W32kCompositionHeld(_In_ PW32K_WINDOW Desktop);
+VOID W32kDxDrawnArea(_In_ PW32K_REDIRECTION Redirection, _In_ PW32K_WINDOW TopLevel, _Out_ PRECTL Area);
+
+/* winread.c */
 VOID W32kFillFrameRead(_In_ PW32K_COMPOSE_SESSION State, _Inout_ PDWM_FRAME_HEADER Frame);
 VOID W32kFailWindowReads(_Inout_ PW32K_COMPOSE_SESSION State);
+VOID W32kWakeForRead(_Inout_ PW32K_COMPOSE_SESSION State);
+VOID W32kPictureFrameBuilt(_Inout_ PW32K_COMPOSE_SESSION State, _In_ BOOLEAN Dirty);
+VOID W32kDropPicture(_Inout_ PW32K_COMPOSE_SESSION State, _In_ PW32K_WINDOW Window);
 VOID W32kTakeScreenReadInput(_Inout_ PW32K_COMPOSE_SESSION State, _In_ ULONG MirrorFlags, _In_ ULONG Served);
 VOID W32kSetCopyLeavesOut(_Inout_ PW32K_COMPOSE_SESSION State, _In_ BOOLEAN Excluded);
 VOID W32kFillFrameScreenRead(_Inout_ PW32K_COMPOSE_SESSION State, _Inout_ PDWM_FRAME_HEADER Frame);
 VOID W32kFailScreenReads(_Inout_ PW32K_COMPOSE_SESSION State);
+VOID W32kDiscardScreenCopy(_Inout_ PW32K_COMPOSE_SESSION State);
 NTSTATUS W32kWaitForComposedScreen(_In_opt_ PLARGE_INTEGER Timeout);
 NTSTATUS W32kDwmChromeRequest(_In_ PVOID User);
 NTSTATUS W32kDwmCloakRequest(_In_ HWND Handle, _In_ BOOLEAN Cloak);

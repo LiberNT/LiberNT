@@ -2072,6 +2072,7 @@ W32kPaintClosedPath(
     PW32K_DC Dc;
     BOOL Result;
 
+    W32kMergeFramesUnder(Handle, NULL);
     Dc = W32kLockPathDc(Handle);
     if (Dc == NULL)
         return FALSE;
