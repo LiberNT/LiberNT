@@ -2013,6 +2013,11 @@ static BOOL assembly_version_matches(MonoAssembly *assembly, const WORD version[
     get_assembly_name_version(aname, found);
     return !compare_assembly_version(found, version);
 }
+
+static BOOL append_assembly_name(WCHAR *path, const WCHAR *name)
+{
+    return PathAppendW(path, name) && wcslen(path) + wcslen(L".dll") < MAX_PATH;
+}
 #endif
 
 static MonoAssembly* CDECL mono_assembly_preload_hook_fn(MonoAssemblyName *aname, char **assemblies_path, void *user_data)
@@ -2104,9 +2109,16 @@ static MonoAssembly* CDECL wine_mono_assembly_preload_hook_v2_fn(MonoAssemblyNam
             {
                 /* This is the lookup order used in Mono */
                 /* 1st try: [culture]/[name].dll (culture may be empty) */
+#ifdef __LIBERNT__
+                if (wcslen(private_path[i]) >= MAX_PATH) continue;
+                wcscpy(path, private_path[i]);
+                if (cultureW && !PathAppendW(path, cultureW)) continue;
+                if (!append_assembly_name(path, stringnameW)) continue;
+#else
                 wcscpy(path, private_path[i]);
                 if (cultureW) PathAppendW(path, cultureW);
                 PathAppendW(path, stringnameW);
+#endif
                 wcscat(path, dotdllW);
                 result = mono_assembly_try_load(path);
                 if (result) break;
@@ -2118,7 +2130,11 @@ static MonoAssembly* CDECL wine_mono_assembly_preload_hook_v2_fn(MonoAssemblyNam
 
                 /* 3rd try: [culture]/[name]/[name].dll (culture may be empty) */
                 path[wcslen(path) - wcslen(dotexeW)] = 0;
+#ifdef __LIBERNT__
+                if (!append_assembly_name(path, stringnameW)) continue;
+#else
                 PathAppendW(path, stringnameW);
+#endif
                 wcscat(path, dotdllW);
                 result = mono_assembly_try_load(path);
                 if (result) break;
