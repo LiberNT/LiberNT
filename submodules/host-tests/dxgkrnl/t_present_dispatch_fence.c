@@ -58,6 +58,7 @@ static DXGKRNL_MINIPORT_CONTEXT Miniport;
 static VIDSCH_CONTEXT Scheduler;
 static VIDSCH_ENGINE Engine;
 static DXGKRNL_PRESENT_QUEUE Queue;
+static BOOLEAN Rendering;
 static DXGKRNL_CONTEXT Contexts[8];
 static DXGKRNL_DEVICE Devices[8];
 static DXGKRNL_PROCESS Process;
@@ -96,8 +97,8 @@ LONG DxgkContextSchedulingPriority(PDXGKRNL_CONTEXT C)
     PVIDSCH_DMA_PACKET Packet = Jobs[C - Contexts];
     if (Packet && Packet->Tracked && Packet->VirtualAddressing)
     {
-        HOST_CHECK(!Packet->SubmissionFenceId);
-        HOST_CHECK(!Packet->TrackerReservation->SubmissionFenceId);
+        HOST_CHECK(!Packet->UnboundFence || !Packet->SubmissionFenceId);
+        HOST_CHECK(!Packet->UnboundFence || !Packet->TrackerReservation->SubmissionFenceId);
     }
     return C->Device->PriorityClass;
 }
@@ -143,7 +144,7 @@ NTSTATUS DxgkYieldKmdTransactionForContextRoom(PDXGKRNL_ADAPTER A, PDXGKRNL_CONT
     ++Yields;
     return STATUS_SUCCESS;
 }
-NTSTATUS DxgkContextOrderAdmitPacket(PDXGKRNL_CONTEXT C, PVIDSCH_DMA_PACKET Packet, DXGK_CONTEXT_ORDER_ROOM Room)
+static NTSTATUS AdmitPresent(PDXGKRNL_CONTEXT C, PVIDSCH_DMA_PACKET Packet, DXGK_CONTEXT_ORDER_ROOM Room)
 {
     ULONG Id = JobId(Packet);
 
@@ -172,6 +173,11 @@ NTSTATUS DxgkContextOrderAdmitPacket(PDXGKRNL_CONTEXT C, PVIDSCH_DMA_PACKET Pack
     Packet->ContextOrderState = VIDSCH_CONTEXT_ORDER_ADMITTED;
     Packet->ContextOrderAbortStatus = STATUS_PENDING;
     return STATUS_SUCCESS;
+}
+NTSTATUS DxgkContextOrderAdmitPacket(PDXGKRNL_CONTEXT C, PVIDSCH_DMA_PACKET Packet, DXGK_CONTEXT_ORDER_ROOM Room)
+{
+    HOST_CHECK(!Rendering || Room == DxgkContextOrderRoomWork);
+    return AdmitPresent(C, Packet, Rendering ? DxgkContextOrderRoomPresent : Room);
 }
 VOID DxgkContextOrderCommitPacket(PVIDSCH_DMA_PACKET Packet, NTSTATUS Status)
 {
@@ -906,6 +912,30 @@ static VOID CheckStop(VOID)
     End();
 }
 
+/* Rendering that waits for its context's signal holds up neither a stop nor a sleep */
+static VOID CheckStopRendering(VOID)
+{
+    DXGKRNL_TRACK_DMA_ARGS Args = {0};
+    ULONG Fence = 0;
+
+    Start();
+    HOST_CHECK(DxgkAllocateVirtualDmaBufferWithPrivateData(&Devices[2], sizeof(ULONG), 0, 0, &Args.DmaBuffer) == STATUS_SUCCESS);
+    Args.DmaBuffer->SubmissionEndOffset = sizeof(ULONG);
+    Args.Device = &Devices[2];
+    Args.Context = &Contexts[2];
+    Rendering = TRUE;
+    HOST_CHECK(VidSchSubmitCommandTracked(&Adapter, 0, 0, &Buffers[2], NULL, 0, NULL, 0, NULL, 0, &Devices[2], &Contexts[2], 0, &Args, 0, 0, &Fence) == STATUS_SUCCESS);
+    Rendering = FALSE;
+    HOST_CHECK(Fence != 0 && Jobs[2] != NULL && !Submitted[2]);
+    InterlockedExchange(&Adapter.SubmitDmaStopping, 1);
+    HOST_CHECK_MSG(KeReadStateEvent(&Adapter.SubmitDmaReservationsDrainedEvent), "a stop waits for rendering that waits for a signal");
+    if (KeReadStateEvent(&Adapter.SubmitDmaReservationsDrainedEvent))
+        DxgkWaitForSubmitDmaReservations(&Adapter);
+    VidSchAbortAllPackets(&Adapter, STATUS_DEVICE_REMOVED);
+    HOST_CHECK(!Adapter.SubmitDmaActiveReservations && Completed[2] == 1);
+    End();
+}
+
 static VOID CheckImmediate(VOID)
 {
     Start();
@@ -1566,6 +1596,7 @@ int main(void)
     CheckReservationFailure(TRUE);
     CheckReservationFailure(FALSE);
     CheckStop();
+    CheckStopRendering();
     CheckImmediate();
     CheckPriority();
     CheckCancellation(FALSE);

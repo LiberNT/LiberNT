@@ -5027,6 +5027,20 @@ DxgkQueueTrackedPresent(PDXGKRNL_SUBMIT_DMA_BUFFER Tracker)
     KeReleaseSpinLock(&Adapter->SubmitDmaLock, OldIrql);
 }
 
+/* The scheduler owns the work from here on, so a stop or a sleep finds it there */
+VOID
+DxgkQueueTrackedWork(
+    _In_ PDXGKRNL_SUBMIT_DMA_BUFFER Tracker)
+{
+    LONG Active;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    Active = InterlockedExchange(&Tracker->ReservationActive, 0);
+    ASSERT(Active == 1);
+    if (Active)
+        DxgkpReleaseSubmitDmaReservation(Tracker->Adapter);
+}
+
 VOID
 DxgkStampTrackedDmaBufferReferences(
     _In_ PDXGKRNL_ADAPTER Adapter,

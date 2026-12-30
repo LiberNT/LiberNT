@@ -34,6 +34,7 @@ typedef struct _DXGMMS2_SCHED_WATCH
     ULONGLONG Start;
     ULONG Fence;
     BOOLEAN Available;
+    BOOLEAN Quiet;           /* nothing is on the hardware or could go there now */
 } DXGMMS2_SCHED_WATCH;
 
 typedef struct _DXGMMS2_SCHED_PACKET

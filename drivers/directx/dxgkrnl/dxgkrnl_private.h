@@ -5741,6 +5741,10 @@ DxgkReleaseTrackedDmaBuffers(
     _In_ BOOLEAN MiniportCallbacksValid);
 
 VOID
+DxgkQueueTrackedWork(
+    _Inout_ struct _DXGKRNL_SUBMIT_DMA_BUFFER *Tracker);
+
+VOID
 NTAPI
 DxgkWaitForSubmitDmaReservations(
     _In_ PDXGKRNL_ADAPTER Adapter);

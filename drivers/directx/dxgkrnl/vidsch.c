@@ -4853,10 +4853,14 @@ VidSchSubmitCommandTrackedMeasured(
     KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
     Packet->DmaBuffer = DmaBuffer;
     Packet->TrackerReservation = Reservation;
-    if (!Packet->UnboundFence)
-        DxgkAdoptTrackedDmaBuffer(Reservation);
-    KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
     OrderedPacket = Packet->ContextOrderOperation != NULL;
+    if (!Packet->UnboundFence)
+    {
+        DxgkAdoptTrackedDmaBuffer(Reservation);
+        if (OrderedPacket)
+            DxgkQueueTrackedWork(Reservation);
+    }
+    KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
     KickContext = NULL;
     if (OrderedPacket && DxgkReferenceContext((PDXGKRNL_CONTEXT)Packet->Context))
         KickContext = (PDXGKRNL_CONTEXT)Packet->Context;
@@ -5903,14 +5907,79 @@ VidSchWaitForPreemption(
     return Status;
 }
 
+static BOOLEAN
+VidSchpEngineQuiet(
+    _In_ PVIDSCH_ENGINE Engine)
+{
+    VIDSCH_ENGINE_STATE State = VidSchpReadState(Engine);
+    DXGMMS2_SCHED_WATCH Watch;
+
+    if (State != VidSchEngineIdle && State != VidSchEngineRunning)
+        return FALSE;
+    if (VidSchpReadWatch(Engine->Adapter, Engine->SchedulerOrdinal, &Watch) && Watch.Available)
+        return Watch.Quiet;
+    return VidSchpEnginePendingCount(Engine->Adapter, Engine->SchedulerOrdinal) == 0;
+}
+
+/* Waits for the jobs on the hardware and those that can go there, not for jobs whose context waits for a signal */
+static NTSTATUS
+VidSchpWaitForQuiet(
+    _In_ PVIDSCH_CONTEXT Ctx,
+    _In_ ULONGLONG Deadline)
+{
+    ULONG Index;
+
+    PAGED_CODE();
+    for (Index = 0; Index < Ctx->EngineCount; Index++)
+    {
+        PVIDSCH_ENGINE Engine = &Ctx->Engines[Index];
+
+        while (!VidSchpEngineQuiet(Engine))
+        {
+            ULONGLONG Now = KeQueryInterruptTime();
+            LARGE_INTEGER Timeout;
+            NTSTATUS Status = STATUS_TIMEOUT;
+
+            if (Now < Deadline)
+            {
+                Timeout.QuadPart = -(LONGLONG)(Deadline - Now);
+                Status = KeWaitForSingleObject(&Engine->CompletionEvent, Executive, KernelMode, FALSE, &Timeout);
+            }
+            if (Status == STATUS_TIMEOUT)
+            {
+                DXGKRNL_WARN("VidSch: suspend timeout on engine %lu (state=%d pending=%lu)\n",
+                             Index, (int)VidSchpReadState(Engine), VidSchpEnginePendingCount(Engine->Adapter, Engine->SchedulerOrdinal));
+                return STATUS_IO_TIMEOUT;
+            }
+            if (!NT_SUCCESS(Status))
+                return Status;
+        }
+    }
+    return STATUS_SUCCESS;
+}
+
+static BOOLEAN
+VidSchpSuspendEngine(
+    _In_ PVIDSCH_ENGINE Engine)
+{
+    BOOLEAN Suspended;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
+    Suspended = VidSchpTryTransitionEngine(Engine, VidSchEngineIdle, VidSchEngineSuspended) ||
+                VidSchpTryTransitionEngine(Engine, VidSchEngineRunning, VidSchEngineSuspended);
+    KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
+    return Suspended;
+}
+
 NTSTATUS
 VidSchSuspendScheduler(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
     PVIDSCH_CONTEXT Ctx;
+    ULONGLONG Deadline;
     NTSTATUS Status;
-    ULONG i;
-    ULONG SuspendedCount = 0;
+    ULONG SuspendedCount;
 
     PAGED_CODE();
 
@@ -5942,42 +6011,27 @@ VidSchSuspendScheduler(
     Ctx->LifecycleState = (LONG)VidSchSchedulerSuspending;
     ExReleaseFastMutex(&Ctx->LifecycleMutex);
 
-    Status = VidSchWaitForIdle(Adapter, VIDSCH_SUSPEND_TIMEOUT_MS);
-    if (!NT_SUCCESS(Status))
+    Deadline = KeQueryInterruptTime() + (ULONGLONG)VIDSCH_SUSPEND_TIMEOUT_MS * 10000ULL;
+    for (;;)
     {
+        Status = VidSchpWaitForQuiet(Ctx, Deadline);
         ExAcquireFastMutex(&Ctx->LifecycleMutex);
-        if (VidSchpReadSchedulerState(Ctx) == VidSchSchedulerSuspending)
-            Ctx->LifecycleState = (LONG)VidSchSchedulerRunning;
-        ExReleaseFastMutex(&Ctx->LifecycleMutex);
-        VidSchpReleaseCall(Adapter);
-        return Status;
-    }
-
-    ExAcquireFastMutex(&Ctx->LifecycleMutex);
-    if (VidSchpReadSchedulerState(Ctx) != VidSchSchedulerSuspending)
-    {
-        ExReleaseFastMutex(&Ctx->LifecycleMutex);
-        VidSchpReleaseCall(Adapter);
-        return STATUS_DEVICE_BUSY;
-    }
-
-    for (i = 0; i < Ctx->EngineCount; i++)
-    {
-        PVIDSCH_ENGINE Engine = &Ctx->Engines[i];
-        KIRQL OldIrql;
-
-        KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
-        if (VidSchpEnginePendingCount(Adapter, Engine->SchedulerOrdinal) != 0 || !VidSchpTryTransitionEngine(Engine, VidSchEngineIdle, VidSchEngineSuspended))
+        if (VidSchpReadSchedulerState(Ctx) != VidSchSchedulerSuspending)
         {
-            KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
+            if (NT_SUCCESS(Status))
+                Status = STATUS_DEVICE_BUSY;
             break;
         }
-        KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
-        SuspendedCount++;
-    }
-
-    if (SuspendedCount != Ctx->EngineCount)
-    {
+        for (SuspendedCount = 0; NT_SUCCESS(Status) && SuspendedCount < Ctx->EngineCount; SuspendedCount++)
+        {
+            if (!VidSchpSuspendEngine(&Ctx->Engines[SuspendedCount]))
+                break;
+        }
+        if (NT_SUCCESS(Status) && SuspendedCount == Ctx->EngineCount)
+        {
+            Ctx->LifecycleState = (LONG)VidSchSchedulerSuspended;
+            break;
+        }
         while (SuspendedCount != 0)
         {
             PVIDSCH_ENGINE Engine = &Ctx->Engines[--SuspendedCount];
@@ -5985,16 +6039,20 @@ VidSchSuspendScheduler(
             VidSchpTryTransitionEngine(Engine, VidSchEngineSuspended, VidSchEngineResuming);
             VidSchpTryTransitionEngine(Engine, VidSchEngineResuming, VidSchEngineIdle);
         }
-        Ctx->LifecycleState = (LONG)VidSchSchedulerRunning;
+        if (NT_SUCCESS(Status) && KeQueryInterruptTime() >= Deadline)
+            Status = STATUS_IO_TIMEOUT;
+        if (!NT_SUCCESS(Status))
+        {
+            Ctx->LifecycleState = (LONG)VidSchSchedulerRunning;
+            break;
+        }
+        /* A signal made a waiting job ready in the meantime: let it run first */
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
-        VidSchpReleaseCall(Adapter);
-        return STATUS_DEVICE_BUSY;
+        VidSchKickEngines(Adapter);
     }
-
-    Ctx->LifecycleState = (LONG)VidSchSchedulerSuspended;
     ExReleaseFastMutex(&Ctx->LifecycleMutex);
     VidSchpReleaseCall(Adapter);
-    return STATUS_SUCCESS;
+    return Status;
 }
 
 NTSTATUS
