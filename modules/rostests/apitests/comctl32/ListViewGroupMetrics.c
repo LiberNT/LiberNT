@@ -89,6 +89,14 @@ static RECT ItemRect(HWND hWnd, INT Item)
     return Rect;
 }
 
+static RECT CellRect(HWND hWnd, INT Item, INT Column, INT Part)
+{
+    RECT Rect = {Part, Column, 5, 5};
+
+    ok(SendMessageW(hWnd, LVM_GETSUBITEMRECT, Item, (LPARAM)&Rect), "No rectangle for item %d, column %d, part %d\n", Item, Column, Part);
+    return Rect;
+}
+
 /* The theme can have a font of its own for the groups */
 static INT GroupTextHeight(HWND hWnd, INT FontHeight)
 {
@@ -128,7 +136,10 @@ static void TestLayout(DWORD View, BOOL Themed, HFONT Font, INT FontHeight)
     };
     HWND hWnd = CreateList(View, Themed, Font);
     INT TextHeight = Themed ? GroupTextHeight(hWnd, FontHeight) : FontHeight, ItemsLeft = 0, i, j, k;
+    LVCOLUMNW Column = {LVCF_WIDTH};
 
+    Column.cx = 80;
+    SendMessageW(hWnd, LVM_INSERTCOLUMNW, 1, (LPARAM)&Column);
     for (i = 0; i < _countof(Groups); i++)
         AddGroup(hWnd, i, LVGA_HEADER_LEFT, Groups[i].State, Groups[i].Subtitle ? L"Subtitle" : NULL,
                  Groups[i].Footer ? L"Footer" : NULL, ITEM_COUNT);
@@ -136,7 +147,7 @@ static void TestLayout(DWORD View, BOOL Themed, HFONT Font, INT FontHeight)
 
     for (i = 0; i < _countof(Borders); i++)
     {
-        INT Top = 0, Bottom = Borders[i][3], RowsHeight = 0, Left = View == LV_VIEW_DETAILS ? 0 : Borders[i][0];
+        INT Top = 0, Bottom = Borders[i][3], RowsHeight = 0, ItemHeight = 0, Left = View == LV_VIEW_DETAILS ? 0 : Borders[i][0];
 
         winetest_push_context("view %lu, theme %d, font %d, borders %u %u %u %u", View, Themed, FontHeight,
                               Borders[i][0], Borders[i][1], Borders[i][2], Borders[i][3]);
@@ -158,9 +169,20 @@ static void TestLayout(DWORD View, BOOL Themed, HFONT Font, INT FontHeight)
             if (Groups[j].State & LVGS_COLLAPSED)
             {
                 RECT Hidden = {LVIR_BOUNDS, 1, 2, 3};
+                POINT Pos = {-7, -9};
 
                 ok(!SendMessageW(hWnd, LVM_GETITEMRECT, (WPARAM)j * ITEM_COUNT, (LPARAM)&Hidden), "Group %d: rectangle for a collapsed item\n", j);
                 ok(IsRectEmpty(&Hidden) && !Hidden.left && !Hidden.top, "Group %d: collapsed item at %ld,%ld\n", j, Hidden.left, Hidden.top);
+                ok(SendMessageW(hWnd, LVM_GETITEMPOSITION, (WPARAM)j * ITEM_COUNT, (LPARAM)&Pos), "Group %d: no position for a collapsed item\n", j);
+                ok(View != LV_VIEW_DETAILS || (Pos.x == -7 && Pos.y == -9), "Group %d: position %ld,%ld for a collapsed item\n", j, Pos.x, Pos.y);
+                /* The other columns of a collapsed item keep a place, from the bottom of the header */
+                for (k = 0; View == LV_VIEW_DETAILS && k < ITEM_COUNT; k++)
+                {
+                    RECT Cell = CellRect(hWnd, j * ITEM_COUNT + k, 1, LVIR_BOUNDS);
+
+                    ok(Cell.top == Header.bottom + k * (RowsHeight / ITEM_COUNT) && Cell.bottom - Cell.top == ItemHeight,
+                       "Group %d: cell of the collapsed item %d from %ld to %ld, header until %ld\n", j, k, Cell.top, Cell.bottom, Header.bottom);
+                }
                 ok(Header.bottom - Header.top == Above - (Themed ? 0 : 12), "Group %d: collapsed header of %ld pixels, open %d\n", j,
                    Header.bottom - Header.top, Above);
                 ok(Rect.bottom - Rect.top == Above + RowsHeight + Padding + Footer, "Group %d: %ld pixels, open %d\n", j,
@@ -184,6 +206,7 @@ static void TestLayout(DWORD View, BOOL Themed, HFONT Font, INT FontHeight)
             }
             if (!i && !j)
                 ItemsLeft = First.left;
+            ItemHeight = First.bottom - First.top;
             ok(First.left == ItemsLeft + Left, "Group %d: items at x %ld instead of %d\n", j, First.left, ItemsLeft + Left);
             ok(First.top - Rect.top == Above, "Group %d: items at y %ld instead of %d\n", j, First.top - Rect.top, Above);
             if (View == LV_VIEW_DETAILS)
@@ -319,13 +342,16 @@ static BOOL HasGrid(HWND hWnd)
 
 static void TestReport(HFONT Font)
 {
+    static const INT Parts[] = {LVIR_BOUNDS, LVIR_LABEL, LVIR_ICON};
     HWND hWnd = CreateList(LV_VIEW_DETAILS, FALSE, Font);
     LVCOLUMNW Column = {LVCF_WIDTH};
-    RECT Item, Cell = {LVIR_BOUNDS, 1};
+    RECT Item, Cell, Above = {0}, Below, Header;
+    LVHITTESTINFO Hit = {{0}};
+    INT i, j;
 
     AddGroup(hWnd, 0, LVGA_HEADER_LEFT, 0, NULL, NULL, 1);
     AddGroup(hWnd, 1, LVGA_HEADER_LEFT, LVGS_COLLAPSIBLE | LVGS_COLLAPSED, NULL, NULL, 1);
-    AddGroup(hWnd, 2, LVGA_HEADER_LEFT, 0, NULL, NULL, 1);
+    AddGroup(hWnd, 2, LVGA_HEADER_LEFT, 0, NULL, NULL, 10);
     SendMessageW(hWnd, LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_GRIDLINES, LVS_EX_GRIDLINES);
     ok(HasGrid(hWnd), "No grid without the group view\n");
     SendMessageW(hWnd, LVM_ENABLEGROUPVIEW, TRUE, 0);
@@ -333,13 +359,44 @@ static void TestReport(HFONT Font)
 
     Column.cx = 80;
     SendMessageW(hWnd, LVM_INSERTCOLUMNW, 1, (LPARAM)&Column);
+    Column.cx = 60;
+    SendMessageW(hWnd, LVM_INSERTCOLUMNW, 2, (LPARAM)&Column);
     Item = ItemRect(hWnd, 2);
-    ok(SendMessageW(hWnd, LVM_GETSUBITEMRECT, 2, (LPARAM)&Cell), "No rectangle for the cell\n");
+    Cell = CellRect(hWnd, 2, 1, LVIR_BOUNDS);
     ok(Cell.top == Item.top && Cell.bottom == Item.bottom && Cell.left == 100 && Cell.right == 180,
        "Cell %ld,%ld-%ld,%ld, item from %ld to %ld\n", Cell.left, Cell.top, Cell.right, Cell.bottom, Item.top, Item.bottom);
     SetRect(&Cell, LVIR_BOUNDS, 0, 5, 5);
     ok(!SendMessageW(hWnd, LVM_GETSUBITEMRECT, 1, (LPARAM)&Cell), "Rectangle for a collapsed item\n");
     ok(IsRectEmpty(&Cell), "Collapsed item at %ld,%ld\n", Cell.left, Cell.top);
+
+    /* The other columns of the collapsed item are between the visible rows, also after a scroll */
+    for (i = 0; i < 2; i++)
+    {
+        winetest_push_context("scroll %d", i);
+        if (i)
+        {
+            ok(SendMessageW(hWnd, LVM_SCROLL, 0, 40), "Could not scroll\n");
+            ok(ItemRect(hWnd, 0).top < Above.top, "Not scrolled\n");
+        }
+        Above = ItemRect(hWnd, 0);
+        Below = ItemRect(hWnd, 2);
+        Header = GroupRect(hWnd, 1, LVGGR_HEADER);
+        for (j = 0; j < _countof(Parts); j++)
+        {
+            Cell = CellRect(hWnd, 1, 1, Parts[j]);
+            ok(Cell.left == 100 && Cell.top == Header.bottom && Cell.top >= Above.bottom && Cell.top < Below.top,
+               "Part %d at %ld,%ld, header until %ld, rows until %ld and from %ld\n", Parts[j], Cell.left, Cell.top,
+               Header.bottom, Above.bottom, Below.top);
+        }
+        Cell = CellRect(hWnd, 1, 2, LVIR_BOUNDS);
+        ok(Cell.left == 180 && Cell.right == 240 && Cell.top == Header.bottom && Cell.bottom - Cell.top == Above.bottom - Above.top,
+           "Cell %ld,%ld-%ld,%ld, header until %ld\n", Cell.left, Cell.top, Cell.right, Cell.bottom, Header.bottom);
+        /* It cannot be clicked there */
+        Hit.pt.x = Cell.left + 5;
+        Hit.pt.y = Cell.top + 1;
+        ok(SendMessageW(hWnd, LVM_SUBITEMHITTEST, 0, (LPARAM)&Hit) == -1 && Hit.iItem == -1, "Hit item %d\n", Hit.iItem);
+        winetest_pop_context();
+    }
     DestroyWindow(hWnd);
 }
 

@@ -216,6 +216,7 @@ typedef struct tagITEM_INFO
   INT groupLabelWidth;     /* 0 when not measured yet */
   INT groupRank;           /* place in the order of the groups, -1 without a group; set by the group layout */
   POINT groupPos;          /* set by the group layout; y is INT_MIN when the item is not shown */
+  INT groupHiddenTop;      /* set by the group layout; top of the cells of a collapsed item in report view */
   struct tagITEM_INFO *groupNext; /* only used while the group layout is computed */
   BOOL position_pending;
 #endif
@@ -8662,8 +8663,11 @@ static BOOL LISTVIEW_GetSubItemRect(const LISTVIEW_INFO *infoPtr, INT item, LPRE
     if (LISTVIEW_IsGroupLayout(infoPtr))
     {
         const POINT *pos = LISTVIEW_GroupItemPos(infoPtr, item);
+        const ITEM_INFO *info = LISTVIEW_GetItemInfo(infoPtr, item);
 
         if (pos && pos->y != INT_MIN) y = pos->y + origin.y;
+        /* The cells of a collapsed item have a place, only the item itself has none */
+        else if (info && info->group) y = info->groupHiddenTop + origin.y;
     }
 #endif
 
@@ -13968,8 +13972,15 @@ static void LISTVIEW_UpdateGroupLayout(LISTVIEW_INFO *infoPtr)
         SetRect(&group->rcGroup, 0, top, width, rowsBottom + padding + footer);
         if (collapsed)
         {
+            INT hiddenTop = group->rcHeader.bottom;
+
             for (item = items; item; item = item->groupNext)
-                if (item->group == group) item->groupPos.y = INT_MIN;
+            {
+                if (item->group != group) continue;
+                item->groupPos.y = INT_MIN;
+                item->groupHiddenTop = hiddenTop;
+                hiddenTop += infoPtr->nItemHeight + GROUP_ROW_GAP;
+            }
             y = top + header + footer;
         }
         else
@@ -14861,6 +14872,15 @@ LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
     return infoPtr->nItemCount;
 
   case LVM_GETITEMPOSITION:
+#ifdef __LIBERNT__
+    /* As on Windows 11, this succeeds for an item that is not shown but leaves the point alone */
+    if (lParam && infoPtr->uView == LV_VIEW_DETAILS && LISTVIEW_IsGroupLayout(infoPtr))
+    {
+        const POINT *pos = LISTVIEW_GroupItemPos(infoPtr, (INT)wParam);
+
+        if (pos && pos->y == INT_MIN) return TRUE;
+    }
+#endif
     return LISTVIEW_GetItemPosition(infoPtr, (INT)wParam, (LPPOINT)lParam);
 
   case LVM_GETITEMRECT:
