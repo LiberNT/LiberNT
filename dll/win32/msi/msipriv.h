@@ -1217,6 +1217,10 @@ extern DWORD call_script(MSIHANDLE hPackage, INT type, LPCWSTR script, LPCWSTR f
 
 /* User interface messages from the actions */
 extern void msi_ui_progress(MSIPACKAGE *, int, int, int, int);
+#ifdef __LIBERNT__
+#define REMOVE_FILE_PROGRESS_VALUE 175000
+extern BOOL msi_component_files_removed(MSIPACKAGE *, MSICOMPONENT *);
+#endif
 
 static inline char *strdupWtoA( LPCWSTR str )
 {

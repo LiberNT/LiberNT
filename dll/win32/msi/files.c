@@ -278,6 +278,15 @@ static void file_update_ui( MSIPACKAGE *package, MSIFILE *f, const WCHAR *action
     msi_ui_progress( package, 2, f->FileSize, 0, 0 );
 }
 
+#ifdef __LIBERNT__
+BOOL msi_component_files_removed( MSIPACKAGE *package, MSICOMPONENT *comp )
+{
+    return msi_get_component_action( package, comp ) == INSTALLSTATE_ABSENT &&
+           comp->Installed != INSTALLSTATE_SOURCE && !(comp->assembly && !comp->assembly->application) &&
+           !(comp->Attributes & msidbComponentAttributesPermanent);
+}
+#endif
+
 static BOOL is_registered_patch_media( MSIPACKAGE *package, UINT disk_id )
 {
     MSIPATCHINFO *patch;
@@ -748,6 +757,9 @@ UINT ACTION_InstallFiles(MSIPACKAGE *package)
     {
         BOOL is_global_assembly = msi_is_global_assembly( file->Component );
 
+#ifdef __LIBERNT__
+        if (msi_get_component_action( package, file->Component ) == INSTALLSTATE_LOCAL)
+#endif
         file_update_ui( package, file, L"InstallFiles" );
 
         rc = msi_load_media_info( package, file->Sequence, mi );
@@ -1723,7 +1735,12 @@ UINT ACTION_RemoveFiles( MSIPACKAGE *package )
         VS_FIXEDFILEINFO *ver;
 
         comp = file->Component;
+#ifdef __LIBERNT__
+        if (msi_component_files_removed( package, comp ))
+            msi_ui_progress( package, 2, REMOVE_FILE_PROGRESS_VALUE, 0, 0 );
+#else
         file_update_ui( package, file, L"RemoveFiles" );
+#endif
 
         comp->Action = msi_get_component_action( package, comp );
         if (comp->Action != INSTALLSTATE_ABSENT || comp->Installed == INSTALLSTATE_SOURCE)
