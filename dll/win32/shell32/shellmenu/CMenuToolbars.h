@@ -1,192 +1,181 @@
 /*
-* Shell Menu Band
-*
-* Copyright 2014 David Quintana
-*
-* This library is free software; you can redistribute it and/or
-* modify it under the terms of the GNU Lesser General Public
-* License as published by the Free Software Foundation; either
-* version 2.1 of the License, or (at your option) any later version.
-*
-* This library is distributed in the hope that it will be useful,
-* but WITHOUT ANY WARRANTY; without even the implied warranty of
-* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
-* Lesser General Public License for more details.
-*
-* You should have received a copy of the GNU Lesser General Public
-* License along with this library; if not, write to the Free Software
-* Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
-*/
+ * PROJECT:     LiberNT shell
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     The button bars that show the entries of a menu band
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
 #pragma once
+
+#include <commoncontrols.h>
 
 class CMenuBand;
 class CMenuFocusManager;
 
-#define WM_USER_ISTRACKEDITEM (WM_APP+41)
-#define WM_USER_CHANGETRACKEDITEM (WM_APP+42)
+/* wParam is the index of a button. lParam: was a menu open, does the mouse ask */
+#define WM_USER_ISTRACKEDITEM (WM_APP + 41)
+#define WM_USER_CHANGETRACKEDITEM (WM_APP + 42)
 
-class CMenuToolbarBase :
-    public CWindowImplBaseT< CToolbar<DWORD_PTR>, CControlWinTraits >
+class CMenuToolbarBase : public CWindowImplBaseT<CToolbar<DWORD_PTR>, CControlWinTraits>
 {
-    CContainedWindow m_pager;
-private:
-    HFONT   m_marlett;
-    BOOL    m_useFlatMenus;
-    BOOL    m_disableMouseTrack;
-    BOOL    m_timerEnabled;
-
-protected:
-    CMenuBand * m_menuBand;
-    DWORD       m_dwMenuFlags;
-    BOOL        m_hasSizes;
-    SIZE        m_idealSize;
-    SIZE        m_itemSize;
-    BOOL        m_usePager;
-    CMenuToolbarBase * m_hotBar;
-    INT                m_hotItem;
-    CMenuToolbarBase * m_popupBar;
-    INT                m_popupItem;
-
-    DWORD m_initFlags;
-    BOOL m_isTrackingPopup;
-
-    INT m_executeIndex;
-    INT m_executeItem;
-    DWORD_PTR m_executeData;
-
-    BOOL m_cancelingPopup;
-
 public:
-    CMenuToolbarBase(CMenuBand *menuBand, BOOL usePager);
+    CMenuToolbarBase(CMenuBand *Band, BOOL Paged);
     virtual ~CMenuToolbarBase();
 
-    HRESULT IsWindowOwner(HWND hwnd);
-    HRESULT CreateToolbar(HWND hwndParent, DWORD dwFlags);
-    HRESULT GetWindow(HWND *phwnd);
-    HRESULT ShowDW(BOOL fShow);
+    HRESULT IsWindowOwner(HWND Window);
+    HRESULT CreateToolbar(HWND Parent, DWORD Flags);
+    HRESULT GetWindow(HWND *Window);
+    HRESULT ShowDW(BOOL Show);
     HRESULT Close();
-
-    HRESULT OnWinEvent(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam, LRESULT *theResult);
-
-    HRESULT ChangeHotItem(CMenuToolbarBase * toolbar, INT item, DWORD dwFlags);
-    HRESULT ChangePopupItem(CMenuToolbarBase * toolbar, INT item);
-
-    HRESULT PopupSubMenu(UINT itemId, UINT index, IShellMenu* childShellMenu, BOOL keyInitiated);
-    HRESULT PopupSubMenu(UINT itemId, UINT index, HMENU menu);
-    HRESULT TrackContextMenu(IContextMenu* contextMenu, POINT pt);
-
-    HRESULT KeyboardItemChange(DWORD changeType);
-
-    HRESULT PrepareExecuteItem(INT iItem);
-    HRESULT ExecuteItem();
-
-    HRESULT GetSizes(SIZE* pMinSize, SIZE* pMaxSize, SIZE* pIntegralSize);
+    HRESULT GetSizes(SIZE *Min, SIZE *Max, SIZE *Integral);
     HRESULT SetPosSize(int x, int y, int cx, int cy);
+    HRESULT OnWinEvent(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam, LRESULT *Result);
+    virtual HRESULT FillToolbar(BOOL ClearFirst = FALSE) = 0;
 
-    void InvalidateDraw();
-
-    HRESULT DisableMouseTrack(BOOL bDisable);
-
-    virtual HRESULT FillToolbar(BOOL clearFirst=FALSE) = 0;
-
-    HRESULT CancelCurrentPopup();
-    HRESULT PopupItem(INT iItem, BOOL keyInitiated);
-    HRESULT GetDataFromId(INT iItem, INT* pIndex, DWORD_PTR* pData);
-
+    HRESULT ChangeHotItem(CMenuToolbarBase *Bar, INT Item, DWORD Flags);
+    HRESULT ChangePopupItem(CMenuToolbarBase *Bar, INT Item);
+    HRESULT KeyboardItemChange(DWORD Key);
+    HRESULT PopupItem(INT Item, BOOL ByKey);
+    HRESULT PrepareExecuteItem(INT Item);
+    HRESULT ExecuteItem();
+    HRESULT DisableMouseTrack(BOOL Disable);
     HRESULT KillPopupTimer();
-
-    HRESULT MenuBarMouseDown(INT iIndex, BOOL isLButton);
-    HRESULT MenuBarMouseUp(INT iIndex, BOOL isLButton);
-    HRESULT ProcessClick(INT iItem);
-    HRESULT ProcessContextMenu(INT iItem);
     HRESULT BeforeCancelPopup();
+    HRESULT MenuBarMouseDown(INT Index, BOOL Left);
+    HRESULT MenuBarMouseUp(INT Index, BOOL Left);
 
 protected:
-    virtual HRESULT OnDeletingButton(const NMTOOLBAR * tb) PURE;
+    /* What an entry is, only the kind of the menu knows. Data is what the entry was added with */
+    virtual VOID FreeData(DWORD_PTR Data) = 0;
+    virtual HRESULT HasSubMenu(DWORD_PTR Data) = 0;
+    virtual HRESULT OpenSubMenu(INT Item, INT Index, DWORD_PTR Data, BOOL ByKey) = 0;
+    virtual HRESULT OpenContextMenu(INT Item, DWORD_PTR Data, POINT Point) = 0;
+    virtual HRESULT Prepare(DWORD_PTR Data) = 0;
+    virtual HRESULT Execute(INT Item) = 0;
 
-    virtual HRESULT InternalGetTooltip(INT iItem, INT index, DWORD_PTR dwData, LPWSTR pszText, INT cchTextMax) PURE;
-    virtual HRESULT InternalExecuteItem(INT iItem, INT index, DWORD_PTR dwData) PURE;
-    virtual HRESULT InternalPopupItem(INT iItem, INT index, DWORD_PTR dwData, BOOL keyInitiated) PURE;
-    virtual HRESULT InternalHasSubMenu(INT iItem, INT index, DWORD_PTR dwData) PURE;
-    virtual HRESULT InternalContextMenu(INT iItem, INT index, DWORD_PTR dwData, POINT pt) PURE;
-
-    HRESULT AddButton(DWORD commandId, LPCWSTR caption, BOOL hasSubMenu, INT iconId, DWORD_PTR buttonData, BOOL last);
-    HRESULT AddSeparator(BOOL last);
+    HRESULT AddEntry(INT Id, LPCWSTR Text, BOOL Parent, INT Image, DWORD_PTR Data, BOOL Last);
+    HRESULT AddSeparator(BOOL Last);
     HRESULT AddPlaceholder();
-    HRESULT ClearToolbar();
+    VOID ClearToolbar();
+    HRESULT ShowSubMenu(INT Item, INT Index, IShellMenu *Menu, BOOL ByKey);
+    HRESULT ShowSubMenu(INT Item, INT Index, HMENU Menu);
+    HRESULT ShowContextMenu(IContextMenu *Menu, POINT Point);
 
-    HWND GetToolbar() { return m_hWnd; }
+    CMenuBand *m_Band;
+    DWORD m_MenuFlags;
 
 private:
-    HRESULT UpdateImageLists();
+    BOOL IsVertical() const { return (m_Flags & SMINIT_VERTICAL) != 0; }
+    HRESULT AddToolbarButton(TBBUTTON *Button, BOOL Last);
+    HRESULT CreatePager(HWND Parent);
+    VOID UpdateImages();
+    VOID UpdateSizes();
+    BOOL GetEntry(INT Item, INT *Index, DWORD_PTR *Data);
+    BOOL GetEnabledButton(INT Index, TBBUTTON *Button);
+    BOOL GetScreenRect(INT Index, RECT *Rect);
+    VOID FollowHotItem(DWORD Flags);
+    HRESULT ProcessClick(INT Item);
+    INT FirstIndex(DWORD Key, INT Count);
+    VOID SelectByKey(INT Index, INT Item);
+    LRESULT DrawEntry(NMTBCUSTOMDRAW *Draw);
+    LRESULT DrawArrow(const NMCUSTOMDRAW *Draw);
+    LRESULT OnCustomDraw(NMTBCUSTOMDRAW *Draw);
+    HRESULT OnNotify(NMHDR *Header, LRESULT *Result);
 
-    HRESULT OnPagerCalcSize(LPNMPGCALCSIZE csize);
-    HRESULT OnCustomDraw(LPNMTBCUSTOMDRAW cdraw, LRESULT * theResult);
-    HRESULT OnGetInfoTip(NMTBGETINFOTIP * tip);
+    LRESULT OnIsTrackedItem(UINT Message, WPARAM wParam, LPARAM lParam, BOOL &Handled);
+    LRESULT OnChangeTrackedItem(UINT Message, WPARAM wParam, LPARAM lParam, BOOL &Handled);
+    LRESULT OnParentMessage(UINT Message, WPARAM wParam, LPARAM lParam, BOOL &Handled);
+    LRESULT OnTimer(UINT Message, WPARAM wParam, LPARAM lParam, BOOL &Handled);
+    LRESULT OnDestroy(UINT Message, WPARAM wParam, LPARAM lParam, BOOL &Handled);
 
-    LRESULT IsTrackedItem(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
-    LRESULT ChangeTrackedItem(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
-    LRESULT OnWinEventWrap(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
-    HRESULT OnPopupTimer(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
-
+    /* The second map is that of the pager, which has timers of its own */
     BEGIN_MSG_MAP(CMenuToolbarBase)
-        MESSAGE_HANDLER(WM_USER_ISTRACKEDITEM, IsTrackedItem)
-        MESSAGE_HANDLER(WM_USER_CHANGETRACKEDITEM, ChangeTrackedItem)
-        MESSAGE_HANDLER(WM_COMMAND, OnWinEventWrap)
-        MESSAGE_HANDLER(WM_NOTIFY, OnWinEventWrap)
-        MESSAGE_HANDLER(WM_TIMER, OnPopupTimer)
+        MESSAGE_HANDLER(WM_USER_ISTRACKEDITEM, OnIsTrackedItem)
+        MESSAGE_HANDLER(WM_USER_CHANGETRACKEDITEM, OnChangeTrackedItem)
+        MESSAGE_HANDLER(WM_COMMAND, OnParentMessage)
+        MESSAGE_HANDLER(WM_NOTIFY, OnParentMessage)
+        MESSAGE_HANDLER(WM_TIMER, OnTimer)
+        MESSAGE_HANDLER(WM_DESTROY, OnDestroy)
+    ALT_MSG_MAP(1)
+        MESSAGE_HANDLER(WM_COMMAND, OnParentMessage)
+        MESSAGE_HANDLER(WM_NOTIFY, OnParentMessage)
     END_MSG_MAP()
+
+    CContainedWindow m_Pager;
+    CComPtr<IImageList> m_Images;
+    HFONT m_ArrowFont;
+    DWORD m_Flags;
+    BOOL m_Paged;
+    BOOL m_FlatMenus;
+    BOOL m_Clearing;
+
+    BOOL m_HasSizes;
+    SIZE m_IdealSize;
+    SIZE m_ItemSize;
+
+    CMenuToolbarBase *m_HotBar;
+    INT m_HotItem;
+    CMenuToolbarBase *m_PopupBar;
+    INT m_PopupItem;
+    INT m_ExecuteItem;
+    BOOL m_TimerRuns;
+    BOOL m_IgnoreMouse;
+    BOOL m_TrackingPopup;
+    BOOL m_CancelingPopup;
 };
 
-class CMenuStaticToolbar :
-    public CMenuToolbarBase
+/* The entries of a menu of the system */
+class CMenuStaticToolbar : public CMenuToolbarBase
 {
-private:
-    HMENU m_hmenu;
-    HWND m_hwndMenu;
-
 public:
-    CMenuStaticToolbar(CMenuBand *menuBand);
+    CMenuStaticToolbar(CMenuBand *Band);
     virtual ~CMenuStaticToolbar();
 
-    HRESULT SetMenu(HMENU hmenu, HWND hwnd, DWORD dwFlags);
-    HRESULT GetMenu(HMENU *phmenu, HWND *phwnd, DWORD *pdwFlags);
-
-    virtual HRESULT FillToolbar(BOOL clearFirst=FALSE) override;
+    HRESULT SetMenu(HMENU Menu, HWND Owner, DWORD Flags);
+    HRESULT GetMenu(HMENU *Menu, HWND *Owner, DWORD *Flags);
+    HRESULT FillToolbar(BOOL ClearFirst = FALSE) override;
 
 protected:
-    virtual HRESULT OnDeletingButton(const NMTOOLBAR * tb) override;
+    VOID FreeData(DWORD_PTR Data) override;
+    HRESULT HasSubMenu(DWORD_PTR Data) override;
+    HRESULT OpenSubMenu(INT Item, INT Index, DWORD_PTR Data, BOOL ByKey) override;
+    HRESULT OpenContextMenu(INT Item, DWORD_PTR Data, POINT Point) override;
+    HRESULT Prepare(DWORD_PTR Data) override;
+    HRESULT Execute(INT Item) override;
 
-    virtual HRESULT InternalGetTooltip(INT iItem, INT index, DWORD_PTR dwData, LPWSTR pszText, INT cchTextMax) override;
-    virtual HRESULT InternalExecuteItem(INT iItem, INT index, DWORD_PTR dwData) override;
-    virtual HRESULT InternalPopupItem(INT iItem, INT index, DWORD_PTR dwData, BOOL keyInitiated) override;
-    virtual HRESULT InternalHasSubMenu(INT iItem, INT index, DWORD_PTR dwData) override;
-    virtual HRESULT InternalContextMenu(INT iItem, INT index, DWORD_PTR dwData, POINT pt) override;
+private:
+    HRESULT AddMenuEntry(INT Position, BOOL Last);
+
+    HMENU m_Menu;
+    HWND m_Owner;
 };
 
-class CMenuSFToolbar :
-    public CMenuToolbarBase
+/* The items of a folder. The bar owns the key that came with the folder */
+class CMenuSFToolbar : public CMenuToolbarBase
 {
-private:
-    CComPtr<IShellFolder> m_shellFolder;
-    LPCITEMIDLIST  m_idList;
-    HKEY           m_hKey;
-
 public:
-    CMenuSFToolbar(CMenuBand *menuBand);
+    CMenuSFToolbar(CMenuBand *Band);
     virtual ~CMenuSFToolbar();
 
-    HRESULT SetShellFolder(IShellFolder *psf, LPCITEMIDLIST pidlFolder, HKEY hKey, DWORD dwFlags);
-    HRESULT GetShellFolder(DWORD *pdwFlags, LPITEMIDLIST *ppidl, REFIID riid, void **ppv);
-
-    virtual HRESULT FillToolbar(BOOL clearFirst=FALSE) override;
+    HRESULT SetShellFolder(IShellFolder *Folder, LPCITEMIDLIST Location, HKEY Key, DWORD Flags);
+    HRESULT GetShellFolder(DWORD *Flags, LPITEMIDLIST *Location, REFIID Interface, void **Object);
+    HRESULT FillToolbar(BOOL ClearFirst = FALSE) override;
 
 protected:
-    virtual HRESULT OnDeletingButton(const NMTOOLBAR * tb) override;
+    VOID FreeData(DWORD_PTR Data) override;
+    HRESULT HasSubMenu(DWORD_PTR Data) override;
+    HRESULT OpenSubMenu(INT Item, INT Index, DWORD_PTR Data, BOOL ByKey) override;
+    HRESULT OpenContextMenu(INT Item, DWORD_PTR Data, POINT Point) override;
+    HRESULT Prepare(DWORD_PTR Data) override;
+    HRESULT Execute(INT Item) override;
 
-    virtual HRESULT InternalGetTooltip(INT iItem, INT index, DWORD_PTR dwData, LPWSTR pszText, INT cchTextMax) override;
-    virtual HRESULT InternalExecuteItem(INT iItem, INT index, DWORD_PTR dwData) override;
-    virtual HRESULT InternalPopupItem(INT iItem, INT index, DWORD_PTR dwData, BOOL keyInitiated) override;
-    virtual HRESULT InternalHasSubMenu(INT iItem, INT index, DWORD_PTR dwData) override;
-    virtual HRESULT InternalContextMenu(INT iItem, INT index, DWORD_PTR dwData, POINT pt) override;
+private:
+    HRESULT GetItemName(LPCITEMIDLIST Item, LPWSTR *Name);
+    HRESULT CollectItems(HDPA Items);
+    HRESULT AddItem(LPITEMIDLIST Item, INT Id, BOOL Last);
+
+    CComPtr<IShellFolder> m_Folder;
+    CComHeapPtr<ITEMIDLIST> m_Location;
+    CComHeapPtr<ITEMIDLIST> m_ExecuteList;
+    HKEY m_Key;
 };

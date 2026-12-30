@@ -13,10 +13,13 @@ list(APPEND SOURCE
     CMenuDeskBar.cpp
     CMenuFocusManager.cpp
     CMenuSite.cpp
-    CMenuToolbars.cpp
     CMergedFolder.cpp
     CStartMenu.cpp
-    CTrackShellMenu.cpp)
+    CTrackShellMenu.cpp
+    menufolder.cpp
+    menuitems.cpp
+    menutoolbar.cpp
+    menutracking.cpp)
 
 add_library(shellmenu OBJECT ${SOURCE})
 target_link_libraries(shellmenu PRIVATE atl_classes)
