@@ -25,6 +25,9 @@
 #include "winuser.h"
 #include "commctrl.h"
 #include "vssym32.h"
+#ifdef __LIBERNT__
+#include "uxtheme.h"
+#endif
 
 #include "wine/test.h"
 #include "v6util.h"
@@ -498,7 +501,7 @@ static DWORD marquee_frame(HWND bar, HDC dc, const DWORD *pixels)
     return result;
 }
 
-static void test_marquee(BOOL version6)
+static void test_marquee(BOOL version6, BOOL unthemed)
 {
     DWORD style = WS_CHILD | WS_VISIBLE;
     STYLESTRUCT styles = {WS_CHILD | WS_VISIBLE | PBS_MARQUEE, WS_CHILD | WS_VISIBLE};
@@ -516,6 +519,8 @@ static void test_marquee(BOOL version6)
                           0, 0, 80, 16, parent, NULL, NULL, NULL);
     ok(!!bar, "Could not create the progress bar\n");
     if (!bar) goto done;
+    if (unthemed)
+        ok(SetWindowTheme(bar, L"", L"") == S_OK, "Could not disable theming\n");
     ok(!KillTimer(bar, 1), "Timer active before PBM_SETMARQUEE\n");
     result = SendMessageW(bar, PBM_SETMARQUEE, FALSE, 0);
     ok(result == version6, "Unexpected stop result %d\n", (int)result);
@@ -554,9 +559,12 @@ static void test_marquee(BOOL version6)
     ok(!!previous, "Could not allocate progress bitmap\n");
     if (previous)
     {
-        idle = marquee_frame(bar, dc, pixels);
-        SendMessageW(bar, WM_TIMER, 1, 0);
-        ok(marquee_frame(bar, dc, pixels) == idle, "Inactive timer changed the image\n");
+        if (!unthemed)
+        {
+            idle = marquee_frame(bar, dc, pixels);
+            SendMessageW(bar, WM_TIMER, 1, 0);
+            ok(marquee_frame(bar, dc, pixels) == idle, "Inactive timer changed the image\n");
+        }
         ValidateRect(bar, NULL);
         SendMessageW(bar, PBM_SETMARQUEE, TRUE, 60000);
         ok(!GetUpdateRect(bar, NULL, FALSE), "Start scheduled a paint\n");
@@ -564,12 +572,14 @@ static void test_marquee(BOOL version6)
         ok(GetUpdateRect(bar, NULL, FALSE), "Active timer did not leave a pending paint\n");
         ValidateRect(bar, NULL);
         active = marquee_frame(bar, dc, pixels);
-        ok(active != idle, "Start did not change the image\n");
+        if (!unthemed)
+            ok(active != idle, "Start did not change the image\n");
         ok(marquee_frame(bar, dc, pixels) != active, "Repeated paints did not advance\n");
         SendMessageW(bar, PBM_SETMARQUEE, TRUE, 60000);
         ok(marquee_frame(bar, dc, pixels) == active, "Restart did not reset the image\n");
         SendMessageW(bar, PBM_SETMARQUEE, FALSE, 0);
-        ok(marquee_frame(bar, dc, pixels) == idle, "Stop did not restore the idle image\n");
+        if (!unthemed)
+            ok(marquee_frame(bar, dc, pixels) == idle, "Stop did not restore the idle image\n");
         ok(!KillTimer(bar, 1), "Timer survived stop\n");
         SelectObject(dc, previous);
     }
@@ -664,7 +674,7 @@ START_TEST(progress)
     init();
 
 #ifdef __LIBERNT__
-    test_marquee(FALSE);
+    test_marquee(FALSE, FALSE);
 #endif
     test_redraw();
     test_setcolors();
@@ -675,7 +685,10 @@ START_TEST(progress)
     init_msg_sequences(sequences, NUM_MSG_SEQUENCES);
 
 #ifdef __LIBERNT__
-    test_marquee(TRUE);
+    test_marquee(TRUE, FALSE);
+    winetest_push_context("v6 without theming");
+    test_marquee(TRUE, TRUE);
+    winetest_pop_context();
 #endif
     init_winevent_hook();
 
