@@ -1099,6 +1099,7 @@ ExitThreadCallback(PETHREAD Thread)
         UnregisterThreadHotKeys(ptiCurrent);
         RawInputCleanupThread(ptiCurrent);
 
+        IntForgetHookCalls(ptiCurrent);
         IntRemoveThreadHooks(ptiCurrent);
         if (!UserDestroyObjectsForOwner(gHandleTable, ptiCurrent))
         {
