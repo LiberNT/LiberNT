@@ -216,7 +216,11 @@ HWND WINAPI HtmlHelpW(HWND caller, LPCWSTR filename, UINT command, DWORD_PTR dat
         }
 
         if(!index)
+#ifdef __LIBERNT__
+            index = info->WinType.pszFile && *info->WinType.pszFile ? info->WinType.pszFile : L"/default.htm";
+#else
             index = info->WinType.pszFile;
+#endif
         if(!info->WinType.pszType)
             info->WinType.pszType = info->stringsW.pszType = window;
         else

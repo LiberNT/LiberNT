@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A help file whose full path does not fit in a path is not navigated to
+ * PURPOSE:     An address in a help file is navigated to whole or not at all
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -10,7 +10,7 @@
 
 #define DIRECTORY L"C:\\help\\"
 
-static WCHAR Navigated[4096];
+static WCHAR Navigated[8192];
 static ULONG Navigations;
 static DWORD LastError;
 
@@ -95,7 +95,7 @@ static BOOL Navigate(ULONG FullPathLength, LPWSTR Name, LPCWSTR Topic)
 
 static VOID CheckReached(ULONG FullPathLength, LPCWSTR Topic, LPCWSTR End)
 {
-    WCHAR Name[2048], Expected[4096];
+    WCHAR Name[2048], Expected[8192];
 
     HOST_CHECK_MSG(Navigate(FullPathLength, Name, Topic), "%u characters", FullPathLength);
     HOST_CHECK_MSG(Navigations == 1, "%u characters: %u navigations", FullPathLength, Navigations);
@@ -111,11 +111,30 @@ static VOID CheckRefused(ULONG FullPathLength)
     HOST_CHECK_MSG(Navigations == 0, "%u characters: another file was navigated to", FullPathLength);
 }
 
+static VOID CheckLongTopic(ULONG Length)
+{
+    WCHAR Topic[4096], End[4096];
+    ULONG Index;
+
+    for (Index = 0; Index < Length; Index++)
+        Topic[Index] = L't';
+    Topic[Length] = 0;
+    CheckReached(20, Topic, wcscat(wcscpy(End, L"::/"), Topic));
+}
+
 int main(void)
 {
+    WCHAR Name[2048];
+
     CheckReached(20, L"topic.htm", L"::/topic.htm");
     CheckReached(20, L"/topic.htm", L"::/topic.htm");
     CheckReached(MAX_PATH - 1, L"topic.htm", L"::/topic.htm");
+    CheckReached(20, L"", L"::/");
+    CheckLongTopic(900);
+    CheckLongTopic(1100);
+    CheckLongTopic(3000);
+    HOST_CHECK(!Navigate(20, Name, NULL));
+    HOST_CHECK_MSG(Navigations == 0, "a missing topic was navigated to");
     CheckRefused(MAX_PATH);
     CheckRefused(MAX_PATH + 1);
     CheckRefused(1000);

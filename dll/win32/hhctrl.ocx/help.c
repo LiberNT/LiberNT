@@ -238,27 +238,56 @@ BOOL NavigateToUrl(HHInfo *info, LPCWSTR surl)
     return ret;
 }
 
-static BOOL AppendFullPathURL(LPCWSTR file, LPWSTR buf, LPCWSTR index)
+#ifdef __LIBERNT__
+static WCHAR *GetFullPathURL(LPCWSTR file, LPCWSTR index)
 {
-    WCHAR full_path[MAX_PATH];
-#ifdef __LIBERNT__
+    static const WCHAR store[] = L"mk:@MSITStore:", separator[] = L"::/";
+    WCHAR full_path[MAX_PATH], *url;
     DWORD len;
-#endif
 
-    TRACE("%s %p %s\n", debugstr_w(file), buf, debugstr_w(index));
+    TRACE("%s %s\n", debugstr_w(file), debugstr_w(index));
 
-#ifdef __LIBERNT__
     len = GetFullPathNameW(file, ARRAY_SIZE(full_path), full_path, NULL);
     if (!len || len >= ARRAY_SIZE(full_path)) {
         WARN("No full path for %s: %lu\n", debugstr_w(file), len);
-        return FALSE;
+        return NULL;
     }
+
+    url = malloc((ARRAY_SIZE(store) + len + ARRAY_SIZE(separator) + wcslen(index)) * sizeof(WCHAR));
+    if (!url)
+        return NULL;
+    wcscpy(url, store);
+    wcscat(url, full_path);
+    wcscat(url, separator);
+    wcscat(url, index[0] == '/' ? index + 1 : index);
+    return url;
+}
+
+BOOL NavigateToChm(HHInfo *info, LPCWSTR file, LPCWSTR index)
+{
+    WCHAR *url;
+    BOOL ret;
+
+    TRACE("%p %s %s\n", info, debugstr_w(file), debugstr_w(index));
+
+    if (!info->web_browser || !index || !(url = GetFullPathURL(file, index)))
+        return FALSE;
+
+    ret = SUCCEEDED(navigate_url(info, url));
+    free(url);
+    return ret;
+}
 #else
+static BOOL AppendFullPathURL(LPCWSTR file, LPWSTR buf, LPCWSTR index)
+{
+    WCHAR full_path[MAX_PATH];
+
+    TRACE("%s %p %s\n", debugstr_w(file), buf, debugstr_w(index));
+
     if (!GetFullPathNameW(file, ARRAY_SIZE(full_path), full_path, NULL)) {
         WARN("GetFullPathName failed: %lu\n", GetLastError());
         return FALSE;
     }
-#endif
 
     wsprintfW(buf, L"mk:@MSITStore:%s::%s%s", full_path, (!index || index[0] == '/') ? L"" : L"/", index);
     return TRUE;
@@ -275,6 +304,7 @@ BOOL NavigateToChm(HHInfo *info, LPCWSTR file, LPCWSTR index)
 
     return SUCCEEDED(navigate_url(info, buf));
 }
+#endif
 
 static BOOL is_chm(WCHAR *url)
 {

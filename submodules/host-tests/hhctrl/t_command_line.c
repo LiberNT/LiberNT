@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A topic number of any length and a file name of any length on the command line are read inside their buffers
+ * PURPOSE:     A topic number of any length and a file name of any length on the command line are read inside their buffers, and a file without a topic opens its default page
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -17,6 +17,7 @@ static CHMInfo Help;
 static WCHAR OpenedFile[MAX_PATH];
 static DWORD ContextId;
 static ULONG ContextLookups;
+static WCHAR OpenedTopic[MAX_PATH];
 
 WCHAR *wcsdup(const WCHAR *Source)
 {
@@ -125,7 +126,8 @@ LPWSTR FindContextAlias(CHMInfo *Info, DWORD Id)
 
 BOOL NavigateToChm(HHInfo *Info, LPCWSTR File, LPCWSTR Index)
 {
-    (void)Info; (void)File; (void)Index;
+    (void)Info; (void)File;
+    wcscpy(OpenedTopic, Index ? Index : L"no topic");
     return TRUE;
 }
 
@@ -216,6 +218,26 @@ static VOID TestHelpDirectory(VOID)
     HOST_CHECK(!HtmlHelpW(NULL, Name, HH_HELP_CONTEXT, 0));
 }
 
+LRESULT WINAPI SendMessageW(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
+{
+    (void)Window; (void)Message; (void)WParam; (void)LParam;
+    return 0;
+}
+
+static VOID TestDefaultPage(VOID)
+{
+    HOST_CHECK(HtmlHelpW(NULL, L"good.chm", HH_DISPLAY_TOPIC, 0) != NULL);
+    HOST_CHECK(!wcscmp(OpenedTopic, L"/default.htm"));
+    Viewer.WinType.pszFile = L"";
+    HOST_CHECK(HtmlHelpW(NULL, L"good.chm", HH_DISPLAY_TOPIC, 0) != NULL);
+    HOST_CHECK(!wcscmp(OpenedTopic, L"/default.htm"));
+    Viewer.WinType.pszFile = L"start.htm";
+    HOST_CHECK(HtmlHelpW(NULL, L"good.chm", HH_DISPLAY_TOPIC, 0) != NULL);
+    HOST_CHECK(!wcscmp(OpenedTopic, L"start.htm"));
+    HOST_CHECK(HtmlHelpW(NULL, L"good.chm", HH_DISPLAY_TOPIC, (DWORD_PTR)L"other.htm") != NULL);
+    HOST_CHECK(!wcscmp(OpenedTopic, L"other.htm"));
+}
+
 static VOID Run(const char *Name, VOID (*Test)(VOID))
 {
     int Status;
@@ -244,5 +266,6 @@ int main(void)
     Run("no number", TestNoNumber);
     Run("long file name", TestLongFileName);
     Run("name in the help directory", TestHelpDirectory);
+    Run("default page", TestDefaultPage);
     return HOST_CHECK_DONE();
 }
