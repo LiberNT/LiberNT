@@ -41,7 +41,7 @@ ULONG
 RtlComputeBitmapHashDbg(
     _In_ PRTL_BITMAP_DBG BitMapHeader)
 {
-    ULONG SizeInBytes = ALIGN_UP_BY(BitMapHeader->BitMap.SizeOfBitMap, 32) / 32;
+    SIZE_T SizeInBytes = ALIGN_UP_BY(BitMapHeader->BitMap.SizeOfBitMap, 32) / 32;
     return fnv1a_hash(BitMapHeader->BitMap.Buffer, SizeInBytes / sizeof(ULONG));
 }
 
