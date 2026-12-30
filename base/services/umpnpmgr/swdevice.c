@@ -144,7 +144,7 @@ AreIdsChanged(
 
     Error = RegQueryValueExW(hInstance, ValueName, NULL, &Type, NULL, &Size);
     if (Error != ERROR_SUCCESS)
-        return FALSE;
+        return Error != ERROR_FILE_NOT_FOUND;
     if (Type != REG_MULTI_SZ || Size != Length * sizeof(WCHAR))
         return TRUE;
 
@@ -190,9 +190,9 @@ WriteDeviceInstance(
                         Generic + ARRAYSIZE(L"SWD\\GenericRaw") : Generic;
     DWORD GenericLength = ARRAYSIZE(Generic) - (DWORD)(GenericIds - Generic);
     DWORD Capabilities = CM_DEVCAP_UNIQUEID | CM_DEVCAP_SURPRISEREMOVALOK;
+    DWORD Own;
     PWSTR Compatible;
     HKEY hInstance;
-    BOOL Changed;
     LONG Error;
 
     Error = RegCreateKeyExW(hEnumKey, DeviceId, 0, NULL, REG_OPTION_NON_VOLATILE,
@@ -200,36 +200,36 @@ WriteDeviceInstance(
     if (Error != ERROR_SUCCESS)
         return Error;
 
-    Changed = AreIdsChanged(hInstance, L"HardwareID", HardwareIds, HardwareIdsLength > 1 ? HardwareIdsLength : 0);
-    if (HardwareIdsLength > 1)
-        Error = RegSetValueExW(hInstance, L"HardwareID", 0, REG_MULTI_SZ,
-                               (PBYTE)HardwareIds, HardwareIdsLength * sizeof(WCHAR));
-    else
-        RegDeleteValueW(hInstance, L"HardwareID");
+    Own = CompatibleIdsLength > 1 ? CompatibleIdsLength - 1 : 0;
+    Compatible = HeapAlloc(GetProcessHeap(), 0, (Own + GenericLength) * sizeof(WCHAR));
+    if (!Compatible)
+    {
+        RegCloseKey(hInstance);
+        return ERROR_NOT_ENOUGH_MEMORY;
+    }
+    if (Own)
+        CopyMemory(Compatible, CompatibleIds, Own * sizeof(WCHAR));
+    CopyMemory(Compatible + Own, GenericIds, GenericLength * sizeof(WCHAR));
+
+    /* The request comes first: once the new IDs are stored, nothing shows the change any more */
+    if (AreIdsChanged(hInstance, L"HardwareID", HardwareIds, HardwareIdsLength > 1 ? HardwareIdsLength : 0) ||
+        AreIdsChanged(hInstance, L"CompatibleIDs", Compatible, Own + GenericLength))
+    {
+        Error = RequestReinstall(hInstance);
+    }
 
     if (Error == ERROR_SUCCESS)
     {
-        DWORD Own = CompatibleIdsLength > 1 ? CompatibleIdsLength - 1 : 0;
-
-        Compatible = HeapAlloc(GetProcessHeap(), 0, (Own + GenericLength) * sizeof(WCHAR));
-        if (!Compatible)
-        {
-            Error = ERROR_NOT_ENOUGH_MEMORY;
-        }
+        if (HardwareIdsLength > 1)
+            Error = RegSetValueExW(hInstance, L"HardwareID", 0, REG_MULTI_SZ,
+                                   (PBYTE)HardwareIds, HardwareIdsLength * sizeof(WCHAR));
         else
-        {
-            if (Own)
-                CopyMemory(Compatible, CompatibleIds, Own * sizeof(WCHAR));
-            CopyMemory(Compatible + Own, GenericIds, GenericLength * sizeof(WCHAR));
-            Changed |= AreIdsChanged(hInstance, L"CompatibleIDs", Compatible, Own + GenericLength);
-            Error = RegSetValueExW(hInstance, L"CompatibleIDs", 0, REG_MULTI_SZ,
-                                   (PBYTE)Compatible, (Own + GenericLength) * sizeof(WCHAR));
-            HeapFree(GetProcessHeap(), 0, Compatible);
-        }
+            RegDeleteValueW(hInstance, L"HardwareID");
     }
-
-    if (Error == ERROR_SUCCESS && Changed)
-        Error = RequestReinstall(hInstance);
+    if (Error == ERROR_SUCCESS)
+        Error = RegSetValueExW(hInstance, L"CompatibleIDs", 0, REG_MULTI_SZ,
+                               (PBYTE)Compatible, (Own + GenericLength) * sizeof(WCHAR));
+    HeapFree(GetProcessHeap(), 0, Compatible);
 
     if (Error == ERROR_SUCCESS)
     {

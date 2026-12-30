@@ -1,7 +1,8 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A device that returns with other IDs keeps its driver unless the driver database rules it out
+ * PURPOSE:     A device that returns with other IDs keeps its driver unless the driver database rules it out, and a
+ *              choice that a failure cut short stays open
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -68,18 +69,25 @@ static const CASE Cases[] =
     { "the same at boot",                 IDS(L"FOUR\0"),      L"one.inf",  L"Section1", NULL,  TRUE,  0, L"first",  CONFIGFLAG_REINSTALL, TRUE },
     { "a driver for the first time",      IDS(L"ONE\0"),       NULL,        NULL,        NULL,  FALSE, 3, L"first",  0 },
     { "still no driver",                  IDS(L"NEW\0"),       NULL,        NULL,        NULL,  FALSE, 3, NULL,      0 },
-    { "a damaged database entry",         IDS(L"FIVE\0"),      L"one.inf",  L"Section1", NULL,  TRUE,  3, L"first",  0 },
+    { "a damaged database entry",         IDS(L"FIVE\0"),      L"one.inf",  L"Section1", NULL,  TRUE,  3, L"first",  CONFIGFLAG_REINSTALL },
+    { "a driver of another class",        IDS(L"SEVEN\0"),     L"one.inf",  L"Section1", NULL,  TRUE,  3, L"second", 0 },
 };
 
 PDEVICE_NODE IopRootDeviceNode;
 BOOLEAN PnPBootDriversInitialized;
 static KEY Keys[48];
-static LONG ReadFailAfter;
+static KEY Expected[RTL_NUMBER_OF(Keys)];
+static LONG ReadFailAfter, WriteFailAfter;
 static ULONG Opens, Closes;
 
 static BOOLEAN ReadFails(VOID)
 {
     return ReadFailAfter >= 0 && ReadFailAfter-- == 0;
+}
+
+static BOOLEAN WriteFails(VOID)
+{
+    return WriteFailAfter >= 0 && WriteFailAfter-- == 0;
 }
 
 static KEY *FindKey(PCWSTR Path)
@@ -245,6 +253,8 @@ NTSTATUS NTAPI ZwDeleteValueKey(HANDLE Handle, PUNICODE_STRING Name)
 {
     VALUE *Value = FindValue(CheckHandle(Handle), Name->Buffer);
 
+    if (WriteFails())
+        return STATUS_INSUFFICIENT_RESOURCES;
     if (!Value)
         return STATUS_OBJECT_NAME_NOT_FOUND;
     Value->Used = FALSE;
@@ -254,6 +264,8 @@ NTSTATUS NTAPI ZwDeleteValueKey(HANDLE Handle, PUNICODE_STRING Name)
 NTSTATUS NTAPI ZwSetValueKey(HANDLE Handle, PUNICODE_STRING Name, ULONG Index, ULONG Type, PVOID Data, ULONG Length)
 {
     (void)Index;
+    if (WriteFails())
+        return STATUS_INSUFFICIENT_RESOURCES;
     SetValue(CheckHandle(Handle), Name->Buffer, Type, Data, Length);
     return STATUS_SUCCESS;
 }
@@ -359,14 +371,18 @@ NTSTATUS NTAPI IoGetDevicePropertyData(PDEVICE_OBJECT Pdo, CONST DEVPROPKEY *Key
 NTSTATUS PiSetInstanceProperty(HANDLE Handle, CONST DEVPROPKEY *Key, DEVPROPTYPE Type, ULONG Size, PVOID Data)
 {
     UNICODE_STRING Name;
+    NTSTATUS Status;
 
     if (Type != DEVPROP_TYPE_EMPTY)
     {
+        if (WriteFails())
+            return STATUS_INSUFFICIENT_RESOURCES;
         SetValue(CheckHandle(Handle), PropertyName(Key), REG_BINARY, Data, Size);
         return STATUS_SUCCESS;
     }
     RtlInitUnicodeString(&Name, PropertyName(Key));
-    return ZwDeleteValueKey(Handle, &Name);
+    Status = ZwDeleteValueKey(Handle, &Name);
+    return Status == STATUS_OBJECT_NAME_NOT_FOUND ? STATUS_SUCCESS : Status;
 }
 
 VOID NTAPI RtlTimeToTimeFields(PLARGE_INTEGER Time, PTIME_FIELDS Fields)
@@ -405,6 +421,8 @@ static void AddDriver(PCWSTR Id, PCWSTR Inf, PCWSTR Section, PCWSTR Service, BOO
     SetString(AddKey(Path), L"Active", Inf);
     RtlStringCbPrintfW(Path, sizeof(Path), DATABASE L"\\DriverPackages\\%s", Inf);
     Key = AddKey(Path);
+    if (!_wcsicmp(Id, L"SEVEN"))
+        Class.Data1++;
     RtlCopyMemory(Version + 8, &Class, sizeof(Class));
     SetValue(Key, L"Version", REG_BINARY, Version, sizeof(Version));
     RtlStringCbPrintfW(Path, sizeof(Path), DATABASE L"\\DriverPackages\\%s\\Descriptors\\%s", Inf, Id);
@@ -418,6 +436,7 @@ static void AddDriver(PCWSTR Id, PCWSTR Inf, PCWSTR Section, PCWSTR Service, BOO
 static void Prepare(const CASE *Case)
 {
     static const ULONG OnDemand = 3, Boot = 0;
+    BOOLEAN Requested = FALSE;
     KEY *Key;
 
     PnPBootDriversInitialized = !Case->Booting;
@@ -428,6 +447,7 @@ static void Prepare(const CASE *Case)
     AddDriver(L"THREE", L"three.inf", L"Section3", NULL, FALSE);
     AddDriver(L"FOUR", L"four.inf", L"Section4", L"absent", FALSE);
     AddDriver(L"SIX", L"six.inf", L"Section6", L"third", FALSE);
+    AddDriver(L"SEVEN", L"seven.inf", L"Section7", L"second", FALSE);
     AddDriver(L"FIVE", L"five.inf", L"Section5", L"second", TRUE);
     SetValue(AddKey(SERVICES L"first"), L"Start", REG_DWORD, &Case->Start, sizeof(Case->Start));
     SetValue(AddKey(SERVICES L"second"), L"Start", REG_DWORD, &OnDemand, sizeof(OnDemand));
@@ -435,6 +455,8 @@ static void Prepare(const CASE *Case)
 
     Key = AddKey(INSTANCE);
     SetValue(Key, L"HardwareID", REG_MULTI_SZ, Case->Ids, Case->IdsLength);
+    ReadFailAfter = WriteFailAfter = HostPoolFailAfter = -1;
+    HOST_CHECK(IopRequestDriverChoice(Key, &Requested) && Requested);
     if (!Case->InfPath)
         return;
     SetString(Key, L"Service", L"first");
@@ -460,7 +482,7 @@ static void Return(void)
     Node.PhysicalDeviceObject = &Pdo;
     RtlInitUnicodeString(&Node.InstancePath, L"PCI\\TEST\\1");
     Opens = Closes = HostPoolAllocations = HostPoolFrees = 0;
-    IopConfigureDeviceFromDriverDatabase(&Node, TRUE);
+    IopConfigureDeviceFromDriverDatabase(&Node, TRUE, TRUE);
     HOST_CHECK_MSG(Opens == Closes, "opened %u keys, closed %u", (unsigned)Opens, (unsigned)Closes);
     HOST_CHECK_MSG(HostPoolAllocations == HostPoolFrees, "%u allocations, %u frees",
                    (unsigned)HostPoolAllocations, (unsigned)HostPoolFrees);
@@ -484,19 +506,61 @@ static void CheckKept(const CASE *Case, PCSTR Failure, LONG After)
                    "%s, %s %d: the driver stays, its settings do not", Case->Name, Failure, (int)After);
 }
 
+static ULONG InstanceFlags(void)
+{
+    VALUE *Flags = FindValue(FindKey(INSTANCE), L"ConfigFlags");
+
+    return Flags ? *(ULONG *)Flags->Data : 0;
+}
+
+static ULONG CountValues(const KEY *Key)
+{
+    ULONG Index, Count = 0;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Key->Values); Index++)
+        Count += Key->Values[Index].Used;
+    return Count;
+}
+
+/* The same keys with the same values as after the run without a failure */
+static BOOLEAN IsExpected(void)
+{
+    ULONG Index, Slot;
+    VALUE *Value;
+    KEY *Key;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Expected); Index++)
+    {
+        if (!Expected[Index].Used)
+            continue;
+        Key = FindKey(Expected[Index].Path);
+        if (!Key || CountValues(Key) != CountValues(&Expected[Index]))
+            return FALSE;
+        for (Slot = 0; Slot < RTL_NUMBER_OF(Key->Values); Slot++)
+        {
+            if (!Expected[Index].Values[Slot].Used)
+                continue;
+            Value = FindValue(Key, Expected[Index].Values[Slot].Name);
+            if (!Value || Value->Type != Expected[Index].Values[Slot].Type ||
+                Value->Length != Expected[Index].Values[Slot].Length ||
+                memcmp(Value->Data, Expected[Index].Values[Slot].Data, Value->Length))
+            {
+                return FALSE;
+            }
+        }
+    }
+    return TRUE;
+}
+
 static void CheckCase(const CASE *Case)
 {
-    VALUE *Flags;
-
     Prepare(Case);
-    ReadFailAfter = HostPoolFailAfter = -1;
     Return();
     HOST_CHECK_MSG(HasService(Case->Service), "%s: the device has the wrong driver", Case->Name);
-    Flags = FindValue(FindKey(INSTANCE), L"ConfigFlags");
-    HOST_CHECK_MSG((Flags ? *(ULONG *)Flags->Data : 0) == Case->Flags, "%s: flags %x", Case->Name,
-                   Flags ? (unsigned)*(ULONG *)Flags->Data : 0);
+    HOST_CHECK_MSG(InstanceFlags() == Case->Flags, "%s: flags %x", Case->Name, (unsigned)InstanceFlags());
     if (HasService(L"first"))
         CheckKept(Case, "no failure", 0);
+    RtlCopyMemory(Expected, Keys, sizeof(Expected));
 }
 
 static void CheckFailures(const CASE *Case, PCSTR Name, LONG *Counter)
@@ -506,18 +570,39 @@ static void CheckFailures(const CASE *Case, PCSTR Name, LONG *Counter)
     for (After = 0; ; After++)
     {
         Prepare(Case);
-        ReadFailAfter = HostPoolFailAfter = -1;
         *Counter = After;
         Return();
         if (*Counter >= 0)
             break;
         HOST_CHECK_MSG(HasService(L"first") || HasService(Case->Service) || !Case->InfPath, "%s, %s %d: the device lost its driver",
                        Case->Name, Name, (int)After);
-        if (HasService(L"first"))
+        HOST_CHECK_MSG(IsExpected() || (InstanceFlags() & CONFIGFLAG_REINSTALL), "%s, %s %d: the choice is lost",
+                       Case->Name, Name, (int)After);
+        if (HasService(L"first") && Case->Service)
             CheckKept(Case, Name, After);
     }
     *Counter = -1;
-    HOST_CHECK(After > 0);
+    HOST_CHECK(After > 0 || Counter == &WriteFailAfter);
+}
+
+/* New IDs are stored only after a request that was written */
+static void CheckRequest(void)
+{
+    static const ULONG Asked = CONFIGFLAG_REINSTALL | CONFIGFLAG_MANUAL_INSTALL;
+    BOOLEAN Requested;
+
+    Prepare(&Cases[0]);
+    FindValue(FindKey(INSTANCE), L"ConfigFlags")->Used = FALSE;
+    Requested = FALSE;
+    WriteFailAfter = 0;
+    HOST_CHECK(!IopRequestDriverChoice(FindKey(INSTANCE), &Requested) && !Requested);
+    ReadFailAfter = 0;
+    HOST_CHECK(!IopRequestDriverChoice(FindKey(INSTANCE), &Requested) && !Requested);
+    HOST_CHECK(InstanceFlags() == 0);
+
+    SetValue(FindKey(INSTANCE), L"ConfigFlags", REG_DWORD, &Asked, sizeof(Asked));
+    HOST_CHECK(IopRequestDriverChoice(FindKey(INSTANCE), &Requested) && !Requested);
+    HOST_CHECK(InstanceFlags() == Asked);
 }
 
 int main(void)
@@ -529,6 +614,8 @@ int main(void)
         CheckCase(&Cases[Index]);
         CheckFailures(&Cases[Index], "failed read", &ReadFailAfter);
         CheckFailures(&Cases[Index], "failed allocation", &HostPoolFailAfter);
+        CheckFailures(&Cases[Index], "failed write", &WriteFailAfter);
     }
+    CheckRequest();
     return HOST_CHECK_DONE();
 }

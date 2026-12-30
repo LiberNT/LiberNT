@@ -121,18 +121,21 @@ PiSetMultiSzValue(
     return ZwSetValueKey(Key, &Name, 0, REG_MULTI_SZ, MultiSz, Length);
 }
 
-/* TRUE when the device was known under other IDs */
+/* TRUE when the device was known under other IDs. New IDs are stored only once the choice of a driver is requested:
+ * without them the next start of the device sees the change again */
 static
 BOOLEAN
 PiUpdateIds(
     _In_ HANDLE InstanceKey,
     _In_ PWSTR ValueName,
-    _In_ PWSTR Ids)
+    _In_ PWSTR Ids,
+    _Inout_ PBOOLEAN Requested)
 {
     PKEY_VALUE_FULL_INFORMATION Stored;
     BOOLEAN Changed = FALSE;
     PCWSTR Id = Ids;
     SIZE_T Length;
+    NTSTATUS Status;
 
     PAGED_CODE();
     ASSERT(InstanceKey != NULL);
@@ -141,12 +144,17 @@ PiUpdateIds(
     while (*Id != UNICODE_NULL) Id += wcslen(Id) + 1;
     Length = (Id - Ids + 1) * sizeof(WCHAR);
 
-    if (NT_SUCCESS(IopGetRegistryValue(InstanceKey, ValueName, &Stored)))
+    Status = IopGetRegistryValue(InstanceKey, ValueName, &Stored);
+    if (NT_SUCCESS(Status))
     {
         Changed = Stored->Type != REG_MULTI_SZ || Stored->DataLength != Length ||
                   RtlCompareMemory((PUCHAR)Stored + Stored->DataOffset, Ids, Length) != Length;
         ExFreePool(Stored);
-        if (!Changed) return FALSE;
+        if (!Changed || !IopRequestDriverChoice(InstanceKey, Requested)) return FALSE;
+    }
+    else if (Status != STATUS_OBJECT_NAME_NOT_FOUND)
+    {
+        return FALSE;
     }
 
     PiSetMultiSzValue(InstanceKey, ValueName, Ids);
@@ -163,22 +171,15 @@ PiGetDwordValue(
 /* The IDs of a device user mode created are in the registry already: its creator asks for the installation */
 static
 BOOLEAN
-PiTakeSoftwareDeviceReinstall(
+PiIsSoftwareDeviceReinstall(
     _In_ PDEVICE_NODE DeviceNode,
     _In_ HANDLE InstanceKey)
 {
-    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"ConfigFlags");
-    ULONG Flags;
-
     PAGED_CODE();
 
     if (DeviceNode->Parent != IopRootDeviceNode || !PnpSwIsDevice(DeviceNode->PhysicalDeviceObject)) return FALSE;
 
-    Flags = PiGetDwordValue(InstanceKey, L"ConfigFlags", 0);
-    if (!(Flags & CONFIGFLAG_REINSTALL)) return FALSE;
-
-    Flags &= ~CONFIGFLAG_REINSTALL;
-    return NT_SUCCESS(ZwSetValueKey(InstanceKey, &Name, 0, REG_DWORD, &Flags, sizeof(Flags)));
+    return (PiGetDwordValue(InstanceKey, L"ConfigFlags", 0) & CONFIGFLAG_REINSTALL) != 0;
 }
 
 static
@@ -481,7 +482,7 @@ PiQueryAndSaveIds(
     BOOLEAN HaveCapabilities;
     BOOLEAN UniqueId;
     BOOLEAN Arriving;
-    BOOLEAN IdsChanged = FALSE;
+    BOOLEAN IdsChanged = FALSE, Requested = FALSE;
     UNICODE_STRING KeyPath;
     NTSTATUS Status;
     HANDLE EnumKey;
@@ -554,18 +555,18 @@ PiQueryAndSaveIds(
     Status = PiIrpQueryId(DeviceNode, BusQueryHardwareIDs, &HardwareIds);
     if (NT_SUCCESS(Status) && HardwareIds != NULL)
     {
-        IdsChanged |= PiUpdateIds(EnumKey, L"HardwareID", HardwareIds);
+        IdsChanged |= PiUpdateIds(EnumKey, L"HardwareID", HardwareIds, &Requested);
         ExFreePool(HardwareIds);
     }
 
     Status = PiIrpQueryId(DeviceNode, BusQueryCompatibleIDs, &CompatibleIds);
     if (NT_SUCCESS(Status) && CompatibleIds != NULL)
     {
-        IdsChanged |= PiUpdateIds(EnumKey, L"CompatibleIDs", CompatibleIds);
+        IdsChanged |= PiUpdateIds(EnumKey, L"CompatibleIDs", CompatibleIds, &Requested);
         ExFreePool(CompatibleIds);
     }
 
-    IdsChanged |= PiTakeSoftwareDeviceReinstall(DeviceNode, EnumKey);
+    if (PiIsSoftwareDeviceReinstall(DeviceNode, EnumKey)) IdsChanged = Requested = TRUE;
 
     PiSaveContainerId(DeviceNode, EnumKey);
 
@@ -573,7 +574,7 @@ PiQueryAndSaveIds(
     ASSERT(DeviceNode->PhysicalDeviceObject != NULL);
     ASSERT(DeviceNode->Parent != NULL);
     /* A device the registry knows no driver for, or that returned as another one, is configured from the driver database */
-    if (IopConfigureDeviceFromDriverDatabase(DeviceNode, IdsChanged))
+    if (IopConfigureDeviceFromDriverDatabase(DeviceNode, IdsChanged, Requested))
     {
         LARGE_INTEGER Now, First;
         ULONG Size;
