@@ -149,6 +149,7 @@ typedef struct _WSK_SOCKET_INTERNAL
     LIST_ENTRY Requests;
     KSPIN_LOCK RequestsLock;
     BOOLEAN RequestsRunning;
+    PKTHREAD RequestsThread;
     WORK_QUEUE_ITEM RequestsWorkItem;
     DEFERRED_REQUEST CloseRequest;
 } WSK_SOCKET_INTERNAL, *PWSK_SOCKET_INTERNAL;
@@ -456,12 +457,16 @@ RunRequests(_In_ PVOID Context)
 {
     PWSK_SOCKET_INTERNAL Socket = Context;
     PDEFERRED_REQUEST Request;
+    BOOLEAN Nested;
     KIRQL OldIrql;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
 
     KeAcquireSpinLock(&Socket->RequestsLock, &OldIrql);
     ASSERT(Socket->RequestsRunning);
+    Nested = Socket->RequestsThread != NULL;
+    ASSERT(!Nested || Socket->RequestsThread == KeGetCurrentThread());
+    Socket->RequestsThread = KeGetCurrentThread();
     while (!IsListEmpty(&Socket->Requests))
     {
         Request = CONTAINING_RECORD(RemoveHeadList(&Socket->Requests), DEFERRED_REQUEST, ListEntry);
@@ -472,7 +477,11 @@ RunRequests(_In_ PVOID Context)
 
         KeAcquireSpinLock(&Socket->RequestsLock, &OldIrql);
     }
-    Socket->RequestsRunning = FALSE;
+    if (!Nested)
+    {
+        Socket->RequestsThread = NULL;
+        Socket->RequestsRunning = FALSE;
+    }
     KeReleaseSpinLock(&Socket->RequestsLock, OldIrql);
     DereferenceSocket(Socket);
 }
@@ -481,7 +490,7 @@ static VOID
 QueueRequest(_Inout_ PDEFERRED_REQUEST Request)
 {
     PWSK_SOCKET_INTERNAL Socket = Request->Socket;
-    BOOLEAN Running;
+    BOOLEAN Running, Nested;
     KIRQL OldIrql;
 
     ReferenceSocket(Socket);
@@ -490,10 +499,12 @@ QueueRequest(_Inout_ PDEFERRED_REQUEST Request)
     KeAcquireSpinLock(&Socket->RequestsLock, &OldIrql);
     InsertTailList(&Socket->Requests, &Request->ListEntry);
     Running = Socket->RequestsRunning;
+    /* A completion routine of the running request may wait for the one it makes */
+    Nested = Socket->RequestsThread == KeGetCurrentThread() && OldIrql == PASSIVE_LEVEL;
     Socket->RequestsRunning = TRUE;
     KeReleaseSpinLock(&Socket->RequestsLock, OldIrql);
 
-    if (Running)
+    if (Running && !Nested)
         DereferenceSocket(Socket);
     else if (OldIrql == PASSIVE_LEVEL)
         RunRequests(Socket);
@@ -1613,6 +1624,7 @@ ConnectSocket(_In_ PWSK_SOCKET_INTERNAL Socket, _In_ PSOCKADDR RemoteAddress, _I
     }
     Socket->ConnectionFileAssociated = TRUE;
 
+    status = STATUS_INSUFFICIENT_RESOURCES;
     TargetConnectionInfo = TdiConnectionInfoFromSocketAddress(RemoteAddress);
     if (TargetConnectionInfo == NULL)
     {
