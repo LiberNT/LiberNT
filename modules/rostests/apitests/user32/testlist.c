@@ -154,6 +154,7 @@ extern void func_HiddenChildWindowPos(void);
 extern void func_HiddenTopmostActivation(void);
 extern void func_ImeWindow(void);
 extern void func_ImeWindowZOrder(void);
+extern void func_HookChainNested(void);
 extern void func_HookChainRemoval(void);
 extern void func_HookEntry(void);
 extern void func_InitializeLpkHooks(void);
@@ -475,6 +476,7 @@ const struct test winetest_testlist[] =
     { "HiddenTopmostActivation", func_HiddenTopmostActivation },
     { "ImeWindow", func_ImeWindow },
     { "ImeWindowZOrder", func_ImeWindowZOrder },
+    { "HookChainNested", func_HookChainNested },
     { "HookChainRemoval", func_HookChainRemoval },
     { "HookEntry", func_HookEntry },
     { "InitializeLpkHooks", func_InitializeLpkHooks },
