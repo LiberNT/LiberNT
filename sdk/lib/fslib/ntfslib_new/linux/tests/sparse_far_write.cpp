@@ -27,6 +27,10 @@ enum class Fault { None, Once, FromThere };
 static Fault Mode;
 static unsigned Writes, FaultAt;
 
+/* what the first failed disk write returns, and what those after it return */
+static constexpr NTSTATUS WriteError = STATUS_INSUFFICIENT_RESOURCES;
+static constexpr NTSTATUS RestoreError = STATUS_INVALID_DEVICE_STATE;
+
 static void Check(bool Condition, const std::string &Message)
 {
     ++Checks;
@@ -58,8 +62,10 @@ extern "C" NTSTATUS __wrap_NtfsWriteVolumeContext(void *Context, ULONG Sector, U
     if (Mode != Fault::None)
     {
         ++Writes;
-        if (Writes == FaultAt || (Mode == Fault::FromThere && Writes > FaultAt))
-            return STATUS_INVALID_DEVICE_STATE;
+        if (Writes == FaultAt)
+            return WriteError;
+        if (Mode == Fault::FromThere && Writes > FaultAt)
+            return RestoreError;
     }
     return __real_NtfsWriteVolumeContext(Context, Sector, Position, Length, Data);
 }
@@ -270,7 +276,7 @@ static void TestDiskFaults(const std::string &Base, ULONG OldLength, bool Fits, 
             else if (!NT_SUCCESS(State))
             {
                 ++Refused;
-                Check(Status == STATUS_INVALID_DEVICE_STATE,
+                Check(Status == RestoreError,
                       "the failed restore is not reported: " + Hex((ULONG)Status));
                 Check(Put(File, Stream, 0, New, sizeof(New)) == STATUS_FILE_CORRUPT_ERROR,
                       "a file in an unknown state takes another write");
@@ -278,6 +284,8 @@ static void TestDiskFaults(const std::string &Base, ULONG OldLength, bool Fits, 
             else
             {
                 ++Restored;
+                Check(Kind != Fault::Once || Status == (Fits ? WriteError : STATUS_DISK_FULL),
+                      "the failed write is not reported: " + Hex((ULONG)Status));
                 CheckContents(OldLength, false, "after the failure");
             }
             Unmount();
