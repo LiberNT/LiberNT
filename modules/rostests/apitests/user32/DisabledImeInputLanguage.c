@@ -31,7 +31,7 @@ typedef enum
 
 static HANDLE s_Command, s_Done, s_Changed, s_KeyUp, s_Peer;
 static PEER_FAULT s_Fault;
-static BOOL s_Stopped;
+static BOOL s_Stopped, s_ThreadLost;
 static PEER_ACTION s_Action;
 static HKL s_Layout, s_LastLayout;
 static HWND s_MainWnd, s_PeerWnd;
@@ -191,14 +191,17 @@ Check(PCSTR Case, HKL Main, HKL Peer, HKL New, UINT MainChanges)
     ok(Thread != NULL, "%s: CreateThread failed with error %lu\n", Case, GetLastError());
     if (!Thread)
         return;
-    Joined = WaitAndReadMessages(Thread, INFINITE) && s_Fault != FaultLayoutJoin;
-    ok(Joined == (s_Fault != FaultLayoutJoin), "%s: the wait for the new thread failed\n", Case);
-    if (!Joined)
+    Joined = WaitAndReadMessages(Thread, INFINITE);
+    ok(Joined, "%s: the wait for the new thread failed\n", Case);
+    if (Joined)
+        CloseHandle(Thread);
+    else
+        s_ThreadLost = TRUE;
+    if (!Joined || s_Fault == FaultLayoutJoin)
     {
         s_Stopped = TRUE;
         return;
     }
-    CloseHandle(Thread);
     ok(NewLayout == New, "%s: a new thread has %p, expected %p\n", Case, NewLayout, New);
     ok(GetKeyboardLayout(0) == Main, "%s: the thread has %p, expected %p\n", Case, GetKeyboardLayout(0), Main);
     ok(GetKeyboardLayout(s_PeerTid) == Peer, "%s: the peer thread has %p, expected %p\n", Case,
@@ -234,7 +237,7 @@ TestPeerFaults(void)
         Check("failed join", NULL, NULL, NULL, 0);
         ok(!RunPeer(PeerRead, NULL), "the test went on after a failed join\n");
     }
-    return StopPeer();
+    return StopPeer() && !s_ThreadLost;
 }
 
 static BOOL
