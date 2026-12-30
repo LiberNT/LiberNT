@@ -10211,7 +10211,7 @@ HRESULT STDMETHODCALLTYPE NativeSwapChain::PresentWithOverlays(UINT interval, UI
             || (flags & (DXGI_PRESENT_TEST | DXGI_PRESENT_DO_NOT_SEQUENCE)))
         return DXGI_ERROR_INVALID_CALL;
     NativeLock guard(device);
-    if (!device->get_single_allocation) return DXGI_ERROR_UNSUPPORTED;
+    if (!device->get_single_allocation || cross_adapter_primary) return DXGI_ERROR_UNSUPPORTED;
     for (UINT i = 0; i < count; ++i)
     {
         const DWM_OVERLAY_PLANE &plane = planes[i];
@@ -10372,8 +10372,9 @@ static HRESULT APIENTRY NativePresent(HANDLE runtime_device, DXGIDDICB_PRESENT *
             }
         }
     }
-    if (swapchain->overlay_count && !swapchain->cross_adapter_primary)
+    if (swapchain->overlay_count)
     {
+        assert(!swapchain->cross_adapter_primary);
         /* The same flip with the overlay planes above the output. */
         D3DKMT_MULTIPLANE_OVERLAY planes[1 + DWM_MAX_OVERLAY_PLANES] = {};
         D3DKMT_PRESENT_MULTIPLANE_OVERLAY overlay = {};
@@ -10390,7 +10391,7 @@ static HRESULT APIENTRY NativePresent(HANDLE runtime_device, DXGIDDICB_PRESENT *
         overlay.BroadcastContextCount = present.BroadcastContextCount;
         for (UINT i = 0; i < present.BroadcastContextCount; ++i)
             overlay.BroadcastContext[i] = present.BroadcastContext[i];
-        overlay.VidPnSourceId = 0;
+        overlay.VidPnSourceId = present.VidPnSourceId;
         overlay.PresentCount = present.PresentCount;
         overlay.FlipInterval = present.FlipInterval;
         overlay.Flags.PresentCountValid = 1;

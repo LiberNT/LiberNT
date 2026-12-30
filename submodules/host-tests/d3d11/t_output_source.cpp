@@ -29,6 +29,7 @@ static LONG DisplayWidth = 3840, DisplayHeight = 2160;
 static BOOL DisplayKnown = TRUE;
 
 static UINT Created, CreatedSource[16], CreatesUntilFailure = UINT_MAX, CheckedSource = NO_SOURCE;
+static UINT Presents, OverlayPresents, OverlaySource;
 static D3DKMT_PRESENT Presented;
 static NativeDevice *Device;
 
@@ -39,6 +40,10 @@ VOID WINAPI InitializeCriticalSection(LPCRITICAL_SECTION Section) { }
 VOID WINAPI EnterCriticalSection(LPCRITICAL_SECTION Section) { }
 VOID WINAPI LeaveCriticalSection(LPCRITICAL_SECTION Section) { }
 VOID WINAPI DeleteCriticalSection(LPCRITICAL_SECTION Section) { }
+HANDLE WINAPI CreateEventW(LPSECURITY_ATTRIBUTES Attributes, BOOL Manual, BOOL Set, LPCWSTR Name) { return (HANDLE)(ULONG_PTR)0x30; }
+BOOL WINAPI CloseHandle(HANDLE Object) { return TRUE; }
+DWORD WINAPI WaitForSingleObject(HANDLE Object, DWORD Timeout) { return WAIT_OBJECT_0; }
+DWORD WINAPI GetTickCount(VOID) { return 1; }
 BOOL WINAPI IsWindow(HWND Window) { return Window == OutputWindow; }
 HANDLE WINAPI GetPropW(HWND Window, LPCWSTR Name) { return (HANDLE)(ULONG_PTR)(Window == OutputWindow); }
 
@@ -90,7 +95,16 @@ NTSTATUS WINAPI D3DKMTCheckVidPnExclusiveOwnership(const D3DKMT_CHECKVIDPNEXCLUS
 
 NTSTATUS WINAPI D3DKMTPresent(D3DKMT_PRESENT *Present)
 {
+    ++Presents;
     Presented = *Present;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS WINAPI D3DKMTPresentMultiPlaneOverlay(CONST D3DKMT_PRESENT_MULTIPLANE_OVERLAY *Present)
+{
+    ++OverlayPresents;
+    OverlaySource = Present->VidPnSourceId;
+    CHECK(Present->PresentPlaneCount == 2);
     return STATUS_SUCCESS;
 }
 
@@ -112,7 +126,24 @@ static void *FactoryMethods[64];
 static struct { void **Methods; } Factory = { FactoryMethods };
 
 static ULONG FactoryReference(void *) { return 1; }
-static HRESULT APIENTRY DriverPresent(DXGI_DDI_ARG_PRESENT *) { return S_OK; }
+
+static HRESULT APIENTRY
+DriverPresent(DXGI_DDI_ARG_PRESENT *Args)
+{
+    DXGIDDICB_PRESENT Callback = {};
+
+    Callback.pDXGIContext = Args->pDXGIContext;
+    Callback.hSrcAllocation = 9;
+    return NativePresent(Device->runtime_device, &Callback);
+}
+
+static HRESULT WINAPI
+RuntimeAllocation(HANDLE, HANDLE, D3DKMT_HANDLE *Allocation)
+{
+    *Allocation = 10;
+    return S_OK;
+}
+
 static HRESULT APIENTRY DriverRotate(DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *) { return S_OK; }
 static SIZE_T APIENTRY DriverResourceSize(D3D10DDI_HDEVICE, const D3D11DDIARG_CREATERESOURCE *) { return 1; }
 static VOID APIENTRY DriverDestroy(D3D10DDI_HDEVICE, D3D10DDI_HRESOURCE) { }
@@ -155,6 +186,36 @@ CheckPresents(IDXGISwapChain1 *Chain, UINT Source)
     CHECK(Presented.hSource == 9);
 }
 
+static HRESULT WINAPI
+RuntimeHandles(HANDLE, HANDLE, D3DKMT_HANDLE *Kernel, D3DKMT_HANDLE *Share)
+{
+    if (Kernel)
+        *Kernel = 11;
+    *Share = 12;
+    return S_OK;
+}
+
+/* Planes that nobody shows have to be refused, so that DWM draws them itself */
+static void
+CheckOverlays(IDXGISwapChain1 *Chain, UINT Source)
+{
+    const bool Shown = DisplayAdapter.LowPart == RenderAdapter.LowPart;
+    DXGI_PRESENT_PARAMETERS Parameters = {};
+    DWM_OVERLAY_PLANE Plane = {};
+
+    Presents = OverlayPresents = 0;
+    OverlaySource = NO_SOURCE;
+    Plane.Texture = new NativeTexture2D(Device);
+    Plane.Source.right = Plane.Source.bottom = 64;
+    Plane.Destination = Plane.Source;
+    CHECK(static_cast<NativeSwapChain *>(Chain)->PresentWithOverlays(0, 0, &Parameters, 1, &Plane) ==
+          (Shown ? S_OK : DXGI_ERROR_UNSUPPORTED));
+    CHECK(OverlayPresents == (Shown ? 1u : 0u));
+    CHECK(OverlaySource == (Shown ? Source : NO_SOURCE));
+    CHECK(!Presents);
+    CHECK(!static_cast<NativeSwapChain *>(Chain)->overlay_count);
+}
+
 static HRESULT
 Resize(IDXGISwapChain1 *Chain, LUID Adapter, UINT Source, LONG Width, LONG Height)
 {
@@ -177,6 +238,7 @@ main(void)
         FactoryMethods[i] = (void *)FactoryReference;
     Device = new NativeDevice;
     Device->feature_level = D3D_FEATURE_LEVEL_11_0;
+    Device->context = new NativeContext(Device);
     Device->adapter_luid = RenderAdapter;
     Device->software_render = true;
     Device->dxgi_functions.pfnPresent = DriverPresent;
@@ -186,6 +248,8 @@ main(void)
     Device->functions.pfnCreateResource = DriverCreate;
     Device->functions.pfnDestroyResource = DriverDestroy;
     Device->register_resource = RuntimeRegister;
+    Device->get_single_allocation = RuntimeAllocation;
+    Device->get_resource_handles = RuntimeHandles;
     Device->release_resource = reinterpret_cast<decltype(Device->release_resource)>((void *)FactoryReference);
 
     Fullscreen.Windowed = TRUE;
@@ -205,22 +269,27 @@ main(void)
     }
     CheckBuffers(1);
     CheckPresents(Chain, 1);
+    CheckOverlays(Chain, 1);
 
     /* The other monitor goes, comes back, and then this one goes. */
     CHECK(Resize(Chain, RenderAdapter, 0, 3840, 2160) == S_OK);
     CheckBuffers(0);
     CheckPresents(Chain, 0);
+    CheckOverlays(Chain, 0);
     CHECK(Resize(Chain, RenderAdapter, 1, 3840, 2160) == S_OK);
     CheckBuffers(1);
     CheckPresents(Chain, 1);
+    CheckOverlays(Chain, 1);
     CHECK(Resize(Chain, RenderAdapter, 0, 1024, 600) == S_OK);
     CheckBuffers(0);
     CheckPresents(Chain, 0);
+    CheckOverlays(Chain, 0);
 
     /* The source of another adapter's display is no source of this one. */
     CHECK(Resize(Chain, OtherAdapter, 2, 1920, 1080) == S_OK);
     CheckBuffers(NO_SOURCE);
     CheckPresents(Chain, 2);
+    CheckOverlays(Chain, 2);
     CHECK(Presented.Flags.RestrictVidPnSource);
 
     /* A failed way back leaves the output on the other adapter. */
@@ -236,11 +305,13 @@ main(void)
     CHECK(static_cast<NativeSwapChain *>(Chain)->primary_adapter_luid.LowPart == OtherAdapter.LowPart);
     CHECK(static_cast<NativeSwapChain *>(Chain)->cross_adapter_primary);
     CheckPresents(Chain, 2);
+    CheckOverlays(Chain, 2);
     CHECK(Presented.Flags.RestrictVidPnSource);
 
     CHECK(Resize(Chain, RenderAdapter, 1, 3840, 2160) == S_OK);
     CheckBuffers(1);
     CheckPresents(Chain, 1);
+    CheckOverlays(Chain, 1);
     CHECK(!Presented.Flags.RestrictVidPnSource);
 
     /* A failed resize keeps the old buffers, and with them their source. */
@@ -251,12 +322,14 @@ main(void)
     DisplayWidth = 3840;
     DisplayHeight = 2160;
     CheckPresents(Chain, 1);
+    CheckOverlays(Chain, 1);
 
     /* Without an answer the output stays where it was. */
     DisplayKnown = FALSE;
     CHECK(Resize(Chain, RenderAdapter, 0, 3840, 2160) == S_OK);
     CheckBuffers(1);
     CheckPresents(Chain, 1);
+    CheckOverlays(Chain, 1);
 
     printf("%d checks, %d failures\n", Checks, Failures);
     return Failures != 0;
