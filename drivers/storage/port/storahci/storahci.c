@@ -1705,9 +1705,12 @@ AhciHwStartIo(
             AhciCompleteSrb(Adapter, Srb, SRB_STATUS_SUCCESS);
             break;
 
+        case SRB_FUNCTION_ABORT_COMMAND:
+            AhciCompleteSrb(Adapter, Srb, SRB_STATUS_ABORT_FAILED);
+            break;
+
         case SRB_FUNCTION_PNP:
         case SRB_FUNCTION_POWER:
-        case SRB_FUNCTION_ABORT_COMMAND:
             AhciCompleteSrb(Adapter, Srb, SRB_STATUS_SUCCESS);
             break;
 
