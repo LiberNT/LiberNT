@@ -2141,6 +2141,61 @@ public:
         m_SearchRequestId = m_SearchEngine.RequestSearch(pszQuery);
     }
 
+    VOID AddCommandResult(LPCWSTR pszQuery)
+    {
+        WCHAR szPath[MAX_PATH];
+
+        if (!ResolveCommand(pszQuery, szPath, _countof(szPath)))
+            return;
+        for (SIZE_T i = 0; i < m_Results.GetCount(); i++)
+        {
+            if (SM2GetTargetPath(m_Results[i]) &&
+                !lstrcmpiW(PathFindFileNameW(m_Results[i]->szTargetPath), PathFindFileNameW(szPath)))
+            {
+                return;
+            }
+        }
+
+        if (!m_pCommand)
+        {
+            m_pCommand = new SM2ITEM;
+            if (!m_pCommand)
+                return;
+        }
+        if (m_pCommand->szPath.CompareNoCase(szPath))
+        {
+            m_pCommand->Clear();
+            m_pCommand->szPath = szPath;
+        }
+        m_pCommand->szTargetPath = szPath;
+        m_pCommand->bTargetTried = TRUE;
+        m_pCommand->szName = PathFindFileNameW(szPath);
+        PathRemoveExtensionW(m_pCommand->szName.GetBuffer());
+        m_pCommand->szName.ReleaseBuffer();
+        ASSERT(m_pCommand->szName.GetLength() > 0);
+        m_Results.Add(m_pCommand);
+        for (SIZE_T i = m_Results.GetCount() - 1; i > 0; i--)
+            m_Results[i] = m_Results[i - 1];
+        m_Results[0] = m_pCommand;
+    }
+
+    VOID BuildResults(LPCWSTR pszQuery)
+    {
+        int cchQuery = lstrlenW(pszQuery);
+
+        m_Results.SetCount(0);
+        for (SIZE_T i = 0; i < m_Flat.GetCount() && m_Results.GetCount() < 100; i++)
+        {
+            if (StrStrIW(m_Flat[i]->szName, pszQuery) ||
+                (SM2GetTargetPath(m_Flat[i]) &&
+                 StrCmpNIW(PathFindFileNameW(m_Flat[i]->szTargetPath), pszQuery, cchQuery) == 0))
+            {
+                m_Results.Add(m_Flat[i]);
+            }
+        }
+        AddCommandResult(pszQuery);
+    }
+
     VOID ApplySearchResults(UINT RequestId)
     {
         SM2SEARCHITEMARRAY Results;
