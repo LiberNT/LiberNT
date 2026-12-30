@@ -20,7 +20,7 @@ static int Checks, Failures;
 #define CHECK(Condition) \
     do { ++Checks; if (!(Condition)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #Condition); ++Failures; } } while (0)
 
-static const LUID RenderAdapter = { 5, 0 }, OtherAdapter = { 6, 0 };
+static const LUID RenderAdapter = { 5, 0 }, OtherAdapters[] = { { 6, 0 }, { 5, 1 } };
 static const HWND OutputWindow = (HWND)(ULONG_PTR)0x20;
 
 static LUID DisplayAdapter = RenderAdapter;
@@ -32,6 +32,12 @@ static UINT Created, CreatedSource[16], CreatesUntilFailure = UINT_MAX, CheckedS
 static UINT Presents, OverlayPresents, OverlaySource;
 static D3DKMT_PRESENT Presented;
 static NativeDevice *Device;
+
+static bool
+SameAdapter(LUID First, LUID Second)
+{
+    return First.LowPart == Second.LowPart && First.HighPart == Second.HighPart;
+}
 
 LPVOID WINAPI HeapAlloc(HANDLE Heap, DWORD Flags, SIZE_T Size) { return calloc(1, Size); }
 BOOL WINAPI HeapFree(HANDLE Heap, DWORD Flags, LPVOID Block) { free(Block); return TRUE; }
@@ -173,7 +179,7 @@ CheckPresents(IDXGISwapChain1 *Chain, UINT Source)
     NativePresentContext Context = {};
     DXGIDDICB_PRESENT Callback = {};
 
-    if (DisplayAdapter.LowPart == RenderAdapter.LowPart)
+    if (SameAdapter(DisplayAdapter, RenderAdapter))
     {
         CHECK(Chain->Present(0, DXGI_PRESENT_TEST) == S_OK);
         CHECK(CheckedSource == Source);
@@ -199,7 +205,7 @@ RuntimeHandles(HANDLE, HANDLE, D3DKMT_HANDLE *Kernel, D3DKMT_HANDLE *Share)
 static void
 CheckOverlays(IDXGISwapChain1 *Chain, UINT Source)
 {
-    const bool Shown = DisplayAdapter.LowPart == RenderAdapter.LowPart;
+    const bool Shown = SameAdapter(DisplayAdapter, RenderAdapter);
     DXGI_PRESENT_PARAMETERS Parameters = {};
     DWM_OVERLAY_PLANE Plane = {};
 
@@ -285,34 +291,37 @@ main(void)
     CheckPresents(Chain, 0);
     CheckOverlays(Chain, 0);
 
-    /* The source of another adapter's display is no source of this one. */
-    CHECK(Resize(Chain, OtherAdapter, 2, 1920, 1080) == S_OK);
-    CheckBuffers(NO_SOURCE);
-    CheckPresents(Chain, 2);
-    CheckOverlays(Chain, 2);
-    CHECK(Presented.Flags.RestrictVidPnSource);
+    for (LUID OtherAdapter : OtherAdapters)
+    {
+        /* The source of another adapter's display is no source of this one. */
+        CHECK(Resize(Chain, OtherAdapter, 2, 1920, 1080) == S_OK);
+        CheckBuffers(NO_SOURCE);
+        CheckPresents(Chain, 2);
+        CheckOverlays(Chain, 2);
+        CHECK(Presented.Flags.RestrictVidPnSource);
 
-    /* A failed way back leaves the output on the other adapter. */
-    CreatesUntilFailure = 1;
-    CHECK(Resize(Chain, RenderAdapter, 0, 1024, 600) == E_OUTOFMEMORY);
-    CHECK(Created == 2);
-    CreatesUntilFailure = UINT_MAX;
-    Device->operation_error = S_OK;
-    DisplayAdapter = OtherAdapter;
-    DisplaySource = 2;
-    DisplayWidth = 1920;
-    DisplayHeight = 1080;
-    CHECK(static_cast<NativeSwapChain *>(Chain)->primary_adapter_luid.LowPart == OtherAdapter.LowPart);
-    CHECK(static_cast<NativeSwapChain *>(Chain)->cross_adapter_primary);
-    CheckPresents(Chain, 2);
-    CheckOverlays(Chain, 2);
-    CHECK(Presented.Flags.RestrictVidPnSource);
+        /* A failed way back leaves the output on the other adapter. */
+        CreatesUntilFailure = 1;
+        CHECK(Resize(Chain, RenderAdapter, 0, 1024, 600) == E_OUTOFMEMORY);
+        CHECK(Created == 2);
+        CreatesUntilFailure = UINT_MAX;
+        Device->operation_error = S_OK;
+        DisplayAdapter = OtherAdapter;
+        DisplaySource = 2;
+        DisplayWidth = 1920;
+        DisplayHeight = 1080;
+        CHECK(SameAdapter(static_cast<NativeSwapChain *>(Chain)->primary_adapter_luid, OtherAdapter));
+        CHECK(static_cast<NativeSwapChain *>(Chain)->cross_adapter_primary);
+        CheckPresents(Chain, 2);
+        CheckOverlays(Chain, 2);
+        CHECK(Presented.Flags.RestrictVidPnSource);
 
-    CHECK(Resize(Chain, RenderAdapter, 1, 3840, 2160) == S_OK);
-    CheckBuffers(1);
-    CheckPresents(Chain, 1);
-    CheckOverlays(Chain, 1);
-    CHECK(!Presented.Flags.RestrictVidPnSource);
+        CHECK(Resize(Chain, RenderAdapter, 1, 3840, 2160) == S_OK);
+        CheckBuffers(1);
+        CheckPresents(Chain, 1);
+        CheckOverlays(Chain, 1);
+        CHECK(!Presented.Flags.RestrictVidPnSource);
+    }
 
     /* A failed resize keeps the old buffers, and with them their source. */
     CreatesUntilFailure = 1;
