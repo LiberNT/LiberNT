@@ -5,9 +5,7 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "hal/halx86/generic/dma.c"
-#include "hal/halx86/generic/dmasg.c"
-#include <hostrt.h>
+#include "dmastubs.h"
 
 #define PAGES 3
 
@@ -16,7 +14,7 @@ static struct
     MDL Mdl;
     PFN_NUMBER Pages[PAGES];
 } Buffer;
-static ADAPTER_OBJECT Adapter;
+static PADAPTER_OBJECT Adapter;
 static DEVICE_OBJECT Device;
 static PSCATTER_GATHER_LIST List;
 static ULONG Calls;
@@ -36,7 +34,7 @@ static ULONG Request(LONG Failing)
     List = NULL;
     Calls = 0;
     HostPoolFailAfter = Failing;
-    Status = HalGetScatterGatherList(&Adapter, &Device, &Buffer.Mdl, MmGetMdlVirtualAddress(&Buffer.Mdl), PAGES * PAGE_SIZE,
+    Status = HalGetScatterGatherList(Adapter, &Device, &Buffer.Mdl, MmGetMdlVirtualAddress(&Buffer.Mdl), PAGES * PAGE_SIZE,
                                      ListReady, &Calls, TRUE);
     HostPoolFailAfter = -1;
     Made = HostPoolAllocations - Allocated;
@@ -53,9 +51,9 @@ static ULONG Request(LONG Failing)
             HOST_CHECK(List->Elements[i].Address.QuadPart == (LONGLONG)Buffer.Pages[i] << PAGE_SHIFT);
             HOST_CHECK(List->Elements[i].Length == PAGE_SIZE);
         }
-        HalPutScatterGatherList(&Adapter, List, TRUE);
+        HalPutScatterGatherList(Adapter, List, TRUE);
     }
-    HOST_CHECK(!Adapter.ChannelWaitQueue.Busy);
+    HOST_CHECK(ChannelIsFree((PDMA_ADAPTER)Adapter));
     HOST_CHECK_MSG(HostPoolAllocations - Allocated == HostPoolFrees - Freed, "allocation %d failed: %u blocks were left allocated",
                    Failing + 1, (HostPoolAllocations - Allocated) - (HostPoolFrees - Freed));
     return Made;
@@ -70,10 +68,8 @@ int main(void)
     Buffer.Mdl.ByteCount = PAGES * PAGE_SIZE;
     for (i = 0; i < PAGES; i++)
         Buffer.Pages[i] = 0x100 + 2 * i;
-    Adapter.MasterDevice = TRUE;
-    Adapter.ScatterGather = TRUE;
-    Adapter.Dma64BitAddresses = TRUE;
-    KeInitializeDeviceQueue(&Adapter.ChannelWaitQueue);
+    InitializeDma();
+    Adapter = (PADAPTER_OBJECT)GetAdapter(MasterDescription(64, TRUE, PAGES * PAGE_SIZE), NULL);
     HostIrql = DISPATCH_LEVEL;
 
     Made = Request(-1);

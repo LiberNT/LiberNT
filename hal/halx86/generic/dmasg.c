@@ -8,8 +8,6 @@
 #include <hal.h>
 #include <dmasg.h>
 
-#define TAG_DMA ' AMD'
-
 typedef struct _DMA_LIST_REQUEST
 {
     WAIT_CONTEXT_BLOCK Wcb;

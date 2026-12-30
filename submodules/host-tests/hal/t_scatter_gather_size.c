@@ -5,9 +5,7 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "hal/halx86/generic/dma.c"
-#include "hal/halx86/generic/dmasg.c"
-#include <hostrt.h>
+#include "dmastubs.h"
 
 #define PAGES 12
 #define GUARD 0x5a
@@ -19,11 +17,17 @@ typedef struct
 } CHUNK;
 
 static CHUNK First, Second;
-static ADAPTER_OBJECT Adapter;
+static PADAPTER_OBJECT Adapter;
+static PDMA_OPERATIONS Operations;
 static DEVICE_OBJECT Device;
 static PSCATTER_GATHER_LIST List;
 static ULONG Calls;
 static UCHAR Buffer[4096];
+
+static IO_ALLOCATION_ACTION NTAPI HoldChannel(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID MapRegisterBase, PVOID Context)
+{
+    return KeepObject;
+}
 
 static VOID NTAPI ListReady(PDEVICE_OBJECT DeviceObject, PIRP Irp, PSCATTER_GATHER_LIST ScatterGather, PVOID Context)
 {
@@ -61,8 +65,8 @@ static VOID CheckList(PCSTR Name, ULONG Size, ULONG Elements, ULONG Length)
     HOST_CHECK_MSG(Total == Length, "%s: the list describes %u bytes, not %u", Name, Total, Length);
     for (i = Size; i < sizeof(Buffer) && Buffer[i] == GUARD; i++);
     HOST_CHECK_MSG(i == sizeof(Buffer), "%s: byte %u after a buffer of %u was written", Name, i, Size);
-    HalPutScatterGatherList(&Adapter, List, TRUE);
-    HOST_CHECK(!Adapter.ChannelWaitQueue.Busy);
+    HalPutScatterGatherList(Adapter, List, TRUE);
+    HOST_CHECK(ChannelIsFree((PDMA_ADAPTER)Adapter));
 }
 
 static VOID Prepare(VOID)
@@ -80,18 +84,18 @@ static VOID TestCalculatedSize(ULONG Offset, ULONG Length)
     NTSTATUS Status;
 
     snprintf(Name, sizeof(Name), "offset %#x, %#x bytes", Offset, Length);
-    Status = HalCalculateScatterGatherListSize(&Adapter, &First.Mdl, Va, Length, &Size, &Registers);
+    Status = HalCalculateScatterGatherListSize(Adapter, &First.Mdl, Va, Length, &Size, &Registers);
     HOST_CHECK(Status == STATUS_SUCCESS && Size < sizeof(Buffer));
     Elements = Registers;
-    HOST_CHECK(HalCalculateScatterGatherListSize(&Adapter, NULL, Va, Length, &Size, NULL) == STATUS_SUCCESS);
-    HOST_CHECK(HalCalculateScatterGatherListSize(&Adapter, &First.Mdl, Va, Length, &Size, NULL) == STATUS_SUCCESS);
+    HOST_CHECK(HalCalculateScatterGatherListSize(Adapter, NULL, Va, Length, &Size, NULL) == STATUS_SUCCESS);
+    HOST_CHECK(HalCalculateScatterGatherListSize(Adapter, &First.Mdl, Va, Length, &Size, NULL) == STATUS_SUCCESS);
 
     Prepare();
-    Status = HalBuildScatterGatherList(&Adapter, &Device, &First.Mdl, Va, Length, ListReady, &Calls, TRUE, Buffer, Size - 1);
+    Status = HalBuildScatterGatherList(Adapter, &Device, &First.Mdl, Va, Length, ListReady, &Calls, TRUE, Buffer, Size - 1);
     HOST_CHECK_MSG(Status == STATUS_BUFFER_TOO_SMALL && !Calls, "%s: a short buffer gave %#x", Name, (unsigned)Status);
 
     Prepare();
-    Status = HalBuildScatterGatherList(&Adapter, &Device, &First.Mdl, Va, Length, ListReady, &Calls, TRUE, Buffer, Size);
+    Status = HalBuildScatterGatherList(Adapter, &Device, &First.Mdl, Va, Length, ListReady, &Calls, TRUE, Buffer, Size);
     HOST_CHECK_MSG(Status == STATUS_SUCCESS, "%s: %#x", Name, (unsigned)Status);
     CheckList(Name, Size, Elements, Length);
     HOST_CHECK_MSG(HostPoolAllocations == Allocated, "%s: %u allocations with a buffer of the caller", Name,
@@ -105,7 +109,7 @@ static VOID TestTransferInfo(ULONG Version, ULONG Offset, ULONG Length, ULONG El
     NTSTATUS Status;
 
     snprintf(Name, sizeof(Name), "transfer info %u, offset %#x, %#x bytes", Version, Offset, Length);
-    Status = HalpGetDmaTransferInfo(&Adapter, &First.Mdl, Offset, Length, TRUE, &Info);
+    Status = Operations->GetDmaTransferInfo((PDMA_ADAPTER)Adapter, &First.Mdl, Offset, Length, TRUE, &Info);
     HOST_CHECK_MSG(Status == STATUS_SUCCESS, "%s: %#x", Name, (unsigned)Status);
     HOST_CHECK_MSG(Info.V1.MapRegisterCount == Elements && Info.V1.ScatterGatherElementCount == Elements, "%s: %u registers, %u elements",
                    Name, Info.V1.MapRegisterCount, Info.V1.ScatterGatherElementCount);
@@ -113,7 +117,7 @@ static VOID TestTransferInfo(ULONG Version, ULONG Offset, ULONG Length, ULONG El
     HOST_CHECK(Info.V1.ScatterGatherListSize < sizeof(Buffer));
 
     Prepare();
-    Status = HalpBuildScatterGatherListEx(&Adapter, &Device, NULL, &First.Mdl, Offset, Length, 0, ListReady, &Calls, TRUE, Buffer,
+    Status = Operations->BuildScatterGatherListEx((PDMA_ADAPTER)Adapter, &Device, NULL, &First.Mdl, Offset, Length, 0, ListReady, &Calls, TRUE, Buffer,
                                           Info.V1.ScatterGatherListSize, NULL, NULL, NULL);
     HOST_CHECK_MSG(Status == STATUS_SUCCESS, "%s: a buffer of the reported %u bytes gave %#x", Name, Info.V1.ScatterGatherListSize,
                    (unsigned)Status);
@@ -122,21 +126,22 @@ static VOID TestTransferInfo(ULONG Version, ULONG Offset, ULONG Length, ULONG El
 
 static VOID TestQueued(VOID)
 {
+    static DEVICE_OBJECT Holder;
     ULONG Allocated = HostPoolAllocations, Freed = HostPoolFrees;
     NTSTATUS Status;
 
     Prepare();
-    HOST_CHECK(!KeInsertDeviceQueue(&Adapter.ChannelWaitQueue, &Device.Queue.Wcb.WaitQueueEntry));
-    Status = HalGetScatterGatherList(&Adapter, &Device, &First.Mdl, MmGetMdlVirtualAddress(&First.Mdl), 2 * PAGE_SIZE, ListReady,
+    HOST_CHECK(IoAllocateAdapterChannel(Adapter, &Holder, 0, HoldChannel, NULL) == STATUS_SUCCESS);
+    Status = HalGetScatterGatherList(Adapter, &Device, &First.Mdl, MmGetMdlVirtualAddress(&First.Mdl), 2 * PAGE_SIZE, ListReady,
                                      &Calls, TRUE);
     HOST_CHECK(Status == STATUS_SUCCESS && !Calls);
 
     HostPoolFailAfter = 0;
-    IoFreeAdapterChannel(&Adapter);
+    IoFreeAdapterChannel(Adapter);
     HostPoolFailAfter = -1;
     HOST_CHECK_MSG(Calls == 1, "a queued request without memory left called the driver %u times", Calls);
     if (List)
-        HalPutScatterGatherList(&Adapter, List, TRUE);
+        HalPutScatterGatherList(Adapter, List, TRUE);
     HOST_CHECK(HostPoolAllocations - Allocated == HostPoolFrees - Freed);
 }
 
@@ -145,10 +150,9 @@ int main(void)
     DMA_TRANSFER_INFO Info = {0};
     ULONG Version, i;
 
-    Adapter.MasterDevice = TRUE;
-    Adapter.ScatterGather = TRUE;
-    Adapter.Dma64BitAddresses = TRUE;
-    KeInitializeDeviceQueue(&Adapter.ChannelWaitQueue);
+    InitializeDma();
+    Adapter = (PADAPTER_OBJECT)GetAdapter(MasterDescription(64, TRUE, PAGES * PAGE_SIZE), NULL);
+    Operations = ((PDMA_ADAPTER)Adapter)->DmaOperations;
     HostIrql = DISPATCH_LEVEL;
 
     Describe(&First, 0x10000000, 0, PAGES * PAGE_SIZE, NULL);
@@ -169,10 +173,10 @@ int main(void)
     TestTransferInfo(DMA_TRANSFER_INFO_VERSION1, 0x23, 3, 1);
 
     Describe(&First, 0x10000000, 0, PAGES * PAGE_SIZE, NULL);
-    HOST_CHECK(HalpGetDmaTransferInfo(&Adapter, &First.Mdl, PAGES * PAGE_SIZE, 1, TRUE, &Info) == STATUS_INVALID_PARAMETER);
-    HOST_CHECK(HalpGetDmaTransferInfo(&Adapter, NULL, 0, 1, TRUE, &Info) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(Operations->GetDmaTransferInfo((PDMA_ADAPTER)Adapter, &First.Mdl, PAGES * PAGE_SIZE, 1, TRUE, &Info) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(Operations->GetDmaTransferInfo((PDMA_ADAPTER)Adapter, NULL, 0, 1, TRUE, &Info) == STATUS_INVALID_PARAMETER);
     Info.Version = DMA_TRANSFER_INFO_VERSION2 + 1;
-    HOST_CHECK(HalpGetDmaTransferInfo(&Adapter, &First.Mdl, 0, 1, TRUE, &Info) == STATUS_NOT_SUPPORTED);
+    HOST_CHECK(Operations->GetDmaTransferInfo((PDMA_ADAPTER)Adapter, &First.Mdl, 0, 1, TRUE, &Info) == STATUS_NOT_SUPPORTED);
     TestQueued();
 
     HostIrql = PASSIVE_LEVEL;
