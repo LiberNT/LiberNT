@@ -68,12 +68,66 @@ static HANDLE CreateTestEvent(void)
     return hEvent;
 }
 
-static BOOL JoinThread(HANDLE hThread)
+static BOOL JoinThreads(HANDLE *phThreads, UINT cThreads)
 {
-    BOOL fEnded = WaitOk(hThread, INFINITE, "the end of a thread");
+    BOOL fEnded = TRUE;
 
-    CloseHandle(hThread);
+    for (UINT i = 0; i < cThreads; i++)
+    {
+        if (!phThreads[i])
+            continue;
+        if (PumpWhileWaiting(phThreads[i], INFINITE) == WAIT_OBJECT_0)
+        {
+            CloseHandle(phThreads[i]);
+            phThreads[i] = NULL;
+        }
+        else
+        {
+            fEnded = FALSE;
+        }
+    }
     return fEnded;
+}
+
+static BOOL JoinOk(HANDLE *phThreads, UINT cThreads)
+{
+    BOOL fEnded = JoinThreads(phThreads, cThreads);
+
+    ok(fEnded, "a thread may still run, error %lu\n", GetLastError());
+    return fEnded;
+}
+
+static DWORD WINAPI WaitingThread(LPVOID pv)
+{
+    return pv ? WaitForSingleObject((HANDLE)pv, INFINITE) : 0;
+}
+
+static BOOL TestFailedJoin(void)
+{
+    HANDLE hStop = CreateTestEvent(), hThread, ahThreads[2] = { NULL, NULL };
+    DWORD dwFlags;
+
+    if (!hStop)
+        return TRUE;
+    hThread = StartThread(WaitingThread, hStop);
+    if (hThread)
+    {
+        ok(DuplicateHandle(GetCurrentProcess(), hThread, GetCurrentProcess(), &ahThreads[0],
+                           THREAD_QUERY_LIMITED_INFORMATION, FALSE, 0), "DuplicateHandle failed with %lu\n",
+           GetLastError());
+        ahThreads[1] = StartThread(WaitingThread, NULL);
+        ok(!JoinThreads(ahThreads, _countof(ahThreads)), "a thread without the right to wait was joined\n");
+        ok(ahThreads[0] && GetHandleInformation(ahThreads[0], &dwFlags), "the first thread has no handle\n");
+        ok(!ahThreads[1], "the second thread was not joined\n");
+        ok(WaitForSingleObject(hThread, 0) == WAIT_TIMEOUT, "the first thread does not run\n");
+        if (ahThreads[0])
+            CloseHandle(ahThreads[0]);
+        SetEvent(hStop);
+        if (!JoinOk(&hThread, 1))
+            return FALSE;
+    }
+    CloseHandle(hStop);
+    return TRUE;
 }
 
 static DWORD WINAPI MtaThread(LPVOID pv)
@@ -145,7 +199,7 @@ static DWORD WINAPI SecondThread(LPVOID pv)
     return 0;
 }
 
-static void TestSecondThread(DWORD dwCoInit)
+static BOOL TestSecondThread(DWORD dwCoInit)
 {
     static THREAD_RESULT result;
     ULONG cActivate = g_pTip->cActivate, cDeactivate = g_pTip->cDeactivate;
@@ -156,10 +210,10 @@ static void TestSecondThread(DWORD dwCoInit)
     ZeroMemory(&result, sizeof(result));
     result.dwCoInit = dwCoInit;
     hThread = StartThread(SecondThread, &result);
-    if (!hThread || !JoinThread(hThread))
+    if (!hThread || !JoinOk(&hThread, 1))
     {
         winetest_pop_context();
-        return;
+        return hThread == NULL;
     }
     trace("activations %lu after the window, %lu after the focus, %lu after the profile, deactivations %lu, "
           "apartment 0x%lx %d %d, AdviseSingleSink 0x%lx\n",
@@ -174,6 +228,7 @@ static void TestSecondThread(DWORD dwCoInit)
     ok_hr(result.hrApartment, S_OK);
     ok_int(result.AptType, APTTYPE_STA);
     winetest_pop_context();
+    return TRUE;
 }
 
 static DWORD WINAPI PausedThread(LPVOID pv)
@@ -199,58 +254,56 @@ static DWORD WINAPI PausedThread(LPVOID pv)
     return 0;
 }
 
-static void PauseFirstActivation(void)
+static BOOL PauseFirstActivation(void)
 {
     static THREAD_RESULT result;
     static HRESULT hrAdvise;
-    HANDLE hPaused, hOther = NULL;
+    HANDLE ahThreads[2] = { NULL, NULL };
 
     hrAdvise = E_PENDING;
     ZeroMemory(&result, sizeof(result));
     result.dwCoInit = COINIT_APARTMENTTHREADED;
     result.hrAdvise = E_PENDING;
-    hPaused = StartThread(PausedThread, &hrAdvise);
-    if (!hPaused)
-        return;
+    ahThreads[0] = StartThread(PausedThread, &hrAdvise);
+    if (!ahThreads[0])
+        return TRUE;
     if (WaitOk(g_pTip->hPaused, 10000, "the activation on the first thread"))
     {
         g_cExpectedActivations = g_pTip->cActivate + 1;
-        hOther = StartThread(SecondThread, &result);
-        if (hOther && WaitOk(hOther, 20000, "the second thread while the first one is held"))
+        ahThreads[1] = StartThread(SecondThread, &result);
+        if (ahThreads[1] && WaitOk(ahThreads[1], 20000, "the second thread while the first one is held"))
         {
-            CloseHandle(hOther);
-            hOther = NULL;
             ok(result.fOnThisThread, "the text service was not activated on the second thread\n");
             ok_hr(result.hrAdvise, S_OK);
             g_pTip->hrAdviseProvider = E_PENDING;
         }
     }
     SetEvent(g_pTip->hContinue);
-    if (hOther)
-        JoinThread(hOther);
-    if (JoinThread(hPaused))
-    {
-        trace("AdviseSingleSink on the first thread 0x%lx, on the second 0x%lx\n", hrAdvise, result.hrAdvise);
-        ok_hr(hrAdvise, S_OK);
-    }
+    if (!JoinOk(ahThreads, _countof(ahThreads)))
+        return FALSE;
+    trace("AdviseSingleSink on the first thread 0x%lx, on the second 0x%lx\n", hrAdvise, result.hrAdvise);
+    ok_hr(hrAdvise, S_OK);
+    return TRUE;
 }
 
-static void TestActivationDuringActivation(void)
+static BOOL TestActivationDuringActivation(void)
 {
     g_pTip->hPaused = CreateTestEvent();
     g_pTip->hContinue = CreateTestEvent();
-    if (g_pTip->hPaused && g_pTip->hContinue)
-        PauseFirstActivation();
+    if (g_pTip->hPaused && g_pTip->hContinue && !PauseFirstActivation())
+        return FALSE;
     if (g_pTip->hPaused)
         CloseHandle(g_pTip->hPaused);
     if (g_pTip->hContinue)
         CloseHandle(g_pTip->hContinue);
     g_pTip->hPaused = g_pTip->hContinue = NULL;
+    return TRUE;
 }
 
-static void TestThreadWithoutCom(void)
+static BOOL TestThreadWithoutCom(void)
 {
     HANDLE hReady = CreateTestEvent(), hMta = NULL;
+    BOOL fEnded = TRUE;
 
     g_hMtaStop = CreateTestEvent();
     if (hReady && g_hMtaStop)
@@ -258,14 +311,16 @@ static void TestThreadWithoutCom(void)
     if (hMta)
     {
         if (WaitOk(hReady, 5000, "the multithreaded apartment"))
-            TestSecondThread(NO_COINIT);
+            fEnded = TestSecondThread(NO_COINIT);
         SetEvent(g_hMtaStop);
-        JoinThread(hMta);
+        if (!JoinOk(&hMta, 1) || !fEnded)
+            return FALSE;
     }
     if (hReady)
         CloseHandle(hReady);
     if (g_hMtaStop)
         CloseHandle(g_hMtaStop);
+    return TRUE;
 }
 
 START_TEST(tipthread)
@@ -303,9 +358,12 @@ START_TEST(tipthread)
     ok_long(g_pTip->cActivate, 1);
     ok(g_pTip->pThreadMgr == fixture.pThreadMgr, "the text service is not on the first thread's manager\n");
 
-    TestSecondThread(COINIT_APARTMENTTHREADED);
-    TestThreadWithoutCom();
-    TestActivationDuringActivation();
+    if (!TestFailedJoin() || !TestSecondThread(COINIT_APARTMENTTHREADED) || !TestThreadWithoutCom() ||
+        !TestActivationDuringActivation())
+    {
+        TestTip_Unregister();
+        return;
+    }
 
     TestTip_Deactivate();
     Fixture_Done(&fixture);
