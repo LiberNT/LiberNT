@@ -20,6 +20,7 @@ list(APPEND SOURCE
     profiles.cpp
     property.cpp
     range.cpp
+    selection.cpp
     sinkthreads.cpp
     textedit.cpp
     threadfocus.cpp
