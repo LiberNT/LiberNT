@@ -308,6 +308,7 @@ main(void)
 
     Reset(0, 0xA0, 0);
     MakeFadt(&Fadt, RTL_SIZEOF_THROUGH_FIELD(FADT, pm1_evt_len));
+    Fadt.pm1_ctrl_len = 2;
     CHECK(!HalpAcpiEnterAcpiModeFromFadt(&Fadt));
     CHECK(Writes == 0 && Reads == 0 && Stalls == 0);
 
