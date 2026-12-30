@@ -12,4 +12,5 @@ host_c_test(NAME pciidex.pata_polling_abort SOURCE t_pata_polling_abort.c COMPON
     SOURCES ${PCIIDEX}/fdo.c ${PCIIDEX}/chipset/ahci_hw.c)
 host_c_test(NAME pciidex.bus_interface SOURCE t_bus_interface.c COMPONENT pciidex
     SOURCES ${PCIIDEX}/fdo.c ${PCIIDEX}/pdo.c)
+host_c_test(NAME pciidex.ahci_requests SOURCE t_ahci_requests.c COMPONENT pciidex SOURCES ${PCIIDEX}/chipset/ahci_io.c)
 host_c_test(NAME pciidex.dma_start_once SOURCE t_dma_start_once.c COMPONENT pciidex)
