@@ -85,7 +85,7 @@ list(APPEND SOURCE
     memory.c
     memstream.c
     message.c
-    network.c
+    netaddr.c
     nls.c
     path.c
     ppb.c

@@ -347,6 +347,7 @@ list(APPEND SOURCE
     RtlOrderedTable.c
     RtlUtfConversion.c
     RtlIpv6StringToAddressEx.c
+    RtlNetworkAddress.c
     RtlRunOnce.c
     RtlMemIoResource.c
     RtlMultipleAllocateHeap.c

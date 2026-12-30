@@ -5237,6 +5237,41 @@ RtlIpv6StringToAddressExW(
     _Out_ PUSHORT Port
 );
 
+union _DL_EUI48;
+
+NTSYSAPI
+PSTR
+NTAPI
+RtlEthernetAddressToStringA(
+    _In_ const union _DL_EUI48 *Address,
+    _Out_writes_(18) PSTR String
+);
+
+NTSYSAPI
+PWSTR
+NTAPI
+RtlEthernetAddressToStringW(
+    _In_ const union _DL_EUI48 *Address,
+    _Out_writes_(18) PWSTR String
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlEthernetStringToAddressA(
+    _In_ PCSTR String,
+    _Out_ PCSTR *Terminator,
+    _Out_ union _DL_EUI48 *Address
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlEthernetStringToAddressW(
+    _In_ PCWSTR String,
+    _Out_ PCWSTR *Terminator,
+    _Out_ union _DL_EUI48 *Address
+);
 
 //
 // Time Functions

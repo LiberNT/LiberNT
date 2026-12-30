@@ -5656,6 +5656,30 @@ NTSTATUS NTAPI ChpeAutoRtlIpv6StringToAddressExW(PCWSTR a0, struct in6_addr * a1
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlIpv6StringToAddressExW), __typeof__(&RtlIpv6StringToAddressExW)), "RtlIpv6StringToAddressExW bridge signature mismatch");
 
+PSTR NTAPI ChpeAutoRtlEthernetAddressToStringA(const union _DL_EUI48 * a0, PSTR a1)
+{
+    return RtlEthernetAddressToStringA(a0, a1);
+}
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlEthernetAddressToStringA), __typeof__(&RtlEthernetAddressToStringA)), "RtlEthernetAddressToStringA bridge signature mismatch");
+
+PWSTR NTAPI ChpeAutoRtlEthernetAddressToStringW(const union _DL_EUI48 * a0, PWSTR a1)
+{
+    return RtlEthernetAddressToStringW(a0, a1);
+}
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlEthernetAddressToStringW), __typeof__(&RtlEthernetAddressToStringW)), "RtlEthernetAddressToStringW bridge signature mismatch");
+
+NTSTATUS NTAPI ChpeAutoRtlEthernetStringToAddressA(PCSTR a0, PCSTR * a1, union _DL_EUI48 * a2)
+{
+    return RtlEthernetStringToAddressA(a0, a1, a2);
+}
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlEthernetStringToAddressA), __typeof__(&RtlEthernetStringToAddressA)), "RtlEthernetStringToAddressA bridge signature mismatch");
+
+NTSTATUS NTAPI ChpeAutoRtlEthernetStringToAddressW(PCWSTR a0, PCWSTR * a1, union _DL_EUI48 * a2)
+{
+    return RtlEthernetStringToAddressW(a0, a1, a2);
+}
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlEthernetStringToAddressW), __typeof__(&RtlEthernetStringToAddressW)), "RtlEthernetStringToAddressW bridge signature mismatch");
+
 NTSTATUS NTAPI ChpeAutoRtlIpv6StringToAddressW(PCWSTR a0, PCWSTR * a1, struct in6_addr * a2)
 {
     return RtlIpv6StringToAddressW(a0, a1, a2);

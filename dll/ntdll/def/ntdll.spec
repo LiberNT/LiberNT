@@ -2184,3 +2184,7 @@
 @ fastcall -arch=arm64 RtlUlongByteSwap(long)
 @ fastcall -arch=arm64 -ret64 RtlUlonglongByteSwap(int64)
 @ stdcall -arch=arm64 RtlFillMemoryUlonglong(ptr long int64)
+@ stdcall RtlEthernetAddressToStringA(ptr ptr)
+@ stdcall RtlEthernetAddressToStringW(ptr ptr)
+@ stdcall RtlEthernetStringToAddressA(str ptr ptr)
+@ stdcall RtlEthernetStringToAddressW(wstr ptr ptr)

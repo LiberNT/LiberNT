@@ -2048,4 +2048,8 @@
 2039 cdecl wcstombs(ptr ptr long) ChpeAutowcstombs
 2040 cdecl wcstoul(wstr ptr long) ChpeAutowcstoul
 2046 stdcall -version=0x602+ -ret64 RtlGetSystemTimePrecise() ChpeAutoRtlGetSystemTimePrecise
+2071 stdcall RtlEthernetAddressToStringA(ptr ptr) ChpeAutoRtlEthernetAddressToStringA
+2072 stdcall RtlEthernetAddressToStringW(ptr ptr) ChpeAutoRtlEthernetAddressToStringW
+2073 stdcall RtlEthernetStringToAddressA(str ptr ptr) ChpeAutoRtlEthernetStringToAddressA
+2074 stdcall RtlEthernetStringToAddressW(wstr ptr ptr) ChpeAutoRtlEthernetStringToAddressW
 # END typed bridge wrappers

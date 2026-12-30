@@ -421,6 +421,8 @@ extern void func_RtlCheckPortableOperatingSystem(void);
 
 extern void func_RtlEncodableLength(void);
 extern void func_RtlIpv6StringToAddressEx(void);
+extern void func_RtlIpv4StringToAddressEx(void);
+extern void func_RtlEthernetAddress(void);
 extern void func_RtlRunOnce(void);
 extern void func_RtlUserHeapBoundary(void);
 const struct test winetest_testlist[] =
@@ -847,7 +849,9 @@ const struct test winetest_testlist[] =
     { "RtlCheckPortableOperatingSystem", func_RtlCheckPortableOperatingSystem },
     { "RtlEncodableLength", func_RtlEncodableLength },
     { "RtlIpv6StringToAddressEx",       func_RtlIpv6StringToAddressEx },
+    { "RtlIpv4StringToAddressEx", func_RtlIpv4StringToAddressEx },
+    { "RtlEthernetAddress", func_RtlEthernetAddress },
+    { "RtlRunOnce", func_RtlRunOnce },
     { "RtlUserHeapBoundary",            func_RtlUserHeapBoundary },
     { 0, 0 }
-    { "RtlRunOnce", func_RtlRunOnce },
 };
