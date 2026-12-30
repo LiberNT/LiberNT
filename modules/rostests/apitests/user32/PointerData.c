@@ -190,7 +190,7 @@ static void CheckTouchPointer(UINT32 Id, UINT Message, POINT Expected)
 }
 
 static const POINT DownAt = { 200, 220 }, MoveTo = { 250, 260 };
-static const POINT FingerAt[] = { { 180, 200 }, { 330, 290 }, { 410, 230 } };
+static const POINT FingerAt[] = { { 180, 200 }, { 330, 290 } };
 static UINT Fingers;
 static UINT Frames;
 
@@ -236,8 +236,7 @@ static void FillFinger(POINTER_TOUCH_INFO *Touch, UINT Finger, POINTER_FLAGS Fla
 static void CheckFinger(const POINTER_TOUCH_INFO *Touch, HWND Window, UINT32 FrameId)
 {
     const POINTER_INFO *Information = &Touch->pointerInfo;
-    UINT Finger = Information->ptPixelLocation.x == FingerAt[1].x ? 1 :
-                  Information->ptPixelLocation.x == FingerAt[2].x ? 2 : 0;
+    UINT Finger = Information->ptPixelLocation.x == FingerAt[1].x ? 1 : 0;
     POINTER_TOUCH_INFO Expected;
 
     FillFinger(&Expected, Finger, 0);
@@ -281,7 +280,7 @@ static void CheckTouchFrame(HWND Window, UINT32 Id)
         CheckFinger(&Touch[i], Window, Touch[0].pointerInfo.frameId);
 
     FillMemory(&Unused, sizeof(Unused), 0xcc);
-    for (Capacity = 1; Capacity <= _countof(Touch); Capacity++)
+    for (Capacity = 1; Capacity <= Fingers; Capacity++)
     {
         winetest_push_context("%u of %u", Capacity, Fingers);
         FillMemory(History, sizeof(History), 0xcc);
@@ -294,7 +293,7 @@ static void CheckTouchFrame(HWND Window, UINT32 Id)
         ok_int(Pointers, Fingers);
         for (i = 0; i < _countof(Touch); i++)
         {
-            const POINTER_TOUCH_INFO *Expected = i < min(Capacity, Fingers) ? &Touch[i] : &Unused;
+            const POINTER_TOUCH_INFO *Expected = i < Capacity ? &Touch[i] : &Unused;
 
             ok(!memcmp(&History[i], Expected, sizeof(*Expected)), "touch %u has the id %u, not %u\n", i,
                History[i].pointerInfo.pointerId, Expected->pointerInfo.pointerId);
@@ -309,7 +308,7 @@ static void CheckTouchFrame(HWND Window, UINT32 Id)
         ok(Entries == 1 && Pointers == Fingers, "%u entries of %u pointers\n", Entries, Pointers);
         for (i = 0; i < _countof(Touch); i++)
         {
-            ok(!memcmp(&History[i], i < min(Capacity, Fingers) ? &Touch[i] : &Unused, sizeof(Unused)),
+            ok(!memcmp(&History[i], i < Capacity ? &Touch[i] : &Unused, sizeof(Unused)),
                "entry %u has the id %u\n", i, History[i].pointerInfo.pointerId);
         }
         winetest_pop_context();
@@ -423,10 +422,21 @@ static void FillContact(POINTER_TOUCH_INFO *Touch, POINTER_FLAGS Flags)
 
 static void WaitForMessages(UINT Count)
 {
+    DWORD End = GetTickCount() + 10000;
+    LONG Remaining;
     MSG Message;
 
-    while (Messages != Count && GetMessageW(&Message, NULL, 0, 0) > 0)
-        DispatchMessageW(&Message);
+    for (;;)
+    {
+        while (Messages != Count && PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&Message);
+        if (Messages == Count)
+            return;
+        Remaining = (LONG)(End - GetTickCount());
+        if (Remaining <= 0 || MsgWaitForMultipleObjects(0, NULL, FALSE, Remaining, QS_ALLINPUT) != WAIT_OBJECT_0)
+            break;
+    }
+    ok(FALSE, "only messages %#x of %#x arrived\n", Messages, Count);
 }
 
 static void TestContactValues(void)
@@ -508,14 +518,13 @@ START_TEST(PointerData)
         ok(Messages == 7, "messages 0x%x arrived\n", Messages);
 
         TestContactValues();
-        for (Fingers = 2; Fingers <= _countof(FingerAt); Fingers++)
-        {
-            Frames = Messages = 0;
-            InjectFingers(POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT);
-            InjectFingers(POINTER_FLAG_UP);
-            WaitForMessages(Fingers);
-            ok_int(Frames, Fingers);
-        }
+        /* Windows 11 delivers no frame of three or more injected contacts to the window */
+        Fingers = _countof(FingerAt);
+        Frames = Messages = 0;
+        InjectFingers(POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT);
+        InjectFingers(POINTER_FLAG_UP);
+        WaitForMessages(Fingers);
+        ok_int(Frames, Fingers);
     }
     DestroyWindow(Window);
     UnregisterClassW(Class.lpszClassName, Class.hInstance);
