@@ -180,6 +180,48 @@ KPROCESSOR_MODE
 NTAPI
 RtlpGetMode(VOID);
 
+ULONG
+NTAPI
+RtlpTraceTableOffset(VOID);
+
+ULONG
+NTAPI
+RtlpTraceDatabaseFlags(
+    _In_ ULONG Flags);
+
+PVOID
+NTAPI
+RtlpAllocateTraceMemory(
+    _In_ ULONG Flags,
+    _In_ ULONG Tag,
+    _Inout_ PSIZE_T Size);
+
+VOID
+NTAPI
+RtlpFreeTraceMemory(
+    _In_ PVOID Memory,
+    _In_ ULONG Tag);
+
+BOOLEAN
+NTAPI
+RtlpInitializeTraceLock(
+    _Inout_ PRTL_TRACE_DATABASE Database);
+
+VOID
+NTAPI
+RtlpDeleteTraceLock(
+    _Inout_ PRTL_TRACE_DATABASE Database);
+
+VOID
+NTAPI
+RtlpAcquireTraceLock(
+    _Inout_ PRTL_TRACE_DATABASE Database);
+
+VOID
+NTAPI
+RtlpReleaseTraceLock(
+    _Inout_ PRTL_TRACE_DATABASE Database);
+
 NTSTATUS
 NTAPI
 RtlpBuildRegistryPath(

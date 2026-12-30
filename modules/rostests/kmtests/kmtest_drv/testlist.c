@@ -742,6 +742,7 @@ KMT_TESTFUNC Test_RtlCompareAltitudesKM;
 KMT_TESTFUNC Test_RtlDirectoryEnumKM;
 KMT_TESTFUNC Test_RtlPrefixTableKM;
 KMT_TESTFUNC Test_RtlUnicodePrefixKM;
+KMT_TESTFUNC Test_RtlTraceDatabaseKM;
 KMT_TESTFUNC Test_RtlRangeSetKM;
 KMT_TESTFUNC Test_RtlRegistry;
 KMT_TESTFUNC Test_RtlSehUnwind;
@@ -1457,6 +1458,7 @@ const KMT_TEST TestList[] =
     { "RtlDirectoryEnumKM",                 Test_RtlDirectoryEnumKM },
     { "RtlPrefixTableKM",                   Test_RtlPrefixTableKM },
     { "RtlUnicodePrefixKM",                 Test_RtlUnicodePrefixKM },
+    { "RtlTraceDatabaseKM",                   Test_RtlTraceDatabaseKM },
     { "RtlRangeSetKM",                        Test_RtlRangeSetKM },
     { "RtlRegistryKM",                      Test_RtlRegistry },
     { "RtlTimeKM",                          Test_RtlTimeKM },

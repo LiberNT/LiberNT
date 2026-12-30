@@ -1345,6 +1345,7 @@ typedef struct _RTL_UNLOAD_EVENT_TRACE
     ULONG TimeDateStamp;
     ULONG CheckSum;
     WCHAR ImageName[32];
+    ULONG Version[2];
 } RTL_UNLOAD_EVENT_TRACE, *PRTL_UNLOAD_EVENT_TRACE;
 
 //
@@ -1958,8 +1959,8 @@ typedef struct _RTL_TRACE_BLOCK
     ULONG Magic;
     ULONG Count;
     ULONG Size;
-    ULONG UserCount;
-    ULONG UserSize;
+    SIZE_T UserCount;
+    SIZE_T UserSize;
     PVOID UserContext;
     struct _RTL_TRACE_BLOCK *Next;
     PVOID *Trace;
@@ -1973,10 +1974,12 @@ typedef struct _RTL_TRACE_DATABASE
     struct _RTL_TRACE_SEGMENT *SegmentList;
     SIZE_T MaximumSize;
     SIZE_T CurrentSize;
-    PVOID Owner;
 #ifdef NTOS_MODE_USER
+    PVOID Owner;
     RTL_CRITICAL_SECTION Lock;
 #else
+    KIRQL SavedIrql;
+    PVOID Owner;
     union
     {
         KSPIN_LOCK SpinLock;

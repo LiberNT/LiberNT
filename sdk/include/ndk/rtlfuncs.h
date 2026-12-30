@@ -6062,6 +6062,93 @@ RtlFindActivationContextSectionGuid(
     void *ptr
 );
 
+//
+// Trace Databases
+//
+NTSYSAPI
+PRTL_TRACE_DATABASE
+NTAPI
+RtlTraceDatabaseCreate(
+    _In_ ULONG Buckets,
+    _In_opt_ SIZE_T MaximumSize,
+    _In_ ULONG Flags,
+    _In_ ULONG Tag,
+    _In_opt_ RTL_TRACE_HASH_FUNCTION HashFunction
+);
+
+NTSYSAPI
+BOOLEAN
+NTAPI
+RtlTraceDatabaseDestroy(
+    _In_ PRTL_TRACE_DATABASE Database
+);
+
+NTSYSAPI
+VOID
+NTAPI
+RtlTraceDatabaseLock(
+    _In_ PRTL_TRACE_DATABASE Database
+);
+
+NTSYSAPI
+VOID
+NTAPI
+RtlTraceDatabaseUnlock(
+    _In_ PRTL_TRACE_DATABASE Database
+);
+
+NTSYSAPI
+BOOLEAN
+NTAPI
+RtlTraceDatabaseValidate(
+    _In_ PRTL_TRACE_DATABASE Database
+);
+
+NTSYSAPI
+BOOLEAN
+NTAPI
+RtlTraceDatabaseAdd(
+    _In_ PRTL_TRACE_DATABASE Database,
+    _In_ ULONG Count,
+    _In_reads_(Count) PVOID *Trace,
+    _Out_opt_ PRTL_TRACE_BLOCK *TraceBlock
+);
+
+NTSYSAPI
+BOOLEAN
+NTAPI
+RtlTraceDatabaseFind(
+    _In_ PRTL_TRACE_DATABASE Database,
+    _In_ ULONG Count,
+    _In_reads_(Count) PVOID *Trace,
+    _Out_ PRTL_TRACE_BLOCK *TraceBlock
+);
+
+NTSYSAPI
+BOOLEAN
+NTAPI
+RtlTraceDatabaseEnumerate(
+    _In_ PRTL_TRACE_DATABASE Database,
+    _Inout_ PRTL_TRACE_ENUMERATE Enumerate,
+    _Out_ PRTL_TRACE_BLOCK *TraceBlock
+);
+
+#ifdef NTOS_MODE_USER
+NTSYSAPI
+PRTL_UNLOAD_EVENT_TRACE
+NTAPI
+RtlGetUnloadEventTrace(VOID);
+
+NTSYSAPI
+VOID
+NTAPI
+RtlGetUnloadEventTraceEx(
+    _Out_ PULONG *ElementSize,
+    _Out_ PULONG *ElementCount,
+    _Out_ PVOID *EventTrace
+);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

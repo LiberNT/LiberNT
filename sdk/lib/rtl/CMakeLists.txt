@@ -115,7 +115,7 @@ list(APPEND SOURCE
     sysvol.c
     thread.c
     zoneinfo.c
-    trace.c
+    tracedatabase.c
     codepages.c
     computername.c
     counted.c

@@ -388,6 +388,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/rtl/guid.c
     ${REACTOS_SOURCE_DIR}/ntos/rtl/rtlextras.c
     ${REACTOS_SOURCE_DIR}/ntos/rtl/rtlsupp.c
+    ${REACTOS_SOURCE_DIR}/ntos/rtl/tracememory.c
     ${REACTOS_SOURCE_DIR}/ntos/rtl/locale.c
     ${REACTOS_SOURCE_DIR}/ntos/rtl/misc.c
     ${REACTOS_SOURCE_DIR}/ntos/rtl/prefetch.c

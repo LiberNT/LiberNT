@@ -21,6 +21,7 @@ include_directories(
 add_library(rtl_um OBJECT
     rtl/libsupp.c
     rtl/tokenmembership.c
+    rtl/tracememory.c
     rtl/uilist.c
     rtl/version.c)
 target_link_libraries(rtl_um apisets ${PSEH_LIB})
@@ -49,6 +50,7 @@ list(APPEND SOURCE
     ldr/ldrpath.c
     ldr/ldrpe.c
     ldr/ldrddag.c
+    ldr/ldrunload.c
     ldr/ldrutils.c
     ldr/verifier.c
     rtl/barrier.c
