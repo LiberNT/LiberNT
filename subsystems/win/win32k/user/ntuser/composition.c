@@ -890,6 +890,7 @@ typedef struct _DWM_DX_PUBLICATION
     ULONG SurfaceId;
     ULONG Generation;
     ULONGLONG UpdateId;
+    ULONGLONG Published;
     BOOL Retired;
     BOOL Retained;  /* DWM_DX_PUBLISH_RETAINED: released only by RELEASE */
     BOOL Scanout;   /* DWM_DX_PUBLISH_SCANOUT: the display can read it after the compositor's GPU */
@@ -8548,6 +8549,7 @@ IntCompositionExchangeDxSurface(_In_ PVOID pUser, _Inout_ REDIRECT_ENTRY **Child
                 Publication->SurfaceId = (ULONG)(Entry - g_Redirects);
                 Publication->Generation = Entry->Redirect.DxGeneration;
                 Publication->UpdateId = Request.UpdateId;
+                Publication->Published = KeQueryInterruptTime();
                 Publication->Retained = (Request.Flags & DWM_DX_PUBLISH_RETAINED) != 0;
                 Publication->Scanout = (Request.Flags & DWM_DX_PUBLISH_SCANOUT) != 0;
                 Publication->Delivered = FALSE;
