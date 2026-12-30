@@ -34,12 +34,15 @@
 
 #include "portable-endian.h"
 #include "aes.h"
+#ifdef __LIBERNT__
 #include "aes_reference.h"
 #include "aesni.h"
+#endif
 #include "aes128ccm.h"
 
 #ifndef HAVE_OPENSSL
 
+#ifdef __LIBERNT__
 struct ccm_key {
         uint8_t round[AES128_EXPANDED_LEN];
 #ifdef SMB2_HAVE_AESNI
@@ -58,8 +61,27 @@ static void ccm_key_init(struct ccm_key *k, const unsigned char *key)
         }
 #endif
         AES128_expand_reference(key, k->round);
+#else
+static void aes_ccm_generate_b0(unsigned char *nonce, size_t nlen,
+                                size_t alen, size_t plen, size_t mlen,
+                                unsigned char *buf)
+{
+        uint32_t len;
+
+        memset(buf, 0, 16);
+        if (alen) {
+                buf[0] |= 0x40;                   /* Adata */
+        }
+        buf[0] |= (((mlen - 2) / 2) << 3) & 0x38; /* M' */
+        buf[0] |= (15 - nlen - 1) & 0x07;         /* L' */
+
+        len = htobe32((uint32_t)plen);
+        memcpy(&buf[12], &len, 4);
+        memcpy(&buf[1], nonce, nlen);
+#endif
 }
 
+#ifdef __LIBERNT__
 #ifdef SMB2_HAVE_AESNI
 SMB2_AESNI static void ccm_aesni_block(const struct ccm_key *k, unsigned char *b)
 {
@@ -85,10 +107,18 @@ static inline void bxory(unsigned char *b, const unsigned char *y, size_t num)
         size_t i;
 
         for (i = 0; i < num; i++) {
+#else
+static inline void bxory(unsigned char *b, unsigned char *y, size_t num)
+{
+        int i;
+
+        for(i = 0; i < (int)num; i++) {
+#endif
                 b[i] = b[i] ^ y[i];
         }
 }
 
+#ifdef __LIBERNT__
 /* the authentication of what comes before the payload, which the payload goes on from */
 static void ccm_mac_start(struct ccm_key *k,
                           const unsigned char *nonce, size_t nlen,
@@ -214,7 +244,104 @@ static void ccm_crypt(int enc, const unsigned char *key,
         ccm_counter(nonce, nlen, 0, s);
         ccm_block(&k, s);
         bxory(y, s, 16);
+#else
+static void ccm_generate_T(unsigned char *key,
+                           unsigned char *nonce, size_t nlen,
+                           unsigned char *aad, size_t alen,
+                           unsigned char *p, size_t plen,
+                           unsigned char *m, size_t mlen)
+{
+        unsigned char b[16] _U_, y[16]_U_;
+        uint16_t l;
+
+        aes_ccm_generate_b0(nonce, nlen, alen, plen, mlen, &b[0]);
+        AES128_ECB_encrypt(b, key, y);
+
+        /* Create Aad */
+        if (alen) {
+                /* First block */
+                memset(b, 0, 16);
+                l = htobe16((uint16_t)alen);
+                memcpy(b, &l, 2);
+
+                l = (alen > 14) ? 14 : (uint16_t)alen;
+                memcpy(&b[2], aad, l);
+                aad  += l;
+                alen -= l;
+
+                bxory(b, y, 16);
+                AES128_ECB_encrypt(b, key, y);
+
+                while (alen) {
+                        memset(b, 0, 16);
+                        l = (alen > 16) ? 16 : (uint16_t)alen;
+                        memcpy(b, aad, l);
+                        aad  += l;
+                        alen -= l;
+
+                        bxory(b, y, 16);
+                        AES128_ECB_encrypt(b, key, y);
+                }
+        }
+
+        /* Create Payload */
+        while (plen) {
+                memset(b, 0, 16);
+                l = (plen > 16) ? 16 : (uint16_t)plen;
+                memcpy(b, p, l);
+                p    += l;
+                plen -= l;
+
+                bxory(b, y, 16);
+                AES128_ECB_encrypt(b, key, y);
+        }
+
+#endif
         memcpy(m, y, mlen);
+}
+
+#ifdef __LIBERNT__
+int aes128ccm_encrypt(unsigned char *key,
+                       unsigned char *nonce, size_t nlen,
+                       unsigned char *aad, size_t alen,
+                       unsigned char *p, size_t plen,
+                       unsigned char *m, size_t mlen)
+{
+        ccm_crypt(1, key, nonce, nlen, aad, alen, p, plen, m, mlen);
+#else
+static void ccm_generate_s(unsigned char *key, unsigned char *nonce, size_t nlen,
+                           size_t plen, int i, unsigned char *s)
+{
+        uint32_t l;
+
+        memset(s, 0, 16);
+        s[0] |= (15 - nlen - 1) & 0x07;
+
+        l = htobe32(i);
+        memcpy(&s[12], &l, 4);
+
+        memcpy(&s[1], nonce, nlen);
+
+        AES128_ECB_encrypt(s, key, s);
+}
+
+static void aes_ccm_crypt(unsigned char *key,
+                          unsigned char *nonce, size_t nlen,
+                          unsigned char *p, size_t plen)
+{
+        int j;
+        size_t l;
+        unsigned char s[16] _U_;
+
+        j = 0;
+        while (plen) {
+                l = (plen > 16) ? 16 : plen;
+                ccm_generate_s(key, nonce, nlen, plen, j + 1, &s[0]);
+                bxory(&p[j * 16], &s[0], l);
+
+                j++;
+                plen -= l;
+        }
 }
 
 int aes128ccm_encrypt(unsigned char *key,
@@ -223,10 +350,19 @@ int aes128ccm_encrypt(unsigned char *key,
                        unsigned char *p, size_t plen,
                        unsigned char *m, size_t mlen)
 {
-        ccm_crypt(1, key, nonce, nlen, aad, alen, p, plen, m, mlen);
+        unsigned char s[16] _U_;
+
+        ccm_generate_T(key, nonce, nlen, aad, alen, p, plen, m, mlen);
+        ccm_generate_s(key, nonce, nlen, plen, 0, &s[0]);
+        bxory(m, &s[0], mlen);
+
+        aes_ccm_crypt(key, nonce, nlen, p, plen);
+
+#endif
         return 0;
 }
 
+#ifdef __LIBERNT__
 int aes128ccm_decrypt(unsigned char *key,
                       unsigned char *nonce, size_t nlen,
                       unsigned char *aad, size_t alen,
@@ -244,6 +380,25 @@ int aes128ccm_decrypt(unsigned char *key,
         }
         return diff;
 }
+#else
+int aes128ccm_decrypt(unsigned char *key,
+                      unsigned char *nonce, size_t nlen,
+                      unsigned char *aad, size_t alen,
+                      unsigned char *p, size_t plen,
+                      unsigned char *m, size_t mlen)
+{
+        unsigned char s[16] _U_;
+        unsigned char tmp[16];
+
+        aes_ccm_crypt(key, nonce, nlen, p, plen);
+
+        ccm_generate_T(key, nonce, nlen, aad, alen, p, plen, tmp, mlen);
+        ccm_generate_s(key, nonce, nlen, plen, 0, &s[0]);
+        bxory(tmp, &s[0], mlen);
+
+        return memcmp(tmp, m, mlen);
+}
+#endif
 
 #else /* HAVE_OPENSSL */
 

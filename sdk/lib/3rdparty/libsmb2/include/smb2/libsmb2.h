@@ -236,6 +236,7 @@ int smb2_context_active(struct smb2_context *smb2);
  * Returns the file descriptor that libsmb2 uses.
  */
 t_socket smb2_get_fd(struct smb2_context *smb2);
+#ifdef __LIBERNT__
 /*
  * Takes the socket out of the context: smb2_destroy_context() leaves it open
  * and the caller closes it.
@@ -244,6 +245,11 @@ t_socket smb2_take_fd(struct smb2_context *smb2);
 /*
  * Returns which events that we need to poll for for the smb2 file descriptor.
  */
+#else
+/*
+ * Returns which events that we need to poll for for the smb2 file descriptor.
+ */
+#endif
 int smb2_which_events(struct smb2_context *smb2);
 
 /*
@@ -388,6 +394,7 @@ void smb2_get_libsmb2Version(struct smb2_libversion *smb2_ver);
  * gets the (currently) negotiated dialect
  */
 uint16_t smb2_get_dialect(struct smb2_context *smb2);
+#ifdef __LIBERNT__
 
 /*
  * Whether the messages of the connection are signed, whether they are
@@ -396,6 +403,7 @@ uint16_t smb2_get_dialect(struct smb2_context *smb2);
 int smb2_is_signed(struct smb2_context *smb2);
 int smb2_is_sealed(struct smb2_context *smb2);
 uint32_t smb2_get_server_capabilities(struct smb2_context *smb2);
+#endif
 
 /*
  * Gets the NDR transfer syntax selected with the ndr3264/ndr32/ndr64
@@ -521,6 +529,7 @@ void smb2_register_error_callback(struct smb2_context *smb,
 void smb2_set_oplock_or_lease_break_callback(struct smb2_context *smb2,
                     smb2_oplock_or_lease_break_cb cb);
 
+#ifdef __LIBERNT__
 /*
  * Called with the bytes that a read from, or a write to, the socket moved.
  */
@@ -531,6 +540,12 @@ void smb2_set_traffic_callback(struct smb2_context *smb2, smb2_traffic_cb cb);
  * Set the smb2 context passworkd from a file (see NTLM_USER_FILE)
  * depends on user/domain being already set in smb2 context
  */
+#else
+/*
+ * Set the smb2 context passworkd from a file (see NTLM_USER_FILE)
+ * depends on user/domain being already set in smb2 context
+ */
+#endif
 void smb2_set_password_from_file(struct smb2_context *smb2);
 
 /*
@@ -579,12 +594,14 @@ int smb2_delegate_credentials(struct smb2_context *in, struct smb2_context *out)
  * Sets the client_guid for this context.
  */
 void smb2_set_client_guid(struct smb2_context *smb2, const uint8_t guid[SMB2_GUID_SIZE]);
+#ifdef __LIBERNT__
 
 /*
  * The session of an earlier connection that the next logon takes the place of
  * (MS-SMB2 2.2.5, PreviousSessionId); 0 for none.
  */
 void smb2_set_previous_session_id(struct smb2_context *smb2, uint64_t session_id);
+#endif
 
 /*
  * Returns the client_guid for this context.
@@ -720,6 +737,7 @@ int smb2_get_session_id(struct smb2_context *smb2, uint64_t *session_id);
 const char *smb2_get_error(struct smb2_context *smb2);
 
 int smb2_get_nterror(struct smb2_context *smb2);
+#ifdef __LIBERNT__
 
 /*
  * Returns 1 once a server has accepted the TCP connection.
@@ -730,6 +748,7 @@ int smb2_is_connected(struct smb2_context *smb2);
  * Returns 1 when the server logged the user on as its guest, else 0.
  */
 int smb2_is_guest(struct smb2_context *smb2);
+#endif
 
 struct smb2_url {
         const char *domain;

@@ -82,11 +82,13 @@
 
 #include "compat.h"
 
+#ifdef __LIBERNT__
 #if defined(_WIN32) && !defined(_XBOX)
 #include <windows.h>
 #include <bcrypt.h>
 #endif
 
+#endif
 #include "smb2.h"
 #include "libsmb2.h"
 #include "libsmb2-private.h"
@@ -328,6 +330,7 @@ void smb2_destroy_url(struct smb2_url *url)
 }
 
 
+#ifdef __LIBERNT__
 /*
  * Fill buf with len random bytes.
  *
@@ -352,12 +355,35 @@ void smb2_destroy_url(struct smb2_url *url)
  * would never run. Use GRND_NONBLOCK there, and prefer that chain over
  * arc4random_buf().
  */
+#else
+/*
+ * Fill buf with len random bytes.
+ *
+ * Several of the values libsmb2 generates - the NTLMv2 client challenge,
+ * the SMB 3.1.1 preauth salt and above all the AES-CCM nonce - are only
+ * worth anything if an attacker can not predict them. A repeated or
+ * predicted CCM nonce under a given key breaks both the confidentiality
+ * and the integrity of the sealed traffic, so use a real CSPRNG where the
+ * platform has one.
+ *
+ * Not all of the platforms libsmb2 supports have one, so every strong
+ * source is optional and we always fall back to the random() based
+ * sequence rather than failing. Returns 0 when the bytes came from a
+ * strong source and -1 when the fallback was used.
+ *
+ * On Linux, getrandom() with flags 0 blocks until the CRNG is seeded,
+ * and glibc arc4random_buf() calls it that way. smb2_init_context()
+ * would then hang at early boot, and the /dev/urandom fallback below
+ * would never run. Use GRND_NONBLOCK there, and prefer that chain over
+ * arc4random_buf().
+ */
+#endif
 int
 smb2_random_bytes(void *buf, size_t len)
 {
         uint8_t *p = buf;
 
-#if defined(_WIN32) && !defined(_XBOX)
+#if defined(__LIBERNT__) && defined(_WIN32) && !defined(_XBOX)
         if (BCryptGenRandom(NULL, p, (ULONG)len,
                             BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0) {
                 return -1;
@@ -452,6 +478,7 @@ struct smb2_context *smb2_init_context(void)
          * creating contexts at once would race on. */
         srandom((unsigned)time(NULL) ^ getpid() ^ (unsigned)(uintptr_t)smb2);
 
+#ifdef __LIBERNT__
         /* A fill that fails leaves the challenge, the salt or the GUID
          * predictable, so there is no context to hand out. Nothing else is
          * allocated in it yet. */
@@ -463,6 +490,7 @@ struct smb2_context *smb2_init_context(void)
                 return NULL;
         }
 
+#endif
         ret = getlogin_r(buf, sizeof(buf));
         smb2_set_user(smb2, ret == 0 ? buf : "Guest");
         smb2->fd = SMB2_INVALID_SOCKET;
@@ -474,6 +502,13 @@ struct smb2_context *smb2_init_context(void)
         smb2->version = SMB2_VERSION_ANY;
         smb2->ndr = 1;
 
+#ifndef __LIBERNT__
+        smb2_random_bytes(smb2->client_challenge,
+                          sizeof(smb2->client_challenge));
+        smb2_random_bytes(smb2->salt, sizeof(smb2->salt));
+        smb2_random_bytes(smb2->client_guid, sizeof(smb2->client_guid));
+
+#endif
         smb2->session_key = NULL;
 
         return smb2;
@@ -585,6 +620,7 @@ void smb2_destroy_context(struct smb2_context *smb2)
                          NULL, smb2->connect_data);
            smb2->connect_cb = NULL;
         }
+#ifdef __LIBERNT__
         smb2_forget_keys(smb2);
 
         free(discard_const(smb2->user));
@@ -592,6 +628,16 @@ void smb2_destroy_context(struct smb2_context *smb2)
         free(discard_const(smb2->server));
         free(discard_const(smb2->share));
         smb2_free_secret(discard_const(smb2->password));
+#else
+        free(smb2->session_key);
+        smb2->session_key = NULL;
+
+        free(discard_const(smb2->user));
+        free(smb2->local_user);
+        free(discard_const(smb2->server));
+        free(discard_const(smb2->share));
+        free(discard_const(smb2->password));
+#endif
         free(discard_const(smb2->domain));
         free(discard_const(smb2->workstation));
         free(smb2->enc);
@@ -603,7 +649,11 @@ void smb2_destroy_context(struct smb2_context *smb2)
                 smb2->cred_handle = NULL;
         }
 #endif
+#ifdef __LIBERNT__
         if (smb2->connect_data && smb2->connect_data_owned) {
+#else
+        if (smb2->connect_data) {
+#endif
             free_c_data(smb2, smb2->connect_data);  /* sets smb2->connect_data to NULL */
         }
 
@@ -743,6 +793,7 @@ void smb2_set_client_guid(struct smb2_context *smb2, const uint8_t guid[SMB2_GUI
         memcpy(smb2->client_guid, guid, SMB2_GUID_SIZE);
 }
 
+#ifdef __LIBERNT__
 void smb2_set_previous_session_id(struct smb2_context *smb2, uint64_t session_id)
 {
         smb2->previous_session_id = session_id;
@@ -753,6 +804,7 @@ void smb2_set_traffic_callback(struct smb2_context *smb2, smb2_traffic_cb cb)
         smb2->traffic_cb = cb;
 }
 
+#endif
 const char *smb2_get_client_guid(struct smb2_context *smb2)
 {
         return smb2->client_guid;
@@ -778,6 +830,7 @@ uint16_t smb2_get_dialect(struct smb2_context *smb2)
         return smb2->dialect;
 }
 
+#ifdef __LIBERNT__
 int smb2_is_signed(struct smb2_context *smb2)
 {
         return smb2->sign;
@@ -793,6 +846,7 @@ uint32_t smb2_get_server_capabilities(struct smb2_context *smb2)
         return smb2->capabilities;
 }
 
+#endif
 int smb2_get_ndr(struct smb2_context *smb2)
 {
         return smb2->ndr;
@@ -1009,7 +1063,11 @@ const char *smb2_get_workstation(struct smb2_context *smb2)
 void smb2_set_password(struct smb2_context *smb2, const char *password)
 {
         if (smb2->password) {
+#ifdef __LIBERNT__
                 smb2_free_secret(discard_const(smb2->password));
+#else
+                free(discard_const(smb2->password));
+#endif
                 smb2->password = NULL;
         }
         if (password == NULL) {

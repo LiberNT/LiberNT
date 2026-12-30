@@ -166,9 +166,11 @@ struct connect_data {
         void *select_ntlmssp;
         /* SESSION_SETUP legs in the session setup going on */
         int session_setup_legs;
+#ifdef __LIBERNT__
 
         /* MS-SMB2 2.2.31.4: what the client says it had sent */
         uint8_t validate[24 + 2 * SMB2_NEGOTIATE_MAX_DIALECTS];
+#endif
 };
 
 struct smb2fh {
@@ -203,6 +205,7 @@ struct smb2fh {
         struct smb2fh *next, **prev;
 };
 
+#ifdef __LIBERNT__
 void
 smb2_forget_keys(struct smb2_context *smb2)
 {
@@ -218,6 +221,7 @@ smb2_forget_keys(struct smb2_context *smb2)
         smb2->session_key_size = 0;
 }
 
+#endif
 void
 smb2_close_context(struct smb2_context *smb2)
 {
@@ -238,11 +242,24 @@ smb2_close_context(struct smb2_context *smb2)
         smb2->message_id = 0;
         smb2->session_id = 0;
         smb2->enc_keys_ready = 0;
+#ifdef __LIBERNT__
         smb2->keyed = 0;
         smb2->tree_id_top = 0;
         smb2->tree_id_cur = 0;
         smb2->tree_id[0] = 0xdeadbeef;
         smb2_forget_keys(smb2);
+#else
+        smb2->tree_id_top = 0;
+        smb2->tree_id_cur = 0;
+        smb2->tree_id[0] = 0xdeadbeef;
+        memset(smb2->signing_key, 0, SMB2_KEY_SIZE);
+        memset(smb2->application_key, 0, SMB2_KEY_SIZE);
+        if (smb2->session_key) {
+                free(smb2->session_key);
+                smb2->session_key = NULL;
+        }
+        smb2->session_key_size = 0;
+#endif
 }
 
 static int
@@ -771,6 +788,7 @@ free_c_data(struct smb2_context *smb2, struct connect_data *c_data)
         free(c_data);
 }
 
+#ifdef __LIBERNT__
 /* MS-SMB2 3.2.5.14.12: the answer has a signature, which the NEGOTIATE messages had not. A server that does not know the
  * question says so, and that is signed as well */
 static void
@@ -855,6 +873,7 @@ validate_negotiate(struct smb2_context *smb2, struct connect_data *c_data)
         return smb2_cmd_ioctl_raw_async(smb2, &req, validate_negotiate_cb, c_data);
 }
 
+#endif
 static void
 tree_connect_cb(struct smb2_context *smb2, int status,
                 void *command_data, void *private_data)
@@ -871,6 +890,7 @@ tree_connect_cb(struct smb2_context *smb2, int status,
                 return;
         }
 
+#ifdef __LIBERNT__
         if (smb2->dialect < SMB2_VERSION_0311 && smb2->keyed) {
                 struct smb2_pdu *pdu = validate_negotiate(smb2, c_data);
 
@@ -890,6 +910,7 @@ tree_connect_cb(struct smb2_context *smb2, int status,
                 return;
         }
 
+#endif
         c_data->cb(smb2, 0, NULL, c_data->cb_data);
         free_c_data(smb2, c_data);
 }
@@ -1049,6 +1070,7 @@ static void smb2_create_signing_key(struct smb2_context *smb2)
         }
 }
 
+#ifdef __LIBERNT__
 int
 smb2_is_guest(struct smb2_context *smb2)
 {
@@ -1064,6 +1086,16 @@ session_setup_cb(struct smb2_context *smb2, int status,
         struct smb2_tree_connect_request req;
         struct smb2_pdu *pdu;
         int sign_required = smb2->sign;
+#else
+static void
+session_setup_cb(struct smb2_context *smb2, int status,
+                 void *command_data, void *private_data)
+{
+        struct connect_data *c_data = private_data;
+        struct smb2_session_setup_reply *rep = command_data;
+        struct smb2_tree_connect_request req;
+        struct smb2_pdu *pdu;
+#endif
         int ret;
 
         if (status == SMB2_STATUS_MORE_PROCESSING_REQUIRED &&
@@ -1094,6 +1126,7 @@ session_setup_cb(struct smb2_context *smb2, int status,
                                 status, nterror_to_str(status));
                 c_data->cb(smb2, -nterror_to_errno(status), NULL,
                                 c_data->cb_data);
+#ifdef __LIBERNT__
                 free_c_data(smb2, c_data);
                 return;
         }
@@ -1106,6 +1139,7 @@ session_setup_cb(struct smb2_context *smb2, int status,
                 smb2_set_nterror(smb2, (int)0xC05D0002, "The server logged the "
                                  "user on as a guest, which signing excludes");
                 c_data->cb(smb2, -EACCES, NULL, c_data->cb_data);
+#endif
                 free_c_data(smb2, c_data);
                 return;
         }
@@ -1151,7 +1185,11 @@ session_setup_cb(struct smb2_context *smb2, int status,
 #endif
 
 
+#ifdef __LIBERNT__
         {
+#else
+        if (smb2->sign || smb2->seal || smb2->dialect == SMB2_VERSION_0311) {
+#endif
                 uint8_t zero_key[SMB2_KEY_SIZE] = {0};
                 int have_valid_session_key = 1;
 
@@ -1173,7 +1211,11 @@ session_setup_cb(struct smb2_context *smb2, int status,
                 if (smb2->session_key == NULL || memcmp(smb2->session_key, zero_key, SMB2_KEY_SIZE) == 0) {
                         have_valid_session_key = 0;
                 }
+#ifdef __LIBERNT__
                 if ((sign_required || smb2->seal) && have_valid_session_key == 0) {
+#else
+                if (smb2->sign && have_valid_session_key == 0) {
+#endif
                         smb2_close_context(smb2);
                         smb2_set_error(smb2, "Signing required by server. Session "
                                        "Key is not available %s",
@@ -1183,12 +1225,19 @@ session_setup_cb(struct smb2_context *smb2, int status,
                         return;
                 }
 
+#ifdef __LIBERNT__
                 smb2->keyed = have_valid_session_key && !smb2->guest && !smb2->nobody;
                 if (have_valid_session_key) {
                         smb2_create_signing_key(smb2);
                         smb2->enc_keys_ready = smb2->dialect >= SMB2_VERSION_0300;
+#else
+                smb2_create_signing_key(smb2);
+                if (smb2->dialect >= SMB2_VERSION_0300) {
+                        smb2->enc_keys_ready = 1;
+#endif
                 }
 
+#ifdef __LIBERNT__
                 /*
                  * This is the final leg of session setup, the first message
                  * the server can sign. If signing is in effect it must be
@@ -1218,6 +1267,32 @@ session_setup_cb(struct smb2_context *smb2, int status,
                                                 &smb2->in.iov[1],
                                                 smb2->in.niov - 1) < 0) {
                                 smb2_close_context(smb2);
+#else
+                /*
+                 * This is the final leg of session setup, the first message
+                 * the server can sign. If signing is in effect it must be
+                 * signed: the SMB2_FLAGS_SIGNED bit is part of the header we
+                 * are authenticating, so letting a cleared bit mean "no
+                 * signature to check" would let an attacker on the path strip
+                 * it and skip verification. See MS-SMB2 3.2.5.3.1.
+                 */
+                if (smb2->sign && !(smb2->hdr.flags & SMB2_FLAGS_SIGNED)) {
+                        smb2_close_context(smb2);
+                        smb2_set_error(smb2, "Session setup reply is not "
+                                       "signed but signing is required");
+                        c_data->cb(smb2, -EACCES, NULL, c_data->cb_data);
+                        free_c_data(smb2, c_data);
+                        return;
+                }
+
+                if (smb2->hdr.flags & SMB2_FLAGS_SIGNED) {
+                        uint8_t signature[16] _U_;
+
+                        memcpy(&signature[0], &smb2->in.iov[1].buf[48], 16);
+                        if (smb2_calc_signature(smb2, &smb2->in.iov[1].buf[48],
+                                                &smb2->in.iov[1],
+                                                smb2->in.niov - 1) < 0) {
+#endif
                                 c_data->cb(smb2, -EINVAL, NULL, c_data->cb_data);
                                 free_c_data(smb2, c_data);
                                 return;
@@ -1275,7 +1350,9 @@ send_session_setup_request(struct smb2_context *smb2,
         /* Session setup request. */
         memset(&req, 0, sizeof(struct smb2_session_setup_request));
         req.security_mode = (uint8_t)smb2_request_security_mode(smb2);
+#ifdef __LIBERNT__
         req.previous_session_id = smb2->previous_session_id;
+#endif
 
         if (smb2->sec == SMB2_SEC_NTLMSSP) {
                 if (ntlmssp_generate_blob(NULL, smb2, time(NULL), c_data->auth_data,
@@ -1339,8 +1416,10 @@ negotiate_cb(struct smb2_context *smb2, int status,
         }
 
         /* update the context with the server capabilities */
+#ifdef __LIBERNT__
         smb2->capabilities = rep->capabilities;
         smb2->server_security_mode = rep->security_mode;
+#endif
         if (rep->dialect_revision > SMB2_VERSION_0202) {
                 if (rep->capabilities & SMB2_GLOBAL_CAP_LARGE_MTU) {
                         smb2->supports_multi_credit = 1;
@@ -1641,7 +1720,9 @@ smb2_connect_share_async(struct smb2_context *smb2,
                 return -ENOMEM;
         }
         if (smb2->user == NULL) {
+#ifdef __LIBERNT__
                 free_c_data(smb2, c_data);
+#endif
                 smb2_set_error(smb2, "smb2->user is NULL");
                 return -ENOMEM;
         }
@@ -1674,7 +1755,9 @@ smb2_connect_share_async(struct smb2_context *smb2,
                 free_c_data(smb2, c_data);
                 return err;
         }
+#ifdef __LIBERNT__
         smb2->connect_data_owned = 1;
+#endif
 
         return 0;
 }
@@ -5852,7 +5935,9 @@ smb2_session_setup_request_cb(struct smb2_context *smb2, int status, void *comma
                                         smb2->session_id = server->session_counter++;
                                 }
                                 smb2->connect_data = c_data;
+#ifdef __LIBERNT__
                                 smb2->connect_data_owned = 1;
+#endif
                                 smb2->next_pdu = smb2_allocate_pdu(smb2, SMB2_SESSION_SETUP,
                                                smb2_session_setup_request_cb, cb_data);
                                 more_processing_needed = 1;
@@ -5911,7 +5996,9 @@ smb2_session_setup_request_cb(struct smb2_context *smb2, int status, void *comma
                                 return;
                         }
                         smb2->connect_data = c_data;
+#ifdef __LIBERNT__
                         smb2->connect_data_owned = 1;
+#endif
 
                         /* alloc a pdu for next request */
                         smb2->next_pdu = smb2_allocate_pdu(smb2, SMB2_SESSION_SETUP,
@@ -5977,7 +6064,9 @@ smb2_session_setup_request_cb(struct smb2_context *smb2, int status, void *comma
                                 return;
                         }
                         smb2->connect_data = c_data;
+#ifdef __LIBERNT__
                         smb2->connect_data_owned = 1;
+#endif
                         if  (!smb2->session_id) {
                                 smb2->session_id = server->session_counter++;
                         }
@@ -6508,7 +6597,9 @@ int smb2_serve_port(struct smb2_server *server, const int max_connections, smb2_
                                         }
                                         c_data->server_context = server;
                                         smb2->connect_data = c_data;
+#ifdef __LIBERNT__
                                         smb2->connect_data_owned = 1;
+#endif
 
                                         /* alloc a pdu for first server request */
                                         smb2->pdu = smb2_allocate_pdu(smb2, SMB2_NEGOTIATE, smb2_negotiate_request_cb, c_data);

@@ -295,6 +295,7 @@ struct smb2_pdu *smb2_cmd_change_notify_reply_async(struct smb2_context *smb2,
  *
  *   !0     : Status is NT status code. Command_data is NULL.
  */
+#ifdef __LIBERNT__
 /*
  * The same query, whose reply carries the server's bytes in output_buffer
  * instead of a decoded structure. They are there until the callback returns
@@ -303,6 +304,7 @@ struct smb2_pdu *smb2_cmd_change_notify_reply_async(struct smb2_context *smb2,
 struct smb2_pdu *smb2_cmd_query_info_raw_async(struct smb2_context *smb2,
                                            struct smb2_query_info_request *req,
                                            smb2_command_cb cb, void *cb_data);
+#endif
 struct smb2_pdu *smb2_cmd_query_info_async(struct smb2_context *smb2,
                                            struct smb2_query_info_request *req,
                                            smb2_command_cb cb, void *cb_data);
@@ -356,6 +358,7 @@ struct smb2_pdu *smb2_cmd_set_info_reply_async(struct smb2_context *smb2,
 struct smb2_pdu *smb2_cmd_ioctl_async(struct smb2_context *smb2,
                                       struct smb2_ioctl_request *req,
                                       smb2_command_cb cb, void *cb_data);
+#ifdef __LIBERNT__
 
 /* The names in the command are paths of a DFS namespace; before it is queued */
 void smb2_pdu_set_dfs(struct smb2_pdu *pdu);
@@ -365,6 +368,7 @@ void smb2_pdu_set_dfs(struct smb2_pdu *pdu);
 struct smb2_pdu *smb2_cmd_ioctl_raw_async(struct smb2_context *smb2,
                                           struct smb2_ioctl_request *req,
                                           smb2_command_cb cb, void *cb_data);
+#endif
 
 struct smb2_pdu *smb2_cmd_ioctl_reply_async(struct smb2_context *smb2,
                                       struct smb2_ioctl_reply *rep,

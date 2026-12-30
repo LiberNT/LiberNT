@@ -85,7 +85,9 @@ struct auth_data {
         unsigned char *buf;
         size_t len;
         size_t allocated;
+#ifdef __LIBERNT__
         int failed;
+#endif
 
         int neg_result;
         unsigned char *ntlm_buf;
@@ -98,12 +100,14 @@ struct auth_data {
         char *target_name;
         uint8_t *client_challenge;
         uint8_t server_challenge[8];
+#ifdef __LIBERNT__
         unsigned char *negotiate;
         size_t negotiate_len;
         unsigned char *challenge;
         size_t challenge_len;
         int have_timestamp;
         uint64_t timestamp;
+#endif
         uint8_t *target_info;
         int target_info_len;
 
@@ -141,6 +145,7 @@ ntlmssp_destroy_context(struct auth_data *auth)
 {
         free(auth->ntlm_buf);
         free(auth->buf);
+#ifdef __LIBERNT__
         free(auth->negotiate);
         free(auth->challenge);
         free(auth->user);
@@ -152,6 +157,16 @@ ntlmssp_destroy_context(struct auth_data *auth)
         free(auth->target_info);
         free(auth->mech_types);
         smb2_wipe(auth->exported_session_key, SMB2_KEY_SIZE);
+#else
+        free(auth->user);
+        free(auth->password);
+        free(auth->domain);
+        free(auth->workstation);
+        free(auth->target_name);
+        free(auth->client_challenge);
+        free(auth->target_info);
+        free(auth->mech_types);
+#endif
         free(auth);
 }
 
@@ -213,7 +228,11 @@ ntlmssp_mic(const uint8_t *exported_session_key, int server_to_client,
 static int
 auth_data_set_password(struct auth_data *auth_data, const char *password)
 {
+#ifdef __LIBERNT__
         smb2_free_secret(auth_data->password);
+#else
+        free(auth_data->password);
+#endif
         auth_data->password = NULL;
 
         if (password == NULL) {
@@ -291,11 +310,18 @@ ntlmssp_init_context(const char *user,
         return auth_data;
  failed:
         free(auth_data->user);
+#ifdef __LIBERNT__
         smb2_free_secret(auth_data->password);
         free(auth_data->domain);
         free(auth_data->workstation);
         free(auth_data->client_challenge);
         free(auth_data);
+#else
+        free(auth_data->password);
+        free(auth_data->domain);
+        free(auth_data->workstation);
+        free(auth_data->client_challenge);
+#endif
         return NULL;
 }
 
@@ -322,6 +348,7 @@ encoder(const void *buffer, size_t size, void *ptr)
 {
         struct auth_data *auth_data = ptr;
 
+#ifdef __LIBERNT__
         if (auth_data->failed) {
                 return -1;
         }
@@ -333,6 +360,15 @@ encoder(const void *buffer, size_t size, void *ptr)
                 if (auth_data->buf == NULL) {
                         free(tmp);
                         auth_data->failed = 1;
+#else
+        if (size + auth_data->len > auth_data->allocated) {
+                unsigned char *tmp = auth_data->buf;
+
+                auth_data->allocated = 2 * ((size + auth_data->allocated + 256) & ~0xff);
+                auth_data->buf = malloc(auth_data->allocated);
+                if (auth_data->buf == NULL) {
+                        free(tmp);
+#endif
                         return -1;
                 }
                 if (auth_data->len) {
@@ -350,6 +386,7 @@ encoder(const void *buffer, size_t size, void *ptr)
         return 0;
 }
 
+#ifdef __LIBERNT__
 static void
 encode_offset(struct auth_data *auth_data, size_t field)
 {
@@ -360,6 +397,7 @@ encode_offset(struct auth_data *auth_data, size_t field)
         }
 }
 
+#endif
 static int
 encode_ntlm_negotiate_message(struct smb2_context *smb2, struct auth_data *auth_data)
 {
@@ -406,6 +444,7 @@ encode_ntlm_negotiate_message(struct smb2_context *smb2, struct auth_data *auth_
         return 0;
 }
 
+#ifdef __LIBERNT__
 static int
 ntlm_decode_challenge_message(struct smb2_context *smb2, struct auth_data *auth_data,
                         unsigned char *buf, size_t len)
@@ -559,6 +598,177 @@ ntlm_decode_challenge_message(struct smb2_context *smb2, struct auth_data *auth_
 
         return -1;
 }
+#else
+static int
+ntlm_decode_challenge_message(struct smb2_context *smb2, struct auth_data *auth_data,
+                        unsigned char *buf, size_t len)
+{
+        if (buf && len > 0) {
+                int alloc_len;
+                uint32_t inoff;
+                uint16_t inlen;
+                uint32_t outoff;
+                uint16_t u16;
+                uint32_t u32;
+                uint16_t infolen;
+                uint16_t attr_len;
+                uint16_t attr_code;
+                struct smb2_utf16 *utf16_spn = NULL;
+                const uint32_t challenge_header_len = 56;
+
+                if (len < challenge_header_len) {
+                        return -1;
+                }
+
+                /* form destination SPN in case server is checking */
+                free(auth_data->target_info);
+                alloc_len = 32 + strlen(smb2->server);
+                auth_data->target_info = malloc(alloc_len);
+                if (!auth_data->target_info) {
+                        return -1;
+                }
+                auth_data->target_info_len = snprintf((char*)auth_data->target_info,
+                        alloc_len, "cifs/%s", smb2->server);
+
+                free(auth_data->ntlm_buf);
+                auth_data->ntlm_len = len;
+                /* alloc enough to add a target-name attribute */
+                alloc_len = auth_data->ntlm_len + 400;
+                auth_data->ntlm_buf = malloc(alloc_len);
+                if (auth_data->ntlm_buf == NULL) {
+                        return -1;
+                }
+
+                /* copy the whole challenge message; the payload is
+                 * rewritten below, but whatever is not rewritten must not
+                 * be uninitialised heap that encode_ntlm_auth() later
+                 * sends back to the server */
+                memcpy(auth_data->ntlm_buf, buf, len);
+                memset(auth_data->ntlm_buf + len, 0, alloc_len - len);
+
+                /* payload pointer */
+                outoff = challenge_header_len;
+
+                /* copy target-name-fields payload from source to dest */
+                memcpy(&u16, &buf[12], 2);
+                inlen = htole16(u16);
+                memcpy(&u32, &buf[16], 4);
+                inoff = htole32(u32);
+
+                /* and update offset to where we put it (probably the same offset) */
+                u32 = htole32(outoff);
+                memcpy(&auth_data->ntlm_buf[16], &u32, 4);
+
+                if (inlen > 0 && inoff < len && inlen <= len - inoff && (outoff + inlen) < alloc_len) {
+                        free(auth_data->target_name);
+                        auth_data->target_name = discard_const(smb2_utf16_to_utf8((const uint16_t *)(void *)&buf[inoff], inlen / 2));
+                        memcpy(&auth_data->ntlm_buf[outoff], &buf[inoff], inlen);
+                        outoff += inlen;
+                }
+
+                memcpy(&u16, &buf[40], 2);
+                inlen = htole16(u16);
+                memcpy(&u32, &buf[44], 4);
+                inoff = htole32(u32);
+
+                infolen = 0;
+
+                /* As for the target name above, the offset has to be validated
+                 * too and not just the length, otherwise the walk below reads
+                 * at an arbitrary offset from the challenge buffer.
+                 */
+                if (inlen > 0 && inoff < len && inlen <= len - inoff &&
+                    (outoff + inlen) < alloc_len) {
+                        /* back annotate target info field offset */
+                        u32 = htole32(outoff);
+                        memcpy(&auth_data->ntlm_buf[44], &u32, 4);
+
+                        /* transcode target info fields, appending our target-name */
+                        while (inlen > 0) {
+                                /* Each attribute is a 4 byte header followed
+                                 * by attr_len bytes of value, all of which
+                                 * must fit in what is left of the input, and
+                                 * the re-encoded copy must fit in the output.
+                                 */
+                                if (inlen < 4) {
+                                        break;
+                                }
+                                memcpy(&u16, &buf[inoff], 2);
+                                attr_code = htole16(u16);
+                                memcpy(&u16, &buf[inoff + 2], 2);
+                                attr_len = htole16(u16);
+                                if (attr_len > inlen - 4 ||
+                                    (outoff + 4 + attr_len) > alloc_len) {
+                                        /* invalid, must be out of parse? */
+                                        break;
+                                }
+
+                                if (attr_code == 0) { /* end of list */
+                                        /*  insert target-name */
+                                        if (auth_data->target_info && auth_data->target_info_len) {
+                                                utf16_spn = smb2_utf8_to_utf16((char*)auth_data->target_info);
+                                                if (utf16_spn != NULL) {
+                                                        attr_code = 0x9; /* target-name code */
+                                                        attr_len = utf16_spn->len * 2;
+                                                        /* the target-name we append plus the
+                                                         * 4 byte end-of-list marker below have
+                                                         * to fit in the output buffer too
+                                                         */
+                                                        if ((outoff + 4 + attr_len + 4) > alloc_len) {
+                                                                free(utf16_spn);
+                                                                break;
+                                                        }
+                                                        u16 = htole16(attr_code);
+                                                        memcpy(&auth_data->ntlm_buf[outoff], &u16, 2);
+                                                        u16 = htole16(attr_len);
+                                                        memcpy(&auth_data->ntlm_buf[outoff + 2], &u16, 2);
+                                                        outoff += 4;
+                                                        memcpy(&auth_data->ntlm_buf[outoff],
+                                                                (uint8_t*)utf16_spn->val, attr_len);
+                                                        outoff += attr_len;
+                                                        infolen += 4 + attr_len;
+                                                        free(utf16_spn);
+                                                }
+                                        }
+                                        if ((outoff + 4) > alloc_len) {
+                                                break;
+                                        }
+                                        /* insert original end of list attr */
+                                        u16 = 0;
+                                        memcpy(&auth_data->ntlm_buf[outoff], &u16, 2);
+                                        memcpy(&auth_data->ntlm_buf[outoff + 2], &u16, 2);
+                                        outoff += 4;
+                                        attr_code = 0;
+                                        attr_len = 0;
+                                } else {
+                                        u16 = htole16(attr_code);
+                                        memcpy(&auth_data->ntlm_buf[outoff], &u16, 2);
+                                        u16 = htole16(attr_len);
+                                        memcpy(&auth_data->ntlm_buf[outoff + 2], &u16, 2);
+                                        outoff += 4;
+                                        memcpy(&auth_data->ntlm_buf[outoff], &buf[inoff + 4], attr_len);
+                                        outoff += attr_len;
+                                }
+
+                                inoff += 4 + attr_len;
+                                inlen -= 4 + attr_len;
+                                infolen += 4 + attr_len;
+                        }
+
+                        /* back annotate target info field len */
+                        u16 = htole16(infolen);
+                        memcpy(&auth_data->ntlm_buf[40], &u16, 2);
+                        memcpy(&auth_data->ntlm_buf[42], &u16, 2);
+
+                        /* set the actual length of total message */
+                        auth_data->ntlm_len = outoff;
+                }
+                return 0;
+        }
+
+        return -1;
+}
+#endif
 
 static int
 ntlm_convert_password_hash(const char *password, unsigned char password_hash[16])
@@ -616,13 +826,16 @@ NTOWFv1(const char *password, unsigned char password_hash[16])
         MD4Init(&ctx);
         MD4Update(&ctx, (unsigned char *)utf16_password->val, utf16_password->len * 2);
         MD4Final(password_hash, &ctx);
+#ifdef __LIBERNT__
         smb2_wipe(&ctx, sizeof(ctx));
         smb2_wipe(utf16_password->val, utf16_password->len * 2);
+#endif
         free(utf16_password);
 
         return 0;
 }
 
+#ifdef __LIBERNT__
 static int
 NTOWFv2(const char *user, const char *password, const char *domain,
         unsigned char ntlmv2_hash[16])
@@ -687,6 +900,66 @@ NTOWFv2(const char *user, const char *password, const char *domain,
 
         return 0;
 }
+#else
+static int
+NTOWFv2(const char *user, const char *password, const char *domain,
+        unsigned char ntlmv2_hash[16])
+{
+        size_t i;
+        size_t len;
+        char *userdomain;
+        struct smb2_utf16 *utf16_userdomain = NULL;
+        unsigned char ntlm_hash[16];
+
+        if (user == NULL || password == NULL) {
+                return -1;
+        }
+
+        /* ntlm:F638EDF864C4805DC65D9BF2BB77E4C0 */
+        if ((strlen(password) == 37) && (strncmp(password, "ntlm:", 5) == 0)) {
+                if (ntlm_convert_password_hash(password + 5, ntlm_hash) < 0) {
+                        return -1;
+                }
+        } else {
+                if (NTOWFv1(password, ntlm_hash) < 0) {
+                        return -1;
+                }
+        }
+
+        len = strlen(user) + 1;
+        if (domain) {
+                len += strlen(domain);
+        }
+        userdomain = malloc(len);
+        if (userdomain == NULL) {
+                return -1;
+        }
+
+        strcpy(userdomain, user);
+        for (i = 0; userdomain[i] != '\0'; i++) {
+                if (islower((unsigned int) userdomain[i])) {
+                        userdomain[i] = toupper((unsigned int) userdomain[i]);
+                }
+        }
+        if (domain) {
+                strcat(userdomain, domain);
+        }
+
+        utf16_userdomain = smb2_utf8_to_utf16(userdomain);
+        if (utf16_userdomain == NULL) {
+                free(userdomain);
+                return -1;
+        }
+
+        smb2_hmac_md5((unsigned char *)utf16_userdomain->val,
+                 utf16_userdomain->len * 2,
+                 ntlm_hash, 16, ntlmv2_hash);
+        free(userdomain);
+        free(utf16_userdomain);
+
+        return 0;
+}
+#endif
 
 /* This is not the same temp as in MS-NLMP. This temp has an additional
  * 16 bytes at the start of the buffer.
@@ -737,6 +1010,9 @@ encode_ntlm_auth(struct smb2_context *smb2, time_t ti,
                  struct auth_data *auth_data, char *server_challenge)
 {
         int ret = -1;
+#ifndef __LIBERNT__
+        unsigned char lm_buf[16] _U_;
+#endif
         unsigned char *NTChallengeResponse_buf = NULL;
         unsigned char ResponseKeyNT[16];
         struct smb2_utf16 *utf16_domain = NULL;
@@ -752,12 +1028,19 @@ encode_ntlm_auth(struct smb2_context *smb2, time_t ti,
         uint32_t server_neg_flags;
         unsigned char key_exch[SMB2_KEY_SIZE];
         uint8_t anonymous = 0;
+#ifdef __LIBERNT__
         static const uint8_t zero_mic[16] = {0};
         size_t mic_offset = 0;
 
         tv.tv_sec = ti;
         tv.tv_usec = 0;
         t = auth_data->have_timestamp ? auth_data->timestamp : (uint64_t)smb2_timeval_to_win(&tv);
+#else
+
+        tv.tv_sec = ti;
+        tv.tv_usec = 0;
+        t = smb2_timeval_to_win(&tv);
+#endif
 
         /*
          * If we discovered the domain (and a new associated password in NTLM_USER_FILE)
@@ -834,7 +1117,9 @@ encode_ntlm_auth(struct smb2_context *smb2, time_t ti,
          */
         smb2_hmac_md5(NTProofStr, 16, ResponseKeyNT, 16, key_exch);
         memcpy(auth_data->exported_session_key, key_exch, 16);
+#ifdef __LIBERNT__
         smb2_wipe(key_exch, sizeof(key_exch));
+#endif
 
  encode:
         /*
@@ -934,6 +1219,7 @@ encode_ntlm_auth(struct smb2_context *smb2, time_t ti,
         encoder(&u32, 4, auth_data);
         encoder(&u32, 4, auth_data);
 
+#ifdef __LIBERNT__
         if (!anonymous && auth_data->have_timestamp && auth_data->negotiate != NULL) {
                 mic_offset = auth_data->len;
                 encoder(zero_mic, sizeof(zero_mic), auth_data);
@@ -985,6 +1271,41 @@ encode_ntlm_auth(struct smb2_context *smb2, time_t ti,
         ret = 0;
 finished:
         smb2_wipe(ResponseKeyNT, sizeof(ResponseKeyNT));
+#else
+        /* MIC - 16 byte message integrity code (after windows 2003) */
+
+        if (!anonymous) {
+                /* append domain */
+                u32 = htole32((uint32_t)auth_data->len);
+                memcpy(&auth_data->buf[32], &u32, 4);
+                if (utf16_domain) {
+                        encoder(utf16_domain->val, utf16_domain->len * 2,
+                                auth_data);
+                }
+
+                /* append user */
+                u32 = htole32((uint32_t)auth_data->len);
+                memcpy(&auth_data->buf[40], &u32, 4);
+                encoder(utf16_user->val, utf16_user->len * 2, auth_data);
+
+                /* append workstation */
+                u32 = htole32((uint32_t)auth_data->len);
+                memcpy(&auth_data->buf[48], &u32, 4);
+                if (utf16_workstation) {
+                        encoder(utf16_workstation->val,
+                                utf16_workstation->len * 2, auth_data);
+                }
+
+                /* append NTChallengeResponse */
+                u32 = htole32((uint32_t)auth_data->len);
+                memcpy(&auth_data->buf[24], &u32, 4);
+                encoder(NTChallengeResponse_buf, NTChallengeResponse_len,
+                        auth_data);
+        }
+
+        ret = 0;
+finished:
+#endif
         free(utf16_domain);
         free(utf16_user);
         free(utf16_workstation);
@@ -1043,11 +1364,16 @@ encode_ntlm_challenge(struct smb2_context *smb2, struct auth_data *auth_data)
          * can be precomputed offline. We used to send 01 02 03 04 05 06 07
          * 08 every single time.
          */
+#ifdef __LIBERNT__
         if (smb2_random_bytes(auth_data->server_challenge,
                               sizeof(auth_data->server_challenge)) < 0) {
                 /* without an unpredictable challenge the message must not go out */
                 goto finished;
         }
+#else
+        smb2_random_bytes(auth_data->server_challenge,
+                          sizeof(auth_data->server_challenge));
+#endif
         encoder(auth_data->server_challenge, 8, auth_data);
 
         /* reserved */
@@ -1183,6 +1509,7 @@ ntlmssp_generate_blob(struct smb2_server *server, struct smb2_context *smb2, tim
         auth_data->buf = NULL;
         auth_data->len = 0;
         auth_data->allocated = 0;
+#ifdef __LIBERNT__
         auth_data->failed = 0;
 
         if (input_buf == NULL) {
@@ -1199,6 +1526,14 @@ ntlmssp_generate_blob(struct smb2_server *server, struct smb2_context *smb2, tim
                 }
                 memcpy(auth_data->negotiate, auth_data->buf, auth_data->len);
                 auth_data->negotiate_len = auth_data->len;
+#else
+
+        if (input_buf == NULL) {
+                if (smb2_is_server(smb2)) {
+                        return -1;
+                }
+                encode_ntlm_negotiate_message(smb2, auth_data);
+#endif
 
                 if (auth_data->spnego_wrap) {
                         spnego_len = smb2_spnego_wrap_gssapi(smb2, auth_data->buf,
@@ -1356,10 +1691,12 @@ ntlmssp_generate_blob(struct smb2_server *server, struct smb2_context *smb2, tim
                 }
         }
 
+#ifdef __LIBERNT__
         if (auth_data->len > 0xffff) {
                 smb2_set_error(smb2, "NTLMSSP message of %zu bytes is too long", auth_data->len);
                 return -1;
         }
+#endif
         *output_buf = auth_data->buf;
         *output_len = (uint16_t)auth_data->len;
 

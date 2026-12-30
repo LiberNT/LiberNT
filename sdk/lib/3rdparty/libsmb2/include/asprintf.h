@@ -13,7 +13,7 @@
 #define inline __inline
 #endif
 
-#if 1 /* LiberNT: its CRT has neither vasprintf nor _vscprintf, so _vscprintf_so must always exist */
+#if defined(__LIBERNT__) || (!defined(_XBOX) && !defined(__MINGW32__)) /* LiberNT: its CRT has neither vasprintf nor _vscprintf, so _vscprintf_so must always exist */
 #ifndef _vscprintf
 /* For some reason, MSVC fails to honour this #ifndef. */
 /* Hence function renamed to _vscprintf_so(). */

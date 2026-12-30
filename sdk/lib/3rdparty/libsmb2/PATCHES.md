@@ -33,8 +33,15 @@ header.
 
 ## Changes to imported files
 
+Every change stands under `#ifdef __LIBERNT__` with the original in the `#else`, and neighbouring
+changes share one block. Without the name each imported `.c` and `.h` file is the one of the
+revision above. In `include/asprintf.h`, `lib/compat.h` and `lib/init.c` (1., 2. and 6. below) the
+name is part of a changed `#if` line instead. `lib/libsmb2.syms` is a list and cannot carry it: it
+has the two names `smb2_set_previous_session_id` and `smb2_set_traffic_callback` more.
+`lib/aesni.h` is not in that revision.
+
 1. `include/asprintf.h`, line 16: the guard `#if !defined(_XBOX) && !defined(__MINGW32__)`
-   around `_vscprintf_so` is replaced by `#if 1`. Reason: the fallback `vasprintf`
+   around `_vscprintf_so` also lets `__LIBERNT__` in. Reason: the fallback `vasprintf`
    below it calls `_vscprintf_so` on every non-Xbox build, and the LiberNT CRT has
    neither `vasprintf` nor `_vscprintf`, so with the guard the name is undeclared.
 2. `lib/init.c`, `smb2_random_bytes()`: a Windows branch (`_WIN32` without `_XBOX`)

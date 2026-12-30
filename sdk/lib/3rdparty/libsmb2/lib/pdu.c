@@ -314,12 +314,14 @@ smb2_disconnect_tree_id(struct smb2_context *smb2, uint32_t tree_id)
         smb2_set_error(smb2, "No tree-id %08X to remove", tree_id);
         return -1;
 }
+#ifdef __LIBERNT__
 void
 smb2_pdu_set_dfs(struct smb2_pdu *pdu)
 {
         pdu->header.flags |= SMB2_FLAGS_DFS_OPERATIONS;
 }
 
+#endif
 int
 smb2_pdu_is_compound(struct smb2_context *smb2)
 {
@@ -765,8 +767,12 @@ smb2_queue_pdu(struct smb2_context *smb2, struct smb2_pdu *pdu)
                 }
 
                 if (!p->never_sign && (smb2->sign || p->must_sign ||
+#ifdef __LIBERNT__
                     (p->header.command == SMB2_TREE_CONNECT && smb2->dialect == SMB2_VERSION_0311 && !smb2->seal &&
                      !smb2->guest && !smb2->nobody))) {
+#else
+                    (p->header.command == SMB2_TREE_CONNECT && smb2->dialect == SMB2_VERSION_0311 && !smb2->seal))) {
+#endif
                         if (smb2_pdu_add_signature(smb2, p) < 0) {
                                 smb2_set_error(smb2, "Failure to add "
                                                "signature. %s",

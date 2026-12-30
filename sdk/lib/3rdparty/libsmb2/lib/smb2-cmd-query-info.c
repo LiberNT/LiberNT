@@ -53,7 +53,9 @@
 
 #include "smb2.h"
 #include "libsmb2.h"
+#ifdef __LIBERNT__
 #include "libsmb2-raw.h"
+#endif
 #include "libsmb2-private.h"
 
 int
@@ -126,6 +128,7 @@ smb2_cmd_query_info_async(struct smb2_context *smb2,
         return pdu;
 }
 
+#ifdef __LIBERNT__
 struct smb2_pdu *
 smb2_cmd_query_info_raw_async(struct smb2_context *smb2,
                               struct smb2_query_info_request *req,
@@ -140,6 +143,7 @@ smb2_cmd_query_info_raw_async(struct smb2_context *smb2,
         return pdu;
 }
 
+#endif
 static int
 smb2_encode_query_info_reply(struct smb2_context *smb2,
                                 struct smb2_query_info_request *req,
@@ -456,6 +460,7 @@ smb2_process_query_info_fixed(struct smb2_context *smb2,
         return IOV_OFFSET_QUERY + rep->output_buffer_length;
 }
 
+#ifdef __LIBERNT__
 /* until the callback has it */
 static void
 free_query_info_reply(struct smb2_context *smb2, void *payload)
@@ -463,6 +468,7 @@ free_query_info_reply(struct smb2_context *smb2, void *payload)
         smb2_free_data(smb2, ((struct smb2_query_info_reply *)payload)->output_buffer);
 }
 
+#endif
 int smb2_process_query_info_variable(struct smb2_context *smb2,
                                  struct smb2_pdu *pdu)
 {
@@ -472,11 +478,13 @@ int smb2_process_query_info_variable(struct smb2_context *smb2,
                                  iov->len - IOV_OFFSET_QUERY,
                                  NULL};
         void *ptr = NULL;
+#ifdef __LIBERNT__
 
         if (pdu->raw_reply) {
                 rep->output_buffer = vec.buf;
                 return 0;
         }
+#endif
 
         switch (pdu->info_type) {
         case SMB2_0_INFO_FILE:
@@ -495,7 +503,11 @@ int smb2_process_query_info_variable(struct smb2_context *smb2,
                                 smb2_set_error(smb2, "could not decode file "
                                                "all info. %s",
                                                smb2_get_error(smb2));
+#ifdef __LIBERNT__
                                 goto fail;
+#else
+                                return -1;
+#endif
                         }
                         break;
                 case SMB2_FILE_ALTERNATE_NAME_INFORMATION:
@@ -511,7 +523,11 @@ int smb2_process_query_info_variable(struct smb2_context *smb2,
                                 smb2_set_error(smb2, "could not decode file "
                                                "attribute tag info. %s",
                                                smb2_get_error(smb2));
+#ifdef __LIBERNT__
                                 goto fail;
+#else
+                                return -1;
+#endif
                         }
                         break;
                 case SMB2_FILE_BASIC_INFORMATION:
@@ -524,7 +540,11 @@ int smb2_process_query_info_variable(struct smb2_context *smb2,
                                 smb2_set_error(smb2, "could not decode file "
                                                "basic info. %s",
                                                smb2_get_error(smb2));
+#ifdef __LIBERNT__
                                 goto fail;
+#else
+                                return -1;
+#endif
                         }
                         break;
                 case SMB2_FILE_COMPRESSION_INFORMATION:
@@ -547,7 +567,11 @@ int smb2_process_query_info_variable(struct smb2_context *smb2,
                                 smb2_set_error(smb2, "could not decode file "
                                                "network open info. %s",
                                                smb2_get_error(smb2));
+#ifdef __LIBERNT__
                                 goto fail;
+#else
+                                return -1;
+#endif
                         }
                         break;
                 case SMB2_FILE_NORMALIZED_NAME_INFORMATION:
@@ -560,7 +584,11 @@ int smb2_process_query_info_variable(struct smb2_context *smb2,
                                 smb2_set_error(smb2, "could not decode file "
                                                "normalized name info. %s",
                                                smb2_get_error(smb2));
+#ifdef __LIBERNT__
                                 goto fail;
+#else
+                                return -1;
+#endif
                         }
                         break;
                 case SMB2_FILE_PIPE_INFORMATION:
@@ -580,7 +608,11 @@ int smb2_process_query_info_variable(struct smb2_context *smb2,
                                 smb2_set_error(smb2, "could not decode file "
                                                "positiion info. %s",
                                                smb2_get_error(smb2));
+#ifdef __LIBERNT__
                                 goto fail;
+#else
+                                return -1;
+#endif
                         }
                         break;
                 case SMB2_FILE_STANDARD_INFORMATION:
@@ -594,7 +626,11 @@ int smb2_process_query_info_variable(struct smb2_context *smb2,
                                 smb2_set_error(smb2, "could not decode file "
                                                "standard info. %s",
                                                smb2_get_error(smb2));
+#ifdef __LIBERNT__
                                 goto fail;
+#else
+                                return -1;
+#endif
                         }
                         break;
                 case SMB2_FILE_STREAM_INFORMATION:
@@ -608,7 +644,11 @@ int smb2_process_query_info_variable(struct smb2_context *smb2,
                                 smb2_set_error(smb2, "could not decode file "
                                                "stream info. %s",
                                                smb2_get_error(smb2));
+#ifdef __LIBERNT__
                                 goto fail;
+#else
+                                return -1;
+#endif
                         }
                         break;
                 case SMB2_FILE_INFO_CLASS_RESERVED:
@@ -630,7 +670,11 @@ int smb2_process_query_info_variable(struct smb2_context *smb2,
                                 smb2_set_error(smb2, "could not decode file "
                                                "fs attribute info. %s",
                                                smb2_get_error(smb2));
+#ifdef __LIBERNT__
                                 goto fail;
+#else
+                                return -1;
+#endif
                         }
                         break;
                 case SMB2_FILE_FS_CONTROL_INFORMATION:
@@ -644,7 +688,11 @@ int smb2_process_query_info_variable(struct smb2_context *smb2,
                                 smb2_set_error(smb2, "could not decode file "
                                                "fs control info. %s",
                                                smb2_get_error(smb2));
+#ifdef __LIBERNT__
                                 goto fail;
+#else
+                                return -1;
+#endif
                         }
                         break;
                 case SMB2_FILE_FS_DEVICE_INFORMATION:
@@ -658,7 +706,11 @@ int smb2_process_query_info_variable(struct smb2_context *smb2,
                                 smb2_set_error(smb2, "could not decode file "
                                                "fs device info. %s",
                                                smb2_get_error(smb2));
+#ifdef __LIBERNT__
                                 goto fail;
+#else
+                                return -1;
+#endif
                         }
                         break;
                 case SMB2_FILE_FS_FULL_SIZE_INFORMATION:
@@ -672,7 +724,11 @@ int smb2_process_query_info_variable(struct smb2_context *smb2,
                                 smb2_set_error(smb2, "could not decode file "
                                                "fs full size info. %s",
                                                smb2_get_error(smb2));
+#ifdef __LIBERNT__
                                 goto fail;
+#else
+                                return -1;
+#endif
                         }
                         break;
                 case SMB2_FILE_FS_OBJECT_ID_INFORMATION:
@@ -686,7 +742,11 @@ int smb2_process_query_info_variable(struct smb2_context *smb2,
                                 smb2_set_error(smb2, "could not decode file "
                                                "object id info. %s",
                                                smb2_get_error(smb2));
+#ifdef __LIBERNT__
                                 goto fail;
+#else
+                                return -1;
+#endif
                         }
                         break;
                 case SMB2_FILE_FS_SECTOR_SIZE_INFORMATION:
@@ -700,7 +760,11 @@ int smb2_process_query_info_variable(struct smb2_context *smb2,
                                 smb2_set_error(smb2, "could not decode file "
                                                "fs sector size info. %s",
                                                smb2_get_error(smb2));
+#ifdef __LIBERNT__
                                 goto fail;
+#else
+                                return -1;
+#endif
                         }
                         break;
                 case SMB2_FILE_FS_SIZE_INFORMATION:
@@ -714,7 +778,11 @@ int smb2_process_query_info_variable(struct smb2_context *smb2,
                                 smb2_set_error(smb2, "could not decode file "
                                                "fs size info. %s",
                                                smb2_get_error(smb2));
+#ifdef __LIBERNT__
                                 goto fail;
+#else
+                                return -1;
+#endif
                         }
                         break;
                 case SMB2_FILE_FS_VOLUME_INFORMATION:
@@ -728,7 +796,11 @@ int smb2_process_query_info_variable(struct smb2_context *smb2,
                                 smb2_set_error(smb2, "could not decode file "
                                                "fs volume info. %s",
                                                smb2_get_error(smb2));
+#ifdef __LIBERNT__
                                 goto fail;
+#else
+                                return -1;
+#endif
                         }
                         break;
                 default:
@@ -750,6 +822,7 @@ int smb2_process_query_info_variable(struct smb2_context *smb2,
                         smb2_set_error(smb2, "could not decode security "
                                        "descriptor. %s",
                                        smb2_get_error(smb2));
+#ifdef __LIBERNT__
                         goto fail;
                 }
                 break;
@@ -759,6 +832,17 @@ int smb2_process_query_info_variable(struct smb2_context *smb2,
                 smb2_set_error(smb2, "Bad info_type %d",
                                pdu->info_type);
                 goto fail;
+#else
+                        return -1;
+                }
+                break;
+        case SMB2_0_INFO_QUOTA:
+                break;
+        default:
+                smb2_set_error(smb2, "Bad info_type %d",
+                               pdu->info_type);
+                return -1;
+#endif
         }
 
         if (!ptr) {
@@ -774,6 +858,7 @@ int smb2_process_query_info_variable(struct smb2_context *smb2,
                                        "info_class %d/%d yet",
                                        pdu->info_type,
                                        pdu->file_info_class);
+#ifdef __LIBERNT__
                         goto fail;
                 }
         }
@@ -785,6 +870,14 @@ int smb2_process_query_info_variable(struct smb2_context *smb2,
  fail:
         smb2_free_data(smb2, ptr);
         return -1;
+#else
+                        return -1;
+                }
+        }
+
+        rep->output_buffer = ptr;
+        return 0;
+#endif
 }
 
 #define IOVREQ_OFFSET_QUERY (req->input_buffer_offset - SMB2_HEADER_SIZE - \

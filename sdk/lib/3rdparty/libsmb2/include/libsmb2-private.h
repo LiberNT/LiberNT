@@ -131,7 +131,11 @@ enum smb2_recv_state {
 
 /* current tree id stack, note: index 0 in the stack is not used
 */
+#ifdef __LIBERNT__
 #define SMB2_MAX_TREE_NESTING 256
+#else
+#define SMB2_MAX_TREE_NESTING 32
+#endif
 #define smb2_tree_id(smb2) (((smb2)->tree_id_cur >= 0)?smb2->tree_id[(smb2)->tree_id_cur]:0xdeadbeef)
 
 #define MAX_CREDITS 1024
@@ -202,10 +206,12 @@ struct smb2_context {
          */
         uint16_t offered_dialects[SMB2_NEGOTIATE_MAX_DIALECTS];
         uint16_t offered_dialect_count;
+#ifdef __LIBERNT__
         /* the rest of what smb2_validate_negotiate() compares */
         uint16_t offered_security_mode;
         uint32_t offered_capabilities;
         uint16_t server_security_mode;
+#endif
 
         const char *server;
         const char *share;
@@ -224,6 +230,7 @@ struct smb2_context {
         smb2_error_cb error_cb;
         smb2_command_cb connect_cb;
         void *connect_data;
+#ifdef __LIBERNT__
         /* connect_data is a struct connect_data this library allocated, which
          * smb2_destroy_context() frees (a server's context, or the one
          * smb2_connect_share_async() made); the callback data a caller of the
@@ -235,6 +242,13 @@ struct smb2_context {
 
         char client_guid[16];
         uint64_t previous_session_id;
+#else
+        struct sync_cb_data connect_cb_data;
+
+        int credits;
+
+        char client_guid[16];
+#endif
         char server_guid[16];
 
         uint32_t tree_id[SMB2_MAX_TREE_NESTING];
@@ -251,12 +265,14 @@ struct smb2_context {
         uint8_t sign:1;
         /* SMB3 encryption keys derived; sealed clients refuse plaintext from here on */
         uint8_t enc_keys_ready:1;
+#ifdef __LIBERNT__
         /* the server logged the user on as its guest */
         uint8_t guest:1;
         /* the server logged nobody in particular on */
         uint8_t nobody:1;
         /* the keys come from a password that both sides know */
         uint8_t keyed:1;
+#endif
         /* server: the client's NEGOTIATE had an encryption context */
         uint8_t enc_cap_offered:1;
         uint8_t signing_key[SMB2_KEY_SIZE];
@@ -344,8 +360,10 @@ struct smb2_context {
         /* for oplock/lease breaks, inform the app */
         smb2_oplock_or_lease_break_cb oplock_or_lease_break_cb;
 
+#ifdef __LIBERNT__
         smb2_traffic_cb traffic_cb;
 
+#endif
         /* oplock state, needed to discriminate between notification or response */
         int oplock_break_count;
 
@@ -450,8 +468,10 @@ struct smb2_pdu {
         /* Data we need to retain between request/reply for QUERY INFO */
         uint8_t info_type;
         uint8_t file_info_class;
+#ifdef __LIBERNT__
         /* the caller of QUERY INFO wants the server's bytes */
         int raw_reply;
+#endif
 
         /* Data we need to retain between request/reply for IOCTL, since
          * some ctl codes report errors using the IOCTL reply format
@@ -874,6 +894,7 @@ int smb2_write_to_socket(struct smb2_context *smb2);
 void free_smb2fh(struct smb2_context *smb2, struct smb2fh *fh);
 void free_smb2dir(struct smb2_context *smb2, struct smb2dir *dir);
         
+#ifdef __LIBERNT__
 void smb2_forget_keys(struct smb2_context *smb2);
 
 static inline void
@@ -897,6 +918,7 @@ smb2_free_secret(char *secret)
 
 uint16_t smb2_utf16_upcase(uint16_t c);
 
+#endif
 #ifdef __cplusplus
 }
 #endif

@@ -49,10 +49,12 @@
 
 #include "compat.h"
 
+#ifdef __LIBERNT__
 #ifndef _WIN32
 #include <wctype.h>
 #endif
 
+#endif
 #include "portable-endian.h"
 
 #include <smb2.h>
@@ -313,6 +315,7 @@ smb2_utf16_to_utf8(const uint16_t *utf16, size_t utf16_len)
         return str;
 }
 
+#ifdef __LIBERNT__
 uint16_t
 smb2_utf16_upcase(uint16_t c)
 {
@@ -324,3 +327,5 @@ smb2_utf16_upcase(uint16_t c)
         return (uint16_t)towupper(c);
 #endif
 }
+
+#endif

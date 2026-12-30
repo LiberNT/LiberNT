@@ -105,6 +105,7 @@ smb2_cmd_cancel_async(struct smb2_context *smb2,
                 return NULL;
         }
 
+#ifdef __LIBERNT__
         /*
          * The MessageId is the one of the original request (MS-SMB2 2.2.30 and
          * 3.2.4.24).
@@ -118,6 +119,23 @@ smb2_cmd_cancel_async(struct smb2_context *smb2,
                  */
                 pdu->header.flags |= SMB2_FLAGS_ASYNC_COMMAND;
                 pdu->header.async.async_id = req_pdu->header.async.async_id;
+#else
+        if (req_pdu->header.flags & SMB2_FLAGS_ASYNC_COMMAND) {
+                /*
+                 * The request being cancelled has already been marked
+                 * asynchronous by an interim response, so it has to be
+                 * identified by its AsyncId (MS-SMB2 2.2.30).
+                 */
+                pdu->header.flags |= SMB2_FLAGS_ASYNC_COMMAND;
+                pdu->header.async.async_id = req_pdu->header.async.async_id;
+                pdu->header.message_id = 0xffffffffffffffffULL;
+        } else {
+                /*
+                 * Otherwise it is identified by the MessageId that was
+                 * used for the original request.
+                 */
+                pdu->header.message_id = req_pdu->header.message_id;
+#endif
         }
 
         if (smb2_pad_to_64bit(smb2, &pdu->out) != 0) {

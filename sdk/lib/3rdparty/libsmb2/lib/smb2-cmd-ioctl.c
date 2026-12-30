@@ -89,6 +89,7 @@ smb2_ioctl_errors_may_use_reply_format(uint32_t ctl_code)
  */
 static uint32_t
 smb2_ioctl_max_output_response(struct smb2_context *smb2,
+#ifdef __LIBERNT__
                                struct smb2_pdu *pdu,
                                struct smb2_ioctl_request *req)
 {
@@ -102,6 +103,11 @@ smb2_ioctl_max_output_response(struct smb2_context *smb2,
                 }
                 return max;
         }
+#else
+                               struct smb2_ioctl_request *req)
+{
+        uint32_t max = 65535;
+#endif
 
         switch (req->ctl_code) {
         case SMB2_FSCTL_SET_REPARSE_POINT:
@@ -147,7 +153,11 @@ smb2_encode_ioctl_request(struct smb2_context *smb2,
                         (SMB2_IOCTL_REQUEST_SIZE & 0xfffffffe));
         smb2_set_uint32(iov, 28, req->input_count);
         smb2_set_uint32(iov, 32, 0); /* Max input response */
+#ifdef __LIBERNT__
         smb2_set_uint32(iov, 44, smb2_ioctl_max_output_response(smb2, pdu, req));
+#else
+        smb2_set_uint32(iov, 44, smb2_ioctl_max_output_response(smb2, req));
+#endif
         smb2_set_uint32(iov, 48, req->flags);
 
         if (req->input_count) {
@@ -161,6 +171,7 @@ smb2_encode_ioctl_request(struct smb2_context *smb2,
         return 0;
 }
 
+#ifdef __LIBERNT__
 static struct smb2_pdu *
 smb2_ioctl_pdu(struct smb2_context *smb2,
                struct smb2_ioctl_request *req, int raw_reply,
@@ -194,8 +205,35 @@ smb2_cmd_ioctl_async(struct smb2_context *smb2,
                      smb2_command_cb cb, void *cb_data)
 {
         return smb2_ioctl_pdu(smb2, req, 0, cb, cb_data);
+#else
+struct smb2_pdu *
+smb2_cmd_ioctl_async(struct smb2_context *smb2,
+                     struct smb2_ioctl_request *req,
+                     smb2_command_cb cb, void *cb_data)
+{
+        struct smb2_pdu *pdu;
+
+        pdu = smb2_allocate_pdu(smb2, SMB2_IOCTL, cb, cb_data);
+        if (pdu == NULL) {
+                return NULL;
+        }
+        pdu->ctl_code = req->ctl_code;
+
+        if (smb2_encode_ioctl_request(smb2, pdu, req)) {
+                smb2_free_pdu(smb2, pdu);
+                return NULL;
+        }
+
+        if (smb2_pad_to_64bit(smb2, &pdu->out) != 0) {
+                smb2_free_pdu(smb2, pdu);
+                return NULL;
+        }
+
+        return pdu;
+#endif
 }
 
+#ifdef __LIBERNT__
 struct smb2_pdu *
 smb2_cmd_ioctl_raw_async(struct smb2_context *smb2,
                          struct smb2_ioctl_request *req,
@@ -204,6 +242,7 @@ smb2_cmd_ioctl_raw_async(struct smb2_context *smb2,
         return smb2_ioctl_pdu(smb2, req, 1, cb, cb_data);
 }
 
+#endif
 static int
 smb2_encode_ioctl_reply(struct smb2_context *smb2,
                           struct smb2_pdu *pdu,
@@ -420,6 +459,7 @@ smb2_process_ioctl_fixed(struct smb2_context *smb2,
         return IOV_OFFSET_IOCTL + PAD_TO_64BIT(rep->input_count) + rep->output_count;
 }
 
+#ifdef __LIBERNT__
 /* until the callback has it */
 static void
 free_ioctl_reply(struct smb2_context *smb2, void *payload)
@@ -427,6 +467,7 @@ free_ioctl_reply(struct smb2_context *smb2, void *payload)
         smb2_free_data(smb2, ((struct smb2_ioctl_reply *)payload)->output);
 }
 
+#endif
 int
 smb2_process_ioctl_variable(struct smb2_context *smb2,
                             struct smb2_pdu *pdu)
@@ -444,11 +485,13 @@ smb2_process_ioctl_variable(struct smb2_context *smb2,
         vec.buf = &iov->buf[IOV_OFFSET_IOCTL];
         vec.len = iov->len - IOV_OFFSET_IOCTL;
 
+#ifdef __LIBERNT__
         if (pdu->raw_reply) {
                 rep->output = vec.buf;
                 return 0;
         }
 
+#endif
         switch (rep->ctl_code) {
         case SMB2_FSCTL_GET_REPARSE_POINT:
                 ptr = smb2_alloc_init(smb2,
@@ -460,7 +503,9 @@ smb2_process_ioctl_variable(struct smb2_context *smb2,
                         smb2_set_error(smb2, "could not decode reparse "
                                        "data buffer. %s",
                                        smb2_get_error(smb2));
+#ifdef __LIBERNT__
                         smb2_free_data(smb2, ptr);
+#endif
                         return -1;
                 }
                 break;
@@ -511,7 +556,9 @@ smb2_process_ioctl_variable(struct smb2_context *smb2,
         }
 
         rep->output = ptr;
+#ifdef __LIBERNT__
         pdu->free_payload = free_ioctl_reply;
+#endif
 
         return 0;
 }
