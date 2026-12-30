@@ -423,10 +423,13 @@ PspCreateThread(
      */
     if ((CreateFlags & THREAD_CREATE_FLAGS_CREATE_SUSPENDED) != 0)
     {
+        /* A creator stopped halfway would leave a thread that was told to end suspended */
+        KeEnterCriticalRegion();
         KeSuspendThread(&Thread->Tcb);
 
         /* The process may have been ended since the thread went on its list, and that end released the thread only once */
         if (PspThreadTerminationCommitted(Thread)) KeForceResumeThread(&Thread->Tcb);
+        KeLeaveCriticalRegion();
     }
 
     /*
@@ -450,6 +453,7 @@ PspCreateThread(
          * dropped: it is started only to run its own termination.
          */
         PspSetCrossThreadFlag(Thread, CT_TERMINATED_BIT);
+        KeForceResumeThread(&Thread->Tcb);
         KeStartThread(&Thread->Tcb);
         KeReadyThread(&Thread->Tcb);
         ObDereferenceObject(Process);

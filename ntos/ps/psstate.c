@@ -70,12 +70,19 @@ PsSuspendThread(
 
     PAGED_CODE();
 
+    /* A caller stopped halfway would keep an ending thread from its exit */
+    KeEnterCriticalRegion();
+
     if (!Self && !ExAcquireRundownProtection(&Thread->RundownProtect))
+    {
+        KeLeaveCriticalRegion();
         return STATUS_THREAD_IS_TERMINATING;
+    }
 
     if (PspThreadTerminationCommitted(Thread))
     {
         if (!Self) ExReleaseRundownProtection(&Thread->RundownProtect);
+        KeLeaveCriticalRegion();
         return STATUS_THREAD_IS_TERMINATING;
     }
 
@@ -97,6 +104,7 @@ PsSuspendThread(
     }
 
     if (!Self) ExReleaseRundownProtection(&Thread->RundownProtect);
+    KeLeaveCriticalRegion();
 
     if (NT_SUCCESS(Status) && PreviousCount != NULL) *PreviousCount = Count;
     return Status;
