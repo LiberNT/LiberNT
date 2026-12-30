@@ -220,6 +220,24 @@ int main(void)
     EndRead(STATUS_SUCCESS, 7);
     Gets(7, "cancelled late");
 
+    /* The bus sets the device up again before the system works, or just after, and its old read ends as if it were gone */
+    for (Round = 0; Round < 2; Round++)
+    {
+        Start(FALSE);
+        Read();
+        SendPower(PowerSystemSleeping3);
+        EndPower();
+        if (Round == 0)
+            EndRead(STATUS_DEVICE_NOT_CONNECTED, 0);
+        SendPower(PowerSystemWorking);
+        EndPower();
+        if (Round == 1)
+            EndRead(STATUS_DEVICE_NOT_CONNECTED, 0);
+        Waits("set up again");
+        EndRead(STATUS_SUCCESS, 6);
+        Gets(6, "set up again");
+    }
+
     /* A read the bus kept goes on */
     Start(FALSE);
     Read();

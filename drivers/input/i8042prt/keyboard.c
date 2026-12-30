@@ -209,7 +209,7 @@ i8042KbdSettingCompletion(
 }
 
 /* The keyboard loses its lights and its repeat rate with its power */
-VOID
+BOOLEAN
 i8042KbdRestoreSettings(
 	IN PI8042_KEYBOARD_EXTENSION DeviceExtension)
 {
@@ -222,6 +222,7 @@ i8042KbdRestoreSettings(
 	};
 	PDEVICE_OBJECT Fdo = DeviceExtension->Common.Fdo;
 	PIRP Irp = DeviceExtension->Common.SettingsIrp;
+	BOOLEAN IsSet = TRUE;
 	PIO_STACK_LOCATION Stack;
 	KEVENT Event;
 	ULONG i;
@@ -243,8 +244,12 @@ i8042KbdRestoreSettings(
 		IoCallDriver(Fdo, Irp);
 		KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
 		if (!NT_SUCCESS(Irp->IoStatus.Status))
+		{
 			WARN_(I8042PRT, "Keyboard request 0x%lx failed with status 0x%08lx\n", Requests[i].IoControlCode, Irp->IoStatus.Status);
+			IsSet = FALSE;
+		}
 	}
+	return IsSet;
 }
 
 static VOID

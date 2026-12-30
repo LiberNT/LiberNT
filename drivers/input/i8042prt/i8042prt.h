@@ -95,6 +95,7 @@ typedef struct _PORT_DEVICE_EXTENSION
 	KMUTEX PnpMutex;
 	volatile LONG ControllerSleeping; /* The system slept since the controller was last set up */
 	BOOLEAN ControllerFailed; /* The controller did not answer after the sleep; PnpMutex */
+	BOOLEAN MouseFailed; /* The controller answers, but the mouse could not be set up; PnpMutex */
 
 	OUTPUT_PACKET Packet;
 	ULONG PacketResends;
@@ -358,7 +359,7 @@ DRIVER_DISPATCH i8042KbdDeviceControl;
 
 DRIVER_DISPATCH i8042KbdInternalDeviceControl;
 
-VOID
+BOOLEAN
 i8042KbdRestoreSettings(
 	IN PI8042_KEYBOARD_EXTENSION DeviceExtension);
 

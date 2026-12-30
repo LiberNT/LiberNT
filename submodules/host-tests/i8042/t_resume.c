@@ -31,8 +31,8 @@ static VOID WritePort(PUCHAR Port, UCHAR Value);
 ULONG i8042HwFlags;
 
 /* The controller and the two devices behind it */
-static struct { UCHAR Mode, Command; int Silent; BOOLEAN Busy, Endless; struct { UCHAR Value; BOOLEAN Mouse; } Out[64]; int Count; } Chip;
-static struct { UCHAR Lights, Repeat, Command; } Keys;
+static struct { UCHAR Mode, Command; int Silent; ULONG Stuck, StuckAfterMode; int MouseSilent; BOOLEAN Busy, Endless; struct { UCHAR Value; BOOLEAN Mouse; } Out[64]; int Count; } Chip;
+static struct { UCHAR Lights, Repeat, Command; int Refuse; } Keys;
 static struct { UCHAR Id, Command, Rates[3]; BOOLEAN Streaming; int Resets; } Mice;
 
 static I8042_DRIVER_EXTENSION DriverData;
@@ -44,7 +44,7 @@ static DRIVER_OBJECT Driver, LowerDriver;
 static KEYBOARD_INPUT_DATA KeyBuffer[8], LastKey;
 static MOUSE_INPUT_DATA MouseBuffer[8], LastMove;
 static int KeyCount, MoveCount, Locked, Deleted, Tries;
-static ULONG StatusReads;
+static ULONG StatusReads, LockedReads;
 static BOOLEAN LateKey;
 
 static VOID Answer(UCHAR Value, BOOLEAN Mouse);
@@ -117,6 +117,12 @@ static UCHAR ReadPort(PUCHAR Address)
     if (Address == CONTROL)
     {
         HOST_CHECK_MSG(++StatusReads < 1000000, "the status is read without end");
+        LockedReads += Locked;
+        if (Chip.Stuck)
+        {
+            Chip.Stuck--;
+            return KBD_IBF;
+        }
         return Chip.Endless ? KBD_OBF : Chip.Busy ? KBD_IBF : Index < 0 ? 0 : KBD_OBF | (Chip.Out[Index].Mouse == 1 ? MOU_OBF : 0);
     }
     HOST_CHECK(Address == DATA);
@@ -131,6 +137,12 @@ static VOID ToKeyboard(UCHAR Value)
 {
     UCHAR Command = Keys.Command;
     Keys.Command = 0;
+    if (Keys.Refuse > 0)
+    {
+        Keys.Refuse--;
+        Answer(KBD_RESEND, FALSE);
+        return;
+    }
     if (Command == KBD_CMD_SET_LEDS)
         Keys.Lights = Value;
     else if (Command == KBD_CMD_SET_TYPEMATIC)
@@ -144,6 +156,11 @@ static VOID ToMouse(UCHAR Value)
 {
     UCHAR Command = Mice.Command;
     Mice.Command = 0;
+    if (Chip.MouseSilent > 0)
+    {
+        Chip.MouseSilent--;
+        return;
+    }
     Answer(MOUSE_ACK, TRUE);
     if (Command == 0xF3)
     {
@@ -200,7 +217,11 @@ static VOID WritePort(PUCHAR Address, UCHAR Value)
     HOST_CHECK(Address == DATA);
     Chip.Command = 0;
     if (Command == KBD_WRITE_MODE)
+    {
         Chip.Mode = Value;
+        Chip.Stuck = Chip.StuckAfterMode;
+        Chip.StuckAfterMode = 0;
+    }
     else if (Command == CTRL_WRITE_MOUSE)
         ToMouse(Value);
     else
@@ -706,6 +727,77 @@ int main(void)
     PressEnter("on a machine without the second reset");
     HOST_CHECK(Mice.Streaming && Mice.Resets == Resets);
     i8042HwFlags = 0;
+
+    /* The mouse does not answer at first, or the controller is busy when the mouse is due; the keyboard works meanwhile */
+    for (i = 0; i < 8; i++)
+    {
+        PDEVICE_OBJECT First = i & 1 ? &MouseDevice : &KeyboardDevice, Second = i & 1 ? &KeyboardDevice : &MouseDevice;
+        const char *What = i & 2 ? "a mouse that answers late" : "a controller that is busy when the mouse is due";
+
+        Start(TRUE);
+        i8042HwFlags = i & 6 ? FL_INITHACK : 0;
+        SetSystemPower(&MouseDevice, PowerSystemSleeping3);
+        SetSystemPower(&KeyboardDevice, PowerSystemSleeping3);
+        LosePower(Modes[0]);
+        if (i & 2)
+            Chip.MouseSilent = 2;
+        else
+            Chip.StuckAfterMode = Port.Settings.PollingIterations * (i8042HwFlags ? 2 : 1) + 2;
+        SetSystemPower(First, PowerSystemWorking);
+        SetSystemPower(Second, PowerSystemWorking);
+        PressEnter(What);
+        HOST_CHECK_MSG(Keys.Lights == KBD_LED_NUM, "%s: lights %x", What, Keys.Lights);
+        Retry(First, Second);
+        HOST_CHECK_MSG(Mice.Streaming, "%s: the mouse stays dead", What);
+        PressEnter(What);
+        i8042HwFlags = 0;
+    }
+
+    /* A mouse that never answers again is given up, and the keyboard is left alone */
+    Start(TRUE);
+    i8042HwFlags = FL_INITHACK;
+    SetSystemPower(&MouseDevice, PowerSystemSleeping3);
+    SetSystemPower(&KeyboardDevice, PowerSystemSleeping3);
+    LosePower(Modes[0]);
+    Chip.MouseSilent = 1000;
+    SetSystemPower(&KeyboardDevice, PowerSystemWorking);
+    SetSystemPower(&MouseDevice, PowerSystemWorking);
+    Tries = 0;
+    HOST_CHECK(Retry(&KeyboardDevice, &MouseDevice) == 10);
+    HOST_CHECK_MSG(Tries == 0, "the mode of the keyboard is set %d times for the mouse", Tries);
+    PressEnter("after the mouse was given up");
+    i8042HwFlags = 0;
+
+    /* The keyboard refuses its lights at first, or always */
+    for (i = 0; i < 2; i++)
+    {
+        Start(TRUE);
+        SetSystemPower(&MouseDevice, PowerSystemSleeping3);
+        SetSystemPower(&KeyboardDevice, PowerSystemSleeping3);
+        LosePower(Modes[0]);
+        Keys.Refuse = i ? 100000 : (int)Port.Settings.ResendIterations + 1;
+        SetSystemPower(&KeyboardDevice, PowerSystemWorking);
+        SetSystemPower(&MouseDevice, PowerSystemWorking);
+        HOST_CHECK(Keys.Lights == 0);
+        Retry(&KeyboardDevice, &MouseDevice);
+        if (i == 0)
+            HOST_CHECK_MSG(Keys.Lights == KBD_LED_NUM && Keys.Repeat == i8042KbdTypematicByte(&KeyboardFdo.KeyboardTypematic),
+                           "lights %x and repeat rate %x after a retry", Keys.Lights, Keys.Repeat);
+        PressEnter("after the lights were refused");
+        MoveMouse("after the lights were refused");
+    }
+
+    /* Nobody waits for a busy controller with the interrupts held */
+    Start(TRUE);
+    SetSystemPower(&MouseDevice, PowerSystemSleeping3);
+    SetSystemPower(&KeyboardDevice, PowerSystemSleeping3);
+    LosePower(Modes[0]);
+    Chip.Busy = TRUE;
+    LockedReads = 0;
+    SetSystemPower(&KeyboardDevice, PowerSystemWorking);
+    SetSystemPower(&MouseDevice, PowerSystemWorking);
+    Retry(&KeyboardDevice, &MouseDevice);
+    HOST_CHECK_MSG(LockedReads == 0, "a busy controller is read %u times with the interrupts held", LockedReads);
 
     /* Working again without a sleep leaves a running mouse alone */
     Start(TRUE);

@@ -653,9 +653,9 @@ HidClassFDO_ReadCompletion(
 
     KeAcquireSpinLock(&FDODeviceExtension->ReadLock, &OldLevel);
     ASSERT(FDODeviceExtension->ReadActive);
-    /* The bus cancels the read for a sleep, the readers wait on */
+    /* The bus ends the read for a sleep, or when it sets up the device again after it; the readers wait on */
     Final = !NT_SUCCESS(Status) && HidClassFDO_IsReadFailureFinal(Status) &&
-            !(Status == STATUS_CANCELLED && (FDODeviceExtension->ReadSuspended || FDODeviceExtension->ReadRestart));
+            !FDODeviceExtension->ReadSuspended && !FDODeviceExtension->ReadRestart;
     FDODeviceExtension->ReadRestart = FALSE;
     if (NT_SUCCESS(Status))
     {

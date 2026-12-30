@@ -610,20 +610,24 @@ i8042BlockResume(
 	}
 }
 
-/* Returns FALSE when the controller did not answer. ResumeSemaphore is held */
+/* Returns FALSE when the controller or the device did not answer. ResumeSemaphore is held */
 static BOOLEAN
 i8042ResumeDevice(
 	IN PFDO_DEVICE_EXTENSION DeviceExtension)
 {
 	PPORT_DEVICE_EXTENSION PortDeviceExtension = DeviceExtension->PortDeviceExtension;
 	PFDO_DEVICE_EXTENSION KeyboardExtension;
-	BOOLEAN IsFailed, IsSettings = FALSE;
+	BOOLEAN IsMouse = DeviceExtension->Type == Mouse;
+	BOOLEAN IsRestored = FALSE, IsFailed, IsSettings = FALSE;
 
 	KeWaitForSingleObject(&PortDeviceExtension->PnpMutex, Executive, KernelMode, FALSE, NULL);
-	if (PortDeviceExtension->ControllerSleeping || PortDeviceExtension->ControllerFailed)
+	if (PortDeviceExtension->ControllerSleeping || PortDeviceExtension->ControllerFailed || (IsMouse && PortDeviceExtension->MouseFailed))
+	{
 		i8042RestoreController(PortDeviceExtension);
-	IsFailed = PortDeviceExtension->ControllerFailed;
-	if (!IsFailed && (PortDeviceExtension->Flags & KEYBOARD_INITIALIZED))
+		IsRestored = TRUE;
+	}
+	IsFailed = PortDeviceExtension->ControllerFailed || (IsMouse && PortDeviceExtension->MouseFailed);
+	if (!PortDeviceExtension->ControllerFailed && (PortDeviceExtension->Flags & KEYBOARD_INITIALIZED))
 	{
 		KeyboardExtension = &PortDeviceExtension->KeyboardExtension->Common;
 		if (KeyboardExtension == DeviceExtension)
@@ -631,16 +635,23 @@ i8042ResumeDevice(
 			IsSettings = DeviceExtension->SettingsLost;
 			DeviceExtension->SettingsLost = FALSE;
 		}
-		else if (KeyboardExtension->SettingsLost)
+		else if (IsRestored && KeyboardExtension->SettingsLost)
 		{
 			/* The keyboard may have used up its own retries */
 			i8042StartResumeRetry(KeyboardExtension);
 		}
 	}
+	if (!IsMouse && IsRestored && !PortDeviceExtension->ControllerFailed && PortDeviceExtension->MouseFailed)
+		i8042StartResumeRetry(&PortDeviceExtension->MouseExtension->Common);
 	KeReleaseMutex(&PortDeviceExtension->PnpMutex, FALSE);
 
-	if (IsSettings)
-		i8042KbdRestoreSettings((PI8042_KEYBOARD_EXTENSION)DeviceExtension);
+	if (IsSettings && !i8042KbdRestoreSettings((PI8042_KEYBOARD_EXTENSION)DeviceExtension))
+	{
+		KeWaitForSingleObject(&PortDeviceExtension->PnpMutex, Executive, KernelMode, FALSE, NULL);
+		DeviceExtension->SettingsLost = TRUE;
+		KeReleaseMutex(&PortDeviceExtension->PnpMutex, FALSE);
+		IsFailed = TRUE;
+	}
 	return !IsFailed;
 }
 
@@ -668,7 +679,7 @@ i8042RetryWorkItem(
 		if (++DeviceExtension->Retries < RESUME_RETRIES)
 			i8042SetResumeTimer(DeviceExtension);
 		else
-			WARN_(I8042PRT, "The controller did not come back, the next sleep tries again\n");
+			WARN_(I8042PRT, "The device did not come back, the next sleep tries again\n");
 	}
 	KeReleaseSpinLock(&DeviceExtension->RetryLock, Irql);
 	KeReleaseSemaphore(&DeviceExtension->ResumeSemaphore, IO_NO_INCREMENT, 1, FALSE);

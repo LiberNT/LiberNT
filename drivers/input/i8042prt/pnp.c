@@ -520,6 +520,26 @@ StartProcedure(
     return Status;
 }
 
+/* A controller that stays busy is waited for here, where the other interrupts go on */
+static BOOLEAN
+i8042WaitForController(
+    IN PPORT_DEVICE_EXTENSION DeviceExtension)
+{
+    LARGE_INTEGER Delay = { .QuadPart = -10000 };
+    ULONGLONG Deadline;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    Deadline = KeQueryInterruptTime() + (ULONGLONG)DeviceExtension->Settings.PollingIterations * 50 * 10;
+    while (READ_PORT_UCHAR(DeviceExtension->ControlPort) & KBD_IBF)
+    {
+        if (KeQueryInterruptTime() >= Deadline)
+            return FALSE;
+        KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+    }
+    return TRUE;
+}
+
 /* The controller and its devices lose their setup while the system sleeps */
 VOID
 i8042RestoreController(
@@ -529,18 +549,27 @@ i8042RestoreController(
     PI8042_MOUSE_EXTENSION MouseExtension;
     UCHAR FlagsToDisable = 0;
     UCHAR FlagsToEnable = CCB_TRANSLATE | CCB_SYSTEM_FLAG;
-    BOOLEAN IsSet;
+    BOOLEAN IsSet, IsMouseSet = TRUE;
+    BOOLEAN IsControllerLost = DeviceExtension->ControllerSleeping || DeviceExtension->ControllerFailed;
 
-    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    if (DeviceExtension->HighestDIRQLInterrupt && !i8042WaitForController(DeviceExtension))
+    {
+        WARN_(I8042PRT, "The controller is busy after the sleep\n");
+        DeviceExtension->ControllerFailed = TRUE;
+        return;
+    }
 
     DeviceExtension->ControllerFailed = FALSE;
+    DeviceExtension->MouseFailed = FALSE;
     if (!i8042AcquireInterrupt(DeviceExtension, &Lock))
     {
         InterlockedExchange(&DeviceExtension->ControllerSleeping, FALSE);
         return;
     }
 
-    if (DeviceExtension->Flags & KEYBOARD_INITIALIZED)
+    if (IsControllerLost && (DeviceExtension->Flags & KEYBOARD_INITIALIZED))
     {
         ASSERT(DeviceExtension->KeyboardExtension != NULL);
         FlagsToDisable |= CCB_KBD_DISAB;
@@ -554,9 +583,10 @@ i8042RestoreController(
     }
 
     /* A byte of a device must not be taken for the mode */
-    IsSet = i8042Write(DeviceExtension, DeviceExtension->ControlPort, KBD_CLK_DISABLE) &&
-            i8042Write(DeviceExtension, DeviceExtension->ControlPort, MOUSE_DISAB);
-    if (IsSet)
+    IsSet = !IsControllerLost ||
+            (i8042Write(DeviceExtension, DeviceExtension->ControlPort, KBD_CLK_DISABLE) &&
+             i8042Write(DeviceExtension, DeviceExtension->ControlPort, MOUSE_DISAB));
+    if (IsSet && IsControllerLost)
     {
         i8042Flush(DeviceExtension);
         IsSet = i8042ChangeMode(DeviceExtension, FlagsToDisable, FlagsToEnable);
@@ -575,13 +605,18 @@ i8042RestoreController(
         if (i8042HwFlags & FL_INITHACK)
         {
             MouseExtension->MouseState = MouseIdle;
-            i8042MouInitialize(MouseExtension);
+            IsMouseSet = NT_SUCCESS(i8042MouInitialize(MouseExtension));
         }
         else
         {
             MouseExtension->MouseState = MouseResetting;
             MouseExtension->MouseResetState = ExpectingReset;
-            i8042IsrWritePort(DeviceExtension, MOU_CMD_RESET, CTRL_WRITE_MOUSE);
+            IsMouseSet = i8042IsrWritePort(DeviceExtension, MOU_CMD_RESET, CTRL_WRITE_MOUSE);
+        }
+        if (!IsMouseSet)
+        {
+            WARN_(I8042PRT, "The mouse is not set up after the sleep\n");
+            DeviceExtension->MouseFailed = TRUE;
         }
     }
 
