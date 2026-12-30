@@ -196,17 +196,23 @@ TestErrors(
 
     Result = MsiOpenDatabaseW(Package, (LPCWSTR)MSIDBOPEN_TRANSACT, &Database);
     ok(Result == ERROR_SUCCESS, "MsiOpenDatabaseW returned %u\n", Result);
-    Result = Open(Package, (LPCWSTR)MSIDBOPEN_READONLY);
-    ok(Result == ERROR_OPEN_FAILED, "read only next to a writer: %u\n", Result);
-    MsiCloseHandle(Database);
+    if (Result == ERROR_SUCCESS)
+    {
+        Result = Open(Package, (LPCWSTR)MSIDBOPEN_READONLY);
+        ok(Result == ERROR_OPEN_FAILED, "read only next to a writer: %u\n", Result);
+        MsiCloseHandle(Database);
+    }
 
     File = CreateFileW(Package, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
     ok(File != INVALID_HANDLE_VALUE, "CreateFileW failed: %lu\n", GetLastError());
-    Result = Open(Package, (LPCWSTR)MSIDBOPEN_READONLY);
-    ok(Result == ERROR_OPEN_FAILED, "locked file: %u\n", Result);
-    Result = MsiOpenPackageW(Package, &Product);
-    ok(Result == ERROR_INSTALL_PACKAGE_OPEN_FAILED, "locked package: %u\n", Result);
-    CloseHandle(File);
+    if (File != INVALID_HANDLE_VALUE)
+    {
+        Result = Open(Package, (LPCWSTR)MSIDBOPEN_READONLY);
+        ok(Result == ERROR_OPEN_FAILED, "locked file: %u\n", Result);
+        Result = MsiOpenPackageW(Package, &Product);
+        ok(Result == ERROR_INSTALL_PACKAGE_OPEN_FAILED, "locked package: %u\n", Result);
+        CloseHandle(File);
+    }
 }
 
 START_TEST(packageshare)
