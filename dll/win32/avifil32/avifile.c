@@ -796,7 +796,11 @@ static LONG WINAPI IAVIStream_fnFindSample(IAVIStream *iface, LONG pos, LONG fla
       } else {
 	LONG n;
 
+#ifdef __LIBERNT__
+	for (n = (LONG)This->sInfo.dwFormatChangeCount - 1; n >= 0; n--) {
+#else
 	for (n = (LONG)This->sInfo.dwFormatChangeCount; n >= 0; n--) {
+#endif
 	  if (This->idxFmtChanges[n].ckid <= pos) {
             pos = This->idxFmtChanges[n].ckid;
 	    goto RETURN_FOUND;
@@ -814,6 +818,11 @@ static LONG WINAPI IAVIStream_fnFindSample(IAVIStream *iface, LONG pos, LONG fla
  RETURN_FOUND:
   if (pos < (LONG)This->sInfo.dwStart)
     return -1;
+
+#ifdef __LIBERNT__
+  if (pos > This->lLastFrame)
+    return -1;
+#endif
 
   switch (flags & FIND_RET) {
   case FIND_LENGTH:
@@ -1088,7 +1097,12 @@ static HRESULT WINAPI IAVIStream_fnRead(IAVIStream *iface, LONG start, LONG samp
     if (samples > 1)
       samples = 1;
 
+#ifdef __LIBERNT__
+    if (start > This->lLastFrame)
+      return AVIERR_FILEREAD;
+#else
     assert(start <= This->lLastFrame);
+#endif
     size = This->idxFrames[start].dwChunkLength;
     if (buffer != NULL && buffersize >= size) {
       hr = AVIFILE_ReadBlock(This, start, buffer, size);
@@ -1361,7 +1375,11 @@ static HRESULT AVIFILE_AddFrame(IAVIStreamImpl *This, DWORD ckid, DWORD size, DW
     }
 
     This->sInfo.dwFlags |= AVISTREAMINFO_FORMATCHANGES;
+#ifdef __LIBERNT__
+    n = This->sInfo.dwFormatChangeCount++;
+#else
     n = ++This->sInfo.dwFormatChangeCount;
+#endif
     This->idxFmtChanges[n].ckid          = This->lLastFrame;
     This->idxFmtChanges[n].dwFlags       = 0;
     This->idxFmtChanges[n].dwChunkOffset = offset;
@@ -1563,6 +1581,30 @@ static void    AVIFILE_DestructAVIStream(IAVIStreamImpl *This)
   }
 }
 
+#ifdef __LIBERNT__
+static HRESULT AVIFILE_CheckFormat(const IAVIStreamImpl *stream)
+{
+  const BITMAPINFOHEADER *bitmap = stream->lpFormat;
+  DWORD colors;
+
+  if (!bitmap)
+    return AVIERR_BADFORMAT;
+  if (stream->sInfo.fccType == streamtypeAUDIO)
+    return stream->cbFormat < sizeof(WAVEFORMAT) ? AVIERR_BADFORMAT : AVIERR_OK;
+  if (stream->sInfo.fccType != streamtypeVIDEO)
+    return AVIERR_OK;
+
+  if (stream->cbFormat < sizeof(*bitmap))
+    return AVIERR_FILEREAD;
+  colors = bitmap->biClrUsed;
+  if (!colors && bitmap->biBitCount && bitmap->biBitCount <= 8)
+    colors = 1u << bitmap->biBitCount;
+  if (colors > 256 || colors > (stream->cbFormat - sizeof(*bitmap)) / sizeof(RGBQUAD))
+    return AVIERR_FILEREAD;
+  return AVIERR_OK;
+}
+#endif
+
 static HRESULT AVIFILE_LoadFile(IAVIFileImpl *This)
 {
   MainAVIHeader   MainAVIHdr;
@@ -1640,8 +1682,15 @@ static HRESULT AVIFILE_LoadFile(IAVIFileImpl *This)
   /* foreach stream exists a "LIST","strl" chunk */
   for (nStream = 0; nStream < This->fInfo.dwStreams; nStream++) {
     /* get next nested chunk in this "LIST","strl" */
+#ifdef __LIBERNT__
+    ckLIST2.fccType = listtypeSTREAMHEADER;
+    hr = FindChunkAndKeepExtras(&This->fileextra, This->hmmio, &ckLIST2, &ckLIST1, MMIO_FINDLIST);
+    if (FAILED(hr))
+      return hr;
+#else
     if (mmioDescend(This->hmmio, &ckLIST2, &ckLIST1, 0) != S_OK)
       return AVIERR_FILEREAD;
+#endif
 
     /* nested chunk must be of type "LIST","strl" -- when not normally JUNK */
     if (ckLIST2.ckid == FOURCC_LIST &&
@@ -1653,6 +1702,10 @@ static HRESULT AVIFILE_LoadFile(IAVIFileImpl *This)
 
       ck.ckid = 0;
       while (mmioDescend(This->hmmio, &ck, &ckLIST2, 0) == S_OK) {
+#ifdef __LIBERNT__
+	if ((LONG)ck.cksize < 0)
+	  return AVIERR_FILEREAD;
+#endif
 	switch (ck.ckid) {
 	case ckidSTREAMHANDLERDATA:
 	  if (pStream->lpHandlerData != NULL)
@@ -1682,8 +1735,17 @@ static HRESULT AVIFILE_LoadFile(IAVIFileImpl *This)
 	  if (pStream->sInfo.fccType == streamtypeVIDEO) {
             LPBITMAPINFOHEADER lpbi = pStream->lpFormat;
 
+#ifdef __LIBERNT__
+	    hr = AVIFILE_CheckFormat(pStream);
+	    if (FAILED(hr))
+	      return hr;
+#endif
 	    /* some corrections to the video format */
+#ifdef __LIBERNT__
+	    if (lpbi->biClrUsed == 0 && lpbi->biBitCount && lpbi->biBitCount <= 8)
+#else
 	    if (lpbi->biClrUsed == 0 && lpbi->biBitCount <= 8)
+#endif
 	      lpbi->biClrUsed = 1u << lpbi->biBitCount;
 	    if (lpbi->biCompression == BI_RGB && lpbi->biSizeImage == 0)
 	      lpbi->biSizeImage = DIBWIDTHBYTES(*lpbi) * lpbi->biHeight;
@@ -1704,7 +1766,12 @@ static HRESULT AVIFILE_LoadFile(IAVIFileImpl *This)
 	  break;
 	case ckidSTREAMHEADER:
 	  {
+#ifdef __LIBERNT__
+	    AVIStreamHeader streamHdr = { 0 };
+	    WCHAR           szName[1024];
+#else
 	    AVIStreamHeader streamHdr;
+#endif
 	    WCHAR           szType[25];
 	    UINT            count;
 	    LONG            n = ck.cksize;
@@ -1746,20 +1813,34 @@ static HRESULT AVIFILE_LoadFile(IAVIFileImpl *This)
 	    /* get count of this streamtype up to this stream */
 	    count = 0;
 	    for (n = nStream; 0 <= n; n--) {
+#ifdef __LIBERNT__
+	      if (This->ppStreams[n]->sInfo.fccType == streamHdr.fccType)
+#else
 	      if (This->ppStreams[n]->sInfo.fccHandler == streamHdr.fccType)
+#endif
 		count++;
 	    }
 
 	    memset(pStream->sInfo.szName, 0, sizeof(pStream->sInfo.szName));
 
+#ifdef __LIBERNT__
+	    wsprintfW(szName, L"%s %s #%d", AVIFILE_BasenameW(This->szFileName), szType, count);
+	    lstrcpynW(pStream->sInfo.szName, szName, ARRAY_SIZE(pStream->sInfo.szName));
+#else
 	    /* FIXME: avoid overflow -- better use wsnprintfW, which doesn't exists ! */
             wsprintfW(pStream->sInfo.szName, L"%s %s #%d",
 		      AVIFILE_BasenameW(This->szFileName), szType, count);
+#endif
 	  }
 	  break;
 	case ckidSTREAMNAME:
 	  { /* streamname will be saved as ASCII string */
+#ifdef __LIBERNT__
+	    WCHAR *name;
+	    char *str = malloc(ck.cksize + 1);
+#else
 	    char *str = malloc(ck.cksize);
+#endif
 	    if (str == NULL)
 	      return AVIERR_MEMORY;
 
@@ -1769,8 +1850,21 @@ static HRESULT AVIFILE_LoadFile(IAVIFileImpl *This)
 	      return AVIERR_FILEREAD;
 	    }
 
+#ifdef __LIBERNT__
+	    str[ck.cksize] = 0;
+	    name = malloc((ck.cksize + 1) * sizeof(WCHAR));
+	    if (name == NULL)
+	    {
+	      free(str);
+	      return AVIERR_MEMORY;
+	    }
+	    MultiByteToWideChar(CP_ACP, 0, str, -1, name, ck.cksize + 1);
+	    lstrcpynW(pStream->sInfo.szName, name, ARRAY_SIZE(pStream->sInfo.szName));
+	    free(name);
+#else
 	    MultiByteToWideChar(CP_ACP, 0, str, -1, pStream->sInfo.szName,
 				ARRAY_SIZE(pStream->sInfo.szName));
+#endif
 
 	    free(str);
 	  }
@@ -1786,6 +1880,11 @@ static HRESULT AVIFILE_LoadFile(IAVIFileImpl *This)
 	};
 	if (pStream->lpFormat != NULL && pStream->sInfo.fccType == streamtypeAUDIO)
 	{
+#ifdef __LIBERNT__
+	  hr = AVIFILE_CheckFormat(pStream);
+	  if (FAILED(hr))
+	    return hr;
+#endif
 	  WAVEFORMATEX *wfx = pStream->lpFormat;          /* wfx->nBlockAlign = wfx->nChannels * wfx->wBitsPerSample / 8; could be added */
 	  pStream->sInfo.dwSampleSize = wfx->nBlockAlign; /* to deal with corrupt wfx->nBlockAlign but Windows doesn't do this */
 	  TRACE("Block size reset to %u, chan=%u bpp=%u\n", wfx->nBlockAlign, wfx->nChannels, wfx->wBitsPerSample);
@@ -1795,6 +1894,11 @@ static HRESULT AVIFILE_LoadFile(IAVIFileImpl *This)
 	if (mmioAscend(This->hmmio, &ck, 0) != S_OK)
 	  return AVIERR_FILEREAD;
       }
+#ifdef __LIBERNT__
+      hr = AVIFILE_CheckFormat(pStream);
+      if (FAILED(hr))
+	return hr;
+#endif
     } else {
       /* nested chunks in "LIST","hdrl" which are not of type "LIST","strl" */
       hr = ReadChunkIntoExtra(&This->fileextra, This->hmmio, &ckLIST2);
@@ -1848,15 +1952,24 @@ static HRESULT AVIFILE_LoadFile(IAVIFileImpl *This)
 	if (mmioAscend(This->hmmio, &ck, 0) == S_OK) {
 	  nStream = StreamFromFOURCC(ck.ckid);
 
+#ifdef __LIBERNT__
+	  if (nStream >= This->fInfo.dwStreams)
+	    continue;
+#else
 	  if (nStream > This->fInfo.dwStreams)
 	    return AVIERR_BADFORMAT;
+#endif
 
 	  AVIFILE_AddFrame(This->ppStreams[nStream], ck.ckid, ck.cksize,
 			   ck.dwDataOffset - 2 * sizeof(DWORD), 0);
 	} else {
 	  nStream = StreamFromFOURCC(ck.ckid);
 	  WARN(": file seems to be truncated!\n");
+#ifdef __LIBERNT__
+	  if (nStream < This->fInfo.dwStreams &&
+#else
 	  if (nStream <= This->fInfo.dwStreams &&
+#endif
 	      This->ppStreams[nStream]->sInfo.dwSampleSize > 0) {
 	    ck.cksize = mmioSeek(This->hmmio, 0, SEEK_END);
 	    if (ck.cksize != -1) {
@@ -1970,8 +2083,13 @@ static HRESULT AVIFILE_ParseIndex(const IAVIFileImpl *This, AVIINDEXENTRY *lp,
     if (lp->ckid == listtypeAVIRECORD || nStream == 0x7F)
       continue; /* skip these */
 
+#ifdef __LIBERNT__
+    if (nStream >= This->fInfo.dwStreams)
+      continue;
+#else
     if (nStream > This->fInfo.dwStreams)
       return AVIERR_BADFORMAT;
+#endif
 
     /* Video frames can be either indexed in a relative position to the
      * "movi" chunk or in a absolute position in the file. If the index
@@ -2001,7 +2119,12 @@ static HRESULT AVIFILE_ReadBlock(IAVIStreamImpl *This, DWORD pos,
   assert(This->paf->hmmio != NULL);
   if (!This->sInfo.dwSampleSize)
     assert(This->sInfo.dwStart <= pos && pos < This->sInfo.dwLength);
+#ifdef __LIBERNT__
+  if ((LONG)pos > This->lLastFrame)
+    return AVIERR_FILEREAD;
+#else
   assert(pos <= This->lLastFrame);
+#endif
 
   /* should we read as much as block gives us? */
   if (size == 0 || size > This->idxFrames[pos].dwChunkLength)

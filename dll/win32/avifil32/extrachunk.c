@@ -217,6 +217,10 @@ HRESULT FindChunkAndKeepExtras(LPEXTRACHUNKS extra,HMMIO hmmio,MMCKINFO *lpck,
       HRESULT hr = ReadChunkIntoExtra(extra, hmmio, lpck);
       if (FAILED(hr))
         return hr;
+#ifdef __LIBERNT__
+      if (mmioAscend(hmmio, lpck, 0) != MMSYSERR_NOERROR)
+        return AVIERR_FILEREAD;
+#endif
     }
   }
 }
