@@ -797,11 +797,19 @@ RtlImageNtHeaderEx(
     {
         Status = RtlpImageNtHeaderEx(Flags, Base, Size, OutHeaders);
     }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    _SEH2_EXCEPT((Flags & RTLP_IMAGE_HEADER_NO_GUARD) ? EXCEPTION_CONTINUE_SEARCH : EXCEPTION_EXECUTE_HANDLER)
     {
-        Status = _SEH2_GetExceptionCode();
+        Status = STATUS_INVALID_IMAGE_FORMAT;
     }
     _SEH2_END;
+
+    if (NT_SUCCESS(Status) &&
+        (ULONG_PTR)Base <= (ULONG_PTR)MmHighestUserAddress &&
+        (ULONG_PTR)*OutHeaders + sizeof(**OutHeaders) > (ULONG_PTR)MmHighestUserAddress)
+    {
+        *OutHeaders = NULL;
+        Status = STATUS_INVALID_IMAGE_FORMAT;
+    }
 
     return Status;
 }

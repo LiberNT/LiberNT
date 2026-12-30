@@ -20,7 +20,7 @@ list(APPEND SOURCE
     ${NTOS_RTL_SOURCE_DIR}/compress.c
     ${NTOS_RTL_SOURCE_DIR}/crc32.c
     # ${NTOS_RTL_SOURCE_DIR}/debug.c    ## Requires a local implementation.
-    ${NTOS_RTL_SOURCE_DIR}/image.c
+    ${NTOS_RTL_SOURCE_DIR}/imagefile.c
     ${NTOS_RTL_SOURCE_DIR}/integer.c
     ## message.c
     # ${NTOS_RTL_SOURCE_DIR}/nls.c      ## Requires a local implementation.

@@ -77,7 +77,7 @@ list(APPEND SOURCE
     heaplfh.c
     heappage.c
     heapuser.c
-    image.c
+    imagefile.c
     exchange64.c
     istextunicode.c
     integer.c

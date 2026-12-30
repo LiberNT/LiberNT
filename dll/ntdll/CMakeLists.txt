@@ -25,6 +25,7 @@ endif()
 
 add_library(rtl_um OBJECT
     ${FRAME_CHAIN_SOURCE}
+    rtl/imageheader.c
     rtl/libsupp.c
     rtl/tokenmembership.c
     rtl/tracememory.c
@@ -45,8 +46,8 @@ list(APPEND SOURCE
     rtl/capability.c
     dbg/dbgui.c
     ldr/ldrapi.c
-    ldr/ldrcfg.c
     ldr/ldrchecksum.c
+    ldr/ldrcfg.c
     ldr/ldremul.c
     ldr/ldrfind.c
     ldr/ldrguard.c
