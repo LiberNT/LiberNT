@@ -100,6 +100,10 @@ ULONG
 ReadInventoryBuild(
     _In_ PCWSTR Path);
 
+BOOL
+IsPlainImageFile(
+    _In_ PCWSTR Path);
+
 DWORD
 ExtractZipImage(
     _In_ PCWSTR ZipPath,
