@@ -27,7 +27,7 @@ PSAC_CHANNEL ExecutePostConsumerCommandData;
 BOOLEAN InputInEscape, InputInEscTab, ConMgrLastCharWasCR;
 CHAR InputBuffer[SAC_VTUTF8_COL_WIDTH];
 
-BOOLEAN GlobalPagingNeeded, GlobalDoThreads;
+BOOLEAN GlobalPagingNeeded = TRUE, GlobalDoThreads;
 
 VOID
 NTAPI
@@ -659,7 +659,7 @@ ConMgrWorkerProcessEvents(
         switch (ExecutePostConsumerCommand)
         {
             case Restart:
-                DoRebootCommand(FALSE);
+                DoRebootCommand(TRUE);
                 break;
 
             case Close:
@@ -668,7 +668,7 @@ ConMgrWorkerProcessEvents(
                 break;
 
             case Shutdown:
-                DoRebootCommand(TRUE);
+                DoRebootCommand(FALSE);
                 break;
         }
 
