@@ -7,7 +7,7 @@
 
 #include "drivers/usb/usbport/usbport.h"
 #include <hostatomic.h>
-#include "drivers/usb/usbport/endpoint.c"
+#include "usbport_endpoint.h"
 #include "drivers/usb/usbport/queue.c"
 #include "drivers/usb/usbport/urb.c"
 #include "drivers/usb/usbport/usbport.c"

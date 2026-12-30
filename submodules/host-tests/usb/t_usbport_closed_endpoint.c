@@ -6,7 +6,7 @@
  */
 
 #include "drivers/usb/usbport/usbport.h"
-#include "drivers/usb/usbport/endpoint.c"
+#include "usbport_endpoint.h"
 #include "drivers/usb/usbport/queue.c"
 #include "drivers/usb/usbport/usbport.c"
 #include <hostrt.h>
@@ -197,6 +197,7 @@ int main(void)
     InitializeListHead(&Extension.EndpointClosedList);
     InitializeListHead(&Extension.WorkerList);
     InitializeListHead(&Extension.EpStateChangeList);
+    Extension.IsrDpcHandlerCounter = -1;
 
     InitEndpoint(&Waiting, &Fdo);
     InitEndpoint(&Idle, &Fdo);
