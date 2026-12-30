@@ -161,6 +161,18 @@ VOID NTAPI CmpRemoveFromSelfHealQueue(_In_ PCMHIVE Hive);
 extern LIST_ENTRY CmpSelfHealQueueListHead;
 extern KGUARDED_MUTEX CmpSelfHealQueueLock;
 
+/* cmhiveload.c */
+BOOLEAN NTAPI CmpCloneKeyClass(_In_ PHHIVE SourceHive,
+                               _In_ PCM_KEY_NODE Source,
+                               _In_ PHHIVE DestinationHive,
+                               _Inout_ PCM_KEY_NODE Target,
+                               _In_ HSTORAGE_TYPE StorageType);
+VOID NTAPI CmpFreeUnlinkedKey(_In_ PHHIVE Hive,
+                              _In_ HCELL_INDEX Cell);
+BOOLEAN NTAPI CmpLinkCopiedKey(_In_ PHHIVE Hive,
+                               _In_ HCELL_INDEX Parent,
+                               _In_ HCELL_INDEX Child);
+
 /* cmmerge.c */
 NTSTATUS NTAPI CmpOverlayKeyTree(_In_ PHHIVE SourceHive,
                                  _In_ HCELL_INDEX SourceCell,

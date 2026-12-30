@@ -459,20 +459,24 @@ CmpOverlayKeyTree(
     return Status;
 }
 
-/* Makes one empty key of a chosen name under a parent, at cell level */
+/* Makes a key of a chosen name under a parent, with the class and the access of another key */
 static
 NTSTATUS
-CmpCreateNamedKeyCell(
+CmpCreateKeyLike(
     _In_ PHHIVE Hive,
+    _In_ HCELL_INDEX SourceCell,
     _In_ HCELL_INDEX ParentCell,
     _In_ PCUNICODE_STRING Name,
     _In_ HSTORAGE_TYPE StorageType,
     _Out_ PHCELL_INDEX NewCell)
 {
+    HCELL_INDEX SecurityAnchor = HCELL_NIL;
     PCM_KEY_NODE ParentNode;
+    PCM_KEY_NODE Source;
     PCM_KEY_NODE Node;
     HCELL_INDEX Cell;
     USHORT NameSize;
+    NTSTATUS Status;
 
     *NewCell = HCELL_NIL;
 
@@ -505,110 +509,46 @@ CmpCreateNamedKeyCell(
     Node->NameLength = CmpCopyName(Hive, Node->Name, Name);
     if (Node->NameLength < Name->Length) Node->Flags |= KEY_COMP_NAME;
 
+    Status = STATUS_INSUFFICIENT_RESOURCES;
+    Source = (PCM_KEY_NODE)HvGetCell(Hive, SourceCell);
+
+    if (Source != NULL)
+    {
+        if (CmpCloneKeyClass(Hive, Source, Hive, Node, StorageType))
+        {
+            Status = CmpCopyKeySecurity(Hive,
+                                        SourceCell,
+                                        Hive,
+                                        StorageType,
+                                        &SecurityAnchor,
+                                        &Node->Security);
+        }
+
+        HvReleaseCell(Hive, SourceCell);
+    }
+
     HvMarkCellDirty(Hive, Cell, FALSE);
     HvReleaseCell(Hive, Cell);
 
-    if (!CmpAddSubKey(Hive, ParentCell, Cell))
+    if (NT_SUCCESS(Status) && !CmpLinkCopiedKey(Hive, ParentCell, Cell))
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+
+    if (!NT_SUCCESS(Status))
     {
-        HvFreeCell(Hive, Cell);
-        return STATUS_INSUFFICIENT_RESOURCES;
+        CmpFreeUnlinkedKey(Hive, Cell);
+        return Status;
     }
 
     ParentNode = (PCM_KEY_NODE)HvGetCell(Hive, ParentCell);
 
     if (ParentNode != NULL)
     {
-        if (Name->Length > ParentNode->MaxNameLen)
-        {
-            ParentNode->MaxNameLen = Name->Length;
-        }
-
         KeQuerySystemTime(&ParentNode->LastWriteTime);
-        HvMarkCellDirty(Hive, ParentCell, FALSE);
         HvReleaseCell(Hive, ParentCell);
     }
 
     *NewCell = Cell;
     return STATUS_SUCCESS;
-}
-
-/* Carries the class and the access of one key onto a copy of it */
-static
-VOID
-CmpCopyKeyAttributes(
-    _In_ PHHIVE Hive,
-    _In_ HCELL_INDEX SourceCell,
-    _In_ HCELL_INDEX TargetCell,
-    _In_ HSTORAGE_TYPE StorageType)
-{
-    HCELL_INDEX SecurityAnchor = HCELL_NIL;
-    HCELL_INDEX SecurityCell;
-    PCM_KEY_NODE Source;
-    PCM_KEY_NODE Target;
-    PCELL_DATA SourceClass;
-    PCELL_DATA TargetClass;
-    HCELL_INDEX ClassCell;
-    ULONG ClassLength;
-
-    Source = (PCM_KEY_NODE)HvGetCell(Hive, SourceCell);
-    if (Source == NULL) return;
-
-    ClassLength = Source->ClassLength;
-    ClassCell = Source->Class;
-    HvReleaseCell(Hive, SourceCell);
-
-    if (ClassLength != 0 && ClassCell != HCELL_NIL)
-    {
-        HCELL_INDEX Copy = HvAllocateCell(Hive,
-                                          ClassLength,
-                                          StorageType,
-                                          TargetCell);
-
-        if (Copy != HCELL_NIL)
-        {
-            SourceClass = (PCELL_DATA)HvGetCell(Hive, ClassCell);
-            TargetClass = (PCELL_DATA)HvGetCell(Hive, Copy);
-
-            if (SourceClass != NULL && TargetClass != NULL)
-            {
-                RtlCopyMemory(TargetClass->u.KeyString,
-                              SourceClass->u.KeyString,
-                              ClassLength);
-
-                Target = (PCM_KEY_NODE)HvGetCell(Hive, TargetCell);
-
-                if (Target != NULL)
-                {
-                    Target->Class = Copy;
-                    Target->ClassLength = ClassLength;
-                    HvMarkCellDirty(Hive, TargetCell, FALSE);
-                    HvReleaseCell(Hive, TargetCell);
-                }
-            }
-
-            if (TargetClass != NULL) HvReleaseCell(Hive, Copy);
-            if (SourceClass != NULL) HvReleaseCell(Hive, ClassCell);
-        }
-    }
-
-    if (!NT_SUCCESS(CmpCopyKeySecurity(Hive,
-                                       SourceCell,
-                                       Hive,
-                                       StorageType,
-                                       &SecurityAnchor,
-                                       &SecurityCell)))
-    {
-        return;
-    }
-
-    if (SecurityCell == HCELL_NIL) return;
-
-    Target = (PCM_KEY_NODE)HvGetCell(Hive, TargetCell);
-    if (Target == NULL) return;
-
-    Target->Security = SecurityCell;
-    HvMarkCellDirty(Hive, TargetCell, FALSE);
-    HvReleaseCell(Hive, TargetCell);
 }
 
 /*
@@ -647,14 +587,13 @@ CmpCloneKeyTree(
     }
     else
     {
-        Status = CmpCreateNamedKeyCell(Hive,
-                                       ParentCell,
-                                       NewName,
-                                       StorageType,
-                                       &Clone);
+        Status = CmpCreateKeyLike(Hive,
+                                  SourceCell,
+                                  ParentCell,
+                                  NewName,
+                                  StorageType,
+                                  &Clone);
         if (!NT_SUCCESS(Status)) return Status;
-
-        CmpCopyKeyAttributes(Hive, SourceCell, Clone, StorageType);
     }
 
     Status = CmpOverlayKeyTree(Hive, SourceCell, Hive, Clone, StorageType);

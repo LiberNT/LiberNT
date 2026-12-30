@@ -6,6 +6,7 @@
  */
 
 #include "ntos/config/cmhiveload.c"
+#include "ntos/config/cmcontrolset.c"
 #include <hostrt.h>
 #include <string.h>
 #include <sys/wait.h>
@@ -15,15 +16,16 @@
 #define LARGE_VALUE 9000
 
 static CMHIVE Source, Target;
-static CM_KEY_CONTROL_BLOCK Kcb;
+static CM_KEY_CONTROL_BLOCK Kcb, LowKcb;
 static ULONG Destroyed;
 
 /* What the files under test need from the rest of the registry and of the kernel: no key but the restored one is open */
 ULONG CmpHashTableSize = 0;
-BOOLEAN CmpSpecialBootCondition = FALSE, CmpSelfHeal = FALSE;
+BOOLEAN CmpSpecialBootCondition = FALSE, CmpSelfHeal = FALSE, CmpNoWrite = FALSE;
 ULONG CmpBootType = 0;
 PCMHIVE CmiVolatileHive;
-const LUID SeRestorePrivilege = { SE_RESTORE_PRIVILEGE, 0 };
+const LUID SeRestorePrivilege = { SE_RESTORE_PRIVILEGE, 0 }, SeBackupPrivilege = { SE_BACKUP_PRIVILEGE, 0 };
+HIVE_LIST_ENTRY CmpMachineHiveList[CMP_SYSTEM_HIVE + 1];
 VOID NTAPI CmpLazyFlush(VOID) { }
 BOOLEAN NTAPI CmpTestRegistryLock(VOID) { return TRUE; }
 BOOLEAN NTAPI CmpTestRegistryLockExclusive(VOID) { return TRUE; }
@@ -38,22 +40,61 @@ VOID NTAPI CmpCleanUpKcbValueCache(PCM_KEY_CONTROL_BLOCK Block) { }
 VOID NTAPI CmpUpdateKcbFromNode(PCM_KEY_CONTROL_BLOCK Block, PCM_KEY_NODE Node) { }
 VOID NTAPI CmpReportNotify(PCM_KEY_CONTROL_BLOCK Block, PHHIVE Hive, HCELL_INDEX Cell, ULONG Filter) { }
 
-/* The file that is restored is the source hive */
+static ULONG LocksHeld;
+VOID NTAPI CmpLockRegistryExclusive(VOID) { HOST_CHECK(!LocksHeld++); }
+VOID NTAPI CmpUnlockRegistry(VOID) { HOST_CHECK(!--LocksHeld); }
+
+/* The Select key: the last known good control set is number 2 */
+static ULONG SavedNumber;
+NTSTATUS NTAPI ZwOpenKey(PHANDLE Handle, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes)
+{
+    *Handle = (HANDLE)4;
+    return STATUS_SUCCESS;
+}
+NTSTATUS NTAPI ZwQueryValueKey(HANDLE Handle, PUNICODE_STRING Name, KEY_VALUE_INFORMATION_CLASS Class, PVOID Data, ULONG Length, PULONG Returned)
+{
+    PKEY_VALUE_PARTIAL_INFORMATION Value = Data;
+
+    Value->Type = REG_DWORD;
+    Value->DataLength = sizeof(ULONG);
+    *(PULONG)Value->Data = 2;
+    return STATUS_SUCCESS;
+}
+NTSTATUS NTAPI ZwSetValueKey(HANDLE Handle, PUNICODE_STRING Name, ULONG Index, ULONG Type, PVOID Data, ULONG Length)
+{
+    if (Name->Buffer[0] == L'L')
+        SavedNumber = *(PULONG)Data;
+    return STATUS_SUCCESS;
+}
+NTSTATUS NTAPI ZwFlushBuffersFile(HANDLE Handle, PIO_STATUS_BLOCK Block) { return STATUS_SUCCESS; }
+NTSTATUS NTAPI ZwFlushKey(HANDLE Handle) { return STATUS_SUCCESS; }
+NTSTATUS NTAPI ZwClose(HANDLE Handle) { return STATUS_SUCCESS; }
+
+static PVOID NTAPI Allocate(SIZE_T Size, BOOLEAN Paged, ULONG Tag) { return ExAllocatePoolWithTag(PagedPool, (Size + 15) & ~(SIZE_T)15, Tag); }
+static VOID NTAPI Free(PVOID Buffer, ULONG Quota) { ExFreePool(Buffer); }
+static BOOLEAN NTAPI WriteFile(PHHIVE Hive, ULONG Type, PULONG Offset, PVOID Buffer, SIZE_T Length) { return TRUE; }
+
+/* A new hive is the target, the file that is restored is the source hive */
+NTSTATUS NTAPI CmpInitializeScratchHive(PCMHIVE *Hive)
+{
+    *Hive = &Target;
+    memset(&Target, 0, sizeof(Target));
+    CmpInitSecurityCache(&Target);
+    return HvInitialize(&Target.Hive, HINIT_CREATE, HIVE_VOLATILE, HFILE_TYPE_PRIMARY, NULL, Allocate, Free, WriteFile, NULL, 1, NULL);
+}
 NTSTATUS NTAPI CmpInitializeHive(PCMHIVE *Hive, ULONG Operation, ULONG Flags, ULONG FileType, PVOID Data, HANDLE Primary, HANDLE Log1,
                                  HANDLE Log2, HANDLE External, PCUNICODE_STRING Name, ULONG Check)
 {
     *Hive = &Source;
     return STATUS_SUCCESS;
 }
+static PCMHIVE Scratch = &Source;
 NTSTATUS NTAPI CmpDestroyHive(PCMHIVE Hive)
 {
-    HOST_CHECK(Hive == &Source);
+    HOST_CHECK(Hive == Scratch);
     Destroyed++;
     return STATUS_SUCCESS;
 }
-
-static PVOID NTAPI Allocate(SIZE_T Size, BOOLEAN Paged, ULONG Tag) { return ExAllocatePoolWithTag(PagedPool, (Size + 15) & ~(SIZE_T)15, Tag); }
-static VOID NTAPI Free(PVOID Buffer, ULONG Quota) { ExFreePool(Buffer); }
 
 static PCM_KEY_NODE Node(PCMHIVE Hive, HCELL_INDEX Cell) { return (PCM_KEY_NODE)HvGetCell(&Hive->Hive, Cell); }
 static HCELL_INDEX RootCell(PCMHIVE Hive) { return Hive->Hive.BaseBlock->RootCell; }
@@ -106,6 +147,8 @@ static HCELL_INDEX AddKey(PCMHIVE Hive, HCELL_INDEX Parent, PCWSTR Text, ULONG C
     Key->Security = Node(Hive, RootCell(Hive))->Security;
     ((PCM_KEY_SECURITY)HvGetCell(&Hive->Hive, Key->Security))->ReferenceCount++;
     HOST_CHECK(CmpAddSubKey(&Hive->Hive, Parent, Cell));
+    Node(Hive, Parent)->MaxNameLen = max(Node(Hive, Parent)->MaxNameLen, Name.Length);
+    Node(Hive, Parent)->MaxClassLen = max(Node(Hive, Parent)->MaxClassLen, ClassLength);
     return Cell;
 }
 
@@ -206,7 +249,16 @@ static VOID SeeKey(PCMHIVE Hive, HCELL_INDEX Cell)
         See(((PCM_KEY_VALUE)HvGetCell(&Hive->Hive, Value))->Data);
     }
     for (i = 0; i < Key->SubKeyCounts[Stable]; i++)
-        SeeKey(Hive, CmpFindSubKeyByNumber(&Hive->Hive, Key, i));
+    {
+        HCELL_INDEX Child = CmpFindSubKeyByNumber(&Hive->Hive, Key, i);
+        ULONG Length = Node(Hive, Child)->NameLength * sizeof(WCHAR);
+
+        HOST_CHECK_MSG(Length <= Key->MaxNameLen, "%.*s: longest name %u, a key has %u", Key->NameLength, (char *)Key->Name,
+                       Key->MaxNameLen, (unsigned)Length);
+        HOST_CHECK_MSG(Node(Hive, Child)->ClassLength <= Key->MaxClassLen, "%.*s: longest class %u, a key has %u", Key->NameLength,
+                       (char *)Key->Name, (unsigned)Key->MaxClassLen, Node(Hive, Child)->ClassLength);
+        SeeKey(Hive, Child);
+    }
 }
 
 static VOID CheckHive(PCMHIVE Hive)
@@ -219,19 +271,59 @@ static VOID CheckHive(PCMHIVE Hive)
     HOST_CHECK(CmCheckRegistry(Hive, CM_CHECK_REGISTRY_VALIDATE_HIVE) == CM_CHECK_REGISTRY_GOOD);
 }
 
+/* The pages of a hive as they were written last */
+static PUCHAR Written;
+static ULONG WrittenBlocks;
+
+static PVOID Page(PCMHIVE Hive, ULONG Block)
+{
+    PHBIN Bin = HvpLookupBin(&Hive->Hive, Stable, Block);
+
+    return (PUCHAR)Bin + Block * HBLOCK_SIZE - Bin->FileOffset;
+}
+
+static VOID WriteOut(PCMHIVE Hive)
+{
+    ULONG i;
+
+    WrittenBlocks = Hive->Hive.Storage[Stable].Length / HBLOCK_SIZE;
+    Written = malloc(WrittenBlocks * HBLOCK_SIZE);
+    for (i = 0; i < WrittenBlocks; i++)
+        memcpy(Written + i * HBLOCK_SIZE, Page(Hive, i), HBLOCK_SIZE);
+    RtlClearAllBits(&Hive->Hive.DirtyVector);
+    Hive->Hive.DirtyCount = 0;
+}
+
+static VOID CheckDirty(PCMHIVE Hive)
+{
+    ULONG i;
+
+    for (i = 0; i < Hive->Hive.Storage[Stable].Length / HBLOCK_SIZE; i++)
+    {
+        if (i < WrittenBlocks &&
+            !memcmp(Written + i * HBLOCK_SIZE, Page(Hive, i), HBLOCK_SIZE))
+        {
+            continue;
+        }
+        HOST_CHECK_MSG(RtlCheckBit(&Hive->Hive.DirtyVector, i), "page %u has changed and will not be written", (unsigned)i);
+    }
+}
+
+static PCMHIVE CopyHive = &Target;
+
 static VOID CheckCopy(HCELL_INDEX SourceCell, HCELL_INDEX Cell, BOOLEAN Children)
 {
-    PCM_KEY_NODE Old = Node(&Source, SourceCell), Key = Node(&Target, Cell);
+    PCM_KEY_NODE Old = Node(&Source, SourceCell), Key = Node(CopyHive, Cell);
     ULONG i;
 
     HOST_CHECK(Key->Signature == CM_KEY_NODE_SIGNATURE);
-    HOST_CHECK(Key->NameLength == Old->NameLength && !memcmp(Key->Name, Old->Name, Key->NameLength));
+    HOST_CHECK(CopyHive == &Source || (Key->NameLength == Old->NameLength && !memcmp(Key->Name, Old->Name, Key->NameLength)));
     HOST_CHECK(Key->ValueList.Count == Old->ValueList.Count);
     HOST_CHECK_MSG(Key->Security != HCELL_NIL, "the copy of %.*s has no security", Old->NameLength, (char *)Old->Name);
     HOST_CHECK(Key->ClassLength == Old->ClassLength);
     HOST_CHECK_MSG((Key->Class == HCELL_NIL) == (Old->Class == HCELL_NIL), "the copy of %.*s has no class", Old->NameLength, (char *)Old->Name);
     if (Key->Class != HCELL_NIL && Old->Class != HCELL_NIL)
-        HOST_CHECK(!memcmp(HvGetCell(&Target.Hive, Key->Class), HvGetCell(&Source.Hive, Old->Class), Key->ClassLength));
+        HOST_CHECK(!memcmp(HvGetCell(&CopyHive->Hive, Key->Class), HvGetCell(&Source.Hive, Old->Class), Key->ClassLength));
     if (!Children)
     {
         HOST_CHECK(Key->SubKeyCounts[Stable] == 0 && Key->SubKeyLists[Stable] == HCELL_NIL);
@@ -240,15 +332,139 @@ static VOID CheckCopy(HCELL_INDEX SourceCell, HCELL_INDEX Cell, BOOLEAN Children
     HOST_CHECK(Key->SubKeyCounts[Stable] == Old->SubKeyCounts[Stable]);
     for (i = 0; i < Old->SubKeyCounts[Stable] && i < Key->SubKeyCounts[Stable]; i++)
     {
-        HCELL_INDEX Child = CmpFindSubKeyByNumber(&Target.Hive, Key, i);
+        HCELL_INDEX Child = CmpFindSubKeyByNumber(&CopyHive->Hive, Key, i);
 
-        HOST_CHECK(Node(&Target, Child)->Parent == Cell);
+        HOST_CHECK(Node(CopyHive, Child)->Parent == Cell);
         CheckCopy(CmpFindSubKeyByNumber(&Source.Hive, Old, i), Child, TRUE);
     }
 }
 
-enum { CopyKey, CopyTree, MergeTree, RestoreTree, CopyCount };
-static const char *const CopyNames[] = { "key", "tree", "merge", "restore" };
+enum { CopyKey, CopyTree, MergeTree, RestoreTree, SaveMerged, SaveNewSet, SaveOldSet, CopyCount };
+static const char *const CopyNames[] = { "key", "tree", "merge", "restore", "merged file", "new control set", "old control set" };
+
+static VOID Report(ULONG Kind, LONG Failing, BOOLEAN Damaged, BOOLEAN Copied)
+{
+    printf("%s, %s %d: %s\n", CopyNames[Kind], Damaged ? "damaged security" : "failing allocation", (int)Failing, Copied ? "copied" : "refused");
+    fflush(stdout);
+}
+
+/* A tree laid over another one in a new hive, as NtSaveMergedKeys does */
+static ULONG SaveWithout(LONG Failing, BOOLEAN Damaged)
+{
+    HCELL_INDEX Top, Low, Middle, Leaf;
+    ULONG Used;
+    BOOLEAN Saved;
+
+    Top = CreateSource();
+    Low = AddKey(&Source, RootCell(&Source), L"Low", 0);
+    AddValue(&Source, Low, 'a', 3000);
+    Middle = AddKey(&Source, Low, L"Middle", 0);
+    AddKey(&Source, Middle, L"M", 0);
+    Kcb.KeyHive = LowKcb.KeyHive = &Source.Hive;
+    Kcb.KeyCell = Top;
+    LowKcb.KeyCell = Low;
+    CheckHive(&Source);
+    Scratch = &Target;
+    if (Damaged)
+        ((PCM_KEY_SECURITY)HvGetCell(&Source.Hive, Node(&Source, Top)->Security))->Signature = 0;
+    HostPoolAllocations = 0;
+    HostPoolFailAfter = Failing;
+    Saved = NT_SUCCESS(CmSaveMergedKeys(&Kcb, &LowKcb, (HANDLE)8));
+    Used = HostPoolAllocations;
+    HostPoolFailAfter = -1;
+
+    Report(SaveMerged, Failing, Damaged, Saved);
+    HOST_CHECK(Saved || Failing >= 0 || Damaged);
+    HOST_CHECK(!Saved || (Destroyed == 1 && !Damaged));
+    if (!Saved)
+        return Used;
+    CheckHive(&Target);
+    Low = RootCell(&Target);
+    HOST_CHECK(Node(&Target, Low)->SubKeyCounts[Stable] == 2 && Node(&Target, Low)->ValueList.Count == 2);
+    Middle = CmpFindSubKeyByNumber(&Target.Hive, Node(&Target, Low), 0);
+    HOST_CHECK(Node(&Target, Middle)->SubKeyCounts[Stable] == 2);
+    Leaf = CmpFindSubKeyByNumber(&Target.Hive, Node(&Target, Middle), 0);
+    CheckCopy(CmpFindSubKeyByNumber(&Source.Hive, Node(&Source, CmpFindSubKeyByNumber(&Source.Hive, Node(&Source, Top), 0)), 0), Leaf, TRUE);
+    return Used;
+}
+
+/* No room is left in the pages of the hive, so that new cells do not touch them */
+static VOID FillPages(PCMHIVE Hive)
+{
+    ULONG Length = Hive->Hive.Storage[Stable].Length;
+
+    while (Hive->Hive.Storage[Stable].Length == Length)
+        NewCell(Hive, 4, 0xEE);
+}
+
+/* The control set that the system came up on is saved, as a new set or over an old one */
+static ULONG SaveSetWithout(BOOLEAN Old, LONG Failing, BOOLEAN Damaged)
+{
+    HCELL_INDEX Set, Middle, Copy = HCELL_NIL;
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"ControlSet002");
+    PCM_KEY_SECURITY Security;
+    ULONG Used, Cells, SeenBefore;
+    BOOLEAN Saved;
+
+    CreateHive(&Source, 1);
+    CopyHive = &Source;
+    Set = AddKey(&Source, RootCell(&Source), L"ControlSet001", LARGE_CLASS);
+    AddValue(&Source, Set, 'a', LARGE_VALUE);
+    Middle = AddKey(&Source, Set, L"Middle", 20);
+    AddKey(&Source, AddKey(&Source, Middle, L"Deep", 0), L"LongerName", LARGE_CLASS);
+    AddKey(&Source, Set, L"Other", 0);
+    if (Old)
+    {
+        Copy = AddKey(&Source, RootCell(&Source), L"ControlSet002", LARGE_CLASS);
+        Middle = AddKey(&Source, Copy, L"Middle", 20);
+        FillPages(&Source);
+        AddKey(&Source, Middle, L"Deep", 0);
+    }
+    FillPages(&Source);
+    CmpMachineHiveList[CMP_SYSTEM_HIVE].CmHive = &Source;
+    Cells = CountCells(&Source);
+    Security = (PCM_KEY_SECURITY)HvGetCell(&Source.Hive, Node(&Source, Set)->Security);
+    SeenCount = 0;
+    SeeKey(&Source, RootCell(&Source));
+    SeenBefore = SeenCount;
+    WriteOut(&Source);
+    if (Damaged)
+        Security->Signature = 0;
+    HostPoolAllocations = 0;
+    HostPoolFailAfter = Failing;
+    Saved = NT_SUCCESS(CmpSaveBootControlSet(1));
+    Used = HostPoolAllocations;
+    HostPoolFailAfter = -1;
+    Security->Signature = CM_KEY_SECURITY_SIGNATURE;
+
+    Report(Old ? SaveOldSet : SaveNewSet, Failing, Damaged, Saved);
+    HOST_CHECK(!LocksHeld);
+    HOST_CHECK(Saved || Failing >= 0 || Damaged);
+    HOST_CHECK_MSG(!Saved || !Damaged || Old, "a control set without its security counts as saved");
+    HOST_CHECK(SavedNumber == (Saved ? 2 : 0));
+    CheckDirty(&Source);
+    Copy = CmpFindSubKeyByName(&Source.Hive, Node(&Source, RootCell(&Source)), &Name);
+    if (Saved)
+    {
+        HOST_CHECK(Copy != HCELL_NIL);
+        CheckCopy(Set, Copy, TRUE);
+    }
+    SeenCount = 0;
+    SeeKey(&Source, RootCell(&Source));
+    HOST_CHECK_MSG(CountCells(&Source) - Cells == SeenCount - SeenBefore, "%u new cells, the keys lead to %u", (unsigned)(CountCells(&Source) - Cells),
+                   (unsigned)(SeenCount - SeenBefore));
+    if (Copy != HCELL_NIL)
+    {
+        HOST_CHECK_MSG(Node(&Source, Copy)->Class != HCELL_NIL && Node(&Source, Copy)->ClassLength == LARGE_CLASS,
+                       "the saved control set has no class");
+        HOST_CHECK_MSG(Node(&Source, Copy)->Security != HCELL_NIL, "the saved control set has no security");
+    }
+    else
+    {
+        HOST_CHECK(CountCells(&Source) == Cells);
+    }
+    return Used;
+}
 
 /* Copies with one allocation that fails, or with a source whose security is damaged */
 static ULONG CopyWithout(ULONG Kind, LONG Failing, BOOLEAN Damaged)
@@ -258,6 +474,10 @@ static ULONG CopyWithout(ULONG Kind, LONG Failing, BOOLEAN Damaged)
     ULONG Cells, Used;
     BOOLEAN Copied, Linked;
 
+    if (Kind == SaveMerged)
+        return SaveWithout(Failing, Damaged);
+    if (Kind == SaveNewSet || Kind == SaveOldSet)
+        return SaveSetWithout(Kind == SaveOldSet, Failing, Damaged);
     Top = CreateSource();
     CreateHive(&Target, 2);
     if (Kind == RestoreTree)
@@ -299,7 +519,7 @@ static ULONG CopyWithout(ULONG Kind, LONG Failing, BOOLEAN Damaged)
     }
     Used = HostPoolAllocations;
     HostPoolFailAfter = -1;
-    printf("%s, %s %d: %s\n", CopyNames[Kind], Damaged ? "damaged security" : "failing allocation", (int)Failing, Copied ? "copied" : "refused");
+    Report(Kind, Failing, Damaged, Copied);
 
     HOST_CHECK(Copied || Failing >= 0 || Damaged);
     HOST_CHECK_MSG(!Copied || !Damaged, "a key without its security counts as copied");

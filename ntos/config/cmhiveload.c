@@ -158,8 +158,8 @@ CmpFreeValueList(
     ValueList->List = HCELL_NIL;
 }
 
-static
 VOID
+NTAPI
 CmpFreeUnlinkedKey(
     _In_ PHHIVE Hive,
     _In_ HCELL_INDEX Cell)
@@ -177,9 +177,9 @@ CmpFreeUnlinkedKey(
     HvFreeCell(Hive, Cell);
 }
 
-static
 BOOLEAN
-CmpCopyKeyClass(
+NTAPI
+CmpCloneKeyClass(
     _In_ PHHIVE SourceHive,
     _In_ PCM_KEY_NODE Source,
     _In_ PHHIVE DestinationHive,
@@ -248,7 +248,7 @@ CmpCopyOneKey(
                                             DestinationHive,
                                             &Target->ValueList,
                                             StorageType)) &&
-             CmpCopyKeyClass(SourceHive, Source, DestinationHive, Target, StorageType) &&
+             CmpCloneKeyClass(SourceHive, Source, DestinationHive, Target, StorageType) &&
              NT_SUCCESS(CmpCopyKeySecurity(SourceHive,
                                            SourceCell,
                                            DestinationHive,
@@ -550,22 +550,44 @@ CmpDiscardCopiedTree(
 }
 
 /* Hangs a copied key under its new parent, which it then names as its parent */
-static
 BOOLEAN
+NTAPI
 CmpLinkCopiedKey(
     _In_ PHHIVE Hive,
     _In_ HCELL_INDEX Parent,
     _In_ HCELL_INDEX Child)
 {
+    PCM_KEY_NODE ParentNode;
     PCM_KEY_NODE Node;
+    BOOLEAN Linked;
+    USHORT NameLength;
 
     Node = (PCM_KEY_NODE)HvGetCell(Hive, Child);
     if (Node == NULL) return FALSE;
 
-    Node->Parent = Parent;
-    HvReleaseCell(Hive, Child);
+    ParentNode = (PCM_KEY_NODE)HvGetCell(Hive, Parent);
+    if (ParentNode == NULL)
+    {
+        HvReleaseCell(Hive, Child);
+        return FALSE;
+    }
 
-    return CmpAddSubKey(Hive, Parent, Child);
+    Node->Parent = Parent;
+    Linked = HvMarkCellDirty(Hive, Parent, FALSE) && CmpAddSubKey(Hive, Parent, Child);
+
+    if (Linked)
+    {
+        NameLength = Node->NameLength;
+        if (Node->Flags & KEY_COMP_NAME)
+            NameLength = CmpCompressedNameSize(Node->Name, Node->NameLength);
+
+        if (NameLength > ParentNode->MaxNameLen) ParentNode->MaxNameLen = NameLength;
+        if (Node->ClassLength > ParentNode->MaxClassLen) ParentNode->MaxClassLen = Node->ClassLength;
+    }
+
+    HvReleaseCell(Hive, Parent);
+    HvReleaseCell(Hive, Child);
+    return Linked;
 }
 
 NTSTATUS
