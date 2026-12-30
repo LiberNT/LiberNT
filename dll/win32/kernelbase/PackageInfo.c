@@ -8,10 +8,8 @@
 #include <windows.h>
 #include <appmodel.h>
 #include "rsna_sha256.h"
+#include "PackageNames.h"
 
-#define PUBLISHER_ID_LENGTH 13
-
-static
 VOID
 ComputePublisherId(
     _In_ PCWSTR Publisher,

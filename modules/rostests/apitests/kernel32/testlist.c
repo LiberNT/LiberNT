@@ -27,6 +27,7 @@ extern void func_MessageWaitingIndicator(void);
 extern void func_TermsrvAppInstallMode(void);
 extern void func_ApiSetCoreSynch(void);
 extern void func_ApplicationRecovery(void);
+extern void func_PackagePath(void);
 extern void func_ApplicationRestart(void);
 extern void func_AuditAlarmApis(void);
 extern void func_BaseSetLastNTError(void);
@@ -398,6 +399,7 @@ const struct test winetest_testlist[] =
     { "TermsrvAppInstallMode",        func_TermsrvAppInstallMode },
     { "ApiSetCoreSynch",             func_ApiSetCoreSynch },
     { "ApplicationRecovery",         func_ApplicationRecovery },
+    { "PackagePath",                 func_PackagePath },
     { "ApplicationRestart",          func_ApplicationRestart },
     { "AuditAlarmApis",              func_AuditAlarmApis },
     { "BaseSetLastNTError",          func_BaseSetLastNTError },
