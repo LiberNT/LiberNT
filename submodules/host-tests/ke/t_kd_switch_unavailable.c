@@ -5,6 +5,7 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include <ntoskrnl.h>
 #include <hostrt.h>
 #include <debug.h>
 #include "kd_switch_unavailable.h"
