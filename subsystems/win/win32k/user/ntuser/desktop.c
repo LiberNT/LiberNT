@@ -1097,7 +1097,7 @@ IntResolveDesktop(
             // which is the only one that can be interactive on the system.
             /* A process that names the window station got in through its DACL, which is what grants another logon session (CreateProcessWithTokenW) */
             if ((!bUseDefaultWinSta && Process == PsGetCurrentProcess()) ||
-                (bInherit && RtlEqualLuid(&ProcessLuid, &SystemLuid)) ||
+                ((bInherit || PsGetProcessSessionId(Process) != 0) && RtlEqualLuid(&ProcessLuid, &SystemLuid)) ||
                 RtlEqualLuid(&ProcessLuid, &WinStaObject->luidUser))
             {
                 /* We are interactive on this window station */
