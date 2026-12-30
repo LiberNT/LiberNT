@@ -612,7 +612,11 @@ NtSetInformationProcess(
                 break;
             }
 
-            KeSetAffinityProcess(&Process->Pcb, (KAFFINITY)Pointer);
+            /* A job that decides on the processors has its way without an error, and it cannot change until they are set */
+            PspAcquireJobLimits();
+            if (PspIsProcessAffinityAllowed(Process, KeQueryPrimaryGroupProcess(&Process->Pcb), (KAFFINITY)Pointer))
+                KeSetAffinityProcess(&Process->Pcb, (KAFFINITY)Pointer);
+            PspReleaseJobLimits();
             ExReleaseRundownProtection(&Process->RundownProtect);
             Status = STATUS_SUCCESS;
             break;

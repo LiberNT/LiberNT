@@ -184,6 +184,13 @@ PspQueryJobGroupAffinity(
     _In_ PEPROCESS Process,
     _In_ USHORT Group);
 
+BOOLEAN
+NTAPI
+PspIsProcessAffinityAllowed(
+    _In_ PEPROCESS Process,
+    _In_ USHORT Group,
+    _In_ KAFFINITY Affinity);
+
 VOID
 NTAPI
 PspApplyThreadAttributes(
@@ -559,7 +566,8 @@ NTSTATUS
 NTAPI
 PspAddProcessToJobLimits(
     _In_ PEPROCESS Process,
-    _In_ PEJOB Job);
+    _In_ PEJOB Job,
+    _In_ ULONG Limits);
 
 NTSTATUS
 NTAPI

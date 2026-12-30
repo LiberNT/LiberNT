@@ -11,6 +11,7 @@
 #include <sys/mman.h>
 
 #define JOB_HANDLE ((HANDLE)(ULONG_PTR)0x48)
+#define PROCESS_PROCESSORS 0x7
 
 static OBJECT_TYPE JobType;
 static EJOB Job, ParentJob;
@@ -51,21 +52,36 @@ ExAcquireResourceExclusiveLite(PERESOURCE Resource, BOOLEAN Wait)
     return TRUE;
 }
 
+static NTSTATUS
+SetJobLimit(PEJOB Object, KAFFINITY Limit)
+{
+    JOBOBJECT_BASIC_LIMIT_INFORMATION Limits =
+    {
+        .LimitFlags = Limit != 0 ? JOB_OBJECT_LIMIT_AFFINITY : JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
+        .Affinity = Limit
+    };
+    CHAR Mode = Creator.Tcb.PreviousMode;
+    NTSTATUS Status;
+
+    Creator.Tcb.PreviousMode = KernelMode;
+    Handles[3] = (TEST_HANDLE){ JOB_HANDLE, Object, PsJobType, JOB_OBJECT_ALL_ACCESS, FALSE };
+    Status = NtSetInformationJobObject(JOB_HANDLE, JobObjectBasicLimitInformation, &Limits, sizeof(Limits));
+    Creator.Tcb.PreviousMode = Mode;
+    return Status;
+}
+
 /* Another thread limits the job to some processors, as soon as it gets the locks */
 static void
 LimitJob(void)
 {
-    JOBOBJECT_BASIC_LIMIT_INFORMATION Limits = { .LimitFlags = JOB_OBJECT_LIMIT_AFFINITY, .Affinity = NewLimit };
     CHAR Mode = Creator.Tcb.PreviousMode;
 
-    Creator.Tcb.PreviousMode = KernelMode;
-    Handles[3] = (TEST_HANDLE){ JOB_HANDLE, &Job, PsJobType, JOB_OBJECT_ALL_ACCESS, FALSE };
     InitializeListHead(&Job.ProcessListHead);
     InsertTailList(&Job.ProcessListHead, &First.JobLinks);
     Limiting = TRUE;
     if (setjmp(Waits) == 0)
     {
-        HOST_CHECK(NtSetInformationJobObject(JOB_HANDLE, JobObjectBasicLimitInformation, &Limits, sizeof(Limits)) == STATUS_SUCCESS);
+        HOST_CHECK(SetJobLimit(&Job, NewLimit) == STATUS_SUCCESS);
         Limited = TRUE;
     }
     Limiting = FALSE;
@@ -150,16 +166,24 @@ WantBoth(KAFFINITY Mask, USHORT Group, UCHAR Number)
     AddIdeal(Group, Number);
 }
 
+/* The process's job, in another one. Each has a limit or none. */
 static void
 WantJobs(KAFFINITY Limit, KAFFINITY ParentLimit)
 {
+    PEJOB Jobs[] = { &ParentJob, &Job };
+    ULONG i;
+
     memset(&Job, 0, sizeof(Job));
     memset(&ParentJob, 0, sizeof(ParentJob));
-    Job.LimitFlags = Limit != 0 ? JOB_OBJECT_LIMIT_AFFINITY : JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
-    Job.Affinity.Bitmap[0] = Limit;
+    for (i = 0; i < RTL_NUMBER_OF(Jobs); i++)
+    {
+        InitializeListHead(&Jobs[i]->ProcessListHead);
+        InitializeListHead(&Jobs[i]->ChildJobListHead);
+    }
     Job.ParentJob = &ParentJob;
-    ParentJob.LimitFlags = ParentLimit != 0 ? JOB_OBJECT_LIMIT_AFFINITY : JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
-    ParentJob.Affinity.Bitmap[0] = ParentLimit;
+    InsertTailList(&ParentJob.ChildJobListHead, &Job.SiblingJobLinks);
+    HOST_CHECK(SetJobLimit(&Job, Limit) == STATUS_SUCCESS);
+    HOST_CHECK(SetJobLimit(&ParentJob, ParentLimit) == STATUS_SUCCESS);
 }
 
 static void
@@ -211,7 +235,7 @@ CheckPlaces(BOOLEAN Suspended)
     WantAffinity(0, 0x6);
     Works("affinity", Suspended, 0x6, NO_PROCESSOR);
     WantAffinity(0, 0);
-    Works("empty affinity", Suspended, ALL_PROCESSORS, NO_PROCESSOR);
+    Works("empty affinity", Suspended, PROCESS_PROCESSORS, NO_PROCESSOR);
     WantAffinity(0, 0x9);
     Works("affinity outside the process", Suspended, 0x9, NO_PROCESSOR);
     WantIdeal(0, 2);
@@ -221,7 +245,7 @@ CheckPlaces(BOOLEAN Suspended)
     WantBoth(0x3, 0, 1);
     Works("both", Suspended, 0x3, 1);
     WantBoth(0, 0, 3);
-    Works("empty affinity, ideal processor", Suspended, ALL_PROCESSORS, 3);
+    Works("empty affinity, ideal processor", Suspended, PROCESS_PROCESSORS, 3);
     WantAffinity(0, 0x6);
     ConfineTo = 0x1;
     Works("affinity, process confined meanwhile", Suspended, 0x6, NO_PROCESSOR);
@@ -251,19 +275,21 @@ CheckPlaces(BOOLEAN Suspended)
 static void
 CheckJobPlaces(const char *What, KAFFINITY Limit, KAFFINITY ParentLimit, BOOLEAN Suspended)
 {
-    KAFFINITY Allowed = (Limit != 0 ? Limit : ALL_PROCESSORS) & (ParentLimit != 0 ? ParentLimit : ALL_PROCESSORS);
+    /* The inner limit counts while it lies within the outer one */
+    KAFFINITY Outer = ParentLimit != 0 ? ParentLimit : ALL_PROCESSORS;
+    KAFFINITY Allowed = Limit != 0 && (Limit & ~Outer) == 0 ? Limit : Outer;
     KAFFINITY Mask;
     UCHAR Number;
 
     WantJobs(Limit, ParentLimit);
     JoinedJob = &Job;
     Want(&ClientId, &TebAddress);
-    Works(What, Suspended, 0x7, NO_PROCESSOR);
+    Works(What, Suspended, PROCESS_PROCESSORS, NO_PROCESSOR);
     for (Mask = 0; Mask <= ALL_PROCESSORS; Mask++)
     {
         WantAffinity(0, Mask);
         if ((Mask & ~Allowed) == 0)
-            Works(What, Suspended, Mask != 0 ? Mask : Allowed, NO_PROCESSOR);
+            Works(What, Suspended, Mask != 0 ? Mask : PROCESS_PROCESSORS, NO_PROCESSOR);
         else
             Fails(What, &Written, Suspended, STATUS_SUCCESS, STATUS_UNSUCCESSFUL, FALSE);
     }
@@ -275,7 +301,7 @@ CheckJobPlaces(const char *What, KAFFINITY Limit, KAFFINITY ParentLimit, BOOLEAN
         else
             Fails(What, &Written, Suspended, STATUS_SUCCESS, STATUS_UNSUCCESSFUL, FALSE);
         WantBoth(0, 0, Number);
-        Works(What, Suspended, Allowed, Number);
+        Works(What, Suspended, PROCESS_PROCESSORS, Number);
     }
     JoinedJob = NULL;
     HOST_CHECK_MSG(Job.JobLock.ActiveCount == 0 && ParentJob.JobLock.ActiveCount == 0 && PspJobListLock.ActiveCount == 0,
@@ -395,14 +421,16 @@ main(void)
         {
             Creator.Tcb.PreviousMode = (CHAR)Mode;
             Want(NULL, NULL);
-            Works("no attributes", (BOOLEAN)Suspended, 0x7, NO_PROCESSOR);
+            Works("no attributes", (BOOLEAN)Suspended, PROCESS_PROCESSORS, NO_PROCESSOR);
             Want(&ClientId, &TebAddress);
-            Works("client ID and block", (BOOLEAN)Suspended, 0x7, NO_PROCESSOR);
+            Works("client ID and block", (BOOLEAN)Suspended, PROCESS_PROCESSORS, NO_PROCESSOR);
             CheckPlaces((BOOLEAN)Suspended);
             CheckJobPlaces("job without a limit", 0, 0, (BOOLEAN)Suspended);
             CheckJobPlaces("job", 0x3, 0, (BOOLEAN)Suspended);
             CheckJobPlaces("job in a limited job", 0, 0x5, (BOOLEAN)Suspended);
-            CheckJobPlaces("two limited jobs", 0x3, 0x6, (BOOLEAN)Suspended);
+            CheckJobPlaces("two limited jobs", 0x1, 0x3, (BOOLEAN)Suspended);
+            CheckJobPlaces("two jobs with limits that overlap", 0x3, 0x6, (BOOLEAN)Suspended);
+            CheckJobPlaces("two jobs with nothing in common", 0x3, 0xC, (BOOLEAN)Suspended);
             CheckJobMeanwhile((BOOLEAN)Suspended);
             CheckLimitMeanwhile((BOOLEAN)Suspended);
             Want(&ClientId, &TebAddress);

@@ -1671,6 +1671,12 @@ KeSetGroupAffinityThread(
     _In_ USHORT Group,
     _In_ KAFFINITY Affinity);
 
+BOOLEAN
+NTAPI
+KeSetLegacyAffinityThread(
+    _Inout_ PKTHREAD Thread,
+    _In_ KAFFINITY Affinity);
+
 NTSTATUS
 NTAPI
 KeSetIdealProcessorThreadEx(

@@ -547,7 +547,6 @@ PspCheckThreadAttributes(
     _Out_ PGROUP_AFFINITY Affinity)
 {
     PROCESSOR_NUMBER Ideal = Attributes->IdealProcessor;
-    KAFFINITY Allowed;
 
     PAGED_CODE();
 
@@ -580,9 +579,7 @@ PspCheckThreadAttributes(
         }
     }
 
-    Allowed = PspQueryJobGroupAffinity(Process, Affinity->Group);
-    if (Affinity->Mask == 0) Affinity->Mask = Allowed;
-    if (Affinity->Mask == 0 || (Affinity->Mask & ~Allowed) != 0) return STATUS_UNSUCCESSFUL;
+    if ((Affinity->Mask & ~PspQueryJobGroupAffinity(Process, Affinity->Group)) != 0) return STATUS_UNSUCCESSFUL;
 
     return STATUS_SUCCESS;
 }
