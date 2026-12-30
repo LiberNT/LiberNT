@@ -230,8 +230,8 @@ ReceiveConnectData(
     MsafdCopy(CalleeData, &Callee, sizeof(Callee));
 }
 
-static ULONG
-BuildTransportAddress(
+ULONG
+MsafdBuildAddress(
     _Out_ PTRANSPORT_ADDRESS Address,
     _In_ const SOCKADDR_STORAGE *Name,
     _In_ INT Length)
@@ -284,7 +284,7 @@ ConnectSocket(
         return Error;
 
     RtlZeroMemory(&Request, sizeof(Request));
-    Size = FIELD_OFFSET(AFD_CONNECT_INFO, RemoteAddress) + BuildTransportAddress(&Request.Info.RemoteAddress, Name, Length);
+    Size = FIELD_OFFSET(AFD_CONNECT_INFO, RemoteAddress) + MsafdBuildAddress(&Request.Info.RemoteAddress, Name, Length);
     HoldConnectEvents(Socket);
     if (Shared->NonBlocking && !MsafdIsConnectionless(Socket))
     {
@@ -389,7 +389,7 @@ WSPConnectEx(
 
     RtlZeroMemory(&Request, sizeof(Request));
     Size = FIELD_OFFSET(AFD_SUPER_CONNECT_INFO, RemoteAddress)
-           + BuildTransportAddress(&Request.Info.RemoteAddress, &Name, SocketAddressLength);
+           + MsafdBuildAddress(&Request.Info.RemoteAddress, &Name, SocketAddressLength);
     HoldConnectEvents(Socket);
     Shared->NonBlockingConnect = FALSE;
 

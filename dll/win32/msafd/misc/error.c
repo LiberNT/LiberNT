@@ -17,6 +17,8 @@ MsafdCompletionError(_In_ NTSTATUS Status)
     {
         case STATUS_SUCCESS:
         case STATUS_RECEIVE_EXPEDITED:
+        case STATUS_RECEIVE_PARTIAL:
+        case STATUS_RECEIVE_PARTIAL_EXPEDITED:
         case STATUS_TIMEOUT:
             return NO_ERROR;
         case STATUS_PENDING:

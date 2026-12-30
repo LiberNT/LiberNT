@@ -222,27 +222,6 @@ MsafdSetInformation(
     return TranslateNtStatusError(MsafdCallDriver(Call, Socket->Handle, IOCTL_AFD_SET_INFO, &Info, sizeof(Info), NULL, 0, NULL));
 }
 
-/* For the files that have no call of their own: only the value and the class are used */
-int
-SetSocketInformation(
-    PSOCKET_INFORMATION Socket,
-    ULONG AfdInformationClass,
-    PBOOLEAN Boolean,
-    PULONG Ulong,
-    PLARGE_INTEGER LargeInteger,
-    LPWSAOVERLAPPED Overlapped,
-    LPWSAOVERLAPPED_COMPLETION_ROUTINE CompletionRoutine)
-{
-    MSAFD_CALL Call;
-    INT Error = MsafdBeginCall(&Call);
-
-    if (Error != NO_ERROR)
-        return SOCKET_ERROR;
-    Error = MsafdSetInformation(&Call, Socket, AfdInformationClass, Boolean ? *Boolean : *Ulong);
-    MsafdEndCall(&Call);
-    return MsafdReturn(Error, NULL);
-}
-
 /* The driver opens the transport objects again for each request; the socket keeps the last pair */
 INT
 MsafdRefreshTdiHandles(

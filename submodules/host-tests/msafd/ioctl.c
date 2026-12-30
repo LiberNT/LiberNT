@@ -234,11 +234,14 @@ static VOID SendMessageCode(VOID)
     SOCKET Socket = NewSocket();
     WSAMSG Message = { 0 };
     WSASENDMSG Request = { 0 };
+    DWORD Sent = 0;
 
+    Sim.Transfers = TRUE;
+    Request.lpNumberOfBytesSent = &Sent;
     HOST_CHECK(Ioctl(Socket, SIO_EXT_SENDMSG, &Request, sizeof(Request) - 1, NULL, 0) == WSAEFAULT);
-    HOST_CHECK(Ioctl(Socket, SIO_EXT_SENDMSG, &Request, sizeof(Request), NULL, 0) == WSAEFAULT && !SendTos);
+    HOST_CHECK(Ioctl(Socket, SIO_EXT_SENDMSG, &Request, sizeof(Request), NULL, 0) == WSAEFAULT && !Count(IOCTL_AFD_SEND));
     Request.lpMsg = &Message;
-    HOST_CHECK(Ioctl(Socket, SIO_EXT_SENDMSG, &Request, sizeof(Request), NULL, 0) == NO_ERROR && SendTos == 1);
+    HOST_CHECK(Ioctl(Socket, SIO_EXT_SENDMSG, &Request, sizeof(Request), NULL, 0) == NO_ERROR && Count(IOCTL_AFD_SEND) == 1);
     Close(Socket);
     NothingLeft();
 }

@@ -131,7 +131,7 @@ MsafdFinishAccept(
     _Inout_ PSOCKET_INFORMATION Socket)
 {
     PSOCK_SHARED_INFO From = Listener->SharedData, To = Socket->SharedData;
-    INT Error, Result = NO_ERROR;
+    INT Error;
 
     To->State = SocketConnected;
     To->ConnectTime = MsafdSecondsSince1970();
@@ -159,12 +159,10 @@ MsafdFinishAccept(
     To->SizeOfSendBuffer = From->SizeOfSendBuffer;
 
     if (From->AsyncEvents)
-        Result = WSPAsyncSelect(Socket->Handle, From->hWnd, From->wMsg, From->AsyncEvents, &Error);
+        Error = MsafdSelectWindowEvents(Call, Socket, From->hWnd, From->wMsg, From->AsyncEvents);
     else if (Listener->EventObject && Listener->NetworkEvents)
-        Result = WSPEventSelect(Socket->Handle, Listener->EventObject, Listener->NetworkEvents, &Error);
-    if (Result == SOCKET_ERROR)
-        return Error == NO_ERROR ? WSAENOBUFS : Error;
-    return MsafdStoreContext(Call, Socket);
+        Error = MsafdSelectEvents(Call, Socket, Listener->EventObject, Listener->NetworkEvents);
+    return Error == NO_ERROR ? MsafdStoreContext(Call, Socket) : Error;
 }
 
 static INT

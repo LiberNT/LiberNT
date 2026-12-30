@@ -92,7 +92,17 @@ static struct
     NTSTATUS PollRefusal;
     struct { HWND Window; UINT Message; SOCKET Socket; LPARAM Parameter; } Messages[16];
     ULONG MessageCount;
+    BOOLEAN Transfers, TransferPends, TransferWaits, NeverEnds;
+    NTSTATUS TransferStatus;
+    ULONG_PTR Moved;
+    CALL Late;
+    HANDLE BadEvent;
+    ULONG Cancels, TimedWaits;
+    NTSTATUS EventStatus[AFD_MAX_EVENTS];
+    const char *PeerData;
 } Sim;
+
+#define NO_WINDOW ((HWND)0x99)
 
 static HELPER_DATA Helper;
 static WSAPROTOCOL_INFOW TcpInfo;
@@ -199,6 +209,12 @@ DWORD WINAPI WaitForSingleObjectEx(HANDLE Handle, DWORD Milliseconds, BOOL Alert
     HOST_CHECK(i < ARRAYSIZE(Sim.Waiting));
     if (i == ARRAYSIZE(Sim.Waiting))
         return WAIT_FAILED;
+    Sim.TimedWaits += Milliseconds != INFINITE;
+    if (Sim.NeverEnds && Milliseconds != INFINITE)
+    {
+        Sim.Now += Milliseconds;
+        return WAIT_TIMEOUT;
+    }
     Sim.Waiting[i].Iosb->Status = Sim.Waiting[i].Status;
     Sim.Waiting[i].Iosb->Information = Sim.Waiting[i].Information;
     Sim.Waiting[i].Event = NULL;
@@ -236,6 +252,7 @@ BOOLEAN NTAPI RtlTimeToSecondsSince1970(PLARGE_INTEGER Time, PULONG Seconds)
 
 DWORD WINAPI GetLastError(VOID) { return Sim.LastError; }
 VOID WINAPI SetLastError(DWORD Error) { Sim.LastError = Error; }
+VOID WSAAPI WSASetLastError(INT Error) { Sim.LastError = Error; }
 HANDLE WINAPI GetCurrentProcess(VOID) { return THIS_PROCESS; }
 BOOLEAN NTAPI RtlDllShutdownInProgress(VOID) { return Sim.ShutdownInProgress; }
 VOID NTAPI RtlInitUnicodeString(PUNICODE_STRING String, PCWSTR Source)
@@ -463,6 +480,72 @@ static ULONG Count(ULONG Code)
 
 static VOID Forget(VOID) { Sim.CallCount = Sim.NoteCount = 0; }
 
+static BOOL IsTransfer(ULONG Code)
+{
+    return Sim.Transfers && (Code == IOCTL_AFD_SEND || Code == IOCTL_AFD_RECV || Code == IOCTL_AFD_SEND_DATAGRAM
+                             || Code == IOCTL_AFD_RECV_DATAGRAM);
+}
+
+static VOID CompleteCall(const CALL *Call)
+{
+    Sim.EventsSet += Call->Event && Call->Event == Sim.UserEvent;
+    if (Call->Routine)
+    {
+        HOST_CHECK(Sim.ApcCount < ARRAYSIZE(Sim.Apcs));
+        Sim.Apcs[Sim.ApcCount].Routine = Call->Routine;
+        Sim.Apcs[Sim.ApcCount].Context = Call->Context;
+        Sim.Apcs[Sim.ApcCount++].Iosb = Call->Iosb;
+    }
+    else if (Call->Context)
+    {
+        Sim.Packets++;
+        Sim.LastPacket = Call->Context;
+    }
+}
+
+/* What a call finds out about the reference that is held for it */
+static LONG ReferencesDuringCall;
+static VOID NoteReferences(SOCKET Handle)
+{
+    PSOCKET_INFORMATION Socket;
+
+    ReferencesDuringCall = 0;
+    for (Socket = SocketListHead; Socket; Socket = Socket->NextSocket)
+        if (Socket->Handle == Handle)
+            ReferencesDuringCall = Socket->RefCount;
+}
+
+NTSTATUS NTAPI NtQueryEvent(HANDLE Event, EVENT_INFORMATION_CLASS Class, PVOID Information, ULONG Length, PULONG Returned)
+{
+    return Event == Sim.BadEvent ? STATUS_INVALID_HANDLE : STATUS_SUCCESS;
+}
+NTSTATUS NTAPI NtCancelIoFileEx(HANDLE File, PIO_STATUS_BLOCK Iosb, PIO_STATUS_BLOCK Cancel)
+{
+    ULONG i;
+
+    Sim.Cancels++;
+    Sim.NeverEnds = FALSE;
+    for (i = 0; i < ARRAYSIZE(Sim.Waiting); i++)
+        if (Sim.Waiting[i].Event && Sim.Waiting[i].Iosb == Iosb)
+            Sim.Waiting[i].Status = STATUS_CANCELLED;
+    return STATUS_SUCCESS;
+}
+BOOL WINAPI GetOverlappedResult(HANDLE File, LPOVERLAPPED Overlapped, LPDWORD Bytes, BOOL Wait)
+{
+    NTSTATUS Status = (NTSTATUS)Overlapped->Internal;
+
+    NoteReferences((SOCKET)File);
+    if (Status == STATUS_PENDING)
+    {
+        Sim.LastError = ERROR_IO_INCOMPLETE;
+        return FALSE;
+    }
+    *Bytes = (DWORD)Overlapped->InternalHigh;
+    Sim.LastError = NT_SUCCESS(Status) ? NO_ERROR : ERROR_GEN_FAILURE;
+    return NT_SUCCESS(Status);
+}
+BOOL WINAPI IsWindow(HWND Window) { return Window && Window != NO_WINDOW; }
+
 NTSTATUS NTAPI NtDeviceIoControlFile(HANDLE File, HANDLE Event, PIO_APC_ROUTINE Routine, PVOID Context, PIO_STATUS_BLOCK Iosb,
                                      ULONG Code, PVOID Input, ULONG InputLength, PVOID Output, ULONG OutputLength)
 {
@@ -499,7 +582,20 @@ NTSTATUS NTAPI NtDeviceIoControlFile(HANDLE File, HANDLE Event, PIO_APC_ROUTINE 
     }
     if (!IndexOf(File) || Sim.Handles[IndexOf(File)] != EndpointHandle)
         return STATUS_INVALID_HANDLE;
-    if (Sim.FailCode == Code && Sim.FailTimes)
+    if (Event && Event == Sim.BadEvent)
+        return STATUS_INVALID_HANDLE;
+    NoteReferences((SOCKET)File);
+    if (IsTransfer(Code))
+    {
+        Status = Sim.TransferStatus;
+        Information = Sim.Moved;
+        if (Sim.TransferPends && !Sim.TransferWaits && (((PAFD_SEND_INFO)Input)->AfdFlags & AFD_OVERLAPPED))
+        {
+            Sim.Late = *Call;
+            return STATUS_PENDING;
+        }
+    }
+    else if (Sim.FailCode == Code && Sim.FailTimes)
     {
         Sim.FailTimes--;
         Status = Sim.FailStatus;
@@ -570,6 +666,15 @@ NTSTATUS NTAPI NtDeviceIoControlFile(HANDLE File, HANDLE Event, PIO_APC_ROUTINE 
                 Status = STATUS_TIMEOUT;
             }
             break;
+        case IOCTL_AFD_ENUM_NETWORK_EVENTS:
+            ((PAFD_ENUM_NETWORK_EVENTS_INFO)Input)->PollEvents = Sim.PollEvents;
+            memcpy(((PAFD_ENUM_NETWORK_EVENTS_INFO)Input)->EventStatus, Sim.EventStatus, sizeof(Sim.EventStatus));
+            break;
+        case IOCTL_AFD_GET_DISCONNECT_DATA:
+            Status = Sim.PeerData ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
+            if (Sim.PeerData)
+                memcpy(Output, Sim.PeerData, min(OutputLength, strlen(Sim.PeerData)));
+            break;
         case IOCTL_AFD_RECV:
             Status = Sim.Urgent ? STATUS_RECEIVE_EXPEDITED : STATUS_CANT_WAIT;
             break;
@@ -577,7 +682,7 @@ NTSTATUS NTAPI NtDeviceIoControlFile(HANDLE File, HANDLE Event, PIO_APC_ROUTINE 
 
     if (Sim.PendCode == Code)
         Status = Sim.LateStatus;
-    if ((Sim.Pend || Sim.PendCode == Code) && Event && !Routine)
+    if ((Sim.Pend || Sim.PendCode == Code || (IsTransfer(Code) && Sim.TransferPends)) && Event && !Routine)
     {
         for (i = 0; i < ARRAYSIZE(Sim.Waiting) && Sim.Waiting[i].Event; i++);
         HOST_CHECK(i < ARRAYSIZE(Sim.Waiting));
@@ -589,23 +694,11 @@ NTSTATUS NTAPI NtDeviceIoControlFile(HANDLE File, HANDLE Event, PIO_APC_ROUTINE 
         Sim.Waiting[i].Information = Information;
         return STATUS_PENDING;
     }
-    if (NT_SUCCESS(Status))
+    if (!NT_ERROR(Status))
     {
         Iosb->Status = Status;
         Iosb->Information = Information;
-        Sim.EventsSet += Event && Event == Sim.UserEvent;
-        if (Routine)
-        {
-            HOST_CHECK(Sim.ApcCount < ARRAYSIZE(Sim.Apcs));
-            Sim.Apcs[Sim.ApcCount].Routine = Routine;
-            Sim.Apcs[Sim.ApcCount].Context = Context;
-            Sim.Apcs[Sim.ApcCount++].Iosb = Iosb;
-        }
-        else if (Context)
-        {
-            Sim.Packets++;
-            Sim.LastPacket = Context;
-        }
+        CompleteCall(Call);
     }
     return Status;
 }
@@ -762,17 +855,6 @@ INT SockGetHelperForFamily(INT Family, PHELPER_DATA *Data)
 }
 
 /* The other files of the provider */
-static ULONG EventSelects, AsyncSelects, SendTos;
-static LONG SelectedEvents;
-INT WSPAPI WSPEventSelect(SOCKET Handle, WSAEVENT Event, LONG Events, LPINT Error) { EventSelects++; SelectedEvents = Events; return 0; }
-INT WSPAPI WSPAsyncSelect(SOCKET Handle, HWND Window, UINT Message, LONG Events, LPINT Error) { AsyncSelects++; SelectedEvents = Events; return 0; }
-INT WSPAPI WSPSendTo(SOCKET Handle, LPWSABUF Buffers, DWORD BufferCount, LPDWORD Sent, DWORD Flags, const SOCKADDR *To, INT ToLength,
-                     LPWSAOVERLAPPED Overlapped, LPWSAOVERLAPPED_COMPLETION_ROUTINE Routine, LPWSATHREADID Thread, LPINT Error)
-{
-    SendTos++;
-    *Error = NO_ERROR;
-    return 0;
-}
 INT WSPAPI WSPSelect(INT Count, fd_set *Read, fd_set *Write, fd_set *Except, const struct timeval *Timeout, LPINT Error)
 {
     if (Sim.NothingToAccept)
@@ -787,30 +869,9 @@ BOOL WSPAPI WSPAcceptEx(SOCKET a, SOCKET b, PVOID c, DWORD d, DWORD e, DWORD f, 
 BOOL WSPAPI WSPDisconnectEx(SOCKET a, LPOVERLAPPED b, DWORD c, DWORD d) { return FALSE; }
 BOOL WSPAPI WSPTransmitFile(SOCKET a, HANDLE b, DWORD c, DWORD d, LPOVERLAPPED e, LPTRANSMIT_FILE_BUFFERS f, DWORD g) { return FALSE; }
 BOOL WSPAPI WSPTransmitPackets(SOCKET a, LPTRANSMIT_PACKETS_ELEMENT b, DWORD c, DWORD d, LPOVERLAPPED e, DWORD f) { return FALSE; }
-INT PASCAL WSPRecvMsg(SOCKET a, LPWSAMSG b, LPDWORD c, LPWSAOVERLAPPED d, LPWSAOVERLAPPED_COMPLETION_ROUTINE e) { return 0; }
 INT WSPAPI WSPCancelBlockingCall(LPINT a) { return 0; }
-INT WSPAPI WSPRecvDisconnect(SOCKET a, LPWSABUF b, LPINT c) { return 0; }
-INT WSPAPI WSPSendDisconnect(SOCKET a, LPWSABUF b, LPINT c) { return 0; }
 BOOL WSPAPI WSPGetQOSByName(SOCKET a, LPWSABUF b, LPQOS c, LPINT d) { return FALSE; }
 SOCKET WSPAPI WSPJoinLeaf(SOCKET a, const SOCKADDR *b, INT c, LPWSABUF d, LPWSABUF e, LPQOS f, LPQOS g, DWORD h, LPINT i) { return 0; }
-/* What a call finds out about the reference that is held for it */
-static LONG ReferencesDuringCall;
-static INT NoteReferences(SOCKET Handle)
-{
-    PSOCKET_INFORMATION Socket = GetSocketStructure(Handle);
-
-    ReferencesDuringCall = Socket ? Socket->RefCount : 0;
-    return 0;
-}
-INT WSPAPI WSPEnumNetworkEvents(SOCKET a, WSAEVENT b, LPWSANETWORKEVENTS c, LPINT d) { return NoteReferences(a); }
-BOOL WSPAPI WSPGetOverlappedResult(SOCKET a, LPWSAOVERLAPPED b, LPDWORD c, BOOL d, LPDWORD e, LPINT f) { return NoteReferences(a); }
-INT WSPAPI WSPRecv(SOCKET a, LPWSABUF b, DWORD c, LPDWORD d, LPDWORD e, LPWSAOVERLAPPED f, LPWSAOVERLAPPED_COMPLETION_ROUTINE g,
-                   LPWSATHREADID h, LPINT i) { return NoteReferences(a); }
-INT WSPAPI WSPRecvFrom(SOCKET a, LPWSABUF b, DWORD c, LPDWORD d, LPDWORD e, LPSOCKADDR f, LPINT g, LPWSAOVERLAPPED h,
-                       LPWSAOVERLAPPED_COMPLETION_ROUTINE i, LPWSATHREADID j, LPINT k) { return NoteReferences(a); }
-INT WSPAPI WSPSend(SOCKET a, LPWSABUF b, DWORD c, LPDWORD d, DWORD e, LPWSAOVERLAPPED f, LPWSAOVERLAPPED_COMPLETION_ROUTINE g,
-                   LPWSATHREADID h, LPINT i) { return NoteReferences(a); }
-INT PASCAL WSPSendMsg(SOCKET a, LPWSAMSG b, DWORD c, LPDWORD d, LPWSAOVERLAPPED e, LPWSAOVERLAPPED_COMPLETION_ROUTINE f) { return 0; }
 VOID WSPAPI WSPGetAcceptExSockaddrs(PVOID a, DWORD b, DWORD c, DWORD d, struct sockaddr **e, LPINT f, struct sockaddr **g, LPINT h) { }
 
 static SOCKET WSPAPI ModifyHandle(DWORD Catalog, SOCKET Handle, LPINT Error)
@@ -894,6 +955,18 @@ static VOID RunOutOfEvents(VOID)
         Sim.ThreadFree(Sim.ThreadValue);
     Sim.ThreadValue = NULL;
     Sim.FailEvents = TRUE;
+}
+
+/* An overlapped transfer that the driver has kept ends */
+static VOID EndTransfer(NTSTATUS Status, ULONG_PTR Moved)
+{
+    HOST_CHECK(Sim.Late.Iosb != NULL);
+    if (!Sim.Late.Iosb)
+        return;
+    Sim.Late.Iosb->Status = Status;
+    Sim.Late.Iosb->Information = Moved;
+    CompleteCall(&Sim.Late);
+    Sim.Late.Iosb = NULL;
 }
 
 /* Nothing of a case may be left but the event that the thread keeps */

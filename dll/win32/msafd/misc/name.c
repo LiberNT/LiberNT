@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Winsock service provider
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The local and the remote name of a socket, and shutting down one or both directions
+ * PURPOSE:     The local and the remote name of a socket, and shutting down one or both directions, with or without data
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -165,4 +165,95 @@ WSPShutdown(
         MsafdEndCall(&Call);
     }
     return MsafdReturn(Error, lpErrno);
+}
+
+/* The data goes out with the end of the connection */
+static INT
+SetDisconnectData(
+    _Inout_ PMSAFD_CALL Call,
+    _In_ PSOCKET_INFORMATION Socket,
+    _In_ const WSABUF *Buffer)
+{
+    WSABUF Copy;
+    PVOID Data;
+    INT Error;
+
+    if (MsafdCopy(&Copy, Buffer, sizeof(Copy)) != NO_ERROR)
+        return WSAEFAULT;
+    if (!Copy.buf || !Copy.len)
+        return NO_ERROR;
+    Data = HeapAlloc(GlobalHeap, 0, Copy.len);
+    if (!Data)
+        return WSAENOBUFS;
+    Error = MsafdCopy(Data, Copy.buf, Copy.len);
+    if (Error == NO_ERROR)
+        Error = TranslateNtStatusError(MsafdCallDriver(Call, Socket->Handle, IOCTL_AFD_SET_DISCONNECT_DATA, Data, Copy.len, NULL, 0,
+                                                       NULL));
+    HeapFree(GlobalHeap, 0, Data);
+    return Error;
+}
+
+/* The length stays as it was, also for a peer that has sent none */
+static INT
+GetDisconnectData(
+    _Inout_ PMSAFD_CALL Call,
+    _In_ PSOCKET_INFORMATION Socket,
+    _In_ const WSABUF *Buffer)
+{
+    NTSTATUS Status;
+    WSABUF Copy;
+
+    if (MsafdCopy(&Copy, Buffer, sizeof(Copy)) != NO_ERROR)
+        return WSAEFAULT;
+    if (!Copy.buf || !Copy.len)
+        return NO_ERROR;
+    Status = MsafdCallDriver(Call, Socket->Handle, IOCTL_AFD_GET_DISCONNECT_DATA, NULL, 0, Copy.buf, Copy.len, NULL);
+    return Status == STATUS_INVALID_PARAMETER ? NO_ERROR : TranslateNtStatusError(Status);
+}
+
+static INT
+DisconnectWithData(
+    _In_ SOCKET Handle,
+    _In_ INT How,
+    _In_opt_ const WSABUF *Buffer)
+{
+    PSOCKET_INFORMATION Socket = GetSocketStructure(Handle);
+    MSAFD_CALL Call;
+    INT Error;
+
+    if (!Socket)
+        return WSAENOTSOCK;
+    Error = MsafdBeginCall(&Call);
+    if (Error != NO_ERROR)
+        return Error;
+    if (!MsafdIsConnectionless(Socket) && !MsafdDriverConnected(&Call, Socket))
+        Error = WSAENOTCONN;
+    else if (How == SD_SEND && Buffer)
+        Error = SetDisconnectData(&Call, Socket, Buffer);
+    if (Error == NO_ERROR)
+        Error = ShutdownSocket(&Call, Socket, How);
+    if (Error == NO_ERROR && How == SD_RECEIVE && Buffer)
+        Error = GetDisconnectData(&Call, Socket, Buffer);
+    MsafdEndCall(&Call);
+    return Error;
+}
+
+INT
+WSPAPI
+WSPSendDisconnect(
+    SOCKET Handle,
+    LPWSABUF Buffer,
+    LPINT lpErrno)
+{
+    return MsafdReturn(DisconnectWithData(Handle, SD_SEND, Buffer), lpErrno);
+}
+
+INT
+WSPAPI
+WSPRecvDisconnect(
+    SOCKET Handle,
+    LPWSABUF Buffer,
+    LPINT lpErrno)
+{
+    return MsafdReturn(DisconnectWithData(Handle, SD_RECEIVE, Buffer), lpErrno);
 }

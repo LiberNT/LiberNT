@@ -1,246 +1,169 @@
 /*
- * COPYRIGHT:   See COPYING in the top level directory
- * PROJECT:     ReactOS Ancillary Function Driver DLL
- * FILE:        dll/win32/msafd/misc/event.c
- * PURPOSE:     Event handling
- * PROGRAMMERS: Casper S. Hornstrup (chorns@users.sourceforge.net)
- *              Alex Ionescu (alex@relsoft.net)
- * REVISIONS:
- *   CSH  15/06/2001 - Created
- *   Alex 16/07/2004 - Complete Rewrite
+ * PROJECT:     LiberNT Winsock service provider
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Network events that set an event of the application, and what has happened since it last asked
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <msafd.h>
+#include "provider.h"
 
-int
-WSPAPI
-WSPEventSelect(
-    IN SOCKET Handle,
-    IN WSAEVENT hEventObject,
-    IN long lNetworkEvents,
-    OUT LPINT lpErrno)
+/* In the order in which the window messages of one poll are posted */
+const MSAFD_NETWORK_EVENT MsafdNetworkEvents[MSAFD_NETWORK_EVENT_COUNT] =
 {
-    IO_STATUS_BLOCK        IOSB;
-    AFD_EVENT_SELECT_INFO  EventSelectInfo;
-    PSOCKET_INFORMATION    Socket = NULL;
-    NTSTATUS               Status;
-    BOOLEAN                BlockMode;
-    HANDLE                 SockEvent;
+    { FD_CONNECT, FD_CONNECT_BIT, AFD_EVENT_CONNECT | AFD_EVENT_CONNECT_FAIL },
+    { FD_READ, FD_READ_BIT, AFD_EVENT_RECEIVE },
+    { FD_OOB, FD_OOB_BIT, AFD_EVENT_OOB_RECEIVE },
+    { FD_WRITE, FD_WRITE_BIT, AFD_EVENT_SEND },
+    { FD_ACCEPT, FD_ACCEPT_BIT, AFD_EVENT_ACCEPT },
+    { FD_CLOSE, FD_CLOSE_BIT, AFD_EVENT_DISCONNECT | AFD_EVENT_ABORT | AFD_EVENT_CLOSE },
+    { FD_QOS, FD_QOS_BIT, AFD_EVENT_QOS },
+    { FD_GROUP_QOS, FD_GROUP_QOS_BIT, AFD_EVENT_GROUP_QOS },
+    { FD_ROUTING_INTERFACE_CHANGE, FD_ROUTING_INTERFACE_CHANGE_BIT, AFD_EVENT_ROUTING_INTERFACE_CHANGE },
+    { FD_ADDRESS_LIST_CHANGE, FD_ADDRESS_LIST_CHANGE_BIT, AFD_EVENT_ADDRESS_LIST_CHANGE },
+};
 
-    TRACE("WSPEventSelect (%lx) %lx %lx\n", Handle, hEventObject, lNetworkEvents);
+ULONG
+MsafdPolledEvents(
+    _In_ LONG NetworkEvents)
+{
+    ULONG Index, Polled = 0;
 
-    /* Get the Socket Structure associate to this Socket*/
-    Socket = GetSocketStructure(Handle);
-    if (!Socket)
-    {
-        if (lpErrno) *lpErrno = WSAENOTSOCK;
-        return SOCKET_ERROR;
-    }
-
-    Status = NtCreateEvent(&SockEvent, EVENT_ALL_ACCESS,
-                           NULL, SynchronizationEvent, FALSE);
-
-    if (!NT_SUCCESS(Status)) return SOCKET_ERROR;
-
-    /* Set Socket to Non-Blocking */
-    BlockMode = TRUE;
-    SetSocketInformation(Socket, AFD_INFO_BLOCKING_MODE, &BlockMode, NULL, NULL, NULL, NULL);
-    Socket->SharedData->NonBlocking = TRUE;
-
-    /* Deactivate Async Select if there is one */
-    if (Socket->EventObject) {
-        Socket->SharedData->hWnd = NULL;
-        Socket->SharedData->wMsg = 0;
-        Socket->SharedData->AsyncEvents = 0;
-        Socket->SharedData->SequenceNumber++; // This will kill Async Select after the next completion
-    }
-
-    /* Set Structure Info */
-    EventSelectInfo.EventObject = hEventObject;
-    EventSelectInfo.Events = 0;
-
-    /* Set Events to wait for */
-    if (lNetworkEvents & FD_READ) {
-        EventSelectInfo.Events |= AFD_EVENT_RECEIVE;
-    }
-
-    if (lNetworkEvents & FD_WRITE) {
-        EventSelectInfo.Events |= AFD_EVENT_SEND;
-    }
-
-    if (lNetworkEvents & FD_OOB) {
-        EventSelectInfo.Events |= AFD_EVENT_OOB_RECEIVE;
-    }
-
-    if (lNetworkEvents & FD_ACCEPT) {
-        EventSelectInfo.Events |= AFD_EVENT_ACCEPT;
-    }
-
-    if (lNetworkEvents & FD_CONNECT) {
-        EventSelectInfo.Events |= AFD_EVENT_CONNECT | AFD_EVENT_CONNECT_FAIL;
-    }
-
-    if (lNetworkEvents & FD_CLOSE) {
-        EventSelectInfo.Events |= AFD_EVENT_DISCONNECT | AFD_EVENT_ABORT | AFD_EVENT_CLOSE;
-    }
-
-    if (lNetworkEvents & FD_QOS) {
-        EventSelectInfo.Events |= AFD_EVENT_QOS;
-    }
-
-    if (lNetworkEvents & FD_GROUP_QOS) {
-        EventSelectInfo.Events |= AFD_EVENT_GROUP_QOS;
-    }
-
-    /* Send IOCTL */
-    Status = NtDeviceIoControlFile((HANDLE)Handle,
-                                   SockEvent,
-                                   NULL,
-                                   NULL,
-                                   &IOSB,
-                                   IOCTL_AFD_EVENT_SELECT,
-                                   &EventSelectInfo,
-                                   sizeof(EventSelectInfo),
-                                   NULL,
-                                   0);
-
-    /* Wait for return */
-    if (Status == STATUS_PENDING) {
-        MsafdWaitForAlert(SockEvent);
-        Status = IOSB.Status;
-    }
-
-    NtClose (SockEvent);
-
-    if (Status != STATUS_SUCCESS)
-    {
-        ERR("Got status 0x%08x.\n", Status);
-        return MsafdReturnWithErrno(Status, lpErrno, 0, NULL);
-    }
-
-    /* Set Socket Data*/
-    Socket->EventObject = hEventObject;
-    Socket->NetworkEvents = lNetworkEvents;
-
-    TRACE("Leaving\n");
-
-    return 0;
+    for (Index = 0; Index < MSAFD_NETWORK_EVENT_COUNT; Index++)
+        if (NetworkEvents & MsafdNetworkEvents[Index].Event)
+            Polled |= MsafdNetworkEvents[Index].Polled;
+    return Polled;
 }
 
+INT
+MsafdSetNonBlocking(
+    _Inout_ PMSAFD_CALL Call,
+    _Inout_ PSOCKET_INFORMATION Socket)
+{
+    INT Error;
+
+    if (Socket->SharedData->NonBlocking)
+        return NO_ERROR;
+    Error = MsafdSetInformation(Call, Socket, AFD_INFO_BLOCKING_MODE, TRUE);
+    if (Error == NO_ERROR)
+        Socket->SharedData->NonBlocking = TRUE;
+    return Error;
+}
+
+INT
+MsafdSelectEvents(
+    _Inout_ PMSAFD_CALL Call,
+    _Inout_ PSOCKET_INFORMATION Socket,
+    _In_opt_ HANDLE Event,
+    _In_ LONG NetworkEvents)
+{
+    AFD_EVENT_SELECT_INFO Info = { Event, MsafdPolledEvents(NetworkEvents) };
+    INT Error;
+
+    Error = TranslateNtStatusError(MsafdCallDriver(Call, Socket->Handle, IOCTL_AFD_EVENT_SELECT, &Info, sizeof(Info), NULL, 0, NULL));
+    if (Error == NO_ERROR)
+    {
+        Socket->EventObject = Event;
+        Socket->NetworkEvents = NetworkEvents;
+    }
+    return Error;
+}
+
+static INT
+SelectSocketEvents(
+    _Inout_ PMSAFD_CALL Call,
+    _Inout_ PSOCKET_INFORMATION Socket,
+    _In_opt_ HANDLE Event,
+    _In_ LONG NetworkEvents)
+{
+    INT Error = MsafdSetNonBlocking(Call, Socket);
+
+    if (Error != NO_ERROR)
+        return Error;
+    if (Socket->SharedData->AsyncEvents)
+        MsafdStoreWindowSelection(Socket, NULL, 0, 0);
+    if ((NetworkEvents & ~FD_ALL_EVENTS) || (NetworkEvents && !Event))
+        return WSAEINVAL;
+    return MsafdSelectEvents(Call, Socket, Event, NetworkEvents);
+}
 
 INT
 WSPAPI
-WSPEnumNetworkEvents(
-    IN  SOCKET Handle,
-    IN  WSAEVENT hEventObject,
-    OUT LPWSANETWORKEVENTS lpNetworkEvents,
-    OUT LPINT lpErrno)
+WSPEventSelect(
+    SOCKET Handle,
+    WSAEVENT Event,
+    LONG NetworkEvents,
+    LPINT lpErrno)
 {
-    AFD_ENUM_NETWORK_EVENTS_INFO EnumReq;
-    IO_STATUS_BLOCK              IOSB;
-    PSOCKET_INFORMATION          Socket = NULL;
-    NTSTATUS                     Status;
-    HANDLE                       SockEvent;
+    PSOCKET_INFORMATION Socket = GetSocketStructure(Handle);
+    MSAFD_CALL Call;
+    INT Error;
 
-    TRACE("Called (lpNetworkEvents %x)\n", lpNetworkEvents);
-
-    /* Get the Socket Structure associate to this Socket*/
-    Socket = GetSocketStructure(Handle);
     if (!Socket)
-    {
-       if (lpErrno) *lpErrno = WSAENOTSOCK;
-       return SOCKET_ERROR;
-    }
-    if (!lpNetworkEvents)
-    {
-       if (lpErrno) *lpErrno = WSAEFAULT;
-       return SOCKET_ERROR;
-    }
-
-    Status = NtCreateEvent(&SockEvent, EVENT_ALL_ACCESS,
-                           NULL, SynchronizationEvent, FALSE);
-
-    if( !NT_SUCCESS(Status) ) {
-        ERR("Could not make an event %x\n", Status);
-        return SOCKET_ERROR;
-    }
-
-    EnumReq.Event = hEventObject;
-
-    /* Send IOCTL */
-    Status = NtDeviceIoControlFile((HANDLE)Handle,
-                                   SockEvent,
-                                   NULL,
-                                   NULL,
-                                   &IOSB,
-                                   IOCTL_AFD_ENUM_NETWORK_EVENTS,
-                                   &EnumReq,
-                                   sizeof(EnumReq),
-                                   NULL,
-                                   0);
-
-    /* Wait for return */
-    if (Status == STATUS_PENDING) {
-        MsafdWaitForAlert(SockEvent);
-        Status = IOSB.Status;
-    }
-
-    NtClose (SockEvent);
-
-    if (Status != STATUS_SUCCESS)
-    {
-        ERR("Status 0x%08x\n", Status);
-        return MsafdReturnWithErrno(Status, lpErrno, 0, NULL);
-    }
-
-    lpNetworkEvents->lNetworkEvents = 0;
-
-    /* Set Events to wait for */
-    if (EnumReq.PollEvents & AFD_EVENT_RECEIVE) {
-        lpNetworkEvents->lNetworkEvents |= FD_READ;
-        lpNetworkEvents->iErrorCode[FD_READ_BIT] = TranslateNtStatusError(EnumReq.EventStatus[FD_READ_BIT]);
-    }
-
-    if (EnumReq.PollEvents & AFD_EVENT_SEND) {
-        lpNetworkEvents->lNetworkEvents |= FD_WRITE;
-        lpNetworkEvents->iErrorCode[FD_WRITE_BIT] = TranslateNtStatusError(EnumReq.EventStatus[FD_WRITE_BIT]);
-    }
-
-    if (EnumReq.PollEvents & AFD_EVENT_OOB_RECEIVE) {
-        lpNetworkEvents->lNetworkEvents |= FD_OOB;
-        lpNetworkEvents->iErrorCode[FD_OOB_BIT] = TranslateNtStatusError(EnumReq.EventStatus[FD_OOB_BIT]);
-    }
-
-    if (EnumReq.PollEvents & AFD_EVENT_ACCEPT) {
-        lpNetworkEvents->lNetworkEvents |= FD_ACCEPT;
-        lpNetworkEvents->iErrorCode[FD_ACCEPT_BIT] = TranslateNtStatusError(EnumReq.EventStatus[FD_ACCEPT_BIT]);
-    }
-
-    if (EnumReq.PollEvents &
-            (AFD_EVENT_CONNECT | AFD_EVENT_CONNECT_FAIL)) {
-        lpNetworkEvents->lNetworkEvents |= FD_CONNECT;
-        lpNetworkEvents->iErrorCode[FD_CONNECT_BIT] = TranslateNtStatusError(EnumReq.EventStatus[FD_CONNECT_BIT]);
-    }
-
-    if (EnumReq.PollEvents &
-            (AFD_EVENT_DISCONNECT | AFD_EVENT_ABORT | AFD_EVENT_CLOSE)) {
-        lpNetworkEvents->lNetworkEvents |= FD_CLOSE;
-        lpNetworkEvents->iErrorCode[FD_CLOSE_BIT] = TranslateNtStatusError(EnumReq.EventStatus[FD_CLOSE_BIT]);
-    }
-
-    if (EnumReq.PollEvents & AFD_EVENT_QOS) {
-        lpNetworkEvents->lNetworkEvents |= FD_QOS;
-        lpNetworkEvents->iErrorCode[FD_QOS_BIT] = TranslateNtStatusError(EnumReq.EventStatus[FD_QOS_BIT]);
-    }
-
-    if (EnumReq.PollEvents & AFD_EVENT_GROUP_QOS) {
-        lpNetworkEvents->lNetworkEvents |= FD_GROUP_QOS;
-        lpNetworkEvents->iErrorCode[FD_GROUP_QOS_BIT] = TranslateNtStatusError(EnumReq.EventStatus[FD_GROUP_QOS_BIT]);
-    }
-
-    TRACE("Leaving\n");
-
-    return MsafdReturnWithErrno(STATUS_SUCCESS, lpErrno, 0, NULL);
+        return MsafdReturn(WSAENOTSOCK, lpErrno);
+    Error = MsafdBeginCall(&Call);
+    if (Error != NO_ERROR)
+        return MsafdReturn(Error, lpErrno);
+    EnterCriticalSection(&Socket->Lock);
+    Error = SelectSocketEvents(&Call, Socket, Event, NetworkEvents);
+    LeaveCriticalSection(&Socket->Lock);
+    MsafdEndCall(&Call);
+    return MsafdReturn(Error, lpErrno);
 }
 
-/* EOF */
+static VOID
+DescribeEvents(
+    _In_ const AFD_ENUM_NETWORK_EVENTS_INFO *Info,
+    _Inout_ LPWSANETWORKEVENTS NetworkEvents)
+{
+    const MSAFD_NETWORK_EVENT *Entry;
+    ULONG Index;
+    INT Error;
+
+    NetworkEvents->lNetworkEvents = 0;
+    for (Index = 0; Index < MSAFD_NETWORK_EVENT_COUNT; Index++)
+    {
+        Entry = &MsafdNetworkEvents[Index];
+        if (!(Info->PollEvents & Entry->Polled))
+            continue;
+        Error = TranslateNtStatusError(Info->EventStatus[Entry->Bit]);
+        if (Error == NO_ERROR && Entry->Event == FD_CLOSE && (Info->PollEvents & AFD_EVENT_ABORT))
+            Error = WSAECONNABORTED;
+        NetworkEvents->lNetworkEvents |= Entry->Event;
+        NetworkEvents->iErrorCode[Entry->Bit] = Error;
+    }
+}
+
+/* The driver forgets the events that it has told */
+INT
+WSPAPI
+WSPEnumNetworkEvents(
+    SOCKET Handle,
+    WSAEVENT Event,
+    LPWSANETWORKEVENTS NetworkEvents,
+    LPINT lpErrno)
+{
+    PSOCKET_INFORMATION Socket = GetSocketStructure(Handle);
+    AFD_ENUM_NETWORK_EVENTS_INFO Info = { Event };
+    WSANETWORKEVENTS Copy;
+    MSAFD_CALL Call;
+    INT Error;
+
+    if (!Socket)
+        return MsafdReturn(WSAENOTSOCK, lpErrno);
+    if (!NetworkEvents)
+        return MsafdReturn(WSAEINVAL, lpErrno);
+    Error = MsafdBeginCall(&Call);
+    if (Error != NO_ERROR)
+        return MsafdReturn(Error, lpErrno);
+    Error = TranslateNtStatusError(MsafdCallDriver(&Call, Socket->Handle, IOCTL_AFD_ENUM_NETWORK_EVENTS, &Info, sizeof(Info), NULL, 0,
+                                                   NULL));
+    MsafdEndCall(&Call);
+    if (Error == NO_ERROR)
+        Error = MsafdCopy(&Copy, NetworkEvents, sizeof(Copy));
+    if (Error == NO_ERROR)
+    {
+        DescribeEvents(&Info, &Copy);
+        Error = MsafdCopy(NetworkEvents, &Copy, sizeof(Copy));
+    }
+    return MsafdReturn(Error, lpErrno);
+}

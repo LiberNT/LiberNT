@@ -11,23 +11,6 @@
 #define POLLING_THREADS 2
 #define NO_TIMEOUT 0x7FFFFFFFFFFFFFFFLL
 
-/* In the order in which the messages of one poll are posted */
-static const struct
-{
-    LONG Event;
-    ULONG Polled;
-} NetworkEvents[] =
-{
-    { FD_CONNECT, AFD_EVENT_CONNECT | AFD_EVENT_CONNECT_FAIL },
-    { FD_READ, AFD_EVENT_RECEIVE },
-    { FD_OOB, AFD_EVENT_OOB_RECEIVE },
-    { FD_WRITE, AFD_EVENT_SEND },
-    { FD_ACCEPT, AFD_EVENT_ACCEPT },
-    { FD_CLOSE, AFD_EVENT_DISCONNECT | AFD_EVENT_ABORT | AFD_EVENT_CLOSE },
-    { FD_QOS, AFD_EVENT_QOS },
-    { FD_GROUP_QOS, AFD_EVENT_GROUP_QOS },
-};
-
 static CRITICAL_SECTION SockAsyncLock;
 ULONG SockAsyncThreadRefCount;
 HANDLE SockAsyncHelperAfdHandle;
@@ -191,18 +174,18 @@ PostPolledEvents(
     ULONG Index, Polled;
     INT Error;
 
-    for (Index = 0; Index < RTL_NUMBER_OF(NetworkEvents); Index++)
+    for (Index = 0; Index < MSAFD_NETWORK_EVENT_COUNT; Index++)
     {
-        Polled = Poll->Events & NetworkEvents[Index].Polled;
-        if (!Polled || !(WantedEvents(Shared) & NetworkEvents[Index].Event))
+        Polled = Poll->Events & MsafdNetworkEvents[Index].Polled;
+        if (!Polled || !(WantedEvents(Shared) & MsafdNetworkEvents[Index].Event))
             continue;
         Error = NO_ERROR;
         if (Polled & AFD_EVENT_CONNECT_FAIL)
             Error = TranslateNtStatusError(Poll->Status);
         else if (Polled & AFD_EVENT_ABORT)
             Error = WSAECONNABORTED;
-        InterlockedOr(&Shared->AsyncDisabledEvents, NetworkEvents[Index].Event);
-        PostEvent(Socket, NetworkEvents[Index].Event, Error);
+        InterlockedOr(&Shared->AsyncDisabledEvents, MsafdNetworkEvents[Index].Event);
+        PostEvent(Socket, MsafdNetworkEvents[Index].Event, Error);
     }
 }
 
@@ -238,18 +221,14 @@ VOID
 SockProcessAsyncSelect(PSOCKET_INFORMATION Socket, PASYNC_DATA AsyncData)
 {
     PAFD_POLL_INFO Poll = &AsyncData->AsyncSelectInfo;
-    LONG Wanted = WantedEvents(Socket->SharedData);
     NTSTATUS Status;
-    ULONG Index;
 
     RtlZeroMemory(Poll, sizeof(*Poll));
     Poll->Timeout.QuadPart = NO_TIMEOUT;
     Poll->HandleCount = 1;
     Poll->Exclusive = TRUE;
     Poll->Handles[0].Handle = Socket->Handle;
-    for (Index = 0; Index < RTL_NUMBER_OF(NetworkEvents); Index++)
-        if (Wanted & NetworkEvents[Index].Event)
-            Poll->Handles[0].Events |= NetworkEvents[Index].Polled;
+    Poll->Handles[0].Events = MsafdPolledEvents(WantedEvents(Socket->SharedData));
 
     Status = NtDeviceIoControlFile(SockAsyncHelperAfdHandle, NULL, NULL, AsyncData, &AsyncData->IoStatusBlock, IOCTL_AFD_SELECT, Poll,
                                    sizeof(*Poll), Poll, sizeof(*Poll));
@@ -313,4 +292,78 @@ SockReenableAsyncSelectEvent(
     /* Without a poll the event stays off, so that the next call tries again */
     if (!QueuePoll(Socket))
         InterlockedOr(&Shared->AsyncDisabledEvents, Disabled);
+}
+
+VOID
+MsafdStoreWindowSelection(
+    _Inout_ PSOCKET_INFORMATION Socket,
+    _In_opt_ HWND Window,
+    _In_ UINT Message,
+    _In_ LONG NetworkEvents)
+{
+    PSOCK_SHARED_INFO Shared = Socket->SharedData;
+
+    Shared->hWnd = Window;
+    Shared->wMsg = Message;
+    Shared->AsyncEvents = NetworkEvents;
+
+    /* A connection is no news for a connected socket, and a stream without one cannot send: connect arms both again */
+    if (Shared->State == SocketConnected)
+        Shared->AsyncDisabledEvents = FD_CONNECT;
+    else
+        Shared->AsyncDisabledEvents = MsafdIsConnectionless(Socket) ? 0 : FD_WRITE;
+    InterlockedIncrement((PLONG)&Shared->SequenceNumber);
+}
+
+INT
+MsafdSelectWindowEvents(
+    _Inout_ PMSAFD_CALL Call,
+    _Inout_ PSOCKET_INFORMATION Socket,
+    _In_opt_ HWND Window,
+    _In_ UINT Message,
+    _In_ LONG NetworkEvents)
+{
+    INT Error;
+
+    if (NetworkEvents && (!SockCreateOrReferenceAsyncThread() || !SockGetAsyncSelectHelperAfdHandle()))
+        return WSAENOBUFS;
+    Error = MsafdSetNonBlocking(Call, Socket);
+    if (Error == NO_ERROR && Socket->NetworkEvents)
+        Error = MsafdSelectEvents(Call, Socket, NULL, 0);
+    if (Error != NO_ERROR)
+        return Error;
+
+    MsafdStoreWindowSelection(Socket, Window, Message, NetworkEvents);
+    if (!WantedEvents(Socket->SharedData) || QueuePoll(Socket))
+        return NO_ERROR;
+    MsafdStoreWindowSelection(Socket, NULL, 0, 0);
+    return WSAENOBUFS;
+}
+
+INT
+WSPAPI
+WSPAsyncSelect(
+    SOCKET Handle,
+    HWND Window,
+    UINT Message,
+    LONG NetworkEvents,
+    LPINT lpErrno)
+{
+    PSOCKET_INFORMATION Socket;
+    MSAFD_CALL Call;
+    INT Error;
+
+    if (!IsWindow(Window) || (NetworkEvents & ~FD_ALL_EVENTS))
+        return MsafdReturn(WSAEINVAL, lpErrno);
+    Socket = GetSocketStructure(Handle);
+    if (!Socket)
+        return MsafdReturn(WSAENOTSOCK, lpErrno);
+    Error = MsafdBeginCall(&Call);
+    if (Error != NO_ERROR)
+        return MsafdReturn(Error, lpErrno);
+    EnterCriticalSection(&Socket->Lock);
+    Error = MsafdSelectWindowEvents(&Call, Socket, Window, Message, NetworkEvents);
+    LeaveCriticalSection(&Socket->Lock);
+    MsafdEndCall(&Call);
+    return MsafdReturn(Error, lpErrno);
 }

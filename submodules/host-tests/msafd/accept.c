@@ -262,14 +262,16 @@ static VOID Notifications(VOID)
     SharedOf(Socket)->AsyncDisabledEvents = FD_ACCEPT;
     New = Accept(Socket, FALSE, &Error);
     HOST_CHECK(!(SharedOf(Socket)->AsyncDisabledEvents & FD_ACCEPT));
-    HOST_CHECK_MSG(AsyncSelects == 1 && SelectedEvents == (FD_ACCEPT | FD_READ), "%u calls, events %#x", AsyncSelects, SelectedEvents);
+    HOST_CHECK_MSG(SharedOf(New)->AsyncEvents == (FD_ACCEPT | FD_READ) && SharedOf(New)->hWnd == (HWND)0x77
+                   && SharedOf(New)->wMsg == WM_USER, "events %#x", SharedOf(New)->AsyncEvents);
     SharedOf(Socket)->AsyncEvents = 0;
     RunQueue();
     Close(New);
     GetSocketStructure(Socket)->EventObject = (HANDLE)0x88;
     GetSocketStructure(Socket)->NetworkEvents = FD_ACCEPT | FD_CLOSE;
     New = Accept(Socket, FALSE, &Error);
-    HOST_CHECK_MSG(EventSelects == 1 && SelectedEvents == (FD_ACCEPT | FD_CLOSE), "%u calls, events %#x", EventSelects, SelectedEvents);
+    HOST_CHECK_MSG(GetSocketStructure(New)->NetworkEvents == (FD_ACCEPT | FD_CLOSE)
+                   && GetSocketStructure(New)->EventObject == (HANDLE)0x88, "events %#x", GetSocketStructure(New)->NetworkEvents);
     Close(New);
     Close(Socket);
 }

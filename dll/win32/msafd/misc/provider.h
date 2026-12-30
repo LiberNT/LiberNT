@@ -19,6 +19,31 @@ typedef struct _MSAFD_CALL
     BOOLEAN NoAlerts;
 } MSAFD_CALL, *PMSAFD_CALL;
 
+/* One send or receive: the request of the driver, and where the application wants the result */
+typedef struct _MSAFD_TRANSFER
+{
+    PSOCKET_INFORMATION Socket;
+    ULONG Code;
+    PVOID Request;
+    ULONG RequestLength;
+    DWORD Timeout;
+    LPDWORD Bytes;
+    LPDWORD Flags;
+    LPWSAOVERLAPPED Overlapped;
+    LPWSAOVERLAPPED_COMPLETION_ROUTINE Routine;
+    ULONG_PTR Moved;
+} MSAFD_TRANSFER, *PMSAFD_TRANSFER;
+
+#define MSAFD_NETWORK_EVENT_COUNT 10
+
+typedef struct _MSAFD_NETWORK_EVENT
+{
+    LONG Event;
+    ULONG Bit;
+    ULONG Polled;
+} MSAFD_NETWORK_EVENT;
+
+extern const MSAFD_NETWORK_EVENT MsafdNetworkEvents[MSAFD_NETWORK_EVENT_COUNT];
 extern PSOCKET_INFORMATION SocketListHead;
 extern CRITICAL_SECTION SocketListLock;
 
@@ -93,6 +118,45 @@ MsafdReturn(
     _In_ INT Error,
     _Out_opt_ LPINT ErrorPointer);
 
+FORCEINLINE
+INT
+MsafdReturnLastError(
+    _In_ INT Error)
+{
+    if (Error == NO_ERROR)
+        return NO_ERROR;
+    SetLastError(Error);
+    return SOCKET_ERROR;
+}
+
+/* overlapped.c */
+ULONG
+MsafdTransferFlags(
+    _In_ PSOCKET_INFORMATION Socket,
+    _In_opt_ LPWSAOVERLAPPED Overlapped,
+    _In_opt_ LPWSAOVERLAPPED_COMPLETION_ROUTINE Routine);
+
+INT
+MsafdTransfer(
+    _Inout_ PMSAFD_TRANSFER Transfer);
+
+/* event.c */
+ULONG
+MsafdPolledEvents(
+    _In_ LONG NetworkEvents);
+
+INT
+MsafdSetNonBlocking(
+    _Inout_ PMSAFD_CALL Call,
+    _Inout_ PSOCKET_INFORMATION Socket);
+
+INT
+MsafdSelectEvents(
+    _Inout_ PMSAFD_CALL Call,
+    _Inout_ PSOCKET_INFORMATION Socket,
+    _In_opt_ HANDLE Event,
+    _In_ LONG NetworkEvents);
+
 /* socket.c */
 INT
 MsafdCreateSocket(
@@ -157,6 +221,12 @@ MsafdFinishAccept(
     _Inout_ PSOCKET_INFORMATION Socket);
 
 /* connect.c */
+ULONG
+MsafdBuildAddress(
+    _Out_ PTRANSPORT_ADDRESS Address,
+    _In_ const SOCKADDR_STORAGE *Name,
+    _In_ INT Length);
+
 DWORD
 MsafdSecondsSince1970(VOID);
 
@@ -187,3 +257,18 @@ MsafdInitializeNotifications(VOID);
 
 VOID
 MsafdUninitializeNotifications(VOID);
+
+VOID
+MsafdStoreWindowSelection(
+    _Inout_ PSOCKET_INFORMATION Socket,
+    _In_opt_ HWND Window,
+    _In_ UINT Message,
+    _In_ LONG NetworkEvents);
+
+INT
+MsafdSelectWindowEvents(
+    _Inout_ PMSAFD_CALL Call,
+    _Inout_ PSOCKET_INFORMATION Socket,
+    _In_opt_ HWND Window,
+    _In_ UINT Message,
+    _In_ LONG NetworkEvents);

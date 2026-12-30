@@ -254,6 +254,7 @@ static VOID Inherited(VOID)
     HOST_CHECK(Adopted && Adopted->TdiAddressHandle);
     Close(Handle);
 
+    Sim.Transfers = TRUE;
     HOST_CHECK(WSPStartup(MAKEWORD(2, 2), &Data, &TcpInfo, Table, &Procedures) == 0);
     Handle = (SOCKET)NewHandle(EndpointHandle);
     HOST_CHECK(Procedures.lpWSPRecv(Handle, NULL, 0, &Bytes, &Flags, NULL, NULL, NULL, &Error) == 0);
@@ -336,17 +337,24 @@ static VOID WrappedCallKeepsSocket(VOID)
     WSPPROC_TABLE Procedures;
     WSPDATA Data;
     SOCKET Socket = NewSocket();
+    WSAOVERLAPPED Overlapped = { 0 };
+    WSANETWORKEVENTS Events;
     INT Error = 0;
-    DWORD Bytes = 0;
+    DWORD Bytes = 0, Flags;
 
     HOST_CHECK(WSPStartup(MAKEWORD(2, 2), &Data, &TcpInfo, Table, &Procedures) == 0);
     HOST_CHECK(Procedures.lpWSPListen(0x4444, 5, &Error) == SOCKET_ERROR && Error == WSAENOTSOCK);
+    Sim.Transfers = TRUE;
+    Sim.Connected = TRUE;
+    SharedOf(Socket)->State = SocketConnected;
     HOST_CHECK(Procedures.lpWSPSend(Socket, NULL, 0, &Bytes, 0, NULL, NULL, NULL, &Error) == 0 && ReferencesDuringCall == 2);
     HOST_CHECK(Procedures.lpWSPRecv(Socket, NULL, 0, &Bytes, &Bytes, NULL, NULL, NULL, &Error) == 0 && ReferencesDuringCall == 2);
     HOST_CHECK(Procedures.lpWSPRecvFrom(Socket, NULL, 0, &Bytes, &Bytes, NULL, NULL, NULL, NULL, NULL, &Error) == 0
                && ReferencesDuringCall == 2);
-    HOST_CHECK(Procedures.lpWSPEnumNetworkEvents(Socket, NULL, NULL, &Error) == 0 && ReferencesDuringCall == 2);
-    HOST_CHECK(Procedures.lpWSPGetOverlappedResult(Socket, NULL, NULL, FALSE, NULL, &Error) == 0 && ReferencesDuringCall == 2);
+    HOST_CHECK(Procedures.lpWSPEnumNetworkEvents(Socket, NULL, &Events, &Error) == 0 && ReferencesDuringCall == 2);
+    HOST_CHECK(Procedures.lpWSPGetOverlappedResult(Socket, &Overlapped, &Bytes, FALSE, &Flags, &Error) && ReferencesDuringCall == 2);
+    HOST_CHECK(Procedures.lpWSPSendDisconnect(Socket, NULL, &Error) == 0 && ReferencesDuringCall == 2);
+    HOST_CHECK(Procedures.lpWSPRecvDisconnect(Socket, NULL, &Error) == 0 && ReferencesDuringCall == 2);
     HOST_CHECK(GetSocketStructure(Socket)->RefCount == 1);
     HOST_CHECK(Procedures.lpWSPCloseSocket(Socket, &Error) == 0);
     HOST_CHECK(Procedures.lpWSPCloseSocket(Socket, &Error) == SOCKET_ERROR && Error == WSAENOTSOCK);

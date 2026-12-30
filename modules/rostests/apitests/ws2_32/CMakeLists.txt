@@ -27,6 +27,7 @@ list(APPEND SOURCE
     OverlappedIoctl.c
     SocketOptionValues.c
     SocketStateErrors.c
+    SocketTransfers.c
     BindSharing.c
     ReuseDelivery.c
     addresslistsort.c
