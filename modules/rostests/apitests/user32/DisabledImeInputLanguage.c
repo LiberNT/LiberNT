@@ -25,12 +25,13 @@ typedef enum
 {
     FaultNone,
     FaultCommandEvent,
-    FaultPeerExit
+    FaultPeerExit,
+    FaultLayoutJoin
 } PEER_FAULT;
 
 static HANDLE s_Command, s_Done, s_Changed, s_KeyUp, s_Peer;
 static PEER_FAULT s_Fault;
-static BOOL s_PeerLost;
+static BOOL s_Stopped;
 static PEER_ACTION s_Action;
 static HKL s_Layout, s_LastLayout;
 static HWND s_MainWnd, s_PeerWnd;
@@ -118,25 +119,25 @@ WaitForAnswer(void)
     return Result == WAIT_OBJECT_0;
 }
 
-// After the first command without an answer all others fail at once.
+// After a command without an answer, or a failed join, all other commands fail at once.
 static BOOL
 RunPeer(PEER_ACTION Action, HKL Layout)
 {
-    if (s_PeerLost)
+    if (s_Stopped)
         return FALSE;
     s_Action = Action;
     s_Layout = Layout;
-    s_PeerLost = !SetEvent(s_Command) || !WaitForAnswer();
-    ok(s_PeerLost == (s_Fault == FaultPeerExit), "fault %d: the peer thread %s\n", s_Fault,
-       s_PeerLost ? "did not answer" : "answered");
-    return !s_PeerLost;
+    s_Stopped = !SetEvent(s_Command) || !WaitForAnswer();
+    ok(s_Stopped == (s_Fault == FaultPeerExit), "fault %d: the peer thread %s\n", s_Fault,
+       s_Stopped ? "did not answer" : "answered");
+    return !s_Stopped;
 }
 
 static BOOL
 StartPeer(PEER_FAULT Fault)
 {
     s_Fault = Fault;
-    s_PeerLost = FALSE;
+    s_Stopped = FALSE;
     s_Command = Fault == FaultCommandEvent ? NULL : CreateEventW(NULL, FALSE, FALSE, NULL);
     s_Done = CreateEventW(NULL, FALSE, FALSE, NULL);
     if (!s_Command || !s_Done)
@@ -168,25 +169,6 @@ StopPeer(void)
     return TRUE;
 }
 
-static BOOL
-TestPeerFaults(void)
-{
-    BOOL Started = StartPeer(FaultCommandEvent);
-
-    ok(!Started && !s_Peer, "the peer thread started without the command event\n");
-    if (!StopPeer())
-        return FALSE;
-
-    Started = StartPeer(FaultPeerExit);
-    ok(Started, "the peer thread did not start\n");
-    if (Started)
-    {
-        RunPeer(PeerRead, NULL);
-        ok(!RunPeer(PeerRead, NULL), "a peer thread that ended took a command\n");
-    }
-    return StopPeer();
-}
-
 static DWORD WINAPI
 LayoutThread(PVOID Param)
 {
@@ -209,19 +191,50 @@ Check(PCSTR Case, HKL Main, HKL Peer, HKL New, UINT MainChanges)
     ok(Thread != NULL, "%s: CreateThread failed with error %lu\n", Case, GetLastError());
     if (!Thread)
         return;
-    Joined = WaitAndReadMessages(Thread, INFINITE);
-    ok(Joined, "%s: the wait for the new thread failed\n", Case);
-    if (Joined)
+    Joined = WaitAndReadMessages(Thread, INFINITE) && s_Fault != FaultLayoutJoin;
+    ok(Joined == (s_Fault != FaultLayoutJoin), "%s: the wait for the new thread failed\n", Case);
+    if (!Joined)
     {
-        CloseHandle(Thread);
-        ok(NewLayout == New, "%s: a new thread has %p, expected %p\n", Case, NewLayout, New);
+        s_Stopped = TRUE;
+        return;
     }
+    CloseHandle(Thread);
+    ok(NewLayout == New, "%s: a new thread has %p, expected %p\n", Case, NewLayout, New);
     ok(GetKeyboardLayout(0) == Main, "%s: the thread has %p, expected %p\n", Case, GetKeyboardLayout(0), Main);
     ok(GetKeyboardLayout(s_PeerTid) == Peer, "%s: the peer thread has %p, expected %p\n", Case,
        GetKeyboardLayout(s_PeerTid), Peer);
     ok(s_MainChanges == MainChanges, "%s: the window got %u WM_INPUTLANGCHANGE, expected %u\n", Case, s_MainChanges,
        MainChanges);
     ok(s_PeerChanges == 0, "%s: the peer window got %u WM_INPUTLANGCHANGE\n", Case, s_PeerChanges);
+}
+
+static BOOL
+TestPeerFaults(void)
+{
+    BOOL Started = StartPeer(FaultCommandEvent);
+
+    ok(!Started && !s_Peer, "the peer thread started without the command event\n");
+    if (!StopPeer())
+        return FALSE;
+
+    Started = StartPeer(FaultPeerExit);
+    ok(Started, "the peer thread did not start\n");
+    if (Started)
+    {
+        RunPeer(PeerRead, NULL);
+        ok(!RunPeer(PeerRead, NULL), "a peer thread that ended took a command\n");
+    }
+    if (!StopPeer())
+        return FALSE;
+
+    Started = StartPeer(FaultLayoutJoin);
+    ok(Started, "the peer thread did not start\n");
+    if (Started)
+    {
+        Check("failed join", NULL, NULL, NULL, 0);
+        ok(!RunPeer(PeerRead, NULL), "the test went on after a failed join\n");
+    }
+    return StopPeer();
 }
 
 static BOOL
