@@ -1956,6 +1956,26 @@ DWORD WINAPI GetIfEntry( MIB_IFROW *row )
     return err;
 }
 
+/******************************************************************
+ *    GetIpNetworkConnectionBandwidthEstimates (IPHLPAPI.@)
+ */
+DWORD WINAPI GetIpNetworkConnectionBandwidthEstimates( NET_IFINDEX index, ADDRESS_FAMILY family,
+                                                       MIB_IP_NETWORK_CONNECTION_BANDWIDTH_ESTIMATES *estimates )
+{
+    MIB_IF_ROW2 row;
+
+    TRACE( "index %lu, family %u, estimates %p\n", index, family, estimates );
+
+    if (family != AF_INET && family != AF_INET6) return ERROR_INVALID_PARAMETER;
+    memset( estimates, 0, sizeof(*estimates) );
+    memset( &row, 0, sizeof(row) );
+    row.InterfaceIndex = index;
+    if (!index || GetIfEntry2( &row )) return ERROR_FILE_NOT_FOUND;
+
+    /* TODO: measure the throughput, the estimate stays at zero until then */
+    return NO_ERROR;
+}
+
 static int DWORD_cmp( DWORD a, DWORD b )
 {
     return a < b ? -1 : a > b ? 1 : 0; /* a subtraction would overflow */
