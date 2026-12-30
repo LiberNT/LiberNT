@@ -13,11 +13,11 @@
 #define NDEBUG
 #include <debug.h>
 
- /* heappage.c */
-HANDLE NTAPI RtlpPageHeapCreate(ULONG Flags, PVOID Addr, SIZE_T TotalSize, SIZE_T CommitSize, PVOID Lock, PRTL_HEAP_PARAMETERS Parameters);
-PVOID NTAPI RtlpPageHeapDestroy(HANDLE HeapPtr);
-
 extern PLDR_DATA_TABLE_ENTRY LdrpImageEntry;
+extern RTL_VERIFIER_HEAP_TABLE RtlpVerifierHeapTable;
+
+VOID NTAPI AVrfInternalHeapFreeNotification(PVOID AllocationBase, SIZE_T AllocationSize);
+
 ULONG AVrfpVerifierFlags = 0;
 WCHAR AVrfpVerifierDllsString[256] = { 0 };
 ULONG AVrfpDebug = 0;
@@ -26,6 +26,389 @@ RTL_CRITICAL_SECTION AVrfpVerifierLock;
 LIST_ENTRY AVrfpVerifierProvidersList;
 
 #define VERIFIER_DLL_FLAGS_RESOLVED  1
+
+/* Verifier engine mini-load state. The engine is mapped before the process
+   heap exists, so everything involved in loading it is static storage. */
+static PVOID AVrfpEngineBase;
+static BOOLEAN AVrfpEngineLoaded;
+PULONG RtlpVerifierPageHeapFlags;
+PRTL_VERIFIER_PROVIDER_DESCRIPTOR AVrfpEngineProviderDescriptor;
+
+typedef
+VOID
+(NTAPI *RTLP_APPLICATION_VERIFIER_STOP_ROUTINE)(
+    ULONG_PTR Code,
+    PCSTR Message,
+    PVOID Value1,
+    PCSTR Description1,
+    PVOID Value2,
+    PCSTR Description2,
+    PVOID Value3,
+    PCSTR Description3,
+    PVOID Value4,
+    PCSTR Description4);
+
+extern RTLP_APPLICATION_VERIFIER_STOP_ROUTINE RtlpApplicationVerifierStopRoutine;
+
+/* Case-sensitive byte compare for export names, CRT-free */
+static
+LONG
+AVrfpCompareExportName(PCSTR String1, PCSTR String2)
+{
+    while (*String1 && (*String1 == *String2))
+    {
+        String1++;
+        String2++;
+    }
+    return (LONG)*(const UCHAR*)String1 - (LONG)*(const UCHAR*)String2;
+}
+
+/* Case-insensitive compare for module names, CRT-free */
+static
+BOOLEAN
+AVrfpMatchModuleName(PCSTR String1, PCSTR String2)
+{
+    CHAR c1, c2;
+    do
+    {
+        c1 = *String1++;
+        c2 = *String2++;
+        if (c1 >= 'A' && c1 <= 'Z') c1 += 'a' - 'A';
+        if (c2 >= 'A' && c2 <= 'Z') c2 += 'a' - 'A';
+        if (c1 != c2) return FALSE;
+    } while (c1);
+    return TRUE;
+}
+
+/* Find an export in an image by name or ordinal without involving the loader */
+static
+PVOID
+AVrfpFindExport(PVOID ImageBase, PCSTR Name, ULONG Ordinal)
+{
+    PIMAGE_EXPORT_DIRECTORY ExportDir;
+    PULONG Functions, Names;
+    PUSHORT Ordinals;
+    ULONG ExportSize;
+
+    if (!RtlImageNtHeader(ImageBase))
+        return NULL;
+
+    ExportDir = RtlImageDirectoryEntryToData(ImageBase,
+                                             TRUE,
+                                             IMAGE_DIRECTORY_ENTRY_EXPORT,
+                                             &ExportSize);
+    if (!ExportDir)
+        return NULL;
+
+    Functions = (PULONG)((PBYTE)ImageBase + ExportDir->AddressOfFunctions);
+    Ordinals = (PUSHORT)((PBYTE)ImageBase + ExportDir->AddressOfNameOrdinals);
+    Names = (PULONG)((PBYTE)ImageBase + ExportDir->AddressOfNames);
+
+    if (Name)
+    {
+        LONG Low = 0, High = (LONG)ExportDir->NumberOfNames - 1;
+
+        while (Low <= High)
+        {
+            LONG Middle = (Low + High) / 2;
+            PCSTR ExportName = (PCSTR)ImageBase + Names[Middle];
+            LONG Comparison = AVrfpCompareExportName(Name, ExportName);
+
+            if (Comparison == 0)
+            {
+                ULONG Index = Ordinals[Middle];
+                if (Index >= ExportDir->NumberOfFunctions)
+                    return NULL;
+                return (PBYTE)ImageBase + Functions[Index];
+            }
+            if (Comparison < 0)
+                High = Middle - 1;
+            else
+                Low = Middle + 1;
+        }
+        return NULL;
+    }
+
+    /* Ordinal lookup */
+    if (Ordinal < ExportDir->Base ||
+        Ordinal - ExportDir->Base >= ExportDir->NumberOfFunctions)
+    {
+        return NULL;
+    }
+
+    return (PBYTE)ImageBase + Functions[Ordinal - ExportDir->Base];
+}
+
+/* Resolve the engine imports against ntdll, the only module the engine may
+   import. The IAT pages are read-only image pages and are unprotected for
+   the duration of the write. */
+static
+NTSTATUS
+AVrfpSnapEngineImports(PVOID EngineBase, PVOID NtdllBase)
+{
+    PIMAGE_IMPORT_DESCRIPTOR ImportDescriptor;
+    ULONG ImportSize;
+
+    ImportDescriptor = RtlImageDirectoryEntryToData(EngineBase,
+                                                    TRUE,
+                                                    IMAGE_DIRECTORY_ENTRY_IMPORT,
+                                                    &ImportSize);
+    if (!ImportDescriptor)
+        return STATUS_SUCCESS;
+
+    for (; ImportDescriptor->Name && ImportDescriptor->FirstThunk; ImportDescriptor++)
+    {
+        PCSTR ModuleName = (PCSTR)EngineBase + ImportDescriptor->Name;
+        PIMAGE_THUNK_DATA OriginalThunk, FirstThunk;
+        NTSTATUS Status;
+
+        if (!AVrfpMatchModuleName(ModuleName, "ntdll.dll"))
+        {
+            DPRINT1("AVRF: engine imports unexpected module %s\n", ModuleName);
+            return STATUS_INVALID_IMAGE_FORMAT;
+        }
+
+        OriginalThunk = (PIMAGE_THUNK_DATA)((PBYTE)EngineBase +
+            (ImportDescriptor->OriginalFirstThunk ?
+             ImportDescriptor->OriginalFirstThunk : ImportDescriptor->FirstThunk));
+        FirstThunk = (PIMAGE_THUNK_DATA)((PBYTE)EngineBase + ImportDescriptor->FirstThunk);
+
+        /* Unprotect the IAT pages of this descriptor */
+        {
+            SIZE_T Count = 0;
+            ULONG OldProtection;
+            PVOID ProtectBase;
+            SIZE_T ProtectSize;
+
+            while (OriginalThunk[Count].u1.AddressOfData)
+                Count++;
+
+            ProtectBase = (PVOID)((ULONG_PTR)FirstThunk & ~(ULONG_PTR)(PAGE_SIZE - 1));
+            ProtectSize = (((ULONG_PTR)FirstThunk + (Count + 1) * sizeof(IMAGE_THUNK_DATA) -
+                            (ULONG_PTR)ProtectBase) + PAGE_SIZE - 1) & ~(SIZE_T)(PAGE_SIZE - 1);
+
+            Status = NtProtectVirtualMemory(NtCurrentProcess(),
+                                            &ProtectBase,
+                                            &ProtectSize,
+                                            PAGE_READWRITE,
+                                            &OldProtection);
+            if (!NT_SUCCESS(Status))
+            {
+                DPRINT1("AVRF: unable to unprotect engine IAT, status 0x%lx\n", Status);
+                return Status;
+            }
+        }
+
+        for (; OriginalThunk->u1.AddressOfData; OriginalThunk++, FirstThunk++)
+        {
+            PVOID Target = NULL;
+
+            if (IMAGE_SNAP_BY_ORDINAL(OriginalThunk->u1.Ordinal))
+            {
+                Target = AVrfpFindExport(NtdllBase, NULL, (ULONG)IMAGE_ORDINAL(OriginalThunk->u1.Ordinal));
+            }
+            else
+            {
+                PIMAGE_IMPORT_BY_NAME ImportName =
+                    (PIMAGE_IMPORT_BY_NAME)((PBYTE)EngineBase + OriginalThunk->u1.AddressOfData);
+                Target = AVrfpFindExport(NtdllBase, (PCSTR)ImportName->Name, 0);
+            }
+
+            if (!Target)
+            {
+                DPRINT1("AVRF: unable to resolve engine import\n");
+                return STATUS_ENTRYPOINT_NOT_FOUND;
+            }
+
+            FirstThunk->u1.Function = (ULONG_PTR)Target;
+        }
+
+        /* The IAT stays writable, as with any image mapped by the loader */
+    }
+
+    return STATUS_SUCCESS;
+}
+
+/*
+ * Mini-load the verifier engine before the process heap exists. The engine
+ * is not part of the loader lists and no heap memory is used anywhere on
+ * this path. On success the engine heap table is copied into this ntdll
+ * and page heap arbitration is armed.
+ *
+ * The mini-load architecture and the helper-table/heap-table exchange are
+ * documented in open publications: Alex Ionescu, "Hooking Nirvana",
+ * RECON 2015 (see sdk/include/libernt/verifier.h for full references).
+ * Mechanism details were confirmed by black-box Windows 11 observation.
+ */
+NTSTATUS
+NTAPI
+AvrfMiniLoadDll(PUNICODE_STRING ImagePathName, HANDLE KeyHandle)
+{
+    static const WCHAR EngineFileName[] = L"\\SystemRoot\\System32\\verifier.dll";
+    UNICODE_STRING EnginePath;
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    IO_STATUS_BLOCK IoStatusBlock;
+    HANDLE FileHandle, SectionHandle;
+    NTSTATUS Status;
+    PVOID ViewBase = NULL;
+    SIZE_T ViewSize = 0;
+    PIMAGE_NT_HEADERS NtHeaders;
+    RTL_VERIFIER_HELPER_TABLE HelperTable;
+    PRTL_VERIFIER_HELPER_TABLE HelperTablePointer;
+    PDLL_INIT_ROUTINE EntryPoint;
+    BOOLEAN Initialized = FALSE;
+
+    if (AVrfpEngineLoaded)
+        return STATUS_SUCCESS;
+
+    /* Open, create the section and map the engine manually */
+    RtlInitUnicodeString(&EnginePath, EngineFileName);
+    InitializeObjectAttributes(&ObjectAttributes,
+                               &EnginePath,
+                               OBJ_CASE_INSENSITIVE,
+                               NULL,
+                               NULL);
+
+    Status = NtOpenFile(&FileHandle,
+                        SYNCHRONIZE | FILE_EXECUTE | FILE_READ_DATA,
+                        &ObjectAttributes,
+                        &IoStatusBlock,
+                        FILE_SHARE_READ | FILE_SHARE_DELETE,
+                        FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("AVRF: unable to open verifier.dll, status 0x%lx\n", Status);
+        return Status;
+    }
+
+    Status = NtCreateSection(&SectionHandle,
+                             SECTION_MAP_READ | SECTION_MAP_EXECUTE | SECTION_MAP_WRITE,
+                             NULL,
+                             NULL,
+                             PAGE_EXECUTE,
+                             SEC_IMAGE,
+                             FileHandle);
+    NtClose(FileHandle);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("AVRF: unable to create section for verifier.dll, status 0x%lx\n", Status);
+        return Status;
+    }
+
+    Status = NtMapViewOfSection(SectionHandle,
+                                NtCurrentProcess(),
+                                &ViewBase,
+                                0,
+                                0,
+                                NULL,
+                                &ViewSize,
+                                ViewShare,
+                                0,
+                                PAGE_READWRITE);
+    NtClose(SectionHandle);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("AVRF: unable to map verifier.dll, status 0x%lx\n", Status);
+        return Status;
+    }
+
+    NtHeaders = RtlImageNtHeader(ViewBase);
+    if (!NtHeaders)
+    {
+        Status = STATUS_INVALID_IMAGE_FORMAT;
+        goto Failure;
+    }
+
+    /* Relocate the image when it did not land at its preferred base */
+    if ((ULONG_PTR)ViewBase != NtHeaders->OptionalHeader.ImageBase)
+    {
+        ULONG RelocateStatus;
+
+        RelocateStatus = LdrRelocateImageWithBias(ViewBase,
+                                                  0,
+                                                  NULL,
+                                                  STATUS_SUCCESS,
+                                                  STATUS_IMAGE_NOT_AT_BASE,
+                                                  STATUS_INVALID_IMAGE_FORMAT);
+        if (RelocateStatus != STATUS_SUCCESS)
+        {
+            DPRINT1("AVRF: unable to relocate verifier.dll, status 0x%lx\n", RelocateStatus);
+            Status = STATUS_INVALID_IMAGE_FORMAT;
+            goto Failure;
+        }
+    }
+
+    /* Resolve its imports against this ntdll instance only */
+    Status = AVrfpSnapEngineImports(ViewBase, NtDllBase);
+    if (!NT_SUCCESS(Status))
+        goto Failure;
+
+    /* Build the helper table. Entries the engine consumes are mandatory;
+       stack tracing helpers this ntdll does not implement stay NULL. */
+    RtlZeroMemory(&HelperTable, sizeof(HelperTable));
+    HelperTable.Length = sizeof(HelperTable);
+    HelperTable.AvrfInternalHeapFreeNotification = AVrfInternalHeapFreeNotification;
+    HelperTable.ImagePathName = ImagePathName;
+    HelperTable.ImageFileOptionsKey = KeyHandle;
+    HelperTable.NtdllBase = NtDllBase;
+    HelperTablePointer = &HelperTable;
+
+    /* Initialize the engine */
+    EntryPoint = (PDLL_INIT_ROUTINE)((PBYTE)ViewBase + NtHeaders->OptionalHeader.AddressOfEntryPoint);
+
+    _SEH2_TRY
+    {
+        Initialized = LdrpCallInitRoutine(EntryPoint,
+                                          ViewBase,
+                                          DLL_PROCESS_VERIFIER_TABLE,
+                                          &HelperTablePointer);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Initialized = FALSE;
+    }
+    _SEH2_END;
+
+    if (!Initialized)
+    {
+        DPRINT1("AVRF: verifier engine initialization failed\n");
+        Status = STATUS_DLL_INIT_FAILED;
+        goto Failure;
+    }
+
+    /* Validate what the engine published */
+    if (!HelperTable.ProviderDescriptor ||
+        HelperTable.ProviderDescriptor->Length != sizeof(RTL_VERIFIER_PROVIDER_DESCRIPTOR) ||
+        !HelperTable.HeapTable ||
+        HelperTable.HeapTable->Length != sizeof(RTL_VERIFIER_HEAP_TABLE) ||
+        !HelperTable.PageHeapFlags)
+    {
+        DPRINT1("AVRF: verifier engine published invalid objects\n");
+        Status = STATUS_DLL_INIT_FAILED;
+        goto Failure;
+    }
+
+    RtlpApplicationVerifierStopRoutine =
+        (RTLP_APPLICATION_VERIFIER_STOP_ROUTINE)AVrfpFindExport(ViewBase, "VerifierStopMessage", 0);
+
+    /* Copy the heap table into this ntdll and remember the engine objects */
+    RtlCopyMemory(&RtlpVerifierHeapTable, HelperTable.HeapTable, sizeof(RTL_VERIFIER_HEAP_TABLE));
+    RtlpVerifierPageHeapFlags = HelperTable.PageHeapFlags;
+    AVrfpEngineProviderDescriptor = HelperTable.ProviderDescriptor;
+    AVrfpEngineBase = ViewBase;
+    AVrfpEngineLoaded = TRUE;
+    RtlpPageHeapEnabled = TRUE;
+    if (NtCurrentPeb()->NtGlobalFlag & FLG_APPLICATION_VERIFIER)
+        NtCurrentPeb()->NtGlobalFlag |= FLG_HEAP_PAGE_ALLOCS;
+
+    DPRINT("AVRF: verifier engine loaded at %p\n", ViewBase);
+    return STATUS_SUCCESS;
+
+Failure:
+    if (ViewBase)
+        NtUnmapViewOfSection(NtCurrentProcess(), ViewBase);
+    return Status;
+}
 
 
 typedef struct _VERIFIER_PROVIDER
@@ -85,6 +468,36 @@ NTSTATUS
 NTAPI
 LdrpInitializeApplicationVerifierPackage(HANDLE KeyHandle, PPEB Peb, BOOLEAN SystemWide, BOOLEAN ReadAdvancedOptions)
 {
+    PUNICODE_STRING ImagePathName = NULL;
+    NTSTATUS Status;
+
+    UNREFERENCED_PARAMETER(SystemWide);
+
+    /* The verifier options decide later which checks the providers enable */
+    AVrfReadIFEO(KeyHandle);
+
+    /* Mini-load the verifier engine. This happens before the process heap
+       exists, so no memory allocation is possible on this path: the engine
+       brings its own page heap implementation and ntdll only exchanges
+       static objects with it through the helper table. */
+    if (Peb->ProcessParameters)
+        ImagePathName = &Peb->ProcessParameters->ImagePathName;
+
+    Status = AvrfMiniLoadDll(ImagePathName, KeyHandle);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("AVRF: unable to load the verifier engine, status 0x%lx\n", Status);
+        return Status;
+    }
+
+    /* Publish the image verifier options through the engine descriptor,
+       mirroring what ntdll does after engine initialization on Windows */
+    if (AVrfpEngineProviderDescriptor)
+    {
+        AVrfpEngineProviderDescriptor->VerifierFlags = AVrfpVerifierFlags;
+        AVrfpEngineProviderDescriptor->VerifierDebug = AVrfpDebug;
+    }
+
     /* If global flags request DPH, perform some additional actions */
     if (Peb->NtGlobalFlag & FLG_HEAP_PAGE_ALLOCS)
     {
@@ -93,12 +506,7 @@ LdrpInitializeApplicationVerifierPackage(HANDLE KeyHandle, PPEB Peb, BOOLEAN Sys
         {
             UNIMPLEMENTED;
         }
-
-        /* Enable page heap */
-        RtlpPageHeapEnabled = TRUE;
     }
-
-    AVrfReadIFEO(KeyHandle);
 
     return STATUS_SUCCESS;
 }
@@ -390,7 +798,7 @@ NTAPI
 AVrfPageHeapDllNotification(IN PLDR_DATA_TABLE_ENTRY LdrEntry)
 {
     /* Check if page heap dll notification is turned on */
-    if (!(RtlpDphGlobalFlags & DPH_FLAG_DLL_NOTIFY))
+    if (!RtlpVerifierPageHeapFlags || !(*RtlpVerifierPageHeapFlags & DPH_FLAG_DLL_NOTIFY))
         return;
 
     /* We don't support this flag currently */
@@ -530,7 +938,7 @@ AVrfpDebugPageHeapCreate(ULONG Flags,
                          PRTL_HEAP_PARAMETERS Parameters)
 {
     HANDLE hHeap;
-    hHeap = RtlpPageHeapCreate(Flags, Addr, TotalSize, CommitSize, Lock, Parameters);
+    hHeap = RtlpVerifierHeapTable.CreateHeap(Flags, Addr, TotalSize, CommitSize, Lock, Parameters);
     DbgPrint("AVRF: DebugPageHeapCreate(Flags=%x, Addr=%p, TotalSize=%u, CommitSize=%u, Lock=%p, Parameters=%p) = %p\n",
              Flags, Addr, TotalSize, CommitSize, Lock, Parameters, hHeap);
     return hHeap;
@@ -541,7 +949,7 @@ PVOID
 AVrfpDebugPageHeapDestroy(HANDLE HeapPtr)
 {
     DbgPrint("AVRF: DebugPageHeapDestroy(HeapPtr=%p)\n", HeapPtr);
-    return RtlpPageHeapDestroy(HeapPtr);
+    return RtlpVerifierHeapTable.DestroyHeap(HeapPtr);
 }
 
 NTSTATUS
@@ -667,6 +1075,64 @@ AVrfpLoadAndInitializeProvider(PVERIFIER_PROVIDER Provider)
 }
 
 
+/*
+ * Insert a loader entry for the mini-loaded engine. The engine is mapped
+ * outside the loader, but applications expect to find it through
+ * GetModuleHandle and module enumeration once application verification is
+ * active. The entry is pinned so the engine is never unloaded.
+ */
+static
+NTSTATUS
+AVrfpRegisterEngineModule(VOID)
+{
+    static const WCHAR EngineFullPath[] = L"\\SystemRoot\\System32\\verifier.dll";
+    PLDR_DATA_TABLE_ENTRY LdrEntry;
+    PIMAGE_NT_HEADERS NtHeaders;
+    UNICODE_STRING FullName;
+    PWCHAR NameBuffer;
+
+    if (!AVrfpEngineLoaded)
+        return STATUS_DLL_NOT_FOUND;
+
+    /* Already registered? */
+    if (AVrfpIsVerifierProviderDll(AVrfpEngineBase))
+        return STATUS_SUCCESS;
+
+    LdrEntry = LdrpAllocateDataTableEntry(AVrfpEngineBase);
+    if (!LdrEntry)
+        return STATUS_NO_MEMORY;
+
+    /* Copy the full name into the loader heap */
+    NameBuffer = RtlAllocateHeap(RtlGetProcessHeap(),
+                                 HEAP_ZERO_MEMORY,
+                                 sizeof(EngineFullPath));
+    if (!NameBuffer)
+        return STATUS_NO_MEMORY;
+
+    RtlCopyMemory(NameBuffer, EngineFullPath, sizeof(EngineFullPath));
+    FullName.Buffer = NameBuffer;
+    FullName.Length = sizeof(EngineFullPath) - sizeof(WCHAR);
+    FullName.MaximumLength = sizeof(EngineFullPath);
+
+    LdrEntry->FullDllName = FullName;
+    LdrEntry->BaseDllName.Buffer = NameBuffer + (sizeof(EngineFullPath) / sizeof(WCHAR)) -
+                                   (sizeof(L"verifier.dll") / sizeof(WCHAR));
+    LdrEntry->BaseDllName.Length = sizeof(L"verifier.dll") - sizeof(WCHAR);
+    LdrEntry->BaseDllName.MaximumLength = sizeof(L"verifier.dll");
+
+    NtHeaders = RtlImageNtHeader(AVrfpEngineBase);
+    LdrEntry->EntryPoint = NtHeaders ?
+        (PVOID)((PBYTE)AVrfpEngineBase + NtHeaders->OptionalHeader.AddressOfEntryPoint) : NULL;
+    LdrEntry->ObsoleteLoadCount = MAXUSHORT;
+    LdrEntry->LoadReason = LoadReasonDynamicLoad;
+
+    LdrpMarkInitializationScheduled(LdrEntry);
+
+    LdrpInsertMemoryTableEntry(LdrEntry);
+
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 NTAPI
 AVrfInitializeVerifier(VOID)
@@ -685,11 +1151,34 @@ AVrfInitializeVerifier(VOID)
     DbgPrint("AVRF: %wZ: pid 0x%X: flags 0x%X: application verifier enabled\n",
              &LdrpImageEntry->BaseDllName, NtCurrentTeb()->ClientId.UniqueProcess, AVrfpVerifierFlags);
 
+    /* Make the engine visible to module enumeration */
+    AVrfpRegisterEngineModule();
+
+    /* The first provider is the verifier engine itself. It was mini-loaded
+       before the process heap existed and is not part of the loader lists,
+       so it is registered from the objects it published through the helper
+       table instead of being loaded and initialized as a normal provider. */
+    if (!AVrfpEngineLoaded || !AVrfpEngineProviderDescriptor)
+    {
+        DbgPrint("AVRF: the verifier engine is not loaded, application verifier unavailable\n");
+        return STATUS_DLL_NOT_FOUND;
+    }
+
     Provider = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(VERIFIER_PROVIDER));
     if (!Provider)
         return STATUS_NO_MEMORY;
 
     RtlInitUnicodeString(&Provider->DllName, L"verifier.dll");
+    Provider->BaseAddress = AVrfpEngineBase;
+    Provider->ProviderDlls = AVrfpEngineProviderDescriptor->ProviderDlls;
+    Provider->ProviderDllLoadCallback = AVrfpEngineProviderDescriptor->ProviderDllLoadCallback;
+    Provider->ProviderDllUnloadCallback = AVrfpEngineProviderDescriptor->ProviderDllUnloadCallback;
+    Provider->ProviderNtdllHeapFreeCallback = AVrfpEngineProviderDescriptor->ProviderNtdllHeapFreeCallback;
+    AVrfpEngineProviderDescriptor->VerifierImage = LdrpImageEntry->BaseDllName.Buffer;
+    AVrfpEngineProviderDescriptor->VerifierFlags = AVrfpVerifierFlags;
+    AVrfpEngineProviderDescriptor->VerifierDebug = AVrfpDebug;
+    AVrfpEngineProviderDescriptor->RtlpDebugPageHeapCreate = AVrfpDebugPageHeapCreate;
+    AVrfpEngineProviderDescriptor->RtlpDebugPageHeapDestroy = AVrfpDebugPageHeapDestroy;
     InsertTailList(&AVrfpVerifierProvidersList, &Provider->ListEntry);
 
     Next = AVrfpVerifierDllsString;
@@ -724,6 +1213,15 @@ AVrfInitializeVerifier(VOID)
     {
         Provider = CONTAINING_RECORD(Entry, VERIFIER_PROVIDER, ListEntry);
         Entry = Entry->Flink;
+
+        /* The engine is already initialized through the helper table */
+        if (Provider->BaseAddress == AVrfpEngineBase)
+        {
+            AVrfpInitialized = TRUE;
+            AVrfpChainDuplicateThunks();
+            AVrfpResnapInitialModules();
+            continue;
+        }
 
         Status = AVrfpLoadAndInitializeProvider(Provider);
         if (!NT_SUCCESS(Status))
