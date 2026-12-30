@@ -63,6 +63,9 @@ host_c_test(NAME win32k.dwmattr SOURCE t_dwmattr.c COMPONENT win32kfull)
 host_c_test(NAME win32k.gpuout SOURCE t_gpuout.c COMPONENT win32kfull)
 host_c_test(NAME win32k.frameattr SOURCE t_frameattr.c COMPONENT win32kfull)
 host_c_test(NAME win32k.dwmread SOURCE t_dwmread.c COMPONENT win32kfull)
+host_c_test(NAME win32k.screen_copy SOURCE t_screen_copy.c COMPONENT win32kfull
+            INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/dxsdk ${LIBERNT_BINARY_DIR}/sdk/include/dxsdk
+            SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/cdd/present.c)
 host_c_test(NAME win32k.winread SOURCE t_winread.c COMPONENT win32kfull)
 host_c_test(NAME win32k.glyph_cache SOURCE t_glyph_cache.c COMPONENT win32kfull)
 host_c_test(NAME win32k.window_prop SOURCE t_window_prop.c COMPONENT win32kfull)

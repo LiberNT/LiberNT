@@ -72,6 +72,7 @@ static W32K_SURFACE UndrawnSurface;
 
 static PEPROCESS SetCompositorProcess;
 static ULONG SetCompositorCalls;
+static ULONG ScreenCopyDrops;
 static ULONG InvalidateCalls;
 static ULONG RedrawCalls;
 static PW32K_WINDOW RedrawnWindow;
@@ -326,6 +327,14 @@ VOID NTAPI W32kSetCompositor(PEPROCESS Process)
     HOST_CHECK(W32kIsUserLockedExclusive());
     SetCompositorCalls++;
     SetCompositorProcess = Process;
+}
+
+VOID W32kDropScreenCopy(VOID)
+{
+    HOST_CHECK(W32kIsUserLockedExclusive());
+    HOST_CHECK_MSG(W32kComposeState()->Compositor == NULL, "the compositor can still send a copy of the screen");
+    HOST_CHECK_MSG(RedrawCalls == 0, "the desktop is painted before the display driver leaves the copy");
+    ScreenCopyDrops++;
 }
 
 VOID W32kInvalidateDces(VOID)
@@ -1565,6 +1574,7 @@ static VOID TestFlushAndExit(VOID)
     DrainCalls = 0;
     RetiredDrains = 0;
     SetCompositorCalls = 0;
+    ScreenCopyDrops = 0;
     InvalidateCalls = 0;
     RedrawCalls = 0;
     ReadFails = 0;
@@ -1586,6 +1596,7 @@ static VOID TestFlushAndExit(VOID)
     HOST_CHECK_MSG(PointerOffs == 1 && !PointerComposed, "the compositor's exit leaves the screen without a pointer");
     HOST_CHECK_MSG(State->ClosedCount == 0, "the compositor's exit keeps the closed windows for the next one");
     HOST_CHECK(SetCompositorCalls == 1 && SetCompositorProcess == NULL);
+    HOST_CHECK_MSG(ScreenCopyDrops == 1, "programs keep reading the exited compositor's copy of the screen");
     HOST_CHECK_MSG(InvalidateCalls == 1 && RedrawCalls == 1 && RedrawnWindow == &DesktopWindow,
                    "the desktop is not repainted on the primary surface");
     HOST_CHECK_MSG(References(&DwmProcessObject) == 0, "the exited compositor stays referenced");

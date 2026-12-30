@@ -477,6 +477,7 @@ RcddStoreScreenMirror(PRCDD_PDEV ppdev, CONST DWM_MIRROR_FRAME *Frame, ULONG Byt
    if (Frame->Height == 0)
    {
       ppdev->ScreenMirrorHeld = FALSE;
+      ppdev->ScreenMirrorValid = FALSE;
       Result = 1;
    }
    else if (RcddEnsureCaptureSurface(ppdev))

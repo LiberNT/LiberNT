@@ -14,6 +14,7 @@ static
 INT
 W32kCallDriverEscape(
     _In_ PW32K_PDEV Pdev,
+    _In_opt_ PEPROCESS Compositor,
     _In_ ULONG Escape,
     _In_ ULONG InputSize,
     _In_reads_bytes_opt_(InputSize) PVOID Input,
@@ -28,7 +29,9 @@ W32kCallDriverEscape(
     W32kAcquireDynamicModeChangeLockShared();
     EngAcquireSemaphore(Pdev->Lock);
     DrvEscape = (PFN_DrvEscape)W32K_PDEV_FUNCTION(Pdev, INDEX_DrvEscape);
-    if (DrvEscape != NULL && Pdev->PrimarySurface != NULL)
+    /* The end of the compositor drops its copy under this lock: a copy it sent before must not come after that */
+    if (DrvEscape != NULL && Pdev->PrimarySurface != NULL &&
+        (Compositor == NULL || ReadPointerAcquire((PVOID volatile *)&W32kComposeState()->Compositor) == Compositor))
         Result = (INT)DrvEscape(&Pdev->PrimarySurface->SurfObj, Escape, InputSize, Input, OutputSize, Output);
     EngReleaseSemaphore(Pdev->Lock);
     W32kReleaseDynamicModeChangeLockShared();
@@ -129,7 +132,7 @@ W32kDisplayEscape(
     }
     _SEH2_END;
 
-    Result = W32kCallDriverEscape(Pdev, (ULONG)Escape, (ULONG)InputSize, SafeInput,
+    Result = W32kCallDriverEscape(Pdev, Escape == DWM_ESCAPE_MIRROR_FRAME ? PsGetCurrentProcess() : NULL, (ULONG)Escape, (ULONG)InputSize, SafeInput,
                                   SafeOutput != NULL ? (ULONG)OutputSize : 0, SafeOutput);
     if (Escape == DWM_ESCAPE_MIRROR_FRAME && Result > 0)
     {
@@ -171,7 +174,7 @@ W32kDropScreenCopy(VOID)
 
     RtlZeroMemory(&None, sizeof(None));
     if (Pdev != NULL)
-        (VOID)W32kCallDriverEscape(Pdev, DWM_ESCAPE_MIRROR_FRAME, sizeof(None), &None, 0, NULL);
+        (VOID)W32kCallDriverEscape(Pdev, NULL, DWM_ESCAPE_MIRROR_FRAME, sizeof(None), &None, 0, NULL);
 }
 
 static

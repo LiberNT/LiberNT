@@ -257,6 +257,7 @@ W32kDetachCompositor(
     W32kOpenPresentGate(Gate);
     W32kOpenPresentGate(PulledGate);
     W32kSetCompositor(NULL);
+    W32kDropScreenCopy();
     W32kRedrawComposedDesktop();
     ObDereferenceObject(Wake);
     ObDereferenceObject(Process);
