@@ -851,6 +851,182 @@ static VOID TestShortages(VOID)
     }
 }
 
+static VOID PublishSerial(ULONG Index)
+{
+    PWCHAR Serial = ExAllocatePoolWithTag(PagedPool, 2 * sizeof(WCHAR), USB_HUB_TAG);
+
+    Serial[0] = 'A';
+    Serial[1] = 0;
+    Child[Index].DeviceDescriptor.iSerialNumber = 3;
+    Child[Index].SN_DescriptorLength = 2 * sizeof(WCHAR);
+    Child[Index].SelectedLanguageId = 0x409;
+    Child[Index].LanguageIdCached = TRUE;
+    USBH_PublishSerialNumber(&Child[Index], Serial);
+    Port[Index].Serial = 'A';
+}
+
+/* The device is the one of before the sleep, however often it was reset */
+static VOID CheckSame(ULONG Index)
+{
+    HOST_CHECK_MSG(PortData[Index].DeviceObject == &ChildPdo[Index] && Child[Index].DeviceHandle && !Port[Index].Removes,
+                   "%s: port %u lost its device", Case, Index + 1);
+    HOST_CHECK_MSG(Port[Index].Enabled && Port[Index].Restores && !IsPending(Index), "%s: port %u is not set up", Case, Index + 1);
+}
+
+/* A moment without memory is no reason to take the devices for new ones */
+static VOID TestShortageKeepsDevices(VOID)
+{
+    ULONG Fail, Index;
+    LONG Left = -1;
+
+    for (Fail = 0; Fail < 400 && Left < 0; Fail++)
+    {
+        Start("a moment without memory");
+        PublishSerial(1);
+        SystemPower(PowerSystemSleeping3, STATUS_SUCCESS);
+        LosePorts(TRUE);
+        FailAfter = (LONG)Fail;
+        SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+        Left = FailAfter;
+        FailAfter = -1;
+        for (Index = 0; Index < PORTS - 1; Index++)
+            CheckSame(Index);
+        USBH_ReleaseSerialNumber(&Child[1]);
+    }
+    HOST_CHECK(Fail > 10 && Left >= 0);
+}
+
+/* A port whose device was given up is only done when the new device is there */
+static VOID TestCycledPort(VOID)
+{
+    Start("a new device while another port has no memory");
+    Sleep(TRUE);
+    Port[1].Other = TRUE;
+    Port[2].Fails = 4;
+    SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+    CheckRestored(0, 1);
+    CheckRestored(2, 1);
+    HOST_CHECK_MSG(!PortData[1].DeviceObject && IsPending(1) && HostTimerSet(&Hub.RestoreRetryTimer),
+                   "%s: the port counts as set up", Case);
+    Enumerate();
+    Retry(100);
+    CheckRecovered();
+}
+
+static VOID QueryDevices(VOID)
+{
+    Removing = TRUE;
+    USBH_EnumerateHubPorts(&Hub);
+    Removing = FALSE;
+}
+
+/* A device that is slow to come back is not gone. The hub lists its devices, or sees the empty port, before the port is set up */
+static VOID TestSlowDevice(VOID)
+{
+    USB_PORT_STATUS_AND_CHANGE Status;
+    ULONG Index, Lost;
+
+    for (Lost = 0; Lost < 8; Lost++)
+    {
+        BOOLEAN IsGone = Lost & 1, IsD3 = (Lost & 2) != 0, IsChange = (Lost & 4) != 0;
+
+        Start(IsChange ? (IsGone ? "the hub sees an empty port, the device is gone" : "the hub sees an empty port, the device is slow") :
+                         (IsGone ? "devices listed, one is gone" : "devices listed, one is slow"));
+        for (Index = 0; IsD3 && Index < PORTS - 1; Index++)
+            Child[Index].PortPdoFlags |= USBHUB_PDO_FLAG_POWER_D3;
+        Sleep(TRUE);
+        Port[1].Attached = FALSE;
+        Port[1].Reconnected = TRUE;
+        HoldWorker = TRUE;
+        SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+        HoldWorker = FALSE;
+        Removing = TRUE;
+        if (IsChange)
+        {
+            HOST_CHECK(USBH_SyncGetPortStatus(&Hub, 2, &Status, sizeof(Status)) == STATUS_SUCCESS);
+            HOST_CHECK(USBH_PortChangeHasConnect(&Status) && !USBH_PortStatusIsConnected(&Status));
+            USBH_ProcessPortStateChange(&Hub, 2, &Status);
+        }
+        else
+        {
+            QueryDevices();
+        }
+        Removing = FALSE;
+        for (Index = 0; Index < PORTS - 1; Index++)
+            HOST_CHECK_MSG(PortData[Index].DeviceObject == &ChildPdo[Index] && !Port[Index].Removes,
+                           "%s: port %u lost its device before the wake was done", Case, Index + 1);
+        Port[1].Attached = !IsGone;
+        HostRunWorkItems();
+        CheckRestored(0, 1);
+        CheckRestored(2, 1);
+        if (!IsGone)
+        {
+            CheckRestored(1, 1);
+            continue;
+        }
+        HOST_CHECK_MSG(Enumerations && !IsPending(1), "%s: nobody is told", Case);
+        QueryDevices();
+        HOST_CHECK_MSG(!PortData[1].DeviceObject && PortData[1].ConnectionStatus == NoDeviceConnected && Port[1].Removes == 1,
+                       "%s: it is still listed", Case);
+    }
+}
+
+/* The hub makes up a change when it has none to tell; the devices are still set up */
+static VOID TestMadeUpChange(VOID)
+{
+    USB_PORT_STATUS_AND_CHANGE Status;
+    ULONG Index;
+
+    Start("a change that the hub made up");
+    SystemPower(PowerSystemSleeping3, STATUS_SUCCESS);
+    HoldWorker = TRUE;
+    SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+    HoldWorker = FALSE;
+    Removing = TRUE;
+    for (Index = 0; Index < PORTS - 1; Index++)
+    {
+        HOST_CHECK(USBH_SyncGetPortStatus(&Hub, (USHORT)(Index + 1), &Status, sizeof(Status)) == STATUS_SUCCESS);
+        HOST_CHECK(!Status.PortChange.AsUshort16);
+        USBH_PortChangeMarkConnect(&Status);
+        USBH_ProcessPortStateChange(&Hub, (USHORT)(Index + 1), &Status);
+    }
+    Removing = FALSE;
+    HostRunWorkItems();
+    for (Index = 0; Index < PORTS - 1; Index++)
+        CheckRestored(Index, 0);
+}
+
+/* A device that attached again and could not be set up yet still needs it after the next sleep */
+static VOID TestChangeOverTwoSleeps(VOID)
+{
+    USB_PORT_STATUS_AND_CHANGE Status;
+    ULONG Index;
+
+    Start("a second sleep before the ports are set up");
+    SystemPower(PowerSystemSleeping3, STATUS_SUCCESS);
+    for (Index = 0; Index < PORTS - 1; Index++)
+        Port[Index].Reconnected = TRUE;
+    HoldWorker = TRUE;
+    SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+    HoldWorker = FALSE;
+    Removing = TRUE;
+    for (Index = 0; Index < PORTS - 1; Index++)
+    {
+        HOST_CHECK(USBH_SyncGetPortStatus(&Hub, (USHORT)(Index + 1), &Status, sizeof(Status)) == STATUS_SUCCESS);
+        USBH_ProcessPortStateChange(&Hub, (USHORT)(Index + 1), &Status);
+        HOST_CHECK(!Port[Index].Reconnected);
+    }
+    Removing = FALSE;
+    NoMemory = MAXLONG;
+    HostRunWorkItems();
+    HOST_CHECK_MSG(IsAnyPending(), "%s: the ports are set up without memory", Case);
+    NoMemory = 0;
+    SystemPower(PowerSystemSleeping3, STATUS_SUCCESS);
+    SystemPower(PowerSystemWorking, STATUS_SUCCESS);
+    for (Index = 0; Index < PORTS - 1; Index++)
+        CheckRestored(Index, 1);
+}
+
 /* Each way in which the retries end */
 static VOID TestEnds(VOID)
 {
@@ -1419,6 +1595,11 @@ int main(void)
 
     TestTable();
     TestShortages();
+    TestShortageKeepsDevices();
+    TestCycledPort();
+    TestSlowDevice();
+    TestMadeUpChange();
+    TestChangeOverTwoSleeps();
     TestEnds();
 
     Start("many sleeps");

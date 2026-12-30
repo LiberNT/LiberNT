@@ -548,8 +548,6 @@ USBH_PowerOnPorts(
             return STATUS_CANCELLED;
 
         Status = USBH_SyncGetPortStatus(HubExtension, Port, &PortStatus, sizeof(PortStatus));
-        if (NT_SUCCESS(Status) && USBH_PortChangeHasConnect(&PortStatus))
-            USBH_NoteConnectChange(HubExtension, Port);
         if (NT_SUCCESS(Status) && !USBH_PortHasPower(HubExtension, &PortStatus) &&
             !PortStatus.PortStatus.Usb20PortStatus.OverCurrent && PortData->RestoreAttempts < USBH_RESTORE_ATTEMPTS)
         {
@@ -611,18 +609,18 @@ USBH_EnumeratePortAgain(
 
 /* The bus compares only the device descriptors, which two devices of one model share. The PDO is still in D3 and refuses requests */
 static
-BOOLEAN
-USBH_IsSameSerialNumber(
+NTSTATUS
+USBH_CheckSerialNumber(
     _In_ PUSBHUB_FDO_EXTENSION HubExtension,
     _In_ PUSBHUB_PORT_PDO_EXTENSION PortExtension)
 {
     struct _URB_CONTROL_DESCRIPTOR_REQUEST Urb;
     PUSB_STRING_DESCRIPTOR Descriptor;
     ULONG Length;
-    BOOLEAN IsSame;
+    NTSTATUS Status;
 
     if (!PortExtension->SerialNumber)
-        return TRUE;
+        return STATUS_SUCCESS;
 
     ASSERT(PortExtension->DeviceHandle != NULL);
     ASSERT(PortExtension->LanguageIdCached);
@@ -631,7 +629,7 @@ USBH_IsSameSerialNumber(
 
     Descriptor = ExAllocatePoolZero(NonPagedPool, FIELD_OFFSET(USB_STRING_DESCRIPTOR, bString) + Length + 1, USB_HUB_TAG);
     if (!Descriptor)
-        return FALSE;
+        return STATUS_INSUFFICIENT_RESOURCES;
 
     RtlZeroMemory(&Urb, sizeof(Urb));
     Urb.Hdr.Function = URB_FUNCTION_GET_DESCRIPTOR_FROM_DEVICE;
@@ -643,14 +641,18 @@ USBH_IsSameSerialNumber(
     Urb.LanguageId = PortExtension->SelectedLanguageId;
 
     /* An odd length ends with half a character, which the stored string left out */
-    IsSame = NT_SUCCESS(USBH_SyncSubmitDeviceUrb(HubExtension->RootHubPdo2, (PURB)&Urb, PortExtension->DeviceHandle)) &&
-             Urb.TransferBufferLength == FIELD_OFFSET(USB_STRING_DESCRIPTOR, bString) + Length &&
-             Descriptor->bDescriptorType == USB_STRING_DESCRIPTOR_TYPE &&
-             (Descriptor->bLength & ~1) == FIELD_OFFSET(USB_STRING_DESCRIPTOR, bString) + Length &&
-             RtlCompareMemory(Descriptor->bString, PortExtension->SerialNumber, Length) == Length;
+    Status = USBH_SyncSubmitDeviceUrb(HubExtension->RootHubPdo2, (PURB)&Urb, PortExtension->DeviceHandle);
+    if (NT_SUCCESS(Status) &&
+        (Urb.TransferBufferLength != FIELD_OFFSET(USB_STRING_DESCRIPTOR, bString) + Length ||
+         Descriptor->bDescriptorType != USB_STRING_DESCRIPTOR_TYPE ||
+         (Descriptor->bLength & ~1) != FIELD_OFFSET(USB_STRING_DESCRIPTOR, bString) + Length ||
+         RtlCompareMemory(Descriptor->bString, PortExtension->SerialNumber, Length) != Length))
+    {
+        Status = STATUS_NO_SUCH_DEVICE;
+    }
 
     ExFreePoolWithTag(Descriptor, USB_HUB_TAG);
-    return IsSame;
+    return Status;
 }
 
 /* Success means that the state of the port is known and nothing is left to do for it */
@@ -681,8 +683,11 @@ USBH_RestorePort(
 
     if (!PortData->DeviceObject)
     {
-        return IsRetry && USBH_PortStatusIsConnected(&PortStatus) ? USBH_EnumeratePortAgain(HubExtension, PortData) :
-                                                                    STATUS_SUCCESS;
+        if (!USBH_PortStatusIsConnected(&PortStatus))
+            return STATUS_SUCCESS;
+        if (IsRetry)
+            return USBH_EnumeratePortAgain(HubExtension, PortData);
+        return PortData->ConnectionStatus == DeviceConnected ? STATUS_DEVICE_NOT_READY : STATUS_SUCCESS;
     }
 
     PortExtension = PortData->DeviceObject->DeviceExtension;
@@ -709,6 +714,8 @@ USBH_RestorePort(
         if (!USBH_PortStatusIsConnected(&PortStatus))
         {
             DPRINT1("USBH_RestorePort: the device of port %u is gone\n", Port);
+            PortData->NeedsRestore = FALSE;
+            PortData->ConnectionStatus = NoDeviceConnected;
             RtlZeroMemory(&PortStatus, sizeof(PortStatus));
             USBH_PortChangeMarkConnect(&PortStatus);
             USBH_ProcessPortStateChange(HubExtension, Port, &PortStatus);
@@ -723,14 +730,20 @@ USBH_RestorePort(
         return STATUS_DEVICE_NOT_READY;
     }
 
+    PortExtension->ConnectChanged = TRUE;
     Status = USBH_ResetDevice(HubExtension, Port, TRUE, FALSE);
     DPRINT1("USBH_RestorePort: port %u lost its device state, reset it - %lX\n", Port, Status);
-    if (!NT_SUCCESS(Status) || !USBH_IsSameSerialNumber(HubExtension, PortExtension))
+    if (NT_SUCCESS(Status))
+        Status = USBH_CheckSerialNumber(HubExtension, PortExtension);
+    if (Status == STATUS_INSUFFICIENT_RESOURCES)
+        return Status;
+    if (!NT_SUCCESS(Status))
     {
         *IsCycle = TRUE;
         return STATUS_DEVICE_NOT_READY;
     }
 
+    PortExtension->ConnectChanged = FALSE;
     PortExtension->PortPdoFlags &= ~(USBHUB_PDO_FLAG_PORT_SUSPENDED | USBHUB_PDO_FLAG_WAKEUP_ENABLED);
     return STATUS_SUCCESS;
 }
@@ -742,7 +755,7 @@ USBH_RestorePorts(
     _In_ BOOLEAN IsRetry)
 {
     NTSTATUS Status, Failure;
-    BOOLEAN IsCycle, IsAll;
+    BOOLEAN IsCycle;
     USHORT Port;
     KIRQL Irql;
 
@@ -756,16 +769,15 @@ USBH_RestorePorts(
     }
     ASSERT(HubExtension->HubDescriptor != NULL);
     ASSERT(HubExtension->PortData != NULL);
-    IsAll = HubExtension->RestoreAll;
-    HubExtension->RestoreAll = FALSE;
-    KeReleaseSpinLock(&HubExtension->RestoreRetryLock, Irql);
-
-    KeWaitForSingleObject(&HubExtension->HubSemaphore, Executive, KernelMode, FALSE, NULL);
-    for (Port = 0; IsAll && Port < HubExtension->HubDescriptor->bNumberOfPorts; Port++)
+    for (Port = 0; HubExtension->RestoreAll && Port < HubExtension->HubDescriptor->bNumberOfPorts; Port++)
     {
         HubExtension->PortData[Port].NeedsRestore = TRUE;
         HubExtension->PortData[Port].RestoreAttempts = 0;
     }
+    HubExtension->RestoreAll = FALSE;
+    KeReleaseSpinLock(&HubExtension->RestoreRetryLock, Irql);
+
+    KeWaitForSingleObject(&HubExtension->HubSemaphore, Executive, KernelMode, FALSE, NULL);
     Failure = USBH_PowerOnPorts(HubExtension, IsRetry);
     KeReleaseSemaphore(&HubExtension->HubSemaphore, LOW_REALTIME_PRIORITY, 1, FALSE);
 
@@ -951,7 +963,7 @@ USBH_ForgetConnectChanges(
     for (Port = 0; Port < HubExtension->HubDescriptor->bNumberOfPorts; Port++)
     {
         PortDevice = HubExtension->PortData[Port].DeviceObject;
-        if (PortDevice)
+        if (PortDevice && !HubExtension->RestoreAll && !HubExtension->PortData[Port].NeedsRestore)
             ((PUSBHUB_PORT_PDO_EXTENSION)PortDevice->DeviceExtension)->ConnectChanged = FALSE;
     }
 }

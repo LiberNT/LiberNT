@@ -1915,6 +1915,7 @@ USBH_SyncGetPortStatus(IN PUSBHUB_FDO_EXTENSION HubExtension,
                        IN ULONG Length)
 {
     BM_REQUEST_TYPE RequestType;
+    NTSTATUS Status;
 
     DPRINT("USBH_SyncGetPortStatus: Port - %x\n", Port);
 
@@ -1923,15 +1924,20 @@ USBH_SyncGetPortStatus(IN PUSBHUB_FDO_EXTENSION HubExtension,
     RequestType.Type = BMREQUEST_CLASS;
     RequestType.Dir = BMREQUEST_DEVICE_TO_HOST;
 
-    return USBH_Transact(HubExtension,
-                         PortStatus,
-                         Length,
-                         BMREQUEST_DEVICE_TO_HOST,
-                         URB_FUNCTION_CLASS_OTHER,
-                         RequestType,
-                         USB_REQUEST_GET_STATUS,
-                         0,
-                         Port);
+    Status = USBH_Transact(HubExtension,
+                           PortStatus,
+                           Length,
+                           BMREQUEST_DEVICE_TO_HOST,
+                           URB_FUNCTION_CLASS_OTHER,
+                           RequestType,
+                           USB_REQUEST_GET_STATUS,
+                           0,
+                           Port);
+
+    if (NT_SUCCESS(Status) && USBH_PortChangeHasConnect(PortStatus))
+        USBH_NoteConnectChange(HubExtension, Port);
+
+    return Status;
 }
 
 
@@ -1946,9 +1952,6 @@ USBH_SyncClearPortStatus(IN PUSBHUB_FDO_EXTENSION HubExtension,
     DPRINT("USBH_SyncClearPortStatus: Port - %x, RequestValue - %x\n",
            Port,
            RequestValue);
-
-    if (RequestValue == USBHUB_FEATURE_C_PORT_CONNECTION)
-        USBH_NoteConnectChange(HubExtension, Port);
 
     RequestType.B = 0;
     RequestType.Recipient = BMREQUEST_TO_OTHER;
@@ -2499,7 +2502,8 @@ USBH_ProcessPortStateChange(IN PUSBHUB_FDO_EXTENSION HubExtension,
 
             PortExtension = PortDevice->DeviceExtension;
 
-            if (PortExtension->PortPdoFlags & USBHUB_PDO_FLAG_OVERCURRENT_PORT)
+            if ((PortExtension->PortPdoFlags & USBHUB_PDO_FLAG_OVERCURRENT_PORT) ||
+                USBH_IsPortRestorePending(HubExtension, Port))
             {
                 return;
             }
@@ -7060,11 +7064,11 @@ USBH_ResetDevice(IN PUSBHUB_FDO_EXTENSION HubExtension,
                                     &PortStatus,
                                     sizeof(USB_PORT_STATUS_AND_CHANGE));
 
-    if (!NT_SUCCESS(Status) ||
-        !USBH_PortStatusIsConnected(&PortStatus))
-    {
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (!USBH_PortStatusIsConnected(&PortStatus))
         return STATUS_UNSUCCESSFUL;
-    }
 
     InterlockedIncrement(&HubExtension->PendingRequestCount);
 

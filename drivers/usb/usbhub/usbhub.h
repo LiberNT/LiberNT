@@ -930,10 +930,30 @@ USBH_NoteConnectChange(
     _In_ PUSBHUB_FDO_EXTENSION HubExtension,
     _In_ USHORT Port)
 {
-    PDEVICE_OBJECT PortDevice = HubExtension->PortData[Port - 1].DeviceObject;
+    PDEVICE_OBJECT PortDevice = HubExtension->PortData ? HubExtension->PortData[Port - 1].DeviceObject : NULL;
 
     if (PortDevice)
         ((PUSBHUB_PORT_PDO_EXTENSION)PortDevice->DeviceExtension)->ConnectChanged = TRUE;
+}
+
+/* A device that a wake still waits for is not gone yet, although its port reads as empty */
+FORCEINLINE
+BOOLEAN
+USBH_IsPortRestorePending(
+    _In_ PUSBHUB_FDO_EXTENSION HubExtension,
+    _In_ USHORT Port)
+{
+    BOOLEAN IsPending;
+    KIRQL Irql;
+
+    ASSERT(Port >= 1 && Port <= HubExtension->HubDescriptor->bNumberOfPorts);
+
+    KeAcquireSpinLock(&HubExtension->RestoreRetryLock, &Irql);
+    IsPending = HubExtension->RestoreBlocks == USBH_RESTORE_SLEEPING ||
+                (!HubExtension->RestoreBlocks &&
+                 (HubExtension->RestoreAll || HubExtension->PortData[Port - 1].NeedsRestore));
+    KeReleaseSpinLock(&HubExtension->RestoreRetryLock, Irql);
+    return IsPending;
 }
 
 FORCEINLINE
