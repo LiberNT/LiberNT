@@ -156,8 +156,6 @@ BOOL CExecution::RunHandlers(HKEY Class, PCWSTR File, DWORD &Error)
             continue;
         if (SUCCEEDED(hr) || hr == HRESULT_FROM_WIN32(ERROR_CANCELLED) || IsEqualCLSID(ClassId, CLSID_ShellLink))
         {
-            /* The target of the link has told the user already */
-            m_Reported = hr == E_FAIL;
             Error = ErrorOfResult(hr);
             return TRUE;
         }
@@ -196,6 +194,18 @@ DWORD CExecution::RunDelegate(CLASS_VERB &Verb, PCWSTR File)
     SeeMonitorToCmicPoint(m_Info, &Info);
     SetLastError(ERROR_SUCCESS);
     return ErrorOfResult(InvokeIExecuteCommand(Command, Verb.Name, Values, Items, &Info, NULL));
+}
+
+/* Why an item could not be started whose menu only says that the user knows */
+static DWORD ErrorOfItem(PCIDLIST_ABSOLUTE Item)
+{
+    WCHAR Path[MAX_PATH];
+    DWORD Error;
+
+    if (!SHGetPathFromIDListW(Item, Path) || GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES)
+        return ERROR_SUCCESS;
+    Error = GetLastError();
+    return Error == ERROR_FILE_NOT_FOUND || Error == ERROR_PATH_NOT_FOUND ? Error : ERROR_SUCCESS;
 }
 
 /* The verb of an item out of its context menu, for which the caller needs no class and no file */
@@ -253,7 +263,6 @@ DWORD CExecution::RunMenuVerb(PCIDLIST_ABSOLUTE Item)
 
         SetLastError(ERROR_SUCCESS);
         hr = Menu->InvokeCommand((LPCMINVOKECOMMANDINFO)&Info);
-        m_Reported = FAILED(hr) && hr != E_INVALIDARG;
         if (FAILED(hr) && m_Info->hProcess)
         {
             CloseHandle(m_Info->hProcess);
@@ -261,6 +270,8 @@ DWORD CExecution::RunMenuVerb(PCIDLIST_ABSOLUTE Item)
         }
         if (hr == E_INVALIDARG)
             hr = HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION);
+        if (hr == HRESULT_FROM_WIN32(ERROR_CANCELLED))
+            m_Reason = ErrorOfItem(Item);
     }
     DestroyMenu(Commands);
     return ErrorOfResult(hr);

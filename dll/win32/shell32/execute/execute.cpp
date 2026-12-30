@@ -133,7 +133,7 @@ CExecution::CExecution(SHELLEXECUTEINFOW *Info, PROCESS_STARTER Starter) :
     m_Parameters(Info->lpParameters),
     m_CallerDirectory(Info->lpDirectory),
     m_Items(NULL),
-    m_Reported(FALSE)
+    m_Reason(ERROR_SUCCESS)
 {
     if (Has(SEE_MASK_DOENVSUBST))
     {
@@ -222,7 +222,7 @@ static DWORD ConvertFileAddress(CStringW &Name)
     return ERROR_SUCCESS;
 }
 
-/* The caller knows the class, so the file must be named in full */
+/* The caller knows the class, so the file must be named in full. Only the commands of the class count, also for a link */
 DWORD CExecution::RunClass()
 {
     CComHeapPtr<WCHAR> ItemName;
@@ -249,8 +249,6 @@ DWORD CExecution::RunClass()
             return ERROR_FILE_NOT_FOUND;
     }
 
-    if (RunLink(File, Error) || RunHandlers(Class, File, Error))
-        return Error;
     Error = Verb.Open(Class, m_Verb);
     return Error == ERROR_SUCCESS ? RunVerb(Verb, File) : Error;
 }
@@ -291,8 +289,9 @@ DWORD CExecution::RunItems()
 
     if (PathIsURLW(Name) && !UrlIsFileUrlW(Name))
         return RunAddress(Name);
+    /* Not every command needs the file of an item */
     Attributes = GetFileAttributesW(Name);
-    return Attributes == INVALID_FILE_ATTRIBUTES ? GetLastError() : RunPath(Name, Attributes);
+    return RunPath(Name, Attributes == INVALID_FILE_ATTRIBUTES ? 0 : Attributes);
 }
 
 DWORD CExecution::RunName()
@@ -408,16 +407,16 @@ static void ShowError(HWND Window, PCWSTR Name, DWORD Error)
     MessageBoxW(Window, Text, NULL, MB_ICONERROR);
 }
 
-/* What the user has to know. Whoever gave up knows it already */
+/* A failure that the user knows of is ERROR_CANCELLED for the caller. Only the instance still has the reason */
 DWORD CExecution::Report(DWORD Error)
 {
-    if (Error == ERROR_SUCCESS || Error == ERROR_CANCELLED || m_Reported || Has(SEE_MASK_FLAG_NO_UI))
-        return Error;
-    if (Error == ERROR_NO_ASSOCIATION && !m_Unassociated.IsEmpty())
+    if (Error == ERROR_NO_ASSOCIATION && !m_Unassociated.IsEmpty() && !Has(SEE_MASK_FLAG_NO_UI))
         Error = RunOpenWith();
-    if (Error != ERROR_SUCCESS)
-        ShowError(m_Info->hwnd, m_Name, Error);
-    return Error;
+    m_Info->hInstApp = InstanceOfError(Error == ERROR_CANCELLED && m_Reason != ERROR_SUCCESS ? m_Reason : Error);
+    if (Error == ERROR_SUCCESS || Error == ERROR_CANCELLED || Has(SEE_MASK_FLAG_NO_UI))
+        return Error;
+    ShowError(m_Info->hwnd, m_Name, Error);
+    return ERROR_CANCELLED;
 }
 
 DWORD ExecuteRequest(SHELLEXECUTEINFOW *Info, PROCESS_STARTER Starter)
@@ -430,7 +429,6 @@ DWORD ExecuteRequest(SHELLEXECUTEINFOW *Info, PROCESS_STARTER Starter)
         CExecution Execution(Info, Starter);
 
         Error = Execution.Report(Execution.Run());
-        Info->hInstApp = InstanceOfError(Error);
     }
     else if (Error != ERROR_SUCCESS || (UINT_PTR)Info->hInstApp <= 32)
     {

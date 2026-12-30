@@ -147,10 +147,10 @@ static void TestCommandLine()
         { L"c.lntx one two", SECL_ALLOW_NONEXE, L"\"" PROBE L"\" [C:\\data\\c.lntx] [one two]" },
         { L"%Data%\\c.lntx", SECL_ALLOW_NONEXE, L"\"" PROBE L"\" [C:\\data\\c.lntx] []" },
         { PROBE L" one", SECL_RUNAS | SECL_NO_UI, L"\"" PROBE L"\" one" },
-        { L"none one", 0, NULL, S_OK, 1 },
+        { L"none one", 0, NULL, (HRESULT)CO_E_APPNOTFOUND },
         { L"none one", SECL_NO_UI, NULL },
         { L"none one", SECL_NO_UI | SECL_ALLOW_NONEXE, NULL, HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) },
-        { L"none one", SECL_ALLOW_NONEXE, NULL, HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), 1 },
+        { L"none one", SECL_ALLOW_NONEXE, NULL, HRESULT_FROM_WIN32(ERROR_CANCELLED), 1 },
     };
 
     ResetClasses();
@@ -235,12 +235,13 @@ static void TestCommandPath()
 }
 
 /* The code with which the calling program ended */
-static UINT RunMissing()
+static UINT RunFailing(PCWSTR Command)
 {
     HostResetStart();
+    HostStartError = ERROR_BAD_EXE_FORMAT;
     try
     {
-        ShellExec_RunDLLW(NULL, NULL, L"C:\\none.exe one", SW_SHOWNA);
+        ShellExec_RunDLLW(NULL, NULL, Command, SW_SHOWNA);
     }
     catch (const HOST_EXIT &Exit)
     {
@@ -273,9 +274,9 @@ static void TestRunDll()
     CHECK_LINE(L"\"" PROBE L"\" one");
 
     /* The host program of the function tells the error of the start by its exit code */
-    HOST_CHECK(RunMissing() == ERROR_SUCCESS && !HostStart.Count && HostMessages == 1);
+    HOST_CHECK(RunFailing(PROBE) == ERROR_SUCCESS && HostMessages == 1);
     HostRunDll = TRUE;
-    HOST_CHECK(RunMissing() == ERROR_FILE_NOT_FOUND && !HostStart.Count);
+    HOST_CHECK(RunFailing(PROBE) == ERROR_CANCELLED && HostMessages == 1);
     HostResetStart();
     ShellExec_RunDLLW(NULL, NULL, L"", SW_SHOWNA);
     HOST_CHECK(!HostStart.Count);

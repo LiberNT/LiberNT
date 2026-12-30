@@ -391,7 +391,7 @@ static void TestAccounts()
     HOST_CHECK(!HostStart.Count);
 }
 
-/* A failure is shown once, unless the caller does not want that */
+/* A failure is shown once, unless the caller does not want that. Then only the instance has the reason */
 static void TestReports()
 {
     ResetClasses();
@@ -400,12 +400,12 @@ static void TestReports()
     Request.Run(ERROR_FILE_NOT_FOUND, SE_ERR_FNF);
     HOST_CHECK(!HostMessages);
     Request.fMask = 0;
-    Request.Run(ERROR_FILE_NOT_FOUND, SE_ERR_FNF);
+    Request.Run(ERROR_CANCELLED, SE_ERR_FNF);
     HOST_CHECK(HostMessages == 1);
 
     /* A file without a program: the user may choose one */
     Request.lpFile = L"C:\\data\\a.txt";
-    Request.Run(ERROR_NO_ASSOCIATION, SE_ERR_NOASSOC);
+    Request.Run(ERROR_CANCELLED, SE_ERR_NOASSOC);
     HOST_CHECK(HostChoices == 1 && HostMessages == 1);
     CHECK_TEXT(HostChosenFile, L"C:\\data\\a.txt");
     CHECK_TEXT(HostMessage, L"No program.");
@@ -413,7 +413,7 @@ static void TestReports()
     Request.Run();
     HOST_CHECK(HostChoices == 1 && !HostMessages);
     Request.lpVerb = L"print";
-    Request.Run(ERROR_NO_ASSOCIATION, SE_ERR_NOASSOC);
+    Request.Run(ERROR_CANCELLED, SE_ERR_NOASSOC);
     HOST_CHECK(!HostChoices && HostMessages == 1);
 
     HOST_REQUEST Cancelled(PROBE);

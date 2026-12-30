@@ -48,8 +48,12 @@ static void TestPaths()
     Odd.Run(ERROR_NO_ASSOCIATION, SE_ERR_NOASSOC);
     HOST_CHECK(!HostStart.Count);
 
+    /* The command decides whether it needs the file */
     HOST_ITEM_REQUEST Gone(HostList(L"C:\\data\\none.lntx"));
-    Gone.Run(ERROR_FILE_NOT_FOUND, SE_ERR_FNF);
+    Gone.Run();
+    CHECK_LINE(L"\"" PROBE L"\" [C:\\data\\none.lntx] []");
+    Gone.lpVerb = L"none";
+    Gone.Run(ERROR_NO_ASSOCIATION, SE_ERR_NOASSOC);
 
     /* The mask decides whether there is a list */
     Folder.fMask = SEE_MASK_FLAG_NO_UI;
@@ -191,6 +195,11 @@ static void TestMenus()
         Requests[i]->Run(ERROR_ACCESS_DENIED, SE_ERR_ACCESSDENIED);
         HostInvokeResult = S_OK;
     }
+    /* A menu that has told the user does not say why it failed */
+    HOST_ITEM_REQUEST Gone(HostList(L"C:\\data\\none.lntx"), SEE_MASK_INVOKEIDLIST);
+    HostInvokeResult = HRESULT_FROM_WIN32(ERROR_CANCELLED);
+    Gone.Run(ERROR_CANCELLED, SE_ERR_FNF);
+    HostInvokeResult = S_OK;
     Name.lpFile = L"C:\\data\\none.lntx";
     Name.Run(ERROR_FILE_NOT_FOUND, SE_ERR_FNF);
     HOST_CHECK(!HostInvokes);
@@ -226,10 +235,15 @@ static void TestHandlers()
         HOST_CHECK(HostInvokes == (Cases[i].Invoked != NULL) && HostStart.Count == !Cases[i].Invoked);
         if (Cases[i].Invoked)
             CHECK_TEXT(HostInvokeVerb, Cases[i].Invoked);
+
+        /* A caller that names the class gets only its commands */
         Request.fMask |= SEE_MASK_CLASSNAME;
         Request.lpClass = L"lntfile";
-        Request.Run();
-        HOST_CHECK(HostInvokes == (Cases[i].Invoked != NULL));
+        if (!Cases[i].Verb || !Cases[i].Invoked)
+            Request.Run();
+        else
+            Request.Run(ERROR_NO_ASSOCIATION, SE_ERR_NOASSOC);
+        HOST_CHECK(!HostInvokes);
     }
 
     HOST_REQUEST Request(DOCUMENT);

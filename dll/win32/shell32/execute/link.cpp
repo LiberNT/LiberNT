@@ -97,6 +97,5 @@ BOOL CExecution::RunLink(PCWSTR File, DWORD &Error)
 
     Error = ShellExecuteExW(&Info) ? ERROR_SUCCESS : GetLastError();
     m_Info->hProcess = Info.hProcess;
-    m_Reported = TRUE;
     return TRUE;
 }
