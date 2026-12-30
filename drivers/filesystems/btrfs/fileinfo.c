@@ -351,11 +351,11 @@ BtrfsSetBasicInformation(
         Status = BtrfsWriteInode(Vcb, &Fcb->Root, Fcb->Inode, &Item);
     }
     Status = BtrfsFinishChange(Vcb, Status, Sequence);
+    if (NT_SUCCESS(Status)) Fcb->InodeItem = Item;
     BtrfsReleaseTree(Vcb);
 
     if (NT_SUCCESS(Status))
     {
-        Fcb->InodeItem = Item;
         if (Info->FileAttributes)
             Fcb->Attributes = (Fcb->Attributes & ~BTRFS_DOS_ATTRIBUTES) |
                               (Info->FileAttributes & BTRFS_DOS_ATTRIBUTES);
@@ -504,6 +504,19 @@ BtrfsRenamePeers(
         Peer->FullName = *FullName;
         Peer->ParentInode = NewParent;
     }
+}
+
+static
+VOID
+BtrfsTakeNameChange(
+    _Inout_ PBTRFS_FCB Fcb,
+    _In_ const BTRFS_INODE_ITEM *Item)
+{
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&Fcb->Vcb->TreeLock));
+    Fcb->InodeItem.LinkCount = Item->LinkCount;
+    Fcb->InodeItem.ChangeTime = Item->ChangeTime;
+    Fcb->InodeItem.TransId = Item->TransId;
+    Fcb->InodeItem.Sequence = Item->Sequence;
 }
 
 static
@@ -675,6 +688,7 @@ BtrfsRenameOrLink(
         Status = BtrfsWriteInode(Vcb, &Fcb->Root, Fcb->Inode, &Item);
     }
     Status = BtrfsFinishChange(Vcb, Status, Sequence);
+    if (NT_SUCCESS(Status)) BtrfsTakeNameChange(Fcb, &Item);
     BtrfsReleaseTree(Vcb);
 
     if (!NT_SUCCESS(Status))
@@ -684,10 +698,6 @@ BtrfsRenameOrLink(
         return Status;
     }
 
-    Fcb->InodeItem.LinkCount = Item.LinkCount;
-    Fcb->InodeItem.ChangeTime = Item.ChangeTime;
-    Fcb->InodeItem.TransId = Item.TransId;
-    Fcb->InodeItem.Sequence = Item.Sequence;
     if (Victim != NULL)
     {
         if (VictimItem.LinkCount == 0)
