@@ -140,8 +140,10 @@ typedef struct _WSK_SOCKET_INTERNAL
     LIST_ENTRY Receives;
     KSPIN_LOCK ReceivesLock;
 
-    /* Completes with the last reference of a closed datagram socket, after every packet of it */
+    /* Completes after every packet of the socket: with the last reference of a datagram socket, and with
+     * the last packet that the transport had of a connection, as accepted sockets keep their listening one */
     PIRP CloseIrp;
+    LONG StreamPackets;
 
     /* Requests that need PASSIVE_LEVEL run one at a time, in the order they were made */
     LIST_ENTRY Requests;
@@ -420,6 +422,35 @@ WskSocket(
     _In_opt_ PSECURITY_DESCRIPTOR SecurityDescriptor,
     _Inout_ PIRP Irp);
 
+static VOID
+BeginStreamPacket(_In_ PWSK_SOCKET_INTERNAL Socket)
+{
+    LONG Packets = InterlockedIncrement(&Socket->StreamPackets);
+
+    ASSERT(Packets > 1);
+    DBG_UNREFERENCED_LOCAL_VARIABLE(Packets);
+    ReferenceSocket(Socket);
+}
+
+/* The close of the socket holds the last packet back */
+static VOID
+EndStreamPacket(_In_ PWSK_SOCKET_INTERNAL Socket)
+{
+    LONG Packets = InterlockedDecrement(&Socket->StreamPackets);
+    PIRP CloseIrp;
+
+    ASSERT(Packets >= 0);
+    if (Packets == 0)
+    {
+        CloseIrp = Socket->CloseIrp;
+        ASSERT(CloseIrp != NULL);
+        Socket->CloseIrp = NULL;
+        CloseIrp->IoStatus.Status = STATUS_SUCCESS;
+        IoCompleteRequest(CloseIrp, IO_NETWORK_INCREMENT);
+    }
+    DereferenceSocket(Socket);
+}
+
 static VOID NTAPI
 RunRequests(_In_ PVOID Context)
 {
@@ -524,7 +555,10 @@ NetioComplete(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp, _In_ PVOID Contex
     }
     IoCompleteRequest(UserIrp, IO_NETWORK_INCREMENT);
 
-    DereferenceSocket(Context->socket);
+    if (Context->socket->type == SOCK_STREAM)
+        EndStreamPacket(Context->socket);
+    else
+        DereferenceSocket(Context->socket);
     if (Context->TargetConnectionInfo != NULL)
     {
         ExFreePoolWithTag(Context->TargetConnectionInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
@@ -1062,13 +1096,9 @@ CloseStream(_In_ PWSK_SOCKET_INTERNAL Socket, _Inout_ PIRP Irp)
 {
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
 
+    Socket->CloseIrp = Irp;
     SocketShutdown(Socket);
-
-    /* FIXME: the socket of a connection closes while its last completion routines may still run */
-    DereferenceSocket(Socket);
-
-    Irp->IoStatus.Status = STATUS_SUCCESS;
-    IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
+    EndStreamPacket(Socket);
 }
 
 static VOID
@@ -1600,7 +1630,7 @@ ConnectSocket(_In_ PWSK_SOCKET_INTERNAL Socket, _In_ PSOCKADDR RemoteAddress, _I
     NetioContext->PeerAddrRet = PeerAddrRet;
 
     IoMarkIrpPending(Irp);
-    ReferenceSocket(Socket);
+    BeginStreamPacket(Socket);
 
     status = TdiConnect(&tdiIrp, Socket->ConnectionFile, TargetConnectionInfo, PeerAddrRet, NetioComplete, NetioContext);
 
@@ -1611,7 +1641,7 @@ ConnectSocket(_In_ PWSK_SOCKET_INTERNAL Socket, _In_ PSOCKADDR RemoteAddress, _I
          * gets freed. A packet the transport refused went through NetioComplete.
          */
         ExFreePoolWithTag(PeerAddrRet, TAG_AFD_TDI_CONNECTION_INFORMATION);
-        DereferenceSocket(Socket);
+        EndStreamPacket(Socket);
         goto err_out_free_nc_and_tci;
     }
     return;
@@ -1699,7 +1729,7 @@ WskStreamIo(
     }
 
     IoMarkIrpPending(Irp);
-    ReferenceSocket(Socket);
+    BeginStreamPacket(Socket);
 
     if (Direction == DIR_SEND)
     {
@@ -1719,7 +1749,7 @@ WskStreamIo(
      */
     if (!NT_SUCCESS(status) && tdiIrp == NULL)
     {
-        DereferenceSocket(Socket);
+        EndStreamPacket(Socket);
         goto err_out_free_nc;	/* caller has to clean up mdl mapping */
     }
     return STATUS_PENDING;
@@ -1768,7 +1798,7 @@ DisconnectSocket(_In_ PWSK_SOCKET_INTERNAL Socket, _In_ ULONG Flags, _Inout_ PIR
         NetioContext->UserIrp = Irp;
 
         IoMarkIrpPending(Irp);
-        ReferenceSocket(Socket);
+        BeginStreamPacket(Socket);
         Status = TdiDisconnect(&TdiIrp, Socket->ConnectionFile, NULL,
                                (Flags & WSK_FLAG_ABORTIVE) ? TDI_DISCONNECT_ABORT : TDI_DISCONNECT_RELEASE,
                                NetioComplete, NetioContext, NULL, NULL);
@@ -1776,7 +1806,7 @@ DisconnectSocket(_In_ PWSK_SOCKET_INTERNAL Socket, _In_ ULONG Flags, _Inout_ PIR
         if (NT_SUCCESS(Status) || TdiIrp != NULL)
             return;
 
-        DereferenceSocket(Socket);
+        EndStreamPacket(Socket);
         ExFreePoolWithTag(NetioContext, TAG_NETIO);
     }
 
@@ -1974,6 +2004,7 @@ WskSocket(
     Socket->user_context = SocketContext;
     Socket->ListenDispatch = Dispatch;
     Socket->RefCount = 1;            /* DereferenceSocket() is in WskCloseSocket */
+    Socket->StreamPackets = 1;
     InitializeListHead(&Socket->Receives);
     KeInitializeSpinLock(&Socket->ReceivesLock);
     InitializeListHead(&Socket->Requests);
