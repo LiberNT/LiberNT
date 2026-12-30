@@ -26,6 +26,8 @@ list(APPEND SOURCE
     ConnectMessages.c
     OverlappedIoctl.c
     SocketOptionValues.c
+    SocketCalls.c
+    SocketSelections.c
     SocketStateErrors.c
     SocketTransfers.c
     BindSharing.c

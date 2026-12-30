@@ -1,0 +1,8 @@
+# PROJECT:     LiberNT host-native tests
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Windows Sockets library host-test build configuration
+# COPYRIGHT:   Copyright 2026 LiberNT
+
+host_c_test(NAME ws2_32.calls SOURCE calls.c COMPONENT ws2_32)
+host_c_test(NAME ws2_32.socket SOURCE socket.c COMPONENT ws2_32)
+host_c_test(NAME ws2_32.select SOURCE select.c COMPONENT ws2_32)
