@@ -8,10 +8,12 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_StreamTime(void);
 extern void func_WaveFormat(void);
 
 const struct test winetest_testlist[] =
 {
+    { "StreamTime", func_StreamTime },
     { "WaveFormat", func_WaveFormat },
     { 0, 0 }
 };

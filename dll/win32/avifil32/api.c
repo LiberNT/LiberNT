@@ -891,10 +891,39 @@ LONG WINAPI AVIStreamLength(PAVISTREAM pstream)
   return asiw.dwLength;
 }
 
+#ifdef __LIBERNT__
+static LONG AVIFILE_ClipSample(const AVISTREAMINFOW *asiw, LONG lSample)
+{
+  LONG lStart = asiw->dwStart, lEnd = asiw->dwStart + asiw->dwLength;
+
+  return min(max(lSample, lStart), lEnd);
+}
+
+#endif
 /***********************************************************************
  *		AVIStreamSampleToTime	(AVIFIL32.@)
  */
 LONG WINAPI AVIStreamSampleToTime(PAVISTREAM pstream, LONG lSample)
+#ifdef __LIBERNT__
+{
+  AVISTREAMINFOW asiw;
+  double time;
+
+  TRACE("(%p,%ld)\n", pstream, lSample);
+
+  if (pstream == NULL)
+    return -1;
+
+  if (IAVIStream_Info(pstream, &asiw, sizeof(asiw)) != AVIERR_OK || asiw.dwRate == 0 || asiw.dwScale == 0)
+    return lSample;
+
+  time = (double)(asiw.dwScale * 1000) * AVIFILE_ClipSample(&asiw, lSample);
+  if (asiw.dwRate / asiw.dwScale >= 1000)
+    time += asiw.dwRate - 1;
+
+  return (LONG)(time / asiw.dwRate);
+}
+#else
 {
   AVISTREAMINFOW asiw;
   LONG time;
@@ -923,11 +952,32 @@ LONG WINAPI AVIStreamSampleToTime(PAVISTREAM pstream, LONG lSample)
   TRACE(" -> %ld\n",time);
   return time;
 }
+#endif
 
 /***********************************************************************
  *		AVIStreamTimeToSample	(AVIFIL32.@)
  */
 LONG WINAPI AVIStreamTimeToSample(PAVISTREAM pstream, LONG lTime)
+#ifdef __LIBERNT__
+{
+  AVISTREAMINFOW asiw;
+  double sample;
+
+  TRACE("(%p,%ld)\n", pstream, lTime);
+
+  if (pstream == NULL || lTime < 0)
+    return -1;
+
+  if (IAVIStream_Info(pstream, &asiw, sizeof(asiw)) != AVIERR_OK || asiw.dwRate == 0 || asiw.dwScale == 0)
+    return lTime;
+
+  sample = (double)asiw.dwRate * lTime;
+  if (asiw.dwRate / asiw.dwScale >= 1000)
+    sample += asiw.dwScale * 1000 - 1;
+
+  return AVIFILE_ClipSample(&asiw, (LONG)(sample / (asiw.dwScale * 1000)));
+}
+#else
 {
   AVISTREAMINFOW asiw;
   ULONG sample;
@@ -956,6 +1006,7 @@ LONG WINAPI AVIStreamTimeToSample(PAVISTREAM pstream, LONG lTime)
   TRACE(" -> %ld\n", sample);
   return sample;
 }
+#endif
 
 /***********************************************************************
  *		AVIBuildFilter		(AVIFIL32.@)
