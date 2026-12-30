@@ -79,6 +79,7 @@ typedef struct _PSP_CREATE_ATTRIBUTES
     BOOLEAN HasIdealProcessor;
     BOOLEAN HasPreferredNode;
     BOOLEAN Chpe;
+    BOOLEAN DuplicateStandardHandles;
     BOOLEAN HasBnoIsolation;
     UNICODE_STRING BnoPrefix;
     ULONG BnoHandleCount;
