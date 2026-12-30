@@ -60,6 +60,7 @@ Dxgmms2SchedCoreInitialize(
         Dxgmms2SchedCoreInitializeEngine(&Core->Engines[Index]);
     InitializeListHead(&Core->RetirementList);
     InitializeListHead(&Core->FreeList);
+    Core->MaxDispatched = DXGMMS2_SCHED_MAX_DISPATCHED;
     Core->NextDispatchSequence = 0;
     Core->AdmissionOpen = FALSE;
     Core->Started = FALSE;
@@ -74,6 +75,7 @@ Dxgmms2SchedCoreStart(
         return STATUS_INVALID_PARAMETER;
     if (Core->Started)
         return STATUS_INVALID_DEVICE_STATE;
+    ASSERT(Core->MaxDispatched != 0);
     Core->NextDispatchSequence = 0;
     Core->EngineCount = EngineCount;
     Core->Started = TRUE;
@@ -89,11 +91,240 @@ Dxgmms2SchedCoreSetAdmission(
     Core->AdmissionOpen = Open;
 }
 
+/* Gives Packet the place and the fence of First; everything between them moves back by one. The queue keeps its set of
+ * fences and their order. */
+static VOID
+Dxgmms2SchedCoreMoveAhead(
+    _Inout_ PDXGMMS2_SCHED_PACKET Packet,
+    _Inout_ PLIST_ENTRY First)
+{
+    PLIST_ENTRY Entry;
+    ULONG Fence = CONTAINING_RECORD(First, DXGMMS2_SCHED_PACKET, Entry)->SubmissionFenceId;
+
+    for (Entry = First; Entry != &Packet->Entry; Entry = Entry->Flink)
+    {
+        PDXGMMS2_SCHED_PACKET Earlier = CONTAINING_RECORD(Entry, DXGMMS2_SCHED_PACKET, Entry);
+        PDXGMMS2_SCHED_PACKET Next = CONTAINING_RECORD(Entry->Flink, DXGMMS2_SCHED_PACKET, Entry);
+
+        ASSERT(!Earlier->FenceBound && !Earlier->Dispatched && !Earlier->Claimed);
+        Earlier->SubmissionFenceId = Next->SubmissionFenceId;
+    }
+    Packet->SubmissionFenceId = Fence;
+    RemoveEntryList(&Packet->Entry);
+    InsertTailList(First, &Packet->Entry);
+}
+
+static BOOLEAN
+Dxgmms2SchedCoreOwnerRunning(PDXGMMS2_SCHED_ENGINE Engine, PDXGMMS2_SCHED_PACKET Packet)
+{
+    PLIST_ENTRY Entry;
+
+    for (Entry = Engine->RunQueue.Flink; Entry != &Packet->Entry; Entry = Entry->Flink)
+    {
+        PDXGMMS2_SCHED_PACKET Earlier = CONTAINING_RECORD(Entry, DXGMMS2_SCHED_PACKET, Entry);
+
+        if (!Earlier->Dispatched)
+            break;
+        if (Earlier->OwnerCookie == Packet->OwnerCookie)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+VOID
+Dxgmms2SchedCoreOrderReplay(_Inout_ PDXGMMS2_SCHED_ENGINE Engine)
+{
+    PDXGMMS2_SCHED_PACKET Head, Winner = NULL, Running = NULL;
+    LIST_ENTRY Paging, Ready, Waiting;
+    PLIST_ENTRY Entry;
+
+    ASSERT(!IsListEmpty(&Engine->RunQueue));
+    ASSERT(Engine->State == Dxgmms2EnginePreempted || Engine->State == Dxgmms2EngineResetting);
+    Head = CONTAINING_RECORD(Engine->RunQueue.Flink, DXGMMS2_SCHED_PACKET, Entry);
+    Engine->LastDispatchedOwner = Head->OwnerCookie;
+    InitializeListHead(&Paging);
+    InitializeListHead(&Ready);
+    InitializeListHead(&Waiting);
+    Entry = Engine->RunQueue.Flink;
+    while (Entry != &Engine->RunQueue)
+    {
+        PDXGMMS2_SCHED_PACKET Packet = CONTAINING_RECORD(Entry, DXGMMS2_SCHED_PACKET, Entry);
+
+        Entry = Entry->Flink;
+        ASSERT(!Packet->Claimed);
+        if (Packet->Flags & DXGMMS2_SCHEDULER_ADMIT_PAGING)
+        {
+            RemoveEntryList(&Packet->Entry);
+            InsertTailList(&Paging, &Packet->Entry);
+        }
+        else if (Engine->State == Dxgmms2EnginePreempted && Head->Dispatched &&
+                 Packet->OwnerCookie != Head->OwnerCookie && Packet->Ready &&
+                 Packet->Priority >= Head->Priority && NT_SUCCESS(Packet->DeferredStatus) &&
+                 !Dxgmms2SchedCoreOwnerRunning(Engine, Packet))
+        {
+            if (Packet->Dispatched)
+            {
+                if (!Running || Packet->Priority > Running->Priority)
+                    Running = Packet;
+            }
+            else
+            {
+                RemoveEntryList(&Packet->Entry);
+                InsertTailList(&Ready, &Packet->Entry);
+                if (!Winner || Packet->Priority > Winner->Priority)
+                    Winner = Packet;
+            }
+        }
+        else if (!Packet->Ready)
+        {
+            RemoveEntryList(&Packet->Entry);
+            InsertTailList(&Waiting, &Packet->Entry);
+        }
+    }
+    if (Running && (!Winner || Running->Priority > Winner->Priority))
+        Winner = Running;
+    if (Winner)
+    {
+        RemoveEntryList(&Winner->Entry);
+        InsertHeadList(&Ready, &Winner->Entry);
+    }
+    while (!IsListEmpty(&Ready))
+    {
+        Entry = RemoveTailList(&Ready);
+        InsertHeadList(&Engine->RunQueue, Entry);
+    }
+    while (!IsListEmpty(&Paging))
+    {
+        Entry = RemoveTailList(&Paging);
+        InsertHeadList(&Engine->RunQueue, Entry);
+    }
+    while (!IsListEmpty(&Waiting))
+    {
+        Entry = RemoveHeadList(&Waiting);
+        InsertTailList(&Engine->RunQueue, Entry);
+    }
+}
+
+VOID
+Dxgmms2SchedCorePlanReplay(
+    _Inout_ PDXGMMS2_SCHED_ENGINE Engine,
+    _Inout_ PDXGMMS2_SCHED_PACKET Winner,
+    _In_reads_(Running) const ULONG *Reservations,
+    _In_ ULONG Running)
+{
+    PLIST_ENTRY First = Engine->RunQueue.Flink;
+    PLIST_ENTRY Entry;
+    ULONG Index;
+
+    ASSERT(Engine->State == Dxgmms2EnginePreempting);
+    ASSERT(Running != 0);
+    ASSERT(Winner->Ready);
+    ASSERT(!Winner->Dispatched);
+    for (Index = 0; Index < Running; ++Index)
+    {
+        ASSERT(First != &Engine->RunQueue);
+        ASSERT(CONTAINING_RECORD(First, DXGMMS2_SCHED_PACKET, Entry)->Dispatched);
+        First = First->Flink;
+    }
+    if (First != &Winner->Entry)
+    {
+        ASSERT(!Winner->FenceBound);
+        Dxgmms2SchedCoreMoveAhead(Winner, First);
+    }
+    Winner->FenceBound = TRUE;
+    Winner->PriorityTarget = TRUE;
+    Entry = Engine->RunQueue.Flink;
+    for (Index = 0; Index < Running; ++Index)
+    {
+        PDXGMMS2_SCHED_PACKET Packet = CONTAINING_RECORD(Entry, DXGMMS2_SCHED_PACKET, Entry);
+        PLIST_ENTRY Tail;
+        ULONG Slot = Reservations[Index];
+
+        ASSERT(Packet->ReplayFenceId == 0);
+        for (Tail = Engine->RunQueue.Blink; Tail != &Winner->Entry; Tail = Tail->Blink)
+        {
+            PDXGMMS2_SCHED_PACKET Later = CONTAINING_RECORD(Tail, DXGMMS2_SCHED_PACKET, Entry);
+            ULONG Previous = Later->SubmissionFenceId;
+
+            ASSERT(!Later->FenceBound);
+            ASSERT(!Later->Claimed);
+            ASSERT((LONG)(Slot - Previous) > 0);
+            Later->SubmissionFenceId = Slot;
+            Slot = Previous;
+        }
+        ASSERT((LONG)(Slot - Winner->SubmissionFenceId) > 0);
+        Packet->ReplayFenceId = Slot;
+        Entry = Entry->Flink;
+    }
+    Engine->LastSubmittedFenceId = Reservations[Running - 1];
+    Engine->NextFenceId = (LONG)Engine->LastSubmittedFenceId;
+}
+
+/* A packet whose fence is fixed at admission cannot change places later, so it takes the place of the first packet that
+ * waits for a dependency of another context. It never passes a fixed fence or its own context. */
+static PLIST_ENTRY
+Dxgmms2SchedCoreFindWaitingWork(
+    _In_ PDXGMMS2_SCHED_ENGINE Engine,
+    _In_ PDXGMMS2_SCHED_PACKET Packet)
+{
+    PLIST_ENTRY Entry;
+    PLIST_ENTRY First = NULL;
+
+    /* FIXME: a fixed fence behind waiting work of its own context still holds back every context */
+    for (Entry = Packet->Entry.Blink; Entry != &Engine->RunQueue; Entry = Entry->Blink)
+    {
+        PDXGMMS2_SCHED_PACKET Earlier = CONTAINING_RECORD(Entry, DXGMMS2_SCHED_PACKET, Entry);
+
+        if (Earlier->FenceBound || Earlier->Dispatched || Earlier->Claimed || Earlier->OwnerCookie == Packet->OwnerCookie)
+            break;
+        if (!Earlier->Ready)
+            First = Entry;
+    }
+    return First;
+}
+
+static VOID
+Dxgmms2SchedCoreUpdateWatch(_Inout_ PDXGMMS2_SCHED_ENGINE Engine)
+{
+    PLIST_ENTRY First = Engine->RunQueue.Flink;
+    ULONG Fence = 0;
+
+    if (First != &Engine->RunQueue)
+    {
+        PDXGMMS2_SCHED_PACKET Head = CONTAINING_RECORD(First, DXGMMS2_SCHED_PACKET, Entry);
+
+        if (Head->Dispatched && NT_SUCCESS(Head->DeferredStatus))
+        {
+            PLIST_ENTRY Entry;
+
+            ASSERT(Head->SubmissionFenceId);
+            if (!(Head->Flags & DXGMMS2_SCHEDULER_ADMIT_NO_TIMEOUT))
+                Fence = Head->SubmissionFenceId;
+            for (Entry = First->Flink; !Fence && Entry != &Engine->RunQueue; Entry = Entry->Flink)
+            {
+                PDXGMMS2_SCHED_PACKET Other = CONTAINING_RECORD(Entry, DXGMMS2_SCHED_PACKET, Entry);
+
+                if (Other->DeviceCookie && Other->DeviceCookie != Head->DeviceCookie &&
+                    Other->Ready && NT_SUCCESS(Other->DeferredStatus) &&
+                    !(Other->Flags & DXGMMS2_SCHEDULER_ADMIT_PAGING))
+                    Fence = Head->SubmissionFenceId;
+            }
+        }
+    }
+    if (Engine->WatchFence != Fence)
+    {
+        Engine->WatchFence = Fence;
+        Engine->WatchStart = Fence ? KeQueryInterruptTime() : 0;
+    }
+}
+
 /*
  * Dxgmms2SchedCoreAdmit
  *
  * Reserve a monotonically ordered fence slot. Unbound virtual submissions
  * receive their final slot when ready; patched and published fences are fixed.
+ * A virtual submission with a fixed fence and paging work may get an earlier
+ * slot than the one they asked for; OutFenceId is the one they keep.
  */
 NTSTATUS
 Dxgmms2SchedCoreAdmit(
@@ -104,6 +335,7 @@ Dxgmms2SchedCoreAdmit(
 {
     PDXGMMS2_SCHED_ENGINE Engine;
     ULONG FenceId;
+    BOOLEAN Paging = (Info->Flags & DXGMMS2_SCHEDULER_ADMIT_PAGING) != 0;
 
     *OutFenceId = 0;
     if (!Core->AdmissionOpen)
@@ -158,6 +390,10 @@ Dxgmms2SchedCoreAdmit(
 
     Packet->PacketCookie = Info->PacketCookie;
     Packet->OwnerCookie = Info->OwnerCookie;
+    Packet->DeviceCookie = Info->Size == sizeof(DXGMMS2_SCHED_ADMIT) ?
+        CONTAINING_RECORD(Info, DXGMMS2_SCHED_ADMIT, Info)->DeviceCookie : Info->OwnerCookie;
+    Packet->Rebind = Info->Size == sizeof(DXGMMS2_SCHED_ADMIT) ?
+        CONTAINING_RECORD(Info, DXGMMS2_SCHED_ADMIT, Info)->Rebind : NULL;
     Packet->SubmissionFenceId = FenceId;
     Packet->NodeOrdinal = Info->NodeOrdinal;
     Packet->Flags = Info->Flags;
@@ -168,7 +404,10 @@ Dxgmms2SchedCoreAdmit(
     Packet->Claimed = FALSE;
     Packet->ClaimToken = 0;
     Packet->FenceBound = (Info->Flags & DXGMMS2_SCHEDULER_ADMIT_UNBOUND_FENCE) == 0;
-    Packet->Ready = Packet->FenceBound;
+    Packet->Ready = Packet->FenceBound && (Info->Flags & DXGMMS2_SCHEDULER_ADMIT_HOLD) == 0;
+    Packet->PriorityTarget = FALSE;
+    Packet->ReplayFenceId = 0;
+    Packet->ReplayCancelStatus = STATUS_SUCCESS;
 
     InsertTailList(&Engine->RunQueue, &Packet->Entry);
     Engine->PendingPacketCount++;
@@ -176,12 +415,23 @@ Dxgmms2SchedCoreAdmit(
         Engine->ReservedPacketCount--;
     Engine->LastSubmittedFenceId = FenceId;
     Core->TotalPackets++;
-    *OutFenceId = FenceId;
+    /* The contexts that wait may need this very paging work before they become ready. */
+    if (Packet->FenceBound && (Paging || (Packet->OwnerCookie != 0 && (Info->Flags & DXGMMS2_SCHEDULER_ADMIT_VIRTUAL) != 0)))
+    {
+        PLIST_ENTRY First = Dxgmms2SchedCoreFindWaitingWork(Engine, Packet);
+
+        if (First != NULL)
+            Dxgmms2SchedCoreMoveAhead(Packet, First);
+    }
+    if (Packet->Ready)
+        Dxgmms2SchedCoreUpdateWatch(Engine);
+    *OutFenceId = Packet->SubmissionFenceId;
     return STATUS_SUCCESS;
 }
 
 static PDXGMMS2_SCHED_PACKET
 Dxgmms2SchedCoreNextReady(
+    _In_ PDXGMMS2_SCHED_CORE Core,
     _In_ PDXGMMS2_SCHED_ENGINE Engine,
     _Out_ PLIST_ENTRY *First)
 {
@@ -204,7 +454,7 @@ Dxgmms2SchedCoreNextReady(
                 return Best;
             /* A rejected packet holds no slot in the hardware queue. */
             if (NT_SUCCESS(Packet->DeferredStatus) &&
-                ++Dispatched >= DXGMMS2_SCHED_MAX_DISPATCHED)
+                ++Dispatched >= Core->MaxDispatched)
                 return NULL;
             continue;
         }
@@ -255,10 +505,14 @@ Dxgmms2SchedCoreMarkReady(
         {
             PDXGMMS2_SCHED_PACKET Previous = CONTAINING_RECORD(Earlier, DXGMMS2_SCHED_PACKET, Entry);
 
-            if (!Previous->Dispatched && Previous->OwnerCookie == Packet->OwnerCookie)
+            if (!Previous->Dispatched && Packet->OwnerCookie != 0 && Previous->OwnerCookie == Packet->OwnerCookie)
                 return STATUS_DEVICE_BUSY;
         }
-        Packet->Ready = TRUE;
+        if (!Packet->Ready)
+        {
+            Packet->Ready = TRUE;
+            Dxgmms2SchedCoreUpdateWatch(Engine);
+        }
         return STATUS_SUCCESS;
     }
     return STATUS_NOT_FOUND;
@@ -284,29 +538,14 @@ Dxgmms2SchedCoreClaim(
 
     if (Engine == NULL || IsListEmpty(&Engine->RunQueue))
         return FALSE;
-    Packet = Dxgmms2SchedCoreNextReady(Engine, &First);
+    Packet = Dxgmms2SchedCoreNextReady(Core, Engine, &First);
     if (Packet == NULL)
         return FALSE;
 
+    /* Keep the reserved identity set and queue's fence order intact while
+     * moving ready work ahead of contexts waiting for dependencies. */
     if (&Packet->Entry != First)
-    {
-        PLIST_ENTRY Entry;
-        ULONG Fence = CONTAINING_RECORD(First, DXGMMS2_SCHED_PACKET, Entry)->SubmissionFenceId;
-
-        /* Keep the reserved identity set and queue's fence order intact while
-         * moving ready work ahead of contexts waiting for dependencies. */
-        for (Entry = First; Entry != &Packet->Entry; Entry = Entry->Flink)
-        {
-            PDXGMMS2_SCHED_PACKET Earlier = CONTAINING_RECORD(Entry, DXGMMS2_SCHED_PACKET, Entry);
-            PDXGMMS2_SCHED_PACKET Next = CONTAINING_RECORD(Entry->Flink, DXGMMS2_SCHED_PACKET, Entry);
-
-            ASSERT(!Earlier->FenceBound && !Earlier->Dispatched && !Earlier->Claimed);
-            Earlier->SubmissionFenceId = Next->SubmissionFenceId;
-        }
-        Packet->SubmissionFenceId = Fence;
-        RemoveEntryList(&Packet->Entry);
-        InsertTailList(First, &Packet->Entry);
-    }
+        Dxgmms2SchedCoreMoveAhead(Packet, First);
 
     Packet->Claimed = TRUE;
     Packet->ClaimToken = Engine->NextClaimToken++;
@@ -371,6 +610,7 @@ Dxgmms2SchedCorePublishDispatch(
     Packet->DispatchSequence = ++Core->NextDispatchSequence;
     if (Packet->DispatchSequence == 0)
         Packet->DispatchSequence = ++Core->NextDispatchSequence;
+    Dxgmms2SchedCoreUpdateWatch(Engine);
     return STATUS_SUCCESS;
 }
 
@@ -406,6 +646,7 @@ Dxgmms2SchedCoreCompleteDispatch(
         (Packet->Flags & DXGMMS2_SCHEDULER_ADMIT_VIRTUAL) != 0)
     {
         Packet->DeferredStatus = DispatchStatus;
+        Dxgmms2SchedCoreUpdateWatch(Engine);
         if (Engine->State == Dxgmms2EngineSubmitting)
             Engine->State = Dxgmms2EngineRunning;
         return STATUS_SUCCESS;
@@ -419,6 +660,7 @@ Dxgmms2SchedCoreCompleteDispatch(
         Packet->Dispatched = FALSE;
         Packet->DispatchSequence = 0;
         *OutFailed = Packet;
+        Dxgmms2SchedCoreUpdateWatch(Engine);
         /* Only the dispatch's own state may be retired here.  Reset, preempt
          * and suspend take the engine away from the submitter, and committing
          * a claim must not put it back. */
@@ -481,6 +723,8 @@ Dxgmms2SchedCoreNotifyCompletion(
         Core->TotalPackets--;
         Retired[Count++] = Packet;
     }
+    if (Count)
+        Dxgmms2SchedCoreUpdateWatch(Engine);
     if (IsListEmpty(&Engine->RunQueue) && Engine->State == Dxgmms2EngineRunning)
         Engine->State = Dxgmms2EngineIdle;
     return Count;
@@ -550,6 +794,7 @@ Dxgmms2SchedCoreRemoveMatching(
             }
             Entry = Next;
         }
+        Dxgmms2SchedCoreUpdateWatch(Engine);
         if (IsListEmpty(&Engine->RunQueue) && Engine->State == Dxgmms2EngineRunning)
             Engine->State = Dxgmms2EngineIdle;
     }
@@ -597,6 +842,14 @@ Dxgmms2SchedCoreQueryEngine(
     Status->PendingPacketCount = Engine->PendingPacketCount;
     Status->LastSubmittedFenceId = Engine->LastSubmittedFenceId;
     Status->LastCompletedFenceId = Engine->LastCompletedFenceId;
+    if (Status->Size == sizeof(DXGMMS2_SCHED_WATCH))
+    {
+        DXGMMS2_SCHED_WATCH *Watch = CONTAINING_RECORD(Status, DXGMMS2_SCHED_WATCH, Status);
+
+        Watch->Available = TRUE;
+        Watch->Start = Engine->WatchStart;
+        Watch->Fence = Engine->WatchFence;
+    }
     Status->OldestKickedFenceId = 0;
     if (!IsListEmpty(&Engine->RunQueue))
     {
@@ -670,14 +923,6 @@ Dxgmms2SchedCoreUnreserve(
         Engine->ReservedPacketCount--;
 }
 
-/*
- * Dxgmms2SchedCoreResetDispatched
- *
- * Preemption interrupts every packet the miniport had accepted but not
- * completed.  Those packets stay queued in the same order with the same fence
- * identity -- changing it would orphan the reservation -- and are marked
- * undispatched so the next kick resubmits them.
- */
 ULONG
 Dxgmms2SchedCoreResetDispatched(
     _Inout_ PDXGMMS2_SCHED_CORE Core,
@@ -702,6 +947,7 @@ Dxgmms2SchedCoreResetDispatched(
         Packet->DispatchSequence = 0;
         Packets[Count++] = Packet;
     }
+    Dxgmms2SchedCoreUpdateWatch(Engine);
     return Count;
 }
 
@@ -718,7 +964,7 @@ Dxgmms2SchedCorePeekNext(
     *OutPacketCookie = 0;
     if (Engine == NULL || IsListEmpty(&Engine->RunQueue))
         return FALSE;
-    Packet = Dxgmms2SchedCoreNextReady(Engine, &First);
+    Packet = Dxgmms2SchedCoreNextReady(Core, Engine, &First);
     if (Packet == NULL)
         return FALSE;
     *OutPacketCookie = Packet->PacketCookie;
@@ -742,20 +988,20 @@ Dxgmms2SchedCoreGetOldestDispatched(
     {
         const DXGMMS2_SCHED_ENGINE *Engine = &Core->Engines[Index];
 
-        if (IsListEmpty(&Engine->RunQueue))
-            continue;
-        {
-            PDXGMMS2_SCHED_PACKET Packet = CONTAINING_RECORD(Engine->RunQueue.Flink, DXGMMS2_SCHED_PACKET, Entry);
+        const DXGMMS2_SCHED_PACKET *Packet;
 
-            if (!Packet->Dispatched || (Packet->Flags & DXGMMS2_SCHEDULER_ADMIT_NO_TIMEOUT) != 0)
-                continue;
-            if (OldestDispatchSequence == 0 || Packet->DispatchSequence < OldestDispatchSequence)
-            {
-                OldestDispatchSequence = Packet->DispatchSequence;
-                *EngineOrdinal = Index;
-                *FenceId = Packet->SubmissionFenceId;
-                *PacketCookie = Packet->PacketCookie;
-            }
+        if (!Engine->WatchFence)
+            continue;
+        ASSERT(!IsListEmpty(&Engine->RunQueue));
+        Packet = CONTAINING_RECORD(Engine->RunQueue.Flink, DXGMMS2_SCHED_PACKET, Entry);
+        ASSERT(Packet->Dispatched);
+        ASSERT(Packet->SubmissionFenceId == Engine->WatchFence);
+        if (!OldestDispatchSequence || Packet->DispatchSequence < OldestDispatchSequence)
+        {
+            OldestDispatchSequence = Packet->DispatchSequence;
+            *EngineOrdinal = Index;
+            *FenceId = Engine->WatchFence;
+            *PacketCookie = Packet->PacketCookie;
         }
     }
     return *FenceId != 0;
@@ -864,6 +1110,11 @@ Dxgmms2SchedCoreSetEngineState(
         return STATUS_INVALID_DEVICE_STATE;
     if (!Dxgmms2SchedCoreIsValidTransition(Engine->State, NewState))
         return STATUS_INVALID_DEVICE_STATE;
+    if (NewState == Dxgmms2EngineIdle || NewState == Dxgmms2EngineResetComplete)
+    {
+        Engine->PriorityReplay = FALSE;
+        Engine->ReplayPrepared = FALSE;
+    }
     Engine->State = NewState;
     return STATUS_SUCCESS;
 }

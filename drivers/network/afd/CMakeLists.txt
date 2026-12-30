@@ -2,7 +2,7 @@
 include_directories(
     BEFORE include
     ../tdihelpers/include
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/drivers)
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/drivers)
 
 list(APPEND SOURCE
     afd/bind.c
@@ -14,6 +14,8 @@ list(APPEND SOURCE
     afd/main.c
     afd/read.c
     afd/select.c
+    afd/sendwindow.c
+    afd/transmit.c
     ../tdihelpers/tdi.c
     ../tdihelpers/tdiconn.c
     afd/write.c
@@ -24,5 +26,5 @@ target_link_libraries(afd ${PSEH_LIB})
 set_module_type(afd kernelmodedriver)
 add_importlibs(afd tdi netio ntoskrnl hal)
 add_pch(afd include/afd.h SOURCE)
-add_cd_file(TARGET afd DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET afd DESTINATION libernt/system32/drivers FOR all)
 add_registry_inf(afd_reg.inf)

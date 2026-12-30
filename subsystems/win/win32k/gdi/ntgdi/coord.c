@@ -445,7 +445,7 @@ NtGdiTransformPoints(
     if (Count <= 0)
         return TRUE;
 
-    if (!UnsafePtsIn || !UnsafePtOut)
+    if (!UnsafePtsIn || !UnsafePtOut || (ULONG)Count > MAXULONG / sizeof(POINT))
     {
         return FALSE;
     }
@@ -925,9 +925,23 @@ IntGdiSetMapMode(
     INT iPrevMapMode;
     FLONG flXform;
     PDC_ATTR pdcattr = dc->pdcattr;
+    SIZEL szlPixel = pdcattr->szlVirtualDevicePixel, szlMm = pdcattr->szlVirtualDeviceMm;
 
     if (MapMode == pdcattr->iMapMode)
         return MapMode;
+
+    if (szlPixel.cx == 0 && MapMode != MM_TEXT && MapMode != MM_ANISOTROPIC)
+    {
+        PPDEVOBJ ppdevScreen = MultiScreenDevice(dc->ppdev);
+
+        PDEVOBJ_vGetDeviceSize(dc->ppdev, &szlPixel, &szlMm);
+        if (ppdevScreen != dc->ppdev)
+        {
+            SIZEL szlOther;
+
+            PDEVOBJ_vGetDeviceSize(ppdevScreen, &szlPixel, &szlOther);
+        }
+    }
 
     flXform = pdcattr->flXform & ~(ISO_OR_ANISO_MAP_MODE|PTOD_EFM22_NEGATIVE|
         PTOD_EFM11_NEGATIVE|POSITIVE_Y_IS_UP|PAGE_TO_DEVICE_SCALE_IDENTITY|
@@ -948,38 +962,38 @@ IntGdiSetMapMode(
             /* Fall through */
 
         case MM_LOMETRIC:
-            pdcattr->szlWindowExt.cx = pdcattr->szlVirtualDeviceMm.cx * 10;
-            pdcattr->szlWindowExt.cy = pdcattr->szlVirtualDeviceMm.cy * 10;
-            pdcattr->szlViewportExt.cx =  pdcattr->szlVirtualDevicePixel.cx;
-            pdcattr->szlViewportExt.cy = -pdcattr->szlVirtualDevicePixel.cy;
+            pdcattr->szlWindowExt.cx = szlMm.cx * 10;
+            pdcattr->szlWindowExt.cy = szlMm.cy * 10;
+            pdcattr->szlViewportExt.cx =  szlPixel.cx;
+            pdcattr->szlViewportExt.cy = -szlPixel.cy;
             break;
 
         case MM_HIMETRIC:
-            pdcattr->szlWindowExt.cx = pdcattr->szlVirtualDeviceMm.cx * 100;
-            pdcattr->szlWindowExt.cy = pdcattr->szlVirtualDeviceMm.cy * 100;
-            pdcattr->szlViewportExt.cx =  pdcattr->szlVirtualDevicePixel.cx;
-            pdcattr->szlViewportExt.cy = -pdcattr->szlVirtualDevicePixel.cy;
+            pdcattr->szlWindowExt.cx = szlMm.cx * 100;
+            pdcattr->szlWindowExt.cy = szlMm.cy * 100;
+            pdcattr->szlViewportExt.cx =  szlPixel.cx;
+            pdcattr->szlViewportExt.cy = -szlPixel.cy;
             break;
 
         case MM_LOENGLISH:
-            pdcattr->szlWindowExt.cx = EngMulDiv(1000, pdcattr->szlVirtualDeviceMm.cx, 254);
-            pdcattr->szlWindowExt.cy = EngMulDiv(1000, pdcattr->szlVirtualDeviceMm.cy, 254);
-            pdcattr->szlViewportExt.cx =  pdcattr->szlVirtualDevicePixel.cx;
-            pdcattr->szlViewportExt.cy = -pdcattr->szlVirtualDevicePixel.cy;
+            pdcattr->szlWindowExt.cx = EngMulDiv(1000, szlMm.cx, 254);
+            pdcattr->szlWindowExt.cy = EngMulDiv(1000, szlMm.cy, 254);
+            pdcattr->szlViewportExt.cx =  szlPixel.cx;
+            pdcattr->szlViewportExt.cy = -szlPixel.cy;
             break;
 
         case MM_HIENGLISH:
-            pdcattr->szlWindowExt.cx = EngMulDiv(10000, pdcattr->szlVirtualDeviceMm.cx, 254);
-            pdcattr->szlWindowExt.cy = EngMulDiv(10000, pdcattr->szlVirtualDeviceMm.cy, 254);
-            pdcattr->szlViewportExt.cx =  pdcattr->szlVirtualDevicePixel.cx;
-            pdcattr->szlViewportExt.cy = -pdcattr->szlVirtualDevicePixel.cy;
+            pdcattr->szlWindowExt.cx = EngMulDiv(10000, szlMm.cx, 254);
+            pdcattr->szlWindowExt.cy = EngMulDiv(10000, szlMm.cy, 254);
+            pdcattr->szlViewportExt.cx =  szlPixel.cx;
+            pdcattr->szlViewportExt.cy = -szlPixel.cy;
             break;
 
         case MM_TWIPS:
-            pdcattr->szlWindowExt.cx = EngMulDiv(14400, pdcattr->szlVirtualDeviceMm.cx, 254);
-            pdcattr->szlWindowExt.cy = EngMulDiv(14400, pdcattr->szlVirtualDeviceMm.cy, 254);
-            pdcattr->szlViewportExt.cx =  pdcattr->szlVirtualDevicePixel.cx;
-            pdcattr->szlViewportExt.cy = -pdcattr->szlVirtualDevicePixel.cy;
+            pdcattr->szlWindowExt.cx = EngMulDiv(14400, szlMm.cx, 254);
+            pdcattr->szlWindowExt.cy = EngMulDiv(14400, szlMm.cy, 254);
+            pdcattr->szlViewportExt.cx =  szlPixel.cx;
+            pdcattr->szlViewportExt.cy = -szlPixel.cy;
             break;
 
         case MM_ANISOTROPIC:
@@ -1151,6 +1165,15 @@ NtGdiSetWindowOrgEx(
     return TRUE;
 }
 
+static LONG
+DC_lDeviceWidth(PDC dc)
+{
+    /* The surface of a window DC can be that of its top level window or the screen */
+    if (dc->dctype == DCTYPE_MEMORY)
+        return dc->dclevel.pSurface ? dc->dclevel.pSurface->SurfObj.sizlBitmap.cx : 1;
+    return dc->erclWindow.right - dc->erclWindow.left;
+}
+
 //
 // Mirror Window function.
 //
@@ -1175,13 +1198,7 @@ IntMirrorWindowOrg(PDC dc)
     //
     // WOrgx = wox - (Width - 1) * WExtx / VExtx
     //
-    /* Use the surface width for memory DCs; erclWindow only tracks
-       display DCs */
-    if (dc->dclevel.pSurface)
-        X = dc->dclevel.pSurface->SurfObj.sizlBitmap.cx - 1;
-    else
-        X = (dc->erclWindow.right - dc->erclWindow.left) - 1; // Get device width - 1
-
+    X = DC_lDeviceWidth(dc) - 1;
     X = (X * pdcattr->szlWindowExt.cx) / cx;
 
     pdcattr->ptlWindowOrg.x = pdcattr->lWindowOrgx - X; // Now set the inverted win origion.
@@ -1210,6 +1227,9 @@ DC_vSetLayout(
         pdcattr->iMapMode = MM_ANISOTROPIC;
     }
 
+    if ((pdcattr->flTextAlign & TA_CENTER) != TA_CENTER)
+        pdcattr->flTextAlign ^= TA_RIGHT;
+
     /* Mirror the x axis: negate the window extent and mirror the origin */
     pdcattr->szlWindowExt.cx = -pdcattr->szlWindowExt.cx;
 
@@ -1220,12 +1240,10 @@ DC_vSetLayout(
 
     if (dwLayout & LAYOUT_RTL)
     {
-        if (!(pdcattr->flTextAlign & TA_CENTER)) pdcattr->flTextAlign |= TA_RIGHT;
         pdc->dclevel.flPath |= DCPATH_CLOCKWISE;
     }
     else
     {
-        if (!(pdcattr->flTextAlign & TA_CENTER)) pdcattr->flTextAlign &= ~TA_RIGHT;
         pdc->dclevel.flPath &= ~DCPATH_CLOCKWISE;
     }
 
@@ -1284,10 +1302,7 @@ NtGdiGetDeviceWidth(
         EngSetLastError(ERROR_INVALID_HANDLE);
         return 0;
     }
-    if (dc->dclevel.pSurface)
-        Ret = dc->dclevel.pSurface->SurfObj.sizlBitmap.cx;
-    else
-        Ret = dc->erclWindow.right - dc->erclWindow.left;
+    Ret = DC_lDeviceWidth(dc);
     DC_UnlockDc(dc);
     return Ret;
 }
@@ -1359,16 +1374,10 @@ NtGdiSetVirtualResolution(
     PDC_ATTR pdcattr;
 
     /* Check parameters (all zeroes resets to real resolution) */
-    if (cxVirtualDevicePixel == 0 && cyVirtualDevicePixel == 0 &&
-        cxVirtualDeviceMm == 0 && cyVirtualDeviceMm == 0)
-    {
-        cxVirtualDevicePixel = NtGdiGetDeviceCaps(hdc, HORZRES);
-        cyVirtualDevicePixel = NtGdiGetDeviceCaps(hdc, VERTRES);
-        cxVirtualDeviceMm = NtGdiGetDeviceCaps(hdc, HORZSIZE);
-        cyVirtualDeviceMm = NtGdiGetDeviceCaps(hdc, VERTSIZE);
-    }
-    else if (cxVirtualDevicePixel == 0 || cyVirtualDevicePixel == 0 ||
-             cxVirtualDeviceMm == 0 || cyVirtualDeviceMm == 0)
+    if ((cxVirtualDevicePixel != 0 || cyVirtualDevicePixel != 0 ||
+         cxVirtualDeviceMm != 0 || cyVirtualDeviceMm != 0) &&
+        (cxVirtualDevicePixel == 0 || cyVirtualDevicePixel == 0 ||
+         cxVirtualDeviceMm == 0 || cyVirtualDeviceMm == 0))
     {
         return FALSE;
     }

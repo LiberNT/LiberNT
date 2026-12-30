@@ -95,14 +95,18 @@ public:
     SRWLOCK context_lock = SRWLOCK_INIT;
     SRWLOCK submit_lock = SRWLOCK_INIT;
     HANDLE contexts[D3DDDI_MAX_BROADCAST_CONTEXT] = {};
+    UINT context_nodes[D3DDDI_MAX_BROADCAST_CONTEXT] = {};
     UINT context_count = 0;
+    UINT clock_node = 0;
 
-    using Native12Child::Native12Child;
+    explicit Native12CommandQueue(Native12Device *owner);
+    static HRESULT Create(Native12Device *device, const D3D12_COMMAND_QUEUE_DESC *input, Native12CommandQueue **out);
     ~Native12CommandQueue();
     HRESULT Initialize(const D3D12_COMMAND_QUEUE_DESC *input);
-    void AddContext(HANDLE context);
+    void AddContext(HANDLE context, UINT node);
     void RemoveContext(HANDLE context);
     UINT WaitContexts(HANDLE *out);
+    HRESULT QueryClock(DXGK_GPUCLOCKDATA *clock);
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void **) override;
     void STDMETHODCALLTYPE UpdateTileMappings(ID3D12Resource *resource, UINT region_count,
             const D3D12_TILED_RESOURCE_COORDINATE *region_start_coordinates,
@@ -144,6 +148,8 @@ public:
     HRESULT STDMETHODCALLTYPE Reset() override;
 };
 
+#include "native12_shared.h"
+
 class Native12Heap final : public Native12Child<ID3D12Heap1>
 {
 public:
@@ -155,21 +161,19 @@ public:
     bool driver_created = false;
     void *mapping = NULL;
 
-    using Native12Child::Native12Child;
+    explicit Native12Heap(Native12Device *owner);
     ~Native12Heap();
-    HRESULT Initialize(const D3D12_HEAP_DESC *input);
+    static HRESULT Create(Native12Device *device, const D3D12_HEAP_DESC *input, Native12Heap **out);
+    static HRESULT Open(Native12Device *device, const Native12SharedObjectData &data, D3DKMT_HANDLE km_resource,
+            UINT count, D3DDDI_OPENALLOCATIONINFO *allocations, void *driver_data, UINT driver_data_size,
+            bool *adopted, Native12Heap **out);
+    HRESULT Initialize(const D3D12DDIARG_CREATEHEAP_0001 &args, const D3D12DDIARG_CREATERESOURCE_0109 &resource_args,
+            SIZE_T buffer_size);
+    HRESULT InitializeOpened(const D3D12DDIARG_OPENHEAP_0003 &args, SIZE_T buffer_size, bool *adopted);
     HRESULT MapBase(void **base);
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void **) override;
     D3D12_HEAP_DESC *STDMETHODCALLTYPE GetDesc(D3D12_HEAP_DESC *__ret) override;
     HRESULT STDMETHODCALLTYPE GetProtectedResourceSession(REFIID iid, void **session) override;
-};
-
-struct Native12SharedTextureData
-{
-    UINT signature;
-    UINT version;
-    D3D11_TEXTURE2D_DESC desc;
-    D3DKMT_HANDLE keyed_mutex;
 };
 
 struct Native12DredAllocation : public Native12Allocation
@@ -180,12 +184,38 @@ struct Native12DredAllocation : public Native12Allocation
     WCHAR *name = NULL;
 };
 
+struct Native12ResourcePlan
+{
+    D3D12_RESOURCE_DESC desc = {};
+    D3D12_HEAP_PROPERTIES heap_properties = {};
+    D3D12_HEAP_FLAGS heap_flags = D3D12_HEAP_FLAG_NONE;
+    UINT64 heap_size = 0;
+    D3D12DDIARG_CREATERESOURCE_0109 resource_args = {};
+    D3D12DDIARG_CREATEHEAP_0001 heap_args = {};
+    D3D12DDI_HEAP_AND_RESOURCE_SIZES sizes = {};
+
+    HRESULT Committed(Native12Device *device, const D3D12_HEAP_PROPERTIES *properties, D3D12_HEAP_FLAGS flags,
+            const D3D12_RESOURCE_DESC *input, D3D12_RESOURCE_STATES initial_state, const D3D12_MIP_REGION *mip_region,
+            const Native12CreationLayout *layout, bool flip = false);
+    HRESULT Placed(Native12Device *device, Native12Heap *parent, UINT64 offset, const D3D12_RESOURCE_DESC *input,
+            D3D12_RESOURCE_STATES initial_state, const D3D12_MIP_REGION *mip_region,
+            const Native12CreationLayout *layout);
+    HRESULT Reserved(Native12Device *device, const D3D12_RESOURCE_DESC *input, D3D12_RESOURCE_STATES initial_state,
+            const Native12CreationLayout *layout);
+
+private:
+    void Describe(const D3D12_RESOURCE_DESC *input);
+};
+
 class Native12Resource final : public Native12Child<ID3D12Resource2>
 {
 public:
+    /* Windows 11 keeps the driver's part at this distance from every resource, and driver tools rely on it */
+    static const SIZE_T driver_part_offset = 432;
     Native12DredAllocation *dred = NULL;
     Native12Heap *heap = NULL;
     UINT64 heap_offset = 0;
+    UINT64 heap_size = 0;
     const void *shared_data = NULL;
     UINT shared_data_size = 0;
     bool reserved = false;
@@ -203,20 +233,20 @@ public:
     UINT64 address = 0;
     bool address_valid = false;
 
-    using Native12Child::Native12Child;
+    explicit Native12Resource(Native12Device *owner);
     ~Native12Resource();
-    D3D12_MIP_REGION mip_region = {};
-    const Native12CreationLayout *creation_layout = NULL;
+    static Native12Resource *Allocate(Native12Device *device, SIZE_T driver_size);
 
-    HRESULT Initialize(const D3D12_HEAP_PROPERTIES *properties, D3D12_HEAP_FLAGS flags,
-            const D3D12_RESOURCE_DESC *input, D3D12_RESOURCE_STATES initial_state,
+    HRESULT Initialize(const Native12ResourcePlan &plan, const D3D12_CLEAR_VALUE *clear_value, D3DKMT_HANDLE *display = NULL,
+            D3DDDI_VIDEO_PRESENT_SOURCE_ID display_source = D3DDDI_ID_UNINITIALIZED);
+    HRESULT InitializePlaced(const Native12ResourcePlan &plan, Native12Heap *parent, UINT64 offset,
             const D3D12_CLEAR_VALUE *clear_value);
-    HRESULT InitializePlaced(Native12Heap *parent, UINT64 offset, const D3D12_RESOURCE_DESC *input,
-            D3D12_RESOURCE_STATES initial_state, const D3D12_CLEAR_VALUE *clear_value);
-    HRESULT InitializeReserved(const D3D12_RESOURCE_DESC *input, D3D12_RESOURCE_STATES initial_state,
-            const D3D12_CLEAR_VALUE *clear_value);
-    HRESULT InitializeOpened(const D3D12_RESOURCE_DESC *input, D3DKMT_HANDLE km_resource, UINT count,
-            D3DDDI_OPENALLOCATIONINFO *allocations, void *driver_data, UINT driver_data_size, bool *adopted);
+    HRESULT InitializeReserved(const Native12ResourcePlan &plan, const D3D12_CLEAR_VALUE *clear_value);
+    static HRESULT Open(Native12Device *device, const D3D12_RESOURCE_DESC *input,
+            const D3D12_HEAP_PROPERTIES *properties, D3D12_HEAP_FLAGS flags, D3DKMT_HANDLE km_resource, UINT count,
+            D3DDDI_OPENALLOCATIONINFO *allocations, void *driver_data, UINT driver_data_size, bool *adopted,
+            Native12Resource **out);
+    HRESULT InitializeOpened(const D3D12DDIARG_OPENHEAP_0003 &args, SIZE_T driver_heap_size, bool *adopted);
     UINT SubresourceCount() const;
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void **) override;
     HRESULT STDMETHODCALLTYPE Map(UINT sub_resource, const D3D12_RANGE *read_range, void **data) override;
@@ -270,9 +300,20 @@ public:
     BYTE parameter_types[D3D12_MAX_ROOT_COST] = {};
     BYTE parameter_constants[D3D12_MAX_ROOT_COST] = {};
     BYTE constant_offsets[D3D12_MAX_ROOT_COST] = {};
+    struct Range
+    {
+        UINT type;
+        UINT space;
+        UINT base;
+        UINT count;
+    };
+    Range *ranges = NULL;
+    UINT range_count = 0;
 
     using Native12Child::Native12Child;
     ~Native12RootSignature();
+    HRESULT ReadRanges(const D3D12_ROOT_SIGNATURE_DESC2 *source);
+    bool Binds(UINT type, UINT space, UINT first, UINT last) const;
     HRESULT CreateDriver0013(const D3D12DDI_ROOT_SIGNATURE_0100 &signature);
     HRESULT Initialize(const void *bytecode, SIZE_T length);
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void **) override;
@@ -591,6 +632,8 @@ public:
     D3D12DDI_HCOMMANDSIGNATURE driver = {};
     bool driver_created = false;
     Native12RootSignature *root_signature = NULL;
+    D3D12_COMMAND_SIGNATURE_DESC desc = {};
+    D3D12_INDIRECT_ARGUMENT_DESC *arguments = NULL;
 
     using Native12Child::Native12Child;
     ~Native12CommandSignature();
@@ -601,6 +644,28 @@ public:
 HRESULT Native12CreateDefaultPipelineState(Native12Device *device, bool compute, ID3D12PipelineState **out);
 
 class Native12PipelineLibrary;
+
+class Native12StateDescription;
+
+class Native12StateObject final : public Native12Child<ID3D12StateObject>, public ID3D12StateObjectProperties
+{
+public:
+    D3D12DDI_HSTATEOBJECT_0054 driver = {};
+    bool driver_created = false;
+    Native12StateDescription *description = NULL;
+
+    using Native12Child::Native12Child;
+    ~Native12StateObject();
+    HRESULT Initialize(const D3D12_STATE_OBJECT_DESC *input, Native12StateObject *grown_from);
+    bool IsRaytracingPipeline() const;
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void **) override;
+    ULONG STDMETHODCALLTYPE AddRef() override { return Native12Child::AddRef(); }
+    ULONG STDMETHODCALLTYPE Release() override { return Native12Child::Release(); }
+    void *STDMETHODCALLTYPE GetShaderIdentifier(const WCHAR *export_name) override;
+    UINT64 STDMETHODCALLTYPE GetShaderStackSize(const WCHAR *export_name) override;
+    UINT64 STDMETHODCALLTYPE GetPipelineStackSize() override;
+    void STDMETHODCALLTYPE SetPipelineStackSize(UINT64 size) override;
+};
 
 class Native12PipelineState final : public Native12Child<ID3D12PipelineState>
 {
@@ -744,21 +809,33 @@ public:
     D3D12DDI_HCOMMANDLIST driver = {};
     D3D12DDI_HCOMMANDRECORDER_0040 recorder = {};
     bool driver_created = false, recorder_created = false;
-    const NATIVE12_LIST_FUNCS *table = NULL;
+    const NATIVE12_LIST_FUNCS *table = NULL, *driver_table = NULL;
     Native12CommandAllocator *allocator = NULL;
     HRESULT error = S_OK;
     bool recording = false;
-    bool graphics_bound = false, compute_bound = false, pipeline_set = false;
+    bool pass_open = false, pass_suspended = false, pass_resumed = false;
+    INT open_queries = 0;
+    const Native12DescriptorHeap *bound_heaps[D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER + 1] = {};
+    void SetDriverTable(const NATIVE12_LIST_FUNCS *functions);
+    void Fail(HRESULT hr);
+    bool Refused(HRESULT hr);
+    bool Enter(UINT lists, UINT pass_rules = 0);
+    void EnhancedResourceBarrier(UINT count, const D3D12_RESOURCE_BARRIER *barriers);
+    bool EnterRaytracing(UINT lists, UINT pass_rules = 0);
+    void ResetIndirectArguments(const Native12CommandSignature *commands);
+    bool graphics_bound = false, compute_bound = false, raytracing_bound = false, pipeline_set = false;
     D3D12_PIPELINE_STATE_FLAGS pipeline_flags = D3D12_PIPELINE_STATE_FLAG_NONE;
-    bool RejectInBundle();
     ID3D12PipelineState *default_states[2] = {};
     UINT64 id = 0;
 
-    using Native12Child::Native12Child;
+    explicit Native12CommandList(Native12Device *owner);
     ~Native12CommandList();
-    HRESULT Initialize(D3D12_COMMAND_LIST_TYPE list_type, Native12CommandAllocator *pool,
+    static HRESULT Create(Native12Device *device, D3D12_COMMAND_LIST_TYPE list_type, Native12CommandAllocator *pool,
+            ID3D12PipelineState *initial_state, Native12CommandList **out);
+    HRESULT Initialize(const D3D12DDIARG_CREATE_COMMAND_LIST_0040 &args, Native12CommandAllocator *pool,
             ID3D12PipelineState *initial_state);
     void SetDefaultPipelineState();
+    void SetDefaultState(ID3D12PipelineState *pipeline_state);
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void **) override;
     D3D12_COMMAND_LIST_TYPE STDMETHODCALLTYPE GetType() override;
     HRESULT STDMETHODCALLTYPE Close() override;
@@ -913,11 +990,50 @@ public:
 
 void Native12FormatSupport(DXGI_FORMAT format, UINT ddi_support, UINT *support1, UINT *support2);
 D3D12DDI_COMMAND_QUEUE_FLAGS Native12QueueFlags(D3D12_COMMAND_LIST_TYPE type);
+HRESULT Native12WriteBufferImmediate(PFND3D12DDI_WRITEBUFFERIMMEDIATE_0032 write, D3D12DDI_HCOMMANDLIST list, UINT count,
+        const D3D12_WRITEBUFFERIMMEDIATE_PARAMETER *parameters, const D3D12_WRITEBUFFERIMMEDIATE_MODE *modes);
 bool Native12VideoListError(HANDLE handle, HRESULT hr);
+/* An aliasing barrier reaches the driver as two, so |converted| holds this many for each barrier */
+#define NATIVE12_DDI_PER_BARRIER 2
+template <typename Size>
+static inline bool Native12BarrierBytes(UINT count, Size *bytes)
+{
+    const Size entry = NATIVE12_DDI_PER_BARRIER * sizeof(D3D12DDIARG_RESOURCE_BARRIER_0022);
+
+    if (count > ~0u / NATIVE12_DDI_PER_BARRIER || count > static_cast<Size>(~static_cast<Size>(0)) / entry) return false;
+    *bytes = count * entry;
+    return true;
+}
+D3D12DDIARG_RESOURCE_BARRIER_0022 *Native12AllocateBarriers(UINT count);
 UINT Native12ConvertResourceBarriers(UINT count, const D3D12_RESOURCE_BARRIER *barriers,
         D3D12DDIARG_RESOURCE_BARRIER_0022 *converted);
+
+static inline bool Native12FeedbackFormat(DXGI_FORMAT format)
+{
+    return format == DXGI_FORMAT_SAMPLER_FEEDBACK_MIN_MIP_OPAQUE
+            || format == DXGI_FORMAT_SAMPLER_FEEDBACK_MIP_REGION_USED_OPAQUE;
+}
 
 static inline Native12Resource *Native12UnwrapResource(ID3D12Resource *resource)
 {
     return static_cast<Native12Resource *>(resource);
 }
+
+class Native12ListResource
+{
+    struct d3d12_runtime_list_resource info = {};
+
+public:
+    explicit Native12ListResource(ID3D12Resource *resource)
+    {
+        if (!resource) return;
+        const Native12Resource *native = Native12UnwrapResource(resource);
+        info.desc = &native->desc;
+        info.heap_type = native->heap_properties.Type;
+        info.committed = !native->heap && !native->reserved;
+        info.heap = native->heap;
+        info.heap_offset = native->heap_offset;
+        info.heap_size = native->heap_size;
+    }
+    const struct d3d12_runtime_list_resource *Get() const { return info.desc ? &info : NULL; }
+};

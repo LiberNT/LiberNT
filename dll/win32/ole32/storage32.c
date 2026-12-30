@@ -528,7 +528,7 @@ static LONG entryNameCmp(
  *
  * Find and read the element of a storage with the given name.
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct dirref_cycle
 {
   DirRef saved;
@@ -561,7 +561,7 @@ static DirRef findElement(StorageBaseImpl *storage, DirRef storageEntry,
     const OLECHAR *name, DirEntry *data)
 {
   DirRef currentEntry;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   struct dirref_cycle cycle;
 
   dirref_cycle_init(&cycle);
@@ -589,7 +589,7 @@ static DirRef findElement(StorageBaseImpl *storage, DirRef storageEntry,
 
     else if (cmp > 0)
       currentEntry = data->rightChild;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (dirref_cycle_step(&cycle, currentEntry))
       return DIRENTRY_NULL;
 #endif
@@ -612,7 +612,7 @@ static HRESULT findTreeParent(StorageBaseImpl *storage, DirRef storageEntry,
     ULONG *relation)
 {
   DirRef childEntry;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   struct dirref_cycle cycle;
 #endif
   DirEntry childData;
@@ -624,7 +624,7 @@ static HRESULT findTreeParent(StorageBaseImpl *storage, DirRef storageEntry,
   *relation = DIRENTRY_RELATION_DIR;
 
   childEntry = parentData->dirRootEntry;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   dirref_cycle_init(&cycle);
 #endif
 
@@ -632,7 +632,7 @@ static HRESULT findTreeParent(StorageBaseImpl *storage, DirRef storageEntry,
   {
     LONG cmp;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (dirref_cycle_step(&cycle, childEntry))
       return STG_E_DOCFILECORRUPT;
 #endif
@@ -864,7 +864,7 @@ static HRESULT removeFromTree(
        */
       DirRef newRightChildParent = entryToDelete.leftChild;
       DirEntry newRightChildParentEntry;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       struct dirref_cycle cycle;
 
       dirref_cycle_init(&cycle);
@@ -872,7 +872,7 @@ static HRESULT removeFromTree(
 
       do
       {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (dirref_cycle_step(&cycle, newRightChildParent))
           return STG_E_DOCFILECORRUPT;
 #endif
@@ -951,7 +951,7 @@ static inline IEnumSTATSTGImpl *impl_from_IEnumSTATSTG(IEnumSTATSTG *iface)
 
 static void IEnumSTATSTGImpl_Destroy(IEnumSTATSTGImpl* This)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   InterlockedDecrement(&This->parentStorage->enumRef);
 #endif
   IStorage_Release(&This->parentStorage->IStorage_iface);
@@ -1018,7 +1018,7 @@ static HRESULT IEnumSTATSTGImpl_GetNextRef(
   DirEntry entry;
   HRESULT hr;
   WCHAR result_name[DIRENTRY_NAME_MAX_LEN];
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   struct dirref_cycle cycle;
 
   dirref_cycle_init(&cycle);
@@ -1032,7 +1032,7 @@ static HRESULT IEnumSTATSTGImpl_GetNextRef(
 
   while (SUCCEEDED(hr) && searchNode != DIRENTRY_NULL)
   {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (dirref_cycle_step(&cycle, searchNode))
     {
       hr = STG_E_DOCFILECORRUPT;
@@ -1274,7 +1274,7 @@ static IEnumSTATSTGImpl* IEnumSTATSTGImpl_Construct(
      */
     newEnumeration->parentStorage = parentStorage;
     IStorage_AddRef(&newEnumeration->parentStorage->IStorage_iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     InterlockedIncrement(&newEnumeration->parentStorage->enumRef);
 #endif
 
@@ -1357,7 +1357,7 @@ static ULONG WINAPI StorageBaseImpl_AddRef(
 
   TRACE("%p, refcount %lu.\n", iface, ref);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   return ref - This->enumRef;
 #else
   return ref;
@@ -1389,12 +1389,12 @@ static ULONG WINAPI StorageBaseImpl_Release(
      * using virtual functions to implement the destructor.
      */
     StorageBaseImpl_Destroy(This);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return 0;
 #endif
   }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   return ref - This->enumRef;
 #else
   return ref;
@@ -1901,7 +1901,7 @@ static HRESULT WINAPI StorageBaseImpl_Stat(
       grfStatFlag);
 
     pstatstg->grfMode = This->openFlags;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     pstatstg->grfStateBits = This->stateBits;
 #endif
   }
@@ -2832,7 +2832,7 @@ static HRESULT WINAPI StorageBaseImpl_SetStateBits(
   DWORD         grfMask)     /* [in] */
 {
   StorageBaseImpl *This = impl_from_IStorage(iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   DirEntry data;
   HRESULT hr;
 #endif
@@ -2840,7 +2840,7 @@ static HRESULT WINAPI StorageBaseImpl_SetStateBits(
   if (This->reverted)
     return STG_E_REVERTED;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   hr = StorageBaseImpl_ReadDirEntry(This, This->storageDirEntry, &data);
   if (SUCCEEDED(hr))
   {
@@ -3147,7 +3147,7 @@ static HRESULT StorageImpl_LoadFileHeader(
 	hr = STG_E_INVALIDHEADER;
     }
     else
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
 	STATSTG stat;
 
@@ -3406,7 +3406,7 @@ static void UpdateRawDirEntry(BYTE *buffer, const DirEntry *newData)
       OFFSET_PS_GUID,
       &newData->clsid);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   StorageUtl_WriteDWord(
     buffer,
       OFFSET_PS_STATEBITS,
@@ -3612,7 +3612,7 @@ static HRESULT StorageImpl_ReadDirEntry(
       OFFSET_PS_GUID,
       &buffer->clsid);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     StorageUtl_ReadDWord(
       currentEntry,
       OFFSET_PS_STATEBITS,
@@ -3688,14 +3688,14 @@ static HRESULT StorageImpl_WriteDirEntry(
 
 static ULONGLONG StorageImpl_GetBigBlockOffset(StorageImpl* This, ULONG index)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return ((ULONGLONG)index + 1) * This->bigBlockSize;
 #else
     return (ULONGLONG)(index+1) * This->bigBlockSize;
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static ULONG StorageImpl_GetMaxChainLength(StorageImpl* This)
 {
     ULONGLONG count = (ULONGLONG)This->bigBlockDepotCount * (This->bigBlockSize / sizeof(ULONG));
@@ -6040,7 +6040,7 @@ static void TransactedSnapshotImpl_DestroyTemporaryCopy(
 }
 
 /* Make a copy of our edited tree that we can use in the parent. */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT TransactedSnapshotImpl_CopyTree(TransactedSnapshotImpl* This, BOOL overwrite)
 #else
 static HRESULT TransactedSnapshotImpl_CopyTree(TransactedSnapshotImpl* This)
@@ -6072,7 +6072,7 @@ static HRESULT TransactedSnapshotImpl_CopyTree(TransactedSnapshotImpl* This)
          !TransactedSnapshotImpl_MadeCopy(This, entry->data.rightChild) &&
          !TransactedSnapshotImpl_MadeCopy(This, entry->data.dirRootEntry)))
       entry->newTransactedParentEntry = entry->transactedParentEntry;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (overwrite && entry->transactedParentEntry != DIRENTRY_NULL)
     {
       DirEntry newData;
@@ -6223,7 +6223,7 @@ static HRESULT WINAPI TransactedSnapshotImpl_Commit(
     if (!root_entry->read)
       goto end;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (grfCommitFlags & STGC_OVERWRITE)
     {
       for (i=0; i<This->entries_size; i++)
@@ -6256,7 +6256,7 @@ static HRESULT WINAPI TransactedSnapshotImpl_Commit(
     {
       data.dirRootEntry = dir_root_ref;
       data.clsid = root_entry->data.clsid;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       data.stateBits = root_entry->data.stateBits;
 #endif
       data.ctime = root_entry->data.ctime;
@@ -6302,7 +6302,7 @@ static HRESULT WINAPI TransactedSnapshotImpl_Commit(
             entry->dirty = FALSE;
             entry->transactedParentEntry = entry->newTransactedParentEntry;
           }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           else if ((grfCommitFlags & STGC_OVERWRITE) && entry->read && entry->dirty)
           {
             entry->dirty = FALSE;
@@ -6944,7 +6944,7 @@ static HRESULT WINAPI TransactedSharedImpl_Commit(
     if (SUCCEEDED(hr))
       hr = StorageBaseImpl_ReadDirEntry(&This->scratch->base, This->scratch->base.storageDirEntry, &src_data);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (SUCCEEDED(hr) && (grfCommitFlags & STGC_OVERWRITE))
     {
       hr = StorageBaseImpl_ReadDirEntry(This->transactedParent, This->transactedParent->storageDirEntry, &dst_data);
@@ -6976,7 +6976,7 @@ static HRESULT WINAPI TransactedSharedImpl_Commit(
       prev_storage_ref = dst_data.dirRootEntry;
       dst_data.dirRootEntry = new_storage_ref;
       dst_data.clsid = src_data.clsid;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       dst_data.stateBits = src_data.stateBits;
 #endif
       dst_data.ctime = src_data.ctime;
@@ -7313,7 +7313,7 @@ void StorageUtl_CopyDirEntryToSTATSTG(
   }
 
   destination->cbSize            = source->size;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   destination->mtime             = source->mtime;
   destination->ctime             = source->ctime;
   destination->atime             = source->mtime;
@@ -7327,7 +7327,7 @@ void StorageUtl_CopyDirEntryToSTATSTG(
   destination->grfMode           = 0;
   destination->grfLocksSupported = 0;
   destination->clsid             = source->clsid;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   destination->grfStateBits      = source->stateBits;
 #else
   destination->grfStateBits      = 0;
@@ -7395,7 +7395,7 @@ static HRESULT BlockChainStream_UpdateIndexCache(BlockChainStream* This)
 
   while (next_sector != BLOCK_END_OF_CHAIN)
   {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (next_offset >= StorageImpl_GetMaxChainLength(This->parentStorage))
       return STG_E_DOCFILECORRUPT;
 #endif
@@ -7748,7 +7748,7 @@ static BOOL BlockChainStream_Enlarge(BlockChainStream* This,
 
     while (blockIndex != BLOCK_END_OF_CHAIN)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       if (This->numBlocks >= StorageImpl_GetMaxChainLength(This->parentStorage))
         return FALSE;
 #endif
@@ -8640,7 +8640,7 @@ static BOOL SmallBlockChainStream_Enlarge(
    */
   while (blockIndex != BLOCK_END_OF_CHAIN)
   {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (oldNumBlocks >= SmallBlockChainStream_GetMaxChainLength(This->parentStorage))
       return FALSE;
 #endif
@@ -8717,7 +8717,7 @@ static ULONG SmallBlockChainStream_GetCount(SmallBlockChainStream* This)
 
     while(blockIndex != BLOCK_END_OF_CHAIN)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (count >= SmallBlockChainStream_GetMaxChainLength(This->parentStorage))
             return 0;
 #endif
@@ -8805,7 +8805,7 @@ static HRESULT create_storagefile(
   }
 
   /* in direct mode, can only use SHARE_EXCLUSIVE */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!(grfMode & STGM_TRANSACTED) && (STGM_SHARE_MODE(grfMode) != STGM_SHARE_EXCLUSIVE) &&
       !((grfMode & STGM_DIRECT_SWMR) && STGM_SHARE_MODE(grfMode) == STGM_SHARE_DENY_WRITE))
 #else
@@ -9502,7 +9502,7 @@ static HRESULT STREAM_ReadString( IStream *stm, LPWSTR *string )
 }
 
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT STREAM_WriteClipFormat( IStream *stm, CLIPFORMAT cf )
 {
     DWORD data[2];
@@ -9605,7 +9605,7 @@ static HRESULT STORAGE_ReadCompObjStrings( LPSTORAGE pstg, LPWSTR *user_type, LP
 }
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT STORAGE_WriteCompObj( LPSTORAGE pstg, CLSID *clsid,
     LPCWSTR lpszUserType, CLIPFORMAT cf, LPCWSTR szProgIDName )
 #else
@@ -9623,7 +9623,7 @@ static HRESULT STORAGE_WriteCompObj( LPSTORAGE pstg, CLSID *clsid,
        { 0xF4, 0x39, 0xB2, 0x71, 0x00, 0x00, 0x00, 0x00,
          0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("%p %s %s %x %s\n", pstg, debugstr_guid(clsid),
            debugstr_w(lpszUserType), cf, debugstr_w(szProgIDName));
 #else
@@ -9633,7 +9633,7 @@ static HRESULT STORAGE_WriteCompObj( LPSTORAGE pstg, CLSID *clsid,
 #endif
 
     /*  Create a CompObj stream */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     r = IStorage_CreateStream(pstg, L"\1CompObj",
         STGM_CREATE | STGM_READWRITE | STGM_SHARE_EXCLUSIVE, 0, 0, &pstm );
 #else
@@ -9651,7 +9651,7 @@ static HRESULT STORAGE_WriteCompObj( LPSTORAGE pstg, CLSID *clsid,
 
     if( SUCCEEDED( r ) )
         r = STREAM_WriteString( pstm, lpszUserType );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if( SUCCEEDED( r ) )
         r = STREAM_WriteClipFormat( pstm, cf );
 #else
@@ -9671,7 +9671,7 @@ static HRESULT STORAGE_WriteCompObj( LPSTORAGE pstg, CLSID *clsid,
 /***********************************************************************
  *               WriteFmtUserTypeStg (OLE32.@)
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT WINAPI WriteFmtUserTypeStg(
 	  LPSTORAGE pstg, CLIPFORMAT cf, LPOLESTR lpszUserType)
 {
@@ -9756,7 +9756,7 @@ HRESULT WINAPI ReadFmtUserTypeStg (LPSTORAGE pstg, CLIPFORMAT* pcf, LPOLESTR* lp
     DWORD count;
     LPWSTR szProgIDName = NULL, szCLSIDName = NULL, szOleTypeName = NULL;
     CLSID clsid;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     CLIPFORMAT cf = 0;
 #endif
 
@@ -9781,7 +9781,7 @@ HRESULT WINAPI ReadFmtUserTypeStg (LPSTORAGE pstg, CLIPFORMAT* pcf, LPOLESTR* lp
     if( FAILED( r ) )
         goto end;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     r = STREAM_ReadClipFormat( stm, &cf );
 #else
     r = STREAM_ReadString( stm, &szOleTypeName );
@@ -9798,7 +9798,7 @@ HRESULT WINAPI ReadFmtUserTypeStg (LPSTORAGE pstg, CLIPFORMAT* pcf, LPOLESTR* lp
         goto end;
 
     /* ok, success... now we just need to store what we found */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if( pcf )
         *pcf = cf;
 #else

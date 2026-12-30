@@ -664,6 +664,7 @@ extern ULONG HalpBusType;
 extern BOOLEAN HalpPCIConfigInitialized;
 extern BUS_HANDLER HalpFakePciBusHandler;
 extern ULONG HalpMinPciBus, HalpMaxPciBus;
+extern PCI_TYPE1_CFG_CYCLE_BITS HalpPciDebuggingDevice[2];
 extern LIST_ENTRY HalpAllBusHandlers;
 
 /* EOF */

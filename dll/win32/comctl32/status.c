@@ -133,9 +133,10 @@ STATUSBAR_DrawSizeGrip (HWND hwnd, HDC hdc, LPRECT lpRect)
     }
 #endif
 
+    UINT dpi = GetDpiForWindow(hwnd);
     TRACE("draw size grip %s\n", wine_dbgstr_rect(lpRect));
-    rc.left = max( rc.left, rc.right - GetSystemMetrics(SM_CXVSCROLL) - 1 );
-    rc.top  = max( rc.top, rc.bottom - GetSystemMetrics(SM_CYHSCROLL) - 1 );
+    rc.left = max( rc.left, rc.right - GetSystemMetricsForDpi(SM_CXVSCROLL, dpi) - GetSystemMetricsForDpi(SM_CXBORDER, dpi) );
+    rc.top  = max( rc.top, rc.bottom - GetSystemMetricsForDpi(SM_CYHSCROLL, dpi) - GetSystemMetricsForDpi(SM_CYBORDER, dpi) );
     DrawFrameControl( hdc, &rc, DFC_SCROLL, DFCS_SCROLLSIZEGRIP );
 }
 
@@ -324,7 +325,7 @@ STATUSBAR_SetPartBounds (STATUS_INFO *infoPtr)
 	if (infoPtr->hwndToolTip) {
 	    TTTOOLINFOW ti;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	    ti.cbSize = COMCTL32_TTTOOLINFOW_SIZE;
 #else
 	    ti.cbSize = sizeof(TTTOOLINFOW);
@@ -540,7 +541,7 @@ STATUSBAR_GetTipTextW (const STATUS_INFO *infoPtr, INT id, LPWSTR tip, INT size)
 
 	if (infoPtr->hwndToolTip) {
 	    TTTOOLINFOW ti;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	    ti.cbSize = COMCTL32_TTTOOLINFOW_SIZE;
 #else
 	    ti.cbSize = sizeof(TTTOOLINFOW);
@@ -598,11 +599,28 @@ STATUSBAR_SetIcon (STATUS_INFO *infoPtr, INT nPart, HICON hIcon)
 }
 
 
+#ifdef __LIBERNT__
+static DWORD
+STATUSBAR_GetMinHeight (VOID)
+{
+    HDC hdc = GetDC(NULL);
+    DWORD ysize = MulDiv(18, hdc ? GetDeviceCaps(hdc, LOGPIXELSY) : 96, 96);
+
+    if (hdc) ReleaseDC(NULL, hdc);
+    if (ysize & 1) ysize--;
+    return ysize;
+}
+#endif
+
 static BOOL
 STATUSBAR_SetMinHeight (STATUS_INFO *infoPtr, INT height)
 {
+#ifdef __LIBERNT__
+    DWORD ysize = STATUSBAR_GetMinHeight();
+#else
     DWORD ysize = GetSystemMetrics(SM_CYSIZE);
     if (ysize & 1) ysize--;
+#endif
     infoPtr->minHeight = max(height, ysize);
     infoPtr->height = STATUSBAR_ComputeHeight(infoPtr);
     /* like native, don't resize the control */
@@ -653,7 +671,7 @@ STATUSBAR_SetParts (STATUS_INFO *infoPtr, INT count, LPINT parts)
         WCHAR wEmpty[] = L"";
 
 	ZeroMemory (&ti, sizeof(TTTOOLINFOW));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	ti.cbSize = COMCTL32_TTTOOLINFOW_SIZE;
 #else
 	ti.cbSize = sizeof(TTTOOLINFOW);
@@ -793,7 +811,7 @@ STATUSBAR_SetTipTextW (const STATUS_INFO *infoPtr, INT id, LPWSTR text)
     TRACE("part %d: \"%s\"\n", id, debugstr_w(text));
     if (infoPtr->hwndToolTip) {
 	TTTOOLINFOW ti;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	ti.cbSize = COMCTL32_TTTOOLINFOW_SIZE;
 #else
 	ti.cbSize = sizeof(TTTOOLINFOW);
@@ -896,8 +914,12 @@ STATUSBAR_WMCreate (HWND hwnd, const CREATESTRUCTA *lpCreate)
     infoPtr->horizontalBorder = HORZ_BORDER;
     infoPtr->verticalBorder = VERT_BORDER;
     infoPtr->horizontalGap = HORZ_GAP;
+#ifdef __LIBERNT__
+    infoPtr->minHeight = STATUSBAR_GetMinHeight();
+#else
     infoPtr->minHeight = GetSystemMetrics(SM_CYSIZE);
     if (infoPtr->minHeight & 1) infoPtr->minHeight--;
+#endif
 
     STATUSBAR_NotifyFormat(infoPtr, infoPtr->Notify, NF_REQUERY);
 

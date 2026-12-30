@@ -3968,7 +3968,7 @@ static void check_cng_pfx_ephemeral_key(void)
     size = sizeof(handle);
     ret = CertGetCertificateContextProperty( cert, CERT_NCRYPT_KEY_HANDLE_PROP_ID, &handle, &size );
     ok( ret, "got %08lx\n", GetLastError() );
-    ok( handle == keyctx.hNCryptKey, "got %#Ix\n", handle );
+    ok( handle == keyctx.hNCryptKey, "got %#Ix\n", (size_t)handle );
 
     handle = 0xdeadbeef;
     SetLastError( 0xdeadbeef );
@@ -3997,7 +3997,7 @@ static void check_cng_pfx_ephemeral_key(void)
     ok( ret, "got %08lx\n", GetLastError() );
     ok( spec == CERT_NCRYPT_KEY_SPEC, "got %lu\n", spec );
     ok( !free_handle, "got %d\n", free_handle );
-    ok( handle == keyctx.hNCryptKey, "got %#Ix\n", handle );
+    ok( handle == keyctx.hNCryptKey, "got %#Ix\n", (size_t)handle );
 
     if (keyctx.dwKeySpec == CERT_NCRYPT_KEY_SPEC)
     {
@@ -4267,6 +4267,8 @@ static void test_CryptQueryObject(void)
     ok( ctx == NULL, "got %p\n", ctx );
 }
 
+void TestRegistryControl(const BYTE *Encoded, DWORD Length);
+
 START_TEST(store)
 {
     /* various combinations of CertOpenStore */
@@ -4274,6 +4276,7 @@ START_TEST(store)
     testCollectionStore();
     testStoresInCollection();
 
+    TestRegistryControl(signedBigCert, sizeof(signedBigCert));
     testRegStore();
     testRegStoreSavedCerts();
 

@@ -33,3 +33,25 @@ target_link_libraries(psterminatewait_drv kmtest_printf ${PSEH_LIB})
 add_importlibs(psterminatewait_drv ntoskrnl hal)
 target_compile_definitions(psterminatewait_drv PRIVATE KMT_STANDALONE_DRIVER)
 add_rostests_file(TARGET psterminatewait_drv)
+
+#
+# PsProcessNotify
+#
+list(APPEND PSPROCESSNOTIFY_DRV_SOURCE
+    ../kmtest_drv/kmtest_standalone.c
+    PsProcessNotify_drv.c)
+
+add_library(psprocessnotify_drv MODULE ${PSPROCESSNOTIFY_DRV_SOURCE})
+set_module_type(psprocessnotify_drv kernelmodedriver)
+# Extended process notifications require an integrity-checked callback image.
+if(MSVC)
+    target_link_options(psprocessnotify_drv PRIVATE /INTEGRITYCHECK)
+elseif(CMAKE_C_COMPILER_ID STREQUAL "Clang")
+    target_link_options(psprocessnotify_drv PRIVATE -Wl,-Xlink=/integritycheck)
+else()
+    target_link_options(psprocessnotify_drv PRIVATE -Wl,--forceinteg)
+endif()
+target_link_libraries(psprocessnotify_drv kmtest_printf ${PSEH_LIB})
+add_importlibs(psprocessnotify_drv ntoskrnl hal)
+target_compile_definitions(psprocessnotify_drv PRIVATE KMT_STANDALONE_DRIVER)
+add_rostests_file(TARGET psprocessnotify_drv)

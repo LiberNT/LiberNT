@@ -4,16 +4,18 @@ add_definitions(
 
 spec2def(d3dcompiler_47.dll d3dcompiler_47.spec ADD_IMPORTLIB)
 
-set(D3DCOMPILER_SOURCE_DIR ${REACTOS_SOURCE_DIR}/dll/directx/wine/d3dcompiler_43)
+set(D3DCOMPILER_SOURCE_DIR ${LIBERNT_SOURCE_DIR}/dll/directx/wine/d3dcompiler_43)
 
 list(APPEND SOURCE
     ${D3DCOMPILER_SOURCE_DIR}/asmparser.c
     ${D3DCOMPILER_SOURCE_DIR}/blob.c
     ${D3DCOMPILER_SOURCE_DIR}/bytecodewriter.c
     ${D3DCOMPILER_SOURCE_DIR}/compiler.c
-    ${D3DCOMPILER_SOURCE_DIR}/linker.c
     ${D3DCOMPILER_SOURCE_DIR}/reflection.c
-    ${D3DCOMPILER_SOURCE_DIR}/utils.c)
+    ${D3DCOMPILER_SOURCE_DIR}/utils.c
+    shaderlink_graph.c
+    shaderlink_link.c
+    shaderlink_module.c)
 
 FLEX_TARGET(d3dcompiler_47_asmshader_scanner
     ${D3DCOMPILER_SOURCE_DIR}/asmshader.l
@@ -41,4 +43,4 @@ target_include_directories(d3dcompiler_47 PRIVATE
 target_link_libraries(d3dcompiler_47 vkd3d_compiler dx10guid uuid wine)
 add_importlibs(d3dcompiler_47 msvcrt kernel32 ntdll)
 add_dependencies(d3dcompiler_47 d3d_idl_headers)
-add_cd_file(TARGET d3dcompiler_47 DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET d3dcompiler_47 DESTINATION libernt/system32 FOR all)

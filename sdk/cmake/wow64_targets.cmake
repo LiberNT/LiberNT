@@ -24,16 +24,20 @@ set(WOW64_I386_MODULES ${COMPAT_RUNTIME_MODULES}
     olethk32
     stdole2.tlb
     stdole32.tlb
-    windows_applicationmodel
-    windows_system_profile_systemid
+    timedate
+    windows_energy
     windows_web_http
     winsqlite3
 )
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
     list(REMOVE_ITEM WOW64_I386_MODULES winsqlite3)
 endif()
-set(WOW64_I386_AUXILIARY_MODULES ${COMPAT_RUNTIME_AUXILIARY_MODULES} msvcm80 msvcm90 msvcp80 msvcp90 msvcr80 msvcr90)
+if(ENABLE_LNTWEB)
+    list(APPEND WOW64_I386_MODULES lntweb)
+endif()
+set(WOW64_I386_AUXILIARY_MODULES ${COMPAT_RUNTIME_AUXILIARY_MODULES} msvcm80 msvcm90 msvcp80 msvcp90 msvcr80 msvcr90 iexplore powershell)
 set(WOW64_I386_ALIASES ${COMPAT_RUNTIME_ALIASES})
+list(APPEND WOW64_I386_AUXILIARY_MODULES w32time)
 
 set(WOW64_I386_EXECUTABLES
     arp
@@ -46,6 +50,7 @@ set(WOW64_I386_EXECUTABLES
     charmap
     chcp
     chkdsk
+    choice
     cleanmgr
     clip
     cmd
@@ -54,6 +59,7 @@ set(WOW64_I386_EXECUTABLES
     control
     cscript
     ctfmon
+    dfrgui
     diskpart
     dism
     dllhost
@@ -71,13 +77,16 @@ set(WOW64_I386_EXECUTABLES
     finger
     fltmc
     fontview
+    forfiles
     format
     fsutil
     ftp
+    getmac
     glgears
     glmark2
     glmark2_runner
     hostname
+    icacls
     infdefaultinstall
     ipconfig
     label
@@ -102,6 +111,7 @@ set(WOW64_I386_EXECUTABLES
     regedt32
     regsvr32
     replace
+    robocopy
     route
     runas
     rundll32
@@ -109,11 +119,13 @@ set(WOW64_I386_EXECUTABLES
     sc
     schtasks
     sdbinst
+    setx
     shutdown
     sort
     start
     subst
     svchost
+    takeown
     taskkill
     tasklist
     taskmgr
@@ -121,9 +133,11 @@ set(WOW64_I386_EXECUTABLES
     timeout
     tracert
     tree
+    tzutil
     userinit
     utilman
     werfault
+    wevtutil
     wglgears_runner
     where
     whoami
@@ -135,11 +149,16 @@ set(WOW64_I386_EXECUTABLES
 if(ENABLE_ROSTESTS)
     list(APPEND WOW64_I386_EXECUTABLES
         cmd_apitest
+        ieframe_apitest
+        iexplore_apitest
         kmtwow64
         ntdll_apitest
         user32_winetest
         win32u_apitest
         win32u_winetest)
+    if(ENABLE_LNTWEB)
+        list(APPEND WOW64_I386_EXECUTABLES mshtml_apitest mshtml_winetest)
+    endif()
 endif()
 
 if(ENABLE_ROSTESTS OR ENABLE_APPSMOKE_TESTS)

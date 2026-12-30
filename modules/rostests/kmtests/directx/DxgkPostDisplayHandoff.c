@@ -335,12 +335,20 @@ DxgkPostDisplayTestClaim(VOID)
 
     ok_eq_int(DxgkPostDisplayCoreClaim(TRUE, Miniport, FALSE, FALSE, None), DxgkPostDisplayClaimFramebuffer);
     ok_eq_int(DxgkPostDisplayCoreClaim(TRUE, Basic, TRUE, FALSE, Fallback), DxgkPostDisplayClaimFramebuffer);
-    ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, TRUE, FALSE, Basic), DxgkPostDisplayClaimTakeOver);
+    ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, TRUE, FALSE, Basic), DxgkPostDisplayClaimEmpty);
+    ok_bool_false(DxgkPostDisplayCoreTakesOverFrom(Miniport, Basic), "a full miniport of another device leaves Basic Display its controller");
+    ok_bool_true(DxgkPostDisplayCoreTakesOverFrom(Miniport, Fallback), "a full miniport replaces the root fallback");
+    ok_bool_false(DxgkPostDisplayCoreTakesOverFrom(Basic, Fallback), "only a full miniport takes the desktop over");
     ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, TRUE, FALSE, Fallback), DxgkPostDisplayClaimTakeOver);
     ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, TRUE, FALSE, Miniport), DxgkPostDisplayClaimEmpty);
     ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, FALSE, FALSE, None), DxgkPostDisplayClaimEmpty);
     ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Basic, TRUE, FALSE, Fallback), DxgkPostDisplayClaimEmpty);
     ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, TRUE, TRUE, Miniport), DxgkPostDisplayClaimEmpty);
+
+    ok_bool_false(DxgkPostDisplayCoreTakeOverReady(DxgkPostDisplayClaimTakeOver, FALSE), "a full adapter with no monitor leaves the desktop on the boot display");
+    ok_bool_true(DxgkPostDisplayCoreTakeOverReady(DxgkPostDisplayClaimTakeOver, TRUE), "a full adapter takes the desktop once a monitor is connected to it");
+    ok_bool_true(DxgkPostDisplayCoreTakeOverReady(DxgkPostDisplayClaimFramebuffer, FALSE), "the POST device keeps its framebuffer without a monitor");
+    ok_bool_true(DxgkPostDisplayCoreTakeOverReady(DxgkPostDisplayClaimEmpty, FALSE), "an empty claim has nothing to wait for");
 
     ok_bool_true(DxgkPostDisplayCoreReportsPostDevice(TRUE, Miniport), "a full adapter that owns the boot display is the POST device");
     ok_bool_false(DxgkPostDisplayCoreReportsPostDevice(TRUE, Basic), "Basic Display is not reported as the POST device even while it owns the boot display");

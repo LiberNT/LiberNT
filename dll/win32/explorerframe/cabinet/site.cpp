@@ -202,6 +202,11 @@ public:
             m_Window->OnNavigationItem(item, FALSE);
         else if ((click & NSTCECT_BUTTON) == NSTCECT_MBUTTON)
             m_Window->OnNavigationItem(item, TRUE);
+        else if ((click & NSTCECT_BUTTON) == NSTCECT_RBUTTON)
+        {
+            m_Window->ShowNavigationMenu(item);
+            return S_OK;
+        }
         return S_FALSE;
     }
 
@@ -295,19 +300,17 @@ public:
     STDMETHODIMP ItemPrePaint(HDC hdc, RECT *prc, NSTCCUSTOMDRAW *item, COLORREF *text, COLORREF *textBack,
                               LRESULT *plres) override
     {
-        UNREFERENCED_PARAMETER(hdc);
-        UNREFERENCED_PARAMETER(prc);
-        UNREFERENCED_PARAMETER(item);
         UNREFERENCED_PARAMETER(text);
         UNREFERENCED_PARAMETER(textBack);
-        *plres = CDRF_DODEFAULT;
+        *plres = m_Window && prc && m_Window->DrawNavigationItem(hdc, *prc, item) ? CDRF_SKIPDEFAULT : CDRF_DODEFAULT;
         return S_OK;
     }
 
     STDMETHODIMP ItemPostPaint(HDC hdc, RECT *prc, NSTCCUSTOMDRAW *item) override
     {
-        if (m_Window && prc)
-            m_Window->PaintNavigationItem(hdc, *prc, item);
+        UNREFERENCED_PARAMETER(hdc);
+        UNREFERENCED_PARAMETER(prc);
+        UNREFERENCED_PARAMETER(item);
         return S_OK;
     }
 

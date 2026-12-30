@@ -5,9 +5,9 @@
 
 add_executable(lntexpand_stale_gpt
     t_stalegpt.c
-    ${REACTOS_HOST_SOURCE_ROOT}/base/applications/cmdutils/lntexpandstorage/expandcore.c)
+    ${LIBERNT_HOST_SOURCE_ROOT}/base/applications/cmdutils/lntexpandstorage/expandcore.c)
 target_include_directories(lntexpand_stale_gpt PRIVATE
-    ${REACTOS_HOST_SOURCE_ROOT}/base/applications/cmdutils/lntexpandstorage)
+    ${LIBERNT_HOST_SOURCE_ROOT}/base/applications/cmdutils/lntexpandstorage)
 target_compile_features(lntexpand_stale_gpt PRIVATE c_std_11)
 target_compile_options(lntexpand_stale_gpt PRIVATE -Wall -Werror -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)
 target_link_options(lntexpand_stale_gpt PRIVATE -fsanitize=address,undefined)

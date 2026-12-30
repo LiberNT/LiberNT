@@ -398,6 +398,37 @@ AlpcValidationTransportMatrix(
     }
 }
 
+static
+VOID
+AlpcValidationUnreadableName(
+    _In_ POBJECT_ATTRIBUTES MissingAttributes,
+    _In_ PALPC_PORT_ATTRIBUTES ValidAttributes)
+{
+    SECURITY_QUALITY_OF_SERVICE Qos = ValidAttributes->SecurityQos;
+    OBJECT_ATTRIBUTES ObjectAttributes = *MissingAttributes;
+    UNICODE_STRING UnreadableBuffer = *MissingAttributes->ObjectName;
+    PUNICODE_STRING UnreadableName;
+    LARGE_INTEGER Timeout;
+    NTSTATUS Status;
+    HANDLE Output;
+
+    UnreadableName = VirtualAlloc(NULL, PAGE_SIZE, MEM_RESERVE | MEM_COMMIT, PAGE_NOACCESS);
+    ok(UnreadableName != NULL, "VirtualAlloc failed: %lu\n", GetLastError());
+    if (!UnreadableName)
+        return;
+    UnreadableBuffer.Buffer = (PWSTR)UnreadableName;
+    ObjectAttributes.ObjectName = UnreadableName;
+    Timeout.QuadPart = 0;
+
+    alpc_expect_status("ConnectPort.unreadable_name", NtAlpcConnectPort(&Output, UnreadableName, NULL, ValidAttributes, 0, NULL, NULL, NULL, NULL, NULL, &Timeout), STATUS_ACCESS_VIOLATION);
+    alpc_expect_status("ConnectPort.unreadable_name_buffer", NtAlpcConnectPort(&Output, &UnreadableBuffer, NULL, ValidAttributes, 0, NULL, NULL, NULL, NULL, NULL, &Timeout), STATUS_ACCESS_VIOLATION);
+    alpc_expect_status("ConnectPortEx.unreadable_name", NtAlpcConnectPortEx(&Output, &ObjectAttributes, NULL, ValidAttributes, 0, NULL, NULL, NULL, NULL, NULL, &Timeout), STATUS_ACCESS_VIOLATION);
+    alpc_expect_status("SecureConnectPort.unreadable_name", NtSecureConnectPort(&Output, UnreadableName, &Qos, NULL, NULL, NULL, NULL, NULL, NULL), STATUS_ACCESS_VIOLATION);
+    alpc_expect_status("LpcConnectPort.unreadable_name", NtConnectPort(&Output, UnreadableName, &Qos, NULL, NULL, NULL, NULL, NULL), STATUS_ACCESS_VIOLATION);
+
+    VirtualFree(UnreadableName, 0, MEM_RELEASE);
+}
+
 START_TEST(NtAlpcValidation)
 {
     static UNICODE_STRING PortName = RTL_CONSTANT_STRING(L"\\RPC Control\\NtdllApitestNtAlpcValidation");
@@ -468,6 +499,7 @@ START_TEST(NtAlpcValidation)
     AlpcValidationInformationMatrix(Port, WrongTypeHandle ? WrongTypeHandle : InvalidHandle, ClosedHandle, NoAccessPort);
     AlpcValidationResourceMatrix(Port, WrongTypeHandle ? WrongTypeHandle : InvalidHandle, ClosedHandle);
     AlpcValidationTransportMatrix(Port, WrongTypeHandle ? WrongTypeHandle : InvalidHandle, ClosedHandle, &MissingName, &MissingAttributes, &Attributes);
+    AlpcValidationUnreadableName(&MissingAttributes, &Attributes);
 
     alpc_observe_status("Disconnect.invalid_handle", NtAlpcDisconnectPort(InvalidHandle, 0));
     alpc_observe_status("Disconnect.invalid_flags", NtAlpcDisconnectPort(Port, 2));

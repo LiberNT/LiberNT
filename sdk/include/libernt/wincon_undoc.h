@@ -575,7 +575,7 @@ WINAPI
 SetConsoleOS2OemFormat(
   _In_ BOOL fOs2OemFormat);
 
-#if defined(FE_IME) || defined(__REACTOS__)
+#if defined(FE_IME) || defined(__LIBERNT__)
 WINBASEAPI
 BOOL
 WINAPI

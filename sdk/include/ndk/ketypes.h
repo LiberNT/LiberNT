@@ -2449,7 +2449,7 @@ typedef struct _KTHREAD
     ULONG ExpectedRunTime;
     PVOID KernelStack;
     XSAVE_FORMAT* StateSaveArea;
-#if defined(__REACTOS__) && defined(_M_ARM64)
+#if defined(__LIBERNT__) && defined(_M_ARM64)
     PVOID Arm64FpState;
 #endif
     struct _KSCHEDULING_GROUP* SchedulingGroup;

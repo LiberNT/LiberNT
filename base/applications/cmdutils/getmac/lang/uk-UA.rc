@@ -1,0 +1,39 @@
+/*
+ * PROJECT:     LiberNT GetMac
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Ukrainian strings
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "\nGETMAC [/S система [/U користувач [/P [пароль]]]] [/FO формат] [/NH] [/V]\n\n\
+Відображає MAC-адреси всіх мережевих адаптерів цього або іншого комп’ютера.\n\n\
+Параметри:\n\
+    /S     система          Комп’ютер для запиту. За замовчуванням — цей комп’ютер.\n\n\
+    /U     [домен\\]користувач\n\
+                            Обліковий запис для підключення до /S.\n\n\
+    /P     [пароль]         Пароль облікового запису. Якщо не вказано, буде запитано.\n\n\
+    /FO    формат           TABLE, LIST або CSV. За замовчуванням — TABLE.\n\n\
+    /NH                     Не відображати заголовки стовпців для TABLE і CSV.\n\n\
+    /V                      Відображати докладні відомості про підключення та адаптери.\n\n\
+    /?                      Відображає цю довідку.\n\n\
+Приклади:\n\
+    GETMAC /FO CSV\n\
+    GETMAC /V /FO LIST\n\
+    GETMAC /S system /U domain\\user /NH\n"
+    IDS_CONNECTION_NAME     "Ім’я підключення"
+    IDS_NETWORK_ADAPTER     "Мережевий адаптер"
+    IDS_PHYSICAL_ADDRESS    "Фізична адреса"
+    IDS_TRANSPORT_NAME      "Ім’я транспорту"
+    IDS_NOT_AVAILABLE       "Н/Д"
+    IDS_NO_HEADER_LIST      "ПОМИЛКА: неправильний синтаксис. Параметр /NH дозволений лише для форматів TABLE і CSV.\n"
+    IDS_INVALID_SYNTAX      "ПОМИЛКА: неправильний синтаксис\r\n"
+    IDS_NO_ADAPTERS         "ВІДОМОСТІ: мережеві адаптери не знайдено.\n"
+    IDS_DISABLED            "Вимкнено"
+    IDS_DISCONNECTED        "Відключено"
+    IDS_NOT_PRESENT         "Обладнання відсутнє"
+    IDS_MEDIA_DISCONNECTED  "Кабель не підключено"
+END

@@ -1,0 +1,6 @@
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+{
+    IDS_NOSRCFILEFOUND "Вихідний файл або папку '%ls' не знайдено."
+}

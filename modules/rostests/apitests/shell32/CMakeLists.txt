@@ -9,7 +9,9 @@ list(APPEND SOURCE
     DefaultProperties.cpp
     ILLoadFromStreamEx.cpp
     ItemPropertyStores.cpp
+    KnownFolderThreading.cpp
     KnownFolderName.cpp
+    KnownFolderX64.cpp
     LocalizedName.cpp
     AssocUserChoice.cpp
     SHAssocEnumHandlers.cpp
@@ -23,24 +25,36 @@ list(APPEND SOURCE
     CommandLineToArgvW.cpp
     ControlPanelItem.cpp
     CShellDesktop.cpp
+    DesktopWallpaper.cpp
+    DesktopBackgroundMenu.cpp
     CShellDispatch.cpp
     CShellLink.cpp
     ShellLinkArguments.cpp
+    ShellNotifyIconData.c
     #CUserNotification.cpp # Test is broken on Win 2003
     Control_RunDLLW.cpp
     DragDrop.cpp
     DriveOptimizeAvailability.cpp
+    DriveRemovedNotify.cpp
+    ExplorerCommandVerb.cpp
     ExtractIconEx.cpp
     FileTypeName.cpp
     FindExecutable.cpp
+    FolderItemsEnum.c
     FolderReuseObserver.c
     GetDisplayNameOf.cpp
     GUIDFromString.cpp
+    DesktopIconPlaces.cpp
     IconPositions.cpp
     ImageAssociations.cpp
     LockServer.cpp
     Int64ToString.cpp
+    FolderViewClosing.cpp
+    FolderViewDuplicateItems.cpp
+    FolderViewIconLoading.cpp
+    FolderViewResize.cpp
     FolderViewSelectItem.cpp
+    NamespaceTreeNotify.cpp
     IShellFolderViewCB.cpp
     ItemIDList.cpp
     #OpenAs_RunDLL.cpp # Test hangs on Win 2003
@@ -52,9 +66,12 @@ list(APPEND SOURCE
     PathResolve.cpp
     PreviewHandler.cpp
     ProgramFilesDir.cpp
+    QuickAccessPin.cpp
+    QuickAccessPins.cpp
     SHGetFolderPathToken.cpp
     SHSetFolderPath.cpp
     RealShellExecuteEx.cpp
+    ScriptFiles.c
     RecycleBin.cpp
     RecentDocs.cpp
     RunFileDlg.cpp
@@ -82,7 +99,10 @@ list(APPEND SOURCE
     #ShellExecCmdLine.cpp # Broke on Windows
     ShellExecuteEx.cpp
     ShellExecuteSlash.cpp
+    TimeDateApplet.c
     ShellExecuteLink.cpp
+    ShellApplicationScript.cpp
+    ShellExtensionNames.cpp
     ShellExecuteUrlExe.cpp
     #ShellExecuteW.cpp # Broke on Windows
     ShellHook.cpp
@@ -126,7 +146,7 @@ set_target_properties(shell32_apitest
 target_link_libraries(shell32_apitest wine uuid ${PSEH_LIB} cpprt atl_classes)
 set_module_type(shell32_apitest win32cui)
 target_compile_definitions(shell32_apitest PRIVATE UNICODE _UNICODE)
-add_importlibs(shell32_apitest user32 gdi32 shell32 shlwapi ole32 oleaut32 advapi32 shlwapi propsys msvcrt kernel32 ntdll)
+add_importlibs(shell32_apitest user32 gdi32 shell32 shlwapi ole32 oleaut32 advapi32 shlwapi comctl32 propsys cfgmgr32 msvcrt kernel32 ntdll)
 add_pch(shell32_apitest shelltest.h "${PCH_SKIP_SOURCE}")
 add_rostests_file(TARGET shell32_apitest)
 

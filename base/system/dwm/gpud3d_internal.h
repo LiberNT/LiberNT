@@ -46,6 +46,8 @@ struct DwmGpuConstants
     FLOAT ClipRect2[4];
     FLOAT ClipRadiiX2[4];
     FLOAT ClipRadiiY2[4];
+    FLOAT Presentation[4]; /* quarter turns, unscaled, client size in source sizes */
+    FLOAT ColorSpace[4];   /* black level, 1 / range or 0, transfer function, BT.2020 */
 };
 
 enum DwmGpuShader
@@ -64,6 +66,11 @@ enum DwmGpuShader
     DwmShaderCopyPlain,
     DwmShaderWindowPlain,
     DwmShaderWindowOpaque,
+    DwmShaderKawase,
+    DwmShaderProgressive,
+    DwmShaderFilterInner,
+    DwmShaderPictureLayer,
+    DwmShaderBackdropPlain,
     DwmShaderCount
 };
 
@@ -76,6 +83,9 @@ struct DwmGpuBlurResult
 };
 
 BOOL DwmGpuInternalIsActive(void);
+BOOL DwmGpuInternalCapturingSnapshot(void);
+BOOL DwmGpuInternalReadScene(RECT *Scene);
+BOOL DwmGpuInternalShownBackdrop(ULONG SurfaceId, DwmGpuBlurResult *Out);
 LONG DwmGpuInternalCanvasWidth(void);
 LONG DwmGpuInternalCanvasHeight(void);
 DwmGpuTexture *DwmGpuInternalCanvas(void);
@@ -102,7 +112,10 @@ BOOL DwmGpuInternalDraw(DwmGpuTexture &Target, DwmGpuShader Program, const RECT 
                         BOOL Blend = FALSE, BOOL Premultiplied = FALSE,
                         ID3D11ShaderResourceView *Aux = NULL,
                         ID3D11BlendState *BlendOverride = NULL);
-BOOL DwmGpuInternalFilterCapture(const RECT &Bounds, ULONG Radius, DwmGpuBlurResult *Out);
+BOOL DwmGpuInternalFilterCapture(const RECT &Bounds, ULONG Radius, const RECT *Shown, ULONG ShownCount,
+                                 DwmGpuBlurResult *Out);
+BOOL DwmBackdropKeyMaterial(const DWM_WIN *Window, LONG OriginX, LONG OriginY, DwmGpuConstants &Data,
+                            DwmGpuBlurResult *Blur);
 BOOL DwmBackdropRenderSolidBands(DwmGpuTexture &Canvas,
                                  LONGLONG Left, LONGLONG Top,
                                  LONG Width, LONG Height,

@@ -396,8 +396,9 @@ RtlpCollapsePath(PWSTR Path, /* ULONG PathBufferSize, ULONG PathLength, */ ULONG
         while (*p && *p != L'\\') p++;
         if (*p == L'\\')
         {
+            ASSERT(p < EndPath);
             /* Remove last dot in previous dir name */
-            if (p > Path + mark && p[-1] == L'.')
+            if (p > Path + mark + 1 && p[-1] == L'.' && p[-2] != L'.')
             {
                 // ASSERT(EndPath - p == wcslen(p));
                 RtlMoveMemory(p - 1, p, (EndPath - p + 1) * sizeof(WCHAR));
@@ -778,6 +779,8 @@ RtlGetFullPathName_Ustr(
     ULONG  SourceLength;
 
 
+    Size = min(Size, MAXUSHORT);
+
     /* For now, assume the name is valid */
     DPRINT("Filename: %wZ\n", FileName);
     DPRINT("Size and buffer: %lx %p\n", Size, Buffer);
@@ -960,7 +963,7 @@ RtlGetFullPathName_Ustr(
                         break;
 
                     case STATUS_BUFFER_TOO_SMALL:
-                        reqsize = EnvVarValue.Length + SourceLength + sizeof(UNICODE_NULL);
+                        reqsize = EnvVarValue.Length + sizeof(WCHAR) + SourceLength + sizeof(UNICODE_NULL);
                         goto Quit;
 
                     default:
@@ -1053,14 +1056,6 @@ RtlGetFullPathName_Ustr(
     /* Copy the remaining part of the path */
     RtlMoveMemory(Buffer + PrefixLength / sizeof(WCHAR), Source, SourceLength + sizeof(WCHAR));
 
-    /* Some cleanup */
-    Prefix = NULL;
-    if (EnvVarValue.Buffer)
-    {
-        RtlFreeHeap(RtlGetProcessHeap(), 0, EnvVarValue.Buffer);
-        EnvVarValue.Buffer = NULL;
-    }
-
     /*
      * Finally, put the path in canonical form (remove redundant . and ..,
      * (back)slashes...) and retrieve the length of the full path name
@@ -1091,9 +1086,12 @@ RtlGetFullPathName_Ustr(
     }
 
 Quit:
+    if (EnvVarValue.Buffer) RtlFreeHeap(RtlGetProcessHeap(), 0, EnvVarValue.Buffer);
+
     /* Release PEB lock */
     RtlReleasePebLock();
 
+    if (reqsize > UNICODE_STRING_MAX_BYTES) return 0;
     return reqsize;
 }
 
@@ -1383,6 +1381,7 @@ RtlpDosPathNameToRelativeNtPathName_Ustr(IN BOOLEAN HaveRelative,
                     if (!HaveRelative)
                     {
                         RelativeName->ContainingDirectory = CurrentDirectory->Handle;
+                        RtlReleasePebLock();
                         return Status;
                     }
 
@@ -1490,7 +1489,7 @@ RtlDoesFileExists_UstrEx(IN PCUNICODE_STRING FileName,
                                NULL);
 
     /* Query the attributes and free the buffer now */
-    Status = ZwQueryAttributesFile(&ObjectAttributes, &BasicInformation);
+    Status = NtQueryAttributesFile(&ObjectAttributes, &BasicInformation);
     RtlReleaseRelativeName(&RelativeName);
     RtlFreeHeap(RtlGetProcessHeap(), 0, Buffer);
 

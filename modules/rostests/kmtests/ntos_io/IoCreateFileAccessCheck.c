@@ -12,6 +12,7 @@ static UNICODE_STRING FileName = RTL_CONSTANT_STRING(L"\\SystemRoot\\libernt_ioc
 static
 NTSTATUS
 OpenWithOptions(
+    _In_ ULONG Attributes,
     _In_ ULONG Options)
 {
     OBJECT_ATTRIBUTES ObjectAttributes;
@@ -19,11 +20,32 @@ OpenWithOptions(
     HANDLE Handle;
     NTSTATUS Status;
 
-    InitializeObjectAttributes(&ObjectAttributes, &FileName, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    InitializeObjectAttributes(&ObjectAttributes, &FileName, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE | Attributes,
+                               NULL, NULL);
     Status = IoCreateFile(&Handle, FILE_READ_DATA | SYNCHRONIZE, &ObjectAttributes, &IoStatusBlock, NULL, 0,
                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
                           FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0,
                           CreateFileTypeNone, NULL, Options);
+    if (NT_SUCCESS(Status))
+        ZwClose(Handle);
+    return Status;
+}
+
+static
+NTSTATUS
+CreateWithAttributes(
+    _In_ ULONG Attributes)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    IO_STATUS_BLOCK IoStatusBlock;
+    HANDLE Handle;
+    NTSTATUS Status;
+
+    InitializeObjectAttributes(&ObjectAttributes, &FileName, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE | Attributes,
+                               NULL, NULL);
+    Status = ZwCreateFile(&Handle, FILE_READ_DATA | SYNCHRONIZE, &ObjectAttributes, &IoStatusBlock, NULL,
+                          FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
+                          FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
     if (NT_SUCCESS(Status))
         ZwClose(Handle);
     return Status;
@@ -76,13 +98,22 @@ START_TEST(IoCreateFileAccessCheck)
         return;
     ZwClose(Handle);
 
-    Status = OpenWithOptions(IO_NO_PARAMETER_CHECKING);
+    Status = OpenWithOptions(0, IO_NO_PARAMETER_CHECKING);
     ok_eq_hex(Status, STATUS_SUCCESS);
 
-    Status = OpenWithOptions(IO_NO_PARAMETER_CHECKING | IO_FORCE_ACCESS_CHECK);
+    Status = OpenWithOptions(0, IO_NO_PARAMETER_CHECKING | IO_FORCE_ACCESS_CHECK);
+    ok_eq_hex(Status, STATUS_ACCESS_DENIED);
+
+    Status = OpenWithOptions(OBJ_FORCE_ACCESS_CHECK, IO_NO_PARAMETER_CHECKING);
+    ok_eq_hex(Status, STATUS_ACCESS_DENIED);
+
+    Status = CreateWithAttributes(0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+
+    Status = CreateWithAttributes(OBJ_FORCE_ACCESS_CHECK);
     ok_eq_hex(Status, STATUS_ACCESS_DENIED);
 
     DeleteTestFile();
-    Status = OpenWithOptions(IO_NO_PARAMETER_CHECKING);
+    Status = OpenWithOptions(0, IO_NO_PARAMETER_CHECKING);
     ok_eq_hex(Status, STATUS_OBJECT_NAME_NOT_FOUND);
 }

@@ -298,71 +298,6 @@ KeReleaseInterruptSpinLock(
 
 /* PUBLIC FUNCTIONS: GUARDED MUTEXES ******************************************/
 
-/*
- * The contended acquisition. The count word carries three things at once: the
- * lock bit, how many threads are waiting, and whether one of them has already
- * been woken and has yet to claim the lock.
- *
- * A release hands the lock on by setting the lock bit, marking one waiter
- * woken and taking that waiter's count off, then opening the gate. The woken
- * thread therefore arrives here owing nothing but the woken mark, which it
- * clears before competing for the lock as if it had just arrived.
- */
-VOID
-FASTCALL
-KiAcquireGuardedMutex(
-    _Inout_ PKGUARDED_MUTEX GuardedMutex)
-{
-    LONG OldValue, NewValue;
-    BOOLEAN Registered = FALSE;
-
-    InterlockedIncrement((volatile LONG *)&GuardedMutex->Contention);
-
-    for (;;)
-    {
-        OldValue = ReadNoFence(&GuardedMutex->Count);
-
-        if (OldValue & GM_LOCK_BIT)
-        {
-            /* Free: take it, and stop being counted as a waiter */
-            NewValue = OldValue - GM_LOCK_BIT;
-            if (Registered)
-                NewValue -= GM_LOCK_WAITER_INC;
-
-            if (InterlockedCompareExchange(&GuardedMutex->Count,
-                                           NewValue,
-                                           OldValue) == OldValue)
-            {
-                return;
-            }
-
-            continue;
-        }
-
-        if (!Registered)
-        {
-            NewValue = OldValue + GM_LOCK_WAITER_INC;
-            if (InterlockedCompareExchange(&GuardedMutex->Count,
-                                           NewValue,
-                                           OldValue) != OldValue)
-            {
-                continue;
-            }
-
-            Registered = TRUE;
-        }
-
-        KeWaitForGate(&GuardedMutex->Gate, WrGuardedMutex, KernelMode);
-
-        /*
-         * The release already took our waiter count off; all that is left is
-         * the woken mark, which has to go before anyone can be woken again.
-         */
-        InterlockedExchangeAdd(&GuardedMutex->Count, -GM_LOCK_WAITER_WOKEN);
-        Registered = FALSE;
-    }
-}
-
 VOID
 FASTCALL
 KeInitializeGuardedMutex(
@@ -419,81 +354,218 @@ KeTryToAcquireGuardedMutex(
 
 #define KI_FAST_MUTEX_SPIN_COUNT 1024
 
-/*
- * The contended acquisition of a fast mutex. Unlike a guarded mutex this waits
- * on an ordinary event, which is what makes a fast mutex usable from code that
- * is not prepared to have special APCs kept out.
- */
+typedef struct _KI_MUTEX_WAITER
+{
+    struct _KI_MUTEX_WAITER *Next;
+    PVOID Mutex;
+    KPRIORITY Priority;
+    KPRIORITY Floor;
+} KI_MUTEX_WAITER, *PKI_MUTEX_WAITER;
+
+typedef struct _KI_MUTEX_BUCKET
+{
+    KSPIN_LOCK Lock;
+    PKI_MUTEX_WAITER Waiters;
+} KI_MUTEX_BUCKET, *PKI_MUTEX_BUCKET;
+
+static KI_MUTEX_BUCKET KiMutexBuckets[64];
+
+static PKI_MUTEX_BUCKET
+KiMutexBucket(PVOID Mutex)
+{
+    return &KiMutexBuckets[((ULONG_PTR)Mutex / sizeof(PVOID)) % RTL_NUMBER_OF(KiMutexBuckets)];
+}
+
+static KPRIORITY
+KiChangeLockFloor(PKTHREAD Owner, KPRIORITY Old, KPRIORITY Floor)
+{
+    KPRIORITY Priority;
+    KIRQL Irql;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(Owner != NULL);
+    ASSERT((ULONG)Floor <= HIGH_PRIORITY);
+    ASSERT((ULONG)Old <= RTL_NUMBER_OF(Owner->PriorityFloorCounts));
+    if (Old == Floor)
+        return Old;
+
+    Irql = KiEnterDispatcher();
+    KiAcquireThreadLock(Owner);
+    Priority = KiGetUnflooredPriority(Owner);
+    if (Floor && ((ULONG)Floor > RTL_NUMBER_OF(Owner->PriorityFloorCounts) ||
+                  Owner->PriorityFloorCounts[Floor - 1] == MAXUCHAR))
+        Floor = Old;
+    ASSERT(!Old || Owner->PriorityFloorCounts[Old - 1] != 0);
+    KiUpdatePriorityFloor(Owner, Old, Floor);
+    KiSetPriorityThread(Owner, Priority);
+    ASSERT(Owner->Priority >= Floor);
+    KiReleaseThreadLock(Owner);
+    KiExitDispatcher(Irql);
+    return Floor;
+}
+
+static VOID
+KiMutexFloorLocked(PKI_MUTEX_BUCKET Bucket, PVOID Mutex, PKTHREAD Owner, BOOLEAN Release)
+{
+    PKI_MUTEX_WAITER Waiter, Oldest = NULL;
+    KPRIORITY Floor = 0;
+
+    ASSERT(ReadULongPtrNoFence(&Bucket->Lock) == KxSpinLockOwnerValue());
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(Owner != NULL);
+    ASSERT(!Release || Owner == KeGetCurrentThread());
+    for (Waiter = Bucket->Waiters; Waiter; Waiter = Waiter->Next)
+    {
+        if (Waiter->Mutex != Mutex)
+            continue;
+        ASSERT((ULONG)Waiter->Priority <= HIGH_PRIORITY);
+        ASSERT(!Oldest || Oldest->Floor == 0);
+        Oldest = Waiter;
+        if (!Release && Waiter->Priority > Floor)
+            Floor = Waiter->Priority;
+    }
+    ASSERT(Oldest != NULL);
+    if (!Oldest)
+        return;
+
+    Oldest->Floor = KiChangeLockFloor(Owner, Oldest->Floor, Floor);
+}
+
+DECLSPEC_NOINLINE
 VOID
 FASTCALL
-KiAcquireFastMutex(
-    _Inout_ PFAST_MUTEX FastMutex)
+KiInheritMutexPriority(PVOID Mutex)
 {
-    LONG OldValue, NewValue;
-    BOOLEAN Registered = FALSE;
+    PKI_MUTEX_BUCKET Bucket = KiMutexBucket(Mutex);
+    KIRQL Irql;
 
     ASSERT_IRQL_LESS_OR_EQUAL(APC_LEVEL);
+    KeAcquireSpinLock(&Bucket->Lock, &Irql);
+    KiMutexFloorLocked(Bucket, Mutex, KeGetCurrentThread(), FALSE);
+    KeReleaseSpinLock(&Bucket->Lock, Irql);
+}
 
-    FastMutex->Contention++;
+VOID
+FASTCALL
+KiWaitForMutex(PVOID Mutex, BOOLEAN Guarded)
+{
+    PFAST_MUTEX Fast = Mutex;
+    PKGUARDED_MUTEX Guard = Mutex;
+    volatile LONG *State = Guarded ? &Guard->Count : &Fast->Count;
+    PVOID volatile *Owner = Guarded ? (PVOID volatile *)&Guard->Owner : (PVOID volatile *)&Fast->Owner;
+    PKI_MUTEX_BUCKET Bucket = KiMutexBucket(Mutex);
+    KI_MUTEX_WAITER Waiter;
+    PKI_MUTEX_WAITER *Link;
+    PKTHREAD Thread = KeGetCurrentThread(), Holder;
+    KIRQL OldIrql;
+    ULONG Count, NewCount, Spin;
+    BOOLEAN Woken = FALSE;
 
-    if (KeNumberProcessors > 1)
+    ASSERT_IRQL_LESS_OR_EQUAL(APC_LEVEL);
+    InterlockedIncrement((volatile LONG *)(Guarded ? &Guard->Contention : &Fast->Contention));
+    if (!Guarded && KeNumberProcessors > 1)
     {
-        ULONG Spin;
-
-        for (Spin = KI_FAST_MUTEX_SPIN_COUNT; Spin != 0; Spin--)
-        {
+        for (Spin = KI_FAST_MUTEX_SPIN_COUNT; Spin && !(ReadNoFence(State) & FM_LOCK_BIT); --Spin)
             YieldProcessor();
-            if (ReadNoFence(&FastMutex->Count) & FM_LOCK_BIT)
-                break;
-        }
     }
 
+    KeAcquireSpinLock(&Bucket->Lock, &OldIrql);
     for (;;)
     {
-        OldValue = FastMutex->Count;
-
-        if (OldValue & FM_LOCK_BIT)
+        Count = ReadAcquire(State);
+        ASSERT(!Woken || (Count & FM_LOCK_WAITER_WOKEN));
+        NewCount = Woken ? Count - FM_LOCK_WAITER_WOKEN : Count;
+        if (Count & FM_LOCK_BIT)
         {
-            NewValue = OldValue - FM_LOCK_BIT;
-            if (Registered)
-            {
-                ASSERT(NewValue >= FM_LOCK_WAITER_INC);
-                NewValue -= FM_LOCK_WAITER_INC;
-            }
-
-            if (InterlockedCompareExchange(&FastMutex->Count,
-                                           NewValue,
-                                           OldValue) == OldValue)
-            {
-                return;
-            }
-
+            NewCount -= FM_LOCK_BIT;
+            if ((ULONG)InterlockedCompareExchange(State, NewCount, Count) == Count)
+                break;
             continue;
         }
 
-        if (!Registered)
+        ASSERT(NewCount <= MAXULONG - FM_LOCK_WAITER_INC);
+        if ((ULONG)InterlockedCompareExchange(State, NewCount + FM_LOCK_WAITER_INC, Count) != Count)
+            continue;
+
+        if (!Woken)
         {
-            NewValue = OldValue + FM_LOCK_WAITER_INC;
-            if (InterlockedCompareExchange(&FastMutex->Count,
-                                           NewValue,
-                                           OldValue) != OldValue)
-            {
-                continue;
-            }
-
-            Registered = TRUE;
+            Waiter.Next = Bucket->Waiters;
+            Waiter.Mutex = Mutex;
+            Waiter.Priority = (UCHAR)ReadNoFence8((volatile CHAR *)&Thread->Priority);
+            Waiter.Floor = 0;
+            Bucket->Waiters = &Waiter;
         }
+        Holder = ReadPointerAcquire(Owner);
+        ASSERT(Holder != Thread);
+        if (Holder)
+            KiMutexFloorLocked(Bucket, Mutex, Holder, FALSE);
+        KeReleaseSpinLock(&Bucket->Lock, OldIrql);
+        if (Guarded)
+            KeWaitForGate(&Guard->Gate, WrGuardedMutex, KernelMode);
+        else
+        {
+            NTSTATUS Status = KeWaitForSingleObject(&Fast->Event, WrMutex, KernelMode, FALSE, NULL);
+            ASSERT(Status == STATUS_SUCCESS);
+            UNREFERENCED_PARAMETER(Status);
+        }
+        KeAcquireSpinLock(&Bucket->Lock, &OldIrql);
+        Woken = TRUE;
+    }
 
-        KeWaitForSingleObject(&FastMutex->Event,
-                              WrMutex,
-                              KernelMode,
-                              FALSE,
-                              NULL);
+    if (Woken)
+    {
+        ASSERT(Waiter.Mutex == Mutex);
+        ASSERT(Waiter.Floor == 0);
+        Link = &Bucket->Waiters;
+        while (*Link != &Waiter)
+        {
+            ASSERT(*Link != NULL);
+            Link = &(*Link)->Next;
+        }
+        *Link = Waiter.Next;
+    }
 
-        /* The release took our waiter count off and left the woken mark for us to clear */
-        OldValue = InterlockedExchangeAdd(&FastMutex->Count, -FM_LOCK_WAITER_WOKEN);
-        ASSERT(OldValue & FM_LOCK_WAITER_WOKEN);
-        Registered = FALSE;
+    ASSERT(!(NewCount & FM_LOCK_BIT));
+    ASSERT(ReadPointerAcquire(Owner) == NULL);
+    WritePointerRelease(Owner, Thread);
+    if (NewCount)
+        KiMutexFloorLocked(Bucket, Mutex, Thread, FALSE);
+    KeReleaseSpinLock(&Bucket->Lock, OldIrql);
+}
+
+DECLSPEC_NOINLINE
+VOID
+FASTCALL
+KiReleaseContendedMutex(PVOID Mutex, BOOLEAN Guarded)
+{
+    PFAST_MUTEX Fast = Mutex;
+    PKGUARDED_MUTEX Guard = Mutex;
+    volatile LONG *State = Guarded ? &Guard->Count : &Fast->Count;
+    PKI_MUTEX_BUCKET Bucket = KiMutexBucket(Mutex);
+    KIRQL OldIrql;
+    BOOLEAN Wake;
+    ULONG Count;
+
+    ASSERT_IRQL_LESS_OR_EQUAL(APC_LEVEL);
+    KeAcquireSpinLock(&Bucket->Lock, &OldIrql);
+    Count = ReadAcquire(State);
+    ASSERT(Count != 0);
+    ASSERT(!(Count & FM_LOCK_BIT));
+    KiMutexFloorLocked(Bucket, Mutex, KeGetCurrentThread(), TRUE);
+    Wake = !(Count & FM_LOCK_WAITER_WOKEN);
+    if (Wake)
+    {
+        ASSERT(Count >= FM_LOCK_WAITER_INC);
+        Count = Count - FM_LOCK_WAITER_INC + FM_LOCK_WAITER_WOKEN;
+    }
+    WriteRelease(State, Count + FM_LOCK_BIT);
+    KeReleaseSpinLock(&Bucket->Lock, OldIrql);
+    if (Wake)
+    {
+        if (Guarded)
+            KeSignalGateBoostPriority(&Guard->Gate);
+        else
+            KeSetEventBoostPriority(&Fast->Event, NULL);
     }
 }
 

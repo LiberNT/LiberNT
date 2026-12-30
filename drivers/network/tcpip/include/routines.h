@@ -7,11 +7,17 @@
 
 #pragma once
 
-NTSTATUS TcpipRandomInitialize(VOID);
-
-VOID TcpipRandomShutdown(VOID);
-
 UINT Random(VOID);
+
+NTSTATUS
+TcpipRandomInitialize(
+    VOID);
+
+VOID
+TcpipRandomShutdown(
+    VOID);
+
+NTSTATUS MapTransferBuffer(PNDIS_BUFFER Buffer, UINT Length, PCHAR *Data);
 
 UINT CopyBufferToBufferChain(
     PNDIS_BUFFER DstBuffer,
@@ -38,20 +44,6 @@ UINT CopyPacketToBufferChain(
     UINT SrcOffset,
     UINT Length);
 
-VOID FreeNdisPacketX(
-    PNDIS_PACKET Packet,
-    PCHAR File,
-    UINT Line);
-
-PVOID AdjustPacket(
-    PNDIS_PACKET Packet,
-    UINT Available,
-    UINT Needed);
-
-UINT ResizePacket(
-    PNDIS_PACKET Packet,
-    UINT Size);
-
 NDIS_STATUS AllocatePacketWithBuffer( PNDIS_PACKET *NdisPacket,
 				       PCHAR Data, UINT Len );
 
@@ -60,10 +52,6 @@ VOID FreeNdisPacket( PNDIS_PACKET Packet );
 VOID PacketDataInitialize(VOID);
 
 VOID PacketDataShutdown(VOID);
-
-UINT PacketDataAllocationSize(UINT Length);
-
-UINT PacketAllocationSize(PNDIS_PACKET Packet);
 
 void GetDataPtr( PNDIS_PACKET Packet,
 		 UINT Offset,

@@ -1799,7 +1799,7 @@ public:
         VOID
         )
     {
-        // LogDeviceStartTelemetryEvent(GetDriverGlobals(), this); __REACTOS__ : no-op
+        // LogDeviceStartTelemetryEvent(GetDriverGlobals(), this); __LIBERNT__ : no-op
     }
 
     virtual

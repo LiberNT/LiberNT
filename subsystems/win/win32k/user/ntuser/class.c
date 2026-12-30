@@ -1975,6 +1975,12 @@ UserSetClassLongPtr(IN PCLS Class,
     switch (Index)
     {
         case GCL_CBWNDEXTRA:
+            if (Class->fnid == FNID_MENU)
+            {
+                EngSetLastError(ERROR_ACCESS_DENIED);
+                return 0;
+            }
+
             Ret = (ULONG_PTR)Class->cbwndExtra;
             Class->cbwndExtra = (INT)NewLong;
 
@@ -2581,7 +2587,8 @@ NtUserRegisterClassExWOW(
     UNICODE_STRING CapturedName = {0}, CapturedMenuName = {0}, CapturedVersion = {0};
     RTL_ATOM Ret = (RTL_ATOM)0;
     PPROCESSINFO ppi = GetW32ProcessInfo();
-    BOOL Exception = FALSE;
+    PUNICODE_STRING pusMenuName;
+    BOOL Captured = FALSE;
 
     if (Flags & ~(CSF_ANSIPROC))
     {
@@ -2622,7 +2629,8 @@ NtUserRegisterClassExWOW(
                      sizeof(CLSMENUNAME),
                      1);
 
-        CapturedMenuName = ProbeForReadUnicodeString(pClassMenuName->pusMenuName);
+        pusMenuName = ProbeForReadPointer(&pClassMenuName->pusMenuName);
+        CapturedMenuName = ProbeForReadUnicodeString(pusMenuName);
 
         if ( (CapturedName.Length & 1) ||
              (CapturedMenuName.Length & 1) ||
@@ -2689,16 +2697,16 @@ InvalidParameter:
         }
 
         TRACE("NtUserRegisterClassExWOW MnuN %wZ\n",&CapturedMenuName);
+        Captured = TRUE;
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
         ERR("NtUserRegisterClassExWOW Exception Error!\n");
         SetLastNtError(_SEH2_GetExceptionCode());
-        Exception = TRUE;
     }
     _SEH2_END;
 
-    if (!Exception)
+    if (Captured)
     {
         /* Register the class */
         Ret = UserRegisterClass(&CapturedClassInfo,

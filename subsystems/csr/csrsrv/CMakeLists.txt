@@ -1,5 +1,5 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/subsys)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/subsys)
 
 spec2def(csrsrv.dll csrsrv.spec ADD_IMPORTLIB)
 
@@ -27,4 +27,4 @@ target_link_libraries(csrsrv smlib ${PSEH_LIB})
 add_importlibs(csrsrv ntdll)
 add_pch(csrsrv srv.h SOURCE)
 add_dependencies(csrsrv psdk bugcodes)
-add_cd_file(TARGET csrsrv DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET csrsrv DESTINATION libernt/system32 FOR all)

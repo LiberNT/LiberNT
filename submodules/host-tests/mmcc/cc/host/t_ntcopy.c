@@ -11,6 +11,7 @@
 #include <cc/api/ccnt.h>
 
 static WORK_QUEUE_ITEM *PendingWork;
+_Thread_local CC_HOST_PRCB CcHostPrcb;
 
 VOID
 ExQueueWorkItem(WORK_QUEUE_ITEM *Item, ULONG Queue)
@@ -170,17 +171,27 @@ TestNtCopy(void)
     CHECK(Result && IoStatus.Status == STATUS_SUCCESS && IoStatus.Information == 0);
     CHECK(Map.ReferenceCount == 1 && Backing.DiskReads == 0);
 
+    CcHostPrcb = (CC_HOST_PRCB){ 0 };
+    CcFastReadWait = CcFastReadNoWait = 0;
     memset(&IoStatus, 0xAB, sizeof(IoStatus));
     CHECK(NtCopyReadStatus(&File, &Offset, 10, FALSE, Buffer, &IoStatus, &Result) == STATUS_SUCCESS);
     CHECK(!Result && (ULONG)IoStatus.Status == 0xABABABAB);
     CHECK(IoStatus.Information == (ULONG_PTR)0xABABABABABABABABULL);
     CHECK(Backing.PrefetchCalls == 0 && Backing.DiskReads == 0 && Backing.Resident[0] == 0);
     CHECK(Map.ReferenceCount == 1);
+    CHECK(CcHostPrcb.CcCopyReadNoWait == 1 && CcHostPrcb.CcCopyReadNoWaitMiss == 1);
+    CHECK(CcHostPrcb.CcCopyReadWait == 0 && CcFastReadNoWait == 0);
 
     Offset.QuadPart = PAGE_SIZE * 2;
     CHECK(NtCopyReadStatus(&File, &Offset, 10, TRUE, Buffer, &IoStatus, &Result) == STATUS_SUCCESS);
     CHECK(Result && IoStatus.Status == STATUS_SUCCESS && IoStatus.Information == 10);
     CHECK(Map.ReferenceCount == 1);
+    CHECK(CcHostPrcb.CcCopyReadWait == 1 && CcFastReadWait == 0);
+    CHECK(NtCopyReadStatus(&File, &Offset, 10, FALSE, Buffer, &IoStatus, &Result) == STATUS_SUCCESS);
+    CHECK(Result && IoStatus.Status == STATUS_SUCCESS && IoStatus.Information == 10);
+    CHECK(memcmp(Buffer, Backing.Disk + Offset.QuadPart, 10) == 0 && Map.ReferenceCount == 1);
+    CHECK(CcHostPrcb.CcCopyReadNoWait == 2 && CcHostPrcb.CcCopyReadNoWaitMiss == 1);
+    CHECK(CcHostPrcb.CcCopyReadWait == 1 && CcFastReadNoWait == 0 && CcFastReadWait == 0);
     Result = 0xFF;
     CHECK(NtCopyReadStatus(&File, &Offset, 10, TRUE, Buffer, NULL, &Result) == STATUS_ACCESS_VIOLATION);
     CHECK(Result == 0xFF && Map.ReferenceCount == 1);
