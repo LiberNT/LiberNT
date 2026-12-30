@@ -2049,9 +2049,15 @@ static BOOL WINAPI CRYPT_AsnDecodeSPCLinkPointer(DWORD dwCertEncodingType,
                     (*pLink)->pwszUrl =
                      (LPWSTR)((BYTE *)*pLink + sizeof(SPC_LINK));
                 }
+#ifdef __LIBERNT__
+                ret = CRYPT_AsnDecodeSPCLinkInternal(dwCertEncodingType,
+                 lpszStructType, pbEncoded + 1 + lenBytes, dataLen, dwFlags,
+                 *pLink, &size);
+#else
                 ret = CRYPT_AsnDecodeSPCLinkInternal(dwCertEncodingType,
                  lpszStructType, pbEncoded + 1 + lenBytes, dataLen, dwFlags,
                  *pLink, pcbStructInfo);
+#endif
             }
         }
     }

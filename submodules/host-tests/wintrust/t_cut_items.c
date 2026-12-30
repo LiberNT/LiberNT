@@ -218,6 +218,46 @@ CheckString(const ENCODED_STRING *Item)
     free(Buffer);
 }
 
+static VOID
+CheckNeighbours(VOID)
+{
+    static const BYTE Agency[] =
+    {
+        0x30, 0x1c, 0xa0, 0x06, 0x80, 0x04, 'h', 't', 't', 'p', 0xa1, 0x06, 0x80, 0x04, 0x00, 'a', 0x00, 'b',
+        0xa3, 0x0a, 0xa2, 0x08, 0x80, 0x06, 0x00, 'l', 0x00, 'n', 0x00, 'k'
+    };
+    static const BYTE Opus[] =
+    {
+        0x30, 0x18, 0xa0, 0x06, 0x80, 0x04, 0x00, 'a', 0x00, 'b', 0xa1, 0x06, 0x80, 0x04, 'm', 'o', 'r', 'e',
+        0xa2, 0x06, 0x80, 0x04, 'h', 't', 't', 'p'
+    };
+    union
+    {
+        SPC_SP_AGENCY_INFO Agency;
+        SPC_SP_OPUS_INFO Opus;
+        BYTE Bytes[512];
+    } Info;
+    DWORD Needed = 0, Size = sizeof(Info);
+
+    HOST_CHECK(WVTAsn1SpcSpAgencyInfoDecode(X509_ASN_ENCODING, NULL, Agency, sizeof(Agency), 0, NULL, &Needed));
+    HOST_CHECK(WVTAsn1SpcSpAgencyInfoDecode(X509_ASN_ENCODING, NULL, Agency, sizeof(Agency), 0, &Info, &Size));
+    HOST_CHECK_MSG(Size == Needed, "agency information: used %u, asked for %u", (unsigned)Size, (unsigned)Needed);
+    HOST_CHECK(!wcscmp(Info.Agency.pPolicyInformation->pwszUrl, L"http"));
+    HOST_CHECK(!wcscmp(Info.Agency.pwszPolicyDisplayText, L"ab"));
+    HOST_CHECK(!Info.Agency.pLogoImage);
+    HOST_CHECK(Info.Agency.pLogoLink->dwLinkChoice == SPC_FILE_LINK_CHOICE);
+    HOST_CHECK(!wcscmp(Info.Agency.pLogoLink->pwszFile, L"lnk"));
+
+    Needed = 0;
+    Size = sizeof(Info);
+    HOST_CHECK(WVTAsn1SpcSpOpusInfoDecode(X509_ASN_ENCODING, NULL, Opus, sizeof(Opus), 0, NULL, &Needed));
+    HOST_CHECK(WVTAsn1SpcSpOpusInfoDecode(X509_ASN_ENCODING, NULL, Opus, sizeof(Opus), 0, &Info, &Size));
+    HOST_CHECK_MSG(Size == Needed, "publisher information: used %u, asked for %u", (unsigned)Size, (unsigned)Needed);
+    HOST_CHECK(!wcscmp(Info.Opus.pwszProgramName, L"ab"));
+    HOST_CHECK(!wcscmp(Info.Opus.pMoreInfo->pwszUrl, L"more"));
+    HOST_CHECK(!wcscmp(Info.Opus.pPublisherInfo->pwszUrl, L"http"));
+}
+
 int main(void)
 {
     const ENCODED_ITEM *Item;
@@ -259,5 +299,6 @@ int main(void)
 
     for (Case = 0; Case < ARRAY_SIZE(Strings); Case++)
         CheckString(&Strings[Case]);
+    CheckNeighbours();
     return HOST_CHECK_DONE();
 }
