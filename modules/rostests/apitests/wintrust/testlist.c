@@ -2,6 +2,7 @@
 #include <apitest.h>
 
 extern void func_Asn1Codecs(void);
+extern void func_BerForms(void);
 extern void func_CatalogFromHash(void);
 extern void func_CatalogV2(void);
 extern void func_CutItems(void);
@@ -22,6 +23,7 @@ extern void func_TrustedRoot(void);
 const struct test winetest_testlist[] =
 {
     { "Asn1Codecs", func_Asn1Codecs },
+    { "BerForms", func_BerForms },
     { "CatalogFromHash", func_CatalogFromHash },
     { "CatalogV2", func_CatalogV2 },
     { "CutItems", func_CutItems },

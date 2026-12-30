@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     Asn1Codecs.c
+    BerForms.c
     CatalogFromHash.c
     CatalogV2.c
     CutItems.c
