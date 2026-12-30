@@ -12,6 +12,7 @@ list(APPEND SOURCE
     env.c
     layerapi.c
     layerrun.c
+    MissingArguments.c
     register.cpp
     testlist.c
     testdata.rc

@@ -1,19 +1,20 @@
 /*
- * PROJECT:     ReactOS Application compatibility module
- * LICENSE:     GPL-2.0+ (https://spdx.org/licenses/GPL-2.0+)
- * PURPOSE:     Query file attributes used to match exe's
- * COPYRIGHT:   Copyright 2011 André Hentschel
- *              Copyright 2013 Mislav Blaževic
- *              Copyright 2015-2017 Mark Jansen (mark.jansen@reactos.org)
+ * PROJECT:     LiberNT application compatibility library
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Attributes of a file that a database entry can ask for
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #define WIN32_NO_STATUS
-#include "windef.h"
+#include <windef.h>
 #include "apphelp.h"
-#include "strsafe.h"
-#include "winver.h"
-#include "rtlfuncs.h"
+#include <strsafe.h>
+#include <winver.h>
+#include <rtlfuncs.h>
 
+#define CHECKSUM_START      0x200
+#define CHECKSUM_SIZE       0x1000
+#define EXPORT_NAME_SIZE    0x100
 
 enum APPHELP_ATTRIBUTE
 {
@@ -105,6 +106,7 @@ static const TAG g_AttributeTags[NUM_ATTRIBUTES] =
     TAG_CRC_CHECKSUM,
     TAG_CRC_CHECKSUM_BOOT,
 };
+
 enum APPHELP_MODULETYPE
 {
     MODTYPE_UNKNOWN = 0,
@@ -113,372 +115,423 @@ enum APPHELP_MODULETYPE
     MODTYPE_PE = 3,
 };
 
-
-static void WINAPI SdbpSetDWORDAttr(PATTRINFO attr, TAG tag, DWORD value)
+enum APPHELP_FILEKIND
 {
-    attr->type = tag;
-    attr->flags = ATTRIBUTE_AVAILABLE;
-    attr->dwattr = value;
+    FILEKIND_EMPTY = 1,
+    FILEKIND_DOS = 2,
+    FILEKIND_NE = 4,
+    FILEKIND_PE_I386 = 6,
+    FILEKIND_PE_ARM64 = 0xA,
+};
+
+typedef struct _LANGUAGE_CODEPAGE
+{
+    WORD Language;
+    WORD CodePage;
+} LANGUAGE_CODEPAGE;
+
+static VOID SdbpSetDword(_Inout_ PATTRINFO Attributes, _In_ enum APPHELP_ATTRIBUTE Index, _In_ DWORD Value)
+{
+    Attributes[Index].flags = ATTRIBUTE_AVAILABLE;
+    Attributes[Index].dwattr = Value;
 }
 
-static void WINAPI SdbpSetQWORDAttr(PATTRINFO attr, TAG tag, QWORD value)
+static VOID SdbpSetQword(_Inout_ PATTRINFO Attributes, _In_ enum APPHELP_ATTRIBUTE Index, _In_ QWORD Value)
 {
-    attr->type = tag;
-    attr->flags = ATTRIBUTE_AVAILABLE;
-    attr->qwattr = value;
+    Attributes[Index].flags = ATTRIBUTE_AVAILABLE;
+    Attributes[Index].qwattr = Value;
 }
 
-static void WINAPI SdbpSetStringAttr(PATTRINFO attr, TAG tag, WCHAR *string)
+static BOOL SdbpSetString(_Inout_ PATTRINFO Attributes, _In_ enum APPHELP_ATTRIBUTE Index, _In_opt_ PCWSTR Value)
 {
-    if (!string)
-        return;
+    if (!Value)
+        return TRUE;
 
-    attr->type = tag;
-    attr->flags = ATTRIBUTE_AVAILABLE;
-    attr->lpattr = SdbpStrDup(string);
+    Attributes[Index].lpattr = SdbpStrDup(Value);
+    if (!Attributes[Index].lpattr)
+        return FALSE;
+
+    Attributes[Index].flags = ATTRIBUTE_AVAILABLE;
+    return TRUE;
 }
 
-static WCHAR* WINAPI SdbpGetStringAttr(LPWSTR translation, LPCWSTR attr, PVOID file_info)
+static BOOL SdbpSetAnsiString(
+    _Inout_ PATTRINFO Attributes,
+    _In_ enum APPHELP_ATTRIBUTE Index,
+    _In_reads_(Length) const BYTE *Value,
+    _In_ SIZE_T Length)
 {
-    UINT size = 0;
-    PVOID buffer;
-    WCHAR value[128] = {0};
+    PWSTR Text = SdbAlloc((Length + 1) * sizeof(WCHAR));
+    SIZE_T Position;
 
-    StringCchPrintfW(value, ARRAYSIZE(value), translation, attr);
-    if (VerQueryValueW(file_info, value, &buffer, &size) && size != 0)
-        return (WCHAR*)buffer;
+    if (!Text)
+        return FALSE;
 
-    return NULL;
+    for (Position = 0; Position < Length; ++Position)
+        Text[Position] = Value[Position];
+    Text[Length] = UNICODE_NULL;
+
+    Attributes[Index].flags = ATTRIBUTE_AVAILABLE;
+    Attributes[Index].lpattr = Text;
+    return TRUE;
 }
 
-static void WINAPI SdbpSetStringAttrFromAnsiString(PATTRINFO attr, TAG tag, PBYTE string, size_t len)
+static BOOL SdbpSetPascalString(
+    _Inout_ PATTRINFO Attributes,
+    _In_ enum APPHELP_ATTRIBUTE Index,
+    _In_ const MEMMAPPED *Mapping,
+    _In_ SIZE_T Offset)
 {
-    WCHAR* dest;
-    if (!string)
-        return;
+    BYTE Length;
 
-    attr->type = tag;
-    attr->flags = ATTRIBUTE_AVAILABLE;
-    dest = attr->lpattr = SdbAlloc((len+1) * sizeof(WCHAR));
-    while (len--)
-        *(dest++) = *(string++);
-    *dest = 0;
+    if (Offset >= Mapping->size)
+        return TRUE;
+
+    Length = Mapping->view[Offset];
+    if (!Length || Length >= Mapping->size - Offset)
+        return TRUE;
+
+    return SdbpSetAnsiString(Attributes, Index, Mapping->view + Offset + 1, Length);
 }
 
-static void WINAPI SdbpSetStringAttrFromPascalString(PATTRINFO attr, TAG tag, PBYTE string)
+static VOID SdbpReadFixedVersion(_Inout_ PATTRINFO Attributes, _In_ const VOID *VersionInfo)
 {
-    if (!string)
-        return;
+    VS_FIXEDFILEINFO *Fixed;
+    QWORD Version;
+    UINT Size;
 
-    SdbpSetStringAttrFromAnsiString(attr, tag, string + 1, *string);
-}
-
-static void SdbpReadFileVersion(PATTRINFO attr_info, PVOID file_info)
-{
-    static const WCHAR str_root[] = {'\\',0};
-
-    VS_FIXEDFILEINFO* fixed_info;
-    UINT size;
-    if (VerQueryValueW(file_info, str_root, (LPVOID*)&fixed_info, &size) &&
-        fixed_info && size >= sizeof(*fixed_info))
+    if (!VerQueryValueW(VersionInfo, L"\\", (PVOID *)&Fixed, &Size) ||
+        !Fixed || Size < sizeof(*Fixed) || Fixed->dwSignature != VS_FFI_SIGNATURE)
     {
-        if (fixed_info->dwSignature == VS_FFI_SIGNATURE)
+        return;
+    }
+
+    Version = ((QWORD)Fixed->dwProductVersionMS << 32) | Fixed->dwProductVersionLS;
+    SdbpSetQword(Attributes, ATTR_BIN_PRODUCT_VERSION, Version);
+    SdbpSetQword(Attributes, ATTR_FROM_BIN_PRODUCT_VERSION, Version);
+    SdbpSetQword(Attributes, ATTR_UPTO_BIN_PRODUCT_VERSION, Version);
+
+    Version = ((QWORD)Fixed->dwFileVersionMS << 32) | Fixed->dwFileVersionLS;
+    SdbpSetQword(Attributes, ATTR_BIN_FILE_VERSION, Version);
+    SdbpSetQword(Attributes, ATTR_FROM_BIN_FILE_VERSION, Version);
+    SdbpSetQword(Attributes, ATTR_UPTO_BIN_FILE_VERSION, Version);
+
+    SdbpSetDword(Attributes, ATTR_VERDATEHI, Fixed->dwFileDateMS);
+    SdbpSetDword(Attributes, ATTR_VERDATELO, Fixed->dwFileDateLS);
+    SdbpSetDword(Attributes, ATTR_VERFILEOS, Fixed->dwFileOS);
+    SdbpSetDword(Attributes, ATTR_VERFILETYPE, Fixed->dwFileType);
+}
+
+static BOOL SdbpReadVersionStrings(_Inout_ PATTRINFO Attributes, _In_ const VOID *VersionInfo)
+{
+    static const struct
+    {
+        enum APPHELP_ATTRIBUTE Index;
+        PCWSTR Name;
+    } Strings[] =
+    {
+        { ATTR_PRODUCT_NAME, L"ProductName" },
+        { ATTR_PRODUCT_VERSION, L"ProductVersion" },
+        { ATTR_FROM_PRODUCT_VERSION, L"ProductVersion" },
+        { ATTR_UPTO_PRODUCT_VERSION, L"ProductVersion" },
+        { ATTR_FILE_VERSION, L"FileVersion" },
+        { ATTR_FROM_FILE_VERSION, L"FileVersion" },
+        { ATTR_UPTO_FILE_VERSION, L"FileVersion" },
+        { ATTR_FILE_DESCRIPTION, L"FileDescription" },
+        { ATTR_COMPANY_NAME, L"CompanyName" },
+        { ATTR_ORIGINAL_FILENAME, L"OriginalFilename" },
+        { ATTR_INTERNAL_NAME, L"InternalName" },
+        { ATTR_LEGAL_COPYRIGHT, L"LegalCopyright" },
+    };
+    LANGUAGE_CODEPAGE *Translation;
+    UINT Size;
+    DWORD Entry;
+
+    if (!VerQueryValueW(VersionInfo, L"\\VarFileInfo\\Translation", (PVOID *)&Translation, &Size) ||
+        !Translation || Size < sizeof(*Translation))
+    {
+        return TRUE;
+    }
+
+    SdbpSetDword(Attributes, ATTR_VER_LANGUAGE, Translation->Language);
+
+    for (Entry = 0; Entry < _countof(Strings); ++Entry)
+    {
+        WCHAR Path[64];
+        PWSTR Value;
+
+        if (FAILED(StringCchPrintfW(Path, _countof(Path), L"\\StringFileInfo\\%04x%04x\\%s",
+                                    Translation->Language, Translation->CodePage, Strings[Entry].Name)) ||
+            !VerQueryValueW(VersionInfo, Path, (PVOID *)&Value, &Size) || !Size)
         {
-            LARGE_INTEGER version;
-            version.HighPart = fixed_info->dwProductVersionMS;
-            version.LowPart = fixed_info->dwProductVersionLS;
-            SdbpSetQWORDAttr(&attr_info[ATTR_BIN_PRODUCT_VERSION], TAG_BIN_PRODUCT_VERSION, version.QuadPart);
-            SdbpSetQWORDAttr(&attr_info[ATTR_FROM_BIN_PRODUCT_VERSION], TAG_FROM_BIN_PRODUCT_VERSION, version.QuadPart);
-            SdbpSetQWORDAttr(&attr_info[ATTR_UPTO_BIN_PRODUCT_VERSION], TAG_UPTO_BIN_PRODUCT_VERSION, version.QuadPart);
-            version.HighPart = fixed_info->dwFileVersionMS;
-            version.LowPart = fixed_info->dwFileVersionLS;
-            SdbpSetQWORDAttr(&attr_info[ATTR_BIN_FILE_VERSION], TAG_BIN_FILE_VERSION, version.QuadPart);
-            SdbpSetQWORDAttr(&attr_info[ATTR_FROM_BIN_FILE_VERSION], TAG_FROM_BIN_FILE_VERSION, version.QuadPart);
-            SdbpSetQWORDAttr(&attr_info[ATTR_UPTO_BIN_FILE_VERSION], TAG_UPTO_BIN_FILE_VERSION, version.QuadPart);
-
-            SdbpSetDWORDAttr(&attr_info[ATTR_VERDATEHI], TAG_VERDATEHI, fixed_info->dwFileDateMS);
-            SdbpSetDWORDAttr(&attr_info[ATTR_VERDATELO], TAG_VERDATELO, fixed_info->dwFileDateLS);
-            SdbpSetDWORDAttr(&attr_info[ATTR_VERFILEOS], TAG_VERFILEOS, fixed_info->dwFileOS);
-            SdbpSetDWORDAttr(&attr_info[ATTR_VERFILETYPE], TAG_VERFILETYPE, fixed_info->dwFileType);
+            continue;
         }
+
+        if (!SdbpSetString(Attributes, Strings[Entry].Index, Value))
+            return FALSE;
     }
+    return TRUE;
 }
 
-static void SdbpReadTranslatedFileVersion(PATTRINFO attr_info, PVOID file_info)
+static BOOL SdbpReadVersionInfo(_Inout_ PATTRINFO Attributes, _In_ PCWSTR Path)
 {
-    static const WCHAR str_tinfo[] = {'\\','V','a','r','F','i','l','e','I','n','f','o','\\','T','r','a','n','s','l','a','t','i','o','n',0};
-    static const WCHAR str_trans[] = {'\\','S','t','r','i','n','g','F','i','l','e','I','n','f','o','\\','%','0','4','x','%','0','4','x','\\','%','%','s',0};
-    static const WCHAR str_CompanyName[] = {'C','o','m','p','a','n','y','N','a','m','e',0};
-    static const WCHAR str_FileDescription[] = {'F','i','l','e','D','e','s','c','r','i','p','t','i','o','n',0};
-    static const WCHAR str_FileVersion[] = {'F','i','l','e','V','e','r','s','i','o','n',0};
-    static const WCHAR str_InternalName[] = {'I','n','t','e','r','n','a','l','N','a','m','e',0};
-    static const WCHAR str_LegalCopyright[] = {'L','e','g','a','l','C','o','p','y','r','i','g','h','t',0};
-    static const WCHAR str_OriginalFilename[] = {'O','r','i','g','i','n','a','l','F','i','l','e','n','a','m','e',0};
-    static const WCHAR str_ProductName[] = {'P','r','o','d','u','c','t','N','a','m','e',0};
-    static const WCHAR str_ProductVersion[] = {'P','r','o','d','u','c','t','V','e','r','s','i','o','n',0};
+    BOOL Success = TRUE;
+    PVOID VersionInfo;
+    DWORD Size;
 
-    struct LANGANDCODEPAGE {
-        WORD language;
-        WORD code_page;
-    } *lang_page;
-    UINT page_size;
-    WCHAR translation[128];
-    WCHAR *string;
+    if (!wcsncmp(Path, L"\\??\\", 4) && Path[4] != UNICODE_NULL && Path[5] == L':')
+        Path += 4;
 
-    if (!VerQueryValueW(file_info, str_tinfo, (LPVOID*)&lang_page, &page_size) ||
-        !lang_page || page_size < sizeof(*lang_page))
-        return;
+    Size = GetFileVersionInfoSizeW(Path, NULL);
+    if (!Size)
+        return TRUE;
 
-    SdbpSetDWORDAttr(&attr_info[ATTR_VER_LANGUAGE], TAG_VER_LANGUAGE, lang_page->language);
-    StringCchPrintfW(translation, ARRAYSIZE(translation), str_trans, lang_page->language, lang_page->code_page);
+    VersionInfo = SdbAlloc(Size);
+    if (!VersionInfo)
+        return TRUE;
 
-    SdbpSetStringAttr(&attr_info[ATTR_PRODUCT_NAME], TAG_PRODUCT_NAME, SdbpGetStringAttr(translation, str_ProductName, file_info));
-    string = SdbpGetStringAttr(translation, str_ProductVersion, file_info);
-    SdbpSetStringAttr(&attr_info[ATTR_PRODUCT_VERSION], TAG_PRODUCT_VERSION, string);
-    SdbpSetStringAttr(&attr_info[ATTR_FROM_PRODUCT_VERSION], TAG_FROM_PRODUCT_VERSION, string);
-    SdbpSetStringAttr(&attr_info[ATTR_UPTO_PRODUCT_VERSION], TAG_UPTO_PRODUCT_VERSION, string);
-    string = SdbpGetStringAttr(translation, str_FileVersion, file_info);
-    SdbpSetStringAttr(&attr_info[ATTR_FILE_VERSION], TAG_FILE_VERSION, string);
-    SdbpSetStringAttr(&attr_info[ATTR_FROM_FILE_VERSION], TAG_FROM_FILE_VERSION, string);
-    SdbpSetStringAttr(&attr_info[ATTR_UPTO_FILE_VERSION], TAG_UPTO_FILE_VERSION, string);
-    SdbpSetStringAttr(&attr_info[ATTR_FILE_DESCRIPTION], TAG_FILE_DESCRIPTION, SdbpGetStringAttr(translation, str_FileDescription, file_info));
-    SdbpSetStringAttr(&attr_info[ATTR_COMPANY_NAME], TAG_COMPANY_NAME, SdbpGetStringAttr(translation, str_CompanyName, file_info));
-    SdbpSetStringAttr(&attr_info[ATTR_ORIGINAL_FILENAME], TAG_ORIGINAL_FILENAME, SdbpGetStringAttr(translation, str_OriginalFilename, file_info));
-    SdbpSetStringAttr(&attr_info[ATTR_INTERNAL_NAME], TAG_INTERNAL_NAME, SdbpGetStringAttr(translation, str_InternalName, file_info));
-    SdbpSetStringAttr(&attr_info[ATTR_LEGAL_COPYRIGHT], TAG_LEGAL_COPYRIGHT, SdbpGetStringAttr(translation, str_LegalCopyright, file_info));
-}
-
-static void SdbpSetFileKindDetail(PATTRINFO attr, PMEMMAPPED mapping, DWORD module_type, PIMAGE_NT_HEADERS headers)
-{
-    if (!mapping->size)
-        SdbpSetDWORDAttr(attr, TAG_FILE_KIND_DETAIL, 1);
-    else if (module_type == MODTYPE_NE)
-        SdbpSetDWORDAttr(attr, TAG_FILE_KIND_DETAIL, 4);
-    else if (module_type == MODTYPE_PE && headers && headers->FileHeader.Machine == IMAGE_FILE_MACHINE_I386)
-        SdbpSetDWORDAttr(attr, TAG_FILE_KIND_DETAIL, 6);
-    else if (module_type == MODTYPE_PE && headers && headers->FileHeader.Machine == IMAGE_FILE_MACHINE_ARM64)
-        SdbpSetDWORDAttr(attr, TAG_FILE_KIND_DETAIL, 0xA);
-    else if (module_type != MODTYPE_PE && mapping->size >= 2 && ((PIMAGE_DOS_HEADER)mapping->view)->e_magic == IMAGE_DOS_SIGNATURE)
-        SdbpSetDWORDAttr(attr, TAG_FILE_KIND_DETAIL, 2);
-}
-
-static void SdbpSetCrcChecksum(PATTRINFO attr, PMEMMAPPED mapping)
-{
-    BYTE page[0x1000] = {0};
-
-    if (!mapping->size || mapping->size > sizeof(page))
-        return;
-
-    memcpy(page, mapping->view, mapping->size);
-    SdbpSetDWORDAttr(attr, TAG_CRC_CHECKSUM, RtlComputeCrc32(0, page, sizeof(page)));
-}
-
-static DWORD WINAPI SdbpCalculateFileChecksum(PMEMMAPPED mapping)
-{
-    size_t n, size;
-    PDWORD data;
-    DWORD checks = 0, carry = 0;
-
-    if (mapping->size < 4)
-        return 0;
-
-    if (mapping->size >= 0x1000)
+    if (GetFileVersionInfoW(Path, 0, Size, VersionInfo))
     {
-        size = 0x1000;
-        if (mapping->size < 0x1200)
-            data = (PDWORD)(mapping->view + mapping->size - size);
-        else
-            data = (PDWORD)mapping->view + (0x200 / 4);
+        SdbpReadFixedVersion(Attributes, VersionInfo);
+        Success = SdbpReadVersionStrings(Attributes, VersionInfo);
     }
-    else
-    {
-        data = (PDWORD)mapping->view;
-        size = mapping->size;
-    }
-
-    for (n = 0; n < size / 4; ++n)
-    {
-        checks += *data;
-        carry = (checks & 1) ? 0x80000000 : 0;
-        checks >>= 1;
-        checks |= carry;
-        ++data;
-    }
-    return checks;
+    SdbFree(VersionInfo);
+    return Success;
 }
 
-static DWORD WINAPI SdbpGetModuleType(PMEMMAPPED mapping, PIMAGE_NT_HEADERS* nt_headers)
+static BOOL SdbpReadExportName(
+    _Inout_ PATTRINFO Attributes,
+    _In_ const MEMMAPPED *Mapping,
+    _In_ PIMAGE_NT_HEADERS Headers)
 {
-    PIMAGE_DOS_HEADER dos = (PIMAGE_DOS_HEADER)mapping->view;
-    PIMAGE_OS2_HEADER os2;
+    PIMAGE_EXPORT_DIRECTORY Directory;
+    PIMAGE_SECTION_HEADER Section = NULL;
+    const BYTE *Name, *End;
+    SIZE_T Offset;
+    ULONG Size;
 
-    *nt_headers = NULL;
+    Directory = RtlImageDirectoryEntryToData(Mapping->view, FALSE, IMAGE_DIRECTORY_ENTRY_EXPORT, &Size);
+    if (!Directory)
+        return TRUE;
 
-    if (mapping->size < sizeof(IMAGE_DOS_HEADER) || dos->e_magic != IMAGE_DOS_SIGNATURE)
+    Offset = (PBYTE)Directory - Mapping->view;
+    if (Offset > Mapping->size || Mapping->size - Offset < sizeof(*Directory))
+        return TRUE;
+
+    Name = RtlImageRvaToVa(Headers, Mapping->view, Directory->Name, &Section);
+    if (!Name)
+        return TRUE;
+
+    Offset = Name - Mapping->view;
+    if (Offset >= Mapping->size)
+        return TRUE;
+
+    End = memchr(Name, 0, min(Mapping->size - Offset, EXPORT_NAME_SIZE));
+    if (!End || End == Name)
+        return TRUE;
+
+    return SdbpSetAnsiString(Attributes, ATTR_EXPORT_NAME, Name, End - Name);
+}
+
+static BOOL SdbpReadPeAttributes(
+    _Inout_ PATTRINFO Attributes,
+    _In_ PCWSTR Path,
+    _In_ const MEMMAPPED *Mapping,
+    _In_ PIMAGE_NT_HEADERS Headers)
+{
+    if (!SdbpReadVersionInfo(Attributes, Path))
+        return FALSE;
+
+    SdbpSetDword(Attributes, ATTR_SIZE_OF_IMAGE, Headers->OptionalHeader.SizeOfImage);
+    SdbpSetDword(Attributes, ATTR_PE_CHECKSUM, Headers->OptionalHeader.CheckSum);
+    SdbpSetDword(Attributes, ATTR_LINKER_VERSION,
+                 (DWORD)Headers->OptionalHeader.MajorImageVersion << 16 | Headers->OptionalHeader.MinorImageVersion);
+    SdbpSetDword(Attributes, ATTR_LINK_DATE, Headers->FileHeader.TimeDateStamp);
+    SdbpSetDword(Attributes, ATTR_FROM_LINK_DATE, Headers->FileHeader.TimeDateStamp);
+    SdbpSetDword(Attributes, ATTR_UPTO_LINK_DATE, Headers->FileHeader.TimeDateStamp);
+
+    /* TODO: recognise the programs that only unpack and start another one */
+    SdbpSetDword(Attributes, ATTR_EXE_WRAPPER, FALSE);
+
+    return SdbpReadExportName(Attributes, Mapping, Headers);
+}
+
+static BOOL SdbpReadNeAttributes(_Inout_ PATTRINFO Attributes, _In_ const MEMMAPPED *Mapping, _In_ SIZE_T Offset)
+{
+    const IMAGE_OS2_HEADER *Header = (const IMAGE_OS2_HEADER *)(Mapping->view + Offset);
+
+    if (Mapping->size - Offset < sizeof(*Header))
+        return TRUE;
+
+    return SdbpSetPascalString(Attributes, ATTR_16BIT_DESCRIPTION, Mapping, (SIZE_T)(LONG_PTR)Header->ne_nrestab) &&
+           SdbpSetPascalString(Attributes, ATTR_16BIT_MODULE_NAME, Mapping, Offset + Header->ne_restab);
+}
+
+static DWORD SdbpGetModuleType(_In_ const MEMMAPPED *Mapping, _Out_ PSIZE_T HeaderOffset)
+{
+    const IMAGE_DOS_HEADER *Dos = (const IMAGE_DOS_HEADER *)Mapping->view;
+    const BYTE *Header;
+    SIZE_T Left;
+
+    *HeaderOffset = 0;
+
+    if (Mapping->size < sizeof(*Dos) || Dos->e_magic != IMAGE_DOS_SIGNATURE)
         return MODTYPE_UNKNOWN;
 
-    if (mapping->size < sizeof(IMAGE_DOS_HEADER) || mapping->size < (dos->e_lfanew+2))
+    if (Dos->e_lfanew < 0 || (SIZE_T)Dos->e_lfanew >= Mapping->size)
         return MODTYPE_DOS;
 
-    os2 = (PIMAGE_OS2_HEADER)((PBYTE)dos + dos->e_lfanew);
-    if (os2->ne_magic == IMAGE_OS2_SIGNATURE || os2->ne_magic == IMAGE_OS2_SIGNATURE_LE)
+    Left = Mapping->size - Dos->e_lfanew;
+    Header = Mapping->view + Dos->e_lfanew;
+    *HeaderOffset = Dos->e_lfanew;
+
+    if (Left >= sizeof(WORD) &&
+        (*(const WORD *)Header == IMAGE_OS2_SIGNATURE || *(const WORD *)Header == IMAGE_OS2_SIGNATURE_LE))
     {
-        *nt_headers = (PIMAGE_NT_HEADERS)os2;
         return MODTYPE_NE;
     }
 
-    if (mapping->size >= (dos->e_lfanew + 4) && ((PIMAGE_NT_HEADERS)os2)->Signature == IMAGE_NT_SIGNATURE)
-    {
-        *nt_headers = (PIMAGE_NT_HEADERS)os2;
+    if (Left >= sizeof(DWORD) && *(const DWORD *)Header == IMAGE_NT_SIGNATURE)
         return MODTYPE_PE;
-    }
 
     return MODTYPE_DOS;
 }
 
-/**
- * Frees attribute data allocated by SdbGetFileAttributes.
- *
- * @note Unlike Windows, this implementation will not crash if attr_info is NULL.
- *
- * @param [in]  attr_info   Pointer to array of ATTRINFO which will be freed.
- *
- * @return  TRUE if it succeeds, FALSE if it fails.
- */
+static VOID SdbpSetFileKind(
+    _Inout_ PATTRINFO Attributes,
+    _In_ const MEMMAPPED *Mapping,
+    _In_ DWORD ModuleType,
+    _In_opt_ PIMAGE_NT_HEADERS Headers)
+{
+    if (!Mapping->size)
+    {
+        SdbpSetDword(Attributes, ATTR_FILE_KIND_DETAIL, FILEKIND_EMPTY);
+    }
+    else if (ModuleType == MODTYPE_NE)
+    {
+        SdbpSetDword(Attributes, ATTR_FILE_KIND_DETAIL, FILEKIND_NE);
+    }
+    else if (ModuleType == MODTYPE_PE)
+    {
+        if (Headers && Headers->FileHeader.Machine == IMAGE_FILE_MACHINE_I386)
+            SdbpSetDword(Attributes, ATTR_FILE_KIND_DETAIL, FILEKIND_PE_I386);
+        else if (Headers && Headers->FileHeader.Machine == IMAGE_FILE_MACHINE_ARM64)
+            SdbpSetDword(Attributes, ATTR_FILE_KIND_DETAIL, FILEKIND_PE_ARM64);
+    }
+    else if (Mapping->size >= sizeof(WORD) && *(const WORD *)Mapping->view == IMAGE_DOS_SIGNATURE)
+    {
+        SdbpSetDword(Attributes, ATTR_FILE_KIND_DETAIL, FILEKIND_DOS);
+    }
+}
+
+static DWORD SdbpCalculateFileChecksum(_In_ const MEMMAPPED *Mapping)
+{
+    SIZE_T Size = min(Mapping->size, CHECKSUM_SIZE);
+    SIZE_T Start = min(Mapping->size - Size, CHECKSUM_START);
+    const DWORD *Data = (const DWORD *)(Mapping->view + Start);
+    DWORD Checksum = 0;
+
+    for (Size /= sizeof(DWORD); Size; --Size)
+    {
+        Checksum += *Data++;
+        Checksum = (Checksum >> 1) | (Checksum << 31);
+    }
+    return Checksum;
+}
+
+static VOID SdbpSetFileContents(_Inout_ PATTRINFO Attributes, _In_ const MEMMAPPED *Mapping)
+{
+    BYTE Page[0x1000] = { 0 };
+
+    SdbpSetDword(Attributes, ATTR_SIZE, (DWORD)Mapping->size);
+    if (!Mapping->size)
+        return;
+
+    SdbpSetQword(Attributes, ATTR_FILESIZE, Mapping->size);
+    SdbpSetDword(Attributes, ATTR_CHECKSUM, SdbpCalculateFileChecksum(Mapping));
+
+    /* TODO: the CRC of a file larger than one page, TAG_CRC_CHECKSUM_BOOT and TAG_IS_ARM64X */
+    if (Mapping->size <= sizeof(Page))
+    {
+        RtlCopyMemory(Page, Mapping->view, Mapping->size);
+        SdbpSetDword(Attributes, ATTR_CRC_CHECKSUM, RtlComputeCrc32(0, Page, sizeof(Page)));
+    }
+}
+
+static BOOL SdbpReadAttributes(_Inout_ PATTRINFO Attributes, _In_ PCWSTR Path, _In_ const MEMMAPPED *Mapping)
+{
+    PIMAGE_NT_HEADERS Headers = NULL;
+    DWORD ModuleType;
+    SIZE_T Offset;
+
+    SdbpSetFileContents(Attributes, Mapping);
+
+    ModuleType = SdbpGetModuleType(Mapping, &Offset);
+    SdbpSetDword(Attributes, ATTR_MODULE_TYPE, ModuleType);
+
+    if (ModuleType == MODTYPE_PE && Mapping->size - Offset >= sizeof(*Headers))
+        Headers = (PIMAGE_NT_HEADERS)(Mapping->view + Offset);
+    SdbpSetFileKind(Attributes, Mapping, ModuleType, Headers);
+
+    if (Headers)
+        return SdbpReadPeAttributes(Attributes, Path, Mapping, Headers);
+    if (ModuleType == MODTYPE_NE)
+        return SdbpReadNeAttributes(Attributes, Mapping, Offset);
+    return TRUE;
+}
+
 BOOL WINAPI SdbFreeFileAttributes(PATTRINFO attr_info)
 {
-    WORD i;
+    DWORD Index;
 
     if (!attr_info)
-        return FALSE;
+        return TRUE;
 
-    for (i = 0; i < NUM_ATTRIBUTES; i++)
-        if ((attr_info[i].type & TAG_TYPE_MASK) == TAG_TYPE_STRINGREF && attr_info[i].lpattr)
-            SdbFree(attr_info[i].lpattr);
+    for (Index = 0; Index < NUM_ATTRIBUTES; ++Index)
+    {
+        if ((attr_info[Index].type & TAG_TYPE_MASK) == TAG_TYPE_STRINGREF && attr_info[Index].lpattr)
+            SdbFree(attr_info[Index].lpattr);
+    }
     SdbFree(attr_info);
     return TRUE;
 }
 
-/**
- * Retrieves attribute data shim database requires to match a file with database entry
- *
- * @note You must free the attr_info allocated by this function by calling SdbFreeFileAttributes.
- *
- * @param [in]  path            Path to the file.
- * @param [out] attr_info_ret   Pointer to array of ATTRINFO. Contains attribute data.
- * @param [out] attr_count      Number of attributes in attr_info.
- *
- * @return  TRUE if it succeeds, FALSE if it fails.
- */
 BOOL WINAPI SdbGetFileAttributes(LPCWSTR path, PATTRINFO *attr_info_ret, LPDWORD attr_count)
 {
-    PIMAGE_NT_HEADERS headers;
-    MEMMAPPED mapped;
-    PBYTE mapping_end;
-    DWORD module_type;
-    PATTRINFO attr_info;
-    DWORD n;
+    PATTRINFO Attributes;
+    MEMMAPPED Mapping;
+    DWORD Index;
 
-    if (!SdbpOpenMemMappedFile(path, &mapped))
+    if (!attr_info_ret || !attr_count)
+        return FALSE;
+
+    *attr_info_ret = NULL;
+    *attr_count = 0;
+
+    if (!SdbpOpenMemMappedFile(path, &Mapping))
     {
         SHIM_ERR("Error retrieving FILEINFO structure\n");
         return FALSE;
     }
-    mapping_end = mapped.view + mapped.size;
 
-    attr_info = (PATTRINFO)SdbAlloc(NUM_ATTRIBUTES * sizeof(ATTRINFO));
-    for (n = 0; n < NUM_ATTRIBUTES; ++n)
-        attr_info[n].type = g_AttributeTags[n];
-
-    SdbpSetDWORDAttr(&attr_info[ATTR_SIZE], TAG_SIZE, mapped.size);
-    if (mapped.size)
+    Attributes = SdbAlloc(NUM_ATTRIBUTES * sizeof(*Attributes));
+    if (Attributes)
     {
-        SdbpSetQWORDAttr(&attr_info[ATTR_FILESIZE], TAG_FILESIZE, mapped.size);
-        SdbpSetDWORDAttr(&attr_info[ATTR_CHECKSUM], TAG_CHECKSUM, SdbpCalculateFileChecksum(&mapped));
-    }
-    SdbpSetCrcChecksum(&attr_info[ATTR_CRC_CHECKSUM], &mapped);
+        for (Index = 0; Index < NUM_ATTRIBUTES; ++Index)
+            Attributes[Index].type = g_AttributeTags[Index];
 
-    module_type = SdbpGetModuleType(&mapped, &headers);
-    SdbpSetDWORDAttr(&attr_info[ATTR_MODULE_TYPE], TAG_MODULE_TYPE, module_type);
-
-    if (headers && module_type == MODTYPE_PE && ((PBYTE)(headers+1) > mapping_end))
-        headers = NULL;
-    SdbpSetFileKindDetail(&attr_info[ATTR_FILE_KIND_DETAIL], &mapped, module_type, headers);
-
-    if (headers && module_type == MODTYPE_PE)
-    {
-        DWORD info_size;
-        ULONG export_dir_size;
-        PIMAGE_EXPORT_DIRECTORY export_dir;
-        LPCWSTR dos_path;
-
-        /* Check if the caller passed an NT style path (full path, prefixed wih "\\??\\") */
-        if (!wcsncmp(path, L"\\??\\", 4) && (path[4] != UNICODE_NULL) && (path[5] == L':'))
+        if (SdbpReadAttributes(Attributes, path, &Mapping))
         {
-            /* Skip NT prefix, if it is present (GetFileVersionInfoSizeW doesn't handle NT paths) */
-            dos_path = path + 4;
+            *attr_info_ret = Attributes;
+            *attr_count = NUM_ATTRIBUTES;
         }
         else
         {
-            dos_path = path;
-        }
-
-        info_size = GetFileVersionInfoSizeW(dos_path, NULL);
-        if (info_size != 0)
-        {
-            PVOID file_info = SdbAlloc(info_size);
-            if (file_info)
-            {
-                if (GetFileVersionInfoW(dos_path, 0, info_size, file_info))
-                {
-                    SdbpReadFileVersion(attr_info, file_info);
-                    SdbpReadTranslatedFileVersion(attr_info, file_info);
-                }
-                SdbFree(file_info);
-            }
-        }
-
-        /* https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-image_optional_header32 */
-
-        SdbpSetDWORDAttr(&attr_info[ATTR_SIZE_OF_IMAGE], TAG_SIZE_OF_IMAGE, headers->OptionalHeader.SizeOfImage);
-        SdbpSetDWORDAttr(&attr_info[ATTR_PE_CHECKSUM], TAG_PE_CHECKSUM, headers->OptionalHeader.CheckSum);
-
-        SdbpSetDWORDAttr(&attr_info[ATTR_LINKER_VERSION], TAG_LINKER_VERSION,     /* mislabeled! */
-            ((DWORD)headers->OptionalHeader.MajorImageVersion) << 16 | headers->OptionalHeader.MinorImageVersion);
-
-        SdbpSetDWORDAttr(&attr_info[ATTR_LINK_DATE], TAG_LINK_DATE, headers->FileHeader.TimeDateStamp);
-        SdbpSetDWORDAttr(&attr_info[ATTR_FROM_LINK_DATE], TAG_FROM_LINK_DATE, headers->FileHeader.TimeDateStamp);
-        SdbpSetDWORDAttr(&attr_info[ATTR_UPTO_LINK_DATE], TAG_UPTO_LINK_DATE, headers->FileHeader.TimeDateStamp);
-
-        export_dir = (PIMAGE_EXPORT_DIRECTORY)RtlImageDirectoryEntryToData(mapped.view, FALSE, IMAGE_DIRECTORY_ENTRY_EXPORT, &export_dir_size);
-        if (export_dir && ((PBYTE)(export_dir+1) <= mapping_end))
-        {
-            PIMAGE_SECTION_HEADER section = NULL;
-            PBYTE export_name = RtlImageRvaToVa(headers, mapped.view, export_dir->Name, &section);
-            if (export_name)
-                SdbpSetStringAttrFromAnsiString(&attr_info[ATTR_EXPORT_NAME], TAG_EXPORT_NAME, export_name, strlen((char*)export_name));
-        }
-
-        SdbpSetDWORDAttr(&attr_info[ATTR_EXE_WRAPPER], TAG_EXE_WRAPPER, 0); /* boolean */
-    }
-    else if (module_type == MODTYPE_NE)
-    {
-        PBYTE ptr;
-        PIMAGE_OS2_HEADER os2 = (PIMAGE_OS2_HEADER)headers;
-        if ((PBYTE)(os2 + 1) <= mapping_end)
-        {
-            ptr = mapped.view + os2->ne_nrestab;
-            if (ptr <= mapping_end && (ptr + 1 + *ptr) <= mapping_end)
-                SdbpSetStringAttrFromPascalString(&attr_info[ATTR_16BIT_DESCRIPTION], TAG_16BIT_DESCRIPTION, ptr);
-            ptr = (PBYTE)os2 + os2->ne_restab;
-            if (ptr <= mapping_end && (ptr + 1 + *ptr) <= mapping_end)
-                SdbpSetStringAttrFromPascalString(&attr_info[ATTR_16BIT_MODULE_NAME], TAG_16BIT_MODULE_NAME, ptr);
+            SHIM_ERR("Failed to allocate the attributes\n");
+            SdbFreeFileAttributes(Attributes);
         }
     }
 
-    *attr_info_ret = attr_info;
-    *attr_count = NUM_ATTRIBUTES;
-
-    SdbpCloseMemMappedFile(&mapped);
-    return TRUE;
+    SdbpCloseMemMappedFile(&Mapping);
+    return *attr_info_ret != NULL;
 }
