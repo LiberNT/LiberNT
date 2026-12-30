@@ -23,7 +23,7 @@ RESOURCE_RE = re.compile(rb'"([^"\s]{1,240}\.(?:ico|cur|ani|bmp|png|jpe?g|gif|sv
 COMPILE_RULE_PREFIXES = ('C_COMPILER', 'CXX_COMPILER', 'ASM_COMPILER', 'RC_COMPILER', 'OBJC_COMPILER', 'OBJCXX_COMPILER')
 INCLUDE_FLAGS = ('-I', '-isystem', '-iquote', '-idirafter', '--include-dir')
 LINEMARKER_RE = re.compile(rb'^#(?:line)?[ \t]+[0-9]+[ \t]+"((?:[^"\\\\]|\\\\.)*)"', re.M)
-VAR_RE = re.compile(r'\$\{([A-Za-z0-9_-]+)\}|\$([A-Za-z0-9_-]+)')
+VAR_RE = re.compile(r'\$\{([A-Za-z0-9_.-]+)\}|\$([A-Za-z0-9_-]+)')
 SHELL_OPERATORS = frozenset(('&&', '||', ';', '|', '>', '>>', '<', '&', '`'))
 OUTPUT_FLAGS = ('-MD', '-MMD', '-save-temps', '-fdump-', '-gsplit-dwarf', '-Wp,-MD', '-Wp,-MMD', '--save-temps', '-ftime-trace', '-MJ', '-fmodules-cache-path', '-fcrash-diagnostics-dir')
 EXIT_CLEAN, EXIT_GAPS, EXIT_ERROR = 0, 1, 2
@@ -43,6 +43,10 @@ def unescape(token, variables=None):
             if match and name in variables:
                 out.append(variables[name])
                 i = match.end()
+                continue
+            if match:
+                out.append('$')
+                i += 1
                 continue
             out.append(token[i + 1])
             i += 2
@@ -135,7 +139,9 @@ class Graph:
         return any(out in self.default_nodes for out in edge.outs)
 
     def path(self, token):
-        workdir = self.globals.get('cmake_ninja_workdir', self.build_dir + '/')
+        workdir = self.globals.get('cmake_ninja_workdir')
+        if workdir is None:
+            workdir = self.build_dir + '/'
         workdir = unescape(workdir)
         token = unescape(token, {'cmake_ninja_workdir': workdir})
         if not os.path.isabs(token):
