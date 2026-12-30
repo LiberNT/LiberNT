@@ -69,6 +69,11 @@ TryLength(ULONG Length, BOOLEAN Compressed)
                 Failed |= *Next++ != Letter(Level, i);
         }
     }
+    if (Name != NULL)
+        ExFreePoolWithTag(Name, TAG_CM);
+    while (Levels--)
+        free(Kcbs[Levels].NameBlock);
+    free(Kcbs);
     printf("%s: %u bytes, %s names\n", Failed ? "FAILED" : "ok", (unsigned)Length, Compressed ? "compressed" : "wide");
     return Failed;
 }

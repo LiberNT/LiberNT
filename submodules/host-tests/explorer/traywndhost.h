@@ -64,7 +64,7 @@ extern "C" LPVOID WINAPI VirtualAlloc(LPVOID Address, SIZE_T Size, DWORD Allocat
     (void)Address;
     (void)AllocationType;
     (void)Protect;
-    Memory = mmap(NULL, Size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    Memory = mmap(NULL, Size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     return Memory == MAP_FAILED ? NULL : Memory;
 }
 

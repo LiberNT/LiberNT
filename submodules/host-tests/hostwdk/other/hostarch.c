@@ -112,13 +112,21 @@ WEAK ULONG64 _MoveFromCoprocessor(unsigned int Coprocessor, unsigned int Op1, un
 {
     PUCHAR Block = HostProcessorBlock(0);
 
-    if (Coprocessor != 15 || Op1 != 0 || Crn != 13 || Crm != 0 || (Op2 != 3 && Op2 != 4))
+    if (Coprocessor != 15)
         HostFail("mrc p%u, %u, c%u, c%u, %u", Coprocessor, Op1, Crn, Crm, Op2);
+    if (Op1 != 0 || Crn != 13 || Crm != 0 || (Op2 != 3 && Op2 != 4))
+        return HostReadCp15(Crn, Op1, Crm, Op2);
     if (Op2 == 3)
         return (ULONG64)(ULONG_PTR)KeGetCurrentThread();
     if ((ULONG_PTR)Block & (PAGE_SIZE - 1))
         HostFail("the ARMv7 processor block starts a page: bind one with HostUseProcessorBlock");
     return (ULONG64)(ULONG_PTR)Block;
+}
+WEAK VOID _MoveToCoprocessor(unsigned int Value, unsigned int Coprocessor, unsigned int Op1, unsigned int Crn, unsigned int Crm, unsigned int Op2)
+{
+    if (Coprocessor != 15)
+        HostFail("mcr p%u, %u, c%u, c%u, %u", Coprocessor, Op1, Crn, Crm, Op2);
+    HostWriteCp15(Crn, Op1, Crm, Op2, Value);
 }
 WEAK ULONG HostReadCp15(ULONG Crn, ULONG Op1, ULONG Crm, ULONG Op2) { HostFail("mrc p15, %u, c%u, c%u, %u", Op1, Crn, Crm, Op2); return 0; }
 WEAK VOID HostWriteCp15(ULONG Crn, ULONG Op1, ULONG Crm, ULONG Op2, ULONG64 Value) { (void)Value; HostFail("mcr p15, %u, c%u, c%u, %u", Op1, Crn, Crm, Op2); }

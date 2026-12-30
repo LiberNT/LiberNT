@@ -1868,10 +1868,54 @@ static const char *HostFormat(const char *Format, char *Out, size_t Size)
     Out[n] = 0;
     return Out;
 }
+/* A narrow format with a wide argument (%ws, %S, %ls, %wZ) or an ANSI_STRING (%Z), which the host C library lacks */
+static int HostHasWindowsString(const char *Format)
+{
+    while ((Format = strchr(Format, '%')) != NULL)
+    {
+        Format += 1 + strspn(Format + 1, "-+ #0123456789.*");
+        if (*Format == 'w' || *Format == 'S' || *Format == 'Z' || !strncmp(Format, "ls", 2))
+            return 1;
+        if (*Format)
+            Format++;
+    }
+    return 0;
+}
+static int HostFormatWide(char *Buffer, size_t Count, const char *Format, va_list Arguments)
+{
+    WCHAR Wide[2048], Text[2048];
+    size_t n = 0, i;
+    int Length;
+
+    while (*Format && n + 3 < _countof(Wide))
+    {
+        if ((Wide[n++] = *Format++) != '%')
+            continue;
+        while (*Format && strchr("-+ #0123456789.*", *Format) && n + 3 < _countof(Wide))
+            Wide[n++] = *Format++;
+        if (*Format == 's' || *Format == 'S')
+            Wide[n++] = *Format == 's' ? 'h' : 'w';
+        if (*Format)
+            Wide[n++] = *Format++;
+    }
+    Wide[n] = 0;
+    Length = *Format ? -1 : _vsnwprintf(Text, _countof(Text), Wide, Arguments);
+    if (Length < 0)
+        HostFail("format or text of more than %zu characters", _countof(Text));
+    for (i = 0; i < (size_t)Length && i + 1 < Count; i++)
+        Buffer[i] = (char)Text[i];
+    if (Count)
+        Buffer[i] = 0;
+    return (size_t)Length >= Count ? -1 : Length;
+}
 int _vsnprintf(char *Buffer, size_t Count, const char *Format, va_list Arguments)
 {
     char Host[2048];
-    int n = vsnprintf(Buffer, Count, HostFormat(Format, Host, sizeof(Host)), Arguments);
+    int n;
+
+    if (HostHasWindowsString(Format))
+        return HostFormatWide(Buffer, Count, Format, Arguments);
+    n = vsnprintf(Buffer, Count, HostFormat(Format, Host, sizeof(Host)), Arguments);
 
     return n < 0 || (size_t)n >= Count ? -1 : n;
 }

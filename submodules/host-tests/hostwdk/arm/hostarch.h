@@ -20,5 +20,6 @@ VOID __wfi(VOID);
 VOID __emit(unsigned int Instruction);
 /* Pointer-sized, as TPIDRPRW and TPIDRURO hold the processor block and the current thread */
 ULONG64 _MoveFromCoprocessor(unsigned int Coprocessor, unsigned int Op1, unsigned int Crn, unsigned int Crm, unsigned int Op2);
+VOID _MoveToCoprocessor(unsigned int Value, unsigned int Coprocessor, unsigned int Op1, unsigned int Crn, unsigned int Crm, unsigned int Op2);
 ULONG HostReadCp15(ULONG Crn, ULONG Op1, ULONG Crm, ULONG Op2);
 VOID HostWriteCp15(ULONG Crn, ULONG Op1, ULONG Crm, ULONG Op2, ULONG64 Value);

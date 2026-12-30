@@ -5,55 +5,44 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdio.h>
-#include <bl.h>
-#include <sha256.h>
+#include "bootloader/winload/install.c"
+#include "bootloader/lib/sha256.c"
+#include <hostcheck.h>
 
-#define _Inout_
-#define _In_range_(Low, High)
-#define OSL_INSTALL_CHUNK  0x100000
-#define OSL_INSTALL_REREAD 0x8000
-#define FwPrint(...) ((void)0)
 #define IMAGE_SIZE (3 * OSL_INSTALL_CHUNK + 2048)
-
-typedef struct _OSL_INSTALL
-{
-    ULONGLONG ImageSize, BadOffset;
-    UCHAR Hash[BL_SHA256_SIZE], Digest[BL_SHA256_SIZE];
-    ULONG Passes;
-    PUCHAR Buffer;
-} OSL_INSTALL, *POSL_INSTALL;
 
 static UCHAR Disk[IMAGE_SIZE], Buffer[OSL_INSTALL_CHUNK];
 static ULONG Limit;
 static BOOLEAN Refuse;
-static int Checks, Failures;
 
 /* Transfers above Limit return wrong data, or fail when Refuse is set */
-static BOOLEAN
-OslReadImage(POSL_INSTALL Install, ULONGLONG Offset, PVOID Output, ULONG Length)
+NTSTATUS NtfsBlReadFileAt(PVOID File, ULONGLONG Offset, PVOID Output, ULONG Length, PULONG Read)
 {
-    assert(Offset <= Install->ImageSize && Length <= Install->ImageSize - Offset);
+    HOST_CHECK(File == Disk && Output == Buffer);
+    HOST_CHECK(Offset <= IMAGE_SIZE && Length <= IMAGE_SIZE - Offset && Length <= sizeof(Buffer));
     if (Length > Limit && Refuse)
-        return FALSE;
+        return STATUS_IO_DEVICE_ERROR;
     memcpy(Output, Disk + Offset, Length);
     if (Length > Limit)
         ((PUCHAR)Output)[Limit] ^= 0x40;
-    return TRUE;
+    *Read = Length;
+    return STATUS_SUCCESS;
 }
 
-#include "install_verify.h"
+VOID FwPrint(PCWSTR Format, ...) { }
 
-static void
-Check(const char* Name, ULONG Works, BOOLEAN Fails, BOOLEAN Damaged, BOOLEAN Expected)
+static VOID Check(PCSTR Name, ULONG Works, BOOLEAN Fails, BOOLEAN Damaged, BOOLEAN Expected, ULONG Passes)
 {
-    OSL_INSTALL Install = { .ImageSize = IMAGE_SIZE, .Buffer = Buffer };
+    static OSL_INSTALL Install;
     BL_SHA256 Context;
     ULONG i;
-    BOOLEAN Result;
 
     for (i = 0; i < IMAGE_SIZE; i++)
         Disk[i] = (UCHAR)(i * 31 + (i >> 11));
+    memset(&Install, 0, sizeof(Install));
+    Install.Image = Disk;
+    Install.ImageSize = IMAGE_SIZE;
+    Install.Buffer = Buffer;
     BlSha256Init(&Context);
     BlSha256Update(&Context, Disk, IMAGE_SIZE);
     BlSha256Final(&Context, Install.Hash);
@@ -62,22 +51,16 @@ Check(const char* Name, ULONG Works, BOOLEAN Fails, BOOLEAN Damaged, BOOLEAN Exp
 
     Limit = Works;
     Refuse = Fails;
-    Result = OslVerifyImage(&Install);
-    Checks++;
-    if (Result != Expected)
-    {
-        printf("FAIL %s: %s\n", Name, Result ? "accepted" : "refused");
-        Failures++;
-    }
+    HOST_CHECK_MSG(OslVerifyImage(&Install) == Expected, "%s", Name);
+    HOST_CHECK_MSG(Install.Passes == Passes, "%s: %u passes", Name, Install.Passes);
 }
 
 int main(void)
 {
-    Check("sound image", OSL_INSTALL_CHUNK, FALSE, FALSE, TRUE);
-    Check("wrong data above 64 KB", 0x10000, FALSE, FALSE, TRUE);
-    Check("failed reads above 64 KB", 0x10000, TRUE, FALSE, TRUE);
-    Check("damaged image", OSL_INSTALL_CHUNK, FALSE, TRUE, FALSE);
-    Check("damaged image, wrong data above 64 KB", 0x10000, FALSE, TRUE, FALSE);
-    printf("%d checks, %d failures\n", Checks, Failures);
-    return Failures != 0;
+    Check("sound image", OSL_INSTALL_CHUNK, FALSE, FALSE, TRUE, 1);
+    Check("wrong data above 64 KB", 0x10000, FALSE, FALSE, TRUE, 2);
+    Check("failed reads above 64 KB", 0x10000, TRUE, FALSE, TRUE, 2);
+    Check("damaged image", OSL_INSTALL_CHUNK, FALSE, TRUE, FALSE, 2);
+    Check("damaged image, wrong data above 64 KB", 0x10000, FALSE, TRUE, FALSE, 2);
+    return HOST_CHECK_DONE();
 }
