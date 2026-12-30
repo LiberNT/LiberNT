@@ -14,28 +14,66 @@
 #include <winhttp.h>
 
 #define TIMEOUT 10000
+#ifndef PAGE_SIZE
+#define PAGE_SIZE 0x1000
+#endif
 
 static const char Response[] = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
+#define TEXT_LENGTH(Text) Text, ARRAYSIZE(Text) - 1
+#define TEXT_NUL(Text) Text, ARRAYSIZE(Text)
 
 static const struct
 {
     PCWSTR Headers;
-    DWORD Error;
+    DWORD Length;
+    DWORD AddError;
+    DWORD SendError;
     const char *Sent;
 } Tests[] =
 {
-    { L"", ERROR_SUCCESS, NULL },
-    { L"\r\n", ERROR_SUCCESS, NULL },
-    { L"\r\n\r\n", ERROR_SUCCESS, NULL },
-    { L"X-First: 1", ERROR_SUCCESS, "\r\nX-First: 1\r\n" },
-    { L"X-First: 1\r\n\r\n", ERROR_SUCCESS, "\r\nX-First: 1\r\n" },
-    { L"\r\nX-First: 1", ERROR_SUCCESS, "\r\nX-First: 1\r\n" },
-    { L"X-Other: 2\r\n\r\nX-First: 1\r\n", ERROR_SUCCESS, "\r\nX-First: 1\r\n" },
-    { L"abc", ERROR_INVALID_PARAMETER, NULL },
-    { L"abc\r\n", ERROR_INVALID_PARAMETER, NULL },
-    { L": 1\r\n", ERROR_INVALID_PARAMETER, NULL },
-    { L" ", ERROR_INVALID_PARAMETER, NULL },
-    { L"X-First: 1\r\nabc\r\n", ERROR_INVALID_PARAMETER, NULL },
+    { L"", -1, ERROR_INVALID_PARAMETER, ERROR_SUCCESS, NULL },
+    { L"\r\n", -1, ERROR_SUCCESS, ERROR_SUCCESS, NULL },
+    { L"\r\n\r\n", -1, ERROR_SUCCESS, ERROR_SUCCESS, NULL },
+    { L"X-First: 1", -1, ERROR_SUCCESS, ERROR_SUCCESS, "\r\nX-First: 1\r\n" },
+    { L"X-First: 1\r\n\r\n", -1, ERROR_SUCCESS, ERROR_SUCCESS, "\r\nX-First: 1\r\n" },
+    { L"\r\nX-First: 1", -1, ERROR_SUCCESS, ERROR_SUCCESS, "\r\nX-First: 1\r\n" },
+    { L"X-Other: 2\r\n\r\nX-First: 1\r\n", -1, ERROR_SUCCESS, ERROR_SUCCESS, "\r\nX-First: 1\r\n" },
+    { L"abc", -1, ERROR_INVALID_PARAMETER, ERROR_INVALID_PARAMETER, NULL },
+    { L"abc\r\n", -1, ERROR_INVALID_PARAMETER, ERROR_INVALID_PARAMETER, NULL },
+    { L": 1\r\n", -1, ERROR_INVALID_PARAMETER, ERROR_INVALID_PARAMETER, NULL },
+    { L" ", -1, ERROR_INVALID_PARAMETER, ERROR_INVALID_PARAMETER, NULL },
+    { L"X-First: 1\r\nabc\r\n", -1, ERROR_INVALID_PARAMETER, ERROR_INVALID_PARAMETER, NULL },
+    { L"X-First: 1", 0, ERROR_INVALID_PARAMETER, ERROR_SUCCESS, "\r\nX-First: 1\r\n" },
+    { TEXT_LENGTH(L"X-First: 1\r\n"), ERROR_SUCCESS, ERROR_SUCCESS, "\r\nX-First: 1\r\n" },
+    { TEXT_LENGTH(L"X-First: 1"), ERROR_SUCCESS, ERROR_SUCCESS, "\r\nX-First: 1\r\n" },
+    { TEXT_LENGTH(L"X-First:"), ERROR_SUCCESS, ERROR_SUCCESS, "\r\nX-First:" },
+    { TEXT_LENGTH(L"X-First"), ERROR_INVALID_PARAMETER, ERROR_INVALID_PARAMETER, NULL },
+    { L"X-First: 1\r\nabc", 12, ERROR_SUCCESS, ERROR_SUCCESS, "\r\nX-First: 1\r\n" },
+    { L"X-First: 1", 7, ERROR_INVALID_PARAMETER, ERROR_INVALID_PARAMETER, NULL },
+    { TEXT_NUL(L"X-First: 1"), ERROR_SUCCESS, ERROR_SUCCESS, "\r\nX-First: 1\r\n" },
+    { TEXT_NUL(L"X-First: 1\r\n"), ERROR_INVALID_PARAMETER, ERROR_INVALID_PARAMETER, NULL },
+    { TEXT_NUL(L"X-First: 1\r\n\r\n"), ERROR_INVALID_PARAMETER, ERROR_INVALID_PARAMETER, NULL },
+    { TEXT_NUL(L"X-First: 1\0\0"), ERROR_INVALID_PARAMETER, ERROR_INVALID_PARAMETER, NULL },
+    { TEXT_NUL(L"abc"), ERROR_INVALID_PARAMETER, ERROR_INVALID_PARAMETER, NULL },
+    { TEXT_NUL(L"\r\n"), ERROR_INVALID_PARAMETER, ERROR_INVALID_PARAMETER, NULL },
+    { TEXT_LENGTH(L"X-First: 1\0abc"), ERROR_INVALID_PARAMETER, ERROR_INVALID_PARAMETER, NULL },
+    { TEXT_LENGTH(L"X-First: 1\r\n\0abc"), ERROR_INVALID_PARAMETER, ERROR_INVALID_PARAMETER, NULL },
+    { TEXT_LENGTH(L"X-First: 1\0\r\nX-Other: 2"), ERROR_INVALID_PARAMETER, ERROR_INVALID_PARAMETER, NULL },
+    { TEXT_LENGTH(L"X-Fi\0rst: 1"), ERROR_INVALID_PARAMETER, ERROR_INVALID_PARAMETER, NULL },
+    { TEXT_NUL(L""), ERROR_INVALID_PARAMETER, ERROR_SUCCESS, NULL },
+    { TEXT_LENGTH(L"\0X-First: 1"), ERROR_INVALID_PARAMETER, ERROR_SUCCESS, NULL },
+    { TEXT_LENGTH(L"X-First: 1\r\n folded"), ERROR_SUCCESS, ERROR_SUCCESS, "\r\nX-First: 1\r\n folded\r\n" },
+    { TEXT_LENGTH(L"X-First: 1\r\n\tfolded\r\nX-Other: 2"), ERROR_SUCCESS, ERROR_SUCCESS, "\r\nX-First: 1\r\n\tfolded\r\n" },
+    { TEXT_LENGTH(L"X-First: 1\r\n A: b\r\n"), ERROR_SUCCESS, ERROR_SUCCESS, "\r\nX-First: 1\r\n A: b\r\n" },
+    { TEXT_LENGTH(L"X-First: 1\r\n "), ERROR_SUCCESS, ERROR_SUCCESS, "\r\nX-First: 1\r\n \r\n" },
+    { TEXT_NUL(L"X-First: 1\r\n folded"), ERROR_SUCCESS, ERROR_SUCCESS, "\r\nX-First: 1\r\n folded\r\n" },
+    { TEXT_LENGTH(L"X-First: 1\r\n fol\0ded"), ERROR_INVALID_PARAMETER, ERROR_INVALID_PARAMETER, NULL },
+    { TEXT_LENGTH(L"X-First: 1\n folded"), ERROR_INVALID_PARAMETER, ERROR_INVALID_PARAMETER, NULL },
+    { TEXT_LENGTH(L"X-First: 1\r folded"), ERROR_INVALID_PARAMETER, ERROR_INVALID_PARAMETER, NULL },
+    { TEXT_LENGTH(L"X-First: 1\r\n\r\n folded"), ERROR_INVALID_PARAMETER, ERROR_INVALID_PARAMETER, NULL },
+    { TEXT_LENGTH(L"\r\n folded"), ERROR_INVALID_PARAMETER, ERROR_INVALID_PARAMETER, NULL },
+    { TEXT_LENGTH(L" X-First: 1"), ERROR_INVALID_PARAMETER, ERROR_INVALID_PARAMETER, NULL },
 };
 
 static SOCKET ListenSocket = INVALID_SOCKET;
@@ -44,6 +82,7 @@ static char Received[2048];
 static HANDLE Completed, Closed;
 static LONG Completions, Errors;
 static DWORD AsyncError;
+static WCHAR *PageEnd;
 
 static DWORD WINAPI ServerThread(void *Context)
 {
@@ -92,6 +131,18 @@ static void CALLBACK StatusCallback(HINTERNET Handle, DWORD_PTR Context, DWORD S
     }
 }
 
+static PCWSTR PlaceText(ULONG i)
+{
+    DWORD Length = Tests[i].Length;
+    WCHAR *Text;
+
+    if (!Length || Length == (DWORD)-1)
+        Length = wcslen(Tests[i].Headers) + 1;
+    Text = PageEnd - Length;
+    memcpy(Text, Tests[i].Headers, Length * sizeof(WCHAR));
+    return Text;
+}
+
 static void CheckSent(ULONG i, const char *Name)
 {
     DWORD Wait = WaitForSingleObject(RequestSeen, TIMEOUT);
@@ -103,6 +154,17 @@ static void CheckSent(ULONG i, const char *Name)
     ok(strstr(Received, "\r\nHost: ") != NULL, "%lu: %s: got %s\n", i, Name, Received);
     if (Tests[i].Sent)
         ok(strstr(Received, Tests[i].Sent) != NULL, "%lu: %s: got %s\n", i, Name, Received);
+    else
+        ok(strstr(Received, "X-First") == NULL, "%lu: %s: got %s\n", i, Name, Received);
+}
+
+static void CheckNothingAdded(ULONG i, const char *Name)
+{
+    DWORD Wait = WaitForSingleObject(RequestSeen, TIMEOUT);
+
+    ok(Wait == WAIT_OBJECT_0, "%lu: %s: the server got no request\n", i, Name);
+    if (Wait == WAIT_OBJECT_0)
+        ok(strstr(Received, "X-") == NULL, "%lu: %s: got %s\n", i, Name, Received);
 }
 
 static void TestSync(HINTERNET Connect, ULONG i)
@@ -111,23 +173,38 @@ static void TestSync(HINTERNET Connect, ULONG i)
     DWORD Error;
     BOOL Ret;
 
-    if (Tests[i].Headers[0])
+    Request = WinHttpOpenRequest(Connect, NULL, NULL, NULL, NULL, NULL, 0);
+    ok(Request != NULL, "WinHttpOpenRequest failed with %lu\n", GetLastError());
+    Ret = WinHttpAddRequestHeaders(Request, PlaceText(i), Tests[i].Length, WINHTTP_ADDREQ_FLAG_ADD);
+    Error = Ret ? ERROR_SUCCESS : GetLastError();
+    ok(Error == Tests[i].AddError, "%lu: add: got %lu\n", i, Error);
+    if (Error == Tests[i].AddError)
     {
-        Request = WinHttpOpenRequest(Connect, NULL, NULL, NULL, NULL, NULL, 0);
-        ok(Request != NULL, "WinHttpOpenRequest failed with %lu\n", GetLastError());
-        Ret = WinHttpAddRequestHeaders(Request, Tests[i].Headers, -1, WINHTTP_ADDREQ_FLAG_ADD);
-        Error = Ret ? ERROR_SUCCESS : GetLastError();
-        ok(Error == Tests[i].Error, "%lu: add: got %lu\n", i, Error);
-        WinHttpCloseHandle(Request);
+        Ret = WinHttpSendRequest(Request, NULL, 0, NULL, 0, 0, 0);
+        ok(Ret, "%lu: send after add failed with %lu\n", i, GetLastError());
+        if (Ret && Error)
+            CheckNothingAdded(i, "add");
+        else if (Ret)
+            CheckSent(i, "add");
     }
+    WinHttpCloseHandle(Request);
 
     Request = WinHttpOpenRequest(Connect, NULL, NULL, NULL, NULL, NULL, 0);
     ok(Request != NULL, "WinHttpOpenRequest failed with %lu\n", GetLastError());
-    Ret = WinHttpSendRequest(Request, Tests[i].Headers, -1, NULL, 0, 0, 0);
+    Ret = WinHttpSendRequest(Request, PlaceText(i), Tests[i].Length, NULL, 0, 0, 0);
     Error = Ret ? ERROR_SUCCESS : GetLastError();
-    ok(Error == Tests[i].Error, "%lu: send: got %lu\n", i, Error);
+    ok(Error == Tests[i].SendError, "%lu: send: got %lu\n", i, Error);
     if (Ret)
+    {
         CheckSent(i, "sync");
+    }
+    else
+    {
+        Ret = WinHttpSendRequest(Request, NULL, 0, NULL, 0, 0, 0);
+        ok(Ret, "%lu: second send failed with %lu\n", i, GetLastError());
+        if (Ret)
+            CheckNothingAdded(i, "second send");
+    }
     WinHttpCloseHandle(Request);
 }
 
@@ -145,14 +222,14 @@ static void TestAsync(HINTERNET Connect, ULONG i)
     Previous = WinHttpSetStatusCallback(Request, StatusCallback, WINHTTP_CALLBACK_FLAG_ALL_NOTIFICATIONS, 0);
     ok(Previous == NULL, "got %p\n", Previous);
 
-    Ret = WinHttpSendRequest(Request, Tests[i].Headers, -1, NULL, 0, 0, 0);
+    Ret = WinHttpSendRequest(Request, PlaceText(i), Tests[i].Length, NULL, 0, 0, 0);
     Error = Ret ? ERROR_SUCCESS : GetLastError();
-    ok(Error == Tests[i].Error, "%lu: async send: got %lu\n", i, Error);
+    ok(Error == Tests[i].SendError, "%lu: async send: got %lu\n", i, Error);
     if (Ret)
     {
         Wait = WaitForSingleObject(Completed, TIMEOUT);
         ok(Wait == WAIT_OBJECT_0, "%lu: the request reported no result\n", i);
-        ok(AsyncError == Tests[i].Error, "%lu: the request ended with %lu\n", i, AsyncError);
+        ok(AsyncError == Tests[i].SendError, "%lu: the request ended with %lu\n", i, AsyncError);
         if (Wait == WAIT_OBJECT_0 && !AsyncError)
             CheckSent(i, "async");
     }
@@ -160,7 +237,7 @@ static void TestAsync(HINTERNET Connect, ULONG i)
     WinHttpCloseHandle(Request);
     Wait = WaitForSingleObject(Closed, TIMEOUT);
     ok(Wait == WAIT_OBJECT_0, "%lu: the handle was not closed\n", i);
-    ok(Completions == (Tests[i].Error == ERROR_SUCCESS), "%lu: got %ld completions\n", i, Completions);
+    ok(Completions == (Tests[i].SendError == ERROR_SUCCESS), "%lu: got %ld completions\n", i, Completions);
     ok(Errors == 0, "%lu: got %ld errors\n", i, Errors);
 }
 
@@ -171,9 +248,17 @@ START_TEST(SendHeaders)
     HINTERNET Session, Connect;
     WSADATA Data;
     ULONG i, Async;
+    DWORD Protect;
     BOOL Ret;
 
     ok(WSAStartup(MAKEWORD(2, 2), &Data) == 0, "WSAStartup failed\n");
+    PageEnd = VirtualAlloc(NULL, 2 * PAGE_SIZE, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    ok(PageEnd != NULL, "VirtualAlloc failed with %lu\n", GetLastError());
+    if (!PageEnd)
+        return;
+    PageEnd += PAGE_SIZE / sizeof(WCHAR);
+    Ret = VirtualProtect(PageEnd, PAGE_SIZE, PAGE_NOACCESS, &Protect);
+    ok(Ret, "VirtualProtect failed with %lu\n", GetLastError());
     RequestSeen = CreateEventW(NULL, FALSE, FALSE, NULL);
     Completed = CreateEventW(NULL, FALSE, FALSE, NULL);
     Closed = CreateEventW(NULL, FALSE, FALSE, NULL);

@@ -760,13 +760,26 @@ static BOOL valid_token_char( WCHAR c )
 static struct header *parse_header( const WCHAR *string, size_t string_len, BOOL reply )
 {
     const WCHAR *p, *q, *name_end;
+#ifdef __LIBERNT__
+    const WCHAR *end = string + string_len;
+#endif
     struct header *header;
     int len;
 
     p = string;
+#ifdef __LIBERNT__
+    for (q = p; q < end && *q != ':'; ++q)
+        ;
+    if (q == end)
+#else
     if (!(q = wcschr( p, ':' )))
+#endif
     {
+#ifdef __LIBERNT__
+        WARN("no ':' in line %s\n", debugstr_wn(string, string_len));
+#else
         WARN("no ':' in line %s\n", debugstr_w(string));
+#endif
         return NULL;
     }
     name_end = q;
@@ -780,14 +793,22 @@ static struct header *parse_header( const WCHAR *string, size_t string_len, BOOL
     }
     if (name_end == string)
     {
+#ifdef __LIBERNT__
+        WARN("empty field name in line %s\n", debugstr_wn(string, string_len));
+#else
         WARN("empty field name in line %s\n", debugstr_w(string));
+#endif
         return NULL;
     }
     while (p != name_end)
     {
         if (!valid_token_char( *p ))
         {
+#ifdef __LIBERNT__
+            WARN("invalid character in field name %s\n", debugstr_wn(string, string_len));
+#else
             WARN("invalid character in field name %s\n", debugstr_w(string));
+#endif
             return NULL;
         }
         p++;
@@ -803,7 +824,11 @@ static struct header *parse_header( const WCHAR *string, size_t string_len, BOOL
     header->field[len] = 0;
 
     q++; /* skip past colon */
+#ifdef __LIBERNT__
+    while (q < end && *q == ' ') q++;
+#else
     while (*q == ' ') q++;
+#endif
     len = (string + string_len) - q;
 
     if (!(header->value = malloc( (len + 1) * sizeof(WCHAR) )))
@@ -947,13 +972,19 @@ DWORD add_request_headers( struct request *request, const WCHAR *headers, DWORD 
 
     if (len == ~0u) len = lstrlenW( headers );
     end = headers + len;
+    if (len > 1 && !end[-1] && end[-2] != '\r' && end[-2] != '\n') --end;
 
     for (p = headers; ; p = q)
     {
         while (p < end && (*p == '\r' || *p == '\n')) ++p;
         if (p == end) return ERROR_SUCCESS;
-        for (q = p; q < end && *q != '\r' && *q != '\n'; ++q)
-            ;
+        for (q = p; q < end; ++q)
+        {
+            if (!*q) return ERROR_INVALID_PARAMETER;
+            if (*q != '\r' && *q != '\n') continue;
+            if (end - q < 3 || q[0] != '\r' || q[1] != '\n' || (q[2] != ' ' && q[2] != '\t')) break;
+            q += 2;
+        }
         if (!(header = parse_header( p, q - p, FALSE ))) return ERROR_INVALID_PARAMETER;
         ret = request ? process_header( request, header->field, header->value, flags, TRUE ) : ERROR_SUCCESS;
         free_header( header );
@@ -1026,6 +1057,9 @@ BOOL WINAPI WinHttpAddRequestHeaders( HINTERNET hrequest, const WCHAR *headers, 
         return FALSE;
     }
 
+#ifdef __LIBERNT__
+    if (!(ret = add_request_headers( NULL, headers, len, flags )))
+#endif
     ret = add_request_headers( request, headers, len, flags );
 
     release_object( &request->hdr );
@@ -2798,14 +2832,16 @@ BOOL WINAPI WinHttpSendRequest( HINTERNET hrequest, const WCHAR *headers, DWORD 
         return FALSE;
     }
 
-    if (headers && !headers_len) headers_len = lstrlenW( headers );
 #ifdef __LIBERNT__
+    if (headers && (!headers_len || headers_len == ~0u || !headers[0])) headers_len = lstrlenW( headers );
     if (headers && (ret = add_request_headers( NULL, headers, headers_len, 0 )))
     {
         release_object( &request->hdr );
         SetLastError( ret );
         return FALSE;
     }
+#else
+    if (headers && !headers_len) headers_len = lstrlenW( headers );
 #endif
 
     if (request->connect->hdr.flags & WINHTTP_FLAG_ASYNC)
@@ -2818,7 +2854,22 @@ BOOL WINAPI WinHttpSendRequest( HINTERNET hrequest, const WCHAR *headers, DWORD 
             SetLastError( ERROR_OUTOFMEMORY );
             return FALSE;
         }
+#ifdef __LIBERNT__
+        s->headers      = NULL;
+        if (headers_len && headers)
+        {
+            if (!(s->headers = malloc( headers_len * sizeof(WCHAR) )))
+            {
+                free( s );
+                release_object( &request->hdr );
+                SetLastError( ERROR_OUTOFMEMORY );
+                return FALSE;
+            }
+            memcpy( s->headers, headers, headers_len * sizeof(WCHAR) );
+        }
+#else
         s->headers      = wcsdup( headers );
+#endif
         s->headers_len  = headers_len;
         s->optional     = optional;
         s->optional_len = optional_len;
