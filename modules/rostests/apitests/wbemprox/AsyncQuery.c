@@ -98,6 +98,19 @@ Start(IWbemServices *Services, TEST_SINK **Result, const WCHAR *Language, const 
     return hr;
 }
 
+static
+BOOL
+WaitForEnd(IWbemServices *Services, TEST_SINK *Sink)
+{
+    DWORD Wait = WaitForSingleObject(Sink->Ended, 30000);
+
+    ok_long(Wait, WAIT_OBJECT_0);
+    if (Wait == WAIT_OBJECT_0)
+        return TRUE;
+    IWbemServices_AddRef(Services);
+    return FALSE;
+}
+
 static const struct
 {
     const WCHAR *Namespace;
@@ -157,40 +170,118 @@ static
 VOID
 TestRepositoryObject(IWbemServices *Services)
 {
+    WCHAR Name[32], Text[80];
     IWbemServices *Child;
     TEST_SINK *Sink;
     HRESULT hr;
 
-    WmiDeleteNamespace(Services, L"LntAsyncQuery");
-    hr = WmiCreateNamespace(Services, L"LntAsyncQuery");
+    swprintf(Name, _countof(Name), L"LntAsyncQuery%lu", GetCurrentProcessId());
+    hr = WmiCreateNamespace(Services, Name);
     if (hr == WBEM_E_ACCESS_DENIED)
     {
         skip("Creating a namespace needs an administrator\n");
         return;
     }
     ok_hex(hr, S_OK);
-    hr = Start(Services, &Sink, L"WQL", L"SELECT * FROM __NAMESPACE WHERE Name='LntAsyncQuery'");
+    if (hr != S_OK)
+        return;
+    swprintf(Text, _countof(Text), L"SELECT * FROM __NAMESPACE WHERE Name='%ls'", Name);
+    hr = Start(Services, &Sink, L"WQL", Text);
     ok_hex(hr, S_OK);
-    if (SUCCEEDED(hr))
+    if (SUCCEEDED(hr) && WaitForEnd(Services, Sink))
     {
-        ok_long(WaitForSingleObject(Sink->Ended, INFINITE), WAIT_OBJECT_0);
         ok_hex(IWbemServices_CancelAsyncCall(Services, &Sink->IWbemObjectSink_iface), S_OK);
         ok_hex(Sink->Status, S_OK);
         ok_long(Sink->Objects, 1);
+        CloseHandle(Sink->Ended);
     }
-    CloseHandle(Sink->Ended);
-    Child = WmiConnect(L"root\\cimv2\\LntAsyncQuery", &hr);
+    swprintf(Text, _countof(Text), L"root\\cimv2\\%ls", Name);
+    Child = WmiConnect(Text, &hr);
     ok_hex(hr, S_OK);
     if (Child)
     {
         TestInvalid(Child);
         IWbemServices_Release(Child);
     }
-    ok_hex(WmiDeleteNamespace(Services, L"LntAsyncQuery"), S_OK);
+    ok_hex(WmiDeleteNamespace(Services, Name), S_OK);
+}
+
+static
+VOID
+TestSystemSecurity(const WCHAR *Namespace, BOOL Missing)
+{
+    IEnumWbemClassObject *Enum = NULL;
+    IWbemClassObject *Class, *In = NULL, *Out = NULL;
+    IWbemServices *Services;
+    SAFEARRAY *Names = NULL;
+    HRESULT hr, Last;
+    LONG Count;
+    BSTR Name;
+
+    Services = WmiConnect(Namespace, &hr);
+    ok_hex(hr, S_OK);
+    if (!Services)
+        return;
+    hr = WmiGetObject(Services, L"__SystemSecurity", &Class);
+    todo_ros_if(Missing) ok_hex(hr, S_OK);
+    if (Class)
+    {
+        WmiCheckString(Class, L"__CLASS", L"__SystemSecurity");
+        ok_hex(IWbemClassObject_BeginEnumeration(Class, WBEM_FLAG_NONSYSTEM_ONLY), S_OK);
+        ok_hex(IWbemClassObject_Next(Class, 0, NULL, NULL, NULL, NULL), WBEM_S_NO_MORE_DATA);
+        ok_hex(IWbemClassObject_EndEnumeration(Class), S_OK);
+        ok_hex(IWbemClassObject_GetNames(Class, NULL, WBEM_FLAG_NONSYSTEM_ONLY, NULL, &Names), S_OK);
+        if (Names)
+            SafeArrayDestroy(Names);
+        ok_hex(IWbemClassObject_GetMethod(Class, L"GetSD", 0, &In, &Out), S_OK);
+        ok(!In, "GetSD has input parameters\n");
+        ok(Out != NULL, "GetSD has no output parameters\n");
+        if (In)
+            IWbemClassObject_Release(In);
+        if (Out)
+            IWbemClassObject_Release(Out);
+        IWbemClassObject_Release(Class);
+    }
+    else
+        ok_hex(hr, WBEM_E_NOT_FOUND);
+
+    Name = SysAllocString(L"__SystemSecurity");
+    hr = IWbemServices_CreateInstanceEnum(Services, Name, 0, NULL, &Enum);
+    SysFreeString(Name);
+    todo_ros_if(Missing) ok_hex(hr, S_OK);
+    if (Enum)
+    {
+        ok_long(WmiCount(Enum, &Last), 1);
+        ok_hex(Last, WBEM_S_FALSE);
+        IEnumWbemClassObject_Release(Enum);
+    }
+    else
+        ok_hex(hr, WBEM_E_INVALID_CLASS);
+
+    hr = WmiQuery(Services, L"SELECT * FROM __SystemSecurity", &Count);
+    todo_ros_if(Missing) ok_hex(hr, S_OK);
+    if (SUCCEEDED(hr))
+        ok_long(Count, 1);
+    else
+        ok_hex(hr, WBEM_E_INVALID_CLASS);
+    IWbemServices_Release(Services);
 }
 
 START_TEST(AsyncQuery)
 {
+    static const struct
+    {
+        const WCHAR *Namespace;
+        BOOL Missing;
+    } Security[] =
+    {
+        { L"root\\cimv2", FALSE },
+        { L"root\\default", FALSE },
+        { L"root", TRUE },
+        { L"root\\wmi", TRUE },
+        { L"root\\StandardCimv2", TRUE },
+        { L"root\\Microsoft\\Windows\\Storage", TRUE },
+    };
     IWbemServices *Services;
     TEST_SINK *Sink;
     LONG Expected;
@@ -211,9 +302,8 @@ START_TEST(AsyncQuery)
         }
         hr = Start(Services, &Sink, Queries[i].Language, Queries[i].Query);
         ok_hex(hr, S_OK);
-        if (SUCCEEDED(hr))
+        if (SUCCEEDED(hr) && WaitForEnd(Services, Sink))
         {
-            ok_long(WaitForSingleObject(Sink->Ended, INFINITE), WAIT_OBJECT_0);
             ok_hex(IWbemServices_CancelAsyncCall(Services, &Sink->IWbemObjectSink_iface), S_OK);
             ok_hex(Sink->Status, Queries[i].Status);
             ok_long(Sink->Finished, 1);
@@ -223,9 +313,15 @@ START_TEST(AsyncQuery)
                 ok_hex(WmiQuery(Services, Queries[i].Query, &Expected), S_OK);
                 ok_long(Sink->Objects, Expected);
             }
+            CloseHandle(Sink->Ended);
         }
-        CloseHandle(Sink->Ended);
         IWbemServices_Release(Services);
+        winetest_pop_context();
+    }
+    for (i = 0; i < _countof(Security); i++)
+    {
+        winetest_push_context("__SystemSecurity in %ls", Security[i].Namespace);
+        TestSystemSecurity(Security[i].Namespace, Security[i].Missing);
         winetest_pop_context();
     }
     Services = WmiConnect(L"root\\cimv2", &hr);

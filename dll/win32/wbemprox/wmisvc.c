@@ -947,11 +947,12 @@ WmiRepoOwnsClass(const WCHAR *Namespace, const WCHAR *Class)
     return TRUE;
 }
 
-/* A built-in table holds the instance of __SystemSecurity, so reads of it are left to that table */
 static BOOL
 WmiRepoReadsClass(const WCHAR *Namespace, const WCHAR *Class)
 {
-    return Class && _wcsicmp(Class, L"__SystemSecurity") && WmiRepoOwnsClass(Namespace, Class);
+    if (Class && !_wcsicmp(Class, L"__SystemSecurity") && !_wcsicmp(Namespace, L"cimv2"))
+        return FALSE;
+    return WmiRepoOwnsClass(Namespace, Class);
 }
 
 HRESULT
