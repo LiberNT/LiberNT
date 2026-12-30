@@ -149,53 +149,6 @@ RtlGetNtGlobalFlags(VOID)
     return pPeb->NtGlobalFlag;
 }
 
-#define RTL_HEAP_LOCK_SPIN_COUNT 4000
-
-NTSTATUS
-NTAPI
-RtlDeleteHeapLock(IN OUT PHEAP_LOCK Lock)
-{
-    return RtlDeleteCriticalSection(&Lock->CriticalSection);
-}
-
-NTSTATUS
-NTAPI
-RtlEnterHeapLock(IN OUT PHEAP_LOCK Lock, IN BOOLEAN Exclusive)
-{
-    UNREFERENCED_PARAMETER(Exclusive);
-
-    return RtlEnterCriticalSection(&Lock->CriticalSection);
-}
-
-BOOLEAN
-NTAPI
-RtlTryEnterHeapLock(IN OUT PHEAP_LOCK Lock, IN BOOLEAN Exclusive)
-{
-    UNREFERENCED_PARAMETER(Exclusive);
-
-    return RtlTryEnterCriticalSection(&Lock->CriticalSection);
-}
-
-NTSTATUS
-NTAPI
-RtlInitializeHeapLock(IN OUT PHEAP_LOCK *Lock)
-{
-    /*
-     * The heap lock is the most contended section in a multithreaded process
-     * and its critical path is short, so spin instead of going to the kernel.
-     */
-    return RtlInitializeCriticalSectionEx(&(*Lock)->CriticalSection,
-                                          RTL_HEAP_LOCK_SPIN_COUNT,
-                                          RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
-}
-
-NTSTATUS
-NTAPI
-RtlLeaveHeapLock(IN OUT PHEAP_LOCK Lock)
-{
-    return RtlLeaveCriticalSection(&Lock->CriticalSection);
-}
-
 PVOID
 NTAPI
 RtlpAllocateMemory(UINT Bytes,
@@ -229,22 +182,6 @@ CHECK_PAGED_CODE_RTL(char *file, int line)
   /* meaningless in user mode */
 }
 #endif
-
-VOID
-NTAPI
-RtlpSetHeapParameters(IN PRTL_HEAP_PARAMETERS Parameters)
-{
-    PPEB Peb;
-
-    /* Get PEB */
-    Peb = RtlGetCurrentPeb();
-
-    /* Apply defaults for non-set parameters */
-    if (!Parameters->SegmentCommit) Parameters->SegmentCommit = Peb->HeapSegmentCommit;
-    if (!Parameters->SegmentReserve) Parameters->SegmentReserve = Peb->HeapSegmentReserve;
-    if (!Parameters->DeCommitFreeBlockThreshold) Parameters->DeCommitFreeBlockThreshold = Peb->HeapDeCommitFreeBlockThreshold;
-    if (!Parameters->DeCommitTotalFreeThreshold) Parameters->DeCommitTotalFreeThreshold = Peb->HeapDeCommitTotalFreeThreshold;
-}
 
 BOOLEAN
 NTAPI

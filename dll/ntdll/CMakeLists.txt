@@ -26,6 +26,7 @@ endif()
 add_library(rtl_um OBJECT
     ${FRAME_CHAIN_SOURCE}
     rtl/bootstatus.c
+    rtl/heapsupp.c
     rtl/imageheader.c
     rtl/libsupp.c
     rtl/nlstables.c

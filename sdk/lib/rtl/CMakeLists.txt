@@ -77,7 +77,6 @@ list(APPEND SOURCE
     hashtable.c
     handles.c
     heap.c
-    heapdbg.c
     heaplfh.c
     heappage.c
     heapuser.c

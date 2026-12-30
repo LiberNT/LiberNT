@@ -3117,15 +3117,7 @@ LdrpInitializeProcess(IN PCONTEXT Context,
     Status = RtlAllocateActivationContextStack(&Teb->ActivationContextStackPointer);
     if (!NT_SUCCESS(Status)) return Status;
 
-    RtlZeroMemory(&HeapParameters, sizeof(HeapParameters));
-    HeapFlags = HEAP_GROWABLE | HEAP_CLASS_1;
-    HeapParameters.Length = sizeof(HeapParameters);
-    LdrpHeap = RtlCreateHeap(HeapFlags, 0, 0x10000, 0x6000, 0, &HeapParameters);
-    if (!LdrpHeap)
-    {
-        DPRINT1("Failed to create loader private heap\n");
-        return STATUS_NO_MEMORY;
-    }
+    LdrpHeap = Peb->ProcessHeap;
 
     /* Check for Debug Heap */
     if (OptionsKey)

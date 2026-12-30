@@ -340,6 +340,28 @@ RtlpSetHeapParameters(
         Parameters->DeCommitTotalFreeThreshold = MmHeapDeCommitTotalFreeThreshold;
 }
 
+NTSTATUS
+NTAPI
+RtlpFreeHeapMemory(
+    _In_ BOOLEAN Executable,
+    _Inout_ PVOID *BaseAddress,
+    _Inout_ PSIZE_T Size,
+    _In_ ULONG FreeType)
+{
+    UNREFERENCED_PARAMETER(Executable);
+    return ZwFreeVirtualMemory(NtCurrentProcess(), BaseAddress, Size, FreeType);
+}
+
+DECLSPEC_NORETURN
+VOID
+NTAPI
+RtlpReportHeapCorruption(
+    _In_ PVOID Heap,
+    _In_opt_ PVOID Block)
+{
+    KeBugCheckEx(KERNEL_MODE_HEAP_CORRUPTION, 0, (ULONG_PTR)Heap, (ULONG_PTR)Block, 0);
+}
+
 struct _HEAP;
 
 VOID

@@ -742,6 +742,7 @@ KMT_TESTFUNC Test_RtlCompareAltitudesKM;
 KMT_TESTFUNC Test_RtlDirectoryEnumKM;
 KMT_TESTFUNC Test_RtlPrefixTableKM;
 KMT_TESTFUNC Test_RtlUnicodePrefixKM;
+KMT_TESTFUNC Test_RtlHeapKM;
 KMT_TESTFUNC Test_RtlOemCharacterKM;
 KMT_TESTFUNC Test_RtlBootStatusKM;
 KMT_TESTFUNC Test_ExInterlockedPopLost;
@@ -1463,6 +1464,7 @@ const KMT_TEST TestList[] =
     { "RtlDirectoryEnumKM",                 Test_RtlDirectoryEnumKM },
     { "RtlPrefixTableKM",                   Test_RtlPrefixTableKM },
     { "RtlUnicodePrefixKM",                 Test_RtlUnicodePrefixKM },
+    { "RtlHeapKM",                            Test_RtlHeapKM },
     { "RtlOemCharacterKM",                    Test_RtlOemCharacterKM },
     { "RtlBootStatusKM",                      Test_RtlBootStatusKM },
     { "ExInterlockedPopLost",                 Test_ExInterlockedPopLost },
