@@ -37,7 +37,7 @@ THE SOFTWARE.
 
 #include "libm_errno.h"
 
-#if defined(_MSC_VER) && (!defined(__REACTOS__) || !defined(acos))
+#if defined(_MSC_VER) && (!defined(__LIBERNT__) || !defined(acos))
 #pragma function(acos)
 #endif
 

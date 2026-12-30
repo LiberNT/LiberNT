@@ -13,6 +13,7 @@
 
 POBJECT_TYPE ExWindowStationObjectType = NULL;
 POBJECT_TYPE ExDesktopObjectType = NULL;
+POBJECT_TYPE ExCompositionObjectType = NULL;
 
 /*
  * The kernel owns these two object types, but everything they mean lives in the
@@ -36,6 +37,14 @@ GENERIC_MAPPING ExpWindowStationMapping =
     STANDARD_RIGHTS_WRITE,
     STANDARD_RIGHTS_EXECUTE,
     STANDARD_RIGHTS_REQUIRED | GENERIC_READ | GENERIC_WRITE | GENERIC_EXECUTE
+};
+
+static GENERIC_MAPPING ExpCompositionMapping =
+{
+    STANDARD_RIGHTS_READ | 0x1,
+    STANDARD_RIGHTS_WRITE | 0x2,
+    STANDARD_RIGHTS_EXECUTE,
+    STANDARD_RIGHTS_REQUIRED | 0x3
 };
 
 GENERIC_MAPPING ExpDesktopMapping =
@@ -335,6 +344,25 @@ ExpWin32kInit(VOID)
                                        &Initializer,
                                        NULL,
                                        &ExDesktopObjectType)))
+    {
+        return FALSE;
+    }
+
+    RtlZeroMemory(&Initializer, sizeof(Initializer));
+
+    Initializer.Length = sizeof(Initializer);
+    Initializer.InvalidAttributes = OBJ_OPENLINK | OBJ_EXCLUSIVE | OBJ_PERMANENT;
+    Initializer.ValidAccessMask = ExpCompositionMapping.GenericAll;
+    Initializer.GenericMapping = ExpCompositionMapping;
+    Initializer.PoolType = NonPagedPoolNx;
+    Initializer.SecurityRequired = TRUE;
+
+    RtlInitUnicodeString(&Name, L"Composition");
+
+    if (!NT_SUCCESS(ObCreateObjectType(&Name,
+                                       &Initializer,
+                                       NULL,
+                                       &ExCompositionObjectType)))
     {
         return FALSE;
     }

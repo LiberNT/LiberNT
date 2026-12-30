@@ -822,6 +822,59 @@ Test_ProcessCommandLineSuspended(void)
     CloseHandle(Process.hProcess);
 }
 
+static
+void
+Test_ProcessDebugObjectHandleReturnLength(void)
+{
+    ULONG_PTR Buffer[2];
+    PUCHAR Bytes = (PUCHAR)Buffer;
+    HANDLE DebugObject;
+    ULONG ReturnLength;
+    NTSTATUS Status;
+
+    /* TODO: pin the 32-bit results against Windows 11 WoW64 */
+    if (ProbeIsWow64())
+    {
+        skip("Debug object return lengths are not pinned under WoW64\n");
+        return;
+    }
+
+    DebugObject = (HANDLE)(ULONG_PTR)0x55;
+    ReturnLength = 0x77;
+    Status = NtQueryInformationProcess(NtCurrentProcess(), ProcessDebugObjectHandle, &DebugObject, sizeof(DebugObject), &ReturnLength);
+    ok_hex(Status, STATUS_PORT_NOT_SET);
+    ok(DebugObject == NULL, "plain: handle %p\n", DebugObject);
+    ok_long(ReturnLength, sizeof(HANDLE));
+
+    DebugObject = (HANDLE)(ULONG_PTR)0x55;
+    Status = NtQueryInformationProcess(NtCurrentProcess(), ProcessDebugObjectHandle, &DebugObject, sizeof(DebugObject), (PULONG)&DebugObject);
+    ok_hex(Status, STATUS_PORT_NOT_SET);
+    ok(DebugObject == (HANDLE)(ULONG_PTR)sizeof(HANDLE), "overlap: handle %p\n", DebugObject);
+
+    DebugObject = (HANDLE)(ULONG_PTR)0x55;
+    Status = NtQueryInformationProcess(NtCurrentProcess(), ProcessDebugObjectHandle, &DebugObject, sizeof(DebugObject), (PULONG)(ULONG_PTR)1);
+    ok_hex(Status, STATUS_ACCESS_VIOLATION);
+    ok(DebugObject == (HANDLE)(ULONG_PTR)0x55, "bad length pointer: handle %p\n", DebugObject);
+
+    Buffer[0] = Buffer[1] = 0x55;
+    ReturnLength = 0x77;
+    Status = NtQueryInformationProcess(NtCurrentProcess(), ProcessDebugObjectHandle, Bytes + 1, sizeof(HANDLE), &ReturnLength);
+    ok_hex(Status, STATUS_DATATYPE_MISALIGNMENT);
+    ok_long(ReturnLength, 0x77);
+
+    ReturnLength = 0x77;
+    Status = NtQueryInformationProcess(NtCurrentProcess(), ProcessDebugObjectHandle, &DebugObject, 0, &ReturnLength);
+    ok_hex(Status, STATUS_INFO_LENGTH_MISMATCH);
+    ok_long(ReturnLength, 0x77);
+
+    Status = NtQueryInformationProcess(NtCurrentProcess(), ProcessDebugObjectHandle, &DebugObject, 0, (PULONG)(ULONG_PTR)1);
+    ok_hex(Status, STATUS_ACCESS_VIOLATION);
+
+    Status = NtQueryInformationProcess(NtCurrentProcess(), ProcessDebugPort, Buffer, sizeof(ULONG_PTR), (PULONG)Buffer);
+    ok_hex(Status, STATUS_SUCCESS);
+    ok(Buffer[0] == sizeof(ULONG_PTR), "debug port overlap: value %lu\n", (ULONG)Buffer[0]);
+}
+
 START_TEST(NtQueryInformationProcess)
 {
     NTSTATUS Status;
@@ -841,4 +894,5 @@ START_TEST(NtQueryInformationProcess)
     Test_ProcQueryAlignmentProbe();
     Test_ProcessVmCounters();
     Test_ProcessCommandLineSuspended();
+    Test_ProcessDebugObjectHandleReturnLength();
 }

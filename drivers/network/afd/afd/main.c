@@ -14,6 +14,8 @@
 /* INCLUDES */
 
 #include "afd.h"
+#include "connection.h"
+#include <mstcpip.h>
 
 #if DBG
 
@@ -276,14 +278,13 @@ AfdSetDisconnectDataSize(PDEVICE_OBJECT DeviceObject, PIRP Irp,
 }
 
 static NTSTATUS NTAPI
-AfdOpenUserTdiHandle(PFILE_OBJECT Object, PHANDLE Handle)
+AfdOpenTdiHandle(PFILE_OBJECT Object, ULONG Attributes, PHANDLE Handle)
 {
     *Handle = NULL;
     if (Object == NULL)
         return STATUS_SUCCESS;
 
-    return ObOpenObjectByPointer(Object, 0, NULL, GENERIC_READ | GENERIC_WRITE,
-                                 *IoFileObjectType, KernelMode, Handle);
+    return ObOpenObjectByPointer(Object, Attributes, NULL, GENERIC_READ | GENERIC_WRITE, *IoFileObjectType, KernelMode, Handle);
 }
 
 /* The TDI handles AFD keeps are kernel handles; the caller gets its own handles in its process and closes them */
@@ -298,6 +299,7 @@ AfdGetTdiHandles(PDEVICE_OBJECT DeviceObject, PIRP Irp,
     PAFD_TDI_HANDLE_DATA32 HandleData32 = Irp->UserBuffer;
     BOOLEAN Is32Bit = AfdIs32bitIoctl(Irp);
     HANDLE AddressHandle = NULL, ConnectionHandle = NULL;
+    ULONG Attributes = Irp->RequestorMode == KernelMode ? OBJ_KERNEL_HANDLE : 0;
     NTSTATUS Status = STATUS_SUCCESS;
 
     UNREFERENCED_PARAMETER(DeviceObject);
@@ -319,11 +321,11 @@ AfdGetTdiHandles(PDEVICE_OBJECT DeviceObject, PIRP Irp,
     ASSERT(IoGetRequestorProcess(Irp) == PsGetCurrentProcess());
 
     if ((*HandleFlags) & AFD_ADDRESS_HANDLE)
-        Status = AfdOpenUserTdiHandle(FCB->AddressFile.Object, &AddressHandle);
+        Status = AfdOpenTdiHandle(FCB->AddressFile.Object, Attributes, &AddressHandle);
 
     if (NT_SUCCESS(Status) && ((*HandleFlags) & AFD_CONNECTION_HANDLE))
     {
-        Status = AfdOpenUserTdiHandle(FCB->Connection.Object, &ConnectionHandle);
+        Status = AfdOpenTdiHandle(FCB->Connection.Object, Attributes, &ConnectionHandle);
         if (!NT_SUCCESS(Status) && AddressHandle != NULL)
         {
             ZwClose(AddressHandle);
@@ -600,11 +602,7 @@ AfdRundownTdi(PAFD_FCB FCB, PFILE_OBJECT FileObject)
         Qelt = CONTAINING_RECORD(QeltEntry, AFD_TDI_OBJECT_QELT, ListEntry);
 
         /* We have to close all pending connections or the listen won't get closed */
-        TdiDisassociateAddressFile(Qelt->Object.Object);
-        ObDereferenceObject(Qelt->Object.Object);
-        ZwClose(Qelt->Object.Handle);
-
-        ExFreePoolWithTag(Qelt, TAG_AFD_ACCEPT_QUEUE);
+        AfdFreeQueuedConnection(Qelt, TRUE);
     }
 
     SocketStateUnlock( FCB );
@@ -761,10 +759,17 @@ AfdCloseSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         ExFreePoolWithTag(FCB->Context, TAG_AFD_SOCKET_CONTEXT);
 
     if (FCB->Recv.Window)
-        ExFreePoolWithTag(FCB->Recv.Window, TAG_AFD_DATA_BUFFER);
+    {
+        if (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS)
+            ExFreePoolWithTag(FCB->Recv.Window, TAG_AFD_DATA_BUFFER);
+        else
+            AfdFreeWindow(FCB->Recv.Window);
+    }
 
     if (FCB->Send.Window)
-        ExFreePoolWithTag(FCB->Send.Window, TAG_AFD_DATA_BUFFER);
+        AfdFreeWindow(FCB->Send.Window);
+    if (FCB->PendingSendWindow)
+        AfdFreeWindow(FCB->PendingSendWindow);
 
     if (FCB->AddressFrom)
         ExFreePoolWithTag(FCB->AddressFrom, TAG_AFD_TDI_CONNECTION_INFORMATION);
@@ -1053,6 +1058,9 @@ AfdDisconnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
     if (!(DisReq = LockRequest(Irp, IrpSp, FALSE, NULL)))
         return UnlockAndMaybeComplete( FCB, STATUS_NO_MEMORY,
                                        Irp, 0 );
+
+    if (AfdCompleteDisconnectLocally(FCB, DisReq, IrpSp->Parameters.DeviceIoControl.InputBufferLength, &Status))
+        return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
 
     /* Send direction only */
     if ((DisReq->DisconnectType & AFD_DISCONNECT_SEND) &&
@@ -1412,6 +1420,30 @@ AfdDispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp)
     case IRP_MJ_DEVICE_CONTROL:
     {
         switch( IrpSp->Parameters.DeviceIoControl.IoControlCode ) {
+        case SIO_LOOPBACK_FAST_PATH:
+        {
+            PAFD_FCB FCB = IrpSp->FileObject->FsContext;
+
+            C_ASSERT(METHOD_FROM_CTL_CODE(SIO_LOOPBACK_FAST_PATH) == METHOD_BUFFERED);
+            ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+            if (!SocketAcquireStateLock(FCB))
+                return LostSocket(Irp);
+
+            ASSERT(KeReadStateMutex(&FCB->Mutex) <= 0);
+            if (FCB->CleanedUp || FCB->SharedData.State == SOCKET_STATE_CLOSED)
+                Status = STATUS_FILE_CLOSED;
+            else if ((FCB->Flags & (AFD_ENDPOINT_CONNECTIONLESS | AFD_ENDPOINT_RAW)) ||
+                     FCB->SharedData.State == SOCKET_STATE_CONNECTED)
+                Status = STATUS_NOT_IMPLEMENTED;
+            else if (!IrpSp->Parameters.DeviceIoControl.InputBufferLength || !Irp->AssociatedIrp.SystemBuffer)
+                Status = STATUS_INVALID_PARAMETER;
+            else
+                Status = STATUS_SUCCESS;
+
+            /* Both settings use the normal TCP path so WFP can inspect loopback traffic. */
+            return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+        }
+
         case IOCTL_AFD_BIND:
             return AfdBindSocket( DeviceObject, Irp, IrpSp );
 
@@ -1443,6 +1475,12 @@ AfdDispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp)
         case IOCTL_AFD_SEND:
             return AfdConnectedSocketWriteData( DeviceObject, Irp, IrpSp,
                                                 FALSE );
+
+        case IOCTL_AFD_TRANSMIT_FILE:
+            return AfdTransmitFile(DeviceObject, Irp, IrpSp);
+
+        case IOCTL_AFD_TRANSMIT_PACKETS:
+            return AfdTransmitPackets(DeviceObject, Irp, IrpSp);
 
         case IOCTL_AFD_SEND_DATAGRAM:
             return AfdPacketSocketWriteData( DeviceObject, Irp, IrpSp );
@@ -1794,9 +1832,17 @@ AfdCancelHandler(PDEVICE_OBJECT DeviceObject,
 
         if (CurrentIrp == Irp)
         {
+            NTSTATUS CompletionStatus = STATUS_CANCELLED;
+
             RemoveEntryList(CurrentEntry);
+            if (Function == FUNCTION_RECV)
+            {
+                PAFD_RECV_INFO RecvReq = GetLockedData(Irp, IrpSp);
+                if ((RecvReq->AfdFlags & AFD_WAITALL) && Irp->IoStatus.Information)
+                    CompletionStatus = STATUS_SUCCESS;
+            }
             CleanupPendingIrp(FCB, Irp, IrpSp, NULL);
-            UnlockAndMaybeComplete(FCB, STATUS_CANCELLED, Irp, 0);
+            UnlockAndMaybeComplete(FCB, CompletionStatus, Irp, 0);
             ObDereferenceObject(FileObject);
             return;
         }
@@ -1830,6 +1876,9 @@ AfdFastIoDeviceControl(
 
     if (IoControlCode == IOCTL_AFD_RECV)
         return AfdFastConnectedSocketReadData(FileObject, InputBuffer, InputBufferLength, IoStatus);
+
+    if (Wait && IoControlCode == IOCTL_AFD_SEND)
+        return AfdFastConnectedSocketWriteData(FileObject, InputBuffer, InputBufferLength, IoStatus);
 
     return FALSE;
 }

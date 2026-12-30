@@ -22,7 +22,7 @@ list(APPEND SOURCE
 
 list(APPEND PCH_SKIP_SOURCE
     guid.c
-    ${REACTOS_SOURCE_DIR}/dll/win32/windowscodecs/uuid.c
+    ${LIBERNT_SOURCE_DIR}/dll/win32/windowscodecs/uuid.c
     testlist.c)
 
 add_executable(windowscodecs_winetest
@@ -31,7 +31,7 @@ add_executable(windowscodecs_winetest
 target_compile_definitions(windowscodecs_winetest PRIVATE WINETEST_WAIT_CHILD_PROCESS_INFO)
 
 target_compile_definitions(windowscodecs_winetest PRIVATE _FORCENAMELESSUNION)
-target_include_directories(windowscodecs_winetest BEFORE PRIVATE ${REACTOS_SOURCE_DIR}/sdk/include/wine)
+target_include_directories(windowscodecs_winetest BEFORE PRIVATE ${LIBERNT_SOURCE_DIR}/sdk/include/wine)
 
 set_module_type(windowscodecs_winetest win32cui)
 add_importlibs(windowscodecs_winetest windowscodecs oleaut32 ole32 propsys user32 gdi32 shlwapi msvcrt kernel32)

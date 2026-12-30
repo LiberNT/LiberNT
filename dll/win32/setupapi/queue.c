@@ -413,14 +413,14 @@ static UINT WINAPI extract_cab_cb( void *arg, UINT message, UINT_PTR param1, UIN
 static BOOL extract_cabinet_file( const WCHAR *cabinet, const WCHAR *root,
                                   const WCHAR *src, const WCHAR *dst )
 {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     static const WCHAR extW[] = {'.','c','a','b',0};
 #endif
     static const WCHAR backslashW[] = {'\\',0};
     WCHAR path[MAX_PATH];
     struct extract_cab_ctx ctx = {src, dst};
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("extract_cabinet_file(cab = '%s' ; root = '%s' ; src = '%s' ; dst = '%s')\n",
           debugstr_w(cabinet), debugstr_w(root), debugstr_w(src), debugstr_w(dst));
 #else
@@ -1150,7 +1150,7 @@ static BOOL create_full_pathW(const WCHAR *path)
     return ret;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL is_lz_compressed_file( LPCWSTR file )
 {
     static const BYTE lz_magic[] = { 0x53, 0x5a, 0x44, 0x44, 0x88, 0xf0, 0x27, 0x33 };
@@ -1176,7 +1176,7 @@ static BOOL do_file_copyW( LPCWSTR source, LPCWSTR target, DWORD style,
 {
     BOOL rc = FALSE;
     BOOL docopy = TRUE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     INT hSource, hTemp;
     OFSTRUCT OfStruct;
     WCHAR TempPath[MAX_PATH];
@@ -1185,11 +1185,12 @@ static BOOL do_file_copyW( LPCWSTR source, LPCWSTR target, DWORD style,
     LONG lRes;
     DWORD dwLastError, Length;
     BOOL bDelayed = FALSE;
+    BOOL compressed;
 #endif
 
     TRACE("copy %s to %s style 0x%x\n",debugstr_w(source),debugstr_w(target),style);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     Length = GetFullPathNameW(source, ARRAYSIZE(TempPath), TempPath, NULL);
     if (Length && Length < ARRAYSIZE(TempPath) &&
         (Length = GetFullPathNameW(target, ARRAYSIZE(TempFile), TempFile, NULL)) &&
@@ -1208,12 +1209,26 @@ static BOOL do_file_copyW( LPCWSTR source, LPCWSTR target, DWORD style,
         return FALSE;
     }
 
-    /* Try to open the source file */
-    hSource = LZOpenFileW((LPWSTR)source, &OfStruct, OF_READ);
-    if (hSource < 0)
+    /* OpenFile, behind LZOpenFileW, takes at most 128 characters: only a compressed source goes through it */
+    compressed = is_lz_compressed_file(source);
+    if (compressed)
     {
-        TRACE("LZOpenFileW(1) error %d %s\n", (int)hSource, debugstr_w(source));
-        return FALSE;
+        /* TODO: decompress a compressed source whose path is longer than 128 characters */
+        hSource = LZOpenFileW((LPWSTR)source, &OfStruct, OF_READ);
+        if (hSource < 0)
+        {
+            TRACE("LZOpenFileW(1) error %d %s\n", (int)hSource, debugstr_w(source));
+            return FALSE;
+        }
+    }
+    else
+    {
+        hSource = -1;
+        if (GetFileAttributesW(source) == INVALID_FILE_ATTRIBUTES)
+        {
+            TRACE("source %s error %lu\n", debugstr_w(source), GetLastError());
+            return FALSE;
+        }
     }
 
     /* Decide whether to copy before creating or extracting any temporary file. */
@@ -1228,7 +1243,8 @@ static BOOL do_file_copyW( LPCWSTR source, LPCWSTR target, DWORD style,
     }
     if (!docopy)
     {
-        LZClose(hSource);
+        if (compressed)
+            LZClose(hSource);
         SetLastError(ERROR_SUCCESS);
         return FALSE;
     }
@@ -1241,7 +1257,8 @@ static BOOL do_file_copyW( LPCWSTR source, LPCWSTR target, DWORD style,
     if (!Length || Length >= ARRAYSIZE(TempPath) || !Filename)
     {
         dwLastError = !Length ? GetLastError() : ERROR_FILENAME_EXCED_RANGE;
-        LZClose(hSource);
+        if (compressed)
+            LZClose(hSource);
         SetLastError(dwLastError);
         return FALSE;
     }
@@ -1254,7 +1271,8 @@ static BOOL do_file_copyW( LPCWSTR source, LPCWSTR target, DWORD style,
         ERR("GetTempFileNameW(%s) error\n", debugstr_w(TempPath));
 
         /* Close the source handle */
-        LZClose(hSource);
+        if (compressed)
+            LZClose(hSource);
 
         /* Restore error condition triggered by GetTempFileNameW */
         SetLastError(dwLastError);
@@ -1262,10 +1280,8 @@ static BOOL do_file_copyW( LPCWSTR source, LPCWSTR target, DWORD style,
         return FALSE;
     }
 
-    if (!is_lz_compressed_file(source))
+    if (!compressed)
     {
-        LZClose(hSource);
-
         if (!CopyFileW(source, TempFile, FALSE))
         {
             dwLastError = GetLastError();
@@ -1438,7 +1454,7 @@ static BOOL do_file_copyW( LPCWSTR source, LPCWSTR target, DWORD style,
 
     if (docopy)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if ((style & SP_COPY_FORCE_IN_USE) && GetFileAttributesW(target) != INVALID_FILE_ATTRIBUTES)
         {
             rc = FALSE;
@@ -1448,7 +1464,7 @@ static BOOL do_file_copyW( LPCWSTR source, LPCWSTR target, DWORD style,
 #endif
         rc = MoveFileExW(TempFile,target,MOVEFILE_REPLACE_EXISTING);
         TRACE("Did copy... rc was %i\n",rc);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!rc && (GetLastError() == ERROR_SHARING_VIOLATION || GetLastError() == ERROR_ACCESS_DENIED))
         {
             rc = MoveFileExW(TempFile, target, MOVEFILE_REPLACE_EXISTING | MOVEFILE_DELAY_UNTIL_REBOOT);
@@ -1463,7 +1479,7 @@ static BOOL do_file_copyW( LPCWSTR source, LPCWSTR target, DWORD style,
         }
 #endif
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     dwLastError = docopy && !rc ? GetLastError() : ERROR_SUCCESS;
     if (!bDelayed)
         DeleteFileW(TempFile);
@@ -1476,7 +1492,7 @@ static BOOL do_file_copyW( LPCWSTR source, LPCWSTR target, DWORD style,
             DeleteFileW(source);
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SetLastError(dwLastError);
 #endif
     return rc;
@@ -1527,7 +1543,7 @@ exit:
 /***********************************************************************
  *            SetupInstallFileExA   (SETUPAPI.@)
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL WINAPI SetupInstallFileExA( HINF hinf, PINFCONTEXT inf_context, PCSTR source, PCSTR root,
                                  PCSTR dest, DWORD style, PSP_FILE_CALLBACK_A handler,
                                  PVOID context, PBOOL in_use )
@@ -1634,7 +1650,7 @@ BOOL WINAPI SetupInstallFileW( HINF hinf, PINFCONTEXT inf_context, PCWSTR source
 /***********************************************************************
  *            SetupInstallFileExW   (SETUPAPI.@)
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL WINAPI SetupInstallFileExW( HINF hinf, PINFCONTEXT inf_context, PCWSTR source, PCWSTR root,
                                  PCWSTR dest, DWORD style, PSP_FILE_CALLBACK_W handler,
                                  PVOID context, PBOOL in_use )

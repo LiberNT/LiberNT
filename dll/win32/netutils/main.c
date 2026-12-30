@@ -23,7 +23,7 @@
  */
 
 #include <stdarg.h>
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <stdlib.h>
 #endif
 
@@ -106,7 +106,7 @@ NET_API_STATUS WINAPI NetApiBufferSize(LPVOID Buffer, LPDWORD ByteCount)
     return NERR_Success;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /************************************************************
  *                NetRemoteComputerSupports  (NETUTILS.@)
  */

@@ -57,7 +57,7 @@ DisplayLuid(VOID)
     LUID Luid = { 0, 0 };
 
     memset(&Open, 0, sizeof(Open));
-    wcscpy(Open.DeviceName, L"\\\\.\\DISPLAY1");
+    (void)GetMainDisplayName(&Open.DeviceName);
     if (OpenName != NULL && NT_SUCCESS(OpenName(&Open)))
     {
         Luid = Open.AdapterLuid;

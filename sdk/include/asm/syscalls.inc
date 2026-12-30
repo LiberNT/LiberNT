@@ -252,6 +252,97 @@ Zw\Name:
     .set SyscallId, SyscallId + 1
     .endm
 
+#ifdef __arm64ec__
+    /* From x64: x9 is the function, x4 the stack of the caller with argument 5 at 32, x8 takes the result. */
+    .macro ARM64EC_ENTRY_THUNK ArgCount
+    .ifndef SyscallEntryThunk\ArgCount
+    .set _frame, 176
+    .if \ArgCount > 8
+    .set _frame, 176 + (((\ArgCount - 8) * 8 + 15) & ~15)
+    .endif
+    .pushsection .wowthk$aa, "xr"
+    .p2align 2
+SyscallEntryThunk\ArgCount:
+    .seh_proc SyscallEntryThunk\ArgCount
+    sub     sp, sp, #_frame
+    .seh_stackalloc _frame
+    stp     q6, q7, [sp, #_frame - 176]
+    .seh_save_any_reg_p q6, _frame - 176
+    stp     q8, q9, [sp, #_frame - 144]
+    .seh_save_any_reg_p q8, _frame - 144
+    stp     q10, q11, [sp, #_frame - 112]
+    .seh_save_any_reg_p q10, _frame - 112
+    stp     q12, q13, [sp, #_frame - 80]
+    .seh_save_any_reg_p q12, _frame - 80
+    stp     q14, q15, [sp, #_frame - 48]
+    .seh_save_any_reg_p q14, _frame - 48
+    stp     x29, x30, [sp, #_frame - 16]
+    .seh_save_fplr _frame - 16
+    add     x29, sp, #_frame - 16
+    .seh_add_fp _frame - 16
+    .seh_endprologue
+    .if \ArgCount > 8
+    .set _arg, 8
+    .rept \ArgCount - 8
+    ldr     x10, [x4, #_arg * 8]
+    str     x10, [sp, #(_arg - 8) * 8]
+    .set _arg, _arg + 1
+    .endr
+    .endif
+    .if \ArgCount > 7
+    ldr     x7, [x4, #56]
+    .endif
+    .if \ArgCount > 6
+    ldr     x6, [x4, #48]
+    .endif
+    .if \ArgCount > 5
+    ldr     x5, [x4, #40]
+    .endif
+    .if \ArgCount > 4
+    ldr     x4, [x4, #32]
+    .endif
+    blr     x9
+    mov     x8, x0
+    adrp    x1, __os_arm64x_dispatch_ret
+    ldr     x1, [x1, :lo12:__os_arm64x_dispatch_ret]
+    .seh_startepilogue
+    ldp     x29, x30, [sp, #_frame - 16]
+    .seh_save_fplr _frame - 16
+    ldp     q14, q15, [sp, #_frame - 48]
+    .seh_save_any_reg_p q14, _frame - 48
+    ldp     q12, q13, [sp, #_frame - 80]
+    .seh_save_any_reg_p q12, _frame - 80
+    ldp     q10, q11, [sp, #_frame - 112]
+    .seh_save_any_reg_p q10, _frame - 112
+    ldp     q8, q9, [sp, #_frame - 144]
+    .seh_save_any_reg_p q8, _frame - 144
+    ldp     q6, q7, [sp, #_frame - 176]
+    .seh_save_any_reg_p q6, _frame - 176
+    add     sp, sp, #_frame
+    .seh_stackalloc _frame
+    .seh_endepilogue
+    br      x1
+    .seh_endproc
+    .popsection
+    .endif
+    .endm
+
+    /* The word before an ARM64EC function is the offset of its entry thunk plus 1. */
+    .macro STUB_U Name, ArgCount
+    ARM64EC_ENTRY_THUNK \ArgCount
+    .align 4
+    .word 0, 0, 0
+    .word SyscallEntryThunk\ArgCount - (. + 4) + 1
+    .global Nt\Name
+    .global Zw\Name
+Nt\Name:
+Zw\Name:
+    svc #SyscallId
+    ret
+    .quad 0
+    .set SyscallId, SyscallId + 1
+    .endm
+#else
     .macro STUB_U Name, ArgCount
     .align 4
     .global Nt\Name
@@ -264,6 +355,7 @@ Zw\Name:
     .quad 0
     .set SyscallId, SyscallId + 1
     .endm
+#endif
 
 #elif defined(_M_RISCV64)
 
@@ -534,15 +626,18 @@ MACRO(STUBCODE_U, Name, SyscallId, ArgCount)
 ENDM
 MACRO(STUBCODE_K, Name, SyscallId, ArgCount)
     .ENDPROLOG
-#ifdef _USE_ML
-    EXTERN Nt&Name:PROC
-    lea rax, Nt&Name[rip]
-#else
-    EXTERN Nt\Name:PROC
-    lea rax, Nt\Name[rip]
-#endif
-    mov r10, ArgCount * 8
-    jmp KiZwSystemService
+    .byte HEX(48), HEX(8b), HEX(c4)
+    cli
+    sub rsp, 16
+    push rax
+    pushfq
+    push KGDT64_R0_CODE
+    lea rax, KiServiceLinkage[rip]
+    push rax
+    mov eax, SyscallId
+    jmp KiServiceInternal
+    ret
+    ALIGN 32
 ENDM
 #elif defined(_M_PPC)
 MACRO(STUBCODE_U, Name, SyscallId, ArgCount)
@@ -628,10 +723,16 @@ SYSCALL_STUBS ENDS
 ENDM
 
 MACRO(STUB_K, Name, ArgCount)
+#ifdef _M_AMD64
+SYSCALL_STUBS SEGMENT ALIGN(32) READ EXECUTE ALIAS(".text") 'CODE'
+#endif
     START_PROC Zw&Name, %ArgCount * 4
     STUBCODE_K Name, SyscallId, %ArgCount
     .ENDP
     SyscallId = SyscallId + 1
+#ifdef _M_AMD64
+SYSCALL_STUBS ENDS
+#endif
 ENDM
 #else
 MACRO(STUB_U, Name, ArgCount)

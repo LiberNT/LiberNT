@@ -12,7 +12,7 @@
 #include "stdafx.h"
 #include "Service.h"
 #include <cstdint>
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include <thread>
 #endif
 
@@ -32,7 +32,7 @@ namespace
         Service* pThis = reinterpret_cast<Service*>(pContext);
         return pThis->ServiceHandler(opcode, eventType, pEventData);
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
     /* The thread holds the module the way std::thread does, as svchost unloads it once the service stops */
     HMODULE g_hThreadModule;
@@ -51,7 +51,7 @@ namespace
 Service::Service() :
     m_hServiceStatus(nullptr),
     m_LanDevice(nullptr)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     , m_hStopEvent(::CreateEventW(nullptr, TRUE, FALSE, nullptr))
     , m_Stopped(0)
 #endif
@@ -87,7 +87,7 @@ void Service::ServiceMain(_In_ DWORD /*argc*/, _In_ PTSTR argv[])
         // is loaded when this method is running. On top of that, calling FreeLibraryAndExitThread()
         // here will exit the thread and leak the ref count taken by std::thread. Hence keep it simple
         // and don't bother with module ref count here.
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         HANDLE hThread = nullptr;
 
         if (::GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&StartThunk), &g_hThreadModule))
@@ -128,7 +128,7 @@ void Service::Start()
 {
     bool bUpdateDone = false;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     (void)UpdateServiceStatus(SERVICE_RUNNING, NO_ERROR, 0);
 
     /* A new image installs the adapter after the services start: wait until the mailbox driver has flagged it */
@@ -198,7 +198,7 @@ void Service::Start()
 //
 void Service::Stop()
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (::InterlockedExchange(&m_Stopped, 1) != 0)
     {
         return;
@@ -229,7 +229,7 @@ DWORD Service::ServiceHandler(DWORD opcode, DWORD /*eventType*/, _In_ void* /*pE
     case SERVICE_CONTROL_STOP:
     case SERVICE_CONTROL_SHUTDOWN:
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (m_hStopEvent != nullptr)
         {
             ::SetEvent(m_hStopEvent);

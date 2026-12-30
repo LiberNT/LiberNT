@@ -53,28 +53,19 @@ typedef NTSTATUS (APIENTRY *PFN_D3DKMTQueryStatistics)(D3DKMT_QUERYSTATISTICS *)
 static BOOL
 GetPrimaryVidPnSource(LUID *Luid, UINT *SourceId)
 {
-    PFN_D3DKMTOpenAdapterFromHdc pfnOpen;
+    PFN_D3DKMTOpenAdapterFromGdiDisplayName pfnOpen;
     PFN_D3DKMTCloseAdapter pfnClose;
-    D3DKMT_OPENADAPTERFROMHDC Open;
+    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME Open;
     D3DKMT_CLOSEADAPTER Close;
-    HDC hDc;
 
-    pfnOpen = (PFN_D3DKMTOpenAdapterFromHdc)LoadD3DKMTProc("D3DKMTOpenAdapterFromHdc");
+    pfnOpen = (PFN_D3DKMTOpenAdapterFromGdiDisplayName)LoadD3DKMTProc("D3DKMTOpenAdapterFromGdiDisplayName");
     pfnClose = (PFN_D3DKMTCloseAdapter)LoadD3DKMTProc("D3DKMTCloseAdapter");
     if (pfnOpen == NULL || pfnClose == NULL)
         return FALSE;
 
-    hDc = GetDC(NULL);
-    if (hDc == NULL)
-        return FALSE;
-
     memset(&Open, 0, sizeof(Open));
-    Open.hDc = hDc;
-    if (!NT_SUCCESS(pfnOpen(&Open)) || Open.hAdapter == 0)
-    {
-        ReleaseDC(NULL, hDc);
+    if (!GetMainDisplayName(&Open.DeviceName) || !NT_SUCCESS(pfnOpen(&Open)) || Open.hAdapter == 0)
         return FALSE;
-    }
 
     *Luid = Open.AdapterLuid;
     *SourceId = Open.VidPnSourceId;
@@ -82,7 +73,6 @@ GetPrimaryVidPnSource(LUID *Luid, UINT *SourceId)
     memset(&Close, 0, sizeof(Close));
     Close.hAdapter = Open.hAdapter;
     pfnClose(&Close);
-    ReleaseDC(NULL, hDc);
     return TRUE;
 }
 

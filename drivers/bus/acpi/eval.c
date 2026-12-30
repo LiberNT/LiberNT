@@ -566,7 +566,7 @@ EvalCreateParametersList(
             ULONG i, Length, Offset, ArgumentsSize;
             NTSTATUS Status;
 
-            if (!AcpiVerifyInBuffer(IoStack, sizeof(*ComplexBuffer)))
+            if (!AcpiVerifyInBuffer(IoStack, FIELD_OFFSET(ACPI_EVAL_INPUT_BUFFER_COMPLEX, Argument)))
             {
                 DPRINT1("Buffer too small\n");
                 return STATUS_INFO_LENGTH_MISMATCH;

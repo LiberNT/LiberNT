@@ -13,21 +13,18 @@
 
 static RTL_CRITICAL_SECTION PolicyHandleTableLock;
 
-static
 GENERIC_MAPPING
 LsapPolicyMapping = {POLICY_READ,
                      POLICY_WRITE,
                      POLICY_EXECUTE,
                      POLICY_ALL_ACCESS};
 
-static
 GENERIC_MAPPING
 LsapAccountMapping = {ACCOUNT_READ,
                       ACCOUNT_WRITE,
                       ACCOUNT_EXECUTE,
                       ACCOUNT_ALL_ACCESS};
 
-static
 GENERIC_MAPPING
 LsapSecretMapping = {SECRET_READ,
                      SECRET_WRITE,
@@ -1249,8 +1246,7 @@ LsarLookupNames(
 
     for (i = 0; i < TranslatedSidsEx2.Entries; i++)
     {
-        TranslatedSids->Sids[i].Use = TranslatedSidsEx2.Sids[i].Use;
-        TranslatedSids->Sids[i].RelativeId = LsapGetRelativeIdFromSid(TranslatedSidsEx2.Sids[i].Sid);
+        TranslatedSids->Sids[i].Use = LsapTranslateRelativeId(&TranslatedSidsEx2.Sids[i], &TranslatedSids->Sids[i].RelativeId);
         TranslatedSids->Sids[i].DomainIndex = TranslatedSidsEx2.Sids[i].DomainIndex;
     }
 
@@ -3103,7 +3099,8 @@ LsarAddAccountRights(
     /* Open the account */
     Status = LsarpOpenAccount(PolicyObject,
                               AccountSid,
-                              0,
+                              ((ulNewPrivileges > 0) ? ACCOUNT_ADJUST_PRIVILEGES : 0) |
+                              ((ulNewRights > 0) ? ACCOUNT_ADJUST_SYSTEM_ACCESS : 0),
                               &AccountObject);
     if (!NT_SUCCESS(Status) && Status != STATUS_OBJECT_NAME_NOT_FOUND)
     {
@@ -3112,6 +3109,13 @@ LsarAddAccountRights(
     }
     else if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
     {
+        Status = LsapValidateDbObject(PolicyHandle,
+                                      LsaDbPolicyObject,
+                                      POLICY_CREATE_ACCOUNT,
+                                      NULL);
+        if (!NT_SUCCESS(Status))
+            goto done;
+
         /* Create a new account if it does not yet exist */
         Status = LsarpCreateAccount(PolicyObject,
                                     AccountSid,
@@ -3265,7 +3269,7 @@ LsarRemoveAccountRights(
     ACCESS_MASK SystemAccess = 0;
     ULONG Size, Value, i, j, Index;
     PPRIVILEGE_SET PrivilegeSet = NULL;
-    ULONG PrivilegeCount;
+    ULONG OldPrivilegeCount, PrivilegeCount = 0;
     PLUID pLuid;
     NTSTATUS Status;
 
@@ -3281,7 +3285,7 @@ LsarRemoveAccountRights(
         return STATUS_INVALID_PARAMETER;
 
     /* Validate the privilege and account right names */
-    for (i = 0; i < UserRights->Entries; i++)
+    for (i = 0; !AllRights && i < UserRights->Entries; i++)
     {
         if (LsarpLookupPrivilegeValue(&UserRights->UserRights[i]) != NULL)
         {
@@ -3310,9 +3314,11 @@ LsarRemoveAccountRights(
     /* Open the account */
     Status = LsarpOpenAccount(PolicyObject,
                               AccountSid,
-                              0,
+                              DELETE |
+                              ((PrivilegesToRemove > 0) ? ACCOUNT_ADJUST_PRIVILEGES : 0) |
+                              ((RightsToRemove > 0) ? ACCOUNT_ADJUST_SYSTEM_ACCESS : 0),
                               &AccountObject);
-    if (!NT_SUCCESS(Status) && Status != STATUS_OBJECT_NAME_NOT_FOUND)
+    if (!NT_SUCCESS(Status))
     {
         ERR("LsarpOpenAccount returned 0x%08lx\n", Status);
         goto done;
@@ -3329,14 +3335,17 @@ LsarRemoveAccountRights(
         if (!NT_SUCCESS(Status) && Status != STATUS_OBJECT_NAME_NOT_FOUND)
             goto done;
 
-        if ((Size != 0) && (PrivilegesToRemove != 0))
+        if (Size != 0)
         {
             /* Allocate the privilege set buffer */
             PrivilegeSet = RtlAllocateHeap(RtlGetProcessHeap(),
                                            HEAP_ZERO_MEMORY,
                                            Size);
             if (PrivilegeSet == NULL)
-                return STATUS_NO_MEMORY;
+            {
+                Status = STATUS_NO_MEMORY;
+                goto done;
+            }
 
             /* Get the privilege set */
             Status = LsapGetObjectAttribute(AccountObject,
@@ -3349,7 +3358,7 @@ LsarRemoveAccountRights(
                 goto done;
             }
 
-            PrivilegeCount = PrivilegeSet->PrivilegeCount;
+            OldPrivilegeCount = PrivilegeSet->PrivilegeCount;
 
             for (i = 0; i < UserRights->Entries; i++)
             {
@@ -3374,18 +3383,19 @@ LsarRemoveAccountRights(
                         (Index < PrivilegeSet->PrivilegeCount - 1))
                         RtlMoveMemory(&(PrivilegeSet->Privilege[Index]),
                                       &(PrivilegeSet->Privilege[Index + 1]),
-                                      (Index - PrivilegeSet->PrivilegeCount - 1) * sizeof(LUID));
+                                      (PrivilegeSet->PrivilegeCount - Index - 1) * sizeof(LUID_AND_ATTRIBUTES));
 
                     /* Wipe the last entry */
                     RtlZeroMemory(&(PrivilegeSet->Privilege[PrivilegeSet->PrivilegeCount - 1]),
-                                  sizeof(LUID));
+                                  sizeof(LUID_AND_ATTRIBUTES));
 
                     PrivilegeSet->PrivilegeCount--;
                 }
             }
 
             /* Store the extended privilege set */
-            if (PrivilegeCount != PrivilegeSet->PrivilegeCount)
+            PrivilegeCount = PrivilegeSet->PrivilegeCount;
+            if (OldPrivilegeCount != PrivilegeCount)
             {
                 Size = sizeof(PRIVILEGE_SET) +
                        (PrivilegeSet->PrivilegeCount - 1) * sizeof(LUID_AND_ATTRIBUTES);
@@ -3403,17 +3413,18 @@ LsarRemoveAccountRights(
         }
 
         /* Get the system access flags, if the attribute exists */
-        Size = 0;
+        Size = sizeof(SystemAccess);
         Status = LsapGetObjectAttribute(AccountObject,
                                         L"ActSysAc",
                                         &SystemAccess,
                                         &Size);
         if (!NT_SUCCESS(Status) && Status != STATUS_OBJECT_NAME_NOT_FOUND)
             goto done;
+        Status = STATUS_SUCCESS;
 
-        if ((Size != 0) && (RightsToRemove != 0))
+        if ((SystemAccess != 0) && (RightsToRemove != 0))
         {
-            ERR("Rights: 0x%lx\n", SystemAccess);
+            TRACE("Rights: 0x%lx\n", SystemAccess);
 
             /* Set the new access rights */
             for (i = 0; i < UserRights->Entries; i++)
@@ -3422,7 +3433,7 @@ LsarRemoveAccountRights(
                 if (Value != 0)
                     SystemAccess &= ~Value;
             }
-            ERR("New Rights: 0x%lx\n", SystemAccess);
+            TRACE("New Rights: 0x%lx\n", SystemAccess);
 
             /* Set the system access flags */
             Status = LsapSetObjectAttribute(AccountObject,
@@ -3431,8 +3442,12 @@ LsarRemoveAccountRights(
                                             sizeof(ACCESS_MASK));
         }
     }
-    else
+
+    /* Windows deletes an account that has no rights left */
+    if (NT_SUCCESS(Status) && PrivilegeCount == 0 && SystemAccess == 0)
     {
+        Status = LsapDeleteDbObject(AccountObject);
+        AccountObject = NULL;
     }
 
 done:
@@ -4191,8 +4206,7 @@ LsarLookupNames2(
 
     for (i = 0; i < TranslatedSidsEx2.Entries; i++)
     {
-        TranslatedSids->Sids[i].Use = TranslatedSidsEx2.Sids[i].Use;
-        TranslatedSids->Sids[i].RelativeId = LsapGetRelativeIdFromSid(TranslatedSidsEx2.Sids[i].Sid);
+        TranslatedSids->Sids[i].Use = LsapTranslateRelativeId(&TranslatedSidsEx2.Sids[i], &TranslatedSids->Sids[i].RelativeId);
         TranslatedSids->Sids[i].DomainIndex = TranslatedSidsEx2.Sids[i].DomainIndex;
         TranslatedSids->Sids[i].Flags = TranslatedSidsEx2.Sids[i].Flags;
     }

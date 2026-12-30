@@ -37,10 +37,10 @@ HKCR
                 val ThreadingModel = s 'Apartment'
             }
         }
-        '{871C5380-42A0-1069-A2EA-08002B30309D}' = s 'Internet Folder'
+        '{871C5380-42A0-1069-A2EA-08002B30309D}' = s 'Simple Web Browser'
         {
             val InfoTip = e '@%%SystemRoot%%\system32\ieframe.dll,-881'
-            val LocalizedString = e '@%%SystemRoot%%\system32\ieframe.dll,-5723'
+            val LocalizedString = e '@%%SystemRoot%%\system32\ieframe.dll,-880'
             DefaultIcon = e '%%SystemRoot%%\system32\shell32.dll,-512'
             InprocServer32 = s '%MODULE%'
             {

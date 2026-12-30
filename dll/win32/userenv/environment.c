@@ -112,47 +112,6 @@ SetUserEnvironmentVariable(PWSTR* Environment,
 
 
 static
-BOOL
-AppendUserEnvironmentVariable(PWSTR* Environment,
-                              LPWSTR lpName,
-                              LPWSTR lpValue)
-{
-    NTSTATUS Status;
-    UNICODE_STRING Name, Value;
-
-    RtlInitUnicodeString(&Name, lpName);
-
-    Value.Length = 0;
-    Value.MaximumLength = 1024 * sizeof(WCHAR);
-    Value.Buffer = LocalAlloc(LPTR, Value.MaximumLength);
-    if (Value.Buffer == NULL)
-        return FALSE;
-
-    Value.Buffer[0] = UNICODE_NULL;
-
-    Status = RtlQueryEnvironmentVariable_U(*Environment,
-                                           &Name,
-                                           &Value);
-    if (NT_SUCCESS(Status))
-        RtlAppendUnicodeToString(&Value, L";");
-
-    RtlAppendUnicodeToString(&Value, lpValue);
-
-    Status = RtlSetEnvironmentVariable(Environment,
-                                       &Name,
-                                       &Value);
-    LocalFree(Value.Buffer);
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("RtlSetEnvironmentVariable() failed (Status %lx)\n", Status);
-        return FALSE;
-    }
-
-    return TRUE;
-}
-
-
-static
 HKEY
 GetCurrentUserKey(HANDLE hToken)
 {
@@ -384,9 +343,7 @@ SetUserEnvironment(PWSTR* Environment,
             if (!_wcsicmp(lpValueName, L"PATH"))
             {
                 /* Append 'Path' environment variable */
-                AppendUserEnvironmentVariable(Environment,
-                                              lpValueName,
-                                              lpValueData);
+                AppendUserPath(Environment, lpValueName, lpValueData, (dwType == REG_EXPAND_SZ));
             }
             else
             {

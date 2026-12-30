@@ -19,7 +19,7 @@
 @ stdcall AlignRpcPtr(ptr ptr)
 @ stdcall AllocSplStr(ptr)
 @ stub AllowRemoteCalls
-@ stub AppendPrinterNotifyInfoData
+@ stdcall AppendPrinterNotifyInfoData(ptr ptr long)
 @ stub bGetDevModePerUser
 @ stub bSetDevModePerUser
 @ stdcall BuildOtherNamesFromMachineName(ptr ptr)
@@ -107,7 +107,7 @@
 @ stub OpenPrinterPortW
 @ stdcall OpenPrinterW(wstr ptr ptr)
 @ stdcall PackStrings(ptr ptr ptr ptr)
-@ stub PartialReplyPrinterChangeNotification
+@ stdcall PartialReplyPrinterChangeNotification(ptr ptr)
 @ stub PlayGdiScriptOnPrinterIC
 @ stub PrinterHandleRundown
 @ stdcall PrinterMessageBoxW(ptr long ptr wstr wstr long)
@@ -120,16 +120,16 @@
 @ stub RemoteFindFirstPrinterChangeNotification
 @ stub ReplyClosePrinter
 @ stub ReplyOpenPrinter
-@ stub ReplyPrinterChangeNotification
+@ stdcall ReplyPrinterChangeNotification(ptr long ptr ptr)
 @ stdcall -stub ResetPrinterW(ptr ptr)
 @ stdcall RevertToPrinterSelf()
 @ stub RouterAllocBidiMem
 @ stub RouterAllocBidiResponseContainer
-@ stub RouterAllocPrinterNotifyInfo
+@ stdcall RouterAllocPrinterNotifyInfo(long)
 @ stub RouterFindFirstPrinterChangeNotification
 @ stub RouterFindNextPrinterChangeNotification
 @ stub RouterFreeBidiMem
-@ stub RouterFreePrinterNotifyInfo
+@ stdcall RouterFreePrinterNotifyInfo(ptr)
 @ stub RouterRefreshPrinterChangeNotification
 @ stub RouterReplyPrinter
 @ stdcall ScheduleJob(long long)
@@ -156,12 +156,13 @@
 @ stub SplRegisterForDeviceEvents
 @ stub SplShutDownRouter
 @ stub SplUnregisterForDeviceEvents
-@ stub SpoolerFindClosePrinterChangeNotification
-@ stub SpoolerFindFirstPrinterChangeNotification
-@ stub SpoolerFindNextPrinterChangeNotification
-@ stub SpoolerFreePrinterNotifyInfo
+@ stdcall SpoolerFindClosePrinterChangeNotification(ptr)
+@ stdcall SpoolerFindFirstPrinterChangeNotification(ptr long long ptr ptr ptr ptr ptr)
+@ stdcall SpoolerFindNextPrinterChangeNotification(ptr ptr ptr ptr)
+@ stdcall SpoolerFreePrinterNotifyInfo(ptr)
 @ stub SpoolerHasInitialized
 @ stdcall SpoolerInit()
+@ stdcall SpoolerRefreshPrinterChangeNotification(ptr long ptr ptr)
 @ stdcall StartDocPrinterW(long long ptr)
 @ stdcall StartPagePrinter(long)
 @ stub UndoAlignKMPtr

@@ -109,7 +109,7 @@ static STRTABLEW *strtable_atow(const STRTABLEA *atable)
     DWORD j;
 
     wtable = malloc(sizeof(STRTABLEW));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!wtable)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -189,7 +189,7 @@ static HRESULT write_predefined_strings(HMODULE hm, LPCWSTR ini_path)
         lstrcatW(sys_mod_path, mod_path + 1 + lstrlenW(sys_root));
     }
     else
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         WCHAR program_files[MAX_PATH];
 

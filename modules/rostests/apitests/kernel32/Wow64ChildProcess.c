@@ -15,6 +15,8 @@ START_TEST(Wow64ChildProcess)
     STARTUPINFOW StartupInfo = { sizeof(StartupInfo) };
     PROCESS_INFORMATION ProcessInfo;
     ULONG_PTR Peb32 = 0;
+    ULONG ShimData32 = 0;
+    MEMORY_BASIC_INFORMATION Region;
     DWORD ExitCode = 0, Wait;
     BOOL Wow64 = FALSE;
     NTSTATUS Status;
@@ -48,6 +50,14 @@ START_TEST(Wow64ChildProcess)
     ok(Status == STATUS_SUCCESS, "ProcessWow64Information returned 0x%lx\n", Status);
     ok(Peb32 != 0, "The 32-bit PEB is NULL\n");
     ok(Peb32 < 0x100000000ULL, "The 32-bit PEB 0x%Ix is above 4 GB\n", Peb32);
+
+    ok(ReadProcessMemory(ProcessInfo.hProcess, (PVOID)(Peb32 + FIELD_OFFSET(PEB32, pShimData)), &ShimData32, sizeof(ShimData32), NULL),
+       "ReadProcessMemory failed with %lu\n", GetLastError());
+    ok(ShimData32 != 0, "The 32-bit child has no shim data\n");
+    ok(VirtualQueryEx(ProcessInfo.hProcess, UlongToPtr(ShimData32), &Region, sizeof(Region)) == sizeof(Region),
+       "VirtualQueryEx failed with %lu\n", GetLastError());
+    ok_hex(Region.State, MEM_COMMIT);
+    ok_hex(Region.Protect, PAGE_READWRITE);
 
     ResumeThread(ProcessInfo.hThread);
     Wait = WaitForSingleObject(ProcessInfo.hProcess, 120000);

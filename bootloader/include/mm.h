@@ -12,12 +12,12 @@
 #define MM_PAGE_MASK  (PAGE_SIZE - 1)
 #define MM_SIZE_TO_PAGES(Size) (((Size) >> MM_PAGE_SHIFT) + (((Size) & MM_PAGE_MASK) ? 1 : 0))
 
-typedef struct _FREELDR_MEMORY_DESCRIPTOR
+typedef struct _FW_MEMORY_DESCRIPTOR
 {
     TYPE_OF_MEMORY MemoryType;
     PFN_NUMBER BasePage;
     PFN_NUMBER PageCount;
-} FREELDR_MEMORY_DESCRIPTOR, *PFREELDR_MEMORY_DESCRIPTOR;
+} FW_MEMORY_DESCRIPTOR, *PFW_MEMORY_DESCRIPTOR;
 
 #pragma pack(push, 1)
 typedef struct
@@ -83,6 +83,6 @@ MmGetLoaderPagesSpanned(VOID);
 PFN_NUMBER
 MmGetHighestPhysicalPage(VOID);
 
-FREELDR_MEMORY_DESCRIPTOR*
+FW_MEMORY_DESCRIPTOR*
 UefiMemGetMemoryMap(
     PULONG MaxMemoryMapSize);

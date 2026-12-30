@@ -63,6 +63,10 @@
 
 #define TAG_IO_INTERRUPT        'nioI'
 
+#define TAG_IO_DIRECTORY_PATTERN 'iDoI'
+
+#define TAG_IO_EA_NAME_LIST     'aEoI'
+
 #define TAG_MDL                 ' LDM'
 
 #define TAG_IO_DEVNODE          'donD'
@@ -166,7 +170,8 @@
 
 #define TAG_SE_TOKEN_LOCK       'lTeS'
 
-#define TAG_SE_BNO                      'nBeS'
+
+#define TAG_SE_ATTRIBUTE        'tAeS'
 
 #define TAG_DACL                'lcaD'
 

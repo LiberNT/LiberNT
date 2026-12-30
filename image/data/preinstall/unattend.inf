@@ -10,8 +10,8 @@ DestinationDiskNumber = 0
 DestinationPartitionNumber = 1
 InstallationDirectory=Windows
 
-FullName="ReactOS User"
-ComputerName="REACTOS"
+FullName="LiberNT User"
+ComputerName="LIBERNT"
 
 ; TimeZone is set GMT as default
 TimeZoneIndex=85

@@ -138,7 +138,7 @@ STDAPI DllInstall(BOOL, _In_opt_ LPCWSTR) DECLSPEC_HIDDEN;
 typedef struct
 {
     const IID *piid;
-#if defined(__REACTOS__) || (WINVER >= _WIN32_WINNT_WIN10)
+#if defined(__LIBERNT__) || (WINVER >= _WIN32_WINNT_WIN10)
     DWORD dwOffset;
 #else
     int dwOffset;
