@@ -30,6 +30,7 @@ list(APPEND SOURCE
     CShellDispatch.cpp
     CShellLink.cpp
     ShellLinkArguments.cpp
+    ShellLinkFile.cpp
     ShellNotifyIconData.c
     #CUserNotification.cpp # Test is broken on Win 2003
     Control_RunDLLW.cpp
