@@ -57,7 +57,7 @@ list(APPEND SOURCE
     bootdata.c
     byteorder.c
     calendar.c
-    cmresource.c
+    resourcelength.c
     compress.c
     crc32.c
     critical.c
