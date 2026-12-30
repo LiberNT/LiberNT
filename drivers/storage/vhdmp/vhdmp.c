@@ -626,29 +626,23 @@ VhdmpSecureDevice(
     _In_ PDEVICE_OBJECT Device,
     _In_ PSECURITY_DESCRIPTOR Sd)
 {
-    SECURITY_INFORMATION Information = 0;
     BOOLEAN Present, Defaulted;
     HANDLE Handle;
-    PSID Sid;
     PACL Acl;
     NTSTATUS Status;
 
     PAGED_CODE();
     ASSERT(RtlValidSecurityDescriptor(Sd));
 
-    if (NT_SUCCESS(RtlGetOwnerSecurityDescriptor(Sd, &Sid, &Defaulted)) && Sid)
-        Information |= OWNER_SECURITY_INFORMATION;
-    if (NT_SUCCESS(RtlGetGroupSecurityDescriptor(Sd, &Sid, &Defaulted)) && Sid)
-        Information |= GROUP_SECURITY_INFORMATION;
-    if (NT_SUCCESS(RtlGetDaclSecurityDescriptor(Sd, &Present, &Acl, &Defaulted)) && Present)
-        Information |= DACL_SECURITY_INFORMATION;
-    if (!Information)
+    /* TODO: apply the mandatory label of the descriptor */
+    if (!NT_SUCCESS(RtlGetDaclSecurityDescriptor(Sd, &Present, &Acl, &Defaulted)) || !Present)
         return STATUS_SUCCESS;
-    Status = ObOpenObjectByPointer(Device, OBJ_KERNEL_HANDLE, NULL, WRITE_DAC | WRITE_OWNER, NULL, KernelMode,
-                                   &Handle);
+    Status = ObOpenObjectByPointer(Device, OBJ_KERNEL_HANDLE, NULL, WRITE_DAC, NULL, KernelMode, &Handle);
     if (!NT_SUCCESS(Status))
         return Status;
-    Status = ZwSetSecurityObject(Handle, Information, Sd);
+
+    /* The device keeps the owner every device has, whoever the descriptor names */
+    Status = ZwSetSecurityObject(Handle, DACL_SECURITY_INFORMATION, Sd);
     ZwClose(Handle);
     return Status;
 }
@@ -2281,12 +2275,11 @@ VhdmpVolumeWorker(
             IO_STATUS_BLOCK Iosb;
 
             InitializeObjectAttributes(&Attributes, &Work->Link, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
-            Status = ZwOpenFile(&Handle, WRITE_DAC | WRITE_OWNER | SYNCHRONIZE, &Attributes, &Iosb,
+            Status = ZwOpenFile(&Handle, WRITE_DAC | SYNCHRONIZE, &Attributes, &Iosb,
                                 FILE_SHARE_READ | FILE_SHARE_WRITE, 0);
             if (NT_SUCCESS(Status))
             {
-                Status = ZwSetSecurityObject(Handle, OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION |
-                                                     DACL_SECURITY_INFORMATION, Sd);
+                Status = ZwSetSecurityObject(Handle, DACL_SECURITY_INFORMATION, Sd);
                 ZwClose(Handle);
             }
             if (!NT_SUCCESS(Status))
