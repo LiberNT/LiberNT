@@ -36,6 +36,7 @@ typedef struct _AVI_CASE
     PCSTR StreamName;
     DWORD StreamNameSize;
     DWORD PaletteChanges;
+    DWORD Flags;
     HRESULT Read;
     DWORD Length;
     LONG Position;
@@ -91,6 +92,10 @@ static const AVI_CASE Cases[] =
     { "data of a far stream", streamtypeVIDEO, 56, 40, AVIERR_OK, 10, .Chunk = "09db" },
     { "padding in the data", streamtypeVIDEO, 56, 40, AVIERR_OK, 10, .Chunk = "JUNK" },
     { "index of a missing stream", streamtypeVIDEO, 56, 40, AVIERR_OK, 10, "01db", .Read = AVIERR_FILEREAD },
+    { "palette changes", streamtypeVIDEO, 56, 40, AVIERR_OK, 10, "00db", .BitCount = 8, .ExtraFormat = 1024, .PaletteChanges = 3, .Flags = AVISF_VIDEO_PALCHANGES },
+    { "palette changes without their flag", streamtypeVIDEO, 56, 40, AVIERR_OK, 10, "00db", .BitCount = 8, .ExtraFormat = 1024, .PaletteChanges = 1 },
+    { "palette changes without an index", streamtypeVIDEO, 56, 40, AVIERR_OK, 10, .BitCount = 8, .ExtraFormat = 1024, .PaletteChanges = 2, .Flags = AVISF_VIDEO_PALCHANGES },
+    { "palette flag without a change", streamtypeVIDEO, 56, 40, AVIERR_OK, 10, "00db", .BitCount = 8, .ExtraFormat = 1024, .Flags = AVISF_VIDEO_PALCHANGES },
     { "index of a far stream", streamtypeVIDEO, 56, 40, AVIERR_OK, 10, "09db", .Read = AVIERR_FILEREAD },
 };
 
@@ -174,7 +179,7 @@ BuildFile(const AVI_CASE *Case)
     const DWORD MainHeader[14] = { 100000, 640, 0, Case->IndexChunk ? 0x10 : 0, 1, 0,
                                    Case->Streams ? Case->Streams : 1, 0, 4, 4 };
     const BOOL Audio = Case->StreamType == streamtypeAUDIO;
-    const DWORD StreamHeader[14] = { Case->StreamType, 0, Case->PaletteChanges ? AVISF_VIDEO_PALCHANGES : 0, 0, 0,
+    const DWORD StreamHeader[14] = { Case->StreamType, 0, Case->Flags, 0, 0,
                                      1, Audio ? 8000 : 10, 0, GetLength(Case),
                                      FRAME_SIZE, 0, Audio ? 4 : 0, 0, 0x00040004 };
     const BITMAPINFOHEADER Video = { sizeof(Video), 4, 4, 1,

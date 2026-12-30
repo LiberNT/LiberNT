@@ -79,9 +79,12 @@ CheckFile(const AVI_CASE *Case, PCWSTR FileName, PCWSTR ShortName)
         ok(Case->Rate == ANY || Info.dwRate == Case->Rate, "%s: rate %lu/%lu\n", Case->Name, Info.dwRate, Info.dwScale);
         ok(Case->Rate == ANY || Info.dwLength == GetLength(Case),
            "%s: length %lu, sample size %lu\n", Case->Name, Info.dwLength, Info.dwSampleSize);
-        ok(Info.dwFormatChangeCount == Case->PaletteChanges, "%s: %lu format changes\n", Case->Name, Info.dwFormatChangeCount);
+        ok(Info.dwFormatChangeCount == 0, "%s: %lu format changes\n", Case->Name, Info.dwFormatChangeCount);
+        if (Case->HeaderSize > FIELD_OFFSET(AVISTREAMINFOW, dwFlags))
+            ok(Info.dwFlags == (Case->PaletteChanges ? AVISF_VIDEO_PALCHANGES : 0), "%s: flags 0x%lx\n",
+               Case->Name, Info.dwFlags);
         CheckName(Case, &Info, ShortName, Number);
-        if (Case->Rate != ANY)
+        if (Case->Rate != ANY && !Case->PaletteChanges)
         {
             Frames = Case->Read == AVIERR_OK;
             FrameSize = Case->StreamType == streamtypeAUDIO ? 4 : FRAME_SIZE;
@@ -98,11 +101,103 @@ CheckFile(const AVI_CASE *Case, PCWSTR FileName, PCWSTR ShortName)
             ok(Found == (Frames ? 0 : -1), "%s: next key %ld\n", Case->Name, Found);
             Found = AVIStreamFindSample(Stream, Case->Position, FIND_PREV | FIND_KEY);
             ok(Found == (Frames ? 0 : -1), "%s: previous key %ld\n", Case->Name, Found);
+            Found = AVIStreamFindSample(Stream, Case->Position, FIND_PREV | FIND_FORMAT);
+            ok(Found == (Frames ? 0 : -1), "%s: previous format %ld\n", Case->Name, Found);
         }
         AVIStreamRelease(Stream);
     }
     if (File)
         AVIFileRelease(File);
+    DeleteFileW(FileName);
+}
+
+static VOID
+CheckChanges(PCWSTR FileName)
+{
+    static const struct { LONG Position, Flags, Found; } Searches[] =
+    {
+        { 0, FIND_NEXT, 2 },
+        { 1, FIND_PREV, -1 },
+        { 2, FIND_PREV, 2 },
+        { 3, FIND_PREV, 2 },
+        { 3, FIND_NEXT, -1 },
+    };
+    AVISTREAMINFOW Info = { 0 };
+    PAVISTREAM Stream = NULL;
+    PAVIFILE File = NULL;
+    HRESULT Result;
+    LONG Found;
+    ULONG i;
+
+    Result = AVIFileOpenW(&File, FileName, OF_READ | OF_SHARE_DENY_WRITE, (CLSID *)&AviHandler);
+    ok(Result == AVIERR_OK, "written file: AVIFileOpenW returned 0x%lx\n", Result);
+    if (FAILED(Result))
+        return;
+    Result = AVIFileGetStream(File, &Stream, streamtypeVIDEO, 0);
+    ok(Result == AVIERR_OK, "written file: AVIFileGetStream returned 0x%lx\n", Result);
+    if (SUCCEEDED(Result))
+    {
+        Result = AVIStreamInfoW(Stream, &Info, sizeof(Info));
+        ok(Result == AVIERR_OK, "written file: AVIStreamInfoW returned 0x%lx\n", Result);
+        ok(Info.dwLength == 4, "written file: length %lu\n", Info.dwLength);
+        ok(Info.dwFormatChangeCount == 0, "written file: %lu format changes\n", Info.dwFormatChangeCount);
+        ok(Info.dwFlags == AVISF_VIDEO_PALCHANGES, "written file: flags 0x%lx\n", Info.dwFlags);
+        for (i = 0; i < ARRAYSIZE(Searches); i++)
+        {
+            Found = AVIStreamFindSample(Stream, Searches[i].Position, Searches[i].Flags | FIND_FORMAT);
+            ok(Found == Searches[i].Found, "written file: flags 0x%lx at %ld: change at %ld\n", Searches[i].Flags,
+               Searches[i].Position, Found);
+        }
+        AVIStreamRelease(Stream);
+    }
+    AVIFileRelease(File);
+}
+
+static VOID
+CheckWrittenFile(PCWSTR FileName)
+{
+    struct { BITMAPINFOHEADER Header; RGBQUAD Colors[256]; } Format =
+        { { sizeof(BITMAPINFOHEADER), 8, 8, 1, 8, BI_RGB, FRAME_SIZE, 0, 0, 256 } };
+    AVISTREAMINFOW Info = { streamtypeVIDEO };
+    BYTE Frame[FRAME_SIZE] = { 1 };
+    PAVISTREAM Stream = NULL;
+    PAVIFILE File = NULL;
+    HRESULT Result;
+    LONG i;
+
+    Info.dwScale = 1;
+    Info.dwRate = 10;
+    Info.dwFormatChangeCount = 5;
+    DeleteFileW(FileName);
+    Result = AVIFileOpenW(&File, FileName, OF_CREATE | OF_READWRITE, (CLSID *)&AviHandler);
+    ok(Result == AVIERR_OK, "new file: AVIFileOpenW returned 0x%lx\n", Result);
+    if (FAILED(Result))
+        return;
+    Result = AVIFileCreateStreamW(File, &Stream, &Info);
+    ok(Result == AVIERR_OK, "new file: AVIFileCreateStreamW returned 0x%lx\n", Result);
+    if (SUCCEEDED(Result))
+    {
+        for (i = 0; i < 4; i++)
+        {
+            if (i == 0 || i == 2)
+            {
+                Format.Colors[1].rgbRed = (BYTE)(1 + i);
+                Result = AVIStreamSetFormat(Stream, i, &Format, sizeof(Format));
+                ok(Result == AVIERR_OK, "new file: format %ld returned 0x%lx\n", i, Result);
+            }
+            Result = AVIStreamWrite(Stream, i, 1, Frame, sizeof(Frame), AVIIF_KEYFRAME, NULL, NULL);
+            ok(Result == AVIERR_OK, "new file: frame %ld returned 0x%lx\n", i, Result);
+        }
+        memset(&Info, 0, sizeof(Info));
+        Result = AVIStreamInfoW(Stream, &Info, sizeof(Info));
+        ok(Result == AVIERR_OK, "new file: AVIStreamInfoW returned 0x%lx\n", Result);
+        ok(Info.dwLength == 4, "new file: length %lu\n", Info.dwLength);
+        ok(Info.dwFormatChangeCount == 5, "new file: %lu format changes\n", Info.dwFormatChangeCount);
+        ok(Info.dwFlags == AVISF_VIDEO_PALCHANGES, "new file: flags 0x%lx\n", Info.dwFlags);
+        AVIStreamRelease(Stream);
+    }
+    AVIFileRelease(File);
+    CheckChanges(FileName);
     DeleteFileW(FileName);
 }
 
@@ -123,6 +218,7 @@ START_TEST(AviHeaders)
     wcscpy(Name, L"AviHeaders.avi");
     for (i = 0; i < ARRAYSIZE(Cases); i++)
         CheckFile(&Cases[i], FileName, Name);
+    CheckWrittenFile(FileName);
 
     for (Length = 40; Length <= 120; Length += 8)
     {

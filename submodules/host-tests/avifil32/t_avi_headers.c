@@ -11,70 +11,15 @@
 #include "dll/win32/avifil32/avifile.c"
 #include <hostcheck.h>
 #include "modules/rostests/apitests/avifil32/avicases.h"
-
-#define TEST_FILE ((HMMIO)(ULONG_PTR)0x6000)
+#include "memmio.h"
 
 HMODULE AVIFILE_hModule;
-static DWORD FilePosition;
 
 int ros_dbg_log(enum __wine_debug_class Class, struct __wine_debug_channel *Channel, const char *Source,
                 const char *Function, const int Line, const char *Format, ...)
 {
     (void)Class; (void)Channel; (void)Source; (void)Function; (void)Line; (void)Format;
     return 0;
-}
-
-LONG WINAPI mmioSeek(HMMIO Handle, LONG Offset, INT Origin)
-{
-    HOST_CHECK(Handle == TEST_FILE);
-    FilePosition = Offset + (Origin == SEEK_CUR ? FilePosition : Origin == SEEK_END ? ImageSize : 0);
-    return FilePosition;
-}
-
-LONG WINAPI mmioRead(HMMIO Handle, HPSTR Buffer, LONG Bytes)
-{
-    HOST_CHECK(Handle == TEST_FILE);
-    if (FilePosition >= ImageSize)
-        return 0;
-    Bytes = min((DWORD)Bytes, ImageSize - FilePosition);
-    memcpy(Buffer, Image + FilePosition, Bytes);
-    FilePosition += Bytes;
-    return Bytes;
-}
-
-MMRESULT WINAPI mmioAscend(HMMIO Handle, LPMMCKINFO Chunk, UINT Flags)
-{
-    (void)Flags;
-    mmioSeek(Handle, Chunk->dwDataOffset + ((Chunk->cksize + 1) & ~1), SEEK_SET);
-    return MMSYSERR_NOERROR;
-}
-
-MMRESULT WINAPI mmioDescend(HMMIO Handle, LPMMCKINFO Chunk, const MMCKINFO *Parent, UINT Flags)
-{
-    const MMCKINFO Wanted = *Chunk;
-
-    for (;;)
-    {
-        if (Parent && FilePosition >= Parent->dwDataOffset + Parent->cksize)
-            return MMIOERR_CHUNKNOTFOUND;
-        if (mmioRead(Handle, (HPSTR)Chunk, 8) != 8)
-            return MMIOERR_CHUNKNOTFOUND;
-        Chunk->dwDataOffset = FilePosition;
-        Chunk->dwFlags = 0;
-        Chunk->fccType = 0;
-        if (Chunk->ckid == FOURCC_RIFF || Chunk->ckid == FOURCC_LIST)
-            mmioRead(Handle, (HPSTR)&Chunk->fccType, 4);
-        if (Flags != MMIO_FINDRIFF || (Chunk->ckid == FOURCC_RIFF && Chunk->fccType == Wanted.fccType))
-            return MMSYSERR_NOERROR;
-        mmioAscend(Handle, Chunk, 0);
-    }
-}
-
-MMRESULT WINAPI mmioClose(HMMIO Handle, UINT Flags)
-{
-    (void)Flags;
-    HOST_CHECK(Handle == TEST_FILE);
-    return MMSYSERR_NOERROR;
 }
 
 static VOID CopyText(WCHAR *Target, const char *Source, UINT Limit)
@@ -164,7 +109,31 @@ BOOL WINAPI SetRect(LPRECT Rect, INT Left, INT Top, INT Right, INT Bottom)
     return TRUE;
 }
 
-static HRESULT OpenImage(IAVIFile **File, UINT NameLength)
+BOOL WINAPI SetRectEmpty(LPRECT Rect)
+{
+    memset(Rect, 0, sizeof(*Rect));
+    return TRUE;
+}
+
+INT WINAPI MulDiv(INT Number, INT Numerator, INT Denominator)
+{
+    return Denominator ? (INT)((LONGLONG)Number * Numerator / Denominator) : -1;
+}
+
+INT WINAPI WideCharToMultiByte(UINT CodePage, DWORD Flags, LPCWSTR Text, INT Size, LPSTR Buffer, INT BufferSize,
+                               LPCSTR Default, LPBOOL Used)
+{
+    INT Length = lstrlenW(Text) + 1;
+    INT i;
+
+    (void)CodePage; (void)Flags; (void)Default; (void)Used;
+    HOST_CHECK(Size == -1);
+    for (i = 0; i < Length && i < BufferSize; i++)
+        Buffer[i] = (CHAR)Text[i];
+    return Length;
+}
+
+static IAVIFileImpl *CreateFileObject(UINT NameLength)
 {
     IAVIFileImpl *This = calloc(1, sizeof(*This));
     UINT i;
@@ -177,7 +146,16 @@ static HRESULT OpenImage(IAVIFile **File, UINT NameLength)
     This->szFileName = calloc(NameLength + 1, sizeof(WCHAR));
     for (i = 0; i < NameLength; i++)
         This->szFileName[i] = 'a' + i % 26;
-    FilePosition = 0;
+    Position = 0;
+    return This;
+}
+
+static HRESULT OpenImage(IAVIFile **File, UINT NameLength)
+{
+    IAVIFileImpl *This = CreateFileObject(NameLength);
+
+    memcpy(FileData, Image, ImageSize);
+    FileSize = ImageSize;
     *File = &This->IAVIFile_iface;
     return AVIFILE_LoadFile(This);
 }
@@ -202,7 +180,7 @@ static VOID CheckRead(const AVI_CASE *Case, IAVIStream *Stream)
     Found = IAVIStream_FindSample(Stream, Case->Position, FIND_PREV | FIND_KEY);
     HOST_CHECK_MSG(Found == (Frames ? 0 : -1), "%s: previous key %d", Case->Name, (int)Found);
     Found = IAVIStream_FindSample(Stream, Case->Position, FIND_PREV | FIND_FORMAT);
-    HOST_CHECK_MSG(Found == -1, "%s: previous format change %d", Case->Name, (int)Found);
+    HOST_CHECK_MSG(Found == (Frames ? 0 : -1), "%s: previous format %d", Case->Name, (int)Found);
 }
 
 static VOID CheckName(const AVI_CASE *Case, const AVISTREAMINFOW *Info, UINT NameLength, ULONG Number)
@@ -252,8 +230,9 @@ static VOID CheckCase(const AVI_CASE *Case, UINT NameLength)
             HOST_CHECK_MSG(Info.dwRate == Case->Rate, "%s: rate %u", Case->Name, (unsigned)Info.dwRate);
             HOST_CHECK_MSG(Info.dwLength == GetLength(Case), "%s: length %u", Case->Name, (unsigned)Info.dwLength);
         }
-        HOST_CHECK_MSG(Info.dwFormatChangeCount == Case->PaletteChanges, "%s: %u format changes", Case->Name,
-                       (unsigned)Info.dwFormatChangeCount);
+        HOST_CHECK_MSG(Info.dwFormatChangeCount == 0, "%s: %u format changes", Case->Name, (unsigned)Info.dwFormatChangeCount);
+        HOST_CHECK_MSG(Info.dwFlags == (Case->PaletteChanges ? AVISF_VIDEO_PALCHANGES : 0), "%s: flags %#x", Case->Name,
+                       (unsigned)Info.dwFlags);
         if (Case->StreamType != streamtypeTEXT)
             CheckName(Case, &Info, NameLength, Number);
         if (Case->Rate != ANY && !Case->PaletteChanges)
@@ -261,6 +240,85 @@ static VOID CheckCase(const AVI_CASE *Case, UINT NameLength)
         IAVIStream_Release(Stream);
     }
     IAVIFile_Release(File);
+}
+
+static VOID CheckChanges(IAVIFileImpl *Loaded)
+{
+    static const struct { LONG Position, Flags, Found; } Searches[] =
+    {
+        { 0, FIND_NEXT, 2 },
+        { 1, FIND_PREV, -1 },
+        { 2, FIND_PREV, 2 },
+        { 3, FIND_PREV, 2 },
+        { 3, FIND_NEXT, -1 },
+    };
+    const DWORD *Entry = NULL;
+    IAVIStream *Stream;
+    LONG Found, i;
+
+    HOST_CHECK(IAVIFile_GetStream(&Loaded->IAVIFile_iface, &Stream, streamtypeVIDEO, 0) == AVIERR_OK);
+    for (i = 0; i < (LONG)ARRAYSIZE(Searches); i++)
+    {
+        Found = IAVIStream_FindSample(Stream, Searches[i].Position, Searches[i].Flags | FIND_FORMAT);
+        HOST_CHECK_MSG(Found == Searches[i].Found, "written file: flags %#x at %d: change at %d", (unsigned)Searches[i].Flags,
+                       (int)Searches[i].Position, (int)Found);
+    }
+    IAVIStream_Release(Stream);
+
+    for (i = 0; i + 8 <= FileSize && !Entry; i += 2)
+        if (!memcmp(FileData + i, "idx1", 4))
+            Entry = (const DWORD *)(FileData + i + 8);
+    HOST_CHECK(Entry != NULL);
+    for (i = 0; Entry && i < 5; i++, Entry += 4)
+    {
+        const BYTE *Chunk = FileData + Loaded->dwMoviChunkPos + Entry[2];
+
+        HOST_CHECK_MSG(!memcmp(Entry, i == 2 ? "00pc" : "00db", 4), "written file: entry %d is %.4s", (int)i, (const char *)Entry);
+        HOST_CHECK_MSG(Entry[2] < (DWORD)FileSize && !memcmp(Chunk, Entry, 4) && !memcmp(Chunk + 4, &Entry[3], 4),
+                       "written file: entry %d: offset %u, size %u", (int)i, (unsigned)Entry[2], (unsigned)Entry[3]);
+    }
+}
+
+static VOID CheckWrittenFile(VOID)
+{
+    struct { BITMAPINFOHEADER Header; RGBQUAD Colors[256]; } Format =
+        { { sizeof(BITMAPINFOHEADER), 8, 8, 1, 8, BI_RGB, FRAME_SIZE, 0, 0, 256 } };
+    AVISTREAMINFOW Info = { .fccType = streamtypeVIDEO, .dwScale = 1, .dwRate = 10, .dwFormatChangeCount = 5 };
+    IAVIFileImpl *File = CreateFileObject(8);
+    BYTE Frame[FRAME_SIZE] = { 1 };
+    IAVIStream *Stream;
+    HRESULT Result;
+    LONG i;
+
+    memset(FileData, 0, sizeof(FileData));
+    FileSize = 0;
+    File->uMode = OF_READWRITE | OF_CREATE;
+    Result = IAVIFile_CreateStream(&File->IAVIFile_iface, &Stream, &Info);
+    HOST_CHECK_MSG(Result == AVIERR_OK, "written file: create returned %#x", (unsigned)Result);
+    for (i = 0; i < 4; i++)
+    {
+        if (i == 0 || i == 2)
+        {
+            Format.Colors[1].rgbRed = 1 + i;
+            Result = IAVIStream_SetFormat(Stream, i, &Format, sizeof(Format));
+            HOST_CHECK_MSG(Result == AVIERR_OK, "written file: format %d returned %#x", (int)i, (unsigned)Result);
+        }
+        Result = IAVIStream_Write(Stream, i, 1, Frame, sizeof(Frame), AVIIF_KEYFRAME, NULL, NULL);
+        HOST_CHECK_MSG(Result == AVIERR_OK, "written file: frame %d returned %#x", (int)i, (unsigned)Result);
+    }
+    HOST_CHECK(IAVIStream_Info(Stream, &Info, sizeof(Info)) == AVIERR_OK);
+    HOST_CHECK_MSG(Info.dwLength == 4, "written file: length %u", (unsigned)Info.dwLength);
+    HOST_CHECK_MSG(Info.dwFormatChangeCount == 5, "written file: %u format changes", (unsigned)Info.dwFormatChangeCount);
+    HOST_CHECK_MSG(Info.dwFlags == AVISF_VIDEO_PALCHANGES, "written file: flags %#x", (unsigned)Info.dwFlags);
+    IAVIStream_Release(Stream);
+    IAVIFile_Release(&File->IAVIFile_iface);
+
+    File = CreateFileObject(8);
+    Result = AVIFILE_LoadFile(File);
+    HOST_CHECK_MSG(Result == AVIERR_OK, "written file: load returned %#x", (unsigned)Result);
+    if (SUCCEEDED(Result))
+        CheckChanges(File);
+    IAVIFile_Release(&File->IAVIFile_iface);
 }
 
 int main(void)
@@ -277,5 +335,6 @@ int main(void)
         Palettes.PaletteChanges = i;
         CheckCase(&Palettes, 8);
     }
+    CheckWrittenFile();
     return HOST_CHECK_DONE();
 }

@@ -81,7 +81,16 @@ typedef struct _IAVIStreamImpl {
   DWORD             nIdxFrames;     /* upper index limit of idxFrames */
   AVIINDEXENTRY    *idxFmtChanges;
   DWORD             nIdxFmtChanges; /* upper index limit of idxFmtChanges */
+#ifdef __LIBERNT__
+  DWORD             nFmtChanges;
+#endif
 } IAVIStreamImpl;
+
+#ifdef __LIBERNT__
+#define FORMAT_CHANGE_COUNT(stream) ((stream)->nFmtChanges)
+#else
+#define FORMAT_CHANGE_COUNT(stream) ((stream)->sInfo.dwFormatChangeCount)
+#endif
 
 static inline IAVIStreamImpl *impl_from_IAVIStream(IAVIStream *iface)
 {
@@ -783,13 +792,22 @@ static LONG WINAPI IAVIStream_fnFindSample(IAVIStream *iface, LONG pos, LONG fla
 	  pos--;
 
       };
+#ifdef __LIBERNT__
+    } else if ((flags & (FIND_TYPE | FIND_RET)) == FIND_FORMAT && This->nFmtChanges == 0) {
+      if (0 <= pos && pos <= This->lLastFrame && (!(flags & FIND_NEXT) || (pos == 0 && offset == 0)))
+	return This->sInfo.dwStart;
+#endif
     } else if ((flags & FIND_FORMAT) && This->idxFmtChanges != NULL &&
 	       This->sInfo.fccType == streamtypeVIDEO) {
       if (flags & FIND_NEXT) {
 	ULONG n;
 
-	for (n = 0; n < This->sInfo.dwFormatChangeCount; n++)
+	for (n = 0; n < FORMAT_CHANGE_COUNT(This); n++)
+#ifdef __LIBERNT__
+	  if ((LONG)This->idxFmtChanges[n].ckid > pos) {
+#else
 	  if (This->idxFmtChanges[n].ckid >= pos) {
+#endif
             pos = This->idxFmtChanges[n].ckid;
 	    goto RETURN_FOUND;
           }
@@ -797,7 +815,7 @@ static LONG WINAPI IAVIStream_fnFindSample(IAVIStream *iface, LONG pos, LONG fla
 	LONG n;
 
 #ifdef __LIBERNT__
-	for (n = (LONG)This->sInfo.dwFormatChangeCount - 1; n >= 0; n--) {
+	for (n = (LONG)This->nFmtChanges - 1; n >= 0; n--) {
 #else
 	for (n = (LONG)This->sInfo.dwFormatChangeCount; n >= 0; n--) {
 #endif
@@ -807,8 +825,10 @@ static LONG WINAPI IAVIStream_fnFindSample(IAVIStream *iface, LONG pos, LONG fla
           }
 	}
 
+#ifndef __LIBERNT__
 	if (pos > (LONG)This->sInfo.dwStart)
 	  return 0; /* format changes always for first frame */
+#endif
       }
     }
 
@@ -993,7 +1013,11 @@ static HRESULT WINAPI IAVIStream_fnSetFormat(IAVIStream *iface, LONG pos, void *
 
     free(lppc);
 
+#ifdef __LIBERNT__
+    return AVIFILE_AddFrame(This, ck.ckid, ck.cksize, ck.dwDataOffset - 2 * sizeof(DWORD), 0);
+#else
     return AVIFILE_AddFrame(This, cktypePALchange, n, ck.dwDataOffset, 0);
+#endif
   }
 }
 
@@ -1366,7 +1390,7 @@ static HRESULT AVIFILE_AddFrame(IAVIStreamImpl *This, DWORD ckid, DWORD size, DW
       return AVIERR_BADFORMAT;
     }
 
-    if (This->idxFmtChanges == NULL || This->nIdxFmtChanges <= This->sInfo.dwFormatChangeCount) {
+    if (This->idxFmtChanges == NULL || This->nIdxFmtChanges <= FORMAT_CHANGE_COUNT(This)) {
       DWORD new_count = This->nIdxFmtChanges + 16;
       void *new_buffer = _recalloc(This->idxFmtChanges, new_count, sizeof(AVIINDEXENTRY));
       if (!new_buffer) return AVIERR_MEMORY;
@@ -1376,11 +1400,12 @@ static HRESULT AVIFILE_AddFrame(IAVIStreamImpl *This, DWORD ckid, DWORD size, DW
 
     This->sInfo.dwFlags |= AVISTREAMINFO_FORMATCHANGES;
 #ifdef __LIBERNT__
-    n = This->sInfo.dwFormatChangeCount++;
+    n = This->nFmtChanges++;
+    This->idxFmtChanges[n].ckid          = This->lLastFrame + 1;
 #else
     n = ++This->sInfo.dwFormatChangeCount;
-#endif
     This->idxFmtChanges[n].ckid          = This->lLastFrame;
+#endif
     This->idxFmtChanges[n].dwFlags       = 0;
     This->idxFmtChanges[n].dwChunkOffset = offset;
     This->idxFmtChanges[n].dwChunkLength = size;
@@ -1535,7 +1560,9 @@ static void AVIFILE_ConstructAVIStream(IAVIFileImpl *paf, DWORD nr, const AVISTR
     /* These values will be computed */
     pstream->sInfo.dwLength              = 0;
     pstream->sInfo.dwSuggestedBufferSize = 0;
+#ifndef __LIBERNT__
     pstream->sInfo.dwFormatChangeCount   = 0;
+#endif
     pstream->sInfo.dwEditCount           = 1;
     if (pstream->sInfo.dwSampleSize > 0)
       SetRectEmpty(&pstream->sInfo.rcFrame);
@@ -1784,7 +1811,11 @@ static HRESULT AVIFILE_LoadFile(IAVIFileImpl *This)
 
 	    pStream->sInfo.fccType               = streamHdr.fccType;
 	    pStream->sInfo.fccHandler            = streamHdr.fccHandler;
+#ifdef __LIBERNT__
+	    pStream->sInfo.dwFlags               = streamHdr.dwFlags & ~AVISTREAMINFO_FORMATCHANGES;
+#else
 	    pStream->sInfo.dwFlags               = streamHdr.dwFlags;
+#endif
 	    pStream->sInfo.wPriority             = streamHdr.wPriority;
 	    pStream->sInfo.wLanguage             = streamHdr.wLanguage;
 	    pStream->sInfo.dwInitialFrames       = streamHdr.dwInitialFrames;
@@ -2483,11 +2514,11 @@ static HRESULT AVIFILE_SaveIndex(const IAVIFileImpl *This)
 	  continue;
 
 	if ((pStream->sInfo.dwFlags & AVISTREAMINFO_FORMATCHANGES) &&
-	    pStream->sInfo.dwFormatChangeCount != 0 &&
+	    FORMAT_CHANGE_COUNT(pStream) != 0 &&
 	    pStream->idxFmtChanges != NULL) {
 	  DWORD pos;
 
-	  for (pos = 0; pos < pStream->sInfo.dwFormatChangeCount; pos++) {
+	  for (pos = 0; pos < FORMAT_CHANGE_COUNT(pStream); pos++) {
 	    if (pStream->idxFmtChanges[pos].ckid == nFrame) {
 	      idx.dwFlags = AVIIF_NOTIME;
 	      idx.ckid    = MAKEAVICKID(cktypePALchange, pStream->nStream);
@@ -2518,10 +2549,10 @@ static HRESULT AVIFILE_SaveIndex(const IAVIFileImpl *This)
 
       for (n = 0; n <= pStream->lLastFrame; n++) {
 	if ((pStream->sInfo.dwFlags & AVISTREAMINFO_FORMATCHANGES) &&
-	    (pStream->sInfo.dwFormatChangeCount != 0)) {
+	    (FORMAT_CHANGE_COUNT(pStream) != 0)) {
 	  DWORD pos;
 
-	  for (pos = 0; pos < pStream->sInfo.dwFormatChangeCount; pos++) {
+	  for (pos = 0; pos < FORMAT_CHANGE_COUNT(pStream); pos++) {
 	    if (pStream->idxFmtChanges[pos].ckid == n) {
 	      idx.dwFlags = AVIIF_NOTIME;
 	      idx.ckid    = MAKEAVICKID(cktypePALchange, pStream->nStream);
