@@ -273,6 +273,52 @@ TestCloseInputDesktop(UINT Round, HDESK InputDesktop)
     ok(DestroyWindow(Window), "Round %u: DestroyWindow failed: %lu\n", Round, GetLastError());
 }
 
+static VOID
+CheckInputDesktop(UINT Round, PCWSTR Expected)
+{
+    HDESK Desktop = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+    DWORD Error = GetLastError(), Size;
+    WCHAR Name[64] = L"";
+
+    /* Windows 11 refuses the access while it still moves the input */
+    ok(Desktop != NULL || broken(Error == ERROR_ACCESS_DENIED), "Close %u: OpenInputDesktop failed: %lu\n", Round, Error);
+    if (!Desktop)
+        return;
+    ok(GetUserObjectInformationW(Desktop, UOI_NAME, Name, sizeof(Name), &Size),
+       "Close %u: GetUserObjectInformationW failed: %lu\n", Round, GetLastError());
+    ok(!wcscmp(Name, Expected), "Close %u: the input is on '%ls' instead of '%ls'\n", Round, Name, Expected);
+    CloseDesktop(Desktop);
+}
+
+/* The input of a closed desktop goes to the newest desktop that is left */
+static VOID
+TestInputAfterClose(UINT Round, UINT First, HDESK InputDesktop)
+{
+    WCHAR Names[2][64];
+    HDESK Desktops[2], Closed;
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(Desktops); i++)
+    {
+        swprintf(Names[i], ARRAYSIZE(Names[i]), L"DesktopCloseWindows%lu_input%u_%u", GetCurrentProcessId(), Round, i);
+        Desktops[i] = CreateDesktopW(Names[i], NULL, NULL, 0, GENERIC_ALL, NULL);
+        ok(Desktops[i] != NULL, "Close %u: CreateDesktopW failed: %lu\n", Round, GetLastError());
+    }
+    ok(SwitchDesktop(Desktops[First]), "Close %u: SwitchDesktop failed: %lu\n", Round, GetLastError());
+    ok(CloseDesktop(Desktops[First]), "Close %u: CloseDesktop failed: %lu\n", Round, GetLastError());
+
+    SetLastError(0xdeadbeef);
+    Closed = OpenDesktopW(Names[First], 0, FALSE, DESKTOP_READOBJECTS);
+    ok(Closed == NULL, "Close %u: the closed desktop was opened again\n", Round);
+    ok_long(GetLastError(), ERROR_FILE_NOT_FOUND);
+    if (Closed)
+        CloseDesktop(Closed);
+    CheckInputDesktop(Round, Names[!First]);
+
+    ok(SwitchDesktop(InputDesktop), "Close %u: SwitchDesktop back failed: %lu\n", Round, GetLastError());
+    ok(CloseDesktop(Desktops[!First]), "Close %u: CloseDesktop failed: %lu\n", Round, GetLastError());
+}
+
 START_TEST(DesktopCloseWindows)
 {
     HDESK InputDesktop;
@@ -293,5 +339,7 @@ START_TEST(DesktopCloseWindows)
         TestCloseDesktop(Round, InputDesktop, FALSE);
     for (Round = 12; Round < 15; ++Round)
         TestCloseInputDesktop(Round, InputDesktop);
+    TestInputAfterClose(0, 1, InputDesktop);
+    TestInputAfterClose(1, 0, InputDesktop);
     CloseDesktop(InputDesktop);
 }
