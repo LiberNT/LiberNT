@@ -81,11 +81,6 @@ RtlFindMessage(
             IdOffset = MessageId - MessageTable->Blocks[i].LowId;
             break;
         }
-
-        if (MessageId < MessageTable->Blocks[i].LowId)
-        {
-            return STATUS_MESSAGE_NOT_FOUND;
-        }
     }
 
     if (MessageTable->NumberOfBlocks <= i)

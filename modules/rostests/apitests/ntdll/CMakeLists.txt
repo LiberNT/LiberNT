@@ -299,6 +299,7 @@ list(APPEND SOURCE
     RtlDosSearchPath_Ustr.c
     RtlExecutableHeap.c
     RtlExitUserProcess.c
+    RtlFindMessage.c
     RtlFirstFreeAce.c
     RtlGenerate8dot3Name.c
     RtlGetCurrentProcessorNumber.c

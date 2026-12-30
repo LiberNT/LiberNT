@@ -273,6 +273,7 @@ extern void func_RtlDosSearchPath_U(void);
 extern void func_RtlDosSearchPath_Ustr(void);
 extern void func_RtlExecutableHeap(void);
 extern void func_RtlExitUserProcess(void);
+extern void func_RtlFindMessage(void);
 extern void func_RtlFirstFreeAce(void);
 extern void func_RtlGenerate8dot3Name(void);
 extern void func_RtlGUIDFromString(void);
@@ -681,6 +682,7 @@ const struct test winetest_testlist[] =
     { "RtlDosSearchPath_Ustr",          func_RtlDosSearchPath_Ustr },
     { "RtlExecutableHeap",              func_RtlExecutableHeap },
     { "RtlExitUserProcess",             func_RtlExitUserProcess },
+    { "RtlFindMessage",                 func_RtlFindMessage },
     { "RtlFirstFreeAce",                func_RtlFirstFreeAce },
     { "RtlGenerate8dot3Name",           func_RtlGenerate8dot3Name },
     { "RtlGUIDFromString", func_RtlGUIDFromString },
