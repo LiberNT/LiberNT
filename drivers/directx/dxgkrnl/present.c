@@ -3810,12 +3810,16 @@ VOID
 DxgkPresentStopScanout(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
+    PDXGKRNL_PRESENT_QUEUE Queues = Adapter->PresentQueues;
     DXGKARG_SETVIDPNSOURCEVISIBILITY Visibility;
     NTSTATUS Status;
     ULONG Index;
 
     PAGED_CODE();
     ASSERT(Adapter->KmdExclusiveOwnerThread == PsGetCurrentThread());
+    for (Index = 0; Queues != NULL && Index < Adapter->PresentQueueCount; ++Index)
+        InterlockedIncrement(&Queues[Index].HiddenEpoch);
+    InterlockedExchange(&Adapter->DeferredVisibleSourceMask, 0);
     if (DXGK_CB(Adapter, DxgkDdiSetVidPnSourceVisibility) != NULL && DxgkAcquireMiniportCallback(Adapter))
     {
         for (Index = 0; Index < Adapter->PresentQueueCount; ++Index)

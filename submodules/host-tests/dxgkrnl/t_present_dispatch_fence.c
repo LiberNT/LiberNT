@@ -82,6 +82,7 @@ PDXGMMS2_ADAPTER_CONTEXT Dxgmms2ReferenceAdapterContext(DXGMMS2_ADAPTER_HANDLE H
 VOID Dxgmms2DereferenceAdapterContext(PDXGMMS2_ADAPTER_CONTEXT Object) { (void)Object; }
 BOOLEAN FASTCALL KeTestSpinLock(PKSPIN_LOCK Lock) { return !*Lock; }
 BOOLEAN DxgkAcquireKmdCall(PDXGKRNL_ADAPTER A) { if (Refuse) return FALSE; ++Calls; return TRUE; }
+VOID DxgkpFlipStop(PDXGKRNL_ADAPTER A, D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId) { }
 BOOLEAN DxgkAcquireKmdCallForDispatch(PDXGKRNL_ADAPTER A) { return DxgkAcquireKmdCall(A); }
 VOID DxgkSyncObjectReleaseTrackedSignal(PVOID Object, BOOLEAN Completed, UINT64 Value) { HOST_CHECK(!Object); }
 VOID DxgkReleaseKmdCall(PDXGKRNL_ADAPTER A) { HOST_CHECK(Calls > 0); --Calls; }
@@ -936,6 +937,34 @@ static VOID CheckStopRendering(VOID)
     End();
 }
 
+/* After a power loss a source waits for its first new frame, although it showed one before */
+static VOID CheckWakeVisibility(VOID)
+{
+    LONG Epoch;
+
+    Start();
+    KeInitializeMutex(&Queue.MmioPresentMutex, 0);
+    KeInitializeEvent(&Adapter.PresentStopEvent, NotificationEvent, FALSE);
+    KeInitializeEvent(&Adapter.PresentQueueCallsDrainedEvent, NotificationEvent, TRUE);
+    InitializeListHead(&Queue.MmioUnconfirmedList);
+    Epoch = DxgkPresentGetSourceEpoch(&Adapter, 0);
+    DxgkPresentAccountFrame(&Adapter, 0, Epoch);
+    HOST_CHECK(!DxgkPresentDeferVisibility(&Adapter, 0));
+    InterlockedOr(&Adapter.DeferredVisibleSourceMask, 1);
+    Adapter.KmdExclusiveOwnerThread = PsGetCurrentThread();
+    InterlockedExchange(&Adapter.PresentQueueStopping, 1);
+    DxgkPresentStopScanout(&Adapter);
+    HOST_CHECK(Adapter.DeferredVisibleSourceMask == 0);
+    DxgkPresentResume(&Adapter);
+    Adapter.KmdExclusiveOwnerThread = NULL;
+    HOST_CHECK_MSG(DxgkPresentDeferVisibility(&Adapter, 0), "a source becomes visible before it has a frame");
+    DxgkPresentAccountFrame(&Adapter, 0, Epoch);
+    HOST_CHECK_MSG(DxgkPresentDeferVisibility(&Adapter, 0), "a frame from before the power loss makes it visible");
+    DxgkPresentAccountFrame(&Adapter, 0, DxgkPresentGetSourceEpoch(&Adapter, 0));
+    HOST_CHECK(!DxgkPresentDeferVisibility(&Adapter, 0) && Adapter.DeferredVisibleSourceMask == 0);
+    End();
+}
+
 static VOID CheckImmediate(VOID)
 {
     Start();
@@ -1597,6 +1626,7 @@ int main(void)
     CheckReservationFailure(FALSE);
     CheckStop();
     CheckStopRendering();
+    CheckWakeVisibility();
     CheckImmediate();
     CheckPriority();
     CheckCancellation(FALSE);
