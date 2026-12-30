@@ -1755,6 +1755,36 @@ static void test_mounted_folder(void)
     ok(ret, "got error %lu\n", GetLastError());
 }
 
+#ifdef __LIBERNT__
+static void test_short_fsname(HANDLE file, DWORD label_size, DWORD expected)
+{
+    WCHAR label[MAX_PATH + 1], unchanged[MAX_PATH + 1], fsname[2];
+    DWORD size, serial, filename_len, flags, error;
+    BOOL ret;
+
+    memset(unchanged, 0xcc, sizeof(unchanged));
+    for (size = 0; size < 2; ++size)
+    {
+        winetest_push_context("handle %p, label size %lu, fsname size %lu", file, label_size, size);
+        memset(label, 0xcc, sizeof(label));
+        memset(fsname, 0xcc, sizeof(fsname));
+        serial = filename_len = flags = 0xdeadbeef;
+        SetLastError(0xdeadbeef);
+        ret = pGetVolumeInformationByHandleW(file, label, label_size, &serial,
+                                            &filename_len, &flags, fsname, size);
+        error = GetLastError();
+        ok(!ret, "expected failure\n");
+        ok(error == expected, "expected error %lu, got %lu\n", expected, error);
+        ok(!memcmp(label, unchanged, sizeof(label)), "changed volume label\n");
+        ok(serial == 0xdeadbeef, "changed serial to %#lx\n", serial);
+        ok(filename_len == 0xdeadbeef, "changed filename length to %lu\n", filename_len);
+        ok(flags == 0xdeadbeef, "changed flags to %#lx\n", flags);
+        ok(!memcmp(fsname, unchanged, sizeof(fsname)), "changed file system name\n");
+        winetest_pop_context();
+    }
+}
+#endif
+
 static void test_GetVolumeInformationByHandle(void)
 {
     char DECLSPEC_ALIGN(8) buffer[50];
@@ -1815,6 +1845,12 @@ static void test_GetVolumeInformationByHandle(void)
     ok(!wcscmp( fsname, attr_info->FileSystemName ), "expected fsname %s, got %s\n",
             debugstr_w( attr_info->FileSystemName ), debugstr_w( fsname ));
     ok(wcslen( fsname ) == attr_info->FileSystemNameLength / sizeof(WCHAR), "got %Iu\n", wcslen( fsname ));
+
+#ifdef __LIBERNT__
+    test_short_fsname(file, MAX_PATH + 1, ERROR_MORE_DATA);
+    test_short_fsname(file, 0, ERROR_MORE_DATA);
+    test_short_fsname(INVALID_HANDLE_VALUE, MAX_PATH + 1, ERROR_INVALID_HANDLE);
+#endif
 
     SetLastError(0xdeadbeef);
     ret = pGetVolumeInformationByHandleW( file, NULL, 0, NULL, &filename_len, &flags, fsname, 2 );
