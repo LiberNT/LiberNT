@@ -1155,6 +1155,28 @@ IntRemoveHook(PVOID Object)
     return TRUE;
 }
 
+/* Hooks end with the thread they are on, whichever thread installed them */
+VOID
+FASTCALL
+IntRemoveThreadHooks(PTHREADINFO pti)
+{
+    PHOOK Hook;
+    ULONG i;
+
+    ASSERT(UserIsEnteredExclusive());
+
+    for (i = 0; i < NB_HOOKS; i++)
+    {
+        while (!IsListEmpty(&pti->aphkStart[i]))
+        {
+            Hook = CONTAINING_RECORD(pti->aphkStart[i].Flink, HOOK, Chain);
+            ASSERT(Hook->ptiHooked == pti);
+            IntRemoveHook(Hook);
+        }
+    }
+    ASSERT(pti->fsHooks == 0);
+}
+
 /*
   Win32k Kernel Space Hook Caller.
  */
@@ -1700,7 +1722,7 @@ NtUserSetWindowsHookEx( HINSTANCE Mod,
        }
     }
 
-    Hook = UserCreateObject(gHandleTable, NULL, ptiHook, (PHANDLE)&Handle, TYPE_HOOK, sizeof(HOOK));
+    Hook = UserCreateObject(gHandleTable, NULL, pti, (PHANDLE)&Handle, TYPE_HOOK, sizeof(HOOK));
 
     if (!Hook)
     {

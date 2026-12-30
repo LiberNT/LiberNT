@@ -634,30 +634,6 @@ DestroyTimersForWindow(PTHREADINFO pti, PWND Window)
 }
 
 BOOL FASTCALL
-DestroyTimersForThread(PTHREADINFO pti)
-{
-   PLIST_ENTRY pLE = TimersListHead.Flink;
-   PTIMER pTmr;
-   BOOL TimersRemoved = FALSE;
-
-   TimerEnterExclusive();
-
-   while(pLE != &TimersListHead)
-   {
-      pTmr = CONTAINING_RECORD(pLE, TIMER, ptmrList);
-      pLE = pLE->Flink; /* get next timer list entry before current timer is removed */
-      if ((pTmr) && (pTmr->pti == pti))
-      {
-         TimersRemoved = RemoveTimer(pTmr);
-      }
-   }
-
-   TimerLeave();
-
-   return TimersRemoved;
-}
-
-BOOL FASTCALL
 IntKillTimer(PWND Window, UINT_PTR IDEvent, BOOL SystemTimer)
 {
    PTIMER pTmr = NULL;
@@ -746,7 +722,15 @@ NtUserSetTimer
    UserEnterExclusive();
    if (hWnd) Window = UserGetWindowObject(hWnd);
 
-   ret = IntSetTimer(Window, nIDEvent, uElapse, lpTimerFunc, TMRF_TIFROMWND);
+   if (Window && Window->head.pti->ppi != PsGetCurrentProcessWin32Process())
+   {
+      EngSetLastError(ERROR_ACCESS_DENIED);
+      ret = 0;
+   }
+   else
+   {
+      ret = IntSetTimer(Window, nIDEvent, uElapse, lpTimerFunc, TMRF_TIFROMWND);
+   }
 
    UserLeave();
    TRACE("Leave NtUserSetTimer, ret=%u\n", ret);
