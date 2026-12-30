@@ -37,6 +37,28 @@ class DepcheckPathTests(unittest.TestCase):
             graph = DEPCHECK.Graph(directory)
             self.assertIn(str(build / "generated" / "file.h"), graph.producer)
 
+    def test_relative_workdir_is_normalized(self):
+        with tempfile.TemporaryDirectory() as directory:
+            build = pathlib.Path(directory)
+            (build / "build.ninja").write_text(
+                "cmake_ninja_workdir = ./generated/\n"
+                "build ${cmake_ninja_workdir}file.h: phony\n",
+                encoding="utf-8",
+            )
+            graph = DEPCHECK.Graph(directory)
+            self.assertIn(str(build / "generated" / "file.h"), graph.producer)
+
+    def test_dollar_in_workdir_stays_literal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            build = pathlib.Path(directory)
+            (build / "build.ninja").write_text(
+                "cmake_ninja_workdir = generated/$$cache/\n"
+                "build ${cmake_ninja_workdir}file.h: phony\n",
+                encoding="utf-8",
+            )
+            graph = DEPCHECK.Graph(directory)
+            self.assertIn(str(build / "generated" / "$cache" / "file.h"), graph.producer)
+
     def test_default_reaches_generated_dependency(self):
         with tempfile.TemporaryDirectory() as directory:
             build = pathlib.Path(directory)
@@ -66,6 +88,10 @@ class DepcheckPathTests(unittest.TestCase):
             ),
             "cmake_ninja_workdir-extra/generated.h",
         )
+
+    def test_malformed_variable_and_trailing_dollar(self):
+        self.assertEqual(DEPCHECK.unescape("${cmake_ninja_workdir"), "{cmake_ninja_workdir")
+        self.assertEqual(DEPCHECK.unescape("trailing$"), "trailing$")
 
 
 if __name__ == "__main__":
