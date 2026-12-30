@@ -184,6 +184,7 @@ list(APPEND SOURCE
     MenuKeyboardCues.c
     MenuUI.c
     MenuItemData.c
+    MenuOfEndedThread.c
     MenuBarBackground.c
     MenuWindowBarInfo.c
     SystemMenuBarInfo.c
