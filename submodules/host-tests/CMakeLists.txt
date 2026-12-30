@@ -185,6 +185,7 @@ option(HOST_TEST_NCRYPT "Build native key storage library tests" ON)
 option(HOST_TEST_CRYPT32 "Build native certificate library tests" ON)
 option(HOST_TEST_MSRLE32 "Build native run length video codec tests" ON)
 option(HOST_TEST_USERENV "Build native user environment library tests" ON)
+option(HOST_TEST_MSXML3 "Build native XML parser tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_EVENTLOG)
     add_subdirectory(eventlog)
@@ -818,4 +819,8 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_USERENV)
     add_subdirectory(userenv)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_MSXML3)
+    add_subdirectory(msxml3)
 endif()
