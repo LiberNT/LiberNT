@@ -2232,7 +2232,7 @@ Arguments:
                             Index = WindowRelativeHint - 2;
                             ClustersFound = Desired;
 
-                            if (FatIsFat32(Vcb))  {
+                            if (FatIsFat32(Vcb) && (Vcb->NumberOfWindows > 1))  {
 
                                 //
                                 //  We're now up against the end of the current window,  so indicate that we
@@ -2247,8 +2247,8 @@ Arguments:
                             else {
 
                                 //
-                                //  FAT 12/16 - we've run up against the end of the volume.  Clear the
-                                //  hint,  since we now have no idea where to look.
+                                //  Only one window - we've run up against the end of the volume.  Clear
+                                //  the hint,  since we now have no idea where to look.
                                 //
 
                                 WindowRelativeHint = 0;
@@ -2316,11 +2316,13 @@ Arguments:
 
                             //
                             //  If we just ran up to the end of a window,  set up a hint that
-                            //  we'd like the next consecutive window after this one. (FAT32 only)
+                            //  we'd like the next consecutive window after this one. (FAT32 with more
+                            //  than one window only)
                             //
 
                             if ( ((Index + ClustersFound) == Vcb->FreeClusterBitMap.SizeOfBitMap) &&
-                                 FatIsFat32( Vcb)
+                                 FatIsFat32( Vcb) &&
+                                 (Vcb->NumberOfWindows > 1)
                                )  {
 
                                 SelectNextContigWindow = TRUE;
