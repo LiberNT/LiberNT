@@ -18,3 +18,8 @@ host_c_test(NAME avifil32.avi_headers SOURCE t_avi_headers.c
     DEFINES __WINESRC__ WINE_NO_TRACE_MSGS WINE_NO_DEBUG_MSGS _WINSOCK2API_ _WINSOCKAPI_ _msize=malloc_usable_size
     OPTIONS -ffunction-sections -fdata-sections -fsanitize=address -fno-omit-frame-pointer
     LIBS -Wl,--gc-sections -fsanitize=address)
+
+host_c_test(NAME avifil32.acm_stream SOURCE t_acm_stream.c
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/avifil32 ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/wine
+    DEFINES __WINESRC__ WINE_NO_TRACE_MSGS WINE_NO_DEBUG_MSGS _WINSOCK2API_ _WINSOCKAPI_
+    OPTIONS -fsanitize=address -fno-omit-frame-pointer LIBS -fsanitize=address)
