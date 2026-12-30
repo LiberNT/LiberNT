@@ -9,6 +9,7 @@
 #include <winsock2.h>
 #include <undocshell.h>
 #include <shellutils.h>
+#include <shlguid_undoc.h>
 #include <heldserver.h>
 #include <uncshare.h>
 #include "../include/waitlimit.h"
@@ -223,6 +224,45 @@ static void AskPin(IShellFolder *Parent, PCUITEMID_CHILD Child, PCIDLIST_ABSOLUT
         }
         DestroyMenu(Popup);
     }
+}
+
+static void RunPinCommand(REFCLSID Command, PCIDLIST_ABSOLUTE Folder, PCWSTR Place, PCWSTR Neighbour)
+{
+    CComPtr<IShellItemArray> Items;
+    CComPtr<IExecuteCommand> Execute;
+    CComPtr<IObjectWithSelection> Selection;
+    WCHAR Parameters[MAX_PATH + 32];
+
+    ok_hr(SHCreateShellItemArrayFromIDLists(1, &Folder, &Items), S_OK);
+    ok_hr(CoCreateInstance(Command, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARG(IExecuteCommand, &Execute)), S_OK);
+    if (!Items || !Execute)
+        return;
+    ok_hr(Execute->QueryInterface(IID_PPV_ARG(IObjectWithSelection, &Selection)), S_OK);
+    if (!Selection)
+        return;
+    ok_hr(Selection->SetSelection(Items), S_OK);
+    if (Place)
+    {
+        StringCchPrintfW(Parameters, _countof(Parameters), L"%s %s", Place, Neighbour);
+        ok_hr(Execute->SetParameters(Parameters), S_OK);
+    }
+    ok_hr(Execute->Execute(), S_OK);
+}
+
+/* puts a folder of this computer next to the pinned one, as the navigation pane does */
+static void AskPinOrder(IShellFolder *Parent, PCUITEMID_CHILD Child, PCIDLIST_ABSOLUTE Item)
+{
+    CComHeapPtr<ITEMIDLIST_ABSOLUTE> Local;
+    WCHAR Path[MAX_PATH], Slow[MAX_PATH];
+
+    GetSystemDirectoryW(Path, _countof(Path));
+    ok_hr(SHParseDisplayName(Path, NULL, &Local, 0, NULL), S_OK);
+    ok(SHGetPathFromIDListW(Item, Slow), "The folder has no path\n");
+    RunPinCommand(CLSID_PinToFrequentCommand, Item, NULL, NULL);
+    RunPinCommand(CLSID_PinToFrequentCommand, Local, L"/insert-before", Slow);
+    RunPinCommand(CLSID_PinToFrequentCommand, Local, L"/move-after", Slow);
+    RunPinCommand(CLSID_UnpinFromFrequentCommand, Local, NULL, NULL);
+    RunPinCommand(CLSID_UnpinFromFrequentCommand, Item, NULL, NULL);
 }
 
 static void AskLink(IShellFolder *Parent, PCUITEMID_CHILD Child, PCIDLIST_ABSOLUTE Item)
@@ -452,6 +492,10 @@ START_TEST(FolderCallsSlow)
     TestCall("Menu", 151, FALSE, AskMenu);
     TestCall("Program menu", 152, FALSE, AskProgramMenu);
     TestCall("Quick access", 153, FALSE, AskPin);
+    if (is_reactos())
+        TestCall("Quick access order", 158, FALSE, AskPinOrder);
+    else
+        skip("Only LiberNT takes the place of a pin as a parameter\n");
     TestCall("Link", 154, FALSE, AskLink);
     TestCall("Drive menu", 155, TRUE, AskMenu);
     TestCall("Drive program menu", 156, TRUE, AskProgramMenu);
