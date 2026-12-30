@@ -290,12 +290,35 @@ CheckInputDesktop(UINT Round, PCWSTR Expected)
     CloseDesktop(Desktop);
 }
 
+typedef struct _DESKTOP_ORDER
+{
+    PCWSTR Names[2];
+    UINT Position[2];
+    UINT Count;
+} DESKTOP_ORDER, *PDESKTOP_ORDER;
+
+static BOOL CALLBACK
+FindDesktop(PWSTR Name, LPARAM Parameter)
+{
+    PDESKTOP_ORDER Order = (PDESKTOP_ORDER)Parameter;
+    UINT i;
+
+    Order->Count++;
+    for (i = 0; i < ARRAYSIZE(Order->Names); i++)
+    {
+        if (!wcscmp(Name, Order->Names[i]))
+            Order->Position[i] = Order->Count;
+    }
+    return TRUE;
+}
+
 /* The input of a closed desktop goes to the newest desktop that is left */
 static VOID
 TestInputAfterClose(UINT Round, UINT First, HDESK InputDesktop)
 {
     WCHAR Names[2][64];
     HDESK Desktops[2], Closed;
+    DESKTOP_ORDER Order = {{Names[0], Names[1]}};
     UINT i;
 
     for (i = 0; i < ARRAYSIZE(Desktops); i++)
@@ -304,6 +327,10 @@ TestInputAfterClose(UINT Round, UINT First, HDESK InputDesktop)
         Desktops[i] = CreateDesktopW(Names[i], NULL, NULL, 0, GENERIC_ALL, NULL);
         ok(Desktops[i] != NULL, "Close %u: CreateDesktopW failed: %lu\n", Round, GetLastError());
     }
+    ok(EnumDesktopsW(GetProcessWindowStation(), FindDesktop, (LPARAM)&Order), "Close %u: EnumDesktopsW failed: %lu\n",
+       Round, GetLastError());
+    ok(Order.Position[1] != 0 && Order.Position[1] < Order.Position[0],
+       "Close %u: the newest desktop is number %u, the one before it number %u\n", Round, Order.Position[1], Order.Position[0]);
     ok(SwitchDesktop(Desktops[First]), "Close %u: SwitchDesktop failed: %lu\n", Round, GetLastError());
     ok(CloseDesktop(Desktops[First]), "Close %u: CloseDesktop failed: %lu\n", Round, GetLastError());
 
