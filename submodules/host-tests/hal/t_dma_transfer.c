@@ -55,6 +55,7 @@ typedef struct
     ULONG Calls;
     PSCATTER_GATHER_LIST List;
     UCHAR ListBuffer[FIELD_OFFSET(SCATTER_GATHER_LIST, Elements[64])];
+    DECLSPEC_ALIGN(16) UCHAR CallerBuffer[2048];
     UCHAR Expected[CHUNKS * CHUNK_PAGES * PAGE_SIZE], Before[CHUNKS * CHUNK_PAGES * PAGE_SIZE];
 } TRANSFER;
 
@@ -136,6 +137,9 @@ static VOID CreateBuffer(BUFFER *Buffer, ULONG ChunkCount, ULONG MaximumPages)
         Chunk->Mdl.StartVa = (PVOID)(ULONG_PTR)(0x10000000 * (i + 1));
         Chunk->Mdl.ByteOffset = Offset;
         Chunk->Mdl.ByteCount = (Chunk->Pages - 1) * PAGE_SIZE + 1 + Random(PAGE_SIZE - Offset);
+        /* An MDL inside of a chain may describe nothing */
+        if (i != 0 && i + 1 < ChunkCount && Random(4) == 0)
+            Chunk->Mdl.ByteCount = 0;
         Chunk->Mdl.MappedSystemVa = Chunk->Memory + Offset;
         Chunk->Mdl.MdlFlags = MDL_MAPPED_TO_SYSTEM_VA | MDL_PAGES_LOCKED;
         Chunk->Mdl.Next = i + 1 < ChunkCount ? &Buffer->Chunks[i + 1].Mdl : NULL;
@@ -249,7 +253,8 @@ static ULONG CountRegisters(TRANSFER *Transfer)
     {
         ULONG Bytes = min(Left, Mdl->ByteCount - Offset);
 
-        Count += ADDRESS_AND_SIZE_TO_SPAN_PAGES((PUCHAR)MmGetMdlVirtualAddress(Mdl) + Offset, Bytes);
+        if (Bytes)
+            Count += ADDRESS_AND_SIZE_TO_SPAN_PAGES((PUCHAR)MmGetMdlVirtualAddress(Mdl) + Offset, Bytes);
         Left -= Bytes;
     }
     return Count;
@@ -379,6 +384,37 @@ static VOID FinishList(TRANSFER *Transfer)
         CheckBuffer(Transfer, Transfer->Length);
 }
 
+static UCHAR Context[DMA_TRANSFER_CONTEXT_SIZE_V1];
+
+/* The caller gets the list at once, and frees the channel itself */
+static VOID MapSynchronous(TRANSFER *Transfer)
+{
+    PDMA_OPERATIONS Operations = Transfer->Adapter->DmaOperations;
+    PMDL Mdl = &Transfer->Buffer.Chunks[0].Mdl;
+    BOOLEAN CallerBuffer = Random(2);
+    ULONG Allocated = HostPoolAllocations;
+    NTSTATUS Status;
+
+    Operations->InitializeDmaTransferContext(Transfer->Adapter, Context);
+    if (CallerBuffer)
+        Status = Operations->BuildScatterGatherListEx(Transfer->Adapter, &Transfer->Device, Context, Mdl, Transfer->Offset,
+                                                      Transfer->Length, DMA_SYNCHRONOUS_CALLBACK, NULL, NULL, Transfer->WriteToDevice,
+                                                      Transfer->CallerBuffer, sizeof(Transfer->CallerBuffer), NULL, NULL,
+                                                      &Transfer->List);
+    else
+        Status = Operations->GetScatterGatherListEx(Transfer->Adapter, &Transfer->Device, Context, Mdl, Transfer->Offset,
+                                                    Transfer->Length, DMA_SYNCHRONOUS_CALLBACK, NULL, NULL, Transfer->WriteToDevice,
+                                                    NULL, NULL, &Transfer->List);
+    if (Status != STATUS_SUCCESS || !Transfer->List)
+        HostFail("%s: a list at once gave %#x", Transfer->Kind->Name, (unsigned)Status);
+    HOST_CHECK(HostPoolAllocations - Allocated == !CallerBuffer);
+    HOST_CHECK(CallerBuffer == ((PUCHAR)Transfer->List >= Transfer->CallerBuffer &&
+                                (PUCHAR)Transfer->List < Transfer->CallerBuffer + sizeof(Transfer->CallerBuffer)));
+    HOST_CHECK_MSG(!ChannelIsFree(Transfer->Adapter), "%s: the channel is free before the caller frees it", Transfer->Kind->Name);
+    Operations->FreeAdapterObject(Transfer->Adapter, DeallocateObjectKeepRegisters);
+    HOST_CHECK(ChannelIsFree(Transfer->Adapter));
+}
+
 static VOID MapExtended(TRANSFER *Transfer)
 {
     PSCATTER_GATHER_LIST List = (PSCATTER_GATHER_LIST)Transfer->ListBuffer;
@@ -472,6 +508,16 @@ static VOID TestList(VOID)
 static VOID TestListOfChain(VOID)
 {
     RunTransfers(CurrentKind, CHUNKS, MapList, FinishList);
+}
+
+static VOID TestSynchronousList(VOID)
+{
+    RunTransfers(CurrentKind, 1, MapSynchronous, FinishList);
+}
+
+static VOID TestSynchronousListOfChain(VOID)
+{
+    RunTransfers(CurrentKind, CHUNKS, MapSynchronous, FinishList);
 }
 
 static VOID TestExtended(VOID)
@@ -661,6 +707,7 @@ static VOID TestListParameters(VOID)
     InitializeDma();
     Adapter = (PADAPTER_OBJECT)GetAdapter(MasterDescription(32, TRUE, 2 * PAGE_SIZE), NULL);
     Operations = ((PDMA_ADAPTER)Adapter)->DmaOperations;
+    Operations->InitializeDmaTransferContext((PDMA_ADAPTER)Adapter, Context);
     HostIrql = DISPATCH_LEVEL;
     Transfer.Kind = &Kind;
     Transfer.Adapter = (PDMA_ADAPTER)Adapter;
@@ -676,7 +723,7 @@ static VOID TestListParameters(VOID)
     HOST_CHECK(GET(Mdl, Va - 1, 1) == STATUS_INVALID_PARAMETER);
     HOST_CHECK(GET(Mdl, Va, Transfer.Buffer.Bytes + 1) == STATUS_INVALID_PARAMETER);
 #define BUILD(Mdl, Offset, Routine, Completion) \
-    Operations->BuildScatterGatherListEx((PDMA_ADAPTER)Adapter, &Transfer.Device, NULL, Mdl, Offset, 1, 0, Routine, &Transfer, TRUE, \
+    Operations->BuildScatterGatherListEx((PDMA_ADAPTER)Adapter, &Transfer.Device, Context, Mdl, Offset, 1, 0, Routine, &Transfer, TRUE, \
                                          Buffer, sizeof(Buffer), Completion, NULL, NULL)
     HOST_CHECK(BUILD(Mdl, Transfer.Buffer.Bytes, ListIsReady, NULL) == STATUS_INVALID_PARAMETER);
     HOST_CHECK(BUILD(NULL, 0, ListIsReady, NULL) == STATUS_INVALID_PARAMETER);
@@ -689,9 +736,9 @@ static VOID TestListParameters(VOID)
     HOST_CHECK(Transfer.List->NumberOfElements == 1 && Transfer.List->Elements[0].Length == 1);
     Operations->PutScatterGatherList((PDMA_ADAPTER)Adapter, Transfer.List, TRUE);
 
-    HOST_CHECK(Operations->GetScatterGatherListEx((PDMA_ADAPTER)Adapter, &Transfer.Device, NULL, Mdl, Mdl->ByteCount, 1, 0, ListIsReady,
+    HOST_CHECK(Operations->GetScatterGatherListEx((PDMA_ADAPTER)Adapter, &Transfer.Device, Context, Mdl, Mdl->ByteCount, 1, 0, ListIsReady,
                                                   &Transfer, TRUE, NULL, NULL, &Result) == STATUS_SUCCESS);
-    HOST_CHECK(Transfer.Calls == 2 && !Result && Transfer.List->NumberOfElements == 1);
+    HOST_CHECK(Transfer.Calls == 2 && Result == Transfer.List && Transfer.List->NumberOfElements == 1);
     Operations->PutScatterGatherList((PDMA_ADAPTER)Adapter, Transfer.List, TRUE);
 
     /* More pages than the adapter may have registers */
@@ -706,6 +753,192 @@ static VOID TestListParameters(VOID)
     HOST_CHECK(GET(Mdl, MmGetMdlVirtualAddress(Mdl), 4 * PAGE_SIZE) == STATUS_INSUFFICIENT_RESOURCES);
     HOST_CHECK(Transfer.Calls == 2 && HostPoolAllocations - Allocated == 1 && HostPoolFrees - Freed == 1);
     HOST_CHECK(ChannelIsFree((PDMA_ADAPTER)Adapter));
+}
+
+#define BUILD_NOW(Flags, Routine, Buffer, Size, Result) \
+    Operations->BuildScatterGatherListEx(Adapter, &Transfer.Device, Context, Mdl, 0, 4 * PAGE_SIZE, Flags, Routine, &Transfer, FALSE, \
+                                         Buffer, Size, NULL, NULL, Result)
+#define GET_NOW(Flags, Routine, Result) \
+    Operations->GetScatterGatherListEx(Adapter, &Transfer.Device, Context, Mdl, 0, 4 * PAGE_SIZE, Flags, Routine, &Transfer, FALSE, \
+                                       NULL, NULL, Result)
+static const PFN_NUMBER FarPages[] = {0x180000, 0x180002, 0x40000, 0x40001};
+
+static VOID TestSynchronousParameters(VOID)
+{
+    static TRANSFER Transfer = {.Kind = &Kinds[1]};
+    PMDL Mdl = &Transfer.Buffer.Chunks[0].Mdl;
+    PSCATTER_GATHER_LIST List = NULL;
+    PDMA_OPERATIONS Operations;
+    PDMA_ADAPTER Adapter;
+    ULONG Allocated, Freed;
+
+    InitializeDma();
+    HostIrql = DISPATCH_LEVEL;
+    DescribePages(&Transfer.Buffer, FarPages, 4);
+    Adapter = Transfer.Adapter = GetAdapter(MasterDescription(32, TRUE, 15 * PAGE_SIZE), NULL);
+    Operations = Adapter->DmaOperations;
+    Operations->InitializeDmaTransferContext(Adapter, Context);
+    Allocated = HostPoolAllocations;
+    Freed = HostPoolFrees;
+
+    HOST_CHECK(BUILD_NOW(0, NULL, Transfer.CallerBuffer, 2048, &List) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(BUILD_NOW(DMA_SYNCHRONOUS_CALLBACK, NULL, Transfer.CallerBuffer, 2048, NULL) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(BUILD_NOW(DMA_SYNCHRONOUS_CALLBACK, NULL, NULL, 0, &List) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(BUILD_NOW(DMA_SYNCHRONOUS_CALLBACK, NULL, Transfer.CallerBuffer, 64, &List) == STATUS_BUFFER_TOO_SMALL);
+    HOST_CHECK(GET_NOW(0, NULL, &List) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(GET_NOW(DMA_SYNCHRONOUS_CALLBACK, NULL, NULL) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(Operations->GetScatterGatherListEx(Adapter, &Transfer.Device, NULL, Mdl, 0, PAGE_SIZE, 0, ListIsReady, &Transfer, FALSE,
+                                                  NULL, NULL, NULL) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(!List && !Transfer.Calls && ChannelIsFree(Adapter));
+    HOST_CHECK(HostPoolAllocations == Allocated);
+
+    HostPoolFailAfter = 0;
+    HOST_CHECK(GET_NOW(DMA_SYNCHRONOUS_CALLBACK, NULL, &List) == STATUS_INSUFFICIENT_RESOURCES && !List);
+    HostPoolFailAfter = -1;
+    HOST_CHECK(ChannelIsFree(Adapter));
+
+    /* With a routine the channel is free after it, and the caller gets the same list */
+    HOST_CHECK(GET_NOW(DMA_SYNCHRONOUS_CALLBACK, ListIsReady, &List) == STATUS_SUCCESS);
+    HOST_CHECK(Transfer.Calls == 1 && List && List == Transfer.List && ChannelIsFree(Adapter));
+    if (List)
+        Operations->PutScatterGatherList(Adapter, List, FALSE);
+    HOST_CHECK(HostPoolAllocations - Allocated == HostPoolFrees - Freed);
+}
+
+static VOID TestSynchronousBusy(VOID)
+{
+    static TRANSFER Transfer = {.Kind = &Kinds[1]};
+    PMDL Mdl = &Transfer.Buffer.Chunks[0].Mdl;
+    PSCATTER_GATHER_LIST List = (PSCATTER_GATHER_LIST)1, First = NULL, Second = NULL;
+    PDMA_OPERATIONS Operations;
+    ULONG Allocated, Freed, Contiguous;
+    PDMA_ADAPTER Adapter;
+
+    InitializeDma();
+    HostIrql = DISPATCH_LEVEL;
+    DescribePages(&Transfer.Buffer, FarPages, 4);
+    Adapter = Transfer.Adapter = GetAdapter(MasterDescription(32, TRUE, 15 * PAGE_SIZE), NULL);
+    Operations = Adapter->DmaOperations;
+    Operations->InitializeDmaTransferContext(Adapter, Context);
+    Allocated = HostPoolAllocations;
+    Freed = HostPoolFrees;
+
+    /* The channel is held by the first list until the caller frees it */
+    HOST_CHECK(BUILD_NOW(DMA_SYNCHRONOUS_CALLBACK, NULL, Transfer.CallerBuffer, 2048, &First) == STATUS_SUCCESS && First);
+    HOST_CHECK(GET_NOW(DMA_SYNCHRONOUS_CALLBACK, NULL, &List) == STATUS_INSUFFICIENT_RESOURCES);
+    HOST_CHECK_MSG(!List, "a refused request leaves the list %p", List);
+    HOST_CHECK(GET_NOW(DMA_SYNCHRONOUS_CALLBACK, ListIsReady, NULL) == STATUS_INSUFFICIENT_RESOURCES);
+    HOST_CHECK(GET_NOW(0, ListIsReady, NULL) == STATUS_SUCCESS && !Transfer.Calls);
+    Operations->FreeAdapterObject(Adapter, DeallocateObjectKeepRegisters);
+    HOST_CHECK_MSG(Transfer.Calls == 1, "%u of one waiting requests got the channel", Transfer.Calls);
+    if (Transfer.Calls)
+        Operations->PutScatterGatherList(Adapter, Transfer.List, FALSE);
+
+    /* The next list may come before the first one is given back */
+    HOST_CHECK(GET_NOW(DMA_SYNCHRONOUS_CALLBACK, NULL, &Second) == STATUS_SUCCESS && Second && Second != First);
+    Operations->FreeAdapterObject(Adapter, DeallocateObjectKeepRegisters);
+    if (First)
+        Operations->PutScatterGatherList(Adapter, First, FALSE);
+    if (Second)
+        Operations->PutScatterGatherList(Adapter, Second, FALSE);
+    HOST_CHECK(ChannelIsFree(Adapter));
+    HOST_CHECK(HostPoolAllocations - Allocated == HostPoolFrees - Freed);
+
+    /* No registers are left: the request does not wait for them */
+    Contiguous = 0;
+    ContiguousFailAfter = 0;
+    while (GET_NOW(DMA_SYNCHRONOUS_CALLBACK, NULL, &List) == STATUS_SUCCESS && Contiguous < 1000)
+    {
+        Operations->FreeAdapterObject(Adapter, DeallocateObjectKeepRegisters);
+        Contiguous++;
+    }
+    HOST_CHECK_MSG(Contiguous && Contiguous < 1000, "%u lists", Contiguous);
+    HOST_CHECK(!List && ChannelIsFree(Adapter));
+}
+
+static ULONG Unmapped;
+
+VOID NTAPI MmUnmapLockedPages(PVOID BaseAddress, PMDL Mdl)
+{
+    HOST_CHECK(BaseAddress == Mdl->MappedSystemVa && (Mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA));
+    Mdl->MdlFlags &= ~MDL_MAPPED_TO_SYSTEM_VA;
+    Unmapped++;
+}
+
+static VOID CheckMappedMdl(PSCATTER_GATHER_LIST List, PMDL Mdl)
+{
+    ULONG i, Page;
+
+    for (i = 0; i < List->NumberOfElements && Mdl; i++, Mdl = Mdl->Next)
+    {
+        ULONGLONG Address = List->Elements[i].Address.QuadPart;
+
+        HOST_CHECK(MmGetMdlByteCount(Mdl) == List->Elements[i].Length && MmGetMdlByteOffset(Mdl) == BYTE_OFFSET(Address));
+        HOST_CHECK((Mdl->MdlFlags & (MDL_PAGES_LOCKED | MDL_MAPPED_TO_SYSTEM_VA | MDL_SOURCE_IS_NONPAGED_POOL)) == MDL_PAGES_LOCKED);
+        for (Page = 0; Page < BYTES_TO_PAGES(BYTE_OFFSET(Address) + List->Elements[i].Length); Page++)
+            HOST_CHECK(MmGetMdlPfnArray(Mdl)[Page] == (Address >> PAGE_SHIFT) + Page);
+    }
+    HOST_CHECK_MSG(i == List->NumberOfElements && !Mdl, "%u of %u elements have an MDL", i, List->NumberOfElements);
+}
+
+static VOID TestMdlOfList(VOID)
+{
+    static TRANSFER Transfer = {.Kind = &Kinds[1]};
+    PMDL Mdl = &Transfer.Buffer.Chunks[0].Mdl, Mapped, Again;
+    PSCATTER_GATHER_LIST List = NULL;
+    PDMA_OPERATIONS Operations;
+    ULONG Allocated, Freed, Bits, Fail;
+    PDMA_ADAPTER Adapter;
+
+    InitializeDma();
+    HostIrql = DISPATCH_LEVEL;
+    DescribePages(&Transfer.Buffer, FarPages, 4);
+    for (Bits = 64; Bits >= 32; Bits -= 32)
+    {
+        Adapter = Transfer.Adapter = GetAdapter(MasterDescription(Bits, TRUE, 15 * PAGE_SIZE), NULL);
+        Operations = Adapter->DmaOperations;
+        Operations->InitializeDmaTransferContext(Adapter, Context);
+        Allocated = HostPoolAllocations;
+        Freed = HostPoolFrees;
+        Unmapped = 0;
+        if (GET_NOW(DMA_SYNCHRONOUS_CALLBACK, NULL, &List) != STATUS_SUCCESS)
+            HostFail("no list");
+        Operations->FreeAdapterObject(Adapter, DeallocateObjectKeepRegisters);
+        HOST_CHECK(Operations->BuildMdlFromScatterGatherList(Adapter, List, NULL, &Mapped) == STATUS_INVALID_PARAMETER);
+
+        if (Bits == 64)
+        {
+            /* The device works in the buffer itself */
+            Mapped = NULL;
+            HOST_CHECK(Operations->BuildMdlFromScatterGatherList(Adapter, List, Mdl, &Mapped) == STATUS_SUCCESS && Mapped == Mdl);
+            Operations->PutScatterGatherList(Adapter, List, FALSE);
+            HOST_CHECK(HostPoolAllocations - Allocated == 1 && HostPoolFrees - Freed == 1);
+            continue;
+        }
+
+        HOST_CHECK(List->NumberOfElements >= 2);
+        for (Fail = 0; Fail < List->NumberOfElements; Fail++)
+        {
+            HostPoolFailAfter = Fail;
+            HOST_CHECK(Operations->BuildMdlFromScatterGatherList(Adapter, List, Mdl, &Mapped) == STATUS_INSUFFICIENT_RESOURCES);
+            HostPoolFailAfter = -1;
+            HOST_CHECK(HostPoolAllocations - Allocated == HostPoolFrees - Freed + 1);
+        }
+
+        Mapped = Again = NULL;
+        HOST_CHECK(Operations->BuildMdlFromScatterGatherList(Adapter, List, Mdl, &Mapped) == STATUS_SUCCESS);
+        if (!Mapped || Mapped == Mdl)
+            HostFail("the list has no MDL of its own");
+        CheckMappedMdl(List, Mapped);
+        HOST_CHECK(Operations->BuildMdlFromScatterGatherList(Adapter, List, Mdl, &Again) == STATUS_SUCCESS && Again == Mapped);
+
+        /* A driver has mapped one part; it goes together with the list */
+        Mapped->MappedSystemVa = &Transfer;
+        Mapped->MdlFlags |= MDL_MAPPED_TO_SYSTEM_VA;
+        Operations->PutScatterGatherList(Adapter, List, FALSE);
+        HOST_CHECK_MSG(Unmapped == 1, "%u parts unmapped", Unmapped);
+        HOST_CHECK(HostPoolAllocations - Allocated == HostPoolFrees - Freed);
+    }
 }
 
 static VOID CheckRead(PCSTR Name, ULONG Kind, const PFN_NUMBER *Numbers, ULONG Count)
@@ -863,8 +1096,10 @@ static VOID TestMappingOfBuffer(VOID)
 
 int main(void)
 {
-    static VOID (*const Cases[])(VOID) = {TestSimple, TestList, TestListOfChain, TestExtended, TestExtendedChain};
-    static const PCSTR Names[] = {"map", "list", "list of a chain", "extended map", "extended map of a chain"};
+    static VOID (*const Cases[])(VOID) = {TestSimple, TestList, TestListOfChain, TestSynchronousList, TestSynchronousListOfChain,
+                                          TestExtended, TestExtendedChain};
+    static const PCSTR Names[] = {"map", "list", "list of a chain", "list at once", "list of a chain at once",
+                                   "extended map", "extended map of a chain"};
     CHAR Name[96];
     ULONG i;
 
@@ -882,6 +1117,9 @@ int main(void)
     RUN_CASE(TestNothingToDo);
     RUN_CASE(TestExtendedParameters);
     RUN_CASE(TestListParameters);
+    RUN_CASE(TestSynchronousParameters);
+    RUN_CASE(TestSynchronousBusy);
+    RUN_CASE(TestMdlOfList);
     RUN_CASE(TestFlushCopies);
     RUN_CASE(TestChain);
     RUN_CASE(TestChainOnePiece);

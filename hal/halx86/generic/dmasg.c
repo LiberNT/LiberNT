@@ -17,6 +17,7 @@ typedef struct _DMA_LIST_REQUEST
     ULONG Length;
     ULONG MapRegisterCount;
     PVOID MapRegisterBase;
+    PMDL MappedMdl;
     PDRIVER_LIST_CONTROL ExecutionRoutine;
     PVOID Context;
     BOOLEAN WriteToDevice;
@@ -137,15 +138,11 @@ HalpListRequestSize(
 }
 
 static
-IO_ALLOCATION_ACTION
-NTAPI
-HalpBuildListCallback(
-    _In_ PDEVICE_OBJECT DeviceObject,
-    _In_ PIRP Irp,
-    _In_ PVOID MapRegisterBase,
-    _In_ PVOID Context)
+VOID
+HalpFillList(
+    _Inout_ PDMA_LIST_REQUEST Request,
+    _In_opt_ PVOID MapRegisterBase)
 {
-    PDMA_LIST_REQUEST Request = Context;
     PSCATTER_GATHER_ELEMENT Element = Request->List.Elements;
     PMDL Mdl = Request->Mdl;
     PUCHAR Va = Request->CurrentVa;
@@ -174,9 +171,40 @@ HalpBuildListCallback(
 
     Request->List.NumberOfElements = (ULONG)(Element - Request->List.Elements);
     Request->List.Reserved = (ULONG_PTR)Request;
+}
+
+static
+IO_ALLOCATION_ACTION
+NTAPI
+HalpBuildListCallback(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PIRP Irp,
+    _In_ PVOID MapRegisterBase,
+    _In_ PVOID Context)
+{
+    PDMA_LIST_REQUEST Request = Context;
+
+    HalpFillList(Request, MapRegisterBase);
     Request->ExecutionRoutine(DeviceObject, Irp, &Request->List, Request->Context);
 
     return DeallocateObjectKeepRegisters;
+}
+
+static
+VOID
+HalpFreeMappedMdl(
+    _Inout_ PDMA_LIST_REQUEST Request)
+{
+    PMDL Mdl;
+
+    while (Request->MappedMdl)
+    {
+        Mdl = Request->MappedMdl;
+        Request->MappedMdl = Mdl->Next;
+        if (Mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA)
+            MmUnmapLockedPages(Mdl->MappedSystemVa, Mdl);
+        IoFreeMdl(Mdl);
+    }
 }
 
 NTSTATUS
@@ -251,20 +279,22 @@ HalpGetDmaTransferInfo(
 }
 
 NTSTATUS
-NTAPI
-HalBuildScatterGatherList(
+HalpStartListRequest(
     _In_ PADAPTER_OBJECT AdapterObject,
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_ PMDL Mdl,
     _In_ PVOID CurrentVa,
     _In_ ULONG Length,
-    _In_ PDRIVER_LIST_CONTROL ExecutionRoutine,
+    _In_opt_ PDRIVER_LIST_CONTROL ExecutionRoutine,
     _In_opt_ PVOID Context,
     _In_ BOOLEAN WriteToDevice,
     _Out_writes_bytes_opt_(ScatterGatherBufferLength) PVOID ScatterGatherBuffer,
-    _In_ ULONG ScatterGatherBufferLength)
+    _In_ ULONG ScatterGatherBufferLength,
+    _In_ BOOLEAN MayWait,
+    _Out_opt_ PSCATTER_GATHER_LIST *ScatterGatherList)
 {
     PDMA_LIST_REQUEST Request = ScatterGatherBuffer;
+    PVOID MapRegisterBase = NULL;
     ULONG Size, MapRegisterCount;
     NTSTATUS Status;
 
@@ -290,21 +320,64 @@ HalBuildScatterGatherList(
     Request->Wcb.DeviceObject = DeviceObject;
     Request->Wcb.DeviceContext = Request;
     Request->Wcb.CurrentIrp = DeviceObject->CurrentIrp;
+    Request->Wcb.DeviceRoutine = ExecutionRoutine ? HalpBuildListCallback : NULL;
+    Request->Wcb.NumberOfMapRegisters = MapRegisterCount;
     Request->AdapterObject = AdapterObject;
     Request->Mdl = Mdl;
     Request->CurrentVa = CurrentVa;
     Request->Length = Length;
     Request->MapRegisterCount = MapRegisterCount;
+    Request->MappedMdl = NULL;
     Request->ExecutionRoutine = ExecutionRoutine;
     Request->Context = Context;
     Request->WriteToDevice = WriteToDevice;
     Request->CallerBuffer = ScatterGatherBuffer != NULL;
 
-    Status = HalAllocateAdapterChannel(AdapterObject, &Request->Wcb, MapRegisterCount, HalpBuildListCallback);
-    if (!NT_SUCCESS(Status) && !ScatterGatherBuffer)
-        ExFreePoolWithTag(Request, TAG_DMA);
+    if (ScatterGatherList)
+        *ScatterGatherList = &Request->List;
+
+    Status = HalpRequestChannel(AdapterObject, &Request->Wcb, MayWait, ExecutionRoutine ? NULL : &MapRegisterBase);
+    if (!NT_SUCCESS(Status))
+    {
+        if (ScatterGatherList)
+            *ScatterGatherList = NULL;
+        if (!ScatterGatherBuffer)
+            ExFreePoolWithTag(Request, TAG_DMA);
+        return Status;
+    }
+
+    if (!ExecutionRoutine)
+        HalpFillList(Request, MapRegisterBase);
 
     return Status;
+}
+
+NTSTATUS
+NTAPI
+HalBuildScatterGatherList(
+    _In_ PADAPTER_OBJECT AdapterObject,
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PMDL Mdl,
+    _In_ PVOID CurrentVa,
+    _In_ ULONG Length,
+    _In_ PDRIVER_LIST_CONTROL ExecutionRoutine,
+    _In_opt_ PVOID Context,
+    _In_ BOOLEAN WriteToDevice,
+    _Out_writes_bytes_opt_(ScatterGatherBufferLength) PVOID ScatterGatherBuffer,
+    _In_ ULONG ScatterGatherBufferLength)
+{
+    return HalpStartListRequest(AdapterObject,
+                                DeviceObject,
+                                Mdl,
+                                CurrentVa,
+                                Length,
+                                ExecutionRoutine,
+                                Context,
+                                WriteToDevice,
+                                ScatterGatherBuffer,
+                                ScatterGatherBufferLength,
+                                TRUE,
+                                NULL);
 }
 
 NTSTATUS
@@ -361,7 +434,58 @@ HalPutScatterGatherList(
     }
 
     IoFreeMapRegisters(AdapterObject, Request->MapRegisterBase, Request->MapRegisterCount);
+    HalpFreeMappedMdl(Request);
 
     if (!Request->CallerBuffer)
         ExFreePoolWithTag(Request, TAG_DMA);
+}
+
+NTSTATUS
+NTAPI
+HalpBuildMdlFromScatterGatherList(
+    _In_ PDMA_ADAPTER DmaAdapter,
+    _In_ PSCATTER_GATHER_LIST ScatterGather,
+    _In_ PMDL OriginalMdl,
+    _Out_ PMDL *TargetMdl)
+{
+    PDMA_LIST_REQUEST Request = (PDMA_LIST_REQUEST)ScatterGather->Reserved;
+    PSCATTER_GATHER_ELEMENT Element;
+    PMDL Mdl, *Link;
+    ULONG Index, Page;
+
+    if (!OriginalMdl)
+        return STATUS_INVALID_PARAMETER;
+
+    if (!((PADAPTER_OBJECT)DmaAdapter)->NeedsMapRegisters)
+    {
+        *TargetMdl = OriginalMdl;
+        return STATUS_SUCCESS;
+    }
+
+    if (Request->MappedMdl)
+    {
+        *TargetMdl = Request->MappedMdl;
+        return STATUS_SUCCESS;
+    }
+
+    Link = &Request->MappedMdl;
+    for (Index = 0; Index < ScatterGather->NumberOfElements; Index++)
+    {
+        Element = &ScatterGather->Elements[Index];
+        Mdl = IoAllocateMdl(UlongToPtr(BYTE_OFFSET(Element->Address.LowPart)), Element->Length, FALSE, FALSE, NULL);
+        if (!Mdl)
+        {
+            HalpFreeMappedMdl(Request);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+
+        for (Page = 0; Page < ADDRESS_AND_SIZE_TO_SPAN_PAGES(Element->Address.LowPart, Element->Length); Page++)
+            MmGetMdlPfnArray(Mdl)[Page] = (PFN_NUMBER)(Element->Address.QuadPart >> PAGE_SHIFT) + Page;
+        Mdl->MdlFlags |= MDL_PAGES_LOCKED;
+        *Link = Mdl;
+        Link = &Mdl->Next;
+    }
+
+    *TargetMdl = Request->MappedMdl;
+    return STATUS_SUCCESS;
 }

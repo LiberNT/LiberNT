@@ -102,7 +102,7 @@ static VOID TestTable(VOID)
     HOST_CHECK(LiveObjects() == 0);
 }
 
-static VOID CheckInfo(PCSTR Name, DEVICE_DESCRIPTION Description, ULONG Width, ULONG Counter, ULONG Limit)
+static VOID CheckInfo(PCSTR Name, DEVICE_DESCRIPTION Description, ULONG Width, ULONG Counter, ULONG Limit, ULONG Flags)
 {
     PDMA_ADAPTER Adapter = GetAdapter(Description, NULL);
     DMA_ADAPTER_INFO Info = {.Version = DMA_ADAPTER_INFO_VERSION1};
@@ -111,7 +111,8 @@ static VOID CheckInfo(PCSTR Name, DEVICE_DESCRIPTION Description, ULONG Width, U
     HOST_CHECK_MSG(Info.V1.DmaAddressWidth == Width, "%s: %u address bits", Name, Info.V1.DmaAddressWidth);
     HOST_CHECK_MSG(Info.V1.ReadDmaCounterAvailable == Counter, "%s: counter %u", Name, Info.V1.ReadDmaCounterAvailable);
     HOST_CHECK_MSG(Info.V1.ScatterGatherLimit == Limit, "%s: %#x elements", Name, Info.V1.ScatterGatherLimit);
-    HOST_CHECK(Info.V1.MinimumTransferUnit == 1 && Info.V1.Flags == 0);
+    HOST_CHECK(Info.V1.MinimumTransferUnit == 1);
+    HOST_CHECK_MSG(Info.V1.Flags == Flags, "%s: flags %#x", Name, Info.V1.Flags);
     Info.Version = DMA_ADAPTER_INFO_VERSION1 + 1;
     HOST_CHECK(Adapter->DmaOperations->GetDmaAdapterInfo(Adapter, &Info) == STATUS_NOT_SUPPORTED);
     Info.Version = 0;
@@ -122,18 +123,19 @@ static VOID CheckInfo(PCSTR Name, DEVICE_DESCRIPTION Description, ULONG Width, U
 static VOID TestInfo(VOID)
 {
     DEVICE_DESCRIPTION Description = MasterDescription(24, TRUE, PAGE_SIZE);
+    const ULONG Direct = ADAPTER_INFO_SYNCHRONOUS_CALLBACK | ADAPTER_INFO_API_BYPASS;
 
     InitializeDma();
-    CheckInfo("64 bits", MasterDescription(64, TRUE, PAGE_SIZE), 64, 0, MAXULONG);
-    CheckInfo("32 bits", MasterDescription(32, FALSE, PAGE_SIZE), 32, 0, MAXULONG);
-    CheckInfo("scatter/gather", Description, 32, 0, MAXULONG);
-    CheckInfo("24 bits", MasterDescription(24, FALSE, PAGE_SIZE), 24, 0, MAXULONG);
-    CheckInfo("system", SystemDescription(2, PAGE_SIZE), 24, 1, 1);
+    CheckInfo("64 bits", MasterDescription(64, TRUE, PAGE_SIZE), 64, 0, MAXULONG, Direct);
+    CheckInfo("32 bits", MasterDescription(32, FALSE, PAGE_SIZE), 32, 0, MAXULONG, 0);
+    CheckInfo("scatter/gather", Description, 32, 0, MAXULONG, 0);
+    CheckInfo("24 bits", MasterDescription(24, FALSE, PAGE_SIZE), 24, 0, MAXULONG, 0);
+    CheckInfo("system", SystemDescription(2, PAGE_SIZE), 24, 1, 1, 0);
     Description.Version = DEVICE_DESCRIPTION_VERSION3;
     Description.DmaAddressWidth = 40;
-    CheckInfo("40 bits", Description, 40, 0, MAXULONG);
+    CheckInfo("40 bits", Description, 40, 0, MAXULONG, Direct);
     Description.DmaAddressWidth = 0;
-    CheckInfo("version 3 without a width", Description, 32, 0, MAXULONG);
+    CheckInfo("version 3 without a width", Description, 32, 0, MAXULONG, 0);
 }
 
 static VOID TestRefused(VOID)

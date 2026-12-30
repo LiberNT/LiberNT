@@ -322,29 +322,12 @@ HalpGetAdapterInfo(
     AdapterInfo->V1.ReadDmaCounterAvailable = !AdapterObject->MasterDevice;
     AdapterInfo->V1.ScatterGatherLimit = AdapterObject->MasterDevice ? MAXULONG : 1;
     AdapterInfo->V1.DmaAddressWidth = AdapterObject->AddressWidth;
-    /* FIXME: the flags for synchronous callbacks and a bypass are missing, lists cannot be built without a routine */
     AdapterInfo->V1.Flags = 0;
+    if (AdapterObject->MasterDevice && !AdapterObject->NeedsMapRegisters)
+        AdapterInfo->V1.Flags = ADAPTER_INFO_SYNCHRONOUS_CALLBACK | ADAPTER_INFO_API_BYPASS;
     AdapterInfo->V1.MinimumTransferUnit = 1;
 
     return STATUS_SUCCESS;
-}
-
-static
-NTSTATUS
-NTAPI
-HalpBuildMdlFromScatterGatherList(
-    _In_ PDMA_ADAPTER DmaAdapter,
-    _In_ PSCATTER_GATHER_LIST ScatterGather,
-    _In_ PMDL OriginalMdl,
-    _Out_ PMDL *TargetMdl)
-{
-    UNREFERENCED_PARAMETER(DmaAdapter);
-    UNREFERENCED_PARAMETER(ScatterGather);
-    UNREFERENCED_PARAMETER(OriginalMdl);
-    UNREFERENCED_PARAMETER(TargetMdl);
-
-    /* TODO: build an MDL for the pages of the list */
-    return STATUS_NOT_IMPLEMENTED;
 }
 
 CODE_SEG("INIT")

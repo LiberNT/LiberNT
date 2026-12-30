@@ -105,9 +105,11 @@ static VOID TestCalculatedSize(ULONG Offset, ULONG Length)
 static VOID TestTransferInfo(ULONG Version, ULONG Offset, ULONG Length, ULONG Elements)
 {
     DMA_TRANSFER_INFO Info = {.Version = Version, .V2.LogicalPageCount = 0x55};
+    UCHAR Context[DMA_TRANSFER_CONTEXT_SIZE_V1];
     CHAR Name[80];
     NTSTATUS Status;
 
+    Operations->InitializeDmaTransferContext((PDMA_ADAPTER)Adapter, Context);
     snprintf(Name, sizeof(Name), "transfer info %u, offset %#x, %#x bytes", Version, Offset, Length);
     Status = Operations->GetDmaTransferInfo((PDMA_ADAPTER)Adapter, &First.Mdl, Offset, Length, TRUE, &Info);
     HOST_CHECK_MSG(Status == STATUS_SUCCESS, "%s: %#x", Name, (unsigned)Status);
@@ -117,7 +119,7 @@ static VOID TestTransferInfo(ULONG Version, ULONG Offset, ULONG Length, ULONG El
     HOST_CHECK(Info.V1.ScatterGatherListSize < sizeof(Buffer));
 
     Prepare();
-    Status = Operations->BuildScatterGatherListEx((PDMA_ADAPTER)Adapter, &Device, NULL, &First.Mdl, Offset, Length, 0, ListReady, &Calls, TRUE, Buffer,
+    Status = Operations->BuildScatterGatherListEx((PDMA_ADAPTER)Adapter, &Device, Context, &First.Mdl, Offset, Length, 0, ListReady, &Calls, TRUE, Buffer,
                                           Info.V1.ScatterGatherListSize, NULL, NULL, NULL);
     HOST_CHECK_MSG(Status == STATUS_SUCCESS, "%s: a buffer of the reported %u bytes gave %#x", Name, Info.V1.ScatterGatherListSize,
                    (unsigned)Status);

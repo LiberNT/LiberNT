@@ -272,7 +272,6 @@ static VOID TestDomains(VOID)
     HOST_CHECK(Adapter->DmaOperations->LeaveDmaDomain(Adapter) == STATUS_NOT_SUPPORTED);
     HOST_CHECK(!Adapter->DmaOperations->GetDmaDomain(Adapter));
     HOST_CHECK(Adapter->DmaOperations->FlushDmaBuffer(Adapter, NULL, TRUE) == STATUS_SUCCESS);
-    HOST_CHECK(Adapter->DmaOperations->BuildMdlFromScatterGatherList(Adapter, NULL, NULL, NULL) == STATUS_NOT_IMPLEMENTED);
 }
 
 int main(void)

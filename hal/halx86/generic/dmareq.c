@@ -136,6 +136,55 @@ HalpConfigureAdapterChannel(
 
 static
 NTSTATUS
+HalpStartListEx(
+    _In_ PDMA_ADAPTER DmaAdapter,
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PVOID DmaTransferContext,
+    _In_ PMDL Mdl,
+    _In_ ULONGLONG Offset,
+    _In_ ULONG Length,
+    _In_ ULONG Flags,
+    _In_opt_ PDRIVER_LIST_CONTROL ExecutionRoutine,
+    _In_opt_ PVOID Context,
+    _In_ BOOLEAN WriteToDevice,
+    _In_opt_ PVOID ScatterGatherBuffer,
+    _In_ ULONG ScatterGatherLength,
+    _In_opt_ PDMA_COMPLETION_ROUTINE DmaCompletionRoutine,
+    _Out_opt_ PSCATTER_GATHER_LIST *ScatterGatherList)
+{
+    BOOLEAN Synchronous = BooleanFlagOn(Flags, DMA_SYNCHRONOUS_CALLBACK);
+
+    if (!DmaTransferContext)
+        return STATUS_INVALID_PARAMETER;
+    if (!ExecutionRoutine && (!Synchronous || !ScatterGatherList))
+        return STATUS_INVALID_PARAMETER;
+    if (DmaCompletionRoutine)
+        return STATUS_NOT_SUPPORTED;
+
+    if (ScatterGatherList)
+        *ScatterGatherList = NULL;
+
+    Mdl = HalpFindTransferMdl(Mdl, &Offset);
+    if (!Mdl)
+        return STATUS_INVALID_PARAMETER;
+
+    /* TODO: CancelAdapterChannel does not find a list request that waits */
+    return HalpStartListRequest((PADAPTER_OBJECT)DmaAdapter,
+                                DeviceObject,
+                                Mdl,
+                                (PUCHAR)MmGetMdlVirtualAddress(Mdl) + Offset,
+                                Length,
+                                ExecutionRoutine,
+                                Context,
+                                WriteToDevice,
+                                ScatterGatherBuffer,
+                                ScatterGatherLength,
+                                !Synchronous,
+                                ScatterGatherList);
+}
+
+static
+NTSTATUS
 NTAPI
 HalpBuildScatterGatherListEx(
     _In_ PDMA_ADAPTER DmaAdapter,
@@ -154,34 +203,25 @@ HalpBuildScatterGatherListEx(
     _In_opt_ PVOID CompletionContext,
     _Out_opt_ PVOID ScatterGatherList)
 {
-    UNREFERENCED_PARAMETER(DmaTransferContext);
     UNREFERENCED_PARAMETER(CompletionContext);
-    UNREFERENCED_PARAMETER(ScatterGatherList);
 
-    /* FIXME: a request with DMA_SYNCHRONOUS_CALLBACK still waits for a busy channel */
-    UNREFERENCED_PARAMETER(Flags);
-
-    if (DmaCompletionRoutine)
-        return STATUS_NOT_SUPPORTED;
-
-    /* TODO: hand the list back at once when there is no routine */
-    if (!ExecutionRoutine)
+    if (!ScatterGatherBuffer)
         return STATUS_INVALID_PARAMETER;
 
-    Mdl = HalpFindTransferMdl(Mdl, &Offset);
-    if (!Mdl)
-        return STATUS_INVALID_PARAMETER;
-
-    return HalBuildScatterGatherList((PADAPTER_OBJECT)DmaAdapter,
-                                     DeviceObject,
-                                     Mdl,
-                                     (PUCHAR)MmGetMdlVirtualAddress(Mdl) + Offset,
-                                     Length,
-                                     ExecutionRoutine,
-                                     Context,
-                                     WriteToDevice,
-                                     ScatterGatherBuffer,
-                                     ScatterGatherLength);
+    return HalpStartListEx(DmaAdapter,
+                           DeviceObject,
+                           DmaTransferContext,
+                           Mdl,
+                           Offset,
+                           Length,
+                           Flags,
+                           ExecutionRoutine,
+                           Context,
+                           WriteToDevice,
+                           ScatterGatherBuffer,
+                           ScatterGatherLength,
+                           DmaCompletionRoutine,
+                           ScatterGatherList);
 }
 
 static
@@ -202,24 +242,22 @@ HalpGetScatterGatherListEx(
     _In_opt_ PVOID CompletionContext,
     _Out_opt_ PSCATTER_GATHER_LIST *ScatterGatherList)
 {
-    if (ScatterGatherList)
-        *ScatterGatherList = NULL;
+    UNREFERENCED_PARAMETER(CompletionContext);
 
-    return HalpBuildScatterGatherListEx(DmaAdapter,
-                                        DeviceObject,
-                                        DmaTransferContext,
-                                        Mdl,
-                                        Offset,
-                                        Length,
-                                        Flags,
-                                        ExecutionRoutine,
-                                        Context,
-                                        WriteToDevice,
-                                        NULL,
-                                        0,
-                                        DmaCompletionRoutine,
-                                        CompletionContext,
-                                        NULL);
+    return HalpStartListEx(DmaAdapter,
+                           DeviceObject,
+                           DmaTransferContext,
+                           Mdl,
+                           Offset,
+                           Length,
+                           Flags,
+                           ExecutionRoutine,
+                           Context,
+                           WriteToDevice,
+                           NULL,
+                           0,
+                           DmaCompletionRoutine,
+                           ScatterGatherList);
 }
 
 static
