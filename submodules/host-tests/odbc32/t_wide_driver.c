@@ -17,6 +17,8 @@
 DRIVER_CALL *WINAPI GetDriverCall(void);
 FARPROC FindDriverFunction(const char *Name);
 void func_ConnectString(void);
+void func_PassedText(void);
+void func_WideDriver(void);
 
 static WCHAR Upper(WCHAR Character)
 {
@@ -199,5 +201,7 @@ void UnregisterDriver(void)
 int main(void)
 {
     func_ConnectString();
+    func_PassedText();
+    func_WideDriver();
     return HOST_CHECK_DONE();
 }

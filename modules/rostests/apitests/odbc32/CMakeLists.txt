@@ -7,7 +7,7 @@ set_module_type(odbc32_widedrv win32dll)
 add_importlibs(odbc32_widedrv msvcrt kernel32 ntdll)
 add_rostests_file(TARGET odbc32_widedrv)
 
-add_executable(odbc32_apitest AnsiNames.c ConnectString.c register.c testlist.c)
+add_executable(odbc32_apitest AnsiNames.c ConnectString.c PassedText.c WideDriver.c register.c testlist.c)
 set_module_type(odbc32_apitest win32cui)
 add_importlibs(odbc32_apitest odbc32 advapi32 msvcrt kernel32)
 add_dependencies(odbc32_apitest odbc32_widedrv)
