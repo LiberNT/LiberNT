@@ -6,6 +6,7 @@
  */
 #include "base/services/smbc/status.c"
 #include "base/services/smbc/wait.c"
+#include <errno.h>
 #include <hostcheck.h>
 
 static ULONGLONG Clock;
@@ -13,6 +14,7 @@ static t_socket Socket[100] = { 5 };
 static size_t SocketCount;
 static int PollResult, ServiceResult, WinsockError, CompleteAfter, CompleteStatus, NtError, Polls;
 static BOOL Reached;
+static int ClosedAfter;
 static SMBC_CB Cb;
 
 VOID SmbcLog(const char *Format, ...) { UNREFERENCED_PARAMETER(Format); }
@@ -37,6 +39,8 @@ int smb2_service_fd(struct smb2_context *Ctx, t_socket Fd, int Events)
     UNREFERENCED_PARAMETER(Ctx);
     UNREFERENCED_PARAMETER(Fd);
     UNREFERENCED_PARAMETER(Events);
+    if (ClosedAfter != 0 && Polls >= ClosedAfter)
+        Reached = FALSE;
     if (CompleteAfter != 0 && Polls >= CompleteAfter)
     {
         Cb.Status = CompleteStatus;
@@ -66,7 +70,7 @@ static NTSTATUS Run(void)
 }
 
 /* how long a connect that nothing answers lasts */
-static ULONGLONG Connect(NTSTATUS *Status)
+static ULONGLONG Connect(DWORD ReachMs, NTSTATUS *Status)
 {
     static const volatile LONG Running = SMBC_CONNECT_RUNNING;
     struct smb2_context *Ctx = (struct smb2_context *)Socket;
@@ -74,6 +78,7 @@ static ULONGLONG Connect(NTSTATUS *Status)
 
     RtlZeroMemory(&Cb, sizeof(Cb));
     Cb.ConnectState = &Running;
+    Cb.ReachMs = ReachMs;
     *Status = SmbcContextStatus(Ctx, &Cb, SmbcContextWait(Ctx, &Cb, 95000));
     return Clock - Started;
 }
@@ -81,7 +86,7 @@ static ULONGLONG Connect(NTSTATUS *Status)
 static void Reset(void)
 {
     SocketCount = 1;
-    PollResult = ServiceResult = WinsockError = CompleteAfter = CompleteStatus = NtError = 0;
+    PollResult = ServiceResult = WinsockError = CompleteAfter = CompleteStatus = NtError = ClosedAfter = 0;
 }
 
 int main(void)
@@ -144,11 +149,31 @@ int main(void)
     HOST_CHECK(Polls == 2);
 
     Reset();
-    Lasted = Connect(&Status);
+    Lasted = Connect(0, &Status);
     HOST_CHECK_MSG(Status == (NTSTATUS)SMBC_STATUS_IO_TIMEOUT && Lasted == 21000, "nothing at the address: %08X after %u ms",
                    (unsigned)Status, (unsigned)Lasted);
+    HOST_CHECK(!Cb.Reached);
+    Lasted = Connect(5000, &Status);
+    HOST_CHECK_MSG(Status == (NTSTATUS)SMBC_STATUS_IO_TIMEOUT && Lasted == 5000, "another address waits: %08X after %u ms",
+                   (unsigned)Status, (unsigned)Lasted);
+    HOST_CHECK(Connect(60000, &Status) == 21000);
+
+    /* a server that took the connection and has closed it again */
+    PollResult = 1;
+    ClosedAfter = 2;
+    ServiceResult = 0;
     Reached = TRUE;
-    Lasted = Connect(&Status);
+    CompleteAfter = 3;
+    CompleteStatus = -EIO;
+    Connect(5000, &Status);
+    HOST_CHECK_MSG(Cb.Reached && !Reached, "%08X", (unsigned)Status);
+    Reached = TRUE;
+    CompleteAfter = 0;
+    HOST_CHECK(Connect(5000, &Status) == 95000);
+    Reset();
+    Reached = TRUE;
+    HOST_CHECK(Connect(5000, &Status) == 95000 && Cb.Reached);
+    Lasted = Connect(0, &Status);
     HOST_CHECK_MSG(Status == (NTSTATUS)SMBC_STATUS_IO_TIMEOUT && Lasted == 95000, "a slow logon: %08X after %u ms",
                    (unsigned)Status, (unsigned)Lasted);
     return HOST_CHECK_DONE();

@@ -27,6 +27,8 @@ typedef struct _SMBC_CB {
     BOOL Left;                      /* nobody waits any more: the answer frees the block */
     BOOL Announce;                  /* the driver hears that the server has been asked */
     const volatile LONG *ConnectState;
+    DWORD ReachMs;                  /* the time an address gets to answer, or 0 for the usual one */
+    BOOL Reached;                   /* a computer took the connection */
 } SMBC_CB, *PSMBC_CB;
 
 int SmbcContextWait(struct smb2_context *Ctx, PSMBC_CB Cb, DWORD TimeoutMs);

@@ -66,7 +66,7 @@ SmbcLogonSameAccount(const SMBC_CRED_RECORD *First, const SMBC_CRED_RECORD *Seco
 }
 
 static NTSTATUS
-SmbcLogonAt(PSMBC_SESSION Session, PCSTR Target, const SMBC_CRED_RECORD *Account, DWORD WaitMs)
+SmbcLogonAt(PSMBC_SESSION Session, PCSTR Target, const SMBC_CRED_RECORD *Account, DWORD WaitMs, DWORD ReachMs)
 {
     WCHAR Peer[INET6_ADDRSTRLEN];
     SMBC_POLICY Policy;
@@ -75,13 +75,13 @@ SmbcLogonAt(PSMBC_SESSION Session, PCSTR Target, const SMBC_CRED_RECORD *Account
 
     SmbcPolicyLoad(Session->Server, &Policy);
     Sign = Policy.Sign;
-    Status = SmbcConnectionOpen(Session, Target, Account, Sign, WaitMs);
+    Status = SmbcConnectionOpen(Session, Target, Account, Sign, WaitMs, ReachMs);
     if (Status == (NTSTATUS)SMBC_STATUS_GUEST_BLOCKED && Policy.Guest)
     {
         if (!Policy.GuestUnsigned)
             return SMBC_STATUS_GUEST_BLOCKED_SIGNING;
         Sign = FALSE;
-        Status = SmbcConnectionOpen(Session, Target, Account, Sign, WaitMs);
+        Status = SmbcConnectionOpen(Session, Target, Account, Sign, WaitMs, ReachMs);
     }
     if (Status == SMBC_STATUS_SUCCESS && Session->Guest && !Policy.Guest)
     {
@@ -104,22 +104,46 @@ SmbcLogonAt(PSMBC_SESSION Session, PCSTR Target, const SMBC_CRED_RECORD *Account
     return Status;
 }
 
+/* No computer took the connection. One that did, and then fails or falls silent, is the server or stands in its place. */
+static BOOL
+SmbcLogonUnreached(PSMBC_SESSION Session, NTSTATUS Status)
+{
+    if (Session->Reached)
+        return FALSE;
+    switch ((ULONG)Status)
+    {
+    case SMBC_STATUS_IO_TIMEOUT:
+    case SMBC_STATUS_CONNECTION_REFUSED:
+    case SMBC_STATUS_NETWORK_UNREACHABLE:
+    case SMBC_STATUS_BAD_NETWORK_PATH:
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
+/* Anybody in the network can announce an address, so the account goes there only when the known one cannot be reached.
+ * That one gets half of the time then: a computer that is switched off uses up all it gets. */
 static NTSTATUS
 SmbcLogonTry(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Account, DWORD WaitMs)
 {
-    CHAR Target[SMBC_MAX_NAME * 3 + 1];
+    CHAR Target[SMBC_MAX_NAME * 3 + 1], Announced[SMBC_MAX_NAME * 3 + 1];
     ULONGLONG Started = GetTickCount64(), Spent;
     NTSTATUS Status;
+    DWORD Left;
+    BOOL Moved;
 
     if (!SmbcResolveServer(Session->Server, Target, sizeof(Target)))
         return SMBC_STATUS_BAD_NETWORK_PATH;
-    Status = SmbcLogonAt(Session, Target, Account, WaitMs);
+    Moved = SmbcResolveMoved(Session->Server, Target, Announced, sizeof(Announced));
+    Session->Reached = FALSE;
+    Status = SmbcLogonAt(Session, Target, Account, WaitMs, Moved ? WaitMs / 2 : WaitMs);
     Spent = GetTickCount64() - Started;
-    if (Status == SMBC_STATUS_SUCCESS || SmbcLogonRefused(Status) || Spent >= WaitMs || SmbcCallOver() ||
-        !SmbcResolveMoved(Session->Server, Target, Target, sizeof(Target)))
+    if (!Moved || !SmbcLogonUnreached(Session, Status) || Spent >= WaitMs || SmbcCallOver())
         return Status;
-    SmbcLog("smbc: %S: not at its last address, tried at %s\n", Session->Server, Target);
-    return SmbcLogonAt(Session, Target, Account, WaitMs - (DWORD)Spent);
+    Left = WaitMs - (DWORD)Spent;
+    SmbcLog("smbc: %S: not at its last address, tried at %s\n", Session->Server, Announced);
+    return SmbcLogonAt(Session, Announced, Account, Left, Left);
 }
 
 static VOID

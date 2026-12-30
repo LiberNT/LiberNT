@@ -54,6 +54,8 @@ BOOL SmbcResolveServer(const WCHAR *Name, PSTR Host, ULONG Size) { return snprin
 BOOL SmbcServersRemember(const WCHAR *Name, const WCHAR *Address, const WCHAR *Source, const WCHAR *Comment) { return TRUE; }
 static PCSTR MovedTo;
 static CHAR Tried[128];
+static DWORD Reaching;
+static BOOL GuestPolicy;
 BOOL SmbcCallOver(VOID) { return FALSE; }
 BOOL SmbcResolveMoved(const WCHAR *Name, PCSTR Tried, PSTR Host, ULONG Size)
 {
@@ -126,6 +128,10 @@ static NTSTATUS Awake;
 /* what the old address of a server that moved gives, and after how long */
 static NTSTATUS Away;
 static ULONG Silence;
+/* a computer is there, and what it says when it is asked again */
+static BOOL There;
+static NTSTATUS Again;
+#define SWITCHED_OFF 0xFFFFFFFF
 static BOOL Forgotten;
 NTSTATUS SmbcConnectionAwake(PSMBC_SESSION Of, DWORD WaitMs)
 {
@@ -135,20 +141,31 @@ NTSTATUS SmbcConnectionAwake(PSMBC_SESSION Of, DWORD WaitMs)
     return Awake;
 }
 
-NTSTATUS SmbcConnectionOpen(PSMBC_SESSION Of, PCSTR Target, const SMBC_CRED_RECORD *Account, BOOL Sign, DWORD WaitMs)
+NTSTATUS SmbcConnectionOpen(PSMBC_SESSION Of, PCSTR Target, const SMBC_CRED_RECORD *Account, BOOL Sign, DWORD WaitMs,
+                            DWORD ReachMs)
 {
+    NTSTATUS Answer = Away;
     BOOL Known = strcmp(Account->User, "nas") == 0 || strcmp(Account->User, "other") == 0;
 
     /* who only checks an account keeps nobody from the files of the server */
     HOST_CHECK(Of == &Session || Session.Lock.RecursionCount == 0);
     Attempts++;
     SentSign = Sign;
+    Reaching = ReachMs;
     snprintf(Tried + strlen(Tried), sizeof(Tried) - strlen(Tried), "%s %u;", Target, (unsigned)WaitMs);
     if (MovedTo != NULL && strcmp(Target, MovedTo) != 0)
     {
-        Clock += Silence;
-        if (Away != OK)
-            return Away;
+        /* as SmbcContextWait: nobody waits longer than this for an address */
+        Clock += Silence != SWITCHED_OFF ? Silence : min(WaitMs, min(ReachMs, 21000));
+        if (There)
+            Of->Reached = TRUE;
+        if (Again != OK)
+        {
+            Away = Again;
+            There = FALSE;
+        }
+        if (Answer != OK)
+            return Answer;
     }
     snprintf(Sent, sizeof(Sent), "%s:%s", Account->User, (const char *)Account->Password);
     if (Network != OK)
@@ -178,7 +195,7 @@ static VOID Reset(VOID)
     memset(&Session, 0, sizeof(Session));
     wcscpy(Session.Server, L"NAS");
     Policy.Sign = TRUE;
-    Policy.Guest = Policy.GuestUnsigned = FALSE;
+    Policy.Guest = Policy.GuestUnsigned = GuestPolicy;
     Clock += 1000000;
     Attempts = Drops = 0;
     ServerGuest = Mapped = FALSE;
@@ -333,6 +350,104 @@ static VOID TestSignOut(VOID)
     Session.OpenCount = 0;
 }
 
+static NTSTATUS OpenMoved(NTSTATUS Status, BOOL Reached, ULONG Silent, DWORD WaitMs)
+{
+    Reset();
+    SavedUser = "nas";
+    SavedPassword = "right";
+    MovedTo = "10.0.0.2";
+    Away = Status;
+    There = Reached;
+    Silence = Silent;
+    Tried[0] = 0;
+    Status = SmbcLinkConnect(&Session, NULL, WaitMs);
+    MovedTo = NULL;
+    There = FALSE;
+    Silence = 0;
+    return Status;
+}
+
+/* the account goes to the announced address only when no computer took the connection at the known one */
+static VOID TestAnswered(VOID)
+{
+    static const NTSTATUS Unreached[] =
+    {
+        SMBC_STATUS_IO_TIMEOUT, SMBC_STATUS_CONNECTION_REFUSED, SMBC_STATUS_NETWORK_UNREACHABLE, SMBC_STATUS_BAD_NETWORK_PATH,
+    };
+    static const NTSTATUS Others[] =
+    {
+        SMBC_STATUS_CONNECTION_DISCONNECTED, SMBC_STATUS_ACCESS_DENIED, SMBC_STATUS_INSUFFICIENT_RESOURCES,
+        SMBC_STATUS_INVALID_PARAMETER, SMBC_STATUS_INVALID_NETWORK_RESPONSE, SMBC_STATUS_GUEST_BLOCKED, REFUSED,
+        (NTSTATUS)0xC00000BB /* STATUS_NOT_SUPPORTED: no dialect in common */,
+        (NTSTATUS)0xC00000D0 /* STATUS_REQUEST_NOT_ACCEPTED: too many users */,
+        (NTSTATUS)0xC000005E /* STATUS_NO_LOGON_SERVERS */, (NTSTATUS)0xC000A000 /* STATUS_INVALID_SIGNATURE */,
+        (NTSTATUS)0xC0000203 /* STATUS_USER_SESSION_DELETED */, (NTSTATUS)0xC0000001 /* STATUS_UNSUCCESSFUL */,
+    };
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(Unreached); i++)
+    {
+        HOST_CHECK(OpenMoved(Unreached[i], FALSE, 0, 1000) == OK);
+        HOST_CHECK_MSG(strcmp(Tried, "nas 1000;10.0.0.2 1000;") == 0, "%08X: %s", (unsigned)Unreached[i], Tried);
+        HOST_CHECK(OpenMoved(Unreached[i], TRUE, 0, 1000) != OK);
+        HOST_CHECK_MSG(strcmp(Tried, "nas 1000;") == 0, "%08X from a server: %s", (unsigned)Unreached[i], Tried);
+    }
+    for (i = 0; i < ARRAYSIZE(Others) * 2; i++)
+    {
+        HOST_CHECK(OpenMoved(Others[i / 2], i % 2, 0, 1000) != OK);
+        HOST_CHECK_MSG(strcmp(Tried, "nas 1000;") == 0, "%08X, reached %u: %s", (unsigned)Others[i / 2], (unsigned)i % 2, Tried);
+    }
+
+    /* the server that took the user as a guest is gone when it is asked without signing */
+    Again = SMBC_STATUS_CONNECTION_REFUSED;
+    Policy.Guest = Policy.GuestUnsigned = GuestPolicy = TRUE;
+    HOST_CHECK(OpenMoved(GUEST, TRUE, 0, 1000) != OK);
+    HOST_CHECK_MSG(strcmp(Tried, "nas 1000;nas 1000;") == 0, "%s", Tried);
+    Again = OK;
+    GuestPolicy = FALSE;
+    /* what the last logon found is not held against the next one */
+    Session.Reached = TRUE;
+    Session.RetryAt = 0;
+    Session.Connected = Session.HaveCred = FALSE;
+    MovedTo = "10.0.0.2";
+    Away = SMBC_STATUS_CONNECTION_REFUSED;
+    Tried[0] = 0;
+    SavedUser = "nas";
+    HOST_CHECK(SmbcLinkConnect(&Session, NULL, 1000) == OK);
+    HOST_CHECK_MSG(strcmp(Tried, "nas 1000;10.0.0.2 1000;") == 0, "%s", Tried);
+    MovedTo = NULL;
+}
+
+/* a computer that is switched off says nothing: the announced address has its turn, in the same time */
+static VOID TestSwitchedOff(VOID)
+{
+    static const struct { DWORD WaitMs; PCSTR Tried; ULONG Lasted; } Cases[] =
+    {
+        { 2000, "nas 2000;10.0.0.2 1000;", 1000 },
+        { 10000, "nas 10000;10.0.0.2 5000;", 5000 },
+        { 30000, "nas 30000;10.0.0.2 15000;", 15000 },
+        { 60000, "nas 60000;10.0.0.2 39000;", 21000 },
+    };
+    ULONGLONG Started;
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); i++)
+    {
+        Started = Clock + 1000000;
+        HOST_CHECK(OpenMoved(SMBC_STATUS_IO_TIMEOUT, FALSE, SWITCHED_OFF, Cases[i].WaitMs) == OK);
+        HOST_CHECK_MSG(strcmp(Tried, Cases[i].Tried) == 0, "%u ms: %s", (unsigned)Cases[i].WaitMs, Tried);
+        HOST_CHECK_MSG(Clock - Started == Cases[i].Lasted, "%u ms: %u", (unsigned)Cases[i].WaitMs, (unsigned)(Clock - Started));
+    }
+
+    /* without another address it gets the whole time */
+    Reset();
+    Reaching = 0;
+    Network = SMBC_STATUS_IO_TIMEOUT;
+    HOST_CHECK(SmbcLinkConnect(&Session, NULL, 30000) == (NTSTATUS)SMBC_STATUS_BAD_NETWORK_PATH);
+    HOST_CHECK_MSG(Reaching == 30000 && Attempts == 1, "%u ms, %u", (unsigned)Reaching, (unsigned)Attempts);
+    Network = OK;
+}
+
 /* the server is not where it was: only somebody who cannot be reached there is looked for somewhere else */
 static VOID TestMoved(VOID)
 {
@@ -360,6 +475,8 @@ static VOID TestMoved(VOID)
         HOST_CHECK_MSG(strcmp(Tried, Cases[i].Tried) == 0, "case %u: %s", (unsigned)i, Tried);
     }
     MovedTo = NULL;
+    TestAnswered();
+    TestSwitchedOff();
     Reset();
     Network = SMBC_STATUS_BAD_NETWORK_PATH;
     EXPECT(Open(), SMBC_STATUS_BAD_NETWORK_PATH, 1, "me:");

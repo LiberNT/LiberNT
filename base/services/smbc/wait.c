@@ -34,6 +34,7 @@ int
 SmbcContextWait(struct smb2_context *Ctx, PSMBC_CB Cb, DWORD TimeoutMs)
 {
     ULONGLONG Started = GetTickCount64(), Deadline = Started + TimeoutMs;
+    DWORD ReachMs = Cb->ReachMs != 0 ? min(Cb->ReachMs, SMBC_REACH_MS) : SMBC_REACH_MS;
 
     while (!Cb->Done)
     {
@@ -47,7 +48,9 @@ SmbcContextWait(struct smb2_context *Ctx, PSMBC_CB Cb, DWORD TimeoutMs)
             return -WSAECONNABORTED;
         if (Now >= Deadline)
             return -WSAETIMEDOUT;
-        if (Cb->ConnectState != NULL && Now - Started >= SMBC_REACH_MS && !smb2_is_connected(Ctx))
+        if (Cb->ConnectState != NULL && smb2_is_connected(Ctx))
+            Cb->Reached = TRUE;
+        if (Cb->ConnectState != NULL && Now - Started >= ReachMs && !Cb->Reached)
             return -WSAETIMEDOUT;
         Sockets = smb2_get_fds(Ctx, &Count, &Fallback);
         if (Count == 0)

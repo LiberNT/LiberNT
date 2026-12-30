@@ -128,6 +128,7 @@ typedef struct _SMBC_SESSION {
     PSMBC_TREE Trees;
     LIST_ENTRY ReadAheads;
     volatile LONG ConnectState;
+    BOOL Reached;                   /* a computer took the connection of the last logon */
     ULONG FailedConnects;
     ULONGLONG RetryAt;
     NTSTATUS ConnectStatus;
@@ -294,7 +295,8 @@ VOID SmbcRestoreLater(PSMBC_SESSION Session);
 BOOL SmbcLostAny(PSMBC_SESSION Session);
 
 /* connection.c: the caller holds Session->Lock */
-NTSTATUS SmbcConnectionOpen(PSMBC_SESSION Session, PCSTR Target, const SMBC_CRED_RECORD *Account, BOOL Sign, DWORD WaitMs);
+NTSTATUS SmbcConnectionOpen(PSMBC_SESSION Session, PCSTR Target, const SMBC_CRED_RECORD *Account, BOOL Sign, DWORD WaitMs,
+                            DWORD ReachMs);
 NTSTATUS SmbcConnectionStart(PSMBC_SESSION Session);
 VOID SmbcConnectionPeer(PSMBC_SESSION Session, PWSTR Address, ULONG Chars);
 VOID SmbcConnectionDrop(PSMBC_SESSION Session, const char *Why);

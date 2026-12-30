@@ -236,7 +236,8 @@ SmbcConnectionPeer(PSMBC_SESSION Session, PWSTR Address, ULONG Chars)
 
 /* a new connection of the session, logged on with Account; an account without a name is the anonymous one */
 NTSTATUS
-SmbcConnectionOpen(PSMBC_SESSION Session, PCSTR Target, const SMBC_CRED_RECORD *Account, BOOL Sign, DWORD WaitMs)
+SmbcConnectionOpen(PSMBC_SESSION Session, PCSTR Target, const SMBC_CRED_RECORD *Account, BOOL Sign, DWORD WaitMs,
+                   DWORD ReachMs)
 {
     struct smb2_context *Ctx = smb2_init_context();
     SMBC_CB Cb;
@@ -249,6 +250,7 @@ SmbcConnectionOpen(PSMBC_SESSION Session, PCSTR Target, const SMBC_CRED_RECORD *
         return SMBC_STATUS_INSUFFICIENT_RESOURCES;
     RtlZeroMemory(&Cb, sizeof(Cb));
     Cb.ConnectState = &Session->ConnectState;
+    Cb.ReachMs = ReachMs;
     smb2_set_sign(Ctx, Sign);
     smb2_set_timeout(Ctx, (int)(WaitMs / 1000));
     smb2_set_workstation(Ctx, "LiberNT");
@@ -267,6 +269,8 @@ SmbcConnectionOpen(PSMBC_SESSION Session, PCSTR Target, const SMBC_CRED_RECORD *
     {
         Result = SmbcContextWait(Ctx, &Cb, WaitMs);
         Status = SmbcContextStatus(Ctx, &Cb, Result);
+        if (Cb.Reached)
+            Session->Reached = TRUE;
     }
     else
         Status = Result == -ENOMEM ? SMBC_STATUS_INSUFFICIENT_RESOURCES : SMBC_STATUS_BAD_NETWORK_PATH;

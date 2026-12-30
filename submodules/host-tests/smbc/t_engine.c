@@ -740,14 +740,21 @@ void smb2_free_pdu(struct smb2_context *Ctx, struct smb2_pdu *Unsent) { free(Uns
 uint64_t smb2_get_pdu_message_id(struct smb2_context *Ctx, struct smb2_pdu *Queued) { return Queued->Id; }
 
 static BOOL LogsOn;
+static BOOL Dials, Arrives;             /* the connect goes out, and a computer takes it */
+static DWORD ReachAsked;
 int smb2_connect_share_async(struct smb2_context *Ctx, const char *Name, const char *Share, const char *User,
                              smb2_command_cb Callback, void *Context)
 {
     OldAtLogon = OldOpen;
-    return LogsOn ? 0 : -1;
+    return LogsOn || Dials ? 0 : -1;
 }
 
-int SmbcContextWait(struct smb2_context *Ctx, PSMBC_CB Cb, DWORD TimeoutMs) { return LogsOn ? 0 : -1; }
+int SmbcContextWait(struct smb2_context *Ctx, PSMBC_CB Cb, DWORD TimeoutMs)
+{
+    Cb->Reached = Arrives;
+    ReachAsked = Cb->ReachMs;
+    return LogsOn ? 0 : -1;
+}
 NTSTATUS SmbcContextStatus(struct smb2_context *Ctx, const SMBC_CB *Cb, int Status)
 {
     return LogsOn ? SMBC_STATUS_SUCCESS : SMBC_STATUS_IO_TIMEOUT;
@@ -4886,6 +4893,31 @@ static void TestNoticedLate(void)
     StopKeeping();
 }
 
+/* whether a computer took the connection is known after a failed logon as well */
+static void TestReached(void)
+{
+    static const SMBC_CRED_RECORD Account;
+
+    Start();
+    Open("server", "data", "a", &First);
+    DropAll("the cable is out");
+    EnterCriticalSection(&Only()->Lock);
+    Only()->Reached = FALSE;
+    Dials = TRUE;
+    HOST_CHECK(SmbcConnectionOpen(Only(), "server", &Account, FALSE, 30000, 700) != SMBC_STATUS_SUCCESS);
+    HOST_CHECK_MSG(ReachAsked == 700 && !Only()->Reached, "%u ms, %d", (unsigned)ReachAsked, Only()->Reached);
+    Arrives = TRUE;
+    HOST_CHECK(SmbcConnectionOpen(Only(), "server", &Account, FALSE, 30000, 700) != SMBC_STATUS_SUCCESS);
+    HOST_CHECK(Only()->Reached);
+    Arrives = FALSE;
+    HOST_CHECK(SmbcConnectionOpen(Only(), "server", &Account, FALSE, 30000, 700) != SMBC_STATUS_SUCCESS);
+    HOST_CHECK_MSG(Only()->Reached, "the first of two connects was taken");
+    Dials = FALSE;
+    LeaveCriticalSection(&Only()->Lock);
+    CloseHandleOf(First);
+    Stop();
+}
+
 /* the server knows the client again, and ends what is left of the lost connection */
 static void TestSameClient(void)
 {
@@ -4896,11 +4928,11 @@ static void TestSameClient(void)
     Open("server", "data", "a", &First);
     DropAll("the cable is out");
     EnterCriticalSection(&Only()->Lock);
-    SmbcConnectionOpen(Only(), "server", &Account, FALSE, 1000);
+    SmbcConnectionOpen(Only(), "server", &Account, FALSE, 1000, 1000);
     HOST_CHECK(UsedPrevious == 0x5E55);
     memcpy(Guid, Only()->ClientGuid, 16);
     HOST_CHECK(memcmp(Guid, "a random client", 16) == 0);
-    SmbcConnectionOpen(Only(), "server", &Account, FALSE, 1000);
+    SmbcConnectionOpen(Only(), "server", &Account, FALSE, 1000, 1000);
     HOST_CHECK(memcmp(UsedGuid, Guid, 16) == 0);
     LeaveCriticalSection(&Only()->Lock);
     CloseHandleOf(First);
@@ -4920,11 +4952,11 @@ static void TestOldConnection(void)
     DropAll("the server does not answer");
     HOST_CHECK(OldOpen);
     EnterCriticalSection(&Session->Lock);
-    HOST_CHECK(SmbcConnectionOpen(Session, "server", &Account, FALSE, 1000) != SMBC_STATUS_SUCCESS);
+    HOST_CHECK(SmbcConnectionOpen(Session, "server", &Account, FALSE, 1000, 1000) != SMBC_STATUS_SUCCESS);
     HOST_CHECK_MSG(OldAtLogon && OldOpen, "the old connection is over before the server was reached: %d %d", OldAtLogon, OldOpen);
     LogsOn = TRUE;
     OldAtLogon = FALSE;
-    HOST_CHECK(SmbcConnectionOpen(Session, "server", &Account, FALSE, 1000) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(SmbcConnectionOpen(Session, "server", &Account, FALSE, 1000, 1000) == SMBC_STATUS_SUCCESS);
     LogsOn = FALSE;
     LeaveCriticalSection(&Session->Lock);
     HOST_CHECK_MSG(OldAtLogon && !OldOpen, "during the logon %d, after it %d", OldAtLogon, OldOpen);
@@ -5398,6 +5430,7 @@ int main(void)
     TestShortReads();
     TestTraffic();
     TestAccount();
+    TestReached();
     TestSameClient();
     TestOldConnection();
     TestLocksHere();
