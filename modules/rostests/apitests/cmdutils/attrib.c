@@ -456,7 +456,7 @@ TestLongPaths(VOID)
         for (Index = 0; Index < Dots; ++Index)
             wcscat(Arguments, L".\\");
         wcscat(Arguments, File);
-        ok(wcslen(Arguments) == Typed, "Typed %Iu characters, wanted %Iu\n", wcslen(Arguments), Typed);
+        ok(wcslen(Arguments) == Typed, "Typed %lu characters, wanted %lu\n", (ULONG)wcslen(Arguments), (ULONG)Typed);
         _snprintf(Line, sizeof(Line), "%s%s\\%ls\r\n", FIELD_ARCHIVE, Folder8, File);
         Shown = Joined < MAX_PATH ? Line : "";
         RunGenerated(Arguments, Shown, NULL, 0);
@@ -471,6 +471,32 @@ TestLongPaths(VOID)
         wcscat(Arguments, File);
         RunGenerated(Arguments, Typed < MAX_PATH ? "" : "Parameter format not correct -\r\n", NULL, 0);
     }
+}
+
+static VOID
+TestNames(VOID)
+{
+    static const ATTRIB_TEST Tests[] =
+    {
+        { L"nm\\\x00e9.txt", 0, "A                    {D}\\nm\\\xe9.txt\r\n", "", NULL, 0 },
+        { L"nm\\\x0398.txt", 0, "A                    {D}\\nm\\T.txt\r\n", "", NULL, 0 },
+        { L"nm\\\x00e9*.zz", 0, "File not found - nm\\\xe9*.zz\r\n", "", NULL, 0 },
+    };
+    BOOL Ready;
+
+    if (GetACP() != 1252)
+    {
+        skip("These names are written for ANSI code page 1252, not %u\n", GetACP());
+        return;
+    }
+    CreateTestFile(Folder, L"nm", NULL);
+    CreateTestFile(Folder, L"nm\\\x00e9.txt", "e\r\n");
+    CreateTestFile(Folder, L"nm\\\x0398.txt", "t\r\n");
+    Ready = SetFileAttributesW(L"nm\\\x00e9.txt", FILE_ATTRIBUTE_ARCHIVE) &&
+            SetFileAttributesW(L"nm\\\x0398.txt", FILE_ATTRIBUTE_ARCHIVE);
+    ok(Ready, "The named files were not created: %lu\n", GetLastError());
+    if (Ready)
+        RunCases(Tests, ARRAYSIZE(Tests));
 }
 
 static VOID
@@ -521,6 +547,7 @@ START_TEST(attrib)
     TestLink();
     TestLinkedFolders();
     TestLongPaths();
+    TestNames();
     TestHelp();
 
     SetAttributes(L"a.txt", FILE_ATTRIBUTE_NORMAL);

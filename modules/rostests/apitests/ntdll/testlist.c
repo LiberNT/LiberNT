@@ -3,6 +3,7 @@
 #include <apitest.h>
 
 extern void func_LdrSystemDllRelocation(void);
+extern void func_LdrTlsVector(void);
 extern void func_InformationClassWin11(void);
 extern void func_CurrentDirectoryBlock(void);
 extern void func_RtlCreateUserProcessCurrentDirectory(void);
@@ -54,6 +55,7 @@ extern void func_arm64ec_stack_probe(void);
 extern void func_wow64_startup(void);
 extern void func_wow64_native_process(void);
 extern void func_KnownDlls(void);
+extern void func_FilterManagerErrors(void);
 extern void func_LdrBaseAddressIndex(void);
 extern void func_LdrBoundImports(void);
 extern void func_LdrEnumResources(void);
@@ -64,7 +66,9 @@ extern void func_LdrGetProcedureAddress(void);
 extern void func_LdrGetDllHandleByName(void);
 extern void func_LdrImageFileOptions(void);
 extern void func_LdrLoadDll(void);
+extern void func_LdrLoadILonlyEntryPoint(void);
 extern void func_LdrLoadILonlyLegacyStamp(void);
+extern void func_LdrModuleLockFileOpen(void);
 extern void func_LdrModuleEntry(void);
 extern void func_LdrQueryProcessModuleInformation(void);
 extern void func_load_notifications(void);
@@ -75,7 +79,9 @@ extern void func_memmove(void);
 extern void func_memset(void);
 extern void func_Breakpoint(void);
 extern void func_BusyProcessorInterrupts(void);
+extern void func_DriverLoadSignature(void);
 extern void func_ExceptionLoaderList(void);
+extern void func_ExceptionTrapFlag(void);
 extern void func_FastFail(void);
 extern void func_FatXSupport(void);
 extern void func_FileSystemRecognizers(void);
@@ -86,10 +92,12 @@ extern void func_MemoryAccounting(void);
 extern void func_NtAcceptConnectPort(void);
 extern void func_NtAccessCheck(void);
 extern void func_NtAccessCheckByType(void);
+extern void func_AccessCheckAuditByHandle(void);
 extern void func_NtAccessCheckByTypeResultList(void);
 extern void func_NtAdjustGroupsToken(void);
 extern void func_NtAdjustPrivilegesToken(void);
 extern void func_NtAllocateVirtualMemory(void);
+extern void func_NtAllocateVirtualMemoryProtect(void);
 extern void func_NtAllocateVirtualMemoryReset(void);
 extern void func_NtApphelpCacheControl(void);
 extern void func_NtCompareTokens(void);
@@ -99,6 +107,7 @@ extern void func_NtContinue(void);
 extern void func_NtConvertAuxiliaryCounter(void);
 extern void func_NtCopyFileChunk(void);
 #ifdef _M_AMD64
+extern void func_ExceptionXState(void);
 extern void func_LdrScp(void);
 extern void func_NullGsSelector(void);
 extern void func_RtlAceHelpers(void);
@@ -106,6 +115,7 @@ extern void func_RtlRestoreContextConsolidate(void);
 extern void func_RtlLookupFunctionEntryIndirect(void);
 extern void func_RtlVirtualUnwindFragment(void);
 extern void func_RtlVirtualUnwindTailJump(void);
+extern void func_SyscallDirectCall(void);
 extern void func_SyscallStub(void);
 extern void func_x87Exception(void);
 #endif
@@ -116,6 +126,7 @@ extern void func_RtlVirtualUnwindEcContext(void);
 #ifdef _M_RISCV64
 extern void func_InstructionCacheMigration(void);
 #endif
+extern void func_KernelDebuggerSwitch(void);
 extern void func_NtCreateFile(void);
 extern void func_NtDeleteReadOnly(void);
 extern void func_NtCreateTrailingSlash(void);
@@ -134,6 +145,7 @@ extern void func_NtDeleteKey(void);
 extern void func_NtDuplicateObject(void);
 extern void func_NtDuplicateToken(void);
 extern void func_NtFilterToken(void);
+extern void func_NtFilterTokenLua(void);
 extern void func_NtFlushInstructionCache(void);
 extern void func_NtFreeVirtualMemory(void);
 extern void func_NtGetContextThread(void);
@@ -164,6 +176,7 @@ extern void func_NtQueryAttributesFile(void);
 extern void func_NtQueryInformationFile(void);
 extern void func_NtQueryDirectoryFile(void);
 extern void func_NtQueryInformationProcess(void);
+extern void func_NtRaiseHardErrorMode(void);
 extern void func_NtQueryInformationThread(void);
 extern void func_QueryInformationBufferProtect(void);
 extern void func_NtQueryInformationToken(void);
@@ -202,12 +215,22 @@ extern void func_NtReadFile(void);
 extern void func_NtReadFileAsync(void);
 extern void func_NtReadFileLockWait(void);
 extern void func_NtSaveKey(void);
+extern void func_NtSerializeBoot(void);
 extern void func_NtSetDefaultLocale(void);
 extern void func_NtSetInformationFile(void);
 extern void func_NtSetInformationFile_Rename(void);
 extern void func_NtSetInformationProcess(void);
 extern void func_NtSetInformationThread(void);
 extern void func_NtSetInformationToken(void);
+extern void func_NtSetInformationTokenTcb(void);
+extern void func_LinkedToken(void);
+extern void func_BnoIsolation(void);
+extern void func_LowBoxCapabilities(void);
+extern void func_LowBoxHandles(void);
+extern void func_TokenDynamicSpace(void);
+extern void func_TokenLongSids(void);
+extern void func_TokenPrivileges(void);
+extern void func_TokenSidHash(void);
 extern void func_NtSetTimerEx(void);
 extern void func_NtSetValueKey(void);
 extern void func_NtSetVolumeInformationFile(void);
@@ -219,6 +242,7 @@ extern void func_NtUnloadDriver(void);
 extern void func_NtWnfState(void);
 extern void func_NtWriteFile(void);
 extern void func_NtWriteFileNonCached(void);
+extern void func_NtWriteFileNonCachedLarge(void);
 extern void func_NtWriteVirtualMemory(void);
 extern void func_NtdllDefWindowProc(void);
 extern void func_RtlAllocateHeap(void);
@@ -243,9 +267,11 @@ extern void func_RtlIsDosDeviceName_U(void);
 extern void func_RtlDosApplyFileIsolationRedirection_Ustr(void);
 extern void func_RtlDoesFileExists(void);
 extern void func_RtlDosPathNameToNtPathName_U(void);
+extern void func_RtlDosPathNameToNtPathName_U_PebLock(void);
 extern void func_RtlTimeToSecondsSince1970(void);
 extern void func_RtlDosSearchPath_U(void);
 extern void func_RtlDosSearchPath_Ustr(void);
+extern void func_RtlExecutableHeap(void);
 extern void func_RtlExitUserProcess(void);
 extern void func_RtlFirstFreeAce(void);
 extern void func_RtlGenerate8dot3Name(void);
@@ -274,6 +300,7 @@ extern void func_RtlGetThreadErrorMode(void);
 extern void func_RtlSetLastWin32Error(void);
 extern void func_RtlNtStatusToDosErrorNoTeb(void);
 extern void func_RtlSetLastWin32ErrorAndNtStatusFromNtStatus(void);
+extern void func_RtlSetSearchPathMode(void);
 extern void func_RtlPlaceholderCompatibilityMode(void);
 extern void func_RtlGetUnloadEventTrace(void);
 extern void func_RtlTryAcquirePebLock(void);
@@ -340,10 +367,13 @@ extern void func_NtWaitForObjects(void);
 extern void func_SatisfiedWait(void);
 extern void func_SharedUserData(void);
 extern void func_StackOverflow(void);
+extern void func_SystemProcessAccess(void);
+extern void func_SystemProcessCounters(void);
 extern void func_SystemProcessProtection(void);
 extern void func_ThreadStackRelease(void);
 extern void func_ScanfSecure(void);
 extern void func_StackProbe(void);
+extern void func_UserStackGuard(void);
 extern void func_SystemProcessExtension(void);
 extern void func_SystemProcessNames(void);
 extern void func_SystemTimeAtBoot(void);
@@ -352,9 +382,12 @@ extern void func_TimerResolution(void);
 extern void func_SectionCommitRelease(void);
 extern void func_SectionReserveCommit(void);
 extern void func_SehHandlerLocals(void);
+extern void func_ThreadStackReserve(void);
+extern void func_UserAddressLayout(void);
 extern void func_UserHiveLinks(void);
 extern void func_UserProcessImageAccess(void);
 extern void func_WorkingSetWatch(void);
+extern void func_WorkingSetWatchRecords(void);
 extern void func_ViewCommitCharge(void);
 extern void func_Wow64ProcessParameters(void);
 #if defined(_M_IX86) || defined(_M_AMD64)
@@ -363,6 +396,7 @@ extern void func_UserModeException(void);
 
 extern void func_ProcessPoolQuota(void);
 extern void func_ProcessUserModeIopl(void);
+extern void func_ProcessVirtualSize(void);
 extern void func_LinkReparseLimit(void);
 extern void func_ObjectQuotaLimit(void);
 extern void func_ObHandleRace(void);
@@ -372,10 +406,12 @@ extern void func_WinSqmSession(void);
 extern void func_RtlCheckPortableOperatingSystem(void);
 
 extern void func_RtlEncodableLength(void);
+extern void func_RtlIpv6StringToAddressEx(void);
 extern void func_RtlUserHeapBoundary(void);
 const struct test winetest_testlist[] =
 {
     { "LdrSystemDllRelocation", func_LdrSystemDllRelocation },
+    { "LdrTlsVector", func_LdrTlsVector },
     { "InformationClassWin11", func_InformationClassWin11 },
     { "CurrentDirectoryBlock", func_CurrentDirectoryBlock },
     { "RtlCreateUserProcessCurrentDirectory", func_RtlCreateUserProcessCurrentDirectory },
@@ -425,6 +461,7 @@ const struct test winetest_testlist[] =
     { "arm64_chpe",                     func_arm64_chpe },
     { "arm64ec_stack_probe",             func_arm64ec_stack_probe },
     { "KnownDlls",                      func_KnownDlls },
+    { "FilterManagerErrors",            func_FilterManagerErrors },
     { "LdrBaseAddressIndex",            func_LdrBaseAddressIndex },
     { "LdrBoundImports",                func_LdrBoundImports },
     { "LdrEnumResources",               func_LdrEnumResources },
@@ -435,7 +472,9 @@ const struct test winetest_testlist[] =
     { "LdrGetDllHandleByName",          func_LdrGetDllHandleByName },
     { "LdrImageFileOptions",            func_LdrImageFileOptions },
     { "LdrLoadDll",                     func_LdrLoadDll },
+    { "LdrLoadILonlyEntryPoint",         func_LdrLoadILonlyEntryPoint },
     { "LdrLoadILonlyLegacyStamp",        func_LdrLoadILonlyLegacyStamp },
+    { "LdrModuleLockFileOpen",          func_LdrModuleLockFileOpen },
     { "LdrModuleEntry",                 func_LdrModuleEntry },
     { "LdrQueryProcessModuleInformation", func_LdrQueryProcessModuleInformation },
     { "load_notifications",             func_load_notifications },
@@ -447,7 +486,9 @@ const struct test winetest_testlist[] =
     { "ApiSetMap",                      func_ApiSetMap },
     { "Breakpoint",                     func_Breakpoint },
     { "BusyProcessorInterrupts",        func_BusyProcessorInterrupts },
+    { "DriverLoadSignature",            func_DriverLoadSignature },
     { "ExceptionLoaderList",            func_ExceptionLoaderList },
+    { "ExceptionTrapFlag",              func_ExceptionTrapFlag },
     { "FastFail",                       func_FastFail },
     { "FatXSupport",                    func_FatXSupport },
     { "FileSystemRecognizers",          func_FileSystemRecognizers },
@@ -458,10 +499,12 @@ const struct test winetest_testlist[] =
     { "NtAcceptConnectPort",            func_NtAcceptConnectPort },
     { "NtAccessCheck",                  func_NtAccessCheck },
     { "NtAccessCheckByType",            func_NtAccessCheckByType },
+    { "AccessCheckAuditByHandle",       func_AccessCheckAuditByHandle },
     { "NtAccessCheckByTypeResultList",  func_NtAccessCheckByTypeResultList },
     { "NtAdjustGroupsToken",            func_NtAdjustGroupsToken },
     { "NtAdjustPrivilegesToken",        func_NtAdjustPrivilegesToken },
     { "NtAllocateVirtualMemory",        func_NtAllocateVirtualMemory },
+    { "NtAllocateVirtualMemoryProtect", func_NtAllocateVirtualMemoryProtect },
     { "NtAllocateVirtualMemoryReset",   func_NtAllocateVirtualMemoryReset },
     { "NtApphelpCacheControl",          func_NtApphelpCacheControl },
     { "NtCompareTokens",                func_NtCompareTokens },
@@ -471,6 +514,7 @@ const struct test winetest_testlist[] =
     { "NtConvertAuxiliaryCounter",      func_NtConvertAuxiliaryCounter },
     { "NtCopyFileChunk",                func_NtCopyFileChunk },
 #ifdef _M_AMD64
+    { "ExceptionXState",                func_ExceptionXState },
     { "LdrScp",                         func_LdrScp },
     { "NullGsSelector",                 func_NullGsSelector },
     { "RtlAceHelpers", func_RtlAceHelpers },
@@ -478,6 +522,7 @@ const struct test winetest_testlist[] =
     { "RtlLookupFunctionEntryIndirect", func_RtlLookupFunctionEntryIndirect },
     { "RtlVirtualUnwindFragment",       func_RtlVirtualUnwindFragment },
     { "RtlVirtualUnwindTailJump",       func_RtlVirtualUnwindTailJump },
+    { "SyscallDirectCall",              func_SyscallDirectCall },
     { "SyscallStub",                    func_SyscallStub },
     { "x87Exception",                   func_x87Exception },
 #endif
@@ -488,6 +533,7 @@ const struct test winetest_testlist[] =
 #ifdef _M_RISCV64
     { "InstructionCacheMigration",      func_InstructionCacheMigration },
 #endif
+    { "KernelDebuggerSwitch",           func_KernelDebuggerSwitch },
     { "NtCreateFile",                   func_NtCreateFile },
     { "NtDeleteReadOnly",               func_NtDeleteReadOnly },
     { "NtCreateTrailingSlash",          func_NtCreateTrailingSlash },
@@ -506,6 +552,7 @@ const struct test winetest_testlist[] =
     { "NtDuplicateObject",              func_NtDuplicateObject },
     { "NtDuplicateToken",               func_NtDuplicateToken },
     { "NtFilterToken",                  func_NtFilterToken },
+    { "NtFilterTokenLua",                  func_NtFilterTokenLua },
     { "NtFlushInstructionCache",        func_NtFlushInstructionCache },
     { "NtFreeVirtualMemory",            func_NtFreeVirtualMemory },
     { "NtGetContextThread",             func_NtGetContextThread },
@@ -536,6 +583,7 @@ const struct test winetest_testlist[] =
     { "NtQueryInformationFile",         func_NtQueryInformationFile },
     { "NtQueryDirectoryFile",           func_NtQueryDirectoryFile },
     { "NtQueryInformationProcess",      func_NtQueryInformationProcess },
+    { "NtRaiseHardErrorMode",           func_NtRaiseHardErrorMode },
     { "NtQueryInformationThread",       func_NtQueryInformationThread },
     { "QueryInformationBufferProtect",  func_QueryInformationBufferProtect },
     { "NtQueryInformationToken",        func_NtQueryInformationToken },
@@ -573,12 +621,22 @@ const struct test winetest_testlist[] =
     { "NtReadFileAsync",                func_NtReadFileAsync },
     { "NtReadFileLockWait",             func_NtReadFileLockWait },
     { "NtSaveKey",                      func_NtSaveKey},
+    { "NtSerializeBoot",                func_NtSerializeBoot },
     { "NtSetDefaultLocale",             func_NtSetDefaultLocale },
     { "NtSetInformationFile",           func_NtSetInformationFile },
     { "NtSetInformationFile_Rename",    func_NtSetInformationFile_Rename },
     { "NtSetInformationProcess",        func_NtSetInformationProcess },
     { "NtSetInformationThread",         func_NtSetInformationThread },
     { "NtSetInformationToken",          func_NtSetInformationToken },
+    { "NtSetInformationTokenTcb",          func_NtSetInformationTokenTcb },
+    { "LinkedToken",                       func_LinkedToken },
+    { "BnoIsolation", func_BnoIsolation },
+    { "LowBoxCapabilities", func_LowBoxCapabilities },
+    { "LowBoxHandles", func_LowBoxHandles },
+    { "TokenDynamicSpace",                 func_TokenDynamicSpace },
+    { "TokenLongSids",                     func_TokenLongSids },
+    { "TokenPrivileges",                   func_TokenPrivileges },
+    { "TokenSidHash",                      func_TokenSidHash },
     { "NtSetTimerEx",                   func_NtSetTimerEx },
     { "NtSetValueKey",                  func_NtSetValueKey},
     { "NtSetVolumeInformationFile",     func_NtSetVolumeInformationFile },
@@ -591,6 +649,7 @@ const struct test winetest_testlist[] =
     { "NtWnfState",                     func_NtWnfState },
     { "NtWriteFile",                    func_NtWriteFile },
     { "NtWriteFileNonCached",           func_NtWriteFileNonCached },
+    { "NtWriteFileNonCachedLarge",      func_NtWriteFileNonCachedLarge },
     { "NtWriteVirtualMemory",           func_NtWriteVirtualMemory },
     { "NtdllDefWindowProc",             func_NtdllDefWindowProc },
     { "RtlAllocateHeap",                func_RtlAllocateHeap },
@@ -616,9 +675,11 @@ const struct test winetest_testlist[] =
     { "RtlDosApplyFileIsolationRedirection_Ustr", func_RtlDosApplyFileIsolationRedirection_Ustr },
     { "RtlDoesFileExists",              func_RtlDoesFileExists },
     { "RtlDosPathNameToNtPathName_U",   func_RtlDosPathNameToNtPathName_U },
+    { "RtlDosPathNameToNtPathName_U_PebLock", func_RtlDosPathNameToNtPathName_U_PebLock },
     { "RtlTimeToSecondsSince1970", func_RtlTimeToSecondsSince1970 },
     { "RtlDosSearchPath_U",             func_RtlDosSearchPath_U },
     { "RtlDosSearchPath_Ustr",          func_RtlDosSearchPath_Ustr },
+    { "RtlExecutableHeap",              func_RtlExecutableHeap },
     { "RtlExitUserProcess",             func_RtlExitUserProcess },
     { "RtlFirstFreeAce",                func_RtlFirstFreeAce },
     { "RtlGenerate8dot3Name",           func_RtlGenerate8dot3Name },
@@ -647,6 +708,7 @@ const struct test winetest_testlist[] =
     { "RtlSetLastWin32Error", func_RtlSetLastWin32Error },
     { "RtlNtStatusToDosErrorNoTeb", func_RtlNtStatusToDosErrorNoTeb },
     { "RtlSetLastWin32ErrorAndNtStatusFromNtStatus", func_RtlSetLastWin32ErrorAndNtStatusFromNtStatus },
+    { "RtlSetSearchPathMode",        func_RtlSetSearchPathMode },
     { "RtlPlaceholderCompatibilityMode", func_RtlPlaceholderCompatibilityMode },
     { "RtlGetUnloadEventTrace",         func_RtlGetUnloadEventTrace },
     { "RtlTryAcquirePebLock",           func_RtlTryAcquirePebLock },
@@ -710,9 +772,12 @@ const struct test winetest_testlist[] =
     { "SatisfiedWait",                  func_SatisfiedWait },
     { "SharedUserData",                 func_SharedUserData },
     { "StackOverflow",                  func_StackOverflow },
+    { "SystemProcessAccess",            func_SystemProcessAccess },
+    { "SystemProcessCounters",          func_SystemProcessCounters },
     { "SystemProcessProtection",        func_SystemProcessProtection },
     { "ScanfSecure",                    func_ScanfSecure },
     { "StackProbe",                     func_StackProbe },
+    { "UserStackGuard", func_UserStackGuard },
     { "SystemProcessExtension",         func_SystemProcessExtension },
     { "SystemProcessNames",             func_SystemProcessNames },
     { "SystemTimeAtBoot",               func_SystemTimeAtBoot },
@@ -721,9 +786,12 @@ const struct test winetest_testlist[] =
     { "SectionCommitRelease",           func_SectionCommitRelease },
     { "SectionReserveCommit",           func_SectionReserveCommit },
     { "SehHandlerLocals",               func_SehHandlerLocals },
+    { "ThreadStackReserve",             func_ThreadStackReserve },
+    { "UserAddressLayout",              func_UserAddressLayout },
     { "UserHiveLinks",                  func_UserHiveLinks },
     { "UserProcessImageAccess",         func_UserProcessImageAccess },
     { "WorkingSetWatch",                func_WorkingSetWatch },
+    { "WorkingSetWatchRecords",         func_WorkingSetWatchRecords },
     { "ViewCommitCharge",               func_ViewCommitCharge },
     { "Wow64ProcessParameters",         func_Wow64ProcessParameters },
 #if defined(_M_IX86) || defined(_M_AMD64)
@@ -740,6 +808,7 @@ const struct test winetest_testlist[] =
 
     { "ProcessPoolQuota",               func_ProcessPoolQuota },
     { "ProcessUserModeIopl",            func_ProcessUserModeIopl },
+    { "ProcessVirtualSize",             func_ProcessVirtualSize },
     { "LinkReparseLimit",               func_LinkReparseLimit },
     { "ObjectQuotaLimit",               func_ObjectQuotaLimit },
     { "ObHandleRace",                   func_ObHandleRace },
@@ -748,6 +817,7 @@ const struct test winetest_testlist[] =
     { "WinSqmSession", func_WinSqmSession },
     { "RtlCheckPortableOperatingSystem", func_RtlCheckPortableOperatingSystem },
     { "RtlEncodableLength", func_RtlEncodableLength },
+    { "RtlIpv6StringToAddressEx",       func_RtlIpv6StringToAddressEx },
     { "RtlUserHeapBoundary",            func_RtlUserHeapBoundary },
     { 0, 0 }
 };

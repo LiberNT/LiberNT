@@ -47,6 +47,12 @@ HRESULT FileMoniker_CreateFromDisplayName(LPBC pbc, LPCOLESTR szDisplayName,
 HRESULT ClassMoniker_CreateFromDisplayName(LPBC pbc, LPCOLESTR szDisplayName,
                                            LPDWORD pchEaten, LPMONIKER *ppmk);
 
+#ifdef __LIBERNT__
+#define ELEVATION_PREFIX L"Elevation:"
+#define ELEVATION_PREFIX_LENGTH 10
+HRESULT ElevationMoniker_Parse(IBindCtx *Context, PCWSTR Name, ULONG *Eaten, IMoniker **Parsed);
+#endif
+
 HRESULT MonikerMarshal_Create(IMoniker *inner, IUnknown **outer);
 
 BOOL is_anti_moniker(IMoniker *iface, DWORD *order);

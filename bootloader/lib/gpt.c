@@ -101,7 +101,7 @@ GptFindPartition(
         DkRead(Disk, EntryLba * Disk->BlockSize, ArraySize, Entries) &&
         RtlComputeCrc32(0, Entries, ArraySize) == EntryCrc)
     {
-        for (Index = 0; Index < Count && !Found; Index++)
+        for (Index = 0; Index < Count; Index++)
         {
             Entry = Entries + Index * EntrySize;
             if (RtlEqualMemory(Entry, Unused, sizeof(Unused)))
@@ -113,14 +113,15 @@ GptFindPartition(
 
             First = LeUlonglong(Entry + GPT_ENTRY_FIRST_LBA_OFFSET);
             Last = LeUlonglong(Entry + GPT_ENTRY_LAST_LBA_OFFSET);
-            if (First > Last || Last >= Disk->Length / Disk->BlockSize)
+            if (First > Last || Last >= MAXULONGLONG / Disk->BlockSize)
                 break;
 
-            *Partition = *Disk;
-            Partition->Offset = First * Disk->BlockSize;
-            Partition->Length = (Last - First + 1) * Disk->BlockSize;
-            Partition->PartitionNumber = Number;
-            Found = TRUE;
+            Found = DkOpenPartition(Disk,
+                                    First * Disk->BlockSize,
+                                    (Last - First + 1) * Disk->BlockSize,
+                                    Number,
+                                    Partition);
+            break;
         }
     }
 

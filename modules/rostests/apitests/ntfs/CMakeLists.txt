@@ -5,6 +5,7 @@ list(APPEND SOURCE
     FullBaseGrowth.c
     FreeClusters.c
     PagingWriteGap.c
+    FilePosition.c
     ConcurrentIo.c
     DirectIo.c
     CreateSecurity.c
@@ -18,10 +19,15 @@ list(APPEND SOURCE
     WriteTime.c
     DirectoryTime.c
     ArchiveAttribute.c
+    Settings.c
     ShortName.c
     SettableAttributes.c
+    InvalidLeafName.c
+    OverwriteAttributes.c
+    OverwriteStreams.c
     UsnJournal.c
     StreamAfterChange.c
+    StreamGrowth.c
     testlist.c)
 
 add_executable(ntfs_apitest ${SOURCE})

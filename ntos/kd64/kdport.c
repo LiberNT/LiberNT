@@ -133,12 +133,22 @@ KdPollBreakIn(VOID)
 {
     BOOLEAN BreakIn;
 
-    if (!KdDebuggerEnabled || !KdpDebuggerStructuresInitialized)
+    if (!KdpDebuggerStructuresInitialized)
         return FALSE;
 
     /* Already inside the debugger: the request would have nowhere to go */
     if (KdEnteredDebugger)
         return FALSE;
+
+    if (!KdDebuggerEnabled)
+    {
+        /* The system's own network can share the debugger's adapter, so its frames keep moving; a request to stop is dropped */
+        KdpPortLock();
+        if (!KdPitchDebugger && KdDisableCount != 0)
+            (VOID)KdpDebugLink->Receive(PACKET_TYPE_KD_POLL_BREAKIN, NULL, NULL, NULL, NULL);
+        KdpPortUnlock();
+        return FALSE;
+    }
 
     /* A request the transport noticed earlier is answered once */
     if (KdpContext.KdpControlCPending)

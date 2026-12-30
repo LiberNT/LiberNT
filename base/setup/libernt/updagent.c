@@ -720,6 +720,10 @@ CheckForUpdate(
         HeapFree(ProcessHeap, 0, Info->Notes);
     ZeroMemory(Info, sizeof(*Info));
 
+    /* An unnumbered local build can be newer than the latest published image. */
+    if (!LocalBuild)
+        return ERROR_INVALID_DATA;
+
     if (RegGetValueW(HKEY_LOCAL_MACHINE, UPDATE_KEY, L"Server", RRF_RT_REG_SZ, NULL, Server, &Size) != ERROR_SUCCESS)
         StringCchCopyW(Server, ARRAYSIZE(Server), DEFAULT_SERVER);
     if (FAILED(StringCchPrintfW(Url, ARRAYSIZE(Url), L"%s?arch=%s&build=%lu&package=iso", Server,
@@ -747,8 +751,7 @@ CheckForUpdate(
     CopyJsonString(Json, "sha256", Info->Sha256, ARRAYSIZE(Info->Sha256));
     Info->Notes = JsonString(Json, "notes", UPDATE_NOTES_MAX);
     Info->Available = JsonBoolean(Json, "available") && Info->TagId != 0 && Info->Url[0] &&
-                      Info->Size != 0 && IsSha256(Info->Sha256) &&
-                      (LocalBuild == 0 || Info->Build > LocalBuild);
+                      Info->Size != 0 && IsSha256(Info->Sha256) && Info->Build > LocalBuild;
     if (JsonBoolean(Json, "available") && !Info->Available && (!IsSha256(Info->Sha256) || Info->Size == 0))
         DPRINT1("The update server offered tag %lu without a size or SHA-256; it is not offered\n", Info->TagId);
     HeapFree(ProcessHeap, 0, Json);
@@ -1082,7 +1085,9 @@ CheckPageProc(
             {
                 WCHAR Text[512];
 
-                if (wParam == ERROR_SUCCESS)
+                if (!LocalBuild)
+                    LoadPrintfW(Text, ARRAYSIZE(Text), IDS_UPDATE_UNKNOWNBUILD);
+                else if (wParam == ERROR_SUCCESS)
                     LoadPrintfW(Text, ARRAYSIZE(Text), IDS_UPDATE_UPTODATE, LocalBuild);
                 else
                     LoadPrintfW(Text, ARRAYSIZE(Text), IDS_UPDATE_CHECKFAILED, (DWORD)wParam);

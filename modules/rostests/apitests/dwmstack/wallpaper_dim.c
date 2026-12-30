@@ -9,8 +9,12 @@
 #include <windows.h>
 #include <libernt/dwmframe.h>
 
-static BOOL
-WriteSolidWallpaper(PCWSTR Path, BYTE Level)
+#include "wallpaper.h"
+
+BOOL
+WriteSolidWallpaper(
+    _In_ PCWSTR Path,
+    _In_ BYTE Level)
 {
     BYTE File[54 + 16 * 9 * 3] = { 'B', 'M' };
     BITMAPFILEHEADER *Header = (BITMAPFILEHEADER *)File;

@@ -41,6 +41,7 @@ GENERIC_MAPPING ExpTimerMapping =
 
 LIST_ENTRY ExpWakeList;
 KSPIN_LOCK ExpWakeListLock;
+static volatile LONG ExpWakeGeneration;
 
 /* PRIVATE DATA ***************************************************************/
 
@@ -294,6 +295,7 @@ ExpDeleteTimer(
     {
         RemoveEntryList(&Timer->WakeTimerListEntry);
         Timer->WakeTimerListEntry.Flink = NULL;
+        InterlockedIncrement(&ExpWakeGeneration);
     }
 
     KeReleaseSpinLock(&ExpWakeListLock, OldIrql);
@@ -320,6 +322,47 @@ ExpCancelTimerApc(
     return References;
 }
 
+BOOLEAN
+NTAPI
+ExQueryWakeTimer(
+    _Out_ PULONGLONG Deadline,
+    _Out_ PLONG Generation)
+{
+    PLIST_ENTRY Entry;
+    PETIMER Timer;
+    KIRQL Irql;
+    BOOLEAN Found = FALSE;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    *Deadline = 0;
+    KeRaiseIrql(SYNCH_LEVEL, &Irql);
+    KeAcquireSpinLockAtDpcLevel(&ExpWakeListLock);
+    for (Entry = ExpWakeList.Flink; Entry != &ExpWakeList; Entry = Entry->Flink)
+    {
+        Timer = CONTAINING_RECORD(Entry, ETIMER, WakeTimerListEntry);
+        ASSERT(Timer->WakeTimer);
+        KiAcquireDispatcherObject(&Timer->KeTimer.Header);
+        if (Timer->KeTimer.Header.Inserted && (!Found || Timer->KeTimer.DueTime.QuadPart < *Deadline))
+        {
+            *Deadline = Timer->KeTimer.DueTime.QuadPart;
+            Found = TRUE;
+        }
+        KiReleaseDispatcherObject(&Timer->KeTimer.Header);
+    }
+    *Generation = ReadAcquire(&ExpWakeGeneration);
+    KeReleaseSpinLockFromDpcLevel(&ExpWakeListLock);
+    KeLowerIrql(Irql);
+    return Found;
+}
+
+BOOLEAN
+NTAPI
+ExWakeTimersChanged(
+    _In_ LONG Generation)
+{
+    return ReadAcquire(&ExpWakeGeneration) != Generation;
+}
+
 static
 VOID
 ExpSetWakeTimer(
@@ -340,7 +383,10 @@ ExpSetWakeTimer(
         Timer->WakeTimerListEntry.Flink = NULL;
     }
 
+    if (Wake || Timer->WakeTimer)
+        InterlockedIncrement(&ExpWakeGeneration);
     Timer->WakeTimer = Wake;
+    ASSERT(!!Wake == (Timer->WakeTimerListEntry.Flink != NULL));
 
     KeReleaseSpinLock(&ExpWakeListLock, OldIrql);
 }
@@ -620,13 +666,15 @@ ExpSetTimer(
     PETHREAD Thread = PsGetCurrentThread();
     PETIMER Timer;
     ULONGLONG Now;
-    BOOLEAN State;
+    BOOLEAN State, Requested = WakeTimer;
     LONG References;
     KIRQL OldIrql;
     NTSTATUS Status;
 
     PAGED_CODE();
     ASSERT(Period >= 0);
+
+    WakeTimer = Requested && PopWakeTimerSupported();
 
     Status = ObReferenceObjectByHandle(TimerHandle,
                                        TIMER_MODIFY_STATE,
@@ -694,7 +742,7 @@ ExpSetTimer(
     ObDereferenceObjectEx(Timer, References + 1);
 
     *PreviousState = State;
-    return STATUS_SUCCESS;
+    return Requested && !WakeTimer ? STATUS_TIMER_RESUME_IGNORED : STATUS_SUCCESS;
 }
 
 NTSTATUS
@@ -942,6 +990,7 @@ NtQueryTimer(
     KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
     PETIMER Timer;
     TIMER_BASIC_INFORMATION Basic;
+    KIRQL Irql;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -984,16 +1033,13 @@ NtQueryTimer(
     }
 
     RtlZeroMemory(&Basic, sizeof(Basic));
-    Basic.SignalState = KeReadStateTimer(&Timer->KeTimer);
-
-    if (!Basic.SignalState)
-    {
-        LARGE_INTEGER Now;
-
-        KeQuerySystemTime(&Now);
-        Basic.TimeRemaining.QuadPart =
-            Timer->KeTimer.DueTime.QuadPart - Now.QuadPart;
-    }
+    KeRaiseIrql(SYNCH_LEVEL, &Irql);
+    KiAcquireDispatcherObject(&Timer->KeTimer.Header);
+    Basic.SignalState = Timer->KeTimer.Header.SignalState != 0;
+    if (Timer->KeTimer.Header.Inserted)
+        Basic.TimeRemaining.QuadPart = (LONGLONG)(Timer->KeTimer.DueTime.QuadPart - KeQueryInterruptTime());
+    KiReleaseDispatcherObject(&Timer->KeTimer.Header);
+    KeLowerIrql(Irql);
 
     ObDereferenceObject(Timer);
 

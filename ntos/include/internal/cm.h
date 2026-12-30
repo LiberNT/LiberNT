@@ -623,8 +623,6 @@ extern BOOLEAN CmpProfileLoaded;
 
 extern PCMHIVE CmiVolatileHive;
 
-extern BOOLEAN CmpHoldLazyFlush;
-
 extern ULONG CmpLazyFlushIntervalInSeconds;
 
 extern ULONG CmpLazyFlushHiveCount;
@@ -1115,6 +1113,11 @@ CmpCommitKeyControlBlockRename(
 
 BOOLEAN
 CmpIsHardwareTree(
+    _In_ PCM_KEY_CONTROL_BLOCK Kcb);
+
+ULONG
+NTAPI
+CmpGetNameLength(
     _In_ PCM_KEY_CONTROL_BLOCK Kcb);
 
 PUNICODE_STRING

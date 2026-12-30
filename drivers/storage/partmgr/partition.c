@@ -227,6 +227,7 @@ PartitionCreateDevice(
     partitionDevice->StackSize = FDObject->StackSize + 1;
     partitionDevice->AlignmentRequirement = FDObject->AlignmentRequirement;
     partitionDevice->Flags |= DO_DIRECT_IO;
+    PartMgrInitializeUsage(partitionDevice);
 
     if (PartitionStyle == PARTITION_STYLE_MBR)
     {
@@ -249,6 +250,7 @@ PartitionCreateDevice(
     partExt->PartitionLength = PartitionEntry->PartitionLength.QuadPart;
     partExt->OnDiskNumber = PartitionEntry->PartitionNumber; // the "physical" partition number
     PartitionInitializeHold(partExt);
+    CountersInitialize(&partExt->Counters);
     partExt->DetectedNumber = PdoNumber; // counts only partitions with PDO created
     partExt->VolumeNumber = volumeNum;
 
@@ -577,6 +579,7 @@ PartitionHandleRemove(
         }
 
         PDEVICE_OBJECT parent = PartExt->LowerDevice;
+        CountersDelete(&PartExt->Counters);
         IoDeleteDevice(PartExt->DeviceObject);
         ObDereferenceObject(parent);
     }
@@ -758,6 +761,7 @@ PartitionHandlePnp(
         case IRP_MN_START_DEVICE:
         {
             status = PartitionHandleStartDevice(partExt, Irp);
+            PartMgrSetStarted(&partExt->Usage, NT_SUCCESS(status));
             break;
         }
         case IRP_MN_QUERY_DEVICE_RELATIONS:
@@ -796,7 +800,7 @@ PartitionHandlePnp(
         }
         case IRP_MN_DEVICE_USAGE_NOTIFICATION:
         {
-            return ForwardIrpAndForget(DeviceObject, Irp);
+            return PartMgrNotifyUsage(DeviceObject, Irp);
         }
         default:
         {
@@ -1272,6 +1276,17 @@ PartitionHandleDeviceControl(
             verifyInfo->StartingOffset.QuadPart += partExt->StartingOffset;
             return ForwardIrpAndForget(DeviceObject, Irp);
         }
+        case IOCTL_DISK_PERFORMANCE:
+            if (!VerifyIrpOutBufferSize(Irp, sizeof(DISK_PERFORMANCE)))
+            {
+                status = STATUS_INVALID_PARAMETER;
+                break;
+            }
+            status = CountersQuery(&partExt->Counters, Irp, partExt->VolumeNumber, L"VOLMGR  ");
+            break;
+        case IOCTL_DISK_PERFORMANCE_OFF:
+            status = CountersDisable(&partExt->Counters, Irp);
+            break;
         case IOCTL_DISK_UPDATE_PROPERTIES:
         {
             fdoExtension->LayoutValid = FALSE;

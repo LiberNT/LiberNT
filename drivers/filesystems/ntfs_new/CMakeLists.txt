@@ -9,14 +9,17 @@ list(APPEND SOURCE
      fsctrl.c
      ntblockio.c
      ntfsinit.c
+     openindex.c
      pagingfile.c
+     pathname.c
      pnp.c
      read.c
-     registry.c
+     settings.c
      security.c
      txf.c
      usn.c
      vol.c
+     volumelock.c
      write.c
 )
 

@@ -10,9 +10,11 @@ extern void func_DefaultProperties(void);
 extern void func_DriveRemovedNotify(void);
 extern void func_ILLoadFromStreamEx(void);
 extern void func_ItemPropertyStores(void);
+extern void func_KnownFolderThreading(void);
 extern void func_KnownFolderName(void);
-extern void func_LegacyPrograms(void);
+extern void func_KnownFolderX64(void);
 extern void func_LocalizedName(void);
+extern void func_AssocFileMenu(void);
 extern void func_AssocUserChoice(void);
 extern void func_SHAssocEnumHandlers(void);
 extern void func_SHGetDriveMedia(void);
@@ -33,6 +35,7 @@ extern void func_DesktopWallpaper(void);
 extern void func_DesktopBackgroundMenu(void);
 extern void func_NewMenuRegistration(void);
 extern void func_BackgroundStaticVerb(void);
+extern void func_ShellExtensionNames(void);
 extern void func_DesktopHideThisPC(void);
 extern void func_DesktopHideNetwork(void);
 extern void func_DesktopHideUsersFiles(void);
@@ -78,10 +81,13 @@ extern void func_ILIsEqual(void);
 extern void func_Int64ToString(void);
 extern void func_FolderViewClosing(void);
 extern void func_FolderViewDriveNotifications(void);
+extern void func_FolderViewDuplicateItems(void);
+extern void func_FolderViewIconLoading(void);
 extern void func_FolderViewResize(void);
 extern void func_FolderViewSelectItem(void);
 extern void func_IShellFolderViewCB(void);
 extern void func_LockServer(void);
+extern void func_NamespaceTreeNotify(void);
 extern void func_DesktopNetworkFind(void);
 extern void func_menu(void);
 extern void func_MenuBandEmptyFolder(void);
@@ -98,11 +104,15 @@ extern void func_SHGetFolderPathToken(void);
 extern void func_SHSetFolderPath(void);
 extern void func_PIDL(void);
 extern void func_RealShellExecuteEx(void);
+extern void func_ScriptFiles(void);
 extern void func_RegItemDisplayName(void);
 extern void func_RegItemParse(void);
 extern void func_SHAppBarMessage(void);
 extern void func_SHChangeNotify(void);
 extern void func_SHChangeNotifyLocalized(void);
+extern void func_SHChangeNotifyBroker(void);
+extern void func_SHChangeNotifyReject(void);
+extern void func_SHChangeNotifyShortPath(void);
 extern void func_SHChangeNotifyWatch(void);
 extern void func_SHCreateDataObject(void);
 extern void func_SHCreateFileDataObject(void);
@@ -116,11 +126,13 @@ extern void func_ShellExec_RunDLL(void);
 extern void func_ShellExecCmdLine(void);
 extern void func_ShellExecuteEx(void);
 extern void func_ShellExecuteSlash(void);
+extern void func_TimeDateApplet(void);
 extern void func_ShellExecuteLink(void);
 extern void func_ShellExecuteUrlExe(void);
 extern void func_ShellExecuteW(void);
 extern void func_ShellHook(void);
 extern void func_Shell_NotifyIconGetRect(void);
+extern void func_Shell_NotifyIconGetRectOverflow(void);
 extern void func_ShellState(void);
 extern void func_ShellStateDefaults(void);
 extern void func_SHGetAttributesFromDataObject(void);
@@ -164,6 +176,8 @@ extern void func_RecentDocs(void);
 extern void func_RunFileDlg(void);
 extern void func_PreviewHandler(void);
 extern void func_QuickAccessPin(void);
+extern void func_QuickAccessPins(void);
+extern void func_RunFileDlgHistorySpaces(void);
 
 const struct test winetest_testlist[] =
 {
@@ -178,6 +192,7 @@ const struct test winetest_testlist[] =
     { "RunFileDlg", func_RunFileDlg },
     { "PreviewHandler", func_PreviewHandler },
     { "QuickAccessPin", func_QuickAccessPin },
+    { "QuickAccessPins", func_QuickAccessPins },
     { "WindowPropertyStore", func_WindowPropertyStore },
     { "StartButtonExplorerMenu", func_StartButtonExplorerMenu },
     { "ShellMergeMenusBitmap", func_ShellMergeMenusBitmap },
@@ -190,9 +205,11 @@ const struct test winetest_testlist[] =
     { "DriveRemovedNotify", func_DriveRemovedNotify },
     { "ILLoadFromStreamEx", func_ILLoadFromStreamEx },
     { "ItemPropertyStores", func_ItemPropertyStores },
+    { "KnownFolderThreading", func_KnownFolderThreading },
     { "KnownFolderName", func_KnownFolderName },
-    { "LegacyPrograms", func_LegacyPrograms },
+    { "KnownFolderX64", func_KnownFolderX64 },
     { "LocalizedName", func_LocalizedName },
+    { "AssocFileMenu", func_AssocFileMenu },
     { "AssocUserChoice", func_AssocUserChoice },
     { "SHAssocEnumHandlers", func_SHAssocEnumHandlers },
     { "SHGetDriveMedia", func_SHGetDriveMedia },
@@ -213,6 +230,7 @@ const struct test winetest_testlist[] =
     { "DesktopBackgroundMenu", func_DesktopBackgroundMenu },
     { "NewMenuRegistration", func_NewMenuRegistration },
     { "BackgroundStaticVerb", func_BackgroundStaticVerb },
+    { "ShellExtensionNames", func_ShellExtensionNames },
     { "DesktopHideThisPC", func_DesktopHideThisPC },
     { "DesktopHideNetwork", func_DesktopHideNetwork },
     { "DesktopHideUsersFiles", func_DesktopHideUsersFiles },
@@ -258,9 +276,12 @@ const struct test winetest_testlist[] =
     { "Int64ToString", func_Int64ToString },
     { "FolderViewClosing", func_FolderViewClosing },
     { "FolderViewDriveNotifications", func_FolderViewDriveNotifications },
+    { "FolderViewDuplicateItems", func_FolderViewDuplicateItems },
+    { "FolderViewIconLoading", func_FolderViewIconLoading },
     { "FolderViewResize", func_FolderViewResize },
     { "FolderViewSelectItem", func_FolderViewSelectItem },
     { "IShellFolderViewCB", func_IShellFolderViewCB },
+    { "NamespaceTreeNotify", func_NamespaceTreeNotify },
     { "LockServer", func_LockServer },
     { "DesktopNetworkFind", func_DesktopNetworkFind },
     { "menu", func_menu },
@@ -278,11 +299,15 @@ const struct test winetest_testlist[] =
     { "SHSetFolderPath", func_SHSetFolderPath },
     { "PIDL", func_PIDL },
     { "RealShellExecuteEx", func_RealShellExecuteEx },
+    { "ScriptFiles", func_ScriptFiles },
     { "RegItemDisplayName", func_RegItemDisplayName },
     { "RegItemParse", func_RegItemParse },
     { "SHAppBarMessage", func_SHAppBarMessage },
     { "SHChangeNotify", func_SHChangeNotify },
     { "SHChangeNotifyLocalized", func_SHChangeNotifyLocalized },
+    { "SHChangeNotifyBroker", func_SHChangeNotifyBroker },
+    { "SHChangeNotifyReject", func_SHChangeNotifyReject },
+    { "SHChangeNotifyShortPath", func_SHChangeNotifyShortPath },
     { "SHChangeNotifyWatch", func_SHChangeNotifyWatch },
     { "SHCreateDataObject", func_SHCreateDataObject },
     { "SHCreateFileDataObject", func_SHCreateFileDataObject },
@@ -296,13 +321,16 @@ const struct test winetest_testlist[] =
     //{ "ShellExecCmdLine", func_ShellExecCmdLine }, Broke on Windows
     { "ShellExecuteEx", func_ShellExecuteEx }, // Mostly broken on Windows, only simple tests enabled
     { "ShellExecuteSlash", func_ShellExecuteSlash },
+    { "TimeDateApplet", func_TimeDateApplet },
     { "ShellExecuteLink", func_ShellExecuteLink },
     { "ShellExecuteUrlExe", func_ShellExecuteUrlExe },
     //{ "ShellExecuteW", func_ShellExecuteW }, Broke on Windows
     { "ShellHook", func_ShellHook },
     { "Shell_NotifyIconGetRect", func_Shell_NotifyIconGetRect },
+    { "Shell_NotifyIconGetRectOverflow", func_Shell_NotifyIconGetRectOverflow },
     { "ShellState", func_ShellState },
     { "ShellStateDefaults", func_ShellStateDefaults },
+    { "RunFileDlgHistorySpaces", func_RunFileDlgHistorySpaces },
     { "SHGetAttributesFromDataObject", func_SHGetAttributesFromDataObject },
     { "SHFileOperationRename", func_SHFileOperationRename },
     { "SHOpenFolderAndSelectItems", func_SHOpenFolderAndSelectItems },

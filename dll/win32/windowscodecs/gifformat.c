@@ -771,6 +771,9 @@ static HRESULT CDECL gif_decoder_initialize(struct decoder *iface, IStream *stre
     if (ret == GIF_ERROR)
     {
         DGifCloseFile(decoder->gif);
+#ifdef __LIBERNT__
+        decoder->gif = NULL;
+#endif
         IStream_Release(stream);
         decoder->stream = NULL;
         return E_FAIL;
@@ -1169,7 +1172,11 @@ static HRESULT WINAPI GifFrameEncode_SetSize(IWICBitmapFrameEncode *iface, UINT 
     {
         free(This->image_data);
 
+#ifdef __LIBERNT__
+        This->image_data = height <= UINT_MAX / width ? malloc(width * height) : NULL;
+#else
         This->image_data = malloc(width * height);
+#endif
         if (This->image_data)
         {
             This->width = width;

@@ -31,7 +31,7 @@ VOID FASTCALL UnregisterThreadHotKeys(PTHREADINFO pti);
 UINT FASTCALL UserGetModifiers(PBYTE pKeyState);
 UINT FASTCALL UserModifierFromVk(WORD wVk);
 BOOL FASTCALL UserIsSecureHotKey(UINT fsModifiers, WORD wVk);
-BOOL NTAPI co_UserProcessHotKeys(WORD wVk, BOOL bIsDown, UINT fModifiers);
+BOOL NTAPI co_UserProcessHotKeys(WORD wVk, BOOL bIsDown, BOOL bIsRepeat, UINT fModifiers);
 UINT FASTCALL DefWndGetHotKey(PWND pWnd);
 INT FASTCALL DefWndSetHotKey(PWND pWnd, WPARAM wParam);
 VOID FASTCALL SetDebugHotKeys(VOID);

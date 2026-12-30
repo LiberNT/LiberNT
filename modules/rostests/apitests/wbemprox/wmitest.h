@@ -66,6 +66,7 @@ BOOL WmiGetString(IWbemClassObject *Object, const WCHAR *Name, WCHAR *Buffer, UL
 LONG WmiGetLong(IWbemClassObject *Object, const WCHAR *Name, LONG Default);
 HRESULT WmiPutLong(IWbemClassObject *Object, const WCHAR *Name, LONG Value);
 HRESULT WmiPutString(IWbemClassObject *Object, const WCHAR *Name, const WCHAR *Value);
+HRESULT WmiNextRow(IEnumWbemClassObject *Enum, ULONG Row, IWbemClassObject **Object);
 LONG WmiCount(IEnumWbemClassObject *Enum, HRESULT *Last);
 HRESULT WmiEnumInstances(IWbemServices *Services, const WCHAR *Class, LONG Flags, LONG *Count);
 HRESULT WmiQuery(IWbemServices *Services, const WCHAR *Query, LONG *Count);

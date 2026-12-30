@@ -18,10 +18,6 @@
 
 /* GLOBALS ********************************************************************/
 
-#ifdef ALLOC_PRAGMA
-#pragma alloc_text(PAGE, SffdiskDeviceControl)
-#endif
-
 static const CHAR SffdiskFallbackVendorId[] = "SD";
 static const CHAR SffdiskFallbackProductId[] = "Card";
 static const CHAR SffdiskFallbackProductRevision[] = "1.0";
@@ -1080,7 +1076,7 @@ SffdiskHandleDeviceCommand(
                 return STATUS_BUFFER_TOO_SMALL;
             }
 
-            Status = SffdiskLockChannel(DeviceExtension, IrpSp->FileObject);
+            Status = SffdiskAcquireBusRequest(DeviceExtension, Irp, TRUE);
             if (NT_SUCCESS(Status))
             {
                 Data->Information = 0;
@@ -1195,7 +1191,7 @@ SffdiskHandleDeviceCommand(
     Packet.Parameters.DeviceCommand.Mdl = Mdl;
     Packet.Parameters.DeviceCommand.Length = CommandOnly ? 0 : Data->DeviceDataBufferSize;
 
-    Status = SffdiskAcquireBusRequest(DeviceExtension, IrpSp->FileObject);
+    Status = SffdiskAcquireBusRequest(DeviceExtension, Irp, FALSE);
     if (NT_SUCCESS(Status))
     {
         Status = SdBusSubmitRequest(DeviceExtension->BusInterface.Context, &Packet);

@@ -38,6 +38,7 @@ typedef BOOLEAN (*PFW_DOWNLOAD_WANTED)(PVOID Context, PUCHAR Start, ULONG Size);
 #define UNREFERENCED_PARAMETER(Parameter) ((void)(Parameter))
 #define RtlCopyMemory(Destination, Source, Length) memcpy((Destination), (Source), (Length))
 #define RtlZeroMemory(Destination, Length) memset((Destination), 0, (Length))
+#define RtlFillMemory(Destination, Length, Fill) memset((Destination), (Fill), (Length))
 #ifndef min
 #define min(a, b) (((a) < (b)) ? (a) : (b))
 #endif

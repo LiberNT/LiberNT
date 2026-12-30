@@ -12,11 +12,11 @@
 #endif
 
 VOID
-NtfsCompleteDismount(_In_ PDEVICE_OBJECT VolumeDeviceObject)
+NtfsCompleteDismount(_In_ PDEVICE_OBJECT VolumeDeviceObject,
+                      _Inout_ PVPB NewVpb)
 {
     PVolumeContextBlock VolCB = (PVolumeContextBlock)VolumeDeviceObject->DeviceExtension;
     PVPB OldVpb = VolumeDeviceObject->Vpb;
-    PVPB NewVpb;
     KIRQL OldIrql;
 
     PAGED_CODE();
@@ -27,16 +27,11 @@ NtfsCompleteDismount(_In_ PDEVICE_OBJECT VolumeDeviceObject)
     ASSERT(OldVpb->DeviceObject == VolumeDeviceObject);
     ASSERT(OldVpb->RealDevice != NULL);
 
-    NewVpb = ExAllocatePoolZero(NonPagedPoolNx, sizeof(VPB), TAG_NTFS);
-    if (!NewVpb)
-    {
-        /* FIXME: without a fresh VPB the volume stays dismounted and is never mounted again */
-        return;
-    }
-
+    ASSERT(NewVpb != NULL);
+    ASSERT(NewVpb != OldVpb);
     IoAcquireVpbSpinLock(&OldIrql);
-    OldVpb->Flags &= ~VPB_MOUNTED;
-    if (OldVpb->RealDevice->Vpb == OldVpb)
+    OldVpb->Flags &= ~(VPB_MOUNTED | VPB_DIRECT_WRITES_ALLOWED);
+    if (OldVpb->RealDevice->Vpb == OldVpb && !ReadBooleanAcquire(&VolCB->DeviceRemoved))
     {
         NewVpb->Type = IO_TYPE_VPB;
         NewVpb->Size = sizeof(VPB);
@@ -45,7 +40,7 @@ NtfsCompleteDismount(_In_ PDEVICE_OBJECT VolumeDeviceObject)
         OldVpb->RealDevice->Vpb = NewVpb;
         NewVpb = NULL;
     }
-    ASSERT(OldVpb->RealDevice->Vpb != OldVpb);
+    ASSERT(OldVpb->RealDevice->Vpb != OldVpb || ReadBooleanAcquire(&VolCB->DeviceRemoved));
     IoReleaseVpbSpinLock(OldIrql);
 
     if (NewVpb)

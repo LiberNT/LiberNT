@@ -265,7 +265,7 @@ LiberNT/
 
 ## 貢献する
 
-バグの報告や機能の提案は [Issues](https://github.com/LiberNT/LiberNT/issues) で、ガイドやメモは [Wiki](https://github.com/LiberNT/LiberNT/wiki) で見つけられます。
+バグの報告や機能の提案は [Issues](https://github.com/LiberNT/LiberNT/issues) で、ガイドやメモは [Wiki](https://libernt.com/wiki/) で見つけられます。
 
 [CONTRIBUTING.md](CONTRIBUTING.md) と [PULL_REQUEST_MANAGEMENT.md](PULL_REQUEST_MANAGEMENT.md) を参照してください。大きな変更を計画している場合は、先に [Issues](https://github.com/LiberNT/LiberNT/issues) または [Discord](https://discord.gg/ETvp4kxHDZ) で相談してください。
 
@@ -309,5 +309,5 @@ LiberNT は **LiberNT コントリビューター**によって開発されて�
 - [LiberNT オーガニゼーションを見る](https://github.com/LiberNT)
 - [ウェブサイト](https://libernt.com)
 - [最新のビルドをダウンロード](https://github.com/LiberNT/LiberNT/releases)
-- [Wiki](https://github.com/LiberNT/LiberNT/wiki)
+- [Wiki](https://libernt.com/wiki/)
 - [Discord](https://discord.gg/ETvp4kxHDZ) または [Matrix](https://matrix.to/#/#libernt:matrix.org) でチャット

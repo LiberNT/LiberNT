@@ -71,6 +71,7 @@ SCSIClassName = "SCSI / RAID 控制器"
 
 GenericMfg = "(標準 SCSI / RAID 控制器)"
 GEN_SCSIADAPTER.DeviceDesc = "SCSI/RAID 主機控制器"
+ReactOS = "LiberNT 專案"
 
 
 [Strings.0405]
@@ -156,6 +157,8 @@ GenericMfg = "(Standartiniai SCSI ir RAID valdikliai)"
 SCSIClassName = "SCSI 和 RAID 控制器"
 
 GenericMfg = "(标准 SCSI / RAID 控制器)"
+ReactOS = "LiberNT 项目"
+GEN_SCSIADAPTER.DeviceDesc = "SCSI/RAID 主机控制器"
 
 [Strings.0816]
 SCSIClassName = "Controladores SCSI e RAID"
@@ -168,4 +171,3 @@ SCSIClassName = "SCSI / RAID 控制器"
 
 GenericMfg = "(標準 SCSI / RAID 控制器)"
 GEN_SCSIADAPTER.DeviceDesc = "SCSI/RAID 主機控制器"
-
