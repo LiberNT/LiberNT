@@ -15,6 +15,9 @@
 
 #define UNTOUCHED 0x5A5A5A5A
 
+/* only a test that fails waits this long */
+#define WAIT_LIMIT 120000
+
 typedef enum _ENDING
 {
     EndByCancel,
@@ -55,6 +58,8 @@ HoldFile(
     ZeroMemory(Overlapped, sizeof(*Overlapped));
     Overlapped->hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     ok(Overlapped->hEvent != NULL, "CreateEventW failed with %lu\n", GetLastError());
+    if (Overlapped->hEvent == NULL)
+        return INVALID_HANDLE_VALUE;
 
     Holder = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                          NULL, CREATE_ALWAYS, FILE_FLAG_OVERLAPPED, NULL);
@@ -76,41 +81,51 @@ HoldFile(
 /* The opener runs above the test on the same processor: once the holder is told of the break and the test goes on,
  * the opener waits, and whatever ends its wait has ended it before the test closes the holder */
 static
-void
+BOOL
 TestEnding(
     _In_ PCWSTR Path,
     _In_ ENDING Ending)
 {
     IO_STATUS_BLOCK IoStatus;
     OVERLAPPED Overlapped;
-    OPENER Opener = { Path, INVALID_HANDLE_VALUE, UNTOUCHED };
-    HANDLE Holder, Thread, File;
+    static OPENER Opener;
+    HANDLE Holder, Thread, File, Events[2];
     NTSTATUS Status;
-    DWORD ExitCode;
+    DWORD ExitCode, Result;
+    BOOL Resumed;
     DWORD Expected = Ending == EndByCancel ? ERROR_OPERATION_ABORTED : Ending == EndByHolder ? ERROR_SUCCESS : UNTOUCHED;
 
     Holder = HoldFile(Path, &Overlapped);
     if (Holder == INVALID_HANDLE_VALUE)
-        return;
+        return TRUE;
 
+    Opener.Path = Path;
+    Opener.File = INVALID_HANDLE_VALUE;
+    Opener.Error = UNTOUCHED;
     Thread = CreateThread(NULL, 0, OpenerThread, &Opener, CREATE_SUSPENDED, NULL);
     ok(Thread != NULL, "CreateThread failed with %lu\n", GetLastError());
     if (Thread != NULL)
     {
         ok(SetThreadAffinityMask(Thread, 1) != 0, "SetThreadAffinityMask failed with %lu\n", GetLastError());
         ok(SetThreadPriority(Thread, THREAD_PRIORITY_TIME_CRITICAL), "SetThreadPriority failed with %lu\n", GetLastError());
-        ResumeThread(Thread);
-        ok(WaitForSingleObject(Overlapped.hEvent, INFINITE) == WAIT_OBJECT_0, "The holder was not told of the break\n");
+        Resumed = ResumeThread(Thread) == 1;
+        ok(Resumed, "ResumeThread failed with %lu\n", GetLastError());
+        if (!Resumed)
+            TerminateThread(Thread, 0x4321);
+        Events[0] = Overlapped.hEvent;
+        Events[1] = Thread;
+        Result = WaitForMultipleObjects(ARRAYSIZE(Events), Events, FALSE, WAIT_LIMIT);
+        ok(Result == WAIT_OBJECT_0, "The holder was not told of the break: %lu, error %lu\n", Result, GetLastError());
 
-        if (Ending == EndByCancel)
+        if (Result == WAIT_OBJECT_0 && Ending == EndByCancel)
         {
             ok(CancelSynchronousIo(Thread), "CancelSynchronousIo failed with %lu\n", GetLastError());
         }
-        else if (Ending == EndByTermination)
+        else if (Result == WAIT_OBJECT_0 && Ending == EndByTermination)
         {
             ok(TerminateThread(Thread, 0x4321), "TerminateThread failed with %lu\n", GetLastError());
         }
-        else
+        else if (Result == WAIT_OBJECT_0)
         {
             Status = NtCancelSynchronousIoFile(Thread, &IoStatus, &IoStatus);
             ok(Status == STATUS_NOT_FOUND, "Cancelling another request returned 0x%lx\n", Status);
@@ -122,7 +137,13 @@ TestEnding(
 
     if (Thread != NULL)
     {
-        WaitForSingleObject(Thread, INFINITE);
+        Result = WaitForSingleObject(Thread, WAIT_LIMIT);
+        ok(Result == WAIT_OBJECT_0, "Ending %d: the thread does not end: %lu, error %lu\n", Ending, Result, GetLastError());
+        if (Result != WAIT_OBJECT_0)
+        {
+            CloseHandle(Thread);
+            return FALSE;
+        }
         ok(GetExitCodeThread(Thread, &ExitCode) && ExitCode == (Ending == EndByTermination ? 0x4321 : 0),
            "The exit code is 0x%lx\n", ExitCode);
         CloseHandle(Thread);
@@ -135,11 +156,13 @@ TestEnding(
     ok(File != INVALID_HANDLE_VALUE, "Ending %d: the file is still open, error %lu\n", Ending, GetLastError());
     if (File != INVALID_HANDLE_VALUE)
         CloseHandle(File);
+    return TRUE;
 }
 
 START_TEST(CancelWaitingOpen)
 {
-    WCHAR TempPath[MAX_PATH], Path[MAX_PATH];
+    static WCHAR Path[MAX_PATH];
+    WCHAR TempPath[MAX_PATH];
     DWORD_PTR Affinity;
 
     if (!GetTempPathW(ARRAYSIZE(TempPath), TempPath) || !GetTempFileNameW(TempPath, L"cwo", 0, Path))
@@ -155,9 +178,8 @@ START_TEST(CancelWaitingOpen)
     ok(!CancelSynchronousIo(GetCurrentThread()) && GetLastError() == ERROR_NOT_FOUND,
        "Cancelling without a request ended with %lu\n", GetLastError());
 
-    TestEnding(Path, EndByHolder);
-    TestEnding(Path, EndByCancel);
-    TestEnding(Path, EndByTermination);
+    if (!TestEnding(Path, EndByHolder) || !TestEnding(Path, EndByCancel) || !TestEnding(Path, EndByTermination))
+        skip("A thread that does not end keeps the file\n");
 
     if (Affinity != 0)
         SetThreadAffinityMask(GetCurrentThread(), Affinity);
