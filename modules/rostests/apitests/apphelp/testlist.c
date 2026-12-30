@@ -4,6 +4,7 @@
 #include <wine/test.h>
 
 extern void func_apphelp(void);
+extern void func_DamagedDatabase(void);
 extern void func_db(void);
 extern void func_env(void);
 extern void func_layerapi(void);
@@ -14,6 +15,7 @@ extern void func_register(void);
 const struct test winetest_testlist[] =
 {
     { "apphelp", func_apphelp },
+    { "DamagedDatabase", func_DamagedDatabase },
     { "db", func_db },
     { "env", func_env },
     { "layerapi", func_layerapi },
