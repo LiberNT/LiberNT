@@ -3185,7 +3185,11 @@ MmNotifyStartupImages(_In_ PEPROCESS Process)
 {
     PMI_PROCESS Native = MI_PROCESS_OF(Process);
 
-    if (!Native || !Process->SectionObject || !Process->SectionBaseAddress ||
+    if (!Native)
+        return;
+    if (InterlockedCompareExchange((PLONG)&Native->StartupImagesNotified, 1, 0) != 0)
+        return;
+    if (!Process->SectionObject || !Process->SectionBaseAddress ||
         ReadULongNoFence(&PspLoadImageNotifyRoutineCount) == 0)
         return;
     MiNotifyUserImageMap(Process->SectionObject, Process, Process->SectionBaseAddress, 0, FALSE);
