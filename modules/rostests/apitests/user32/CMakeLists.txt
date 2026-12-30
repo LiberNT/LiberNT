@@ -12,6 +12,8 @@ list(APPEND SOURCE
     ThreadCompletions.c
     TouchProximity.c
     AcceleratorAlignment.c
+    ForeignObjectOwner.c
+    PositionListOwner.c
     AltTabHook.c
     AnimatedCursor.c
     AttachThreadInput.c
@@ -150,6 +152,7 @@ list(APPEND SOURCE
     HiddenTopmostActivation.c
     ImeWindow.c
     ImeWindowZOrder.c
+    HookChainRemoval.c
     HookEntry.c
     InitializeLpkHooks.c
     KeyboardAttachedThread.c
