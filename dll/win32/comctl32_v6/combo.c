@@ -652,6 +652,28 @@ static HBRUSH COMBO_PrepareColors(
     return hBkgBrush;
 }
 
+#ifdef __LIBERNT__
+static void COMBO_PaintThemedFace(HTHEME theme, const HEADCOMBO *lphc, HDC hdc, RECT *clip)
+{
+    RECT frame;
+    int state;
+
+    if (!IsWindowEnabled(lphc->self))
+        state = CBRO_DISABLED;
+    else if (lphc->wState & (CBF_BUTTONDOWN | CBF_DROPPED))
+        state = CBRO_PRESSED;
+    else if (lphc->wState & (CBF_HOT | CBF_COMBOHOT))
+        state = CBRO_HOT;
+    else
+        state = CBRO_NORMAL;
+
+    GetClientRect(lphc->self, &frame);
+    if (IsThemeBackgroundPartiallyTransparent(theme, CP_READONLY, state))
+        DrawThemeParentBackground(lphc->self, hdc, clip ? clip : &frame);
+    DrawThemeBackground(theme, hdc, CP_READONLY, state, &frame, clip);
+}
+#endif
+
 /***********************************************************************
  *           CBPaintText
  *
@@ -708,7 +730,12 @@ static void CBPaintText(HEADCOMBO *lphc, HDC hdc_paint)
      hBkgBrush = COMBO_PrepareColors( lphc, hdc );
      hPrevBrush = SelectObject( hdc, hBkgBrush );
 #ifdef __LIBERNT__
-     if (!themedFace)
+     if (themedFace)
+     {
+         if (!hdc_paint)
+             COMBO_PaintThemedFace(theme, lphc, hdc, &rectEdit);
+     }
+     else
 #endif
      FillRect( hdc, &rectEdit, hBkgBrush );
 
@@ -862,19 +889,7 @@ static LRESULT COMBO_ThemedPaint(HTHEME theme, HEADCOMBO *lphc, HDC hdc)
 
 #ifdef __LIBERNT__
     if (readonly && IsThemePartDefined(theme, CP_READONLY, 0))
-    {
-        if (!IsWindowEnabled(lphc->self))
-            frame_state = CBRO_DISABLED;
-        else if (pressed)
-            frame_state = CBRO_PRESSED;
-        else if (hot)
-            frame_state = CBRO_HOT;
-        else
-            frame_state = CBRO_NORMAL;
-        if (IsThemeBackgroundPartiallyTransparent(theme, CP_READONLY, frame_state))
-            DrawThemeParentBackground(lphc->self, hdc, &frame);
-        DrawThemeBackground(theme, hdc, CP_READONLY, frame_state, &frame, NULL);
-    }
+        COMBO_PaintThemedFace(theme, lphc, hdc, NULL);
     else if (!readonly && IsThemePartDefined(theme, CP_BORDER, 0))
     {
         DrawThemeBackground(theme, hdc, 0,
@@ -1783,7 +1798,9 @@ static void COMBO_LButtonUp( LPHEADCOMBO lphc )
 static void COMBO_MouseMove( LPHEADCOMBO lphc, WPARAM wParam, LPARAM lParam )
 {
    POINT  pt;
+#ifndef __LIBERNT__
    RECT   lbRect;
+#endif
 
    pt.x = (short)LOWORD(lParam);
    pt.y = (short)HIWORD(lParam);
@@ -1801,6 +1818,7 @@ static void COMBO_MouseMove( LPHEADCOMBO lphc, WPARAM wParam, LPARAM lParam )
      }
    }
 
+#ifndef __LIBERNT__
    GetClientRect( lphc->hWndLBox, &lbRect );
    MapWindowPoints( lphc->self, lphc->hWndLBox, &pt, 1 );
    if( PtInRect(&lbRect, pt) )
@@ -1812,6 +1830,7 @@ static void COMBO_MouseMove( LPHEADCOMBO lphc, WPARAM wParam, LPARAM lParam )
        /* hand over pointer tracking */
        SendMessageW(lphc->hWndLBox, WM_LBUTTONDOWN, wParam, lParam);
    }
+#endif
 }
 
 static LRESULT COMBO_MouseLeave(LPHEADCOMBO lphc)
