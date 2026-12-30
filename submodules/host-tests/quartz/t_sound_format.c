@@ -8,35 +8,21 @@
 
 #include "dll/directx/wine/quartz/dsoundrender.c"
 #include <hostcheck.h>
-#include <pthread.h>
 #include <sanitizer/asan_interface.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <string.h>
+#include "typecopy.h"
 
 static sigjmp_buf Fault;
-static LONG Allocations;
 static DWORD Frequency;
 static const AM_MEDIA_TYPE *SampleType;
 static BOOL TypeRemoved;
-static pthread_mutex_t RenderLock = PTHREAD_MUTEX_INITIALIZER;
 static struct dsound_render *Rendering;
 static BOOL ChangeType, OnlyLocked;
 static HRESULT ChangeResult;
 static BYTE Ring[16];
 static DWORD PlayPosition;
-static LONG BadReads;
-
-const char *__asan_default_options(void)
-{
-    return "halt_on_error=0:suppress_equal_pcs=0";
-}
-
-static void
-OnBadRead(const char *Report)
-{
-    BadReads++;
-}
 
 static void
 HideFormat(BOOL Hide)
@@ -49,71 +35,16 @@ HideFormat(BOOL Hide)
         ASAN_UNPOISON_MEMORY_REGION(Rendering->sink.pin.mt.pbFormat, sizeof(WAVEFORMATEX));
 }
 
-void WINAPI EnterCriticalSection(LPCRITICAL_SECTION Section)
+static void
+OnRenderLock(LPCRITICAL_SECTION Section, BOOL Entered)
 {
-    pthread_mutex_lock(&RenderLock);
-    HideFormat(FALSE);
-}
-
-void WINAPI LeaveCriticalSection(LPCRITICAL_SECTION Section)
-{
-    HideFormat(TRUE);
-    pthread_mutex_unlock(&RenderLock);
+    if (Rendering != NULL && Section == &Rendering->render_cs)
+        HideFormat(!Entered);
 }
 
 DWORD WINAPI WaitForSingleObject(HANDLE Object, DWORD Milliseconds)
 {
     return WAIT_OBJECT_0;
-}
-
-LPVOID WINAPI CoTaskMemAlloc(SIZE_T Size)
-{
-    Allocations++;
-    return malloc(Size);
-}
-
-void WINAPI CoTaskMemFree(LPVOID Memory)
-{
-    if (Memory != NULL)
-        Allocations--;
-    free(Memory);
-}
-
-HRESULT WINAPI CopyMediaType(AM_MEDIA_TYPE *Target, const AM_MEDIA_TYPE *Source)
-{
-    *Target = *Source;
-    if (Source->pbFormat == NULL)
-        return S_OK;
-    Target->pbFormat = CoTaskMemAlloc(Source->cbFormat);
-    memcpy(Target->pbFormat, Source->pbFormat, Source->cbFormat);
-    return S_OK;
-}
-
-void WINAPI FreeMediaType(AM_MEDIA_TYPE *Type)
-{
-    CoTaskMemFree(Type->pbFormat);
-    Type->pbFormat = NULL;
-}
-
-void WINAPI DeleteMediaType(AM_MEDIA_TYPE *Type)
-{
-    FreeMediaType(Type);
-    CoTaskMemFree(Type);
-}
-
-void strmbase_dump_media_type(const AM_MEDIA_TYPE *Type)
-{
-}
-
-int ros_dbg_log(enum __wine_debug_class Class, struct __wine_debug_channel *Channel, const char *File,
-                const char *Function, const int Line, const char *Format, ...)
-{
-    return 0;
-}
-
-const char *wine_dbg_sprintf(const char *Format, ...)
-{
-    return "";
 }
 
 static ULONG WINAPI Buffer_Release(IDirectSoundBuffer *Buffer)
@@ -334,8 +265,48 @@ CheckRendering(const char *Name, BOOL Change, BOOL Locked, REFERENCE_TIME Start,
     free(Filter);
 }
 
+static HRESULT
+ChangeSound(void)
+{
+    return configure_buffer(Rendering, &MediaSample);
+}
+
+static void
+CheckConnection(void)
+{
+    static WAVEFORMATEX Slow = { WAVE_FORMAT_PCM, 2, 22050, 88200, 4, 16, 0 };
+    static WAVEFORMATEX Fast = { WAVE_FORMAT_PCM, 2, 44100, 176400, 4, 16, 0 };
+    AM_MEDIA_TYPE Type = { MEDIATYPE_Audio, MEDIASUBTYPE_PCM };
+    struct dsound_render *Filter = calloc(1, sizeof(*Filter));
+
+    Allocations = 0;
+    Type.formattype = FORMAT_WaveFormatEx;
+    Type.cbFormat = sizeof(Fast);
+    Type.pbFormat = (BYTE *)&Fast;
+    strmbase_filter_init(&Filter->filter, NULL, &CLSID_DSoundRender, &filter_ops);
+    strmbase_sink_init(&Filter->sink, &Filter->filter, L"In", &sink_ops, NULL);
+    CopyMediaType(&Filter->sink.pin.mt, &Type);
+    Filter->sink.pin.peer = &Filter->sink.pin.IPin_iface;
+    Filter->dsound = &Sound;
+    Filter->dsbuffer = &SoundBuffer;
+    Rendering = Filter;
+    SampleType = &Type;
+    Stream = ChangeSound;
+
+    Type.pbFormat = (BYTE *)&Slow;
+    CheckChangeUnderFilterLock("sound, the filter is locked", &Filter->sink.pin, &Slow, sizeof(Slow));
+    Type.pbFormat = (BYTE *)&Fast;
+    CheckChangeDuringCopy("sound, the type is copied", &Filter->sink.pin, &Slow, &Fast, sizeof(Fast));
+
+    strmbase_sink_cleanup(&Filter->sink);
+    strmbase_filter_cleanup(&Filter->filter);
+    HOST_CHECK_MSG(Allocations == 0, "sound: %d allocations are left", (int)Allocations);
+    free(Filter);
+}
+
 int main(void)
 {
+    OnLock = OnRenderLock;
     __asan_set_error_report_callback(OnBadRead);
     signal(SIGFPE, OnFault);
     signal(SIGSEGV, OnFault);
@@ -356,5 +327,7 @@ int main(void)
     CheckRendering("a late sample", FALSE, TRUE, 0, 0);
     CheckRendering("an early sample", FALSE, TRUE, 5000000, 4);
     CheckRendering("a new type and an early sample", TRUE, FALSE, 7500000, 2);
+    signal(SIGSEGV, SIG_DFL);
+    CheckConnection();
     return HOST_CHECK_DONE();
 }

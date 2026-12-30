@@ -323,7 +323,7 @@ static HRESULT dsound_render_sink_query_accept(struct strmbase_pin *iface, const
 
 static HRESULT configure_buffer(struct dsound_render *filter, IMediaSample *sample)
 {
-    AM_MEDIA_TYPE *current = &filter->sink.pin.mt, *type, old;
+    AM_MEDIA_TYPE *current = &filter->sink.pin.mt, *type;
     const WAVEFORMATEX *old_format, *new_format;
     HRESULT hr = S_OK;
 
@@ -352,12 +352,9 @@ static HRESULT configure_buffer(struct dsound_render *filter, IMediaSample *samp
             hr = VFW_E_TYPE_NOT_ACCEPTED;
         else
         {
-            /* FIXME: IPin::ConnectionMediaType copies the type under filter_cs, not under render_cs */
             EnterCriticalSection(&filter->render_cs);
-            old = *current;
-            *current = *type;
+            strmbase_pin_exchange_media_type(&filter->sink.pin, type);
             LeaveCriticalSection(&filter->render_cs);
-            *type = old;
             IMediaSample_SetMediaType(sample, NULL);
         }
     }
