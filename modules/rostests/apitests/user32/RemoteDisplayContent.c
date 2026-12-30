@@ -200,6 +200,40 @@ FrameEscape(
     return pEscape(&Escape);
 }
 
+static BOOL
+ReadFrame(
+    _In_ D3DKMT_HANDLE Adapter,
+    _Out_writes_(Width * Height) PULONG Pixels,
+    _In_ ULONG Width,
+    _In_ ULONG Height,
+    _Out_ PRDPVDD_FRAME_ESCAPE Frame)
+{
+    ZeroMemory(Frame, sizeof(*Frame));
+    Frame->Code = RDPVDD_ESCAPE_READ_FRAME;
+    Frame->Buffer = (ULONG64)(ULONG_PTR)Pixels;
+    Frame->BufferWidth = Width;
+    Frame->BufferHeight = Height;
+    return NT_SUCCESS(FrameEscape(Adapter, Frame));
+}
+
+/* Without the expected frame within 30 seconds of the start the test fails */
+static BOOL
+WaitForFrame(
+    _In_ HANDLE Event,
+    _In_ DWORD Start)
+{
+    DWORD Elapsed, Result;
+
+    while ((Elapsed = GetTickCount() - Start) < 30000)
+    {
+        Result = MsgWaitForMultipleObjects(1, &Event, FALSE, 30000 - Elapsed, QS_ALLINPUT);
+        if (Result != WAIT_OBJECT_0 + 1)
+            return Result == WAIT_OBJECT_0;
+        PumpFor(0);
+    }
+    return FALSE;
+}
+
 static VOID
 TestScanout(
     _In_ D3DKMT_HANDLE Adapter,
@@ -212,7 +246,8 @@ TestScanout(
     PULONG Pixels;
     ULONG Width = GetSystemMetrics(SM_CXSCREEN), Height = GetSystemMetrics(SM_CYSCREEN);
     ULONG Expected = (GetRValue(TEST_COLOR) << 16) | (GetGValue(TEST_COLOR) << 8) | GetBValue(TEST_COLOR);
-    ULONG Index, Pixel;
+    ULONG Index, Pixel, Wrong;
+    DWORD Start;
 
     SetWindowPos(hFill, HWND_TOPMOST, 0, 0, Width, Height, SWP_SHOWWINDOW | SWP_NOACTIVATE);
     /* The remote client draws the pointer, so the frame must not contain it */
@@ -241,6 +276,18 @@ TestScanout(
     ok(Frame.RectCount != 0, "%s: no frame was read\n", What);
     if (Frame.Width != Width || Frame.Height != Height || Frame.RectCount == 0)
         goto cleanup;
+    /* The compositor can still be on its way to the remote display: each new frame signals the event */
+    for (Start = GetTickCount();;)
+    {
+        for (Index = Wrong = 0; Index < ARRAYSIZE(Probes); Index++)
+        {
+            ULONG X = Width * Probes[Index].x / 5, Y = Height * Probes[Index].y / 5;
+
+            Wrong += (Pixels[(SIZE_T)Y * Width + X] & 0xFFFFFF) != Expected;
+        }
+        if (Wrong == 0 || !WaitForFrame(Event, Start) || !ReadFrame(Adapter, Pixels, Width, Height, &Frame))
+            break;
+    }
     for (Index = 0; Index < ARRAYSIZE(Probes); Index++)
     {
         ULONG X = Width * Probes[Index].x / 5, Y = Height * Probes[Index].y / 5;
@@ -255,22 +302,6 @@ cleanup:
         CloseHandle(Event);
     if (Pixels)
         HeapFree(GetProcessHeap(), 0, Pixels);
-}
-
-static BOOL
-ReadFrame(
-    _In_ D3DKMT_HANDLE Adapter,
-    _Out_writes_(Width * Height) PULONG Pixels,
-    _In_ ULONG Width,
-    _In_ ULONG Height,
-    _Out_ PRDPVDD_FRAME_ESCAPE Frame)
-{
-    ZeroMemory(Frame, sizeof(*Frame));
-    Frame->Code = RDPVDD_ESCAPE_READ_FRAME;
-    Frame->Buffer = (ULONG64)(ULONG_PTR)Pixels;
-    Frame->BufferWidth = Width;
-    Frame->BufferHeight = Height;
-    return NT_SUCCESS(FrameEscape(Adapter, Frame));
 }
 
 static VOID

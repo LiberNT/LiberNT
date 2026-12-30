@@ -12,6 +12,7 @@
 
 static IO_COMPLETION_ROUTINE CcidTransferCompletion;
 static IO_COMPLETION_ROUTINE CcidInterruptCompletion;
+static IO_WORKITEM_ROUTINE CcidRestartInterrupt;
 static DRIVER_CANCEL CcidCancelTracking;
 
 static
@@ -91,7 +92,7 @@ CcidSubmitPipeUrb(
 }
 
 static
-VOID
+NTSTATUS
 CcidResetPipe(
     _In_ PREADER_EXTENSION Reader,
     _In_ USBD_PIPE_HANDLE Pipe)
@@ -102,7 +103,7 @@ CcidResetPipe(
     Urb.UrbHeader.Length = sizeof(struct _URB_PIPE_REQUEST);
     Urb.UrbHeader.Function = URB_FUNCTION_SYNC_RESET_PIPE_AND_CLEAR_STALL;
     Urb.UrbPipeRequest.PipeHandle = Pipe;
-    CcidSubmitPipeUrb(Reader, &Urb, CCID_TRANSFER_TIMEOUT_MS);
+    return CcidSubmitPipeUrb(Reader, &Urb, CCID_TRANSFER_TIMEOUT_MS);
 }
 
 static
@@ -734,18 +735,79 @@ CcidInterruptCompletion(
         CcidSlotChange(Reader->Smartcard, (Message[1] & 0x01) != 0, (Message[1] & 0x02) != 0);
     else if (NT_SUCCESS(Irp->IoStatus.Status) && Length >= 4 && Message[0] == RDR_TO_PC_HARDWARE_ERROR)
         DPRINT1("USBCCID: reader hardware error %02x\n", Message[3]);
+    if (NT_SUCCESS(Irp->IoStatus.Status))
+        Reader->InterruptFailures = 0;
+    else if (Irp->IoStatus.Status != STATUS_CANCELLED && Irp->IoStatus.Status != STATUS_DEVICE_NOT_CONNECTED)
+    {
+        DPRINT1("USBCCID: interrupt transfer failed %x\n", Irp->IoStatus.Status);
+        Reader->InterruptFailures++;
+        IoQueueWorkItem(Reader->InterruptWork, CcidRestartInterrupt, DelayedWorkQueue, Reader);
+        return STATUS_MORE_PROCESSING_REQUIRED;
+    }
     if (InterlockedCompareExchange(&Reader->InterruptStopping, 1, 1) || !NT_SUCCESS(Irp->IoStatus.Status))
     {
-        if (!NT_SUCCESS(Irp->IoStatus.Status) && Irp->IoStatus.Status != STATUS_CANCELLED)
-        {
-            /* FIXME: card tracking ends on a failed interrupt transfer instead of resetting the pipe. */
-            DPRINT1("USBCCID: interrupt transfer failed %x\n", Irp->IoStatus.Status);
-        }
         KeSetEvent(&Reader->InterruptStopped, IO_NO_INCREMENT, FALSE);
         return STATUS_MORE_PROCESSING_REQUIRED;
     }
     CcidSubmitInterrupt(Reader);
     return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+static
+VOID
+NTAPI
+CcidRestartInterrupt(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_opt_ PVOID Context)
+{
+    PREADER_EXTENSION Reader = Context;
+    NTSTATUS Status = STATUS_CANCELLED;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(!KeReadStateEvent(&Reader->InterruptStopped));
+    ASSERT(Reader->InterruptFailures != 0);
+    if (Reader->InterruptFailures > CCID_INTERRUPT_RETRIES)
+        Status = STATUS_IO_DEVICE_ERROR;
+    else if (!InterlockedCompareExchange(&Reader->InterruptStopping, 1, 1))
+    {
+        Status = CcidResetPipe(Reader, Reader->Interrupt);
+        /* A stop can arrive while the synchronous reset is in progress. */
+        if (NT_SUCCESS(Status) && InterlockedCompareExchange(&Reader->InterruptStopping, 1, 1))
+            Status = STATUS_CANCELLED;
+    }
+    if (NT_SUCCESS(Status))
+    {
+        /* TODO: a card change lost with the failed transfer is only seen with the next one. */
+        CcidSubmitInterrupt(Reader);
+        return;
+    }
+    if (Status != STATUS_CANCELLED)
+        DPRINT1("USBCCID: the interrupt pipe stays halted %x, card changes go unnoticed\n", Status);
+    KeSetEvent(&Reader->InterruptStopped, IO_NO_INCREMENT, FALSE);
+}
+
+static
+NTSTATUS
+CcidStartInterrupt(
+    _Inout_ PREADER_EXTENSION Reader)
+{
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(!Reader->InterruptIrp && !Reader->InterruptWork);
+    Reader->InterruptWork = IoAllocateWorkItem(Reader->DeviceObject);
+    if (!Reader->InterruptWork)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Reader->InterruptIrp = IoAllocateIrp(Reader->LowerDevice->StackSize, FALSE);
+    if (!Reader->InterruptIrp)
+    {
+        IoFreeWorkItem(Reader->InterruptWork);
+        Reader->InterruptWork = NULL;
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    Reader->InterruptFailures = 0;
+    KeClearEvent(&Reader->InterruptStopped);
+    CcidSubmitInterrupt(Reader);
+    return STATUS_SUCCESS;
 }
 
 static
@@ -866,14 +928,9 @@ CcidStartReader(
     }
     if (Reader->Interrupt)
     {
-        Reader->InterruptIrp = IoAllocateIrp(Reader->LowerDevice->StackSize, FALSE);
-        if (!Reader->InterruptIrp)
-        {
-            Status = STATUS_INSUFFICIENT_RESOURCES;
+        Status = CcidStartInterrupt(Reader);
+        if (!NT_SUCCESS(Status))
             goto Fail;
-        }
-        KeClearEvent(&Reader->InterruptStopped);
-        CcidSubmitInterrupt(Reader);
     }
     else
     {
@@ -891,6 +948,32 @@ Fail:
 }
 
 VOID
+CcidPauseReader(
+    _Inout_ PREADER_EXTENSION Reader)
+{
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (Reader->InterruptIrp && !InterlockedExchange(&Reader->InterruptStopping, 1))
+    {
+        IoCancelIrp(Reader->InterruptIrp);
+        KeWaitForSingleObject(&Reader->InterruptStopped, Executive, KernelMode, FALSE, NULL);
+    }
+}
+
+VOID
+CcidResumeReader(
+    _Inout_ PREADER_EXTENSION Reader)
+{
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (Reader->InterruptIrp && InterlockedExchange(&Reader->InterruptStopping, 0))
+    {
+        ASSERT(KeReadStateEvent(&Reader->InterruptStopped) != 0);
+        Reader->InterruptFailures = 0;
+        KeClearEvent(&Reader->InterruptStopped);
+        CcidSubmitInterrupt(Reader);
+    }
+}
+
+VOID
 CcidStopReader(
     _In_ PCCID_DEVICE Device)
 {
@@ -899,11 +982,11 @@ CcidStopReader(
     PAGED_CODE();
     if (Reader->InterruptIrp)
     {
-        InterlockedExchange(&Reader->InterruptStopping, 1);
-        IoCancelIrp(Reader->InterruptIrp);
-        KeWaitForSingleObject(&Reader->InterruptStopped, Executive, KernelMode, FALSE, NULL);
+        CcidPauseReader(Reader);
         IoFreeIrp(Reader->InterruptIrp);
         Reader->InterruptIrp = NULL;
+        IoFreeWorkItem(Reader->InterruptWork);
+        Reader->InterruptWork = NULL;
     }
     if (Device->SmartcardInitialized)
         CcidCompleteTracking(&Device->Smartcard, STATUS_DEVICE_REMOVED);

@@ -63,6 +63,15 @@ typedef struct _REPARSE_DATA_BUFFER {
 /* msdn specified max for Win XP */
 #define MAXSTRING 8192
 
+#ifdef __LIBERNT__
+/* Redirected output is in the console code page, which chcp sets (Windows 11) */
+static inline UINT WCMD_output_code_page(void)
+{
+    UINT code_page = GetConsoleOutputCP();
+    return code_page ? code_page : GetOEMCP();
+}
+#endif
+
 /* Data structure to express a redirection */
 typedef struct _CMD_REDIRECTION
 {
@@ -227,7 +236,7 @@ RETURN_CODE WCMD_output_asis(const WCHAR *message);
 RETURN_CODE WCMD_output_flush(void);
 RETURN_CODE WCMD_output_asis_stderr(const WCHAR *message);
 RETURN_CODE WCMD_pause(void);
-RETURN_CODE WCMD_popd(void);
+RETURN_CODE WCMD_popd(const WCHAR *args);
 void WCMD_print_error (void);
 RETURN_CODE WCMD_pushd(const WCHAR *args);
 RETURN_CODE WCMD_remove_dir(WCHAR *command);

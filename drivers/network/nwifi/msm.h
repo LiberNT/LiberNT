@@ -115,6 +115,12 @@ typedef struct _NWIFI_MSM
     KTIMER           HandshakeTimer;
     KDPC             HandshakeDpc;
     ULONG64          HandshakeDeadline;
+
+    /* The level last set on the lower miniport; PowerLevel and PowerLevelKnown are guarded by PowerMutex */
+    KMUTEX           PowerMutex;
+    volatile LONG    PowerUpdateQueued;
+    ULONG            PowerLevel;
+    BOOLEAN          PowerLevelKnown;
 } NWIFI_MSM, *PNWIFI_MSM;
 
 /* TODO: INFO_NEEDED Windows 11 key exchange timeout; 10 s is the wpa_supplicant WPA-PSK value */
@@ -160,6 +166,12 @@ VOID NwifiMsmCompleteWorkItem(
 VOID NwifiMsmLinkUp(
     _In_ PNWIFI_MSM Msm,
     _In_ BOOLEAN Secure);
+
+/* Re-evaluate the power saving level at PASSIVE_LEVEL; callable at <= DISPATCH_LEVEL. */
+VOID NwifiPowerQueueUpdate(_In_ PNWIFI_MSM Msm);
+
+/* The lower miniport was reset: send the level again. */
+VOID NwifiPowerLevelReset(_In_ PNWIFI_MSM Msm);
 
 /* OID_DOT11_DISCONNECT_REQUEST. */
 NDIS_STATUS NwifiMsmDisconnect(_In_ PNWIFI_MSM Msm);

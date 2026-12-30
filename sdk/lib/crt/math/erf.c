@@ -249,13 +249,14 @@ double __cdecl erf(double x)
 double __cdecl erfc(double x)
 {
 	double r,s,z,y;
-	uint32_t ix;
+	uint32_t ix, sign;
 
 	GET_HIGH_WORD(ix, x);
+	sign = ix>>31;
 	ix &= 0x7fffffff;
 	if (ix >= 0x7ff00000) {
 		/* erfc(nan)=nan, erfc(+-inf)=0,2 */
-		return 2*(ix>>31) + 1/x;
+		return 2*sign + 1/x;
 	}
 	if (x < 0.4769362762044699)
 		return 1.0 - erf(x);

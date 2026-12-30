@@ -74,7 +74,11 @@ struct ctrl_handler
 static BOOL WINAPI default_ctrl_handler( DWORD type )
 {
     FIXME( "Terminating process %lx on event %lx\n", GetCurrentProcessId(), type );
+#ifdef __LIBERNT__
+    if (type == CTRL_C_EVENT || type == CTRL_BREAK_EVENT || type == CTRL_CLOSE_EVENT)
+#else
     if (type == CTRL_C_EVENT || type == CTRL_BREAK_EVENT)
+#endif
         RtlExitUserProcess( STATUS_CONTROL_C_EXIT );
     else
         RtlExitUserProcess( 0 );
@@ -221,6 +225,7 @@ static BOOL console_ioctl( HANDLE handle, DWORD code, void *in_buff, DWORD in_co
     case STATUS_INVALID_PARAMETER:
 #ifdef __LIBERNT__
     case STATUS_ACCESS_DENIED:
+    case STATUS_PIPE_DISCONNECTED:
 #endif
         break;
     default:
@@ -1098,6 +1103,9 @@ DWORD WINAPI CtrlRoutine( void *arg )
         if (handler->func( event )) break;
     }
     RtlLeaveCriticalSection( &console_section );
+#ifdef __LIBERNT__
+    if (event == CTRL_CLOSE_EVENT) NtTerminateProcess( GetCurrentProcess(), STATUS_CONTROL_C_EXIT );
+#endif
     return 1;
 }
 
@@ -3232,7 +3240,9 @@ void WINAPI ClosePseudoConsole( HPCON handle )
     if (pseudo_console->signal) CloseHandle( pseudo_console->signal );
     if (pseudo_console->process)
     {
+#ifndef __LIBERNT__
         WaitForSingleObject( pseudo_console->process, INFINITE );
+#endif
         CloseHandle( pseudo_console->process );
     }
     if (pseudo_console->reference) CloseHandle( pseudo_console->reference );

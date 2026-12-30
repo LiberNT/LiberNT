@@ -58,11 +58,13 @@ BOOLEAN DxgkGpuVaCoreRangesOverlap(_In_ ULONGLONG StartA, _In_ ULONGLONG SizeA, 
 BOOLEAN DxgkGpuVaCoreRangeContains(_In_ ULONGLONG OuterStart, _In_ ULONGLONG OuterSize, _In_ ULONGLONG InnerStart, _In_ ULONGLONG InnerSize);
 BOOLEAN DxgkGpuVaCoreIsPageAligned(_In_ ULONGLONG Value);
 
-/* Lowest address a user placement without an address bound tries first */
-#define DXGK_GPUVA_CORE_UNBOUNDED_FLOOR (4ULL * 1024ULL * 1024ULL * 1024ULL)
+/* A driver's address window that ends above this is large enough to share */
+#define DXGK_GPUVA_CORE_DRIVER_WINDOW_LIMIT (4ULL * 1024ULL * 1024ULL * 1024ULL)
+
+ULONGLONG DxgkGpuVaCoreDriverWindow(_In_ ULONGLONG DriverWindow, _In_ ULONGLONG MaxAddress, _In_ ULONGLONG SpaceEnd);
 
 BOOLEAN DxgkGpuVaCoreUnboundedFloor(_In_ ULONGLONG MinAddress, _In_ ULONGLONG MaxAddress, _In_ ULONGLONG SpaceStart,
-                                    _In_ ULONGLONG SpaceEnd, _Out_ PULONGLONG Floor);
+                                    _In_ ULONGLONG SpaceEnd, _In_ ULONGLONG DriverWindow, _Out_ PULONGLONG Floor);
 
 FORCEINLINE
 PVOID

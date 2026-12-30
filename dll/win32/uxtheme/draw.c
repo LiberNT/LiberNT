@@ -2195,6 +2195,13 @@ HRESULT WINAPI GetThemeBackgroundRegion(HTHEME hTheme, HDC hdc, int iPartId,
         return E_HANDLE;
     if(!pRect || !pRegion)
         return E_POINTER;
+#ifdef __LIBERNT__
+    if(IsRectEmpty(pRect))
+    {
+        *pRegion = NULL;
+        return S_FALSE;
+    }
+#endif
 
     GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_BGTYPE, &bgtype);
     if(bgtype == BT_IMAGEFILE) {
@@ -2398,10 +2405,21 @@ BOOL WINAPI IsThemeBackgroundPartiallyTransparent(HTHEME hTheme, int iPartId,
 
 #ifdef __LIBERNT__
     {
+        PTHEME_CLASS ThemeClass = (PTHEME_CLASS)hTheme;
         BOOL widgetTransparent;
 
-        if (UXTHEME_IsWidgetPartTransparent((PTHEME_CLASS)hTheme, iPartId, iStateId, &widgetTransparent))
+        if (UXTHEME_IsWidgetPartTransparent(ThemeClass, iPartId, iStateId, &widgetTransparent))
             return widgetTransparent;
+
+        if (ThemeClass->tf && ThemeClass->tf->style &&
+            (iPartId == MENU_POPUPITEM || iPartId == MENU_POPUPSEPARATOR) &&
+            !lstrcmpiW(ThemeClass->szClassName, L"MENU"))
+        {
+            WCHAR BgType[UXTHEME_VALUE_LENGTH];
+
+            if (!UXTHEME_NamedThemeValue(ThemeClass, iPartId, iStateId, L"BgType", BgType, ARRAYSIZE(BgType)))
+                return TRUE;
+        }
     }
 #endif
     GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_BGTYPE, &bgtype);

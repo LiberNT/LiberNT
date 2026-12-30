@@ -13,6 +13,7 @@ DBG_DEFAULT_CHANNEL(UserFocus);
 
 PUSER_MESSAGE_QUEUE gpqForeground = NULL;
 PUSER_MESSAGE_QUEUE gpqForegroundPrev = NULL;
+PUSER_MESSAGE_QUEUE gpqForegroundLast = NULL;
 HWND ghwndForeground = NULL;
 HWND ghwndForegroundPrev = NULL;
 PTHREADINFO gptiForeground = NULL;
@@ -756,6 +757,9 @@ IntSendFocusMessages( PTHREADINFO pti, PWND pWnd)
             IntFocusSetInputContext(pWndPrev, FALSE, FALSE);
          }
       }
+      if (ThreadQueue->spwndFocus == pWnd && pWnd->head.pti == PsGetCurrentThreadWin32Thread())
+         co_IntSyncForegroundKeyboardLayout(pWnd->head.pti);
+
       if (ThreadQueue->spwndFocus == pWnd)
       {
          if (IS_IMM_MODE())

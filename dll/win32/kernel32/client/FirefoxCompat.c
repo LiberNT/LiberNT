@@ -57,8 +57,6 @@ SetWaitableTimerEx(
     _In_opt_ PREASON_CONTEXT WakeContext,
     _In_ ULONG TolerableDelay)
 {
-    BOOL Result;
-
     /* Scheduling at the nominal due time is always within the caller's maximum tolerance. */
     UNREFERENCED_PARAMETER(TolerableDelay);
     if (!BaseValidateTimerWakeContext(WakeContext)) return FALSE;
@@ -68,9 +66,7 @@ SetWaitableTimerEx(
         return FALSE;
     }
 
-    Result = SetWaitableTimer(hTimer, lpDueTime, lPeriod, pfnCompletionRoutine, lpArgToCompletionRoutine, WakeContext != NULL);
-    if (Result) SetLastError(WakeContext ? ERROR_NOT_SUPPORTED : ERROR_SUCCESS);
-    return Result;
+    return SetWaitableTimer(hTimer, lpDueTime, lPeriod, pfnCompletionRoutine, lpArgToCompletionRoutine, WakeContext != NULL);
 }
 
 LONG

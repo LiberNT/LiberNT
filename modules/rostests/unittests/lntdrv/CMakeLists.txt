@@ -1,7 +1,7 @@
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/modules/rostests/apitests/include
-    ${REACTOS_SOURCE_DIR}/base/applications/lntdrv)
+    ${LIBERNT_SOURCE_DIR}/modules/rostests/apitests/include
+    ${LIBERNT_SOURCE_DIR}/base/applications/lntdrv)
 
 list(APPEND SOURCE
     CatalogRules.cpp
@@ -13,10 +13,10 @@ list(APPEND SOURCE
     TrustRules.cpp
     WindowsUpdate.cpp
     junction.c
-    ${REACTOS_SOURCE_DIR}/base/applications/lntdrv/catalog.cpp
-    ${REACTOS_SOURCE_DIR}/base/applications/lntdrv/devices.cpp
-    ${REACTOS_SOURCE_DIR}/base/applications/lntdrv/text.cpp
-    ${REACTOS_SOURCE_DIR}/base/applications/lntdrv/trust.cpp
+    ${LIBERNT_SOURCE_DIR}/base/applications/lntdrv/catalog.cpp
+    ${LIBERNT_SOURCE_DIR}/base/applications/lntdrv/devices.cpp
+    ${LIBERNT_SOURCE_DIR}/base/applications/lntdrv/text.cpp
+    ${LIBERNT_SOURCE_DIR}/base/applications/lntdrv/trust.cpp
     testlist.c)
 
 add_executable(lntdrv_unittest ${SOURCE})

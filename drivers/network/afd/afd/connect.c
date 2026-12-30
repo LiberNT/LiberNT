@@ -9,6 +9,7 @@
  */
 
 #include "afd.h"
+#include "connection.h"
 #include <ws2ipdef.h>
 #define IPHLPAPI_DLL_LINKAGE
 #include <netioapi.h>
@@ -364,30 +365,30 @@ MakeSocketIntoConnection(PAFD_FCB FCB) {
     /* Allocate the receive area and start receiving */
     if (!FCB->Recv.Window)
     {
-        FCB->Recv.Window = ExAllocatePoolWithTag(PagedPool,
-                                                 FCB->Recv.Size,
-                                                 TAG_AFD_DATA_BUFFER);
+        /* Leave room to grow after a small pre-connect SO_RCVBUF. */
+        UINT Capacity = max(FCB->Recv.Size, AfdReceiveWindowSize);
+
+        FCB->Recv.Window = AfdAllocateWindow(Capacity);
 
         if( !FCB->Recv.Window ) return STATUS_NO_MEMORY;
-        FCB->ReceiveWindowAllocationSize = FCB->Recv.Size;
+        FCB->ReceiveWindowAllocationSize = Capacity;
     }
 
     if (!FCB->Send.Window)
     {
-        FCB->Send.Window = ExAllocatePoolWithTag(PagedPool,
-                                                 FCB->Send.Size * 2,
-                                                 TAG_AFD_DATA_BUFFER);
+        FCB->Send.Window = AfdAllocateWindow(FCB->Send.Size * 2);
 
         if( !FCB->Send.Window ) return STATUS_NO_MEMORY;
     }
 
-    Status = TdiReceive( &FCB->ReceiveIrp.InFlightRequest,
-                         FCB->Connection.Object,
-                         TDI_RECEIVE_NORMAL,
-                         FCB->Recv.Window,
-                         FCB->Recv.Size,
-                         ReceiveComplete,
-                         FCB );
+    Status = TdiReceiveEx(&FCB->ReceiveIrp.InFlightRequest,
+                          FCB->Connection.Object,
+                          TDI_RECEIVE_NORMAL,
+                          FCB->Recv.Window,
+                          FCB->Recv.Size,
+                          ReceiveComplete,
+                          FCB,
+                          AfdWindowResident(FCB->Recv.Window));
 
    if( Status == STATUS_PENDING ) Status = STATUS_SUCCESS;
    if( !NT_SUCCESS(Status) ) return Status;
@@ -863,6 +864,9 @@ AfdStreamSocketSuperConnect(
                     IrpSp->Parameters.DeviceIoControl.InputBufferLength);
 #endif
 
+    if (AfdStreamConnected(FCB))
+        return UnlockAndMaybeComplete(FCB, STATUS_CONNECTION_ACTIVE, Irp, 0);
+
     if (FCB->OnConnectSendBuffer)
     {
         ExFreePoolWithTag(FCB->OnConnectSendBuffer, TAG_AFD_SUPER_CONNECT_BUFFER);
@@ -922,10 +926,6 @@ AfdStreamSocketSuperConnect(
 
     switch (FCB->SharedData.State)
     {
-    case SOCKET_STATE_CONNECTED:
-        Status = STATUS_SUCCESS;
-        break;
-
     case SOCKET_STATE_CONNECTING:
         return LeaveIrpUntilLater( FCB, Irp, FUNCTION_CONNECTEX );
 

@@ -3,7 +3,7 @@
 # PURPOSE:     Build the registry lazy flush fixtures
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-set(flusher "${REACTOS_HOST_SOURCE_ROOT}/ntos/config/cmflusher.c")
+set(flusher "${LIBERNT_HOST_SOURCE_ROOT}/ntos/config/cmflusher.c")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${flusher}")
 file(READ "${flusher}" source)
 string(FIND "${source}" "/* GLOBALS" start)
@@ -22,3 +22,19 @@ foreach(fixture IN LISTS fixtures)
     target_include_directories(cmflusher_${name} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
     add_test(NAME cmflusher.${name} COMMAND cmflusher_${name})
 endforeach()
+
+set(selfheal "${LIBERNT_HOST_SOURCE_ROOT}/ntos/config/cmselfheal.c")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${selfheal}")
+file(READ "${selfheal}" source)
+string(FIND "${source}" "VOID\nNTAPI\nCmpFlushSelfHealQueue(VOID)" start)
+if(start LESS 0)
+    message(FATAL_ERROR "Missing CmpFlushSelfHealQueue")
+endif()
+string(SUBSTRING "${source}" ${start} -1 source)
+string(FIND "${source}" "\n}" end)
+if(end LESS 0)
+    message(FATAL_ERROR "Incomplete CmpFlushSelfHealQueue")
+endif()
+math(EXPR length "${end} + 2")
+string(SUBSTRING "${source}" 0 ${length} implementation)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/cmselfheal.inc" "${implementation}\n")

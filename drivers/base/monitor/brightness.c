@@ -283,7 +283,7 @@ MonitorBrightnessFromMiniport(
     _In_ PMONITOR_DEVICE_EXTENSION DeviceExtension,
     _Inout_ PMONITOR_BRIGHTNESS Brightness)
 {
-    UCHAR Levels[MONITOR_BRIGHTNESS_LEVELS];
+    UCHAR Levels[MONITOR_BRIGHTNESS_LEVELS + 2]; /* the AC and DC defaults come before the levels */
     UCHAR Count = 0, Current = 0;
     ULONG Index;
     NTSTATUS Status;

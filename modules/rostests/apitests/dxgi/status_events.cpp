@@ -67,6 +67,7 @@ static void TestStatus(IDXGIFactory7 *Factory, HWND Window, HANDLE First, HANDLE
 {
     const char *Name = Stereo ? "stereo" : "occlusion";
     DWORD Cookie = 0xdead, Next = 0xdead;
+    HANDLE Semaphore = CreateSemaphoreW(NULL, 0, 1, NULL), Duplicate = NULL;
     MSG Message;
     HRESULT Hr;
 
@@ -74,6 +75,66 @@ static void TestStatus(IDXGIFactory7 *Factory, HWND Window, HANDLE First, HANDLE
 #define WINDOW(W, M, C) (Stereo ? Factory->RegisterStereoStatusWindow(W, M, C) : Factory->RegisterOcclusionStatusWindow(W, M, C))
 #define UNREGISTER(C) do { if (Stereo) Factory->UnregisterStereoStatus(C); else Factory->UnregisterOcclusionStatus(C); } while (0)
 
+    Hr = EVENT(First, NULL);
+    ok(Hr == DXGI_ERROR_INVALID_CALL, "%s: fresh event with no cookie returned %#lx\n", Name, Hr);
+    Hr = WINDOW(Window, STATUS_MESSAGE, NULL);
+    ok(Hr == DXGI_ERROR_INVALID_CALL, "%s: fresh window with no cookie returned %#lx\n", Name, Hr);
+    ok(Semaphore != NULL, "%s: CreateSemaphore failed, error %lu\n", Name, GetLastError());
+    if (Semaphore)
+    {
+        Hr = EVENT(Semaphore, &Cookie);
+        ok(Hr == DXGI_ERROR_INVALID_CALL && Cookie == 0xdead, "%s: semaphore returned %#lx, cookie %lu\n", Name, Hr, Cookie);
+        if (SUCCEEDED(Hr)) UNREGISTER(Cookie);
+        CloseHandle(Semaphore);
+    }
+    Cookie = 0xdead;
+    Hr = EVENT(INVALID_HANDLE_VALUE, &Cookie);
+    ok(Hr == DXGI_ERROR_INVALID_CALL && Cookie == 0xdead, "%s: process handle returned %#lx, cookie %lu\n", Name, Hr, Cookie);
+    if (SUCCEEDED(Hr)) UNREGISTER(Cookie);
+    static const DWORD Rights[] = {SYNCHRONIZE, EVENT_MODIFY_STATE};
+    for (DWORD Access : Rights)
+    {
+        HANDLE Restricted = NULL;
+        BOOL Created = DuplicateHandle(GetCurrentProcess(), First, GetCurrentProcess(), &Restricted, Access, FALSE, 0);
+        ok(Created, "%s: duplicating with access %#lx failed, error %lu\n", Name, Access, GetLastError());
+        if (Created)
+        {
+            ResetEvent(First);
+            Cookie = 0xdead;
+            Hr = EVENT(Restricted, &Cookie);
+            if (Access == SYNCHRONIZE)
+                ok(Hr == DXGI_ERROR_INVALID_CALL && Cookie == 0xdead && !Signaled(First),
+                        "%s: wait-only event returned %#lx, cookie %lu\n", Name, Hr, Cookie);
+            else
+                ok(Hr == S_OK && Cookie == 1 && Signaled(First),
+                        "%s: modify-only event returned %#lx, cookie %lu\n", Name, Hr, Cookie);
+            if (SUCCEEDED(Hr)) UNREGISTER(Cookie);
+            CloseHandle(Restricted);
+        }
+    }
+    Cookie = 0xdead;
+    Hr = WINDOW(Window, 0x20000, &Cookie);
+    ok(Hr == DXGI_ERROR_INVALID_CALL && Cookie == 0xdead, "%s: message 0x20000 returned %#lx, cookie %lu\n", Name, Hr, Cookie);
+    if (SUCCEEDED(Hr)) UNREGISTER(Cookie);
+    static const UINT Synchronous[] = {WM_CREATE, WM_SETTEXT, WM_GETMINMAXINFO, WM_NCCREATE};
+    for (UINT Id : Synchronous)
+    {
+        Cookie = 0xdead;
+        Hr = WINDOW(Window, Id, &Cookie);
+        ok(Hr == DXGI_ERROR_INVALID_CALL && Cookie == 0xdead,
+                "%s: synchronous message %#x returned %#lx, cookie %lu\n", Name, Id, Hr, Cookie);
+        if (SUCCEEDED(Hr)) UNREGISTER(Cookie);
+    }
+    Cookie = 0xdead;
+    Hr = WINDOW(Window, 0x1ffff, &Cookie);
+    ok(Hr == S_OK && Cookie == 1, "%s: message 0x1ffff returned %#lx, cookie %lu\n", Name, Hr, Cookie);
+    if (SUCCEEDED(Hr)) UNREGISTER(Cookie);
+    Hr = WINDOW(Window, WM_USER - 1, &Cookie);
+    ok(Hr == S_OK && Cookie == 1, "%s: WM_USER - 1 returned %#lx, cookie %lu\n", Name, Hr, Cookie);
+    if (SUCCEEDED(Hr)) UNREGISTER(Cookie);
+    Hr = WINDOW(Window, WM_USER, &Cookie);
+    ok(Hr == S_OK && Cookie == 1, "%s: WM_USER returned %#lx, cookie %lu\n", Name, Hr, Cookie);
+    if (SUCCEEDED(Hr)) UNREGISTER(Cookie);
     ResetEvent(First);
     Hr = EVENT(First, &Cookie);
     ok(Hr == S_OK, "%s: event registration returned %#lx\n", Name, Hr);
@@ -81,16 +142,30 @@ static void TestStatus(IDXGIFactory7 *Factory, HWND Window, HANDLE First, HANDLE
     ok(Signaled(First), "%s: registration did not signal the event\n", Name);
     Hr = EVENT(First, &Next);
     ok(Hr == DXGI_ERROR_INVALID_CALL, "%s: the same event again returned %#lx\n", Name, Hr);
+    ok(Next == 0xdead, "%s: duplicate event changed cookie to %lu\n", Name, Next);
+    ok(DuplicateHandle(GetCurrentProcess(), First, GetCurrentProcess(), &Duplicate, 0, FALSE, DUPLICATE_SAME_ACCESS),
+            "%s: DuplicateHandle failed, error %lu\n", Name, GetLastError());
+    if (Duplicate)
+    {
+        Hr = EVENT(Duplicate, &Next);
+        ok(Hr == S_OK && Next == 2, "%s: second handle returned %#lx, cookie %lu\n", Name, Hr, Next);
+        if (SUCCEEDED(Hr)) UNREGISTER(Next);
+        CloseHandle(Duplicate);
+    }
     Hr = EVENT(Other, &Next);
     ok(Hr == S_OK, "%s: second event returned %#lx\n", Name, Hr);
     ok(Next == 2, "%s: second cookie is %lu\n", Name, Next);
     Hr = EVENT(NULL, &Next);
     ok(Hr == DXGI_ERROR_INVALID_CALL, "%s: NULL event returned %#lx\n", Name, Hr);
+    ok(Next == 2, "%s: NULL event changed cookie to %lu\n", Name, Next);
     Hr = EVENT(First, NULL);
     ok(Hr == DXGI_ERROR_INVALID_CALL, "%s: NULL cookie returned %#lx\n", Name, Hr);
     UNREGISTER(0);
     UNREGISTER(77);
 
+    UNREGISTER(MAXDWORD);
+    Hr = EVENT(First, &Next);
+    ok(Hr == DXGI_ERROR_INVALID_CALL && Next == 2, "%s: unknown cookie disturbed registration, %#lx %lu\n", Name, Hr, Next);
     while (PeekMessageW(&Message, Window, STATUS_MESSAGE, STATUS_MESSAGE, PM_REMOVE));
     Hr = WINDOW(Window, STATUS_MESSAGE, &Cookie);
     ok(Hr == S_OK, "%s: window registration returned %#lx\n", Name, Hr);
@@ -112,6 +187,7 @@ static void TestStatus(IDXGIFactory7 *Factory, HWND Window, HANDLE First, HANDLE
     ok(Hr == DXGI_ERROR_INVALID_CALL, "%s: NULL window returned %#lx\n", Name, Hr);
     Hr = WINDOW((HWND)0xdeadbeee, STATUS_MESSAGE, &Next);
     ok(Hr == DXGI_ERROR_INVALID_CALL, "%s: an unknown window returned %#lx\n", Name, Hr);
+    ok(Next == 4, "%s: invalid window changed cookie to %lu\n", Name, Next);
     Hr = WINDOW(Window, STATUS_MESSAGE, NULL);
     ok(Hr == DXGI_ERROR_INVALID_CALL, "%s: window with a NULL cookie returned %#lx\n", Name, Hr);
     UNREGISTER(1);
@@ -124,6 +200,34 @@ static void TestStatus(IDXGIFactory7 *Factory, HWND Window, HANDLE First, HANDLE
 #undef EVENT
 #undef WINDOW
 #undef UNREGISTER
+}
+
+START_TEST(factory_status)
+{
+    HMODULE Dxgi = LoadLibraryW(L"dxgi.dll");
+    PFN_CREATE2 Create2 = (PFN_CREATE2)(void *)GetProcAddress(Dxgi, "CreateDXGIFactory2");
+    IDXGIFactory7 *Factory = NULL;
+    HANDLE First = CreateEventW(NULL, TRUE, FALSE, NULL), Other = CreateEventW(NULL, TRUE, FALSE, NULL);
+    HWND Window = CreateWindowW(L"static", L"factory_status", WS_POPUP, 0, 0, 32, 32, NULL, NULL, NULL, NULL);
+
+    ok(Create2 != NULL, "CreateDXGIFactory2 unavailable, error %lu\n", GetLastError());
+    ok(Window && First && Other, "could not create status targets, error %lu\n", GetLastError());
+    if (Create2)
+    {
+        HRESULT Hr = Create2(0, IID_PPV_ARGS(&Factory));
+        check_hr(Hr, S_OK, "CreateDXGIFactory2");
+    }
+    if (Factory && Window && First && Other)
+    {
+        ok(!Factory->IsWindowedStereoEnabled(), "unexpected windowed stereo on a mono desktop\n");
+        TestStatus(Factory, Window, First, Other, FALSE);
+        TestStatus(Factory, Window, First, Other, TRUE);
+    }
+    if (Factory) Factory->Release();
+    if (Window) DestroyWindow(Window);
+    if (First) CloseHandle(First);
+    if (Other) CloseHandle(Other);
+    if (Dxgi) FreeLibrary(Dxgi);
 }
 
 static void TestAdapter(IDXGIFactory7 *Factory, HANDLE First, HANDLE Other)

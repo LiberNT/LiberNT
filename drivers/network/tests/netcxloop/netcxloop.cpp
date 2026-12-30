@@ -752,7 +752,7 @@ LoopWifiSendCommand(
     Completion->PortId = PortId;
     Completion->TransactionId = TransactionId;
     Completion->Status = NDIS_STATUS_SUCCESS;
-    WifiDeviceReceiveIndication(Device, MessageId, Memory);
+    WifiDeviceReceiveIndication(Device, WDI_INDICATION_SET_RADIO_STATE_COMPLETE, Memory);
     WdfObjectDelete(Memory);
 }
 #endif

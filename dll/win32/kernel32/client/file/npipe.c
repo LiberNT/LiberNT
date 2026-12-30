@@ -1396,7 +1396,7 @@ TransactNamedPipe(IN HANDLE hNamedPipe,
     }
     else
     {
-        IO_STATUS_BLOCK Iosb;
+        IO_STATUS_BLOCK Iosb = { 0 };
 
         Status = NtFsControlFile(hNamedPipe,
                                  NULL,
@@ -1417,14 +1417,15 @@ TransactNamedPipe(IN HANDLE hNamedPipe,
                 Status = Iosb.Status;
         }
 
-        if (NT_SUCCESS(Status))
+        if (!NT_ERROR(Status))
         {
             /* lpNumberOfBytesRead must not be NULL here, in fact Win doesn't
                check that case either and crashes (only after the operation
                completed) */
             *lpBytesRead = Iosb.Information;
         }
-        else
+
+        if (!NT_SUCCESS(Status))
         {
             BaseSetLastNTError(Status);
             return FALSE;
