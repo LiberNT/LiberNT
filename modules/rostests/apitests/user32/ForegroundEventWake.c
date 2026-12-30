@@ -42,6 +42,15 @@ typedef enum _FAULT
 static const PCSTR FaultNames[] = { "none", "target waits for Settle", "source waits for Ready", "target waits for Go",
                                     "source waits for Done" };
 
+typedef struct _MOUSE_MOVE
+{
+    BOOL Moved;
+    UINT Attempts;
+    DWORD Error;
+    POINT Wanted, Cursor;
+    HWND Hit;
+} MOUSE_MOVE;
+
 static HANDLE Ready, Go, Settle, Done, Stop, Thread;
 static const WAKE_CASE *CaseList;
 static UINT CaseCount;
@@ -55,6 +64,8 @@ static LONG ActivatedAt, SentAt;
 static DWORD ActivatedStatus, SentStatus;
 static DWORD WaitResult, QueueStatus, StatusAfterPump;
 static LONG ActivatedBeforePump, SentBeforePump;
+static MOUSE_MOVE TargetMove;
+static DWORD TrackError;
 static BOOL Tracking, Left;
 static HRESULT (WINAPI *pDwmFlush)(void);
 
@@ -156,9 +167,9 @@ static DWORD WINAPI TargetThread(PVOID Parameter)
     return 0;
 }
 
-static BOOL PumpUntil(HWND Window, UINT Awaited)
+static BOOL PumpUntil(HWND Window, UINT Awaited, DWORD Timeout)
 {
-    DWORD End = GetTickCount() + 10000;
+    DWORD End = GetTickCount() + Timeout;
     LONG Remaining;
     MSG Message;
 
@@ -176,21 +187,40 @@ static BOOL PumpUntil(HWND Window, UINT Awaited)
     }
 }
 
-static BOOL SetCursorInto(HWND Window)
+static BOOL SetCursorInto(HWND Window, LONG Offset, POINT *Point)
 {
-    POINT Point;
     RECT Rect;
 
     if (!GetClientRect(Window, &Rect))
         return FALSE;
-    Point.x = Rect.right / 2;
-    Point.y = Rect.bottom / 2;
-    return ClientToScreen(Window, &Point) && SetCursorPos(Point.x, Point.y);
+    Point->x = Rect.right / 2 + Offset;
+    Point->y = Rect.bottom / 2;
+    return ClientToScreen(Window, Point) && SetCursorPos(Point->x, Point->y);
 }
 
-static BOOL MoveMouseInto(HWND Window)
+// The first move can miss a window that was just shown, so each attempt goes to another pixel.
+static void MoveMouseInto(HWND Window, MOUSE_MOVE *Move)
 {
-    return SetCursorInto(Window) && PumpUntil(Window, WM_MOUSEMOVE);
+    ZeroMemory(Move, sizeof(*Move));
+    while (!Move->Moved && Move->Attempts < 5)
+    {
+        SetLastError(ERROR_SUCCESS);
+        Move->Moved = SetCursorInto(Window, Move->Attempts, &Move->Wanted);
+        Move->Error = GetLastError();
+        Move->Moved = Move->Moved && PumpUntil(Window, WM_MOUSEMOVE, 3000);
+        Move->Attempts++;
+        GetCursorPos(&Move->Cursor);
+        Move->Hit = WindowFromPoint(Move->Cursor);
+    }
+}
+
+static void CheckMove(PCSTR Name, HWND Window, const MOUSE_MOVE *Move)
+{
+    if (Move->Attempts > 1)
+        trace("mouse leave: the %s needed %u moves\n", Name, Move->Attempts);
+    ok(Move->Moved, "mouse leave: no WM_MOUSEMOVE in the %s %p after %u moves, error %lu, cursor %ld,%ld, "
+       "expected %ld,%ld, window there %p\n", Name, Window, Move->Attempts, Move->Error, Move->Cursor.x,
+       Move->Cursor.y, Move->Wanted.x, Move->Wanted.y, Move->Hit);
 }
 
 static DWORD WINAPI TrackThread(PVOID Parameter)
@@ -205,7 +235,12 @@ static DWORD WINAPI TrackThread(PVOID Parameter)
     if (pDwmFlush)
         pDwmFlush();
     Track.hwndTrack = TargetWindow;
-    Tracking = MoveMouseInto(TargetWindow) && TrackMouseEvent(&Track);
+    MoveMouseInto(TargetWindow, &TargetMove);
+    if (TargetMove.Moved)
+    {
+        Tracking = TrackMouseEvent(&Track);
+        TrackError = GetLastError();
+    }
     Pump();
     SetEvent(Ready);
     if (TargetWait(Go, FAULT_TARGET_GO))
@@ -214,7 +249,7 @@ static DWORD WINAPI TrackThread(PVOID Parameter)
         QueueStatus = GetQueueStatus(QS_ALLINPUT);
         SendMessageW(SourceWindow, WM_NULL, 0, 0);
         StatusAfterSend = GetQueueStatus(QS_SENDMESSAGE);
-        Left = PumpUntil(TargetWindow, WM_MOUSELEAVE);
+        Left = PumpUntil(TargetWindow, WM_MOUSELEAVE, 10000);
         Pump();
         StatusAfterPump = GetQueueStatus(QS_SENDMESSAGE);
         SetEvent(Done);
@@ -256,6 +291,8 @@ static void CheckMouseLeave(void)
 static BOOL TestMouseLeave(FAULT Point)
 {
     BOOL IsReady, IsDone = FALSE;
+    MOUSE_MOVE SourceMove;
+    POINT Start;
 
     Fault = Point;
     FaultReached = FALSE;
@@ -265,7 +302,7 @@ static BOOL TestMouseLeave(FAULT Point)
     ResetEvent(Done);
     ResetEvent(Stop);
     SetWindowPos(SourceWindow, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
-    ok(SetCursorInto(SourceWindow), "mouse leave: SetCursorPos failed: %lu\n", GetLastError());
+    ok(SetCursorInto(SourceWindow, 0, &Start), "mouse leave: SetCursorPos failed: %lu\n", GetLastError());
     Pump();
     Thread = CreateThread(NULL, 0, TrackThread, NULL, 0, NULL);
     ok(Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
@@ -275,15 +312,18 @@ static BOOL TestMouseLeave(FAULT Point)
     IsReady = SourceWait(Ready, FAULT_SOURCE_READY);
     if (IsReady)
     {
-        ok(Tracking, "mouse leave: the mouse could not be tracked in the target\n");
-        if (Tracking && MoveMouseInto(SourceWindow))
+        CheckMove("target", TargetWindow, &TargetMove);
+        if (TargetMove.Moved)
+            ok(Tracking, "mouse leave: TrackMouseEvent failed: %lu\n", TrackError);
+        if (Tracking)
         {
-            SetEvent(Go);
-            IsDone = SourceWait(Done, FAULT_SOURCE_DONE);
-        }
-        else
-        {
-            ok(!Tracking, "mouse leave: the source got no WM_MOUSEMOVE\n");
+            MoveMouseInto(SourceWindow, &SourceMove);
+            CheckMove("source", SourceWindow, &SourceMove);
+            if (SourceMove.Moved)
+            {
+                SetEvent(Go);
+                IsDone = SourceWait(Done, FAULT_SOURCE_DONE);
+            }
         }
     }
     ok(IsReady == (Point != FAULT_SOURCE_READY) && IsDone == (Point == FAULT_NONE),
