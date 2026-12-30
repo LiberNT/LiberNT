@@ -35,6 +35,30 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(wldap32);
 
+#ifdef __LIBERNT__
+static char **split_hostnames( const char *hostnames )
+{
+    static const char spaces[] = " \t\n\v\f\r";
+    char **res;
+    size_t len, i = 0;
+
+    if (!(res = calloc( strlen( hostnames ) / 2 + 2, sizeof(*res) ))) return NULL;
+
+    while (*(hostnames += strspn( hostnames, spaces )))
+    {
+        len = strcspn( hostnames, spaces );
+        if (!(res[i] = malloc( len + 1 )))
+        {
+            strarrayfreeU( res );
+            return NULL;
+        }
+        memcpy( res[i], hostnames, len );
+        res[i++][len] = 0;
+        hostnames += len;
+    }
+    return res;
+}
+#else
 /* Split a space separated string of hostnames into a string array */
 static char **split_hostnames( const char *hostnames )
 {
@@ -104,6 +128,7 @@ oom:
     free( str );
     return NULL;
 }
+#endif
 
 /* Determine if a URL starts with a known LDAP scheme */
 static BOOL has_ldap_scheme( char *url )
@@ -115,17 +140,47 @@ static BOOL has_ldap_scheme( char *url )
 }
 
 #ifdef __LIBERNT__
-static const char *get_host_scheme( const char *scheme, const char *host, ULONG portnumber )
+static BOOL has_port( const char *host )
 {
     const char *port = strrchr( host, ':' );
+    return port && (port == strchr( host, ':' ) || port[-1] == ']');
+}
+
+static const char *get_host_scheme( const char *scheme, const char *host, ULONG portnumber )
+{
     ULONG number = 0;
 
     if (strcmp( scheme, "ldap://" )) return scheme;
-    if (port && (port == strchr( host, ':' ) || port[-1] == ']')) number = strtoul( port + 1, NULL, 10 );
+    if (has_port( host )) number = strtoul( strrchr( host, ':' ) + 1, NULL, 10 );
     return is_secure_port( (USHORT)(number ? number : portnumber) ) ? "ldaps://" : scheme;
 }
-#endif
 
+static BOOL is_ipv6_address( const char *host )
+{
+    return host[0] != '[' && strchr( host, ':' ) != strrchr( host, ':' );
+}
+
+static char *join_hostnames( const char *scheme, char **hostnames, ULONG portnumber )
+{
+    char *res, *p, **v, port[7];
+    size_t size = 1;
+
+    sprintf( port, ":%u", (USHORT)portnumber );
+    for (v = hostnames; *v; v++) size += strlen( " ldaps://[]" ) + strlen( *v ) + strlen( port );
+    if (!(res = malloc( size ))) return NULL;
+
+    res[0] = 0;
+    for (p = res, v = hostnames; *v; v++)
+    {
+        BOOL is_url = has_ldap_scheme( *v ), add_brackets = !is_url && is_ipv6_address( *v );
+
+        p += sprintf( p, "%s%s%s%s%s%s", v == hostnames ? "" : " ",
+                      is_url ? "" : get_host_scheme( scheme, *v, portnumber ), add_brackets ? "[" : "", *v,
+                      add_brackets ? "]" : "", has_port( is_url ? strchr( *v, '/' ) : *v ) ? "" : port );
+    }
+    return res;
+}
+#else
 /* Flatten an array of hostnames into a space separated string of URLs.
  * Prepend a given scheme and append a given port number to each hostname
  * if necessary.
@@ -137,21 +192,13 @@ static char *join_hostnames( const char *scheme, char **hostnames, ULONG portnum
     static const char sep[] = " ";
     char port[7];
 
-#ifdef __LIBERNT__
-    sprintf( port, ":%u", (USHORT)portnumber );
-#else
     sprintf( port, ":%lu", portnumber );
-#endif
 
     for (v = hostnames; *v; v++)
     {
         if (!has_ldap_scheme( *v ))
         {
-#ifdef __LIBERNT__
-            size += strlen( get_host_scheme( scheme, *v, portnumber ) );
-#else
             size += strlen( scheme );
-#endif
             q = *v;
         }
         else
@@ -180,13 +227,8 @@ static char *join_hostnames( const char *scheme, char **hostnames, ULONG portnum
 
         if (!has_ldap_scheme( *v ))
         {
-#ifdef __LIBERNT__
-            strcpy( p, get_host_scheme( scheme, *v, portnumber ) );
-            p += strlen( p );
-#else
             strcpy( p, scheme );
             p += strlen( scheme );
-#endif
             q = *v;
         }
         else
@@ -204,8 +246,12 @@ static char *join_hostnames( const char *scheme, char **hostnames, ULONG portnum
     }
     return res;
 }
+#endif
 
-static char *urlify_hostnames( const char *scheme, char *hostnames, ULONG port )
+#ifndef __LIBERNT__
+static
+#endif
+char *urlify_hostnames( const char *scheme, char *hostnames, ULONG port )
 {
     char *url = NULL, **strarray;
 
@@ -238,6 +284,21 @@ static LDAP *create_context( const char *url )
     return NULL;
 }
 
+#ifdef __LIBERNT__
+static LDAP *create_session( const WCHAR *hostname, const char *url, ULONG port, BOOL secure )
+{
+    LDAP *ld = create_context( url );
+
+    if (ld)
+    {
+        PORT(ld) = port;
+        SECURE(ld) = secure;
+        NO_HOST(ld) = !hostname;
+    }
+    return ld;
+}
+
+#endif
 /***********************************************************************
  *      cldap_openA     (WLDAP32.@)
  */
@@ -302,6 +363,9 @@ ULONG CDECL WLDAP32_ldap_connect( LDAP *ld, struct l_timeval *timeout )
 
     if (timeout && (timeout->tv_sec || timeout->tv_usec)) FIXME( "ignoring timeout\n" );
 
+#ifdef __LIBERNT__
+    /* TODO: Look up each name of a list, without its port */
+#endif
     if (DsGetDcNameW( NULL, ld->ld_host, NULL, NULL, DS_RETURN_DNS_NAME, &dcinfo ) == ERROR_SUCCESS)
     {
         WCHAR *dc_name;
@@ -310,6 +374,9 @@ ULONG CDECL WLDAP32_ldap_connect( LDAP *ld, struct l_timeval *timeout )
         ldap_set_optionW( ld, WLDAP32_LDAP_OPT_HOST_NAME, &dc_name );
         NetApiBufferFree( dcinfo );
     }
+#ifdef __LIBERNT__
+    else if (NO_HOST(ld)) return WLDAP32_LDAP_SERVER_DOWN;
+#endif
 
     if ((ret = ldap_connect( CTX(ld) ))) return map_error( ret );
 
@@ -374,7 +441,11 @@ LDAP * CDECL ldap_initW( const PWCHAR hostname, ULONG portnumber )
         if (!(hostnameU = strWtoU( hostnameW ))) goto exit;
         if (!(url = urlify_hostnames( "ldap://", hostnameU, portnumber ))) goto exit;
     }
+#ifdef __LIBERNT__
+    ld = create_session( hostname, url, portnumber, FALSE );
+#else
     ld = create_context( url );
+#endif
 exit:
     if (ld)
         ld->ld_host = hostnameW;
@@ -420,7 +491,11 @@ LDAP * CDECL ldap_openW( WCHAR *hostname, ULONG portnumber )
         if (!(hostnameU = strWtoU( hostnameW ))) goto exit;
         if (!(url = urlify_hostnames( "ldap://", hostnameU, portnumber ))) goto exit;
     }
+#ifdef __LIBERNT__
+    ld = create_session( hostname, url, portnumber, FALSE );
+#else
     ld = create_context( url );
+#endif
 exit:
     if (ld)
         ld->ld_host = hostnameW;
@@ -471,7 +546,11 @@ LDAP * CDECL ldap_sslinitW( WCHAR *hostname, ULONG portnumber, int secure )
             url = urlify_hostnames( "ldap://", hostnameU, portnumber );
         if (!url) goto exit;
     }
+#ifdef __LIBERNT__
+    ld = create_session( hostname, url, portnumber, secure != 0 );
+#else
     ld = create_context( url );
+#endif
 exit:
     if (ld)
         ld->ld_host = hostnameW;

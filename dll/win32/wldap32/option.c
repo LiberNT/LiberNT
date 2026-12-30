@@ -663,6 +663,9 @@ ULONG CDECL ldap_set_optionW( LDAP *ld, int option, void *value )
 #endif
 
         ret = map_error( ldap_set_option( CTX(ld), LDAP_OPT_URI, new_uri ) );
+#ifdef __LIBERNT__
+        if (ret == WLDAP32_LDAP_SUCCESS) SECURE(ld) = turn_on;
+#endif
         ldap_memfree(uri);
         free(new_uri);
         return ret;
@@ -672,12 +675,24 @@ ULONG CDECL ldap_set_optionW( LDAP *ld, int option, void *value )
     {
         WCHAR **hostW = value;
         char *host;
+#ifdef __LIBERNT__
+        char *url;
+#endif
 
         host = strWtoU( *hostW );
         if (!host) return WLDAP32_LDAP_NO_MEMORY;
 
+#ifdef __LIBERNT__
+        url = urlify_hostnames( SECURE(ld) ? "ldaps://" : "ldap://", host, PORT(ld) );
+        free( host );
+        if (!url) return WLDAP32_LDAP_NO_MEMORY;
+
+        ret = ldap_set_option( CTX(ld), LDAP_OPT_URI, url );
+        free( url );
+#else
         ret = ldap_set_option( CTX(ld), LDAP_OPT_HOST_NAME, host );
         free( host );
+#endif
 #ifdef __LIBERNT__
         if (!ret)
         {

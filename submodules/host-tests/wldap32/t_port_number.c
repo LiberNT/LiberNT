@@ -95,7 +95,9 @@ int main(void)
     static WCHAR One[] = L"server", Two[] = L"first second:3268";
     static WCHAR Plain[] = L"server:389", Secure[] = L"server:636", SecureCatalog[] = L"server:3269";
     static WCHAR SecureFirst[] = L"first:636 second", PlainFirst[] = L"first:389 second";
-    static WCHAR SecureAddress[] = L"[fe80::1]:636", Address[] = L"fe80::636";
+    static WCHAR SecureAddress[] = L"[fe80::1]:636", Address[] = L"fe80::636", Bracketed[] = L"[fe80::636]";
+    static WCHAR SpaceAfter[] = L"server ", SpacesAfter[] = L"server  ", ShortNames[] = L" a  b c";
+    static WCHAR Addresses[] = L"::1 [::1]:3269 [::1] 10.0.0.1";
 
     CheckPort("ldap_init", ldap_initW, One, 389, "ldap://server:389");
     CheckPort("ldap_init", ldap_initW, One, 636, "ldaps://server:636");
@@ -122,7 +124,15 @@ int main(void)
     CheckPort("ldap_init", ldap_initW, SecureFirst, 389, "ldaps://first:636 ldap://second:389");
     CheckPort("ldap_init", ldap_initW, PlainFirst, 636, "ldap://first:389 ldaps://second:636");
     CheckPort("ldap_init", ldap_initW, SecureAddress, 389, "ldaps://[fe80::1]:636");
-    CheckPort("ldap_init", ldap_initW, Address, 389, "ldap://fe80::636");
+    CheckPort("ldap_init", ldap_initW, Address, 389, "ldap://[fe80::636]:389");
+    CheckPort("ldap_init", ldap_initW, Address, 636, "ldaps://[fe80::636]:636");
+    CheckPort("ldap_init", ldap_initW, Bracketed, 3268, "ldap://[fe80::636]:3268");
+    CheckPort("ldap_init", ldap_initW, Addresses, 3268,
+              "ldap://[::1]:3268 ldaps://[::1]:3269 ldap://[::1]:3268 ldap://10.0.0.1:3268");
+    CheckPort("ldap_sslinit", OpenSecure, Address, 5000, "ldaps://[fe80::636]:5000");
+    CheckPort("ldap_init", ldap_initW, ShortNames, 389, "ldap://a:389 ldap://b:389 ldap://c:389");
+    CheckPort("ldap_init", ldap_initW, SpaceAfter, 389, "ldap://server:389");
+    CheckPort("ldap_init", ldap_initW, SpacesAfter, 636, "ldaps://server:636");
     CheckPort("ldap_open", ldap_openW, Secure, 389, "ldaps://server:636");
     CheckPort("ldap_open", ldap_openW, PlainFirst, 636, "ldap://first:389 ldaps://second:636");
     CheckPort("ldap_sslinit", OpenPlain, Secure, 389, "ldaps://server:636");
