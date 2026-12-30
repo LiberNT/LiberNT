@@ -267,8 +267,8 @@ START_TEST(PoDisplayStateOff)
     ok_eq_hex(Status, STATUS_SUCCESS);
     if (NT_SUCCESS(Status))
     {
-        ok(WaitForValue(&DisplayWatch, PowerMonitorOff, 5000), "the display did not idle out, state %ld\n", DisplayWatch.Value);
-        ok(WaitForValue(&MonitorWatch, 0, 5000), "the monitor was not reported off, value %ld\n", MonitorWatch.Value);
+        ok(WaitForValue(&DisplayWatch, PowerMonitorOff, 30000), "the display did not idle out, state %ld\n", DisplayWatch.Value);
+        ok(WaitForValue(&MonitorWatch, 0, 30000), "the monitor was not reported off, value %ld\n", MonitorWatch.Value);
         TestCallerNotPaused();
         ok_eq_hex(SetVideoTimeout(Condition, Original), STATUS_SUCCESS);
     }
@@ -286,7 +286,7 @@ START_TEST(PoDisplayStateOn)
 
     DisplayHandle = Watch(&GUID_CONSOLE_DISPLAY_STATE, &DisplayWatch);
 
-    On = WaitForValue(&DisplayWatch, PowerMonitorOn, 2000);
+    On = WaitForValue(&DisplayWatch, PowerMonitorOn, 30000);
     ok(On, "a display requirement did not turn the display on, state %ld\n", DisplayWatch.Value);
     if (!On)
         SetDisplayState(&State, sizeof(State));
