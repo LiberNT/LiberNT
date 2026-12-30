@@ -10,4 +10,4 @@ add_library(usbaudio2 MODULE
 set_module_type(usbaudio2 kernelmodedriver)
 target_link_libraries(usbaudio2 usbaudio_lib stdunk libcntpr ${PSEH_LIB})
 add_importlibs(usbaudio2 portcls usbd ntoskrnl hal)
-add_cd_file(TARGET usbaudio2 DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET usbaudio2 DESTINATION libernt/system32/drivers FOR all)

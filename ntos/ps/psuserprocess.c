@@ -135,20 +135,29 @@ PspCaptureBnoIsolation(
                                       &Parameters);
     if (!NT_SUCCESS(Status)) return Status;
 
-    /* TODO: the token does not keep the objects behind the parameters' handles alive */
-    if (Parameters.IsolationEnabled &&
-        (Parameters.IsolationPrefix.Buffer == NULL ||
-         Parameters.IsolationPrefix.Length == 0 ||
-         (Parameters.IsolationPrefix.Length % sizeof(WCHAR)) != 0 ||
-         Parameters.IsolationPrefix.Length > Parameters.IsolationPrefix.MaximumLength ||
-         Parameters.IsolationPrefix.Length >= PSP_BNO_PREFIX_CHARS * sizeof(WCHAR)))
+    if (!Parameters.IsolationEnabled || Parameters.HandleCount == 0 || Parameters.IsolationPrefix.Length == 0)
+        return STATUS_INVALID_PARAMETER_MIX;
+
+    if (Parameters.IsolationPrefix.Buffer == NULL ||
+        (Parameters.IsolationPrefix.Length % sizeof(WCHAR)) != 0 ||
+        Parameters.IsolationPrefix.Length > Parameters.IsolationPrefix.MaximumLength ||
+        Parameters.Handles == NULL ||
+        Parameters.HandleCount > PSP_MAX_BNO_HANDLES)
     {
         return STATUS_INVALID_PARAMETER;
     }
 
+    if (Parameters.IsolationPrefix.Length >= PSP_BNO_PREFIX_CHARS * sizeof(WCHAR)) return STATUS_NAME_TOO_LONG;
+
+    Status = PspCaptureAttributeValue(Parameters.Handles,
+                                      Parameters.HandleCount * sizeof(HANDLE),
+                                      PreviousMode,
+                                      Attributes->BnoHandles);
+    if (!NT_SUCCESS(Status)) return Status;
+
     Attributes->BnoPrefix = Parameters.IsolationPrefix;
+    Attributes->BnoHandleCount = Parameters.HandleCount;
     Attributes->HasBnoIsolation = TRUE;
-    Attributes->BnoIsolationEnabled = Parameters.IsolationEnabled;
     return STATUS_SUCCESS;
 }
 
@@ -598,57 +607,73 @@ PspSetTokenBnoIsolation(
     _In_ PPSP_CREATE_ATTRIBUTES Attributes,
     _In_ KPROCESSOR_MODE PreviousMode)
 {
+    WCHAR Buffer[PSP_BNO_PREFIX_CHARS];
     UNICODE_STRING Prefix;
-    PWCHAR OldBuffer;
     PTOKEN Token;
-    NTSTATUS Status = STATUS_SUCCESS;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Attributes->BnoPrefix.Length < sizeof(Buffer));
+
+    Status = PspCaptureAttributeValue(Attributes->BnoPrefix.Buffer, Attributes->BnoPrefix.Length, PreviousMode, Buffer);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    Prefix.Buffer = Buffer;
+    Prefix.Length = Attributes->BnoPrefix.Length;
+    Prefix.MaximumLength = sizeof(Buffer);
+
+    Token = PsReferencePrimaryToken(Process);
+    if (Token == NULL) return STATUS_NO_TOKEN;
+
+    Status = SepSetTokenBnoIsolation(Token, &Prefix, Attributes->BnoHandleCount, Attributes->BnoHandles, PreviousMode);
+    PsDereferencePrimaryToken(Token);
+    return Status;
+}
+
+static
+NTSTATUS
+PspCheckChildProcessPolicy(
+    _In_ const PSP_CREATE_ATTRIBUTES *Attributes,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    PEPROCESS Parent;
+    PACCESS_TOKEN Token;
+    NTSTATUS Status;
+    ULONG Flags;
 
     PAGED_CODE();
 
-    if (!Attributes->BnoIsolationEnabled) return STATUS_SUCCESS;
-
-    Prefix.Length = Attributes->BnoPrefix.Length;
-    Prefix.MaximumLength = Prefix.Length + sizeof(UNICODE_NULL);
-    Prefix.Buffer = ExAllocatePoolWithTag(PagedPool, Prefix.MaximumLength, TAG_SE_BNO);
-    if (Prefix.Buffer == NULL) return STATUS_INSUFFICIENT_RESOURCES;
-
-    _SEH2_TRY
+    if (Attributes->Token != NULL)
     {
-        if (PreviousMode != KernelMode)
-            ProbeForRead(Attributes->BnoPrefix.Buffer, Prefix.Length, sizeof(WCHAR));
-        RtlCopyMemory(Prefix.Buffer, Attributes->BnoPrefix.Buffer, Prefix.Length);
+        Status = ObReferenceObjectByHandle(Attributes->Token,
+                                           TOKEN_ASSIGN_PRIMARY,
+                                           SeTokenObjectType,
+                                           PreviousMode,
+                                           (PVOID *)&Token,
+                                           NULL);
+        if (!NT_SUCCESS(Status)) return Status;
+
+        Flags = SepQueryTokenFlags(Token);
+        ObDereferenceObject(Token);
     }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    else
     {
-        Status = _SEH2_GetExceptionCode();
-    }
-    _SEH2_END;
+        Status = ObReferenceObjectByHandle(Attributes->ParentProcess != NULL ? Attributes->ParentProcess
+                                                                             : NtCurrentProcess(),
+                                           PROCESS_CREATE_PROCESS,
+                                           PsProcessType,
+                                           PreviousMode,
+                                           (PVOID *)&Parent,
+                                           NULL);
+        if (!NT_SUCCESS(Status)) return Status;
 
-    if (!NT_SUCCESS(Status))
-    {
-        ExFreePoolWithTag(Prefix.Buffer, TAG_SE_BNO);
-        return Status;
-    }
-
-    Prefix.Buffer[Prefix.Length / sizeof(WCHAR)] = UNICODE_NULL;
-
-    Token = PsReferencePrimaryToken(Process);
-    if (Token == NULL)
-    {
-        ExFreePoolWithTag(Prefix.Buffer, TAG_SE_BNO);
-        return STATUS_NO_TOKEN;
+        Token = PsReferencePrimaryToken(Parent);
+        Flags = SepQueryTokenFlags(Token);
+        PsDereferencePrimaryToken(Token);
+        ObDereferenceObject(Parent);
     }
 
-    SepAcquireTokenLockExclusive(Token);
-    OldBuffer = Token->BnoIsolationPrefix.Buffer;
-    Token->BnoIsolationPrefix = Prefix;
-    ExAllocateLocallyUniqueId(&Token->ModifiedId);
-    SepReleaseTokenLock(Token);
-
-    PsDereferencePrimaryToken(Token);
-
-    if (OldBuffer != NULL) ExFreePoolWithTag(OldBuffer, TAG_SE_BNO);
-    return STATUS_SUCCESS;
+    return (Flags & TOKEN_NO_CHILD_PROCESS) ? STATUS_CHILD_PROCESS_BLOCKED : STATUS_SUCCESS;
 }
 
 /*
@@ -751,8 +776,7 @@ PspApplyCreateAttributes(
         NOTHING;
     }
 
-    /* TODO: PSP_CHILD_PROCESS_OVERRIDE does not lift a restriction the new process would otherwise get */
-    if (Attributes->ChildProcessPolicy & (PSP_CHILD_PROCESS_RESTRICTED | PSP_CHILD_PROCESS_RESTRICTED_UNLESS_SECURE))
+    if (Attributes->ChildProcessPolicy & PSP_CHILD_PROCESS_RESTRICTED)
     {
         PspLockMitigationPolicy();
         PspStoreMitigationPolicy(Process,
@@ -765,8 +789,9 @@ PspApplyCreateAttributes(
     {
         PACCESS_TOKEN Token = PsReferencePrimaryToken(Process);
 
-        SepMarkLessPrivilegedAppContainer(Token);
+        Status = SepMarkLessPrivilegedAppContainer(Token);
         PsDereferencePrimaryToken(Token);
+        if (!NT_SUCCESS(Status)) return Status;
     }
 
     if (Attributes->DesktopAppPolicy != 0)
@@ -1722,6 +1747,17 @@ NtCreateUserProcess(
         }
     }
 
+    Status = PspCheckChildProcessPolicy(&Attributes, PreviousMode);
+    if (!NT_SUCCESS(Status))
+    {
+        if (CapturedHandleList != NULL)
+            ExFreePoolWithTag(CapturedHandleList, TAG_PS_HANDLE_LIST);
+        PspFreeImageName(NameBuffer);
+        ObDereferenceObject(Section);
+        ZwClose(FileHandle);
+        return Status;
+    }
+
     Status = PspCreateImageProcess(&NewProcess,
                                    ProcessDesiredAccess,
                                    ProcessObjectAttributes,
@@ -1801,7 +1837,7 @@ NtCreateUserProcess(
                      NewProcess,
                      0,
                      (ImageInformation.MaximumStackSize != 0)
-                         ? ImageInformation.MaximumStackSize
+                         ? max(ImageInformation.MaximumStackSize, PSP_MINIMUM_INITIAL_STACK_RESERVE)
                          : PSP_DEFAULT_STACK_RESERVE,
                      ImageInformation.CommittedStackSize,
                      0,
@@ -1819,10 +1855,10 @@ NtCreateUserProcess(
             Status = PspAllocateUserStack(NewProcess,
                                           MAXLONG,
                                           (ImageInformation.MaximumStackSize != 0)
-                                              ? ImageInformation.MaximumStackSize
+                                              ? max(ImageInformation.MaximumStackSize, PSP_MINIMUM_INITIAL_STACK_RESERVE)
                                               : PSP_DEFAULT_STACK_RESERVE,
                                           ImageInformation.CommittedStackSize,
-                                          0,
+                                          MM_WOW64_STACK_GUARD_PAGES * PAGE_SIZE,
                                           &Wow64InitialTeb);
         }
         if (NT_SUCCESS(Status))

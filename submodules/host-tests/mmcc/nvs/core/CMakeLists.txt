@@ -50,7 +50,7 @@ set(CC_ENGINE
     ${CC_ROOT}/engine/readahead.c)
 
 set(MM_TESTS mmharness.c t_core.c t_vm.c t_fault_smp.c t_section.c t_noexec.c t_stress.c t_ccmm.c t_ntfile.c t_writeback.c t_ntpaging.c t_vad.c t_sys.c t_proc.c ../machine/machine.c ${CC_ENGINE} ${CC_ROOT}/api/ccclose.c ${CC_ROOT}/api/ccmap.c ${CC_ROOT}/backing/mmbacking.c ${NVS_ROOT}/nt/ntfileio.c ${NVS_ROOT}/nt/ntpagingio.c)
-list(APPEND MM_TESTS t_async.c t_large.c t_awe.c t_clone.c t_session.c ${NVS_ROOT}/nt/ntsession.c ${CC_ROOT}/api/ccflush.c)
+list(APPEND MM_TESTS t_async.c t_large.c t_lockrun.c t_awe.c t_clone.c t_session.c ${NVS_ROOT}/nt/ntsession.c ${CC_ROOT}/api/ccflush.c)
 list(APPEND MM_TESTS ${NVS_ROOT}/nt/ntprotect.c)
 list(APPEND MM_TESTS ${NVS_ROOT}/nt/ntmapping.c ${NVS_ROOT}/nt/nttruncate.c)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/protectmdl.inc SOURCE ${NVS_ROOT}/nt/ntmdl.c
@@ -59,7 +59,7 @@ set_source_files_properties(t_protectmdl.c PROPERTIES INCLUDE_DIRECTORIES "${CMA
 list(APPEND MM_TESTS t_protectmdl.c ${CMAKE_CURRENT_BINARY_DIR}/protectmdl.inc)
 list(APPEND MM_TESTS t_highmem.c t_fixup.c t_viewcharge.c t_imagecache.c)
 
-set(LXCORE_SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/linux/lxcore)
+set(LXCORE_SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/linux/lxcore)
 set(LXCORE_HOST ${CMAKE_CURRENT_SOURCE_DIR}/../../../lxcore)
 set(LXCORE_COPY ${CMAKE_CURRENT_BINARY_DIR}/lxcore)
 add_custom_command(OUTPUT ${LXCORE_COPY}/mm.c ${LXCORE_COPY}/lxcore.h
@@ -70,11 +70,11 @@ set(LXCORE_TESTS ${LXCORE_HOST}/t_lxmm.c ${LXCORE_HOST}/lxshim.c ${LXCORE_COPY}/
 set_source_files_properties(${LXCORE_TESTS} PROPERTIES
     INCLUDE_DIRECTORIES "${LXCORE_HOST};${CMAKE_CURRENT_SOURCE_DIR};${LXCORE_SOURCE};${LXCORE_SOURCE}/arm64")
 set_source_files_properties(${LXCORE_COPY}/mm.c PROPERTIES COMPILE_OPTIONS -Wno-clobbered)
-set_source_files_properties(${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl/rbtree.c PROPERTIES
+set_source_files_properties(${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/rbtree.c PROPERTIES
     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/../../../rtl/include")
-list(APPEND MM_TESTS ${LXCORE_TESTS} ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl/rbtree.c)
+list(APPEND MM_TESTS ${LXCORE_TESTS} ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/rbtree.c)
 
-set(MM_AREAS pfn pagetable vad vm large awe clone session fault fault_smp paging section image fixup viewcharge imagecache noexec stress ccmm ntfile writeback ntpaging async sys process reclaim highmem lxmm)
+set(MM_AREAS pfn pagetable vad vm large lockrun awe clone session fault fault_smp paging section image fixup viewcharge imagecache noexec stress ccmm ntfile writeback ntpaging async sys process reclaim highmem lxmm)
 
 include(${NVS_ROOT}/check-standalone.cmake)
 nvs_assert_standalone(${MM_CORE} ${CC_ENGINE})
@@ -89,7 +89,7 @@ function(mm_test_variant NAME ARCH MACHINE)
     target_include_directories(${NAME} PRIVATE ${NVS_ROOT}/.. ${NVS_ROOT}/arch/${ARCH})
     target_compile_options(${NAME} PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-multichar -g)
     find_package(Threads REQUIRED)
-    target_link_libraries(${NAME} PRIVATE Threads::Threads -Wl,--wrap=MiVadInsert)
+    target_link_libraries(${NAME} PRIVATE Threads::Threads -Wl,--wrap=MiVadInsert -Wl,--wrap=MiVadNext)
     foreach(AREA ${MM_AREAS})
         add_test(NAME ${NAME}.${AREA} COMMAND ${NAME} ${AREA})
     endforeach()

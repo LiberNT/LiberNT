@@ -8,12 +8,14 @@ extern void func_DocumentOrigin(void);
 extern void func_DocumentSafety(void);
 extern void func_ReferenceWhitespace(void);
 extern void func_SchemaCategoryRanges(void);
+extern void func_SchemaEncoding(void);
 extern void func_SchemaHexEscape(void);
 extern void func_SchemaLookahead(void);
 extern void func_SchemaQName(void);
 extern void func_SchemaUtf16Patterns(void);
 extern void func_SchemaWordBoundary(void);
 extern void func_SelectionRemoveAll(void);
+extern void func_StringCompare(void);
 extern void func_StylesheetProperties(void);
 extern void func_StylesheetScript(void);
 extern void func_TextNodeValue(void);
@@ -28,12 +30,14 @@ const struct test winetest_testlist[] =
     { "DocumentSafety", func_DocumentSafety },
     { "ReferenceWhitespace", func_ReferenceWhitespace },
     { "SchemaCategoryRanges", func_SchemaCategoryRanges },
+    { "SchemaEncoding", func_SchemaEncoding },
     { "SchemaHexEscape", func_SchemaHexEscape },
     { "SchemaLookahead", func_SchemaLookahead },
     { "SchemaQName", func_SchemaQName },
     { "SchemaUtf16Patterns", func_SchemaUtf16Patterns },
     { "SchemaWordBoundary", func_SchemaWordBoundary },
     { "SelectionRemoveAll", func_SelectionRemoveAll },
+    { "StringCompare", func_StringCompare },
     { "StylesheetProperties", func_StylesheetProperties },
     { "StylesheetScript", func_StylesheetScript },
     { "TextNodeValue", func_TextNodeValue },

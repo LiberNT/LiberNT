@@ -18,5 +18,5 @@ set_module_type(msvfw32 win32dll)
 target_link_libraries(msvfw32 wine)
 add_importlibs(msvfw32 winmm version comctl32 user32 gdi32 advapi32 msvcrt kernel32 ntdll)
 add_pch(msvfw32 precomp.h SOURCE)
-add_cd_file(TARGET msvfw32 DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET msvfw32 DESTINATION libernt/system32 FOR all)
 set_wine_module_FIXME(msvfw32) # CORE-5743: No ARRAY_SIZE macro

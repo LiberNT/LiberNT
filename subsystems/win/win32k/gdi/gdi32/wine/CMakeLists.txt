@@ -1,7 +1,7 @@
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/sdk/include/wine
-    ${REACTOS_SOURCE_DIR}/subsystems/win/win32k/include
+    ${LIBERNT_SOURCE_DIR}/sdk/include/wine
+    ${LIBERNT_SOURCE_DIR}/subsystems/win/win32k/include
     ../include
     .)
 

@@ -28,9 +28,11 @@
 #include "settings.h"
 #include "windowthread.h"
 #include "visualtree.h"
+#include "viewprune.h"
 
 DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
 ULONG __cdecl DbgPrintEx(ULONG ComponentId, ULONG Level, PCSTR Format, ...);
+#include "flipobserve.h"
 static void DwmLog(const char *s) { DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "%s", s); }
 void DwmGpuLog(const char *Message) { DwmLog(Message); }
 
@@ -202,6 +204,24 @@ DwmApplyResizeBorders(PDWM_WIN Window, PRECTL BlurRects, ULONG BlurRectTotal)
             BlurRects[Window->BlurRectBase + Index].top -= Top;
             BlurRects[Window->BlurRectBase + Index].bottom -= Top;
         }
+    }
+}
+
+static void
+DwmPruneViews(const DWM_WIN *Windows, ULONG Count)
+{
+    ULONG i;
+
+    if ((Count != 0 && Windows == NULL) || Count > DWM_MAX_WINDOWS)
+        return;
+
+    for (i = 0; i < DWM_VIEW_CACHE_SIZE; i++)
+    {
+        if (!g_views[i].Used || g_views[i].Pinned)
+            continue;
+
+        if (!DwmViewIsLiveInFrame(g_views[i].Id, g_views[i].Generation, Windows, Count))
+            DwmDropView(&g_views[i]);
     }
 }
 
@@ -1110,6 +1130,7 @@ DwmComposeLoop(HANDLE hStopEvent)
     DWM_GPU_INITIALIZE_RESULT InitializeResult;
     DWM_SETTINGS Settings = {DWM_EFFECT_ALL, FALSE, DwmGpuComposeIsActive};
     BOOL forceFull = TRUE;
+    BOOL fading;
     BOOL backdropStale = TRUE;
     BOOL pointerChanged;
     ULONG screenRead = 0;
@@ -1451,9 +1472,11 @@ DwmComposeLoop(HANDLE hStopEvent)
                 forceFull = TRUE;
         }
         DwmGhostIntake(hdr);
-        if (DwmGhostFrame(wins, &hdr->Count, hdr->CloseProgress))
+        fading = DwmGhostFrame(wins, &hdr->Count, hdr->CloseProgress);
+        if (fading)
             forceFull = TRUE;
         DwmRememberStack(wins, hdr->Count);
+        DwmPruneViews(wins, hdr->Count);
         if (DwmShadowConfigure(hdcScreen, hdr->Shadow))
             forceFull = TRUE;
         if ((hdr->GlassClip != 0) != g_glassClip)
@@ -1924,6 +1947,17 @@ DwmComposeLoop(HANDLE hStopEvent)
                     DptEnd(&g_DwmPresentTrace, AckTrace, TRUE, 0);
                 }
 
+                if (hdr->FlipDirect)
+                {
+                    RECT Direct = {hdr->FlipL, hdr->FlipT, hdr->FlipR, hdr->FlipB};
+
+                    OffsetRect(&Direct, -g_originX, -g_originY);
+                    DwmGpuComposeDirectOutput(&Direct);
+                }
+                else
+                {
+                    DwmGpuComposeDirectOutput(NULL);
+                }
                 gpuResult = gpuFrame ? DwmGpuComposeEnd() :
                             gpuStale ? DwmGpuComposeRetry() : DwmGpuComposeAbort();
                 if (FrameTrace.Epoch)
@@ -1939,6 +1973,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                 }
                 if (gpuResult == DWM_GPU_COMPLETE)
                 {
+                    DwmObserveFlip(hdr, wins, g_pointer.Composed && hdr->PointerHandle ? &g_pointer.Rect : NULL, dcompAnimating || dcompChanged || fading);
                     NtUserCallOneParam(DWM_PRESENTED_FRAME, DWM_ROUTINE_PRESENTED);
                     if (screenMirrorNeeded == 0 && screenCaptureProbes < 16)
                     {

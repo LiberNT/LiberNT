@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include "native12_display.h"
+
 class Native12DescriptorHeap;
 class Native12PipelineState;
 
@@ -179,6 +181,7 @@ public:
     HRESULT DredPageFault(D3D12_DRED_PAGE_FAULT_OUTPUT2 *output);
     UINT configuration_flags = 0;
     LONG64 resource_sequence = 0;
+    NATIVE12_DISPLAY_LIST display_requests = {};
     LONG64 list_sequence = 0;
     Native12PrivateData private_data;
 

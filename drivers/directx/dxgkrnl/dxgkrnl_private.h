@@ -485,12 +485,13 @@ typedef struct _DXGKRNL_SUBMIT_DMA_BUFFER
     /* ResetFenceIdentities invalidates ownership from older epochs. */
     BOOLEAN                     FenceIdentityOwned;
     ULONG                       FenceIdentityEpoch;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     /* PASSIVE retire worker outcome; failed GPU work must never publish. */
     BOOLEAN                     CleanupAsCompleted;
 #endif
     PDXGKRNL_DEVICE_WORK        DeviceWork;
     BOOLEAN                     DeviceWorkSupplied;
+    BOOLEAN                     PresentPending;
     DXGK_SUBMISSION_ACCOUNTING  SubmissionAccounting;
 
     /* Optional monitored-fence signal fired when this submission's
@@ -500,7 +501,7 @@ typedef struct _DXGKRNL_SUBMIT_DMA_BUFFER
     ULONG64                     SignalFenceValue;
     /* Owner of the fence when the packet itself belongs to no device. */
     PDXGKRNL_DEVICE             SignalDevice;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     /* The DMA stream writes the value; retirement retains lifetime only. */
     BOOLEAN                     SignalWrittenByGpu;
 #endif
@@ -862,6 +863,7 @@ struct _DXGKRNL_ADAPTER
     PDEVICE_OBJECT             PostDisplayFallbackDeviceObject;
     BOOLEAN                    PostDisplayFallbackRemoveRundownHeld;
     volatile LONG              PostDisplayTakeOverDeferred;
+    volatile LONG              DisplaysAddedPending;
 
     /*
      * Native dxgkrnl disables its Basic Display fallback while a real
@@ -1088,7 +1090,7 @@ struct _DXGKRNL_ADAPTER
      */
     DXGK_PERIODIC_INTERRUPT_CORE PeriodicInterruptCore;
     BOOLEAN                     PeriodicInterruptOverflowReported;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     /* Type-11 notifications coalesce by node until the adapter DPC evaluates
      * the GPU-written regular monitored-fence pages. */
     volatile LONG               MonitoredFencePendingNodes;
@@ -1235,6 +1237,7 @@ struct _DXGKRNL_ADAPTER
     LIST_ENTRY                  ChildListHead;
     ULONG                       ChildPdoCount;
     PVOID                       DisplayPowerSettingHandle;
+    volatile LONG               ConsoleDisplayOff;
 
     /*
      * List of DXGKRNL_DEVICE instances created against this adapter.
@@ -1305,9 +1308,20 @@ struct _DXGKRNL_ADAPTER
     ULONG                       MonitorEventChildUid;
     ULONG64                     MonitorEventConnectSequence;
     DXGK_HOTPLUG_OUTPUT_ORDER   OutputOrders[DXGK_HOTPLUG_MAX_OUTPUT_ORDERS];
+    DXGK_HOTPLUG_OUTPUT_ORDER   OutputOrderInUse;
+    BOOLEAN                     OutputOrdersLoaded;
+    BOOLEAN                     OutputOrdersChanged;
     struct _DXGKP_DISPLAY_MODE_CACHE *DisplayModeCache;
     struct _DXGKP_DISPLAY_MODE_CACHE *SourceModeCaches[DXGKRNL_MAX_SOURCE_PRIMARIES];
     struct _DXGKP_DISPLAY_MODE_CACHE *OffDesktopModeCaches[DXGKRNL_MAX_SOURCE_PRIMARIES];
+    /* The outputs that sources off the desktop would drive, as of a rebuild; the sources with one, and those whose modes the driver refused to list */
+    LONG64                      OffDesktopTargetGeneration;
+    ULONG                       OffDesktopTargets[DXGKRNL_MAX_SOURCE_PRIMARIES];
+    ULONG                       OffDesktopTargetMask;
+    ULONG                       OffDesktopRefusedMask;
+    /* The connection that each source showed or would show as of a rebuild, 0 without one, and the sources that were off */
+    ULONG64                     SourceConnectSequences[DXGKRNL_MAX_SOURCE_PRIMARIES];
+    ULONG                       OffDesktopRebuiltMask;
     ULONG                       DisplayModeGeneration;
     DECLSPEC_ALIGN(8) volatile LONG64 HotPlugGeneration;
     LONG64                      HotPlugRebuiltGeneration;
@@ -1427,6 +1441,8 @@ struct _DXGKRNL_ADAPTER
     WORK_QUEUE_ITEM             TdrWorkItem;
     volatile LONG               TdrWorkQueued;
     ULONG                       TdrWorkFence;
+    ULONG                       TdrWorkCompletedFence;
+    LONG64                      TdrWorkCompletedPreemptions;
     ULONG                       TdrWorkPreemption;
     ULONG                       TdrWorkNode;
     ULONG                       TdrWorkEngine;
@@ -1442,6 +1458,7 @@ struct _DXGKRNL_ADAPTER
     ULONG                       TdrLastObservedNode;
     ULONG                       TdrLastObservedEngine;
     ULONG                       TdrLastObservedCompletedFence;
+    LONG64                      TdrLastObservedPreemptions;
     ULONG                       TdrStuckTicks;
     ULONGLONG                   TdrLastProgressTime100ns;
     volatile LONG               TdrTimerActive;
@@ -1477,6 +1494,7 @@ struct _DXGKRNL_ADAPTER
     /* Mode sets the miniport accepted for each source. */
     DECLSPEC_ALIGN(8) volatile LONG64 ScanoutModeSetGeneration[32];
     DECLSPEC_ALIGN(8) volatile LONG64 ScanoutSourceSize[32];
+    volatile LONG               ScanoutSourceFormat[32];
     /* What each v-sync notification reported.  The sequence selects the
      * sample of the latest v-sync with its low bit; the ISR writes the other
      * one before the sequence advances. */
@@ -1772,7 +1790,7 @@ struct _DXGKRNL_DEVICE
 
     DXGKRNL_GPUVA_UPDATE_QUEUE  GpuVaUpdateQueue;
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     /* Last valid WDDM 2.0 page-fault report for D3DKMTGetDeviceState. */
     KSPIN_LOCK                  PageFaultLock;
     volatile LONG               PageFaultValid;
@@ -1895,14 +1913,14 @@ struct _DXGKRNL_CONTEXT
     UINT                        EngineAffinity;
     volatile LONG               SchedulingPriority;
     volatile LONG               AbsoluteSchedulingPriority;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1300)
     volatile LONG               InProcessSchedulingPriority;
 #endif
 
     /* TRUE when created through D3DKMTCreateContextVirtual. */
     BOOLEAN                     VirtualAddressing;
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     /* Serialized by the context stream worker. A reset invalidates the
      * miniport association even when VidMm retains the same root address. */
     BOOLEAN                     RootPageTablePublished;
@@ -2510,7 +2528,7 @@ typedef struct _DXGKRNL_SYNC_OBJECT
     LIST_ENTRY                  SemaphoreWaitQueue;
     PKEVENT                     CpuNotificationEvent;
     BOOLEAN                     CpuNotificationEventReferenced;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3000)
     /*
      * WDDM 3.0 SignalByKmd CPU notification ownership.  hKmdCpuEvent is
      * supplied by DxgkDdiCreateCpuEvent and remains private to the miniport.
@@ -2544,7 +2562,7 @@ typedef struct _DXGKRNL_SYNC_OBJECT
     /* The storage page whose slot holds the value; NULL when the fence owns a page of its own. */
     PDXGKRNL_FENCE_STORAGE_PAGE FenceStoragePage;
     ULONG                       FenceStorageSlot;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     UINT                        MonitoredEngineAffinity;
     EX_RUNDOWN_REF              MonitoredInterruptRundown;
     ULONG                       MonitoredInterruptSequence;
@@ -3067,7 +3085,7 @@ DxgkYieldKmdTransactionForContextRoom(
     _In_ ULONGLONG Deadline,
     _Inout_ PBOOLEAN TransactionHeld);
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3200)
 NTSTATUS
 DxgkQueryFeatureState(
     _In_opt_ PDXGKRNL_ADAPTER Adapter,
@@ -3982,7 +4000,7 @@ VOID
 DxgkpDereferenceSyncObject(
     _In_ PDXGKRNL_SYNC_OBJECT SyncObj);
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3000)
 NTSTATUS
 APIENTRY
 DxgkCbSignalEvent(
@@ -4120,7 +4138,7 @@ DxgkSyncObjectReferenceTrackedSignal(
     _In_ PDXGKRNL_DEVICE Device,
     _Outptr_ PVOID *Reference);
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
 NTSTATUS
 NTAPI
 DxgkSyncObjectQueryTrackedSignalAddress(
@@ -4295,6 +4313,11 @@ DxgkAcpiEventsStart(
 VOID
 DxgkAcpiEventsStop(
     _In_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
+DxgkpChildFollowDisplayState(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDEVICE_OBJECT Monitor);
 
 /* adapter.c: IRP_MN_QUERY_INTERFACE to the top of the adapter's stack. */
 NTSTATUS
@@ -4635,9 +4658,20 @@ VOID
 DxgkDisplayNotifyMonitorEvent(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
-VOID
+BOOLEAN
 DxgkDisplayNotifyDisplaysAdded(
     _In_ PDXGKRNL_ADAPTER DesktopAdapter);
+
+VOID
+DxgkDisplayNotifyWin32kSessions(VOID);
+
+VOID
+DxgkDisplayLoadOutputOrders(
+    _Inout_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
+DxgkDisplaySaveOutputOrders(
+    _Inout_ PDXGKRNL_ADAPTER Adapter);
 
 VOID
 DxgkDisplayRepaintDesktop(
@@ -5006,7 +5040,7 @@ typedef struct _DXGKRNL_TRACK_DMA_ARGS
     D3DKMT_HANDLE                   hSignalSyncObject;
     ULONG64                         SignalFenceValue;
     PDXGKRNL_DEVICE                 SignalDevice;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     /* Borrowed pre-reference while an op16 signal is built. */
     PVOID                           SignalSyncObjectReference;
     BOOLEAN                         SignalWrittenByGpu;
@@ -5018,6 +5052,7 @@ typedef struct _DXGKRNL_TRACK_DMA_ARGS
     BOOLEAN                         MemoryWork;
     BOOLEAN                         EnforceSubmissionQuota;
     BOOLEAN                         QueuedPresent;
+    struct _DXGK_PRESENT_DISPATCH   *PresentDispatch;
     PDXGKRNL_DEVICE_WORK            DeviceWork;
     PDXGKRNL_CONTEXT                Context;
     PDXGKVMM_ALLOCATION             SourceAllocation;
@@ -5437,14 +5472,14 @@ DxgkDeviceSetExecutionState(
     _In_ PDXGKRNL_DEVICE Device,
     _In_ D3DKMT_DEVICEEXECUTION_STATE ExecutionState);
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 VOID
 DxgkDeviceCompleteHungRecovery(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKRNL_DEVICE Device);
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 BOOLEAN
 DxgkDeviceSetDmaFaultExecutionState(
     _In_ PDXGKRNL_DEVICE Device);
@@ -5616,7 +5651,7 @@ NTAPI
 DxgkCancelTrackedDmaBuffer(
     _In_opt_ PDXGKRNL_SUBMIT_DMA_BUFFER Entry);
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 BOOLEAN
 NTAPI
 DxgkFailTrackedDmaBuffer(

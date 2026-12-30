@@ -11,6 +11,9 @@ list(APPEND SOURCE
     PointerData.c
     ThreadCompletions.c
     TouchProximity.c
+    AcceleratorAlignment.c
+    ForeignObjectOwner.c
+    PositionListOwner.c
     AltTabHook.c
     AnimatedCursor.c
     AttachThreadInput.c
@@ -22,6 +25,7 @@ list(APPEND SOURCE
     CharLowerUpper.c
     CallWndProcHookThread.c
     MinimizeSizeMessage.c
+    MaximizedFrameChange.c
     MinimizeZOrder.c
     CallWindowProc.c
     CallbackCallerRegisters.c
@@ -106,6 +110,7 @@ list(APPEND SOURCE
     ForegroundAfterClick.c
     ForegroundLockClick.c
     ForegroundAfterHide.c
+    ForegroundClickActive.c
     FindWindowExBadName.c
     FontSmoothingSettings.c
     ForegroundConsoleMessageBox.c
@@ -125,6 +130,7 @@ list(APPEND SOURCE
     GetKeyboardLayoutName.c
     GetKeyState.c
     MouseLLNoMotion.c
+    MouseMoveExtraInfo.c
     MouseMoveOnWindowChange.c
     MoveSizeCapture.c
     GuiThreadConversion.c
@@ -146,6 +152,9 @@ list(APPEND SOURCE
     HiddenTopmostActivation.c
     ImeWindow.c
     ImeWindowZOrder.c
+    HookChainNested.c
+    HookChainRemoval.c
+    HookThreadEnds.c
     HookEntry.c
     InitializeLpkHooks.c
     KeyboardAttachedThread.c
@@ -155,8 +164,10 @@ list(APPEND SOURCE
     IsThreadDesktopComposited.c
     IsTopLevelWindow.c
     IsServerSideWindow.c
+    JapaneseKeyboard.c
     JobUiWindowAccess.c
     KbdLayout.c
+    KeepLastError.c
     LargeMessageBuffers.c
     keybd_event.c
     ListBoxSort.c
@@ -175,6 +186,9 @@ list(APPEND SOURCE
     MenuKeyboardCues.c
     MenuUI.c
     MenuItemData.c
+    MenuAfterEndedThread.c
+    MenuDestroyedWhileOpen.c
+    MenuOfEndedThread.c
     MenuBarBackground.c
     MenuWindowBarInfo.c
     SystemMenuBarInfo.c
@@ -220,6 +234,7 @@ list(APPEND SOURCE
     RealGetWindowClass.c
     RedrawWindow.c
     RemoveSubMenu.c
+    RemoveTwice.c
     RegisterClassEx.c
     RegisterDeviceNotification.c
     RegisterHotKey.c
@@ -283,6 +298,7 @@ list(APPEND SOURCE
     UpdateRegion.c
     UserHandleCount.c
     UserHandleGrantAccess.c
+    UserObjectQuota.c
     VirtualKey.c
     WaitForInputIdle.c
     WaitMessage.c
@@ -297,6 +313,7 @@ list(APPEND SOURCE
     WindowProcCallbackFailure.c
     WindowProcRegisters.c
     WindowCreateTerminate.c
+    WindowOrderEvents.c
     WndProc.c
     wsprintf.c)
 
@@ -309,12 +326,13 @@ add_executable(user32_apitest
     ${PCH_SKIP_SOURCE}
     user32_apitest.rc
     user32_apitest_1bpp.rc)
-target_include_directories(user32_apitest PRIVATE ${REACTOS_SOURCE_DIR}/subsystems/win/win32k)
+target_include_directories(user32_apitest PRIVATE ${LIBERNT_SOURCE_DIR}/subsystems/win/win32k)
 
 target_link_libraries(user32_apitest wine win32ksys ${PSEH_LIB})
 set_module_type(user32_apitest win32cui)
 add_importlibs(user32_apitest usp10 advapi32 imm32 gdi32 gdiplus user32 comctl32 setupapi msvcrt kernel32 ntdll)
 add_importlibs(user32_apitest usp10 advapi32 cfgmgr32 imm32 gdi32 gdiplus user32 msvcrt kernel32 ntdll)
+add_delay_importlibs(user32_apitest uxtheme)
 add_pch(user32_apitest precomp.h "${PCH_SKIP_SOURCE}")
 add_rostests_file(TARGET user32_apitest)
 
@@ -347,6 +365,12 @@ set_module_type(user32_apitest_defwindow win32gui UNICODE)
 add_importlibs(user32_apitest_defwindow user32 msvcrt kernel32)
 add_rostests_file(TARGET user32_apitest_defwindow)
 add_dependencies(user32_apitest user32_apitest_defwindow)
+
+add_executable(user32_apitest_waitidle user32_apitest_waitidle.c)
+set_module_type(user32_apitest_waitidle win32gui UNICODE)
+add_importlibs(user32_apitest_waitidle user32 msvcrt kernel32)
+add_rostests_file(TARGET user32_apitest_waitidle)
+add_dependencies(user32_apitest user32_apitest_waitidle)
 
 add_rostests_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/verclasstest1.manifest")
 add_rostests_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/verclasstest2.manifest")

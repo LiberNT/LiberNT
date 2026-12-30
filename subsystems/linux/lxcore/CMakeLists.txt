@@ -4,6 +4,7 @@ list(APPEND SOURCE
     coredump.c
     cred.c
     driver.c
+    drvfs.c
     exec.c
     fdobj.c
     file.c
@@ -17,6 +18,8 @@ list(APPEND SOURCE
     drm.c
     loop.c
     inet.c
+    interop.c
+    binfmt.c
     klog.c
     netlink.c
     mm.c
@@ -38,8 +41,8 @@ list(APPEND SOURCE
     unistd.c
     vfs.c)
 
-list(APPEND SOURCE ${ARCH}/lxarch.c ${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/lzma/LzmaDec.c)
-include_directories(${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/lzma ${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/zlib)
+list(APPEND SOURCE ${ARCH}/lxarch.c ${LIBERNT_SOURCE_DIR}/sdk/lib/3rdparty/lzma/LzmaDec.c)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/lib/3rdparty/lzma ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/zlib)
 if(ARCH STREQUAL "amd64")
     list(APPEND SOURCE amd64/lxsyscall.c)
     add_asm_files(lxcore_asm amd64/lxfpu.S)
@@ -50,4 +53,4 @@ target_include_directories(lxcore PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/${ARCH})
 target_link_libraries(lxcore zlib_solo ${PSEH_LIB})
 set_module_type(lxcore kernelmodedriver)
 add_importlibs(lxcore ntoskrnl hal ksecdd)
-add_cd_file(TARGET lxcore DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET lxcore DESTINATION libernt/system32/drivers FOR all)

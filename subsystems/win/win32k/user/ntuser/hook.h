@@ -45,9 +45,26 @@ LRESULT APIENTRY co_HOOK_CallHooks(INT HookId, INT Code, WPARAM wParam, LPARAM l
 LRESULT APIENTRY co_EVENT_CallEvents(DWORD, HWND, UINT_PTR, LONG_PTR);
 PHOOK FASTCALL IntGetHookObject(HHOOK);
 PHOOK FASTCALL IntGetNextHook(PHOOK Hook);
+
+/* A hook procedure that runs; Next stays valid while hooks are removed */
+typedef struct _HOOK_CALL
+{
+    LIST_ENTRY Entry;
+    PTHREADINFO pti;
+    PHOOK Hook;
+    PHOOK Next;
+    PHOOK Previous;
+    USER_REFERENCE_ENTRY Reference;
+} HOOK_CALL, *PHOOK_CALL;
+
+VOID FASTCALL IntBeginHookCall(_Out_ PHOOK_CALL Call, _In_ PHOOK Hook);
+VOID FASTCALL IntEndHookCall(_Inout_ PHOOK_CALL Call);
+PHOOK FASTCALL IntGetNextHookToCall(_In_ PTHREADINFO pti);
+VOID FASTCALL IntForgetHookCalls(_In_ PTHREADINFO pti);
 LRESULT APIENTRY UserCallNextHookEx( PHOOK pHook, int Code, WPARAM wParam, LPARAM lParam, BOOL Ansi);
 BOOL FASTCALL IntUnhookWindowsHook(int,HOOKPROC);
 BOOLEAN IntRemoveHook(PVOID Object);
+VOID FASTCALL IntRemoveThreadHooks(PTHREADINFO pti);
 BOOLEAN IntRemoveEvent(PVOID Object);
 
 BOOL FASTCALL UserLoadApiHook(VOID);

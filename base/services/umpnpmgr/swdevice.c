@@ -227,15 +227,17 @@ ReleaseSwDevice(
     Device->Open = FALSE;
     Remove = Device->Lifetime == SWDeviceLifetimeHandle;
     if (Remove)
+    {
+        DPRINT("Removing software device %S\n", Device->DeviceId);
         RemoveEntryList(&Device->ListEntry);
+        SetDeviceReported(Device->DeviceId, FALSE);
+        EnumerateRootDevice();
+    }
     ReleaseSRWLockExclusive(&SwDeviceLock);
 
     if (!Remove)
         return;
 
-    DPRINT("Removing software device %S\n", Device->DeviceId);
-    SetDeviceReported(Device->DeviceId, FALSE);
-    EnumerateRootDevice();
     HeapFree(GetProcessHeap(), 0, Device);
 }
 

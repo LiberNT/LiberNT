@@ -1081,9 +1081,9 @@ PiSetStackExtensionFlag(
     for (Device = PhysicalDeviceObject; Device != NULL; Device = Device->AttachedDevice)
     {
         if (Set)
-            IoGetDevObjExtension(Device)->ExtensionFlags |= Flag;
+            InterlockedOr((PLONG)&IoGetDevObjExtension(Device)->ExtensionFlags, Flag);
         else
-            IoGetDevObjExtension(Device)->ExtensionFlags &= ~Flag;
+            InterlockedAnd((PLONG)&IoGetDevObjExtension(Device)->ExtensionFlags, ~Flag);
     }
 
     KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
@@ -1963,7 +1963,7 @@ PiProcessNewChildren(
         PiSetDevNodeFlag(ChildNode, DNF_ENUMERATED);
         PiInsertDevNode(ChildNode, DeviceNode);
 
-        Child->Flags |= DO_BUS_ENUMERATED_DEVICE;
+        InterlockedOr((PLONG)&Child->Flags, DO_BUS_ENUMERATED_DEVICE);
 
         PiReserveBootConfiguration(ChildNode);
 

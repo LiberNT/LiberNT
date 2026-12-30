@@ -162,6 +162,10 @@ typedef struct _CDD_PRESENT_SOURCE
 /* Kernel-only: a ULONG, zero when the source left the desktop and its outputs turn off, nonzero when it rejoins */
 #define IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP \
     CTL_CODE(FILE_DEVICE_VIDEO, 0x92d, METHOD_BUFFERED, FILE_ANY_ACCESS)
+/* Kernel-only: a ULONG, zero when the source was taken off the desktop, by whichever session. A request to switch a source on
+ * holds even when it fails, so whoever gives the source up asks here first and switches it off again */
+#define IOCTL_VIDEO_DXGK_QUERY_SOURCE_ON_DESKTOP \
+    CTL_CODE(FILE_DEVICE_VIDEO, 0x92e, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #pragma pack(push, 4)
 
 /* Kernel-only CDD readback. Destination is a caller-owned kernel bitmap,
@@ -715,6 +719,10 @@ typedef struct _DWM_FRAME_HEADER
     ULONGLONG ChromeWindow;
     ULONG Displays;           /* out: displays the desktop is on, each of a duplicated group */
     ULONG ChromeContent;      /* out: DWM_READ_* parts that ChromeRequest wants besides the frame */
+    ULONG FlipWindow;         /* out: 1 + the DWM_WIN that alone covers the monitor below, 0 = none */
+    ULONG FlipDirect;         /* out: a window outside this frame is shown on the monitor below without dwm */
+    LONG  FlipL, FlipT;       /* out: that monitor, screen px */
+    LONG  FlipR, FlipB;
 } DWM_FRAME_HEADER, *PDWM_FRAME_HEADER;
 
 #define DWM_DEFERRED_RETRY_MS 200

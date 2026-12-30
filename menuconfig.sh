@@ -3,14 +3,14 @@
 # style). The host tool is built in the source tree, while selections and the
 # generated CMake fragment are owned by one output tree.
 
-REACTOS_SOURCE_DIR=$(cd "$(dirname "$0")" && pwd -P)
-REACTOS_START_DIR=$(pwd -P)
-REACTOS_DEFAULT_BUILD_DIR="$REACTOS_SOURCE_DIR/output-Clang-amd64-debug"
+LIBERNT_SOURCE_DIR=$(cd "$(dirname "$0")" && pwd -P)
+LIBERNT_START_DIR=$(pwd -P)
+LIBERNT_DEFAULT_BUILD_DIR="$LIBERNT_SOURCE_DIR/output-Clang-amd64-debug"
 
-LNTCONFIG_DIR="$REACTOS_SOURCE_DIR/.lntconfig"
+LNTCONFIG_DIR="$LIBERNT_SOURCE_DIR/.lntconfig"
 LNTCONFIG_BIN="$LNTCONFIG_DIR/lntconfig"
-LNTCONFIG_BUILD="$REACTOS_SOURCE_DIR/sdk/tools/lntconfig/build.sh"
-LNTCONFIG_DEF="$REACTOS_SOURCE_DIR/sdk/cmake/lntconfig.def"
+LNTCONFIG_BUILD="$LIBERNT_SOURCE_DIR/sdk/tools/lntconfig/build.sh"
+LNTCONFIG_DEF="$LIBERNT_SOURCE_DIR/sdk/cmake/lntconfig.def"
 
 # Trees configured before lntconfig was named keep their state in .rosconfig.
 lntconfig_migrate_dir() {
@@ -23,8 +23,8 @@ lntconfig_migrate_dir() {
 			mv "$1/.lntconfig/overrides.cmake.new" "$1/.lntconfig/overrides.cmake"
 	fi
 }
-lntconfig_migrate_dir "$REACTOS_SOURCE_DIR"
-lntconfig_migrate_dir "$REACTOS_START_DIR"
+lntconfig_migrate_dir "$LIBERNT_SOURCE_DIR"
+lntconfig_migrate_dir "$LIBERNT_START_DIR"
 
 fail() {
 	echo "menuconfig.sh: $*" >&2
@@ -33,7 +33,7 @@ fail() {
 
 usage() {
 	echo "Usage: ./menuconfig.sh [--build-dir <output-directory>] [--self-test]" >&2
-	echo "Default build directory: $REACTOS_DEFAULT_BUILD_DIR" >&2
+	echo "Default build directory: $LIBERNT_DEFAULT_BUILD_DIR" >&2
 	exit 2
 }
 
@@ -108,12 +108,12 @@ if [ "$#" -eq 2 ]; then
 	[ "$1" = "--build-dir" ] || usage
 	case "$2" in
 		/*) BUILD_DIR=$2 ;;
-		*) BUILD_DIR="$REACTOS_START_DIR/$2" ;;
+		*) BUILD_DIR="$LIBERNT_START_DIR/$2" ;;
 	esac
 else
-	case "$(basename "$REACTOS_START_DIR")" in
-		output-*) BUILD_DIR=$REACTOS_START_DIR ;;
-		*) BUILD_DIR=$REACTOS_DEFAULT_BUILD_DIR ;;
+	case "$(basename "$LIBERNT_START_DIR")" in
+		output-*) BUILD_DIR=$LIBERNT_START_DIR ;;
+		*) BUILD_DIR=$LIBERNT_DEFAULT_BUILD_DIR ;;
 	esac
 fi
 
@@ -121,7 +121,7 @@ fi
 if [ -d "$BUILD_DIR" ]; then
 	BUILD_DIR=$(cd "$BUILD_DIR" && pwd -P)
 fi
-[ "$BUILD_DIR" != "$REACTOS_SOURCE_DIR" ] || fail "run from an output directory or pass --build-dir output-<toolchain>-<arch>-<type>"
+[ "$BUILD_DIR" != "$LIBERNT_SOURCE_DIR" ] || fail "run from an output directory or pass --build-dir output-<toolchain>-<arch>-<type>"
 
 lntconfig_migrate_dir "$BUILD_DIR"
 

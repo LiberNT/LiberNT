@@ -46,7 +46,7 @@ function(add_bootvid _target _configfile)
     add_importlibs(${_target} ntoskrnl hal)
     add_dependencies(${_target} psdk)
 
-    add_cd_file(TARGET ${_target} DESTINATION reactos/system32 NO_CAB FOR all)
+    add_cd_file(TARGET ${_target} DESTINATION libernt/system32 NO_CAB FOR all)
 endfunction()
 
 if((ARCH STREQUAL "i386") OR (ARCH STREQUAL "amd64"))

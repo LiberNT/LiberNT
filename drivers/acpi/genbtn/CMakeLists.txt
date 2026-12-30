@@ -8,5 +8,5 @@
 add_library(genbtn MODULE genbtn.c genbtn.rc)
 set_module_type(genbtn kernelmodedriver)
 add_importlibs(genbtn ntoskrnl hal)
-add_cd_file(TARGET genbtn DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET genbtn DESTINATION libernt/system32/drivers FOR all)
 add_driver_inf(genbtn genbtn.inf)

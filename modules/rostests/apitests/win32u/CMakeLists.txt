@@ -1,6 +1,6 @@
 
 add_definitions(-D_DLL -D__USE_CRTIMP)
-include_directories(${REACTOS_SOURCE_DIR}/subsystems/win/win32k/include ../gditools)
+include_directories(${LIBERNT_SOURCE_DIR}/subsystems/win/win32k/include ../gditools)
 
 list(APPEND SOURCE
     ntgdi/DibSectionFormats.c
@@ -85,11 +85,17 @@ list(APPEND SOURCE
     #osver.c
     )
 
+if(ARCH STREQUAL "amd64")
+    list(APPEND SOURCE SyscallDirectCall.c)
+    add_asm_files(win32u_apitest_asm ../ntdll/amd64/DirectCall.S)
+endif()
+
 list(APPEND PCH_SKIP_SOURCE
     testlist.c)
 
 add_executable(win32u_apitest
     ${SOURCE}
+    ${win32u_apitest_asm}
     ${PCH_SKIP_SOURCE}
     dlihook.c
     win32knt.rc)

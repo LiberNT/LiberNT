@@ -31,6 +31,8 @@ VOID WINAPI SetLastError(DWORD Error) { LastError = Error; }
 DWORD WINAPI BaseSetLastNTError(NTSTATUS Status) { return LastError = ERROR_GEN_FAILURE; }
 BOOL WINAPI SetFileAttributesW(LPCWSTR Name, DWORD Attributes) { return TRUE; }
 BOOL WINAPI DeleteFileW(LPCWSTR Name) { Deletes++; return TRUE; }
+DWORD WINAPI GetFileAttributesW(LPCWSTR Name) { return INVALID_FILE_ATTRIBUTES; }
+NTSTATUS NTAPI NtFlushBuffersFile(HANDLE Handle, PIO_STATUS_BLOCK Iosb) { return STATUS_SUCCESS; }
 
 HANDLE WINAPI CreateFileW(LPCWSTR Name, DWORD Access, DWORD Share, LPSECURITY_ATTRIBUTES Security, DWORD Disposition,
                           DWORD Flags, HANDLE Template)

@@ -1,6 +1,6 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl ${CMAKE_CURRENT_BINARY_DIR})
-add_rpc_files(client ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/seclogon.idl)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl ${CMAKE_CURRENT_BINARY_DIR})
+add_rpc_files(client ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/seclogon.idl)
 
 list(APPEND SOURCE
     TokenRegLsaAppMgmt.c
@@ -61,6 +61,7 @@ list(APPEND SOURCE
     LookupAccountSid.c
     TokenLogonSid.c
     MachineGuid.c
+    MsdtcKey.c
     MaximumAllowedServiceAccess.c
     NotifyBootConfigStatus.c
     WindowsVersionValues.c
@@ -106,8 +107,10 @@ list(APPEND SOURCE
     ServiceArgs.c
     ServiceCrash.c
     ServiceDependents.c
+    ServiceDriverStart.c
     ServiceDriverStatus.c
     ServiceInitialStatus.c
+    ServiceLongArgs.c
     ServiceDelayedStart.c
     ServiceControlDuringStart.c
     ServiceProcessAccess.c

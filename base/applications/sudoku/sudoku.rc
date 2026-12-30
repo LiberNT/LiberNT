@@ -1,0 +1,68 @@
+/*
+ * PROJECT:     LiberNT Sudoku
+ * LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
+ * PURPOSE:     Resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <windef.h>
+#include <winuser.rh>
+
+#include "resource.h"
+
+#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Sudoku"
+#define REACTOS_STR_INTERNAL_NAME     "sudoku"
+#define REACTOS_STR_ORIGINAL_FILENAME "sudoku.exe"
+#include <libernt/version.rc>
+
+LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
+
+IDI_SUDOKU ICON "res/sudoku.ico"
+1 RT_MANIFEST "sudoku.exe.manifest"
+
+IDR_LICENSE_FLUENT RCDATA "res/LICENSE-fluent.txt"
+1000 RCDATA "res/icons/ic_fluent_arrow_undo_20_regular.svg"
+1001 RCDATA "res/icons/ic_fluent_arrow_redo_20_regular.svg"
+1002 RCDATA "res/icons/ic_fluent_eraser_20_regular.svg"
+1003 RCDATA "res/icons/ic_fluent_edit_20_regular.svg"
+1004 RCDATA "res/icons/ic_fluent_lightbulb_20_regular.svg"
+1005 RCDATA "res/icons/ic_fluent_chevron_down_12_regular.svg"
+
+MENUGLYPHS RCDATA
+BEGIN
+    CMD_NEW, "add_16_regular\0",
+    CMD_RESTART, "arrow_counterclockwise_16_regular\0",
+    CMD_PAUSE, "pause_16_regular\0",
+    CMD_EXIT, "arrow_exit_20_regular\0",
+    CMD_UNDO, "arrow_undo_16_regular\0",
+    CMD_REDO, "arrow_redo_16_regular\0",
+    CMD_ERASE, "eraser_20_regular\0",
+    CMD_NOTES, "edit_16_regular\0",
+    CMD_RESET_VIEW, "arrow_reset_20_regular\0",
+    CMD_HOW, "question_circle_16_regular\0",
+    CMD_ABOUT, "info_16_regular\0"
+END
+
+IDA_KEYS ACCELERATORS
+BEGIN
+    VK_F1, CMD_HOW, VIRTKEY
+    VK_F2, CMD_NEW, VIRTKEY
+    "D", CMD_DAILY, VIRTKEY, CONTROL
+    "Z", CMD_UNDO, VIRTKEY, CONTROL
+    "Y", CMD_REDO, VIRTKEY, CONTROL
+    "Z", CMD_REDO, VIRTKEY, CONTROL, SHIFT
+    "P", CMD_PAUSE, VIRTKEY
+    "N", CMD_NOTES, VIRTKEY
+    "H", CMD_HINT, VIRTKEY
+    "V", CMD_SWITCH_VIEW, VIRTKEY
+    VK_DELETE, CMD_ERASE, VIRTKEY
+    VK_BACK, CMD_ERASE, VIRTKEY
+    VK_HOME, CMD_RESET_VIEW, VIRTKEY
+END
+
+/* UTF-8 */
+#pragma code_page(65001)
+
+#ifdef LANGUAGE_EN_US
+    #include "lang/en-US.rc"
+#endif
