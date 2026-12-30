@@ -443,3 +443,22 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/ex_user_locale_code.h
 add_executable(ex_user_locale t_ex_user_locale.c ${CMAKE_CURRENT_BINARY_DIR}/ex_user_locale_code.h)
 target_include_directories(ex_user_locale PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME ex.user_locale COMMAND ex_user_locale)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/exit_force_resume.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/thrdctrl.c FUNCTIONS KeForceResumeThread)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/exit_committed.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/include/internal/ps_x.h FUNCTIONS PspThreadTerminationCommitted?)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/exit_suspend.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ps/psstate.c FUNCTIONS PsSuspendThread)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/exit_terminate.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ps/psexit.c FUNCTIONS PspTerminateThreadByPointer)
+add_executable(ps_suspend_failed_termination t_suspend_failed_termination.c
+    ${CMAKE_CURRENT_BINARY_DIR}/exit_force_resume.h
+    ${CMAKE_CURRENT_BINARY_DIR}/exit_committed.h
+    ${CMAKE_CURRENT_BINARY_DIR}/exit_suspend.h
+    ${CMAKE_CURRENT_BINARY_DIR}/exit_terminate.h)
+target_include_directories(ps_suspend_failed_termination PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_features(ps_suspend_failed_termination PRIVATE c_std_11)
+find_package(Threads REQUIRED)
+target_link_libraries(ps_suspend_failed_termination PRIVATE Threads::Threads)
+add_test(NAME ps.suspend_failed_termination COMMAND ps_suspend_failed_termination)

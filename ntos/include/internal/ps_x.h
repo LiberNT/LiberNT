@@ -22,6 +22,26 @@
 #define PspSetJobFlag(Job, Flag) InterlockedOr((PLONG)&(Job)->JobFlags, (Flag))
 #define PspClearJobFlag(Job, Flag) InterlockedAnd((PLONG)&(Job)->JobFlags, ~(Flag))
 
+FORCEINLINE
+BOOLEAN
+PspThreadTerminationCommitted(
+    _Inout_ PETHREAD Thread)
+{
+    BOOLEAN Committed;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    if (!(ReadAcquire((PLONG)&Thread->CrossThreadFlags) & CT_TERMINATED_BIT))
+        return FALSE;
+
+    /* Wait until the terminator has queued its APC before undoing a suspension. */
+    KeEnterCriticalRegion();
+    ExAcquirePushLockShared(&Thread->ThreadLock);
+    Committed = (ReadAcquire((PLONG)&Thread->CrossThreadFlags) & CT_TERMINATED_BIT) != 0;
+    ExReleasePushLockShared(&Thread->ThreadLock);
+    KeLeaveCriticalRegion();
+    return Committed;
+}
+
 #define PSF2_PICO_CREATED_BIT 0x400
 
 #define PSF_ADDRESS_SPACE_READY_BIT (PSF_ADDRESS_SPACE_INITIALIZED_BIT << 1)
