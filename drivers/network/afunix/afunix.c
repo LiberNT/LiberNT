@@ -489,6 +489,7 @@ AfunixDequeueIrp(PIRP Irp)
         return FALSE;
 
     RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
+    AfunixDereferencePipe(Irp->Tail.Overlay.DriverContext[AFUNIX_CTX_OWNER]);
     return TRUE;
 }
 
@@ -512,12 +513,15 @@ AfunixPendIrp(PIRP Irp, PVOID Owner, ULONG_PTR Kind, PDRIVER_CANCEL Cancel)
 }
 
 static NTSTATUS
-AfunixEnqueueIrp(PLIST_ENTRY Queue, PIRP Irp, PVOID Owner, ULONG_PTR Kind, PDRIVER_CANCEL Cancel)
+AfunixEnqueueIrp(PLIST_ENTRY Queue, PIRP Irp, PAFUNIX_PIPE Pipe, ULONG_PTR Kind, PDRIVER_CANCEL Cancel)
 {
-    NTSTATUS Status = AfunixPendIrp(Irp, Owner, Kind, Cancel);
+    NTSTATUS Status = AfunixPendIrp(Irp, Pipe, Kind, Cancel);
 
     if (Status == STATUS_PENDING)
+    {
+        AfunixReferencePipe(Pipe);
         InsertTailList(Queue, &Irp->Tail.Overlay.ListEntry);
+    }
 
     return Status;
 }
@@ -605,6 +609,8 @@ AfunixCancelQueuedIrp(PDEVICE_OBJECT DeviceObject, PIRP Irp)
     RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
     KeReleaseSpinLock(&Pipe->Lock, OldIrql);
 
+    AfunixDereferencePipe(Pipe);
+
     Irp->IoStatus.Status = STATUS_CANCELLED;
     Irp->IoStatus.Information = 0;
     IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
@@ -626,6 +632,8 @@ AfunixCancelListenIrp(PDEVICE_OBJECT DeviceObject, PIRP Irp)
     InitializeListHead(&Connection->ListenEntry);
     Connection->PendingListen = NULL;
     KeReleaseSpinLock(&AfunixLock, OldIrql);
+
+    AfunixDereferenceConnection(Connection);
 
     Irp->IoStatus.Status = STATUS_CANCELLED;
     Irp->IoStatus.Information = 0;
@@ -849,15 +857,37 @@ AfunixDeferCompletion(PIRP Irp, NTSTATUS Status, ULONG_PTR Information)
     IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
 }
 
+static VOID
+AfunixFreeConnectRequest(PAFUNIX_CONNREQ Request)
+{
+    if (Request->ToServer)
+        AfunixDereferencePipe(Request->ToServer);
+
+    if (Request->ToClient)
+        AfunixDereferencePipe(Request->ToClient);
+
+    if (Request->Client)
+        AfunixDereferenceConnection(Request->Client);
+
+    if (Request->Endpoint)
+        AfunixDereferenceEndpoint(Request->Endpoint);
+
+    ExFreePoolWithTag(Request, TAG_AFUNIX_REQ);
+}
+
+static VOID
+AfunixRemoveConnectRequest(PAFUNIX_CONNREQ Request)
+{
+    RemoveEntryList(&Request->ListEntry);
+    Request->Endpoint->ConnectQueueCount--;
+    Request->Client->PendingConnect = NULL;
+}
+
 static DRIVER_CANCEL AfunixCancelConnectIrp;
 static VOID NTAPI
 AfunixCancelConnectIrp(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
-    PAFUNIX_CONNECTION Connection = Irp->Tail.Overlay.DriverContext[AFUNIX_CTX_OWNER];
-    PLIST_ENTRY Entry;
-    PAFUNIX_CONNREQ Request;
-    PAFUNIX_CONNREQ Found = NULL;
-    PAFUNIX_ENDPOINT Endpoint;
+    PAFUNIX_CONNREQ Request = Irp->Tail.Overlay.DriverContext[AFUNIX_CTX_OWNER];
     KIRQL OldIrql;
 
     UNREFERENCED_PARAMETER(DeviceObject);
@@ -865,36 +895,10 @@ AfunixCancelConnectIrp(PDEVICE_OBJECT DeviceObject, PIRP Irp)
     IoReleaseCancelSpinLock(Irp->CancelIrql);
 
     KeAcquireSpinLock(&AfunixLock, &OldIrql);
-
-    Endpoint = (PAFUNIX_ENDPOINT)Irp->Tail.Overlay.DriverContext[2];
-    if (Endpoint)
-    {
-        for (Entry = Endpoint->ConnectQueue.Flink;
-             Entry != &Endpoint->ConnectQueue;
-             Entry = Entry->Flink)
-        {
-            Request = CONTAINING_RECORD(Entry, AFUNIX_CONNREQ, ListEntry);
-            if (Request->Client == Connection)
-            {
-                Found = Request;
-                RemoveEntryList(Entry);
-                Endpoint->ConnectQueueCount--;
-                break;
-            }
-        }
-    }
-
-    Connection->PendingConnect = NULL;
-
+    AfunixRemoveConnectRequest(Request);
     KeReleaseSpinLock(&AfunixLock, OldIrql);
 
-    if (Found)
-    {
-        AfunixDereferencePipe(Found->ToServer);
-        AfunixDereferencePipe(Found->ToClient);
-        AfunixDereferenceConnection(Found->Client);
-        ExFreePoolWithTag(Found, TAG_AFUNIX_REQ);
-    }
+    AfunixFreeConnectRequest(Request);
 
     Irp->IoStatus.Status = STATUS_CANCELLED;
     Irp->IoStatus.Information = 0;
@@ -908,6 +912,10 @@ AfunixPairConnections(
     PAFUNIX_PIPE ToServer,
     PAFUNIX_PIPE ToClient)
 {
+    AfunixReferencePipe(ToServer);
+    AfunixReferencePipe(ToServer);
+    AfunixReferencePipe(ToClient);
+    AfunixReferencePipe(ToClient);
     Server->Rx = ToServer;
     Server->Tx = ToClient;
     Client->Rx = ToClient;
@@ -947,13 +955,11 @@ AfunixTakeConnectRequest(PAFUNIX_ENDPOINT Endpoint, PIRP *ConnectIrp)
     for (Entry = Endpoint->ConnectQueue.Flink; Entry != &Endpoint->ConnectQueue; Entry = Entry->Flink)
     {
         Request = CONTAINING_RECORD(Entry, AFUNIX_CONNREQ, ListEntry);
-        if (!Request->Client->PendingConnect || IoSetCancelRoutine(Request->Client->PendingConnect, NULL) == NULL)
+        if (IoSetCancelRoutine(Request->Client->PendingConnect, NULL) == NULL)
             continue;
 
         *ConnectIrp = Request->Client->PendingConnect;
-        Request->Client->PendingConnect = NULL;
-        RemoveEntryList(&Request->ListEntry);
-        Endpoint->ConnectQueueCount--;
+        AfunixRemoveConnectRequest(Request);
         return Request;
     }
 
@@ -966,9 +972,7 @@ AfunixConnect(PAFUNIX_CONNECTION Connection, PIRP Irp)
     PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
     PTDI_REQUEST_KERNEL_CONNECT Request = (PTDI_REQUEST_KERNEL_CONNECT)&IrpSp->Parameters;
     PAFUNIX_ENDPOINT Server;
-    PAFUNIX_PIPE ToServer;
-    PAFUNIX_PIPE ToClient;
-    PAFUNIX_CONNREQ ConnectRequest = NULL;
+    PAFUNIX_CONNREQ ConnectRequest;
     PAFUNIX_CONNECTION ServerConnection;
     PIRP ListenIrp;
     CHAR Path[AFUNIX_PATH_LENGTH];
@@ -1003,37 +1007,35 @@ AfunixConnect(PAFUNIX_CONNECTION Connection, PIRP Irp)
         return Status;
     }
 
-    ToServer = AfunixCreatePipe();
-    ToClient = AfunixCreatePipe();
     ConnectRequest = ExAllocatePoolWithTag(NonPagedPool, sizeof(*ConnectRequest), TAG_AFUNIX_REQ);
-    if (ConnectRequest)
-        RtlZeroMemory(ConnectRequest, sizeof(*ConnectRequest));
+    if (!ConnectRequest)
+        return STATUS_INSUFFICIENT_RESOURCES;
 
-    if (!ToServer || !ToClient || !ConnectRequest)
+    RtlZeroMemory(ConnectRequest, sizeof(*ConnectRequest));
+    ConnectRequest->ToServer = AfunixCreatePipe();
+    ConnectRequest->ToClient = AfunixCreatePipe();
+    if (!ConnectRequest->ToServer || !ConnectRequest->ToClient)
     {
-        if (ToServer) AfunixDereferencePipe(ToServer);
-        if (ToClient) AfunixDereferencePipe(ToClient);
-        if (ConnectRequest) ExFreePoolWithTag(ConnectRequest, TAG_AFUNIX_REQ);
+        AfunixFreeConnectRequest(ConnectRequest);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    AfunixReferencePipe(ToServer);
-    AfunixReferencePipe(ToClient);
-
     KeAcquireSpinLock(&AfunixLock, &OldIrql);
+
+    if (Connection->Connected || Connection->PendingConnect)
+    {
+        KeReleaseSpinLock(&AfunixLock, OldIrql);
+        AfunixFreeConnectRequest(ConnectRequest);
+        return STATUS_CONNECTION_ACTIVE;
+    }
 
     Server = AfunixLookupEndpoint(VolumeSerialNumber, FileId);
 
     if (!Server || !Server->HasListened)
     {
         KeReleaseSpinLock(&AfunixLock, OldIrql);
-        AfunixDereferencePipe(ToServer);
-        AfunixDereferencePipe(ToServer);
-        AfunixDereferencePipe(ToClient);
-        AfunixDereferencePipe(ToClient);
-        ExFreePoolWithTag(ConnectRequest, TAG_AFUNIX_REQ);
-        AFUNIX_LOG("connect refused: endpoint %.*s listening %u\n",
-                   (int)PathLength, Path, Server ? Server->HasListened : 0);
+        AfunixFreeConnectRequest(ConnectRequest);
+        AFUNIX_LOG("connect refused: endpoint %.*s\n", (int)PathLength, Path);
         return STATUS_CONNECTION_REFUSED;
     }
 
@@ -1046,7 +1048,7 @@ AfunixConnect(PAFUNIX_CONNECTION Connection, PIRP Irp)
         PIO_STACK_LOCATION ListenSp = IoGetCurrentIrpStackLocation(ListenIrp);
         PTDI_REQUEST_KERNEL_LISTEN ListenRequest = (PTDI_REQUEST_KERNEL_LISTEN)&ListenSp->Parameters;
 
-        AfunixPairConnections(ServerConnection, Connection, ToServer, ToClient);
+        AfunixPairConnections(ServerConnection, Connection, ConnectRequest->ToServer, ConnectRequest->ToClient);
 
         RtlCopyMemory(ServerConnection->PeerPath,
                       Connection->Endpoint ? Connection->Endpoint->Path : "",
@@ -1056,13 +1058,15 @@ AfunixConnect(PAFUNIX_CONNECTION Connection, PIRP Irp)
 
         KeReleaseSpinLock(&AfunixLock, OldIrql);
 
-        ExFreePoolWithTag(ConnectRequest, TAG_AFUNIX_REQ);
+        AfunixFreeConnectRequest(ConnectRequest);
 
         AfunixFillReturnConnectionInfo(ListenRequest->ReturnConnectionInformation,
                                        ServerConnection->PeerPath,
                                        ServerConnection->PeerPathLength);
 
         AfunixDeferCompletion(ListenIrp, STATUS_SUCCESS, 0);
+
+        AfunixDereferenceConnection(ServerConnection);
 
         AfunixFillReturnConnectionInfo(Request->ReturnConnectionInformation,
                                        Path,
@@ -1080,24 +1084,20 @@ AfunixConnect(PAFUNIX_CONNECTION Connection, PIRP Irp)
     }
     else
     {
-        Irp->Tail.Overlay.DriverContext[2] = Server;
-        Status = AfunixPendIrp(Irp, Connection, AFUNIX_QUEUE_CONNECT, AfunixCancelConnectIrp);
+        Status = AfunixPendIrp(Irp, ConnectRequest, AFUNIX_QUEUE_CONNECT, AfunixCancelConnectIrp);
     }
 
     if (Status != STATUS_PENDING)
     {
         KeReleaseSpinLock(&AfunixLock, OldIrql);
-        AfunixDereferencePipe(ToServer);
-        AfunixDereferencePipe(ToServer);
-        AfunixDereferencePipe(ToClient);
-        AfunixDereferencePipe(ToClient);
-        ExFreePoolWithTag(ConnectRequest, TAG_AFUNIX_REQ);
+        AfunixFreeConnectRequest(ConnectRequest);
         return Status;
     }
 
-    ConnectRequest->ToServer = ToServer;
-    ConnectRequest->ToClient = ToClient;
+    AfunixReferenceConnection(Connection);
     ConnectRequest->Client = Connection;
+    AfunixReferenceEndpoint(Server);
+    ConnectRequest->Endpoint = Server;
     ConnectRequest->PathLength =
         Connection->Endpoint ? Connection->Endpoint->PathLength : 0;
     if (Connection->Endpoint)
@@ -1106,11 +1106,6 @@ AfunixConnect(PAFUNIX_CONNECTION Connection, PIRP Irp)
                       Connection->Endpoint->Path,
                       AFUNIX_PATH_LENGTH);
     }
-
-    AfunixReferenceConnection(Connection);
-
-    Connection->Rx = ToClient;
-    Connection->Tx = ToServer;
 
     InsertTailList(&Server->ConnectQueue, &ConnectRequest->ListEntry);
     Server->ConnectQueueCount++;
@@ -1129,7 +1124,6 @@ AfunixListen(PAFUNIX_CONNECTION Connection, PIRP Irp)
     PTDI_REQUEST_KERNEL_LISTEN Request = (PTDI_REQUEST_KERNEL_LISTEN)&IrpSp->Parameters;
     PAFUNIX_ENDPOINT Endpoint = Connection->Endpoint;
     PAFUNIX_CONNREQ ConnectRequest;
-    PAFUNIX_CONNECTION Client;
     PIRP ConnectIrp;
     KIRQL OldIrql;
     NTSTATUS Status;
@@ -1150,11 +1144,7 @@ AfunixListen(PAFUNIX_CONNECTION Connection, PIRP Irp)
         PIO_STACK_LOCATION ConnectSp = IoGetCurrentIrpStackLocation(ConnectIrp);
         PTDI_REQUEST_KERNEL_CONNECT ConnectKernel = (PTDI_REQUEST_KERNEL_CONNECT)&ConnectSp->Parameters;
 
-        Client = ConnectRequest->Client;
-        Connection->Rx = ConnectRequest->ToServer;
-        Connection->Tx = ConnectRequest->ToClient;
-        Connection->Connected = TRUE;
-        Client->Connected = TRUE;
+        AfunixPairConnections(Connection, ConnectRequest->Client, ConnectRequest->ToServer, ConnectRequest->ToClient);
 
         RtlCopyMemory(Connection->PeerPath, ConnectRequest->Path, AFUNIX_PATH_LENGTH);
         Connection->PeerPathLength = ConnectRequest->PathLength;
@@ -1171,8 +1161,7 @@ AfunixListen(PAFUNIX_CONNECTION Connection, PIRP Irp)
 
         AfunixDeferCompletion(ConnectIrp, STATUS_SUCCESS, 0);
 
-        AfunixDereferenceConnection(Client);
-        ExFreePoolWithTag(ConnectRequest, TAG_AFUNIX_REQ);
+        AfunixFreeConnectRequest(ConnectRequest);
 
         IoMarkIrpPending(Irp);
         AfunixDeferCompletion(Irp, STATUS_SUCCESS, 0);
@@ -1183,6 +1172,7 @@ AfunixListen(PAFUNIX_CONNECTION Connection, PIRP Irp)
     Status = AfunixPendIrp(Irp, Connection, AFUNIX_QUEUE_LISTEN, AfunixCancelListenIrp);
     if (Status == STATUS_PENDING)
     {
+        AfunixReferenceConnection(Connection);
         Connection->PendingListen = Irp;
         InsertTailList(&Endpoint->ListenQueue, &Connection->ListenEntry);
     }
@@ -1197,8 +1187,17 @@ AfunixTearDownConnection(PAFUNIX_CONNECTION Connection)
 {
     KIRQL OldIrql;
     PIRP ListenIrp = NULL;
+    PIRP ConnectIrp = NULL;
+    PAFUNIX_CONNREQ ConnectRequest = NULL;
 
     KeAcquireSpinLock(&AfunixLock, &OldIrql);
+
+    if (Connection->PendingConnect && IoSetCancelRoutine(Connection->PendingConnect, NULL) != NULL)
+    {
+        ConnectIrp = Connection->PendingConnect;
+        ConnectRequest = ConnectIrp->Tail.Overlay.DriverContext[AFUNIX_CTX_OWNER];
+        AfunixRemoveConnectRequest(ConnectRequest);
+    }
 
     if (Connection->PendingListen)
     {
@@ -1222,9 +1221,18 @@ AfunixTearDownConnection(PAFUNIX_CONNECTION Connection)
 
     if (ListenIrp)
     {
+        AfunixDereferenceConnection(Connection);
         ListenIrp->IoStatus.Status = STATUS_CANCELLED;
         ListenIrp->IoStatus.Information = 0;
         IoCompleteRequest(ListenIrp, IO_NETWORK_INCREMENT);
+    }
+
+    if (ConnectIrp)
+    {
+        AfunixFreeConnectRequest(ConnectRequest);
+        ConnectIrp->IoStatus.Status = STATUS_CANCELLED;
+        ConnectIrp->IoStatus.Information = 0;
+        IoCompleteRequest(ConnectIrp, IO_NETWORK_INCREMENT);
     }
 
     AfunixCloseWriteSide(Connection->Tx);
@@ -1363,12 +1371,9 @@ AfunixCreate(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 static VOID
 AfunixUnregisterEndpoint(PAFUNIX_ENDPOINT Endpoint)
 {
-    LIST_ENTRY Orphans;
-    PLIST_ENTRY Entry;
     PAFUNIX_CONNREQ Request;
+    PIRP ConnectIrp;
     KIRQL OldIrql;
-
-    InitializeListHead(&Orphans);
 
     KeAcquireSpinLock(&AfunixLock, &OldIrql);
 
@@ -1379,41 +1384,19 @@ AfunixUnregisterEndpoint(PAFUNIX_ENDPOINT Endpoint)
         Endpoint->Registered = FALSE;
     }
 
-    while (!IsListEmpty(&Endpoint->ConnectQueue))
+    while ((Request = AfunixTakeConnectRequest(Endpoint, &ConnectIrp)) != NULL)
     {
-        Entry = RemoveHeadList(&Endpoint->ConnectQueue);
-        Endpoint->ConnectQueueCount--;
-        InsertTailList(&Orphans, Entry);
+        KeReleaseSpinLock(&AfunixLock, OldIrql);
+
+        AfunixFreeConnectRequest(Request);
+        ConnectIrp->IoStatus.Status = STATUS_CONNECTION_REFUSED;
+        ConnectIrp->IoStatus.Information = 0;
+        IoCompleteRequest(ConnectIrp, IO_NETWORK_INCREMENT);
+
+        KeAcquireSpinLock(&AfunixLock, &OldIrql);
     }
 
     KeReleaseSpinLock(&AfunixLock, OldIrql);
-
-    while (!IsListEmpty(&Orphans))
-    {
-        PIRP ConnectIrp;
-
-        Entry = RemoveHeadList(&Orphans);
-        Request = CONTAINING_RECORD(Entry, AFUNIX_CONNREQ, ListEntry);
-
-        KeAcquireSpinLock(&AfunixLock, &OldIrql);
-        ConnectIrp = Request->Client->PendingConnect;
-        Request->Client->PendingConnect = NULL;
-        if (ConnectIrp && IoSetCancelRoutine(ConnectIrp, NULL) == NULL)
-            ConnectIrp = NULL;
-        KeReleaseSpinLock(&AfunixLock, OldIrql);
-
-        if (ConnectIrp)
-        {
-            ConnectIrp->IoStatus.Status = STATUS_CONNECTION_REFUSED;
-            ConnectIrp->IoStatus.Information = 0;
-            IoCompleteRequest(ConnectIrp, IO_NETWORK_INCREMENT);
-        }
-
-        AfunixDereferencePipe(Request->ToServer);
-        AfunixDereferencePipe(Request->ToClient);
-        AfunixDereferenceConnection(Request->Client);
-        ExFreePoolWithTag(Request, TAG_AFUNIX_REQ);
-    }
 }
 
 static NTSTATUS NTAPI

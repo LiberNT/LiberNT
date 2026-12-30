@@ -427,6 +427,184 @@ PairWithCancelled(UCHAR Minor, BOOLEAN Another, BOOLEAN Closed)
     HOST_CHECK(IsListEmpty(&Endpoint.ListenQueue) && IsListEmpty(&Endpoint.ConnectQueue) && Endpoint.RefCount == 1);
 }
 
+enum { EndByCancel, EndByRefusal, EndByCleanup, Ends };
+
+/* A connect that fails leaves its side as it was: the next connect works, and nothing is left behind */
+static void
+ConnectAgain(ULONG End)
+{
+    static const char *const What[] = { "connect after a cancelled one", "connect after a refused one", "connect after a cleanup" };
+    static const NTSTATUS Expected[] = { STATUS_CANCELLED, STATUS_CONNECTION_REFUSED, STATUS_CANCELLED };
+    LONG Blocks = HostPoolAllocations - HostPoolFrees;
+    PEER Client, Server;
+    PIRP First, Second = HostAllocateIrp(1);
+    ULONG Completed;
+
+    Endpoint.HasListened = TRUE;
+    OpenPeer(&Client, TDI_CONNECT);
+    OpenPeer(&Server, TDI_LISTEN);
+    First = Client.Irp;
+    *IoGetCurrentIrpStackLocation(Second) = *IoGetCurrentIrpStackLocation(First);
+    Start(&Client);
+    Completed = HostCompletedIrps;
+    if (End == EndByCancel)
+    {
+        HOST_CHECK(IoCancelIrp(First));
+    }
+    else if (End == EndByRefusal)
+    {
+        AfunixUnregisterEndpoint(&Endpoint);
+        InsertTailList(&AfunixEndpointList, &Endpoint.ListEntry);
+        Endpoint.Registered = TRUE;
+    }
+    else
+    {
+        AfunixTearDownConnection(Client.Connection);
+    }
+    HOST_CHECK_MSG(HostCompletedIrps == Completed + 1, "%s: the first one is still pending", What[End]);
+    if (HostCompletedIrps == Completed + 1)
+        HOST_CHECK(First->IoStatus.Status == Expected[End]);
+    else
+        IoCancelIrp(First);
+    HOST_CHECK(IsListEmpty(&Endpoint.ConnectQueue) && Endpoint.ConnectQueueCount == 0);
+
+    free(First);
+    Client.Irp = Second;
+    Start(&Client);
+    Completed = HostCompletedIrps;
+    Start(&Server);
+    Paired(&Server, &Client, Completed, What[End]);
+    ClosePeer(&Server);
+    ClosePeer(&Client);
+    HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == Blocks, "%s: %d blocks left", What[End],
+                   (int)(HostPoolAllocations - HostPoolFrees - Blocks));
+}
+
+/* One side has one connect at a time */
+static void
+ConnectTwice(void)
+{
+    LONG Blocks = HostPoolAllocations - HostPoolFrees;
+    PEER Client, Server;
+    PIRP Second;
+    ULONG Completed;
+    NTSTATUS Status;
+
+    Endpoint.HasListened = TRUE;
+    OpenPeer(&Client, TDI_CONNECT);
+    OpenPeer(&Server, TDI_LISTEN);
+    Second = HostAllocateIrp(1);
+    *IoGetCurrentIrpStackLocation(Second) = *IoGetCurrentIrpStackLocation(Client.Irp);
+    Start(&Client);
+    Status = AfunixInternalDeviceControl(&Device, Second);
+    HOST_CHECK_MSG(Status == STATUS_CONNECTION_ACTIVE, "a second connect gives %#x", (unsigned)Status);
+    if (Status == STATUS_PENDING)
+        IoCancelIrp(Second);
+    HOST_CHECK(Endpoint.ConnectQueueCount == 1 && Client.Connection->PendingConnect == Client.Irp);
+    if (Client.Connection->PendingConnect == NULL)
+        Client.Connection->PendingConnect = Client.Irp;
+    Completed = HostCompletedIrps;
+    Start(&Server);
+    Paired(&Server, &Client, Completed, "connect while another waits");
+    free(Second);
+    ClosePeer(&Server);
+    ClosePeer(&Client);
+    HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == Blocks, "a second connect leaves %d blocks",
+                   (int)(HostPoolAllocations - HostPoolFrees - Blocks));
+}
+
+/* The listening side, then the connecting side, goes away between the moment a connect is cancelled and its cancel routine */
+static void
+CloseWhileCancelled(void)
+{
+    LONG Blocks = HostPoolAllocations - HostPoolFrees;
+    PAFUNIX_ENDPOINT Listener = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Listener), TAG_AFUNIX_ENDPOINT);
+    ULONG Frees, Completed;
+    PEER Client;
+
+    *Listener = Endpoint;
+    Listener->RefCount = 1;
+    Listener->HasListened = TRUE;
+    InitializeListHead(&Listener->ListenQueue);
+    InitializeListHead(&Listener->ConnectQueue);
+    InsertHeadList(&AfunixEndpointList, &Listener->ListEntry);
+
+    OpenPeer(&Client, TDI_CONNECT);
+    Start(&Client);
+    HOST_CHECK(Listener->ConnectQueueCount == 1);
+    BeginCancel(&Client);
+    Completed = HostCompletedIrps;
+    AfunixUnregisterEndpoint(Listener);
+    HOST_CHECK(HostCompletedIrps == Completed);
+    Frees = HostPoolFrees;
+    AfunixDereferenceEndpoint(Listener);
+    HOST_CHECK_MSG(HostPoolFrees == Frees, "the listening side is freed before the cancel routine that looks at it");
+    if (HostPoolFrees != Frees)
+    {
+        ClosePeer(&Client);
+        return;
+    }
+    AfunixTearDownConnection(Client.Connection);
+    AfunixDereferenceConnection(Client.Connection);
+    HOST_CHECK_MSG(HostPoolFrees == Frees, "the connecting side is freed before the cancel routine that looks at it");
+    if (HostPoolFrees != Frees)
+        return;
+    IoAcquireCancelSpinLock(&Client.Irp->CancelIrql);
+    Client.Cancel(&Device, Client.Irp);
+    HOST_CHECK(HostCompletedIrps == Completed + 1 && Client.Irp->IoStatus.Status == STATUS_CANCELLED);
+    free(Client.Irp);
+    HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == Blocks, "sides closed while a connect is cancelled leave %d blocks",
+                   (int)(HostPoolAllocations - HostPoolFrees - Blocks));
+}
+
+/* The socket of any other request goes away in the same moment */
+static void
+CloseOwnerWhileCancelled(UCHAR Minor)
+{
+    static UCHAR Data[AFUNIX_PIPE_SIZE], Target[16];
+    LONG Blocks = HostPoolAllocations - HostPoolFrees;
+    PTDI_REQUEST_KERNEL_RECEIVE Receive;
+    ULONG Completed;
+    LONG Kept;
+    MDL Mdl = {0};
+    PEER Peer;
+
+    Mdl.MdlFlags = MDL_SOURCE_IS_NONPAGED_POOL;
+    Mdl.MappedSystemVa = Target;
+    OpenPeer(&Peer, TDI_LISTEN);
+    if (Minor != TDI_LISTEN)
+    {
+        IoGetCurrentIrpStackLocation(Peer.Irp)->MinorFunction = Minor;
+        Receive = (PTDI_REQUEST_KERNEL_RECEIVE)&IoGetCurrentIrpStackLocation(Peer.Irp)->Parameters;
+        Receive->ReceiveLength = sizeof(Target);
+        Peer.Irp->MdlAddress = &Mdl;
+        Peer.Connection->Rx = AfunixCreatePipe();
+        Peer.Connection->Tx = AfunixCreatePipe();
+        AfunixRingWrite(Peer.Connection->Tx, Data, sizeof(Data));
+    }
+    Start(&Peer);
+    BeginCancel(&Peer);
+    Completed = HostCompletedIrps;
+    AfunixTearDownConnection(Peer.Connection);
+    HOST_CHECK(HostCompletedIrps == Completed);
+    AfunixDereferenceConnection(Peer.Connection);
+    Kept = HostPoolAllocations - HostPoolFrees - Blocks;
+    HOST_CHECK_MSG(Kept != 0, "what request %u waits on is freed before its cancel routine", Minor);
+    if (Kept == 0)
+    {
+        InitializeListHead(&Endpoint.ListenQueue);
+        free(Peer.Irp);
+        return;
+    }
+    IoAcquireCancelSpinLock(&Peer.Irp->CancelIrql);
+    Peer.Cancel(&Device, Peer.Irp);
+    HOST_CHECK(HostCompletedIrps == Completed + 1 && Peer.Irp->IoStatus.Status == STATUS_CANCELLED);
+    free(Peer.Irp);
+    HOST_CHECK(IsListEmpty(&Endpoint.ListenQueue));
+    HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == Blocks, "request %u of a closed socket leaves %d blocks", Minor,
+                   (int)(HostPoolAllocations - HostPoolFrees - Blocks));
+}
+
 int
 main(void)
 {
@@ -474,8 +652,17 @@ main(void)
         PairWithCancelled(TDI_LISTEN, (BOOLEAN)Case, FALSE);
         PairWithCancelled(TDI_LISTEN, (BOOLEAN)Case, TRUE);
         PairWithCancelled(TDI_CONNECT, (BOOLEAN)Case, FALSE);
+        PairWithCancelled(TDI_CONNECT, (BOOLEAN)Case, TRUE);
     }
     HOST_CHECK_MSG(HostPoolAllocations - Allocations == HostPoolFrees - Frees, "%d blocks left by the pairings",
                    (int)(HostPoolAllocations - Allocations - HostPoolFrees + Frees));
+    for (Case = 0; Case < Ends; Case++)
+        ConnectAgain(Case);
+    ConnectTwice();
+    CloseWhileCancelled();
+    CloseOwnerWhileCancelled(TDI_LISTEN);
+    CloseOwnerWhileCancelled(TDI_RECEIVE);
+    CloseOwnerWhileCancelled(TDI_SEND);
+    HOST_CHECK(Endpoint.RefCount == 1);
     return HOST_CHECK_DONE();
 }
