@@ -9,6 +9,7 @@ list(APPEND SOURCE
     AudioStreamTimes.c
     DecoderFrameSize.c
     FilterGraphPosition.c
+    MpegAudioChannels.c
     StreamMediaType.c
     StreamSampleFormat.c
     testlist.c)

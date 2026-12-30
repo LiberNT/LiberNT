@@ -13,6 +13,7 @@ extern void func_AudioStreamStatus(void);
 extern void func_AudioStreamTimes(void);
 extern void func_DecoderFrameSize(void);
 extern void func_FilterGraphPosition(void);
+extern void func_MpegAudioChannels(void);
 extern void func_StreamMediaType(void);
 extern void func_StreamSampleFormat(void);
 
@@ -23,6 +24,7 @@ const struct test winetest_testlist[] =
     { "AudioStreamTimes", func_AudioStreamTimes },
     { "DecoderFrameSize", func_DecoderFrameSize },
     { "FilterGraphPosition", func_FilterGraphPosition },
+    { "MpegAudioChannels", func_MpegAudioChannels },
     { "StreamMediaType", func_StreamMediaType },
     { "StreamSampleFormat", func_StreamSampleFormat },
     { 0, 0 }
