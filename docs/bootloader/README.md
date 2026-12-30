@@ -16,4 +16,4 @@ When a BCD entry names a ramdisk image, `BmStartApplication` calls `FsReadImageF
 
 This is separate from the WIM-backed NTFS RAM disk that `OslBuildRamdisk` can build after `winload` has started. That later support does not let the boot manager read its initial application from a WIM.
 
-The relevant paths are `BmStartApplication` in `bootloader/bootmgr/app.c`, `FwReadBootFile` and `FsReadImageFile` in `bootloader/lib/fs.c`, `FsReadFileA` and `NrAppendAttribute` in `bootloader/lib/ntfsread.c`, and `OslBuildRamdisk` in `bootloader/winload/ramdisk.c`.
+The relevant code is `BmStartApplication` in `bootloader/bootmgr/app.c`; BIOS `FwReadBootFile` in `bootloader/bios/disk.c:558` and UEFI `FwReadBootFile` in `bootloader/uefi/uefi.c:581`; `FsReadFileA` and `FsReadImageFile` in `bootloader/lib/fs.c:44` and `bootloader/lib/fs.c:128`; `NrLoadPath` and `NrAppendAttribute` in `bootloader/lib/ntfsread.c`; and `OslBuildRamdisk` in `bootloader/winload/ramdisk.c`.
