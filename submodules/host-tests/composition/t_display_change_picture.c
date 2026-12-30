@@ -63,6 +63,8 @@ static VOID RunOpenGl(BOOL Drawn, BOOL Painting)
     IntCompositionOnDisplayChangeBegin();
     IntCompositionOnDisplayChangeEnd(TRUE);
     HOST_CHECK(r->FrontValid == !Painting && !g_Redirects[0].PictureLost);
+    if (r->psurf == NULL || (!Painting && r->psurfFront == NULL))
+        HostFail("OpenGL, drawn %d, painting %d: a buffer is gone", Drawn, Painting);
     for (Index = 0; Index < PIXELS; Index++)
     {
         ULONG Color = Drawn && Index / CX == 1 ? 0x778899 : 0x445566;

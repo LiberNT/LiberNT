@@ -170,9 +170,12 @@ static ULONG Different(PSURFACE Surface, ULONG Color)
 
 static VOID Fill(PSURFACE Surface, ULONG Color)
 {
-    PULONG Pixels = Surface->SurfObj.pvScan0;
+    PULONG Pixels;
     ULONG Index;
 
+    if (Surface == NULL)
+        HostFail("no buffer to draw to");
+    Pixels = Surface->SurfObj.pvScan0;
     for (Index = 0; Index < PIXELS; Index++)
         Pixels[Index] = Color;
 }

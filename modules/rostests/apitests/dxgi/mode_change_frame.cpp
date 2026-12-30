@@ -77,43 +77,83 @@ static void CheckChange(const char *Name, const char *When, HWND Top, HWND Windo
     CheckScreen(Name, When, Window, FRAME_COLOR);
 }
 
-static void TestFrame(const char *Name, DXGI_SWAP_EFFECT Effect, DWORD ExStyle, BOOL Child, DEVMODEW *Smaller)
+static BOOL PresentFrame(const char *Name, IDXGISwapChain1 *Chain)
 {
     static const FLOAT Green[4] = {0.0f, 1.0f, 0.0f, 1.0f};
+    ID3D11Texture2D *Buffer = NULL;
+    ID3D11RenderTargetView *View = NULL;
+    HRESULT Result;
+
+    Result = Chain->GetBuffer(0, IID_ID3D11Texture2D, (void **)&Buffer);
+    ok(Result == S_OK, "%s: GetBuffer gives %08lx\n", Name, Result);
+    if (Result != S_OK)
+        return FALSE;
+    Result = Device->CreateRenderTargetView(Buffer, NULL, &View);
+    ok(Result == S_OK, "%s: CreateRenderTargetView gives %08lx\n", Name, Result);
+    if (Result == S_OK)
+    {
+        Context->ClearRenderTargetView(View, Green);
+        View->Release();
+    }
+    Buffer->Release();
+    if (Result != S_OK)
+        return FALSE;
+    Result = Chain->Present(1, 0);
+    ok(Result == S_OK, "%s: Present gives %08lx\n", Name, Result);
+    return Result == S_OK;
+}
+
+static BOOL FillWindow(HWND Window)
+{
+    HBRUSH Brush = CreateSolidBrush(GDI_COLOR);
+    HDC Dc = GetDC(Window);
+    BOOL Filled = FALSE;
+    RECT Client;
+
+    if (Brush != NULL && Dc != NULL && GetClientRect(Window, &Client))
+        Filled = FillRect(Dc, &Client, Brush);
+    GdiFlush();
+    if (Dc != NULL)
+        ReleaseDC(Window, Dc);
+    if (Brush != NULL)
+        DeleteObject(Brush);
+    return Filled;
+}
+
+static void TestFrame(const char *Name, DXGI_SWAP_EFFECT Effect, DWORD ExStyle, BOOL Child, DEVMODEW *Smaller)
+{
     HINSTANCE Instance = GetModuleHandleW(NULL);
     DXGI_SWAP_CHAIN_DESC1 Desc = {};
     IDXGISwapChain1 *Chain = NULL;
-    ID3D11Texture2D *Buffer = NULL;
-    ID3D11RenderTargetView *View = NULL;
     HWND Top, Window;
     HRESULT Result;
-    HBRUSH Brush;
     RECT Client;
-    HDC Dc;
 
     Top = CreateWindowExW(ExStyle | WS_EX_TOPMOST | WS_EX_NOACTIVATE, L"ModeChangeFrame", L"", WS_POPUP | WS_CLIPCHILDREN,
                           40, 40, 300, 200, NULL, NULL, Instance, NULL);
     ok(Top != NULL, "%s: CreateWindow failed, error %lu\n", Name, GetLastError());
+    if (Top == NULL)
+        return;
     Window = Top;
     if (Child)
         Window = CreateWindowExW(0, L"ModeChangeFrame", L"", WS_CHILD | WS_VISIBLE, 100, 60, 80, 60, Top, NULL, Instance, NULL);
     ok(Window != NULL, "%s: CreateWindow failed, error %lu\n", Name, GetLastError());
+    if (Window == NULL)
+    {
+        DestroyWindow(Top);
+        return;
+    }
     ShowWindow(Top, SW_SHOWNOACTIVATE);
     UpdateWindow(Top);
     UpdateWindow(Window);
     DispatchMessages();
-    if (!(ExStyle & WS_EX_NOREDIRECTIONBITMAP))
+    if ((!(ExStyle & WS_EX_NOREDIRECTIONBITMAP) && !FillWindow(Top)) || !GetClientRect(Window, &Client))
     {
-        Brush = CreateSolidBrush(GDI_COLOR);
-        Dc = GetDC(Top);
-        GetClientRect(Top, &Client);
-        FillRect(Dc, &Client, Brush);
-        GdiFlush();
-        ReleaseDC(Top, Dc);
-        DeleteObject(Brush);
+        ok(FALSE, "%s: the window has no GDI picture or no size\n", Name);
+        DestroyWindow(Top);
+        return;
     }
 
-    GetClientRect(Window, &Client);
     Desc.Width = Client.right;
     Desc.Height = Client.bottom;
     Desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -125,22 +165,27 @@ static void TestFrame(const char *Name, DXGI_SWAP_EFFECT Effect, DWORD ExStyle, 
     ok(Result == S_OK, "%s: CreateSwapChainForHwnd gives %08lx\n", Name, Result);
     if (Result == S_OK)
     {
-        ok(Chain->GetBuffer(0, IID_ID3D11Texture2D, (void **)&Buffer) == S_OK, "%s: GetBuffer failed\n", Name);
-        ok(Device->CreateRenderTargetView(Buffer, NULL, &View) == S_OK, "%s: no view\n", Name);
-        Context->ClearRenderTargetView(View, Green);
-        View->Release();
-        Buffer->Release();
-        Result = Chain->Present(1, 0);
-        ok(Result == S_OK, "%s: Present gives %08lx\n", Name, Result);
-        DispatchMessages();
-        CheckScreen(Name, "first mode", Window, FRAME_COLOR);
-        CheckChange(Name, "smaller mode", Top, Window, Smaller);
-        CheckChange(Name, "first mode again", Top, Window, NULL);
+        if (PresentFrame(Name, Chain))
+        {
+            DispatchMessages();
+            CheckScreen(Name, "first mode", Window, FRAME_COLOR);
+            CheckChange(Name, "smaller mode", Top, Window, Smaller);
+            CheckChange(Name, "first mode again", Top, Window, NULL);
+        }
         Chain->Release();
         Context->ClearState();
         Context->Flush();
     }
     DestroyWindow(Top);
+}
+
+static BOOL SwapFrame(const char *Name, HDC Dc)
+{
+    BOOL Swapped = SwapBuffers(Dc);
+
+    ok(Swapped, "%s: SwapBuffers failed, error %lu\n", Name, GetLastError());
+    DispatchMessages();
+    return Swapped;
 }
 
 static void TestOpenGl(DEVMODEW *Smaller)
@@ -154,43 +199,66 @@ static void TestOpenGl(DEVMODEW *Smaller)
     void (WINAPI *ClearColor)(GLclampf, GLclampf, GLclampf, GLclampf) =
         (void (WINAPI *)(GLclampf, GLclampf, GLclampf, GLclampf))GetProcAddress(Module, "glClearColor");
     void (WINAPI *Clear)(GLbitfield) = (void (WINAPI *)(GLbitfield))GetProcAddress(Module, "glClear");
-    HGLRC Gl;
+    BOOL FormatSet, Current = FALSE;
+    HGLRC Gl = NULL;
     HWND Window;
     HDC Dc;
 
+    if (Create == NULL || Select == NULL || Delete == NULL || ClearColor == NULL || Clear == NULL)
+    {
+        ok(FALSE, "%s: a function of opengl32.dll is missing\n", Name);
+        return;
+    }
     Window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, L"ModeChangeFrame", L"", WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
                              40, 40, 300, 200, NULL, NULL, GetModuleHandleW(NULL), NULL);
     ok(Window != NULL, "%s: CreateWindow failed, error %lu\n", Name, GetLastError());
+    if (Window == NULL)
+        return;
     ShowWindow(Window, SW_SHOWNOACTIVATE);
     UpdateWindow(Window);
     DispatchMessages();
     Dc = GetDC(Window);
+    if (Dc == NULL)
+    {
+        ok(FALSE, "%s: no DC\n", Name);
+        DestroyWindow(Window);
+        return;
+    }
     Format.nSize = sizeof(Format);
     Format.nVersion = 1;
     Format.dwFlags = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
     Format.iPixelType = PFD_TYPE_RGBA;
     Format.cColorBits = 32;
-    ok(SetPixelFormat(Dc, ChoosePixelFormat(Dc, &Format), &Format), "%s: SetPixelFormat failed, error %lu\n", Name, GetLastError());
-    Gl = Create(Dc);
-    ok(Gl != NULL, "%s: no context, error %lu\n", Name, GetLastError());
+    FormatSet = SetPixelFormat(Dc, ChoosePixelFormat(Dc, &Format), &Format);
+    ok(FormatSet, "%s: SetPixelFormat failed, error %lu\n", Name, GetLastError());
+    if (FormatSet)
+    {
+        Gl = Create(Dc);
+        ok(Gl != NULL, "%s: no context, error %lu\n", Name, GetLastError());
+    }
     if (Gl != NULL)
     {
-        ok(Select(Dc, Gl), "%s: wglMakeCurrent failed, error %lu\n", Name, GetLastError());
+        Current = Select(Dc, Gl);
+        ok(Current, "%s: wglMakeCurrent failed, error %lu\n", Name, GetLastError());
+    }
+    if (Current)
+    {
         ClearColor(1.0f, 0.0f, 0.0f, 1.0f);
         Clear(GL_COLOR_BUFFER_BIT);
-        ok(SwapBuffers(Dc), "%s: SwapBuffers failed, error %lu\n", Name, GetLastError());
-        DispatchMessages();
-        CheckScreen(Name, "frame before", Window, RGB(255, 0, 0));
+        if (SwapFrame(Name, Dc))
+            CheckScreen(Name, "frame before", Window, RGB(255, 0, 0));
         ClearColor(0.0f, 1.0f, 0.0f, 1.0f);
         Clear(GL_COLOR_BUFFER_BIT);
-        ok(SwapBuffers(Dc), "%s: SwapBuffers failed, error %lu\n", Name, GetLastError());
-        DispatchMessages();
-        CheckScreen(Name, "first mode", Window, FRAME_COLOR);
-        CheckChange(Name, "smaller mode", Window, Window, Smaller);
-        CheckChange(Name, "first mode again", Window, Window, NULL);
+        if (SwapFrame(Name, Dc))
+        {
+            CheckScreen(Name, "first mode", Window, FRAME_COLOR);
+            CheckChange(Name, "smaller mode", Window, Window, Smaller);
+            CheckChange(Name, "first mode again", Window, Window, NULL);
+        }
         Select(NULL, NULL);
-        Delete(Gl);
     }
+    if (Gl != NULL)
+        Delete(Gl);
     ReleaseDC(Window, Dc);
     DestroyWindow(Window);
 }
@@ -198,9 +266,9 @@ static void TestOpenGl(DEVMODEW *Smaller)
 static void TestHeldDc(DEVMODEW *Smaller)
 {
     static const char Name[] = "DC held by a hidden window";
-    HBRUSH Brush = CreateSolidBrush(FRAME_COLOR);
     RECT Area = {0, 0, 300, 200};
     LONG Result;
+    HBRUSH Brush;
     HWND Window;
     ULONG Round;
     HDC Dc;
@@ -208,8 +276,13 @@ static void TestHeldDc(DEVMODEW *Smaller)
     Window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, L"ModeChangeFrame", L"", WS_POPUP,
                              40, 40, 300, 200, NULL, NULL, GetModuleHandleW(NULL), NULL);
     ok(Window != NULL, "%s: CreateWindow failed, error %lu\n", Name, GetLastError());
+    if (Window == NULL)
+        return;
     Dc = GetDC(Window);
-    for (Round = 0; Round < 2; Round++)
+    Brush = CreateSolidBrush(FRAME_COLOR);
+    if (Dc == NULL || Brush == NULL)
+        ok(FALSE, "%s: no DC or no brush\n", Name);
+    for (Round = 0; Dc != NULL && Brush != NULL && Round < 2; Round++)
     {
         ShowWindow(Window, SW_HIDE);
         Result = ChangeDisplaySettingsExW(NULL, Round ? NULL : Smaller, NULL, Round ? 0 : CDS_FULLSCREEN, NULL);
@@ -222,18 +295,65 @@ static void TestHeldDc(DEVMODEW *Smaller)
         CheckScreen(Name, Round ? "first mode again" : "smaller mode", Window, FRAME_COLOR);
         ok(GetPixel(Dc, 30, 30) == FRAME_COLOR, "%s: the window has %06lx\n", Name, GetPixel(Dc, 30, 30));
     }
-    ReleaseDC(Window, Dc);
+    if (Brush != NULL)
+        DeleteObject(Brush);
+    if (Dc != NULL)
+        ReleaseDC(Window, Dc);
     DestroyWindow(Window);
-    DeleteObject(Brush);
+}
+
+static BOOL GetFactory(void)
+{
+    IDXGIDevice *DxgiDevice = NULL;
+    IDXGIAdapter *Adapter = NULL;
+    HRESULT Result;
+
+    Result = Device->QueryInterface(IID_IDXGIDevice, (void **)&DxgiDevice);
+    ok(Result == S_OK, "No DXGI device: %08lx\n", Result);
+    if (Result != S_OK)
+        return FALSE;
+    Result = DxgiDevice->GetAdapter(&Adapter);
+    ok(Result == S_OK, "No adapter: %08lx\n", Result);
+    DxgiDevice->Release();
+    if (Result != S_OK)
+        return FALSE;
+    Result = Adapter->GetParent(IID_IDXGIFactory2, (void **)&Factory);
+    ok(Result == S_OK, "No factory: %08lx\n", Result);
+    Adapter->Release();
+    return Result == S_OK;
+}
+
+static void TestFrames(DEVMODEW *Smaller)
+{
+    HRESULT Result;
+
+    Result = CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL, 0, D3D11_SDK_VERSION,
+                          &Device, NULL, &Context);
+    if (Result != S_OK)
+        Result = CreateDevice(NULL, D3D_DRIVER_TYPE_WARP, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL, 0, D3D11_SDK_VERSION,
+                              &Device, NULL, &Context);
+    ok(Result == S_OK, "No device: %08lx\n", Result);
+    if (Result != S_OK)
+        return;
+    if (GetFactory())
+    {
+        TestFrame("copied frame", DXGI_SWAP_EFFECT_DISCARD, 0, FALSE, Smaller);
+        TestFrame("flipped frame", DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, 0, FALSE, Smaller);
+        TestFrame("flipped frame that is discarded", DXGI_SWAP_EFFECT_FLIP_DISCARD, 0, FALSE, Smaller);
+        TestFrame("copied frame of a child", DXGI_SWAP_EFFECT_DISCARD, 0, TRUE, Smaller);
+        TestFrame("flipped frame of a child", DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, 0, TRUE, Smaller);
+        TestFrame("flipped frame without a GDI picture", DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, WS_EX_NOREDIRECTIONBITMAP, FALSE, Smaller);
+        Factory->Release();
+    }
+    Context->Release();
+    Device->Release();
 }
 
 START_TEST(mode_change_frame)
 {
     DEVMODEW Current = {}, Smaller = {};
     WNDCLASSW Class = {};
-    IDXGIDevice *DxgiDevice = NULL;
-    IDXGIAdapter *Adapter = NULL;
-    HRESULT Result;
+    ATOM Atom;
 
     Flush = (HRESULT (WINAPI *)(void))GetProcAddress(LoadLibraryW(L"dwmapi.dll"), "DwmFlush");
     CreateDevice = (PFN_D3D11_CREATE_DEVICE)GetProcAddress(LoadLibraryW(L"d3d11.dll"), "D3D11CreateDevice");
@@ -258,37 +378,17 @@ START_TEST(mode_change_frame)
     }
     Smaller.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
 
-    Result = CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL, 0, D3D11_SDK_VERSION,
-                          &Device, NULL, &Context);
-    if (Result != S_OK)
-        Result = CreateDevice(NULL, D3D_DRIVER_TYPE_WARP, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL, 0, D3D11_SDK_VERSION,
-                              &Device, NULL, &Context);
-    ok(Result == S_OK, "No device: %08lx\n", Result);
-    if (Result != S_OK)
-        return;
-    ok(Device->QueryInterface(IID_IDXGIDevice, (void **)&DxgiDevice) == S_OK, "No DXGI device\n");
-    ok(DxgiDevice->GetAdapter(&Adapter) == S_OK, "No adapter\n");
-    ok(Adapter->GetParent(IID_IDXGIFactory2, (void **)&Factory) == S_OK, "No factory\n");
-
     Class.lpfnWndProc = FrameProc;
     Class.hInstance = GetModuleHandleW(NULL);
     Class.lpszClassName = L"ModeChangeFrame";
-    ok(RegisterClassW(&Class) != 0, "RegisterClass failed, error %lu\n", GetLastError());
+    Atom = RegisterClassW(&Class);
+    ok(Atom != 0, "RegisterClass failed, error %lu\n", GetLastError());
+    if (Atom == 0)
+        return;
 
-    TestFrame("copied frame", DXGI_SWAP_EFFECT_DISCARD, 0, FALSE, &Smaller);
-    TestFrame("flipped frame", DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, 0, FALSE, &Smaller);
-    TestFrame("flipped frame that is discarded", DXGI_SWAP_EFFECT_FLIP_DISCARD, 0, FALSE, &Smaller);
-    TestFrame("copied frame of a child", DXGI_SWAP_EFFECT_DISCARD, 0, TRUE, &Smaller);
-    TestFrame("flipped frame of a child", DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, 0, TRUE, &Smaller);
-    TestFrame("flipped frame without a GDI picture", DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, WS_EX_NOREDIRECTIONBITMAP, FALSE, &Smaller);
-
+    TestFrames(&Smaller);
     TestOpenGl(&Smaller);
     TestHeldDc(&Smaller);
 
     UnregisterClassW(Class.lpszClassName, Class.hInstance);
-    Factory->Release();
-    Adapter->Release();
-    DxgiDevice->Release();
-    Context->Release();
-    Device->Release();
 }
