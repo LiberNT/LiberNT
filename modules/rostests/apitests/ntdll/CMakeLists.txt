@@ -83,6 +83,7 @@ list(APPEND SOURCE
     DpcBehaviorRegistry.c
     DebugRegisters.c
     ImpersonationPrivilege.c
+    CreatorSacl.c
     JobAffinity.c
     KernelDebuggerSwitch.c
     ExFatRename.c

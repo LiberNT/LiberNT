@@ -267,7 +267,7 @@ static NTSTATUS CreateOwned(PSID Owner)
     return Status;
 }
 
-static NTSTATUS ChangeOwner(PSID Owner)
+static NTSTATUS ChangeOwner(PSID Owner, ULONG Flags)
 {
     static GENERIC_MAPPING Mapping = {READ_CONTROL, WRITE_DAC, SYNCHRONIZE, STANDARD_RIGHTS_ALL};
     SECURITY_DESCRIPTOR Asked = {SECURITY_DESCRIPTOR_REVISION, 0, 0, Owner, NULL};
@@ -276,7 +276,8 @@ static NTSTATUS ChangeOwner(PSID Owner)
     PSECURITY_DESCRIPTOR Before = &First, Object = Before;
     NTSTATUS Status;
 
-    Status = SeSetSecurityDescriptorInfo(NULL, &Information, &Asked, &Object, PagedPool, &Mapping);
+    Status = Flags ? SeSetSecurityDescriptorInfoEx(NULL, &Information, &Asked, &Object, Flags, PagedPool, &Mapping) :
+                     SeSetSecurityDescriptorInfo(NULL, &Information, &Asked, &Object, PagedPool, &Mapping);
     HOST_CHECK(NT_SUCCESS(Status) == (Object != Before));
     if (Object != Before)
         ExFreePoolWithTag(Object, TAG_SD);
@@ -312,15 +313,20 @@ static VOID TestOwner(VOID)
             HOST_CHECK_MSG(CreateOwned(Owner) == (Creates ? STATUS_SUCCESS : STATUS_INVALID_OWNER),
                            "level %d: create, owner %u, process %u, client %u", (int)Worn, (unsigned)i / 4,
                            (unsigned)Process, (unsigned)Lent);
-            HOST_CHECK_MSG(ChangeOwner(Owner) == (Changes ? STATUS_SUCCESS : STATUS_INVALID_OWNER),
+            HOST_CHECK_MSG(ChangeOwner(Owner, 0) == (Changes ? STATUS_SUCCESS : STATUS_INVALID_OWNER),
                            "level %d: change, owner %u, process %u, client %u", (int)Worn, (unsigned)i / 4,
                            (unsigned)Process, (unsigned)Lent);
             HOST_CHECK(CreateOwned(NULL) == STATUS_SUCCESS);
 
-            /* The kernel names whom it wants, whoever its thread acts for */
+            HOST_CHECK(ChangeOwner(Owner, SEF_AVOID_PRIVILEGE_CHECK) == STATUS_SUCCESS);
+
+            /* The kernel names whom it wants for a new object, and has to ask for it when it changes one that exists */
             Mode = KernelMode;
             HOST_CHECK(CreateOwned(Owner) == STATUS_SUCCESS);
-            HOST_CHECK(ChangeOwner(Owner) == STATUS_SUCCESS);
+            HOST_CHECK_MSG(ChangeOwner(Owner, 0) == (Changes ? STATUS_SUCCESS : STATUS_INVALID_OWNER),
+                           "level %d: change by the kernel, owner %u, process %u, client %u", (int)Worn, (unsigned)i / 4,
+                           (unsigned)Process, (unsigned)Lent);
+            HOST_CHECK(ChangeOwner(Owner, SEF_AVOID_PRIVILEGE_CHECK) == STATUS_SUCCESS);
             Mode = UserMode;
             HOST_CHECK(!References && !Locks);
         }

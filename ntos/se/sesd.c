@@ -504,36 +504,139 @@ SepTokenOfNewOwner(
     return (PTOKEN)SeQuerySubjectContextToken(Subject);
 }
 
-/* Whether a caller outside the kernel may name this owner, Token being the one that would own by itself */
+/* Whether the caller holds a privilege, which a client that may only be identified does not lend */
+static
+BOOLEAN
+SepSubjectHolds(
+    _In_ PSECURITY_SUBJECT_CONTEXT Subject,
+    _In_ const LUID *Privilege)
+{
+    LUID_AND_ATTRIBUTES Wanted;
+
+    Wanted.Luid = *Privilege;
+    Wanted.Attributes = 0;
+
+    /* TODO: write down that the privilege was used */
+    return SepCanActForClient(Subject) &&
+           SepPrivilegeCheck((PTOKEN)SeQuerySubjectContextToken(Subject),
+                             &Wanted,
+                             1,
+                             PRIVILEGE_SET_ALL_NECESSARY,
+                             UserMode);
+}
+
+/* A system list says what is audited, unless all it holds are entries that say something else */
+static
+BOOLEAN
+SepIsAuditList(
+    _In_opt_ PACL Sacl)
+{
+    PACE_HEADER Ace;
+    ULONG Index;
+
+    if (Sacl == NULL || Sacl->AceCount == 0) return TRUE;
+
+    for (Index = 0; Index < Sacl->AceCount; Index++)
+    {
+        if (!NT_SUCCESS(RtlGetAce(Sacl, Index, (PVOID *)&Ace))) return TRUE;
+
+        switch (Ace->AceType)
+        {
+            case SYSTEM_MANDATORY_LABEL_ACE_TYPE:
+            case SYSTEM_RESOURCE_ATTRIBUTE_ACE_TYPE:
+            case SYSTEM_PROCESS_TRUST_LABEL_ACE_TYPE:
+            case SYSTEM_ACCESS_FILTER_ACE_TYPE:
+                break;
+
+            default:
+                return TRUE;
+        }
+    }
+
+    return FALSE;
+}
+
+/* Whether a caller outside the kernel may give a new object this system list, Asked being what it named itself */
+static
+NTSTATUS
+SepCheckNewSacl(
+    _In_ PSECURITY_SUBJECT_CONTEXT Subject,
+    _In_ const SEP_SD_PARTS *Asked,
+    _In_ const SEP_SD_PARTS *Settled,
+    _In_ ULONG AutoInheritFlags)
+{
+    static const SID_IDENTIFIER_AUTHORITY LabelAuthority = SECURITY_MANDATORY_LABEL_AUTHORITY;
+    PTOKEN Token = (PTOKEN)SeQuerySubjectContextToken(Subject);
+    PACE_HEADER Ace;
+    ULONG Index;
+    PISID Label;
+
+    if (AutoInheritFlags & SEF_AVOID_PRIVILEGE_CHECK) return STATUS_SUCCESS;
+
+    if (Asked->SaclPresent && SepIsAuditList(Asked->Sacl) && !SepSubjectHolds(Subject, &SeSecurityPrivilege))
+        return STATUS_PRIVILEGE_NOT_HELD;
+
+    /* TODO: a trust label above the one of the caller is to be refused */
+    if (!Settled->SaclPresent || Settled->Sacl == NULL) return STATUS_SUCCESS;
+
+    /* The first label is the one that counts, whether it was named or handed down */
+    for (Index = 0; Index < Settled->Sacl->AceCount; Index++)
+    {
+        if (!NT_SUCCESS(RtlGetAce(Settled->Sacl, Index, (PVOID *)&Ace))) return STATUS_INVALID_ACL;
+        if (Ace->AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE) continue;
+
+        Label = (PISID)&((PSYSTEM_MANDATORY_LABEL_ACE)Ace)->SidStart;
+        if (!RtlEqualMemory(&Label->IdentifierAuthority, &LabelAuthority, sizeof(LabelAuthority)))
+            return STATUS_INVALID_PARAMETER;
+        if (Token == NULL) return STATUS_NO_TOKEN;
+
+        if (Label->SubAuthorityCount != 0 &&
+            Label->SubAuthority[Label->SubAuthorityCount - 1] > SepGetTokenIntegrityRid(Token) &&
+            !SepSubjectHolds(Subject, &SeRelabelPrivilege))
+        {
+            return STATUS_PRIVILEGE_NOT_HELD;
+        }
+
+        break;
+    }
+
+    return STATUS_SUCCESS;
+}
+
+/* The same for the list a descriptor names, before anything is added to it */
+NTSTATUS
+SepCheckNamedSacl(
+    _In_ PSECURITY_SUBJECT_CONTEXT Subject,
+    _In_ PSECURITY_DESCRIPTOR Descriptor)
+{
+    SEP_SD_PARTS Named;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (ExGetPreviousMode() == KernelMode) return STATUS_SUCCESS;
+
+    SepReadParts(Descriptor, &Named);
+    SeLockSubjectContext(Subject);
+    Status = SepCheckNewSacl(Subject, &Named, &Named, 0);
+    SeUnlockSubjectContext(Subject);
+
+    return Status;
+}
+
+/* Whether a caller may name this owner, Token being the one that would own by itself */
 static
 NTSTATUS
 SepCheckNewOwner(
     _In_ PSECURITY_SUBJECT_CONTEXT Subject,
     _In_opt_ PTOKEN Token,
-    _In_ PSID Owner,
-    _In_ ULONG AutoInheritFlags)
+    _In_ PSID Owner)
 {
-    LUID_AND_ATTRIBUTES Restore;
-
-    if (AutoInheritFlags & (SEF_AVOID_PRIVILEGE_CHECK | SEF_AVOID_OWNER_CHECK)) return STATUS_SUCCESS;
     if (Token == NULL) return STATUS_INVALID_OWNER;
     if (Token == Subject->ClientToken && !SepCanActForClient(Subject)) return STATUS_INVALID_OWNER;
     if (SepTokenCanOwn(Token, Owner)) return STATUS_SUCCESS;
 
-    Restore.Luid = SeRestorePrivilege;
-    Restore.Attributes = 0;
-
-    if (SepCanActForClient(Subject) &&
-        SepPrivilegeCheck((PTOKEN)SeQuerySubjectContextToken(Subject),
-                          &Restore,
-                          1,
-                          PRIVILEGE_SET_ALL_NECESSARY,
-                          UserMode))
-    {
-        return STATUS_SUCCESS;
-    }
-
-    return STATUS_INVALID_OWNER;
+    return SepSubjectHolds(Subject, &SeRestorePrivilege) ? STATUS_SUCCESS : STATUS_INVALID_OWNER;
 }
 
 /* PUBLIC FUNCTIONS ***********************************************************/
@@ -854,18 +957,7 @@ SeAssignSecurityEx(
     if (Settled.Owner == NULL && (AutoInheritFlags & SEF_DEFAULT_OWNER_FROM_PARENT))
         Settled.Owner = Above.Owner;
 
-    if (Settled.Owner != NULL)
-    {
-        Status = STATUS_SUCCESS;
-        if (ExGetPreviousMode() != KernelMode)
-            Status = SepCheckNewOwner(SubjectContext, Owning, Settled.Owner, AutoInheritFlags);
-        if (!NT_SUCCESS(Status))
-        {
-            SeUnlockSubjectContext(SubjectContext);
-            return Status;
-        }
-    }
-    else
+    if (Settled.Owner == NULL)
     {
         if (Owning == NULL)
         {
@@ -925,6 +1017,14 @@ SeAssignSecurityEx(
     }
 
     if (NT_SUCCESS(Status)) Status = SepAddCreatorLabel(Token, &Settled);
+
+    if (NT_SUCCESS(Status) && ExGetPreviousMode() != KernelMode)
+    {
+        Status = SepCheckNewSacl(SubjectContext, &Asked, &Settled, AutoInheritFlags);
+
+        if (NT_SUCCESS(Status) && !(Control & SE_OWNER_DEFAULTED) && !(AutoInheritFlags & SEF_AVOID_OWNER_CHECK))
+            Status = SepCheckNewOwner(SubjectContext, Owning, Settled.Owner);
+    }
 
     if (NT_SUCCESS(Status))
     {
@@ -1252,7 +1352,7 @@ SeSetSecurityDescriptorInfoEx(
     }
 
     if (NT_SUCCESS(Status) && (Wanted & OWNER_SECURITY_INFORMATION) &&
-        ExGetPreviousMode() != KernelMode)
+        !(AutoInheritFlags & SEF_AVOID_PRIVILEGE_CHECK))
     {
         SECURITY_SUBJECT_CONTEXT Subject;
 
@@ -1260,8 +1360,7 @@ SeSetSecurityDescriptorInfoEx(
         SeLockSubjectContext(&Subject);
         Status = SepCheckNewOwner(&Subject,
                                   (PTOKEN)SeQuerySubjectContextToken(&Subject),
-                                  Next.Owner,
-                                  AutoInheritFlags);
+                                  Next.Owner);
         SeUnlockSubjectContext(&Subject);
         SeReleaseSubjectContext(&Subject);
     }

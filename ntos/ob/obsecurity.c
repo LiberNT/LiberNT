@@ -302,6 +302,7 @@ ObpAssignTokenSecurity(
     NTSTATUS Status;
     PSID LabelSid;
 
+    /* FIXME: the label is to be the one the caller names, else the level of the caller, and the token's own level only for the token of a new process */
     LabelSid = SeMediumMandatorySid;
     if (Token->IntegrityLevelIndex != 0 &&
         Token->IntegrityLevelIndex < Token->UserAndGroupCount)
@@ -312,6 +313,10 @@ ObpAssignTokenSecurity(
     RtlCreateSecurityDescriptor(&Labelled, SECURITY_DESCRIPTOR_REVISION);
     if (Explicit != NULL)
     {
+        /* The caller answers for the list it named, not for the label that is put in it here */
+        Status = SepCheckNamedSacl(&AccessState->SubjectSecurityContext, Explicit);
+        if (!NT_SUCCESS(Status)) return Status;
+
         Labelled.Sbz1 = Explicit->Sbz1;
         Labelled.Control = Explicit->Control & ~SE_SELF_RELATIVE;
         Labelled.Owner = SepGetOwnerFromDescriptor(Explicit);
@@ -349,7 +354,7 @@ ObpAssignTokenSecurity(
                                     NewDescriptor,
                                     NULL,
                                     FALSE,
-                                    SEF_SACL_AUTO_INHERIT,
+                                    SEF_SACL_AUTO_INHERIT | SEF_AVOID_PRIVILEGE_CHECK,
                                     &AccessState->SubjectSecurityContext,
                                     &Type->TypeInfo.GenericMapping,
                                     PagedPool);

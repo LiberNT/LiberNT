@@ -277,9 +277,14 @@ main(void)
     static const PSECURITY_DESCRIPTOR Descriptors[] = { NULL, &Supplied, &Audited };
     static const ACCESS_MASK Masks[] = { ALL_ACCESS, 0x1, MAXIMUM_ALLOWED, ALL_ACCESS | ACCESS_SYSTEM_SECURITY,
                                          ACCESS_SYSTEM_SECURITY, MAXIMUM_ALLOWED | ACCESS_SYSTEM_SECURITY };
+    /* The entries that audit nothing, none at all being the last case, and some that do, for which no list stands too */
+    static const UCHAR Quiet[] = { SYSTEM_MANDATORY_LABEL_ACE_TYPE, SYSTEM_RESOURCE_ATTRIBUTE_ACE_TYPE,
+                                   SYSTEM_PROCESS_TRUST_LABEL_ACE_TYPE, SYSTEM_ACCESS_FILTER_ACE_TYPE, 0 };
+    static const UCHAR Heard[] = { SYSTEM_AUDIT_ACE_TYPE, SYSTEM_SCOPED_POLICY_ID_ACE_TYPE, SYSTEM_AUDIT_CALLBACK_ACE_TYPE,
+                                   ACCESS_ALLOWED_ACE_TYPE, 0 };
     AUX_ACCESS_DATA Data;
     ACCESS_STATE State;
-    ULONG Mode, i, j, k, Holder;
+    ULONG Mode, i, j, k, Holder, Kind;
 
     Label.Acl.AceCount = Audit.Acl.AceCount = 1;
     Label.Ace.AceType = SYSTEM_MANDATORY_LABEL_ACE_TYPE;
@@ -315,15 +320,24 @@ main(void)
     HOST_CHECK(Object.Header.PointerCount == 0 && State.PreviouslyGrantedAccess == 0 && Contexts == 1);
     SecurityStatus = STATUS_SUCCESS;
 
-    for (i = 0; i < RTL_NUMBER_OF(Descriptors); i++)
+    for (Kind = 0; Kind < RTL_NUMBER_OF(Quiet); Kind++)
     {
-        for (j = 0; j < RTL_NUMBER_OF(Masks); j++)
+        const BOOLEAN Last = (Kind == RTL_NUMBER_OF(Quiet) - 1);
+
+        Label.Ace.AceType = Quiet[Kind];
+        Label.Acl.AceCount = !Last;
+        Audit.Ace.AceType = Heard[Kind];
+        ((PISECURITY_DESCRIPTOR)&Audited)->Sacl = Last ? NULL : &Audit.Acl;
+        for (i = 0; i < RTL_NUMBER_OF(Descriptors); i++)
         {
-            for (k = 0; k < 32; k++)
+            for (j = 0; j < RTL_NUMBER_OF(Masks); j++)
             {
-                for (Holder = 0; Holder < RTL_NUMBER_OF(Holders); Holder++)
-                    CheckSystemSecurity(k & 1, (k & 2) != 0, Descriptors[i], Masks[j], (k & 4) ? UserMode : KernelMode,
-                                        (k & 8) != 0, Holder, (k & 16) != 0);
+                for (k = 0; k < 32; k++)
+                {
+                    for (Holder = 0; Holder < RTL_NUMBER_OF(Holders); Holder++)
+                        CheckSystemSecurity(k & 1, (k & 2) != 0, Descriptors[i], Masks[j], (k & 4) ? UserMode : KernelMode,
+                                            (k & 8) != 0, Holder, (k & 16) != 0);
+                }
             }
         }
     }

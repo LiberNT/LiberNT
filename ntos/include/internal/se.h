@@ -921,6 +921,11 @@ SepCanActForClient(
 }
 
 NTSTATUS
+SepCheckNamedSacl(
+    _In_ PSECURITY_SUBJECT_CONTEXT Subject,
+    _In_ PSECURITY_DESCRIPTOR Descriptor);
+
+NTSTATUS
 SepPackPrivileges(
     _In_reads_(Count) const LUID_AND_ATTRIBUTES *Privileges,
     _In_ ULONG Count,

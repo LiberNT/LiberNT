@@ -554,21 +554,35 @@ ObpReleaseHandleCachedReferences(IN PHANDLE_TABLE HandleTable,
 #endif
 }
 
+/* A list that is named but not there counts as one that audits; labels, attributes and filters audit nothing */
 static
 BOOLEAN
-ObpSaclHasAuditAces(IN PISECURITY_DESCRIPTOR SecurityDescriptor)
+ObpSaclHasAuditAces(
+    _In_ PISECURITY_DESCRIPTOR SecurityDescriptor)
 {
-    PACL Sacl;
+    PACL Sacl = SepGetSaclFromDescriptor(SecurityDescriptor);
     PACE_HEADER Ace;
     ULONG Index;
 
-    Sacl = SepGetSaclFromDescriptor(SecurityDescriptor);
-    if (!Sacl) return FALSE;
+    if (Sacl == NULL) return TRUE;
+
     for (Index = 0; Index < Sacl->AceCount; Index++)
     {
-        if (!NT_SUCCESS(RtlGetAce(Sacl, Index, (PVOID*)&Ace))) break;
-        if (Ace->AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE) return TRUE;
+        if (!NT_SUCCESS(RtlGetAce(Sacl, Index, (PVOID *)&Ace))) return TRUE;
+
+        switch (Ace->AceType)
+        {
+            case SYSTEM_MANDATORY_LABEL_ACE_TYPE:
+            case SYSTEM_RESOURCE_ATTRIBUTE_ACE_TYPE:
+            case SYSTEM_PROCESS_TRUST_LABEL_ACE_TYPE:
+            case SYSTEM_ACCESS_FILTER_ACE_TYPE:
+                break;
+
+            default:
+                return TRUE;
+        }
     }
+
     return FALSE;
 }
 

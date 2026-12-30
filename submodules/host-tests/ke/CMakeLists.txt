@@ -158,6 +158,14 @@ host_c_test(NAME se.privilege_level SOURCE t_se_privilege_level.c COMPONENT ntos
     SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/acl.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/sd.c
         ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/accessmask.c
     INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl)
+host_c_test(NAME ob.token_label SOURCE t_ob_token_label.c COMPONENT ntoskrnl LIBS $<TARGET_OBJECTS:ke_rtl_tables>
+    SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/acl.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/sd.c
+        ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/accessmask.c
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl)
+host_c_test(NAME se.creator_sacl SOURCE t_se_creator_sacl.c COMPONENT ntoskrnl LIBS $<TARGET_OBJECTS:ke_rtl_tables>
+    SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/acl.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/sd.c
+        ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/accessmask.c
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl)
 host_c_test(NAME se.audit_client SOURCE t_se_audit_client.c COMPONENT ntoskrnl)
 host_c_test(NAME se.token_admin SOURCE t_se_token_admin.c COMPONENT ntoskrnl LIBS $<TARGET_OBJECTS:ke_rtl_tables>
     SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/sidhash.c
