@@ -1211,11 +1211,20 @@ static HRESULT WINAPI import_FindMethod(IMetaDataImport *iface, mdTypeDef type_d
     {
         const COR_SIGNATURE *cur_sig;
         ULONG cur_sig_len;
+#ifdef __LIBERNT__
+        ULONG flags;
+
+        hr = IMetaDataImport_GetMethodProps(iface, cur_method, NULL, NULL, 0, NULL, &flags, &cur_sig, &cur_sig_len, NULL,
+                                            NULL);
+        if (FAILED(hr)) break;
+        if ((flags & mdMemberAccessMask) && (!(len && sig_blob) || (len == cur_sig_len && !memcmp(cur_sig, sig_blob, len))))
+#else
 
         hr = IMetaDataImport_GetMethodProps(iface, cur_method, NULL, NULL, 0, NULL, NULL, &cur_sig, &cur_sig_len, NULL,
                                             NULL);
         if (FAILED(hr)) break;
         if (!(len && sig_blob) || (len == cur_sig_len && !memcmp(cur_sig, sig_blob, len)))
+#endif
         {
             found = TRUE;
             break;
@@ -1247,11 +1256,20 @@ static HRESULT WINAPI import_FindField(IMetaDataImport *iface, mdTypeDef type_de
     {
         const COR_SIGNATURE *cur_sig;
         ULONG cur_sig_len;
+#ifdef __LIBERNT__
+        ULONG flags;
+
+        hr = IMetaDataImport_GetFieldProps(iface, cur_field, NULL, NULL, 0, NULL, &flags, &cur_sig, &cur_sig_len, NULL,
+                                           NULL, NULL);
+        if (FAILED(hr)) break;
+        if ((flags & fdFieldAccessMask) && (!(len && sig_blob) || (len == cur_sig_len && !memcmp(cur_sig, sig_blob, len))))
+#else
 
         hr = IMetaDataImport_GetFieldProps(iface, cur_field, NULL, NULL, 0, NULL, NULL, &cur_sig, &cur_sig_len, NULL,
                                            NULL, NULL);
         if (FAILED(hr)) break;
         if (!(len && sig_blob) || (len && sig_blob && len == cur_sig_len && !memcmp(cur_sig, sig_blob, len)))
+#endif
         {
             found = TRUE;
             break;
