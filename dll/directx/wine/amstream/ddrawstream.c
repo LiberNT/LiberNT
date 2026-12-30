@@ -785,6 +785,23 @@ static HRESULT WINAPI ddrawstream_check_pixel_format(const DDSURFACEDESC *format
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+static HRESULT check_new_size(const struct ddraw_stream *stream, const DDSURFACEDESC *format)
+{
+    DDSURFACEDESC desc = *format;
+
+    if ((format->dwFlags & DDSD_PIXELFORMAT) || !(format->dwFlags & (DDSD_WIDTH | DDSD_HEIGHT)))
+        return S_OK;
+    if (format->dwWidth == stream->format.width && format->dwHeight == stream->format.height)
+        return S_OK;
+    if (stream->peer && stream->sample_refs > 0)
+        return MS_E_SAMPLEALLOC;
+
+    desc.dwFlags |= DDSD_PIXELFORMAT;
+    return ddrawstream_check_pixel_format(&desc);
+}
+#endif
+
 static HRESULT WINAPI ddraw_IDirectDrawMediaStream_SetFormat(IDirectDrawMediaStream *iface,
         const DDSURFACEDESC *format, IDirectDrawPalette *palette)
 {
@@ -802,6 +819,14 @@ static HRESULT WINAPI ddraw_IDirectDrawMediaStream_SetFormat(IDirectDrawMediaStr
         return hr;
 
     EnterCriticalSection(&stream->cs);
+
+#ifdef __LIBERNT__
+    if (FAILED(hr = check_new_size(stream, format)))
+    {
+        LeaveCriticalSection(&stream->cs);
+        return hr;
+    }
+#endif
 
     old_format = stream->format;
     stream->format.flags = format->dwFlags & (DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT);

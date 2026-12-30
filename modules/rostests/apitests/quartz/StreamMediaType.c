@@ -1,7 +1,8 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A DirectDraw stream offers the media type of the surface format that was set and accepts RGB types only
+ * PURPOSE:     A DirectDraw stream offers the media type of the surface format that was set, accepts RGB types only and
+ *              refuses a new size with an unusable pixel format
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -74,6 +75,56 @@ CheckFormat(IDirectDrawMediaStream *Stream, IPin *Pin, const char *Name, DWORD W
     ok(Result == Accepted, "%s: the query returned %08lx, expected %08lx\n", Name, Result, Accepted);
 }
 
+static void
+CheckNewSize(IDirectDrawMediaStream *Stream, IPin *Pin, const char *Name, DWORD Width, DWORD Height, DWORD Flags,
+             DWORD Code, DWORD Bits, HRESULT Expected)
+{
+    ULONG SampleSize = Expected == S_OK ? Width * Height : 100 * 100 * 4;
+    IEnumMediaTypes *Types;
+    AM_MEDIA_TYPE *Offered = NULL;
+    DDSURFACEDESC Format;
+    ULONG Count = 0;
+    HRESULT Result;
+
+    ZeroMemory(&Format, sizeof(Format));
+    Format.dwSize = sizeof(Format);
+    Format.dwFlags = DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+    Format.dwWidth = 100;
+    Format.dwHeight = 100;
+    Format.ddpfPixelFormat.dwSize = sizeof(Format.ddpfPixelFormat);
+    Format.ddpfPixelFormat.dwFlags = DDPF_RGB;
+    Format.ddpfPixelFormat.dwRGBBitCount = 32;
+    Format.ddpfPixelFormat.dwRBitMask = 0xff0000;
+    Format.ddpfPixelFormat.dwGBitMask = 0x00ff00;
+    Format.ddpfPixelFormat.dwBBitMask = 0x0000ff;
+    Result = IDirectDrawMediaStream_SetFormat(Stream, &Format, NULL);
+    ok(Result == S_OK, "%s: the first format was refused with %08lx\n", Name, Result);
+
+    Format.dwFlags = DDSD_WIDTH | DDSD_HEIGHT;
+    Format.dwWidth = Width;
+    Format.dwHeight = Height;
+    Format.ddpfPixelFormat.dwFlags = Flags;
+    Format.ddpfPixelFormat.dwFourCC = Code;
+    Format.ddpfPixelFormat.dwRGBBitCount = Bits;
+    Result = IDirectDrawMediaStream_SetFormat(Stream, &Format, NULL);
+    ok(Result == Expected, "%s: the new size returned %08lx, expected %08lx\n", Name, Result, Expected);
+
+    Result = IPin_EnumMediaTypes(Pin, &Types);
+    ok(Result == S_OK, "%s: no enumerator, %08lx\n", Name, Result);
+    if (Result != S_OK)
+        return;
+    Result = IEnumMediaTypes_Next(Types, 1, &Offered, &Count);
+    ok(Result == S_OK, "%s: no media type, %08lx\n", Name, Result);
+    if (Result == S_OK && Offered != NULL)
+    {
+        ok(Offered->lSampleSize == SampleSize, "%s: a sample has %lu bytes, expected %lu\n",
+           Name, Offered->lSampleSize, SampleSize);
+        CoTaskMemFree(Offered->pbFormat);
+        CoTaskMemFree(Offered);
+    }
+    IEnumMediaTypes_Release(Types);
+}
+
 START_TEST(StreamMediaType)
 {
     IAMMultiMediaStream *Streams = NULL;
@@ -109,6 +160,12 @@ START_TEST(StreamMediaType)
                     &MEDIASUBTYPE_YUY2, VFW_E_TYPE_NOT_ACCEPTED, 320 * 240 * 2);
         CheckFormat(DrawStream, Pin, "YV12", 320, DDPF_FOURCC, MAKEFOURCC('Y', 'V', '1', '2'), 12,
                     &MEDIASUBTYPE_YV12, VFW_E_TYPE_NOT_ACCEPTED, 320 * 240 * 3 / 2);
+        CheckNewSize(DrawStream, Pin, "new size, 32 bits", 320, 240, DDPF_RGB, 0, 32, S_OK);
+        CheckNewSize(DrawStream, Pin, "same size, no pixel format", 100, 100, 0, 0, 0, S_OK);
+        CheckNewSize(DrawStream, Pin, "new size, no pixel format", 320, 240, 0, 0, 0, DDERR_INVALIDSURFACETYPE);
+        CheckNewSize(DrawStream, Pin, "new size, no bit count", 320, 240, DDPF_RGB, 0, 0, DDERR_INVALIDSURFACETYPE);
+        CheckNewSize(DrawStream, Pin, "new size, code without bit count", 320, 240, DDPF_FOURCC,
+                     MAKEFOURCC('Y', 'U', 'Y', '2'), 0, E_INVALIDARG);
     }
 
     if (Pin)

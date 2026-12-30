@@ -1,7 +1,8 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A DirectDraw stream offers the media type of the surface format that was set and accepts RGB types only
+ * PURPOSE:     A DirectDraw stream offers the media type of the surface format that was set, accepts RGB types only and
+ *              refuses a new size with an unusable pixel format
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -18,6 +19,8 @@ DEFINE_GUID(GUID_NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 #include <string.h>
 
 static BOOL FailAllocations;
+static LONG AcceptedWidth, AcceptedHeight;
+static UINT AcceptQueries;
 
 LPVOID WINAPI CoTaskMemAlloc(SIZE_T Size)
 {
@@ -27,6 +30,11 @@ LPVOID WINAPI CoTaskMemAlloc(SIZE_T Size)
 void WINAPI CoTaskMemFree(LPVOID Memory)
 {
     free(Memory);
+}
+
+void WINAPI FreeMediaType(AM_MEDIA_TYPE *Type)
+{
+    free(Type->pbFormat);
 }
 
 void WINAPI EnterCriticalSection(LPCRITICAL_SECTION Section)
@@ -136,6 +144,88 @@ CheckFormatBlock(struct ddraw_stream *Stream, const char *Name, const GUID *Subt
     CoTaskMemFree(Type.pbFormat);
 }
 
+static HRESULT WINAPI
+PeerQueryAccept(IPin *Pin, const AM_MEDIA_TYPE *Type)
+{
+    const VIDEOINFO *Video = (const VIDEOINFO *)Type->pbFormat;
+
+    AcceptQueries++;
+    AcceptedWidth = Video->bmiHeader.biWidth;
+    AcceptedHeight = Video->bmiHeader.biHeight;
+    return S_OK;
+}
+
+static void
+CheckNewSize(const char *Name, IPin *Peer, LONG SampleReferences, DWORD Width, DWORD Height,
+             const DDPIXELFORMAT *PixelFormat, HRESULT Expected)
+{
+    struct ddraw_stream *Stream = calloc(1, sizeof(*Stream));
+    BOOL Changed = Width != 100 || Height != 100;
+    DDSURFACEDESC Format;
+    HRESULT Result;
+
+    Stream->IDirectDrawMediaStream_iface.lpVtbl = &ddraw_IDirectDrawMediaStream_Vtbl;
+    Stream->peer = Peer;
+    Stream->using_private_allocator = TRUE;
+    Stream->sample_refs = SampleReferences;
+    Stream->format.width = 100;
+    Stream->format.height = 100;
+    Stream->format.pf.dwSize = sizeof(DDPIXELFORMAT);
+    Stream->format.pf.dwFlags = DDPF_RGB;
+    Stream->format.pf.dwRGBBitCount = 32;
+
+    memset(&Format, 0, sizeof(Format));
+    Format.dwSize = sizeof(Format);
+    Format.dwFlags = DDSD_WIDTH | DDSD_HEIGHT;
+    Format.dwWidth = Width;
+    Format.dwHeight = Height;
+    Format.ddpfPixelFormat = *PixelFormat;
+    AcceptQueries = 0;
+    AcceptedWidth = AcceptedHeight = 0;
+    Result = ddraw_IDirectDrawMediaStream_SetFormat(&Stream->IDirectDrawMediaStream_iface, &Format, NULL);
+    HOST_CHECK_MSG(Result == Expected, "%s: returned %08x, expected %08x", Name, (unsigned)Result, (unsigned)Expected);
+    if (Expected == S_OK)
+    {
+        HOST_CHECK_MSG(Stream->format.width == Width && Stream->format.height == Height, "%s: the size is %ux%u",
+                       Name, (unsigned)Stream->format.width, (unsigned)Stream->format.height);
+        HOST_CHECK_MSG(AcceptQueries == (Peer && Changed), "%s: %u queries", Name, AcceptQueries);
+        if (Peer && Changed)
+            HOST_CHECK_MSG(AcceptedWidth == (LONG)Width && AcceptedHeight == -(LONG)Height,
+                           "%s: %dx%d was offered", Name, (int)AcceptedWidth, (int)AcceptedHeight);
+    }
+    else
+    {
+        HOST_CHECK_MSG(Stream->format.width == 100 && Stream->format.height == 100 && Stream->format.flags == 0,
+                       "%s: the format changed to %ux%u with flags %x", Name, (unsigned)Stream->format.width,
+                       (unsigned)Stream->format.height, (unsigned)Stream->format.flags);
+        HOST_CHECK_MSG(AcceptQueries == 0, "%s: %u queries", Name, AcceptQueries);
+    }
+    free(Stream);
+}
+
+static void
+CheckNewSizes(void)
+{
+    static const DDPIXELFORMAT Empty = { 0 };
+    static const DDPIXELFORMAT NoBits = { sizeof(NoBits), DDPF_RGB };
+    static const DDPIXELFORMAT Rgb32 = { sizeof(Rgb32), DDPF_RGB, 0, { 32 }, { 0xff0000 }, { 0xff00 }, { 0xff } };
+    static const DDPIXELFORMAT CodeNoBits = { sizeof(CodeNoBits), DDPF_FOURCC, MAKEFOURCC('Y', 'U', 'Y', '2') };
+    static const IPinVtbl PeerVtbl = { .QueryAccept = PeerQueryAccept };
+    IPin Peer = { &PeerVtbl };
+
+    CheckNewSize("free stream, RGB32", NULL, 0, 320, 240, &Rgb32, S_OK);
+    CheckNewSize("free stream, same size", NULL, 0, 100, 100, &Empty, S_OK);
+    CheckNewSize("free stream, no pixel format", NULL, 0, 320, 240, &Empty, DDERR_INVALIDSURFACETYPE);
+    CheckNewSize("free stream, no bit count", NULL, 0, 320, 240, &NoBits, DDERR_INVALIDSURFACETYPE);
+    CheckNewSize("free stream, code without bit count", NULL, 0, 320, 240, &CodeNoBits, E_INVALIDARG);
+    CheckNewSize("connected stream, RGB32", &Peer, 0, 320, 240, &Rgb32, S_OK);
+    CheckNewSize("connected stream, same size", &Peer, 0, 100, 100, &Empty, S_OK);
+    CheckNewSize("connected stream with samples", &Peer, 1, 320, 240, &Empty, MS_E_SAMPLEALLOC);
+    CheckNewSize("connected stream, no pixel format", &Peer, 0, 320, 240, &Empty, DDERR_INVALIDSURFACETYPE);
+    CheckNewSize("connected stream, no bit count", &Peer, 0, 320, 240, &NoBits, DDERR_INVALIDSURFACETYPE);
+    CheckNewSize("connected stream, code without bit count", &Peer, 0, 320, 240, &CodeNoBits, E_INVALIDARG);
+}
+
 int main(void)
 {
     static struct ddraw_stream Stream;
@@ -170,6 +260,8 @@ int main(void)
     Stream.peer = &Stream.IPin_iface;
     Stream.mt.subtype = MEDIASUBTYPE_RGB24;
     CheckOffered(&Stream, "32 bits set on a connected stream", &MEDIASUBTYPE_RGB32, 320 * 240 * 4);
+
+    CheckNewSizes();
 
     FailAllocations = TRUE;
     Result = enum_media_types_Next(&Enumerator.IEnumMediaTypes_iface, 1, &Type, &Count);
