@@ -132,6 +132,11 @@ BcdDeleteElement(
     _In_ PBCD_OBJECT Object,
     _In_ ULONG Element);
 
+ULONG
+BcdReplaceSignature(
+    _In_ ULONG OldSignature,
+    _In_ ULONG NewSignature);
+
 PVOID
 BcdGetStoreImage(
     _Out_ PULONG Size);

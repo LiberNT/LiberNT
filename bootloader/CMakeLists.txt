@@ -89,6 +89,10 @@ function(bootloader_efi_application _target _entry)
     add_dependencies(${_target} xdk)
 endfunction()
 
+libernt_standard_disk_signature(_standard_signature)
+set_property(SOURCE lib/disk.c bootmgr/signature.c
+    APPEND PROPERTY COMPILE_DEFINITIONS LIBERNT_STANDARD_SIGNATURE=0x${_standard_signature})
+
 list(APPEND BOOTLIB_COMMON_SOURCE
     lib/bcd.c
     lib/cdfs.c
@@ -212,6 +216,7 @@ add_executable(bootmgfw
     bootmgr/app.c
     bootmgr/logo.c
     bootmgr/main.c
+    bootmgr/signature.c
     bootmgr/startup.c)
 if(ARCH STREQUAL "ppc")
     set_target_properties(bootmgfw PROPERTIES OUTPUT_NAME bootmgr)
@@ -442,6 +447,7 @@ if(ARCH STREQUAL "amd64" OR ARCH STREQUAL "i386")
         bootmgr/app.c
         bootmgr/logo.c
         bootmgr/main.c
+        bootmgr/signature.c
         bootmgr/startup.c)
     set_target_properties(bootmgrpcat PROPERTIES OUTPUT_NAME bootmgr)
     bootloader_pcat_application(bootmgrpcat 0x00800000)

@@ -67,6 +67,7 @@ if(NOT CMAKE_HOST_WIN32)
 
     add_executable(bootloader_disk_short_size t_disk_short_size.c)
     target_compile_features(bootloader_disk_short_size PRIVATE c_std_11)
+    target_compile_definitions(bootloader_disk_short_size PRIVATE LIBERNT_STANDARD_SIGNATURE=0x21658107)
     target_compile_options(bootloader_disk_short_size PRIVATE
         -g -O1 -fshort-wchar -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(bootloader_disk_short_size PRIVATE -fsanitize=address,undefined)
@@ -192,6 +193,16 @@ if(NOT CMAKE_HOST_WIN32)
         ${BOOTLOADER_TEST_ROOT}/sdk/lib/rtl
         ${BOOTLOADER_TEST_ROOT}/sdk/lib/inflib
         ${BOOTLOADER_TEST_ROOT}/sdk/include/reactos)
+    add_executable(bootloader_disk_signature t_disk_signature.c
+        ${BOOTLOADER_TEST_ROOT}/sdk/lib/3rdparty/fatfs/ff.c ${BOOTLOADER_TEST_ROOT}/sdk/lib/3rdparty/fatfs/ffunicode.c)
+    target_compile_definitions(bootloader_disk_signature PRIVATE LIBERNT_STANDARD_SIGNATURE=0x21658107)
+    target_include_directories(bootloader_disk_signature BEFORE PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/storeenv ${BOOTLOADER_TEST_ROOT}/bootloader/lib
+        ${BOOTLOADER_TEST_ROOT}/sdk/lib/3rdparty/fatfs)
+    target_include_directories(bootloader_disk_signature PRIVATE ${BOOTLOADER_TEST_ROOT}/bootloader/include)
+    target_link_libraries(bootloader_disk_signature PRIVATE bootloader_test_cmlib)
+    add_test(NAME bootloader.disk_signature COMMAND bootloader_disk_signature)
+    set_tests_properties(bootloader.disk_signature PROPERTIES TIMEOUT 120 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
     add_executable(bootloader_hive_value_data t_hive_value_data.c)
     target_link_libraries(bootloader_hive_value_data PRIVATE bootloader_test_cmlib)
     add_executable(hive_primary_commit t_hive_primary_commit.c)

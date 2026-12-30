@@ -38,6 +38,7 @@ typedef struct _EXFAT_VOLUME
 } EXFAT_VOLUME, *PEXFAT_VOLUME;
 
 static PEXFAT_VOLUME ExFatVolume;
+static BOOLEAN ExFatWritable;
 
 PARTITION VolToPart[FF_VOLUMES] = {{0, 0}};
 
@@ -121,18 +122,13 @@ ExFatIsExFat(VOID)
     return ExFatVolume && ExFatVolume->FileSystem.fs_type == FS_EXFAT;
 }
 
-PVOID
-ExFatReadFile(
+static
+BOOLEAN
+ExFatConvertPath(
     _In_ PCSTR Path,
-    _Out_ PULONG Size)
+    _Out_writes_z_(EXFAT_PATH_CHARS) PSTR FatPath)
 {
-    CHAR FatPath[EXFAT_PATH_CHARS];
-    PVOID Data;
-    FIL File;
-    UINT Read;
     ULONG i;
-
-    *Size = 0;
 
     while (*Path == '\\' || *Path == '/')
         Path++;
@@ -142,13 +138,27 @@ ExFatReadFile(
     FatPath[2] = '/';
     for (i = 0; Path[i] != ANSI_NULL; i++)
     {
-        if (i + 4 >= sizeof(FatPath))
-            return NULL;
+        if (i + 4 >= EXFAT_PATH_CHARS)
+            return FALSE;
         FatPath[i + 3] = (Path[i] == '\\') ? '/' : Path[i];
     }
     FatPath[i + 3] = ANSI_NULL;
+    return TRUE;
+}
 
-    if (!ExFatVolume || f_open(&File, FatPath, FA_READ) != FR_OK)
+PVOID
+ExFatReadFile(
+    _In_ PCSTR Path,
+    _Out_ PULONG Size)
+{
+    CHAR FatPath[EXFAT_PATH_CHARS];
+    PVOID Data;
+    FIL File;
+    UINT Read;
+
+    *Size = 0;
+
+    if (!ExFatConvertPath(Path, FatPath) || !ExFatVolume || f_open(&File, FatPath, FA_READ) != FR_OK)
         return NULL;
 
     Data = (f_size(&File) <= MAXULONG) ? FwAllocatePages((SIZE_T)f_size(&File)) : NULL;
@@ -165,11 +175,42 @@ ExFatReadFile(
     return Data;
 }
 
+/* Only the data of the file is replaced, so no cluster is allocated or freed */
+BOOLEAN
+ExFatRewriteFile(
+    _In_ PCSTR Path,
+    _In_reads_bytes_(Size) const VOID* Data,
+    _In_ ULONG Size)
+{
+    CHAR FatPath[EXFAT_PATH_CHARS];
+    FIL File;
+    UINT Written;
+    BOOLEAN Success = FALSE;
+
+    if (!ExFatVolume || !ExFatConvertPath(Path, FatPath))
+        return FALSE;
+
+    ExFatWritable = TRUE;
+    if (f_open(&File, FatPath, FA_WRITE | FA_OPEN_EXISTING) == FR_OK)
+    {
+        Success = Size <= f_size(&File) &&
+                  f_write(&File, Data, Size, &Written) == FR_OK &&
+                  Written == Size;
+        if (f_close(&File) != FR_OK)
+            Success = FALSE;
+    }
+    ExFatWritable = FALSE;
+    return Success;
+}
+
 DSTATUS
 disk_initialize(
     BYTE PhysicalDrive)
 {
-    return (PhysicalDrive == 0 && ExFatVolume) ? STA_PROTECT : STA_NOINIT;
+    if (PhysicalDrive != 0 || !ExFatVolume)
+        return STA_NOINIT;
+
+    return ExFatWritable ? 0 : STA_PROTECT;
 }
 
 DSTATUS
@@ -255,11 +296,33 @@ disk_write(
     LBA_t Sector,
     UINT Count)
 {
-    UNREFERENCED_PARAMETER(PhysicalDrive);
-    UNREFERENCED_PARAMETER(Buffer);
-    UNREFERENCED_PARAMETER(Sector);
-    UNREFERENCED_PARAMETER(Count);
-    return RES_WRPRT;
+    PEXFAT_VOLUME Volume = ExFatVolume;
+    ULONG i;
+
+    if (!ExFatWritable)
+        return RES_WRPRT;
+
+    if (PhysicalDrive != 0 || !Volume || !Buffer || !Count ||
+        Sector >= Volume->SectorCount || Count > Volume->SectorCount - Sector ||
+        Count > MAXULONG / Volume->BytesPerSector)
+    {
+        return RES_PARERR;
+    }
+
+    for (i = 0; i < EXFAT_CACHE_BLOCKS; i++)
+    {
+        if (Volume->CacheTags[i] != EXFAT_CACHE_EMPTY &&
+            Volume->CacheTags[i] >= Sector / Volume->CacheBlockSectors &&
+            Volume->CacheTags[i] <= (Sector + Count - 1) / Volume->CacheBlockSectors)
+        {
+            Volume->CacheTags[i] = EXFAT_CACHE_EMPTY;
+        }
+    }
+
+    return DkWrite(&Volume->Device,
+                   (ULONGLONG)Sector * Volume->BytesPerSector,
+                   Count * Volume->BytesPerSector,
+                   Buffer) ? RES_OK : RES_ERROR;
 }
 
 DRESULT
@@ -274,7 +337,7 @@ disk_ioctl(
     switch (Command)
     {
         case CTRL_SYNC:
-            return RES_OK;
+            return DkFlush(&ExFatVolume->Device) ? RES_OK : RES_ERROR;
 
         case GET_SECTOR_COUNT:
             *(LBA_t*)Buffer = ExFatVolume->SectorCount;
@@ -295,7 +358,13 @@ disk_ioctl(
 DWORD
 get_fattime(VOID)
 {
-    return (1U << 21) | (1U << 16);
+    TIME_FIELDS Time;
+
+    if (!FwGetTime(&Time) || Time.Year < 1980 || Time.Year > 2107)
+        return (1U << 21) | (1U << 16);
+
+    return ((DWORD)(Time.Year - 1980) << 25) | ((DWORD)Time.Month << 21) | ((DWORD)Time.Day << 16) |
+           ((DWORD)Time.Hour << 11) | ((DWORD)Time.Minute << 5) | ((DWORD)Time.Second / 2);
 }
 
 void*

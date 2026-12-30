@@ -172,6 +172,15 @@ PVOID FsReadFile(PDK_DEVICE Device, PCWSTR Path, PULONG Size)
     return NULL;
 }
 
+BOOLEAN FsRewriteFile(PDK_DEVICE Device, PCWSTR Path, const VOID* Data, ULONG Size)
+{
+    UNREFERENCED_PARAMETER(Device);
+    UNREFERENCED_PARAMETER(Path);
+    UNREFERENCED_PARAMETER(Data);
+    UNREFERENCED_PARAMETER(Size);
+    return FALSE;
+}
+
 int _wcsicmp(const WCHAR* First, const WCHAR* Second)
 {
     UNREFERENCED_PARAMETER(First);

@@ -81,6 +81,7 @@ typedef struct _FW_VOLUME_SCAN
 int _wcsicmp(const WCHAR* First, const WCHAR* Second);
 BOOLEAN DkRead(PDK_DEVICE Device, ULONGLONG Offset, ULONG Length, PVOID Buffer);
 PVOID FsReadFile(PDK_DEVICE Device, PCWSTR Path, PULONG Size);
+BOOLEAN FsRewriteFile(PDK_DEVICE Device, PCWSTR Path, const VOID* Data, ULONG Size);
 VOID FwFreePages(PVOID Memory, SIZE_T Size);
 BOOLEAN FwGetDisk(ULONG Index, PDK_DEVICE Disk);
 BOOLEAN FwReadBlocks(PVOID Firmware, ULONGLONG Block, ULONG Count, PVOID Buffer);

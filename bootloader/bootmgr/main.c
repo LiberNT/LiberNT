@@ -1086,6 +1086,7 @@ BlMain(VOID)
     LONG Timeout;
 
     FwDebugAnnounce("LiberNT Boot Manager", TRUE);
+    BmMakeBootDiskUnique();
     Store = BmReadStore(BmStorePath, RTL_NUMBER_OF(BmStorePath), &Size);
 
     RtlStringCchCopyW(BmTitle, RTL_NUMBER_OF(BmTitle), BM_DEFAULT_TITLE);
