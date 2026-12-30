@@ -10,16 +10,20 @@
 #include <windows.h>
 #include <mmsystem.h>
 #include <mmreg.h>
+#include <msacm.h>
 #include <objbase.h>
 #include <dmusici.h>
 
 #define DATA_SIZE 800
 
 typedef HRESULT (WINAPI *PFN_GET_CLASS_OBJECT)(REFCLSID, REFIID, void **);
+typedef MMRESULT (ACMAPI *PFN_FORMAT_SUGGEST)(HACMDRIVER, LPWAVEFORMATEX, LPWAVEFORMATEX, DWORD, DWORD);
 
 #define HAS_FORMAT 1
 #define HAS_DATA 2
 #define DATA_FIRST 4
+#define HAS_SAMPLES 8
+#define NO_SAMPLES 16
 
 typedef struct _WAVE_FILE
 {
@@ -48,6 +52,34 @@ static const WAVE_FILE Files[] =
     { "coded format with a cut extra part", HAS_FORMAT | HAS_DATA, 18, { WAVE_FORMAT_ADPCM, 1, 8000, 4096, 256, 4, 32 }, E_INVALIDARG },
 };
 
+static const WAVE_FILE CodedFiles[] =
+{
+    { "coded format with a sample count", HAS_SAMPLES | HAS_FORMAT | HAS_DATA, 18, { WAVE_FORMAT_ALAW, 1, 8000, 8000, 1, 8 }, S_OK },
+    { "coded format without a sample count", HAS_FORMAT | HAS_DATA, 18, { WAVE_FORMAT_ALAW, 1, 8000, 8000, 1, 8 }, DSERR_BADFORMAT },
+    { "coded format with no samples", NO_SAMPLES | HAS_FORMAT | HAS_DATA, 18, { WAVE_FORMAT_ALAW, 1, 8000, 8000, 1, 8 }, DSERR_BADFORMAT },
+};
+
+typedef struct _OTHER_FILE
+{
+    const char *Name;
+    const char *Start;
+    DWORD StartSize;
+    BOOL HasWave;
+    HRESULT Result;
+} OTHER_FILE;
+
+static const OTHER_FILE OtherFiles[] =
+{
+    { "empty file", "", 0, FALSE, E_INVALIDARG },
+    { "cut file", "RIFF", 4, FALSE, E_INVALIDARG },
+    { "file without a type", "RIFF\4\0\0\0", 8, FALSE, E_INVALIDARG },
+    { "picture file", "RIFF\4\0\0\0AVI ", 12, FALSE, E_INVALIDARG },
+    { "list with the type of a wave", "LIST\4\0\0\0WAVE", 12, FALSE, E_INVALIDARG },
+    { "text", "This is not a wave file.", 24, FALSE, E_INVALIDARG },
+    { "wave behind another file", "RIFF\4\0\0\0AVI ", 12, TRUE, S_OK },
+    { "wave behind a chunk", "JUNK\3\0\0\0abc", 12, TRUE, S_OK },
+};
+
 static BYTE *
 Append(BYTE *Position, const void *Data, DWORD Size)
 {
@@ -68,6 +100,13 @@ BuildFile(const WAVE_FILE *File, BYTE *Buffer)
     DWORD Type = mmioFOURCC('W', 'A', 'V', 'E'), Size;
 
     Position = Append(Position, &Type, sizeof(Type));
+    if (File->Chunks & (HAS_SAMPLES | NO_SAMPLES))
+    {
+        DWORD Samples = File->Chunks & HAS_SAMPLES ? DATA_SIZE : 0;
+
+        Position = AppendHeader(Position, mmioFOURCC('f', 'a', 'c', 't'), sizeof(Samples));
+        Position = Append(Position, &Samples, sizeof(Samples));
+    }
     if (File->Chunks & DATA_FIRST)
         Position = AppendHeader(Position, mmioFOURCC('d', 'a', 't', 'a'), DATA_SIZE) + DATA_SIZE;
     if (File->Chunks & HAS_FORMAT)
@@ -107,10 +146,49 @@ LoadFile(IClassFactory *Factory, const BYTE *File, DWORD Size)
     return Result;
 }
 
+static void
+CheckDescription(IClassFactory *Factory)
+{
+    static const LARGE_INTEGER Start;
+    DMUS_OBJECTDESC Description = { sizeof(Description) };
+    IDirectMusicObject *Wave = NULL;
+    IStream *Stream = NULL;
+    HRESULT Result;
+
+    Result = IClassFactory_CreateInstance(Factory, NULL, &IID_IDirectMusicObject, (void **)&Wave);
+    ok(Result == S_OK, "The wave object could not be created, %08lx\n", Result);
+    Result = CreateStreamOnHGlobal(NULL, TRUE, &Stream);
+    ok(Result == S_OK, "The stream could not be created, %08lx\n", Result);
+    if (Wave && Stream)
+    {
+        IStream_Write(Stream, "RIFF\4\0\0\0AVI ", 12, NULL);
+        IStream_Seek(Stream, Start, STREAM_SEEK_SET, NULL);
+        Result = IDirectMusicObject_ParseDescriptor(Wave, Stream, &Description);
+        ok(Result == DMUS_E_CHUNKNOTFOUND, "A picture file was described with %08lx\n", Result);
+    }
+    if (Wave)
+        IDirectMusicObject_Release(Wave);
+    if (Stream)
+        IStream_Release(Stream);
+}
+
+static BOOL
+HasCodec(const WAVEFORMATEX *Format)
+{
+    PFN_FORMAT_SUGGEST pacmFormatSuggest;
+    WAVEFORMATEX Source = *Format, Target = { WAVE_FORMAT_PCM };
+    HMODULE Module = LoadLibraryW(L"msacm32.dll");
+
+    pacmFormatSuggest = Module ? (PFN_FORMAT_SUGGEST)GetProcAddress(Module, "acmFormatSuggest") : NULL;
+    return pacmFormatSuggest && pacmFormatSuggest(NULL, &Source, &Target, sizeof(Target),
+                                                  ACM_FORMATSUGGESTF_WFORMATTAG) == MMSYSERR_NOERROR;
+}
+
 START_TEST(WaveFile)
 {
     PFN_GET_CLASS_OBJECT pDllGetClassObject;
     IClassFactory *Factory = NULL;
+    IPersistStream *Wave = NULL;
     BYTE File[2048] = { 0 };
     HMODULE Module;
     HRESULT Result;
@@ -131,6 +209,40 @@ START_TEST(WaveFile)
         Result = LoadFile(Factory, File, BuildFile(&Files[Index], File));
         ok(Result == Files[Index].Result, "%s: the wave was loaded with %08lx, expected %08lx\n", Files[Index].Name,
            Result, Files[Index].Result);
+    }
+
+    for (Index = 0; Index < RTL_NUMBER_OF(OtherFiles); Index++)
+    {
+        ULONG Size = OtherFiles[Index].StartSize;
+
+        CopyMemory(File, OtherFiles[Index].Start, Size);
+        if (OtherFiles[Index].HasWave)
+            Size += BuildFile(&Files[0], File + Size);
+        Result = LoadFile(Factory, File, Size);
+        ok(Result == OtherFiles[Index].Result, "%s: loaded with %08lx, expected %08lx\n", OtherFiles[Index].Name, Result,
+           OtherFiles[Index].Result);
+    }
+    CheckDescription(Factory);
+
+    if (!HasCodec(&CodedFiles[0].Format))
+        skip("No codec for the coded formats\n");
+    else
+    {
+        for (Index = 0; Index < RTL_NUMBER_OF(CodedFiles); Index++)
+        {
+            Result = LoadFile(Factory, File, BuildFile(&CodedFiles[Index], File));
+            ok(Result == CodedFiles[Index].Result, "%s: the wave was loaded with %08lx, expected %08lx\n",
+               CodedFiles[Index].Name, Result, CodedFiles[Index].Result);
+        }
+    }
+
+    Result = IClassFactory_CreateInstance(Factory, NULL, &IID_IPersistStream, (void **)&Wave);
+    ok(Result == S_OK, "The wave object could not be created, %08lx\n", Result);
+    if (Wave)
+    {
+        Result = IPersistStream_Load(Wave, NULL);
+        ok(Result == E_INVALIDARG, "No stream: %08lx\n", Result);
+        IPersistStream_Release(Wave);
     }
 
     IClassFactory_Release(Factory);

@@ -39,6 +39,9 @@ struct wave
     WAVEFORMATEX *format;
     UINT data_size;
     IStream *data;
+#ifdef __LIBERNT__
+    DWORD sample_count;
+#endif
 };
 
 static inline struct wave *impl_from_IUnknown(IUnknown *iface)
@@ -190,6 +193,13 @@ static HRESULT parse_wave_chunk(struct wave *This, IStream *stream, struct chunk
             if (SUCCEEDED(hr)) This->data_size = chunk.size;
             break;
 
+#ifdef __LIBERNT__
+        case mmioFOURCC('f','a','c','t'):
+            if (chunk.size >= sizeof(This->sample_count))
+                stream_read(stream, &This->sample_count, sizeof(This->sample_count));
+            break;
+
+#endif
         case FOURCC_WSMP:
             hr = parse_wsmp_chunk(This, stream, &chunk);
             break;
@@ -245,6 +255,10 @@ static HRESULT WINAPI wave_object_ParseDescriptor(IDirectMusicObject *iface,
             break;
         }
     }
+#ifdef __LIBERNT__
+    else
+        hr = DMUS_E_CHUNKNOTFOUND;
+#endif
 
     if (FAILED(hr)) return hr;
 
@@ -272,6 +286,24 @@ static HRESULT WINAPI wave_persist_stream_Load(IPersistStream *iface, IStream *s
 {
     struct wave *This = impl_from_IPersistStream(iface);
     struct chunk_entry chunk = {0};
+#ifdef __LIBERNT__
+
+    TRACE("(%p, %p)\n", This, stream);
+
+    if (!stream) return E_INVALIDARG;
+
+    while (stream_next_chunk(stream, &chunk) == S_OK)
+    {
+        if (chunk.id != FOURCC_RIFF || chunk.type != mmioFOURCC('W','A','V','E')) continue;
+        if (FAILED(parse_wave_chunk(This, stream, &chunk))) break;
+        if (This->format->wFormatTag != WAVE_FORMAT_PCM && !This->sample_count) return DSERR_BADFORMAT;
+        stream_skip_chunk(stream, &chunk);
+        return S_OK;
+    }
+
+    WARN("No wave in stream %p\n", stream);
+    return E_INVALIDARG;
+#else
     HRESULT hr;
 
     TRACE("(%p, %p)\n", This, stream);
@@ -295,6 +327,7 @@ static HRESULT WINAPI wave_persist_stream_Load(IPersistStream *iface, IStream *s
 
     stream_skip_chunk(stream, &chunk);
     return hr;
+#endif
 }
 
 static const IPersistStreamVtbl wave_persist_stream_vtbl =

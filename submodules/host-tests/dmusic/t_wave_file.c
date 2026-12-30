@@ -19,6 +19,8 @@
 #define HAS_FORMAT 1
 #define HAS_DATA 2
 #define DATA_FIRST 4
+#define HAS_SAMPLES 8
+#define NO_SAMPLES 16
 
 typedef struct _WAVE_FILE
 {
@@ -46,7 +48,32 @@ static const WAVE_FILE Files[] =
     { "24 bits", HAS_FORMAT | HAS_DATA, 16, { WAVE_FORMAT_PCM, 1, 100, 300, 3, 24 }, E_INVALIDARG, 0 },
     { "coded format without its extra size", HAS_FORMAT | HAS_DATA, 16, { WAVE_FORMAT_ADPCM, 1, 8000, 4096, 256, 4 }, E_INVALIDARG, 0 },
     { "coded format with a cut extra part", HAS_FORMAT | HAS_DATA, 18, { WAVE_FORMAT_ADPCM, 1, 8000, 4096, 256, 4, 32 }, E_INVALIDARG, 0 },
+    { "coded format with a sample count", HAS_SAMPLES | HAS_FORMAT | HAS_DATA, 18, { WAVE_FORMAT_ALAW, 1, 800, 800, 1, 8 }, S_OK, 10000000 },
+    { "coded format without a sample count", HAS_FORMAT | HAS_DATA, 18, { WAVE_FORMAT_ALAW, 1, 800, 800, 1, 8 }, DSERR_BADFORMAT, 10000000 },
+    { "coded format with no samples", NO_SAMPLES | HAS_FORMAT | HAS_DATA, 18, { WAVE_FORMAT_ALAW, 1, 800, 800, 1, 8 }, DSERR_BADFORMAT, 10000000 },
     { "no block alignment", HAS_FORMAT | HAS_DATA, 16, { WAVE_FORMAT_PCM, 1, 800, 800, 0, 8 }, E_INVALIDARG, 0 },
+};
+
+typedef struct _OTHER_FILE
+{
+    const char *Name;
+    const char *Start;
+    DWORD StartSize;
+    BOOL HasWave;
+    HRESULT Result;
+    BOOL Described;
+} OTHER_FILE;
+
+static const OTHER_FILE OtherFiles[] =
+{
+    { "empty file", "", 0, FALSE, E_INVALIDARG },
+    { "cut file", "RIFF", 4, FALSE, E_INVALIDARG },
+    { "file without a type", "RIFF\4\0\0\0", 8, FALSE, E_INVALIDARG },
+    { "picture file", "RIFF\4\0\0\0AVI ", 12, FALSE, E_INVALIDARG },
+    { "list with the type of a wave", "LIST\4\0\0\0WAVE", 12, FALSE, E_INVALIDARG, TRUE },
+    { "text", "This is not a wave file.", 24, FALSE, E_INVALIDARG },
+    { "wave behind another file", "RIFF\4\0\0\0AVI ", 12, TRUE, S_OK },
+    { "wave behind a chunk", "JUNK\3\0\0\0abc", 12, TRUE, S_OK },
 };
 
 static BYTE *
@@ -69,6 +96,13 @@ BuildFile(const WAVE_FILE *File, BYTE *Buffer)
     DWORD Type = mmioFOURCC('W', 'A', 'V', 'E'), Size;
 
     Position = Append(Position, &Type, sizeof(Type));
+    if (File->Chunks & (HAS_SAMPLES | NO_SAMPLES))
+    {
+        DWORD Samples = File->Chunks & HAS_SAMPLES ? DATA_SIZE : 0;
+
+        Position = AppendHeader(Position, mmioFOURCC('f', 'a', 'c', 't'), sizeof(Samples));
+        Position = Append(Position, &Samples, sizeof(Samples));
+    }
     if (File->Chunks & DATA_FIRST)
         Position = AppendHeader(Position, mmioFOURCC('d', 'a', 't', 'a'), DATA_SIZE) + DATA_SIZE;
     if (File->Chunks & HAS_FORMAT)
@@ -219,6 +253,19 @@ CreateFromFile(const BYTE *File, ULONG Size, IDirectMusicObject **Object)
 }
 
 static HRESULT
+DescribeFile(const BYTE *File, ULONG Size)
+{
+    DMUS_OBJECTDESC Description = { sizeof(Description) };
+    IDirectMusicObject *Object;
+    HRESULT Result;
+
+    wave_create(&Object);
+    Result = IDirectMusicObject_ParseDescriptor(Object, OpenStream(File, Size, 0), &Description);
+    IDirectMusicObject_Release(Object);
+    return Result;
+}
+
+static HRESULT
 LoadFile(const BYTE *File, ULONG Size)
 {
     IDirectMusicObject *Object;
@@ -229,7 +276,7 @@ LoadFile(const BYTE *File, ULONG Size)
         return CRASHED;
     wave_create(&Object);
     IDirectMusicObject_QueryInterface(Object, &IID_IPersistStream, (void **)&Persist);
-    Result = IPersistStream_Load(Persist, OpenStream(File, Size, 0));
+    Result = IPersistStream_Load(Persist, File ? OpenStream(File, Size, 0) : NULL);
     IPersistStream_Release(Persist);
     IDirectMusicObject_Release(Object);
     return Result;
@@ -238,7 +285,7 @@ LoadFile(const BYTE *File, ULONG Size)
 static void
 CheckChunk(const WAVE_FILE *Case, const BYTE *File, ULONG Size)
 {
-    HRESULT Expected = Case->Result == S_OK ? S_OK : DMUS_E_UNSUPPORTED_STREAM, Result;
+    HRESULT Expected = Case->Result == E_INVALIDARG ? DMUS_E_UNSUPPORTED_STREAM : S_OK, Result;
     IDirectMusicObject *Object = NULL;
     REFERENCE_TIME Duration = 0;
 
@@ -301,6 +348,21 @@ int main(void)
                        Files[Index].Name, (unsigned int)Result, (unsigned int)Files[Index].Result);
         CheckChunk(&Files[Index], File, Size);
     }
+
+    for (Index = 0; Index < ARRAYSIZE(OtherFiles); Index++)
+    {
+        CopyMemory(File, OtherFiles[Index].Start, OtherFiles[Index].StartSize);
+        Size = OtherFiles[Index].StartSize;
+        if (OtherFiles[Index].HasWave)
+            Size += BuildFile(&Files[0], File + Size);
+        Result = LoadFile(File, Size);
+        HOST_CHECK_MSG(Result == OtherFiles[Index].Result, "%s: loaded with %08x, expected %08x", OtherFiles[Index].Name,
+                       (unsigned int)Result, (unsigned int)OtherFiles[Index].Result);
+        Result = DescribeFile(File, Size);
+        HOST_CHECK_MSG(OtherFiles[Index].Described || Result == DMUS_E_CHUNKNOTFOUND, "%s: described with %08x", OtherFiles[Index].Name, (unsigned int)Result);
+    }
+    HOST_CHECK(DescribeFile(File, BuildFile(&Files[0], File)) == S_OK);
+    HOST_CHECK(LoadFile(NULL, 0) == E_INVALIDARG);
 
     CheckDownload(DATA_SIZE, S_OK);
     CheckDownload(0xFFFFFFD0, DMUS_E_BADWAVE);
