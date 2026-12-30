@@ -181,6 +181,10 @@ typedef struct _TOUCH_CONTACT
     BOOLEAN InContact;
     BOOLEAN Confidence;
     BOOLEAN Screen;
+    ULONG TouchMask;
+    RECT ContactArea;
+    ULONG Orientation;
+    ULONG Pressure;
 } TOUCH_CONTACT, *PTOUCH_CONTACT;
 struct _POINTER_TOUCH_SOURCE;
 NTSTATUS NTAPI InitTouchInputImpl(PDRIVER_OBJECT DriverObject);

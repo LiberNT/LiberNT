@@ -34,6 +34,9 @@ enum
     PointerPromotionDone,
 };
 #define POINTER_COORDINATE_MAX 0xFFFF
+#define POINTER_ORIENTATION_MAX 359
+#define POINTER_PRESSURE_MAX 1024
+#define POINTER_EXTENT_MAX MAXLONG
 #define POINTER_MOUSE_BUTTONS (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON | MK_XBUTTON1 | MK_XBUTTON2)
 
 typedef enum _POINTER_EVENT
@@ -53,6 +56,10 @@ typedef struct _POINTER_TOUCH_SLOT
     ULONG ContactId;
     UINT32 PointerId;
     POINT Pt;
+    ULONG TouchMask;
+    RECT ContactArea;
+    UINT32 Orientation;
+    UINT32 Pressure;
     HWND hwndTopLevel;
 } POINTER_TOUCH_SLOT, *PPOINTER_TOUCH_SLOT;
 
@@ -293,12 +300,14 @@ PointerFillTouchInfo(
         Common->dwKeyStates |= POINTER_MOD_CTRL;
 
     Info->touchFlags = TOUCH_FLAG_NONE;
-    Info->touchMask = TOUCH_MASK_NONE;
-    Info->rcContact.left = Slot->Pt.x;
-    Info->rcContact.top = Slot->Pt.y;
-    Info->rcContact.right = Slot->Pt.x + 1;
-    Info->rcContact.bottom = Slot->Pt.y + 1;
+    Info->touchMask = Slot->TouchMask;
+    Info->rcContact.left = Slot->Pt.x + Slot->ContactArea.left;
+    Info->rcContact.top = Slot->Pt.y + Slot->ContactArea.top;
+    Info->rcContact.right = Slot->Pt.x + Slot->ContactArea.right;
+    Info->rcContact.bottom = Slot->Pt.y + Slot->ContactArea.bottom;
     Info->rcContactRaw = Info->rcContact;
+    Info->orientation = Slot->Orientation;
+    Info->pressure = Slot->Pressure;
 }
 
 static
@@ -469,6 +478,23 @@ PointerDestroyTouchSource(
     ExFreePoolWithTag(Source, USERTAG_HIDDATA);
 }
 
+static
+VOID
+PointerUpdateSlot(
+    _Inout_ PPOINTER_TOUCH_SLOT Slot,
+    _In_ const TOUCH_CONTACT *Contact)
+{
+    PointerMapToScreen(Contact, &Slot->Pt);
+    Slot->Confidence = Contact->Confidence;
+    Slot->TouchMask = Contact->TouchMask;
+    if (Contact->TouchMask & TOUCH_MASK_CONTACTAREA)
+        Slot->ContactArea = Contact->ContactArea;
+    else
+        RECTL_vSetRect(&Slot->ContactArea, 0, 0, 1, 1);
+    Slot->Orientation = Contact->Orientation;
+    Slot->Pressure = Contact->Pressure;
+}
+
 VOID
 NTAPI
 PointerProcessTouchFrame(
@@ -500,8 +526,7 @@ PointerProcessTouchFrame(
         {
             if (Slot->Event != PointerEventNone)
                 continue;
-            PointerMapToScreen(&Contacts[Contact], &Slot->Pt);
-            Slot->Confidence = Contacts[Contact].Confidence;
+            PointerUpdateSlot(Slot, &Contacts[Contact]);
             Slot->Event = Contacts[Contact].InContact ? PointerEventUpdate : PointerEventUp;
             continue;
         }
@@ -511,10 +536,9 @@ PointerProcessTouchFrame(
 
         Free->Active = TRUE;
         Free->ContactId = Contacts[Contact].ContactId;
-        Free->Confidence = Contacts[Contact].Confidence;
         Free->Primary = !gTouchPrimaryClaimed;
         Free->Event = PointerEventDown;
-        PointerMapToScreen(&Contacts[Contact], &Free->Pt);
+        PointerUpdateSlot(Free, &Contacts[Contact]);
         pwnd = IntTopLevelWindowFromPoint(Free->Pt.x, Free->Pt.y);
         Free->hwndTopLevel = pwnd ? UserHMGetHandle(pwnd) : NULL;
         gTouchPrimaryClaimed = TRUE;
@@ -1551,6 +1575,24 @@ PointerValidInjectedFlags(
     }
 }
 
+static
+VOID
+PointerCenterExtent(
+    _In_ LONG First,
+    _In_ LONG Last,
+    _Out_ PLONG Low,
+    _Out_ PLONG High)
+{
+    LONGLONG Extent = (LONGLONG)Last - First;
+    LONG Half;
+
+    if (Extent < 0)
+        Extent = -Extent;
+    Half = (LONG)(min(Extent, POINTER_EXTENT_MAX) / 2);
+    *Low = -Half;
+    *High = (Extent == 1) ? 1 : Half;
+}
+
 BOOL
 FASTCALL
 PointerInjectTouchInput(
@@ -1578,7 +1620,9 @@ PointerInjectTouchInput(
     for (Index = 0; Index < Count; Index++)
     {
         if (Contacts[Index].pointerInfo.pointerType != PT_TOUCH ||
-            !PointerValidInjectedFlags(Contacts[Index].pointerInfo.pointerFlags))
+            !PointerValidInjectedFlags(Contacts[Index].pointerInfo.pointerFlags) ||
+            ((Contacts[Index].touchMask & TOUCH_MASK_ORIENTATION) &&
+             Contacts[Index].orientation > POINTER_ORIENTATION_MAX))
         {
             EngSetLastError(ERROR_INVALID_PARAMETER);
             return FALSE;
@@ -1609,6 +1653,19 @@ PointerInjectTouchInput(
         Frame[Index].InContact = (Flags & POINTER_FLAG_INCONTACT) && !(Flags & (POINTER_FLAG_UP | POINTER_FLAG_CANCELED));
         Frame[Index].Confidence = TRUE;
         Frame[Index].Screen = TRUE;
+        Frame[Index].TouchMask = TOUCH_MASK_CONTACTAREA | TOUCH_MASK_ORIENTATION | TOUCH_MASK_PRESSURE;
+        if (Contacts[Index].touchMask & TOUCH_MASK_CONTACTAREA)
+        {
+            const RECT *Area = &Contacts[Index].rcContact;
+            PRECT Centered = &Frame[Index].ContactArea;
+
+            PointerCenterExtent(Area->left, Area->right, &Centered->left, &Centered->right);
+            PointerCenterExtent(Area->top, Area->bottom, &Centered->top, &Centered->bottom);
+        }
+        if (Contacts[Index].touchMask & TOUCH_MASK_ORIENTATION)
+            Frame[Index].Orientation = Contacts[Index].orientation;
+        if (Contacts[Index].touchMask & TOUCH_MASK_PRESSURE)
+            Frame[Index].Pressure = min(Contacts[Index].pressure, POINTER_PRESSURE_MAX);
     }
     PointerProcessTouchFrame(Injection->Source, Frame, Count);
     ExFreePoolWithTag(Frame, USERTAG_HIDDATA);
