@@ -4,8 +4,8 @@
  * PURPOSE:     WS-Discovery: the messages on the wire and the record of one probe, with no OS
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  *
- * The encoder and the parser of the four shapes the client speaks (SOAP 1.2: Probe and
- * ProbeMatches over UDP 3702, Get and GetResponse over HTTP 5357) and the record of one
+ * The encoder and the parser of the six shapes the client speaks (SOAP 1.2: Probe, ProbeMatches,
+ * Resolve and ResolveMatches over UDP 3702, Get and GetResponse over HTTP 5357) and the record of one
  * probe cycle. Everything is a function of (buffer, length) so that this file compiles
  * natively for the host test; the sockets, the interfaces and the cache are discovery.c.
  * Elements are found by local name: a device picks its own prefixes, and the names used here
@@ -21,8 +21,9 @@
 
 #define SMBC_WSD_UUID_SIZE        36                       /* 8-4-4-4-12 */
 #define SMBC_WSD_MESSAGE_ID_SIZE  (SMBC_WSD_UUID_SIZE + 10) /* urn:uuid: and the terminator */
+#define SMBC_WSD_ENDPOINT_SIZE    128                      /* urn:uuid: and its UUID, or another URI */
 #define SMBC_WSD_ENVELOPE_SIZE    1536                     /* the largest envelope this builds */
-#define SMBC_WSD_XADDRS_SIZE      512                      /* one XAddr (the first of a list is kept) */
+#define SMBC_WSD_XADDRS_SIZE      512                      /* one XAddr (the first usable one of a list is kept) */
 #define SMBC_WSD_NAME_SIZE        256
 #define SMBC_WSD_MATCHES_MAX      16                       /* the devices one probe remembers */
 #define SMBC_WSD_HTTP_SIZE        16384                    /* the GetResponse read at most */
@@ -115,12 +116,12 @@ static const char SmbcWsdSoapPrefix[] =
     "<s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\""
     " xmlns:a=\"http://schemas.xmlsoap.org/ws/2004/08/addressing\""
     " xmlns:d=\"http://schemas.xmlsoap.org/ws/2005/04/discovery\""
-    " xmlns:dp=\"http://schemas.xmlsoap.org/ws/2006/02/devprof\">"
+    " xmlns:wsdp=\"http://schemas.xmlsoap.org/ws/2006/02/devprof\">"
     "<s:Header>";
 static const char SmbcWsdSoapSuffix[] = "</s:Body></s:Envelope>";
 
-/* the Probe of one cycle: Types dp:Device, answered with ProbeMatches on the same socket;
- * returns the bytes written, -1 when it does not fit */
+/* the Probe of one cycle: Types wsdp:Device, answered with ProbeMatches on the same socket;
+ * returns the bytes written, -1 when it does not fit. Some devices (wsdd) compare the type as a text, prefix included. */
 static inline int
 SmbcWsdBuildProbe(char *Out, size_t Cap, const char *MessageId)
 {
@@ -131,7 +132,26 @@ SmbcWsdBuildProbe(char *Out, size_t Cap, const char *MessageId)
         SmbcWsdAppendStr(Out, Cap, &Used, "<a:MessageID>") ||
         SmbcWsdAppend(Out, Cap, &Used, MessageId, strlen(MessageId)) ||
         SmbcWsdAppendStr(Out, Cap, &Used, "</a:MessageID><a:To>urn:schemas-xmlsoap-org:ws:2005:04:discovery</a:To>") ||
-        SmbcWsdAppendStr(Out, Cap, &Used, "</s:Header><s:Body><d:Probe><d:Types>dp:Device</d:Types></d:Probe>") ||
+        SmbcWsdAppendStr(Out, Cap, &Used, "</s:Header><s:Body><d:Probe><d:Types>wsdp:Device</d:Types></d:Probe>") ||
+        SmbcWsdAppendStr(Out, Cap, &Used, SmbcWsdSoapSuffix))
+        return -1;
+    return (int)Used;
+}
+
+/* the question to the one device Endpoint where it is, answered with ResolveMatches */
+static inline int
+SmbcWsdBuildResolve(char *Out, size_t Cap, const char *MessageId, const char *Endpoint)
+{
+    size_t Used = 0;
+
+    if (SmbcWsdAppendStr(Out, Cap, &Used, SmbcWsdSoapPrefix) ||
+        SmbcWsdAppendStr(Out, Cap, &Used, "<a:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/Resolve</a:Action>") ||
+        SmbcWsdAppendStr(Out, Cap, &Used, "<a:MessageID>") ||
+        SmbcWsdAppendStr(Out, Cap, &Used, MessageId) ||
+        SmbcWsdAppendStr(Out, Cap, &Used, "</a:MessageID><a:To>urn:schemas-xmlsoap-org:ws:2005:04:discovery</a:To>") ||
+        SmbcWsdAppendStr(Out, Cap, &Used, "</s:Header><s:Body><d:Resolve><a:EndpointReference><a:Address>") ||
+        SmbcWsdAppendStr(Out, Cap, &Used, Endpoint) ||
+        SmbcWsdAppendStr(Out, Cap, &Used, "</a:Address></a:EndpointReference></d:Resolve>") ||
         SmbcWsdAppendStr(Out, Cap, &Used, SmbcWsdSoapSuffix))
         return -1;
     return (int)Used;
@@ -506,10 +526,12 @@ SmbcXmlAttribute(const char *Buf, size_t TagStart, size_t TagEnd, const char *Na
 #define SMBC_WSD_SENDER_SIZE 72
 
 typedef struct _SMBC_WSD_MATCH {
-    char Endpoint[SMBC_WSD_UUID_SIZE + 10];              /* urn:uuid:... */
-    char XAddrs[SMBC_WSD_XADDRS_SIZE];                   /* the first XAddr of its list */
+    char Endpoint[SMBC_WSD_ENDPOINT_SIZE];               /* urn:uuid:... */
+    char XAddrs[SMBC_WSD_XADDRS_SIZE];                   /* the first usable XAddr of its list, empty when not known yet */
     unsigned long MetadataVersion;
     char Sender[SMBC_WSD_SENDER_SIZE];                   /* the address the answer came from */
+    char ResolveId[SMBC_WSD_MESSAGE_ID_SIZE];            /* the MessageID of the Resolve for it, empty when none went out */
+    int Asked;                                           /* its Get was handed out */
 } SMBC_WSD_MATCH, *PSMBC_WSD_MATCH;
 
 /* the device as its GetResponse describes it */
@@ -532,7 +554,6 @@ typedef struct _SMBC_WSD_PROBE {
     char MessageId[SMBC_WSD_MESSAGE_ID_SIZE];
     SMBC_WSD_MATCH Matches[SMBC_WSD_MATCHES_MAX];
     size_t Count;
-    size_t Next;           /* the match the next Get is for */
 } SMBC_WSD_PROBE, *PSMBC_WSD_PROBE;
 
 static inline void
@@ -547,38 +568,70 @@ SmbcWsdProbeStart(SMBC_WSD_PROBE *Probe, const char *MessageId)
 static inline void
 SmbcWsdProbeEnd(SMBC_WSD_PROBE *Probe)
 {
-    Probe->State = Probe->Next < Probe->Count ? SMBC_WSD_RESOLVING : SMBC_WSD_DONE;
+    Probe->State = Probe->Count != 0 ? SMBC_WSD_RESOLVING : SMBC_WSD_DONE;
 }
 
-/* the next match to send the Get for; 1 with *Match, 0 when the cycle is done */
+/* the next match to send the Get for; 1 with *Match, 0 when no address is left to ask */
 static inline int
 SmbcWsdProbeNext(SMBC_WSD_PROBE *Probe, const SMBC_WSD_MATCH **Match)
 {
+    size_t i;
+
     if (Probe->State != SMBC_WSD_PROBING && Probe->State != SMBC_WSD_RESOLVING)
         return 0;
-    if (Probe->Next >= Probe->Count)
+    for (i = 0; i < Probe->Count; i++)
     {
-        if (Probe->State == SMBC_WSD_RESOLVING)
-            Probe->State = SMBC_WSD_DONE;
-        return 0;
+        if (Probe->Matches[i].Asked || !Probe->Matches[i].XAddrs[0])
+            continue;
+        Probe->Matches[i].Asked = 1;
+        *Match = &Probe->Matches[i];
+        return 1;
     }
-    *Match = &Probe->Matches[Probe->Next++];
-    return 1;
+    if (Probe->State == SMBC_WSD_RESOLVING)
+        Probe->State = SMBC_WSD_DONE;
+    return 0;
 }
 
-/* the first token (to the next space) of a list, as XAddrs carries one */
-static inline size_t
-SmbcWsdFirstToken(const char *Text, char *Out, size_t Cap)
+/* a match whose answer did not say where it is, to send a Resolve for; NULL when there is none */
+static inline PSMBC_WSD_MATCH
+SmbcWsdProbeUnresolved(PSMBC_WSD_PROBE Probe)
 {
     size_t i;
 
-    for (i = 0; Text[i] && !SmbcWsdIsSpace(Text[i]); i++)
-        ;
-    if (i >= Cap)
-        i = Cap - 1;
-    memcpy(Out, Text, i);
-    Out[i] = 0;
-    return i;
+    for (i = 0; i < Probe->Count; i++)
+        if (!Probe->Matches[i].XAddrs[0] && !Probe->Matches[i].ResolveId[0])
+            return &Probe->Matches[i];
+    return NULL;
+}
+
+static inline int
+SmbcWsdSplitXAddr(const char *XAddr, char *Host, size_t HostCap, unsigned short *Port, char *Path, size_t PathCap);
+
+/* the first transport address of a list that this client can ask, into Out; 0 when there is none */
+static inline int
+SmbcWsdUsableXAddr(char *List, char *Out)
+{
+    char Host[SMBC_WSD_HOST_SIZE], Path[SMBC_WSD_HOST_SIZE];
+    unsigned short Port;
+    size_t Length;
+
+    for (;;)
+    {
+        while (SmbcWsdIsSpace(*List))
+            List++;
+        if (*List == 0)
+            return 0;
+        for (Length = 0; List[Length] && !SmbcWsdIsSpace(List[Length]); Length++)
+            ;
+        if (List[Length])
+            List[Length++] = 0;
+        if (SmbcWsdSplitXAddr(List, Host, sizeof(Host), &Port, Path, sizeof(Path)) == 0)
+        {
+            memcpy(Out, List, strlen(List) + 1);
+            return 1;
+        }
+        List += Length;
+    }
 }
 
 /* the Action of an envelope, its last path segment ("Probe", "ProbeMatches", "Get",
@@ -622,14 +675,50 @@ SmbcWsdRelatesTo(const char *Buf, size_t Len, const char *MessageId)
     return memcmp(RelatesTo, MessageId, strlen(MessageId)) == 0 ? 1 : 0;
 }
 
-/* one datagram of the Probe's answers: the ProbeMatches whose RelatesTo is the probe's
- * MessageID join the matches (once per endpoint); 1 when one joined, 0 when none did, -1
- * when the document is malformed */
+/* the ProbeMatch or ResolveMatch at [Start, End): its endpoint, and where it is when it says that; -1 when malformed */
 static inline int
-SmbcWsdProbeFeed(SMBC_WSD_PROBE *Probe, const char *Packet, size_t Len)
+SmbcWsdParseMatch(const char *Packet, size_t Start, size_t End, const char *Sender, PSMBC_WSD_MATCH Match)
 {
-    size_t Tag, Start, End, MatchesEnd, Pos;
-    char Text[SMBC_WSD_XADDRS_SIZE];
+    char Text[SMBC_WSD_XADDRS_SIZE], Number[12];
+    size_t Tag, S, E, i;
+
+    memset(Match, 0, sizeof(*Match));
+    if (strlen(Sender) >= sizeof(Match->Sender))
+        return -1;
+    memcpy(Match->Sender, Sender, strlen(Sender) + 1);
+    if (SmbcXmlFind(Packet, End, "Address", Start, &Tag, &S, &E))
+        return -1;
+    i = SmbcXmlText(Packet, S, E, Match->Endpoint, sizeof(Match->Endpoint));
+    /* it goes into the questions to the device as it is */
+    if (i == 0 || i >= sizeof(Match->Endpoint) - 1 || Match->Endpoint[strcspn(Match->Endpoint, "<>&\"' \t\r\n")] != 0)
+        return -1;
+    if (SmbcXmlFind(Packet, End, "XAddrs", Start, &Tag, &S, &E) == 0)
+    {
+        i = SmbcXmlText(Packet, S, E, Text, sizeof(Text));
+        /* the last address of a list that did not fit is not whole */
+        if (i == sizeof(Text) - 1)
+            while (i != 0 && !SmbcWsdIsSpace(Text[i - 1]))
+                Text[--i] = 0;
+        SmbcWsdUsableXAddr(Text, Match->XAddrs);
+    }
+    if (SmbcXmlFind(Packet, End, "MetadataVersion", Start, &Tag, &S, &E) == 0)
+    {
+        SmbcXmlText(Packet, S, E, Number, sizeof(Number));
+        for (i = 0; i < sizeof(Number) && SmbcWsdIsDigit(Number[i]); i++)
+            Match->MetadataVersion = Match->MetadataVersion * 10 + (unsigned long)(Number[i] - '0');
+    }
+    return 0;
+}
+
+/* one datagram of the Probe's answers: the ProbeMatches whose RelatesTo is the probe's
+ * MessageID join the matches (once per endpoint), and one that says where a known match is
+ * completes it; 1 when one joined or was completed, 0 when none was, -1 when the document is
+ * malformed */
+static inline int
+SmbcWsdProbeFeed(SMBC_WSD_PROBE *Probe, const char *Sender, const char *Packet, size_t Len)
+{
+    size_t Tag, Start, End, MatchesEnd, Pos, i;
+    SMBC_WSD_MATCH Match;
     int Added = 0, Related;
 
     if (Probe->State != SMBC_WSD_PROBING)
@@ -644,38 +733,56 @@ SmbcWsdProbeFeed(SMBC_WSD_PROBE *Probe, const char *Packet, size_t Len)
     Pos = Start;
     while (SmbcXmlFind(Packet, MatchesEnd, "ProbeMatch", Pos, &Tag, &Start, &End) == 0)
     {
-        SMBC_WSD_MATCH Match;
-        size_t S, E, i;
-        int Duplicate = 0;
-
-        memset(&Match, 0, sizeof(Match));
         Pos = End + 1;
-        if (SmbcXmlFind(Packet, End, "Address", Start, &Tag, &S, &E))
+        if (SmbcWsdParseMatch(Packet, Start, End, Sender, &Match))
             return -1;
-        i = SmbcXmlText(Packet, S, E, Match.Endpoint, sizeof(Match.Endpoint));
-        if (i == 0 || i >= sizeof(Match.Endpoint))
-            return -1;
-        if (SmbcXmlFind(Packet, End, "XAddrs", Start, &Tag, &S, &E))
-            continue;   /* a device without transport addresses is of no use */
-        i = SmbcXmlText(Packet, S, E, Text, sizeof(Text));
-        if (i == 0 || SmbcWsdFirstToken(Text, Match.XAddrs, sizeof(Match.XAddrs)) == 0)
+        for (i = 0; i < Probe->Count; i++)
+            if (strcmp(Probe->Matches[i].Endpoint, Match.Endpoint) == 0)
+                break;
+        if (i == SMBC_WSD_MATCHES_MAX || (i < Probe->Count && (Probe->Matches[i].XAddrs[0] || !Match.XAddrs[0])))
             continue;
-        if (SmbcXmlFind(Packet, End, "MetadataVersion", Start, &Tag, &S, &E) == 0)
-        {
-            char Number[12];
-
-            SmbcXmlText(Packet, S, E, Number, sizeof(Number));
-            for (i = 0; i < sizeof(Number) && SmbcWsdIsDigit(Number[i]); i++)
-                Match.MetadataVersion = Match.MetadataVersion * 10 + (unsigned long)(Number[i] - '0');
-        }
-        for (i = 0; i < Probe->Count && !Duplicate; i++)
-            Duplicate = memcmp(Probe->Matches[i].Endpoint, Match.Endpoint, sizeof(Match.Endpoint)) == 0;
-        if (Duplicate || Probe->Count == SMBC_WSD_MATCHES_MAX)
-            continue;
-        Probe->Matches[Probe->Count++] = Match;
+        Probe->Matches[i] = Match;
+        if (i == Probe->Count)
+            Probe->Count++;
         Added = 1;
     }
     return Added;
+}
+
+/* one datagram of a Resolve's answers: the match that the Resolve was for gets its address, when the device itself says
+ * it; 1 when it did, 0 when this is no such answer, -1 when the document is malformed */
+static inline int
+SmbcWsdResolveFeed(PSMBC_WSD_PROBE Probe, const char *Sender, const char *Packet, size_t Len)
+{
+    size_t Tag, Start, End, MatchesEnd, i;
+    PSMBC_WSD_MATCH Known;
+    SMBC_WSD_MATCH Match;
+    int Related;
+
+    if (Probe->State != SMBC_WSD_PROBING)
+        return -1;
+    for (i = 0; i < Probe->Count; i++)
+    {
+        Known = &Probe->Matches[i];
+        if (!Known->ResolveId[0] || Known->XAddrs[0])
+            continue;
+        Related = SmbcWsdRelatesTo(Packet, Len, Known->ResolveId);
+        if (Related < 0)
+            return -1;
+        if (Related == 0)
+            continue;
+        if (SmbcXmlFind(Packet, Len, "ResolveMatches", 0, &Tag, &Start, &MatchesEnd))
+            return -1;
+        if (SmbcXmlFind(Packet, MatchesEnd, "ResolveMatch", Start, &Tag, &Start, &End))
+            return 0;
+        if (SmbcWsdParseMatch(Packet, Start, End, Sender, &Match))
+            return -1;
+        if (!Match.XAddrs[0] || strcmp(Match.Endpoint, Known->Endpoint) != 0 || strcmp(Match.Sender, Known->Sender) != 0)
+            return 0;
+        *Known = Match;
+        return 1;
+    }
+    return 0;
 }
 
 /* "PC/Workgroup:HOME" or "PC\Domain:EXAMPLE", as Windows and the Samba companions publish it, into its two names */

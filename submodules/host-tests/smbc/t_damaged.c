@@ -204,6 +204,13 @@ static VOID TestListings(VOID)
     CHECK(Taken > ROUNDS / 4);
 }
 
+static const char Resolved[] =
+    "<e:Envelope xmlns:e=\"http://www.w3.org/2003/05/soap-envelope\" xmlns:w=\"http://schemas.xmlsoap.org/ws/2004/08/addressing\""
+    " xmlns:x=\"http://schemas.xmlsoap.org/ws/2005/04/discovery\"><e:Header><w:RelatesTo>" ID "</w:RelatesTo></e:Header><e:Body>"
+    "<x:ResolveMatches><x:ResolveMatch><w:EndpointReference><w:Address>urn:uuid:1</w:Address></w:EndpointReference>"
+    "<x:XAddrs>https://192.0.2.7/1 http://192.0.2.7:5357/1</x:XAddrs><x:MetadataVersion>1</x:MetadataVersion>"
+    "</x:ResolveMatch></x:ResolveMatches></e:Body></e:Envelope>";
+
 static BOOL Ends(const char *Text, size_t Size)
 {
     return memchr(Text, 0, Size) != NULL;
@@ -226,7 +233,7 @@ static VOID TestSearch(VOID)
         SmbcWsdProbeStart(&Probe, ID);
         Length = sizeof(Matches) - 1;
         Reply = Damage(Matches, &Length);
-        Status = SmbcWsdProbeFeed(&Probe, (PCSTR)Reply, Length);
+        Status = SmbcWsdProbeFeed(&Probe, "192.0.2.7", (PCSTR)Reply, Length);
         CHECK(Status >= -1 && Status <= 1 && Probe.Count <= SMBC_WSD_MATCHES_MAX && (Status == -1 || Status == (Probe.Count != 0)));
         Taken += Status == 1;
         for (i = 0; i < Probe.Count; i++)
@@ -237,6 +244,19 @@ static VOID TestSearch(VOID)
                 CHECK(Ends(Host, sizeof(Host)) && Ends(Path, sizeof(Path)) && Host[0] != 0);
         }
         SmbcWsdLogNamespaces((PCSTR)Reply, Length);
+        free(Reply);
+
+        SmbcWsdProbeStart(&Probe, "urn:uuid:0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f8");
+        Probe.Count = 1;
+        strcpy(Probe.Matches[0].Endpoint, "urn:uuid:1");
+        strcpy(Probe.Matches[0].Sender, "192.0.2.7");
+        strcpy(Probe.Matches[0].ResolveId, ID);
+        Length = sizeof(Resolved) - 1;
+        Reply = Damage(Resolved, &Length);
+        Status = SmbcWsdResolveFeed(&Probe, "192.0.2.7", (PCSTR)Reply, Length);
+        CHECK(Status >= -1 && Status <= 1 && Probe.Count == 1 && (Status == 1) == (Probe.Matches[0].XAddrs[0] != 0));
+        CHECK(Ends(Probe.Matches[0].XAddrs, sizeof(Probe.Matches[0].XAddrs)) && strcmp(Probe.Matches[0].Endpoint, "urn:uuid:1") == 0);
+        Taken += Status == 1;
         free(Reply);
 
         Length = sizeof(Device) - 1;

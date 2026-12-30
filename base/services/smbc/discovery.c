@@ -7,7 +7,8 @@
  * One probe cycle (discovery_core.h has the messages and the record): the Probe goes out on
  * UDP 3702 to 239.255.255.250 and [ff02::c] on every interface that is up, and to the
  * configured unicast ProbeHost (a network without multicast, a VM with user-mode networking);
- * ProbeMatches are collected for the window; then each match's XAddr gets the Get over HTTP
+ * ProbeMatches are collected for the window, and a device that does not say in them where it is
+ * gets a Resolve the same way at once; then each match's XAddr gets the Get over HTTP
  * (host:5357) and the GetResponse's names go to the known-servers cache. Only somebody who wants
  * the list, or a name that nothing else knows, starts a cycle.
  */
@@ -363,6 +364,52 @@ SmbcWsdLogNamespaces(const char *Packet, size_t Len)
     }
 }
 
+/* a message to the targets that the socket can reach; the number it went out to */
+static ULONG
+SmbcWsdSendTargets(SOCKET Sock, int Family, const SMBC_WSD_TARGET *Targets, size_t Count, const char *Envelope, int Length)
+{
+    ULONG Sent = 0;
+    size_t i;
+
+    if (Sock == INVALID_SOCKET)
+        return 0;
+    for (i = 0; i < Count; i++)
+    {
+        if (Targets[i].Address.ss_family != Family)
+            continue;
+        if (Family == AF_INET && Targets[i].IfAddress4.s_addr != 0)
+            setsockopt(Sock, IPPROTO_IP, IP_MULTICAST_IF, (const char *)&Targets[i].IfAddress4,
+                       sizeof(Targets[i].IfAddress4));
+        if (Family == AF_INET6 && Targets[i].IfIndex6 != 0)
+            setsockopt(Sock, IPPROTO_IPV6, IPV6_MULTICAST_IF, (const char *)&Targets[i].IfIndex6,
+                       sizeof(Targets[i].IfIndex6));
+        if (sendto(Sock, Envelope, Length, 0, (const struct sockaddr *)&Targets[i].Address, Targets[i].Length) > 0)
+            Sent++;
+        else
+            SmbcLog("smbc: wsd: a message to a target did not go out\n");
+    }
+    return Sent;
+}
+
+/* a Resolve for every match that came without its address, over the protocol that it answered on */
+static void
+SmbcWsdAskAddresses(SOCKET Sock, int Family, const SMBC_WSD_TARGET *Targets, size_t Count, PSMBC_WSD_PROBE Probe)
+{
+    char Envelope[SMBC_WSD_ENVELOPE_SIZE];
+    PSMBC_WSD_MATCH Match;
+    unsigned char Uuid[16];
+    int Length;
+
+    while ((Match = SmbcWsdProbeUnresolved(Probe)) != NULL)
+    {
+        SmbcWsdUuid(Uuid);
+        SmbcWsdMessageId(Uuid, Match->ResolveId);
+        Length = SmbcWsdBuildResolve(Envelope, sizeof(Envelope), Match->ResolveId, Match->Endpoint);
+        assert(Length > 0);
+        SmbcWsdSendTargets(Sock, Family, Targets, Count, Envelope, Length);
+    }
+}
+
 /* one datagram read from a ready socket into the probe */
 static void
 SmbcWsdReceive(SOCKET Sock, PSMBC_WSD_PROBE Probe, char *Packet, size_t PacketSize)
@@ -371,16 +418,15 @@ SmbcWsdReceive(SOCKET Sock, PSMBC_WSD_PROBE Probe, char *Packet, size_t PacketSi
     int FromLength = sizeof(From);
     int Length = (int)recvfrom(Sock, Packet, PacketSize, 0, (struct sockaddr *)&From, &FromLength);
     char Sender[SMBC_WSD_SENDER_SIZE];
-    size_t First = Probe->Count;
     int Fed;
 
     if (Length <= 0 || getnameinfo((struct sockaddr *)&From, FromLength, Sender, sizeof(Sender), NULL, 0, NI_NUMERICHOST) != 0)
         return;
-    Fed = SmbcWsdProbeFeed(Probe, Packet, (size_t)Length);
-    for (; First < Probe->Count; First++)
-        SmbcWsdCopyText(Probe->Matches[First].Sender, sizeof(Probe->Matches[First].Sender), Sender);
+    Fed = SmbcWsdProbeFeed(Probe, Sender, Packet, (size_t)Length);
+    if (Fed == 0)
+        Fed = SmbcWsdResolveFeed(Probe, Sender, Packet, (size_t)Length);
     if (Fed < 0)
-        SmbcLog("smbc: wsd: a malformed ProbeMatches was ignored\n");
+        SmbcLog("smbc: wsd: a malformed answer was ignored\n");
     else if (Fed > 0)
         SmbcWsdLogNamespaces(Packet, (size_t)Length);
 }
@@ -420,7 +466,7 @@ SmbcDiscoveryCycle(const SMBC_WSD_TARGET *Targets, size_t Count, ULONG WindowMs,
     unsigned char Uuid[16];
     int Hops = SMBC_WSD_HOPS;
     ULONGLONG WindowEnd;
-    ULONG Sent = 0;
+    ULONG Sent;
     SOCKET Sock4 = INVALID_SOCKET, Sock6 = INVALID_SOCKET;
     int Length, FoundCount = 0;
     BOOL Over = FALSE;
@@ -446,23 +492,8 @@ SmbcDiscoveryCycle(const SMBC_WSD_TARGET *Targets, size_t Count, ULONG WindowMs,
         setsockopt(Sock4, IPPROTO_IP, IP_MULTICAST_TTL, (const char *)&Hops, sizeof(Hops));
     if (Sock6 != INVALID_SOCKET)
         setsockopt(Sock6, IPPROTO_IPV6, IPV6_MULTICAST_HOPS, (const char *)&Hops, sizeof(Hops));
-    for (i = 0; i < Count; i++)
-    {
-        SOCKET Sock = Targets[i].Address.ss_family == AF_INET ? Sock4 : Sock6;
-
-        if (Sock == INVALID_SOCKET)
-            continue;
-        if (Targets[i].Address.ss_family == AF_INET && Targets[i].IfAddress4.s_addr != 0)
-            setsockopt(Sock, IPPROTO_IP, IP_MULTICAST_IF, (const char *)&Targets[i].IfAddress4,
-                       sizeof(Targets[i].IfAddress4));
-        if (Targets[i].Address.ss_family == AF_INET6 && Targets[i].IfIndex6 != 0)
-            setsockopt(Sock, IPPROTO_IPV6, IPV6_MULTICAST_IF, (const char *)&Targets[i].IfIndex6,
-                       sizeof(Targets[i].IfIndex6));
-        if (sendto(Sock, Envelope, Length, 0, (const struct sockaddr *)&Targets[i].Address, Targets[i].Length) > 0)
-            Sent++;
-        else
-            SmbcLog("smbc: wsd: the Probe to a target did not go out\n");
-    }
+    Sent = SmbcWsdSendTargets(Sock4, AF_INET, Targets, Count, Envelope, Length) +
+           SmbcWsdSendTargets(Sock6, AF_INET6, Targets, Count, Envelope, Length);
     if (Sent == 0)
     {
         SmbcWsdClose(Sock4);
@@ -496,9 +527,15 @@ SmbcDiscoveryCycle(const SMBC_WSD_TARGET *Targets, size_t Count, ULONG WindowMs,
         if (Ready < 0)
             break;
         if (Sock4 != INVALID_SOCKET && FD_ISSET(Sock4, &ReadFds))
+        {
             SmbcWsdReceive(Sock4, &Probe, Packet, sizeof(Packet));
+            SmbcWsdAskAddresses(Sock4, AF_INET, Targets, Count, &Probe);
+        }
         if (Sock6 != INVALID_SOCKET && FD_ISSET(Sock6, &ReadFds))
+        {
             SmbcWsdReceive(Sock6, &Probe, Packet, sizeof(Packet));
+            SmbcWsdAskAddresses(Sock6, AF_INET6, Targets, Count, &Probe);
+        }
         if (Early)
             Over = SmbcWsdResolve(&Probe, End, Found, Context, &FoundCount);
     }
