@@ -50,6 +50,7 @@ static ULONG Calls[CallCount];
 static ULONG Changes;
 static ULONG WithdrawnPresents, NewPrimaryReads, DesktopFrames;
 static LONG SharedReferences;
+static LONG DeviceReferences;
 static BOOLEAN ReplacePrimary;
 static NTSTATUS StateResult, IssueResult, AdmitResult, ClientResult;
 static PCSTR Case;
@@ -133,6 +134,7 @@ NTSTATUS DxgkQueryRedirectedBltClient(const DXGKRNL_REDIRECTED_BLT_PRESENT *Pres
 static VOID CountDesktopFrame(PDXGKRNL_ADAPTER a)
 {
     HOST_CHECK_MSG(a == &Adapter && a->SharedSurfaceRundown.Count == 0, "%s: a frame is asked for while the surfaces are held", Case);
+    HOST_CHECK_MSG(DeviceReferences == 1, "%s: a frame is asked for after the present gave back the device, which keeps the adapter", Case);
     DesktopFrames++;
 }
 
@@ -185,7 +187,7 @@ VOID DxgkQueueRedirectedBltPresent(PVOID Work, const DXGKRNL_REDIRECTED_BLT_PRES
 }
 
 VOID DxgkVidMmDereferenceLogicalAllocation(PDXGKVMM_ALLOCATION Allocation) { }
-VOID DxgkDereferenceDevice(PDXGKRNL_DEVICE d) { }
+VOID DxgkDereferenceDevice(PDXGKRNL_DEVICE d) { DeviceReferences--; }
 VOID DxgkDereferenceContext(PDXGKRNL_CONTEXT Context) { }
 VOID DxgkDeviceWorkDestroy(PDXGKRNL_DEVICE_WORK Work) { }
 ULONG DxgkReferenceStartedAdapters(PDXGKRNL_ADAPTER *Adapters, ULONG Capacity) { return 0; }
@@ -223,6 +225,7 @@ NTSTATUS DxgkReferenceOwnedDeviceByHandle(D3DKMT_HANDLE Handle, PEPROCESS Proces
 {
     *a = &Adapter;
     *d = &Device;
+    DeviceReferences++;
     return STATUS_SUCCESS;
 }
 
@@ -252,6 +255,7 @@ static VOID Start(PCSTR Name)
     Changes = WithdrawnPresents = NewPrimaryReads = DesktopFrames = 0;
     ReplacePrimary = FALSE;
     SharedReferences = 0;
+    DeviceReferences = 0;
     StateResult = IssueResult = STATUS_SUCCESS;
     AdmitResult = ClientResult = REFUSED;
     InitializeListHead(&Adapter.ChildListHead);
@@ -313,6 +317,7 @@ static VOID Finish(D3DKMT_PRESENT *Present, NTSTATUS Expected, ULONG Expect)
     HOST_CHECK_MSG(Changes == Total, "%s: %u of %u changes of the screens went through", Case, Changes, Total);
     HOST_CHECK_MSG(Adapter.SharedSurfaceRundown.Count == 0, "%s: the shared surfaces are still held", Case);
     HOST_CHECK_MSG(SharedReferences == 0, "%s: %d references of the shared surfaces are left", Case, SharedReferences);
+    HOST_CHECK_MSG(DeviceReferences == 0, "%s: %d references of the device are left", Case, DeviceReferences);
     ExFreePoolWithTag(Adapter.PresentQueues, TAG_DXGK_PRESENT);
     HOST_CHECK_MSG(HostPoolAllocations == HostPoolFrees, "%s: %u allocations, %u frees", Case, HostPoolAllocations, HostPoolFrees);
 }
