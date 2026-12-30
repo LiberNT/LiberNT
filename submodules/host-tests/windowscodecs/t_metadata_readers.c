@@ -5,10 +5,15 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#define COBJMACROS
-#include "wincodecs_private.h"
 #include <hostcheck.h>
 #include <pthread.h>
+#include <stdlib.h>
+
+static void *HostCalloc(size_t Count, size_t Size);
+
+#define calloc HostCalloc
+#include "dll/win32/windowscodecs/decoder.c"
+#undef calloc
 
 static pthread_mutex_t State = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t Changed = PTHREAD_COND_INITIALIZER;
@@ -17,7 +22,7 @@ static pthread_t Thread;
 static UINT Queries, BlockCount;
 static HRESULT QueryResult;
 
-static void HostEnter(CRITICAL_SECTION *Lock)
+void WINAPI EnterCriticalSection(CRITICAL_SECTION *Lock)
 {
     HOST_CHECK(Lock != NULL);
     pthread_mutex_lock(&State);
@@ -29,7 +34,7 @@ static void HostEnter(CRITICAL_SECTION *Lock)
     pthread_mutex_unlock(&State);
 }
 
-static void HostLeave(CRITICAL_SECTION *Lock)
+void WINAPI LeaveCriticalSection(CRITICAL_SECTION *Lock)
 {
     HOST_CHECK(Lock != NULL);
     pthread_mutex_lock(&State);
@@ -39,7 +44,7 @@ static void HostLeave(CRITICAL_SECTION *Lock)
     pthread_mutex_unlock(&State);
 }
 
-static HRESULT HostBlocks(struct decoder *Decoder, UINT Frame, UINT *Count, struct decoder_block **Blocks)
+HRESULT CDECL decoder_get_metadata_blocks(struct decoder *Decoder, UINT Frame, UINT *Count, struct decoder_block **Blocks)
 {
     Queries++;
     *Count = 0;
@@ -49,16 +54,6 @@ static HRESULT HostBlocks(struct decoder *Decoder, UINT Frame, UINT *Count, stru
     *Blocks = malloc((BlockCount + 1) * sizeof(**Blocks));
     return S_OK;
 }
-
-static void *HostCalloc(size_t Count, size_t Size);
-
-#define EnterCriticalSection HostEnter
-#define LeaveCriticalSection HostLeave
-#define decoder_get_metadata_blocks HostBlocks
-#define calloc HostCalloc
-#include "metadata_types.h"
-#include "metadata_readers.h"
-#undef calloc
 
 static struct CommonDecoder Decoder;
 static struct metadata_block_reader Reader;
