@@ -535,14 +535,44 @@ NtfsPostedReadWorker(
 }
 
 static
+NTSTATUS
+NtfsCheckStreamRead(_In_ PVolumeContextBlock VolCB,
+                    _In_ PFileContextBlock FileCB,
+                    _In_ PIRP Irp)
+{
+    BOOLEAN PagingIo = BooleanFlagOn(Irp->Flags, IRP_PAGING_IO);
+
+    ASSERT(ExIsResourceAcquiredSharedLite(PagingIo ? NtfsGetPagingIoResource(FileCB)
+                                                   : NtfsGetMainResource(FileCB)));
+    if (ReadBooleanAcquire(&VolCB->Dismounted))
+        return STATUS_VOLUME_DISMOUNTED;
+    if (!PagingIo && FileCB->StreamCB && !FsRtlCheckLockForReadAccess(&FileCB->StreamCB->FileLock, Irp))
+        return STATUS_FILE_LOCK_CONFLICT;
+    return NtfsFileRecordCheckDurableState(FileCB->FileRec);
+}
+
+static
+NTSTATUS
+NtfsRefreshReadRecord(_In_ PVolumeContextBlock VolCB,
+                      _In_ PFileContextBlock FileCB)
+{
+    if (ReadBooleanAcquire(&VolCB->Dismounted))
+        return STATUS_VOLUME_DISMOUNTED;
+    return NtfsRefreshDirectoryRecord(VolCB, FileCB);
+}
+
+static
 BOOLEAN
 NtfsPostAsyncRead(
     _In_ PDEVICE_OBJECT VolumeDeviceObject,
     _Inout_ PIRP Irp)
 {
     PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
+    PVolumeContextBlock VolCB = (PVolumeContextBlock)VolumeDeviceObject->DeviceExtension;
     PFileContextBlock FileCB;
     PIO_WORKITEM WorkItem;
+    PERESOURCE Resource;
+    NTSTATUS Status;
 
     if (VolumeDeviceObject == NtfsDiskFileSystemDeviceObject ||
         Irp->Tail.Overlay.DriverContext[0] == NTFS_POSTED_READ ||
@@ -558,8 +588,23 @@ NtfsPostAsyncRead(
     }
 
     FileCB = NtfsGetFileContext(IrpSp->FileObject);
-    if (!FileCB || FileCB->IsVolumeOpen || !FileCB->FileRec)
+    if (!VolCB || !FileCB || FileCB->IsVolumeOpen || !FileCB->FileRec)
         return FALSE;
+
+    /* Do not post a poisoned read that can never consume the stream. */
+    Resource = NtfsGetMainResource(FileCB);
+    KeEnterCriticalRegion();
+    if (!ExAcquireResourceSharedLite(Resource, FALSE))
+    {
+        KeLeaveCriticalRegion();
+        return FALSE;
+    }
+    Status = NtfsCheckStreamRead(VolCB, FileCB, Irp);
+    ExReleaseResourceLite(Resource);
+    KeLeaveCriticalRegion();
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+
     if (!NT_SUCCESS(NtfsLockTransferBuffer(Irp, IrpSp->Parameters.Read.Length, IoWriteAccess)))
         return FALSE;
 
@@ -645,15 +690,14 @@ NtfsAsyncDirectRead(
     VolCB = (PVolumeContextBlock)VolumeDeviceObject->DeviceExtension;
     FileCB = NtfsGetFileContext(FileObject);
     if (!VolCB || !VolCB->DiskVolume || !VolCB->StorageDevice ||
+        ReadBooleanAcquire(&VolCB->Dismounted) ||
         !FileCB || FileCB->IsVolumeOpen || !FileCB->FileRec ||
         FileCB->RequestedType != TypeData ||
-        FileCB->LastAccessStampPending ||
+        ReadBooleanAcquire(&FileCB->LastAccessStampPending) ||
         ((NtfsFileRecordGetHeader(FileCB->FileRec)->Flags & FR_IS_DIRECTORY) && !FileCB->RequestedStream))
     {
         return FALSE;
     }
-    if (FileCB->StreamCB && !FsRtlCheckLockForReadAccess(&FileCB->StreamCB->FileLock, Irp))
-        return FALSE;
     if (!NT_SUCCESS(NtfsLockTransferBuffer(Irp, Length, IoWriteAccess)))
         return FALSE;
 
@@ -661,6 +705,14 @@ NtfsAsyncDirectRead(
     KeEnterCriticalRegion();
     if (!ExAcquireResourceSharedLite(Resource, FALSE))
     {
+        KeLeaveCriticalRegion();
+        return FALSE;
+    }
+
+    Status = NtfsCheckStreamRead(VolCB, FileCB, Irp);
+    if (!NT_SUCCESS(Status))
+    {
+        ExReleaseResourceLite(Resource);
         KeLeaveCriticalRegion();
         return FALSE;
     }
@@ -681,7 +733,7 @@ NtfsAsyncDirectRead(
     }
 
     NtfsAcquireMetadata(VolCB);
-    Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
+    Status = NtfsRefreshReadRecord(VolCB, FileCB);
     if (NT_SUCCESS(Status))
         Status = NtfsMapDirectIo(VolCB, FileCB, Irp, (ULONGLONG)Offset, Length, IoWriteAccess, TRUE, &Map, &Direct);
     NtfsReleaseMetadata(VolCB);
@@ -773,6 +825,12 @@ NtfsFsdRead(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     if (FileCB && FileCB->IsVolumeOpen)
         return NtfsForwardVolumeIo(VolCB, FileCB, Irp, FALSE);
 
+    if (VolCB && ReadBooleanAcquire(&VolCB->Dismounted))
+    {
+        Status = STATUS_VOLUME_DISMOUNTED;
+        goto Complete;
+    }
+
     if (FileCB && BooleanFlagOn(Irp->Flags, IRP_PAGING_IO) && NtfsPagingFileIo(VolCB, FileCB, Irp, FALSE, &Status))
         return Status;
 
@@ -794,13 +852,6 @@ NtfsFsdRead(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         Status = STATUS_INVALID_PARAMETER;
         goto Complete;
     }
-    if (!BooleanFlagOn(Irp->Flags, IRP_PAGING_IO) &&
-        FileCB->StreamCB &&
-        !FsRtlCheckLockForReadAccess(&FileCB->StreamCB->FileLock, Irp))
-    {
-        Status = STATUS_FILE_LOCK_CONFLICT;
-        goto Complete;
-    }
 
     /* Paging I/O is serviced while a caller may already hold MainResource,
      * so it synchronizes on PagingIoResource instead. */
@@ -814,6 +865,10 @@ NtfsFsdRead(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         Status = STATUS_INVALID_DEVICE_REQUEST;
         goto Complete;
     }
+
+    Status = NtfsCheckStreamRead(VolCB, FileCB, Irp);
+    if (!NT_SUCCESS(Status))
+        goto Complete;
 
     /*
      * A direct or uncached read bypasses the VACB that normally shares the
@@ -838,6 +893,17 @@ NtfsFsdRead(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             goto Complete;
         }
     }
+    if (RequestedLength &&
+        !PagingIo &&
+        FileCB->RequestedType == TypeData &&
+        (BooleanFlagOn(Irp->Flags, IRP_NOCACHE) ||
+         BooleanFlagOn(FileObject->Flags, FO_NO_INTERMEDIATE_BUFFERING)))
+    {
+        ASSERT(ExIsResourceAcquiredSharedLite(NtfsGetMainResource(FileCB)));
+        Status = NtfsPersistPendingSize(VolCB, FileCB, FALSE);
+        if (!NT_SUCCESS(Status))
+            goto Complete;
+    }
 
     if (RequestedLength &&
         FileCB->RequestedType == TypeData &&
@@ -846,7 +912,7 @@ NtfsFsdRead(_In_ PDEVICE_OBJECT VolumeDeviceObject,
          BooleanFlagOn(FileObject->Flags, FO_NO_INTERMEDIATE_BUFFERING)))
     {
         NtfsAcquireMetadata(VolCB);
-        Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
+        Status = NtfsRefreshReadRecord(VolCB, FileCB);
         if (!NT_SUCCESS(Status))
         {
             NtfsReleaseMetadata(VolCB);
@@ -1020,9 +1086,16 @@ NtfsFsdRead(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             ? ExAllocatePoolUninitialized(NonPagedPoolNx, RequestedLength, TAG_NTFS)
             : NULL;
 
+        if (PagingIo && !Bounce)
+        {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+            goto Complete;
+        }
+        ASSERT(!PagingIo || Bounce != Buffer);
+
         // Copy data from $DATA into file buffer.
         NtfsAcquireMetadata(VolCB);
-        Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
+        Status = NtfsRefreshReadRecord(VolCB, FileCB);
         if (NT_SUCCESS(Status))
             Status = NtfsFileRecordCopyData(FileCB->FileRec,
                                             FileCB->RequestedType,
@@ -1058,9 +1131,8 @@ ReadDone:
             !PagingIo &&
             FileCB->RequestedType == TypeData &&
             !NtfsVolumeIsReadOnly(DiskVolume) &&
-            FileCB->LastAccessStampPending)
+            ReadBooleanAcquire(&FileCB->LastAccessStampPending))
         {
-            FileCB->LastAccessStampPending = FALSE;
             /*
              * Last-access is metadata, so serialize its MFT update after the
              * shared data read. A timestamp failure must not discard bytes
@@ -1074,15 +1146,22 @@ ReadDone:
             KeEnterCriticalRegion();
             ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
             NtfsAcquireMetadata(VolCB);
-            TimestampStatus = NtfsRefreshDirectoryRecord(VolCB, FileCB);
-            if (NT_SUCCESS(TimestampStatus))
-                TimestampStatus = NtfsFileRecordUpdateAutomaticTimestamps(
-                    FileCB->FileRec,
-                    NTFS_BASIC_INFO_LAST_ACCESS_TIME);
-            if (NT_SUCCESS(TimestampStatus) &&
-                (NtfsFileRecordGetHeader(FileCB->FileRec)->Flags & FR_IS_DIRECTORY))
+            TimestampStatus = STATUS_SUCCESS;
+            if (FileCB->LastAccessStampPending &&
+                !ReadBooleanAcquire(&VolCB->Dismounting) &&
+                !ReadBooleanAcquire(&VolCB->Dismounted))
             {
-                InterlockedIncrement(&VolCB->DirGeneration);
+                WriteBooleanRelease(&FileCB->LastAccessStampPending, FALSE);
+                TimestampStatus = NtfsRefreshDirectoryRecord(VolCB, FileCB);
+                if (NT_SUCCESS(TimestampStatus))
+                    TimestampStatus = NtfsFileRecordUpdateAutomaticTimestamps(
+                        FileCB->FileRec,
+                        NTFS_BASIC_INFO_LAST_ACCESS_TIME);
+                if (NT_SUCCESS(TimestampStatus) &&
+                    (NtfsFileRecordGetHeader(FileCB->FileRec)->Flags & FR_IS_DIRECTORY))
+                {
+                    InterlockedIncrement(&VolCB->DirGeneration);
+                }
             }
             NtfsReleaseMetadata(VolCB);
             ExReleaseResourceLite(NtfsGetMainResource(FileCB));
@@ -1097,7 +1176,7 @@ ReadDone:
 
         /* Cache page-ins and read-ahead use this file object too. Their
          * explicit offsets must not move the application's file pointer. */
-        if (!PagingIo && (FileObject->Flags & FO_SYNCHRONOUS_IO))
+        if (BytesRead != 0 && !PagingIo && (FileObject->Flags & FO_SYNCHRONOUS_IO))
         {
             FileObject->CurrentByteOffset.QuadPart =
                 ReadOffset.QuadPart + BytesRead;

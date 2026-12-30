@@ -38,10 +38,13 @@ plutovg_path_command_t plutovg_path_iterator_next(plutovg_path_iterator_t* it, p
 plutovg_path_t* plutovg_path_create(void)
 {
     plutovg_path_t* path = malloc(sizeof(plutovg_path_t));
+    if(path == NULL)
+        return NULL;
     plutovg_init_reference(path);
     path->num_points = 0;
     path->num_contours = 0;
     path->num_curves = 0;
+    path->failed = false;
     path->start_point = PLUTOVG_EMPTY_POINT;
     plutovg_array_init(path->elements);
     return path;
@@ -76,7 +79,11 @@ int plutovg_path_get_elements(const plutovg_path_t* path, const plutovg_path_ele
 static plutovg_path_element_t* plutovg_path_add_command(plutovg_path_t* path, plutovg_path_command_t command, int npoints)
 {
     const int length = npoints + 1;
-    plutovg_array_ensure(path->elements, length);
+    if(path->failed || !plutovg_array_ensure(path->elements, length)) {
+        path->failed = true;
+        return NULL;
+    }
+
     plutovg_path_element_t* elements = path->elements.data + path->elements.size;
     elements->header.command = command;
     elements->header.length = length;
@@ -88,6 +95,8 @@ static plutovg_path_element_t* plutovg_path_add_command(plutovg_path_t* path, pl
 void plutovg_path_move_to(plutovg_path_t* path, double x, double y)
 {
     plutovg_path_element_t* elements = plutovg_path_add_command(path, PLUTOVG_PATH_COMMAND_MOVE_TO, 1);
+    if(elements == NULL)
+        return;
     elements[0].point = PLUTOVG_MAKE_POINT(x, y);
     path->start_point = PLUTOVG_MAKE_POINT(x, y);
     path->num_contours += 1;
@@ -98,6 +107,8 @@ void plutovg_path_line_to(plutovg_path_t* path, double x, double y)
     if(path->elements.size == 0)
         plutovg_path_move_to(path, 0, 0);
     plutovg_path_element_t* elements = plutovg_path_add_command(path, PLUTOVG_PATH_COMMAND_LINE_TO, 1);
+    if(elements == NULL)
+        return;
     elements[0].point = PLUTOVG_MAKE_POINT(x, y);
 }
 
@@ -127,6 +138,8 @@ void plutovg_path_cubic_to(plutovg_path_t* path, double x1, double y1, double x2
     if(path->elements.size == 0)
         plutovg_path_move_to(path, 0, 0);
     plutovg_path_element_t* elements = plutovg_path_add_command(path, PLUTOVG_PATH_COMMAND_CUBIC_TO, 3);
+    if(elements == NULL)
+        return;
     elements[0].point = PLUTOVG_MAKE_POINT(x1, y1);
     elements[1].point = PLUTOVG_MAKE_POINT(x2, y2);
     elements[2].point = PLUTOVG_MAKE_POINT(x3, y3);
@@ -229,6 +242,8 @@ void plutovg_path_close(plutovg_path_t* path)
     if(path->elements.size == 0)
         return;
     plutovg_path_element_t* elements = plutovg_path_add_command(path, PLUTOVG_PATH_COMMAND_CLOSE, 1);
+    if(elements == NULL)
+        return;
     elements[0].point = path->start_point;
 }
 
@@ -257,6 +272,7 @@ void plutovg_path_reset(plutovg_path_t* path)
     path->num_points = 0;
     path->num_contours = 0;
     path->num_curves = 0;
+    path->failed = false;
 }
 
 void plutovg_path_add_rect(plutovg_path_t* path, double x, double y, double w, double h)
@@ -401,6 +417,11 @@ void plutovg_path_transform(plutovg_path_t* path, const plutovg_matrix_t* matrix
 void plutovg_path_add_path(plutovg_path_t* path, const plutovg_path_t* source, const plutovg_matrix_t* matrix)
 {
     if(matrix == NULL) {
+        if(path->failed || !plutovg_array_ensure(path->elements, source->elements.size)) {
+            path->failed = true;
+            return;
+        }
+
         plutovg_array_append(path->elements, source->elements);
         path->start_point = source->start_point;
         path->num_points += source->num_points;
@@ -602,6 +623,8 @@ static void dash_traverse_func(void* closure, plutovg_path_command_t command, co
     dasher->current_point = p1;
 }
 
+#define MAX_DASH_COUNT 100000.f
+
 void plutovg_path_traverse_dashed(const plutovg_path_t* path, float offset, const float* dashes, int ndashes, plutovg_path_traverse_func_t traverse_func, void* closure)
 {
     float dash_sum = 0.f;
@@ -609,7 +632,8 @@ void plutovg_path_traverse_dashed(const plutovg_path_t* path, float offset, cons
         dash_sum += dashes[i];
     if(ndashes % 2 == 1)
         dash_sum *= 2.f;
-    if(dash_sum <= 0.f) {
+    float dash_count = dash_sum > 0.f ? plutovg_path_length(path) / dash_sum * ndashes : 0.f;
+    if(dash_sum <= 0.f || !(dash_count <= MAX_DASH_COUNT)) {
         plutovg_path_traverse(path, traverse_func, closure);
         return;
     }
@@ -640,6 +664,13 @@ void plutovg_path_traverse_dashed(const plutovg_path_t* path, float offset, cons
 plutovg_path_t* plutovg_path_clone(const plutovg_path_t* path)
 {
     plutovg_path_t* clone = plutovg_path_create();
+    if(clone == NULL)
+        return NULL;
+    if(!plutovg_array_ensure(clone->elements, path->elements.size)) {
+        clone->failed = true;
+        return clone;
+    }
+
     plutovg_array_append(clone->elements, path->elements);
     clone->start_point = path->start_point;
     clone->num_points = path->num_points;
@@ -670,6 +701,8 @@ static void clone_traverse_func(void* closure, plutovg_path_command_t command, c
 plutovg_path_t* plutovg_path_clone_flatten(const plutovg_path_t* path)
 {
     plutovg_path_t* clone = plutovg_path_create();
+    if(clone == NULL)
+        return NULL;
     plutovg_path_reserve(clone, path->elements.size + path->num_curves * 32);
     plutovg_path_traverse_flatten(path, clone_traverse_func, clone);
     return clone;
@@ -678,6 +711,8 @@ plutovg_path_t* plutovg_path_clone_flatten(const plutovg_path_t* path)
 plutovg_path_t* plutovg_path_clone_dashed(const plutovg_path_t* path, float offset, const float* dashes, int ndashes)
 {
     plutovg_path_t* clone = plutovg_path_create();
+    if(clone == NULL)
+        return NULL;
     plutovg_path_reserve(clone, path->elements.size + path->num_curves * 32);
     plutovg_path_traverse_dashed(path, offset, dashes, ndashes, clone_traverse_func, clone);
     return clone;

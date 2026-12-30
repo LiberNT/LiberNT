@@ -42,6 +42,8 @@
 #define WIDL_using_Windows_Media_Transcoding
 #include "windows.media.transcoding.h"
 
+HRESULT codec_get_factory( const WCHAR *name, IActivationFactory **factory );
+
 extern IActivationFactory *captions_factory;
 extern IActivationFactory *media_transcoder_factory;
 

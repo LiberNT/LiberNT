@@ -437,11 +437,31 @@ HRESULT WINAPI D3DXAssembleShaderFromResourceW(HMODULE module, const WCHAR *reso
                               shader, error_messages);
 }
 
-HRESULT WINAPI vkd3d_D3DCompile2VKD3D(const void *data, SIZE_T data_size, const char *filename,
+#if D3DX_SDK_VERSION < 42
+typedef HRESULT (WINAPI *compile_for_version)(const void *data, SIZE_T data_size, const char *filename,
         const D3D_SHADER_MACRO *defines, ID3DInclude *include, const char *entrypoint,
         const char *target, UINT flags, UINT effect_flags, UINT secondary_flags,
         const void *secondary_data, SIZE_T secondary_data_size, ID3DBlob **shader,
         ID3DBlob **error_messages, unsigned int compiler_version);
+
+static INIT_ONCE compiler_once = INIT_ONCE_STATIC_INIT;
+static compile_for_version system_compiler;
+
+/* Programs bring their own d3dcompiler_47.dll, which lacks this private entry point of the system's. */
+static BOOL CALLBACK load_system_compiler(INIT_ONCE *once, void *parameter, void **context)
+{
+    static const WCHAR name[] = L"\\d3dcompiler_47.dll";
+    WCHAR path[MAX_PATH];
+    UINT length = GetSystemDirectoryW(path, MAX_PATH - ARRAY_SIZE(name));
+    HMODULE module;
+
+    if (!length || length >= MAX_PATH - ARRAY_SIZE(name)) return TRUE;
+    lstrcpyW(path + length, name);
+    if ((module = LoadLibraryExW(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH)))
+        system_compiler = (compile_for_version)GetProcAddress(module, "vkd3d_D3DCompile2VKD3D");
+    return TRUE;
+}
+#endif
 
 HRESULT WINAPI D3DXCompileShader(const char *data, UINT length, const D3DXMACRO *defines,
         ID3DXInclude *include, const char *function, const char *profile, DWORD flags,
@@ -461,8 +481,13 @@ HRESULT WINAPI D3DXCompileShader(const char *data, UINT length, const D3DXMACRO 
     if (shader)
         *shader = NULL;
 
-    hr = vkd3d_D3DCompile2VKD3D(data, length, NULL, (D3D_SHADER_MACRO *)defines, (ID3DInclude *)include,
-            function, profile, flags, 0, 0, NULL, 0, (ID3DBlob **)shader, (ID3DBlob **)error_msgs, D3DX_SDK_VERSION);
+    InitOnceExecuteOnce(&compiler_once, load_system_compiler, NULL, NULL);
+    if (system_compiler)
+        hr = system_compiler(data, length, NULL, (D3D_SHADER_MACRO *)defines, (ID3DInclude *)include, function, profile,
+                flags, 0, 0, NULL, 0, (ID3DBlob **)shader, (ID3DBlob **)error_msgs, D3DX_SDK_VERSION);
+    else
+        hr = D3DCompile(data, length, NULL, (D3D_SHADER_MACRO *)defines, (ID3DInclude *)include,
+                function, profile, flags, 0, (ID3DBlob **)shader, (ID3DBlob **)error_msgs);
 #else
     hr = D3DCompile(data, length, NULL, (D3D_SHADER_MACRO *)defines, (ID3DInclude *)include,
                     function, profile, flags, 0, (ID3DBlob **)shader, (ID3DBlob **)error_msgs);

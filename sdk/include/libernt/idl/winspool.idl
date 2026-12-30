@@ -1297,19 +1297,27 @@ interface winspool {
         [out] DWORD* pdwServerMinVersion
     );
 
-    /* Function 0x36 (TODO) */
+    /* Function 0x36 */
     DWORD _RpcClientFindFirstPrinterChangeNotification(
-        /* TODO */
+        [in] WINSPOOL_PRINTER_HANDLE hPrinter,
+        [in] DWORD fdwFlags,
+        [in] DWORD fdwOptions,
+        [in] DWORD dwProcessId,
+        [in, unique] WINSPOOL_V2_NOTIFY_OPTIONS* pOptions,
+        [out] DWORD* pdwEvent
     );
 
-    /* Function 0x37 (TODO) */
+    /* Function 0x37 */
     DWORD _RpcFindNextPrinterChangeNotification(
-        /* TODO */
+        [in] WINSPOOL_PRINTER_HANDLE hPrinter,
+        [out] DWORD* pdwChange,
+        [in, unique] WINSPOOL_V2_NOTIFY_OPTIONS* pOptions,
+        [out] WINSPOOL_V2_NOTIFY_INFO** ppInfo
     );
 
-    /* Function 0x38 (TODO) */
+    /* Function 0x38 */
     DWORD _RpcFindClosePrinterChangeNotification(
-        /* TODO */
+        [in] WINSPOOL_PRINTER_HANDLE hPrinter
     );
 
     /* Function 0x39 (TODO) */

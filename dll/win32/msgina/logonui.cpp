@@ -208,8 +208,7 @@ StartGdiplus()
 static BOOL
 WallpaperPath(PGINA_CONTEXT Context, BOOL User, PWSTR Path)
 {
-    WCHAR Value[MAX_PATH];
-    DWORD Size = sizeof(Value);
+    DWORD Size = MAX_PATH * sizeof(WCHAR);
     HKEY Root = NULL;
     LONG Error;
 
@@ -221,14 +220,17 @@ WallpaperPath(PGINA_CONTEXT Context, BOOL User, PWSTR Path)
     if (Error != ERROR_SUCCESS)
         return FALSE;
 
-    Error = RegGetValueW(Root, L"Control Panel\\Desktop", L"Wallpaper", RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, NULL,
-                         Value, &Size);
+    /* RegGetValueW expands REG_EXPAND_SZ before checking the result type. */
+    Error = RegGetValueW(Root, L"Control Panel\\Desktop", L"Wallpaper", RRF_RT_REG_SZ, NULL, Path, &Size);
     RegCloseKey(Root);
-    if (Error != ERROR_SUCCESS || !Value[0])
+    if (Error != ERROR_SUCCESS || Size < sizeof(WCHAR) || Size > MAX_PATH * sizeof(WCHAR) ||
+        Size % sizeof(WCHAR) || Path[Size / sizeof(WCHAR) - 1] != UNICODE_NULL || !Path[0] ||
+        GetFileAttributesW(Path) == INVALID_FILE_ATTRIBUTES)
+    {
+        Path[0] = UNICODE_NULL;
         return FALSE;
-
-    return ExpandEnvironmentStringsW(Value, Path, MAX_PATH) != 0 &&
-           GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES;
+    }
+    return TRUE;
 }
 
 static BOOL
@@ -2408,6 +2410,16 @@ LogonUiDialogProc(HWND Dialog, UINT Message, WPARAM wParam, LPARAM lParam)
                 Screen->Activate(Target);
             return TRUE;
         }
+
+        case WM_GETDLGCODE:
+            if (Screen->Current != Page::Options && Screen->Current != Page::Power)
+                return FALSE;
+            SetWindowLongPtrW(Dialog, DWLP_MSGRESULT, DLGC_WANTARROWS | DLGC_WANTTAB);
+            return TRUE;
+
+        case WM_SETFOCUS:
+            /* The dialog manager would hand the focus to the hidden password fields */
+            return Screen->Current == Page::Options || Screen->Current == Page::Power;
 
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN:

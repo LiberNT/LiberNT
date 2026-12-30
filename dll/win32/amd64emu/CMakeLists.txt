@@ -1,5 +1,5 @@
 
-include(${REACTOS_SOURCE_DIR}/submodules/felix86.cmake)
+include(${LIBERNT_SOURCE_DIR}/submodules/felix86.cmake)
 if(NOT FELIX86_AVAILABLE)
     return()
 endif()
@@ -79,8 +79,8 @@ spec2def(amd64emu.dll amd64emu.spec ADD_IMPORTLIB)
 set_source_files_properties(w32ksignature.cpp PROPERTIES COMPILE_OPTIONS -Wno-missing-declarations)
 
 set(_amd64emu_chpe_sources
-    ${REACTOS_SOURCE_DIR}/dll/ntdll/chpedynfntbl.c
-    ${REACTOS_SOURCE_DIR}/dll/ntdll/chpeunwind.c)
+    ${LIBERNT_SOURCE_DIR}/dll/ntdll/chpedynfntbl.c
+    ${LIBERNT_SOURCE_DIR}/dll/ntdll/chpeunwind.c)
 if(RV64X_COMPILER_LAUNCHER AND RV64X_SYSTEM)
     set_source_files_properties(${_amd64emu_chpe_sources} PROPERTIES COMPILE_OPTIONS "-mllvm;-riscv-rv64x")
 endif()
@@ -112,8 +112,8 @@ add_library(amd64emu MODULE
     ${SOURCE}
     invoke.S
     felix86/support.S
-    ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/expm1.c
-    ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/log1p.c
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/math/expm1.c
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/math/log1p.c
     $<TARGET_OBJECTS:felix86_core>
     $<TARGET_OBJECTS:felix86_zydis>
     $<TARGET_OBJECTS:felix86_softfloat>
@@ -125,12 +125,12 @@ set_module_type(amd64emu win32dll ENTRYPOINT 0 IMAGEBASE 0x3d00000000)
 target_include_directories(amd64emu BEFORE PRIVATE ${_felix86_adapter}/compat)
 target_include_directories(amd64emu PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
-    ${REACTOS_SOURCE_DIR}/ntos/include
-    ${REACTOS_SOURCE_DIR}/subsystems/win/win32k
-    ${REACTOS_SOURCE_DIR}/subsystems/win/win32k/include
-    ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math)
+    ${LIBERNT_SOURCE_DIR}/ntos/include
+    ${LIBERNT_SOURCE_DIR}/subsystems/win/win32k
+    ${LIBERNT_SOURCE_DIR}/subsystems/win/win32k/include
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/math)
 target_compile_definitions(amd64emu PRIVATE
-    NTDDI_VERSION=${REACTOS_TARGET_NTDDI}
+    NTDDI_VERSION=${LIBERNT_TARGET_NTDDI}
     _CRT_DECLARE_NONSTDC_NAMES=1
     _CRT_NONSTDC_NO_DEPRECATE)
 target_link_libraries(amd64emu
@@ -141,13 +141,13 @@ target_link_libraries(amd64emu
     ${PSEH_LIB})
 set_target_properties(amd64emu PROPERTIES CXX_STANDARD 20 CXX_EXTENSIONS ON)
 add_importlibs(amd64emu ntdll)
-add_cd_file(TARGET amd64emu DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET amd64emu DESTINATION libernt/system32 FOR all)
 
 add_executable(amd64host host.c)
 set_module_type(amd64host nativecui ENTRYPOINT EmuHostEntry IMAGEBASE 0x3d10000000)
 target_link_options(amd64host PRIVATE -Wl,--stack,0x100000)
 add_importlibs(amd64host amd64emu ntdll)
-add_cd_file(TARGET amd64host DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET amd64host DESTINATION libernt/system32 FOR all)
 
 set_target_properties(felix86_core felix86_zydis felix86_softfloat felix86_cephes amd64emu amd64host
     PROPERTIES RV64X_EXCLUDE ON)

@@ -93,45 +93,10 @@ typedef struct _CLIENT_DATA {
 #define SRF_SYN   TCP_SYN
 #define SRF_FIN   TCP_FIN
 
-extern LONG TCP_IPIdentification;
-extern CLIENT_DATA ClientInfo;
-
-/* accept.c */
-NTSTATUS TCPCheckPeerForAccept(PVOID Context,
-                               PTDI_REQUEST_KERNEL Request);
-NTSTATUS TCPListen( PCONNECTION_ENDPOINT Connection, UINT Backlog );
-BOOLEAN TCPAbortListenForSocket( PCONNECTION_ENDPOINT Listener,
-			         PCONNECTION_ENDPOINT Connection );
-NTSTATUS TCPAccept
-( PTDI_REQUEST Request,
-  PCONNECTION_ENDPOINT Listener,
-  PCONNECTION_ENDPOINT Connection,
-  PTCP_COMPLETION_ROUTINE Complete,
-  PVOID Context,
-  PCONNECTION_ENDPOINT *DrainListener );
-VOID TCPDrainPendingAccept( PCONNECTION_ENDPOINT Listener );
-
-/* tcp.c */
-PCONNECTION_ENDPOINT TCPAllocateConnectionEndpoint( PVOID ClientContext );
-VOID TCPFreeConnectionEndpoint( PCONNECTION_ENDPOINT Connection );
-
-NTSTATUS TCPSocket( PCONNECTION_ENDPOINT Connection,
-		    UINT Family, UINT Type, UINT Proto );
-
-VOID HandleSignalledConnection(PCONNECTION_ENDPOINT Connection);
-
-PTCP_SEGMENT TCPCreateSegment(
-  PIP_PACKET IPPacket,
-  PTCPv4_HEADER TCPHeader,
-  ULONG SegmentLength);
-
-VOID TCPFreeSegment(
-  PTCP_SEGMENT Segment);
-
-VOID TCPAddSegment(
-  PCONNECTION_ENDPOINT Connection,
-  PTCP_SEGMENT Segment,
-  PULONG Acknowledged);
+NTSTATUS TCPPostListen(PCONNECTION_ENDPOINT Connection, PTDI_REQUEST_KERNEL Parameters,
+                       PTCP_COMPLETION_ROUTINE Complete, PIRP Irp);
+PCONNECTION_ENDPOINT TCPAllocateConnectionEndpoint(PVOID ClientContext);
+NTSTATUS TCPSocket(PCONNECTION_ENDPOINT Connection, UINT Family, UINT Type, UINT Protocol);
 
 NTSTATUS TCPConnect(
   PCONNECTION_ENDPOINT Connection,
@@ -167,6 +132,7 @@ NTSTATUS TCPSendData(
   PTCP_COMPLETION_ROUTINE Complete,
   PVOID Context);
 
+VOID TCPCleanup(PCONNECTION_ENDPOINT Connection);
 NTSTATUS TCPClose( PCONNECTION_ENDPOINT Connection );
 
 NTSTATUS TCPTranslateError( const INT8 err );
@@ -200,8 +166,9 @@ NTSTATUS TCPStartup(
 NTSTATUS TCPShutdown(
   VOID);
 
-BOOLEAN TCPRemoveIRP( PCONNECTION_ENDPOINT Connection, PIRP Irp );
 
+NTSTATUS TCPDisassociate(PCONNECTION_ENDPOINT Connection);
+NTSTATUS TCPAssociate(PCONNECTION_ENDPOINT Connection, PADDRESS_FILE File);
 NTSTATUS TCPSetNoDelay(PCONNECTION_ENDPOINT Connection, BOOLEAN Set);
 
 NTSTATUS TCPSetKeepAlive(PCONNECTION_ENDPOINT Connection, BOOLEAN Set);
@@ -221,29 +188,6 @@ TCPAddInterfaceAddress(PIP_NTE Nte);
 
 VOID
 TCPRemoveInterfaceAddress(PIP_NTE Nte);
-
-VOID
-FlushListenQueue(PCONNECTION_ENDPOINT Connection, const NTSTATUS Status);
-
-VOID
-FlushConnectQueue(PCONNECTION_ENDPOINT Connection, const NTSTATUS Status);
-
-VOID
-FlushReceiveQueue(PCONNECTION_ENDPOINT Connection, const NTSTATUS Status);
-
-VOID
-FlushSendQueue(PCONNECTION_ENDPOINT Connection, const NTSTATUS Status);
-
-VOID
-CompleteShutdownRequestsInState(PCONNECTION_ENDPOINT Connection, NTSTATUS QueuedStatus);
-
-VOID
-FlushShutdownQueue(PCONNECTION_ENDPOINT Connection, const NTSTATUS Status);
-
-VOID
-FlushAllQueues(PCONNECTION_ENDPOINT Connection, NTSTATUS Status);
-
-VOID CompleteBucket(PCONNECTION_ENDPOINT Connection, PTDI_BUCKET Bucket, const BOOLEAN Synchronous);
 
 void
 LibTCPDumpPcb(PVOID SocketContext);

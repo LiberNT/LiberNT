@@ -544,7 +544,8 @@ TestComputeToken(void)
             Inert = FALSE;
             ok(GetTokenInformation(Token, TokenSandBoxInert, &Inert, sizeof(Inert), &Size),
                "TokenSandBoxInert query failed: %lu\n", GetLastError());
-            ok(Inert, "MAKE_INERT token is not sandbox inert\n");
+            ok(!Inert == !IsWellKnownSid(User->User.Sid, WinLocalSystemSid),
+               "MAKE_INERT token: sandbox inert is %lu\n", Inert);
             ok(!IsTokenRestricted(Token), "FULLYTRUSTED token is restricted\n");
             ok(GroupState(Token, AdminSid) == AdminState, "FULLYTRUSTED changed Administrators to %lu\n",
                GroupState(Token, AdminSid));

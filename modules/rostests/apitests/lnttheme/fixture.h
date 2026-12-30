@@ -177,6 +177,8 @@ static const char FixtureElements[] =
     "<rect id=\"blurred\" x=\"250\" y=\"5\" width=\"12\" height=\"3\" style=\"fill:#232629;fill-opacity:0.5;filter:url(#soft)\"/>\n"
     "<rect id=\"turned\" x=\"270\" y=\"5\" width=\"12\" height=\"3\" style=\"fill:#da4453;filter:url(#soft)\" transform=\"matrix(0,1,-1,0,282.5,-264.5)\"/>\n"
     "<g id=\"precise\" transform=\"translate(-917.46243,-480.01699)\"><rect x=\"910.4624\" y=\"473.017\" width=\"40\" height=\"40\" style=\"opacity:0.005;fill:#717171\"/><circle cx=\"930.4624\" cy=\"493.017\" r=\"17.6055\" style=\"fill:none;stroke:#70767a;stroke-opacity:0.677\"/></g>\n"
+    "<g id=\"turnright\"><rect x=\"0\" y=\"60\" width=\"20\" height=\"10\" fill=\"none\"/><path d=\"M 10,65 L 14,65 L 10,65\" fill=\"none\" stroke=\"#232629\" stroke-width=\"6\" stroke-linejoin=\"round\"/></g>\n"
+    "<g id=\"turnleft\"><rect x=\"30\" y=\"60\" width=\"20\" height=\"10\" fill=\"none\"/><path d=\"M 40,65 L 36,65 L 40,65\" fill=\"none\" stroke=\"#232629\" stroke-width=\"6\" stroke-linejoin=\"round\"/></g>\n"
     "</svg>\n";
 
 static const unsigned char FixturePacked[] = {

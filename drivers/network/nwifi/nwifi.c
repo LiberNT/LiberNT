@@ -145,6 +145,8 @@ NwifiUnload(
 
     DPRINT1("NWIFI: Unload\n");
 
+    NwifiPowerUnregister();
+
     /* Remove the control device + drain any pended notification IRPs first. */
     NwifiDeleteControlDevice();
 
@@ -188,6 +190,8 @@ DriverEntry(
         NdisFreeSpinLock(&gNwifi.AdapterLock);
         return (NTSTATUS)Status;
     }
+
+    NwifiPowerRegister();
 
     /* Non-fatal on failure: the data path works without the wlansvc channel. */
     Status = NwifiCreateControlDevice();

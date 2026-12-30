@@ -625,7 +625,7 @@ IoRegisterFileSystem(
 
     ExReleaseResourceLite(&IopDatabaseResource);
 
-    DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
+    InterlockedAnd((PLONG)&DeviceObject->Flags, ~DO_DEVICE_INITIALIZING);
 
     Entry = IopFsRegistrationOps.Flink;
     while (Entry != &IopFsRegistrationOps)

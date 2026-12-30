@@ -1559,17 +1559,15 @@ typedef struct _PRINTER_OPTIONSW {
   DWORD dwFlags;
 } PRINTER_OPTIONSW, *PPRINTER_OPTIONSW, *LPPRINTER_OPTIONSW;
 
-typedef struct _PRINTER_OPTIONS {
-  UINT  cbSize;
-  DWORD dwFlags;
-} PRINTER_OPTIONS, *PPRINTER_OPTIONS;
+__MINGW_TYPEDEF_AW(PRINTER_OPTIONS)
+__MINGW_TYPEDEF_AW(PPRINTER_OPTIONS)
+__MINGW_TYPEDEF_AW(LPPRINTER_OPTIONS)
 
 __MINGW_TYPEDEF_AW(CORE_PRINTER_DRIVER)
 __MINGW_TYPEDEF_AW(PCORE_PRINTER_DRIVER)
 #define GetCorePrinterDrivers __MINGW_NAME_AW(GetCorePrinterDrivers)
 #define GetPrinterDriver2 __MINGW_NAME_AW(GetPrinterDriver2)
 #define GetPrinterDriverPackagePath __MINGW_NAME_AW(GetPrinterDriverPackagePath)
-#define GetSpoolFileHandle __MINGW_NAME_AW(GetSpoolFileHandle)
 
 HRESULT WINAPI GetCorePrinterDriversA(
   LPCSTR pszServer,
@@ -1628,11 +1626,7 @@ HRESULT WINAPI GetPrinterDriverPackagePathW(
   LPDWORD pcchRequiredSize
 );
 
-HANDLE WINAPI GetSpoolFileHandleA(
-  HANDLE hPrinter
-);
-
-HANDLE WINAPI GetSpoolFileHandleW(
+HANDLE WINAPI GetSpoolFileHandle(
   HANDLE hPrinter
 );
 
@@ -2024,15 +2018,11 @@ typedef JOB_INFO_4A JOB_INFO_4;
 
 typedef LPJOB_INFO_4A LPJOB_INFO_4;
 
-typedef LPPRINTER_OPTIONSA LPPRINTER_OPTIONS;
-
 typedef PJOB_INFO_4A PJOB_INFO_4;
 #else
 typedef JOB_INFO_4W JOB_INFO_4;
 
 typedef LPJOB_INFO_4W LPJOB_INFO_4;
-
-typedef LPPRINTER_OPTIONSW LPPRINTER_OPTIONS;
 
 typedef PJOB_INFO_4W PJOB_INFO_4;
 #endif

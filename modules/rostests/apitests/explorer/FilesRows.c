@@ -207,6 +207,7 @@ CheckRows(IShellView *View, HWND List, COLORREF Back)
     ok(First.top == MulDiv(32 + 6, Dpi, 96), "The first row starts at %ld instead of 6 pixels under the 32 pixel header\n",
        First.top);
     RedrawWindow(List, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+    SendMessageW(List, WM_NULL, 0, 0);
     if (pFlush)
         pFlush();
     Dc = GetDC(List);
@@ -304,6 +305,7 @@ CheckRows(IShellView *View, HWND List, COLORREF Back)
             State.state = LVIS_SELECTED;
             SendMessageW(List, LVM_SETITEMSTATE, 0, (LPARAM)&State);
             RedrawWindow(List, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+            SendMessageW(List, WM_NULL, 0, 0);
             if (pFlush)
                 pFlush();
             Dc = GetDC(List);
@@ -394,6 +396,7 @@ CheckGridLayout(HWND List, COLORREF Back)
     ReleaseDC(NULL, Screen);
 
     RedrawWindow(List, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+    SendMessageW(List, WM_NULL, 0, 0);
     if (pFlush)
         pFlush();
     Dc = GetDC(List);
@@ -419,6 +422,7 @@ CheckGridLayout(HWND List, COLORREF Back)
         State.state = LVIS_SELECTED;
         SendMessageW(List, LVM_SETITEMSTATE, 0, (LPARAM)&State);
         RedrawWindow(List, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+        SendMessageW(List, WM_NULL, 0, 0);
         if (pFlush)
             pFlush();
         Dc = GetDC(List);
@@ -448,6 +452,7 @@ CheckGridLayout(HWND List, COLORREF Back)
 
         SendMessageW(List, WM_MOUSEMOVE, 0, MAKELPARAM(Left + 3, Middle));
         RedrawWindow(List, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+        SendMessageW(List, WM_NULL, 0, 0);
         if (pFlush)
             pFlush();
         Dc = GetDC(List);
@@ -457,6 +462,7 @@ CheckGridLayout(HWND List, COLORREF Back)
         ReleaseDC(List, Dc);
         SendMessageW(List, WM_MOUSELEAVE, 0, 0);
         RedrawWindow(List, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+        SendMessageW(List, WM_NULL, 0, 0);
         if (pFlush)
             pFlush();
         Dc = GetDC(List);
@@ -623,6 +629,7 @@ CheckComputerLayout(IShellView *View, HWND List, COLORREF Pane)
 
     UNREFERENCED_PARAMETER(View);
     RedrawWindow(List, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+    SendMessageW(List, WM_NULL, 0, 0);
     if (pFlush)
         pFlush();
     Dc = GetDC(List);
@@ -739,6 +746,7 @@ CheckEmptyLayout(IShellView *View, HWND List, COLORREF Back)
         DestroyIcon(Icon);
     }
     RedrawWindow(List, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+    SendMessageW(List, WM_NULL, 0, 0);
     if (pFlush)
         pFlush();
     Dc = GetDC(List);
@@ -881,6 +889,7 @@ ThemedMismatches(HWND List, const RECT *Cell, const RECT *Probe, COLORREF Back, 
         FillRect(Memory, Cell, GetSysColorBrush(COLOR_HIGHLIGHT));
     CloseThemeData(Theme);
     RedrawWindow(List, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+    SendMessageW(List, WM_NULL, 0, 0);
     if (pFlush)
         pFlush();
     Dc = GetDC(List);

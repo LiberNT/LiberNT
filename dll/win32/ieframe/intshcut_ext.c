@@ -361,6 +361,10 @@ static HRESULT extract_icon(LPCWSTR file, UINT index, HICON *large_icon, HICON *
         if (FAILED(PathCreateFromUrlW(file, path, &len, 0)))
             return S_FALSE;
         file = path;
+        if (GetFileAttributesW(file) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND)
+            return E_NOTIMPL;
+        if ((int)index > 0 && !lstrcmpiW(PathFindExtensionW(file), L".ico"))
+            return S_FALSE;
     }
     else if (PathIsURLW(file))
     {

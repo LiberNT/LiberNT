@@ -1,6 +1,7 @@
 /*
  * ReactOS rundll32
  * Copyright (C) 2003-2004 ReactOS Team
+ * Copyright 2026 Earzu Chan
  *
  * COPYRIGHT:       See COPYING in the top level directory
  * PROJECT:         ReactOS rundll32.exe
@@ -28,6 +29,7 @@
 #include <winbase.h>
 #include <winnls.h>
 #include <winuser.h>
+#include <libernt/user32_compat.h>
 #include <tchar.h>
 #include <undocuser.h> // For WM_POPUPSYSTEMMENU
 
@@ -494,6 +496,191 @@ RunOtherRundll32(LPCWSTR lpDllName, int nCmdShow)
     return TRUE;
 }
 
+static BOOL
+IsManifestSpace(WCHAR Ch)
+{
+    return Ch == L' ' || Ch == L'\t' || Ch == L'\r' || Ch == L'\n';
+}
+
+static DPI_AWARENESS_CONTEXT
+ParseManifestDpiContext(const WCHAR *Value, SIZE_T Length)
+{
+    WCHAR Name[32];
+
+    while (Length && IsManifestSpace(*Value))
+    {
+        ++Value;
+        --Length;
+    }
+    while (Length && IsManifestSpace(Value[Length - 1]))
+        --Length;
+
+    if (!Length || Length >= _countof(Name))
+        return NULL;
+
+    memcpy(Name, Value, Length * sizeof(WCHAR));
+    Name[Length] = L'\0';
+
+    if (!_wcsicmp(Name, L"unaware"))
+        return DPI_AWARENESS_CONTEXT_UNAWARE;
+    if (!_wcsicmp(Name, L"system"))
+        return DPI_AWARENESS_CONTEXT_SYSTEM_AWARE;
+    if (!_wcsicmp(Name, L"permonitor"))
+        return DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE;
+    if (!_wcsicmp(Name, L"permonitorv2"))
+        return DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2;
+
+    return NULL;
+}
+
+static BOOL
+ApplyDpiFromActCtx(HANDLE hActCtx)
+{
+    static const WCHAR Namespace2005[] = L"http://schemas.microsoft.com/SMI/2005/WindowsSettings";
+    static const WCHAR Namespace2016[] = L"http://schemas.microsoft.com/SMI/2016/WindowsSettings";
+    WCHAR Buffer[256];
+    const WCHAR *Start, *End;
+    DPI_AWARENESS_CONTEXT Context;
+
+    if (hActCtx == INVALID_HANDLE_VALUE)
+        return FALSE;
+
+    if (QueryActCtxSettingsW(0, hActCtx, Namespace2016, L"dpiAwareness", Buffer, _countof(Buffer), NULL))
+    {
+        for (Start = Buffer; *Start; Start = *End ? End + 1 : End)
+        {
+            End = Start;
+            while (*End && *End != L',')
+                ++End;
+
+            Context = ParseManifestDpiContext(Start, (SIZE_T)(End - Start));
+            if (Context)
+            {
+                SetProcessDpiAwarenessContext(Context);
+                return TRUE;
+            }
+
+            if (!*End)
+                break;
+        }
+        return TRUE;
+    }
+
+    if (!QueryActCtxSettingsW(0, hActCtx, Namespace2005, L"dpiAware", Buffer, _countof(Buffer), NULL))
+        return FALSE;
+
+    if (!_wcsicmp(Buffer, L"true"))
+        Context = DPI_AWARENESS_CONTEXT_SYSTEM_AWARE;
+    else if (!_wcsicmp(Buffer, L"true/pm") || !_wcsicmp(Buffer, L"per monitor"))
+        Context = DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE;
+    else
+        Context = DPI_AWARENESS_CONTEXT_UNAWARE;
+
+    SetProcessDpiAwarenessContext(Context);
+    return TRUE;
+}
+
+static BOOL
+ApplyDpiFromModule(LPCWSTR ModulePath, HANDLE Preloaded123ActCtx)
+{
+    static const LPCWSTR ResourceIds[] = { (LPCWSTR)123, (LPCWSTR)ISOLATIONAWARE_MANIFEST_RESOURCE_ID };
+    DWORD i;
+
+    if (Preloaded123ActCtx != INVALID_HANDLE_VALUE && ApplyDpiFromActCtx(Preloaded123ActCtx))
+        return TRUE;
+
+    if (!ModulePath || !*ModulePath)
+        return FALSE;
+
+    for (i = (Preloaded123ActCtx != INVALID_HANDLE_VALUE) ? 1 : 0; i < _countof(ResourceIds); ++i)
+    {
+        ACTCTXW Ctx = { sizeof(ACTCTXW), ACTCTX_FLAG_RESOURCE_NAME_VALID };
+        HANDLE hCtx;
+        BOOL Applied = FALSE;
+
+        Ctx.lpSource = ModulePath;
+        Ctx.lpResourceName = ResourceIds[i];
+        hCtx = CreateActCtxW(&Ctx);
+        if (hCtx != INVALID_HANDLE_VALUE)
+        {
+            Applied = ApplyDpiFromActCtx(hCtx);
+            ReleaseActCtx(hCtx);
+            if (Applied)
+                return TRUE;
+        }
+    }
+
+    return FALSE;
+}
+
+static BOOL
+IsShell32ControlRunDll(LPCWSTR ModulePath, LPCWSTR FuncName)
+{
+    const WCHAR *Base = ModulePath;
+    const WCHAR *P;
+
+    if (!ModulePath || !FuncName)
+        return FALSE;
+
+    for (P = ModulePath; *P; ++P)
+    {
+        if (*P == L'\\' || *P == L'/')
+            Base = P + 1;
+    }
+
+    if (_wcsicmp(Base, L"shell32.dll") != 0 && _wcsicmp(Base, L"shell32") != 0)
+        return FALSE;
+
+    return _wcsnicmp(FuncName, L"Control_RunDLL", 14) == 0;
+}
+
+static BOOL
+ResolveControlPanelAppletPath(LPCWSTR CmdLine, LPWSTR OutPath, DWORD OutCount)
+{
+    WCHAR Token[MAX_PATH + 1];
+    WCHAR Expanded[MAX_PATH + 1];
+    SIZE_T Len = 0;
+    BOOL Quoted = FALSE;
+
+    if (!CmdLine || !*CmdLine)
+        return FALSE;
+
+    while (*CmdLine == L' ' || *CmdLine == L'\t')
+        ++CmdLine;
+
+    if (!*CmdLine)
+        return FALSE;
+
+    while (*CmdLine && Len < _countof(Token) - 1)
+    {
+        if (*CmdLine == L'"')
+        {
+            Quoted = !Quoted;
+            ++CmdLine;
+            continue;
+        }
+        if (!Quoted && (*CmdLine == L',' || *CmdLine == L' ' || *CmdLine == L'\t'))
+            break;
+        Token[Len++] = *CmdLine++;
+    }
+    Token[Len] = L'\0';
+
+    if (!Len)
+        return FALSE;
+
+    if (!ExpandEnvironmentStringsW(Token, Expanded, _countof(Expanded)))
+        return FALSE;
+
+    if (GetFileAttributesW(Expanded) != INVALID_FILE_ATTRIBUTES)
+    {
+        wcsncpy(OutPath, Expanded, OutCount - 1);
+        OutPath[OutCount - 1] = L'\0';
+        return TRUE;
+    }
+
+    return SearchPathW(NULL, Expanded, L".cpl", OutCount, OutPath, NULL) != 0;
+}
+
 int WINAPI _tWinMain(
   HINSTANCE hInstance,
   HINSTANCE hPrevInstance,
@@ -571,6 +758,20 @@ int WINAPI _tWinMain(
     ActCtx.lpResourceName = (LPCWSTR)123;
     hActCtx = CreateActCtx(&ActCtx);
     bActivated = (hActCtx != INVALID_HANDLE_VALUE ? ActivateActCtx(hActCtx, &cookie) : FALSE);
+
+    /* Apply the hosted module's manifest DPI awareness before creating any window;
+     * for shell32,Control_RunDLL <cpl>, read the target .cpl's manifest instead so
+     * third-party applets without DPI manifests keep DPI virtualization. */
+    if (IsShell32ControlRunDll(lpManifestName, lptFuncName) && *lptCmdLine)
+    {
+        WCHAR CplPath[MAX_PATH + 1];
+        if (ResolveControlPanelAppletPath(lptCmdLine, CplPath, _countof(CplPath)))
+            ApplyDpiFromModule(CplPath, INVALID_HANDLE_VALUE);
+    }
+    else
+    {
+        ApplyDpiFromModule(lpManifestName, hActCtx);
+    }
 
     // Everything is all setup, so load the dll now
     hDll = LoadLibrary(lptDllName);

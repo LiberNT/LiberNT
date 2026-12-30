@@ -11,6 +11,7 @@
 
 #define DXGKRNL_DEFAULT_QUEUED_PRESENT_LIMIT 3
 #define DXGKRNL_DEFAULT_PENDING_FLIP_LIMIT 1
+#define DXGK_PRESENT_LIMIT_SOURCES 16
 
 typedef BOOLEAN (NTAPI *PDXGK_PRESENT_QUEUE_MATCH)(_In_ const VOID *Entry, _In_opt_ PVOID Context);
 
@@ -41,6 +42,16 @@ BOOLEAN DxgkPresentLimitCoreIsReached(_Inout_ PDXGK_PRESENT_LIMIT_CORE State);
 ULONG DxgkPresentLimitCoreGetLimit(_Inout_ PDXGK_PRESENT_LIMIT_CORE State);
 ULONG DxgkPresentLimitCoreGetReserved(_Inout_ PDXGK_PRESENT_LIMIT_CORE State);
 
+/* The limit is one per device, and each video present source counts its own presents against it */
+typedef struct _DXGK_DEVICE_PRESENT_LIMIT
+{
+    DXGK_PRESENT_LIMIT_CORE Source[DXGK_PRESENT_LIMIT_SOURCES];
+} DXGK_DEVICE_PRESENT_LIMIT, *PDXGK_DEVICE_PRESENT_LIMIT;
+
+VOID DxgkDevicePresentLimitInitialize(_Out_ PDXGK_DEVICE_PRESENT_LIMIT Limit, _In_ ULONG DefaultLimit);
+NTSTATUS DxgkDevicePresentLimitSet(_Inout_ PDXGK_DEVICE_PRESENT_LIMIT Limit, _In_ ULONG RequestedLimit, _In_ ULONG DefaultLimit, _In_ ULONG MaximumLimit);
+PDXGK_PRESENT_LIMIT_CORE DxgkDevicePresentLimitForSource(_In_ PDXGK_DEVICE_PRESENT_LIMIT Limit, _In_ ULONG SourceId);
+
 /* Match executes under Lock at DISPATCH_LEVEL. The removed entry is returned
  * after Lock has been released so its owner can release resources safely. */
 BOOLEAN
@@ -55,6 +66,24 @@ DxgkPresentQueueCoreRemove(
     _In_ PDXGK_PRESENT_QUEUE_MATCH Match,
     _In_opt_ PVOID MatchContext,
     _Out_ PVOID RemovedEntry);
+
+/* Armed: the miniport was given the flip, so it completes whether or not its presenter still exists. */
+NTSTATUS
+DxgkFlipCoreWaitStatus(
+    _In_ BOOLEAN Armed,
+    _In_ BOOLEAN AdapterStopped,
+    _In_ BOOLEAN PresenterGone);
+
+/* The flip that closed a source's queue, and the mode set it was armed under. */
+typedef struct _DXGK_FLIP_FAULT_CORE
+{
+    NTSTATUS Status;
+    LONG64 ModeSetGeneration;
+} DXGK_FLIP_FAULT_CORE, *PDXGK_FLIP_FAULT_CORE;
+
+VOID DxgkFlipCoreRecordFault(_Inout_ PDXGK_FLIP_FAULT_CORE Fault, _In_ NTSTATUS Status, _In_ LONG64 ModeSetGeneration);
+/* A mode set restarts the source: the fault belongs to the previous mode. */
+BOOLEAN DxgkFlipCoreFaultSuperseded(_In_ const DXGK_FLIP_FAULT_CORE *Fault, _In_ LONG64 ModeSetGeneration);
 
 /* Windows bounds a D3DKMT v-blank wait to 80 ms and then reports STATUS_TIMEOUT. */
 #define DXGK_VBLANK_WAIT_TIMEOUT_100NS (80ULL * 10000ULL)
@@ -77,5 +106,27 @@ ULONGLONG
 DxgkPresentVBlankSynthesizedPeriod(
     _In_ ULONG RefreshNumerator,
     _In_ ULONG RefreshDenominator);
+
+typedef enum _DXGK_CROSS_PRESENT_ACTION
+{
+    DxgkCrossPresentCopy,
+    DxgkCrossPresentCopyThenWait,
+    DxgkCrossPresentQueue
+} DXGK_CROSS_PRESENT_ACTION;
+
+/* One frame may wait for its v-blank: the presenter draws the next one into the buffer of the frame before it. */
+#define DXGK_CROSS_PRESENT_QUEUE_LIMIT 1
+
+DXGK_CROSS_PRESENT_ACTION
+DxgkPresentCrossAdapterAction(
+    _In_ ULONG FlipInterval,
+    _In_ BOOLEAN VBlankDelivered);
+
+/* A queued present runs at the first v-blank that ends the interval of the present before it. */
+BOOLEAN
+DxgkPresentIntervalElapsed(
+    _In_ LONG64 VBlankCount,
+    _In_ LONG64 LastPresentVBlank,
+    _In_ ULONG FlipInterval);
 
 #endif /* _DXGK_PRESENT_QUEUE_CORE_H_ */

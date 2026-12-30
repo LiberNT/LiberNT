@@ -1,17 +1,28 @@
 
 list(APPEND SOURCE
+    BufferedPaintClip.c
+    BufferedPaintFailure.c
+    BufferedPaintMirrored.c
+    BufferedPaintMono.c
+    BufferedPaintParams.c
+    BufferedPaintSetAlpha.c
     ButtonTheme.c
     CaptionGlyphs.c
     ClientCaptionButtons.c
     ClassList.c
     CloseThemeData.c
     ColorPreference.c
+    CurrentThemeName.c
+    DarkModeSubApp.c
     DrawThemeParentBackground.c
     DrawThemeParentBackgroundEx.c
     FrameMica.c
+    GetThemeBackgroundRegion.c
+    GetThemeMargins.c
     GetThemeParseErrorInfo.c
     MenuTheme.c
     NonClientBorder.c
+    MirroredCaption.c
     NonClientCaption.c
     NonClientFrameEdge.c
     NonClientHitTest.c
@@ -20,16 +31,21 @@ list(APPEND SOURCE
     SettingsBorderPaint.c
     SetWindowTheme.c
     StatusBarTheme.c
+    SystemStyleColors.c
     TabPageParts.c
     TextScaling.c
+    ThemeAnimations.c
     ThemeChangeRedraw.c
     ThemeDpi.c
+    IsThemeBackgroundPartiallyTransparent.c
     ThemeParts.c
     SetThemeAppProperties.c
+    ThemeReload.c
     ThemeRendering.c
     ThemeShellTransition.c
     ThemeSysSize.c
     ../include/msgtrace.c
+    WindowDcPixels.c
     testlist.c)
 
 add_executable(uxtheme_apitest ${SOURCE})

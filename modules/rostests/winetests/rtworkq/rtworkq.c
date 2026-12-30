@@ -173,7 +173,7 @@ static DWORD wait_async_callback_result(IRtwqAsyncCallback *iface, DWORD timeout
     return res;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* The queue releases its own reference to the result after the callback returns, on its worker thread */
 static void wait_queue_released_result(IRtwqAsyncResult *result)
 {
@@ -374,7 +374,7 @@ static void test_work_queue(void)
     res = wait_async_callback_result(&test_callback->IRtwqAsyncCallback_iface, 100, &callback_result);
     ok(res == 0, "got %#lx\n", res);
     /* TODO: Wine often has a release call pending in another thread at this point. */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     wait_queue_released_result(result);
 #endif
     refcount = IRtwqAsyncResult_Release(result);
@@ -549,7 +549,7 @@ static void test_scheduled_items(void)
     /* One or two callback invocations with RTWQ_E_OPERATION_CANCELLED may have been
      * pending when RtwqShutdown() was called. Release depends upon their execution. */
     refcount = IRtwqAsyncResult_Release(result);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* TODO: the callbacks pending at shutdown releasing their results needs a non-timing check */
 #else
     ok(refcount == 0, "Unexpected refcount %lu.\n", refcount);

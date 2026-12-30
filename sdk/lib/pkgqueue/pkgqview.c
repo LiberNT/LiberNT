@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT package queue
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     List of the queue's packages with a summary line and one line per package
+ * PURPOSE:     List of the queue's packages with a summary line and one filled row per package
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -11,9 +11,6 @@
 #include <assert.h>
 #include <libernt/pkgqueue.h>
 
-#define PKGQ_TIMER 1
-#define PKGQ_FRAME_MS 33
-#define PKGQ_PHASES 48
 #define PKGQ_GROW 8
 
 typedef struct _PKGQ_ROW
@@ -33,13 +30,10 @@ typedef struct _PKGQ_LIST
     int Count;
     int Capacity;
     int Scroll;
-    int Phase;
-    BOOL Animating;
     int Line;
     int Pad;
     int RowHeight;
-    int BarHeight;
-    int BarGap;
+    int RowGap;
     int HeaderHeight;
     int IconSize;
 } PKGQ_LIST, *PPKGQ_LIST;
@@ -77,32 +71,10 @@ PkgqFill(
 }
 
 static BOOLEAN
-PkgqAnimated(
-    _In_ PKGQ_STATE State,
-    _In_ ULONG Percent)
-{
-    return State == PkgqInstalling || (State == PkgqDownloading && Percent > 100);
-}
-
-static BOOLEAN
-PkgqHasBar(
-    _In_ PKGQ_STATE State)
-{
-    return State == PkgqDownloading || State == PkgqInstalling;
-}
-
-static BOOLEAN
 PkgqWorking(
     _In_ PKGQ_STATE State)
 {
     return State == PkgqDownloading || State == PkgqDownloaded || State == PkgqInstalling;
-}
-
-static BOOLEAN
-PkgqEnded(
-    _In_ PKGQ_STATE State)
-{
-    return State == PkgqInstalled || State == PkgqFailed || State == PkgqCancelled;
 }
 
 static VOID
@@ -121,32 +93,16 @@ PkgqListMeasure(
 
     List->IconSize = GetSystemMetrics(SM_CXSMICON);
     List->Pad = max(6, List->Line / 2);
-    List->BarHeight = max(2, List->Line / 7);
-    List->BarGap = max(2, List->Line / 6);
-    List->RowHeight = max(List->Line, List->IconSize) + List->Pad;
-    List->HeaderHeight = List->Line + List->BarGap + List->BarHeight + List->Pad;
-}
-
-static int
-PkgqListRowHeight(
-    _In_ PPKGQ_LIST List,
-    _In_ int Item)
-{
-    if (PkgqHasBar(List->Rows[Item].State))
-        return List->RowHeight + List->BarGap + List->BarHeight;
-    return List->RowHeight;
+    List->RowGap = max(2, List->Line / 6);
+    List->RowHeight = max(List->Line, List->IconSize) + 2 * List->Pad;
+    List->HeaderHeight = List->Line + List->Pad;
 }
 
 static int
 PkgqListContent(
     _In_ PPKGQ_LIST List)
 {
-    int Height = List->HeaderHeight + List->Pad;
-    int Item;
-
-    for (Item = 0; Item < List->Count; Item++)
-        Height += PkgqListRowHeight(List, Item);
-    return Height;
+    return List->HeaderHeight + List->Count * (List->RowHeight + List->RowGap);
 }
 
 static VOID
@@ -194,14 +150,10 @@ PkgqListRowRect(
     _In_ int Item,
     _Out_ RECT *Rect)
 {
-    int Above;
-
     assert(Item >= 0 && Item < List->Count);
     GetClientRect(List->Window, Rect);
-    Rect->top = List->HeaderHeight - List->Scroll;
-    for (Above = 0; Above < Item; Above++)
-        Rect->top += PkgqListRowHeight(List, Above);
-    Rect->bottom = Rect->top + PkgqListRowHeight(List, Item);
+    Rect->top = List->HeaderHeight - List->Scroll + Item * (List->RowHeight + List->RowGap);
+    Rect->bottom = Rect->top + List->RowHeight;
 }
 
 /* Brings the row that starts working into view, unless it already is. */
@@ -221,39 +173,6 @@ PkgqListReveal(
 }
 
 static VOID
-PkgqDrawBar(
-    _In_ HDC Dc,
-    _In_ const RECT *Track,
-    _In_ COLORREF TrackColor,
-    _In_ COLORREF Fill,
-    _In_ ULONG Percent,
-    _In_ int Phase,
-    _In_ BOOLEAN Moving)
-{
-    RECT Bar = *Track;
-    int Width = Track->right - Track->left;
-
-    PkgqFill(Dc, Track, TrackColor);
-    if (Moving)
-    {
-        /* A segment a quarter of the track wide slides across it */
-        int Segment = max(8, Width / 4);
-        int Start = MulDiv(Width + Segment, Phase, PKGQ_PHASES) - Segment;
-
-        Bar.left = Track->left + max(0, Start);
-        Bar.right = Track->left + min(Width, Start + Segment);
-        if (Bar.right > Bar.left)
-            PkgqFill(Dc, &Bar, Fill);
-        return;
-    }
-    if (Percent > 100)
-        return;
-    Bar.right = Bar.left + MulDiv(Width, (int)Percent, 100);
-    if (Bar.right > Bar.left)
-        PkgqFill(Dc, &Bar, Fill);
-}
-
-static VOID
 PkgqDrawText(
     _In_ HDC Dc,
     _In_ COLORREF Color,
@@ -270,40 +189,44 @@ PkgqListSummary(
     _In_ PPKGQ_LIST List,
     _Out_writes_(cchText) PWSTR Text,
     _In_ SIZE_T cchText,
-    _Out_ PULONG Progress)
+    _Out_writes_(cchActive) PWSTR Active,
+    _In_ SIZE_T cchActive)
 {
-    ULONG Working = 0, Installed = 0, Units = 0;
+    ULONG Working = 0, Installed = 0;
     int Item;
 
     for (Item = 0; Item < List->Count; Item++)
     {
-        const PKGQ_ROW *Row = &List->Rows[Item];
-
-        if (Row->State == PkgqInstalled)
+        if (List->Rows[Item].State == PkgqInstalled)
             Installed++;
-        if (PkgqWorking(Row->State))
+        if (PkgqWorking(List->Rows[Item].State))
             Working++;
-        /* A package counts half for its download and half for its install */
-        if (PkgqEnded(Row->State))
-            Units += 200;
-        else if (Row->State == PkgqDownloaded || Row->State == PkgqInstalling)
-            Units += 100;
-        else if (Row->State == PkgqDownloading && Row->Percent <= 100)
-            Units += Row->Percent;
     }
-    *Progress = List->Count ? Units / (ULONG)(2 * List->Count) : 0;
-    assert(*Progress <= 100);
+    assert(Installed + Working <= (ULONG)List->Count);
     Text[0] = UNICODE_NULL;
+    Active[0] = UNICODE_NULL;
     if (List->Text.SummaryFormat)
         StringCchPrintfW(Text, cchText, List->Text.SummaryFormat, Installed, (ULONG)List->Count);
     if (Working && List->Text.ActiveFormat)
-    {
-        WCHAR Active[64];
+        StringCchPrintfW(Active, cchActive, List->Text.ActiveFormat, Working);
+}
 
-        StringCchPrintfW(Active, ARRAYSIZE(Active), List->Text.ActiveFormat, Working);
-        StringCchCatW(Text, cchText, L"  \x00B7  ");
-        StringCchCatW(Text, cchText, Active);
+/* How far the row is filled: a download by its percentage, an install or a download of unknown size whole. */
+static int
+PkgqRowFill(
+    _In_ const PKGQ_ROW *Row,
+    _In_ int Width,
+    _Out_ PBOOLEAN Busy)
+{
+    *Busy = FALSE;
+    if (Row->State == PkgqDownloading && Row->Percent <= 100)
+        return MulDiv(Width, (int)Row->Percent, 100);
+    if (Row->State == PkgqInstalling || Row->State == PkgqDownloading)
+    {
+        *Busy = TRUE;
+        return Width;
     }
+    return 0;
 }
 
 /* The list sits on its parent's background, as the page's own controls do. */
@@ -327,14 +250,13 @@ PkgqListPaint(
     _In_ HDC Target,
     _In_ const RECT *Update)
 {
-    COLORREF Back, Ink, Accent, Secondary, Track;
+    COLORREF Back, Ink, Secondary, Idle, Progress, Busy;
     RECT Client, Rect;
-    WCHAR Line[256];
-    ULONG Progress;
+    WCHAR Line[256], Active[64];
     HBITMAP Bitmap;
     HGDIOBJ OldBitmap, OldFont;
     HDC Dc;
-    int Item, Left, Right;
+    int Item, Width;
 
     GetClientRect(List->Window, &Client);
     Dc = CreateCompatibleDC(Target);
@@ -348,39 +270,50 @@ PkgqListPaint(
     OldBitmap = SelectObject(Dc, Bitmap);
     Back = PkgqListBackground(List, Dc);
     Ink = GetSysColor(COLOR_BTNTEXT);
-    Accent = GetSysColor(COLOR_HIGHLIGHT);
     Secondary = PkgqBlend(Ink, Back, 160);
-    Track = PkgqBlend(Ink, Back, 28);
+    Idle = PkgqBlend(Ink, Back, 10);
+    Progress = PkgqBlend(GetSysColor(COLOR_HIGHLIGHT), Back, 72);
+    Busy = PkgqBlend(GetSysColor(COLOR_HIGHLIGHT), Back, 44);
     PkgqFill(Dc, &Client, Back);
     SetBkMode(Dc, TRANSPARENT);
     OldFont = SelectObject(Dc, List->Font);
-    Left = Client.left + List->IconSize + List->Pad;
-    Right = Client.right - 2;
+    Width = Client.right - Client.left;
 
     for (Item = 0; Item < List->Count; Item++)
     {
         const PKGQ_ROW *Row = &List->Rows[Item];
         PCWSTR Status = Row->Detail ? Row->Detail : List->Text.State[Row->State];
-        RECT Text, Bar;
+        RECT Text, Fill;
         SIZE Extent = { 0, 0 };
-        int Top;
+        BOOLEAN Whole;
+        int Top, Filled;
 
         PkgqListRowRect(List, Item, &Rect);
         if (Rect.bottom <= List->HeaderHeight || Rect.top >= Client.bottom)
             continue;
-        Top = Rect.top + (List->RowHeight - max(List->Line, List->IconSize)) / 2;
 
+        PkgqFill(Dc, &Rect, Idle);
+        Filled = PkgqRowFill(Row, Width, &Whole);
+        assert(Filled >= 0 && Filled <= Width);
+        if (Filled > 0)
+        {
+            Fill = Rect;
+            Fill.right = Fill.left + Filled;
+            PkgqFill(Dc, &Fill, Whole ? Busy : Progress);
+        }
+
+        Top = Rect.top + (List->RowHeight - List->Line) / 2;
         if (List->Text.Icons[Row->State])
-            DrawIconEx(Dc, Client.left, Top + (List->Line - List->IconSize) / 2 + 1, List->Text.Icons[Row->State],
-                       List->IconSize, List->IconSize, 0, NULL, DI_NORMAL);
+            DrawIconEx(Dc, Rect.left + List->Pad, Rect.top + (List->RowHeight - List->IconSize) / 2,
+                       List->Text.Icons[Row->State], List->IconSize, List->IconSize, 0, NULL, DI_NORMAL);
 
         if (!Row->Detail && Row->State == PkgqDownloading && Row->Percent <= 100 && List->Text.PercentFormat)
         {
             StringCchPrintfW(Line, ARRAYSIZE(Line), List->Text.PercentFormat, Row->Percent);
             Status = Line;
         }
-        Text.left = Left;
-        Text.right = Right;
+        Text.left = Rect.left + 2 * List->Pad + List->IconSize;
+        Text.right = Rect.right - List->Pad;
         Text.top = Top;
         Text.bottom = Top + List->Line;
         if (Status)
@@ -388,33 +321,25 @@ PkgqListPaint(
             GetTextExtentPoint32W(Dc, Status, (int)wcslen(Status), &Extent);
             PkgqDrawText(Dc, Secondary, Status, &Text, DT_RIGHT);
         }
-        Text.right = max(Text.left, Right - Extent.cx - List->Pad);
+        Text.right = max(Text.left, Rect.right - List->Pad - Extent.cx - List->Pad);
         PkgqDrawText(Dc, Row->State == PkgqQueued ? Secondary : Ink, Row->Title, &Text, DT_LEFT);
-
-        if (PkgqHasBar(Row->State))
-        {
-            Bar.left = Left;
-            Bar.right = Right;
-            Bar.top = Text.bottom + List->BarGap;
-            Bar.bottom = Bar.top + List->BarHeight;
-            PkgqDrawBar(Dc, &Bar, Track, Accent, Row->Percent, List->Phase,
-                        PkgqAnimated(Row->State, Row->Percent));
-        }
     }
 
     /* The summary stays on top while the rows scroll under it */
     Rect = Client;
     Rect.bottom = List->HeaderHeight;
     PkgqFill(Dc, &Rect, Back);
-    PkgqListSummary(List, Line, ARRAYSIZE(Line), &Progress);
-    Rect.left = Client.left;
-    Rect.right = Right;
-    Rect.top = 0;
+    PkgqListSummary(List, Line, ARRAYSIZE(Line), Active, ARRAYSIZE(Active));
     Rect.bottom = List->Line;
+    if (Active[0])
+    {
+        SIZE Extent;
+
+        PkgqDrawText(Dc, Secondary, Active, &Rect, DT_RIGHT);
+        if (GetTextExtentPoint32W(Dc, Active, (int)wcslen(Active), &Extent))
+            Rect.right = max(Rect.left, Rect.right - Extent.cx - List->Pad);
+    }
     PkgqDrawText(Dc, Secondary, Line, &Rect, DT_LEFT);
-    Rect.top = Rect.bottom + List->BarGap;
-    Rect.bottom = Rect.top + List->BarHeight;
-    PkgqDrawBar(Dc, &Rect, Track, Accent, Progress, 0, FALSE);
 
     BitBlt(Target, Update->left, Update->top, Update->right - Update->left, Update->bottom - Update->top,
            Dc, Update->left, Update->top, SRCCOPY);
@@ -422,26 +347,6 @@ PkgqListPaint(
     SelectObject(Dc, OldBitmap);
     DeleteObject(Bitmap);
     DeleteDC(Dc);
-}
-
-static VOID
-PkgqListAnimate(
-    _Inout_ PPKGQ_LIST List)
-{
-    BOOL Needed = FALSE;
-    int Item;
-
-    for (Item = 0; Item < List->Count && !Needed; Item++)
-        Needed = PkgqAnimated(List->Rows[Item].State, List->Rows[Item].Percent);
-    if (Needed && !List->Animating)
-    {
-        List->Animating = SetTimer(List->Window, PKGQ_TIMER, PKGQ_FRAME_MS, NULL) != 0;
-    }
-    else if (!Needed && List->Animating)
-    {
-        KillTimer(List->Window, PKGQ_TIMER);
-        List->Animating = FALSE;
-    }
 }
 
 static VOID
@@ -525,25 +430,14 @@ PkgqListProc(
             return 0;
         }
 
-        case WM_TIMER:
-            if (WParam == PKGQ_TIMER)
-            {
-                int Item;
+        case WM_PRINTCLIENT:
+        {
+            RECT Client;
 
-                List->Phase = (List->Phase + 1) % PKGQ_PHASES;
-                for (Item = 0; Item < List->Count; Item++)
-                {
-                    if (PkgqAnimated(List->Rows[Item].State, List->Rows[Item].Percent))
-                    {
-                        RECT Row;
-
-                        PkgqListRowRect(List, Item, &Row);
-                        InvalidateRect(Window, &Row, FALSE);
-                    }
-                }
-                return 0;
-            }
-            break;
+            GetClientRect(Window, &Client);
+            PkgqListPaint(List, (HDC)WParam, &Client);
+            return 0;
+        }
 
         case WM_VSCROLL:
         {
@@ -572,8 +466,6 @@ PkgqListProc(
             return 0;
 
         case WM_NCDESTROY:
-            if (List->Animating)
-                KillTimer(Window, PKGQ_TIMER);
             PkgqListFree(List);
             SetWindowLongPtrW(Window, 0, 0);
             break;
@@ -678,6 +570,28 @@ PkgqViewAddItem(
 }
 
 VOID
+PkgqViewSetTitle(
+    _In_ HWND View,
+    _In_ int Item,
+    _In_ PCWSTR Title)
+{
+    PPKGQ_LIST List = PkgqListGet(View);
+    PWSTR Copy;
+    RECT Rect;
+
+    assert(Title != NULL);
+    if (!List || Item < 0 || Item >= List->Count)
+        return;
+    Copy = PkgqDuplicate(Title);
+    if (!Copy)
+        return;
+    HeapFree(GetProcessHeap(), 0, List->Rows[Item].Title);
+    List->Rows[Item].Title = Copy;
+    PkgqListRowRect(List, Item, &Rect);
+    InvalidateRect(View, &Rect, FALSE);
+}
+
+VOID
 PkgqViewSetState(
     _In_ HWND View,
     _In_ int Item,
@@ -688,33 +602,24 @@ PkgqViewSetState(
     PPKGQ_LIST List = PkgqListGet(View);
     PPKGQ_ROW Row;
     RECT Rect;
-    BOOLEAN Started, Resized;
+    BOOLEAN Started;
 
     assert(State < PkgqStateCount);
+    assert(Percent <= 100 || Percent == (ULONG)-1);
     if (!List || Item < 0 || Item >= List->Count)
         return;
     Row = &List->Rows[Item];
     Started = Row->State != State && State == PkgqDownloading;
-    Resized = PkgqHasBar(Row->State) != PkgqHasBar(State);
     Row->State = State;
     Row->Percent = Percent;
     HeapFree(GetProcessHeap(), 0, Row->Detail);
     Row->Detail = PkgqDuplicate(Detail);
 
-    if (Resized)
-    {
-        PkgqListUpdateScroll(List);
-        InvalidateRect(View, NULL, FALSE);
-    }
-    else
-    {
-        PkgqListRowRect(List, Item, &Rect);
-        InvalidateRect(View, &Rect, FALSE);
-        GetClientRect(View, &Rect);
-        Rect.bottom = List->HeaderHeight;
-        InvalidateRect(View, &Rect, FALSE);
-    }
+    PkgqListRowRect(List, Item, &Rect);
+    InvalidateRect(View, &Rect, FALSE);
+    GetClientRect(View, &Rect);
+    Rect.bottom = List->HeaderHeight;
+    InvalidateRect(View, &Rect, FALSE);
     if (Started)
         PkgqListReveal(List, Item);
-    PkgqListAnimate(List);
 }

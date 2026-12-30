@@ -112,6 +112,7 @@ HRESULT wg_transform_create_quartz(const AM_MEDIA_TYPE *input_format, const AM_M
 void wg_transform_destroy(wg_transform_t transform);
 HRESULT wg_transform_get_output_type(wg_transform_t transform, IMFMediaType **media_type);
 HRESULT wg_transform_set_output_type(wg_transform_t transform, IMFMediaType *media_type);
+HRESULT wg_transform_get_d3d11_sample(wg_transform_t transform, IMFSample **sample, bool *preserve_timestamps);
 HRESULT wg_transform_read_d3d11(wg_transform_t transform, IMFSample *sample, bool *preserve_timestamps);
 bool wg_transform_get_status(wg_transform_t transform, bool *accepts_input);
 HRESULT wg_transform_drain(wg_transform_t transform);
@@ -185,7 +186,7 @@ bool wg_video_format_is_rgb(enum wg_video_format format);
 
 HRESULT aac_decoder_create(REFIID riid, void **ret);
 HRESULT h264_decoder_create(REFIID riid, void **ret);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT vpx_decoder_create(REFIID riid, void **ret);
 #endif
 HRESULT h264_encoder_create(REFIID riid, void **ret);

@@ -29,17 +29,17 @@ STRINGTABLE
   IDS_CERT_DATE_INVALID "证书上的日期是无效的。"
   IDS_CERT_CN_INVALID   "证书上的名称与该站点不匹配。"
   IDS_CERT_ERRORS       "还有与此证书的至少一个未指定的安全问题。"
-  IDS_CERT_SUBJECT      "Subject"
-  IDS_CERT_ISSUER       "Issuer"
-  IDS_CERT_EFFECTIVE    "Effective Date"
-  IDS_CERT_EXPIRATION   "Expiration Date"
-  IDS_CERT_PROTOCOL     "Security Protocol"
-  IDS_CERT_SIGNATURE    "Signature Type"
-  IDS_CERT_ENCRYPTION   "Encryption Type"
-  IDS_CERT_PRIVACY      "Privacy Strength"
-  IDS_CERT_HIGH         "High"
-  IDS_CERT_LOW          "Low"
-  IDS_CERT_BITS         "bits"
+  IDS_CERT_SUBJECT      "主题"
+  IDS_CERT_ISSUER       "颁发者"
+  IDS_CERT_EFFECTIVE    "生效日期"
+  IDS_CERT_EXPIRATION   "过期日期"
+  IDS_CERT_PROTOCOL     "安全协议"
+  IDS_CERT_SIGNATURE    "签名类型"
+  IDS_CERT_ENCRYPTION   "加密类型"
+  IDS_CERT_PRIVACY      "隐私强度"
+  IDS_CERT_HIGH         "高"
+  IDS_CERT_LOW          "低"
+  IDS_CERT_BITS         "位"
 }
 
 IDD_PROXYDLG DIALOGEX 36, 24, 220, 146
@@ -123,7 +123,7 @@ FONT 9, "新細明體"
 {
  LTEXT "請輸入使用者名稱和密碼：", -1, 6, 6, 210, 15
  LTEXT "代理伺服器", -1, 6, 26, 50, 18
- LTEXT "Realm", -1, 6, 46, 50, 18
+ LTEXT "領域", -1, 6, 46, 50, 18
  LTEXT "使用者", -1, 6, 66, 50, 18
  LTEXT "密碼", -1, 6, 86, 50, 18
  LTEXT "", IDC_PROXY, 60, 26, 150, 14, 0
@@ -143,7 +143,7 @@ FONT 9, "新細明體"
 {
  LTEXT "請輸入使用者名稱和密碼：", -1, 6, 6, 210, 15
  LTEXT "伺服器", -1, 6, 26, 50, 18
- LTEXT "Realm", -1, 6, 46, 50, 18
+ LTEXT "領域", -1, 6, 46, 50, 18
  LTEXT "使用者", -1, 6, 66, 50, 18
  LTEXT "密碼", -1, 6, 86, 50, 18
  LTEXT "", IDC_SERVER, 60, 26, 150, 14, 0

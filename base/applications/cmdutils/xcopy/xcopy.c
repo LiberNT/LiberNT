@@ -165,6 +165,51 @@ static int WINAPIV XCOPY_wprintf(const WCHAR *format, ...) {
     return nOut;
 }
 
+#ifdef __LIBERNT__
+static BOOL copyAborted = FALSE;
+static BOOL excludeFailed = FALSE;
+static ULONG filesFound = 0;
+
+static int WINAPIV XCOPY_ewprintf(const WCHAR *format, ...)
+{
+    static WCHAR text[MAXSTRING];
+    static char bytes[MAXSTRING * 2];
+    HANDLE error = GetStdHandle(STD_ERROR_HANDLE);
+    va_list parms;
+    DWORD length, written = 0, mode;
+    int converted;
+
+    va_start(parms, format);
+    length = FormatMessageW(FORMAT_MESSAGE_FROM_STRING, format, 0, 0, text, ARRAY_SIZE(text), &parms);
+    va_end(parms);
+    if (!length)
+        return 0;
+    if (GetConsoleMode(error, &mode)) {
+        WriteConsoleW(error, text, length, &written, NULL);
+        return written;
+    }
+    converted = WideCharToMultiByte(GetOEMCP(), 0, text, length, bytes, sizeof(bytes), "?", NULL);
+    WriteFile(error, bytes, converted, &written, NULL);
+    return written;
+}
+
+static void XCOPY_ReportCopyError(DWORD err)
+{
+    LPWSTR message;
+
+    if (err == ERROR_ACCESS_DENIED) {
+        XCOPY_ewprintf(XCOPY_LoadMessage(STRING_ACCESSDENIED));
+        return;
+    }
+    /* FIXME: only the access-denied wording is known; other copy failures show the system message */
+    if (FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM, NULL, err, 0,
+                       (LPWSTR)&message, 0, NULL)) {
+        XCOPY_ewprintf(L"%1\n", message);
+        LocalFree(message);
+    }
+}
+#endif
+
 /* =========================================================================
  * Load a string for a system error and writes it to the screen
  * Returns string retrieved from resource file
@@ -254,7 +299,11 @@ static BOOL XCOPY_ProcessExcludeFile(WCHAR* filename, WCHAR* endOfName) {
     /* Open the file */
     inFile = _wfopen(filename, L"rt");
     if (inFile == NULL) {
+#ifdef __LIBERNT__
+        XCOPY_ewprintf(XCOPY_LoadMessage(STRING_OPENFAIL), filename);
+#else
         XCOPY_wprintf(XCOPY_LoadMessage(STRING_OPENFAIL), filename);
+#endif
         *endOfName = endChar;
         return TRUE;
     }
@@ -280,7 +329,11 @@ static BOOL XCOPY_ProcessExcludeFile(WCHAR* filename, WCHAR* endOfName) {
 
     /* See if EOF or error occurred */
     if (!feof(inFile)) {
+#ifdef __LIBERNT__
+        XCOPY_ewprintf(XCOPY_LoadMessage(STRING_READFAIL), filename);
+#else
         XCOPY_wprintf(XCOPY_LoadMessage(STRING_READFAIL), filename);
+#endif
         *endOfName = endChar;
         fclose(inFile);
         return TRUE;
@@ -383,7 +436,11 @@ static BOOL XCOPY_ReadAnswer(WCHAR *answer)
             return FALSE;
     }
 
+#ifdef __LIBERNT__
+    if (*answer >= L' ' || !GetConsoleMode(input, &mode)) {
+#else
     if (*answer >= L' ') {
+#endif
         text[0] = *answer;
         XCOPY_wprintf(L"%1\n", text);
     }
@@ -437,6 +494,9 @@ static int XCOPY_DoCopy(WCHAR *srcstem, WCHAR *srcspec,
             WINE_TRACE("Skipping directory, . or .. (%s)\n", wine_dbgstr_w(finddata->cFileName));
         } else {
 
+#ifdef __LIBERNT__
+            filesFound++;
+#endif
             /* Get the filename information */
             lstrcpyW(copyFrom, srcstem);
             if (flags & OPT_SHORTNAME) {
@@ -459,7 +519,9 @@ static int XCOPY_DoCopy(WCHAR *srcstem, WCHAR *srcspec,
             /* Do the copy */
             WINE_TRACE("ACTION: Copy '%s' -> '%s'\n", wine_dbgstr_w(copyFrom),
                                                       wine_dbgstr_w(copyTo));
+#ifndef __LIBERNT__
             if (!copiedFile && !(flags & OPT_SIMULATE)) XCOPY_CreateDirectory(deststem);
+#endif
 
             /* See if allowed to copy it */
             srcAttribs = GetFileAttributesW(copyFrom);
@@ -533,6 +595,22 @@ static int XCOPY_DoCopy(WCHAR *srcstem, WCHAR *srcspec,
 
             /* Prompt each file if necessary */
             if (!skipFile && (flags & OPT_SRCPROMPT)) {
+#ifdef __LIBERNT__
+                WCHAR answer;
+                WCHAR yesChar = XCOPY_LoadMessage(STRING_YES_CHAR)[0];
+                WCHAR noChar = XCOPY_LoadMessage(STRING_NO_CHAR)[0];
+
+                do {
+                    XCOPY_wprintf(XCOPY_LoadMessage(STRING_SRCPROMPT), copyFrom);
+                    if (!XCOPY_ReadAnswer(&answer)) {
+                        ret = RC_CTRLC;
+                        break;
+                    }
+                } while (answer != yesChar && answer != noChar);
+                if (ret)
+                    break;
+                skipFile = answer == noChar;
+#else
                 DWORD count;
                 char  answer[10];
                 BOOL  answered = FALSE;
@@ -554,6 +632,7 @@ static int XCOPY_DoCopy(WCHAR *srcstem, WCHAR *srcspec,
                     else if (toupper(answer[0]) != yesChar[0])
                         answered = FALSE;
                 }
+#endif
             }
 
             if (!skipFile &&
@@ -586,7 +665,11 @@ static int XCOPY_DoCopy(WCHAR *srcstem, WCHAR *srcspec,
 
             /* Output a status message */
             if (!skipFile) {
+#ifdef __LIBERNT__
+                if (!(flags & OPT_QUIET) && !(flags & OPT_SRCPROMPT) && !(flags & OPT_NOCOPY)) {
+#else
                 if (!(flags & OPT_QUIET) && !(flags & OPT_SRCPROMPT)) {
+#endif
                     if (flags & OPT_FULL)
                         XCOPY_wprintf(L"%1 -> %2\n", copyFrom, copyTo);
                     else
@@ -600,7 +683,29 @@ static int XCOPY_DoCopy(WCHAR *srcstem, WCHAR *srcspec,
                     SetFileAttributesW(copyTo, destAttribs & ~FILE_ATTRIBUTE_READONLY);
                 }
 
+#ifdef __LIBERNT__
+                if (!copiedFile && !(flags & OPT_SIMULATE)) XCOPY_CreateDirectory(deststem);
+#endif
                 copiedFile = TRUE;
+#ifdef __LIBERNT__
+                if (flags & OPT_SIMULATE || flags & OPT_NOCOPY) {
+                    if (flags & OPT_SIMULATE)
+                        filesCopied++;
+                } else if (CopyFileW(copyFrom, copyTo, FALSE) == 0) {
+                    DWORD error = GetLastError();
+
+                    if (XCOPY_IsSameFile(copyFrom, copyTo)) {
+                        XCOPY_ewprintf(XCOPY_LoadMessage(STRING_NOCOPYTOSELF));
+                        ret = RC_INITERROR;
+                    } else {
+                        XCOPY_ReportCopyError(error);
+                        if (!(flags & OPT_IGNOREERRORS)) {
+                            copyAborted = TRUE;
+                            ret = RC_INITERROR;
+                        }
+                    }
+                } else {
+#else
                 if (flags & OPT_SIMULATE || flags & OPT_NOCOPY) {
                     /* Skip copy */
                 } else if (CopyFileW(copyFrom, copyTo, FALSE) == 0) {
@@ -619,6 +724,7 @@ static int XCOPY_DoCopy(WCHAR *srcstem, WCHAR *srcspec,
                         }
                     }
                 } else {
+#endif
                     if (!skipFile) {
                         /* If keeping attributes, update the destination attributes
                            otherwise remove the read only attribute                 */
@@ -651,8 +757,13 @@ static int XCOPY_DoCopy(WCHAR *srcstem, WCHAR *srcspec,
     if (!ret && (flags & OPT_RECURSIVE)) {
 
         /* If /E is supplied, create the directory now */
+#ifdef __LIBERNT__
+        if ((flags & OPT_EMPTYDIR) &&
+           !(flags & OPT_SIMULATE) && !(flags & OPT_MUSTEXIST)) {
+#else
         if ((flags & OPT_EMPTYDIR) &&
            !(flags & OPT_SIMULATE)) {
+#endif
             XCOPY_CreateDirectory(deststem);
         }
 
@@ -764,6 +875,60 @@ static void strip_quotes(WCHAR *word)
     *wp = '\0';
 }
 
+#ifdef __LIBERNT__
+static BOOL XCOPY_ParseDate(const WCHAR *text, FILETIME *date)
+{
+    SYSTEMTIME st;
+    const WCHAR *pos = text;
+
+    memset(&st, 0, sizeof(st));
+    if (!is_digit(*pos)) return FALSE;
+    st.wMonth = _wtol(pos);
+    while (is_digit(*pos)) pos++;
+    if (pos[0] != '-' || !is_digit(pos[1])) return FALSE;
+    st.wDay = _wtol(++pos);
+    while (is_digit(*pos)) pos++;
+    if (pos[0] != '-' || !is_digit(pos[1])) return FALSE;
+    st.wYear = _wtol(++pos);
+    while (is_digit(*pos)) pos++;
+    if (*pos) return FALSE;
+    if (st.wYear < 100) st.wYear += 2000;
+    return SystemTimeToFileTime(&st, date);
+}
+
+/* Only /D: and /EXCLUDE: take a value: a value after another single letter is a bad switch, after a longer name a bad parameter */
+static void XCOPY_ParseValueSwitch(WCHAR *word, DWORD *flags)
+{
+    WCHAR *colon = wcschr(word, ':');
+    WCHAR *value = colon + 1;
+    size_t nameLength = colon - (word + 1);
+
+    if (nameLength == 1 && towupper(word[1]) == 'D') {
+        if (!*value) {
+            XCOPY_ewprintf(XCOPY_LoadMessage(STRING_INVPARM), word);
+            exit(RC_INITERROR);
+        }
+        if (!XCOPY_ParseDate(value, &dateRange)) {
+            XCOPY_ewprintf(XCOPY_LoadMessage(STRING_BADPARAMETER), word);
+            exit(RC_INITERROR);
+        }
+        *flags |= OPT_DATERANGE;
+        return;
+    }
+    if (nameLength == 7 && !_wcsnicmp(word + 1, L"EXCLUDE", 7)) {
+        if (!*value)
+            return;
+        if (XCOPY_ProcessExcludeList(value))
+            excludeFailed = TRUE;
+        else
+            *flags |= OPT_EXCLUDELIST;
+        return;
+    }
+    XCOPY_ewprintf(XCOPY_LoadMessage(nameLength == 1 ? STRING_INVPARM : STRING_BADPARAMETER), word);
+    exit(RC_INITERROR);
+}
+#endif
+
 static int XCOPY_ParseCommandLine(WCHAR *suppliedsource,
                                   WCHAR *supplieddestination, DWORD *pflags)
 {
@@ -792,7 +957,11 @@ static int XCOPY_ParseCommandLine(WCHAR *suppliedsource,
             } else if (supplieddestination[0] == 0x00) {
                 lstrcpyW(supplieddestination, word);
             } else {
+#ifdef __LIBERNT__
+                XCOPY_ewprintf(XCOPY_LoadMessage(STRING_INVPARMS));
+#else
                 XCOPY_wprintf(XCOPY_LoadMessage(STRING_INVPARMS));
+#endif
                 exit(RC_INITERROR);
             }
         } else {
@@ -802,6 +971,16 @@ static int XCOPY_ParseCommandLine(WCHAR *suppliedsource,
                        regardless of the destination                   */
             WCHAR *p = word + 1, *rest;
 
+#ifdef __LIBERNT__
+            if (!*p) {
+                XCOPY_ewprintf(XCOPY_LoadMessage(STRING_INVPARM), word);
+                exit(RC_INITERROR);
+            }
+            if (wcschr(p, ':')) {
+                XCOPY_ParseValueSwitch(word, &flags);
+                *p = 0;
+            }
+#endif
             while (*p) {
                 rest = p + 1;
 
@@ -899,6 +1078,12 @@ static int XCOPY_ParseCommandLine(WCHAR *suppliedsource,
                               flags &= ~OPT_NOPROMPT;
                               rest = &p[2];  /* Skip over 2 characters */
                           }
+#ifdef __LIBERNT__
+                          else {
+                              XCOPY_ewprintf(XCOPY_LoadMessage(STRING_INVPARM), word);
+                              exit(RC_INITERROR);
+                          }
+#endif
                           break;
                 case '?': XCOPY_wprintf(XCOPY_LoadMessage(STRING_HELP));
                           exit(RC_OK);
@@ -907,7 +1092,11 @@ static int XCOPY_ParseCommandLine(WCHAR *suppliedsource,
                     break;
                 default:
                     WINE_TRACE("Unhandled parameter '%s'\n", wine_dbgstr_w(p));
+#ifdef __LIBERNT__
+                    XCOPY_ewprintf(XCOPY_LoadMessage(STRING_INVPARM), word);
+#else
                     XCOPY_wprintf(XCOPY_LoadMessage(STRING_INVPARM), p);
+#endif
                     exit(RC_INITERROR);
                 }
 
@@ -973,7 +1162,15 @@ static int XCOPY_ProcessSourceParm(WCHAR *suppliedsource, WCHAR *stem,
     }
 
     if (attribs == INVALID_FILE_ATTRIBUTES) {
+#ifdef __LIBERNT__
+        WCHAR *name = wcsrchr(suppliedsource, '\\');
+
+        if (!name && suppliedsource[0] && suppliedsource[1] == ':')
+            name = suppliedsource + 1;
+        XCOPY_ewprintf(XCOPY_LoadMessage(STRING_FILENOTFOUND), name ? name + 1 : suppliedsource);
+#else
         XCOPY_FailMessage(GetLastError());
+#endif
         return RC_INITERROR;
 
     /* Directory:
@@ -1033,7 +1230,7 @@ static int XCOPY_ProcessDestParm(WCHAR *supplieddestination, WCHAR *stem, WCHAR 
     BOOL isDir = FALSE;
     size_t length = lstrlenW(supplieddestination);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (length >= 4 && !wcscmp(supplieddestination + length - 4, L"\\*.*")) {
         length -= 3;
         supplieddestination[length] = 0;
@@ -1148,9 +1345,28 @@ int __cdecl wmain (int argc, WCHAR *argvW[])
     WINE_TRACE("Source      : '%s'\n", wine_dbgstr_w(suppliedsource));
     WINE_TRACE("Destination : '%s'\n", wine_dbgstr_w(supplieddestination));
 
+#ifdef __LIBERNT__
+    if (!suppliedsource[0]) {
+        XCOPY_ewprintf(XCOPY_LoadMessage(STRING_INVPARMS));
+        XCOPY_wprintf(XCOPY_LoadMessage(STRING_COPY), 0);
+        return RC_INITERROR;
+    }
+    if (excludeFailed) {
+        XCOPY_wprintf(XCOPY_LoadMessage(STRING_COPY), 0);
+        return RC_INITERROR;
+    }
+#endif
+
     /* Extract required information from source specification */
     rc = XCOPY_ProcessSourceParm(suppliedsource, sourcestem, sourcespec, flags);
+#ifdef __LIBERNT__
+    if (rc != RC_OK) {
+        XCOPY_wprintf(XCOPY_LoadMessage(STRING_COPY), 0);
+        return rc;
+    }
+#else
     if (rc != RC_OK) return rc;
+#endif
 
     /* Extract required information from destination specification */
     rc = XCOPY_ProcessDestParm(supplieddestination, destinationstem,
@@ -1165,6 +1381,15 @@ int __cdecl wmain (int argc, WCHAR *argvW[])
     WINE_TRACE("Dest   Spec : '%s'\n", wine_dbgstr_w(destinationspec));
 
     /* Pause if necessary */
+#ifdef __LIBERNT__
+    if (flags & OPT_PAUSE) {
+        WCHAR answer;
+
+        XCOPY_wprintf(XCOPY_LoadMessage(STRING_PAUSE));
+        if (!XCOPY_ReadAnswer(&answer))
+            XCOPY_wprintf(L" \n");
+    }
+#else
     if (flags & OPT_PAUSE) {
         DWORD count;
         char pausestr[10];
@@ -1173,6 +1398,7 @@ int __cdecl wmain (int argc, WCHAR *argvW[])
         ReadFile (GetStdHandle(STD_INPUT_HANDLE), pausestr, sizeof(pausestr),
                   &count, NULL);
     }
+#endif
 
     /* Now do the hard work... */
     promptOverwrite = !(flags & OPT_NOPROMPT);
@@ -1187,6 +1413,13 @@ int __cdecl wmain (int argc, WCHAR *argvW[])
         HeapFree(GetProcessHeap(), 0, pos->name);
         HeapFree(GetProcessHeap(), 0, pos);
     }
+
+#ifdef __LIBERNT__
+    if (!filesFound && (wcschr(suppliedsource, '*') || wcschr(suppliedsource, '?')))
+        XCOPY_ewprintf(XCOPY_LoadMessage(STRING_FILENOTFOUND), sourcespec);
+    if (copyAborted)
+        return rc;
+#endif
 
     /* Finished - print trailer and exit */
     if (flags & OPT_SIMULATE) {

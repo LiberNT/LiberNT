@@ -26,15 +26,27 @@ StatusHeight(HWND Parent)
 }
 
 static VOID
+RestoreMetrics(const NONCLIENTMETRICSW *Saved, INT Minimum)
+{
+    NONCLIENTMETRICSW Metrics = *Saved;
+
+    SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0);
+    /* The reported caption width follows the caption height, only SM_CXMIN shows the stored one */
+    Metrics.iCaptionWidth -= (GetSystemMetrics(SM_CXMIN) - Minimum) / 3;
+    SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0);
+}
+
+static VOID
 MeasureBoth(HWND Parent, const NONCLIENTMETRICSW *Saved, LONG *Normal, LONG *Taller)
 {
     NONCLIENTMETRICSW Tall = *Saved;
+    INT Minimum = GetSystemMetrics(SM_CXMIN);
 
     *Normal = StatusHeight(Parent);
     Tall.iCaptionHeight = Saved->iCaptionHeight + 20;
     SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, sizeof(Tall), &Tall, 0);
     *Taller = StatusHeight(Parent);
-    SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, sizeof(*Saved), (PVOID)Saved, 0);
+    RestoreMetrics(Saved, Minimum);
 }
 
 START_TEST(StatusBarHeight)
@@ -47,6 +59,7 @@ START_TEST(StatusBarHeight)
     ULONG_PTR Cookie;
     LONG Normal, Taller;
     INT Size = GetSystemMetrics(SM_CYSIZE);
+    INT Minimum = GetSystemMetrics(SM_CXMIN);
 
     ok(Parent != NULL, "The parent window could not be created\n");
     ok(SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Saved), &Saved, 0), "The metrics could not be read\n");
@@ -75,5 +88,7 @@ START_TEST(StatusBarHeight)
     else
         skip("comctl32v5.manifest is not next to the test\n");
     ok(GetSystemMetrics(SM_CYSIZE) == Size, "The caption height was not restored\n");
+    ok(GetSystemMetrics(SM_CXMIN) == Minimum, "The minimum window width is %d instead of %d after the test\n",
+       GetSystemMetrics(SM_CXMIN), Minimum);
     DestroyWindow(Parent);
 }

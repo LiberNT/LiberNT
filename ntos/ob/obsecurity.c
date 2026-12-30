@@ -276,9 +276,9 @@ ObpBuildLabelledSacl(
     return RtlAddMandatoryAce(Sacl,
                               Sacl->AclRevision,
                               0,
-                              SYSTEM_MANDATORY_LABEL_NO_WRITE_UP,
+                              LabelSid,
                               SYSTEM_MANDATORY_LABEL_ACE_TYPE,
-                              LabelSid);
+                              SYSTEM_MANDATORY_LABEL_NO_WRITE_UP);
 }
 
 /*
@@ -1000,7 +1000,7 @@ ObQueryObjectAuditingByHandle(
         return STATUS_INVALID_HANDLE;
     }
 
-    *GenerateOnClose = ((Entry->ObAttributes & OBJ_AUDIT_OBJECT_CLOSE) != 0);
+    *GenerateOnClose = ((ExGetEntryAttributes(Entry) & OBJ_AUDIT_OBJECT_CLOSE) != 0);
     ExUnlockHandleTableEntry(Table, Entry);
 
     KeLeaveCriticalRegion();

@@ -10,6 +10,7 @@
 #include <dwmapi.h>
 #include <uxtheme.h>
 #include <vssym32.h>
+#include <libernt/dwmframe.h>
 #include <libernt/lnttheme.h>
 
 typedef HRESULT(WINAPI *PFN_APPLY)(PCWSTR);
@@ -126,7 +127,7 @@ START_TEST(ClientCaptionButtons)
         }
         Screen = GetDC(NULL);
         Back = GetPixel(Screen, Info.rcWindow.left + Shown.right - DIP(3), Info.rcWindow.top + Shown.top + DIP(3));
-        for (Y = Info.rcWindow.top; Y < Info.rcWindow.top + DIP(48); Y++)
+        for (Y = Info.rcWindow.top + Shown.top; Y < Info.rcWindow.top + DIP(48); Y++)
         {
             for (X = Info.rcWindow.left + Shown.right - DIP(30); X < Info.rcWindow.left + Shown.right - DIP(10); X++)
             {
@@ -513,7 +514,10 @@ Done:
         pClear();
 }
 
+typedef HRESULT(WINAPI *PFN_SET_ATTRIBUTE)(HWND, DWORD, LPCVOID, DWORD);
+
 static PFN_FLUSH OrderFlush;
+static PFN_SET_ATTRIBUTE OrderSetAttribute;
 static BOOL OrderMeasure;
 static LONG OrderLuma;
 
@@ -521,7 +525,15 @@ static LRESULT CALLBACK
 ThemeOrderProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
 {
     if (Message == WM_THEMECHANGED && OrderMeasure && OrderLuma < 0)
+    {
+        const BOOL DarkMode = TRUE;
+
+        /* A window that does not ask for dark mode keeps a light caption and its dark glyphs */
+        OrderSetAttribute(Window, DWMWA_USE_IMMERSIVE_DARK_MODE, &DarkMode, sizeof(DarkMode));
+        /* Under the engine's hold a screen read gets the frame from before the change */
+        RemovePropW(GetDesktopWindow(), DWM_PROP_COMPOSITION_HOLD);
         OrderLuma = CloseGlyphLuma(Window, OrderFlush);
+    }
     return ClientCaptionProc(Window, Message, WParam, LParam);
 }
 
@@ -537,7 +549,8 @@ START_TEST(ThemeChangeOrder)
     LONG Light;
     HWND Window;
 
-    if (!IsThemeActive() || !pApply || !pClear || !pFlush)
+    OrderSetAttribute = (PFN_SET_ATTRIBUTE)GetProcAddress(GetModuleHandleW(L"dwmapi.dll"), "DwmSetWindowAttribute");
+    if (!IsThemeActive() || !pApply || !pClear || !pFlush || !OrderSetAttribute)
     {
         skip("Visual styles, DWM or the theme engine are not available\n");
         return;

@@ -11,6 +11,7 @@
 #include <vssym32.h>
 #include <wincodec.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cwctype>
 #include <list>
@@ -349,6 +350,52 @@ enum
     FillRadialGradient,
     FillTileImage
 };
+
+HRESULT
+DrawPopupBackground(HDC Dc, const LNT_MSSTYLES_PART *Part, RECT Rect, DWORD Flags)
+{
+    if (Part->PartId != MENU_POPUPBACKGROUND && Part->PartId != MENU_POPUPGUTTER &&
+        Part->PartId != MENU_POPUPITEM && Part->PartId != MENU_POPUPSEPARATOR)
+        return S_FALSE;
+    if ((Flags & DTBG_OMITCONTENT) || IsRectEmpty(&Rect))
+        return S_OK;
+
+    const ULONG Width = (ULONG)Rect.right - (ULONG)Rect.left;
+    const ULONG Height = (ULONG)Rect.bottom - (ULONG)Rect.top;
+    if (Part->PartId == MENU_POPUPITEM)
+    {
+        if (Part->StateId != MPI_HOT && Part->StateId != MPI_DISABLEDHOT)
+            return S_OK;
+
+        if (Width > MAXLONG || Height > MAXLONG)
+            return E_INVALIDARG;
+
+        /* Windows 11 blends the hot and disabled-hot fills at 102 and 13 alpha on a clear DIB. */
+        BLENDFUNCTION Blend = { AC_SRC_OVER, 0, (BYTE)(Part->StateId == MPI_HOT ? 102 : 13), 0 };
+        RECT Pixel = { 0, 0, 1, 1 };
+        HDC Source = CreateCompatibleDC(Dc);
+        if (!Source)
+            return E_OUTOFMEMORY;
+        HBITMAP Bitmap = CreateCompatibleBitmap(Dc, 1, 1);
+        HGDIOBJ Old = Bitmap ? SelectObject(Source, Bitmap) : NULL;
+        BOOL Drawn = Old && FillRect(Source, &Pixel, GetSysColorBrush(COLOR_MENUHILIGHT)) &&
+                     GdiAlphaBlend(Dc, Rect.left, Rect.top, Width, Height, Source, 0, 0, 1, 1, Blend);
+        if (Old)
+            SelectObject(Source, Old);
+        if (Bitmap)
+            DeleteObject(Bitmap);
+        DeleteDC(Source);
+        return Drawn ? S_OK : E_FAIL;
+    }
+
+    if (Part->PartId == MENU_POPUPSEPARATOR)
+    {
+        Rect.top += (LONG)((Height - 1) / 2);
+        Rect.bottom = Rect.top + 1;
+        return FillRect(Dc, &Rect, GetSysColorBrush(COLOR_3DSHADOW)) ? S_OK : E_FAIL;
+    }
+    return FillRect(Dc, &Rect, GetSysColorBrush(COLOR_MENU)) ? S_OK : E_FAIL;
+}
 
 HRESULT
 DrawBorderFill(HLNTMSSTYLES Theme, HDC Dc, const LNT_MSSTYLES_PART *Part, RECT Rect, DWORD Flags)
@@ -746,7 +793,7 @@ PartImage(HLNTMSSTYLES Theme, const LNT_MSSTYLES_PART *Part, const std::wstring 
         return false;
     EnumValue(Theme, Part, L"ImageLayout", { { L"VERTICAL", 0 }, { L"HORIZONTAL", 1 } }, Layout);
     IntValue(Theme, Part, L"ImageCount", Count);
-    Index = max(min(Count, Part->StateId), 1) - 1;
+    Index = (std::max)((std::min)(Count, Part->StateId), 1) - 1;
     GetObjectW((*Image)->Bitmap, sizeof(Info), &Info);
     if (Count < 1)
         Count = 1;
@@ -849,8 +896,8 @@ SizedPiece(HDC Destination, int X, int Y, int Width, int Height, HDC Source, int
     if (!SourceWidth || !SourceHeight)
         return TRUE;
     if (SourceWidth >= Width && SourceHeight >= Height)
-        return CopyPiece(Destination, X, Y, min(Width, SourceWidth), min(Height, SourceHeight), Source, SourceX,
-                         SourceY, Blend, TransparentColor);
+        return CopyPiece(Destination, X, Y, (std::min)(Width, SourceWidth), (std::min)(Height, SourceHeight), Source,
+                         SourceX, SourceY, Blend, TransparentColor);
     Temp = CreateCompatibleDC(Source);
     if (!Temp)
         return FALSE;
@@ -861,7 +908,7 @@ SizedPiece(HDC Destination, int X, int Y, int Width, int Height, HDC Source, int
     BitBlt(Temp, 0, 0, SourceWidth, SourceHeight, Source, SourceX, SourceY, SRCCOPY);
     for (Offset = SourceWidth, Remaining = TileWidth - SourceWidth, Grow = SourceWidth; Remaining > 0;)
     {
-        Grow = min(Grow, Remaining);
+        Grow = (std::min)(Grow, Remaining);
         BitBlt(Temp, Offset, 0, Grow, SourceHeight, Temp, 0, 0, SRCCOPY);
         Offset += Grow;
         Remaining -= Grow;
@@ -869,7 +916,7 @@ SizedPiece(HDC Destination, int X, int Y, int Width, int Height, HDC Source, int
     }
     for (Offset = SourceHeight, Remaining = TileHeight - SourceHeight, Grow = SourceHeight; Remaining > 0;)
     {
-        Grow = min(Grow, Remaining);
+        Grow = (std::min)(Grow, Remaining);
         BitBlt(Temp, 0, Offset, TileWidth, Grow, Temp, 0, 0, SRCCOPY);
         Offset += Grow;
         Remaining -= Grow;
@@ -956,8 +1003,8 @@ ComposeImageBackground(HLNTMSSTYLES Theme, HDC Dc, const LNT_MSSTYLES_PART *Part
         POINT Origin;
         int CenterWidth, SourceCenterWidth, CenterHeight, SourceCenterHeight;
 
-        TargetSize.x = abs(TargetSize.x);
-        TargetSize.y = abs(TargetSize.y);
+        TargetSize.x = std::abs(TargetSize.x);
+        TargetSize.y = std::abs(TargetSize.y);
         MarginValue(Theme, Part, L"SizingMargins", Margins);
         if (Margins.cyTopHeight + Margins.cyBottomHeight > TargetSize.y)
         {
@@ -1272,8 +1319,8 @@ ResetOpaqueAlpha(HLNTMSSTYLES Theme, HDC Dc, const LNT_MSSTYLES_PART *Part, cons
     Info.bmiHeader.biPlanes = 1;
     Info.bmiHeader.biBitCount = 32;
     Info.bmiHeader.biCompression = BI_RGB;
-    StretchDIBits(Dc, Area.left, Area.top, abs(Area.right - Area.left), abs(Area.bottom - Area.top), 0, 0, 1, 1,
-                  &Opaque, &Info, DIB_RGB_COLORS, SRCPAINT);
+    StretchDIBits(Dc, Area.left, Area.top, std::abs(Area.right - Area.left), std::abs(Area.bottom - Area.top), 0, 0,
+                  1, 1, &Opaque, &Info, DIB_RGB_COLORS, SRCPAINT);
 }
 
 HRESULT
@@ -1443,9 +1490,10 @@ LntThemeDrawMsstylesBackground(HLNTMSSTYLES Theme, HDC Dc, const LNT_MSSTYLES_PA
 
         if (!Theme || !Dc || !Part || !Part->ClassName || !Rect || (Flags & ~(DTBG_OMITBORDER | DTBG_OMITCONTENT)))
             return E_INVALIDARG;
-        EnumValue(Theme, Part, L"BgType",
-                  { { L"IMAGEFILE", BackgroundImage }, { L"BORDERFILL", BackgroundBorderFill }, { L"NONE", BackgroundNone } },
-                  Background);
+        bool Defined = EnumValue(Theme, Part, L"BgType",
+                                 { { L"IMAGEFILE", BackgroundImage }, { L"BORDERFILL", BackgroundBorderFill },
+                                   { L"NONE", BackgroundNone } },
+                                 Background);
         if (Background == BackgroundNone)
         {
             InterlockedIncrement(&DrawCount);
@@ -1477,8 +1525,12 @@ LntThemeDrawMsstylesBackground(HLNTMSSTYLES Theme, HDC Dc, const LNT_MSSTYLES_PA
         }
         RECT Drawn = *Rect;
 
-        Result = Background == BackgroundImage ? DrawImageBackground(Theme, Dc, Part, Drawn, Part->Dpi ? Part->Dpi : 96)
-                                               : DrawBorderFill(Theme, Dc, Part, Drawn, Flags);
+        Result = S_FALSE;
+        if (!Defined && !lstrcmpiW(Part->ClassName, L"MENU"))
+            Result = DrawPopupBackground(Dc, Part, Drawn, Flags);
+        if (Result == S_FALSE)
+            Result = Background == BackgroundImage ? DrawImageBackground(Theme, Dc, Part, Drawn, Part->Dpi ? Part->Dpi : 96)
+                                                   : DrawBorderFill(Theme, Dc, Part, Drawn, Flags);
         if (SUCCEEDED(Result))
         {
             int GlyphType = 0;

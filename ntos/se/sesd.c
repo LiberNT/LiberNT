@@ -769,9 +769,9 @@ SepAddCreatorLabel(
         Status = RtlAddMandatoryAce(Label,
                                     ACL_REVISION,
                                     0,
-                                    SYSTEM_MANDATORY_LABEL_NO_WRITE_UP,
+                                    LabelSid,
                                     SYSTEM_MANDATORY_LABEL_ACE_TYPE,
-                                    LabelSid);
+                                    SYSTEM_MANDATORY_LABEL_NO_WRITE_UP);
     }
 
     if (NT_SUCCESS(Status))

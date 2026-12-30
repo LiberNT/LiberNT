@@ -1,0 +1,28 @@
+name: PR bots
+
+on:
+  pull_request:
+    paths:
+      - .github/PULL_REQUEST_TEMPLATE.md
+      - .github/pr-labels.toml
+      - .github/pr-rules.toml
+      - .github/scripts/**
+      - .github/workflows/pr-bots.yml
+      - .github/workflows/pr-labels.yml
+      - .github/workflows/pr-rules.yml
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - run: python3 .github/scripts/pr_labels.py --check
+      - working-directory: .github/scripts
+        run: python3 -m unittest -v test_pr_rules
