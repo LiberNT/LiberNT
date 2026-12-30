@@ -111,7 +111,11 @@ static void flush_receive_queue(struct audio_stream *stream)
 static STREAM_TIME stream_time_from_position(struct audio_stream *stream, struct queued_receive *receive)
 {
     const WAVEFORMATEX *format = (WAVEFORMATEX *)stream->mt.pbFormat;
+#ifdef __LIBERNT__
+    return receive->start_time + MulDiv(receive->position, 10000000, format->nAvgBytesPerSec);
+#else
     return receive->start_time + (receive->position * 10000000 + format->nAvgBytesPerSec / 2) / format->nAvgBytesPerSec;
+#endif
 }
 
 static void process_update(struct audio_sample *sample, struct queued_receive *receive)

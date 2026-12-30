@@ -4,6 +4,7 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 list(APPEND SOURCE
+    AudioStreamTimes.c
     DecoderFrameSize.c
     FilterGraphPosition.c
     StreamMediaType.c
