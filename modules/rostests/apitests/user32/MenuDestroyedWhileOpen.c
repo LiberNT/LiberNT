@@ -22,6 +22,7 @@ typedef enum
     CaptionMenu,
     TaskbarMenu,
     MenuBar,
+    ClickedMenuBar,
     SwitchedMenuBar
 } MENU_KIND;
 
@@ -46,6 +47,7 @@ static const CASE Cases[] =
     { "menu bar, WM_INITMENUPOPUP", MenuBar, WM_INITMENUPOPUP },
     { "menu bar, WM_ENTERIDLE", MenuBar, WM_ENTERIDLE },
     { "menu bar item, WM_ENTERIDLE", MenuBar, WM_ENTERIDLE, TRUE },
+    { "menu bar with the mouse, WM_ENTERIDLE", ClickedMenuBar, WM_ENTERIDLE },
     { "menu bar after the system menu, WM_INITMENUPOPUP", SwitchedMenuBar, WM_INITMENUPOPUP },
     { "menu bar after the system menu, WM_NEXTMENU", SwitchedMenuBar, WM_NEXTMENU },
 };
@@ -103,7 +105,7 @@ IsWindowMenu(MENU_KIND Kind)
 static BOOL
 IsBar(MENU_KIND Kind)
 {
-    return Kind == MenuBar || Kind == SwitchedMenuBar;
+    return Kind == MenuBar || Kind == ClickedMenuBar || Kind == SwitchedMenuBar;
 }
 
 static DWORD
@@ -177,9 +179,11 @@ TestCase(const CASE *Case, UINT Round)
     DWORD Before = Count(), After;
     HDESK Shown = NULL;
     HWND Window;
+    RECT Item;
+    MSG Msg;
 
-    /* This menu opens only for a window in the foreground */
-    if (Case->Kind == TaskbarMenu)
+    /* These menus open only for a window in the foreground */
+    if (Case->Kind == TaskbarMenu || Case->Kind == ClickedMenuBar)
     {
         Shown = OpenInputDesktop(0, FALSE, DESKTOP_SWITCHDESKTOP);
         ok(Shown != NULL, "OpenInputDesktop failed with %lu\n", GetLastError());
@@ -212,8 +216,23 @@ TestCase(const CASE *Case, UINT Round)
     if (IsBar(Case->Kind))
     {
         ok(SetMenu(Window, Menu), "%s: SetMenu failed with %lu\n", Case->Name, GetLastError());
+        ok(GetMenuItemRect(Window, Menu, 1, &Item), "%s: GetMenuItemRect failed with %lu\n", Case->Name, GetLastError());
+        if (Case->Kind == ClickedMenuBar)
+        {
+            SetForegroundWindow(Window);
+            ok(GetForegroundWindow() == Window, "The window is not in the foreground\n");
+        }
         Current = Case;
-        SendMessageW(Window, WM_SYSCOMMAND, SC_KEYMENU, Case->Kind == SwitchedMenuBar ? ' ' : 'm');
+        if (Case->Kind == ClickedMenuBar)
+        {
+            SetCursorPos(Item.left + 5, Item.top + 5);
+            mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+            mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+            while (!Destroyed && GetMessageW(&Msg, NULL, 0, 0))
+                DispatchMessageW(&Msg);
+        }
+        else
+            SendMessageW(Window, WM_SYSCOMMAND, SC_KEYMENU, Case->Kind == SwitchedMenuBar ? ' ' : 'm');
     }
     else if (Case->Kind == CaptionMenu)
     {
