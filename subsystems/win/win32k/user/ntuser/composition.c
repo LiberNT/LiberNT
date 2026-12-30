@@ -4763,8 +4763,14 @@ IntCompositionOnDisplayChangeEnd(_In_ BOOL Changed)
     {
         REDIRECT_ENTRY *e = &g_Redirects[i];
 
-        if (e->Wnd == NULL || g_ChildLayerWnds[i] != NULL)
+        if (e->Wnd == NULL)
             continue;
+        if (g_ChildLayerWnds[i] != NULL)
+        {
+            ASSERT(e->Redirect.psurf == NULL);
+            ASSERT(!e->PictureSourceDrawn);
+            continue;
+        }
         if (IntCompositionIsCompositable(e->Wnd))
         {
             IntCompositionRestorePicture(e);
@@ -4786,8 +4792,8 @@ IntCompositionOnDisplayChangeEnd(_In_ BOOL Changed)
     Change = InterlockedExchange(&g_DisplayChange, CompositionDisplayStable);
     ASSERT(Change == CompositionDisplayRestoring);
     IntCompositionMarkDamage(TRUE);
-    if (!Changed)
-        (VOID)IntCompositionRedrawLostPictures();
+    if (!Changed && !IntCompositionRedrawLostPictures())
+        UserRedrawDesktop();
 }
 
 BOOL
@@ -4795,6 +4801,7 @@ IntCompositionRedrawLostPictures(VOID)
 {
     PWND Desktop = UserGetInputDesktopWindow();
     PWND Wnd;
+    BOOL Redrawn = TRUE;
 
     ASSERT(UserIsEnteredExclusive());
     if (!gbCompositionEnabled || !g_DwmAttached || Desktop == NULL)
@@ -4815,7 +4822,10 @@ IntCompositionRedrawLostPictures(VOID)
         }
         Rgn = IntSysCreateRectpRgnIndirect(&Wnd->rcWindow);
         if (Rgn == NULL)
+        {
+            Redrawn = FALSE;
             continue;
+        }
         IntInvalidateWindows(Wnd, Rgn, RDW_FRAME | RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN);
         REGION_Delete(Rgn);
         if (e != NULL)
@@ -4823,7 +4833,7 @@ IntCompositionRedrawLostPictures(VOID)
     }
     UserRedrawDesktopPicture();
     IntCompositionDamageWindow(NULL);
-    return TRUE;
+    return Redrawn;
 }
 
 static VOID

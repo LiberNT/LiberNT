@@ -1025,6 +1025,10 @@ UserNotifyDisplayChange(
     _In_ WORD OrigBC,
     _In_ DWORD flags);
 
+static VOID
+UserUpdateColorDepth(
+    _In_ PPDEVOBJ ppdev);
+
 #define DISPLAY_UPDATE_EVENT 1
 #define DISPLAY_UPDATE_JOIN 2
 
@@ -1659,6 +1663,7 @@ UserDisplayChangeDone(
     PUSER_WINDOW_MONITOR pWindows;
     PPDEVOBJ ppdevPrimary;
     RECTL rclPrimary;
+    WORD OrigBC = gpsi->BitCount;
     ULONG i;
 
     ASSERT(gpmdev != NULL);
@@ -1692,6 +1697,7 @@ UserDisplayChangeDone(
         }
     }
     InitMetrics();
+    UserUpdateColorDepth(gpmdev->ppdevGlobal);
     if (gDisplayBatch != DisplayBatchNone)
     {
         ASSERT(pWindows == NULL);
@@ -1699,7 +1705,7 @@ UserDisplayChangeDone(
         return;
     }
     UserEndDisplayJoin();
-    UserShowChangedDesktop(pWindows, gpsi->BitCount);
+    UserShowChangedDesktop(pWindows, OrigBC);
 }
 
 static BOOL
@@ -3272,6 +3278,19 @@ UserRestoreDisplayLayout(VOID)
     return TRUE;
 }
 
+static VOID
+UserUpdateColorDepth(
+    _In_ PPDEVOBJ ppdev)
+{
+    gpsi->Planes    = ppdev->gdiinfo.cPlanes;
+    gpsi->BitsPixel = ppdev->gdiinfo.cBitsPixel;
+    gpsi->BitCount  = gpsi->Planes * gpsi->BitsPixel;
+    if (ppdev->gdiinfo.flRaster & RC_PALETTE)
+        gpsi->PUSIFlags |= PUSIF_PALETTEDISPLAY;
+    else
+        gpsi->PUSIFlags &= ~PUSIF_PALETTEDISPLAY;
+}
+
 static
 VOID
 UserUpdateDisplayInfo(
@@ -3287,19 +3306,9 @@ UserUpdateDisplayInfo(
 
     /* Update the SERVERINFO */
     gpsi->dmLogPixels = ppdev->gdiinfo.ulLogPixelsY;
-    gpsi->Planes      = ppdev->gdiinfo.cPlanes;
-    gpsi->BitsPixel   = ppdev->gdiinfo.cBitsPixel;
-    gpsi->BitCount    = gpsi->Planes * gpsi->BitsPixel;
+    UserUpdateColorDepth(ppdev);
     gpsi->aiSysMet[SM_CXSCREEN] = ppdev->gdiinfo.ulHorzRes;
     gpsi->aiSysMet[SM_CYSCREEN] = ppdev->gdiinfo.ulVertRes;
-    if (ppdev->gdiinfo.flRaster & RC_PALETTE)
-    {
-        gpsi->PUSIFlags |= PUSIF_PALETTEDISPLAY;
-    }
-    else
-    {
-        gpsi->PUSIFlags &= ~PUSIF_PALETTEDISPLAY;
-    }
     // Font is realized and this dc was previously set to internal DC_ATTR.
     gpsi->cxSysFontChar = IntGetCharDimensions(hSystemBM, &tmw, (DWORD*)&gpsi->cySysFontChar);
     gpsi->tmSysFont     = tmw;
