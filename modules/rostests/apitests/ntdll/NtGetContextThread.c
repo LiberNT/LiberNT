@@ -10,6 +10,20 @@
 #define EXITING_THREADS 4000
 #define WORKER_MILLISECONDS 30000
 
+#if defined(_M_IX86)
+#define CONTEXT_PC(Context) ((Context)->Eip)
+#define CONTEXT_SP(Context) ((Context)->Esp)
+#elif defined(_M_AMD64)
+#define CONTEXT_PC(Context) ((Context)->Rip)
+#define CONTEXT_SP(Context) ((Context)->Rsp)
+#elif defined(_M_PPC)
+#define CONTEXT_PC(Context) ((Context)->Iar)
+#define CONTEXT_SP(Context) ((Context)->Gpr1)
+#else
+#define CONTEXT_PC(Context) ((Context)->Pc)
+#define CONTEXT_SP(Context) ((Context)->Sp)
+#endif
+
 #define CALLING_THREADS 3
 #define CALLING_MILLISECONDS 5000
 
@@ -64,60 +78,46 @@ static DWORD WINAPI CallServices(PVOID Context)
 static VOID Test_ThreadsInServices(VOID)
 {
     HANDLE Threads[CALLING_THREADS];
-    ULONG Index, Reads = 0, Empty = 0, Failed = 0;
-    ULONG_PTR Pc, Sp;
+    ULONG Index, Count, Reads = 0, Empty = 0, Failed = 0;
     CONTEXT Registers;
     DWORD Start;
 
     StopCalling = FALSE;
-    for (Index = 0; Index < CALLING_THREADS; Index++)
+    for (Count = 0; Count < CALLING_THREADS; Count++)
     {
-        Threads[Index] = CreateThread(NULL, 0, CallServices, NULL, 0, NULL);
-        ok(Threads[Index] != NULL, "CreateThread failed: %lu\n", GetLastError());
-        if (!Threads[Index])
-        {
-            StopCalling = TRUE;
-            WaitForMultipleObjects(Index, Threads, TRUE, 10000);
-            return;
-        }
+        Threads[Count] = CreateThread(NULL, 0, CallServices, NULL, 0, NULL);
+        ok(Threads[Count] != NULL, "CreateThread failed: %lu\n", GetLastError());
+        if (!Threads[Count])
+            break;
     }
     Sleep(100);
 
     Start = GetTickCount();
-    for (Index = 0; GetTickCount() - Start < CALLING_MILLISECONDS; Index = (Index + 1) % CALLING_THREADS)
+    for (Index = 0; Count == CALLING_THREADS && GetTickCount() - Start < CALLING_MILLISECONDS; Index = (Index + 1) % Count)
     {
-        ZeroMemory(&Registers, sizeof(Registers));
-        Registers.ContextFlags = CONTEXT_CONTROL;
-        SuspendThread(Threads[Index]);
-        if (NT_SUCCESS(NtGetContextThread(Threads[Index], &Registers)))
-        {
-#if defined(_M_ARM64)
-            Pc = Registers.Pc;
-            Sp = Registers.Sp;
-#elif defined(_M_AMD64)
-            Pc = Registers.Rip;
-            Sp = Registers.Rsp;
-#else
-            Pc = Registers.Eip;
-            Sp = Registers.Esp;
-#endif
-            Reads++;
-            if (Pc == 0 || Sp == 0)
-                Empty++;
-        }
-        else
+        if (SuspendThread(Threads[Index]) == (DWORD)-1)
         {
             Failed++;
+            continue;
         }
-        ResumeThread(Threads[Index]);
+        ZeroMemory(&Registers, sizeof(Registers));
+        Registers.ContextFlags = CONTEXT_CONTROL;
+        if (!NT_SUCCESS(NtGetContextThread(Threads[Index], &Registers)))
+            Failed++;
+        else if (CONTEXT_PC(&Registers) == 0 || CONTEXT_SP(&Registers) == 0)
+            Empty++;
+        Reads++;
+        if (ResumeThread(Threads[Index]) == (DWORD)-1)
+            Failed++;
     }
+    ok(Reads != 0 && Failed == 0, "%lu reads, %lu calls failed\n", Reads, Failed);
+    ok(Empty == 0, "%lu of %lu reads returned an empty record\n", Empty, Reads);
 
     StopCalling = TRUE;
-    ok(WaitForMultipleObjects(CALLING_THREADS, Threads, TRUE, 10000) == WAIT_OBJECT_0, "the calling threads did not end\n");
-    ok(Reads != 0 && Failed == 0, "%lu reads, %lu failed\n", Reads, Failed);
-    ok(Empty == 0, "%lu of %lu reads returned an empty record\n", Empty, Reads);
-    for (Index = 0; Index < CALLING_THREADS; Index++)
-        CloseHandle(Threads[Index]);
+    if (Count != 0)
+        ok(WaitForMultipleObjects(Count, Threads, TRUE, 10000) == WAIT_OBJECT_0, "the calling threads did not end\n");
+    while (Count != 0)
+        CloseHandle(Threads[--Count]);
 }
 
 START_TEST(NtGetContextThread)
