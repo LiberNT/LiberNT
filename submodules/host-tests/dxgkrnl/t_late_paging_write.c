@@ -43,6 +43,7 @@ static ULONG Recoveries;
 static PUCHAR ContextMemory;
 DPT_BANK g_DxgPresentTrace;
 static PDXGKVMM_ALLOCATION UpdatedContext;
+static BOOLEAN NoRetiredBacking;
 static VOID (*OtherThread)(VOID);
 static PUCHAR FreedPages;
 static ULONG PageFrees, WritesToFreedPages;
@@ -101,6 +102,17 @@ PsCreateSystemThread(PHANDLE ThreadHandle, ULONG DesiredAccess, POBJECT_ATTRIBUT
                      PCLIENT_ID ClientId, PKSTART_ROUTINE StartRoutine, PVOID StartContext)
 {
     return STATUS_INSUFFICIENT_RESOURCES;
+}
+
+PVOID NTAPI
+ExAllocatePoolWithTag(POOL_TYPE PoolType, SIZE_T Bytes, ULONG Tag)
+{
+    if (NoRetiredBacking && Bytes == sizeof(DXGKVMM_RETIRED_BACKING))
+    {
+        NoRetiredBacking = FALSE;
+        return NULL;
+    }
+    return malloc(Bytes ? Bytes : 1);
 }
 
 PMDL NTAPI
@@ -809,6 +821,59 @@ EvictedTwice(PCSTR Name, MEMORY_END End)
     Finish();
 }
 
+/* Without memory to note it, what the card can still write is never freed */
+static VOID
+EvictedWithoutMemory(VOID)
+{
+    PDXGKVMM_ALLOCATION Allocation;
+    HANDLE Handle;
+
+    Setup(PARTS);
+    Allocation = EvictTwice(&Handle);
+    DxgkVidMmDereferenceAllocation(Allocation);
+    NoRetiredBacking = TRUE;
+    HOST_CHECK(DxgkVidMmDestroyAllocation(Adapter, Handle) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(!NoRetiredBacking, "no memory: nothing was asked for");
+    NoRetiredBacking = FALSE;
+    HOST_CHECK(Adapter->RetiredBackingBytes == 0 && IsListEmpty(&Adapter->RetiredBackingListHead));
+    RunCard();
+    DxgkVidMmReapRetiredBackings(Adapter, FALSE);
+    HOST_CHECK_MSG(PageFrees == 0 && WritesToFreedPages == 0, "no memory: %u frees, %u late writes", (unsigned)PageFrees, (unsigned)WritesToFreedPages);
+    Finish();
+}
+
+/* The old memory of a renamed allocation waits for the work that uses it, but not for work from before a reset */
+static VOID
+RenamedInUse(PCSTR Name, BOOLEAN ResetSince)
+{
+    PDXGKVMM_ALLOCATION Allocation;
+    DXGK_ALLOCATIONINFO Info;
+    HANDLE Handle;
+
+    Setup(PARTS);
+    RtlZeroMemory(&Info, sizeof(Info));
+    Info.Size = SIZE;
+    Info.SupportedWriteSegmentSet = 1;
+    HOST_CHECK(DxgkpVidMmCreateSystemAllocation(Adapter, NULL, &Info, &Handle, &Allocation) == STATUS_SUCCESS);
+    Allocation->LastRefEpoch = Adapter->SubmittedFenceIdentityEpoch;
+    Allocation->LastRefFenceId[NODE] = 5;
+    Adapter->NodeLastCompletedFenceId[NODE] = 4;
+    if (ResetSince)
+        Adapter->SubmittedFenceIdentityEpoch++;
+    HOST_CHECK(DxgkVidMmTryRenameForDiscard(Adapter, Allocation) == STATUS_SUCCESS);
+    HOST_CHECK(Allocation->LastRefFenceId[NODE] == 0 && PageFrees == 0);
+    DxgkVidMmReapRetiredBackings(Adapter, FALSE);
+    HOST_CHECK_MSG(PageFrees == (ResetSince ? 1 : 0), "%s: %u frees before the fence", Name, (unsigned)PageFrees);
+    Adapter->NodeLastCompletedFenceId[NODE] = 5;
+    DxgkVidMmReapRetiredBackings(Adapter, FALSE);
+    HOST_CHECK_MSG(PageFrees == 1, "%s: %u frees after the fence", Name, (unsigned)PageFrees);
+    HOST_CHECK(Adapter->RetiredBackingBytes == 0 && IsListEmpty(&Adapter->RetiredBackingListHead));
+    DxgkVidMmDereferenceAllocation(Allocation);
+    HOST_CHECK(DxgkVidMmDestroyAllocation(Adapter, Handle) == STATUS_SUCCESS);
+    HOST_CHECK(PageFrees == 2);
+    Finish();
+}
+
 /* A program still holds a lock on the memory when the driver stops */
 static VOID
 LockedMemoryOutlivesDriver(PCSTR Name, BOOLEAN DriverGoneFirst)
@@ -911,6 +976,9 @@ main(void)
     EvictedTwice("an allocation that is evicted twice", AllocationGoes);
     EvictedTwice("an offered allocation that is evicted twice", OfferIsTaken);
     EvictedTwice("an allocation that is evicted twice and renamed", MemoryIsRenamed);
+    EvictedWithoutMemory();
+    RenamedInUse("renamed memory in use", FALSE);
+    RenamedInUse("renamed memory in use before a reset", TRUE);
     LockedMemoryOutlivesDriver("locked memory, unlocked before the driver is gone", FALSE);
     LockedMemoryOutlivesDriver("locked memory, unlocked after the driver is gone", TRUE);
     ResetDuringCleanup();
