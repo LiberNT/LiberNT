@@ -974,6 +974,7 @@ VOID W32kReleaseRedirectedDces(_In_ PW32K_SURFACE Surface);
 
 /* redirect.c */
 PW32K_WINDOW W32kRedirectionTopLevel(_In_ PW32K_WINDOW Window);
+BOOLEAN W32kIsComposableTopLevel(_In_ PW32K_WINDOW TopLevel);
 BOOLEAN W32kIsComposedTopLevel(_In_ PW32K_WINDOW TopLevel);
 VOID W32kInheritCloak(_Inout_ PW32K_WINDOW Window);
 HANDLE W32kGetPropertyByName(_In_ PW32K_WINDOW Window, _In_ PCWSTR Name);

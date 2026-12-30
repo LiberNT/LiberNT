@@ -312,12 +312,40 @@ W32kFreeDxSurface(
     ASSERT(Redirection->Dx.ReadyEvent == NULL);
 }
 
+/* The compositor reads no frame any more. TRUE when the last frame of a flip chain stays for the next compositor */
+BOOLEAN
+W32kParkDxSurface(
+    _Inout_ PW32K_COMPOSE_SESSION State,
+    _Inout_ PW32K_REDIRECTION Redirection)
+{
+    PW32K_DX_SURFACE Dx = &Redirection->Dx;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (!(Dx->Flags & DWM_DX_PUBLISH_FLIP) || Dx->Publication == NULL)
+    {
+        W32kFreeDxSurface(State, Redirection);
+        return FALSE;
+    }
+    ASSERT(Dx->Publication->Retained);
+    ASSERT(!Dx->Publication->Retired);
+    ASSERT(Dx->DirectPresents == 0);
+    Dx->Publication->Delivered = FALSE;
+    Dx->Publication->Idle = FALSE;
+    Dx->ConsumedUpdateId = 0;
+    W32kForgetDxDirty(Dx);
+    return TRUE;
+}
+
+/* Without RetiredOnly the compositor goes, and only the frames that wait for the next one stay */
 VOID
 W32kDrainDxPublications(
     _Inout_ PW32K_COMPOSE_SESSION State,
     _In_ BOOLEAN RetiredOnly)
 {
     PW32K_DX_PUBLICATION Publication;
+    PW32K_REDIRECTION Redirection;
     PLIST_ENTRY Entry;
     PLIST_ENTRY Next;
 
@@ -328,12 +356,16 @@ W32kDrainDxPublications(
     {
         Next = Entry->Flink;
         Publication = CONTAINING_RECORD(Entry, W32K_DX_PUBLICATION, Link);
+        Redirection = State->Surfaces[Publication->SurfaceId];
+        if (!RetiredOnly && Redirection != NULL && Redirection->Dx.Publication == Publication)
+        {
+            ASSERT(!Publication->Delivered);
+            continue;
+        }
         /* The display can still show a retired scanout surface until the compositor reports it idle */
         if (!RetiredOnly || (Publication->Retired && (!Publication->Scanout || Publication->Idle)))
             W32kCompleteDxPublication(State, Publication);
     }
-    ASSERT(RetiredOnly || IsListEmpty(&State->Publications));
-    ASSERT(RetiredOnly || State->PublicationCount == 0);
 }
 
 BOOLEAN
@@ -732,7 +764,7 @@ W32kDxProducerWindow(
         return STATUS_ACCESS_DENIED;
     }
     *TopLevel = W32kRedirectionTopLevel(Window);
-    if (*TopLevel == NULL || !W32kIsComposedTopLevel(*TopLevel))
+    if (*TopLevel == NULL || !W32kIsComposableTopLevel(*TopLevel))
     {
         *TopLevel = NULL;
         return STATUS_NOT_FOUND;
@@ -1074,8 +1106,11 @@ W32kDxProducerAction(
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
 
-    if (State->Compositor == NULL)
+    if (State->Compositor == NULL && Request->Action != DWM_DX_SURFACE_UNREGISTER &&
+        (Request->Action != DWM_DX_SURFACE_PUBLISH || !(Request->Flags & DWM_DX_PUBLISH_FLIP)))
+    {
         return STATUS_DEVICE_NOT_READY;
+    }
     Status = W32kDxProducerWindow(Request, &Source, &TopLevel);
     if (!NT_SUCCESS(Status))
         return Status;

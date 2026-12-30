@@ -311,6 +311,8 @@ VOID W32kLockDamage(_Inout_ PW32K_COMPOSE_SESSION State);
 VOID W32kUnlockDamage(_Inout_ PW32K_COMPOSE_SESSION State);
 VOID W32kAddDamageLocked(_Inout_ PW32K_COMPOSE_SESSION State, _In_opt_ const RECTL *Rect, _In_ BOOLEAN Full);
 VOID W32kDeleteRedirection(_Inout_ PW32K_COMPOSE_SESSION State, _Inout_ PW32K_REDIRECTION Redirection);
+VOID W32kParkRedirection(_Inout_ PW32K_COMPOSE_SESSION State, _Inout_ PW32K_REDIRECTION Redirection);
+VOID W32kAdoptRedirections(_Inout_ PW32K_COMPOSE_SESSION State);
 ULONG W32kNextRedirectionGeneration(_Inout_ PW32K_COMPOSE_SESSION State);
 PW32K_REDIRECTION W32kGetCompositionEntry(_Inout_ PW32K_WINDOW TopLevel);
 PW32K_REDIRECTION W32kGetChildFrameEntry(_Inout_ PW32K_WINDOW Window, _In_ PW32K_WINDOW TopLevel);
@@ -320,6 +322,7 @@ BOOLEAN W32kMayAddChildFrame(_In_ PW32K_COMPOSE_SESSION State, _In_ PW32K_WINDOW
 VOID W32kFillChildFrame(_Inout_ PW32K_COMPOSE_SESSION State, _Inout_ PW32K_REDIRECTION Redirection, _In_ const DWM_WIN *Top, _Out_ PDWM_WIN Out);
 BOOLEAN W32kFillFrameShown(_Inout_ PW32K_REDIRECTION Redirection, _Inout_ PDWM_WIN Out, _Inout_updates_(DWM_MAX_SHAPE_RECTS) PRECTL ShapeRects, _Inout_ PULONG ShapeCount);
 VOID W32kFreeDxSurface(_Inout_ PW32K_COMPOSE_SESSION State, _Inout_ PW32K_REDIRECTION Redirection);
+BOOLEAN W32kParkDxSurface(_Inout_ PW32K_COMPOSE_SESSION State, _Inout_ PW32K_REDIRECTION Redirection);
 VOID W32kDrainDxPublications(_Inout_ PW32K_COMPOSE_SESSION State, _In_ BOOLEAN RetiredOnly);
 BOOLEAN W32kHasDxContent(_In_ PW32K_REDIRECTION Redirection);
 BOOLEAN W32kIsFrameMerged(_In_ const W32K_DX_SURFACE *Dx);

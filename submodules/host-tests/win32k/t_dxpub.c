@@ -189,10 +189,16 @@ BOOLEAN W32kIsComposedTopLevel(PW32K_WINDOW TopLevel)
            TopLevel->Thread->Process->Process != State.Compositor;
 }
 
+BOOLEAN W32kIsComposableTopLevel(PW32K_WINDOW TopLevel)
+{
+    return !(TopLevel->Flags & W32K_WINDOW_KERNEL_DESTROYED) &&
+           (State.Compositor == NULL || TopLevel->Thread->Process->Process != State.Compositor);
+}
+
 PW32K_REDIRECTION W32kGetCompositionEntry(PW32K_WINDOW TopLevel)
 {
     HOST_CHECK(LockDepth == 1);
-    HOST_CHECK_MSG(TopLevel == &Top && W32kIsComposedTopLevel(TopLevel), "an entry is made for a window not composed");
+    HOST_CHECK_MSG(TopLevel == &Top && W32kIsComposableTopLevel(TopLevel), "an entry is made for a window not composed");
     EntryCalls++;
     if (Top.Redirection == NULL)
     {
@@ -1030,6 +1036,68 @@ static VOID TestFlip(VOID)
     Unpublish();
 }
 
+/* The compositor ends and the next one starts */
+static VOID TestCompositorRestart(VOID)
+{
+    const ULONG Flip = DWM_DX_PUBLISH_RETAINED | DWM_DX_PUBLISH_FLIP;
+    PEPROCESS Compositor = State.Compositor;
+    DWM_DX_SURFACE_EXCHANGE Request, Held;
+    ULONG Outstanding;
+    BOOLEAN Kept;
+    DWM_WIN Out;
+
+    KeSetEvent(&EventA, IO_NO_INCREMENT, FALSE);
+    KeSetEvent(&EventB, IO_NO_INCREMENT, FALSE);
+    Outstanding = HostPoolAllocations - HostPoolFrees;
+
+    /* A frame that was not presented with a flip model is drawn again by the program */
+    Request = Gpu(&Top, 284, 161, DWM_DX_PUBLISH_RETAINED, EVENT_A);
+    HOST_CHECK(AppExchange(&Request) == STATUS_SUCCESS);
+    Fill(&Out);
+    State.Compositor = NULL;
+    LockDepth++;
+    Kept = W32kParkDxSurface(&State, &RTop);
+    W32kDrainDxPublications(&State, FALSE);
+    LockDepth--;
+    HOST_CHECK_MSG(!Kept && State.PublicationCount == 0 && References(&EventA) == 0, "a frame that is not a flip frame is kept");
+    HOST_CHECK(HostPoolAllocations - HostPoolFrees == Outstanding);
+    State.Compositor = Compositor;
+    KeSetEvent(&EventA, IO_NO_INCREMENT, FALSE);
+
+    /* The compositor held an older frame and the last one of a flip chain */
+    Held = Gpu(&Top, 284, 161, Flip, EVENT_A);
+    HOST_CHECK(AppExchange(&Held) == STATUS_SUCCESS);
+    Fill(&Out);
+    Request = Gpu(&Top, 284, 161, Flip, EVENT_B);
+    Request.GlobalShare = SHARE + 0x40;
+    HOST_CHECK(AppExchange(&Request) == STATUS_SUCCESS);
+    Fill(&Out);
+    HOST_CHECK(DwmExchange(DWM_DX_SURFACE_CONSUMED, Request.Generation, Request.UpdateId) == STATUS_SUCCESS);
+    State.Compositor = NULL;
+    LockDepth++;
+    Kept = W32kParkDxSurface(&State, &RTop);
+    W32kDrainDxPublications(&State, FALSE);
+    LockDepth--;
+    HOST_CHECK_MSG(Kept && RTop.Dx.Publication != NULL && State.PublicationCount == 1, "the last flip frame ends with the compositor");
+    HOST_CHECK_MSG(References(&EventA) == 0 && EventA.Header.SignalState != 0, "a frame the ended compositor held is never released");
+
+    /* Flip frames go on without a compositor, others do not */
+    Held = Gpu(&Top, 284, 161, DWM_DX_PUBLISH_RETAINED, EVENT_A);
+    HOST_CHECK_MSG(AppExchange(&Held) == STATUS_DEVICE_NOT_READY, "a frame nobody can show is taken");
+    Held = Gpu(&Top, 284, 161, Flip, EVENT_A);
+    HOST_CHECK_MSG(AppExchange(&Held) == STATUS_SUCCESS, "a flip frame is refused without a compositor");
+    HOST_CHECK_MSG(State.PublicationCount == 1 && References(&EventB) == 0 && EventB.Header.SignalState != 0,
+                   "a frame no compositor read is not released by the next one (%lu held)", (unsigned long)State.PublicationCount);
+
+    State.Compositor = Compositor;
+    Fill(&Out);
+    HOST_CHECK_MSG(Out.DxGlobalShare == SHARE && Out.DxUpdateId == Held.UpdateId && DirtyIs(&Out, 0, 0),
+                   "the next compositor does not get the last frame as a whole");
+    HOST_CHECK(DwmExchange(DWM_DX_SURFACE_CONSUMED, Held.Generation, Held.UpdateId) == STATUS_SUCCESS);
+    Unpublish();
+    HOST_CHECK(State.PublicationCount == 0 && HostPoolAllocations - HostPoolFrees == Outstanding);
+}
+
 static VOID TestOtherProcess(VOID)
 {
     DWM_DX_SURFACE_EXCHANGE Request;
@@ -1101,6 +1169,7 @@ int main(void)
     TestLinear();
     Unpublish();
     TestFlip();
+    TestCompositorRestart();
     TestOtherProcess();
     HOST_CHECK(State.PublicationCount == 0 && References(&EventA) == 0 && References(&EventB) == 0);
     HOST_CHECK(LockDepth == 0 && DamageLocks == 0);

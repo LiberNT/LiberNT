@@ -213,12 +213,42 @@ W32kRedrawComposedDesktop(VOID)
 
 static
 VOID
+W32kPostCompositionChanged(VOID)
+{
+    PW32K_DESKTOP Desktop = W32kGetInputDesktop();
+    W32K_POOL_LOCK HandlesLock;
+    PW32K_WINDOW Window;
+    PW32K_QUEUE Queue;
+    HWND *Handles;
+    ULONG Count;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Count = Desktop != NULL ? W32kSnapshotTopLevel(Desktop, &Handles, &HandlesLock) : 0;
+    if (Count == 0)
+        return;
+    for (Index = 0; Index < Count; Index++)
+    {
+        Window = W32kValidateWindow(Handles[Index]);
+        Queue = Window != NULL ? W32kWindowQueue(Window) : NULL;
+        if (Queue != NULL)
+            W32kPostMessage(Queue, Handles[Index], WM_DWMCOMPOSITIONCHANGED, 0, 0);
+    }
+    W32kFreeSnapshot(Handles, &HandlesLock);
+}
+
+static
+VOID
 W32kDetachCompositor(
     _Inout_ PW32K_COMPOSE_SESSION State)
 {
     PW32K_PRESENT_GATE Gate;
     PW32K_PRESENT_GATE PulledGate;
     PEPROCESS Process;
+    PLIST_ENTRY Entry;
+    PLIST_ENTRY Next;
     PKEVENT Wake;
 
     PAGED_CODE();
@@ -226,8 +256,11 @@ W32kDetachCompositor(
     ASSERT(State->Compositor != NULL);
 
     W32kFlipEvent(State);
-    while (!IsListEmpty(&State->Redirections))
-        W32kDeleteRedirection(State, CONTAINING_RECORD(State->Redirections.Flink, W32K_REDIRECTION, Link));
+    for (Entry = State->Redirections.Flink; Entry != &State->Redirections; Entry = Next)
+    {
+        Next = Entry->Flink;
+        W32kParkRedirection(State, CONTAINING_RECORD(Entry, W32K_REDIRECTION, Link));
+    }
     W32kDrainDxPublications(State, FALSE);
     W32kFailWindowReads(State);
     W32kFailScreenReads(State);
@@ -304,6 +337,7 @@ W32kDwmAttachRequest(
     DWM_ATTACH Request;
     HANDLE Handle = NULL;
     PKEVENT Event = NULL;
+    BOOLEAN Attached;
     NTSTATUS Status = STATUS_SUCCESS;
 
     PAGED_CODE();
@@ -340,7 +374,8 @@ W32kDwmAttachRequest(
     }
     else
     {
-        if (State->Compositor != NULL)
+        Attached = State->Compositor != NULL;
+        if (Attached)
             W32kDetachCompositor(State);
         ASSERT(State->Compositor == NULL);
         if (Request.Attach != 0)
@@ -354,10 +389,13 @@ W32kDwmAttachRequest(
             W32kAddDamageLocked(State, NULL, TRUE);
             W32kUnlockDamage(State);
             W32kSetCompositor(Process);
+            W32kAdoptRedirections(State);
             W32kRedrawComposedDesktop();
             if (State->RedirectionStarted != NULL)
                 KeSetEvent(State->RedirectionStarted, IO_NO_INCREMENT, FALSE);
         }
+        if (Attached != (State->Compositor != NULL))
+            W32kPostCompositionChanged();
     }
     W32kLeaveUser();
 
@@ -386,7 +424,10 @@ W32kDwmAttachRequest(
         W32kEnterUserExclusive();
         State = W32kComposeState();
         if (State->Compositor == Process)
+        {
             W32kDetachCompositor(State);
+            W32kPostCompositionChanged();
+        }
         W32kLeaveUser();
         ZwClose(Handle);
     }
@@ -1466,7 +1507,10 @@ W32kComposeProcessExit(
     ASSERT(W32kIsUserLockedExclusive());
 
     if (State->Compositor == Process)
+    {
         W32kDetachCompositor(State);
+        W32kPostCompositionChanged();
+    }
     ASSERT(State->Compositor != Process);
     if (State->Flip.Surface < DWM_MAX_SURFACES && State->Surfaces[State->Flip.Surface] != NULL &&
         State->Surfaces[State->Flip.Surface]->Dx.Producer == Process)

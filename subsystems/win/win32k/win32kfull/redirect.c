@@ -28,8 +28,9 @@ W32kRedirectionTopLevel(
     return NULL;
 }
 
+/* Whether a compositor shows the window, now or once one attaches */
 BOOLEAN
-W32kIsComposedTopLevel(
+W32kIsComposableTopLevel(
     _In_ PW32K_WINDOW TopLevel)
 {
     PW32K_COMPOSE_SESSION State = W32kComposeState();
@@ -38,12 +39,19 @@ W32kIsComposedTopLevel(
     ASSERT(TopLevel->Parent != NULL);
     ASSERT(TopLevel->Parent->Flags & W32K_WINDOW_DESKTOP);
 
-    if (State->Compositor == NULL || TopLevel->Thread == NULL)
+    if (TopLevel->Thread == NULL)
         return FALSE;
     if (TopLevel->Flags & W32K_WINDOW_KERNEL_DESTROYED)
         return FALSE;
     /* FIXME: the compositor's own windows are not redirected, so what it presents through them reaches the primary surface */
     return TopLevel->Thread->Process->Process != State->Compositor;
+}
+
+BOOLEAN
+W32kIsComposedTopLevel(
+    _In_ PW32K_WINDOW TopLevel)
+{
+    return W32kIsCompositorAttached() && W32kIsComposableTopLevel(TopLevel);
 }
 
 BOOLEAN
@@ -291,7 +299,7 @@ W32kGetCompositionEntry(
 
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
-    ASSERT(W32kIsComposedTopLevel(TopLevel));
+    ASSERT(W32kIsComposableTopLevel(TopLevel));
 
     if (Redirection == NULL)
         return W32kCreateCompositionEntry(State, TopLevel, FALSE);
@@ -313,7 +321,7 @@ W32kGetChildFrameEntry(
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Window != TopLevel);
     ASSERT(W32kRedirectionTopLevel(Window) == TopLevel);
-    ASSERT(W32kIsComposedTopLevel(TopLevel));
+    ASSERT(W32kIsComposableTopLevel(TopLevel));
 
     if (Window->Redirection != NULL)
         W32kUpdateRedirectionParent(State, Window->Redirection);
@@ -513,8 +521,9 @@ W32kDropRedirectionBitmap(
     return TRUE;
 }
 
+static
 PW32K_REDIRECTION
-W32kCreateOrGetRedirectionBitmap(
+W32kEnsureRedirectionBitmap(
     _Inout_ PW32K_WINDOW TopLevel)
 {
     PW32K_COMPOSE_SESSION State = W32kComposeState();
@@ -533,7 +542,7 @@ W32kCreateOrGetRedirectionBitmap(
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Redirection == NULL || Redirection->Window == TopLevel);
 
-    if (!W32kIsComposedTopLevel(TopLevel))
+    if (!W32kIsComposableTopLevel(TopLevel))
     {
         if (Redirection != NULL)
             W32kDeleteRedirection(State, Redirection);
@@ -602,6 +611,15 @@ W32kCreateOrGetRedirectionBitmap(
     return Redirection;
 }
 
+/* Without a compositor the windows draw on the screen; what an entry holds then waits for the next one */
+PW32K_REDIRECTION
+W32kCreateOrGetRedirectionBitmap(
+    _Inout_ PW32K_WINDOW TopLevel)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    return W32kIsCompositorAttached() ? W32kEnsureRedirectionBitmap(TopLevel) : NULL;
+}
+
 PW32K_SURFACE
 W32kRedirectionSurface(
     _In_ PW32K_REDIRECTION Redirection)
@@ -622,9 +640,13 @@ W32kReferenceLayerSurface(
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
 
-    if (W32kRedirectionTopLevel(Window) != Window || !W32kIsRedirectedTopLevel(Window))
+    if (W32kRedirectionTopLevel(Window) != Window || !W32kIsComposableTopLevel(Window) ||
+        (Window->ExStyle & WS_EX_NOREDIRECTIONBITMAP) ||
+        (Window->DisplayAffinity != WDA_NONE && !W32kIsCompositorAttached()))
+    {
         return NULL;
-    Redirection = W32kCreateOrGetRedirectionBitmap(Window);
+    }
+    Redirection = W32kEnsureRedirectionBitmap(Window);
     if (Redirection == NULL || Redirection->Surface == NULL ||
         Redirection->Width != Window->WindowRect.right - Window->WindowRect.left ||
         Redirection->Height != Window->WindowRect.bottom - Window->WindowRect.top)
@@ -697,6 +719,83 @@ W32kDeleteRedirection(
     ExFreePoolWithTag(Redirection, W32K_TAG_COMPOSE);
 }
 
+/* The compositor goes: what only the program can draw again waits for the next one, unless it is protected */
+VOID
+W32kParkRedirection(
+    _Inout_ PW32K_COMPOSE_SESSION State,
+    _Inout_ PW32K_REDIRECTION Redirection)
+{
+    PW32K_WINDOW Window = Redirection->Window;
+    BOOLEAN Picture = !Redirection->Child && Redirection->Surface != NULL &&
+                      (Window->Flags & W32K_WINDOW_LAYERED_DRAWN) && Window->DisplayAffinity == WDA_NONE;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(State->Surfaces[Redirection->SurfaceId] == Redirection);
+
+    if (!W32kParkDxSurface(State, Redirection) && !Picture)
+    {
+        W32kDeleteRedirection(State, Redirection);
+        return;
+    }
+    W32kDropPicture(State, Window);
+    W32kFreeDwmAttributes(Redirection);
+    if (!Picture)
+    {
+        (VOID)W32kDropRedirectionBitmap(State, Redirection);
+    }
+    else
+    {
+        W32kDropPrintSurface(State, Redirection);
+        W32kReleaseRedirectedDces(Redirection->Surface);
+        if (Redirection->RetiredSection != NULL)
+            ObDereferenceObject(Redirection->RetiredSection);
+        Redirection->RetiredSection = NULL;
+        Redirection->RetiredGeneration = 0;
+        Redirection->Generation = W32kNextRedirectionGeneration(State);
+        Redirection->UpdateId = 0;
+        Redirection->PreviousUpdateId = 0;
+        RtlZeroMemory(&Redirection->PublishedDirty, sizeof(Redirection->PublishedDirty));
+        W32kLockDamage(State);
+        Redirection->Dirty.left = 0;
+        Redirection->Dirty.top = 0;
+        Redirection->Dirty.right = Redirection->Width;
+        Redirection->Dirty.bottom = Redirection->Height;
+        W32kUnlockDamage(State);
+    }
+    Redirection->Shown = FALSE;
+    Redirection->Revealed = FALSE;
+    Redirection->UndrawnSince = 0;
+    Redirection->ShownStamp = 0;
+    Redirection->FrameSequence = 0;
+    Redirection->WholeDamaged = TRUE;
+}
+
+/* A compositor attached: the windows that kept something get their bitmaps back before they draw */
+VOID
+W32kAdoptRedirections(
+    _Inout_ PW32K_COMPOSE_SESSION State)
+{
+    PW32K_REDIRECTION Redirection;
+    PLIST_ENTRY Entry;
+    PLIST_ENTRY Next;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(State->Compositor != NULL);
+
+    for (Entry = State->Redirections.Flink; Entry != &State->Redirections; Entry = Next)
+    {
+        Next = Entry->Flink;
+        Redirection = CONTAINING_RECORD(Entry, W32K_REDIRECTION, Link);
+        ASSERT(!Redirection->Shown);
+        if (Redirection->Child)
+            W32kUpdateRedirectionParent(State, Redirection);
+        else
+            (VOID)W32kEnsureRedirectionBitmap(Redirection->Window);
+    }
+}
+
 /* After SetParent the entry changes its kind in place, because the compositor knows the frames it holds by the entry */
 VOID
 W32kUpdateRedirectionParent(
@@ -709,7 +808,7 @@ W32kUpdateRedirectionParent(
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
 
-    if (TopLevel == NULL || !W32kIsComposedTopLevel(TopLevel))
+    if (TopLevel == NULL || !W32kIsComposableTopLevel(TopLevel))
     {
         W32kDeleteRedirection(State, Redirection);
         return;

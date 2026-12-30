@@ -78,6 +78,10 @@ static ULONG RedrawCalls;
 static PW32K_WINDOW RedrawnWindow;
 static ULONG RedrawFlags;
 static ULONG DeleteCalls;
+static ULONG AdoptCalls;
+static ULONG Snapshots;
+static ULONG ChangePosts;
+static W32K_QUEUE AppQueue;
 static ULONG WaitCalls;
 static PWAIT_HOOK WaitHook;
 static PVOID DCompParam;
@@ -714,6 +718,56 @@ VOID W32kDeleteRedirection(PW32K_COMPOSE_SESSION State, PW32K_REDIRECTION Redire
     DeleteCalls++;
 }
 
+VOID W32kParkRedirection(PW32K_COMPOSE_SESSION State, PW32K_REDIRECTION Redirection)
+{
+    W32kDeleteRedirection(State, Redirection);
+}
+
+VOID W32kAdoptRedirections(PW32K_COMPOSE_SESSION State)
+{
+    HOST_CHECK(W32kIsUserLockedExclusive());
+    HOST_CHECK(State == W32kComposeState());
+    HOST_CHECK_MSG(State->Compositor != NULL, "kept pictures are taken up without a compositor");
+    HOST_CHECK_MSG(ChangePosts == 0, "the windows hear of the compositor before their pictures are back");
+    AdoptCalls++;
+}
+
+ULONG W32kSnapshotTopLevel(PW32K_DESKTOP Object, HWND **Handles, PW32K_POOL_LOCK Lock)
+{
+    static HWND List[3];
+
+    HOST_CHECK(W32kIsUserLockedExclusive() && Object == &Desktop);
+    (VOID)Lock;
+    List[0] = A.Header.Handle;
+    List[1] = (HWND)(ULONG_PTR)0x1770;
+    List[2] = B.Header.Handle;
+    *Handles = List;
+    Snapshots++;
+    return 3;
+}
+
+VOID W32kFreeSnapshot(HWND *Handles, PW32K_POOL_LOCK Lock)
+{
+    HOST_CHECK(Handles != NULL && Snapshots == 1);
+    (VOID)Lock;
+    Snapshots--;
+}
+
+PW32K_QUEUE W32kWindowQueue(PW32K_WINDOW Window)
+{
+    HOST_CHECK(Window == &A || Window == &B);
+    return &AppQueue;
+}
+
+BOOLEAN W32kPostMessage(PW32K_QUEUE Queue, HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
+{
+    HOST_CHECK(W32kIsUserLockedExclusive() && Queue == &AppQueue);
+    HOST_CHECK(Window == A.Header.Handle || Window == B.Header.Handle);
+    HOST_CHECK(Message == WM_DWMCOMPOSITIONCHANGED && WParam == 0 && LParam == 0);
+    ChangePosts++;
+    return TRUE;
+}
+
 VOID W32kClockFrameStarted(PW32K_COMPOSE_SESSION State, PW32K_PDEV Pdev)
 {
     HOST_CHECK(W32kIsUserLockedExclusive() && State == W32kComposeState() && Pdev != NULL);
@@ -856,6 +910,7 @@ static VOID TestAttach(VOID)
     DwmIsWow64 = TRUE;
     HOST_CHECK_MSG(DwmEscape(W32kDwmAttach, (ULONG_PTR)&Request) == STATUS_ACCESS_DENIED, "a 32-bit compositor attaches");
     HOST_CHECK(State->Compositor == NULL && EventCount == 0 && SetCompositorCalls == 0);
+    HOST_CHECK_MSG(ChangePosts == 0 && AdoptCalls == 0, "a refused compositor is announced");
     DwmIsWow64 = FALSE;
 
     RtlZeroMemory(&Request, sizeof(Request));
@@ -868,6 +923,8 @@ static VOID TestAttach(VOID)
     HOST_CHECK_MSG(References(&Events[0]) == 2, "the wake event is held by %ld references", (long)References(&Events[0]));
     HOST_CHECK(Request.hVblank == NULL);
     HOST_CHECK(SetCompositorCalls == 1 && SetCompositorProcess == (PEPROCESS)&DwmProcessObject);
+    HOST_CHECK_MSG(AdoptCalls == 1, "the pictures kept for the compositor are not taken up");
+    HOST_CHECK_MSG(ChangePosts == 2 && Snapshots == 0, "%lu of 2 windows hear that composition started", (unsigned long)ChangePosts);
     HOST_CHECK_MSG(State->FullDamage && State->Damaged, "the first frame of a compositor is not a full frame");
     HOST_CHECK_MSG(Events[0].Header.SignalState != 0, "the compositor is not woken for its first frame");
     HOST_CHECK(InvalidateCalls == 1);
@@ -884,6 +941,7 @@ static VOID TestAttach(VOID)
     Request.Attach = 1;
     HOST_CHECK_MSG(DwmEscape(W32kDwmAttach, (ULONG_PTR)&Request) == STATUS_ACCESS_DENIED, "a second compositor attaches");
     HOST_CHECK(State->Compositor == (PEPROCESS)&DwmProcessObject && SetCompositorCalls == 1);
+    HOST_CHECK_MSG(ChangePosts == 2 && AdoptCalls == 1, "a refused second compositor is announced");
     HOST_CHECK(EventCount == 2 && ClosedHandles == 1 && LastClosed == (HANDLE)0x44);
     HOST_CHECK_MSG(References(&Events[1]) == 0, "the refused compositor's wake event leaks");
     HOST_CHECK(References(&OtherProcessObject) == 0);
@@ -1214,7 +1272,7 @@ static VOID TestUndrawn(VOID)
 
 PW32K_WINDOW W32kValidateWindow(HWND Handle)
 {
-    return Handle == A.Header.Handle ? &A : NULL;
+    return Handle == A.Header.Handle ? &A : Handle == B.Header.Handle ? &B : NULL;
 }
 
 /* What a program draws through DirectComposition changes the screen without damage to a window */
@@ -1579,6 +1637,7 @@ static VOID TestFlushAndExit(VOID)
     RedrawCalls = 0;
     ReadFails = 0;
     ScreenFails = 0;
+    ChangePosts = 0;
     PointerComposed = TRUE;
     PointerOffs = 0;
     Hide(&A);
@@ -1590,6 +1649,7 @@ static VOID TestFlushAndExit(VOID)
     HOST_CHECK(State->Compositor == NULL && State->Wake == NULL && State->Gate == NULL && State->PulledGate == NULL);
     HOST_CHECK_MSG(DeleteCalls == 2 && IsListEmpty(&State->Redirections), "the compositor's exit keeps %lu backings",
                    (unsigned long)(2 - DeleteCalls));
+    HOST_CHECK_MSG(ChangePosts == 2 && Snapshots == 0, "%lu of 2 windows hear that composition stopped", (unsigned long)ChangePosts);
     HOST_CHECK_MSG(DrainCalls == 1 && RetiredDrains == 0, "the compositor's exit keeps the client frames it held");
     HOST_CHECK_MSG(ReadFails == 1, "the compositor's exit leaves the window reads waiting");
     HOST_CHECK_MSG(ScreenFails == 1, "the compositor's exit leaves the screen reads waiting");

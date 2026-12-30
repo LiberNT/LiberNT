@@ -1105,7 +1105,7 @@ NtUserUpdateLayeredWindow(
     RECT Rect, Dirty = { 0 };
     PW32K_WINDOW Window;
     NTSTATUS Status = STATUS_SUCCESS;
-    BOOLEAN HasDirty = FALSE, Moved;
+    BOOLEAN HasDirty = FALSE, Moved, Composed, Protected;
     SIZE Size = { 0 };
     PVOID Surface = NULL;
     HDC WindowDc;
@@ -1221,6 +1221,8 @@ NtUserUpdateLayeredWindow(
         Surface = W32kReferenceLayerSurface(Window);
     else if (Result && (Window->Flags & W32K_WINDOW_LAYERED_DRAWN))
         W32kSetLayerAttributes(Window, Key, &Blend, Flags);
+    Composed = W32kIsCompositorAttached();
+    Protected = Result && Window->DisplayAffinity != WDA_NONE;
     W32kThreadUnlock(&WindowLock);
     W32kLeaveUser();
     if (!Result || SourceDc == NULL)
@@ -1246,8 +1248,12 @@ NtUserUpdateLayeredWindow(
         if (Window != NULL && (Window->Flags & W32K_WINDOW_LAYERED_DRAWN))
             W32kSetLayerAttributes(Window, Key, &Blend, Flags);
         W32kLeaveUser();
-        return TRUE;
+        if (Composed)
+            return TRUE;
     }
+    /* Only the compositor can show a protected window without letting others read it */
+    if (!Composed && (Protected || Rect.left >= Rect.right || Rect.top >= Rect.bottom))
+        return TRUE;
     /* FIXME: for a child window, and without a compositor, the content is drawn once on the screen instead of being kept and composed with what is below it */
     WindowDc = NtUserGetDCEx(Handle, NULL, DCX_WINDOW | DCX_CACHE);
     if (WindowDc == NULL)
