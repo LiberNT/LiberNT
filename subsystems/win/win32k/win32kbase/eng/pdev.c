@@ -447,7 +447,7 @@ W32kStartDisplayDevices(VOID)
     ULONG MaxObject = 0, Number;
     PW32K_PDEV Pdev;
     HANDLE Key;
-    NTSTATUS Status;
+    NTSTATUS Status, Result = STATUS_DEVICE_DOES_NOT_EXIST;
 
     PAGED_CODE();
 
@@ -460,10 +460,7 @@ W32kStartDisplayDevices(VOID)
     InitializeObjectAttributes(&Attributes, &KeyName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     Status = ZwOpenKey(&Key, KEY_READ, &Attributes);
     if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("win32kbase: no display devices: 0x%08lx\n", Status);
         return Status;
-    }
 
     Status = W32kReadDeviceMapValue(Key, L"MaxObjectNumber", &Data.Value, sizeof(Data));
     if (NT_SUCCESS(Status) && Data.Value.Type == REG_DWORD && Data.Value.DataLength == sizeof(ULONG))
@@ -480,7 +477,10 @@ W32kStartDisplayDevices(VOID)
 
         Status = W32kCreatePdev(Number, &Pdev);
         if (!NT_SUCCESS(Status))
+        {
+            Result = Status;
             continue;
+        }
 
         InsertTailList(&W32kPdevs, &Pdev->Link);
         if (W32kPrimaryPdev == NULL)
@@ -496,7 +496,7 @@ W32kStartDisplayDevices(VOID)
     }
     ZwClose(Key);
 
-    return W32kPrimaryPdev != NULL ? STATUS_SUCCESS : STATUS_DEVICE_DOES_NOT_EXIST;
+    return W32kPrimaryPdev != NULL ? STATUS_SUCCESS : Result;
 }
 
 DHPDEV

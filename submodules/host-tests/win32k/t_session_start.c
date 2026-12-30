@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     csrss starts the session's window manager with its power request and media change events
+ * PURPOSE:     csrss starts the session's window manager with its events and waits for a display that starts late
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -52,7 +52,56 @@ VOID NTAPI W32kLeaveUser(VOID)
 PW32K_PROCESS NTAPI W32kGetCurrentProcess(VOID) { return &CsrW32Process; }
 PEPROCESS NTAPI PsGetCurrentProcess(VOID) { return (PEPROCESS)CsrProcess; }
 ULONG NTAPI PsGetCurrentProcessSessionId(VOID) { return 0; }
-NTSTATUS WddmBridgeInit(VOID) { return STATUS_UNSUCCESSFUL; }
+
+#define MAX_DELAYS 1000
+
+static NTSTATUS BridgeStatus = STATUS_UNSUCCESSFUL;
+static NTSTATUS DisplayStatus;
+static ULONG DisplayAfterDelays;
+static ULONG DelayCount;
+static ULONG DisplayStarts;
+static ULONG MonitorStarts;
+static BOOLEAN DisplayStarted;
+
+NTSTATUS WddmBridgeInit(VOID) { return BridgeStatus; }
+NTSTATUS WddmHandOverStartSession(PVOID *DxgProcess)
+{
+    (VOID)DxgProcess;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS W32kStartDisplayDevices(VOID)
+{
+    DisplayStarts++;
+    HOST_CHECK_MSG(!DisplayStarted, "the display is started twice");
+    if (DelayCount < DisplayAfterDelays)
+        return DisplayStatus;
+    DisplayStarted = TRUE;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS W32kCreateMonitors(VOID)
+{
+    HOST_CHECK_MSG(DisplayStarted, "monitors are created without a display");
+    MonitorStarts++;
+    return STATUS_SUCCESS;
+}
+
+VOID W32kPublishSystemInfo(VOID) { }
+
+NTSTATUS NTAPI KeDelayExecutionThread(KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER Interval)
+{
+    HOST_CHECK(Mode == KernelMode && !Alertable);
+    HOST_CHECK_MSG(Interval->QuadPart < 0, "the wait is not relative");
+    HOST_CHECK_MSG(LockDepth == 0, "the user lock is held while waiting for a display");
+    DelayCount++;
+    if (DelayCount >= MAX_DELAYS)
+    {
+        HOST_CHECK_MSG(FALSE, "the wait for a display does not end");
+        exit(HOST_CHECK_DONE());
+    }
+    return STATUS_SUCCESS;
+}
 
 typedef struct _HOST_SID
 {
@@ -267,6 +316,52 @@ static VOID CheckEventReference(ULONG Index, HANDLE Handle)
     HOST_CHECK(References[Index].Mode == UserMode);
 }
 
+static VOID StartWithDisplay(NTSTATUS Status, ULONG AfterDelays)
+{
+    SESSION_START Start = (SESSION_START)(PVOID)NtUserInitialize;
+    NTSTATUS Result;
+
+    ResetSession();
+    BridgeStatus = STATUS_SUCCESS;
+    DisplayStatus = Status;
+    DisplayAfterDelays = AfterDelays;
+    DelayCount = 0;
+    DisplayStarts = 0;
+    MonitorStarts = 0;
+    DisplayStarted = FALSE;
+    Result = Start(POWER_HANDLE, MEDIA_HANDLE);
+    HOST_CHECK_MSG(Result == STATUS_SUCCESS, "the session start answers %#x", (unsigned)Result);
+    HOST_CHECK(LockDepth == 0);
+}
+
+static VOID CheckDisplayStart(VOID)
+{
+    /* A display that is there is started at once */
+    StartWithDisplay(STATUS_DEVICE_DOES_NOT_EXIST, 0);
+    HOST_CHECK_MSG(DelayCount == 0, "%u waits for a display that is there", (unsigned)DelayCount);
+    HOST_CHECK(DisplayStarts == 1 && MonitorStarts == 1);
+
+    /* The adapter publishes its display while the session starts */
+    StartWithDisplay(STATUS_DEVICE_DOES_NOT_EXIST, 3);
+    HOST_CHECK_MSG(MonitorStarts == 1, "a display that starts late gets %u monitor starts", (unsigned)MonitorStarts);
+    HOST_CHECK_MSG(DelayCount == 3, "%u waits", (unsigned)DelayCount);
+
+    /* The graphics kernel has not made the device map yet */
+    StartWithDisplay(STATUS_OBJECT_NAME_NOT_FOUND, 1);
+    HOST_CHECK_MSG(MonitorStarts == 1, "a late device map gets %u monitor starts", (unsigned)MonitorStarts);
+    HOST_CHECK_MSG(DelayCount == 1, "%u waits", (unsigned)DelayCount);
+
+    /* A display that fails is not waited for */
+    StartWithDisplay(STATUS_NO_MEMORY, 1);
+    HOST_CHECK_MSG(DelayCount == 0, "%u waits after a failure", (unsigned)DelayCount);
+    HOST_CHECK(DisplayStarts == 1 && MonitorStarts == 0);
+
+    /* Without any display the session starts all the same */
+    StartWithDisplay(STATUS_DEVICE_DOES_NOT_EXIST, MAX_DELAYS);
+    HOST_CHECK(MonitorStarts == 0);
+    HOST_CHECK_MSG(DelayCount != 0, "a missing display is not waited for");
+}
+
 int main(void)
 {
     SESSION_START Start = (SESSION_START)(PVOID)NtUserInitialize;
@@ -310,5 +405,7 @@ int main(void)
     HOST_CHECK(Outstanding == 0);
     HOST_CHECK(W32kSession.CsrProcess == NULL);
     HOST_CHECK(LockDepth == 0);
+
+    CheckDisplayStart();
     return HOST_CHECK_DONE();
 }
