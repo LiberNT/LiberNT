@@ -425,6 +425,7 @@ extern void func_RtlIpv6StringToAddressEx(void);
 extern void func_RtlIpv4StringToAddressEx(void);
 extern void func_RtlEthernetAddress(void);
 extern void func_RtlRunOnce(void);
+extern void func_RtlVectoredHandlers(void);
 extern void func_RtlCriticalSectionState(void);
 extern void func_RtlWorkItems(void);
 extern void func_RtlUnloadEvents(void);
@@ -859,8 +860,9 @@ const struct test winetest_testlist[] =
     { "RtlIpv4StringToAddressEx", func_RtlIpv4StringToAddressEx },
     { "RtlEthernetAddress", func_RtlEthernetAddress },
     { "RtlRunOnce", func_RtlRunOnce },
-    { "RtlWorkItems", func_RtlWorkItems },
+    { "RtlVectoredHandlers", func_RtlVectoredHandlers },
     { "RtlCriticalSectionState", func_RtlCriticalSectionState },
+    { "RtlWorkItems", func_RtlWorkItems },
     { "RtlUnloadEvents", func_RtlUnloadEvents },
     { "RtlTraceDatabase", func_RtlTraceDatabase },
     { "RtlRegistryKeys", func_RtlRegistryKeys },

@@ -122,7 +122,7 @@ list(APPEND SOURCE
     numbertext.c
     stringbuffer.c
     textcompare.c
-    vectoreh.c
+    vectoredhandlers.c
     versioncheck.c
     rtl.h)
 
