@@ -497,7 +497,7 @@ BasepCopyRestartable(
         ASSERT(IoStatusBlock.Information <= Length);
         Position.QuadPart += IoStatusBlock.Information;
 
-        if (Position.QuadPart % COPY_RESTART_INTERVAL == 0)
+        if (Position.QuadPart % COPY_RESTART_INTERVAL == 0 || Position.QuadPart == SourceFileSize.QuadPart)
         {
             State->BytesCopied = Position;
             Status = BasepWriteCopyRestart(FileHandleDest, State);
@@ -510,7 +510,7 @@ BasepCopyRestartable(
     }
 
     if (!NT_SUCCESS(Status) && Status != STATUS_REQUEST_ABORTED)
-        *KeepDest = State->BytesCopied.QuadPart != 0;
+        *KeepDest = TRUE;
 
     if (NT_SUCCESS(Status) && State->BytesCopied.QuadPart != 0)
     {
