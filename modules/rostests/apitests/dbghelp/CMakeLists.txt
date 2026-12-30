@@ -7,6 +7,7 @@ include_directories(
 
 list(APPEND SOURCE
     LegacyHelpers.c
+    LongImageName.c
     LongPaths.c
     MiniDumpModules.c
     MiniDumpSelf.c

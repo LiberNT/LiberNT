@@ -9,3 +9,7 @@ host_c_test(NAME dbghelp.long_paths SOURCE t_long_paths.c COMPONENT dbghelp DEFI
 host_c_test(NAME dbghelp.dwarf_expression_stack SOURCE t_dwarf_expression_stack.c COMPONENT dbghelp DEFINES _WINSOCK2API_ _WINSOCKAPI_ WINE_NO_TRACE_MSGS WINE_NO_DEBUG_MSGS
             OPTIONS -fsanitize=address -fno-omit-frame-pointer LIBS -fsanitize=address)
 host_c_test(NAME dbghelp.dwarf_enum_array SOURCE t_dwarf_enum_array.c COMPONENT dbghelp DEFINES _WINSOCK2API_ _WINSOCKAPI_ WINE_NO_TRACE_MSGS WINE_NO_DEBUG_MSGS)
+host_c_test(NAME dbghelp.long_image_name SOURCE t_long_image_name.c COMPONENT dbghelp
+            SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/dbghelp/module.c ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/dbghelp/storage.c
+            DEFINES _WINSOCK2API_ _WINSOCKAPI_ WINE_NO_TRACE_MSGS WINE_NO_DEBUG_MSGS stricmp=_stricmp wcsicmp=_wcsicmp wcsnicmp=_wcsnicmp wcsdup=_wcsdup
+            OPTIONS "SHELL:-include wctype.h" -fsanitize=address -fno-omit-frame-pointer LIBS -fsanitize=address)
