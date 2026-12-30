@@ -46,6 +46,7 @@ static HANDLE Ready, Go, Settle, Done, Stop, Thread;
 static const WAKE_CASE *CaseList;
 static UINT CaseCount;
 static FAULT Fault;
+static BOOL FaultReached;
 static HWND TargetWindow, SourceWindow;
 static LONG ActivatedAfterSend, SentAfterSend;
 static DWORD StatusAfterSend, WaitAfterSend;
@@ -55,6 +56,7 @@ static DWORD ActivatedStatus, SentStatus;
 static DWORD WaitResult, QueueStatus, StatusAfterPump;
 static LONG ActivatedBeforePump, SentBeforePump;
 static BOOL Tracking, Left;
+static HRESULT (WINAPI *pDwmFlush)(void);
 
 static LRESULT CALLBACK TargetProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
 {
@@ -83,6 +85,14 @@ static void Pump(void)
     }
 }
 
+static BOOL IsFault(FAULT Point)
+{
+    if (Fault != Point)
+        return FALSE;
+    FaultReached = TRUE;
+    return TRUE;
+}
+
 static BOOL SourceWait(HANDLE Object, FAULT Point)
 {
     HANDLE Objects[] = { Object, Thread };
@@ -91,7 +101,7 @@ static BOOL SourceWait(HANDLE Object, FAULT Point)
     do
     {
         Pump();
-        Result = Fault == Point ? WAIT_FAILED
+        Result = IsFault(Point) ? WAIT_FAILED
                                 : MsgWaitForMultipleObjects(ARRAYSIZE(Objects), Objects, FALSE, INFINITE, QS_ALLINPUT);
     } while (Result == WAIT_OBJECT_0 + ARRAYSIZE(Objects));
     return Result == WAIT_OBJECT_0;
@@ -101,7 +111,7 @@ static BOOL TargetWait(HANDLE Object, FAULT Point)
 {
     HANDLE Objects[] = { Object, Stop };
 
-    return WaitForMultipleObjects(ARRAYSIZE(Objects), Objects, FALSE, INFINITE) == WAIT_OBJECT_0 && Fault != Point;
+    return WaitForMultipleObjects(ARRAYSIZE(Objects), Objects, FALSE, INFINITE) == WAIT_OBJECT_0 && !IsFault(Point);
 }
 
 static DWORD WINAPI TargetThread(PVOID Parameter)
@@ -166,7 +176,7 @@ static BOOL PumpUntil(HWND Window, UINT Awaited)
     }
 }
 
-static BOOL MoveMouseInto(HWND Window)
+static BOOL SetCursorInto(HWND Window)
 {
     POINT Point;
     RECT Rect;
@@ -175,7 +185,12 @@ static BOOL MoveMouseInto(HWND Window)
         return FALSE;
     Point.x = Rect.right / 2;
     Point.y = Rect.bottom / 2;
-    return ClientToScreen(Window, &Point) && SetCursorPos(Point.x, Point.y) && PumpUntil(Window, WM_MOUSEMOVE);
+    return ClientToScreen(Window, &Point) && SetCursorPos(Point.x, Point.y);
+}
+
+static BOOL MoveMouseInto(HWND Window)
+{
+    return SetCursorInto(Window) && PumpUntil(Window, WM_MOUSEMOVE);
 }
 
 static DWORD WINAPI TrackThread(PVOID Parameter)
@@ -187,6 +202,8 @@ static DWORD WINAPI TrackThread(PVOID Parameter)
     if (!TargetWindow)
         return 0;
     ShowWindow(TargetWindow, SW_SHOWNOACTIVATE);
+    if (pDwmFlush)
+        pDwmFlush();
     Track.hwndTrack = TargetWindow;
     Tracking = MoveMouseInto(TargetWindow) && TrackMouseEvent(&Track);
     Pump();
@@ -216,7 +233,11 @@ static BOOL JoinThread(PCSTR Name, FAULT Point)
     Joined = WaitForSingleObject(Thread, 0) == WAIT_OBJECT_0;
     ok(Joined, "%s, fault '%s': the target thread did not end\n", Name, FaultNames[Point]);
     if (Joined)
+    {
         CloseHandle(Thread);
+        ok(FaultReached == (Point != FAULT_NONE), "%s, fault '%s': reached %d\n", Name, FaultNames[Point],
+           FaultReached);
+    }
     return Joined;
 }
 
@@ -237,12 +258,15 @@ static BOOL TestMouseLeave(FAULT Point)
     BOOL IsReady, IsDone = FALSE;
 
     Fault = Point;
+    FaultReached = FALSE;
     Tracking = FALSE;
     ResetEvent(Ready);
     ResetEvent(Go);
     ResetEvent(Done);
     ResetEvent(Stop);
     SetWindowPos(SourceWindow, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+    ok(SetCursorInto(SourceWindow), "mouse leave: SetCursorPos failed: %lu\n", GetLastError());
+    Pump();
     Thread = CreateThread(NULL, 0, TrackThread, NULL, 0, NULL);
     ok(Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
     if (!Thread)
@@ -344,6 +368,7 @@ static BOOL RunCases(const WAKE_CASE *List, UINT Count, FAULT Point)
     CaseList = List;
     CaseCount = Count;
     Fault = Point;
+    FaultReached = FALSE;
     ResetEvent(Ready);
     ResetEvent(Go);
     ResetEvent(Settle);
@@ -411,6 +436,7 @@ START_TEST(ForegroundEventWake)
     Class.lpszClassName = L"ForegroundEventWakeTarget";
     RegisterClassW(&Class);
 
+    pDwmFlush = (PVOID)GetProcAddress(LoadLibraryW(L"dwmapi.dll"), "DwmFlush");
     for (i = 0; i < ARRAYSIZE(Events); i++)
     {
         *Events[i] = CreateEventW(NULL, Events[i] == &Stop, FALSE, NULL);
