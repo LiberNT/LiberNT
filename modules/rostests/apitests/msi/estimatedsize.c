@@ -22,11 +22,9 @@ static const PCWSTR Tables[] =
     L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductLanguage', '1033')",
     L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('Manufacturer', 'LiberNT')",
     L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductCode', '{C4E1A9D6-58B3-4F27-9A0C-61D7E2F8B354}')",
-    L"CREATE TABLE `CustomAction` (`Action` CHAR(72) NOT NULL, `Type` SHORT NOT NULL, `Source` CHAR(72), `Target` CHAR(255) PRIMARY KEY `Action`)",
-    L"INSERT INTO `CustomAction` (`Action`, `Type`, `Source`, `Target`) VALUES ('SetTarget', 51, 'TARGETDIR', '[TempFolder]')",
     L"CREATE TABLE `Directory` (`Directory` CHAR(72) NOT NULL, `Directory_Parent` CHAR(72), `DefaultDir` CHAR(255) NOT NULL LOCALIZABLE PRIMARY KEY `Directory`)",
     L"INSERT INTO `Directory` (`Directory`, `Directory_Parent`, `DefaultDir`) VALUES ('TARGETDIR', '', 'SourceDir')",
-    L"INSERT INTO `Directory` (`Directory`, `Directory_Parent`, `DefaultDir`) VALUES ('INSTALLDIR', 'TARGETDIR', 'msi_estimatedsize_target:.')",
+    L"INSERT INTO `Directory` (`Directory`, `Directory_Parent`, `DefaultDir`) VALUES ('INSTALLDIR', 'TARGETDIR', 'target:.')",
     L"CREATE TABLE `Feature` (`Feature` CHAR(38) NOT NULL, `Feature_Parent` CHAR(38), `Title` CHAR(64), `Description` CHAR(255), `Display` SHORT, `Level` SHORT NOT NULL, `Directory_` CHAR(72), `Attributes` SHORT NOT NULL PRIMARY KEY `Feature`)",
     L"INSERT INTO `Feature` (`Feature`, `Feature_Parent`, `Title`, `Description`, `Display`, `Level`, `Directory_`, `Attributes`) VALUES ('main', '', '', '', 0, 1, '', 0)",
     L"INSERT INTO `Feature` (`Feature`, `Feature_Parent`, `Title`, `Description`, `Display`, `Level`, `Directory_`, `Attributes`) VALUES ('extra', '', '', '', 0, 100, '', 0)",
@@ -50,7 +48,6 @@ static const PCWSTR Tables[] =
     L"CREATE TABLE `InstallExecuteSequence` (`Action` CHAR(72) NOT NULL, `Condition` CHAR(255), `Sequence` SHORT PRIMARY KEY `Action`)",
     L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('CostInitialize', 100)",
     L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('FileCost', 200)",
-    L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('SetTarget', 250)",
     L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('CostFinalize', 300)",
     L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('InstallValidate', 400)",
     L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('InstallInitialize', 500)",
@@ -113,13 +110,15 @@ CreatePackage(DWORD FileSize, DWORD StreamSize)
                      L"INSERT INTO `File` (`File`, `Component_`, `FileName`, `FileSize`, `Version`, `Language`, `Attributes`, `Sequence`) "
                      L"VALUES ('main', 'main', 'main.txt', %lu, '', '', 8192, 1)", FileSize);
     Result = Result && Query(Database, Text, 0);
+    Record = MsiCreateRecord(1);
+    Result = Result && !MsiRecordSetStringW(Record, 1, SourceDir) &&
+             Query(Database, L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('TARGETDIR', ?)", Record);
     if (Result && StreamSize)
     {
-        Record = MsiCreateRecord(1);
         Result = PutSource(L"stream.bin", StreamSize, Path) && !MsiRecordSetStreamW(Record, 1, Path) &&
                  Query(Database, L"INSERT INTO `Binary` (`Name`, `Data`) VALUES ('stream', ?)", Record);
-        MsiCloseHandle(Record);
     }
+    MsiCloseHandle(Record);
     if (Result && !MsiGetSummaryInformationW(Database, NULL, 4, &Summary))
     {
         Result = !MsiSummaryInfoSetPropertyW(Summary, PID_TEMPLATE, VT_LPSTR, 0, NULL, L"Intel;1033") &&
@@ -137,6 +136,15 @@ CreatePackage(DWORD FileSize, DWORD StreamSize)
     return Result;
 }
 
+static BOOL
+Install(PCWSTR Arguments)
+{
+    UINT Error = MsiInstallProductW(Package, Arguments);
+
+    ok(Error == ERROR_SUCCESS, "Cannot install the package with \"%ls\", error %u\n", Arguments, Error);
+    return !Error;
+}
+
 static DWORD
 CheckSize(PCSTR Step, DWORD Minimum, DWORD Maximum)
 {
@@ -152,27 +160,45 @@ CheckSize(PCSTR Step, DWORD Minimum, DWORD Maximum)
 
 START_TEST(estimatedsize)
 {
-    static const PCWSTR Names[] = { L"main.txt", L"extra.txt", L"noid.txt", L"stream.bin" };
+    static const PCWSTR Names[] =
+    {
+        L"target\\main.txt", L"target\\extra.txt", L"target\\noid.txt", L"main.txt", L"extra.txt", L"noid.txt", L"stream.bin"
+    };
     WIN32_FILE_ATTRIBUTE_DATA Data;
     WCHAR Path[MAX_PATH];
     INSTALLUILEVEL Level;
-    DWORD Size;
+    DWORD Length, Size;
+    BOOL Result;
     UINT i;
 
-    GetTempPathW(_countof(Path), Path);
-    StringCchPrintfW(SourceDir, _countof(SourceDir), L"%lsmsi_estimatedsize", Path);
-    StringCchPrintfW(Package, _countof(Package), L"%ls\\estimatedsize.msi", SourceDir);
-    CreateDirectoryW(SourceDir, NULL);
-    ok(PutSource(L"main.txt", 4097, Path) && PutSource(L"extra.txt", 512000, Path) &&
-       PutSource(L"noid.txt", 4096, Path), "Cannot create %ls\n", Path);
+    Length = GetTempPathW(_countof(Path), Path);
+    if (!Length || Length >= _countof(Path) ||
+        FAILED(StringCchPrintfW(SourceDir, _countof(SourceDir), L"%lsmsi_estimatedsize%lu", Path, GetCurrentProcessId())) ||
+        FAILED(StringCchPrintfW(Package, _countof(Package), L"%ls\\estimatedsize.msi", SourceDir)) ||
+        !CreateDirectoryW(SourceDir, NULL))
+    {
+        ok(FALSE, "Cannot create the directory, error %lu\n", GetLastError());
+        return;
+    }
     Level = MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
+    Result = PutSource(L"main.txt", 4097, Path) && PutSource(L"extra.txt", 512000, Path) && PutSource(L"noid.txt", 4096, Path);
+    ok(Result, "Cannot create %ls\n", Path);
+    if (!Result)
+        goto Cleanup;
 
     MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
 
-    ok(CreatePackage(4097, 1024000), "Cannot create the package\n");
-    ok(GetFileAttributesExW(Package, GetFileExInfoStandard, &Data), "No package\n");
+    Result = CreatePackage(4097, 1024000);
+    ok(Result, "Cannot create the package\n");
+    if (!Result)
+        goto Cleanup;
+    Result = GetFileAttributesExW(Package, GetFileExInfoStandard, &Data);
+    ok(Result, "No package\n");
+    if (!Result)
+        goto Cleanup;
     Size = (Data.nFileSizeLow + 4095) / 4096 * 4;
-    ok_int(MsiInstallProductW(Package, L""), ERROR_SUCCESS);
+    if (!Install(L""))
+        goto Cleanup;
     CheckSize("small file", Size + 12, Size + 12);
     ok_int(MsiConfigureFeatureW(PRODUCT_CODE, L"extra", INSTALLSTATE_LOCAL), ERROR_SUCCESS);
     Size = CheckSize("small file, feature added", Size + 450, Size + 550);
@@ -180,14 +206,19 @@ START_TEST(estimatedsize)
     CheckSize("small file, repaired", Size, Size);
     ok_int(MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT), ERROR_SUCCESS);
 
-    ok_int(MsiInstallProductW(Package, L"ADDLOCAL=ALL"), ERROR_SUCCESS);
+    if (!Install(L"ADDLOCAL=ALL"))
+        goto Cleanup;
     Size = CheckSize("all features", 450, 550);
     ok_int(MsiConfigureFeatureW(PRODUCT_CODE, L"extra", INSTALLSTATE_ABSENT), ERROR_SUCCESS);
     CheckSize("all features, feature removed", Size, Size);
     ok_int(MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT), ERROR_SUCCESS);
 
-    ok(CreatePackage(1024000, 1024000) && PutSource(L"main.txt", 1024000, Path), "Cannot create the package\n");
-    ok_int(MsiInstallProductW(Package, L""), ERROR_SUCCESS);
+    Result = CreatePackage(1024000, 1024000) && PutSource(L"main.txt", 1024000, Path);
+    ok(Result, "Cannot create the package\n");
+    if (!Result)
+        goto Cleanup;
+    if (!Install(L""))
+        goto Cleanup;
     CheckSize("large file", 900, 1010);
     ok_int(MsiConfigureFeatureW(PRODUCT_CODE, L"extra", INSTALLSTATE_LOCAL), ERROR_SUCCESS);
     Size = CheckSize("feature added", 1400, 1510);
@@ -199,12 +230,15 @@ START_TEST(estimatedsize)
     CheckSize("feature added again", 1850, 2010);
     ok_int(MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT), ERROR_SUCCESS);
 
+Cleanup:
     MsiSetInternalUI(Level, NULL);
     for (i = 0; i < _countof(Names); i++)
     {
         StringCchPrintfW(Path, _countof(Path), L"%ls\\%ls", SourceDir, Names[i]);
         DeleteFileW(Path);
     }
+    StringCchPrintfW(Path, _countof(Path), L"%ls\\target", SourceDir);
+    RemoveDirectoryW(Path);
     DeleteFileW(Package);
     RemoveDirectoryW(SourceDir);
 }
