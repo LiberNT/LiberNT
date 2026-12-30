@@ -3535,6 +3535,14 @@ LxLookupWalk(
     {
         LxFree(Current);
         Current = LxStrDup((Root != NULL) ? Root : ProcRoot);
+        if (Current == NULL)
+        {
+            LxFree(Rest);
+            LxFree(Normalized);
+            LxFree(Root);
+            LxFree(ProcRoot);
+            return -LX_ENOMEM;
+        }
     }
 
     for (;;)
