@@ -10,8 +10,6 @@
 #include <hostcheck.h>
 #include <hostkernel32.h>
 
-unsigned int HostChecks, HostCheckFailures;
-
 #define CONSOLE_SESSION 1
 #define REMOTE_SESSION 2
 #define WINLOGON_ID(Session) (100 + (Session))

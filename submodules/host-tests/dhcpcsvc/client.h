@@ -25,8 +25,6 @@
 #include <hostcheck.h>
 #include <hostkernel32.h>
 
-unsigned int HostChecks, HostCheckFailures;
-
 #define NIC_INDEX 7
 #define NIC_NAME "{7A3C1D52-0B6E-4F7D-9C55-1D2E3F405162}"
 #define NIC_SOCKET 5

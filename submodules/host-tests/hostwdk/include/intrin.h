@@ -85,6 +85,17 @@ typedef void *PVOID;
 #define __fastfail HostIntrinsic__fastfail
 #define __nop HostIntrinsic__nop
 
+#ifndef _M_AMD64
+#define __iso_volatile_load8(p) (*(const volatile char *)(p))
+#define __iso_volatile_load16(p) (*(const volatile short *)(p))
+#define __iso_volatile_load32(p) (*(const volatile int *)(p))
+#define __iso_volatile_load64(p) (*(const volatile long long *)(p))
+#define __iso_volatile_store8(p, v) (*(volatile char *)(p) = (v))
+#define __iso_volatile_store16(p, v) (*(volatile short *)(p) = (v))
+#define __iso_volatile_store32(p, v) (*(volatile int *)(p) = (v))
+#define __iso_volatile_store64(p, v) (*(volatile long long *)(p) = (v))
+#endif
+
 #include <hostarchnames.h>
 
 #ifdef __cplusplus

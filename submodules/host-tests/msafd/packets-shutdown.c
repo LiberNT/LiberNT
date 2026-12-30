@@ -15,7 +15,6 @@
 #define SOCKET_HANDLE 0x400
 #define EVENT_HANDLE ((HANDLE)0x500)
 
-unsigned int HostChecks, HostCheckFailures;
 static PEB Peb;
 static TEB Teb = {.ProcessEnvironmentBlock = &Peb};
 static SOCK_SHARED_INFO Shared;

@@ -118,7 +118,7 @@ KIRQL KeAcquireSpinLockRaiseToDpc(PKSPIN_LOCK Lock)
     OldIrql = KfRaiseIrql(DISPATCH_LEVEL);
     if (ShutdownWaiter == Lock)
         ShutdownWaiter = NULL;
-    KefAcquireSpinLockAtDpcLevel(Lock);
+    KeAcquireSpinLockAtDpcLevel(Lock);
     HeldLock = Lock;
     return OldIrql;
 }
@@ -127,7 +127,7 @@ VOID KeReleaseSpinLock(PKSPIN_LOCK Lock, KIRQL OldIrql)
 {
     CHECK(HeldLock == Lock);
     HeldLock = NULL;
-    KefReleaseSpinLockFromDpcLevel(Lock);
+    KeReleaseSpinLockFromDpcLevel(Lock);
     KeLowerIrql(OldIrql);
     if (ShutdownWaiter == Lock)
     {

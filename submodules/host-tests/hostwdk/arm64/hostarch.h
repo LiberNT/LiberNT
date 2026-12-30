@@ -149,14 +149,6 @@ UCHAR _interlockedbittestandset64_rel(LONG64 volatile *Base, LONG64 Bit);
 UCHAR _interlockedbittestandreset64_nf(LONG64 volatile *Base, LONG64 Bit);
 UCHAR _interlockedbittestandreset64_acq(LONG64 volatile *Base, LONG64 Bit);
 UCHAR _interlockedbittestandreset64_rel(LONG64 volatile *Base, LONG64 Bit);
-#define __iso_volatile_load8(p) (*(const volatile char *)(p))
-#define __iso_volatile_load16(p) (*(const volatile short *)(p))
-#define __iso_volatile_load32(p) (*(const volatile int *)(p))
-#define __iso_volatile_load64(p) (*(const volatile long long *)(p))
-#define __iso_volatile_store8(p, v) (*(volatile char *)(p) = (v))
-#define __iso_volatile_store16(p, v) (*(volatile short *)(p) = (v))
-#define __iso_volatile_store32(p, v) (*(volatile int *)(p) = (v))
-#define __iso_volatile_store64(p, v) (*(volatile long long *)(p) = (v))
 #ifdef __cplusplus
 }
 #endif

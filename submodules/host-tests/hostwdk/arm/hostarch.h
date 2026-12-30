@@ -16,6 +16,7 @@ VOID __dmb(unsigned int Type);
 VOID __dsb(unsigned int Type);
 VOID __isb(unsigned int Type);
 VOID __yield(VOID);
+VOID __wfi(VOID);
 VOID __emit(unsigned int Instruction);
 /* Pointer-sized, as TPIDRPRW and TPIDRURO hold the processor block and the current thread */
 ULONG64 _MoveFromCoprocessor(unsigned int Coprocessor, unsigned int Op1, unsigned int Crn, unsigned int Crm, unsigned int Op2);
