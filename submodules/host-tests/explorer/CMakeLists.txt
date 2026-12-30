@@ -39,3 +39,9 @@ add_executable(systemsettings_network_rows t_network_rows.cpp)
 add_test(NAME systemsettings.network_rows COMMAND systemsettings_network_rows)
 
 host_c_test(NAME explorer.tray_icon_alpha SOURCE t_tray_icon_alpha.c)
+
+host_c_test(NAME explorer.pinned_program SOURCE t_pinned_program.cpp COMPONENT explorer
+            SOURCES ../shelllink/guids.c
+            INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/atl
+            DEFINES _ATL_NO_EXCEPTIONS _WINSOCKAPI_ _WINSOCK2API_
+            OPTIONS -fsanitize=address -fno-omit-frame-pointer LIBS -fsanitize=address)
