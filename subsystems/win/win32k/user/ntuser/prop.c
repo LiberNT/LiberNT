@@ -250,7 +250,7 @@ NtUserRemoveProp(
 
     Data = UserRemoveProp(Window, Atom, FALSE);
     if (Data != NULL && IntCompositionIsFrameAtom(Atom))
-        IntCompositionDamageWindowMetadata(Window);
+        IntCompositionFramePropChanged(Window, Atom);
 
 Exit:
     TRACE("Leave NtUserRemoveProp, ret=%p\n", Data);
@@ -283,7 +283,7 @@ NtUserSetProp(
     Old = IntCompositionIsFrameAtom(Atom) ? UserGetProp(Window, Atom, FALSE) : Data;
     Ret = UserSetProp(Window, Atom, Data, FALSE);
     if (Ret && Old != Data)
-        IntCompositionDamageWindowMetadata(Window);
+        IntCompositionFramePropChanged(Window, Atom);
 
 Exit:
     TRACE("Leave NtUserSetProp, ret=%i\n", Ret);

@@ -161,14 +161,13 @@ ExpFindAtomByNumber(
 
     Entry = ExMapHandleToPointer(Table->Handles,
                                  (HANDLE)(ULONG_PTR)
-                                 ((Atom - EXP_ATOM_FIRST + 1) << 2));
+                                 ((Atom - EXP_ATOM_FIRST) << 2));
     if (Entry == NULL)
     {
         return NULL;
     }
 
-    Found = (PEXP_ATOM_ENTRY)((ULONG_PTR)Entry->Object &
-                              ~(ULONG_PTR)OBJ_HANDLE_ATTRIBUTES);
+    Found = ExGetEntryPointer(Entry);
 
     ExUnlockHandleTableEntry(Table->Handles, Entry);
 
@@ -184,7 +183,7 @@ ExpFreeAtomEntry(
     RemoveEntryList(&Atom->HashLink);
 
     ExDestroyHandle(Table->Handles,
-                    (HANDLE)(ULONG_PTR)((Atom->Atom - EXP_ATOM_FIRST + 1) << 2),
+                    (HANDLE)(ULONG_PTR)((Atom->Atom - EXP_ATOM_FIRST) << 2),
                     NULL);
 
     ExFreePoolWithTag(Atom, EXP_ATOM_TAG);
@@ -203,8 +202,7 @@ ExpDestroyAtomCallback(
     UNREFERENCED_PARAMETER(Handle);
     UNREFERENCED_PARAMETER(Context);
 
-    Atom = (PEXP_ATOM_ENTRY)((ULONG_PTR)HandleTableEntry->Object &
-                             ~(ULONG_PTR)OBJ_HANDLE_ATTRIBUTES);
+    Atom = ExGetEntryPointer(HandleTableEntry);
     if (Atom != NULL)
     {
         RemoveEntryList(&Atom->HashLink);
@@ -292,7 +290,13 @@ ExpCaptureAtomName(
     }
 
     Buffer[NameLength / sizeof(WCHAR)] = UNICODE_NULL;
-    *Length = (USHORT)(NameLength / sizeof(WCHAR));
+    *Length = (USHORT)wcsnlen(Buffer, NameLength / sizeof(WCHAR));
+    ASSERT(*Length <= NameLength / sizeof(WCHAR));
+
+    if (*Length == 0)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
 
     return STATUS_SUCCESS;
 }
@@ -424,6 +428,7 @@ ExpAddAtom(
     HANDLE_TABLE_ENTRY HandleEntry;
     HANDLE Handle;
     ULONG Bucket;
+    ULONG_PTR AtomValue;
 
     PAGED_CODE();
 
@@ -459,9 +464,7 @@ ExpAddAtom(
     RtlCopyMemory(Entry->Name, Name, Length * sizeof(WCHAR));
     Entry->Name[Length] = UNICODE_NULL;
 
-    RtlZeroMemory(&HandleEntry, sizeof(HandleEntry));
-    HandleEntry.Object = Entry;
-    HandleEntry.GrantedAccess = GENERIC_ALL;
+    ExInitializeEntry(&HandleEntry, Entry, 0, 0);
 
     Handle = ExCreateHandle(Table->Handles, &HandleEntry);
     if (Handle == NULL)
@@ -473,18 +476,20 @@ ExpAddAtom(
 
     /*
      * The handle's index becomes the number the name is known by, offset so the
-     * numbers start where numbers that stand for themselves end.
+     * numbers start where numbers that stand for themselves end; index 0 is never
+     * a handle, so 0xC000 itself never names an atom.
      */
-    Entry->Atom = (RTL_ATOM)(EXP_ATOM_FIRST +
-                             (((ULONG_PTR)Handle >> 2) - 1));
+    AtomValue = EXP_ATOM_FIRST + ((ULONG_PTR)Handle >> 2);
+    ASSERT(AtomValue > EXP_ATOM_FIRST);
 
-    if (Entry->Atom > EXP_ATOM_LAST)
+    if (AtomValue > EXP_ATOM_LAST)
     {
         ExDestroyHandle(Table->Handles, Handle, NULL);
         ExFreePoolWithTag(Entry, EXP_ATOM_TAG);
         ExpUnlockAtomTable(Table);
         return STATUS_NO_MEMORY;
     }
+    Entry->Atom = (RTL_ATOM)AtomValue;
 
     Bucket = ExpAtomHash(Table, Name, Length);
     InsertTailList(&Table->Buckets[Bucket], &Entry->HashLink);

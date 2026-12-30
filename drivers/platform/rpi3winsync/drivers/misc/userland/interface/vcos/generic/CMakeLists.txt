@@ -20,7 +20,7 @@ target_include_directories(vcos_win32_kern_generic PRIVATE
     ${_vchiq_userland_root}/interface/vcos
     ${_vchiq_userland_root}/interface/vcos/win32
     ${CMAKE_CURRENT_SOURCE_DIR}
-    ${REACTOS_SOURCE_DIR}/sdk/include/wdf/kmdf/1.17)
+    ${LIBERNT_SOURCE_DIR}/sdk/include/wdf/kmdf/1.17)
 target_compile_definitions(vcos_win32_kern_generic PRIVATE
     UNICODE
     _UNICODE

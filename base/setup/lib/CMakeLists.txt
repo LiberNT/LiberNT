@@ -24,9 +24,11 @@ list(APPEND SOURCE
     utils/regutil.c
     utils/volutil.c
     bcddev.c
+    efiboot.c
     bootcode.c
     bootsup.c
     fsutil.c
+    hivefile.c
     install.c
     mui.c
     registry.c
@@ -50,5 +52,5 @@ add_dependencies(setuplib xdk) # psdk
 set_module_type(setuplib nativedll)
 target_link_libraries(setuplib vfatlib ntfslib ${PSEH_LIB})
 add_importlibs(setuplib ntdll)
-add_cd_file(TARGET setuplib DESTINATION reactos/system32 NO_CAB FOR bootcd livecd)
+add_cd_file(TARGET setuplib DESTINATION libernt/system32 NO_CAB FOR bootcd livecd)
 add_cd_file(TARGET setuplib DESTINATION ${ARCH}/system32 FOR preinstall)

@@ -35,6 +35,82 @@ QueuedEventProc(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG 
     }
 }
 
+static DWORD EventThread;
+
+static VOID CALLBACK
+ThreadEventProc(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child, DWORD Thread, DWORD Time)
+{
+    ++EventCalls;
+    LastChild = Child;
+    EventThread = GetCurrentThreadId();
+}
+
+static DWORD WINAPI
+NotifyThreadProc(PVOID Parameter)
+{
+    HWND Window = CreateWindowExW(0, L"STATIC", L"WinEvent source", WS_POPUP, 0, 0, 10, 10, NULL, NULL,
+                                  GetModuleHandleW(NULL), NULL);
+    HANDLE *Events = Parameter;
+
+    if (!Window)
+        return 1;
+    SetEvent(Events[0]);
+    WaitForSingleObject(Events[1], INFINITE);
+    NotifyWinEvent(EVENT_OBJECT_VALUECHANGE, Window, OBJID_CLIENT, 7);
+    DrainWinEvents();
+    DestroyWindow(Window);
+    return 0;
+}
+
+static VOID
+CheckOtherThreadHook(HANDLE *Events)
+{
+    HANDLE Thread;
+    HWINEVENTHOOK Hook;
+    DWORD ThreadId, ExitCode = ~0u;
+
+    Thread = CreateThread(NULL, 0, NotifyThreadProc, Events, 0, &ThreadId);
+    ok(Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
+    if (!Thread)
+        return;
+    ok(WaitForSingleObject(Events[0], INFINITE) == WAIT_OBJECT_0, "The source thread did not start\n");
+
+    EventCalls = 0;
+    LastChild = 0;
+    EventThread = 0;
+    Hook = SetWinEventHook(EVENT_OBJECT_VALUECHANGE, EVENT_OBJECT_VALUECHANGE, NULL, ThreadEventProc,
+                           GetCurrentProcessId(), ThreadId, WINEVENT_OUTOFCONTEXT);
+    ok(Hook != NULL, "SetWinEventHook for another thread failed: %lu\n", GetLastError());
+    SetEvent(Events[1]);
+    WaitForSingleObject(Thread, INFINITE);
+    GetExitCodeThread(Thread, &ExitCode);
+    CloseHandle(Thread);
+    ok(ExitCode == 0, "The source thread exited with %lu\n", ExitCode);
+    ok(EventCalls == 0, "The source thread ran %lu out-of-context callbacks\n", EventCalls);
+    DrainWinEvents();
+    ok(EventCalls == 1 && LastChild == 7, "The installing thread received %lu calls, child %ld\n", EventCalls, LastChild);
+    ok(EventThread == GetCurrentThreadId(), "The callback ran on thread %lu, not the installing thread %lu\n",
+       EventThread, GetCurrentThreadId());
+    if (Hook)
+        ok(UnhookWinEvent(Hook), "UnhookWinEvent failed: %lu\n", GetLastError());
+}
+
+static VOID
+TestOtherThreadHook(VOID)
+{
+    HANDLE Events[2];
+
+    Events[0] = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Events[1] = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(Events[0] && Events[1], "CreateEventW failed: %lu\n", GetLastError());
+    if (Events[0] && Events[1])
+        CheckOtherThreadHook(Events);
+    if (Events[0])
+        CloseHandle(Events[0]);
+    if (Events[1])
+        CloseHandle(Events[1]);
+}
+
 static HWINEVENTHOOK
 CreateQueuedEventHook(VOID)
 {
@@ -110,4 +186,5 @@ START_TEST(UnhookWinEvent)
 
 Cleanup:
     DestroyWindow(Window);
+    TestOtherThreadHook();
 }

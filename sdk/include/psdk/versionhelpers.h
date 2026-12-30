@@ -144,11 +144,11 @@ IsActiveSessionCountLimited()
     return !(fSuiteTerminal & !fSuiteSingleUserTS);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 VERSIONHELPERAPI
 IsReactOS()
 {
     /* Hardcoded SharedUserData and PAGE_SIZE to avoid NDK includes */
     return *(UINT*)((ULONG_PTR)0x7FFE0000 + 4096 - sizeof(ULONG)) == 0x8EAC705;
 }
-#endif // __REACTOS__
+#endif // __LIBERNT__

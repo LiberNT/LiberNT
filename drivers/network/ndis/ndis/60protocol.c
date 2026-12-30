@@ -1618,6 +1618,7 @@ NdisCloseAdapterEx(
                 RemoveEntryList(&Binding->AdapterLink);
                 Binding->AdapterLink.Flink = NULL;
                 Binding->AdapterLink.Blink = NULL;
+                /* TODO: program the miniport with the union of the packet filters of the opens that remain */
             }
             if (Block != NULL &&
                 Binding->ListEntry.Flink != NULL &&

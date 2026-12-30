@@ -91,8 +91,39 @@ TestEnumerateClasses(VOID)
     ok(Index > 0, "CM_Enumerate_Classes_Ex enumerated %lu classes\n", Index);
 }
 
+static VOID
+TestHardwareProfileSubkeys(VOID)
+{
+    static WCHAR MissingId[] = L"ROOT\\LIBERNT_ABSENT_PROFILE_TEST\\0000";
+    static WCHAR InvalidId[] = L"ROOT\\INCOMPLETE";
+    static const ULONG Profiles[] = {0, 1, 9999, MAXDWORD - 1, MAXDWORD};
+    ULONG i, Value;
+    CONFIGRET Cr;
+
+    for (i = 0; i < ARRAYSIZE(Profiles); ++i)
+    {
+        CONFIGRET Expected = Profiles[i] == MAXDWORD ? CR_REGISTRY_ERROR : CR_SUCCESS;
+
+        Value = MAXDWORD;
+        Cr = CM_Get_HW_Prof_Flags_ExW(MissingId, Profiles[i], &Value, 0, NULL);
+        ok(Cr == Expected, "Profile %lu returned 0x%lx, expected 0x%lx\n", Profiles[i], Cr, Expected);
+        ok(Value == 0, "Profile %lu returned flags 0x%lx\n", Profiles[i], Value);
+    }
+
+    Value = MAXDWORD;
+    Cr = CM_Get_HW_Prof_Flags_ExW(InvalidId, 0, &Value, 0, NULL);
+    ok(Cr == CR_INVALID_DEVICE_ID, "Incomplete instance ID returned 0x%lx\n", Cr);
+    ok(Value == MAXDWORD, "Incomplete instance ID changed flags to 0x%lx\n", Value);
+
+    Value = MAXDWORD;
+    Cr = CM_Get_HW_Prof_Flags_ExW(MissingId, 0, &Value, 1, NULL);
+    ok(Cr == CR_INVALID_FLAG, "Invalid flags returned 0x%lx\n", Cr);
+    ok(Value == MAXDWORD, "Invalid flags changed output to 0x%lx\n", Value);
+}
+
 START_TEST(CfgMgr32EnumSubkeys)
 {
     TestDeviceInterfaceSubkeys();
     TestEnumerateClasses();
+    TestHardwareProfileSubkeys();
 }

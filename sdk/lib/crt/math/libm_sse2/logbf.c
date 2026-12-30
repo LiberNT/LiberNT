@@ -55,9 +55,13 @@ float _logbf(float x)
         /* x is +/-infinity. For VC++, return infinity of same sign. */
         return x;
       else
-        /* x is NaN, result is NaN */
-        return _handle_errorf("_logbf", OP_LOGB, ux|0x00400000, _DOMAIN,
-                             0, EDOM, x, 0.0F, 1);
+        {
+          /* x is NaN; quiet it bitwise without raising invalid */
+          float result;
+          errno = EDOM;
+          PUT_BITS_SP32(ux | QNANBITPATT_SP32, result);
+          return result;
+        }
     }
   else
     {

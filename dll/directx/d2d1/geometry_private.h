@@ -83,6 +83,13 @@ HRESULT d2d_geometry_widen(ID2D1Geometry *geometry, float stroke_width, ID2D1Str
         const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1SimplifiedGeometrySink *sink);
 HRESULT d2d_geometry_combine(ID2D1Geometry *geometry, ID2D1Geometry *other, D2D1_COMBINE_MODE mode,
         const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1SimplifiedGeometrySink *sink);
+HRESULT d2d_geometry_get_curve_bounds(ID2D1Geometry *geometry, const D2D1_MATRIX_3X2_F *transform, D2D1_RECT_F *bounds);
+HRESULT d2d_geometry_outline(ID2D1Geometry *geometry, const D2D1_MATRIX_3X2_F *transform, float tolerance,
+        ID2D1SimplifiedGeometrySink *sink);
+HRESULT d2d_geometry_compute_length(ID2D1Geometry *geometry, const D2D1_MATRIX_3X2_F *transform, float tolerance,
+        float *length);
+HRESULT d2d_geometry_compute_point_at_length(ID2D1Geometry *geometry, float length, const D2D1_MATRIX_3X2_F *transform,
+        float tolerance, D2D1_POINT_2F *point, D2D1_POINT_2F *tangent);
 HRESULT d2d_geometry_compute_area(ID2D1Geometry *geometry, const D2D1_MATRIX_3X2_F *transform,
         float tolerance, float *area);
 extern const struct ID2D1EllipseGeometryVtbl d2d_ellipse_geometry_vtbl;

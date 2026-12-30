@@ -3,13 +3,19 @@ LANGUAGE LANG_FRENCH, SUBLANG_NEUTRAL
 STRINGTABLE
 BEGIN
     IDS_HELP "Affiche ou change la liste des contrôles d'accès (ACLs) de fichiers\n\n\
-CACLS nomfichier [/T] [/E] [/C] [/G user:perm [...]] [/R user [...]]\n\
+CACLS nomfichier [/T] [/M] [/L] [/S[:SDDL]] [/E] [/C]\n\
+               [/G user:perm [...]] [/R user [...]]\n\
                [/P user:perm [...]] [/D user [...]]\n\
    nomfichier    Affiche les ACLs du fichier.\n\
    /T            Change les ACLs des fichiers spécifiés dans\n\
                  le répertoire en cours et tous les sous-répertoires.\n\
    /E            Édite les ACL au lieu de les remplacer.\n\
    /C            Continuer en cas de refus d'accès.\n\
+   /M            Agit sur les volumes montés dans des dossiers.\n\
+   /L            Agit sur le lien symbolique lui-même, pas sur sa cible.\n\
+   /S            Affiche les ACLs sous forme de chaînes SDDL.\n\
+   /S:SDDL       Remplace les ACLs par celle de la chaîne SDDL\n\
+                 (pas avec /E, /G, /R, /P, /D).\n\
    /G user:perm  Accorder des droits d'accès à l'utilisateur spécifié.\n\
                  Perm peut valoir : R  Lecture\n\
                                     W  Écriture\n\
@@ -33,16 +39,18 @@ Abréviations:\n\
    OI - Héritage de l'objet.\n\
         Le ACE sera appliqué aux fichiers.\n\
    IO - Héritage seul.\n\
-        Le ACE ne sera pas appliqué au fichier/répertoire actuel.\n"
+        Le ACE ne sera pas appliqué au fichier/répertoire actuel.\n\
+   NP - Pas de propagation.\n\
+        Seuls les enfants directs héritent du ACE.\n\
+   ID - Hérité.\n\
+        Le ACE provient du répertoire parent.\n"
     IDS_ABBR_CI "(CI)"
     IDS_ABBR_OI "(OI)"
     IDS_ABBR_IO "(IO)"
     IDS_ABBR_FULL "F"
     IDS_ABBR_READ "R"
-    IDS_ABBR_WRITE "W"
     IDS_ABBR_CHANGE "C"
     IDS_ABBR_NONE "N"
-    IDS_ALLOW ""
     IDS_DENY "(REFUS)"
     IDS_SPECIAL_ACCESS "(Accès Spécial:)"
     IDS_GENERIC_READ "GENERIC_READ"
@@ -71,4 +79,12 @@ Abréviations:\n\
     IDS_READ_CONTROL "READ_CONTROL"
     IDS_DELETE "DELETE"
     IDS_STANDARD_RIGHTS_ALL "STANDARD_RIGHTS_ALL"
+    IDS_ABBR_NP "(NP)"
+    IDS_ABBR_ID "(ID)"
+    IDS_UNKNOWN_ACCOUNT "<Domaine du compte introuvable>"
+    IDS_NO_ACL "Aucune autorisation n'est définie. Tous les utilisateurs ont le contrôle total."
+    IDS_PROCESSED_FILE "fichier traité : "
+    IDS_PROCESSED_DIR "répertoire traité : "
+    IDS_ARE_YOU_SURE "Êtes-vous sûr (Y/N) ?"
+    IDS_INVALID_ARGUMENTS "Arguments non valides."
 END

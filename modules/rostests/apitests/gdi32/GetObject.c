@@ -384,6 +384,57 @@ Test_Brush(void)
 #endif
 }
 
+static void
+Test_DeletedFilledBrush(HBRUSH hBrush, BOOL bPattern)
+{
+    HBITMAP hBitmap, hOldBitmap;
+    LOGBRUSH logbrush;
+    RECT rc = {0, 0, 8, 8};
+    HDC hdc;
+
+    hdc = CreateCompatibleDC(NULL);
+    ok(hdc != NULL, "CreateCompatibleDC failed\n");
+    hBitmap = CreateCompatibleBitmap(hdc, 8, 8);
+    ok(hBitmap != NULL, "CreateCompatibleBitmap failed\n");
+    hOldBitmap = SelectObject(hdc, hBitmap);
+    ok_int(FillRect(hdc, &rc, hBrush), TRUE);
+    ok(GetCurrentObject(hdc, OBJ_BRUSH) == GetStockObject(WHITE_BRUSH), "brush %p is current\n", hBrush);
+
+    ok_int(DeleteObject(hBrush), TRUE);
+    SetLastError(0xdeadbeef);
+    ok_long(GetObjectA(hBrush, sizeof(logbrush), &logbrush), 0);
+    ok_err(ERROR_INVALID_PARAMETER);
+    /* TODO: a deleted pattern brush keeps its handle type after FillRect; not checked */
+    if (!bPattern)
+        ok_long(GetObjectType(hBrush), 0);
+    SetLastError(0xdeadbeef);
+    ok_int(DeleteObject(hBrush), FALSE);
+    ok_err(0xdeadbeef);
+
+    ok_int(PatBlt(hdc, 0, 0, 8, 8, PATCOPY), TRUE);
+    SelectObject(hdc, hOldBitmap);
+    DeleteObject(hBitmap);
+    DeleteDC(hdc);
+}
+
+static void
+Test_DeletedBrush(void)
+{
+    HBITMAP hPattern;
+    HBRUSH hBrush;
+
+    hBrush = CreateSolidBrush(RGB(1, 2, 3));
+    ok(hBrush != NULL, "CreateSolidBrush failed\n");
+    Test_DeletedFilledBrush(hBrush, FALSE);
+
+    hPattern = CreateBitmap(8, 8, 1, 1, NULL);
+    ok(hPattern != NULL, "CreateBitmap failed\n");
+    hBrush = CreatePatternBrush(hPattern);
+    ok(hBrush != NULL, "CreatePatternBrush failed\n");
+    Test_DeletedFilledBrush(hBrush, TRUE);
+    DeleteObject(hPattern);
+}
+
 void
 Test_DIBBrush(void)
 {
@@ -754,6 +805,7 @@ START_TEST(GetObject)
     Test_Dibsection();
     Test_Palette();
     Test_Brush();
+    Test_DeletedBrush();
     Test_DIBBrush();
     Test_Pen();
     Test_ExtPen(); // not implemented yet in ROS

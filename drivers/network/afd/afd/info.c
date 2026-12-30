@@ -48,6 +48,9 @@ AfdTryApplyPendingReceiveWindow(PAFD_FCB FCB)
         return TRUE;
     }
 
+    ASSERT(FCB->PendingReceiveWindowSize <= FCB->ReceiveWindowAllocationSize);
+    ASSERT(FCB->Recv.Content <= FCB->Recv.Size);
+    ASSERT(FCB->Recv.BytesUsed <= FCB->Recv.Content);
     BytesAvailable = FCB->Recv.Content - FCB->Recv.BytesUsed;
     if (BytesAvailable > FCB->PendingReceiveWindowSize)
         return FALSE;
@@ -93,7 +96,7 @@ AfdGetInfo( PDEVICE_OBJECT DeviceObject, PIRP Irp,
             break;
 
         case AFD_INFO_SEND_WINDOW_SIZE:
-            InfoReq->Information.Ulong = FCB->Send.Size;
+            InfoReq->Information.Ulong = FCB->PendingSendWindowSize ? FCB->PendingSendWindowSize : FCB->Send.Size;
             AFD_DbgPrint(MID_TRACE,("Send window size %u\n", FCB->Send.Size));
             break;
 
@@ -162,7 +165,6 @@ AfdSetInfo( PDEVICE_OBJECT DeviceObject, PIRP Irp,
     PAFD_INFO InfoReq = LockRequest(Irp, IrpSp, FALSE, NULL);
     PFILE_OBJECT FileObject = IrpSp->FileObject;
     PAFD_FCB FCB = FileObject->FsContext;
-    PCHAR NewBuffer;
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
@@ -200,93 +202,35 @@ AfdSetInfo( PDEVICE_OBJECT DeviceObject, PIRP Irp,
                         }
                     }
                 }
-                else if (FCB->SharedData.State == SOCKET_STATE_CONNECTED)
-                {
-                    /* FIXME: likely not right, check tcpip.sys for TDI_QUERY_MAX_DATAGRAM_INFO */
-                    if (InfoReq->Information.Ulong > 0 && InfoReq->Information.Ulong < 0xFFFF &&
-                        InfoReq->Information.Ulong != FCB->ReportedReceiveWindowSize)
-                    {
-                        if (InfoReq->Information.Ulong == FCB->Recv.Size)
-                        {
-                            FCB->PendingReceiveWindowSize = 0;
-                            FCB->ReportedReceiveWindowSize = InfoReq->Information.Ulong;
-                            break;
-                        }
-
-                        if (FCB->Recv.Window &&
-                            InfoReq->Information.Ulong > FCB->ReceiveWindowAllocationSize)
-                        {
-                            Status = STATUS_INVALID_PARAMETER;
-                        }
-                        else
-                        {
-                            FCB->PendingReceiveWindowSize = InfoReq->Information.Ulong;
-                            FCB->ReportedReceiveWindowSize = InfoReq->Information.Ulong;
-
-                            if (!FCB->ReceiveIrp.InFlightRequest)
-                                AfdTryApplyPendingReceiveWindow(FCB);
-                        }
-                    }
-                    else
-                    {
-                        Status = STATUS_SUCCESS;
-                    }
-                }
                 else
                 {
-                    if (InfoReq->Information.Ulong > 0 && InfoReq->Information.Ulong < 0xFFFF &&
-                        !FCB->Recv.Window)
+                    /* Windows keeps the AFD stream query independent of
+                     * SO_RCVBUF. Bound working storage to the receive area
+                     * and never resize underneath an outstanding TDI read. */
+                    UINT Size = InfoReq->Information.Ulong;
+
+                    if ((LONG)Size <= 0)
+                        break;
+                    Size = min(Size, AfdReceiveWindowSize);
+                    if (!FCB->Recv.Window)
+                        FCB->Recv.Size = Size;
+                    else if (FCB->SharedData.State == SOCKET_STATE_CONNECTED)
                     {
-                        FCB->Recv.Size = InfoReq->Information.Ulong;
-                        FCB->ReportedReceiveWindowSize = InfoReq->Information.Ulong;
+                        ASSERT(Size <= FCB->ReceiveWindowAllocationSize);
+                        if (Size > FCB->ReceiveWindowAllocationSize)
+                        {
+                            Status = STATUS_INVALID_PARAMETER;
+                            break;
+                        }
+                        FCB->PendingReceiveWindowSize = Size == FCB->Recv.Size ? 0 : Size;
+                        if (!FCB->ReceiveIrp.InFlightRequest)
+                            AfdTryApplyPendingReceiveWindow(FCB);
                     }
-                    Status = STATUS_SUCCESS;
                 }
                 break;
             case AFD_INFO_SEND_WINDOW_SIZE:
-                if (FCB->SharedData.State == SOCKET_STATE_CONNECTED ||
-                    FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS)
-                {
-                    if (InfoReq->Information.Ulong > 0 && InfoReq->Information.Ulong < 0xFFFF &&
-                        InfoReq->Information.Ulong != FCB->Send.Size)
-                    {
-                        NewBuffer = ExAllocatePoolWithTag(PagedPool,
-                                                          InfoReq->Information.Ulong * 2,
-                                                          TAG_AFD_DATA_BUFFER);
-
-                        if (NewBuffer)
-                        {
-                            if (FCB->Send.BytesUsed > InfoReq->Information.Ulong * 2)
-                                FCB->Send.BytesUsed = InfoReq->Information.Ulong * 2;
-
-                            if (FCB->Send.Window)
-                            {
-                                RtlCopyMemory(NewBuffer,
-                                              FCB->Send.Window,
-                                              FCB->Send.BytesUsed);
-
-                                ExFreePoolWithTag(FCB->Send.Window, TAG_AFD_DATA_BUFFER);
-                            }
-
-                            FCB->Send.Size = InfoReq->Information.Ulong;
-                            FCB->Send.Window = NewBuffer;
-
-                            Status = STATUS_SUCCESS;
-                        }
-                        else
-                        {
-                            Status = STATUS_NO_MEMORY;
-                        }
-                    }
-                    else
-                    {
-                        Status = STATUS_SUCCESS;
-                    }
-                }
-                else
-                {
-                    Status = STATUS_SUCCESS;
-                }
+                if (FCB->SharedData.State == SOCKET_STATE_CONNECTED || (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS))
+                    Status = AfdSetSendWindowSize(FCB, InfoReq->Information.Ulong);
                 break;
             default:
                 AFD_DbgPrint(MIN_TRACE,("Unknown request %u\n", InfoReq->InformationClass));

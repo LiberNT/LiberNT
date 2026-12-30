@@ -6,6 +6,7 @@
  */
 
 #include <kmt_test.h>
+#include <bootvolume.h>
 
 #define LOG_HEAD_BYTES (1024 * 1024)
 
@@ -19,7 +20,6 @@ GetBootLogName(
     UNICODE_STRING Target;
     HANDLE Link;
     NTSTATUS Status;
-    USHORT Index;
 
     InitializeObjectAttributes(&ObjectAttributes, &SystemRoot,
                                OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
@@ -45,12 +45,13 @@ GetBootLogName(
         return Status;
     }
 
-    for (Index = Target.Length / sizeof(WCHAR); Index > 0; Index--)
+    Name->Length = BootVolumeRootLength(&Target);
+    if (Name->Length == 0)
     {
-        if (Target.Buffer[Index - 1] == L'\\') break;
+        ExFreePoolWithTag(Name->Buffer, 'FBmC');
+        return STATUS_OBJECT_PATH_SYNTAX_BAD;
     }
 
-    Name->Length = Index * sizeof(WCHAR);
     return RtlAppendUnicodeToString(Name, L"lastboot.log");
 }
 

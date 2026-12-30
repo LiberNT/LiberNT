@@ -37,8 +37,10 @@ LCID glcidSystem = 0;
 
 static inline PIMEUI FASTCALL IntGetImeUIFromWnd(_In_ PWND pWnd)
 {
-    ASSERT(pWnd->cbwndExtra >= sizeof(PIMEUI));
     PIMEWND pImeWnd = (PIMEWND)pWnd;
+
+    if (pWnd->cbwndExtra < sizeof(PIMEUI))
+        return NULL;
     return pImeWnd->pimeui;
 }
 
@@ -702,6 +704,13 @@ IntImmProcessKey(
 
             default:
             {
+                if (LOWORD(pKL->hkl) == LANGID_JAPANESE &&
+                    (uVirtualKey == VK_KANJI || uVirtualKey == VK_CONVERT ||
+                     (uVirtualKey >= VK_DBE_ALPHANUMERIC && uVirtualKey <= VK_DBE_DBCSCHAR)))
+                {
+                    break;
+                }
+
                 if (uMsg == WM_SYSKEYDOWN || uMsg == WM_SYSKEYUP)
                 {
                     if (uVirtualKey != VK_MENU && uVirtualKey != VK_F10)
@@ -773,7 +782,7 @@ NtUserBuildHimcList(
 
     _SEH2_TRY
     {
-        ProbeForWrite(phList, dwCount * sizeof(HIMC), 1);
+        ProbeArrayForWrite(phList, sizeof(HIMC), dwCount, 1);
         ProbeForWrite(pdwCount, sizeof(DWORD), 1);
         *pdwCount = dwRealCount = UserBuildHimcList(pti, dwCount, phList);
     }
@@ -1966,6 +1975,8 @@ BOOL IntFindNonImeRelatedWndOfSameThread(PWND pwndParent, PWND pwndTarget)
     PWND pwnd, pwndOwner, pwndNode;
     PTHREADINFO ptiTarget = pwndTarget->head.pti;
 
+    ASSERT(pwndParent);
+
     // For all the children of pwndParent, ...
     for (pwnd = pwndParent->spwndChild; pwnd; pwnd = pwnd->spwndNext)
     {
@@ -2122,7 +2133,6 @@ co_IntCreateDefaultImeWindow(
     if (pImeWnd)
     {
         pimeui = IntGetImeUIFromWnd(pImeWnd);
-        ASSERT(pimeui);
         _SEH2_TRY
         {
             ProbeForWrite(pimeui, sizeof(*pimeui), 1);
@@ -2176,7 +2186,7 @@ IntImeCanDestroyDefIMEforChild(
         return FALSE;
     }
 
-    for (pwndNode = pwndTarget; pwndNode; pwndNode = pwndNode->spwndParent)
+    for (pwndNode = pwndTarget; pwndNode && pwndNode->spwndParent; pwndNode = pwndNode->spwndParent)
     {
         if (pwndNode == pwndNode->head.rpdesk->pDeskInfo->spwnd)
             break;

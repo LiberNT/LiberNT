@@ -377,7 +377,7 @@ static INT PRINTDLG_SetUpPrinterListComboA(HWND hDlg, UINT id, LPCSTR name)
     LPPRINTER_INFO_2A pi;
     EnumPrintersA(PRINTER_ENUM_LOCAL, NULL, 2, NULL, 0, &needed, &num);
     pi = malloc(needed);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!pi)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -417,7 +417,7 @@ static INT PRINTDLG_SetUpPrinterListComboW(HWND hDlg, UINT id, LPCWSTR name)
     LPPRINTER_INFO_2W pi;
     EnumPrintersW(PRINTER_ENUM_LOCAL, NULL, 2, NULL, 0, &needed, &num);
     pi = malloc(needed);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!pi)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -468,7 +468,7 @@ static BOOL PRINTDLG_CreateDevNames(HGLOBAL *hmem, const char* DeviceDriverName,
 
     p = strrchr( DeviceDriverName, '\\' );
     if (p) DeviceDriverName = p + 1;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DeviceDriverName = "winspool";
 #endif
 
@@ -518,7 +518,7 @@ static BOOL PRINTDLG_CreateDevNamesW(HGLOBAL *hmem, LPCWSTR DeviceDriverName,
 
     p = wcsrchr( DeviceDriverName, '\\' );
     if (p) DeviceDriverName = p + 1;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DeviceDriverName = L"winspool";
 #endif
 
@@ -835,7 +835,7 @@ static BOOL PRINTDLG_SetUpPaperComboBoxA(HWND hDlg,
 
     Names = malloc(NrOfEntries * sizeof(char) * NamesSize);
     Words = malloc(NrOfEntries * sizeof(WORD));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!Words)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -949,7 +949,7 @@ static BOOL PRINTDLG_SetUpPaperComboBoxW(HWND hDlg,
 
     Names = malloc(NrOfEntries * sizeof(WCHAR) * NamesSize);
     Words = malloc(NrOfEntries * sizeof(WORD));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!Words)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1142,7 +1142,7 @@ static BOOL PRINTDLG_ChangePrinterA(HWND hDlg, char *name, PRINT_PTRA *PrintStru
 	return FALSE;
     }
     dm_tmp = malloc(dmSize);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!dm_tmp)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1355,7 +1355,7 @@ static BOOL PRINTDLG_ChangePrinterW(HWND hDlg, WCHAR *name,
 	return FALSE;
     }
     dm_tmp = malloc(dmSize);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!dm_tmp)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -2387,7 +2387,7 @@ BOOL WINAPI PrintDlgA(LPPRINTDLGA lppd)
 
 	GetPrinterA(hprn, 2, NULL, 0, &needed);
 	pbuf = malloc(needed);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	if (!pbuf)
 		RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -2395,7 +2395,7 @@ BOOL WINAPI PrintDlgA(LPPRINTDLGA lppd)
 
 	GetPrinterDriverA(hprn, NULL, 3, NULL, 0, &needed);
 	dbuf = malloc(needed);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	if (!dbuf)
 		RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -2441,7 +2441,7 @@ BOOL WINAPI PrintDlgA(LPPRINTDLGA lppd)
 	}
 
 	PrintStructures = calloc(1, sizeof(PRINT_PTRA));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	if (!PrintStructures)
 		RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -2535,7 +2535,7 @@ BOOL WINAPI PrintDlgW(LPPRINTDLGW lppd)
 
 	GetPrinterW(hprn, 2, NULL, 0, &needed);
 	pbuf = malloc(needed);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	if (!pbuf)
 		RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -2543,7 +2543,7 @@ BOOL WINAPI PrintDlgW(LPPRINTDLGW lppd)
 
 	GetPrinterDriverW(hprn, NULL, 3, NULL, 0, &needed);
 	dbuf = malloc(needed);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	if (!dbuf)
 		RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -2589,7 +2589,7 @@ BOOL WINAPI PrintDlgW(LPPRINTDLGW lppd)
 	}
 
 	PrintStructures = calloc(1, sizeof(PRINT_PTRW));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	if (!PrintStructures)
 		RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -2967,7 +2967,7 @@ static DEVMODEW *pagesetup_get_devmode(const pagesetup_data *data)
         /* We make a copy even in the unicode case because the ptr
            may get passed back to us in pagesetup_set_devmode. */
         ret = malloc(dm->dmSize + dm->dmDriverExtra);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!ret)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

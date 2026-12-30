@@ -26,7 +26,7 @@ if(CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_C_COMPILER_ID STREQUAL "Clang")
     target_compile_options(ac97 PRIVATE -Wno-write-strings -Wno-switch)
 endif()
 
-add_cd_file(TARGET ac97 DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET ac97 DESTINATION libernt/system32/drivers FOR all)
 add_driver_inf(ac97 ac97.inf)
 
 if(CMAKE_C_COMPILER_ID STREQUAL "Clang")

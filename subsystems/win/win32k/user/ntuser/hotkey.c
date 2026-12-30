@@ -58,14 +58,40 @@ SetDebugHotKeys(VOID)
 }
 
 /*
- * IntGetModifiers
+ * UserModifierFromVk
+ *
+ * Returns the MOD_ value of a modifier key, or 0 for any other key
+ */
+UINT FASTCALL
+UserModifierFromVk(WORD wVk)
+{
+    switch (wVk)
+    {
+        case VK_SHIFT:
+            return MOD_SHIFT;
+
+        case VK_CONTROL:
+            return MOD_CONTROL;
+
+        case VK_MENU:
+            return MOD_ALT;
+
+        case VK_LWIN:
+        case VK_RWIN:
+            return MOD_WIN;
+    }
+
+    return 0;
+}
+
+/*
+ * UserGetModifiers
  *
  * Returns a value that indicates if the key is a modifier key, and
  * which one.
  */
-static
 UINT FASTCALL
-IntGetModifiers(PBYTE pKeyState)
+UserGetModifiers(PBYTE pKeyState)
 {
     UINT fModifiers = 0;
 
@@ -166,9 +192,10 @@ IsHotKey(UINT fsModifiers, WORD wVk)
 {
     PHOT_KEY pHotKey = gphkFirst;
 
+    fsModifiers &= ~MOD_NOREPEAT;
     while (pHotKey)
     {
-        if (pHotKey->fsModifiers == fsModifiers &&
+        if ((pHotKey->fsModifiers & ~MOD_NOREPEAT) == fsModifiers &&
             pHotKey->vk == wVk)
         {
             /* We have found it */
@@ -183,14 +210,33 @@ IsHotKey(UINT fsModifiers, WORD wVk)
 }
 
 /*
+ * UserIsSecureHotKey
+ *
+ * Checks if the keys are Ctrl+Alt+Del or Win+L, registered by the logon process
+ */
+BOOL FASTCALL
+UserIsSecureHotKey(UINT fsModifiers, WORD wVk)
+{
+    PHOT_KEY pHotKey;
+
+    if (!(fsModifiers == (MOD_CONTROL | MOD_ALT) && wVk == VK_DELETE) &&
+        !(fsModifiers == MOD_WIN && wVk == 'L'))
+    {
+        return FALSE;
+    }
+
+    pHotKey = IsHotKey(fsModifiers, wVk);
+    return pHotKey && pHotKey->pti && UserIsLogonProcess(PsGetThreadProcessId(pHotKey->pti->pEThread));
+}
+
+/*
  * co_UserProcessHotKeys
  *
  * Sends WM_HOTKEY message if given keys are hotkey
  */
 BOOL NTAPI
-co_UserProcessHotKeys(WORD wVk, BOOL bIsDown)
+co_UserProcessHotKeys(WORD wVk, BOOL bIsDown, BOOL bIsRepeat, UINT fModifiers)
 {
-    UINT fModifiers;
     PHOT_KEY pHotKey;
     PWND pWnd;
     BOOL DoNotPostMsg = FALSE;
@@ -202,8 +248,6 @@ co_UserProcessHotKeys(WORD wVk, BOOL bIsDown)
         /* Remember that this was a modifier */
         IsModifier = TRUE;
     }
-
-    fModifiers = IntGetModifiers(gafAsyncKeyState);
 
     if (bIsDown)
     {
@@ -238,6 +282,9 @@ co_UserProcessHotKeys(WORD wVk, BOOL bIsDown)
 
     if (pHotKey)
     {
+        if (bIsRepeat && (pHotKey->fsModifiers & MOD_NOREPEAT))
+            return TRUE;
+
         TRACE("Hot key pressed (pWnd %p, id %d)\n", pHotKey->pWnd, pHotKey->id);
 
         /* FIXME: See comment about "UserDebuggerHotKey" on top of this file. */
@@ -278,11 +325,24 @@ co_UserProcessHotKeys(WORD wVk, BOOL bIsDown)
             return TRUE;
         }
 
+        if (pHotKey->id == IDHK_LANG_NEXT || pHotKey->id == IDHK_LANG_PREV)
+        {
+            if (bIsDown)
+            {
+                IntLanguageToggle(gpqForeground,
+                                  KeyboardLayoutAnyLanguage,
+                                  pHotKey->id == IDHK_LANG_PREV ?
+                                      INPUTLANGCHANGE_BACKWARD :
+                                      INPUTLANGCHANGE_FORWARD);
+            }
+            return TRUE;
+        }
+
         if (!pHotKey->pWnd)
         {
             TRACE("UPTM Hot key Id %d Key %u\n", pHotKey->id, wVk );
             UserPostThreadMessage(pHotKey->pti, WM_HOTKEY, pHotKey->id, MAKELONG(fModifiers, wVk));
-            gppiLastInput = pHotKey->pti->ppi;
+            IntSetLastInputProcess(pHotKey->pti->ppi);
             return TRUE; /* Don't send any message */
         }
         else
@@ -320,7 +380,7 @@ co_UserProcessHotKeys(WORD wVk, BOOL bIsDown)
                     TRACE("UPM Hot key Id %d Key %u\n", pHotKey->id, wVk );
                     UserPostMessage(UserHMGetHandle(pWnd), WM_HOTKEY, pHotKey->id, MAKELONG(fModifiers, wVk));
                 }
-                gppiLastInput = pWnd->head.pti->ppi;
+                IntSetLastInputProcess(pWnd->head.pti->ppi);
                 return TRUE; /* Don't send any message */
             }
         }
@@ -552,8 +612,7 @@ NtUserRegisterHotKey(HWND hWnd,
 
     TRACE("Enter NtUserRegisterHotKey\n");
 
-    // FIXME: Does Win2k3 support MOD_NOREPEAT?
-    if (fsModifiers & ~(MOD_ALT | MOD_CONTROL | MOD_SHIFT | MOD_WIN))
+    if (fsModifiers & ~(MOD_ALT | MOD_CONTROL | MOD_SHIFT | MOD_WIN | MOD_NOREPEAT))
     {
         WARN("Invalid modifiers: %x\n", fsModifiers);
         EngSetLastError(ERROR_INVALID_FLAGS);

@@ -65,6 +65,23 @@ PreparePeer(enum shutdown_case Scenario, SOCKET *Client, SOCKET Server)
     return !result;
 }
 
+/* shutdown(SD_SEND) orders data before FIN, but does not synchronize a
+ * nonblocking peer's receive queue. Wait for each indication separately. */
+static int
+ReceiveWhenReadable(SOCKET Client, char *Byte)
+{
+    fd_set Ready;
+    int Result;
+
+    FD_ZERO(&Ready);
+    FD_SET(Client, &Ready);
+    Result = select(0, &Ready, NULL, NULL, NULL);
+    ok(Result == 1, "read select returned %d, error %d\n", Result, WSAGetLastError());
+    if (Result != 1)
+        return SOCKET_ERROR;
+    return recv(Client, Byte, 1, 0);
+}
+
 static void
 TestShutdown(enum shutdown_case Scenario)
 {
@@ -82,9 +99,9 @@ TestShutdown(enum shutdown_case Scenario)
         ok(!result, "shutdown case %d returned %d, error %d\n", Scenario, result, WSAGetLastError());
         if (!result && Scenario == PeerReadsEof)
         {
-            result = recv(client, &byte, 1, 0);
+            result = ReceiveWhenReadable(client, &byte);
             ok(result == 1 && byte == 'x', "Expected data, got %d, error %d\n", result, WSAGetLastError());
-            result = recv(client, &byte, 1, 0);
+            result = ReceiveWhenReadable(client, &byte);
             ok(!result, "Expected EOF, got %d, error %d\n", result, WSAGetLastError());
         }
     }
@@ -133,34 +150,18 @@ TestShutdownBehindBufferedSends(void)
     if (listener != INVALID_SOCKET) closesocket(listener);
 }
 
-typedef struct _BLOCKED_SEND
-{
-    SOCKET Socket;
-    int Result;
-    int Error;
-} BLOCKED_SEND;
-
-static DWORD WINAPI
-BlockedSendThread(PVOID Parameter)
-{
-    static char buffer[65536];
-    BLOCKED_SEND *Send = Parameter;
-
-    Send->Result = send(Send->Socket, buffer, sizeof(buffer), 0);
-    Send->Error = WSAGetLastError();
-    return 0;
-}
-
 /* A send shutdown while another send still waits keeps the data accepted before it */
 static void
 TestShutdownBehindBlockedSend(void)
 {
     static char buffer[65536];
+    static char pending_buffer[65536];
     SOCKET listener, client, server;
-    BLOCKED_SEND Send = { INVALID_SOCKET, 0, 0 };
-    DWORD timeout = 5000;
+    WSAOVERLAPPED overlapped = { 0 };
+    WSABUF pending_send = { sizeof(pending_buffer), pending_buffer };
+    DWORD timeout = 5000, bytes = 0, flags = 0;
     u_long mode = 1;
-    HANDLE thread;
+    BOOL pending;
     int result, sent = 0, received = 0;
 
     if (!ConnectLoopback(&listener, &client, &server))
@@ -179,11 +180,11 @@ TestShutdownBehindBlockedSend(void)
     result = ioctlsocket(client, FIONBIO, &mode);
     ok(!result, "FIONBIO failed: %d\n", WSAGetLastError());
 
-    Send.Socket = client;
-    thread = CreateThread(NULL, 0, BlockedSendThread, &Send, 0, NULL);
-    ok(thread != NULL, "CreateThread failed: %lu\n", GetLastError());
-    if (thread)
-        ok(WaitForSingleObject(thread, 300) == WAIT_TIMEOUT, "The send did not wait\n");
+    overlapped.hEvent = WSACreateEvent();
+    ok(overlapped.hEvent != WSA_INVALID_EVENT, "WSACreateEvent failed: %d\n", WSAGetLastError());
+    result = WSASend(client, &pending_send, 1, &bytes, 0, &overlapped, NULL);
+    pending = (result == SOCKET_ERROR && WSAGetLastError() == WSA_IO_PENDING);
+    ok(pending, "The send did not wait: returned %d, error %d\n", result, WSAGetLastError());
 
     result = shutdown(client, SD_SEND);
     ok(!result, "shutdown returned %d, error %d\n", result, WSAGetLastError());
@@ -195,17 +196,109 @@ TestShutdownBehindBlockedSend(void)
     ok(result == 0, "Expected EOF, got %d, error %d\n", result, WSAGetLastError());
     ok(received >= sent, "Received %d of the %d bytes accepted before the shutdown\n", received, sent);
 
-    if (thread)
+    if (pending)
     {
-        ok(WaitForSingleObject(thread, 5000) == WAIT_OBJECT_0, "The send did not end\n");
-        ok(Send.Result == sizeof(buffer), "The waiting send returned %d, error %d\n", Send.Result, Send.Error);
-        ok(received == sent + (int)sizeof(buffer), "Received %d of %d bytes\n", received, sent + (int)sizeof(buffer));
-        CloseHandle(thread);
+        ok(WSAWaitForMultipleEvents(1, &overlapped.hEvent, TRUE, 5000, FALSE) == WSA_WAIT_EVENT_0, "The send did not end\n");
+        ok(WSAGetOverlappedResult(client, &overlapped, &bytes, FALSE, &flags) && bytes == sizeof(pending_buffer),
+           "The waiting send returned %lu bytes, error %d\n", bytes, WSAGetLastError());
+        ok(received == sent + (int)sizeof(pending_buffer), "Received %d of %d bytes\n", received, sent + (int)sizeof(pending_buffer));
     }
 
+    if (overlapped.hEvent != WSA_INVALID_EVENT)
+        WSACloseEvent(overlapped.hEvent);
     closesocket(server);
     closesocket(client);
     closesocket(listener);
+}
+
+typedef struct
+{
+    SOCKET Socket;
+    HANDLE Start;
+    WSAOVERLAPPED Read;
+    WSABUF Buffer;
+    char Byte;
+    DWORD Flags;
+} CLOSE_PEER;
+
+static DWORD WINAPI
+ClosePeer(void *Argument)
+{
+    CLOSE_PEER *Peer = Argument;
+
+    if (WaitForSingleObject(Peer->Start, INFINITE) != WAIT_OBJECT_0)
+        return ERROR_INVALID_HANDLE;
+    if (closesocket(Peer->Socket))
+        return WSAGetLastError();
+    return 0;
+}
+
+static void
+TestConcurrentClose(void)
+{
+    CLOSE_PEER Peers[8] = {0};
+    HANDLE Threads[ARRAYSIZE(Peers)];
+    SOCKET Receivers[ARRAYSIZE(Peers)];
+    HANDLE Start = CreateEventW(NULL, TRUE, FALSE, NULL);
+    DWORD Count = 0;
+
+    ok(!!Start, "CreateEvent failed with %lu\n", GetLastError());
+    if (!Start)
+        return;
+    for (; Count < ARRAYSIZE(Peers); ++Count)
+    {
+        CLOSE_PEER *Peer = &Peers[Count];
+        SOCKET Listener;
+        DWORD Bytes;
+        int Result;
+
+        if (!ConnectLoopback(&Listener, &Receivers[Count], &Peer->Socket))
+        {
+            ok(FALSE, "Loopback setup failed with %d\n", WSAGetLastError());
+            if (Listener != INVALID_SOCKET) closesocket(Listener);
+            if (Receivers[Count] != INVALID_SOCKET) closesocket(Receivers[Count]);
+            break;
+        }
+        closesocket(Listener);
+        Peer->Start = Start;
+        Peer->Read.hEvent = WSACreateEvent();
+        if (Peer->Read.hEvent == WSA_INVALID_EVENT)
+        {
+            ok(FALSE, "WSACreateEvent failed with %d\n", WSAGetLastError());
+            closesocket(Peer->Socket);
+            closesocket(Receivers[Count]);
+            break;
+        }
+        Peer->Buffer.buf = &Peer->Byte;
+        Peer->Buffer.len = 1;
+        Peer->Byte = 'x';
+        Result = WSARecv(Receivers[Count], &Peer->Buffer, 1, &Bytes, &Peer->Flags, &Peer->Read, NULL);
+        ok(Result == SOCKET_ERROR && WSAGetLastError() == WSA_IO_PENDING, "Expected pending receive, got %d error %d\n", Result, WSAGetLastError());
+        Threads[Count] = CreateThread(NULL, 0, ClosePeer, Peer, 0, NULL);
+        ok(!!Threads[Count], "Failed to start peer %lu\n", Count);
+        if (!Threads[Count])
+            closesocket(Peer->Socket);
+    }
+
+    SetEvent(Start);
+    for (DWORD i = 0; i < Count; ++i)
+    {
+        CLOSE_PEER *Peer = &Peers[i];
+        DWORD Bytes = 1, Error = 1;
+
+        if (Threads[i])
+        {
+            ok(WaitForSingleObject(Threads[i], INFINITE) == WAIT_OBJECT_0, "Peer %lu wait failed\n", i);
+            ok(GetExitCodeThread(Threads[i], &Error) && !Error, "Peer %lu close failed with %lu\n", i, Error);
+            CloseHandle(Threads[i]);
+        }
+        ok(WSAGetOverlappedResult(Receivers[i], &Peer->Read, &Bytes, TRUE, &Peer->Flags),
+           "Receive %lu ended with %d\n", i, WSAGetLastError());
+        ok(!Bytes && Peer->Byte == 'x', "Peer %lu returned %lu bytes at EOF\n", i, Bytes);
+        closesocket(Receivers[i]);
+        WSACloseEvent(Peer->Read.hEvent);
+    }
+    CloseHandle(Start);
 }
 
 START_TEST(gracefulclose)
@@ -219,5 +312,6 @@ START_TEST(gracefulclose)
     TestShutdown(PeerCloseObserved);
     TestShutdownBehindBufferedSends();
     TestShutdownBehindBlockedSend();
+    TestConcurrentClose();
     WSACleanup();
 }

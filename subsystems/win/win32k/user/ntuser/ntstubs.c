@@ -358,7 +358,7 @@ NtUserSetSysColors(
       ProbeForRead(lpaElements, cElements * sizeof(INT), 1);
       ProbeForRead(lpaRgbValues, cElements * sizeof(COLORREF), 1);
 
-      IntSetSysColors(cElements, lpaElements, lpaRgbValues, (Flags & SSCF_ROS_UPDATEDEFAULTS) != 0);
+      IntSetSysColors(cElements, lpaElements, lpaRgbValues, Flags & (SSCF_ROS_UPDATEDEFAULTS | SSCF_ROS_DEFAULTSONLY));
    }
    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
    {
@@ -1009,23 +1009,43 @@ NtUserEnableMouseInPointer(
     PPROCESSINFO ppi;
     BOOL Ret = FALSE;
 
+    if (fEnable != FALSE && fEnable != TRUE)
+    {
+        EngSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
     UserEnterExclusive();
 
+    ASSERT(UserIsEnteredExclusive());
     ppi = PsGetCurrentProcessWin32Process();
-    if (ppi->MouseInPointerSet && ppi->MouseInPointerEnabled != !!fEnable)
+    ASSERT(ppi != NULL);
+    ASSERT(ppi->MouseInPointerEnabled <= TRUE);
+    if (ppi->MouseInPointerSet && ppi->MouseInPointerEnabled != fEnable)
     {
         /* The choice is process-lifetime one-shot, like on Windows */
         EngSetLastError(ERROR_ACCESS_DENIED);
     }
     else
     {
-        ppi->MouseInPointerEnabled = !!fEnable;
+        ppi->MouseInPointerEnabled = (BOOLEAN)fEnable;
         ppi->MouseInPointerSet = TRUE;
         Ret = TRUE;
     }
 
     UserLeave();
     return Ret;
+}
+
+BOOL
+APIENTRY
+NtUserEnableMouseInPointerForThread(VOID)
+{
+    UserEnterExclusive();
+    ((PTHREADINFO)PsGetCurrentThreadWin32Thread())->MouseInPointerEnabled = TRUE;
+    UserLeave();
+
+    return TRUE;
 }
 
 BOOL
@@ -1209,6 +1229,77 @@ UserRecordMousePointerInput(
 
 BOOL
 APIENTRY
+NtUserGetRawPointerDeviceData(
+    _In_ UINT32 PointerId,
+    _In_ UINT32 HistoryCount,
+    _In_ UINT32 PropertiesCount,
+    _In_reads_(PropertiesCount) POINTER_DEVICE_PROPERTY *Properties,
+    _Out_writes_(HistoryCount * PropertiesCount) LONG *Values)
+{
+    BOOL Ret;
+
+    if (!HistoryCount || !PropertiesCount || !Properties || !Values)
+    {
+        EngSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    _SEH2_TRY
+    {
+        ProbeArrayForRead(Properties, sizeof(*Properties), PropertiesCount, sizeof(ULONG));
+        ProbeArrayForWrite(Values, sizeof(*Values), PropertiesCount, sizeof(ULONG));
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        EngSetLastError(ERROR_NOACCESS);
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+
+    UserEnterShared();
+    Ret = PointerGetRawData(PointerId, PropertiesCount, Properties, Values);
+    UserLeave();
+    return Ret;
+}
+
+BOOL
+APIENTRY
+NtUserGetPointerInputTransform(
+    _In_ UINT32 PointerId,
+    _In_ UINT32 HistoryCount,
+    _Out_writes_(HistoryCount) INPUT_TRANSFORM *InputTransform)
+{
+    INPUT_TRANSFORM Transform;
+    BOOL Ret;
+
+    if (HistoryCount != 1 || !InputTransform)
+    {
+        EngSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    UserEnterShared();
+    Ret = PointerGetInputTransform(PointerId, &Transform);
+    UserLeave();
+    if (!Ret)
+        return FALSE;
+
+    _SEH2_TRY
+    {
+        ProbeForWrite(InputTransform, sizeof(*InputTransform), sizeof(ULONG));
+        RtlCopyMemory(InputTransform, &Transform, sizeof(*InputTransform));
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        EngSetLastError(ERROR_NOACCESS);
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+    return TRUE;
+}
+
+BOOL
+APIENTRY
 NtUserGetPointerInfoList(
     _In_ ULONG PointerId,
     _In_ ULONG PointerType,
@@ -1274,7 +1365,8 @@ NtUserGetPointerInfoList(
         return FALSE;
     }
 
-    if (PointerId != 1)
+    pti = PsGetCurrentThreadWin32Thread();
+    if (PointerId != 1 || (pti && PointerHasFrame(pti, PointerId)))
     {
         BOOL Ret;
 
@@ -1289,10 +1381,10 @@ NtUserGetPointerInfoList(
     ppi = PsGetCurrentProcessWin32Process();
     pti = PsGetCurrentThreadWin32Thread();
 
-    if (ppi && ppi->MouseInPointerEnabled &&
+    if (ppi && pti &&
+        (ppi->MouseInPointerEnabled || pti->MouseInPointerEnabled) &&
         PointerId == 1 &&
         gMousePointerFrame.FrameId != 0 &&
-        pti &&
         gMousePointerFrame.TargetThreadId ==
             PtrToUlong(pti->pEThread->Cid.UniqueThread))
     {

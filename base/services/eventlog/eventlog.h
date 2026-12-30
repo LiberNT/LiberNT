@@ -68,9 +68,16 @@ extern PEVENTSOURCE EventLogSource;
 
 VOID PRINT_RECORD(PEVENTLOGRECORD pRec);
 
+PLOGFILE
+LoadLogFile(HKEY hKey, PWSTR LogName);
+
 
 /* eventsource.c */
 VOID InitEventSourceList(VOID);
+
+BOOL
+AddNewEventSource(PLOGFILE pLogFile,
+                  PCWSTR lpSourceName);
 
 BOOL
 LoadEventSources(HKEY hKey,
@@ -78,6 +85,11 @@ LoadEventSources(HKEY hKey,
 
 PEVENTSOURCE
 GetEventSourceByName(LPCWSTR Name);
+
+
+/* newsource.c */
+PEVENTSOURCE
+FindEventSource(PCWSTR Name);
 
 
 /* file.c */

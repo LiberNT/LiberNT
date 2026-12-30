@@ -34,7 +34,9 @@ double _logb(double x)
         return (double)e;
     }
     if (e == 0x7ff)                 /* inf or NaN */
-        return x * x;               /* +inf for +-inf, NaN for NaN */
+        /* Windows 11 returns the input unchanged: measured _logb(-inf) = -inf
+           and _logb(nan) preserves the payload, with errno untouched. */
+        return x;
     return (double)(e - 0x3ff);
 }
 
@@ -47,13 +49,22 @@ float _logbf(float x)
     if (!e) {                       /* zero or subnormal */
         m <<= 9;                    /* drop sign+exponent, keep mantissa */
         if (m == 0)
-            return -1.0f / (x * x); /* logbf(+-0) = -inf, raise div-by-zero */
+            return __acrt_report_math_error(_SING, "_logbf", x, 0, -1.0f / (x * x), ERANGE); /* logbf(+-0) = -inf, raise div-by-zero */
         for (e = -0x7f; m >> 31 == 0; e--, m <<= 1)
             ;
         return (float)e;
     }
     if (e == 0xff)                  /* inf or NaN */
-        return x * x;               /* +inf for +-inf, NaN for NaN */
+    {
+        if ((m & 0x007fffffU) != 0)
+        {
+            /* Windows 11 quiets a NaN input bitwise, without invalid, and sets EDOM. */
+            errno = EDOM;
+            u.i |= 0x00400000U;
+            return u.f;
+        }
+        return x;
+    }
     return (float)(e - 0x7f);
 }
 

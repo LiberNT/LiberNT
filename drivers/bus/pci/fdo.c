@@ -175,6 +175,7 @@ FdoEnumerateDevices(
                 RtlCopyMemory(&Device->PciConfig,
                               &PciConfig,
                               sizeof(PCI_COMMON_CONFIG));
+                Device->EnumeratedCommand = PciConfig.Command;
 
                 ExInterlockedInsertTailList(
                     &DeviceExtension->DeviceListHead,
@@ -737,10 +738,6 @@ FdoStartDevice(
     DeviceExtension->MsiSupported = PciMsiEnabledByPolicy;
 #endif
 
-    InitializeListHead(&DeviceExtension->DeviceListHead);
-    KeInitializeSpinLock(&DeviceExtension->DeviceListLock);
-    DeviceExtension->DeviceListCount = 0;
-
     InitializeListHead(&DeviceExtension->ArbiterListHead);
     PciCreateFdoArbiters(DeviceExtension);
 
@@ -766,6 +763,43 @@ FdoStartDevice(
   return STATUS_SUCCESS;
 }
 
+
+static
+VOID
+FdoDeleteChildren(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PFDO_DEVICE_EXTENSION DeviceExtension)
+{
+    LIST_ENTRY Children;
+    PLIST_ENTRY Entry;
+    PPCI_DEVICE Device;
+    KIRQL OldIrql;
+
+    PAGED_CODE();
+
+    InitializeListHead(&Children);
+    KeEnterCriticalRegion();
+    KeWaitForSingleObject(&PciGlobalLock, Executive, KernelMode, FALSE, NULL);
+    KeAcquireSpinLock(&DeviceExtension->DeviceListLock, &OldIrql);
+    while (!IsListEmpty(&DeviceExtension->DeviceListHead))
+    {
+        Entry = RemoveHeadList(&DeviceExtension->DeviceListHead);
+        InsertTailList(&Children, Entry);
+    }
+    DeviceExtension->DeviceListCount = 0;
+    KeReleaseSpinLock(&DeviceExtension->DeviceListLock, OldIrql);
+    KeSetEvent(&PciGlobalLock, IO_NO_INCREMENT, FALSE);
+    KeLeaveCriticalRegion();
+
+    while (!IsListEmpty(&Children))
+    {
+        Entry = RemoveHeadList(&Children);
+        Device = CONTAINING_RECORD(Entry, PCI_DEVICE, ListEntry);
+        ASSERT(Device->Pdo == NULL ||
+               ((PPDO_DEVICE_EXTENSION)Device->Pdo->DeviceExtension)->Fdo == DeviceObject);
+        PdoDeleteForParentRemoval(Device);
+    }
+}
 
 /*** PUBLIC ******************************************************************/
 
@@ -915,6 +949,7 @@ FdoPnpControl(
         case IRP_MN_REMOVE_DEVICE:
             PciBeginStateTransition(DeviceExtension, PciDeleted);
             FdoUnregisterSlotNotifications(DeviceExtension);
+            FdoDeleteChildren(DeviceObject, DeviceExtension);
             if (DeviceExtension->ListEntry.Flink != NULL)
             {
                 KIRQL OldIrql;

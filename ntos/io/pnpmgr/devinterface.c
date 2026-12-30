@@ -14,8 +14,8 @@
 /* GLOBALS ********************************************************************/
 
 LIST_ENTRY IopDeviceInterfaceListHead;
+PDEVICE_NODE IopDeviceNodeAddingDrivers;
 KGUARDED_MUTEX IopDeviceInterfaceLock;
-KMUTEX IopInterfaceLinkedLock;
 
 /* PRIVATE DATA ***************************************************************/
 
@@ -37,7 +37,7 @@ IopBuildInterfaceName(
     UNICODE_STRING GuidString;
     UNICODE_STRING Escaped;
     NTSTATUS Status;
-    USHORT Length;
+    ULONG Length;
     PWCHAR Buffer;
     USHORT Index;
 
@@ -56,6 +56,11 @@ IopBuildInterfaceName(
                   ? ReferenceString->Length + (USHORT)sizeof(WCHAR)
                   : 0) +
              (USHORT)sizeof(WCHAR);
+    if (Length > MAXUSHORT)
+    {
+        RtlFreeUnicodeString(&GuidString);
+        return STATUS_INVALID_PARAMETER;
+    }
 
     Buffer = ExAllocatePoolZero(PagedPool, Length, TAG_IO_NAME);
     if (Buffer == NULL)
@@ -66,7 +71,7 @@ IopBuildInterfaceName(
 
     Name->Buffer = Buffer;
     Name->Length = 0;
-    Name->MaximumLength = Length;
+    Name->MaximumLength = (USHORT)Length;
 
     if (RegistryForm)
     {
@@ -120,18 +125,19 @@ IopBuildReferenceKeyName(
     _In_opt_ PCWSTR Suffix,
     _Out_ PUNICODE_STRING Name)
 {
-    USHORT Length;
+    ULONG Length;
     PWCHAR Buffer;
 
     Length = (USHORT)sizeof(WCHAR) +
              ((ReferenceString != NULL) ? ReferenceString->Length : 0) +
              (USHORT)((Suffix != NULL) ? wcslen(Suffix) * sizeof(WCHAR) : 0) +
              (USHORT)sizeof(WCHAR);
+    if (Length > MAXUSHORT) return STATUS_INVALID_PARAMETER;
 
     Buffer = ExAllocatePoolZero(PagedPool, Length, TAG_IO_NAME);
     if (Buffer == NULL) return STATUS_INSUFFICIENT_RESOURCES;
 
-    RtlInitEmptyUnicodeString(Name, Buffer, Length);
+    RtlInitEmptyUnicodeString(Name, Buffer, (USHORT)Length);
     RtlAppendUnicodeToString(Name, L"#");
     if (ReferenceString != NULL) RtlAppendUnicodeStringToString(Name, ReferenceString);
     if (Suffix != NULL) RtlAppendUnicodeToString(Name, Suffix);
@@ -162,31 +168,53 @@ IopReferenceFromLinkName(
 }
 
 /* The instances of one device and class share one link, named without their reference strings */
-static
-VOID
-IopGetInterfaceLinkObjectName(
-    _In_ PCUNICODE_STRING SymbolicLinkName,
-    _Out_ PUNICODE_STRING LinkObjectName)
-{
-    UNICODE_STRING Reference;
-
-    IopReferenceFromLinkName(SymbolicLinkName, &Reference);
-
-    *LinkObjectName = *SymbolicLinkName;
-    if (Reference.Buffer == NULL) return;
-
-    LinkObjectName->Length = (USHORT)((Reference.Buffer - 1 - SymbolicLinkName->Buffer) * sizeof(WCHAR));
-    LinkObjectName->MaximumLength = LinkObjectName->Length;
-}
-
 VOID
 IopSplitInterfaceLink(
     _In_ PCUNICODE_STRING SymbolicLinkName,
     _Out_ PUNICODE_STRING LinkObjectName,
     _Out_ PUNICODE_STRING ReferenceString)
 {
-    IopGetInterfaceLinkObjectName(SymbolicLinkName, LinkObjectName);
     IopReferenceFromLinkName(SymbolicLinkName, ReferenceString);
+
+    *LinkObjectName = *SymbolicLinkName;
+    if (ReferenceString->Buffer == NULL) return;
+
+    LinkObjectName->Length = (USHORT)((ReferenceString->Buffer - 1 - SymbolicLinkName->Buffer) * sizeof(WCHAR));
+    LinkObjectName->MaximumLength = LinkObjectName->Length;
+}
+
+/* The link lies in the directory of all logon sessions: \??\ would mean the one of the thread that changes the state */
+static
+PIOP_DEVICE_INTERFACE
+IopAllocateInterface(
+    _In_ PCUNICODE_STRING SymbolicLinkName)
+{
+    static const UNICODE_STRING Directory = RTL_CONSTANT_STRING(L"\\GLOBAL??\\");
+    const USHORT Prefix = sizeof(L"\\??\\") - sizeof(WCHAR);
+    PIOP_DEVICE_INTERFACE Interface;
+    UNICODE_STRING Reference;
+    UNICODE_STRING Base;
+    ULONG Length;
+
+    PAGED_CODE();
+
+    IopSplitInterfaceLink(SymbolicLinkName, &Base, &Reference);
+    ASSERT(Base.Length > Prefix);
+    Base.Buffer += Prefix / sizeof(WCHAR);
+    Base.Length -= Prefix;
+
+    Length = Directory.Length + Base.Length;
+    if (Length > UNICODE_STRING_MAX_BYTES) return NULL;
+
+    Interface = ExAllocatePoolZero(NonPagedPool, sizeof(*Interface) + Length, TAG_IO_NAME);
+    if (Interface == NULL) return NULL;
+
+    RtlInitEmptyUnicodeString(&Interface->LinkObjectName, (PWCHAR)(Interface + 1), (USHORT)Length);
+    RtlCopyUnicodeString(&Interface->LinkObjectName, &Directory);
+    RtlAppendUnicodeStringToString(&Interface->LinkObjectName, &Base);
+    ASSERT(Interface->LinkObjectName.Length == Length);
+
+    return Interface;
 }
 
 NTSTATUS
@@ -287,13 +315,9 @@ IopIsInterfaceLinkShared(
     _In_ PIOP_DEVICE_INTERFACE Interface)
 {
     PIOP_DEVICE_INTERFACE Other;
-    UNICODE_STRING OtherName;
-    UNICODE_STRING Name;
     PLIST_ENTRY Entry;
 
     ASSERT(IopDeviceInterfaceLock.Owner == KeGetCurrentThread());
-
-    IopGetInterfaceLinkObjectName(&Interface->SymbolicLinkName, &Name);
 
     for (Entry = IopDeviceInterfaceListHead.Flink; Entry != &IopDeviceInterfaceListHead; Entry = Entry->Flink)
     {
@@ -301,8 +325,7 @@ IopIsInterfaceLinkShared(
         if (Other == Interface || !Other->Enabled) continue;
         if (Other->PhysicalDeviceObject != Interface->PhysicalDeviceObject) continue;
 
-        IopGetInterfaceLinkObjectName(&Other->SymbolicLinkName, &OtherName);
-        if (RtlEqualUnicodeString(&OtherName, &Name, TRUE)) return TRUE;
+        if (RtlEqualUnicodeString(&Other->LinkObjectName, &Interface->LinkObjectName, TRUE)) return TRUE;
     }
 
     return FALSE;
@@ -312,16 +335,13 @@ VOID
 IopDropInterfaceLink(
     _In_ PIOP_DEVICE_INTERFACE Interface)
 {
-    UNICODE_STRING Name;
-
     PAGED_CODE();
     ASSERT(IopDeviceInterfaceLock.Owner == KeGetCurrentThread());
     ASSERT(!Interface->Enabled);
 
     if (IopIsInterfaceLinkShared(Interface)) return;
 
-    IopGetInterfaceLinkObjectName(&Interface->SymbolicLinkName, &Name);
-    IoDeleteSymbolicLink(&Name);
+    IoDeleteSymbolicLink(&Interface->LinkObjectName);
 }
 
 /* Every change of an interface is announced once, in order, and never inside another announcement of it */
@@ -385,8 +405,10 @@ IopIsDeviceStarting(
 {
     switch (DeviceNode->State)
     {
+        /* A node without drivers is starting only while its drivers are added; one that has none links at once */
         case DeviceNodeUninitialized:
         case DeviceNodeInitialized:
+            return ReadPointerAcquire((PVOID *)&IopDeviceNodeAddingDrivers) == DeviceNode;
         case DeviceNodeDriversAdded:
         case DeviceNodeResourcesAssigned:
         case DeviceNodeStartPending:
@@ -472,88 +494,6 @@ IopForgetDeviceInterfaces(
     }
 }
 
-static
-VOID
-IopSetInterfaceLinked(
-    _In_ PIOP_DEVICE_INTERFACE Interface,
-    _In_ PDEVICE_OBJECT PhysicalDeviceObject,
-    _In_ BOOLEAN Linked)
-{
-    UNICODE_STRING LinkedName = RTL_CONSTANT_STRING(L"Linked");
-    UNICODE_STRING RegistryName;
-    UNICODE_STRING ControlName;
-    UNICODE_STRING Reference;
-    PDEVICE_NODE DeviceNode;
-    ULONG Value = Linked;
-    HANDLE InstanceKey;
-    HANDLE ControlKey;
-    HANDLE ClassKey;
-    NTSTATUS Status;
-
-    PAGED_CODE();
-
-    DeviceNode = IopGetDeviceNode(PhysicalDeviceObject);
-    if (DeviceNode == NULL) return;
-
-    Status = IopBuildInterfaceName(&DeviceNode->InstancePath,
-                                   &Interface->ClassGuid,
-                                   NULL,
-                                   TRUE,
-                                   &RegistryName);
-    if (!NT_SUCCESS(Status)) return;
-
-    Status = IopOpenInterfaceClassKey(&Interface->ClassGuid, FALSE, &ClassKey);
-    if (NT_SUCCESS(Status))
-    {
-        Status = IopOpenRegistryKeyEx(&InstanceKey, ClassKey, &RegistryName, KEY_READ);
-        ZwClose(ClassKey);
-    }
-    ExFreePoolWithTag(RegistryName.Buffer, TAG_IO_NAME);
-    if (!NT_SUCCESS(Status)) return;
-
-    IopReferenceFromLinkName(&Interface->SymbolicLinkName, &Reference);
-
-    Status = IopBuildReferenceKeyName(&Reference, L"\\Control", &ControlName);
-    if (NT_SUCCESS(Status))
-    {
-        Status = IopCreateRegistryKeyEx(&ControlKey,
-                                        InstanceKey,
-                                        &ControlName,
-                                        KEY_SET_VALUE,
-                                        REG_OPTION_VOLATILE,
-                                        NULL);
-        ExFreePoolWithTag(ControlName.Buffer, TAG_IO_NAME);
-    }
-    ZwClose(InstanceKey);
-    if (!NT_SUCCESS(Status)) return;
-
-    ZwSetValueKey(ControlKey, &LinkedName, 0, REG_DWORD, &Value, sizeof(Value));
-    ZwClose(ControlKey);
-}
-
-/* The registry is written outside the interface lock, where registry filters may call back into the PnP manager;
- * of changes written out of order, the one made last stays */
-VOID
-IopWriteInterfaceLinked(
-    _In_ PIOP_DEVICE_INTERFACE Interface,
-    _In_ PDEVICE_OBJECT PhysicalDeviceObject,
-    _In_ BOOLEAN Linked,
-    _In_ ULONG Toggle)
-{
-    PAGED_CODE();
-    ASSERT(IopDeviceInterfaceLock.Owner != KeGetCurrentThread());
-
-    KeWaitForSingleObject(&IopInterfaceLinkedLock, Executive, KernelMode, FALSE, NULL);
-
-    if ((LONG)(Toggle - Interface->LinkedToggle) > 0)
-    {
-        IopSetInterfaceLinked(Interface, PhysicalDeviceObject, Linked);
-        Interface->LinkedToggle = Toggle;
-    }
-
-    KeReleaseMutex(&IopInterfaceLinkedLock, FALSE);
-}
-
 /* PUBLIC FUNCTIONS ***********************************************************/
 
 NTSTATUS
@@ -571,7 +511,6 @@ IoRegisterDeviceInterface(
     UNICODE_STRING LinkName;
     UNICODE_STRING ValueName;
     PDEVICE_NODE DeviceNode;
-    ULONG Disposition = 0;
     NTSTATUS Status;
     HANDLE ClassKey;
     HANDLE InstanceKey;
@@ -653,7 +592,7 @@ IoRegisterDeviceInterface(
                                         &ValueName,
                                         KEY_ALL_ACCESS,
                                         REG_OPTION_NON_VOLATILE,
-                                        &Disposition);
+                                        NULL);
         ExFreePoolWithTag(ValueName.Buffer, TAG_IO_NAME);
     }
 
@@ -679,9 +618,7 @@ IoRegisterDeviceInterface(
     ZwClose(ControlKey);
     ZwClose(InstanceKey);
 
-    NewInterface = ExAllocatePoolZero(NonPagedPool,
-                                      sizeof(IOP_DEVICE_INTERFACE),
-                                      TAG_IO_NAME);
+    NewInterface = IopAllocateInterface(&LinkName);
     if (NewInterface == NULL)
     {
         ExFreePoolWithTag(LinkName.Buffer, TAG_IO_NAME);
@@ -730,8 +667,7 @@ IoRegisterDeviceInterface(
     SymbolicLinkName->Length = LinkName.Length;
     SymbolicLinkName->MaximumLength = LinkName.Length + sizeof(WCHAR);
 
-    /* Registrations persist across boots: one the registry already holds is reported (IoRegisterDeviceInterface documentation) */
-    return (Disposition == REG_OPENED_EXISTING_KEY) ? STATUS_OBJECT_NAME_EXISTS : STATUS_SUCCESS;
+    return STATUS_SUCCESS;
 }
 
 static
@@ -741,7 +677,6 @@ IopLinkDeviceInterface(
 {
     PDEVICE_OBJECT PhysicalDeviceObject = Interface->PhysicalDeviceObject;
     POBJECT_NAME_INFORMATION NameInfo;
-    UNICODE_STRING LinkObjectName;
     ULONG NameLength = 0;
     NTSTATUS Status;
 
@@ -776,9 +711,7 @@ IopLinkDeviceInterface(
         return Status;
     }
 
-    IopGetInterfaceLinkObjectName(&Interface->SymbolicLinkName, &LinkObjectName);
-
-    Status = IoCreateSymbolicLink(&LinkObjectName, &NameInfo->Name);
+    Status = IoCreateSymbolicLink(&Interface->LinkObjectName, &NameInfo->Name);
 
     ExFreePoolWithTag(NameInfo, TAG_IO_NAME);
 
@@ -795,7 +728,6 @@ IopSetInterfaceState(
     PIOP_DEVICE_INTERFACE Interface;
     PDEVICE_OBJECT PhysicalDeviceObject;
     NTSTATUS Status = STATUS_SUCCESS;
-    ULONG Toggle;
 
     PAGED_CODE();
 
@@ -843,15 +775,10 @@ IopSetInterfaceState(
             KeReleaseGuardedMutex(&IopDeviceInterfaceLock);
             return Status;
         }
-
-        /* Present interfaces are listed in the order they were enabled, as on Windows 11 */
-        RemoveEntryList(&Interface->ListEntry);
-        InsertTailList(&IopDeviceInterfaceListHead, &Interface->ListEntry);
     }
 
     Interface->Enabled = Enable;
     Interface->Unannounced++;
-    Toggle = ++Interface->Toggles;
     if (!Enable) IopDropInterfaceLink(Interface);
 
     PhysicalDeviceObject = Interface->PhysicalDeviceObject;
@@ -859,7 +786,6 @@ IopSetInterfaceState(
 
     KeReleaseGuardedMutex(&IopDeviceInterfaceLock);
 
-    IopWriteInterfaceLinked(Interface, PhysicalDeviceObject, Enable, Toggle);
     IopAnnounceInterface(Interface);
 
     ObDereferenceObject(PhysicalDeviceObject);
@@ -1026,7 +952,7 @@ IoGetDeviceInterfaceAlias(
     if (NT_SUCCESS(Status) && IopFindInterface(&AliasName) == NULL)
     {
         ExFreePoolWithTag(AliasName.Buffer, TAG_IO_NAME);
-        Status = STATUS_OBJECT_NAME_NOT_FOUND;
+        Status = STATUS_NOINTERFACE;
     }
 
     KeReleaseGuardedMutex(&IopDeviceInterfaceLock);

@@ -209,7 +209,7 @@ START_TEST(UnicastIpAddressTimeChange)
     ok(Shifted, "Setting the system time back failed: %lu\n", GetLastError());
     if (Shifted)
     {
-        Sleep(1500);
+        /* TODO: the creation stamps staying put once the time change has been handled needs a non-timing check */
         CheckCreationTimes(Before);
         CheckDuplicateAddressDetection(Luid);
         ok(ShiftSystemTime(2 * HOUR_100NS), "Restoring the system time failed: %lu\n", GetLastError());

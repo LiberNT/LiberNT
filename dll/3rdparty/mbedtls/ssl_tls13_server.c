@@ -1300,6 +1300,13 @@ static int ssl_tls13_parse_client_hello(mbedtls_ssl_context *ssl,
      * with ProtocolVersion defined as:
      * uint16 ProtocolVersion;
      */
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+    if (mbedtls_ssl_version_is_legacy((mbedtls_ssl_protocol_version)
+                                      mbedtls_ssl_read_version(p, ssl->conf->transport))) {
+        MBEDTLS_SSL_DEBUG_MSG(2, ("TLS 1.0/1.1 ClientHello"));
+        return SSL_CLIENT_HELLO_TLS1_2;
+    }
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
     if (mbedtls_ssl_read_version(p, ssl->conf->transport) !=
         MBEDTLS_SSL_VERSION_TLS1_2) {
         MBEDTLS_SSL_DEBUG_MSG(1, ("Unsupported version of TLS."));

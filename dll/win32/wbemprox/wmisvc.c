@@ -536,7 +536,7 @@ WmiServices_GetObject(IWbemServices *Iface, const BSTR Path, LONG Flags, IWbemCo
     return hr;
 }
 
-static HRESULT
+HRESULT
 WmiDeliver(IWbemObjectSink *Sink, HRESULT Status, ULONG Count, IWbemClassObject **Objects)
 {
     if (!Sink)
