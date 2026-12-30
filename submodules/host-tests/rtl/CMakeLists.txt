@@ -37,7 +37,7 @@ target_compile_options(rtl_srw_tsan PRIVATE -O1 -fsanitize=thread -fno-omit-fram
 target_link_options(rtl_srw_tsan PRIVATE -fsanitize=thread)
 
 function(rtl_critsec_variant NAME)
-    add_executable(${NAME} t_critsec.c ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl/critical.c)
+    add_executable(${NAME} t_critsec.c ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl/criticalsection.c)
     target_include_directories(${NAME} PRIVATE critsec)
     target_compile_features(${NAME} PRIVATE c_std_11)
     target_compile_options(${NAME} PRIVATE -Wall -Wextra -Werror -Wno-unused-parameter -g)

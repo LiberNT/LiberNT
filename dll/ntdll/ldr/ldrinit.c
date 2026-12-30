@@ -124,7 +124,6 @@ ULONG LdrpActiveUnloadCount;
 //extern LIST_ENTRY RtlCriticalSectionList;
 
 VOID NTAPI RtlpInitializeVectoredExceptionHandling(VOID);
-VOID NTAPI RtlpInitDeferredCriticalSection(VOID);
 VOID NTAPI RtlInitializeHeapManager(VOID);
 NTSTATUS NTAPI RtlpInitializeLocaleTable(VOID);
 
@@ -3050,9 +3049,6 @@ LdrpInitializeProcess(IN PCONTEXT Context,
     /* If the CS timeout is longer than 1 hour, disable it */
     if (RtlpTimeout.QuadPart < Int32x32To64(3600, -10000000))
         RtlpTimeoutDisable = TRUE;
-
-    /* Initialize Critical Section Data */
-    RtlpInitDeferredCriticalSection();
 
     /* Initialize VEH Call lists */
     RtlpInitializeVectoredExceptionHandling();

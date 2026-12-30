@@ -59,7 +59,7 @@ list(APPEND SOURCE
     resourcelength.c
     compress.c
     crc32.c
-    critical.c
+    criticalsection.c
     dbgbuffer.c
     debug.c
     runencode.c

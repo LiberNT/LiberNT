@@ -248,8 +248,9 @@ RtlInitializeHeapLock(IN OUT PHEAP_LOCK *Lock)
      * The heap lock is the most contended section in a multithreaded process
      * and its critical path is short, so spin instead of going to the kernel.
      */
-    return RtlInitializeCriticalSectionAndSpinCount(&(*Lock)->CriticalSection,
-                                                    RTL_HEAP_LOCK_SPIN_COUNT);
+    return RtlInitializeCriticalSectionEx(&(*Lock)->CriticalSection,
+                                          RTL_HEAP_LOCK_SPIN_COUNT,
+                                          RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
 }
 
 NTSTATUS
