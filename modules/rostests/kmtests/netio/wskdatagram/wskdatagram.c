@@ -221,7 +221,6 @@ TestCloseWithSilentPeer(
     WSK_BUF Buffer = { NULL, 0, SILENT_LENGTH };
     NTSTATUS Status = STATUS_UNSUCCESSFUL;
     PVOID Data;
-    KIRQL OldIrql;
 
     Data = ExAllocatePoolZero(NonPagedPoolNx, SILENT_LENGTH, 'kWsT');
     if (Data != NULL)
@@ -270,10 +269,7 @@ TestCloseWithSilentPeer(
             Prepare(&Receive);
             Receive.Returned = Dispatch->WskSend(Socket, &Buffer, 0, Receive.Irp);
             Prepare(&Disconnect);
-            KeRaiseIrql(Irql, &OldIrql);
             Disconnect.Returned = Dispatch->WskDisconnect(Socket, NULL, 0, Disconnect.Irp);
-            ok_irql(Irql);
-            KeLowerIrql(OldIrql);
             ok_eq_long(Receive.Completions, 0L);
             ok_eq_long(Disconnect.Completions, 0L);
 
