@@ -140,6 +140,31 @@ struct table_column
 
 DEFINE_CODED_IDX(TypeDefOrRef, TABLE_TYPEDEF, TABLE_TYPEREF, TABLE_TYPESPEC);
 DEFINE_CODED_IDX(HasConstant, TABLE_FIELD, TABLE_PARAM, TABLE_PROPERTY);
+#ifdef __LIBERNT__
+DEFINE_CODED_IDX(HasCustomAttribute,
+                 TABLE_METHODDEF,
+                 TABLE_FIELD,
+                 TABLE_TYPEREF,
+                 TABLE_TYPEDEF,
+                 TABLE_PARAM,
+                 TABLE_INTERFACEIMPL,
+                 TABLE_MEMBERREF,
+                 TABLE_MODULE,
+                 TABLE_DECLSECURITY,
+                 TABLE_PROPERTY,
+                 TABLE_EVENT,
+                 TABLE_STANDALONESIG,
+                 TABLE_MODULEREF,
+                 TABLE_TYPESPEC,
+                 TABLE_ASSEMBLY,
+                 TABLE_ASSEMBLYREF,
+                 TABLE_FILE,
+                 TABLE_EXPORTEDTYPE,
+                 TABLE_MANIFESTRESOURCE,
+                 TABLE_GENERICPARAM,
+                 TABLE_GENERICPARAMCONSTRAINT,
+                 TABLE_METHODSPEC);
+#else
 DEFINE_CODED_IDX(HasCustomAttribute,
                  TABLE_METHODDEF,
                  TABLE_FIELD,
@@ -163,6 +188,7 @@ DEFINE_CODED_IDX(HasCustomAttribute,
                  TABLE_GENERICPARAM,
                  TABLE_GENERICPARAMCONSTRAINT,
                  TABLE_METHODSPEC);
+#endif
 DEFINE_CODED_IDX(HasFieldMarshal, TABLE_FIELD, TABLE_PARAM);
 DEFINE_CODED_IDX(HasDeclSecurity, TABLE_TYPEDEF, TABLE_METHODDEF, TABLE_ASSEMBLY);
 DEFINE_CODED_IDX(MemberRefParent, TABLE_TYPEDEF, TABLE_TYPEREF, TABLE_MODULEREF, TABLE_METHODDEF, TABLE_TYPESPEC);

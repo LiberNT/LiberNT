@@ -241,6 +241,10 @@ static HRESULT WINAPI tables_GetColumn(IMetaDataTables *iface, ULONG idx_tbl, UL
     memcpy(&raw_val, row + offset, size);
     if (type >= 64 && type <= 95) /* IsCodedTokenType */
         raw_val = metadata_coded_value_as_token(idx_tbl, idx_col, raw_val);
+#ifdef __LIBERNT__
+    else if (type < TABLE_MAX)
+        raw_val = TokenFromRid(raw_val, type << 24);
+#endif
     *val = raw_val;
     return S_OK;
 }
@@ -1420,7 +1424,11 @@ static HRESULT WINAPI import_EnumProperties(IMetaDataImport *iface, HCORENUM *re
             hr = IMetaDataTables_GetColumn(&impl->IMetaDataTables_iface, TABLE_PROPERTYMAP, 0, i, &parent);
             if (FAILED(hr)) return hr;
 
+#ifdef __LIBERNT__
+            if (parent == type_def)
+#else
             if (parent == RidFromToken(type_def))
+#endif
             {
                 hr = table_create_enum_from_token_list(&impl->IMetaDataTables_iface, TABLE_PROPERTYMAP, TABLE_PROPERTY,
                                                        i, 1, ret_henum);
@@ -1458,7 +1466,7 @@ static HRESULT WINAPI import_EnumEvents(IMetaDataImport *iface, HCORENUM *henum,
             hr = IMetaDataTables_GetColumn(&impl->IMetaDataTables_iface, TABLE_EVENTMAP, 0, i, &parent);
             if (FAILED(hr)) return hr;
 
-            if (parent == RidFromToken(type_def))
+            if (parent == type_def)
             {
                 hr = table_create_enum_from_token_list(&impl->IMetaDataTables_iface, TABLE_EVENTMAP, TABLE_EVENT,
                                                        i, 1, henum);
