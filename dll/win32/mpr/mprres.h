@@ -32,6 +32,7 @@
 #define IDC_SAVEPASSWORD 0x405
 #define IDC_EXPLAIN      0x406
 
+#ifdef __LIBERNT__
 /* wnetdlg.c */
 #define IDD_MAPDRIVE            0x410
 #define IDC_MAP_DRIVE           0x411
@@ -67,4 +68,5 @@
 #define IDS_DISC_OPEN_FILES     117
 #define IDS_DRIVE_DIRECTION     118
 
+#endif
 #endif /* ndef __WINE_MPRRES_H__ */

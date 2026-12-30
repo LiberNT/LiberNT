@@ -769,6 +769,7 @@ static void init_time_format(void)
     /* seconds portion will be dropped by TIME_NOSECONDS */
     TRACE("time format: %s\n", wine_dbgstr_w(time_format));
 }
+#ifdef __LIBERNT__
 
 /* the drive or the share of a full path that ends in a backslash; FALSE for a device that is neither */
 static BOOL WCMD_get_volume_root(const WCHAR *path, WCHAR *root, size_t count)
@@ -803,6 +804,7 @@ static BOOL WCMD_is_share(const WCHAR *path)
     return path[0] == L'\\' && path[1] == L'\\' && path[2] != L'?' && path[2] != L'.' &&
            (share = wcschr(path + 2, L'\\')) && share[1] && !wcschr(share + 1, L'\\');
 }
+#endif
 
 /*****************************************************************************
  * WCMD_directory
@@ -820,7 +822,11 @@ RETURN_CODE WCMD_directory(WCHAR *args)
   WCHAR string[MAXSTRING];
   int   argno         = 0;
   WCHAR *argN          = args;
+#ifdef __LIBERNT__
   WCHAR lastRoot[MAX_PATH], root[MAX_PATH];
+#else
+  WCHAR  lastDrive;
+#endif
   BOOL  trailerReqd = FALSE;
   DIRECTORY_STACK *fullParms = NULL;
   DIRECTORY_STACK *prevEntry = NULL;
@@ -1065,7 +1071,11 @@ RETURN_CODE WCMD_directory(WCHAR *args)
        */
       if ((wcschr(path, '*') == NULL) && (wcschr(path, '%') == NULL)) {
         status = GetFileAttributesW(path);
+#ifdef __LIBERNT__
         if (((status != INVALID_FILE_ATTRIBUTES) && (status & FILE_ATTRIBUTE_DIRECTORY)) || WCMD_is_share(path)) {
+#else
+        if ((status != INVALID_FILE_ATTRIBUTES) && (status & FILE_ATTRIBUTE_DIRECTORY)) {
+#endif
           if (!ends_with_backslash(path)) lstrcatW(path, L"\\");
           lstrcatW(path, L"*");
         }
@@ -1108,6 +1118,7 @@ RETURN_CODE WCMD_directory(WCHAR *args)
     fullParms->fileName = xstrdupW(L"*");
   }
 
+#ifdef __LIBERNT__
   for (thisEntry = fullParms; thisEntry != NULL; thisEntry = thisEntry->next) {
     if (thisEntry->dirName[0] != L'\\' || thisEntry->dirName[1] != L'\\' ||
         thisEntry->dirName[2] == L'?' || thisEntry->dirName[2] == L'.')
@@ -1152,6 +1163,39 @@ RETURN_CODE WCMD_directory(WCHAR *args)
          WINE_TRACE("Writing volume for '%s'\n", wine_dbgstr_w(root));
          trailerReqd = TRUE;
          if (root[1] && !WCMD_print_volume_information(root)) {
+#else
+  lastDrive = '?';
+  prevEntry = NULL;
+  thisEntry = fullParms;
+  trailerReqd = FALSE;
+
+  while (thisEntry != NULL && return_code == NO_ERROR) {
+
+    /* Output disk free (trailer) and volume information (header) if the drive
+       letter changes */
+    if (lastDrive != towupper(thisEntry->dirName[0])) {
+
+      /* Trailer Information */
+      if (lastDrive != '?') {
+        trailerReqd = FALSE;
+        if (return_code == NO_ERROR)
+            WCMD_dir_trailer(prevEntry->dirName);
+        byte_total = file_total = dir_total = 0;
+      }
+
+      lastDrive = towupper(thisEntry->dirName[0]);
+
+      if (!bare) {
+         WCHAR drive[4];
+         WINE_TRACE("Writing volume for '%c:'\n", thisEntry->dirName[0]);
+         drive[0] = thisEntry->dirName[0];
+         drive[1] = thisEntry->dirName[1];
+         drive[2] = L'\\';
+         drive[3] = L'\0';
+         trailerReqd = TRUE;
+         /* FIXME: the volume header of a path of two backslashes is not printed */
+         if ((drive[0] != L'\\' || drive[1] != L'\\') && !WCMD_print_volume_information(drive)) {
+#endif
            return_code = ERROR_INVALID_PARAMETER;
            goto exit;
          }

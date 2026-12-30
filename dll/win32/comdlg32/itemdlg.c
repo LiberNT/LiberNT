@@ -31,8 +31,10 @@
 #include "commdlg.h"
 #include "cdlg.h"
 #include "filedlgbrowser.h"
+#ifdef __LIBERNT__
 #include <libernt/foldergate.h>
 #include <libernt/netfolder.h>
+#endif
 
 #include "wine/debug.h"
 #include "wine/list.h"
@@ -134,6 +136,7 @@ typedef struct FileDialogImpl {
 #endif
     IExplorerBrowser *peb;
     DWORD ebevents_cookie;
+#ifdef __LIBERNT__
     HWND gate_hwnd;
     LPWSTR slow_folder;
     UINT browse_flags;
@@ -141,6 +144,7 @@ typedef struct FileDialogImpl {
     PCIDLIST_ABSOLUTE reached;
     BOOL ok_waits;
     BOOL ok_reached;
+#endif
 
     LPWSTR set_filename;
     LPWSTR default_ext;
@@ -795,6 +799,7 @@ static HRESULT browse_typed_folder(FileDialogImpl *This, LPCITEMIDLIST pidl)
 }
 #endif
 
+#ifdef __LIBERNT__
 static BOOL gate_is_busy(FileDialogImpl *This)
 {
     return This->gate_hwnd && SendMessageW(This->gate_hwnd, LNT_GATE_BUSY, 0, 0);
@@ -901,6 +906,7 @@ static BOOL files_wait(FileDialogImpl *This, PCIDLIST_ABSOLUTE folder, LPWSTR na
     return FALSE;
 }
 
+#endif
 static HRESULT on_default_action(FileDialogImpl *This)
 {
     IShellFolder *psf_parent, *psf_desktop;
@@ -928,6 +934,7 @@ static HRESULT on_default_action(FileDialogImpl *This)
     if(!file_count) return E_FAIL;
 #endif
 
+#ifdef __LIBERNT__
     if (This->psi_folder)
         hr = SHGetIDListFromObject((IUnknown*)This->psi_folder, &current_folder);
     else
@@ -943,6 +950,14 @@ static HRESULT on_default_action(FileDialogImpl *This)
         ILFree(current_folder);
         free(files);
         return E_PENDING;
+#else
+    hr = SHGetIDListFromObject((IUnknown*)This->psi_folder, &current_folder);
+    if(FAILED(hr))
+    {
+        ERR("Failed to get pidl for current directory.\n");
+        free(files);
+        return hr;
+#endif
     }
 
     TRACE("Acting on %d file(s).\n", file_count);
@@ -1206,7 +1221,11 @@ static void show_opendropdown(FileDialogImpl *This)
 
         if(SUCCEEDED(on_default_action(This)))
             EndDialog(This->dlg_hwnd, S_OK);
+#ifdef __LIBERNT__
         else if (!This->ok_waits)
+#else
+        else
+#endif
             This->opendropdown_has_selection = FALSE;
     }
 }
@@ -2397,6 +2416,7 @@ static void update_layout(FileDialogImpl *This)
     return;
 }
 
+#ifdef __LIBERNT__
 HRESULT FILEDLG_SetSlowFolder(IFileDialog *dialog, LPCWSTR folder)
 {
     FileDialogImpl *This = CONTAINING_RECORD((IFileDialog2 *)dialog, FileDialogImpl, IFileDialog2_iface);
@@ -2409,6 +2429,7 @@ HRESULT FILEDLG_SetSlowFolder(IFileDialog *dialog, LPCWSTR folder)
     return S_OK;
 }
 
+#endif
 static HRESULT init_explorerbrowser(FileDialogImpl *This)
 {
     IShellItem *psi_folder;
@@ -2463,12 +2484,18 @@ static HRESULT init_explorerbrowser(FileDialogImpl *This)
             ERR("SetSite failed, 0x%08lx\n", hr);
     }
 
+#ifdef __LIBERNT__
     This->browse_flags = SBSP_ABSOLUTE;
 
     /* Browse somewhere */
     psi_folder = This->psi_setfolder ? This->psi_setfolder : This->psi_defaultfolder;
     if (!This->slow_folder || !reach_folder(This, NULL, This->slow_folder))
         IExplorerBrowser_BrowseToObject(This->peb, (IUnknown*)psi_folder, SBSP_DEFBROWSER);
+#else
+    /* Browse somewhere */
+    psi_folder = This->psi_setfolder ? This->psi_setfolder : This->psi_defaultfolder;
+    IExplorerBrowser_BrowseToObject(This->peb, (IUnknown*)psi_folder, SBSP_DEFBROWSER);
+#endif
 
     return S_OK;
 }
@@ -2699,7 +2726,9 @@ static LRESULT on_wm_initdialog(HWND hwnd, LPARAM lParam)
     init_toolbar(This, hwnd);
     update_control_text(This);
     update_layout(This);
+#ifdef __LIBERNT__
     place_gate(This);
+#endif
 
 #ifdef __LIBERNT__
     if(This->filterspec_count)
@@ -2717,7 +2746,9 @@ static LRESULT on_wm_initdialog(HWND hwnd, LPARAM lParam)
 static LRESULT on_wm_size(FileDialogImpl *This)
 {
     update_layout(This);
+#ifdef __LIBERNT__
     place_gate(This);
+#endif
     return FALSE;
 }
 
@@ -2745,6 +2776,7 @@ static LRESULT on_wm_destroy(FileDialogImpl *This)
     }
     RemovePropW(This->dlg_hwnd, L"itemdlg_this");
 #endif
+#ifdef __LIBERNT__
 
     if(This->gate_hwnd)
     {
@@ -2752,6 +2784,7 @@ static LRESULT on_wm_destroy(FileDialogImpl *This)
         This->gate_hwnd = NULL;
     }
     This->ok_waits = This->ok_reached = FALSE;
+#endif
 
     if(This->peb)
     {
@@ -2801,6 +2834,7 @@ static LRESULT on_command_opendropdown(FileDialogImpl *This, WPARAM wparam, LPAR
     return FALSE;
 }
 
+#ifdef __LIBERNT__
 /* the folder from before is still there, behind the one that is awaited */
 static BOOL leave_gate(FileDialogImpl *This)
 {
@@ -2810,6 +2844,8 @@ static BOOL leave_gate(FileDialogImpl *This)
     return This->psi_folder != NULL;
 }
 
+#endif
+#ifdef __LIBERNT__
 static LRESULT on_browse_back(FileDialogImpl *This)
 {
     TRACE("%p\n", This);
@@ -2820,13 +2856,25 @@ static LRESULT on_browse_back(FileDialogImpl *This)
     This->browse_flags = SBSP_ABSOLUTE;
     return FALSE;
 }
+#else
+static LRESULT on_browse_back(FileDialogImpl *This)
+{
+    TRACE("%p\n", This);
+    IExplorerBrowser_BrowseToIDList(This->peb, NULL, SBSP_NAVIGATEBACK);
+    return FALSE;
+}
+#endif
 
 static LRESULT on_browse_forward(FileDialogImpl *This)
 {
     TRACE("%p\n", This);
+#ifdef __LIBERNT__
     This->browse_flags = SBSP_NAVIGATEFORWARD;
     IExplorerBrowser_BrowseToIDList(This->peb, NULL, SBSP_NAVIGATEFORWARD);
     This->browse_flags = SBSP_ABSOLUTE;
+#else
+    IExplorerBrowser_BrowseToIDList(This->peb, NULL, SBSP_NAVIGATEFORWARD);
+#endif
     return FALSE;
 }
 
@@ -3065,7 +3113,9 @@ static ULONG WINAPI IFileDialog2_fnRelease(IFileDialog2 *iface)
 
         LocalFree(This->set_filename);
         LocalFree(This->default_ext);
+#ifdef __LIBERNT__
         LocalFree(This->slow_folder);
+#endif
         LocalFree(This->custom_title);
         LocalFree(This->custom_okbutton);
         LocalFree(This->custom_cancelbutton);
@@ -4131,6 +4181,7 @@ static HRESULT WINAPI IExplorerBrowserEvents_fnOnNavigationPending(IExplorerBrow
         if(hr == S_FALSE)
             hr = E_FAIL;
 
+#ifdef __LIBERNT__
         if (SUCCEEDED(hr) && !(This->reached && ILIsEqual(This->reached, pidlFolder)))
         {
             WCHAR path[MAX_PATH];
@@ -4141,6 +4192,7 @@ static HRESULT WINAPI IExplorerBrowserEvents_fnOnNavigationPending(IExplorerBrow
             if (SHGetPathFromIDListW(pidlFolder, path) && LntIsSlowPath(path) && reach_folder(This, pidlFolder, NULL))
                 hr = E_PENDING;
         }
+#endif
         return hr;
     }
     else

@@ -4717,7 +4717,11 @@ RETURN_CODE WCMD_version(void)
 
 BOOL WCMD_print_volume_information(const WCHAR *path)
 {
+#ifdef __LIBERNT__
     WCHAR label[MAX_PATH], name[MAX_PATH];
+#else
+    WCHAR label[MAX_PATH];
+#endif
     DWORD serial;
 
     if (!GetVolumeInformationW(path, label, ARRAY_SIZE(label), &serial, NULL, NULL, NULL, 0))
@@ -4725,12 +4729,19 @@ BOOL WCMD_print_volume_information(const WCHAR *path)
 #ifdef __LIBERNT__
     WCMD_output_asis(L" ");
 #endif
+#ifdef __LIBERNT__
     lstrcpynW(name, path, ARRAY_SIZE(name));
     name[path[0] == L'\\' ? lstrlenW(name) - 1 : 1] = 0;
     if (label[0])
         WCMD_output(WCMD_LoadMessage(WCMD_VOLUMELABEL), name, label);
     else
         WCMD_output(WCMD_LoadMessage(WCMD_VOLUMENOLABEL), name);
+#else
+    if (label[0])
+        WCMD_output(WCMD_LoadMessage(WCMD_VOLUMELABEL), path[0], label);
+    else
+        WCMD_output(WCMD_LoadMessage(WCMD_VOLUMENOLABEL), path[0]);
+#endif
 
 #ifdef __LIBERNT__
     WCMD_output_asis(L" ");

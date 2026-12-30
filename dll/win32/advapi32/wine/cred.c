@@ -85,6 +85,7 @@ static DWORD read_credential_blob(HKEY hkey, const BYTE key_data[KEY_SIZE],
     return ERROR_SUCCESS;
 }
 
+#ifdef __LIBERNT__
 static const WCHAR generic_prefix[] = L"LegacyGeneric:target=";
 static const WCHAR domain_prefix[] = L"Domain:target=";
 
@@ -140,6 +141,15 @@ static DWORD registry_read_credential(HKEY hkey, PCREDENTIALW credential,
             buffer += count;
         }
     }
+#else
+static DWORD registry_read_credential(HKEY hkey, PCREDENTIALW credential,
+                                      const BYTE key_data[KEY_SIZE],
+                                      char *buffer, DWORD *len)
+{
+    DWORD type;
+    DWORD ret;
+    DWORD count;
+#endif
 
     ret = RegQueryValueExW(hkey, NULL, 0, &type, NULL, &count);
     if (ret != ERROR_SUCCESS)
@@ -149,8 +159,13 @@ static DWORD registry_read_credential(HKEY hkey, PCREDENTIALW credential,
     *len += count;
     if (credential)
     {
+#ifdef __LIBERNT__
         credential->TargetName = (LPWSTR)(credential + 1);
         ret = RegQueryValueExW(hkey, NULL, 0, &type, (LPVOID)buffer,
+#else
+        credential->TargetName = (LPWSTR)buffer;
+        ret = RegQueryValueExW(hkey, NULL, 0, &type, (LPVOID)credential->TargetName,
+#endif
                                &count);
         if (ret != ERROR_SUCCESS || type != REG_SZ) return ret;
         buffer += count;
@@ -534,6 +549,7 @@ static LPWSTR get_key_name_for_target(LPCWSTR target_name, DWORD type)
     return key_name;
 }
 
+#ifdef __LIBERNT__
 static BOOL registry_credential_matches_filter(HKEY hkeyCred, LPCWSTR filter, DWORD filter_type)
 {
     LPWSTR target_name;
@@ -553,6 +569,17 @@ static BOOL registry_credential_matches_filter(HKEY hkeyCred, LPCWSTR filter, DW
         if (ret != ERROR_SUCCESS || type != REG_DWORD || target_type != filter_type)
             return FALSE;
     }
+#else
+static BOOL registry_credential_matches_filter(HKEY hkeyCred, LPCWSTR filter)
+{
+    LPWSTR target_name;
+    DWORD ret;
+    DWORD type;
+    DWORD count;
+    LPCWSTR p;
+
+    if (!filter) return TRUE;
+#endif
 
     ret = RegQueryValueExW(hkeyCred, NULL, 0, &type, NULL, &count);
     if (ret != ERROR_SUCCESS)
@@ -574,6 +601,7 @@ static BOOL registry_credential_matches_filter(HKEY hkeyCred, LPCWSTR filter, DW
           debugstr_w(target_name));
 
     p = wcschr(filter, '*');
+#ifdef __LIBERNT__
     if (p == filter && p[1])
     {
         SIZE_T name_len = wcslen(target_name), filter_len = wcslen(filter + 1);
@@ -584,6 +612,7 @@ static BOOL registry_credential_matches_filter(HKEY hkeyCred, LPCWSTR filter, DW
         free(target_name);
         return ret;
     }
+#endif
     ret = CompareStringW(GetThreadLocale(), NORM_IGNORECASE, filter,
                          (p && !p[1] ? p - filter : -1), target_name,
                          (p && !p[1] ? p - filter : -1)) == CSTR_EQUAL;
@@ -592,7 +621,11 @@ static BOOL registry_credential_matches_filter(HKEY hkeyCred, LPCWSTR filter, DW
     return ret;
 }
 
+#ifdef __LIBERNT__
 static DWORD registry_enumerate_credentials(HKEY hkeyMgr, LPCWSTR filter, DWORD filter_type, BOOL prefixed,
+#else
+static DWORD registry_enumerate_credentials(HKEY hkeyMgr, LPCWSTR filter,
+#endif
                                             LPWSTR target_name,
                                             DWORD target_name_len, const BYTE key_data[KEY_SIZE],
                                             PCREDENTIALW *credentials, char **buffer,
@@ -615,7 +648,11 @@ static DWORD registry_enumerate_credentials(HKEY hkeyMgr, LPCWSTR filter, DWORD 
         ret = RegOpenKeyExW(hkeyMgr, target_name, 0, KEY_QUERY_VALUE, &hkeyCred);
         if (ret != ERROR_SUCCESS)
             continue;
+#ifdef __LIBERNT__
         if (!registry_credential_matches_filter(hkeyCred, filter, filter_type))
+#else
+        if (!registry_credential_matches_filter(hkeyCred, filter))
+#endif
         {
             RegCloseKey(hkeyCred);
             continue;
@@ -629,7 +666,11 @@ static DWORD registry_enumerate_credentials(HKEY hkeyMgr, LPCWSTR filter, DWORD 
             *len += sizeof(CREDENTIALW);
         ret = registry_read_credential(hkeyCred, buffer ? credentials[*count] : NULL,
                                        key_data, buffer ? *buffer + sizeof(CREDENTIALW) : NULL,
+#ifdef __LIBERNT__
                                        len, prefixed);
+#else
+                                       len);
+#endif
         RegCloseKey(hkeyCred);
         if (ret != ERROR_SUCCESS) break;
         if (buffer) *buffer += *len;
@@ -898,7 +939,9 @@ BOOL WINAPI CredDeleteW(LPCWSTR TargetName, DWORD Type, DWORD Flags)
     HKEY hkeyMgr;
     DWORD ret;
     LPWSTR key_name;
+#ifdef __LIBERNT__
     DWORD prefix_type;
+#endif
 
     TRACE("(%s, %ld, 0x%lx)\n", debugstr_w(TargetName), Type, Flags);
 
@@ -919,6 +962,7 @@ BOOL WINAPI CredDeleteW(LPCWSTR TargetName, DWORD Type, DWORD Flags)
     {
         FIXME("unhandled flags 0x%lx\n", Flags);
         SetLastError(ERROR_INVALID_FLAGS);
+#ifdef __LIBERNT__
         return FALSE;
     }
 
@@ -926,6 +970,7 @@ BOOL WINAPI CredDeleteW(LPCWSTR TargetName, DWORD Type, DWORD Flags)
     if (prefix_type && prefix_type != Type)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
+#endif
         return FALSE;
     }
 
@@ -1146,6 +1191,7 @@ BOOL WINAPI CredEnumerateW(LPCWSTR Filter, DWORD Flags, DWORD *Count, PCREDENTIA
     DWORD len;
     char *buffer;
     BYTE key_data[KEY_SIZE];
+#ifdef __LIBERNT__
     DWORD filter_type = 0;
     BOOL prefixed;
 
@@ -1164,6 +1210,16 @@ BOOL WINAPI CredEnumerateW(LPCWSTR Filter, DWORD Flags, DWORD *Count, PCREDENTIA
     if (Filter)
         filter_type = strip_target_prefix(&Filter);
     prefixed = Flags || filter_type;
+#else
+
+    TRACE("(%s, 0x%lx, %p, %p)\n", debugstr_w(Filter), Flags, Count, Credentials);
+
+    if (Flags)
+    {
+        SetLastError(ERROR_INVALID_FLAGS);
+        return FALSE;
+    }
+#endif
 
     ret = open_cred_mgr_key(&hkeyMgr, FALSE);
     if (ret != ERROR_SUCCESS)
@@ -1199,7 +1255,11 @@ BOOL WINAPI CredEnumerateW(LPCWSTR Filter, DWORD Flags, DWORD *Count, PCREDENTIA
 
     *Count = 0;
     len = 0;
+#ifdef __LIBERNT__
     ret = registry_enumerate_credentials(hkeyMgr, Filter, filter_type, prefixed, target_name, target_name_len,
+#else
+    ret = registry_enumerate_credentials(hkeyMgr, Filter, target_name, target_name_len,
+#endif
                                          key_data, NULL, NULL, &len, Count);
     if (ret == ERROR_SUCCESS)
     {
@@ -1225,7 +1285,11 @@ BOOL WINAPI CredEnumerateW(LPCWSTR Filter, DWORD Flags, DWORD *Count, PCREDENTIA
         {
             buffer += *Count * sizeof(PCREDENTIALW);
             *Count = 0;
+#ifdef __LIBERNT__
             ret = registry_enumerate_credentials(hkeyMgr, Filter, filter_type, prefixed, target_name, target_name_len, key_data,
+#else
+            ret = registry_enumerate_credentials(hkeyMgr, Filter, target_name, target_name_len, key_data,
+#endif
                                                  *Credentials, &buffer, &len, Count);
             if (ret == ERROR_SUCCESS)
             {
@@ -1402,7 +1466,9 @@ BOOL WINAPI CredReadW(LPCWSTR TargetName, DWORD Type, DWORD Flags, PCREDENTIALW 
     LPWSTR key_name;
     DWORD len;
     BYTE key_data[KEY_SIZE];
+#ifdef __LIBERNT__
     DWORD prefix_type;
+#endif
 
     TRACE("(%s, %ld, 0x%lx, %p)\n", debugstr_w(TargetName), Type, Flags, Credential);
 
@@ -1423,6 +1489,7 @@ BOOL WINAPI CredReadW(LPCWSTR TargetName, DWORD Type, DWORD Flags, PCREDENTIALW 
     {
         FIXME("unhandled flags 0x%lx\n", Flags);
         SetLastError(ERROR_INVALID_FLAGS);
+#ifdef __LIBERNT__
         return FALSE;
     }
 
@@ -1430,6 +1497,7 @@ BOOL WINAPI CredReadW(LPCWSTR TargetName, DWORD Type, DWORD Flags, PCREDENTIALW 
     if (prefix_type && prefix_type != Type)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
+#endif
         return FALSE;
     }
 
@@ -1466,6 +1534,7 @@ BOOL WINAPI CredReadW(LPCWSTR TargetName, DWORD Type, DWORD Flags, PCREDENTIALW 
     if (ret != ERROR_SUCCESS)
     {
         TRACE("credentials for target name %s not found\n", debugstr_w(TargetName));
+#ifdef __LIBERNT__
         RegCloseKey(hkeyMgr);
         SetLastError(ERROR_NOT_FOUND);
         return FALSE;
@@ -1481,6 +1550,22 @@ BOOL WINAPI CredReadW(LPCWSTR TargetName, DWORD Type, DWORD Flags, PCREDENTIALW 
             len = sizeof(**Credential);
             ret = registry_read_credential(hkeyCred, *Credential, key_data,
                                            (char *)(*Credential + 1), &len, prefix_type != 0);
+#else
+        SetLastError(ERROR_NOT_FOUND);
+        return FALSE;
+    }
+
+    len = sizeof(**Credential);
+    ret = registry_read_credential(hkeyCred, NULL, key_data, NULL, &len);
+    if (ret == ERROR_SUCCESS)
+    {
+        *Credential = malloc(len);
+        if (*Credential)
+        {
+            len = sizeof(**Credential);
+            ret = registry_read_credential(hkeyCred, *Credential, key_data,
+                                           (char *)(*Credential + 1), &len);
+#endif
         }
         else
             ret = ERROR_OUTOFMEMORY;
@@ -1708,9 +1793,11 @@ BOOL WINAPI CredWriteW(PCREDENTIALW Credential, DWORD Flags)
     DWORD ret;
     LPWSTR key_name;
     BYTE key_data[KEY_SIZE];
+#ifdef __LIBERNT__
     CREDENTIALW target;
     LPCWSTR TargetName;
     DWORD prefix_type;
+#endif
 
     TRACE("(%p, 0x%lx)\n", Credential, Flags);
 
@@ -1734,6 +1821,7 @@ BOOL WINAPI CredWriteW(PCREDENTIALW Credential, DWORD Flags)
         return FALSE;
     }
 
+#ifdef __LIBERNT__
     target = *Credential;
     TargetName = target.TargetName;
     prefix_type = strip_target_prefix(&TargetName);
@@ -1745,6 +1833,7 @@ BOOL WINAPI CredWriteW(PCREDENTIALW Credential, DWORD Flags)
     target.TargetName = (LPWSTR)TargetName;
     Credential = &target;
 
+#endif
     TRACE("Credential->Flags = 0x%08lx\n", Credential->Flags);
     TRACE("Credential->Type = %lu\n", Credential->Type);
     TRACE("Credential->TargetName = %s\n", debugstr_w(Credential->TargetName));
@@ -1755,7 +1844,13 @@ BOOL WINAPI CredWriteW(PCREDENTIALW Credential, DWORD Flags)
 
     if (Credential->Type == CRED_TYPE_DOMAIN_PASSWORD)
     {
+#ifdef __LIBERNT__
         if (!Credential->UserName)
+#else
+        if (!Credential->UserName ||
+            (Credential->Persist == CRED_PERSIST_ENTERPRISE &&
+            (!wcschr(Credential->UserName, '\\') && !wcschr(Credential->UserName, '@'))))
+#endif
         {
             ERR("bad username %s\n", debugstr_w(Credential->UserName));
             SetLastError(ERROR_BAD_USERNAME);
@@ -1773,11 +1868,15 @@ BOOL WINAPI CredWriteW(PCREDENTIALW Credential, DWORD Flags)
             SetLastError(ret);
             return FALSE;
         }
+#ifdef __LIBERNT__
         if (ret == ERROR_SUCCESS)
         {
             SetLastError(ERROR_SUCCESS);
             return TRUE;
         }
+#else
+        if (ret == ERROR_SUCCESS) return TRUE;
+#endif
     }
 
     ret = open_cred_mgr_key(&hkeyMgr, FALSE);
@@ -1805,7 +1904,9 @@ BOOL WINAPI CredWriteW(PCREDENTIALW Credential, DWORD Flags)
     {
         TRACE("credentials for target name %s not found\n",
               debugstr_w(Credential->TargetName));
+#ifdef __LIBERNT__
         RegCloseKey(hkeyMgr);
+#endif
         SetLastError(ERROR_NOT_FOUND);
         return FALSE;
     }
@@ -1821,7 +1922,9 @@ BOOL WINAPI CredWriteW(PCREDENTIALW Credential, DWORD Flags)
         SetLastError(ret);
         return FALSE;
     }
+#ifdef __LIBERNT__
     SetLastError(ERROR_SUCCESS);
+#endif
     return TRUE;
 }
 
