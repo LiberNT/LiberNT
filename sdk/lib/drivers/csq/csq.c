@@ -132,8 +132,6 @@ IoCsqInsertIrpEx(
         CsqOwner(Irp) = Context;
     }
 
-    /* FIXME: an IRP that the driver refuses must not be marked pending, but battc and fltmgr rely on it */
-    IoMarkIrpPending(Irp);
     if (Csq->Type == IO_TYPE_CSQ_EX)
         Status = ((PIO_CSQ_INSERT_IRP_EX)Csq->CsqInsertIrp)(Csq, Irp, InsertContext);
     else
@@ -141,6 +139,7 @@ IoCsqInsertIrpEx(
 
     if (NT_SUCCESS(Status))
     {
+        IoMarkIrpPending(Irp);
         IoSetCancelRoutine(Irp, CsqCancelRoutine);
         if (Irp->Cancel && IoSetCancelRoutine(Irp, NULL) != NULL)
         {
