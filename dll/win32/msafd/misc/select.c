@@ -12,25 +12,6 @@
 #define WRITE_EVENTS (AFD_EVENT_SEND | AFD_EVENT_CONNECT)
 #define EXCEPT_EVENTS (AFD_EVENT_OOB_RECEIVE | AFD_EVENT_CONNECT_FAIL)
 
-/* The search goes on behind the last found entry, as the sets mostly name their sockets in the same order */
-static PAFD_HANDLE
-FindPollEntry(
-    _In_ PAFD_POLL_INFO Poll,
-    _In_ SOCKET Handle,
-    _Inout_ PULONG Next)
-{
-    ULONG Index;
-
-    for (Index = 0; Index < Poll->HandleCount; Index++)
-    {
-        if (*Next >= Poll->HandleCount)
-            *Next = 0;
-        if (Poll->Handles[(*Next)++].Handle == Handle)
-            return &Poll->Handles[*Next - 1];
-    }
-    return NULL;
-}
-
 static INT
 AddSockets(
     _Inout_ PAFD_POLL_INFO Poll,
@@ -39,7 +20,7 @@ AddSockets(
 {
     PSOCKET_INFORMATION Socket;
     PAFD_HANDLE Entry;
-    ULONG Index, Next = 0, Wanted;
+    ULONG Index, Wanted;
 
     for (Index = 0; Set && Index < Set->fd_count; Index++)
     {
@@ -53,12 +34,11 @@ AddSockets(
         if (Socket->SharedData->OobInline)
             Wanted &= ~AFD_EVENT_OOB_RECEIVE;
 
-        Entry = FindPollEntry(Poll, Set->fd_array[Index], &Next);
-        if (!Entry)
-        {
+        /* Sets that name a socket at the same place share its entry */
+        Entry = &Poll->Handles[Index];
+        if (Index >= Poll->HandleCount || Entry->Handle != Set->fd_array[Index])
             Entry = &Poll->Handles[Poll->HandleCount++];
-            Entry->Handle = Set->fd_array[Index];
-        }
+        Entry->Handle = Set->fd_array[Index];
         Entry->Events |= Wanted;
     }
     return NO_ERROR;
@@ -66,7 +46,8 @@ AddSockets(
 
 static INT
 RecordSocketErrors(
-    _In_ PAFD_POLL_INFO Poll)
+    _In_ PAFD_POLL_INFO Poll,
+    _In_ BOOL HasReadSet)
 {
     PSOCKET_INFORMATION Socket;
     PAFD_HANDLE Entry;
@@ -81,8 +62,8 @@ RecordSocketErrors(
         Socket = GetSocketStructure(Entry->Handle);
         if (!Socket)
         {
-            /* A socket that was closed during the wait is ready to read */
-            if (!(Entry->Events & AFD_EVENT_CLOSE))
+            /* A socket that was closed during the wait is ready to read, if anybody asked for reading */
+            if (!HasReadSet || !(Entry->Events & AFD_EVENT_CLOSE))
                 return WSAENOTSOCK;
             continue;
         }
@@ -99,26 +80,53 @@ RecordSocketErrors(
 }
 
 static ULONG
-KeepReadySockets(
-    _Inout_ PAFD_POLL_INFO Poll,
-    _Inout_opt_ fd_set *Set,
-    _In_ ULONG Events)
+AddReadySocket(
+    _Inout_ fd_set *Set,
+    _In_ u_int Room,
+    _In_ SOCKET Handle)
 {
-    PAFD_HANDLE Entry;
-    ULONG Index, Next = 0, Count = 0;
+    u_int Index;
 
-    if (!Set)
-        return 0;
     for (Index = 0; Index < Set->fd_count; Index++)
     {
-        Entry = FindPollEntry(Poll, Set->fd_array[Index], &Next);
-        if (!Entry || !(Entry->Events & Events))
-            continue;
-        /* A socket that is named twice is returned once */
-        Entry->Events &= ~Events;
-        Set->fd_array[Count++] = Set->fd_array[Index];
+        if (Set->fd_array[Index] == Handle)
+            return 0;
     }
-    Set->fd_count = Count;
+    if (Set->fd_count >= Room)
+        return 0;
+    Set->fd_array[Set->fd_count++] = Handle;
+    return 1;
+}
+
+/* The caller may pass one set for several, so all of them are emptied before the first socket is added.
+   A closed socket goes to the read set even if that did not name it; the set may have no room for more than it named. */
+static ULONG
+ReturnReadySockets(
+    _In_ const AFD_POLL_INFO *Poll,
+    _Inout_opt_ fd_set *ReadSet,
+    _Inout_opt_ fd_set *WriteSet,
+    _Inout_opt_ fd_set *ExceptSet)
+{
+    fd_set *Sets[] = { ReadSet, WriteSet, ExceptSet };
+    static const ULONG Events[] = { READ_EVENTS, WRITE_EVENTS, EXCEPT_EVENTS };
+    u_int Room[RTL_NUMBER_OF(Sets)];
+    ULONG Index, Kind, Count = 0;
+
+    for (Kind = 0; Kind < RTL_NUMBER_OF(Sets); Kind++)
+        Room[Kind] = Sets[Kind] ? max(Sets[Kind]->fd_count, 1) : 0;
+    for (Kind = 0; Kind < RTL_NUMBER_OF(Sets); Kind++)
+    {
+        if (Sets[Kind])
+            Sets[Kind]->fd_count = 0;
+    }
+    for (Index = 0; Index < Poll->HandleCount; Index++)
+    {
+        for (Kind = 0; Kind < RTL_NUMBER_OF(Sets); Kind++)
+        {
+            if (Sets[Kind] && (Poll->Handles[Index].Events & Events[Kind]))
+                Count += AddReadySocket(Sets[Kind], Room[Kind], Poll->Handles[Index].Handle);
+        }
+    }
     return Count;
 }
 
@@ -200,6 +208,7 @@ WSPSelect(
     _Out_opt_ LPINT ErrorPointer)
 {
     PAFD_POLL_INFO Poll = NULL;
+    BOOL IsAnswered = FALSE;
     NTSTATUS Status;
     INT Error, Ready = SOCKET_ERROR;
 
@@ -223,20 +232,18 @@ WSPSelect(
         else if (!NT_SUCCESS(Status))
             Error = WSAEINVAL;
         else
-            Error = RecordSocketErrors(Poll);
+            Error = RecordSocketErrors(Poll, ReadSet != NULL);
+        IsAnswered = NT_SUCCESS(Status) || Status == STATUS_TIMEOUT;
     }
-    if (Error == NO_ERROR)
+    if (IsAnswered)
     {
         _SEH2_TRY
         {
-            Ready = KeepReadySockets(Poll, ReadSet, READ_EVENTS);
-            Ready += KeepReadySockets(Poll, WriteSet, WRITE_EVENTS);
-            Ready += KeepReadySockets(Poll, ExceptSet, EXCEPT_EVENTS);
+            Ready = ReturnReadySockets(Poll, ReadSet, WriteSet, ExceptSet);
         }
         _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
         {
             Error = WSAEFAULT;
-            Ready = SOCKET_ERROR;
         }
         _SEH2_END;
     }
@@ -245,5 +252,5 @@ WSPSelect(
         HeapFree(GlobalHeap, 0, Poll);
     if (ErrorPointer)
         *ErrorPointer = Error;
-    return Ready;
+    return Error == NO_ERROR ? Ready : SOCKET_ERROR;
 }

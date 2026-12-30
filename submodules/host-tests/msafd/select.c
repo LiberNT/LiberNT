@@ -115,6 +115,8 @@ NTSTATUS NTAPI NtDeviceIoControlFile(HANDLE File, HANDLE Event, PIO_APC_ROUTINE 
     for (Index = 0; Index < Poll->HandleCount; Index++)
     {
         Poll->Handles[Index].Events &= State[Poll->Handles[Index].Handle - FIRST];
+        if (Closed[Poll->Handles[Index].Handle - FIRST])
+            Poll->Handles[Index].Events |= AFD_EVENT_CLOSE;
         Poll->Handles[Index].Status = STATUS_CONNECTION_REFUSED;
         Signalled += Poll->Handles[Index].Events != 0;
     }
@@ -226,7 +228,7 @@ CheckSets(void)
     FillSet(&Read, 0, 10);
     FillSet(&Write, 5, 1);
     FillSet(&Except, 0, 6);
-    CheckSelect("one socket in each set", NULL, 10, 3, 0);
+    CheckSelect("one socket in each set", NULL, 11, 3, 0);
     CheckSet("one socket in each set", "read", &Read, 5, 1);
     CheckSet("one socket in each set", "write", &Write, 5, 1);
     CheckSet("one socket in each set", "exception", &Except, 5, 1);
@@ -235,7 +237,91 @@ CheckSets(void)
     State[0] = AFD_EVENT_SEND;
     FillSet(&Write, 0, 2);
     Write.Sockets[1] = FIRST;
-    CheckSelect("the same socket twice", NULL, 1, 1, 0);
+    CheckSelect("the same socket twice", NULL, 2, 1, 0);
+}
+
+static void
+SetSockets(TEST_SET *Set, const char *Names)
+{
+    for (Set->Count = 0; *Names; Names++)
+        Set->Sockets[Set->Count++] = FIRST + (*Names - 'a');
+}
+
+static void
+CheckNames(const char *Name, const TEST_SET *Set, const char *Expected)
+{
+    char Names[SOCKETS + 1];
+    ULONG Index;
+
+    for (Index = 0; Index < Set->Count; Index++)
+        Names[Index] = (char)('a' + (Set->Sockets[Index] - FIRST));
+    Names[Index] = 0;
+    HOST_CHECK_MSG(!strcmp(Names, Expected), "%s: the set holds \"%s\", expected \"%s\"", Name, Names, Expected);
+}
+
+/* a and b can be read and written, c and d only written, e is silent */
+static void
+SetStates(void)
+{
+    Reset();
+    State[0] = State[1] = AFD_EVENT_RECEIVE | AFD_EVENT_SEND;
+    State[2] = State[3] = AFD_EVENT_SEND;
+}
+
+/* One set may stand for several: it gets the sockets that are ready for any of them, each once */
+static void
+CheckSharedSets(void)
+{
+    static const struct { const char *Sockets, *Read, *Write; } Cases[] =
+    {
+        { "c", "", "c" }, { "a", "a", "a" }, { "e", "", "" }, { "ca", "a", "ca" }, { "ac", "a", "ac" }, { "eca", "a", "ca" },
+        { "aec", "a", "ac" }, { "cabd", "ab", "cabd" }, { "cc", "", "c" }, { "aa", "a", "a" }, { "eaeca", "a", "ac" },
+    };
+    fd_set *Set = (fd_set *)&Read;
+    ULONG Index;
+    INT Error, Ready;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); Index++)
+    {
+        const char *Name = Cases[Index].Sockets, *Written = Cases[Index].Write;
+
+        SetStates();
+        SetSockets(&Read, Name);
+        Ready = WSPSelect(0, Set, NULL, Set, NULL, &Error);
+        HOST_CHECK_MSG(Ready == (INT)strlen(Cases[Index].Read), "%s, reading and exceptions: returned %d", Name, Ready);
+        CheckNames(Name, &Read, Cases[Index].Read);
+        SetSockets(&Read, Name);
+        Ready = WSPSelect(0, Set, Set, NULL, NULL, &Error);
+        HOST_CHECK_MSG(Ready == (INT)strlen(Written), "%s, reading and writing: returned %d", Name, Ready);
+        CheckNames(Name, &Read, Written);
+        SetSockets(&Read, Name);
+        Ready = WSPSelect(0, Set, Set, Set, NULL, &Error);
+        HOST_CHECK_MSG(Ready == (INT)strlen(Written), "%s, all three: returned %d", Name, Ready);
+        CheckNames(Name, &Read, Written);
+    }
+}
+
+static void
+CheckOrder(void)
+{
+    static const struct { const char *Read, *Write; INT Ready; const char *Readable, *Writable; } Cases[] =
+    {
+        { "ac", "ca", 3, "a", "ca" }, { "ca", "ac", 3, "a", "ac" }, { "ab", "ba", 4, "ab", "ba" }, { "ba", "ab", 4, "ba", "ab" },
+        { "ba", "dabc", 6, "ba", "adbc" }, { "aa", "aa", 2, "a", "a" }, { "aba", "", 2, "ab", "" }, { "eba", "ceb", 4, "ba", "cb" },
+    };
+    INT Error, Ready;
+    ULONG Index;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); Index++)
+    {
+        SetStates();
+        SetSockets(&Read, Cases[Index].Read);
+        SetSockets(&Write, Cases[Index].Write);
+        Ready = WSPSelect(0, (fd_set *)&Read, (fd_set *)&Write, NULL, NULL, &Error);
+        HOST_CHECK_MSG(Ready == Cases[Index].Ready, "%s and %s: returned %d", Cases[Index].Read, Cases[Index].Write, Ready);
+        CheckNames(Cases[Index].Read, &Read, Cases[Index].Readable);
+        CheckNames(Cases[Index].Write, &Write, Cases[Index].Writable);
+    }
 }
 
 static void
@@ -289,6 +375,48 @@ CheckEvents(void)
     CheckSet("closed during the wait", "read", &Read, 1, 1);
 }
 
+/* A socket that is closed during the wait goes to the read set, whoever named it */
+static void
+CheckClosed(void)
+{
+    static const struct { const char *Read, *Write, *Except; INT Ready; } Cases[] =
+    {
+        { "e", "", "", 1 }, { NULL, "e", "", SOCKET_ERROR }, { NULL, "", "e", SOCKET_ERROR }, { "f", "e", "", 1 }, { "f", "fe", "", 1 },
+        { "f", "", "e", 1 }, { "e", "e", "e", 1 }, { "fe", "fe", "", 1 }, { NULL, "e", "e", SOCKET_ERROR }, { "", "e", "", 1 },
+    };
+    ULONG Index;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); Index++)
+    {
+        INT Error = 0xbad, Ready;
+
+        Reset();
+        Closed[4] = TRUE;
+        Polled = 0;
+        SetSockets(&Read, Cases[Index].Read ? Cases[Index].Read : "");
+        SetSockets(&Write, Cases[Index].Write);
+        SetSockets(&Except, Cases[Index].Except);
+        Ready = WSPSelect(0, Cases[Index].Read ? (fd_set *)&Read : NULL, (fd_set *)&Write, (fd_set *)&Except, NULL, &Error);
+        HOST_CHECK_MSG(Ready == Cases[Index].Ready, "case %u: returned %d", Index, Ready);
+        HOST_CHECK_MSG(Error == (Ready == SOCKET_ERROR ? WSAENOTSOCK : 0), "case %u: error %d", Index, Error);
+        CheckNames("closed", &Read, Cases[Index].Read ? "e" : "");
+        CheckNames("closed", &Write, "");
+        CheckNames("closed", &Except, "");
+    }
+
+    /* The read set gets no more sockets than it named */
+    Reset();
+    Closed[4] = TRUE;
+    State[5] = AFD_EVENT_RECEIVE;
+    Polled = 0;
+    SetSockets(&Read, "f");
+    SetSockets(&Write, "e");
+    Read.Sockets[1] = 0x77;
+    HOST_CHECK(WSPSelect(0, (fd_set *)&Read, (fd_set *)&Write, NULL, NULL, NULL) == 1);
+    CheckNames("full", &Read, "f");
+    HOST_CHECK(Read.Sockets[1] == 0x77);
+}
+
 static void
 CheckErrors(void)
 {
@@ -333,7 +461,10 @@ int main(void)
 {
     CheckCounts();
     CheckSets();
+    CheckSharedSets();
+    CheckOrder();
     CheckEvents();
+    CheckClosed();
     CheckErrors();
     CheckPointers();
     return HOST_CHECK_DONE();
