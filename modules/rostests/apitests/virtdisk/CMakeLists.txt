@@ -5,6 +5,7 @@ list(APPEND SOURCE
     NtfsLogMount.c
     TxfReplayMount.c
     ShellMount.c
+    StorageDependency.c
     VhdMount.c
     UdfMount.c
     VirtDiskApi.c

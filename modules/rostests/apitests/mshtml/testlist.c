@@ -17,6 +17,8 @@ extern void func_IframeLocation(void);
 extern void func_DetachedDocument(void);
 extern void func_FrameObjects(void);
 extern void func_FrameOrigin(void);
+extern void func_FrameOriginVBScript(void);
+extern void func_FrameScriptAddress(void);
 extern void func_FrameWindowReads(void);
 extern void func_NestedScriptTurn(void);
 extern void func_PageResources(void);
@@ -38,6 +40,10 @@ extern void func_DocumentOleObject(void);
 extern void func_DocumentRefresh(void);
 extern void func_DocumentSave(void);
 extern void func_DocumentView(void);
+extern void func_DocumentModeLiteral(void);
+extern void func_DocumentPartialLoad(void);
+extern void func_FieldCover(void);
+extern void func_HostCallDownload(void);
 extern void func_DocumentPersistMoniker(void);
 extern void func_DocumentScriptState(void);
 extern void func_DocumentInitNewEvents(void);
@@ -109,6 +115,8 @@ const struct test winetest_testlist[] =
     { "DetachedDocument", func_DetachedDocument },
     { "FrameObjects", func_FrameObjects },
     { "FrameOrigin", func_FrameOrigin },
+    { "FrameOriginVBScript", func_FrameOriginVBScript },
+    { "FrameScriptAddress", func_FrameScriptAddress },
     { "FrameWindowReads", func_FrameWindowReads },
     { "NestedScriptTurn", func_NestedScriptTurn },
     { "PageResources", func_PageResources },
@@ -130,6 +138,10 @@ const struct test winetest_testlist[] =
     { "DocumentRefresh", func_DocumentRefresh },
     { "DocumentSave", func_DocumentSave },
     { "DocumentView", func_DocumentView },
+    { "DocumentModeLiteral", func_DocumentModeLiteral },
+    { "DocumentPartialLoad", func_DocumentPartialLoad },
+    { "FieldCover", func_FieldCover },
+    { "HostCallDownload", func_HostCallDownload },
     { "DocumentPersistMoniker", func_DocumentPersistMoniker },
     { "DocumentScriptState", func_DocumentScriptState },
     { "DocumentInitNewEvents", func_DocumentInitNewEvents },

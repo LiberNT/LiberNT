@@ -125,6 +125,10 @@ BOOLEAN
 KdpNetIsReady(VOID);
 
 VOID
+KdpNetSleep(
+    _In_ BOOLEAN Restore);
+
+VOID
 KdpNetSendCommand(
     _In_ PCSTR Command);
 

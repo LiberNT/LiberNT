@@ -26,14 +26,19 @@ static NTSTATUS
 Ndis6OpenParametersKey(
     _In_ PCWSTR Prefix,
     _In_ PCUNICODE_STRING Name,
+    _In_ BOOLEAN CreateIfMissing,
     _Out_ PHANDLE KeyHandle)
 {
     OBJECT_ATTRIBUTES ObjectAttributes;
     UNICODE_STRING KeyName;
     NTSTATUS Status;
+    SIZE_T Size = wcslen(Prefix) * sizeof(WCHAR) + Name->Length + sizeof(Ndis6ParametersKey);
+
+    if (Size > MAXUSHORT)
+        return STATUS_NAME_TOO_LONG;
 
     KeyName.Length = 0;
-    KeyName.MaximumLength = (USHORT)(wcslen(Prefix) * sizeof(WCHAR) + Name->Length + sizeof(Ndis6ParametersKey));
+    KeyName.MaximumLength = (USHORT)Size;
     KeyName.Buffer = ExAllocatePoolWithTag(PagedPool, KeyName.MaximumLength, NDIS6_TAG);
     if (KeyName.Buffer == NULL)
     {
@@ -45,6 +50,17 @@ Ndis6OpenParametersKey(
     RtlAppendUnicodeToString(&KeyName, Ndis6ParametersKey);
     InitializeObjectAttributes(&ObjectAttributes, &KeyName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     Status = ZwOpenKey(KeyHandle, KEY_ALL_ACCESS, &ObjectAttributes);
+    if (CreateIfMissing && Status == STATUS_OBJECT_NAME_NOT_FOUND)
+    {
+        /* A miniport INF with no driver-wide settings can omit Parameters. */
+        Status = ZwCreateKey(KeyHandle,
+                             KEY_ALL_ACCESS,
+                             &ObjectAttributes,
+                             0,
+                             NULL,
+                             REG_OPTION_NON_VOLATILE,
+                             NULL);
+    }
     ExFreePoolWithTag(KeyName.Buffer, NDIS6_TAG);
     return Status;
 }
@@ -86,13 +102,13 @@ NdisOpenConfigurationEx(
     {
         PNDIS6_PROTOCOL_DRIVER_BLOCK Block = Obj->NdisHandle;
 
-        Status = Ndis6OpenParametersKey(Ndis6ServicesKey, &Block->Characteristics.Name, &KeyHandle);
+        Status = Ndis6OpenParametersKey(Ndis6ServicesKey, &Block->Characteristics.Name, FALSE, &KeyHandle);
     }
     else if (Signature == NDIS6_DRIVER_BLOCK_SIGNATURE)
     {
         PNDIS6_DRIVER_BLOCK Block = Obj->NdisHandle;
 
-        Status = Ndis6OpenParametersKey(L"", &Block->RegistryPath, &KeyHandle);
+        Status = Ndis6OpenParametersKey(L"", &Block->RegistryPath, TRUE, &KeyHandle);
     }
     else if (Signature == NDIS6_FILTER_MODULE_SIGNATURE || Signature == NDIS6_FILTER_DRIVER_SIGNATURE)
     {
@@ -104,7 +120,7 @@ NdisOpenConfigurationEx(
             Block = Obj->NdisHandle;
 
         RtlInitUnicodeString(&Name, Block->ServiceNameBuffer);
-        Status = Ndis6OpenParametersKey(Ndis6ServicesKey, &Name, &KeyHandle);
+        Status = Ndis6OpenParametersKey(Ndis6ServicesKey, &Name, FALSE, &KeyHandle);
     }
     else
     {

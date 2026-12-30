@@ -136,9 +136,9 @@ static void device_info_from_bth_info( BLUETOOTH_DEVICE_INFO *info, const BTH_DE
     if (bth_info->flags & BDIF_ADDRESS)
         info->Address.ullLong = bth_info->address;
     info->ulClassofDevice = bth_info->classOfDevice;
-    info->fConnected = !!(bth_info->flags & BDIF_CONNECTED);
-    info->fRemembered = !!(bth_info->flags & BDIF_PERSONAL);
-    info->fAuthenticated = !!(bth_info->flags & BDIF_PAIRED);
+    info->fConnected = !!(bth_info->flags & (BDIF_CONNECTED | BDIF_LE_CONNECTED));
+    info->fRemembered = !!(bth_info->flags & (BDIF_PERSONAL | BDIF_LE_PERSONAL));
+    info->fAuthenticated = !!(bth_info->flags & (BDIF_PAIRED | BDIF_LE_PAIRED));
 
     if (bth_info->flags & BDIF_NAME)
         MultiByteToWideChar( CP_ACP, 0, bth_info->name, -1, info->szName, ARRAY_SIZE( info->szName ) );
@@ -600,51 +600,143 @@ struct discovery_lease
     struct list entry;
     ULONGLONG address;
     HANDLE handle;
+    HCMNOTIFICATION notify;
+    BOOL retired;
 };
 
 static struct list discovery_leases = LIST_INIT( discovery_leases );
 static SRWLOCK discovery_leases_lock = SRWLOCK_INIT;
 
-static HANDLE discovery_lease( HANDLE radio, BOOL enable )
+static BOOL discovery_set_flag( HANDLE radio, BOOL enabled )
 {
-    BLUETOOTH_RADIO_INFO info = {.dwSize = sizeof( info )};
-    struct discovery_lease *lease, *found = NULL;
-    HANDLE handle = NULL;
+    struct winebth_radio_set_flag_params params = {0};
+    DWORD bytes;
 
-    if (BluetoothGetRadioInfo( radio, &info ))
-        return NULL;
+    params.flag = LOCAL_RADIO_DISCOVERABLE;
+    params.enable = !!enabled;
+    return DeviceIoControl( radio, IOCTL_WINEBTH_RADIO_SET_FLAG, &params, sizeof(params), NULL, 0, &bytes, NULL );
+}
+
+static DWORD CALLBACK discovery_event( HCMNOTIFICATION notify, void *ctx, CM_NOTIFY_ACTION action,
+                                       CM_NOTIFY_EVENT_DATA *data, DWORD size )
+{
+    struct discovery_lease *lease = ctx;
+
+    if (action == CM_NOTIFY_ACTION_DEVICEQUERYREMOVE || action == CM_NOTIFY_ACTION_DEVICEREMOVEPENDING ||
+        action == CM_NOTIFY_ACTION_DEVICEREMOVECOMPLETE)
+    {
+        AcquireSRWLockExclusive( &discovery_leases_lock );
+        if (lease->handle)
+            CloseHandle( lease->handle );
+        lease->handle = NULL;
+        ReleaseSRWLockExclusive( &discovery_leases_lock );
+    }
+    else if (action == CM_NOTIFY_ACTION_DEVICEQUERYREMOVEFAILED)
+    {
+        BLUETOOTH_FIND_RADIO_PARAMS params = {.dwSize = sizeof(params)};
+        BLUETOOTH_RADIO_INFO info = {.dwSize = sizeof(info)};
+        HANDLE radio;
+        HBLUETOOTH_RADIO_FIND find = BluetoothFindFirstRadio( &params, &radio );
+
+        if (!find)
+            return ERROR_SUCCESS;
+        do
+        {
+            if (!BluetoothGetRadioInfo( radio, &info ) && info.address.ullLong == lease->address)
+            {
+                AcquireSRWLockExclusive( &discovery_leases_lock );
+                if (!lease->retired && !lease->handle && discovery_set_flag( radio, TRUE ))
+                    lease->handle = radio;
+                else
+                    CloseHandle( radio );
+                ReleaseSRWLockExclusive( &discovery_leases_lock );
+                break;
+            }
+            CloseHandle( radio );
+        } while (BluetoothFindNextRadio( find, &radio ));
+        BluetoothFindRadioClose( find );
+    }
+    return ERROR_SUCCESS;
+}
+
+static void discovery_release( struct discovery_lease *lease )
+{
+    if (lease->notify)
+        CM_Unregister_Notification( lease->notify );
+    if (lease->handle && lease->handle != INVALID_HANDLE_VALUE)
+        CloseHandle( lease->handle );
+    free( lease );
+}
+
+static BOOL discovery_lease( HANDLE radio, BOOL enable )
+{
+    BLUETOOTH_RADIO_INFO info = {.dwSize = sizeof(info)};
+    struct discovery_lease *lease, *found = NULL, *old = NULL;
+    DWORD error = BluetoothGetRadioInfo( radio, &info );
+
+    if (error)
+    {
+        SetLastError( error );
+        return FALSE;
+    }
     AcquireSRWLockExclusive( &discovery_leases_lock );
     LIST_FOR_EACH_ENTRY( lease, &discovery_leases, struct discovery_lease, entry )
     {
         if (lease->address == info.address.ullLong)
         {
-            found = lease;
+            if (enable && lease->handle)
+                found = lease;
+            else
+            {
+                list_remove( &lease->entry );
+                lease->retired = TRUE;
+                old = lease;
+            }
             break;
         }
     }
-    if (enable && !found && (found = calloc( 1, sizeof( *found ) )))
+    if (enable && !found)
     {
-        found->address = info.address.ullLong;
-        found->handle = ReOpenFile( radio, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, 0 );
-        if (found->handle == INVALID_HANDLE_VALUE)
-        {
-            free( found );
-            found = NULL;
-        }
+        CM_NOTIFY_FILTER filter = {0};
+
+        found = calloc( 1, sizeof(*found) );
+        if (!found)
+            error = ERROR_OUTOFMEMORY;
         else
-            list_add_tail( &discovery_leases, &found->entry );
-    }
-    if (found)
-    {
-        handle = found->handle;
-        if (!enable)
         {
-            list_remove( &found->entry );
-            free( found );
+            found->address = info.address.ullLong;
+            found->handle = ReOpenFile( radio, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, 0 );
+            if (found->handle == INVALID_HANDLE_VALUE)
+                error = GetLastError();
+            else
+            {
+                filter.cbSize = sizeof(filter);
+                filter.FilterType = CM_NOTIFY_FILTER_TYPE_DEVICEHANDLE;
+                filter.u.DeviceHandle.hTarget = radio;
+                error = CM_Register_Notification( &filter, found, discovery_event, &found->notify );
+                if (error)
+                    error = CM_MapCrToWin32Err( error, ERROR_INTERNAL_ERROR );
+            }
+            list_add_tail( &discovery_leases, &found->entry );
         }
+    }
+    if (!error && !discovery_set_flag( found ? found->handle : radio, enable ))
+    {
+        error = GetLastError();
+        ERR( "DeviceIoControl failed: %#lx\n", error );
+    }
+    if (error && found)
+    {
+        list_remove( &found->entry );
+        found->retired = TRUE;
     }
     ReleaseSRWLockExclusive( &discovery_leases_lock );
-    return handle;
+    if (old)
+        discovery_release( old );
+    if (error && found)
+        discovery_release( found );
+    SetLastError( error );
+    return !error;
 }
 #endif
 
@@ -683,31 +775,20 @@ BOOL WINAPI BluetoothEnableDiscovery( HANDLE radio, BOOL enabled )
         return FALSE;
     else
     {
+#ifdef __LIBERNT__
+        return discovery_lease( radio, enabled );
+#else
         struct winebth_radio_set_flag_params params = {0};
         BOOL ret;
         DWORD bytes;
 
         params.flag = LOCAL_RADIO_DISCOVERABLE;
         params.enable = !!enabled;
-#ifdef __LIBERNT__
-        {
-            HANDLE lease = discovery_lease( radio, enabled );
-
-            if (enabled && !lease)
-                return FALSE;
-            ret = DeviceIoControl( lease ? lease : radio, IOCTL_WINEBTH_RADIO_SET_FLAG, &params, sizeof( params ),
-                                   NULL, 0, &bytes, NULL );
-            if (!ret)
-                ERR("DeviceIoControl failed: %#lx\n", GetLastError());
-            if (!enabled && lease)
-                CloseHandle( lease );
-        }
-#else
         ret = DeviceIoControl( radio, IOCTL_WINEBTH_RADIO_SET_FLAG, &params, sizeof( params ), NULL, 0, &bytes, NULL );
         if (!ret)
             ERR("DeviceIoControl failed: %#lx\n", GetLastError());
-#endif
         return ret;
+#endif
     }
 }
 
@@ -750,8 +831,6 @@ struct bluetooth_auth_listener
 struct bluetooth_auth_wizard_listener
 {
     struct list entry;
-    ULONG refcount;
-
     BLUETOOTH_ADDRESS addr;
 };
 
@@ -799,8 +878,7 @@ static void CALLBACK tp_auth_callback_proc( TP_CALLBACK_INSTANCE *instance, void
     free( data );
 }
 
-static void bluetooth_auth_wizard_ask_response( struct bluetooth_auth_wizard_listener *listener,
-                                                const struct winebth_authentication_request *request )
+static void bluetooth_auth_wizard_ask_response( const struct winebth_authentication_request *request )
 {
     WCHAR *msg = NULL, title[1024], format[1024], name_or_addr[BLUETOOTH_MAX_NAME_SIZE];
     BLUETOOTH_FIND_RADIO_PARAMS find_params = {.dwSize = sizeof( find_params )};
@@ -819,7 +897,7 @@ static void bluetooth_auth_wizard_ask_response( struct bluetooth_auth_wizard_lis
         break;
     default:
         FIXME( "Unsupported authentication method: %d\n", request->auth_method );
-        goto done;
+        return;
     }
 
     addr.ullLong = request->device_info.address;
@@ -847,7 +925,7 @@ static void bluetooth_auth_wizard_ask_response( struct bluetooth_auth_wizard_lis
     if (!ret)
     {
         ERR("MessageBoxW failed: %lu\n", ret );
-        goto done;
+        return;
     }
 
     params.address = RtlUlonglongByteSwap( addr.ullLong ) >> 16;
@@ -859,7 +937,7 @@ static void bluetooth_auth_wizard_ask_response( struct bluetooth_auth_wizard_lis
     if (!radio_find)
     {
         ERR( "BluetoothFindFirstRadio failed: %lu\n", GetLastError() );
-        goto done;
+        return;
     }
 
     do {
@@ -877,18 +955,12 @@ static void bluetooth_auth_wizard_ask_response( struct bluetooth_auth_wizard_lis
     BluetoothFindRadioClose( radio_find );
     if (ret)
         ERR( "Failed to send pairing response: %lu\n", ret );
-done:
-    if (!--listener->refcount)
-    {
-        list_remove( &listener->entry );
-        free( listener );
-    }
 }
 
 static DWORD CALLBACK bluetooth_auth_event_callback( HCMNOTIFICATION notify, void *ctx, CM_NOTIFY_ACTION action,
                                                      CM_NOTIFY_EVENT_DATA *event_data, DWORD size )
 {
-    struct winebth_authentication_request *request = (struct winebth_authentication_request *)event_data->u.DeviceHandle.Data;
+    struct winebth_authentication_request *request;
     struct bluetooth_auth_listener *listener;
     BOOL try_wizard = TRUE;
 
@@ -896,7 +968,31 @@ static DWORD CALLBACK bluetooth_auth_event_callback( HCMNOTIFICATION notify, voi
 
     switch (action)
     {
+    case CM_NOTIFY_ACTION_DEVICEQUERYREMOVE:
+    case CM_NOTIFY_ACTION_DEVICEREMOVEPENDING:
+    case CM_NOTIFY_ACTION_DEVICEREMOVECOMPLETE:
+        break;
+    case CM_NOTIFY_ACTION_DEVICEQUERYREMOVEFAILED:
+    {
+        HANDLE handle = CreateFileW( WINEBTH_AUTH_DEVICE_PATH, GENERIC_READ | GENERIC_WRITE,
+                                     FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL );
+        DWORD bytes;
+
+        if (handle == INVALID_HANDLE_VALUE)
+            ERR( "Reopening authentication device failed: %lu\n", GetLastError() );
+        else
+        {
+            if (!DeviceIoControl( handle, IOCTL_WINEBTH_AUTH_REGISTER, NULL, 0, NULL, 0, &bytes, NULL ))
+                ERR( "Restoring authentication forwarding failed: %lu\n", GetLastError() );
+            CloseHandle( handle );
+        }
+        break;
+    }
     case CM_NOTIFY_ACTION_DEVICECUSTOMEVENT:
+        if (!event_data || size < offsetof(CM_NOTIFY_EVENT_DATA, u.DeviceHandle.Data) + sizeof(*request) ||
+            event_data->u.DeviceHandle.DataSize < sizeof(*request))
+            break;
+        request = (struct winebth_authentication_request *)event_data->u.DeviceHandle.Data;
         if (!IsEqualGUID( &event_data->u.DeviceHandle.EventGuid, &GUID_WINEBTH_AUTHENTICATION_REQUEST ))
         {
             FIXME( "Unexpected EventGUID: %s\n", debugstr_guid(&event_data->u.DeviceHandle.EventGuid) );
@@ -935,8 +1031,9 @@ static DWORD CALLBACK bluetooth_auth_event_callback( HCMNOTIFICATION notify, voi
             {
                 if (listener->addr.ullLong == request->device_info.address)
                 {
-                    bluetooth_auth_wizard_ask_response( listener, request );
-                    break;
+                    ReleaseSRWLockExclusive( &bluetooth_auth_lock );
+                    bluetooth_auth_wizard_ask_response( request );
+                    return ERROR_SUCCESS;
                 }
             }
         }
@@ -963,6 +1060,12 @@ static DWORD bluetooth_auth_register( void )
     if (winebth_auth == INVALID_HANDLE_VALUE)
         return GetLastError();
 
+    if (!DeviceIoControl( winebth_auth, IOCTL_WINEBTH_AUTH_REGISTER, NULL, 0, NULL, 0, &bytes, NULL ))
+    {
+        ret = GetLastError();
+        CloseHandle( winebth_auth );
+        return ret;
+    }
     handle_filter.cbSize = sizeof( handle_filter );
     handle_filter.FilterType = CM_NOTIFY_FILTER_TYPE_DEVICEHANDLE;
     handle_filter.u.DeviceHandle.hTarget = winebth_auth;
@@ -975,9 +1078,6 @@ static DWORD bluetooth_auth_register( void )
         CloseHandle( winebth_auth );
         return CM_MapCrToWin32Err( ret, ERROR_INTERNAL_ERROR );
     }
-
-    if (!DeviceIoControl( winebth_auth, IOCTL_WINEBTH_AUTH_REGISTER, NULL, 0, NULL, 0, &bytes, NULL ))
-        ret = GetLastError();
 
     CloseHandle( winebth_auth );
     return ret;
@@ -1011,7 +1111,7 @@ DWORD WINAPI BluetoothRegisterForAuthenticationEx( const BLUETOOTH_DEVICE_INFO *
     listener->user_data = param;
 
     AcquireSRWLockExclusive( &bluetooth_auth_lock );
-    if (list_empty( &bluetooth_auth_listeners ))
+    if (!bluetooth_auth_event_notify)
     {
         ret = bluetooth_auth_register();
         if (ret)
@@ -1029,6 +1129,26 @@ DWORD WINAPI BluetoothRegisterForAuthenticationEx( const BLUETOOTH_DEVICE_INFO *
 
     *out = listener;
     ret = ERROR_SUCCESS;
+    return ret;
+}
+
+static DWORD bluetooth_auth_release( void )
+{
+    HCMNOTIFICATION notify = NULL;
+    DWORD ret = ERROR_SUCCESS;
+
+    if (list_empty( &bluetooth_auth_listeners ) && list_empty( &bluetooth_auth_wizard_listeners ))
+    {
+        notify = bluetooth_auth_event_notify;
+        bluetooth_auth_event_notify = NULL;
+    }
+    ReleaseSRWLockExclusive( &bluetooth_auth_lock );
+    if (notify)
+    {
+        ret = CM_Unregister_Notification( notify );
+        if (ret)
+            ERR( "CM_Unregister_Notification failed: %#lx\n", ret );
+    }
     return ret;
 }
 
@@ -1050,14 +1170,8 @@ BOOL WINAPI BluetoothUnregisterAuthentication( HBLUETOOTH_AUTHENTICATION_REGISTR
 
     AcquireSRWLockExclusive( &bluetooth_auth_lock );
     list_remove( &listener->entry );
-    if (list_empty( &bluetooth_auth_listeners ))
-    {
-        ret = CM_Unregister_Notification( bluetooth_auth_event_notify );
-        if (ret)
-            ERR( "CM_Unregister_Notification failed: %#lx\n", ret );
-    }
-    ReleaseSRWLockExclusive( &bluetooth_auth_lock );
-
+    ret = bluetooth_auth_release();
+    free( listener );
     SetLastError( ret );
     return !ret;
 }
@@ -1142,123 +1256,159 @@ DWORD WINAPI BluetoothSendAuthenticationResponseEx( HANDLE handle_radio, BLUETOO
     return ret;
  }
 
+struct radio_auth_request
+{
+    SRWLOCK lock;
+    HANDLE radio;
+    OVERLAPPED ovl;
+    BOOL pending;
+};
+
+static DWORD CALLBACK radio_auth_event( HCMNOTIFICATION notify, void *ctx, CM_NOTIFY_ACTION action,
+                                        CM_NOTIFY_EVENT_DATA *data, DWORD size )
+{
+    struct radio_auth_request *auth = ctx;
+
+    if (action == CM_NOTIFY_ACTION_DEVICEQUERYREMOVE || action == CM_NOTIFY_ACTION_DEVICEREMOVEPENDING ||
+        action == CM_NOTIFY_ACTION_DEVICEREMOVECOMPLETE)
+    {
+        HANDLE completion = NULL;
+
+        AcquireSRWLockExclusive( &auth->lock );
+        if (auth->radio != INVALID_HANDLE_VALUE)
+        {
+            if (auth->pending)
+            {
+                completion = auth->ovl.hEvent;
+                CancelIoEx( auth->radio, &auth->ovl );
+            }
+            CloseHandle( auth->radio );
+            auth->radio = INVALID_HANDLE_VALUE;
+        }
+        ReleaseSRWLockExclusive( &auth->lock );
+        if (completion)
+            WaitForSingleObject( completion, INFINITE );
+    }
+    return ERROR_SUCCESS;
+}
+
+static DWORD bluetooth_authenticate_radio( HANDLE radio, BOOL owned, BLUETOOTH_DEVICE_INFO *info )
+{
+    struct radio_auth_request auth = {0};
+    struct bluetooth_auth_wizard_listener wizard;
+    CM_NOTIFY_FILTER filter = {0};
+    HCMNOTIFICATION notify;
+    BTH_DEVICE_INFO bond;
+    BTH_ADDR address = RtlUlonglongByteSwap( info->Address.ullLong ) >> 16;
+    DWORD ret = ERROR_SUCCESS, bytes = 0;
+
+    auth.ovl.hEvent = CreateEventW( NULL, TRUE, FALSE, NULL );
+    if (!auth.ovl.hEvent)
+    {
+        ret = GetLastError();
+        if (owned)
+            CloseHandle( radio );
+        return ret;
+    }
+    auth.radio = ReOpenFile( radio, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_FLAG_OVERLAPPED );
+    if (auth.radio == INVALID_HANDLE_VALUE)
+    {
+        ret = GetLastError();
+        CloseHandle( auth.ovl.hEvent );
+        if (owned)
+            CloseHandle( radio );
+        return ret;
+    }
+
+    filter.cbSize = sizeof(filter);
+    filter.FilterType = CM_NOTIFY_FILTER_TYPE_DEVICEHANDLE;
+    filter.u.DeviceHandle.hTarget = radio;
+    ret = CM_Register_Notification( &filter, &auth, radio_auth_event, &notify );
+    if (owned)
+        CloseHandle( radio );
+    if (ret)
+    {
+        CloseHandle( auth.radio );
+        CloseHandle( auth.ovl.hEvent );
+        return CM_MapCrToWin32Err( ret, ERROR_INTERNAL_ERROR );
+    }
+
+    AcquireSRWLockExclusive( &bluetooth_auth_lock );
+    if (!bluetooth_auth_event_notify)
+        ret = bluetooth_auth_register();
+    wizard.addr = info->Address;
+    list_add_tail( &bluetooth_auth_wizard_listeners, &wizard.entry );
+    ReleaseSRWLockExclusive( &bluetooth_auth_lock );
+
+    if (!ret)
+    {
+        AcquireSRWLockExclusive( &auth.lock );
+        if (auth.radio == INVALID_HANDLE_VALUE)
+            ret = ERROR_CANCELLED;
+        else if (!DeviceIoControl( auth.radio, IOCTL_WINEBTH_RADIO_START_AUTH, &address, sizeof(address),
+                                   &bond, sizeof(bond), &bytes, &auth.ovl ))
+            ret = GetLastError();
+        auth.pending = ret == ERROR_IO_PENDING;
+        ReleaseSRWLockExclusive( &auth.lock );
+        if (ret == ERROR_IO_PENDING)
+        {
+            WaitForSingleObject( auth.ovl.hEvent, INFINITE );
+            AcquireSRWLockExclusive( &auth.lock );
+            auth.pending = FALSE;
+            if (auth.radio == INVALID_HANDLE_VALUE)
+                ret = ERROR_CANCELLED;
+            else
+                ret = GetOverlappedResult( auth.radio, &auth.ovl, &bytes, FALSE ) ? ERROR_SUCCESS : GetLastError();
+            ReleaseSRWLockExclusive( &auth.lock );
+        }
+        if (!ret)
+        {
+            if (bytes == sizeof(bond) && (bond.flags & (BDIF_PAIRED | BDIF_LE_PAIRED)))
+                device_info_from_bth_info( info, &bond );
+            else
+                ret = ERROR_NOT_AUTHENTICATED;
+        }
+    }
+
+    CM_Unregister_Notification( notify );
+    if (auth.radio != INVALID_HANDLE_VALUE)
+        CloseHandle( auth.radio );
+    CloseHandle( auth.ovl.hEvent );
+    AcquireSRWLockExclusive( &bluetooth_auth_lock );
+    list_remove( &wizard.entry );
+    bluetooth_auth_release();
+    return ret;
+}
+
 DWORD WINAPI BluetoothAuthenticateDeviceEx( HWND parent, HANDLE handle_radio, BLUETOOTH_DEVICE_INFO *device_info,
                                             BLUETOOTH_OOB_DATA_INFO *oob_info,
                                             AUTHENTICATION_REQUIREMENTS auth_req )
 {
-    OVERLAPPED ovl = {0};
-    struct bluetooth_auth_wizard_listener *listener;
-    BOOL wizard_listener_exists;
-    BTH_ADDR device_addr;
-    BOOL success;
-    DWORD ret, bytes;
-#ifdef __LIBERNT__
-    HANDLE auth_radio;
-#endif
+    BLUETOOTH_FIND_RADIO_PARAMS find_params = {.dwSize = sizeof( find_params )};
+    HBLUETOOTH_RADIO_FIND radio_find;
+    DWORD ret;
 
     FIXME( "(%p, %p, %p, %p, %d): semi-stub!\n", parent, handle_radio, device_info, oob_info, auth_req );
 
-    if (!device_info || auth_req < MITMProtectionNotRequired || auth_req > MITMProtectionNotDefined)
+    if (!device_info || device_info->dwSize != sizeof(*device_info) ||
+        auth_req < MITMProtectionNotRequired || auth_req > MITMProtectionNotDefined)
         return ERROR_INVALID_PARAMETER;
-    if (device_info->dwSize != sizeof( *device_info ))
-        return ERROR_REVISION_MISMATCH;
+    if (handle_radio)
+        return bluetooth_authenticate_radio( handle_radio, FALSE, device_info );
 
-    TRACE( "Initiating pairing with %s\n", debugstr_addr( device_info->Address.rgBytes ) );
-    if (!handle_radio)
+    radio_find = BluetoothFindFirstRadio( &find_params, &handle_radio );
+    if (!radio_find)
     {
-        BLUETOOTH_FIND_RADIO_PARAMS find_params = {.dwSize = sizeof( find_params )};
-        HBLUETOOTH_RADIO_FIND radio_find;
-
-        radio_find = BluetoothFindFirstRadio( &find_params, &handle_radio );
         ret = GetLastError();
-        if (!radio_find)
-            return ret == ERROR_NO_MORE_ITEMS ? ERROR_NOT_FOUND : ret;
-        do {
-            ret = BluetoothAuthenticateDeviceEx( parent, handle_radio, device_info, oob_info, auth_req );
-            CloseHandle( handle_radio );
-            if (!ret || ret == ERROR_NO_MORE_ITEMS)
-                break;
-        } while (BluetoothFindNextRadio( radio_find, &handle_radio ));
-
-        BluetoothFindRadioClose( radio_find );
-        return ret;
+        return ret == ERROR_NO_MORE_ITEMS ? ERROR_NOT_FOUND : ret;
     }
-
-    AcquireSRWLockExclusive( &bluetooth_auth_lock );
-    if (list_empty( &bluetooth_auth_listeners ) && list_empty( &bluetooth_auth_wizard_listeners ))
+    do
     {
-        ret = bluetooth_auth_register();
-        if (ret)
-        {
-            ReleaseSRWLockExclusive( &bluetooth_auth_lock );
-            return ret;
-        }
-    }
-
-    wizard_listener_exists = FALSE;
-    LIST_FOR_EACH_ENTRY( listener, &bluetooth_auth_wizard_listeners, struct bluetooth_auth_wizard_listener, entry )
-    {
-        if (listener->addr.ullLong == device_info->Address.ullLong)
-        {
-            listener->refcount++;
-            wizard_listener_exists = TRUE;
+        ret = bluetooth_authenticate_radio( handle_radio, TRUE, device_info );
+        if (!ret || ret == ERROR_NO_MORE_ITEMS || ret == ERROR_CANCELLED || ret == ERROR_OPERATION_ABORTED)
             break;
-        }
-    }
-    if (!wizard_listener_exists)
-    {
-        listener = calloc( 1, sizeof( *listener ) );
-        if (!listener)
-        {
-            ReleaseSRWLockExclusive( &bluetooth_auth_lock );
-            return ERROR_OUTOFMEMORY;
-        }
-        listener->addr = device_info->Address;
-        list_add_tail( &bluetooth_auth_wizard_listeners, &listener->entry );
-    }
-    ReleaseSRWLockExclusive( &bluetooth_auth_lock );
-
-#ifdef __LIBERNT__
-    auth_radio = ReOpenFile( handle_radio, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                             FILE_FLAG_OVERLAPPED );
-    if (auth_radio == INVALID_HANDLE_VALUE)
-        return GetLastError();
-    ovl.hEvent = CreateEventW( NULL, TRUE, FALSE, NULL );
-    device_addr = RtlUlonglongByteSwap( device_info->Address.ullLong ) >> 16;
-    success = DeviceIoControl( auth_radio, IOCTL_WINEBTH_RADIO_START_AUTH, &device_addr, sizeof( device_addr ),
-                               NULL, 0, &bytes, &ovl );
-    ret = ERROR_SUCCESS;
-    if (!success)
-    {
-        ret = GetLastError();
-        if (ret == ERROR_IO_PENDING)
-        {
-            ret = ERROR_SUCCESS;
-            if (!GetOverlappedResult( auth_radio, &ovl, &bytes, TRUE ))
-                ret = GetLastError();
-        }
-    }
-    CloseHandle( ovl.hEvent );
-    CloseHandle( auth_radio );
-#else
-    ovl.hEvent = CreateEventW( NULL, TRUE, FALSE, NULL );
-    device_addr = RtlUlonglongByteSwap( device_info->Address.ullLong ) >> 16;
-    success = DeviceIoControl( handle_radio, IOCTL_WINEBTH_RADIO_START_AUTH, &device_addr, sizeof( device_addr ),
-                               NULL, 0, &bytes, &ovl );
-    ret = ERROR_SUCCESS;
-    if (!success)
-    {
-        ret = GetLastError();
-        if (ret == ERROR_IO_PENDING)
-        {
-            ret = ERROR_SUCCESS;
-            if (!GetOverlappedResult( handle_radio, &ovl, &bytes, TRUE ))
-                ret = GetLastError();
-        }
-    }
-    CloseHandle( ovl.hEvent );
-#endif
-
+    } while (BluetoothFindNextRadio( radio_find, &handle_radio ));
+    BluetoothFindRadioClose( radio_find );
     return ret;
 }
 

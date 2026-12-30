@@ -511,6 +511,7 @@ struct metadata
     unsigned int ref;
     unsigned int def;
     unsigned int extends;
+    unsigned int param_index;
     /* get/put methods */
     unsigned int class_property;
     unsigned int iface_property;
@@ -550,6 +551,7 @@ struct _type_t {
   const char *param_name;         /* used to build c_name of a parameterized type, when used as a parameter */
   const char *short_name;         /* widl specific short name */
   const char *winmd_short_name;   /* metadata short name for parameterized type */
+  const typeref_list_t *winmd_params;
   unsigned int typestring_offset;
   unsigned int ptrdesc;           /* used for complex structs */
   int typelib_idx;

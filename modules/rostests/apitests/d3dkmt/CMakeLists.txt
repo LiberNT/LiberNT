@@ -26,6 +26,7 @@ list(APPEND SOURCE
     d3dkmt_residency.c
     d3dkmt_gpummucaps.c
     d3dkmt_gpuva.c
+    d3dkmt_gpuva_update.c
     d3dkmt_softgpu_lifetime.c
     d3dkmt_softgpu_occlusion.c
     d3dkmt_softgpu_tdr.c
@@ -44,6 +45,7 @@ list(APPEND SOURCE
     d3dkmt_gpuvareserve.c
     d3dkmt_broadcast_signal.c
     d3dkmt_gpusync.c
+    d3dkmt_heldcontext.c
     d3dkmt_syncshare.c
     d3dkmt_stubparity.c
     d3dkmt_badptr.c

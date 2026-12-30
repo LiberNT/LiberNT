@@ -2715,6 +2715,27 @@ static void test_RtlFormatMessage(void)
     testfmt( L"%1!04X!", L"BEEF", 0, FALSE, 0xbeef );
     testfmt( L"%1!Saa!", L"testaa", 0, FALSE, "test" );
     testfmt( L"%.%%%Z%n%t%r%!% ", L".%Z\r\n\t\r! ", 0, FALSE );
+#ifdef __LIBERNT__
+    testfmt( L"a%bb", L"a b", 0, FALSE );
+    testfmt( L"a%bbcd", L"a\r\nbcd", 4, FALSE );
+    testfmt( L"a%b%bcd", L"a\r\ncd", 4, FALSE );
+
+    status = fmt( L"a%b%1", 0, TRUE, FALSE, buffer, sizeof(L"a %1"), &size );
+    ok( !status, "failed %lx\n", status );
+    ok( !memcmp( buffer, L"a %1", sizeof(L"a %1") ), "got %s\n", wine_dbgstr_wn(buffer, 5) );
+    ok( size == sizeof(L"a %1"), "wrong size %lu\n", size );
+
+    status = fmt( L"a%bbcd", 4, TRUE, FALSE, buffer, sizeof(L"a\r\nbcd"), &size );
+    ok( !status, "failed %lx\n", status );
+    ok( !memcmp( buffer, L"a\r\nbcd", sizeof(L"a\r\nbcd") ), "got %s\n", wine_dbgstr_wn(buffer, 7) );
+    ok( size == sizeof(L"a\r\nbcd"), "wrong size %lu\n", size );
+
+    lstrcpyW( buffer, L"xx" );
+    status = fmt( L"%b", 0, TRUE, FALSE, buffer, sizeof(WCHAR), &size );
+    ok( status == STATUS_BUFFER_OVERFLOW, "failed %lx\n", status );
+    ok( !lstrcmpW( buffer, L" x" ), "got %s\n", wine_dbgstr_w(buffer) );
+    ok( size == 0xdeadbeef, "wrong size %lu\n", size );
+#endif
     testfmt( L"%1!*.*u!,%1!*.*u!", L"  001, 0002", 0, FALSE, 5, 3, 1, 4, 2 );
     testfmt( L"%1!*.*u!,%3!*.*u!", L"  001,  0002", 0, FALSE, 5, 3, 1, 6, 4, 2 );
     testfmt( L"%1", L"(null)", 0, FALSE, NULL );

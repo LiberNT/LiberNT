@@ -1,0 +1,64 @@
+/*
+ * PROJECT:     LiberNT Object Picker
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Indonesian resource file
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_INDONESIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_RIGHT_TO_LEFT "0"
+    IDS_SELECT_USERS "Pilih Pengguna"
+    IDS_SELECT_GROUPS "Pilih Grup"
+    IDS_SELECT_BOTH "Pilih Pengguna atau Grup"
+    IDS_SELECT_USER "Pilih Pengguna"
+    IDS_SELECT_GROUP "Pilih Grup"
+    IDS_SELECT_ONE "Pilih Pengguna atau Grup"
+    IDS_ADVANCED_TITLE "%1 (Tingkat Lanjut)"
+    IDS_NOT_FOUND_TITLE "Nama Tidak Ditemukan"
+    IDS_MULTIPLE_TITLE "Beberapa Nama Ditemukan"
+    IDS_TYPES_TITLE "Tipe Objek"
+    IDS_LOCATIONS_TITLE "Lokasi"
+    IDS_KINDS + 1 "Pengguna"
+    IDS_KINDS + 2 "Grup"
+    IDS_KINDS + 3 "Pengguna atau Grup"
+    IDS_KINDS + 4 "Prinsipal keamanan bawaan"
+    IDS_KINDS + 5 "Pengguna atau Prinsipal keamanan bawaan"
+    IDS_KINDS + 6 "Grup atau Prinsipal keamanan bawaan"
+    IDS_KINDS + 7 "Pengguna, Grup, atau Prinsipal keamanan bawaan"
+    IDS_LABEL_TYPES "&Pilih tipe objek ini:"
+    IDS_LABEL_LOCATION "&Dari lokasi ini:"
+    IDS_LABEL_NAMES "&Masukkan nama objek yang akan dipilih:"
+    IDS_LABEL_NAME "&Masukkan nama objek:"
+    IDS_BUTTON_TYPES "Tipe &Objek..."
+    IDS_BUTTON_LOCATIONS "&Lokasi..."
+    IDS_BUTTON_CHECK "Pe&riksa Nama"
+    IDS_BUTTON_ADVANCED "&Tingkat Lanjut..."
+    IDS_BUTTON_FIND "&Cari Sekarang"
+    IDS_BUTTON_STOP "&Hentikan"
+    IDS_BUTTON_OK "OK"
+    IDS_BUTTON_CANCEL "Batal"
+    IDS_BUTTON_CLOSE "Tutup"
+    IDS_CORRECT "Per&baiki informasi objek ini dan cari lagi"
+    IDS_REMOVE "Hap&us ""%1"" dari pilihan"
+    IDS_MATCHES "&Nama yang cocok:"
+    IDS_RESULTS "Ha&sil pencarian:"
+    IDS_TYPES_TOP "Pilih tipe objek yang ingin Anda temukan."
+    IDS_TYPES_LIST "Tipe &objek:"
+    IDS_LOCATIONS_TOP "Pilih lokasi yang ingin Anda cari."
+    IDS_LOCATIONS_LIST "&Lokasi:"
+    IDS_COLUMN_NAME "Nama"
+    IDS_COLUMN_FOLDER "Dalam Folder"
+    IDS_NOT_FOUND "Objek bernama ""%1"" tidak dapat ditemukan. Periksa tipe objek, lokasi, dan ejaan namanya, atau hapus objek ini dari pilihan."
+    IDS_OTHER_PLACE "Objek berikut bukan dari lokasi yang dipilih sehingga tidak valid:\n%1"
+    IDS_MULTIPLE "Lebih dari satu objek cocok dengan nama ""%1"". Pilih satu atau beberapa nama dari daftar ini, atau masukkan kembali namanya."
+    IDS_ONE_NAME "Hanya satu nama yang dapat dimasukkan, dan nama tidak boleh berisi titik koma. Masukkan nama yang valid."
+    IDS_CHECKING "Memeriksa nama..."
+    IDS_SEARCHING "Mencari..."
+    IDS_FOUND "Ditemukan: %1!Iu!"
+    IDS_NO_ANSWER "Nama tidak dapat diperiksa di %1.\n%2"
+    IDS_CANNOT_LIST "%1 tidak menampilkan semua pengguna dan grupnya. Anda tetap dapat mengetikkan nama.\n%2"
+    IDS_NO_MEMORY "Memori tidak cukup untuk mencari."
+END

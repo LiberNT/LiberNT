@@ -48,6 +48,8 @@ static const WMI_ASSOCIATION WmiAssociations[] =
       { { L"Win32_DiskPartition" }, { L"Win32_LogicalDisk" } } },
     { L"Win32_NetworkAdapterSetting", { L"Element", L"Setting" },
       { { L"Win32_NetworkAdapter" }, { L"Win32_NetworkAdapterConfiguration" } } },
+    { L"Win32_USBControllerDevice", { L"Antecedent", L"Dependent" },
+      { { L"Win32_USBController" }, { L"Win32_PnPEntity" } } },
 };
 
 static BOOL

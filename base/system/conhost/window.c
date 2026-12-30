@@ -1746,7 +1746,17 @@ static void record_key_input( struct console *console, BOOL down, WPARAM wparam,
     if (wparam == VK_PACKET)
     {
         ir.Event.KeyEvent.wVirtualScanCode  = 0;
+#ifdef __LIBERNT__
+        {
+            MSG msg = { console->win, WM_KEYDOWN, wparam, lparam };
+
+            TranslateMessage( &msg );
+            if (PeekMessageW( &msg, console->win, WM_CHAR, WM_CHAR, PM_REMOVE ))
+                ir.Event.KeyEvent.uChar.UnicodeChar = msg.wParam;
+        }
+#else
         ir.Event.KeyEvent.uChar.UnicodeChar = HIWORD(lparam);
+#endif
         write_console_input( console, &ir, 1, TRUE );
         return;
     }
@@ -1983,7 +1993,15 @@ static LRESULT WINAPI font_preview_proc( HWND hwnd, UINT msg, WPARAM wparam, LPA
 
                 old_font = SelectObject( ps.hdc, font );
                 bkcolor = get_color( di, IDC_FNT_COLOR_BK );
+#ifdef __LIBERNT__
+                {
+                    HBRUSH bkbrush = CreateSolidBrush( bkcolor );
+                    FillRect( ps.hdc, &ps.rcPaint, bkbrush );
+                    DeleteObject( bkbrush );
+                }
+#else
                 FillRect( ps.hdc, &ps.rcPaint, CreateSolidBrush( bkcolor ));
+#endif
                 SetBkColor( ps.hdc, bkcolor );
                 SetTextColor( ps.hdc, get_color( di, IDC_FNT_COLOR_FG ));
                 len = LoadStringW( GetModuleHandleW(NULL), IDS_FNT_PREVIEW, buf, ARRAY_SIZE(buf) );
@@ -3396,7 +3414,11 @@ BOOL init_window( struct console *console )
     wndclass.hCursor       = LoadCursorW( 0, (const WCHAR *)IDC_ARROW );
     wndclass.hbrBackground = GetStockObject( BLACK_BRUSH );
     wndclass.lpszMenuName  = NULL;
+#ifdef __LIBERNT__
+    wndclass.lpszClassName = L"ConsoleWindowClass";
+#else
     wndclass.lpszClassName = L"WineConsoleClass";
+#endif
     RegisterClassW(&wndclass);
 
     if (!CreateWindowW( wndclass.lpszClassName, NULL,
@@ -3433,7 +3455,11 @@ void init_message_window( struct console *console )
     wndclass.hCursor       = 0;
     wndclass.hbrBackground = GetStockObject( BLACK_BRUSH );
     wndclass.lpszMenuName  = NULL;
+#ifdef __LIBERNT__
+    wndclass.lpszClassName = L"PseudoConsoleWindow";
+#else
     wndclass.lpszClassName = L"WineConsoleClass";
+#endif
     RegisterClassW(&wndclass);
 
     CreateWindowW( wndclass.lpszClassName, NULL,

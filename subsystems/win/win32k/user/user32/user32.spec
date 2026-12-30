@@ -873,7 +873,7 @@
 2505 stdcall -version=0xA00+ HandleDelegatedInput(ptr long) NtUserHandleDelegatedInput
 2530 stdcall -noname -version=0x602+ User32Ordinal2530(ptr ptr)
 2546 stdcall -noname -version=0xA00+ RegisterTouchPadCapable(long)
-2557 stdcall -noname -version=0xA00+ TransformPoint(ptr long long long)
+2557 stdcall -noname -version=0xA00+ TransformPoint(ptr long long)
 2561 stdcall -noname -version=0xA00+ EnableMouseInPointerForThread() NtUserEnableMouseInPointerForThread
 2569 stdcall -noname -version=0x602+ GetModernAppWindow(ptr)
 2573 stdcall -noname -version=0x602+ IsShellFrameWindow(ptr)

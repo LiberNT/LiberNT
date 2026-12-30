@@ -14,11 +14,10 @@
 #define DYNAMIC_PORT_LAST  65535
 
 typedef struct _PORT_SET {
-    RTL_BITMAP ProtoBitmap;
-    PVOID ProtoBitBuffer;
-    UINT StartingPort;
-    UINT PortsToOversee;
-    UINT NextPort;
+    PULONG Bits;
+    ULONG First;
+    ULONG Last;
+    ULONG Next;
     KSPIN_LOCK Lock;
 } PORT_SET, *PPORT_SET;
 

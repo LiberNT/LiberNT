@@ -10,6 +10,7 @@
 #include "../d3d11/nativeadapter.h"
 #include "native12_device.h"
 #include "native12_objects.h"
+#include "native12_depth.h"
 #include <assert.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d12);
@@ -298,7 +299,7 @@ static HRESULT APIENTRY Native12CreateContext(D3D12DDI_HRTCOMMANDQUEUE queue, D3
     HRESULT hr = device->kernel_callbacks.pfnCreateContextCb(device->runtime_device, args);
     TRACE("queue %p, node %u, engine affinity %#x, flags %#x, context %p, hr %#lx.\n", queue.handle,
             args->NodeOrdinal, args->EngineAffinity, args->Flags.Value, args->hContext, hr);
-    if (SUCCEEDED(hr)) Native12QueueAddContext(queue.handle, args->hContext);
+    if (SUCCEEDED(hr)) Native12QueueAddContext(queue.handle, args->hContext, args->NodeOrdinal);
     return hr;
 }
 
@@ -310,7 +311,7 @@ static HRESULT APIENTRY Native12CreateContextVirtual(D3D12DDI_HRTCOMMANDQUEUE qu
     HRESULT hr = device->kernel_callbacks.pfnCreateContextVirtualCb(device->runtime_device, args);
     TRACE("queue %p, node %u, engine affinity %#x, flags %#x, context %p, hr %#lx.\n", queue.handle,
             args->NodeOrdinal, args->EngineAffinity, args->Flags.Value, args->hContext, hr);
-    if (SUCCEEDED(hr)) Native12QueueAddContext(queue.handle, args->hContext);
+    if (SUCCEEDED(hr)) Native12QueueAddContext(queue.handle, args->hContext, args->NodeOrdinal);
     return hr;
 }
 
@@ -424,6 +425,7 @@ static HRESULT APIENTRY Native12Allocate(D3D12DDI_HRTDEVICE handle, D3D12DDICB_A
         }
     }
 
+    Native12NameDisplay(&device->display_requests, args->hResource, args->NumAllocations, info);
     D3DDDICB_ALLOCATE allocate = {};
     allocate.pPrivateDriverData = args->pPrivateDriverData;
     allocate.PrivateDriverDataSize = args->PrivateDriverDataSize;
@@ -436,6 +438,7 @@ static HRESULT APIENTRY Native12Allocate(D3D12DDI_HRTDEVICE handle, D3D12DDICB_A
     if (SUCCEEDED(hr))
     {
         args->hKMResource = allocate.hKMResource;
+        Native12RecordDisplay(&device->display_requests, args->hResource, args->NumAllocations, info);
         for (UINT i = 0; i < args->NumAllocations; ++i)
         {
             args->pAllocationInfo[i].hAllocation = info[i].hAllocation;
@@ -478,6 +481,7 @@ static HRESULT APIENTRY Native12KernelAllocate(HANDLE handle, D3DDDICB_ALLOCATE 
         info[i].Flags.Stereo = source.Flags.Stereo;
     }
 
+    Native12NameDisplay(&device->display_requests, args->hResource, args->NumAllocations, info);
     D3DDDICB_ALLOCATE allocate = *args;
     allocate.pAllocationInfo2 = info;
     HRESULT hr = device->kernel_callbacks.pfnAllocateCb(handle, &allocate);
@@ -486,6 +490,7 @@ static HRESULT APIENTRY Native12KernelAllocate(HANDLE handle, D3DDDICB_ALLOCATE 
     if (SUCCEEDED(hr))
     {
         args->hKMResource = allocate.hKMResource;
+        Native12RecordDisplay(&device->display_requests, args->hResource, args->NumAllocations, info);
         for (UINT i = 0; i < args->NumAllocations; ++i)
             args->pAllocationInfo[i].hAllocation = info[i].hAllocation;
     }
@@ -617,7 +622,7 @@ static D3D_FEATURE_LEVEL Native12LevelFromPipeline(D3D12DDI_3DPIPELINELEVEL leve
     }
 }
 
-HRESULT Native12Device::QueryCaps(D3D12DDICAPS_TYPE type, void *info, void *data, UINT size)
+HRESULT Native12Driver::QueryCaps(D3D12DDICAPS_TYPE type, void *info, void *data, UINT size)
 {
     D3D12DDIARG_GETCAPS caps = {};
     caps.Type = type;
@@ -649,16 +654,15 @@ HRESULT Native12Device::QueryFeature106(D3D12DDICAPS_TYPE type, void *data, UINT
     return S_OK;
 }
 
-HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_LEVEL minimum_level, BOOL *driver_found)
+static const ROS_UMD_ADAPTER_CALLBACKS Native12AdapterCallbacks = { Native12QueryAdapter, NULL, Native12QueryAdapter2 };
+
+HRESULT Native12Driver::Open(IDXGIAdapter *selected_adapter, D3D_FEATURE_LEVEL minimum_level, BOOL *driver_found)
 {
-    d3d12_runtime_init(&validation, &Native12RuntimeCallbacks, this, &removed_reason, GetNodeCount());
     DXGI_ADAPTER_DESC desc;
     HRESULT hr = selected_adapter->GetDesc(&desc);
     if (FAILED(hr)) return hr;
     luid = desc.AdapterLuid;
     render_luid = luid;
-    d3d12_dred_enablement(&dred_auto_breadcrumbs, &dred_page_fault);
-    configuration_flags = d3d12_device_configuration_flags();
 
     if (FAILED(NativeOpenRenderAdapter(&render_luid, &km_adapter))) return DXGI_ERROR_UNSUPPORTED;
 
@@ -681,11 +685,9 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
             reinterpret_cast<PFND3D12DDI_OPENADAPTER>(GetProcAddress(umd, "OpenAdapter12"));
     if (!open_adapter) return DXGI_ERROR_UNSUPPORTED;
 
-    adapter_callbacks.pfnQueryAdapterInfoCb = Native12QueryAdapter;
-    adapter_callbacks.pfnQueryAdapterInfoCb2 = Native12QueryAdapter2;
     D3D12DDIARG_OPENADAPTER args = {};
     args.hRTAdapter.handle = reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(km_adapter));
-    args.pAdapterCallbacks = reinterpret_cast<const D3DDDI_ADAPTERCALLBACKS *>(&adapter_callbacks);
+    args.pAdapterCallbacks = reinterpret_cast<const D3DDDI_ADAPTERCALLBACKS *>(&Native12AdapterCallbacks);
     args.pAdapterFuncs = reinterpret_cast<D3D12DDI_ADAPTERFUNCS *>(&adapter_functions);
     if (FAILED(hr = open_adapter(&args)))
     {
@@ -717,7 +719,6 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
         return DXGI_ERROR_UNSUPPORTED;
     }
     *driver_found = TRUE;
-    validation.anisotropic_point_mip = ddi_build >= D3D12DDI_BUILD_VERSION_0102;
 
     D3D12DDI_3DPIPELINELEVEL pipeline_level = static_cast<D3D12DDI_3DPIPELINELEVEL>(0);
     if (FAILED(hr = QueryCaps(D3D12DDICAPS_TYPE_3DPIPELINESUPPORT, NULL, &pipeline_level, sizeof(pipeline_level))))
@@ -727,6 +728,47 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
     pipeline_level = Native12SelectPipelineLevel(pipeline_level, hr, support.MaximumDriverSupportedFeatureLevel);
     feature_level = Native12LevelFromPipeline(pipeline_level);
     if (!feature_level || feature_level < minimum_level) return DXGI_ERROR_UNSUPPORTED;
+
+    D3D12DDIARG_CALCPRIVATEDEVICESIZE size_args = {};
+    size_args.Interface = NATIVE12_DDI_INTERFACE;
+    size_args.Version = ddi_build << 16;
+    device_size = adapter_functions.pfnCalcPrivateDeviceSize(driver_adapter, &size_args);
+    return device_size ? S_OK : E_FAIL;
+}
+
+void Native12Driver::CloseAdapter()
+{
+    if (adapter_open && adapter_functions.pfnCloseAdapter) adapter_functions.pfnCloseAdapter(driver_adapter);
+    adapter_open = false;
+}
+
+void Native12Driver::Close()
+{
+    CloseAdapter();
+    if (km_adapter)
+    {
+        D3DKMT_CLOSEADAPTER close = {};
+        close.hAdapter = km_adapter;
+        D3DKMTCloseAdapter(&close);
+        km_adapter = 0;
+    }
+    if (umd) FreeLibrary(umd);
+    umd = NULL;
+}
+
+Native12Device::Native12Device(const Native12Driver &opened) : Native12Driver(opened)
+{
+    driver_device.pDrvPrivate = reinterpret_cast<BYTE *>(this) + Native12PartOffset<Native12Device>();
+}
+
+HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter)
+{
+    HRESULT hr;
+
+    d3d12_runtime_init(&validation, &Native12RuntimeCallbacks, this, &removed_reason, GetNodeCount());
+    validation.anisotropic_point_mip = ddi_build >= D3D12DDI_BUILD_VERSION_0102;
+    d3d12_dred_enablement(&dred_auto_breadcrumbs, &dred_page_fault);
+    configuration_flags = d3d12_device_configuration_flags();
 
     D3DKMT_CREATEDEVICE create = {};
     create.hAdapter = km_adapter;
@@ -788,19 +830,10 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
     core_callbacks.pfnCreateHwQueueCb = Native12CreateHwQueue;
     core_callbacks.pfnQueueBackgroundProcessingWorkCb = Native12QueueBackgroundWork;
 
-    D3D12DDIARG_CALCPRIVATEDEVICESIZE size_args = {};
-    size_args.Interface = NATIVE12_DDI_INTERFACE;
-    size_args.Version = ddi_build << 16;
-    SIZE_T private_size = adapter_functions.pfnCalcPrivateDeviceSize(driver_adapter, &size_args);
-    if (!private_size) return E_FAIL;
-    driver_device_storage = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, private_size);
-    if (!driver_device_storage) return E_OUTOFMEMORY;
-    driver_device.pDrvPrivate = driver_device_storage;
-
     D3D12DDIARG_CREATEDEVICE_0109 create_args = {};
     create_args.hRTDevice.handle = runtime_device;
-    create_args.Interface = size_args.Interface;
-    create_args.Version = size_args.Version;
+    create_args.Interface = NATIVE12_DDI_INTERFACE;
+    create_args.Version = ddi_build << 16;
     driver_callbacks = kernel_callbacks;
     driver_callbacks.pfnAllocateCb = Native12KernelAllocate;
     create_args.pKTCallbacks = &driver_callbacks;
@@ -915,6 +948,10 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
     }
     if (highest_shader_model > D3D_HIGHEST_SHADER_MODEL) highest_shader_model = D3D_HIGHEST_SHADER_MODEL;
     validation.sampler_feedback_tier = SamplerFeedbackTier();
+    UINT depth_answer[2] = {NATIVE12_DEPTH_UNANSWERED, NATIVE12_DEPTH_UNANSWERED};
+    hr = QueryCaps(static_cast<D3D12DDICAPS_TYPE>(NATIVE12_CAPS_TYPE_DEPTH_UNORDERED_ACCESS), NULL, depth_answer, sizeof(depth_answer));
+    Native12DepthAnswer(hr, depth_answer, &validation.depth_unordered_access, &validation.depth_stencil_interleaved);
+    TRACE("Unordered access to depth: hr %#lx, answer %#x %#x.\n", hr, depth_answer[0], depth_answer[1]);
     if (highest_shader_model >= D3D_SHADER_MODEL_6_7)
     {
         D3D12DDI_OPTIONS_DATA_0093 texture_ops = {};
@@ -924,8 +961,8 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
 
     adapter = selected_adapter;
     adapter->AddRef();
-    TRACE("Native UMD %s created D3D12 device %p, feature level %#x.\n",
-            debugstr_w(name.UmdFileName), this, feature_level);
+    TRACE("Native UMD %p created D3D12 device %p, feature level %#x.\n",
+            umd, this, feature_level);
     return S_OK;
 }
 
@@ -1007,8 +1044,7 @@ Native12Device::~Native12Device()
         ReleaseSRWLockExclusive(&Native12DeviceListLock);
     }
     if (runtime_device && destroy_callbacks) destroy_callbacks(runtime_device);
-    if (adapter_open && adapter_functions.pfnCloseAdapter) adapter_functions.pfnCloseAdapter(driver_adapter);
-    if (driver_device_storage) HeapFree(GetProcessHeap(), 0, driver_device_storage);
+    CloseAdapter();
     if (list_tables) HeapFree(GetProcessHeap(), 0, list_tables);
     if (km_device)
     {
@@ -1016,15 +1052,9 @@ Native12Device::~Native12Device()
         destroy.hDevice = km_device;
         D3DKMTDestroyDevice(&destroy);
     }
-    if (km_adapter)
-    {
-        D3DKMT_CLOSEADAPTER close = {};
-        close.hAdapter = km_adapter;
-        D3DKMTCloseAdapter(&close);
-    }
     if (adapter) adapter->Release();
     if (runtime) FreeLibrary(runtime);
-    if (umd) FreeLibrary(umd);
+    Close();
 }
 
 HRESULT STDMETHODCALLTYPE Native12Device::QueryInterface(REFIID iid, void **out)
@@ -1953,6 +1983,14 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
             return QueryFeature106(D3D12DDI_FEATURE_HARDWARE_COPY_106, caps, sizeof(*caps), &caps->Supported);
         }
+        case D3D12_FEATURE_UAV_OF_DEPTH_STENCIL:
+        {
+            D3D12_FEATURE_DATA_UAV_OF_DEPTH_STENCIL *caps;
+            if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
+            caps->UAVOfDepthStencilSupported = validation.depth_unordered_access;
+            caps->D32S8Interleaved = validation.depth_stencil_interleaved;
+            return S_OK;
+        }
         default:
             WARN("Unknown feature %#x.\n", feature);
             return E_INVALIDARG;
@@ -2017,13 +2055,19 @@ HRESULT Native12CreateDevice(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_level,
     }
     else
     {
-        device = new Native12Device();
+        Native12Driver driver;
+        if (SUCCEEDED(hr = driver.Open(selected, minimum_level, driver_found)))
+        {
+            const Native12DriverPart part = { Native12PartOffset<Native12Device>(), driver.device_size };
+            if (!(device = new (part) Native12Device(driver))) hr = E_OUTOFMEMORY;
+        }
         if (!device)
         {
+            driver.Close();
             selected->Release();
-            return E_OUTOFMEMORY;
+            return hr;
         }
-        hr = device->Initialize(selected, minimum_level, driver_found);
+        hr = device->Initialize(selected);
         if (SUCCEEDED(hr) && independent)
         {
             device->dred_auto_breadcrumbs = auto_breadcrumbs;

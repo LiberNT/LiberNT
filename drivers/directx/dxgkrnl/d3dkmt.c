@@ -882,6 +882,7 @@ DxgkpKmtIoctlMinimumConfiguredLevel(
         case IOCTL_DXGKRNL_GET_LEGACY_FULL_INIT_ENTRY:
         case IOCTL_DXGKRNL_GET_FULL_INIT_ENTRY:
         case IOCTL_RXGK_VALIDATESHAREDRESOURCEOWNER:
+        case IOCTL_RXGK_FLIPGRANT:
         case IOCTL_RXGK_SETCOMPOSITORSOURCEOWNER:
         case IOCTL_RXGK_REGISTERDWMPROCESS:
             return DXGK_CAPS_CORE_LEVEL_WDDM_1_0;
@@ -6344,7 +6345,6 @@ DxgkpSubmitVirtGpuCommandEscapeMeasured(
     UINT OpenBindingReferenceCount = 0;
     UINT AllocationReferenceCount = 0;
     UINT AllocationPinCount = 0;
-    ULONGLONG BackpressureDeadline = 0;
     ULONG NodeOrdinal;
     UINT i;
     NTSTATUS Status;
@@ -6596,26 +6596,11 @@ DxgkpSubmitVirtGpuCommandEscapeMeasured(
 
 RetryTrackedSubmit:
     Status = VidSchSubmitCommandTracked(Adapter, NodeOrdinal, 0, DmaBuffer, DmaBufferPrivateData, DmaBufferPrivateDataSize, AllocationList, ResourceHandleCount, EscapePatchList, EscapePatchCount, Adapter->SchedulingCaps.MultiEngineAware ? NULL : Device->hMiniportDevice, Adapter->SchedulingCaps.MultiEngineAware ? Context->hMiniportContext : NULL, 0, &TrackArgs, 0, 0, &VidSchFence);
-    if (Status == STATUS_RETRY && Context != NULL)
+    if ((Status == STATUS_RETRY || Status == STATUS_DEVICE_BUSY) && Context != NULL && KmdTransaction)
     {
-        if (BackpressureDeadline == 0)
-        {
-            BackpressureDeadline =
-                KeQueryInterruptTime() +
-                (ULONGLONG)VIDSCH_CONTEXT_BACKPRESSURE_MS * 10000ULL;
-        }
-        Status = DxgkYieldKmdTransactionForContextRoom(Adapter,
-                                                       Context,
-                                                       BackpressureDeadline,
-                                                       &KmdTransaction);
+        Status = DxgkContextOrderHoldSubmission(Adapter, Context, Status, &KmdTransaction);
         if (!NT_SUCCESS(Status))
             goto Cleanup;
-        if (!DxgkpDeviceExecutionActive(Device) ||
-            InterlockedCompareExchange(&Context->Destroying, 0, 0) != 0)
-        {
-            Status = STATUS_DEVICE_REMOVED;
-            goto Cleanup;
-        }
         goto RetryTrackedSubmit;
     }
     if (NT_SUCCESS(Status))
@@ -11116,7 +11101,7 @@ DxgkCreatePagingQueue(
     RtlZeroMemory(&CreateSync, sizeof(CreateSync));
     CreateSync.hDevice = pData->hDevice;
     CreateSync.Info.Type = D3DDDI_MONITORED_FENCE;
-    CreateSync.Info.Flags.NoGPUAccess = 1;
+    CreateSync.Info.Flags.NoGPUAccess = !DxgkGpuVaCpuUpdatable(Adapter);
     CreateSync.Info.MonitoredFence.InitialFenceValue = 0;
     Status = DxgkCreateSynchronizationObject2(&CreateSync);
     if (!NT_SUCCESS(Status))
@@ -12049,6 +12034,7 @@ DxgkSubmitCommand(
     PDXGKRNL_CONTEXT Context;
     NTSTATUS Status;
     BOOLEAN KmdTransaction = FALSE;
+    PVOID ValidatedPrivateData = NULL;
 
     if (SubmitCommand == NULL)
         return STATUS_INVALID_PARAMETER;
@@ -12167,13 +12153,14 @@ DxgkSubmitCommand(
         {
             NTSTATUS RoomStatus;
 
-            Status = VidSchSubmitCommandVirtual(Adapter, Context, SubmitCommand->Commands, SubmitCommand->CommandLength, SubmitCommand->pPrivateDriverData, SubmitCommand->PrivateDriverDataSize, SubmitCommand->Flags.NullRendering != 0, SubmitCommand->Flags.PresentRedirected != 0, SubmitCommand->NumPrimaries, SubmitCommand->WrittenPrimaries);
+            Status = VidSchSubmitCommandVirtual(Adapter, Context, SubmitCommand->Commands, SubmitCommand->CommandLength, SubmitCommand->pPrivateDriverData, SubmitCommand->PrivateDriverDataSize, SubmitCommand->Flags.NullRendering != 0, SubmitCommand->Flags.PresentRedirected != 0, SubmitCommand->NumPrimaries, SubmitCommand->WrittenPrimaries, &ValidatedPrivateData);
             if (Status == STATUS_RETRY)
             {
                 ASSERT(KmdTransaction);
                 Status = DxgkYieldKmdTransactionForContextRoom(
                              Adapter,
                              Context,
+                             DxgkContextOrderRoomWork,
                              Deadline,
                              &KmdTransaction);
                 if (Status == STATUS_DELETE_PENDING && !KmdTransaction && InterlockedCompareExchange(&Context->Destroying, 0, 0) == 0 && DxgkBeginKmdTransactionAcrossReset(Adapter, Device))
@@ -12248,6 +12235,8 @@ DxgkSubmitCommand(
     }
     if (KmdTransaction)
         DxgkEndKmdTransaction(Adapter);
+    ASSERT(!NT_SUCCESS(Status) || ValidatedPrivateData == NULL);
+    VidSchFreeValidatedPrivateData(ValidatedPrivateData);
     if (!NT_SUCCESS(Status))
     {
         /* The device can fail after the check above. */
@@ -15095,6 +15084,20 @@ DxgkpDispatchBufferedIoctlWorker(
                 return STATUS_INFO_LENGTH_MISMATCH;
             return DxgkRegisterDwmProcess();
 
+        case IOCTL_RXGK_FLIPGRANT:
+        {
+            const RXGK_FLIP_REQUEST *Request = SystemBuffer;
+            if (!KmtRequest->Internal || KmtRequest->RequestorMode != KernelMode)
+                return STATUS_ACCESS_DENIED;
+            if (InputLength != sizeof(*Request) || !Request || OutputLength)
+                return STATUS_INFO_LENGTH_MISMATCH;
+            if (DxgkDisableIndependentFlip || !Request->Generation || !Request->Revision)
+                return STATUS_NOT_SUPPORTED;
+            if (Request->Action == RXGK_FLIP_SUBMIT)
+                return DxgkpFlipSubmit(Request);
+            return DxgkpFlipControl(Request);
+        }
+
         case IOCTL_RXGK_SETCOMPOSITORSOURCEOWNER:
         {
             const RXGK_SETCOMPOSITORSOURCEOWNER_PACKET *Packet;
@@ -16432,6 +16435,7 @@ DxgkpIsBufferedKmtIoctl(
         case IOCTL_RXGK_RESOLVESHAREDRESOURCENTHANDLE:
         case IOCTL_RXGK_OPENSHAREDBUNDLE:
         case IOCTL_RXGK_VALIDATESHAREDRESOURCEOWNER:
+        case IOCTL_RXGK_FLIPGRANT:
         case IOCTL_RXGK_SETCOMPOSITORSOURCEOWNER:
         case IOCTL_RXGK_REGISTERDWMPROCESS:
         case IOCTL_D3DKMT_SETVIDPNSOURCEOWNER:

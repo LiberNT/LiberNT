@@ -313,6 +313,9 @@ NtfsGetAttributeInfo(PNtfsVolume DiskVolume,
                                    | FILE_SUPPORTS_OPEN_BY_FILE_ID
                                    | FILE_SUPPORTS_CASE_SENSITIVE_DIRS;
 
+    if (NtfsVolumeGetSectorsPerCluster(DiskVolume) * NtfsVolumeGetBytesPerSector(DiskVolume) <= 4096)
+        Buffer->FileSystemAttributes |= FILE_FILE_COMPRESSION;
+
     if (NtfsVolumeIsReadOnly(DiskVolume))
         Buffer->FileSystemAttributes |= FILE_READ_ONLY_VOLUME;
     else
@@ -624,11 +627,15 @@ NtfsMountVolume(IN PDEVICE_OBJECT TargetDeviceObject,
     }
     ExInitializeRundownProtection(&VolCB->FileWrites);
     ExInitializeRundownProtection(&VolCB->PagingWrites);
+    ExInitializeRundownProtection(&VolCB->ShutdownFlushes);
     ExInitializeFastMutex(&VolCB->VolumeStateMutex);
     for (Index = 0; Index < NTFS_STREAM_BUCKET_LOCKS; Index++)
         ExInitializeFastMutex(&VolCB->StreamBucketMutex[Index]);
     ExInitializeFastMutex(&VolCB->MissingNameMutex);
     ExInitializeFastMutex(&VolCB->OpenLinkMutex);
+    InitializeListHead(&VolCB->IdOpens);
+    for (Index = 0; Index < RTL_NUMBER_OF(VolCB->OpenParents); Index++)
+        InitializeListHead(&VolCB->OpenParents[Index].Active);
     InitializeListHead(&VolCB->MissingNameList);
     for (Index = 0; Index < NTFS_MISSING_NAME_BUCKETS; Index++)
     {
@@ -679,7 +686,7 @@ NtfsMountVolume(IN PDEVICE_OBJECT TargetDeviceObject,
     FSDeviceObject->StackSize = VolCB->StorageDevice->StackSize + 1;
 
     // Tell IO manager we are done initializing.
-    FSDeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
+    WriteULongRelease(&FSDeviceObject->Flags, FSDeviceObject->Flags & ~DO_DEVICE_INITIALIZING);
 
     // Create file stream object.
     VolCB->StreamFileObject = IoCreateStreamFileObject(NULL,
