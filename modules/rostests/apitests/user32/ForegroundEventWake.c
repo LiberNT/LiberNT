@@ -27,17 +27,32 @@ static const WAKE_CASE Cases[] =
     { "sent message received in SendMessage", TRUE, TRUE, FALSE, TRUE },
 };
 
-static HANDLE Ready, Go, Settle, Done;
+static const WAKE_CASE HandshakeCase[] = { { "handshake", FALSE, TRUE, FALSE, FALSE } };
+
+typedef enum _FAULT
+{
+    FAULT_NONE,
+    FAULT_TARGET_SETTLE,
+    FAULT_SOURCE_READY,
+    FAULT_TARGET_GO,
+    FAULT_SOURCE_DONE
+} FAULT;
+
+static const PCSTR FaultNames[] = { "none", "target waits for Settle", "source waits for Ready", "target waits for Go",
+                                    "source waits for Done" };
+
+static HANDLE Ready, Go, Settle, Done, Stop, Thread;
+static const WAKE_CASE *CaseList;
+static UINT CaseCount;
+static FAULT Fault;
 static HWND TargetWindow, SourceWindow;
-static UINT CurrentCase;
 static LONG ActivatedAfterSend, SentAfterSend;
-static DWORD StatusAfterSend;
+static DWORD StatusAfterSend, WaitAfterSend;
 static LONG Sequence;
 static LONG ActivatedAt, SentAt;
 static DWORD ActivatedStatus, SentStatus;
 static DWORD WaitResult, QueueStatus, StatusAfterPump;
 static LONG ActivatedBeforePump, SentBeforePump;
-static BOOL TargetFailed;
 
 static LRESULT CALLBACK TargetProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
 {
@@ -66,22 +81,26 @@ static void Pump(void)
     }
 }
 
-static BOOL WaitPumping(HANDLE Object)
+static BOOL SourceWait(HANDLE Object, FAULT Point)
 {
+    HANDLE Objects[] = { Object, Thread };
     DWORD Result;
 
-    for (;;)
+    do
     {
-        Result = MsgWaitForMultipleObjects(1, &Object, FALSE, INFINITE, QS_ALLINPUT);
-        if (Result == WAIT_OBJECT_0)
-            return TRUE;
-        if (Result != WAIT_OBJECT_0 + 1)
-        {
-            ok(0, "MsgWaitForMultipleObjects returned %lu, error %lu\n", Result, GetLastError());
-            return FALSE;
-        }
         Pump();
-    }
+        Result = Fault == Point ? WAIT_FAILED
+                                : MsgWaitForMultipleObjects(ARRAYSIZE(Objects), Objects, FALSE, INFINITE, QS_ALLINPUT);
+    } while (Result == WAIT_OBJECT_0 + ARRAYSIZE(Objects));
+    return Result == WAIT_OBJECT_0;
+}
+
+static BOOL TargetWait(HANDLE Object, FAULT Point)
+{
+    HANDLE Objects[] = { Object, Stop };
+
+    return Fault != Point &&
+           WaitForMultipleObjects(ARRAYSIZE(Objects), Objects, FALSE, INFINITE) == WAIT_OBJECT_0;
 }
 
 static DWORD WINAPI TargetThread(PVOID Parameter)
@@ -91,40 +110,31 @@ static DWORD WINAPI TargetThread(PVOID Parameter)
     TargetWindow = CreateWindowExW(0, L"ForegroundEventWakeTarget", L"target", WS_OVERLAPPEDWINDOW, 300, 0, 200, 100,
                                    NULL, NULL, GetModuleHandleW(NULL), NULL);
     if (!TargetWindow)
-    {
-        TargetFailed = TRUE;
-        SetEvent(Ready);
         return 0;
-    }
     ShowWindow(TargetWindow, SW_SHOWNOACTIVATE);
 
-    for (i = 0; i < ARRAYSIZE(Cases); i++)
+    for (i = 0; i < CaseCount; i++)
     {
-        if (WaitForSingleObject(Settle, INFINITE) != WAIT_OBJECT_0)
-        {
-            TargetFailed = TRUE;
+        if (!TargetWait(Settle, FAULT_TARGET_SETTLE))
             break;
-        }
         Pump();
         ActivatedAt = SentAt = 0;
         Sequence = 0;
         SetEvent(Ready);
-        if (WaitForSingleObject(Go, INFINITE) != WAIT_OBJECT_0)
-        {
-            TargetFailed = TRUE;
+        if (!TargetWait(Go, FAULT_TARGET_GO))
             break;
-        }
 
         WaitResult = MsgWaitForMultipleObjects(0, NULL, FALSE, 0, QS_ALLINPUT);
         QueueStatus = GetQueueStatus(QS_ALLINPUT);
         ActivatedBeforePump = ActivatedAt;
         SentBeforePump = SentAt;
-        if (Cases[CurrentCase].DrainBySend)
+        if (CaseList[i].DrainBySend)
         {
             SendMessageW(SourceWindow, WM_NULL, 0, 0);
             ActivatedAfterSend = ActivatedAt;
             SentAfterSend = SentAt;
             StatusAfterSend = GetQueueStatus(QS_SENDMESSAGE);
+            WaitAfterSend = MsgWaitForMultipleObjectsEx(0, NULL, 0, QS_SENDMESSAGE, MWMO_INPUTAVAILABLE);
         }
         Pump();
         StatusAfterPump = GetQueueStatus(QS_SENDMESSAGE);
@@ -135,7 +145,7 @@ static DWORD WINAPI TargetThread(PVOID Parameter)
     return 0;
 }
 
-static void TestCase(const WAKE_CASE *Case, HWND Window)
+static BOOL TestCase(const WAKE_CASE *Case, HWND Window)
 {
     BOOL Set = TRUE;
     BOOL Sent = TRUE;
@@ -150,8 +160,8 @@ static void TestCase(const WAKE_CASE *Case, HWND Window)
     ok(Sent, "%s: SendNotifyMessage failed: %lu\n", Case->Name, GetLastError());
 
     SetEvent(Go);
-    if (!WaitPumping(Done))
-        return;
+    if (!SourceWait(Done, FAULT_SOURCE_DONE))
+        return FALSE;
 
     trace("%s: wait %lu, status %#lx, activated %ld/%ld (%#lx), sent %ld/%ld (%#lx), after %#lx\n", Case->Name,
           WaitResult, QueueStatus, ActivatedBeforePump, ActivatedAt, ActivatedStatus, SentBeforePump, SentAt,
@@ -163,39 +173,106 @@ static void TestCase(const WAKE_CASE *Case, HWND Window)
     ok(SentBeforePump == 0, "%s: the target got the sent message before it read its queue\n", Case->Name);
     ok((ActivatedAt != 0) == Case->Activate, "%s: activated at %ld\n", Case->Name, ActivatedAt);
     ok((SentAt != 0) == Case->Send, "%s: sent message handled at %ld\n", Case->Name, SentAt);
-    ok(!(LOWORD(StatusAfterPump) & QS_SENDMESSAGE), "%s: QS_SENDMESSAGE still set after the queue was read (%#lx)\n",
+    ok(!(HIWORD(StatusAfterPump) & QS_SENDMESSAGE), "%s: QS_SENDMESSAGE still set after the queue was read (%#lx)\n",
+       Case->Name, StatusAfterPump);
+    ok(!(LOWORD(StatusAfterPump) & QS_SENDMESSAGE), "%s: QS_SENDMESSAGE set again after the queue was read (%#lx)\n",
        Case->Name, StatusAfterPump);
 
     if (Case->DrainBySend)
     {
-        trace("%s: after SendMessage activated %ld, sent %ld, status %#lx\n", Case->Name, ActivatedAfterSend,
-              SentAfterSend, StatusAfterSend);
+        trace("%s: after SendMessage activated %ld, sent %ld, status %#lx, wait %lu\n", Case->Name,
+              ActivatedAfterSend, SentAfterSend, StatusAfterSend, WaitAfterSend);
         ok(SentAfterSend == 1, "%s: sent message handled at %ld during SendMessage\n", Case->Name, SentAfterSend);
         ok(ActivatedAfterSend == 0, "%s: activated during SendMessage\n", Case->Name);
         ok(!(LOWORD(SentStatus) & QS_SENDMESSAGE), "%s: QS_SENDMESSAGE set in the sent message handler (%#lx)\n",
            Case->Name, SentStatus);
-        ok(!(LOWORD(StatusAfterSend) & QS_SENDMESSAGE),
-           "%s: QS_SENDMESSAGE set after SendMessage with the activation still queued (%#lx)\n", Case->Name,
+        ok(!(HIWORD(StatusAfterSend) & QS_SENDMESSAGE),
+           "%s: QS_SENDMESSAGE still set after SendMessage with the activation still queued (%#lx)\n", Case->Name,
            StatusAfterSend);
+        ok(!(LOWORD(StatusAfterSend) & QS_SENDMESSAGE),
+           "%s: QS_SENDMESSAGE set again after SendMessage with the activation still queued (%#lx)\n", Case->Name,
+           StatusAfterSend);
+        ok(WaitAfterSend == WAIT_TIMEOUT, "%s: a wait after SendMessage returned %lu\n", Case->Name, WaitAfterSend);
     }
     else if (Case->Activate && Case->Send)
     {
         ok(SentAt == 1 && ActivatedAt == 2, "%s: sent message handled at %ld, activation at %ld\n", Case->Name, SentAt,
            ActivatedAt);
         ok(!(LOWORD(SentStatus) & QS_SENDMESSAGE),
-           "%s: QS_SENDMESSAGE still set once no sent message was queued (%#lx)\n", Case->Name, SentStatus);
+           "%s: QS_SENDMESSAGE set again in the sent message handler (%#lx)\n", Case->Name, SentStatus);
     }
 
     Set = SetForegroundWindow(Window);
     ok(Set, "%s: SetForegroundWindow back to the source failed\n", Case->Name);
     Pump();
+    return TRUE;
+}
+
+static BOOL RunCases(const WAKE_CASE *List, UINT Count, FAULT Point)
+{
+    BOOL Completed = FALSE, Joined;
+    UINT i;
+
+    CaseList = List;
+    CaseCount = Count;
+    Fault = Point;
+    ResetEvent(Ready);
+    ResetEvent(Go);
+    ResetEvent(Settle);
+    ResetEvent(Done);
+    ResetEvent(Stop);
+
+    Thread = CreateThread(NULL, 0, TargetThread, NULL, 0, NULL);
+    ok(Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
+    if (!Thread)
+        return TRUE;
+
+    for (i = 0; i < Count; i++)
+    {
+        SetEvent(Settle);
+        if (!SourceWait(Ready, FAULT_SOURCE_READY) || !TestCase(&List[i], SourceWindow))
+            break;
+    }
+    Completed = i == Count;
+    ok(Completed == (Point == FAULT_NONE), "Fault '%s': stopped at case %u of %u, error %lu\n", FaultNames[Point], i,
+       Count, GetLastError());
+
+    SetEvent(Stop);
+    while (MsgWaitForMultipleObjects(1, &Thread, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
+        Pump();
+    Joined = WaitForSingleObject(Thread, 0) == WAIT_OBJECT_0;
+    ok(Joined, "Fault '%s': the target thread did not end\n", FaultNames[Point]);
+    if (Joined)
+        CloseHandle(Thread);
+    return Joined;
+}
+
+static BOOL RunAll(void)
+{
+    FAULT Point;
+
+    SetForegroundWindow(SourceWindow);
+    Pump();
+    if (GetForegroundWindow() != SourceWindow)
+    {
+        skip("the window could not take the foreground\n");
+        return TRUE;
+    }
+    if (!RunCases(Cases, ARRAYSIZE(Cases), FAULT_NONE))
+        return FALSE;
+    for (Point = FAULT_TARGET_SETTLE; Point <= FAULT_SOURCE_DONE; Point++)
+    {
+        if (!RunCases(HandshakeCase, ARRAYSIZE(HandshakeCase), Point))
+            return FALSE;
+    }
+    return TRUE;
 }
 
 START_TEST(ForegroundEventWake)
 {
+    HANDLE *Events[] = { &Ready, &Go, &Settle, &Done, &Stop };
     WNDCLASSW Class = { 0 };
-    HWND Window = NULL;
-    HANDLE Thread = NULL;
+    BOOL Created = TRUE, Joined = TRUE;
     UINT i;
 
     Class.lpfnWndProc = DefWindowProcW;
@@ -206,60 +283,27 @@ START_TEST(ForegroundEventWake)
     Class.lpszClassName = L"ForegroundEventWakeTarget";
     RegisterClassW(&Class);
 
-    Ready = CreateEventW(NULL, FALSE, FALSE, NULL);
-    Go = CreateEventW(NULL, FALSE, FALSE, NULL);
-    Settle = CreateEventW(NULL, FALSE, FALSE, NULL);
-    Done = CreateEventW(NULL, FALSE, FALSE, NULL);
-    ok(Ready && Go && Settle && Done, "CreateEvent failed: %lu\n", GetLastError());
-    if (!Ready || !Go || !Settle || !Done)
-        goto Cleanup;
-
-    Window = CreateWindowExW(0, L"ForegroundEventWake", L"source", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 200, 100,
-                             NULL, NULL, Class.hInstance, NULL);
-    ok(Window != NULL, "CreateWindowEx failed: %lu\n", GetLastError());
-    if (!Window)
-        goto Cleanup;
-    SetForegroundWindow(Window);
-    Pump();
-    SourceWindow = Window;
-    if (GetForegroundWindow() != Window)
+    for (i = 0; i < ARRAYSIZE(Events); i++)
     {
-        skip("the window could not take the foreground\n");
-        goto Cleanup;
+        *Events[i] = CreateEventW(NULL, Events[i] == &Stop, FALSE, NULL);
+        Created = Created && *Events[i] != NULL;
     }
+    ok(Created, "CreateEvent failed: %lu\n", GetLastError());
 
-    Thread = CreateThread(NULL, 0, TargetThread, NULL, 0, NULL);
-    ok(Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
-    if (!Thread)
-        goto Cleanup;
+    SourceWindow = CreateWindowExW(0, L"ForegroundEventWake", L"source", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 200,
+                                   100, NULL, NULL, Class.hInstance, NULL);
+    ok(SourceWindow != NULL, "CreateWindowEx failed: %lu\n", GetLastError());
 
-    for (i = 0; i < ARRAYSIZE(Cases); i++)
+    if (Created && SourceWindow)
+        Joined = RunAll();
+    if (!Joined)
+        return;
+
+    if (SourceWindow)
+        DestroyWindow(SourceWindow);
+    for (i = 0; i < ARRAYSIZE(Events); i++)
     {
-        SetEvent(Settle);
-        if (!WaitPumping(Ready))
-            break;
-        ok(!TargetFailed, "the target thread failed\n");
-        if (TargetFailed)
-            break;
-        CurrentCase = i;
-        TestCase(&Cases[i], Window);
+        if (*Events[i])
+            CloseHandle(*Events[i]);
     }
-
-    SetEvent(Settle);
-    SetEvent(Go);
-    WaitPumping(Thread);
-
-Cleanup:
-    if (Thread)
-        CloseHandle(Thread);
-    if (Window)
-        DestroyWindow(Window);
-    if (Done)
-        CloseHandle(Done);
-    if (Settle)
-        CloseHandle(Settle);
-    if (Go)
-        CloseHandle(Go);
-    if (Ready)
-        CloseHandle(Ready);
 }
