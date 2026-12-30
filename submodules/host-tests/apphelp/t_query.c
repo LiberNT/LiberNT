@@ -8,6 +8,8 @@
 #include "dll/appcompat/apphelp/hsdb.c"
 #include "hostcheck.h"
 
+#define VERSION(a, b, c, d) (((QWORD)(a) << 48) | ((QWORD)(b) << 32) | ((QWORD)(c) << 16) | (d))
+
 typedef struct _NODE
 {
     TAGID Parent;
@@ -23,7 +25,23 @@ ULONG g_ShimDebugLevel;
 static NODE Nodes[32];
 static TAGID NodeCount;
 static DB Database;
-static ATTRINFO Attributes[8];
+static const ATTRINFO FileAttributes[] =
+{
+    { TAG_SIZE, ATTRIBUTE_AVAILABLE, { 1234 } },
+    { TAG_PE_CHECKSUM, ATTRIBUTE_FAILED, { 0 } },
+    { TAG_LINK_DATE, ATTRIBUTE_AVAILABLE, { 100 } },
+    { TAG_UPTO_LINK_DATE, ATTRIBUTE_AVAILABLE, { 100 } },
+    { TAG_FROM_LINK_DATE, ATTRIBUTE_AVAILABLE, { 100 } },
+    { TAG_BIN_FILE_VERSION, ATTRIBUTE_AVAILABLE, { .qwattr = VERSION(5, 1, 2600, 0) } },
+    { TAG_UPTO_BIN_FILE_VERSION, ATTRIBUTE_AVAILABLE, { .qwattr = VERSION(5, 1, 2600, 0) } },
+    { TAG_FROM_BIN_FILE_VERSION, ATTRIBUTE_AVAILABLE, { .qwattr = VERSION(5, 1, 2600, 0) } },
+    { TAG_BIN_PRODUCT_VERSION, ATTRIBUTE_FAILED, { 0 } },
+    { TAG_UPTO_BIN_PRODUCT_VERSION, ATTRIBUTE_FAILED, { 0 } },
+    { TAG_FROM_BIN_PRODUCT_VERSION, ATTRIBUTE_FAILED, { 0 } },
+    { TAG_COMPANY_NAME, ATTRIBUTE_AVAILABLE, { .lpattr = L"LiberNT" } },
+    { TAG_PRODUCT_NAME, ATTRIBUTE_FAILED, { 0 } },
+};
+static ATTRINFO Attributes[8][ARRAYSIZE(FileAttributes)];
 static BOOL AttributesInUse[8];
 static LONG AttributeSets;
 static LONG BadFrees;
@@ -195,12 +213,10 @@ BOOL WINAPI SdbGetFileAttributes(LPCWSTR path, PATTRINFO *attr_info_ret, LPDWORD
         if (!AttributesInUse[n])
         {
             AttributesInUse[n] = TRUE;
-            Attributes[n].type = TAG_SIZE;
-            Attributes[n].flags = ATTRIBUTE_AVAILABLE;
-            Attributes[n].dwattr = 1234;
+            memcpy(Attributes[n], FileAttributes, sizeof(FileAttributes));
             ++AttributeSets;
-            *attr_info_ret = &Attributes[n];
-            *attr_count = 1;
+            *attr_info_ret = Attributes[n];
+            *attr_count = ARRAYSIZE(FileAttributes);
             return TRUE;
         }
     }
@@ -209,7 +225,7 @@ BOOL WINAPI SdbGetFileAttributes(LPCWSTR path, PATTRINFO *attr_info_ret, LPDWORD
 
 BOOL WINAPI SdbFreeFileAttributes(PATTRINFO attr_info)
 {
-    ULONG n = (ULONG)(attr_info - Attributes);
+    ULONG n = (ULONG)(attr_info - Attributes[0]) / ARRAYSIZE(FileAttributes);
 
     if (!AttributesInUse[n])
     {
@@ -382,6 +398,65 @@ static void TestMatch(void)
     CheckBalance("application cannot be read");
 }
 
+static void TestAttributes(void)
+{
+    static const struct { TAG Tag; QWORD Value; PCWSTR Text; BOOL Match; } Cases[] =
+    {
+        { TAG_SIZE, 1234, NULL, TRUE },
+        { TAG_SIZE, 1235, NULL, FALSE },
+        { TAG_PE_CHECKSUM, 0, NULL, FALSE },
+        { TAG_PE_CHECKSUM, 77, NULL, FALSE },
+        { TAG_COMPANY_NAME, 0, L"libernt", TRUE },
+        { TAG_COMPANY_NAME, 0, L"LiberNT 2", FALSE },
+        { TAG_PRODUCT_NAME, 0, L"LiberNT", FALSE },
+        { TAG_LINK_DATE, 100, NULL, TRUE },
+        { TAG_LINK_DATE, 101, NULL, FALSE },
+        { TAG_UPTO_LINK_DATE, 101, NULL, TRUE },
+        { TAG_UPTO_LINK_DATE, 100, NULL, TRUE },
+        { TAG_UPTO_LINK_DATE, 99, NULL, FALSE },
+        { TAG_FROM_LINK_DATE, 101, NULL, FALSE },
+        { TAG_FROM_LINK_DATE, 100, NULL, TRUE },
+        { TAG_FROM_LINK_DATE, 99, NULL, TRUE },
+        { TAG_BIN_FILE_VERSION, VERSION(5, 1, 2600, 0), NULL, TRUE },
+        { TAG_BIN_FILE_VERSION, VERSION(5, 1, 2600, 1), NULL, FALSE },
+        { TAG_BIN_FILE_VERSION, VERSION(5, 1, 0xffff, 0xffff), NULL, TRUE },
+        { TAG_BIN_FILE_VERSION, VERSION(5, 0xffff, 2600, 0xffff), NULL, TRUE },
+        { TAG_BIN_FILE_VERSION, VERSION(5, 0xffff, 2601, 0xffff), NULL, FALSE },
+        { TAG_BIN_PRODUCT_VERSION, 0, NULL, FALSE },
+        { TAG_UPTO_BIN_FILE_VERSION, VERSION(5, 1, 2600, 0), NULL, TRUE },
+        { TAG_UPTO_BIN_FILE_VERSION, VERSION(5, 1, 2599, 9999), NULL, FALSE },
+        { TAG_UPTO_BIN_FILE_VERSION, VERSION(6, 0, 0, 0), NULL, TRUE },
+        { TAG_UPTO_BIN_FILE_VERSION, VERSION(4, 90, 3000, 0), NULL, FALSE },
+        { TAG_UPTO_BIN_FILE_VERSION, VERSION(5, 0xffff, 2599, 0), NULL, FALSE },
+        { TAG_UPTO_BIN_FILE_VERSION, VERSION(5, 1, 0xffff, 0xffff), NULL, TRUE },
+        { TAG_UPTO_BIN_PRODUCT_VERSION, VERSION(9, 0, 0, 0), NULL, FALSE },
+        { TAG_FROM_BIN_FILE_VERSION, VERSION(5, 1, 2600, 0), NULL, TRUE },
+        { TAG_FROM_BIN_FILE_VERSION, VERSION(5, 1, 2599, 9999), NULL, TRUE },
+        { TAG_FROM_BIN_FILE_VERSION, VERSION(6, 0, 0, 0), NULL, FALSE },
+        { TAG_FROM_BIN_FILE_VERSION, VERSION(5, 0xffff, 2601, 0), NULL, FALSE },
+        { TAG_FROM_BIN_PRODUCT_VERSION, VERSION(1, 0, 0, 0), NULL, FALSE },
+        { TAG_LINKER_VERSION, 5, NULL, TRUE },
+    };
+    SDBQUERYRESULT Result;
+    TAGID Exe, Layer;
+
+    for (ULONG n = 0; n < ARRAYSIZE(Cases); ++n)
+    {
+        for (ULONG Neighbour = 0; Neighbour < 2; ++Neighbour)
+        {
+            BOOL Match;
+
+            Reset();
+            Exe = BuildDatabase(&Layer);
+            Add(AddFile(Exe, Neighbour ? L"one.dll" : L"*", 1234), Cases[n].Tag, Cases[n].Text, Cases[n].Value);
+            Match = SdbGetMatchingExe(NULL, L"C:\\app\\test.exe", NULL, NULL, 0, &Result);
+            HOST_CHECK_MSG(Match == Cases[n].Match, "tag %#x, value %#llx: match %d", Cases[n].Tag,
+                           (unsigned long long)Cases[n].Value, Match);
+            CheckBalance("attribute");
+        }
+    }
+}
+
 static void TestLayers(void)
 {
     SDBQUERYRESULT Result;
@@ -447,6 +522,7 @@ int main(void)
     TestInit();
     TestNoPath();
     TestMatch();
+    TestAttributes();
     TestLayers();
     TestPack();
     return HOST_CHECK_DONE();

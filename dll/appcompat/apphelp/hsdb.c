@@ -17,6 +17,7 @@
 #define GPLK_USER                   1
 #define GPLK_MACHINE                2
 #define TAGREF_DATABASE_MASK        0xf0000000
+#define ANY_VERSION                 0xffff
 #define SHIMDATA_MAGIC              0xAC0DEDAB
 #define REACTOS_COMPATVERSION_IGNOREMANIFEST 0xffffffff
 
@@ -62,6 +63,52 @@ static BOOL SdbpIsFile(_In_ PCWSTR Path)
     return Attributes != INVALID_FILE_ATTRIBUTES && !(Attributes & FILE_ATTRIBUTE_DIRECTORY);
 }
 
+static INT SdbpCompareVersion(_In_ QWORD Limit, _In_ QWORD Version)
+{
+    INT Shift;
+
+    for (Shift = 48; Shift >= 0; Shift -= 16)
+    {
+        WORD LimitPart = (WORD)(Limit >> Shift);
+        WORD VersionPart = (WORD)(Version >> Shift);
+
+        if (LimitPart != ANY_VERSION && LimitPart != VersionPart)
+            return LimitPart < VersionPart ? -1 : 1;
+    }
+    return 0;
+}
+
+static BOOL SdbpMatchDword(_In_ TAG Tag, _In_ DWORD Value, _In_ DWORD FileValue)
+{
+    switch (Tag)
+    {
+        case TAG_UPTO_LINK_DATE:
+            return FileValue <= Value;
+        case TAG_FROM_LINK_DATE:
+            return FileValue >= Value;
+        default:
+            return FileValue == Value;
+    }
+}
+
+static BOOL SdbpMatchQword(_In_ TAG Tag, _In_ QWORD Value, _In_ QWORD FileValue)
+{
+    switch (Tag)
+    {
+        case TAG_BIN_FILE_VERSION:
+        case TAG_BIN_PRODUCT_VERSION:
+            return SdbpCompareVersion(Value, FileValue) == 0;
+        case TAG_UPTO_BIN_FILE_VERSION:
+        case TAG_UPTO_BIN_PRODUCT_VERSION:
+            return SdbpCompareVersion(Value, FileValue) >= 0;
+        case TAG_FROM_BIN_FILE_VERSION:
+        case TAG_FROM_BIN_PRODUCT_VERSION:
+            return SdbpCompareVersion(Value, FileValue) <= 0;
+        default:
+            return FileValue == Value;
+    }
+}
+
 static BOOL SdbpMatchAttribute(_In_ PDB Database, _In_ TAGID Entry, _In_ const ATTRINFO *Attribute)
 {
     PCWSTR Text;
@@ -69,12 +116,13 @@ static BOOL SdbpMatchAttribute(_In_ PDB Database, _In_ TAGID Entry, _In_ const A
     switch (Attribute->type & TAG_TYPE_MASK)
     {
         case TAG_TYPE_DWORD:
-            return SdbReadDWORDTag(Database, Entry, 0) == Attribute->dwattr;
+            return SdbpMatchDword(Attribute->type, SdbReadDWORDTag(Database, Entry, 0), Attribute->dwattr);
 
         case TAG_TYPE_QWORD:
-            return SdbReadQWORDTag(Database, Entry, 0) == Attribute->qwattr;
+            return SdbpMatchQword(Attribute->type, SdbReadQWORDTag(Database, Entry, 0), Attribute->qwattr);
 
         case TAG_TYPE_STRINGREF:
+            /* TODO: patterns, and the limits of the versions that are text */
             Text = SdbGetStringTagPtr(Database, Entry);
             return Text && !_wcsicmp(Attribute->lpattr, Text);
 
@@ -102,28 +150,21 @@ static BOOL SdbpMatchFileAttributes(
         if (Tag == TAG_NAME)
             continue;
 
-        /* TODO: compare the TAG_UPTO_BIN_FILE_VERSION, TAG_UPTO_BIN_PRODUCT_VERSION and TAG_UPTO_LINK_DATE limits */
-        if (Tag == TAG_UPTO_BIN_FILE_VERSION || Tag == TAG_UPTO_BIN_PRODUCT_VERSION || Tag == TAG_UPTO_LINK_DATE)
-        {
-            SHIM_WARN("Unimplemented TAG_UPTO_XXXXX\n");
-            continue;
-        }
+        for (Index = 0; Index < Count && Attributes[Index].type != Tag; ++Index)
+            ;
 
-        for (Index = 0; Index < Count; ++Index)
-        {
-            if (Attributes[Index].flags == ATTRIBUTE_AVAILABLE && Attributes[Index].type == Tag)
-                break;
-        }
-
-        /* FIXME: an attribute the file does not have counts as a match */
+        /* TODO: TAG_MATCH_LOGIC_NOT */
         if (Index == Count)
         {
             SHIM_WARN("Unhandled tag %ws in MATCHING_FILE\n", SdbTagToString(Tag));
             continue;
         }
 
-        if (!SdbpMatchAttribute(Database, Entry, &Attributes[Index]))
+        if (Attributes[Index].flags != ATTRIBUTE_AVAILABLE ||
+            !SdbpMatchAttribute(Database, Entry, &Attributes[Index]))
+        {
             return FALSE;
+        }
     }
     return TRUE;
 }
