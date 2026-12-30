@@ -8,6 +8,7 @@ list(APPEND SOURCE
     concmd.c
     conmgr.c
     data.c
+    device.c
     dispatch.c
     init.c
     machine.c

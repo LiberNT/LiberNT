@@ -66,6 +66,8 @@ DriverEntry(
             return Status;
         }
 
+        FreeGlobalData();
+        IoDeleteDevice(DeviceObject);
         Status = STATUS_INSUFFICIENT_RESOURCES;
     }
     else
@@ -73,7 +75,6 @@ DriverEntry(
         SAC_DBG(SAC_DBG_INIT, "unable to create device object: %X\n", Status);
     }
 
-    FreeGlobalData();
     SAC_DBG(SAC_DBG_ENTRY_EXIT, "Exiting with status 0x%x\n", Status);
     return Status;
 }

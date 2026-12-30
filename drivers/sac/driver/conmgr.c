@@ -131,9 +131,13 @@ NTAPI
 ConMgrInitialize(VOID)
 {
     SAC_CHANNEL_ATTRIBUTES Attributes;
+    PWCHAR Name = GetMessage(SAC_CHANNEL_NAME);
+    PWCHAR Description = GetMessage(SAC_CHANNEL_DESCRIPTION);
     PSAC_CHANNEL Channel;
-    PWCHAR Message;
     NTSTATUS Status;
+
+    if (!Name || !Description)
+        return STATUS_NO_MEMORY;
 
     SacInitializeMutexLock();
     SacAcquireMutexLock();
@@ -143,13 +147,8 @@ ConMgrInitialize(VOID)
     Attributes.Flag = SAC_CHANNEL_FLAG_APPLICATION | SAC_CHANNEL_FLAG_INTERNAL;
     Attributes.ChannelId = PRIMARY_SAC_CHANNEL_APPLICATION_GUID;
 
-    Message = GetMessage(SAC_CHANNEL_NAME);
-    ASSERT(Message);
-    wcsncpy(Attributes.NameBuffer, Message, SAC_CHANNEL_NAME_SIZE);
-
-    Message = GetMessage(SAC_CHANNEL_DESCRIPTION);
-    ASSERT(Message);
-    wcsncpy(Attributes.DescriptionBuffer, Message, SAC_CHANNEL_DESCRIPTION_SIZE);
+    wcsncpy(Attributes.NameBuffer, Name, SAC_CHANNEL_NAME_SIZE);
+    wcsncpy(Attributes.DescriptionBuffer, Description, SAC_CHANNEL_DESCRIPTION_SIZE);
 
     Status = ChanMgrCreateChannel(&SacChannel, &Attributes);
     if (NT_SUCCESS(Status))
@@ -170,13 +169,12 @@ ConMgrInitialize(VOID)
         SacPutSimpleMessage(SAC_INIT_STATUS);
         SacPutSimpleMessage(SAC_NEWLINE);
         SacPutSimpleMessage(SAC_PROMPT);
-        ConMgrDisplayCurrentChannel();
+        Status = ConMgrDisplayCurrentChannel();
     }
 
     SacReleaseMutexLock();
 
-    /* FIXME: a failure is not returned, the caller cannot stop the worker thread it has started */
-    return STATUS_SUCCESS;
+    return Status;
 }
 
 VOID
@@ -651,10 +649,11 @@ ConMgrWorkerProcessEvents(
 {
     SAC_DBG(SAC_DBG_ENTRY_EXIT, "SAC WorkerProcessEvents: Entering.\n");
 
-    /* TODO: set RundownEvent and leave when the device is torn down, FreeDeviceData waits for it */
     while (TRUE)
     {
         KeWaitForSingleObject(&DeviceExtension->Event, Executive, KernelMode, FALSE, NULL);
+        if (DeviceExtension->RundownInProgress)
+            break;
 
         ConMgrSerialPortConsumer();
         switch (ExecutePostConsumerCommand)

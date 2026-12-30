@@ -7,6 +7,7 @@ set(SAC_ADDRESS_CHECKS OPTIONS -fsanitize=address -fno-omit-frame-pointer LIBS -
 
 host_c_test(NAME sac.console_input SOURCE t_console_input.c INCLUDES ${LIBERNT_HOST_SOURCE_ROOT} ${SAC_ADDRESS_CHECKS})
 host_c_test(NAME sac.dispatch SOURCE t_dispatch.c INCLUDES ${LIBERNT_HOST_SOURCE_ROOT})
+host_c_test(NAME sac.driver_data SOURCE t_driver_data.c INCLUDES ${LIBERNT_HOST_SOURCE_ROOT} ${SAC_ADDRESS_CHECKS} pthread)
 host_c_test(NAME sac.events SOURCE t_events.c INCLUDES ${LIBERNT_HOST_SOURCE_ROOT})
 host_c_test(NAME sac.machine_info SOURCE t_machine_info.c INCLUDES ${LIBERNT_HOST_SOURCE_ROOT} ${SAC_ADDRESS_CHECKS})
 host_c_test(NAME sac.messages SOURCE t_messages.c INCLUDES ${LIBERNT_HOST_SOURCE_ROOT} ${SAC_ADDRESS_CHECKS})
