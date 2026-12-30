@@ -12,6 +12,7 @@ extern void func_avitime(void);
 extern void func_defaultchange(void);
 extern void func_mapper(void);
 extern void func_openfirst(void);
+extern void func_soundformat(void);
 extern void func_startupdefault(void);
 extern void func_wavefile(void);
 
@@ -21,6 +22,7 @@ const struct test winetest_testlist[] =
     { "defaultchange", func_defaultchange },
     { "mapper", func_mapper },
     { "openfirst", func_openfirst },
+    { "soundformat", func_soundformat },
     { "startupdefault", func_startupdefault },
     { "wavefile", func_wavefile },
     { 0, 0 }
