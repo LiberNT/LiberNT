@@ -292,6 +292,54 @@ static void Test_DynamicErrors(void)
     ok(!strcmp(Log, "901;902;903;"), "got %s\n", Log);
 }
 
+static void Test_StandardTexts(void)
+{
+    static const struct
+    {
+        HRESULT Error;
+        BOOL Text;
+    } Errors[] =
+    {
+        { DB_E_BADACCESSORHANDLE, TRUE }, { DB_E_ERRORSINCOMMAND, TRUE }, { DB_E_NOTABLE, TRUE },
+        { DB_SEC_E_AUTH_FAILED, TRUE }, { DB_E_BADINITSTRING, TRUE }, { (HRESULT)0x80040ea0, TRUE },
+        { DB_S_ENDOFROWSET, TRUE }, { DB_S_ERRORSOCCURRED, TRUE }, { E_FAIL, TRUE }, { E_ACCESSDENIED, TRUE },
+        { REGDB_E_CLASSNOTREG, TRUE }, { (HRESULT)0x80049999, FALSE }, { (HRESULT)0x80040e66, FALSE },
+        { (HRESULT)0x80040ec6, FALSE }, { 0x00040e14, FALSE },
+    };
+    IErrorRecords *Records;
+    IErrorInfo *Info;
+    ERRORINFO Error;
+    HRESULT Status;
+    BSTR Text;
+    ULONG i;
+
+    if (!(Records = CreateCollection()))
+        return;
+    for (i = 0; i < ARRAYSIZE(Errors); i++)
+    {
+        ZeroMemory(&Error, sizeof(Error));
+        Error.hrError = Errors[i].Error;
+        Status = IErrorRecords_AddErrorRecord(Records, &Error, IDENTIFIER_SDK_ERROR, NULL, NULL, 0);
+        ok(Status == S_OK, "%lu: got 0x%08lx\n", i, Status);
+        Status = IErrorRecords_GetErrorInfo(Records, 0, 0, &Info);
+        ok(Status == S_OK, "%lu: got 0x%08lx\n", i, Status);
+        if (Status != S_OK)
+            continue;
+        Text = (BSTR)1;
+        Status = IErrorInfo_GetDescription(Info, &Text);
+        ok(Status == S_OK, "%lu: got 0x%08lx\n", i, Status);
+        ok(!!Text == Errors[i].Text, "%lu: got %ls\n", i, Text);
+        if (Text && Text != (BSTR)1)
+        {
+            ok(SysStringLen(Text) > 10 && !wcspbrk(Text, L"\r\n"), "%lu: got %ls\n", i, Text);
+            ok(!wcsstr(Text, L"Return code"), "%lu: got %ls\n", i, Text);
+            SysFreeString(Text);
+        }
+        IErrorInfo_Release(Info);
+    }
+    IErrorRecords_Release(Records);
+}
+
 static void Test_Factories(void)
 {
     static const struct { CLSID Clsid; HRESULT Aggregated; } Classes[] =
@@ -365,6 +413,7 @@ START_TEST(ErrorInfo)
             Test_Records();
             Test_Parameters();
             Test_DynamicErrors();
+            Test_StandardTexts();
             CoRevokeClassObject(Cookie);
         }
         RegDeleteTreeW(HKEY_CURRENT_USER, LOOKUP_CLASS_KEY);

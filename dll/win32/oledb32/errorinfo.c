@@ -26,6 +26,10 @@
 #include "objbase.h"
 #include "oleauto.h"
 #include "winerror.h"
+#ifdef __LIBERNT__
+#include "winuser.h"
+#include "resource.h"
+#endif
 #include "oledb.h"
 #include "oledberr.h"
 
@@ -245,10 +249,33 @@ static HRESULT error_info_get_source(struct error_info *info, BSTR *source)
     return return_bstr(info->source, source);
 }
 
+#ifdef __LIBERNT__
+static UINT load_error_text(HRESULT error, WCHAR *text, UINT size)
+{
+    UINT code = error & 0xff, length = 0;
+
+    if ((error & 0x7fffff00) == 0x00040e00 && (code < 0xc0) == (error < 0))
+        length = LoadStringW(instance, IDS_OLEDB_ERROR + code, text, size);
+    if (!length)
+    {
+        length = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, error, 0,
+                                text, size, NULL);
+        while (length && (text[length - 1] == '\r' || text[length - 1] == '\n'))
+            length--;
+    }
+    return length;
+}
+#endif
+
 static HRESULT error_info_get_description(struct error_info *info, BSTR *description)
 {
     struct error_record *record;
+#ifdef __LIBERNT__
+    WCHAR str[512];
+    UINT length;
+#else
     WCHAR str[32];
+#endif
     HRESULT hr;
 
     if (!description)
@@ -261,11 +288,18 @@ static HRESULT error_info_get_description(struct error_info *info, BSTR *descrip
 
     if (record->lookup_id == IDENTIFIER_SDK_ERROR)
     {
+#ifdef __LIBERNT__
+        length = load_error_text(record->info.hrError, str, ARRAY_SIZE(str));
+        if (length)
+            *description = SysAllocStringLen(str, length);
+        return !length || *description ? S_OK : E_OUTOFMEMORY;
+#else
         /* TODO: description should come from resources */
 
         swprintf(str, ARRAY_SIZE(str), L"Return code %#lx.", record->info.hrError);
         *description = SysAllocString(str);
         return S_OK;
+#endif
     }
 
     if (info->flags & ERROR_INFO_HAS_DESCRIPTION)
