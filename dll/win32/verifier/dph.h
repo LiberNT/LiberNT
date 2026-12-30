@@ -47,6 +47,39 @@ AVrfpInitializeHeapLock(IN OUT PHEAP_LOCK *Lock)
                                                     RTL_HEAP_LOCK_SPIN_COUNT);
 }
 
+/* ntdll does not export its executable memory helpers either. They are thin
+   wrappers over the exported Nt entries, which report the range to the x64
+   emulator where the Zw entries would bypass it. */
+FORCEINLINE
+NTSTATUS
+RtlpAllocateExecutableMemory(IN OUT PVOID *BaseAddress,
+                             IN OUT PSIZE_T Size,
+                             IN ULONG AllocationType)
+{
+    return NtAllocateVirtualMemory(NtCurrentProcess(), BaseAddress, 0, Size,
+                                   AllocationType, PAGE_EXECUTE_READWRITE);
+}
+
+FORCEINLINE
+NTSTATUS
+RtlpFreeExecutableMemory(IN OUT PVOID *BaseAddress,
+                         IN OUT PSIZE_T Size,
+                         IN ULONG FreeType)
+{
+    return NtFreeVirtualMemory(NtCurrentProcess(), BaseAddress, Size, FreeType);
+}
+
+FORCEINLINE
+NTSTATUS
+RtlpProtectExecutableMemory(IN OUT PVOID *BaseAddress,
+                            IN OUT PSIZE_T Size,
+                            IN ULONG NewProtection,
+                            OUT PULONG OldProtection)
+{
+    return NtProtectVirtualMemory(NtCurrentProcess(), BaseAddress, Size,
+                                  NewProtection, OldProtection);
+}
+
 FORCEINLINE
 NTSTATUS
 AVrfpDeleteHeapLock(IN OUT PHEAP_LOCK Lock)
