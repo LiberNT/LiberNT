@@ -56,6 +56,7 @@ add_library(win32kfull MODULE
     hook.c
     keyboard.c
     mouse.c
+    mousesink.c
     rawinput.c
     rit.c
     remote.c

@@ -636,6 +636,7 @@ W32K_DECLARE_SESSION_PART(W32kUpdateLockSession);
 W32K_DECLARE_SESSION_PART(W32kPowerSession);
 W32K_DECLARE_SESSION_PART(W32kRawInputSession);
 W32K_DECLARE_SESSION_PART(W32kPointerSession);
+W32K_DECLARE_SESSION_PART(W32kMouseSinkSession);
 W32K_DECLARE_SESSION_PART(W32kDelegateSession);
 W32K_DECLARE_SESSION_PART(W32kImeHotKeySession);
 W32K_DECLARE_SESSION_PART(W32kCursorHistorySession);
@@ -695,6 +696,7 @@ static const PCW32K_SESSION_PART W32kFullSessionParts[] =
     &W32kUpdateLockSessionPart,
     &W32kRawInputSessionPart,
     &W32kPointerSessionPart,
+    &W32kMouseSinkSessionPart,
     &W32kDelegateSessionPart,
     &W32kImeHotKeySessionPart,
     &W32kCursorHistorySessionPart,

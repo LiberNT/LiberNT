@@ -383,22 +383,36 @@ NtUserGetPointerInputTransform(
     _In_ UINT32 HistoryCount,
     _Out_writes_(HistoryCount) INPUT_TRANSFORM *UserTransforms)
 {
+    INPUT_TRANSFORM Transform;
     ULONG Error;
-    ULONG Count;
 
     PAGED_CODE();
 
-    if (HistoryCount == 0 || UserTransforms == NULL)
+    /* TODO: the transforms of the moves that were merged into the message */
+    if (HistoryCount != 1 || UserTransforms == NULL)
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
     W32kEnterUserShared();
-    Error = W32kQueryPointerFrame(PointerId, PT_POINTER, 0, NULL, &Count);
+    Error = W32kQueryPointerTransform(PointerId, &Transform);
     W32kLeaveUser();
-    /* TODO: the transform of the consumer at the time of the last pointer message the thread retrieved; touch input has none */
-    W32kSetLastError(Error != ERROR_SUCCESS ? Error : ERROR_NO_DATA);
-    return FALSE;
+    if (Error == ERROR_SUCCESS)
+    {
+        _SEH2_TRY
+        {
+            ProbeForWrite(UserTransforms, sizeof(*UserTransforms), sizeof(ULONG));
+            *UserTransforms = Transform;
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Error = ERROR_NOACCESS;
+        }
+        _SEH2_END;
+    }
+    if (Error != ERROR_SUCCESS)
+        W32kSetLastError(Error);
+    return Error == ERROR_SUCCESS;
 }
 
 /* FIXME: whether a window of another thread or process is refused stands in until measured */
@@ -545,10 +559,14 @@ NTAPI
 NtUserDiscardPointerFrameMessages(
     _In_ UINT32 PointerId)
 {
+    BOOLEAN Discarded;
+
     PAGED_CODE();
 
-    /* TODO: drop the queued pointer messages of the frame of the last one retrieved for this pointer */
-    return W32kNoPointer(PointerId);
+    W32kEnterUserExclusive();
+    Discarded = W32kDiscardPointerFrame(PointerId);
+    W32kLeaveUser();
+    return Discarded ? TRUE : W32kNoPointer(PointerId);
 }
 
 static
@@ -589,7 +607,7 @@ NtUserEnableMouseInPointerForThread(VOID)
         W32kLeaveUser();
         return FALSE;
     }
-    /* TODO: mouse input delivered to the thread as WM_POINTER messages once the pointer stack exists */
+    /* TODO: pointer messages for the mouse input of windows; the input sinks of composition visuals get them */
     Queue->MouseInPointer = TRUE;
     W32kLeaveUser();
     return TRUE;

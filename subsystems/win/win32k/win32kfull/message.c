@@ -2172,14 +2172,16 @@ W32kPeekInput(
                 if (Entry->ModeEnds)
                     W32kEndKeyMode(Input, (UCHAR)Entry->Message.wParam);
             }
-            if ((Entry->WakeBit == QS_MOUSEMOVE || Entry->WakeBit == QS_MOUSEBUTTON) && (Filter->Flags & PM_REMOVE))
+            if ((Entry->WakeBit == QS_MOUSEMOVE || Entry->WakeBit == QS_MOUSEBUTTON) && !Entry->ToSink &&
+                (Filter->Flags & PM_REMOVE))
                 W32kTrackRetrievedMouse(Queue, Entry);
-            if (Entry->WakeBit != QS_RAWINPUT && Entry->WakeBit != QS_POINTER && W32kInputHookDiscards(Queue, Entry, Filter->Flags))
+            if (Entry->WakeBit != QS_RAWINPUT && Entry->WakeBit != QS_POINTER && !Entry->ToSink &&
+                W32kInputHookDiscards(Queue, Entry, Filter->Flags))
             {
                 Translated = TRUE;
                 break;
             }
-            if ((Entry->WakeBit == QS_MOUSEMOVE || Entry->WakeBit == QS_MOUSEBUTTON) &&
+            if ((Entry->WakeBit == QS_MOUSEMOVE || Entry->WakeBit == QS_MOUSEBUTTON) && !Entry->ToSink &&
                 !W32kDeliverMouseInput(Queue, Entry, (Filter->Flags & PM_REMOVE) != 0))
             {
                 Translated = TRUE;
@@ -2204,7 +2206,10 @@ W32kPeekInput(
             Queue->MessageExtra = Entry->ExtraInfo;
             Queue->MessageSource = Entry->Source;
             if (Entry->WakeBit == QS_POINTER)
+            {
                 Queue->PointerFrameId = Entry->ExtraInfo;
+                Queue->MessageExtra = W32kPointerExtraInfo(Entry->ExtraInfo);
+            }
             if ((Filter->Flags & PM_REMOVE) && Entry->WakeBit == QS_RAWINPUT)
             {
                 ASSERT(Entry->RawInput != NULL);

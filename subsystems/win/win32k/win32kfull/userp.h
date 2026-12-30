@@ -382,6 +382,8 @@ typedef struct _W32K_INPUT_MESSAGE
     BOOLEAN Dead;
     BOOLEAN ModeEnds;
     BOOLEAN WithoutFocus;
+    /* Posted to the window of an input sink: no hit test, activation or cursor message goes with it */
+    BOOLEAN ToSink;
     W32K_DELEGATED_STATE Delegated;
     /* What the window said of a translated mouse message, and the message before the translation */
     LONG HitTest;
@@ -389,6 +391,20 @@ typedef struct _W32K_INPUT_MESSAGE
     PVOID RawInput;
     INPUT_MESSAGE_SOURCE Source;
 } W32K_INPUT_MESSAGE, *PW32K_INPUT_MESSAGE;
+
+#define W32K_POINTER_MOUSE_ID 1
+
+/* The mouse message that a pointer frame of the mouse stands for */
+typedef struct _W32K_MOUSE_FRAME
+{
+    UINT Message;
+    WPARAM WParam;
+    POINT Point;
+    DWORD Time;
+    LPARAM ExtraInfo;
+    INPUT_MESSAGE_SOURCE Source;
+    FLOAT Transform[16];
+} W32K_MOUSE_FRAME;
 
 typedef enum _W32K_SENT_KIND
 {
@@ -1123,10 +1139,21 @@ BOOLEAN W32kPointerSeenByWindow(_In_ const W32K_INPUT_MESSAGE *Entry, _In_ BOOLE
 VOID W32kClickForLostPointer(_In_ const MSG *Message);
 WORD W32kMouseKeyFlags(VOID);
 BOOLEAN W32kTranslatePointerInput(_Inout_ PW32K_QUEUE Queue, _Inout_ PW32K_INPUT_MESSAGE Entry);
+LPARAM W32kMakeMouseFrame(_In_ PW32K_WINDOW Window, _In_ const W32K_MOUSE_FRAME *Mouse, _In_ POINTER_FLAGS Flags, _In_ POINTER_BUTTON_CHANGE_TYPE Change, _In_ WORD Buttons);
+BOOLEAN W32kIsMouseFrameMove(_In_ LPARAM FrameId);
+LPARAM W32kPointerExtraInfo(_In_ LPARAM FrameId);
 VOID W32kDefPointerMessage(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam);
 ULONG W32kQueryPointerFrame(_In_ UINT32 PointerId, _In_ POINTER_INPUT_TYPE Type, _In_ ULONG Capacity, _Out_writes_to_opt_(MAX_TOUCH_COUNT, *Count) POINTER_TOUCH_INFO *Pointers, _Out_ PULONG Count);
 ULONG W32kQueryPointerType(_In_ UINT32 PointerId, _Out_ POINTER_INPUT_TYPE *Type);
+ULONG W32kQueryPointerTransform(_In_ UINT32 PointerId, _Out_ INPUT_TRANSFORM *Transform);
+BOOLEAN W32kDiscardPointerFrame(_In_ UINT32 PointerId);
 ULONG W32kQueryPointerRawData(_In_ UINT32 PointerId, _In_reads_(Count) const POINTER_DEVICE_PROPERTY *Properties, _Out_writes_(Count) PLONG Values, _In_ ULONG Count);
+
+/* mousesink.c */
+BOOLEAN W32kMouseToSink(_In_opt_ PW32K_WINDOW Target, _In_ BOOLEAN Captured, _In_ UINT Message, _In_ WPARAM WParam, _In_ POINT Point, _In_ DWORD Time, _In_ LPARAM ExtraInfo, _In_ const INPUT_MESSAGE_SOURCE *Source);
+VOID W32kPostSinkMouse(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ POINT Point, _In_ DWORD Time, _In_ LPARAM ExtraInfo, _In_ const INPUT_MESSAGE_SOURCE *Source);
+VOID W32kSinkPressPromoted(_In_ HWND Window);
+
 PW32K_WINDOW W32kWindowFromScreenPoint(_In_opt_ PW32K_DESKTOP Desktop, _In_ POINT Point);
 VOID W32kFreeTouchInjection(_Inout_ PW32K_FULL_PROCESS FullProcess);
 PW32K_WINDOW W32kKeyTarget(_Out_ PBOOLEAN System);

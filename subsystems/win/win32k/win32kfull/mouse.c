@@ -219,6 +219,7 @@ W32kQueueMouseMove(
     PW32K_INPUT_MESSAGE Last;
     PW32K_INPUT_QUEUE Previous;
     PW32K_INPUT_QUEUE Input;
+    BOOLEAN ToSink;
 
     ASSERT(W32kIsUserLockedExclusive());
 
@@ -226,6 +227,8 @@ W32kQueueMouseMove(
         W32kMouseButtonThread = NULL;
     Target = W32kMouseTarget(Desktop, Point);
     W32kEndTrackingElsewhere(Target != NULL ? Target->Thread : NULL);
+    ToSink = W32kMouseToSink(Target, W32kGetMouseCapture() != NULL, WM_MOUSEMOVE, W32kMouseKeyFlags(), Point, Time,
+                             (LPARAM)ExtraInfo, Source);
     if (Target == NULL)
         return;
     Input = W32kWindowInput(Target);
@@ -236,6 +239,8 @@ W32kQueueMouseMove(
     if (Previous != NULL && Previous != Input)
         W32kDropPendingMoves(Previous);
     W32kRefreshScreenPointer(FALSE);
+    if (ToSink)
+        return;
     if (Source->originId == IMO_INJECTED && !W32kInjectedInputAllowed(Target))
         return;
     if (W32kDelegateMouse(Target, WM_MOUSEMOVE, W32kMouseKeyFlags(), Time, Point, (LPARAM)ExtraInfo, Source))
@@ -243,7 +248,7 @@ W32kQueueMouseMove(
     if (Coalesce && !IsListEmpty(&Input->Messages))
     {
         Last = CONTAINING_RECORD(Input->Messages.Blink, W32K_INPUT_MESSAGE, Link);
-        if (Last->WakeBit == QS_MOUSEMOVE && Last->Delegated == W32kInputOwn && !Last->Busy && !Last->Dead &&
+        if (Last->WakeBit == QS_MOUSEMOVE && Last->Delegated == W32kInputOwn && !Last->ToSink && !Last->Busy && !Last->Dead &&
             Last->Thread == Target->Thread && (Last->Source.originId == IMO_SYSTEM) == (Source->originId == IMO_SYSTEM))
         {
             ASSERT(Last->Translated || Last->Message.message == WM_MOUSEMOVE);
@@ -329,6 +334,9 @@ W32kMouseButton(
         W32kMouseButtonThread = NULL;
     else if (Down && W32kMouseButtonThread == NULL && Target != NULL)
         W32kMouseButtonThread = Target->Thread;
+    if (W32kMouseToSink(Target, W32kGetMouseCapture() != NULL, Message, MAKEWPARAM(W32kMouseKeyFlags(), XButton), Point, Time,
+                        (LPARAM)ExtraInfo, Source))
+        return;
     if (Target != NULL && !W32kDelegateMouse(Target, Message, MAKEWPARAM(W32kMouseKeyFlags(), XButton), Time, Point,
                                              (LPARAM)ExtraInfo, Source))
         W32kPostInputMessage(Target, Message, MAKEWPARAM(W32kMouseKeyFlags(), XButton), 0, Time, Point, ExtraInfo, 0,
@@ -355,6 +363,9 @@ W32kMouseWheel(
         return;
     W32kGetCursorPosition(&Point);
     Target = W32kMouseTarget(Desktop, Point);
+    if (W32kMouseToSink(Target, W32kGetMouseCapture() != NULL, Message, MAKEWPARAM(W32kMouseKeyFlags(), (WORD)Delta), Point,
+                        Time, (LPARAM)ExtraInfo, Source))
+        return;
     if (Target != NULL)
         W32kPostInputMessage(Target, Message, MAKEWPARAM(W32kMouseKeyFlags(), (WORD)Delta),
                              MAKELPARAM((WORD)Point.x, (WORD)Point.y), Time, Point, ExtraInfo, 0, QS_MOUSEBUTTON, Source);
@@ -692,7 +703,7 @@ W32kReplayMenuMouse(
         Next = Link->Flink;
         Entry = CONTAINING_RECORD(Link, W32K_INPUT_MESSAGE, Link);
         if (Entry->Thread != Queue->Thread || Entry->Busy || Entry->Dead || Entry->Message.hwnd != Owner ||
-            Entry->Delegated != W32kInputOwn ||
+            Entry->Delegated != W32kInputOwn || Entry->ToSink ||
             (Entry->WakeBit != QS_MOUSEMOVE && Entry->WakeBit != QS_MOUSEBUTTON) ||
             Entry->Message.message == WM_MOUSEWHEEL || Entry->Message.message == WM_MOUSEHWHEEL)
         {
@@ -1590,7 +1601,7 @@ NtUserEnableMouseInPointer(
     }
     FullProcess = W32kFullProcess(W32Thread->Process);
     ASSERT(FullProcess != NULL);
-    /* TODO: mouse input delivered as WM_POINTER messages once the pointer stack exists */
+    /* TODO: pointer messages for the mouse input of windows; the input sinks of composition visuals get them */
     if (!FullProcess->MouseInPointerSet)
     {
         FullProcess->MouseInPointerSet = TRUE;

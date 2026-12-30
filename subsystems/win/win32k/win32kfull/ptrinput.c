@@ -70,6 +70,9 @@ typedef struct _W32K_POINTER_FRAME
 {
     UINT32 FrameId;
     ULONG Count;
+    BOOLEAN FromMouse;
+    BOOLEAN Promoted;
+    W32K_MOUSE_FRAME Mouse;
     W32K_POINTER_ENTRY Entries[ANYSIZE_ARRAY];
 } W32K_POINTER_FRAME, *PW32K_POINTER_FRAME;
 
@@ -357,6 +360,124 @@ W32kEndPointerSlot(
         Session->PrimaryClaimed = FALSE;
 }
 
+static
+UINT32
+W32kNextPointerFrameId(
+    _Inout_ PW32K_POINTER_SESSION Session)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (++Session->FrameId == 0)
+        Session->FrameId = 1;
+    return Session->FrameId;
+}
+
+static
+VOID
+W32kKeepPointerFrame(
+    _Inout_ PW32K_POINTER_SESSION Session,
+    _In_ PW32K_POINTER_FRAME Frame)
+{
+    PW32K_POINTER_FRAME *Place = &Session->Frames[Frame->FrameId % W32K_POINTER_FRAME_HISTORY];
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Frame->FrameId != 0);
+    ASSERT(Frame->Count != 0);
+
+    if (*Place != NULL)
+        ExFreePoolWithTag(*Place, W32K_TAG_FULL);
+    *Place = Frame;
+}
+
+/* The frame of one mouse event for an input sink; 0 when there is no memory for it */
+LPARAM
+W32kMakeMouseFrame(
+    _In_ PW32K_WINDOW Window,
+    _In_ const W32K_MOUSE_FRAME *Mouse,
+    _In_ POINTER_FLAGS Flags,
+    _In_ POINTER_BUTTON_CHANGE_TYPE Change,
+    _In_ WORD Buttons)
+{
+    PW32K_POINTER_SESSION Session = W32kPointerSessionOf();
+    ULONG Dpi = W32kGetMonitorDpiLocked(NULL);
+    PW32K_POINTER_FRAME Frame;
+    POINTER_INFO *Info;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Frame = ExAllocatePoolZero(PagedPool, FIELD_OFFSET(W32K_POINTER_FRAME, Entries[1]), W32K_TAG_FULL);
+    if (Frame == NULL)
+        return 0;
+    Frame->FrameId = W32kNextPointerFrameId(Session);
+    Frame->Count = 1;
+    Frame->FromMouse = TRUE;
+    Frame->Mouse = *Mouse;
+    Info = &Frame->Entries[0].Info.pointerInfo;
+    Info->pointerType = PT_MOUSE;
+    Info->pointerId = W32K_POINTER_MOUSE_ID;
+    Info->frameId = Frame->FrameId;
+    Info->pointerFlags = Flags;
+    Info->sourceDevice = INVALID_HANDLE_VALUE;
+    Info->hwndTarget = W32kWindowHandle(Window);
+    Info->ptPixelLocation = Mouse->Point;
+    Info->ptPixelLocationRaw = Mouse->Point;
+    Info->ptHimetricLocation.x = W32kPointerToHimetric(Mouse->Point.x, W32kGetSystemMetric(SM_CXVIRTUALSCREEN), Dpi);
+    Info->ptHimetricLocation.y = W32kPointerToHimetric(Mouse->Point.y, W32kGetSystemMetric(SM_CYVIRTUALSCREEN), Dpi);
+    Info->ptHimetricLocationRaw = Info->ptHimetricLocation;
+    Info->dwTime = Mouse->Time;
+    Info->historyCount = 1;
+    if (Mouse->Message == WM_MOUSEWHEEL || Mouse->Message == WM_MOUSEHWHEEL)
+        Info->InputData = (SHORT)HIWORD(Mouse->WParam);
+    Info->dwKeyStates = Buttons;
+    Info->PerformanceCount = KeQueryPerformanceCounter(NULL).QuadPart;
+    Info->ButtonChangeType = Change;
+    W32kKeepPointerFrame(Session, Frame);
+    return Frame->FrameId;
+}
+
+BOOLEAN
+W32kIsMouseFrameMove(
+    _In_ LPARAM FrameId)
+{
+    PW32K_POINTER_FRAME Frame = W32kFindPointerFrame(FrameId);
+
+    return Frame != NULL && Frame->FromMouse && Frame->Entries[0].Info.pointerInfo.ButtonChangeType == POINTER_CHANGE_NONE;
+}
+
+/* What GetMessageExtraInfo returns for a pointer message: the value of the program that made the mouse input */
+LPARAM
+W32kPointerExtraInfo(
+    _In_ LPARAM FrameId)
+{
+    PW32K_POINTER_FRAME Frame = W32kFindPointerFrame(FrameId);
+
+    return (Frame != NULL && Frame->FromMouse) ? Frame->Mouse.ExtraInfo : FrameId;
+}
+
+/* The default handling of a pointer message of the mouse is the mouse message it stands for */
+static
+VOID
+W32kPromoteMouseFrame(
+    _In_ PW32K_WINDOW Window)
+{
+    PW32K_POINTER_FRAME Frame = W32kCurrentPointerFrame();
+    const POINTER_INFO *Info;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Frame == NULL || !Frame->FromMouse || Frame->Promoted || Window->Thread == NULL)
+        return;
+    ASSERT(Frame->Count == 1);
+    Info = &Frame->Entries[0].Info.pointerInfo;
+    if (Info->hwndTarget != W32kWindowHandle(Window))
+        return;
+    Frame->Promoted = TRUE;
+    if (Info->pointerFlags & POINTER_FLAG_DOWN)
+        W32kSinkPressPromoted(Info->hwndTarget);
+    W32kPostSinkMouse(Window, Frame->Mouse.Message, Frame->Mouse.WParam, Frame->Mouse.Point, Frame->Mouse.Time,
+                      Frame->Mouse.ExtraInfo, &Frame->Mouse.Source);
+}
+
 /* Makes a frame of the slots that changed and posts its messages */
 static
 VOID
@@ -366,7 +487,6 @@ W32kCommitPointerFrame(
 {
     PW32K_POINTER_SESSION Session = W32kPointerSessionOf();
     PW32K_POINTER_FRAME Frame;
-    PW32K_POINTER_FRAME *Place;
     PW32K_TOUCH_SLOT Slot;
     const POINTER_INFO *Info;
     ULONGLONG PerformanceCount;
@@ -385,8 +505,7 @@ W32kCommitPointerFrame(
     if (Count == 0)
         return;
 
-    if (++Session->FrameId == 0)
-        Session->FrameId = 1;
+    (VOID)W32kNextPointerFrameId(Session);
     Time = W32kGetTickCount();
     PerformanceCount = KeQueryPerformanceCounter(NULL).QuadPart;
 
@@ -407,10 +526,7 @@ W32kCommitPointerFrame(
         }
         ASSERT(Entry == Count);
 
-        Place = &Session->Frames[Frame->FrameId % W32K_POINTER_FRAME_HISTORY];
-        if (*Place != NULL)
-            ExFreePoolWithTag(*Place, W32K_TAG_FULL);
-        *Place = Frame;
+        W32kKeepPointerFrame(Session, Frame);
 
         Entry = 0;
         for (Index = 0; Index < Source->Capacity; Index++)
@@ -949,8 +1065,13 @@ W32kDefPointerMessage(
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Message >= WM_NCPOINTERUPDATE);
-    ASSERT(Message <= WM_POINTERUP);
+    ASSERT(Message <= WM_POINTERUP || Message == WM_POINTERWHEEL || Message == WM_POINTERHWHEEL);
 
+    if (PointerId == W32K_POINTER_MOUSE_ID)
+    {
+        W32kPromoteMouseFrame(Window);
+        return;
+    }
     if (Route == NULL || Queue == NULL)
         return;
     Frame = W32kFindPointerFrame(Queue->MessageExtra);
@@ -1013,7 +1134,7 @@ W32kQueryPointerFrame(
     if (Frame == NULL || W32kFindPointerEntry(Frame, PointerId) == NULL)
         return ERROR_INVALID_PARAMETER;
     ASSERT(Frame->Count <= MAX_TOUCH_COUNT);
-    if (Type != PT_POINTER && Type != PT_TOUCH)
+    if (Type != PT_POINTER && Type != PT_TOUCH && !Frame->FromMouse)
         return ERROR_DATATYPE_MISMATCH;
     if (Pointers == NULL)
     {
@@ -1107,7 +1228,58 @@ W32kQueryPointerType(
 
     ASSERT(W32kIsUserLocked());
 
-    /* FIXME: every other pointer id than 0 reads as the mouse until mouse input makes pointer frames */
     *Type = Entry != NULL ? Entry->Info.pointerInfo.pointerType : PT_MOUSE;
-    return PointerId != 0 ? ERROR_SUCCESS : ERROR_INVALID_PARAMETER;
+    return (Entry != NULL || PointerId == W32K_POINTER_MOUSE_ID) ? ERROR_SUCCESS : ERROR_INVALID_PARAMETER;
+}
+
+ULONG
+W32kQueryPointerTransform(
+    _In_ UINT32 PointerId,
+    _Out_ INPUT_TRANSFORM *Transform)
+{
+    PW32K_POINTER_FRAME Frame = W32kCurrentPointerFrame();
+
+    C_ASSERT(sizeof(*Transform) == sizeof(Frame->Mouse.Transform));
+    ASSERT(W32kIsUserLocked());
+
+    RtlZeroMemory(Transform, sizeof(*Transform));
+    if (Frame == NULL || W32kFindPointerEntry(Frame, PointerId) == NULL)
+        return ERROR_INVALID_PARAMETER;
+    if (!Frame->FromMouse)
+        return ERROR_NO_DATA;
+    RtlCopyMemory(Transform, Frame->Mouse.Transform, sizeof(*Transform));
+    return ERROR_SUCCESS;
+}
+
+/* Drops the other messages of the frame that the thread retrieved last. FALSE when the pointer is not in that frame */
+BOOLEAN
+W32kDiscardPointerFrame(
+    _In_ UINT32 PointerId)
+{
+    PW32K_POINTER_FRAME Frame = W32kCurrentPointerFrame();
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_INPUT_MESSAGE Entry;
+    PW32K_QUEUE Queue;
+    PLIST_ENTRY Link;
+    PLIST_ENTRY Next;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Frame == NULL || W32kFindPointerEntry(Frame, PointerId) == NULL)
+        return FALSE;
+    Queue = W32kThreadQueue(W32Thread);
+    ASSERT(Queue != NULL);
+    ASSERT(Queue->Input != NULL);
+    for (Link = Queue->Input->Messages.Flink; Link != &Queue->Input->Messages; Link = Next)
+    {
+        Next = Link->Flink;
+        Entry = CONTAINING_RECORD(Link, W32K_INPUT_MESSAGE, Link);
+        if (Entry->Thread == W32Thread && Entry->WakeBit == QS_POINTER && Entry->ExtraInfo == (LPARAM)Frame->FrameId &&
+            !Entry->Busy && !Entry->Dead && Entry->Delegated == W32kInputOwn && Entry->Message.message != WM_POINTERLEAVE)
+        {
+            W32kFreeInputMessage(Entry);
+        }
+    }
+    W32kRefreshQueueBits(Queue);
+    return TRUE;
 }

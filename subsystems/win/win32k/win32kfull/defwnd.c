@@ -1930,6 +1930,8 @@ W32kDefWindowProc(
         case WM_POINTERDOWN:
         case WM_POINTERUPDATE:
         case WM_POINTERUP:
+        case WM_POINTERWHEEL:
+        case WM_POINTERHWHEEL:
             W32kDefPointerMessage(Window, Message, WParam);
             return 0;
 
