@@ -6,6 +6,7 @@
  */
 
 #include "drivers/directx/dxgkrnl/vidmm.c"
+#include "drivers/directx/dxgkrnl/vidmm_worker_drain_core.c"
 #include "drivers/directx/dxgmms2/dxgmms2_private.h"
 #include <hostrt.h>
 
@@ -19,7 +20,7 @@
 typedef struct _PACKET
 {
     ULONG FenceId;
-    ULONGLONG Offset;
+    PUCHAR Target;
     SIZE_T Bytes;
     const UCHAR *Source;
 } PACKET;
@@ -28,6 +29,7 @@ static DECLSPEC_ALIGN(4096) UCHAR Video[PARTS * SIZE], OldMemory[SIZE], NewMemor
 static DXGMMS2_ADAPTER_CONTEXT Ledger;
 static DXGKRNL_MINIPORT_CONTEXT Miniport;
 static DXGKRNL_CONTEXT PagingContext;
+static DXGKRNL_DEVICE Device;
 static DXGKRNL_SEGMENT Segment;
 static PDXGKRNL_ADAPTER Adapter;
 static PACKET Packets[8];
@@ -38,6 +40,7 @@ static DXGKRNL_DMA_BUFFER Buffers[4];
 static UCHAR BufferMemory[RTL_NUMBER_OF(Buffers)][65536];
 static ULONG BufferCount;
 static ULONG Recoveries;
+static PUCHAR ContextMemory;
 volatile LONG64 DxgkDiagGlobalSequence;
 
 static VOID
@@ -48,9 +51,9 @@ RunCardUntil(ULONG Count)
         PACKET *Packet = &Packets[PacketsDone];
 
         if (Packet->Source != NULL)
-            RtlCopyMemory(Video + Packet->Offset, Packet->Source, Packet->Bytes);
+            RtlCopyMemory(Packet->Target, Packet->Source, Packet->Bytes);
         else
-            RtlZeroMemory(Video + Packet->Offset, Packet->Bytes);
+            RtlZeroMemory(Packet->Target, Packet->Bytes);
         Adapter->NodeLastCompletedFenceId[NODE] = Packet->FenceId;
     }
 }
@@ -74,7 +77,50 @@ BOOLEAN DxgkRefreshAllocationMappings(PDXGKRNL_ADAPTER a, PDXGKVMM_ALLOCATION Al
 BOOLEAN DxgkSubmissionResidencyPinIsHeld(volatile const LONG *PinCount) { return *PinCount != 0; }
 BOOLEAN DxgkGpuVaPagingScratchAvailable(PDXGKRNL_ADAPTER a) { return FALSE; }
 VOID FASTCALL KeInvalidateRangeAllCaches(PVOID BaseAddress, ULONG Length) { }
+BOOLEAN NTAPI MmIsAddressValid(PVOID VirtualAddress) { return FALSE; }
 PETHREAD NTAPI PsGetCurrentThread(VOID) { return (PETHREAD)(ULONG_PTR)0x1000; }
+
+BOOLEAN DxgkBeginKmdTransaction(PDXGKRNL_ADAPTER a) { return TRUE; }
+VOID DxgkEndKmdTransaction(PDXGKRNL_ADAPTER a) { }
+BOOLEAN DxgkReserveKmdCall(PDXGKRNL_ADAPTER a) { return TRUE; }
+VOID DxgkReleaseReservedKmdCall(PDXGKRNL_ADAPTER a) { }
+BOOLEAN DxgkReferenceAdapter(PDXGKRNL_ADAPTER a) { return TRUE; }
+VOID DxgkDereferenceAdapter(PDXGKRNL_ADAPTER a) { }
+VOID NTAPI ExQueueWorkItem(PWORK_QUEUE_ITEM WorkItem, WORK_QUEUE_TYPE QueueType) { WorkItem->WorkerRoutine(WorkItem->Parameter); }
+
+NTSTATUS NTAPI
+PsCreateSystemThread(PHANDLE ThreadHandle, ULONG DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes, HANDLE ProcessHandle,
+                     PCLIENT_ID ClientId, PKSTART_ROUTINE StartRoutine, PVOID StartContext)
+{
+    return STATUS_INSUFFICIENT_RESOURCES;
+}
+
+PMDL NTAPI
+MmAllocatePagesForMdlEx(PHYSICAL_ADDRESS Low, PHYSICAL_ADDRESS High, PHYSICAL_ADDRESS Skip, SIZE_T Bytes, MEMORY_CACHING_TYPE CacheType, ULONG Flags)
+{
+    PMDL Mdl = ExAllocatePoolZero(NonPagedPool, sizeof(MDL) + Bytes, 'ldMT');
+
+    Mdl->ByteCount = (ULONG)Bytes;
+    Mdl->MappedSystemVa = Mdl + 1;
+    return Mdl;
+}
+
+PVOID NTAPI
+MmMapLockedPagesSpecifyCache(PMDL Mdl, KPROCESSOR_MODE AccessMode, MEMORY_CACHING_TYPE CacheType, PVOID RequestedAddress, ULONG BugCheck, ULONG Priority)
+{
+    return Mdl->MappedSystemVa;
+}
+
+VOID NTAPI MmUnmapLockedPages(PVOID BaseAddress, PMDL Mdl) { }
+VOID NTAPI IoBuildPartialMdl(PMDL Source, PMDL Target, PVOID VirtualAddress, ULONG Length) { }
+
+VOID NTAPI MmFreePagesFromMdl(PMDL Mdl) { }
+
+PVOID NTAPI
+MmAllocateContiguousMemorySpecifyCache(SIZE_T Bytes, PHYSICAL_ADDRESS Low, PHYSICAL_ADDRESS High, PHYSICAL_ADDRESS Boundary, MEMORY_CACHING_TYPE CacheType)
+{
+    return NULL;
+}
 
 PHYSICAL_ADDRESS NTAPI
 MmGetPhysicalAddress(PVOID BaseAddress)
@@ -103,22 +149,44 @@ static NTSTATUS APIENTRY
 BuildPagingBuffer(CONST HANDLE Context, DXGKARG_BUILDPAGINGBUFFER *Args)
 {
     PACKET *Packet = Args->pDmaBuffer;
-    SIZE_T Total = Args->Operation == DXGK_OPERATION_FILL ? Args->Fill.FillSize : Args->Transfer.TransferSize;
+    SIZE_T Total = SIZE;
 
-    HOST_CHECK(Args->Operation == DXGK_OPERATION_FILL || Args->Operation == DXGK_OPERATION_TRANSFER);
     if (++Passes == FailingPass)
         return STATUS_UNSUCCESSFUL;
     RtlZeroMemory(Packet, sizeof(*Packet));
     Packet->Bytes = PASS_BYTES;
-    if (Args->Operation == DXGK_OPERATION_FILL)
-        Packet->Offset = Args->Fill.Destination.SegmentAddress.QuadPart;
-    else
+    switch (Args->Operation)
     {
-        HOST_CHECK(Args->Transfer.Source.SegmentId == 0);
-        Packet->Offset = Args->Transfer.Destination.SegmentAddress.QuadPart;
-        Packet->Source = (PUCHAR)MmGetMdlVirtualAddress(Args->Transfer.Source.pMdl) + Args->MultipassOffset;
+        case DXGK_OPERATION_FILL:
+            Total = Args->Fill.FillSize;
+            Packet->Target = Video + Args->Fill.Destination.SegmentAddress.QuadPart;
+            break;
+        case DXGK_OPERATION_TRANSFER:
+            Total = Args->Transfer.TransferSize;
+            if (Args->Transfer.Source.SegmentId == 0)
+            {
+                Packet->Target = Video + Args->Transfer.Destination.SegmentAddress.QuadPart;
+                Packet->Source = MmGetMdlVirtualAddress(Args->Transfer.Source.pMdl);
+            }
+            else
+            {
+                HOST_CHECK(Args->Transfer.Destination.SegmentId == 0);
+                Packet->Target = MmGetMdlVirtualAddress(Args->Transfer.Destination.pMdl);
+                Packet->Source = Video + Args->Transfer.Source.SegmentAddress.QuadPart;
+            }
+            Packet->Source += Args->MultipassOffset;
+            break;
+        case DXGK_OPERATION_INIT_CONTEXT_RESOURCE:
+            ContextMemory = Packet->Target = Video + Args->InitContextResource.Destination.SegmentAddress.QuadPart;
+            break;
+        case DXGK_OPERATION_UPDATE_CONTEXT_ALLOCATION:
+            Packet->Target = ContextMemory;
+            break;
+        default:
+            HOST_CHECK_MSG(FALSE, "unexpected paging operation %d", (int)Args->Operation);
+            return STATUS_NOT_SUPPORTED;
     }
-    Packet->Offset += Args->MultipassOffset;
+    Packet->Target += Args->MultipassOffset;
     Args->MultipassOffset += PASS_BYTES;
     Args->pDmaBuffer = Packet + 1;
     return Args->MultipassOffset < Total ? STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER : STATUS_SUCCESS;
@@ -156,7 +224,8 @@ KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPROCESSOR_MODE Wai
         return STATUS_TIMEOUT;
     }
     HOST_CHECK(Header->SignalState > 0);
-    Header->SignalState--;
+    if (Header->Type != NotificationEvent)
+        Header->SignalState--;
     return STATUS_SUCCESS;
 }
 
@@ -174,6 +243,8 @@ Setup(ULONG Parts)
     RtlFillMemory(NewMemory, SIZE, NEW_DATA);
     PacketCount = PacketsDone = NextFence = Passes = FailingPass = Submissions = FailingSubmission = Recoveries = 0;
     CardRuns = FALSE;
+    ContextMemory = NULL;
+    DxgkpVidMmEnsureGlobalsInitialized();
     ExInitializeFastMutex(&Segment.Lock);
     ExInitializeFastMutex(&DxgkVidMmPolicyLock);
     InitializeListHead(&Segment.AllocationList);
@@ -181,11 +252,20 @@ Setup(ULONG Parts)
     Segment.Size = Segment.CommitLimit = (ULONGLONG)Parts * SIZE;
     Segment.Flags.CpuVisible = 1;
     Segment.CpuBase = Video;
+    Miniport.InitData.s.Version = DXGKDDI_INTERFACE_VERSION_WDDM2_0;
     Miniport.InitData.s.DxgkDdiBuildPagingBuffer = BuildPagingBuffer;
     PagingContext.hMiniportContext = &PagingContext;
     KeInitializeEvent(&Adapter->FenceProgressEvent, NotificationEvent, FALSE);
     KeInitializeSpinLock(&Adapter->SubmitDmaLock);
     KeInitializeMutex(&Adapter->SwizzlingRangeLock, 0);
+    KeInitializeEvent(&Adapter->VidMmDestroyWorkersDrainedEvent, NotificationEvent, TRUE);
+    ExInitializeFastMutex(&Adapter->RetiredBackingLock);
+    InitializeListHead(&Adapter->RetiredBackingListHead);
+    Adapter->SubmittedFenceIdentityEpoch = 1;
+    Adapter->State = DxgkAdapterStateStarted;
+    Adapter->MiniportCallbacksValid = 1;
+    RtlZeroMemory(&Device, sizeof(Device));
+    Device.Adapter = Adapter;
     Adapter->MiniportContext = &Miniport;
     Adapter->MiniportDeviceContext = Adapter;
     Adapter->PagingSystemContext = &PagingContext;
@@ -441,6 +521,74 @@ DriverStop(VOID)
     Finish();
 }
 
+static NTSTATUS
+CreateContextMemory(PHANDLE Handle)
+{
+    static UCHAR DriverAllocation;
+    DXGK_SEGMENTPREFERENCE Preferred = {0};
+    DXGK_SEGMENTBANKPREFERENCE Bank = {0};
+    DXGK_ALLOCATIONINFOFLAGS Flags = {0};
+
+    return DxgkVidMmCreateContextAllocation(Adapter, &Device, &DriverAllocation, SIZE, PAGE_SIZE, 1, 0, Preferred, Bank, Flags, FALSE, Handle);
+}
+
+/* The memory of a context is written by paging work of its own */
+static VOID
+ContextLeaves(PCSTR Name, BOOLEAN Update)
+{
+    DXGKVMM_ALLOCATION New;
+    HANDLE Handle = NULL;
+    NTSTATUS Status;
+
+    Setup(PARTS);
+    CardRuns = Update;
+    Status = CreateContextMemory(&Handle);
+    if (Update)
+    {
+        HOST_CHECK_MSG(Status == STATUS_SUCCESS && Handle != NULL, "%s: the context memory is not created: 0x%08x", Name, (unsigned)Status);
+        CardRuns = FALSE;
+        Status = DxgkVidMmUpdateContextAllocation(Adapter, Handle, NULL, 0);
+    }
+    HOST_CHECK_MSG(Status == STATUS_IO_TIMEOUT, "%s: 0x%08x", Name, (unsigned)Status);
+    if (Update)
+        HOST_CHECK(DxgkVidMmDestroyContextAllocation(Adapter, Handle) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(ContextMemory == Video && PacketsDone < PacketCount, "%s: no work is out", Name);
+    HOST_CHECK_MSG(Ledger.VidMmCore.LiveRangeCount == 1, "%s: %u ranges are kept", Name, (unsigned)Ledger.VidMmCore.LiveRangeCount);
+    NewAllocation(&New, NewMemory);
+    Status = MakeResident(&New);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS && Holds(&New, NEW_DATA), "%s: the next allocation is not placed: 0x%08x", Name, (unsigned)Status);
+    RunCard();
+    HOST_CHECK_MSG(Holds(&New, NEW_DATA), "%s: the late write changed the next allocation", Name);
+    DxgkpVidMmReleaseSegmentPlacement(&New);
+    Finish();
+}
+
+/* An older fence that is noted late does not replace a newer one */
+static VOID
+TwoUpdates(VOID)
+{
+    DXGKRNL_PAGING_OP Op;
+    DXGKVMM_ALLOCATION Old;
+
+    Setup(1);
+    NewAllocation(&Old, NULL);
+    HOST_CHECK(NT_SUCCESS(DxgkVidMmTryPlaceInSegment(&Segment, &Old)));
+    ContextMemory = Video;
+    Old.UnfinishedPagingFenceId = 100;
+    RtlZeroMemory(&Op, sizeof(Op));
+    Op.Type = DxgkPagingOpUpdateContextAllocation;
+    Op.Allocation = &Old;
+    HOST_CHECK(DxgkPagingExecuteSynchronous(Adapter, NULL, &Op) == STATUS_IO_TIMEOUT);
+    HOST_CHECK_MSG(PacketCount != 0 && Old.UnfinishedPagingFenceId == 100, "two updates: fence %u stays", (unsigned)Old.UnfinishedPagingFenceId);
+    NextFence = 100;
+    HOST_CHECK(DxgkPagingExecuteSynchronous(Adapter, NULL, &Op) == STATUS_IO_TIMEOUT);
+    HOST_CHECK_MSG((ULONG)Old.UnfinishedPagingFenceId == NextFence, "two updates: fence %u stays", (unsigned)Old.UnfinishedPagingFenceId);
+    RunCard();
+    DxgkpVidMmReleaseSegmentPlacement(&Old);
+    HOST_CHECK(Ledger.VidMmCore.LiveRangeCount == 0);
+    Finish();
+}
+
 int
 main(void)
 {
@@ -455,5 +603,8 @@ main(void)
     OwnerLeavesLater();
     FinishedWork();
     DriverStop();
+    ContextLeaves("context memory that is not initialized in time", FALSE);
+    ContextLeaves("context memory that is not updated in time", TRUE);
+    TwoUpdates();
     return HOST_CHECK_DONE();
 }

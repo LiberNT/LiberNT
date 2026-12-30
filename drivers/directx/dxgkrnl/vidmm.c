@@ -713,7 +713,7 @@ DxgkpVidMmGiveBackPlacement(
 {
     PDXGKRNL_ADAPTER Adapter = Allocation->Adapter;
     ULONGLONG OwnerCookie = (ULONGLONG)(ULONG_PTR)Allocation;
-    ULONG FenceId = Allocation->UnfinishedPagingFenceId;
+    ULONG FenceId = (ULONG)Allocation->UnfinishedPagingFenceId;
     NTSTATUS Status;
 
     if (FenceId == 0 || DxgkPagingFenceCompleted(Adapter, FenceId))
@@ -2415,6 +2415,7 @@ DxgkVidMmCreateContextAllocation(
             Segment = &ADAPTER_SEGMENTS(Adapter)[Allocation->SegmentId - 1];
             RtlZeroMemory(&InitOp, sizeof(InitOp));
             InitOp.Type = DxgkPagingOpInitContextResource;
+            InitOp.Allocation = Allocation;
             InitOp.hMiniportDevice = Allocation->MiniportDeviceHandle;
             InitOp.hContextAllocation = DriverAllocation;
             InitOp.DestinationSegmentId = Allocation->SegmentId;
@@ -9411,6 +9412,7 @@ DxgkVidMmUpdateContextAllocation(
     ContextHandle = (PDXGKP_CONTEXT_ALLOCATION_HANDLE)Allocation->ContextAllocationHandle;
     RtlZeroMemory(&Op, sizeof(Op));
     Op.Type = DxgkPagingOpUpdateContextAllocation;
+    Op.Allocation = Allocation;
     Op.hMiniportDevice = Allocation->MiniportDeviceHandle;
     Op.hContextAllocation = ContextAllocationHandle;
     Op.ContextGpuVirtualAddress = ContextHandle != NULL ? ContextHandle->GpuVirtualAddress : 0;

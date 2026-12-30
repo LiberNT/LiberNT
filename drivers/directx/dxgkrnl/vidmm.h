@@ -500,7 +500,7 @@ typedef struct _DXGKVMM_ALLOCATION
     ULONG               PagingFenceId;
 
     /* Newest paging work on this placement that was sent and not waited for to its end */
-    ULONG               UnfinishedPagingFenceId;
+    volatile LONG       UnfinishedPagingFenceId;
 
     /*
      * System-memory backing store.

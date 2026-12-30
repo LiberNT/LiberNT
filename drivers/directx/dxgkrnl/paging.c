@@ -1354,6 +1354,22 @@ DxgkPagingWaitForFence(
     }
 }
 
+/* Updates of one context allocation can run at the same time, so the newest fence stays */
+static VOID
+DxgkpPagingNoteUnfinishedFence(
+    _Inout_ PDXGKVMM_ALLOCATION Allocation,
+    _In_ ULONG PagingFenceId)
+{
+    LONG Noted;
+
+    do
+    {
+        Noted = InterlockedCompareExchange(&Allocation->UnfinishedPagingFenceId, 0, 0);
+        if (Noted != 0 && (LONG)(PagingFenceId - (ULONG)Noted) <= 0)
+            return;
+    } while (InterlockedCompareExchange(&Allocation->UnfinishedPagingFenceId, (LONG)PagingFenceId, Noted) != Noted);
+}
+
 /*
  * DxgkPagingExecuteSynchronous
  *
@@ -1376,7 +1392,7 @@ DxgkPagingExecuteSynchronous(
     if (NT_SUCCESS(Status))
         Status = DxgkPagingWaitForFence(Adapter, FenceId, DXGKP_PAGING_SYNC_TIMEOUT_MS);
     if (!NT_SUCCESS(Status) && Op->Allocation != NULL && !DxgkPagingFenceCompleted(Adapter, FenceId))
-        Op->Allocation->UnfinishedPagingFenceId = FenceId;
+        DxgkpPagingNoteUnfinishedFence(Op->Allocation, FenceId);
     return Status;
 }
 
