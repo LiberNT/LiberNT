@@ -46,6 +46,7 @@ CStringW ExpandVariables(PCWSTR Text);
 CStringW ExpandCommand(PCWSTR Template, COMMAND_VALUES &Values);
 
 DWORD ReadRegistryText(HKEY Key, PCWSTR SubKey, PCWSTR Value, CStringW &Text);
+DWORD ReadAppPath(PCWSTR Name, PCWSTR Value, CStringW &Text);
 BOOL FindAppPath(PCWSTR Name, CStringW &Program);
 CStringW GetAppFolders(PCWSTR Program);
 DWORD LocateFile(PCWSTR Name, PCWSTR Directory, CStringW &Path, DWORD &Attributes);

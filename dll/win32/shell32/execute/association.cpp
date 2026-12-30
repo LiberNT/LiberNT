@@ -31,33 +31,29 @@ DWORD ReadRegistryText(HKEY Key, PCWSTR SubKey, PCWSTR Value, CStringW &Text)
     }
 }
 
-/* What the user registered comes first, but no elevated program trusts it */
-static BOOL ReadAppPath(PCWSTR Name, PCWSTR Value, CStringW &Text)
+/* What the user registered comes first, but no elevated program trusts it. The extension of a program can be left out */
+DWORD ReadAppPath(PCWSTR Name, PCWSTR Value, CStringW &Text)
 {
     CStringW Key(APP_PATHS);
     DWORD Error = ERROR_FILE_NOT_FOUND;
 
     Key += Name;
+    if (!*PathFindExtensionW(Name))
+        Key += L".exe";
     if (!IsElevated())
         Error = ReadRegistryText(HKEY_CURRENT_USER, Key, Value, Text);
     if (Error == ERROR_FILE_NOT_FOUND)
         Error = ReadRegistryText(HKEY_LOCAL_MACHINE, Key, Value, Text);
-    if (Error != ERROR_SUCCESS)
-        return FALSE;
-    Text.Trim(L"\"");
-    return !Text.IsEmpty();
+    return Error;
 }
 
-/* A program that is registered under its name, wherever it is. The extension of a program can be left out */
+/* A program that is registered under its name, wherever it is */
 BOOL FindAppPath(PCWSTR Name, CStringW &Program)
 {
-    CStringW Key(Name);
-
-    if (Key.IsEmpty())
+    if (!*Name || ReadAppPath(Name, NULL, Program) != ERROR_SUCCESS)
         return FALSE;
-    if (!*PathFindExtensionW(Name))
-        Key += L".exe";
-    return ReadAppPath(Key, NULL, Program);
+    Program.Trim(L"\"");
+    return !Program.IsEmpty();
 }
 
 /* The folders that a program wants in its search path */
@@ -65,7 +61,8 @@ CStringW GetAppFolders(PCWSTR Program)
 {
     CStringW Folders;
 
-    ReadAppPath(PathFindFileNameW(Program), L"Path", Folders);
+    if (ReadAppPath(PathFindFileNameW(Program), L"Path", Folders) == ERROR_SUCCESS)
+        Folders.Trim(L"\"");
     return Folders;
 }
 

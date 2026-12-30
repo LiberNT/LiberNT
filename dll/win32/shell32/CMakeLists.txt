@@ -65,6 +65,7 @@ list(APPEND SOURCE
     execute/link.cpp
     execute/menuverbs.cpp
     execute/process.cpp
+    execute/template.cpp
     shlfileop.cpp
     backgroundicons.cpp
     CDefView.cpp
