@@ -28,6 +28,7 @@ typedef HRESULT (WINAPI *PFN_DWM_DX_UPDATE_WINDOW_SHARED_SURFACE)( HWND, ULONGLO
 typedef HRESULT (WINAPI *PFN_DWM_DX_PUBLISH_WINDOW_SURFACE)( HWND, LUID, HANDLE, UINT, UINT, HANDLE, DWORD );
 typedef HRESULT (WINAPI *PFN_DWM_DX_GET_WINDOW_GPU_SURFACE)( HWND, LUID, HANDLE * );
 typedef HRESULT (WINAPI *PFN_DWM_DX_PUBLISH_WINDOW_GPU_SURFACE)( HWND );
+typedef HRESULT (WINAPI *PFN_DWM_DX_BEGIN_DIRECT_PRESENT)( HWND );
 
 static INIT_ONCE dwm_dx_once = INIT_ONCE_STATIC_INIT;
 static PFN_DWM_DX_GET_WINDOW_SHARED_SURFACE dwm_get_window_shared_surface;
@@ -35,6 +36,7 @@ static PFN_DWM_DX_UPDATE_WINDOW_SHARED_SURFACE dwm_update_window_shared_surface;
 static PFN_DWM_DX_PUBLISH_WINDOW_SURFACE dwm_publish_window_surface;
 static PFN_DWM_DX_GET_WINDOW_GPU_SURFACE dwm_get_window_gpu_surface;
 static PFN_DWM_DX_PUBLISH_WINDOW_GPU_SURFACE dwm_publish_window_gpu_surface;
+static PFN_DWM_DX_BEGIN_DIRECT_PRESENT dwm_begin_direct_present;
 static LONG dwm_present_failure_logged;
 
 struct async_present
@@ -299,6 +301,7 @@ static BOOL CALLBACK load_dwm_dx_callbacks( INIT_ONCE *once, void *param, void *
     dwm_publish_window_surface = (void *)GetProcAddress( module, "DwmpDxPublishWindowSurface" );
     dwm_get_window_gpu_surface = (void *)GetProcAddress( module, "DwmpDxGetWindowGpuSurface" );
     dwm_publish_window_gpu_surface = (void *)GetProcAddress( module, "DwmpDxPublishWindowGpuSurface" );
+    dwm_begin_direct_present = (void *)GetProcAddress( module, "DwmpDxBeginDirectPresent" );
     return TRUE;
 }
 
@@ -436,6 +439,30 @@ static BOOL present_direct( HDC hdc, struct icd_driver *driver, const WGL_PRESEN
     return driver->DrvPresentBuffers( hdc, &present );
 }
 
+static void wait_for_queued_frames( void )
+{
+    DWORD start = GetTickCount(), elapsed;
+
+    if (!publish_queue.usable) return;
+    InterlockedIncrement( &publish_queue.slot_waiters );
+    while (InterlockedCompareExchange( &publish_queue.in_flight, 0, 0 ))
+    {
+        elapsed = GetTickCount() - start;
+        if (elapsed >= PUBLISH_QUEUE_STALL_MS ||
+            WaitForSingleObject( publish_queue.slot_freed, PUBLISH_QUEUE_STALL_MS - elapsed ) != WAIT_OBJECT_0)
+            break;
+    }
+    InterlockedDecrement( &publish_queue.slot_waiters );
+}
+
+/* GDI draws into a window whose frames are presented: the next frame goes into the same picture, after the queued ones */
+static BOOL begin_direct_present( HWND window )
+{
+    if (!dwm_begin_direct_present || !GetPropW( window, DWM_PROP_DIRECT_PRESENT )) return FALSE;
+    wait_for_queued_frames();
+    return dwm_begin_direct_present( window ) == S_OK;
+}
+
 static BOOL present_retained_direct( HDC hdc, struct icd_driver *driver, const WGL_PRESENTBUFFERS_CB_RETAINED *retained )
 {
     BOOL ret = present_direct( hdc, driver, &retained->Base );
@@ -491,6 +518,7 @@ static BOOL present_retained( HDC hdc, const WGL_PRESENTBUFFERS_CB_RETAINED *ret
         return present_retained_direct( hdc, driver, retained );
 
     InitOnceExecuteOnce( &dwm_dx_once, load_dwm_dx_callbacks, NULL, NULL );
+    if (begin_direct_present( window )) return present_retained_direct( hdc, driver, retained );
     return present_retained_composed( hdc, window, driver, retained );
 }
 
@@ -737,6 +765,8 @@ BOOL APIENTRY icd_present_buffers( HDC hdc, WGL_PRESENTBUFFERS_CB *data )
         report_present_failure( "load_callbacks", E_NOINTERFACE );
         return present_direct( hdc, driver, data );
     }
+
+    if (begin_direct_present( sp.window )) return present_direct( hdc, driver, data );
 
     if (InterlockedCompareExchange( &driver->prefer_gpu_surface, 0, 0 ))
     {
