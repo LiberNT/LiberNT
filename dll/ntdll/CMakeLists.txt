@@ -25,6 +25,7 @@ endif()
 
 add_library(rtl_um OBJECT
     ${FRAME_CHAIN_SOURCE}
+    rtl/bootstatus.c
     rtl/imageheader.c
     rtl/libsupp.c
     rtl/tokenmembership.c

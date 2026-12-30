@@ -3965,9 +3965,9 @@ BOOLEAN NTAPI ChpeAutoRtlCreateHashTable(PVOID a0, ULONG a1, ULONG a2)
     return RtlCreateHashTable(a0, a1, a2);
 }
 
-NTSTATUS NTAPI ChpeAutoRtlCreateBootStatusDataFile(VOID)
+NTSTATUS NTAPI ChpeAutoRtlCreateBootStatusDataFile(PCWSTR a0)
 {
-    return RtlCreateBootStatusDataFile();
+    return RtlCreateBootStatusDataFile(a0);
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlCreateBootStatusDataFile), __typeof__(&RtlCreateBootStatusDataFile)), "RtlCreateBootStatusDataFile bridge signature mismatch");
 

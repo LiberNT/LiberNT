@@ -903,7 +903,7 @@
 738 stdcall RtlContractHashTable(ptr) ChpeAutoRtlContractHashTable
 739 stdcall RtlCreateAtomTable(long ptr) ChpeAutoRtlCreateAtomTable
 740 stdcall RtlCreateHashTable(ptr long long) ChpeAutoRtlCreateHashTable
-741 stdcall RtlCreateBootStatusDataFile() ChpeAutoRtlCreateBootStatusDataFile
+741 stdcall RtlCreateBootStatusDataFile(wstr) ChpeAutoRtlCreateBootStatusDataFile
 742 stdcall -version=0x600+ RtlCreateBoundaryDescriptor(ptr long) ChpeAutoRtlCreateBoundaryDescriptor
 743 stdcall RtlCreateEnvironment(long ptr) ChpeAutoRtlCreateEnvironment
 744 stdcall -version=0x600+ RtlCreateEnvironmentEx(ptr ptr long) ChpeStubRtlCreateEnvironmentEx

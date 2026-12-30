@@ -15,7 +15,7 @@ endif()
 list(APPEND SOURCE
     # ${NTOS_RTL_SOURCE_DIR}/assert.c   ## Requires a local implementation.
     ${NTOS_RTL_SOURCE_DIR}/bitset.c
-    # ${NTOS_RTL_SOURCE_DIR}/bootdata.c ## Requires a local implementation.
+    # ${NTOS_RTL_SOURCE_DIR}/bootstatus.c ## Requires a local implementation.
     ${NTOS_RTL_SOURCE_DIR}/calendar.c
     ${NTOS_RTL_SOURCE_DIR}/compress.c
     ${NTOS_RTL_SOURCE_DIR}/crc32.c

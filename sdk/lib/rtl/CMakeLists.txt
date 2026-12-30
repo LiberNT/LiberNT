@@ -54,7 +54,7 @@ list(APPEND SOURCE
     balancedtable.c
     bitset.c
     bitmaprun.c
-    bootdata.c
+    bootstatus.c
     byteorder.c
     calendar.c
     resourcelength.c

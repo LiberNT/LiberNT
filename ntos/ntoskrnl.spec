@@ -2950,7 +2950,7 @@
 @ stdcall RtlCapabilityCheck(ptr ptr ptr)
 @ stdcall RtlCapabilityCheckForSingleSessionSku(ptr ptr ptr)
 @ stdcall RtlCheckPortableOperatingSystem(ptr)
-@ stub -arch=win64 RtlCheckSystemBootStatusIntegrity
+@ stdcall -arch=win64 RtlCheckSystemBootStatusIntegrity(ptr)
 @ stdcall -arch=win64 RtlCheckTokenCapability(ptr ptr ptr)
 @ stdcall RtlCheckTokenMembership(ptr ptr ptr)
 @ stdcall RtlCheckTokenMembershipEx(ptr ptr long ptr)
@@ -3118,7 +3118,7 @@
 @ stub -arch=win64 RtlRemovePointerMapping
 @ stub -arch=win64 RtlRemovePropertyStore
 @ stdcall RtlReplaceSidInSd(ptr ptr ptr ptr)
-@ stub -arch=win64 RtlRestoreSystemBootStatusDefaults
+@ stdcall -arch=win64 RtlRestoreSystemBootStatusDefaults()
 @ stdcall RtlRunOnceBeginInitialize(ptr long ptr)
 @ stdcall RtlRunOnceComplete(ptr long ptr)
 @ stdcall RtlRunOnceExecuteOnce(ptr ptr ptr ptr)

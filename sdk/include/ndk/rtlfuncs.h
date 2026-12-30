@@ -5632,17 +5632,33 @@ NTSYSAPI
 NTSTATUS
 NTAPI
 RtlCreateBootStatusDataFile(
-    VOID
+    _In_opt_ PCWSTR Path
 );
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlCheckBootStatusIntegrity(
+    _In_ HANDLE FileHandle,
+    _Out_ PBOOLEAN Verified
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlRestoreBootStatusDefaults(
+    _In_ HANDLE FileHandle
+);
+#endif
 
 NTSYSAPI
 NTSTATUS
 NTAPI
 RtlGetSetBootStatusData(
     _In_ HANDLE FileHandle,
-    _In_ BOOLEAN WriteMode,
+    _In_ BOOLEAN Read,
     _In_ RTL_BSD_ITEM_TYPE DataClass,
-    _In_ PVOID Buffer,
+    _Inout_updates_bytes_(BufferSize) PVOID Buffer,
     _In_ ULONG BufferSize,
     _Out_opt_ PULONG ReturnLength
 );
@@ -5660,7 +5676,40 @@ NTAPI
 RtlUnlockBootStatusData(
     _In_ HANDLE FileHandle
 );
-#endif
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlGetSystemBootStatus(
+    _In_ RTL_BSD_ITEM_TYPE DataClass,
+    _Out_writes_bytes_(BufferSize) PVOID Buffer,
+    _In_ ULONG BufferSize,
+    _Out_opt_ PULONG ReturnLength
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlSetSystemBootStatus(
+    _In_ RTL_BSD_ITEM_TYPE DataClass,
+    _In_reads_bytes_(BufferSize) PVOID Buffer,
+    _In_ ULONG BufferSize,
+    _Out_opt_ PULONG ReturnLength
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlCheckSystemBootStatusIntegrity(
+    _Out_ PBOOLEAN Verified
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlRestoreSystemBootStatusDefaults(
+    VOID
+);
 
 #ifdef NTOS_MODE_USER
 _Must_inspect_result_

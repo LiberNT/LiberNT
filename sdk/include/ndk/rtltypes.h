@@ -457,6 +457,9 @@ typedef enum _RTL_BSD_ITEM_TYPE
     RtlBsdItemErrorInfo,
     RtlBsdItemPowerButtonPressInfo,
     RtlBsdItemChecksum,
+    RtlBsdPowerTransitionExtension,
+    RtlBsdItemFeatureConfigurationState,
+    RtlBsdItemRevocationListInfo,
     RtlBsdItemMax
 } RTL_BSD_ITEM_TYPE, *PRTL_BSD_ITEM_TYPE;
 
@@ -1433,6 +1436,7 @@ typedef struct _RTL_BSD_POWER_BUTTON_PRESS_INFO
     ULONG TransitionLatestCheckpointId;
     ULONG TransitionLatestCheckpointType;
     ULONG TransitionLatestCheckpointSequenceNumber;
+    ULONG Unknown[4];
 } RTL_BSD_POWER_BUTTON_PRESS_INFO, *PRTL_BSD_POWER_BUTTON_PRESS_INFO;
 
 //
@@ -1456,6 +1460,9 @@ typedef struct _RTL_BSD_DATA
     ULONG LastReportedAbnormalShutdownBootId;               // RtlBsdItemReportedAbnormalShutdownBootId
     RTL_BSD_DATA_ERROR_INFO ErrorInfo;                      // RtlBsdItemErrorInfo
     RTL_BSD_POWER_BUTTON_PRESS_INFO PowerButtonPressInfo;   // RtlBsdItemPowerButtonPressInfo
+    ULONG PowerTransitionExtension[8];                      // RtlBsdPowerTransitionExtension
+    ULONG FeatureConfigurationState;                        // RtlBsdItemFeatureConfigurationState
+    ULONG RevocationListInfo[3];                            // RtlBsdItemRevocationListInfo
 } RTL_BSD_DATA, *PRTL_BSD_DATA;
 
 #ifdef NTOS_MODE_USER
