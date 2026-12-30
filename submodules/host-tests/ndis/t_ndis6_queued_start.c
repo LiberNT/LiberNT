@@ -10,6 +10,7 @@
 
 #include "drivers/network/ndis/ndis/60driver.c"
 #include "drivers/network/ndis/ndis/60adapter.c"
+#include "drivers/network/ndis/ndis/60wake.c"
 #include <hostrt.h>
 
 static DEVICE_OBJECT Fdo, LowerDevice;
@@ -24,6 +25,22 @@ static NTSTATUS LowerStatus, CompletedStatus;
 static ULONG Inits, Forwards, Completions, InitsAtCompletion;
 static BOOLEAN InitializedAtCompletion, ResourcesAtInit;
 static struct { PIO_WORKITEM_ROUTINE_EX Routine; PVOID Context; PVOID Object; BOOLEAN Queued; ULONG Allocated, Freed; } Work;
+
+VOID Ndis6DeregisterPowerSwitches(PNDIS6_ADAPTER_EXT AdapterExt) { (void)AdapterExt; HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL); }
+VOID Ndis6RegisterPowerSwitches(PNDIS6_ADAPTER_EXT AdapterExt) { (void)AdapterExt; HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL); }
+VOID Ndis6FilterDispatchDevicePnPEvent(PLOGICAL_ADAPTER LogicalAdapter, PNET_DEVICE_PNP_EVENT Event)
+{
+    (void)LogicalAdapter;
+    HOST_CHECK(Event->DevicePnPEvent == NdisDevicePnPEventPowerProfileChanged && *(PULONG)Event->InformationBuffer == NdisPowerProfileAcOnLine);
+}
+NTSTATUS NTAPI ZwPowerInformation(POWER_INFORMATION_LEVEL Level, PVOID Input, ULONG InputLength, PVOID Output, ULONG OutputLength)
+{
+    (void)Input; (void)InputLength;
+    HOST_CHECK(Level == SystemBatteryState && OutputLength == sizeof(SYSTEM_BATTERY_STATE));
+    RtlZeroMemory(Output, OutputLength);
+    ((PSYSTEM_BATTERY_STATE)Output)->AcOnLine = TRUE;
+    return STATUS_SUCCESS;
+}
 
 static NDIS_STATUS NTAPI FakeInitializeEx(NDIS_HANDLE MiniportAdapterHandle, NDIS_HANDLE MiniportDriverContext,
                                           PNDIS_MINIPORT_INIT_PARAMETERS MiniportInitParameters)
@@ -82,6 +99,15 @@ NTSTATUS FASTCALL IofCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp)
     HOST_CHECK_MSG(Inits == 0, "InitializeEx ran before the bus driver started the device");
     Forwards++;
     return LowerStatus;
+}
+
+/* The bus is not asked for its capabilities, so nothing is armed */
+PIRP NTAPI IoBuildSynchronousFsdRequest(ULONG MajorFunction, PDEVICE_OBJECT DeviceObject, PVOID Buffer, ULONG Length,
+                                        PLARGE_INTEGER StartingOffset, PKEVENT Event, PIO_STATUS_BLOCK IoStatusBlock)
+{
+    (void)MajorFunction; (void)Buffer; (void)Length; (void)StartingOffset; (void)Event; (void)IoStatusBlock;
+    HOST_CHECK(DeviceObject == &LowerDevice);
+    return NULL;
 }
 
 /* The driver key holds the mandatory keywords, each the DWORD 6 */
@@ -143,6 +169,7 @@ static VOID Start(const char *Name, UCHAR Minor, NTSTATUS Expected, BOOLEAN Pend
     Ext.DriverBlock = &Block;
     Ext.FunctionalDeviceObject = &Fdo;
     KeInitializeEvent(&Ext.TxDrainEvent, NotificationEvent, FALSE);
+    Ndis6InitializeWake(&Ext);
     KeInitializeMutex(&Ext.PauseRestartMutex, 0);
     KeInitializeMutex(&Ext.StackTransitionMutex, 0);
     Adapter.IsNdis6 = TRUE;

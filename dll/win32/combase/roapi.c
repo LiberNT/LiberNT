@@ -22,7 +22,6 @@
 #include "comsvcs.h"
 #include "initguid.h"
 #include "roapi.h"
-#include "roparameterizediid.h"
 #include "roerrorapi.h"
 #include "winstring.h"
 #include "errhandlingapi.h"
@@ -238,19 +237,6 @@ done:
     free(library);
     if (module) FreeLibrary(module);
     return hr;
-}
-
-/***********************************************************************
- *      RoGetParameterizedTypeInstanceIID (combase.@)
- */
-HRESULT WINAPI RoGetParameterizedTypeInstanceIID(UINT32 name_element_count, const WCHAR **name_elements,
-                                                 const IRoMetaDataLocator *meta_data_locator, GUID *iid,
-                                                 ROPARAMIIDHANDLE *hiid)
-{
-    FIXME("stub: %d %p %p %p %p\n", name_element_count, name_elements, meta_data_locator, iid, hiid);
-    if (iid) *iid = GUID_NULL;
-    if (hiid) *hiid = INVALID_HANDLE_VALUE;
-    return E_NOTIMPL;
 }
 
 /***********************************************************************

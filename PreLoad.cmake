@@ -1,10 +1,10 @@
 
 # small trick to get the real source directory at this stage
-STRING(REPLACE "/PreLoad.cmake" "" REACTOS_HOME_DIR ${CMAKE_CURRENT_LIST_FILE})
+STRING(REPLACE "/PreLoad.cmake" "" LIBERNT_HOME_DIR ${CMAKE_CURRENT_LIST_FILE})
 
-#message("/PreLoad.cmake ... ${REACTOS_HOME_DIR}")
+#message("/PreLoad.cmake ... ${LIBERNT_HOME_DIR}")
 
-SET(CMAKE_MODULE_PATH "${REACTOS_HOME_DIR}/sdk/cmake" CACHE INTERNAL "")
+SET(CMAKE_MODULE_PATH "${LIBERNT_HOME_DIR}/sdk/cmake" CACHE INTERNAL "")
 
 #message("CMAKE_MODULE_PATH = ${CMAKE_MODULE_PATH}")
 
@@ -47,4 +47,4 @@ if(NOT LNTCONFIG_SKIP_OVERRIDES AND EXISTS "${_lntconfig_overrides}")
 endif()
 unset(_lntconfig_overrides)
 
-include("${REACTOS_HOME_DIR}/sdk/cmake/lntconfig/profiles/apply.cmake")
+include("${LIBERNT_HOME_DIR}/sdk/cmake/lntconfig/profiles/apply.cmake")

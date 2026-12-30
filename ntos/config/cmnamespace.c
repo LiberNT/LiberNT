@@ -824,6 +824,7 @@ CmpParseKeyWorker(
     BOOLEAN OpenLink;
     BOOLEAN Last;
     NTSTATUS Status;
+    ULONG Length;
 
     UNREFERENCED_PARAMETER(SecurityQos);
     UNREFERENCED_PARAMETER(ExtendedParameters);
@@ -948,6 +949,14 @@ CmpParseKeyWorker(
             }
 
             if (Current->TotalLevels >= CMP_KEY_DEPTH_MAX)
+            {
+                Status = STATUS_INVALID_PARAMETER;
+                break;
+            }
+
+            Length = CmpGetNameLength(Current);
+            if (Length > CMP_KEY_PATH_MAX - sizeof(WCHAR) ||
+                Component.Length > CMP_KEY_PATH_MAX - sizeof(WCHAR) - Length)
             {
                 Status = STATUS_INVALID_PARAMETER;
                 break;

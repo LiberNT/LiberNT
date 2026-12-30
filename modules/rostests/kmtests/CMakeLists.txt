@@ -1,7 +1,7 @@
 
 include_directories(
     include
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/drivers)
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/drivers)
 
 #
 # subdirectories containing special-purpose drivers
@@ -142,6 +142,7 @@ list(APPEND KMTEST_DRV_SOURCE
     hal/HalBusData.c
     hal/HalBusDataIrql.c
     hal/HalDmaAlignment.c
+    hal/HalDmaMapRegisters.c
     hal/HalRealTimeClock.c
     hal/HalSystemInfo.c
     hdaudbus/HdAudBusInterface.c
@@ -175,6 +176,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ks/PcGuid.cpp
     ks/PcMidi.cpp
     ks/PcPacket.cpp
+    ks/PcRuntimePower.cpp
     ks/PcTest.cpp
     usbaudio/UsbAudio.c
     ndis/NdisIfProvider.c
@@ -210,6 +212,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ex/ExCallback.c
     ntos_ex/ExCallbackExtra.c
     ntos_ex/ExDoubleList.c
+    ntos_ex/ExEnumHandleTable.c
     ntos_ex/ExFastMutex.c
     ntos_ex/ExFastMutexExtra.c
     ntos_ex/ExHardError.c
@@ -235,6 +238,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ex/ExTimeZone.c
     ntos_ex/ExSingleList.c
     ntos_ex/ExSystemInformation.c
+    ntos_ex/ExModuleInformation.c
     ntos_ex/ExSystemTimeCallback.c
     ntos_ex/ExTimer.c
     ntos_ex/ExTimerExtra.c
@@ -261,6 +265,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_fsrtl/FsRtlExtras.c
     ntos_ex/WheaApi.c
     ntos_ps/PsAvailableCpus.c
+    ntos_ps/PsCidTable.c
     ntos_ps/PsPrefetching.c
     ntos_io/IoBuildIoctlKM.c
     ntos_io/IoFileSystemPriority.c
@@ -283,6 +288,8 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoPlugPlayEvent.c
     ntos_io/IoTargetChangeAsync.c
     ntos_io/IoDeviceInterface.c
+    ntos_io/IoQueryFileDosDeviceName.c
+    ntos_io/IoEnumerateDeviceObjectList.c
     ntos_io/IoDeviceTextProperties.c
     ntos_io/IoDeviceSecurity.c
     ntos_io/IoDriverKey.c
@@ -302,7 +309,6 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoFilesystem.c
     ntos_io/IoInterrupt.c
     ntos_io/IoIommu.c
-    ntos_io/IoIommuDma.c
     ntos_io/IoIrp.c
     ntos_io/IoWaitCompletionPacket.c
     ntos_io/IoSafeBootPolicy.c
@@ -325,6 +331,8 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoPciBridgeWindow.c
     ntos_io/IoPciMaxPayload.c
     ntos_io/IoPciRom.c
+    ntos_io/IoSerialControl.c
+    ntos_io/IoSerialResources.c
     ntos_io/IoStackLimits.c
     ntos_io/IoStartPacket.c
     ntos_io/IoVpb.c
@@ -340,6 +348,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_kd/KdBreakContinue.c
     ntos_kd/KdFreezeThaw.c
     ntos_kd/KdTimeSlipEvent.c
+    ntos_kd/KdTransportModule.c
     ntos_kd/KdbCliCommands.c
     ntos_kd/KdbContextCommands.c
     ntos_kd/KdbDeviceCommands.c
@@ -354,6 +363,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_kd/KdChangeOption.c
     ntos_kd/KdBootDebugger.c
     ntos_kd/KdComPortInUse.c
+    ntos_kd/KdDebuggerDataBlock.c
     ntos_kd/KdDebuggerPresent.c
     ntos_kd/KdPrintComponent.c
     ntos_kd/KdPrintStatus.c
@@ -361,6 +371,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_kd/KdUsbNetRules.c
     ksecdd/KsecBcrypt.c
     ksecdd/KsecBcryptKeyPair.c
+    ksecdd/KsecBcryptSign.c
     ntos_ke/KeDpcWatchdog.c
     ntos_ke/KeRcu.c
     ntos_ke/KeWddmExports.c
@@ -375,21 +386,25 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ke/KeKernelStackOverflow.c
     ntos_ke/KeBugCheckCbKM.c
     ntos_ke/KeBugCheckStop.c
+    ntos_ke/KeServiceTable.c
     ntos_ke/KeSystemThreadException.c
     ntos_ke/KeUnhandledException.c
     ntos_ke/KeDevQueue.c
     ntos_ke/KeCriticalRegionKM.c
     ntos_ke/KeCrashDumpHeader.c
+    ntos_ke/KePersistentThreadState.c
     ntos_ke/KeDpc.c
     ntos_ke/KeDpcFlush.c
     ntos_ke/KeDpcInsertRace.c
     ntos_ke/KeDpcReadyThread.c
     ntos_ke/KeDpcRemove.c
+    ntos_ke/KeDriverExports.c
     ntos_ke/KeEvent.c
     ntos_ke/KeExpandKernelStack.c
     ntos_ke/KeFloatPointState.c
     ntos_ke/KeGuardedMutex.c
     ntos_ke/KeIpiKM.c
+    ntos_ke/KeNumberedLocks.c
     ntos_ke/KeIrql.c
     ntos_ke/KeCacheInvalidation.c
     ntos_ke/KeClockHeldOff.c
@@ -409,6 +424,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ke/KeQuantumBalance.c
     ntos_ke/KeQuantumEnd.c
     ntos_ke/KeSemaphore.c
+    ntos_ke/KeShouldYieldProcessor.c
     ntos_ke/KeSpinLock.c
     ntos_ke/KeThreadedDpc.c
     ntos_ke/KeTime.c
@@ -422,6 +438,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_mm/MmAllocatePagesReclaim.c
     ntos_mm/MmContiguousAfterBurst.c
     ntos_mm/MmContiguousCacheTypes.c
+    ntos_mm/MmDriverImageAddress.c
     ntos_mm/MmDriverMemory.c
     ntos_mm/MmMapIoSpaceLowMemory.c
     ntos_mm/MmMemoryNotification.c
@@ -433,6 +450,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_mm/MmMapReserve.c
     ntos_mm/MmPhysical.c
     ntos_mm/MmPrefetchPages.c
+    ntos_mm/MmMappingContracts.c
     ntos_mm/MmReservedMapping.c
     ntos_mm/MmSelfMap.c
     ntos_mm/MmUserLayout.c
@@ -440,6 +458,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_mm/MmSection.c
     ntos_mm/MmSystemViewCache.c
     ntos_mm/MmSystemViewSpace.c
+    ntos_mm/MmUnloadedDrivers.c
     ntos_mm/MmWddm.c
     ntos_mm/MmPhysicalAddressRace.c
     ntos_mm/ZwAllocateVirtualMemory.c
@@ -486,6 +505,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_po/PoLockConsoleOnWake.c
     ntos_ps/PsNotify.c
     ntos_ps/PsNotifyKM.c
+    ntos_ps/PsNotifyLimit.c
     ntos_ps/PsEnergy.c
     ntos_ps/PsTls.c
     ntos_kse/Kse.c
@@ -528,10 +548,12 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_se/SeExtras.c
     ntos_se/SeHelpers.c
     ntos_se/SeInheritance.c
+    ntos_se/SeLinkedPair.c
     ntos_se/SeLogonSession.c
     ntos_se/SeSddl.c
     ntos_se/SeQueryInfoToken.c
     ntos_se/SeTokenFiltering.c
+    ntos_se/SeTokenLayout.c
     ntos_se/SeAccessState.c
     ntos_se/SePrimaryTokenRelease.c
     ntos_tm/TmTransactions.c
@@ -550,6 +572,7 @@ list(APPEND KMTEST_DRV_SOURCE
     rtl/RtlTimeKM.c
     rtl/RtlIsValidOemCharacter.c
     rtl/RtlModern.c
+    rtl/RtlTokenMembership.c
     rtl/RtlRandomKM.c
     rtl/RtlRangeList.c
     rtl/RtlCmResource.c
@@ -558,35 +581,35 @@ list(APPEND KMTEST_DRV_SOURCE
     win32ss/CddDisplay.c
     ${COMMON_SOURCE}
 
-    ${REACTOS_SOURCE_DIR}/drivers/bus/acpi/cmos_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/input/i8042prt/hook_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/input/i8042prt/sync_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/gpuva_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/adapter_map_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/adapter_start_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/child_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/fence_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/node_stats_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/dma_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/residency_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/paging_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/feature_query_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/display_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/object_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/keyedmutex_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/device_work_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/present_queue_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/submit_reservation_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/context_sync_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/sync_wait_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/tracked_work_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/vidmm_worker_drain_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/host_aperture_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgmms2/context_stream_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/sharedpower_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgmms2/scheduler_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgmms2/timeline_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgmms2/vidmm_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/bus/acpi/cmos_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/input/i8042prt/hook_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/input/i8042prt/sync_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/gpuva_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/adapter_map_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/adapter_start_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/child_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/fence_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/node_stats_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/dma_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/residency_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/paging_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/feature_query_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/display_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/object_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/keyedmutex_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/device_work_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/present_queue_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/submit_reservation_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/context_sync_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/sync_wait_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/tracked_work_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/vidmm_worker_drain_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/host_aperture_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgmms2/context_stream_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/sharedpower_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgmms2/scheduler_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgmms2/timeline_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgmms2/vidmm_core.c
     kmtest_drv/kmtest_drv.rc)
 
 list(APPEND KMTEST_DRV_SOURCE
@@ -690,12 +713,12 @@ endif()
 
 add_library(kmtest_drv MODULE ${KMTEST_DRV_SOURCE})
 target_include_directories(kmtest_drv PRIVATE
-    ${REACTOS_SOURCE_DIR}/drivers/bus/acpi
-    ${REACTOS_SOURCE_DIR}/drivers/input/i8042prt
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgmms2
-    ${REACTOS_SOURCE_DIR}/sdk/lib/drivers/softgpu
-    ${REACTOS_SOURCE_DIR}/sdk/lib/drivers/arblib)
+    ${LIBERNT_SOURCE_DIR}/drivers/bus/acpi
+    ${LIBERNT_SOURCE_DIR}/drivers/input/i8042prt
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgmms2
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/softgpu
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/arblib)
 if(KMTEST_DXGK_WDDM_ABI)
     target_compile_definitions(kmtest_drv PRIVATE
         KMT_DXGK_WDDM_ABI)
@@ -763,17 +786,17 @@ add_dependencies(kmtest_drv bugcodes xdk)
 if(ARCH STREQUAL "arm64")
     add_dependencies(kmtest_drv asm)
 endif()
-target_compile_definitions(kmtest_drv PRIVATE KMT_KERNEL_MODE NTDDI_VERSION=${REACTOS_TARGET_NTDDI})
+target_compile_definitions(kmtest_drv PRIVATE KMT_KERNEL_MODE NTDDI_VERSION=${LIBERNT_TARGET_NTDDI})
 #add_pch(kmtest_drv include/kmt_test.h)
 add_rostests_file(TARGET kmtest_drv)
 
 add_library(kmtest_printf
     kmtest_drv/printf_stubs.c
-    ${REACTOS_SOURCE_DIR}/sdk/lib/crt/string/strnlen.c
-    ${REACTOS_SOURCE_DIR}/sdk/lib/crt/string/wcsnlen.c
-    ${REACTOS_SOURCE_DIR}/sdk/lib/crt/printf/streamout.c)
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/string/strnlen.c
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/string/wcsnlen.c
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/printf/streamout.c)
 target_compile_definitions(kmtest_printf PRIVATE _LIBCNT_ _USER32_WSPRINTF wctomb=KmtWcToMb)
-target_include_directories(kmtest_printf PRIVATE ${REACTOS_SOURCE_DIR}/sdk/lib/crt/include)
+target_include_directories(kmtest_printf PRIVATE ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/include)
 
 #
 # kmtest.exe loader application
@@ -812,6 +835,9 @@ list(APPEND KMTEST_SOURCE
     kernel32/SecureMemoryCache_user.c
     ntos_se/NtFilterToken.c
     ntos_se/SeLowBoxToken.c
+    ntos_se/SeLinkedPair_user.c
+    ntos_se/SeTokenLayout_user.c
+    rtl/RtlTokenMembership_user.c
     ntos_se/SeAuditAlarm.c
     ntos_se/SeSecurityDirectory.c
     ntos_se/SeSaclParts.c
@@ -915,8 +941,8 @@ set_module_type(kmtest win32cui)
 target_link_libraries(kmtest ${PSEH_LIB})
 # kmtest/filter.c resolves fltlib.dll at runtime so kmtest still starts on
 # NT 5.x systems without Filter Manager.
-add_importlibs(kmtest advapi32 ws2_32 setupapi newdev cfgmgr32 fwpuclnt user32 msvcrt kernel32 ntdll)
-target_compile_definitions(kmtest PRIVATE KMT_USER_MODE NTDDI_VERSION=${REACTOS_TARGET_NTDDI})
+add_importlibs(kmtest netapi32 advapi32 ws2_32 setupapi newdev cfgmgr32 fwpuclnt user32 msvcrt kernel32 ntdll)
+target_compile_definitions(kmtest PRIVATE KMT_USER_MODE NTDDI_VERSION=${LIBERNT_TARGET_NTDDI})
 #add_pch(kmtest include/kmt_test.h)
 add_rostests_file(TARGET kmtest)
 configure_file(ntos_po/kmtest_pofx.inf kmtest_pofx.inf COPYONLY)
@@ -983,6 +1009,7 @@ add_dependencies(kmtest_drivers
     ioswdeviceinuse_drv
     kernel32_drv
     mmmaplockedpagesspecifycache_drv
+    mmunload_drv
     ntcreatesection_drv
     batteryclassnotify_drv
     kspin_drv

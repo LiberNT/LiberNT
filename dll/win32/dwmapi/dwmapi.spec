@@ -109,5 +109,6 @@
 @ stdcall DwmpDxPublishWindowSurface(ptr int64 ptr long long ptr long)
 @ stdcall DwmpDxGetWindowGpuSurface(ptr int64 ptr)
 @ stdcall DwmpDxPublishWindowGpuSurface(ptr)
+@ stdcall DwmpDxBeginDirectPresent(ptr)
 @ stdcall DwmpDxPublishWindowPixels(ptr ptr ptr long long)
 @ stdcall DwmpDxRetireWindowPixels(ptr)

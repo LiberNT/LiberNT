@@ -362,10 +362,10 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandList1(UINT node_mask, D3D
         video->Release();
         return hr;
     }
-    Native12CommandList *list = new Native12CommandList(this);
-    if (!list) return E_OUTOFMEMORY;
-    HRESULT hr = list->Initialize(type, NULL, NULL);
-    if (SUCCEEDED(hr)) hr = list->QueryInterface(iid, out);
+    Native12CommandList *list;
+    HRESULT hr = Native12CommandList::Create(this, type, NULL, NULL, &list);
+    if (FAILED(hr)) return hr;
+    hr = list->QueryInterface(iid, out);
     list->Release();
     return hr;
 }

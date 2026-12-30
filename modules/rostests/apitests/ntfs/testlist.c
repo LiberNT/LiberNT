@@ -17,6 +17,7 @@ extern void func_ShrinkLock(void);
 extern void func_DismountInformation(void);
 extern void func_DismountWrite(void);
 extern void func_DismountRemountWrite(void);
+extern void func_DismountFlushRetry(void);
 extern void func_SurpriseRemovalWrite(void);
 extern void func_ConcurrentIo(void);
 extern void func_CreateRace(void);
@@ -58,6 +59,7 @@ extern void func_UsnJournalWait(void);
 extern void func_UsnJournalLock(void);
 extern void func_UsnJournalMetadata(void);
 extern void func_StreamAfterChange(void);
+extern void func_StreamGrowth(void);
 
 const struct test winetest_testlist[] =
 {
@@ -70,6 +72,7 @@ const struct test winetest_testlist[] =
     { "DismountInformation", func_DismountInformation },
     { "DismountWrite", func_DismountWrite },
     { "DismountRemountWrite", func_DismountRemountWrite },
+    { "DismountFlushRetry", func_DismountFlushRetry },
     { "SurpriseRemovalWrite", func_SurpriseRemovalWrite },
     { "ConcurrentIo", func_ConcurrentIo },
     { "CreateRace", func_CreateRace },
@@ -111,5 +114,6 @@ const struct test winetest_testlist[] =
     { "UsnJournalLock", func_UsnJournalLock },
     { "UsnJournalMetadata", func_UsnJournalMetadata },
     { "StreamAfterChange", func_StreamAfterChange },
+    { "StreamGrowth", func_StreamGrowth },
     { 0, 0 }
 };

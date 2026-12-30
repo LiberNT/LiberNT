@@ -4676,6 +4676,45 @@ static const WCHAR *reactos_family_substitute(const WCHAR *name)
     }
     return NULL;
 }
+
+static const struct dwrite_font_data *collection_family_get_regular(const struct dwrite_fontcollection *collection,
+        UINT32 index)
+{
+    const struct dwrite_fontfamily_data *family;
+    size_t i;
+
+    assert(index < collection->count);
+
+    family = collection->family_data[index];
+    for (i = 0; i < family->count; i++)
+    {
+        const struct dwrite_font_data *font = family->fonts[i];
+
+        if (font->weight == DWRITE_FONT_WEIGHT_NORMAL && font->style == DWRITE_FONT_STYLE_NORMAL &&
+                font->stretch == DWRITE_FONT_STRETCH_NORMAL && font->simulations == DWRITE_FONT_SIMULATIONS_NONE)
+            return font;
+    }
+    return NULL;
+}
+
+/* A family that lacks its regular face gives way to a substitute with the same metrics */
+static BOOL collection_family_is_replaced(const struct dwrite_fontcollection *collection, UINT32 index,
+        UINT32 substitute)
+{
+    const struct dwrite_font_data *regular, *font;
+
+    if (index == ~0u)
+        return TRUE;
+    if (substitute == ~0u || collection_family_get_regular(collection, index) ||
+            !(regular = collection_family_get_regular(collection, substitute)))
+        return FALSE;
+
+    assert(collection->family_data[index]->count > 0);
+    font = collection->family_data[index]->fonts[0];
+    return font->metrics.designUnitsPerEm == regular->metrics.designUnitsPerEm &&
+            font->metrics.ascent == regular->metrics.ascent && font->metrics.descent == regular->metrics.descent &&
+            font->metrics.lineGap == regular->metrics.lineGap;
+}
 #endif
 
 static HRESULT WINAPI dwritefontcollection_FindFamilyName(IDWriteFontCollection3 *iface, const WCHAR *name,
@@ -4687,10 +4726,13 @@ static HRESULT WINAPI dwritefontcollection_FindFamilyName(IDWriteFontCollection3
 
     *index = collection_find_family(collection, name);
 #ifdef __LIBERNT__
-    if (*index == ~0u)
+    if (collection->com_factory_ref)
     {
-        const WCHAR *substitute = reactos_family_substitute(name);
-        if (substitute) *index = collection_find_family(collection, substitute);
+        const WCHAR *name_to = reactos_family_substitute(name);
+        UINT32 substitute = name_to ? collection_find_family(collection, name_to) : ~0u;
+
+        if (collection_family_is_replaced(collection, *index, substitute))
+            *index = substitute;
     }
 #endif
     *exists = *index != ~0u;
@@ -6277,7 +6319,6 @@ HRESULT create_font_collection(IDWriteFactory7 *factory, IDWriteFontFileEnumerat
     struct list scannedfiles;
     IDWriteFontSetBuilder1 *builder;
     IDWriteFontSet *fontset = NULL;
-    BOOL current = FALSE;
     HRESULT hr;
 
     *ret = NULL;
@@ -6289,16 +6330,18 @@ HRESULT create_font_collection(IDWriteFactory7 *factory, IDWriteFontFileEnumerat
 
     list_init(&scannedfiles);
 
-    while (IDWriteFontFileEnumerator_MoveNext(enumerator, &current) == S_OK && current)
+    for (;;)
     {
         IDWriteFontFile *file;
-        BOOL same = FALSE;
+        BOOL current = FALSE, same = FALSE;
 
-        current = FALSE;
+        hr = IDWriteFontFileEnumerator_MoveNext(enumerator, &current);
+        if (hr != S_OK || !current)
+            break;
 
         hr = IDWriteFontFileEnumerator_GetCurrentFontFile(enumerator, &file);
         if (FAILED(hr))
-            break;
+            continue;
 
         /* check if we've scanned this file already */
         LIST_FOR_EACH_ENTRY(fileenum, &scannedfiles, struct fontfile_enum, entry) {

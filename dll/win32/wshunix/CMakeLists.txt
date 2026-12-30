@@ -9,4 +9,4 @@ list(APPEND SOURCE
 add_library(wshunix MODULE ${SOURCE})
 set_module_type(wshunix win32dll UNICODE)
 add_importlibs(wshunix ws2_32 msvcrt kernel32 ntdll)
-add_cd_file(TARGET wshunix DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET wshunix DESTINATION libernt/system32 FOR all)

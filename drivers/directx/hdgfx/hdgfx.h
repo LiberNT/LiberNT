@@ -142,6 +142,11 @@ typedef struct _HDGFX_SCANOUT
     BOOLEAN CrtStale;
     KMUTEX OutputLock;
     KMUTEX Lock;
+    PKSPIN_LOCK PlaneLock;
+    BOOLEAN PlaneHeld;
+    BOOLEAN FlipPending;
+    ULONG PendingSurface;
+    ULONG PendingPitch;
 } HDGFX_SCANOUT, *PHDGFX_SCANOUT;
 
 typedef struct _HDGFX_SUBMIT
@@ -165,6 +170,7 @@ typedef struct _HDGFX_ADAPTER
     PHYSICAL_ADDRESS SlabPhysical;
     SIZE_T SlabSize;
     PHDGFX_SCANOUT Scanout;
+    KSPIN_LOCK PlaneLock;
     BOOLEAN HardwarePointer;
     ULONG ChildAcpiUid;
     D3DKMDT_VIDEO_OUTPUT_TECHNOLOGY ChildOutputTechnology;
@@ -407,9 +413,20 @@ VOID
 HdgfxCursorCommit(
     _In_ PHDGFX_SCANOUT Scanout);
 
+KIRQL
+HdgfxAcquirePlaneLock(
+    _Inout_ PKSPIN_LOCK PlaneLock);
+
 VOID
-HdgfxPlaneCommit(
-    _In_ PHDGFX_SCANOUT Scanout);
+HdgfxReleasePlaneLock(
+    _Inout_ PKSPIN_LOCK PlaneLock,
+    _In_ KIRQL OldIrql);
+
+VOID
+HdgfxPlaneFlip(
+    _Inout_ PHDGFX_SCANOUT Scanout,
+    _In_ ULONG Surface,
+    _In_ ULONG Pitch);
 
 NTSTATUS
 HdgfxSetOutputs(

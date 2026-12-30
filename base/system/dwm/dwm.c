@@ -28,9 +28,11 @@
 #include "settings.h"
 #include "windowthread.h"
 #include "visualtree.h"
+#include "viewprune.h"
 
 DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
 ULONG __cdecl DbgPrintEx(ULONG ComponentId, ULONG Level, PCSTR Format, ...);
+#include "flipobserve.h"
 static void DwmLog(const char *s) { DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "%s", s); }
 void DwmGpuLog(const char *Message) { DwmLog(Message); }
 
@@ -202,6 +204,24 @@ DwmApplyResizeBorders(PDWM_WIN Window, PRECTL BlurRects, ULONG BlurRectTotal)
             BlurRects[Window->BlurRectBase + Index].top -= Top;
             BlurRects[Window->BlurRectBase + Index].bottom -= Top;
         }
+    }
+}
+
+static void
+DwmPruneViews(const DWM_WIN *Windows, ULONG Count)
+{
+    ULONG i;
+
+    if ((Count != 0 && Windows == NULL) || Count > DWM_MAX_WINDOWS)
+        return;
+
+    for (i = 0; i < DWM_VIEW_CACHE_SIZE; i++)
+    {
+        if (!g_views[i].Used || g_views[i].Pinned)
+            continue;
+
+        if (!DwmViewIsLiveInFrame(g_views[i].Id, g_views[i].Generation, Windows, Count))
+            DwmDropView(&g_views[i]);
     }
 }
 
@@ -1110,6 +1130,7 @@ DwmComposeLoop(HANDLE hStopEvent)
     DWM_GPU_INITIALIZE_RESULT InitializeResult;
     DWM_SETTINGS Settings = {DWM_EFFECT_ALL, FALSE, DwmGpuComposeIsActive};
     BOOL forceFull = TRUE;
+    BOOL fading;
     BOOL backdropStale = TRUE;
     BOOL pointerChanged;
     ULONG screenRead = 0;
@@ -1222,7 +1243,7 @@ DwmComposeLoop(HANDLE hStopEvent)
         goto Cleanup;
     }
     if (InitializeResult == DWM_GPU_INITIALIZE_READY)
-        DwmLog("DWM: Direct3D composition enabled; GPU copy to scanout\n");
+        DwmLog("DWM: Direct3D composition enabled\n");
 
     if (DwmSettingsRead(&Settings.Effects) != ERROR_SUCCESS)
         DwmLog("DWM: could not read effect preferences\n");
@@ -1330,7 +1351,7 @@ DwmComposeLoop(HANDLE hStopEvent)
             }
             if (InitializeResult == DWM_GPU_INITIALIZE_READY)
             {
-                DwmLog(prepared ? "DWM: Direct3D composition enabled; GPU copy to scanout\n"
+                DwmLog(prepared ? "DWM: Direct3D composition enabled\n"
                                 : "DWM: Direct3D compositor available again\n");
                 forceFull = TRUE;
                 g_lastFrameQpc = 0;
@@ -1446,12 +1467,16 @@ DwmComposeLoop(HANDLE hStopEvent)
             for (i = 0; i < hdr->Count; ++i)
                 if (wins[i].WindowHandle == hdr->ChromeWindow)
                     break;
-            DwmGpuComposeReadChrome(i < hdr->Count ? &wins[i] : NULL, hdr->ChromeRequest);
+            if (!DwmGpuComposeReadChrome(i < hdr->Count ? &wins[i] : NULL, hdr->ChromeRequest, hdr->ChromeContent,
+                                         g_originX, g_originY))
+                forceFull = TRUE;
         }
         DwmGhostIntake(hdr);
-        if (DwmGhostFrame(wins, &hdr->Count, hdr->CloseProgress))
+        fading = DwmGhostFrame(wins, &hdr->Count, hdr->CloseProgress);
+        if (fading)
             forceFull = TRUE;
         DwmRememberStack(wins, hdr->Count);
+        DwmPruneViews(wins, hdr->Count);
         if (DwmShadowConfigure(hdcScreen, hdr->Shadow))
             forceFull = TRUE;
         if ((hdr->GlassClip != 0) != g_glassClip)
@@ -1586,6 +1611,8 @@ DwmComposeLoop(HANDLE hStopEvent)
         {
             for (i = 0; i < hdr->Count; ++i)
                 DwmDxAcknowledgeSurface(&wins[i]);
+            DwmDxScanoutStopped();
+            DwmDxIdleFrames(NULL, 0);
             DwmVisualTreeAcknowledge(dcompBatchSeq);
             forceFull = TRUE;
             if (MsgWaitForMultipleObjects(1, &hStopEvent, FALSE, 50, QS_ALLINPUT) == WAIT_OBJECT_0)
@@ -1688,14 +1715,21 @@ DwmComposeLoop(HANDLE hStopEvent)
                         }
                         if (!foundPrev || prevId != wins[i].DxUpdateId)
                         {
-                            RECT wr = {
-                                wins[i].x + wins[i].DxClientX,
-                                wins[i].y + wins[i].DxClientY,
-                                wins[i].x + wins[i].DxClientX + (LONG)(wins[i].DxDrawWidth ? wins[i].DxDrawWidth : wins[i].DxWidth),
-                                wins[i].y + wins[i].DxClientY + (LONG)(wins[i].DxDrawHeight ? wins[i].DxDrawHeight : wins[i].DxHeight)
-                            };
-                            if (wr.right > wr.left && wr.bottom > wr.top)
+                            const RECTL Layer = {0, 0,
+                                (LONG)(wins[i].DxDrawWidth ? wins[i].DxDrawWidth : wins[i].DxWidth),
+                                (LONG)(wins[i].DxDrawHeight ? wins[i].DxDrawHeight : wins[i].DxHeight)};
+                            const BOOL Exact = wins[i].DxPreviousUpdateId != 0;
+                            const ULONG Parts = Exact ? wins[i].DxDirty.Count : 1;
+                            ULONG Part;
+
+                            assert(Parts <= DWM_MAX_DX_DIRTY_RECTS);
+                            for (Part = 0; Part < Parts; ++Part)
                             {
+                                RECT wr = *(const RECT *)(Exact ? &wins[i].DxDirty.Rects[Part] : &Layer);
+
+                                if (IsRectEmpty(&wr))
+                                    continue;
+                                OffsetRect(&wr, wins[i].x + wins[i].DxClientX, wins[i].y + wins[i].DxClientY);
                                 if (splitCount < ARRAYSIZE(splitRects) &&
                                     damagePartCount + splitCount + 3 <= ARRAYSIZE(damageParts))
                                 {
@@ -1913,6 +1947,17 @@ DwmComposeLoop(HANDLE hStopEvent)
                     DptEnd(&g_DwmPresentTrace, AckTrace, TRUE, 0);
                 }
 
+                if (hdr->FlipDirect)
+                {
+                    RECT Direct = {hdr->FlipL, hdr->FlipT, hdr->FlipR, hdr->FlipB};
+
+                    OffsetRect(&Direct, -g_originX, -g_originY);
+                    DwmGpuComposeDirectOutput(&Direct);
+                }
+                else
+                {
+                    DwmGpuComposeDirectOutput(NULL);
+                }
                 gpuResult = gpuFrame ? DwmGpuComposeEnd() :
                             gpuStale ? DwmGpuComposeRetry() : DwmGpuComposeAbort();
                 if (FrameTrace.Epoch)
@@ -1928,6 +1973,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                 }
                 if (gpuResult == DWM_GPU_COMPLETE)
                 {
+                    DwmObserveFlip(hdr, wins, g_pointer.Composed && hdr->PointerHandle ? &g_pointer.Rect : NULL, dcompAnimating || dcompChanged || fading);
                     NtUserCallOneParam(DWM_PRESENTED_FRAME, DWM_ROUTINE_PRESENTED);
                     if (screenMirrorNeeded == 0 && screenCaptureProbes < 16)
                     {
@@ -1964,10 +2010,12 @@ DwmComposeLoop(HANDLE hStopEvent)
                     gpuDeferred = TRUE;
                     gpuLastOutputCheck = GetTickCount();
                     forceFull = TRUE;
+                    DwmDxScanoutStopped();
                     NtUserCallOneParam(DWM_PRESENTED_OCCLUDED, DWM_ROUTINE_PRESENTED);
                     continue;
                 }
                 DwmGpuComposeShutdown();
+                DwmDxScanoutStopped();
                 for (i = 0; i < hdr->Count; ++i)
                     DwmDxAcknowledgeSurface(&wins[i]);
                 DwmVisualTreeAcknowledge(dcompBatchSeq);

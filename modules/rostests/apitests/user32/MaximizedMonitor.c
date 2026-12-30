@@ -176,13 +176,14 @@ TestSizes(HMONITOR Main, HMONITOR Other)
     WINDOWPLACEMENT Placement = { sizeof(Placement) };
     LONG Result = DISP_CHANGE_FAILED;
     DEVMODEW Mode = { 0 };
-    RECT Expected;
+    RECT Expected, Before;
     HWND Window;
     ULONG i;
 
     Info.cbSize = sizeof(Info);
     GetMonitorInfoW(Main, &MainInfo);
     GetMonitorInfoW(Other, (MONITORINFO *)&Info);
+    Before = Info.rcMonitor;
     if (MainInfo.rcMonitor.right != 1280 || MainInfo.rcMonitor.bottom != 800 || MainInfo.rcWork.bottom != 752 ||
         GetSystemMetrics(SM_CXFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER) != 8)
     {
@@ -223,7 +224,17 @@ TestSizes(HMONITOR Main, HMONITOR Other)
            wine_dbgstr_rect(&Placement.rcNormalPosition), wine_dbgstr_rect(&Expected));
         DestroyWindow(Window);
     }
-    ChangeDisplaySettingsExW(Info.szDevice, NULL, NULL, 0, NULL);
+    Result = ChangeDisplaySettingsExW(Info.szDevice, NULL, NULL, 0, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "going back to the stored settings returned %ld\n", Result);
+    Other = NULL;
+    EnumDisplayMonitors(NULL, NULL, FindOther, (LPARAM)&Other);
+    ok(Other != NULL, "the other monitor is off or shows the same as the main one\n");
+    if (Other != NULL)
+    {
+        GetMonitorInfoW(Other, (MONITORINFO *)&Info);
+        ok(EqualRect(&Info.rcMonitor, &Before), "the other monitor went back to %s instead of %s\n", wine_dbgstr_rect(&Info.rcMonitor),
+           wine_dbgstr_rect(&Before));
+    }
 }
 
 START_TEST(MaximizedMonitor)

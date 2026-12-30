@@ -568,7 +568,7 @@ IopInitializeDriverModule(
 
     if (IoGetDrvObjExtension(Created)->AddDevice != NULL)
     {
-        Created->Flags &= ~DRVO_LEGACY_DRIVER;
+        InterlockedAnd((PLONG)&Created->Flags, ~DRVO_LEGACY_DRIVER);
     }
 
     /* A request the driver named no routine for is refused, never called */
@@ -604,7 +604,8 @@ IopInitializeDriverModule(
 NTSTATUS
 IopLoadServiceModule(
     _In_ HANDLE ServiceHandle,
-    _Out_ PDRIVER_OBJECT *DriverObject)
+    _Out_ PDRIVER_OBJECT *DriverObject,
+    _Out_ PBOOLEAN EntryFailed)
 {
     PKEY_VALUE_FULL_INFORMATION Information = NULL;
     PKLDR_DATA_TABLE_ENTRY ModuleObject = NULL;
@@ -618,6 +619,7 @@ IopLoadServiceModule(
     PAGED_CODE();
 
     *DriverObject = NULL;
+    *EntryFailed = FALSE;
 
     RtlInitEmptyUnicodeString(&ImagePath, NULL, 0);
     RtlInitEmptyUnicodeString(&ServiceName, NULL, 0);
@@ -714,6 +716,7 @@ IopLoadServiceModule(
     if (!NT_SUCCESS(Status))
     {
         MmUnloadSystemImage(ModuleObject);
+        *EntryFailed = !NT_SUCCESS(EntryStatus);
         return Status;
     }
 

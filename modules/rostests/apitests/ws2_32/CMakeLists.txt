@@ -8,6 +8,7 @@ list(APPEND SOURCE
     RefusedConnectClose.c
     RefusedConnectPoll.c
     ConnectPeerName.c
+    ConnectionErrors.c
     BusyLoopback.c
     CloseCompletion.c
     UdpDisconnect.c
@@ -18,6 +19,8 @@ list(APPEND SOURCE
     AcceptNullAddress.c
     Wsock32Options.c
     SocketCreateFails.c
+    SocketTimeouts.c
+    BindSharing.c
     ReuseDelivery.c
     addresslistsort.c
     afunix.c
@@ -39,20 +42,26 @@ list(APPEND SOURCE
     helpers.c
     loopback_pingpong.c
     LoopbackRange.c
+    memory.c
     ioctlsocket.c
     nonblocking.c
     nostartup.c
     open_osfhandle.c
     pollable_event.c
     recv.c
+    SendAfterReset.c
     send.c
     sendto_neighbor.c
+    mptcp.c
     tcp_connected_options.c
     tcp_failover.c
     tcp_keepalive.c
     tcp_nodelay.c
+    RioQuery.c
     TransmitFile.c
+    TransmitPackets.c
     udp_connreset.c
+    udp_firstsend.c
     udp_queue.c
     udp_quic.c
     WSAAsync.c

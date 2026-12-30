@@ -659,6 +659,25 @@ CmpDereferenceKeyControlBlock(
     CmpReleaseKcbLockByKey(ConvKey);
 }
 
+ULONG
+NTAPI
+CmpGetNameLength(
+    _In_ PCM_KEY_CONTROL_BLOCK Kcb)
+{
+    PCM_KEY_CONTROL_BLOCK Current;
+    ULONG Length = CmpRegistryRootName.Length;
+
+    for (Current = Kcb; Current->ParentKcb != NULL; Current = Current->ParentKcb)
+    {
+        if (Current->NameBlock == NULL) return MAXULONG;
+
+        Length += sizeof(WCHAR) + CmpNameCharCount(Current->NameBlock) * sizeof(WCHAR);
+        if (Length > CMP_KEY_PATH_MAX) return MAXULONG;
+    }
+
+    return (Current->NameBlock != NULL) ? Length : MAXULONG;
+}
+
 /*
  * Walks the chain of parents to spell out the whole path of a key, which is
  * the only place the full name of an open key is still written down.
@@ -670,28 +689,12 @@ CmpConstructName(
 {
     PCM_KEY_CONTROL_BLOCK Current;
     PUNICODE_STRING Name;
-    ULONG Length = 0;
+    ULONG Length;
     USHORT Count;
     PWCHAR End;
 
-    for (Current = Kcb; Current != NULL; Current = Current->ParentKcb)
-    {
-        if (Current->NameBlock == NULL) return NULL;
-
-        if (Current->ParentKcb == NULL)
-        {
-            if (CmpRegistryRootName.Length > MAXUSHORT - Length) return NULL;
-            Length += CmpRegistryRootName.Length;
-            break;
-        }
-
-        if (Length > MAXUSHORT - sizeof(WCHAR)) return NULL;
-        Length += sizeof(WCHAR);
-
-        Count = CmpNameCharCount(Current->NameBlock);
-        if ((ULONG)Count * sizeof(WCHAR) > MAXUSHORT - Length) return NULL;
-        Length += Count * sizeof(WCHAR);
-    }
+    Length = CmpGetNameLength(Kcb);
+    if (Length > CMP_KEY_PATH_MAX) return NULL;
 
     Name = ExAllocatePoolZero(PagedPool,
                               sizeof(UNICODE_STRING) + Length,
@@ -700,7 +703,7 @@ CmpConstructName(
 
     Name->Buffer = (PWCHAR)(Name + 1);
     Name->Length = (USHORT)Length;
-    Name->MaximumLength = Name->Length;
+    Name->MaximumLength = (USHORT)Length;
 
     End = Name->Buffer + Length / sizeof(WCHAR);
 

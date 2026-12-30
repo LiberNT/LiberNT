@@ -13,6 +13,12 @@
 
 #define CW_MASK 0x1f3f
 
+#if defined(__GNUC__) && defined(_M_IX86)
+#define SSE_TARGET __attribute__((__target__("sse")))
+#else
+#define SSE_TARGET
+#endif
+
 typedef struct _FP_STATE
 {
     USHORT ControlWord;
@@ -53,6 +59,7 @@ SetControlWord(USHORT ControlWord)
 }
 
 static VOID
+SSE_TARGET
 GetState(FP_STATE *State)
 {
     State->ControlWord = GetControlWord();
@@ -60,6 +67,7 @@ GetState(FP_STATE *State)
 }
 
 static VOID CALLBACK
+SSE_TARGET
 FiberProc(LPVOID Parameter)
 {
     GetState(&g_InFiber);
@@ -69,6 +77,7 @@ FiberProc(LPVOID Parameter)
 }
 
 static DWORD WINAPI
+SSE_TARGET
 CaseThread(LPVOID Parameter)
 {
     const FIBER_CASE *Case = Parameter;

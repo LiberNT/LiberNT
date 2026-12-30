@@ -128,14 +128,14 @@ DxgkpPagingPrepareBuildBuffer(
     BuildArgs->DmaSize = DmaBuffer->Capacity - WriteOffset;
     BuildArgs->hSystemContext =
         Adapter->PagingSystemContext->hMiniportContext;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     BuildArgs->DmaBufferGpuVirtualAddress = DmaBuffer->GpuVirtualAddress;
     BuildArgs->DmaBufferWriteOffset = WriteOffset;
 #endif
     DxgkpPagingPreparePrivateData(DmaBuffer, BuildArgs);
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
 static BOOLEAN
 DxgkpPagingMonitoredFenceSignalSupported(
     _In_opt_ PDXGKRNL_ADAPTER Adapter)
@@ -146,7 +146,7 @@ DxgkpPagingMonitoredFenceSignalSupported(
            (!Adapter->GpuMmuCapsValid ||
             Adapter->GpuMmuCaps.PageTableUpdateMode == DXGK_PAGETABLEUPDATE_CPU_VIRTUAL) &&
            DxgkPagingCoreShouldAppendMonitoredSignal(
-               REACTOS_WDDM_TARGET_LEVEL,
+               LIBERNT_WDDM_TARGET_LEVEL,
                DxgkCapsCoreInterfaceVersionToLevel(
                    Adapter->MiniportContext->InitData.s.Version),
                TRUE,
@@ -559,7 +559,7 @@ DxgkPagingExecuteBatch(
     PDXGKRNL_DMA_BUFFER DmaBuffer = NULL;
     DXGKRNL_TRACK_DMA_ARGS TrackArgs;
     PUCHAR FinalCursor = NULL;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     PVOID SignalSyncObjectReference = NULL;
     D3DGPU_VIRTUAL_ADDRESS SignalFenceGpuVa = 0;
     BOOLEAN BuildGpuSignal = FALSE;
@@ -595,7 +595,7 @@ DxgkPagingExecuteBatch(
         return STATUS_DEVICE_NOT_READY;
     }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     /* A fence of another device is published when the packet retires. */
     if (hSignalSyncObject != 0 && SignalDevice == NULL &&
         DxgkpPagingMonitoredFenceSignalSupported(Adapter))
@@ -644,14 +644,14 @@ DxgkPagingExecuteBatch(
     BufferBytes = DxgkpPagingBufferBytes(Adapter);
     if (OperationCount <=
         DXGKP_PAGING_MAX_BUFFER_BYTES / PAGE_SIZE
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
             - (BuildGpuSignal ? 1 : 0)
 #endif
         )
     {
         ULONG Estimate =
             OperationCount
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
             + (BuildGpuSignal ? 1 : 0)
 #endif
             ;
@@ -775,7 +775,7 @@ DxgkPagingExecuteBatch(
             }
         }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
         if (BuildGpuSignal && !RetryLarger)
         {
             ULONG MultipassOffset = 0;
@@ -919,7 +919,7 @@ DxgkPagingExecuteBatch(
             if (!NT_SUCCESS(Status))
                 goto Cleanup;
         }
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
         if (DxgkPagingCoreNoWorkSignalRoute(
                 hSignalSyncObject != 0,
                 SignalSyncObjectReference != NULL) ==
@@ -949,7 +949,7 @@ DxgkPagingExecuteBatch(
     TrackArgs.hSignalSyncObject = hSignalSyncObject;
     TrackArgs.SignalFenceValue = SignalFenceValue;
     TrackArgs.SignalDevice = SignalDevice;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     TrackArgs.SignalSyncObjectReference =
         SignalSyncObjectReference;
     TrackArgs.SignalWrittenByGpu = SignalWrittenByGpu;
@@ -995,7 +995,7 @@ Cleanup:
         DxgkpPagingUndoApertureMaps(Adapter, Operations, BuiltOperations);
     if (DmaBuffer != NULL)
         DxgkFreeDmaBuffer(DmaBuffer);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     if (SignalSyncObjectReference != NULL)
     {
         DxgkSyncObjectReleaseTrackedSignal(
@@ -1124,7 +1124,7 @@ DxgkPagingExecute(
         return STATUS_DEVICE_NOT_READY;
     }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     if (hSignalSyncObject != 0 &&
         DxgkpPagingMonitoredFenceSignalSupported(Adapter))
     {
@@ -1341,7 +1341,10 @@ DxgkPagingWaitForFence(
         /* Waits are rounded to the timer resolution. Count elapsed time,
          * not requested waits, and never report a timeout as success. */
         if (KeQueryInterruptTime() - Start100ns >= (ULONGLONG)TimeoutMs * 10000)
+        {
+            DXGKRNL_WARN("DxgkPaging: the GPU did not finish paging fence %u in %lu ms\n", PagingFenceId, TimeoutMs);
             return STATUS_IO_TIMEOUT;
+        }
         (VOID)KeWaitForSingleObject(&Adapter->FenceProgressEvent, Executive, KernelMode, FALSE, &Interval);
     }
 }

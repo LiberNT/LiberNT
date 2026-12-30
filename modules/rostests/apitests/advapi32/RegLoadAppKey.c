@@ -39,6 +39,82 @@ SaveTestHive(
     return (Error == ERROR_SUCCESS);
 }
 
+/* The close of the last key ends the use of the file, so the file is free when RegCloseKey returns */
+static
+VOID
+TestLastClose(
+    _In_ PCWSTR Directory)
+{
+    WCHAR Path[MAX_PATH], Log[MAX_PATH + 8];
+    HKEY Keys[32], SubKey;
+    HANDLE File;
+    DWORD Data, Size;
+    LONG Error;
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(Keys); i++)
+    {
+        Keys[i] = NULL;
+        StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\close%lu.hiv", Directory, i);
+        DeleteFileW(Path);
+        Error = RegLoadAppKeyW(Path, &Keys[i], KEY_ALL_ACCESS, (i % 2) ? REG_PROCESS_APPKEY : 0, 0);
+        ok(Error == ERROR_SUCCESS, "%lu: RegLoadAppKeyW returned %ld\n", i, Error);
+        if (Error != ERROR_SUCCESS) continue;
+        Error = RegSetValueExW(Keys[i], L"Value", 0, REG_DWORD, (const BYTE *)&i, sizeof(i));
+        ok(Error == ERROR_SUCCESS, "%lu: RegSetValueExW returned %ld\n", i, Error);
+    }
+
+    for (i = 0; i < ARRAYSIZE(Keys); i++)
+    {
+        if (Keys[i] != NULL) RegCloseKey(Keys[i]);
+    }
+
+    for (i = ARRAYSIZE(Keys); i-- != 0;)
+    {
+        StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\close%lu.hiv", Directory, i);
+        File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+        ok(File != INVALID_HANDLE_VALUE, "%lu: the hive file is still in use, error %lu\n", i, GetLastError());
+        if (File != INVALID_HANDLE_VALUE) CloseHandle(File);
+    }
+
+    for (i = 0; i < ARRAYSIZE(Keys); i++)
+    {
+        StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\close%lu.hiv", Directory, i);
+        Error = RegLoadAppKeyW(Path, &Keys[i], KEY_ALL_ACCESS, REG_PROCESS_APPKEY, 0);
+        ok(Error == ERROR_SUCCESS, "%lu: second RegLoadAppKeyW returned %ld\n", i, Error);
+        if (Error == ERROR_SUCCESS)
+        {
+            Data = ~i;
+            Size = sizeof(Data);
+            Error = RegQueryValueExW(Keys[i], L"Value", NULL, NULL, (BYTE *)&Data, &Size);
+            ok(Error == ERROR_SUCCESS && Data == i, "%lu: RegQueryValueExW returned %ld, data %lu\n", i, Error, Data);
+
+            SubKey = NULL;
+            if (i == 0)
+            {
+                Error = RegCreateKeyExW(Keys[i], L"Sub", 0, NULL, 0, KEY_ALL_ACCESS, NULL, &SubKey, NULL);
+                ok(Error == ERROR_SUCCESS, "RegCreateKeyExW returned %ld\n", Error);
+            }
+            RegCloseKey(Keys[i]);
+            if (SubKey != NULL)
+            {
+                File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+                ok(File == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION,
+                   "the hive of an open key is not in use, handle %p, error %lu\n", File, GetLastError());
+                if (File != INVALID_HANDLE_VALUE) CloseHandle(File);
+                Error = RegSetValueExW(SubKey, L"Value", 0, REG_DWORD, (const BYTE *)&i, sizeof(i));
+                ok(Error == ERROR_SUCCESS, "RegSetValueExW on the subkey returned %ld\n", Error);
+                RegCloseKey(SubKey);
+            }
+        }
+        ok(DeleteFileW(Path), "%lu: DeleteFileW failed with %lu\n", i, GetLastError());
+        StringCchPrintfW(Log, ARRAYSIZE(Log), L"%s.LOG1", Path);
+        DeleteFileW(Log);
+        StringCchPrintfW(Log, ARRAYSIZE(Log), L"%s.LOG2", Path);
+        DeleteFileW(Log);
+    }
+}
+
 START_TEST(RegLoadAppKey)
 {
     WCHAR Directory[MAX_PATH];
@@ -49,9 +125,7 @@ START_TEST(RegLoadAppKey)
     DWORD Value = 42;
     DWORD Data = 0;
     DWORD Size;
-    BOOL Deleted = FALSE;
     LONG Error;
-    ULONG Attempt;
 
     GetTempPathW(ARRAYSIZE(Directory), Directory);
     StringCchCatW(Directory, ARRAYSIZE(Directory), L"LiberNTAppKey");
@@ -90,17 +164,13 @@ START_TEST(RegLoadAppKey)
 
     if (First != NULL) RegCloseKey(First);
 
-    for (Attempt = 0; Attempt < 10; Attempt++)
-    {
-        Deleted = DeleteFileW(Path);
-        if (Deleted) break;
-        Sleep(200);
-    }
-    ok(Deleted, "the hive file is still in use, error %lu\n", GetLastError());
+    ok(DeleteFileW(Path), "the hive file is still in use, error %lu\n", GetLastError());
 
     StringCchPrintfW(Log, ARRAYSIZE(Log), L"%s.LOG1", Path);
     DeleteFileW(Log);
     StringCchPrintfW(Log, ARRAYSIZE(Log), L"%s.LOG2", Path);
     DeleteFileW(Log);
+
+    TestLastClose(Directory);
     ok(RemoveDirectoryW(Directory), "RemoveDirectoryW failed with %lu\n", GetLastError());
 }

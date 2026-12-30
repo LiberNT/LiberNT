@@ -55,6 +55,7 @@ BOOL APIENTRY IntDdeGetMessageHook(PMSG,LONG_PTR);
 
 NTSTATUS NTAPI InitThreadCallback(PETHREAD Thread);
 VOID UserSyncWow64ClientInfo(PTHREADINFO pti);
+VOID UserSetMessageSource(_In_ PTHREADINFO pti, _In_ INPUT_MESSAGE_SOURCE Source);
 
 /*************** WINSTA.C ***************/
 
@@ -114,8 +115,6 @@ UserSystemParametersInfo(
   PVOID pvParam,
   UINT fWinIni);
 
-VOID FASTCALL IntSetWindowState(PWND, UINT);
-VOID FASTCALL IntClearWindowState(PWND, UINT);
 BOOLEAN FASTCALL IntIsThreadInCurrentSession(PETHREAD);
 BOOLEAN FASTCALL IntIsGuiThreadIdInOtherSession(HANDLE);
 PTHREADINFO FASTCALL IntTID2PTI(HANDLE);

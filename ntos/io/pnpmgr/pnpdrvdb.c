@@ -7,6 +7,7 @@
 
 #include <ntoskrnl.h>
 #include "../ioint.h"
+#include <devpkey.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -176,6 +177,7 @@ typedef struct _IOP_DRIVER_DATABASE_MATCH
 typedef struct _IOP_DRIVER_DATABASE_CONFIGURATION
 {
     WCHAR Configuration[260];
+    WCHAR ConfigurationId[260 + 200 + 260];
     WCHAR Service[260];
     WCHAR Description[512];
     WCHAR Manufacturer[512];
@@ -1038,6 +1040,68 @@ IopDriverDatabaseServiceInstalled(
     return TRUE;
 }
 
+static const WCHAR IopPortsClass[] = L"{4d36e978-e325-11ce-bfc1-08002be10318}";
+
+static
+VOID
+IopRequestSerialInstall(
+    _In_ HANDLE InstanceKey,
+    _In_ BOOLEAN FirstInstall)
+{
+    UNICODE_STRING Parameters;
+    PKEY_VALUE_FULL_INFORMATION Value;
+    WCHAR ClassGuid[RTL_NUMBER_OF(IopPortsClass)];
+    HANDLE Key;
+    ULONG Flags = 0;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(InstanceKey != NULL);
+
+    if (!FirstInstall)
+    {
+        if (!IopGetDriverDatabaseString(InstanceKey, L"ClassGUID", ClassGuid, RTL_NUMBER_OF(ClassGuid)) ||
+            _wcsicmp(ClassGuid, IopPortsClass) != 0)
+            return;
+
+        RtlInitUnicodeString(&Parameters, L"Device Parameters");
+        Status = IopOpenRegistryKeyEx(&Key, InstanceKey, &Parameters, KEY_QUERY_VALUE);
+        if (NT_SUCCESS(Status))
+        {
+            Status = IopGetRegistryValue(Key, L"PortName", &Value);
+            ZwClose(Key);
+            if (NT_SUCCESS(Status))
+            {
+                ExFreePool(Value);
+                return;
+            }
+        }
+        if (Status != STATUS_OBJECT_NAME_NOT_FOUND && Status != STATUS_OBJECT_PATH_NOT_FOUND)
+            return;
+    }
+
+    Status = IopGetRegistryValue(InstanceKey, L"ConfigFlags", &Value);
+    if (NT_SUCCESS(Status))
+    {
+        if (Value->Type != REG_DWORD || Value->DataLength != sizeof(Flags))
+        {
+            ExFreePool(Value);
+            return;
+        }
+        RtlCopyMemory(&Flags, (PUCHAR)Value + Value->DataOffset, sizeof(Flags));
+        ExFreePool(Value);
+    }
+    else if (Status != STATUS_OBJECT_NAME_NOT_FOUND)
+        return;
+
+    if (Flags & (CONFIGFLAG_REINSTALL | CONFIGFLAG_DISABLED | CONFIGFLAG_FAILEDINSTALL))
+        return;
+
+    Flags |= CONFIGFLAG_REINSTALL;
+    IopSetDriverDatabaseValue(InstanceKey, L"ConfigFlags", REG_DWORD, &Flags, sizeof(Flags));
+}
+
 static
 BOOLEAN
 IopApplyDriverDatabaseMatch(
@@ -1055,7 +1119,7 @@ IopApplyDriverDatabaseMatch(
     HANDLE Source, Destination;
     UNICODE_STRING GuidString;
     ULONG Index, Flags = 0;
-    BOOLEAN Applied = FALSE;
+    BOOLEAN Applied = FALSE, FinishSerial;
 
     Config = ExAllocatePoolWithTag(PagedPool, sizeof(*Config), TAG_IO);
     if (!Config)
@@ -1067,23 +1131,25 @@ IopApplyDriverDatabaseMatch(
         !IopGetDriverDatabaseString(Descriptor, L"Configuration", Config->Configuration, RTL_NUMBER_OF(Config->Configuration)) ||
         !NT_SUCCESS(IopOpenDriverDatabaseKey(&Configuration, Package, L"Configurations\\%s", Config->Configuration, KEY_READ)) ||
         !IopGetDriverDatabaseString(Configuration, L"Service", Config->Service, RTL_NUMBER_OF(Config->Service)) ||
-        !IopDriverDatabaseServiceInstalled(Config->Service))
+        !IopDriverDatabaseServiceInstalled(Config->Service) ||
+        !NT_SUCCESS(RtlStringFromGUID(&Match->ClassGuid, &GuidString)))
     {
         goto Cleanup;
     }
 
+    FinishSerial = !_wcsicmp(Config->Service, L"serial") && !_wcsicmp(GuidString.Buffer, IopPortsClass);
     if (NT_SUCCESS(IopGetRegistryValue(Configuration, L"ConfigFlags", &ConfigFlags)))
     {
         if (ConfigFlags->Type == REG_DWORD && ConfigFlags->DataLength == sizeof(ULONG))
             Flags = *(PULONG)((PUCHAR)ConfigFlags + ConfigFlags->DataOffset);
         ExFreePool(ConfigFlags);
-        if (Flags & CONFIGFLAG_FINISH_INSTALL)
+        if ((Flags & CONFIGFLAG_FINISH_INSTALL) && !FinishSerial)
+        {
+            RtlFreeUnicodeString(&GuidString);
             goto Cleanup;
+        }
         Flags = 0;
     }
-
-    if (!NT_SUCCESS(RtlStringFromGUID(&Match->ClassGuid, &GuidString)))
-        goto Cleanup;
 
     for (Index = 0; Index < GuidString.Length / sizeof(WCHAR); Index++)
     {
@@ -1110,7 +1176,9 @@ IopApplyDriverDatabaseMatch(
         IopSetDriverDatabaseString(InstanceKey, L"DeviceDesc", Config->Description);
     if (Config->Manufacturer[0])
         IopSetDriverDatabaseString(InstanceKey, L"Mfg", Config->Manufacturer);
-    if (NT_SUCCESS(IopGetRegistryValue(InstanceKey, L"ConfigFlags", &ConfigFlags)))
+    if (FinishSerial)
+        IopRequestSerialInstall(InstanceKey, TRUE);
+    else if (NT_SUCCESS(IopGetRegistryValue(InstanceKey, L"ConfigFlags", &ConfigFlags)))
         ExFreePool(ConfigFlags);
     else
         IopSetDriverDatabaseValue(InstanceKey, L"ConfigFlags", REG_DWORD, &Flags, sizeof(Flags));
@@ -1131,6 +1199,16 @@ IopApplyDriverDatabaseMatch(
     IopApplyDriverDatabaseInterfaces(InstancePath, Configuration);
     IopApplyDriverDatabaseDriverKey(InstanceKey, Configuration, Match, Config);
     IopApplyDriverDatabaseServices(Configuration, Config);
+
+    C_ASSERT(sizeof(Config->ConfigurationId) >= sizeof(Match->InfName) + sizeof(Config->MatchingDeviceId) + sizeof(Config->Configuration));
+    ASSERT(Match->Found);
+    PiSetInstanceProperty(InstanceKey, &DEVPKEY_Device_DriverRank, DEVPROP_TYPE_UINT32, sizeof(Match->Rank), &Match->Rank);
+    if (NT_SUCCESS(RtlStringCbPrintfW(Config->ConfigurationId, sizeof(Config->ConfigurationId), L"%s:%s,%s",
+                                      Match->InfName, Config->MatchingDeviceId, Config->Configuration)))
+    {
+        ULONG Size = (wcslen(Config->ConfigurationId) + 1) * sizeof(WCHAR);
+        PiSetInstanceProperty(InstanceKey, &DEVPKEY_Device_ConfigurationId, DEVPROP_TYPE_STRING, Size, Config->ConfigurationId);
+    }
 
     DPRINT("Configured %S from driver package %S section %S rank 0x%08lx\n",
            Match->DeviceId, Match->PackageId, Config->Configuration, Match->Rank);
@@ -1178,6 +1256,9 @@ IopConfigureDeviceFromDriverDatabase(
 
     if (NT_SUCCESS(IopGetRegistryValue(InstanceKey, L"Service", &Service)))
     {
+        if (Service->Type == REG_SZ && Service->DataLength == sizeof(L"serial") &&
+            !_wcsnicmp((PWSTR)((PUCHAR)Service + Service->DataOffset), L"serial", RTL_NUMBER_OF(L"serial")))
+            IopRequestSerialInstall(InstanceKey, FALSE);
         ExFreePool(Service);
         ZwClose(InstanceKey);
         return FALSE;

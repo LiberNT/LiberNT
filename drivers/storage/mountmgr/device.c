@@ -206,11 +206,11 @@ ScrubRegistryRoutine(IN PWSTR ValueName,
                                     ValueName);
     if (!NT_SUCCESS(Status))
     {
-        *Continue = TRUE;
+        *Continue = FALSE;
         return STATUS_UNSUCCESSFUL;
     }
 
-    *Continue = FALSE;
+    *Continue = TRUE;
     return Status;
 }
 
@@ -276,6 +276,18 @@ MountMgrCreatePoint(IN PDEVICE_EXTENSION DeviceExtension,
         return STATUS_INVALID_PARAMETER;
     }
 
+    /* The link to create has to hold at least one character */
+    if (Point->SymbolicLinkNameLength < sizeof(WCHAR))
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    /* A link whose first character is NUL is empty and cannot be created */
+    if (*(PWSTR)((ULONG_PTR)Point + Point->SymbolicLinkNameOffset) == UNICODE_NULL)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
     /* Get all the strings and call the worker */
     SymbolicName.Length = Point->SymbolicLinkNameLength;
     SymbolicName.MaximumLength = Point->SymbolicLinkNameLength;
@@ -297,36 +309,46 @@ MountMgrCheckUnprocessedVolumes(IN PDEVICE_EXTENSION DeviceExtension,
     PLIST_ENTRY NextEntry;
     PDEVICE_INFORMATION DeviceInformation;
     NTSTATUS ArrivalStatus, Status = STATUS_SUCCESS;
+    PLIST_ENTRY Head = &DeviceExtension->OfflineDeviceListHead;
 
-    UNREFERENCED_PARAMETER(Irp);
+    ASSERT(Irp != NULL);
+    ASSERT(KeReadStateMutex(&DeviceExtension->DeviceLock) <= 0);
 
-    /* No offline volumes, nothing more to do */
-    if (IsListEmpty(&(DeviceExtension->OfflineDeviceListHead)))
+    /* A removal during the callout must not give a new arrival a turn in this scan. */
+    for (NextEntry = Head->Flink; NextEntry != Head; NextEntry = NextEntry->Flink)
     {
-        MmpReleaseDeviceLock(DeviceExtension);
-        return STATUS_SUCCESS;
+        DeviceInformation = CONTAINING_RECORD(NextEntry, DEVICE_INFORMATION, DeviceListEntry);
+        if (!DeviceInformation->OfflineScan)
+            DeviceInformation->OfflineScan = Irp;
     }
 
-    MmpReleaseDeviceLock(DeviceExtension);
-
-    /* Reactivate all the offline volumes */
-    while (!IsListEmpty(&(DeviceExtension->OfflineDeviceListHead)))
+    for (;;)
     {
-        NextEntry = RemoveHeadList(&(DeviceExtension->OfflineDeviceListHead));
-        DeviceInformation = CONTAINING_RECORD(NextEntry, DEVICE_INFORMATION, DeviceListEntry);
+        for (NextEntry = Head->Flink; NextEntry != Head; NextEntry = NextEntry->Flink)
+        {
+            DeviceInformation = CONTAINING_RECORD(NextEntry, DEVICE_INFORMATION, DeviceListEntry);
+            if (DeviceInformation->OfflineScan == Irp)
+                break;
+        }
+        if (NextEntry == Head)
+            break;
 
-        ArrivalStatus = MountMgrMountedDeviceArrival(DeviceExtension,
-                                                     &(DeviceInformation->SymbolicName),
-                                                     DeviceInformation->ManuallyRegistered);
+        ASSERT(DeviceInformation->OfflineScan == Irp);
+        DeviceInformation->OfflineScan = NULL;
+        RemoveEntryList(NextEntry);
+        MmpReleaseDeviceLock(DeviceExtension);
+
+        ArrivalStatus = MountMgrMountedDeviceArrival(DeviceExtension, &DeviceInformation->SymbolicName, DeviceInformation->ManuallyRegistered);
+        if (NT_SUCCESS(Status) && !NT_SUCCESS(ArrivalStatus))
+            Status = ArrivalStatus;
+
         /* Then, remove them dead information */
         MountMgrFreeDeadDeviceInfo(DeviceInformation);
 
-        if (NT_SUCCESS(Status))
-        {
-            Status = ArrivalStatus;
-        }
+        MmpAcquireDeviceLock(DeviceExtension);
     }
 
+    MmpReleaseDeviceLock(DeviceExtension);
     return Status;
 }
 
@@ -2514,6 +2536,7 @@ MountMgrVolumeMountPointDeleted(IN PDEVICE_EXTENSION DeviceExtension,
                                 IN PIRP Irp,
                                 IN NTSTATUS LockStatus)
 {
+    BOOLEAN StaleEntry;
     LONG Offset;
     NTSTATUS Status;
     PLIST_ENTRY Entry;
@@ -2638,9 +2661,15 @@ MountMgrVolumeMountPointDeleted(IN PDEVICE_EXTENSION DeviceExtension,
         FreePool(DatabaseEntry);
     }
 
-    /* Dereference ourselves */
-    DatabaseEntry->EntryReferences--;
-    if (DatabaseEntry->EntryReferences == 0)
+    /* A zero-reference entry is already stale: discard it instead of underflowing the count */
+    StaleEntry = (DatabaseEntry->EntryReferences == 0);
+    if (!StaleEntry)
+    {
+        /* Dereference ourselves */
+        DatabaseEntry->EntryReferences--;
+    }
+
+    if (DatabaseEntry->EntryReferences != 0)
     {
         /* If we're still referenced, just update the entry */
         Status = WriteRemoteDatabaseEntry(RemoteDatabase, Offset, DatabaseEntry);
@@ -2673,19 +2702,16 @@ MountMgrVolumeMountPointDeleted(IN PDEVICE_EXTENSION DeviceExtension,
             }
         }
 
-        /* It has to exist! */
-        if (Entry == &DeviceInformation->ReplicatedUniqueIdsListHead)
+        if (Entry != &DeviceInformation->ReplicatedUniqueIdsListHead)
         {
-            FreePool(DatabaseEntry);
-            FreePool(SourceSymbolicName.Buffer);
-            CloseRemoteDatabase(RemoteDatabase);
-            return STATUS_UNSUCCESSFUL;
+            RemoveEntryList(&UniqueIdReplicate->ReplicatedUniqueIdsListEntry);
+            FreePool(UniqueIdReplicate->UniqueId);
+            FreePool(UniqueIdReplicate);
         }
-
-        /* Remove it and free it */
-        RemoveEntryList(&UniqueIdReplicate->ReplicatedUniqueIdsListEntry);
-        FreePool(UniqueIdReplicate->UniqueId);
-        FreePool(UniqueIdReplicate);
+        else if (!StaleEntry)
+        {
+            Status = STATUS_UNSUCCESSFUL;
+        }
     }
 
     /* We're done with the remote database */
