@@ -31,3 +31,11 @@ target_include_directories(setup_driver_generator PRIVATE ${LIBERNT_HOST_SOURCE_
 target_compile_options(setup_driver_generator PRIVATE -std=gnu99 -fshort-wchar -w)
 host_c_test(NAME setup.driver_finish SOURCE t_driver_finish.c COMPONENT setupapi
     LIBS setup_driver_generator mkhive_inflib mkhive_unicode)
+
+add_executable(setup_inf_buffer t_inf_buffer.c)
+target_compile_definitions(setup_inf_buffer PRIVATE INFLIB_HOST TARGET_amd64 _CRT_SECURE_NO_WARNINGS __NO_CTYPE_INLINES __LIBERNT__)
+target_include_directories(setup_inf_buffer PRIVATE ${LIBERNT_HOST_SOURCE_ROOT} ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/inflib
+    ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/host)
+target_compile_options(setup_inf_buffer PRIVATE -g -std=gnu99 -fshort-wchar -w -fsanitize=address -fno-omit-frame-pointer)
+target_link_libraries(setup_inf_buffer PRIVATE mkhive_inflib mkhive_unicode -fsanitize=address)
+add_test(NAME setup.inf_buffer COMMAND setup_inf_buffer)
