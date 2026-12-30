@@ -57,14 +57,57 @@ typedef struct _NETWORK_DEVICE {
 /* the network: what waits to be read, and a clock that only a wait moves */
 static ULONGLONG Clock;
 static int OpenSockets, Unreachable, Deaf;
-static struct { char Text[4096], Sender[48]; int Family; } Datagram[96];
+static struct { char Text[4096], Sender[64]; int Family; ULONGLONG At; } Datagram[96];
+static ULONG Late;    /* how long after a question its answer comes */
 static ULONG FirstDatagram, LastDatagram;
 static const NETWORK_DEVICE *Devices;
 static ULONG DeviceCount, Resolves, Connects;
 static BOOL Hostile;
+/* each device answers a question once, by its MessageID, and only on its own network, as wsdd does */
+static BOOL Apart;
+static ULONG Interface4;
+static char Asked[64][SMBC_WSD_MESSAGE_ID_SIZE];
+static ULONG AskedCount;
 static char Request[8192], Response[8192];
 static size_t ResponseLength, ResponseRead, Piece;
-static BOOL Connecting, Mute;
+static BOOL Connecting, Mute, NoLength;
+
+/* two addresses of one network card, and those that it has with IPv6 */
+static const struct { PCSTR Own; ULONG Prefix, Interface; } Links[] =
+{
+    { "192.0.2.2", 24, 0 }, { "198.51.100.2", 25, 0 }, { "fe80::2", 64, 4 }, { "2001:db8:4::2", 64, 4 }, { "2001:db8:5::2", 128, 4 },
+};
+
+int HostInetPton(int Family, const char *Text, void *Address) __asm__("inet_pton");
+
+static int AddressOf(PCSTR Text, SOCKADDR_STORAGE *Address)
+{
+    int Family = strchr(Text, ':') != NULL ? AF_INET6 : AF_INET;
+    char Plain[64];
+
+    memset(Address, 0, sizeof(*Address));
+    snprintf(Plain, sizeof(Plain), "%.*s", (int)strcspn(Text, "%"), Text);
+    Address->ss_family = Family;
+    HOST_CHECK(HostInetPton(Family == AF_INET ? 2 : 10, Plain, Family == AF_INET ? (void *)&((struct sockaddr_in *)Address)->sin_addr
+                                                                 : (void *)&((struct sockaddr_in6 *)Address)->sin6_addr) == 1);
+    if (Family == AF_INET)
+        return sizeof(struct sockaddr_in);
+    if (strchr(Text, '%') != NULL)
+        ((struct sockaddr_in6 *)Address)->sin6_scope_id = atoi(strchr(Text, '%') + 1);
+    return sizeof(struct sockaddr_in6);
+}
+
+static void Connect(PSMBC_WSD_NETWORK Network)
+{
+    memset(Network, 0, sizeof(*Network));
+    for (; Network->LinkCount < ARRAYSIZE(Links); Network->LinkCount++)
+    {
+        AddressOf(Links[Network->LinkCount].Own, &Network->Links[Network->LinkCount].Own);
+        if (strchr(Links[Network->LinkCount].Own, ':') != NULL)
+            ((struct sockaddr_in6 *)&Network->Links[Network->LinkCount].Own)->sin6_scope_id = Links[Network->LinkCount].Interface;
+        Network->Links[Network->LinkCount].Prefix = Links[Network->LinkCount].Prefix;
+    }
+}
 
 static void Arrive(int Family, PCSTR Sender, PCSTR Format, ...)
 {
@@ -75,12 +118,13 @@ static void Arrive(int Family, PCSTR Sender, PCSTR Format, ...)
     HOST_CHECK(vsnprintf(Datagram[LastDatagram].Text, sizeof(Datagram[0].Text), Format, Arguments) < (int)sizeof(Datagram[0].Text));
     va_end(Arguments);
     strcpy(Datagram[LastDatagram].Sender, Sender);
+    Datagram[LastDatagram].At = Clock + Late;
     Datagram[LastDatagram++].Family = Family;
 }
 
 static SOCKET ReadySocket(void)
 {
-    if (FirstDatagram == LastDatagram) return INVALID_SOCKET;
+    if (FirstDatagram == LastDatagram || Datagram[FirstDatagram].At > Clock) return INVALID_SOCKET;
     return Datagram[FirstDatagram].Family == AF_INET ? PROBE_SOCKET : PROBE6_SOCKET;
 }
 
@@ -111,10 +155,9 @@ int WSAAPI ioctlsocket(SOCKET Socket, LONG Command, u_long *Argument)
 int WSAAPI setsockopt(SOCKET Socket, int Level, int Name, const char *Value, int Length)
 {
     UNREFERENCED_PARAMETER(Socket);
-    UNREFERENCED_PARAMETER(Level);
-    UNREFERENCED_PARAMETER(Name);
-    UNREFERENCED_PARAMETER(Value);
     UNREFERENCED_PARAMETER(Length);
+    if (Level == IPPROTO_IP && Name == IP_MULTICAST_IF)
+        Interface4 = ntohl(((const struct in_addr *)Value)->s_addr);
     return 0;
 }
 
@@ -157,7 +200,9 @@ INT WSAAPI getaddrinfo(PCSTR Name, PCSTR Service, const ADDRINFOA *Hints, PADDRI
 
     UNREFERENCED_PARAMETER(Service);
     UNREFERENCED_PARAMETER(Hints);
-    Unreachable = strncmp(Name, "192.0.2.", 8) != 0 && strncmp(Name, "fe80::", 6) != 0;
+    for (Unreachable = 0; Unreachable < (int)FirstDatagram && strcmp(Name, Datagram[Unreachable].Sender) != 0; Unreachable++)
+        ;
+    Unreachable = Unreachable == (int)FirstDatagram;
     Info.ai_family = AF_INET;
     Info.ai_socktype = SOCK_STREAM;
     Info.ai_addr = (struct sockaddr *)&Address;
@@ -265,8 +310,16 @@ static void AskDevices(const char *Message, PCSTR Id, int Family)
     static char ProbeId[SMBC_WSD_MESSAGE_ID_SIZE];
     BOOL Resolve = strstr(Message, "/discovery/Resolve<") != NULL;
     char Type[64], Named[128];
+    SOCKADDR_STORAGE Address;
     ULONG i;
 
+    if (Apart)
+    {
+        for (i = 0; i < AskedCount; i++)
+            if (strcmp(Asked[i], Id) == 0) return;
+        HOST_CHECK(AskedCount < ARRAYSIZE(Asked));
+        strcpy(Asked[AskedCount++], Id);
+    }
     if (Resolve)
     {
         Resolves++;
@@ -280,6 +333,8 @@ static void AskDevices(const char *Message, PCSTR Id, int Family)
     for (i = 0; i < DeviceCount; i++)
     {
         if (Devices[i].Family != Family) continue;
+        AddressOf(Devices[i].Sender, &Address);
+        if (Apart && Family == AF_INET && (ntohl(((struct sockaddr_in *)&Address)->sin_addr.s_addr) ^ Interface4) >> 8 != 0) continue;
         if (!Resolve)
         {
             if (strcmp(Type, "wsdp:Device") == 0 || (Devices[i].AnyPrefix && strstr(Type, ":Device") != NULL))
@@ -325,10 +380,10 @@ int WSAAPI recvfrom(SOCKET Socket, char *Buffer, int Length, int Flags, struct s
     UNREFERENCED_PARAMETER(Flags);
     if (From != NULL)
     {
-        HOST_CHECK(*FromLength >= (int)sizeof(struct sockaddr_in));
-        From->sa_family = Datagram[FirstDatagram].Family;
+        HOST_CHECK(*FromLength >= (int)sizeof(SOCKADDR_STORAGE));
+        *FromLength = AddressOf(Datagram[FirstDatagram].Sender, (SOCKADDR_STORAGE *)From);
+        HOST_CHECK(From->sa_family == Datagram[FirstDatagram].Family);
         ((struct sockaddr_in *)From)->sin_port = (USHORT)FirstDatagram;
-        *FromLength = From->sa_family == AF_INET ? sizeof(struct sockaddr_in) : sizeof(struct sockaddr_in6);
     }
     HOST_CHECK(Socket == ReadySocket());
     HOST_CHECK((int)strlen(Text) <= Length);
@@ -364,7 +419,10 @@ int WSAAPI send(SOCKET Socket, const char *Buffer, int Length, int Flags)
         ResponseLength = snprintf(Response, sizeof(Response), "HTTP/1.1 500 \r\nContent-Length: 0\r\n\r\n");
         return Sent;
     }
-    ResponseLength = snprintf(Response, sizeof(Response), "HTTP/1.1 200 OK\r\nContent-Length: %zu\r\n\r\n%s", strlen(Body), Body);
+    if (NoLength)
+        ResponseLength = snprintf(Response, sizeof(Response), "HTTP/1.0 200 OK\r\nConnection: close\r\n\r\n%s", Body);
+    else
+        ResponseLength = snprintf(Response, sizeof(Response), "HTTP/1.1 200 OK\r\nContent-Length: %zu\r\n\r\n%s", strlen(Body), Body);
     return Sent;
 }
 
@@ -424,7 +482,8 @@ static const char ExampleGetResponse[] =
     "</wsdp:Relationship></wsx:Metadata></s12:Body></s12:Envelope>";
 
 /* what a Windows 11 computer answers to the Get when its own address is in it */
-#define WINDOWS_RESPONSE(Computer) \
+#define WINDOWS_RESPONSE(Computer) COMPUTER_RESPONSE("", Computer)
+#define COMPUTER_RESPONSE(Attributes, Computer) \
     "<?xml version=\"1.0\" encoding=\"utf-8\"?><soap:Envelope xmlns:soap=\"http://www.w3.org/2003/05/soap-envelope\"" \
     " xmlns:wsa=\"http://schemas.xmlsoap.org/ws/2004/08/addressing\" xmlns:wsx=\"http://schemas.xmlsoap.org/ws/2004/09/mex\"" \
     " xmlns:wsdp=\"http://schemas.xmlsoap.org/ws/2006/02/devprof\" xmlns:pub=\"http://schemas.microsoft.com/windows/pub/2005/07\">" \
@@ -434,7 +493,7 @@ static const char ExampleGetResponse[] =
     "<wsdp:FriendlyName>Microsoft Publication Service Device Host</wsdp:FriendlyName></wsdp:ThisDevice></wsx:MetadataSection>" \
     "<wsx:MetadataSection Dialect=\"http://schemas.xmlsoap.org/ws/2006/02/devprof/Relationship\">" \
     "<wsdp:Relationship Type=\"http://schemas.xmlsoap.org/ws/2006/02/devprof/host\"><wsdp:Host><wsdp:Types>pub:Computer</wsdp:Types>" \
-    "<pub:Computer>" Computer "</pub:Computer></wsdp:Host></wsdp:Relationship></wsx:MetadataSection></wsx:Metadata></soap:Body></soap:Envelope>"
+    "<pub:Computer" Attributes ">" Computer "</pub:Computer></wsdp:Host></wsdp:Relationship></wsx:MetadataSection></wsx:Metadata></soap:Body></soap:Envelope>"
 
 static void
 TestWindowsNames(void)
@@ -447,6 +506,11 @@ TestWindowsNames(void)
         { WINDOWS_RESPONSE("OFFICE-PC/Workgroup:"), "OFFICE-PC", "" },
         { WINDOWS_RESPONSE("OFFICE-PC\\NotJoined"), "OFFICE-PC", "" },
         { WINDOWS_RESPONSE("OFFICE-PC"), "OFFICE-PC", "" },
+        { WINDOWS_RESPONSE("<pub:Name>NAS</pub:Name><pub:Domain>EXAMPLE</pub:Domain>"), "NAS", "EXAMPLE" },
+        { WINDOWS_RESPONSE("<pub:Name Domain=\"EXAMPLE\">NAS</pub:Name>"), "NAS", "EXAMPLE" },
+        { COMPUTER_RESPONSE(" Domain=\"EXAMPLE\"", "<pub:Name>NAS</pub:Name>"), "NAS", "EXAMPLE" },
+        { COMPUTER_RESPONSE(" NameDomain=\"EXAMPLE\"", "<pub:Name>NAS</pub:Name>"), "NAS", "EXAMPLE" },
+        { COMPUTER_RESPONSE(" Domain=\"EXAMPLE\"", "NAS"), "NAS", "EXAMPLE" },
     };
     SMBC_WSD_DEVICE Device;
     size_t i;
@@ -539,16 +603,25 @@ TestHttp(void)
 
     n = snprintf(Reply, sizeof(Reply), "HTTP/1.1 200 OK\r\nContent-Type: application/soap+xml\r\n"
                  "Content-Length: %zu\r\nConnection: close\r\n\r\n%s", strlen(Body), Body);
-    CHECK(SmbcWsdParseHttpReply(Reply, (size_t)n, &BodyStart, &BodyLength, &Needed) == 200);
+    CHECK(SmbcWsdParseHttpReply(Reply, (size_t)n, FALSE, &BodyStart, &BodyLength, &Needed) == 200);
     CHECK(BodyLength == strlen(Body) && memcmp(Reply + BodyStart, Body, BodyLength) == 0);
     /* every prefix of the reply: more needed or malformed, never a body it does not have */
     for (i = 0; i < (size_t)n; i++)
-        CHECK(SmbcWsdParseHttpReply(Reply, i, &BodyStart, &BodyLength, &Needed) <= 0);
+        CHECK(SmbcWsdParseHttpReply(Reply, i, FALSE, &BodyStart, &BodyLength, &Needed) <= 0);
     n = snprintf(Reply, sizeof(Reply), "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n", 10);
-    CHECK(SmbcWsdParseHttpReply(Reply, (size_t)n, &BodyStart, &BodyLength, &Needed) == -1);
-    CHECK(SmbcWsdParseHttpReply("garbage\r\n\r\n", 11, &BodyStart, &BodyLength, &Needed) == -1);
+    CHECK(SmbcWsdParseHttpReply(Reply, (size_t)n, FALSE, &BodyStart, &BodyLength, &Needed) == -1);
+    CHECK(SmbcWsdParseHttpReply("garbage\r\n\r\n", 11, FALSE, &BodyStart, &BodyLength, &Needed) == -1);
     n = snprintf(Reply, sizeof(Reply), "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
-    CHECK(SmbcWsdParseHttpReply(Reply, (size_t)n, &BodyStart, &BodyLength, &Needed) == 404);
+    CHECK(SmbcWsdParseHttpReply(Reply, (size_t)n, FALSE, &BodyStart, &BodyLength, &Needed) == 404);
+    /* without its length a reply is whole when the server closes, and not before */
+    n = snprintf(Reply, sizeof(Reply), "HTTP/1.0 200 OK\r\nConnection: close\r\n\r\n%s", Body);
+    for (i = 0; i <= (size_t)n; i++)
+        CHECK(SmbcWsdParseHttpReply(Reply, i, FALSE, &BodyStart, &BodyLength, &Needed) <= 0);
+    CHECK(SmbcWsdParseHttpReply(Reply, (size_t)n, TRUE, &BodyStart, &BodyLength, &Needed) == 200);
+    CHECK(BodyLength == strlen(Body) && memcmp(Reply + BodyStart, Body, BodyLength) == 0);
+    /* and one that says its length is not when the server closes too early */
+    n = snprintf(Reply, sizeof(Reply), "HTTP/1.1 200 OK\r\nContent-Length: %zu\r\n\r\n%s", strlen(Body) + 1, Body);
+    CHECK(SmbcWsdParseHttpReply(Reply, (size_t)n, TRUE, &BodyStart, &BodyLength, &Needed) == 0);
     /* the request */
     n = SmbcWsdBuildHttpPost(Request, sizeof(Request), "host-one:5357", "/id-1", Body);
     CHECK(n > 0 && strncmp(Request, "POST /id-1 HTTP/1.1\r\n", 21) == 0);
@@ -716,19 +789,20 @@ static BOOL Collect(const SMBC_WSD_DEVICE *Device, void *Context)
 
 static int Cycle(size_t Bytes, BOOL Silent, ULONG Now)
 {
-    SMBC_WSD_TARGET Target;
+    SMBC_WSD_NETWORK Network;
     int Result;
 
-    memset(&Target, 0, sizeof(Target));
-    Target.Address.ss_family = AF_INET;
-    ((struct sockaddr_in *)&Target.Address)->sin_port = htons(SMBC_WSD_PORT_WIRE);
-    Target.Length = sizeof(struct sockaddr_in);
+    Connect(&Network);
+    Network.Count = 1;
+    Network.Targets[0].Address.ss_family = AF_INET;
+    ((struct sockaddr_in *)&Network.Targets[0].Address)->sin_port = htons(SMBC_WSD_PORT_WIRE);
+    Network.Targets[0].Length = sizeof(struct sockaddr_in);
     Piece = Bytes;
     Mute = Silent;
     Clock = Now;
     FirstDatagram = LastDatagram = 0;
     Found[0] = 0;
-    Result = SmbcDiscoveryCycle(&Target, 1, 2000, Clock + 7000, FALSE, Collect, Found);
+    Result = SmbcDiscoveryCycle(&Network, 2000, Clock + 7000, FALSE, Collect, Found);
     HOST_CHECK(OpenSockets == 0);
     return Result;
 }
@@ -741,6 +815,11 @@ static void TestCycle(void)
     /* the network cuts what it carries where it likes */
     HOST_CHECK(Cycle(1, FALSE, 1000) == 2);
     HOST_CHECK(strcmp(Found, "NAS-ONE=192.0.2.7:5357;NAS-TWO=192.0.2.7:5357;") == 0);
+    NoLength = TRUE;
+    HOST_CHECK(Cycle(8192, FALSE, 1000) == 2);
+    HOST_CHECK(Cycle(100, FALSE, 1000) == 2);
+    HOST_CHECK(strcmp(Found, "NAS-ONE=192.0.2.7:5357;NAS-TWO=192.0.2.7:5357;") == 0);
+    NoLength = FALSE;
     HOST_CHECK(Cycle(8192, TRUE, 1000) == 0);
     HOST_CHECK(Clock == 3000);
     /* the tick count starts again at zero after 49.7 days */
@@ -754,29 +833,41 @@ static BOOL CollectFirst(const SMBC_WSD_DEVICE *Device, void *Context)
     return TRUE;
 }
 
+static PCSTR Configured;
+
 /* the devices on two IPv4 networks and an IPv6 one, which all hear every question on their protocol */
 static int CycleOf(const NETWORK_DEVICE *List, ULONG Count, BOOL First)
 {
-    SMBC_WSD_TARGET Targets[3];
+    SMBC_WSD_NETWORK Network;
     int Result;
     ULONG i;
 
-    memset(Targets, 0, sizeof(Targets));
-    for (i = 0; i < ARRAYSIZE(Targets); i++)
+    Connect(&Network);
+    for (i = 0; i < 3; i++)
     {
-        Targets[i].Address.ss_family = i < 2 ? AF_INET : AF_INET6;
-        ((struct sockaddr_in *)&Targets[i].Address)->sin_port = htons(SMBC_WSD_PORT_WIRE);
-        Targets[i].Length = i < 2 ? sizeof(struct sockaddr_in) : sizeof(struct sockaddr_in6);
+        SMBC_WSD_TARGET *Target = &Network.Targets[i];
+
+        Target->Address.ss_family = i < 2 ? AF_INET : AF_INET6;
+        Target->Length = i < 2 ? sizeof(struct sockaddr_in) : sizeof(struct sockaddr_in6);
+        if (i < 2)
+            Target->IfAddress4 = ((struct sockaddr_in *)&Network.Links[i].Own)->sin_addr;
+        if (i == 1 && Configured != NULL)
+        {
+            Target->Length = AddressOf(Configured, &Target->Address);
+            Target->Configured = TRUE;
+        }
+        ((struct sockaddr_in *)&Target->Address)->sin_port = htons(SMBC_WSD_PORT_WIRE);
     }
+    Network.Count = 3;
     Devices = List;
     DeviceCount = Count;
-    Resolves = Connects = 0;
+    Resolves = Connects = AskedCount = 0;
     Piece = 8192;
     Mute = FALSE;
     Clock = 1000;
     FirstDatagram = LastDatagram = 0;
     Found[0] = 0;
-    Result = SmbcDiscoveryCycle(Targets, ARRAYSIZE(Targets), 2000, Clock + 7000, First, First ? CollectFirst : Collect, Found);
+    Result = SmbcDiscoveryCycle(&Network, 2000, Clock + 7000, First, First ? CollectFirst : Collect, Found);
     HOST_CHECK(OpenSockets == 0);
     Devices = NULL;
     return Result;
@@ -847,7 +938,79 @@ static void TestDevices(void)
     }
 }
 
-static BOOL NoNetwork, Disabled, Locked, OtherAsks;
+/* the sender of an answer can be made up, and this service would ask it */
+static void TestSenders(void)
+{
+    static const struct { PCSTR Sender; BOOL Asked; } Cases[] =
+    {
+        { "192.0.2.7", TRUE }, { "192.0.2.254", TRUE }, { "198.51.100.21", TRUE }, { "fe80::21%4", TRUE },
+        { "2001:db8:4::21", TRUE },
+        { "127.0.0.1", FALSE }, { "127.255.0.9", FALSE }, { "0.0.0.0", FALSE }, { "0.0.0.7", FALSE },
+        { "192.0.2.2", FALSE }, { "198.51.100.2", FALSE }, { "192.0.2.0", FALSE }, { "192.0.2.255", FALSE },
+        { "198.51.100.127", FALSE }, { "198.51.100.200", FALSE }, { "203.0.113.9", FALSE }, { "224.0.0.1", FALSE },
+        { "239.255.255.250", FALSE }, { "255.255.255.255", FALSE },
+        { "::1", FALSE }, { "::", FALSE }, { "ff02::c%4", FALSE }, { "fe80::21%9", FALSE }, { "fe80::2%4", FALSE },
+        { "2001:db8:4::2", FALSE }, { "2001:db8:5::2", FALSE }, { "2001:db8:5::3", FALSE }, { "2001:db8:9::1", FALSE },
+        { "::ffff:192.0.2.7", FALSE }, { "::ffff:127.0.0.1", FALSE },
+    };
+    static const PCSTR Hosts[] = { "203.0.113.9", "2001:db8:9::1", "127.0.0.1", "::1", "192.0.2.2" };
+    NETWORK_DEVICE Device = { "urn:uuid:" UUID_OF("21"), NULL, AF_INET, TRUE, "http://nas:5357/" UUID_OF("21"), NULL };
+    ULONG i, Expected;
+    int Result;
+
+    for (i = 0; i < ARRAYSIZE(Cases) + ARRAYSIZE(Hosts); i++)
+    {
+        Configured = i < ARRAYSIZE(Cases) ? NULL : Hosts[i - ARRAYSIZE(Cases)];
+        Device.Sender = Configured != NULL ? Configured : Cases[i].Sender;
+        Device.Family = strchr(Device.Sender, ':') != NULL ? AF_INET6 : AF_INET;
+        /* a host that somebody wrote down may be behind a router, but it is no way back into this computer */
+        Expected = Configured != NULL ? i - ARRAYSIZE(Cases) < 2 : Cases[i].Asked;
+        Result = CycleOf(&Device, 1, FALSE);
+        HOST_CHECK_MSG(Result == (int)Expected && Connects == Expected, "%s%s: %d devices, %u connections", Device.Sender,
+                       Configured != NULL ? " by configuration" : "", Result, Connects);
+    }
+    Configured = NULL;
+}
+
+/* a device on the second network of a card, beside one that is on both */
+static void TestNetworks(void)
+{
+    static const NETWORK_DEVICE Both[] =
+    {
+        WSDD("21"),
+        { "urn:uuid:" UUID_OF("22"), "198.51.100.22", AF_INET, FALSE, NULL, "http://198.51.100.22:5357/" UUID_OF("22") },
+        { "urn:uuid:" UUID_OF("23"), "192.0.2.23", AF_INET, FALSE, "http://192.0.2.23:5357/" UUID_OF("23"), NULL },
+        { "urn:uuid:" UUID_OF("23"), "198.51.100.23", AF_INET, FALSE, "http://198.51.100.23:5357/" UUID_OF("23"), NULL },
+    };
+    int Result;
+
+    Apart = TRUE;
+    Result = CycleOf(Both, ARRAYSIZE(Both), FALSE);
+    HOST_CHECK_MSG(Result == 3 && Connects == 3, "%d devices, %u connections: %s", Result, Connects, Found);
+    HOST_CHECK(strstr(Found, "WSDD-21=192.0.2.21:5357;") != NULL && strstr(Found, "WSDD-23=192.0.2.23:5357;") != NULL);
+    HOST_CHECK_MSG(strstr(Found, "WSDD-22=198.51.100.22:5357;") != NULL, "the second network is not asked: %s", Found);
+    Apart = FALSE;
+}
+
+/* one address cannot take the places of all the others */
+static void TestCrowd(void)
+{
+    static char Names[40][64], Places[40][64];
+    NETWORK_DEVICE Crowd[41];
+    ULONG i;
+
+    for (i = 0; i < 40; i++)
+    {
+        snprintf(Names[i], sizeof(Names[i]), "urn:uuid:00000000-0000-4000-8000-0000000001%02u", i);
+        snprintf(Places[i], sizeof(Places[i]), "http://192.0.2.66:5357/00000000-0000-4000-8000-0000000001%02u", i);
+        Crowd[i] = (NETWORK_DEVICE){ Names[i], "192.0.2.66", AF_INET, TRUE, Places[i], NULL };
+    }
+    Crowd[40] = (NETWORK_DEVICE){ "urn:uuid:" UUID_OF("30"), "192.0.2.30", AF_INET, TRUE, "http://192.0.2.30:5357/" UUID_OF("30"), NULL };
+    HOST_CHECK(CycleOf(Crowd, 41, FALSE) == SMBC_WSD_SENDER_MAX + 1);
+    HOST_CHECK_MSG(strstr(Found, "WSDD-30=192.0.2.30:5357;") != NULL, "the other one is not among %s", Found);
+}
+
+static BOOL OneAddress = TRUE, NoNetwork, Disabled, Locked, OtherAsks;
 
 LSTATUS WINAPI RegOpenKeyExW(HKEY Key, LPCWSTR SubKey, DWORD Options, REGSAM Access, PHKEY Result)
 {
@@ -882,19 +1045,60 @@ VOID WINAPI ReleaseSRWLockExclusive(PSRWLOCK Lock) { HOST_CHECK(Locked); Locked 
 
 ULONG WINAPI GetAdaptersAddresses(ULONG Family, ULONG Flags, PVOID Reserved, PIP_ADAPTER_ADDRESSES List, PULONG Size)
 {
-    static struct sockaddr_in Own;
-    static IP_ADAPTER_UNICAST_ADDRESS Unicast;
+    static struct sockaddr_in Own, Second;
+    static struct sockaddr_in6 Six;
+    static IP_ADAPTER_UNICAST_ADDRESS Unicast, Next, Last;
 
     HOST_CHECK(*Size >= sizeof(*List));
     Own.sin_family = AF_INET;
     Own.sin_addr.s_addr = htonl(0xC0000202);
     Unicast.Address.lpSockaddr = (LPSOCKADDR)&Own;
     Unicast.Address.iSockaddrLength = sizeof(Own);
+    Unicast.OnLinkPrefixLength = 24;
+    Unicast.Next = OneAddress ? &Last : &Next;
+    Second = Own;
+    Second.sin_addr.s_addr = htonl(0xC6336402);
+    Next.Address.lpSockaddr = (LPSOCKADDR)&Second;
+    Next.OnLinkPrefixLength = 25;
+    Next.Next = &Last;
+    Six.sin6_family = AF_INET6;
+    Six.sin6_addr.s6_addr[0] = 0xFE;
+    Six.sin6_addr.s6_addr[1] = 0x80;
+    Six.sin6_addr.s6_addr[15] = 2;
+    Last.Address.lpSockaddr = (LPSOCKADDR)&Six;
+    Last.OnLinkPrefixLength = 64;
     memset(List, 0, sizeof(*List));
     List->OperStatus = NoNetwork ? IfOperStatusDown : IfOperStatusUp;
     List->IfType = IF_TYPE_ETHERNET_CSMACD;
     List->FirstUnicastAddress = &Unicast;
     return ERROR_SUCCESS;
+}
+
+static void TestNetwork(void)
+{
+    SMBC_WSD_NETWORK Network;
+    SOCKADDR_STORAGE From;
+
+    /* a card with two addresses is on two networks, and both are asked */
+    OneAddress = FALSE;
+    memset(&Network, 0xcc, sizeof(Network));
+    SmbcWsdNetwork(&Network);
+    HOST_CHECK_MSG(Network.Count == 2, "%u networks are asked", (unsigned)Network.Count);
+    HOST_CHECK(Network.Targets[0].IfAddress4.s_addr == htonl(0xC0000202) && !Network.Targets[0].Configured);
+    HOST_CHECK(Network.Targets[1].IfAddress4.s_addr == htonl(0xC6336402) && !Network.Targets[1].Configured);
+    HOST_CHECK(Network.LinkCount == 3);
+    HOST_CHECK(Network.Links[0].Prefix == 24 && Network.Links[1].Prefix == 25 && Network.Links[2].Prefix == 64);
+    AddressOf("198.51.100.21", &From);
+    HOST_CHECK(SmbcWsdNeighbour(&From, &Network));
+    AddressOf("198.51.100.2", &From);
+    HOST_CHECK(!SmbcWsdNeighbour(&From, &Network));
+    AddressOf("203.0.113.9", &From);
+    HOST_CHECK(!SmbcWsdNeighbour(&From, &Network));
+    NoNetwork = TRUE;
+    SmbcWsdNetwork(&Network);
+    HOST_CHECK(Network.Count == 0 && Network.LinkCount == 0);
+    NoNetwork = FALSE;
+    OneAddress = TRUE;
 }
 
 static ULONG Search(ULONG Now, BOOL Twice)
@@ -936,6 +1140,12 @@ static void TestFind(void)
     HOST_CHECK(Find(L"nowhere", Clock, 0) == 0);
     /* a device that answers later is still for the list */
     HOST_CHECK(Search(Clock, FALSE) == 1 && Search(Clock, FALSE) == 0);
+    /* Windows takes up to 2500 ms for its answer (the WS-Discovery compliance page of WSDAPI) */
+    Late = 2500;
+    Remembered[0] = 0;
+    HOST_CHECK(Search(Clock + SMBC_WSD_FRESH_MS, FALSE) == 1);
+    HOST_CHECK_MSG(wcscmp(Remembered, L"NAS-TWO|192.0.2.7|-") == 0, "a server that answers late is not in the list");
+    Late = 0;
     /* devices that say nothing more */
     Deaf = TRUE;
     HOST_CHECK(Find(L"nas-one", Clock + SMBC_WSD_FRESH_MS, SMBC_WSD_FIND_MS) == 1);
@@ -989,6 +1199,10 @@ int main(void)
     TestResolveAnswer();
     TestCycle();
     TestDevices();
+    TestSenders();
+    TestCrowd();
+    TestNetworks();
+    TestNetwork();
     TestRemember();
     TestSearch();
     return HOST_CHECK_DONE();

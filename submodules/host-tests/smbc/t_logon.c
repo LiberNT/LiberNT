@@ -52,6 +52,14 @@ int WINAPI WideCharToMultiByte(UINT Page, DWORD Flags, LPCWCH Wide, int Chars, L
 
 BOOL SmbcResolveServer(const WCHAR *Name, PSTR Host, ULONG Size) { return snprintf(Host, Size, "nas") > 0; }
 BOOL SmbcServersRemember(const WCHAR *Name, const WCHAR *Address, const WCHAR *Source, const WCHAR *Comment) { return TRUE; }
+static PCSTR MovedTo;
+static CHAR Tried[128];
+BOOL SmbcCallOver(VOID) { return FALSE; }
+BOOL SmbcResolveMoved(const WCHAR *Name, PCSTR Tried, PSTR Host, ULONG Size)
+{
+    HOST_CHECK(strcmp(Tried, "nas") == 0);
+    return MovedTo != NULL && snprintf(Host, Size, "%s", MovedTo) > 0;
+}
 VOID SmbcConnectionPeer(PSMBC_SESSION Of, PWSTR Address, ULONG Chars) { Address[0] = 0; }
 VOID SmbcPolicyLoad(PCWSTR Server, PSMBC_POLICY Out) { *Out = Policy; }
 BOOL SmbcMappingsUseServer(PCWSTR Server, const LUID *LogonId) { return Mapped; }
@@ -115,6 +123,9 @@ VOID SmbcConnectionDrop(PSMBC_SESSION Of, const char *Why)
 
 /* a connection that was silent: the server answers, has forgotten it, or says nothing */
 static NTSTATUS Awake;
+/* what the old address of a server that moved gives, and after how long */
+static NTSTATUS Away;
+static ULONG Silence;
 static BOOL Forgotten;
 NTSTATUS SmbcConnectionAwake(PSMBC_SESSION Of, DWORD WaitMs)
 {
@@ -132,6 +143,13 @@ NTSTATUS SmbcConnectionOpen(PSMBC_SESSION Of, PCSTR Target, const SMBC_CRED_RECO
     HOST_CHECK(Of == &Session || Session.Lock.RecursionCount == 0);
     Attempts++;
     SentSign = Sign;
+    snprintf(Tried + strlen(Tried), sizeof(Tried) - strlen(Tried), "%s %u;", Target, (unsigned)WaitMs);
+    if (MovedTo != NULL && strcmp(Target, MovedTo) != 0)
+    {
+        Clock += Silence;
+        if (Away != OK)
+            return Away;
+    }
     snprintf(Sent, sizeof(Sent), "%s:%s", Account->User, (const char *)Account->Password);
     if (Network != OK)
         return Network;
@@ -315,6 +333,39 @@ static VOID TestSignOut(VOID)
     Session.OpenCount = 0;
 }
 
+/* the server is not where it was: only somebody who cannot be reached there is looked for somewhere else */
+static VOID TestMoved(VOID)
+{
+    static const struct { NTSTATUS Away; ULONG Silence; PCSTR Password, Tried; NTSTATUS Status; } Cases[] =
+    {
+        { SMBC_STATUS_BAD_NETWORK_PATH, 0, "right", "nas 1000;10.0.0.2 1000;", OK },
+        { SMBC_STATUS_BAD_NETWORK_PATH, 400, "right", "nas 1000;10.0.0.2 600;", OK },
+        { SMBC_STATUS_BAD_NETWORK_PATH, 400, "wrong", "nas 1000;10.0.0.2 600;", REFUSED },
+        { SMBC_STATUS_BAD_NETWORK_PATH, 1000, "right", "nas 1000;", SMBC_STATUS_BAD_NETWORK_PATH },
+        { REFUSED, 0, "right", "nas 1000;", REFUSED },
+        { OK, 0, "right", "nas 1000;", OK },
+    };
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); i++)
+    {
+        Reset();
+        SavedUser = "nas";
+        SavedPassword = Cases[i].Password;
+        MovedTo = "10.0.0.2";
+        Away = Cases[i].Away;
+        Silence = Cases[i].Silence;
+        Tried[0] = 0;
+        HOST_CHECK(Open() == Cases[i].Status);
+        HOST_CHECK_MSG(strcmp(Tried, Cases[i].Tried) == 0, "case %u: %s", (unsigned)i, Tried);
+    }
+    MovedTo = NULL;
+    Reset();
+    Network = SMBC_STATUS_BAD_NETWORK_PATH;
+    EXPECT(Open(), SMBC_STATUS_BAD_NETWORK_PATH, 1, "me:");
+    Network = OK;
+}
+
 int main(void)
 {
     LUID LogonId = { 1, 0 };
@@ -323,6 +374,7 @@ int main(void)
 
     Codec();
     TestSignOut();
+    TestMoved();
 
     /* nothing is known about the server: the user's own name, and a refusal is the answer */
     Reset();

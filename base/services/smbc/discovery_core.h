@@ -26,6 +26,7 @@
 #define SMBC_WSD_XADDRS_SIZE      512                      /* one XAddr (the first usable one of a list is kept) */
 #define SMBC_WSD_NAME_SIZE        256
 #define SMBC_WSD_MATCHES_MAX      16                       /* the devices one probe remembers */
+#define SMBC_WSD_SENDER_MAX       4                        /* and how many of them one address may announce */
 #define SMBC_WSD_HTTP_SIZE        16384                    /* the GetResponse read at most */
 #define SMBC_WSD_HOST_SIZE        256                      /* a host name, an XAddr path */
 #define SMBC_WSD_PORT             5357                     /* the metadata exchange's port when an XAddr has none */
@@ -107,6 +108,23 @@ SmbcWsdMessageId(const unsigned char Uuid[16], char Out[SMBC_WSD_MESSAGE_ID_SIZE
 {
     SmbcWsdUuidText(Uuid, Out + 9);
     memcpy(Out, "urn:uuid:", 9);
+}
+
+/* the ID of a question at its target Index: a device that hears the question on several networks takes the ones
+ * with a known ID for repeats and does not answer them, so its last byte tells the targets apart */
+static inline void
+SmbcWsdQuestionId(const char *MessageId, unsigned int Index, char Out[SMBC_WSD_MESSAGE_ID_SIZE])
+{
+    static const char Hex[] = "0123456789abcdef";
+    char *Last = Out + SMBC_WSD_MESSAGE_ID_SIZE - 3;
+    unsigned int Byte;
+
+    memcpy(Out, MessageId, SMBC_WSD_MESSAGE_ID_SIZE);
+    if (Index == 0)
+        return;
+    Byte = (unsigned int)(SmbcWsdHexDigit(Last[0]) * 16 + SmbcWsdHexDigit(Last[1])) ^ Index;
+    Last[0] = Hex[(Byte >> 4) & 15];
+    Last[1] = Hex[Byte & 15];
 }
 
 /* ---- the envelopes ------------------------------------------------------------------------------ */
@@ -243,7 +261,7 @@ static inline int
 SmbcXmlFind(const char *Buf, size_t Len, const char *Local, size_t From,
             size_t *TagStart, size_t *ContentStart, size_t *ContentEnd)
 {
-    size_t Pos = From, Depth = 0;
+    size_t Pos = From, Depth = 0, Opened = 0;
     SMBC_XML_TAG Opening, Tag;
 
     memset(&Opening, 0, sizeof(Opening));
@@ -276,7 +294,7 @@ SmbcXmlFind(const char *Buf, size_t Len, const char *Local, size_t From,
                 continue;
             if (--Depth == 0)
             {
-                *TagStart = (size_t)(Lt - Buf);
+                *TagStart = Opened;
                 *ContentStart = Opening.End + 1;
                 *ContentEnd = Pos - 1;
                 return 0;
@@ -292,6 +310,7 @@ SmbcXmlFind(const char *Buf, size_t Len, const char *Local, size_t From,
                 return 0;
             }
             Opening = Tag;
+            Opened = (size_t)(Lt - Buf);
         }
         Depth++;
         Pos = Tag.End + 1;
@@ -552,6 +571,7 @@ typedef enum _SMBC_WSD_STATE {
 typedef struct _SMBC_WSD_PROBE {
     int State;
     char MessageId[SMBC_WSD_MESSAGE_ID_SIZE];
+    unsigned int Questions;                              /* the targets, each with an ID of its own (SmbcWsdQuestionId) */
     SMBC_WSD_MATCH Matches[SMBC_WSD_MATCHES_MAX];
     size_t Count;
 } SMBC_WSD_PROBE, *PSMBC_WSD_PROBE;
@@ -561,6 +581,7 @@ SmbcWsdProbeStart(SMBC_WSD_PROBE *Probe, const char *MessageId)
 {
     memset(Probe, 0, sizeof(*Probe));
     memcpy(Probe->MessageId, MessageId, sizeof(Probe->MessageId) - 1);
+    Probe->Questions = 1;
     Probe->State = SMBC_WSD_PROBING;
 }
 
@@ -675,6 +696,22 @@ SmbcWsdRelatesTo(const char *Buf, size_t Len, const char *MessageId)
     return memcmp(RelatesTo, MessageId, strlen(MessageId)) == 0 ? 1 : 0;
 }
 
+/* the same for the ID of each of the Questions */
+static inline int
+SmbcWsdRelatesToAny(const char *Buf, size_t Len, const char *MessageId, unsigned int Questions)
+{
+    char Own[SMBC_WSD_MESSAGE_ID_SIZE];
+    unsigned int i;
+    int Related = 0;
+
+    for (i = 0; i < Questions && Related == 0; i++)
+    {
+        SmbcWsdQuestionId(MessageId, i, Own);
+        Related = SmbcWsdRelatesTo(Buf, Len, Own);
+    }
+    return Related;
+}
+
 /* the ProbeMatch or ResolveMatch at [Start, End): its endpoint, and where it is when it says that; -1 when malformed */
 static inline int
 SmbcWsdParseMatch(const char *Packet, size_t Start, size_t End, const char *Sender, PSMBC_WSD_MATCH Match)
@@ -717,13 +754,13 @@ SmbcWsdParseMatch(const char *Packet, size_t Start, size_t End, const char *Send
 static inline int
 SmbcWsdProbeFeed(SMBC_WSD_PROBE *Probe, const char *Sender, const char *Packet, size_t Len)
 {
-    size_t Tag, Start, End, MatchesEnd, Pos, i;
+    size_t Tag, Start, End, MatchesEnd, Pos, Same, i;
     SMBC_WSD_MATCH Match;
     int Added = 0, Related;
 
     if (Probe->State != SMBC_WSD_PROBING)
         return -1;
-    Related = SmbcWsdRelatesTo(Packet, Len, Probe->MessageId);
+    Related = SmbcWsdRelatesToAny(Packet, Len, Probe->MessageId, Probe->Questions);
     if (Related < 0)
         return -1;
     if (Related == 0)
@@ -736,10 +773,10 @@ SmbcWsdProbeFeed(SMBC_WSD_PROBE *Probe, const char *Sender, const char *Packet, 
         Pos = End + 1;
         if (SmbcWsdParseMatch(Packet, Start, End, Sender, &Match))
             return -1;
-        for (i = 0; i < Probe->Count; i++)
-            if (strcmp(Probe->Matches[i].Endpoint, Match.Endpoint) == 0)
-                break;
-        if (i == SMBC_WSD_MATCHES_MAX || (i < Probe->Count && (Probe->Matches[i].XAddrs[0] || !Match.XAddrs[0])))
+        for (i = Same = 0; i < Probe->Count && strcmp(Probe->Matches[i].Endpoint, Match.Endpoint) != 0; i++)
+            Same += strcmp(Probe->Matches[i].Sender, Sender) == 0;
+        if (i == SMBC_WSD_MATCHES_MAX || (i == Probe->Count && Same == SMBC_WSD_SENDER_MAX) ||
+            (i < Probe->Count && (Probe->Matches[i].XAddrs[0] || !Match.XAddrs[0])))
             continue;
         Probe->Matches[i] = Match;
         if (i == Probe->Count)
@@ -766,7 +803,7 @@ SmbcWsdResolveFeed(PSMBC_WSD_PROBE Probe, const char *Sender, const char *Packet
         Known = &Probe->Matches[i];
         if (!Known->ResolveId[0] || Known->XAddrs[0])
             continue;
-        Related = SmbcWsdRelatesTo(Packet, Len, Known->ResolveId);
+        Related = SmbcWsdRelatesToAny(Packet, Len, Known->ResolveId, Probe->Questions);
         if (Related < 0)
             return -1;
         if (Related == 0)
@@ -808,7 +845,7 @@ SmbcWsdSplitComputer(PSMBC_WSD_DEVICE Device)
 static inline int
 SmbcWsdParseGetResponse(const char *Reply, size_t Len, const char *MessageId, PSMBC_WSD_DEVICE Device)
 {
-    size_t Tag, Start, End, S, E, Child;
+    size_t Tag, Computer, Start, End, S, E, Child;
     char Text[SMBC_WSD_NAME_SIZE];
     int Related;
 
@@ -823,7 +860,7 @@ SmbcWsdParseGetResponse(const char *Reply, size_t Len, const char *MessageId, PS
     /* pub:Computer (wsc:Computer on the newer systems): a child element named Name is the
      * computer, a child or an attribute named Domain (NameDomain) its workgroup; a Computer
      * of bare text is the computer itself */
-    if (SmbcXmlFind(Reply, Len, "Computer", 0, &Tag, &Start, &End) == 0)
+    if (SmbcXmlFind(Reply, Len, "Computer", 0, &Computer, &Start, &End) == 0)
     {
         Child = Start;
         while (!Device->Computer[0] && SmbcXmlFind(Reply, End, "Name", Child, &Tag, &S, &E) == 0)
@@ -840,9 +877,9 @@ SmbcWsdParseGetResponse(const char *Reply, size_t Len, const char *MessageId, PS
             Child = Start;
             if (SmbcXmlFind(Reply, End, "Domain", Child, &Tag, &S, &E) == 0)
                 SmbcXmlText(Reply, S, E, Device->Domain, sizeof(Device->Domain));
-            else if (SmbcXmlAttribute(Reply, Tag, Start - 1, "Domain", Text, sizeof(Text)) > 0)
+            else if (SmbcXmlAttribute(Reply, Computer, Start - 1, "Domain", Text, sizeof(Text)) > 0)
                 memcpy(Device->Domain, Text, strlen(Text) + 1);
-            else if (SmbcXmlAttribute(Reply, Tag, Start - 1, "NameDomain", Text, sizeof(Text)) > 0)
+            else if (SmbcXmlAttribute(Reply, Computer, Start - 1, "NameDomain", Text, sizeof(Text)) > 0)
                 memcpy(Device->Domain, Text, strlen(Text) + 1);
         }
         SmbcWsdSplitComputer(Device);
@@ -968,10 +1005,10 @@ SmbcWsdHeaderIs(const char *Line, size_t Length, const char *Name)
 
 /* the reply as received so far: the status code (100 to 999) with the body at [BodyStart,
  * BodyStart + BodyLength); 0 while the reply is incomplete (*Needed the bytes it takes, 0
- * when the body runs until the server closes, *BodyLength what came so far); -1 when the
- * reply is malformed, chunked, or larger than SMBC_WSD_HTTP_SIZE */
+ * when the body runs until the server closes, *BodyLength what came so far, and Closed says that
+ * no more comes); -1 when the reply is malformed, chunked, or larger than SMBC_WSD_HTTP_SIZE */
 static inline int
-SmbcWsdParseHttpReply(const char *Buf, size_t Len, size_t *BodyStart, size_t *BodyLength, size_t *Needed)
+SmbcWsdParseHttpReply(const char *Buf, size_t Len, int Closed, size_t *BodyStart, size_t *BodyLength, size_t *Needed)
 {
     size_t LineStart, LineEnd, NameEnd, ContentStart, i;
     const char *Nl;
@@ -1022,11 +1059,10 @@ SmbcWsdParseHttpReply(const char *Buf, size_t Len, size_t *BodyStart, size_t *Bo
     *BodyStart = LineStart;
     if (LineStart > Len)
         return 0;
-    if (!HaveLength || ContentLength == 0)
+    if (!HaveLength)
     {
-        /* no length: the body is what arrived, until the server closes */
         *BodyLength = Len - LineStart;
-        return Status;
+        return Closed ? Status : 0;
     }
     if (ContentLength > SMBC_WSD_HTTP_SIZE)
         return -1;

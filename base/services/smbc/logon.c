@@ -66,16 +66,13 @@ SmbcLogonSameAccount(const SMBC_CRED_RECORD *First, const SMBC_CRED_RECORD *Seco
 }
 
 static NTSTATUS
-SmbcLogonTry(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Account, DWORD WaitMs)
+SmbcLogonAt(PSMBC_SESSION Session, PCSTR Target, const SMBC_CRED_RECORD *Account, DWORD WaitMs)
 {
-    CHAR Target[SMBC_MAX_NAME * 3 + 1];
     WCHAR Peer[INET6_ADDRSTRLEN];
     SMBC_POLICY Policy;
     BOOL Sign;
     NTSTATUS Status;
 
-    if (!SmbcResolveServer(Session->Server, Target, sizeof(Target)))
-        return SMBC_STATUS_BAD_NETWORK_PATH;
     SmbcPolicyLoad(Session->Server, &Policy);
     Sign = Policy.Sign;
     Status = SmbcConnectionOpen(Session, Target, Account, Sign, WaitMs);
@@ -105,6 +102,24 @@ SmbcLogonTry(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Account, DWORD WaitM
     SmbcLog("smbc: %S: logged on as %s%s, signing %s\n", Session->Server,
             Account->User[0] ? Account->User : "anonymous", Session->Guest ? " (guest)" : "", Sign ? "on" : "off");
     return Status;
+}
+
+static NTSTATUS
+SmbcLogonTry(PSMBC_SESSION Session, const SMBC_CRED_RECORD *Account, DWORD WaitMs)
+{
+    CHAR Target[SMBC_MAX_NAME * 3 + 1];
+    ULONGLONG Started = GetTickCount64(), Spent;
+    NTSTATUS Status;
+
+    if (!SmbcResolveServer(Session->Server, Target, sizeof(Target)))
+        return SMBC_STATUS_BAD_NETWORK_PATH;
+    Status = SmbcLogonAt(Session, Target, Account, WaitMs);
+    Spent = GetTickCount64() - Started;
+    if (Status == SMBC_STATUS_SUCCESS || SmbcLogonRefused(Status) || Spent >= WaitMs || SmbcCallOver() ||
+        !SmbcResolveMoved(Session->Server, Target, Target, sizeof(Target)))
+        return Status;
+    SmbcLog("smbc: %S: not at its last address, tried at %s\n", Session->Server, Target);
+    return SmbcLogonAt(Session, Target, Account, WaitMs - (DWORD)Spent);
 }
 
 static VOID

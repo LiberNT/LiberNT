@@ -25,7 +25,8 @@ extern "C" {
 
 /* the servers the client learned: HKLM\SOFTWARE\LiberNT\SmbClient\Servers\<name>, one subkey
  * per server named by the name a UNC uses, with Address (REG_SZ), LastSeen (REG_QWORD, Unix
- * seconds), Learned (REG_SZ: how: wsd or connect), Comment (REG_SZ, optional) */
+ * seconds), Learned (REG_SZ: how: wsd or connect), Comment (REG_SZ, optional), Found (REG_SZ,
+ * optional: where a device says it is that calls itself like the server a logon reached at Address) */
 #define SMBC_SERVERS_KEY  L"SOFTWARE\\LiberNT\\SmbClient\\Servers"
 
 #define SMBC_SERVER_NAME_MAX     64
@@ -48,6 +49,10 @@ typedef struct _SMBC_SERVER_ENTRY {
 BOOL
 SmbcServersRemember(const WCHAR *Name, const WCHAR *Address, const WCHAR *Learned, const WCHAR *Comment);
 
+/* another address where the network says that a server is which a logon reached at Address; FALSE when there is none */
+BOOL
+SmbcServersFound(const WCHAR *Name, WCHAR *Address, ULONG Chars);
+
 /* a snapshot of the known servers, the most recently seen first: up to Count entries are
  * written, *Total is the number known; returns the entries written */
 ULONG
@@ -64,6 +69,11 @@ SmbcServersAddress(const WCHAR *Name, WCHAR *Address, ULONG Chars, PBOOL ByHand)
  * does not resolve the address where a search finds the server, or the last known one */
 BOOL
 SmbcResolveServer(const WCHAR *Name, PSTR Host, ULONG Size);
+
+/* the server cannot be reached at Tried, which SmbcResolveServer gave: TRUE when that was the address of its
+ * last logon and the network says that it is somewhere else now, in Host (which may be Tried) */
+BOOL
+SmbcResolveMoved(const WCHAR *Name, PCSTR Tried, PSTR Host, ULONG Size);
 
 /* ---- the share listing for the other processes (smbc_console.c) ---------------------------------- */
 

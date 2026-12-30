@@ -24,7 +24,7 @@ static PCWSTR FindAny(PCWSTR Text, PCWSTR Any)
 
 /* the registry: one key with the servers in it */
 #define ROOT ((HKEY)(ULONG_PTR)1)
-static struct { BOOL Used, HasSeen; WCHAR Name[160], Address[64], Learned[16]; ULONGLONG Seen; } Servers[600];
+static struct { BOOL Used, HasSeen; WCHAR Name[160], Address[64], Learned[16], Found[64]; ULONGLONG Seen; } Servers[600];
 static ULONGLONG Seconds = 1000000;
 static BOOL Resolves;                   /* DNS or LLMNR knows every name */
 static ULONG Asked;
@@ -122,6 +122,8 @@ LONG WINAPI RegSetValueExW(HKEY Key, LPCWSTR Name, DWORD Reserved, DWORD Type, c
         memcpy(Server->Address, Data, Size);
     else if (wcscmp(Name, L"Learned") == 0)
         memcpy(Server->Learned, Data, Size);
+    else if (wcscmp(Name, L"Found") == 0)
+        memcpy(Server->Found, Data, Size);
     else if (wcscmp(Name, L"LastSeen") == 0)
     {
         memcpy(&Server->Seen, Data, Size);
@@ -133,13 +135,21 @@ LONG WINAPI RegSetValueExW(HKEY Key, LPCWSTR Name, DWORD Reserved, DWORD Type, c
 LONG WINAPI RegQueryValueExW(HKEY Key, LPCWSTR Name, LPDWORD Reserved, LPDWORD Type, LPBYTE Data, LPDWORD Size)
 {
     __typeof__(&Servers[0]) Server = (void *)Key;
-    PCWSTR Text = wcscmp(Name, L"Address") == 0 ? Server->Address : wcscmp(Name, L"Learned") == 0 ? Server->Learned : NULL;
+    PCWSTR Text = wcscmp(Name, L"Address") == 0 ? Server->Address : wcscmp(Name, L"Learned") == 0 ? Server->Learned :
+                  wcscmp(Name, L"Found") == 0 && Server->Found[0] != 0 ? Server->Found : NULL;
 
     if (Text == NULL && (wcscmp(Name, L"LastSeen") != 0 || !Server->HasSeen))
         return ERROR_FILE_NOT_FOUND;
     *Type = Text != NULL ? REG_SZ : REG_QWORD;
     *Size = Text != NULL ? (DWORD)(wcslen(Text) + 1) * sizeof(WCHAR) : sizeof(Server->Seen);
     memcpy(Data, Text != NULL ? (void *)Text : (void *)&Server->Seen, *Size);
+    return ERROR_SUCCESS;
+}
+
+LONG WINAPI RegDeleteValueW(HKEY Key, LPCWSTR Name)
+{
+    HOST_CHECK(wcscmp(Name, L"Found") == 0);
+    ((__typeof__(&Servers[0]))(void *)Key)->Found[0] = 0;
     return ERROR_SUCCESS;
 }
 
@@ -254,14 +264,70 @@ static VOID TestCrowd(VOID)
         SmbcServersRemember(Name, L"192.0.2.66", L"wsd", NULL);
     }
     HOST_CHECK_MSG(Count() <= SMBC_SERVER_FOUND_MAX, "%u servers in the registry", Count());
+    /* the real one that comes after them is learned, and it is one of them that goes */
+    Seconds += 60;
+    HOST_CHECK_MSG(SmbcServersRemember(L"real", L"192.0.2.20", L"wsd", NULL) && Slot(L"real") != ARRAYSIZE(Servers),
+                   "no room for a new server");
+    HOST_CHECK(Count() <= SMBC_SERVER_FOUND_MAX && Slot(L"nas") != ARRAYSIZE(Servers));
+    for (i = 0; i < 100; i++)
+    {
+        _snwprintf(Name, ARRAYSIZE(Name), L"more%u", i);
+        SmbcServersRemember(Name, L"192.0.2.66", L"wsd", NULL);
+    }
+    HOST_CHECK_MSG(Slot(L"real") != ARRAYSIZE(Servers), "a newer server went before an older one");
     HOST_CHECK(SmbcServersSnapshot(Entries, ARRAYSIZE(Entries), &Total) == ARRAYSIZE(Entries) && Total == Count());
     HOST_CHECK_MSG(wcscmp(Entries[0].Name, L"nas") == 0, "the server in use is not listed first");
     HOST_CHECK(SmbcServersRemember(L"new", L"192.0.2.11", L"connect", NULL) && Slot(L"new") != ARRAYSIZE(Servers));
+    HOST_CHECK(Count() <= SMBC_SERVER_FOUND_MAX);
     HOST_CHECK(SmbcServersRemember(L"nas", L"192.0.2.12", L"wsd", NULL));
     /* a week later they are gone */
     Seconds += 8 * 86400;
     HOST_CHECK(SmbcServersRemember(L"other", L"192.0.2.13", L"wsd", NULL));
     HOST_CHECK_MSG(Count() == 1, "%u servers are left", Count());
+}
+
+/* no device takes the place of the server that a logon reached, and one that really moved is still found */
+static VOID TestMoved(VOID)
+{
+    WCHAR Address[SMBC_SERVER_NAME_MAX];
+    SMBC_SERVER_ENTRY Entry;
+    char Host[766];
+    ULONG Total, i;
+
+    Resolves = FALSE;
+    FoundAt = L"192.0.2.77";
+    Reached(L"nas", L"192.0.2.10", "192.0.2.10");
+    HOST_CHECK(SmbcServersSnapshot(&Entry, 1, &Total) == 1 && wcscmp(Entry.Learned, L"connect") == 0);
+    HOST_CHECK(!SmbcResolveMoved(L"nas", "nas", Host, sizeof(Host)) && !SmbcResolveMoved(L"other", "192.0.2.10", Host, sizeof(Host)));
+    strcpy(Host, "192.0.2.10");
+    HOST_CHECK(SmbcResolveMoved(L"nas", Host, Host, sizeof(Host)) && strcmp(Host, "192.0.2.77") == 0);
+    /* the claim does not keep the entry alive */
+    Seconds += 6 * 86400;
+    HOST_CHECK(SmbcServersRemember(L"nas", L"192.0.2.77", L"wsd", NULL));
+    Seconds += 2 * 86400;
+    HOST_CHECK(!SmbcServersAddress(L"nas", Address, ARRAYSIZE(Address), NULL) && !SmbcServersFound(L"nas", Address, ARRAYSIZE(Address)));
+    HOST_CHECK(SmbcResolveServer(L"nas", Host, sizeof(Host)) && strcmp(Host, "192.0.2.77") == 0);
+    HOST_CHECK(!SmbcResolveMoved(L"nas", Host, Host, sizeof(Host)));
+
+    /* a logon that worked there makes it the address of the server, and the device that says the same agrees with it */
+    for (i = 0; i < 2; i++)
+    {
+        Reached(L"nas", L"192.0.2.10", "192.0.2.10");
+        HOST_CHECK(SmbcServersRemember(L"nas", i ? L"192.0.2.10" : L"192.0.2.77", i ? L"wsd" : L"connect", NULL));
+        HOST_CHECK(!SmbcServersFound(L"nas", Address, ARRAYSIZE(Address)));
+        HOST_CHECK(SmbcServersAddress(L"nas", Address, ARRAYSIZE(Address), NULL) && wcscmp(Address, i ? L"192.0.2.10" : L"192.0.2.77") == 0);
+        HOST_CHECK(SmbcServersSnapshot(&Entry, 1, &Total) == 1 && wcscmp(Entry.Learned, L"connect") == 0);
+    }
+    /* what only the network told of follows it */
+    memset(Servers, 0, sizeof(Servers));
+    HOST_CHECK(SmbcServersRemember(L"nas", L"192.0.2.10", L"wsd", NULL) && SmbcServersRemember(L"nas", L"192.0.2.11", L"wsd", NULL));
+    HOST_CHECK(SmbcServersAddress(L"nas", Address, ARRAYSIZE(Address), NULL) && wcscmp(Address, L"192.0.2.11") == 0);
+    HOST_CHECK(!SmbcServersFound(L"nas", Address, ARRAYSIZE(Address)));
+    /* an address of IPv6 gets its brackets */
+    FoundAt = L"fe80::77%4";
+    Reached(L"nas", L"fd77::10", "[fd77::10]");
+    HOST_CHECK(SmbcResolveMoved(L"nas", "[fd77::10]", Host, sizeof(Host)) && strcmp(Host, "[fe80::77%4]") == 0);
+    FoundAt = NULL;
 }
 
 int main(void)
@@ -304,7 +370,7 @@ int main(void)
     HOST_CHECK(!SmbcResolveServer(L"a-long-name", Small, sizeof(Small)));
     Resolves = FALSE;
 
-    /* a search is for the names that nothing else knows, and its answer goes before an old address */
+    /* a search is for the names that nothing else knows */
     Finds = 0;
     Resolves = TRUE;
     FoundAt = L"192.0.2.77";
@@ -315,7 +381,7 @@ int main(void)
     ReachedByHand(L"192.168.1.10", "192.168.1.10");
     HOST_CHECK(Finds == 0);
     Reached(L"nas", NULL, "192.0.2.77");
-    Reached(L"nas", L"192.168.1.10", "192.0.2.77");
+    Reached(L"nas", L"192.168.1.10", "192.168.1.10");
     HOST_CHECK(Finds == 2);
     FoundAt = NULL;
     /* whoever connects by a name that is nowhere would ask for it all over again */
@@ -330,5 +396,6 @@ int main(void)
     HOST_CHECK(!SmbcServersAddress(L"nas", Plain, ARRAYSIZE(Plain), NULL));
     HOST_CHECK(SmbcServersSnapshot(&Entry, 1, &Total) == 0 && Total == 0);
     TestCrowd();
+    TestMoved();
     return HOST_CHECK_DONE();
 }

@@ -274,7 +274,7 @@ static VOID TestSearch(VOID)
             Length = 60;
         Reply = Damage(Whole, &Length);
         BodyStart = BodyLength = Needed = 0;
-        Status = SmbcWsdParseHttpReply((PCSTR)Reply, Length, &BodyStart, &BodyLength, &Needed);
+        Status = SmbcWsdParseHttpReply((PCSTR)Reply, Length, Length & 1, &BodyStart, &BodyLength, &Needed);
         if (Status > 0)
             CHECK(BodyStart <= Length && BodyLength <= Length - BodyStart);
         Taken += Status > 0;
