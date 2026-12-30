@@ -6,9 +6,14 @@
  */
 
 #include <ntoskrnl.h>
+#ifdef KD_SWITCH_SOURCE
+#include KD_SWITCH_SOURCE
+#include <hostrt.h>
+#else
 #include <hostrt.h>
 #include <debug.h>
 #include "kd_switch_unavailable.h"
+#endif
 
 int main(void)
 {

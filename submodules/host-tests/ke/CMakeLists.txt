@@ -13,7 +13,7 @@ add_test(NAME ke.xstate_layout COMMAND ke_xstate_layout)
 host_c_test(NAME io.error_log_wakeup SOURCE t_error_log_wakeup.c COMPONENT ntoskrnl TIMEOUT 30)
 host_c_test(NAME ke.smp_check SOURCE t_smp_check.c COMPONENT ntoskrnl LIBS pthread)
 host_c_test(NAME ke.dispatcher_schedules SOURCE t_dispatcher_schedules.c COMPONENT ntoskrnl)
-host_c_test(NAME ke.sleep_tick_count SOURCE t_sleep_tick_count.c COMPONENT ntoskrnl)
+host_c_test(NAME ke.sleep_tick_count SOURCE t_sleep_tick_count.c COMPONENT ntoskrnl ARCH amd64)
 host_c_test(NAME ke.po_sleep_refused SOURCE t_po_sleep_refused.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.po_noted_callback SOURCE t_po_noted_callback.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.po_display_activity SOURCE t_po_display_activity.c COMPONENT ntoskrnl)
@@ -21,7 +21,7 @@ host_c_test(NAME wmi.firmware_block SOURCE t_wmi_firmware_block.c COMPONENT ntos
 host_c_test(NAME ex.rundown_reuse SOURCE t_rundown_reuse.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.dpc_barrier SOURCE t_dpc_barrier.c COMPONENT ntoskrnl LIBS pthread TIMEOUT 30)
 host_c_test(NAME ke.dpc_retire_window SOURCE t_dpc_retire_window.c COMPONENT ntoskrnl)
-host_c_test(NAME ke.nx_policy SOURCE t_nx_policy.c COMPONENT ntoskrnl)
+host_c_test(NAME ke.nx_policy SOURCE t_nx_policy.c COMPONENT ntoskrnl ARCH amd64)
 host_c_test(NAME ke.po_shutdown SOURCE t_po_shutdown.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.group_affinity_index SOURCE t_group_affinity_index.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.po_display_callbacks_first SOURCE t_po_display_callbacks_first.c COMPONENT ntoskrnl)
@@ -43,50 +43,21 @@ if(TARGET ke_smp_check)
     add_test(NAME ke.smp_check_release_low COMMAND ke_smp_check release-low)
 endif()
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_ecam_offset.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/hal/armcommon/acpi/halacpi.c
-    FUNCTIONS HalpAcpiEcamOffsetInAllocation HalpAcpiFindMcfgAllocation HalpAcpiAccessConfigEcam)
-add_executable(hal_acpi_ecam_offset t_acpi_ecam_offset.c ${CMAKE_CURRENT_BINARY_DIR}/acpi_ecam_offset.h)
-target_compile_options(hal_acpi_ecam_offset PRIVATE -std=gnu11 -O1 -Wall -Wextra -Wno-unused-function)
-target_include_directories(hal_acpi_ecam_offset PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME hal.acpi_ecam_offset COMMAND hal_acpi_ecam_offset)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/pnp_boot_allocation.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/io/pnpmgr/pnpresource.c
-    FUNCTIONS IopRangeFits IopLastAlignedStart IopPreviousAlignedStart IopRequirementHasSinglePlacement
-              IopDescribeFromRequirement IopAdvanceCandidate IopPickBootSetting IopWindowBeyondReach
-              IopChoicesBeyondReach IopSearchDownward IopSelectAlternativeList IopPickOneDescriptor
-              IopFixupResourceListWithRequirements)
-add_executable(io_pnp_boot_setting_allocation t_pnp_boot_setting_allocation.c
-    ${CMAKE_CURRENT_BINARY_DIR}/pnp_boot_allocation.h)
-target_compile_options(io_pnp_boot_setting_allocation PRIVATE -std=gnu11 -O1 -Wall -Wextra -Wno-unused-function)
-target_include_directories(io_pnp_boot_setting_allocation PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME io.pnp_boot_setting_allocation COMMAND io_pnp_boot_setting_allocation)
+set(KE_ARM_HAL ${LIBERNT_HOST_SOURCE_ROOT}/ntos/hal/armcommon)
+set(KE_ARM_HAL_INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/ntos/hal/arm64 ${KE_ARM_HAL} ${KE_ARM_HAL}/include ${KE_ARM_HAL}/gic
+    ${LIBERNT_HOST_SOURCE_ROOT}/hal/arch/common/include ${LIBERNT_BINARY_DIR}/hal/arch/common)
+host_c_test(NAME hal.acpi_ecam_offset SOURCE t_acpi_ecam_offset.c COMPONENT ntoskrnl ARCH arm64
+    INCLUDES ${KE_ARM_HAL_INCLUDES} DEFINES _NTHAL_ _NTHALDLL_)
+host_c_test(NAME ke.arm64_cpacr_fp_simd SOURCE t_arm64_cpacr_fp_simd.c COMPONENT ntoskrnl ARCH arm64
+    INCLUDES ${KE_ARM_HAL_INCLUDES} DEFINES _NTHAL_ _NTHALDLL_ "LIBERNT_SOURCE_ROOT=\"${LIBERNT_HOST_SOURCE_ROOT}\"")
+host_c_test(NAME io.pnp_boot_setting_allocation SOURCE t_pnp_boot_setting_allocation.c COMPONENT ntoskrnl
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/cmresource.c)
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/pnp_boot_placement.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/io/pnpmgr/pnpresource.c
-    FUNCTIONS IopRangeFits IopLastAlignedStart IopPreviousAlignedStart IopRequirementHasSinglePlacement)
-add_executable(io_pnp_boot_setting_placement t_pnp_boot_setting_placement.c
-    ${CMAKE_CURRENT_BINARY_DIR}/pnp_boot_placement.h)
-target_compile_options(io_pnp_boot_setting_placement PRIVATE -std=gnu11 -O1 -Wall -Wextra -Wno-unused-function)
-target_include_directories(io_pnp_boot_setting_placement PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME io.pnp_boot_setting_placement COMMAND io_pnp_boot_setting_placement)
+host_c_test(NAME io.pnp_boot_setting_placement SOURCE t_pnp_boot_setting_placement.c COMPONENT ntoskrnl)
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/pnp_resdb.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/io/pnpmgr/pnpresdb.c
-    FUNCTIONS IopResClassFromType IopResDbIsAncestorOrSelf IopResDbLast IopResDbWindowHolds
-              IopResDbConflict IopResDbReserveList IopResDbReleaseOwnerClaim IopResDbRelease
-              IopResDbReserve IopResDbReserveBoot IopResDbInitialize
-              IopResDbCheck IopResDbCheckDescriptor IopResDbCheckBootDescriptor)
-add_executable(io_pnp_resdb_boot_setting t_pnp_resdb_boot_setting.c
-    ${CMAKE_CURRENT_BINARY_DIR}/pnp_resdb.h)
-target_compile_options(io_pnp_resdb_boot_setting PRIVATE -std=gnu11 -O1 -Wall -Wextra -Wno-unused-function)
-target_include_directories(io_pnp_resdb_boot_setting PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME io.pnp_resdb_boot_setting COMMAND io_pnp_resdb_boot_setting)
+host_c_test(NAME io.pnp_resdb_boot_setting SOURCE t_pnp_resdb_boot_setting.c COMPONENT ntoskrnl
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/cmresource.c)
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm64_cpacr_fp_simd.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/hal/arm64/start.c
-    FUNCTIONS HalpArm64CpacrWithBaseFpSimd)
-add_executable(ke_arm64_cpacr_fp_simd t_arm64_cpacr_fp_simd.c
-    ${CMAKE_CURRENT_BINARY_DIR}/arm64_cpacr_fp_simd.h)
-target_compile_options(ke_arm64_cpacr_fp_simd PRIVATE -std=gnu11 -O1 -Wall -Wextra -Wno-unused-function)
-target_compile_definitions(ke_arm64_cpacr_fp_simd PRIVATE "LIBERNT_SOURCE_ROOT=\"${LIBERNT_HOST_SOURCE_ROOT}\"")
-target_include_directories(ke_arm64_cpacr_fp_simd PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME ke.arm64_cpacr_fp_simd COMMAND ke_arm64_cpacr_fp_simd)
 host_c_test(NAME kd.break_in_keyboard SOURCE t_kd_break_in.c COMPONENT ntoskrnl)
 host_c_test(NAME kd.break_in_network SOURCE t_kd_net_break_in.c COMPONENT ntoskrnl)
 host_c_test(NAME ps.working_set_watch_query SOURCE t_working_set_watch_query.c COMPONENT ntoskrnl)
@@ -94,7 +65,7 @@ host_c_test(NAME ps.process_fault_flags SOURCE t_process_fault_flags.c COMPONENT
 host_c_test(NAME kd.terminal_size_answer SOURCE t_kd_terminal_size_answer.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.fstub_partition_style SOURCE t_fstub_partition_style.c COMPONENT ntoskrnl)
 host_c_test(NAME ps.tls_cell SOURCE t_ps_tls_cell.c COMPONENT ntoskrnl)
-host_c_test(NAME ke.amd64_hal_ipi_abi SOURCE t_amd64_hal_ipi_abi.c COMPONENT lib_hal_smp)
+host_c_test(NAME ke.amd64_hal_ipi_abi SOURCE t_amd64_hal_ipi_abi.c COMPONENT lib_hal_smp ARCH amd64)
 host_c_test(NAME ke.kd_bus_data SOURCE t_kd_bus_data.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.kd_usb_keyboard_drop SOURCE t_kd_usb_keyboard_drop.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.kd_boot_log_crash_drop SOURCE t_kd_boot_log_crash_drop.c COMPONENT ntoskrnl)
@@ -103,15 +74,10 @@ host_c_test(NAME ke.kd_boot_log_ring SOURCE t_kd_boot_log_ring.c COMPONENT ntosk
 host_c_test(NAME ke.user_name_capture.object_by_name SOURCE t_user_name_capture_object.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.user_name_capture.paging_file_name SOURCE t_user_name_capture_paging.c COMPONENT ntoskrnl)
 host_c_test(NAME mm.mdl_chunks_no_trim SOURCE t_mdl_chunks_no_trim.c COMPONENT ntoskrnl)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/mm_contiguous_code.h
-    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/mm/nt/ntio.c FUNCTIONS MmAllocateContiguousNodeMemory)
-add_executable(mm_contiguous_irql t_mm_contiguous_irql.c ${CMAKE_CURRENT_BINARY_DIR}/mm_contiguous_code.h)
-target_include_directories(mm_contiguous_irql PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-target_compile_options(mm_contiguous_irql PRIVATE -std=gnu11 -Wall -Wextra -Wno-unused-parameter)
-add_test(NAME mm.contiguous_irql COMMAND mm_contiguous_irql)
+host_c_test(NAME mm.contiguous_irql SOURCE t_mm_contiguous_irql.c COMPONENT ntoskrnl)
 host_c_test(NAME kd.live_dump_copy SOURCE t_live_dump_copy.c COMPONENT ntoskrnl)
 host_c_test(NAME kd.crash_dump_transfers SOURCE t_crash_dump_transfers.c COMPONENT ntoskrnl)
-host_c_test(NAME ke.amd64_cache_range_flush SOURCE t_amd64_cache_range_flush.c COMPONENT ntoskrnl)
+host_c_test(NAME ke.amd64_cache_range_flush SOURCE t_amd64_cache_range_flush.c COMPONENT ntoskrnl ARCH amd64)
 host_c_test(NAME kd.file_io_silent SOURCE t_kd_file_io_silent.c COMPONENT ntoskrnl)
 host_c_test(NAME ex.workqueue_dynamic_exit SOURCE t_workqueue_dynamic_exit.c COMPONENT ntoskrnl)
 host_c_test(NAME ex.time_zone_clock SOURCE t_ex_time_zone_clock.c COMPONENT ntoskrnl)
@@ -120,8 +86,8 @@ host_c_test(NAME io.boot_driver_up_only SOURCE t_io_boot_driver_up.c COMPONENT n
 host_c_test(NAME io.boot_device_usage SOURCE t_io_boot_device_usage.c COMPONENT ntoskrnl)
 host_c_test(NAME io.object_flags SOURCE t_io_object_flags.c COMPONENT ntoskrnl)
 host_c_test(NAME mm.system_image_keeps_section SOURCE t_mm_system_image_section.c COMPONENT ntoskrnl)
-host_c_test(NAME ke.amd64_freeze_targets SOURCE t_amd64_freeze_targets.c COMPONENT ntoskrnl)
-host_c_test(NAME ke.amd64_freeze_switch SOURCE t_amd64_freeze_switch.c COMPONENT ntoskrnl)
+host_c_test(NAME ke.amd64_freeze_targets SOURCE t_amd64_freeze_targets.c COMPONENT ntoskrnl ARCH amd64)
+host_c_test(NAME ke.amd64_freeze_switch SOURCE t_amd64_freeze_switch.c COMPONENT ntoskrnl ARCH amd64)
 host_c_test(NAME kd.switch_processor SOURCE t_kd_switch_processor.c COMPONENT ntoskrnl)
 
 function(kd_switch_unavailable_test arch source)
@@ -133,24 +99,20 @@ function(kd_switch_unavailable_test arch source)
         INCLUDES ${out} SOURCES ${out}/kd_switch_unavailable.h)
 endfunction()
 kd_switch_unavailable_test(arm arm/mproc.c)
-kd_switch_unavailable_test(i386 i386/freeze.c)
 kd_switch_unavailable_test(ppc ppc/mp.c)
+host_c_test(NAME kd.switch_unavailable_i386 SOURCE t_kd_switch_unavailable.c COMPONENT ntoskrnl
+    DEFINES KD_SWITCH_SOURCE="ntos/ke/i386/freeze.c")
 
-host_c_test(NAME ke.amd64_freeze_timeout SOURCE t_amd64_freeze_timeout.c COMPONENT ntoskrnl)
-host_c_test(NAME ke.amd64_freeze_held_waiter SOURCE t_amd64_freeze_held_waiter.c COMPONENT ntoskrnl)
-host_c_test(NAME ke.amd64_freeze_publication SOURCE t_amd64_freeze_publication.c COMPONENT ntoskrnl LIBS pthread TIMEOUT 30)
-host_c_test(NAME ke.amd64_freeze_debug_registers SOURCE t_amd64_freeze_debug_registers.c COMPONENT ntoskrnl)
+host_c_test(NAME ke.amd64_freeze_timeout SOURCE t_amd64_freeze_timeout.c COMPONENT ntoskrnl ARCH amd64)
+host_c_test(NAME ke.amd64_freeze_held_waiter SOURCE t_amd64_freeze_held_waiter.c COMPONENT ntoskrnl ARCH amd64)
+host_c_test(NAME ke.amd64_freeze_publication SOURCE t_amd64_freeze_publication.c COMPONENT ntoskrnl ARCH amd64 LIBS pthread TIMEOUT 30)
+host_c_test(NAME ke.amd64_freeze_debug_registers SOURCE t_amd64_freeze_debug_registers.c COMPONENT ntoskrnl ARCH amd64)
 host_c_test(NAME ke.freeze_owner SOURCE t_freeze_owner.c COMPONENT ntoskrnl)
-host_c_test(NAME ke.ready_queue_balance SOURCE t_ready_queue_balance.c COMPONENT ntoskrnl)
-host_c_test(NAME ke.ready_queue_starvation SOURCE t_ready_queue_starvation.c COMPONENT ntoskrnl)
+host_c_test(NAME ke.ready_queue_balance SOURCE t_ready_queue_balance.c COMPONENT ntoskrnl ARCH amd64)
+host_c_test(NAME ke.ready_queue_starvation SOURCE t_ready_queue_starvation.c COMPONENT ntoskrnl ARCH amd64)
 host_c_test(NAME ke.bugcheck_freeze_failure SOURCE t_bugcheck_freeze_failure.c COMPONENT ntoskrnl)
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/apc_delivery_order_code.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/apcobj.c
-    FUNCTIONS KiApcTargetState KiIsApcDeliverableToThread KiInsertQueueApc KiDeliverApcList)
-add_executable(ke_apc_delivery_order t_apc_delivery_order.c ${CMAKE_CURRENT_BINARY_DIR}/apc_delivery_order_code.h)
-target_compile_options(ke_apc_delivery_order PRIVATE -std=gnu11 -Wall)
-target_include_directories(ke_apc_delivery_order PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME ke.apc_delivery_order COMMAND ke_apc_delivery_order)
+host_c_test(NAME ke.apc_delivery_order SOURCE t_apc_delivery_order.c COMPONENT ntoskrnl ARCH arm64)
 add_test(NAME ke.apc_delivery_order_control COMMAND ke_apc_delivery_order lose-interrupts)
 set_tests_properties(ke.apc_delivery_order_control PROPERTIES WILL_FAIL TRUE)
 
@@ -193,17 +155,8 @@ host_c_test(NAME ke.alpc_callback SOURCE t_alpc_callback.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.alpc_reply_in_progress SOURCE t_alpc_reply_in_progress.c COMPONENT ntoskrnl)
 host_c_test(NAME hal.pci_route_cache SOURCE t_pci_route_cache.c COMPONENT ntoskrnl)
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm64_counter_hal.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/hal/armcommon/timer.c
-    FUNCTIONS HalpGenericTimerReadCounter)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm64_counter_kernel.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/arm64/interrupt.c
-    FUNCTIONS KiArm64ReadCounter KiArm64WriteTimerCompare)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm64_counter_user.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/dll/ntdll/rtl/arm64/perfctr.c
-    BLOCKS "#define RTL_ARM64_" "#define RTL_ARM64_" FUNCTIONS RtlpArchQueryPerformanceCounter)
-add_executable(ke_arm64_counter_read t_arm64_counter_read.c ${CMAKE_CURRENT_BINARY_DIR}/arm64_counter_hal.h
-    ${CMAKE_CURRENT_BINARY_DIR}/arm64_counter_kernel.h ${CMAKE_CURRENT_BINARY_DIR}/arm64_counter_user.h)
-target_compile_options(ke_arm64_counter_read PRIVATE -std=gnu11 -O1 -Wall -Wextra -Wno-unused-function)
-target_include_directories(ke_arm64_counter_read PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME ke.arm64_counter_read COMMAND ke_arm64_counter_read)
+host_c_test(NAME ke.arm64_counter_read SOURCE t_arm64_counter_read.c COMPONENT ntoskrnl ARCH arm64)
+host_c_test(NAME ke.arm64_counter_read_user SOURCE t_arm64_counter_read_user.c COMPONENT ntdll ARCH arm64)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/riscv_clock.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/hal/halriscv64/clock.c
     BLOCKS "typedef struct _HAL_RISCV_CLOCK" "static ULONG HalpProfileInterval"
@@ -339,86 +292,22 @@ if(KE_ARM_CLANG AND KE_ARM_LD AND KE_ARM_QEMU)
 endif()
 
 set(KE_IOARCNAME ${LIBERNT_HOST_SOURCE_ROOT}/ntos/io/iomgr/ioarcname.c)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/arc_system_partition_defines.h SOURCE ${KE_IOARCNAME}
-    BLOCKS "#define IOP_BOOT_DEVICE_WAIT_ATTEMPTS" "#define IOP_BOOT_DEVICE_WAIT_MS")
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/arc_system_partition_wait.h SOURCE ${KE_IOARCNAME}
-    FUNCTIONS IopArcBootDeviceMayArriveLate IopArcSystemDeviceMayArriveLate? IopCreateArcNames)
-add_executable(ke_arc_system_partition_wait t_arc_system_partition_wait.c
-    ${CMAKE_CURRENT_BINARY_DIR}/arc_system_partition_defines.h ${CMAKE_CURRENT_BINARY_DIR}/arc_system_partition_wait.h)
-target_compile_options(ke_arc_system_partition_wait PRIVATE -std=gnu11 -g -Wall -Wno-unused-function -Wno-unused-variable)
-target_include_directories(ke_arc_system_partition_wait PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME ke.arc_system_partition_wait COMMAND ke_arc_system_partition_wait)
+host_c_test(NAME ke.arc_system_partition_wait SOURCE t_arc_system_partition_wait.c COMPONENT ntoskrnl)
 
 set(KE_ACPI_SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/drivers/bus/acpi)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_pdo_power_state_states.h SOURCE ${KE_ACPI_SOURCE}/acpica/include/actypes.h
-    BLOCKS "#define ACPI_STATE_UNKNOWN" "#define ACPI_STATE_C0")
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_pdo_power_state_bus.h SOURCE ${KE_ACPI_SOURCE}/busmgr/bus.c
-    FUNCTIONS acpi_bus_get_device acpi_bus_get_power_locked acpi_bus_get_power)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_pdo_power_state_pnp.h SOURCE ${KE_ACPI_SOURCE}/pnp.c
-    FUNCTIONS Bus_InitializePdo)
-add_executable(ke_acpi_pdo_power_state t_acpi_pdo_power_state.c ${CMAKE_CURRENT_BINARY_DIR}/acpi_pdo_power_state_states.h
-    ${CMAKE_CURRENT_BINARY_DIR}/acpi_pdo_power_state_bus.h ${CMAKE_CURRENT_BINARY_DIR}/acpi_pdo_power_state_pnp.h)
-target_compile_options(ke_acpi_pdo_power_state PRIVATE -std=gnu11 -w -Werror=implicit-function-declaration
-    -ftrivial-auto-var-init=pattern)
-target_include_directories(ke_acpi_pdo_power_state PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME ke.acpi_pdo_power_state COMMAND ke_acpi_pdo_power_state)
-
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_power_resource_gpio_power.h SOURCE ${KE_ACPI_SOURCE}/busmgr/power.c
-    BLOCKS "struct acpi_power_reference" "}" "struct acpi_power_resource" "}"
-    FUNCTIONS acpi_power_get_context acpi_power_get_state acpi_power_get_list_state acpi_power_on acpi_power_off_device
-              acpi_power_get_inferred_state acpi_power_list_has acpi_power_transition acpi_power_add)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/acpi_power_resource_gpio_bus.h SOURCE ${KE_ACPI_SOURCE}/busmgr/bus.c
-    FUNCTIONS acpi_bus_get_device acpi_bus_get_power_locked acpi_bus_get_power acpi_bus_set_power)
-add_executable(ke_acpi_power_resource_gpio t_acpi_power_resource_gpio.c ${CMAKE_CURRENT_BINARY_DIR}/acpi_power_resource_gpio_power.h
-    ${CMAKE_CURRENT_BINARY_DIR}/acpi_power_resource_gpio_bus.h)
-target_compile_options(ke_acpi_power_resource_gpio PRIVATE -std=gnu11 -w -Werror=implicit-function-declaration
-    -ftrivial-auto-var-init=pattern)
-target_include_directories(ke_acpi_power_resource_gpio PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME ke.acpi_power_resource_gpio COMMAND ke_acpi_power_resource_gpio)
+host_c_test(NAME ke.acpi_pdo_power_state SOURCE t_acpi_pdo_power_state.c COMPONENT acpi DEFINES ACPI_USE_SYSTEM_INTTYPES
+    SOURCES ${KE_ACPI_SOURCE}/busmgr/bus.c ${KE_ACPI_SOURCE}/busmgr/power.c)
+host_c_test(NAME ke.acpi_power_resource_gpio SOURCE t_acpi_power_resource_gpio.c COMPONENT acpi DEFINES ACPI_USE_SYSTEM_INTTYPES
+    SOURCES ${KE_ACPI_SOURCE}/busmgr/bus.c)
 
 add_executable(ke_cmbatt_stack t_cmbatt_stack.c)
 target_compile_options(ke_cmbatt_stack PRIVATE -std=gnu11 -g -Wall)
 add_test(NAME ke.cmbatt_stack COMMAND ke_cmbatt_stack ${LIBERNT_HOST_SOURCE_ROOT}/drivers/acpi/cmbatt)
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/cmbatt_time_constants.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/drivers/acpi/cmbatt/cmbatt.h
-    BLOCKS "#define CMBATT_GENERIC_STATUS" "#define CMBATT_CAPACITY_BOGUS"
-           "#define ACPI_BATT_STAT_DISCHARG" "#define ACPI_BATT_STAT_CRITICAL")
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/cmbatt_time_limits.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/psdk/batclass.h
-    BLOCKS "#define BATTERY_UNKNOWN_CAPACITY" "#define BATTERY_UNKNOWN_RATE")
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/cmbatt_time_query.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/drivers/acpi/cmbatt/cmbatt.c
-    BLOCKS "        case BatteryEstimatedTime:" "            break;")
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/cmbatt_time_return.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/drivers/acpi/cmbatt/cmbatt.c
-    BLOCKS "    /* Return the required length" "    return Status;")
-add_executable(ke_cmbatt_time t_cmbatt_time.c ${CMAKE_CURRENT_BINARY_DIR}/cmbatt_time_constants.h
-    ${CMAKE_CURRENT_BINARY_DIR}/cmbatt_time_limits.h ${CMAKE_CURRENT_BINARY_DIR}/cmbatt_time_query.h ${CMAKE_CURRENT_BINARY_DIR}/cmbatt_time_return.h)
-target_compile_options(ke_cmbatt_time PRIVATE -Wall -Wextra -Werror)
-target_include_directories(ke_cmbatt_time PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME ke.cmbatt_time COMMAND ke_cmbatt_time)
+host_c_test(NAME ke.cmbatt_time SOURCE t_cmbatt_time.c COMPONENT cmbatt)
+host_c_test(NAME ke.cmbatt_trip_point SOURCE t_cmbatt_trip_point.c COMPONENT cmbatt)
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/cmbatt_trip_point_header.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/drivers/acpi/cmbatt/cmbatt.h
-    BLOCKS "#define CMBATT_GENERIC_STATUS" "#define CMBATT_ACPI_ASSERT"
-           "#define ACPI_BATT_NOTIFY_STATUS" "#define ACPI_BATT_POWER_UNIT_AMPS")
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/cmbatt_trip_point_code.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/drivers/acpi/cmbatt/cmbatt.c
-    FUNCTIONS CmBattSetStatusNotify)
-add_executable(ke_cmbatt_trip_point t_cmbatt_trip_point.c ${CMAKE_CURRENT_BINARY_DIR}/cmbatt_trip_point_header.h
-    ${CMAKE_CURRENT_BINARY_DIR}/cmbatt_trip_point_code.h)
-target_compile_options(ke_cmbatt_trip_point PRIVATE -std=gnu11 -w -Werror=implicit-function-declaration)
-target_include_directories(ke_cmbatt_trip_point PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME ke.cmbatt_trip_point COMMAND ke_cmbatt_trip_point)
-
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/stack_expansion_wait_mm.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/mm/nt/ntprocess.c
-    BLOCKS "#define MI_STACK_CACHE_DEPTH" "static KSPIN_LOCK MiStackCacheLock"
-    FUNCTIONS MiAllocateKernelStack? MmCreateKernelStack MmCreateKernelStackNoWait? MmDeleteKernelStack)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/stack_expansion_wait_ke.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/kernmain.c
-    BLOCKS "typedef struct _KI_STACK_CALLOUT" "} KI_STACK_CALLOUT"
-           "#define KI_CALLOUT_STACK_SIGNATURE" "} KI_CALLOUT_STACK"
-    FUNCTIONS KiRunStackCallout KiCalloutOnNewStack KeExpandKernelStackAndCalloutEx)
-add_executable(ke_stack_expansion_wait t_stack_expansion_wait.c ${CMAKE_CURRENT_BINARY_DIR}/stack_expansion_wait_mm.h
-    ${CMAKE_CURRENT_BINARY_DIR}/stack_expansion_wait_ke.h)
-target_compile_options(ke_stack_expansion_wait PRIVATE -std=gnu11 -O1 -Wall -Wno-unused-function)
-target_include_directories(ke_stack_expansion_wait PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME ke.stack_expansion_wait COMMAND ke_stack_expansion_wait)
-set_tests_properties(ke.stack_expansion_wait PROPERTIES TIMEOUT 60)
+host_c_test(NAME ke.stack_expansion_wait SOURCE t_stack_expansion_wait.c COMPONENT ntoskrnl TIMEOUT 60)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(KE_ARM_SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/arm)
@@ -435,10 +324,4 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME ke.arm_startup_root COMMAND ke_arm_startup_root)
 endif()
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/ex_user_locale_code.h
-    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ex/exlocale.c
-    BLOCKS "#define EXP_LOCALE_USER_KEY" "#define EXP_LOCALE_DIGITS"
-    FUNCTIONS ExpOpenLocaleKey ExpReadLocaleValue ExpWriteLocaleValue NtQueryDefaultLocale NtSetDefaultLocale)
-add_executable(ex_user_locale t_ex_user_locale.c ${CMAKE_CURRENT_BINARY_DIR}/ex_user_locale_code.h)
-target_include_directories(ex_user_locale PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME ex.user_locale COMMAND ex_user_locale)
+host_c_test(NAME ex.user_locale SOURCE t_ex_user_locale.c COMPONENT ntoskrnl)

@@ -791,11 +791,16 @@ static VOID CheckDeferred(ULONG Window)
     if (Window)
     {
         if (Window == 1)
+        {
             VidSchpAcquireSubmissionOrder(&Adapter);
+            /* Another thread is the one that holds it */
+            SubmissionBusy = TRUE;
+        }
         else
             Notify(1, 0, FALSE);
         HOST_CHECK(!VidSchIsContextOrderPacketDispatchable(&Packets[3]));
         HOST_CHECK(!Attempts);
+        SubmissionBusy = FALSE;
         if (Window == 1)
             VidSchpReleaseSubmissionOrder(&Adapter);
         else

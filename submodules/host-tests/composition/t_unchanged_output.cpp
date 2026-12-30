@@ -89,7 +89,12 @@ template<class Method> static void SetMethod(void **Methods, Method Slot, void *
     size_t Offset;
 
     memcpy(&Offset, &Slot, sizeof(Offset));
+    /* The C++ ABI marks a virtual method in this word, except on ARM, which marks it in the next one */
+#if defined(__aarch64__)
+    Offset /= sizeof(void *);
+#else
     Offset = (Offset - 1) / sizeof(void *);
+#endif
     HOST_CHECK(Offset < MethodCount);
     Methods[Offset] = Function;
 }

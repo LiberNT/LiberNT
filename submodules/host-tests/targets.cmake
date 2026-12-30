@@ -74,6 +74,27 @@ if(TARGET services_svcctl_s_header)
     add_dependencies(host_tests_build services_svcctl_s_header)
 endif()
 
+# ntos/hal/armcommon/acpi/halacpi.c includes the generated names of PCI devices
+add_custom_target(host_tests_pci_tables DEPENDS ${LIBERNT_BINARY_DIR}/hal/arch/common/pci_classes.h
+    ${LIBERNT_BINARY_DIR}/hal/arch/common/pci_vendors.h)
+add_dependencies(host_tests_build host_tests_pci_tables)
+
+if(TARGET dnsapi_dnsrslvr_c_header)
+    add_dependencies(host_tests_build dnsapi_dnsrslvr_c_header)
+endif()
+
+if(TARGET lsasrv_lsa_s_header)
+    add_dependencies(host_tests_build lsasrv_lsa_s_header)
+endif()
+
+if(TARGET samsrv_sam_s_header)
+    add_dependencies(host_tests_build samsrv_sam_s_header)
+endif()
+
+if(TARGET jscript_jsdisp_header)
+    add_dependencies(host_tests_build jscript_idlheader jscript_jsdisp_header)
+endif()
+
 if(TARGET umpnpmgr_rpc_headers)
     add_dependencies(host_tests_build umpnpmgr_rpc_headers)
 endif()

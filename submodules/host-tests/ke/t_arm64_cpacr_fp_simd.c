@@ -5,18 +5,12 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include "ntos/hal/arm64/start.c"
+#include <hostrt.h>
 #include <ctype.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-typedef uint64_t UINT64;
-#define _In_
-#define TRUE 1
-#define FALSE 0
-
-#include "arm64_cpacr_fp_simd.h"
 
 #ifndef LIBERNT_SOURCE_ROOT
 #error "LIBERNT_SOURCE_ROOT must name the source tree"
@@ -27,8 +21,6 @@ typedef uint64_t UINT64;
 #define MAX_LINES 128
 #define MAX_LABELS 32
 
-static int Failures;
-#define CHECK(e) do { if (!(e)) { Failures++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #e); } } while (0)
 
 typedef struct {
     int El;
@@ -54,14 +46,14 @@ static char *ReadFile(const char *RelativePath)
 
     snprintf(Path, sizeof(Path), "%s/%s", LIBERNT_SOURCE_ROOT, RelativePath);
     File = fopen(Path, "rb");
-    CHECK(File != NULL);
+    HOST_CHECK(File != NULL);
     if (!File) return NULL;
-    if (fseek(File, 0, SEEK_END) != 0) { fclose(File); CHECK(FALSE); return NULL; }
+    if (fseek(File, 0, SEEK_END) != 0) { fclose(File); HOST_CHECK(FALSE); return NULL; }
     Size = ftell(File);
     rewind(File);
-    if (Size <= 0) { fclose(File); CHECK(FALSE); return NULL; }
+    if (Size <= 0) { fclose(File); HOST_CHECK(FALSE); return NULL; }
     Text = (char *)malloc((size_t)Size + 1);
-    CHECK(Text != NULL);
+    HOST_CHECK(Text != NULL);
     if (!Text) { fclose(File); return NULL; }
     Read = fread(Text, 1, (size_t)Size, File);
     fclose(File);
@@ -93,8 +85,7 @@ static char *ExtractBlock(const char *Source, const char *StartMarker, const cha
     }
     if (!Begin)
     {
-        Failures++;
-        printf("FAIL missing marker %s\n", StartMarker);
+        HOST_CHECK_MSG(FALSE, "missing marker %s", StartMarker);
         return NULL;
     }
     Line = Begin;
@@ -111,13 +102,12 @@ static char *ExtractBlock(const char *Source, const char *StartMarker, const cha
     }
     if (!End)
     {
-        Failures++;
-        printf("FAIL missing marker %s\n", EndMarker);
+        HOST_CHECK_MSG(FALSE, "missing marker %s", EndMarker);
         return NULL;
     }
     Length = (size_t)(End - Begin);
     Block = (char *)malloc(Length + 1);
-    CHECK(Block != NULL);
+    HOST_CHECK(Block != NULL);
     if (!Block) return NULL;
     memcpy(Block, Begin, Length);
     Block[Length] = '\0';
@@ -421,10 +411,10 @@ int main(void)
     {
         UINT64 Input = Index ? 0x0000000005010000ULL : 0ULL;
         UINT64 Output = HalpArm64CpacrWithBaseFpSimd(Input);
-        CHECK((Output & (3ULL << 20)) == (3ULL << 20));
-        CHECK((Output & (3ULL << 16)) == 0);
-        CHECK((Output & (3ULL << 24)) == 0);
-        CHECK((Output & Keep) == (Input & Keep));
+        HOST_CHECK((Output & (3ULL << 20)) == (3ULL << 20));
+        HOST_CHECK((Output & (3ULL << 16)) == 0);
+        HOST_CHECK((Output & (3ULL << 24)) == 0);
+        HOST_CHECK((Output & Keep) == (Input & Keep));
     }
 
     Entry = ReadFile("bootloader/arch/arm64/entry.S");
@@ -436,33 +426,33 @@ int main(void)
     /* EL2 with HCR_EL2.E2H=1: CPACR_EL1 is CPTR_EL2, so the update must use CPACR_EL12 and leave CPTR_EL2 alone. */
     InitState(&State, 2, HCR_E2H, 0, 0x300000);
     ExecuteBlock(El2Block, &State);
-    CHECK(!State.Error);
-    CHECK(State.CpacrEl1 == (3ULL << 20));
-    CHECK(State.CptrEl2 == 0x300000);
+    HOST_CHECK(!State.Error);
+    HOST_CHECK(State.CpacrEl1 == (3ULL << 20));
+    HOST_CHECK(State.CptrEl2 == 0x300000);
 
     InitState(&State, 2, HCR_E2H, 0x0000000005010000ULL, 0);
     ExecuteBlock(El2Block, &State);
-    CHECK(!State.Error);
-    CHECK(State.CpacrEl1 == ((0x0000000005010000ULL | (3ULL << 20)) & ~((3ULL << 16) | (3ULL << 24))));
-    CHECK(State.CptrEl2 == 0);
+    HOST_CHECK(!State.Error);
+    HOST_CHECK(State.CpacrEl1 == ((0x0000000005010000ULL | (3ULL << 20)) & ~((3ULL << 16) | (3ULL << 24))));
+    HOST_CHECK(State.CptrEl2 == 0);
 
     /* EL2 without VHE: CPACR_EL1 is the real EL1 register; CPACR_EL12 is not used. */
     InitState(&State, 2, 0, 0, 0x300000);
     ExecuteBlock(El2Block, &State);
-    CHECK(!State.Error);
-    CHECK(State.CpacrEl1 == (3ULL << 20));
-    CHECK(State.CptrEl2 == 0x300000);
+    HOST_CHECK(!State.Error);
+    HOST_CHECK(State.CpacrEl1 == (3ULL << 20));
+    HOST_CHECK(State.CptrEl2 == 0x300000);
 
     /* Direct EL1 entry: the same guarantee must hold at EL1. */
     InitState(&State, 1, 0, 0, 0);
     ExecuteBlock(El1Block, &State);
-    CHECK(!State.Error);
-    CHECK(State.CpacrEl1 == (3ULL << 20));
+    HOST_CHECK(!State.Error);
+    HOST_CHECK(State.CpacrEl1 == (3ULL << 20));
 
     InitState(&State, 1, 0, 0x0000000005010000ULL, 0);
     ExecuteBlock(El1Block, &State);
-    CHECK(!State.Error);
-    CHECK(State.CpacrEl1 == ((0x0000000005010000ULL | (3ULL << 20)) & ~((3ULL << 16) | (3ULL << 24))));
+    HOST_CHECK(!State.Error);
+    HOST_CHECK(State.CpacrEl1 == ((0x0000000005010000ULL | (3ULL << 20)) & ~((3ULL << 16) | (3ULL << 24))));
 
     /* AP trampoline runs after eret at EL1; it must also update the real CPACR_EL1. */
     {
@@ -473,8 +463,8 @@ int main(void)
         if (!ApBlock) return 1;
         InitState(&State, 1, 0, 0, 0);
         ExecuteBlock(ApBlock, &State);
-        CHECK(!State.Error);
-        CHECK(State.CpacrEl1 == (3ULL << 20));
+        HOST_CHECK(!State.Error);
+        HOST_CHECK(State.CpacrEl1 == (3ULL << 20));
     }
 
     free(Entry);
@@ -482,11 +472,5 @@ int main(void)
     free(El1Block);
     free(ApBlock);
 
-    if (Failures)
-    {
-        printf("arm64_cpacr_fp_simd: %d failure(s)\n", Failures);
-        return 1;
-    }
-    printf("arm64_cpacr_fp_simd: PASS\n");
-    return 0;
+    return HOST_CHECK_DONE();
 }

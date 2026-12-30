@@ -23,4 +23,12 @@ extern unsigned int HostChecks, HostCheckFailures;
 #define HOST_CHECK_MSG(e, ...) do { HostChecks++; if (!(e)) { HostCheckFailures++; fprintf(stderr, "%s:%d: check failed: %s: ", __FILE__, __LINE__, #e); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } } while (0)
 #define HOST_CHECK_DONE() (printf("%u checks, %u failures\n", HostChecks, HostCheckFailures), HostCheckFailures ? 1 : 0)
 
+/* The symbol Name is the function Target of the same file, whatever the headers declare Name to be */
+#ifdef __APPLE__
+#define HOST_ALIAS(Name, Target) HOST_ALIAS_SYMBOLS(Name, Target)
+#define HOST_ALIAS_SYMBOLS(Name, Target) __asm__(".globl _" #Name "\n.set _" #Name ", _" #Target)
+#else
+#define HOST_ALIAS(Name, Target) extern __typeof__(Name) Name __attribute__((alias(#Target)))
+#endif
+
 #endif
