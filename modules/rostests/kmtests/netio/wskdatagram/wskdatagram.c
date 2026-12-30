@@ -16,6 +16,8 @@
 #define PORT_SECOND     45812
 #define PORT_CLOSED     45813
 #define PORT_STREAM     45814
+#define PORT_SILENT     45815
+#define SILENT_LENGTH   (8 * 1024 * 1024)
 
 typedef struct _REQUEST
 {
@@ -32,7 +34,7 @@ static WSK_REGISTRATION Registration;
 static WSK_PROVIDER_NPI Provider;
 static BOOLEAN Registered;
 static BOOLEAN Captured;
-static REQUEST Send, Receive;
+static REQUEST Send, Receive, Disconnect;
 static UCHAR SendData[64], ReceiveData[64];
 static PMDL SendMdl, ReceiveMdl;
 
@@ -142,6 +144,158 @@ TestStream(
         ok_eq_hex(Finish(&Send), STATUS_CONNECTION_REFUSED);
     }
     Close(Socket, Irql);
+}
+
+static KEVENT AcceptedEvent;
+static PWSK_SOCKET AcceptedSocket;
+
+static
+NTSTATUS
+WSKAPI
+AcceptEvent(
+    _In_opt_ PVOID SocketContext,
+    _In_ ULONG Flags,
+    _In_ PSOCKADDR LocalAddress,
+    _In_ PSOCKADDR RemoteAddress,
+    _In_opt_ PWSK_SOCKET AcceptSocket,
+    _Outptr_result_maybenull_ PVOID *AcceptSocketContext,
+    _Outptr_result_maybenull_ const WSK_CLIENT_CONNECTION_DISPATCH **AcceptSocketDispatch)
+{
+    UNREFERENCED_PARAMETER(SocketContext);
+    UNREFERENCED_PARAMETER(Flags);
+    UNREFERENCED_PARAMETER(LocalAddress);
+    UNREFERENCED_PARAMETER(RemoteAddress);
+
+    if (AcceptSocket == NULL || AcceptedSocket != NULL)
+        return STATUS_REQUEST_NOT_ACCEPTED;
+    *AcceptSocketContext = NULL;
+    *AcceptSocketDispatch = NULL;
+    AcceptedSocket = AcceptSocket;
+    KeSetEvent(&AcceptedEvent, IO_NO_INCREMENT, FALSE);
+    return STATUS_SUCCESS;
+}
+
+static
+PWSK_SOCKET
+OpenBoundStream(
+    _In_ ULONG Flags,
+    _In_opt_ const VOID *Events,
+    _In_ USHORT Port)
+{
+    const WSK_PROVIDER_LISTEN_DISPATCH *Dispatch;
+    SOCKADDR_IN Address = { AF_INET };
+    PWSK_SOCKET Socket;
+    NTSTATUS Status;
+
+    Prepare(&Send);
+    Send.Returned = Provider.Dispatch->WskSocket(Provider.Client, AF_INET, SOCK_STREAM, IPPROTO_TCP,
+                                                 Flags, NULL, Events, NULL, NULL, NULL, Send.Irp);
+    Status = Finish(&Send);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return NULL;
+
+    /* Both kinds of socket have their bind function at the same place */
+    C_ASSERT(FIELD_OFFSET(WSK_PROVIDER_LISTEN_DISPATCH, WskBind) == FIELD_OFFSET(WSK_PROVIDER_CONNECTION_DISPATCH, WskBind));
+    Socket = (PWSK_SOCKET)Send.Irp->IoStatus.Information;
+    Dispatch = Socket->Dispatch;
+    Address.sin_port = RtlUshortByteSwap(Port);
+    Address.sin_addr.s_addr = RtlUlongByteSwap(LOOPBACK);
+    Prepare(&Send);
+    Send.Returned = Dispatch->WskBind(Socket, (PSOCKADDR)&Address, 0, Send.Irp);
+    ok_eq_hex(Finish(&Send), STATUS_SUCCESS);
+    return Socket;
+}
+
+/* The peer never reads, so neither the data nor the disconnect behind it can finish before the close */
+static
+VOID
+TestCloseWithSilentPeer(
+    _In_ KIRQL Irql)
+{
+    static const WSK_CLIENT_LISTEN_DISPATCH Events = { AcceptEvent, NULL, NULL };
+    static WSK_EVENT_CALLBACK_CONTROL Control;
+    const WSK_PROVIDER_CONNECTION_DISPATCH *Dispatch;
+    SOCKADDR_IN Address = { AF_INET };
+    PWSK_SOCKET Listener, Socket;
+    WSK_BUF Buffer = { NULL, 0, SILENT_LENGTH };
+    NTSTATUS Status = STATUS_UNSUCCESSFUL;
+    PVOID Data;
+    KIRQL OldIrql;
+
+    Data = ExAllocatePoolZero(NonPagedPoolNx, SILENT_LENGTH, 'kWsT');
+    if (Data != NULL)
+        Buffer.Mdl = IoAllocateMdl(Data, SILENT_LENGTH, FALSE, FALSE, NULL);
+    if (skip(Buffer.Mdl != NULL, "No memory\n"))
+    {
+        if (Data != NULL)
+            ExFreePoolWithTag(Data, 'kWsT');
+        return;
+    }
+    MmBuildMdlForNonPagedPool(Buffer.Mdl);
+
+    AcceptedSocket = NULL;
+    KeInitializeEvent(&AcceptedEvent, NotificationEvent, FALSE);
+    Listener = OpenBoundStream(WSK_FLAG_LISTEN_SOCKET, &Events, PORT_SILENT);
+    if (Listener != NULL)
+    {
+        Control.NpiId = (PNPIID)&NPI_WSK_INTERFACE_ID;
+        Control.EventMask = WSK_EVENT_ACCEPT;
+        Prepare(&Send);
+        Send.Returned = ((const WSK_PROVIDER_LISTEN_DISPATCH *)Listener->Dispatch)->WskControlSocket(
+            Listener, WskSetOption, SO_WSK_EVENT_CALLBACK, SOL_SOCKET, sizeof(Control), &Control, 0, NULL, NULL, Send.Irp);
+        ok_eq_hex(Finish(&Send), STATUS_SUCCESS);
+
+        /* The listening socket may still be on its way to its first listen */
+        do
+        {
+            Socket = OpenBoundStream(WSK_FLAG_CONNECTION_SOCKET, NULL, 0);
+            if (Socket == NULL)
+                break;
+            Dispatch = Socket->Dispatch;
+            Address.sin_port = RtlUshortByteSwap(PORT_SILENT);
+            Address.sin_addr.s_addr = RtlUlongByteSwap(LOOPBACK);
+            Prepare(&Send);
+            Send.Returned = Dispatch->WskConnect(Socket, (PSOCKADDR)&Address, 0, Send.Irp);
+            Status = Finish(&Send);
+            if (Status == STATUS_CONNECTION_REFUSED)
+                Close(Socket, PASSIVE_LEVEL);
+        } while (Status == STATUS_CONNECTION_REFUSED);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+
+        if (Socket != NULL && NT_SUCCESS(Status))
+        {
+            KeWaitForSingleObject(&AcceptedEvent, Executive, KernelMode, FALSE, NULL);
+
+            Prepare(&Receive);
+            Receive.Returned = Dispatch->WskSend(Socket, &Buffer, 0, Receive.Irp);
+            Prepare(&Disconnect);
+            KeRaiseIrql(Irql, &OldIrql);
+            Disconnect.Returned = Dispatch->WskDisconnect(Socket, NULL, 0, Disconnect.Irp);
+            ok_irql(Irql);
+            KeLowerIrql(OldIrql);
+            ok_eq_long(Receive.Completions, 0L);
+            ok_eq_long(Disconnect.Completions, 0L);
+
+            Close(Socket, Irql);
+            ok_eq_long(Receive.Completions, 1L);
+            ok_eq_long(Disconnect.Completions, 1L);
+            Status = Finish(&Receive);
+            ok(!NT_SUCCESS(Status), "The send ended with 0x%lx\n", Status);
+            Status = Finish(&Disconnect);
+            trace("The disconnect ended with 0x%lx\n", Status);
+
+            Close(AcceptedSocket, Irql);
+        }
+        else if (Socket != NULL)
+        {
+            Close(Socket, PASSIVE_LEVEL);
+        }
+        Close(Listener, Irql);
+    }
+
+    IoFreeMdl(Buffer.Mdl);
+    ExFreePoolWithTag(Data, 'kWsT');
 }
 
 static
@@ -361,6 +515,7 @@ TestRun(VOID)
         TestStream(WSK_FLAG_CONNECTION_SOCKET, Irqls[i]);
         TestStream(WSK_FLAG_LISTEN_SOCKET, Irqls[i]);
         TestCloseDuringBind(Irqls[i]);
+        TestCloseWithSilentPeer(Irqls[i]);
     }
 }
 
@@ -381,11 +536,13 @@ TestMessageHandler(
     TestDevice = DeviceObject;
     KeInitializeEvent(&Send.Event, NotificationEvent, FALSE);
     KeInitializeEvent(&Receive.Event, NotificationEvent, FALSE);
+    KeInitializeEvent(&Disconnect.Event, NotificationEvent, FALSE);
     Send.Irp = IoAllocateIrp(1, FALSE);
     Receive.Irp = IoAllocateIrp(1, FALSE);
+    Disconnect.Irp = IoAllocateIrp(1, FALSE);
     SendMdl = IoAllocateMdl(SendData, sizeof(SendData), FALSE, FALSE, NULL);
     ReceiveMdl = IoAllocateMdl(ReceiveData, sizeof(ReceiveData), FALSE, FALSE, NULL);
-    if (!skip(Send.Irp && Receive.Irp && SendMdl && ReceiveMdl, "No memory\n"))
+    if (!skip(Send.Irp && Receive.Irp && Disconnect.Irp && SendMdl && ReceiveMdl, "No memory\n"))
     {
         MmBuildMdlForNonPagedPool(SendMdl);
         MmBuildMdlForNonPagedPool(ReceiveMdl);
@@ -396,6 +553,8 @@ TestMessageHandler(
         IoFreeIrp(Send.Irp);
     if (Receive.Irp)
         IoFreeIrp(Receive.Irp);
+    if (Disconnect.Irp)
+        IoFreeIrp(Disconnect.Irp);
     if (SendMdl)
         IoFreeMdl(SendMdl);
     if (ReceiveMdl)

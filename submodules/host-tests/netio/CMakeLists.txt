@@ -14,7 +14,7 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/netio_listen_code.h
              BLOCKS "typedef struct _DEFERRED_REQUEST" "} DEFERRED_REQUEST"
                     "typedef struct _WSK_SOCKET_INTERNAL" "} WSK_SOCKET_INTERNAL"
                     "typedef struct _LISTEN_CONTEXT" "} LISTEN_CONTEXT"
-             FUNCTIONS QueueListening ListenComplete)
+             FUNCTIONS DereferenceListen QueueListening ListenEventWorker)
 host_c_test(NAME netio.listen_completion_lifetime SOURCE t_listen_completion_lifetime.c COMPONENT netio
             DEFINES _POSIX_C_SOURCE=200809L
             SOURCES ${CMAKE_CURRENT_BINARY_DIR}/netio_listen_code.h

@@ -23,7 +23,7 @@ static NTSTATUS ConnectAnswer, DisconnectAnswer;
 static PIRP Pending[4], Late[4], PendingListen;
 static UCHAR Data[16];
 static MDL DataMdl;
-static BOOLEAN AnswerLate;
+static BOOLEAN AnswerLate, AnswerListen;
 static PWORK_QUEUE_ITEM Work[MAX_WORK];
 static ULONG WorkCount;
 static CHAR Log[64];
@@ -34,6 +34,7 @@ typedef struct _PACKET
     CHAR Name;
     ULONG Completions;
     NTSTATUS Status;
+    BOOLEAN PendingReturned;
 } PACKET, *PPACKET;
 
 static PACKET Bind = { NULL, 'B' }, Connect = { NULL, 'C' }, Disconnect = { NULL, 'X' }, Close = { NULL, 'Q' },
@@ -89,12 +90,17 @@ static void CompleteLate(void)
 
 static void RunWork(void)
 {
-    while (WorkCount)
+    ULONG i;
+
+    for (i = 0; i < 2; i++)
     {
-        PWORK_QUEUE_ITEM WorkItem = Work[--WorkCount];
-        WorkItem->WorkerRoutine(WorkItem->Parameter);
+        while (WorkCount)
+        {
+            PWORK_QUEUE_ITEM WorkItem = Work[--WorkCount];
+            WorkItem->WorkerRoutine(WorkItem->Parameter);
+        }
+        CompleteLate();
     }
-    CompleteLate();
 
     /* The thread that drops references for callers above PASSIVE_LEVEL, one round */
     DereferenceSocketsThreadShouldRun = TRUE;
@@ -228,6 +234,8 @@ static NTSTATUS NTAPI Transport(PDEVICE_OBJECT DeviceObject, PIRP Irp)
             Note('l');
             HOST_CHECK(PendingListen == NULL);
             IoMarkIrpPending(Irp);
+            if (AnswerListen)
+                break;
             PendingListen = Irp;
             IoSetCancelRoutine(Irp, CancelListen);
             return STATUS_PENDING;
@@ -260,6 +268,7 @@ static NTSTATUS NTAPI Completed(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Con
 
     Packet->Completions++;
     Packet->Status = Irp->IoStatus.Status;
+    Packet->PendingReturned = Irp->PendingReturned;
     Note(Packet->Name);
     return STATUS_MORE_PROCESSING_REQUIRED;
 }
@@ -299,13 +308,13 @@ static const CASE Cases[] =
 {
     { "datagram: bind, close",            SOCK_DGRAM,  FALSE, FALSE, USE_BIND, 0, "bBeQ" },
     { "datagram: bind, close at passive", SOCK_DGRAM,  FALSE, TRUE,  USE_BIND, 0, "bBeQ" },
-    { "stream: bind, close",              SOCK_STREAM, FALSE, FALSE, USE_BIND, 0, "bBqQe" },
-    { "stream: bind, close at passive",   SOCK_STREAM, FALSE, TRUE,  USE_BIND, 0, "bBqQe" },
-    { "connect, close",                   SOCK_STREAM, TRUE,  FALSE, USE_CONNECT, STATUS_PENDING, "acdqCQe", STATUS_CANCELLED },
-    { "connect, close at passive",        SOCK_STREAM, TRUE,  TRUE,  USE_CONNECT, STATUS_PENDING, "acdqCQe", STATUS_CANCELLED },
-    { "bind, connect, close",             SOCK_STREAM, FALSE, FALSE, USE_BIND | USE_CONNECT, STATUS_PENDING, "bBacdqCQe", STATUS_CANCELLED },
-    { "connect, disconnect, close",       SOCK_STREAM, TRUE,  FALSE, USE_CONNECT | USE_DISCONNECT, STATUS_PENDING, "acxXdqCQe", STATUS_CANCELLED },
-    { "refused connect, close",           SOCK_STREAM, TRUE,  FALSE, USE_CONNECT, STATUS_CONNECTION_REFUSED, "acCdqQe", STATUS_CONNECTION_REFUSED },
+    { "stream: bind, close",              SOCK_STREAM, FALSE, FALSE, USE_BIND, 0, "bBqeQ" },
+    { "stream: bind, close at passive",   SOCK_STREAM, FALSE, TRUE,  USE_BIND, 0, "bBqeQ" },
+    { "connect, close",                   SOCK_STREAM, TRUE,  FALSE, USE_CONNECT, STATUS_PENDING, "acdqCeQ", STATUS_CANCELLED },
+    { "connect, close at passive",        SOCK_STREAM, TRUE,  TRUE,  USE_CONNECT, STATUS_PENDING, "acdqCeQ", STATUS_CANCELLED },
+    { "bind, connect, close",             SOCK_STREAM, FALSE, FALSE, USE_BIND | USE_CONNECT, STATUS_PENDING, "bBacdqCeQ", STATUS_CANCELLED },
+    { "connect, disconnect, close",       SOCK_STREAM, TRUE,  FALSE, USE_CONNECT | USE_DISCONNECT, STATUS_PENDING, "acxXdqCeQ", STATUS_CANCELLED },
+    { "refused connect, close",           SOCK_STREAM, TRUE,  FALSE, USE_CONNECT, STATUS_CONNECTION_REFUSED, "acCdqeQ", STATUS_CONNECTION_REFUSED },
     { "accepted, receive, close",         SOCK_STREAM, FALSE, FALSE, ACCEPTED | USE_RECEIVE, 0, "rqRQ" },
     { "accepted, receive, close at passive", SOCK_STREAM, FALSE, TRUE, ACCEPTED | USE_RECEIVE, 0, "rqRQ" },
     { "accepted, receive, disconnect, close", SOCK_STREAM, FALSE, FALSE, ACCEPTED | USE_RECEIVE | USE_DISCONNECT, 0, "rxqRXQ", 0, STATUS_PENDING },
@@ -354,9 +363,12 @@ static void OutOfMemory(PSOCKADDR Address)
         HOST_CHECK(NT_SUCCESS(CreateSocket(AF_INET, SOCK_STREAM, IPPROTO_TCP, WSK_FLAG_CONNECTION_SOCKET, &Socket)));
         Dispatch = Socket->Socket.Dispatch;
         HostPoolFailAfter = i;
-        Dispatch->WskBind(&Socket->Socket, Address, 0, Prepare(&Bind));
-        Dispatch->WskConnect(&Socket->Socket, Address, 0, Prepare(&Connect));
-        Dispatch->WskDisconnect(&Socket->Socket, NULL, 0, Prepare(&Disconnect));
+        HOST_CHECK(Dispatch->WskBind(&Socket->Socket, Address, 0, Prepare(&Bind)) == STATUS_PENDING);
+        HOST_CHECK(Dispatch->WskConnect(&Socket->Socket, Address, 0, Prepare(&Connect)) == STATUS_PENDING);
+        HOST_CHECK(Dispatch->WskDisconnect(&Socket->Socket, NULL, 0, Prepare(&Disconnect)) == STATUS_PENDING);
+        HOST_CHECK_MSG(Bind.PendingReturned && Connect.PendingReturned && Disconnect.PendingReturned,
+                       "allocation %u failed: pending marks %u, %u and %u", i,
+                       Bind.PendingReturned, Connect.PendingReturned, Disconnect.PendingReturned);
         HostPoolFailAfter = -1;
         Dispatch->WskCloseSocket(&Socket->Socket, Prepare(&Close));
         HOST_CHECK_MSG(Bind.Completions == 1 && Connect.Completions == 1 && Disconnect.Completions == 1 && Close.Completions == 1,
@@ -407,7 +419,7 @@ static void InCompletion(void)
     ConnectAnswer = STATUS_SUCCESS;
     IoSetCompletionRoutine(Irp, NextRequest, &Open, TRUE, TRUE, TRUE);
     WskSocket(NULL, AF_INET, SOCK_STREAM, IPPROTO_TCP, WSK_FLAG_CONNECTION_SOCKET, NULL, NULL, NULL, NULL, NULL, Irp);
-    HOST_CHECK_MSG(!strcmp(Log, "oObBacCdqQe"), "requests in completions: %s", Log);
+    HOST_CHECK_MSG(!strcmp(Log, "oObBacCdqeQ"), "requests in completions: %s", Log);
     HOST_CHECK(Close.Completions == 1 && HostPoolAllocations - HostPoolFrees == Before);
 }
 
@@ -430,10 +442,26 @@ static NTSTATUS WSKAPI AcceptEvent(PVOID SocketContext, ULONG Flags, PSOCKADDR L
     return STATUS_SUCCESS;
 }
 
+static void SetMask(ULONG Mask)
+{
+    WSK_EVENT_CALLBACK_CONTROL Control = { NULL, Mask };
+
+    ((const WSK_PROVIDER_LISTEN_DISPATCH *)ListeningSocket->Dispatch)->WskControlSocket(
+        ListeningSocket, WskSetOption, SO_WSK_EVENT_CALLBACK, SOL_SOCKET, sizeof(Control), &Control, 0, NULL, NULL, Prepare(&Open));
+}
+
+/* The address file of a closed socket is gone before the close completes */
+static void CheckClosed(PCSTR Name)
+{
+    PCSTR Address = strchr(Log, 'e'), Closed = strchr(Log, 'Q');
+
+    HOST_CHECK_MSG(Close.Completions == 1 && Close.Status == STATUS_SUCCESS, "%s: the close completed %u times", Name, Close.Completions);
+    HOST_CHECK_MSG(Address && Closed && Address < Closed, "%s: the address file was open when the close completed: %s", Name, Log);
+}
+
 static PWSK_SOCKET_INTERNAL OpenListener(void)
 {
     static WSK_CLIENT_LISTEN_DISPATCH Callbacks = { .WskAcceptEvent = AcceptEvent };
-    WSK_EVENT_CALLBACK_CONTROL Control = { NULL, WSK_EVENT_ACCEPT };
     SOCKADDR_IN Address = { AF_INET };
     const WSK_PROVIDER_LISTEN_DISPATCH *Dispatch;
 
@@ -446,7 +474,7 @@ static PWSK_SOCKET_INTERNAL OpenListener(void)
     Dispatch = ListeningSocket->Dispatch;
     Dispatch->WskBind(ListeningSocket, (PSOCKADDR)&Address, 0, Prepare(&Bind));
     HOST_CHECK(Bind.Completions == 1 && Bind.Status == STATUS_SUCCESS);
-    Dispatch->WskControlSocket(ListeningSocket, WskSetOption, SO_WSK_EVENT_CALLBACK, SOL_SOCKET, sizeof(Control), &Control, 0, NULL, NULL, Prepare(&Open));
+    SetMask(WSK_EVENT_ACCEPT);
     return CONTAINING_RECORD(ListeningSocket, WSK_SOCKET_INTERNAL, Socket);
 }
 
@@ -464,7 +492,8 @@ static void EndListen(NTSTATUS Status)
     KeLowerIrql(OldIrql);
 }
 
-/* No accept callback starts once the close of its listening socket has, and the close completes after the last one */
+/* A connection that waits for its accept callback when the listening socket is closed gets none, and the close
+ * completes after the last callback */
 static void Listening(void)
 {
     ULONG Before = HostPoolAllocations - HostPoolFrees, i;
@@ -482,7 +511,8 @@ static void Listening(void)
         HOST_CHECK_MSG(Close.Completions == 0, "the close completed before the accept callback was done");
         RunWork();
         HOST_CHECK_MSG(Accepts == 0, "%u accept callbacks after the close had started", Accepts);
-        HOST_CHECK(Close.Completions == 1 && Close.Status == STATUS_SUCCESS && HostPoolAllocations - HostPoolFrees == Before);
+        CheckClosed("close before the callback");
+        HOST_CHECK(HostPoolAllocations - HostPoolFrees == Before);
     }
 
     /* The callback closes the listening socket, and refuses or keeps the connection */
@@ -493,11 +523,13 @@ static void Listening(void)
         EndListen(STATUS_SUCCESS);
         RunWork();
         HOST_CHECK(Accepts == 1 && Close.Completions == 1 && Close.Status == STATUS_SUCCESS);
+        /* The accepted socket keeps the address */
+        HOST_CHECK_MSG((strchr(Log, 'e') == NULL) == Accept, "close in the callback, accepted %u: %s", Accept, Log);
         if (Accept)
         {
             Dispatch = Accepted->Dispatch;
             Dispatch->WskCloseSocket(Accepted, Prepare(&Close));
-            HOST_CHECK(Close.Completions == 1);
+            HOST_CHECK(Close.Completions == 1 && strchr(Log, 'e') != NULL);
         }
         HOST_CHECK(HostPoolAllocations - HostPoolFrees == Before);
     }
@@ -510,13 +542,42 @@ static void Listening(void)
         Dispatch = ListeningSocket->Dispatch;
         HOST_CHECK(StartListening(Socket) == STATUS_PENDING);
         Dispatch->WskCloseSocket(ListeningSocket, Prepare(&Close));
-        HOST_CHECK_MSG(Close.Completions == !AnswerLate, "the close completed %u times, late answer %u", Close.Completions, AnswerLate);
+        HOST_CHECK_MSG(Close.Completions == 0, "the close completed before the listen, late answer %u", AnswerLate);
         if (AnswerLate)
             EndListen(STATUS_CANCELLED);
         RunWork();
-        HOST_CHECK(Accepts == 0 && Close.Completions == 1 && HostPoolAllocations - HostPoolFrees == Before);
+        CheckClosed("close of a listen");
+        HOST_CHECK(Accepts == 0 && HostPoolAllocations - HostPoolFrees == Before);
     }
     AnswerLate = FALSE;
+
+    /* The program asks for connections again while the listen still waits */
+    Accept = FALSE;
+    Socket = OpenListener();
+    HOST_CHECK(StartListening(Socket) == STATUS_PENDING);
+    SetMask(0);
+    SetMask(WSK_EVENT_ACCEPT);
+    HOST_CHECK(StartListening(Socket) == STATUS_PENDING);
+    HOST_CHECK_MSG(strchr(Log, 'l') == strrchr(Log, 'l'), "two listens at once: %s", Log);
+    EndListen(STATUS_SUCCESS);
+    RunWork();
+    HOST_CHECK_MSG(Accepts == 1, "%u accept callbacks after the mask changed", Accepts);
+    HOST_CHECK(StartListening(Socket) == STATUS_PENDING);
+    ((const WSK_PROVIDER_LISTEN_DISPATCH *)ListeningSocket->Dispatch)->WskCloseSocket(ListeningSocket, Prepare(&Close));
+    RunWork();
+    CheckClosed("close after the mask changed");
+
+    /* The transport has a connection before the listen returns */
+    Socket = OpenListener();
+    AnswerListen = TRUE;
+    HOST_CHECK(StartListening(Socket) == STATUS_PENDING);
+    AnswerListen = FALSE;
+    RunWork();
+    HOST_CHECK_MSG(Accepts == 1, "%u accept callbacks for a connection that waited", Accepts);
+    ((const WSK_PROVIDER_LISTEN_DISPATCH *)ListeningSocket->Dispatch)->WskCloseSocket(ListeningSocket, Prepare(&Close));
+    RunWork();
+    CheckClosed("close after a connection that waited");
+    HOST_CHECK(HostPoolAllocations - HostPoolFrees == Before);
 
     /* Whichever allocation of the listen fails */
     for (i = 0; i < 12; i++)
@@ -571,6 +632,7 @@ int main(void)
         {
             HOST_CHECK(NT_SUCCESS(CreateSocket(AF_INET, SOCK_STREAM, IPPROTO_TCP, WSK_FLAG_CONNECTION_SOCKET, &Listener)));
             ReferenceSocket(Listener);
+            InterlockedIncrement(&Listener->AddressUsers);
             Socket->ListenSocket = Listener;
         }
         if (Case->Bound)
