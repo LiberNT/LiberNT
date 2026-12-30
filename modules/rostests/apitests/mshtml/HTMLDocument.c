@@ -2903,6 +2903,89 @@ START_TEST(DocumentDeferredScript)
         CheckResourceScript(Module, 102, L"start-head-inline-body-first-second");
 }
 
+START_TEST(DocumentEncodedResource)
+{
+    static const struct
+    {
+        PCSTR What;
+        PCWSTR Expected;
+    } Checks[] =
+    {
+        { "script beside the page", L"loaded" },
+        { "location.href", L"same" },
+        { "location as text", L"same" },
+        { "unknown ActiveX object", L"800a01ad" },
+        { "XML file of another module", L"started" },
+        { "XML file beside the page", L"started" },
+        { "text of the XML file", L"text" },
+    };
+    WCHAR Module[MAX_PATH], Url[INTERNET_MAX_URL_LENGTH] = L"res://";
+    IHTMLDocument2 *Document = NULL;
+    IPersistMoniker *Persist = NULL;
+    IMoniker *Moniker = NULL;
+    BSTR Title = NULL;
+    PWSTR Next, End;
+    PCWSTR Source;
+    HRESULT hr;
+    UINT Index;
+
+    if (!ResourceScriptModule(Module))
+        return;
+    for (Source = Module; *Source; Source++)
+    {
+        WCHAR Single[2] = { *Source, 0 };
+        StringCchCatW(Url, ARRAYSIZE(Url), *Source == L'\\' ? L"%5C" : Single);
+    }
+    hr = StringCchCatW(Url, ARRAYSIZE(Url), L"/103");
+    ok(hr == S_OK, "StringCchCatW returned %08lx\n", hr);
+
+    CoInitialize(NULL);
+    Document = CreateDocument();
+    if (!Document)
+        goto Cleanup;
+    hr = CreateURLMoniker(NULL, Url, &Moniker);
+    ok(hr == S_OK, "CreateURLMoniker returned %08lx\n", hr);
+    if (FAILED(hr))
+        goto Cleanup;
+    hr = IHTMLDocument2_QueryInterface(Document, &IID_IPersistMoniker, (VOID **)&Persist);
+    ok(hr == S_OK, "IPersistMoniker returned %08lx\n", hr);
+    if (FAILED(hr))
+        goto Cleanup;
+    hr = IPersistMoniker_Load(Persist, FALSE, Moniker, NULL, 0);
+    ok(hr == S_OK, "IPersistMoniker::Load returned %08lx\n", hr);
+    if (FAILED(hr))
+        goto Cleanup;
+    for (;;)
+    {
+        PumpMessages();
+        SysFreeString(Title);
+        Title = NULL;
+        if (SUCCEEDED(GetTitle(Document, &Title)) && Title && !wcsncmp(Title, L"done;", 5))
+            break;
+        WaitForMessage();
+    }
+    Next = Title + 5;
+    for (Index = 0; Index < ARRAYSIZE(Checks); Index++)
+    {
+        End = Next ? wcschr(Next, L';') : NULL;
+        if (End)
+            *End++ = 0;
+        ok(Next && !wcscmp(Next, Checks[Index].Expected), "%s: \"%ls\", expected \"%ls\"\n",
+           Checks[Index].What, Next ? Next : L"(null)", Checks[Index].Expected);
+        Next = End;
+    }
+Cleanup:
+    SysFreeString(Title);
+    if (Persist)
+        IPersistMoniker_Release(Persist);
+    if (Moniker)
+        IMoniker_Release(Moniker);
+    if (Document)
+        IHTMLDocument2_Release(Document);
+    PumpMessages();
+    CoUninitialize();
+}
+
 START_TEST(DocumentSelectorAlias)
 {
     static const CHAR Page[] =
