@@ -260,7 +260,7 @@ static BOOL CALLBACK FindTaskManagerFrame(HWND Window, LPARAM Param)
 
 START_TEST(TaskManagerFrameOptIn)
 {
-    static const WCHAR AppName[] = L"\\taskmgr11.exe";
+    static const WCHAR AppName[] = L"\\taskmgr.exe";
     STARTUPINFOW Startup = {sizeof(Startup)};
     PROCESS_INFORMATION Process;
     struct TaskManagerFrame Frame = {0};

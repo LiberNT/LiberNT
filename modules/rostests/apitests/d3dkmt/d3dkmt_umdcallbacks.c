@@ -89,7 +89,7 @@ static void Test_TableIsPopulated(D3DKMT_HANDLE hAdapter, D3DKMT_HANDLE hDevice)
      * stub that leaves the requested operation undone.
      */
 
-#if (REACTOS_EXPECTED_UMD_INTERFACE_VERSION >= \
+#if (LIBERNT_EXPECTED_UMD_INTERFACE_VERSION >= \
      D3D_UMD_INTERFACE_VERSION_WIN8)
     ok(Callbacks.pfnOfferAllocationsCb != NULL,
        "no Win8 pfnOfferAllocationsCb\n");
@@ -212,6 +212,46 @@ static void Test_AllocateLockUnlockDeallocate(D3DKMT_HANDLE hAdapter, D3DKMT_HAN
     memset(&Deallocate, 0, sizeof(Deallocate));
     ok(FAILED(Callbacks.pfnDeallocateCb(hRuntimeDevice, &Deallocate)),
        "deallocate naming neither a resource nor a handle list accepted\n");
+
+    pfnDestroyCallbacks(hRuntimeDevice);
+}
+
+static void Test_RuntimeAnswersStatusEscapes(D3DKMT_HANDLE hAdapter, D3DKMT_HANDLE hDevice)
+{
+    D3DDDI_DEVICECALLBACKS Callbacks;
+    D3DDDICB_ESCAPE Escape;
+    D3DDDI_EXECUTIONSTATEESCAPE ExecutionState;
+    D3DDDI_FRAMELATENCYESCAPE FrameLatency;
+    HANDLE hRuntimeDevice = NULL;
+    HRESULT hr;
+
+    if (pfnCreateCallbacks(hAdapter, hDevice, &Callbacks, &hRuntimeDevice) != S_OK)
+    {
+        skip("no callback table\n");
+        return;
+    }
+
+    memset(&ExecutionState, 0xCC, sizeof(ExecutionState));
+    memset(&Escape, 0, sizeof(Escape));
+    Escape.hDevice = hRuntimeDevice;
+    Escape.Flags.DeviceStatusQuery = 1;
+    Escape.pPrivateDriverData = &ExecutionState;
+    Escape.PrivateDriverDataSize = sizeof(ExecutionState);
+    hr = Callbacks.pfnEscapeCb((HANDLE)(ULONG_PTR)hAdapter, &Escape);
+    ok(hr == S_OK, "device status query escape failed 0x%08lX\n", (long)hr);
+    ok((int)ExecutionState.State == 1,
+       "device status query reported state %d\n", (int)ExecutionState.State);
+
+    FrameLatency.RequestedLatency = 1;
+    memset(&Escape, 0, sizeof(Escape));
+    Escape.hDevice = hRuntimeDevice;
+    Escape.Flags.ChangeFrameLatency = 1;
+    Escape.pPrivateDriverData = &FrameLatency;
+    Escape.PrivateDriverDataSize = sizeof(FrameLatency);
+    hr = Callbacks.pfnEscapeCb((HANDLE)(ULONG_PTR)hAdapter, &Escape);
+    ok(hr == E_INVALIDARG, "frame latency escape without a linked adapter returned 0x%08lX\n", (long)hr);
+    ok(FrameLatency.RequestedLatency == 1, "frame latency escape rewrote the request to %u\n",
+       FrameLatency.RequestedLatency);
 
     pfnDestroyCallbacks(hRuntimeDevice);
 }
@@ -412,7 +452,7 @@ Test_SynchronizationObjectThroughCallbacks(
        (long)hr);
 }
 
-#if (REACTOS_EXPECTED_UMD_INTERFACE_VERSION >= \
+#if (LIBERNT_EXPECTED_UMD_INTERFACE_VERSION >= \
      D3D_UMD_INTERFACE_VERSION_WIN8)
 
 static void
@@ -664,7 +704,7 @@ Test_Win8SynchronizationObject2ThroughCallbacks(
 
 #endif
 
-#if (REACTOS_EXPECTED_UMD_INTERFACE_VERSION >= \
+#if (LIBERNT_EXPECTED_UMD_INTERFACE_VERSION >= \
      D3D_UMD_INTERFACE_VERSION_WDDM2_0)
 
 /*
@@ -757,7 +797,7 @@ Test_Wddm2ResourceDeallocateThroughCallbacks(
  * The WDDM 2.0 tier: the driver owns its working set and its own GPU
  * address space, rather than the kernel deciding both at submission.
  * ------------------------------------------------------------------ */
-#if (REACTOS_EXPECTED_UMD_INTERFACE_VERSION >= \
+#if (LIBERNT_EXPECTED_UMD_INTERFACE_VERSION >= \
      D3D_UMD_INTERFACE_VERSION_WDDM2_0)
 
 static void Test_Wddm2TierIsPopulated(D3DKMT_HANDLE hAdapter, D3DKMT_HANDLE hDevice)
@@ -2087,14 +2127,15 @@ START_TEST(umdcallbacks)
     Test_RefusesMalformedConstruction(hAdapter, hDevice);
     Test_AllocateLockUnlockDeallocate(hAdapter, hDevice);
     Test_ContextLifetimeThroughCallbacks(hAdapter, hDevice);
+    Test_RuntimeAnswersStatusEscapes(hAdapter, hDevice);
     Test_OverlayCallbacksRejectMalformedRequests(hAdapter, hDevice);
     Test_SynchronizationObjectThroughCallbacks(hAdapter, hDevice);
-#if (REACTOS_EXPECTED_UMD_INTERFACE_VERSION >= \
+#if (LIBERNT_EXPECTED_UMD_INTERFACE_VERSION >= \
      D3D_UMD_INTERFACE_VERSION_WIN8)
     Test_Win8OfferReclaimThroughCallbacks(hAdapter, hDevice);
     Test_Win8SynchronizationObject2ThroughCallbacks(hAdapter, hDevice);
 #endif
-#if (REACTOS_EXPECTED_UMD_INTERFACE_VERSION >= \
+#if (LIBERNT_EXPECTED_UMD_INTERFACE_VERSION >= \
      D3D_UMD_INTERFACE_VERSION_WDDM2_0)
     Test_Wddm2ResourceDeallocateThroughCallbacks(hAdapter, hDevice);
     Test_Wddm2TierIsPopulated(hAdapter, hDevice);

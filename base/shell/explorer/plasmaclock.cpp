@@ -926,6 +926,7 @@ public:
         ShowWindow(SW_SHOWNOACTIVATE);
         ::SetForegroundWindow(m_hWnd);
         ::SetFocus(m_hWnd);
+        ShellPlasmaSlideLayered(m_hWnd, NULL, m_hwndPanel, m_uEdge, m_ptFinal, m_Size, m_SlideLen, m_SlideValue);
         if (m_SlideValue < 1.0)
             SetTimer(PC_TIMER_ANIM, 10, NULL);
     }
@@ -990,6 +991,19 @@ BOOL PlasmaClock_Toggle(IN const RECT *prcAnchor)
 BOOL PlasmaClock_IsOpen(VOID)
 {
     return g_pPlasmaClock && g_pPlasmaClock->IsWindow() && g_pPlasmaClock->IsWindowVisible();
+}
+
+VOID PlasmaClock_UpdateDate(const SYSTEMTIME &Now)
+{
+    if (!PlasmaClock_IsOpen())
+        return;
+
+    SYSTEMTIME &Today = g_pPlasmaClock->m_Now;
+    if (Today.wYear == Now.wYear && Today.wMonth == Now.wMonth && Today.wDay == Now.wDay)
+        return;
+
+    Today = Now;
+    g_pPlasmaClock->Redraw();
 }
 
 VOID PlasmaClock_Destroy(VOID)

@@ -114,6 +114,13 @@ START_TEST(OpenPrinter2)
     OptionsW.dwFlags = 0;
     TestOpenW(NULL, &OptionsW);
     OptionsW.cbSize = sizeof(OptionsW);
+    OptionsW.dwFlags = 0;
+    TestOpenW(NULL, &OptionsW);
+    OptionsW.cbSize = 4;
+    TestOpenW(NULL, &OptionsW);
+    OptionsW.cbSize = sizeof(OptionsW);
+    OptionsW.dwFlags = 0x100;
+    TestOpenW(NULL, &OptionsW);
     OptionsW.dwFlags = PRINTER_OPTION_CACHE | PRINTER_OPTION_CLIENT_CHANGE;
     TestOpenW(NULL, &OptionsW);
 }

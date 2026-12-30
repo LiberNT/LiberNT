@@ -1,0 +1,83 @@
+/*
+ * PROJECT:     LiberNT Optimize Drives
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Ukrainian resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+IDD_MAIN DIALOGEX 0, 0, 400, 253
+STYLE DS_SHELLFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN
+CAPTION "Оптимізація дисків"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "Ви можете оптимізувати свої диски, щоб комп’ютер працював ефективніше, або проаналізувати їх, щоб дізнатися, чи потрібна оптимізація. Відображаються лише диски на комп’ютері або підключені до нього.\n", IDC_INTRO, 7, 7, 359, 25
+    LTEXT "Стан", IDC_STATIC, 7, 35, 55, 8
+    CONTROL "", IDC_LINE_STATUS, "Static", SS_ETCHEDHORZ, 58, 40, 336, 1
+    CONTROL "", IDC_DRIVES, "SysListView32", LVS_REPORT | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP, 7, 50, 387, 81
+    AUTOCHECKBOX " Розшире&не подання", IDC_ADVANCED, 7, 136, 95, 10
+    PUSHBUTTON "&Аналізувати", IDC_ANALYZE, 245, 136, 70, 14
+    PUSHBUTTON "&Оптимізувати", IDC_OPTIMIZE, 323, 136, 70, 14
+    LTEXT "Оптимізація за розкладом", IDC_STATIC, 7, 162, 105, 8
+    CONTROL "", IDC_LINE_SCHEDULE, "Static", SS_ETCHEDHORZ, 112, 166, 282, 1
+    LTEXT "", IDC_SCHEDULE_STATE, 19, 177, 232, 8
+    LTEXT "", IDC_SCHEDULE_TEXT, 19, 188, 285, 8
+    LTEXT "", IDC_FREQUENCY_TEXT, 19, 200, 232, 8
+    PUSHBUTTON "", IDC_CHANGE, 308, 174, 85, 14
+    CONTROL "", IDC_LINE_BOTTOM, "Static", SS_ETCHEDHORZ, 0, 228, 400, 1
+    DEFPUSHBUTTON "&Закрити", IDC_CLOSE, 342, 234, 50, 14
+END
+
+IDD_SCHEDULE DIALOGEX 0, 0, 230, 92
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Розклад оптимізації"
+FONT 9, "Segoe UI"
+BEGIN
+    AUTOCHECKBOX "&Виконувати за розкладом (рекомендовано)", IDC_SCHEDULE_ON, 10, 12, 210, 10
+    LTEXT "&Частота", IDC_STATIC, 22, 34, 50, 8
+    COMBOBOX IDC_FREQUENCY, 76, 32, 90, 60, CBS_DROPDOWNLIST | WS_TABSTOP
+    DEFPUSHBUTTON "ОК", IDOK, 116, 70, 50, 14
+    PUSHBUTTON "Скасувати", IDCANCEL, 172, 70, 50, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_COLUMN_DRIVE    "Диск"
+    IDS_COLUMN_MEDIA    "Тип носія"
+    IDS_COLUMN_LAST     "Останній аналіз або оптимізація"
+    IDS_COLUMN_STATUS   "Поточний стан"
+    IDS_MEDIA_HDD       "Жорсткий диск"
+    IDS_MEDIA_SSD       "Твердотілий накопичувач"
+    IDS_MEDIA_REMOVABLE "Знімний диск"
+    IDS_NEVER           "Ніколи не запускалося"
+    IDS_STATUS_OK       "ОК (фрагментовано: %u%%)"
+    IDS_STATUS_NEEDED   "Потрібна оптимізація (фрагментовано: %u%%)"
+    IDS_STATUS_UNKNOWN  "Ще не аналізувалося"
+    IDS_STATUS_NONE     "Оптимізація недоступна"
+    IDS_STATUS_WAITING  "Очікування"
+    IDS_STATUS_ANALYSIS "Аналіз"
+    IDS_STATUS_DEFRAG   "%u%% дефрагментовано"
+    IDS_STATUS_JOIN     "%u%% консолідовано"
+    IDS_STATUS_BUSY     "Використовується іншою оптимізацією"
+    IDS_STATUS_DENIED   "Потрібні права адміністратора"
+    IDS_STATUS_STOPPED  "Зупинено"
+    IDS_STATUS_FAILED   "Помилка (%u)"
+    IDS_ANALYZE         "&Аналізувати"
+    IDS_ANALYZE_ALL     "&Аналізувати все"
+    IDS_OPTIMIZE        "&Оптимізувати"
+    IDS_OPTIMIZE_ALL    "&Оптимізувати все"
+    IDS_STOP            "&Зупинити"
+    IDS_ON              "Увімкнено"
+    IDS_OFF             "Вимкнено"
+    IDS_SCHEDULE_ON     "Диски аналізуються за розкладом і оптимізуються за потреби."
+    IDS_SCHEDULE_OFF    "Диски не оптимізуються автоматично."
+    IDS_FREQUENCY       "Частота: %s"
+    IDS_DAILY           "Щодня"
+    IDS_WEEKLY          "Щотижня"
+    IDS_MONTHLY         "Щомісяця"
+    IDS_CHANGE          "Змінити &параметри"
+    IDS_TURN_ON         "&Увімкнути"
+    IDS_SCHEDULE_FAILED "Не вдалося змінити розклад (помилка 0x%08X)."
+    IDS_TITLE           "Оптимізація дисків"
+END

@@ -613,6 +613,7 @@ BaseCreateStack(
     BOOLEAN UseGuard;
     ULONG PageSize, AllocationGranularity, Dummy;
     SIZE_T MinimumStackCommit, GuardPageSize;
+    PROCESS_STACK_ALLOCATION_INFORMATION StackInformation;
 
     DPRINT("BaseCreateStack(hProcess: 0x%p, Max: 0x%lx, Current: 0x%lx)\n",
             hProcess, StackReserve, StackCommit);
@@ -661,13 +662,24 @@ BaseCreateStack(
     StackReserve = ROUND_UP(StackReserve, AllocationGranularity);
 
     /* Reserve memory for the stack */
-    Stack = 0;
-    Status = NtAllocateVirtualMemory(hProcess,
-                                     (PVOID*)&Stack,
-                                     0,
-                                     &StackReserve,
-                                     MEM_RESERVE,
-                                     PAGE_READWRITE);
+    StackInformation.ReserveSize = StackReserve;
+    StackInformation.ZeroBits = 0;
+    StackInformation.StackBase = NULL;
+    Status = NtSetInformationProcess(hProcess,
+                                     ProcessThreadStackAllocation,
+                                     &StackInformation,
+                                     sizeof(StackInformation));
+    Stack = (ULONG_PTR)StackInformation.StackBase;
+    if (!NT_SUCCESS(Status))
+    {
+        Stack = 0;
+        Status = NtAllocateVirtualMemory(hProcess,
+                                         (PVOID*)&Stack,
+                                         0,
+                                         &StackReserve,
+                                         MEM_RESERVE,
+                                         PAGE_READWRITE);
+    }
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("Failure to reserve stack: %lx\n", Status);
@@ -684,7 +696,7 @@ BaseCreateStack(
     Stack += StackReserve - StackCommit;
 
     /* Reserve the complete guard region below the committed stack. */
-    GuardPageSize = MM_USER_STACK_GUARD_PAGES * PageSize;
+    GuardPageSize = MM_CURRENT_STACK_GUARD_PAGES * PageSize;
     if (StackReserve >= StackCommit + GuardPageSize)
     {
         Stack -= GuardPageSize;

@@ -1,0 +1,271 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+ PROJECT:     LiberNT PowerShell modules
+ LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ PURPOSE:     Display formats of Test-NetConnection and Get-NetIPConfiguration
+ COPYRIGHT:   Copyright 2026 LiberNT
+-->
+<Configuration>
+  <ViewDefinitions>
+    <View>
+      <Name>TestNetConnectionResult</Name>
+      <ViewSelectedBy>
+        <TypeName>TestNetConnectionResult</TypeName>
+      </ViewSelectedBy>
+      <ListControl>
+        <ListEntries>
+          <ListEntry>
+            <ListItems>
+              <ListItem>
+                <Label>ComputerName</Label>
+                <ScriptBlock>$_.ComputerName</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>RemoteAddress</Label>
+                <ScriptBlock>$_.RemoteAddress</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>RemotePort</Label>
+                <ItemSelectionCondition>
+                  <ScriptBlock>$_.RemotePort -ne 0</ScriptBlock>
+                </ItemSelectionCondition>
+                <ScriptBlock>$_.RemotePort</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>NameResolutionResults</Label>
+                <ItemSelectionCondition>
+                  <ScriptBlock>$_.Detailed</ScriptBlock>
+                </ItemSelectionCondition>
+                <ScriptBlock>@($_.ResolvedAddresses | % { $_.ToString() }) + @(if ($_.BasicNameResolution) { $_.BasicNameResolution.HostName }) -join "`n"</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>MatchingIPsecRules</Label>
+                <ItemSelectionCondition>
+                  <ScriptBlock>$_.Detailed</ScriptBlock>
+                </ItemSelectionCondition>
+                <ScriptBlock>$_.MatchingIPsecRules</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>NetworkIsolationContext</Label>
+                <ItemSelectionCondition>
+                  <ScriptBlock>$_.Detailed</ScriptBlock>
+                </ItemSelectionCondition>
+                <ScriptBlock>$_.NetworkIsolationContext</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>IsAdmin</Label>
+                <ItemSelectionCondition>
+                  <ScriptBlock>$_.Detailed -and $_.RemotePort -eq 0</ScriptBlock>
+                </ItemSelectionCondition>
+                <ScriptBlock>$_.IsAdmin</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>InterfaceAlias</Label>
+                <ScriptBlock>$_.InterfaceAlias</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>SourceAddress</Label>
+                <ScriptBlock>if ($_.SourceAddress) { $_.SourceAddress.IPAddress }</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>NetRoute (NextHop)</Label>
+                <ItemSelectionCondition>
+                  <ScriptBlock>$_.Detailed</ScriptBlock>
+                </ItemSelectionCondition>
+                <ScriptBlock>if ($_.NetRoute) { $_.NetRoute.NextHop }</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>PingSucceeded</Label>
+                <ItemSelectionCondition>
+                  <ScriptBlock>$_.PingReplyDetails -ne $null -or ($_.RemotePort -eq 0)</ScriptBlock>
+                </ItemSelectionCondition>
+                <ScriptBlock>$_.PingSucceeded</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>PingReplyDetails (RTT)</Label>
+                <ItemSelectionCondition>
+                  <ScriptBlock>$_.PingReplyDetails -ne $null -and $_.PingSucceeded</ScriptBlock>
+                </ItemSelectionCondition>
+                <ScriptBlock>if ($_.PingReplyDetails) { "$($_.PingReplyDetails.RoundtripTime) ms" }</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>TraceRoute</Label>
+                <ItemSelectionCondition>
+                  <ScriptBlock>$_.TraceRoute -ne $null</ScriptBlock>
+                </ItemSelectionCondition>
+                <ScriptBlock>$_.TraceRoute -join "`n"</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>TcpTestSucceeded</Label>
+                <ItemSelectionCondition>
+                  <ScriptBlock>$_.RemotePort -ne 0</ScriptBlock>
+                </ItemSelectionCondition>
+                <ScriptBlock>$_.TcpTestSucceeded</ScriptBlock>
+              </ListItem>
+            </ListItems>
+          </ListEntry>
+        </ListEntries>
+      </ListControl>
+    </View>
+    <View>
+      <Name>NetIPConfiguration</Name>
+      <ViewSelectedBy>
+        <TypeName>NetIPConfiguration</TypeName>
+      </ViewSelectedBy>
+      <ListControl>
+        <ListEntries>
+          <ListEntry>
+            <ListItems>
+              <ListItem>
+                <Label>ComputerName</Label>
+                <ItemSelectionCondition>
+                  <ScriptBlock>$_.Detailed</ScriptBlock>
+                </ItemSelectionCondition>
+                <ScriptBlock>$_.ComputerName</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>InterfaceAlias</Label>
+                <ScriptBlock>$_.InterfaceAlias</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>InterfaceIndex</Label>
+                <ScriptBlock>$_.InterfaceIndex</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>InterfaceDescription</Label>
+                <ScriptBlock>$_.InterfaceDescription</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>NetCompartment.CompartmentId</Label>
+                <ItemSelectionCondition>
+                  <ScriptBlock>$_.Detailed</ScriptBlock>
+                </ItemSelectionCondition>
+                <ScriptBlock>$_.CompartmentId</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>NetCompartment.CompartmentDescription</Label>
+                <ItemSelectionCondition>
+                  <ScriptBlock>$_.Detailed</ScriptBlock>
+                </ItemSelectionCondition>
+                <ScriptBlock>'Default Compartment'</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>NetAdapter.LinkLayerAddress</Label>
+                <ItemSelectionCondition>
+                  <ScriptBlock>$_.Detailed</ScriptBlock>
+                </ItemSelectionCondition>
+                <ScriptBlock>$_.NetAdapter.MacAddress</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>NetAdapter.Status</Label>
+                <ItemSelectionCondition>
+                  <ScriptBlock>$_.Detailed</ScriptBlock>
+                </ItemSelectionCondition>
+                <ScriptBlock>$_.NetAdapter.Status</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>NetProfile.Name</Label>
+                <ScriptBlock>if ($_.NetProfile) { $_.NetProfile.Name }</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>NetProfile.NetworkCategory</Label>
+                <ItemSelectionCondition>
+                  <ScriptBlock>$_.Detailed</ScriptBlock>
+                </ItemSelectionCondition>
+                <ScriptBlock>if ($_.NetProfile) { $_.NetProfile.NetworkCategory }</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>NetProfile.IPv6Connectivity</Label>
+                <ItemSelectionCondition>
+                  <ScriptBlock>$_.Detailed</ScriptBlock>
+                </ItemSelectionCondition>
+                <ScriptBlock>if ($_.NetProfile) { $_.NetProfile.IPv6Connectivity }</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>NetProfile.IPv4Connectivity</Label>
+                <ItemSelectionCondition>
+                  <ScriptBlock>$_.Detailed</ScriptBlock>
+                </ItemSelectionCondition>
+                <ScriptBlock>if ($_.NetProfile) { $_.NetProfile.IPv4Connectivity }</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>IPv6Address</Label>
+                <ItemSelectionCondition>
+                  <ScriptBlock>$_.IPv6Address.Count -gt 0</ScriptBlock>
+                </ItemSelectionCondition>
+                <ScriptBlock>($_.IPv6Address | % { $_.IPAddress }) -join "`n"</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>IPv6TemporaryAddress</Label>
+                <ItemSelectionCondition>
+                  <ScriptBlock>$_.IPv6TemporaryAddress.Count -gt 0</ScriptBlock>
+                </ItemSelectionCondition>
+                <ScriptBlock>($_.IPv6TemporaryAddress | % { $_.IPAddress }) -join "`n"</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>IPv6LinkLocalAddress</Label>
+                <ItemSelectionCondition>
+                  <ScriptBlock>$_.Detailed -and $_.IPv6LinkLocalAddress.Count -gt 0</ScriptBlock>
+                </ItemSelectionCondition>
+                <ScriptBlock>($_.IPv6LinkLocalAddress | % { $_.IPAddress }) -join "`n"</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>IPv4Address</Label>
+                <ItemSelectionCondition>
+                  <ScriptBlock>$_.IPv4Address.Count -gt 0</ScriptBlock>
+                </ItemSelectionCondition>
+                <ScriptBlock>($_.IPv4Address | % { $_.IPAddress }) -join "`n"</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>IPv6DefaultGateway</Label>
+                <ItemSelectionCondition>
+                  <ScriptBlock>$_.NetIPv6Interface -ne $null</ScriptBlock>
+                </ItemSelectionCondition>
+                <ScriptBlock>($_.IPv6DefaultGateway | % { $_.NextHop }) -join "`n"</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>IPv4DefaultGateway</Label>
+                <ItemSelectionCondition>
+                  <ScriptBlock>$_.NetIPv4Interface -ne $null</ScriptBlock>
+                </ItemSelectionCondition>
+                <ScriptBlock>($_.IPv4DefaultGateway | % { $_.NextHop }) -join "`n"</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>NetIPv6Interface.NlMTU</Label>
+                <ItemSelectionCondition>
+                  <ScriptBlock>$_.Detailed -and $_.NetIPv6Interface -ne $null</ScriptBlock>
+                </ItemSelectionCondition>
+                <ScriptBlock>$_.NetIPv6Interface.NlMtu</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>NetIPv4Interface.NlMTU</Label>
+                <ItemSelectionCondition>
+                  <ScriptBlock>$_.Detailed -and $_.NetIPv4Interface -ne $null</ScriptBlock>
+                </ItemSelectionCondition>
+                <ScriptBlock>$_.NetIPv4Interface.NlMtu</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>NetIPv6Interface.DHCP</Label>
+                <ItemSelectionCondition>
+                  <ScriptBlock>$_.Detailed -and $_.NetIPv6Interface -ne $null</ScriptBlock>
+                </ItemSelectionCondition>
+                <ScriptBlock>$_.NetIPv6Interface.Dhcp</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>NetIPv4Interface.DHCP</Label>
+                <ItemSelectionCondition>
+                  <ScriptBlock>$_.Detailed -and $_.NetIPv4Interface -ne $null</ScriptBlock>
+                </ItemSelectionCondition>
+                <ScriptBlock>$_.NetIPv4Interface.Dhcp</ScriptBlock>
+              </ListItem>
+              <ListItem>
+                <Label>DNSServer</Label>
+                <ScriptBlock>($_.DNSServer | % { $_.ServerAddresses }) -join "`n"</ScriptBlock>
+              </ListItem>
+            </ListItems>
+          </ListEntry>
+        </ListEntries>
+      </ListControl>
+    </View>
+  </ViewDefinitions>
+</Configuration>

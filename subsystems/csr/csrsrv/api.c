@@ -63,6 +63,37 @@ CsrpRegisterClientThread(PCLIENT_ID ClientId, BOOLEAN Connecting)
     return Status;
 }
 
+/* A thread that was ended before it ever ran has no termination port, so its end shows only here */
+static VOID
+CsrpDestroyEndedProcess(
+    _In_ HANDLE ProcessId)
+{
+    PCSR_PROCESS Process;
+    PCSR_THREAD Thread;
+    PLIST_ENTRY Entry;
+    CLIENT_ID ClientId = { NULL, NULL };
+    ULONG Terminated;
+
+    if (!NT_SUCCESS(CsrLockProcessByClientId(ProcessId, &Process))) return;
+
+    for (Entry = Process->ThreadList.Flink; Entry != &Process->ThreadList; Entry = Entry->Flink)
+    {
+        Thread = CONTAINING_RECORD(Entry, CSR_THREAD, Link);
+        ASSERT(Thread->Process == Process);
+        if (Thread->Flags & CsrThreadTerminated) continue;
+
+        if (!NT_SUCCESS(NtQueryInformationThread(Thread->ThreadHandle, ThreadIsTerminated, &Terminated,
+                                                 sizeof(Terminated), NULL)) || !Terminated)
+        {
+            break;
+        }
+        ClientId = Thread->ClientId;
+    }
+
+    if (Entry == &Process->ThreadList && ClientId.UniqueThread) CsrDestroyProcess(&ClientId, 0);
+    CsrUnlockProcess(Process);
+}
+
 #ifdef _WIN64
 
 static VOID
@@ -111,12 +142,20 @@ CsrpMapPortView(IN PCSR_PROCESS CsrProcess,
     ULONG_PTR ZeroBits = (CsrProcess->Flags & CsrProcessIsWow64) ? MAXULONG : 0;
 
     SectionSize.QuadPart = CSR_CSRSS_SECTION_SIZE;
+    /* The port view holds the client's CSR port heap.  On Windows 11 this
+     * memory is fully committed (black-box verified: the committed region at
+     * the heap base spans the whole 64 KB in every process), while a
+     * SEC_RESERVE section would leave only the one or two pages the RTL heap
+     * commits on creation.  Besides diverging from the reference behavior,
+     * the mostly-reserved state breaks error-checking tooling such as
+     * Dr. Memory, which places its own arena into the committed slack of
+     * pre-existing heaps that live in shared memory. */
     Status = NtCreateSection(&SectionHandle,
                              SECTION_ALL_ACCESS,
                              NULL,
                              &SectionSize,
                              PAGE_READWRITE,
-                             SEC_RESERVE,
+                             SEC_COMMIT,
                              NULL);
     if (!NT_SUCCESS(Status)) return Status;
 
@@ -749,6 +788,8 @@ CsrApiRequestThread(IN PVOID Parameter)
             else if (MessageType == LPC_PORT_CLOSED ||
                      MessageType == LPC_CLIENT_DIED)
             {
+                if (MessageType == LPC_CLIENT_DIED) CsrpDestroyEndedProcess(ReceiveMsg.Header.ClientId.UniqueProcess);
+
                 /* The Client or Port are gone, loop again */
                 ReplyMsg = NULL;
                 ReplyPort = CsrApiPort;
@@ -921,6 +962,7 @@ CsrApiRequestThread(IN PVOID Parameter)
 
                 /* Release the lock and keep looping */
                 CsrReleaseProcessLock();
+                CsrpDestroyEndedProcess(ReceiveMsg.Header.ClientId.UniqueProcess);
 
                 ReplyMsg = NULL;
                 ReplyPort = CsrApiPort;
@@ -1236,8 +1278,8 @@ CsrApiPortInitialize(VOID)
         CsrApiPortSacl = RtlAllocateHeap(CsrHeap, 0, SaclSize);
         if (!CsrApiPortSacl) return STATUS_NO_MEMORY;
         RtlCreateAcl(CsrApiPortSacl, SaclSize, ACL_REVISION);
-        RtlAddMandatoryAce(CsrApiPortSacl, ACL_REVISION, 0, SYSTEM_MANDATORY_LABEL_NO_WRITE_UP,
-                           SYSTEM_MANDATORY_LABEL_ACE_TYPE, UntrustedSid);
+        RtlAddMandatoryAce(CsrApiPortSacl, ACL_REVISION, 0, UntrustedSid,
+                           SYSTEM_MANDATORY_LABEL_ACE_TYPE, SYSTEM_MANDATORY_LABEL_NO_WRITE_UP);
         RtlCreateSecurityDescriptor(&CsrApiPortSd, SECURITY_DESCRIPTOR_REVISION);
         RtlSetDaclSecurityDescriptor(&CsrApiPortSd, TRUE, NULL, FALSE);
         RtlSetSaclSecurityDescriptor(&CsrApiPortSd, TRUE, CsrApiPortSacl, FALSE);

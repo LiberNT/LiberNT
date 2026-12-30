@@ -46,7 +46,7 @@ END
 
 IDR_POPUP MENU
 BEGIN
-    POPUP "popup"
+    POPUP "弹出菜单"
     BEGIN
         MENUITEM "启动(&S)", ID_START, GRAYED
         MENUITEM "停止(&O)", ID_STOP, GRAYED

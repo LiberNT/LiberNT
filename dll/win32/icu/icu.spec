@@ -26,3 +26,4 @@
 @ cdecl ucnv_setToUCallBack(ptr ptr ptr ptr ptr ptr)
 @ cdecl ucnv_toUCountPending(ptr ptr)
 @ cdecl ucnv_toUnicode(ptr ptr ptr ptr ptr ptr long ptr)
+@ cdecl u_getVersion(ptr)

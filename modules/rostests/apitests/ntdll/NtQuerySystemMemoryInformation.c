@@ -121,8 +121,101 @@ TestMemoryListInformation(VOID)
        "%I64u pages are available against %I64u on the lists\n", Available, Reported);
 }
 
+static
+VOID
+TestMemoryListCommands(VOID)
+{
+    ULONG Request[2] = {2, 0x12345678};
+    NTSTATUS Status;
+    BOOLEAN WasEnabled, Ignored;
+    ULONG Command;
+    volatile BYTE *Buffer;
+    SIZE_T Offset;
+    VM_COUNTERS Before, After;
+    const SIZE_T Size = 8 * 1024 * 1024;
+
+    Status = NtSetSystemInformation(SystemMemoryListInformation, Request, sizeof(ULONG) - 1);
+    ok_hex(Status, STATUS_INFO_LENGTH_MISMATCH);
+    Status = NtSetSystemInformation(SystemMemoryListInformation, NULL, sizeof(ULONG));
+    ok_hex(Status, STATUS_ACCESS_VIOLATION);
+
+    Status = RtlAdjustPrivilege(SE_PROF_SINGLE_PROCESS_PRIVILEGE, FALSE, FALSE, &WasEnabled);
+    if (!NT_SUCCESS(Status))
+    {
+        skip("SeProfileSingleProcessPrivilege unavailable: %08lx\n", Status);
+        return;
+    }
+
+    for (Command = 2; Command <= 6; Command++)
+    {
+        Request[0] = Command;
+        Status = NtSetSystemInformation(SystemMemoryListInformation, Request, sizeof(ULONG));
+        if (Command == 6)
+            ok_hex(Status, STATUS_INVALID_PARAMETER);
+        else if (Command == 3)
+            ok_hex(Status, STATUS_SUCCESS);
+        else
+            ok_hex(Status, STATUS_PRIVILEGE_NOT_HELD);
+    }
+
+    Status = RtlAdjustPrivilege(SE_PROF_SINGLE_PROCESS_PRIVILEGE, TRUE, FALSE, &Ignored);
+    ok_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        goto Restore;
+
+    Buffer = VirtualAlloc(NULL, Size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    ok(Buffer != NULL, "VirtualAlloc failed: %lu\n", GetLastError());
+    if (!Buffer)
+        goto Restore;
+
+    for (Offset = 0; Offset < Size; Offset += PAGE_SIZE)
+        Buffer[Offset] = (BYTE)((Offset >> PAGE_SHIFT) + 1);
+
+    Status = NtQueryInformationProcess(NtCurrentProcess(), ProcessVmCounters, &Before, sizeof(Before), NULL);
+    ok_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        goto Free;
+
+    Request[0] = 2;
+    Status = NtSetSystemInformation(SystemMemoryListInformation, Request, sizeof(Request));
+    ok_hex(Status, STATUS_SUCCESS);
+    ok_hex(Request[0], 2);
+    ok_hex(Request[1], 0x12345678);
+    Status = NtQueryInformationProcess(NtCurrentProcess(), ProcessVmCounters, &After, sizeof(After), NULL);
+    ok_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        ok(After.WorkingSetSize < Before.WorkingSetSize, "Working set before %Iu, after %Iu\n",
+           (size_t)Before.WorkingSetSize, (size_t)After.WorkingSetSize);
+    }
+
+    for (Command = 2; Command <= 5; Command++)
+    {
+        Request[0] = Command;
+        Status = NtSetSystemInformation(SystemMemoryListInformation, Request, sizeof(ULONG));
+        ok(Status == STATUS_SUCCESS, "Command %lu returned %08lx\n", Command, Status);
+    }
+
+    Request[0] = MAXULONG;
+    Status = NtSetSystemInformation(SystemMemoryListInformation, Request, sizeof(ULONG));
+    ok_hex(Status, STATUS_INVALID_PARAMETER);
+    for (Offset = 0; Offset < Size; Offset += PAGE_SIZE)
+    {
+        if (Buffer[Offset] != (BYTE)((Offset >> PAGE_SHIFT) + 1))
+            break;
+    }
+    ok(Offset == Size, "Page contents changed at offset %Iu\n", (size_t)Offset);
+
+Free:
+    VirtualFree((PVOID)Buffer, 0, MEM_RELEASE);
+Restore:
+    Status = RtlAdjustPrivilege(SE_PROF_SINGLE_PROCESS_PRIVILEGE, WasEnabled, FALSE, &Ignored);
+    ok_hex(Status, STATUS_SUCCESS);
+}
+
 START_TEST(NtQuerySystemMemoryInformation)
 {
     TestFileCacheInformation();
     TestMemoryListInformation();
+    TestMemoryListCommands();
 }

@@ -32,8 +32,9 @@ typedef enum _DCFLAGS
     DC_REDIRECTION       = 0x2000,
     DC_SHAREACCESS       = 0x4000,
 #if DBG
-    DC_PREPARED          = 0x8000
+    DC_PREPARED          = 0x8000,
 #endif
+    DC_PHYSICAL_DPI      = 0x10000
 } DCFLAGS;
 
 typedef enum _DCTYPE

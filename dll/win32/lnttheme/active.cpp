@@ -7,6 +7,7 @@
 
 #include "lntthemep.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include <winreg.h>
@@ -73,6 +74,7 @@ extern "C" HRESULT WINAPI
 LntThemeLoadActiveColorScheme(HLNTCOLORS *Colors)
 {
     std::wstring Name, Path;
+    HRESULT Result;
 
     if (!Colors)
         return E_INVALIDARG;
@@ -88,7 +90,10 @@ LntThemeLoadActiveColorScheme(HLNTCOLORS *Colors)
     {
         return E_OUTOFMEMORY;
     }
-    return LntThemeLoadColorScheme(Path.c_str(), Colors);
+    Result = LntThemeLoadColorScheme(Path.c_str(), Colors);
+    if (Result == S_OK)
+        TintScheme(*Colors);
+    return Result;
 }
 
 static COLORREF
@@ -97,6 +102,62 @@ MixColor(COLORREF Top, COLORREF Bottom, double Amount)
     return RGB((int)std::lround(GetRValue(Top) * Amount + GetRValue(Bottom) * (1 - Amount)),
                (int)std::lround(GetGValue(Top) * Amount + GetGValue(Bottom) * (1 - Amount)),
                (int)std::lround(GetBValue(Top) * Amount + GetBValue(Bottom) * (1 - Amount)));
+}
+
+struct ShellColorSource
+{
+    std::wstring Path;
+    WIN32_FILE_ATTRIBUTE_DATA File;
+    BYTE Palette[32];
+    DWORD PaletteSize;
+    bool Tinted;
+    ULONG Tint;
+
+    bool Read(const std::wstring &Scheme)
+    {
+        Path = Scheme;
+        PaletteSize = sizeof(Palette);
+        if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent",
+                         L"AccentPalette", RRF_RT_REG_BINARY, NULL, Palette, &PaletteSize) != ERROR_SUCCESS)
+            PaletteSize = 0;
+        Tint = 0;
+        Tinted = ReadOption(LntOptionSurfaceTint, Tint);
+        return GetFileAttributesExW(Path.c_str(), GetFileExInfoStandard, &File) != FALSE;
+    }
+
+    bool Same(const ShellColorSource &Other) const
+    {
+        return Path == Other.Path && !CompareFileTime(&File.ftLastWriteTime, &Other.File.ftLastWriteTime) &&
+               File.nFileSizeLow == Other.File.nFileSizeLow && File.nFileSizeHigh == Other.File.nFileSizeHigh &&
+               PaletteSize == Other.PaletteSize && !memcmp(Palette, Other.Palette, PaletteSize) &&
+               Tinted == Other.Tinted && Tint == Other.Tint;
+    }
+};
+
+static SRWLOCK ShellColorLock = SRWLOCK_INIT;
+static ShellColorSource KnownSource;
+static LNT_SHELL_COLORS KnownColors;
+
+static bool
+KnownShellColors(const ShellColorSource &Source, PLNT_SHELL_COLORS Colors)
+{
+    bool Known;
+
+    AcquireSRWLockShared(&ShellColorLock);
+    Known = Source.Same(KnownSource);
+    if (Known)
+        *Colors = KnownColors;
+    ReleaseSRWLockShared(&ShellColorLock);
+    return Known;
+}
+
+static void
+RememberShellColors(ShellColorSource &Source, const LNT_SHELL_COLORS *Colors)
+{
+    AcquireSRWLockExclusive(&ShellColorLock);
+    std::swap(KnownSource, Source);
+    KnownColors = *Colors;
+    ReleaseSRWLockExclusive(&ShellColorLock);
 }
 
 extern "C" HRESULT WINAPI
@@ -122,12 +183,19 @@ LntThemeGetShellColors(PLNT_SHELL_COLORS Colors)
         { "ToolbarBand", &LNT_SHELL_COLORS::ToolbarBand }, { "Content", &LNT_SHELL_COLORS::Content },
         { "Link", &LNT_SHELL_COLORS::Link },
     };
+    static COLORREF LNT_SHELL_COLORS::*const Surfaces[] = {
+        &LNT_SHELL_COLORS::Window, &LNT_SHELL_COLORS::Card, &LNT_SHELL_COLORS::CardHover,
+        &LNT_SHELL_COLORS::ControlFill, &LNT_SHELL_COLORS::ControlFillFocus, &LNT_SHELL_COLORS::TabStrip,
+        &LNT_SHELL_COLORS::TabSelected, &LNT_SHELL_COLORS::ToolbarBand, &LNT_SHELL_COLORS::Content,
+    };
     std::wstring Name, Path;
     HLNTCOLORS Scheme = NULL;
     COLORREF Window, Text, View, Button;
+    ShellColorSource Inputs;
     Config Source;
     Color Value;
     HRESULT Result;
+    bool HasInputs;
 
     if (!Colors)
         return E_INVALIDARG;
@@ -137,8 +205,12 @@ LntThemeGetShellColors(PLNT_SHELL_COLORS Colors)
             return S_FALSE;
         if (!FindFile(L"color-schemes\\" + Name + L".colors", Path))
             return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+        HasInputs = Inputs.Read(Path);
+        if (HasInputs && KnownShellColors(Inputs, Colors))
+            return S_OK;
         if ((Result = LntThemeLoadColorScheme(Path.c_str(), &Scheme)) != S_OK)
             return FAILED(Result) ? Result : E_FAIL;
+        TintScheme(Scheme);
         LntThemeGetSchemeColor(Scheme, LntColorSetWindow, LntColorStateActive, LntBackgroundNormal, &Window);
         LntThemeGetSchemeColor(Scheme, LntColorSetWindow, LntColorStateActive, LntForegroundNormal, &Text);
         LntThemeGetSchemeColor(Scheme, LntColorSetView, LntColorStateActive, LntBackgroundNormal, &View);
@@ -165,6 +237,7 @@ LntThemeGetShellColors(PLNT_SHELL_COLORS Colors)
         Colors->CloseHover = RGB(0xC4, 0x2B, 0x1C);
         Colors->CloseText = RGB(255, 255, 255);
         LntThemeCloseColorScheme(Scheme);
+        Scheme = NULL;
         if (Source.LoadFile(Path))
         {
             AccentShift Shift;
@@ -176,6 +249,13 @@ LntThemeGetShellColors(PLNT_SHELL_COLORS Colors)
                 if (Source.ColorValue("LiberNT:Shell", Entry.Name, Value))
                     Colors->*Entry.Field = ToColorRef(Value);
             }
+            for (auto Surface : Surfaces)
+            {
+                int R = GetRValue(Colors->*Surface), G = GetGValue(Colors->*Surface), B = GetBValue(Colors->*Surface);
+
+                if (TintSurface(R, G, B))
+                    Colors->*Surface = RGB(R, G, B);
+            }
         }
         Colors->Dark = GetRValue(Colors->Window) * 299 + GetGValue(Colors->Window) * 587 +
                        GetBValue(Colors->Window) * 114 < 128000;
@@ -185,7 +265,7 @@ LntThemeGetShellColors(PLNT_SHELL_COLORS Colors)
         Colors->PaneRadius = (LONG)std::lround(Source.Number("LiberNT:Shell", "PaneRadius", 8));
         Colors->CaptionGlass = Source.Boolean("LiberNT:Shell", "CaptionGlass", true);
         Colors->GlassTextContrast = (LONG)std::lround(Source.Number("LiberNT:Shell", "GlassTextContrast", 8));
-        Colors->GlassTextContrast = Colors->GlassTextContrast < 0 ? 0 : min(Colors->GlassTextContrast, 32L);
+        Colors->GlassTextContrast = Colors->GlassTextContrast < 0 ? 0 : (std::min)(Colors->GlassTextContrast, 32L);
         Colors->InputGlassFillOpacity = Colors->InputGlassStrokeOpacity = 0;
         if (Source.ColorValue("LiberNT:Shell", "InputGlassFill", Value))
         {
@@ -221,6 +301,8 @@ LntThemeGetShellColors(PLNT_SHELL_COLORS Colors)
                 Colors->Link = RGB(Default[LinkIndex * 4], Default[LinkIndex * 4 + 1], Default[LinkIndex * 4 + 2]);
             }
         }
+        if (HasInputs)
+            RememberShellColors(Inputs, Colors);
         return S_OK;
     }
     catch (...)
@@ -264,20 +346,99 @@ LntThemeOpenActiveStyle(DWORD Flags, HLNTSTYLE *Style)
     return Result;
 }
 
-extern "C" HRESULT WINAPI
-LntThemeGetActiveStyleColor(LNT_COLOR_SET Set, LNT_COLOR_ROLE Role, COLORREF *Color)
+struct StyleColorSource
 {
-    HLNTSTYLE Style = NULL;
-    HRESULT Result;
+    ShellColorSource Scheme, Style;
 
-    if (!Color || (UINT)Set >= LntColorSetCount || (UINT)Role >= LntColorRoleCount)
-        return E_INVALIDARG;
+    bool Read()
+    {
+        std::wstring Name, Path;
+
+        if (!ReadSelection(LNT_THEME_VALUE_STYLE, Name) || !FindDirectory(L"plasma\\desktoptheme\\" + Name, Path))
+            return false;
+        ReadFileState(Style, Path + L"\\colors");
+        if (ReadSelection(LNT_THEME_VALUE_COLORS, Name) && FindFile(L"color-schemes\\" + Name + L".colors", Path))
+            ReadFileState(Scheme, Path);
+        else
+            ReadFileState(Scheme, std::wstring());
+        return true;
+    }
+
+    bool Same(const StyleColorSource &Other) const
+    {
+        return Style.Same(Other.Style) && Scheme.Same(Other.Scheme);
+    }
+
+private:
+    static void ReadFileState(ShellColorSource &Source, const std::wstring &Path)
+    {
+        if (!Source.Read(Path))
+            ZeroMemory(&Source.File, sizeof(Source.File));
+    }
+};
+
+typedef COLORREF StyleColorTable[LntColorSetCount][LntColorRoleCount];
+
+static SRWLOCK StyleColorLock = SRWLOCK_INIT;
+static StyleColorSource KnownStyle;
+static StyleColorTable KnownStyleColors;
+
+static HRESULT
+ActiveStyleColor(LNT_COLOR_SET Set, LNT_COLOR_ROLE Role, COLORREF *Color)
+{
+    StyleColorTable Table;
+    HLNTSTYLE Style = NULL;
+    StyleColorSource Inputs;
+    HRESULT Result;
+    bool HasInputs, Known = false;
+
+    HasInputs = Inputs.Read();
+    if (HasInputs)
+    {
+        AcquireSRWLockShared(&StyleColorLock);
+        Known = Inputs.Same(KnownStyle);
+        if (Known)
+            *Color = KnownStyleColors[Set][Role];
+        ReleaseSRWLockShared(&StyleColorLock);
+    }
+    if (Known)
+        return S_OK;
     Result = LntThemeOpenActiveStyle(0, &Style);
     if (Result != S_OK)
         return Result;
-    Result = LntThemeGetSchemeColor(Style->Colors, Set, LntColorStateActive, Role, Color);
+    for (UINT i = 0; i < LntColorSetCount && Result == S_OK; i++)
+    {
+        for (UINT j = 0; j < LntColorRoleCount && Result == S_OK; j++)
+            Result = LntThemeGetSchemeColor(Style->Colors, (LNT_COLOR_SET)i, LntColorStateActive, (LNT_COLOR_ROLE)j,
+                                            &Table[i][j]);
+    }
     LntThemeCloseStyle(Style);
-    return Result;
+    if (Result != S_OK)
+        return Result;
+    *Color = Table[Set][Role];
+    if (HasInputs)
+    {
+        AcquireSRWLockExclusive(&StyleColorLock);
+        std::swap(KnownStyle, Inputs);
+        CopyMemory(KnownStyleColors, Table, sizeof(Table));
+        ReleaseSRWLockExclusive(&StyleColorLock);
+    }
+    return S_OK;
+}
+
+extern "C" HRESULT WINAPI
+LntThemeGetActiveStyleColor(LNT_COLOR_SET Set, LNT_COLOR_ROLE Role, COLORREF *Color)
+{
+    if (!Color || (UINT)Set >= LntColorSetCount || (UINT)Role >= LntColorRoleCount)
+        return E_INVALIDARG;
+    try
+    {
+        return ActiveStyleColor(Set, Role, Color);
+    }
+    catch (...)
+    {
+        return E_OUTOFMEMORY;
+    }
 }
 
 extern "C" HRESULT WINAPI

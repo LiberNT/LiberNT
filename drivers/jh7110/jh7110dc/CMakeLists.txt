@@ -5,10 +5,10 @@
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 #
 
-include(${REACTOS_SOURCE_DIR}/sdk/lib/drivers/softgpu/softgpu.cmake)
+include(${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/softgpu/softgpu.cmake)
 spec2def(jh7110dc.sys ${SOFTGPU_ENGINE_SPEC} ADD_IMPORTLIB)
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/lib/drivers/jh7110disp)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/jh7110disp)
 
 add_library(jh7110dc MODULE
     platform_jh7110.c
@@ -18,6 +18,6 @@ add_library(jh7110dc MODULE
 set_module_type(jh7110dc kernelmodedriver)
 target_link_libraries(jh7110dc softgpu_engine displib jh7110disp)
 add_importlibs(jh7110dc ntoskrnl hal)
-add_cd_file(TARGET jh7110dc DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET jh7110dc DESTINATION libernt/system32/drivers FOR all)
 add_driver_inf(jh7110dc jh7110dc.inf)
 add_registry_inf(jh7110dc_reg.inf)

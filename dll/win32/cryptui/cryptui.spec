@@ -33,7 +33,7 @@
 33 stdcall CryptUIWizDigitalSign(long long wstr ptr ptr)
 34 stdcall CryptUIWizExport(long ptr wstr ptr ptr)
 35 stub CryptUIWizFreeCertRequestNoDS
-36 stub CryptUIWizFreeDigitalSignContext
+36 stdcall CryptUIWizFreeDigitalSignContext(ptr)
 37 stdcall CryptUIWizImport(long ptr wstr ptr ptr)
 38 stub CryptUIWizQueryCertRequestNoDS
 39 stub CryptUIWizSubmitCertRequestNoDS

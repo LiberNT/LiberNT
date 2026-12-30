@@ -2729,7 +2729,7 @@
     /* allocate memory based on empirical estimate from CJK fonts */
     estimate = ( ras.bTop + ras.bRight ) * 8UL +
                80UL * sizeof ( TProfile ) / sizeof ( Long );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ( estimate < FT_MAX_BLACK_POOL )
       estimate = FT_MAX_BLACK_POOL;
 #else
@@ -2749,7 +2749,7 @@
         FT_FREE( ras.buff );
       }
     }
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     else
     {
       Long  buffer[FT_MAX_BLACK_POOL];  /* stack allocation */

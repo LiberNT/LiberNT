@@ -43,6 +43,7 @@ HRESULT Native12Fence::Initialize(UINT64 initial_value, D3D12_FENCE_FLAGS creati
     if (!device->kernel_callbacks.pfnCreateSynchronizationObject2Cb) return E_NOINTERFACE;
     D3DDDICB_CREATESYNCHRONIZATIONOBJECT2 create = {};
     create.Info.Type = D3DDDI_MONITORED_FENCE;
+    create.Info.Flags.NoGPUAccess = 1;
     create.Info.MonitoredFence.InitialFenceValue = initial_value;
     create.Info.MonitoredFence.EngineAffinity = 1;
     /* TODO: D3D12_FENCE_FLAG_SHARED_CROSS_ADAPTER fences on another adapter */
@@ -128,11 +129,17 @@ D3D12_FENCE_FLAGS STDMETHODCALLTYPE Native12Fence::GetCreationFlags()
 
 UINT64 STDMETHODCALLTYPE Native12Fence::GetCompletedValue()
 {
+    if (d3d12_runtime_device_removed(&device->validation)) return ~0ull;
     return *value;
 }
 
 HRESULT STDMETHODCALLTYPE Native12Fence::SetEventOnCompletion(UINT64 fence_value, HANDLE event)
 {
+    if (d3d12_runtime_device_removed(&device->validation))
+    {
+        if (event) SetEvent(event);
+        return S_OK;
+    }
     if (!device->kernel_callbacks.pfnWaitForSynchronizationObjectFromCpuCb) return E_NOINTERFACE;
     D3DDDICB_WAITFORSYNCHRONIZATIONOBJECTFROMCPU wait = {};
     wait.ObjectCount = 1;
@@ -160,7 +167,7 @@ static BOOL Native12VideoListTypeSupported(void *context, D3D12_COMMAND_LIST_TYP
     switch (type)
     {
         case D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE:
-            return device->EnsureVideo() && (!queue || device->video_decode_engine);
+            return device->EnsureVideo() && (!queue || device->video_areas.VideoDecodeSupport);
         case D3D12_COMMAND_LIST_TYPE_VIDEO_PROCESS:
             return device->EnsureVideoProcess();
         case D3D12_COMMAND_LIST_TYPE_VIDEO_ENCODE:
@@ -170,23 +177,51 @@ static BOOL Native12VideoListTypeSupported(void *context, D3D12_COMMAND_LIST_TYP
     }
 }
 
+static HRESULT Native12CheckFeature(void *context, D3D12_FEATURE feature, void *data, UINT size)
+{
+    return static_cast<Native12Device *>(context)->CheckFeatureSupport(feature, data, size);
+}
+
 const struct d3d12_runtime_callbacks Native12RuntimeCallbacks =
 {
     Native12VideoListTypeSupported,
+    Native12CheckFeature,
 };
 
-HRESULT Native12CommandQueue::Initialize(const D3D12_COMMAND_QUEUE_DESC *input)
+static D3D12DDIARG_CREATECOMMANDQUEUE_0050 Native12QueueArgs(const D3D12_COMMAND_QUEUE_DESC &desc)
 {
-    desc = *input;
-    if (!desc.NodeMask) desc.NodeMask = 1;
     D3D12DDIARG_CREATECOMMANDQUEUE_0050 args = {};
     args.QueueFlags = Native12QueueFlags(desc.Type);
     args.NodeMask = desc.NodeMask ? desc.NodeMask : 1;
     if (desc.Priority == D3D12_COMMAND_QUEUE_PRIORITY_GLOBAL_REALTIME)
         args.QueueCreationFlags = D3D12DDI_COMMAND_QUEUE_CREATION_FLAG_GLOBAL_REALTIME_PRIORITY;
-    SIZE_T size = device->functions.pfnCalcPrivateCommandQueueSize(device->driver_device, &args);
-    driver.pDrvPrivate = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size ? size : 1);
-    if (!driver.pDrvPrivate) return E_OUTOFMEMORY;
+    return args;
+}
+
+Native12CommandQueue::Native12CommandQueue(Native12Device *owner) : Native12Child(owner)
+{
+    driver.pDrvPrivate = reinterpret_cast<BYTE *>(this) + Native12PartOffset<Native12CommandQueue>();
+}
+
+HRESULT Native12CommandQueue::Create(Native12Device *device, const D3D12_COMMAND_QUEUE_DESC *input,
+        Native12CommandQueue **out)
+{
+    const D3D12DDIARG_CREATECOMMANDQUEUE_0050 args = Native12QueueArgs(*input);
+    const Native12DriverPart part = { Native12PartOffset<Native12CommandQueue>(),
+            device->functions.pfnCalcPrivateCommandQueueSize(device->driver_device, &args) };
+    Native12CommandQueue *queue = new (part) Native12CommandQueue(device);
+    if (!queue) return E_OUTOFMEMORY;
+    HRESULT hr = queue->Initialize(input);
+    if (FAILED(hr)) queue->Release();
+    else *out = queue;
+    return hr;
+}
+
+HRESULT Native12CommandQueue::Initialize(const D3D12_COMMAND_QUEUE_DESC *input)
+{
+    desc = *input;
+    if (!desc.NodeMask) desc.NodeMask = 1;
+    const D3D12DDIARG_CREATECOMMANDQUEUE_0050 args = Native12QueueArgs(desc);
     D3D12DDI_HRTCOMMANDQUEUE runtime = {};
     runtime.handle = this;
     AcquireSRWLockExclusive(&device->queue_lock);
@@ -220,15 +255,16 @@ Native12CommandQueue::~Native12CommandQueue()
         }
         ReleaseSRWLockExclusive(&device->queue_lock);
     }
-    if (driver.pDrvPrivate) HeapFree(GetProcessHeap(), 0, driver.pDrvPrivate);
 }
 
-void Native12CommandQueue::AddContext(HANDLE context)
+void Native12CommandQueue::AddContext(HANDLE context, UINT node)
 {
     AcquireSRWLockExclusive(&context_lock);
+    if (!context_count) clock_node = node;
     if (context_count < ARRAYSIZE(contexts))
     {
         contexts[context_count] = context;
+        context_nodes[context_count] = node;
         ++context_count;
     }
     else WARN("Queue %p has no room to track context %p.\n", this, context);
@@ -242,7 +278,12 @@ void Native12CommandQueue::RemoveContext(HANDLE context)
     {
         if (contexts[i] != context) continue;
         --context_count;
-        for (UINT j = i; j < context_count; ++j) contexts[j] = contexts[j + 1];
+        for (UINT j = i; j < context_count; ++j)
+        {
+            contexts[j] = contexts[j + 1];
+            context_nodes[j] = context_nodes[j + 1];
+        }
+        if (context_count) clock_node = context_nodes[0];
         break;
     }
     ReleaseSRWLockExclusive(&context_lock);
@@ -257,9 +298,9 @@ UINT Native12CommandQueue::WaitContexts(HANDLE *out)
     return count;
 }
 
-void Native12QueueAddContext(HANDLE queue, HANDLE context)
+void Native12QueueAddContext(HANDLE queue, HANDLE context, UINT node)
 {
-    if (queue) static_cast<Native12CommandQueue *>(queue)->AddContext(context);
+    if (queue) static_cast<Native12CommandQueue *>(queue)->AddContext(context, node);
 }
 
 void Native12QueueRemoveContext(HANDLE queue, HANDLE context)
@@ -339,9 +380,18 @@ void STDMETHODCALLTYPE Native12CommandQueue::ExecuteCommandLists(UINT count, ID3
         ExecuteVideoLists(count, lists);
         return;
     }
-    for (UINT i = 0; i < count; ++i)
+    bool suspended = false;
+    for (UINT i = 0; i <= count; ++i)
     {
-        if (static_cast<Native12CommandList *>(static_cast<ID3D12GraphicsCommandList *>(lists[i]))->recording)
+        bool valid = !suspended;
+        if (i < count)
+        {
+            const Native12CommandList *list = lists[i]->GetType() == desc.Type
+                    ? static_cast<Native12CommandList *>(static_cast<ID3D12GraphicsCommandList *>(lists[i])) : NULL;
+            valid = list && !list->recording && SUCCEEDED(list->error) && (!list->pass_resumed || suspended);
+            if (valid) suspended = (suspended && !list->pass_resumed) || list->pass_suspended;
+        }
+        if (!valid)
         {
             InterlockedCompareExchange(reinterpret_cast<LONG *>(&device->removed_reason), DXGI_ERROR_INVALID_CALL,
                     S_OK);
@@ -416,10 +466,10 @@ HRESULT STDMETHODCALLTYPE Native12CommandQueue::Signal(ID3D12Fence *fence, UINT6
     Native12Fence *native = static_cast<Native12Fence *>(fence);
     /* TODO: linked adapters also call pfnSignalFence, masked by pfnGetImplicitPhysicalAdapterMask */
     AcquireSRWLockExclusive(&submit_lock);
-    if (FAILED(device->removed_reason))
+    if (d3d12_runtime_device_removed(&device->validation))
     {
         ReleaseSRWLockExclusive(&submit_lock);
-        return device->removed_reason;
+        return S_OK;
     }
 
     HANDLE targets[D3DDDI_MAX_BROADCAST_CONTEXT];
@@ -450,10 +500,10 @@ HRESULT STDMETHODCALLTYPE Native12CommandQueue::Wait(ID3D12Fence *fence, UINT64 
     Native12Fence *native = static_cast<Native12Fence *>(fence);
     /* TODO: linked adapters also call pfnWaitForFence, masked by pfnGetImplicitPhysicalAdapterMask */
     AcquireSRWLockExclusive(&submit_lock);
-    if (FAILED(device->removed_reason))
+    if (d3d12_runtime_device_removed(&device->validation))
     {
         ReleaseSRWLockExclusive(&submit_lock);
-        return device->removed_reason;
+        return S_OK;
     }
 
     HANDLE targets[D3DDDI_MAX_BROADCAST_CONTEXT];
@@ -473,22 +523,41 @@ HRESULT STDMETHODCALLTYPE Native12CommandQueue::Wait(ID3D12Fence *fence, UINT64 
     return hr;
 }
 
+HRESULT Native12CommandQueue::QueryClock(DXGK_GPUCLOCKDATA *clock)
+{
+    D3DKMT_QUERYCLOCKCALIBRATION query = {};
+    query.hAdapter = device->km_adapter;
+    AcquireSRWLockShared(&context_lock);
+    query.NodeOrdinal = clock_node;
+    ReleaseSRWLockShared(&context_lock);
+    NTSTATUS status = D3DKMTQueryClockCalibration(&query);
+    if (status < 0)
+    {
+        WARN("queue %p, node %u, no clock, status %#lx.\n", this, query.NodeOrdinal, status);
+        return E_FAIL;
+    }
+    *clock = query.ClockData;
+    return S_OK;
+}
+
 HRESULT STDMETHODCALLTYPE Native12CommandQueue::GetTimestampFrequency(UINT64 *frequency)
 {
-    LARGE_INTEGER counter;
+    DXGK_GPUCLOCKDATA clock;
+    HRESULT hr;
     if (!frequency) return E_INVALIDARG;
-    QueryPerformanceFrequency(&counter);
-    *frequency = counter.QuadPart;
+    if (FAILED(hr = QueryClock(&clock))) return hr;
+    *frequency = clock.GpuFrequency;
     return S_OK;
 }
 
 HRESULT STDMETHODCALLTYPE Native12CommandQueue::GetClockCalibration(UINT64 *gpu_timestamp, UINT64 *cpu_timestamp)
 {
-    LARGE_INTEGER counter;
+    DXGK_GPUCLOCKDATA clock;
+    HRESULT hr;
     if (!gpu_timestamp || !cpu_timestamp) return E_INVALIDARG;
-    QueryPerformanceCounter(&counter);
-    *gpu_timestamp = counter.QuadPart;
-    *cpu_timestamp = counter.QuadPart;
+    if (FAILED(hr = QueryClock(&clock))) return hr;
+    *gpu_timestamp = clock.GpuClockCounter;
+    *cpu_timestamp = clock.CpuClockCounter;
     return S_OK;
 }
 
@@ -600,10 +669,9 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandQueue(const D3D12_COMMAND
 {
     HRESULT hr = d3d12_runtime_check_command_queue(&validation, desc, out);
     if (hr != S_OK) return hr;
-    Native12CommandQueue *queue = new Native12CommandQueue(this);
-    if (!queue) return E_OUTOFMEMORY;
-    hr = queue->Initialize(desc);
-    if (SUCCEEDED(hr)) hr = queue->QueryInterface(iid, out);
+    Native12CommandQueue *queue;
+    if (FAILED(hr = Native12CommandQueue::Create(this, desc, &queue))) return hr;
+    hr = queue->QueryInterface(iid, out);
     queue->Release();
     return hr;
 }
@@ -628,6 +696,7 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateFence(UINT64 initial_value, D3D1
         return E_INVALIDARG;
     if (!out) return S_FALSE;
     *out = NULL;
+    if (d3d12_runtime_device_removed(&validation)) return DXGI_ERROR_DEVICE_REMOVED;
     Native12Fence *fence = new Native12Fence(this);
     if (!fence) return E_OUTOFMEMORY;
     HRESULT hr = fence->Initialize(initial_value, flags);

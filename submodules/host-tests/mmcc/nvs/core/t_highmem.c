@@ -259,7 +259,7 @@ HighMemUser(void)
         CHECK(MiPtTranslate(&Parent, Base + i * PAGE_SIZE, &Physical, NULL));
         CHECK((Physical >> PAGE_SHIFT) >= HM_DIRECT);
     }
-    CHECK(MI_ATOMIC_READ64(&Parent.PageFileFaults) == 64);
+    CHECK(MI_ATOMIC_READ64(&World.Paging.PageFile.PagesRead) == 64);
 
     CHECK(NT_SUCCESS(MiCloneAddressSpace(&Parent, &Child)));
     CHECK(NT_SUCCESS(UserWrite64(&World, 1, Base, 0xC0DE)));

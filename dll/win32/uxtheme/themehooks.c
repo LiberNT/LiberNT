@@ -30,6 +30,20 @@ typedef struct _WND_DATA_ENTRY
 
 static PWND_DATA_ENTRY g_WndDataBuckets[WND_DATA_BUCKETS];
 static SRWLOCK g_WndDataLock = SRWLOCK_INIT;
+static SRWLOCK g_ThemeChangeLock = SRWLOCK_INIT;
+static ULONG g_ThemeChange;
+
+static VOID
+ThemeReloadForChange(ULONG Change)
+{
+    AcquireSRWLockExclusive(&g_ThemeChangeLock);
+    if (!(Change & LNT_THEME_CHANGE_NAMED) || Change != g_ThemeChange)
+    {
+        UXTHEME_ReloadTheme(TRUE);
+        g_ThemeChange = Change;
+    }
+    ReleaseSRWLockExclusive(&g_ThemeChangeLock);
+}
 
 static PWND_DATA_ENTRY *
 ThemeWndDataBucket(HWND hWnd)
@@ -653,6 +667,11 @@ ThemePreWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, ULONG_PTR 
                 UserSetLightColorScheme(DwmSettingsReadColorScheme() == DWM_COLOR_SCHEME_LIGHT))
             {
                 EnumWindows(ThemeNotifyProcessColorScheme, 0);
+                if (!IsWindow(hWnd))
+                {
+                    *(LRESULT *)ret = 0;
+                    return TRUE;
+                }
             }
             if (wParam == SPI_SETDESKWALLPAPER && GetAncestor(hWnd, GA_ROOT) == hWnd)
                 UXTHEME_ApplyAdaptiveMica(hWnd);
@@ -676,7 +695,7 @@ ThemePreWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, ULONG_PTR 
             PWND_DATA pwndData = ThemeGetWndData(hWnd);
 
             if (GetAncestor(hWnd, GA_PARENT) == GetDesktopWindow())
-                UXTHEME_ReloadTheme(TRUE);
+                ThemeReloadForChange((ULONG)wParam);
 
             if (pwndData == NULL)
                 return 0;
@@ -708,6 +727,8 @@ ThemePreWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, ULONG_PTR 
             ThemeDwmUpdateThemedFrame(hWnd);
             if(UXTHEME_IsAppThemed() && (GetThemeAppProperties() & STAP_ALLOW_NONCLIENT))
                 ThemeCalculateCaptionButtonsPos(hWnd, NULL);
+            else
+                UXTHEME_ClearNonClientLiquidProperties(hWnd);
 
             pwndData->DirtyThemeRegion = TRUE;
             break;

@@ -349,6 +349,7 @@ USBH_FdoWWIrpIoCompletion(IN PDEVICE_OBJECT DeviceObject,
     NTSTATUS Status;
     KIRQL OldIrql;
     POWER_STATE PowerState;
+    IO_STATUS_BLOCK IoStatus;
     PIRP WakeIrp;
 
     DPRINT("USBH_FdoWWIrpIoCompletion: DeviceObject - %p, Irp - %p\n",
@@ -392,12 +393,23 @@ USBH_FdoWWIrpIoCompletion(IN PDEVICE_OBJECT DeviceObject,
 
         Status = STATUS_SUCCESS;
 
-        PoRequestPowerIrp(HubExtension->LowerPDO,
-                          IRP_MN_SET_POWER,
-                          PowerState,
-                          USBH_FdoPoRequestD0Completion,
-                          (PVOID)HubExtension,
-                          NULL);
+        IoStatus.Information = 0;
+        IoStatus.Status = PoRequestPowerIrp(HubExtension->LowerPDO,
+                                            IRP_MN_SET_POWER,
+                                            PowerState,
+                                            USBH_FdoPoRequestD0Completion,
+                                            (PVOID)HubExtension,
+                                            NULL);
+
+        /* Nobody else calls it for a request that was not sent */
+        if (!NT_SUCCESS(IoStatus.Status))
+        {
+            USBH_FdoPoRequestD0Completion(HubExtension->LowerPDO,
+                                          IRP_MN_SET_POWER,
+                                          PowerState,
+                                          HubExtension,
+                                          &IoStatus);
+        }
     }
 
     if (!WakeIrp)

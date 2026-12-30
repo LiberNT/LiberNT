@@ -168,21 +168,43 @@ WmiPutString(IWbemClassObject *Object, const WCHAR *Name, const WCHAR *Text)
     return hr;
 }
 
+HRESULT
+WmiNextRow(IEnumWbemClassObject *Enum, ULONG Row, IWbemClassObject **Object)
+{
+    ULONG Returned = 0;
+    HRESULT hr;
+
+    *Object = NULL;
+    hr = IEnumWbemClassObject_Next(Enum, 5000, 1, Object, &Returned);
+    if ((hr == S_OK || hr == WBEM_S_FALSE) && Returned == 1 && *Object)
+        return S_OK;
+    if (hr == WBEM_S_FALSE && !Returned && !*Object)
+        return WBEM_S_FALSE;
+
+    if (hr == WBEM_S_TIMEDOUT)
+    {
+        ok(0, "WMI timed out waiting for row %lu\n", Row);
+        hr = HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+    }
+    else
+        ok(0, "WMI row %lu: hr %#lx, returned %lu, object %p\n", Row, hr, Returned, *Object);
+    if (*Object)
+    {
+        IWbemClassObject_Release(*Object);
+        *Object = NULL;
+    }
+    return FAILED(hr) ? hr : E_UNEXPECTED;
+}
+
 LONG
 WmiCount(IEnumWbemClassObject *Enum, HRESULT *Last)
 {
     IWbemClassObject *Object;
     LONG Count = 0;
-    ULONG Returned;
     HRESULT hr;
 
-    for (;;)
+    while ((hr = WmiNextRow(Enum, Count, &Object)) == S_OK)
     {
-        Object = NULL;
-        Returned = 0;
-        hr = IEnumWbemClassObject_Next(Enum, WBEM_INFINITE, 1, &Object, &Returned);
-        if (Returned == 0)
-            break;
         IWbemClassObject_Release(Object);
         Count++;
     }
@@ -254,4 +276,28 @@ WmiRunSelf(const char *Test, const char *Mode, const char *Argument, HANDLE *Pro
     GetExitCodeProcess(Info.hProcess, &ExitCode);
     CloseHandle(Info.hProcess);
     return ExitCode;
+}
+
+void
+WmiCheckString(IWbemClassObject *Object, const WCHAR *Name, const WCHAR *Expected)
+{
+    WCHAR Text[256];
+
+    ok(WmiGetString(Object, Name, Text, ARRAYSIZE(Text)), "%ls is no string\n", Name);
+    ok(!_wcsicmp(Text, Expected), "%ls: %ls, expected %ls\n", Name, Text, Expected);
+}
+
+void
+WmiCheckEmpty(IWbemClassObject *Object, const WCHAR *Name, CIMTYPE Expected)
+{
+    CIMTYPE Type = 0;
+    VARIANT Value;
+    HRESULT hr;
+
+    VariantInit(&Value);
+    hr = IWbemClassObject_Get(Object, Name, 0, &Value, &Type, NULL);
+    ok(hr == S_OK, "Get(%ls) returned 0x%08lx\n", Name, hr);
+    ok(V_VT(&Value) == VT_NULL, "%ls has the variant type %u\n", Name, V_VT(&Value));
+    ok(Type == Expected, "%ls has the type %ld\n", Name, Type);
+    VariantClear(&Value);
 }

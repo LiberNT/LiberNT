@@ -160,7 +160,7 @@ void HashInsert(struct HashTable *table, GLuint key, void *data)
 
    /* alloc and insert new table entry */
    entry = (struct HashEntry *) calloc(sizeof(struct HashEntry), 1);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
    if (!entry)
        abort();
 #endif

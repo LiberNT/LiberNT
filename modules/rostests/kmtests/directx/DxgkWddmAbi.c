@@ -299,6 +299,26 @@ TestStartCapsValidation(VOID)
 }
 
 static VOID
+TestGpuMmuDeclaration(VOID)
+{
+    DXGK_VIDMMCAPS Caps;
+
+    Caps.Value = 0;
+    ok_bool_false(DxgkAdapterStartDeclaresGpuMmu(Caps.Value), "no capability");
+    Caps.SectionBackedPrimary = 1;
+    ok_bool_false(DxgkAdapterStartDeclaresGpuMmu(Caps.Value), "section backed primary only");
+    Caps.VirtualAddressingSupported = 1;
+    ok_bool_false(DxgkAdapterStartDeclaresGpuMmu(Caps.Value), "virtual addressing without GpuMmu");
+    Caps.IoMmuSupported = 1;
+    ok_bool_false(DxgkAdapterStartDeclaresGpuMmu(Caps.Value), "IoMmu only");
+    Caps.GpuMmuSupported = 1;
+    ok_bool_true(DxgkAdapterStartDeclaresGpuMmu(Caps.Value), "GpuMmu and IoMmu");
+    Caps.Value = 0;
+    Caps.GpuMmuSupported = 1;
+    ok_bool_true(DxgkAdapterStartDeclaresGpuMmu(Caps.Value), "GpuMmu only");
+}
+
+static VOID
 TestPresentAllocationListBinding(VOID)
 {
     DXGK_ALLOCATIONLIST List[DXGK_PRESENT_MAX_INDEX + 1];
@@ -569,6 +589,7 @@ START_TEST(DxgkWddmAbi)
     TestVsyncControlDdiSelection();
     TestVsyncControlStatus();
     TestNativeFenceStatus();
+    TestGpuMmuDeclaration();
     TestInitDataRequiredMembers();
     TestInitDataOracle();
 

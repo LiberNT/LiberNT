@@ -112,7 +112,7 @@ Ext4DispatchCleanup(
     if (!Fcb->Directory && !Fcb->Volume) FsRtlFastUnlockAll(&Fcb->FileLock, FileObject, IoGetRequestorProcess(Irp), NULL);
 
     if (Ccb->DeleteOnClose && !Fcb->Volume && !Fcb->Orphaned && !Vcb->Dismounted)
-        Ext4MarkDeletePending(Fcb, Ccb, FileObject, TRUE);
+        Ext4MarkDeletePending(Fcb, Ccb, FileObject, TRUE, Ccb->IgnoreReadOnlyOnClose);
 
     IoRemoveShareAccess(FileObject, &Fcb->ShareAccess);
 
@@ -125,6 +125,7 @@ Ext4DispatchCleanup(
 
     ASSERT(Fcb->OpenHandles > 0);
     ASSERT(Vcb->OpenHandles > 0);
+    if (!Fcb->Volume) RemoveEntryList(&Ccb->OpenEntry);
     Fcb->OpenHandles--;
     Vcb->OpenHandles--;
 
@@ -167,7 +168,7 @@ Ext4DispatchClose(
     {
         ASSERT(Ccb->Signature == EXT4_CCB_SIGNATURE);
         if (Ccb->SearchPattern.Buffer != NULL) ExFreePoolWithTag(Ccb->SearchPattern.Buffer, TAG_EXT4);
-        if (Ccb->AllocatedName != NULL) ExFreePoolWithTag(Ccb->AllocatedName, TAG_EXT4);
+        Ext4ReleaseRenameName(Ccb->AllocatedName);
         Ccb->Signature = 0;
         ExFreePoolWithTag(Ccb, TAG_EXT4);
         FileObject->FsContext2 = NULL;

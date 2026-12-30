@@ -215,6 +215,7 @@ UpdateDriverForPlugAndPlayDevicesW(
     BOOL ret = FALSE, Wow64 = FALSE;
     BOOL Stopped, StopVetoed, Installed;
     ULONG Status, Problem;
+    DWORD InstallError = ERROR_SUCCESS;
 
     DevInstData.hDevInfo = INVALID_HANDLE_VALUE;
 
@@ -357,6 +358,7 @@ UpdateDriverForPlugAndPlayDevicesW(
         if (!SearchDriver(&DevInstData, NULL, FullInfPath))
         {
             TRACE("SearchDriver() failed with error 0x%x\n", GetLastError());
+            FoundCurrentDriver = TRUE;
             continue;
         }
 
@@ -399,6 +401,9 @@ UpdateDriverForPlugAndPlayDevicesW(
         //if (!InstallCurrentDriver(&DevInstData))
         if (!Installed && GetLastError() != ERROR_PRIVILEGE_NOT_HELD)
         {
+            /* FIXME: the first failure should end the update and be its result, even after another device was updated */
+            if (InstallError == ERROR_SUCCESS)
+                InstallError = GetLastError();
             continue;
         }
 
@@ -412,6 +417,10 @@ UpdateDriverForPlugAndPlayDevicesW(
     {
         SetLastError(NO_ERROR);
         ret = TRUE;
+    }
+    else if (InstallError != ERROR_SUCCESS)
+    {
+        SetLastError(InstallError);
     }
     else if (FoundCurrentDriver)
     {

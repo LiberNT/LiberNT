@@ -135,10 +135,27 @@ NetworkLogon(
     return Logon;
 }
 
+static DWORD SetBlankPasswordLimit(const DWORD *Limit, DWORD *Old)
+{
+    HKEY Key;
+    DWORD Error, Size = sizeof(*Old);
+
+    Error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\Lsa", 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &Key);
+    if (Error)
+        return Error;
+    if (Old && RegQueryValueExW(Key, L"LimitBlankPasswordUse", NULL, NULL, (BYTE *)Old, &Size))
+        *Old = 1;
+    Error = RegSetValueExW(Key, L"LimitBlankPasswordUse", 0, REG_DWORD, (const BYTE *)Limit, sizeof(*Limit));
+    RegCloseKey(Key);
+    return Error;
+}
+
+/* FIXME: a run that is cut off leaves the user accounts and the blank password limit changed */
 START_TEST(LogonUserNetwork)
 {
     LOGON_RESULT Logon;
     NET_API_STATUS Status;
+    DWORD Limit, OldLimit, Error;
 
     Status = AddUser(TEST_USER, TEST_PASSWORD);
     if (Status == ERROR_ACCESS_DENIED)
@@ -164,9 +181,19 @@ START_TEST(LogonUserNetwork)
     ok(!Logon.Result, "network logon with a wrong password succeeded\n");
     ok(Logon.Error == ERROR_LOGON_FAILURE, "error %lu\n", Logon.Error);
 
+    Limit = 1;
+    Error = SetBlankPasswordLimit(&Limit, &OldLimit);
+    ok(Error == ERROR_SUCCESS, "setting the blank password limit failed %lu\n", Error);
     Logon = NetworkLogon(TEST_BLANK_USER, L".", L"");
     ok(!Logon.Result, "network logon with a blank password succeeded\n");
     ok(Logon.Error == ERROR_ACCOUNT_RESTRICTION, "error %lu\n", Logon.Error);
+
+    Limit = 0;
+    Error = SetBlankPasswordLimit(&Limit, NULL);
+    ok(Error == ERROR_SUCCESS, "clearing the blank password limit failed %lu\n", Error);
+    Logon = NetworkLogon(TEST_BLANK_USER, L".", L"");
+    ok(Logon.Result, "network logon with a blank password and no limit failed %lu\n", Logon.Error);
+    SetBlankPasswordLimit(&OldLimit, NULL);
 
     NetUserDel(NULL, TEST_BLANK_USER);
     NetUserDel(NULL, TEST_USER);

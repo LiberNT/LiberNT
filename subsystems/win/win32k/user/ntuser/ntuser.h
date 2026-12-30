@@ -43,6 +43,8 @@ extern ATOM AtomDDETrack;
 extern ATOM AtomQOS;
 extern ATOM AtomImeLevel;
 extern ATOM AtomTouchWindow;
+extern ATOM AtomSnapQuarter;
+extern ATOM AtomSnapPlace;
 extern ATOM AtomDwmDarkMode;
 extern ATOM AtomDwmSystemBackdropType;
 extern ATOM AtomDwmUxthemeBackdropType;
@@ -57,6 +59,7 @@ extern ATOM AtomDwmBackdropNcExtendLeft;
 extern ATOM AtomDwmBackdropNcExtendRight;
 extern ATOM AtomDwmBackdropNcExtendBottom;
 extern ATOM AtomDwmFrameAlpha;
+extern ATOM AtomDwmOpaqueFramePaint;
 extern ATOM AtomDwmResizeOnlyFrame;
 extern ATOM AtomDwmCaptionClose;
 extern ATOM AtomDwmCaptionMaximize;
@@ -64,11 +67,13 @@ extern ATOM AtomDwmCaptionMinimize;
 extern ATOM AtomDwmCaptionRow;
 extern ATOM AtomDwmCaptionState;
 extern ATOM AtomDwmSheetOfGlass;
+extern ATOM AtomDwmDirectPresent;
 extern ATOM AtomDwmCornerRadius;
 extern ATOM AtomDwmBackdropGlass;
 extern ATOM AtomDwmCornerPreference;
 extern ATOM AtomDwmThemedFrame;
 extern ATOM AtomDwmNcRenderingPolicy;
+extern ATOM AtomDwmCloak;
 extern ATOM AtomDwmNcRtlLayout;
 extern ATOM AtomDwmBorderColor;
 extern ATOM AtomDwmCaptionColor;
@@ -81,6 +86,8 @@ extern ATOM AtomDwmOpenTransitionCurve;
 extern ATOM AtomDwmMenuTransition;
 extern ATOM AtomDwmMenuTransitionCurve;
 extern ATOM AtomDwmCompositionHold;
+extern ATOM AtomDwmShellHold;
+extern ATOM AtomDwmAnimationScale;
 extern ATOM AtomDwmWallpaperDim;
 extern ATOM AtomDwmGlassClip;
 extern ATOM AtomDwmCloseTransition;
@@ -156,5 +163,23 @@ co_UserProcessDisplayConfigurationUpdate(VOID);
 VOID
 NTAPI
 UserQueueDisplayDetach(VOID);
+
+VOID
+UserForgetDepartedWindow(
+    _In_ HWND hwnd);
+
+BOOL
+UserGetDepartedRect(
+    _In_ PWND pWnd,
+    _Out_ PRECTL prcl);
+
+VOID
+UserPlaceDepartedWindow(
+    _In_ PWND pWnd,
+    _Inout_ PRECTL prcl);
+
+BOOL
+co_UserReturnWindowToMonitor(
+    _In_ PWND pWnd);
 
 /* EOF */

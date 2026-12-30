@@ -24,7 +24,7 @@
 #include "dmo.h"
 #include "wmcodecdsp.h"
 #include "uuids.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "propsys.h"
 #include "mferror.h"
 #endif
@@ -792,7 +792,7 @@ static void test_media_types(void)
     IMediaObject_Release(dmo);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define check_output(a, b, c, d, e, f, g) check_output_(__LINE__, a, b, c, d, e, f, g)
 static void check_output_(int line, IMediaObject *dmo, struct test_buffer *outbuf, HRESULT expect_hr,
         DWORD expect_len, DWORD expect_status, REFERENCE_TIME expect_time, REFERENCE_TIME expect_length)
@@ -980,7 +980,7 @@ START_TEST(mp3dmod)
     test_aggregation();
     test_stream_info();
     test_media_types();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     test_framing();
     test_property_store();
 #endif
