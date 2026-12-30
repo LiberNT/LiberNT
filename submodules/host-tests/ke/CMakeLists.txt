@@ -157,6 +157,21 @@ add_test(NAME ke.apc_delivery_order COMMAND ke_apc_delivery_order)
 add_test(NAME ke.apc_delivery_order_control COMMAND ke_apc_delivery_order lose-interrupts)
 set_tests_properties(ke.apc_delivery_order_control PROPERTIES WILL_FAIL TRUE)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm64_service_leave.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/include/internal/arm64/ke.h
+    FUNCTIONS KiLeaveServiceException)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm64_service_exit.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/arm64/usercall.c
+    FUNCTIONS KiExceptionExit)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm64_service_frame_code.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/arm64/trapc.c
+    FUNCTIONS KiArm64LinkServiceFrame? KiArm64HandleSystemService KiArm64DeliverServiceUserApc KiArm64UserServiceInstruction
+              KiArm64UserServiceDispatch KiArm64UserServiceComplete)
+add_executable(ke_arm64_service_frame t_arm64_service_frame.c
+    ${CMAKE_CURRENT_BINARY_DIR}/arm64_service_leave.h
+    ${CMAKE_CURRENT_BINARY_DIR}/arm64_service_exit.h
+    ${CMAKE_CURRENT_BINARY_DIR}/arm64_service_frame_code.h)
+target_compile_options(ke_arm64_service_frame PRIVATE -std=gnu11 -Wall)
+target_include_directories(ke_arm64_service_frame PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ke.arm64_service_frame COMMAND ke_arm64_service_frame ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/arm64/trapvec.S)
+
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
     find_program(KE_ARM64_CLANG NAMES clang)
     find_program(KE_ARM64_LD NAMES ld.lld)
