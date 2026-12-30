@@ -8,6 +8,7 @@
 #include "drivers/usb/usbport/usbport.h"
 #include "usbport_endpoint.h"
 #include "drivers/usb/usbport/abort.c"
+#include "drivers/usb/usbport/complete.c"
 #include "drivers/usb/usbport/irpqueue.c"
 #include "drivers/usb/usbport/queue.c"
 #include "drivers/usb/usbport/usbport.c"

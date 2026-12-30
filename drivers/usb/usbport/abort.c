@@ -60,7 +60,7 @@ USBPORT_FlushCancelList(
         else if (Transfer->Flags & TRANSFER_FLAG_TIMED_OUT)
             Status = USBD_STATUS_TIMEOUT;
 
-        USBPORT_CompleteTransferSafe(Transfer, Status);
+        USBPORT_CompleteTransfer(Transfer, Status);
     }
 
     USBPORT_FlushAbortList(Endpoint);

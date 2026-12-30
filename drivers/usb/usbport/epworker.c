@@ -60,12 +60,14 @@ USBPORT_TakeTransferBack(
         Transfer->CompletedTransferLen = CompletedLength;
     }
 
-    RemoveEntryList(&Transfer->TransferLink);
-
     if (Transfer->Flags & TRANSFER_FLAG_SPLITED)
+    {
         USBPORT_CancelSplitTransfer(Transfer);
-    else
-        InsertTailList(&Endpoint->CancelList, &Transfer->TransferLink);
+        return TRUE;
+    }
+
+    RemoveEntryList(&Transfer->TransferLink);
+    InsertTailList(&Endpoint->CancelList, &Transfer->TransferLink);
 
     return TRUE;
 }
@@ -160,6 +162,27 @@ USBPORT_FailTransfer(
         USBPORT_QueueDoneTransfer(Transfer, Status, TRUE);
 }
 
+/* Transfers of one stream keep their order, those of different streams do not wait. Waiting is in front of Transfer */
+static
+BOOLEAN
+USBPORT_IsStreamWaiting(
+    _In_ PUSBPORT_TRANSFER Waiting,
+    _In_ PUSBPORT_TRANSFER Transfer)
+{
+    while (Waiting != Transfer)
+    {
+        if (Waiting->TransferParameters.Reserved2 == Transfer->TransferParameters.Reserved2 &&
+            !(Waiting->Flags & (TRANSFER_FLAG_SUBMITED | TRANSFER_FLAG_COMPLETED)))
+        {
+            return TRUE;
+        }
+
+        Waiting = CONTAINING_RECORD(Waiting->TransferLink.Flink, USBPORT_TRANSFER, TransferLink);
+    }
+
+    return FALSE;
+}
+
 /* Returns the state that the endpoint needs next: transfers are only taken back from a paused endpoint */
 static
 ULONG
@@ -170,7 +193,8 @@ USBPORT_SendTransfers(
     PUSBPORT_REGISTRATION_PACKET Packet = &FdoExtension->MiniPortInterface->Packet;
     ULONG TransferType = Endpoint->EndpointProperties.TransferType;
     BOOLEAN TakesSeveral;
-    BOOLEAN IsInFlight = FALSE;
+    PUSBPORT_TRANSFER InFlight = NULL;
+    PUSBPORT_TRANSFER Waiting = NULL;
     PUSBPORT_TRANSFER Transfer;
     MPSTATUS MpStatus;
     PLIST_ENTRY Entry;
@@ -190,11 +214,29 @@ USBPORT_SendTransfers(
 
         if (!(Transfer->Flags & TRANSFER_FLAG_SUBMITED))
         {
+            if (Waiting && USBPORT_IsStreamWaiting(Waiting, Transfer))
+                continue;
+
+            if (Transfer->Flags & TRANSFER_FLAG_SPLITED)
+            {
+                /* A part that ends short is the end of its request, so the next one waits until it has ended */
+                if (InFlight && InFlight->ParentTransfer == Transfer->ParentTransfer)
+                {
+                    if (!Waiting)
+                        Waiting = Transfer;
+
+                    continue;
+                }
+
+                if (USBPORT_IsPartCompleted(Transfer))
+                    continue;
+            }
+
             if (!USBPORT_SubmitTransfer(FdoExtension, Endpoint, Transfer, &MpStatus))
                 continue;
 
             /* The miniport asks for another visit once it has room again */
-            if (MpStatus == MP_STATUS_BUSY || (MpStatus == MP_STATUS_NO_RESOURCES && IsInFlight))
+            if (MpStatus == MP_STATUS_BUSY || (MpStatus == MP_STATUS_NO_RESOURCES && InFlight))
                 break;
 
             if (MpStatus != MP_STATUS_SUCCESS)
@@ -209,7 +251,7 @@ USBPORT_SendTransfers(
         if (!TakesSeveral)
             break;
 
-        IsInFlight = TRUE;
+        InFlight = Transfer;
     }
 
     return USBPORT_ENDPOINT_ACTIVE;

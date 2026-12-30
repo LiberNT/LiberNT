@@ -8,7 +8,8 @@
 #include "drivers/usb/usbport/usbport.h"
 #include <hostatomic.h>
 #include "drivers/usb/usbport/usbport.c"
-#include "drivers/usb/usbport/trfsplit.c"
+#include "drivers/usb/usbport/complete.c"
+#include "drivers/usb/usbport/split.c"
 #include <hostrt.h>
 
 static struct
@@ -74,10 +75,6 @@ int main(void)
     Check("splitting a transfer", TRANSFER_FLAG_HIGH_SPEED | TRANSFER_FLAG_PARENT);
     HOST_CHECK(CONTAINING_RECORD(Parts.Flink, USBPORT_TRANSFER, TransferLink)->Flags & TRANSFER_FLAG_SPLITED);
 
-    Start(TRANSFER_FLAG_COMPLETED | TRANSFER_FLAG_SUBMITED);
-    USBPORT_ResetTransferForResubmit(Transfer);
-    Check("preparing a transfer to be sent again", TRANSFER_FLAG_REUSABLE);
-
     Transfer->TransferParameters.TransferBufferLength = 8;
     Transfer->CompletedTransferLen = 8;
     Transfer->Urb = &Urb;
@@ -87,7 +84,7 @@ int main(void)
     Urb.UrbControlTransfer.TransferBufferLength = 8;
     Urb.UrbControlTransfer.hca.Reserved8[0] = Transfer;
     Start(TRANSFER_FLAG_COMPLETED | TRANSFER_FLAG_SUBMITED);
-    USBPORT_CompleteTransfer(&Urb, USBD_STATUS_SUCCESS);
+    USBPORT_CompleteTransfer(Transfer, USBD_STATUS_SUCCESS);
     HOST_CHECK(Endpoint.ReusableTransfer == Transfer);
     Check("keeping a completed transfer for reuse", TRANSFER_FLAG_REUSABLE | TRANSFER_FLAG_SUBMITED);
 

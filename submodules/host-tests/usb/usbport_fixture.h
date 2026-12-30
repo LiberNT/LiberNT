@@ -10,11 +10,13 @@
 #include "drivers/usb/usbport/usbport.h"
 #include "usbport_endpoint.h"
 #include "drivers/usb/usbport/abort.c"
+#include "drivers/usb/usbport/complete.c"
+#include "drivers/usb/usbport/done.c"
 #include "drivers/usb/usbport/irpqueue.c"
 #include "drivers/usb/usbport/queue.c"
 #include "drivers/usb/usbport/usbport.c"
 #include "drivers/usb/usbport/iso.c"
-#include "drivers/usb/usbport/trfsplit.c"
+#include "drivers/usb/usbport/split.c"
 #include <hostrt.h>
 #include <pthread.h>
 #include <sched.h>
@@ -49,6 +51,7 @@ static char Calls[4096];
 static ULONG Signals, Waits, Buffers, PoolBlocks;
 static LONG FailBuffers;
 static VOID (*WaitHook)(VOID);
+static VOID (*EventHook)(PRKEVENT Event);
 static VOID (*AcquireHook)(PKSPIN_LOCK Lock);
 static VOID (*ReleaseHook)(PKSPIN_LOCK Lock);
 
@@ -277,6 +280,8 @@ LONG NTAPI KeSetEvent(PRKEVENT Event, KPRIORITY Increment, BOOLEAN Wait)
 {
     if (Event == &Controller.Extension.WorkerThreadEvent)
         Signals++;
+    else if (EventHook)
+        EventHook(Event);
     return 0;
 }
 
@@ -509,6 +514,7 @@ static VOID StartController(ULONG MiniportFlags, ULONG BusBandwidth)
     Signals = Waits = Buffers = PoolBlocks = 0;
     FailBuffers = HostPoolFailAfter = -1;
     WaitHook = NULL;
+    EventHook = NULL;
     AcquireHook = ReleaseHook = NULL;
     Calls[0] = 0;
 }
