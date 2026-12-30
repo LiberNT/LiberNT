@@ -22,6 +22,7 @@ list(APPEND SOURCE
     CheckEscapes.cpp
     CIDLData.cpp
     CMyComputer.cpp
+    ClassRegistryLimits.cpp
     CommandLineToArgvW.cpp
     ControlPanelItem.cpp
     CopyMoveToMenu.cpp
