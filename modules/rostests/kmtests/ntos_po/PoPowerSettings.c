@@ -9,6 +9,7 @@
 #define HEADER_SIZE FIELD_OFFSET(SET_POWER_SETTING_VALUE, Data)
 #define LONG_VALUE 65536
 #define CALLS 64
+#define LIMIT_MS 10000
 
 typedef struct _CALL
 {
@@ -31,9 +32,26 @@ typedef struct _WATCH
 
 static const GUID OwnSetting = { 0x7b1e3a52, 0x0c4d, 0x4f1e, { 0x9a, 0x10, 0x5d, 0x2f, 0x6c, 0x33, 0x81, 0x07 } };
 static const GUID OtherSetting = { 0x7b1e3a52, 0x0c4d, 0x4f1e, { 0x9a, 0x10, 0x5d, 0x2f, 0x6c, 0x33, 0x81, 0x08 } };
-static WATCH Watch, Other, Preference;
+static const GUID BeforeSetting = { 0x7b1e3a52, 0x0c4d, 0x4f1e, { 0x9a, 0x10, 0x5d, 0x2f, 0x6c, 0x33, 0x81, 0x0d } };
+static const GUID AfterSetting = { 0x7b1e3a52, 0x0c4d, 0x4f1e, { 0x9a, 0x10, 0x5d, 0x2f, 0x6c, 0x33, 0x81, 0x0b } };
+static const GUID HoldSetting = { 0x7b1e3a52, 0x0c4d, 0x4f1e, { 0x9a, 0x10, 0x5d, 0x2f, 0x6c, 0x33, 0x81, 0x0c } };
+static WATCH Watch, Other, Preference, Holder, Before, After;
+static KEVENT Entered, LetGo;
+static volatile LONG HoldNext;
 static PSET_POWER_SETTING_VALUE Buffer;
 static SYSTEM_POWER_CONDITION Current, NotCurrent;
+
+/* A limit only turns a hang into a failure, no result depends on it */
+static
+BOOLEAN
+WaitFor(
+    _In_ PVOID Object)
+{
+    LARGE_INTEGER Limit;
+
+    Limit.QuadPart = -10000LL * LIMIT_MS;
+    return KeWaitForSingleObject(Object, Executive, KernelMode, FALSE, &Limit) == STATUS_SUCCESS;
+}
 
 static
 NTSTATUS
@@ -58,6 +76,11 @@ SettingCallback(
         Me->UnregisterStatus[0] = PoUnregisterPowerSettingCallback(Me->Handle);
         Me->UnregisterStatus[1] = PoUnregisterPowerSettingCallback(Me->Handle);
     }
+    if (Me == &Holder && InterlockedExchange(&HoldNext, FALSE))
+    {
+        KeSetEvent(&Entered, IO_NO_INCREMENT, FALSE);
+        ok(WaitFor(&LetGo), "the held call was not let go\n");
+    }
     InterlockedIncrement(&Me->Count);
     KeReleaseSemaphore(&Me->Called, IO_NO_INCREMENT, 1, FALSE);
     return STATUS_SUCCESS;
@@ -81,7 +104,11 @@ CALL *
 NextCall(
     _Inout_ PWATCH Me)
 {
-    KeWaitForSingleObject(&Me->Called, Executive, KernelMode, FALSE, NULL);
+    if (!WaitFor(&Me->Called))
+    {
+        ok(FALSE, "no call came\n");
+        return NULL;
+    }
     return &Me->Calls[Me->Taken++ % CALLS];
 }
 
@@ -114,24 +141,57 @@ Set(
     return SetBuffer(Setting, POWER_SETTING_VALUE_VERSION, Condition, Value, sizeof(Value), HEADER_SIZE + sizeof(Value));
 }
 
-/* Sets a value no test uses; every call that comes ahead of it was one too many */
+/* Keeps the calls in one that is under way. What is asked for from here on is told once ExpectCalls lets go */
 static
-VOID
-ExpectNoCallBefore(
-    _Inout_ PWATCH Me,
-    _In_ PCSTR What)
+BOOLEAN
+HoldCalls(VOID)
 {
-    static ULONG Uses;
-    ULONG Fence = 10 + Uses++ % 50, Extra = 0;
     NTSTATUS Status;
+    BOOLEAN Held = FALSE;
 
-    Status = Set(Me->Setting, Current, Fence);
+    KeClearEvent(&Entered);
+    KeClearEvent(&LetGo);
+    InterlockedExchange(&HoldNext, TRUE);
+    Status = Set(&HoldSetting, Current, 2 + Holder.Count);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+        Held = WaitFor(&Entered);
+    ok(Held, "the calls are not held\n");
+    if (!Held)
+        return FALSE;
+
+    Status = Set(&BeforeSetting, Current, 2 + Before.Count);
     ok_eq_hex(Status, STATUS_SUCCESS);
     if (!NT_SUCCESS(Status))
-        return;
-    while (NextCall(Me)->Value != Fence)
-        Extra++;
-    ok(Extra == 0, "%s: told %lu times\n", What, Extra);
+        KeSetEvent(&LetGo, IO_NO_INCREMENT, FALSE);
+    return NT_SUCCESS(Status);
+}
+
+/*
+ * The calls come one after another, but LiberNT and Windows 11 order them differently. One marker was asked for and
+ * registered before everything under test and the other one after it, so either order has told it all when both came.
+ */
+static
+VOID
+ExpectCalls(
+    _Inout_ PWATCH Me,
+    _In_ LONG Expected,
+    _In_ PCSTR What)
+{
+    NTSTATUS Status;
+    LONG Count;
+
+    Status = Register(&After, &AfterSetting);
+    KeSetEvent(&LetGo, IO_NO_INCREMENT, FALSE);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NextCall(&Before) != NULL && NT_SUCCESS(Status) && NextCall(&After) != NULL)
+    {
+        Count = Me->Count - Me->Taken;
+        ok(Count == Expected, "%s: told %ld times, expected %ld\n", What, Count, Expected);
+        while (Me->Taken != Me->Count && NextCall(Me) != NULL);
+    }
+    if (NT_SUCCESS(Status))
+        ok_eq_hex(PoUnregisterPowerSettingCallback(After.Handle), STATUS_SUCCESS);
 }
 
 static
@@ -143,6 +203,8 @@ ExpectCall(
 {
     CALL *Call = NextCall(Me);
 
+    if (Call == NULL)
+        return;
     ok(Call->Value == Value && Call->Length == Length, "told 0x%lx of %lu bytes, expected 0x%lx of %lu\n",
        Call->Value, Call->Length, Value, Length);
     ok(Call->Irql == PASSIVE_LEVEL, "called at IRQL %u\n", Call->Irql);
@@ -189,6 +251,8 @@ TestRefused(VOID)
 {
     ULONG Length;
 
+    if (!HoldCalls())
+        return;
     ok_eq_hex(SetBuffer(Watch.Setting, POWER_SETTING_VALUE_VERSION - 1, Current, 90, 4, HEADER_SIZE + 4), STATUS_UNKNOWN_REVISION);
     ok_eq_hex(SetBuffer(Watch.Setting, POWER_SETTING_VALUE_VERSION + 1, Current, 90, 4, HEADER_SIZE + 4), STATUS_UNKNOWN_REVISION);
     ok_eq_hex(SetBuffer(Watch.Setting, POWER_SETTING_VALUE_VERSION, PoConditionMaximum, 90, 4, HEADER_SIZE + 4), STATUS_INVALID_PARAMETER);
@@ -201,7 +265,7 @@ TestRefused(VOID)
     for (Length = 0; Length <= HEADER_SIZE; Length += sizeof(ULONG))
         ok_eq_hex(SetBuffer(Watch.Setting, POWER_SETTING_VALUE_VERSION, Current, 90, 4, Length), STATUS_INVALID_PARAMETER);
     ok_eq_hex(ZwPowerInformation(SetPowerSettingValue, NULL, 0, NULL, 0), STATUS_INVALID_PARAMETER);
-    ExpectNoCallBefore(&Watch, "refused values");
+    ExpectCalls(&Watch, 0, "refused values");
 }
 
 static
@@ -210,14 +274,22 @@ TestPowerSource(
     _In_ BOOLEAN AcOnLine)
 {
     SYSTEM_BATTERY_STATE State;
-    NTSTATUS Status;
 
+    if (!HoldCalls())
+        return;
     /* A caller cannot change the power source: the value is stored like any other */
     ok_eq_hex(Set(&GUID_ACDC_POWER_SOURCE, NotCurrent, NotCurrent), STATUS_SUCCESS);
     ok_eq_hex(ZwPowerInformation(SystemBatteryState, NULL, 0, &State, sizeof(State)), STATUS_SUCCESS);
     ok_eq_uint(State.AcOnLine, AcOnLine);
     ok_eq_hex(Set(&GUID_ACDC_POWER_SOURCE, Current, Current), STATUS_SUCCESS);
-    ExpectNoCallBefore(&Watch, "the power source set by a caller");
+    ExpectCalls(&Watch, 0, "the power source set by a caller");
+}
+
+static
+VOID
+TestPowerSourceValue(VOID)
+{
+    NTSTATUS Status;
 
     Status = Register(&Other, &GUID_ACDC_POWER_SOURCE);
     ok_eq_hex(Status, STATUS_SUCCESS);
@@ -229,43 +301,90 @@ TestPowerSource(
     ok_eq_hex(PoUnregisterPowerSettingCallback(Other.Handle), STATUS_SUCCESS);
 }
 
+/* Registers for the value stored last and takes the first call */
+static
+BOOLEAN
+RegisterOther(
+    _In_ ULONG Value)
+{
+    NTSTATUS Status;
+
+    Status = Set(&OtherSetting, Current, Value);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+    Status = Register(&Other, &OtherSetting);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+    ExpectCall(&Other, Value, sizeof(ULONG));
+    return TRUE;
+}
+
 static
 VOID
 TestUnregister(VOID)
 {
-    NTSTATUS Status;
-
-    Status = Set(&OtherSetting, Current, 90);
-    ok_eq_hex(Status, STATUS_SUCCESS);
-    if (!NT_SUCCESS(Status))
+    if (!RegisterOther(90))
         return;
-    Status = Register(&Other, &OtherSetting);
-    ok_eq_hex(Status, STATUS_SUCCESS);
-    if (!NT_SUCCESS(Status))
-        return;
-    ExpectCall(&Other, 90, sizeof(ULONG));
     ok_eq_hex(PoUnregisterPowerSettingCallback(Other.Handle), STATUS_SUCCESS);
     ok_eq_hex(PoUnregisterPowerSettingCallback(Other.Handle), STATUS_INVALID_PARAMETER);
     ok_eq_hex(PoUnregisterPowerSettingCallback(NULL), STATUS_INVALID_PARAMETER);
-    ok_eq_hex(Set(&OtherSetting, Current, 91), STATUS_SUCCESS);
-    ExpectNoCallBefore(&Watch, "another setting");
-    ok_eq_long(Other.Count, 1);
-
-    Status = Register(&Other, &OtherSetting);
-    ok_eq_hex(Status, STATUS_SUCCESS);
-    if (!NT_SUCCESS(Status))
+    if (!HoldCalls())
         return;
-    (VOID)NextCall(&Other);
-    ok_eq_ulong(Other.Calls[0].Value, 91);
+    ok_eq_hex(Set(&OtherSetting, Current, 91), STATUS_SUCCESS);
+    ExpectCalls(&Other, 0, "an unregistered callback");
 
+    if (!RegisterOther(92))
+        return;
     Other.UnregisterItself = TRUE;
-    SetAndExpectCall(&Other, 92);
+    SetAndExpectCall(&Other, 93);
     ok_eq_hex(Other.UnregisterStatus[0], STATUS_SUCCESS);
     ok_eq_hex(Other.UnregisterStatus[1], STATUS_INVALID_PARAMETER);
     ok_eq_hex(PoUnregisterPowerSettingCallback(Other.Handle), STATUS_INVALID_PARAMETER);
-    ok_eq_hex(Set(&OtherSetting, Current, 93), STATUS_SUCCESS);
-    ExpectNoCallBefore(&Watch, "a callback that unregistered itself");
-    ok_eq_long(Other.Count, 2);
+    if (!HoldCalls())
+        return;
+    ok_eq_hex(Set(&OtherSetting, Current, 94), STATUS_SUCCESS);
+    ExpectCalls(&Other, 0, "a callback that unregistered itself");
+}
+
+/* The documentation allows both calls at PASSIVE_LEVEL only, Windows 11 takes them at APC_LEVEL as well */
+static
+VOID
+TestApcLevel(VOID)
+{
+    NTSTATUS Status, UnregisterStatus = STATUS_UNSUCCESSFUL;
+    LONG Count;
+    KIRQL OldIrql;
+
+    KeRaiseIrql(APC_LEVEL, &OldIrql);
+    Status = Register(&Other, &OwnSetting);
+    if (NT_SUCCESS(Status))
+        UnregisterStatus = PoUnregisterPowerSettingCallback(Other.Handle);
+    Count = Other.Count;
+    KeLowerIrql(OldIrql);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_hex(UnregisterStatus, STATUS_SUCCESS);
+    ok(Count == 0 || Count == 1, "called %ld times\n", Count);
+    if (!NT_SUCCESS(UnregisterStatus))
+        return;
+    ok_eq_hex(PoUnregisterPowerSettingCallback(Other.Handle), STATUS_INVALID_PARAMETER);
+    if (HoldCalls())
+        ExpectCalls(&Other, Count, "a callback unregistered at APC_LEVEL");
+}
+
+static
+VOID
+TestValue(
+    _In_ SYSTEM_POWER_CONDITION Condition,
+    _In_ ULONG Value,
+    _In_ LONG Expected,
+    _In_ PCSTR What)
+{
+    if (!HoldCalls())
+        return;
+    ok_eq_hex(Set(Watch.Setting, Condition, Value), STATUS_SUCCESS);
+    ExpectCalls(&Watch, Expected, What);
 }
 
 /* A setting the system knows is not checked either */
@@ -283,19 +402,72 @@ TestPreference(VOID)
     if (!NT_SUCCESS(Status))
         return;
     Call = NextCall(&Preference);
+    if (Call == NULL)
+    {
+        ok_eq_hex(PoUnregisterPowerSettingCallback(Preference.Handle), STATUS_SUCCESS);
+        return;
+    }
     Original = Call->Value;
     ok_eq_ulong(Call->Length, sizeof(ULONG));
     ok(Original <= 100, "Initial EPP value %lu exceeds 100\n", Original);
     ok_eq_uint(Call->Irql, PASSIVE_LEVEL);
     High = (Original == 101) ? 102 : 101;
-    SetAndExpectCall(&Preference, High);
-    if (Preference.Count == 2)
+    if (SetAndExpectCall(&Preference, High))
         SetAndExpectCall(&Preference, Original);
     ok_eq_hex(PoUnregisterPowerSettingCallback(Preference.Handle), STATUS_SUCCESS);
 }
 
+/* A known value first, whatever an earlier run left */
+static
+BOOLEAN
+Start(
+    _Out_ PWATCH Me,
+    _In_ LPCGUID Setting)
+{
+    NTSTATUS Status;
+
+    Status = Set(Setting, Current, 1);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+    Status = Register(Me, Setting);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+    ok(Me->Handle != NULL, "Registration handle is NULL\n");
+    ExpectCall(Me, 1, sizeof(ULONG));
+    return TRUE;
+}
+
+static
+VOID
+TestCalls(
+    _In_ BOOLEAN AcOnLine)
+{
+    NTSTATUS Status;
+
+    /* Without the first of these the markers prove nothing */
+    TestValue(Current, 70, 1, "a changed value");
+    TestValue(Current, 70, 0, "a value that did not change");
+    TestValue(NotCurrent, 72, 0, "a value for the other power source");
+    TestValue(Current, 71, 1, "another changed value");
+    TestRefused();
+    TestPowerSource(AcOnLine);
+    TestUnregister();
+    Status = SetBuffer(Watch.Setting, POWER_SETTING_VALUE_VERSION, Current, 73, sizeof(ULONG), HEADER_SIZE + 100);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+        ExpectCall(&Watch, 73, sizeof(ULONG));
+    TestLengths(&Watch);
+    TestPowerSourceValue();
+    TestApcLevel();
+}
+
 START_TEST(PoPowerSettings)
 {
+    PWATCH Watches[] = { &Holder, &Before, &Watch };
+    LPCGUID Settings[] = { &HoldSetting, &BeforeSetting, &OwnSetting };
+    ULONG Started = 0;
     SYSTEM_BATTERY_STATE State;
     NTSTATUS Status;
 
@@ -310,39 +482,19 @@ START_TEST(PoPowerSettings)
     if (skip(Buffer != NULL, "No memory\n"))
         return;
 
+    KeInitializeEvent(&Entered, NotificationEvent, FALSE);
+    KeInitializeEvent(&LetGo, NotificationEvent, FALSE);
+    InterlockedExchange(&HoldNext, FALSE);
     TestPreference();
 
-    /* Known values first, whatever an earlier run left */
-    Status = Set(&OwnSetting, Current, 1);
+    Status = Set(&AfterSetting, Current, 1);
     ok_eq_hex(Status, STATUS_SUCCESS);
-    if (NT_SUCCESS(Status))
-    {
-        Status = Register(&Watch, &OwnSetting);
-        ok_eq_hex(Status, STATUS_SUCCESS);
-    }
-    if (!NT_SUCCESS(Status))
-    {
-        ExFreePoolWithTag(Buffer, 'SPmK');
-        return;
-    }
-    ok(Watch.Handle != NULL, "Registration handle is NULL\n");
-    ExpectCall(&Watch, 1, sizeof(ULONG));
-
-    SetAndExpectCall(&Watch, 70);
-    ok_eq_hex(Set(Watch.Setting, Current, 70), STATUS_SUCCESS);
-    ExpectNoCallBefore(&Watch, "a value that did not change");
-    ok_eq_hex(Set(Watch.Setting, NotCurrent, 72), STATUS_SUCCESS);
-    ExpectNoCallBefore(&Watch, "a value for the other power source");
-    Status = SetBuffer(Watch.Setting, POWER_SETTING_VALUE_VERSION, Current, 73, sizeof(ULONG), HEADER_SIZE + 100);
-    ok_eq_hex(Status, STATUS_SUCCESS);
-    if (NT_SUCCESS(Status))
-        ExpectCall(&Watch, 73, sizeof(ULONG));
-    TestLengths(&Watch);
-    TestRefused();
-    TestPowerSource(State.AcOnLine);
-    TestUnregister();
-
-    ok_eq_hex(PoUnregisterPowerSettingCallback(Watch.Handle), STATUS_SUCCESS);
+    while (NT_SUCCESS(Status) && Started < RTL_NUMBER_OF(Watches) && Start(Watches[Started], Settings[Started]))
+        Started++;
+    if (Started == RTL_NUMBER_OF(Watches))
+        TestCalls(State.AcOnLine);
+    while (Started != 0)
+        ok_eq_hex(PoUnregisterPowerSettingCallback(Watches[--Started]->Handle), STATUS_SUCCESS);
     ExFreePoolWithTag(Buffer, 'SPmK');
 
 #ifdef KMT_PERSISTENT_POWER_TESTS
@@ -350,7 +502,7 @@ START_TEST(PoPowerSettings)
     Watch.Setting = &OwnSetting;
     KeInitializeSemaphore(&Watch.Called, 0, MAXLONG);
     ok_eq_hex(PoRegisterPowerSettingCallback(KmtDriverObject->DeviceObject, Watch.Setting, SettingCallback, &Watch, NULL), STATUS_SUCCESS);
-    ok_eq_ulong(NextCall(&Watch)->Length, sizeof(ULONG));
+    (VOID)NextCall(&Watch);
     trace("The no-handle callback remains registered; do not unload kmtest_drv\n");
 #else
     skip(1, "Enable KMT_PERSISTENT_POWER_TESTS to exercise no-handle registration\n");

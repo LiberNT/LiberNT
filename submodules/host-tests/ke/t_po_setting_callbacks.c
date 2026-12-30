@@ -444,6 +444,30 @@ static VOID WaitWhileChanging(VOID)
     End(&First);
 }
 
+/* The calls are held while the same value is set again and a marker after it, so nothing hides behind the marker */
+static VOID SetEqualWhileHeld(VOID)
+{
+    HOST_CHECK(SetFor(&OtherSetting, PoAc, 1) == STATUS_SUCCESS);
+    Begin(FALSE);
+    Second.Guid = &OtherSetting;
+    HOST_CHECK(PoRegisterPowerSettingCallback(NULL, &OtherSetting, Callback, &Second, &Second.Handle) == STATUS_SUCCESS);
+    Drain();
+    HOST_CHECK(Set(2) == STATUS_SUCCESS);
+    Drain();
+    HOST_CHECK(First.Calls == 2 && Second.Calls == 1);
+    Second.Deed = Hold;
+    HOST_CHECK(SetFor(&OtherSetting, PoAc, 2) == STATUS_SUCCESS);
+    sem_wait(&InCallback);
+    HOST_CHECK(Set(2) == STATUS_SUCCESS);
+    HOST_CHECK(SetFor(&OtherSetting, PoAc, 3) == STATUS_SUCCESS);
+    sem_post(&Leave);
+    Drain();
+    HOST_CHECK(Second.Calls == 3 && Second.Last == 3);
+    HOST_CHECK_MSG(First.Calls == 2, "told of a value that did not change while another call was held");
+    End(&First);
+    End(&Second);
+}
+
 static ULONG64 LongValue;
 static ULONG LongLength;
 
@@ -525,6 +549,9 @@ static VOID SetFromCallers(VOID)
     Input->Guid = GUID_ACDC_POWER_SOURCE;
     Input->DataLength = sizeof(ULONG);
     HOST_CHECK(PopSetPowerSettingValueFromCaller(Input, Header + sizeof(ULONG), UserMode) == STATUS_ACCESS_DENIED);
+    *(PULONG)Input->Data = PoDc;
+    HOST_CHECK(PopSetPowerSettingValueFromCaller(Input, Header + sizeof(ULONG), KernelMode) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(PopQueryPowerSource() == PoAc, "a caller switched the power source");
 
     /* The power source changes without new memory */
     HostPoolFailAfter = 0;
@@ -633,6 +660,7 @@ int main(void)
     End(&First);
     End(&Second);
     HOST_CHECK(Waits == 0);
+    SetEqualWhileHeld();
 
     /* An older value waits in the first callback while a newer one is told to both */
     Begin(TRUE);

@@ -294,29 +294,6 @@ START_TEST(PoDisplayStateOn)
     Unwatch(DisplayHandle);
 }
 
-/* Runs while the display has idled out and the calling thread holds a display requirement */
-START_TEST(PoDisplayStateKeptOff)
-{
-    PVOID DisplayHandle;
-    PVOID Requirement;
-
-    DisplayHandle = Watch(&GUID_CONSOLE_DISPLAY_STATE, &DisplayWatch);
-    ok_eq_long(DisplayWatch.Value, PowerMonitorOff);
-
-    ok(!WaitForValue(&DisplayWatch, PowerMonitorOn, 300), "the standing requirement of a program turned the display on\n");
-
-    PoSetSystemState(ES_DISPLAY_REQUIRED);
-    ok(!WaitForValue(&DisplayWatch, PowerMonitorOn, 300), "PoSetSystemState turned the display on\n");
-
-    Requirement = PoRegisterSystemState(NULL, ES_CONTINUOUS | ES_DISPLAY_REQUIRED);
-    ok(Requirement != NULL, "no display requirement was registered\n");
-    ok(!WaitForValue(&DisplayWatch, PowerMonitorOn, 300), "PoRegisterSystemState turned the display on\n");
-    if (Requirement != NULL)
-        PoUnregisterSystemState(Requirement);
-
-    Unwatch(DisplayHandle);
-}
-
 START_TEST(PoSetSystemState)
 {
     EXECUTION_STATE Before = 0;

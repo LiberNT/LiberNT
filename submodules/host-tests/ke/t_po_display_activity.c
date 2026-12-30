@@ -49,6 +49,8 @@ VOID NTAPI PopLeaveConsoleSession(PVOID Session, PKAPC_STATE ApcState) { }
 BOOLEAN NTAPI PopLockConsoleOnWake(VOID) { return FALSE; }
 VOID PopSleepCallWin32(POWERSTATETASK Task, POWER_ACTION SystemAction, SYSTEM_POWER_STATE SystemState, ULONG Flags) { }
 
+static ULONG Walks;
+PEPROCESS NTAPI PsGetNextProcess(PEPROCESS OldProcess) { Walks++; return NULL; }
 VOID NTAPI PopWaitForSettingCalls(VOID) { }
 ULONG NTAPI PopGetVideoTimeout(VOID) { return VideoTimeout; }
 
@@ -162,6 +164,18 @@ static VOID CheckNewTimeout(VOID)
     HostRunWorkItems();
     HOST_CHECK_MSG(PopDisplayState == PowerMonitorOff, "a new timeout waits for the periodic check");
     VideoTimeout = TIMEOUT;
+}
+
+/* A display that idles out pauses no program, also where modern standby would */
+static VOID CheckNobodyPaused(VOID)
+{
+    PopAoAc = TRUE;
+    Begin();
+    CheckAt(Start + TIMEOUT + 1, PowerMonitorOff, "with modern standby");
+    HOST_CHECK_MSG(!PopStandbyActive, "a display timeout entered modern standby");
+    HOST_CHECK_MSG(Walks == 0, "a display timeout looked for programs to pause");
+    Begin();
+    PopAoAc = FALSE;
 }
 
 static VOID CheckRequests(VOID)
@@ -299,6 +313,7 @@ int main(void)
 
     CheckKeptOff();
     CheckNewTimeout();
+    CheckNobodyPaused();
     CheckRequests();
 
     Begin();

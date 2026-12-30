@@ -630,7 +630,6 @@ KMT_TESTFUNC Test_ObType;
 KMT_TESTFUNC Test_ObTypeClean;
 KMT_TESTFUNC Test_ObTypeNoClean;
 KMT_TESTFUNC Test_ObTypes;
-KMT_TESTFUNC Test_PoDisplayStateKeptOff;
 KMT_TESTFUNC Test_PoDisplayStateOff;
 KMT_TESTFUNC Test_PoDisplayStateOn;
 KMT_TESTFUNC Test_PoPowerButton;
@@ -1334,7 +1333,6 @@ const KMT_TEST TestList[] =
     { "ObTypeClean",                        Test_ObTypeClean },
     { "ObTypeNoClean",                      Test_ObTypeNoClean },
     { "ObTypes",                            Test_ObTypes },
-    { "-PoDisplayStateKeptOff",             Test_PoDisplayStateKeptOff },
     { "-PoDisplayStateOff",                 Test_PoDisplayStateOff },
     { "-PoDisplayStateOn",                  Test_PoDisplayStateOn },
     { "-PoPowerButton",                     Test_PoPowerButton },

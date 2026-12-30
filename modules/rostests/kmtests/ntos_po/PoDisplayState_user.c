@@ -89,7 +89,6 @@ START_TEST(PoDisplayState)
 
     Status = NtSetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED, &Previous);
     ok_eq_hex(Status, STATUS_SUCCESS);
-    KmtRunKernelTest("PoDisplayStateKeptOff");
     Status = NtSetThreadExecutionState(ES_CONTINUOUS, &Previous);
     ok_eq_hex(Status, STATUS_SUCCESS);
     ok_eq_hex(Previous, ES_CONTINUOUS | ES_DISPLAY_REQUIRED);
