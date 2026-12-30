@@ -1689,7 +1689,8 @@ static NTSTATUS List(ULONG Flags, PUCHAR Buffer, PULONG Returned)
     return SmbcEngineQueryDirectory(&Header, &Params, Buffer, 512, Returned);
 }
 
-/* a look at the share itself, as when a drive is made, is no use of it, and a file that is not there is one */
+/* a look at the share itself, as when a drive is made, is no use of it, nor is anything through a drive letter, and a
+ * file that is not there is one */
 static void TestUsed(void)
 {
     ULONGLONG Handle;
@@ -1717,6 +1718,23 @@ static void TestUsed(void)
     HOST_CHECK(Open("NAS", "Data", "g", &Handle) == SMBC_STATUS_SUCCESS);
     HOST_CHECK(CloseHandleOf(Handle) == SMBC_STATUS_SUCCESS);
     HOST_CHECK(Only()->UsedShares != NULL && Only()->UsedShares->Next == NULL);
+    Stop();
+
+    Start();
+    Drive = L'X';
+    HOST_CHECK(Open("NAS", "data", "f", &Handle) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(CloseHandleOf(Handle) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK_MSG(!SmbcShareWasUsed(Only(), L"data"), "a file of the drive");
+    HOST_CHECK(Open("NAS", "data", "", &Handle) == SMBC_STATUS_SUCCESS);
+    DirectoryAnswer = DotsThenTwo;
+    First = Handle;
+    HOST_CHECK(List(0, Buffer, &Returned) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(CloseHandleOf(Handle) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK_MSG(!SmbcShareWasUsed(Only(), L"data"), "a list of the drive");
+    Drive = 0;
+    HOST_CHECK(Open("NAS", "data", "f", &Handle) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(CloseHandleOf(Handle) == SMBC_STATUS_SUCCESS);
+    HOST_CHECK(SmbcShareWasUsed(Only(), L"data"));
     Stop();
 }
 

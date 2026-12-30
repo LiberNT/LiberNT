@@ -790,7 +790,7 @@ SmbcCreateFile(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params, PSM
         return Status;
     if (_wcsicmp(Share, L"IPC$") == 0)
         return SmbcCreatePipe(Session, Params, Share, Path, TreeId, TimeoutMs, Result);
-    if (Path[0] != 0)
+    if (Path[0] != 0 && Params->Drive == 0)
         SmbcShareUse(Session, Share);
     Generation = Session->Generation;
     RtlZeroMemory(&Cb, sizeof(Cb));
@@ -1616,7 +1616,8 @@ SmbcEngineQueryDirectory(PSMB2_UPCALL_HEADER Upcall, const SMB2_QUERY_DIRECTORY_
         free(Filter);
         return Status;
     }
-    SmbcShareUse(Open->Session, Open->Share);
+    if (Open->Drive == 0)
+        SmbcShareUse(Open->Session, Open->Share);
     /* the entries that an earlier single-entry call left over go first, unless the listing starts over */
     if (Params->Flags & SL_RESTART_SCAN)
         SmbcDirQueueFree(Open);
