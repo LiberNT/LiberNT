@@ -109,6 +109,7 @@ list(APPEND SOURCE
     ServiceDriverStart.c
     ServiceDriverStatus.c
     ServiceInitialStatus.c
+    ServiceLongArgs.c
     ServiceDelayedStart.c
     ServiceControlDuringStart.c
     ServiceProcessAccess.c
