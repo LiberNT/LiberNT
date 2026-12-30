@@ -1,8 +1,8 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A DirectDraw stream offers the media type of the surface format that was set, accepts RGB types only and
- *              refuses a new size with an unusable pixel format
+ * PURPOSE:     A DirectDraw stream offers the media type of the surface format that was set, accepts RGB types only,
+ *              refuses a new size with an unusable pixel format and keeps its format while samples are in use
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -64,6 +64,15 @@ const char *wine_dbg_sprintf(const char *Format, ...)
 {
     return "";
 }
+
+static const DDPIXELFORMAT Rgb555 = { sizeof(Rgb555), DDPF_RGB, 0, { 16 }, { 0x7c00 }, { 0x03e0 }, { 0x001f } };
+static const DDPIXELFORMAT Rgb565 = { sizeof(Rgb565), DDPF_RGB, 0, { 16 }, { 0xf800 }, { 0x07e0 }, { 0x001f } };
+static const DDPIXELFORMAT Rgb24 = { sizeof(Rgb24), DDPF_RGB, 0, { 24 }, { 0xff0000 }, { 0xff00 }, { 0xff } };
+static const DDPIXELFORMAT Rgb32 = { sizeof(Rgb32), DDPF_RGB, 0, { 32 }, { 0xff0000 }, { 0xff00 }, { 0xff } };
+static const DDPIXELFORMAT Argb32 = { sizeof(Argb32), DDPF_RGB | DDPF_ALPHAPIXELS, 0, { 32 }, { 0xff0000 }, { 0xff00 },
+                                      { 0xff }, { 0xff000000 } };
+static const DDPIXELFORMAT Bgr32 = { sizeof(Bgr32), DDPF_RGB, 0, { 32 }, { 0xff }, { 0xff00 }, { 0xff0000 } };
+static const DDPIXELFORMAT Yuy2 = { sizeof(Yuy2), DDPF_FOURCC, MAKEFOURCC('Y', 'U', 'Y', '2'), { 16 } };
 
 static void
 SetStreamFormat(struct ddraw_stream *Stream, DWORD Width, DWORD Height, DWORD Flags, DWORD Code, DWORD Bits)
@@ -155,6 +164,31 @@ PeerQueryAccept(IPin *Pin, const AM_MEDIA_TYPE *Type)
     return S_OK;
 }
 
+static ULONG WINAPI
+PeerAddRef(IPin *Pin)
+{
+    return 2;
+}
+
+static HRESULT WINAPI
+PeerDirection(IPin *Pin, PIN_DIRECTION *Direction)
+{
+    *Direction = PINDIR_OUTPUT;
+    return S_OK;
+}
+
+HRESULT WINAPI CopyMediaType(AM_MEDIA_TYPE *Target, const AM_MEDIA_TYPE *Source)
+{
+    *Target = *Source;
+    Target->pbFormat = malloc(Source->cbFormat);
+    memcpy(Target->pbFormat, Source->pbFormat, Source->cbFormat);
+    return S_OK;
+}
+
+void strmbase_dump_media_type(const AM_MEDIA_TYPE *Type)
+{
+}
+
 static void
 CheckNewSize(const char *Name, IPin *Peer, LONG SampleReferences, DWORD Width, DWORD Height,
              const DDPIXELFORMAT *PixelFormat, HRESULT Expected)
@@ -208,7 +242,6 @@ CheckNewSizes(void)
 {
     static const DDPIXELFORMAT Empty = { 0 };
     static const DDPIXELFORMAT NoBits = { sizeof(NoBits), DDPF_RGB };
-    static const DDPIXELFORMAT Rgb32 = { sizeof(Rgb32), DDPF_RGB, 0, { 32 }, { 0xff0000 }, { 0xff00 }, { 0xff } };
     static const DDPIXELFORMAT CodeNoBits = { sizeof(CodeNoBits), DDPF_FOURCC, MAKEFOURCC('Y', 'U', 'Y', '2') };
     static const IPinVtbl PeerVtbl = { .QueryAccept = PeerQueryAccept };
     IPin Peer = { &PeerVtbl };
@@ -220,10 +253,135 @@ CheckNewSizes(void)
     CheckNewSize("free stream, code without bit count", NULL, 0, 320, 240, &CodeNoBits, E_INVALIDARG);
     CheckNewSize("connected stream, RGB32", &Peer, 0, 320, 240, &Rgb32, S_OK);
     CheckNewSize("connected stream, same size", &Peer, 0, 100, 100, &Empty, S_OK);
+    CheckNewSize("free stream with samples", NULL, 1, 320, 240, &Rgb32, MS_E_SAMPLEALLOC);
+    CheckNewSize("free stream with samples, no pixel format", NULL, 1, 320, 240, &Empty, MS_E_SAMPLEALLOC);
+    CheckNewSize("free stream with samples, same size", NULL, 1, 100, 100, &Empty, S_OK);
     CheckNewSize("connected stream with samples", &Peer, 1, 320, 240, &Empty, MS_E_SAMPLEALLOC);
     CheckNewSize("connected stream, no pixel format", &Peer, 0, 320, 240, &Empty, DDERR_INVALIDSURFACETYPE);
     CheckNewSize("connected stream, no bit count", &Peer, 0, 320, 240, &NoBits, DDERR_INVALIDSURFACETYPE);
     CheckNewSize("connected stream, code without bit count", &Peer, 0, 320, 240, &CodeNoBits, E_INVALIDARG);
+}
+
+static void
+InitStream(struct ddraw_stream *Stream, IPin *Peer, LONG SampleReferences, DWORD Flags, const DDPIXELFORMAT *PixelFormat)
+{
+    memset(Stream, 0, sizeof(*Stream));
+    Stream->IDirectDrawMediaStream_iface.lpVtbl = &ddraw_IDirectDrawMediaStream_Vtbl;
+    Stream->peer = Peer;
+    Stream->using_private_allocator = TRUE;
+    Stream->sample_refs = SampleReferences;
+    Stream->format.flags = Flags;
+    Stream->format.width = 100;
+    Stream->format.height = 100;
+    if (PixelFormat)
+        Stream->format.pf = *PixelFormat;
+}
+
+static void
+CheckFormatInUse(int Line, IPin *Peer, LONG SampleReferences, const DDPIXELFORMAT *PixelFormat, DWORD Flags, DWORD Width,
+                 DWORD Height, const DDPIXELFORMAT *NewPixelFormat, HRESULT Expected, UINT Queries)
+{
+    struct ddraw_stream Stream;
+    struct format Before;
+    DDSURFACEDESC Format = { sizeof(Format), Flags };
+    HRESULT Result;
+
+    InitStream(&Stream, Peer, SampleReferences, PixelFormat ? DDSD_PIXELFORMAT : 0, PixelFormat);
+    Before = Stream.format;
+    Format.dwWidth = Width;
+    Format.dwHeight = Height;
+    Format.ddpfPixelFormat = *NewPixelFormat;
+    AcceptQueries = 0;
+    Result = ddraw_IDirectDrawMediaStream_SetFormat(&Stream.IDirectDrawMediaStream_iface, &Format, NULL);
+    HOST_CHECK_MSG(Result == Expected, "line %d: returned %08x, expected %08x", Line, (unsigned)Result, (unsigned)Expected);
+    HOST_CHECK_MSG(AcceptQueries == Queries, "line %d: %u queries, expected %u", Line, AcceptQueries, Queries);
+    if (Expected != S_OK)
+        HOST_CHECK_MSG(!memcmp(&Before, &Stream.format, sizeof(Before)), "line %d: the format changed", Line);
+    else
+        HOST_CHECK_MSG(Stream.format.flags == Flags, "line %d: the flags are %x", Line, (unsigned)Stream.format.flags);
+}
+
+static void
+CheckFormatsInUse(void)
+{
+    static const DWORD Size = DDSD_WIDTH | DDSD_HEIGHT, Pixels = DDSD_PIXELFORMAT;
+    static const IPinVtbl PeerVtbl = { .QueryAccept = PeerQueryAccept };
+    IPin Peer = { &PeerVtbl };
+
+    CheckFormatInUse(__LINE__, NULL, 1, NULL, Pixels, 0, 0, &Rgb32, S_OK, 0);
+    CheckFormatInUse(__LINE__, NULL, 1, NULL, Pixels, 0, 0, &Argb32, S_OK, 0);
+    CheckFormatInUse(__LINE__, NULL, 1, NULL, Pixels, 0, 0, &Rgb555, MS_E_SAMPLEALLOC, 0);
+    CheckFormatInUse(__LINE__, NULL, 1, NULL, Pixels, 0, 0, &Bgr32, MS_E_SAMPLEALLOC, 0);
+    CheckFormatInUse(__LINE__, NULL, 1, NULL, Pixels, 0, 0, &Yuy2, MS_E_SAMPLEALLOC, 0);
+    CheckFormatInUse(__LINE__, NULL, 1, NULL, 0, 0, 0, &Rgb555, S_OK, 0);
+    CheckFormatInUse(__LINE__, NULL, 1, &Rgb555, Size | Pixels, 100, 100, &Rgb555, S_OK, 0);
+    CheckFormatInUse(__LINE__, NULL, 1, &Rgb555, Size | Pixels, 100, 101, &Rgb555, MS_E_SAMPLEALLOC, 0);
+    CheckFormatInUse(__LINE__, NULL, 1, &Rgb555, Size | Pixels, 100, 100, &Rgb565, MS_E_SAMPLEALLOC, 0);
+    CheckFormatInUse(__LINE__, NULL, 1, &Yuy2, Size | Pixels, 100, 100, &Yuy2, S_OK, 0);
+    CheckFormatInUse(__LINE__, NULL, 1, &Rgb32, DDSD_WIDTH, 50, 100, &Rgb32, MS_E_SAMPLEALLOC, 0);
+    CheckFormatInUse(__LINE__, NULL, 0, &Rgb555, Size | Pixels, 100, 101, &Rgb565, S_OK, 0);
+    CheckFormatInUse(__LINE__, NULL, 0, NULL, Pixels, 0, 0, &Rgb555, S_OK, 0);
+
+    CheckFormatInUse(__LINE__, &Peer, 0, &Rgb32, DDSD_WIDTH, 50, 100, &Rgb32, S_OK, 1);
+    CheckFormatInUse(__LINE__, &Peer, 0, &Rgb32, DDSD_HEIGHT, 100, 50, &Rgb32, S_OK, 1);
+    CheckFormatInUse(__LINE__, &Peer, 0, &Rgb32, DDSD_WIDTH, 100, 100, &Rgb32, S_OK, 0);
+    CheckFormatInUse(__LINE__, &Peer, 0, &Rgb32, Size | Pixels, 100, 100, &Rgb32, S_OK, 0);
+    CheckFormatInUse(__LINE__, &Peer, 0, &Rgb32, Size | Pixels, 100, 100, &Rgb24, S_OK, 1);
+    CheckFormatInUse(__LINE__, &Peer, 1, &Rgb32, Size | Pixels, 100, 100, &Rgb24, MS_E_SAMPLEALLOC, 0);
+    CheckFormatInUse(__LINE__, &Peer, 1, &Rgb32, DDSD_WIDTH, 50, 100, &Rgb32, MS_E_SAMPLEALLOC, 0);
+    CheckFormatInUse(__LINE__, &Peer, 1, &Rgb32, Size | Pixels, 100, 100, &Rgb32, S_OK, 0);
+}
+
+static void
+CheckConnection(int Line, LONG SampleReferences, DWORD Flags, const DDPIXELFORMAT *PixelFormat, const GUID *Subtype,
+                LONG Width, LONG Height, HRESULT Expected)
+{
+    static const IPinVtbl PeerVtbl = { .AddRef = PeerAddRef, .QueryAccept = PeerQueryAccept, .QueryDirection = PeerDirection };
+    IPin Peer = { &PeerVtbl };
+    struct ddraw_stream Stream;
+    AM_MEDIA_TYPE Type = { { 0 } };
+    VIDEOINFOHEADER Video;
+    HRESULT Result;
+
+    InitStream(&Stream, NULL, SampleReferences, Flags, PixelFormat);
+    Stream.purpose_id = MSPID_PrimaryVideo;
+    memset(&Video, 0, sizeof(Video));
+    Video.bmiHeader.biWidth = Width;
+    Video.bmiHeader.biHeight = Height;
+    Type.majortype = MEDIATYPE_Video;
+    Type.subtype = *Subtype;
+    Type.formattype = FORMAT_VideoInfo;
+    Type.pbFormat = (BYTE *)&Video;
+    Type.cbFormat = sizeof(Video);
+    Result = ddraw_sink_ReceiveConnection(&Stream.IPin_iface, &Peer, &Type);
+    HOST_CHECK_MSG(Result == Expected, "line %d: the connection returned %08x, expected %08x", Line, (unsigned)Result,
+                   (unsigned)Expected);
+    HOST_CHECK_MSG(Stream.peer == (Expected == S_OK ? &Peer : NULL), "line %d: the peer is %p", Line, Stream.peer);
+    if (Expected == S_OK)
+        HOST_CHECK_MSG(Stream.format.width == (DWORD)Width && Stream.format.height == (DWORD)abs(Height),
+                       "line %d: the size is %ux%u", Line, (unsigned)Stream.format.width, (unsigned)Stream.format.height);
+    else
+        HOST_CHECK_MSG(Stream.format.width == 100 && Stream.format.height == 100, "line %d: the size is %ux%u", Line,
+                       (unsigned)Stream.format.width, (unsigned)Stream.format.height);
+    if (Stream.mt.pbFormat)
+        free(Stream.mt.pbFormat);
+}
+
+static void
+CheckConnections(void)
+{
+    static const DWORD Size = DDSD_WIDTH | DDSD_HEIGHT, Pixels = DDSD_PIXELFORMAT;
+
+    CheckConnection(__LINE__, 0, 0, NULL, &MEDIASUBTYPE_RGB32, 10, -10, S_OK);
+    CheckConnection(__LINE__, 0, DDSD_WIDTH, NULL, &MEDIASUBTYPE_RGB32, 10, -10, S_OK);
+    CheckConnection(__LINE__, 0, DDSD_HEIGHT, NULL, &MEDIASUBTYPE_RGB32, 10, -10, VFW_E_TYPE_NOT_ACCEPTED);
+    CheckConnection(__LINE__, 1, 0, &Rgb32, &MEDIASUBTYPE_RGB32, 100, -100, S_OK);
+    CheckConnection(__LINE__, 1, Size | Pixels, &Rgb555, &MEDIASUBTYPE_RGB555, 100, 100, S_OK);
+    CheckConnection(__LINE__, 1, Size | Pixels, &Argb32, &MEDIASUBTYPE_RGB32, 100, 100, S_OK);
+    CheckConnection(__LINE__, 1, 0, &Rgb32, &MEDIASUBTYPE_RGB32, 10, -100, VFW_E_TYPE_NOT_ACCEPTED);
+    CheckConnection(__LINE__, 1, 0, &Rgb32, &MEDIASUBTYPE_RGB32, 100, -10, VFW_E_TYPE_NOT_ACCEPTED);
+    CheckConnection(__LINE__, 1, 0, &Rgb32, &MEDIASUBTYPE_RGB24, 100, -100, VFW_E_TYPE_NOT_ACCEPTED);
+    CheckConnection(__LINE__, 1, Pixels, &Rgb32, &MEDIASUBTYPE_RGB32, 10, -10, VFW_E_TYPE_NOT_ACCEPTED);
 }
 
 int main(void)
@@ -262,6 +420,8 @@ int main(void)
     CheckOffered(&Stream, "32 bits set on a connected stream", &MEDIASUBTYPE_RGB32, 320 * 240 * 4);
 
     CheckNewSizes();
+    CheckFormatsInUse();
+    CheckConnections();
 
     FailAllocations = TRUE;
     Result = enum_media_types_Next(&Enumerator.IEnumMediaTypes_iface, 1, &Type, &Count);

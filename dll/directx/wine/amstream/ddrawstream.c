@@ -174,6 +174,19 @@ static BOOL is_format_compatible(struct ddraw_stream *stream,
     return TRUE;
 }
 
+#ifdef __LIBERNT__
+static BOOL is_same_pixel_format(const DDPIXELFORMAT *pf1, const DDPIXELFORMAT *pf2)
+{
+    static const DWORD type_flags = DDPF_RGB | DDPF_YUV | DDPF_PALETTEINDEXED1 | DDPF_PALETTEINDEXED2
+            | DDPF_PALETTEINDEXED4 | DDPF_PALETTEINDEXED8 | DDPF_PALETTEINDEXEDTO8;
+
+    return pf1->dwSize == pf2->dwSize && !((pf1->dwFlags ^ pf2->dwFlags) & type_flags)
+            && pf1->dwFourCC == pf2->dwFourCC && pf1->dwRGBBitCount == pf2->dwRGBBitCount
+            && pf1->dwRBitMask == pf2->dwRBitMask && pf1->dwGBitMask == pf2->dwGBitMask
+            && pf1->dwBBitMask == pf2->dwBBitMask;
+}
+#endif
+
 static inline struct ddraw_stream *impl_from_IAMMediaStream(IAMMediaStream *iface)
 {
     return CONTAINING_RECORD(iface, struct ddraw_stream, IAMMediaStream_iface);
@@ -786,17 +799,31 @@ static HRESULT WINAPI ddrawstream_check_pixel_format(const DDSURFACEDESC *format
 }
 
 #ifdef __LIBERNT__
-static HRESULT check_new_size(const struct ddraw_stream *stream, const DDSURFACEDESC *format)
+static HRESULT check_new_format(const struct ddraw_stream *stream, const DDSURFACEDESC *format, BOOL *changed)
 {
-    DDSURFACEDESC desc = *format;
+    static const DDPIXELFORMAT default_pf = {sizeof(default_pf), DDPF_RGB, 0, {32}, {0xff0000}, {0x00ff00}, {0x0000ff}};
+    const DDPIXELFORMAT *current_pf = &default_pf;
+    DDSURFACEDESC desc;
 
-    if ((format->dwFlags & DDSD_PIXELFORMAT) || !(format->dwFlags & (DDSD_WIDTH | DDSD_HEIGHT)))
+    *changed = FALSE;
+    if (!format)
+        return E_POINTER;
+    if (format->dwSize != sizeof(*format))
+        return E_INVALIDARG;
+
+    if (stream->peer || (stream->format.flags & DDSD_PIXELFORMAT))
+        current_pf = &stream->format.pf;
+    if (format->dwFlags & (DDSD_WIDTH | DDSD_HEIGHT))
+        *changed = format->dwWidth != stream->format.width || format->dwHeight != stream->format.height;
+    if ((format->dwFlags & DDSD_PIXELFORMAT) && !is_same_pixel_format(current_pf, &format->ddpfPixelFormat))
+        *changed = TRUE;
+
+    if (!*changed)
         return S_OK;
-    if (format->dwWidth == stream->format.width && format->dwHeight == stream->format.height)
-        return S_OK;
-    if (stream->peer && stream->sample_refs > 0)
+    if (stream->sample_refs > 0)
         return MS_E_SAMPLEALLOC;
 
+    desc = *format;
     desc.dwFlags |= DDSD_PIXELFORMAT;
     return ddrawstream_check_pixel_format(&desc);
 }
@@ -807,6 +834,9 @@ static HRESULT WINAPI ddraw_IDirectDrawMediaStream_SetFormat(IDirectDrawMediaStr
 {
     struct ddraw_stream *stream = impl_from_IDirectDrawMediaStream(iface);
     struct format old_format;
+#ifdef __LIBERNT__
+    BOOL changed;
+#endif
     IPin *old_peer;
     HRESULT hr;
 
@@ -815,13 +845,15 @@ static HRESULT WINAPI ddraw_IDirectDrawMediaStream_SetFormat(IDirectDrawMediaStr
     if (palette)
         FIXME("Retaining the palette is not yet supported.\n");
 
+#ifndef __LIBERNT__
     if (FAILED(hr = ddrawstream_check_pixel_format(format)))
         return hr;
+#endif
 
     EnterCriticalSection(&stream->cs);
 
 #ifdef __LIBERNT__
-    if (FAILED(hr = check_new_size(stream, format)))
+    if (FAILED(hr = check_new_format(stream, format, &changed)))
     {
         LeaveCriticalSection(&stream->cs);
         return hr;
@@ -838,7 +870,11 @@ static HRESULT WINAPI ddraw_IDirectDrawMediaStream_SetFormat(IDirectDrawMediaStr
     if (format->dwFlags & DDSD_PIXELFORMAT)
         stream->format.pf = format->ddpfPixelFormat;
 
+#ifdef __LIBERNT__
+    if (stream->peer && changed)
+#else
     if (stream->peer && !is_format_compatible(stream, old_format.width, old_format.height, &old_format.pf))
+#endif
     {
         AM_MEDIA_TYPE new_mt;
 
@@ -1350,6 +1386,16 @@ static HRESULT WINAPI ddraw_sink_ReceiveConnection(IPin *iface, IPin *peer, cons
         LeaveCriticalSection(&stream->cs);
         return VFW_E_TYPE_NOT_ACCEPTED;
     }
+
+#ifdef __LIBERNT__
+    if (stream->sample_refs > 0 && (stream->format.width != width || stream->format.height != height
+            || !is_same_pixel_format(&stream->format.pf, &pf)))
+    {
+        WARN("Outstanding sample references, returning VFW_E_TYPE_NOT_ACCEPTED.\n");
+        LeaveCriticalSection(&stream->cs);
+        return VFW_E_TYPE_NOT_ACCEPTED;
+    }
+#endif
 
     IPin_QueryDirection(peer, &dir);
     if (dir == ddraw_stream_direction(stream))
