@@ -13,6 +13,7 @@ extern void func_defaultchange(void);
 extern void func_mapper(void);
 extern void func_openfirst(void);
 extern void func_startupdefault(void);
+extern void func_wavefile(void);
 
 const struct test winetest_testlist[] =
 {
@@ -21,5 +22,6 @@ const struct test winetest_testlist[] =
     { "mapper", func_mapper },
     { "openfirst", func_openfirst },
     { "startupdefault", func_startupdefault },
+    { "wavefile", func_wavefile },
     { 0, 0 }
 };
