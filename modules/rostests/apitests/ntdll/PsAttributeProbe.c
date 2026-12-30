@@ -18,6 +18,8 @@
 #define SPARE_OFFSET 0xF00
 #define SPARE_SIZE   0x80
 
+#define LAST_PROCESSOR (sizeof(KAFFINITY) * 8 - 1)
+
 typedef struct _ONE_ATTRIBUTE_LIST
 {
     SIZE_T TotalLength;
@@ -163,7 +165,8 @@ static VOID TestPlacement(PCSTR What, const GROUP_AFFINITY *Affinity, const PROC
     Status = NtQueryInformationThread(Thread, ThreadGroupInformation, &Actual, sizeof(Actual), NULL);
     ok(Status == STATUS_SUCCESS, "%s: ThreadGroupInformation returned 0x%lx\n", What, Status);
     ok(Actual.Group == 0, "%s: group %u\n", What, Actual.Group);
-    ok(Actual.Mask == ExpectedMask, "%s: affinity 0x%Ix, expected 0x%Ix\n", What, Actual.Mask, ExpectedMask);
+    ok(Actual.Mask == ExpectedMask, "%s: affinity 0x%Ix, expected 0x%Ix\n", What, (size_t)Actual.Mask,
+       (size_t)ExpectedMask);
     NtResumeThread(Thread, NULL);
     NtWaitForSingleObject(Thread, FALSE, NULL);
     ok(PlacedThreads == 1, "%s: the thread did not run\n", What);
@@ -200,10 +203,10 @@ static VOID TestPlacements(VOID)
     HANDLE Job;
     static const GROUP_AFFINITY None = { 0, 0 }, First = { 1, 0 }, Second = { 2, 0 }, Both = { 3, 0 };
     static const GROUP_AFFINITY NoGroup = { 1, MAXUSHORT }, NoneOfNoGroup = { 0, MAXUSHORT };
-    static const GROUP_AFFINITY FirstReserved = { 1, 0, { 0, 0, 1 } }, Absent = { (KAFFINITY)1 << 63, 0 };
-    static const GROUP_AFFINITY FirstAndAbsent = { ((KAFFINITY)1 << 63) | 1, 0 };
+    static const GROUP_AFFINITY FirstReserved = { 1, 0, { 0, 0, 1 } }, Absent = { (KAFFINITY)1 << LAST_PROCESSOR, 0 };
+    static const GROUP_AFFINITY FirstAndAbsent = { ((KAFFINITY)1 << LAST_PROCESSOR) | 1, 0 };
     static const PROCESSOR_NUMBER Zero = { 0, 0 }, One = { 0, 1 }, ZeroOfNoGroup = { MAXUSHORT, 0 };
-    static const PROCESSOR_NUMBER AbsentProcessor = { 0, 63 }, NoProcessor = { 0, 64 }, ZeroReserved = { 0, 0, 1 };
+    static const PROCESSOR_NUMBER AbsentProcessor = { 0, LAST_PROCESSOR }, NoProcessor = { 0, 64 }, ZeroReserved = { 0, 0, 1 };
     PROCESS_BASIC_INFORMATION Basic;
     KAFFINITY All, Confined = 1;
     NTSTATUS Status;
@@ -224,7 +227,7 @@ static VOID TestPlacements(VOID)
     TestPlacement("reserved field of the affinity", &FirstReserved, NULL, STATUS_INVALID_PARAMETER, 0);
     TestPlacement("reserved field of the ideal processor", NULL, &ZeroReserved, STATUS_INVALID_PARAMETER, 0);
     TestPlacement("no such ideal processor", NULL, &NoProcessor, STATUS_INVALID_PARAMETER, 0);
-    if ((All >> 63) == 0)
+    if ((All >> LAST_PROCESSOR) == 0)
     {
         TestPlacement("absent processor", &Absent, NULL, STATUS_INVALID_PARAMETER, 0);
         TestPlacement("present and absent processor", &FirstAndAbsent, NULL, STATUS_INVALID_PARAMETER, 0);
