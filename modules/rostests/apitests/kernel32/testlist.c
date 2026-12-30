@@ -7,6 +7,7 @@ extern void func_CommReadTimeout(void);
 extern void func_DelayLoadFailureHook(void);
 extern void func_IsDeveloperModeEnabled(void);
 extern void func_MapViewOfFile3(void);
+extern void func_MapViewOfFileExecute(void);
 extern void func_OfferVirtualMemory(void);
 extern void func_TerminateProcessOnMemoryExhaustion(void);
 extern void func_TokenExports(void);
@@ -733,6 +734,7 @@ const struct test winetest_testlist[] =
     { "WriteFileSeekBack",           func_WriteFileSeekBack },
     { "XState",                      func_XState },
     { "MapViewOfFile3", func_MapViewOfFile3 },
+    { "MapViewOfFileExecute", func_MapViewOfFileExecute },
     { "TokenExports", func_TokenExports },
     { "CheckForReadOnlyResource", func_CheckForReadOnlyResource },
     { "CreateProcessParameters",     func_CreateProcessParameters },

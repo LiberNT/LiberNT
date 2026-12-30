@@ -2982,7 +2982,14 @@ ChpeNotifyMapViewOfSection(PVOID Unk1, PVOID Address, PVOID Unk2,
      * also maps data sections, so do not pass non-image views to FEX. */
     NtHeader = ChpepGetImageNtHeader(Address);
     if (!NtHeader)
+    {
+        if (ChpepIsExecutableProtection(Prot))
+        {
+            ChpeNotifyMemoryProtect(Address, Size, Prot, FALSE, STATUS_SUCCESS);
+            ChpeNotifyMemoryProtect(Address, Size, Prot, TRUE, STATUS_SUCCESS);
+        }
         return STATUS_SUCCESS;
+    }
 
     /* A plain ARM64 image has no x64 ranges for the emulator.  It can still be
      * mapped for inspection, but it must not be registered as ARM64EC code. */
