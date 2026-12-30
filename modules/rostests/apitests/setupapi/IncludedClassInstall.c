@@ -14,6 +14,30 @@
 
 #define DEVICE_HWID L"LNT_INCLUDED_CLASS_TEST_DEVICE"
 
+#define MAX_COPIES 16
+
+typedef struct _INF_LIST
+{
+    DWORD Count;
+    WCHAR Names[MAX_COPIES][MAX_PATH];
+} INF_LIST, *PINF_LIST;
+
+typedef enum _INSTALL_RESULT
+{
+    InstallScanFailed,
+    InstallNoDevice,
+    InstallDone
+} INSTALL_RESULT;
+
+typedef enum _INF_MATCH
+{
+    MatchUnknown,
+    MatchOther,
+    MatchTest
+} INF_MATCH;
+
+static WCHAR InfDir[MAX_PATH];
+
 static const char DeviceInf[] =
     "[Version]\r\n"
     "Signature=\"$WINDOWS NT$\"\r\n"
@@ -95,8 +119,8 @@ CopyCatalog(PCWSTR Dir, PWSTR Catalog)
         Catalog[0] = UNICODE_NULL;
 }
 
-static BOOL
-IsTestInf(PCWSTR Path)
+static INF_MATCH
+MatchInf(PCWSTR Path)
 {
     CHAR Data[sizeof(DeviceInf)];
     DWORD Length = (DWORD)strlen(DeviceInf), Read = 0;
@@ -105,38 +129,63 @@ IsTestInf(PCWSTR Path)
 
     File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (File == INVALID_HANDLE_VALUE)
-        return FALSE;
-    Result = ReadFile(File, Data, sizeof(Data), &Read, NULL) && Read == Length && !memcmp(Data, DeviceInf, Length);
+        return MatchUnknown;
+    Result = ReadFile(File, Data, sizeof(Data), &Read, NULL);
     CloseHandle(File);
-    return Result;
+    if (!Result)
+        return MatchUnknown;
+    return Read == Length && !memcmp(Data, DeviceInf, Length) ? MatchTest : MatchOther;
 }
 
-static DWORD
-FindPublishedInf(PCWSTR Skip, PWSTR Name)
+static BOOL
+ListPublishedInfs(PINF_LIST List)
 {
-    WCHAR InfDir[MAX_PATH], Path[MAX_PATH];
+    WCHAR Path[MAX_PATH];
     WIN32_FIND_DATAW Entry;
-    DWORD Count = 0;
+    BOOL Complete = TRUE;
+    INF_MATCH Match;
     HANDLE Find;
 
-    Name[0] = UNICODE_NULL;
-    if (!GetWindowsDirectoryW(InfDir, ARRAYSIZE(InfDir)))
-        return 0;
-    lstrcatW(InfDir, L"\\inf");
+    List->Count = 0;
     wsprintfW(Path, L"%s\\oem*.inf", InfDir);
     Find = FindFirstFileW(Path, &Entry);
     if (Find == INVALID_HANDLE_VALUE)
-        return 0;
+        return GetLastError() == ERROR_FILE_NOT_FOUND;
     do
     {
         wsprintfW(Path, L"%s\\%s", InfDir, Entry.cFileName);
-        if (!IsTestInf(Path))
-            continue;
-        Count++;
-        if (!Skip || lstrcmpiW(Entry.cFileName, Skip))
-            lstrcpynW(Name, Entry.cFileName, MAX_PATH);
-    } while (FindNextFileW(Find, &Entry));
+        Match = MatchInf(Path);
+        if (Match == MatchUnknown || (Match == MatchTest && List->Count == MAX_COPIES))
+            Complete = FALSE;
+        else if (Match == MatchTest)
+            lstrcpynW(List->Names[List->Count++], Entry.cFileName, MAX_PATH);
+    } while (Complete && FindNextFileW(Find, &Entry));
+    if (Complete)
+        Complete = GetLastError() == ERROR_NO_MORE_FILES;
     FindClose(Find);
+    return Complete;
+}
+
+static DWORD
+FindAdded(const INF_LIST *Before, const INF_LIST *After, PWSTR Name)
+{
+    DWORD Count = 0, i, j;
+
+    Name[0] = UNICODE_NULL;
+    for (i = 0; i < After->Count; i++)
+    {
+        for (j = 0; j < Before->Count; j++)
+        {
+            if (!lstrcmpiW(After->Names[i], Before->Names[j]))
+                break;
+        }
+        if (j < Before->Count)
+            continue;
+        lstrcpynW(Name, After->Names[i], MAX_PATH);
+        Count++;
+    }
+    if (Count != 1)
+        Name[0] = UNICODE_NULL;
     return Count;
 }
 
@@ -160,25 +209,6 @@ InstallDevice(HDEVINFO Set, PSP_DEVINFO_DATA Data, PCWSTR Path)
     ok(Type == REG_SZ, "LntDevice has type %lu\n", Type);
     ok(!wcscmp(Value, L"device"), "LntDevice is '%ls'\n", Value);
     RegCloseKey(Key);
-}
-
-static VOID
-TestInstall(HDEVINFO Set, PSP_DEVINFO_DATA Data, PCWSTR Path)
-{
-    WCHAR Existing[MAX_PATH], Published[MAX_PATH], Left[MAX_PATH];
-    DWORD Before, After;
-
-    Before = FindPublishedInf(NULL, Existing);
-    InstallDevice(Set, Data, Path);
-    ok(SetupDiCallClassInstaller(DIF_REMOVE, Set, Data), "Removing the device failed: %lu\n", GetLastError());
-
-    After = FindPublishedInf(Existing, Published);
-    ok(After == (Before ? Before : 1), "%lu published copies, %lu before the install\n", After, Before);
-    if (After > Before && Published[0])
-        ok(SetupUninstallOEMInfW(Published, 0, NULL), "Removing %ls failed: %lu\n", Published, GetLastError());
-    After = FindPublishedInf(NULL, Left);
-    ok(After == Before && !lstrcmpiW(Left, Existing), "%lu copies left ('%ls'), %lu before the install ('%ls')\n",
-       After, Left, Before, Existing);
 }
 
 static BOOL
@@ -209,43 +239,127 @@ CreateDevice(HDEVINFO *Set, PSP_DEVINFO_DATA Data)
     return FALSE;
 }
 
-static VOID
-TestNewPackage(PCWSTR Path)
+static INSTALL_RESULT
+TestInstall(PCWSTR Path)
 {
+    WCHAR Added[MAX_PATH], Missing[MAX_PATH];
+    INF_LIST Before, After;
     SP_DEVINFO_DATA Data;
     HDEVINFO Set;
+    DWORD Count;
+    BOOL Complete;
 
+    if (!ListPublishedInfs(&Before))
+        return InstallScanFailed;
     if (!CreateDevice(&Set, &Data))
-        return;
-    TestInstall(Set, &Data, Path);
+        return InstallNoDevice;
+    InstallDevice(Set, &Data, Path);
+    ok(SetupDiCallClassInstaller(DIF_REMOVE, Set, &Data), "Removing the device failed: %lu\n", GetLastError());
     SetupDiDestroyDeviceInfoList(Set);
+
+    Complete = ListPublishedInfs(&After);
+    ok(Complete, "Listing the published copies after the install failed: %lu\n", GetLastError());
+    if (Complete)
+    {
+        Count = FindAdded(&Before, &After, Added);
+        ok(Count == (Before.Count ? 0 : 1), "The install added %lu copies to %lu\n", Count, Before.Count);
+        if (Added[0])
+            ok(SetupUninstallOEMInfW(Added, 0, NULL), "Removing %ls failed: %lu\n", Added, GetLastError());
+    }
+    Complete = ListPublishedInfs(&After);
+    ok(Complete && !FindAdded(&Before, &After, Added) && !FindAdded(&After, &Before, Missing),
+       "%lu copies left, %lu before the install, listed %d\n", After.Count, Before.Count, Complete);
+    return InstallDone;
+}
+
+static BOOL
+PublishPackage(PCWSTR Path, PWSTR Published)
+{
+    WCHAR Full[MAX_PATH], Added[MAX_PATH];
+    INF_LIST Before, After;
+    PWSTR Name = NULL;
+    BOOL Result;
+
+    Published[0] = UNICODE_NULL;
+    if (!ListPublishedInfs(&Before))
+        return FALSE;
+    if (Before.Count)
+        return TRUE;
+    Result = SetupCopyOEMInfW(Path, NULL, SPOST_NONE, 0, Full, ARRAYSIZE(Full), NULL, &Name);
+    ok(Result && Name, "Publishing the package failed: 0x%lx\n", GetLastError());
+    if (!Result || !Name)
+        return FALSE;
+    lstrcpynW(Published, Name, MAX_PATH);
+    ok(ListPublishedInfs(&After) && FindAdded(&Before, &After, Added) == 1 && !lstrcmpiW(Added, Published),
+       "%lu copies after publishing %ls\n", After.Count, Published);
+    return TRUE;
 }
 
 static VOID
 TestExistingPackage(PCWSTR Path)
 {
-    WCHAR Existing[MAX_PATH];
-    SP_DEVINFO_DATA Data;
-    BOOL Published = FALSE;
-    HDEVINFO Set;
+    WCHAR Published[MAX_PATH];
+    BOOL Result;
 
-    if (!CreateDevice(&Set, &Data))
-        return;
-    if (!FindPublishedInf(NULL, Existing))
+    Result = PublishPackage(Path, Published);
+    ok(Result, "No published copy to test with\n");
+    if (Result)
+        ok(TestInstall(Path) == InstallDone, "The package was not installed over its published copy\n");
+    if (Published[0])
+        ok(SetupUninstallOEMInfW(Published, 0, NULL), "Removing %ls failed: %lu\n", Published, GetLastError());
+}
+
+static VOID
+CheckScanFailure(PCWSTR Path, PCWSTR What)
+{
+    WCHAR Published[MAX_PATH];
+    INF_LIST List;
+
+    ok(!ListPublishedInfs(&List), "%ls: the list counts as complete\n", What);
+    ok(TestInstall(Path) == InstallScanFailed, "%ls: the install was started\n", What);
+    ok(!PublishPackage(Path, Published) && !Published[0], "%ls: published '%ls'\n", What, Published);
+}
+
+static VOID
+TestPublishedCopies(PCWSTR Dir)
+{
+    WCHAR Copy[3][MAX_PATH], Missing[MAX_PATH], Name[MAX_PATH];
+    INF_LIST Empty, Two, Three;
+    HANDLE Lock;
+    DWORD i;
+
+    wsprintfW(Missing, L"%s\\missing.inf", Dir);
+    wsprintfW(InfDir, L"%s\\missing", Dir);
+    CheckScanFailure(Missing, L"no directory");
+
+    lstrcpyW(InfDir, Dir);
+    ok(ListPublishedInfs(&Empty) && Empty.Count == 0, "%lu copies in an empty directory\n", Empty.Count);
+    for (i = 0; i < ARRAYSIZE(Copy); i++)
+        wsprintfW(Copy[i], L"%s\\oem%lu.inf", Dir, i);
+    ok(WriteInf(Copy[1]) && WriteInf(Copy[2]), "Writing two copies failed: %lu\n", GetLastError());
+    ok(ListPublishedInfs(&Two) && Two.Count == 2, "%lu copies, expected 2\n", Two.Count);
+
+    Lock = CreateFileW(Copy[1], GENERIC_READ, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(Lock != INVALID_HANDLE_VALUE, "Opening a copy failed: %lu\n", GetLastError());
+    if (Lock != INVALID_HANDLE_VALUE)
     {
-        Published = SetupCopyOEMInfW(Path, NULL, SPOST_NONE, 0, NULL, 0, NULL, NULL);
-        ok(Published, "Publishing the package failed: 0x%lx\n", GetLastError());
-        ok(FindPublishedInf(NULL, Existing) == 1, "The package was not published\n");
+        CheckScanFailure(Missing, L"unreadable copy");
+        CloseHandle(Lock);
     }
-    TestInstall(Set, &Data, Path);
-    if (Published && Existing[0])
-        ok(SetupUninstallOEMInfW(Existing, 0, NULL), "Removing %ls failed: %lu\n", Existing, GetLastError());
-    SetupDiDestroyDeviceInfoList(Set);
+
+    ok(WriteInf(Copy[0]), "Writing a third copy failed: %lu\n", GetLastError());
+    ok(ListPublishedInfs(&Three) && Three.Count == 3, "%lu copies, expected 3\n", Three.Count);
+    ok(FindAdded(&Two, &Three, Name) == 1 && !lstrcmpiW(Name, L"oem0.inf"), "Added '%ls'\n", Name);
+    ok(FindAdded(&Three, &Two, Name) == 0 && !Name[0], "Added '%ls' although one is gone\n", Name);
+    ok(FindAdded(&Empty, &Two, Name) == 2 && !Name[0], "Chose '%ls' from two new copies\n", Name);
+    for (i = 0; i < ARRAYSIZE(Copy); i++)
+        ok(DeleteFileW(Copy[i]), "Copy %lu is gone: %lu\n", i, GetLastError());
 }
 
 START_TEST(IncludedClassInstall)
 {
     WCHAR Dir[MAX_PATH], Path[MAX_PATH], Catalog[MAX_PATH];
+    INSTALL_RESULT Result;
 
     if (!CreateTestDirectory(Dir))
     {
@@ -256,8 +370,13 @@ START_TEST(IncludedClassInstall)
     if (WriteInf(Path))
     {
         CopyCatalog(Dir, Catalog);
-        TestNewPackage(Path);
-        TestExistingPackage(Path);
+        TestPublishedCopies(Dir);
+        GetWindowsDirectoryW(InfDir, ARRAYSIZE(InfDir));
+        lstrcatW(InfDir, L"\\inf");
+        Result = TestInstall(Path);
+        ok(Result != InstallScanFailed, "Listing the published copies failed: %lu\n", GetLastError());
+        if (Result == InstallDone)
+            TestExistingPackage(Path);
         if (Catalog[0])
             DeleteFileW(Catalog);
     }
