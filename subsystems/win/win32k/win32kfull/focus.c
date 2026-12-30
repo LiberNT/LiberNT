@@ -1378,7 +1378,12 @@ W32kActivateOtherWindow(
     Foreground = W32kGetForegroundWindow();
     Other = W32kActivatableOwner(Window);
     if (Other == NULL && Foreground == Window)
+    {
         Other = W32kPreviousForegroundOf(Window);
+        /* A minimized window hands over to the next one below it before it goes back to another queue */
+        if (Other != NULL && (Window->Style & WS_MINIMIZE) && W32kWindowInput(Other) != Input)
+            Other = NULL;
+    }
     if (Other == NULL)
         Other = W32kFindWindowToActivate(Window);
     if (Other != NULL && W32kWindowInput(Other) != Input)
