@@ -2869,8 +2869,6 @@ RtlInitBuffer(
 {
     Buffer->Buffer = Buffer->StaticBuffer = Data;
     Buffer->Size = Buffer->StaticSize = DataSize;
-    Buffer->ReservedForAllocatedSize = 0;
-    Buffer->ReservedForIMalloc = NULL;
 }
 
 FORCEINLINE

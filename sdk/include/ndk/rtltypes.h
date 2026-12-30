@@ -2029,8 +2029,6 @@ typedef struct _RTL_BUFFER
     PUCHAR StaticBuffer;
     SIZE_T Size;
     SIZE_T StaticSize;
-    SIZE_T ReservedForAllocatedSize;
-    PVOID ReservedForIMalloc;
 } RTL_BUFFER, *PRTL_BUFFER;
 
 typedef struct _RTL_UNICODE_STRING_BUFFER
@@ -2039,6 +2037,7 @@ typedef struct _RTL_UNICODE_STRING_BUFFER
     RTL_BUFFER ByteBuffer;
     WCHAR MinimumStaticBufferForTerminalNul;
 } RTL_UNICODE_STRING_BUFFER, *PRTL_UNICODE_STRING_BUFFER;
+C_ASSERT(sizeof(RTL_UNICODE_STRING_BUFFER) == 7 * sizeof(PVOID));
 
 #ifndef NTOS_MODE_USER
 
