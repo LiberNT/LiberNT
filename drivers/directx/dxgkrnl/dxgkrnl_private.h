@@ -1561,6 +1561,7 @@ struct _DXGKRNL_ADAPTER
     FAST_MUTEX                  RetiredBackingLock;
     LIST_ENTRY                  RetiredBackingListHead;
     SIZE_T                      RetiredBackingBytes;
+    SINGLE_LIST_ENTRY           RetiredPageTables;
     KSPIN_LOCK                  DmaBufferCacheLock;
     LIST_ENTRY                  DmaBufferCacheListHead;
     ULONG                       DmaBufferCacheCount;
@@ -2205,6 +2206,8 @@ typedef struct _DXGKVMM_HOST_APERTURE_RUN
 typedef struct _DXGKRNL_GPUVA_PAGE_TABLE
 {
     LIST_ENTRY                  PageTableListEntry;
+    SINGLE_LIST_ENTRY           RetiredListEntry;
+    ULONG                       UnfinishedPagingFenceId;
 
     LIST_ENTRY                  ChangedListEntry;
     BOOLEAN                     Changed;
@@ -2396,7 +2399,7 @@ struct _DXGKRNL_PROCESS
      * submission below it runs at PASSIVE_LEVEL.
      */
     KMUTEX                      PageTableFlushMutex;
-    /* Last page-table packet nobody waited for, under PageTableFlushMutex. */
+    /* Last page-table packet nobody waited for to its end, under PageTableFlushMutex. */
     ULONG                       PageTableFenceId;
     /* Counts the recorded page-table changes, under GpuVaLock. */
     volatile LONG               PageTableUpdateSequence;
@@ -3315,6 +3318,11 @@ NTSTATUS
 DxgkGpuVaCreateProcess(
     _In_  PDXGKRNL_ADAPTER  Adapter,
     _In_  PDXGKRNL_PROCESS  Process);
+
+VOID
+DxgkGpuVaReapRetiredPageTables(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ BOOLEAN Force);
 
 VOID
 DxgkGpuVaDestroyProcess(

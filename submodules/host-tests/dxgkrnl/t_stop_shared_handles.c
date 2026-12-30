@@ -12,6 +12,8 @@
 #include "drivers/directx/dxgkrnl/d3dkmt.c"
 #include <hostrt.h>
 
+VOID DxgkGpuVaReapRetiredPageTables(PDXGKRNL_ADAPTER Adapter, BOOLEAN Force) { }
+
 static DXGKRNL_SHARED_RESOURCE_OBJECT Shared[3];
 static ULONG SharedCount;
 static OBJECT_TYPE SharedType;
