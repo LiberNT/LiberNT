@@ -310,11 +310,11 @@ cmake_dependent_option(ENABLE_DXILCONV
                        "ARCH STREQUAL i386 OR ARCH STREQUAL amd64 OR ARCH STREQUAL arm64;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC" OFF)
 
 set(_wow64_default OFF)
-if((ARCH STREQUAL "amd64" OR ARCH STREQUAL "arm64" OR ARCH STREQUAL "riscv64") AND NOT ARM64EC_RUNTIME)
+if((ARCH STREQUAL "amd64" OR ARCH STREQUAL "arm64" OR ARCH STREQUAL "riscv64" OR ARCH STREQUAL "alpha") AND NOT ARM64EC_RUNTIME)
     set(_wow64_default ON)
 endif()
 cmake_dependent_option(ENABLE_WOW64 "Whether to build the 32-bit WoW64 subsystem." ${_wow64_default}
-                       "ARCH STREQUAL amd64 OR ARCH STREQUAL arm64 OR ARCH STREQUAL riscv64" OFF)
+                       "ARCH STREQUAL amd64 OR ARCH STREQUAL arm64 OR ARCH STREQUAL riscv64 OR ARCH STREQUAL alpha" OFF)
 unset(_wow64_default)
 
 set(_validate_compat_default OFF)

@@ -6457,10 +6457,10 @@ BOOLEAN NTAPI KiUnwindFrame(_Inout_ PCONTEXT Context, _In_ BOOLEAN CallerFrame)
 
 VOID NTAPI KiInitializeWow64ThreadContext(_Inout_ PCONTEXT Context, _In_ ULONG Eip, _In_ ULONG Eax, _In_ ULONG_PTR CpuArea)
 {
-    UNREFERENCED_PARAMETER(Context);
-    UNREFERENCED_PARAMETER(Eip);
     UNREFERENCED_PARAMETER(Eax);
-    UNREFERENCED_PARAMETER(CpuArea);
+    Context->Fir = Eip;
+    Context->IntSp = CpuArea & ~15ULL;
+    Context->Psr = 8;
 }
 
 VOID NTAPI KiCallOnKernelStack(_In_ PVOID Context, _In_ PVOID StackTop)

@@ -160,6 +160,11 @@ RtlWalkFrameChain(
 
 #include <reactos/alpha/pseh.h>
 
+extern BOOLEAN NTAPI
+RtlCallVectoredExceptionHandlers(
+    _In_ PEXCEPTION_RECORD ExceptionRecord,
+    _In_ PCONTEXT ContextRecord);
+
 BOOLEAN
 NTAPI
 RtlDispatchException(
@@ -170,6 +175,8 @@ RtlDispatchException(
     AlphaPsehRegistration *Reg;
     if (!Teb || !ExceptionRecord || !ContextRecord)
         return FALSE;
+    if (RtlCallVectoredExceptionHandlers(ExceptionRecord, ContextRecord))
+        return TRUE;
     Reg = (AlphaPsehRegistration *)Teb->NtTib.ExceptionList;
     while (Reg && Reg != (AlphaPsehRegistration *)(ULONG_PTR)-1)
     {
@@ -255,15 +262,7 @@ RtlDispatchException(
     return FALSE;
 }
 
-VOID
-NTAPI
-LdrpWow64PrepareForException(
-    _Inout_ PEXCEPTION_RECORD ExceptionRecord,
-    _Inout_ PCONTEXT ContextRecord)
-{
-    UNREFERENCED_PARAMETER(ExceptionRecord);
-    UNREFERENCED_PARAMETER(ContextRecord);
-}
+/* LdrpWow64PrepareForException is a PVOID pointer defined in dispatch/dispatch.c */
 
 NTSTATUS
 NTAPI
@@ -276,6 +275,7 @@ RtlGetNativeSystemInformation(
     return NtQuerySystemInformation(SystemInformationClass, SystemInformation, SystemInformationLength, ReturnLength);
 }
 
+#ifndef WOW64_SUPPORTED
 NTSTATUS
 NTAPI
 RtlWow64GetThreadContext(
@@ -293,6 +293,7 @@ RtlWow64SetThreadContext(
 {
     return NtSetInformationThread(ThreadHandle, ThreadWow64Context, (PVOID)ThreadContext, sizeof(WOW64_CONTEXT));
 }
+#endif
 
 VOID
 NTAPI

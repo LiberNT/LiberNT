@@ -551,6 +551,19 @@ NTSTATUS WINAPI wow64_NtProtectVirtualMemory( UINT *args )
     BOOL is_current = RtlIsCurrentProcess( process );
     NTSTATUS status;
 
+#if defined(_M_ALPHA64) || defined(__alpha__)
+    /* Alpha64 uses 8 KB pages while 32-bit PE32 images use 4 KB sections.
+     * Avoid stripping write permission from an 8 KB host page when a 32-bit
+     * caller protects a sub-page range (e.g. .mrdata sharing a page with .data). */
+    if (((ULONG_PTR)addr & 0x1fff) != 0 || size < 0x2000)
+    {
+        if ((new_prot & 0xff) == PAGE_READONLY)
+            new_prot = (new_prot & ~0xff) | PAGE_READWRITE;
+        else if ((new_prot & 0xff) == PAGE_EXECUTE_READ)
+            new_prot = (new_prot & ~0xff) | PAGE_EXECUTE_READWRITE;
+    }
+#endif
+
     if (!is_current) send_cross_process_notification( process, CrossProcessPreVirtualProtect, addr, size, 2, new_prot, 0 );
     else if (pBTCpuNotifyMemoryProtect) pBTCpuNotifyMemoryProtect( addr, size, new_prot, FALSE, 0 );
 

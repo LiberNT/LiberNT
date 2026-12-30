@@ -840,7 +840,11 @@ PspCreateWow64Process(
     Status = MmGetSectionImageInformation(Section, &ImageInformation);
     if (!NT_SUCCESS(Status)) return Status;
 
-    if (ImageInformation.Machine != IMAGE_FILE_MACHINE_I386) return STATUS_SUCCESS;
+    if (ImageInformation.Machine != IMAGE_FILE_MACHINE_I386
+#ifdef _M_ALPHA64
+        && ImageInformation.Machine != IMAGE_FILE_MACHINE_ALPHA
+#endif
+        ) return STATUS_SUCCESS;
     if (ImageInformation.ComPlusNativeReady) return STATUS_SUCCESS;
 
     Wow64Process = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*Wow64Process), TAG_WOW64_PROCESS);
