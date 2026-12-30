@@ -45,14 +45,22 @@ static PROVIDER_PROPERTY Properties[] =
 };
 
 static WCHAR Log[4096];
-static LONG References;
-static DWORD Cookie, OtherCookie;
+static BOOL Limited;
+static DWORD Cookie, OtherCookie, ServicesCookie;
 static const CLSID ClsidOther = {0x7c1f3a54, 0x90be, 0x4d0a, {0x9d, 0x41, 0x2e, 0x6b, 0x15, 0xc8, 0x70, 0xf3}};
+static const CLSID ClsidServices = {0x7c1f3a56, 0x90be, 0x4d0a, {0x9d, 0x41, 0x2e, 0x6b, 0x15, 0xc8, 0x70, 0xf3}};
 static CLSID ReportedClass = {0x7c1f3a52, 0x90be, 0x4d0a, {0x9d, 0x41, 0x2e, 0x6b, 0x15, 0xc8, 0x70, 0xf3}};
 
-static IDBInitialize ProviderInit;
-static IDBProperties ProviderProperties;
-static IPersist ProviderPersist;
+typedef struct
+{
+    IDBInitialize Init;
+    IDBProperties Props;
+    IPersist Persist;
+    IUnknown Inner;
+    IUnknown *Outer;
+    LONG References;
+} PROVIDER;
+
 
 static void LogText(const WCHAR *Format, ...)
 {
@@ -64,35 +72,38 @@ static void LogText(const WCHAR *Format, ...)
     va_end(Arguments);
 }
 
-static HRESULT Provider_QueryInterface(REFIID Iid, void **Out)
+static HRESULT FindInterface(PROVIDER *Provider, REFIID Iid, void **Out)
 {
     if (IsEqualIID(Iid, &IID_IUnknown) || IsEqualIID(Iid, &IID_IDBInitialize))
-        *Out = &ProviderInit;
+        *Out = &Provider->Init;
     else if (IsEqualIID(Iid, &IID_IDBProperties))
-        *Out = &ProviderProperties;
+        *Out = &Provider->Props;
     else if (IsEqualIID(Iid, &IID_IPersist))
-        *Out = &ProviderPersist;
+        *Out = &Provider->Persist;
     else
     {
         *Out = NULL;
         return E_NOINTERFACE;
     }
-    InterlockedIncrement(&References);
+    IUnknown_AddRef((IUnknown *)*Out);
     return S_OK;
 }
 
 #define PROVIDER_IUNKNOWN(name, type) \
 static HRESULT WINAPI name##_QueryInterface(type *iface, REFIID Iid, void **Out) \
 { \
-    return Provider_QueryInterface(Iid, Out); \
+    PROVIDER *Provider = CONTAINING_RECORD(iface, PROVIDER, name); \
+    return Provider->Outer ? IUnknown_QueryInterface(Provider->Outer, Iid, Out) : FindInterface(Provider, Iid, Out); \
 } \
 static ULONG WINAPI name##_AddRef(type *iface) \
 { \
-    return InterlockedIncrement(&References); \
+    PROVIDER *Provider = CONTAINING_RECORD(iface, PROVIDER, name); \
+    return Provider->Outer ? IUnknown_AddRef(Provider->Outer) : InterlockedIncrement(&Provider->References); \
 } \
 static ULONG WINAPI name##_Release(type *iface) \
 { \
-    return InterlockedDecrement(&References); \
+    PROVIDER *Provider = CONTAINING_RECORD(iface, PROVIDER, name); \
+    return Provider->Outer ? IUnknown_Release(Provider->Outer) : InterlockedDecrement(&Provider->References); \
 }
 
 PROVIDER_IUNKNOWN(Init, IDBInitialize)
@@ -109,12 +120,18 @@ static HRESULT WINAPI Init_Uninitialize(IDBInitialize *iface)
     return S_OK;
 }
 
+static BOOL IsHidden(DBPROPID Id)
+{
+    return Limited && (Id == DBPROP_INIT_OLEDBSERVICES || Id == DBPROP_AUTH_PERSIST_SENSITIVE_AUTHINFO ||
+                       Id == DBPROP_INIT_LCID);
+}
+
 static PROVIDER_PROPERTY *FindProperty(const GUID *Set, DBPROPID Id)
 {
     BOOL Private = IsEqualGUID(Set, &DBPROPSET_TestProvider);
     ULONG i;
 
-    if (!Private && !IsEqualGUID(Set, &PropSetInit))
+    if (!Private && (!IsEqualGUID(Set, &PropSetInit) || IsHidden(Id)))
         return NULL;
     for (i = 0; i < ARRAYSIZE(Properties); i++)
     {
@@ -130,7 +147,7 @@ static ULONG ListProperties(BOOL Private, DBPROPID *Ids)
 
     for (i = 0; i < ARRAYSIZE(Properties); i++)
     {
-        if (Properties[i].Private == Private)
+        if (Properties[i].Private == Private && (Private || !IsHidden(Properties[i].Id)))
             Ids[Count++] = Properties[i].Id;
     }
     return Count;
@@ -295,9 +312,7 @@ static const IDBPropertiesVtbl PropsVtbl =
     { Props_QueryInterface, Props_AddRef, Props_Release, Props_GetProperties, Props_GetPropertyInfo, Props_SetProperties };
 static const IPersistVtbl PersistVtbl =
     { Persist_QueryInterface, Persist_AddRef, Persist_Release, Persist_GetClassID };
-static IDBInitialize ProviderInit = { &InitVtbl };
-static IDBProperties ProviderProperties = { &PropsVtbl };
-static IPersist ProviderPersist = { &PersistVtbl };
+static PROVIDER Standalone = { { &InitVtbl }, { &PropsVtbl }, { &PersistVtbl } };
 
 static HRESULT WINAPI Factory_QueryInterface(IClassFactory *iface, REFIID Iid, void **Out)
 {
@@ -325,7 +340,53 @@ static HRESULT WINAPI Factory_CreateInstance(IClassFactory *iface, IUnknown *Out
     *Out = NULL;
     if (Outer)
         return CLASS_E_NOAGGREGATION;
-    return Provider_QueryInterface(Iid, Out);
+    return FindInterface(&Standalone, Iid, Out);
+}
+
+static HRESULT WINAPI Inner_QueryInterface(IUnknown *iface, REFIID Iid, void **Out)
+{
+    if (!IsEqualIID(Iid, &IID_IUnknown))
+        return FindInterface(CONTAINING_RECORD(iface, PROVIDER, Inner), Iid, Out);
+    IUnknown_AddRef(iface);
+    *Out = iface;
+    return S_OK;
+}
+
+static ULONG WINAPI Inner_AddRef(IUnknown *iface)
+{
+    return InterlockedIncrement(&CONTAINING_RECORD(iface, PROVIDER, Inner)->References);
+}
+
+static ULONG WINAPI Inner_Release(IUnknown *iface)
+{
+    PROVIDER *Provider = CONTAINING_RECORD(iface, PROVIDER, Inner);
+    LONG Count = InterlockedDecrement(&Provider->References);
+
+    if (!Count)
+        CoTaskMemFree(Provider);
+    return Count;
+}
+
+static const IUnknownVtbl InnerVtbl = { Inner_QueryInterface, Inner_AddRef, Inner_Release };
+
+static HRESULT WINAPI ServicesFactory_CreateInstance(IClassFactory *iface, IUnknown *Outer, REFIID Iid, void **Out)
+{
+    PROVIDER *Provider;
+
+    if (!Outer)
+        return Factory_CreateInstance(iface, NULL, Iid, Out);
+    *Out = NULL;
+    if (!IsEqualIID(Iid, &IID_IUnknown))
+        return CLASS_E_NOAGGREGATION;
+    Provider = CoTaskMemAlloc(sizeof(*Provider));
+    if (!Provider)
+        return E_OUTOFMEMORY;
+    *Provider = Standalone;
+    Provider->Inner.lpVtbl = &InnerVtbl;
+    Provider->Outer = Outer;
+    Provider->References = 1;
+    *Out = &Provider->Inner;
+    return S_OK;
 }
 
 static HRESULT WINAPI Factory_LockServer(IClassFactory *iface, BOOL Lock)
@@ -336,6 +397,9 @@ static HRESULT WINAPI Factory_LockServer(IClassFactory *iface, BOOL Lock)
 static const IClassFactoryVtbl FactoryVtbl =
     { Factory_QueryInterface, Factory_AddRef, Factory_Release, Factory_CreateInstance, Factory_LockServer };
 static IClassFactory Factory = { &FactoryVtbl };
+static const IClassFactoryVtbl ServicesFactoryVtbl =
+    { Factory_QueryInterface, Factory_AddRef, Factory_Release, ServicesFactory_CreateInstance, Factory_LockServer };
+static IClassFactory ServicesFactory = { &ServicesFactoryVtbl };
 
 static BOOL WriteKey(const WCHAR *Key, const WCHAR *Value)
 {
@@ -347,6 +411,7 @@ static BOOL WriteKey(const WCHAR *Key, const WCHAR *Value)
 
 BOOL Provider_Register(void)
 {
+    DWORD Services = 0xffffffff;
     HRESULT Status = CoRegisterClassObject(&CLSID_TestProvider, (IUnknown *)&Factory, CLSCTX_INPROC_SERVER,
                                            REGCLS_MULTIPLEUSE, &Cookie);
 
@@ -354,6 +419,10 @@ BOOL Provider_Register(void)
     if (SUCCEEDED(Status))
         Status = CoRegisterClassObject(&ClsidOther, (IUnknown *)&Factory, CLSCTX_INPROC_SERVER, REGCLS_MULTIPLEUSE,
                                        &OtherCookie);
+    ok(Status == S_OK, "CoRegisterClassObject returned 0x%08lx\n", Status);
+    if (SUCCEEDED(Status))
+        Status = CoRegisterClassObject(&ClsidServices, (IUnknown *)&ServicesFactory, CLSCTX_INPROC_SERVER,
+                                       REGCLS_MULTIPLEUSE, &ServicesCookie);
     ok(Status == S_OK, "CoRegisterClassObject returned 0x%08lx\n", Status);
     return SUCCEEDED(Status) &&
            WriteKey(PROVIDER_PROGID, PROVIDER_NAME) &&
@@ -365,17 +434,26 @@ BOOL Provider_Register(void)
            WriteKey(OTHER_PROGID L"\\CLSID", OTHER_CLSID) &&
            WriteKey(L"CLSID\\" OTHER_CLSID L"\\ProgID", OTHER_PROGID) &&
            WriteKey(L"CLSID\\" OTHER_CLSID, PROVIDER_CLASS) &&
-           WriteKey(L"CLSID\\" OTHER_CLSID L"\\OLE DB Provider", PROVIDER_NAME);
+           WriteKey(L"CLSID\\" OTHER_CLSID L"\\OLE DB Provider", PROVIDER_NAME) &&
+           WriteKey(SERVICES_PROGID L"\\CLSID", SERVICES_CLSID) &&
+           WriteKey(L"CLSID\\" SERVICES_CLSID, PROVIDER_CLASS) &&
+           WriteKey(L"CLSID\\" SERVICES_CLSID L"\\ProgID", SERVICES_PROGID) &&
+           WriteKey(L"CLSID\\" SERVICES_CLSID L"\\OLE DB Provider", PROVIDER_NAME) &&
+           !RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Classes\\CLSID\\" SERVICES_CLSID, L"OLEDB_SERVICES",
+                            REG_DWORD, &Services, sizeof(Services));
 }
 
 void Provider_Unregister(void)
 {
     CoRevokeClassObject(Cookie);
     CoRevokeClassObject(OtherCookie);
+    CoRevokeClassObject(ServicesCookie);
     RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\" PROVIDER_PROGID);
     RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\CLSID\\" PROVIDER_CLSID);
     RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\" OTHER_PROGID);
     RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\CLSID\\" OTHER_CLSID);
+    RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\" SERVICES_PROGID);
+    RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\CLSID\\" SERVICES_CLSID);
 }
 
 void Provider_Reset(void)
@@ -400,8 +478,8 @@ void Provider_SetValue(DBPROPID Id, const VARIANT *Value)
 
 IUnknown *Provider_Get(void)
 {
-    InterlockedIncrement(&References);
-    return (IUnknown *)&ProviderInit;
+    IDBInitialize_AddRef(&Standalone.Init);
+    return (IUnknown *)&Standalone.Init;
 }
 
 const WCHAR *Provider_Log(void)
@@ -412,4 +490,9 @@ const WCHAR *Provider_Log(void)
 void Provider_SetClass(const CLSID *Clsid)
 {
     ReportedClass = *Clsid;
+}
+
+void Provider_Limit(BOOL Limit)
+{
+    Limited = Limit;
 }

@@ -10,6 +10,7 @@
 #include "windef.h"
 #include "winbase.h"
 #include "winnls.h"
+#include "winreg.h"
 #include "ole2.h"
 #include "msdasc.h"
 #include "oledberr.h"
@@ -589,7 +590,32 @@ static const DBPROPINFO *FindPropertyInfo(ULONG Count, const DBPROPINFOSET *Sets
     return NULL;
 }
 
-static HRESULT ResolvePairs(INIT_STRING *String, ULONG Count, const DBPROPINFOSET *Sets,
+static BOOL HasServices(REFCLSID Clsid)
+{
+    WCHAR Path[64] = L"CLSID\\";
+
+    StringFromGUID2(Clsid, Path + 6, ARRAY_SIZE(Path) - 6);
+    return !RegGetValueW(HKEY_CLASSES_ROOT, Path, L"OLEDB_SERVICES", RRF_RT_REG_DWORD, NULL, NULL, NULL);
+}
+
+static const DBPROPINFO *FindServiceInfo(const INIT_PAIR *Pair)
+{
+    static const DBPROPINFO Infos[] =
+    {
+        { NULL, DBPROP_INIT_OLEDBSERVICES, 0, VT_I4 },
+        { NULL, DBPROP_AUTH_PERSIST_SENSITIVE_AUTHINFO, 0, VT_BOOL },
+    };
+    ULONG i;
+
+    for (i = 0; Pair->Known && i < ARRAY_SIZE(Infos); i++)
+    {
+        if (Infos[i].dwPropertyID == Pair->Id)
+            return &Infos[i];
+    }
+    return NULL;
+}
+
+static HRESULT ResolvePairs(INIT_STRING *String, BOOL Services, ULONG Count, const DBPROPINFOSET *Sets,
                             const DBPROPINFO **ExtendedInfo, BSTR *Extended)
 {
     const INIT_PAIR *Explicit = NULL;
@@ -615,7 +641,11 @@ static HRESULT ResolvePairs(INIT_STRING *String, ULONG Count, const DBPROPINFOSE
             if (Pair->Info == *ExtendedInfo)
                 Explicit = Pair;
         }
-        else if (Pair->Known)
+        else if (Services && FindServiceInfo(Pair))
+        {
+            Pair->Info = FindServiceInfo(Pair);
+        }
+        else if (Pair->Known && Pair->Id != DBPROP_INIT_LCID)
         {
             WARN("%s is not supported by the provider\n", debugstr_w(Pair->Name));
             Unsupported = TRUE;
@@ -647,6 +677,28 @@ static HRESULT ResolvePairs(INIT_STRING *String, ULONG Count, const DBPROPINFOSE
     return S_OK;
 }
 
+static HRESULT CheckServiceValues(const INIT_STRING *String)
+{
+    HRESULT Status;
+    VARIANT Value;
+    ULONG i, j;
+
+    for (i = 0; i < String->Count; i++)
+    {
+        const INIT_PAIR *Pair = &String->Pairs[i];
+
+        if (!Pair->Info || Pair->Info != FindServiceInfo(Pair))
+            continue;
+        for (j = i + 1; j < String->Count && String->Pairs[j].Info != Pair->Info; j++);
+        if (j < String->Count)
+            continue;
+        Status = ConvertValue(Pair, &Value);
+        if (FAILED(Status))
+            return Status;
+    }
+    return S_OK;
+}
+
 static HRESULT BuildPropertySets(const INIT_STRING *String, ULONG InfoCount, const DBPROPINFOSET *InfoSets,
                                  const DBPROPINFO *ExtendedInfo, BSTR Extended, ULONG *Count, DBPROPSET **Sets)
 {
@@ -657,6 +709,9 @@ static HRESULT BuildPropertySets(const INIT_STRING *String, ULONG InfoCount, con
     *Sets = CoTaskMemAlloc(InfoCount * sizeof(**Sets));
     if (!*Sets)
         return E_OUTOFMEMORY;
+    Status = CheckServiceValues(String);
+    if (FAILED(Status))
+        return Status;
 
     for (i = 0; i < InfoCount; i++)
     {
@@ -708,7 +763,7 @@ static HRESULT BuildPropertySets(const INIT_STRING *String, ULONG InfoCount, con
     return S_OK;
 }
 
-static HRESULT ApplyProperties(IUnknown *Source, IDBProperties *Description, INIT_STRING *String)
+static HRESULT ApplyProperties(IUnknown *Source, IDBProperties *Description, REFCLSID Clsid, INIT_STRING *String)
 {
     const DBPROPINFO *ExtendedInfo;
     IDBProperties *Properties;
@@ -725,7 +780,7 @@ static HRESULT ApplyProperties(IUnknown *Source, IDBProperties *Description, INI
 
     Status = GetInitPropertyInfo(Description ? Description : Properties, &InfoCount, &InfoSets, &Descriptions);
     if (SUCCEEDED(Status))
-        Status = ResolvePairs(String, InfoCount, InfoSets, &ExtendedInfo, &Extended);
+        Status = ResolvePairs(String, HasServices(Clsid), InfoCount, InfoSets, &ExtendedInfo, &Extended);
     if (SUCCEEDED(Status))
     {
         Status = BuildPropertySets(String, InfoCount, InfoSets, ExtendedInfo, Extended, &Count, &Sets);
@@ -768,21 +823,22 @@ static HRESULT GetProviderClass(const WCHAR *Provider, CLSID *Clsid)
     return S_OK;
 }
 
-static HRESULT CheckExistingSource(IUnknown *Source, const WCHAR *Provider, IDBProperties **Description)
+static HRESULT CheckExistingSource(IUnknown *Source, const WCHAR *Provider, CLSID *Existing,
+                                   IDBProperties **Description)
 {
     IDBProperties *Other;
-    CLSID Existing, Clsid;
+    CLSID Clsid;
     HRESULT Status;
 
-    Status = GetSourceClass(Source, &Existing);
+    Status = GetSourceClass(Source, Existing);
     if (FAILED(Status))
         return Status;
-    Status = CoCreateInstance(&Existing, NULL, CLSCTX_INPROC_SERVER, &IID_IDBProperties, (void **)Description);
+    Status = CoCreateInstance(Existing, NULL, CLSCTX_INPROC_SERVER, &IID_IDBProperties, (void **)Description);
     if (FAILED(Status) || !Provider)
         return Status;
 
     Status = GetProviderClass(Provider, &Clsid);
-    if (FAILED(Status) || IsEqualCLSID(&Clsid, &Existing))
+    if (FAILED(Status) || IsEqualCLSID(&Clsid, Existing))
         return Status;
     Status = CoCreateInstance(&Clsid, NULL, CLSCTX_INPROC_SERVER, &IID_IDBProperties, (void **)&Other);
     if (FAILED(Status))
@@ -853,9 +909,9 @@ static HRESULT GetDataSourceFromString(IUnknown *Outer, DWORD Context, const WCH
     Status = InitString_Parse(Text ? Text : L"", &String);
     if (SUCCEEDED(Status) && *DataSource)
     {
-        Status = CheckExistingSource(*DataSource, String.Provider, &Description);
+        Status = CheckExistingSource(*DataSource, String.Provider, &Clsid, &Description);
         if (SUCCEEDED(Status) && String.HasProperties)
-            Status = ApplyProperties(*DataSource, Description, &String);
+            Status = ApplyProperties(*DataSource, Description, &Clsid, &String);
         if (Description)
             IDBProperties_Release(Description);
     }
@@ -867,7 +923,7 @@ static HRESULT GetDataSourceFromString(IUnknown *Outer, DWORD Context, const WCH
         if (SUCCEEDED(Status))
         {
             if (String.HasProperties)
-                Status = ApplyProperties(Source, NULL, &String);
+                Status = ApplyProperties(Source, NULL, &Clsid, &String);
             if (SUCCEEDED(Status))
                 *DataSource = Source;
             else

@@ -134,6 +134,63 @@ static const struct
     { P L";Provider=Nothing.Here", REGDB_E_CLASSNOTREG, L"" },
 };
 
+static void Test_Services(IDataInitialize *Data)
+{
+    static const struct
+    {
+        const WCHAR *String;
+        HRESULT Status;
+        const WCHAR *Text;
+    } Tests[] =
+    {
+        { L"Provider=" OTHER_PROGID L";OLE DB Services=-4", DB_E_ERRORSOCCURRED, NULL },
+        { L"Provider=" OTHER_PROGID L";Persist Security Info=True", DB_E_ERRORSOCCURRED, NULL },
+        { L"Provider=" OTHER_PROGID L";Locale Identifier=1033", S_OK, NULL },
+        { L"Provider=" SERVICES_PROGID L";OLE DB Services=-4;Data Source=x", S_OK, L"Data Source=x" },
+        { L"ole db services=-13;Provider=" SERVICES_PROGID L";Data Source=x", S_OK, L"Data Source=x" },
+        { L"Provider=" SERVICES_PROGID L";OLE DB Services=EnableAll;Data Source=x", S_OK, L"Data Source=x" },
+        { L"Provider=" SERVICES_PROGID L";OLE DB Services=;Data Source=x", S_OK, L"Data Source=x" },
+        { L"Provider=" SERVICES_PROGID L";Persist Security Info=True;Data Source=x", S_OK, NULL },
+        { L"Provider=" SERVICES_PROGID L";Locale Identifier=1033", S_OK,
+          L"Extended Properties=\"Locale Identifier=1033\"" },
+        { L"Provider=" SERVICES_PROGID L";OLE DB Services=Junk", DB_E_BADINITSTRING, NULL },
+        { L"Provider=" SERVICES_PROGID L";OLE DB Services=\"\"", DB_E_BADINITSTRING, NULL },
+        { L"Provider=" SERVICES_PROGID L";OLE DB Services=-4;OLE DB Services=Junk", DB_E_BADINITSTRING, NULL },
+        { L"Provider=" SERVICES_PROGID L";OLE DB Services=Junk;OLE DB Services=-4;Data Source=x", S_OK, L"Data Source=x" },
+        { L"Provider=" SERVICES_PROGID L";Persist Security Info=Junk", DB_E_BADINITSTRING, NULL },
+        { L"Provider=" SERVICES_PROGID L";General Timeout=5", DB_E_ERRORSOCCURRED, NULL },
+        { L"Provider=" SERVICES_PROGID L";OLE DB Services=-4;Location=here", DB_E_ERRORSOCCURRED, NULL },
+    };
+    IUnknown *Source;
+    WCHAR *Text;
+    HRESULT Status;
+    ULONG i;
+
+    Provider_Limit(TRUE);
+    for (i = 0; i < ARRAYSIZE(Tests); i++)
+    {
+        Provider_Reset();
+        Source = NULL;
+        Status = IDataInitialize_GetDataSource(Data, NULL, CLSCTX_INPROC_SERVER, Tests[i].String,
+                                               &IID_IDBInitialize, &Source);
+        ok(Status == Tests[i].Status, "%ls: got 0x%08lx, expected 0x%08lx\n",
+           Tests[i].String, Status, Tests[i].Status);
+        ok(!Source == FAILED(Tests[i].Status), "%ls: got %p\n", Tests[i].String, Source);
+        if (Source && Tests[i].Text)
+        {
+            Text = NULL;
+            Status = IDataInitialize_GetInitializationString(Data, Source, TRUE, &Text);
+            ok(Status == S_OK, "%ls: got 0x%08lx\n", Tests[i].String, Status);
+            ok(Text && wcschr(Text, ';') && !wcscmp(wcschr(Text, ';') + 1, Tests[i].Text), "%ls: got \"%ls\"\n",
+               Tests[i].String, Text ? Text : L"(null)");
+            CoTaskMemFree(Text);
+        }
+        if (Source)
+            IUnknown_Release(Source);
+    }
+    Provider_Limit(FALSE);
+}
+
 static void Test_GetDataSource(IDataInitialize *Data)
 {
     static const struct
@@ -646,6 +703,7 @@ static void Test_Object(const CLSID *Clsid, BOOL Locator)
     ok(Status == S_OK, "got 0x%08lx\n", Status);
     if (Status == S_OK)
     {
+        Test_Services(Data);
         Test_GetDataSource(Data);
         Test_GetInitializationString(Data);
         Test_CreateDBInstance(Data);

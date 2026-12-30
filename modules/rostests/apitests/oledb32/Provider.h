@@ -26,6 +26,9 @@
 #define OTHER_PROGID    L"LiberNT.OleDbTestOther"
 #define OTHER_CLSID     L"{7C1F3A54-90BE-4D0A-9D41-2E6B15C870F3}"
 
+#define SERVICES_PROGID L"LiberNT.OleDbTestServices"
+#define SERVICES_CLSID  L"{7C1F3A56-90BE-4D0A-9D41-2E6B15C870F3}"
+
 #ifdef _WIN64
 #define HANDLE_VARTYPE VT_I8
 #else
@@ -53,3 +56,4 @@ void Provider_SetValue(DBPROPID Id, const VARIANT *Value);
 IUnknown *Provider_Get(void);
 const WCHAR *Provider_Log(void);
 void Provider_SetClass(const CLSID *Clsid);
+void Provider_Limit(BOOL Limit);
