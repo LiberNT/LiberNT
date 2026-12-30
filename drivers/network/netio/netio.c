@@ -141,7 +141,8 @@ typedef struct _WSK_SOCKET_INTERNAL
     KSPIN_LOCK ReceivesLock;
 
     /* Completes after every packet of the socket: with the last reference of a datagram socket, and with
-     * the last packet that the transport had of a connection, as accepted sockets keep their listening one */
+     * the last packet that the transport had of a stream socket, as accepted sockets keep their listening one.
+     * A listen is a packet until its accept callback has returned. */
     PIRP CloseIrp;
     LONG StreamPackets;
 
@@ -737,6 +738,10 @@ static VOID NTAPI ListenEventWorker(_In_ PVOID Context)
     {
         DPRINT1("QueryAcceptedLocalAddress failed with status 0x%08x\n", Status);
     }
+    else if (ReadPointerAcquire((PVOID *)&ListenSocket->CloseIrp) != NULL)
+    {
+        DPRINT("The listening socket is closing\n");
+    }
     else
     {
         memcpy(&AcceptSocket->LocalAddress, &ListenContext->LocalAddress, sizeof(AcceptSocket->LocalAddress));
@@ -761,7 +766,7 @@ static VOID NTAPI ListenEventWorker(_In_ PVOID Context)
         QueueListening(ListenSocket);
 
     DereferenceSocket(AcceptSocket);
-    DereferenceSocket(ListenSocket);
+    EndStreamPacket(ListenSocket);
 
     ExFreePoolWithTag(ListenContext->ReturnConnectionInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
     ExFreePoolWithTag(ListenContext->RequestConnectionInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
@@ -818,7 +823,7 @@ ListenComplete(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp, _In_ PVOID Conte
         QueueListening(ListenSocket);
 
     DereferenceSocket(AcceptSocket);
-    DereferenceSocket(ListenSocket);
+    EndStreamPacket(ListenSocket);
 
     ExFreePoolWithTag(ListenContext->ReturnConnectionInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
     ExFreePoolWithTag(ListenContext->RequestConnectionInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
@@ -887,7 +892,7 @@ StartListening(_In_ PWSK_SOCKET_INTERNAL ListenSocket)
     }
     lc->ReturnConnectionInfo->OptionsLength = 0;
 
-    ReferenceSocket(ListenSocket);
+    BeginStreamPacket(ListenSocket);
     ReferenceSocket(AcceptSocket);
 
     ListenSocket->ListenCancelled = FALSE;
@@ -897,7 +902,7 @@ StartListening(_In_ PWSK_SOCKET_INTERNAL ListenSocket)
     if (tdiIrp == NULL)
     {
         ExFreePoolWithTag(lc->ReturnConnectionInfo, TAG_NETIO);
-        DereferenceSocket(ListenSocket);
+        EndStreamPacket(ListenSocket);
         DereferenceSocket(AcceptSocket);
         goto err_out_free_lc_and_req_conn_info;
     }
@@ -1107,7 +1112,7 @@ CloseStream(_In_ PWSK_SOCKET_INTERNAL Socket, _Inout_ PIRP Irp)
 {
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
 
-    Socket->CloseIrp = Irp;
+    WritePointerRelease((PVOID *)&Socket->CloseIrp, Irp);
     SocketShutdown(Socket);
     EndStreamPacket(Socket);
 }

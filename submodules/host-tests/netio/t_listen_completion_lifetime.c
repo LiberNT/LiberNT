@@ -40,6 +40,7 @@
 /* Forward declarations the extraction normally carries inside netio.c */
 typedef struct _WSK_SOCKET_INTERNAL WSK_SOCKET_INTERNAL, *PWSK_SOCKET_INTERNAL;
 VOID DereferenceSocket(PWSK_SOCKET_INTERNAL Socket);
+VOID EndStreamPacket(PWSK_SOCKET_INTERNAL Socket);
 static VOID NTAPI ListenEventWorker(_In_ PVOID Context);
 
 #include "netio_listen_code.h"
@@ -71,6 +72,11 @@ VOID DereferenceSocket(PWSK_SOCKET_INTERNAL Socket)
     HOST_CHECK(Socket->RefCount > 0);
     if (InterlockedDecrement(&Socket->RefCount) == 0)
         ExFreePoolWithTag(Socket, TAG_NETIO);
+}
+
+VOID EndStreamPacket(PWSK_SOCKET_INTERNAL Socket)
+{
+    DereferenceSocket(Socket);
 }
 
 VOID ReferenceSocket(PWSK_SOCKET_INTERNAL Socket)

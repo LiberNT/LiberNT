@@ -11,6 +11,7 @@
 
 #define ADDRESS_HANDLE    ((HANDLE)0x100)
 #define CONNECTION_HANDLE ((HANDLE)0x200)
+#define THREAD_HANDLE     ((HANDLE)0x300)
 #define MAX_WORK          8
 
 static DRIVER_OBJECT Driver;
@@ -19,7 +20,7 @@ static FILE_OBJECT AddressFile, ConnectionFile;
 static POBJECT_TYPE FileType;
 POBJECT_TYPE *IoFileObjectType = &FileType;
 static NTSTATUS ConnectAnswer, DisconnectAnswer;
-static PIRP Pending[3], Late[3];
+static PIRP Pending[4], Late[4], PendingListen;
 static UCHAR Data[16];
 static MDL DataMdl;
 static BOOLEAN AnswerLate;
@@ -36,7 +37,7 @@ typedef struct _PACKET
 } PACKET, *PPACKET;
 
 static PACKET Bind = { NULL, 'B' }, Connect = { NULL, 'C' }, Disconnect = { NULL, 'X' }, Close = { NULL, 'Q' },
-              Receive = { NULL, 'R' }, Open = { NULL, 'O' };
+              Receive = { NULL, 'R' }, Open = { NULL, 'O' }, Send = { NULL, 'S' };
 
 static void Note(CHAR Event)
 {
@@ -120,6 +121,14 @@ NTSTATUS NTAPI ObReferenceObjectByHandle(HANDLE Handle, ACCESS_MASK DesiredAcces
     return STATUS_SUCCESS;
 }
 
+/* The tests call StartListening where the thread would */
+NTSTATUS NTAPI PsCreateSystemThread(PHANDLE ThreadHandle, ULONG DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes, HANDLE ProcessHandle,
+                                    PCLIENT_ID ClientId, PKSTART_ROUTINE StartRoutine, PVOID StartContext)
+{
+    *ThreadHandle = THREAD_HANDLE;
+    return STATUS_SUCCESS;
+}
+
 LONG_PTR FASTCALL ObfDereferenceObject(PVOID Object) { return 1; }
 
 NTSTATUS NTAPI ZwClose(HANDLE Handle)
@@ -127,6 +136,8 @@ NTSTATUS NTAPI ZwClose(HANDLE Handle)
     ULONG i;
 
     HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (Handle == THREAD_HANDLE)
+        return STATUS_SUCCESS;
     Note(Handle == ADDRESS_HANDLE ? 'e' : 'q');
     for (i = 0; Handle == CONNECTION_HANDLE && i < RTL_NUMBER_OF(Pending); i++)
     {
@@ -148,6 +159,8 @@ NTSTATUS NTAPI ZwClose(HANDLE Handle)
 static NTSTATUS NTAPI SynchronousCompleted(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
 {
     *(PIO_STATUS_BLOCK)Context = Irp->IoStatus;
+    if (Irp->MdlAddress)
+        IoFreeMdl(Irp->MdlAddress);
     IoFreeIrp(Irp);
     return STATUS_MORE_PROCESSING_REQUIRED;
 }
@@ -174,6 +187,17 @@ static NTSTATUS Wait(PIRP Irp, ULONG Slot)
     return STATUS_PENDING;
 }
 
+static VOID NTAPI CancelListen(PDEVICE_OBJECT DeviceObject, PIRP Irp)
+{
+    IoReleaseCancelSpinLock(Irp->CancelIrql);
+    HOST_CHECK(PendingListen == Irp);
+    if (AnswerLate)
+        return;
+    PendingListen = NULL;
+    Irp->IoStatus.Status = STATUS_CANCELLED;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+}
+
 static NTSTATUS NTAPI Transport(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
     NTSTATUS Status = STATUS_SUCCESS;
@@ -197,6 +221,25 @@ static NTSTATUS NTAPI Transport(PDEVICE_OBJECT DeviceObject, PIRP Irp)
         case TDI_RECEIVE:
             Note('r');
             return Wait(Irp, 1);
+        case TDI_SEND:
+            Note('s');
+            return Wait(Irp, 3);
+        case TDI_LISTEN:
+            Note('l');
+            HOST_CHECK(PendingListen == NULL);
+            IoMarkIrpPending(Irp);
+            PendingListen = Irp;
+            IoSetCancelRoutine(Irp, CancelListen);
+            return STATUS_PENDING;
+        case TDI_QUERY_INFORMATION:
+        {
+            PTDI_ADDRESS_INFO Info = MmGetSystemAddressForMdlSafe(Irp->MdlAddress, NormalPagePriority);
+
+            Info->Address.TAAddressCount = 1;
+            Info->Address.Address[0].AddressType = TDI_ADDRESS_TYPE_IP;
+            Info->Address.Address[0].AddressLength = sizeof(TDI_ADDRESS_IP);
+            break;
+        }
         case TDI_DISCONNECT:
             Note('x');
             Status = DisconnectAnswer;
@@ -237,6 +280,7 @@ static PIRP Prepare(PPACKET Packet)
 #define USE_DISCONNECT 4
 #define USE_RECEIVE    8
 #define ACCEPTED       16
+#define USE_SEND       32
 
 typedef struct _CASE
 {
@@ -265,6 +309,7 @@ static const CASE Cases[] =
     { "accepted, receive, close",         SOCK_STREAM, FALSE, FALSE, ACCEPTED | USE_RECEIVE, 0, "rqRQ" },
     { "accepted, receive, close at passive", SOCK_STREAM, FALSE, TRUE, ACCEPTED | USE_RECEIVE, 0, "rqRQ" },
     { "accepted, receive, disconnect, close", SOCK_STREAM, FALSE, FALSE, ACCEPTED | USE_RECEIVE | USE_DISCONNECT, 0, "rxqRXQ", 0, STATUS_PENDING },
+    { "accepted, send, receive, close",   SOCK_STREAM, FALSE, FALSE, ACCEPTED | USE_RECEIVE | USE_SEND, 0, "rsqRSQ" },
 };
 
 /* The transport answers before the call returns, which completes the packet; nobody may complete it again */
@@ -366,6 +411,127 @@ static void InCompletion(void)
     HOST_CHECK(Close.Completions == 1 && HostPoolAllocations - HostPoolFrees == Before);
 }
 
+static ULONG Accepts;
+static PWSK_SOCKET Accepted, ListeningSocket;
+static BOOLEAN Accept, CloseInCallback;
+
+static NTSTATUS WSKAPI AcceptEvent(PVOID SocketContext, ULONG Flags, PSOCKADDR LocalAddress, PSOCKADDR RemoteAddress,
+                                   PWSK_SOCKET AcceptSocket, PVOID *AcceptSocketContext,
+                                   const WSK_CLIENT_CONNECTION_DISPATCH **AcceptSocketDispatch)
+{
+    Accepts++;
+    HOST_CHECK_MSG(Close.Completions == 0, "accept callback after the close completed");
+    if (CloseInCallback)
+        ((const WSK_PROVIDER_LISTEN_DISPATCH *)ListeningSocket->Dispatch)->WskCloseSocket(ListeningSocket, Prepare(&Close));
+    HOST_CHECK_MSG(Close.Completions == 0, "the close completed inside the accept callback");
+    if (!Accept)
+        return STATUS_REQUEST_NOT_ACCEPTED;
+    Accepted = AcceptSocket;
+    return STATUS_SUCCESS;
+}
+
+static PWSK_SOCKET_INTERNAL OpenListener(void)
+{
+    static WSK_CLIENT_LISTEN_DISPATCH Callbacks = { .WskAcceptEvent = AcceptEvent };
+    WSK_EVENT_CALLBACK_CONTROL Control = { NULL, WSK_EVENT_ACCEPT };
+    SOCKADDR_IN Address = { AF_INET };
+    const WSK_PROVIDER_LISTEN_DISPATCH *Dispatch;
+
+    Accepts = 0;
+    Log[0] = 0;
+    Prepare(&Close);
+    WskSocket(NULL, AF_INET, SOCK_STREAM, IPPROTO_TCP, WSK_FLAG_LISTEN_SOCKET, NULL, &Callbacks, NULL, NULL, NULL, Prepare(&Open));
+    HOST_CHECK(Open.Completions == 1 && Open.Status == STATUS_SUCCESS);
+    ListeningSocket = (PWSK_SOCKET)Open.Irp->IoStatus.Information;
+    Dispatch = ListeningSocket->Dispatch;
+    Dispatch->WskBind(ListeningSocket, (PSOCKADDR)&Address, 0, Prepare(&Bind));
+    HOST_CHECK(Bind.Completions == 1 && Bind.Status == STATUS_SUCCESS);
+    Dispatch->WskControlSocket(ListeningSocket, WskSetOption, SO_WSK_EVENT_CALLBACK, SOL_SOCKET, sizeof(Control), &Control, 0, NULL, NULL, Prepare(&Open));
+    return CONTAINING_RECORD(ListeningSocket, WSK_SOCKET_INTERNAL, Socket);
+}
+
+static void EndListen(NTSTATUS Status)
+{
+    PIRP Irp = PendingListen;
+    KIRQL OldIrql;
+
+    HOST_CHECK(Irp != NULL);
+    PendingListen = NULL;
+    IoSetCancelRoutine(Irp, NULL);
+    Irp->IoStatus.Status = Status;
+    KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    KeLowerIrql(OldIrql);
+}
+
+/* No accept callback starts once the close of its listening socket has, and the close completes after the last one */
+static void Listening(void)
+{
+    ULONG Before = HostPoolAllocations - HostPoolFrees, i;
+    const WSK_PROVIDER_LISTEN_DISPATCH *Dispatch;
+    PWSK_SOCKET_INTERNAL Socket;
+
+    /* The transport accepted a connection, and the close starts before the callback */
+    for (Accept = FALSE; Accept <= TRUE; Accept++)
+    {
+        Socket = OpenListener();
+        Dispatch = ListeningSocket->Dispatch;
+        HOST_CHECK(StartListening(Socket) == STATUS_PENDING);
+        EndListen(STATUS_SUCCESS);
+        Dispatch->WskCloseSocket(ListeningSocket, Prepare(&Close));
+        HOST_CHECK_MSG(Close.Completions == 0, "the close completed before the accept callback was done");
+        RunWork();
+        HOST_CHECK_MSG(Accepts == 0, "%u accept callbacks after the close had started", Accepts);
+        HOST_CHECK(Close.Completions == 1 && Close.Status == STATUS_SUCCESS && HostPoolAllocations - HostPoolFrees == Before);
+    }
+
+    /* The callback closes the listening socket, and refuses or keeps the connection */
+    CloseInCallback = TRUE;
+    for (Accept = FALSE; Accept <= TRUE; Accept++)
+    {
+        HOST_CHECK(StartListening(OpenListener()) == STATUS_PENDING);
+        EndListen(STATUS_SUCCESS);
+        RunWork();
+        HOST_CHECK(Accepts == 1 && Close.Completions == 1 && Close.Status == STATUS_SUCCESS);
+        if (Accept)
+        {
+            Dispatch = Accepted->Dispatch;
+            Dispatch->WskCloseSocket(Accepted, Prepare(&Close));
+            HOST_CHECK(Close.Completions == 1);
+        }
+        HOST_CHECK(HostPoolAllocations - HostPoolFrees == Before);
+    }
+    CloseInCallback = FALSE;
+
+    /* The listen still waits for a connection at the close, and the transport gives it back at once or later */
+    for (AnswerLate = FALSE; AnswerLate <= TRUE; AnswerLate++)
+    {
+        Socket = OpenListener();
+        Dispatch = ListeningSocket->Dispatch;
+        HOST_CHECK(StartListening(Socket) == STATUS_PENDING);
+        Dispatch->WskCloseSocket(ListeningSocket, Prepare(&Close));
+        HOST_CHECK_MSG(Close.Completions == !AnswerLate, "the close completed %u times, late answer %u", Close.Completions, AnswerLate);
+        if (AnswerLate)
+            EndListen(STATUS_CANCELLED);
+        RunWork();
+        HOST_CHECK(Accepts == 0 && Close.Completions == 1 && HostPoolAllocations - HostPoolFrees == Before);
+    }
+    AnswerLate = FALSE;
+
+    /* Whichever allocation of the listen fails */
+    for (i = 0; i < 12; i++)
+    {
+        Socket = OpenListener();
+        Dispatch = ListeningSocket->Dispatch;
+        HostPoolFailAfter = i;
+        StartListening(Socket);
+        HostPoolFailAfter = -1;
+        Dispatch->WskCloseSocket(ListeningSocket, Prepare(&Close));
+        RunWork();
+        HOST_CHECK_MSG(Close.Completions == 1 && HostPoolAllocations - HostPoolFrees == Before, "listen, allocation %u failed: %u closes", i, Close.Completions);
+    }
+}
+
 int main(void)
 {
     SOCKADDR_IN Address = { AF_INET };
@@ -384,6 +550,7 @@ int main(void)
     Prepare(&Close);
     Prepare(&Receive);
     Prepare(&Open);
+    Prepare(&Send);
     MmInitializeMdl(&DataMdl, Data, sizeof(Data));
     MmBuildMdlForNonPagedPool(&DataMdl);
     Before = HostPoolAllocations - HostPoolFrees;
@@ -416,6 +583,8 @@ int main(void)
         KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
         if (Case->Requests & USE_RECEIVE)
             HOST_CHECK(Dispatch->WskReceive(&Socket->Socket, &Buffer, 0, Prepare(&Receive)) == STATUS_PENDING);
+        if (Case->Requests & USE_SEND)
+            HOST_CHECK(Dispatch->WskSend(&Socket->Socket, &Buffer, 0, Prepare(&Send)) == STATUS_PENDING);
         if (Case->Requests & USE_BIND)
             Dispatch->WskBind(&Socket->Socket, (PSOCKADDR)&Address, 0, Prepare(&Bind));
         if (Case->Requests & USE_CONNECT)
@@ -441,6 +610,9 @@ int main(void)
         if (Case->Requests & USE_RECEIVE)
             HOST_CHECK_MSG(Receive.Completions == 1 && Receive.Status == STATUS_CANCELLED, "%s: receive completed %u times with %x",
                            Case->Name, Receive.Completions, (unsigned)Receive.Status);
+        if (Case->Requests & USE_SEND)
+            HOST_CHECK_MSG(Send.Completions == 1 && Send.Status == STATUS_CANCELLED, "%s: send completed %u times with %x",
+                           Case->Name, Send.Completions, (unsigned)Send.Status);
         if (Case->Requests & ACCEPTED)
         {
             HOST_CHECK(Listener->RefCount == 1);
@@ -454,5 +626,6 @@ int main(void)
     RefusedAtOnce((PSOCKADDR)&Address);
     OutOfMemory((PSOCKADDR)&Address);
     InCompletion();
+    Listening();
     return HOST_CHECK_DONE();
 }
