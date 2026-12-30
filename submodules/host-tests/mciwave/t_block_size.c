@@ -22,6 +22,7 @@ typedef struct _FORMAT_CASE
     WAVEFORMATEX Format;
     DWORD OpenResult;
     DWORD SeekResult;
+    BOOL NoData;
 } FORMAT_CASE;
 
 static const FORMAT_CASE Cases[] =
@@ -36,12 +37,31 @@ static const FORMAT_CASE Cases[] =
     { "plain with too many channels", 16, { WAVE_FORMAT_PCM, 0x8000, 8000, 8000, 1, 16 },
       MCIERR_WAVE_OUTPUTSUNSUITABLE },
     { "cut", 14, { WAVE_FORMAT_PCM, 1, 8000, 8000, 1, 8 }, MCIERR_INVALID_FILE },
+    { "plain without data", 16, { WAVE_FORMAT_PCM, 1, 8000, 8000, 1, 8 }, MCIERR_INVALID_FILE, 0, TRUE },
+    { "coded without data", 18, { WAVE_FORMAT_MULAW, 1, 8000, 8000, 1, 8 }, MCIERR_INVALID_FILE, 0, TRUE },
 };
 
 static const FORMAT_CASE *Current;
 static DWORD_PTR DriverData;
 static sigjmp_buf DivideError;
 static LONG OpenFiles;
+static LONG Allocations;
+
+void *__real_malloc(size_t Size);
+void __real_free(void *Memory);
+
+void *__wrap_malloc(size_t Size)
+{
+    Allocations++;
+    return __real_malloc(Size);
+}
+
+void __wrap_free(void *Memory)
+{
+    if (Memory)
+        Allocations--;
+    __real_free(Memory);
+}
 
 DWORD_PTR WINAPI mciGetDriverData(MCIDEVICEID Device)
 {
@@ -84,6 +104,10 @@ MMRESULT WINAPI mmioDescend(HMMIO File, LPMMCKINFO Chunk, const MMCKINFO *Parent
     {
         Chunk->ckid = FOURCC_RIFF;
         Chunk->fccType = mmioFOURCC('W', 'A', 'V', 'E');
+    }
+    else if (Current->NoData && Chunk->ckid == mmioFOURCC('d', 'a', 't', 'a'))
+    {
+        return MMIOERR_CHUNKNOTFOUND;
     }
     else
     {
@@ -134,6 +158,7 @@ static void CheckFile(void)
     DWORD Result;
 
     MCIWAVE_DriverProc(0, NULL, DRV_OPEN, 0, (LPARAM)&Driver);
+    Allocations = 0;
     Open.lpstrElementName = Name;
     Result = Send(MCI_OPEN_DRIVER, MCI_OPEN_ELEMENT, &Open);
     CheckResult("open", Result, Current->OpenResult);
@@ -147,6 +172,7 @@ static void CheckFile(void)
         CheckResult("stop", Send(MCI_STOP, 0, &Generic), Current->SeekResult);
         CheckResult("close", Send(MCI_CLOSE_DRIVER, 0, &Generic), 0);
     }
+    HOST_CHECK_MSG(Allocations == 0, "%s: %d allocations are left", Current->Name, (int)Allocations);
     HOST_CHECK_MSG(OpenFiles == 0, "%s: %d files stay open", Current->Name, (int)OpenFiles);
     OpenFiles = 0;
 }

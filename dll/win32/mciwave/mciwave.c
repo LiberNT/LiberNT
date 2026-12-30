@@ -358,6 +358,10 @@ static	DWORD WAVE_mciReadFmt(WINE_MCIWAVE* wmw, const MMCKINFO* pckMainRIFF)
     wmw->ckWaveData.ckid = mmioFOURCC('d', 'a', 't', 'a');
     if (mmioDescend(wmw->hFile, &wmw->ckWaveData, pckMainRIFF, MMIO_FINDCHUNK) != 0) {
 	TRACE("can't find data chunk\n");
+#ifdef __LIBERNT__
+	free(pwfx);
+	wmw->lpWaveFormat = &wmw->wfxRef;
+#endif
 	return MCIERR_INVALID_FILE;
     }
     TRACE("Chunk Found ckid=%.4s fccType=%.4s cksize=%08lX\n",
