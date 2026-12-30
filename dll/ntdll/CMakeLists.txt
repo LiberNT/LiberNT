@@ -72,6 +72,8 @@ list(APPEND SOURCE
     rtl/telemetry.c
     rtl/transaction.c
     rtl/userpfn.c
+    rtl/encodepointer.c
+    rtl/processparams.c
     rtl/userstack.c
     rtl/userthread.c
     rtl/wnf.c
@@ -134,14 +136,14 @@ else()
     list(APPEND SOURCE rtl/noperfctr.c)
 endif()
 
-if(MSVC AND ARCH STREQUAL "arm64")
-    list(APPEND ASM_SOURCE arm64/chpe_msvc.S)
 if(ARCH STREQUAL "arm64")
     list(APPEND SOURCE rtl/arm64/remotecall.c)
 else()
     list(APPEND SOURCE rtl/noremotecall.c)
 endif()
 
+if(MSVC AND ARCH STREQUAL "arm64")
+    list(APPEND ASM_SOURCE arm64/chpe_msvc.S)
 endif()
 
 add_asm_files(ntdll_asm ${ASM_SOURCE})

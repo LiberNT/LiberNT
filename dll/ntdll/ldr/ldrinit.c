@@ -2839,7 +2839,7 @@ LdrpInitializeProcess(IN PCONTEXT Context,
     PLIST_ENTRY ListHead;
     PLIST_ENTRY NextEntry;
     ULONG i;
-    PWSTR ImagePath;
+    PWSTR ImagePath, DefaultPath, ReservedPath;
     ULONG DebugProcessHeapOnly = 0;
     PLDR_DATA_TABLE_ENTRY NtLdrEntry;
     PWCHAR Current;
@@ -3236,9 +3236,10 @@ LdrpInitializeProcess(IN PCONTEXT Context,
         }
         else
         {
-            /* We need a valid path */
-            DPRINT1("No valid DllPath was given!\n");
-            LdrpInitFailure(STATUS_INVALID_PARAMETER);
+            Status = LdrGetDllPath(NULL, 0, &DefaultPath, &ReservedPath);
+            if (!NT_SUCCESS(Status)) return Status;
+
+            RtlInitUnicodeString(&LdrpDefaultPath, DefaultPath);
         }
 
         /* Set the current directory */

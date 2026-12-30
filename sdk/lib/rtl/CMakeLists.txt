@@ -90,10 +90,8 @@ list(APPEND SOURCE
     netaddr.c
     nls.c
     path.c
-    ppb.c
     prefixtable.c
     priv.c
-    process.c
     processorinfo.c
     random.c
     rangeset.c
@@ -117,9 +115,10 @@ list(APPEND SOURCE
     zoneinfo.c
     tracedatabase.c
     codepages.c
-    createthread.c
     computername.c
     counted.c
+    createprocess.c
+    createthread.c
     guidtext.c
     numbertext.c
     stringbuffer.c

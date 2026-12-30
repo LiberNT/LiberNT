@@ -122,7 +122,8 @@ RtlSetCurrentEnvironment(_In_ PWSTR NewEnvironment, _Out_opt_ PWSTR *OldEnvironm
     RtlAcquirePebLock();
     _SEH2_TRY
     {
-        Old = RtlpInstallEnvironment(NewEnvironment, RtlpEnvironmentUnits(NewEnvironment) * sizeof(WCHAR));
+        Old = RtlpInstallEnvironment(NewEnvironment,
+                                     NewEnvironment ? RtlSizeHeap(RtlGetProcessHeap(), 0, NewEnvironment) : 0);
         if (OldEnvironment)
             *OldEnvironment = Old;
         else if (Old != NewEnvironment)
