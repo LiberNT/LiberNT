@@ -38,7 +38,7 @@ DriverEntry(
     SAC_DBG(SAC_DBG_ENTRY_EXIT, "Entering.\n");
 
     if (!IsConsoleAvailable())
-        return STATUS_PORT_DISCONNECTED;
+        return STATUS_PLUGPLAY_NO_DEVICE;
 
     Status = IoCreateDevice(DriverObject,
                             sizeof(SAC_DEVICE_EXTENSION),

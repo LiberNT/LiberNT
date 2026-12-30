@@ -153,7 +153,7 @@ int main(void)
     UNICODE_STRING Path = { 0 };
 
     PortType = HeadlessUndefinedPortType;
-    HOST_CHECK(DriverEntry(&Driver, &Path) == STATUS_PORT_DISCONNECTED && !Driver.DeviceObject);
+    HOST_CHECK(DriverEntry(&Driver, &Path) == STATUS_PLUGPLAY_NO_DEVICE && !Driver.DeviceObject);
     PortType = HeadlessSerialPort;
     HOST_CHECK(DriverEntry(&Driver, &Path) == STATUS_SUCCESS && Driver.DeviceObject == Device);
     TestRequests(&Driver);
