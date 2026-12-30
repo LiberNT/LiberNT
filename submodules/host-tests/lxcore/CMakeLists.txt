@@ -12,5 +12,6 @@ host_c_test(NAME lxcore.lock_order SOURCE t_lock_order.c COMPONENT lxcore
     SOURCES ${lxcore_dir}/process.c ${lxcore_dir}/cred.c ${lxcore_dir}/ns.c ${lxcore_dir}/file.c ${lxcore_dir}/sys.c)
 set(lxcore_files_sources ${lxcore_dir}/process.c ${lxcore_dir}/cred.c ${lxcore_dir}/ns.c ${lxcore_dir}/drvfs.c ${lxcore_dir}/file.c ${lxcore_dir}/fs.c)
 host_c_test(NAME lxcore.lookup SOURCE t_lookup.c COMPONENT lxcore SOURCES ${lxcore_files_sources})
+host_c_test(NAME lxcore.search SOURCE t_search.c COMPONENT lxcore SOURCES ${lxcore_files_sources})
 host_c_test(NAME lxcore.key_namespace SOURCE t_key_namespace.c COMPONENT lxcore
     SOURCES ${lxcore_dir}/process.c ${lxcore_dir}/cred.c ${lxcore_dir}/file.c)

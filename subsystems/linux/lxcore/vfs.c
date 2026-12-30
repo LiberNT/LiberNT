@@ -4162,9 +4162,16 @@ LxLookupSearchNode(
     if (Copy == NULL)
         return -LX_ENOMEM;
     RtlZeroMemory(&Node, sizeof(Node));
-    if (LxLookupFinish(Process, &Node, Copy, TRUE, LX_S_IFDIR, NULL) != 0)
-        return 0;
-    if ((Node.Mount != NULL) && (LxVfsStatNode(Process, &Node, &Stat) == 0))
+    Error = LxLookupFinish(Process, &Node, Copy, TRUE, LX_S_IFDIR, NULL);
+    if (Error != 0)
+        return (Error == -LX_ENOMEM) ? Error : 0;
+    if (Node.Mount != NULL)
+        Error = LxVfsStatNode(Process, &Node, &Stat);
+    if (Error != 0)
+    {
+        Error = (Error == -LX_ENOMEM) ? Error : 0;
+    }
+    else if (Node.Mount != NULL)
     {
         BOOLEAN Walkable = (Node.Mount->Kind == LxFsNt) || (Node.Mount->Kind == LxFsTmpfs);
 
@@ -4176,8 +4183,13 @@ LxLookupSearchNode(
         }
         else if (Walkable && ((Stat.Mode & LX_S_IFMT) == LX_S_IFLNK))
         {
+            LONG LinkError;
+
             Node.Type = LX_S_IFLNK;
-            *Found = (LxVfsReadlink(Process, &Node, LinkTarget) == 0) && (*LinkTarget)[0] != '\0';
+            LinkError = LxVfsReadlink(Process, &Node, LinkTarget);
+            if (LinkError == -LX_ENOMEM)
+                Error = LinkError;
+            *Found = (LinkError == 0) && (*LinkTarget)[0] != '\0';
             if (!*Found)
             {
                 LxFree(*LinkTarget);
@@ -4187,6 +4199,19 @@ LxLookupSearchNode(
     }
     LxNodeFree(&Node);
     return Error;
+}
+
+static
+LONG
+LxLookupSearchJoin(
+    _In_ PCSTR Base,
+    _In_ PCSTR Name,
+    _Out_ PSTR *Path)
+{
+    *Path = LxPathJoin(Base, Name);
+    if ((*Path != NULL) || (strlen(Base) + 1 + strlen(Name) >= LX_PATH_MAX))
+        return 0;
+    return -LX_ENOMEM;
 }
 
 static
@@ -4234,19 +4259,21 @@ LxLookupMaySearch(
     else
     {
         PLX_FILE File = LxFdGet(Process, DirFd);
+        BOOLEAN IsDirectory = (File != NULL) && (File->Type == LX_S_IFDIR) && (File->Path != NULL);
 
-        Dir = NULL;
+        Dir = IsDirectory ? LxFileLookupBase(Process, File, NULL) : NULL;
         if (File != NULL)
-        {
-            if ((File->Type == LX_S_IFDIR) && (File->Path != NULL))
-                Dir = LxFileLookupBase(Process, File, NULL);
             LxFileDereference(File);
+        if (!IsDirectory)
+        {
+            LxFree(Root);
+            return 0;
         }
     }
     if (Dir == NULL)
     {
         LxFree(Root);
-        return 0;
+        return -LX_ENOMEM;
     }
     if ((Owner != NULL) && (strstr(Path, "..") == NULL))
         Key = LxLookupSearchKey(Process, Dir, Path, Follow);
@@ -4315,14 +4342,18 @@ LxLookupMaySearch(
         {
             RtlCopyMemory(Name, Component, Length);
             Name[Length] = '\0';
-            Next = LxPathJoin(Dir, Name);
+            Error = LxLookupSearchJoin(Dir, Name, &Next);
             if (Next != NULL)
             {
                 Error = LxLookupSearchNode(Process, Next, FALSE, &Found, &Target);
                 LxFree(Next);
-                if (Error != 0)
-                    break;
             }
+            else
+            {
+                Complete = FALSE;
+            }
+            if (Error != 0)
+                break;
             if (Target != NULL)
                 Component = Cursor;
         }
@@ -4330,7 +4361,17 @@ LxLookupMaySearch(
         {
             Next = NULL;
             if (++Links <= LX_MAX_SYMLINKS)
-                Next = (*Component != '\0') ? LxPathJoin(Target, Component) : LxStrDup(Target);
+            {
+                if (*Component != '\0')
+                {
+                    Error = LxLookupSearchJoin(Target, Component, &Next);
+                }
+                else
+                {
+                    Next = LxStrDup(Target);
+                    Error = (Next != NULL) ? 0 : -LX_ENOMEM;
+                }
+            }
             if (Next == NULL)
             {
                 LxFree(Target);
@@ -4387,7 +4428,7 @@ LxLookupMaySearch(
         }
         RtlCopyMemory(Name, Component, Length);
         Name[Length] = '\0';
-        Next = LxPathJoin(Dir, Name);
+        Error = LxLookupSearchJoin(Dir, Name, &Next);
         if (Next == NULL)
         {
             Complete = FALSE;
