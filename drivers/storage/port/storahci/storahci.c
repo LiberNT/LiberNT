@@ -1696,13 +1696,27 @@ AhciHwStartIo(
 
         case SRB_FUNCTION_RESET_DEVICE:
         case SRB_FUNCTION_RESET_LOGICAL_UNIT:
-            if (Srb->PathId < AHCI_MAX_PORTS && (Adapter->PortsImplemented & (1u << Srb->PathId)))
+            if (Srb->PathId >= AHCI_MAX_PORTS ||
+                !(Adapter->PortsImplemented & (1u << Srb->PathId)))
             {
-                Port = &Adapter->Ports[Srb->PathId];
-                if (Port->ActiveKind == AhciCommandIdle && Port->DeviceType != AhciDeviceNone)
-                    AhciRecoverPort(Adapter, Port, TRUE);
+                AhciCompleteSrb(Adapter, Srb, SRB_STATUS_INVALID_PATH_ID);
+                break;
             }
-            AhciCompleteSrb(Adapter, Srb, SRB_STATUS_SUCCESS);
+            Port = &Adapter->Ports[Srb->PathId];
+            if (Port->ActiveKind != AhciCommandIdle ||
+                Port->StartState != AhciStartIdle || Port->DeviceType == AhciDeviceNone)
+            {
+                /* No unit reset happened; Storport may escalate to a bus reset. */
+                AhciCompleteSrb(Adapter, Srb, SRB_STATUS_ERROR);
+                break;
+            }
+            if (AhciRecoverPort(Adapter, Port, TRUE))
+                AhciCompleteSrb(Adapter, Srb, SRB_STATUS_SUCCESS);
+            else
+            {
+                Port->DeviceType = AhciDeviceNone;
+                AhciCompleteSrb(Adapter, Srb, SRB_STATUS_ERROR);
+            }
             break;
 
         case SRB_FUNCTION_PNP:
