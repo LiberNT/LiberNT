@@ -332,7 +332,8 @@ static VOID TestAbortSplit(VOID)
     Transfers[1]->ParentTransfer = Transfers[2]->ParentTransfer = Parent;
     InsertTailList(&Parent->SplitTransfersList, &Transfers[1]->SplitLink);
     InsertTailList(&Parent->SplitTransfersList, &Transfers[2]->SplitLink);
-    HOST_CHECK(!Work(Endpoint) && IsSent(1) && IsSent(2));
+    /* The second part waits for the end of the first one */
+    HOST_CHECK(!Work(Endpoint) && IsSent(1) && !IsSent(2));
     Mark(1, TRANSFER_FLAG_ABORTED);
     Mark(2, TRANSFER_FLAG_ABORTED);
     AbortedLength = 10;
@@ -340,9 +341,130 @@ static VOID TestAbortSplit(VOID)
     NextFrame();
     Calls[0] = 0;
     HOST_CHECK(!Work(Endpoint));
-    CHECK_CALLS("poll abort1 abort2 activate sof ", "the parts of a transfer");
+    CHECK_CALLS("poll abort1 activate sof ", "the parts of a transfer");
     CheckCanceled(0, USBD_STATUS_CANCELED, "the parts of a transfer");
-    HOST_CHECK(Urbs[0].UrbBulkOrInterruptTransfer.TransferBufferLength == 20 && PoolBlocks == 1);
+    HOST_CHECK(Urbs[0].UrbBulkOrInterruptTransfer.TransferBufferLength == 10 && PoolBlocks == 1);
+}
+
+static VOID AddParts(ULONG StreamId, ULONG Count)
+{
+    ULONG First = TransferCount, i;
+    PUSBPORT_TRANSFER Parent;
+
+    Add(TRANSFER_FLAG_PARENT);
+    Parent = Transfers[First];
+    Parent->TransferParameters.Reserved2 = StreamId;
+    RemoveEntryList(&Parent->TransferLink);
+    InitializeListHead(&Parent->SplitTransfersList);
+    for (i = First + 1; i <= First + Count; i++)
+    {
+        Add(TRANSFER_FLAG_SPLITED);
+        Transfers[i]->TransferParameters.Reserved2 = StreamId;
+        Transfers[i]->ParentTransfer = Parent;
+        InsertTailList(&Parent->SplitTransfersList, &Transfers[i]->SplitLink);
+    }
+}
+
+static VOID End(ULONG Number)
+{
+    KIRQL OldIrql;
+
+    KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+    USBPORT_MiniportCompleteTransfer(Controller.Miniport, Endpoint + 1, &Transfers[Number]->TransferParameters, USBD_STATUS_SUCCESS, 64);
+    KeLowerIrql(OldIrql);
+    USBPORT_FlushDoneTransfers(&Fdo);
+}
+
+static VOID CheckSent(const char *Expected, const char *Name)
+{
+    char Sent[RTL_NUMBER_OF(Transfers) + 1] = "";
+    ULONG i;
+
+    for (i = 0; i < TransferCount; i++)
+        Sent[i] = Expected[i] == '-' ? '-' : IsSent(i) ? '1' : '0';
+    HOST_CHECK_MSG(!strcmp(Sent, Expected), "%s: \"%s\" are with the controller, not \"%s\"", Name, Sent, Expected);
+}
+
+/* The device chooses the stream that it goes on with, so a request that waits for its next part holds up its own stream only */
+static VOID TestStreams(VOID)
+{
+    Start(USB3_FLAGS, USB_ENDPOINT_TYPE_BULK);
+    Add(0);
+    Transfers[0]->TransferParameters.Reserved2 = 3;
+    AddParts(1, 2);
+    Add(0);
+    Transfers[4]->TransferParameters.Reserved2 = 2;
+    Add(0);
+    Transfers[5]->TransferParameters.Reserved2 = 1;
+    HOST_CHECK(!Work(Endpoint));
+    CheckSent("1-1010", "three streams");
+
+    /* The device ends the part first, and nobody else asks for a visit while the other streams go on */
+    Signals = 0;
+    End(2);
+    USBPORT_WorkerThreadHandler(&Fdo);
+    NextFrame();
+    USBPORT_WorkerThreadHandler(&Fdo);
+    CheckSent("1--111", "three streams, one part ended");
+    End(3);
+    End(5);
+    End(4);
+    End(0);
+    HOST_CHECK(PoolBlocks == 1);
+
+    /* Two streams wait, and a third one takes several requests */
+    Start(USB3_FLAGS, USB_ENDPOINT_TYPE_BULK);
+    AddParts(1, 2);
+    AddParts(2, 2);
+    Add(0);
+    Transfers[6]->TransferParameters.Reserved2 = 1;
+    HOST_CHECK(!Work(Endpoint));
+    CheckSent("-10-100", "two streams wait");
+    Start(USB3_FLAGS, USB_ENDPOINT_TYPE_BULK);
+    AddParts(1, 2);
+    Add(0);
+    Add(0);
+    Transfers[3]->TransferParameters.Reserved2 = Transfers[4]->TransferParameters.Reserved2 = 2;
+    HOST_CHECK(!Work(Endpoint));
+    CheckSent("-1011", "several requests of one stream");
+
+    /* A refused request does not hold up the next one of its stream */
+    Start(USB3_FLAGS, USB_ENDPOINT_TYPE_BULK);
+    AddParts(1, 2);
+    HOST_CHECK(!Work(Endpoint));
+    Add(0);
+    Add(0);
+    Transfers[3]->TransferParameters.Reserved2 = Transfers[4]->TransferParameters.Reserved2 = 2;
+    SubmitStatus = MP_STATUS_FAILURE;
+    HOST_CHECK(!Work(Endpoint));
+    CheckSent("-1000", "a refused request of another stream");
+    SubmitStatus = MP_STATUS_SUCCESS;
+    HOST_CHECK(!Work(Endpoint));
+    CheckSent("-1001", "behind a refused request of another stream");
+
+    /* Only the end of a part, or of the last transfer at the controller, asks for a visit */
+    Start(USB3_FLAGS, USB_ENDPOINT_TYPE_BULK);
+    Add(0);
+    Add(0);
+    HOST_CHECK(!Work(Endpoint));
+    KeRemoveQueueDpc(&Extension->WorkerRequestDpc);
+    End(0);
+    HOST_CHECK(!KeRemoveQueueDpc(&Extension->WorkerRequestDpc));
+
+    /* Without streams the data would come in the wrong order */
+    Start(USB3_FLAGS, USB_ENDPOINT_TYPE_BULK);
+    Add(0);
+    AddParts(0, 2);
+    Add(0);
+    HOST_CHECK(!Work(Endpoint));
+    CheckSent("1-100", "no streams");
+    End(0);
+    End(2);
+    USBPORT_WorkerThreadHandler(&Fdo);
+    CheckSent("---11", "no streams, one part ended");
+    End(3);
+    End(4);
+    HOST_CHECK(PoolBlocks == 1);
 }
 
 /* An endpoint that is given up ends its transfers without the miniport and is not started again */
@@ -536,6 +658,7 @@ int main(void)
     TestAbortIso(1000, "an isochronous transfer");
     TestAbortIso(0xFFFFFFFC, "an isochronous transfer when the frame number wraps");
     TestAbortSplit();
+    TestStreams();
     TestGivenUp();
     TestNukedBeforeCall();
     TestClose(0, "closing");

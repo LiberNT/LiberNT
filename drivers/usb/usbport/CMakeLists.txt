@@ -4,9 +4,11 @@ spec2def(usbport.sys usbport.spec ADD_IMPORTLIB)
 list(APPEND SOURCE
     abort.c
     bandwidth.c
+    complete.c
     debug.c
     device.c
     dispatch.c
+    done.c
     eplife.c
     epstate.c
     epworker.c
@@ -20,8 +22,8 @@ list(APPEND SOURCE
     power.c
     queue.c
     roothub.c
+    split.c
     streams.c
-    trfsplit.c
     urb.c
     usb2.c
     usbport.c)

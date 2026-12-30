@@ -32,6 +32,8 @@ host_c_test(NAME usb.usbport_worker_visits SOURCE t_usbport_worker_visits.c COMP
 host_c_test(NAME usb.dwc2_completion SOURCE t_dwc2_completion.c COMPONENT usbohci)
 host_c_test(NAME usb.usbport_endpoint_worker SOURCE t_usbport_endpoint_worker.c COMPONENT usbport LIBS pthread)
 host_c_test(NAME usb.usbport_queue SOURCE t_usbport_queue.c COMPONENT usbport LIBS pthread)
+host_c_test(NAME usb.usbport_split SOURCE t_usbport_split.c COMPONENT usbport LIBS pthread)
+host_c_test(NAME usb.usbport_complete SOURCE t_usbport_complete.c COMPONENT usbport LIBS pthread)
 host_c_test(NAME usb.usbport_irp_queue SOURCE t_usbport_irp_queue.c COMPONENT usbport
             SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/drivers/csq/csq.c)
 host_c_test(NAME usb.usbport_flags SOURCE t_usbport_flags.c COMPONENT usbport)
