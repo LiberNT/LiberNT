@@ -11,6 +11,8 @@
 #include "drivers/directx/dxgkrnl/vidpn.c"
 #include "drivers/directx/dxgkrnl/display.c"
 #include "drivers/directx/dxgkrnl/display_core.c"
+static VOID CountDesktopFrame(PDXGKRNL_ADAPTER Adapter);
+#define DxgkDisplayRequestDesktopFrame CountDesktopFrame
 #include "drivers/directx/dxgkrnl/adapter.c"
 #include "drivers/directx/dxgkrnl/present.c"
 #include "drivers/directx/dxgkrnl/present_queue_core.c"
@@ -21,6 +23,8 @@
 #define SHARE 0x3000
 #define PRIMARY 0x5000
 #define NEW_PRIMARY 0x6000
+#define SHADOW 0x7000
+#define NEW_SHADOW 0x8000
 #define WINDOW ((HWND)(ULONG_PTR)0x4000)
 #define UPDATE 5
 #define REFUSED STATUS_ACCESS_DENIED
@@ -40,14 +44,14 @@ static const PCSTR CallNames[CallCount] = { "the window state", "the window clie
 static DXGKRNL_ADAPTER Adapter;
 static DXGKRNL_MINIPORT_CONTEXT Miniport;
 static DXGKRNL_DEVICE Device;
-static DXGKVMM_ALLOCATION Source, Destination, Primary, NewPrimary;
+static DXGKVMM_ALLOCATION Source, Destination, Primary, NewPrimary, Shadow, NewShadow;
 static DXGKVMM_RESOURCE Resource;
 static ULONG Calls[CallCount];
 static ULONG Changes;
-static ULONG WithdrawnPresents, NewPrimaryReads;
+static ULONG WithdrawnPresents, NewPrimaryReads, DesktopFrames;
 static LONG SharedReferences;
 static BOOLEAN ReplacePrimary;
-static NTSTATUS StateResult, IssueResult, AdmitResult;
+static NTSTATUS StateResult, IssueResult, AdmitResult, ClientResult;
 static PCSTR Case;
 
 DPT_BANK g_DxgPresentTrace;
@@ -101,7 +105,10 @@ static VOID Win32kCall(WIN32K_CALL Call)
     KeWaitForSingleObject(&Adapter.SharedPrimaryMutex, Executive, KernelMode, FALSE, NULL);
     DxgkpBeginSharedSurfaceMutationLocked(&Adapter);
     if (ReplacePrimary)
+    {
         Adapter.SharedPrimaryAllocationHandle = (HANDLE)(ULONG_PTR)NEW_PRIMARY;
+        Adapter.SharedShadowAllocationHandle = (HANDLE)(ULONG_PTR)NEW_SHADOW;
+    }
     DxgkpEndSharedSurfaceMutationLocked(&Adapter);
     KeReleaseMutex(&Adapter.SharedPrimaryMutex, FALSE);
     Changes++;
@@ -118,7 +125,15 @@ NTSTATUS DxgkQueryRedirectedBltClient(const DXGKRNL_REDIRECTED_BLT_PRESENT *Pres
 {
     HOST_CHECK(Present->GlobalShare == SHARE);
     Win32kCall(CallQueryClient);
-    return REFUSED;
+    if (NT_SUCCESS(ClientResult))
+        *Client = (RECT){ 0, 0, 16, 8 };
+    return ClientResult;
+}
+
+static VOID CountDesktopFrame(PDXGKRNL_ADAPTER a)
+{
+    HOST_CHECK_MSG(a == &Adapter && a->SharedSurfaceRundown.Count == 0, "%s: a frame is asked for while the surfaces are held", Case);
+    DesktopFrames++;
 }
 
 NTSTATUS DxgkIssueWindowBltTarget(ULONG_PTR Window, PDXGKRNL_WINDOW_BLT_TARGET Target)
@@ -150,9 +165,14 @@ VOID DxgkCancelWindowBltTarget(ULONG_PTR Window, ULONGLONG UpdateId)
 
 PVOID DxgkAllocateRedirectedBltWork(VOID) { return ExAllocatePoolWithTag(NonPagedPool, 16, TAG_DXGK_PRESENT); }
 VOID DxgkFreeRedirectedBltWork(PVOID Work) { ExFreePoolWithTag(Work, TAG_DXGK_PRESENT); }
+static BOOLEAN IsShared(PDXGKVMM_ALLOCATION Allocation)
+{
+    return Allocation == &Primary || Allocation == &NewPrimary || Allocation == &Shadow || Allocation == &NewShadow;
+}
+
 VOID DxgkVidMmDereferenceAllocation(PDXGKVMM_ALLOCATION Allocation)
 {
-    if (Allocation == &Primary || Allocation == &NewPrimary)
+    if (IsShared(Allocation))
         HOST_CHECK_MSG(--SharedReferences >= 0, "%s: a shared surface is released twice", Case);
 }
 
@@ -178,9 +198,11 @@ NTSTATUS DxgkVidMmReferenceAllocation(HANDLE Handle, PDXGKRNL_ADAPTER a, PDXGKRN
         case DESTINATION: *Allocation = &Destination; break;
         case PRIMARY: *Allocation = &Primary; break;
         case NEW_PRIMARY: *Allocation = &NewPrimary; break;
+        case SHADOW: *Allocation = &Shadow; break;
+        case NEW_SHADOW: *Allocation = &NewShadow; break;
         default: *Allocation = NULL; break;
     }
-    if (*Allocation == &Primary || *Allocation == &NewPrimary)
+    if (IsShared(*Allocation))
         SharedReferences++;
     if (*Allocation == &NewPrimary)
         NewPrimaryReads++;
@@ -210,6 +232,13 @@ static NTSTATUS APIENTRY DriverPresent(IN_CONST_HANDLE Context, INOUT_PDXGKARG_P
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS APIENTRY DriverDescribe(IN_CONST_HANDLE Context, INOUT_PDXGKARG_DESCRIBEALLOCATION Args)
+{
+    Args->Width = 16;
+    Args->Height = 8;
+    return STATUS_SUCCESS;
+}
+
 static VOID Start(PCSTR Name)
 {
     Case = Name;
@@ -220,11 +249,11 @@ static VOID Start(PCSTR Name)
     RtlZeroMemory(&Destination, sizeof(Destination));
     RtlZeroMemory(&Resource, sizeof(Resource));
     RtlZeroMemory(Calls, sizeof(Calls));
-    Changes = WithdrawnPresents = NewPrimaryReads = 0;
+    Changes = WithdrawnPresents = NewPrimaryReads = DesktopFrames = 0;
     ReplacePrimary = FALSE;
     SharedReferences = 0;
     StateResult = IssueResult = STATUS_SUCCESS;
-    AdmitResult = REFUSED;
+    AdmitResult = ClientResult = REFUSED;
     InitializeListHead(&Adapter.ChildListHead);
     Adapter.MiniportContext = &Miniport;
     Adapter.NumberOfVideoPresentSources = 1;
@@ -239,6 +268,7 @@ static VOID Start(PCSTR Name)
     KeInitializeMutex(&Adapter.SharedPrimaryMutex, 0);
     KeInitializeEvent(&Adapter.PresentQueueCallsDrainedEvent, NotificationEvent, TRUE);
     Miniport.InitData.s.DxgkDdiPresent = DriverPresent;
+    Miniport.InitData.s.DxgkDdiDescribeAllocation = DriverDescribe;
     KeInitializeMutex(&Device.WindowBltMutex, 0);
     Device.Adapter = &Adapter;
     Device.OwnerProcess = PsGetCurrentProcess();
@@ -250,8 +280,11 @@ static VOID Start(PCSTR Name)
     Source.Adapter = Destination.Adapter = &Adapter;
     RtlZeroMemory(&Primary, sizeof(Primary));
     RtlZeroMemory(&NewPrimary, sizeof(NewPrimary));
-    Primary.Adapter = NewPrimary.Adapter = &Adapter;
+    RtlZeroMemory(&Shadow, sizeof(Shadow));
+    RtlZeroMemory(&NewShadow, sizeof(NewShadow));
+    Primary.Adapter = NewPrimary.Adapter = Shadow.Adapter = NewShadow.Adapter = &Adapter;
     Primary.PrimaryVidPnSourceId = NewPrimary.PrimaryVidPnSourceId = D3DDDI_ID_UNINITIALIZED;
+    Shadow.PrimaryVidPnSourceId = NewShadow.PrimaryVidPnSourceId = D3DDDI_ID_UNINITIALIZED;
     Source.PrimaryVidPnSourceId = Destination.PrimaryVidPnSourceId = D3DDDI_ID_UNINITIALIZED;
     Destination.Resource = &Resource;
     Destination.RedirectionSurfaceHandle = 7;
@@ -303,11 +336,36 @@ static VOID AcceptedPresent(PCSTR Name, D3DKMT_HANDLE From, BOOLEAN Replace, NTS
     AdmitResult = STATUS_SUCCESS;
     ReplacePrimary = Replace;
     Adapter.SharedPrimaryAllocationHandle = (HANDLE)(ULONG_PTR)PRIMARY;
+    Adapter.SharedShadowAllocationHandle = (HANDLE)(ULONG_PTR)SHADOW;
     RtlZeroMemory(&Present, sizeof(Present));
     Present.hSource = From;
     Finish(&Present, Expected, 1u << CallQueryState | 1u << CallIssue | 1u << CallAdmit);
     HOST_CHECK_MSG(WithdrawnPresents == 1, "%s: withdrawn %u times", Name, WithdrawnPresents);
     HOST_CHECK_MSG((NewPrimaryReads != 0) == Replace, "%s: the present goes on with the surfaces of the old screens", Name);
+    HOST_CHECK_MSG(DesktopFrames == (Expected == STATUS_GRAPHICS_PRESENT_OCCLUDED), "%s: %u desktop frames are asked for", Name, DesktopFrames);
+}
+
+static VOID ScreenPresent(PCSTR Name, D3DKMT_HANDLE To, BOOLEAN Replace)
+{
+    NTSTATUS Expected = Replace ? STATUS_GRAPHICS_PRESENT_OCCLUDED : STATUS_DEVICE_REMOVED;
+    D3DKMT_PRESENT Present;
+
+    Start(Name);
+    ClientResult = AdmitResult = STATUS_SUCCESS;
+    ReplacePrimary = Replace;
+    Primary.Resource = Shadow.Resource = &Resource;
+    Primary.RedirectionSurfaceHandle = Shadow.RedirectionSurfaceHandle = 7;
+    Adapter.SharedPrimaryAllocationHandle = (HANDLE)(ULONG_PTR)PRIMARY;
+    Adapter.SharedShadowAllocationHandle = (HANDLE)(ULONG_PTR)SHADOW;
+    RtlZeroMemory(&Present, sizeof(Present));
+    Present.hDestination = To;
+    Present.Flags.RedirectedBlt = 1;
+    Present.PresentHistoryToken.Model = D3DKMT_PM_REDIRECTED_BLT;
+    Present.PresentHistoryToken.Token.Blt.hPhysicalSurface = SHARE;
+    Present.PresentHistoryToken.Token.Blt.EventId = UPDATE;
+    Finish(&Present, Expected, 1u << CallQueryClient | 1u << CallAdmit);
+    HOST_CHECK_MSG(WithdrawnPresents == 1, "%s: withdrawn %u times", Name, WithdrawnPresents);
+    HOST_CHECK_MSG(DesktopFrames == Replace, "%s: %u desktop frames are asked for", Name, DesktopFrames);
 }
 
 static VOID RedirectedPresent(PCSTR Name)
@@ -336,5 +394,11 @@ int main(void)
     AcceptedPresent("a present while the screens get new surfaces", SOURCE, TRUE, STATUS_DEVICE_REMOVED);
     AcceptedPresent("a copy from the screen", PRIMARY, FALSE, STATUS_DEVICE_REMOVED);
     AcceptedPresent("a copy from a screen that is gone", PRIMARY, TRUE, STATUS_GRAPHICS_PRESENT_OCCLUDED);
+    AcceptedPresent("a copy from the shadow of the screen", SHADOW, FALSE, STATUS_DEVICE_REMOVED);
+    AcceptedPresent("a copy from the shadow of a screen that is gone", SHADOW, TRUE, STATUS_GRAPHICS_PRESENT_OCCLUDED);
+    ScreenPresent("a copy to the screen", PRIMARY, FALSE);
+    ScreenPresent("a copy to a screen that is gone", PRIMARY, TRUE);
+    ScreenPresent("a copy to the shadow of the screen", SHADOW, FALSE);
+    ScreenPresent("a copy to the shadow of a screen that is gone", SHADOW, TRUE);
     return HOST_CHECK_DONE();
 }

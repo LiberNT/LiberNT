@@ -1750,6 +1750,8 @@ DxgkpPresent(
         if (!NT_SUCCESS(Status))
         {
             DxgkpReleasePresentEntry(&Entry);
+            if (Status == STATUS_GRAPHICS_PRESENT_OCCLUDED)
+                DxgkDisplayRequestDesktopFrame(Adapter);
             return Status;
         }
     }
