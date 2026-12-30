@@ -145,7 +145,7 @@ static HRESULT on_mime_message_available(MimeHtmlProtocol *protocol, IMimeMessag
         PropVariantClear(&value);
     }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     /* FIXME: Create and report cache file. */
 #endif
 
@@ -153,7 +153,7 @@ static HRESULT on_mime_message_available(MimeHtmlProtocol *protocol, IMimeMessag
     if(FAILED(hres))
         return report_result(protocol, hres);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         WCHAR dir[MAX_PATH], path[MAX_PATH];
         LARGE_INTEGER zero = {{0}};
@@ -326,7 +326,7 @@ static HRESULT WINAPI BindStatusCallback_GetBindInfo(IBindStatusCallback *iface,
 
     TRACE("(%p)\n", This);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *grfBINDF = BINDF_ASYNCHRONOUS | BINDF_ASYNCSTORAGE | BINDF_PULLDATA;
 #else
     *grfBINDF = BINDF_ASYNCHRONOUS;
@@ -348,7 +348,7 @@ static HRESULT WINAPI BindStatusCallback_OnDataAvailable(IBindStatusCallback *if
 
     while(1) {
         hres = IStream_Read(pstgmed->pstm, buf, sizeof(buf), &read);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if(hres == E_PENDING)
             break;
 #endif
@@ -688,7 +688,7 @@ static HRESULT WINAPI MimeHtmlProtocolInfo_CombineUrl(IInternetProtocolInfo *ifa
         return hres;
 
     if(!wcsnicmp(pwzRelativeUrl, mhtml_prefixW, len)) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         const WCHAR *result = wcschr(pwzRelativeUrl, '!') ? pwzRelativeUrl : pwzRelativeUrl + len;
 
         len = lstrlenW(result);

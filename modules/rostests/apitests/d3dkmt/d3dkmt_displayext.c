@@ -441,7 +441,7 @@ static void Test_CheckVidPnExclusiveOwnership(void)
 /* ---- QueryVidPnExclusiveOwnership: WDDM 2.0 process/window ownership ---- */
 static void Test_QueryVidPnExclusiveOwnership(void)
 {
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     D3DKMT_QUERYVIDPNEXCLUSIVEOWNERSHIP QueryData;
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME OpenAdapter;
     D3DKMT_SETVIDPNSOURCEOWNER OwnerData;
@@ -517,7 +517,7 @@ static void Test_QueryVidPnExclusiveOwnership(void)
     }
 
     memset(&OpenAdapter, 0, sizeof(OpenAdapter));
-    wcscpy(OpenAdapter.DeviceName, L"\\\\.\\DISPLAY1");
+    (void)GetMainDisplayName(&OpenAdapter.DeviceName);
     Status = pfnOpenAdapter(&OpenAdapter);
     if (!NT_SUCCESS(Status) || OpenAdapter.hAdapter == 0)
     {
@@ -534,13 +534,13 @@ static void Test_QueryVidPnExclusiveOwnership(void)
     }
 
     /*
-     * Place the window on DISPLAY1 even when it is not the primary monitor.
+     * Place the window on the display whose adapter was opened.
      * The kernel path uses the window center to select the display source.
      */
     memset(&DisplayMode, 0, sizeof(DisplayMode));
     DisplayMode.dmSize = sizeof(DisplayMode);
     if (EnumDisplaySettingsW(
-            L"\\\\.\\DISPLAY1",
+            OpenAdapter.DeviceName,
             ENUM_CURRENT_SETTINGS,
             &DisplayMode))
     {

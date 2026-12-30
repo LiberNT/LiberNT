@@ -568,7 +568,7 @@ IopInitializeDriverModule(
 
     if (IoGetDrvObjExtension(Created)->AddDevice != NULL)
     {
-        Created->Flags &= ~DRVO_LEGACY_DRIVER;
+        InterlockedAnd((PLONG)&Created->Flags, ~DRVO_LEGACY_DRIVER);
     }
 
     /* A request the driver named no routine for is refused, never called */
@@ -604,7 +604,8 @@ IopInitializeDriverModule(
 NTSTATUS
 IopLoadServiceModule(
     _In_ HANDLE ServiceHandle,
-    _Out_ PDRIVER_OBJECT *DriverObject)
+    _Out_ PDRIVER_OBJECT *DriverObject,
+    _Out_ PBOOLEAN EntryFailed)
 {
     PKEY_VALUE_FULL_INFORMATION Information = NULL;
     PKLDR_DATA_TABLE_ENTRY ModuleObject = NULL;
@@ -618,6 +619,7 @@ IopLoadServiceModule(
     PAGED_CODE();
 
     *DriverObject = NULL;
+    *EntryFailed = FALSE;
 
     RtlInitEmptyUnicodeString(&ImagePath, NULL, 0);
     RtlInitEmptyUnicodeString(&ServiceName, NULL, 0);
@@ -714,6 +716,7 @@ IopLoadServiceModule(
     if (!NT_SUCCESS(Status))
     {
         MmUnloadSystemImage(ModuleObject);
+        *EntryFailed = !NT_SUCCESS(EntryStatus);
         return Status;
     }
 
@@ -869,10 +872,41 @@ IopInitializeBootDrivers(VOID)
     IopReinitializeBootDrivers();
 }
 
+static WORK_QUEUE_ITEM IopSystemReinitWorkItem;
+
+static
+VOID
+NTAPI
+IopReinitializeSystemDrivers(
+    _In_opt_ PVOID Context)
+{
+    PAGED_CODE();
+    UNREFERENCED_PARAMETER(Context);
+    ASSERT(!IopSystemDriversInitialized);
+
+    IopReinitializeDrivers();
+
+    /* From here on a load runs its own list; the second pass takes what a load has left before */
+    WriteBooleanRelease(&IopSystemDriversInitialized, TRUE);
+    KeMemoryBarrier();
+    IopReinitializeDrivers();
+}
+
+/* The routines get a thread of their own: one may wait for a device action, and the thread of those is the caller */
+VOID
+IopCompleteSystemStart(VOID)
+{
+    PAGED_CODE();
+    ASSERT(!IopSystemDriversInitialized);
+
+    ExInitializeWorkItem(&IopSystemReinitWorkItem, IopReinitializeSystemDrivers, NULL);
+    ExQueueWorkItem(&IopSystemReinitWorkItem, DelayedWorkQueue);
+}
+
+static
 CODE_SEG("INIT")
 VOID
-FASTCALL
-IopInitializeSystemDrivers(VOID)
+IopLoadSystemStartDrivers(VOID)
 {
     PKEY_BASIC_INFORMATION Information;
     OBJECT_ATTRIBUTES ObjectAttributes;
@@ -886,12 +920,6 @@ IopInitializeSystemDrivers(VOID)
     ULONG Index;
 
     PAGED_CODE();
-
-    /* The system root exists from here on, so every driver can be loaded */
-    PnPBootDriversInitialized = TRUE;
-
-    PiPerformSyncDeviceAction(IopRootDeviceNode->PhysicalDeviceObject,
-                              PiActionEnumDeviceTree);
 
     InitializeObjectAttributes(&ObjectAttributes,
                                (PUNICODE_STRING)&IopServicesKeyName,
@@ -997,12 +1025,20 @@ IopInitializeSystemDrivers(VOID)
 
     ExFreePoolWithTag(Information, TAG_IO);
     ZwClose(ServicesHandle);
+}
 
-    PiPerformSyncDeviceAction(IopRootDeviceNode->PhysicalDeviceObject,
-                              PiActionEnumDeviceTree);
+/* The devices start while the boot goes on */
+CODE_SEG("INIT")
+VOID
+FASTCALL
+IopInitializeSystemDrivers(VOID)
+{
+    PAGED_CODE();
 
-    IopReinitializeDrivers();
+    /* The system root exists from here on, so every driver can be loaded */
+    PnPBootDriversInitialized = TRUE;
 
-    /* From here on a load stands on its own, so it runs its own list */
-    IopSystemDriversInitialized = TRUE;
+    IopLoadSystemStartDrivers();
+
+    PiQueueSystemStart();
 }

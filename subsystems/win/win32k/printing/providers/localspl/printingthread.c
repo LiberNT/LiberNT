@@ -27,6 +27,12 @@ PrintingThreadProc(PLOCAL_JOB pJob)
 
     TRACE("PrintingThreadProc(%p)\n", pJob);
 
+    if (pJob->dwStatus & JOB_STATUS_DELETING)
+    {
+        DeleteSpooledJob(pJob);
+        return ERROR_SUCCESS;
+    }
+
     // Prepare the pPrinterName parameter.
     // This is the string for LocalOpenPrinter to open a port (e.g. "LPT1:, Port").
     cchPortName = wcslen(pJob->pPrinter->pPort->pwszName);
@@ -83,6 +89,7 @@ PrintingThreadProc(PLOCAL_JOB pJob)
 
     // Printing starts here.
     pJob->dwStatus |= JOB_STATUS_PRINTING;
+    NotifyChange(PRINTER_CHANGE_SET_JOB, pJob->pPrinter, 0, pJob, NOTIFY_JOB_STATUS);
 
     // Print the document.
     // Note that pJob is freed after this function, so we may not access it anymore.

@@ -543,7 +543,7 @@ static HRESULT submit_standalone_thread_work(struct work_item *item, WorkItemPri
 {
     HANDLE thread;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IAsyncAction_AddRef((*action = item->action));
     if (!(thread = CreateThread(NULL, 0, sliced_thread_proc, item, priority == WorkItemPriority_Normal ?
             0 : CREATE_SUSPENDED, NULL)))

@@ -5,7 +5,12 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
+#define WIN32_NO_STATUS
 #include "dxgi_private.h"
+#undef WIN32_NO_STATUS
+#include <ntstatus.h>
+#include <d3dkmthk.h>
+#include "scanout.h"
 #include "d3d11.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(dxgi);
@@ -19,6 +24,16 @@ struct dxgi_output_duplication
     ID3D11Device *device;
     DXGI_OUTDUPL_DESC desc;
     RECT desktop;
+    D3DKMT_CHECKVIDPNEXCLUSIVEOWNERSHIP ownership;
+    NTSTATUS desktop_status;
+    HANDLE control;
+    LONG64 *generation;
+    LONG64 initial;
+    HANDLE request;
+    DXGI_SCANOUT_FRAME *scanout;
+    UINT last_frame;
+    UINT requested_frame;
+    BOOL lost;
     HDC screen_dc;
     HDC memory_dc;
     HBITMAP bitmap;
@@ -82,6 +97,22 @@ static ULONG STDMETHODCALLTYPE dxgi_output_duplication_Release(IDXGIOutputDuplic
     {
         if (duplication->frame)
             ID3D11Texture2D_Release(duplication->frame);
+        if (duplication->scanout)
+        {
+            UnmapViewOfFile(duplication->scanout);
+            free(duplication->bits);
+        }
+        if (duplication->request)
+            CloseHandle(duplication->request);
+        if (duplication->generation)
+            UnmapViewOfFile(duplication->generation);
+        if (duplication->control)
+            CloseHandle(duplication->control);
+        if (duplication->ownership.hAdapter)
+        {
+            D3DKMT_CLOSEADAPTER close = {duplication->ownership.hAdapter};
+            D3DKMTCloseAdapter(&close);
+        }
         if (duplication->memory_dc)
             DeleteDC(duplication->memory_dc);
         if (duplication->bitmap)
@@ -357,13 +388,102 @@ static UINT dxgi_output_duplication_shape_size(HCURSOR cursor)
     return required;
 }
 
+static NTSTATUS dxgi_output_duplication_ownership(struct dxgi_output_duplication *duplication)
+{
+    NTSTATUS status = D3DKMTCheckVidPnExclusiveOwnership(&duplication->ownership);
+
+    return status == STATUS_GRAPHICS_PRESENT_UNOCCLUDED ? STATUS_SUCCESS : status;
+}
+
+static HRESULT dxgi_output_duplication_open_source(struct dxgi_output_duplication *duplication,
+        const WCHAR *device_name, UINT width, UINT height)
+{
+    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open = {0};
+    DWORD size = dxgi_scanout_size(width, height);
+    NTSTATUS status;
+    WCHAR name[96];
+    HANDLE section;
+
+    if (!size) return E_INVALIDARG;
+    lstrcpynW(open.DeviceName, device_name, ARRAY_SIZE(open.DeviceName));
+    if (D3DKMTOpenAdapterFromGdiDisplayName(&open) < 0)
+        return S_OK;
+    duplication->ownership.hAdapter = open.hAdapter;
+    duplication->ownership.VidPnSourceId = open.VidPnSourceId;
+    duplication->generation = dxgi_scanout_generation(open.AdapterLuid, open.VidPnSourceId, &duplication->control);
+    if (!duplication->generation) return HRESULT_FROM_WIN32(GetLastError());
+    duplication->initial = InterlockedCompareExchange64(duplication->generation, 0, 0);
+    status = dxgi_output_duplication_ownership(duplication);
+    if (status == STATUS_DEVICE_REMOVED || status == STATUS_GRAPHICS_INVALID_VIDEO_PRESENT_SOURCE)
+        return DXGI_ERROR_NOT_CURRENTLY_AVAILABLE;
+    if (status == STATUS_SUCCESS || duplication->initial <= 0)
+    {
+        /* TODO: Owners without a snapshot expose only the composed desktop until they publish scanout frames. */
+        duplication->desktop_status = status;
+        return S_OK;
+    }
+
+    if (status != STATUS_GRAPHICS_PRESENT_OCCLUDED) return DXGI_ERROR_NOT_CURRENTLY_AVAILABLE;
+    dxgi_scanout_name(name, open.AdapterLuid, open.VidPnSourceId, duplication->initial, L'F');
+    section = OpenFileMappingW(FILE_MAP_READ, FALSE, name);
+    if (!section) return DXGI_ERROR_NOT_CURRENTLY_AVAILABLE;
+    duplication->scanout = MapViewOfFile(section, FILE_MAP_READ, 0, 0, size);
+    CloseHandle(section);
+    if (!duplication->scanout || duplication->scanout->width != width || duplication->scanout->height != height)
+        return DXGI_ERROR_NOT_CURRENTLY_AVAILABLE;
+    dxgi_scanout_name(name, open.AdapterLuid, open.VidPnSourceId, duplication->initial, L'R');
+    duplication->request = OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
+    if (!duplication->request) return DXGI_ERROR_NOT_CURRENTLY_AVAILABLE;
+    return S_OK;
+}
+
 static BOOL dxgi_output_duplication_desktop_changed(struct dxgi_output_duplication *duplication)
 {
     DXGI_OUTPUT_DESC desc;
+    NTSTATUS expected = duplication->scanout ? STATUS_GRAPHICS_PRESENT_OCCLUDED : duplication->desktop_status;
 
-    if (FAILED(IDXGIOutput_GetDesc(duplication->output, &desc)))
-        return TRUE;
-    return !EqualRect(&desc.DesktopCoordinates, &duplication->desktop);
+    if (!duplication->lost && (FAILED(IDXGIOutput_GetDesc(duplication->output, &desc))
+            || !desc.AttachedToDesktop || !EqualRect(&desc.DesktopCoordinates, &duplication->desktop)
+            || (duplication->generation && (dxgi_output_duplication_ownership(duplication) != expected
+                    || InterlockedCompareExchange64(duplication->generation, 0, 0) != duplication->initial))))
+        duplication->lost = TRUE;
+    return duplication->lost;
+}
+
+static BOOL dxgi_output_duplication_read_scanout(struct dxgi_output_duplication *duplication,
+        DXGI_OUTDUPL_FRAME_INFO *info, UINT *number)
+{
+    DXGI_SCANOUT_FRAME *frame = duplication->scanout;
+    UINT presented = ReadAcquire(&frame->presented);
+    LONG version;
+    UINT current;
+    LARGE_INTEGER time;
+    BOOL masked;
+
+    if (!presented || presented == duplication->last_frame) return FALSE;
+    if (!duplication->requested_frame) duplication->requested_frame = presented;
+    version = ReadAcquire(&frame->version);
+    if (version & 1) return FALSE;
+    current = frame->number;
+    if (!current || current == duplication->last_frame || (INT)(current - duplication->requested_frame) < 0)
+    {
+        SetEvent(duplication->request);
+        return FALSE;
+    }
+    time = frame->time;
+    masked = frame->masked;
+    memcpy(duplication->bits, frame + 1, (SIZE_T)duplication->stride * duplication->desc.ModeDesc.Height);
+    MemoryBarrier();
+    if (version != ReadAcquire(&frame->version)) return FALSE;
+    info->LastPresentTime = time;
+    info->ProtectedContentMaskedOut = masked;
+    info->AccumulatedFrames = duplication->last_frame ? current - duplication->last_frame : 1;
+    if (current < duplication->last_frame) --info->AccumulatedFrames;
+    SetRect(&duplication->dirty, 0, 0, duplication->desc.ModeDesc.Width, duplication->desc.ModeDesc.Height);
+    duplication->dirty_count = 1;
+    duplication->requested_frame = 0;
+    *number = current;
+    return TRUE;
 }
 
 static HRESULT STDMETHODCALLTYPE dxgi_output_duplication_AcquireNextFrame(IDXGIOutputDuplication *iface,
@@ -372,6 +492,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_output_duplication_AcquireNextFrame(IDXGIO
     struct dxgi_output_duplication *duplication = impl_from_IDXGIOutputDuplication(iface);
     UINT width = duplication->desc.ModeDesc.Width, height = duplication->desc.ModeDesc.Height;
     BOOL image_changed, pointer_changed;
+    UINT number = 0;
     D3D11_SUBRESOURCE_DATA data;
     D3D11_TEXTURE2D_DESC texture_desc;
     ID3D11Texture2D *texture;
@@ -387,13 +508,14 @@ static HRESULT STDMETHODCALLTYPE dxgi_output_duplication_AcquireNextFrame(IDXGIO
     *resource = NULL;
     if (duplication->frame_acquired)
         return DXGI_ERROR_INVALID_CALL;
-    if (dxgi_output_duplication_desktop_changed(duplication))
-        return DXGI_ERROR_ACCESS_LOST;
-
+    memset(frame_info, 0, sizeof(*frame_info));
     for (;;)
     {
-        image_changed = dxgi_output_duplication_capture(duplication);
-        pointer_changed = dxgi_output_duplication_check_pointer(duplication);
+        if (dxgi_output_duplication_desktop_changed(duplication))
+            return DXGI_ERROR_ACCESS_LOST;
+        image_changed = duplication->scanout ? dxgi_output_duplication_read_scanout(duplication, frame_info, &number)
+                : dxgi_output_duplication_capture(duplication);
+        pointer_changed = (image_changed || duplication->frame) && dxgi_output_duplication_check_pointer(duplication);
         if (image_changed || pointer_changed)
             break;
         elapsed = (DWORD)(GetTickCount64() - start);
@@ -433,8 +555,9 @@ static HRESULT STDMETHODCALLTYPE dxgi_output_duplication_AcquireNextFrame(IDXGIO
     }
 
     QueryPerformanceCounter(&now);
-    memset(frame_info, 0, sizeof(*frame_info));
-    if (image_changed)
+    if (dxgi_output_duplication_desktop_changed(duplication))
+        return DXGI_ERROR_ACCESS_LOST;
+    if (image_changed && !duplication->scanout)
     {
         frame_info->LastPresentTime = now;
         frame_info->AccumulatedFrames = 1;
@@ -449,7 +572,10 @@ static HRESULT STDMETHODCALLTYPE dxgi_output_duplication_AcquireNextFrame(IDXGIO
 
     hr = ID3D11Texture2D_QueryInterface(duplication->frame, &IID_IDXGIResource, (void **)resource);
     if (SUCCEEDED(hr))
+    {
         duplication->frame_acquired = TRUE;
+        if (image_changed && number) duplication->last_frame = number;
+    }
     return hr;
 }
 
@@ -465,6 +591,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_output_duplication_GetFrameDirtyRects(IDXG
         return E_INVALIDARG;
     if (!duplication->frame_acquired)
         return DXGI_ERROR_INVALID_CALL;
+    if (dxgi_output_duplication_desktop_changed(duplication)) return DXGI_ERROR_ACCESS_LOST;
     *required = size;
     if (buffer_size < size)
         return DXGI_ERROR_MORE_DATA;
@@ -488,6 +615,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_output_duplication_GetFrameMoveRects(IDXGI
         return E_INVALIDARG;
     if (!duplication->frame_acquired)
         return DXGI_ERROR_INVALID_CALL;
+    if (dxgi_output_duplication_desktop_changed(duplication)) return DXGI_ERROR_ACCESS_LOST;
     *required = 0;
     return S_OK;
 }
@@ -504,6 +632,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_output_duplication_GetFramePointerShape(ID
         return E_INVALIDARG;
     if (!duplication->frame_acquired)
         return DXGI_ERROR_INVALID_CALL;
+    if (dxgi_output_duplication_desktop_changed(duplication)) return DXGI_ERROR_ACCESS_LOST;
     memset(info, 0, sizeof(*info));
     *required = 0;
     if (!duplication->pointer_cursor)
@@ -540,7 +669,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_output_duplication_ReleaseFrame(IDXGIOutpu
     if (!duplication->frame_acquired)
         return DXGI_ERROR_INVALID_CALL;
     duplication->frame_acquired = FALSE;
-    return S_OK;
+    return dxgi_output_duplication_desktop_changed(duplication) ? DXGI_ERROR_ACCESS_LOST : S_OK;
 }
 
 static const struct IDXGIOutputDuplicationVtbl dxgi_output_duplication_vtbl =
@@ -598,6 +727,7 @@ HRESULT dxgi_output_duplication_create(IDXGIOutput *output, IUnknown *device_unk
     BITMAPINFO bmi = {{0}};
     ID3D11Device *device;
     UINT width, height;
+    HRESULT hr;
     void *bits;
 
     if (!out)
@@ -643,7 +773,24 @@ HRESULT dxgi_output_duplication_create(IDXGIOutput *output, IUnknown *device_unk
     duplication->desc.Rotation = DXGI_MODE_ROTATION_IDENTITY;
     duplication->desc.DesktopImageInSystemMemory = FALSE;
 
+    hr = dxgi_output_duplication_open_source(duplication, output_desc.DeviceName, width, height);
+    if (FAILED(hr))
+    {
+        IDXGIOutputDuplication_Release(&duplication->IDXGIOutputDuplication_iface);
+        return hr;
+    }
     duplication->stride = width * 4;
+    if (duplication->scanout)
+    {
+        duplication->bits = malloc((SIZE_T)duplication->stride * height);
+        if (!duplication->bits)
+        {
+            IDXGIOutputDuplication_Release(&duplication->IDXGIOutputDuplication_iface);
+            return E_OUTOFMEMORY;
+        }
+        *out = &duplication->IDXGIOutputDuplication_iface;
+        return S_OK;
+    }
     bmi.bmiHeader.biSize = sizeof(bmi.bmiHeader);
     bmi.bmiHeader.biWidth = width;
     bmi.bmiHeader.biHeight = -(LONG)height;

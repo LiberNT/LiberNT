@@ -145,7 +145,7 @@ void update_navigation_commands(DocHost *dochost)
     unsigned pos = dochost->travellog.loading_pos == -1 ? dochost->travellog.position : dochost->travellog.loading_pos;
 
     on_commandstate_change(dochost, CSC_NAVIGATEBACK, pos > 0);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     on_commandstate_change(dochost, CSC_NAVIGATEFORWARD, pos + 1 < dochost->travellog.length);
 #else
     on_commandstate_change(dochost, CSC_NAVIGATEFORWARD, pos < dochost->travellog.length);
@@ -247,7 +247,7 @@ static HRESULT get_doc_ready_state(DocHost *This, READYSTATE *ret)
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL is_document_loading(DocHost *This)
 {
     READYSTATE ready_state;
@@ -337,7 +337,7 @@ static void ready_state_proc(DocHost *This, task_header_t *_task)
 static void push_ready_state_task(DocHost *This, READYSTATE ready_state)
 {
     ready_state_task_t *task = malloc(sizeof(ready_state_task_t));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!task)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -390,7 +390,7 @@ HRESULT dochost_object_available(DocHost *This, IUnknown *doc)
     /* FIXME: Call SetAdvise */
 
     task = malloc(sizeof(*task));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!task)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -484,7 +484,7 @@ static void dump_travellog(DocHost *This)
         TRACE("%d: =>\n", i);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* The history update comes before the page being left is replaced, while the host may already name the new URL */
 static WCHAR *get_left_page_url(DocHost *This)
 {
@@ -509,14 +509,14 @@ static WCHAR *get_left_page_url(DocHost *This)
 static void update_travellog(DocHost *This)
 {
     travellog_entry_t *new_entry;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     unsigned saved_pos;
     WCHAR *url = get_left_page_url(This);
 #endif
 
     static const WCHAR about_schemeW[] = {'a','b','o','u','t',':'};
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(!url || !wcsnicmp(url, about_schemeW, ARRAY_SIZE(about_schemeW))) {
         TRACE("Skipping about URL\n");
         free(url);
@@ -530,7 +530,7 @@ static void update_travellog(DocHost *This)
 #endif
 
     if(!This->travellog.log) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         This->travellog.log = calloc(4, sizeof(*This->travellog.log));
         if(!This->travellog.log) {
             free(url);
@@ -547,7 +547,7 @@ static void update_travellog(DocHost *This)
         travellog_entry_t *new_travellog;
 
         new_travellog = realloc(This->travellog.log, This->travellog.size * 2 * sizeof(*This->travellog.log));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if(!new_travellog) {
             free(url);
             return;
@@ -569,7 +569,7 @@ static void update_travellog(DocHost *This)
 
     new_entry = This->travellog.log + This->travellog.position;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     free_travellog_entry(new_entry);
     new_entry->url = url;
     TRACE("Adding %s at %d\n", debugstr_w(url), This->travellog.position);
@@ -592,7 +592,7 @@ static void update_travellog(DocHost *This)
          This->travellog.position = This->travellog.loading_pos;
          This->travellog.loading_pos = -1;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(saved_pos + 1 > This->travellog.length)
         This->travellog.length = saved_pos + 1;
 #else
@@ -808,7 +808,7 @@ static HRESULT WINAPI ClOleCommandTarget_QueryStatus(IOleCommandTarget *iface,
 
     TRACE("(%p)->(%s %lu %p %p)\n", This, debugstr_guid(pguidCmdGroup), cCmds, prgCmds,
           pCmdText);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(!pguidCmdGroup && This->olecmd)
         return IOleCommandTarget_QueryStatus(This->olecmd, pguidCmdGroup, cCmds, prgCmds, pCmdText);
 #endif
@@ -837,7 +837,7 @@ static HRESULT WINAPI ClOleCommandTarget_Exec(IOleCommandTarget *iface,
             if(fire_titlechange(This) && This->olecmd)
                 return IOleCommandTarget_Exec(This->olecmd, pguidCmdGroup, nCmdID, nCmdexecopt, pvaIn, pvaOut);
             return S_OK;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case OLECMDID_SETPROGRESSMAX:
         case OLECMDID_SETPROGRESSPOS: {
             VARIANTARG args[2];
@@ -866,7 +866,7 @@ static HRESULT WINAPI ClOleCommandTarget_Exec(IOleCommandTarget *iface,
         case OLECMDID_SETDOWNLOADSTATE:
             if(pvaIn && V_VT(pvaIn) == VT_I4)
                 This->busy = V_I4(pvaIn) ? VARIANT_TRUE : VARIANT_FALSE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if(pvaIn && V_VT(pvaIn) == VT_I4 && V_I4(pvaIn)) {
                 VARIANTARG lock_icon;
                 DISPPARAMS lock_dp = {&lock_icon, NULL, 1, 0};
@@ -1050,7 +1050,7 @@ static HRESULT WINAPI DocHostUIHandler_ShowUI(IDocHostUIHandler2 *iface, DWORD d
         IOleInPlaceFrame *pFrame, IOleInPlaceUIWindow *pDoc)
 {
     DocHost *This = impl_from_IDocHostUIHandler2(iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("(%p)->(%ld %p %p %p %p)\n", This, dwID, pActiveObject, pCommandTarget,
           pFrame, pDoc);
 
@@ -1069,7 +1069,7 @@ static HRESULT WINAPI DocHostUIHandler_ShowUI(IDocHostUIHandler2 *iface, DWORD d
 static HRESULT WINAPI DocHostUIHandler_HideUI(IDocHostUIHandler2 *iface)
 {
     DocHost *This = impl_from_IDocHostUIHandler2(iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("(%p)\n", This);
 
     /* Only the UI the container was asked to show is hidden again */
@@ -1158,7 +1158,7 @@ static HRESULT WINAPI DocHostUIHandler_GetDropTarget(IDocHostUIHandler2 *iface,
         IDropTarget *pDropTarget, IDropTarget **ppDropTarget)
 {
     DocHost *This = impl_from_IDocHostUIHandler2(iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("(%p)->(%p %p)\n", This, pDropTarget, ppDropTarget);
 
     /* The container is asked once per host, when the host's drop target is first set up */
@@ -1334,7 +1334,7 @@ static const IPropertyNotifySinkVtbl PropertyNotifySinkVtbl = {
     PropertyNotifySink_OnRequestEdit
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static inline DocHost *impl_from_IDocHostShowUI(IDocHostShowUI *iface)
 {
     return CONTAINING_RECORD(iface, DocHost, IDocHostShowUI_iface);
@@ -1413,7 +1413,7 @@ static const IDocHostShowUIVtbl DocHostShowUIVtbl = {
 void DocHost_Init(DocHost *This, IWebBrowser2 *wb, const IDocHostContainerVtbl* container)
 {
     This->IDocHostUIHandler2_iface.lpVtbl  = &DocHostUIHandler2Vtbl;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     This->IDocHostShowUI_iface.lpVtbl      = &DocHostShowUIVtbl;
 #endif
     This->IOleCommandTarget_iface.lpVtbl   = &OleCommandTargetVtbl;

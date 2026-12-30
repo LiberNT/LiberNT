@@ -1,5 +1,7 @@
 # Select a local PDB subset without exceeding the fixed preinstalled image.
 
+cmake_policy(SET CMP0057 NEW)
+
 if(NOT DEFINED OUTPUT_DIR OR NOT DEFINED PREINSTALL_LIST OR
    NOT DEFINED IMAGE_SIZE_MB OR NOT DEFINED RESERVE_MB OR
    NOT DEFINED MAX_SYMBOL_MB)
@@ -37,7 +39,11 @@ endfunction()
 
 set(_base_bytes 0)
 if(EXISTS "${PREINSTALL_LIST}")
-    file(STRINGS "${PREINSTALL_LIST}" _entries)
+    file(READ "${PREINSTALL_LIST}" _raw_entries)
+    string(REGEX REPLACE "\r\n?" "\n" _raw_entries "${_raw_entries}")
+    string(REPLACE ";" "\\;" _raw_entries "${_raw_entries}")
+    string(REPLACE "\n" ";" _entries "${_raw_entries}")
+    unset(_raw_entries)
     foreach(_entry IN LISTS _entries)
         if(_entry MATCHES "^[^=]+=(.*)$")
             set(_host_path "${CMAKE_MATCH_1}")
@@ -61,7 +67,7 @@ if(_available GREATER _maximum_symbol_bytes)
     set(_available "${_maximum_symbol_bytes}")
 endif()
 
-set(_manifest "ReactOS profiler symbol package\n")
+set(_manifest "LiberNT profiler symbol package\n")
 string(APPEND _manifest "image_size_bytes=${_image_bytes}\n")
 string(APPEND _manifest "estimated_base_payload_bytes=${_base_bytes}\n")
 string(APPEND _manifest "reserved_free_bytes=${_reserve_bytes}\n")

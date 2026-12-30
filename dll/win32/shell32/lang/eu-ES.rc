@@ -739,10 +739,10 @@ BEGIN
     IDS_SHV_COLUMN_COMMENTS "Azalpenak"
     IDS_SHV_COLUMN_LOCATION "Kokalekua"
     IDS_SHV_COLUMN_MODEL "Eredu"
-    IDS_COMPUTER_DEVICES_AND_DRIVES "Gailuak eta unitateak (%u)"
-    IDS_COMPUTER_SYSTEM_LOCATIONS "Sistemaren kokalekuak (%u)"
+    IDS_COMPUTER_DEVICES_AND_DRIVES "Gailuak eta unitateak"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "Sistemaren kokalekuak"
     IDS_COMPUTER_FREE_SPACE "%s libre, guztira %s"
-    IDS_COMPUTER_FOLDERS "Karpetak (%u)"
+    IDS_COMPUTER_FOLDERS "Karpetak"
 
     /* special folders */
     IDS_DESKTOP "Mahaigaina"
@@ -946,6 +946,7 @@ BEGIN
 
     IDS_OPEN_VERB "&Ireki"
     IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
+    IDS_FOLDER_EMPTY "Karpeta hau hutsik dago."
     IDS_EXPLORE_VERB "&Arakatu"
     IDS_RUNAS_VERB "Exekutatu honela..."
     IDS_EDIT_VERB "Editatu"
@@ -1060,4 +1061,17 @@ BEGIN
     IDS_FILE_EXPLORER "Fitxategi-arakatzailea"
     IDS_SEARCHBAND_COMMAND "Bilatu"
     IDS_FOLDERSHORTCUT_TYPE "Karpetaren lasterbidea"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_DESKMENU_LARGEICONS "La&rge icons"
+    IDS_DESKMENU_MEDIUMICONS "&Medium icons"
+    IDS_DESKMENU_SMALLICONS "Small ico&ns"
+    IDS_DESKMENU_AUTOARRANGE "&Auto arrange icons"
+    IDS_DESKMENU_ALIGNTOGRID "Al&ign icons to grid"
+    IDS_DESKMENU_SHOWICONS "Show &desktop icons"
+    IDS_DESKMENU_SORTBY "S&ort by"
+    IDS_DESKMENU_DISPLAY "&Display settings"
+    IDS_DESKMENU_PERSONALIZE "Pe&rsonalize"
 END

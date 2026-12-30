@@ -38,7 +38,7 @@
 #include <assert.h>
 #include <stdarg.h>
 
-#if !defined(__REACTOS__) || !defined(DBGHELP_STATIC_LIB)
+#if !defined(__LIBERNT__) || !defined(DBGHELP_STATIC_LIB)
 #include "windef.h"
 #include "winbase.h"
 #include "winnls.h"
@@ -47,7 +47,7 @@
 #include "dbghelp_private.h"
 #include "image_private.h"
 
-#if !defined(__REACTOS__) || !defined(DBGHELP_STATIC_LIB)
+#if !defined(__LIBERNT__) || !defined(DBGHELP_STATIC_LIB)
 #include "wine/debug.h"
 #endif
 

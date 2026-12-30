@@ -1196,7 +1196,7 @@ Return Value:
                                               ByteOffset,
                                               sizeof(DIRENT),
                                               &DirentBcb,
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
                                               &Dirent,
 #else
                                               (PVOID *)&Dirent,

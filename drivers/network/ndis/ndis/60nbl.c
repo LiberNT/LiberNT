@@ -2297,7 +2297,6 @@ Ndis6FreeDerivedNetBufferList(
     PNDIS6_NBL_ALLOCATION_HEADER Allocation;
     PNDIS6_DERIVED_NBL_CONTEXT Context;
     PNDIS6_DERIVED_NB_RECORD Record;
-    PNET_BUFFER_LIST ParentNetBufferList = NULL;
 
     UNREFERENCED_PARAMETER(DataOffsetDelta);
     UNREFERENCED_PARAMETER(FreeFlags);
@@ -2311,12 +2310,6 @@ Ndis6FreeDerivedNetBufferList(
         Context->Kind != ExpectedKind)
     {
         return;
-    }
-
-    if (ExpectedKind == Ndis6DerivedClone)
-    {
-        ParentNetBufferList = NetBufferList->ParentNetBufferList;
-        NetBufferList->ParentNetBufferList = NULL;
     }
 
     Record = Context->NetBuffers;
@@ -2344,13 +2337,6 @@ Ndis6FreeDerivedNetBufferList(
     Allocation->DerivedContext = NULL;
     NdisFreeNetBufferList(NetBufferList);
     ExFreeToNPagedLookasideList(&Ndis6DerivedNblLookaside, Context);
-
-    if (ParentNetBufferList != NULL)
-    {
-        LONG ChildReferences =
-            InterlockedDecrement(&ParentNetBufferList->ChildRefCount);
-        ASSERT(ChildReferences >= 0);
-    }
 }
 
 static VOID
@@ -2456,8 +2442,6 @@ NdisAllocateCloneNetBufferList(
     }
 
     Ndis6CopyDerivedNetBufferListInfo(CloneNetBufferList, OriginalNetBufferList, TRUE);
-    CloneNetBufferList->ParentNetBufferList = OriginalNetBufferList;
-    InterlockedIncrement(&OriginalNetBufferList->ChildRefCount);
     return CloneNetBufferList;
 
 Failure:

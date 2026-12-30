@@ -1,0 +1,33 @@
+/*
+ * PROJECT:     LiberNT Mount Volume Command
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Ukrainian resource file
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "Створює, видаляє або відображає точки монтування томів.\n\n\
+MOUNTVOL [диск:]шлях Ім’яТому\n\
+MOUNTVOL [диск:]шлях /D\n\
+MOUNTVOL [диск:]шлях /L\n\
+MOUNTVOL /R\n\
+MOUNTVOL /N\n\
+MOUNTVOL /E\n\
+MOUNTVOL диск: /S\n\n\
+    шлях        Наявний порожній каталог NTFS або буква диска,\n\
+                де буде розташована точка монтування.\n\
+    Ім’яТому    Том для монтування у вигляді \\\\?\\Volume{GUID}\\.\n\
+    /D          Видаляє точку монтування тому з указаного шляху.\n\
+    /L          Відображає ім’я тому, змонтованого за вказаним шляхом.\n\
+    /R          Видаляє параметри точок монтування для томів,\n\
+                яких більше немає в системі.\n\
+    /N          Вимикає автоматичне монтування нових томів.\n\
+    /E          Знову вмикає автоматичне монтування нових томів.\n\
+    /S          Монтує системний розділ EFI на вказаному диску.\n\n"
+    IDS_VOLUME_LIST "Можливі значення Ім’яТому разом із поточними точками монтування:\n\n"
+    IDS_NO_MOUNT_POINTS "        *** НЕМАЄ ТОЧОК МОНТУВАННЯ ***\n"
+    IDS_INVALID_PARAMETERS "Параметр задано неправильно.\n"
+END

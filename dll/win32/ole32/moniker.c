@@ -206,7 +206,7 @@ static HRESULT get_moniker_comparison_data(IMoniker *pMoniker, MonikerComparison
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL rot_server_identity_allows_any_client(void)
 {
     WCHAR path[MAX_PATH], appid[CHARS_IN_GUID], key[MAX_PATH + 8];
@@ -332,7 +332,7 @@ RunningObjectTableImpl_Register(IRunningObjectTable* iface, DWORD flags,
     if (punkObject==NULL || pmkObjectName==NULL || pdwRegister==NULL)
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((flags & ROTFLAGS_ALLOWANYCLIENT) && !rot_server_identity_allows_any_client())
         return CO_E_WRONG_SERVER_IDENTITY;
 #endif
@@ -397,7 +397,7 @@ RunningObjectTableImpl_Register(IRunningObjectTable* iface, DWORD flags,
         hr = S_OK;
     }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     hr = get_moniker_comparison_data(pmkObjectName,
                                      &rot_entry->moniker_data);
     if (hr != S_OK)
@@ -434,7 +434,7 @@ RunningObjectTableImpl_Register(IRunningObjectTable* iface, DWORD flags,
             GlobalUnlock(hglobal);
         }
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (hr == S_OK && FAILED(hr = get_moniker_comparison_data(pmkObjectName, &rot_entry->moniker_data)))
     {
         LARGE_INTEGER zero;
@@ -852,15 +852,24 @@ static HRESULT get_moniker_for_progid_display_name(LPBC pbc,
     if (SUCCEEDED(hr))
     {
         IParseDisplayName *pdn;
+#ifdef __LIBERNT__
+        /* The class context of the bind options is for the object the name stands for, not for the parser */
+        hr = CoGetClassObject(&clsid, CLSCTX_ALL, NULL, &IID_IParseDisplayName, (void **)&pdn);
+#else
         hr = IMoniker_BindToObject(class_moniker, pbc, NULL,
                                    &IID_IParseDisplayName, (void **)&pdn);
+#endif
         /* fallback to using IClassFactory to get IParseDisplayName -
          * adsldp.dll depends on this */
         if (FAILED(hr))
         {
             IClassFactory *pcf;
+#ifdef __LIBERNT__
+            hr = CoGetClassObject(&clsid, CLSCTX_ALL, NULL, &IID_IClassFactory, (void **)&pcf);
+#else
             hr = IMoniker_BindToObject(class_moniker, pbc, NULL,
                                        &IID_IClassFactory, (void **)&pcf);
+#endif
             if (SUCCEEDED(hr))
             {
                 hr = IClassFactory_CreateInstance(pcf, NULL,
@@ -905,6 +914,11 @@ HRESULT WINAPI MkParseDisplayName(LPBC pbc, LPCOLESTR szDisplayName,
     *pchEaten = 0;
     *ppmk = NULL;
 
+#ifdef __LIBERNT__
+    if (!wcsnicmp(szDisplayName, ELEVATION_PREFIX, ELEVATION_PREFIX_LENGTH))
+        return ElevationMoniker_Parse(pbc, szDisplayName, pchEaten, ppmk);
+
+#endif
     if (!wcsnicmp(szDisplayName, L"clsid:", 6))
     {
         hr = ClassMoniker_CreateFromDisplayName(pbc, szDisplayName, &chEaten, &moniker);
@@ -1016,7 +1030,7 @@ HRESULT WINAPI GetClassFile(LPCOLESTR filePathName,CLSID *pclsid)
 
     res = PathCchFindExtension(filePathName, PATHCCH_MAX_CCH, &extension);
     if (FAILED(res) || !extension || !*extension || !wcscmp(extension, L"."))
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return GetFileAttributesW(filePathName) == INVALID_FILE_ATTRIBUTES ? MK_E_CANTOPENFILE : MK_E_INVALIDEXTENSION;
 #else
         return MK_E_INVALIDEXTENSION;
@@ -1037,7 +1051,7 @@ HRESULT WINAPI GetClassFile(LPCOLESTR filePathName,CLSID *pclsid)
     else
         res = HRESULT_FROM_WIN32(ret);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (res != S_OK && GetFileAttributesW(filePathName) == INVALID_FILE_ATTRIBUTES)
         return MK_E_CANTOPENFILE;
 #endif

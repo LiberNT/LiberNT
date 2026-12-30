@@ -300,24 +300,43 @@ TestUnboundedFloor(VOID)
 {
     const ULONGLONG Start = 0x10000ULL;
     const ULONGLONG End = 1ULL << 48;
+    const ULONGLONG Window = 0x200000ULL;
     ULONGLONG Floor = 0;
 
-    ok_bool_true(DxgkGpuVaCoreUnboundedFloor(Start, End, Start, End, &Floor), "whole space");
-    ok_eq_ulonglong(Floor, DXGK_GPUVA_CORE_UNBOUNDED_FLOOR);
-    ok_eq_ulonglong(DXGK_GPUVA_CORE_UNBOUNDED_FLOOR, 0x100000000ULL);
-    ok_bool_false(DxgkGpuVaCoreUnboundedFloor(Start, 0x2000001ULL, Start, End, &Floor), "bounded maximum");
+    ok_bool_false(DxgkGpuVaCoreUnboundedFloor(Start, End, Start, End, 0, &Floor), "no driver window");
     ok_eq_ulonglong(Floor, Start);
-    ok_bool_false(DxgkGpuVaCoreUnboundedFloor(0x200000ULL, End, Start, End, &Floor), "raised minimum");
-    ok_eq_ulonglong(Floor, 0x200000ULL);
-    ok_bool_false(DxgkGpuVaCoreUnboundedFloor(Start, 0x100000000ULL, Start, 0x100000000ULL, &Floor), "4 GB space");
+    ok_bool_true(DxgkGpuVaCoreUnboundedFloor(Start, End, Start, End, Window, &Floor), "whole space");
+    ok_eq_ulonglong(Floor, Window);
+    ok_bool_false(DxgkGpuVaCoreUnboundedFloor(Start, 0x2000001ULL, Start, End, Window, &Floor), "bounded maximum");
     ok_eq_ulonglong(Floor, Start);
-    ok_bool_true(DxgkGpuVaCoreUnboundedFloor(Start, 0x100001000ULL, Start, 0x100001000ULL, &Floor), "space just above 4 GB");
-    ok_eq_ulonglong(Floor, DXGK_GPUVA_CORE_UNBOUNDED_FLOOR);
+    ok_bool_false(DxgkGpuVaCoreUnboundedFloor(0x100000ULL, End, Start, End, Window, &Floor), "raised minimum");
+    ok_eq_ulonglong(Floor, 0x100000ULL);
+    ok_bool_false(DxgkGpuVaCoreUnboundedFloor(Start, End, Start, End, Start, &Floor), "empty driver window");
+    ok_eq_ulonglong(Floor, Start);
+    ok_bool_false(DxgkGpuVaCoreUnboundedFloor(Start, Window, Start, Window, Window, &Floor), "driver window over the whole space");
+    ok_eq_ulonglong(Floor, Start);
+    ok_bool_true(DxgkGpuVaCoreUnboundedFloor(Start, 0x100000000ULL, Start, 0x100000000ULL, Window, &Floor), "4 GB space");
+    ok_eq_ulonglong(Floor, Window);
+}
+
+static VOID
+TestDriverWindow(VOID)
+{
+    const ULONGLONG End = 1ULL << 48;
+
+    ok_eq_ulonglong(DxgkGpuVaCoreDriverWindow(0, 0x200000ULL, End), 0x200000ULL);
+    ok_eq_ulonglong(DxgkGpuVaCoreDriverWindow(0x200000ULL, 0x2000000ULL, End), 0x2000000ULL);
+    ok_eq_ulonglong(DxgkGpuVaCoreDriverWindow(0x2000000ULL, 0x200000ULL, End), 0x2000000ULL);
+    ok_eq_ulonglong(DxgkGpuVaCoreDriverWindow(0, 0x100000000ULL, End), 0x100000000ULL);
+    ok_eq_ulonglong(DxgkGpuVaCoreDriverWindow(0x200000ULL, 0x100000001ULL, End), 0x200000ULL);
+    ok_eq_ulonglong(DxgkGpuVaCoreDriverWindow(0x200000ULL, End, End), 0x200000ULL);
+    ok_eq_ulonglong(DxgkGpuVaCoreDriverWindow(0, 0x80000000ULL, 0x80000000ULL), 0ULL);
 }
 
 START_TEST(DxgkGpuVaAddress)
 {
     TestUnboundedFloor();
+    TestDriverWindow();
     TestAlignUp();
     TestRangeEnd();
     TestOverlapAndContainment();

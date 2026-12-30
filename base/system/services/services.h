@@ -29,6 +29,8 @@
 
 #include "resource.h"
 
+#define SERVICE_START_WAIT_HINT 2000
+
 typedef struct _SERVICE_GROUP
 {
     LIST_ENTRY GroupListEntry;
@@ -56,8 +58,11 @@ typedef struct _SERVICE_IMAGE
     HANDLE hToken;
     HANDLE hProfile;
     ULONG ImageSerial;
+    BOOL bSharedProcess;
     BOOL bProcessWatched;
     BOOL bStopping;
+    BOOL bConnecting;
+    DWORD dwConnectError;
 } SERVICE_IMAGE, *PSERVICE_IMAGE;
 
 
@@ -69,11 +74,13 @@ typedef struct _SERVICE
     PSERVICE_GROUP lpGroup;
     PSERVICE_IMAGE lpImage;
     BOOL bDeleted;
+    BOOL bStartInProgress;
     DWORD dwResumeCount;
     LONG RefCount;
 
     SERVICE_STATUS Status;
     DWORD dwStartType;
+    DWORD dwServiceSidType;
     DWORD dwErrorControl;
     DWORD dwTag;
 
@@ -200,6 +207,36 @@ DWORD ScmCreateServiceDatabase(VOID);
 VOID ScmShutdownServiceDatabase(VOID);
 VOID ScmGetBootAndSystemDriverState(VOID);
 VOID ScmAutoStartServices(VOID);
+VOID ScmScheduleDelayedAutoStart(VOID);
+DWORD
+ScmGetDependentServices(
+    _In_ PSERVICE Service,
+    _In_ DWORD ServiceState,
+    _Outptr_result_maybenull_ PSERVICE **Services,
+    _Out_ PDWORD ServiceCount);
+
+DWORD
+ScmPackDependentServices(
+    _In_reads_(Count) PSERVICE *Services,
+    _In_ DWORD Count,
+    _Out_writes_bytes_opt_(BufferSize) LPBYTE Buffer,
+    _In_ DWORD BufferSize,
+    _In_ BOOL Unicode,
+    _Inout_ LPDWORD BytesNeeded,
+    _Inout_ LPDWORD Returned);
+BOOL
+ScmReadDelayedAutoStart(
+    _In_ HKEY ServiceKey);
+DWORD
+ScmSetDelayedAutoStart(
+    _In_ HKEY ServiceKey,
+    _In_opt_ const SERVICE_DELAYED_AUTO_START_INFO *Info);
+DWORD
+ScmQueryDelayedAutoStart(
+    _In_ HKEY ServiceKey,
+    _Out_writes_bytes_opt_(BufferSize) LPBYTE Buffer,
+    _In_ DWORD BufferSize,
+    _Out_ LPDWORD BytesNeeded);
 VOID ScmLoadSystemProfile(VOID);
 VOID ScmAutoShutdownServices(VOID);
 DWORD ScmStartService(PSERVICE Service,
@@ -262,7 +299,7 @@ DWORD ScmGetServiceNameFromTag(PTAG_INFO_NAME_FROM_TAG_IN_PARAMS InParams,
 
 DWORD ScmGenerateServiceTag(PSERVICE lpServiceRecord);
 
-/* driver.c */
+/* drvctl.c */
 
 DWORD ScmStartDriver(PSERVICE lpService);
 DWORD ScmControlDriver(PSERVICE lpService,
@@ -312,6 +349,7 @@ DWORD ScmQueryServiceLockStatusA(OUT LPQUERY_SERVICE_LOCK_STATUSA lpLockStatus,
 VOID ScmStartRpcServer(VOID);
 VOID ScmInitServiceNotify(VOID);
 VOID ScmNotifyServiceStatus(PSERVICE lpService);
+VOID ScmNotifyServiceDatabase(LPCWSTR lpServiceName, DWORD dwEvent);
 extern CRITICAL_SECTION ScmStatusChangeLock;
 extern CONDITION_VARIABLE ScmStatusChanged;
 DWORD ScmReadFailureActions(HKEY hServiceKey,
@@ -327,6 +365,12 @@ VOID ScmShutdownSecurity(VOID);
 DWORD
 ScmCreateDefaultServiceSD(
     PSECURITY_DESCRIPTOR *ppSecurityDescriptor);
+
+
+/* objsecurity.c */
+
+DWORD ScmLoadManagerDescriptor(VOID);
+DWORD ScmCopyManagerDescriptor(_Out_ PSECURITY_DESCRIPTOR *Descriptor);
 
 
 /* services.c */

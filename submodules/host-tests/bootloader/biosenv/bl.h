@@ -24,6 +24,7 @@ typedef uint64_t ULONGLONG, *PULONGLONG;
 typedef uintptr_t ULONG_PTR, PFN_NUMBER, *PPFN_NUMBER;
 typedef size_t SIZE_T;
 typedef int TYPE_OF_MEMORY;
+typedef BOOLEAN (*PFW_DOWNLOAD_WANTED)(PVOID Context, PUCHAR Start, ULONG Size);
 
 #define TRUE 1
 #define FALSE 0
@@ -37,6 +38,7 @@ typedef int TYPE_OF_MEMORY;
 #define UNREFERENCED_PARAMETER(Parameter) ((void)(Parameter))
 #define RtlCopyMemory(Destination, Source, Length) memcpy((Destination), (Source), (Length))
 #define RtlZeroMemory(Destination, Length) memset((Destination), 0, (Length))
+#define RtlFillMemory(Destination, Length, Fill) memset((Destination), (Fill), (Length))
 #ifndef min
 #define min(a, b) (((a) < (b)) ? (a) : (b))
 #endif

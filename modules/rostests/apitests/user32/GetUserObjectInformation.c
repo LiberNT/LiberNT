@@ -414,8 +414,53 @@ TestGetUserObjectInfoA(void)
     FreeGuarded(Buffer);
 }
 
+static
+void
+TestUserObjectFlagsInherit(void)
+{
+    USEROBJECTFLAGS UserObjectFlags;
+    WCHAR DesktopName[64];
+    HDESK Desktop;
+    HWINSTA WinSta;
+    BOOL Inherit;
+    BOOL Success;
+    DWORD Length;
+
+    Success = GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), UOI_NAME,
+                                        DesktopName, sizeof(DesktopName), &Length);
+    ok(Success == TRUE, "GetUserObjectInformationW(UOI_NAME) failed with %lu\n", GetLastError());
+    if (!Success)
+        return;
+
+    for (Inherit = FALSE; Inherit <= TRUE; Inherit++)
+    {
+        Desktop = OpenDesktopW(DesktopName, 0, Inherit, DESKTOP_READOBJECTS);
+        ok(Desktop != NULL, "OpenDesktopW(%ls, %d) failed with %lu\n", DesktopName, Inherit, GetLastError());
+        if (Desktop != NULL)
+        {
+            RtlFillMemory(&UserObjectFlags, sizeof(UserObjectFlags), 0x55);
+            Success = GetUserObjectInformationW(Desktop, UOI_FLAGS, &UserObjectFlags, sizeof(UserObjectFlags), &Length);
+            ok(Success == TRUE && UserObjectFlags.fInherit == Inherit,
+               "desktop opened with fInherit %d: success %d, fInherit %d\n", Inherit, Success, UserObjectFlags.fInherit);
+            CloseDesktop(Desktop);
+        }
+
+        WinSta = OpenWindowStationW(L"WinSta0", Inherit, WINSTA_READATTRIBUTES);
+        ok(WinSta != NULL, "OpenWindowStationW(WinSta0, %d) failed with %lu\n", Inherit, GetLastError());
+        if (WinSta != NULL)
+        {
+            RtlFillMemory(&UserObjectFlags, sizeof(UserObjectFlags), 0x55);
+            Success = GetUserObjectInformationW(WinSta, UOI_FLAGS, &UserObjectFlags, sizeof(UserObjectFlags), &Length);
+            ok(Success == TRUE && UserObjectFlags.fInherit == Inherit,
+               "window station opened with fInherit %d: success %d, fInherit %d\n", Inherit, Success, UserObjectFlags.fInherit);
+            CloseWindowStation(WinSta);
+        }
+    }
+}
+
 START_TEST(GetUserObjectInformation)
 {
     TestGetUserObjectInfoW();
     TestGetUserObjectInfoA();
+    TestUserObjectFlagsInherit();
 }

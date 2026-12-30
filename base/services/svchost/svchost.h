@@ -77,6 +77,7 @@ typedef struct _SVCHOST_OPTIONS
     PWCHAR CmdLine;
     BOOL HasServiceGroup;
     LPWSTR ServiceGroupName;
+    LPWSTR ServiceName;
     DWORD CoInitializeSecurityParam;
     DWORD AuthenticationLevel;
     SECURITY_IMPERSONATION_LEVEL ImpersonationLevel;

@@ -86,7 +86,7 @@ static BOOL check_window_exists(const char *name)
 {
     HWND window = NULL;
     DWORD start;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     char win11_title[MAX_PATH + 16];
 
     /* Windows 11 titles the folder window "<name> - File Explorer" */
@@ -97,7 +97,7 @@ static BOOL check_window_exists(const char *name)
     do
     {
         if ((window = FindWindowA("ExplorerWClass", name))
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             || (window = FindWindowA("CabinetWClass", win11_title))
 #endif
             || (window = FindWindowA("CabinetWClass", name)))
@@ -2916,8 +2916,14 @@ static void test_SHGetNameFromIDList(void)
         }
         IShellFolder_Release(psf);
 
+#ifdef __LIBERNT__
+        nameSI = buf;
+#endif
         hrSI = pSHGetNameFromIDList(pidl, SIGDN_FILESYSPATH, &nameSI);
         ok(hrSI == E_INVALIDARG, "Got 0x%08lx\n", hrSI);
+#ifdef __LIBERNT__
+        ok(nameSI == NULL, "Expected a NULL path, got %p\n", nameSI);
+#endif
         res = SHGetPathFromIDListW(pidl, buf);
         ok(res == FALSE, "Got %d\n", res);
         if(SUCCEEDED(hrSI) && res)
@@ -6048,7 +6054,7 @@ static void test_copy_paste(void)
 
     GetCurrentDirectoryW(ARRAY_SIZE(cwd), cwd);
     GetTempPathW(ARRAY_SIZE(temp_path), temp_path);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     GetLongPathNameW(temp_path, temp_path, ARRAY_SIZE(temp_path));
 #endif
     SetCurrentDirectoryW(temp_path);

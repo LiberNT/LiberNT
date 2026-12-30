@@ -52,6 +52,12 @@ typedef struct _NOTIFY_CHANGE
     PEPROCESS OwningProcess;
 } NOTIFY_CHANGE, *PNOTIFY_CHANGE;
 
+typedef struct _NOTIFY_NAME
+{
+    ULONG Length;
+    PCHAR Buffer;
+} NOTIFY_NAME, *PNOTIFY_NAME;
+
 /* PRIVATE FUNCTIONS **********************************************************/
 
 static
@@ -197,73 +203,13 @@ FsRtlpCompleteQueued(
 
 static
 VOID
-NTAPI
-FsRtlCancelNotify(
-    _In_ PDEVICE_OBJECT DeviceObject,
-    _In_ PIRP Irp)
-{
-    PNOTIFY_CHANGE Notify = (PNOTIFY_CHANGE)
-        Irp->Tail.Overlay.DriverContext[0];
-    PREAL_NOTIFY_SYNC Sync;
-    BOOLEAN Found = FALSE;
-    PLIST_ENTRY Entry;
-
-    UNREFERENCED_PARAMETER(DeviceObject);
-
-    IoReleaseCancelSpinLock(Irp->CancelIrql);
-
-    if (Notify == NULL)
-    {
-        FsRtlNotifyCompleteIrp(Irp, STATUS_CANCELLED, 0);
-        return;
-    }
-
-    Sync = Notify->NotifySync;
-
-    FsRtlNotifyAcquireFastMutex(Sync);
-
-    for (Entry = Notify->NotifyIrps.Flink;
-         Entry != &Notify->NotifyIrps;
-         Entry = Entry->Flink)
-    {
-        if (Entry == &Irp->Tail.Overlay.ListEntry)
-        {
-            RemoveEntryList(Entry);
-            Found = TRUE;
-            break;
-        }
-    }
-
-    FsRtlNotifyReleaseFastMutex(Sync);
-
-    if (Found) FsRtlNotifyCompleteIrp(Irp, STATUS_CANCELLED, 0);
-}
-
-static
-BOOLEAN
-FsRtlNotifySetCancelRoutine(
-    _In_ PIRP Irp,
-    _In_ PNOTIFY_CHANGE Notify)
-{
-    IoMarkIrpPending(Irp);
-    Irp->Tail.Overlay.DriverContext[0] = Notify;
-    InsertTailList(&Notify->NotifyIrps, &Irp->Tail.Overlay.ListEntry);
-    IoSetCancelRoutine(Irp, FsRtlCancelNotify);
-
-    if (Irp->Cancel && (IoSetCancelRoutine(Irp, NULL) != NULL))
-    {
-        RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
-        return FALSE;
-    }
-
-    return TRUE;
-}
-
-static
-VOID
 FsRtlpReferenceNotify(
     _Inout_ PNOTIFY_CHANGE Notify)
 {
+    ASSERT(Notify->NotifySync->OwningThread == (ULONG_PTR)KeGetCurrentThread());
+    ASSERT(Notify->ReferenceCount != 0);
+    ASSERT(Notify->ReferenceCount != MAXULONG);
+
     Notify->ReferenceCount++;
 }
 
@@ -312,6 +258,9 @@ BOOLEAN
 FsRtlpDereferenceNotify(
     _Inout_ PNOTIFY_CHANGE Notify)
 {
+    ASSERT(Notify->NotifySync->OwningThread == (ULONG_PTR)KeGetCurrentThread());
+    ASSERT(Notify->ReferenceCount != 0);
+
     if (Notify->ReferenceCount > 1)
     {
         Notify->ReferenceCount--;
@@ -319,6 +268,102 @@ FsRtlpDereferenceNotify(
     }
 
     Notify->ReferenceCount = 0;
+
+    return TRUE;
+}
+
+static
+BOOLEAN
+FsRtlpRemoveNotifyIrp(
+    _Inout_ PNOTIFY_CHANGE Notify,
+    _In_ PIRP Irp)
+{
+    BOOLEAN LastReference;
+
+    RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
+
+    if (IoSetCancelRoutine(Irp, NULL) == NULL)
+    {
+        ASSERT(Irp->Cancel);
+        InitializeListHead(&Irp->Tail.Overlay.ListEntry);
+        return FALSE;
+    }
+
+    LastReference = FsRtlpDereferenceNotify(Notify);
+    ASSERT(!LastReference);
+    (VOID)LastReference;
+
+    return TRUE;
+}
+
+static
+VOID
+NTAPI
+FsRtlCancelNotify(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PIRP Irp)
+{
+    PNOTIFY_CHANGE Notify = (PNOTIFY_CHANGE)
+        Irp->Tail.Overlay.DriverContext[0];
+    PREAL_NOTIFY_SYNC Sync;
+    BOOLEAN LastReference;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    IoReleaseCancelSpinLock(Irp->CancelIrql);
+
+    ASSERT(Notify != NULL);
+
+    if (Notify == NULL)
+    {
+        FsRtlNotifyCompleteIrp(Irp, STATUS_CANCELLED, 0);
+        return;
+    }
+
+    Sync = Notify->NotifySync;
+
+    FsRtlNotifyAcquireFastMutex(Sync);
+
+    if (Irp->Tail.Overlay.ListEntry.Flink != &Irp->Tail.Overlay.ListEntry)
+    {
+        RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
+    }
+    else
+    {
+        ASSERT(Irp->Tail.Overlay.ListEntry.Blink == &Irp->Tail.Overlay.ListEntry);
+    }
+
+    LastReference = FsRtlpDereferenceNotify(Notify);
+
+    FsRtlNotifyReleaseFastMutex(Sync);
+
+    FsRtlNotifyCompleteIrp(Irp, STATUS_CANCELLED, 0);
+
+    if (LastReference) FsRtlpFreeNotify(Notify);
+}
+
+static
+BOOLEAN
+FsRtlNotifySetCancelRoutine(
+    _In_ PIRP Irp,
+    _In_ PNOTIFY_CHANGE Notify)
+{
+    BOOLEAN LastReference;
+
+    IoMarkIrpPending(Irp);
+    Irp->Tail.Overlay.DriverContext[0] = Notify;
+    FsRtlpReferenceNotify(Notify);
+    InsertTailList(&Notify->NotifyIrps, &Irp->Tail.Overlay.ListEntry);
+    IoSetCancelRoutine(Irp, FsRtlCancelNotify);
+
+    if (Irp->Cancel && (IoSetCancelRoutine(Irp, NULL) != NULL))
+    {
+        RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
+        LastReference = FsRtlpDereferenceNotify(Notify);
+        ASSERT(!LastReference);
+        (VOID)LastReference;
+        return FALSE;
+    }
 
     return TRUE;
 }
@@ -408,22 +453,21 @@ FsRtlpJoinNormalizedName(
     _In_ PSTRING ParentName,
     _In_ PSTRING FullTargetName,
     _In_ USHORT TargetNameOffset,
-    _Out_ PSTRING Joined)
+    _Out_ PNOTIFY_NAME Joined)
 {
     USHORT TailLength;
-    USHORT Length;
+    ULONG Length;
     PCHAR Buffer;
 
     Joined->Buffer = NULL;
     Joined->Length = 0;
-    Joined->MaximumLength = 0;
 
     if (FullTargetName->Length < TargetNameOffset) return;
 
     TailLength = (USHORT)(FullTargetName->Length - TargetNameOffset);
     if (TailLength == 0) return;
 
-    Length = (USHORT)(ParentName->Length + sizeof(WCHAR) + TailLength);
+    Length = ParentName->Length + sizeof(WCHAR) + TailLength;
 
     Buffer = ExAllocatePoolWithTag(PagedPool, Length, FSRTL_NOTIFY_TAG);
     if (Buffer == NULL) return;
@@ -436,7 +480,6 @@ FsRtlpJoinNormalizedName(
 
     Joined->Buffer = Buffer;
     Joined->Length = Length;
-    Joined->MaximumLength = Length;
 }
 
 static
@@ -466,12 +509,12 @@ static
 BOOLEAN
 FsRtlpNameIsUnder(
     _In_ PSTRING Directory,
-    _In_ PSTRING Target,
-    _In_ USHORT TargetNameOffset,
+    _In_ PNOTIFY_NAME Target,
+    _In_ ULONG TargetNameOffset,
     _In_ BOOLEAN WatchTree,
-    _Out_ PUSHORT RelativeOffset)
+    _Out_ PULONG RelativeOffset)
 {
-    USHORT ParentLength;
+    ULONG ParentLength;
 
     if (Target->Length < TargetNameOffset) return FALSE;
 
@@ -498,9 +541,17 @@ FsRtlpNameIsUnder(
 
     if (!WatchTree) return FALSE;
 
+    /* The root already ends in the separator, so what is under it starts right after its name */
+    if ((Directory->Length >= sizeof(WCHAR)) &&
+        (*(PWCHAR)&Directory->Buffer[Directory->Length - sizeof(WCHAR)] == L'\\'))
+    {
+        *RelativeOffset = Directory->Length;
+        return TRUE;
+    }
+
     if (*(PWCHAR)&Target->Buffer[Directory->Length] != L'\\') return FALSE;
 
-    *RelativeOffset = (USHORT)(Directory->Length + sizeof(WCHAR));
+    *RelativeOffset = Directory->Length + sizeof(WCHAR);
 
     return TRUE;
 }
@@ -511,38 +562,43 @@ FsRtlpCompleteWithBuffered(
     _Inout_ PNOTIFY_CHANGE Notify,
     _Inout_ PLIST_ENTRY Completed)
 {
-    PIRP Irp = CONTAINING_RECORD(RemoveHeadList(&Notify->NotifyIrps),
-                                 IRP,
-                                 Tail.Overlay.ListEntry);
+    PIRP Irp;
     ULONG Length = 0;
     PVOID Buffer;
 
-    IoSetCancelRoutine(Irp, NULL);
-
-    Buffer = FsRtlpIrpBuffer(Irp, &Length);
-
-    if (!FlagOn(Notify->Flags, NOTIFY_IMMEDIATELY) &&
-        (Buffer != NULL) &&
-        (Length >= Notify->DataLength))
+    while (!IsListEmpty(&Notify->NotifyIrps))
     {
-        RtlCopyMemory(Buffer, Notify->Buffer, Notify->DataLength);
-        FsRtlpQueueCompletion(Completed, Irp, STATUS_SUCCESS, Notify->DataLength);
-    }
-    else
-    {
-        FsRtlpQueueCompletion(Completed, Irp, STATUS_NOTIFY_ENUM_DIR, 0);
-    }
+        Irp = CONTAINING_RECORD(Notify->NotifyIrps.Flink,
+                                IRP,
+                                Tail.Overlay.ListEntry);
+        if (!FsRtlpRemoveNotifyIrp(Notify, Irp)) continue;
 
-    ClearFlag(Notify->Flags, NOTIFY_IMMEDIATELY);
-    FsRtlpFreeNotifyBuffer(Notify);
+        Buffer = FsRtlpIrpBuffer(Irp, &Length);
+
+        if (!FlagOn(Notify->Flags, NOTIFY_IMMEDIATELY) &&
+            (Buffer != NULL) &&
+            (Length >= Notify->DataLength))
+        {
+            RtlCopyMemory(Buffer, Notify->Buffer, Notify->DataLength);
+            FsRtlpQueueCompletion(Completed, Irp, STATUS_SUCCESS, Notify->DataLength);
+        }
+        else
+        {
+            FsRtlpQueueCompletion(Completed, Irp, STATUS_NOTIFY_ENUM_DIR, 0);
+        }
+
+        ClearFlag(Notify->Flags, NOTIFY_IMMEDIATELY);
+        FsRtlpFreeNotifyBuffer(Notify);
+        return;
+    }
 }
 
 static
 VOID
 FsRtlpReportToNotify(
     _Inout_ PNOTIFY_CHANGE Notify,
-    _In_ PSTRING FullTargetName,
-    _In_ USHORT RelativeOffset,
+    _In_ PNOTIFY_NAME FullTargetName,
+    _In_ ULONG RelativeOffset,
     _In_opt_ PSTRING StreamName,
     _In_ ULONG Action,
     _Inout_ PLIST_ENTRY Completed)
@@ -562,12 +618,12 @@ FsRtlpReportToNotify(
     /* The old name of a rename waits for its new name, so a watcher is told about both at once */
     Held = (Action == FILE_ACTION_RENAMED_OLD_NAME);
 
-    if (!IsListEmpty(&Notify->NotifyIrps) &&
-        !Held &&
-        (Notify->DataLength == 0) &&
-        !FlagOn(Notify->Flags, NOTIFY_IMMEDIATELY))
+    while (!IsListEmpty(&Notify->NotifyIrps) &&
+           !Held &&
+           (Notify->DataLength == 0) &&
+           !FlagOn(Notify->Flags, NOTIFY_IMMEDIATELY))
     {
-        PIRP Irp = CONTAINING_RECORD(RemoveHeadList(&Notify->NotifyIrps),
+        PIRP Irp = CONTAINING_RECORD(Notify->NotifyIrps.Flink,
                                      IRP,
                                      Tail.Overlay.ListEntry);
         ULONG Length = 0;
@@ -575,7 +631,7 @@ FsRtlpReportToNotify(
         ULONG DataLength = 0;
         ULONG LastEntry = 0;
 
-        IoSetCancelRoutine(Irp, NULL);
+        if (!FsRtlpRemoveNotifyIrp(Notify, Irp)) continue;
 
         Buffer = FsRtlpIrpBuffer(Irp, &Length);
 
@@ -651,12 +707,12 @@ FsRtlNotifyCleanupOneEntry(
 {
     while (!IsListEmpty(&Notify->NotifyIrps))
     {
-        PIRP Irp = CONTAINING_RECORD(RemoveHeadList(&Notify->NotifyIrps),
+        PIRP Irp = CONTAINING_RECORD(Notify->NotifyIrps.Flink,
                                      IRP,
                                      Tail.Overlay.ListEntry);
 
-        IoSetCancelRoutine(Irp, NULL);
-        InsertTailList(Collected, &Irp->Tail.Overlay.ListEntry);
+        if (FsRtlpRemoveNotifyIrp(Notify, Irp))
+            InsertTailList(Collected, &Irp->Tail.Overlay.ListEntry);
     }
 }
 
@@ -1008,8 +1064,9 @@ FsRtlNotifyFilterReportChange(
     PREAL_NOTIFY_SYNC Sync = FsRtlpSyncOf(NotifySync);
     PNOTIFY_CHANGE StackSnapshot[FSRTL_NOTIFY_INLINE_WATCHERS];
     PNOTIFY_CHANGE *Snapshot = StackSnapshot;
-    PSTRING Reported = FullTargetName;
-    STRING Joined;
+    NOTIFY_NAME Reported;
+    NOTIFY_NAME Joined;
+    ULONG NameOffset = TargetNameOffset;
     LIST_ENTRY Completed;
     LIST_ENTRY Doomed;
     PLIST_ENTRY Entry;
@@ -1022,9 +1079,10 @@ FsRtlNotifyFilterReportChange(
     InitializeListHead(&Completed);
     InitializeListHead(&Doomed);
 
+    Reported.Buffer = FullTargetName->Buffer;
+    Reported.Length = FullTargetName->Length;
     Joined.Buffer = NULL;
     Joined.Length = 0;
-    Joined.MaximumLength = 0;
 
     if (NormalizedParentName != NULL)
     {
@@ -1035,9 +1093,8 @@ FsRtlNotifyFilterReportChange(
 
         if (Joined.Buffer != NULL)
         {
-            Reported = &Joined;
-            TargetNameOffset =
-                (USHORT)(NormalizedParentName->Length + sizeof(WCHAR));
+            Reported = Joined;
+            NameOffset = NormalizedParentName->Length + sizeof(WCHAR);
         }
     }
 
@@ -1078,7 +1135,7 @@ FsRtlNotifyFilterReportChange(
     {
         PNOTIFY_CHANGE Notify = Snapshot[i];
         BOOLEAN WatchTree = FlagOn(Notify->Flags, WATCH_TREE) ? TRUE : FALSE;
-        USHORT RelativeOffset = 0;
+        ULONG RelativeOffset = 0;
 
         if (FlagOn(Notify->Flags, CLEANUP_IN_PROCESS | DELETE_IN_PROCESS))
         {
@@ -1088,15 +1145,15 @@ FsRtlNotifyFilterReportChange(
         if (!FlagOn(Notify->CompletionFilter, FilterMatch)) continue;
 
         if (!FsRtlpNameIsUnder(Notify->FullDirectoryName,
-                               Reported,
-                               TargetNameOffset,
+                               &Reported,
+                               NameOffset,
                                WatchTree,
                                &RelativeOffset))
         {
             continue;
         }
 
-        if ((RelativeOffset != TargetNameOffset) &&
+        if ((RelativeOffset != NameOffset) &&
             (Notify->TraverseCallback != NULL) &&
             !Notify->TraverseCallback(Notify->FsContext,
                                       TargetContext,
@@ -1112,7 +1169,7 @@ FsRtlNotifyFilterReportChange(
         }
 
         FsRtlpReportToNotify(Notify,
-                             Reported,
+                             &Reported,
                              RelativeOffset,
                              StreamName,
                              Action,
@@ -1279,5 +1336,158 @@ FsRtlNotifyCleanupAll(
         FsRtlpFreeNotify(CONTAINING_RECORD(Entry, NOTIFY_CHANGE, NotifyList));
     }
 }
+
+/*
+ * The lite forms watch one directory through one list and name what changed
+ * relative to it, so no directory name is kept; the directory stands as a
+ * root every reported name hangs under.
+ */
+static WCHAR FsRtlpLiteRootName[] = L"\\";
+
+#define FSRTL_NOTIFY_FLAG_WATCH_TREE    0x00000001
+#define FSRTL_NOTIFY_FLAG_IGNORE_BUFFER 0x00000002
+#define FSRTL_NOTIFY_REPORT_FLAG_IS_PARENT 0x00000001
+
+static
+PNOTIFY_SYNC
+FsRtlpLiteSync(
+    _Inout_ PNOTIFY_SYNC *NotifySync)
+{
+    PNOTIFY_SYNC Made;
+
+    if (*NotifySync != NULL)
+        return *NotifySync;
+
+    FsRtlNotifyInitializeSync(&Made);
+    if (InterlockedCompareExchangePointer((PVOID *)NotifySync, Made, NULL) != NULL)
+        FsRtlNotifyUninitializeSync(&Made);
+
+    return *NotifySync;
+}
+
+VOID
+NTAPI
+FsRtlNotifyFilterChangeDirectoryLite(
+    _In_ PNOTIFY_SYNC *NotifySync,
+    _In_ PLIST_ENTRY NotifyList,
+    _In_opt_ PVOID FsContext,
+    _In_ ULONG NotifyFlags,
+    _In_ ULONG CompletionFilter,
+    _In_opt_ PIRP NotifyIrp,
+    _In_opt_ PCHECK_FOR_TRAVERSE_ACCESS TraverseCallback,
+    _In_opt_ PSECURITY_SUBJECT_CONTEXT SubjectContext,
+    _In_opt_ PFILTER_REPORT_CHANGE FilterCallback)
+{
+    STRING Root;
+
+    PAGED_CODE();
+
+    Root.Buffer = (PCHAR)FsRtlpLiteRootName;
+    Root.Length = sizeof(WCHAR);
+    Root.MaximumLength = sizeof(FsRtlpLiteRootName);
+
+    FsRtlNotifyFilterChangeDirectory(FsRtlpLiteSync(NotifySync),
+                                     NotifyList,
+                                     FsContext,
+                                     &Root,
+                                     (BOOLEAN)((NotifyFlags & FSRTL_NOTIFY_FLAG_WATCH_TREE) != 0),
+                                     (BOOLEAN)((NotifyFlags & FSRTL_NOTIFY_FLAG_IGNORE_BUFFER) != 0),
+                                     CompletionFilter,
+                                     NotifyIrp,
+                                     TraverseCallback,
+                                     SubjectContext,
+                                     FilterCallback);
+}
+
+NTSTATUS
+NTAPI
+FsRtlNotifyFilterReportChangeLiteEx(
+    _In_ PNOTIFY_SYNC *NotifySync,
+    _In_ PLIST_ENTRY NotifyList,
+    _In_ PUNICODE_STRING RelativeName,
+    _In_opt_ PUNICODE_STRING StreamName,
+    _In_ ULONG FilterMatch,
+    _In_ ULONG Action,
+    _In_opt_ PVOID TargetContext,
+    _In_opt_ PVOID FilterContext,
+    _In_ ULONG NotifyReportFlags,
+    _In_opt_ PVOID Reserved)
+{
+    STRING FullName;
+    USHORT Offset;
+    PWCHAR Buffer;
+    ULONG Length;
+
+    PAGED_CODE();
+
+    /* TODO: what the last argument changes is not known */
+    UNREFERENCED_PARAMETER(Reserved);
+
+    if (*NotifySync == NULL)
+        return STATUS_SUCCESS;
+
+    Length = (ULONG)sizeof(WCHAR) + RelativeName->Length;
+    if (Length > MAXUSHORT)
+        return STATUS_INTEGER_OVERFLOW;
+
+    Buffer = ExAllocatePoolWithTag(PagedPool, Length, FSRTL_NOTIFY_TAG);
+    if (Buffer == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    Buffer[0] = L'\\';
+    RtlCopyMemory(&Buffer[1], RelativeName->Buffer, RelativeName->Length);
+
+    /*
+     * The reporter says whether the watched directory is the parent of what
+     * changed. If it is not, the change lies deeper and only watches of the
+     * whole tree hear of it: the name is then given no final component, so
+     * its parent is never the watched directory itself.
+     */
+    Offset = (NotifyReportFlags & FSRTL_NOTIFY_REPORT_FLAG_IS_PARENT) ? (USHORT)sizeof(WCHAR) : (USHORT)Length;
+
+    FullName.Buffer = (PCHAR)Buffer;
+    FullName.Length = (USHORT)Length;
+    FullName.MaximumLength = (USHORT)Length;
+
+    FsRtlNotifyFilterReportChange(*NotifySync,
+                                  NotifyList,
+                                  &FullName,
+                                  Offset,
+                                  (PSTRING)StreamName,
+                                  NULL,
+                                  FilterMatch,
+                                  Action,
+                                  TargetContext,
+                                  FilterContext);
+
+    ExFreePoolWithTag(Buffer, FSRTL_NOTIFY_TAG);
+    return STATUS_SUCCESS;
+}
+
+VOID
+NTAPI
+FsRtlNotifyFilterReportChangeLite(
+    _In_ PNOTIFY_SYNC *NotifySync,
+    _In_ PLIST_ENTRY NotifyList,
+    _In_ PUNICODE_STRING RelativeName,
+    _In_opt_ PUNICODE_STRING StreamName,
+    _In_ ULONG FilterMatch,
+    _In_ ULONG Action,
+    _In_opt_ PVOID TargetContext,
+    _In_opt_ PVOID FilterContext,
+    _In_ ULONG NotifyReportFlags)
+{
+    FsRtlNotifyFilterReportChangeLiteEx(NotifySync,
+                                        NotifyList,
+                                        RelativeName,
+                                        StreamName,
+                                        FilterMatch,
+                                        Action,
+                                        TargetContext,
+                                        FilterContext,
+                                        NotifyReportFlags,
+                                        NULL);
+}
+
 
 /* EOF */

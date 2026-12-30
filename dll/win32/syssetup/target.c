@@ -1279,7 +1279,7 @@ ConfigureTargetSystem(
         return GetLastError();
     if (!InstallSysSetupInfComponents(Settings->Upgrade ? (SPINST_ALL & ~SPINST_FILES) : SPINST_ALL))
         return GetLastError();
-    StartWow64Registration();
+    StartWow64Registration(hTargetDosDevices);
     Error = EnableTargetPlugPlay();
     if (Error != ERROR_SUCCESS)
         return Error;

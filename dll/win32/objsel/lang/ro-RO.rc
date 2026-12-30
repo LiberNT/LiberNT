@@ -1,0 +1,64 @@
+/*
+ * PROJECT:     LiberNT Object Picker
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Romanian resource file
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_ROMANIAN, SUBLANG_NEUTRAL
+
+STRINGTABLE
+BEGIN
+    IDS_RIGHT_TO_LEFT "0"
+    IDS_SELECT_USERS "Selectare utilizatori"
+    IDS_SELECT_GROUPS "Selectare grupuri"
+    IDS_SELECT_BOTH "Selectare utilizatori sau grupuri"
+    IDS_SELECT_USER "Selectare utilizator"
+    IDS_SELECT_GROUP "Selectare grup"
+    IDS_SELECT_ONE "Selectare utilizator sau grup"
+    IDS_ADVANCED_TITLE "%1 (Complex)"
+    IDS_NOT_FOUND_TITLE "Numele nu a fost găsit"
+    IDS_MULTIPLE_TITLE "S-au găsit mai multe nume"
+    IDS_TYPES_TITLE "Tipuri de obiecte"
+    IDS_LOCATIONS_TITLE "Locații"
+    IDS_KINDS + 1 "Utilizatori"
+    IDS_KINDS + 2 "Grupuri"
+    IDS_KINDS + 3 "Utilizatori sau Grupuri"
+    IDS_KINDS + 4 "Principali de securitate predefiniți"
+    IDS_KINDS + 5 "Utilizatori sau Principali de securitate predefiniți"
+    IDS_KINDS + 6 "Grupuri sau Principali de securitate predefiniți"
+    IDS_KINDS + 7 "Utilizatori, Grupuri sau Principali de securitate predefiniți"
+    IDS_LABEL_TYPES "&Selectați acest tip de obiect:"
+    IDS_LABEL_LOCATION "&Din această locație:"
+    IDS_LABEL_NAMES "&Introduceți numele obiectelor de selectat:"
+    IDS_LABEL_NAME "&Introduceți numele obiectului:"
+    IDS_BUTTON_TYPES "Tipuri de &obiecte..."
+    IDS_BUTTON_LOCATIONS "&Locații..."
+    IDS_BUTTON_CHECK "&Verificare nume"
+    IDS_BUTTON_ADVANCED "&Complex..."
+    IDS_BUTTON_FIND "Căutare &acum"
+    IDS_BUTTON_STOP "O&prire"
+    IDS_BUTTON_OK "OK"
+    IDS_BUTTON_CANCEL "Anulare"
+    IDS_BUTTON_CLOSE "Închidere"
+    IDS_CORRECT "Co&rectați informațiile despre acest obiect și căutați din nou"
+    IDS_REMOVE "&Eliminați ""%1"" din selecție"
+    IDS_MATCHES "&Nume care se potrivesc:"
+    IDS_RESULTS "Re&zultatele căutării:"
+    IDS_TYPES_TOP "Selectați tipurile de obiecte pe care doriți să le găsiți."
+    IDS_TYPES_LIST "Tipuri de &obiecte:"
+    IDS_LOCATIONS_TOP "Selectați locația în care doriți să căutați."
+    IDS_LOCATIONS_LIST "&Locație:"
+    IDS_COLUMN_NAME "Nume"
+    IDS_COLUMN_FOLDER "În folderul"
+    IDS_NOT_FOUND "Nu se găsește un obiect cu numele ""%1"". Verificați tipurile de obiecte, locația și dacă numele este scris corect sau eliminați acest obiect din selecție."
+    IDS_OTHER_PLACE "Următorul obiect nu provine din locația selectată și, prin urmare, nu este valid:\n%1"
+    IDS_MULTIPLE "Mai multe obiecte se potrivesc cu numele ""%1"". Selectați unul sau mai multe nume din listă sau reintroduceți numele."
+    IDS_ONE_NAME "Se poate introduce un singur nume, iar numele nu poate conține punct și virgulă. Introduceți un nume valid."
+    IDS_CHECKING "Se verifică numele..."
+    IDS_SEARCHING "Se caută..."
+    IDS_FOUND "Găsite: %1!Iu!"
+    IDS_NO_ANSWER "Numele nu au putut fi verificate pe %1.\n%2"
+    IDS_CANNOT_LIST "%1 nu afișează toți utilizatorii și toate grupurile. Puteți totuși să tastați un nume.\n%2"
+    IDS_NO_MEMORY "Nu există suficientă memorie pentru căutare."
+END

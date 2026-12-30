@@ -42,6 +42,15 @@ THE SOFTWARE.
 #define POW_Z_ZERO                  7
 #define POW_Z_DENORMAL              8
 #define POW_Z_INF                   9
+#define POW_Z_DEEPZERO              10
+
+#ifdef __LIBERNT__
+#ifdef POW_ERRORS_UNREPORTED
+#define POW_ERROR(type) 0
+#else
+#define POW_ERROR(type) (type)
+#endif
+#endif
 
 float _powf_special(float x, float y, float z, U32 code)
 {
@@ -103,7 +112,11 @@ double _pow_special(double x, double y, double z, U32 code)
     case POW_X_ZERO_Z_INF:
         {
             UT64 zm; zm.f64 = z;
+#ifdef __LIBERNT__
+            _handle_error("pow", _FpCodePow, zm.u64, POW_ERROR(_SING), AMD_F_DIVBYZERO, ERANGE, x, y, 2);
+#else
             _handle_error("pow", _FpCodePow, zm.u64, _SING, AMD_F_DIVBYZERO, ERANGE, x, y, 2);
+#endif
         }
         break;
 
@@ -121,22 +134,65 @@ double _pow_special(double x, double y, double z, U32 code)
     case POW_X_NEG_Y_NOTINT:
         {
             UT64 zm; zm.f64 = z;
+#ifdef __LIBERNT__
+            _handle_error("pow", _FpCodePow, zm.u64, POW_ERROR(_DOMAIN), AMD_F_INVALID, EDOM, x, y, 2);
+#else
             _handle_error("pow", _FpCodePow, zm.u64, _DOMAIN, AMD_F_INVALID, EDOM, x, y, 2);
+#endif
         }
         break;
 
     case POW_Z_ZERO:
+        {
+            UT64 zm; zm.f64 = z;
+#ifdef __LIBERNT__
+            _handle_error("pow", _FpCodePow, zm.u64, POW_ERROR(_UNDERFLOW), AMD_F_INEXACT|AMD_F_UNDERFLOW, ERANGE, x, y, 2);
+#else
+            _handle_error("pow", _FpCodePow, zm.u64, _UNDERFLOW, AMD_F_INEXACT|AMD_F_UNDERFLOW, ERANGE, x, y, 2);
+#endif
+            /* Windows 11 sets ERANGE when the pow computation underflows all the
+               way to zero, but not when it produces a nonzero subnormal. The
+               shared math error reporter suppresses errno for _UNDERFLOW, so
+               the zero case sets it here. The behavior is amd64-specific:
+               Windows WoW64 pow never sets errno in the underflow direction,
+               and the i386 composition routes its zero exits through this same
+               special handler. The write compiles out of the static CRT:
+               libcntpr has no errno, exactly why the shared reporter guards
+               its own write with _LIBCNT_. */
+#if !defined(_M_IX86) && !defined(__i386__) && !defined(_LIBCNT_)
+            errno = ERANGE;
+#endif
+        }
+        break;
+
+    case POW_Z_DEEPZERO:
+        {
+            UT64 zm; zm.f64 = z;
+            /* Windows 11 raises only inexact, without errno, when the pow
+               computation underflows far below the subnormal range. */
+            _handle_error("pow", _FpCodePow, zm.u64, 0, AMD_F_INEXACT, 0, x, y, 2);
+        }
+        break;
+
     case POW_Z_DENORMAL:
         {
             UT64 zm; zm.f64 = z;
+#ifdef __LIBERNT__
+            _handle_error("pow", _FpCodePow, zm.u64, POW_ERROR(_UNDERFLOW), AMD_F_INEXACT|AMD_F_UNDERFLOW, 0, x, y, 2);
+#else
             _handle_error("pow", _FpCodePow, zm.u64, _UNDERFLOW, AMD_F_INEXACT|AMD_F_UNDERFLOW, ERANGE, x, y, 2);
+#endif
         }
         break;
 
     case POW_Z_INF:
         {
             UT64 zm; zm.f64 = z;
+#ifdef __LIBERNT__
+            _handle_error("pow", _FpCodePow, zm.u64, POW_ERROR(_OVERFLOW), AMD_F_INEXACT|AMD_F_OVERFLOW, ERANGE, x, y, 2);
+#else
             _handle_error("pow", _FpCodePow, zm.u64, _OVERFLOW, AMD_F_INEXACT|AMD_F_OVERFLOW, ERANGE, x, y, 2);
+#endif
         }
         break;
     }

@@ -169,6 +169,12 @@ struct DCompResource
     /* Surface fields */
     ULONGLONG SurfaceToken;
 
+    /* Shared visual and shared target fields */
+    ULONGLONG SharedToken;
+
+    /* The input sink of a visual */
+    ULONGLONG InputSink;
+
     /* RectangleClip fields */
     FLOAT ClipRect[4];
     FLOAT ClipRadii[8];
@@ -198,6 +204,7 @@ struct DCompResource
     DCOMP_ANIM_SEGMENT AnimSegments[DCOMP_ANIM_MAX_SEGMENTS];
     ULONGLONG AnimStartQpc;
     BOOL AnimActive;
+    BOOL AnimEnded;
 };
 
 struct DCompChannel
@@ -229,6 +236,13 @@ struct VisualTreeState
 
     BYTE *PullBuffer;
     ULONG PullBufferSize;
+
+    /* The input regions the kernel has, and those of the frame in progress */
+    DWM_DCOMP_INPUT_REGION *InputRegions;
+    ULONG InputRegionCount;
+    DWM_DCOMP_INPUT_REGION *NextRegions;
+    ULONG NextRegionCount;
+    ULONG NextRegionCapacity;
     ULONGLONG QpcFreq;
 };
 
@@ -402,22 +416,6 @@ Matrix4x4 EvaluateTransformMatrix(DCompChannel *Ch, const DCompResource *Res, UL
     return R;
 }
 
-void CancelTargetAnimations(DCompChannel *Ch, UINT TargetId, UINT PropMin, UINT PropMax)
-{
-    if (Ch == NULL || TargetId == 0)
-        return;
-    for (ULONG i = 0; i < Ch->Count; ++i)
-    {
-        DCompResource *Anim = &Ch->Resources[i];
-        if (Anim->Type == DCOMP_RESOURCE_ANIMATION && Anim->AnimActive &&
-            Anim->AnimTargetId == TargetId &&
-            Anim->AnimTargetProp >= PropMin && Anim->AnimTargetProp <= PropMax)
-        {
-            Anim->AnimActive = FALSE;
-        }
-    }
-}
-
 void ReleaseResource(DCompChannel *Ch, UINT InternalId)
 {
     if (Ch == NULL)
@@ -547,6 +545,8 @@ void ApplySurfaceUpdate(const DWM_DCOMP_SURFACE_UPDATE_RECORD *Rec)
     S->Desc.Height = Rec->Height;
     S->Desc.Format = Rec->Format;
     S->Desc.Flags = Rec->Flags;
+    S->Desc.SourceWidth = Rec->SourceWidth;
+    S->Desc.SourceHeight = Rec->SourceHeight;
     S->HasData = Rec->GlobalShare != 0 && Rec->Width != 0 && Rec->Height != 0;
     if (S->HasData)
         S->HasRetained = FALSE;
@@ -618,7 +618,6 @@ void ApplyCommands(DCompChannel *Ch, const BYTE *Data, ULONG Bytes, ULONGLONG No
                     DCompResource *Res = FindResource(Ch, ResId);
                     if (Res != NULL)
                     {
-                        CancelTargetAnimations(Ch, ResId, DCOMP_ANIM_PROP_OFFSET_X, DCOMP_ANIM_PROP_OFFSET_Z);
                         Res->OffsetX = BitsToFloat(Payload[0]);
                         Res->OffsetY = BitsToFloat(Payload[1]);
                         Res->OffsetZ = BitsToFloat(Payload[2]);
@@ -644,7 +643,6 @@ void ApplyCommands(DCompChannel *Ch, const BYTE *Data, ULONG Bytes, ULONGLONG No
                     DCompResource *Res = FindResource(Ch, ResId);
                     if (Res != NULL)
                     {
-                        CancelTargetAnimations(Ch, ResId, DCOMP_ANIM_PROP_OPACITY, DCOMP_ANIM_PROP_OPACITY);
                         Res->Opacity = BitsToFloat(Payload[0]);
                     }
                 }
@@ -715,6 +713,8 @@ void ApplyCommands(DCompChannel *Ch, const BYTE *Data, ULONG Bytes, ULONGLONG No
                                                 NewSurf->Desc.UpdateId = 0;
                                                 NewSurf->Desc.Width = OldDesc.Width;
                                                 NewSurf->Desc.Height = OldDesc.Height;
+                                                NewSurf->Desc.SourceWidth = OldDesc.SourceWidth;
+                                                NewSurf->Desc.SourceHeight = OldDesc.SourceHeight;
                                                 NewSurf->Desc.Format = OldDesc.Format;
                                                 NewSurf->Desc.Flags = OldDesc.Flags;
                                                 NewSurf->HasRetained = TRUE;
@@ -755,6 +755,24 @@ void ApplyCommands(DCompChannel *Ch, const BYTE *Data, ULONG Bytes, ULONGLONG No
                     DCompResource *Res = FindResource(Ch, ResId);
                     if (Res != NULL)
                         Res->SurfaceToken = (ULONGLONG)Payload[0] | ((ULONGLONG)Payload[1] << 32);
+                }
+                break;
+
+            case DCompMilSetSharedToken:
+                if (PayloadCount >= 2)
+                {
+                    DCompResource *Res = FindResource(Ch, ResId);
+                    if (Res != NULL)
+                        Res->SharedToken = (ULONGLONG)Payload[0] | ((ULONGLONG)Payload[1] << 32);
+                }
+                break;
+
+            case DCompMilSetInputSink:
+                if (PayloadCount >= 2)
+                {
+                    DCompResource *Res = FindResource(Ch, ResId);
+                    if (Res != NULL)
+                        Res->InputSink = (ULONGLONG)Payload[0] | ((ULONGLONG)Payload[1] << 32);
                 }
                 break;
 
@@ -862,6 +880,7 @@ void ApplyCommands(DCompChannel *Ch, const BYTE *Data, ULONG Bytes, ULONGLONG No
                             memcpy(Res->AnimSegments, &Payload[8], SegCount * sizeof(DCOMP_ANIM_SEGMENT));
                         Res->AnimStartQpc = NowQpc;
                         Res->AnimActive = Res->AnimTargetId != 0 && SegCount != 0;
+                        Res->AnimEnded = FALSE;
                     }
                 }
                 break;
@@ -884,6 +903,8 @@ FLOAT EvaluateAnimation(const DCompResource *Anim, FLOAT ElapsedSec)
         const DCOMP_ANIM_SEGMENT *Cur = &Anim->AnimSegments[i];
         if (Cur->Type == DCOMP_ANIM_SEG_REPEAT && T >= Cur->BeginOffset)
         {
+            if (i + 1 < Anim->AnimSegCount && T >= Anim->AnimSegments[i + 1].BeginOffset)
+                break;
             FLOAT Dur = Cur->Param0;
             if (Dur > 1e-5f)
             {
@@ -939,6 +960,7 @@ BOOL StepAnimations(ULONGLONG NowQpc)
             DCompResource *Anim = &Ch->Resources[r];
             DCompResource *Target;
             FLOAT ElapsedSec;
+            FLOAT SampleSec = 0.0f;
             FLOAT Val;
 
             if (Anim->Type != DCOMP_RESOURCE_ANIMATION || !Anim->AnimActive)
@@ -949,25 +971,19 @@ BOOL StepAnimations(ULONGLONG NowQpc)
                 Anim->AnimActive = FALSE;
                 continue;
             }
-            ElapsedSec = (FLOAT)((double)(NowQpc - Anim->AnimStartQpc) / (double)g_Tree.QpcFreq);
-            FLOAT BeginSec = (FLOAT)((double)Anim->AnimBeginNs / 1e9);
-            if (ElapsedSec < BeginSec)
+            if (!Anim->AnimEnded)
             {
+                ElapsedSec = (FLOAT)((double)(NowQpc - Anim->AnimStartQpc) / (double)g_Tree.QpcFreq);
+                FLOAT BeginSec = (FLOAT)((double)Anim->AnimBeginNs / 1e9);
+                /* The step that reaches the end value still has to be composed. */
                 AnyRunning = TRUE;
-                continue;
+                if (ElapsedSec < BeginSec)
+                    continue;
+                SampleSec = ElapsedSec - BeginSec;
+                Anim->AnimEnded = Anim->AnimEndNs != 0 && SampleSec >= (FLOAT)((double)Anim->AnimEndNs / 1e9);
             }
-            FLOAT SampleSec = ElapsedSec - BeginSec;
-            if (Anim->AnimEndNs != 0)
-            {
-                FLOAT EndSec = (FLOAT)((double)Anim->AnimEndNs / 1e9);
-                if (SampleSec >= EndSec)
-                {
-                    SampleSec = EndSec;
-                    Anim->AnimActive = FALSE;
-                }
-            }
-            /* The step that reaches the end value still has to be composed. */
-            AnyRunning = TRUE;
+            if (Anim->AnimEnded)
+                SampleSec = Anim->AnimSegments[Anim->AnimSegCount - 1].BeginOffset;
 
             Val = EvaluateAnimation(Anim, SampleSec);
             switch (Anim->AnimTargetProp)
@@ -1079,23 +1095,9 @@ BOOL IsShaderClipNeeded(const Matrix4x4 &World, const DWM_VISUAL_CLIP *Clip)
     return FALSE;
 }
 
-BOOL RenderNode(DCompChannel *Ch, const DCompResource *Visual,
-                const Matrix4x4 &ParentWorld, const RECT &ParentScissor,
-                const DWM_VISUAL_CLIP_STACK *ActiveClips,
-                FLOAT InheritedOpacity, ULONG Depth)
+Matrix4x4 VisualToWorld(DCompChannel *Ch, const DCompResource *Visual, const DCompResource *Effect,
+                        const Matrix4x4 &ParentWorld)
 {
-    if (Visual == NULL || Visual->Type != DCOMP_RESOURCE_VISUAL || !Visual->Visible || Depth >= kMaxVisualDepth)
-        return TRUE;
-
-    const DCompResource *Effect = Visual->EffectRef ? FindResource(Ch, Visual->EffectRef) : NULL;
-    FLOAT LocalOpacity = Visual->Opacity;
-    if (Effect != NULL && Effect->Type == DCOMP_RESOURCE_EFFECT_GROUP)
-        LocalOpacity *= Effect->EffectOpacity;
-    if (LocalOpacity <= 0.0f)
-        return TRUE;
-    if (LocalOpacity > 1.0f)
-        LocalOpacity = 1.0f;
-
     Matrix4x4 OffsetMat = MatMul(MatTranslate(Visual->OffsetX, Visual->OffsetY, Visual->OffsetZ), ParentWorld);
     Matrix4x4 LocalTransform = MatIdentity();
     if (Visual->TransformRef != 0)
@@ -1121,7 +1123,55 @@ BOOL RenderNode(DCompChannel *Ch, const DCompResource *Visual,
             LocalTransform = MatMul(LocalTransform, EvaluateTransformMatrix(Ch, Effect, 0));
         }
     }
-    Matrix4x4 World = MatMul(LocalTransform, OffsetMat);
+    return MatMul(LocalTransform, OffsetMat);
+}
+
+BOOL RenderNode(DCompChannel *Ch, const DCompResource *Visual,
+                const Matrix4x4 &ParentWorld, const RECT &ParentScissor,
+                const DWM_VISUAL_CLIP_STACK *ActiveClips,
+                FLOAT InheritedOpacity, ULONG Depth);
+
+BOOL RenderSharedTargets(ULONGLONG SharedToken,
+                         const Matrix4x4 &World, const RECT &Scissor,
+                         const DWM_VISUAL_CLIP_STACK *Clips,
+                         FLOAT Opacity, ULONG Depth)
+{
+    for (ULONG c = 0; c < g_Tree.ChannelCount; ++c)
+    {
+        DCompChannel *Ch = &g_Tree.Channels[c];
+        for (ULONG r = 0; r < Ch->Count; ++r)
+        {
+            const DCompResource *Target = &Ch->Resources[r];
+            if (Target->Type != DCOMP_RESOURCE_SHARED_TARGET || Target->SharedToken != SharedToken ||
+                Target->TargetRootRef == 0)
+            {
+                continue;
+            }
+            if (!RenderNode(Ch, FindResource(Ch, Target->TargetRootRef), World, Scissor, Clips, Opacity, Depth))
+                return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+BOOL RenderNode(DCompChannel *Ch, const DCompResource *Visual,
+                const Matrix4x4 &ParentWorld, const RECT &ParentScissor,
+                const DWM_VISUAL_CLIP_STACK *ActiveClips,
+                FLOAT InheritedOpacity, ULONG Depth)
+{
+    if (Visual == NULL || Visual->Type != DCOMP_RESOURCE_VISUAL || !Visual->Visible || Depth >= kMaxVisualDepth)
+        return TRUE;
+
+    const DCompResource *Effect = Visual->EffectRef ? FindResource(Ch, Visual->EffectRef) : NULL;
+    FLOAT LocalOpacity = Visual->Opacity;
+    if (Effect != NULL && Effect->Type == DCOMP_RESOURCE_EFFECT_GROUP)
+        LocalOpacity *= Effect->EffectOpacity;
+    if (LocalOpacity <= 0.0f)
+        return TRUE;
+    if (LocalOpacity > 1.0f)
+        LocalOpacity = 1.0f;
+
+    Matrix4x4 World = VisualToWorld(Ch, Visual, Effect, ParentWorld);
 
     DWM_VISUAL_CLIP LocalClip;
     BuildVisualClip(Ch, Visual, &LocalClip);
@@ -1158,7 +1208,8 @@ BOOL RenderNode(DCompChannel *Ch, const DCompResource *Visual,
                            Effect->EffectMode == DCOMP_EFFECT_MODE_BLUR && Effect->EffectBlurRadius > 0.0f;
     BOOL ClipOverflow = HasLocalPlane && OuterClips.Count >= DWM_VISUAL_MAX_SHADER_CLIPS;
     BOOL WantsLayer = (WantsBlurEffect || ClipOverflow ||
-                       (LocalOpacity < 0.999f && Visual->OpacityMode == 0 && Visual->ChildCount != 0));
+                       (LocalOpacity < 0.999f && Visual->OpacityMode == 0 &&
+                        (Visual->ChildCount != 0 || Visual->SharedToken != 0)));
     FLOAT DrawOpacity = WantsLayer ? 1.0f : (InheritedOpacity * LocalOpacity);
     FLOAT LayerOpacity = InheritedOpacity * LocalOpacity;
     BOOL LayerOpened = FALSE;
@@ -1237,6 +1288,15 @@ BOOL RenderNode(DCompChannel *Ch, const DCompResource *Visual,
         }
     }
 
+    if (Visual->SharedToken != 0 &&
+        !RenderSharedTargets(Visual->SharedToken, World, Scissor, &InnerClips, DrawOpacity, Depth + 1))
+    {
+        if (LayerOpened)
+            DwmD3dVisualEndLayer(&Scissor, &OuterClips,
+                                 &Scissor, LayerOpacity, WantsBlurEffect ? Effect->EffectBlurRadius : 0.0f);
+        return FALSE;
+    }
+
     for (ULONG i = 0; i < Visual->ChildCount; ++i)
     {
         const DCompResource *Child = FindResource(Ch, Visual->Children[i]);
@@ -1257,6 +1317,247 @@ BOOL RenderNode(DCompChannel *Ch, const DCompResource *Visual,
     }
 
     return TRUE;
+}
+
+struct InputPolygon
+{
+    BOOL Everywhere;
+    ULONG Count;
+    FLOAT X[DWM_DCOMP_INPUT_MAX_POINTS];
+    FLOAT Y[DWM_DCOMP_INPUT_MAX_POINTS];
+};
+
+/* The sink that the visuals below a visual inherit, and the place of the visual that has it */
+struct InputOwner
+{
+    ULONGLONG Sink;
+    Matrix4x4 World;
+};
+
+/* Makes a polygon that is clockwise on the screen from a rectangle. Returns FALSE if nothing of it can be seen. */
+BOOL PolygonFromRect(const Matrix4x4 &World, FLOAT Left, FLOAT Top, FLOAT Right, FLOAT Bottom, InputPolygon *Out)
+{
+    FLOAT Area = 0.0f;
+
+    Out->Everywhere = FALSE;
+    Out->Count = 4;
+    if (!TransformPoint2D(World, Left, Top, &Out->X[0], &Out->Y[0]) ||
+        !TransformPoint2D(World, Right, Top, &Out->X[1], &Out->Y[1]) ||
+        !TransformPoint2D(World, Right, Bottom, &Out->X[2], &Out->Y[2]) ||
+        !TransformPoint2D(World, Left, Bottom, &Out->X[3], &Out->Y[3]))
+    {
+        return FALSE;
+    }
+    for (ULONG i = 0; i < 4; ++i)
+        Area += Out->X[i] * Out->Y[(i + 1) % 4] - Out->X[(i + 1) % 4] * Out->Y[i];
+    if (fabsf(Area) < 1e-3f)
+        return FALSE;
+    if (Area < 0.0f)
+    {
+        FLOAT X = Out->X[1], Y = Out->Y[1];
+        Out->X[1] = Out->X[3];
+        Out->Y[1] = Out->Y[3];
+        Out->X[3] = X;
+        Out->Y[3] = Y;
+    }
+    return TRUE;
+}
+
+/* Cuts a convex polygon with another one. Returns FALSE if nothing is left. */
+BOOL IntersectPolygon(InputPolygon *Polygon, const InputPolygon *Clip)
+{
+    if (Clip->Everywhere)
+        return Polygon->Everywhere || Polygon->Count >= 3;
+    if (Polygon->Everywhere)
+    {
+        *Polygon = *Clip;
+        return Polygon->Count >= 3;
+    }
+    for (ULONG e = 0; e < Clip->Count && Polygon->Count >= 3; ++e)
+    {
+        FLOAT Ax = Clip->X[e], Ay = Clip->Y[e];
+        FLOAT Dx = Clip->X[(e + 1) % Clip->Count] - Ax, Dy = Clip->Y[(e + 1) % Clip->Count] - Ay;
+        InputPolygon Out = {};
+
+        for (ULONG i = 0; i < Polygon->Count; ++i)
+        {
+            ULONG n = (i + 1) % Polygon->Count;
+            FLOAT Here = Dx * (Polygon->Y[i] - Ay) - Dy * (Polygon->X[i] - Ax);
+            FLOAT Next = Dx * (Polygon->Y[n] - Ay) - Dy * (Polygon->X[n] - Ax);
+
+            if (Here >= 0.0f && Out.Count < DWM_DCOMP_INPUT_MAX_POINTS)
+            {
+                Out.X[Out.Count] = Polygon->X[i];
+                Out.Y[Out.Count++] = Polygon->Y[i];
+            }
+            if (((Here > 0.0f && Next < 0.0f) || (Here < 0.0f && Next > 0.0f)) && Out.Count < DWM_DCOMP_INPUT_MAX_POINTS)
+            {
+                FLOAT Part = Here / (Here - Next);
+                Out.X[Out.Count] = Polygon->X[i] + (Polygon->X[n] - Polygon->X[i]) * Part;
+                Out.Y[Out.Count++] = Polygon->Y[i] + (Polygon->Y[n] - Polygon->Y[i]) * Part;
+            }
+        }
+        *Polygon = Out;
+    }
+    return Polygon->Count >= 3;
+}
+
+LONG InputCoordinate(FLOAT Value)
+{
+    const FLOAT Limit = 4194304.0f;
+
+    if (!(Value > -Limit))
+        Value = -Limit;
+    if (Value > Limit)
+        Value = Limit;
+    return (LONG)floorf(Value * DWM_DCOMP_INPUT_SCALE + 0.5f);
+}
+
+void AddInputRegion(const DCompResource *Target, const InputOwner &Owner, const InputPolygon &Polygon)
+{
+    DWM_DCOMP_INPUT_REGION *Region;
+
+    if (g_Tree.NextRegionCount == DWM_DCOMP_INPUT_MAX_REGIONS)
+        return;
+    if (g_Tree.NextRegionCount == g_Tree.NextRegionCapacity)
+    {
+        ULONG Capacity = g_Tree.NextRegionCapacity ? g_Tree.NextRegionCapacity * 2 : 32;
+        DWM_DCOMP_INPUT_REGION *Grown = (DWM_DCOMP_INPUT_REGION *)realloc(g_Tree.NextRegions, Capacity * sizeof(*Grown));
+        if (Grown == NULL)
+            return;
+        g_Tree.NextRegions = Grown;
+        g_Tree.NextRegionCapacity = Capacity;
+    }
+    Region = &g_Tree.NextRegions[g_Tree.NextRegionCount++];
+    ZeroMemory(Region, sizeof(*Region));
+    Region->Window = Target->TargetWindow;
+    Region->Sink = Owner.Sink;
+    Region->Topmost = Target->TargetTopmost;
+    Region->PointCount = Polygon.Count;
+    for (ULONG i = 0; i < Polygon.Count; ++i)
+    {
+        Region->Points[i].x = InputCoordinate(Polygon.X[i]);
+        Region->Points[i].y = InputCoordinate(Polygon.Y[i]);
+    }
+    if (Owner.Sink != 0)
+        memcpy(Region->Transform, Owner.World.M, sizeof(Region->Transform));
+}
+
+/* Lists the content below a visual, topmost first */
+/* TODO: the round corners of a clip */
+void CollectInput(const DCompResource *Target, DCompChannel *Ch, const DCompResource *Visual,
+                  const Matrix4x4 &ParentWorld, const InputPolygon &ParentClip, const InputOwner &ParentOwner,
+                  ULONG Depth)
+{
+    if (Visual == NULL || Visual->Type != DCOMP_RESOURCE_VISUAL || !Visual->Visible || Depth >= kMaxVisualDepth)
+        return;
+
+    const DCompResource *Effect = Visual->EffectRef ? FindResource(Ch, Visual->EffectRef) : NULL;
+    Matrix4x4 World = VisualToWorld(Ch, Visual, Effect, ParentWorld);
+    InputPolygon Clip = ParentClip;
+    InputOwner Owner = ParentOwner;
+    DWM_VISUAL_CLIP LocalClip;
+
+    BuildVisualClip(Ch, Visual, &LocalClip);
+    if (LocalClip.Enabled)
+    {
+        InputPolygon Local;
+        if (LocalClip.Right <= LocalClip.Left || LocalClip.Bottom <= LocalClip.Top ||
+            !PolygonFromRect(World, LocalClip.Left, LocalClip.Top, LocalClip.Right, LocalClip.Bottom, &Local) ||
+            !IntersectPolygon(&Clip, &Local))
+        {
+            return;
+        }
+    }
+    if (Visual->InputSink != 0)
+    {
+        Owner.Sink = Visual->InputSink;
+        Owner.World = World;
+    }
+
+    for (ULONG i = Visual->ChildCount; i-- > 0;)
+        CollectInput(Target, Ch, FindResource(Ch, Visual->Children[i]), World, Clip, Owner, Depth + 1);
+
+    if (Visual->SharedToken != 0)
+    {
+        for (ULONG c = g_Tree.ChannelCount; c-- > 0;)
+        {
+            DCompChannel *Shared = &g_Tree.Channels[c];
+            for (ULONG r = Shared->Count; r-- > 0;)
+            {
+                const DCompResource *Res = &Shared->Resources[r];
+                if (Res->Type == DCOMP_RESOURCE_SHARED_TARGET && Res->SharedToken == Visual->SharedToken &&
+                    Res->TargetRootRef != 0)
+                {
+                    CollectInput(Target, Shared, FindResource(Shared, Res->TargetRootRef), World, Clip, Owner, Depth + 1);
+                }
+            }
+        }
+    }
+
+    const DCompResource *Content = Visual->ContentRef ? FindResource(Ch, Visual->ContentRef) : NULL;
+    const DCompSurfaceEntry *Surface =
+        (Content != NULL && Content->Type == DCOMP_RESOURCE_SURFACE && Content->SurfaceToken != 0)
+            ? FindSurface(Content->SurfaceToken) : NULL;
+    if (Surface != NULL && (Surface->HasData || Surface->HasRetained) && !Surface->Destroyed)
+    {
+        InputPolygon Polygon;
+        if (PolygonFromRect(World, 0.0f, 0.0f, (FLOAT)Surface->Desc.SourceWidth, (FLOAT)Surface->Desc.SourceHeight, &Polygon) &&
+            IntersectPolygon(&Polygon, &Clip))
+        {
+            AddInputRegion(Target, Owner, Polygon);
+        }
+    }
+}
+
+/* Tells the kernel where the visuals that take input are */
+void PublishInputRegions()
+{
+    DWM_DCOMP_EXCHANGE Req = {};
+    BOOL Used = FALSE;
+
+    for (ULONG c = 0; c < g_Tree.ChannelCount && !Used; ++c)
+    {
+        for (ULONG r = 0; r < g_Tree.Channels[c].Count && !Used; ++r)
+            Used = g_Tree.Channels[c].Resources[r].InputSink != 0;
+    }
+
+    g_Tree.NextRegionCount = 0;
+    for (ULONG c = Used ? g_Tree.ChannelCount : 0; c-- > 0;)
+    {
+        DCompChannel *Ch = &g_Tree.Channels[c];
+        for (ULONG r = Ch->Count; r-- > 0;)
+        {
+            const DCompResource *Target = &Ch->Resources[r];
+            InputPolygon Clip = {};
+            InputOwner Owner = {};
+
+            if (Target->Type != DCOMP_RESOURCE_HWND_TARGET || Target->TargetDetached || Target->TargetRootRef == 0)
+                continue;
+            Clip.Everywhere = TRUE;
+            CollectInput(Target, Ch, FindResource(Ch, Target->TargetRootRef), MatIdentity(), Clip, Owner, 0);
+        }
+    }
+
+    if (g_Tree.NextRegionCount == g_Tree.InputRegionCount &&
+        (g_Tree.NextRegionCount == 0 ||
+         memcmp(g_Tree.NextRegions, g_Tree.InputRegions, g_Tree.NextRegionCount * sizeof(*g_Tree.NextRegions)) == 0))
+    {
+        return;
+    }
+
+    Req.StructSize = sizeof(Req);
+    Req.Op = DWM_DCOMP_OP_SET_INPUT_REGIONS;
+    Req.Buffer = (ULONGLONG)(ULONG_PTR)g_Tree.NextRegions;
+    Req.BufferBytes = g_Tree.NextRegionCount * sizeof(*g_Tree.NextRegions);
+    if ((NTSTATUS)NtUserCallOneParam((DWORD_PTR)&Req, DWM_ROUTINE_DCOMP) < 0)
+        return;
+
+    free(g_Tree.InputRegions);
+    g_Tree.InputRegions = g_Tree.NextRegions;
+    g_Tree.InputRegionCount = g_Tree.NextRegionCount;
+    g_Tree.NextRegions = NULL;
+    g_Tree.NextRegionCount = g_Tree.NextRegionCapacity = 0;
 }
 
 } /* namespace */
@@ -1360,6 +1661,8 @@ DwmVisualTreePull(ULONGLONG *OutBatchSeq, BOOL *OutTreeChanged, BOOL *OutAnimati
     }
 
     BOOL Animating = StepAnimations((ULONGLONG)Now.QuadPart);
+    if (Changed || Animating)
+        PublishInputRegions();
     if (OutBatchSeq) *OutBatchSeq = LastSeq;
     if (OutTreeChanged) *OutTreeChanged = Changed;
     if (OutAnimating) *OutAnimating = Animating;
@@ -1419,6 +1722,8 @@ DwmVisualTreeShutdown(void)
     free(g_Tree.Channels);
     free(g_Tree.Surfaces);
     free(g_Tree.PullBuffer);
+    free(g_Tree.InputRegions);
+    free(g_Tree.NextRegions);
     ZeroMemory(&g_Tree, sizeof(g_Tree));
 }
 
@@ -1483,68 +1788,155 @@ DwmVisualTreeHasWindow(ULONGLONG WindowHandle)
            DwmVisualTreeHasTarget(WindowHandle, TRUE);
 }
 
+struct WindowTarget
+{
+    DCompChannel *Channel;
+    const DCompResource *Target;
+    HWND Child;
+    ULONG Rank;
+};
+
+struct WindowTargetList
+{
+    WindowTarget *Items;
+    ULONG Count;
+    ULONG Visited;
+};
+
+static BOOL CALLBACK
+RankTargetWindow(HWND Window, LPARAM Param)
+{
+    WindowTargetList *List = (WindowTargetList *)Param;
+
+    ++List->Visited;
+    for (ULONG i = 0; i < List->Count; ++i)
+    {
+        if (List->Items[i].Child == Window)
+            List->Items[i].Rank = List->Visited;
+    }
+    return TRUE;
+}
+
+/* Windows are ranked from the top down, a parent before its children */
+static BOOL
+IsTargetBelow(const WindowTarget *Item, const WindowTarget *Other)
+{
+    if (Item->Child == Other->Child || Item->Child == NULL || Other->Child == NULL)
+        return Item->Child == NULL && Other->Child != NULL;
+    if (Item->Rank < Other->Rank)
+        return IsChild(Item->Child, Other->Child);
+    return !IsChild(Other->Child, Item->Child);
+}
+
+static ULONG
+CollectWindowTargets(ULONGLONG WindowHandle, ULONG Topmost, WindowTarget *Items, ULONG Capacity)
+{
+    ULONG Count = 0;
+
+    for (ULONG c = 0; c < g_Tree.ChannelCount; ++c)
+    {
+        DCompChannel *Ch = &g_Tree.Channels[c];
+        for (ULONG r = 0; r < Ch->Count; ++r)
+        {
+            const DCompResource *Target = &Ch->Resources[r];
+            BOOL IsChildWindow = FALSE;
+
+            if (Target->Type != DCOMP_RESOURCE_HWND_TARGET || Target->TargetDetached ||
+                Target->TargetTopmost != Topmost || Target->TargetRootRef == 0 ||
+                !TargetMatchesTopWindow(Target->TargetWindow, WindowHandle, &IsChildWindow))
+            {
+                continue;
+            }
+            if (Count < Capacity)
+            {
+                Items[Count].Channel = Ch;
+                Items[Count].Target = Target;
+                Items[Count].Child = IsChildWindow ? (HWND)(ULONG_PTR)Target->TargetWindow : NULL;
+                Items[Count].Rank = ~0u;
+            }
+            ++Count;
+        }
+    }
+    return Count;
+}
+
+/* Orders the targets of a window and its children from the bottom to the top */
+static void
+SortWindowTargets(HWND Top, WindowTarget *Items, ULONG Count)
+{
+    WindowTargetList List = {Items, Count, 0};
+
+    if (Count < 2)
+        return;
+    EnumChildWindows(Top, RankTargetWindow, (LPARAM)&List);
+    for (ULONG i = 1; i < Count; ++i)
+    {
+        const WindowTarget Item = Items[i];
+        ULONG Place = i;
+
+        for (; Place > 0 && IsTargetBelow(&Item, &Items[Place - 1]); --Place)
+            Items[Place] = Items[Place - 1];
+        Items[Place] = Item;
+    }
+}
+
 extern "C" BOOL
 DwmVisualTreeRenderWindow(ULONGLONG WindowHandle, BOOL Topmost,
                           LONG ClientScreenX, LONG ClientScreenY,
                           const RECT *ClientScreenClip, FLOAT WindowAlpha)
 {
-    ULONG Want = Topmost ? 1u : 0u;
     HWND Top = (HWND)(ULONG_PTR)WindowHandle;
+    WindowTarget Few[16], *Items = Few;
+    ULONG Count;
+    BOOL Ok = TRUE;
+
     if (WindowHandle == 0 || ClientScreenClip == NULL || WindowAlpha <= 0.0f)
         return TRUE;
 
-    for (ULONG Pass = 0; Pass < 2; ++Pass)
+    Count = CollectWindowTargets(WindowHandle, Topmost ? 1u : 0u, Few, ARRAYSIZE(Few));
+    if (Count > ARRAYSIZE(Few))
     {
-        BOOL WantChild = (Pass == 1);
-        for (ULONG c = 0; c < g_Tree.ChannelCount; ++c)
-        {
-            DCompChannel *Ch = &g_Tree.Channels[c];
-            for (ULONG r = 0; r < Ch->Count; ++r)
-            {
-                const DCompResource *Target = &Ch->Resources[r];
-                BOOL IsChild = FALSE;
-                LONG OriginX = ClientScreenX;
-                LONG OriginY = ClientScreenY;
-                RECT EffectiveClip = *ClientScreenClip;
-                const DCompResource *Root;
-                Matrix4x4 RootWorld;
+        const ULONG Capacity = Count;
 
-                if (Target->Type != DCOMP_RESOURCE_HWND_TARGET || Target->TargetDetached ||
-                    Target->TargetTopmost != Want || Target->TargetRootRef == 0)
-                {
-                    continue;
-                }
-                if (!TargetMatchesTopWindow(Target->TargetWindow, WindowHandle, &IsChild) ||
-                    IsChild != WantChild)
-                {
-                    continue;
-                }
-
-                if (IsChild)
-                {
-                    HWND Child = (HWND)(ULONG_PTR)Target->TargetWindow;
-                    RECT ChildRect;
-                    RECT ChildScreenClip;
-
-                    if (!IsWindowVisible(Child) || !GetClientRect(Child, &ChildRect))
-                        continue;
-                    MapWindowPoints(Child, Top, (LPPOINT)&ChildRect, 2);
-                    OriginX = ClientScreenX + ChildRect.left;
-                    OriginY = ClientScreenY + ChildRect.top;
-                    ChildScreenClip.left = OriginX;
-                    ChildScreenClip.top = OriginY;
-                    ChildScreenClip.right = ClientScreenX + ChildRect.right;
-                    ChildScreenClip.bottom = ClientScreenY + ChildRect.bottom;
-                    if (!IntersectRect(&EffectiveClip, ClientScreenClip, &ChildScreenClip))
-                        continue;
-                }
-
-                Root = FindResource(Ch, Target->TargetRootRef);
-                RootWorld = MatTranslate((FLOAT)OriginX, (FLOAT)OriginY, 0.0f);
-                if (!RenderNode(Ch, Root, RootWorld, EffectiveClip, NULL, WindowAlpha, 0))
-                    return FALSE;
-            }
-        }
+        Items = (WindowTarget *)malloc(Capacity * sizeof(*Items));
+        if (Items == NULL)
+            return FALSE;
+        Count = min(CollectWindowTargets(WindowHandle, Topmost ? 1u : 0u, Items, Capacity), Capacity);
     }
-    return TRUE;
+    SortWindowTargets(Top, Items, Count);
+
+    for (ULONG i = 0; i < Count && Ok; ++i)
+    {
+        const HWND Child = Items[i].Child;
+        LONG OriginX = ClientScreenX;
+        LONG OriginY = ClientScreenY;
+        RECT EffectiveClip = *ClientScreenClip;
+        const DCompResource *Root;
+        Matrix4x4 RootWorld;
+
+        if (Child != NULL)
+        {
+            RECT ChildRect;
+            RECT ChildScreenClip;
+
+            if (!IsWindowVisible(Child) || !GetClientRect(Child, &ChildRect))
+                continue;
+            MapWindowPoints(Child, Top, (LPPOINT)&ChildRect, 2);
+            OriginX = ClientScreenX + ChildRect.left;
+            OriginY = ClientScreenY + ChildRect.top;
+            ChildScreenClip.left = OriginX;
+            ChildScreenClip.top = OriginY;
+            ChildScreenClip.right = ClientScreenX + ChildRect.right;
+            ChildScreenClip.bottom = ClientScreenY + ChildRect.bottom;
+            if (!IntersectRect(&EffectiveClip, ClientScreenClip, &ChildScreenClip))
+                continue;
+        }
+
+        Root = FindResource(Items[i].Channel, Items[i].Target->TargetRootRef);
+        RootWorld = MatTranslate((FLOAT)OriginX, (FLOAT)OriginY, 0.0f);
+        Ok = RenderNode(Items[i].Channel, Root, RootWorld, EffectiveClip, NULL, WindowAlpha, 0);
+    }
+    if (Items != Few)
+        free(Items);
+    return Ok;
 }

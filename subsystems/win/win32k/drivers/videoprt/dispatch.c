@@ -837,7 +837,6 @@ IntVideoPortAddDevice(
     /* Get the initialization data we saved in VideoPortInitialize. */
     DriverExtension = IoGetDriverObjectExtension(DriverObject, DriverObject);
 
-#if defined(REACTOS_GRAPHICS_DRIVER_MODEL_WDDM)
     /*
      * WDDM coexistence guard #1: if dxgkrnl already created an FDO above
      * this PDO, do not attach a second FDO.  Return STATUS_DEVICE_ALREADY_ATTACHED
@@ -862,7 +861,6 @@ IntVideoPortAddDevice(
               DriverObject);
         return VidPortHandoffToWddm(NULL);
     }
-#endif
 
     /* Create adapter device object. */
     Status = IntVideoPortCreateAdapterDeviceObject(DriverObject,
@@ -915,6 +913,9 @@ IntVideoPortDispatchOpen(
             ERR_(VIDEOPRT, "IntInitializeVideoAddressSpace() failed: 0x%lx\n", Status);
             ObDereferenceObject(CsrProcess);
             CsrProcess = NULL;
+            Irp->IoStatus.Status = Status;
+            Irp->IoStatus.Information = 0;
+            IoCompleteRequest(Irp, IO_NO_INCREMENT);
             return Status;
         }
     }
@@ -1148,7 +1149,8 @@ static
 NTSTATUS
 VideoPortEnumMonitorPdo(
     _In_ PDEVICE_OBJECT DeviceObject,
-    _Inout_ PVIDEO_MONITOR_DEVICE *ppMonitorDevices,
+    _Out_writes_bytes_(BufferLength) PVIDEO_MONITOR_DEVICE *ppMonitorDevices,
+    _In_ ULONG BufferLength,
     _Out_ PULONG_PTR Information)
 {
     PVIDEO_MONITOR_DEVICE pMonitorDevices;
@@ -1156,6 +1158,10 @@ VideoPortEnumMonitorPdo(
     PVIDEO_PORT_CHILD_EXTENSION ChildExtension;
     ULONG i;
     PLIST_ENTRY CurrentEntry;
+
+    *Information = 0;
+    if (BufferLength < sizeof(*ppMonitorDevices))
+        return STATUS_BUFFER_TOO_SMALL;
 
     /* Count the children */
     i = 0;
@@ -1283,6 +1289,17 @@ VideoPortForwardDeviceControl(
     }
 }
 
+static
+BOOLEAN
+VpIsWin32kRequest(
+    _In_ ULONG IoControlCode)
+{
+    return IoControlCode == IOCTL_VIDEO_ENUM_MONITOR_PDO ||
+           IoControlCode == IOCTL_VIDEO_INIT_WIN32K_CALLBACKS ||
+           IoControlCode == IOCTL_VIDEO_USE_DEVICE_IN_SESSION ||
+           IoControlCode == IOCTL_VIDEO_PREPARE_FOR_EARECOVERY;
+}
+
 /*
  * IntVideoPortDispatchDeviceControl
  *
@@ -1335,6 +1352,14 @@ IntVideoPortDispatchDeviceControl(
 
     INFO_(VIDEOPRT, "- IoControlCode: 0x%x: %s\n", IoControlCode, IoctlName(IoControlCode));
 
+    if (Irp->RequestorMode != KernelMode && VpIsWin32kRequest(IoControlCode))
+    {
+        Irp->IoStatus.Status = STATUS_ACCESS_DENIED;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_ACCESS_DENIED;
+    }
+
     switch (IoControlCode)
     {
         case IOCTL_VIDEO_ENABLE_VDM:
@@ -1385,6 +1410,7 @@ IntVideoPortDispatchDeviceControl(
             INFO_(VIDEOPRT, "- IOCTL_VIDEO_ENUM_MONITOR_PDO\n");
             Status = VideoPortEnumMonitorPdo(DeviceObject,
                                              Irp->AssociatedIrp.SystemBuffer,
+                                             IrpStack->Parameters.DeviceIoControl.OutputBufferLength,
                                              &Irp->IoStatus.Information);
             break;
 
@@ -1821,8 +1847,8 @@ IntVideoPortDispatchPower(
                 case IRP_MN_SET_POWER:
                     if (!VpTranslateDevicePowerState(IrpSp->Parameters.Power.State.DeviceState, &TargetState))
                     {
-                        Status = STATUS_INVALID_PARAMETER;
-                        ForwardIrp = FALSE;
+                        WARN_(VIDEOPRT, "IntVideoPortDispatchPower: device power state %d has no video power state\n",
+                              IrpSp->Parameters.Power.State.DeviceState);
                         break;
                     }
 
@@ -1839,13 +1865,10 @@ IntVideoPortDispatchPower(
                                                                DISPLAY_ADAPTER_HW_ID,
                                                                TRUE,
                                                                &PowerRequest);
-                            if (!NT_SUCCESS(Status))
-                            {
-                                ForwardIrp = FALSE;
-                                break;
-                            }
-
-                            DeviceExtension->DpmsVersion = PowerRequest.DPMSVersion;
+                            if (NT_SUCCESS(Status))
+                                DeviceExtension->DpmsVersion = PowerRequest.DPMSVersion;
+                            else
+                                WARN_(VIDEOPRT, "IntVideoPortDispatchPower: HwSetPowerState failed: 0x%lx\n", Status);
                         }
                         else
                         {
@@ -1857,6 +1880,7 @@ IntVideoPortDispatchPower(
                     }
 
                     PoSetPowerState(DeviceObject, DevicePowerState, IrpSp->Parameters.Power.State);
+                    Status = STATUS_SUCCESS;
                     break;
 
                 default:
@@ -1866,7 +1890,7 @@ IntVideoPortDispatchPower(
 
         PoStartNextPowerIrp(Irp);
 
-        if (!NT_SUCCESS(Status) || !ForwardIrp || DeviceExtension->NextDeviceObject == NULL)
+        if (!ForwardIrp || DeviceExtension->NextDeviceObject == NULL)
         {
             Irp->IoStatus.Status = Status;
             IoCompleteRequest(Irp, IO_NO_INCREMENT);
@@ -1909,8 +1933,13 @@ IntVideoPortDispatchPower(
                 break;
 
             case IRP_MN_SET_POWER:
-                if (IrpSp->Parameters.Power.Type != DevicePowerState ||
-                    !VpTranslateDevicePowerState(IrpSp->Parameters.Power.State.DeviceState, &TargetState))
+                if (IrpSp->Parameters.Power.Type != DevicePowerState)
+                {
+                    Status = STATUS_SUCCESS;
+                    break;
+                }
+
+                if (!VpTranslateDevicePowerState(IrpSp->Parameters.Power.State.DeviceState, &TargetState))
                 {
                     Status = STATUS_INVALID_PARAMETER;
                     break;
@@ -1934,6 +1963,12 @@ IntVideoPortDispatchPower(
                     {
                         ChildExtension->CurrentPowerState = PowerRequest.PowerState;
                         ChildExtension->DpmsVersion = PowerRequest.DPMSVersion;
+                    }
+                    else
+                    {
+                        WARN_(VIDEOPRT, "IntVideoPortDispatchPower: HwSetPowerState failed for child %lu: 0x%lx\n",
+                              ChildExtension->ChildId, Status);
+                        Status = STATUS_SUCCESS;
                     }
                 }
                 else

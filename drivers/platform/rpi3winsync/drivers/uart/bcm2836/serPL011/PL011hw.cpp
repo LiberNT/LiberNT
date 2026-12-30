@@ -318,7 +318,7 @@ done:
     // Log new UART control information
     //
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         static const char* updateModeStrings[] = {
 #else
         static char* updateModeStrings[] = {

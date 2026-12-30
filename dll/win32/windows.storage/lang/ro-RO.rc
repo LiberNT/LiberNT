@@ -26,6 +26,7 @@ BEGIN
     IDS_CANTDISCONNECT "Imposibil de deconectat (Cod de eroare: %lu)."
     IDS_SHV_COLUMN_NAME "Nume"
     IDS_SHV_COLUMN_TYPE "Tip"
+    IDS_SHV_COLUMN_ITEMTYPE "Tip"
     IDS_SHV_COLUMN_DISK_CAPACITY "Capacitate"
     IDS_SHV_COLUMN_DISK_AVAILABLE "Disponibil"
     IDS_SHV_COLUMN_COMMENTS "Comentarii"
@@ -46,4 +47,7 @@ BEGIN
     IDS_PROGRAM_FILES "Fişiere de program"
     IDS_SHORTCUT_INFOTIP_LOCATION "Locaţie: %s (%s)"
     IDS_PROGRAM_FILES_COMMON "Fişiere de program\\Fişiere comune"
+    IDS_QUICKACCESS_NAME "Home"
+    IDS_PINTOHOME "Pin to &Quick access"
+    IDS_UNPINFROMHOME "Unpin from &Quick access"
 END

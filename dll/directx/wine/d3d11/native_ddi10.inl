@@ -17,14 +17,20 @@ template<> D3D10_1DDI_DEVICEFUNCS &NativeDriverFunctions<D3D10_1DDI_DEVICEFUNCS>
 
 static D3D10DDIARG_CREATERESOURCE NativeDdi10ConvertResource(const D3D11DDIARG_CREATERESOURCE &src)
 {
+    const UINT ddi10_misc_mask = D3D10_DDI_RESOURCE_AUTO_GEN_MIP_MAP
+            | D3D10_DDI_RESOURCE_MISC_SHARED
+            | D3D10_DDI_RESOURCE_MISC_DISCARD_ON_PRESENT
+            | D3D10_DDI_RESOURCE_MISC_REMOTE;
+    assert(!(src.BindFlags & ~D3D10_DDI_BIND_MASK));
+    assert(!(src.MiscFlags & ~ddi10_misc_mask));
     D3D10DDIARG_CREATERESOURCE dst = {};
     dst.pMipInfoList = src.pMipInfoList;
     dst.pInitialDataUP = src.pInitialDataUP;
     dst.ResourceDimension = src.ResourceDimension;
     dst.Usage = src.Usage;
-    dst.BindFlags = src.BindFlags;
+    dst.BindFlags = src.BindFlags & D3D10_DDI_BIND_MASK;
     dst.MapFlags = src.MapFlags;
-    dst.MiscFlags = src.MiscFlags;
+    dst.MiscFlags = src.MiscFlags & ddi10_misc_mask;
     dst.Format = src.Format;
     dst.SampleDesc = src.SampleDesc;
     dst.MipLevels = src.MipLevels;
@@ -41,15 +47,27 @@ static D3D10DDIARG_CREATESHADERRESOURCEVIEW NativeDdi10ConvertSrv(const D3D11DDI
     dst.ResourceDimension = src.ResourceDimension;
     switch (src.ResourceDimension)
     {
-        case D3D10DDIRESOURCE_BUFFER: dst.Buffer = src.Buffer; break;
+        case D3D10DDIRESOURCE_BUFFER:
+            dst.Buffer = src.Buffer;
+            break;
+        case D3D11DDIRESOURCE_BUFFEREX:
+            assert(!(src.BufferEx.Flags & D3D11_BUFFEREX_SRV_FLAG_RAW));
+            dst.ResourceDimension = D3D10DDIRESOURCE_BUFFER;
+            dst.Buffer.FirstElement = src.BufferEx.FirstElement;
+            dst.Buffer.NumElements = src.BufferEx.NumElements;
+            break;
         case D3D10DDIRESOURCE_TEXTURE1D: dst.Tex1D = src.Tex1D; break;
         case D3D10DDIRESOURCE_TEXTURE2D: dst.Tex2D = src.Tex2D; break;
         case D3D10DDIRESOURCE_TEXTURE3D: dst.Tex3D = src.Tex3D; break;
         case D3D10DDIRESOURCE_TEXTURECUBE:
+            assert(src.TexCube.First2DArrayFace == 0);
+            assert(src.TexCube.NumCubes <= 1);
             dst.TexCube.MostDetailedMip = src.TexCube.MostDetailedMip;
             dst.TexCube.MipLevels = src.TexCube.MipLevels;
             break;
-        default: break;
+        default:
+            assert(0 && "Unexpected D3D10 SRV dimension");
+            break;
     }
     return dst;
 }
@@ -62,18 +80,29 @@ static D3D10_1DDIARG_CREATESHADERRESOURCEVIEW NativeDdi10_1ConvertSrv(const D3D1
     dst.ResourceDimension = src.ResourceDimension;
     switch (src.ResourceDimension)
     {
-        case D3D10DDIRESOURCE_BUFFER: dst.Buffer = src.Buffer; break;
+        case D3D10DDIRESOURCE_BUFFER:
+            dst.Buffer = src.Buffer;
+            break;
+        case D3D11DDIRESOURCE_BUFFEREX:
+            assert(!(src.BufferEx.Flags & D3D11_BUFFEREX_SRV_FLAG_RAW));
+            dst.ResourceDimension = D3D10DDIRESOURCE_BUFFER;
+            dst.Buffer.FirstElement = src.BufferEx.FirstElement;
+            dst.Buffer.NumElements = src.BufferEx.NumElements;
+            break;
         case D3D10DDIRESOURCE_TEXTURE1D: dst.Tex1D = src.Tex1D; break;
         case D3D10DDIRESOURCE_TEXTURE2D: dst.Tex2D = src.Tex2D; break;
         case D3D10DDIRESOURCE_TEXTURE3D: dst.Tex3D = src.Tex3D; break;
         case D3D10DDIRESOURCE_TEXTURECUBE: dst.TexCube = src.TexCube; break;
-        default: break;
+        default:
+            assert(0 && "Unexpected D3D10.1 SRV dimension");
+            break;
     }
     return dst;
 }
 
 static D3D10DDIARG_CREATEDEPTHSTENCILVIEW NativeDdi10ConvertDsv(const D3D11DDIARG_CREATEDEPTHSTENCILVIEW &src)
 {
+    assert(src.Flags == 0);
     D3D10DDIARG_CREATEDEPTHSTENCILVIEW dst = {};
     dst.hDrvResource = src.hDrvResource;
     dst.Format = src.Format;
@@ -83,7 +112,9 @@ static D3D10DDIARG_CREATEDEPTHSTENCILVIEW NativeDdi10ConvertDsv(const D3D11DDIAR
         case D3D10DDIRESOURCE_TEXTURE1D: dst.Tex1D = src.Tex1D; break;
         case D3D10DDIRESOURCE_TEXTURE2D: dst.Tex2D = src.Tex2D; break;
         case D3D10DDIRESOURCE_TEXTURECUBE: dst.TexCube = src.TexCube; break;
-        default: break;
+        default:
+            assert(0 && "Unexpected D3D10 DSV dimension");
+            break;
     }
     return dst;
 }
@@ -119,8 +150,10 @@ template<typename Table>
 static void APIENTRY NativeDdi10SetRenderTargets(D3D10DDI_HDEVICE h,
         const D3D10DDI_HRENDERTARGETVIEW *rtvs, UINT num_rtvs, UINT clear_slots,
         D3D10DDI_HDEPTHSTENCILVIEW dsv,
-        const D3D11DDI_HUNORDEREDACCESSVIEW *, const UINT *, UINT, UINT, UINT, UINT)
+        const D3D11DDI_HUNORDEREDACCESSVIEW *, const UINT *, UINT, UINT num_uavs, UINT, UINT)
 {
+    assert(num_uavs == 0);
+    (void)num_uavs;
     NativeDriverFunctions<Table>(NativeWddm20Device(h)).pfnSetRenderTargets(h, rtvs, num_rtvs, clear_slots, dsv);
 }
 
@@ -206,6 +239,7 @@ static SIZE_T APIENTRY NativeDdi10CalcPrivateGeometryShaderWithStreamOutput(D3D1
         const D3D11DDIARG_CREATEGEOMETRYSHADERWITHSTREAMOUTPUT *args,
         const D3D10DDIARG_STAGE_IO_SIGNATURES *signatures)
 {
+    assert(args->RasterizedStream == 0);
     D3D10DDIARG_STREAM_OUTPUT_DECLARATION_ENTRY stack_entries[64];
     D3D10DDIARG_STREAM_OUTPUT_DECLARATION_ENTRY *entries = stack_entries;
     if (args->NumEntries > ARRAYSIZE(stack_entries))
@@ -220,6 +254,7 @@ static SIZE_T APIENTRY NativeDdi10CalcPrivateGeometryShaderWithStreamOutput(D3D1
     }
     for (UINT i = 0; i < args->NumEntries; ++i)
     {
+        assert(args->pOutputStreamDecl[i].Stream == 0);
         entries[i].OutputSlot = args->pOutputStreamDecl[i].OutputSlot;
         entries[i].RegisterIndex = args->pOutputStreamDecl[i].RegisterIndex;
         entries[i].RegisterMask = args->pOutputStreamDecl[i].RegisterMask;
@@ -242,6 +277,7 @@ static void APIENTRY NativeDdi10CreateGeometryShaderWithStreamOutput(D3D10DDI_HD
         D3D10DDI_HSHADER shader, D3D10DDI_HRTSHADER rt,
         const D3D10DDIARG_STAGE_IO_SIGNATURES *signatures)
 {
+    assert(args->RasterizedStream == 0);
     D3D10DDIARG_STREAM_OUTPUT_DECLARATION_ENTRY stack_entries[64];
     D3D10DDIARG_STREAM_OUTPUT_DECLARATION_ENTRY *entries = stack_entries;
     if (args->NumEntries > ARRAYSIZE(stack_entries))
@@ -256,6 +292,7 @@ static void APIENTRY NativeDdi10CreateGeometryShaderWithStreamOutput(D3D10DDI_HD
     }
     for (UINT i = 0; i < args->NumEntries; ++i)
     {
+        assert(args->pOutputStreamDecl[i].Stream == 0);
         entries[i].OutputSlot = args->pOutputStreamDecl[i].OutputSlot;
         entries[i].RegisterIndex = args->pOutputStreamDecl[i].RegisterIndex;
         entries[i].RegisterMask = args->pOutputStreamDecl[i].RegisterMask;
@@ -320,6 +357,7 @@ static void NativeDdi10InstallCommon(NativeDevice *device, const Table &d)
 
 static void NativeDdi10InstallFunctions(NativeDevice *device)
 {
+    assert(device->ddi10);
     auto &f = device->functions;
     if (device->ddi10_1)
     {

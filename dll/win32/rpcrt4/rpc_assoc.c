@@ -55,7 +55,9 @@ typedef struct _RpcContextHandle
     NDR_RUNDOWN rundown_routine;
     void *ctx_guard;
     UUID uuid;
-    CRITICAL_SECTION lock;
+    /* a call, not a thread, holds the lock: it may be answered by another thread */
+    BOOL locked; /* CS RpcAssoc.cs */
+    CONDITION_VARIABLE unlocked;
     unsigned int refs;
 } RpcContextHandle;
 
@@ -71,6 +73,7 @@ static RPC_STATUS RpcAssoc_Alloc(LPCSTR Protseq, LPCSTR NetworkAddr,
         return RPC_S_OUT_OF_RESOURCES;
     assoc->refs = 1;
     list_init(&assoc->free_connection_pool);
+    list_init(&assoc->cancelled_connections);
     list_init(&assoc->context_handle_list);
     InitializeCriticalSectionEx(&assoc->cs, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
     assoc->cs.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": RpcAssoc.cs");
@@ -201,6 +204,7 @@ ULONG RpcAssoc_Release(RpcAssoc *assoc)
 
         TRACE("destroying assoc %p\n", assoc);
 
+        RPCRT4_AbandonCancelledCalls(assoc);
         LIST_FOR_EACH_ENTRY_SAFE(Connection, cursor2, &assoc->free_connection_pool, RpcConnection, conn_pool_entry)
         {
             list_remove(&Connection->conn_pool_entry);
@@ -475,13 +479,12 @@ RPC_STATUS RpcServerAssoc_AllocateContextHandle(RpcAssoc *assoc, void *CtxGuard,
         return RPC_S_OUT_OF_MEMORY;
 
     context_handle->ctx_guard = CtxGuard;
-    InitializeCriticalSectionEx(&context_handle->lock, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
-    context_handle->lock.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": RpcContextHandle.lock");
+    InitializeConditionVariable(&context_handle->unlocked);
     context_handle->refs = 1;
 
     /* lock here to mirror unmarshall, so we don't need to special-case the
      * freeing of a non-marshalled context handle */
-    EnterCriticalSection(&context_handle->lock);
+    context_handle->locked = TRUE;
 
     EnterCriticalSection(&assoc->cs);
     list_add_tail(&assoc->context_handle_list, &context_handle->entry);
@@ -498,7 +501,7 @@ BOOL RpcContextHandle_IsGuardCorrect(NDR_SCONTEXT SContext, void *CtxGuard)
 }
 
 RPC_STATUS RpcServerAssoc_FindContextHandle(RpcAssoc *assoc, const UUID *uuid,
-                                            void *CtxGuard, ULONG Flags, NDR_SCONTEXT *SContext)
+                                            void *CtxGuard, BOOL lock, NDR_SCONTEXT *SContext, BOOL *locked)
 {
     RpcContextHandle *context_handle;
 
@@ -511,12 +514,15 @@ RPC_STATUS RpcServerAssoc_FindContextHandle(RpcAssoc *assoc, const UUID *uuid,
             *SContext = (NDR_SCONTEXT)context_handle;
             if (context_handle->refs++)
             {
+                *locked = lock && !RPCRT4_IsThreadContextHandleLocked(*SContext);
+                if (*locked)
+                {
+                    while (context_handle->locked)
+                        SleepConditionVariableCS(&context_handle->unlocked, &assoc->cs, INFINITE);
+                    context_handle->locked = TRUE;
+                }
                 LeaveCriticalSection(&assoc->cs);
                 TRACE("found %p\n", context_handle);
-#ifdef __REACTOS__
-                if (!(Flags & RPC_CONTEXT_HANDLE_DONT_SERIALIZE))
-#endif
-                EnterCriticalSection(&context_handle->lock);
                 return RPC_S_OK;
             }
         }
@@ -576,9 +582,6 @@ static void RpcContextHandle_Destroy(RpcContextHandle *context_handle)
         context_handle->rundown_routine(context_handle->user_context);
     }
 
-    context_handle->lock.DebugInfo->Spare[0] = 0;
-    DeleteCriticalSection(&context_handle->lock);
-
     free(context_handle);
 }
 
@@ -587,10 +590,14 @@ unsigned int RpcServerAssoc_ReleaseContextHandle(RpcAssoc *assoc, NDR_SCONTEXT S
     RpcContextHandle *context_handle = (RpcContextHandle *)SContext;
     unsigned int refs;
 
-    if (release_lock)
-        LeaveCriticalSection(&context_handle->lock);
-
     EnterCriticalSection(&assoc->cs);
+    if (release_lock)
+    {
+        assert(context_handle->locked);
+        context_handle->locked = FALSE;
+        WakeConditionVariable(&context_handle->unlocked);
+    }
+    assert(context_handle->refs != 0);
     refs = --context_handle->refs;
     if (!refs)
         list_remove(&context_handle->entry);

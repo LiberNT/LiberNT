@@ -779,7 +779,7 @@ static void test_ReadTimeOut(void)
     ok( res == TRUE, "A timed-out read should return TRUE\n");
     ok( LastError == 0xdeadbeef, "err=%ld\n", LastError);
     timediff = after - before;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* TODO: the read interval timeout length needs a non-timing check */
 #else
     ok( timediff > TIMEOUT>>2 && timediff < TIMEOUT *2,
@@ -845,7 +845,7 @@ static void test_waittxempty(void)
     ok((!res && GetLastError() == ERROR_IO_PENDING) || (res && bytes == sizeof(tbuf)),
        "WriteFile returned %d, written %lu bytes, error %ld\n", res, bytes, GetLastError());
     if (!res) ok(!bytes, "expected 0, got %lu\n", bytes);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* TODO: WriteFile returning without waiting for the transmission needs a non-timing check */
 #else
     ok(after - before < 30, "WriteFile took %ld ms to write %ld Bytes at %ld Baud\n",
@@ -862,7 +862,7 @@ static void test_waittxempty(void)
     res = WaitCommEvent(hcom, &evtmask, &ovl_wait);
     ok(res || GetLastError() == ERROR_IO_PENDING, "WaitCommEvent error %ld\n", GetLastError());
     after = GetTickCount();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* TODO: WaitCommEvent returning at once needs a non-timing check */
 #else
     ok(after - before < 30, "WaitCommEvent should have returned immediately, took %ld ms\n", after - before);
@@ -895,7 +895,7 @@ static void test_waittxempty(void)
 
     timediff = after - before;
     trace("WaitCommEvent for EV_TXEMPTY took %ld ms (timeout 1500)\n", timediff);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* TODO: the WaitCommEvent wait length needs a non-timing check */
 #else
     ok(timediff < 1200, "WaitCommEvent used %ld ms for waiting\n", timediff);
@@ -1111,7 +1111,7 @@ static void test_LoopbackRead(void)
     ok(read == sizeof(tbuf),"ReadFile read %ld bytes\n", read);
     diff = after - before;
     trace("Readfile for %ld chars took %ld ms\n", read, diff);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* TODO: the serial timeout length needs a non-timing check */
 #else
     ok( (diff > TIMEOUT - TIMEDELTA) && (diff < TIMEOUT + TIMEDELTA),
@@ -1409,7 +1409,7 @@ static void test_WaitRx(void)
     ok(evtmask & EV_RXCHAR, "Detect  EV_RXCHAR: 0x%08lx, expected 0x%08x\n",
        evtmask, EV_RXCHAR);
     diff = after1 - before;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* TODO: the serial timeout length needs a non-timing check */
 #else
     ok ((diff > (TIMEOUT>>1) -TIMEDELTA) && (diff < (TIMEOUT>>1) + TIMEDELTA),
@@ -1517,7 +1517,7 @@ static void test_WaitCts(void)
 	ok((evtmask & MS_CTS_ON), "CTS didn't change state!\n");
 
     diff = after1 - before;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* TODO: the serial timeout length needs a non-timing check */
 #else
     ok ((diff > (TIMEOUT>>1) -TIMEDELTA) && (diff < (TIMEOUT>>1) + TIMEDELTA),
@@ -1611,7 +1611,7 @@ static void test_AbortWaitCts(void)
 		 evtmask, 0);
     ok(GetCommModemStatus(hcom, &evtmask), "GetCommModemStatus failed\n");
     diff = after1 - before;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* TODO: the serial timeout length needs a non-timing check */
 #else
     ok ((diff > (TIMEOUT>>1) -TIMEDELTA) && (diff < (TIMEOUT>>1) + TIMEDELTA),
@@ -1691,7 +1691,7 @@ static void test_WaitDsr(void)
 	ok((evtmask & MS_DSR_ON), "DTR didn't change state!\n");
 
     diff = after1 - before;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* TODO: the serial timeout length needs a non-timing check */
 #else
     ok ((diff > (TIMEOUT>>1) -TIMEDELTA) && (diff < (TIMEOUT>>1) + TIMEDELTA),
@@ -1783,7 +1783,7 @@ static void test_WaitRing(void)
 	ok((evtmask & MS_RING_ON), "DTR didn't change state!\n");
 
     diff = after1 - before;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* TODO: the serial timeout length needs a non-timing check */
 #else
     ok ((diff > (TIMEOUT>>1) -TIMEDELTA) && (diff < (TIMEOUT>>1) + TIMEDELTA),
@@ -1868,7 +1868,7 @@ static void test_WaitDcd(void)
 	ok((evtmask & MS_RLSD_ON), "DTR didn't change state!\n");
 
     diff = after1 - before;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* TODO: the serial timeout length needs a non-timing check */
 #else
     ok ((diff > (TIMEOUT>>1) -TIMEDELTA) && (diff < (TIMEOUT>>1) + TIMEDELTA),
@@ -1959,7 +1959,7 @@ static void test_WaitBreak(void)
     ok(GetCommModemStatus(hcom, &evtmask), "GetCommModemStatus failed\n");
 
     diff = after1 - before;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* TODO: the serial timeout length needs a non-timing check */
 #else
     ok ((diff > (TIMEOUT>>1) -TIMEDELTA) && (diff < (TIMEOUT>>1) + TIMEDELTA),

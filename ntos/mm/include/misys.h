@@ -25,6 +25,7 @@
  * There is no arena-sized bitmap or full-arena table allocation.
  * This is an NVS layout choice, not a Windows implementation constant. */
 #define MI_SYSPTE_64BIT_PAGES     (1ULL << (40 - PAGE_SHIFT))
+#define MI_SYSTEM_IMAGE_BYTES     (1ULL << 35)
 #define MI_SYSPTE_32BIT_INITIAL_BYTES (64ULL * 1024 * 1024)
 #define MI_SYSPTE_32BIT_GROW_BYTES    (16ULL * 1024 * 1024)
 
@@ -75,6 +76,15 @@ typedef struct _MI_SYSTEM_PTES
     MI_SYSPTE_CPU_CACHE Cache[MI_SYSPTE_CPU_CACHES];
 } MI_SYSTEM_PTES, *PMI_SYSTEM_PTES;
 
+typedef struct _MI_SYSTEM_IMAGES
+{
+    ULONG64 StartingVpn;
+    ULONG64 EndingVpn;
+    PMI_VAD Vad;
+    MI_SPINLOCK Lock;
+    MI_VAD_ROOT Allocations;
+} MI_SYSTEM_IMAGES, *PMI_SYSTEM_IMAGES;
+
 typedef struct _MI_MDL
 {
     PMI_ADDRESS_SPACE Space;
@@ -117,6 +127,12 @@ NTSTATUS MiReserveSystemPtesEx(_Inout_ PMI_SYSTEM System, _In_ ULONG PageCount, 
 ULONG64 MiSystemPteCacheHits(_In_ PMI_SYSTEM System);
 VOID MiReleaseSystemPtes(_Inout_ PMI_SYSTEM System, _In_ ULONG64 VirtualAddress, _In_ ULONG PageCount);
 VOID MiRetireSystemPtes(_Inout_ PMI_SYSTEM System, _In_ ULONG64 VirtualAddress, _In_ ULONG PageCount);
+
+NTSTATUS MiSystemImagesInitialize(_Inout_ PMI_SYSTEM System, _In_ ULONG64 PageCount);
+VOID MiSystemImagesUninitialize(_Inout_ PMI_SYSTEM System);
+NTSTATUS MiReserveSystemImage(_Inout_ PMI_SYSTEM System, _In_ ULONG PageCount, _Out_ PULONG64 Base);
+VOID MiReleaseSystemImage(_Inout_ PMI_SYSTEM System, _In_ ULONG64 Base, _In_ ULONG PageCount);
+BOOLEAN MiSystemImagesContain(_In_ PMI_SYSTEM System, _In_ ULONG64 VirtualAddress, _In_ ULONG64 PageCount);
 
 NTSTATUS MiCreateKernelStack(_Inout_ PMI_SYSTEM System, _In_ ULONG ReservePages, _In_ ULONG CommitPages,
                              _Out_ PULONG64 StackTop);

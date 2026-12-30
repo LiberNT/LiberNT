@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <mm/nt/mmkernel.h>
 #include "kdpriv.h"
 #include "../kd/kd.h"
 #define NDEBUG
@@ -96,7 +97,15 @@ ULONG TraceDataBufferPosition = 1;
 
 /* VERSION AND DEBUGGER DATA ***************************************************/
 
+extern ULONG MmSpecialPoolTag;
+
 LIST_ENTRY KdpDebuggerDataListHead;
+
+C_ASSERT(sizeof(KDDEBUGGER_DATA64) == 0x3A0);
+C_ASSERT(sizeof(EPROCESS) <= MAXUSHORT);
+C_ASSERT(sizeof(ETHREAD) <= MAXUSHORT);
+C_ASSERT(sizeof(KIPCR) <= MAXUSHORT);
+C_ASSERT(sizeof(KPRCB) <= MAXUSHORT);
 
 DBGKD_GET_VERSION64 KdVersionBlock =
 {
@@ -121,30 +130,28 @@ DBGKD_GET_VERSION64 KdVersionBlock =
  */
 KDDEBUGGER_DATA64 KdDebuggerDataBlock =
 {
-    .Header = {{0, 0}, 'GBDK', sizeof(KDDEBUGGER_DATA64)},
+    .Header = {{0, 0}, KDBG_TAG, sizeof(KDDEBUGGER_DATA64)},
     .ThCallbackStack = FIELD_OFFSET(KTHREAD, CallbackStack),
-    /* TODO: NextCallback and FramePointer: the LiberNT callout frame has no such members */
-    .PaeEnabled = FALSE,
+    KI_DEBUGGER_DATA_FIELDS,
     .KiCallUserMode = ULPTR64_INITIALIZER(KI_USER_MODE_CALLBACK_ENTRY),
     .KeUserCallbackDispatcher = ULPTR64_INITIALIZER(&KeUserCallbackDispatcher),
     .PsLoadedModuleList = ULPTR64_INITIALIZER(&PsLoadedModuleList),
     .PsActiveProcessHead = ULPTR64_INITIALIZER(&PsActiveProcessHead),
     .PspCidTable = ULPTR64_INITIALIZER(&PspCidTable),
     .ExpSystemResourcesList = ULPTR64_INITIALIZER(&ExpSystemResourcesList),
-    /* TODO: ExpPagedPoolDescriptor and ExpNumberOfPagedPools: the LiberNT pool has no such globals */
     .KeTimeIncrement = ULPTR64_INITIALIZER(&KeTimeIncrement),
     .KeBugCheckCallbackListHead = ULPTR64_INITIALIZER(&KeBugcheckCallbackListHead),
     .KiBugcheckData = ULPTR64_INITIALIZER(KiBugCheckData),
     .IopErrorLogListHead = ULPTR64_INITIALIZER(&IopErrorLogListHead),
     .ObpRootDirectoryObject = ULPTR64_INITIALIZER(&ObpRootDirectoryObject),
     .ObpTypeObjectType = ULPTR64_INITIALIZER(&ObpTypeObjectType),
-    /* TODO: the cache and pool extents are private to the LiberNT memory manager */
     .MmPfnDatabase = ULPTR64_INITIALIZER(&MmPfnDatabase),
     .MmNumberOfPagingFiles = ULPTR64_INITIALIZER(&MmNumberOfPagingFiles),
     .MmLowestPhysicalPage = ULPTR64_INITIALIZER(&MmLowestPhysicalPage),
     .MmHighestPhysicalPage = ULPTR64_INITIALIZER(&MmHighestPhysicalPage),
     .MmNumberOfPhysicalPages = ULPTR64_INITIALIZER(&MmNumberOfPhysicalPages),
     .MmPageSize = PAGE_SIZE,
+    .MmSizeOfPagedPoolInBytes = ULPTR64_INITIALIZER(&MmSizeOfPagedPoolInBytes),
     .MmTotalCommitLimit = ULPTR64_INITIALIZER(&MmTotalCommitLimit),
     .MmTotalCommittedPages = ULPTR64_INITIALIZER(&MmTotalCommittedPages),
     .MmSharedCommit = ULPTR64_INITIALIZER(&MmSharedCommit),
@@ -158,7 +165,7 @@ KDDEBUGGER_DATA64 KdDebuggerDataBlock =
     .MmModifiedNoWritePageListHead = ULPTR64_INITIALIZER(&MmModifiedNoWritePageListHead),
     .MmAvailablePages = ULPTR64_INITIALIZER(&MmAvailablePages),
     .MmResidentAvailablePages = ULPTR64_INITIALIZER(&MmResidentAvailablePages),
-    /* TODO: PoolTrackTable and NonPagedPoolDescriptor: the LiberNT pool publishes neither */
+    /* TODO: Publish PoolTrackTable when the pool exposes a tracking table. */
     .MmHighestUserAddress = ULPTR64_INITIALIZER(&MmHighestUserAddress),
     .MmSystemRangeStart = ULPTR64_INITIALIZER(&MmSystemRangeStart),
     .MmUserProbeAddress = ULPTR64_INITIALIZER(&MmUserProbeAddress),
@@ -169,16 +176,17 @@ KDDEBUGGER_DATA64 KdDebuggerDataBlock =
     .KdPrintRolloverCount = ULPTR64_INITIALIZER(&KdPrintRolloverCount),
     .MmLoadedUserImageList = ULPTR64_INITIALIZER(&MmLoadedUserImageList),
     .NtBuildLab = ULPTR64_INITIALIZER(NtBuildLab),
-    /* TODO: KiNormalSystemCall: LiberNT enters the kernel through its own stub */
     .KiProcessorBlock = ULPTR64_INITIALIZER(KiProcessorBlock),
     .MmUnloadedDrivers = ULPTR64_INITIALIZER(&MmUnloadedDrivers),
-    /* TODO: MmLastUnloadedDriver is not a published LiberNT global */
+    .MmLastUnloadedDriver = ULPTR64_INITIALIZER(&MmLastUnloadedDrivers),
     .MmTriageActionTaken = ULPTR64_INITIALIZER(&MmTriageActionTaken),
+    .MmSpecialPoolTag = ULPTR64_INITIALIZER(&MmSpecialPoolTag),
     .KernelVerifier = ULPTR64_INITIALIZER(&KernelVerifier),
     .MmVerifierData = ULPTR64_INITIALIZER(&MmVerifierData),
     .MmPeakCommitment = ULPTR64_INITIALIZER(&MmPeakCommitment),
     .MmTotalCommitLimitMaximum = ULPTR64_INITIALIZER(&MmTotalCommitLimitMaximum),
     .CmNtCSDVersion = ULPTR64_INITIALIZER(&CmNtCSDVersion),
+    .MmPhysicalMemoryBlock = ULPTR64_INITIALIZER(&MmPhysicalMemoryBlock),
     .OffsetKThreadNextProcessor = FIELD_OFFSET(KTHREAD, NextProcessor),
     .OffsetKThreadTeb = FIELD_OFFSET(KTHREAD, Teb),
     .OffsetKThreadKernelStack = FIELD_OFFSET(KTHREAD, KernelStack),
@@ -188,7 +196,7 @@ KDDEBUGGER_DATA64 KdDebuggerDataBlock =
     .SizeEProcess = sizeof(EPROCESS),
     .OffsetEprocessPeb = FIELD_OFFSET(EPROCESS, Peb),
     .OffsetEprocessParentCID = FIELD_OFFSET(EPROCESS, InheritedFromUniqueProcessId),
-    .OffsetEprocessDirectoryTableBase = FIELD_OFFSET(KPROCESS, DirectoryTableBase),
+    .OffsetEprocessDirectoryTableBase = FIELD_OFFSET(EPROCESS, Pcb.DirectoryTableBase),
     .SizePrcb = sizeof(KPRCB),
     .OffsetPrcbDpcRoutine = FIELD_OFFSET(KPRCB, DpcRoutineActive),
     .OffsetPrcbCurrentThread = FIELD_OFFSET(KPRCB, CurrentThread),
@@ -201,8 +209,11 @@ KDDEBUGGER_DATA64 KdDebuggerDataBlock =
     .KdPrintCircularBufferPtr = ULPTR64_INITIALIZER(&KdPrintCircularBuffer),
     .KdPrintBufferSize = ULPTR64_INITIALIZER(&KdPrintBufferSize),
     .KeLoaderBlock = ULPTR64_INITIALIZER(&KeLoaderBlock),
-    /* TODO: the PCR size and its member offsets belong to the architecture layer */
+    .SizePcr = sizeof(KIPCR),
     .OffsetPrcbProcStateSpecialReg = FIELD_OFFSET(KPRCB, ProcessorState.SpecialRegisters),
+    .IopNumTriageDumpDataBlocks = ULPTR64_INITIALIZER(&IopNumTriageDumpDataBlocks),
+    .IopTriageDumpDataBlocks = ULPTR64_INITIALIZER(IopTriageDumpDataBlocks),
+    /* TODO: Publish EtwpDebuggerData when ETW has a debugger data block. */
     .OffsetPrcbContext = KI_PRCB_CONTEXT_OFFSET,
     .OffsetKThreadStackLimit = FIELD_OFFSET(KTHREAD, StackLimit),
     .OffsetKThreadStackBase = FIELD_OFFSET(KTHREAD, StackBase),
@@ -210,9 +221,11 @@ KDDEBUGGER_DATA64 KdDebuggerDataBlock =
     .OffsetEThreadIrpList = FIELD_OFFSET(ETHREAD, IrpList),
     .OffsetPrcbIdleThread = FIELD_OFFSET(KPRCB, IdleThread),
     .OffsetPrcbDpcStack = FIELD_OFFSET(KPRCB, DpcStack),
-    .OffsetKThreadWaitReason = FIELD_OFFSET(KTHREAD, WaitReason)
-    /* TODO: the GDT selectors, the triage data blocks, the ETW debugger data,
-     * the retpoline stub table and PteBase have no LiberNT counterpart yet */
+    /* TODO: Supply SizeKDPC_STACK_FRAME and OffsetKPriQueueThreadListHead when those types exist. */
+    .OffsetKThreadWaitReason = FIELD_OFFSET(KTHREAD, WaitReason),
+    /* TODO: Publish the retpoline stub table and its size when available. */
+    .OffsetEProcessMmHotPatchContext = FIELD_OFFSET(EPROCESS, MmHotPatchContext)
+    /* TODO: Publish the address of the kernel shadow stack enable flag when implemented. */
 };
 
 /* DEBUG FILTER STATE **********************************************************/
