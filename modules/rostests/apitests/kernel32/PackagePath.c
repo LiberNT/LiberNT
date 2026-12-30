@@ -62,6 +62,17 @@ START_TEST(PackagePath)
     Length = 0;
     Error = pGetPackagePath(&Id, 0, &Length, NULL);
     ok(Error == ERROR_NOT_FOUND, "publisher only: got %ld\n", Error);
+    Id.publisher = (PWSTR)L"";
+    Length = 0;
+    Error = pGetPackagePath(&Id, 0, &Length, NULL);
+    ok(Error == ERROR_INVALID_PARAMETER, "empty publisher: got %ld\n", Error);
+    ok(Length == 0, "length %u\n", Length);
+    Path[0] = 0xcccc;
+    Length = ARRAYSIZE(Path);
+    Error = pGetPackagePath(&Id, 0, &Length, Path);
+    ok(Error == ERROR_INVALID_PARAMETER, "empty publisher with a buffer: got %ld\n", Error);
+    ok(Length == ARRAYSIZE(Path), "length %u\n", Length);
+    ok(Path[0] == 0xcccc, "the buffer was written\n");
     Id.publisher = NULL;
     Length = 0;
     Error = pGetPackagePath(&Id, 0, &Length, NULL);

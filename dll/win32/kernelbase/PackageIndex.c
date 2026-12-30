@@ -168,6 +168,8 @@ GetPackagePath(
     PublisherId = PackageId->publisherId;
     if (!PublisherId)
     {
+        if (!PackageId->publisher[0])
+            return ERROR_INVALID_PARAMETER;
         ComputePublisherId(PackageId->publisher, Derived);
         PublisherId = Derived;
     }
