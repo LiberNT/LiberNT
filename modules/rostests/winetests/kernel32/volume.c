@@ -1070,7 +1070,7 @@ static void test_GetVolumePathNameA(void)
 #ifdef __LIBERNT__
 static void test_missing_volume_root(const WCHAR *path)
 {
-    static const DWORD lengths[] = {0, 1, 7, MAX_PATH};
+    static const DWORD lengths[] = {0, 1, 6, 7, 8, 48, 49, 50, MAX_PATH};
     WCHAR buffer[MAX_PATH + 1];
     DWORD error, i, length;
     BOOL ret;
@@ -1097,6 +1097,10 @@ static void test_missing_volume_roots(void)
 
     test_missing_volume_root(L"\\\\?\\Volume{00000000-0000-0000-0000-000000000000}\\");
     test_missing_volume_root(L"\\\\?\\Volume{00000000-0000-0000-0000-000000000000}\\dir\\file");
+    test_missing_volume_root(L"\\\\?\\volume{00000000-0000-0000-0000-000000000000}\\");
+    test_missing_volume_root(L"\\\\?\\VOLUME{00000000-0000-0000-0000-000000000000}\\dir\\file");
+    test_missing_volume_root(L"\\\\.\\Volume{00000000-0000-0000-0000-000000000000}\\");
+    test_missing_volume_root(L"\\\\.\\Volume{00000000-0000-0000-0000-000000000000}\\dir\\file");
 
     while (root[0] >= 'A' && GetDriveTypeW(root) != DRIVE_NO_ROOT_DIR)
         --root[0];
