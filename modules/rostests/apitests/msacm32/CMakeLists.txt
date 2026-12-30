@@ -4,6 +4,7 @@ list(APPEND SOURCE
     ImaAdpcm.c
     Mp3Size.c
     MsAdpcm.c
+    PcmFormats.c
     testlist.c)
 
 add_executable(msacm32_apitest ${SOURCE})

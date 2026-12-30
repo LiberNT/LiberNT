@@ -1242,6 +1242,18 @@ static	LRESULT	PCM_FormatSuggest(PACMDRVFORMATSUGGEST adfs)
     return MMSYSERR_NOERROR;
 }
 
+#ifdef __LIBERNT__
+static BOOL PCM_IsConsistentFormat(const WAVEFORMATEX *wfx)
+{
+    DWORD align = wfx->nChannels * wfx->wBitsPerSample / 8;
+
+    return (wfx->nChannels == 1 || wfx->nChannels == 2) &&
+        (wfx->wBitsPerSample == 8 || wfx->wBitsPerSample == 16 || wfx->wBitsPerSample == 24) &&
+        wfx->nSamplesPerSec && wfx->nSamplesPerSec < 0x40000000 &&
+        wfx->nBlockAlign == align && wfx->nAvgBytesPerSec == wfx->nSamplesPerSec * align;
+}
+
+#endif
 /***********************************************************************
  *           PCM_StreamOpen
  *
@@ -1256,6 +1268,14 @@ static	LRESULT	PCM_StreamOpen(PACMDRVSTREAMINSTANCE adsi)
 
     assert(!(adsi->fdwOpen & ACM_STREAMOPENF_ASYNC));
 
+#ifdef __LIBERNT__
+    if (!PCM_IsConsistentFormat(adsi->pwfxSrc) || !PCM_IsConsistentFormat(adsi->pwfxDst)) {
+        WARN("not possible\n");
+        return ACMERR_NOTPOSSIBLE;
+    }
+
+    /* FIXME: 24-bit samples must be refused */
+#endif
     switch(adsi->pwfxSrc->wBitsPerSample){
     case 8:
         idx = 0;
@@ -1335,6 +1355,18 @@ static	LRESULT	PCM_StreamClose(PACMDRVSTREAMINSTANCE adsi)
     return MMSYSERR_NOERROR;
 }
 
+#ifdef __LIBERNT__
+static LRESULT PCM_ConvertLength(DWORD length, const WAVEFORMATEX *from, const WAVEFORMATEX *to, DWORD *result)
+{
+    ULONGLONG blocks = (ULONGLONG)(length / from->nBlockAlign) * to->nSamplesPerSec;
+    ULONGLONG size = (blocks + from->nSamplesPerSec - 1) / from->nSamplesPerSec * to->nBlockAlign;
+
+    if (!size || size > 0xffffffff) return ACMERR_NOTPOSSIBLE;
+    *result = size;
+    return MMSYSERR_NOERROR;
+}
+
+#else
 /***********************************************************************
  *           PCM_round
  *
@@ -1346,12 +1378,26 @@ static	inline DWORD	PCM_round(DWORD a, DWORD b, DWORD c)
     return ((double)a * (double)b + (double)c - 1) / (double)c;
 }
 
+#endif
 /***********************************************************************
  *           PCM_StreamSize
  *
  */
 static	LRESULT PCM_StreamSize(PACMDRVSTREAMINSTANCE adsi, PACMDRVSTREAMSIZE adss)
 {
+#ifdef __LIBERNT__
+    TRACE("(%p, %p)\n", adsi, adss);
+
+    switch (adss->fdwSize) {
+    case ACM_STREAMSIZEF_DESTINATION:
+	return PCM_ConvertLength(adss->cbDstLength, adsi->pwfxDst, adsi->pwfxSrc, &adss->cbSrcLength);
+    case ACM_STREAMSIZEF_SOURCE:
+	return PCM_ConvertLength(adss->cbSrcLength, adsi->pwfxSrc, adsi->pwfxDst, &adss->cbDstLength);
+    default:
+	WARN("Unsupported query %08lx\n", adss->fdwSize);
+	return MMSYSERR_NOTSUPPORTED;
+    }
+#else
     DWORD	srcMask = ~(adsi->pwfxSrc->nBlockAlign - 1);
     DWORD	dstMask = ~(adsi->pwfxDst->nBlockAlign - 1);
 
@@ -1375,6 +1421,7 @@ static	LRESULT PCM_StreamSize(PACMDRVSTREAMINSTANCE adsi, PACMDRVSTREAMSIZE adss
 	return MMSYSERR_NOTSUPPORTED;
     }
     return MMSYSERR_NOERROR;
+#endif
 }
 
 /***********************************************************************
