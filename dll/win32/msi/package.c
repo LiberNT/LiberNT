@@ -108,6 +108,9 @@ static void free_folder( MSIFOLDER *folder )
     free( folder->SourceShortPath );
     free( folder->ResolvedTarget );
     free( folder->ResolvedSource );
+#ifdef __LIBERNT__
+    free( folder->InstalledTarget );
+#endif
     free( folder );
 }
 

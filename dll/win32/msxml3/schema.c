@@ -952,7 +952,7 @@ static xmlDocPtr create_xmldoc_for_text(BSTR xml)
     xmlChar *str = xmlchar_from_wchar(xml);
     xmlDocPtr doc;
 
-    doc = xmlParseMemory((const char *)str, xmlStrlen(str));
+    doc = xmlReadMemory((const char *)str, xmlStrlen(str), NULL, "UTF-8", 0);
     free(str);
     return doc;
 }

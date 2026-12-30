@@ -383,6 +383,28 @@ static void test_digit_redirections(void)
     delete_file("digitredir.cmd");
 }
 
+static void test_numeric_for_modifiers(void)
+{
+    write_file("numeric.cmd",
+        "@echo off\r\n"
+        "for %%0 in (item.txt) do echo [%~nx0][%%~nx0]\r\n"
+        "for %%1 in (item.txt) do echo [%~nx1][%%~nx1]\r\n"
+        "for %%9 in (item.txt) do echo [%~nx9][%%~nx9]\r\n"
+        "shift /1\r\n"
+        "for %%0 in (item.txt) do echo [%~nx0][%%~nx0]\r\n"
+        "for %%1 in (item.txt) do echo [%~nx1][%%~nx1]\r\n"
+        "for %%9 in (item.txt) do echo [%~nx9][%%~nx9]\r\n");
+    check_cmd(__LINE__, "cmd /d /a /e:on /c numeric.cmd one.txt two.txt 3 4 5 6 7 8 nine.txt ten.txt",
+              NULL, 0,
+              "[numeric.cmd][item.txt]\r\n"
+              "[one.txt][item.txt]\r\n"
+              "[nine.txt][item.txt]\r\n"
+              "[numeric.cmd][item.txt]\r\n"
+              "[two.txt][item.txt]\r\n"
+              "[ten.txt][item.txt]\r\n", TRUE);
+    delete_file("numeric.cmd");
+}
+
 static void test_all_arguments(void)
 {
     write_file("bar.bat", "@echo [%*]\r\n");
@@ -798,6 +820,50 @@ static void test_set_p_prompt(void)
     delete_file("sp.txt");
 }
 
+static void check_prompt_after(int line, const char *cmdline, BOOL expected)
+{
+    static char output[4096];
+    DWORD exit_code;
+
+    if (!run_cmd(cmdline, "set /a 6*7\r\nexit\r\n", &exit_code, output, sizeof(output)))
+    {
+        ok_(__FILE__, line)(FALSE, "Running %s failed with %lu\n", cmdline, GetLastError());
+        return;
+    }
+    ok_(__FILE__, line)(strstr(output, "42") != NULL, "%s: output '%s' lacks '42'\n", cmdline, output);
+    ok_(__FILE__, line)((strstr(output, "[P]") != NULL) == expected, "%s: output '%s', expected %s prompt\n",
+                        cmdline, output, expected ? "a" : "no");
+}
+
+static void test_echo_after_initial_script(void)
+{
+    write_file("echooff.cmd", "@echo off\r\nprompt [P]\r\n");
+    write_file("echoon.cmd", "@prompt [P]\r\n@echo on\r\n");
+    write_file("outer.cmd", "@echo off\r\ncall echooff.cmd\r\necho hidden\r\n");
+    check_prompt_after(__LINE__, "cmd /d /k echooff.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /k call echooff.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /k \"echooff.cmd & echo next\"", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /k outer.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /k \"prompt [P]& echo off\"", FALSE);
+    check_prompt_after(__LINE__, "cmd /d /k \"echo off & echoon.cmd\"", FALSE);
+    /* /q hides the commands as they run, but it is not ECHO OFF: the prompt stays */
+    check_prompt_after(__LINE__, "cmd /d /q /k echoon.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /q /k call echoon.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /q /k echooff.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /q /k outer.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /q /k \"prompt [P]& echo off\"", FALSE);
+    check_prompt_after(__LINE__, "cmd /d /q /k \"echo off & echoon.cmd\"", FALSE);
+    check_cmd(__LINE__, "cmd /d /c outer.cmd", NULL, 0, "hidden\r\n", TRUE);
+    write_file("shown.cmd", "rem shown\r\n");
+    check_cmd(__LINE__, "cmd /d /c \"echooff.cmd & shown.cmd\"", NULL, 0, "rem shown", FALSE);
+    check_cmd(__LINE__, "cmd /d /q /c \"echo on & shown.cmd\"", NULL, 0, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /q /c \"for %a in (1) do rem %a\"", NULL, 0, "", TRUE);
+    delete_file("shown.cmd");
+    delete_file("outer.cmd");
+    delete_file("echoon.cmd");
+    delete_file("echooff.cmd");
+}
+
 START_TEST(chcp)
 {
     static const struct
@@ -918,6 +984,7 @@ START_TEST(script)
     test_set_filter_redirections();
     test_echo_on_noecho_chains();
     test_digit_redirections();
+    test_numeric_for_modifiers();
     test_all_arguments();
     test_syntax_errors();
     test_choice_options();
@@ -932,6 +999,7 @@ START_TEST(script)
     test_nul_bytes();
     test_choice_prompt();
     test_set_p_prompt();
+    test_echo_after_initial_script();
 
     RemoveDirectoryA(s_dir);
 }

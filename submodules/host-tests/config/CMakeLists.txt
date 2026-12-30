@@ -4,6 +4,7 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 host_c_test(NAME config.app_hive_close SOURCE t_app_hive_close.c COMPONENT ntoskrnl)
+host_c_test(NAME config.hive_flush_hard_errors SOURCE t_hive_flush_hard_errors.c COMPONENT ntoskrnl)
 
 if(HOST_TEST_MKHIVE AND NOT CMAKE_HOST_WIN32)
 set(keyapi "${REACTOS_HOST_SOURCE_ROOT}/ntos/config/cmkeyapi.c")
@@ -42,7 +43,7 @@ target_include_directories(config_cmlib PUBLIC
     ${CMLIB} ${MKHIVE} ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl
     ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/host ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/inflib)
 target_compile_options(config_cmlib PUBLIC
-    -g -O1 -std=gnu99 -fshort-wchar -Wno-multichar -w -fsanitize=address -fno-omit-frame-pointer)
+    -g -O1 -std=gnu99 -fshort-wchar -fno-builtin-wcslen -Wno-multichar -w -fsanitize=address -fno-omit-frame-pointer)
 target_link_options(config_cmlib PUBLIC -fsanitize=address)
 
 set(bigdata "${REACTOS_HOST_SOURCE_ROOT}/ntos/config/cmbigdata.c")

@@ -2057,6 +2057,25 @@ DxgkpVidMmTrackContextAllocation(
                  Allocation->SegmentId, (ULONGLONG)Allocation->SegmentOffset, (ULONGLONG)Allocation->Size);
 }
 
+#if DBG
+static BOOLEAN
+DxgkpVidMmIsContextAllocationTracked(
+    _In_ PDXGKVMM_ALLOCATION Allocation)
+{
+    BOOLEAN Tracked = FALSE;
+    KIRQL OldIrql;
+    ULONG Index;
+
+    if (InterlockedCompareExchange(&DxgkpContextAllocationRangeLockInitialized, 0, 0) == 0)
+        return FALSE;
+    KeAcquireSpinLock(&DxgkpContextAllocationRangeLock, &OldIrql);
+    for (Index = 0; Index < DXGKP_CONTEXT_ALLOCATION_SLOTS && !Tracked; Index++)
+        Tracked = DxgkpContextAllocationRanges[Index].Allocation == Allocation;
+    KeReleaseSpinLock(&DxgkpContextAllocationRangeLock, OldIrql);
+    return Tracked;
+}
+#endif
+
 /* Called by DxgkCbCreateContextAllocation once the miniport's context handle
  * is known (the create path in this file only sees the allocation). */
 VOID
@@ -2427,6 +2446,7 @@ DxgkVidMmCreateContextAllocation(
     }
 
 Failure:
+    DxgkpVidMmTrackContextAllocation(Allocation, FALSE);
     /* Make the unpublished object destroyable; its driver handle was never
      * created by DxgkDdiCreateAllocation and must not enter that DDI. */
     ExAcquireFastMutex(&DxgkVidMmAllocationListLock);
@@ -4967,6 +4987,7 @@ DxgkpVidMmFinalizeAllocation(
         DxgkVidMmDereferenceResource(Resource);
     }
 
+    ASSERT(!DxgkpVidMmIsContextAllocationTracked(Allocation));
     Allocation->Magic = 0;
     DxgkpVidMmReleaseBacking(Adapter);
     ExFreePoolWithTag(Allocation, TAG_VIDMM_ALLOC);
@@ -8307,6 +8328,8 @@ DxgkpVidMmWaitForAllocationReferences(
                 }
             }
         }
+        if (Allocation->PendingPresentReferences)
+            Outstanding = TRUE;
         if (!Outstanding &&
             Allocation->LastRefEpoch ==
             InterlockedCompareExchange(&Adapter->SubmittedFenceIdentityEpoch, 0, 0))
@@ -10107,6 +10130,8 @@ DxgkpCreateAllocationCaptured(
     _In_ DXGKP_ALLOCATION_INFO_VERSION InfoVersion,
     _In_ KPROCESSOR_MODE SystemMemoryMode)
 {
+    BOOLEAN DisplayBuffer = FALSE;
+    D3DDDI_VIDEO_PRESENT_SOURCE_ID DisplaySource = D3DDDI_ID_UNINITIALIZED;
     PDXGKRNL_ADAPTER Adapter;
     PDXGKRNL_DEVICE Device;
     PDXGKVMM_RESOURCE Resource = NULL;
@@ -10226,6 +10251,11 @@ DxgkpCreateAllocationCaptured(
         if (!NT_SUCCESS(Status))
             goto Cleanup;
         DxgkpReadAllocationInfo(pCreateAllocation, InfoVersion, i, &AllocationInfo);
+        if (AllocationInfo.Flags & 0x1U)
+        {
+            DisplayBuffer = TRUE;
+            DisplaySource = AllocationInfo.VidPnSourceId;
+        }
         if ((AllocationInfo.Flags & 0x1U) != 0 &&
             (AllocationInfo.VidPnSourceId >= Adapter->NumberOfVideoPresentSources ||
              AllocationInfo.pSystemMem != NULL ||
@@ -10688,6 +10718,11 @@ DxgkpCreateAllocationCaptured(
     }
 
 Cleanup:
+    if (!NT_SUCCESS(Status) && DisplayBuffer)
+    {
+        DXGKRNL_ERR("Direct display: a display buffer for source %lu of %lu was refused, system memory %u (status 0x%08lX)\n",
+                    DisplaySource, Adapter->NumberOfVideoPresentSources, pCreateAllocation->Flags.ExistingSysMem, Status);
+    }
     if (ResourceLockHeld)
         KeReleaseMutex(&Resource->ResourceOperationLock, FALSE);
     if (ResourceReferenced)
@@ -12516,7 +12551,8 @@ DxgkVidMmWaitForTrackedSubmissionsEx(
          * alias waits for work submitted by another device or process too. */
         DxgkRetireCompletedDmaBuffers(Adapter);
         KeAcquireSpinLock(&Adapter->SubmitDmaLock, &OldIrql);
-        if (Allocation->LastRefEpoch ==
+        Outstanding = (WriteOnly ? Allocation->PendingPresentWrites : Allocation->PendingPresentReferences) != 0;
+        if (!Outstanding && Allocation->LastRefEpoch ==
             InterlockedCompareExchange(
                 &Adapter->SubmittedFenceIdentityEpoch, 0, 0))
         {
@@ -15399,6 +15435,25 @@ Cleanup:
  *
  * Called only for non-aperture, CPU-visible segments.
  */
+static MEMORY_CACHING_TYPE
+VidMmSegmentCpuCacheType(
+    _In_ CONST DXGKRNL_SEGMENT *Segment)
+{
+    ASSERT(Segment != NULL);
+    /*
+     * A CPU-visible non-aperture segment populated from system memory and
+     * marked CacheCoherent (e.g. SoftGpu's MmCached framebuffer/2D slab) is
+     * accessed via cached kernel VAs by the miniport.  Mapping the same
+     * physical pages with MmWriteCombined causes cache-attribute aliasing on
+     * weakly-ordered/non-coherent architectures (such as LoongArch64 MAT_CC vs
+     * MAT_WUC), allowing dirty cached lines from paging transfers to evict
+     * over later write-combined GDI writes.
+     */
+    if (Segment->Flags.PopulatedFromSystemMemory && Segment->Flags.CacheCoherent)
+        return MmCached;
+    return MmWriteCombined;
+}
+
 static BOOLEAN
 VidMmMapsWholeSegments(VOID)
 {
@@ -15448,7 +15503,9 @@ DxgkpVidMmMapAllocationSegmentRange(
     }
     Address.QuadPart = Segment->CpuTranslatedAddress.QuadPart + (LONGLONG)Allocation->SegmentOffset;
     ASSERT(!VidMmSegmentIsAperture(Segment));
-    Allocation->SegmentCpuMapping = MmMapIoSpace(Address, (SIZE_T)Allocation->Size, MmWriteCombined);
+    Allocation->SegmentCpuMapping = MmMapIoSpace(Address,
+                                                 (SIZE_T)Allocation->Size,
+                                                 VidMmSegmentCpuCacheType(Segment));
     if (Allocation->SegmentCpuMapping == NULL)
     {
         DPRINT1("DxgkpVidMmMapAllocationSegmentRange: MmMapIoSpace failed for seg %lu "
@@ -15476,7 +15533,9 @@ VidMmMapSegmentCpu(
         return STATUS_SUCCESS;
     }
 
-    Segment->CpuBase = MmMapIoSpace(Segment->CpuTranslatedAddress, (SIZE_T)Segment->Size, MmWriteCombined);
+    Segment->CpuBase = MmMapIoSpace(Segment->CpuTranslatedAddress,
+                                    (SIZE_T)Segment->Size,
+                                    VidMmSegmentCpuCacheType(Segment));
 
     if (Segment->CpuBase == NULL)
     {
@@ -17194,6 +17253,7 @@ DxgkpVidMmBuildAllocationUserMdl(
     BOOLEAN VideoMemoryView = FALSE;
     BOOLEAN HostApertureView = FALSE;
     MEMORY_CACHING_TYPE HostApertureCacheType = MmWriteCombined;
+    MEMORY_CACHING_TYPE SegmentCacheType = MmWriteCombined;
     NTSTATUS Status;
 
     ASSERT(Allocation != NULL);
@@ -17301,6 +17361,7 @@ DxgkpVidMmBuildAllocationUserMdl(
                 HostAperturePhysical.QuadPart = Segment->CpuTranslatedAddress.QuadPart +
                                                 (LONGLONG)Allocation->SegmentOffset;
             }
+            SegmentCacheType = VidMmSegmentCpuCacheType(Segment);
             Coherent = FALSE;
             VideoMemoryView = TRUE;
         }
@@ -17333,11 +17394,13 @@ DxgkpVidMmBuildAllocationUserMdl(
     ASSERT(!VideoMemoryView || !Coherent);
     ASSERT(!HostApertureView || !VideoMemoryView);
     ASSERT(!HostApertureView || !Coherent);
-    /* FIXME: a Cached allocation locked in a memory segment is mapped write-combined instead of being paged to an aperture segment first */
+    /* FIXME: a Cached allocation locked in a non-coherent memory segment is mapped write-combined instead of being paged to an aperture segment first */
     if (HostApertureView)
         *OutCacheType = HostApertureCacheType;
+    else if (VideoMemoryView)
+        *OutCacheType = SegmentCacheType;
     else
-        *OutCacheType = (!VideoMemoryView && (Allocation->Cached || Coherent)) ? MmCached : MmWriteCombined;
+        *OutCacheType = (Allocation->Cached || Coherent) ? MmCached : MmWriteCombined;
     return STATUS_SUCCESS;
 }
 

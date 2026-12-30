@@ -206,37 +206,37 @@ IopAllocateFileObject(
     if (OpenPacket->CreateOptions &
         (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT))
     {
-        FileObject->Flags |= FO_SYNCHRONOUS_IO;
+        InterlockedOr((PLONG)&FileObject->Flags, FO_SYNCHRONOUS_IO);
 
         if (OpenPacket->CreateOptions & FILE_SYNCHRONOUS_IO_ALERT)
         {
-            FileObject->Flags |= FO_ALERTABLE_IO;
+            InterlockedOr((PLONG)&FileObject->Flags, FO_ALERTABLE_IO);
         }
     }
 
     if (OpenPacket->CreateOptions & FILE_NO_INTERMEDIATE_BUFFERING)
     {
-        FileObject->Flags |= FO_NO_INTERMEDIATE_BUFFERING;
+        InterlockedOr((PLONG)&FileObject->Flags, FO_NO_INTERMEDIATE_BUFFERING);
     }
 
     if (OpenPacket->CreateOptions & FILE_WRITE_THROUGH)
     {
-        FileObject->Flags |= FO_WRITE_THROUGH;
+        InterlockedOr((PLONG)&FileObject->Flags, FO_WRITE_THROUGH);
     }
 
     if (OpenPacket->CreateOptions & FILE_SEQUENTIAL_ONLY)
     {
-        FileObject->Flags |= FO_SEQUENTIAL_ONLY;
+        InterlockedOr((PLONG)&FileObject->Flags, FO_SEQUENTIAL_ONLY);
     }
 
     if (OpenPacket->CreateOptions & FILE_RANDOM_ACCESS)
     {
-        FileObject->Flags |= FO_RANDOM_ACCESS;
+        InterlockedOr((PLONG)&FileObject->Flags, FO_RANDOM_ACCESS);
     }
 
     if (!(Attributes & OBJ_CASE_INSENSITIVE))
     {
-        FileObject->Flags |= FO_OPENED_CASE_SENSITIVE;
+        InterlockedOr((PLONG)&FileObject->Flags, FO_OPENED_CASE_SENSITIVE);
     }
 
     if (RemainingName->Length != 0)
@@ -1017,7 +1017,7 @@ IopCompleteCreate(
         return Status;
     }
 
-    FileObject->Flags |= FO_HANDLE_CREATED;
+    InterlockedOr((PLONG)&FileObject->Flags, FO_HANDLE_CREATED);
     KeSetEvent(&FileObject->Event, IO_NO_INCREMENT, FALSE);
 
     OpenPacket->FileObject = FileObject;
@@ -1186,7 +1186,7 @@ IopDetachLocalFileObjectExtension(
 
     ExFreePoolWithTag(FileObject->FileObjectExtension, TAG_IO);
     FileObject->FileObjectExtension = NULL;
-    FileObject->Flags &= ~FO_FILE_OBJECT_HAS_EXTENSION;
+    InterlockedAnd((PLONG)&FileObject->Flags, ~FO_FILE_OBJECT_HAS_EXTENSION);
 }
 
 /* PARSE METHODS **************************************************************/
@@ -1374,16 +1374,16 @@ IopParseDeviceEx(
 
     if (DirectOpen)
     {
-        FileObject->Flags |= FO_DIRECT_DEVICE_OPEN;
+        InterlockedOr((PLONG)&FileObject->Flags, FO_DIRECT_DEVICE_OPEN);
     }
     else if (Vpb != NULL && RemainingName->Length == 0 && OpenPacket->RelatedFileObject == NULL)
     {
-        FileObject->Flags |= FO_VOLUME_OPEN;
+        InterlockedOr((PLONG)&FileObject->Flags, FO_VOLUME_OPEN);
     }
 
     if (OpenPacket->CreateOptions & FILE_DELETE_ON_CLOSE)
     {
-        FileObject->Flags |= FO_DELETE_ON_CLOSE;
+        InterlockedOr((PLONG)&FileObject->Flags, FO_DELETE_ON_CLOSE);
     }
 
     IopSetFileObjectAccess(FileObject,

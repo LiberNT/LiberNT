@@ -22,6 +22,7 @@ extern void func_NotificationData(void);
 extern void func_NumberFormatting(void);
 extern void func_PropertyValueArray(void);
 extern void func_PackageManager(void);
+extern void func_ParameterizedIid(void);
 extern void func_PdfRenderer(void);
 extern void func_PenDevice(void);
 extern void func_PowerManager(void);
@@ -60,6 +61,7 @@ const struct test winetest_testlist[] =
     { "NumberFormatting", func_NumberFormatting },
     { "PropertyValueArray", func_PropertyValueArray },
     { "PackageManager", func_PackageManager },
+    { "ParameterizedIid", func_ParameterizedIid },
     { "PdfRenderer", func_PdfRenderer },
     { "PenDevice", func_PenDevice },
     { "PowerManager", func_PowerManager },

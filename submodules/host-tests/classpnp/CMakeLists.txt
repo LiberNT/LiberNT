@@ -26,3 +26,9 @@ if(TARGET classpnp_data_overrun_length)
     target_compile_options(classpnp_data_overrun_length PRIVATE -UDBG -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(classpnp_data_overrun_length PRIVATE -fsanitize=address,undefined)
 endif()
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/classpnp_create_code.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/storage/class/classpnp/create.c
+    FUNCTIONS ClasspCleanupDisableMcn)
+host_c_test(NAME classpnp.shared_words SOURCE t_shared_words.c COMPONENT classpnp
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/classpnp_create_code.h
+    INCLUDES ${CMAKE_CURRENT_BINARY_DIR})

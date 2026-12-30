@@ -1070,7 +1070,7 @@ ChpeNtAlertThreadByThreadId(HANDLE ThreadId)
 NTSTATUS NTAPI
 ChpeNtClose(HANDLE Handle)
 {
-    return NtClose(Handle);
+    return ZwClose(Handle);
 }
 
 NTSTATUS NTAPI
@@ -2140,8 +2140,15 @@ ChpeNtMapViewOfSectionEx(HANDLE SectionHandle, HANDLE ProcessHandle, PVOID *Base
 NTSTATUS NTAPI
 ChpeNtOpenFile(PHANDLE FileHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes, PIO_STATUS_BLOCK IoStatusBlock, ULONG ShareAccess, ULONG OpenOptions)
 {
-    return NtOpenFile(FileHandle, DesiredAccess, ObjectAttributes, IoStatusBlock, ShareAccess, OpenOptions);
+    return ZwOpenFile(FileHandle, DesiredAccess, ObjectAttributes, IoStatusBlock, ShareAccess, OpenOptions);
 }
+
+NTSTATUS NTAPI
+ChpeNtQueryAttributesFile(POBJECT_ATTRIBUTES ObjectAttributes, PFILE_BASIC_INFORMATION FileInformation)
+{
+    return ZwQueryAttributesFile(ObjectAttributes, FileInformation);
+}
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeNtQueryAttributesFile), __typeof__(&NtQueryAttributesFile)), "NtQueryAttributesFile bridge signature mismatch");
 
 NTSTATUS NTAPI
 ChpeNtProtectVirtualMemory(HANDLE ProcessHandle, PVOID *BaseAddress, PSIZE_T RegionSize, ULONG NewProtect, PULONG OldProtect)
@@ -3484,6 +3491,7 @@ CHPE_AUTO_NATIVE_ALIAS(MapViewOfSection)
 CHPE_AUTO_NATIVE_ALIAS(NotifyChangeKey)
 CHPE_AUTO_NATIVE_ALIAS(NotifyChangeMultipleKeys)
 CHPE_AUTO_NATIVE_ALIAS(OpenFile)
+CHPE_AUTO_NATIVE_ALIAS(QueryAttributesFile)
 CHPE_AUTO_NATIVE_ALIAS(ProtectVirtualMemory)
 CHPE_AUTO_NATIVE_ALIAS(QueryDirectoryFile)
 CHPE_AUTO_NATIVE_ALIAS(QueryInformationFile)
@@ -3631,7 +3639,14 @@ ChpeRtlReleaseMemoryStream(struct IStream *This)
         __asm__("b \"#Nt" #name "\""); \
     }
 #define SVC_WRAP_(name, argcount) SVC_(name, argcount)
+/* The native Nt entry of these calls goes back to the patched code */
+#define SVC_PATCHABLE_(name, argcount) \
+    __attribute__((naked)) NTSTATUS NTAPI ChpeSyscall##name(CHPE_PARAMS(argcount)) \
+    { \
+        __asm__("b \"#Zw" #name "\""); \
+    }
 #include <sysfuncs.h>
+#undef SVC_PATCHABLE_
 #undef SVC_WRAP_
 #undef SVC_
 

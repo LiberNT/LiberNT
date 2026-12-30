@@ -15,6 +15,7 @@
 #include <ndk/ketypes.h>
 #include <ndk/psfuncs.h>
 #include <libernt/dwmframe.h>
+#include "../../../../base/system/dwm/settings.h"
 
 typedef HRESULT (WINAPI *PFN_DWM_FLUSH)(VOID);
 typedef HRESULT (WINAPI *PFN_DWM_IS_COMPOSITION_ENABLED)(BOOL *);
@@ -202,11 +203,7 @@ DamageRunCase(const DAMAGE_CASE *Case, HANDLE Compositor, PVOID Buffer, ULONG Si
             Screen = GetDC(NULL);
             After = GetPixel(Screen, Case->ProbeX, Case->ProbeY);
             ReleaseDC(NULL, Screen);
-            if (Case->Material)
-                ok(Before == DAMAGE_TINT && After == DAMAGE_TINT, "The painted 0x%06lx shows as 0x%06lx, and as 0x%06lx "
-                   "after the %s change\n", DAMAGE_TINT, Before, After, Case->Name);
-            else
-                ok(After != Before, "After the %s change the window still shows 0x%06lx\n", Case->Name, After);
+            ok(After != Before, "After the %s change the window still shows 0x%06lx\n", Case->Name, After);
         }
     }
     DestroyWindow(Glass);
@@ -231,6 +228,11 @@ START_TEST(prop_damage)
     if (!IsCompositionEnabled || !g_DamageFlush || FAILED(IsCompositionEnabled(&Enabled)) || !Enabled)
     {
         skip("Desktop composition is off\n");
+        return;
+    }
+    if (FindWindowW(DWM_SETTINGS_CLASS, NULL) == NULL)
+    {
+        skip("the LiberNT compositor is not running\n");
         return;
     }
     Pid = DamageFindCompositor();

@@ -1,31 +1,17 @@
 # PROJECT:     LiberNT host-native tests
 # LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
-# PURPOSE:     Exercise the IP helper route collector with a changing provider list
+# PURPOSE:     Exercise interface snapshots and route collection in IP Helper
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-set(iphlpapi "${REACTOS_HOST_SOURCE_ROOT}/dll/win32/iphlpapi")
-function(route_source file start stop variable)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${iphlpapi}/${file}")
-    file(READ "${iphlpapi}/${file}" source)
-    string(FIND "${source}" "${start}" first)
-    string(FIND "${source}" "${stop}" last)
-    if(first LESS 0 OR last LESS first)
-        message(FATAL_ERROR "Cannot find ${start} in ${file}")
-    endif()
-    math(EXPR length "${last} - ${first}")
-    string(SUBSTRING "${source}" ${first} ${length} block)
-    set(${variable} "${block}" PARENT_SCOPE)
-endfunction()
-
-route_source(ipstats.h "typedef struct _RouteEntry" "typedef enum _CLASS_TABLE" route_types)
-route_source(iphlpapi_private.h "typedef struct _IPRouteEntry" "/* No caddr_t" ip_route_type)
-route_source(ipstats_reactos.c "BOOL isIpEntity(" "NTSTATUS getIpEntityForIfIndex(" entities)
-file(STRINGS "${iphlpapi}/ipstats_reactos.c" count_definition REGEX "^DWORD getNumRoutes")
-if(count_definition)
-    route_source(ipstats_reactos.c "DWORD getNumRoutes(" "VOID HexDump(" count_routes)
-endif()
-route_source(ipstats_reactos.c "RouteTable *getRouteTable(" "DWORD getNumArpEntries(" routes)
-configure_file(routes.c.in routes.c @ONLY)
-add_executable(iphlpapi_routes "${CMAKE_CURRENT_BINARY_DIR}/routes.c")
-target_include_directories(iphlpapi_routes PRIVATE "${REACTOS_HOST_SOURCE_ROOT}/sdk/include/psdk")
-add_test(NAME iphlpapi.routes COMMAND iphlpapi_routes)
+# Keep the SDK winioctl.h ahead of the Wine compatibility header.
+set(iphlpapi_includes ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/tdilib)
+set(iphlpapi_defines _POSIX_C_SOURCE=200809L WINVER=0xA00 _WIN32_WINNT=0xA00 UNICODE _UNICODE WINE_NO_TRACE_MSGS WINE_NO_DEBUG_MSGS)
+host_c_test(NAME iphlpapi.interface_set SOURCE interface_set.c
+    DEFINES ${iphlpapi_defines} INCLUDES ${iphlpapi_includes})
+host_c_test(NAME iphlpapi.interface_snapshot SOURCE interface_snapshot.c
+    DEFINES ${iphlpapi_defines} INCLUDES ${iphlpapi_includes})
+host_c_test(NAME iphlpapi.route_table SOURCE route_table.c
+    DEFINES ${iphlpapi_defines} INCLUDES ${iphlpapi_includes}
+    SOURCES ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/iphlpapi/ifenum_reactos.c)
+host_c_test(NAME iphlpapi.routes SOURCE routes.c
+    DEFINES ${iphlpapi_defines} INCLUDES ${iphlpapi_includes})

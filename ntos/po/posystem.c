@@ -65,7 +65,8 @@ PopAskDevice(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_ UCHAR MinorFunction,
     _In_ SYSTEM_POWER_STATE SystemState,
-    _In_ POWER_ACTION PowerAction)
+    _In_ POWER_ACTION PowerAction,
+    _In_ ULONG SystemContext)
 {
     IO_STATUS_BLOCK IoStatusBlock;
     PIO_STACK_LOCATION Stack;
@@ -96,6 +97,7 @@ PopAskDevice(
     Stack = IoGetNextIrpStackLocation(Irp);
     Stack->MajorFunction = IRP_MJ_POWER;
     Stack->MinorFunction = MinorFunction;
+    Stack->Parameters.Power.SystemContext = SystemContext;
     Stack->Parameters.Power.Type = SystemPowerState;
     Stack->Parameters.Power.State.SystemState = SystemState;
     Stack->Parameters.Power.ShutdownType = PowerAction;
@@ -116,24 +118,28 @@ NTSTATUS
 PopSendQuerySystemPowerState(
     PDEVICE_OBJECT DeviceObject,
     SYSTEM_POWER_STATE SystemState,
-    POWER_ACTION PowerAction)
+    POWER_ACTION PowerAction,
+    ULONG SystemContext)
 {
     return PopAskDevice(DeviceObject,
                         IRP_MN_QUERY_POWER,
                         SystemState,
-                        PowerAction);
+                        PowerAction,
+                        SystemContext);
 }
 
 NTSTATUS
 PopSendSetSystemPowerState(
     PDEVICE_OBJECT DeviceObject,
     SYSTEM_POWER_STATE SystemState,
-    POWER_ACTION PowerAction)
+    POWER_ACTION PowerAction,
+    ULONG SystemContext)
 {
     return PopAskDevice(DeviceObject,
                         IRP_MN_SET_POWER,
                         SystemState,
-                        PowerAction);
+                        PowerAction,
+                        SystemContext);
 }
 
 /*
@@ -167,7 +173,8 @@ PopWalkDevices(
     return PopAskDevice(Node->PhysicalDeviceObject,
                         MinorFunction,
                         SystemState,
-                        PowerAction);
+                        PowerAction,
+                        0);
 }
 
 NTSTATUS
@@ -213,9 +220,6 @@ PopSetSystemPowerState(
     NTSTATUS Status;
 
     PAGED_CODE();
-
-    PopAction.Action = PowerAction;
-    PopAction.SystemState = PowerState;
 
     if (PopSystemPowerDeviceNode == NULL) return STATUS_SUCCESS;
 
@@ -839,6 +843,7 @@ PoInitSystem(
 
         PopInitializeButtons();
         PopInitializePowerSource();
+        PopInitializeWakeAlarm();
         PopInitializeThermalZones();
         return TRUE;
     }

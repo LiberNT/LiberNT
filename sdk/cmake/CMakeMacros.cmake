@@ -1314,6 +1314,17 @@ function(add_neutral_resource_file _target _module_rc _neutral_rc)
 endfunction()
 
 add_custom_target(rostests_install COMMAND ${CMAKE_COMMAND} -DCOMPONENT=rostests -P ${CMAKE_BINARY_DIR}/cmake_install.cmake)
+# Builds the tests of an application into its debug builds, where "<application> /selftest [test]" runs them
+macro(add_self_test _sources)
+    if(DBG)
+        include_directories(. ${REACTOS_SOURCE_DIR}/modules/rostests/apitests/include)
+        list(APPEND ${_sources} ${ARGN} ${REACTOS_SOURCE_DIR}/modules/rostests/apitests/include/selftest.c)
+        if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+            add_link_options("-Wl,-T,${REACTOS_SOURCE_DIR}/modules/rostests/test-section.lds")
+        endif()
+    endif()
+endmacro()
+
 function(add_rostests_file)
     cmake_parse_arguments(_ROSTESTS "" "RENAME;SUBDIR;TARGET" "FILE" ${ARGN})
     if(NOT (_ROSTESTS_TARGET OR _ROSTESTS_FILE))

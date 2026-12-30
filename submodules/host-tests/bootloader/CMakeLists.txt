@@ -17,14 +17,14 @@ if(NOT CMAKE_HOST_WIN32)
     add_test(NAME bootloader.nls_pages COMMAND bootloader_nls pages)
     add_test(NAME bootloader.nls_sizes COMMAND bootloader_nls sizes)
 
-    add_executable(bootloader_ntfs_hostile t_ntfs_hostile.c ${BOOTLOADER_TEST_ROOT}/bootloader/lib/ntfs.c)
-    target_compile_features(bootloader_ntfs_hostile PRIVATE c_std_11)
-    target_compile_definitions(bootloader_ntfs_hostile PRIVATE _DEFAULT_SOURCE)
-    target_compile_options(bootloader_ntfs_hostile PRIVATE -g -O1 -fshort-wchar -fsanitize=address,undefined -fno-omit-frame-pointer)
-    target_link_options(bootloader_ntfs_hostile PRIVATE -fsanitize=address,undefined)
-    target_include_directories(bootloader_ntfs_hostile PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ntfsenv ${BOOTLOADER_TEST_ROOT}/bootloader/lib)
-    add_test(NAME bootloader.ntfs_hostile COMMAND bootloader_ntfs_hostile)
-    set_tests_properties(bootloader.ntfs_hostile PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
+    add_executable(bootloader_ntfs_reader t_ntfs_reader.c ${BOOTLOADER_TEST_ROOT}/bootloader/lib/ntfsread.c)
+    target_compile_features(bootloader_ntfs_reader PRIVATE c_std_11)
+    target_compile_definitions(bootloader_ntfs_reader PRIVATE _DEFAULT_SOURCE)
+    target_compile_options(bootloader_ntfs_reader PRIVATE -g -O1 -fshort-wchar -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(bootloader_ntfs_reader PRIVATE -fsanitize=address,undefined)
+    target_include_directories(bootloader_ntfs_reader PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ntfsenv ${BOOTLOADER_TEST_ROOT}/bootloader/lib)
+    add_test(NAME bootloader.ntfs_reader COMMAND bootloader_ntfs_reader)
+    set_tests_properties(bootloader.ntfs_reader PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
 
     add_executable(bootloader_bios_disk_chs t_bios_disk_chs.c)
     target_compile_features(bootloader_bios_disk_chs PRIVATE c_std_11)
@@ -34,6 +34,15 @@ if(NOT CMAKE_HOST_WIN32)
     target_include_directories(bootloader_bios_disk_chs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/biosenv)
     add_test(NAME bootloader.bios_disk_chs COMMAND bootloader_bios_disk_chs)
     set_tests_properties(bootloader.bios_disk_chs PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
+
+    add_executable(bootloader_disk_short_size t_disk_short_size.c)
+    target_compile_features(bootloader_disk_short_size PRIVATE c_std_11)
+    target_compile_options(bootloader_disk_short_size PRIVATE
+        -g -O1 -fshort-wchar -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(bootloader_disk_short_size PRIVATE -fsanitize=address,undefined)
+    target_include_directories(bootloader_disk_short_size PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/diskenv)
+    add_test(NAME bootloader.disk_short_size COMMAND bootloader_disk_short_size)
+    set_tests_properties(bootloader.disk_short_size PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
 
     foreach(writer bootloader_serial_writer bootloader_serial_writer_mirror)
         add_executable(${writer}
@@ -144,7 +153,7 @@ if(NOT CMAKE_HOST_WIN32)
     target_compile_definitions(bootloader_test_cmlib PUBLIC
         CMLIB_HOST MKHIVE_HOST NASSERT _NTSYSTEM_ _BLDR_ __NO_CTYPE_INLINES __LIBERNT__ NTDDI_VERSION=0x0A000010)
     target_compile_options(bootloader_test_cmlib PUBLIC
-        -g -O1 -std=gnu99 -fshort-wchar -Wno-multichar -Wno-implicit-function-declaration -fsanitize=address,undefined -fno-omit-frame-pointer)
+        -g -O1 -std=gnu99 -fshort-wchar -fno-builtin-wcslen -Wno-multichar -Wno-implicit-function-declaration -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(bootloader_test_cmlib PUBLIC -fsanitize=address,undefined)
     target_include_directories(bootloader_test_cmlib PUBLIC
         ${BOOTLOADER_CMLIB}

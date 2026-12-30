@@ -9,58 +9,20 @@
 #define WINE_NO_DEBUG_MSGS
 #include "dll/win32/xinput1_3/main.c"
 #include "ddk/hidclass.h"
+#include <setjmp.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 typedef ULONG POOL_TYPE;
 #include <hidpddi.h>
+#include "pad_descriptors.h"
+
+#ifndef STATUS_CANCELLED
+#define STATUS_CANCELLED ((NTSTATUS)0xC0000120)
+#endif
 
 static UINT Checks, Failures;
 #define CHECK(Test) do { ++Checks; if (!(Test)) { ++Failures; printf("FAIL %d: %s\n", __LINE__, #Test); } } while (0)
-
-#define PAD_BASE \
-    0x05, 0x01, 0x09, 0x05, 0xA1, 0x01, 0x85, 0x01
-#define STICK(First, Second) \
-    0x05, 0x01, 0x09, 0x01, 0xA1, 0x00, 0x09, First, 0x09, Second, 0x15, 0x00, 0x27, 0xFF, 0xFF, 0x00, 0x00, \
-    0x75, 0x10, 0x95, 0x02, 0x81, 0x02, 0xC0
-#define TRIGGER(Page, Usage) \
-    0x05, Page, 0x09, Usage, 0x15, 0x00, 0x26, 0xFF, 0x03, 0x75, 0x0A, 0x95, 0x01, 0x81, 0x02, 0x75, 0x06, 0x95, 0x01, 0x81, 0x03
-#define HAT(Null) \
-    0x05, 0x01, 0x09, 0x39, 0x15, 0x01, 0x25, 0x08, 0x75, 0x04, 0x95, 0x01, 0x81, Null, 0x75, 0x04, 0x95, 0x01, 0x81, 0x03
-#define BUTTONS(Count) \
-    0x05, 0x09, 0x19, 0x01, 0x29, Count, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, Count, 0x81, 0x02, \
-    0x75, 0x01, 0x95, 16 - Count, 0x81, 0x03
-#define ONE_BUTTON(Page, Low, High) \
-    0x05, Page, 0x0A, Low, High, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x01, 0x81, 0x02, 0x75, 0x07, 0x95, 0x01, 0x81, 0x03
-#define EXTRA_REPORT(Page, Usage, Button) \
-    0x05, Page, 0x09, Usage, 0xA1, 0x01, 0x85, 0x02, Button, 0xC0
-#define RUMBLE \
-    0x05, 0x0F, 0x09, 0x21, 0xA1, 0x02, 0x85, 0x03, 0x09, 0x97, 0x15, 0x00, 0x25, 0x01, 0x75, 0x04, 0x95, 0x01, 0x91, 0x02, \
-    0x75, 0x04, 0x95, 0x01, 0x91, 0x03, 0x09, 0x70, 0x15, 0x00, 0x25, 0x64, 0x75, 0x08, 0x95, 0x04, 0x91, 0x02, \
-    0x09, 0x50, 0x15, 0x00, 0x26, 0xFF, 0x00, 0x75, 0x08, 0x95, 0x01, 0x91, 0x02, 0x09, 0xA7, 0x91, 0x02, 0x09, 0x7C, 0x91, 0x02, 0xC0
-#define BATTERY \
-    0x05, 0x06, 0x09, 0x20, 0x85, 0x04, 0x15, 0x00, 0x26, 0xFF, 0x00, 0x75, 0x08, 0x95, 0x01, 0x81, 0x02
-
-static UCHAR PedalPad[] =
-{
-    PAD_BASE, STICK(0x30, 0x31), STICK(0x32, 0x35), TRIGGER(0x02, 0xC5), TRIGGER(0x02, 0xC4), HAT(0x42), BUTTONS(15),
-    ONE_BUTTON(0x0C, 0x24, 0x02), EXTRA_REPORT(0x0C, 0x01, ONE_BUTTON(0x0C, 0x23, 0x02)), RUMBLE, BATTERY, 0xC0
-};
-
-static UCHAR AxisPad[] =
-{
-    PAD_BASE, STICK(0x30, 0x31), STICK(0x33, 0x34), TRIGGER(0x01, 0x32), TRIGGER(0x01, 0x35), HAT(0x42), BUTTONS(10),
-    EXTRA_REPORT(0x01, 0x80, ONE_BUTTON(0x01, 0x85, 0x00)), 0xC0
-};
-
-/* Both triggers share one axis: XInput has another way to such a device */
-static UCHAR SharedTriggerPad[] =
-{
-    PAD_BASE, STICK(0x30, 0x31), STICK(0x33, 0x34), TRIGGER(0x01, 0x32), HAT(0x42), BUTTONS(10), 0xC0
-};
-
-#define HID_INTERFACE L"#{4d1e55b2-f16f-11cf-88cb-001111000030}"
-#define CLASSIC L"\\\\?\\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002045e_pid&02e0"
-#define LOW_ENERGY L"\\\\?\\HID#{00001812-0000-1000-8000-00805F9B34FB}_Dev_VID&02045e_PID&0b13"
 
 typedef struct _TEST_PAD
 {
@@ -82,9 +44,78 @@ static TEST_PAD Pads[] =
     { L"\\\\?\\hid#vid_045e&pid_028e&ig_00#7&1&0&0000" HID_INTERFACE, AxisPad, sizeof(AxisPad) }
 };
 
-static UCHAR Written[64];
-static ULONG WrittenLength, Writes, ReadLength, OpenHandles, Opened, Searches;
+static UCHAR Written[64], Motors[2];
+static ULONG WrittenLength, Writes, OutputReports, ReadLength, OpenHandles, Opened, HidSearches, Waits;
+static BOOL HoldWrites, FailWrites, FailOutputReports, NoNotification;
+static OVERLAPPED *PendingWrite, *CancelledWrite;
 static DWORD LastError, ReadError;
+static ULONGLONG Ticks;
+
+/* The step of finding a gamepad that fails until it is cleared, and the time that passes while the update thread waits */
+static enum { FailNone, FailOpen, FailDescriptor, FailRead, FailSearch, FailDetail } Failing;
+static DWORD FailError;
+static ULONG PassTicks;
+
+typedef struct _TEST_EVENT
+{
+    BOOL Used, Manual, Signaled;
+} TEST_EVENT;
+
+static TEST_EVENT Events[32];
+static jmp_buf ThreadIdle;
+static ULONG WaitCalls;
+
+/* What other threads do when the update thread starts to wait, or after it woke up but before it takes the lock */
+static VOID (*WhileWaiting)(VOID), (*AfterWait)(VOID);
+
+/* A read that is completing can no longer be cancelled, but still writes to its request */
+static OVERLAPPED *CompletingRead;
+
+static BOOL IsEvent(HANDLE Handle) { return (TEST_EVENT *)Handle >= Events && (TEST_EVENT *)Handle < Events + ARRAY_SIZE(Events); }
+
+static HANDLE NewEvent(BOOL Manual, BOOL State)
+{
+    ULONG Index;
+
+    for (Index = 0; Events[Index].Used; ++Index);
+    Events[Index].Used = TRUE;
+    Events[Index].Manual = Manual;
+    Events[Index].Signaled = State;
+    ++OpenHandles;
+    return &Events[Index];
+}
+
+/* Runs the update thread until it has nothing left to do */
+static VOID Pump(VOID)
+{
+    WaitCalls = 0;
+    if (!setjmp(ThreadIdle))
+        hid_update_thread_proc(NULL);
+}
+
+static VOID CompleteWrite(VOID)
+{
+    if (!FailWrites)
+        memcpy(Motors, &Written[4], sizeof(Motors));
+    PendingWrite->Internal = FailWrites ? WAIT_TIMEOUT : 0;
+    SetEvent(PendingWrite->hEvent);
+    PendingWrite = NULL;
+}
+
+static VOID CompleteRead(OVERLAPPED *Read, NTSTATUS Status)
+{
+    Read->Internal = Status;
+    SetEvent(Read->hEvent);
+}
+
+static VOID Run(VOID (**Hook)(VOID))
+{
+    VOID (*Function)(VOID) = *Hook;
+
+    *Hook = NULL;
+    if (Function)
+        Function();
+}
 
 static TEST_PAD *PadOf(HANDLE Handle)
 {
@@ -95,21 +126,121 @@ static TEST_PAD *PadOf(HANDLE Handle)
 }
 
 DWORD WINAPI GetLastError(void) { return LastError; }
-BOOL WINAPI InitOnceExecuteOnce(PINIT_ONCE Once, PINIT_ONCE_FN Function, PVOID Parameter, PVOID *Context) { return TRUE; }
+VOID WINAPI SetLastError(DWORD Error) { LastError = Error; }
+ULONGLONG WINAPI GetTickCount64(VOID) { return Ticks; }
+
+static BOOL Fail(ULONG Step)
+{
+    if (Failing != Step)
+        return FALSE;
+    LastError = FailError;
+    return TRUE;
+}
+BOOL WINAPI InitOnceExecuteOnce(PINIT_ONCE Once, PINIT_ONCE_FN Function, PVOID Parameter, PVOID *Context)
+{
+    static BOOL Started;
+
+    if (Started)
+        return TRUE;
+    Started = TRUE;
+    return Function(Once, Parameter, Context);
+}
 VOID WINAPI EnterCriticalSection(LPCRITICAL_SECTION Section) { ++Section->RecursionCount; }
-VOID WINAPI LeaveCriticalSection(LPCRITICAL_SECTION Section) { CHECK(Section->RecursionCount-- >= 0); }
+VOID WINAPI LeaveCriticalSection(LPCRITICAL_SECTION Section) { CHECK(--Section->RecursionCount >= 0); }
 VOID WINAPI AcquireSRWLockExclusive(PSRWLOCK Lock) { }
 VOID WINAPI ReleaseSRWLockExclusive(PSRWLOCK Lock) { }
 VOID WINAPI AcquireSRWLockShared(PSRWLOCK Lock) { }
 VOID WINAPI ReleaseSRWLockShared(PSRWLOCK Lock) { }
-BOOL WINAPI SetEvent(HANDLE Event) { return TRUE; }
-HANDLE WINAPI CreateEventW(LPSECURITY_ATTRIBUTES Attributes, BOOL Manual, BOOL State, LPCWSTR Name) { ++OpenHandles; return &OpenHandles; }
+BOOL WINAPI SetEvent(HANDLE Event) { CHECK(IsEvent(Event)); ((TEST_EVENT *)Event)->Signaled = TRUE; return TRUE; }
+BOOL WINAPI ResetEvent(HANDLE Event) { CHECK(IsEvent(Event)); ((TEST_EVENT *)Event)->Signaled = FALSE; return TRUE; }
+HANDLE WINAPI CreateEventA(LPSECURITY_ATTRIBUTES Attributes, BOOL Manual, BOOL State, LPCSTR Name) { return NewEvent(Manual, State); }
+HANDLE WINAPI CreateEventW(LPSECURITY_ATTRIBUTES Attributes, BOOL Manual, BOOL State, LPCWSTR Name) { return NewEvent(Manual, State); }
 INT WINAPI MulDiv(INT Value, INT Factor, INT Divisor) { return Divisor ? (INT)(((LONGLONG)Value * Factor + Divisor / 2) / Divisor) : -1; }
 LPWSTR WINAPI lstrcpynW(LPWSTR Target, LPCWSTR Source, INT Size) { wcsncpy(Target, Source, Size - 1); Target[Size - 1] = 0; return Target; }
-BOOL WINAPI CancelIoEx(HANDLE File, LPOVERLAPPED Overlapped) { return FALSE; }
+BOOL WINAPI GetModuleHandleExW(DWORD Flags, LPCWSTR Name, HMODULE *Module) { return TRUE; }
+HANDLE WINAPI CreateThread(LPSECURITY_ATTRIBUTES Attributes, SIZE_T Stack, LPTHREAD_START_ROUTINE Start, LPVOID Parameter, DWORD Flags, LPDWORD Id) { ++OpenHandles; return &ThreadIdle; }
+HANDLE WINAPI GetCurrentThread(VOID) { return NULL; }
+HRESULT WINAPI SetThreadDescription(HANDLE Thread, PCWSTR Name) { return S_OK; }
+ATOM WINAPI RegisterClassExW(const WNDCLASSEXW *Class) { return 1; }
+HWND WINAPI CreateWindowExW(DWORD ExStyle, LPCWSTR Class, LPCWSTR Name, DWORD Style, INT X, INT Y, INT Width, INT Height, HWND Parent, HMENU Menu, HINSTANCE Instance, LPVOID Parameter) { return (HWND)&ThreadIdle; }
+HDEVNOTIFY WINAPI RegisterDeviceNotificationW(HANDLE Recipient, LPVOID Filter, DWORD Flags) { return NoNotification ? NULL : (HDEVNOTIFY)&ThreadIdle; }
+LRESULT WINAPI DefWindowProcW(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam) { return 0; }
+
+DWORD WINAPI MsgWaitForMultipleObjectsEx(DWORD Count, const HANDLE *Handles, DWORD Milliseconds, DWORD Mask, DWORD Flags)
+{
+    DWORD Index;
+
+    CHECK(xinput_cs.RecursionCount == 0);
+    if (PassTicks)
+    {
+        Ticks += PassTicks;
+        PassTicks = 0;
+        Failing = FailNone;
+    }
+    Run(&WhileWaiting);
+    for (Index = 0; Index < Count; ++Index)
+        CHECK(IsEvent(Handles[Index]) && ((TEST_EVENT *)Handles[Index])->Used);
+    if (++WaitCalls > 100)
+    {
+        CHECK(!"the update thread never rests");
+        longjmp(ThreadIdle, 1);
+    }
+    for (Index = 0; Index < Count; ++Index)
+    {
+        TEST_EVENT *Event = Handles[Index];
+
+        if (Event->Signaled)
+        {
+            Event->Signaled = Event->Manual;
+            Run(&AfterWait);
+            return WAIT_OBJECT_0 + Index;
+        }
+    }
+    longjmp(ThreadIdle, 1);
+}
+
+DWORD WINAPI WaitForSingleObject(HANDLE Handle, DWORD Milliseconds)
+{
+    TEST_EVENT *Event = Handle;
+
+    CHECK(IsEvent(Event));
+    if (CompletingRead && CompletingRead->hEvent == Handle)
+    {
+        CompleteRead(CompletingRead, 0);
+        CompletingRead = NULL;
+    }
+    CHECK(xinput_cs.RecursionCount == 0 || Event->Signaled);
+    if (!Event->Signaled)
+        Pump();
+    if (Event->Signaled)
+        return WAIT_OBJECT_0;
+    CHECK(Milliseconds != INFINITE);
+    ++Waits;
+    return WAIT_TIMEOUT;
+}
+
+BOOL WINAPI CancelIoEx(HANDLE File, LPOVERLAPPED Overlapped)
+{
+    if (Overlapped && Overlapped == PadOf(File)->ReadOverlapped)
+    {
+        if (Overlapped == CompletingRead || Overlapped->Internal != STATUS_PENDING)
+            return FALSE;
+        CompleteRead(Overlapped, STATUS_CANCELLED);
+        return TRUE;
+    }
+    if (!Overlapped || Overlapped != PendingWrite)
+        return FALSE;
+    CancelledWrite = Overlapped;
+    return TRUE;
+}
 
 BOOL WINAPI CloseHandle(HANDLE Handle)
 {
+    if (IsEvent(Handle))
+    {
+        CHECK(((TEST_EVENT *)Handle)->Used);
+        ((TEST_EVENT *)Handle)->Used = FALSE;
+    }
     CHECK(OpenHandles != 0);
     --OpenHandles;
     return TRUE;
@@ -117,15 +248,19 @@ BOOL WINAPI CloseHandle(HANDLE Handle)
 
 HDEVINFO WINAPI SetupDiGetClassDevsW(const GUID *Class, PCWSTR Enumerator, HWND Parent, DWORD Flags)
 {
-    ++Searches;
+    if (IsEqualGUID(Class, &GUID_DEVINTERFACE_HID))
+        ++HidSearches;
     CHECK(Flags == (DIGCF_DEVICEINTERFACE | DIGCF_PRESENT));
-    return IsEqualGUID(Class, &GUID_DEVINTERFACE_HID) ? (HDEVINFO)Pads : (HDEVINFO)&Searches;
+    if (Fail(FailSearch))
+        return INVALID_HANDLE_VALUE;
+    return IsEqualGUID(Class, &GUID_DEVINTERFACE_HID) ? (HDEVINFO)Pads : (HDEVINFO)&HidSearches;
 }
 
 BOOL WINAPI SetupDiEnumDeviceInterfaces(HDEVINFO Set, PSP_DEVINFO_DATA Device, const GUID *Class, DWORD Index, PSP_DEVICE_INTERFACE_DATA Interface)
 {
     ULONG Pad;
 
+    LastError = Set == INVALID_HANDLE_VALUE ? ERROR_INVALID_HANDLE : ERROR_NO_MORE_ITEMS;
     if (Set != (HDEVINFO)Pads)
         return FALSE;
     for (Pad = 0; Pad < ARRAY_SIZE(Pads); ++Pad)
@@ -142,6 +277,8 @@ BOOL WINAPI SetupDiEnumDeviceInterfaces(HDEVINFO Set, PSP_DEVINFO_DATA Device, c
 BOOL WINAPI SetupDiGetDeviceInterfaceDetailW(HDEVINFO Set, PSP_DEVICE_INTERFACE_DATA Interface, PSP_DEVICE_INTERFACE_DETAIL_DATA_W Detail,
                                              DWORD Size, PDWORD Required, PSP_DEVINFO_DATA Device)
 {
+    if (Fail(FailDetail))
+        return FALSE;
     wcscpy(Detail->DevicePath, ((TEST_PAD *)Interface->Reserved)->Path);
     return TRUE;
 }
@@ -153,6 +290,8 @@ HANDLE WINAPI CreateFileW(LPCWSTR Name, DWORD Access, DWORD Share, LPSECURITY_AT
     ULONG Pad;
 
     CHECK((Flags & FILE_FLAG_OVERLAPPED) != 0);
+    if (Fail(FailOpen))
+        return INVALID_HANDLE_VALUE;
     for (Pad = 0; Pad < ARRAY_SIZE(Pads); ++Pad)
     {
         if (Pads[Pad].Present && !_wcsicmp(Name, Pads[Pad].Path))
@@ -171,6 +310,10 @@ BOOL WINAPI ReadFile(HANDLE File, LPVOID Buffer, DWORD Length, LPDWORD Read, LPO
     TEST_PAD *Pad = PadOf(File);
 
     CHECK(Length == Pad->Description.CollectionDesc->InputLength);
+    if (Fail(FailRead))
+        return FALSE;
+    ResetEvent(Overlapped->hEvent);
+    Overlapped->Internal = STATUS_PENDING;
     Pad->ReadBuffer = Buffer;
     Pad->ReadOverlapped = Overlapped;
     LastError = ERROR_IO_PENDING;
@@ -187,6 +330,12 @@ BOOL WINAPI WriteFile(HANDLE File, LPCVOID Buffer, DWORD Length, LPDWORD Done, L
     memcpy(Written, Buffer, min(Length, sizeof(Written)));
     WrittenLength = Length;
     ++Writes;
+    CHECK(!PendingWrite);
+    ResetEvent(Overlapped->hEvent);
+    Overlapped->Internal = STATUS_PENDING;
+    PendingWrite = Overlapped;
+    if (!HoldWrites)
+        CompleteWrite();
     LastError = ERROR_IO_PENDING;
     return FALSE;
 }
@@ -195,28 +344,54 @@ BOOL WINAPI GetOverlappedResult(HANDLE File, LPOVERLAPPED Overlapped, LPDWORD Le
 {
     TEST_PAD *Pad = PadOf(File);
 
-    CHECK(Wait);
     if (Overlapped != Pad->ReadOverlapped)
     {
+        /* Waiting here would keep every other controller waiting too */
+        CHECK(!Wait);
         *Length = WrittenLength;
-        return TRUE;
+        LastError = Overlapped->Internal == STATUS_PENDING ? ERROR_IO_INCOMPLETE : ERROR_GEN_FAILURE;
+        return !Overlapped->Internal;
     }
+    CHECK(Wait);
+    CHECK(Overlapped->Internal != STATUS_PENDING);
     *Length = ReadLength;
-    LastError = ReadError;
-    return !ReadError;
+    LastError = Overlapped->Internal == STATUS_CANCELLED ? ERROR_OPERATION_ABORTED : ReadError;
+    return !LastError;
 }
 
-BOOLEAN NTAPI HidD_GetPreparsedData(HANDLE File, PHIDP_PREPARSED_DATA *Data) { *Data = PadOf(File)->Description.CollectionDesc->PreparsedData; return TRUE; }
+BOOLEAN NTAPI HidD_GetPreparsedData(HANDLE File, PHIDP_PREPARSED_DATA *Data)
+{
+    *Data = NULL;
+    if (Fail(FailDescriptor))
+        return FALSE;
+    *Data = PadOf(File)->Description.CollectionDesc->PreparsedData;
+    return TRUE;
+}
 BOOLEAN NTAPI HidD_FreePreparsedData(PHIDP_PREPARSED_DATA Data) { return TRUE; }
 BOOLEAN NTAPI HidD_GetProductString(HANDLE File, PVOID Buffer, ULONG Length) { return FALSE; }
 BOOLEAN NTAPI HidD_GetFeature(HANDLE File, PVOID Buffer, ULONG Length) { return FALSE; }
-BOOLEAN NTAPI HidD_SetOutputReport(HANDLE File, PVOID Buffer, ULONG Length) { CHECK(!"rumble uses the interrupt channel"); return FALSE; }
+BOOLEAN NTAPI HidD_SetOutputReport(HANDLE File, PVOID Buffer, ULONG Length) { ++OutputReports; return !FailOutputReports; }
 BOOLEAN NTAPI HidD_GetAttributes(HANDLE File, PHIDD_ATTRIBUTES Attributes)
 {
     Attributes->VendorID = 0x045E;
     Attributes->ProductID = 0x02E0;
     Attributes->VersionNumber = 0x0903;
     return PadOf(File) != NULL;
+}
+
+static VOID
+Notify(WPARAM Event, ULONG Pad)
+{
+    union
+    {
+        DEV_BROADCAST_DEVICEINTERFACE_W Interface;
+        WCHAR Space[MAX_PATH];
+    } Message = {{ sizeof(Message), DBT_DEVTYP_DEVICEINTERFACE }};
+
+    Pads[Pad].Present = Event == DBT_DEVICEARRIVAL;
+    Message.Interface.dbcc_classguid = GUID_DEVINTERFACE_HID;
+    wcscpy(Message.Interface.dbcc_name, Pads[Pad].Path);
+    xinput_devnotify_wndproc(NULL, WM_DEVICECHANGE, Event, (LPARAM)&Message);
 }
 
 static VOID
@@ -231,6 +406,7 @@ Deliver(ULONG Index, const UCHAR *Report, ULONG Length)
     memcpy(controllers[Index].hid.input_report_buf, Report, Length);
     ReadLength = Length;
     PadOf(controllers[Index].device)->ReadBuffer = NULL;
+    controllers[Index].hid.read_ovl.Internal = 0;
     read_controller_state(&controllers[Index]);
 }
 
@@ -407,11 +583,391 @@ TestRumble(VOID)
         Vibration.wLeftMotorSpeed = Cases[Index].Left;
         Vibration.wRightMotorSpeed = Cases[Index].Right;
         CHECK(XInputSetState(0, &Vibration) == ERROR_SUCCESS);
+        Pump();
         CHECK(Writes == Index + 1);
         CHECK(WrittenLength == sizeof(Report) && !memcmp(Written, Report, sizeof(Report)));
         CHECK(XInputSetState(0, &Vibration) == ERROR_SUCCESS);
+        Pump();
         CHECK(Writes == Index + 1);
     }
+}
+
+static BOOL
+Sent(UCHAR Strong, UCHAR Weak)
+{
+    return Written[4] == Strong && Written[5] == Weak;
+}
+
+static VOID
+TestLostStop(VOID)
+{
+    XINPUT_VIBRATION Full = { 65535, 65535 }, Stop = {0};
+    struct xinput_controller Usb = {{0}}, Empty;
+
+    CHECK(XInputSetState(0, &Full) == ERROR_SUCCESS);
+    Pump();
+    CHECK(Sent(100, 100));
+    Writes = 0;
+    FailWrites = TRUE;
+    CHECK(XInputSetState(0, &Stop) == ERROR_SUCCESS);
+    CHECK(Writes == 1);
+    FailWrites = FALSE;
+    memset(Written, 0xCC, sizeof(Written));
+    CHECK(XInputSetState(0, &Stop) == ERROR_SUCCESS);
+    CHECK(Writes == 2 && Sent(0, 0));
+    CHECK(XInputSetState(0, &Stop) == ERROR_SUCCESS);
+    CHECK(Writes == 2);
+
+    Usb.enabled = TRUE;
+    Usb.caps.Flags = XINPUT_CAPS_FFB_SUPPORTED;
+    Usb.hid.caps = (HIDP_CAPS){ .OutputReportByteLength = sizeof(Written) };
+    Usb.hid.preparsed = Pads[0].Description.CollectionDesc->PreparsedData;
+    Usb.hid.output_report_buf = calloc(1, sizeof(Written));
+    CHECK(HID_set_state(&Usb, &Full) == ERROR_SUCCESS);
+    FailOutputReports = TRUE;
+    CHECK(HID_set_state(&Usb, &Stop) == ERROR_SUCCESS);
+    FailOutputReports = FALSE;
+    CHECK(OutputReports == 2);
+    CHECK(HID_set_state(&Usb, &Stop) == ERROR_SUCCESS);
+    CHECK(OutputReports == 3);
+    CHECK(HID_set_state(&Usb, &Stop) == ERROR_SUCCESS);
+    CHECK(OutputReports == 3);
+
+    CHECK(HID_set_state(&Usb, &Full) == ERROR_SUCCESS);
+
+    /* A USB gamepad in an empty slot, with the events of that slot */
+    Empty = controllers[2];
+    controllers[2].device = &Pads[2];
+    controllers[2].enabled = TRUE;
+    controllers[2].vibration = Full;
+    controllers[2].caps = Usb.caps;
+    controllers[2].hid = Usb.hid;
+    FailOutputReports = TRUE;
+    XInputEnable(FALSE);
+    FailOutputReports = FALSE;
+    CHECK(OutputReports == 5);
+    XInputEnable(FALSE);
+    CHECK(OutputReports == 6);
+    XInputEnable(FALSE);
+    CHECK(OutputReports == 6);
+    controllers[2] = Empty;
+    XInputEnable(TRUE);
+    Pump();
+    free(Usb.hid.output_report_buf);
+}
+
+static VOID
+TestSlowWrite(VOID)
+{
+    XINPUT_VIBRATION Full = { 65535, 65535 }, Half = { 32768, 32768 }, Weak = { 0, 65535 }, Stop = {0};
+
+    Writes = Waits = 0;
+    HoldWrites = TRUE;
+    CHECK(XInputSetState(0, &Full) == ERROR_SUCCESS);
+    Pump();
+    CHECK(Writes == 1 && !Waits);
+    CHECK(XInputSetState(0, &Half) == ERROR_SUCCESS);
+    CHECK(XInputSetState(0, &Weak) == ERROR_SUCCESS);
+    Pump();
+    CHECK(Writes == 1 && !Waits);
+    if (PendingWrite)
+        CompleteWrite();
+    Pump();
+    CHECK(Writes == 2 && Sent(0, 100));
+    CHECK(XInputSetState(0, &Stop) == ERROR_SUCCESS);
+    CHECK(Writes == 2 && Waits == 1);
+    if (PendingWrite)
+        CompleteWrite();
+    HoldWrites = FALSE;
+    Pump();
+    CHECK(Writes == 3 && Sent(0, 0));
+}
+
+/* A stop is repeated before the update thread knows how the first one ended */
+static VOID
+TestRepeatedStop(VOID)
+{
+    XINPUT_VIBRATION Full = { 65535, 65535 }, Stop = {0};
+    ULONG Failed;
+
+    for (Failed = 0; Failed < 2; ++Failed)
+    {
+        CHECK(XInputSetState(0, &Full) == ERROR_SUCCESS);
+        Pump();
+        Writes = 0;
+        HoldWrites = TRUE;
+        CHECK(XInputSetState(0, &Stop) == ERROR_SUCCESS);
+        CHECK(Writes == 1 && PendingWrite);
+        HoldWrites = FALSE;
+        FailWrites = Failed;
+        if (PendingWrite)
+            CompleteWrite();
+        FailWrites = FALSE;
+        memset(Written, 0xCC, sizeof(Written));
+        CHECK(XInputSetState(0, &Stop) == ERROR_SUCCESS);
+        Pump();
+        CHECK(Writes == 1 + Failed);
+        CHECK(!Failed || Sent(0, 0));
+        CHECK(!Motors[0] && !Motors[1]);
+        CHECK(XInputSetState(0, &Stop) == ERROR_SUCCESS);
+        CHECK(Writes == 1 + Failed);
+
+        /* The other order: the update thread collects the first write after the second request */
+        CHECK(XInputSetState(0, &Full) == ERROR_SUCCESS);
+        Pump();
+        Writes = 0;
+        HoldWrites = TRUE;
+        CHECK(XInputSetState(0, &Stop) == ERROR_SUCCESS);
+        CHECK(XInputSetState(0, &Stop) == ERROR_SUCCESS);
+        CHECK(Writes == 1 && PendingWrite);
+        HoldWrites = FALSE;
+        FailWrites = Failed;
+        if (PendingWrite)
+            CompleteWrite();
+        FailWrites = FALSE;
+        Pump();
+        CHECK(Writes == 1 + Failed && Sent(0, 0));
+        CHECK(!Motors[0] && !Motors[1]);
+    }
+}
+
+/* XInputEnable(FALSE) must be able to repeat its stop as well */
+static VOID
+TestRepeatedDisable(VOID)
+{
+    XINPUT_VIBRATION Full = { 65535, 65535 }, Stop = {0};
+    ULONG Order;
+
+    for (Order = 0; Order < 2; ++Order)
+    {
+        CHECK(XInputSetState(0, &Full) == ERROR_SUCCESS);
+        Pump();
+        Writes = 0;
+        HoldWrites = Order;
+        FailWrites = TRUE;
+        XInputEnable(FALSE);
+        CHECK(Writes == 1);
+        HoldWrites = FALSE;
+        if (PendingWrite)
+            CompleteWrite();
+        FailWrites = FALSE;
+        memset(Written, 0xCC, sizeof(Written));
+        XInputEnable(FALSE);
+        CHECK(Writes == 2 && Sent(0, 0));
+        XInputEnable(FALSE);
+        CHECK(Writes == 2);
+        XInputEnable(TRUE);
+        Pump();
+        CHECK(Writes == 3 && Sent(100, 100));
+        CHECK(XInputSetState(0, &Stop) == ERROR_SUCCESS);
+    }
+}
+
+static VOID
+TestEnable(VOID)
+{
+    XINPUT_VIBRATION Full = { 65535, 65535 }, Weak = { 0, 65535 }, Stop = {0};
+
+    CHECK(XInputSetState(0, &Full) == ERROR_SUCCESS);
+    Pump();
+    XInputEnable(FALSE);
+    CHECK(Sent(0, 0));
+    Writes = 0;
+    CHECK(XInputSetState(0, &Weak) == ERROR_SUCCESS);
+    Pump();
+    CHECK(Writes == 0);
+    XInputEnable(TRUE);
+    Pump();
+    CHECK(Writes == 1 && Sent(0, 100));
+    CHECK(XInputSetState(0, &Stop) == ERROR_SUCCESS);
+    CHECK(Sent(0, 0));
+}
+
+static VOID
+TestPolling(VOID)
+{
+    XINPUT_STATE State;
+    ULONG Index, Before = Opened;
+
+    HidSearches = 0;
+    for (Index = 0; Index < 100; ++Index)
+        CHECK(XInputGetState(3, &State) == ERROR_DEVICE_NOT_CONNECTED);
+    CHECK(HidSearches == 0);
+    CHECK(Opened == Before);
+}
+
+/* A gamepad that could not be opened once is found without another arrival */
+static VOID
+TestFailedOpen(VOID)
+{
+    static const struct { ULONG Step; DWORD Error; } Steps[] =
+    {
+        { FailDescriptor, ERROR_NOT_ENOUGH_MEMORY },
+        { FailOpen, ERROR_SHARING_VIOLATION },
+        { FailOpen, ERROR_NOT_ENOUGH_MEMORY },
+        { FailRead, ERROR_NOT_ENOUGH_MEMORY },
+        { FailSearch, ERROR_NOT_ENOUGH_MEMORY },
+        { FailDetail, ERROR_NOT_ENOUGH_MEMORY }
+    };
+    XINPUT_STATE State;
+    ULONG Index, Poll, Handles = OpenHandles;
+
+    for (Index = 0; Index < ARRAY_SIZE(Steps); ++Index)
+    {
+        Failing = Steps[Index].Step;
+        FailError = Steps[Index].Error;
+        if (Failing == FailSearch || Failing == FailDetail)
+            Pads[0].Present = TRUE;
+        else
+            Notify(DBT_DEVICEARRIVAL, 0);
+        CHECK(XInputGetState(0, &State) == ERROR_DEVICE_NOT_CONNECTED);
+        CHECK(OpenHandles == Handles);
+        Failing = FailNone;
+        HidSearches = 0;
+        for (Poll = 0; Poll < 100; ++Poll)
+            CHECK(XInputGetState(0, &State) == ERROR_DEVICE_NOT_CONNECTED);
+        CHECK(HidSearches == 0);
+        Pump();
+        CHECK(HidSearches == 1);
+        CHECK(XInputGetState(0, &State) == ERROR_SUCCESS);
+        Pump();
+        CHECK(HidSearches == 1);
+        Notify(DBT_DEVICEREMOVECOMPLETE, 0);
+        CHECK(OpenHandles == Handles);
+    }
+    CHECK(XInputGetState(0, &State) == ERROR_DEVICE_NOT_CONNECTED);
+}
+
+/* The reports of one gamepad keep the update thread awake, but don't hold back the search for another one */
+static VOID
+TestFailedOpenWithTraffic(VOID)
+{
+    XINPUT_STATE State;
+
+    Notify(DBT_DEVICEREMOVECOMPLETE, 0);
+    CHECK(XInputGetState(0, &State) == ERROR_DEVICE_NOT_CONNECTED);
+    Failing = FailDescriptor;
+    FailError = ERROR_NOT_ENOUGH_MEMORY;
+    Notify(DBT_DEVICEARRIVAL, 0);
+
+    /* The update thread searches twice when it starts */
+    HidSearches = 0;
+    PassTicks = 1000;
+    ReadLength = 16;
+    CompleteRead(&controllers[1].hid.read_ovl, 0);
+    Pump();
+    CHECK(HidSearches == 2);
+    CHECK(XInputGetState(0, &State) == ERROR_DEVICE_NOT_CONNECTED);
+
+    Failing = FailDescriptor;
+    HidSearches = 0;
+    PassTicks = 2000;
+    CompleteRead(&controllers[1].hid.read_ovl, 0);
+    Pump();
+    CHECK(HidSearches == 3);
+    CHECK(XInputGetState(0, &State) == ERROR_SUCCESS);
+    CHECK(XInputGetState(1, &State) == ERROR_SUCCESS);
+}
+
+/* The system still writes to the request of a removed gamepad until the request is done */
+static VOID
+TestRemovalDuringWrite(ULONG Handles)
+{
+    XINPUT_VIBRATION Full = { 65535, 65535 };
+    XINPUT_STATE State;
+
+    HoldWrites = TRUE;
+    CHECK(XInputSetState(0, &Full) == ERROR_SUCCESS);
+    Pump();
+    Notify(DBT_DEVICEREMOVECOMPLETE, 0);
+    CHECK(XInputGetState(0, &State) == ERROR_DEVICE_NOT_CONNECTED);
+    CHECK(CancelledWrite && CancelledWrite == PendingWrite);
+    CHECK(OpenHandles == Handles + 2);
+    if (PendingWrite)
+        CompleteWrite();
+    HoldWrites = FALSE;
+    /* The update thread may still wait for the write */
+    CHECK(XInputGetState(0, &State) == ERROR_DEVICE_NOT_CONNECTED);
+    CHECK(OpenHandles == Handles + 2);
+    Pump();
+    CHECK(OpenHandles == Handles + 1);
+}
+
+static VOID
+RemoveDuringWait(VOID)
+{
+    XINPUT_STATE State;
+
+    CHECK(PendingWrite != NULL);
+    Failing = FailRead;
+    FailError = ERROR_DEVICE_NOT_CONNECTED;
+    Pads[0].Present = FALSE;
+    XInputEnable(TRUE);
+    CHECK(!controllers[0].device);
+    if (PendingWrite)
+        CompleteWrite();
+    Failing = FailNone;
+    CHECK(XInputGetState(3, &State) == ERROR_DEVICE_NOT_CONNECTED);
+}
+
+/* The update thread waits for a write while another thread closes the gamepad */
+static VOID
+TestRemovalDuringWait(VOID)
+{
+    XINPUT_VIBRATION Full = { 65535, 65535 };
+    ULONG Handles = OpenHandles;
+
+    Notify(DBT_DEVICEARRIVAL, 0);
+    CHECK(XInputSetState(0, &Full) == ERROR_SUCCESS);
+    Pump();
+    HoldWrites = TRUE;
+    WhileWaiting = RemoveDuringWait;
+    XInputEnable(FALSE);
+    CHECK(!WhileWaiting);
+    HoldWrites = FALSE;
+    Pump();
+    CHECK(OpenHandles == Handles);
+}
+
+static VOID
+RestartRead(VOID)
+{
+    EnterCriticalSection(&xinput_cs);
+    controller_disable(&controllers[0]);
+    CHECK(controller_enable(&controllers[0]));
+    LeaveCriticalSection(&xinput_cs);
+}
+
+/* The update thread must not wait for a read inside the lock, nor lose one */
+static VOID
+TestReads(VOID)
+{
+    OVERLAPPED *Read = &controllers[0].hid.read_ovl;
+    XINPUT_STATE State;
+
+    Notify(DBT_DEVICEARRIVAL, 0);
+    ReadLength = 17;
+    CompleteRead(Read, 0);
+    AfterWait = RestartRead;
+    Pump();
+    CHECK(!AfterWait);
+    CHECK(Read->Internal == STATUS_PENDING);
+
+    /* The system cancels a read when the thread that started it ends */
+    CompleteRead(Read, STATUS_CANCELLED);
+    Pump();
+    CHECK(Read->Internal == STATUS_PENDING);
+    CHECK(XInputGetState(0, &State) == ERROR_SUCCESS);
+
+    /* The buffer must stay until the read is done */
+    CompletingRead = Read;
+    EnterCriticalSection(&xinput_cs);
+    controller_disable(&controllers[0]);
+    LeaveCriticalSection(&xinput_cs);
+    CHECK(!CompletingRead);
+    CompletingRead = NULL;
+    Notify(DBT_DEVICEREMOVECOMPLETE, 0);
+    CHECK(XInputGetState(0, &State) == ERROR_DEVICE_NOT_CONNECTED);
 }
 
 int
@@ -419,8 +975,9 @@ main(void)
 {
     UCHAR Report[17];
     XINPUT_STATE State;
-    ULONG Index;
+    ULONG Index, Handles;
 
+    setvbuf(stdout, NULL, _IONBF, 0);
     for (Index = 0; Index < ARRAY_SIZE(Pads); ++Index)
     {
         CHECK(HidP_GetCollectionDescription(Pads[Index].Descriptor, Pads[Index].DescriptorLength, 0, &Pads[Index].Description) == 0);
@@ -429,13 +986,21 @@ main(void)
     }
 
     CHECK(XInputGetState(0, &State) == ERROR_DEVICE_NOT_CONNECTED);
+    Handles = OpenHandles;
     for (Index = 2; Index < ARRAY_SIZE(Pads); ++Index)
-        Pads[Index].Present = TRUE;
+        Notify(DBT_DEVICEARRIVAL, Index);
     CHECK(XInputGetState(0, &State) == ERROR_DEVICE_NOT_CONNECTED);
-    CHECK(OpenHandles == 0);
-    CHECK(Opened == 1);
+    CHECK(OpenHandles == Handles);
 
-    Pads[0].Present = Pads[1].Present = TRUE;
+    /* Unsupported gamepads are not opened again */
+    HidSearches = 0;
+    Index = Opened;
+    Pump();
+    CHECK(HidSearches == 0 && Opened == Index);
+    TestFailedOpen();
+
+    Notify(DBT_DEVICEARRIVAL, 0);
+    Notify(DBT_DEVICEARRIVAL, 1);
     CHECK(XInputGetState(0, &State) == ERROR_SUCCESS);
     CHECK(XInputGetState(1, &State) == ERROR_SUCCESS);
     CHECK(XInputGetState(2, &State) == ERROR_DEVICE_NOT_CONNECTED);
@@ -444,6 +1009,13 @@ main(void)
         TestPedalPad();
         TestAxisPad();
         TestRumble();
+        TestLostStop();
+        TestEnable();
+        TestPolling();
+        TestFailedOpenWithTraffic();
+        TestSlowWrite();
+        TestRepeatedStop();
+        TestRepeatedDisable();
 
         ReadError = ERROR_DEVICE_NOT_CONNECTED;
         Pads[0].Present = FALSE;
@@ -451,11 +1023,34 @@ main(void)
         Deliver(0, Report, sizeof(Report));
         CHECK(XInputGetState(0, &State) == ERROR_DEVICE_NOT_CONNECTED);
         CHECK(XInputGetState(1, &State) == ERROR_SUCCESS);
+        CHECK(OpenHandles == Handles + 1);
+        ReadError = 0;
+        Failing = FailOpen;
+        FailError = ERROR_SHARING_VIOLATION;
+        Notify(DBT_DEVICEARRIVAL, 0);
+        CHECK(XInputGetState(0, &State) == ERROR_DEVICE_NOT_CONNECTED);
+        Failing = FailNone;
+        Pump();
+        CHECK(XInputGetState(0, &State) == ERROR_SUCCESS);
+        TestRemovalDuringWrite(Handles);
+        ReadError = ERROR_DEVICE_NOT_CONNECTED;
         Pads[1].Present = FALSE;
         Deliver(1, Report, 16);
         CHECK(XInputGetState(1, &State) == ERROR_DEVICE_NOT_CONNECTED);
-        CHECK(OpenHandles == 0);
+        CHECK(OpenHandles == Handles);
     }
+    ReadError = 0;
+    TestRemovalDuringWait();
+    TestReads();
+    xinput_devnotify_wndproc(NULL, WM_DEVICECHANGE, DBT_DEVNODES_CHANGED, 0);
+
+    /* Without notifications the update thread keeps searching */
+    NoNotification = TRUE;
+    Pump();
+    Pads[0].Present = TRUE;
+    CHECK(XInputGetState(0, &State) == ERROR_DEVICE_NOT_CONNECTED);
+    Pump();
+    CHECK(XInputGetState(0, &State) == ERROR_SUCCESS);
     printf("%u checks, %u failures\n", Checks, Failures);
     return Failures != 0;
 }

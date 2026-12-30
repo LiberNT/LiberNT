@@ -1,0 +1,48 @@
+/*
+ * PROJECT:     LiberNT Data Driven Disk Cleaner
+ * LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
+ * PURPOSE:     Registered classes
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#pragma makedep register
+
+[
+    helpstring("Data Driven Cleaner"),
+    uuid(c0e13e61-0cc6-11d1-bbb6-0060978b2ae6),
+    threading(both)
+]
+coclass DataDrivenCleaner
+{
+    interface IEmptyVolumeCache;
+}
+
+[
+    helpstring("Temporary Files Cleaner"),
+    uuid(0b2c35d2-c8bc-4470-bfc0-d6bb1235e5ce),
+    threading(both)
+]
+coclass TemporaryFilesCleaner
+{
+    interface IEmptyVolumeCache;
+}
+
+[
+    helpstring("Old Chkdsk Files Texts"),
+    uuid(60f6e464-4def-11d2-b2d9-00c04f8eec8c),
+    threading(both)
+]
+coclass ChkdskTexts
+{
+    interface IPropertyBag;
+}
+
+[
+    helpstring("Temporary Files Texts"),
+    uuid(60f6e465-4def-11d2-b2d9-00c04f8eec8c),
+    threading(both)
+]
+coclass TemporaryFilesTexts
+{
+    interface IPropertyBag;
+}

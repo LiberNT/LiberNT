@@ -51,6 +51,7 @@ add_custom_target(host_tests_build
             -DBUILD_TESTING:BOOL=ON
             -DREACTOS_BINARY_DIR:PATH=${REACTOS_BINARY_DIR}
             -DHOSTWDK_TARGET_NTDDI:STRING=${REACTOS_TARGET_NTDDI}
+            -DLIBERPY_FULL_DICTIONARY:FILEPATH=${LIBERPY_FULL_DICTIONARY}
             ${HOST_TEST_COMPONENT_ARGS}
     COMMAND ${CMAKE_COMMAND} --build ${HOST_TEST_BUILD_DIR} --parallel ${HOST_TEST_JOBS}
     USES_TERMINAL VERBATIM)
@@ -77,6 +78,10 @@ endif()
 
 if(TARGET eventlog_eventlogrpc_s_header)
     add_dependencies(host_tests_build eventlog_eventlogrpc_s_header)
+endif()
+
+if(TARGET windows_gaming_input_private_idl)
+    add_dependencies(host_tests_build windows_gaming_input_private_idl)
 endif()
 
 if(TARGET wineheaders)

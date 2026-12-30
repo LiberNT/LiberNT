@@ -1,280 +1,775 @@
 /*
- * PROJECT:     PAINT for ReactOS
- * LICENSE:     LGPL-2.0-or-later (https://spdx.org/licenses/LGPL-2.0-or-later)
- * PURPOSE:     Chinese (Simplified) resource file
- * TRANSLATORS: Copyright 2011 Song Fuchang (0xfc) <sfc_0@yahoo.com.cn>
- *              Copyright 2014-2015 Henry Tang Ih <henrytang2@hotmail.com>
- *              Copyright 2017 Luke Luo <njlyf2011@hotmail.com>
- *              Copyright 2021 Wu Haotian <rigoligo03@gmail.com>
+ * PROJECT:     LiberNT Paint
+ * LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
+ * PURPOSE:     Chinese (Simplified) resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
 
-//IDB_FONTSTOOLBAR BITMAP "img/fontstoolbar-zh-CN.bmp"
-
-ID_MENU MENU
+IDM_MAIN MENU
 BEGIN
     POPUP "文件(&F)"
     BEGIN
-        MENUITEM "新建(&N)\tCtrl+N", IDM_FILENEW
-        MENUITEM "打开(&O)...\tCtrl+O", IDM_FILEOPEN
-        MENUITEM "保存(&S)\tCtrl+S", IDM_FILESAVE
-        MENUITEM "另存为(&A)...", IDM_FILESAVEAS
+        MENUITEM "新建(&N)\tCtrl+N", CMD_NEW
+        MENUITEM "打开(&O)...\tCtrl+O", CMD_OPEN
         MENUITEM SEPARATOR
-        MENUITEM "从扫描仪或照相机导入...", IDM_FILEFROMSCANNERORCAMERA
+        MENUITEM "保存(&S)\tCtrl+S", CMD_SAVE
+        MENUITEM "另存为(&A)...\tCtrl+Shift+S", CMD_SAVE_AS
+        MENUITEM "导出(&E)...\tCtrl+Shift+E", CMD_EXPORT
         MENUITEM SEPARATOR
-        MENUITEM "页面视图", IDM_FILEPAGEVIEW
-        MENUITEM "页面设置...", IDM_FILEPAGESETUP
-        MENUITEM "打印(&P)...\tCtrl+P", IDM_FILEPRINT
+        MENUITEM "打印(&P)...\tCtrl+P", CMD_PRINT
+        MENUITEM "设为桌面背景(&D)", CMD_WALLPAPER
         MENUITEM SEPARATOR
-        MENUITEM "发送...", IDM_FILESEND
-        MENUITEM SEPARATOR
-        MENUITEM "保存为壁纸（平铺）", IDM_FILEASWALLPAPERPLANE
-        MENUITEM "保存为壁纸（居中）", IDM_FILEASWALLPAPERCENTERED
-        MENUITEM "保存为壁纸（拉伸）", IDM_FILEASWALLPAPERSTRETCHED
-        MENUITEM SEPARATOR
-        MENUITEM "最近使用过的文件", IDM_FILEMOSTRECENTLYUSEDFILE, GRAYED
-        MENUITEM SEPARATOR
-        MENUITEM "退出(&X)\tAlt+F4", IDM_FILEEXIT
+        MENUITEM "关闭图片(&C)\tCtrl+W", CMD_CLOSE
+        MENUITEM "退出(&X)\tAlt+F4", CMD_EXIT
     END
     POPUP "编辑(&E)"
     BEGIN
-        MENUITEM "撤销(&U)\tCtrl+Z", IDM_EDITUNDO
-        MENUITEM "重来(&R)\tCtrl+Y", IDM_EDITREDO
+        MENUITEM "撤销(&U)\tCtrl+Z", CMD_UNDO
+        MENUITEM "重做(&R)\tCtrl+Y", CMD_REDO
         MENUITEM SEPARATOR
-        MENUITEM "剪切(&T)\tCtrl+X", IDM_EDITCUT
-        MENUITEM "复制(&C)\tCtrl+C", IDM_EDITCOPY
-        MENUITEM "粘贴(&P)\tCtrl+V", IDM_EDITPASTE
+        MENUITEM "剪切(&T)\tCtrl+X", CMD_CUT
+        MENUITEM "复制(&C)\tCtrl+C", CMD_COPY
+        MENUITEM "复制合并(&M)\tCtrl+Shift+C", CMD_COPY_MERGED
+        MENUITEM "粘贴(&P)\tCtrl+V", CMD_PASTE
+        MENUITEM "清除(&L)\tDel", CMD_CLEAR
         MENUITEM SEPARATOR
-        MENUITEM "裁剪选中区域(&S)", IDM_CROPSELECTION
-        MENUITEM "删除选中区域(&L)\tDel", IDM_EDITDELETESELECTION
-        MENUITEM "反转选择(&I)", IDM_EDITINVERTSELECTION
-        MENUITEM "全部选择(&A)\tCtrl+A", IDM_EDITSELECTALL
+        MENUITEM "用绘图色填充(&F)\tCtrl+Backspace", CMD_FILL
+        MENUITEM "用第二色填充(&E)\tCtrl+Shift+Backspace", CMD_FILL_SECOND
+        MENUITEM "用图案填充(&N)", CMD_PATTERN_FILL
+        MENUITEM "将选区用作图案(&G)", CMD_PATTERN_SET
+        MENUITEM "将选区用作笔尖(&I)", CMD_TIP_SET
+        MENUITEM "描边(&O)...", CMD_EFFECT_FIRST + 32
         MENUITEM SEPARATOR
-        MENUITEM "复制到(&O)...", IDM_EDITCOPYTO
-        MENUITEM "从...粘贴(&F)", IDM_EDITPASTEFROM
-    END
-    POPUP "查看(&V)"
-    BEGIN
-        MENUITEM "工具箱(&T)\tCtrl+T", IDM_VIEWTOOLBOX, CHECKED
-        MENUITEM "调色板(&C)\tCtrl+L", IDM_VIEWCOLORPALETTE, CHECKED
-        MENUITEM "状态栏(&S)", IDM_VIEWSTATUSBAR, CHECKED
-        MENUITEM "文字工具栏(&E)", IDM_FORMATICONBAR, CHECKED, GRAYED
+        MENUITEM "自由变换(&A)\tCtrl+T", CMD_TRANSFORM
         MENUITEM SEPARATOR
-        POPUP "缩放(&Z)"
-        BEGIN
-            POPUP "用户定义(&U)"
-            BEGIN
-                MENUITEM "12.5%", IDM_VIEWZOOM125
-                MENUITEM "25%", IDM_VIEWZOOM25
-                MENUITEM "50%", IDM_VIEWZOOM50
-                MENUITEM "100%", IDM_VIEWZOOM100
-                MENUITEM "200%", IDM_VIEWZOOM200
-                MENUITEM "400%", IDM_VIEWZOOM400
-                MENUITEM "800%", IDM_VIEWZOOM800
-            END
-            MENUITEM SEPARATOR
-            MENUITEM "显示网格(&G)\tCtrl+G", IDM_VIEWSHOWGRID
-            MENUITEM "显示缩略图(&H)", IDM_VIEWSHOWMINIATURE
-        END
-        MENUITEM "全屏显示(&F)\tCtrl+F", IDM_VIEWFULLSCREEN
+        MENUITEM "交换颜色(&S)\tX", CMD_SWAP
+        MENUITEM "黑白默认颜色(&B)\tD", CMD_DEFAULT_COLORS
     END
     POPUP "图像(&I)"
     BEGIN
-        MENUITEM "旋转/镜像...(&M)\tCtrl+R", IDM_IMAGEROTATEMIRROR
-        MENUITEM "拉伸/倾斜...(&S)\tCtrl+W", IDM_IMAGESTRETCHSKEW
-        MENUITEM "剪裁(&R)", IDM_IMAGECROP
-        MENUITEM "反色(&I)\tCtrl+I", IDM_IMAGEINVERTCOLORS
-        MENUITEM "属性(&A)...\tCtrl+E", IDM_IMAGEATTRIBUTES
-        MENUITEM "删除图像(&C)\tCtrl+Shft+N", IDM_IMAGEDELETEIMAGE
-        MENUITEM "不透明处理(&D)", IDM_IMAGEDRAWOPAQUE
+        MENUITEM "调整大小(&R)...\tCtrl+R", CMD_RESIZE
+        MENUITEM "画布大小(&C)...\tCtrl+Shift+R", CMD_CANVAS_SIZE
+        MENUITEM "裁剪到选区(&O)", CMD_CROP
+        MENUITEM "修剪空白边缘(&T)", CMD_TRIM
+        MENUITEM SEPARATOR
+        MENUITEM "向右旋转(&G)", CMD_TURN_RIGHT
+        MENUITEM "向左旋转(&L)", CMD_TURN_LEFT
+        MENUITEM "旋转 180°(&1)", CMD_TURN_HALF
+        MENUITEM "按角度旋转(&Y)...", CMD_EFFECT_FIRST + 34
+        MENUITEM "水平翻转(&H)", CMD_FLIP_H
+        MENUITEM "垂直翻转(&V)", CMD_FLIP_V
+        MENUITEM SEPARATOR
+        POPUP "调整颜色(&A)"
+        BEGIN
+            MENUITEM "亮度与对比度(&B)...", CMD_EFFECT_FIRST + 1
+            MENUITEM "色阶(&L)...\tCtrl+L", CMD_EFFECT_FIRST + 2
+            MENUITEM "曲线(&C)...\tCtrl+M", CMD_EFFECT_FIRST + 3
+            MENUITEM "曝光度(&E)...", CMD_EFFECT_FIRST + 4
+            MENUITEM SEPARATOR
+            MENUITEM "自然饱和度(&V)...", CMD_EFFECT_FIRST + 5
+            MENUITEM "色相与饱和度(&H)...\tCtrl+U", CMD_EFFECT_FIRST + 6
+            MENUITEM "色彩平衡(&O)...\tCtrl+B", CMD_EFFECT_FIRST + 7
+            MENUITEM "黑白(&A)...", CMD_EFFECT_FIRST + 8
+            MENUITEM "照片滤镜(&P)...", CMD_EFFECT_FIRST + 9
+            MENUITEM "渐变映射(&G)...", CMD_EFFECT_FIRST + 10
+            MENUITEM "通道混合器(&M)...", CMD_EFFECT_FIRST + 35
+            MENUITEM "可选颜色(&S)...", CMD_EFFECT_FIRST + 36
+            MENUITEM SEPARATOR
+            MENUITEM "阴影/高光(&D)...", CMD_EFFECT_FIRST + 37
+            MENUITEM "清晰度(&Y)...", CMD_EFFECT_FIRST + 38
+            MENUITEM SEPARATOR
+            MENUITEM "色调分离(&T)...", CMD_EFFECT_FIRST + 11
+            MENUITEM "阈值(&Z)...", CMD_EFFECT_FIRST + 12
+            MENUITEM SEPARATOR
+            MENUITEM "自动色调(&N)\tCtrl+Shift+L", CMD_AUTO_TONE
+            MENUITEM "自动对比度", CMD_AUTO_CONTRAST
+            MENUITEM "反相(&I)\tCtrl+I", CMD_INVERT
+            MENUITEM "去色(&R)\tCtrl+Shift+U", CMD_GRAY
+        END
+        POPUP "滤镜(&F)"
+        BEGIN
+            MENUITEM "重复上次滤镜(&L)\tCtrl+Alt+F", CMD_REPEAT_FILTER
+            MENUITEM SEPARATOR
+            MENUITEM "高斯模糊(&G)...", CMD_EFFECT_FIRST + 14
+            MENUITEM "动感模糊(&M)...", CMD_EFFECT_FIRST + 15
+            MENUITEM "缩放模糊(&Z)...", CMD_EFFECT_FIRST + 16
+            MENUITEM "镜头模糊(&E)...", CMD_EFFECT_FIRST + 40
+            MENUITEM "表面模糊(&A)...", CMD_EFFECT_FIRST + 39
+            MENUITEM SEPARATOR
+            MENUITEM "锐化(&S)...", CMD_EFFECT_FIRST + 17
+            MENUITEM "高反差保留(&H)...", CMD_EFFECT_FIRST + 18
+            MENUITEM SEPARATOR
+            MENUITEM "添加杂色(&N)...", CMD_EFFECT_FIRST + 19
+            MENUITEM "胶片颗粒(&R)...", CMD_EFFECT_FIRST + 44
+            MENUITEM "中间值(&D)...", CMD_EFFECT_FIRST + 20
+            MENUITEM SEPARATOR
+            MENUITEM "像素化(&P)...", CMD_EFFECT_FIRST + 21
+            MENUITEM "浮雕(&B)...", CMD_EFFECT_FIRST + 22
+            MENUITEM "查找边缘(&F)...", CMD_EFFECT_FIRST + 23
+            MENUITEM "暗角(&V)...", CMD_EFFECT_FIRST + 24
+            MENUITEM "发光(&O)...", CMD_EFFECT_FIRST + 43
+            MENUITEM "油画(&I)...", CMD_EFFECT_FIRST + 41
+            MENUITEM "半调图案(&T)...", CMD_EFFECT_FIRST + 42
+            MENUITEM "云彩(&C)...", CMD_EFFECT_FIRST + 25
+        END
     END
-    POPUP "颜色(&C)"
+    POPUP "图层(&L)"
     BEGIN
-        MENUITEM "编辑调色板(&E)...", IDM_COLORSEDITPALETTE
+        MENUITEM "新建图层(&N)\tCtrl+Shift+N", CMD_LAYER_NEW
+        MENUITEM "复制图层(&U)\tCtrl+J", CMD_LAYER_COPY
+        MENUITEM "剪切到新图层(&X)\tCtrl+Shift+J", CMD_LAYER_CUT
+        MENUITEM "盖印可见图层(&S)\tCtrl+Shift+Alt+E", CMD_LAYER_STAMP
+        MENUITEM "删除图层(&D)", CMD_LAYER_DELETE
+        MENUITEM "重命名(&R)...\tF2", CMD_LAYER_RENAME
         MENUITEM SEPARATOR
-        MENUITEM "现代调色板", IDM_COLORSMODERNPALETTE
-        MENUITEM "传统调色板", IDM_COLORSOLDPALETTE
-        MENUITEM "灰度调色板", IDM_COLORSGRAYSCALE
-        MENUITEM "单色调色板", IDM_COLORSMONOCHROME
+        POPUP "新建调整图层(&J)"
+        BEGIN
+            MENUITEM "亮度与对比度(&B)...", CMD_ADJUST_FIRST + 1
+            MENUITEM "色阶(&L)...", CMD_ADJUST_FIRST + 2
+            MENUITEM "曲线(&C)...", CMD_ADJUST_FIRST + 3
+            MENUITEM "曝光度(&E)...", CMD_ADJUST_FIRST + 4
+            MENUITEM SEPARATOR
+            MENUITEM "自然饱和度(&V)...", CMD_ADJUST_FIRST + 5
+            MENUITEM "色相与饱和度(&H)...", CMD_ADJUST_FIRST + 6
+            MENUITEM "色彩平衡(&O)...", CMD_ADJUST_FIRST + 7
+            MENUITEM "黑白(&A)...", CMD_ADJUST_FIRST + 8
+            MENUITEM "照片滤镜(&P)...", CMD_ADJUST_FIRST + 9
+            MENUITEM "渐变映射(&G)...", CMD_ADJUST_FIRST + 10
+            MENUITEM "通道混合器(&M)...", CMD_ADJUST_FIRST + 35
+            MENUITEM "可选颜色(&S)...", CMD_ADJUST_FIRST + 36
+            MENUITEM SEPARATOR
+            MENUITEM "色调分离(&T)...", CMD_ADJUST_FIRST + 11
+            MENUITEM "阈值(&Z)...", CMD_ADJUST_FIRST + 12
+            MENUITEM "反相(&I)", CMD_ADJUST_FIRST + 13
+        END
+        MENUITEM "编辑调整(&E)...", CMD_ADJUST_EDIT
+        POPUP "蒙版(&K)"
+        BEGIN
+            MENUITEM "添加，显示全部或选区(&S)", CMD_MASK_SHOW
+            MENUITEM "添加，隐藏全部或选区(&H)", CMD_MASK_HIDE
+            MENUITEM SEPARATOR
+            MENUITEM "在蒙版上绘画(&P)", CMD_MASK_EDIT
+            MENUITEM "关闭(&T)", CMD_MASK_OFF
+            MENUITEM "反相(&I)", CMD_MASK_INVERT
+            MENUITEM SEPARATOR
+            MENUITEM "应用(&A)", CMD_MASK_APPLY
+            MENUITEM "删除(&D)", CMD_MASK_DELETE
+        END
+        MENUITEM "编组(&G)\tCtrl+G", CMD_LAYER_GROUP
+        MENUITEM "取消编组(&A)\tCtrl+Shift+G", CMD_LAYER_UNGROUP
+        MENUITEM "剪贴到下方图层(&C)\tCtrl+Alt+G", CMD_LAYER_CLIP
+        MENUITEM "锁定透明像素(&L)", CMD_LAYER_LOCK
+        POPUP "图层效果(&Y)"
+        BEGIN
+            MENUITEM "投影(&D)...", CMD_EFFECT_FIRST + 33
+            MENUITEM "内阴影(&I)...", CMD_EFFECT_FIRST + 45
+            MENUITEM "外发光(&G)...", CMD_EFFECT_FIRST + 46
+            MENUITEM "颜色叠加(&C)...", CMD_EFFECT_FIRST + 47
+        END
+        MENUITEM SEPARATOR
+        POPUP "混合模式(&B)"
+        BEGIN
+            MENUITEM "穿透", CMD_BLEND_FIRST + 26
+            MENUITEM "正常", CMD_BLEND_FIRST
+            MENUITEM "正片叠底", CMD_BLEND_FIRST + 1
+            MENUITEM "滤色", CMD_BLEND_FIRST + 2
+            MENUITEM "叠加", CMD_BLEND_FIRST + 3
+            MENUITEM "柔光", CMD_BLEND_FIRST + 4
+            MENUITEM "强光", CMD_BLEND_FIRST + 5
+            MENUITEM "变暗", CMD_BLEND_FIRST + 6
+            MENUITEM "变亮", CMD_BLEND_FIRST + 7
+            MENUITEM "颜色减淡", CMD_BLEND_FIRST + 8
+            MENUITEM "颜色加深", CMD_BLEND_FIRST + 9
+            MENUITEM "差值", CMD_BLEND_FIRST + 10
+            MENUITEM "添加", CMD_BLEND_FIRST + 11
+            MENUITEM SEPARATOR
+            MENUITEM "线性加深", CMD_BLEND_FIRST + 12
+            MENUITEM "亮光", CMD_BLEND_FIRST + 13
+            MENUITEM "线性光", CMD_BLEND_FIRST + 14
+            MENUITEM "点光", CMD_BLEND_FIRST + 15
+            MENUITEM "实色混合", CMD_BLEND_FIRST + 16
+            MENUITEM "较暗颜色", CMD_BLEND_FIRST + 17
+            MENUITEM "较亮颜色", CMD_BLEND_FIRST + 18
+            MENUITEM "排除", CMD_BLEND_FIRST + 19
+            MENUITEM "减去", CMD_BLEND_FIRST + 20
+            MENUITEM "划分", CMD_BLEND_FIRST + 21
+            MENUITEM "色相", CMD_BLEND_FIRST + 22
+            MENUITEM "饱和度", CMD_BLEND_FIRST + 23
+            MENUITEM "颜色", CMD_BLEND_FIRST + 24
+            MENUITEM "明度", CMD_BLEND_FIRST + 25
+        END
+        POPUP "不透明度(&O)"
+        BEGIN
+            MENUITEM "100%", CMD_LAYER_OPACITY_FIRST + 9
+            MENUITEM "90%", CMD_LAYER_OPACITY_FIRST + 8
+            MENUITEM "80%", CMD_LAYER_OPACITY_FIRST + 7
+            MENUITEM "70%", CMD_LAYER_OPACITY_FIRST + 6
+            MENUITEM "60%", CMD_LAYER_OPACITY_FIRST + 5
+            MENUITEM "50%", CMD_LAYER_OPACITY_FIRST + 4
+            MENUITEM "40%", CMD_LAYER_OPACITY_FIRST + 3
+            MENUITEM "30%", CMD_LAYER_OPACITY_FIRST + 2
+            MENUITEM "20%", CMD_LAYER_OPACITY_FIRST + 1
+            MENUITEM "10%", CMD_LAYER_OPACITY_FIRST
+        END
+        MENUITEM SEPARATOR
+        MENUITEM "上移(&P)", CMD_LAYER_UP
+        MENUITEM "下移(&W)", CMD_LAYER_DOWN
+        MENUITEM "水平翻转(&H)", CMD_LAYER_FLIP_H
+        MENUITEM "垂直翻转(&V)", CMD_LAYER_FLIP_V
+        MENUITEM SEPARATOR
+        MENUITEM "向下合并(&M)\tCtrl+E", CMD_LAYER_MERGE
+        MENUITEM "拼合图片(&F)", CMD_LAYER_FLATTEN
     END
-    POPUP "帮助(&H)"
+    POPUP "选择(&S)"
     BEGIN
-        MENUITEM "帮助主题(&H)", IDM_HELPHELPTOPICS
+        MENUITEM "全选(&A)\tCtrl+A", CMD_SELECT_ALL
+        MENUITEM "取消选择(&D)\tCtrl+D", CMD_SELECT_NONE
+        MENUITEM "重新选择(&R)\tCtrl+Shift+D", CMD_RESELECT
+        MENUITEM "反选(&I)\tCtrl+Shift+I", CMD_SELECT_INVERT
+        MENUITEM "快速蒙版(&Q)\tQ", CMD_QUICK_MASK
         MENUITEM SEPARATOR
-        MENUITEM "系统信息(&I)", IDM_HELPINFO
+        MENUITEM "色彩范围(&N)...", CMD_EFFECT_FIRST + 31
+        MENUITEM "图层像素(&L)", CMD_SELECT_LAYER
+        MENUITEM "图层蒙版(&M)", CMD_SELECT_MASK
+        MENUITEM SEPARATOR
+        MENUITEM "羽化(&F)...\tShift+F6", CMD_EFFECT_FIRST + 26
+        MENUITEM "扩展(&E)...", CMD_EFFECT_FIRST + 27
+        MENUITEM "收缩(&C)...", CMD_EFFECT_FIRST + 28
+        MENUITEM "边界(&B)...", CMD_EFFECT_FIRST + 29
+        MENUITEM "平滑(&S)...", CMD_EFFECT_FIRST + 30
     END
-END
-
-ID_POPUPMENU MENU
-BEGIN
-    POPUP "弹出菜单 #0"
+    POPUP "视图(&V)"
     BEGIN
-        MENUITEM "剪切(&T)\tCtrl+X", IDM_EDITCUT
-        MENUITEM "复制(&C)\tCtrl+C", IDM_EDITCOPY
-        MENUITEM "粘贴(&P)\tCtrl+V", IDM_EDITPASTE
+        MENUITEM "放大(&I)\tCtrl++", CMD_ZOOM_IN
+        MENUITEM "缩小(&O)\tCtrl+-", CMD_ZOOM_OUT
+        MENUITEM "实际大小(&A)\tCtrl+1", CMD_ZOOM_FULL
+        MENUITEM "适合窗口(&F)\tCtrl+0", CMD_ZOOM_FIT
         MENUITEM SEPARATOR
-        MENUITEM "裁剪选定区域(&S)", IDM_CROPSELECTION
-        MENUITEM "删除选中区域(&L)\tDel", IDM_EDITDELETESELECTION
-        MENUITEM "全部选择(&A)\tCtrl+A", IDM_EDITSELECTALL
+        MENUITEM "向左旋转视图(&L)", CMD_ROTATE_LEFT
+        MENUITEM "向右旋转视图(&R)", CMD_ROTATE_RIGHT
+        MENUITEM "重置旋转(&T)", CMD_ROTATE_RESET
         MENUITEM SEPARATOR
-        MENUITEM "复制到(&O)...", IDM_EDITCOPYTO
-        MENUITEM "从...粘贴(&F)", IDM_EDITPASTEFROM
+        MENUITEM "像素网格(&G)", CMD_PIXEL_GRID
+        POPUP "参考线与网格(&U)"
+        BEGIN
+            MENUITEM "垂直参考线(&V)", CMD_GUIDE_FIRST
+            MENUITEM "水平参考线(&H)", CMD_GUIDE_FIRST + 1
+            MENUITEM "沿选区生成参考线(&S)", CMD_GUIDE_SELECTION
+            MENUITEM "清除参考线(&C)", CMD_GUIDE_CLEAR
+            MENUITEM SEPARATOR
+            MENUITEM "显示网格(&G)", CMD_GRID
+            MENUITEM "吸附(&N)", CMD_SNAP
+        END
+        POPUP "镜像绘画(&P)"
+        BEGIN
+            MENUITEM "关闭(&O)", CMD_MIRROR_FIRST
+            MENUITEM "左右(&L)", CMD_MIRROR_FIRST + 1
+            MENUITEM "上下(&T)", CMD_MIRROR_FIRST + 2
+            MENUITEM "双向(&B)", CMD_MIRROR_FIRST + 3
+        END
         MENUITEM SEPARATOR
-        MENUITEM "旋转/镜像...(&M)\tCtrl+R", IDM_IMAGEROTATEMIRROR
-        MENUITEM "拉伸/倾斜...(&S)\tCtrl+W", IDM_IMAGESTRETCHSKEW
-        MENUITEM "反色(&I)\tCtrl+I", IDM_IMAGEINVERTCOLORS
+        MENUITEM "关于画图(&B)", CMD_ABOUT
     END
 END
 
-ID_ACCELERATORS ACCELERATORS
+IDM_BLEND MENU
 BEGIN
-    "^N", IDM_FILENEW
-    "^O", IDM_FILEOPEN
-    "^S", IDM_FILESAVE
-    "^Z", IDM_EDITUNDO
-    "^Y", IDM_EDITREDO
-    "^X", IDM_EDITCUT
-    "^C", IDM_EDITCOPY
-    "^V", IDM_EDITPASTE
-    VK_DELETE, IDM_EDITDELETESELECTION, VIRTKEY
-    "^A", IDM_EDITSELECTALL
-    "^T", IDM_VIEWTOOLBOX
-    "^L", IDM_VIEWCOLORPALETTE
-    "^G", IDM_VIEWSHOWGRID
-    "^F", IDM_VIEWFULLSCREEN
-    "^R", IDM_IMAGEROTATEMIRROR
-    "^W", IDM_IMAGESTRETCHSKEW
-    "^I", IDM_IMAGEINVERTCOLORS
-    "^E", IDM_IMAGEATTRIBUTES
-    "N", IDM_IMAGEDELETEIMAGE, CONTROL, SHIFT, VIRTKEY
-    VK_ADD, IDM_CTRL_PLUS, CONTROL, VIRTKEY
-    VK_SUBTRACT, IDM_CTRL_MINUS, CONTROL, VIRTKEY
-    VK_OEM_PLUS, IDM_CTRL_PLUS, CONTROL, VIRTKEY
-    VK_OEM_MINUS, IDM_CTRL_MINUS, CONTROL, VIRTKEY
+    POPUP ""
+    BEGIN
+        MENUITEM "穿透", CMD_BLEND_FIRST + 26
+        MENUITEM "正常", CMD_BLEND_FIRST
+        MENUITEM "正片叠底", CMD_BLEND_FIRST + 1
+        MENUITEM "滤色", CMD_BLEND_FIRST + 2
+        MENUITEM "叠加", CMD_BLEND_FIRST + 3
+        MENUITEM "柔光", CMD_BLEND_FIRST + 4
+        MENUITEM "强光", CMD_BLEND_FIRST + 5
+        MENUITEM "变暗", CMD_BLEND_FIRST + 6
+        MENUITEM "变亮", CMD_BLEND_FIRST + 7
+        MENUITEM "颜色减淡", CMD_BLEND_FIRST + 8
+        MENUITEM "颜色加深", CMD_BLEND_FIRST + 9
+        MENUITEM "差值", CMD_BLEND_FIRST + 10
+        MENUITEM "添加", CMD_BLEND_FIRST + 11
+        MENUITEM SEPARATOR
+        MENUITEM "线性加深", CMD_BLEND_FIRST + 12
+        MENUITEM "亮光", CMD_BLEND_FIRST + 13
+        MENUITEM "线性光", CMD_BLEND_FIRST + 14
+        MENUITEM "点光", CMD_BLEND_FIRST + 15
+        MENUITEM "实色混合", CMD_BLEND_FIRST + 16
+        MENUITEM "较暗颜色", CMD_BLEND_FIRST + 17
+        MENUITEM "较亮颜色", CMD_BLEND_FIRST + 18
+        MENUITEM "排除", CMD_BLEND_FIRST + 19
+        MENUITEM "减去", CMD_BLEND_FIRST + 20
+        MENUITEM "划分", CMD_BLEND_FIRST + 21
+        MENUITEM "色相", CMD_BLEND_FIRST + 22
+        MENUITEM "饱和度", CMD_BLEND_FIRST + 23
+        MENUITEM "颜色", CMD_BLEND_FIRST + 24
+        MENUITEM "明度", CMD_BLEND_FIRST + 25
+        MENUITEM SEPARATOR
+        POPUP "不透明度(&O)"
+        BEGIN
+            MENUITEM "100%", CMD_LAYER_OPACITY_FIRST + 9
+            MENUITEM "90%", CMD_LAYER_OPACITY_FIRST + 8
+            MENUITEM "80%", CMD_LAYER_OPACITY_FIRST + 7
+            MENUITEM "70%", CMD_LAYER_OPACITY_FIRST + 6
+            MENUITEM "60%", CMD_LAYER_OPACITY_FIRST + 5
+            MENUITEM "50%", CMD_LAYER_OPACITY_FIRST + 4
+            MENUITEM "40%", CMD_LAYER_OPACITY_FIRST + 3
+            MENUITEM "30%", CMD_LAYER_OPACITY_FIRST + 2
+            MENUITEM "20%", CMD_LAYER_OPACITY_FIRST + 1
+            MENUITEM "10%", CMD_LAYER_OPACITY_FIRST
+        END
+    END
 END
 
-IDD_MIRRORROTATE DIALOGEX 100, 100, 180, 100
+IDM_SHAPE MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "直线", CMD_SHAPE_FIRST
+        MENUITEM "箭头", CMD_SHAPE_FIRST + 1
+        MENUITEM "矩形", CMD_SHAPE_FIRST + 2
+        MENUITEM "圆角矩形", CMD_SHAPE_FIRST + 3
+        MENUITEM "椭圆", CMD_SHAPE_FIRST + 4
+        MENUITEM "三角形", CMD_SHAPE_FIRST + 5
+        MENUITEM "菱形", CMD_SHAPE_FIRST + 6
+        MENUITEM "六边形", CMD_SHAPE_FIRST + 7
+        MENUITEM "星形", CMD_SHAPE_FIRST + 8
+        MENUITEM SEPARATOR
+        MENUITEM "轮廓", CMD_SHAPE_MODE_FIRST
+        MENUITEM "填充", CMD_SHAPE_MODE_FIRST + 1
+        MENUITEM "填充并描边", CMD_SHAPE_MODE_FIRST + 2
+    END
+END
+
+IDM_SIZE MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "1 像素", CMD_SIZE_FIRST
+        MENUITEM "2 像素", CMD_SIZE_FIRST + 1
+        MENUITEM "3 像素", CMD_SIZE_FIRST + 2
+        MENUITEM "5 像素", CMD_SIZE_FIRST + 3
+        MENUITEM "8 像素", CMD_SIZE_FIRST + 4
+        MENUITEM "12 像素", CMD_SIZE_FIRST + 5
+        MENUITEM "20 像素", CMD_SIZE_FIRST + 6
+        MENUITEM "32 像素", CMD_SIZE_FIRST + 7
+        MENUITEM "48 像素", CMD_SIZE_FIRST + 8
+        MENUITEM "80 像素", CMD_SIZE_FIRST + 9
+        MENUITEM "120 像素", CMD_SIZE_FIRST + 10
+        MENUITEM "200 像素", CMD_SIZE_FIRST + 11
+        MENUITEM "300 像素", CMD_SIZE_FIRST + 12
+        MENUITEM "500 像素", CMD_SIZE_FIRST + 13
+    END
+END
+
+IDM_OPACITY MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "100%", CMD_OPACITY_FIRST + 9
+        MENUITEM "90%", CMD_OPACITY_FIRST + 8
+        MENUITEM "80%", CMD_OPACITY_FIRST + 7
+        MENUITEM "70%", CMD_OPACITY_FIRST + 6
+        MENUITEM "60%", CMD_OPACITY_FIRST + 5
+        MENUITEM "50%", CMD_OPACITY_FIRST + 4
+        MENUITEM "40%", CMD_OPACITY_FIRST + 3
+        MENUITEM "30%", CMD_OPACITY_FIRST + 2
+        MENUITEM "20%", CMD_OPACITY_FIRST + 1
+        MENUITEM "10%", CMD_OPACITY_FIRST
+    END
+END
+
+IDM_TOLERANCE MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "0", CMD_TOLERANCE_FIRST
+        MENUITEM "8", CMD_TOLERANCE_FIRST + 1
+        MENUITEM "16", CMD_TOLERANCE_FIRST + 2
+        MENUITEM "32", CMD_TOLERANCE_FIRST + 3
+        MENUITEM "64", CMD_TOLERANCE_FIRST + 4
+        MENUITEM "128", CMD_TOLERANCE_FIRST + 5
+    END
+END
+
+IDM_HARDNESS MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "100%", CMD_HARDNESS_FIRST + 4
+        MENUITEM "75%", CMD_HARDNESS_FIRST + 3
+        MENUITEM "50%", CMD_HARDNESS_FIRST + 2
+        MENUITEM "25%", CMD_HARDNESS_FIRST + 1
+        MENUITEM "0%", CMD_HARDNESS_FIRST + 0
+    END
+END
+
+IDM_SMOOTHING MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "0%", CMD_SMOOTHING_FIRST + 0
+        MENUITEM "25%", CMD_SMOOTHING_FIRST + 1
+        MENUITEM "50%", CMD_SMOOTHING_FIRST + 2
+        MENUITEM "75%", CMD_SMOOTHING_FIRST + 3
+        MENUITEM "100%", CMD_SMOOTHING_FIRST + 4
+    END
+END
+
+IDM_GRADIENT MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "线性", CMD_GRADIENT_FIRST + 0
+        MENUITEM "径向", CMD_GRADIENT_FIRST + 1
+        MENUITEM "角度", CMD_GRADIENT_FIRST + 2
+        MENUITEM "对称", CMD_GRADIENT_FIRST + 3
+        MENUITEM "菱形", CMD_GRADIENT_FIRST + 4
+        MENUITEM SEPARATOR
+        MENUITEM "颜色到透明", CMD_GRADIENT_FADE
+    END
+END
+
+IDM_GROUP_SELECT MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "矩形选择\tM", CMD_TOOL_FIRST + 1
+        MENUITEM "椭圆选择\tM", CMD_TOOL_FIRST + 16
+    END
+END
+
+IDM_GROUP_LASSO MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "自由选择\tL", CMD_TOOL_FIRST + 2
+        MENUITEM "多边形选择\tL", CMD_TOOL_FIRST + 17
+    END
+END
+
+IDM_GROUP_BRUSH MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "画笔\tB", CMD_TOOL_FIRST + 5
+        MENUITEM "仿制图章\tB", CMD_TOOL_FIRST + 18
+        MENUITEM "修复\tB", CMD_TOOL_FIRST + 25
+    END
+END
+
+IDM_GROUP_FILL MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "填充\tG", CMD_TOOL_FIRST + 8
+        MENUITEM "渐变\tG", CMD_TOOL_FIRST + 19
+    END
+END
+
+IDM_GROUP_BLUR MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "模糊\tU", CMD_TOOL_FIRST + 10
+        MENUITEM "锐化\tU", CMD_TOOL_FIRST + 20
+        MENUITEM "涂抹\tU", CMD_TOOL_FIRST + 21
+        MENUITEM "减淡\tU", CMD_TOOL_FIRST + 22
+        MENUITEM "加深\tU", CMD_TOOL_FIRST + 23
+        MENUITEM "海绵\tU", CMD_TOOL_FIRST + 24
+    END
+END
+
+IDD_EFFECT DIALOGEX 0, 0, 236, 60
 STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
-FONT 9, "宋体"
-CAPTION "旋转和镜像图像"
+FONT 9, "Segoe UI"
 BEGIN
-    GROUPBOX "旋转或镜像", IDD_MIRRORROTATEGROUP, 6, 6, 112, 86
-    AUTORADIOBUTTON "水平镜像(&H)", IDD_MIRRORROTATERB1, 12, 18, 100, 10, WS_GROUP
-    AUTORADIOBUTTON "垂直镜像(&V)", IDD_MIRRORROTATERB2, 12, 30, 100, 10
-    AUTORADIOBUTTON "旋转角度(&R)", IDD_MIRRORROTATERB3, 12, 42, 100, 10
-    AUTORADIOBUTTON "&90°", IDD_MIRRORROTATERB4, 42, 54, 50, 10, WS_GROUP | WS_DISABLED
-    AUTORADIOBUTTON "&180°", IDD_MIRRORROTATERB5, 42, 66, 50, 10, WS_DISABLED
-    AUTORADIOBUTTON "&270°", IDD_MIRRORROTATERB6, 42, 78, 50, 10, WS_DISABLED
-    DEFPUSHBUTTON "确定", IDOK, 125, 8, 48, 14
-    PUSHBUTTON "取消", IDCANCEL, 125, 24, 48, 14
+    AUTOCHECKBOX "预览(&P)", IDC_PREVIEW, 10, 40, 60, 12
+    PUSHBUTTON "重置(&R)", IDC_RESET, 70, 38, 50, 15
+    DEFPUSHBUTTON "确定", IDOK, 124, 38, 50, 15
+    PUSHBUTTON "取消", IDCANCEL, 178, 38, 50, 15
 END
 
-IDD_ATTRIBUTES DIALOGEX 100, 100, 225, 120
-STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
-FONT 9, "宋体"
-CAPTION "属性"
+IDD_SIZE DIALOGEX 0, 0, 200, 118
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+FONT 9, "Segoe UI"
 BEGIN
-    LTEXT "宽度(&W)：", IDD_ATTRIBUTESTEXT1, 10, 42, 37, 10
-    EDITTEXT IDD_ATTRIBUTESEDIT1, 48, 40, 35, 12
-    LTEXT "高度(&H)：", IDD_ATTRIBUTESTEXT2, 90, 42, 37, 10
-    EDITTEXT IDD_ATTRIBUTESEDIT2, 128, 40, 35, 12
-    LTEXT "文件日期：", IDD_ATTRIBUTESTEXT3, 10, 5, 60, 10
-    LTEXT "文件大小：", IDD_ATTRIBUTESTEXT4, 10, 15, 60, 10
-    LTEXT "分辨率：", IDD_ATTRIBUTESTEXT5, 10, 25, 60, 10
-    LTEXT "不可用", IDD_ATTRIBUTESTEXT6, 60, 5, 90, 10
-    LTEXT "不可用", IDD_ATTRIBUTESTEXT7, 60, 15, 90, 10
-    LTEXT "ppcm", IDD_ATTRIBUTESTEXT8, 60, 25, 90, 10 /* This unit must match IDS_PRINTRES */
-    GROUPBOX "单位", IDD_ATTRIBUTESGROUP1, 6, 57, 158, 27
-    AUTORADIOBUTTON "英寸(&I)", IDD_ATTRIBUTESRB1, 12, 69, 45, 10, WS_GROUP
-    AUTORADIOBUTTON "厘米(&M)", IDD_ATTRIBUTESRB2, 62, 69, 45, 10
-    AUTORADIOBUTTON "像素(&P)", IDD_ATTRIBUTESRB3, 112, 69, 45, 10
-    GROUPBOX "颜色", IDD_ATTRIBUTESGROUP2, 6, 88, 158, 27
-    AUTORADIOBUTTON "黑白(&B)", IDD_ATTRIBUTESRB4, 12, 100, 70, 10, WS_GROUP
-    AUTORADIOBUTTON "彩色(&L)", IDD_ATTRIBUTESRB5, 92, 100, 42, 10
-    DEFPUSHBUTTON "确定", IDOK, 170, 8, 48, 14
-    PUSHBUTTON "取消", IDCANCEL, 170, 24, 48, 14
-    PUSHBUTTON "默认值(&D)", IDD_ATTRIBUTESSTANDARD, 170, 40, 48, 14
-END
-
-IDD_STRETCHSKEW DIALOGEX 100, 100, 225, 80
-STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
-FONT 9, "宋体"
-CAPTION "拉伸和倾斜图片"
-BEGIN
-    GROUPBOX "拉伸", IDD_STRETCHSKEWGROUPSTRETCH, 6, 6, 158, 66
-    ICON IDI_HORZSTRETCH, IDD_STRETCHSKEWICONHSTRETCH, 12, 18, 32, 32
-    LTEXT "水平：", IDD_STRETCHSKEWTEXTHSTRETCH, 45, 24, 40, 10
-    EDITTEXT IDD_STRETCHSKEWEDITHSTRETCH, 90, 23, 32, 12
-    LTEXT "%", IDD_STRETCHSKEWTEXTHPERCENT, 125, 24, 15, 10
-    ICON IDI_VERTSTRETCH, IDD_STRETCHSKEWICONVSTRETCH, 12, 43, 32, 32
-    LTEXT "垂直：", IDD_STRETCHSKEWTEXTVSTRETCH, 45, 49, 40, 10
-    EDITTEXT IDD_STRETCHSKEWEDITVSTRETCH, 90, 48, 32, 12
-    LTEXT "%", IDD_STRETCHSKEWTEXTVPERCENT, 125, 49, 15, 10
-    GROUPBOX "倾斜", IDD_STRETCHSKEWGROUPSKEW, 6, 76, 158, 66
-    ICON IDI_HORZSKEW, IDD_STRETCHSKEWICONHSKEW, 12, 88, 32, 32
-    LTEXT "水平：", IDD_STRETCHSKEWTEXTHSKEW, 45, 94, 40, 10
-    EDITTEXT IDD_STRETCHSKEWEDITHSKEW, 90, 93, 32, 12
-    LTEXT "度", IDD_STRETCHSKEWTEXTHDEG, 125, 94, 30, 10
-    ICON IDI_VERTSKEW, IDD_STRETCHSKEWICONVSKEW, 12, 113, 32, 32
-    LTEXT "垂直：", IDD_STRETCHSKEWTEXTVSKEW, 45, 119, 40, 10
-    EDITTEXT IDD_STRETCHSKEWEDITVSKEW, 90, 118, 32, 12
-    LTEXT "度", IDD_STRETCHSKEWTEXTVDEG, 125, 119, 30, 10
-    DEFPUSHBUTTON "确定", IDOK, 170, 8, 48, 14
-    PUSHBUTTON "取消", IDCANCEL, 170, 24, 48, 14
-END
-
-IDD_FONTS DIALOG 0, 0, 225, 25
-CAPTION "字体"
-STYLE DS_CENTER | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
-EXSTYLE WS_EX_TOOLWINDOW
-FONT 9, "宋体"
-BEGIN
-    COMBOBOX IDD_FONTSNAMES, 5, 5, 110, 200, CBS_HASSTRINGS | CBS_DROPDOWN | CBS_AUTOHSCROLL | CBS_SORT | CBS_OWNERDRAWFIXED | WS_VSCROLL | WS_TABSTOP
-    COMBOBOX IDD_FONTSSIZES, 120, 5, 35, 250, CBS_HASSTRINGS | CBS_DROPDOWN | WS_VSCROLL | WS_TABSTOP
-    CONTROL "", IDD_FONTSTOOLBAR, "ToolbarWindow32", TBSTYLE_TOOLTIPS | CCS_NODIVIDER | CCS_NOPARENTALIGN | CCS_NOMOVEY, 160, 5, 60, 20
+    LTEXT "宽度(&W)：", IDC_STATIC, 10, 14, 50, 10
+    EDITTEXT IDC_WIDTH, 64, 11, 60, 14, ES_NUMBER | ES_AUTOHSCROLL
+    LTEXT "像素", IDC_STATIC, 130, 14, 60, 10
+    LTEXT "高度(&H)：", IDC_STATIC, 10, 34, 50, 10
+    EDITTEXT IDC_HEIGHT, 64, 31, 60, 14, ES_NUMBER | ES_AUTOHSCROLL
+    LTEXT "像素", IDC_STATIC, 130, 34, 60, 10
+    AUTOCHECKBOX "保持比例(&K)", IDC_KEEP_RATIO, 10, 53, 180, 12
+    AUTOCHECKBOX "保持图片居中(&C)", IDC_CENTER, 10, 53, 180, 12
+    LTEXT "方法(&M)：", IDC_METHOD_LABEL, 10, 74, 50, 10
+    COMBOBOX IDC_METHOD, 64, 71, 126, 60, CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL
+    DEFPUSHBUTTON "确定", IDOK, 86, 96, 50, 15
+    PUSHBUTTON "取消", IDCANCEL, 142, 96, 50, 15
 END
 
 STRINGTABLE
 BEGIN
-    IDS_PROGRAMNAME "画图"
-    IDS_WINDOWTITLE "%s - 画图"
-    IDS_INFOTITLE "LiberNT 画图"
-    IDS_INFOTEXT "GNU LGPL 许可证下发布的（详见 www.gnu.org）"
-    IDS_SAVEPROMPTTEXT "您想把改变保存到 %s 吗？"
-    IDS_DEFAULTFILENAME "未命名"
-    IDS_MINIATURETITLE "缩略图"
-    IDS_TOOLTIP1 "自由选择"
-    IDS_TOOLTIP2 "选择"
-    IDS_TOOLTIP3 "橡皮擦"
-    IDS_TOOLTIP4 "填充"
-    IDS_TOOLTIP5 "取色"
-    IDS_TOOLTIP6 "缩放"
-    IDS_TOOLTIP7 "铅笔"
-    IDS_TOOLTIP8 "刷子"
-    IDS_TOOLTIP9 "喷枪"
-    IDS_TOOLTIP10 "文字"
-    IDS_TOOLTIP11 "直线"
-    IDS_TOOLTIP12 "贝塞尔曲线"
-    IDS_TOOLTIP13 "矩形"
-    IDS_TOOLTIP14 "多边形"
-    IDS_TOOLTIP15 "椭圆"
-    IDS_TOOLTIP16 "圆角矩形"
-    IDS_ALLFILES "所有文件"
-    IDS_ALLPICTUREFILES "所有图片文件"
-    IDS_FILESIZE "%d 字节"
-    IDS_INTNUMBERS "请只输入整数！"
-    IDS_PERCENTAGE "百分比必须在 1 至 500 之间。"
-    IDS_ANGLE "角度必须在 -89 与 89 之间。"
-    IDS_LOADERRORTEXT "文件 %s 无法加载。"
-    IDS_ENLARGEPROMPTTEXT "剪贴板中的图像比位图大。\n你想扩大位图吗？"
-    IDS_BOLD "粗体"
-    IDS_ITALIC "斜体"
-    IDS_UNDERLINE "下划线"
-    IDS_VERTICAL "垂直"
-    IDS_PRINTRES "%d x %d pixel/cm"
-    IDS_CANTPASTE "无法从剪贴板粘贴。数据格式不正确或不受支持。"
-    IDS_SAVEERROR "无法将位图保存到文件：\n\n%s"
-    IDS_CANTSENDMAIL "无法发送邮件。"
-    IDS_LOSECOLOR "此操作将丢失颜色信息。确定要继续吗？"
+    IDS_APP "画图"
+    IDS_TOOL_MOVE "移动 (V)"
+    IDS_TOOL_SELECT "矩形选择 (M)"
+    IDS_TOOL_LASSO "自由选择 (L)"
+    IDS_TOOL_CROP "裁剪 (C)"
+    IDS_TOOL_PICK "取色器 (I)"
+    IDS_TOOL_BRUSH "画笔 (B)"
+    IDS_TOOL_PENCIL "铅笔 (P)"
+    IDS_TOOL_NIB "墨水笔 (K)"
+    IDS_TOOL_FILL "填充 (G)"
+    IDS_TOOL_ERASER "橡皮擦 (E)"
+    IDS_TOOL_BLUR "模糊 (U)"
+    IDS_TOOL_WAND "魔棒选择 (W)"
+    IDS_TOOL_SHAPES "形状 (S)"
+    IDS_TOOL_TEXT "文字 (T)"
+    IDS_TOOL_RULER "标尺 (R)"
+    IDS_TOOL_ZOOM "缩放 (Z)"
+    IDS_BRUSH_FLAT "油画，平头"
+    IDS_BRUSH_INK "墨水"
+    IDS_BRUSH_CHALK "干粉笔"
+    IDS_BRUSH_AIR "柔气笔"
+    IDS_BLEND_NORMAL "正常"
+    IDS_BLEND_MULTIPLY "正片叠底"
+    IDS_BLEND_SCREEN "滤色"
+    IDS_BLEND_OVERLAY "叠加"
+    IDS_BLEND_SOFTLIGHT "柔光"
+    IDS_BLEND_HARDLIGHT "强光"
+    IDS_BLEND_DARKEN "变暗"
+    IDS_BLEND_LIGHTEN "变亮"
+    IDS_BLEND_DODGE "颜色减淡"
+    IDS_BLEND_BURN "颜色加深"
+    IDS_BLEND_DIFFERENCE "差值"
+    IDS_BLEND_ADD "添加"
+    IDS_SHAPE_LINE "直线"
+    IDS_SHAPE_ARROW "箭头"
+    IDS_SHAPE_RECT "矩形"
+    IDS_SHAPE_ROUND "圆角矩形"
+    IDS_SHAPE_ELLIPSE "椭圆"
+    IDS_SHAPE_TRIANGLE "三角形"
+    IDS_SHAPE_DIAMOND "菱形"
+    IDS_SHAPE_HEXAGON "六边形"
+    IDS_SHAPE_STAR "星形"
+    IDS_SHAPE_OUTLINE "轮廓"
+    IDS_SHAPE_FILLED "填充"
+    IDS_SHAPE_BOTH "填充并描边"
+    IDS_SIZE "大小"
+    IDS_OPACITY "不透明度"
+    IDS_SIZE_VALUE "大小 %d"
+    IDS_OPACITY_VALUE "不透明度 %d%%"
+    IDS_TOLERANCE_VALUE "容差 %d"
+    IDS_PIXELS "%d 像素"
+    IDS_PERCENT "%d%%"
+    IDS_PRESSURE_ON "压感开"
+    IDS_PRESSURE_OFF "压感关"
+    IDS_VIEW_VALUE "旋转 %d°，%d%%"
+    IDS_CROP_HINT "按 Enter 裁剪，按 Esc 取消"
+    IDS_RULER_VALUE "%d 像素，%d°"
+    IDS_SELECTION_VALUE "%d x %d 像素"
+    IDS_LAYERS "图层"
+    IDS_HIDDEN "隐藏"
+    IDS_LAYER_INFO "%s，%d%%"
+    IDS_UNDO "撤销 (Ctrl+Z)"
+    IDS_REDO "重做 (Ctrl+Y)"
+    IDS_ADD_LAYER "添加图层"
+    IDS_DELETE_LAYER "删除图层"
+    IDS_SHOW_LAYER "显示或隐藏图层"
+    IDS_FOREGROUND "绘图色"
+    IDS_BACKGROUND "第二色（X 交换）"
+    IDS_WHEEL "颜色"
+    IDS_HEX "颜色代码"
+    IDS_BACKGROUND_LAYER "背景"
+    IDS_LAYER_NAME "图层 %d"
+    IDS_COPY_NAME "%s 副本"
+    IDS_PASTED_LAYER "已粘贴"
+    IDS_UNTITLED "未命名 %d"
+    IDS_CONTIGUOUS "相连区域"
+    IDS_EVERYWHERE "整幅图片"
+    IDS_LAYER_HIDDEN "此图层已隐藏。请显示后再在其上绘画。"
+    IDS_NO_MEMORY "内存不足，无法完成此操作。"
+    IDS_OPEN_FAILED "画图无法打开“%s”。"
+    IDS_SAVE_FAILED "画图无法保存“%s”。"
+    IDS_SAVE_CHANGES "是否保存对“%s”的更改？"
+    IDS_PRINT_FAILED "无法打印该图片。"
+    IDS_PASTE_FAILED "剪贴板中没有图片。"
+    IDS_TOO_LARGE "图片每边最大 16384 像素，总计最多 1 亿像素。"
+    IDS_LAYERS_LOST "此文件类型只保留单层平面图片。请另存为画图文件副本以保留图层。"
+    IDS_FILTER_OPEN "图片|*.lpaint;*.psd;*.png;*.jpg;*.jpeg;*.jpe;*.jfif;*.bmp;*.dib;*.gif;*.tif;*.tiff;*.ico;*.emf;*.wmf|所有文件|*.*|"
+    IDS_FILTER_SAVE "带图层的画图文件 (*.lpaint)|*.lpaint|PNG (*.png)|*.png|JPEG (*.jpg)|*.jpg|BMP (*.bmp)|*.bmp|GIF (*.gif)|*.gif|TIFF (*.tif)|*.tif|Photoshop (*.psd)|*.psd|"
+    IDS_FILTER_EXPORT "PNG (*.png)|*.png|JPEG (*.jpg)|*.jpg|BMP (*.bmp)|*.bmp|GIF (*.gif)|*.gif|TIFF (*.tif)|*.tif|Photoshop (*.psd)|*.psd|"
+    IDS_ABOUT "LiberNT 画图"
+    IDS_REPLACE "“%s”已存在。是否替换？"
+    IDS_TOOL_ELLIPSE "椭圆选择 (M)"
+    IDS_TOOL_POLYGON "多边形选择 (L)"
+    IDS_TOOL_CLONE "仿制图章 (B)"
+    IDS_TOOL_GRADIENT "渐变 (G)"
+    IDS_TOOL_SHARPEN "锐化 (U)"
+    IDS_TOOL_SMUDGE "涂抹 (U)"
+    IDS_TOOL_DODGE "减淡 (U)"
+    IDS_TOOL_BURN "加深 (U)"
+    IDS_TOOL_SPONGE "海绵 (U)"
+    IDS_BLEND_LINEAR_BURN "线性加深"
+    IDS_BLEND_VIVID "亮光"
+    IDS_BLEND_LINEAR_LIGHT "线性光"
+    IDS_BLEND_PIN "点光"
+    IDS_BLEND_HARD_MIX "实色混合"
+    IDS_BLEND_DARKER "较暗颜色"
+    IDS_BLEND_LIGHTER "较亮颜色"
+    IDS_BLEND_EXCLUSION "排除"
+    IDS_BLEND_SUBTRACT "减去"
+    IDS_BLEND_DIVIDE "划分"
+    IDS_BLEND_HUE "色相"
+    IDS_BLEND_SATURATION "饱和度"
+    IDS_BLEND_COLOR "颜色"
+    IDS_BLEND_LUMINOSITY "明度"
+    IDS_EFFECT_FIRST "亮度与对比度"
+    IDS_EFFECT_LEVELS "色阶"
+    IDS_EFFECT_CURVES "曲线"
+    IDS_EFFECT_EXPOSURE "曝光度"
+    IDS_EFFECT_VIBRANCE "自然饱和度"
+    IDS_EFFECT_HUE "色相与饱和度"
+    IDS_EFFECT_BALANCE "色彩平衡"
+    IDS_EFFECT_BLACK_WHITE "黑白"
+    IDS_EFFECT_PHOTO "照片滤镜"
+    IDS_EFFECT_GRADIENT_MAP "渐变映射"
+    IDS_EFFECT_POSTERIZE "色调分离"
+    IDS_EFFECT_THRESHOLD "阈值"
+    IDS_EFFECT_INVERT "反相"
+    IDS_EFFECT_GAUSSIAN "高斯模糊"
+    IDS_EFFECT_MOTION "动感模糊"
+    IDS_EFFECT_ZOOM "缩放模糊"
+    IDS_EFFECT_SHARPEN "锐化"
+    IDS_EFFECT_HIGH_PASS "高反差保留"
+    IDS_EFFECT_NOISE "添加杂色"
+    IDS_EFFECT_MEDIAN "中间值"
+    IDS_EFFECT_PIXELATE "像素化"
+    IDS_EFFECT_EMBOSS "浮雕"
+    IDS_EFFECT_EDGES "查找边缘"
+    IDS_EFFECT_VIGNETTE "暗角"
+    IDS_EFFECT_CLOUDS "云彩"
+    IDS_EFFECT_FEATHER "羽化"
+    IDS_EFFECT_EXPAND "扩展"
+    IDS_EFFECT_CONTRACT "收缩"
+    IDS_EFFECT_BORDER "边界"
+    IDS_EFFECT_SMOOTH "平滑"
+    IDS_EFFECT_COLOR_RANGE "色彩范围"
+    IDS_EFFECT_OUTLINE "描边"
+    IDS_EFFECT_SHADOW "投影"
+    IDS_EFFECT_ROTATE "按角度旋转"
+    IDS_GRADIENT_LINEAR "线性"
+    IDS_GRADIENT_RADIAL "径向"
+    IDS_GRADIENT_ANGLE "角度"
+    IDS_GRADIENT_REFLECTED "对称"
+    IDS_GRADIENT_DIAMOND "菱形"
+    IDS_GRADIENT_COLORS "双色"
+    IDS_GRADIENT_FADE "颜色到透明"
+    IDS_BRIGHTNESS "亮度"
+    IDS_CONTRAST "对比度"
+    IDS_INPUT_BLACK "输入黑色"
+    IDS_GAMMA "伽玛"
+    IDS_INPUT_WHITE "输入白色"
+    IDS_OUTPUT_BLACK "输出黑色"
+    IDS_OUTPUT_WHITE "输出白色"
+    IDS_BLACKS "黑色"
+    IDS_SHADOWS "阴影"
+    IDS_MIDTONES "中间调"
+    IDS_HIGHLIGHTS "高光"
+    IDS_WHITES "白色"
+    IDS_EXPOSURE "曝光度"
+    IDS_OFFSET "偏移"
+    IDS_VIBRANCE "自然饱和度"
+    IDS_SATURATION "饱和度"
+    IDS_HUE "色相"
+    IDS_LIGHTNESS "明度"
+    IDS_COLORIZE "着色"
+    IDS_SHADOWS_RED "阴影红"
+    IDS_SHADOWS_GREEN "阴影绿"
+    IDS_SHADOWS_BLUE "阴影蓝"
+    IDS_MIDTONES_RED "中间调红"
+    IDS_MIDTONES_GREEN "中间调绿"
+    IDS_MIDTONES_BLUE "中间调蓝"
+    IDS_HIGHLIGHTS_RED "高光红"
+    IDS_HIGHLIGHTS_GREEN "高光绿"
+    IDS_HIGHLIGHTS_BLUE "高光蓝"
+    IDS_REDS "红色"
+    IDS_YELLOWS "黄色"
+    IDS_GREENS "绿色"
+    IDS_CYANS "青色"
+    IDS_BLUES "蓝色"
+    IDS_MAGENTAS "洋红"
+    IDS_DENSITY "浓度"
+    IDS_REVERSE "反向"
+    IDS_STEPS "色阶数"
+    IDS_LEVEL "色阶"
+    IDS_RADIUS "半径"
+    IDS_ANGLE "角度"
+    IDS_DISTANCE "距离"
+    IDS_AMOUNT "数量"
+    IDS_THRESHOLD "阈值"
+    IDS_ONE_COLOR "单色"
+    IDS_CELL "单元格大小"
+    IDS_HEIGHT "高度"
+    IDS_MIDPOINT "中点"
+    IDS_SCALE "缩放"
+    IDS_PIXEL_COUNT "像素数"
+    IDS_FUZZINESS "容差"
+    IDS_WIDTH "宽度"
+    IDS_PLACE "由内向外"
+    IDS_HARDNESS_VALUE "硬度 %d%%"
+    IDS_SMOOTHING_VALUE "平滑 %d%%"
+    IDS_TRANSFORM "自由变换"
+    IDS_TRANSFORM_HINT "%s，%d°。按 Enter 应用，按 Esc 取消"
+    IDS_POLYGON_HINT "按 Enter 或双击闭合形状"
+    IDS_CLONE_HINT "按住 Alt 单击要仿制的区域。"
+    IDS_ADJUST_ONLY "此调整图层没有像素。请添加蒙版后在其上绘画。"
+    IDS_LAYER_EMPTY "此图层为空。"
+    IDS_LOCKED_INFO "%s，已锁定"
+    IDS_MORE_TOOLS "%s。右键单击查看更多工具"
+    IDS_MASK_HINT "图层蒙版。单击可在其上绘画，按住 Shift 单击可关闭"
+    IDS_SHARP "锐利（最适合照片）"
+    IDS_SMOOTH "平滑"
+    IDS_HARD "硬边（像素画）"
+    IDS_PSD_LOST "Photoshop 文件无法保留其中部分调整图层。它们只会在平面图片中可见。是否仍要保存？"
+    IDS_RECOVERED "%s（已恢复）"
+    IDS_EFFECT_MORE "通道混合器"
+    IDS_EFFECT_SELECTIVE "可选颜色"
+    IDS_EFFECT_SHADOWS "阴影/高光"
+    IDS_EFFECT_CLARITY "清晰度"
+    IDS_EFFECT_SURFACE "表面模糊"
+    IDS_EFFECT_LENS "镜头模糊"
+    IDS_EFFECT_OIL "油画"
+    IDS_EFFECT_HALFTONE "半调图案"
+    IDS_EFFECT_GLOW "发光"
+    IDS_EFFECT_GRAIN "胶片颗粒"
+    IDS_EFFECT_INNER_SHADOW "内阴影"
+    IDS_EFFECT_OUTER_GLOW "外发光"
+    IDS_EFFECT_OVERLAY "颜色叠加"
+    IDS_ALL_CHANNELS "所有颜色"
+    IDS_RED "红"
+    IDS_GREEN "绿"
+    IDS_BLUE "蓝"
+    IDS_CONSTANT "恒定"
+    IDS_CYAN "青色"
+    IDS_MAGENTA "洋红"
+    IDS_YELLOW "黄色"
+    IDS_BLACK "黑色"
+    IDS_NEUTRALS "中性色"
+    IDS_TOOL_HEAL "修复 (B)"
+    IDS_FIND_SOURCE "在瑕疵上涂抹，或按住 Alt 单击设置源"
+    IDS_HISTORY "历史记录"
+    IDS_STEP_START "开始"
+    IDS_STEP_EDIT "编辑"
+    IDS_STEP_ORDER "图层顺序"
+    IDS_STEP_RENAME "重命名图层"
+    IDS_BRUSH_OWN "自定义笔尖"
+    IDS_TIP_EMPTY "此处没有可制作笔尖的深色区域。"
+    IDS_QUICK_HINT "快速蒙版：黑色隐藏，白色选择，按 Q 结束"
+    IDS_BLEND_THROUGH "穿透"
+    IDS_GROUP_NAME "组"
+    IDS_GROUP_ONLY "这是一个组。请选择其中的图层进行绘画。"
+    IDS_FOLD_GROUP "展开或折叠组"
 END

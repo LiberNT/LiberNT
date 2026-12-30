@@ -470,6 +470,7 @@ struct tcp_seg *tcp_seg_copy(struct tcp_seg *seg);
 #ifdef __LIBERNT__
 #define TCP_QUICKACK_SEGMENTS   16
 #define TCP_QUICKACK_IDLE_TICKS (200 / TCP_SLOW_INTERVAL)
+#define TCP_SYN_REFUSED_TICKS   (500 / TCP_SLOW_INTERVAL)
 #endif
 
 err_t tcp_send_fin(struct tcp_pcb *pcb);

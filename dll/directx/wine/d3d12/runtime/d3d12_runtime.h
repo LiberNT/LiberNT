@@ -40,6 +40,8 @@ struct d3d12_runtime
     UINT tiled_resources_tier;
     UINT sampler_feedback_tier;
     BOOL writeable_msaa;
+    BOOL depth_unordered_access;
+    BOOL depth_stencil_interleaved;
     BOOL cross_adapter_row_major;
     UINT raytracing_tier;
     /* Replaced while validations run: each takes it once, through d3d12_runtime_formats. */
