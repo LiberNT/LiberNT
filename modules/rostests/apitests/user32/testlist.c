@@ -238,6 +238,7 @@ extern void func_PrivateExtractIcons(void);
 extern void func_RealGetWindowClass(void);
 extern void func_RedrawWindow(void);
 extern void func_RemoveSubMenu(void);
+extern void func_RemoveTwice(void);
 extern void func_RegisterHotKey(void);
 extern void func_RegisterHotKeyNoRepeat(void);
 extern void func_RegisterClassEx(void);
@@ -560,6 +561,7 @@ const struct test winetest_testlist[] =
     { "RealGetWindowClass", func_RealGetWindowClass },
     { "RedrawWindow", func_RedrawWindow },
     { "RemoveSubMenu", func_RemoveSubMenu },
+    { "RemoveTwice", func_RemoveTwice },
     { "RegisterHotKey", func_RegisterHotKey },
     { "RegisterHotKeyNoRepeat", func_RegisterHotKeyNoRepeat },
     { "RegisterClassEx", func_RegisterClassEx },

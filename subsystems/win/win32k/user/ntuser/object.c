@@ -855,6 +855,8 @@ UserFreeHandle(PUSER_HANDLE_TABLE ht,  HANDLE handle )
      return FALSE;
   }
 
+  ASSERT(!(entry->flags & HANDLEENTRY_INDESTROY));
+
   /* HANDLEENTRY_GRANTED has to survive for free_user_entry */
   entry->flags = (entry->flags & HANDLEENTRY_GRANTED) | HANDLEENTRY_INDESTROY;
 
