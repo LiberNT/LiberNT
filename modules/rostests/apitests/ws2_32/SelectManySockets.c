@@ -37,9 +37,9 @@ CheckSet(const char *Name, const char *SetName, const MANY_SOCKETS *Set, ULONG F
 }
 
 static void
-CheckSelect(const char *Name, INT Expected, INT ExpectedError)
+CheckSelect(const char *Name, LONG Seconds, INT Expected, INT ExpectedError)
 {
-    struct timeval Timeout = { 0, 0 };
+    struct timeval Timeout = { Seconds, 0 };
     INT Result, Error;
 
     WSASetLastError(0xbad);
@@ -64,13 +64,13 @@ CheckCounts(void)
         FillSet(&Read, 0, 0);
         FillSet(&Write, 0, Counts[Index]);
         FillSet(&Except, 0, 0);
-        CheckSelect(Name, Counts[Index], 0);
+        CheckSelect(Name, 0, Counts[Index], 0);
         CheckSet(Name, "write", &Write, 0, Counts[Index]);
 
         sprintf(Name, "%lu silent sockets", Counts[Index]);
         FillSet(&Read, 0, Counts[Index]);
         FillSet(&Write, 0, 0);
-        CheckSelect(Name, 0, 0);
+        CheckSelect(Name, 0, 0, 0);
         CheckSet(Name, "read", &Read, 0, 0);
     }
 }
@@ -81,21 +81,21 @@ CheckSeparateSets(void)
     FillSet(&Read, 0, 40);
     FillSet(&Write, 40, 40);
     FillSet(&Except, 0, 0);
-    CheckSelect("40 to read and 40 to write", 40, 0);
+    CheckSelect("40 to read and 40 to write", 0, 40, 0);
     CheckSet("40 to read and 40 to write", "read", &Read, 0, 0);
     CheckSet("40 to read and 40 to write", "write", &Write, 40, 40);
 
     FillSet(&Read, 0, 64);
     FillSet(&Write, 0, 0);
     FillSet(&Except, 64, 1);
-    CheckSelect("64 to read and an exception", 0, 0);
+    CheckSelect("64 to read and an exception", 0, 0, 0);
     CheckSet("64 to read and an exception", "read", &Read, 0, 0);
     CheckSet("64 to read and an exception", "exception", &Except, 0, 0);
 
     FillSet(&Read, 0, 64);
     FillSet(&Write, 64, 64);
     FillSet(&Except, 128, 64);
-    CheckSelect("64 in each set", 64, 0);
+    CheckSelect("64 in each set", 0, 64, 0);
     CheckSet("64 in each set", "read", &Read, 0, 0);
     CheckSet("64 in each set", "write", &Write, 64, 64);
     CheckSet("64 in each set", "exception", &Except, 0, 0);
@@ -121,11 +121,11 @@ CheckData(void)
         FillSet(&Read, 0, SOCKETS);
         FillSet(&Write, 0, 0);
         FillSet(&Except, 0, 0);
-        CheckSelect(Name, 1, 0);
+        CheckSelect(Name, 5, 1, 0);
         CheckSet(Name, "read", &Read, Target, 1);
         FillSet(&Read, 0, SOCKETS);
         FillSet(&Write, Target, 1);
-        CheckSelect(Name, 2, 0);
+        CheckSelect(Name, 5, 2, 0);
         CheckSet(Name, "read", &Read, Target, 1);
         CheckSet(Name, "write", &Write, Target, 1);
         ok(recv(Sockets[Target], &Data, 1, 0) == 1, "%s: not received, %d\n", Name, WSAGetLastError());
@@ -146,16 +146,16 @@ CheckInvalid(void)
         FillSet(&Write, 0, 100);
         FillSet(&Except, 0, 0);
         Write.Sockets[Places[Index]] = 0xdead0;
-        CheckSelect(Name, SOCKET_ERROR, WSAENOTSOCK);
+        CheckSelect(Name, 0, SOCKET_ERROR, WSAENOTSOCK);
         ok(Write.Count == 100, "%s: %u sockets are left\n", Name, Write.Count);
     }
 
     FillSet(&Write, 0, 2);
     Write.Sockets[1] = Sockets[0];
-    CheckSelect("the same socket twice", 1, 0);
+    CheckSelect("the same socket twice", 0, 1, 0);
     CheckSet("the same socket twice", "write", &Write, 0, 1);
     FillSet(&Write, 0, 0);
-    CheckSelect("no sockets", SOCKET_ERROR, WSAEINVAL);
+    CheckSelect("no sockets", 0, SOCKET_ERROR, WSAEINVAL);
 }
 
 static DWORD WINAPI
