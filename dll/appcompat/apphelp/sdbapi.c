@@ -1,153 +1,108 @@
 /*
- * PROJECT:     ReactOS Application compatibility module
- * LICENSE:     GPL-2.0+ (https://spdx.org/licenses/GPL-2.0+)
- * PURPOSE:     Sdb low level glue layer
- * COPYRIGHT:   Copyright 2011 André Hentschel
- *              Copyright 2013 Mislav Blaževic
- *              Copyright 2015-2019 Mark Jansen (mark.jansen@reactos.org)
+ * PROJECT:     LiberNT application compatibility library
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Memory, files, identifiers and tag names of the databases
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "ntndk.h"
-#include "strsafe.h"
+#include <ntndk.h>
+#include <strsafe.h>
 #include "apphelp.h"
 #include "sdbstringtable.h"
 
+#ifndef REG_SZ
+#define REG_SZ 1
+#define REG_DWORD 4
+#define REG_QWORD 11
+#endif
+
+#define DATABASE_MAGIC      "sdbf"
+#define TAG_INDEX_MASK      0x7FF
+#define TAG_GROUP_MASK      (TAG_TYPE_MASK | 0x800)
+
+typedef struct _DATABASE_HEADER
+{
+    DWORD Major;
+    DWORD Minor;
+    CHAR Magic[4];
+} DATABASE_HEADER;
 
 static const GUID GUID_DATABASE_MSI = {0xd8ff6d16,0x6a3a,0x468a, {0x8b,0x44,0x01,0x71,0x4d,0xdc,0x49,0xea}};
 static const GUID GUID_DATABASE_SHIM = {0x11111111,0x1111,0x1111, {0x11,0x11,0x11,0x11,0x11,0x11,0x11,0x11}};
 static const GUID GUID_DATABASE_DRIVERS = {0xf9ab2228,0x3312,0x4a73, {0xb6,0xf9,0x93,0x6d,0x70,0xe1,0x12,0xef}};
 
-static HANDLE SdbpHeap(void);
+static HANDLE g_Heap;
 
 #if SDBAPI_DEBUG_ALLOC
 
-/* dbgheap.c */
 void SdbpInsertAllocation(PVOID address, SIZE_T size, int line, const char* file);
 void SdbpUpdateAllocation(PVOID address, PVOID newaddress, SIZE_T size, int line, const char* file);
 void SdbpRemoveAllocation(PVOID address, int line, const char* file);
 void SdbpDebugHeapInit(HANDLE privateHeapPtr);
 void SdbpDebugHeapDeinit(void);
 
-#endif
-
-static HANDLE g_Heap;
 void SdbpHeapInit(void)
 {
     g_Heap = RtlCreateHeap(HEAP_GROWABLE, NULL, 0, 0x10000, NULL, NULL);
-#if SDBAPI_DEBUG_ALLOC
     SdbpDebugHeapInit(g_Heap);
-#endif
 }
 
 void SdbpHeapDeinit(void)
 {
-#if SDBAPI_DEBUG_ALLOC
     SdbpDebugHeapDeinit();
-#endif
     RtlDestroyHeap(g_Heap);
 }
 
-static HANDLE SdbpHeap(void)
+LPVOID SdbpAlloc(SIZE_T size, int line, const char* file)
 {
-    return g_Heap;
+    PVOID Block = RtlAllocateHeap(g_Heap, HEAP_ZERO_MEMORY, size);
+
+    SdbpInsertAllocation(Block, size, line, file);
+    return Block;
 }
 
-LPVOID SdbpAlloc(SIZE_T size
-#if SDBAPI_DEBUG_ALLOC
-    , int line, const char* file
-#endif
-    )
+LPVOID SdbpReAlloc(LPVOID mem, SIZE_T size, SIZE_T oldSize, int line, const char* file)
 {
-    LPVOID mem = RtlAllocateHeap(SdbpHeap(), HEAP_ZERO_MEMORY, size);
-#if SDBAPI_DEBUG_ALLOC
-    SdbpInsertAllocation(mem, size, line, file);
-#endif
-    return mem;
+    PVOID Block = RtlReAllocateHeap(g_Heap, HEAP_ZERO_MEMORY, mem, size);
+
+    SdbpUpdateAllocation(mem, Block, size, line, file);
+    return Block;
 }
 
-LPVOID SdbpReAlloc(LPVOID mem, SIZE_T size, SIZE_T oldSize
-#if SDBAPI_DEBUG_ALLOC
-    , int line, const char* file
-#endif
-    )
+void SdbpFree(LPVOID mem, int line, const char* file)
 {
-    LPVOID newmem = RtlReAllocateHeap(SdbpHeap(), HEAP_ZERO_MEMORY, mem, size);
-#if SDBAPI_DEBUG_ALLOC
-    SdbpUpdateAllocation(mem, newmem, size, line, file);
-#endif
-    return newmem;
-}
-
-void SdbpFree(LPVOID mem
-#if SDBAPI_DEBUG_ALLOC
-    , int line, const char* file
-#endif
-    )
-{
-#if SDBAPI_DEBUG_ALLOC
     SdbpRemoveAllocation(mem, line, file);
+    RtlFreeHeap(g_Heap, 0, mem);
+}
+
+#else
+
+void SdbpHeapInit(void)
+{
+    g_Heap = RtlCreateHeap(HEAP_GROWABLE, NULL, 0, 0x10000, NULL, NULL);
+}
+
+void SdbpHeapDeinit(void)
+{
+    RtlDestroyHeap(g_Heap);
+}
+
+LPVOID SdbpAlloc(SIZE_T size)
+{
+    return RtlAllocateHeap(g_Heap, HEAP_ZERO_MEMORY, size);
+}
+
+LPVOID SdbpReAlloc(LPVOID mem, SIZE_T size, SIZE_T oldSize)
+{
+    return RtlReAllocateHeap(g_Heap, HEAP_ZERO_MEMORY, mem, size);
+}
+
+void SdbpFree(LPVOID mem)
+{
+    RtlFreeHeap(g_Heap, 0, mem);
+}
+
 #endif
-    RtlFreeHeap(SdbpHeap(), 0, mem);
-}
-
-PDB WINAPI SdbpCreate(LPCWSTR path, PATH_TYPE type, BOOL write)
-{
-    NTSTATUS Status;
-    IO_STATUS_BLOCK io;
-    OBJECT_ATTRIBUTES attr;
-    UNICODE_STRING str;
-    PDB pdb;
-
-    if (type == DOS_PATH)
-    {
-        if (!RtlDosPathNameToNtPathName_U(path, &str, NULL, NULL))
-            return NULL;
-    }
-    else
-    {
-        RtlInitUnicodeString(&str, path);
-    }
-
-    /* SdbAlloc zeroes the memory. */
-    pdb = (PDB)SdbAlloc(sizeof(DB));
-    if (!pdb)
-    {
-        SHIM_ERR("Failed to allocate memory for shim database\n");
-        return NULL;
-    }
-
-    InitializeObjectAttributes(&attr, &str, OBJ_CASE_INSENSITIVE, NULL, NULL);
-
-    Status = NtCreateFile(&pdb->file, (write ? FILE_GENERIC_WRITE : FILE_GENERIC_READ )| SYNCHRONIZE,
-                          &attr, &io, NULL, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ,
-                          write ? FILE_SUPERSEDE : FILE_OPEN, FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
-
-    pdb->for_write = write;
-
-    if (type == DOS_PATH)
-        RtlFreeUnicodeString(&str);
-
-    if (!NT_SUCCESS(Status))
-    {
-        SdbCloseDatabase(pdb);
-        SHIM_ERR("Failed to create shim database file: %lx\n", Status);
-        return NULL;
-    }
-
-    return pdb;
-}
-
-void WINAPI SdbpFlush(PDB pdb)
-{
-    IO_STATUS_BLOCK io;
-    NTSTATUS Status;
-
-    ASSERT(pdb->for_write);
-    Status = NtWriteFile(pdb->file, NULL, NULL, NULL, &io,
-        pdb->data, pdb->write_iter, NULL, NULL);
-    if (!NT_SUCCESS(Status))
-        SHIM_WARN("failed with 0x%lx\n", Status);
-}
 
 DWORD SdbpStrlen(PCWSTR string)
 {
@@ -161,215 +116,287 @@ DWORD SdbpStrsize(PCWSTR string)
 
 PWSTR SdbpStrDup(LPCWSTR string)
 {
-    PWSTR ret = SdbAlloc(SdbpStrsize(string));
-    wcscpy(ret, string);
-    return ret;
+    DWORD Size = SdbpStrsize(string);
+    PWSTR Copy = SdbAlloc(Size);
+
+    if (Copy)
+        RtlCopyMemory(Copy, string, Size);
+    return Copy;
 }
 
+PDB WINAPI SdbpCreate(LPCWSTR path, PATH_TYPE type, BOOL write)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    IO_STATUS_BLOCK IoStatusBlock;
+    UNICODE_STRING Name;
+    NTSTATUS Status;
+    PDB Database;
+
+    Database = SdbAlloc(sizeof(*Database));
+    if (!Database)
+    {
+        SHIM_ERR("Failed to allocate memory for shim database\n");
+        return NULL;
+    }
+    Database->for_write = write;
+
+    if (type != DOS_PATH)
+    {
+        RtlInitUnicodeString(&Name, path);
+    }
+    else if (!RtlDosPathNameToNtPathName_U(path, &Name, NULL, NULL))
+    {
+        SdbCloseDatabase(Database);
+        return NULL;
+    }
+
+    InitializeObjectAttributes(&ObjectAttributes, &Name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = NtCreateFile(&Database->file,
+                          (write ? FILE_GENERIC_WRITE : FILE_GENERIC_READ) | SYNCHRONIZE,
+                          &ObjectAttributes,
+                          &IoStatusBlock,
+                          NULL,
+                          FILE_ATTRIBUTE_NORMAL,
+                          FILE_SHARE_READ,
+                          write ? FILE_SUPERSEDE : FILE_OPEN,
+                          FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT,
+                          NULL,
+                          0);
+    if (type == DOS_PATH)
+        RtlFreeUnicodeString(&Name);
+
+    if (!NT_SUCCESS(Status))
+    {
+        SHIM_ERR("Failed to create shim database file: %lx\n", Status);
+        SdbCloseDatabase(Database);
+        return NULL;
+    }
+    return Database;
+}
+
+void WINAPI SdbpFlush(PDB pdb)
+{
+    IO_STATUS_BLOCK IoStatusBlock;
+    NTSTATUS Status;
+
+    ASSERT(pdb->for_write);
+    Status = NtWriteFile(pdb->file, NULL, NULL, NULL, &IoStatusBlock, pdb->data, pdb->write_iter, NULL, NULL);
+    if (!NT_SUCCESS(Status))
+        SHIM_WARN("failed with 0x%lx\n", Status);
+}
+
+static NTSTATUS SdbpOpenForReading(_In_ PUNICODE_STRING Name, _Out_ PHANDLE File)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    IO_STATUS_BLOCK IoStatusBlock;
+
+    InitializeObjectAttributes(&ObjectAttributes, Name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    return NtOpenFile(File,
+                      GENERIC_READ | SYNCHRONIZE,
+                      &ObjectAttributes,
+                      &IoStatusBlock,
+                      FILE_SHARE_READ,
+                      FILE_SYNCHRONOUS_IO_NONALERT);
+}
+
+static NTSTATUS SdbpMapFile(_Inout_ PMEMMAPPED Mapping)
+{
+    FILE_STANDARD_INFORMATION Information;
+    IO_STATUS_BLOCK IoStatusBlock;
+    NTSTATUS Status;
+
+    Status = NtCreateSection(&Mapping->section,
+                             STANDARD_RIGHTS_REQUIRED | SECTION_QUERY | SECTION_MAP_READ,
+                             NULL,
+                             NULL,
+                             PAGE_READONLY,
+                             SEC_COMMIT,
+                             Mapping->file);
+    if (Status == STATUS_MAPPED_FILE_SIZE_ZERO)
+        return STATUS_SUCCESS;
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = NtQueryInformationFile(Mapping->file,
+                                    &IoStatusBlock,
+                                    &Information,
+                                    sizeof(Information),
+                                    FileStandardInformation);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    /* FIXME: only the low 32 bits of the size are used */
+    Mapping->size = Information.EndOfFile.LowPart;
+    Mapping->mapped_size = Mapping->size;
+    return NtMapViewOfSection(Mapping->section,
+                              NtCurrentProcess(),
+                              (PVOID *)&Mapping->view,
+                              0,
+                              0,
+                              NULL,
+                              &Mapping->mapped_size,
+                              ViewUnmap,
+                              0,
+                              PAGE_READONLY);
+}
 
 BOOL WINAPI SdbpOpenMemMappedFile(LPCWSTR path, PMEMMAPPED mapping)
 {
+    UNICODE_STRING Name;
     NTSTATUS Status;
-    OBJECT_ATTRIBUTES ObjectAttributes;
-    IO_STATUS_BLOCK IoStatusBlock;
-    FILE_STANDARD_INFORMATION FileStandard;
-    UNICODE_STRING FileName;
 
     RtlZeroMemory(mapping, sizeof(*mapping));
 
-    RtlInitUnicodeString(&FileName, path);
-
-    InitializeObjectAttributes(&ObjectAttributes, &FileName, OBJ_CASE_INSENSITIVE, NULL, NULL);
-    Status = NtOpenFile(&mapping->file, GENERIC_READ | SYNCHRONIZE, &ObjectAttributes, &IoStatusBlock, FILE_SHARE_READ, FILE_SYNCHRONOUS_IO_NONALERT);
-
+    RtlInitUnicodeString(&Name, path);
+    Status = SdbpOpenForReading(&Name, &mapping->file);
     if (Status == STATUS_OBJECT_NAME_INVALID || Status == STATUS_OBJECT_PATH_SYNTAX_BAD)
     {
-        if (!RtlDosPathNameToNtPathName_U(path, &FileName, NULL, NULL))
+        if (!RtlDosPathNameToNtPathName_U(path, &Name, NULL, NULL))
         {
             SHIM_ERR("Failed to convert %S to Nt path: 0x%lx\n", path, Status);
             return FALSE;
         }
-        InitializeObjectAttributes(&ObjectAttributes, &FileName, OBJ_CASE_INSENSITIVE, NULL, NULL);
-        Status = NtOpenFile(&mapping->file, GENERIC_READ | SYNCHRONIZE, &ObjectAttributes, &IoStatusBlock, FILE_SHARE_READ, FILE_SYNCHRONOUS_IO_NONALERT);
-        RtlFreeUnicodeString(&FileName);
+        Status = SdbpOpenForReading(&Name, &mapping->file);
+        RtlFreeUnicodeString(&Name);
     }
 
     if (!NT_SUCCESS(Status))
     {
         SHIM_ERR("Failed to open file %S: 0x%lx\n", path, Status);
+        mapping->file = NULL;
         return FALSE;
     }
 
-    Status = NtCreateSection(&mapping->section, STANDARD_RIGHTS_REQUIRED | SECTION_QUERY | SECTION_MAP_READ, 0, 0, PAGE_READONLY, SEC_COMMIT, mapping->file);
+    Status = SdbpMapFile(mapping);
     if (!NT_SUCCESS(Status))
     {
-        /* Special case */
-        if (Status == STATUS_MAPPED_FILE_SIZE_ZERO)
-        {
-            NtClose(mapping->file);
-            mapping->file = mapping->section = NULL;
-            return TRUE;
-        }
-        SHIM_ERR("Failed to create mapping for file: 0x%lx\n", Status);
-        goto err_out;
+        SHIM_ERR("Failed to map file %S: 0x%lx\n", path, Status);
+        mapping->view = NULL;
+        SdbpCloseMemMappedFile(mapping);
+        return FALSE;
     }
-
-    Status = NtQueryInformationFile(mapping->file, &IoStatusBlock, &FileStandard, sizeof(FileStandard), FileStandardInformation);
-    if (!NT_SUCCESS(Status))
-    {
-        SHIM_ERR("Failed to read file info for file: 0x%lx\n", Status);
-        goto err_out;
-    }
-
-    mapping->mapped_size = mapping->size = FileStandard.EndOfFile.LowPart;
-    Status = NtMapViewOfSection(mapping->section, NtCurrentProcess(), (PVOID*)&mapping->view, 0, 0, 0, &mapping->mapped_size, ViewUnmap, 0, PAGE_READONLY);
-    if (!NT_SUCCESS(Status))
-    {
-        SHIM_ERR("Failed to map view of file: 0x%lx\n", Status);
-        goto err_out;
-    }
-
     return TRUE;
-
-err_out:
-    if (!mapping->view)
-    {
-        if (mapping->section)
-            NtClose(mapping->section);
-        NtClose(mapping->file);
-    }
-    return FALSE;
 }
 
 void WINAPI SdbpCloseMemMappedFile(PMEMMAPPED mapping)
 {
-    /* Prevent a VAD warning */
     if (mapping->view)
         NtUnmapViewOfSection(NtCurrentProcess(), mapping->view);
-    NtClose(mapping->section);
-    NtClose(mapping->file);
+    if (mapping->section)
+        NtClose(mapping->section);
+    if (mapping->file)
+        NtClose(mapping->file);
     RtlZeroMemory(mapping, sizeof(*mapping));
 }
 
 BOOL WINAPI SdbpCheckTagType(TAG tag, WORD type)
 {
-    if ((tag & TAG_TYPE_MASK) != type)
-        return FALSE;
-    return TRUE;
+    return (tag & TAG_TYPE_MASK) == type;
 }
 
 BOOL WINAPI SdbpCheckTagIDType(PDB pdb, TAGID tagid, WORD type)
 {
-    TAG tag = SdbGetTagFromTagID(pdb, tagid);
-    if (tag == TAG_NULL)
-        return FALSE;
-    return SdbpCheckTagType(tag, type);
+    TAG Tag = SdbGetTagFromTagID(pdb, tagid);
+
+    return Tag != TAG_NULL && SdbpCheckTagType(Tag, type);
 }
 
-PDB SdbpOpenDatabase(LPCWSTR path, PATH_TYPE type)
+static BOOL SdbpReadDatabase(_Inout_ PDB Database)
 {
-    IO_STATUS_BLOCK io;
-    FILE_STANDARD_INFORMATION fsi;
-    PDB pdb;
+    FILE_STANDARD_INFORMATION Information;
+    IO_STATUS_BLOCK IoStatusBlock;
+    DATABASE_HEADER Header;
     NTSTATUS Status;
-    BYTE header[12];
 
-    pdb = SdbpCreate(path, type, FALSE);
-    if (!pdb)
-        return NULL;
-
-    Status = NtQueryInformationFile(pdb->file, &io, &fsi, sizeof(FILE_STANDARD_INFORMATION), FileStandardInformation);
+    Status = NtQueryInformationFile(Database->file,
+                                    &IoStatusBlock,
+                                    &Information,
+                                    sizeof(Information),
+                                    FileStandardInformation);
     if (!NT_SUCCESS(Status))
     {
-        SdbCloseDatabase(pdb);
         SHIM_ERR("Failed to get shim database size: 0x%lx\n", Status);
-        return NULL;
+        return FALSE;
     }
 
-    pdb->size = fsi.EndOfFile.u.LowPart;
-    pdb->data = SdbAlloc(pdb->size);
-    Status = NtReadFile(pdb->file, NULL, NULL, NULL, &io, pdb->data, pdb->size, NULL, NULL);
+    Database->size = Information.EndOfFile.LowPart;
+    Database->data = SdbAlloc(Database->size);
+    if (!Database->data)
+    {
+        SHIM_ERR("Failed to allocate %lu bytes for the shim database\n", Database->size);
+        return FALSE;
+    }
 
+    Status = NtReadFile(Database->file, NULL, NULL, NULL, &IoStatusBlock, Database->data, Database->size, NULL, NULL);
     if (!NT_SUCCESS(Status))
     {
-        SdbCloseDatabase(pdb);
         SHIM_ERR("Failed to open shim database file: 0x%lx\n", Status);
-        return NULL;
+        return FALSE;
     }
 
-    if (!SdbpReadData(pdb, &header, 0, 12))
+    if (!SdbpReadData(Database, &Header, 0, sizeof(Header)))
     {
-        SdbCloseDatabase(pdb);
         SHIM_ERR("Failed to read shim database header\n");
-        return NULL;
+        return FALSE;
     }
 
-    if (memcmp(&header[8], "sdbf", 4) != 0)
+    if (memcmp(Header.Magic, DATABASE_MAGIC, sizeof(Header.Magic)) != 0)
     {
-        SdbCloseDatabase(pdb);
         SHIM_ERR("Shim database header is invalid\n");
-        return NULL;
+        return FALSE;
     }
 
-    pdb->major = *(DWORD*)&header[0];
-    pdb->minor = *(DWORD*)&header[4];
-
-    return pdb;
+    Database->major = Header.Major;
+    Database->minor = Header.Minor;
+    return TRUE;
 }
 
+static PDB SdbpOpenDatabase(_In_ PCWSTR Path, _In_ PATH_TYPE Type)
+{
+    PDB Database = SdbpCreate(Path, Type, FALSE);
 
-/**
- * Opens specified shim database file.
- *
- * @param [in]  path    Path to the shim database.
- * @param [in]  type    Type of path. Either DOS_PATH or NT_PATH.
- *
- * @return  Success: Handle to the shim database, NULL otherwise.
- */
+    if (Database && !SdbpReadDatabase(Database))
+    {
+        SdbCloseDatabase(Database);
+        return NULL;
+    }
+    return Database;
+}
+
 PDB WINAPI SdbOpenDatabase(LPCWSTR path, PATH_TYPE type)
 {
-    PDB pdb;
-    TAGID root, name;
+    PDB Database;
+    TAGID Root;
 
-    pdb = SdbpOpenDatabase(path, type);
-    if (!pdb)
+    Database = SdbpOpenDatabase(path, type);
+    if (!Database)
         return NULL;
 
-    if (pdb->major != 2 && pdb->major != 3)
+    if (Database->major != 2 && Database->major != 3)
     {
-        SdbCloseDatabase(pdb);
         SHIM_ERR("Invalid shim database version\n");
+        SdbCloseDatabase(Database);
         return NULL;
     }
 
-    pdb->stringtable = SdbFindFirstTag(pdb, TAGID_ROOT, TAG_STRINGTABLE);
-    if (!SdbGetDatabaseID(pdb, &pdb->database_id))
-    {
+    Database->stringtable = SdbFindFirstTag(Database, TAGID_ROOT, TAG_STRINGTABLE);
+    if (!SdbGetDatabaseID(Database, &Database->database_id))
         SHIM_INFO("Failed to get the database id\n");
-    }
 
-    root = SdbFindFirstTag(pdb, TAGID_ROOT, TAG_DATABASE);
-    if (root != TAGID_NULL)
+    Root = SdbFindFirstTag(Database, TAGID_ROOT, TAG_DATABASE);
+    if (Root != TAGID_NULL)
     {
-        name = SdbFindFirstTag(pdb, root, TAG_NAME);
-        if (name != TAGID_NULL)
-        {
-            pdb->database_name = SdbGetStringTagPtr(pdb, name);
-        }
+        TAGID Name = SdbFindFirstTag(Database, Root, TAG_NAME);
+
+        if (Name != TAGID_NULL)
+            Database->database_name = SdbGetStringTagPtr(Database, Name);
     }
-    if (!pdb->database_name)
-    {
+    if (!Database->database_name)
         SHIM_INFO("Failed to get the database name\n");
-    }
 
-    return pdb;
+    return Database;
 }
 
-/**
- * Closes specified database and frees its memory.
- *
- * @param [in]  pdb  Handle to the shim database.
- */
 void WINAPI SdbCloseDatabase(PDB pdb)
 {
     if (!pdb)
@@ -381,387 +408,258 @@ void WINAPI SdbCloseDatabase(PDB pdb)
         SdbCloseDatabase(pdb->string_buffer);
     if (pdb->string_lookup)
         SdbpTableDestroy(&pdb->string_lookup);
-    SdbFree(pdb->data);
+    if (pdb->data)
+        SdbFree(pdb->data);
     SdbFree(pdb);
 }
 
-/**
- * Parses a string to retrieve a GUID.
- *
- * @param [in]  GuidString  The string to parse.
- * @param [out] Guid        The resulting GUID.
- *
- * @return  TRUE if it succeeds, FALSE if it fails.
- */
 BOOL WINAPI SdbGUIDFromString(PCWSTR GuidString, GUID *Guid)
 {
-    UNICODE_STRING GuidString_u;
-    RtlInitUnicodeString(&GuidString_u, GuidString);
-    return NT_SUCCESS(RtlGUIDFromString(&GuidString_u, Guid));
+    UNICODE_STRING Text;
+
+    RtlInitUnicodeString(&Text, GuidString);
+    return NT_SUCCESS(RtlGUIDFromString(&Text, Guid));
 }
 
-/**
- * Converts a GUID to a string.
- *
- * @param [in]  Guid        The GUID to convert.
- * @param [out] GuidString  The resulting string representation of Guid.
- * @param [in]  Length      The length of GuidString.
- *
- * @return  TRUE if it succeeds, FALSE if it fails.
- */
 BOOL WINAPI SdbGUIDToString(CONST GUID *Guid, PWSTR GuidString, SIZE_T Length)
 {
-    UNICODE_STRING GuidString_u;
-    if (NT_SUCCESS(RtlStringFromGUID(Guid, &GuidString_u)))
-    {
-        HRESULT hr = StringCchCopyNW(GuidString, Length, GuidString_u.Buffer, GuidString_u.Length / sizeof(WCHAR));
-        RtlFreeUnicodeString(&GuidString_u);
-        return SUCCEEDED(hr);
-    }
-    return FALSE;
+    UNICODE_STRING Text;
+    HRESULT Result;
+
+    if (!NT_SUCCESS(RtlStringFromGUID(Guid, &Text)))
+        return FALSE;
+
+    Result = StringCchCopyNW(GuidString, Length, Text.Buffer, Text.Length / sizeof(WCHAR));
+    RtlFreeUnicodeString(&Text);
+    return SUCCEEDED(Result);
 }
 
-/**
- * Checks if the specified GUID is a NULL GUID
- *
- * @param [in]  Guid    The GUID to check.
- *
- * @return  TRUE if it is a NULL GUID.
- */
 BOOL WINAPI SdbIsNullGUID(CONST GUID *Guid)
 {
-    static GUID NullGuid = { 0 };
-    return !Guid || IsEqualGUID(&NullGuid, Guid);
+    static const GUID Null = { 0 };
+
+    return !Guid || IsEqualGUID(&Null, Guid);
 }
 
-/**
- * Get the GUID from one of the standard databases.
- *
- * @param [in]  Flags   The ID to retrieve the guid from. (See SDB_DATABASE_MAIN_[xxx])
- * @param [out] Guid    The resulting GUID.
- *
- * @return  TRUE if a known database ID.
- */
 BOOL WINAPI SdbGetStandardDatabaseGUID(DWORD Flags, GUID* Guid)
 {
-    const GUID* copy_from = NULL;
-    switch(Flags & HID_DATABASE_TYPE_MASK)
+    const GUID *Known;
+
+    switch (Flags & HID_DATABASE_TYPE_MASK)
     {
-    case SDB_DATABASE_MAIN_MSI:
-        copy_from = &GUID_DATABASE_MSI;
-        break;
-    case SDB_DATABASE_MAIN_SHIM:
-        copy_from = &GUID_DATABASE_SHIM;
-        break;
-    case SDB_DATABASE_MAIN_DRIVERS:
-        copy_from = &GUID_DATABASE_DRIVERS;
-        break;
-    default:
-        SHIM_ERR("Cannot obtain database guid for databases other than main\n");
-        return FALSE;
+        case SDB_DATABASE_MAIN_MSI:
+            Known = &GUID_DATABASE_MSI;
+            break;
+        case SDB_DATABASE_MAIN_SHIM:
+            Known = &GUID_DATABASE_SHIM;
+            break;
+        case SDB_DATABASE_MAIN_DRIVERS:
+            Known = &GUID_DATABASE_DRIVERS;
+            break;
+        default:
+            SHIM_ERR("Cannot obtain database guid for databases other than main\n");
+            return FALSE;
     }
+
     if (Guid)
-    {
-        memcpy(Guid, copy_from, sizeof(GUID));
-    }
+        *Guid = *Known;
     return TRUE;
 }
 
-/**
- * Read the database version from the specified database.
- *
- * @param [in]  database    The database.
- * @param [out] VersionHi   The first part of the version number.
- * @param [out] VersionLo   The second part of the version number.
- *
- * @return  TRUE if it succeeds or fails, FALSE if ???
- */
 BOOL WINAPI SdbGetDatabaseVersion(LPCWSTR database, PDWORD VersionHi, PDWORD VersionLo)
 {
-    PDB pdb;
+    PDB Database;
 
     *VersionHi = 0;
     *VersionLo = 0;
 
-    pdb = SdbpOpenDatabase(database, DOS_PATH);
-    if (!pdb)
+    Database = SdbpOpenDatabase(database, DOS_PATH);
+    if (!Database)
         return FALSE;
 
-    *VersionHi = pdb->major;
-    *VersionLo = pdb->minor;
-    SdbCloseDatabase(pdb);
-
+    *VersionHi = Database->major;
+    *VersionLo = Database->minor;
+    SdbCloseDatabase(Database);
     return TRUE;
 }
 
-/**
- * @name SdbGetDatabaseInformation
- * Get information about the database
- *
- * @param pdb           The database
- * @param information   The returned information
- * @return TRUE on success
- */
 BOOL WINAPI SdbGetDatabaseInformation(PDB pdb, PDB_INFORMATION information)
 {
     RtlZeroMemory(information, sizeof(*information));
+    if (!pdb)
+        return FALSE;
 
-    if (pdb)
+    information->dwMajor = pdb->major;
+    information->dwMinor = pdb->minor;
+    information->Description = pdb->database_name;
+    if (!SdbIsNullGUID(&pdb->database_id))
     {
-        information->dwFlags = 0;
-        information->dwMajor = pdb->major;
-        information->dwMinor = pdb->minor;
-        information->Description = pdb->database_name;
-        if (!SdbIsNullGUID(&pdb->database_id))
-        {
-            information->dwFlags |= DB_INFO_FLAGS_VALID_GUID;
-            information->Id = pdb->database_id;
-        }
-        return TRUE;
+        information->dwFlags |= DB_INFO_FLAGS_VALID_GUID;
+        information->Id = pdb->database_id;
     }
-
-    return FALSE;
+    return TRUE;
 }
 
-/**
- * @unimplemented
- * @name SdbGetDatabaseInformationByName
- * Get information about the database
- *
- * @param lpwszFileName The database file
- * @param ppAttrInfo    The returned information, allocated by this function
- * @return TRUE on success
- */
-BOOL WINAPI
-SdbGetDatabaseInformationByName(_In_ LPCWSTR lpwszFileName, _Outptr_ PDB_INFORMATION *ppAttrInfo)
+BOOL WINAPI SdbGetDatabaseInformationByName(_In_ LPCWSTR lpwszFileName, _Outptr_ PDB_INFORMATION *ppAttrInfo)
 {
+    /* TODO: open the file and return its information */
     SHIM_ERR("Unimplemented\n");
     *ppAttrInfo = NULL;
     return FALSE;
 }
 
-/**
- * @unimplemented
- * @name SdbFreeDatabaseInformation
- * Free up resources allocated in SdbGetDatabaseInformationByName
- *
- * @param information   The information retrieved from SdbGetDatabaseInformationByName
- */
 VOID WINAPI SdbFreeDatabaseInformation(_In_opt_ PDB_INFORMATION information)
 {
+    /* TODO: free what SdbGetDatabaseInformationByName returned */
     SHIM_ERR("Unimplemented\n");
 }
 
-/**
- * Find the first named child tag.
- *
- * @param [in]  pdb         The database.
- * @param [in]  root        The tag to start at
- * @param [in]  find        The tag type to find
- * @param [in]  nametag     The child of 'find' that contains the name
- * @param [in]  find_name   The name to find
- *
- * @return  The found tag, or TAGID_NULL on failure
- */
 TAGID WINAPI SdbFindFirstNamedTag(PDB pdb, TAGID root, TAGID find, TAGID nametag, LPCWSTR find_name)
 {
-    TAGID iter;
+    TAGID Entry;
 
-    iter = SdbFindFirstTag(pdb, root, find);
-
-    while (iter != TAGID_NULL)
+    for (Entry = SdbFindFirstTag(pdb, root, find);
+         Entry != TAGID_NULL;
+         Entry = SdbFindNextTag(pdb, root, Entry))
     {
-        TAGID tmp = SdbFindFirstTag(pdb, iter, nametag);
-        if (tmp != TAGID_NULL)
-        {
-            LPCWSTR name = SdbGetStringTagPtr(pdb, tmp);
-            if (name && !_wcsicmp(name, find_name))
-                return iter;
-        }
-        iter = SdbFindNextTag(pdb, root, iter);
+        TAGID NameTag = SdbFindFirstTag(pdb, Entry, nametag);
+        PCWSTR Name = NameTag != TAGID_NULL ? SdbGetStringTagPtr(pdb, NameTag) : NULL;
+
+        if (Name && !_wcsicmp(Name, find_name))
+            return Entry;
     }
     return TAGID_NULL;
 }
 
-
-/**
- * Find a named layer in a multi-db.
- *
- * @param [in]  hsdb        The multi-database.
- * @param [in]  layerName   The named tag to find.
- *
- * @return  The layer, or TAGREF_NULL on failure
- */
 TAGREF WINAPI SdbGetLayerTagRef(HSDB hsdb, LPCWSTR layerName)
 {
-    PDB pdb = hsdb->pdb;
+    PDB Database = hsdb->pdb;
+    TAGID Root, Layer;
+    TAGREF LayerRef;
 
-    TAGID database = SdbFindFirstTag(pdb, TAGID_ROOT, TAG_DATABASE);
-    if (database != TAGID_NULL)
-    {
-        TAGID layer = SdbFindFirstNamedTag(pdb, database, TAG_LAYER, TAG_NAME, layerName);
-        if (layer != TAGID_NULL)
-        {
-            TAGREF tr;
-            if (SdbTagIDToTagRef(hsdb, pdb, layer, &tr))
-            {
-                return tr;
-            }
-        }
-    }
-    return TAGREF_NULL;
+    Root = SdbFindFirstTag(Database, TAGID_ROOT, TAG_DATABASE);
+    if (Root == TAGID_NULL)
+        return TAGREF_NULL;
+
+    Layer = SdbFindFirstNamedTag(Database, Root, TAG_LAYER, TAG_NAME, layerName);
+    if (Layer == TAGID_NULL || !SdbTagIDToTagRef(hsdb, Database, Layer, &LayerRef))
+        return TAGREF_NULL;
+    return LayerRef;
 }
 
-
-#ifndef REG_SZ
-#define REG_SZ 1
-#define REG_DWORD 4
-#define REG_QWORD 11
-#endif
-
-
-/**
- * Retrieve a Data entry
- *
- * @param [in]  pdb                     The database.
- * @param [in]  tiExe                   The tagID to start at
- * @param [in,opt]  lpszDataName        The name of the Data entry to find, or NULL to return all.
- * @param [out,opt]  lpdwDataType       Any of REG_SZ, REG_QWORD, REG_DWORD, ...
- * @param [out]  lpBuffer               The output buffer
- * @param [in,out,opt]  lpcbBufferSize  The size of lpBuffer in bytes
- * @param [out,opt]  ptiData            The tagID of the data
- *
- * @return  ERROR_SUCCESS
- */
-DWORD WINAPI SdbQueryDataExTagID(PDB pdb, TAGID tiExe, LPCWSTR lpszDataName, LPDWORD lpdwDataType, LPVOID lpBuffer, LPDWORD lpcbBufferSize, TAGID *ptiData)
+DWORD WINAPI SdbQueryDataExTagID(
+    PDB pdb,
+    TAGID tiExe,
+    LPCWSTR lpszDataName,
+    LPDWORD lpdwDataType,
+    LPVOID lpBuffer,
+    LPDWORD lpcbBufferSize,
+    TAGID *ptiData)
 {
-    TAGID tiData, tiValueType, tiValue;
-    DWORD dwDataType, dwSizeRequired, dwInputSize;
-    LPCWSTR lpStringData = NULL;
-    /* Not supported yet */
+    DWORD Type, Size, BufferSize;
+    TAGID Data, Value;
+    PCWSTR Text = NULL;
+    TAG ValueTag;
+
+    /* TODO: a missing name asks for the list of all names, a name can hold a path of nested entries */
     if (!lpszDataName)
         return ERROR_INVALID_PARAMETER;
 
-    tiData = SdbFindFirstNamedTag(pdb, tiExe, TAG_DATA, TAG_NAME, lpszDataName);
-    if (tiData == TAGID_NULL)
+    Data = SdbFindFirstNamedTag(pdb, tiExe, TAG_DATA, TAG_NAME, lpszDataName);
+    if (Data == TAGID_NULL)
     {
         SHIM_INFO("No data tag found\n");
         return ERROR_NOT_FOUND;
     }
-
     if (ptiData)
-        *ptiData = tiData;
+        *ptiData = Data;
 
-    tiValueType = SdbFindFirstTag(pdb, tiData, TAG_DATA_VALUETYPE);
-    if (tiValueType == TAGID_NULL)
+    Value = SdbFindFirstTag(pdb, Data, TAG_DATA_VALUETYPE);
+    if (Value == TAGID_NULL)
     {
-        SHIM_WARN("Data tag (0x%x) without valuetype\n", tiData);
+        SHIM_WARN("Data tag (0x%x) without valuetype\n", Data);
         return ERROR_INTERNAL_DB_CORRUPTION;
     }
 
-    dwDataType = SdbReadDWORDTag(pdb, tiValueType, 0);
-    switch (dwDataType)
+    Type = SdbReadDWORDTag(pdb, Value, 0);
+    switch (Type)
     {
-    case REG_SZ:
-        tiValue = SdbFindFirstTag(pdb, tiData, TAG_DATA_STRING);
-        break;
-    case REG_DWORD:
-        tiValue = SdbFindFirstTag(pdb, tiData, TAG_DATA_DWORD);
-        break;
-    case REG_QWORD:
-        tiValue = SdbFindFirstTag(pdb, tiData, TAG_DATA_QWORD);
-        break;
-    default:
-        /* Not supported (yet) */
-        SHIM_WARN("Unsupported dwDataType=0x%x\n", dwDataType);
-        return ERROR_INVALID_PARAMETER;
+        case REG_SZ:
+            ValueTag = TAG_DATA_STRING;
+            break;
+        case REG_DWORD:
+            ValueTag = TAG_DATA_DWORD;
+            break;
+        case REG_QWORD:
+            ValueTag = TAG_DATA_QWORD;
+            break;
+        default:
+            /* TODO: REG_BINARY values */
+            SHIM_WARN("Unsupported dwDataType=0x%x\n", Type);
+            return ERROR_INVALID_PARAMETER;
     }
-
     if (lpdwDataType)
-        *lpdwDataType = dwDataType;
+        *lpdwDataType = Type;
 
-    if (tiValue == TAGID_NULL)
+    Value = SdbFindFirstTag(pdb, Data, ValueTag);
+    if (Value == TAGID_NULL)
     {
-        SHIM_WARN("Data tag (0x%x) without data\n", tiData);
+        SHIM_WARN("Data tag (0x%x) without data\n", Data);
         return ERROR_INTERNAL_DB_CORRUPTION;
     }
 
-    if (dwDataType != REG_SZ)
+    if (Type == REG_SZ)
     {
-        dwSizeRequired = SdbGetTagDataSize(pdb, tiValue);
+        Text = SdbpGetString(pdb, Value, &Size);
+        if (!Text)
+            return ERROR_INTERNAL_DB_CORRUPTION;
     }
     else
     {
-        lpStringData = SdbpGetString(pdb, tiValue, &dwSizeRequired);
-        if (lpStringData == NULL)
-        {
-            return ERROR_INTERNAL_DB_CORRUPTION;
-        }
+        Size = SdbGetTagDataSize(pdb, Value);
     }
+
     if (!lpcbBufferSize)
         return ERROR_INSUFFICIENT_BUFFER;
 
-    dwInputSize = *lpcbBufferSize;
-    *lpcbBufferSize = dwSizeRequired;
-
-    if (dwInputSize < dwSizeRequired || lpBuffer == NULL)
+    BufferSize = *lpcbBufferSize;
+    *lpcbBufferSize = Size;
+    if (BufferSize < Size || !lpBuffer)
     {
-        SHIM_WARN("dwInputSize %u not sufficient to hold %u bytes\n", dwInputSize, dwSizeRequired);
+        SHIM_WARN("%u bytes are not sufficient to hold %u bytes\n", BufferSize, Size);
         return ERROR_INSUFFICIENT_BUFFER;
     }
 
-    if (dwDataType != REG_SZ)
-    {
-        SdbpReadData(pdb, lpBuffer, tiValue + sizeof(TAG), dwSizeRequired);
-    }
+    if (Text)
+        StringCbCopyNW(lpBuffer, BufferSize, Text, Size);
     else
-    {
-        StringCbCopyNW(lpBuffer, dwInputSize, lpStringData, dwSizeRequired);
-    }
-
+        SdbpReadData(pdb, lpBuffer, Value + sizeof(TAG), Size);
     return ERROR_SUCCESS;
 }
 
-
-/**
- * Converts the specified string to an index key.
- *
- * @param [in]  str The string which will be converted.
- *
- * @return  The resulting index key
- *
- * @todo: Fix this for unicode strings.
- */
 LONGLONG WINAPI SdbMakeIndexKeyFromString(LPCWSTR str)
 {
-    LONGLONG result = 0;
-    int shift = 56;
+    ULONGLONG Key = 0;
+    int Shift = 56;
 
-    while (*str && shift >= 0)
+    /* FIXME: toupper leaves characters outside the ANSI range as they are */
+    for (; *str && Shift >= 0; ++str)
     {
-        WCHAR c = toupper(*(str++));
+        WCHAR Character = (WCHAR)toupper(*str);
+        BYTE Bytes[2] = { LOBYTE(Character), HIBYTE(Character) };
+        DWORD Index;
 
-        if (c & 0xff)
+        for (Index = 0; Index < _countof(Bytes) && Shift >= 0; ++Index)
         {
-            result |= (((LONGLONG)(c & 0xff)) << shift);
-            shift -= 8;
-        }
-
-        if (shift < 0)
-            break;
-
-        c >>= 8;
-
-        if (c & 0xff)
-        {
-            result |= (((LONGLONG)(c & 0xff)) << shift);
-            shift -= 8;
+            if (Bytes[Index])
+            {
+                Key |= (ULONGLONG)Bytes[Index] << Shift;
+                Shift -= 8;
+            }
         }
     }
-
-    return result;
+    return Key;
 }
-
 
 static const PCWSTR g_TagNullNames[] =
 {
@@ -884,39 +782,31 @@ static const struct
     const PCWSTR *Names;
 } g_TagNames[] =
 {
-    { TAG_TYPE_NULL, sizeof(g_TagNullNames) / sizeof(g_TagNullNames[0]), g_TagNullNames },
-    { TAG_TYPE_WORD, sizeof(g_TagWordNames) / sizeof(g_TagWordNames[0]), g_TagWordNames },
-    { TAG_TYPE_WORD | 0x800, sizeof(g_TagWordNamesIndex) / sizeof(g_TagWordNamesIndex[0]), g_TagWordNamesIndex },
-    { TAG_TYPE_DWORD, sizeof(g_TagDwordNames) / sizeof(g_TagDwordNames[0]), g_TagDwordNames },
-    { TAG_TYPE_DWORD | 0x800, sizeof(g_TagDwordNamesIndex) / sizeof(g_TagDwordNamesIndex[0]), g_TagDwordNamesIndex },
-    { TAG_TYPE_QWORD, sizeof(g_TagQwordNames) / sizeof(g_TagQwordNames[0]), g_TagQwordNames },
-    { TAG_TYPE_STRINGREF, sizeof(g_TagStringRefNames) / sizeof(g_TagStringRefNames[0]), g_TagStringRefNames },
-    { TAG_TYPE_LIST, sizeof(g_TagListNames) / sizeof(g_TagListNames[0]), g_TagListNames },
-    { TAG_TYPE_LIST | 0x800, sizeof(g_TagListNamesIndex) / sizeof(g_TagListNamesIndex[0]), g_TagListNamesIndex },
-    { TAG_TYPE_STRING | 0x800, sizeof(g_TagStringNamesIndex) / sizeof(g_TagStringNamesIndex[0]), g_TagStringNamesIndex },
-    { TAG_TYPE_BINARY, sizeof(g_TagBinaryNames) / sizeof(g_TagBinaryNames[0]), g_TagBinaryNames },
-    { TAG_TYPE_BINARY | 0x800, sizeof(g_TagBinaryNamesIndex) / sizeof(g_TagBinaryNamesIndex[0]), g_TagBinaryNamesIndex },
+    { TAG_TYPE_NULL, _countof(g_TagNullNames), g_TagNullNames },
+    { TAG_TYPE_WORD, _countof(g_TagWordNames), g_TagWordNames },
+    { TAG_TYPE_WORD | 0x800, _countof(g_TagWordNamesIndex), g_TagWordNamesIndex },
+    { TAG_TYPE_DWORD, _countof(g_TagDwordNames), g_TagDwordNames },
+    { TAG_TYPE_DWORD | 0x800, _countof(g_TagDwordNamesIndex), g_TagDwordNamesIndex },
+    { TAG_TYPE_QWORD, _countof(g_TagQwordNames), g_TagQwordNames },
+    { TAG_TYPE_STRINGREF, _countof(g_TagStringRefNames), g_TagStringRefNames },
+    { TAG_TYPE_LIST, _countof(g_TagListNames), g_TagListNames },
+    { TAG_TYPE_LIST | 0x800, _countof(g_TagListNamesIndex), g_TagListNamesIndex },
+    { TAG_TYPE_STRING | 0x800, _countof(g_TagStringNamesIndex), g_TagStringNamesIndex },
+    { TAG_TYPE_BINARY, _countof(g_TagBinaryNames), g_TagBinaryNames },
+    { TAG_TYPE_BINARY | 0x800, _countof(g_TagBinaryNamesIndex), g_TagBinaryNamesIndex },
 };
 
-/**
- * Converts specified tag into a string.
- *
- * @param [in]  tag The tag which will be converted to a string.
- *
- * @return  Success: Pointer to the string matching specified tag, or L"InvalidTag" on failure.
- *
- */
 LPCWSTR WINAPI SdbTagToString(TAG tag)
 {
-    ULONG i;
+    ULONG Group;
 
     if (tag == TAG_NULL)
         return L"NULL";
 
-    for (i = 0; i < ARRAYSIZE(g_TagNames); i++)
+    for (Group = 0; Group < _countof(g_TagNames); ++Group)
     {
-        if ((tag & (TAG_TYPE_MASK | 0x800)) == g_TagNames[i].Base && (tag & 0x7FF) < g_TagNames[i].Count)
-            return g_TagNames[i].Names[tag & 0x7FF];
+        if ((tag & TAG_GROUP_MASK) == g_TagNames[Group].Base && (tag & TAG_INDEX_MASK) < g_TagNames[Group].Count)
+            return g_TagNames[Group].Names[tag & TAG_INDEX_MASK];
     }
     return L"InvalidTag";
 }
