@@ -426,7 +426,7 @@ PspCreateThread(
         KeSuspendThread(&Thread->Tcb);
 
         /* The process may have been ended since the thread went on its list, and that end released the thread only once */
-        if (Thread->Terminated) KeForceResumeThread(&Thread->Tcb);
+        if (PspThreadTerminationCommitted(Thread)) KeForceResumeThread(&Thread->Tcb);
     }
 
     /*

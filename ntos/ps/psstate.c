@@ -73,7 +73,7 @@ PsSuspendThread(
     if (!Self && !ExAcquireRundownProtection(&Thread->RundownProtect))
         return STATUS_THREAD_IS_TERMINATING;
 
-    if (Thread->Terminated)
+    if (PspThreadTerminationCommitted(Thread))
     {
         if (!Self) ExReleaseRundownProtection(&Thread->RundownProtect);
         return STATUS_THREAD_IS_TERMINATING;
@@ -90,7 +90,7 @@ PsSuspendThread(
     _SEH2_END;
 
     /* Told to end since the check above: that end released the thread only once */
-    if (Thread->Terminated)
+    if (PspThreadTerminationCommitted(Thread))
     {
         KeForceResumeThread(&Thread->Tcb);
         Status = STATUS_THREAD_IS_TERMINATING;
