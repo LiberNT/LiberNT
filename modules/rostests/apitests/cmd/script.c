@@ -328,6 +328,49 @@ static void test_set_filter_redirections(void)
     delete_file("setfilter.cmd");
 }
 
+static void test_short_path_modifiers(void)
+{
+    char path[MAX_PATH], short_path[MAX_PATH], expected[MAX_PATH + 64];
+    DWORD length;
+
+    write_file("long file name.txt", "");
+    StringCbPrintfA(path, sizeof(path), "%s\\long file name.txt", s_dir);
+    length = GetShortPathNameA(path, short_path, sizeof(short_path));
+    ok(length && length < sizeof(short_path), "File short path length %lu, error %lu\n", length, GetLastError());
+    if (length && length < sizeof(short_path))
+    {
+        const char *name = strrchr(short_path, '\\');
+
+        write_file("short.cmd", "@echo [%~snx1][%~nx1]\r\n");
+        StringCbPrintfA(expected, sizeof(expected), "[%s][long file name.txt]\r\n", name ? name + 1 : short_path);
+        check_cmd(__LINE__, "cmd /d /a /e:on /c short.cmd \"long file name.txt\"", NULL, 0, expected, TRUE);
+        delete_file("short.cmd");
+    }
+    delete_file("long file name.txt");
+
+    StringCbPrintfA(path, sizeof(path), "%s\\long directory", s_dir);
+    if (!CreateDirectoryA(path, NULL))
+    {
+        ok(0, "CreateDirectoryA failed with %lu\n", GetLastError());
+        return;
+    }
+    length = GetShortPathNameA(path, short_path, sizeof(short_path));
+    ok(length && length < sizeof(short_path), "Directory short path length %lu, error %lu\n", length, GetLastError());
+    if (length && length < sizeof(short_path))
+    {
+        StringCbPrintfA(expected, sizeof(expected), "[%s]\r\n", short_path);
+        check_cmd(__LINE__, "cmd /d /a /e:on /c for %G in (\"long directory\") do @echo [%~sG]",
+                  NULL, 0, expected, TRUE);
+        StringCbPrintfA(expected, sizeof(expected), "[%s\\]\r\n", short_path);
+        check_cmd(__LINE__, "cmd /d /a /e:on /c for %G in (\"long directory\\\") do @echo [%~sG]",
+                  NULL, 0, expected, TRUE);
+        StringCbPrintfA(expected, sizeof(expected), "[%s\\absent\\long name.txt]\r\n", short_path);
+        check_cmd(__LINE__, "cmd /d /a /e:on /c for %G in (\"long directory\\absent\\long name.txt\") do @echo [%~fsG]",
+                  NULL, 0, expected, TRUE);
+    }
+    RemoveDirectoryA(path);
+}
+
 static void test_digit_redirections(void)
 {
     write_file("digitredir.cmd",
@@ -757,6 +800,7 @@ START_TEST(script)
     test_echo_on_display();
     test_echo_on_redirections_and_keywords();
     test_set_filter_redirections();
+    test_short_path_modifiers();
     test_echo_on_noecho_chains();
     test_digit_redirections();
     test_all_arguments();

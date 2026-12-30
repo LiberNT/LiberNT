@@ -646,6 +646,35 @@ void WCMD_HandleTildeModifiers(WCHAR **start, BOOL atExecute)
     if (wmemchr(firstModifier, 's', modifierLen) != NULL) {
       if (finaloutput[0] != 0x00) lstrcatW(finaloutput, L" ");
 
+#ifdef __LIBERNT__
+      WCHAR *end = fullfilename + wcslen(fullfilename);
+
+      while (end > fullfilename)
+      {
+          WCHAR saved = *end;
+          DWORD length, error;
+
+          *end = 0;
+          length = GetShortPathNameW(fullfilename, thisoutput, ARRAY_SIZE(thisoutput));
+          *end = saved;
+          if (length)
+          {
+              if (length + wcslen(end) < ARRAY_SIZE(thisoutput))
+              {
+                  lstrcpyW(thisoutput + length, end);
+                  lstrcpyW(fullfilename, thisoutput);
+              }
+              break;
+          }
+
+          error = GetLastError();
+          if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
+              break;
+          do --end; while (end > fullfilename && *end != '\\');
+          if (end == fullfilename + 2 && fullfilename[1] == ':')
+              break;
+      }
+#else
       /* Convert fullfilename's path to a short path - Save filename away as
          only path is valid, name may not exist which causes GetShortPathName
          to fail if it is provided                                            */
@@ -655,6 +684,7 @@ void WCMD_HandleTildeModifiers(WCHAR **start, BOOL atExecute)
         GetShortPathNameW(fullfilename, fullfilename, ARRAY_SIZE(fullfilename));
         lstrcatW(fullfilename, thisoutput);
       }
+#endif
     }
 
     /* 5. Handle 'f' : Fully qualified path (File doesn't have to exist) */
