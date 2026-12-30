@@ -1,29 +1,16 @@
 /*
- * ReactOS Explorer
- *
- * Copyright 2009 Andrew Hill <ash77 at domain reactos.org>
- *
- * This library is free software; you can redistribute it and/or
- * modify it under the terms of the GNU Lesser General Public
- * License as published by the Free Software Foundation; either
- * version 2.1 of the License, or (at your option) any later version.
- *
- * This library is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * Lesser General Public License for more details.
- *
- * You should have received a copy of the GNU Lesser General Public
- * License along with this library; if not, write to the Free Software
- * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ * PROJECT:     LiberNT file explorer frame
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     The internet toolbar: a rebar with the menu, the buttons, the address bar and the bands of programs
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #pragma once
 
-#define ITBARSTREAM_SHELLBROWSER 0
-#define ITBARSTREAM_WEBBROWSER 1
-#define ITBARSTREAM_EXPLORER 2
+#include "toolbarbands.h"
+#include "toolbarfavorites.h"
 
+/* The commands of the buttons */
 static const int gSearchCommandID = 1003;
 static const int gFoldersCommandID = 1004;
 static const int gMoveToCommandID = FCIDM_SHVIEW_MOVETO;
@@ -41,42 +28,50 @@ static const int gCutCommandID = FCIDM_SHVIEW_CUT;
 static const int gCopyCommandID = FCIDM_SHVIEW_COPY;
 static const int gPasteCommandID = FCIDM_SHVIEW_INSERT;
 
-class CMenuCallback :
-    public CComObjectRootEx<CComMultiThreadModelNoCS>,
-    public IShellMenuCallback
+/* What a host keeps for the toolbar between two runs */
+struct TOOLBARSAVE
 {
-private:
-    CComPtr<IShellMenu>             fFavoritesMenu;
-public:
-    CMenuCallback();
-    virtual ~CMenuCallback();
+    enum
+    {
+        CurrentVersion = 0x13,
+        BandCount = 21,
+        FlagVertical = 0x01,
+        FlagAlways = 0x20
+    };
 
-    HRESULT STDMETHODCALLTYPE GetObject(LPSMDATA psmd, REFIID riid, void **ppvObject);
-public:
-    // *** IShellMenuCallback methods ***
-    virtual HRESULT STDMETHODCALLTYPE CallbackSM(LPSMDATA psmd, UINT uMsg, WPARAM wParam, LPARAM lParam) override;
-
-BEGIN_COM_MAP(CMenuCallback)
-    COM_INTERFACE_ENTRY_IID(IID_IShellMenuCallback, IShellMenuCallback)
-END_COM_MAP()
+    DWORD Version;
+    DWORD Reserved[2];
+    DWORD Flags;
+    DWORD Visible;
+    DWORD Width;
+    struct
+    {
+        DWORD Id;
+        DWORD Style;
+        DWORD Width;
+    } Bands[BandCount];
+    CLSID ExternalBands[18];
+    DWORD Unavailable;
 };
+C_ASSERT(sizeof(TOOLBARSAVE) == 0x238);
 
-class CInternetToolbar;
-
+/* The browser keeps this object, not the toolbar, so that it never calls a toolbar that is gone */
 class CInternetToolbarEventSink :
     public CComObjectRootEx<CComMultiThreadModelNoCS>,
     public IDispatch
 {
-    CInternetToolbar *fToolbar;
-public:
-    CInternetToolbarEventSink() : fToolbar(NULL) {}
-    void Initialize(CInternetToolbar *toolbar) { fToolbar = toolbar; }
-    void Detach() { fToolbar = NULL; }
+    CInternetToolbar *m_Toolbar;
 
-    STDMETHOD(GetTypeInfoCount)(UINT *pctinfo) override;
-    STDMETHOD(GetTypeInfo)(UINT iTInfo, LCID lcid, ITypeInfo **ppTInfo) override;
-    STDMETHOD(GetIDsOfNames)(REFIID riid, LPOLESTR *rgszNames, UINT cNames, LCID lcid, DISPID *rgDispId) override;
-    STDMETHOD(Invoke)(DISPID dispIdMember, REFIID riid, LCID lcid, WORD wFlags, DISPPARAMS *pDispParams, VARIANT *pVarResult, EXCEPINFO *pExcepInfo, UINT *puArgErr) override;
+public:
+    CInternetToolbarEventSink() : m_Toolbar(NULL) {}
+    void SetToolbar(CInternetToolbar *Toolbar) { m_Toolbar = Toolbar; }
+
+    /* IDispatch */
+    STDMETHOD(GetTypeInfoCount)(UINT *Count) override;
+    STDMETHOD(GetTypeInfo)(UINT Index, LCID Locale, ITypeInfo **Info) override;
+    STDMETHOD(GetIDsOfNames)(REFIID Interface, LPOLESTR *Names, UINT Count, LCID Locale, DISPID *Ids) override;
+    STDMETHOD(Invoke)(DISPID Id, REFIID Interface, LCID Locale, WORD Flags, DISPPARAMS *Parameters, VARIANT *Result,
+                      EXCEPINFO *Exception, UINT *ArgumentError) override;
 
     BEGIN_COM_MAP(CInternetToolbarEventSink)
         COM_INTERFACE_ENTRY_IID(IID_IDispatch, IDispatch)
@@ -101,153 +96,182 @@ class CInternetToolbar :
     public IInputObjectSite,
     public IBandHost
 {
+    CComPtr<IUnknown> m_Site;
+    CComPtr<IUnknown> m_EventSource;
+    CComPtr<CInternetToolbarEventSink> m_EventSink;
+    DWORD m_EventCookie;
+    CComPtr<IBandProxy> m_BandProxy;
+    CComPtr<IOleCommandTarget> m_CommandTarget;
+    GUID m_CommandGroup;
+    CComPtr<CToolbarMenuCallback> m_MenuCallback;
+    CComPtr<CToolbarBand> m_Bands[ToolbarBandLimit];
+    HWND m_Rebar;
+    TOOLBARSAVE m_Saved;
+    BOOL m_Shown;
+    BOOL m_Locked;
+    BOOL m_Dirty;
+    BOOL m_Loading;
+    BOOL m_Arranging;
+    BOOL m_Sizing;
+    LONG m_SizingStart;
+    LONG m_SizingHeight;
+
+    /* internettoolbar.cpp */
+    void ConnectEvents();
+    void DisconnectEvents();
+    HRESULT CreateBandProxy();
+    HRESULT CreateWindows();
+    LONG Arrange(const RECT &Border);
+    void UpdateBorder() { ResizeBorderDW(NULL, NULL, FALSE); }
+
+    /* toolbarbands.cpp */
+    HRESULT InsertBand(UINT Id, REFCLSID Class, IUnknown *Band);
+    HRESULT InsertExternalBand(UINT Id, REFCLSID Class);
+    void InsertOwnBands();
+    void DropBand(UINT Id);
+    UINT FindBand(REFCLSID Class);
+    UINT FindFreeBand();
+    HWND GetBandWindow(UINT Id) { return m_Bands[Id] ? m_Bands[Id]->GetBandWindow() : NULL; }
+    BOOL IsBandVisible(UINT Id) { return m_Bands[Id] && m_Bands[Id]->IsVisible(); }
+    void SetBandVisibility(UINT Id, BOOL Wanted, BOOL Available);
+    void ToggleBand(UINT Id);
+
+    /* toolbarcommands.cpp */
+    HRESULT CommandStateChanged(long Command, BOOL Enable);
+    void SetButton(UINT Button, DWORD Status);
+    HRESULT Travel(BOOL Forward);
+
+    /* toolbarmenus.cpp */
+    HRESULT CreateMenuBand(IUnknown **Band);
+    void ShowTravelMenu(const RECT &Button, BOOL Forward);
+    void ShowViewsMenu(RECT *Button);
+    void RunContextMenuCommand(UINT Command);
+
+    /* toolbarstate.cpp */
+    void SetDefaultState();
+    void RestoreBands();
+    void DescribeBands(TOOLBARSAVE *Save);
+    void SetDirty();
+    void SetLocked(BOOL Locked);
+
+    /* toolbarsizing.cpp */
+    LONG GetRebarHeight();
+    void StopSizing();
+
 public:
-    CComPtr<IUnknown>                       fSite;              // our site
-    HWND                                    fMainReBar;         // rebar for top of window
-    bool                                    fLocked;            // is bar locked to prevent changes?
-    CComPtr<IShellMenu>                     fMenuBar;           // the menu rebar
-    HWND                                    fMenuBandWindow;
-    HWND                                    fNavigationWindow;
-    CComPtr<IUnknown>                       fLogoBar;           // the reactos logo
-    CComPtr<IUnknown>                       fControlsBar;       // navigation controls
-    CComPtr<IUnknown>                       fNavigationBar;     // address bar
-    CComPtr<CMenuCallback>                  fMenuCallback;
-    CComPtr<IOleCommandTarget>              fCommandTarget;
-    GUID                                    fCommandCategory;
-    HWND                                    fToolbarWindow;
-    DWORD                                   fAdviseCookie;
-    CComPtr<IBandProxy>                     fBandProxy;
-    BOOL                                    fSizing;
-    POINT                                   fStartPosition;
-    LONG                                    fStartHeight;
-    ShellSettings                           *pSettings;
-    BOOL                                    fIgnoreChanges;
-    CComObject<CInternetToolbarEventSink>   *fEventSink;
-public:
+    enum { SizeStripHeight = 3 };
+
     CInternetToolbar();
-    virtual ~CInternetToolbar();
-    void AddDockItem(IUnknown *newItem, int bandID, int flags);
-    HRESULT EnumBands(UINT Index, int *pBandId, IUnknown **ppUnkBand);
-    HRESULT QIBand(int BandID, REFIID riid, void **ppv);
-    HRESULT ReserveBorderSpace(LONG maxHeight = -1);
-    HRESULT CreateMenuBar(IShellMenu **menuBar);
-    HRESULT CreateToolsBar(IUnknown **toolsBar);
-    HRESULT LockUnlockToolbars(bool locked);
-    HRESULT CommandStateChanged(bool newValue, int commandID);
-    HRESULT CreateAndInitBandProxy();
-    HRESULT IsBandVisible(int BandID);
-    HRESULT SetBandVisibility(int BandID, int Show);
-    HRESULT ToggleBandVisibility(int BandID);
-    HRESULT SetState(const GUID *pguidCmdGroup, long commandID, OLECMD* pcmd);
-    void RefreshLockedToolbarState();
-    HRESULT SetDirty();
-    HRESULT FindBandByClassID(REFCLSID rclsid, int *pBandID, IUnknown **ppUnkBand);
+    void FinalRelease();
 
-    static HRESULT GetStream(UINT StreamFor, DWORD Stgm, IStream **ppS);
+    BOOL IsLocked() const { return m_Locked; }
+    void RefreshBands(UINT Id);
 
-public:
-    // *** IInputObject specific methods ***
-    STDMETHOD(UIActivateIO)(BOOL fActivate, LPMSG lpMsg) override;
+    /* IInputObject */
+    STDMETHOD(UIActivateIO)(BOOL Activate, LPMSG Message) override;
     STDMETHOD(HasFocusIO)() override;
-    STDMETHOD(TranslateAcceleratorIO)(LPMSG lpMsg) override;
+    STDMETHOD(TranslateAcceleratorIO)(LPMSG Message) override;
 
-    // *** IOleWindow methods ***
-    STDMETHOD(GetWindow)(HWND *lphwnd) override;
-    STDMETHOD(ContextSensitiveHelp)(BOOL fEnterMode) override;
+    /* IOleWindow */
+    STDMETHOD(GetWindow)(HWND *Window) override;
+    STDMETHOD(ContextSensitiveHelp)(BOOL EnterMode) override;
 
-    // *** IDockingWindow methods ***
-    STDMETHOD(ShowDW)(BOOL fShow) override;
-    STDMETHOD(CloseDW)(DWORD dwReserved) override;
-    STDMETHOD(ResizeBorderDW)(LPCRECT prcBorder, IUnknown *punkToolbarSite, BOOL fReserved) override;
+    /* IDockingWindow */
+    STDMETHOD(ShowDW)(BOOL Show) override;
+    STDMETHOD(CloseDW)(DWORD Reserved) override;
+    STDMETHOD(ResizeBorderDW)(LPCRECT Border, IUnknown *Site, BOOL Reserved) override;
 
-    // *** IPersist methods ***
-    STDMETHOD(GetClassID)(CLSID *pClassID) override;
-
-    // *** IPersistStreamInit methods ***
+    /* IPersistStreamInit */
+    STDMETHOD(GetClassID)(CLSID *Class) override;
     STDMETHOD(IsDirty)() override;
-    STDMETHOD(Load)(IStream *pStm) override;
-    STDMETHOD(Save)(IStream *pStm, BOOL fClearDirty) override;
-    STDMETHOD(GetSizeMax)(ULARGE_INTEGER *pcbSize) override;
+    STDMETHOD(Load)(IStream *Stream) override;
+    STDMETHOD(Save)(IStream *Stream, BOOL ClearDirty) override;
+    STDMETHOD(GetSizeMax)(ULARGE_INTEGER *Size) override;
     STDMETHOD(InitNew)() override;
 
-    // *** IOleCommandTarget methods ***
-    STDMETHOD(QueryStatus)(const GUID *pguidCmdGroup, ULONG cCmds, OLECMD prgCmds[  ], OLECMDTEXT *pCmdText) override;
-    STDMETHOD(Exec)(const GUID *pguidCmdGroup, DWORD nCmdID, DWORD nCmdexecopt, VARIANT *pvaIn, VARIANT *pvaOut) override;
+    /* IOleCommandTarget */
+    STDMETHOD(QueryStatus)(const GUID *Group, ULONG Count, OLECMD Commands[], OLECMDTEXT *Text) override;
+    STDMETHOD(Exec)(const GUID *Group, DWORD Command, DWORD Option, VARIANT *In, VARIANT *Out) override;
 
-    // *** IDispatch methods ***
-    STDMETHOD(GetTypeInfoCount)(UINT *pctinfo) override;
-    STDMETHOD(GetTypeInfo)(UINT iTInfo, LCID lcid, ITypeInfo **ppTInfo) override;
-    STDMETHOD(GetIDsOfNames)(REFIID riid, LPOLESTR *rgszNames, UINT cNames, LCID lcid, DISPID *rgDispId) override;
-    STDMETHOD(Invoke)(DISPID dispIdMember, REFIID riid, LCID lcid, WORD wFlags, DISPPARAMS *pDispParams, VARIANT *pVarResult, EXCEPINFO *pExcepInfo, UINT *puArgErr) override;
+    /* IDispatch */
+    STDMETHOD(GetTypeInfoCount)(UINT *Count) override;
+    STDMETHOD(GetTypeInfo)(UINT Index, LCID Locale, ITypeInfo **Info) override;
+    STDMETHOD(GetIDsOfNames)(REFIID Interface, LPOLESTR *Names, UINT Count, LCID Locale, DISPID *Ids) override;
+    STDMETHOD(Invoke)(DISPID Id, REFIID Interface, LCID Locale, WORD Flags, DISPPARAMS *Parameters, VARIANT *Result,
+                      EXCEPINFO *Exception, UINT *ArgumentError) override;
 
-    // *** IExplorerToolbar methods ***
-    STDMETHOD(SetCommandTarget)(IUnknown *theTarget, GUID *category, long param14) override;
+    /* IExplorerToolbar */
+    STDMETHOD(SetCommandTarget)(IUnknown *Target, GUID *Group, long Flags) override;
     STDMETHOD(Unknown1)() override;
-    STDMETHOD(AddButtons)(const GUID *pguidCmdGroup, long buttonCount, TBBUTTON *buttons) override;
-    STDMETHOD(AddString)(const GUID *pguidCmdGroup, HINSTANCE param10, LPCTSTR param14, long *param18) override;
-    STDMETHOD(GetButton)(const GUID *pguidCmdGroup, long param10, long param14) override;
-    STDMETHOD(GetState)(const GUID *pguidCmdGroup, long commandID, long *theState) override;
-    STDMETHOD(SetState)(const GUID *pguidCmdGroup, long commandID, long theState) override;
-    STDMETHOD(AddBitmap)(const GUID *pguidCmdGroup, long param10, long buttonCount, TBADDBITMAP *lParam, long *newIndex, COLORREF param20) override;
-    STDMETHOD(GetBitmapSize)(long *paramC) override;
-    STDMETHOD(SendToolbarMsg)(const GUID *pguidCmdGroup, UINT uMsg, WPARAM wParam, LPARAM lParam, LRESULT *result) override;
-    STDMETHOD(SetImageList)(const GUID *pguidCmdGroup, HIMAGELIST param10, HIMAGELIST param14, HIMAGELIST param18) override;
-    STDMETHOD(ModifyButton)(const GUID *pguidCmdGroup, long param10, long param14) override;
+    STDMETHOD(AddButtons)(const GUID *Group, long Count, TBBUTTON *Buttons) override;
+    STDMETHOD(AddString)(const GUID *Group, HINSTANCE Instance, LPCTSTR String, long *Index) override;
+    STDMETHOD(GetButton)(const GUID *Group, long Command, long Button) override;
+    STDMETHOD(GetState)(const GUID *Group, long Command, long *State) override;
+    STDMETHOD(SetState)(const GUID *Group, long Command, long State) override;
+    STDMETHOD(AddBitmap)(const GUID *Group, long Type, long Count, TBADDBITMAP *Bitmap, long *Index, COLORREF Mask) override;
+    STDMETHOD(GetBitmapSize)(long *Size) override;
+    STDMETHOD(SendToolbarMsg)(const GUID *Group, UINT Message, WPARAM wParam, LPARAM lParam, LRESULT *Result) override;
+    STDMETHOD(SetImageList)(const GUID *Group, HIMAGELIST Normal, HIMAGELIST Hot, HIMAGELIST Disabled) override;
+    STDMETHOD(ModifyButton)(const GUID *Group, long Command, long Button) override;
 
-    // *** IObjectWithSite methods ***
-    STDMETHOD(SetSite)(IUnknown *pUnkSite) override;
-    STDMETHOD(GetSite)(REFIID riid, void **ppvSite) override;
+    /* IObjectWithSite */
+    STDMETHOD(SetSite)(IUnknown *Site) override;
+    STDMETHOD(GetSite)(REFIID Interface, void **Site) override;
 
-    // *** IServiceProvider methods ***
-    STDMETHOD(QueryService)(REFGUID guidService, REFIID riid, void **ppvObject) override;
+    /* IServiceProvider */
+    STDMETHOD(QueryService)(REFGUID Service, REFIID Interface, void **Object) override;
 
-    // *** IWinEventHandler methods ***
-    STDMETHOD(OnWinEvent)(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam, LRESULT *theResult) override;
-    STDMETHOD(IsWindowOwner)(HWND hWnd) override;
+    /* IWinEventHandler */
+    STDMETHOD(OnWinEvent)(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam, LRESULT *Result) override;
+    STDMETHOD(IsWindowOwner)(HWND Window) override;
 
-    // *** IBandSite specific methods ***
-    STDMETHOD(AddBand)(IUnknown *punk) override;
-    STDMETHOD(EnumBands)(UINT uBand, DWORD *pdwBandID) override;
-    STDMETHOD(QueryBand)(DWORD dwBandID, IDeskBand **ppstb, DWORD *pdwState, LPWSTR pszName, int cchName) override;
-    STDMETHOD(SetBandState)(DWORD dwBandID, DWORD dwMask, DWORD dwState) override;
-    STDMETHOD(RemoveBand)(DWORD dwBandID) override;
-    STDMETHOD(GetBandObject)(DWORD dwBandID, REFIID riid, void **ppv) override;
-    STDMETHOD(SetBandSiteInfo)(const BANDSITEINFO *pbsinfo) override;
-    STDMETHOD(GetBandSiteInfo)(BANDSITEINFO *pbsinfo) override;
+    /* IBandSite */
+    STDMETHOD(AddBand)(IUnknown *Band) override;
+    STDMETHOD(EnumBands)(UINT Index, DWORD *Id) override;
+    STDMETHOD(QueryBand)(DWORD Id, IDeskBand **Band, DWORD *State, LPWSTR Name, int NameLength) override;
+    STDMETHOD(SetBandState)(DWORD Id, DWORD Mask, DWORD State) override;
+    STDMETHOD(RemoveBand)(DWORD Id) override;
+    STDMETHOD(GetBandObject)(DWORD Id, REFIID Interface, void **Object) override;
+    STDMETHOD(SetBandSiteInfo)(const BANDSITEINFO *Info) override;
+    STDMETHOD(GetBandSiteInfo)(BANDSITEINFO *Info) override;
 
-    STDMETHOD(SetClient)(IUnknown *punkClient) override;
-    STDMETHOD(GetClient)(IUnknown **ppunkClient) override;
-    STDMETHOD(OnPosRectChangeDB)(RECT *prc) override;
+    /* IDeskBar */
+    STDMETHOD(SetClient)(IUnknown *Client) override;
+    STDMETHOD(GetClient)(IUnknown **Client) override;
+    STDMETHOD(OnPosRectChangeDB)(RECT *Rect) override;
 
-    STDMETHOD(OnFocusChangeIS)(IUnknown *punkObj, BOOL fSetFocus) override;
+    /* IInputObjectSite */
+    STDMETHOD(OnFocusChangeIS)(IUnknown *Object, BOOL SetFocus) override;
 
-    STDMETHOD(CreateBand)(REFCLSID rclsidBand, BOOL fAvailable, BOOL fVisible, REFIID riid, void **ppv) override;
-    STDMETHOD(SetBandAvailability)(REFCLSID rclsidBand, BOOL fAvailable) override;
-    STDMETHOD(DestroyBand)(REFCLSID rclsidBand) override;
+    /* IBandHost */
+    STDMETHOD(CreateBand)(REFCLSID Class, BOOL Available, BOOL Visible, REFIID Interface, void **Object) override;
+    STDMETHOD(SetBandAvailability)(REFCLSID Class, BOOL Available) override;
+    STDMETHOD(DestroyBand)(REFCLSID Class) override;
 
-    // message handlers
-    LRESULT OnTravelBack(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL &bHandled);
-    LRESULT OnTravelForward(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL &bHandled);
-    LRESULT OnUpLevel(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL &bHandled);
-    LRESULT OnSearch(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL &bHandled);
-    LRESULT OnFolders(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL &bHandled);
-    LRESULT OnForwardToCommandTarget(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL &bHandled);
-    LRESULT OnMenuDropDown(UINT idControl, NMHDR *pNMHDR, BOOL &bHandled);
-    LRESULT OnToolbarCustomDraw(UINT idControl, NMHDR *pNMHDR, BOOL &bHandled);
-    LRESULT OnQueryInsert(UINT idControl, NMHDR *pNMHDR, BOOL &bHandled);
-    LRESULT OnQueryDelete(UINT idControl, NMHDR *pNMHDR, BOOL &bHandled);
-    LRESULT OnNavigateCommand(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
-    LRESULT OnContextMenu(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
-    LRESULT OnSize(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
-    LRESULT OnSetCursor(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
-    LRESULT OnTipText(UINT idControl, NMHDR *pNMHDR, BOOL &bHandled);
-    LRESULT OnCommand(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
-    LRESULT OnNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
-    LRESULT OnLDown(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
-    LRESULT OnLUp(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
-    LRESULT OnMouseMove(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
-    LRESULT OnWinIniChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
-    LRESULT OnSettingsChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
+    LRESULT OnTravelBack(WORD Code, WORD Id, HWND Control, BOOL &Handled);
+    LRESULT OnTravelForward(WORD Code, WORD Id, HWND Control, BOOL &Handled);
+    LRESULT OnUpLevel(WORD Code, WORD Id, HWND Control, BOOL &Handled);
+    LRESULT OnSearch(WORD Code, WORD Id, HWND Control, BOOL &Handled);
+    LRESULT OnFolders(WORD Code, WORD Id, HWND Control, BOOL &Handled);
+    LRESULT OnForwardToCommandTarget(WORD Code, WORD Id, HWND Control, BOOL &Handled);
+    LRESULT OnCommand(UINT Message, WPARAM wParam, LPARAM lParam, BOOL &Handled);
+
+    LRESULT OnDropDown(UINT Id, NMHDR *Header, BOOL &Handled);
+    LRESULT OnContextMenu(UINT Message, WPARAM wParam, LPARAM lParam, BOOL &Handled);
+
+    LRESULT OnAllowCustomize(UINT Id, NMHDR *Header, BOOL &Handled);
+    LRESULT OnTipText(UINT Id, NMHDR *Header, BOOL &Handled);
+    LRESULT OnNotify(UINT Message, WPARAM wParam, LPARAM lParam, BOOL &Handled);
+    LRESULT OnSystemChange(UINT Message, WPARAM wParam, LPARAM lParam, BOOL &Handled);
+
+    LRESULT OnToolbarCustomDraw(UINT Id, NMHDR *Header, BOOL &Handled);
+
+    LRESULT OnSize(UINT Message, WPARAM wParam, LPARAM lParam, BOOL &Handled);
+    LRESULT OnSetCursor(UINT Message, WPARAM wParam, LPARAM lParam, BOOL &Handled);
+    LRESULT OnButtonDown(UINT Message, WPARAM wParam, LPARAM lParam, BOOL &Handled);
+    LRESULT OnMouseMove(UINT Message, WPARAM wParam, LPARAM lParam, BOOL &Handled);
+    LRESULT OnButtonUp(UINT Message, WPARAM wParam, LPARAM lParam, BOOL &Handled);
+    LRESULT OnCaptureChanged(UINT Message, WPARAM wParam, LPARAM lParam, BOOL &Handled);
 
     BEGIN_MSG_MAP(CInternetToolbar)
         COMMAND_ID_HANDLER(IDM_GOTO_BACK, OnTravelBack)
@@ -256,33 +280,32 @@ public:
         COMMAND_ID_HANDLER(gSearchCommandID, OnSearch)
         COMMAND_ID_HANDLER(gFoldersCommandID, OnFolders)
         COMMAND_RANGE_HANDLER(0x7000, 0x7fff, OnForwardToCommandTarget)
-        NOTIFY_HANDLER(0, TBN_DROPDOWN, OnMenuDropDown)
-        NOTIFY_HANDLER(0, NM_CUSTOMDRAW, OnToolbarCustomDraw)
-        NOTIFY_HANDLER(0, TBN_QUERYINSERT, OnQueryInsert)
-        NOTIFY_HANDLER(0, TBN_QUERYDELETE, OnQueryDelete)
         MESSAGE_HANDLER(WM_COMMAND, OnCommand)
+        NOTIFY_HANDLER(0, TBN_DROPDOWN, OnDropDown)
+        NOTIFY_HANDLER(0, NM_CUSTOMDRAW, OnToolbarCustomDraw)
+        NOTIFY_HANDLER(0, TBN_QUERYINSERT, OnAllowCustomize)
+        NOTIFY_HANDLER(0, TBN_QUERYDELETE, OnAllowCustomize)
+        NOTIFY_CODE_HANDLER(TTN_NEEDTEXTW, OnTipText)
+        MESSAGE_HANDLER(WM_NOTIFY, OnNotify)
         MESSAGE_HANDLER(WM_CONTEXTMENU, OnContextMenu)
         MESSAGE_HANDLER(WM_SIZE, OnSize)
         MESSAGE_HANDLER(WM_SETCURSOR, OnSetCursor)
-        NOTIFY_CODE_HANDLER(TTN_NEEDTEXTW, OnTipText)
-        MESSAGE_HANDLER(WM_NOTIFY, OnNotify)
-        MESSAGE_HANDLER(WM_LBUTTONDOWN, OnLDown)
-        MESSAGE_HANDLER(WM_LBUTTONUP, OnLUp)
+        MESSAGE_HANDLER(WM_LBUTTONDOWN, OnButtonDown)
         MESSAGE_HANDLER(WM_MOUSEMOVE, OnMouseMove)
-        MESSAGE_HANDLER(WM_WININICHANGE, OnWinIniChange)
-        MESSAGE_HANDLER(BWM_SETTINGCHANGE, OnSettingsChange)
+        MESSAGE_HANDLER(WM_LBUTTONUP, OnButtonUp)
+        MESSAGE_HANDLER(WM_CAPTURECHANGED, OnCaptureChanged)
+        MESSAGE_HANDLER(WM_SETTINGCHANGE, OnSystemChange)
+        MESSAGE_HANDLER(WM_SYSCOLORCHANGE, OnSystemChange)
     END_MSG_MAP()
 
     DECLARE_REGISTRY_RESOURCEID(IDR_INTERNETTOOLBAR)
     DECLARE_NOT_AGGREGATABLE(CInternetToolbar)
-
     DECLARE_PROTECT_FINAL_CONSTRUCT()
 
     BEGIN_COM_MAP(CInternetToolbar)
         COM_INTERFACE_ENTRY_IID(IID_IInputObject, IInputObject)
         COM_INTERFACE_ENTRY2_IID(IID_IOleWindow, IOleWindow, IDockingWindow)
         COM_INTERFACE_ENTRY_IID(IID_IDockingWindow, IDockingWindow)
-//        COM_INTERFACE_ENTRY_IID(IID_IPersistStream, IPersistStream)
         COM_INTERFACE_ENTRY_IID(IID_IPersistStreamInit, IPersistStreamInit)
         COM_INTERFACE_ENTRY_IID(IID_IOleCommandTarget, IOleCommandTarget)
         COM_INTERFACE_ENTRY_IID(IID_IObjectWithSite, IObjectWithSite)
