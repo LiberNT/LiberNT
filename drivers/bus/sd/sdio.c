@@ -70,14 +70,7 @@ NTSTATUS
 SdBusSdioR5Status(
     _In_ ULONG Response)
 {
-    if (Response & SDIO_R5_COM_CRC_ERROR)
-    {
-        return STATUS_SD_CMD_CRC_ERROR;
-    }
-    if (Response & SDIO_R5_ILLEGAL_COMMAND)
-    {
-        return STATUS_INVALID_DEVICE_REQUEST;
-    }
+    /* COM_CRC_ERROR and ILLEGAL_COMMAND belong to the command before the one that is answered */
     if (Response & (SDIO_R5_FUNCTION_NUMBER | SDIO_R5_OUT_OF_RANGE))
     {
         return STATUS_INVALID_PARAMETER;

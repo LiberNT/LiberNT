@@ -20,6 +20,9 @@ MiChargeSystemCommit(
     PMI_EXPAND_COMMIT ExpandCommit;
 
     MI_ASSERT(Pages >= 0);
+    if (Pages == 0)
+        return TRUE;
+
     for (;;)
     {
         Limit = MI_ATOMIC_READ64(&System->CommitLimit);
@@ -29,12 +32,12 @@ MiChargeSystemCommit(
 
         MI_ATOMIC_ADD64(&System->CommittedPages, -Pages);
         ExpandCommit = MiSystemGetExpandCommit(System);
-        if (Pages <= 0 || ExpandCommit == NULL || !ExpandCommit(System, Pages, Limit, Wait))
+        if (ExpandCommit == NULL || !ExpandCommit(System, Pages, Limit, Wait))
             return FALSE;
     }
 
     ExpandCommit = MiSystemGetExpandCommit(System);
-    if (Pages > 0 && ExpandCommit != NULL && Committed > Limit - Limit / 10)
+    if (ExpandCommit != NULL && Committed > Limit - Limit / 10)
         ExpandCommit(System, 0, Limit, FALSE);
 
     return TRUE;

@@ -57,7 +57,7 @@ void monoTriangulationOpt(directedLine* poly, primStream* pStream)
   Int n_cusps;
   Int n_edges = poly->numEdges();
   directedLine** cusps = (directedLine**) malloc(sizeof(directedLine*)*n_edges);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!cusps)
     abort();
 #endif
@@ -393,7 +393,7 @@ void  monoTriangulationRecGenOpt(Real* topVertex, Real* botVertex,
     Int n_cusps;
     Int n_edges = poly->numEdges();
     directedLine** cusps = (directedLine**) malloc(sizeof(directedLine*)*n_edges);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!cusps)
       abort();
 #endif
@@ -1128,7 +1128,7 @@ vertexArray::vertexArray(Real2* vertices, Int nVertices)
   Int i;
   size = index = nVertices;
   array = (Real**) malloc(sizeof(Real*) * nVertices);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!array)
     abort();
 #endif
@@ -1144,7 +1144,7 @@ vertexArray::vertexArray(Int s)
 {
   size = s;
   array = (Real**) malloc(sizeof(Real*) * s);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!array)
     abort();
 #endif
@@ -1162,7 +1162,7 @@ void vertexArray::appendVertex(Real* ptr)
   Int i;
   if(index >= size){
     Real** temp = (Real**) malloc(sizeof(Real*) * (2*size +1));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!temp)
       abort();
 #endif
@@ -1362,7 +1362,7 @@ Int vertexArray::skipEqualityFromStart(Real v, Int start, Int end)
 reflexChain::reflexChain(Int size, Int is_increasing)
 {
   queue = (Real2*) malloc(sizeof(Real2) * size);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!queue)
     abort();
 #endif
@@ -1385,7 +1385,7 @@ void reflexChain::insert(Real u, Real v)
   Int i;
   if(index_queue >= size_queue) {
     Real2 *temp = (Real2*) malloc(sizeof(Real2) * (2*size_queue+1));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!temp)
       abort();
 #endif

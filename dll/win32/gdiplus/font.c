@@ -456,7 +456,7 @@ GpStatus WINGDIPAPI GdipGetLogFontA(GpFont *font, GpGraphics *graphics,
  */
 GpStatus WINGDIPAPI GdipGetLogFontW(GpFont *font, GpGraphics *graphics, LOGFONTW *lf)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     REAL angle, rel_width, rel_height, height;
 #else
     REAL angle, rel_height, height;
@@ -485,7 +485,7 @@ GpStatus WINGDIPAPI GdipGetLogFontW(GpFont *font, GpGraphics *graphics, LOGFONTW
     }
 
     GdipMultiplyMatrix(&matrix, &graphics->gdi_transform, MatrixOrderAppend);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     transform_properties(graphics, &matrix, FALSE, NULL, NULL, &angle);
     rel_width = sqrtf(matrix.matrix[0] * matrix.matrix[0] + matrix.matrix[1] * matrix.matrix[1]);
     rel_height = rel_width ? matrix.matrix[3] * (matrix.matrix[0] / rel_width) -
@@ -1404,7 +1404,7 @@ static WCHAR *copy_name_table_string( const tt_name_record *name, const BYTE *da
     case TT_PLATFORM_APPLE_UNICODE:
     case TT_PLATFORM_MICROSOFT:
         ret = malloc((name_len / 2 + 1) * sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!ret)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1418,7 +1418,7 @@ static WCHAR *copy_name_table_string( const tt_name_record *name, const BYTE *da
         if (!len)
             return NULL;
         ret = malloc(len * sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!ret)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

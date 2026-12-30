@@ -84,8 +84,28 @@ test_contract_presence(PCUNICODE_STRING Contract)
     ok(InSchema && Present, "%S is not present in the API set schema\n", Contract->Buffer);
 }
 
+/* The system knows the set, but no module implements it */
+static void
+test_unhosted_contract(PCUNICODE_STRING Contract)
+{
+    NTSTATUS (NTAPI *pApiSetQueryApiSetPresenceEx)(PCUNICODE_STRING, PBOOLEAN, PBOOLEAN);
+    BOOLEAN InSchema = 7, Present = 7;
+
+    pApiSetQueryApiSetPresenceEx = (PVOID)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "ApiSetQueryApiSetPresenceEx");
+    ok(pApiSetQueryApiSetPresenceEx != NULL, "ApiSetQueryApiSetPresenceEx is missing\n");
+    if (pApiSetQueryApiSetPresenceEx)
+    {
+        ok_ntstatus(pApiSetQueryApiSetPresenceEx(Contract, &InSchema, &Present), STATUS_SUCCESS);
+        ok(InSchema == TRUE && Present == FALSE, "%S: in the schema %d, present %d\n", Contract->Buffer, InSchema, Present);
+    }
+    SetLastError(0xbeef);
+    ok(LoadLibraryW(Contract->Buffer) == NULL, "%S was loaded\n", Contract->Buffer);
+    ok(GetLastError() == ERROR_MOD_NOT_FOUND, "%S: error %lu\n", Contract->Buffer, GetLastError());
+}
+
 START_TEST(apisets)
 {
+    UNICODE_STRING WindowingInternal = RTL_CONSTANT_STRING(L"ext-ms-win-windowing-internal-l1-1-0");
     // Ensure we can find some manually selected ones (both with and without extension):
     UNICODE_STRING Console1 = RTL_CONSTANT_STRING(L"api-MS-Win-Core-Console-L1-1-0.dll");
     UNICODE_STRING Console2 = RTL_CONSTANT_STRING(L"api-MS-Win-Core-Console-L1-1-0");
@@ -175,6 +195,7 @@ START_TEST(apisets)
         test_contract_host(&ExtraBluetooth[n], &Bluetooth);
     for (DWORD n = 0; n < RTL_NUMBER_OF(ExtraStorage); n++)
         test_contract_host(&ExtraStorage[n], &Storage);
+    test_unhosted_contract(&WindowingInternal);
     test_contract_presence(&DwmPresence);
     test_contract_presence(&MemoryNewest);
     test_contract_presence(&SysinfoNewest);

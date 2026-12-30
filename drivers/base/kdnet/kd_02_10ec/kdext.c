@@ -17,5 +17,7 @@ KdInitializeLibrary(
     _In_opt_ PCHAR LoaderOptions,
     _Inout_ PDEBUG_DEVICE_DESCRIPTOR Device)
 {
+    /* kdnic hands the adapter's frames to the system as well */
+    BasicNicMulticast = TRUE;
     return BasicNicInitializeLibrary(ImportTable, LoaderOptions, Device, BasicNicBindRealtek);
 }

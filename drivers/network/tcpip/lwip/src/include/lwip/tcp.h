@@ -278,7 +278,7 @@ struct tcp_pcb {
   u8_t polltmr, pollinterval;
   u8_t last_timer;
   u32_t tmr;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   u8_t quickack;
   u8_t urg_valid;
   u8_t urg_in_data;
@@ -313,6 +313,7 @@ struct tcp_pcb {
 
   s16_t rto;    /* retransmission time-out (in ticks of TCP_SLOW_INTERVAL) */
   u8_t nrtx;    /* number of retransmissions */
+  u8_t syn_attempts;
 
   /* fast retransmit/recovery */
   u8_t dupacks;

@@ -3394,7 +3394,7 @@ Return Value:
         // Set DO_VERIFY_VOLUME so that the file system will remount on it.
         if (IsVolumeMounted(DeviceExtension->DeviceObject))
         {
-            SET_FLAG(DeviceExtension->DeviceObject->Flags, DO_VERIFY_VOLUME);
+            InterlockedOr((PLONG)&DeviceExtension->DeviceObject->Flags, DO_VERIFY_VOLUME);
         }
 
         // Set MMC state to update required

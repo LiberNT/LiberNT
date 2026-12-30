@@ -80,10 +80,15 @@ MiEditModuleList(
     _In_ PKLDR_DATA_TABLE_ENTRY Entry,
     _In_ BOOLEAN Publish)
 {
+    PVOID FunctionTable = NULL;
+    ULONG SizeOfTable = 0;
     KIRQL OldIrql;
 
     ASSERT(MiOwnsSystemImages());
     ASSERT(KeAreApcsDisabled());
+
+    if (Publish)
+        RtlQueryImageFunctionTable(Entry->DllBase, Entry->SizeOfImage, &FunctionTable, &SizeOfTable);
 
     ExAcquireResourceExclusiveLite(&PsLoadedModuleResource, TRUE);
     OldIrql = KeAcquireSpinLockRaiseToSynch(&PsLoadedModuleSpinLock);
@@ -91,12 +96,17 @@ MiEditModuleList(
     if (Publish)
     {
         InsertTailList(&PsLoadedModuleList, &Entry->InLoadOrderLinks);
+        RtlInsertInvertedFunctionTableEntry(Entry->DllBase,
+                                            Entry->SizeOfImage,
+                                            FunctionTable,
+                                            SizeOfTable);
     }
     else
     {
         RemoveEntryList(&Entry->InLoadOrderLinks);
         Entry->InLoadOrderLinks.Flink = NULL;
         Entry->InLoadOrderLinks.Blink = NULL;
+        RtlRemoveInvertedFunctionTable(Entry->DllBase);
     }
 
     KeReleaseSpinLock(&PsLoadedModuleSpinLock, OldIrql);
@@ -273,6 +283,7 @@ PKLDR_DATA_TABLE_ENTRY
 MiCopyBootImageEntry(
     _In_ PKLDR_DATA_TABLE_ENTRY Source)
 {
+    PIMAGE_NT_HEADERS Headers;
     PKLDR_DATA_TABLE_ENTRY Copy;
     USHORT BaseBytes = Source->BaseDllName.Length;
     USHORT FullBytes = Source->FullDllName.Length;
@@ -302,6 +313,10 @@ MiCopyBootImageEntry(
     Copy->FullDllName.MaximumLength = FullBytes + sizeof(UNICODE_NULL);
     RtlCopyMemory(Copy->FullDllName.Buffer, Source->FullDllName.Buffer, FullBytes);
     Copy->FullDllName.Buffer[FullBytes / sizeof(WCHAR)] = UNICODE_NULL;
+
+    Headers = RtlImageNtHeader(Copy->DllBase);
+    ASSERT(Headers != NULL);
+    Copy->TimeDateStamp = Headers->FileHeader.TimeDateStamp;
 
     return Copy;
 }
@@ -450,6 +465,7 @@ MiInitializeLoadedModuleList(
 
         Copy->LoadedImports = MM_SYSLDR_BOOT_LOADED;
         InsertTailList(&PsLoadedModuleList, &Copy->InLoadOrderLinks);
+        RtlInsertInvertedFunctionTable(Copy->DllBase, Copy->SizeOfImage);
         MiReplaceBootDriverEntry(LoaderBlock, Source, Copy);
 
         if (Kernel == NULL && RtlEqualUnicodeString(&Copy->BaseDllName, &KernelName, TRUE))

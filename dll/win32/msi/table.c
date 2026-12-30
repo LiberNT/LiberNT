@@ -570,14 +570,14 @@ static UINT table_get_column_info( MSIDATABASE *db, const WCHAR *name, struct co
 
     /* get the number of columns in this table */
     column_count = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *pcount = 0;
 #endif
     r = get_tablecolumns( db, name, NULL, &column_count );
     if (r != ERROR_SUCCESS)
         return r;
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     *pcount = column_count;
 #endif
 
@@ -598,7 +598,7 @@ static UINT table_get_column_info( MSIDATABASE *db, const WCHAR *name, struct co
         return ERROR_FUNCTION_FAILED;
     }
     *pcols = columns;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *pcount = column_count;
 #endif
     return r;
@@ -996,7 +996,7 @@ BOOL TABLE_Exists( MSIDATABASE *db, LPCWSTR name )
     UINT r, table_id, i;
     MSITABLE *table;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if( !wcscmp( name, L"_Tables" ) || !wcscmp( name, L"_Columns" ) ||
         (!db->memory_only && (!wcscmp( name, L"_Streams" ) || !wcscmp( name, L"_Storages" ))) )
         return TRUE;
@@ -1545,6 +1545,9 @@ static UINT table_create_new_row( struct tagMSIVIEW *view, UINT *num, BOOL tempo
         free( row );
         return ERROR_NOT_ENOUGH_MEMORY;
     }
+#ifdef __LIBERNT__
+    *data_ptr = p;
+#endif
 
     sz = (*row_count + 1) * sizeof (BOOL);
     if( *data_persist_ptr )
@@ -1554,7 +1557,9 @@ static UINT table_create_new_row( struct tagMSIVIEW *view, UINT *num, BOOL tempo
     if( !b )
     {
         free( row );
+#ifndef __LIBERNT__
         free( p );
+#endif
         return ERROR_NOT_ENOUGH_MEMORY;
     }
 
@@ -1641,7 +1646,7 @@ static UINT TABLE_get_column_info( struct tagMSIVIEW *view,
 
 static UINT table_find_row( struct table_view *, MSIRECORD *, UINT *, UINT * );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL table_row_matches_record( struct table_view *tv, UINT row, MSIRECORD *rec )
 {
     UINT i, x, value;
@@ -1983,7 +1988,7 @@ static UINT TABLE_modify( struct tagMSIVIEW *view, MSIMODIFY eModifyMode,
             if (r == ERROR_SUCCESS)
                 r = TABLE_insert_row( view, rec, -1, FALSE );
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         else if (!table_row_matches_record( tv, frow, rec ))
             r = ERROR_FUNCTION_FAILED;
 #endif
@@ -2105,7 +2110,7 @@ static UINT TABLE_release(struct tagMSIVIEW *view)
 
         if (!tv->table->col_count)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             MSIVIEW *tables;
             MSIRECORD *rec;
             UINT row;
@@ -2304,7 +2309,7 @@ UINT TABLE_CreateView( MSIDATABASE *db, LPCWSTR name, MSIVIEW **view )
 
     TRACE("%p %s %p\n", db, debugstr_w(name), view );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ( !db->memory_only && !wcscmp( name, L"_Streams" ) )
         return STREAMS_CreateView( db, view );
     else if ( !db->memory_only && !wcscmp( name, L"_Storages" ) )
@@ -2397,7 +2402,7 @@ static UINT record_stream_name( const struct table_view *tv, MSIRECORD *rec, WCH
             name[p] = '.';
         p++;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         l = (name && *len > p ? *len - p : 0);
 #else
         l = (*len > p ? *len - p : 0);
@@ -2624,25 +2629,23 @@ static UINT TransformView_add_column( struct table_view *tv, MSIRECORD *rec )
 {
     static const WCHAR query_pfx[] =
         L"INSERT INTO `_TransformView` (`new`, `Table`, `Current`, `Column`, `Data`) VALUES (1, '";
-
     WCHAR buf[256], *query = buf;
-    UINT i, p, r, qlen;
+    UINT i, p, r, query_len;
     DWORD len;
     MSIQUERY *q;
 
-    qlen = p = wcslen( query_pfx );
+    query_len = p = wcslen( query_pfx );
     for (i = 1; i <= 4; i++)
     {
         r = MSI_RecordGetStringW( rec, i, NULL, &len );
         if (r != ERROR_SUCCESS)
             return r;
-        qlen += len + 3; /* strlen( "','" ) */
+        query_len += len + 3; /* strlen( "','" ) */
     }
 
-    if (qlen > ARRAY_SIZE(buf))
+    if (query_len > ARRAY_SIZE(buf))
     {
-        query = malloc( len * sizeof(WCHAR) );
-        qlen = len;
+        query = malloc( query_len * sizeof(WCHAR) );
         if (!query)
             return ERROR_OUTOFMEMORY;
     }
@@ -2650,7 +2653,7 @@ static UINT TransformView_add_column( struct table_view *tv, MSIRECORD *rec )
     memcpy( query, query_pfx, p * sizeof(WCHAR) );
     for (i = 1; i <= 4; i++)
     {
-        len = qlen - p;
+        len = query_len - p;
         MSI_RecordGetStringW( rec, i, query + p, &len );
         p += len;
         query[p++] = '\'';
@@ -2805,7 +2808,6 @@ static UINT TransformView_delete_row( MSIVIEW *view, UINT row )
         query = malloc( len * sizeof(WCHAR) );
         if (!query)
         {
-            free( tv );
             free( key );
             return ERROR_OUTOFMEMORY;
         }
@@ -3003,7 +3005,7 @@ static UINT TransformView_Create( MSIDATABASE *db, string_table *st, LPCWSTR nam
     return ERROR_SUCCESS;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 void msi_add_system_strings( MSIDATABASE *db )
 {
     UINT i;
@@ -3066,13 +3068,13 @@ UINT MSI_CommitTables( MSIDATABASE *db )
     UINT r, bytes_per_strref;
     HRESULT hr;
     MSITABLE *table = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     UINT *refs;
 #endif
 
     TRACE("%p\n",db);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     r = count_string_refs( db, &refs );
     if (r != ERROR_SUCCESS)
     {
@@ -3270,7 +3272,7 @@ static UINT *record_to_row( const struct table_view *tv, MSIRECORD *rec )
     UINT i, r, *data;
 
     data = malloc( tv->num_cols * sizeof (UINT) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!data)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

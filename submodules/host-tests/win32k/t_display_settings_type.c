@@ -33,6 +33,14 @@ NTSTATUS NTAPI ZwClose(HANDLE Handle)
     return STATUS_SUCCESS;
 }
 
+/* The driver does not tell whether a monitor is connected */
+PIRP NTAPI IoBuildDeviceIoControlRequest(ULONG IoControlCode, PDEVICE_OBJECT DeviceObject, PVOID InputBuffer, ULONG InputBufferLength,
+                                         PVOID OutputBuffer, ULONG OutputBufferLength, BOOLEAN InternalDeviceIoControl, PKEVENT Event,
+                                         PIO_STATUS_BLOCK IoStatusBlock)
+{
+    return NULL;
+}
+
 static GRAPHICS_DEVICE Device;
 
 static VOID Set(PCWSTR Name, BOOLEAN Wrong)

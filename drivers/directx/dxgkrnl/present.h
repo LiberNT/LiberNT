@@ -70,30 +70,10 @@ typedef enum _DXGKRNL_PRESENT_TYPE
     DxgkPresentTypeColorFill,
 
     /* GDI copy-only bitblt (DXGK_GDIOP_BITBLT) through DxgkDdiRenderKm on the CDD context. */
+    /* TODO: no path submits GDI bitblts until CDD keeps hardware-accelerated GDI bitmaps as TEXTURE surfaces */
     DxgkPresentTypeGdiBitBlt,
 
 } DXGKRNL_PRESENT_TYPE;
-
-/* GPU texture that takes a window's Blt presents while its CDD redirection surface is CPU-visible staging. */
-typedef struct _DXGKRNL_GDI_BLT_TEXTURE
-{
-    LIST_ENTRY                      Link;
-    volatile LONG                   ReferenceCount;
-    BOOLEAN                         Linked;
-    struct _DXGKRNL_ADAPTER        *Adapter;
-    ULONG                           StagingShare;
-    D3DKMT_HANDLE                   StagingAllocation;
-    ULONG                           StagingPitch;
-    ULONG                           Width;
-    ULONG                           Height;
-    D3DKMT_HANDLE                   TextureAllocation;
-    D3DKMT_HANDLE                   TextureResource;
-    ULONG                           TextureShare;
-    ULONG                           TexturePitch;
-    D3DKMT_HANDLE                   CddDevice;
-    D3DKMT_HANDLE                   CddTextureBinding;
-    D3DKMT_HANDLE                   CddStagingBinding;
-} DXGKRNL_GDI_BLT_TEXTURE, *PDXGKRNL_GDI_BLT_TEXTURE;
 
 /* One coherent SharedPrimary/SharedShadow generation.  The snapshot owns the
  * allocation references and the shared-surface rundown reference until it is
@@ -178,6 +158,12 @@ typedef struct _DXGKP_MPO_POST_COMPOSITION
     D3DDDI_ROTATION                 Rotation;
 } DXGKP_MPO_POST_COMPOSITION;
 
+typedef struct _DXGK_FLIP_COMPLETION
+{
+    KEVENT Done;
+    NTSTATUS Status;
+} DXGK_FLIP_COMPLETION;
+
 typedef struct _DXGKRNL_PRESENT_ENTRY
 {
     /* Monotonically increasing present identifier (per VidPn source). */
@@ -192,6 +178,11 @@ typedef struct _DXGKRNL_PRESENT_ENTRY
     /* Captured registration identity survives queueing and DMA retirement. */
     ULONG_PTR                       Window;
     ULONG64                         CompositorGeneration;
+    ULONGLONG                      FlipRevision;
+    ULONGLONG                      FlipUpdate;
+    ULONGLONG                      FlipTicket;
+    PKEVENT                        FlipReleased;
+    DXGK_FLIP_COMPLETION           *FlipCompletion;
     BOOLEAN                         CddPresent;
 
     /* Source and destination allocation handles (D3DKMT_HANDLE). */
@@ -250,7 +241,6 @@ typedef struct _DXGKRNL_PRESENT_ENTRY
     DXGKRNL_REDIRECTED_BLT_PRESENT  RedirectedBltPresent;
     BOOLEAN                         RedirectedBltPresentAdmitted;
     PVOID                           RedirectedBltWork;
-    PDXGKRNL_GDI_BLT_TEXTURE        GdiBltTexture;
     UINT                            GdiSourcePitch;
     UINT                            GdiDestinationPitch;
 
@@ -295,6 +285,7 @@ typedef struct _DXGKRNL_PRESENT_ENTRY
 
 } DXGKRNL_PRESENT_ENTRY, *PDXGKRNL_PRESENT_ENTRY;
 
+NTSTATUS DxgkpGetSourceScanoutSize(_In_ PDXGKRNL_ADAPTER Adapter, _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId, _In_ ULONG64 CompositorGeneration, _Out_ PULONG Width, _Out_ PULONG Height);
 NTSTATUS DxgkPresentSetQueuedLimit(_In_ struct _DXGKRNL_DEVICE *Device, _In_ ULONG RequestedLimit);
 NTSTATUS DxgkPresentGetQueuedLimit(_In_ struct _DXGKRNL_DEVICE *Device, _Out_ PUINT QueuedPresentLimit);
 NTSTATUS DxgkPresentGetPendingFlipLimit(_In_ struct _DXGKRNL_DEVICE *Device, _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId, _Out_ PUINT QueuedPendingFlipLimit);
@@ -345,6 +336,24 @@ typedef struct _DXGKRNL_PRESENT_QUEUE
      * D3DKMT_QUERYSTATISTICS_VIDPNSOURCE.GlobalInformation.Frame. */
     volatile LONG                   PresentedFrameCount;
 
+    /* Each commit that hides the source starts a new epoch. FrameEpoch is the
+     * epoch whose frame last reached scanout. */
+    volatile LONG                   HiddenEpoch;
+    volatile LONG                   FrameEpoch;
+
+    /* First DMA flip of FlipEpoch that has not reached scanout yet, under
+     * QueueLock. */
+    volatile LONG64                 FlipPresentId;
+    LONG                            FlipEpoch;
+
+    /* The flip that retirement programmed last, 0 once a v-sync showed it, and
+     * the last one a v-sync showed, under QueueLock. */
+    ULONG64                         ProgrammedPresentId;
+    LONG64                          ProgrammedAddress;
+    LONG64                          ProgrammedSequence;
+    BOOLEAN                         ProgrammedByPlane;
+    ULONG64                         ScannedPresentId;
+
     /*
      * VSync tracking.
      *   VBlankCount    — total vertical blanks since adapter start.
@@ -360,9 +369,11 @@ typedef struct _DXGKRNL_PRESENT_QUEUE
     KEVENT                          MmioVSyncEvent;
     PDXGKVMM_ALLOCATION             MmioCurrentAllocation;
     PDXGKVMM_ALLOCATION             MmioPendingAllocation;
+    PKEVENT                        CurrentReleased;
+    PKEVENT                        PendingReleased;
     D3DKMT_HANDLE                   MmioCurrentHandle;
     D3DKMT_HANDLE                   MmioPendingHandle;
-    BOOLEAN                         DmaFlipActive;
+    volatile LONG                   DmaFlipActive;
     DXGKRNL_SCANOUT_OWNER           MmioCurrentOwner;
     DXGKRNL_SCANOUT_OWNER           MmioPendingOwner;
     /* Pinned overlay planes of the scanned and the armed flip. */
@@ -375,7 +386,9 @@ typedef struct _DXGKRNL_PRESENT_QUEUE
     BOOLEAN                         HdrMetadataApplied;
     BOOLEAN                         HdrMetadataFromFlip;
     DXGK_FLIP_FAULT_CORE            MmioFault;
-    /* Flips that never reached the screen before a mode set, pinned until a later one does. */
+    ULONG64                         MmioFaultClaim;
+    BOOLEAN                         MmioFaultFromWindow;
+    /* Flips that never reached the screen before a mode set or a new claim, pinned until a later one does. */
     LIST_ENTRY                      MmioUnconfirmedList;
     LONG64                          MmioLastFlipSequence;
     /* Ordered MMIO flips wait for scanout on this drainer, never on the
@@ -420,6 +433,9 @@ NTSTATUS DxgkpResolveCrossAdapterSource(_In_ const DXGKRNL_PRESENT_ENTRY *Entry,
                                         _Out_ PULONG SourcePitch);
 /* Only a successful reset/stop or final removal permits forced retirement. */
 VOID DxgkPresentRetireScanout(_In_ struct _DXGKRNL_ADAPTER *Adapter);
+VOID DxgkPresentSourceGivenUp(_In_ struct _DXGKRNL_ADAPTER *Adapter, _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
+/* A source given up while the present queues were stopped returns its pictures here, once they run again. */
+VOID DxgkPresentReturnGivenUpSources(_In_ struct _DXGKRNL_ADAPTER *Adapter);
 
 /* ========================================================================
  * Function prototypes — present.c
@@ -611,6 +627,11 @@ DxgkMpoCaptureOverlay(
     _In_ const RXGK_PRESENT_OVERLAY *Overlay,
     _Out_ PDXGKRNL_PRESENT_OVERLAY Plane);
 
+NTSTATUS
+DxgkpCheckWindowFlip(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ const DXGKRNL_PRESENT_ENTRY *Entry);
+
 VOID
 DxgkMpoPrimaryPlane(
     _In_ const RECT *SrcRect,
@@ -679,34 +700,6 @@ DxgkQueueRedirectedBltPresent(
     _In_ BOOLEAN Complete,
     _In_reads_opt_(DirtyRectCount) const RECT *DirtyRects,
     _In_ UINT DirtyRectCount,
-    _In_opt_ struct _DXGKRNL_CONTEXT *Context,
-    _In_opt_ PDXGKRNL_GDI_BLT_TEXTURE GdiBltTexture,
-    _In_ ULONG ProducerNodeOrdinal,
-    _In_ ULONG ProducerFenceId);
-
-NTSTATUS
-DxgkReferenceGdiBltTexture(
-    _In_ struct _DXGKRNL_ADAPTER *Adapter,
-    _In_ ULONG StagingShare,
-    _Out_ PDXGKRNL_GDI_BLT_TEXTURE *OutTexture);
-
-VOID
-DxgkDereferenceGdiBltTexture(
-    _In_ PDXGKRNL_GDI_BLT_TEXTURE Texture);
-
-VOID
-DxgkRetireGdiBltTexture(
-    _In_ struct _DXGKRNL_ADAPTER *Adapter,
-    _In_ ULONG StagingShare);
-
-NTSTATUS
-DxgkExecuteCddGdiBitBlt(
-    _In_ PDXGKRNL_GDI_BLT_TEXTURE Texture,
-    _In_reads_(RectCount) const RECT *Rects,
-    _In_ UINT RectCount);
-
-VOID
-DxgkReleaseCddGdiBltBindings(
-    _In_ PDXGKRNL_GDI_BLT_TEXTURE Texture);
+    _In_opt_ struct _DXGKRNL_CONTEXT *Context);
 
 /* EOF */

@@ -102,6 +102,7 @@ void WorldExpectClean(TEST_WORLD *World, ULONG Frames);
 
 void TestVm(void);
 void TestLarge(void);
+void TestLockRun(void);
 void TestAwe(void);
 void TestClone(void);
 void TestSession(void);
@@ -110,6 +111,9 @@ void TestFaultSmp(void);
 void TestPaging(void);
 void TestSection(void);
 void TestImage(void);
+void TestFixup(void);
+void TestViewCharge(void);
+void TestImageCache(void);
 void TestNoExecImage(void);
 void TestVad(void);
 void TestStress(void);

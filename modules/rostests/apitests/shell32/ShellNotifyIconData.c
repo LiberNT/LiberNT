@@ -57,7 +57,7 @@ static void CheckHeader(BOOL Result, DWORD Message, HWND hwndOwner, const char *
 {
     ok(Result, "%s: Shell_NotifyIconW failed\n", What);
     ok(g_Count == 1, "%s: %ld WM_COPYDATA messages\n", What, g_Count);
-    ok(g_Kind == 1, "%s: dwData %Iu\n", What, g_Kind);
+    ok(g_Kind == 1, "%s: dwData %lu\n", What, (ULONG)g_Kind);
     ok(g_Size == PAYLOAD_SIZE, "%s: cbData %lu\n", What, g_Size);
     ok(g_Sender == (WPARAM)hwndOwner, "%s: wParam %Ix\n", What, g_Sender);
     ok(PayloadDword(0) == 0x34753423, "%s: signature 0x%08lx\n", What, PayloadDword(0));

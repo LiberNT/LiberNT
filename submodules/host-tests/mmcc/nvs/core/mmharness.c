@@ -12,6 +12,8 @@
 _Thread_local ULONG MiHostCpu;
 _Thread_local KIRQL MiHostIrql;
 _Thread_local ULONG MiHostReadClusterSize = MI_MAX_FILE_IO_PAGES - 1;
+_Thread_local MI_HOST_PAUSE_HOOK MiHostPauseHook;
+_Thread_local PVOID MiHostPauseHookContext;
 _Thread_local ULONG64 MiHostIrqlRaises;
 static _Thread_local MI_HOST_DPC_ROUTINE MiHostPendingDpc;
 static _Thread_local PVOID MiHostDpcContext;
@@ -382,6 +384,7 @@ static const TEST_ENTRY Tests[] =
     { "vad", TestVad, 0 },
     { "vm", TestVm, 0 },
     { "large", TestLarge, 0 },
+    { "lockrun", TestLockRun, 0 },
     { "awe", TestAwe, 0 },
     { "clone", TestClone, 0 },
     { "session", TestSession, 0 },
@@ -390,6 +393,9 @@ static const TEST_ENTRY Tests[] =
     { "paging", TestPaging, 0 },
     { "section", TestSection, 0 },
     { "image", TestImage, 0 },
+    { "fixup", TestFixup, 0 },
+    { "viewcharge", TestViewCharge, 0 },
+    { "imagecache", TestImageCache, 0 },
     { "noexec", TestNoExecImage, 0 },
     { "stress", TestStress, 0 },
     { "ccmm", TestCcOnMm, 0 },

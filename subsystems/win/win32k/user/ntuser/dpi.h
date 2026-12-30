@@ -56,3 +56,8 @@ INT UserDpiBeginLogicalDrawing(_In_opt_ PWND DcWindow, _In_ HDC hDC);
 VOID UserDpiEndDrawing(_In_opt_ HDC hDC, _In_ INT Level);
 VOID UserDpiBeginUserWindowDC(_In_opt_ PWND Wnd, _In_opt_ HDC hDC);
 BOOL UserDpiIsPhysicalDC(_In_opt_ HDC hDC);
+VOID UserDpiInitWindow(_Inout_ PWND Wnd);
+UINT UserDpiGetWindowDpi(_In_ PWND Wnd);
+VOID co_UserDpiFollowMonitor(_In_ PWND Wnd);
+VOID co_UserDpiMonitorChanged(VOID);
+VOID UserDpiDisplaysChanged(_In_opt_ PWND Desktop);

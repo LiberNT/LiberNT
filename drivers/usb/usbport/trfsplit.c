@@ -49,7 +49,7 @@ USBPORT_MakeSplitTransfer(IN PDEVICE_OBJECT FdoDevice,
         SplitTransfer->SgList.CurrentVa = Transfer->SgList.CurrentVa + TransferOffset;
         SplitTransfer->SgList.MappedSystemVa = (PVOID)((ULONG_PTR)Transfer->SgList.MappedSystemVa + TransferOffset);
 
-        SplitTransfer->Flags |= TRANSFER_FLAG_SPLITED;
+        InterlockedOr((PLONG)&SplitTransfer->Flags, TRANSFER_FLAG_SPLITED);
 
         *SgOffset += MaxTransferSize;
         TransferRemainLen -= MaxTransferSize;
@@ -70,7 +70,7 @@ USBPORT_MakeSplitTransfer(IN PDEVICE_OBJECT FdoDevice,
     SplitTransfer->SgList.CurrentVa = Transfer->SgList.CurrentVa + TransferOffset;
     SplitTransfer->SgList.MappedSystemVa = (PVOID)((ULONG_PTR)Transfer->SgList.MappedSystemVa + TransferOffset);
 
-    SplitTransfer->Flags |= TRANSFER_FLAG_SPLITED;
+    InterlockedOr((PLONG)&SplitTransfer->Flags, TRANSFER_FLAG_SPLITED);
 
     *SgOffset += SgLength;
 
@@ -142,7 +142,7 @@ USBPORT_SplitBulkInterruptTransfer(IN PDEVICE_OBJECT FdoDevice,
     }
 
     TransferBufferLength = Transfer->TransferParameters.TransferBufferLength;
-    Transfer->Flags |= TRANSFER_FLAG_PARENT;
+    InterlockedOr((PLONG)&Transfer->Flags, TRANSFER_FLAG_PARENT);
 
     NeedSplits = TransferBufferLength / MaxTransferSize + 1;
 

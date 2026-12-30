@@ -36,6 +36,9 @@
 #include <libxslt/xsltInternals.h>
 #include <libxslt/documents.h>
 #include <libxslt/extensions.h>
+#ifdef __LIBERNT__
+#include <libxslt/security.h>
+#endif
 #include <libxslt/xsltInternals.h>
 
 #include "windef.h"
@@ -141,7 +144,7 @@ bool node_query_interface(struct domnode *node, REFIID riid, void **obj)
     return false;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const IID IID_node_tearoff = {0x5b6c1a52,0x2f8e,0x4d1b,{0x9a,0x4e,0x3c,0x71,0x0d,0x52,0x8e,0x19}};
 
 static CRITICAL_SECTION node_identity_cs;
@@ -490,7 +493,7 @@ static struct domnode *node_get_doc(struct domnode *node)
     return node->owner ? node->owner : node;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 bool domnode_is_sax_building(const struct domnode *node)
 {
     const struct domnode *doc = node->owner ? node->owner : node;
@@ -854,7 +857,7 @@ HRESULT node_insert_before(struct domnode *node, IXMLDOMNode *new_child, const V
     if (ret)
         *ret = NULL;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (domnode_is_sax_building(node))
         return E_FAIL;
 #endif
@@ -878,7 +881,7 @@ HRESULT node_insert_before(struct domnode *node, IXMLDOMNode *new_child, const V
             if (ref_node->parent != node)
             {
                 WARN("Reference node is not a child of this node.\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 return E_INVALIDARG;
 #else
                 return E_FAIL;
@@ -993,7 +996,7 @@ HRESULT node_put_data(struct domnode *node, const WCHAR *data)
 
     while (p && *p)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (*p == '\r' && !(node->type == NODE_ATTRIBUTE && (node_get_doc(node)->properties->version >= MSXML6 ||
                                                          node_get_doc(node)->properties->runtime)))
 #else
@@ -1187,7 +1190,7 @@ HRESULT node_remove_child(struct domnode *node, IXMLDOMNode *child, IXMLDOMNode 
     if (oldChild)
         *oldChild = NULL;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (domnode_is_sax_building(node))
         return E_FAIL;
 #endif
@@ -1244,6 +1247,14 @@ static void domnode_unlink_attribute(struct domnode *attr)
         domnode_destroy_tree(top);
 }
 
+void domnode_detach(struct domnode *node)
+{
+    if (node->type == NODE_ATTRIBUTE)
+        domnode_unlink_attribute(node);
+    else
+        domnode_unlink_child(node);
+}
+
 HRESULT node_remove_attribute_node(struct domnode *node, IXMLDOMAttribute *attr, IXMLDOMAttribute **old_attr)
 {
     struct domnode *attr_node;
@@ -1296,7 +1307,7 @@ HRESULT domnode_get_attribute(const struct domnode *node, const WCHAR *name, str
     return S_FALSE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const WCHAR *domnode_get_declaration_value(const struct domnode *node, const WCHAR *name)
 {
     struct domnode *attr, *text;
@@ -1444,7 +1455,7 @@ static void domnode_insert_attribute(struct domnode *parent, struct domnode *nod
     domnode_set_owner(node, parent);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT domnode_create_named(DOMNodeType type, const WCHAR *name, int name_len, const WCHAR *uri, int uri_len,
         struct domnode *owner, bool check_name, struct domnode **node);
 
@@ -1482,7 +1493,7 @@ HRESULT domnode_create(DOMNodeType type, const WCHAR *name, int name_len, const 
     object->qname = SysAllocStringLen(name, name_len);
     if (type == NODE_ELEMENT || type == NODE_ATTRIBUTE)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (check_name && !parser_is_valid_qualified_name(object->qname))
 #else
         if (!parser_is_valid_qualified_name(object->qname))
@@ -1604,7 +1615,7 @@ HRESULT create_pi_node(struct domnode *doc, const WCHAR *target, const WCHAR *da
     else
         hr = node_put_data(pi, data);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (SUCCEEDED(hr))
         return create_node_typed(pi, (void **)ret);
 #else
@@ -1668,7 +1679,7 @@ struct domnode *domnode_addref(struct domnode *node)
 struct domdoc_properties *domdoc_create_properties(MSXML_VERSION version)
 {
     struct domdoc_properties *properties = calloc(1, sizeof(*properties));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!properties)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1684,6 +1695,11 @@ struct domdoc_properties *domdoc_create_properties(MSXML_VERSION version)
     properties->prohibit_dtd = version == MSXML6;
     properties->normalize_attribute_values = false;
     properties->max_element_depth = version > MSXML3 ? 256 : 5000;
+#ifdef __LIBERNT__
+    properties->allow_xslt_script = version != MSXML6;
+    properties->allow_document_function = version != MSXML6;
+    properties->resolve_externals = version != MSXML6;
+#endif
 
     return properties;
 }
@@ -1697,6 +1713,10 @@ static void domdoc_properties_destroy(struct domdoc_properties *properties)
     properties->namespaces.value = NULL;
     if (properties->uri)
         IUri_Release(properties->uri);
+#ifdef __LIBERNT__
+    if (properties->base_uri)
+        IUri_Release(properties->base_uri);
+#endif
     free(properties);
 }
 
@@ -1724,9 +1744,16 @@ static struct domdoc_properties* domdoc_properties_clone(struct domdoc_propertie
         pcopy->uri = properties->uri;
         if (pcopy->uri)
             IUri_AddRef(pcopy->uri);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         pcopy->free_threaded = properties->free_threaded;
         pcopy->runtime = properties->runtime;
+        pcopy->safeopt = properties->safeopt;
+        pcopy->base_uri = properties->base_uri;
+        if (pcopy->base_uri)
+            IUri_AddRef(pcopy->base_uri);
+        pcopy->allow_xslt_script = properties->allow_xslt_script;
+        pcopy->allow_document_function = properties->allow_document_function;
+        pcopy->resolve_externals = properties->resolve_externals;
 #endif
     }
 
@@ -1814,8 +1841,14 @@ HRESULT node_clone_domnode(struct domnode *node, bool deep, struct domnode **clo
 
     *cloned = NULL;
 
+#ifdef __LIBERNT__
+    hr = domnode_create(node->type, node->qname, SysStringLen(node->qname), node->uri, SysStringLen(node->uri),
+            node->owner, &object);
+    if (FAILED(hr))
+#else
     if (FAILED(hr = domnode_create(node->type, node->name, SysStringLen(node->name), node->uri, SysStringLen(node->uri),
             node->owner, &object)))
+#endif
     {
         return hr;
     }
@@ -1903,6 +1936,7 @@ static bool is_preserving_whitespace(const struct domnode *node)
 struct node_get_text_context
 {
     struct string_buffer buffer;
+    size_t last_cdata_end;
     bool first_textual_child;
     bool preserve;
     bool ignored_ws;
@@ -1943,9 +1977,11 @@ static const WCHAR *domnode_get_text_trim_leading(const WCHAR *text, UINT *lengt
     return start;
 }
 
-static void domnode_get_text_trim_trailing(struct string_buffer *buffer)
+static void domnode_get_text_trim_trailing(struct node_get_text_context *context)
 {
-    while (buffer->count && xml_is_space(buffer->data[buffer->count - 1]))
+    struct string_buffer *buffer = &context->buffer;
+
+    while (buffer->count > context->last_cdata_end && xml_is_space(buffer->data[buffer->count - 1]))
         --buffer->count;
 }
 
@@ -1972,7 +2008,7 @@ static void domnode_append_ignored_pre(struct domnode *node, struct node_get_tex
 
     if (sibling)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (sibling->type == NODE_ELEMENT || sibling->type == NODE_CDATA_SECTION)
 #else
         if (sibling->type == NODE_ELEMENT)
@@ -2025,7 +2061,10 @@ static void domnode_get_text(const struct domnode *node, struct node_get_text_co
             break;
 
         case NODE_CDATA_SECTION:
-            string_append(buffer, node->data, SysStringLen(node->data));
+            length = SysStringLen(node->data);
+            string_append(buffer, node->data, length);
+            if (length)
+                context->last_cdata_end = buffer->count;
             context->first_textual_child = false;
             context->ignored_ws = false;
             break;
@@ -2068,7 +2107,7 @@ static void domnode_get_attribute_value(struct domnode *attr, struct string_buff
             }
         }
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (!properties->normalize_attribute_values && properties->version >= MSXML6 && !properties->runtime)
     {
         LIST_FOR_EACH_ENTRY(child, &attr->children, struct domnode, entry)
@@ -2144,7 +2183,7 @@ HRESULT node_get_text(struct domnode *node, BSTR *text)
                 domnode_get_text(child, &context);
             }
             if (!context.preserve)
-                domnode_get_text_trim_trailing(&context.buffer);
+                domnode_get_text_trim_trailing(&context);
             return string_to_bstr(&context.buffer, text);
 
         case NODE_ELEMENT:
@@ -2155,7 +2194,7 @@ HRESULT node_get_text(struct domnode *node, BSTR *text)
             context.first_textual_child = true;
             domnode_get_text(node, &context);
             if (!context.preserve)
-                domnode_get_text_trim_trailing(&context.buffer);
+                domnode_get_text_trim_trailing(&context);
             return string_to_bstr(&context.buffer, text);
 
         default:
@@ -2191,6 +2230,8 @@ HRESULT node_get_value(struct domnode *node, VARIANT *value)
     switch (node->type)
     {
         case NODE_TEXT:
+            V_VT(value) = VT_BSTR;
+            return node_get_data(node, &V_BSTR(value));
         case NODE_CDATA_SECTION:
         case NODE_ATTRIBUTE:
         case NODE_PROCESSING_INSTRUCTION:
@@ -2226,7 +2267,7 @@ static void node_dump_xml_text(struct domnode *node, struct node_dump_context *c
 static void node_dump_xml_attr(struct domnode *node, struct node_dump_context *context)
 {
     BSTR p = node->data;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     const struct domdoc_properties *properties = node_get_doc(node)->properties;
     bool runtime = properties && properties->runtime;
     bool version6 = properties && properties->version >= MSXML6;
@@ -2242,7 +2283,7 @@ static void node_dump_xml_attr(struct domnode *node, struct node_dump_context *c
             node_dump_append(context, L"&amp;", 5);
         else if (*p == '"')
             node_dump_append(context, L"&quot;", 6);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         else if (runtime && *p == '\n')
             node_dump_append(context, L"&#xA;", 5);
         else if (runtime && *p == '\r')
@@ -2354,7 +2395,7 @@ bool domnode_is_namespace_declaration(const struct domnode *node)
     return node->flags & DOMNODE_NS_DECL;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static bool node_dump_has_default_namespace(struct node_dump_context *context)
 {
     struct node_dump_ns *ns;
@@ -2373,7 +2414,7 @@ static bool is_namespace_defined(struct node_dump_context *context, struct domno
 {
     struct node_dump_ns *ns;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!node->uri)
         return node->type != NODE_ELEMENT || node->prefix || !node_dump_has_default_namespace(context);
 #else
@@ -2396,7 +2437,7 @@ static bool is_namespace_defined(struct node_dump_context *context, struct domno
 
 static void node_dump_namespace_for_node(struct node_dump_context *context, struct domnode *node)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!node->uri)
         node_dump_push_namespace(context, NULL, SysAllocString(L""), true);
     else
@@ -2441,7 +2482,7 @@ static void node_dump_element_attributes(struct node_dump_context *context, stru
     if (!is_namespace_defined(context, node))
         node_dump_namespace_for_node(context, node);
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     LIST_FOR_EACH_ENTRY(attr, &node->attributes, struct domnode, entry)
     {
         if (domnode_is_namespace_declaration(attr))
@@ -2454,7 +2495,7 @@ static void node_dump_element_attributes(struct node_dump_context *context, stru
 
     LIST_FOR_EACH_ENTRY(attr, &node->attributes, struct domnode, entry)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!domnode_is_namespace_declaration(attr) && !is_namespace_defined(context, attr))
             node_dump_namespace_for_node(context, attr);
 #endif
@@ -2501,7 +2542,7 @@ static void node_dump(struct domnode *node, struct node_dump_context *context)
             node_dump_append(context, L"<", 1);
             node_dump_qualified_name(context, node);
             node_dump_element_attributes(context, node);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (list_empty(&node->children) && !(node->flags & DOMNODE_EXPLICIT_END_TAG))
 #else
             if (list_empty(&node->children))
@@ -2600,7 +2641,7 @@ HRESULT node_get_xml(struct domnode *node, BSTR *ret)
         LIST_FOR_EACH_ENTRY(n, &node->children, struct domnode, entry)
         {
             node_dump(n, &context);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (node->properties->version < MSXML6 || node->properties->preserving != VARIANT_TRUE)
 #endif
             node_dump_append(&context, L"\r\n", 2);
@@ -2976,7 +3017,7 @@ static HRESULT import_loader_onDataAvailable(void *ctxt, char *ptr, DWORD len)
     struct import_buffer *buffer;
 
     buffer = malloc(sizeof(*buffer));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!buffer)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -3043,6 +3084,46 @@ static HRESULT xslt_doc_get_uri(const xmlChar *uri, void *_ctxt, xsltLoadType ty
     return hr;
 }
 
+#ifdef __LIBERNT__
+struct xslt_access
+{
+    const struct domdoc_properties *sheet;
+    const struct domdoc_properties *source;
+    HRESULT hr;
+};
+
+static struct xslt_access *xslt_get_access(void *ctxt, xsltLoadType type)
+{
+    xsltStylesheetPtr style = ctxt;
+
+    if (type == XSLT_LOAD_DOCUMENT)
+        return ((xsltTransformContextPtr)ctxt)->_private;
+
+    while (style->parent)
+        style = style->parent;
+    return style->_private;
+}
+
+static void xslt_refuse_load(void *ctxt, xsltLoadType type, HRESULT hr)
+{
+    struct xslt_access *access = xslt_get_access(ctxt, type);
+
+    if (type == XSLT_LOAD_DOCUMENT)
+        ((xsltTransformContextPtr)ctxt)->state = XSLT_STATE_STOPPED;
+    else if (access->sheet->version == MSXML6)
+        hr = E_FAIL;
+
+    access->hr = hr;
+}
+
+static const char xslt_restricted_parser;
+
+bool xslt_is_restricted_parser(xmlParserCtxtPtr ctxt)
+{
+    return ctxt && ctxt->_private == &xslt_restricted_parser;
+}
+#endif
+
 xmlDocPtr xslt_doc_default_loader(const xmlChar *uri, xmlDictPtr dict, int options,
     void *_ctxt, xsltLoadType type)
 {
@@ -3054,8 +3135,22 @@ xmlDocPtr xslt_doc_default_loader(const xmlChar *uri, xmlDictPtr dict, int optio
     HRESULT hr;
     bsc_t *bsc;
     BSTR uriW;
+#ifdef __LIBERNT__
+    const struct xslt_access *access = xslt_get_access(_ctxt, type);
+    const struct domdoc_properties *properties = type == XSLT_LOAD_DOCUMENT ? access->source : access->sheet;
+    IUri *origin = NULL;
+#endif
 
     TRACE("%s, %p, %#x, %p, %d\n", debugstr_a((const char *)uri), dict, options, _ctxt, type);
+
+#ifdef __LIBERNT__
+    if (type == XSLT_LOAD_DOCUMENT && !access->sheet->allow_document_function)
+    {
+        WARN("The document() function is not allowed.\n");
+        xslt_refuse_load(_ctxt, type, E_FAIL);
+        return NULL;
+    }
+#endif
 
     pctxt = xmlNewParserCtxt();
     if (!pctxt)
@@ -3075,15 +3170,47 @@ xmlDocPtr xslt_doc_default_loader(const xmlChar *uri, xmlDictPtr dict, int optio
 
     xmlCtxtUseOptions(pctxt, options);
 
+#ifdef __LIBERNT__
+    if (type == XSLT_LOAD_STYLESHEET && !access->sheet->resolve_externals)
+    {
+        static const char empty[] =
+                "<xsl:stylesheet version=\"1.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\"/>";
+
+        WARN("External stylesheet %s is ignored.\n", debugstr_a((const char *)uri));
+        doc = xmlCtxtReadMemory(pctxt, empty, sizeof(empty) - 1, NULL, NULL, options);
+        goto failed;
+    }
+#endif
+
     hr = xslt_doc_get_uri(uri, _ctxt, type, &import_uri);
     if (FAILED(hr))
         goto failed;
+
+#ifdef __LIBERNT__
+    if (properties->safeopt)
+    {
+        origin = properties->base_uri;
+        pctxt->_private = (void *)&xslt_restricted_parser;
+        if (FAILED(check_uri_origin(origin, import_uri)))
+        {
+            WARN("Refused to load %s.\n", debugstr_a((const char *)uri));
+            xslt_refuse_load(_ctxt, type, E_ACCESSDENIED);
+            goto failed;
+        }
+    }
+#endif
 
     hr = CreateURLMonikerEx2(NULL, import_uri, &moniker, 0);
     if (FAILED(hr))
         goto failed;
 
+#ifdef __LIBERNT__
+    hr = bind_url_from(moniker, origin, import_loader_onDataAvailable, &input, &bsc);
+    if (hr == E_ACCESSDENIED && properties->safeopt)
+        xslt_refuse_load(_ctxt, type, hr);
+#else
     hr = bind_url(moniker, import_loader_onDataAvailable, &input, &bsc);
+#endif
     IMoniker_Release(moniker);
     if (FAILED(hr))
         goto failed;
@@ -3493,7 +3620,7 @@ static HRESULT msxsl_create_script_site(IXMLDOMDocument *doc, IActiveScriptSite 
     IObjectWithSite_Release(ows);
 
     object = calloc(1, sizeof(*object));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!object)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -3507,6 +3634,91 @@ static HRESULT msxsl_create_script_site(IXMLDOMDocument *doc, IActiveScriptSite 
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+static xsltSecurityPrefsPtr xslt_security_prefs;
+
+static int xslt_refuse_output(xsltSecurityPrefsPtr prefs, xsltTransformContextPtr ctxt, const char *value)
+{
+    struct xslt_access *access = ctxt->_private;
+
+    WARN("Refused to write %s.\n", debugstr_a(value));
+
+    access->hr = E_FAIL;
+    ctxt->state = XSLT_STATE_STOPPED;
+    return 0;
+}
+
+void xslt_init_security(void)
+{
+    xsltSecurityPrefsPtr prefs;
+
+    if (!(prefs = xsltNewSecurityPrefs()))
+        return;
+
+    if (xsltSetSecurityPrefs(prefs, XSLT_SECPREF_WRITE_FILE, xslt_refuse_output)
+            || xsltSetSecurityPrefs(prefs, XSLT_SECPREF_CREATE_DIRECTORY, xslt_refuse_output)
+            || xsltSetSecurityPrefs(prefs, XSLT_SECPREF_WRITE_NETWORK, xslt_refuse_output))
+    {
+        xsltFreeSecurityPrefs(prefs);
+        return;
+    }
+
+    xslt_security_prefs = prefs;
+}
+
+void xslt_cleanup_security(void)
+{
+    xsltFreeSecurityPrefs(xslt_security_prefs);
+    xslt_security_prefs = NULL;
+}
+
+static HRESULT xslt_check_script(IXMLDOMDocument *doc)
+{
+    IInternetHostSecurityManager *manager = NULL;
+    DWORD policy = URLPOLICY_DISALLOW;
+    IServiceProvider *provider = NULL;
+    IObjectWithSite *ows;
+    HRESULT hr;
+
+    if (SUCCEEDED(IXMLDOMDocument_QueryInterface(doc, &IID_IObjectWithSite, (void **)&ows)))
+    {
+        if (FAILED(IObjectWithSite_GetSite(ows, &IID_IServiceProvider, (void **)&provider)))
+            provider = NULL;
+        IObjectWithSite_Release(ows);
+    }
+    if (!provider)
+        return E_FAIL;
+
+    hr = IServiceProvider_QueryService(provider, &SID_SInternetHostSecurityManager,
+            &IID_IInternetHostSecurityManager, (void **)&manager);
+    IServiceProvider_Release(provider);
+    if (FAILED(hr) || !manager)
+        return E_FAIL;
+
+    hr = IInternetHostSecurityManager_ProcessUrlAction(manager, URLACTION_SCRIPT_RUN, (BYTE *)&policy,
+            sizeof(policy), NULL, 0, 0, 0);
+    IInternetHostSecurityManager_Release(manager);
+
+    return hr == S_OK && GetUrlPolicyPermissions(policy) == URLPOLICY_ALLOW ? S_OK : E_FAIL;
+}
+
+static HRESULT xslt_restrict_engine(IActiveScript *script)
+{
+    static const DWORD options = INTERFACE_USES_DISPEX | INTERFACE_USES_SECURITY_MANAGER
+            | INTERFACESAFE_FOR_UNTRUSTED_DATA;
+    IObjectSafety *safety;
+    HRESULT hr;
+
+    if (FAILED(hr = IActiveScript_QueryInterface(script, &IID_IObjectSafety, (void **)&safety)))
+        return hr;
+
+    hr = IObjectSafety_SetInterfaceSafetyOptions(safety, &IID_IActiveScriptParse, options, options);
+    IObjectSafety_Release(safety);
+
+    return hr;
+}
+#endif
+
 static void node_transform_bind_scripts(xsltTransformContextPtr ctxt, IXMLDOMDocument *owner_doc,
         xmlDocPtr sheet, struct xsl_scripts *scripts)
 {
@@ -3515,6 +3727,9 @@ static void node_transform_bind_scripts(xsltTransformContextPtr ctxt, IXMLDOMDoc
     DWORD supported, enabled = 0;
     IObjectSafety *object_safety;
     xmlNsPtr ns;
+#ifdef __LIBERNT__
+    struct xslt_access *access = ctxt->_private;
+#endif
 
     IXMLDOMDocument_QueryInterface(owner_doc, &IID_IObjectSafety, (void **)&object_safety);
     IObjectSafety_GetInterfaceSafetyOptions(object_safety, NULL, &supported, &enabled);
@@ -3545,6 +3760,15 @@ static void node_transform_bind_scripts(xsltTransformContextPtr ctxt, IXMLDOMDoc
                  CLSID clsid;
                  HRESULT hr;
 
+#ifdef __LIBERNT__
+                 if (!access->sheet->allow_xslt_script || (enabled && FAILED(xslt_check_script(owner_doc))))
+                 {
+                     WARN("Scripts are not allowed in this stylesheet.\n");
+                     access->hr = E_FAIL;
+                     break;
+                 }
+
+#endif
                  if (!(prefix = xmlGetProp(node, BAD_CAST "implements-prefix")))
                  {
                      WARN("<msxsl:script> without 'implements-prefix'.\n");
@@ -3574,9 +3798,19 @@ static void node_transform_bind_scripts(xsltTransformContextPtr ctxt, IXMLDOMDoc
                      continue;
                  }
 
+#ifdef __LIBERNT__
+                 if (enabled && FAILED(xslt_restrict_engine(active_script)))
+                 {
+                     WARN("The script engine can't be restricted.\n");
+                     IActiveScript_Release(active_script);
+                     access->hr = E_FAIL;
+                     break;
+                 }
+#else
                  IActiveScript_QueryInterface(active_script, &IID_IObjectSafety, (void **)&object_safety);
                  IObjectSafety_SetInterfaceSafetyOptions(object_safety, NULL, enabled, enabled);
                  IObjectSafety_Release(object_safety);
+#endif
 
                  IActiveScript_QueryInterface(active_script, &IID_IActiveScriptParse, (void **)&parser);
                  IActiveScript_SetScriptSite(active_script, script_site);
@@ -3630,6 +3864,40 @@ static void node_transform_bind_scripts(xsltTransformContextPtr ctxt, IXMLDOMDoc
     IActiveScriptSite_Release(script_site);
 }
 
+#ifdef __LIBERNT__
+static void xslt_msxsl_string_compare(xmlXPathParserContextPtr ctxt, int nargs)
+{
+    xsltTransformContextPtr transform = xsltXPathGetTransformContext(ctxt);
+    struct xslt_access *access = transform->_private;
+    BSTR args[4] = { 0 };
+    bool valid;
+    double result;
+
+    valid = nargs >= 2 && nargs <= ARRAY_SIZE(args);
+    for (int i = nargs - 1; valid && i >= 0; --i)
+    {
+        xmlChar *arg = xmlXPathPopString(ctxt);
+
+        valid = arg && (args[i] = bstr_from_xmlChar(arg));
+        xmlFree(arg);
+    }
+
+    if (valid && msxsl_string_compare(args[0], args[1], args[2], args[3], &result))
+    {
+        valuePush(ctxt, xmlXPathNewFloat(result));
+    }
+    else
+    {
+        access->hr = E_FAIL;
+        transform->state = XSLT_STATE_STOPPED;
+        xmlXPathSetError(ctxt, XPATH_INVALID_OPERAND);
+    }
+
+    for (int i = 0; i < ARRAY_SIZE(args); ++i)
+        SysFreeString(args[i]);
+}
+#endif
+
 HRESULT node_transform_node_params(struct domnode *node, IXMLDOMNode *stylesheet, BSTR *p,
     ISequentialStream *stream, const struct xslprocessor_params *params)
 {
@@ -3639,11 +3907,19 @@ HRESULT node_transform_node_params(struct domnode *node, IXMLDOMNode *stylesheet
     xsltStylesheetPtr xsltSS;
     xmlNodePtr xmlnode;
     HRESULT hr = S_OK;
+#ifdef __LIBERNT__
+    struct xslt_access access = { 0 };
+#endif
 
     if (!stylesheet || (!p && !stream))
         return E_INVALIDARG;
 
     if (p) *p = NULL;
+
+#ifdef __LIBERNT__
+    if (!xslt_security_prefs)
+        return E_OUTOFMEMORY;
+#endif
 
     if (FAILED(IXMLDOMNode_QueryInterface(stylesheet, &IID_IXMLDOMDocument, (void **)&owner_doc)))
     {
@@ -3661,7 +3937,22 @@ HRESULT node_transform_node_params(struct domnode *node, IXMLDOMNode *stylesheet
     sheet_doc = create_xmldoc_from_domdoc(sheet_domdoc, &xmlnode);
     node_doc = create_xmldoc_from_domdoc(node, &xmlnode);
 
+#ifdef __LIBERNT__
+    access.sheet = sheet_domdoc->properties;
+    access.source = access.sheet->version == MSXML6 ? access.sheet : node_get_doc(node)->properties;
+    if ((xsltSS = xsltNewStylesheet()))
+    {
+        xsltSS->_private = &access;
+        if (xsltParseStylesheetUser(xsltSS, sheet_doc) || FAILED(access.hr))
+        {
+            xsltSS->doc = NULL;
+            xsltFreeStylesheet(xsltSS);
+            xsltSS = NULL;
+        }
+    }
+#else
     xsltSS = xsltParseStylesheetDoc(sheet_doc);
+#endif
     if (xsltSS)
     {
         struct xsl_scripts scripts = { 0 };
@@ -3677,7 +3968,7 @@ HRESULT node_transform_node_params(struct domnode *node, IXMLDOMNode *stylesheet
 
             i = 0;
             xslparams = malloc((params->count * 2 + 1) * sizeof(char*));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!xslparams)
                 RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -3690,6 +3981,13 @@ HRESULT node_transform_node_params(struct domnode *node, IXMLDOMNode *stylesheet
         }
 
         ctxt = xsltNewTransformContext(xsltSS, node_doc);
+#ifdef __LIBERNT__
+        ctxt->_private = &access;
+        xsltSetCtxtSecurityPrefs(xslt_security_prefs, ctxt);
+        if (access.sheet->version == MSXML6)
+            xsltRegisterExtFunction(ctxt, BAD_CAST "string-compare", BAD_CAST "urn:schemas-microsoft-com:xslt",
+                    xslt_msxsl_string_compare);
+#endif
 
         node_transform_bind_scripts(ctxt, owner_doc, sheet_doc, &scripts);
         ctxt->userData = &scripts;
@@ -3698,6 +3996,11 @@ HRESULT node_transform_node_params(struct domnode *node, IXMLDOMNode *stylesheet
         {
             /* push parameters to user context */
             xsltQuoteUserParams(ctxt, xslparams);
+#ifdef __LIBERNT__
+            if (FAILED(access.hr))
+                result = NULL;
+            else
+#endif
             result = xsltApplyStylesheetUser(xsltSS, node_doc, NULL, NULL, NULL, ctxt);
 
             for (i = 0; i < params->count*2; i++)
@@ -3706,6 +4009,11 @@ HRESULT node_transform_node_params(struct domnode *node, IXMLDOMNode *stylesheet
         }
         else
         {
+#ifdef __LIBERNT__
+            if (FAILED(access.hr))
+                result = NULL;
+            else
+#endif
             result = xsltApplyStylesheetUser(xsltSS, node_doc, NULL, NULL, NULL, ctxt);
         }
 
@@ -3719,6 +4027,15 @@ HRESULT node_transform_node_params(struct domnode *node, IXMLDOMNode *stylesheet
         ctxt->userData = NULL;
         xsltFreeTransformContext(ctxt);
 
+#ifdef __LIBERNT__
+        hr = access.hr;
+        if (result && FAILED(hr))
+        {
+            xmlFreeDoc(result);
+            result = NULL;
+        }
+#endif
+
         if (result)
         {
             if (stream)
@@ -3731,11 +4048,20 @@ HRESULT node_transform_node_params(struct domnode *node, IXMLDOMNode *stylesheet
         xsltFreeStylesheet(xsltSS);
     }
     else
+    {
+#ifdef __LIBERNT__
+        hr = access.hr;
+#endif
         xmlFreeDoc(sheet_doc);
+    }
 
     xmlFreeDoc(node_doc);
 
+#ifdef __LIBERNT__
+    if (p && !*p && SUCCEEDED(hr)) *p = SysAllocStringLen(NULL, 0);
+#else
     if (p && !*p) *p = SysAllocStringLen(NULL, 0);
+#endif
 
     IXMLDOMDocument_Release(owner_doc);
 
@@ -3825,7 +4151,7 @@ HRESULT node_get_prefix(struct domnode *node, BSTR *prefix)
 HRESULT node_get_attribute(const struct domnode *node, const WCHAR *name, IXMLDOMAttribute **attribute)
 {
     struct domnode *attr;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     IUnknown *obj;
     HRESULT hr;
 #endif
@@ -3842,7 +4168,7 @@ HRESULT node_get_attribute(const struct domnode *node, const WCHAR *name, IXMLDO
     if (domnode_get_attribute(node, name, &attr) != S_OK)
         return S_FALSE;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return create_node_typed(attr, (void **)attribute);
 #else
     hr = create_attribute(attr, &obj);
@@ -4044,7 +4370,7 @@ HRESULT node_set_attribute_value(struct domnode *node, const WCHAR *name, const 
     HRESULT hr;
     VARIANT v;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (domnode_is_sax_building(node))
         return E_FAIL;
 #endif
@@ -4094,7 +4420,7 @@ HRESULT node_get_base_name(struct domnode *node, BSTR *name)
     return return_bstr(node->name, name);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT create_node(struct domnode *node, IXMLDOMNode **ret)
 {
     IUnknown *identity;
@@ -4123,7 +4449,7 @@ HRESULT create_node(struct domnode *node, IXMLDOMNode **ret)
 
     *ret = NULL;
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     if (!node)
         return S_FALSE;
 #endif
@@ -4171,7 +4497,7 @@ HRESULT create_node(struct domnode *node, IXMLDOMNode **ret)
         return E_FAIL;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (hr == S_OK)
         *ret = obj;
 #else
@@ -4206,7 +4532,7 @@ struct parse_context
     HRESULT status;
     int max_depth;
     int depth;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     bool builder;
 #endif
 };
@@ -4220,7 +4546,7 @@ static void parse_context_node_create(struct parse_context *context, DOMNodeType
     if (context->status != S_OK)
         return;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     context->status = domnode_create_named(type, name, name_len, uri, uri_len, owner, !context->builder, node);
 #else
     context->status = domnode_create(type, name, name_len, uri, uri_len, owner, node);
@@ -4258,8 +4584,8 @@ static void parse_context_node_put_data(struct parse_context *context, struct do
 
 static HRESULT parse_context_create_text_node(struct parse_context *c, DOMNodeType type)
 {
-#ifdef __REACTOS__
-    bool preserve = c->builder || is_preserving_whitespace(c->node), space = true;
+#ifdef __LIBERNT__
+    bool preserve = c->builder || saxreader_take_text_reference(c->reader) || is_preserving_whitespace(c->node), space = true;
 #else
     bool preserve = is_preserving_whitespace(c->node), space = true;
 #endif
@@ -4636,7 +4962,7 @@ static HRESULT WINAPI parse_decl_handler_attributeDecl(ISAXDeclHandler *iface, c
         const WCHAR *type, int type_len, const WCHAR *value_default, int value_default_len,
         const WCHAR *value, int value_len)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct parse_context *c = impl_from_ISAXDeclHandler(iface);
     struct domnode *attr;
 
@@ -4756,7 +5082,7 @@ static HRESULT WINAPI parse_extension_handler_dtd(ISAXExtensionHandler *iface,
     return c->status;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT WINAPI parse_extension_handler_endtag(ISAXExtensionHandler *iface)
 {
     struct parse_context *c = impl_from_ISAXExtensionHandler(iface);
@@ -4775,7 +5101,7 @@ static const ISAXExtensionHandlerVtbl parse_extension_handler_vtbl =
     parse_extension_handler_Release,
     parse_extension_handler_xmldecl,
     parse_extension_handler_dtd,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     parse_extension_handler_endtag,
 #endif
 };
@@ -4933,7 +5259,7 @@ static HRESULT parse_context_init(struct parse_context *c, const struct domdoc_p
     domnode_create(NODE_DOCUMENT, NULL, 0, NULL, 0, NULL, &c->root);
     c->root->properties = domdoc_create_properties(MSXML_DEFAULT);
     c->root->properties->preserving = properties->preserving;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     c->root->properties->runtime = properties->runtime;
 #endif
     c->node = c->root;
@@ -4950,7 +5276,7 @@ static void parse_context_cleanup(struct parse_context *c)
         ISAXXMLReaderExtension_Release(c->reader_extension);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT parse_stream(ISequentialStream *stream, bool utf16, const struct domdoc_properties *properties, struct domnode **tree)
 {
     int line, column;
@@ -4969,7 +5295,7 @@ HRESULT parse_stream(ISequentialStream *stream, bool utf16, const struct domdoc_
     VARIANT v;
 
     *tree = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *line = *column = 0;
 #endif
 
@@ -4992,7 +5318,7 @@ HRESULT parse_stream(ISequentialStream *stream, bool utf16, const struct domdoc_
         *tree = context.root;
         context.root = NULL;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else
     {
         saxreader_get_error_position(context.reader, line, column);
@@ -5004,7 +5330,7 @@ HRESULT parse_stream(ISequentialStream *stream, bool utf16, const struct domdoc_
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct dom_builder
 {
     ISAXContentHandler ISAXContentHandler_iface;
@@ -5533,7 +5859,7 @@ static xmlNodePtr create_xmlnode_element(struct xmldoc_context *context, struct 
     return xmlnode;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void xmldtd_link_element_attributes(void *payload, void *data, const xmlChar *name)
 {
     xmlElementPtr src = payload, dst;
@@ -5573,7 +5899,7 @@ static xmlDtdPtr create_xmldtd_from_domnode(struct domnode *node)
     SysFreeString(str);
 
     if ((dtd = xmlGetIntSubset(doc)))
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         xmlDtdPtr copy = xmlCopyDtd(dtd);
 
@@ -5832,7 +6158,7 @@ HRESULT create_attribute_node(const WCHAR *name, const WCHAR *uri, struct domnod
     return create_node(attr, ret);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static LONG validate_error_code(const xmlError *error)
 {
     xmlNodePtr node = error->node, child;
@@ -5874,7 +6200,7 @@ static LONG validate_error_code(const xmlError *error)
 }
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct validate_error_info
 {
     LONG *code;
@@ -5885,7 +6211,7 @@ struct validate_error_info
 static void LIBXML2_LOG_CALLBACK validate_error(void* ctx, char const* msg, ...)
 {
     va_list ap;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct validate_error_info *first = ctx;
     const xmlError *error;
 
@@ -5918,7 +6244,7 @@ HRESULT node_validate(struct domnode *doc, IXMLDOMNode *node_obj, IXMLDOMParseEr
     int validated = 0;
     xmlDocPtr xmldoc;
     xmlNodePtr xmlnode;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BSTR reason = NULL;
     struct validate_error_info info = { &err_code, &reason };
 #endif
@@ -5951,7 +6277,7 @@ HRESULT node_validate(struct domnode *doc, IXMLDOMNode *node_obj, IXMLDOMParseEr
 
         vctx->error = validate_error;
         vctx->warning = validate_warning;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         vctx->userData = &info;
 #endif
         ++validated;
@@ -5961,7 +6287,7 @@ HRESULT node_validate(struct domnode *doc, IXMLDOMNode *node_obj, IXMLDOMParseEr
         {
             /* TODO: get a real error code here */
             TRACE("DTD validation failed\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!err_code)
                 err_code = E_XML_INVALID;
 #else
@@ -5969,7 +6295,7 @@ HRESULT node_validate(struct domnode *doc, IXMLDOMNode *node_obj, IXMLDOMParseEr
 #endif
             hr = S_FALSE;
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         else
         {
             err_code = 0;
@@ -5985,7 +6311,7 @@ HRESULT node_validate(struct domnode *doc, IXMLDOMNode *node_obj, IXMLDOMParseEr
     if (hr == S_OK && schema)
     {
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         hr = SchemaCache_validate_tree(schema, xmlnode, &reason);
 #else
         hr = SchemaCache_validate_tree(schema, xmlnode);
@@ -6019,7 +6345,7 @@ HRESULT node_validate(struct domnode *doc, IXMLDOMNode *node_obj, IXMLDOMParseEr
         hr = S_FALSE;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (hr == S_OK && reason)
     {
         SysFreeString(reason);
@@ -6090,7 +6416,7 @@ HRESULT node_split_text(struct domnode *node, LONG offset, IXMLDOMText **out)
     if (node->parent)
         domnode_insert_domnode(node->parent, child, domnode_get_next_sibling(node));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (FAILED(hr = create_node_typed(child, (void **)out)))
 #else
     if (FAILED(hr = create_node(child, (IXMLDOMNode **)out)))

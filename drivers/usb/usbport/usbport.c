@@ -290,7 +290,7 @@ USBPORT_SetupTransferBounceBuffer(IN PDEVICE_OBJECT FdoDevice,
         RtlZeroMemory((PVOID)CommonBuffer->VirtualAddress, TransferLength);
     }
 
-    Transfer->Flags |= TRANSFER_FLAG_BOUNCE;
+    InterlockedOr((PLONG)&Transfer->Flags, TRANSFER_FLAG_BOUNCE);
 
     USBPORT_BOUNCE_TRACE("USBPORT: using bounce buffer %p PA=0x%08lx len=%lu (transfer=%p)\n",
                          (PVOID)CommonBuffer->VirtualAddress,
@@ -1480,7 +1480,7 @@ USBPORT_FlushDoneTransfers(IN PDEVICE_OBJECT FdoDevice)
             }
 
             if (Endpoint)
-                InterlockedDecrement(&Endpoint->TimeoutPin);
+                USBPORT_ReleaseEndpointPin(Endpoint);
         }
     }
 
@@ -1640,7 +1640,7 @@ USBPORT_DpcHandler(IN PDEVICE_OBJECT FdoDevice)
             LockCounter ||
             Endpoint->Flags & ENDPOINT_FLAG_ROOTHUB_EP0)
         {
-            InterlockedDecrement(&Endpoint->LockCounter);
+            USBPORT_ReleaseEndpointLock(Endpoint);
         }
         else
         {
@@ -1673,7 +1673,7 @@ USBPORT_DpcHandler(IN PDEVICE_OBJECT FdoDevice)
 
         USBPORT_EndpointWorker(Endpoint, TRUE);
         USBPORT_FlushPendingTransfers(Endpoint);
-        InterlockedDecrement(&Endpoint->TimeoutPin);
+        USBPORT_ReleaseEndpointPin(Endpoint);
     }
 
     KeAcquireSpinLockAtDpcLevel(&FdoExtension->EndpointListSpinLock);
@@ -1776,7 +1776,7 @@ USBPORT_IsrDpcHandler(IN PDEVICE_OBJECT FdoDevice,
                                               Endpoint,
                                               INVALIDATE_ENDPOINT_WORKER_THREAD);
         }
-        InterlockedDecrement(&Endpoint->LockCounter);
+        USBPORT_ReleaseEndpointLock(Endpoint);
     }
 
     if (IsDpcHandler)
@@ -2148,7 +2148,7 @@ USBPORT_TtClearWorker(IN PDEVICE_OBJECT FdoDevice,
         USBPORT_InvalidateEndpointHandler(FdoDevice,
                                           Endpoint,
                                           INVALIDATE_ENDPOINT_WORKER_THREAD);
-        InterlockedDecrement(&Endpoint->LockCounter);
+        USBPORT_ReleaseEndpointLock(Endpoint);
         ExFreePoolWithTag(Context, USB_PORT_TAG);
         USBPORT_ReleaseTtClearRundown(FdoExtension);
     }
@@ -2875,7 +2875,7 @@ USBPORT_TimeoutAllEndpoints(IN PDEVICE_OBJECT FdoDevice)
             USBPORT_FlushCancelList(Endpoint);
         if (Expired)
             USBPORT_InvalidateEndpointHandler(FdoDevice, Endpoint, INVALIDATE_ENDPOINT_WORKER_THREAD);
-        InterlockedDecrement(&Endpoint->TimeoutPin);
+        USBPORT_ReleaseEndpointPin(Endpoint);
     }
 }
 
@@ -3847,9 +3847,10 @@ USBPORT_ResetTransferForResubmit(IN PUSBPORT_TRANSFER Transfer)
      */
 
     /* Clear completion and submission flags, keep REUSABLE */
-    Transfer->Flags &= ~(TRANSFER_FLAG_COMPLETED | TRANSFER_FLAG_SUBMITED |
-                         TRANSFER_FLAG_DMA_MAPPED | TRANSFER_FLAG_HIGH_SPEED);
-    Transfer->Flags |= TRANSFER_FLAG_REUSABLE;
+    InterlockedAnd((PLONG)&Transfer->Flags,
+                   ~(TRANSFER_FLAG_COMPLETED | TRANSFER_FLAG_SUBMITED |
+                     TRANSFER_FLAG_DMA_MAPPED | TRANSFER_FLAG_HIGH_SPEED));
+    InterlockedOr((PLONG)&Transfer->Flags, TRANSFER_FLAG_REUSABLE);
 
     /* Reset status */
     Transfer->USBDStatus = USBD_STATUS_SUCCESS;
@@ -3899,7 +3900,7 @@ USBPORT_ResubmitInterruptTransfer(IN PUSBPORT_TRANSFER Transfer)
         KeReleaseSpinLock(&Endpoint->EndpointSpinLock, OldIrql);
 
         /* Clear reusable flag and mark for normal completion/free */
-        Transfer->Flags &= ~TRANSFER_FLAG_REUSABLE;
+        InterlockedAnd((PLONG)&Transfer->Flags, ~TRANSFER_FLAG_REUSABLE);
         InterlockedExchange(&Endpoint->ReusableTransferInFlight, 0);
         Endpoint->ReusableTransfer = NULL;
 
@@ -4041,7 +4042,7 @@ USBPORT_CleanupTransferOnBadUrb(IN PUSBPORT_TRANSFER Transfer,
         {
             IoFreeMdl(Transfer->TransferBufferMDL);
         }
-        Transfer->Flags &= ~TRANSFER_FLAG_ALLOCATED_MDL;
+        InterlockedAnd((PLONG)&Transfer->Flags, ~TRANSFER_FLAG_ALLOCATED_MDL);
     }
 
     DPRINT1("USBPORT_CleanupTransferOnBadUrb: dropping transfer %p status=%x Urb=%p\n",
@@ -4227,7 +4228,7 @@ SkipDmaCleanup:
         Transfer->BounceOriginalBuffer = NULL;
         Transfer->BounceOriginalVa = NULL;
         Transfer->BounceBufferLength = 0;
-        Transfer->Flags &= ~TRANSFER_FLAG_BOUNCE;
+        InterlockedAnd((PLONG)&Transfer->Flags, ~TRANSFER_FLAG_BOUNCE);
     }
 
     if (Urb->UrbHeader.Function == URB_FUNCTION_CONTROL_TRANSFER)
@@ -4258,7 +4259,7 @@ SkipDmaCleanup:
     {
         IoFreeMdl(Transfer->TransferBufferMDL);
         Urb->UrbHeader.UsbdFlags &= ~USBD_FLAG_ALLOCATED_MDL;
-        Transfer->Flags &= ~TRANSFER_FLAG_ALLOCATED_MDL;
+        InterlockedAnd((PLONG)&Transfer->Flags, ~TRANSFER_FLAG_ALLOCATED_MDL);
     }
 
     Urb->UrbHeader.UsbdFlags &= ~USBD_FLAG_ALLOCATED_TRANSFER;
@@ -4323,8 +4324,8 @@ SkipDmaCleanup:
             InterlockedExchange(&Endpoint->ReusableTransferInFlight, 0);
 
             /* Mark as reusable and cache */
-            Transfer->Flags |= TRANSFER_FLAG_REUSABLE;
-            Transfer->Flags &= ~TRANSFER_FLAG_COMPLETED;
+            InterlockedOr((PLONG)&Transfer->Flags, TRANSFER_FLAG_REUSABLE);
+            InterlockedAnd((PLONG)&Transfer->Flags, ~TRANSFER_FLAG_COMPLETED);
 
             /* Clear per-request fields to avoid stale references */
             Transfer->Irp = NULL;
@@ -4859,11 +4860,12 @@ USBPORT_AllocateTransfer(IN PDEVICE_OBJECT FdoDevice,
     if (ReusingTransfer)
     {
         /* Reset the transfer for new use */
-        Transfer->Flags &= ~(TRANSFER_FLAG_COMPLETED | TRANSFER_FLAG_SUBMITED |
-                             TRANSFER_FLAG_DMA_MAPPED | TRANSFER_FLAG_HIGH_SPEED |
-                             TRANSFER_FLAG_CANCELED | TRANSFER_FLAG_ABORTED |
-                             TRANSFER_FLAG_ALLOCATED_MDL);
-        Transfer->Flags |= TRANSFER_FLAG_REUSABLE;
+        InterlockedAnd((PLONG)&Transfer->Flags,
+                       ~(TRANSFER_FLAG_COMPLETED | TRANSFER_FLAG_SUBMITED |
+                         TRANSFER_FLAG_DMA_MAPPED | TRANSFER_FLAG_HIGH_SPEED |
+                         TRANSFER_FLAG_CANCELED | TRANSFER_FLAG_ABORTED |
+                         TRANSFER_FLAG_ALLOCATED_MDL));
+        InterlockedOr((PLONG)&Transfer->Flags, TRANSFER_FLAG_REUSABLE);
         Transfer->USBDStatus = USBD_STATUS_SUCCESS;
         Transfer->CompletedTransferLen = 0;
         Transfer->MapRegisterBase = NULL;
@@ -4898,7 +4900,7 @@ USBPORT_AllocateTransfer(IN PDEVICE_OBJECT FdoDevice,
             Transfer->Direction = USBPORT_DMA_DIRECTION_TO_DEVICE;
 
         if (Urb->UrbHeader.UsbdFlags & USBD_FLAG_ALLOCATED_MDL)
-            Transfer->Flags |= TRANSFER_FLAG_ALLOCATED_MDL;
+            InterlockedOr((PLONG)&Transfer->Flags, TRANSFER_FLAG_ALLOCATED_MDL);
 
         Urb->UrbControlTransfer.hca.Reserved8[0] = Transfer;
         Urb->UrbHeader.UsbdFlags |= USBD_FLAG_ALLOCATED_TRANSFER;
@@ -5019,7 +5021,7 @@ USBPORT_AllocateTransfer(IN PDEVICE_OBJECT FdoDevice,
     }
 
     if (Urb->UrbHeader.UsbdFlags & USBD_FLAG_ALLOCATED_MDL)
-        Transfer->Flags |= TRANSFER_FLAG_ALLOCATED_MDL;
+        InterlockedOr((PLONG)&Transfer->Flags, TRANSFER_FLAG_ALLOCATED_MDL);
 
     if (IsoBlockLen)
     {
@@ -5027,7 +5029,7 @@ USBPORT_AllocateTransfer(IN PDEVICE_OBJECT FdoDevice,
                                  PortTransferLength - IsoBlockLen);
 
         Transfer->Period = PipeHandle->Endpoint->EndpointProperties.Period;
-        Transfer->Flags |= TRANSFER_FLAG_ISO;
+        InterlockedOr((PLONG)&Transfer->Flags, TRANSFER_FLAG_ISO);
     }
 
     USBPORT_InitializeMiniportTransfer(Transfer);
@@ -5062,161 +5064,6 @@ USBPORT_AllocateTransfer(IN PDEVICE_OBJECT FdoDevice,
                 USBDStatus);
 
     return USBDStatus;
-}
-
-NTSTATUS
-NTAPI
-USBPORT_Dispatch(IN PDEVICE_OBJECT DeviceObject,
-                 IN PIRP Irp)
-{
-    PUSBPORT_COMMON_DEVICE_EXTENSION DeviceExtension;
-    PIO_STACK_LOCATION IoStack;
-    NTSTATUS Status = STATUS_SUCCESS;
-
-    DeviceExtension = DeviceObject->DeviceExtension;
-    IoStack = IoGetCurrentIrpStackLocation(Irp);
-
-    if (DeviceExtension->PnpStateFlags & USBPORT_PNP_STATE_FAILED)
-    {
-        DPRINT1("USBPORT_Dispatch: device in failed state, rejecting IRP\n");
-        Irp->IoStatus.Status = STATUS_DEVICE_NOT_CONNECTED;
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
-        return STATUS_DEVICE_NOT_CONNECTED;
-    }
-
-    switch (IoStack->MajorFunction)
-    {
-        case IRP_MJ_DEVICE_CONTROL:
-            if (DeviceExtension->IsPDO)
-            {
-                DPRINT("USBPORT_Dispatch: PDO IRP_MJ_DEVICE_CONTROL. Major - %d, Minor - %d\n",
-                       IoStack->MajorFunction,
-                       IoStack->MinorFunction);
-
-                Status = USBPORT_PdoDeviceControl(DeviceObject, Irp);
-            }
-            else
-            {
-                DPRINT("USBPORT_Dispatch: FDO IRP_MJ_DEVICE_CONTROL. Major - %d, Minor - %d\n",
-                       IoStack->MajorFunction,
-                       IoStack->MinorFunction);
-
-                Status = USBPORT_FdoDeviceControl(DeviceObject, Irp);
-            }
-
-            break;
-
-        case IRP_MJ_INTERNAL_DEVICE_CONTROL:
-            if (DeviceExtension->IsPDO)
-            {
-                DPRINT("USBPORT_Dispatch: PDO IRP_MJ_INTERNAL_DEVICE_CONTROL. Major - %d, Minor - %d\n",
-                       IoStack->MajorFunction,
-                       IoStack->MinorFunction);
-
-                Status = USBPORT_PdoInternalDeviceControl(DeviceObject, Irp);
-            }
-            else
-            {
-                DPRINT("USBPORT_Dispatch: FDO IRP_MJ_INTERNAL_DEVICE_CONTROL. Major - %d, Minor - %d\n",
-                       IoStack->MajorFunction,
-                       IoStack->MinorFunction);
-
-                Status = USBPORT_FdoInternalDeviceControl(DeviceObject, Irp);
-            }
-
-            break;
-
-        case IRP_MJ_POWER:
-            if (DeviceExtension->IsPDO)
-            {
-                DPRINT("USBPORT_Dispatch: PDO IRP_MJ_POWER. Major - %d, Minor - %d\n",
-                       IoStack->MajorFunction,
-                       IoStack->MinorFunction);
-
-                Status = USBPORT_PdoPower(DeviceObject, Irp);
-            }
-            else
-            {
-                DPRINT("USBPORT_Dispatch: FDO IRP_MJ_POWER. Major - %d, Minor - %d\n",
-                       IoStack->MajorFunction,
-                       IoStack->MinorFunction);
-
-                Status = USBPORT_FdoPower(DeviceObject, Irp);
-            }
-
-            break;
-
-        case IRP_MJ_SYSTEM_CONTROL:
-            if (DeviceExtension->IsPDO)
-            {
-                DPRINT("USBPORT_Dispatch: PDO IRP_MJ_SYSTEM_CONTROL. Major - %d, Minor - %d\n",
-                       IoStack->MajorFunction,
-                       IoStack->MinorFunction);
-
-                Status = Irp->IoStatus.Status;
-                IoCompleteRequest(Irp, IO_NO_INCREMENT);
-            }
-            else
-            {
-                DPRINT("USBPORT_Dispatch: FDO IRP_MJ_SYSTEM_CONTROL. Major - %d, Minor - %d\n",
-                       IoStack->MajorFunction,
-                       IoStack->MinorFunction);
-
-                IoSkipCurrentIrpStackLocation(Irp);
-                Status = IoCallDriver(DeviceExtension->LowerDevice, Irp);
-            }
-
-            break;
-
-        case IRP_MJ_PNP:
-            if (DeviceExtension->IsPDO)
-            {
-                DPRINT("USBPORT_Dispatch: PDO IRP_MJ_PNP. Major - %d, Minor - %d\n",
-                       IoStack->MajorFunction,
-                       IoStack->MinorFunction);
-
-                Status = USBPORT_PdoPnP(DeviceObject, Irp);
-            }
-            else
-            {
-                DPRINT("USBPORT_Dispatch: FDO IRP_MJ_PNP. Major - %d, Minor - %d\n",
-                       IoStack->MajorFunction,
-                       IoStack->MinorFunction);
-
-                Status = USBPORT_FdoPnP(DeviceObject, Irp);
-            }
-
-            break;
-
-        case IRP_MJ_CREATE:
-        case IRP_MJ_CLOSE:
-            DPRINT("USBPORT_Dispatch: IRP_MJ_CREATE | IRP_MJ_CLOSE\n");
-            Irp->IoStatus.Status = Status;
-            IoCompleteRequest(Irp, IO_NO_INCREMENT);
-            break;
-
-        default:
-            if (DeviceExtension->IsPDO)
-            {
-                DPRINT("USBPORT_Dispatch: PDO unhandled IRP_MJ_???. Major - %d, Minor - %d\n",
-                       IoStack->MajorFunction,
-                       IoStack->MinorFunction);
-            }
-            else
-            {
-                DPRINT("USBPORT_Dispatch: FDO unhandled IRP_MJ_???. Major - %d, Minor - %d\n",
-                       IoStack->MajorFunction,
-                       IoStack->MinorFunction);
-            }
-
-            Status = STATUS_INVALID_DEVICE_REQUEST;
-            Irp->IoStatus.Status = Status;
-            IoCompleteRequest(Irp, IO_NO_INCREMENT);
-            break;
-    }
-
-    DPRINT("USBPORT_Dispatch: Status - %x\n", Status);
-    return Status;
 }
 
 ULONG

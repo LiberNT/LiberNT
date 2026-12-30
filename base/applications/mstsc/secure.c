@@ -676,12 +676,14 @@ sec_parse_crypt_info(STREAM s, uint32 * rc4_key_size,
 		return False;
 	}
 
+	if (!s_check_rem(s, random_len))
+		return False;
 	in_uint8p(s, *server_random, random_len);
 
 	/* RSA info */
-	end = s->p + rsa_info_len;
-	if (end > s->end)
+	if (!s_check_rem(s, rsa_info_len))
 		return False;
+	end = s->p + rsa_info_len;
 
 	in_uint32_le(s, flags);	/* 1 = RDP4-style, 0x80000002 = X.509 */
 	if (flags & 1)
@@ -736,6 +738,8 @@ sec_parse_crypt_info(STREAM s, uint32 * rc4_key_size,
 			DEBUG_RDP5(("Ignored certs left: %d\n", certcount));
 			in_uint32_le(s, ignorelen);
 			DEBUG_RDP5(("Ignored Certificate length is %d\n", ignorelen));
+			if (!s_check_rem(s, ignorelen))
+				return False;
 			ignorecert = rdssl_cert_read(s->p, ignorelen);
 			in_uint8s(s, ignorelen);
 			if (ignorecert == NULL)
@@ -758,6 +762,8 @@ sec_parse_crypt_info(STREAM s, uint32 * rc4_key_size,
 		 */
 		in_uint32_le(s, cacert_len);
 		DEBUG_RDP5(("CA Certificate length is %d\n", cacert_len));
+		if (!s_check_rem(s, cacert_len))
+			return False;
 		cacert = rdssl_cert_read(s->p, cacert_len);
 		in_uint8s(s, cacert_len);
 		if (NULL == cacert)
@@ -767,6 +773,11 @@ sec_parse_crypt_info(STREAM s, uint32 * rc4_key_size,
 		}
 		in_uint32_le(s, cert_len);
 		DEBUG_RDP5(("Certificate length is %d\n", cert_len));
+		if (!s_check_rem(s, cert_len))
+		{
+			rdssl_cert_free(cacert);
+			return False;
+		}
 		server_cert = rdssl_cert_read(s->p, cert_len);
 		in_uint8s(s, cert_len);
 		if (NULL == server_cert)
@@ -949,7 +960,7 @@ sec_recv(uint8 * rdpver)
 					sec_decrypt(s->p, s->end - s->p);
 
 					/* Check for a redirect packet, starts with 00 04 */
-					if (s->p[0] == 0 && s->p[1] == 4)
+					if (s_check_rem(s, 4) && s->p[0] == 0 && s->p[1] == 4)
 					{
 						/* for some reason the PDU and the length seem to be swapped.
 						   This isn't good, but we're going to do a byte for byte

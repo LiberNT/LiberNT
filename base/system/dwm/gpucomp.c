@@ -24,6 +24,12 @@ DwmGpuComposePreparing(void)
     return DwmD3dPreparing();
 }
 
+BOOL
+DwmGpuComposeWaitPrepared(HANDLE Stop)
+{
+    return DwmD3dWaitPrepared(Stop);
+}
+
 DWM_GPU_INITIALIZE_RESULT
 DwmGpuComposeInitialize(LONG Width, LONG Height)
 {
@@ -293,6 +299,12 @@ DwmGpuComposePointer(const RECT *Rect)
     return DwmD3dDrawPointer(Rect);
 }
 
+void
+DwmGpuComposeDirectOutput(const RECT *Output)
+{
+    DwmD3dDirectOutput(Output);
+}
+
 DWM_GPU_RESULT
 DwmGpuComposeEnd(void)
 {
@@ -310,7 +322,7 @@ DwmGpuComposeEnd(void)
 DWM_GPU_RESULT
 DwmGpuComposeAbort(void)
 {
-    return DWM_GPU_FAILED;
+    return DwmD3dPixelsPending() ? DwmGpuComposeRetry() : DWM_GPU_FAILED;
 }
 
 DWM_GPU_RESULT

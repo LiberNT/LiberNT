@@ -21,14 +21,14 @@ Revision History:
 
 --*/
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include "stddef.h"
 #include "ntddk.h"
 #include "scsi.h"
 #endif
 #include "classp.h"
 
-// #include <stdarg.h> __REACTOS__
+// #include <stdarg.h> __LIBERNT__
 
 #ifdef DEBUG_USE_WPP
 #include "power.tmh"
@@ -1632,7 +1632,7 @@ ClasspPowerHandler(
                             *  Set the media dirty bit, since the media may change while
                             *  we are suspended.
                             */
-                        SET_FLAG(DeviceObject->Flags, DO_VERIFY_VOLUME);
+                        InterlockedOr((PLONG)&DeviceObject->Flags, DO_VERIFY_VOLUME);
 
                         //
                         // Bumping the media  change count  will force the
@@ -1923,7 +1923,7 @@ ClassMinimalPowerHandler(
                             // This flag will cause the filesystem to verify the
                             // volume when coming out of hibernation or standby or runtime power
                             //
-                            SET_FLAG(DeviceObject->Flags, DO_VERIFY_VOLUME);
+                            InterlockedOr((PLONG)&DeviceObject->Flags, DO_VERIFY_VOLUME);
                         }
                     }
                 }

@@ -198,6 +198,14 @@ VOID
 NTAPI
 PopInitShutdownList(VOID);
 
+BOOLEAN
+NTAPI
+PopBeginSleep(VOID);
+
+VOID
+NTAPI
+PopEndSleep(VOID);
+
 VOID
 NTAPI
 PopReadShutdownPolicy(VOID);
@@ -285,13 +293,15 @@ NTSTATUS
 PopSendQuerySystemPowerState(
     PDEVICE_OBJECT DeviceObject,
     SYSTEM_POWER_STATE SystemState,
-    POWER_ACTION PowerAction);
+    POWER_ACTION PowerAction,
+    ULONG SystemContext);
 
 NTSTATUS
 PopSendSetSystemPowerState(
     PDEVICE_OBJECT DeviceObject,
     SYSTEM_POWER_STATE SystemState,
-    POWER_ACTION PowerAction);
+    POWER_ACTION PowerAction,
+    ULONG SystemContext);
 
 NTSTATUS
 NTAPI
@@ -328,6 +338,14 @@ PopEnterConsoleSession(
 VOID
 NTAPI
 PopInitializeSleepSupport(VOID);
+
+VOID
+NTAPI
+PopInitializeWakeAlarm(VOID);
+
+BOOLEAN
+NTAPI
+PopWakeTimerSupported(VOID);
 
 VOID
 NTAPI

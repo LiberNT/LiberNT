@@ -8,8 +8,6 @@
 #error
 #endif
 
-BOOL FASTCALL TestState(PWND, UINT);
-
 #if 0
 EXTINLINE BOOL WINAPI
 GetScrollBarInfo(HWND hWnd, LONG idObject, PSCROLLBARINFO psbi)
@@ -572,6 +570,11 @@ EXTINLINE BOOL NtUserxUnInitMessagePump(VOID)
     return NtUserCallNoParam(NOPARAM_ROUTINE_UNINIT_MESSAGE_PUMP);
 }
 
+EXTINLINE HANDLE NtUserxMsqDrainCompletions(VOID)
+{
+    return (HANDLE)NtUserCallNoParam(NOPARAM_ROUTINE_ROS_DRAINCOMPLETIONS);
+}
+
 EXTINLINE HANDLE NtUserxMsqSetWakeMask(DWORD_PTR dwWaitMask)
 {
     return (HANDLE)NtUserCallOneParam(dwWaitMask, ONEPARAM_ROUTINE_GETINPUTEVENT);
@@ -740,18 +743,6 @@ EXTINLINE BOOL NtUserxRegisterShellHookWindow(HWND hWnd)
 EXTINLINE BOOL NtUserxSetMessageBox(HWND hWnd)
 {
     return (BOOL)NtUserCallHwnd(hWnd, HWND_ROUTINE_SETMSGBOX);
-}
-
-EXTINLINE VOID NtUserxClearWindowState(PWND pWnd, UINT Flag)
-{
-    if (!TestState(pWnd, Flag)) return;
-    NtUserCallHwndParam(UserHMGetHandle(pWnd), (DWORD_PTR)Flag, HWNDPARAM_ROUTINE_CLEARWINDOWSTATE);
-}
-
-EXTINLINE VOID NtUserxSetWindowState(PWND pWnd, UINT Flag)
-{
-    if (TestState(pWnd, Flag)) return;
-    NtUserCallHwndParam(UserHMGetHandle(pWnd), (DWORD_PTR)Flag, HWNDPARAM_ROUTINE_SETWINDOWSTATE);
 }
 
 EXTINLINE HWND NtUserxSetTaskmanWindow(HWND hWnd)

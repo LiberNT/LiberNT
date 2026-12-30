@@ -197,6 +197,7 @@ typedef struct _ATA_CONTROLLER
     PGET_SET_DEVICE_DATA SetBusData;
     PGET_SET_DEVICE_DATA GetBusData;
     PVOID BusInterfaceContext;
+    PINTERFACE_DEREFERENCE BusInterfaceDereference;
     PVOID ChanDataBlock;
     PCONTROLLER_OBJECT HwSyncObject;
     PCONTROLLER_START Start;
@@ -280,7 +281,6 @@ typedef struct _CHANNEL_DATA_COMMON
 #define CHANNEL_FLAG_MRES_TF                        0x00100000 // MRES_TF
 #define CHANNEL_FLAG_MRES_DMA                       0x00200000 // MRES_DMA
 #define CHANNEL_FLAG_MRES_CTRL                      0x00400000 // MRES_CTRL
-#define CHANNEL_FLAG_CBUS                           0x80000000
 
     PVOID PortContext;
     PPORT_NOTIFICATION PortNotification;
@@ -305,9 +305,6 @@ typedef struct _CHANNEL_DATA_PATA
     ULONG BytesToTransfer;
     ULONG CommandFlags;
     ULONG DrqByteCount;
-#if defined(_M_IX86)
-    UCHAR LastAtaBankId;
-#endif
     BOOLEAN IsPollingActive;
     KDPC PollingTimerDpc;
     PCHANNEL_READ_SCR ScrRead;

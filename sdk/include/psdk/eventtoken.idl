@@ -16,8 +16,21 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
+#ifdef __WIDL_WINMD__
+import "windowscontracts.idl";
+namespace Windows.Foundation {
+[contract(Windows.Foundation.FoundationContract, 1.0)]
+#endif
 struct EventRegistrationToken
 {
+#ifdef __WIDL_WINMD__
+    __int64 Value;
+#else
     __int64 value;
+#endif
 };
 typedef struct EventRegistrationToken EventRegistrationToken;
+#ifdef __WIDL_WINMD__
+}
+typedef Windows.Foundation.EventRegistrationToken EventRegistrationToken;
+#endif

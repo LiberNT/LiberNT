@@ -4,10 +4,12 @@ spec2def(usbport.sys usbport.spec ADD_IMPORTLIB)
 list(APPEND SOURCE
     debug.c
     device.c
+    dispatch.c
     endpoint.c
     iface.c
     ioctl.c
     iso.c
+    fdostart.c
     pnp.c
     power.c
     queue.c

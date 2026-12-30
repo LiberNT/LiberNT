@@ -162,6 +162,11 @@ NTSTATUS
 DxgkpSetCompositorSourceOwner(
     _In_ CONST struct _RXGK_SETCOMPOSITORSOURCEOWNER_PACKET *Packet);
 
+BOOLEAN
+DxgkpSignalInfoEqual(
+    _In_ CONST D3DKMDT_VIDEO_SIGNAL_INFO *A,
+    _In_ CONST D3DKMDT_VIDEO_SIGNAL_INFO *B);
+
 ULONG64
 DxgkVidPnGetCompositorGeneration(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -173,6 +178,11 @@ DxgkVidPnGetCompositorOutputSize(
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId,
     _Out_ PULONG Width,
     _Out_ PULONG Height);
+
+BOOLEAN
+DxgkVidPnCompositorModeKept(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId);
 
 ULONG64
 DxgkVidPnCaptureCompositorGeneration(
@@ -197,6 +207,17 @@ DxgkVidPnCompositorOccluded(
     _In_ PDXGKRNL_DEVICE Device,
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId);
 
+#include <libernt/rddm/flipgrant.h>
+struct _DXGKRNL_PRESENT_ENTRY;
+extern ULONG DxgkDisableIndependentFlip;
+NTSTATUS DxgkpFlipControl(const RXGK_FLIP_REQUEST *Request);
+NTSTATUS DxgkpFlipSubmit(const RXGK_FLIP_REQUEST *Request);
+BOOLEAN DxgkpFlipAdmit(PDXGKRNL_ADAPTER Adapter, struct _DXGKRNL_PRESENT_ENTRY *Frame, const RXGK_FLIP_REQUEST *Request);
+BOOLEAN DxgkpFlipReserve(PDXGKRNL_ADAPTER Adapter, struct _DXGKRNL_PRESENT_ENTRY *Frame);
+VOID DxgkpFlipComplete(PDXGKRNL_ADAPTER Adapter, struct _DXGKRNL_PRESENT_ENTRY *Frame, BOOLEAN Latched, BOOLEAN Uncertain, BOOLEAN Reliable);
+BOOLEAN DxgkpFlipAccepted(PDXGKRNL_ADAPTER Adapter, const RXGK_FLIP_REQUEST *Request, BOOLEAN Accept);
+VOID DxgkpFlipStop(PDXGKRNL_ADAPTER Adapter, D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId);
+
 /* Device == NULL identifies CDD backing-only work. Program == TRUE owns a
  * programming lease until ReleaseScanoutLease; FALSE owns no lease. */
 NTSTATUS
@@ -206,6 +227,7 @@ DxgkVidPnAcquireScanoutLease(
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId,
     _In_ ULONG_PTR Window,
     _In_ ULONG64 Generation,
+    _In_opt_ const struct _DXGKRNL_PRESENT_ENTRY *Frame,
     _Out_ PBOOLEAN Program);
 
 VOID DxgkVidPnReleaseScanoutLease(VOID);
@@ -302,6 +324,12 @@ typedef struct _DXGKP_VIDPN
     D3DKMDT_VIDPN_PRESENT_PATH      Paths[DXGKP_MAX_PATHS];
     SIZE_T                          NumPaths;
 
+    /* The connection each path was built for plus one, 0 when no rebuild laid the path out. */
+    ULONG64                         PathConnectSequence[DXGKP_MAX_PATHS];
+    /* Paths whose monitor keeps the source mode pinned for it and this timing. */
+    BOOLEAN                         KeepsMode[DXGKP_MAX_PATHS];
+    D3DKMDT_VIDEO_SIGNAL_INFO       KeptTiming[DXGKP_MAX_PATHS];
+
     /* ---- Per-source mode sets ---- */
     /* Pointer array: SourceModeSets[i] is heap-allocated for each active source.
      * NULL if source i does not have a mode set yet. */
@@ -391,6 +419,12 @@ DxgkVidPnEnsurePinnedSourceMode(
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId,
     _In_ UINT FallbackWidth,
     _In_ UINT FallbackHeight);
+
+/* The preferred timing the monitor on TargetId describes in its own descriptor, or NULL. */
+CONST D3DKMDT_VIDEO_SIGNAL_INFO *
+DxgkVidPnQueryTargetMonitorPreferredTiming(
+    _In_ PDXGKP_VIDPN VidPn,
+    _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId);
 
 /* The active size of the preferred mode the monitor on TargetId describes in its own descriptor, if any. */
 BOOLEAN

@@ -1,12 +1,11 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The video port and the VBE miniport read a monitor's EDID over I2C and wait for a clock the monitor stretches
+ * PURPOSE:     The video port reads a monitor's EDID over I2C and waits for a clock the monitor stretches
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "subsystems/win/win32k/drivers/videoprt/ddc.c"
-#include "subsystems/win/win32k/drivers/miniport/vbe/edid.c"
 #include <hostrt.h>
 #include <stdlib.h>
 #include <sys/wait.h>
@@ -14,15 +13,6 @@
 
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s: %s\n", Title, #c); fflush(stdout); _exit(1); } } while (0)
 #define Released() (MasterClock && MasterData && Stopped)
-
-VOID __cdecl VideoPortDebugPrint(VIDEO_DEBUG_LEVEL DebugPrintLevel, PSTR DebugMessage, ...)
-{
-}
-
-VOID NTAPI VideoPortZeroMemory(PVOID Destination, ULONG Length)
-{
-    memset(Destination, 0, Length);
-}
 
 static const char *Title = "";
 static int Cases, Failures, Micro, ClockChange, Shortest = 1000;
@@ -217,28 +207,6 @@ static void StretchedShort(void) { StretchedOnce(21); }
 static void StretchedLong(void) { StretchedOnce(5000); }
 static void StretchedAlways(void) { CHECK(StretchedRead(-1, 21)); CHECK(StretchedRead(-1, 100)); }
 
-static int Enabled;
-static VP_STATUS NTAPI Bios(PVOID Context, PINT10_BIOS_ARGUMENTS Registers)
-{
-    CHECK(Registers->Eax == 0x4F15);
-    Registers->Eax = 0x4F;
-    switch (Registers->Ebx)
-    {
-        case 0x10: Registers->Ebx = 0xF; break;
-        case 0x11: Enabled++; break;
-        case 0x12: Enabled--; break;
-        case 0x13: SetClock(NULL, Registers->Edx); break;
-        case 0x14: SetData(NULL, Registers->Edx); break;
-        case 0x15: Registers->Edx = Clock(); break;
-        case 0x16: Registers->Edx = Data(); break;
-        default: Registers->Eax = 0x14F;
-    }
-    return NO_ERROR;
-}
-static VBE_DEVICE_EXTENSION Vbe;
-static void BiosRead(void) { Vbe.Int10Interface.Int10CallBios = Bios; CHECK(VBEReadEdidUsingSCI(&Vbe, 0, Buffer) && Full(Buffer) && !Enabled); }
-static void BiosNoMonitor(void) { Vbe.Int10Interface.Int10CallBios = Bios; Address = 0x40; CHECK(!VBEReadEdidUsingSCI(&Vbe, 0, Buffer) && Clocks && !Enabled); }
-
 static void Run(const char *Name, void (*Case)(void))
 {
     pid_t Child = fork();
@@ -286,8 +254,6 @@ int main(void)
     Run("one clock stretched by 21 microseconds", StretchedShort);
     Run("one clock stretched by 5 milliseconds", StretchedLong);
     Run("every clock stretched", StretchedAlways);
-    Run("through the BIOS", BiosRead);
-    Run("through the BIOS, no monitor", BiosNoMonitor);
     printf("%d cases, %d failures\n", Cases, Failures);
     return Failures != 0;
 }

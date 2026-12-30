@@ -7,6 +7,9 @@
 
 #include "settings.h"
 #include <libernt/dwmframe.h>
+#include "backdrop.h"
+
+ULONG_PTR DwmBackdropBlurScale;
 
 static const struct
 {
@@ -163,6 +166,17 @@ DwmSettingsUpdateRemote(DWM_SETTINGS *Settings)
     if (Remote == Settings->Remote)
         return;
     Settings->Remote = Remote;
+    Settings->Changed = TRUE;
+}
+
+void
+DwmSettingsUpdateBlurScale(DWM_SETTINGS *Settings)
+{
+    ULONG_PTR Scale = (ULONG_PTR)GetPropW(GetDesktopWindow(), DWM_PROP_BLUR_SCALE);
+
+    if (Scale == DwmBackdropBlurScale)
+        return;
+    DwmBackdropBlurScale = Scale;
     Settings->Changed = TRUE;
 }
 

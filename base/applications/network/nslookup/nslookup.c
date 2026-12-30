@@ -109,17 +109,14 @@ void PrintHelp(void)
     _tprintf(_T("\n"));
 }
 
-BOOL PerformInternalLookup( PCHAR pAddr, PCHAR pResult )
+BOOL PerformInternalLookup( PCHAR pAddr, PCHAR pResult, int ResultSize )
 {
     /* Needed to issue DNS packets and parse them. */
     PCHAR Buffer = NULL, RecBuffer = NULL;
     CHAR pResolve[256];
     ULONG BufferLength = 0, RecBufferLength = 512;
-    int i = 0, j = 0, k = 0, d = 0;
+    int i = 0, j = 0, k = 0;
     BOOL bOk = FALSE;
-
-    /* Makes things easier when parsing the response packet. */
-    USHORT NumQuestions;
     USHORT Type;
 
     if( (strlen( pAddr ) + 1) > 255 ) return FALSE;
@@ -221,39 +218,7 @@ BOOL PerformInternalLookup( PCHAR pAddr, PCHAR pResult )
                        &RecBufferLength );
     if( !bOk ) goto cleanup;
 
-    /* Start parsing the received packet. */
-    NumQuestions = ntohs( ((PSHORT)&RecBuffer[4])[0] );
-
-    k = 12;
-
-    /* We don't care about the questions section, blow through it. */
-    if( NumQuestions )
-    {
-        for( i = 0; i < NumQuestions; i += 1 )
-        {
-            /* Quick way to skip the domain name section. */
-            k += ExtractName( RecBuffer, pResult, k, 0 );
-            k += 4;
-        }
-    }
-
-    /* Skip the answer name. */
-    k += ExtractName( RecBuffer, pResult, k, 0 );
-
-    Type = ntohs( ((PUSHORT)&RecBuffer[k])[0] );
-    k += 8;
-
-    d = ntohs( ((PUSHORT)&RecBuffer[k])[0] );
-    k += 2;
-
-    if( TYPE_PTR == Type )
-    {
-        k += ExtractName( RecBuffer, pResult, k, d );
-    }
-    else if( TYPE_A == Type )
-    {
-        k += ExtractIP( RecBuffer, pResult, k );
-    }
+    bOk = DecodeFirstAnswer( (PUCHAR)RecBuffer, RecBufferLength, pResult, ResultSize, &Type );
 
 cleanup:
     /* Free memory. */
@@ -275,35 +240,6 @@ typedef struct _NS_ANSWER
     UCHAR RCode;
     BOOL Authoritative;
 } NS_ANSWER, *PNS_ANSWER;
-
-static int DecodeName( const UCHAR *Packet, int Length, int Offset, PCHAR Out, int OutSize )
-{
-    int Next = -1, Jumps = 0, o = 0;
-
-    for( ;; )
-    {
-        UCHAR Label;
-
-        if( Offset >= Length ) return -1;
-        Label = Packet[Offset];
-        if( (Label & 0xC0) == 0xC0 )
-        {
-            if( Offset + 1 >= Length || ++Jumps > 32 ) return -1;
-            if( Next < 0 ) Next = Offset + 2;
-            Offset = ((Label & 0x3F) << 8) | Packet[Offset + 1];
-            continue;
-        }
-        Offset += 1;
-        if( !Label ) break;
-        if( Offset + Label > Length || o + Label + 2 > OutSize ) return -1;
-        if( o ) Out[o++] = '.';
-        memcpy( &Out[o], &Packet[Offset], Label );
-        o += Label;
-        Offset += Label;
-    }
-    Out[o] = '\0';
-    return (Next >= 0) ? Next : Offset;
-}
 
 static int BuildQuery( PCHAR pResolve, USHORT Type, PUCHAR Buffer, int Size )
 {
@@ -454,15 +390,13 @@ void PerformLookup( PCHAR pAddr )
     /* Needed to issue DNS packets and parse them. */
     PCHAR Buffer = NULL, RecBuffer = NULL;
     CHAR pResolve[256];
-    CHAR pResult[256];
+    CHAR pResult[256] = "";
     ULONG BufferLength = 0, RecBufferLength = 512;
     int i = 0, j = 0, k = 0, d = 0;
     BOOL bOk = FALSE;
 
     /* Makes things easier when parsing the response packet. */
     UCHAR Header2;
-    USHORT NumQuestions;
-    USHORT NumAnswers;
     USHORT NumAuthority;
     USHORT Type;
 
@@ -582,8 +516,6 @@ void PerformLookup( PCHAR pAddr )
 
     /* Start parsing the received packet. */
     Header2 = RecBuffer[3];
-    NumQuestions = ntohs( ((PSHORT)&RecBuffer[4])[0] );
-    NumAnswers = ntohs( ((PSHORT)&RecBuffer[6])[0] );
     NumAuthority = ntohs( ((PUSHORT)&RecBuffer[8])[0] );
     Type = 0;
 
@@ -608,38 +540,7 @@ void PerformLookup( PCHAR pAddr )
         goto cleanup;
     }
 
-    k = 12;
-
-    if( NumQuestions )
-    {
-        /* Blow through the questions section since we don't care about it. */
-        for( i = 0; i < NumQuestions; i += 1 )
-        {
-            k += ExtractName( RecBuffer, pResult, k, 0 );
-            k += 4;
-        }
-    }
-
-    if( NumAnswers )
-    {
-        /* Skip the name. */
-        k += ExtractName( RecBuffer, pResult, k, 0 );
-
-        Type = ntohs( ((PUSHORT)&RecBuffer[k])[0] );
-        k += 8;
-
-        d = ntohs( ((PUSHORT)&RecBuffer[k])[0] );
-        k += 2;
-
-        if( TYPE_PTR == Type )
-        {
-            k += ExtractName( RecBuffer, pResult, k, d );
-        }
-        else if( TYPE_A == Type )
-        {
-            k += ExtractIP( RecBuffer, pResult, k );
-        }
-    }
+    DecodeFirstAnswer( (PUCHAR)RecBuffer, RecBufferLength, pResult, sizeof(pResult), &Type );
 
     /* FIXME: This'll need to support more than PTR and A at some point. */
     if( !strcmp( State.type, TypePTR ) )
@@ -720,7 +621,7 @@ State.DefaultServerScope = 0;
                     State.DefaultServerAddress[SERVER_ADDRESS_LENGTH - 1] = '\0';
 
                     PerformInternalLookup( State.DefaultServerAddress,
-                                           State.DefaultServer );
+                                           State.DefaultServer, sizeof(State.DefaultServer) );
                 }
                 else
                 {
@@ -728,7 +629,7 @@ State.DefaultServerScope = 0;
                     State.DefaultServer[255] = '\0';
 
                     PerformInternalLookup( State.DefaultServer,
-                                           State.DefaultServerAddress );
+                                           State.DefaultServerAddress, sizeof(State.DefaultServerAddress) );
                 }
 
                 if( Interactive ) return 1;
@@ -962,7 +863,7 @@ State.DefaultServerScope = 0;
         {
             /* Get the FQDN of the DNS server. */
             PerformInternalLookup( State.DefaultServerAddress,
-                                   State.DefaultServer );
+                                   State.DefaultServer, sizeof(State.DefaultServer) );
 
             PerformLookup( AddrToResolve );
 
@@ -972,7 +873,7 @@ State.DefaultServerScope = 0;
 
     /* Get the FQDN of the DNS server. */
     PerformInternalLookup( State.DefaultServerAddress,
-                           State.DefaultServer );
+                           State.DefaultServer, sizeof(State.DefaultServer) );
 
     return 1;
 }
@@ -1293,7 +1194,7 @@ void InteractiveMode()
                         State.DefaultServerAddress[SERVER_ADDRESS_LENGTH - 1] = '\0';
 
                         PerformInternalLookup(State.DefaultServerAddress,
-                                              State.DefaultServer);
+                                              State.DefaultServer, sizeof(State.DefaultServer));
                     }
                     else
                     {
@@ -1301,7 +1202,7 @@ void InteractiveMode()
                         State.DefaultServer[min(255, strlen(args_vector[1]))] = '\0';
 
                         PerformInternalLookup(State.DefaultServer,
-                                              State.DefaultServerAddress);
+                                              State.DefaultServerAddress, sizeof(State.DefaultServerAddress));
                     }
 
                     PerformLookup(args_vector[0]);
