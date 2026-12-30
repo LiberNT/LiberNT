@@ -89,6 +89,7 @@ list(APPEND SOURCE
     RegOverridePredefKey.c
     RegQueryInfoKey.c
     PerfData.c
+    RegLimitedView.c
     RegQueryValueExW.c
     RegRenameKeySaved.c
     RegSetValueEx.c
