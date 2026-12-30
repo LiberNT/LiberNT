@@ -114,7 +114,7 @@ list(APPEND SOURCE
     sxsmanifest.c
     sysvol.c
     thread.c
-    timezone.c
+    zoneinfo.c
     trace.c
     codepages.c
     computername.c

@@ -6594,11 +6594,6 @@ NTSTATUS NTAPI ChpeAutoRtlSetDaclSecurityDescriptor(PSECURITY_DESCRIPTOR a0, BOO
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlSetDaclSecurityDescriptor), __typeof__(&RtlSetDaclSecurityDescriptor)), "RtlSetDaclSecurityDescriptor bridge signature mismatch");
 
-ULONG_PTR NTAPI ChpeStubRtlSetDynamicTimeZoneInformation(ULONG a0)
-{
-    return 0;
-}
-
 /* Native definition: sdk/lib/rtl/processenv.c */
 #ifdef RtlSetEnvironmentStrings
 #undef RtlSetEnvironmentStrings
@@ -6758,6 +6753,12 @@ NTSTATUS NTAPI ChpeAutoRtlSetThreadPreferredUILanguages(DWORD a0, PCZZWSTR a1, P
     return RtlSetThreadPreferredUILanguages(a0, a1, a2);
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlSetThreadPreferredUILanguages), __typeof__(&RtlSetThreadPreferredUILanguages)), "RtlSetThreadPreferredUILanguages bridge signature mismatch");
+
+NTSTATUS NTAPI ChpeAutoRtlSetDynamicTimeZoneInformation(PRTL_DYNAMIC_TIME_ZONE_INFORMATION a0)
+{
+    return RtlSetDynamicTimeZoneInformation(a0);
+}
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlSetDynamicTimeZoneInformation), __typeof__(&RtlSetDynamicTimeZoneInformation)), "RtlSetDynamicTimeZoneInformation bridge signature mismatch");
 
 NTSTATUS NTAPI ChpeAutoRtlSetTimeZoneInformation(PRTL_TIME_ZONE_INFORMATION a0)
 {

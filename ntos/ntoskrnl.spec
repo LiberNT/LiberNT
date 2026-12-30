@@ -3128,7 +3128,7 @@
 @ stdcall -arch=win64 RtlSetBitEx(ptr int64) RtlSetBit64
 @ stub -arch=win64 RtlSetBitsEx
 @ stdcall RtlSetConsoleSessionForegroundProcessId(int64)
-@ stub -arch=win64 RtlSetDynamicTimeZoneInformation
+@ stdcall RtlSetDynamicTimeZoneInformation(ptr)
 @ stdcall RtlSetPortableOperatingSystem(long)
 @ stdcall RtlSetProcessPlaceholderCompatibilityMode(long)
 @ stdcall -arch=win64 RtlSetSystemBootStatus(long ptr long ptr)
