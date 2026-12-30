@@ -2379,141 +2379,137 @@ static DWORD run_child_wait( char *cmd, HANDLE event )
     return exit_code;
 }
 
-static PROCESS_INFORMATION pi;
-static char *cmd;
-static HANDLE debug_ready;
-static HANDLE debug_port;
-static BOOL debug_thread_left;
-
-/* a thread that may still run keeps everything that it uses */
-static BOOL end_debug_thread( HANDLE thread, DWORD timeout )
+/* all that the debugger thread uses; it stays as it is while that thread may still run */
+static struct
 {
-    DWORD wait = WaitForSingleObject( thread, timeout );
-
-    if (wait)
-    {
-        TerminateThread( thread, 0 );
-        wait = WaitForSingleObject( thread, DEBUGGEE_TIMEOUT );
-    }
-    ok( !wait, "debugger thread does not end, wait %lx\n", wait );
-    if (wait) debug_thread_left = TRUE;
-    CloseHandle( thread );
-    return !wait;
-}
-
-static void clean_up_debug_thread( HANDLE thread, DWORD timeout )
-{
-    ULONG val = DEBUG_KILL_ON_CLOSE;
-    BOOL ended;
-
-    if (pi.hProcess) TerminateProcess( pi.hProcess, 0 );
-    ended = !thread || end_debug_thread( thread, timeout );
-    if (pi.hProcess)
-    {
-        TerminateProcess( pi.hProcess, 0 );
-        CloseHandle( pi.hProcess );
-        CloseHandle( pi.hThread );
-    }
-    if (!ended) return;
-    if (debug_ready) CloseHandle( debug_ready );
-    if (debug_port && !pNtSetInformationDebugObject( debug_port, DebugObjectKillProcessOnExitInformation,
-                                                     &val, sizeof(val), NULL ))
-        CloseHandle( debug_port );
-}
-
-static BOOL wait_debug_ready( HANDLE thread )
-{
-    HANDLE handles[2] = { debug_ready, thread };
-    DWORD wait = WAIT_FAILED;
-
-    ok( debug_ready && thread, "no event %p or thread %p\n", debug_ready, thread );
-    if (debug_ready && thread) wait = WaitForMultipleObjects( 2, handles, FALSE, DEBUGGEE_TIMEOUT );
-    ok( wait == WAIT_OBJECT_0, "debugger thread is not ready, wait %lx\n", wait );
-    if (wait == WAIT_OBJECT_0)
-    {
-        CloseHandle( debug_ready );
-        return TRUE;
-    }
-    clean_up_debug_thread( thread, 0 );
-    return FALSE;
-}
-
-static DWORD WINAPI debug_and_exit(void *arg)
-{
-    STARTUPINFOA si = { sizeof(si) };
     HANDLE debug;
-    ULONG val = 0;
-    NTSTATUS status;
-    BOOL ret;
+    HANDLE ready;
+    HANDLE stop;
+} debug_thread;
 
-    ret = CreateProcessA(NULL, cmd, NULL, NULL, TRUE, DEBUG_PROCESS, NULL, NULL, &si, &pi);
-    ok(ret, "CreateProcess failed, last error %#lx.\n", GetLastError());
-    if (!ret) ExitThread(0);
-    debug = pDbgUiGetThreadDebugObject();
-    status = pNtSetInformationDebugObject( debug, DebugObjectKillProcessOnExitInformation,
-                                           &val, sizeof(val), NULL );
-    ok( !status, "NtSetInformationDebugObject failed %lx\n", status );
-    *(HANDLE *)arg = debug;
-    WaitForSingleObject( debug, DEBUGGEE_TIMEOUT );
+/* only holds the debug port, so that nothing but its end closes it */
+static DWORD WINAPI debug_port_thread(void *arg)
+{
+    pDbgUiSetThreadDebugObject( debug_thread.debug );
+    SetEvent( debug_thread.ready );
+    WaitForSingleObject( debug_thread.stop, INFINITE );
     ExitThread(0);
 }
 
-static DWORD WINAPI debug_and_wait(void *arg)
+static BOOL end_debug_thread( HANDLE thread, BOOL forced )
+{
+    DWORD wait;
+
+    if (forced) TerminateThread( thread, 0 );
+    else SetEvent( debug_thread.stop );
+    wait = WaitForSingleObject( thread, DEBUGGEE_TIMEOUT );
+    ok( !wait, "debugger thread does not end, wait %lx\n", wait );
+    CloseHandle( thread );
+    if (wait) return FALSE;
+    CloseHandle( debug_thread.ready );
+    CloseHandle( debug_thread.stop );
+    return TRUE;
+}
+
+/* the end of the debugger thread may have closed the port already */
+static void close_debug_port( HANDLE debug )
+{
+    ULONG val = DEBUG_KILL_ON_CLOSE;
+
+    if (debug && !pNtSetInformationDebugObject( debug, DebugObjectKillProcessOnExitInformation,
+                                                &val, sizeof(val), NULL ))
+        CloseHandle( debug );
+}
+
+/* returns a thread that holds the debug port, or closes the port */
+static HANDLE start_debug_thread( HANDLE debug )
+{
+    HANDLE handles[2];
+    DWORD wait, tid;
+
+    debug_thread.debug = debug;
+    debug_thread.ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+    debug_thread.stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok( debug_thread.ready && debug_thread.stop, "CreateEvent failed: %lu\n", GetLastError() );
+    handles[0] = debug_thread.ready;
+    handles[1] = NULL;
+    if (debug_thread.ready && debug_thread.stop)
+    {
+        handles[1] = CreateThread(NULL, 0, debug_port_thread, NULL, 0, &tid);
+        ok( handles[1] != NULL, "CreateThread failed: %lu\n", GetLastError() );
+    }
+    if (!handles[1])
+    {
+        if (debug_thread.ready) CloseHandle( debug_thread.ready );
+        if (debug_thread.stop) CloseHandle( debug_thread.stop );
+        close_debug_port( debug );
+        return NULL;
+    }
+
+    wait = WaitForMultipleObjects( 2, handles, FALSE, DEBUGGEE_TIMEOUT );
+    ok( wait == WAIT_OBJECT_0, "debugger thread is not ready, wait %lx\n", wait );
+    if (wait == WAIT_OBJECT_0) return handles[1];
+    if (end_debug_thread( handles[1], FALSE )) close_debug_port( debug );
+    return NULL;
+}
+
+static void end_debuggee( PROCESS_INFORMATION *pi )
+{
+    TerminateProcess( pi->hProcess, 0 );
+    CloseHandle( pi->hProcess );
+    CloseHandle( pi->hThread );
+}
+
+/* returns the debug port of the new process, which this thread no longer holds */
+static HANDLE create_debuggee( char *cmd, HANDLE debug, PROCESS_INFORMATION *pi )
 {
     STARTUPINFOA si = { sizeof(si) };
-    HANDLE debug = *(HANDLE *)arg;
     ULONG val = 0;
     NTSTATUS status;
     BOOL ret;
 
     pDbgUiSetThreadDebugObject( debug );
-    ret = CreateProcessA(NULL, cmd, NULL, NULL, TRUE, DEBUG_PROCESS, NULL, NULL, &si, &pi);
+    ret = CreateProcessA(NULL, cmd, NULL, NULL, TRUE, DEBUG_PROCESS, NULL, NULL, &si, pi);
     ok(ret, "CreateProcess failed, last error %#lx.\n", GetLastError());
-    if (!ret) ExitThread(0);
     debug = pDbgUiGetThreadDebugObject();
+    pDbgUiSetThreadDebugObject( 0 );
+    if (!ret)
+    {
+        close_debug_port( debug );
+        return NULL;
+    }
+    ok( debug != 0, "no debug port\n" );
+    if (!debug)
+    {
+        end_debuggee( pi );
+        return NULL;
+    }
     status = pNtSetInformationDebugObject( debug, DebugObjectKillProcessOnExitInformation,
                                            &val, sizeof(val), NULL );
     ok( !status, "NtSetInformationDebugObject failed %lx\n", status );
-    SetEvent( debug_ready );
-    Sleep(INFINITE);
-    ExitThread(0);
-}
-
-static DWORD WINAPI create_debug_port(void *arg)
-{
-    STARTUPINFOA si = { sizeof(si) };
-    NTSTATUS status = pDbgUiConnectToDbg();
-
-    ok( !status, "DbgUiConnectToDbg failed %lx\n", status );
-    *(HANDLE *)arg = pDbgUiGetThreadDebugObject();
-    SetEvent( debug_ready );
-    Sleep( INFINITE );
-    ExitThread(0);
+    return debug;
 }
 
 /* test that threads close the debug port on exit */
-static BOOL test_debug_port_exit(HANDLE event)
+static BOOL test_debug_port_exit( char *cmd, HANDLE event )
 {
+    PROCESS_INFORMATION pi;
     NTSTATUS status;
-    HANDLE thread;
-    DWORD exit_code, tid, wait;
+    HANDLE debug, thread;
+    DWORD exit_code, wait;
     ULONG val;
 
-    memset( &pi, 0, sizeof(pi) );
-    debug_ready = 0;
-    debug_port = 0;
-    thread = CreateThread(NULL, 0, debug_and_exit, &debug_port, 0, &tid);
-    ok( thread != NULL, "CreateThread failed: %lu\n", GetLastError() );
-    wait = thread ? WaitForSingleObject( thread, DEBUGGEE_TIMEOUT ) : WAIT_FAILED;
-    ok( !wait && pi.hProcess, "debugger thread failed, wait %lx\n", wait );
-    if (wait || !pi.hProcess)
+    if (!(debug = create_debuggee( cmd, 0, &pi ))) return FALSE;
+    wait = WaitForSingleObject( debug, DEBUGGEE_TIMEOUT );
+    ok( !wait, "no debug event, wait %lx\n", wait );
+    thread = start_debug_thread( debug );
+    if (!thread || !end_debug_thread( thread, FALSE ))
     {
-        clean_up_debug_thread( thread, DEBUGGEE_TIMEOUT );
+        end_debuggee( &pi );
         return FALSE;
     }
-    ok( debug_port != 0, "no debug port\n" );
     val = 0;
-    status = pNtSetInformationDebugObject( debug_port, DebugObjectKillProcessOnExitInformation,
+    status = pNtSetInformationDebugObject( debug, DebugObjectKillProcessOnExitInformation,
                                            &val, sizeof(val), NULL );
     ok( status == STATUS_INVALID_HANDLE || broken(status == STATUS_SUCCESS),  /* wow64 */
         "NtSetInformationDebugObject failed %lx\n", status );
@@ -2523,41 +2519,43 @@ static BOOL test_debug_port_exit(HANDLE event)
         WaitForSingleObject( pi.hProcess, 100 );
         GetExitCodeProcess( pi.hProcess, &exit_code );
         ok( exit_code == STILL_ACTIVE, "exit code = %08lx\n", exit_code);
-        CloseHandle( debug_port );
+        CloseHandle( debug );
     }
-    wait = WaitForSingleObject( pi.hProcess, DEBUGGEE_TIMEOUT );
+    WaitForSingleObject( pi.hProcess, DEBUGGEE_TIMEOUT );
     GetExitCodeProcess( pi.hProcess, &exit_code );
     ok( exit_code == 0, "exit code = %08lx\n", exit_code);
-    if (wait) TerminateProcess( pi.hProcess, 0 );
-    CloseHandle( pi.hProcess );
-    CloseHandle( pi.hThread );
-    CloseHandle( thread );
+    end_debuggee( &pi );
     return TRUE;
 }
 
 /* checking on forced exit */
-static BOOL test_debug_port_forced_exit(void)
+static BOOL test_debug_port_forced_exit( char *cmd )
 {
     OBJECT_ATTRIBUTES attr = { sizeof(attr) };
+    PROCESS_INFORMATION pi;
     NTSTATUS status;
-    HANDLE thread;
-    DWORD exit_code, tid;
+    HANDLE debug = 0, thread;
+    DWORD exit_code;
     ULONG val;
     BOOL ret;
 
-    debug_port = 0;
-    status = pNtCreateDebugObject( &debug_port, DEBUG_ALL_ACCESS, &attr, DEBUG_KILL_ON_CLOSE );
+    status = pNtCreateDebugObject( &debug, DEBUG_ALL_ACCESS, &attr, DEBUG_KILL_ON_CLOSE );
     ok( !status, "NtCreateDebugObject failed %lx\n", status );
-    memset( &pi, 0, sizeof(pi) );
-    debug_ready = CreateEventW(NULL, FALSE, FALSE, NULL);
-    thread = CreateThread(NULL, 0, debug_and_wait, &debug_port, 0, &tid);
-    if (!wait_debug_ready( thread )) return FALSE;
-    ok( debug_port != 0, "no debug port\n" );
+    if (!(debug = create_debuggee( cmd, debug, &pi ))) return FALSE;
+    if (!(thread = start_debug_thread( debug )))
+    {
+        end_debuggee( &pi );
+        return FALSE;
+    }
     val = DEBUG_KILL_ON_CLOSE;
-    status = pNtSetInformationDebugObject( debug_port, DebugObjectKillProcessOnExitInformation,
+    status = pNtSetInformationDebugObject( debug, DebugObjectKillProcessOnExitInformation,
                                            &val, sizeof(val), NULL );
     ok( status == STATUS_SUCCESS, "NtSetInformationDebugObject failed %lx\n", status );
-    TerminateThread( thread, 0 );
+    if (!end_debug_thread( thread, TRUE ))
+    {
+        end_debuggee( &pi );
+        return FALSE;
+    }
 
     /* 32bit Windows leaves the debuggee running, and the timeout is what shows it */
     status = WaitForSingleObject( pi.hProcess, sizeof(void*) == sizeof(int) ? 1500 : DEBUGGEE_TIMEOUT );
@@ -2569,7 +2567,7 @@ static BOOL test_debug_port_forced_exit(void)
 
         ret = TerminateProcess( pi.hProcess, 0 );
         ok(ret, "TerminateProcess failed: %lu\n", GetLastError());
-        CloseHandle( debug_port );
+        CloseHandle( debug );
     }
     else
     {
@@ -2579,7 +2577,7 @@ static BOOL test_debug_port_forced_exit(void)
         todo_wine
         ok( exit_code == STATUS_DEBUGGER_INACTIVE || broken(exit_code == STILL_ACTIVE), /* wow64 */
             "exit code = %08lx\n", exit_code);
-        status = pNtSetInformationDebugObject( debug_port, DebugObjectKillProcessOnExitInformation,
+        status = pNtSetInformationDebugObject( debug, DebugObjectKillProcessOnExitInformation,
                                                &val, sizeof(val), NULL );
         todo_wine
         ok( status == STATUS_INVALID_HANDLE, "NtSetInformationDebugObject failed %lx\n", status );
@@ -2587,34 +2585,32 @@ static BOOL test_debug_port_forced_exit(void)
 
     CloseHandle( pi.hProcess );
     CloseHandle( pi.hThread );
-    return end_debug_thread( thread, DEBUGGEE_TIMEOUT );
+    return TRUE;
 }
 
 static void test_debug_port_without_debuggee(void)
 {
     NTSTATUS status;
-    HANDLE thread;
-    DWORD tid;
+    HANDLE debug, thread;
     ULONG val;
 
-    memset( &pi, 0, sizeof(pi) );
-    debug_port = 0;
-    debug_ready = CreateEventW(NULL, FALSE, FALSE, NULL);
-    thread = CreateThread(NULL, 0, create_debug_port, &debug_port, 0, &tid);
-    if (!wait_debug_ready( thread )) return;
-    ok( debug_port != 0, "no debug port\n" );
+    status = pDbgUiConnectToDbg();
+    ok( !status, "DbgUiConnectToDbg failed %lx\n", status );
+    debug = pDbgUiGetThreadDebugObject();
+    pDbgUiSetThreadDebugObject( 0 );
+    ok( debug != 0, "no debug port\n" );
+    if (!debug || !(thread = start_debug_thread( debug ))) return;
     val = 0;
-    status = pNtSetInformationDebugObject( debug_port, DebugObjectKillProcessOnExitInformation,
+    status = pNtSetInformationDebugObject( debug, DebugObjectKillProcessOnExitInformation,
                                            &val, sizeof(val), NULL );
     ok( status == STATUS_SUCCESS, "NtSetInformationDebugObject failed %lx\n", status );
-    TerminateThread( thread, 0 );
-    if (!end_debug_thread( thread, DEBUGGEE_TIMEOUT )) return;
-    status = pNtSetInformationDebugObject( debug_port, DebugObjectKillProcessOnExitInformation,
+    if (!end_debug_thread( thread, TRUE )) return;
+    status = pNtSetInformationDebugObject( debug, DebugObjectKillProcessOnExitInformation,
                                            &val, sizeof(val), NULL );
     todo_wine
     ok( status == STATUS_INVALID_HANDLE  || broken( status == STATUS_SUCCESS ),
         "NtSetInformationDebugObject failed %lx\n", status );
-    if (status != STATUS_INVALID_HANDLE) CloseHandle( debug_port );
+    if (status != STATUS_INVALID_HANDLE) CloseHandle( debug );
 }
 
 static void test_kill_on_exit(const char *argv0)
@@ -2624,6 +2620,7 @@ static void test_kill_on_exit(const char *argv0)
     OBJECT_ATTRIBUTES attr = { sizeof(attr) };
     NTSTATUS status;
     HANDLE event, debug;
+    char *cmd;
     DWORD exit_code;
     ULONG val;
 
@@ -2674,9 +2671,8 @@ static void test_kill_on_exit(const char *argv0)
     exit_code = run_child_wait( cmd, event );
     ok( exit_code == STATUS_DEBUGGER_INACTIVE, "exit code = %08lx\n", exit_code);
 
-    if (test_debug_port_exit( event ) && test_debug_port_forced_exit()) test_debug_port_without_debuggee();
+    if (test_debug_port_exit( cmd, event ) && test_debug_port_forced_exit( cmd )) test_debug_port_without_debuggee();
 
-    if (debug_thread_left) return;
     CloseHandle( event );
     heap_free(cmd);
 }
