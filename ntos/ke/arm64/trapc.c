@@ -2335,7 +2335,6 @@ KiArm64HandleSynchronousException(
             {
                 EXCEPTION_RECORD ExceptionRecord;
                 KPROCESSOR_MODE Mode;
-                BOOLEAN IsWrite = (Iss & (1u << 6)) != 0;
 
                 Mode = KiArm64PreviousModeFromVector(Context->State.VectorId);
 
@@ -2344,9 +2343,7 @@ KiArm64HandleSynchronousException(
                 ExceptionRecord.ExceptionFlags = 0;
                 ExceptionRecord.ExceptionRecord = NULL;
                 ExceptionRecord.ExceptionAddress = (PVOID)(ULONG_PTR)Context->State.Elr;
-                ExceptionRecord.NumberParameters = 2;
-                ExceptionRecord.ExceptionInformation[0] = (ULONG_PTR)IsWrite;
-                ExceptionRecord.ExceptionInformation[1] = (ULONG_PTR)Context->State.FaultAddress;
+                ExceptionRecord.NumberParameters = 0;
 
                 KiDispatchException(&ExceptionRecord,
                                     Context->ExceptionFramePointer,
