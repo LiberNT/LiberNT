@@ -82,9 +82,12 @@ int main(void)
     static W32K_FULL_PROCESS FullProcess;
     static W32K_PROCESS Process;
     static W32K_THREAD Thread;
+    static W32K_CLASS Desktop;
     NTSTATUS Status;
 
     HostSessionState.FullState = HOST_SESSION_AREA(HostFullParts);
+    InitializeListHead(&W32kSystemClasses);
+    InsertHeadList(&W32kSystemClasses, &Desktop.Link);
     InitializeListHead(&FullProcess.Classes);
     FullProcess.Pfns.Initialized = TRUE;
     FullProcess.Pfns.User32 = 0x7FF800000000ULL;

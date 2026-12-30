@@ -27,6 +27,8 @@ static TEST_ICON FirstIcon, OtherIcon;
 static HICON LoadAnswer;
 static ULONG Loads;
 static ULONG Adoptions;
+static ULONG Forgotten;
+static ULONG Images;
 static LOAD_HOOK LoadHook;
 
 BOOLEAN NTAPI W32kIsUserLocked(VOID) { return LockDepth > 0; }
@@ -65,6 +67,25 @@ BOOLEAN W32kAdoptSystemCursor(struct _W32K_CURSOR *Cursor)
     return TRUE;
 }
 
+NTSTATUS W32kCallClient(W32K_CALLBACK Callback, PVOID Arguments, ULONG Length, PVOID *Result, PULONG ResultLength)
+{
+    W32K_LOAD_IMAGE_PARAMS *Params = Arguments;
+
+    HOST_CHECK(LockDepth == 1);
+    HOST_CHECK(Callback == W32kCallbackLoadImage && Length == sizeof(*Params) && Params->Type == IMAGE_ICON);
+    HOST_CHECK(W32kSystemIconSessionOf()->WindowIcon != NULL);
+    Images++;
+    *Result = NULL;
+    *ResultLength = 0;
+    return STATUS_UNSUCCESSFUL;
+}
+
+VOID W32kForgetSharedImage(struct _W32K_CURSOR *Cursor)
+{
+    HOST_CHECK_MSG(((TEST_ICON *)Cursor)->Header.References == 2, "a shared image is forgotten before the session holds it");
+    Forgotten++;
+}
+
 VOID NTAPI W32kReferenceUserObject(PVOID Object)
 {
     PW32K_USER_OBJECT Header = Object;
@@ -90,6 +111,8 @@ static VOID Reset(VOID)
     LoadAnswer = FIRST_ICON;
     Loads = 0;
     Adoptions = 0;
+    Forgotten = 0;
+    Images = 0;
     LoadHook = NULL;
 }
 
@@ -123,7 +146,8 @@ static VOID TestLoaded(VOID)
     Reset();
     HOST_CHECK_MSG(Query() == NULL, "a session has a window icon before user32 loads one");
     Load();
-    HOST_CHECK(Loads == 1 && Adoptions == 1);
+    HOST_CHECK(Loads == 1 && Adoptions == 1 && Forgotten == 1);
+    HOST_CHECK_MSG(Images == (ULONG_PTR)IDI_SHIELD - (ULONG_PTR)IDI_APPLICATION + 1, "%u stock icons are loaded", Images);
     HOST_CHECK_MSG(Query() == FIRST_ICON, "the loaded icon is not the session's window icon");
     HOST_CHECK_MSG(FirstIcon.Header.Owner == NULL, "the window icon stays owned by the process that loaded it");
     HOST_CHECK_MSG(FirstIcon.Header.References == 2, "the session holds no reference on its window icon");

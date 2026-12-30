@@ -45,6 +45,12 @@ BOOLEAN NTAPI W32kIsUserLocked(VOID) { return LockDepth > 0; }
 PW32K_PROCESS NTAPI W32kGetCurrentProcess(VOID) { return &TestProcess; }
 VOID NTAPI W32kSetLastError(ULONG Error) { LastError = Error; }
 VOID NTAPI W32kSetLastNtError(NTSTATUS Status) { (VOID)Status; }
+PW32K_THREAD NTAPI W32kGetCurrentThread(VOID) { return NULL; }
+VOID W32kLoadMonitorScales(BOOLEAN DefaultUser)
+{
+    HOST_CHECK(!DefaultUser);
+    HOST_CHECK_MSG(LockDepth == 0, "the monitor scales are read with the user lock held");
+}
 PW32K_USER_SYSTEM_INFO W32kGetSharedSystemInfo(VOID) { return &Shared; }
 ULONG W32kGetMonitorCountLocked(VOID) { return 1; }
 BOOLEAN W32kGetPrimaryMonitorLocked(PRECT Monitor, PRECT Work)
@@ -314,9 +320,13 @@ static VOID TestNonClientMetrics(VOID)
     HOST_CHECK(Spi(SPI_GETNONCLIENTMETRICS, 0, &Nc, 0));
     HOST_CHECK_MSG(Nc.cbSize == sizeof(Nc), "cbSize %u", Nc.cbSize);
     HOST_CHECK_MSG(Nc.iBorderWidth == 1, "iBorderWidth %d from -15 twips", Nc.iBorderWidth);
+    HOST_CHECK_MSG(Nc.iPaddedBorderWidth == 0, "iPaddedBorderWidth %d without a visual style", Nc.iPaddedBorderWidth);
+    W32kThemeActive = TRUE;
+    HOST_CHECK(Spi(SPI_GETNONCLIENTMETRICS, 0, &Nc, 0));
     HOST_CHECK_MSG(Nc.iPaddedBorderWidth == 4, "iPaddedBorderWidth %d from -60 twips", Nc.iPaddedBorderWidth);
+    W32kThemeActive = FALSE;
     HOST_CHECK_MSG(Nc.iCaptionHeight == 22, "iCaptionHeight %d from -330 twips", Nc.iCaptionHeight);
-    HOST_CHECK_MSG(Nc.iCaptionWidth == 22, "iCaptionWidth %d", Nc.iCaptionWidth);
+    HOST_CHECK_MSG(Nc.iCaptionWidth == W32kCaptionButtonWidth(Nc.iCaptionHeight), "iCaptionWidth %d", Nc.iCaptionWidth);
     HOST_CHECK_MSG(Nc.iMenuHeight == 19, "iMenuHeight %d from -285 twips", Nc.iMenuHeight);
     HOST_CHECK_MSG(Nc.iScrollWidth == 17, "iScrollWidth %d from 17 pixels", Nc.iScrollWidth);
     HOST_CHECK_MSG(Nc.iScrollHeight == 17, "iScrollHeight %d from -255 twips", Nc.iScrollHeight);
@@ -412,8 +422,8 @@ static VOID TestValueSources(VOID)
     Value = Lookup(L"Control Panel\\Sound", L"Beep");
     HOST_CHECK_MSG(Value != NULL && wcscmp((const WCHAR *)Value->Data, L"Yes") == 0, "Beep is not stored as Yes");
 
-    HOST_CHECK_MSG(!Spi(0xFFFF, 0, &Result, 0) && LastError == ERROR_INVALID_SPI_VALUE,
-                   "an unknown action does not fail with ERROR_INVALID_SPI_VALUE");
+    HOST_CHECK_MSG(!Spi(0xFFFF, 0, &Result, 0) && LastError == ERROR_INVALID_PARAMETER,
+                   "an unknown action does not fail with ERROR_INVALID_PARAMETER");
     HOST_CHECK_MSG(!Spi(SPI_GETBEEP, 0, NULL, 0), "a get into NULL succeeds");
 }
 
@@ -471,7 +481,7 @@ static VOID TestColors(VOID)
     HOST_CHECK(LockDepth == 0);
     HOST_CHECK(Shared.Colors[COLOR_WINDOW] == RGB(1, 2, 3));
     HOST_CHECK(ColorCallbacks == Before + 1 && CallbackWindowColor == RGB(1, 2, 3));
-    HOST_CHECK_MSG(!NtUserSetSysColors(0, &Index, &Color, 0), "a count of 0 succeeds");
+    HOST_CHECK_MSG(NtUserSetSysColors(0, &Index, &Color, 0), "a count of 0 fails");
     Index = 99;
     HOST_CHECK_MSG(NtUserSetSysColors(1, &Index, &Color, 0), "an index outside the colours fails the call");
     HOST_CHECK(Shared.Colors[COLOR_WINDOW] == RGB(1, 2, 3));

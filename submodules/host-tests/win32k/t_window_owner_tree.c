@@ -31,6 +31,33 @@ static HWND DefaultIme;
 
 BOOLEAN NTAPI W32kIsUserLocked(VOID) { return TRUE; }
 BOOLEAN NTAPI W32kIsUserLockedExclusive(VOID) { return TRUE; }
+VOID W32kCompositionPlacementChanged(PW32K_WINDOW Window) { (VOID)Window; }
+VOID W32kCompositionWindowHiding(PW32K_WINDOW Window) { (VOID)Window; }
+VOID W32kReleaseBootDisplayToWindow(PW32K_WINDOW Window) { (VOID)Window; }
+VOID W32kShowWindowCaret(PW32K_WINDOW Window) { (VOID)Window; }
+VOID W32kImeFollowsPlacement(PW32K_WINDOW Window) { (VOID)Window; }
+VOID W32kFollowRestoredDpi(PW32K_WINDOW Window) { (VOID)Window; }
+BOOLEAN W32kHideWindowCaret(PW32K_WINDOW Window)
+{
+    (VOID)Window;
+    return FALSE;
+}
+BOOLEAN W32kIsTaskWindow(PW32K_WINDOW Window)
+{
+    (VOID)Window;
+    return FALSE;
+}
+VOID W32kEraseNow(PW32K_WINDOW Window, ULONG RdwFlags)
+{
+    (VOID)Window;
+    (VOID)RdwFlags;
+}
+ULONG W32kPlacementDpi(PW32K_WINDOW Window, const RECT *Rect)
+{
+    (VOID)Window;
+    (VOID)Rect;
+    return 0;
+}
 VOID NTAPI W32kSetLastError(ULONG Error) { LastError = Error; }
 PW32K_THREAD NTAPI W32kGetCurrentThread(VOID) { return &W32Thread; }
 PW32K_INPUT_QUEUE W32kThreadInput(PW32K_THREAD Thread) { return Thread == &W32Thread ? &Input : NULL; }
@@ -250,11 +277,13 @@ static VOID TestTopmost(VOID)
     CheckReferences();
 }
 
-/* An IME window goes directly below its owner and does not follow it; placing a window after itself does nothing */
+/* The class "IME" starts directly below its owner and does not follow it; an own class with CS_IME is an ordinary owned
+ * window. Placing a window after itself does nothing. */
 static VOID TestImeWindow(VOID)
 {
     static W32K_CLASS ImeClass = { .Style = CS_IME }, DefaultImeClass = { .ProcIndex = W32kProcIme };
     PW32K_CLASS Classes[] = { &ImeClass, &DefaultImeClass };
+    static const char *Created[] = { "ABPO", "BPOA" }, *Raised[] = { "ABOP", "BOPA" };
     char Order[W_COUNT + 1];
     ULONG Index;
 
@@ -269,10 +298,10 @@ static VOID TestImeWindow(VOID)
         W32kUnlinkWindow(&Windows[W_A]);
         W32kLinkCreatedWindow(&Windows[W_A], &Desktop);
         GetOrder(Order, FALSE);
-        HOST_CHECK_MSG(strcmp(Order, "BPOA") == 0, "created IME window: order %s", Order);
+        HOST_CHECK_MSG(strcmp(Order, Created[Index]) == 0, "created IME window: order %s", Order);
         HOST_CHECK(W32kSetWindowPos(&Windows[W_O], HWND_TOP, 0, 0, 0, 0, PLACE_FLAGS));
         GetOrder(Order, FALSE);
-        HOST_CHECK_MSG(strcmp(Order, "BOPA") == 0, "raised owner of an IME window: order %s", Order);
+        HOST_CHECK_MSG(strcmp(Order, Raised[Index]) == 0, "raised owner of an IME window: order %s", Order);
         CheckReferences();
     }
 

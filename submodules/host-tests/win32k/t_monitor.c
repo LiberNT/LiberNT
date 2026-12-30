@@ -48,6 +48,30 @@ BOOLEAN PsIsSystemThread(PETHREAD Thread)
     return SystemThread;
 }
 KPROCESSOR_MODE NTAPI ExGetPreviousMode(VOID) { return KernelMode; }
+ULONG W32kGetSystemDpi(VOID) { return USER_DEFAULT_SCREEN_DPI; }
+VOID W32kPublishSystemInfo(VOID) { }
+NTSTATUS NTAPI IoGetDeviceInterfaces(CONST GUID *Class, PDEVICE_OBJECT Device, ULONG Flags, PWSTR *List)
+{
+    (VOID)Class;
+    (VOID)Device;
+    (VOID)Flags;
+    *List = NULL;
+    return STATUS_NOT_FOUND;
+}
+NTSTATUS WddmBridgeQueryDisplayTarget(PCWSTR Device, LUID *Adapter, ULONG *Source, RXGK_TARGET_INFO_PACKET *Target)
+{
+    (VOID)Device;
+    (VOID)Adapter;
+    (VOID)Source;
+    (VOID)Target;
+    return STATUS_NOT_FOUND;
+}
+LONG W32kLoadMonitorScale(BOOLEAN DefaultUser, PCWSTR Monitor)
+{
+    (VOID)DefaultUser;
+    HOST_CHECK(Monitor[0] != UNICODE_NULL);
+    return 0;
+}
 
 ULONG W32kQueryDisplayPdevs(PW32K_PDEV *Out, ULONG Count)
 {

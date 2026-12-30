@@ -9,6 +9,7 @@
 #include <hostrt.h>
 
 #define ARROW 17
+#define THUMB(Info) ((Info).xyThumbBottom - (Info).xyThumbTop)
 
 static LNTSCROLLMETRICS Metrics;
 static W32K_WINDOW Window;
@@ -52,8 +53,8 @@ static VOID TestSystemBar(VOID)
     Info = Query(0);
     HOST_CHECK_MSG(Info.rcScrollBar.bottom - Info.rcScrollBar.top == 282, "the bar is %ld px long",
                    Info.rcScrollBar.bottom - Info.rcScrollBar.top);
-    HOST_CHECK_MSG(Info.xyThumbTop == ARROW && Info.dxyLineButton == W32K_SCROLL_MIN_THUMB,
-                   "the system bar starts its %d px thumb at %d", Info.dxyLineButton, Info.xyThumbTop);
+    HOST_CHECK_MSG(Info.xyThumbTop == ARROW && Info.dxyLineButton == ARROW && THUMB(Info) == W32K_SCROLL_MIN_THUMB,
+                   "the system bar starts its %d px thumb at %d", THUMB(Info), Info.xyThumbTop);
     Info = Query(990);
     HOST_CHECK_MSG(Info.xyThumbBottom == 282 - ARROW, "the system thumb ends at %d at the last position", Info.xyThumbBottom);
 }
@@ -74,27 +75,27 @@ static VOID TestArrowless(VOID)
 
     Metrics.bNoArrows = FALSE;
     Info = Query(0);
-    HOST_CHECK_MSG(Info.xyThumbTop == ARROW && Info.dxyLineButton == 36,
-                   "with arrows the theme's minimum thumb is %d px at %d", Info.dxyLineButton, Info.xyThumbTop);
+    HOST_CHECK_MSG(Info.xyThumbTop == ARROW && Info.dxyLineButton == ARROW && THUMB(Info) == 36,
+                   "with arrows the theme's minimum thumb is %d px at %d", THUMB(Info), Info.xyThumbTop);
     Metrics.iMinThumb = 5;
     Info = Query(0);
-    HOST_CHECK_MSG(Info.dxyLineButton == W32K_SCROLL_MIN_THUMB, "a theme minimum below the system one shrinks the thumb to %d",
-                   Info.dxyLineButton);
+    HOST_CHECK_MSG(THUMB(Info) == W32K_SCROLL_MIN_THUMB, "a theme minimum below the system one shrinks the thumb to %d",
+                   THUMB(Info));
 
     Metrics.iMinThumb = 36;
     View.Dpi = 144;
     Info = Query(0);
-    HOST_CHECK_MSG(Info.dxyLineButton == 54, "the theme's minimum thumb is %d px at 144 DPI", Info.dxyLineButton);
+    HOST_CHECK_MSG(THUMB(Info) == 54, "the theme's minimum thumb is %d px at 144 DPI", THUMB(Info));
     View.Dpi = 0;
 
     Bars.Vertical.Page = 0;
     Metrics.bNoArrows = TRUE;
     Info = Query(0);
-    HOST_CHECK_MSG(Info.xyThumbTop == 0 && Info.dxyLineButton == 36, "a bar without a page has a %d px thumb at %d",
-                   Info.dxyLineButton, Info.xyThumbTop);
+    HOST_CHECK_MSG(Info.xyThumbTop == 0 && THUMB(Info) == 36, "a bar without a page has a %d px thumb at %d",
+                   THUMB(Info), Info.xyThumbTop);
     Metrics.iMinThumb = 0;
     Info = Query(0);
-    HOST_CHECK_MSG(Info.dxyLineButton == ARROW, "an arrowless bar without a page has a %d px thumb", Info.dxyLineButton);
+    HOST_CHECK_MSG(THUMB(Info) == ARROW, "an arrowless bar without a page has a %d px thumb", THUMB(Info));
     Bars.Vertical.Page = 10;
     RtlZeroMemory(&Metrics, sizeof(Metrics));
 }

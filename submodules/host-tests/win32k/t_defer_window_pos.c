@@ -37,6 +37,34 @@ VOID NTAPI W32kLeaveUser(VOID)
     LockDepth--;
 }
 BOOLEAN NTAPI W32kIsUserLockedExclusive(VOID) { return LockDepth > 0; }
+VOID W32kCompositionPlacementChanged(PW32K_WINDOW Window) { (VOID)Window; }
+VOID W32kCompositionWindowHiding(PW32K_WINDOW Window) { (VOID)Window; }
+VOID W32kReleaseBootDisplayToWindow(PW32K_WINDOW Window) { (VOID)Window; }
+VOID W32kShowWindowCaret(PW32K_WINDOW Window) { (VOID)Window; }
+VOID W32kImeFollowsPlacement(PW32K_WINDOW Window) { (VOID)Window; }
+VOID W32kFollowRestoredDpi(PW32K_WINDOW Window) { (VOID)Window; }
+BOOLEAN W32kHideWindowCaret(PW32K_WINDOW Window)
+{
+    (VOID)Window;
+    return FALSE;
+}
+BOOLEAN W32kIsTaskWindow(PW32K_WINDOW Window)
+{
+    (VOID)Window;
+    return FALSE;
+}
+VOID W32kEraseNow(PW32K_WINDOW Window, ULONG RdwFlags)
+{
+    (VOID)Window;
+    (VOID)RdwFlags;
+}
+VOID W32kNotifyStillMouse(PW32K_DESKTOP Desktop) { (VOID)Desktop; }
+ULONG W32kPlacementDpi(PW32K_WINDOW Window, const RECT *Rect)
+{
+    (VOID)Window;
+    (VOID)Rect;
+    return 0;
+}
 VOID NTAPI W32kSetLastError(ULONG Error) { LastError = Error; }
 VOID W32kNotifyWinEvent(DWORD Event, PW32K_WINDOW Window, LONG Object, LONG Child)
 {

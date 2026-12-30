@@ -72,7 +72,7 @@ static VOID QueueEvent(ULONG Event)
     Sent->Receiver = &Queue;
     Sent->Hook = &Hook;
     HookReferences++;
-    InsertTailList(&Queue.Sent, &Sent->Link);
+    InsertTailList(&Queue.WinEvents, &Sent->Link);
 }
 
 static VOID TestDelivery(VOID)
@@ -80,12 +80,11 @@ static VOID TestDelivery(VOID)
     W32kEnterUserExclusive();
     QueueEvent(0x8000);
     QueueEvent(0x8001);
-    HOST_CHECK(W32kDispatchOneSentMessage(&Queue));
-    HOST_CHECK(Calls == 1 && Frees == 2 && HookReferences == 1);
-    HOST_CHECK(W32kDispatchOneSentMessage(&Queue));
-    HOST_CHECK(Calls == 2 && Frees == 4 && HookReferences == 0);
     HOST_CHECK(!W32kDispatchOneSentMessage(&Queue));
-    HOST_CHECK(IsListEmpty(&Queue.Sent) && IsListEmpty(&Queue.Receiving) && IsListEmpty(&Queue.Results));
+    HOST_CHECK(Calls == 0 && Frees == 0 && HookReferences == 2);
+    W32kDispatchWinEvents(&Queue);
+    HOST_CHECK(Calls == 2 && Frees == 4 && HookReferences == 0);
+    HOST_CHECK(IsListEmpty(&Queue.WinEvents) && IsListEmpty(&Queue.Sent) && IsListEmpty(&Queue.Receiving) && IsListEmpty(&Queue.Results));
     HOST_CHECK(Thread.PoolLocks == NULL);
     W32kLeaveUser();
 }
@@ -96,7 +95,7 @@ static DECLSPEC_NOINLINE VOID DispatchBelowPad(VOID)
     volatile UCHAR Pad[64 * 1024];
 
     Pad[0] = 0;
-    W32kDispatchOneSentMessage(&Queue);
+    W32kDispatchWinEvents(&Queue);
     HOST_CHECK_MSG(FALSE, "the event returned from a dead thread");
 }
 
@@ -122,6 +121,7 @@ static VOID TestThreadDeathInEvent(VOID)
 int main(void)
 {
     InitializeListHead(&Queue.Sent);
+    InitializeListHead(&Queue.WinEvents);
     InitializeListHead(&Queue.Receiving);
     InitializeListHead(&Queue.Results);
     Queue.Thread = &Thread;
