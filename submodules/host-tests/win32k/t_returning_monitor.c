@@ -1053,6 +1053,28 @@ static VOID TestMainAwayFromOrigin(VOID)
     Pdevs[0].pGraphicsDevice = &Devices[0];
 }
 
+/* The windows kept their pictures, but a desktop with another color depth is painted again as a whole */
+static VOID TestColorDepth(VOID)
+{
+    static const ULONG Depths[] = { 16, 16, 32 };
+    static const ULONG ExpectedRedraws[] = { 1, 0, 1 };
+    ULONG i;
+
+    StartDesktop(2);
+    PicturesKept = TRUE;
+    for (i = 0; i < 3; i++)
+    {
+        GlobalPdev.gdiinfo.cBitsPixel = Depths[i];
+        Redraws = 0;
+        UserDisplayChangeDone(NULL);
+        HOST_CHECK_MSG(Redraws == ExpectedRedraws[i], "%u: the desktop was painted %u times", i, Redraws);
+        HOST_CHECK_MSG(BroadcastDepth == Depths[i], "%u: the windows were told %u bits", i, BroadcastDepth);
+        HOST_CHECK(ServerInfo.BitCount == Depths[i] && ServerInfo.BitsPixel == Depths[i] && ServerInfo.Planes == 1);
+    }
+    PicturesKept = FALSE;
+    CheckNothingHeld();
+}
+
 /* A change that is refused before anything moved leaves the layout as arranged as it was, and a try repairs nothing */
 static VOID TestNothingMoved(VOID)
 {
@@ -1443,6 +1465,7 @@ int main(void)
     TestSharedMainPlace(TRUE);
     TestDuplicateFollows();
     TestMainAwayFromOrigin();
+    TestColorDepth();
     TestNothingMoved();
     for (i = 0; i < 4; i++)
         TestSeededPlace((i & 1) != 0, (i & 2) != 0);

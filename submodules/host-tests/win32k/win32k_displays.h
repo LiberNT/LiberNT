@@ -34,7 +34,8 @@ static SERVERINFO ServerInfo;
 static DESKTOP InputDesktop;
 static USER_SESSION DisplaySession;
 static PVOID Cursor = &Cursor;
-static ULONG ModeSets, FailedModeSets, Broadcasts, RemovedReleases, Messages;
+static ULONG ModeSets, FailedModeSets, Broadcasts, BroadcastDepth, Redraws, RemovedReleases, Messages;
+static BOOL PicturesKept;
 static VOID (*Unlocked)(VOID);
 
 PMDEVOBJ gpmdev;
@@ -103,6 +104,8 @@ static VOID StartDesktop(ULONG Displays)
 
     gpmdev = &Desktop.Mdev;
     GlobalPdev.cPdevRefs = 1;
+    GlobalPdev.gdiinfo.cPlanes = 1;
+    GlobalPdev.gdiinfo.cBitsPixel = 32;
     ServerInfo.BitCount = 32;
     PrimaryDevice = &Devices[0];
     gpmdev->ppdevGlobal = &GlobalPdev;
@@ -467,6 +470,8 @@ VOID FASTCALL UserForEachSessionDesktop(PUSER_SESSION Session, VOID (FASTCALL *C
 BOOL FASTCALL UserSendNotifyMessage(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
 {
     Broadcasts += Msg == WM_DISPLAYCHANGE;
+    if (Msg == WM_DISPLAYCHANGE)
+        BroadcastDepth = (ULONG)wParam;
     Messages++;
     return TRUE;
 }
@@ -489,8 +494,8 @@ VOID FASTCALL DceResetActiveDCEs(PWND Window) { }
 PMONITOR NTAPI UserMonitorFromPoint(POINTL Point, DWORD Flags) { return (PMONITOR)&InputDesktop; }
 VOID FASTCALL IntUpdateMaximizedWindows(PWND Window) { }
 VOID UserDpiDisplaysChanged(PWND Window) { }
-VOID FASTCALL UserRedrawDesktop(VOID) { }
-BOOL IntCompositionRedrawLostPictures(VOID) { return FALSE; }
+VOID FASTCALL UserRedrawDesktop(VOID) { Redraws++; }
+BOOL IntCompositionRedrawLostPictures(VOID) { return PicturesKept; }
 PMONITOR NTAPI UserGetMonitorFromHDev(HDEV hDev) { return (PMONITOR)&InputDesktop; }
 NTSTATUS NTAPI UserUpdateMonitorSize(HDEV hDev) { return STATUS_SUCCESS; }
 NTSTATUS NTAPI UserAttachMonitor(HDEV hDev) { return STATUS_SUCCESS; }

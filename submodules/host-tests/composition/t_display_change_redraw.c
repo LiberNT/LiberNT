@@ -12,10 +12,18 @@ enum { KEPT, LOST, LOST_HIDDEN, UNKNOWN, UNKNOWN_HIDDEN, WINDOWS };
 static WND Windows[WINDOWS];
 static ULONG Redraws[WINDOWS], Pictures, Regions, Lost;
 static REGION Region;
+static ULONG RefuseRegion, Desktops;
 
 PWND FASTCALL UserGetInputDesktopWindow(VOID) { return &Desktop; }
 VOID APIENTRY UserRedrawDesktopPicture(VOID) { Pictures++; }
-PREGION FASTCALL IntSysCreateRectpRgn(INT Left, INT Top, INT Right, INT Bottom) { Regions++; return &Region; }
+VOID APIENTRY UserRedrawDesktop(VOID) { Desktops++; }
+PREGION FASTCALL IntSysCreateRectpRgn(INT Left, INT Top, INT Right, INT Bottom)
+{
+    if (RefuseRegion != 0 && --RefuseRegion == 0)
+        return NULL;
+    Regions++;
+    return &Region;
+}
 VOID FASTCALL REGION_Delete(PREGION Rgn) { HOST_CHECK(Rgn == &Region); Regions--; }
 
 VOID FASTCALL IntInvalidateWindows(PWND Wnd, PREGION Rgn, ULONG Flags)
@@ -71,6 +79,21 @@ static VOID Place(const char *Case, BOOL Device, LONG Move, LONG Grow)
     HOST_CHECK_MSG(Lost == (Grow != 0), "%s: painted again %u times", Case, Lost);
 }
 
+/* The display could not switch, and there is no memory for the region of the window that lost its picture */
+static VOID FailedSwitch(ULONG Refused, ULONG ExpectedLost, ULONG ExpectedDesktops)
+{
+    Fill(Open(FALSE)->psurf, 0x112233);
+    Desktop.spwndChild = &Window;
+    Lost = Desktops = 0;
+    IntCompositionOnDisplayChangeBegin();
+    RefuseCopies = TRUE;
+    RefuseRegion = Refused;
+    IntCompositionOnDisplayChangeEnd(FALSE);
+    HOST_CHECK_MSG(Lost == ExpectedLost && Desktops == ExpectedDesktops, "region %u refused: the window was painted %u times, the desktop %u",
+                   Refused, Lost, Desktops);
+    HOST_CHECK(RefuseRegion == 0 && Regions == 0);
+}
+
 int main(void)
 {
     ULONG Index, Round;
@@ -91,6 +114,8 @@ int main(void)
         Place("wider", Index, 0, 4);
         Place("narrower", Index, 0, -4);
     }
+    FailedSwitch(0, 1, 0);
+    FailedSwitch(1, 0, 1);
     gbCompositionEnabled = g_DwmAttached = FALSE;
     Pictures = 0;
 
@@ -125,5 +150,14 @@ int main(void)
         for (Index = 0; Index < UNKNOWN; Index++)
             HOST_CHECK(!g_Redirects[Index].PictureLost);
     }
+
+    /* Without memory for a region the caller has to paint the whole desktop, and the other windows are painted still */
+    g_Redirects[LOST].PictureLost = TRUE;
+    RefuseRegion = 1;
+    HOST_CHECK(!IntCompositionRedrawLostPictures());
+    HOST_CHECK(RefuseRegion == 0 && Redraws[LOST] == 1 && Redraws[UNKNOWN] == 3);
+    HOST_CHECK(g_Redirects[LOST].PictureLost);
+    HOST_CHECK(IntCompositionRedrawLostPictures());
+    HOST_CHECK(Redraws[LOST] == 2 && !g_Redirects[LOST].PictureLost);
     return HOST_CHECK_DONE();
 }
