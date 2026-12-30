@@ -3,6 +3,7 @@ list(APPEND SOURCE
     Asn1Codecs.c
     CatalogFromHash.c
     CatalogV2.c
+    CutItems.c
     FindCerts.c
     Internals.c
     IssuerConfidence.c

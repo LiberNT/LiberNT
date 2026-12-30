@@ -26,6 +26,9 @@
 #include "windef.h"
 #include "winbase.h"
 #include "winerror.h"
+#ifdef __LIBERNT__
+#include "winnls.h"
+#endif
 #include "wincrypt.h"
 #include "wintrust.h"
 #include "snmp.h"
@@ -1142,6 +1145,37 @@ BOOL WINAPI WVTAsn1SpcFinancialCriteriaInfoEncode(DWORD dwCertEncodingType,
  * length or if the length is too large for cbEncoded, sets an appropriate
  * error code and returns FALSE.
  */
+#ifdef __LIBERNT__
+/* FIXME: Indefinite lengths are refused */
+static BOOL CRYPT_GetLen(const BYTE *pbEncoded, DWORD cbEncoded, DWORD *len)
+{
+    DWORD header, length = 0, i;
+
+    if (cbEncoded < 2)
+    {
+        SetLastError(CRYPT_E_ASN1_EOD);
+        return FALSE;
+    }
+    if (pbEncoded[1] == 0x80 || pbEncoded[1] > 0x84)
+    {
+        SetLastError(CRYPT_E_ASN1_CORRUPT);
+        return FALSE;
+    }
+
+    header = 1 + GET_LEN_BYTES(pbEncoded[1]);
+    if (pbEncoded[1] < 0x80)
+        length = pbEncoded[1];
+    for (i = 2; i < header && header <= cbEncoded; i++)
+        length = length << 8 | pbEncoded[i];
+    if (header > cbEncoded || length > cbEncoded - header)
+    {
+        SetLastError(CRYPT_E_ASN1_EOD);
+        return FALSE;
+    }
+    *len = length;
+    return TRUE;
+}
+#else
 static BOOL CRYPT_GetLen(const BYTE *pbEncoded, DWORD cbEncoded, DWORD *len)
 {
     BOOL ret;
@@ -1208,6 +1242,7 @@ static BOOL CRYPT_GetLen(const BYTE *pbEncoded, DWORD cbEncoded, DWORD *len)
     }
     return ret;
 }
+#endif
 
 static BOOL WINAPI CRYPT_AsnDecodeOctets(DWORD dwCertEncodingType,
  LPCSTR lpszStructType, const BYTE *pbEncoded, DWORD cbEncoded, DWORD dwFlags,
@@ -1221,7 +1256,11 @@ static BOOL WINAPI CRYPT_AsnDecodeOctets(DWORD dwCertEncodingType,
 
     if (!cbEncoded)
     {
+#ifdef __LIBERNT__
+        SetLastError(CRYPT_E_ASN1_EOD);
+#else
         SetLastError(CRYPT_E_ASN1_CORRUPT);
+#endif
         ret = FALSE;
     }
     else if (pbEncoded[0] != ASN_OCTETSTRING)
@@ -1264,6 +1303,173 @@ static BOOL WINAPI CRYPT_AsnDecodeOctets(DWORD dwCertEncodingType,
     return ret;
 }
 
+#ifdef __LIBERNT__
+#define SPC_LINK_DATA_SIZE(size) (((size) + 7) & ~7)
+
+static WCHAR CRYPT_AsnGetCharacter(const BYTE *text, DWORD cbCharacter, SIZE_T i)
+{
+    return cbCharacter == 1 ? text[i] : text[i * 2] << 8 | text[i * 2 + 1];
+}
+
+static BOOL CRYPT_AsnTrimString(const BYTE *text, DWORD cbText, DWORD cbCharacter, DWORD *count)
+{
+    DWORD i;
+
+    *count = cbText / cbCharacter;
+    while (*count && !CRYPT_AsnGetCharacter(text, cbCharacter, *count - 1))
+        --*count;
+    for (i = 0; i < *count; i++)
+    {
+        if (!CRYPT_AsnGetCharacter(text, cbCharacter, i))
+        {
+            SetLastError(CRYPT_E_ASN1_RULE);
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+static BOOL CRYPT_AsnDecodeIA5String(const BYTE *text, DWORD cbText, WCHAR *str, DWORD *count)
+{
+    DWORD length;
+
+    if (!CRYPT_AsnTrimString(text, cbText, 1, &length))
+        return FALSE;
+    if (!str)
+        *count = length ? MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)text, length, NULL, 0) : 0;
+    else
+    {
+        if (*count)
+            MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)text, length, str, *count);
+        str[*count] = 0;
+    }
+    return TRUE;
+}
+
+/* FIXME: Strings in several parts are refused */
+static BOOL CRYPT_AsnDecodeSPCString(const BYTE *pbEncoded, DWORD cbEncoded, WCHAR *str, DWORD *count)
+{
+    const BYTE *text;
+    DWORD dataLen, i;
+
+    if (!cbEncoded || (pbEncoded[0] != ASN_CONTEXT && pbEncoded[0] != (ASN_CONTEXT | 1)))
+    {
+        SetLastError(CRYPT_E_ASN1_CORRUPT);
+        return FALSE;
+    }
+    if (!CRYPT_GetLen(pbEncoded, cbEncoded, &dataLen))
+        return FALSE;
+
+    text = pbEncoded + 1 + GET_LEN_BYTES(pbEncoded[1]);
+    if (pbEncoded[0] == (ASN_CONTEXT | 1))
+        return CRYPT_AsnDecodeIA5String(text, dataLen, str, count);
+
+    if (!CRYPT_AsnTrimString(text, dataLen, sizeof(WCHAR), count))
+        return FALSE;
+    if (str)
+    {
+        for (i = 0; i < *count; i++)
+            str[i] = CRYPT_AsnGetCharacter(text, sizeof(WCHAR), i);
+        str[i] = 0;
+    }
+    return TRUE;
+}
+
+static BOOL CRYPT_AsnDecodeSPCMoniker(DWORD dwCertEncodingType, const BYTE *pbEncoded, DWORD cbEncoded,
+                                      CRYPT_DATA_BLOB *classId, CRYPT_DATA_BLOB *data)
+{
+    DWORD size = sizeof(*classId), used;
+
+    if (!CRYPT_AsnDecodeOctets(dwCertEncodingType, NULL, pbEncoded, cbEncoded, CRYPT_DECODE_NOCOPY_FLAG, classId, &size))
+        return FALSE;
+    if (classId->cbData != sizeof(SPC_UUID))
+    {
+        SetLastError(CRYPT_E_BAD_ENCODE);
+        return FALSE;
+    }
+    used = classId->pbData + classId->cbData - pbEncoded;
+    size = sizeof(*data);
+    return CRYPT_AsnDecodeOctets(dwCertEncodingType, NULL, pbEncoded + used, cbEncoded - used, CRYPT_DECODE_NOCOPY_FLAG,
+                                 data, &size);
+}
+
+static BOOL CRYPT_AsnDecodeSPCLinkInternal(DWORD dwCertEncodingType,
+ LPCSTR lpszStructType, const BYTE *pbEncoded, DWORD cbEncoded, DWORD dwFlags,
+ void *pvStructInfo, DWORD *pcbStructInfo)
+{
+    CRYPT_DATA_BLOB classId = { 0 }, data = { 0 };
+    DWORD dataLen, choice, count = 0, bytesNeeded;
+    SPC_LINK *link = pvStructInfo;
+    const BYTE *content;
+    void *buffer;
+    BOOL ret;
+
+    TRACE("%p, %ld, %08lx, %p, %ld\n", pbEncoded, cbEncoded, dwFlags,
+     pvStructInfo, link ? *pcbStructInfo : 0);
+
+    if (!CRYPT_GetLen(pbEncoded, cbEncoded, &dataLen))
+        return FALSE;
+    content = pbEncoded + 1 + GET_LEN_BYTES(pbEncoded[1]);
+
+    switch (pbEncoded[0])
+    {
+    case ASN_CONTEXT:
+        choice = SPC_URL_LINK_CHOICE;
+        ret = CRYPT_AsnDecodeIA5String(content, dataLen, NULL, &count);
+        break;
+    case ASN_CONSTRUCTOR | ASN_CONTEXT | 1:
+        choice = SPC_MONIKER_LINK_CHOICE;
+        ret = CRYPT_AsnDecodeSPCMoniker(dwCertEncodingType, content, dataLen, &classId, &data);
+        break;
+    case ASN_CONSTRUCTOR | ASN_CONTEXT | 2:
+        choice = SPC_FILE_LINK_CHOICE;
+        ret = CRYPT_AsnDecodeSPCString(content, dataLen, NULL, &count);
+        break;
+    default:
+        SetLastError(CRYPT_E_ASN1_CORRUPT);
+        return FALSE;
+    }
+    if (!ret)
+        return FALSE;
+
+    bytesNeeded = choice == SPC_MONIKER_LINK_CHOICE ? data.cbData : (count + 1) * sizeof(WCHAR);
+    bytesNeeded = sizeof(SPC_LINK) + SPC_LINK_DATA_SIZE(bytesNeeded);
+    if (!link)
+    {
+        *pcbStructInfo = bytesNeeded;
+        return TRUE;
+    }
+    if (*pcbStructInfo < bytesNeeded)
+    {
+        *pcbStructInfo = bytesNeeded;
+        SetLastError(ERROR_MORE_DATA);
+        return FALSE;
+    }
+
+    *pcbStructInfo = bytesNeeded;
+    buffer = link->pwszFile;
+    memset(link, 0, sizeof(*link));
+    link->dwLinkChoice = choice;
+    switch (choice)
+    {
+    case SPC_URL_LINK_CHOICE:
+        link->pwszUrl = buffer;
+        return CRYPT_AsnDecodeIA5String(content, dataLen, link->pwszUrl, &count);
+    case SPC_FILE_LINK_CHOICE:
+        link->pwszFile = buffer;
+        return CRYPT_AsnDecodeSPCString(content, dataLen, link->pwszFile, &count);
+    default:
+        memcpy(link->Moniker.ClassId, classId.pbData, sizeof(link->Moniker.ClassId));
+        if (data.cbData)
+        {
+            link->Moniker.SerializedData.cbData = data.cbData;
+            link->Moniker.SerializedData.pbData = buffer;
+            memcpy(buffer, data.pbData, data.cbData);
+        }
+        return TRUE;
+    }
+}
+#else
 static BOOL CRYPT_AsnDecodeSPCLinkInternal(DWORD dwCertEncodingType,
  LPCSTR lpszStructType, const BYTE *pbEncoded, DWORD cbEncoded, DWORD dwFlags,
  void *pvStructInfo, DWORD *pcbStructInfo)
@@ -1420,6 +1626,7 @@ static BOOL CRYPT_AsnDecodeSPCLinkInternal(DWORD dwCertEncodingType,
     TRACE("returning %d\n", ret);
     return ret;
 }
+#endif
 
 BOOL WINAPI WVTAsn1SpcLinkDecode(DWORD dwCertEncodingType,
  LPCSTR lpszStructType, const BYTE *pbEncoded, DWORD cbEncoded, DWORD dwFlags,
@@ -1623,7 +1830,11 @@ static BOOL CRYPT_AsnDecodeSequenceItems(DWORD dwCertEncodingType,
         else
         {
             TRACE("not enough bytes for item %ld, failing\n", i);
+#ifdef __LIBERNT__
+            SetLastError(CRYPT_E_ASN1_EOD);
+#else
             SetLastError(CRYPT_E_ASN1_CORRUPT);
+#endif
             ret = FALSE;
         }
     }
@@ -1650,6 +1861,14 @@ static BOOL CRYPT_AsnDecodeSequence(DWORD dwCertEncodingType,
     TRACE("%p, %ld, %p, %ld, %08lx, %p, %ld, %p\n", items, cItem, pbEncoded,
      cbEncoded, dwFlags, pvStructInfo, *pcbStructInfo, startingPointer);
 
+#ifdef __LIBERNT__
+    if (!cbEncoded)
+    {
+        SetLastError(CRYPT_E_ASN1_EOD);
+        ret = FALSE;
+    }
+    else
+#endif
     if (pbEncoded[0] == ASN_SEQUENCE)
     {
         DWORD dataLen;
@@ -1659,7 +1878,11 @@ static BOOL CRYPT_AsnDecodeSequence(DWORD dwCertEncodingType,
             DWORD lenBytes = GET_LEN_BYTES(pbEncoded[1]), cbDecoded;
             const BYTE *ptr = pbEncoded + 1 + lenBytes;
 
+#ifdef __LIBERNT__
+            cbEncoded = dataLen;
+#else
             cbEncoded -= 1 + lenBytes;
+#endif
             if (cbEncoded < dataLen)
             {
                 TRACE("dataLen %ld exceeds cbEncoded %ld, failing\n", dataLen,
@@ -1735,7 +1958,11 @@ static BOOL WINAPI CRYPT_AsnDecodeBitsInternal(DWORD dwCertEncodingType,
 
         if ((ret = CRYPT_GetLen(pbEncoded, cbEncoded, &dataLen)))
         {
+#ifdef __LIBERNT__
+            if ((dwFlags & CRYPT_DECODE_NOCOPY_FLAG) || !dataLen)
+#else
             if (dwFlags & CRYPT_DECODE_NOCOPY_FLAG)
+#endif
                 bytesNeeded = sizeof(CRYPT_BIT_BLOB);
             else
                 bytesNeeded = dataLen - 1 + sizeof(CRYPT_BIT_BLOB);
@@ -1747,6 +1974,10 @@ static BOOL WINAPI CRYPT_AsnDecodeBitsInternal(DWORD dwCertEncodingType,
                 SetLastError(ERROR_MORE_DATA);
                 ret = FALSE;
             }
+#ifdef __LIBERNT__
+            else if (!dataLen)
+                memset(pvStructInfo, 0, sizeof(CRYPT_BIT_BLOB));
+#endif
             else
             {
                 CRYPT_BIT_BLOB *blob;
@@ -2057,7 +2288,11 @@ static BOOL WINAPI CRYPT_AsnDecodeOid(DWORD dwCertEncodingType,
      pvStructInfo, *pcbStructInfo);
 
     if (!cbEncoded)
+#ifdef __LIBERNT__
+        SetLastError(CRYPT_E_ASN1_EOD);
+#else
         SetLastError(CRYPT_E_ASN1_CORRUPT);
+#endif
     else if (pbEncoded[0] == ASN_OBJECTIDENTIFIER)
         ret = CRYPT_AsnDecodeOidIgnoreTag(dwCertEncodingType, lpszStructType,
          pbEncoded, cbEncoded, dwFlags, pvStructInfo, pcbStructInfo);
@@ -2248,6 +2483,34 @@ static BOOL WINAPI CRYPT_AsnDecodeBMPString(DWORD dwCertEncodingType,
     return ret;
 }
 
+#ifdef __LIBERNT__
+static BOOL WINAPI CRYPT_AsnDecodeProgramName(DWORD dwCertEncodingType,
+ LPCSTR lpszStructType, const BYTE *pbEncoded, DWORD cbEncoded, DWORD dwFlags,
+ void *pvStructInfo, DWORD *pcbStructInfo)
+{
+    DWORD dataLen, count, bytesNeeded;
+    const BYTE *content;
+
+    TRACE("(%p, %ld, %08lx, %p, %ld)\n", pbEncoded, cbEncoded, dwFlags,
+     pvStructInfo, pvStructInfo ? *pcbStructInfo : 0);
+
+    if (!CRYPT_GetLen(pbEncoded, cbEncoded, &dataLen))
+        return FALSE;
+    content = pbEncoded + 1 + GET_LEN_BYTES(pbEncoded[1]);
+    if (!CRYPT_AsnDecodeSPCString(content, dataLen, NULL, &count))
+        return FALSE;
+
+    bytesNeeded = sizeof(LPWSTR) + (count + 1) * sizeof(WCHAR);
+    if (pvStructInfo && *pcbStructInfo < bytesNeeded)
+    {
+        *pcbStructInfo = bytesNeeded;
+        SetLastError(ERROR_MORE_DATA);
+        return FALSE;
+    }
+    *pcbStructInfo = bytesNeeded;
+    return !pvStructInfo || CRYPT_AsnDecodeSPCString(content, dataLen, *(LPWSTR *)pvStructInfo, &count);
+}
+#else
 static BOOL WINAPI CRYPT_AsnDecodeProgramName(DWORD dwCertEncodingType,
  LPCSTR lpszStructType, const BYTE *pbEncoded, DWORD cbEncoded, DWORD dwFlags,
  void *pvStructInfo, DWORD *pcbStructInfo)
@@ -2268,6 +2531,7 @@ static BOOL WINAPI CRYPT_AsnDecodeProgramName(DWORD dwCertEncodingType,
     }
     return ret;
 }
+#endif
 
 BOOL WINAPI WVTAsn1SpcSpOpusInfoDecode(DWORD dwCertEncodingType,
  LPCSTR lpszStructType, const BYTE *pbEncoded, DWORD cbEncoded, DWORD dwFlags,
@@ -2426,6 +2690,17 @@ static BOOL WINAPI CRYPT_AsnDecodeBool(DWORD dwCertEncodingType,
 {
     BOOL ret;
 
+#ifdef __LIBERNT__
+    DWORD dataLen;
+
+    if (!CRYPT_GetLen(pbEncoded, cbEncoded, &dataLen))
+        return FALSE;
+    if (!dataLen)
+    {
+        SetLastError(CRYPT_E_ASN1_CORRUPT);
+        return FALSE;
+    }
+#else
     if (cbEncoded < 3)
     {
         SetLastError(CRYPT_E_ASN1_CORRUPT);
@@ -2441,6 +2716,7 @@ static BOOL WINAPI CRYPT_AsnDecodeBool(DWORD dwCertEncodingType,
         SetLastError(CRYPT_E_ASN1_CORRUPT);
         return FALSE;
     }
+#endif
     if (!pvStructInfo)
     {
         *pcbStructInfo = sizeof(BOOL);
@@ -2455,7 +2731,11 @@ static BOOL WINAPI CRYPT_AsnDecodeBool(DWORD dwCertEncodingType,
     else
     {
         *pcbStructInfo = sizeof(BOOL);
+#ifdef __LIBERNT__
+        *(BOOL *)pvStructInfo = pbEncoded[1 + GET_LEN_BYTES(pbEncoded[1])] != 0;
+#else
         *(BOOL *)pvStructInfo = pbEncoded[2] != 0;
+#endif
         ret = TRUE;
     }
     TRACE("returning %d (%08lx)\n", ret, GetLastError());
@@ -2897,11 +3177,13 @@ BOOL WINAPI WVTAsn1SpcStatementTypeDecode(DWORD dwCertEncodingType, LPCSTR lpszS
 
     for (ptr = content; ptr < content + dataLen; ptr += itemLen)
     {
-        if (ptr[0] != ASN_OBJECTIDENTIFIER || !CRYPT_GetLen(ptr, content + dataLen - ptr, &itemLen))
+        if (ptr[0] != ASN_OBJECTIDENTIFIER)
         {
-            SetLastError(CRYPT_E_ASN1_CORRUPT);
+            SetLastError(CRYPT_E_ASN1_BADTAG);
             return FALSE;
         }
+        if (!CRYPT_GetLen(ptr, content + dataLen - ptr, &itemLen))
+            return FALSE;
         itemLen += 1 + GET_LEN_BYTES(ptr[1]);
         if (!CRYPT_AsnDecodeOidIgnoreTag(dwCertEncodingType, lpszStructType, ptr, itemLen, dwFlags, NULL, &oidSize))
             return FALSE;
@@ -3013,11 +3295,8 @@ BOOL WINAPI WVTAsn1SpcSigInfoDecode(DWORD dwCertEncodingType, LPCSTR lpszStructT
     end = ptr + dataLen;
     for (i = 0; i < ARRAY_SIZE(fields); i++, ptr += itemLen)
     {
-        if (ptr >= end || !CRYPT_GetLen(ptr, end - ptr, &itemLen))
-        {
-            SetLastError(CRYPT_E_ASN1_CORRUPT);
+        if (!CRYPT_GetLen(ptr, end - ptr, &itemLen))
             return FALSE;
-        }
         itemLen += 1 + GET_LEN_BYTES(ptr[1]);
         if (!fields[i])
         {
@@ -3085,12 +3364,12 @@ BOOL WINAPI WVTAsn1SpcMinimalCriteriaInfoDecode(DWORD dwCertEncodingType, LPCSTR
 {
     TRACE("(%p, %ld, %08lx, %p, %p)\n", pbEncoded, cbEncoded, dwFlags, pvStructInfo, pcbStructInfo);
 
-    if (!pbEncoded || !pcbStructInfo)
+    if (!pbEncoded || !cbEncoded || !pcbStructInfo)
     {
         SetLastError(CRYPT_E_ASN1_EOD);
         return FALSE;
     }
-    if (!cbEncoded || pbEncoded[0] != ASN_BOOL)
+    if (pbEncoded[0] != ASN_BOOL)
     {
         SetLastError(CRYPT_E_ASN1_BADTAG);
         return FALSE;
