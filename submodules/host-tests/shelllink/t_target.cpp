@@ -231,6 +231,52 @@ static void TestRelativePath()
     HostAdd(L"C:\\data\\a.txt");
 }
 
+/* No link leads to another one, unless it says that it wants to. A folder may have any name */
+static void TestLinkToLink()
+{
+    static const struct { PCWSTR Target; BOOL Allowed; HRESULT Result; } Cases[] =
+    {
+        { L"C:\\links\\chain.lnk", FALSE, E_FAIL },
+        { L"C:\\links\\other.lnk", FALSE, E_FAIL },
+        { L"C:\\links\\OTHER.LNK", FALSE, E_FAIL },
+        { L"C:\\links\\gone.lnk", FALSE, E_FAIL },
+        { L"C:\\links\\chain.lnk", TRUE, S_OK },
+        { L"C:\\links\\other.lnk", TRUE, S_OK },
+        { L"C:\\links\\folder.lnk", FALSE, S_OK },
+        { L"C:\\data\\a.txt", FALSE, S_OK },
+    };
+
+    HostAdd(L"C:\\links\\chain.lnk");
+    HostAdd(L"C:\\links\\other.lnk");
+    HostAdd(L"C:\\links\\folder.lnk", FILE_ATTRIBUTE_DIRECTORY);
+    for (UINT i = 0; i < _countof(Cases); i++)
+    {
+        const PCWSTR Expected = Cases[i].Result == S_OK ? Cases[i].Target : L"";
+        CComPtr<IStream> Saved, Stream;
+        LPOLESTR Name = NULL;
+        HOST_LINK Link, File, Streamed;
+        HRESULT hr;
+
+        HOST_CHECK(Link.Link->SetPath(Cases[i].Target) == S_OK);
+        if (Cases[i].Allowed)
+            HOST_CHECK(Link.Data->SetFlags(Flags(Link) | SLDF_ALLOW_LINK_TO_LINK) == S_OK);
+        HOST_CHECK(HasPath(Link.Link, 0, Cases[i].Target));
+        HOST_CHECK(SHCreateStreamOnFileW(L"C:\\links\\chain.lnk", STGM_CREATE | STGM_WRITE, &Saved) == S_OK);
+        HOST_CHECK(Link.Stream->Save(Saved, TRUE) == S_OK);
+        Saved.Release();
+
+        hr = File.File->Load(L"C:\\links\\chain.lnk", STGM_READ);
+        HOST_CHECK_MSG(hr == Cases[i].Result, "case %u: file %x", i, (unsigned)hr);
+        HOST_CHECK_MSG(HasPath(File.Link, 0, Expected), "case %u: file has a target", i);
+        HOST_CHECK(File.File->GetCurFile(&Name) == (Cases[i].Result == S_OK ? S_OK : S_FALSE));
+        CoTaskMemFree(Name);
+        HOST_CHECK(SHCreateStreamOnFileW(L"C:\\links\\chain.lnk", STGM_READ, &Stream) == S_OK);
+        hr = Streamed.Stream->Load(Stream);
+        HOST_CHECK_MSG(hr == Cases[i].Result, "case %u: stream %x", i, (unsigned)hr);
+        HOST_CHECK_MSG(HasPath(Streamed.Link, 0, Expected), "case %u: stream has a target", i);
+    }
+}
+
 class TestBag : public HostObject<IPropertyBag>
 {
 public:
@@ -346,6 +392,7 @@ int main()
     TestBlocks();
     TestFile();
     TestRelativePath();
+    TestLinkToLink();
     TestPropertyBag();
     TestMarshal();
     TestInstallerPath();

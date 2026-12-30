@@ -403,6 +403,8 @@ HRESULT CShellLink::ReadContents(IStream *Stream)
     if (Header.dwFlags & SLDF_HAS_ID_LIST)
     {
         hr = ILLoadFromStream(Stream, &m_Target);
+        if (SUCCEEDED(hr) && RefuseOtherLink())
+            hr = E_FAIL;
         if (FAILED(hr))
             return hr;
     }

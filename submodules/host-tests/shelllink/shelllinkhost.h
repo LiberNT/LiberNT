@@ -82,6 +82,7 @@ inline int HostIntrinsic_InterlockedDecrement(long volatile *Value) { return __a
 #include "dll/win32/shell32/shresdef.h"
 
 EXTERN_C HRESULT SHELL_GetUIObjectOfAbsoluteItem(HWND Window, PCIDLIST_ABSOLUTE Item, REFIID Interface, void **Object);
+DWORD SHGetAttributes(IShellFolder *Folder, LPCITEMIDLIST Item, DWORD Attributes);
 
 /* The runtime of the tests is built without the sanitizer, which has to see every write */
 static wchar_t *HostCopyText(wchar_t *Target, const wchar_t *Source)

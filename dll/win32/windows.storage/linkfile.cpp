@@ -81,7 +81,8 @@ HRESULT STDMETHODCALLTYPE CShellLink::Load(LPCOLESTR FileName, DWORD Mode)
     /* A relative path does not start at the file that was loaded before */
     Previous.Attach(m_FileName.Detach());
     hr = Load(Stream);
-    /* TODO: a link to another link is not refused */
+    if (SUCCEEDED(hr) && RefuseOtherLink())
+        hr = E_FAIL;
     m_FileName.Attach(SUCCEEDED(hr) ? Name.Detach() : Previous.Detach());
     if (FAILED(hr))
         return hr;
@@ -89,12 +90,55 @@ HRESULT STDMETHODCALLTYPE CShellLink::Load(LPCOLESTR FileName, DWORD Mode)
     return S_OK;
 }
 
-HRESULT STDMETHODCALLTYPE CShellLink::Save(LPCOLESTR FileName, BOOL Remember)
+/* The file loses what it holds when it is opened, so the new contents are complete before that */
+HRESULT CShellLink::WriteFileContents(PCWSTR Name)
 {
     const LARGE_INTEGER Start = {};
-    CComHeapPtr<WCHAR> Name;
+    const BOOL Existed = PathFileExistsW(Name);
     CComPtr<IStream> Contents, Stream;
     ULARGE_INTEGER Size, Written;
+    HRESULT hr;
+
+    UpdateRelativePath(m_RelativeSource ? m_RelativeSource : Name);
+    Contents.Attach(SHCreateMemStream(NULL, 0));
+    if (!Contents)
+        return E_OUTOFMEMORY;
+    hr = WriteContents(Contents);
+    if (SUCCEEDED(hr))
+        hr = Contents->Seek(Start, STREAM_SEEK_CUR, &Size);
+    if (SUCCEEDED(hr))
+        hr = Contents->Seek(Start, STREAM_SEEK_SET, NULL);
+    if (SUCCEEDED(hr))
+        hr = SHCreateStreamOnFileW(Name, STGM_CREATE | STGM_WRITE | STGM_SHARE_DENY_WRITE, &Stream);
+    if (FAILED(hr))
+        return hr;
+
+    hr = Contents->CopyTo(Stream, Size, NULL, &Written);
+    if (SUCCEEDED(hr))
+        hr = Written.QuadPart == Size.QuadPart ? Stream->Commit(STGC_DEFAULT) : STG_E_MEDIUMFULL;
+    Stream.Release();
+    m_Dirty = FAILED(hr);
+    if (FAILED(hr) && !Existed)
+        DeleteFileW(Name);
+    return hr;
+}
+
+/* No link leads to another one: the file becomes a copy of that, and gets the extension of a link */
+HRESULT CShellLink::CopyOtherLink(PCWSTR Other, CComHeapPtr<WCHAR> &Name)
+{
+    const size_t Stem = PathFindExtensionW(Name) - Name;
+    const size_t Size = Stem + _countof(L".lnk");
+
+    if (!Name.Reallocate(Size))
+        return E_OUTOFMEMORY;
+    StringCchCopyW(Name + Stem, Size - Stem, L".lnk");
+    return CopyFileW(Other, Name, FALSE) ? S_OK : E_FAIL;
+}
+
+HRESULT STDMETHODCALLTYPE CShellLink::Save(LPCOLESTR FileName, BOOL Remember)
+{
+    WCHAR Other[MAX_PATH];
+    CComHeapPtr<WCHAR> Name;
     BOOL Existed;
     HRESULT hr;
 
@@ -110,36 +154,11 @@ HRESULT STDMETHODCALLTYPE CShellLink::Save(LPCOLESTR FileName, BOOL Remember)
     if (FAILED(hr))
         return hr;
 
-    /* The file loses what it holds when it is opened, so the new contents are complete before that */
-    UpdateRelativePath(m_RelativeSource ? m_RelativeSource : Name);
-    Contents.Attach(SHCreateMemStream(NULL, 0));
-    if (!Contents)
-        return E_OUTOFMEMORY;
-    hr = WriteContents(Contents);
-    if (SUCCEEDED(hr))
-        hr = Contents->Seek(Start, STREAM_SEEK_CUR, &Size);
-    if (SUCCEEDED(hr))
-        hr = Contents->Seek(Start, STREAM_SEEK_SET, NULL);
-    if (FAILED(hr))
-        return hr;
-
     Existed = PathFileExistsW(Name);
-    hr = SHCreateStreamOnFileW(Name, STGM_CREATE | STGM_WRITE | STGM_SHARE_DENY_WRITE, &Stream);
+    hr = GetOtherLink(Other) ? CopyOtherLink(Other, Name) : WriteFileContents(Name);
     if (FAILED(hr))
         return hr;
-    hr = Contents->CopyTo(Stream, Size, NULL, &Written);
-    if (SUCCEEDED(hr))
-        hr = Written.QuadPart == Size.QuadPart ? Stream->Commit(STGC_DEFAULT) : STG_E_MEDIUMFULL;
-    Stream.Release();
-    if (FAILED(hr))
-    {
-        m_Dirty = TRUE;
-        if (!Existed)
-            DeleteFileW(Name);
-        return hr;
-    }
 
-    m_Dirty = FALSE;
     SHChangeNotify(Existed ? SHCNE_UPDATEITEM : SHCNE_CREATE, SHCNF_PATHW, Name, NULL);
     if (Remember)
     {

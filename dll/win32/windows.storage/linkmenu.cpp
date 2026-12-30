@@ -135,6 +135,9 @@ HRESULT CShellLink::Open(LPCMINVOKECOMMANDINFO Info, PCWSTR Verb)
     }
     else if (GetTargetPath(Path))
     {
+        /* It would have a list if it could be started */
+        if (!lstrcmpiW(PathFindExtensionW(Path), L".lnk"))
+            return HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION);
         Execute.lpFile = Path;
     }
     else
