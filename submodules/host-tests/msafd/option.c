@@ -329,6 +329,8 @@ static VOID RandomPort(VOID)
     HOST_CHECK(Get(Socket, SOL_SOCKET, SO_RANDOMIZE_PORT, &Flag, &Length) == NO_ERROR && Length == 1 && !Flag);
     Flag = 1;
     HOST_CHECK(Set(Socket, SOL_SOCKET, SO_RANDOMIZE_PORT, &Flag, 1) == NO_ERROR);
+    Flag = 0;
+    HOST_CHECK_MSG(Set(Socket, SOL_SOCKET, SO_RANDOMIZE_PORT, &Flag, 0) == WSAEFAULT, "a port option of no length is taken");
     Flag = 7;
     HOST_CHECK(Get(Socket, SOL_SOCKET, SO_RANDOMIZE_PORT, &Flag, &Length) == NO_ERROR && Flag == 1);
     Close(Socket);

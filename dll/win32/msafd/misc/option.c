@@ -447,6 +447,8 @@ SetOption(
         case SO_SNDTIMEO:
             return (ULONG)Length < sizeof(Value) ? WSAEFAULT : SetNumber(Call, Socket, Name, Value);
     }
+    if (Name == SO_RANDOMIZE_PORT && !Length)
+        return WSAEFAULT;
     return SetFlag(Call, Socket, Name, Value != 0);
 }
 

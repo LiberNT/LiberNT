@@ -13,6 +13,18 @@
 #define RANDOM_PORT_ATTEMPTS 16
 
 /* The helper names the shortest and the longest address of the family; what is longer is cut */
+static BOOLEAN
+LimitNameLength(
+    _In_ PSOCKET_INFORMATION Socket,
+    _In_opt_ const SOCKADDR *Name,
+    _Inout_ PINT NameLength)
+{
+    if (!Name || *NameLength < Socket->HelperData->MinWSAddressLength || *NameLength < (INT)sizeof(Name->sa_family))
+        return FALSE;
+    *NameLength = min(*NameLength, min(Socket->HelperData->MaxWSAddressLength, (INT)sizeof(SOCKADDR_STORAGE)));
+    return TRUE;
+}
+
 INT
 MsafdCopyName(
     _In_ PSOCKET_INFORMATION Socket,
@@ -21,10 +33,7 @@ MsafdCopyName(
     _Inout_ PINT NameLength)
 {
     RtlZeroMemory(Copy, sizeof(*Copy));
-    if (!Name || *NameLength < Socket->HelperData->MinWSAddressLength || *NameLength < (INT)sizeof(Name->sa_family))
-        return WSAEFAULT;
-    *NameLength = min(*NameLength, min(Socket->HelperData->MaxWSAddressLength, (INT)sizeof(*Copy)));
-    return MsafdCopy(Copy, Name, *NameLength);
+    return LimitNameLength(Socket, Name, NameLength) ? MsafdCopy(Copy, Name, *NameLength) : WSAEFAULT;
 }
 
 static ULONG
@@ -194,7 +203,7 @@ WSPBind(
     LPINT lpErrno)
 {
     PSOCKET_INFORMATION Socket = GetSocketStructure(Handle);
-    SOCKADDR_STORAGE Name;
+    SOCKADDR_STORAGE Name = { 0 };
     MSAFD_CALL Call;
     INT Error;
 
@@ -202,9 +211,11 @@ WSPBind(
         return MsafdReturn(WSAENOTSOCK, lpErrno);
     if (Socket->SharedData->State != SocketOpen)
         return MsafdReturn(WSAEINVAL, lpErrno);
-    Error = MsafdCopyName(Socket, &Name, SocketAddress, &SocketAddressLength);
-    if (Error == NO_ERROR)
-        Error = MsafdBeginCall(&Call);
+    if (!LimitNameLength(Socket, SocketAddress, &SocketAddressLength))
+        return MsafdReturn(WSAEFAULT, lpErrno);
+    /* This is the only call that raises the exception of a bad pointer */
+    RtlCopyMemory(&Name, SocketAddress, SocketAddressLength);
+    Error = MsafdBeginCall(&Call);
     if (Error != NO_ERROR)
         return MsafdReturn(Error, lpErrno);
 

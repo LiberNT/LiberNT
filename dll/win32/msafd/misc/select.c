@@ -6,6 +6,7 @@
  */
 
 #include <msafd.h>
+#include <pseh/pseh2.h>
 
 #define READ_EVENTS (AFD_EVENT_RECEIVE | AFD_EVENT_DISCONNECT | AFD_EVENT_ABORT | AFD_EVENT_CLOSE | AFD_EVENT_ACCEPT)
 #define WRITE_EVENTS (AFD_EVENT_SEND | AFD_EVENT_CONNECT)
@@ -156,6 +157,38 @@ WaitForSockets(
     return Status;
 }
 
+static INT
+PreparePoll(
+    _Outptr_result_maybenull_ PAFD_POLL_INFO *PollPointer,
+    _In_opt_ const fd_set *ReadSet,
+    _In_opt_ const fd_set *WriteSet,
+    _In_opt_ const fd_set *ExceptSet,
+    _In_opt_ const struct timeval *Timeout)
+{
+    LARGE_INTEGER Interval;
+    PAFD_POLL_INFO Poll;
+    ULONGLONG Count, Size;
+    INT Error;
+
+    Count = (ULONGLONG)(ReadSet ? ReadSet->fd_count : 0) + (WriteSet ? WriteSet->fd_count : 0) +
+            (ExceptSet ? ExceptSet->fd_count : 0);
+    Size = FIELD_OFFSET(AFD_POLL_INFO, Handles) + Count * sizeof(AFD_HANDLE);
+    if (!Count || !ConvertTimeout(Timeout, &Interval))
+        return WSAEINVAL;
+    Poll = Size <= MAXLONG ? HeapAlloc(GlobalHeap, HEAP_ZERO_MEMORY, (SIZE_T)Size) : NULL;
+    if (!Poll)
+        return WSAEFAULT;
+
+    *PollPointer = Poll;
+    Poll->Timeout = Interval;
+    Error = AddSockets(Poll, ReadSet, READ_EVENTS);
+    if (Error == NO_ERROR)
+        Error = AddSockets(Poll, WriteSet, WRITE_EVENTS);
+    if (Error == NO_ERROR)
+        Error = AddSockets(Poll, ExceptSet, EXCEPT_EVENTS);
+    return Error;
+}
+
 INT
 WSPAPI
 WSPSelect(
@@ -167,30 +200,21 @@ WSPSelect(
     _Out_opt_ LPINT ErrorPointer)
 {
     PAFD_POLL_INFO Poll = NULL;
-    LARGE_INTEGER Interval;
-    ULONGLONG Count, Size;
     NTSTATUS Status;
-    INT Error = NO_ERROR, Ready = SOCKET_ERROR;
+    INT Error, Ready = SOCKET_ERROR;
 
-    Count = (ULONGLONG)(ReadSet ? ReadSet->fd_count : 0) + (WriteSet ? WriteSet->fd_count : 0) +
-            (ExceptSet ? ExceptSet->fd_count : 0);
-    Size = FIELD_OFFSET(AFD_POLL_INFO, Handles) + Count * sizeof(AFD_HANDLE);
-    if (!Count || !ConvertTimeout(Timeout, &Interval))
-        Error = WSAEINVAL;
-    else if (Size <= MAXLONG)
-        Poll = HeapAlloc(GlobalHeap, HEAP_ZERO_MEMORY, (SIZE_T)Size);
-    if (Error == NO_ERROR && !Poll)
+    _SEH2_TRY
+    {
+        Error = PreparePoll(&Poll, ReadSet, WriteSet, ExceptSet, Timeout);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
         Error = WSAEFAULT;
+    }
+    _SEH2_END;
 
-    if (Error == NO_ERROR)
-        Error = AddSockets(Poll, ReadSet, READ_EVENTS);
-    if (Error == NO_ERROR)
-        Error = AddSockets(Poll, WriteSet, WRITE_EVENTS);
-    if (Error == NO_ERROR)
-        Error = AddSockets(Poll, ExceptSet, EXCEPT_EVENTS);
     if (Error == NO_ERROR)
     {
-        Poll->Timeout = Interval;
         Status = WaitForSockets(Poll, FIELD_OFFSET(AFD_POLL_INFO, Handles) + Poll->HandleCount * sizeof(AFD_HANDLE));
         if (Status == STATUS_TIMEOUT)
             Poll->HandleCount = 0;
@@ -203,9 +227,18 @@ WSPSelect(
     }
     if (Error == NO_ERROR)
     {
-        Ready = KeepReadySockets(Poll, ReadSet, READ_EVENTS);
-        Ready += KeepReadySockets(Poll, WriteSet, WRITE_EVENTS);
-        Ready += KeepReadySockets(Poll, ExceptSet, EXCEPT_EVENTS);
+        _SEH2_TRY
+        {
+            Ready = KeepReadySockets(Poll, ReadSet, READ_EVENTS);
+            Ready += KeepReadySockets(Poll, WriteSet, WRITE_EVENTS);
+            Ready += KeepReadySockets(Poll, ExceptSet, EXCEPT_EVENTS);
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Error = WSAEFAULT;
+            Ready = SOCKET_ERROR;
+        }
+        _SEH2_END;
     }
 
     if (Poll)

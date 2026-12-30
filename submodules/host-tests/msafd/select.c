@@ -311,11 +311,30 @@ CheckErrors(void)
     CheckSelect("a failed wait", NULL, 3, SOCKET_ERROR, WSAEINVAL);
 }
 
+/* A bad pointer is an error of the call, and nothing stays allocated */
+static VOID CheckPointers(VOID)
+{
+    const struct timeval *BadTime = (const struct timeval *)8;
+    fd_set *BadSet = (fd_set *)8;
+    INT Error;
+
+    Read.Count = 1;
+    Read.Sockets[0] = 0;
+    Error = 0;
+    HOST_CHECK(WSPSelect(0, BadSet, NULL, NULL, NULL, &Error) == SOCKET_ERROR && Error == WSAEFAULT);
+    Error = 0;
+    HOST_CHECK(WSPSelect(0, (fd_set *)&Read, BadSet, NULL, NULL, &Error) == SOCKET_ERROR && Error == WSAEFAULT);
+    Error = 0;
+    HOST_CHECK(WSPSelect(0, (fd_set *)&Read, NULL, NULL, BadTime, &Error) == SOCKET_ERROR && Error == WSAEFAULT);
+    HOST_CHECK(Allocations == 0 && OpenEvents == 0);
+}
+
 int main(void)
 {
     CheckCounts();
     CheckSets();
     CheckEvents();
     CheckErrors();
+    CheckPointers();
     return HOST_CHECK_DONE();
 }

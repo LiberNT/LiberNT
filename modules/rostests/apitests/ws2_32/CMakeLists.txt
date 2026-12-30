@@ -22,6 +22,7 @@ list(APPEND SOURCE
     SocketTimeouts.c
     AcceptInherits.c
     AddressStringErrors.c
+    BadPointers.c
     ConnectMessages.c
     OverlappedIoctl.c
     SocketOptionValues.c

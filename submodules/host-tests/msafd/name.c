@@ -63,7 +63,21 @@ static VOID BindBadPointer(VOID)
     SOCKET Socket = NewSocket();
     INT Error = 0;
 
-    HOST_CHECK(WSPBind(Socket, (SOCKADDR *)1, sizeof(SOCKADDR_IN), &Error) == SOCKET_ERROR && Error == WSAEFAULT);
+    volatile NTSTATUS Seen = STATUS_SUCCESS;
+
+    _SEH2_TRY
+    {
+        WSPBind(Socket, (SOCKADDR *)1, sizeof(SOCKADDR_IN), &Error);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Seen = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    HOST_CHECK_MSG(Seen == STATUS_ACCESS_VIOLATION && Error == 0, "status %#x, error %d", (unsigned)Seen, Error);
+    HOST_CHECK(Bind4(Socket, 0, 0x5000, sizeof(SOCKADDR_IN), &Error) == 0);
+    Close(Socket);
+    NothingLeft();
 }
 
 static VOID BindRefused(VOID)
