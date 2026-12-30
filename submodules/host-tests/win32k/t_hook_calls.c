@@ -1,12 +1,14 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The running calls of hook procedures are forgotten when their thread ends
+ * PURPOSE:     The running calls of hook procedures when a thread ends or a hook is removed
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "subsystems/win/win32k/user/ntuser/hook.c"
 #include <hostrt.h>
+
+PUSER_HANDLE_TABLE gHandleTable = NULL;
 
 static THREADINFO Threads[2];
 static PTHREADINFO Current;
@@ -14,10 +16,18 @@ static DESKTOP Desktop;
 static DESKTOPINFO DesktopInfo;
 static HOOK Hooks[3];
 static LONG References;
+static PROCESSINFO Process;
+static BOOL Removed[3];
+static ULONG Called[3], RemovedByCall;
 
 PVOID NTAPI PsGetCurrentThreadWin32Thread(VOID)
 {
     return Current;
+}
+
+PVOID NTAPI PsGetCurrentProcessWin32Process(VOID)
+{
+    return NULL;
 }
 
 BOOL FASTCALL UserIsEntered(VOID)
@@ -53,6 +63,29 @@ BOOL FASTCALL UserDereferenceObject(PVOID Object)
     UNREFERENCED_PARAMETER(Object);
     References--;
     return FALSE;
+}
+
+PVOID UserGetObject(PUSER_HANDLE_TABLE Table, HANDLE Handle, HANDLE_TYPE Type)
+{
+    UNREFERENCED_PARAMETER(Table);
+    HOST_CHECK(Type == TYPE_HOOK);
+    return &Hooks[(ULONG_PTR)Handle - 1];
+}
+
+BOOL FASTCALL UserObjectInDestroy(HANDLE Handle)
+{
+    return Removed[(ULONG_PTR)Handle - 1];
+}
+
+LRESULT APIENTRY
+co_IntCallHookProc(INT HookId, INT Code, WPARAM wParam, LPARAM lParam, HOOKPROC Proc, INT_PTR Mod, ULONG_PTR offPfn,
+                   BOOLEAN Ansi, PUNICODE_STRING ModuleName)
+{
+    HOST_CHECK(HookId == WH_CBT);
+    Called[offPfn]++;
+    if (offPfn == 0)
+        Removed[RemovedByCall] = TRUE;
+    return 0;
 }
 
 static ULONG CountCalls(PTHREADINFO pti)
@@ -112,6 +145,25 @@ static void EndThreadInCalls(ULONG First, ULONG Second, ULONG Third)
     HOST_CHECK_MSG(References == 0, "%d references are left", References);
 }
 
+/* Another thread still runs the hook, so it is marked and its handle still works */
+static void RemoveGlobalHookDuringCall(ULONG Hook)
+{
+    ULONG i;
+
+    RtlZeroMemory(Removed, sizeof(Removed));
+    RtlZeroMemory(Called, sizeof(Called));
+    RemovedByCall = Hook;
+    Current = &Threads[0];
+    HOST_CHECK(co_HOOK_CallHooks(WH_CBT, HCBT_MINMAX, 0, 0) == 0);
+    for (i = 0; i < RTL_NUMBER_OF(Hooks); i++)
+    {
+        ULONG Expected = i == 0 || i != Hook;
+
+        HOST_CHECK_MSG(Called[i] == Expected, "hook %u removed: hook %u was called %u times", Hook, i, Called[i]);
+    }
+    HOST_CHECK_MSG(References == 0, "%d references are left", References);
+}
+
 int main(void)
 {
     PLIST_ENTRY Chain = &DesktopInfo.aphkStart[HOOKID_TO_INDEX(WH_CBT)];
@@ -133,5 +185,17 @@ int main(void)
     EndThreadInCalls(1, 0, 1);
     EndThreadInCalls(0, 1, 1);
     EndThreadInCalls(1, 1, 0);
+
+    DesktopInfo.fsHooks = HOOKID_TO_FLAG(WH_CBT);
+    Threads[0].ppi = Threads[1].ppi = &Process;
+    Threads[0].RefCount = Threads[1].RefCount = 1;
+    for (i = 0; i < RTL_NUMBER_OF(Hooks); i++)
+    {
+        Hooks[i].head.h = (HANDLE)(ULONG_PTR)(i + 1);
+        Hooks[i].head.pti = &Threads[1];
+        Hooks[i].offPfn = i;
+    }
+    for (i = 0; i < RTL_NUMBER_OF(Hooks); i++)
+        RemoveGlobalHookDuringCall(i);
     return HOST_CHECK_DONE();
 }
