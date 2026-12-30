@@ -57,6 +57,7 @@
 #include <math.h>
 #include <errno.h>
 #include <stdint.h>
+#include <pow_underflow.h>
 
 double scalbn(double x, int n);
 
@@ -329,13 +330,6 @@ pow_core(double x, double y)
 	else SET_HIGH_WORD(z,j);
 	return s*z;
 }
-
-/* 32-bit Windows 11 reports subnormal results as underflow too */
-#ifdef POW_REPORT_SUBNORMAL
-#define POW_UNDERFLOWS(z) (fabs(z) < DBL_MIN)
-#else
-#define POW_UNDERFLOWS(z) ((z) == 0.0)
-#endif
 
 double __cdecl __acrt_report_math_error(int type, char const* name, double arg1, double arg2, double retval, int error);
 
