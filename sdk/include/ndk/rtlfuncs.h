@@ -1749,6 +1749,15 @@ RtlImpersonateSelf(IN SECURITY_IMPERSONATION_LEVEL ImpersonationLevel);
 NTSYSAPI
 NTSTATUS
 NTAPI
+RtlImpersonateSelfEx(
+    _In_ SECURITY_IMPERSONATION_LEVEL ImpersonationLevel,
+    _In_ ACCESS_MASK AdditionalAccess,
+    _Out_opt_ PHANDLE ThreadToken
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
 RtlDeriveCapabilitySidsFromName(
     _In_ PUNICODE_STRING CapabilityName,
     _Out_ PSID CapabilityGroupSid,

@@ -1052,7 +1052,7 @@
 @ stdcall RtlImageRvaToSection(ptr long long)
 @ stdcall RtlImageRvaToVa(ptr long long ptr)
 @ stdcall RtlImpersonateSelf(long)
-@ stdcall -stub -version=0x600+ RtlImpersonateSelfEx(long long ptr)
+@ stdcall -version=0x600+ RtlImpersonateSelfEx(long long ptr)
 @ stdcall RtlInitAnsiString(ptr str)
 @ stdcall RtlInitAnsiStringEx(ptr str)
 @ stdcall -version=0xA00+ RtlInitUTF8String(ptr str)
