@@ -16,8 +16,6 @@
 #include <devpkey.h>
 
 #define ENUMERATOR L"LNTIDCHANGE"
-#define INSTANCE   L"0001"
-#define DEVICE_ID  L"SWD\\" ENUMERATOR L"\\" INSTANCE
 #define FIRST_ID   L"ROOT\\SWENUM"
 #define SECOND_ID  L"ROOT\\VDRVROOT"
 #define MOUSE_ID   L"HID_DEVICE_SYSTEM_MOUSE"
@@ -28,6 +26,9 @@
 /* What the previous installation is no longer known by */
 #define LOST_CONFIGURATION 1
 #define LOST_INF           2
+
+static WCHAR InstanceId[16];
+static WCHAR DeviceId[MAX_DEVICE_ID_LEN];
 
 static const struct
 {
@@ -149,7 +150,7 @@ CheckDevice(
     LONG Error;
     HKEY Key;
 
-    Cr = CM_Locate_DevNodeW(&Node, (DEVINSTID_W)DEVICE_ID, CM_LOCATE_DEVNODE_NORMAL);
+    Cr = CM_Locate_DevNodeW(&Node, DeviceId, CM_LOCATE_DEVNODE_NORMAL);
     ok(Cr == CR_SUCCESS, "%s: locating the device returned %lu\n", Name, Cr);
     if (Cr != CR_SUCCESS)
         return;
@@ -218,7 +219,7 @@ ForgetInstallation(
 
     if (Steps[Step].Lost & LOST_CONFIGURATION)
     {
-        Cr = CM_Locate_DevNodeW(&Node, (DEVINSTID_W)DEVICE_ID, CM_LOCATE_DEVNODE_PHANTOM);
+        Cr = CM_Locate_DevNodeW(&Node, DeviceId, CM_LOCATE_DEVNODE_PHANTOM);
         ok(Cr == CR_SUCCESS, "%s: locating the absent device returned %lu\n", Name, Cr);
         Cr = CM_Set_DevNode_PropertyW(Node, &DEVPKEY_Device_ConfigurationId, DEVPROP_TYPE_EMPTY, NULL, 0, 0);
         ok(Cr == CR_SUCCESS || Cr == CR_NO_SUCH_VALUE, "%s: removing the configuration ID returned %lu\n", Name, Cr);
@@ -273,7 +274,7 @@ CheckStep(
     Removed = CreateEventW(NULL, TRUE, FALSE, NULL);
     ok(Creation.Event && Removed, "Creating events failed %lu\n", GetLastError());
 
-    Info.pszInstanceId = INSTANCE;
+    Info.pszInstanceId = InstanceId;
     Info.pszzHardwareIds = Steps[Step].HardwareIds;
     Info.pszzCompatibleIds = Steps[Step].CompatibleIds;
     Info.CapabilityFlags = SWDeviceCapabilitiesSilentInstall | SWDeviceCapabilitiesNoDisplayInUI | SWDeviceCapabilitiesDriverRequired;
@@ -299,7 +300,7 @@ CheckStep(
     CheckDevice(Step, Installation);
 
     Filter.FilterType = CM_NOTIFY_FILTER_TYPE_DEVICEINSTANCE;
-    wcscpy(Filter.u.DeviceInstance.InstanceId, DEVICE_ID);
+    wcscpy(Filter.u.DeviceInstance.InstanceId, DeviceId);
     Cr = CM_Register_Notification(&Filter, Removed, DeviceRemoved, &Notify);
     ok(Cr == CR_SUCCESS || Cr == CR_CALL_NOT_IMPLEMENTED, "%s: registering the notification returned %lu\n", Steps[Step].Name, Cr);
     SwDeviceClose(Device);
@@ -318,7 +319,7 @@ Uninstall(VOID)
 {
     DEVINST Node;
 
-    if (CM_Locate_DevNodeW(&Node, (DEVINSTID_W)DEVICE_ID, CM_LOCATE_DEVNODE_PHANTOM) == CR_SUCCESS)
+    if (CM_Locate_DevNodeW(&Node, DeviceId, CM_LOCATE_DEVNODE_PHANTOM) == CR_SUCCESS)
         CM_Uninstall_DevNode(Node, 0);
 }
 
@@ -328,6 +329,8 @@ START_TEST(DeviceIdChange)
     WCHAR InfName[MAX_PATH] = L"";
     ULONG i;
 
+    swprintf(InstanceId, ARRAYSIZE(InstanceId), L"%08lX", GetCurrentProcessId());
+    swprintf(DeviceId, ARRAYSIZE(DeviceId), L"SWD\\" ENUMERATOR L"\\%ls", InstanceId);
     Uninstall();
     for (i = 0; i < ARRAYSIZE(Steps); i++)
     {
