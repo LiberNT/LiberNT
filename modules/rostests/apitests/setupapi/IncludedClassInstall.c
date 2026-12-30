@@ -95,15 +95,157 @@ CopyCatalog(PCWSTR Dir, PWSTR Catalog)
         Catalog[0] = UNICODE_NULL;
 }
 
-START_TEST(IncludedClassInstall)
+static BOOL
+IsTestInf(PCWSTR Path)
 {
-    WCHAR Dir[MAX_PATH], Path[MAX_PATH], Catalog[MAX_PATH], Value[32] = L"", Published[MAX_PATH] = L"";
-    SP_DEVINFO_DATA Data = { sizeof(Data) };
-    DWORD Size, Type;
-    BOOL Reboot = FALSE, Registered = FALSE;
-    HDEVINFO Set;
+    CHAR Data[sizeof(DeviceInf)];
+    DWORD Length = (DWORD)strlen(DeviceInf), Read = 0;
+    HANDLE File;
+    BOOL Result;
+
+    File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+        return FALSE;
+    Result = ReadFile(File, Data, sizeof(Data), &Read, NULL) && Read == Length && !memcmp(Data, DeviceInf, Length);
+    CloseHandle(File);
+    return Result;
+}
+
+static DWORD
+FindPublishedInf(PCWSTR Skip, PWSTR Name)
+{
+    WCHAR InfDir[MAX_PATH], Path[MAX_PATH];
+    WIN32_FIND_DATAW Entry;
+    DWORD Count = 0;
+    HANDLE Find;
+
+    Name[0] = UNICODE_NULL;
+    if (!GetWindowsDirectoryW(InfDir, ARRAYSIZE(InfDir)))
+        return 0;
+    lstrcatW(InfDir, L"\\inf");
+    wsprintfW(Path, L"%s\\oem*.inf", InfDir);
+    Find = FindFirstFileW(Path, &Entry);
+    if (Find == INVALID_HANDLE_VALUE)
+        return 0;
+    do
+    {
+        wsprintfW(Path, L"%s\\%s", InfDir, Entry.cFileName);
+        if (!IsTestInf(Path))
+            continue;
+        Count++;
+        if (!Skip || lstrcmpiW(Entry.cFileName, Skip))
+            lstrcpynW(Name, Entry.cFileName, MAX_PATH);
+    } while (FindNextFileW(Find, &Entry));
+    FindClose(Find);
+    return Count;
+}
+
+static VOID
+InstallDevice(HDEVINFO Set, PSP_DEVINFO_DATA Data, PCWSTR Path)
+{
+    WCHAR Value[32] = L"";
+    DWORD Size = sizeof(Value) - sizeof(WCHAR), Type = REG_NONE;
+    BOOL Reboot = FALSE;
     LONG Error;
     HKEY Key;
+
+    ok(UpdateDriverForPlugAndPlayDevicesW(NULL, DEVICE_HWID, Path, INSTALLFLAG_FORCE, &Reboot),
+       "Installing the package failed: 0x%lx\n", GetLastError());
+    Key = SetupDiOpenDevRegKey(Set, Data, DICS_FLAG_GLOBAL, 0, DIREG_DRV, KEY_READ);
+    ok(Key != INVALID_HANDLE_VALUE, "SetupDiOpenDevRegKey failed: %lu\n", GetLastError());
+    if (Key == INVALID_HANDLE_VALUE)
+        return;
+    Error = RegQueryValueExW(Key, L"LntDevice", NULL, &Type, (BYTE *)Value, &Size);
+    ok(Error == ERROR_SUCCESS, "Reading LntDevice failed: %ld\n", Error);
+    ok(Type == REG_SZ, "LntDevice has type %lu\n", Type);
+    ok(!wcscmp(Value, L"device"), "LntDevice is '%ls'\n", Value);
+    RegCloseKey(Key);
+}
+
+static VOID
+TestInstall(HDEVINFO Set, PSP_DEVINFO_DATA Data, PCWSTR Path)
+{
+    WCHAR Existing[MAX_PATH], Published[MAX_PATH], Left[MAX_PATH];
+    DWORD Before, After;
+
+    Before = FindPublishedInf(NULL, Existing);
+    InstallDevice(Set, Data, Path);
+    ok(SetupDiCallClassInstaller(DIF_REMOVE, Set, Data), "Removing the device failed: %lu\n", GetLastError());
+
+    After = FindPublishedInf(Existing, Published);
+    ok(After == (Before ? Before : 1), "%lu published copies, %lu before the install\n", After, Before);
+    if (After > Before && Published[0])
+        ok(SetupUninstallOEMInfW(Published, 0, NULL), "Removing %ls failed: %lu\n", Published, GetLastError());
+    After = FindPublishedInf(NULL, Left);
+    ok(After == Before && !lstrcmpiW(Left, Existing), "%lu copies left ('%ls'), %lu before the install ('%ls')\n",
+       After, Left, Before, Existing);
+}
+
+static BOOL
+CreateDevice(HDEVINFO *Set, PSP_DEVINFO_DATA Data)
+{
+    DWORD Error;
+
+    Data->cbSize = sizeof(*Data);
+    *Set = SetupDiCreateDeviceInfoList(&GUID_DEVCLASS_SYSTEM, NULL);
+    if (*Set == INVALID_HANDLE_VALUE)
+    {
+        ok(0, "SetupDiCreateDeviceInfoList failed: %lu\n", GetLastError());
+        return FALSE;
+    }
+    if (SetupDiCreateDeviceInfoW(*Set, L"LNTINCLCLS", &GUID_DEVCLASS_SYSTEM, NULL, NULL, DICD_GENERATE_ID, Data) &&
+        SetupDiSetDeviceRegistryPropertyW(*Set, Data, SPDRP_HARDWAREID, (const BYTE *)DEVICE_HWID L"\0",
+                                          sizeof(DEVICE_HWID L"\0")) &&
+        SetupDiCallClassInstaller(DIF_REGISTERDEVICE, *Set, Data))
+    {
+        return TRUE;
+    }
+    Error = GetLastError();
+    SetupDiDestroyDeviceInfoList(*Set);
+    if (Error == ERROR_ACCESS_DENIED)
+        skip("Creating a device needs an administrator\n");
+    else
+        ok(0, "Creating the device failed: %lu\n", Error);
+    return FALSE;
+}
+
+static VOID
+TestNewPackage(PCWSTR Path)
+{
+    SP_DEVINFO_DATA Data;
+    HDEVINFO Set;
+
+    if (!CreateDevice(&Set, &Data))
+        return;
+    TestInstall(Set, &Data, Path);
+    SetupDiDestroyDeviceInfoList(Set);
+}
+
+static VOID
+TestExistingPackage(PCWSTR Path)
+{
+    WCHAR Existing[MAX_PATH];
+    SP_DEVINFO_DATA Data;
+    BOOL Published = FALSE;
+    HDEVINFO Set;
+
+    if (!CreateDevice(&Set, &Data))
+        return;
+    if (!FindPublishedInf(NULL, Existing))
+    {
+        Published = SetupCopyOEMInfW(Path, NULL, SPOST_NONE, 0, NULL, 0, NULL, NULL);
+        ok(Published, "Publishing the package failed: 0x%lx\n", GetLastError());
+        ok(FindPublishedInf(NULL, Existing) == 1, "The package was not published\n");
+    }
+    TestInstall(Set, &Data, Path);
+    if (Published && Existing[0])
+        ok(SetupUninstallOEMInfW(Existing, 0, NULL), "Removing %ls failed: %lu\n", Existing, GetLastError());
+    SetupDiDestroyDeviceInfoList(Set);
+}
+
+START_TEST(IncludedClassInstall)
+{
+    WCHAR Dir[MAX_PATH], Path[MAX_PATH], Catalog[MAX_PATH];
 
     if (!CreateTestDirectory(Dir))
     {
@@ -111,65 +253,18 @@ START_TEST(IncludedClassInstall)
         return;
     }
     wsprintfW(Path, L"%s\\lntinclcls.inf", Dir);
-    if (!WriteInf(Path))
+    if (WriteInf(Path))
     {
-        ok(0, "Writing the package failed: %lu\n", GetLastError());
-        DeleteFileW(Path);
-        RemoveDirectoryW(Dir);
-        return;
-    }
-    CopyCatalog(Dir, Catalog);
-
-    Set = SetupDiCreateDeviceInfoList(&GUID_DEVCLASS_SYSTEM, NULL);
-    ok(Set != INVALID_HANDLE_VALUE, "SetupDiCreateDeviceInfoList failed: %lu\n", GetLastError());
-    if (Set != INVALID_HANDLE_VALUE &&
-        SetupDiCreateDeviceInfoW(Set, L"LNTINCLCLS", &GUID_DEVCLASS_SYSTEM, NULL, NULL, DICD_GENERATE_ID, &Data) &&
-        SetupDiSetDeviceRegistryPropertyW(Set, &Data, SPDRP_HARDWAREID, (const BYTE *)DEVICE_HWID L"\0",
-                                          sizeof(DEVICE_HWID L"\0")))
-    {
-        Registered = SetupDiCallClassInstaller(DIF_REGISTERDEVICE, Set, &Data);
-    }
-    if (Registered)
-    {
-        ok(UpdateDriverForPlugAndPlayDevicesW(NULL, DEVICE_HWID, Path, INSTALLFLAG_FORCE, &Reboot),
-           "Installing the package failed: 0x%lx\n", GetLastError());
-        Key = SetupDiOpenDevRegKey(Set, &Data, DICS_FLAG_GLOBAL, 0, DIREG_DRV, KEY_READ);
-        ok(Key != INVALID_HANDLE_VALUE, "SetupDiOpenDevRegKey failed: %lu\n", GetLastError());
-        if (Key != INVALID_HANDLE_VALUE)
-        {
-            Size = sizeof(Value) - sizeof(WCHAR);
-            Type = REG_NONE;
-            Error = RegQueryValueExW(Key, L"LntDevice", NULL, &Type, (BYTE *)Value, &Size);
-            ok(Error == ERROR_SUCCESS, "Reading LntDevice failed: %ld\n", Error);
-            ok(Type == REG_SZ, "LntDevice has type %lu\n", Type);
-            ok(!wcscmp(Value, L"device"), "LntDevice is '%ls'\n", Value);
-            Size = sizeof(Published) - sizeof(WCHAR);
-            Type = REG_NONE;
-            if (RegQueryValueExW(Key, L"InfPath", NULL, &Type, (BYTE *)Published, &Size) != ERROR_SUCCESS ||
-                Type != REG_SZ || _wcsnicmp(Published, L"oem", 3) != 0)
-            {
-                Published[0] = UNICODE_NULL;
-            }
-            RegCloseKey(Key);
-        }
-    }
-    else if (GetLastError() == ERROR_ACCESS_DENIED)
-    {
-        skip("Creating a device needs an administrator\n");
+        CopyCatalog(Dir, Catalog);
+        TestNewPackage(Path);
+        TestExistingPackage(Path);
+        if (Catalog[0])
+            DeleteFileW(Catalog);
     }
     else
     {
-        ok(0, "Creating the device failed: %lu\n", GetLastError());
+        ok(0, "Writing the package failed: %lu\n", GetLastError());
     }
-    if (Registered)
-        ok(SetupDiCallClassInstaller(DIF_REMOVE, Set, &Data), "Removing the device failed: %lu\n", GetLastError());
-    if (Set != INVALID_HANDLE_VALUE)
-        SetupDiDestroyDeviceInfoList(Set);
-
-    if (Published[0])
-        ok(SetupUninstallOEMInfW(Published, 0, NULL), "Removing %ls failed: %lu\n", Published, GetLastError());
-    if (Catalog[0])
-        DeleteFileW(Catalog);
     DeleteFileW(Path);
     RemoveDirectoryW(Dir);
 }
