@@ -14,10 +14,11 @@
 class CCopySink : public IFileOperationProgressSink
 {
 public:
-    UINT m_Pre, m_Post, m_Nested, m_Other;
+    UINT m_Pre, m_Post, m_Nested, m_Other, m_Total, m_Done;
+    WCHAR m_Name[MAX_PATH];
     HRESULT m_Result;
 
-    CCopySink() : m_Pre(0), m_Post(0), m_Nested(0), m_Other(0), m_Result(E_FAIL) { }
+    CCopySink() : m_Pre(0), m_Post(0), m_Nested(0), m_Other(0), m_Total(0), m_Done(0), m_Result(E_FAIL) { m_Name[0] = UNICODE_NULL; }
 
     STDMETHODIMP QueryInterface(REFIID riid, void **ppv) override
     {
@@ -38,12 +39,14 @@ public:
     STDMETHODIMP PreMoveItem(DWORD, IShellItem*, IShellItem*, LPCWSTR) override { ++m_Other; return S_OK; }
     STDMETHODIMP PostMoveItem(DWORD, IShellItem*, IShellItem*, LPCWSTR, HRESULT, IShellItem*) override { ++m_Other; return S_OK; }
     STDMETHODIMP PreCopyItem(DWORD, IShellItem*, IShellItem*, LPCWSTR) override { ++m_Pre; return S_OK; }
-    STDMETHODIMP PostCopyItem(DWORD dwFlags, IShellItem*, IShellItem*, LPCWSTR, HRESULT hr, IShellItem *psiNew) override
+    STDMETHODIMP PostCopyItem(DWORD dwFlags, IShellItem*, IShellItem*, LPCWSTR pszName, HRESULT hr, IShellItem *psiNew) override
     {
         ok_hr(hr, S_OK);
         ok(psiNew != NULL, "The copied item is missing\n");
         if (dwFlags & 0x1000)
             ++m_Nested;
+        else
+            StringCchCopyW(m_Name, _countof(m_Name), pszName);
         ++m_Post;
         return S_OK;
     }
@@ -51,7 +54,13 @@ public:
     STDMETHODIMP PostDeleteItem(DWORD, IShellItem*, HRESULT, IShellItem*) override { ++m_Other; return S_OK; }
     STDMETHODIMP PreNewItem(DWORD, IShellItem*, LPCWSTR) override { ++m_Other; return S_OK; }
     STDMETHODIMP PostNewItem(DWORD, IShellItem*, LPCWSTR, LPCWSTR, DWORD, HRESULT, IShellItem*) override { ++m_Other; return S_OK; }
-    STDMETHODIMP UpdateProgress(UINT, UINT) override { return S_OK; }
+    STDMETHODIMP UpdateProgress(UINT Total, UINT Done) override
+    {
+        ok(Done <= Total, "%u of %u is done\n", Done, Total);
+        m_Total = Total;
+        m_Done = Done;
+        return S_OK;
+    }
     STDMETHODIMP ResetTimer() override { return S_OK; }
     STDMETHODIMP PauseTimer() override { return S_OK; }
     STDMETHODIMP ResumeTimer() override { return S_OK; }
@@ -72,7 +81,7 @@ static void CheckFile(PCWSTR Folder, PCWSTR Name, DWORD Size)
     DeleteFileW(Path);
 }
 
-static void CopyOut(PCWSTR Zip, PCWSTR Item, PCWSTR Folder, PCWSTR Name, UINT Items, UINT Nested)
+static void CopyOut(PCWSTR Zip, PCWSTR Item, PCWSTR Folder, PCWSTR Name, PCWSTR Reported, UINT Items, UINT Nested)
 {
     CComPtr<IFileOperation> Operation;
     CComPtr<IShellItem> Source, Target;
@@ -100,6 +109,8 @@ static void CopyOut(PCWSTR Zip, PCWSTR Item, PCWSTR Folder, PCWSTR Name, UINT It
     ok_hr(Sink.m_Result, S_OK);
     ok(Sink.m_Pre == Items && Sink.m_Post == Items, "%S: %u calls before and %u after a copy, expected %u\n", Item, Sink.m_Pre, Sink.m_Post, Items);
     ok(Sink.m_Nested == Nested, "%S: %u nested items, expected %u\n", Item, Sink.m_Nested, Nested);
+    ok(!lstrcmpW(Sink.m_Name, Reported), "%S: the copy was reported as %S, expected %S\n", Item, Sink.m_Name, Reported);
+    ok(Sink.m_Total != 0 && Sink.m_Done == Sink.m_Total, "%S: %u of %u was done at the end\n", Item, Sink.m_Done, Sink.m_Total);
     ok(Sink.m_Other == 0, "%S: %u other calls\n", Item, Sink.m_Other);
 }
 
@@ -114,12 +125,12 @@ START_TEST(FileOperation)
     StringCchPrintfW(Folder, _countof(Folder), L"%s.out", Zip);
     ok(CreateDirectoryW(Folder, NULL), "CreateDirectory failed: %lu\n", GetLastError());
 
-    CopyOut(Zip, L"test_file_for_zip.txt", Folder, NULL, 1, 0);
-    CopyOut(Zip, L"test_file_for_zip.txt", Folder, NULL, 1, 0);
+    CopyOut(Zip, L"test_file_for_zip.txt", Folder, NULL, L"test_file_for_zip.txt", 1, 0);
+    CopyOut(Zip, L"test_file_for_zip.txt", Folder, NULL, L"test_file_for_zip.txt", 1, 0);
     CheckFile(Folder, L"test_file_for_zip.txt", ZIP_FILE_SIZE);
-    CopyOut(Zip, L"test_file_for_zip.txt", Folder, L"renamed.txt", 1, 0);
+    CopyOut(Zip, L"test_file_for_zip.txt", Folder, L"renamed.txt", L"test_file_for_zip.txt", 1, 0);
     CheckFile(Folder, L"renamed.txt", ZIP_FILE_SIZE);
-    CopyOut(Zip, L"folder_1", Folder, L"other", 2, 1);
+    CopyOut(Zip, L"folder_1", Folder, L"other", L"other", 2, 1);
     CheckFile(Folder, L"other\\test_file_for_zip.txt", NESTED_FILE_SIZE);
 
     PathCombineW(Path, Folder, L"other");

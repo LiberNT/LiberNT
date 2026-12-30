@@ -383,6 +383,27 @@ HRESULT CFileOperation::MergeDirectory(PCWSTR sourcePath, PCWSTR targetPath, ISh
     return hr;
 }
 
+static HRESULT CountVirtualItems(IShellItem *item, ULONGLONG *items)
+{
+    SFGAOF attributes = 0;
+    HRESULT hr = item->GetAttributes(SFGAO_FOLDER | SFGAO_STREAM, &attributes);
+    if (FAILED(hr)) return hr;
+    ++*items;
+    if ((attributes & (SFGAO_FOLDER | SFGAO_STREAM)) != SFGAO_FOLDER) return S_OK;
+
+    CComPtr<IEnumShellItems> children;
+    hr = item->BindToHandler(NULL, BHID_EnumItems, IID_PPV_ARG(IEnumShellItems, &children));
+    if (hr == MK_E_NOOBJECT) return S_OK;
+    while (SUCCEEDED(hr))
+    {
+        CComPtr<IShellItem> child;
+        hr = children->Next(1, &child, NULL);
+        if (hr != S_OK) return hr == S_FALSE ? S_OK : hr;
+        hr = CountVirtualItems(child, items);
+    }
+    return hr;
+}
+
 HRESULT CFileOperation::CopyVirtualFile(IShellItem *source, PCWSTR target, FILEOP_PROGRESS *progress)
 {
     DWORD attributes = GetFileAttributesW(target);
@@ -428,7 +449,7 @@ HRESULT CFileOperation::CopyVirtualEntry(IShellItem *source, PCWSTR folderPath, 
 
     CComPtr<IShellItem> created;
     if (SUCCEEDED(result)) SHCreateItemFromParsingName(target, NULL, IID_PPV_ARG(IShellItem, &created));
-    hr = NotifyTransfer(FO_COPY, TRUE, source, folder, targetName, nested ? flags | MergedItemTransferFlag : flags, result, created);
+    hr = NotifyTransfer(FO_COPY, TRUE, source, folder, directory ? targetName : (PCWSTR)itemName, nested ? flags | MergedItemTransferFlag : flags, result, created);
     if (FAILED(result))
     {
         m_Aborted = TRUE;
@@ -517,8 +538,7 @@ STDMETHODIMP CFileOperation::PerformOperations()
             hr = job->Item->GetDisplayName(SIGDN_FILESYSPATH, &path);
             if (FAILED(hr) && job->Operation == FO_COPY)
             {
-                hr = S_OK;
-                ++progress.TotalItems;
+                hr = CountVirtualItems(job->Item, &progress.TotalItems);
                 continue;
             }
             ULONGLONG bytes = 0, items = 0;
