@@ -36,8 +36,8 @@
 #include "winuser.h"
 #include "winternl.h"
 #include "kernelbase.h"
-#include "nls_display.h"
 #ifdef __LIBERNT__
+#include "../nls/nls_display.h"
 #include "../UnknownLocale.h"
 #endif
 #include "wine/debug.h"
@@ -1981,7 +1981,7 @@ invalid:
 
 
 #ifdef __LIBERNT__
-static const WCHAR *get_geo_friendly_name( const struct geo_id *geo )
+static const WCHAR *get_geo_english_fallback( const struct geo_id *geo )
 {
     UINT i;
 
@@ -2004,6 +2004,9 @@ static int get_geo_info( const struct geo_id *geo, enum SYSGEOTYPE type,
                          WCHAR *buffer, int len, LANGID lang )
 {
     WCHAR tmp[12];
+#ifdef __LIBERNT__
+    WCHAR localized[256];
+#endif
     const WCHAR *str = tmp;
     int ret;
 
@@ -2049,12 +2052,14 @@ static int get_geo_info( const struct geo_id *geo, enum SYSGEOTYPE type,
         else swprintf( tmp, ARRAY_SIZE(tmp), L"%03u", geo->uncode );
         break;
     case GEO_FRIENDLYNAME:
-        /* FIXME: the English name is returned, not the one of the UI language */
-        if (!(str = get_geo_friendly_name( geo )))
+        if (!NlsFormatGeoFriendlyName( geo->id, geo->class, geo->iso2, geo->uncode, lang,
+                                       get_geo_english_fallback( geo ),
+                                       localized, ARRAY_SIZE(localized) ))
         {
             SetLastError( ERROR_INVALID_PARAMETER );
             return 0;
         }
+        str = localized;
         break;
     case GEO_RFC1766:
     case GEO_LCID:

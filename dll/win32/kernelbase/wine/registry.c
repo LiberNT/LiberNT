@@ -39,7 +39,9 @@
 #include "sddl.h"
 
 #include "kernelbase.h"
-#include "nls_display.h"
+#ifdef __LIBERNT__
+#include "../nls/nls_display.h"
+#endif
 #include "wine/debug.h"
 #include "wine/exception.h"
 #include "wine/list.h"

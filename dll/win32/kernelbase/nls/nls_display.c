@@ -1,3 +1,10 @@
+/*
+ * PROJECT:     LiberNT Base API
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Single source of truth for localized region and locale display names
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -333,15 +340,116 @@ NlsStringContainsChar(const WCHAR *Str, WORD Len, WCHAR Target)
 }
 
 static BOOL
+NlsCopyString(WCHAR *OutBuffer, SIZE_T OutCch, const WCHAR *Source)
+{
+    SIZE_T Len;
+
+    ASSERT(OutBuffer != NULL);
+    ASSERT(OutCch > 0);
+    ASSERT(Source != NULL);
+
+    Len = wcslen(Source);
+    if (Len >= OutCch)
+        return FALSE;
+
+    memcpy(OutBuffer, Source, (Len + 1) * sizeof(WCHAR));
+    return TRUE;
+}
+
+static BOOL
 NlsCopyFormatted(WCHAR *OutBuffer, SIZE_T OutCch, const WCHAR *Format, ...)
 {
     va_list Args;
     int Written;
 
+    ASSERT(OutBuffer != NULL);
+    ASSERT(OutCch > 0);
+    ASSERT(Format != NULL);
+
     va_start(Args, Format);
     Written = vswprintf(OutBuffer, OutCch, Format, Args);
     va_end(Args);
     return Written > 0 && (SIZE_T)Written < OutCch;
+}
+
+static const WCHAR *
+NlsLookupEnglishTerritoryOverride(const char *Terr)
+{
+    ASSERT(Terr != NULL);
+
+    if (strcmp(Terr, "HK") == 0)
+        return L"Hong Kong SAR";
+    if (strcmp(Terr, "MO") == 0)
+        return L"Macao SAR";
+    if (strcmp(Terr, "TW") == 0)
+        return L"Taiwan";
+    if (strcmp(Terr, "CN") == 0)
+        return L"China";
+    return NULL;
+}
+
+static const WCHAR *
+NlsLookupTerritoryName(const NLS_UI_DISPLAY_TABLE *Table, const char *Terr)
+{
+    ASSERT(Table != NULL);
+    ASSERT(Terr != NULL);
+
+    if (Table == &NlsUiDisplayTables[NLS_UI_ZH_HANS])
+    {
+        if (strcmp(Terr, "TW") == 0)
+        {
+            static const WCHAR ZhHansTw[] = { 0x4E2D, 0x56FD, 0x53F0, 0x6E7E, 0 };
+            return ZhHansTw;
+        }
+    }
+    else if (Table == &NlsUiDisplayTables[NLS_UI_ZH_HANT])
+    {
+        if (strcmp(Terr, "HK") == 0)
+        {
+            static const WCHAR ZhHantHk[] = { 0x9999, 0x6E2F, 0x7279, 0x5225, 0x884C, 0x653F, 0x5340, 0 };
+            return ZhHantHk;
+        }
+        if (strcmp(Terr, "MO") == 0)
+        {
+            static const WCHAR ZhHantMo[] = { 0x6FB3, 0x9580, 0x7279, 0x5225, 0x884C, 0x653F, 0x5340, 0 };
+            return ZhHantMo;
+        }
+    }
+
+    return NlsPoolLookup(Table->TerrOffsets,
+                         NlsFindKey(NlsTerrKeys, NLS_TERR_KEY_COUNT, sizeof(NlsTerrKeys[0]), Terr));
+}
+
+static BOOL
+NlsStripEnglishSarChinaSuffix(
+    const WCHAR *Source,
+    WORD SourceLen,
+    WCHAR *OutBuffer,
+    SIZE_T OutCch)
+{
+    static const WCHAR SarChinaSuffix[] = L" SAR China)";
+    static const WCHAR SarSuffix[] = L" SAR)";
+    SIZE_T SuffixLen = ARRAY_SIZE(SarChinaSuffix) - 1;
+    SIZE_T NewSuffixLen = ARRAY_SIZE(SarSuffix) - 1;
+    SIZE_T PrefixLen;
+
+    ASSERT(Source != NULL);
+    ASSERT(OutBuffer != NULL);
+    ASSERT(OutCch > 0);
+
+    if (SourceLen < SuffixLen ||
+        wcsncmp(Source + SourceLen - SuffixLen, SarChinaSuffix, SuffixLen) != 0)
+    {
+        return FALSE;
+    }
+
+    PrefixLen = SourceLen - SuffixLen;
+    if (PrefixLen + NewSuffixLen >= OutCch)
+        return FALSE;
+
+    memcpy(OutBuffer, Source, PrefixLen * sizeof(WCHAR));
+    memcpy(OutBuffer + PrefixLen, SarSuffix, (NewSuffixLen + 1) * sizeof(WCHAR));
+    return TRUE;
 }
 
 static const WCHAR *
@@ -402,14 +510,40 @@ NlsFormatLocalizedLocaleInfo(
     Table = NlsSelectUiTable(UiLang);
     bZhHans = (Table == &NlsUiDisplayTables[NLS_UI_ZH_HANS]);
 
-    /* Windows 11 26H2 (10.0.26300.10251) exact parity overrides. */
+    /* Windows 11 exact parity overrides for English UI. */
     if (!Table)
     {
-        if ((!UiLang || PRIMARYLANGID(UiLang) == LANG_ENGLISH) &&
-            LcType == LOCALE_SLOCALIZEDDISPLAYNAME &&
-            Locale->ilanguage == 0x0804)
+        if (!UiLang || PRIMARYLANGID(UiLang) == LANG_ENGLISH)
         {
-            return NlsCopyFormatted(OutBuffer, OutCch, L"Chinese (Simplified, Mainland China)");
+            if (LcType == LOCALE_SLOCALIZEDDISPLAYNAME)
+            {
+                if (Locale->ilanguage == 0x0804)
+                    return NlsCopyString(OutBuffer, OutCch, L"Chinese (Simplified, Mainland China)");
+                if (Locale->sengdisplayname)
+                {
+                    WORD DispLen = LocaleStrings[Locale->sengdisplayname];
+
+                    if (NlsStripEnglishSarChinaSuffix(LocaleStrings + Locale->sengdisplayname + 1,
+                                                      DispLen,
+                                                      OutBuffer,
+                                                      OutCch))
+                    {
+                        return TRUE;
+                    }
+                }
+            }
+            else if (LcType == LOCALE_SLOCALIZEDCOUNTRYNAME)
+            {
+                WORD CtryLen = LocaleStrings[Locale->siso3166ctryname];
+                const WCHAR *Ctry = LocaleStrings + Locale->siso3166ctryname + 1;
+
+                if (NlsCopyTerritoryToken(Ctry, CtryLen, Terr))
+                {
+                    TerrStr = NlsLookupEnglishTerritoryOverride(Terr);
+                    if (TerrStr)
+                        return NlsCopyString(OutBuffer, OutCch, TerrStr);
+                }
+            }
         }
         return FALSE;
     }
@@ -459,11 +593,10 @@ NlsFormatLocalizedLocaleInfo(
 
         if (!NlsCopyTerritoryToken(Ctry, CtryLen, Terr))
             return FALSE;
-        TerrStr = NlsPoolLookup(Table->TerrOffsets,
-                                NlsFindKey(NlsTerrKeys, NLS_TERR_KEY_COUNT, sizeof(NlsTerrKeys[0]), Terr));
+        TerrStr = NlsLookupTerritoryName(Table, Terr);
         if (!TerrStr)
             return FALSE;
-        return NlsCopyFormatted(OutBuffer, OutCch, L"%s", TerrStr);
+        return NlsCopyString(OutBuffer, OutCch, TerrStr);
     }
 
     if (!NlsParseLocaleSubtags(LocaleStrings + Locale->sname + 1, NameLen, Lang, Script, Terr))
@@ -522,8 +655,7 @@ NlsFormatLocalizedLocaleInfo(
 
     if (Terr[0])
     {
-        TerrStr = NlsPoolLookup(Table->TerrOffsets,
-                                NlsFindKey(NlsTerrKeys, NLS_TERR_KEY_COUNT, sizeof(NlsTerrKeys[0]), Terr));
+        TerrStr = NlsLookupTerritoryName(Table, Terr);
         if (!TerrStr)
             return FALSE;
     }
@@ -536,5 +668,53 @@ NlsFormatLocalizedLocaleInfo(
         return NlsCopyFormatted(OutBuffer, OutCch, bZhHans ? L"%s(%s)" : L"%s (%s)", LangStr, ScriptStr);
     if (TerrStr)
         return NlsCopyFormatted(OutBuffer, OutCch, bZhHans ? L"%s(%s)" : L"%s (%s)", LangStr, TerrStr);
-    return NlsCopyFormatted(OutBuffer, OutCch, L"%s", LangStr);
+    return NlsCopyString(OutBuffer, OutCch, LangStr);
+}
+
+BOOL
+NlsFormatGeoFriendlyName(
+    GEOID GeoId,
+    GEOCLASS GeoClass,
+    PCWSTR Iso2,
+    USHORT UnCode,
+    LANGID LangId,
+    PCWSTR EnglishFallback,
+    WCHAR *OutBuffer,
+    SIZE_T OutCch)
+{
+    const NLS_UI_DISPLAY_TABLE *Table;
+    const WCHAR *TerrStr = NULL;
+    char Terr[4] = { 0 };
+    BOOL HasTerr = FALSE;
+    LANGID UiLang;
+
+    ASSERT(OutBuffer != NULL);
+    ASSERT(OutCch > 0);
+    (void)GeoId;
+
+    if (GeoClass == GEOCLASS_NATION && Iso2 && Iso2[0])
+    {
+        HasTerr = NlsCopyTerritoryToken(Iso2, wcslen(Iso2), Terr);
+    }
+    else if (GeoClass == GEOCLASS_REGION && UnCode > 0 && UnCode < 1000)
+    {
+        sprintf(Terr, "%03u", (unsigned)UnCode);
+        HasTerr = TRUE;
+    }
+
+    UiLang = LangId ? LangId : NlsGetCurrentUILangId();
+    Table = NlsSelectUiTable(UiLang);
+
+    if (HasTerr)
+    {
+        TerrStr = Table ? NlsLookupTerritoryName(Table, Terr)
+                        : NlsLookupEnglishTerritoryOverride(Terr);
+        if (TerrStr)
+            return NlsCopyString(OutBuffer, OutCch, TerrStr);
+    }
+
+    if (EnglishFallback && EnglishFallback[0])
+        return NlsCopyString(OutBuffer, OutCch, EnglishFallback);
+
+    return FALSE;
 }
