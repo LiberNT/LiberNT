@@ -2661,10 +2661,22 @@ NTSTATUS
 FileRecord::WriteBehindSparseGap(_In_ AttributeType AttrType, _In_opt_ PWSTR StreamName, _In_ PUCHAR Buffer,
                                  _In_ ULONG Length, _In_ PLARGE_INTEGER Offset, _In_ ULONG OldDataLength)
 {
+    const ULONGLONG ClusterSize = BytesPerCluster(DiskVolume);
+    const ULONGLONG Start = (ULONGLONG)Offset->QuadPart;
+    ULONGLONG Required = (Start + Length - 1) / ClusterSize - Start / ClusterSize + 1;
+    LARGE_INTEGER FreeClusters;
     NTSTATUS RestoreStatus;
     NTSTATUS Status;
 
-    Status = SetFileDataSize(AttrType, StreamName, (ULONGLONG)Offset->QuadPart);
+    if (OldDataLength != 0)
+        Required++;
+    Status = DiskVolume->GetFreeClusters(&FreeClusters);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if ((ULONGLONG)FreeClusters.QuadPart < Required)
+        return STATUS_DISK_FULL;
+
+    Status = SetFileDataSize(AttrType, StreamName, Start);
     if (NT_SUCCESS(Status))
         Status = WriteFileData(AttrType, StreamName, Buffer, &Length, Offset);
     if (NT_SUCCESS(Status))

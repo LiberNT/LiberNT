@@ -149,6 +149,13 @@ static ULONGLONG Size()
     return Data->IsNonResident ? Data->NonResident.DataSize : Data->Resident.DataLength;
 }
 
+static bool Resident()
+{
+    PAttribute Data = NtfsFileRecordGetAttribute(File, TypeData, Stream);
+    Need(Data != nullptr, "find the data");
+    return !Data->IsNonResident;
+}
+
 static bool Holds(ULONGLONG Offset, const UCHAR *Bytes, ULONG Length)
 {
     std::vector<UCHAR> Buffer(Length, 0xCC);
@@ -219,6 +226,7 @@ static void TestSpace(const std::string &Base, ULONG OldLength, ULONGLONG Left, 
     Check(Status == Expected, "the write returned " + Hex((ULONG)Status));
     Check(NT_SUCCESS(NtfsFileRecordCheckDurableState(File)), "the file is refused afterwards");
     CheckContents(OldLength, NT_SUCCESS(Expected), "after the write");
+    Check(Resident() == !NT_SUCCESS(Expected), "the data moved, or did not move, out of the file record");
     Check(FreeClusters() == Kept, std::to_string((unsigned long long)FreeClusters()) + " clusters are free, not " +
           std::to_string((unsigned long long)Kept));
     Unmount();
@@ -226,6 +234,7 @@ static void TestSpace(const std::string &Base, ULONG OldLength, ULONGLONG Left, 
     Mount();
     File = Lookup(L"\\file");
     CheckContents(OldLength, NT_SUCCESS(Expected), "after a remount");
+    Check(Resident() == !NT_SUCCESS(Expected), "the data is somewhere else after a remount");
     Check(FreeClusters() == Kept, "other clusters are free after a remount");
     CheckVolume();
     Check(NT_SUCCESS(NtfsFileRecordSetFileDataSize(File, TypeData, Stream, 0)) && FreeClusters() == Left,
@@ -298,7 +307,7 @@ int main(int argc, char **argv)
     } Cases[] =
     {
         { sizeof(Old), 0, STATUS_DISK_FULL, 0 },
-        { sizeof(Old), 1, STATUS_DISK_FULL, 0 },
+        { sizeof(Old), 1, STATUS_DISK_FULL, 1 },
         { sizeof(Old), 2, STATUS_SUCCESS, 0 },
         { sizeof(Old), 3, STATUS_SUCCESS, 1 },
         { 0, 0, STATUS_DISK_FULL, 0 },
