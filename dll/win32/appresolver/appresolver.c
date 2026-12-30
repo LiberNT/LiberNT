@@ -226,17 +226,15 @@ AppGetImagePath(HANDLE Process, PWSTR *ImagePath)
 }
 
 static BOOL
-AppHasExited(DWORD ProcessId)
+AppHasExited(HANDLE Process)
 {
-    HANDLE Process = OpenProcess(SYNCHRONIZE, FALSE, ProcessId);
-    BOOL Exited;
+    FILETIME CreationTime, ExitTime = { 0 }, KernelTime, UserTime;
 
-    if (!Process)
+    assert(Process);
+    if (!GetProcessTimes(Process, &CreationTime, &ExitTime, &KernelTime, &UserTime))
         return FALSE;
 
-    Exited = WaitForSingleObject(Process, 0) == WAIT_OBJECT_0;
-    CloseHandle(Process);
-    return Exited;
+    return ExitTime.dwLowDateTime != 0 || ExitTime.dwHighDateTime != 0;
 }
 
 static HRESULT
@@ -374,7 +372,7 @@ AppResolver_GetAppIDForProcess(IApplicationResolver *iface, DWORD dwProcessID, P
         goto Done;
     }
     /* STILL_ACTIVE is also a valid exit code */
-    if (ExitCode != STILL_ACTIVE || AppHasExited(dwProcessID))
+    if (ExitCode != STILL_ACTIVE || AppHasExited(Process))
     {
         hr = E_ACCESSDENIED;
         goto Done;

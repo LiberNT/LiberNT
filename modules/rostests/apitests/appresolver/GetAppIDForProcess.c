@@ -72,14 +72,20 @@ ok_appid_hr(DWORD Pid, HRESULT Expected)
 }
 
 static BOOL
-StartSuspended(PCWSTR Path, PCWSTR Args, PROCESS_INFORMATION *Info)
+StartSuspendedEx(PCWSTR Path, PCWSTR Args, SECURITY_ATTRIBUTES *ProcessAttributes, PROCESS_INFORMATION *Info)
 {
     STARTUPINFOW Startup = { sizeof(Startup) };
     WCHAR Cmd[MAX_PATH + 64];
 
     StringCchPrintfW(Cmd, ARRAYSIZE(Cmd), L"\"%s\" %s", Path, Args);
-    return CreateProcessW(Path, Cmd, NULL, NULL, FALSE, CREATE_SUSPENDED | CREATE_NO_WINDOW, NULL, NULL,
-                          &Startup, Info);
+    return CreateProcessW(Path, Cmd, ProcessAttributes, NULL, FALSE, CREATE_SUSPENDED | CREATE_NO_WINDOW,
+                          NULL, NULL, &Startup, Info);
+}
+
+static BOOL
+StartSuspended(PCWSTR Path, PCWSTR Args, PROCESS_INFORMATION *Info)
+{
+    return StartSuspendedEx(Path, Args, NULL, Info);
 }
 
 static void
@@ -192,6 +198,82 @@ TestExitCodeStillActive(void)
         ok(0, "CreateProcess failed with %lu\n", GetLastError());
         return;
     }
+    ResumeThread(Info.hThread);
+    ok(WaitForSingleObject(Info.hProcess, INFINITE) == WAIT_OBJECT_0, "child did not exit\n");
+    ok_appid_hr(Info.dwProcessId, E_ACCESSDENIED);
+    CloseHandle(Info.hThread);
+    CloseHandle(Info.hProcess);
+}
+
+static PSID
+GetUserSid(void)
+{
+    static UCHAR Buffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    PTOKEN_USER User = (PTOKEN_USER)Buffer;
+    HANDLE Token;
+    DWORD Size;
+
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &Token))
+        return NULL;
+    if (!GetTokenInformation(Token, TokenUser, Buffer, sizeof(Buffer), &Size))
+    {
+        CloseHandle(Token);
+        return NULL;
+    }
+    CloseHandle(Token);
+    return User->User.Sid;
+}
+
+static void
+TestExitCodeStillActiveNoSynchronize(void)
+{
+    UCHAR AclBuffer[256];
+    PACL Acl = (PACL)AclBuffer;
+    SECURITY_DESCRIPTOR Descriptor;
+    SECURITY_ATTRIBUTES Attributes;
+    WCHAR Path[MAX_PATH];
+    PROCESS_INFORMATION Info;
+    HANDLE Process;
+    PSID UserSid;
+
+    UserSid = GetUserSid();
+    ok(UserSid != NULL, "GetUserSid failed with %lu\n", GetLastError());
+    if (!UserSid)
+        return;
+
+    ok(InitializeAcl(Acl, sizeof(AclBuffer), ACL_REVISION), "InitializeAcl failed with %lu\n", GetLastError());
+    ok(AddAccessAllowedAce(Acl, ACL_REVISION, PROCESS_QUERY_LIMITED_INFORMATION, UserSid),
+       "AddAccessAllowedAce failed with %lu\n", GetLastError());
+    ok(InitializeSecurityDescriptor(&Descriptor, SECURITY_DESCRIPTOR_REVISION),
+       "InitializeSecurityDescriptor failed with %lu\n", GetLastError());
+    ok(SetSecurityDescriptorDacl(&Descriptor, TRUE, Acl, FALSE),
+       "SetSecurityDescriptorDacl failed with %lu\n", GetLastError());
+
+    Attributes.nLength = sizeof(Attributes);
+    Attributes.lpSecurityDescriptor = &Descriptor;
+    Attributes.bInheritHandle = FALSE;
+
+    GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
+    if (!StartSuspendedEx(Path, L"GetAppIDForProcess exit259", &Attributes, &Info))
+    {
+        ok(0, "CreateProcess failed with %lu\n", GetLastError());
+        return;
+    }
+
+    SetLastError(0xdeadbeef);
+    Process = OpenProcess(SYNCHRONIZE, FALSE, Info.dwProcessId);
+    ok(Process == NULL, "OpenProcess(SYNCHRONIZE) unexpectedly succeeded\n");
+    ok(GetLastError() == ERROR_ACCESS_DENIED, "OpenProcess(SYNCHRONIZE) error %lu\n", GetLastError());
+    if (Process)
+        CloseHandle(Process);
+
+    Process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, Info.dwProcessId);
+    ok(Process != NULL, "OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION) failed with %lu\n", GetLastError());
+    if (Process)
+        CloseHandle(Process);
+
+    ok_appid(Info.dwProcessId, Path, FALSE);
+
     ResumeThread(Info.hThread);
     ok(WaitForSingleObject(Info.hProcess, INFINITE) == WAIT_OBJECT_0, "child did not exit\n");
     ok_appid_hr(Info.dwProcessId, E_ACCESSDENIED);
@@ -342,6 +424,7 @@ START_TEST(GetAppIDForProcess)
     TestPlainPath();
     TestExitedProcess();
     TestExitCodeStillActive();
+    TestExitCodeStillActiveNoSynchronize();
     TestSystemProcess();
     TestChildExplicitAppId();
 
