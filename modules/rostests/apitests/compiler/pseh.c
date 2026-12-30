@@ -213,6 +213,42 @@ DEFINE_TEST(test_execute_handler_2)
 	return ret == return_positive();
 }
 
+static int count_and_continue(int *count)
+{
+	volatile char buffer[512];
+	int i;
+
+	for (i = 0; i < (int)sizeof(buffer); ++ i)
+		buffer[i] = (char)i;
+
+	*count += buffer[1];
+	return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+DEFINE_TEST(test_continue_execution_repeated)
+{
+	static int ret, count;
+	int i;
+
+	ret = return_zero();
+	count = 0;
+
+	_SEH2_TRY
+	{
+		for (i = 0; i < 4; ++ i)
+			RaiseException(0xE00DEAD0, 0, 0, NULL);
+
+		ret = return_positive();
+	}
+	_SEH2_EXCEPT(count_and_continue(&count))
+	{
+		ret = return_zero();
+	}
+	_SEH2_END;
+
+	return ret == return_positive() && count == 4;
+}
+
 DEFINE_TEST(test_continue_execution_2)
 {
 	static int ret;
@@ -3238,6 +3274,7 @@ START_TEST(pseh)
 		USE_TEST(test_continue_execution_1),
 		USE_TEST(test_continue_search_1),
 		USE_TEST(test_execute_handler_2),
+		USE_TEST(test_continue_execution_repeated),
 		USE_TEST(test_continue_execution_2),
 
 		USE_TEST(test_execute_handler_3),
