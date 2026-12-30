@@ -481,6 +481,24 @@ static void TestLayers(void)
     CheckBalance("unknown layer");
 }
 
+static void TestBadReference(void)
+{
+    DWORD Type, Value, Size = sizeof(Value);
+    TAGREF Data;
+    HSDB hsdb;
+
+    Reset();
+    WindowsDirectory = L"C:\\Windows";
+    hsdb = SdbInitDatabase(HID_DOS_PATHS | SDB_DATABASE_MAIN_SHIM, NULL);
+    HOST_CHECK(hsdb != NULL);
+    if (!hsdb)
+        return;
+    HOST_CHECK(SdbQueryDataEx(hsdb, 0x20000000, L"A", &Type, &Value, &Size, &Data) == ERROR_INVALID_PARAMETER);
+    HOST_CHECK(SdbQueryData(hsdb, 0x20000000, L"A", &Type, &Value, &Size) == ERROR_INVALID_PARAMETER);
+    HOST_CHECK(SdbQueryData(hsdb, Add(TAGID_NULL, TAG_LAYER, NULL, 0), L"A", &Type, &Value, &Size) == ERROR_NOT_FOUND);
+    SdbReleaseDatabase(hsdb);
+}
+
 static void TestPack(void)
 {
     SDBQUERYRESULT Query = { 0 }, Back;
@@ -524,6 +542,7 @@ int main(void)
     TestMatch();
     TestAttributes();
     TestLayers();
+    TestBadReference();
     TestPack();
     return HOST_CHECK_DONE();
 }

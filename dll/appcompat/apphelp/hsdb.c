@@ -789,7 +789,7 @@ DWORD WINAPI SdbQueryDataEx(
     if (!SdbTagRefToTagID(hsdb, trWhich, &Database, &Parent))
     {
         SHIM_WARN("Unable to translate trWhich=0x%x\n", trWhich);
-        return ERROR_NOT_FOUND;
+        return ERROR_INVALID_PARAMETER;
     }
 
     Result = SdbQueryDataExTagID(Database, Parent, lpszDataName, lpdwDataType, lpBuffer, lpcbBufferSize, &Data);

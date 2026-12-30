@@ -11,7 +11,9 @@
 #include "sdbstringtable.h"
 
 #ifndef REG_SZ
+#define REG_NONE 0
 #define REG_SZ 1
+#define REG_BINARY 3
 #define REG_DWORD 4
 #define REG_QWORD 11
 #endif
@@ -556,14 +558,14 @@ DWORD WINAPI SdbQueryDataExTagID(
     LPDWORD lpcbBufferSize,
     TAGID *ptiData)
 {
-    DWORD Type, Size, BufferSize;
+    DWORD Type = REG_NONE, Size = 0, Result = ERROR_SUCCESS;
     TAGID Data, Value;
     PCWSTR Text = NULL;
     QWORD Number = 0;
-    TAG ValueTag;
+    TAG ValueTag = TAG_NULL;
 
     /* TODO: a missing name asks for the list of all names, a name can hold a path of nested entries */
-    if (!lpszDataName)
+    if (!lpszDataName || (!lpBuffer && !lpcbBufferSize))
         return ERROR_INVALID_PARAMETER;
 
     Data = SdbFindFirstNamedTag(pdb, tiExe, TAG_DATA, TAG_NAME, lpszDataName);
@@ -572,21 +574,19 @@ DWORD WINAPI SdbQueryDataExTagID(
         SHIM_INFO("No data tag found\n");
         return ERROR_NOT_FOUND;
     }
-    if (ptiData)
-        *ptiData = Data;
 
     Value = SdbFindFirstTag(pdb, Data, TAG_DATA_VALUETYPE);
-    if (Value == TAGID_NULL)
-    {
-        SHIM_WARN("Data tag (0x%x) without valuetype\n", Data);
-        return ERROR_INTERNAL_DB_CORRUPTION;
-    }
-
-    Type = SdbReadDWORDTag(pdb, Value, 0);
+    if (Value != TAGID_NULL)
+        Type = SdbReadDWORDTag(pdb, Value, REG_NONE);
     switch (Type)
     {
+        case REG_NONE:
+            break;
         case REG_SZ:
             ValueTag = TAG_DATA_STRING;
+            break;
+        case REG_BINARY:
+            ValueTag = TAG_DATA_BITS;
             break;
         case REG_DWORD:
             ValueTag = TAG_DATA_DWORD;
@@ -595,53 +595,63 @@ DWORD WINAPI SdbQueryDataExTagID(
             ValueTag = TAG_DATA_QWORD;
             break;
         default:
-            /* TODO: REG_BINARY values */
-            SHIM_WARN("Unsupported dwDataType=0x%x\n", Type);
-            return ERROR_INVALID_PARAMETER;
+            SHIM_WARN("Data tag (0x%x) with bad value type 0x%x\n", Data, Type);
+            return ERROR_INTERNAL_DB_CORRUPTION;
     }
-    if (lpdwDataType)
-        *lpdwDataType = Type;
 
-    Value = SdbFindFirstTag(pdb, Data, ValueTag);
-    if (Value == TAGID_NULL)
+    if (Type != REG_NONE)
     {
-        SHIM_WARN("Data tag (0x%x) without data\n", Data);
-        return ERROR_INTERNAL_DB_CORRUPTION;
+        Value = SdbFindFirstTag(pdb, Data, ValueTag);
+        if (Value == TAGID_NULL)
+        {
+            SHIM_WARN("Data tag (0x%x) without data\n", Data);
+            return ERROR_NOT_FOUND;
+        }
     }
 
     if (Type == REG_SZ)
     {
         Text = SdbpGetString(pdb, Value, &Size);
         if (!Text)
-            return ERROR_INTERNAL_DB_CORRUPTION;
+            return ERROR_NOT_FOUND;
+    }
+    else if (Type == REG_BINARY)
+    {
+        Size = SdbGetTagDataSize(pdb, Value);
     }
     else if (Type == REG_DWORD)
     {
         Number = SdbReadDWORDTag(pdb, Value, 0);
         Size = sizeof(DWORD);
     }
-    else
+    else if (Type == REG_QWORD)
     {
         Number = SdbReadQWORDTag(pdb, Value, 0);
         Size = sizeof(QWORD);
     }
 
-    if (!lpcbBufferSize)
-        return ERROR_INSUFFICIENT_BUFFER;
-
-    BufferSize = *lpcbBufferSize;
-    *lpcbBufferSize = Size;
-    if (BufferSize < Size || !lpBuffer)
+    if (Size)
     {
-        SHIM_WARN("%u bytes are not sufficient to hold %u bytes\n", BufferSize, Size);
-        return ERROR_INSUFFICIENT_BUFFER;
+        if (!lpBuffer || !lpcbBufferSize || *lpcbBufferSize < Size)
+        {
+            SHIM_WARN("The buffer is not sufficient to hold %u bytes\n", Size);
+            Result = ERROR_INSUFFICIENT_BUFFER;
+        }
+        else if (Type == REG_SZ)
+            StringCbCopyNW(lpBuffer, *lpcbBufferSize, Text, Size);
+        else if (Type != REG_BINARY)
+            memcpy(lpBuffer, &Number, Size);
+        else if (!SdbReadBinaryTag(pdb, Value, lpBuffer, Size))
+            return ERROR_NOT_FOUND;
     }
 
-    if (Text)
-        StringCbCopyNW(lpBuffer, BufferSize, Text, Size);
-    else
-        memcpy(lpBuffer, &Number, Size);
-    return ERROR_SUCCESS;
+    if (lpcbBufferSize)
+        *lpcbBufferSize = Size;
+    if (lpdwDataType)
+        *lpdwDataType = Type;
+    if (ptiData)
+        *ptiData = Data;
+    return Result;
 }
 
 LONGLONG WINAPI SdbMakeIndexKeyFromString(LPCWSTR str)

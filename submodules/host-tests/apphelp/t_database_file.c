@@ -9,6 +9,8 @@
 #include <pseh/pseh2.h>
 #include "hostcheck.h"
 
+#define REG_EXPAND_SZ 2
+#define REG_MULTI_SZ 7
 #define FILE_HANDLE ((HANDLE)0x100)
 #define SECTION_HANDLE ((HANDLE)0x200)
 
@@ -439,7 +441,9 @@ static void TestData(void)
     HOST_CHECK(Size == sizeof(Big) && Type == REG_QWORD);
     HOST_CHECK(SdbQueryDataExTagID(Database, LayerTag, L"BIG", &Type, NULL, &Size, NULL) == ERROR_INSUFFICIENT_BUFFER);
     HOST_CHECK(SdbQueryDataExTagID(Database, LayerTag, L"BIG", &Type, &Big, NULL, NULL) == ERROR_INSUFFICIENT_BUFFER);
-    HOST_CHECK(SdbQueryDataExTagID(Database, LayerTag, L"EMPTY", &Type, &Big, &Size, NULL) == ERROR_INTERNAL_DB_CORRUPTION);
+    HOST_CHECK(SdbQueryDataExTagID(Database, LayerTag, L"EMPTY", &Type, &Big, &Size, NULL) == ERROR_SUCCESS);
+    HOST_CHECK(Size == 0 && Type == REG_NONE);
+    Size = sizeof(Big);
     HOST_CHECK(SdbQueryDataExTagID(Database, LayerTag, L"NONE", &Type, &Big, &Size, NULL) == ERROR_NOT_FOUND);
     HOST_CHECK(SdbQueryDataExTagID(Database, LayerTag, NULL, &Type, &Big, &Size, NULL) == ERROR_INVALID_PARAMETER);
 
@@ -449,6 +453,96 @@ static void TestData(void)
     HOST_CHECK(!SdbGetDatabaseInformation(NULL, &Information) && !Information.dwMajor);
     SdbCloseDatabase(Database);
     CheckBalance("data");
+}
+
+#define NO_TYPE ~0u
+
+static void TestOddValues(void)
+{
+    static const struct
+    {
+        PCSTR Name;
+        DWORD Type;
+        TAG Tag;
+        DWORD Present;
+        DWORD Claimed;
+        DWORD Buffer;
+        DWORD Result;
+        DWORD Size;
+    } Cases[] =
+    {
+        { "no type", NO_TYPE, TAG_DATA_DWORD, 4, 0, 8, ERROR_SUCCESS, 0 },
+        { "no type, no buffer", NO_TYPE, TAG_DATA_DWORD, 4, 0, 0, ERROR_SUCCESS, 0 },
+        { "type without a value", REG_NONE, TAG_DATA_DWORD, 4, 0, 8, ERROR_SUCCESS, 0 },
+        { "number missing", REG_DWORD, TAG_NULL, 0, 0, 8, ERROR_NOT_FOUND },
+        { "number of another size", REG_DWORD, TAG_DATA_QWORD, 8, 0, 8, ERROR_NOT_FOUND },
+        { "big number missing", REG_QWORD, TAG_DATA_DWORD, 4, 0, 8, ERROR_NOT_FOUND },
+        { "text missing", REG_SZ, TAG_DATA_DWORD, 4, 0, 8, ERROR_NOT_FOUND },
+        { "text outside the table", REG_SZ, TAG_DATA_STRING, 4, 0, 8, ERROR_NOT_FOUND },
+        { "bytes missing", REG_BINARY, TAG_DATA_DWORD, 4, 0, 8, ERROR_NOT_FOUND },
+        { "bytes", REG_BINARY, TAG_DATA_BITS, 5, 5, 8, ERROR_SUCCESS, 5 },
+        { "bytes, buffer too small", REG_BINARY, TAG_DATA_BITS, 5, 5, 4, ERROR_INSUFFICIENT_BUFFER, 5 },
+        { "no bytes", REG_BINARY, TAG_DATA_BITS, 0, 0, 8, ERROR_SUCCESS, 0 },
+        { "bytes cut off", REG_BINARY, TAG_DATA_BITS, 4, 6, 8, ERROR_NOT_FOUND },
+        { "expandable text", REG_EXPAND_SZ, TAG_DATA_STRING, 4, 0, 8, ERROR_INTERNAL_DB_CORRUPTION },
+        { "list of texts", REG_MULTI_SZ, TAG_DATA_STRING, 4, 0, 8, ERROR_INTERNAL_DB_CORRUPTION },
+        { "wrong type", 0x80000001, TAG_DATA_DWORD, 4, 0, 8, ERROR_INTERNAL_DB_CORRUPTION },
+    };
+    static const BYTE Bytes[8] = { 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88 };
+    DWORD Type, Size, Result;
+    ULONG Table, List;
+    TAGID Entry, Data;
+    PDB Database;
+    BYTE Value[8];
+
+    for (ULONG n = 0; n < ARRAYSIZE(Cases); ++n)
+    {
+        BOOL Answered = Cases[n].Result == ERROR_SUCCESS || Cases[n].Result == ERROR_INSUFFICIENT_BUFFER;
+        DWORD Expected = Cases[n].Type == NO_TYPE ? REG_NONE : Cases[n].Type;
+
+        BuildImage(3);
+        ImageSize = 12;
+        Table = Begin(TAG_STRINGTABLE);
+        PutString(TAG_STRINGTABLE_ITEM, L"ODD");
+        End(Table);
+        Entry = ImageSize;
+        List = Begin(TAG_DATA);
+        PutName(6);
+        if (Cases[n].Type != NO_TYPE)
+        {
+            PutTag(TAG_DATA_VALUETYPE);
+            PutDword(Cases[n].Type);
+        }
+        if (Cases[n].Tag != TAG_NULL)
+            PutTag(Cases[n].Tag);
+        if (Cases[n].Tag == TAG_DATA_BITS)
+            PutDword(Cases[n].Claimed);
+        Put(Bytes, Cases[n].Present);
+        End(List);
+
+        Database = SdbOpenDatabase(L"C:\\a.sdb", DOS_PATH);
+        HOST_CHECK(Database != NULL);
+        if (!Database)
+            continue;
+        memset(Value, 0xaa, sizeof(Value));
+        Size = Cases[n].Buffer;
+        Type = Data = 0x5555;
+        Result = SdbQueryDataExTagID(Database, TAGID_ROOT, L"ODD", &Type, Size ? Value : NULL, &Size, &Data);
+        HOST_CHECK_MSG(Result == Cases[n].Result, "%s: returned %u, expected %u", Cases[n].Name, Result, Cases[n].Result);
+        HOST_CHECK_MSG(Type == (Answered ? Expected : 0x5555), "%s: type %#x", Cases[n].Name, Type);
+        HOST_CHECK_MSG(Size == (Answered ? Cases[n].Size : Cases[n].Buffer), "%s: %u bytes", Cases[n].Name, Size);
+        HOST_CHECK_MSG(Data == (Answered ? Entry : 0x5555), "%s: entry %#x", Cases[n].Name, Data);
+        if (Cases[n].Result == ERROR_SUCCESS)
+            HOST_CHECK_MSG(!memcmp(Value, Bytes, Cases[n].Size), "%s: wrong bytes", Cases[n].Name);
+        if (Cases[n].Buffer)
+            HOST_CHECK_MSG(Value[Cases[n].Buffer - 1] == 0xaa, "%s: wrote behind the value", Cases[n].Name);
+
+        HOST_CHECK_MSG(SdbQueryDataExTagID(Database, TAGID_ROOT, L"ODD", &Type, NULL, NULL, &Data) == ERROR_INVALID_PARAMETER,
+                       "%s: neither buffer nor size", Cases[n].Name);
+        HOST_CHECK(SdbQueryDataExTagID(Database, TAGID_ROOT, L"OTHER", NULL, NULL, NULL, NULL) == ERROR_INVALID_PARAMETER);
+        SdbCloseDatabase(Database);
+    }
+    CheckBalance("odd values");
 }
 
 static void TestCutValues(void)
@@ -551,6 +645,7 @@ int main(void)
     TestOpen();
     TestMap();
     TestData();
+    TestOddValues();
     TestCutValues();
     TestNames();
     TestWrite();
