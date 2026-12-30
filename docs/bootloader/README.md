@@ -1,12 +1,14 @@
 # Boot application files
 
-This page describes how the boot manager reads an application named by a BCD entry, and where ramdisk-backed images currently differ.
+This page describes how the boot manager reads an application named by a BCD entry, and where the current file readers have limits.
 
 ## Files on a volume
 
-`BmStartApplication` reads a path from the boot device with `FwReadBootFile`, or from another volume with `FsReadFile`. The NTFS path uses `NrLoadPath`.
+`BmStartApplication` reads a path from the boot device with `FwReadBootFile`, or from another volume with `FsReadFile`. The BIOS implementation of `FwReadBootFile` goes through LiberNT's file reader. UEFI can read the boot file through the firmware file protocol.
 
-`NrAppendAttribute` refuses NTFS streams marked compressed or encrypted. A boot application stored in one of those streams cannot be read by this path.
+`FsReadFile` narrows its UTF-16 path before calling `FsReadFileA`. `FsNarrowPath` rejects characters above U+007F, so the reader cannot open an NTFS application path containing non-ASCII characters. When `FsReadFileA` mounts an NTFS volume, it calls `NrLoadPath`.
+
+The NTFS reader refuses compressed or encrypted streams in `NrAppendAttribute`. This restriction applies when the loader's own NTFS reader reads the file.
 
 ## Files inside a ramdisk image
 
@@ -14,4 +16,4 @@ When a BCD entry names a ramdisk image, `BmStartApplication` calls `FsReadImageF
 
 This is separate from the WIM-backed NTFS RAM disk that `OslBuildRamdisk` can build after `winload` has started. That later support does not let the boot manager read its initial application from a WIM.
 
-The relevant paths are `BmStartApplication` in `bootloader/bootmgr/app.c`, `FsReadImageFile` in `bootloader/lib/fs.c`, `NrAppendAttribute` and `NrLoadPath` in `bootloader/lib/ntfsread.c`, and `OslBuildRamdisk` in `bootloader/winload/ramdisk.c`.
+The relevant paths are `BmStartApplication` in `bootloader/bootmgr/app.c`, `FwReadBootFile` and `FsReadImageFile` in `bootloader/lib/fs.c`, `FsReadFileA` and `NrAppendAttribute` in `bootloader/lib/ntfsread.c`, and `OslBuildRamdisk` in `bootloader/winload/ramdisk.c`.
