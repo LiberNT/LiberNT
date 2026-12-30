@@ -70,6 +70,9 @@ static HRESULT WINAPI tables_QueryInterface(IMetaDataTables *iface, REFIID iid, 
     }
 
     FIXME("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
+#ifdef __LIBERNT__
+    *out = NULL;
+#endif
     return E_NOINTERFACE;
 }
 
@@ -156,11 +159,19 @@ static HRESULT WINAPI tables_GetTableInfo(IMetaDataTables *iface, ULONG idx_tbl,
 
     if (FAILED(hr = assembly_get_table(impl->assembly, idx_tbl, &table))) return hr;
 
+#ifdef __LIBERNT__
+    if (row_size) *row_size = table.row_size;
+    if (num_rows) *num_rows = table.num_rows;
+    if (num_cols) *num_cols = table.num_columns;
+    if (idx_key) *idx_key = table.key_idx;
+    if (name) *name = table.name;
+#else
     *row_size = table.row_size;
     *num_rows = table.num_rows;
     *num_cols = table.num_columns;
     *idx_key = table.key_idx;
     *name = table.name;
+#endif
     return S_OK;
 }
 
@@ -175,10 +186,17 @@ static HRESULT WINAPI tables_GetColumnInfo(IMetaDataTables *iface, ULONG idx_tbl
 
     if (FAILED(hr = assembly_get_column(impl->assembly, idx_tbl, idx_col, &column))) return hr;
 
+#ifdef __LIBERNT__
+    if (offset) *offset = column.offset;
+    if (col_size) *col_size = column.size;
+    if (type) *type = column.type;
+    if (name) *name = column.name;
+#else
     *offset = column.offset;
     *col_size = column.size;
     *type = column.type;
     *name = column.name;
+#endif
     return S_OK;
 }
 
@@ -231,7 +249,11 @@ static HRESULT WINAPI tables_GetString(IMetaDataTables *iface, ULONG idx, const 
 {
     struct metadata_tables *impl = impl_from_IMetaDataTables(iface);
     TRACE("(%p, %lu, %p)\n", iface, idx, str);
+#ifdef __LIBERNT__
+    return (*str = assembly_get_string(impl->assembly, idx)) ? S_OK : CLDB_E_INDEX_NOTFOUND;
+#else
     return (*str = assembly_get_string(impl->assembly, idx)) ? S_OK : E_INVALIDARG;
+#endif
 }
 
 static HRESULT WINAPI tables_GetBlob(IMetaDataTables *iface, ULONG idx, ULONG *size, const BYTE **blob)
@@ -245,7 +267,11 @@ static HRESULT WINAPI tables_GetGuid(IMetaDataTables *iface, ULONG idx, const GU
 {
     struct metadata_tables *impl = impl_from_IMetaDataTables(iface);
     TRACE("(%p, %lu, %p)!\n", iface, idx, guid);
+#ifdef __LIBERNT__
+    return (*guid = assembly_get_guid(impl->assembly, idx)) ? S_OK : CLDB_E_INDEX_NOTFOUND;
+#else
     return (*guid = assembly_get_guid(impl->assembly, idx)) ? S_OK : E_INVALIDARG;
+#endif
 }
 
 static HRESULT WINAPI tables_GetUserString(IMetaDataTables *iface, ULONG idx, ULONG *size, const BYTE **string)
@@ -855,7 +881,15 @@ static HRESULT table_create_enum_from_token_list(IMetaDataTables *iface, enum ta
     {
         /* Use the next row to get the last token. */
         if (FAILED((hr = IMetaDataTables_GetColumn(iface, table, col, row + 1, &row_end)))) return hr;
+#ifdef __LIBERNT__
+        row_end = RidFromToken(row_end);
+        if (row_end)
+            row_end--;
+        else if (FAILED((hr = table_get_num_rows(iface, list_table, &row_end))))
+            return hr;
+#else
         row_end = RidFromToken(row_end) - 1;
+#endif
     }
     /* This is the last row, so the final token can be derived from the number of rows in list_table. */
     else if (FAILED((hr = table_get_num_rows(iface, list_table, &row_end))))
@@ -1887,6 +1921,14 @@ static HRESULT token_memberrefparent_get_type_path(IMetaDataImport *iface, mdTok
             return hr;
         return token_memberrefparent_get_type_path(&impl->IMetaDataImport_iface, parent, path);
     }
+#ifdef __LIBERNT__
+    case mdtTypeSpec:
+        /* TODO: Read the name of the class from the signature */
+        FIXME("Unsupported token: %s\n", debugstr_mdToken(token));
+        return S_FALSE;
+    default:
+        return COR_E_BADIMAGEFORMAT;
+#else
     case mdtModuleRef:
     case mdtTypeSpec:
         FIXME("Unsupported token: %s\n", debugstr_mdToken(token));
@@ -1894,6 +1936,7 @@ static HRESULT token_memberrefparent_get_type_path(IMetaDataImport *iface, mdTok
     default:
         ERR("Unexpected MemberRefParent token: %s\n", debugstr_mdToken(token));
         return S_FALSE;
+#endif
     }
 }
 
@@ -1909,7 +1952,11 @@ static HRESULT token_hascustomattribute_get_name(IMetaDataImport *iface, mdToken
 
     TRACE("(%p, %s, %p, %p)\n", iface, debugstr_mdToken(token), ctor_name, attr_type_path);
 
+#ifdef __LIBERNT__
+    if (type != mdtMemberRef && type != mdtMethodDef) return COR_E_BADIMAGEFORMAT;
+#else
     assert(type == mdtMemberRef || type == mdtMethodDef);
+#endif
 
     if (type == mdtMemberRef)
     {
@@ -1917,7 +1964,11 @@ static HRESULT token_hascustomattribute_get_name(IMetaDataImport *iface, mdToken
 
         hr = IMetaDataTables_GetColumn(&impl->IMetaDataTables_iface, TABLE_MEMBERREF, 0, row, &parent_class);
         if (FAILED(hr)) return hr;
+#ifdef __LIBERNT__
+        if ((hr = token_memberrefparent_get_type_path(iface, parent_class, attr_type_path)) != S_OK) return hr;
+#else
         if (FAILED((hr = token_memberrefparent_get_type_path(iface, parent_class, attr_type_path)))) return hr;
+#endif
         hr = table_get_column_as_string(&impl->IMetaDataTables_iface, TABLE_MEMBERREF, 1, row, ctor_name);
     }
     else /* mdtMethodDef */
@@ -1969,6 +2020,9 @@ static HRESULT WINAPI import_GetCustomAttributeByName(IMetaDataImport *iface, md
             if (FAILED(hr)) goto done;
             hr = token_hascustomattribute_get_name(&impl->IMetaDataImport_iface, type, &cur_ctor_name, &cur_type_path);
             if (FAILED(hr)) goto done;
+#ifdef __LIBERNT__
+            if (hr != S_OK) continue;
+#endif
 
             if (strcmp(COR_CTOR_METHOD_NAME, cur_ctor_name))
             {
@@ -2203,13 +2257,21 @@ HRESULT IMetaDataTables_create_from_file(const WCHAR *path, IMetaDataTables **if
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+HRESULT IMetaDataTables_create_from_data(const BYTE *data, ULONG data_size, BOOL copy, IMetaDataTables **iface)
+#else
 HRESULT IMetaDataTables_create_from_data(const BYTE *data, ULONG data_size, IMetaDataTables **iface)
+#endif
 {
     struct metadata_tables *impl;
     HRESULT hr;
 
     if (!(impl = calloc(1, sizeof(*impl)))) return E_OUTOFMEMORY;
+#ifdef __LIBERNT__
+    if (FAILED((hr = assembly_open_from_data(data, data_size, copy, &impl->assembly))))
+#else
     if (FAILED((hr = assembly_open_from_data(data, data_size, &impl->assembly))))
+#endif
     {
         free(impl);
         return hr;
