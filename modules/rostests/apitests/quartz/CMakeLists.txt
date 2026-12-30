@@ -4,6 +4,7 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 list(APPEND SOURCE
+    AviFrameTime.c
     AudioStreamFormats.c
     AudioStreamStatus.c
     AudioStreamTimes.c

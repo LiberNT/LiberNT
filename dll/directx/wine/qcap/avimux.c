@@ -26,6 +26,9 @@ WINE_DEFAULT_DEBUG_CHANNEL(quartz);
 #define AVISUPERINDEX_ENTRIES 2000
 #define AVISTDINDEX_ENTRIES 4000
 #define ALIGN(x) ((x+1)/2*2)
+#ifdef __LIBERNT__
+#define DEFAULT_FRAME_TIME 333333
+#endif
 
 typedef struct {
     struct strmbase_sink pin;
@@ -34,6 +37,9 @@ typedef struct {
     IQualityControl IQualityControl_iface;
 
     REFERENCE_TIME avg_time_per_frame;
+#ifdef __LIBERNT__
+    REFERENCE_TIME frame_time;
+#endif
     REFERENCE_TIME stop;
     int stream_id;
     LONGLONG stream_time;
@@ -479,7 +485,13 @@ static HRESULT avi_mux_cleanup_stream(struct strmbase_filter *iface)
             return hr;
 
         /* FIXME: set This->avih.dwMaxBytesPerSec value */
+#ifdef __LIBERNT__
+        This->avih.dwMicroSecPerFrame = This->in[0]->frame_time / 10;
+        if(This->avih.dwMicroSecPerFrame)
+            This->avih.dwTotalFrames = (This->stop-This->start) / 10 / This->avih.dwMicroSecPerFrame;
+#else
         This->avih.dwTotalFrames = (This->stop-This->start) / 10 / This->avih.dwMicroSecPerFrame;
+#endif
         hr = out_write(This, &This->avih, sizeof(This->avih));
         if(FAILED(hr))
             return hr;
@@ -590,8 +602,14 @@ static HRESULT avi_mux_init_stream(struct strmbase_filter *iface)
         This->size += sizeof(RIFFLIST) + sizeof(AVISTREAMHEADER) + sizeof(RIFFCHUNK)
                 + This->in[i]->strf->cb + sizeof(This->in[i]->indx_data);
 
+#ifdef __LIBERNT__
+        /* TODO: write the exact rate for frame times that stand for 30000/1001, 24, 15 and 15000/1001 frames per second */
+        This->in[i]->strh.dwScale = This->in[i]->frame_time;
+        This->in[i]->strh.dwRate = 10000000;
+#else
         This->in[i]->strh.dwScale = MulDiv(This->in[i]->avg_time_per_frame, This->interleave, 10000000);
         This->in[i]->strh.dwRate = This->interleave;
+#endif
 
         hr = IMemAllocator_Commit(This->in[i]->pin.pAllocator);
         if(FAILED(hr)) {
@@ -639,7 +657,9 @@ static HRESULT avi_mux_init_stream(struct strmbase_filter *iface)
     This->avih.fcc = ckidMAINAVIHEADER;
     This->avih.cb = sizeof(AVIMAINHEADER) - sizeof(RIFFCHUNK);
     /* TODO: Use first video stream */
+#ifndef __LIBERNT__
     This->avih.dwMicroSecPerFrame = This->in[0]->avg_time_per_frame/10;
+#endif
     This->avih.dwPaddingGranularity = 1;
     This->avih.dwFlags = AVIF_TRUSTCKTYPE | AVIF_HASINDEX;
     if (This->in[0]->strf)
@@ -785,6 +805,11 @@ static HRESULT WINAPI ConfigInterleaving_put_Interleaving(IConfigInterleaving *i
     AviMux *This = impl_from_IConfigInterleaving(iface);
 
     TRACE("(%p)->(%p %p)\n", This, prtInterleave, prtPreroll);
+
+#ifdef __LIBERNT__
+    if(prtInterleave && !*prtInterleave)
+        return E_INVALIDARG;
+#endif
 
     if(prtInterleave)
         This->interleave = *prtInterleave;
@@ -1460,6 +1485,17 @@ static HRESULT WINAPI AviMuxIn_Receive(struct strmbase_sink *base, IMediaSample 
         avimuxin->strh.dwSuggestedBufferSize = ALIGN(size) + sizeof(RIFFCHUNK);
 
     frames_no = 1;
+#ifdef __LIBERNT__
+    if(avimuxin->stop == -1 && !avimuxin->avg_time_per_frame && stop > start) {
+        avimuxin->frame_time = stop - start;
+        avimuxin->strh.dwScale = avimuxin->frame_time;
+    }
+    if(avimuxin->stop!=-1 && start > avimuxin->stop)
+        frames_no += (start - avimuxin->stop + avimuxin->frame_time / 2) / avimuxin->frame_time;
+    avimuxin->stop = stop;
+
+    while(--frames_no > 0) {
+#else
     if(avimuxin->stop!=-1 && start > avimuxin->stop) {
         frames_no += (double)(start - avimuxin->stop) / 10000000
                 * avimuxin->strh.dwRate / avimuxin->strh.dwScale + 0.5;
@@ -1467,6 +1503,7 @@ static HRESULT WINAPI AviMuxIn_Receive(struct strmbase_sink *base, IMediaSample 
     avimuxin->stop = stop;
 
     while(--frames_no) {
+#endif
         /* TODO: store all control frames in one buffer */
         hr = IMemAllocator_GetBuffer(avimuxin->samples_allocator, &sample, NULL, NULL, 0);
         if(FAILED(hr))
@@ -1529,6 +1566,9 @@ static HRESULT avi_mux_sink_connect(struct strmbase_sink *iface, IPin *peer, con
         avimuxin->strh.fccHandler = vih->bmiHeader.biCompression ?
             vih->bmiHeader.biCompression : FCC('D','I','B',' ');
         avimuxin->avg_time_per_frame = vih->AvgTimePerFrame;
+#ifdef __LIBERNT__
+        avimuxin->frame_time = vih->AvgTimePerFrame ? vih->AvgTimePerFrame : DEFAULT_FRAME_TIME;
+#endif
         avimuxin->stop = -1;
 
         req.cBuffers = 32;
