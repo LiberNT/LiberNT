@@ -5030,11 +5030,7 @@ static INT FASTCALL MENU_TrackMenu(PMENU pmenu, UINT wFlags, INT x, INT y,
                   HWND win = mt.CurrentMenu->fFlags & MNF_POPUP ? mt.CurrentMenu->hWnd : NULL;
                   enterIdleSent = TRUE;
                   co_IntSendMessage( UserHMGetHandle(mt.OwnerWnd), WM_ENTERIDLE, MSGF_MENU, (LPARAM) win);
-                  if (mt.TrackFlags & TF_ENDED)
-                  {
-                     ErrorExit = TRUE;
-                     break;
-                  }
+                  continue; /* The owner may have ended the menu or destroyed its window */
                 }
                 co_IntWaitMessage(NULL, 0, 0);
             }
