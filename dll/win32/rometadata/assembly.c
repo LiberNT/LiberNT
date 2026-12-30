@@ -613,7 +613,11 @@ static HRESULT assembly_calculate_table_sizes(assembly_t *assembly, enum table t
             column_size = assembly_heap_idx_size(assembly, column->size.heap);
             break;
         case COLUMN_TABLE_IDX:
+#ifdef __LIBERNT__
+            column_size = assembly_get_table_index_size(assembly, column->size.table);
+#else
             column_size = assembly_get_table_index_size(assembly, table);
+#endif
             break;
         case COLUMN_CODED_IDX:
             column_size = assembly_get_coded_index_size(assembly, &column->size.coded);
