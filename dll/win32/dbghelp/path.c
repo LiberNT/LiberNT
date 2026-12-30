@@ -343,23 +343,66 @@ BOOL WINAPI SymGetSymbolFile(HANDLE hProcess, PCSTR SymPath, PCSTR ImageFile, DW
 /***********************************************************************
  *           MakeSureDirectoryPathExists (DBGHELP.@)
  */
+#ifdef __LIBERNT__
+static char *find_backslash(char *p)
+{
+    while (*p && *p != '\\') p += IsDBCSLeadByte(*p) && p[1] ? 2 : 1;
+    return p;
+}
+
 BOOL WINAPI MakeSureDirectoryPathExists(PCSTR DirPath)
 {
-#ifdef __LIBERNT__
-    char *path;
+    char *path, *p;
+    DWORD attributes;
+    BOOL ret = TRUE;
+
+    if (!DirPath || !*DirPath)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!(path = HeapAlloc(GetProcessHeap(), 0, strlen(DirPath) + 1)))
+    {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    strcpy(path, DirPath);
+
+    p = path;
+    if (p[0] == '\\' && p[1] == '\\')
+    {
+        /* skip \\server\share\ and \\?\C:\ */
+        p = find_backslash(p + 2);
+        if (*p) p = find_backslash(p + 1);
+        if (*p) p++;
+    }
+    else if (p[1] == ':')
+    {
+        p += 2;
+        if (*p == '\\') p++;
+    }
+
+    for (p = find_backslash(p); ret && *p; p = find_backslash(p + 1))
+    {
+        *p = 0;
+        attributes = GetFileAttributesA(path);
+        if (attributes == INVALID_FILE_ATTRIBUTES)
+            ret = CreateDirectoryA(path, NULL) || GetLastError() == ERROR_ALREADY_EXISTS;
+        else
+            ret = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        *p = '\\';
+    }
+
+    HeapFree(GetProcessHeap(), 0, path);
+    return ret;
+}
 #else
+BOOL WINAPI MakeSureDirectoryPathExists(PCSTR DirPath)
+{
     char path[MAX_PATH];
-#endif
     const char *p = DirPath;
     int  n;
 
-#ifdef __LIBERNT__
-    if (!(path = HeapAlloc(GetProcessHeap(), 0, strlen(DirPath) + 1)))
-    {
-       SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-       return FALSE;
-    }
-#endif
     if (p[0] && p[1] == ':') p += 2;
     while (*p == '\\') p++; /* skip drive root */
     while ((p = strchr(p, '\\')) != NULL)
@@ -369,24 +412,15 @@ BOOL WINAPI MakeSureDirectoryPathExists(PCSTR DirPath)
        path[n] = '\0';
        if( !CreateDirectoryA(path, NULL)            &&
            (GetLastError() != ERROR_ALREADY_EXISTS))
-#ifdef __LIBERNT__
-       {
-           HeapFree(GetProcessHeap(), 0, path);
            return FALSE;
-       }
-#else
-           return FALSE;
-#endif
        p++;
     }
-#ifdef __LIBERNT__
-    HeapFree(GetProcessHeap(), 0, path);
-#endif
     if (GetLastError() == ERROR_ALREADY_EXISTS)
        SetLastError(ERROR_SUCCESS);
 
     return TRUE;
 }
+#endif
 
 /******************************************************************
  *		SymMatchFileNameW (DBGHELP.@)

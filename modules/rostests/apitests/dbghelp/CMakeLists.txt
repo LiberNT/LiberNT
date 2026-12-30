@@ -9,6 +9,7 @@ list(APPEND SOURCE
     LegacyHelpers.c
     LongImageName.c
     LongPaths.c
+    MakePath.c
     MiniDumpModules.c
     MiniDumpSelf.c
     MiniDumpSnapshot.c

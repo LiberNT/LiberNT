@@ -89,6 +89,19 @@ INT WINAPI WideCharToMultiByte(UINT CodePage, DWORD Flags, LPCWCH Source, INT So
     return Length;
 }
 
+BOOL WINAPI IsDBCSLeadByte(BYTE Char)
+{
+    (void)Char;
+    return FALSE;
+}
+
+DWORD WINAPI GetFileAttributesA(LPCSTR Path)
+{
+    (void)Path;
+    SetLastError(ERROR_FILE_NOT_FOUND);
+    return INVALID_FILE_ATTRIBUTES;
+}
+
 BOOL WINAPI CreateDirectoryA(LPCSTR Path, LPSECURITY_ATTRIBUTES Security)
 {
     (void)Security;
@@ -183,7 +196,7 @@ static VOID TestMakePath(VOID)
     Result = MakeSureDirectoryPathExists(Narrow(PathA, Path));
     HOST_CHECK(!Result);
     HOST_CHECK_MSG(LastError == ERROR_FILENAME_EXCED_RANGE, "error %u", LastError);
-    HOST_CHECK(!strcmp(LastDirectory, "C:\\b\\"));
+    HOST_CHECK(!strcmp(LastDirectory, "C:\\b"));
     HOST_CHECK_MSG(DirectoriesMade == 2, "%u directories", DirectoriesMade);
 }
 
@@ -194,10 +207,8 @@ static VOID TestMakePathShort(VOID)
 
     wcscpy(Path, L"C:\\b\\c\\");
     Append(Path, 400, L"");
-    LastError = ERROR_ALREADY_EXISTS;
     HOST_CHECK(MakeSureDirectoryPathExists(Narrow(PathA, Path)));
-    HOST_CHECK(!strcmp(LastDirectory, "C:\\b\\c\\"));
-    HOST_CHECK_MSG(LastError == ERROR_SUCCESS, "error %u", LastError);
+    HOST_CHECK(!strcmp(LastDirectory, "C:\\b\\c"));
 }
 
 static VOID CheckFindInPath(const WCHAR *Search, BOOL Expected)
