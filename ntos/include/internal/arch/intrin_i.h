@@ -31,6 +31,8 @@
 #include <internal/arm64/intrin_i.h>
 #elif defined(_M_RISCV64)
 #include <internal/riscv64/intrin_i.h>
+#elif defined(_M_LOONGARCH64) || defined(__loongarch64) || defined(__loongarch64__)
+#include <internal/loongarch64/intrin_i.h>
 #elif defined(_M_ARM)
 #include <internal/arm/intrin_i.h>
 #else

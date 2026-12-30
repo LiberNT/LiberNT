@@ -681,6 +681,9 @@
 @ stdcall KeInsertQueueDpc(ptr ptr ptr)
 @ stdcall KeInvalidateAllCaches()
 @ stdcall KeIpiGenericCall(ptr ptr)
+@ stdcall -arch=loongarch64 KiLa64CopyFromUser(ptr ptr int64)
+@ stdcall -arch=loongarch64 KiLa64CopyToUser(ptr ptr int64)
+@ stdcall -arch=loongarch64 KiLa64SendSoftwareInterrupt(int64 long)
 @ stdcall KeIsAttachedProcess()
 @ stdcall KeIsExecutingDpc()
 @ stdcall KeIsWaitListEmpty(ptr)
@@ -699,16 +702,16 @@
 @ stdcall KeQueryMaximumProcessorCount()
 @ stdcall KeQueryMaximumProcessorCountEx(long)
 @ stdcall KeQueryHighestNodeNumber()
-@ stdcall -arch=win32,riscv64 KeQueryInterruptTime()
+@ stdcall -arch=win32,riscv64,loongarch64 KeQueryInterruptTime()
 @ stdcall KeQueryInterruptTimePrecise(ptr)
 ;@ cdecl -arch=x86_64,arm64 KeQueryMultiThreadProcessorSet
 ;@ cdecl -arch=x86_64,arm64 KeQueryPrcbAddress
 @ stdcall KeQueryPriorityThread(ptr)
 @ stdcall KeQueryRuntimeThread(ptr ptr)
 @ stdcall -arch=x86_64,riscv64 KeQueryPerformanceCounter(ptr) hal.KeQueryPerformanceCounter
-@ stdcall -arch=win32,riscv64 KeQuerySystemTime(ptr)
+@ stdcall -arch=win32,riscv64,loongarch64 KeQuerySystemTime(ptr)
 @ stdcall -version=0x602+ KeQuerySystemTimePrecise(ptr)
-@ stdcall -arch=win32,riscv64 KeQueryTickCount(ptr)
+@ stdcall -arch=win32,riscv64,loongarch64 KeQueryTickCount(ptr)
 @ stdcall KeQueryTimeIncrement()
 @ cdecl -arch=win64 KeRaiseIrqlToDpcLevel() KxRaiseIrqlToDpcLevel
 @ stdcall -arch=ppc KeRaiseIrqlToDpcLevel()
@@ -1826,8 +1829,8 @@
 @ stdcall -arch=arm __rt_srsh()
 
 ; HAL dependencies
-@ stdcall -arch=arm64,riscv64,ppc KfLowerIrql(long)
-@ stdcall -arch=arm64,riscv64,ppc KeGetCurrentIrql()
+@ stdcall -arch=arm64,riscv64,ppc,loongarch64 KfLowerIrql(long)
+@ stdcall -arch=arm64,riscv64,ppc,loongarch64 KeGetCurrentIrql()
 @ stdcall -arch=x86_64 KeGetCurrentIrql() KxGetCurrentIrql
 ; ARM64 SMP diagnostics (smpdbg) recorders, called from the HAL
 @ stdcall -arch=arm64 SmpDbgTimerBegin(long long)
@@ -2560,7 +2563,7 @@
 @ stdcall -arch=win64 KeInitializeEnumerationContext(ptr ptr)
 @ stdcall -arch=win64 KeInitializeEnumerationContextFromAffinity(ptr long int64)
 @ stdcall -arch=win64 KeInitializeEnumerationContextFromGroup(ptr ptr)
-@ stdcall -arch=arm64,riscv64 KeInitializeSecondaryInterruptServices()
+@ stdcall -arch=arm64,riscv64,loongarch64 KeInitializeSecondaryInterruptServices()
 @ stdcall -arch=arm64 KeInitializeTimer2(ptr ptr ptr long)
 @ stdcall KeInitializeTriageDumpDataArray(ptr long)
 @ stdcall -arch=win64 KeInterlockedClearProcessorAffinityEx(ptr long)
