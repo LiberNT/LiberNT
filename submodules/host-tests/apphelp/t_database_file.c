@@ -451,6 +451,54 @@ static void TestData(void)
     CheckBalance("data");
 }
 
+static void TestCutValues(void)
+{
+    static const struct { DWORD Type; TAG Tag; DWORD Size; } Kinds[] =
+    {
+        { REG_DWORD, TAG_DATA_DWORD, sizeof(DWORD) }, { REG_QWORD, TAG_DATA_QWORD, sizeof(QWORD) },
+    };
+    QWORD Value;
+    DWORD Type, Size;
+    ULONG Table, List;
+    PDB Database;
+
+    for (ULONG n = 0; n < ARRAYSIZE(Kinds); ++n)
+    {
+        for (DWORD Present = 0; Present < Kinds[n].Size; ++Present)
+        {
+            BuildImage(3);
+            ImageSize = 12;
+            Table = Begin(TAG_STRINGTABLE);
+            PutString(TAG_STRINGTABLE_ITEM, L"CUT");
+            End(Table);
+            List = Begin(TAG_DATA);
+            PutName(6);
+            PutTag(TAG_DATA_VALUETYPE);
+            PutDword(Kinds[n].Type);
+            PutTag(Kinds[n].Tag);
+            Value = 0x1122334455667788ULL;
+            Put(&Value, Present);
+            End(List);
+
+            Database = SdbOpenDatabase(L"C:\\a.sdb", DOS_PATH);
+            HOST_CHECK(Database != NULL);
+            if (!Database)
+                continue;
+            Value = ~0ULL;
+            Size = sizeof(Value);
+            Type = 0;
+            HOST_CHECK_MSG(SdbQueryDataExTagID(Database, TAGID_ROOT, L"CUT", &Type, &Value, &Size, NULL) == ERROR_SUCCESS,
+                           "type %u with %u bytes: the query fails", Kinds[n].Type, Present);
+            HOST_CHECK_MSG(Type == Kinds[n].Type && Size == Kinds[n].Size, "type %u with %u bytes: type %u, %u bytes",
+                           Kinds[n].Type, Present, Type, Size);
+            HOST_CHECK_MSG(Value == (Kinds[n].Size == sizeof(Value) ? 0 : ~0ULL << 32), "type %u with %u bytes: value %llx",
+                           Kinds[n].Type, Present, (unsigned long long)Value);
+            SdbCloseDatabase(Database);
+        }
+    }
+    CheckBalance("cut values");
+}
+
 static void TestNames(void)
 {
     static const struct { TAG Tag; PCWSTR Name; } Cases[] =
@@ -503,6 +551,7 @@ int main(void)
     TestOpen();
     TestMap();
     TestData();
+    TestCutValues();
     TestNames();
     TestWrite();
     SdbpHeapDeinit();

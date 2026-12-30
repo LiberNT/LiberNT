@@ -559,6 +559,7 @@ DWORD WINAPI SdbQueryDataExTagID(
     DWORD Type, Size, BufferSize;
     TAGID Data, Value;
     PCWSTR Text = NULL;
+    QWORD Number = 0;
     TAG ValueTag;
 
     /* TODO: a missing name asks for the list of all names, a name can hold a path of nested entries */
@@ -614,9 +615,15 @@ DWORD WINAPI SdbQueryDataExTagID(
         if (!Text)
             return ERROR_INTERNAL_DB_CORRUPTION;
     }
+    else if (Type == REG_DWORD)
+    {
+        Number = SdbReadDWORDTag(pdb, Value, 0);
+        Size = sizeof(DWORD);
+    }
     else
     {
-        Size = SdbGetTagDataSize(pdb, Value);
+        Number = SdbReadQWORDTag(pdb, Value, 0);
+        Size = sizeof(QWORD);
     }
 
     if (!lpcbBufferSize)
@@ -633,7 +640,7 @@ DWORD WINAPI SdbQueryDataExTagID(
     if (Text)
         StringCbCopyNW(lpBuffer, BufferSize, Text, Size);
     else
-        SdbpReadData(pdb, lpBuffer, Value + sizeof(TAG), Size);
+        memcpy(lpBuffer, &Number, Size);
     return ERROR_SUCCESS;
 }
 

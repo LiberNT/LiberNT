@@ -15,6 +15,10 @@
 #define TAG_NAME                0x6001
 #define TAG_LIST                0x7001
 #define TAG_LIST_ITEM           0x700b
+#define TAG_DATA                0x700f
+#define TAG_DATA_VALUETYPE      0x4018
+#define TAG_DATA_DWORD          0x4019
+#define TAG_DATA_QWORD          0x5007
 #define TAG_STRINGTABLE         0x7801
 #define TAG_STRINGTABLE_ITEM    0x8801
 #define TAG_BINARY              0x9004
@@ -29,6 +33,7 @@ typedef TAGID (WINAPI *GET_NEXT_CHILD)(PVOID, TAGID, TAGID);
 typedef BOOL (WINAPI *READ_STRING_TAG)(PVOID, TAGID, LPWSTR, DWORD);
 typedef LPWSTR (WINAPI *GET_STRING_TAG_PTR)(PVOID, TAGID);
 typedef BOOL (WINAPI *READ_BINARY_TAG)(PVOID, TAGID, PBYTE, DWORD);
+typedef DWORD (WINAPI *QUERY_DATA)(PVOID, TAGID, LPCWSTR, LPDWORD, LPVOID, LPDWORD, TAGID *);
 
 static OPEN_DATABASE OpenDatabase;
 static CLOSE_DATABASE CloseDatabase;
@@ -37,6 +42,7 @@ static GET_NEXT_CHILD GetNextChild;
 static READ_STRING_TAG ReadStringTag;
 static GET_STRING_TAG_PTR GetStringTagPtr;
 static READ_BINARY_TAG ReadBinaryTag;
+static QUERY_DATA QueryData;
 
 static BYTE Image[512];
 static ULONG ImageSize;
@@ -215,6 +221,50 @@ static VOID TestBinary(VOID)
     CloseDatabase(Database);
 }
 
+static VOID TestCutValues(VOID)
+{
+    static const struct { DWORD Type; WORD Tag; DWORD Size; } Kinds[] =
+    {
+        { REG_DWORD, TAG_DATA_DWORD, sizeof(DWORD) }, { REG_QWORD, TAG_DATA_QWORD, sizeof(ULONGLONG) },
+    };
+    ULONGLONG Value;
+    DWORD Type, Size, Present, Result;
+    TAGID List;
+    PVOID Database;
+    ULONG n;
+
+    for (n = 0; n < _countof(Kinds); ++n)
+    {
+        for (Present = 0; Present < Kinds[n].Size; ++Present)
+        {
+            Begin();
+            PutStringTable();
+            List = PutDword(TAG_DATA, 0);
+            PutDword(TAG_NAME, HEAD_SIZE);
+            PutDword(TAG_DATA_VALUETYPE, Kinds[n].Type);
+            Put(&Kinds[n].Tag, sizeof(WORD));
+            Value = 0x1122334455667788ULL;
+            Put(&Value, Present);
+            End(List);
+            Database = Load();
+            if (!Database)
+                continue;
+            Value = ~0ULL;
+            Size = sizeof(Value);
+            Type = REG_NONE;
+            Result = QueryData(Database, 0, L"text", &Type, &Value, &Size, NULL);
+            ok(Result == ERROR_SUCCESS, "Type %lu with %lu bytes: error %lu\n", Kinds[n].Type, Present, Result);
+            ok(Type == Kinds[n].Type && Size == Kinds[n].Size, "Type %lu with %lu bytes: type %lu, %lu bytes\n",
+               Kinds[n].Type, Present, Type, Size);
+            /* The bytes behind the number are not defined */
+            ok((DWORD)Value == 0, "Type %lu with %lu bytes: value %I64x\n", Kinds[n].Type, Present, Value);
+            ok(Kinds[n].Size < sizeof(Value) || Value >> 32 == 0, "Type %lu with %lu bytes: value %I64x\n",
+               Kinds[n].Type, Present, Value);
+            CloseDatabase(Database);
+        }
+    }
+}
+
 static VOID RunGuarded(VOID (*Test)(VOID), PCSTR Name)
 {
     NTSTATUS Status = STATUS_SUCCESS;
@@ -243,7 +293,9 @@ START_TEST(DamagedDatabase)
     ReadStringTag = (READ_STRING_TAG)GetProcAddress(Library, "SdbReadStringTag");
     GetStringTagPtr = (GET_STRING_TAG_PTR)GetProcAddress(Library, "SdbGetStringTagPtr");
     ReadBinaryTag = (READ_BINARY_TAG)GetProcAddress(Library, "SdbReadBinaryTag");
-    if (!OpenDatabase || !CloseDatabase || !GetFirstChild || !GetNextChild || !ReadStringTag || !GetStringTagPtr || !ReadBinaryTag)
+    QueryData = (QUERY_DATA)GetProcAddress(Library, "SdbQueryDataExTagID");
+    if (!OpenDatabase || !CloseDatabase || !GetFirstChild || !GetNextChild || !ReadStringTag || !GetStringTagPtr || !ReadBinaryTag ||
+        !QueryData)
     {
         skip("The functions are missing\n");
         return;
@@ -254,5 +306,6 @@ START_TEST(DamagedDatabase)
     RunGuarded(TestChildren, "children");
     RunGuarded(TestStrings, "strings");
     RunGuarded(TestBinary, "binary data");
+    RunGuarded(TestCutValues, "cut values");
     DeleteFileW(FileName);
 }
