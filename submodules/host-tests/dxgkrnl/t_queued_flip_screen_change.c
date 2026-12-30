@@ -36,7 +36,7 @@ static DXGKRNL_DEVICE Device, OtherDevice;
 static DXGKP_DISPLAY_BRIDGE Bridge;
 static DXGKP_WIN32K_SESSION Session;
 static DXGKVMM_ALLOCATION Buffer, OtherBuffer, Primaries[2], Shadow;
-static ULONG Work, OtherWork, Ran, Ended, OtherEnded, Resolved, Repaints;
+static ULONG Work, OtherWork, Ran, Ended, OtherEnded, Released, OtherReleased, Resolved, Repaints;
 static NTSTATUS EndStatus, OtherEndStatus, OtherResult = STATUS_INVALID_DEVICE_STATE;
 static const char *Case = "start";
 
@@ -281,7 +281,13 @@ NTSTATUS DxgkDeviceWorkActivate(PDXGKRNL_DEVICE_WORK Item)
     return STATUS_SUCCESS;
 }
 
-VOID DxgkDeviceWorkDestroy(PDXGKRNL_DEVICE_WORK Item) { }
+VOID DxgkDeviceWorkDestroy(PDXGKRNL_DEVICE_WORK Item)
+{
+    if (Item == (PDXGKRNL_DEVICE_WORK)&Work)
+        ++Released;
+    if (Item == (PDXGKRNL_DEVICE_WORK)&OtherWork)
+        ++OtherReleased;
+}
 
 VOID DxgkDeviceCompletePresent(PDXGKRNL_DEVICE d, PDXGKRNL_DEVICE_WORK Item, NTSTATUS Status)
 {
@@ -397,7 +403,7 @@ static VOID Begin(const char *Name)
     Case = Name;
     Change(NewVidPn(3));
     HostRunWorkItems();
-    Ran = Ended = OtherEnded = Repaints = Waits = 0;
+    Ran = Ended = OtherEnded = Released = OtherReleased = Repaints = Waits = 0;
     EndStatus = OtherEndStatus = STATUS_PENDING;
 }
 
@@ -1160,6 +1166,69 @@ static VOID CheckOwnResult(VOID)
     ExpectRan();
 }
 
+static VOID ResumeQueues(VOID) { DxgkPresentResume(&Adapter); }
+
+static VOID CloseSubmissions(VOID) { InterlockedExchange(&Adapter.SubmitDmaStopping, 1); }
+
+static VOID CancelStopped(VOID) { DxgkPresentCancelAllStopped(&Adapter); DxgkPresentResume(&Adapter); }
+
+static VOID OpenSubmissions(VOID)
+{
+    DxgkAcquireLevel3Transition(&Adapter);
+    InterlockedExchange(&Adapter.SubmitDmaStopping, 0);
+    DxgkReleaseLevel3Transition(&Adapter);
+}
+
+static VOID LoseBothDevices(VOID)
+{
+    InterlockedExchange(&Device.ExecutionState, D3DKMT_DEVICEEXECUTION_RESET);
+    InterlockedExchange(&OtherDevice.ExecutionState, D3DKMT_DEVICEEXECUTION_RESET);
+    DxgkPresentResume(&Adapter);
+}
+
+static VOID CancelBothDevices(VOID)
+{
+    DxgkPresentResume(&Adapter);
+    HOST_CHECK(DxgkpCancelQueuedPresents(&Adapter, &Device, NULL) == 1);
+    HOST_CHECK(DxgkpCancelQueuedPresents(&Adapter, &OtherDevice, NULL) == 1);
+}
+
+/* What a call reports as accepted ends on every way out of a stop, on a source that gets no refresh */
+static VOID CheckAcceptedEnds(VOID)
+{
+    static const struct { PCSTR Name; VOID (*Stop)(VOID); VOID (*Leave)(VOID); ULONG Runs; } Ways[] =
+    {
+        { "accepted flips, the adapter resumes", StopTheQueues, ResumeQueues, 1 },
+        { "accepted flips, the adapter powers down", StopTheQueues, CancelStopped, 0 },
+        { "accepted flips, a transition ends", CloseSubmissions, OpenSubmissions, 1 },
+        { "accepted flips, both devices are lost", StopTheQueues, LoseBothDevices, 1 },
+        { "accepted flips, both devices are destroyed", StopTheQueues, CancelBothDevices, 0 },
+    };
+    DXGKRNL_PRESENT_ENTRY Entry;
+    NTSTATUS Status;
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Ways); ++Index)
+    {
+        Begin(Ways[Index].Name);
+        HOST_CHECK(Send(FromOther(NewEntry(1))) == STATUS_SUCCESS);
+        Change(NewVidPn(1));
+        Entry = NewEntry(1);
+        OnceQueued = Ways[Index].Stop;
+        Status = Send(Entry);
+        HOST_CHECK_MSG(OnceQueued == NULL && Status == STATUS_SUCCESS, "%s: the flip returns 0x%08X", Case, Status);
+        HostRunWorkItems();
+        HOST_CHECK_MSG(Queue(1)->Count == 2 && Released == 0 && OtherReleased == 0, "%s: a present ends during the stop", Case);
+        Ways[Index].Leave();
+        HostRunWorkItems();
+        /* A present that is cancelled gives back its work item without a result */
+        HOST_CHECK_MSG(Released == 1 && Ended == Ways[Index].Runs, "%s: the flip is released %u and ended %u times", Case, Released, Ended);
+        HOST_CHECK_MSG(OtherReleased == 1 && OtherEnded == Ways[Index].Runs, "%s: the other flip is released %u and ended %u times", Case, OtherReleased, OtherEnded);
+        CheckIdle();
+        Device.ExecutionState = OtherDevice.ExecutionState = D3DKMT_DEVICEEXECUTION_ACTIVE;
+    }
+}
+
 static VOID CheckTeardown(VOID)
 {
     Begin("device destroyed");
@@ -1259,6 +1328,7 @@ int main(void)
     CheckRunningChange();
     CheckForeignFlip();
     CheckOwnResult();
+    CheckAcceptedEnds();
     CheckTeardown();
     CheckSubmittedFlips();
     CheckDisplayOnly();
