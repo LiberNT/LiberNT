@@ -1243,6 +1243,28 @@ SQLRETURN WINAPI SQLColumns(SQLHSTMT StatementHandle, SQLCHAR *CatalogName, SQLS
     return ret;
 }
 
+#ifdef __LIBERNT__
+static SQLWCHAR *strndupAW( const SQLCHAR *str, SQLSMALLINT len )
+{
+    if (!str || (len < 0 && len != SQL_NTS)) return NULL;
+    return strnAtoW( str, len == SQL_NTS ? len : (int)strnlen( (const char *)str, len ) );
+}
+
+static SQLWCHAR *strndupW( const SQLWCHAR *str, SQLSMALLINT len )
+{
+    SQLWCHAR *ret;
+    SIZE_T count;
+
+    if (!str || (len < 0 && len != SQL_NTS)) return NULL;
+    count = len == SQL_NTS ? wcslen( str ) : wcsnlen( str, len );
+    if ((ret = malloc( (count + 1) * sizeof(WCHAR) )))
+    {
+        memcpy( ret, str, count * sizeof(WCHAR) );
+        ret[count] = 0;
+    }
+    return ret;
+}
+#else
 static WCHAR *strdupAW( const char *src )
 {
     int len;
@@ -1252,6 +1274,7 @@ static WCHAR *strdupAW( const char *src )
     if ((dst = malloc( len * sizeof(*dst) ))) MultiByteToWideChar( CP_ACP, 0, src, -1, dst, len );
     return dst;
 }
+#endif
 
 static HKEY open_sources_key( HKEY root )
 {
@@ -1721,7 +1744,11 @@ SQLRETURN WINAPI SQLConnect(SQLHDBC ConnectionHandle, SQLCHAR *ServerName, SQLSM
                             SQLSMALLINT NameLength3)
 {
     struct connection *con = (struct connection *)lock_object( ConnectionHandle, SQL_HANDLE_DBC );
+#ifdef __LIBERNT__
+    WCHAR *filename = NULL, *servername = NULL;
+#else
     WCHAR *filename = NULL, *servername = strdupAW( (const char *)ServerName );
+#endif
     SQLRETURN ret = SQL_ERROR;
 
     TRACE("(ConnectionHandle %p, ServerName %s, NameLength1 %d, UserName %s, NameLength2 %d, Authentication %s,"
@@ -1731,6 +1758,9 @@ SQLRETURN WINAPI SQLConnect(SQLHDBC ConnectionHandle, SQLCHAR *ServerName, SQLSM
 
     if (!con) return SQL_INVALID_HANDLE;
 
+#ifdef __LIBERNT__
+    servername = strndupAW( ServerName, NameLength1 );
+#endif
     if (!(filename = get_driver_filename_from_source( servername )))
     {
         WARN( "can't find driver filename\n" );
@@ -4798,6 +4828,108 @@ SQLRETURN WINAPI SQLTransact(SQLHENV EnvironmentHandle, SQLHDBC ConnectionHandle
     return ret;
 }
 
+#ifdef __LIBERNT__
+static const WCHAR *skip_blanks( const WCHAR *str )
+{
+    while (*str == ' ' || (*str >= '\t' && *str <= '\r')) str++;
+    return str;
+}
+
+/* Returns the end of a value, NULL if something follows its closing brace */
+static const WCHAR *find_value_end( const WCHAR *value, const WCHAR **next )
+{
+    const WCHAR *p;
+
+    if (*value == '{')
+    {
+        for (p = value + 1; *p; p++)
+        {
+            if (*p != '}') continue;
+            if (p[1] == '}') p++;
+            else break;
+        }
+        if (*p)
+        {
+            *next = skip_blanks( p + 1 );
+            return !**next || **next == ';' ? p + 1 : NULL;
+        }
+    }
+    else
+        for (p = value; *p && *p != ';';) p++;
+    *next = p;
+    return p;
+}
+
+static WCHAR *append_part( WCHAR *dst, const WCHAR *str, SIZE_T len )
+{
+    memcpy( dst, str, len * sizeof(WCHAR) );
+    return dst + len;
+}
+
+/* Finds the driver of a connection string and returns the string that the driver gets */
+/* TODO: FILEDSN and SAVEFILE */
+static WCHAR *read_connect_string( const WCHAR *str, WCHAR **filename )
+{
+    enum { DSN, DRIVER, UID, PWD, COUNT };
+    static const WCHAR * const keywords[COUNT] = { L"DSN", L"DRIVER", L"UID", L"PWD" };
+    WCHAR *values[COUNT] = { NULL }, *others = NULL, *others_end, *ret = NULL, *ptr, *driver;
+    const WCHAR *p = str, *value, *end;
+    SIZE_T size, len;
+    UINT32 i;
+
+    *filename = NULL;
+    if (!str) return NULL;
+    /* Two braces, a semicolon and the terminator are added at most */
+    size = wcslen( str ) + 4;
+    if (!(others = others_end = malloc( size * sizeof(WCHAR) ))) return NULL;
+    for (;;)
+    {
+        while (*p == ';' || p != skip_blanks( p )) p++;
+        if (!(value = wcschr( p, '=' ))) break;
+        len = value++ - p;
+        for (i = 0; i < COUNT; i++) if (len == wcslen( keywords[i] ) && !wcsnicmp( p, keywords[i], len )) break;
+        str = p;
+        if (!(end = find_value_end( value, &p ))) goto done;
+        if (i == COUNT)
+        {
+            others_end = append_part( others_end, str, end - str );
+            *others_end++ = ';';
+        }
+        else if (i != DSN || values[DSN] || !values[DRIVER])
+        {
+            /* The last one counts */
+            free( values[i] );
+            if (!(values[i] = malloc( (end - value + 1) * sizeof(WCHAR) ))) goto done;
+            *append_part( values[i], value, end - value ) = 0;
+        }
+    }
+
+    if ((driver = values[DRIVER]) && *driver == '{' && driver[wcslen( driver ) - 1] == '}')
+    {
+        driver[wcslen( driver ) - 1] = 0;
+        driver++;
+    }
+    *filename = values[DSN] ? get_driver_filename_from_source( values[DSN] ) : get_driver_filename_from_name( driver );
+    if (!*filename || !(ret = ptr = malloc( size * sizeof(WCHAR) ))) goto done;
+    for (i = 0; i < COUNT; i++)
+    {
+        if (!values[i]) continue;
+        ptr = append_part( ptr, keywords[i], wcslen( keywords[i] ) );
+        *ptr++ = '=';
+        if (i == DRIVER) *ptr++ = '{';
+        value = i == DRIVER ? driver : values[i];
+        ptr = append_part( ptr, value, wcslen( value ) );
+        if (i == DRIVER) *ptr++ = '}';
+        *ptr++ = ';';
+    }
+    *append_part( ptr, others, others_end - others ) = 0;
+
+done:
+    for (i = 0; i < COUNT; i++) free( values[i] );
+    free( others );
+    return ret;
+}
+#else
 struct attribute
 {
     WCHAR *name;
@@ -4935,6 +5067,7 @@ static WCHAR *build_connect_string( struct attribute_list *list )
     *ptr = 0;
     return ret;
 }
+#endif
 
 static SQLRETURN browse_connect_win32_a( struct connection *con, SQLCHAR *in_conn_str, SQLSMALLINT inlen,
                                          SQLCHAR *out_conn_str, SQLSMALLINT buflen, SQLSMALLINT *outlen )
@@ -4987,10 +5120,15 @@ SQLRETURN WINAPI SQLBrowseConnect(SQLHDBC ConnectionHandle, SQLCHAR *InConnectio
                                   SQLCHAR *OutConnectionString, SQLSMALLINT BufferLength, SQLSMALLINT *StringLength2)
 {
     struct connection *con = (struct connection *)lock_object( ConnectionHandle, SQL_HANDLE_DBC );
+#ifdef __LIBERNT__
+    WCHAR *filename = NULL, *connect_string = NULL, *strW = NULL;
+    SQLCHAR *strA = NULL;
+#else
     const WCHAR *datasource, *drivername = NULL;
     WCHAR *filename = NULL, *connect_string = NULL, *strW = strdupAW( (const char *)InConnectionString );
     SQLCHAR *strA = NULL;
     struct attribute_list attrs;
+#endif
     SQLRETURN ret = SQL_ERROR;
 
     TRACE("(ConnectionHandle %p, InConnectionString %s, StringLength1 %d, OutConnectionString %p, BufferLength, %d, "
@@ -4999,6 +5137,16 @@ SQLRETURN WINAPI SQLBrowseConnect(SQLHDBC ConnectionHandle, SQLCHAR *InConnectio
 
     if (!con) return SQL_INVALID_HANDLE;
 
+#ifdef __LIBERNT__
+    strW = strndupAW( InConnectionString, StringLength1 );
+    if (!(connect_string = read_connect_string( strW, &filename )) ||
+        !(strA = (SQLCHAR *)strdupWA( connect_string )))
+    {
+        WARN( "can't find the driver\n" );
+        goto done;
+    }
+    StringLength1 = strlen( (const char *)strA );
+#else
     if (parse_connect_string( &attrs, strW ) || !(connect_string = build_connect_string( &attrs )) ||
         !(strA = (SQLCHAR *)strdupWA( connect_string ))) goto done;
 
@@ -5013,6 +5161,7 @@ SQLRETURN WINAPI SQLBrowseConnect(SQLHDBC ConnectionHandle, SQLCHAR *InConnectio
         WARN( "can't find driver filename\n" );
         goto done;
     }
+#endif
 
     if (!SUCCESS((ret = prepare_connection( filename, con )))) goto done;
     if (con->hdr.win32_handle)
@@ -5024,7 +5173,9 @@ done:
     free( strA );
     free( strW );
     free( connect_string );
+#ifndef __LIBERNT__
     free_attribute_list( &attrs );
+#endif
     free( filename );
 
     TRACE("Returning %d\n", ret);
@@ -6124,10 +6275,15 @@ SQLRETURN WINAPI SQLDriverConnect(SQLHDBC ConnectionHandle, SQLHWND WindowHandle
                                   SQLSMALLINT *Length2, SQLUSMALLINT DriverCompletion)
 {
     struct connection *con = (struct connection *)lock_object( ConnectionHandle, SQL_HANDLE_DBC );
+#ifdef __LIBERNT__
+    WCHAR *filename = NULL, *connect_string = NULL, *strW = NULL;
+    SQLCHAR *strA = NULL;
+#else
     const WCHAR *datasource, *drivername = NULL;
     WCHAR *filename = NULL, *connect_string = NULL, *strW = strdupAW( (const char *)InConnectionString );
     SQLCHAR *strA = NULL;
     struct attribute_list attrs;
+#endif
     SQLRETURN ret = SQL_ERROR;
 
     TRACE("(ConnectionHandle %p, WindowHandle %p, InConnectionString %s, Length %d, OutConnectionString %p,"
@@ -6137,6 +6293,16 @@ SQLRETURN WINAPI SQLDriverConnect(SQLHDBC ConnectionHandle, SQLHWND WindowHandle
 
     if (!con) return SQL_INVALID_HANDLE;
 
+#ifdef __LIBERNT__
+    strW = strndupAW( InConnectionString, Length );
+    if (!(connect_string = read_connect_string( strW, &filename )) ||
+        !(strA = (SQLCHAR *)strdupWA( connect_string )))
+    {
+        WARN( "can't find the driver\n" );
+        goto done;
+    }
+    Length = SQL_NTS;
+#else
     if (parse_connect_string( &attrs, strW ) || !(connect_string = build_connect_string( &attrs )) ||
         !(strA = (SQLCHAR *)strdupWA( connect_string ))) goto done;
 
@@ -6151,6 +6317,7 @@ SQLRETURN WINAPI SQLDriverConnect(SQLHDBC ConnectionHandle, SQLHWND WindowHandle
         WARN( "can't find driver filename\n" );
         goto done;
     }
+#endif
 
     if (!SUCCESS((ret = prepare_connection( filename, con )))) goto done;
     if (con->hdr.win32_handle)
@@ -6168,7 +6335,9 @@ done:
     free( strA );
     free( strW );
     free( connect_string );
+#ifndef __LIBERNT__
     free_attribute_list( &attrs );
+#endif
     free( filename );
 
     TRACE("Returning %d\n", ret);
@@ -6343,7 +6512,11 @@ SQLRETURN WINAPI SQLConnectW(SQLHDBC ConnectionHandle, SQLWCHAR *ServerName, SQL
                              SQLSMALLINT NameLength3)
 {
     struct connection *con = (struct connection *)lock_object( ConnectionHandle, SQL_HANDLE_DBC );
+#ifdef __LIBERNT__
+    WCHAR *filename, *servername;
+#else
     WCHAR *filename;
+#endif
     SQLRETURN ret = SQL_ERROR;
 
     TRACE("(ConnectionHandle %p, ServerName %s, NameLength1 %d, UserName %s, NameLength2 %d, Authentication %s,"
@@ -6353,7 +6526,14 @@ SQLRETURN WINAPI SQLConnectW(SQLHDBC ConnectionHandle, SQLWCHAR *ServerName, SQL
 
     if (!con) return SQL_INVALID_HANDLE;
 
+#ifdef __LIBERNT__
+    servername = strndupW( ServerName, NameLength1 );
+    filename = get_driver_filename_from_source( servername );
+    free( servername );
+    if (!filename)
+#else
     if (!(filename = get_driver_filename_from_source( ServerName )))
+#endif
     {
         WARN( "can't find driver filename\n" );
         goto done;
@@ -7462,9 +7642,13 @@ SQLRETURN WINAPI SQLDriverConnectW(SQLHDBC ConnectionHandle, SQLHWND WindowHandl
                                    SQLSMALLINT *Length2, SQLUSMALLINT DriverCompletion)
 {
     struct connection *con = (struct connection *)lock_object( ConnectionHandle, SQL_HANDLE_DBC );
+#ifdef __LIBERNT__
+    WCHAR *filename = NULL, *connect_string = NULL, *strW = NULL;
+#else
     const WCHAR *datasource, *drivername = NULL;
     WCHAR *filename = NULL, *connect_string = NULL;
     struct attribute_list attrs;
+#endif
     SQLRETURN ret = SQL_ERROR;
 
     TRACE("(ConnectionHandle %p, WindowHandle %p, InConnectionString %s, Length %d, OutConnectionString %p,"
@@ -7474,6 +7658,16 @@ SQLRETURN WINAPI SQLDriverConnectW(SQLHDBC ConnectionHandle, SQLHWND WindowHandl
 
     if (!con) return SQL_INVALID_HANDLE;
 
+#ifdef __LIBERNT__
+    strW = strndupW( InConnectionString, Length );
+    if (!(connect_string = read_connect_string( strW, &filename )))
+    {
+        WARN( "can't find the driver\n" );
+        goto done;
+    }
+    Length = SQL_NTS;
+    InConnectionString = connect_string;
+#else
     if (parse_connect_string( &attrs, InConnectionString ) || !(connect_string = build_connect_string( &attrs )))
         goto done;
 
@@ -7488,6 +7682,7 @@ SQLRETURN WINAPI SQLDriverConnectW(SQLHDBC ConnectionHandle, SQLHWND WindowHandl
         WARN( "can't find driver filename\n" );
         goto done;
     }
+#endif
 
     if (!SUCCESS((ret = prepare_connection( filename, con )))) goto done;
     if (con->hdr.win32_handle)
@@ -7503,7 +7698,11 @@ SQLRETURN WINAPI SQLDriverConnectW(SQLHDBC ConnectionHandle, SQLHWND WindowHandl
 
 done:
     free( connect_string );
+#ifdef __LIBERNT__
+    free( strW );
+#else
     free_attribute_list( &attrs );
+#endif
     free( filename );
 
     TRACE("Returning %d\n", ret);
@@ -7906,9 +8105,13 @@ SQLRETURN WINAPI SQLBrowseConnectW(SQLHDBC ConnectionHandle, SQLWCHAR *InConnect
                                    SQLWCHAR *OutConnectionString, SQLSMALLINT BufferLength, SQLSMALLINT *StringLength2)
 {
     struct connection *con = (struct connection *)lock_object( ConnectionHandle, SQL_HANDLE_DBC );
+#ifdef __LIBERNT__
+    WCHAR *filename = NULL, *connect_string = NULL, *strW = NULL;
+#else
     const WCHAR *datasource, *drivername = NULL;
     WCHAR *filename = NULL, *connect_string = NULL;
     struct attribute_list attrs;
+#endif
     SQLRETURN ret = SQL_ERROR;
 
     TRACE("(ConnectionHandle %p, InConnectionString %s, StringLength1 %d, OutConnectionString %p, BufferLength %d, "
@@ -7917,6 +8120,15 @@ SQLRETURN WINAPI SQLBrowseConnectW(SQLHDBC ConnectionHandle, SQLWCHAR *InConnect
 
     if (!con) return SQL_INVALID_HANDLE;
 
+#ifdef __LIBERNT__
+    strW = strndupW( InConnectionString, StringLength1 );
+    if (!(connect_string = read_connect_string( strW, &filename )))
+    {
+        WARN( "can't find the driver\n" );
+        goto done;
+    }
+    StringLength1 = wcslen( connect_string );
+#else
     if (parse_connect_string( &attrs, InConnectionString ) || !(connect_string = build_connect_string( &attrs )))
         goto done;
 
@@ -7931,6 +8143,7 @@ SQLRETURN WINAPI SQLBrowseConnectW(SQLHDBC ConnectionHandle, SQLWCHAR *InConnect
         WARN( "can't find driver filename\n" );
         goto done;
     }
+#endif
 
     if (!SUCCESS((ret = prepare_connection( filename, con )))) goto done;
     if (con->hdr.win32_handle)
@@ -7946,7 +8159,11 @@ SQLRETURN WINAPI SQLBrowseConnectW(SQLHDBC ConnectionHandle, SQLWCHAR *InConnect
 
 done:
     free( connect_string );
+#ifdef __LIBERNT__
+    free( strW );
+#else
     free_attribute_list( &attrs );
+#endif
     free( filename );
 
     TRACE("Returning %d\n", ret);
