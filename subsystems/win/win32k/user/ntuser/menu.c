@@ -95,6 +95,7 @@ typedef struct
   PMENU TopMenu;     /* initial menu */
   PWND  OwnerWnd;    /* where notifications are sent */
   POINT Pt;
+  USER_REFERENCE_ENTRY TopRef; /* holds TopMenu */
 } MTRACKER;
 
 static MTRACKER *pActiveTracker = NULL;
@@ -648,6 +649,19 @@ IntReleaseSubMenu(PMENU SubMenu, BOOL bDestroy)
     IntReleaseMenuObject(SubMenu);
     if (bDestroy)
         IntDestroyMenuObject(SubMenu, TRUE);
+}
+
+VOID
+IntDerefMenuObjectCo(PMENU Menu)
+{
+    BOOL Destroyed;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(Menu->head.cLockObj > 1);
+    Destroyed = UserObjectMarkedDestroy(UserHMGetHandle(Menu));
+    UserDerefObjectCo(Menu);
+    if (Destroyed)
+        IntDestroyMenuObject(Menu, TRUE);
 }
 
 BOOL FASTCALL
@@ -4361,6 +4375,20 @@ static INT FASTCALL MENU_ExecFocusedItem(MTRACKER *pmt, PMENU Menu, UINT Flags)
   return -1;
 }
 
+static VOID
+MENU_SetTopMenu(MTRACKER *pmt, PMENU Menu)
+{
+  PMENU OldMenu = pmt->TopMenu;
+
+  ASSERT(UserIsEnteredExclusive());
+  ASSERT(pmt->TopRef.obj == OldMenu);
+
+  UserReferenceObject(Menu);
+  pmt->TopMenu = Menu;
+  pmt->TopRef.obj = Menu;
+  IntReleaseSubMenu(OldMenu, FALSE);
+}
+
 /***********************************************************************
  *           MenuSwitchTracking
  *
@@ -4376,7 +4404,7 @@ static void FASTCALL MENU_SwitchTracking(MTRACKER* pmt, PMENU PtMenu, UINT Index
       /* both are top level menus (system and menu-bar) */
       MENU_HideSubPopups(pmt->OwnerWnd, pmt->TopMenu, FALSE, wFlags);
       MENU_SelectItem(pmt->OwnerWnd, pmt->TopMenu, NO_SELECTED_ITEM, FALSE, NULL);
-      pmt->TopMenu = PtMenu;
+      MENU_SetTopMenu(pmt, PtMenu);
   }
   else
   {
@@ -4697,7 +4725,10 @@ static LRESULT FASTCALL MENU_DoNextMenu(MTRACKER* pmt, UINT Vk, UINT wFlags)
           pti->MessageQueue->QF_flags |= QF_CAPTURELOCKED;
       }
 
-      pmt->TopMenu = pmt->CurrentMenu = UserGetMenuObject(hNewMenu); /* all subpopups are hidden */
+      MenuTmp = UserGetMenuObject(hNewMenu);
+      if (!MenuTmp) return FALSE;
+      MENU_SetTopMenu(pmt, MenuTmp);
+      pmt->CurrentMenu = MenuTmp; /* all subpopups are hidden */
       MENU_SelectItem(pmt->OwnerWnd, pmt->TopMenu, Id, TRUE, 0);
 
       return TRUE;
@@ -4959,6 +4990,8 @@ static INT FASTCALL MENU_TrackMenu(PMENU pmenu, UINT wFlags, INT x, INT y,
     mt.TrackFlags = 0;
     mt.CurrentMenu = pmenu;
     mt.TopMenu = pmenu;
+    if (pmenu)
+        UserRefObjectCo(pmenu, &mt.TopRef);
     mt.OwnerWnd = pwnd;
     mt.Pt.x = x;
     mt.Pt.y = y;
@@ -4982,6 +5015,7 @@ static INT FASTCALL MENU_TrackMenu(PMENU pmenu, UINT wFlags, INT x, INT y,
        MsqSetStateWindow(pti, MSQ_STATE_MENUOWNER, NULL);
        pti->MessageQueue->QF_flags &= ~QF_CAPTURELOCKED;
        co_UserSetCapture(NULL); /* release the capture */
+       IntDerefMenuObjectCo(mt.TopMenu);
        return 0;
     }
 
@@ -5257,6 +5291,8 @@ static INT FASTCALL MENU_TrackMenu(PMENU pmenu, UINT wFlags, INT x, INT y,
 
     MENU_EndTracking(&mt, wFlags);
     pActiveTracker = NULL;
+    if (mt.TopMenu)
+        IntDerefMenuObjectCo(mt.TopMenu);
 
     EngSetLastError( ERROR_SUCCESS );
     /* The return value is only used by TrackPopupMenu */
@@ -5365,6 +5401,7 @@ VOID MENU_TrackMouseMenuBar( PWND pWnd, ULONG ht, POINT pt)
 {
     PMENU pMenu = (ht == HTSYSMENU) ? IntGetSystemMenu(pWnd, FALSE) : IntGetMenu( UserHMGetHandle(pWnd) ); // See 74276 and CORE-12801
     UINT wFlags = TPM_BUTTONDOWN | TPM_LEFTALIGN | TPM_LEFTBUTTON | TPM_VERTICAL;
+    USER_REFERENCE_ENTRY MenuRef;
 
     TRACE("wnd=%p ht=0x%04x (%ld,%ld)\n", pWnd, ht, pt.x, pt.y);
 
@@ -5381,8 +5418,12 @@ VOID MENU_TrackMouseMenuBar( PWND pWnd, ULONG ht, POINT pt)
         MENU_InitTracking(pWnd, pMenu, FALSE, wFlags);
         /* fetch the window menu again, it may have changed */
         pMenu = (ht == HTSYSMENU) ? get_win_sys_menu( UserHMGetHandle(pWnd) ) : IntGetMenu( UserHMGetHandle(pWnd) );
+        if (pMenu)
+            UserRefObjectCo(pMenu, &MenuRef);
         MENU_TrackMenu(pMenu, wFlags, pt.x, pt.y, pWnd);
         MENU_ExitTracking(pWnd, VerifyMenu(pMenu) ? pMenu : NULL, FALSE, wFlags);
+        if (pMenu)
+            IntDerefMenuObjectCo(pMenu);
     }
 }
 
@@ -5396,6 +5437,7 @@ VOID MENU_TrackKbdMenuBar(PWND pwnd, UINT wParam, WCHAR wChar)
     UINT uItem = NO_SELECTED_ITEM;
     PMENU TrackMenu;
     UINT wFlags = TPM_LEFTALIGN | TPM_LEFTBUTTON;
+    USER_REFERENCE_ENTRY MenuRef;
 
     TRACE("hwnd %p wParam 0x%04x wChar 0x%04x\n", UserHMGetHandle(pwnd), wParam, wChar);
 
@@ -5421,6 +5463,8 @@ VOID MENU_TrackKbdMenuBar(PWND pwnd, UINT wParam, WCHAR wChar)
 
     /* fetch the window menu again, it may have changed */
     TrackMenu = (wParam & HTSYSMENU) ? get_win_sys_menu( UserHMGetHandle(pwnd) ) : IntGetMenu( UserHMGetHandle(pwnd) );
+    if (TrackMenu)
+        UserRefObjectCo(TrackMenu, &MenuRef);
 
     if( wChar && wChar != ' ' )
     {
@@ -5447,6 +5491,8 @@ VOID MENU_TrackKbdMenuBar(PWND pwnd, UINT wParam, WCHAR wChar)
 track_menu:
     MENU_TrackMenu( TrackMenu, wFlags, 0, 0, pwnd );
     MENU_ExitTracking( pwnd, VerifyMenu(TrackMenu) ? TrackMenu : NULL, FALSE, wFlags);
+    if (TrackMenu)
+        IntDerefMenuObjectCo(TrackMenu);
 }
 
 BOOL FASTCALL
@@ -5696,7 +5742,7 @@ PopupMenuWndProc(
         UserReferenceObject(pmenu);
         if (pPopupMenu->spmenu)
         {
-           IntReleaseMenuObject(pPopupMenu->spmenu);
+           IntReleaseSubMenu(pPopupMenu->spmenu, FALSE);
         }
         pPopupMenu->spmenu = pmenu;
         break;
@@ -7704,7 +7750,7 @@ NtUserTrackPopupMenuEx(
     UserRefObjectCo(pWnd, &WndRef);
     UserRefObjectCo(menu, &MenuRef);
     Ret = IntTrackPopupMenuEx(menu, fuFlags, x, y, pWnd, (lptpm ? &tpm : NULL));
-    UserDerefObjectCo(menu);
+    IntDerefMenuObjectCo(menu);
     UserDerefObjectCo(pWnd);
 
 Exit:
