@@ -206,9 +206,38 @@ static DWORD WINAPI TrackThread(PVOID Parameter)
     return 0;
 }
 
-static void TestMouseLeave(void)
+static BOOL JoinThread(PCSTR Name, FAULT Point)
 {
-    Fault = FAULT_NONE;
+    BOOL Joined;
+
+    SetEvent(Stop);
+    while (MsgWaitForMultipleObjects(1, &Thread, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
+        Pump();
+    Joined = WaitForSingleObject(Thread, 0) == WAIT_OBJECT_0;
+    ok(Joined, "%s, fault '%s': the target thread did not end\n", Name, FaultNames[Point]);
+    if (Joined)
+        CloseHandle(Thread);
+    return Joined;
+}
+
+static void CheckMouseLeave(void)
+{
+    trace("mouse leave: wait %lu, status %#lx, after SendMessage %#lx, after pump %#lx\n", WaitResult, QueueStatus,
+          StatusAfterSend, StatusAfterPump);
+    ok(WaitResult == WAIT_OBJECT_0, "mouse leave: MsgWaitForMultipleObjects returned %lu\n", WaitResult);
+    ok(HIWORD(QueueStatus) & QS_SENDMESSAGE, "mouse leave: GetQueueStatus returned %#lx\n", QueueStatus);
+    ok(LOWORD(QueueStatus) & QS_SENDMESSAGE, "mouse leave: GetQueueStatus returned %#lx\n", QueueStatus);
+    ok(StatusAfterSend == 0, "mouse leave: QS_SENDMESSAGE set after SendMessage (%#lx)\n", StatusAfterSend);
+    ok(Left, "mouse leave: the target got no WM_MOUSELEAVE\n");
+    ok(StatusAfterPump == 0, "mouse leave: QS_SENDMESSAGE set after the queue was read (%#lx)\n", StatusAfterPump);
+}
+
+static BOOL TestMouseLeave(FAULT Point)
+{
+    BOOL IsReady, IsDone = FALSE;
+
+    Fault = Point;
+    Tracking = FALSE;
     ResetEvent(Ready);
     ResetEvent(Go);
     ResetEvent(Done);
@@ -217,29 +246,27 @@ static void TestMouseLeave(void)
     Thread = CreateThread(NULL, 0, TrackThread, NULL, 0, NULL);
     ok(Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
     if (!Thread)
-        return;
+        return TRUE;
 
-    if (!SourceWait(Ready, FAULT_SOURCE_READY) || !Tracking)
-        ok(FALSE, "mouse leave: the mouse could not be tracked in the target\n");
-    else if (!MoveMouseInto(SourceWindow))
-        ok(FALSE, "mouse leave: the source got no WM_MOUSEMOVE\n");
-    else
+    IsReady = SourceWait(Ready, FAULT_SOURCE_READY);
+    if (IsReady)
     {
-        SetEvent(Go);
-        ok(SourceWait(Done, FAULT_SOURCE_DONE), "mouse leave: the target did not finish\n");
-        trace("mouse leave: wait %lu, status %#lx, after SendMessage %#lx, after pump %#lx\n", WaitResult, QueueStatus,
-              StatusAfterSend, StatusAfterPump);
-        ok(WaitResult == WAIT_OBJECT_0, "mouse leave: MsgWaitForMultipleObjects returned %lu\n", WaitResult);
-        ok(HIWORD(QueueStatus) & QS_SENDMESSAGE, "mouse leave: GetQueueStatus returned %#lx\n", QueueStatus);
-        ok(LOWORD(QueueStatus) & QS_SENDMESSAGE, "mouse leave: GetQueueStatus returned %#lx\n", QueueStatus);
-        ok(StatusAfterSend == 0, "mouse leave: QS_SENDMESSAGE set after SendMessage (%#lx)\n", StatusAfterSend);
-        ok(Left, "mouse leave: the target got no WM_MOUSELEAVE\n");
-        ok(StatusAfterPump == 0, "mouse leave: QS_SENDMESSAGE set after the queue was read (%#lx)\n", StatusAfterPump);
+        ok(Tracking, "mouse leave: the mouse could not be tracked in the target\n");
+        if (Tracking && MoveMouseInto(SourceWindow))
+        {
+            SetEvent(Go);
+            IsDone = SourceWait(Done, FAULT_SOURCE_DONE);
+        }
+        else
+        {
+            ok(!Tracking, "mouse leave: the source got no WM_MOUSEMOVE\n");
+        }
     }
-    SetEvent(Stop);
-    while (MsgWaitForMultipleObjects(1, &Thread, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
-        Pump();
-    CloseHandle(Thread);
+    ok(IsReady == (Point != FAULT_SOURCE_READY) && IsDone == (Point == FAULT_NONE),
+       "mouse leave, fault '%s': ready %d, done %d\n", FaultNames[Point], IsReady, IsDone);
+    if (IsDone)
+        CheckMouseLeave();
+    return JoinThread("mouse leave", Point);
 }
 
 static BOOL TestCase(const WAKE_CASE *Case, HWND Window)
@@ -282,8 +309,11 @@ static BOOL TestCase(const WAKE_CASE *Case, HWND Window)
         ok(SentAfterSend == (Case->Send ? 1 : 0), "%s: sent message handled at %ld during SendMessage\n", Case->Name,
            SentAfterSend);
         ok(ActivatedAfterSend == 0, "%s: activated during SendMessage\n", Case->Name);
-        ok(!(LOWORD(SentStatus) & QS_SENDMESSAGE), "%s: QS_SENDMESSAGE set in the sent message handler (%#lx)\n",
-           Case->Name, SentStatus);
+        if (Case->Send)
+        {
+            ok(!(LOWORD(SentStatus) & QS_SENDMESSAGE),
+               "%s: QS_SENDMESSAGE set in the sent message handler (%#lx)\n", Case->Name, SentStatus);
+        }
         ok(!(HIWORD(StatusAfterSend) & QS_SENDMESSAGE),
            "%s: QS_SENDMESSAGE still set after SendMessage with the activation still queued (%#lx)\n", Case->Name,
            StatusAfterSend);
@@ -308,7 +338,7 @@ static BOOL TestCase(const WAKE_CASE *Case, HWND Window)
 
 static BOOL RunCases(const WAKE_CASE *List, UINT Count, FAULT Point)
 {
-    BOOL Completed = FALSE, Joined;
+    BOOL Completed;
     UINT i;
 
     CaseList = List;
@@ -335,14 +365,7 @@ static BOOL RunCases(const WAKE_CASE *List, UINT Count, FAULT Point)
     ok(Completed == (Point == FAULT_NONE), "Fault '%s': stopped at case %u of %u, error %lu\n", FaultNames[Point], i,
        Count, GetLastError());
 
-    SetEvent(Stop);
-    while (MsgWaitForMultipleObjects(1, &Thread, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
-        Pump();
-    Joined = WaitForSingleObject(Thread, 0) == WAIT_OBJECT_0;
-    ok(Joined, "Fault '%s': the target thread did not end\n", FaultNames[Point]);
-    if (Joined)
-        CloseHandle(Thread);
-    return Joined;
+    return JoinThread("cases", Point);
 }
 
 static BOOL RunAll(void)
@@ -363,7 +386,13 @@ static BOOL RunAll(void)
         if (!RunCases(HandshakeCase, ARRAYSIZE(HandshakeCase), Point))
             return FALSE;
     }
-    TestMouseLeave();
+    if (!TestMouseLeave(FAULT_NONE))
+        return FALSE;
+    for (Point = FAULT_SOURCE_READY; Point <= FAULT_SOURCE_DONE; Point++)
+    {
+        if (!TestMouseLeave(Point))
+            return FALSE;
+    }
     return TRUE;
 }
 
