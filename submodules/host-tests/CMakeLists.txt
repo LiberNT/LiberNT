@@ -179,6 +179,7 @@ option(HOST_TEST_PO "Build native power manager tests" ON)
 option(HOST_TEST_WINDOWSCODECS "Build native imaging library tests" ON)
 option(HOST_TEST_USRMGR "Build native user manager tests" ON)
 option(HOST_TEST_EXPLORERFRAME "Build native explorer frame tests" ON)
+option(HOST_TEST_RHPROXY "Build the Resource Hub proxy driver host tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_EVENTLOG)
     add_subdirectory(eventlog)
@@ -788,4 +789,8 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_EXPLORERFRAME)
     add_subdirectory(explorerframe)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_RHPROXY)
+    add_subdirectory(rhproxy)
 endif()
