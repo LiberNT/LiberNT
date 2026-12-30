@@ -19,3 +19,9 @@ host_c_test(NAME quartz.video_format SOURCE t_video_format.c SOURCES guids.c ${S
             DEFINES __WINESRC__ WINE_NO_TRACE_MSGS _WINSOCK2API_ _WINSOCKAPI_
             INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/dll/directx/wine/quartz ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/wine
             OPTIONS -fsanitize=address -fsanitize-recover=address -fno-omit-frame-pointer LIBS -fsanitize=address)
+
+host_c_test(NAME quartz.parser_format SOURCE t_parser_format.c SOURCES guids.c parser_guids.c ${StrmbaseDir}/filter.c ${StrmbaseDir}/pin.c
+            DEFINES __WINESRC__ WINE_NO_TRACE_MSGS _WINSOCK2API_ _WINSOCKAPI_
+            INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/dll/directx/wine/winegstreamer ${LIBERNT_HOST_SOURCE_ROOT}/dll/directx/wine/winegstreamer/reactos
+                     ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/wine
+            OPTIONS -fsanitize=address -fsanitize-recover=address -fno-omit-frame-pointer LIBS -fsanitize=address)
