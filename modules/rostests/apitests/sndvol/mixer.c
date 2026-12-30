@@ -361,7 +361,7 @@ CheckSlider(HWND Parent)
        "the slider has style %lx\n", Style);
     ok(SendMessageW(Slider, TBM_GETRANGEMIN, 0, 0) == 0 && SendMessageW(Slider, TBM_GETRANGEMAX, 0, 0) == 100,
        "the slider does not go from 0 to 100\n");
-    ok(SendMessageW(Slider, TBM_GETPAGESIZE, 0, 0) == 20, "a page is %Id\n", SendMessageW(Slider, TBM_GETPAGESIZE, 0, 0));
+    ok(SendMessageW(Slider, TBM_GETPAGESIZE, 0, 0) == 20, "a page is %ld\n", (LONG)SendMessageW(Slider, TBM_GETPAGESIZE, 0, 0));
 }
 
 static BOOL

@@ -2,8 +2,8 @@
 add_subdirectory(glu32)
 add_subdirectory(mesa)
 add_subdirectory(opengl32)
-if(MESA_GALLIUM_FROM_SOURCE OR MESA_SOFTGPU_D3D)
-    if(EXISTS "${REACTOS_SOURCE_DIR}/submodules/mesa/CMakeLists.txt")
+if(MESA_GALLIUM_FROM_SOURCE)
+    if(EXISTS "${LIBERNT_SOURCE_DIR}/submodules/mesa/CMakeLists.txt")
         add_subdirectory(mesa_gallium)
     else()
         message(STATUS "Mesa Gallium: the mesa feed is not checked out; skipping it. "

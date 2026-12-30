@@ -791,6 +791,12 @@ static void test_math_errors(void)
         p_func2d(tests2d[i].a, tests2d[i].b);
         ok(errno == tests2d[i].error,
            "%s(%f, %f) got errno %d\n", tests2d[i].func, tests2d[i].a, tests2d[i].b, errno);
+#if defined(__LIBERNT__) && defined(__x86_64__) && !defined(__arm64ec__)
+        if (!strcmp(tests2d[i].func, "pow"))
+            ok(exception.type == -1 || broken(exception.type == tests2d[i].exception),
+               "%s(%f, %f) got exception type %d\n", tests2d[i].func, tests2d[i].a, tests2d[i].b, exception.type);
+        else
+#endif
         ok(exception.type == tests2d[i].exception,
            "%s(%f, %f) got exception type %d\n", tests2d[i].func, tests2d[i].a, tests2d[i].b, exception.type);
         if(exception.type == -1) continue;

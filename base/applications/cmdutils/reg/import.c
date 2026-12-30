@@ -1072,6 +1072,9 @@ int reg_import(int argc, WCHAR *argvW[])
     close_key(&parser);
 
     fclose(fp);
+#ifdef __LIBERNT__
+    output_message(STRING_LNT_IMPORTED);
+#endif
     return 0;
 
 error:

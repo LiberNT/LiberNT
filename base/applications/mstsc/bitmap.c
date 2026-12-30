@@ -26,15 +26,15 @@
 
 #include "precomp.h"
 
-#define CVAL(p)   (*(p++))
+#define CVAL(p)   ((p) < end ? *(p++) : (p++, 0))
 #ifdef NEED_ALIGN
 #ifdef L_ENDIAN
-#define CVAL2(p, v) { v = (*(p++)); v |= (*(p++)) << 8; }
+#define CVAL2(p, v) { v = CVAL(p); v |= CVAL(p) << 8; }
 #else
-#define CVAL2(p, v) { v = (*(p++)) << 8; v |= (*(p++)); }
+#define CVAL2(p, v) { v = CVAL(p) << 8; v |= CVAL(p); }
 #endif /* L_ENDIAN */
 #else
-#define CVAL2(p, v) { v = (*((uint16*)p)); p += 2; }
+#define CVAL2(p, v) { v = (p) + 2 <= end ? (*((uint16*)p)) : 0; p += 2; }
 #endif /* NEED_ALIGN */
 
 #define UNROLL8(exp) { exp exp exp exp exp exp exp exp }
@@ -257,7 +257,7 @@ bitmap_decompress1(uint8 * output, int width, int height, uint8 * input, int siz
 			}
 		}
 	}
-	return True;
+	return input <= end;
 }
 
 /* 2 byte bitmap decompress */
@@ -456,7 +456,7 @@ bitmap_decompress2(uint8 * output, int width, int height, uint8 * input, int siz
 			}
 		}
 	}
-	return True;
+	return input <= end;
 }
 
 /* 3 byte bitmap decompress */
@@ -742,7 +742,7 @@ bitmap_decompress3(uint8 * output, int width, int height, uint8 * input, int siz
 			}
 		}
 	}
-	return True;
+	return input <= end;
 }
 
 /* decompress a colour plane */
@@ -761,6 +761,7 @@ process_plane(uint8 * in, int width, int height, uint8 * out, int size)
 	uint8 * this_line;
 	uint8 * org_in;
 	uint8 * org_out;
+	uint8 * end = in + size;
 
 	org_in = in;
 	org_out = out;
@@ -774,7 +775,7 @@ process_plane(uint8 * in, int width, int height, uint8 * out, int size)
 		indexw = 0;
 		if (last_line == 0)
 		{
-			while (indexw < width)
+			while (indexw < width && in < end)
 			{
 				code = CVAL(in);
 				replen = code & 0xf;
@@ -785,7 +786,7 @@ process_plane(uint8 * in, int width, int height, uint8 * out, int size)
 					replen = revcode;
 					collen = 0;
 				}
-				while (collen > 0)
+				while (indexw < width && collen > 0)
 				{
 					color = CVAL(in);
 					*out = color;
@@ -793,7 +794,7 @@ process_plane(uint8 * in, int width, int height, uint8 * out, int size)
 					indexw++;
 					collen--;
 				}
-				while (replen > 0)
+				while (indexw < width && replen > 0)
 				{
 					*out = color;
 					out += 4;
@@ -804,7 +805,7 @@ process_plane(uint8 * in, int width, int height, uint8 * out, int size)
 		}
 		else
 		{
-			while (indexw < width)
+			while (indexw < width && in < end)
 			{
 				code = CVAL(in);
 				replen = code & 0xf;
@@ -815,7 +816,7 @@ process_plane(uint8 * in, int width, int height, uint8 * out, int size)
 					replen = revcode;
 					collen = 0;
 				}
-				while (collen > 0)
+				while (indexw < width && collen > 0)
 				{
 					x = CVAL(in);
 					if (x & 1)
@@ -835,7 +836,7 @@ process_plane(uint8 * in, int width, int height, uint8 * out, int size)
 					indexw++;
 					collen--;
 				}
-				while (replen > 0)
+				while (indexw < width && replen > 0)
 				{
 					x = last_line[indexw * 4] + color;
 					*out = x;
@@ -845,6 +846,8 @@ process_plane(uint8 * in, int width, int height, uint8 * out, int size)
 				}
 			}
 		}
+		if (indexw < width)
+			return -1;
 		indexh++;
 		last_line = this_line;
 	}
@@ -858,6 +861,8 @@ bitmap_decompress4(uint8 * output, int width, int height, uint8 * input, int siz
 	int code;
 	int bytes_pro;
 	int total_pro;
+	int plane;
+	uint8 *end = input + size;
 
 	code = CVAL(input);
 	if (code != 0x10)
@@ -865,17 +870,14 @@ bitmap_decompress4(uint8 * output, int width, int height, uint8 * input, int siz
 		return False;
 	}
 	total_pro = 1;
-	bytes_pro = process_plane(input, width, height, output + 3, size - total_pro);
-	total_pro += bytes_pro;
-	input += bytes_pro;
-	bytes_pro = process_plane(input, width, height, output + 2, size - total_pro);
-	total_pro += bytes_pro;
-	input += bytes_pro;
-	bytes_pro = process_plane(input, width, height, output + 1, size - total_pro);
-	total_pro += bytes_pro;
-	input += bytes_pro;
-	bytes_pro = process_plane(input, width, height, output + 0, size - total_pro);
-	total_pro += bytes_pro;
+	for (plane = 3; plane >= 0; plane--)
+	{
+		bytes_pro = process_plane(input, width, height, output + plane, size - total_pro);
+		if (bytes_pro < 0)
+			return False;
+		total_pro += bytes_pro;
+		input += bytes_pro;
+	}
 	return size == total_pro;
 }
 

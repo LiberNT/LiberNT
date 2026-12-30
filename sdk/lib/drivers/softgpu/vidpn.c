@@ -683,7 +683,7 @@ SoftGpuUpdateTargetModeSet(
         NewMode->VideoSignalInfo.HSyncFreq.Denominator = 1;
         NewMode->VideoSignalInfo.PixelRate = (SIZE_T)Width * Height * 60;
         NewMode->VideoSignalInfo.ScanLineOrdering = D3DDDI_VSSLO_PROGRESSIVE;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
         NewMode->WireFormatAndPreference.Value = 0;
         NewMode->WireFormatAndPreference.Preference = Preference;
         NewMode->WireFormatAndPreference.Rgb =
@@ -903,7 +903,7 @@ SoftGpuDdiEnumVidPnCofuncModality(
             UpdatedPath.ContentTransformation.RotationSupport.Identity = 1;
             UpdatedPath.ContentTransformation.RotationSupport.Rotate180 =
                 SoftGpuCanRotateScanout(Device) ? 1 : 0;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1300)
             UpdatedPath.ContentTransformation.RotationSupport.Offset0 = 1;
 #endif
         }
@@ -1096,7 +1096,7 @@ SoftGpuSetDisplayMode(
     if (!NT_SUCCESS(Status))
         return Status;
 
-    Status = Device->PlatformSetMode(Device, Mode);
+    Status = Device->ScanoutGivenUp ? STATUS_SUCCESS : Device->PlatformSetMode(Device, Mode);
     if (NT_SUCCESS(Status))
     {
         KeAcquireSpinLock(&Device->ScanoutLock, &OldIrql);
@@ -1238,7 +1238,7 @@ SoftGpuDdiCommitVidPn(
     return STATUS_SUCCESS;
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2300)
 /*
  * WDDM 2.3 timing transaction. The platform binding exposes a single fixed
  * firmware scanout, so this callback accepts only that pinned mode, SDR
@@ -1786,6 +1786,7 @@ SoftGpuScanoutStop(
     PVOID Copy = NULL;
     PVOID Mapping;
     SIZE_T MappingSize;
+    BOOLEAN GivenUp;
     KIRQL OldIrql;
 
     PAGED_CODE();
@@ -1818,6 +1819,8 @@ SoftGpuScanoutStop(
     }
     Mapping = Device->ScanoutShadowed ? NULL : Device->Scanout;
     MappingSize = Device->ScanoutSize;
+    GivenUp = Device->ScanoutGivenUp;
+    Device->ScanoutGivenUp = FALSE;
     Device->ScanoutShadowed = FALSE;
     Device->Scanout = NULL;
     Device->ScanoutPhys.QuadPart = 0;
@@ -1834,7 +1837,9 @@ SoftGpuScanoutStop(
 
     if (Copy != NULL)
         ExFreePoolWithTag(Copy, SOFTGPU_POOL_TAG);
-    if (Mapping != NULL && MappingSize != 0)
+    if (Mapping != NULL && GivenUp)
+        ExFreePoolWithTag(Mapping, SOFTGPU_POOL_TAG);
+    else if (Mapping != NULL && MappingSize != 0)
         MmUnmapIoSpace(Mapping, MappingSize);
 }
 
@@ -1846,7 +1851,7 @@ SoftGpuSystemDisplayScanout(
 
     if (Scanout == NULL)
         Scanout = (PUCHAR)*(PVOID volatile *)&Device->Scanout;
-    if (!Device->PlatformSystemDisplay || Scanout == NULL || Device->ScanoutShadowed ||
+    if (!Device->PlatformSystemDisplay || Scanout == NULL || Device->ScanoutShadowed || Device->ScanoutGivenUp ||
         Device->Width == 0 || Device->Height == 0 ||
         Device->ScanoutPitch < Device->Width * SOFTGPU_DISPLAY_BYTES_PER_PIXEL ||
         (ULONGLONG)Device->ScanoutPitch * Device->Height > Device->ScanoutSize)

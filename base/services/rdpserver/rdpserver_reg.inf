@@ -9,3 +9,5 @@ HKLM,"SYSTEM\CurrentControlSet\Services\LiberNTRDPServer","ImagePath",0x00020000
 HKLM,"SYSTEM\CurrentControlSet\Services\LiberNTRDPServer","ObjectName",0x00000000,"LocalSystem"
 HKLM,"SYSTEM\CurrentControlSet\Services\LiberNTRDPServer","Start",0x00010001,0x00000002
 HKLM,"SYSTEM\CurrentControlSet\Services\LiberNTRDPServer","Type",0x00010001,0x00000010
+; Accounts without a password sign in remotely, as on Windows 11 with this policy disabled
+HKLM,"SYSTEM\CurrentControlSet\Control\Lsa","LimitBlankPasswordUse",0x00010001,0

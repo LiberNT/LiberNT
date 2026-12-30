@@ -206,3 +206,70 @@ typedef struct _SUMMARY_DUMP64
 } SUMMARY_DUMP64, *PSUMMARY_DUMP64;
 
 C_ASSERT(FIELD_OFFSET(SUMMARY_DUMP64, Buffer) == 0x38);
+
+/*
+ * Small (triage) dump: DUMP_HEADER64, then this table of the parts behind it,
+ * the debugger data block, the processor block, the process, the thread, the
+ * stack in use, the loaded modules and their names. The offsets count from the
+ * start of the file, and the last ULONG of the file marks it complete. The
+ * layout is what KeCapturePersistentThreadState writes on Windows 11.
+ */
+#define DUMP_TRIAGE_SIZE         0x40000
+#define DUMP_TRIAGE_VALID        'DGRT'
+#define DUMP_TRIAGE_VALID_OFFSET (DUMP_TRIAGE_SIZE - sizeof(ULONG))
+#define DUMP_TRIAGE_FIELDS       0xCFF
+
+typedef struct _DUMP_TRIAGE64
+{
+    ULONG ServicePackBuild;
+    ULONG SizeOfDump;
+    ULONG ValidOffset;
+    ULONG ContextOffset;
+    ULONG ExceptionOffset;
+    ULONG MemoryManagerOffset;
+    ULONG UnloadedDriversOffset;
+    ULONG PrcbOffset;
+    ULONG ProcessOffset;
+    ULONG ThreadOffset;
+    ULONG CallStackOffset;
+    ULONG CallStackSize;
+    ULONG DriverListOffset;
+    ULONG DriverCount;
+    ULONG StringPoolOffset;
+    ULONG StringPoolSize;
+    ULONG BrokenDriverOffset;
+    ULONG Options;
+    ULONG64 TopOfStack;
+    ULONG64 Reserved[4];
+    ULONG DebuggerDataOffset;
+    ULONG DebuggerDataSize;
+    ULONG DataBlocksOffset;
+    ULONG DataBlocksCount;
+} DUMP_TRIAGE64, *PDUMP_TRIAGE64;
+
+C_ASSERT(sizeof(DUMP_TRIAGE64) == 0x80);
+C_ASSERT(FIELD_OFFSET(DUMP_TRIAGE64, PrcbOffset) == 0x1C);
+C_ASSERT(FIELD_OFFSET(DUMP_TRIAGE64, TopOfStack) == 0x48);
+C_ASSERT(FIELD_OFFSET(DUMP_TRIAGE64, DebuggerDataOffset) == 0x70);
+
+/* A loaded module: the start of its KLDR_DATA_TABLE_ENTRY and the time stamp of its image */
+typedef struct _DUMP_TRIAGE_DRIVER64
+{
+    ULONG NameOffset;
+    ULONG Padding;
+    UCHAR Entry[0x80];
+    ULONG TimeDateStamp;
+    ULONG Padding2;
+} DUMP_TRIAGE_DRIVER64, *PDUMP_TRIAGE_DRIVER64;
+
+C_ASSERT(sizeof(DUMP_TRIAGE_DRIVER64) == 0x90);
+
+typedef struct _DUMP_TRIAGE_STRING
+{
+    ULONG Length;
+    WCHAR Buffer[ANYSIZE_ARRAY];
+} DUMP_TRIAGE_STRING, *PDUMP_TRIAGE_STRING;
+
+/* The room a name of so many bytes takes with its NUL */
+#define DUMP_TRIAGE_STRING_SIZE(Bytes) \
+    ((FIELD_OFFSET(DUMP_TRIAGE_STRING, Buffer) + (ULONG)(Bytes) + sizeof(WCHAR) + 7) & ~7UL)

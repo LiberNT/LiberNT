@@ -13,4 +13,4 @@ add_library(ninput MODULE
 
 set_module_type(ninput win32dll)
 add_importlibs(ninput user32 msvcrt kernel32 ntdll)
-add_cd_file(TARGET ninput DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET ninput DESTINATION libernt/system32 FOR all)

@@ -560,7 +560,7 @@ KseUnregisterShim(
     }
     else if (Registration->RefCount != 0)
     {
-        Registration->Flags |= KSE_REGISTRATION_UNREGISTER_PENDING;
+        InterlockedOr((PLONG)&Registration->Flags, KSE_REGISTRATION_UNREGISTER_PENDING);
         Registration = NULL;
         Status = STATUS_ACCESS_DENIED;
     }

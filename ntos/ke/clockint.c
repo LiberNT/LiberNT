@@ -112,8 +112,7 @@ static BOOLEAN KiInterruptTimeFrozen;
 static volatile LONG KiClockStopCount;
 static LONG KiClockStopSeen[KE_MAXIMUM_PROCESSORS];
 
-/* The bucket of the timer table the clock has checked up to. */
-static ULONG KiTimerScanHand;
+static ULONGLONG KiTimerScanHand;
 
 static KSPIN_LOCK KiClockStepLock;
 static LIST_ENTRY KiHighResolutionDeadlines = { &KiHighResolutionDeadlines, &KiHighResolutionDeadlines };
@@ -397,6 +396,22 @@ KiTakeElapsedTicks(
     Ticks = 1 + ((ULONG)(-*Offset) / KeMaximumIncrement);
     *Offset += (LONG)(Ticks * KeMaximumIncrement);
     return Ticks;
+}
+
+static
+VOID
+KiAdvanceTickCount(
+    _In_ ULONGLONG Ticks)
+{
+    LARGE_INTEGER Tick;
+
+    Tick = KiReadSystemTime(&KeTickCount);
+    Tick.QuadPart += Ticks;
+    KiWriteSystemTime(&KeTickCount, Tick);
+    KiPublishSharedTime(FIELD_OFFSET(KUSER_SHARED_DATA, TickCount), Tick);
+
+    if (MmWriteableSharedUserData != NULL)
+        MmWriteableSharedUserData->TickCountLowDeprecated = Tick.LowPart;
 }
 
 /*
@@ -693,7 +708,7 @@ KiUpdateSharedTime(
     _In_ BOOLEAN UpdateSystem,
     _In_opt_ PLARGE_INTEGER TickCounter)
 {
-    LARGE_INTEGER Interrupt, System, Tick;
+    LARGE_INTEGER Interrupt, System;
     ULONGLONG InterruptTime;
     ULONG Ticks;
     KIRQL OldIrql;
@@ -735,13 +750,7 @@ KiUpdateSharedTime(
     {
         KiTickPhase = (ULONG)(InterruptTime % KeMaximumIncrement);
 
-        Tick = KiReadSystemTime(&KeTickCount);
-        Tick.QuadPart += Ticks;
-        KiWriteSystemTime(&KeTickCount, Tick);
-        KiPublishSharedTime(FIELD_OFFSET(KUSER_SHARED_DATA, TickCount), Tick);
-
-        if (MmWriteableSharedUserData != NULL)
-            MmWriteableSharedUserData->TickCountLowDeprecated = Tick.LowPart;
+        KiAdvanceTickCount(Ticks);
     }
 
     return InterruptTime;
@@ -914,7 +923,8 @@ VOID
 KiTickClockOwner(
     _In_ ULONGLONG InterruptTime)
 {
-    ULONG Hand, Span, Index, Bucket;
+    ULONGLONG Hand, Elapsed;
+    ULONG Start, Span, Index, Bucket;
     BOOLEAN Due = FALSE;
 
     ASSERT(KiClockOwnerPrcb == KeGetCurrentPrcb());
@@ -933,12 +943,14 @@ KiTickClockOwner(
      * One bucket of the timer table covers one default-length period, so the
      * clock only has to look at the buckets it has moved past since last time.
      */
-    Hand = KiComputeTimerTableIndex(InterruptTime);
-    Span = (Hand - KiTimerScanHand) & (TIMER_TABLE_SIZE - 1);
+    Hand = InterruptTime / KeMaximumIncrement;
+    Elapsed = Hand - KiTimerScanHand;
+    Start = (ULONG)KiTimerScanHand & (TIMER_TABLE_SIZE - 1);
+    Span = (ULONG)min(Elapsed, TIMER_TABLE_SIZE - 1);
 
     for (Index = 0; Index <= Span; Index++)
     {
-        Bucket = (KiTimerScanHand + Index) & (TIMER_TABLE_SIZE - 1);
+        Bucket = (Start + Index) & (TIMER_TABLE_SIZE - 1);
         if ((ULONGLONG)KiTimerTableListHead[Bucket].Time.QuadPart <=
             InterruptTime)
         {
@@ -965,7 +977,7 @@ KiTickClockOwner(
      * left where it is so that the same buckets are offered again.
      */
     if (KeInsertQueueDpc(&KiTimerExpireDpc,
-                         UlongToPtr(KiTimerScanHand),
+                         UlongToPtr(Start),
                          UlongToPtr(Span)))
     {
         KiTimerScanHand = Hand;
@@ -1525,6 +1537,7 @@ KiResumeClockTime(
     LARGE_INTEGER Interrupt, System;
 
     ASSERT(KeGetCurrentIrql() >= IPI_LEVEL);
+    ASSERT(KeMaximumIncrement != 0);
 
     /* The sleep is added here, so the clock owner measures its next period from the wake */
     KiClockCatchUpCounter = 0;
@@ -1540,7 +1553,12 @@ KiResumeClockTime(
     KiPublishSystemTimeWithBaseline(Interrupt, System);
     KxReleaseSpinLock(&KiSystemTimeLock);
 
+    KiAdvanceTickCount(SleepTime / KeMaximumIncrement +
+                       KiTakeElapsedTicks(&KiTickOffset, (ULONG)(SleepTime % KeMaximumIncrement)));
+
     KiInterruptTimeBias += SleepTime;
+    if (MmWriteableSharedUserData != NULL)
+        MmWriteableSharedUserData->InterruptTimeBias = KiInterruptTimeBias;
     InterlockedIncrement(&KiClockStopCount);
     KiInterruptTimeFrozen = FALSE;
 }

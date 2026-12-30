@@ -1,0 +1,78 @@
+/*
+ * PROJECT:     ReactOS msutb.dll
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     Ukrainian (Ukraine) resource file
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_OK               "OK"
+    IDS_CANCEL           "Скасувати"
+    IDS_ABORT            "&Перервати"
+    IDS_RETRY            "&Повторити"
+    IDS_IGNORE           "П&ропустити"
+    IDS_YES              "&Так"
+    IDS_NO               "&Ні"
+
+    IDS_SETTINGS         "&Параметри..."
+    IDS_RESTORELANGBAR   "Відновити мовну панель"
+    IDS_LANGUAGE         "Мова"
+    IDS_LANGUAGEBUTTON   "Кнопка вибору мови"
+    IDS_TRANSPARENCY     "П&розорість"
+    IDS_TEXTLABELS       "&Текстові підписи"
+    IDS_MINIMIZE         "&Згорнути"
+    IDS_CLOSELANGBAR     "З&акрити мовну панель"
+    IDS_EXTRAICONS       "&Додаткові піктограми на панелі завдань"
+    IDS_LANGUAGEBAR      "Мовна панель"
+    IDS_RESTORELANGBAR2  "&Відновити мовну панель"
+    IDS_MENUWND          "Вікно меню"
+    IDS_VERTICAL         "&Вертикально"
+    IDS_ADJUSTLANGBAND   "&Налаштувати положення мовної панелі"
+    IDS_LEFTCLICK        "Клацання лівою кнопкою"
+END
+
+IDD_CLOSELANGBARNOBAND DIALOGEX 0, 0, 200, 105
+CAPTION "Мовна панель"
+STYLE WS_POPUPWINDOW | WS_CAPTION | DS_MODALFRAME
+FONT 8, "MS Shell Dlg"
+{
+    LTEXT "Ви закрили мовну панель.\r\n\r\nЩоб скористатися мовною панеллю пізніше, установіть прапорець ""Відображати мовну панель на робочому столі"" у діалоговому вікні параметрів мовної панелі, яке можна знайти в розділі панелі керування ""Текстові служби"".", -1, 5, 5, 190, 60
+    AUTOCHECKBOX "&Більше не показувати це повідомлення", IDC_CLOSELANGBAR_CHECK, 5, 70, 145, 10
+    DEFPUSHBUTTON "OK", IDOK, 80, 85, 55, 15
+    PUSHBUTTON "Скасувати", IDCANCEL, 140, 85, 55, 15
+}
+
+IDD_CLOSELANGBAR DIALOGEX 0, 0, 200, 105
+CAPTION "Мовна панель"
+STYLE WS_POPUPWINDOW | WS_CAPTION | DS_MODALFRAME
+FONT 8, "MS Shell Dlg"
+{
+    LTEXT "Ви закрили мовну панель.\r\n\r\nЩоб скористатися мовною панеллю пізніше, установіть прапорець ""Відображати мовну панель на робочому столі"" у діалоговому вікні параметрів мовної панелі, яке можна знайти в розділі панелі керування ""Мова та регіональні стандарти"".", -1, 5, 5, 190, 60
+    AUTOCHECKBOX "&Більше не показувати це повідомлення", IDC_CLOSELANGBAR_CHECK, 5, 70, 145, 10
+    DEFPUSHBUTTON "OK", IDOK, 80, 85, 55, 15
+    PUSHBUTTON "Скасувати", IDCANCEL, 140, 85, 55, 15
+}
+
+IDD_MINIMIZELANGBARNOBAND DIALOGEX 0, 0, 205, 124
+CAPTION "Мовна панель"
+STYLE WS_POPUPWINDOW | WS_CAPTION | DS_MODALFRAME
+FONT 8, "MS Shell Dlg"
+{
+    LTEXT "Ви згорнули мовну панель. Щоб відновити її, клацніть піктограму мовної панелі (біля годинника) і виберіть у контекстному меню пункт ""Відновити мовну панель"".", -1, 5, 5, 190, 50
+    CONTROL IDB_BITMAP154, -1, "STATIC", SS_BITMAP, 72, 63, 60, 60, WS_EX_STATICEDGE
+    AUTOCHECKBOX "Більше не показувати це повідомлення", IDC_MINIMIZELANGBAR_CHECK, 5, 95, 142, 10
+    DEFPUSHBUTTON "OK", IDOK, 140, 105, 60, 15
+}
+
+IDD_MINIMIZELANGBAR DIALOGEX 0, 0, 205, 124
+CAPTION "Мовна панель"
+STYLE WS_POPUPWINDOW | WS_CAPTION | DS_MODALFRAME
+FONT 8, "MS Shell Dlg"
+{
+    LTEXT "Ви згорнули мовну панель. Щоб відновити її, клацніть піктограму мовної панелі (біля годинника) і виберіть у контекстному меню пункт ""Відновити мовну панель"".", -1, 5, 5, 190, 50
+    CONTROL IDB_BITMAP155, -1, "STATIC", SS_BITMAP, 53, 67, 60, 60, WS_EX_STATICEDGE
+    AUTOCHECKBOX "Більше не показувати це повідомлення", IDC_MINIMIZELANGBAR_CHECK, 5, 95, 142, 10
+    DEFPUSHBUTTON "OK", IDOK, 140, 105, 60, 15
+}

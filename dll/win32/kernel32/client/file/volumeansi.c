@@ -35,10 +35,11 @@ GetVolumePathNameA(IN LPCSTR lpszFileName,
     /* Initialize all the strings we'll need */
     VolumePathName.Buffer = lpszVolumePathName;
     VolumePathName.Length = 0;
-    VolumePathName.MaximumLength = cchBufferLength - 1;
+    VolumePathName.MaximumLength = LOWORD(cchBufferLength);
 
+    cchBufferLength = min(cchBufferLength, UNICODE_STRING_MAX_CHARS);
     VolumePathNameU.Length = 0;
-    VolumePathNameU.MaximumLength = (cchBufferLength - 1) * sizeof(WCHAR) + sizeof(UNICODE_NULL);
+    VolumePathNameU.MaximumLength = (USHORT)(cchBufferLength * sizeof(WCHAR));
     /* Allocate a buffer for calling the -W */
     VolumePathNameU.Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, VolumePathNameU.MaximumLength);
     if (VolumePathNameU.Buffer == NULL)
@@ -62,11 +63,6 @@ GetVolumePathNameA(IN LPCSTR lpszFileName,
         {
             BaseSetLastNTError(Status);
             Ret = FALSE;
-        }
-        /* Otherwise, null terminate the string (it's OK, we computed -1) */
-        else
-        {
-            VolumePathName.Buffer[VolumePathName.Length] = ANSI_NULL;
         }
     }
 

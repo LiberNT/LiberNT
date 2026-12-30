@@ -1,10 +1,10 @@
 include_directories(
-    ${REACTOS_SOURCE_DIR}/modules/rostests/apitests/include
-    ${REACTOS_SOURCE_DIR}/dll/win32/newdev)
+    ${LIBERNT_SOURCE_DIR}/modules/rostests/apitests/include
+    ${LIBERNT_SOURCE_DIR}/dll/win32/newdev)
 
 list(APPEND SOURCE
     BatchDriverCache.c
-    ${REACTOS_SOURCE_DIR}/dll/win32/newdev/driver_cache.c
+    ${LIBERNT_SOURCE_DIR}/dll/win32/newdev/driver_cache.c
     testlist.c)
 
 add_executable(newdev_unittest ${SOURCE})

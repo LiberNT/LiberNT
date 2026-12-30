@@ -295,6 +295,23 @@ typedef struct
 
 typedef struct
 {
+    UNICODE_STRING32 IsolationPrefix;
+    ULONG HandleCount;
+    ULONG Handles;
+    BOOLEAN IsolationEnabled;
+} PS_BNO_ISOLATION_PARAMETERS32;
+
+/* Wine's winternl.h does not have the native one */
+typedef struct
+{
+    UNICODE_STRING IsolationPrefix;
+    ULONG HandleCount;
+    HANDLE *Handles;
+    BOOLEAN IsolationEnabled;
+} PS_BNO_ISOLATION_PARAMETERS;
+
+typedef struct
+{
     ULONG  Section;
     ULONG  MappedBaseAddress;
     ULONG  ImageBaseAddress;

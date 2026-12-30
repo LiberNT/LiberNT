@@ -18,7 +18,7 @@ set_target_properties(rpilanpropertychange PROPERTIES OUTPUT_NAME "RpiLanPropert
 target_link_libraries(rpilanpropertychange cpprt)
 set_target_cpp_properties(rpilanpropertychange WITH_EXCEPTIONS)
 add_importlibs(rpilanpropertychange cfgmgr32 advapi32 msvcrt kernel32 ntdll)
-add_cd_file(TARGET rpilanpropertychange DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET rpilanpropertychange DESTINATION libernt/system32 FOR all)
 
 add_registry_inf("${_rpi3winsync_root}/reactos-compat/lanpropertychange/rpilanpropertychange_reg.inf")
 

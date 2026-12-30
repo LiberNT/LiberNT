@@ -16,4 +16,4 @@ list(APPEND SOURCE
 add_library(wshbth MODULE ${SOURCE})
 set_module_type(wshbth win32dll UNICODE)
 add_importlibs(wshbth bluetoothapis ws2_32 msvcrt kernel32 ntdll)
-add_cd_file(TARGET wshbth DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET wshbth DESTINATION libernt/system32 FOR all)

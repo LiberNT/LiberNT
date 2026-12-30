@@ -1,8 +1,8 @@
 
-remove_definitions(-DWINVER=${REACTOS_TARGET_NT} -D_WIN32_WINNT=${REACTOS_TARGET_NT})
+remove_definitions(-DWINVER=${LIBERNT_TARGET_NT} -D_WIN32_WINNT=${LIBERNT_TARGET_NT})
 remove_definitions(-DDXGKDDI_INTERFACE_VERSION=0x11007)
 
-include_directories(BEFORE ${REACTOS_SOURCE_DIR}/sdk/include/wine)
+include_directories(BEFORE ${LIBERNT_SOURCE_DIR}/sdk/include/wine)
 
 list(APPEND SOURCE
     bitmap.c

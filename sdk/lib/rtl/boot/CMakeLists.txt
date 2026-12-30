@@ -4,7 +4,7 @@ add_definitions(
     -D_BLDR_
     -D_NTSYSTEM_)
 
-set(NTOS_RTL_SOURCE_DIR "${REACTOS_SOURCE_DIR}/sdk/lib/rtl")
+set(NTOS_RTL_SOURCE_DIR "${LIBERNT_SOURCE_DIR}/sdk/lib/rtl")
 include_directories(${NTOS_RTL_SOURCE_DIR})
 
 if (CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_C_COMPILER_ID STREQUAL "Clang")
@@ -14,7 +14,7 @@ endif()
 
 list(APPEND SOURCE
     # ${NTOS_RTL_SOURCE_DIR}/assert.c   ## Requires a local implementation.
-    ${NTOS_RTL_SOURCE_DIR}/bitmap.c
+    ${NTOS_RTL_SOURCE_DIR}/bitset.c
     # ${NTOS_RTL_SOURCE_DIR}/bootdata.c ## Requires a local implementation.
     ${NTOS_RTL_SOURCE_DIR}/compress.c
     ${NTOS_RTL_SOURCE_DIR}/crc32.c
@@ -43,7 +43,7 @@ elseif(ARCH STREQUAL "amd64")
         ## ${NTOS_RTL_SOURCE_DIR}/amd64/rtlmem.S
         )
     list(APPEND SOURCE
-        ${NTOS_RTL_SOURCE_DIR}/bitmap64.c
+        ${NTOS_RTL_SOURCE_DIR}/bitset64.c
         ${NTOS_RTL_SOURCE_DIR}/byteswap.c
         ${NTOS_RTL_SOURCE_DIR}/mem.c)
 elseif(ARCH STREQUAL "arm")
@@ -56,7 +56,7 @@ elseif(ARCH STREQUAL "arm64")
     list(APPEND ASM_SOURCE
         ${NTOS_RTL_SOURCE_DIR}/arm64/debug_asm.S)
     list(APPEND SOURCE
-        ${NTOS_RTL_SOURCE_DIR}/bitmap64.c
+        ${NTOS_RTL_SOURCE_DIR}/bitset64.c
         ${NTOS_RTL_SOURCE_DIR}/byteswap.c
         ${NTOS_RTL_SOURCE_DIR}/mem.c)
 elseif(ARCH STREQUAL "ppc")
@@ -64,7 +64,7 @@ elseif(ARCH STREQUAL "ppc")
         ${NTOS_RTL_SOURCE_DIR}/mem.c)
 elseif(ARCH STREQUAL "riscv64")
     list(APPEND SOURCE
-        ${NTOS_RTL_SOURCE_DIR}/bitmap64.c
+        ${NTOS_RTL_SOURCE_DIR}/bitset64.c
         ${NTOS_RTL_SOURCE_DIR}/byteswap.c
         ${NTOS_RTL_SOURCE_DIR}/mem.c)
 endif()

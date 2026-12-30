@@ -1,6 +1,6 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl ${CMAKE_CURRENT_BINARY_DIR})
-add_rpc_files(server ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/scardsvr.idl)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl ${CMAKE_CURRENT_BINARY_DIR})
+add_rpc_files(server ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/scardsvr.idl)
 
 list(APPEND SOURCE
     scardsvr.c
@@ -11,4 +11,4 @@ list(APPEND SOURCE
 add_executable(scardsvr ${SOURCE} scardsvr.rc)
 set_module_type(scardsvr win32cui UNICODE)
 add_importlibs(scardsvr advapi32 setupapi user32 rpcrt4 msvcrt kernel32 ntdll)
-add_cd_file(TARGET scardsvr DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET scardsvr DESTINATION libernt/system32 FOR all)

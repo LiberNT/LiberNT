@@ -63,6 +63,37 @@ CsrpRegisterClientThread(PCLIENT_ID ClientId, BOOLEAN Connecting)
     return Status;
 }
 
+/* A thread that was ended before it ever ran has no termination port, so its end shows only here */
+static VOID
+CsrpDestroyEndedProcess(
+    _In_ HANDLE ProcessId)
+{
+    PCSR_PROCESS Process;
+    PCSR_THREAD Thread;
+    PLIST_ENTRY Entry;
+    CLIENT_ID ClientId = { NULL, NULL };
+    ULONG Terminated;
+
+    if (!NT_SUCCESS(CsrLockProcessByClientId(ProcessId, &Process))) return;
+
+    for (Entry = Process->ThreadList.Flink; Entry != &Process->ThreadList; Entry = Entry->Flink)
+    {
+        Thread = CONTAINING_RECORD(Entry, CSR_THREAD, Link);
+        ASSERT(Thread->Process == Process);
+        if (Thread->Flags & CsrThreadTerminated) continue;
+
+        if (!NT_SUCCESS(NtQueryInformationThread(Thread->ThreadHandle, ThreadIsTerminated, &Terminated,
+                                                 sizeof(Terminated), NULL)) || !Terminated)
+        {
+            break;
+        }
+        ClientId = Thread->ClientId;
+    }
+
+    if (Entry == &Process->ThreadList && ClientId.UniqueThread) CsrDestroyProcess(&ClientId, 0);
+    CsrUnlockProcess(Process);
+}
+
 #ifdef _WIN64
 
 static VOID
@@ -757,6 +788,8 @@ CsrApiRequestThread(IN PVOID Parameter)
             else if (MessageType == LPC_PORT_CLOSED ||
                      MessageType == LPC_CLIENT_DIED)
             {
+                if (MessageType == LPC_CLIENT_DIED) CsrpDestroyEndedProcess(ReceiveMsg.Header.ClientId.UniqueProcess);
+
                 /* The Client or Port are gone, loop again */
                 ReplyMsg = NULL;
                 ReplyPort = CsrApiPort;
@@ -929,6 +962,7 @@ CsrApiRequestThread(IN PVOID Parameter)
 
                 /* Release the lock and keep looping */
                 CsrReleaseProcessLock();
+                CsrpDestroyEndedProcess(ReceiveMsg.Header.ClientId.UniqueProcess);
 
                 ReplyMsg = NULL;
                 ReplyPort = CsrApiPort;

@@ -95,6 +95,7 @@ VOID TrayNotifications_SetHideUntil(IN ULONGLONG Tick);
 
 VOID TrayOverflow_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor, IN HWND hwndPager);
 BOOL TrayOverflow_IsOpen(VOID);
+BOOL TrayOverflow_GetIconRect(IN const struct _TRAYICONLIST *pList, IN HWND hWnd, IN UINT uID, OUT RECT *prcIcon);
 VOID TrayOverflow_Refresh(VOID);
 
 VOID TrayQuickSettings_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor);
@@ -134,6 +135,7 @@ VOID TfyMediaFree(TFYMEDIA *pMedia);
 BOOL PlasmaTray_ShowApplet(IN HWND hwndOwner, IN const RECT *prcAnchor, IN PLASMA_TRAY_APPLET Applet);
 BOOL PlasmaClock_Toggle(IN const RECT *prcAnchor);
 BOOL PlasmaClock_IsOpen(VOID);
+VOID PlasmaClock_UpdateDate(const SYSTEMTIME &Now);
 VOID PlasmaClock_Destroy(VOID);
 BOOL PlasmaTray_IsOpen(VOID);
 VOID PlasmaTray_Destroy(VOID);
