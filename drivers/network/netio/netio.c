@@ -799,7 +799,7 @@ static VOID NTAPI ListenEventWorker(_In_ PVOID Context)
         DereferenceListen(ListenContext);
         if (ListenSocket->CallbackMask & WSK_EVENT_ACCEPT &&
             ListenDispatch->WskAcceptEvent != NULL &&
-            ListenContext->TdiIrp->IoStatus.Status != STATUS_CANCELLED)
+            NT_SUCCESS(ListenContext->TdiIrp->IoStatus.Status))
         {
             Status = QueryAcceptedLocalAddress(AcceptSocket, &ListenContext->LocalAddress);
             if (!NT_SUCCESS(Status))

@@ -19,7 +19,7 @@ static DEVICE_OBJECT Device;
 static FILE_OBJECT AddressFile, ConnectionFile;
 static POBJECT_TYPE FileType;
 POBJECT_TYPE *IoFileObjectType = &FileType;
-static NTSTATUS ConnectAnswer, DisconnectAnswer;
+static NTSTATUS ConnectAnswer, DisconnectAnswer, ListenAnswer;
 static PIRP Pending[4], Late[4], PendingListen;
 static UCHAR Data[16];
 static MDL DataMdl;
@@ -233,7 +233,9 @@ static NTSTATUS NTAPI Transport(PDEVICE_OBJECT DeviceObject, PIRP Irp)
         case TDI_LISTEN:
             Note('l');
             HOST_CHECK(PendingListen == NULL);
-            IoMarkIrpPending(Irp);
+            Status = ListenAnswer;
+            if (NT_SUCCESS(Status))
+                IoMarkIrpPending(Irp);
             if (AnswerListen)
                 break;
             PendingListen = Irp;
@@ -578,6 +580,28 @@ static void Listening(void)
     RunWork();
     CheckClosed("close after a connection that waited");
     HOST_CHECK(HostPoolAllocations - HostPoolFrees == Before);
+
+    /* The transport refuses the listen, at once or later */
+    for (i = 0; i <= 1; i++)
+    {
+        Socket = OpenListener();
+        if (i == 0)
+        {
+            AnswerListen = TRUE;
+            ListenAnswer = STATUS_ACCESS_DENIED;
+        }
+        StartListening(Socket);
+        AnswerListen = FALSE;
+        ListenAnswer = STATUS_SUCCESS;
+        if (i == 1)
+            EndListen(STATUS_ACCESS_DENIED);
+        RunWork();
+        HOST_CHECK_MSG(Accepts == 0, "%u accept callbacks for a refused listen, late %u", Accepts, i);
+        ((const WSK_PROVIDER_LISTEN_DISPATCH *)ListeningSocket->Dispatch)->WskCloseSocket(ListeningSocket, Prepare(&Close));
+        RunWork();
+        CheckClosed("close after a refused listen");
+        HOST_CHECK(HostPoolAllocations - HostPoolFrees == Before);
+    }
 
     /* Whichever allocation of the listen fails */
     for (i = 0; i < 12; i++)
