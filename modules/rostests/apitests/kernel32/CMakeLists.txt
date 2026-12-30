@@ -51,6 +51,7 @@ list(APPEND SOURCE
     ConsoleCharInput.c
     ApiSetCoreSynch.c
     ApplicationRecovery.c
+    WerCustomMetadata.c
     ApplicationRestart.c
     AuditAlarmApis.c
     BaseSetLastNTError.c
