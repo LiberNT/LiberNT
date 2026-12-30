@@ -11,3 +11,4 @@ host_c_test(NAME apphelp.database_file SOURCE t_database_file.c SOURCES ${Apphel
 host_c_test(NAME apphelp.shim_engine SOURCE t_shim_engine.c INCLUDES ${ApphelpInclude} ${LIBERNT_HOST_SOURCE_ROOT}/dll/appcompat/shims/shimlib DEFINES UNICODE _UNICODE _WINSOCK2API_ _WINSOCKAPI_)
 host_c_test(NAME apphelp.database_read SOURCE t_database_read.c INCLUDES ${ApphelpInclude} DEFINES UNICODE _UNICODE _WINSOCK2API_ _WINSOCKAPI_)
 host_c_test(NAME apphelp.run_check SOURCE t_run_check.c INCLUDES ${ApphelpInclude} DEFINES UNICODE _UNICODE _WINSOCK2API_ _WINSOCKAPI_)
+host_c_test(NAME apphelp.layers SOURCE t_layers.c INCLUDES ${ApphelpInclude} DEFINES UNICODE _UNICODE _WINSOCK2API_ _WINSOCKAPI_)
