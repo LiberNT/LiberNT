@@ -44,18 +44,22 @@ DispatchMessages(VOID)
         DispatchMessageW(&Message);
 }
 
-static VOID
+static BOOL
 Fill(HWND Window, COLORREF Color)
 {
     HBRUSH Brush = CreateSolidBrush(Color);
     HDC Dc = GetDC(Window);
+    BOOL Filled = FALSE;
     RECT Client;
 
-    GetClientRect(Window, &Client);
-    FillRect(Dc, &Client, Brush);
+    if (Brush != NULL && Dc != NULL && GetClientRect(Window, &Client))
+        Filled = FillRect(Dc, &Client, Brush);
     GdiFlush();
-    ReleaseDC(Window, Dc);
-    DeleteObject(Brush);
+    if (Dc != NULL)
+        ReleaseDC(Window, Dc);
+    if (Brush != NULL)
+        DeleteObject(Brush);
+    return Filled;
 }
 
 static VOID
@@ -105,16 +109,27 @@ TestWindow(PCSTR Name, DWORD Style, DWORD ExStyle, DEVMODEW *Smaller)
     Top = CreateWindowExW(ExStyle | WS_EX_TOPMOST | WS_EX_NOACTIVATE, L"ModeChangePicture", L"", Style | WS_CLIPCHILDREN,
                           40, 40, 300, 200, NULL, NULL, Instance, NULL);
     ok(Top != NULL, "%s: CreateWindow failed, error %lu\n", Name, GetLastError());
+    if (Top == NULL)
+        return;
     if (ExStyle & WS_EX_LAYERED)
         ok(SetLayeredWindowAttributes(Top, 0, 255, LWA_ALPHA), "%s: error %lu\n", Name, GetLastError());
     Child = CreateWindowExW(0, L"ModeChangePicture", L"", WS_CHILD | WS_VISIBLE, 100, 60, 80, 60, Top, NULL, Instance, NULL);
     ok(Child != NULL, "%s: CreateWindow failed, error %lu\n", Name, GetLastError());
+    if (Child == NULL)
+    {
+        DestroyWindow(Top);
+        return;
+    }
     ShowWindow(Top, Resized ? SW_SHOWMAXIMIZED : SW_SHOWNOACTIVATE);
     UpdateWindow(Top);
     UpdateWindow(Child);
     DispatchMessages();
-    Fill(Top, TOP_COLOR);
-    Fill(Child, CHILD_COLOR);
+    if (!Fill(Top, TOP_COLOR) || !Fill(Child, CHILD_COLOR))
+    {
+        ok(FALSE, "%s: a window can't be filled\n", Name);
+        DestroyWindow(Top);
+        return;
+    }
     Drawing = FALSE;
     CheckPicture(Top, TOP_COLOR, "window", Name);
     CheckPicture(Child, CHILD_COLOR, "child", Name);
@@ -133,6 +148,7 @@ START_TEST(ModeChangePicture)
     HRESULT (WINAPI *IsCompositionEnabled)(BOOL *);
     BOOL Composited = FALSE;
     DWORD Index;
+    ATOM Atom;
 
     IsCompositionEnabled = (PVOID)GetProcAddress(LoadLibraryW(L"dwmapi.dll"), "DwmIsCompositionEnabled");
     if (IsCompositionEnabled == NULL || FAILED(IsCompositionEnabled(&Composited)) || !Composited)
@@ -159,7 +175,10 @@ START_TEST(ModeChangePicture)
     Class.lpfnWndProc = PictureProc;
     Class.hInstance = GetModuleHandleW(NULL);
     Class.lpszClassName = L"ModeChangePicture";
-    ok(RegisterClassW(&Class) != 0, "RegisterClass failed, error %lu\n", GetLastError());
+    Atom = RegisterClassW(&Class);
+    ok(Atom != 0, "RegisterClass failed, error %lu\n", GetLastError());
+    if (Atom == 0)
+        return;
 
     TestWindow("popup", WS_POPUP, 0, &Smaller);
     TestWindow("layered", WS_POPUP, WS_EX_LAYERED, &Smaller);

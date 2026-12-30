@@ -31,8 +31,10 @@ VOID FASTCALL IntInvalidateWindows(PWND Wnd, PREGION Rgn, ULONG Flags)
     HOST_CHECK(Rgn == &Region && (Flags & (RDW_INVALIDATE | RDW_ALLCHILDREN)) == (RDW_INVALIDATE | RDW_ALLCHILDREN));
     if (Wnd == &Window)
         Lost++;
-    else
+    else if (Wnd >= Windows && Wnd < Windows + WINDOWS)
         Redraws[Wnd - Windows]++;
+    else
+        HostFail("a window that isn't in the test is painted again");
 }
 
 static VOID Change(const char *Case, BOOL Device, BOOL RefuseBegin, BOOL RefuseEnd, ULONG RefusedCopy, LONG Sync, ULONG ExpectedLost,
