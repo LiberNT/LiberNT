@@ -639,7 +639,6 @@ typedef struct _DXGKRNL_POWER_COMPONENT
 #define DXGKP_GAMMA_SOURCES 16
 #define DXGKP_SCAN_STATE_SOURCES 16
 
-/* What a source scans out, and the shared-surface generation that changed it last */
 typedef struct _DXGKP_SOURCE_SCAN_STATE
 {
     ULONG64 Generation;
@@ -1218,7 +1217,6 @@ struct _DXGKRNL_ADAPTER
     EX_RUNDOWN_REF              SharedSurfaceRundown;
     ULONG64                     SharedSurfaceGeneration;
     ULONG                       SharedSurfaceMutationDepth;
-    /* Written only at the end of a mutation, read only with SharedSurfaceRundown held */
     DXGKP_SOURCE_SCAN_STATE     SourceScanStates[DXGKP_SCAN_STATE_SOURCES];
     volatile LONG               SharedSurfaceAvailable;
 
@@ -4920,7 +4918,6 @@ VOID
 DxgkPresentResume(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
-/* Runs the queues when submissions are open, for presents that met them closed */
 VOID
 DxgkPresentSubmissionsOpened(
     _In_ PDXGKRNL_ADAPTER Adapter);

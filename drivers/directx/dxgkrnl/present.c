@@ -85,9 +85,7 @@ static volatile LONG g_SharedPrimaryScanoutTraceCount = 0;
 typedef struct _DXGKP_PRESENT_QUEUE_RUN
 {
     PDXGKRNL_PRESENT_QUEUE Queue;
-    /* The present that left the queue, or 0 */
     ULONG64 PresentId;
-    /* A change of the screens ended that present */
     BOOLEAN Dropped;
 } DXGKP_PRESENT_QUEUE_RUN, *PDXGKP_PRESENT_QUEUE_RUN;
 
@@ -862,7 +860,6 @@ DxgkPresentResume(
     KeClearEvent(&Adapter->PresentStopEvent);
     KeMemoryBarrier();
     InterlockedExchange(&Adapter->PresentQueueStopping, 0);
-    /* A change that ended while the queues were stopped could not wake them. */
     DxgkpRunPresentQueues(Adapter);
 }
 
@@ -1657,8 +1654,6 @@ NTSTATUS DxgkPresentGetQueueLimitState(_In_ PDXGKRNL_DEVICE Device, _In_ D3DDDI_
     return Status;
 }
 
-/* The caller holds SharedSurfaceRundown, so no change is running and SharedPrimaryMutex is not needed. A change holds
- * that mutex while it waits for the rundown: whoever holds the rundown must not wait for the mutex. */
 static NTSTATUS
 DxgkpCaptureSharedSurface(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -1785,7 +1780,6 @@ DxgkpSourceScanState(
     return VidPnSourceId < RTL_NUMBER_OF(Adapter->SourceScanStates) ? &Adapter->SourceScanStates[VidPnSourceId] : &Unknown;
 }
 
-/* Nobody holds SharedSurfaceRundown here. SharedPrimaryMutex keeps the topology still. */
 static VOID
 DxgkpRecordSourceScanStates(
     _In_ PDXGKRNL_ADAPTER Adapter)
@@ -1814,10 +1808,8 @@ DxgkpRecordSourceScanStates(
             New.Rotation = Current.DisplayMode.DisplayOrientation;
         }
         New.HasPath = NT_SUCCESS(DxgkVidPnResolveTargetForSource(Adapter, SourceId, &TargetId));
-        /* Before the first commit no path is known, which is not a lost one. A display-only adapter refreshes from its timer. */
         New.PathLost = !New.HasPath && (Adapter->VidPnCommitted || Adapter->HeadlessDesktop) &&
                        (Adapter->MiniportContext == NULL || !Adapter->MiniportContext->IsDisplayOnlyDriver);
-        /* A source that only got another monitor keeps its flips: a flip belongs to the source. */
         if (New.Width == State->Width && New.Height == State->Height && New.Format == State->Format &&
             New.Rotation == State->Rotation && New.HasPath == State->HasPath && New.PathLost == State->PathLost)
             continue;
@@ -1827,8 +1819,6 @@ DxgkpRecordSourceScanStates(
     }
 }
 
-/* The caller holds SharedSurfaceRundown or ends the change, so no flip is between its submission and its accounting.
- * DmaFlipActive: only a holder of the rundown sets it. Clearing it is also allowed here and after a confirmed reset or stop. */
 static VOID
 DxgkpForgetStaleFlips(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -7360,7 +7350,6 @@ DxgkpCheckPresentAdmission(
     return STATUS_SUCCESS;
 }
 
-/* The present in the queue keeps the generation and the geometry; the caller releases the references */
 static VOID
 DxgkpForgetSharedSurface(
     _Inout_ PDXGKRNL_SHARED_SURFACE_SNAPSHOT Snapshot)
@@ -7371,8 +7360,6 @@ DxgkpForgetSharedSurface(
     Snapshot->RundownHeld = FALSE;
 }
 
-/* Gives a present that waited the shared surfaces of now, or ends it when it was made for other ones.
- * The caller took SharedSurfaceRundown for it. */
 static NTSTATUS
 DxgkpRenewQueuedPresent(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -7410,7 +7397,6 @@ DxgkpRenewQueuedPresent(
     return STATUS_SUCCESS;
 }
 
-/* A present that waits must not hold up a change of the screens, which may take away the refresh it waits for */
 static VOID
 DxgkpLetGoOfSharedSurface(
     _Inout_ PDXGKRNL_PRESENT_ENTRY Entry)
@@ -7422,7 +7408,6 @@ DxgkpLetGoOfSharedSurface(
     DxgkpReleaseSharedSurfaceSnapshot(&Held);
 }
 
-/* Waits for a running change of the screens, so the caller holds nothing that a change waits for */
 static NTSTATUS
 DxgkpRetakeSharedSurface(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -7435,7 +7420,6 @@ DxgkpRetakeSharedSurface(
     PAGED_CODE();
     if (!Entry->UsesSharedSurface || Entry->SharedSurface.RundownHeld)
         return STATUS_SUCCESS;
-    /* The caller holds the present queues, and a stop waits until nobody does */
     while (KeWaitForMultipleObjects(ARRAYSIZE(WaitObjects), WaitObjects, WaitAny, Executive, KernelMode, FALSE, NULL, NULL) != STATUS_WAIT_0)
     {
         Status = DxgkpCheckPresentAdmission(Adapter, Entry);
@@ -7449,7 +7433,6 @@ DxgkpRetakeSharedSurface(
     return DxgkpRenewQueuedPresent(Adapter, Entry);
 }
 
-/* Ends a present that is not queued yet, with everything that DxgkpQueuePresent holds for it */
 static NTSTATUS
 DxgkpRejectPresent(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -7801,7 +7784,6 @@ DxgkpQueuePresent(
 
     KeReleaseSpinLock(&Queue->QueueLock, OldIrql);
     DxgkpReleaseSharedSurfaceSnapshot(&Entry->SharedSurface);
-    /* The end of a change runs the queue, which has the present by now */
     if (ExAcquireRundownProtection(&Adapter->SharedSurfaceRundown))
     {
         PathLost = DxgkpSourceScanState(Adapter, Entry->VidPnSourceId)->PathLost;
@@ -7813,7 +7795,6 @@ DxgkpQueuePresent(
      * For immediate flip interval (non-DOD), execute right away rather
      * than waiting for VSync.  This allows full WDDM adapters to present
      * without tearing protection when the application requests it.
-     * A source without a path never refreshes: its queue runs now too.
      */
     if (PathLost || Entry->FlipInterval == D3DDDI_FLIPINTERVAL_IMMEDIATE)
     {
@@ -8050,7 +8031,6 @@ DxgkpProcessPresentQueueLocked(_In_ PVOID Context)
         return STATUS_NO_MORE_ENTRIES;
     }
 
-    /* While the screens change the present stays queued. The end of the change runs the queue again. */
     if (!ExAcquireRundownProtection(&Adapter->SharedSurfaceRundown))
     {
         KeReleaseSpinLock(&Queue->QueueLock, OldIrql);
@@ -8065,7 +8045,6 @@ DxgkpProcessPresentQueueLocked(_In_ PVOID Context)
     {
         PDXGKRNL_PRESENT_ENTRY Head = &Queue->Entries[Queue->Head];
 
-        /* A source without a path has no refresh to wait for, and a flip from before the last change is not shown */
         Late = State->PathLost || (Head->Type == DxgkPresentTypeFlip && Head->CrossAdapterQueue == NULL &&
                                    Head->SharedSurface.Generation < State->Generation);
         if (!Late && Head->FlipInterval > D3DDDI_FLIPINTERVAL_IMMEDIATE)
@@ -8096,7 +8075,6 @@ DxgkpProcessPresentQueueLocked(_In_ PVOID Context)
     ASSERT(!Entry.UsesSharedSurface || Entry.CrossAdapterQueue == NULL);
     if (Entry.UsesSharedSurface)
     {
-        /* Without a change the next try would fail the same way, and a new frame for each would never end */
         BOOLEAN Changed = State->PathLost || Entry.SharedSurface.Generation != Adapter->SharedSurfaceGeneration;
 
         Status = DxgkpRenewQueuedPresent(Adapter, &Entry);
@@ -8252,11 +8230,9 @@ DxgkpProcessPresentQueue(
     NTSTATUS Status;
 
     ASSERT(OwnPresentId != 0);
-    /* Older presents may come first. Their results are not the caller's, and neither is that of a newer one. */
     do
     {
         Status = DxgkpRunPresentQueueHead(Adapter, VidPnSourceId, &PresentId, &Dropped);
-        /* The program of another present believes that its picture is shown */
         if (Dropped && PresentId != OwnPresentId)
             FrameWanted = TRUE;
     } while (PresentId != 0 && PresentId < OwnPresentId);
@@ -8349,7 +8325,6 @@ DxgkpVsyncPowerPulse(
     ExQueueWorkItem(&Adapter->VsyncPowerWorkItem, DelayedWorkQueue);
 }
 
-/* Takes over the caller's present-queue reference */
 static VOID
 DxgkpStartVSyncWorker(
     _In_ PDXGKRNL_PRESENT_QUEUE Queue)
@@ -8529,7 +8504,6 @@ DxgkpVSyncWorker(
             InterlockedCompareExchange(&Queue->RunRequested, 0, 0) != 0)
             continue;
 
-        /* Its program was told that the picture is shown, so nothing else draws it again */
         if (InterlockedExchange(&Queue->FrameWanted, 0) != 0)
             DxgkDisplayRequestDesktopFrame(Adapter);
 

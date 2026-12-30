@@ -72,7 +72,6 @@ static VOID Once(VOID (**Hook)(VOID))
         Routine();
 }
 
-/* A present asks for its refresh right after it is queued */
 static VOID PowerDemand(PDXGKRNL_ADAPTER a)
 {
     Once(&OnceQueued);
@@ -127,7 +126,6 @@ NTSTATUS NTAPI ObReferenceObjectByHandle(HANDLE Handle, ACCESS_MASK Access, POBJ
 BOOLEAN DxgkBeginKmdTransaction(PDXGKRNL_ADAPTER a) { return TRUE; }
 VOID DxgkEndKmdTransaction(PDXGKRNL_ADAPTER a) { }
 
-/* The desktop's part of win32k */
 static VOID NTAPI Win32kCallout(PVOID Params)
 {
     HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL);
@@ -136,7 +134,6 @@ static VOID NTAPI Win32kCallout(PVOID Params)
     Once(&WhileRepainting);
 }
 
-/* Another thread would wait here until the change gives the mutex back */
 NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
 {
     PDISPATCHER_HEADER Header = Object;
@@ -161,7 +158,6 @@ NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESS
     return STATUS_SUCCESS;
 }
 
-/* A program that waits for room in a queue or for its own earlier presents */
 NTSTATUS NTAPI KeWaitForMultipleObjects(ULONG Count, PVOID Objects[], WAIT_TYPE Type, KWAIT_REASON Reason, KPROCESSOR_MODE Mode,
                                         BOOLEAN Alertable, PLARGE_INTEGER Timeout, PKWAIT_BLOCK Blocks)
 {
@@ -188,7 +184,6 @@ NTSTATUS NTAPI KeWaitForMultipleObjects(ULONG Count, PVOID Objects[], WAIT_TYPE 
     HOST_CHECK_MSG(Adapter.SharedSurfaceRundown.Count <= 1, "%s: a waiting program holds the shared surface", Case);
     if (Adapter.SharedSurfaceRundown.Count > 1)
     {
-        /* The change would wait for this program, so only end the wait, and the other cases still run */
         WhileWaiting = NULL;
         NoRoom = 0;
         DxgkpCancelQueuedPresents(&Adapter, &Device, NULL);
@@ -258,7 +253,6 @@ NTSTATUS DxgkpResolveCrossAdapterSource(const DXGKRNL_PRESENT_ENTRY *Entry, PVOI
     return Queue(Entry->VidPnSourceId)->VSyncWorkQueued ? STATUS_CANCELLED : STATUS_SUCCESS;
 }
 
-/* The first step of every present that is executed */
 NTSTATUS DxgkVidMmWaitForSubmissionSequence(PDXGKVMM_ALLOCATION Allocation, ULONGLONG Sequence, BOOLEAN DoNotWait)
 {
     HOST_CHECK_MSG(Unheld || Adapter.SharedSurfaceRundown.Count > 1, "%s: a present runs without holding the shared surface", Case);
@@ -373,7 +367,6 @@ static VOID StartChange(PDXGKP_VIDPN v)
     ResumeChange();
 }
 
-/* A change that waits for a queued present is freed by cancelling it, so that the other cases still run */
 static VOID ExpectChanged(VOID)
 {
     HOST_CHECK_MSG(!ChangeRuns, "%s: the change of the screens waits for a present that waits for its refresh", Case);
@@ -390,7 +383,6 @@ static VOID Change(PDXGKP_VIDPN v)
     ExpectChanged();
 }
 
-/* Stops between the start and the end of the change */
 static VOID StartChangeAndStop(PDXGKP_VIDPN v)
 {
     StopInside = TRUE;
@@ -450,7 +442,6 @@ static DXGKRNL_PRESENT_ENTRY NewCopy(ULONG Source, BOOLEAN IntoPrimary)
     return Entry;
 }
 
-/* DxgkPresent keeps no hold for a copy that uses no shared surface */
 static DXGKRNL_PRESENT_ENTRY NewUnheldCopy(ULONG Source)
 {
     DXGKRNL_PRESENT_ENTRY Entry = NewCopy(Source, FALSE);
@@ -567,7 +558,6 @@ static VOID CheckFlips(VOID)
     Queue(1)->VBlankCount = Last + 1;
     HOST_CHECK(Send(NewEntry(1)) == STATUS_SUCCESS);
     HostRunWorkItems();
-    /* The old flip does not use up the refresh of the new one */
     HOST_CHECK_MSG(Ended == 2 && Ran == 1, "%s: ended %u and ran %u, expected 2 and 1", Case, Ended, Ran);
     HOST_CHECK(Queue(1)->LastPresentVBlank == Last + 1);
     CheckIdle();
@@ -588,7 +578,6 @@ static VOID CheckFlips(VOID)
     Change(NULL);
     ExpectKept(1);
 
-    /* A flip belongs to the source, not to the monitor */
     Begin("another monitor");
     Flip(1);
     v = NewVidPn(2);
@@ -673,7 +662,6 @@ static VOID CheckCopies(VOID)
     ReferenceFails = TRUE;
     Refresh(0);
     ReferenceFails = FALSE;
-    /* Nothing changed, so a new frame would end the same way */
     ExpectOccludedAndDrawn(0);
 
     Begin("the shared primary cannot be referenced after a change");
@@ -736,7 +724,6 @@ static VOID Fill(ULONG Count)
     HOST_CHECK(Waits == 0);
 }
 
-/* Programs that wait before their present enters the queue */
 static VOID CheckWaitingPrograms(VOID)
 {
     static DXGKRNL_CONTEXT Context;
@@ -863,7 +850,6 @@ static VOID CheckWorker(VOID)
     HOST_CHECK_MSG(Repaints == 0, "%s: the desktop is asked for a new frame", Case);
     CheckIdle();
 
-    /* The worker looked for requests before the callout and gives the queue up after it */
     Begin("a change as the worker ends");
     Flip(0);
     v = NewVidPn(3);
@@ -902,7 +888,6 @@ static VOID CheckWorker(VOID)
     CheckIdle();
 }
 
-/* The compositor draws on another adapter than the one that shows the frame */
 static VOID CheckOtherAdapter(VOID)
 {
     static DXGKP_COMPOSITOR_SOURCE_OWNER Compositor;
@@ -943,7 +928,6 @@ static VOID CheckRunningChange(VOID)
 {
     DXGKRNL_PRESENT_ENTRY Entry;
 
-    /* The change starts between the look at the path and the run of the queue */
     Begin("flip without VSync as a change starts");
     Entry = NewEntry(1);
     Entry.FlipInterval = D3DDDI_FLIPINTERVAL_IMMEDIATE;
@@ -975,7 +959,6 @@ static VOID TurnTheScreen(VOID)
     Change(v);
 }
 
-/* A program's own call may take the flip of another one from the queue before the worker does */
 static VOID CheckForeignFlip(VOID)
 {
     DXGKRNL_PRESENT_ENTRY Entry;
@@ -986,7 +969,6 @@ static VOID CheckForeignFlip(VOID)
     HOST_CHECK(Queue(1)->Count == 1 && Ended == 0);
     Entry = NewEntry(1);
     Entry.FlipInterval = D3DDDI_FLIPINTERVAL_IMMEDIATE;
-    /* Here every present that runs is cancelled at its first step */
     HOST_CHECK_MSG(Send(Entry) == STATUS_CANCELLED, "%s: the program does not get the result of its own flip", Case);
     HOST_CHECK_MSG(Ended == 2 && Ran == 1 && EndStatus == STATUS_CANCELLED, "%s: ended %u and ran %u", Case, Ended, Ran);
     HOST_CHECK_MSG(Repaints == 0, "%s: the program's call itself asks for a new frame", Case);
@@ -1016,7 +998,6 @@ static VOID CheckForeignFlip(VOID)
     ExpectOccludedAndDrawn(0);
 }
 
-/* Moves an entry to the other program, whose presents end with OtherResult when they run */
 static DXGKRNL_PRESENT_ENTRY FromOther(DXGKRNL_PRESENT_ENTRY Entry)
 {
     --Buffer.ReferenceCount;
@@ -1032,7 +1013,6 @@ static DXGKRNL_PRESENT_ENTRY WithoutVSync(DXGKRNL_PRESENT_ENTRY Entry)
     return Entry;
 }
 
-/* A refresh whose worker has not run yet */
 static VOID CountRefresh(VOID)
 {
     KIRQL Irql;
@@ -1042,7 +1022,6 @@ static VOID CountRefresh(VOID)
     KeLowerIrql(Irql);
 }
 
-/* The worker takes the caller's flip, and a new one of the other program takes its place */
 static VOID ReplaceOwnFlip(VOID)
 {
     Refresh(1);
@@ -1052,7 +1031,6 @@ static VOID ReplaceOwnFlip(VOID)
     CountRefresh();
 }
 
-/* The same with two new flips, after which the source loses its path */
 static VOID ReplaceOwnFlipAndLoseThePath(VOID)
 {
     Refresh(1);
@@ -1074,7 +1052,6 @@ static VOID ExpectBoth(NTSTATUS Status, NTSTATUS OtherStatus, ULONG Frames)
     CheckIdle();
 }
 
-/* A program's own call may run older presents of another one, and returns the result of its own */
 static VOID CheckOwnResult(VOID)
 {
     DXGKRNL_PRESENT_ENTRY Entry;
@@ -1106,7 +1083,6 @@ static VOID CheckOwnResult(VOID)
     HOST_CHECK_MSG(Status == STATUS_CANCELLED, "%s: the copy returns 0x%08X", Case, Status);
     ExpectBoth(STATUS_CANCELLED, STATUS_GRAPHICS_PRESENT_OCCLUDED, 1);
 
-    /* The result of a present says nothing about the queue behind it, which gets no refresh */
     OtherResult = STATUS_DELETE_PENDING;
     Begin("the worker goes on after another program's copy, path lost");
     HOST_CHECK(Send(FromOther(NewUnheldCopy(1))) == STATUS_SUCCESS);
@@ -1193,7 +1169,6 @@ static VOID CancelBothDevices(VOID)
     HOST_CHECK(DxgkpCancelQueuedPresents(&Adapter, &OtherDevice, NULL) == 1);
 }
 
-/* What a call reports as accepted ends on every way out of a stop, on a source that gets no refresh */
 static VOID CheckAcceptedEnds(VOID)
 {
     static const struct { PCSTR Name; VOID (*Stop)(VOID); VOID (*Leave)(VOID); ULONG Runs; } Ways[] =
@@ -1221,7 +1196,6 @@ static VOID CheckAcceptedEnds(VOID)
         HOST_CHECK_MSG(Queue(1)->Count == 2 && Released == 0 && OtherReleased == 0, "%s: a present ends during the stop", Case);
         Ways[Index].Leave();
         HostRunWorkItems();
-        /* A present that is cancelled gives back its work item without a result */
         HOST_CHECK_MSG(Released == 1 && Ended == Ways[Index].Runs, "%s: the flip is released %u and ended %u times", Case, Released, Ended);
         HOST_CHECK_MSG(OtherReleased == 1 && OtherEnded == Ways[Index].Runs, "%s: the other flip is released %u and ended %u times", Case, OtherReleased, OtherEnded);
         CheckIdle();
@@ -1256,7 +1230,6 @@ static VOID CheckSubmittedFlips(VOID)
 
     for (Changed = 0; Changed < 4; ++Changed)
     {
-        /* The first two are confirmed as programmed, the others not yet */
         const ULONG64 Programmed = Changed < 2 ? 7 : 0;
 
         Begin(Changed & 1 ? "submitted flip, another size" : "submitted flip, path lost");
