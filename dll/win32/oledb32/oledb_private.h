@@ -65,6 +65,11 @@ const VARIANT *find_property_value(ULONG count, const DBPROPSET *sets, REFGUID s
 HRESULT get_init_property_info(IDBProperties *properties, ULONG *count, DBPROPINFOSET **sets, WCHAR **descriptions);
 HRESULT get_property_values(IDBProperties *properties, ULONG info_count, const DBPROPINFOSET *info_sets,
     ULONG *count, DBPROPSET **sets);
+HRESULT prompt_data_source(IUnknown *outer, HWND parent, DWORD options, ULONG type_count, const DBSOURCETYPE *types,
+    const WCHAR *filter, REFIID riid, IUnknown **datasource);
+HRESULT prompt_file_name(HWND parent, DWORD options, const WCHAR *directory, const WCHAR *file, WCHAR **selected);
+HRESULT prompt_new_connection(HWND parent, IDispatch **connection);
+HRESULT prompt_edit_connection(HWND parent, IDispatch **connection, VARIANT_BOOL *success);
 HRESULT create_db_instance(REFCLSID clsid, IUnknown *outer, DWORD clsctx, REFIID riid, IUnknown **datasource);
 HRESULT create_db_instance_ex(REFCLSID clsid, IUnknown *outer, DWORD clsctx, COSERVERINFO *server_info, DWORD cmq,
     MULTI_QI *results);

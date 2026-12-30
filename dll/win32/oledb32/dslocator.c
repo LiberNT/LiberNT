@@ -38,21 +38,13 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(oledb);
 
-#ifdef __LIBERNT__
-#ifndef ListView_GetItemA
-#define ListView_GetItemA(hwnd, item) (BOOL)SendMessageA((hwnd), LVM_GETITEMA, 0, (LPARAM)(item))
-#endif
-#endif
-
+#ifndef __LIBERNT__
 struct datasource
 {
     CLSID clsid;
     IDBProperties *provider;
     DBPROPINFOSET *propinfoset;
     WCHAR *description;
-#ifdef __LIBERNT__
-    ULONG propinfocount;
-#endif
 };
 
 static struct datasource *create_datasource(WCHAR *guid)
@@ -72,17 +64,6 @@ static void destroy_datasource(struct datasource *data)
     {
         ULONG i;
 
-#ifdef __LIBERNT__
-        for (i = 1; i < data->propinfocount; i++)
-        {
-            ULONG j;
-
-            for (j = 0; j < data->propinfoset[i].cPropertyInfos; j++)
-                VariantClear(&data->propinfoset[i].rgPropertyInfos[j].vValues);
-            CoTaskMemFree(data->propinfoset[i].rgPropertyInfos);
-        }
-
-#endif
         for (i = 0; i < data->propinfoset->cPropertyInfos; i++)
             VariantClear(&data->propinfoset->rgPropertyInfos[i].vValues);
 
@@ -103,10 +84,6 @@ static BOOL initialize_datasource(struct datasource *data)
     DBPROPIDSET propidset;
     ULONG infocount;
 
-#ifdef __LIBERNT__
-    if (data->provider)
-        return TRUE;
-#endif
 
     hr = CoCreateInstance(&data->clsid, NULL, CLSCTX_INPROC_SERVER, &IID_IDBProperties, (void**)&data->provider);
     if (FAILED(hr))
@@ -119,14 +96,7 @@ static BOOL initialize_datasource(struct datasource *data)
     propidset.cPropertyIDs  = 0;
     propidset.guidPropertySet = DBPROPSET_DBINITALL;
 
-#ifdef __LIBERNT__
-    if (data->propinfoset) return FALSE;
-    infocount = 0;
-#endif
     hr = IDBProperties_GetPropertyInfo(data->provider, 1, &propidset, &infocount, &data->propinfoset, &data->description);
-#ifdef __LIBERNT__
-    data->propinfocount = infocount;
-#endif
     if (FAILED(hr))
     {
         WARN("Failed to get DB Properties (0x%08lx)\n", hr);
@@ -138,6 +108,7 @@ static BOOL initialize_datasource(struct datasource *data)
 
     return TRUE;
 }
+#endif
 
 typedef struct DSLocatorImpl
 {
@@ -145,6 +116,7 @@ typedef struct DSLocatorImpl
     IDataInitialize IDataInitialize_iface;
 #ifdef __LIBERNT__
     ISupportErrorInfo ISupportErrorInfo_iface;
+    IDBPromptInitialize IDBPromptInitialize_iface;
     IUnknown IUnknown_inner;
     IUnknown *outer;
 #endif
@@ -184,6 +156,10 @@ static HRESULT WINAPI dslocator_QueryInterface(IDataSourceLocator *iface, REFIID
     else if (IsEqualIID(riid, &IID_ISupportErrorInfo))
     {
       *ppvoid = &This->ISupportErrorInfo_iface;
+    }
+    else if (IsEqualIID(riid, &IID_IDBPromptInitialize))
+    {
+      *ppvoid = &This->IDBPromptInitialize_iface;
     }
 #endif
     else if (IsEqualIID(riid, &IID_IRunnableObject))
@@ -375,6 +351,7 @@ static HRESULT WINAPI dslocator_put_hWnd(IDataSourceLocator *iface, COMPATIBLE_L
     return S_OK;
 }
 
+#ifndef __LIBERNT__
 static void create_connections_columns(HWND lv)
 {
     RECT rc;
@@ -397,11 +374,7 @@ static void add_connections_providers(HWND lv)
     DWORD index = 0;
     LONG next_key;
     WCHAR provider[MAX_PATH];
-#ifdef __LIBERNT__
-    WCHAR guidkey[MAX_PATH + ARRAY_SIZE(L"\\OLE DB Provider")];
-#else
     WCHAR guidkey[MAX_PATH];
-#endif
     LONG size;
 
     res = RegOpenKeyExW(HKEY_CLASSES_ROOT, L"CLSID", 0, KEY_READ, &key);
@@ -429,13 +402,6 @@ static void add_connections_providers(HWND lv)
                 struct datasource *data;
 
                 data = create_datasource(provider);
-#ifdef __LIBERNT__
-                if (!data)
-                {
-                    RegCloseKey(subkey);
-                    break;
-                }
-#endif
 
                 item.mask = LVIF_TEXT | LVIF_PARAM;
                 item.iItem = SendMessageW(lv, LVM_GETITEMCOUNT, 0, 0);
@@ -513,11 +479,7 @@ static INT_PTR CALLBACK data_link_properties_dlg_proc(HWND hwnd, UINT msg, WPARA
                         return TRUE;
                     }
 
-#ifdef __LIBERNT__
-                    item.iItem = SendMessageW(lv, LVM_GETNEXTITEM, -1, LVNI_SELECTED);
-#else
                     item.iItem = 0;
-#endif
                     item.iSubItem = 0;
                     item.stateMask = LVIS_SELECTED;
                     item.mask = LVIF_PARAM | LVIF_STATE;
@@ -747,9 +709,17 @@ static INT_PTR CALLBACK data_link_all_dlg_proc(HWND hwnd, UINT msg, WPARAM wp, L
 
      return 0;
  }
+#endif
 
 static HRESULT WINAPI dslocator_PromptNew(IDataSourceLocator *iface, IDispatch **connection)
 {
+#ifdef __LIBERNT__
+    DSLocatorImpl *This = impl_from_IDataSourceLocator(iface);
+
+    TRACE("(%p)->(%p)\n", This, connection);
+
+    return prompt_new_connection(This->hwnd, connection);
+#else
     DSLocatorImpl *This = impl_from_IDataSourceLocator(iface);
     PROPSHEETHEADERW hdr;
     PROPSHEETPAGEW pages[4];
@@ -794,22 +764,25 @@ static HRESULT WINAPI dslocator_PromptNew(IDataSourceLocator *iface, IDispatch *
     hdr.nPages = ARRAY_SIZE(pages);
     ret = PropertySheetW(&hdr);
 
-#ifdef __LIBERNT__
-    if (!ret) return S_FALSE;
-    /* TODO: create the ADO connection */
-    return ret < 0 ? E_FAIL : E_NOTIMPL;
-#else
     return ret ? S_OK : S_FALSE;
 #endif
 }
 
 static HRESULT WINAPI dslocator_PromptEdit(IDataSourceLocator *iface, IDispatch **ppADOConnection, VARIANT_BOOL *success)
 {
+#ifdef __LIBERNT__
+    DSLocatorImpl *This = impl_from_IDataSourceLocator(iface);
+
+    TRACE("(%p)->(%p %p)\n", This, ppADOConnection, success);
+
+    return prompt_edit_connection(This->hwnd, ppADOConnection, success);
+#else
     DSLocatorImpl *This = impl_from_IDataSourceLocator(iface);
 
     FIXME("(%p)->(%p %p)\n",This, ppADOConnection, success);
 
     return E_NOTIMPL;
+#endif
 }
 
 #ifdef __LIBERNT__
@@ -1027,6 +1000,53 @@ static const ISupportErrorInfoVtbl ds_supporterror_vtbl =
     supporterror_Release,
     supporterror_InterfaceSupportsErrorInfo
 };
+
+static inline DSLocatorImpl *impl_from_IDBPromptInitialize(IDBPromptInitialize *iface)
+{
+    return CONTAINING_RECORD(iface, DSLocatorImpl, IDBPromptInitialize_iface);
+}
+
+static HRESULT WINAPI promptinitialize_QueryInterface(IDBPromptInitialize *iface, REFIID riid, void **obj)
+{
+    DSLocatorImpl *This = impl_from_IDBPromptInitialize(iface);
+    return IDataSourceLocator_QueryInterface(&This->IDataSourceLocator_iface, riid, obj);
+}
+
+static ULONG WINAPI promptinitialize_AddRef(IDBPromptInitialize *iface)
+{
+    DSLocatorImpl *This = impl_from_IDBPromptInitialize(iface);
+    return IDataSourceLocator_AddRef(&This->IDataSourceLocator_iface);
+}
+
+static ULONG WINAPI promptinitialize_Release(IDBPromptInitialize *iface)
+{
+    DSLocatorImpl *This = impl_from_IDBPromptInitialize(iface);
+    return IDataSourceLocator_Release(&This->IDataSourceLocator_iface);
+}
+
+static HRESULT WINAPI promptinitialize_PromptDataSource(IDBPromptInitialize *iface, IUnknown *outer, HWND parent,
+    DBPROMPTOPTIONS options, ULONG type_count, DBSOURCETYPE *types, LPWSTR filter, REFIID riid, IUnknown **datasource)
+{
+    TRACE("(%p)->(%p %p %#lx %lu %p %s %s %p)\n", iface, outer, parent, options, type_count, types,
+        debugstr_w(filter), debugstr_guid(riid), datasource);
+    return prompt_data_source(outer, parent, options, type_count, types, filter, riid, datasource);
+}
+
+static HRESULT WINAPI promptinitialize_PromptFileName(IDBPromptInitialize *iface, HWND parent, ULONG options,
+    LPWSTR directory, LPWSTR file, LPWSTR *selected)
+{
+    TRACE("(%p)->(%p %#lx %s %s %p)\n", iface, parent, options, debugstr_w(directory), debugstr_w(file), selected);
+    return prompt_file_name(parent, options, directory, file, selected);
+}
+
+static const IDBPromptInitializeVtbl ds_promptinitialize_vtbl =
+{
+    promptinitialize_QueryInterface,
+    promptinitialize_AddRef,
+    promptinitialize_Release,
+    promptinitialize_PromptDataSource,
+    promptinitialize_PromptFileName
+};
 #endif
 
 HRESULT create_dslocator(IUnknown *outer, void **obj)
@@ -1048,6 +1068,7 @@ HRESULT create_dslocator(IUnknown *outer, void **obj)
     This->IDataInitialize_iface.lpVtbl = &ds_datainitialize_vtbl;
 #ifdef __LIBERNT__
     This->ISupportErrorInfo_iface.lpVtbl = &ds_supporterror_vtbl;
+    This->IDBPromptInitialize_iface.lpVtbl = &ds_promptinitialize_vtbl;
 #endif
     This->ref = 1;
     This->hwnd = 0;

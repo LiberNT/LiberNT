@@ -75,4 +75,52 @@
 #define IDS_PROPERTY_SERVICES        6004
 #define IDS_PROPERTY_PERSIST         6005
 #define IDS_OLEDB_ERROR              6400
+
+#define IDS_LINK_TEST_FAILED         6010
+#define IDS_LINK_TEST_SUCCEEDED      6011
+#define IDS_LINK_CATALOGS_FAILED     6012
+#define IDS_LINK_BAD_VALUE           6013
+#define IDS_FILE_TITLE               6014
+#define IDS_FILE_TITLE_BROWSE        6015
+#define IDS_FILE_FILTER              6016
+#define IDS_FILE_FILTER_LINKS        6017
+#define IDS_LINK_REJECTED            6018
+#define IDS_LINK_REJECTED_TEST       6019
+
+#define IDD_LINK_PROVIDER          7000
+#define IDD_LINK_CONNECTION        7001
+#define IDD_LINK_ADVANCED          7002
+#define IDD_LINK_ALL               7003
+#define IDD_LINK_VALUE_TEXT        7004
+#define IDD_LINK_VALUE_LIST        7005
+#define IDD_LINK_VALUE_ACCESS      7006
+
+#define IDC_LINK_PROVIDERS         1000
+#define IDC_LINK_NEXT              233
+#define IDC_LINK_SOURCE_LABEL      1024
+#define IDC_LINK_SOURCE            1023
+#define IDC_LINK_LOCATION_LABEL    245
+#define IDC_LINK_LOCATION          244
+#define IDC_LINK_SPECIFIC          1037
+#define IDC_LINK_INTEGRATED        1038
+#define IDC_LINK_USER_LABEL        1028
+#define IDC_LINK_USER              1027
+#define IDC_LINK_PASSWORD_LABEL    1030
+#define IDC_LINK_PASSWORD          1029
+#define IDC_LINK_BLANK             1056
+#define IDC_LINK_SAVE              236
+#define IDC_LINK_CATALOG_LABEL     243
+#define IDC_LINK_CATALOG           242
+#define IDC_LINK_TEST              1055
+#define IDC_LINK_LEVEL_LABEL       1048
+#define IDC_LINK_LEVEL             1047
+#define IDC_LINK_PROTECTION_LABEL  1050
+#define IDC_LINK_PROTECTION        1049
+#define IDC_LINK_TIMEOUT           1043
+#define IDC_LINK_ACCESS            1012
+#define IDC_LINK_PROPERTIES        215
+#define IDC_LINK_EDIT              231
+#define IDC_VALUE_NAME             1002
+#define IDC_VALUE                  217
+#define IDC_VALUE_RESET            232
 #endif

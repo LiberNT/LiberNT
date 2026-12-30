@@ -52,6 +52,7 @@ extern const GUID DBPROPSET_TestProvider;
 BOOL Provider_Register(void);
 void Provider_Unregister(void);
 void Provider_Reset(void);
+void Provider_ClearLog(void);
 void Provider_SetValue(DBPROPID Id, const VARIANT *Value);
 IUnknown *Provider_Get(void);
 const WCHAR *Provider_Log(void);

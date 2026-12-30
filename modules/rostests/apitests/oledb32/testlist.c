@@ -13,6 +13,7 @@ extern void func_DataInitialize(void);
 extern void func_Enumerator(void);
 extern void func_ErrorInfo(void);
 extern void func_Pool(void);
+extern void func_Prompt(void);
 extern void func_RowPosition(void);
 
 const struct test winetest_testlist[] =
@@ -22,6 +23,7 @@ const struct test winetest_testlist[] =
     { "Enumerator", func_Enumerator },
     { "ErrorInfo", func_ErrorInfo },
     { "Pool", func_Pool },
+    { "Prompt", func_Prompt },
     { "RowPosition", func_RowPosition },
     { 0, 0 }
 };

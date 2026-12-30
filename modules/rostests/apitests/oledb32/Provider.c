@@ -465,6 +465,11 @@ void Provider_Reset(void)
     Log[0] = 0;
 }
 
+void Provider_ClearLog(void)
+{
+    Log[0] = 0;
+}
+
 void Provider_SetValue(DBPROPID Id, const VARIANT *Value)
 {
     ULONG i;
