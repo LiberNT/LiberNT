@@ -433,8 +433,6 @@ START_TEST(ImageListStatistics)
     ImageList_Destroy(handle);
 }
 
-/* Image 0 is a red column in the middle, image 1 is green in the lower left quarter.
- * With an alpha channel, the last two rows of image 1 are half transparent. */
 static void AddOverlayTestImage(HIMAGELIST List, INT Image, BOOL Alpha)
 {
     BITMAPINFO Info = {{ sizeof(BITMAPINFOHEADER), IL_IMGSIZE, -IL_IMGSIZE, 1, 32, BI_RGB }};
