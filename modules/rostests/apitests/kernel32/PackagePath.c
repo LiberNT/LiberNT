@@ -12,6 +12,10 @@ typedef LONG (WINAPI *FN_GETPACKAGEPATH)(const PACKAGE_ID *, UINT32, UINT32 *, P
 
 START_TEST(PackagePath)
 {
+    static const struct { UINT32 Architecture; LONG Error; } Architectures[] =
+        { { 13, ERROR_INVALID_PARAMETER }, { 14, ERROR_NOT_FOUND }, { 15, ERROR_INVALID_PARAMETER },
+          { 65534, ERROR_INVALID_PARAMETER }, { 65535, ERROR_NOT_FOUND } };
+    UINT32 i;
     FN_GETPACKAGEPATH pGetPackagePath;
     PACKAGE_ID Id = {0};
     WCHAR Path[MAX_PATH];
@@ -43,6 +47,15 @@ START_TEST(PackagePath)
     Error = pGetPackagePath(&Id, 0, &Length, NULL);
     ok(Error == ERROR_INVALID_PARAMETER, "got %ld\n", Error);
     ok(Length == 5, "length %u\n", Length);
+
+    for (i = 0; i < _countof(Architectures); i++)
+    {
+        Id.processorArchitecture = Architectures[i].Architecture;
+        Length = 0;
+        Error = pGetPackagePath(&Id, 0, &Length, NULL);
+        ok(Error == Architectures[i].Error, "architecture %u: got %ld\n", Id.processorArchitecture, Error);
+    }
+    Id.processorArchitecture = PROCESSOR_ARCHITECTURE_AMD64;
 
     Id.publisherId = NULL;
     Id.publisher = (PWSTR)L"CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US";

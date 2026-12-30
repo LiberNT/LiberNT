@@ -150,19 +150,21 @@ GetPackagePath(
     _Out_writes_opt_(*PathLength) PWSTR Path)
 {
     static const PCWSTR Architectures[] =
-        { L"x86", NULL, NULL, NULL, NULL, L"arm", NULL, NULL, NULL, L"x64", NULL, L"neutral", L"arm64" };
+        { L"x86", NULL, NULL, NULL, NULL, L"arm", NULL, NULL, NULL, L"x64", NULL, L"neutral", L"arm64", NULL, L"x86a64" };
     WCHAR FullName[APPX_INDEX_NAME_SIZE];
     WCHAR Derived[PUBLISHER_ID_LENGTH + 1] = { 0 };
     PCWSTR Architecture, PublisherId;
 
     UNREFERENCED_PARAMETER(Reserved);
 
-    if (!PackageId || !PackageId->name || (!PackageId->publisherId && !PackageId->publisher) ||
-        PackageId->processorArchitecture >= ARRAYSIZE(Architectures))
+    if (!PackageId || !PackageId->name || (!PackageId->publisherId && !PackageId->publisher))
     {
         return ERROR_INVALID_PARAMETER;
     }
-    Architecture = Architectures[PackageId->processorArchitecture];
+    if (PackageId->processorArchitecture < ARRAYSIZE(Architectures))
+        Architecture = Architectures[PackageId->processorArchitecture];
+    else
+        Architecture = PackageId->processorArchitecture == PROCESSOR_ARCHITECTURE_UNKNOWN ? L"unknown" : NULL;
     PublisherId = PackageId->publisherId;
     if (!PublisherId)
     {
