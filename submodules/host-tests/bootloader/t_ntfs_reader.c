@@ -50,6 +50,13 @@ PVOID FwAllocate(SIZE_T Size) { Allocations++; return memset(malloc(Size ? Size 
 VOID FwFree(PVOID Memory) { Allocations--; free(Memory); }
 PVOID FwAllocatePages(SIZE_T Size) { return FwAllocate(Size); }
 VOID FwFreePages(PVOID Memory, SIZE_T Size) { (void)Size; FwFree(Memory); }
+BOOLEAN ExFatMount(PDK_DEVICE Device) { (void)Device; return FALSE; }
+BOOLEAN CdfsMount(PDK_DEVICE Device) { (void)Device; return FALSE; }
+BOOLEAN CdfsMountFile(PVOID File, ULONGLONG Size) { (void)File; (void)Size; return FALSE; }
+BOOLEAN ExFatIsExFat(VOID) { return FALSE; }
+PVOID ExFatReadFile(PCSTR Path, PULONG Size) { (void)Path; *Size = 0; return NULL; }
+PVOID CdfsReadFile(PCSTR Path, PULONG Size) { (void)Path; *Size = 0; return NULL; }
+PVOID FwReadBootFile(PCWSTR Path, PULONG Size) { (void)Path; *Size = 0; return NULL; }
 
 static void Put(PUCHAR At, ULONGLONG Value, unsigned Width)
 {
@@ -193,6 +200,30 @@ static ULONG AddEntry(PUCHAR Out, const char* Name, unsigned Number, LONGLONG Ch
     return Length;
 }
 
+static ULONG AddWideEntry(PUCHAR Out, PCWSTR Name, unsigned Number, LONGLONG Child)
+{
+    ULONG Chars = 0, Key, Length, i;
+
+    if (Name)
+        while (Name[Chars] != UNICODE_NULL)
+            Chars++;
+    Key = Name ? 0x42 + Chars * 2 : 0;
+    Length = Round8(0x10 + Key) + (Child >= 0 ? 8 : 0);
+    memset(Out, 0, Length);
+    if (Name)
+        Put(Out, Number | ((ULONGLONG)(Number + 1) << 48), 8);
+    Put(Out + 8, Length, 2);
+    Put(Out + 10, Key, 2);
+    Put(Out + 12, (Child >= 0 ? 1 : 0) | (Name ? 0 : 2), 2);
+    for (i = 0; Name && Name[i] != UNICODE_NULL; i++)
+        Put(Out + 0x52 + i * 2, Name[i], 2);
+    if (Name)
+        Out[0x50] = (UCHAR)i;
+    if (Child >= 0)
+        Put(Out + Length - 8, (ULONGLONG)Child, 8);
+    return Length;
+}
+
 static ULONG IndexUnit(void) { return INDEX_SIZE < Cluster ? 512 : Cluster; }
 
 static void SetRoot(const UCHAR* Entries, ULONG Length)
@@ -287,6 +318,13 @@ static PVOID Load(PCSTR Path, PULONG Size)
     Data = NrLoadPath(Volume, Path, Size);
     NrReleaseVolume(Volume);
     return Data;
+}
+
+static PVOID LoadWide(PCWSTR Path, PULONG Size)
+{
+    DK_DEVICE Device = {Image, 0, IMAGE_SIZE, 512, NULL};
+
+    return FsReadFile(&Device, Path, Size);
 }
 
 static void Expect(PCSTR Path, const void* Wanted, ULONG WantedSize, PCSTR What)
@@ -408,6 +446,30 @@ static void ManyExtents(void)
     AddMapped(FILE_RECORD, TYPE_DATA, "", 0, Runs, sizeof(Wanted), sizeof(Wanted), 0);
     Seal();
     Expect("\\x", Wanted, sizeof(Wanted), "a stream in 40 pieces");
+}
+
+static void UnicodePath(void)
+{
+    UCHAR Entries[256];
+    ULONG Length, Size;
+    PVOID Data;
+    DK_DEVICE Reset = {NULL, 1, 0, 512, NULL};
+
+    Simple();
+    StartRecord(8, 0);
+    AddResident(8, TYPE_DATA, "", "unicode", 7);
+    Length = AddWideEntry(Entries, L"Caf\u00E9", 8, -1);
+    Length += AddWideEntry(Entries + Length, NULL, 0, -1);
+    SetRoot(Entries, Length);
+    Seal();
+
+    Data = LoadWide(L"\\caf\u00E9", &Size);
+    CHECK(Data && Size == 7 && memcmp(Data, "unicode", 7) == 0,
+          "a UTF-16 NTFS path with a non-ASCII name was not read");
+    if (Data)
+        FwFreePages(Data, Size);
+    FsReadFile(&Reset, L"", &Size);
+    CHECK(Allocations == 0, "%ld allocations left after a Unicode path", Allocations);
 }
 
 static void SplitStream(ULONG SecondVcn, unsigned Base, unsigned ListedSequence)
@@ -665,6 +727,7 @@ int main(void)
     Geometry();
     Extents();
     ManyExtents();
+    UnicodePath();
     Splits();
     Mirror();
     Descent();

@@ -118,10 +118,38 @@ FsReadFile(
     CHAR AnsiPath[BM_PATH_CHARS];
 
     *Size = 0;
+    if (Device->Memory && FsMemoryReader)
+    {
+        if (!FsNarrowPath(Path, AnsiPath))
+            return NULL;
+        return FsReadFileA(Device, AnsiPath, Size);
+    }
+
+    if (!FsMount(Device))
+        return NULL;
+
+    if (FsMountedVolume)
+        return NrLoadPathW(FsMountedVolume, Path, Size);
+
     if (!FsNarrowPath(Path, AnsiPath))
         return NULL;
 
-    return FsReadFileA(Device, AnsiPath, Size);
+    return FsMountedExFat ? ExFatReadFile(AnsiPath, Size) : CdfsReadFile(AnsiPath, Size);
+}
+
+static
+PVOID
+FsOpenFileW(
+    _In_ PDK_DEVICE Device,
+    _In_ PCWSTR Path,
+    _Out_ PULONGLONG Size)
+{
+    *Size = 0;
+
+    if ((Device->Memory && FsMemoryReader) || !FsMount(Device) || !FsMountedVolume)
+        return NULL;
+
+    return NrOpenPathW(FsMountedVolume, Path, Size);
 }
 
 PVOID
@@ -131,17 +159,17 @@ FsReadImageFile(
     _In_ PCWSTR Path,
     _Out_ PULONG Size)
 {
-    CHAR AnsiImage[BM_PATH_CHARS], AnsiPath[BM_PATH_CHARS];
+    CHAR AnsiPath[BM_PATH_CHARS];
     ULONGLONG FileSize;
     DK_DEVICE Image;
     PVOID File, Data = NULL, Buffer;
     ULONG BufferSize;
 
     *Size = 0;
-    if (!FsNarrowPath(ImagePath, AnsiImage) || !FsNarrowPath(Path, AnsiPath))
+    if (!FsNarrowPath(Path, AnsiPath))
         return NULL;
 
-    File = Parent ? FsOpenFileA(Parent, AnsiImage, &FileSize) : NULL;
+    File = Parent ? FsOpenFileW(Parent, ImagePath, &FileSize) : NULL;
     if (File)
     {
         if (CdfsMountFile(File, FileSize))
@@ -150,7 +178,7 @@ FsReadImageFile(
     }
     else
     {
-        Buffer = Parent ? FsReadFileA(Parent, AnsiImage, &BufferSize) : FwReadBootFile(ImagePath, &BufferSize);
+        Buffer = Parent ? FsReadFile(Parent, ImagePath, &BufferSize) : FwReadBootFile(ImagePath, &BufferSize);
         if (!Buffer)
             return NULL;
         RtlZeroMemory(&Image, sizeof(Image));

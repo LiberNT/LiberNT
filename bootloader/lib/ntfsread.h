@@ -24,6 +24,12 @@ NrOpenPath(
     _In_ PCSTR Path,
     _Out_ PULONGLONG Size);
 
+PNR_STREAM
+NrOpenPathW(
+    _In_ PNR_VOLUME Volume,
+    _In_ PCWSTR Path,
+    _Out_ PULONGLONG Size);
+
 BOOLEAN
 NrReadStream(
     _In_ PNR_STREAM Stream,
@@ -39,4 +45,10 @@ PVOID
 NrLoadPath(
     _In_ PNR_VOLUME Volume,
     _In_ PCSTR Path,
+    _Out_ PULONG Size);
+
+PVOID
+NrLoadPathW(
+    _In_ PNR_VOLUME Volume,
+    _In_ PCWSTR Path,
     _Out_ PULONG Size);

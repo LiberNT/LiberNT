@@ -132,7 +132,7 @@ typedef struct _NR_RECORD
 
 typedef struct _NR_KEY
 {
-    PCSTR Name;
+    PCWSTR Name;
     ULONG Length;
 } NR_KEY, *PNR_KEY;
 
@@ -681,7 +681,7 @@ NrCompareKey(
 
     for (i = 0; i < Key->Length && i < Chars; i++)
     {
-        Left = NrFoldChar((UCHAR)Key->Name[i]);
+        Left = NrFoldChar(Key->Name[i]);
         Right = NrFoldChar((ULONG)NrGet(Name, NR_KEY_NAME + i * 2, 2));
         if (Left != Right)
             return Left < Right ? -1 : 1;
@@ -803,7 +803,7 @@ static
 BOOLEAN
 NrWalkPath(
     _In_ PNR_VOLUME Volume,
-    _In_ PCSTR Path,
+    _In_ PCWSTR Path,
     _Out_ PNR_RECORD Record)
 {
     ULONGLONG Reference = NR_ROOT_DIRECTORY;
@@ -815,13 +815,13 @@ NrWalkPath(
         if (!NrLoadRecord(Volume, Reference, Record))
             return FALSE;
 
-        while (*Path == '\\' || *Path == '/')
+        while (*Path == L'\\' || *Path == L'/')
             Path++;
-        if (*Path == ANSI_NULL)
+        if (*Path == UNICODE_NULL)
             return TRUE;
 
         Key.Name = Path;
-        while (*Path != ANSI_NULL && *Path != '\\' && *Path != '/')
+        while (*Path != UNICODE_NULL && *Path != L'\\' && *Path != L'/')
             Path++;
         Key.Length = (ULONG)(Path - Key.Name);
 
@@ -833,9 +833,9 @@ NrWalkPath(
 }
 
 PNR_STREAM
-NrOpenPath(
+NrOpenPathW(
     _In_ PNR_VOLUME Volume,
-    _In_ PCSTR Path,
+    _In_ PCWSTR Path,
     _Out_ PULONGLONG Size)
 {
     PNR_STREAM Stream;
@@ -861,6 +861,28 @@ NrOpenPath(
     return Stream;
 }
 
+PNR_STREAM
+NrOpenPath(
+    _In_ PNR_VOLUME Volume,
+    _In_ PCSTR Path,
+    _Out_ PULONGLONG Size)
+{
+    WCHAR WidePath[BM_PATH_CHARS];
+    ULONG i;
+
+    for (i = 0; Path[i] != ANSI_NULL; i++)
+    {
+        if (i >= RTL_NUMBER_OF(WidePath) - 1)
+        {
+            *Size = 0;
+            return NULL;
+        }
+        WidePath[i] = (UCHAR)Path[i];
+    }
+    WidePath[i] = UNICODE_NULL;
+    return NrOpenPathW(Volume, WidePath, Size);
+}
+
 VOID
 NrCloseStream(
     _In_ PNR_STREAM Stream)
@@ -872,21 +894,16 @@ NrCloseStream(
     NrReleaseVolume(Volume);
 }
 
+static
 PVOID
-NrLoadPath(
-    _In_ PNR_VOLUME Volume,
-    _In_ PCSTR Path,
+NrLoadStream(
+    _In_ PNR_STREAM Stream,
     _Out_ PULONG Size)
 {
-    PNR_STREAM Stream;
-    ULONGLONG Length;
+    ULONGLONG Length = Stream->Size;
     PVOID Data = NULL;
 
     *Size = 0;
-    Stream = NrOpenPath(Volume, Path, &Length);
-    if (!Stream)
-        return NULL;
-
     if (Length != 0 && Length <= MAXULONG)
         Data = FwAllocatePages((SIZE_T)Length);
 
@@ -901,6 +918,34 @@ NrLoadPath(
 
     NrCloseStream(Stream);
     return Data;
+}
+
+PVOID
+NrLoadPath(
+    _In_ PNR_VOLUME Volume,
+    _In_ PCSTR Path,
+    _Out_ PULONG Size)
+{
+    ULONGLONG Length;
+    PNR_STREAM Stream;
+
+    *Size = 0;
+    Stream = NrOpenPath(Volume, Path, &Length);
+    return Stream ? NrLoadStream(Stream, Size) : NULL;
+}
+
+PVOID
+NrLoadPathW(
+    _In_ PNR_VOLUME Volume,
+    _In_ PCWSTR Path,
+    _Out_ PULONG Size)
+{
+    PNR_STREAM Stream;
+    ULONGLONG Length;
+
+    *Size = 0;
+    Stream = NrOpenPathW(Volume, Path, &Length);
+    return Stream ? NrLoadStream(Stream, Size) : NULL;
 }
 
 static
