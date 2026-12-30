@@ -47,6 +47,7 @@ HRESULT get_data_source(IUnknown *outer, DWORD clsctx, LPCOLESTR initstring, REF
 #endif
 
 HRESULT create_enumerator(IUnknown *outer, void **obj);
+HRESULT create_rowset_convert(void **obj);
 HRESULT create_db_instance(REFCLSID clsid, IUnknown *outer, DWORD clsctx, REFIID riid, IUnknown **datasource);
 HRESULT create_db_instance_ex(REFCLSID clsid, IUnknown *outer, DWORD clsctx, COSERVERINFO *server_info, DWORD cmq,
     MULTI_QI *results);

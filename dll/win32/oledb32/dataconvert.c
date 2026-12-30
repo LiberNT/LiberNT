@@ -1861,6 +1861,7 @@ typedef struct
     IDCInfo IDCInfo_iface;
     IUnknown *marshaler;
     LONG ref;
+    UINT version;
 } convert;
 
 static inline convert *impl_from_IDataConvert(IDataConvert *iface)
@@ -2021,14 +2022,19 @@ static BOOL is_supported(DBTYPE src_type, DBTYPE dst_type, UINT version)
     return (supported >> dst) & 1;
 }
 
+static UINT get_version(const convert *This)
+{
+    return This->version ? This->version : library_version;
+}
+
 static HRESULT WINAPI convert_CanConvert(IDataConvert *iface, DBTYPE src_type, DBTYPE dst_type)
 {
     convert *This = impl_from_IDataConvert(iface);
 
     TRACE("(%p)->(%d, %d)\n", This, src_type, dst_type);
 
-    if (!is_known_type(src_type, library_version) || !is_known_type(dst_type, library_version)) return E_INVALIDARG;
-    return is_supported(src_type, dst_type, library_version) ? S_OK : S_FALSE;
+    if (!is_known_type(src_type, get_version(This)) || !is_known_type(dst_type, get_version(This))) return E_INVALIDARG;
+    return is_supported(src_type, dst_type, get_version(This)) ? S_OK : S_FALSE;
 }
 
 static HRESULT WINAPI convert_GetConversionSize(IDataConvert *iface, DBTYPE src_type, DBTYPE dst_type,
@@ -2042,7 +2048,7 @@ static HRESULT WINAPI convert_GetConversionSize(IDataConvert *iface, DBTYPE src_
     TRACE("(%p)->(%d, %d, %p, %p, %p)\n", This, src_type, dst_type, src_len, dst_len, src);
 
     if (!dst_len) return E_INVALIDARG;
-    if (!is_supported(src_type, dst_type, library_version))
+    if (!is_supported(src_type, dst_type, get_version(This)))
     {
         *dst_len = 0;
         return DB_E_UNSUPPORTEDCONVERSION;
@@ -2208,7 +2214,7 @@ static const IDCInfoVtbl dcinfo_vtbl =
     dcinfo_SetInfo
 };
 
-HRESULT create_oledb_convert(IUnknown *outer, void **obj)
+static HRESULT create_convert(IUnknown *outer, UINT version, void **obj)
 {
     convert *This;
     HRESULT hr;
@@ -2222,6 +2228,7 @@ HRESULT create_oledb_convert(IUnknown *outer, void **obj)
     This->IDataConvert_iface.lpVtbl = &convert_vtbl;
     This->IDCInfo_iface.lpVtbl = &dcinfo_vtbl;
     This->ref = 1;
+    This->version = version;
 
     hr = CoCreateFreeThreadedMarshaler((IUnknown *)&This->IDataConvert_iface, &This->marshaler);
     if (FAILED(hr))
@@ -2231,4 +2238,14 @@ HRESULT create_oledb_convert(IUnknown *outer, void **obj)
     }
     *obj = &This->IDataConvert_iface;
     return S_OK;
+}
+
+HRESULT create_oledb_convert(IUnknown *outer, void **obj)
+{
+    return create_convert(outer, 0, obj);
+}
+
+HRESULT create_rowset_convert(void **obj)
+{
+    return create_convert(NULL, VERSION_2_00, obj);
 }

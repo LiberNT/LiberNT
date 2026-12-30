@@ -25,6 +25,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(oledb);
 
 #define SOURCE_TEXT_LENGTH 256
 #define SOURCE_CLSID_LENGTH 39
+#define BOOKMARK_PROPID 2
 
 typedef struct
 {
@@ -52,10 +53,11 @@ typedef struct
 
 typedef struct
 {
-    IRowset IRowset_iface;
+    IRowsetScroll IRowsetScroll_iface;
     IAccessor IAccessor_iface;
     IColumnsInfo IColumnsInfo_iface;
     IConvertType IConvertType_iface;
+    IRowsetIdentity IRowsetIdentity_iface;
     IRowsetInfo IRowsetInfo_iface;
     ISupportErrorInfo ISupportErrorInfo_iface;
     LONG References;
@@ -77,6 +79,9 @@ typedef struct
     LONG References;
 } ENUMERATOR;
 
+static const GUID SpecialColumn =
+    { 0xc8b52232, 0x5cf3, 0x11ce, { 0xad, 0xe5, 0x00, 0xaa, 0x00, 0x44, 0x77, 0x3d } };
+
 static const SOURCE_COLUMN Columns[] =
 {
     { L"SOURCES_NAME", DBTYPE_WSTR, offsetof(SOURCE_ROW, Name) },
@@ -87,9 +92,9 @@ static const SOURCE_COLUMN Columns[] =
     { L"SOURCES_CLSID", DBTYPE_WSTR, offsetof(SOURCE_ROW, Clsid) },
 };
 
-static SOURCES_ROWSET *impl_from_IRowset(IRowset *iface)
+static SOURCES_ROWSET *impl_from_IRowsetScroll(IRowsetScroll *iface)
 {
-    return CONTAINING_RECORD(iface, SOURCES_ROWSET, IRowset_iface);
+    return CONTAINING_RECORD(iface, SOURCES_ROWSET, IRowsetScroll_iface);
 }
 
 static SOURCES_ROWSET *impl_from_IAccessor(IAccessor *iface)
@@ -105,6 +110,11 @@ static SOURCES_ROWSET *impl_from_IColumnsInfo(IColumnsInfo *iface)
 static SOURCES_ROWSET *impl_from_IConvertType(IConvertType *iface)
 {
     return CONTAINING_RECORD(iface, SOURCES_ROWSET, IConvertType_iface);
+}
+
+static SOURCES_ROWSET *impl_from_IRowsetIdentity(IRowsetIdentity *iface)
+{
+    return CONTAINING_RECORD(iface, SOURCES_ROWSET, IRowsetIdentity_iface);
 }
 
 static SOURCES_ROWSET *impl_from_IRowsetInfo(IRowsetInfo *iface)
@@ -138,14 +148,19 @@ static HRESULT Rowset_QueryInterface(SOURCES_ROWSET *Rowset, REFIID Iid, void **
 
     if (!Out)
         return E_INVALIDARG;
-    if (IsEqualIID(Iid, &IID_IUnknown) || IsEqualIID(Iid, &IID_IRowset))
-        *Out = &Rowset->IRowset_iface;
+    if (IsEqualIID(Iid, &IID_IUnknown) || IsEqualIID(Iid, &IID_IRowset) || IsEqualIID(Iid, &IID_IRowsetLocate) ||
+        IsEqualIID(Iid, &IID_IRowsetScroll))
+    {
+        *Out = &Rowset->IRowsetScroll_iface;
+    }
     else if (IsEqualIID(Iid, &IID_IAccessor))
         *Out = &Rowset->IAccessor_iface;
     else if (IsEqualIID(Iid, &IID_IColumnsInfo))
         *Out = &Rowset->IColumnsInfo_iface;
     else if (IsEqualIID(Iid, &IID_IConvertType))
         *Out = &Rowset->IConvertType_iface;
+    else if (IsEqualIID(Iid, &IID_IRowsetIdentity))
+        *Out = &Rowset->IRowsetIdentity_iface;
     else if (IsEqualIID(Iid, &IID_IRowsetInfo))
         *Out = &Rowset->IRowsetInfo_iface;
     else if (IsEqualIID(Iid, &IID_ISupportErrorInfo))
@@ -191,10 +206,11 @@ static ULONG WINAPI prefix##_Release(type *iface) \
     return release(cast(iface)); \
 }
 
-DEFINE_UNKNOWN(rowset, IRowset, impl_from_IRowset, Rowset_QueryInterface, Rowset_Release)
+DEFINE_UNKNOWN(rowset, IRowsetScroll, impl_from_IRowsetScroll, Rowset_QueryInterface, Rowset_Release)
 DEFINE_UNKNOWN(accessor, IAccessor, impl_from_IAccessor, Rowset_QueryInterface, Rowset_Release)
 DEFINE_UNKNOWN(columnsinfo, IColumnsInfo, impl_from_IColumnsInfo, Rowset_QueryInterface, Rowset_Release)
 DEFINE_UNKNOWN(converttype, IConvertType, impl_from_IConvertType, Rowset_QueryInterface, Rowset_Release)
+DEFINE_UNKNOWN(rowsetidentity, IRowsetIdentity, impl_from_IRowsetIdentity, Rowset_QueryInterface, Rowset_Release)
 DEFINE_UNKNOWN(rowsetinfo, IRowsetInfo, impl_from_IRowsetInfo, Rowset_QueryInterface, Rowset_Release)
 DEFINE_UNKNOWN(rowseterror, ISupportErrorInfo, rowset_from_ISupportErrorInfo, Rowset_QueryInterface, Rowset_Release)
 
@@ -212,10 +228,10 @@ static ACCESSOR *GetAccessor(SOURCES_ROWSET *Rowset, HACCESSOR Accessor)
     return &Rowset->Accessors[Accessor - 1];
 }
 
-static HRESULT WINAPI rowset_AddRefRows(IRowset *iface, DBCOUNTITEM count, const HROW rows[], DBREFCOUNT refs[],
+static HRESULT WINAPI rowset_AddRefRows(IRowsetScroll *iface, DBCOUNTITEM count, const HROW rows[], DBREFCOUNT refs[],
                                         DBROWSTATUS status[])
 {
-    SOURCES_ROWSET *Rowset = impl_from_IRowset(iface);
+    SOURCES_ROWSET *Rowset = impl_from_IRowsetScroll(iface);
     DBCOUNTITEM i, Failed = 0;
 
     TRACE("(%p)->(%Iu %p %p %p)\n", Rowset, count, rows, refs, status);
@@ -243,32 +259,54 @@ static HRESULT WINAPI rowset_AddRefRows(IRowset *iface, DBCOUNTITEM count, const
 static HRESULT ConvertColumn(SOURCES_ROWSET *Rowset, const SOURCE_ROW *Row, const DBBINDING *Binding, BYTE *Data,
                              DBSTATUS *Result)
 {
-    const SOURCE_COLUMN *Column = &Columns[Binding->iOrdinal - 1];
-    void *Source = (BYTE *)Row + Column->Offset;
+    ULONG Bookmark = (ULONG)(Row - Rowset->Rows) + 1;
     DBLENGTH SourceLength, Length = 0;
     HRESULT Status;
+    void *Source;
+    DBTYPE Type;
 
-    if (Column->Type == DBTYPE_WSTR)
-        SourceLength = wcslen(Source) * sizeof(WCHAR);
+    if (Binding->iOrdinal)
+    {
+        Type = Columns[Binding->iOrdinal - 1].Type;
+        Source = (BYTE *)Row + Columns[Binding->iOrdinal - 1].Offset;
+        SourceLength = Type == DBTYPE_WSTR ? wcslen(Source) * sizeof(WCHAR) : sizeof(USHORT);
+    }
     else
-        SourceLength = sizeof(USHORT);
+    {
+        Type = (Binding->wType & ~DBTYPE_BYREF) == DBTYPE_BYTES ? DBTYPE_BYTES : DBTYPE_UI4;
+        Source = &Bookmark;
+        SourceLength = sizeof(Bookmark);
+    }
     *Result = DBSTATUS_S_OK;
+
+    if (Type == DBTYPE_BYTES && Binding->wType == DBTYPE_BYTES)
+    {
+        BOOL Fits = !(Binding->dwPart & DBPART_VALUE) || Binding->cbMaxLen >= sizeof(Bookmark);
+
+        if (Fits && (Binding->dwPart & DBPART_VALUE))
+            memcpy(Data + Binding->obValue, &Bookmark, sizeof(Bookmark));
+        *Result = Fits ? DBSTATUS_S_OK : DBSTATUS_E_DATAOVERFLOW;
+        if (Binding->dwPart & DBPART_LENGTH)
+            *(DBLENGTH *)(Data + Binding->obLength) = sizeof(Bookmark);
+        if (Binding->dwPart & DBPART_STATUS)
+            *(DBSTATUS *)(Data + Binding->obStatus) = *Result;
+        return Fits ? S_OK : DB_E_ERRORSOCCURRED;
+    }
 
     if (Binding->dwPart & DBPART_VALUE)
     {
-        Status = IDataConvert_DataConvert(Rowset->Convert, Column->Type, Binding->wType, SourceLength, &Length, Source,
+        Status = IDataConvert_DataConvert(Rowset->Convert, Type, Binding->wType, SourceLength, &Length, Source,
                                           Data + Binding->obValue, Binding->cbMaxLen, DBSTATUS_S_OK, Result,
                                           Binding->bPrecision, Binding->bScale, 0);
     }
-    else if (Binding->wType == DBTYPE_WSTR && Column->Type == DBTYPE_WSTR)
+    else if (Binding->wType == DBTYPE_WSTR && Type == DBTYPE_WSTR)
     {
         Length = SourceLength;
         Status = S_OK;
     }
     else
     {
-        Status = IDataConvert_GetConversionSize(Rowset->Convert, Column->Type, Binding->wType, &SourceLength, &Length,
-                                                Source);
+        Status = IDataConvert_GetConversionSize(Rowset->Convert, Type, Binding->wType, &SourceLength, &Length, Source);
     }
     if (FAILED(Status) && *Result == DBSTATUS_S_OK)
         *Result = DBSTATUS_E_CANTCONVERTVALUE;
@@ -279,9 +317,9 @@ static HRESULT ConvertColumn(SOURCES_ROWSET *Rowset, const SOURCE_ROW *Row, cons
     return Status;
 }
 
-static HRESULT WINAPI rowset_GetData(IRowset *iface, HROW row, HACCESSOR accessor, void *data)
+static HRESULT WINAPI rowset_GetData(IRowsetScroll *iface, HROW row, HACCESSOR accessor, void *data)
 {
-    SOURCES_ROWSET *Rowset = impl_from_IRowset(iface);
+    SOURCES_ROWSET *Rowset = impl_from_IRowsetScroll(iface);
     DBCOUNTITEM i, Failed = 0;
     HRESULT Status = S_OK;
     ACCESSOR *Accessor;
@@ -313,11 +351,31 @@ static HRESULT WINAPI rowset_GetData(IRowset *iface, HROW row, HACCESSOR accesso
     return Status;
 }
 
-static HRESULT WINAPI rowset_GetNextRows(IRowset *iface, HCHAPTER chapter, DBROWOFFSET offset, DBROWCOUNT count,
+static BOOL HoldRows(SOURCES_ROWSET *Rowset, ULONG First, BOOL Backward, ULONG Count, HROW **Rows)
+{
+    ULONG i;
+
+    if (Count && !*Rows)
+    {
+        *Rows = CoTaskMemAlloc(Count * sizeof(**Rows));
+        if (!*Rows)
+            return FALSE;
+    }
+    for (i = 0; i < Count; i++)
+    {
+        ULONG Index = Backward ? First - i : First + i;
+
+        Rowset->Rows[Index].References++;
+        (*Rows)[i] = Index + 1;
+    }
+    return TRUE;
+}
+
+static HRESULT WINAPI rowset_GetNextRows(IRowsetScroll *iface, HCHAPTER chapter, DBROWOFFSET offset, DBROWCOUNT count,
                                          DBCOUNTITEM *obtained, HROW **rows)
 {
-    SOURCES_ROWSET *Rowset = impl_from_IRowset(iface);
-    ULONG Start, Available, Fetch, i;
+    SOURCES_ROWSET *Rowset = impl_from_IRowsetScroll(iface);
+    ULONG Start, Available, Fetch;
     HRESULT Status = S_OK;
     BOOL Backward = count < 0;
     ULONGLONG Wanted = Backward ? 0 - (ULONGLONG)count : (ULONGLONG)count;
@@ -344,21 +402,10 @@ static HRESULT WINAPI rowset_GetNextRows(IRowset *iface, HCHAPTER chapter, DBROW
     Start += (LONG)offset;
     Available = Backward ? Start : Rowset->RowCount - Start;
     Fetch = (ULONG)min(Wanted, Available);
-    if (Fetch && !*rows)
+    if (!HoldRows(Rowset, Backward ? Start - 1 : Start, Backward, Fetch, rows))
     {
-        *rows = CoTaskMemAlloc(Fetch * sizeof(**rows));
-        if (!*rows)
-        {
-            LeaveCriticalSection(&Rowset->Lock);
-            return E_OUTOFMEMORY;
-        }
-    }
-    for (i = 0; i < Fetch; i++)
-    {
-        ULONG Index = Backward ? Start - 1 - i : Start + i;
-
-        Rowset->Rows[Index].References++;
-        (*rows)[i] = Index + 1;
+        LeaveCriticalSection(&Rowset->Lock);
+        return E_OUTOFMEMORY;
     }
     Rowset->Position = Backward ? Start - Fetch : Start + Fetch;
     Rowset->Moved = TRUE;
@@ -369,10 +416,10 @@ static HRESULT WINAPI rowset_GetNextRows(IRowset *iface, HCHAPTER chapter, DBROW
     return Status;
 }
 
-static HRESULT WINAPI rowset_ReleaseRows(IRowset *iface, DBCOUNTITEM count, const HROW rows[], DBROWOPTIONS options[],
+static HRESULT WINAPI rowset_ReleaseRows(IRowsetScroll *iface, DBCOUNTITEM count, const HROW rows[], DBROWOPTIONS options[],
                                          DBREFCOUNT refs[], DBROWSTATUS status[])
 {
-    SOURCES_ROWSET *Rowset = impl_from_IRowset(iface);
+    SOURCES_ROWSET *Rowset = impl_from_IRowsetScroll(iface);
     DBCOUNTITEM i, Failed = 0;
 
     TRACE("(%p)->(%Iu %p %p %p %p)\n", Rowset, count, rows, options, refs, status);
@@ -397,9 +444,9 @@ static HRESULT WINAPI rowset_ReleaseRows(IRowset *iface, DBCOUNTITEM count, cons
     return !Failed ? S_OK : Failed == count ? DB_E_ERRORSOCCURRED : DB_S_ERRORSOCCURRED;
 }
 
-static HRESULT WINAPI rowset_RestartPosition(IRowset *iface, HCHAPTER chapter)
+static HRESULT WINAPI rowset_RestartPosition(IRowsetScroll *iface, HCHAPTER chapter)
 {
-    SOURCES_ROWSET *Rowset = impl_from_IRowset(iface);
+    SOURCES_ROWSET *Rowset = impl_from_IRowsetScroll(iface);
 
     TRACE("(%p)->(%Iu)\n", Rowset, chapter);
 
@@ -412,7 +459,200 @@ static HRESULT WINAPI rowset_RestartPosition(IRowset *iface, HCHAPTER chapter)
     return S_OK;
 }
 
-static const IRowsetVtbl rowset_vtbl =
+static HRESULT FindBookmark(SOURCES_ROWSET *Rowset, DBBKMARK Size, const BYTE *Bookmark, BOOL Standard, ULONG *Index)
+{
+    ULONG Value;
+
+    if (Standard && Size == 1 && Rowset->RowCount && (*Bookmark == DBBMK_FIRST || *Bookmark == DBBMK_LAST))
+    {
+        *Index = *Bookmark == DBBMK_FIRST ? 0 : Rowset->RowCount - 1;
+        return S_OK;
+    }
+    if (Size != sizeof(Value))
+        return DB_E_BADBOOKMARK;
+    memcpy(&Value, Bookmark, sizeof(Value));
+    if (!Value || Value > Rowset->RowCount)
+        return DB_E_BADBOOKMARK;
+    *Index = Value - 1;
+    return S_OK;
+}
+
+static HRESULT FetchAt(SOURCES_ROWSET *Rowset, ULONG Index, DBROWCOUNT Count, DBCOUNTITEM *Obtained, HROW **Rows)
+{
+    BOOL Backward = Count < 0;
+    ULONGLONG Wanted = Backward ? 0 - (ULONGLONG)Count : (ULONGLONG)Count;
+    ULONG Available = Backward ? Index + 1 : Rowset->RowCount - Index;
+    ULONG Fetch = (ULONG)min(Wanted, Available);
+
+    if (!HoldRows(Rowset, Index, Backward, Fetch, Rows))
+        return E_OUTOFMEMORY;
+    *Obtained = Fetch;
+    return Fetch < Wanted ? DB_S_ENDOFROWSET : S_OK;
+}
+
+static HRESULT WINAPI rowset_Compare(IRowsetScroll *iface, HCHAPTER chapter, DBBKMARK size1, const BYTE *bookmark1,
+                                     DBBKMARK size2, const BYTE *bookmark2, DBCOMPARE *comparison)
+{
+    SOURCES_ROWSET *Rowset = impl_from_IRowsetScroll(iface);
+    ULONG First, Second;
+
+    TRACE("(%p)->(%Iu %Iu %p %Iu %p %p)\n", Rowset, chapter, size1, bookmark1, size2, bookmark2, comparison);
+
+    if (!size1 || !size2 || !bookmark1 || !bookmark2 || !comparison)
+        return E_INVALIDARG;
+    if (size1 == 1 || size2 == 1)
+    {
+        *comparison = size1 == size2 && *bookmark1 == *bookmark2 ? DBCOMPARE_EQ : DBCOMPARE_NE;
+        return S_OK;
+    }
+    if (FAILED(FindBookmark(Rowset, size1, bookmark1, FALSE, &First)) ||
+        FAILED(FindBookmark(Rowset, size2, bookmark2, FALSE, &Second)))
+    {
+        return DB_E_BADBOOKMARK;
+    }
+    *comparison = First < Second ? DBCOMPARE_LT : First > Second ? DBCOMPARE_GT : DBCOMPARE_EQ;
+    return S_OK;
+}
+
+static HRESULT WINAPI rowset_GetRowsAt(IRowsetScroll *iface, HWATCHREGION region, HCHAPTER chapter, DBBKMARK size,
+                                       const BYTE *bookmark, DBROWOFFSET offset, DBROWCOUNT count,
+                                       DBCOUNTITEM *obtained, HROW **rows)
+{
+    SOURCES_ROWSET *Rowset = impl_from_IRowsetScroll(iface);
+    HRESULT Status;
+    ULONG Index;
+
+    TRACE("(%p)->(%Iu %Iu %Iu %p %Id %Id %p %p)\n", Rowset, region, chapter, size, bookmark, offset, count, obtained,
+          rows);
+
+    if (!size || !bookmark || !obtained || !rows)
+        return E_INVALIDARG;
+    *obtained = 0;
+    if (!count)
+        return S_OK;
+    Status = FindBookmark(Rowset, size, bookmark, TRUE, &Index);
+    if (FAILED(Status))
+        return Status;
+    if (offset < 0 ? 0 - (ULONGLONG)offset > Index : (ULONGLONG)offset >= Rowset->RowCount - Index)
+        return DB_E_BADSTARTPOSITION;
+
+    EnterCriticalSection(&Rowset->Lock);
+    Status = FetchAt(Rowset, Index + (LONG)offset, count, obtained, rows);
+    LeaveCriticalSection(&Rowset->Lock);
+    return Status;
+}
+
+static HRESULT WINAPI rowset_GetRowsByBookmark(IRowsetScroll *iface, HCHAPTER chapter, DBCOUNTITEM count,
+                                               const DBBKMARK sizes[], const BYTE *bookmarks[], HROW rows[],
+                                               DBROWSTATUS status[])
+{
+    SOURCES_ROWSET *Rowset = impl_from_IRowsetScroll(iface);
+    DBCOUNTITEM i, Failed = 0;
+    ULONG Index;
+
+    TRACE("(%p)->(%Iu %Iu %p %p %p %p)\n", Rowset, chapter, count, sizes, bookmarks, rows, status);
+
+    if (!sizes || !bookmarks || !rows)
+        return E_INVALIDARG;
+    EnterCriticalSection(&Rowset->Lock);
+    for (i = 0; i < count; i++)
+    {
+        BOOL Found = bookmarks[i] && SUCCEEDED(FindBookmark(Rowset, sizes[i], bookmarks[i], FALSE, &Index));
+
+        rows[i] = Found ? Index + 1 : DB_NULL_HROW;
+        if (Found)
+            Rowset->Rows[Index].References++;
+        else
+            Failed++;
+        if (status)
+            status[i] = Found ? DBROWSTATUS_S_OK : DBROWSTATUS_E_INVALID;
+    }
+    LeaveCriticalSection(&Rowset->Lock);
+    return !Failed ? S_OK : Failed == count ? DB_E_ERRORSOCCURRED : DB_S_ERRORSOCCURRED;
+}
+
+static HRESULT WINAPI rowset_Hash(IRowsetScroll *iface, HCHAPTER chapter, DBBKMARK count, const DBBKMARK sizes[],
+                                  const BYTE *bookmarks[], DBHASHVALUE values[], DBROWSTATUS status[])
+{
+    DBBKMARK i, Failed = 0;
+
+    TRACE("(%p)->(%Iu %Iu %p %p %p %p)\n", iface, chapter, count, sizes, bookmarks, values, status);
+
+    if (count && (!sizes || !bookmarks || !values))
+        return E_INVALIDARG;
+    for (i = 0; i < count; i++)
+    {
+        BOOL Valid = bookmarks[i] && sizes[i] == sizeof(ULONG);
+        ULONG Value;
+
+        if (Valid)
+        {
+            memcpy(&Value, bookmarks[i], sizeof(Value));
+            values[i] = (LONG)Value;
+        }
+        else
+        {
+            Failed++;
+        }
+        if (status)
+            status[i] = Valid ? DBROWSTATUS_S_OK : DBROWSTATUS_E_INVALID;
+    }
+    return !Failed ? S_OK : Failed == count ? DB_E_ERRORSOCCURRED : DB_S_ERRORSOCCURRED;
+}
+
+static HRESULT WINAPI rowset_GetApproximatePosition(IRowsetScroll *iface, HCHAPTER chapter, DBBKMARK size,
+                                                    const BYTE *bookmark, DBCOUNTITEM *position, DBCOUNTITEM *rows)
+{
+    SOURCES_ROWSET *Rowset = impl_from_IRowsetScroll(iface);
+    HRESULT Status;
+    ULONG Index;
+
+    TRACE("(%p)->(%Iu %Iu %p %p %p)\n", Rowset, chapter, size, bookmark, position, rows);
+
+    if (size)
+    {
+        if (!bookmark)
+            return E_INVALIDARG;
+        Status = FindBookmark(Rowset, size, bookmark, TRUE, &Index);
+        if (FAILED(Status))
+            return Status;
+        if (position)
+            *position = Index + 1;
+    }
+    if (rows)
+        *rows = Rowset->RowCount;
+    return S_OK;
+}
+
+static HRESULT WINAPI rowset_GetRowsAtRatio(IRowsetScroll *iface, HWATCHREGION region, HCHAPTER chapter,
+                                            DBCOUNTITEM numerator, DBCOUNTITEM denominator, DBROWCOUNT count,
+                                            DBCOUNTITEM *obtained, HROW **rows)
+{
+    SOURCES_ROWSET *Rowset = impl_from_IRowsetScroll(iface);
+    HRESULT Status;
+    ULONG Index;
+
+    TRACE("(%p)->(%Iu %Iu %Iu %Iu %Id %p %p)\n", Rowset, region, chapter, numerator, denominator, count, obtained,
+          rows);
+
+    if (!obtained || !rows)
+        return E_INVALIDARG;
+    *obtained = 0;
+    if (!denominator || numerator > denominator)
+        return DB_E_BADRATIO;
+    if (!count)
+        return S_OK;
+    if (!Rowset->RowCount || (!numerator && count < 0) || (numerator == denominator && count > 0))
+        return DB_S_ENDOFROWSET;
+    Index = min((ULONG)((double)numerator / denominator * Rowset->RowCount + 0.5), Rowset->RowCount - 1);
+
+    EnterCriticalSection(&Rowset->Lock);
+    Status = FetchAt(Rowset, Index, count, obtained, rows);
+    LeaveCriticalSection(&Rowset->Lock);
+    return Status;
+}
+
+static const IRowsetScrollVtbl rowset_vtbl =
 {
     rowset_QueryInterface,
     rowset_AddRef,
@@ -421,7 +661,27 @@ static const IRowsetVtbl rowset_vtbl =
     rowset_GetData,
     rowset_GetNextRows,
     rowset_ReleaseRows,
-    rowset_RestartPosition
+    rowset_RestartPosition,
+    rowset_Compare,
+    rowset_GetRowsAt,
+    rowset_GetRowsByBookmark,
+    rowset_Hash,
+    rowset_GetApproximatePosition,
+    rowset_GetRowsAtRatio
+};
+
+static HRESULT WINAPI rowsetidentity_IsSameRow(IRowsetIdentity *iface, HROW row1, HROW row2)
+{
+    TRACE("(%p)->(%Iu %Iu)\n", iface, row1, row2);
+    return row1 == row2 ? S_OK : S_FALSE;
+}
+
+static const IRowsetIdentityVtbl rowsetidentity_vtbl =
+{
+    rowsetidentity_QueryInterface,
+    rowsetidentity_AddRef,
+    rowsetidentity_Release,
+    rowsetidentity_IsSameRow
 };
 
 static HRESULT WINAPI accessor_AddRefAccessor(IAccessor *iface, HACCESSOR handle, DBREFCOUNT *refs)
@@ -445,14 +705,24 @@ static HRESULT WINAPI accessor_AddRefAccessor(IAccessor *iface, HACCESSOR handle
     return Status;
 }
 
-static DBBINDSTATUS CheckBinding(const DBBINDING *Binding)
+static DBBINDSTATUS CheckBinding(SOURCES_ROWSET *Rowset, const DBBINDING *Binding)
 {
-    if (!Binding->iOrdinal || Binding->iOrdinal > ARRAY_SIZE(Columns))
+    if (Binding->iOrdinal > ARRAY_SIZE(Columns))
         return DBBINDSTATUS_BADORDINAL;
     if (!Binding->dwPart || (Binding->dwPart & ~(DBPART_VALUE | DBPART_LENGTH | DBPART_STATUS)) ||
         Binding->dwMemOwner != DBMEMOWNER_CLIENTOWNED)
     {
         return DBBINDSTATUS_BADBINDINFO;
+    }
+    if (!Binding->iOrdinal)
+    {
+        if (Binding->wType == DBTYPE_EMPTY || Binding->wType == DBTYPE_NULL)
+            return DBBINDSTATUS_BADBINDINFO;
+        if (IDataConvert_CanConvert(Rowset->Convert, DBTYPE_UI4, Binding->wType & ~DBTYPE_BYREF) != S_OK &&
+            (Binding->wType & ~DBTYPE_BYREF) != DBTYPE_BYTES)
+        {
+            return DBBINDSTATUS_UNSUPPORTEDCONVERSION;
+        }
     }
     return DBBINDSTATUS_OK;
 }
@@ -479,7 +749,7 @@ static HRESULT WINAPI accessor_CreateAccessor(IAccessor *iface, DBACCESSORFLAGS 
 
     for (i = 0; i < count; i++)
     {
-        DBBINDSTATUS Result = CheckBinding(&bindings[i]);
+        DBBINDSTATUS Result = CheckBinding(Rowset, &bindings[i]);
 
         if (status)
             status[i] = Result;
@@ -620,7 +890,7 @@ static HRESULT WINAPI columnsinfo_GetColumnInfo(IColumnsInfo *iface, DBORDINAL *
 
     for (i = 0; i < ARRAY_SIZE(Columns); i++)
         Length += wcslen(Columns[i].Name) + 1;
-    Info = CoTaskMemAlloc(sizeof(*Info) * ARRAY_SIZE(Columns));
+    Info = CoTaskMemAlloc(sizeof(*Info) * (ARRAY_SIZE(Columns) + 1));
     Text = CoTaskMemAlloc(Length * sizeof(WCHAR));
     if (!Info || !Text)
     {
@@ -629,15 +899,25 @@ static HRESULT WINAPI columnsinfo_GetColumnInfo(IColumnsInfo *iface, DBORDINAL *
         return E_OUTOFMEMORY;
     }
     *strings = Text;
-    memset(Info, 0, sizeof(*Info) * ARRAY_SIZE(Columns));
-    for (i = 0; i < ARRAY_SIZE(Columns); i++)
+    memset(Info, 0, sizeof(*Info) * (ARRAY_SIZE(Columns) + 1));
+    Info[0].dwFlags = DBCOLUMNFLAGS_ISBOOKMARK | DBCOLUMNFLAGS_ISFIXEDLENGTH;
+    Info[0].ulColumnSize = sizeof(ULONG);
+    Info[0].wType = DBTYPE_UI4;
+    Info[0].bPrecision = 10;
+    Info[0].bScale = 0xff;
+    Info[0].columnid.eKind = DBKIND_GUID_PROPID;
+    Info[0].columnid.uGuid.guid = SpecialColumn;
+    Info[0].columnid.uName.ulPropid = BOOKMARK_PROPID;
+    for (i = 1; i <= ARRAY_SIZE(Columns); i++)
     {
-        wcscpy(Text, Columns[i].Name);
+        const SOURCE_COLUMN *Column = &Columns[i - 1];
+
+        wcscpy(Text, Column->Name);
         Info[i].pwszName = Text;
-        Info[i].iOrdinal = i + 1;
+        Info[i].iOrdinal = i;
         Info[i].dwFlags = DBCOLUMNFLAGS_MAYBENULL;
-        Info[i].wType = Columns[i].Type;
-        if (Columns[i].Type == DBTYPE_WSTR)
+        Info[i].wType = Column->Type;
+        if (Column->Type == DBTYPE_WSTR)
         {
             Info[i].ulColumnSize = SOURCE_TEXT_LENGTH - 1;
         }
@@ -653,7 +933,7 @@ static HRESULT WINAPI columnsinfo_GetColumnInfo(IColumnsInfo *iface, DBORDINAL *
         Text += wcslen(Text) + 1;
     }
     *info = Info;
-    *count = ARRAY_SIZE(Columns);
+    *count = ARRAY_SIZE(Columns) + 1;
     return S_OK;
 }
 
@@ -670,6 +950,12 @@ static HRESULT WINAPI columnsinfo_MapColumnIDs(IColumnsInfo *iface, DBORDINAL co
     for (i = 0; i < count; i++)
     {
         ordinals[i] = DB_INVALIDCOLUMN;
+        if (ids[i].eKind == DBKIND_GUID_PROPID && IsEqualGUID(&ids[i].uGuid.guid, &SpecialColumn) &&
+            ids[i].uName.ulPropid == BOOKMARK_PROPID)
+        {
+            ordinals[i] = 0;
+            continue;
+        }
         for (j = 0; j < ARRAY_SIZE(Columns); j++)
         {
             if (ids[i].eKind == DBKIND_NAME && ids[i].uName.pwszName &&
@@ -721,17 +1007,26 @@ static BOOL GetRowsetProperty(DBPROPID Id, VARIANT *Value)
         case DBPROP_IColumnsInfo:
         case DBPROP_IConvertType:
         case DBPROP_IRowset:
+        case DBPROP_IRowsetIdentity:
         case DBPROP_IRowsetInfo:
+        case DBPROP_IRowsetLocate:
+        case DBPROP_IRowsetScroll:
         case DBPROP_ISupportErrorInfo:
+        case DBPROP_BOOKMARKS:
+        case DBPROP_BOOKMARKSKIPPED:
         case DBPROP_CANFETCHBACKWARDS:
         case DBPROP_CANHOLDROWS:
         case DBPROP_CANSCROLLBACKWARDS:
+        case DBPROP_LITERALBOOKMARKS:
+        case DBPROP_LITERALIDENTITY:
+        case DBPROP_ORDEREDBOOKMARKS:
+        case DBPROP_STRONGIDENTITY:
             V_VT(Value) = VT_BOOL;
             V_BOOL(Value) = VARIANT_TRUE;
             return TRUE;
-        case DBPROP_BOOKMARKS:
-            V_VT(Value) = VT_BOOL;
-            V_BOOL(Value) = VARIANT_FALSE;
+        case DBPROP_BOOKMARKTYPE:
+            V_VT(Value) = VT_I4;
+            V_I4(Value) = DBPROPVAL_BMK_NUMERIC;
             return TRUE;
         case DBPROP_MAXOPENROWS:
         case DBPROP_UPDATABILITY:
@@ -745,9 +1040,11 @@ static BOOL GetRowsetProperty(DBPROPID Id, VARIANT *Value)
 
 static const DBPROPID RowsetProperties[] =
 {
-    DBPROP_IAccessor, DBPROP_IColumnsInfo, DBPROP_IConvertType, DBPROP_IRowset, DBPROP_IRowsetInfo,
-    DBPROP_ISupportErrorInfo, DBPROP_CANFETCHBACKWARDS, DBPROP_CANHOLDROWS, DBPROP_CANSCROLLBACKWARDS,
-    DBPROP_BOOKMARKS, DBPROP_MAXOPENROWS, DBPROP_UPDATABILITY
+    DBPROP_IAccessor, DBPROP_IColumnsInfo, DBPROP_IConvertType, DBPROP_IRowset, DBPROP_IRowsetIdentity,
+    DBPROP_IRowsetInfo, DBPROP_IRowsetLocate, DBPROP_IRowsetScroll, DBPROP_ISupportErrorInfo, DBPROP_BOOKMARKS,
+    DBPROP_BOOKMARKSKIPPED, DBPROP_BOOKMARKTYPE, DBPROP_CANFETCHBACKWARDS, DBPROP_CANHOLDROWS,
+    DBPROP_CANSCROLLBACKWARDS, DBPROP_LITERALBOOKMARKS, DBPROP_LITERALIDENTITY, DBPROP_MAXOPENROWS,
+    DBPROP_ORDEREDBOOKMARKS, DBPROP_STRONGIDENTITY, DBPROP_UPDATABILITY
 };
 
 static HRESULT WINAPI rowsetinfo_GetProperties(IRowsetInfo *iface, const ULONG count, const DBPROPIDSET ids[],
@@ -824,7 +1121,9 @@ static HRESULT WINAPI rowsetinfo_GetReferencedRowset(IRowsetInfo *iface, DBORDIN
     if (!rowset)
         return E_INVALIDARG;
     *rowset = NULL;
-    if (!ordinal || ordinal > ARRAY_SIZE(Columns))
+    if (!ordinal)
+        return Rowset_QueryInterface(impl_from_IRowsetInfo(iface), riid, (void **)rowset);
+    if (ordinal > ARRAY_SIZE(Columns))
         return DB_E_BADORDINAL;
     return DB_E_NOTAREFERENCECOLUMN;
 }
@@ -949,7 +1248,7 @@ static HRESULT CreateSourcesRowset(SOURCES_ROWSET **Out)
     Rowset = calloc(1, sizeof(*Rowset));
     if (!Rowset)
         return E_OUTOFMEMORY;
-    Status = create_oledb_convert(NULL, (void **)&Convert);
+    Status = create_rowset_convert((void **)&Convert);
     if (SUCCEEDED(Status))
     {
         Status = IUnknown_QueryInterface(Convert, &IID_IDataConvert, (void **)&Rowset->Convert);
@@ -960,10 +1259,11 @@ static HRESULT CreateSourcesRowset(SOURCES_ROWSET **Out)
         free(Rowset);
         return Status;
     }
-    Rowset->IRowset_iface.lpVtbl = &rowset_vtbl;
+    Rowset->IRowsetScroll_iface.lpVtbl = &rowset_vtbl;
     Rowset->IAccessor_iface.lpVtbl = &accessor_vtbl;
     Rowset->IColumnsInfo_iface.lpVtbl = &columnsinfo_vtbl;
     Rowset->IConvertType_iface.lpVtbl = &converttype_vtbl;
+    Rowset->IRowsetIdentity_iface.lpVtbl = &rowsetidentity_vtbl;
     Rowset->IRowsetInfo_iface.lpVtbl = &rowsetinfo_vtbl;
     Rowset->ISupportErrorInfo_iface.lpVtbl = &rowseterror_vtbl;
     Rowset->References = 1;
