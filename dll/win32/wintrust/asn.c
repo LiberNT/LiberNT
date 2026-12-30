@@ -1857,13 +1857,21 @@ static BOOL WINAPI CRYPT_AsnDecodeOidIgnoreTag(DWORD dwCertEncodingType,
             for (ptr = pbEncoded + 2 + lenBytes; ret &&
              ptr - pbEncoded - 1 - lenBytes < dataLen; )
             {
+#ifdef __LIBERNT__
+                char str[sizeof(".-2147483648")];
+#else
                 /* large enough for ".4000000" */
                 char str[9];
+#endif
                 int val = 0;
 
                 while (ptr - pbEncoded - 1 - lenBytes < dataLen &&
                  (*ptr & 0x80))
                 {
+#ifdef __LIBERNT__
+                    if (val & 0xfe000000)
+                        ret = FALSE;
+#endif
                     val <<= 7;
                     val |= *ptr & 0x7f;
                     ptr++;
@@ -1874,6 +1882,13 @@ static BOOL WINAPI CRYPT_AsnDecodeOidIgnoreTag(DWORD dwCertEncodingType,
                     SetLastError(CRYPT_E_ASN1_CORRUPT);
                     ret = FALSE;
                 }
+#ifdef __LIBERNT__
+                else if (!ret || (val & 0xfe000000))
+                {
+                    SetLastError(CRYPT_E_ASN1_LARGE);
+                    ret = FALSE;
+                }
+#endif
                 else
                 {
                     val <<= 7;

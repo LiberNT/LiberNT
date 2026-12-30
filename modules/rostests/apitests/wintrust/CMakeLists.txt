@@ -7,6 +7,7 @@ list(APPEND SOURCE
     Internals.c
     IssuerConfidence.c
     MsiSip.c
+    OidNumbers.c
     PowerShellSip.c
     Registration.c
     SignedCatalog.c
