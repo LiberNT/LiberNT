@@ -283,6 +283,21 @@ static VOID TestDarkDisplay(NTSTATUS Failure, ULONG Failures)
     CheckAwake(Name);
 }
 
+/* The hardware does not finish in time, so nothing is copied that it may still change */
+static VOID TestBusyHardware(VOID)
+{
+    static const char Name[] = "busy hardware";
+
+    Restart();
+    HoldStatus = STATUS_IO_TIMEOUT;
+    SystemSleep(Name);
+    HOST_CHECK_MSG(strchr(Steps, 'b') == NULL && RenderingHeld, "%s: powered down as %s", Name, Steps);
+    HoldStatus = STATUS_SUCCESS;
+    SystemWake(Name);
+    CheckAwake(Name);
+    HOST_CHECK_MSG(!RenderingHeld, "%s: rendering is held for ever", Name);
+}
+
 /* The next sleep, a stop and another mode end the later tries */
 static VOID TestRecoveryEnds(VOID)
 {
@@ -436,6 +451,7 @@ int main(void)
         TestDarkDisplay(STATUS_UNSUCCESSFUL, Failures);
     }
     TestRecoveryEnds();
+    TestBusyHardware();
 
     Restart();
     Adapter->State = DxgkAdapterStateStopped;

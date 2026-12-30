@@ -1298,6 +1298,27 @@ VidSchpEndAddressSpaceDispatch(
 static BOOLEAN VidSchpEngineHeldForReset(_In_ PVIDSCH_ENGINE Engine);
 #include "vidsch_preemption.h"
 
+/* While rendering is held only what was ready before still goes to the hardware */
+static BOOLEAN
+VidSchpMarkReady(
+    _In_ PVIDSCH_ENGINE Engine,
+    _In_ PVIDSCH_DMA_PACKET Packet)
+{
+    PDXGMMS2_SCHEDULER_INTERFACE_V1 Sched = VidSchpScheduler(Engine->Adapter);
+    ULONGLONG Cookie = (ULONGLONG)(ULONG_PTR)Packet;
+    ULONGLONG HeadCookie = 0;
+    BOOLEAN Ready;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
+    if (Engine->Scheduler != NULL && Engine->Scheduler->RenderingHeld != 0)
+        Ready = Sched->PeekNextPacket(Sched->SchedulerHandle, Engine->SchedulerOrdinal, &HeadCookie) && HeadCookie == Cookie;
+    else
+        Ready = NT_SUCCESS(Sched->MarkPacketReady(Sched->SchedulerHandle, Engine->SchedulerOrdinal, Cookie));
+    KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
+    return Ready;
+}
+
 BOOLEAN VidSchIsContextOrderPacketDispatchable(_In_ PVIDSCH_DMA_PACKET Packet)
 {
     PVIDSCH_ENGINE Engine;
@@ -1350,10 +1371,7 @@ BOOLEAN VidSchIsContextOrderPacketDispatchable(_In_ PVIDSCH_DMA_PACKET Packet)
 #endif
     if (VidSchpAddressSpaceHeld(Packet, VidSchpAddressSpaceOf(Packet)))
         return FALSE;
-    if ((Packet->UnboundFence || Packet->ContextOrderOperation) &&
-        !NT_SUCCESS(Sched->MarkPacketReady(Sched->SchedulerHandle,
-                                           Engine->SchedulerOrdinal,
-                                           (ULONGLONG)(ULONG_PTR)Packet)))
+    if ((Packet->UnboundFence || Packet->ContextOrderOperation) && !VidSchpMarkReady(Engine, Packet))
         return FALSE;
     VidSchpCheckPriority(Engine);
     KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
@@ -5970,6 +5988,52 @@ VidSchpSuspendEngine(
                 VidSchpTryTransitionEngine(Engine, VidSchEngineRunning, VidSchEngineSuspended);
     KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
     return Suspended;
+}
+
+/* Keeps rendering in the queues and waits for what is on the hardware; paging work goes on */
+NTSTATUS
+VidSchHoldRendering(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG TimeoutMs)
+{
+    PVIDSCH_CONTEXT Ctx;
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG Index;
+    KIRQL OldIrql;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    if (!VidSchpAcquireCall(Adapter))
+        return STATUS_DELETE_PENDING;
+    Ctx = (PVIDSCH_CONTEXT)Adapter->VidSchContext;
+    if (Ctx != NULL && Ctx->Initialized)
+    {
+        InterlockedExchange(&Ctx->RenderingHeld, 1);
+        for (Index = 0; Index < Ctx->EngineCount; Index++)
+        {
+            KeAcquireSpinLock(&Ctx->Engines[Index].QueueLock, &OldIrql);
+            KeReleaseSpinLock(&Ctx->Engines[Index].QueueLock, OldIrql);
+        }
+        Status = VidSchpWaitForQuiet(Ctx, KeQueryInterruptTime() + (ULONGLONG)TimeoutMs * 10000);
+    }
+    VidSchpReleaseCall(Adapter);
+    return Status;
+}
+
+VOID
+VidSchReleaseRendering(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    PVIDSCH_CONTEXT Ctx;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    if (!VidSchpAcquireCall(Adapter))
+        return;
+    Ctx = (PVIDSCH_CONTEXT)Adapter->VidSchContext;
+    if (Ctx != NULL && Ctx->Initialized && InterlockedExchange(&Ctx->RenderingHeld, 0) != 0)
+        DxgkContextOrderKickAdapter(Adapter);
+    VidSchpReleaseCall(Adapter);
 }
 
 NTSTATUS

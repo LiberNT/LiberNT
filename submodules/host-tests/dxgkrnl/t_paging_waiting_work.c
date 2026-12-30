@@ -43,7 +43,9 @@ static PWORK_QUEUE_ITEM Work[16];
 static ULONG WorkCount;
 static BOOLEAN KickInPatch, AbortInPatch, FlushFails;
 static NTSTATUS PatchStatus;
-static ULONG CompleteInWait, RunInWait, Timeouts;
+static ULONG CompleteInWait, RunInWait, Timeouts, AdapterKicks;
+
+VOID DxgkContextOrderKickAdapter(PDXGKRNL_ADAPTER Target) { AdapterKicks++; }
 
 static PPAGING_JOB JobOf(CONST VOID *Address)
 {
@@ -648,6 +650,58 @@ static VOID TestSleep(ULONG Waiting, BOOLEAN Running, SIGNAL Signal)
     CheckIdle();
 }
 
+/* While rendering is held only paging work and what was ready before reach the card */
+static VOID TestHold(BOOLEAN Running, BOOLEAN Sleep)
+{
+    ULONG Before;
+
+    Start();
+    if (Running)
+    {
+        Queue(0);
+        Run(0);
+        CompleteInWait = ClientFence[0];
+    }
+    Queue(1);
+    HOST_CHECK(VidSchHoldRendering(&Adapter, 5000) == STATUS_SUCCESS && Timeouts == 0 && CompleteInWait == 0);
+    Before = Submitted;
+    HOST_CHECK_MSG(!VidSchIsContextOrderPacketDispatchable(&Clients[1]), "a job whose signal came writes memory that was copied");
+    HOST_CHECK(Submitted == Before);
+    HOST_CHECK(Page(0) == STATUS_SUCCESS);
+    CheckJob(0);
+    Complete(Jobs[0].RunFence);
+    if (Sleep)
+    {
+        HOST_CHECK(VidSchSuspendScheduler(&Adapter) == STATUS_SUCCESS);
+        HOST_CHECK(VidSchResumeScheduler(&Adapter) == STATUS_SUCCESS);
+        HOST_CHECK_MSG(!VidSchIsContextOrderPacketDispatchable(&Clients[1]), "a job runs before its memory is back");
+        HOST_CHECK(Page(1) == STATUS_SUCCESS);
+        CheckJob(1);
+        Complete(Jobs[1].RunFence);
+    }
+    AdapterKicks = 0;
+    VidSchReleaseRendering(&Adapter);
+    HOST_CHECK_MSG(AdapterKicks == 1, "nothing starts the held jobs again");
+    VidSchReleaseRendering(&Adapter);
+    HOST_CHECK(AdapterKicks == 1);
+    Run(1);
+    Complete(ClientFence[1]);
+    CheckIdle();
+}
+
+/* A job that was ready before still runs, and the copies wait for it */
+static VOID TestHoldReady(VOID)
+{
+    Start();
+    Queue(0);
+    HOST_CHECK(VidSchIsContextOrderPacketDispatchable(&Clients[0]));
+    RunInWait = 0;
+    HOST_CHECK(VidSchHoldRendering(&Adapter, 5000) == STATUS_SUCCESS);
+    HOST_CHECK(Timeouts == 0 && RunInWait == CLIENTS && CompleteInWait == 0 && ClientFence[0] != 0);
+    VidSchReleaseRendering(&Adapter);
+    CheckIdle();
+}
+
 /* The card never finishes: stopping fails after its time and the scheduler goes on */
 static VOID TestSleepTimeout(VOID)
 {
@@ -684,6 +738,11 @@ int main(void)
             TestSleep(Waiting, TRUE, SignalWhileStopping);
     }
     TestSleepTimeout();
+    TestHold(FALSE, FALSE);
+    TestHold(FALSE, TRUE);
+    TestHold(TRUE, FALSE);
+    TestHold(TRUE, TRUE);
+    TestHoldReady();
     TestRenderReplay(FALSE);
     TestRenderReplay(TRUE);
     return HOST_CHECK_DONE();

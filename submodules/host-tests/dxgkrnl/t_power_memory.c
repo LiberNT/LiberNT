@@ -24,6 +24,9 @@ static NTSTATUS CopyStatus;
 
 static ULONG LostDevices;
 static DXGKRNL_DEVICE Device;
+static BOOLEAN ScanoutPins;
+static ULONG QueueWaits, Maps;
+static SIZE_T MappedOffset;
 
 VOID
 DxgkDeviceSetExecutionState(PDXGKRNL_DEVICE Target, D3DKMT_DEVICEEXECUTION_STATE State)
@@ -38,7 +41,15 @@ BOOLEAN DxgkPagingOperationSupported(PDXGKRNL_ADAPTER Owner, DXGKRNL_PAGING_OP_T
 VOID DxgkGpuVaRecordEvent(CHAR Kind, ULONGLONG A, ULONGLONG B, ULONG C) { }
 VOID DxgkpRequestAdapterTimeoutRecovery(PDXGKRNL_ADAPTER Owner) { HOST_CHECK(FALSE); }
 VOID FASTCALL KeInvalidateRangeAllCaches(PVOID BaseAddress, ULONG Length) { }
+BOOLEAN DxgkPresentHasScanoutPins(PDXGKRNL_ADAPTER Owner) { return ScanoutPins; }
 BOOLEAN DxgkSubmissionResidencyPinIsHeld(volatile const LONG *PinCount) { return *PinCount != 0; }
+
+/* A job that waits for a signal stays queued as long as the system sleeps */
+NTSTATUS DxgkDeviceWorkWaitForQueued(PDXGKRNL_DEVICE Target, ULONG TimeoutMs)
+{
+    QueueWaits++;
+    return STATUS_TIMEOUT;
+}
 
 /* The hardware's own copy, which each call of the test ends at once */
 NTSTATUS
@@ -47,6 +58,13 @@ DxgkPagingExecuteSynchronous(PDXGKRNL_ADAPTER Owner, PDXGKRNL_DEVICE Device, con
     ULONG Index = (ULONG)((PDXGKVMM_ALLOCATION)Op->Allocation - Allocations);
 
     HOST_CHECK_MSG(Owner->KmdExclusiveOwnerThread == NULL, "the hardware takes no work from the exclusive owner");
+    if (Op->Type == DxgkPagingOpMapAperture)
+    {
+        HOST_CHECK(Op->DestinationSegmentId == 1 && Op->SourceMdl != NULL && Op->NumberOfPages == SIZE / PAGE_SIZE);
+        MappedOffset = Op->OffsetInPages;
+        Maps++;
+        return CopyStatus;
+    }
     Copies++;
     if (NoMemory)
     {
@@ -220,10 +238,78 @@ int main(void)
     HOST_CHECK(DxgkVidMmRestoreAfterPowerUp(&Adapter) == STATUS_SUCCESS);
     HOST_CHECK_MSG(Differences(Video + Locked * SIZE, Locked) == 1, "a second power up changed the memory");
 
-    /* The hardware still reads a pinned frame, so the adapter must not lose power */
+    /* The display still reads a pinned frame, so the adapter must not lose power */
     Setup();
     Allocations[Unused].SubmissionResidencyPinCount = 1;
+    ScanoutPins = TRUE;
     HOST_CHECK(DxgkVidMmPrepareForPowerDown(&Adapter) == STATUS_DEVICE_BUSY && Allocations[Unused].Resident);
+    ScanoutPins = FALSE;
+
+    /* A job that waits for a signal has the address in its commands, so the memory keeps its place */
+    Setup();
+    for (Index = 0; Index < Count; ++Index)
+    {
+        Allocations[Index].Device = &Device;
+        Allocations[Index].SubmissionResidencyPinCount = 1;
+    }
+    PowerCycle();
+    HOST_CHECK(Releases == 0);
+    for (Index = 0; Index < Count; ++Index)
+    {
+        HOST_CHECK_MSG(Allocations[Index].Resident && !Allocations[Index].SavedInPlace && !Allocations[Index].ContentLost && Differences(Video + Index * SIZE, Index) == 0,
+                       "a waiting job uses it, %s: %u bytes lost", Names[Index], (unsigned)Differences(Video + Index * SIZE, Index));
+        HOST_CHECK(Allocations[Index].SubmissionResidencyPinCount == 1);
+    }
+    SetupHidden();
+    for (Index = 0; Index < Count; ++Index)
+    {
+        Allocations[Index].Device = &Device;
+        Allocations[Index].SubmissionResidencyPinCount = 1;
+    }
+    DxgkVidMmSaveBeforeSleep(&Adapter, 5000);
+    PowerCycle();
+    HOST_CHECK_MSG(Copies == 2 * Count, "%u copies of memory that a waiting job uses", (unsigned)Copies);
+    CheckRestored("a waiting job uses it, only the hardware reads it");
+
+    /* System memory in an aperture keeps its content, but the hardware forgets where it is */
+    for (Index = 0; Index < 2; ++Index)
+    {
+        Setup();
+        Segment.Flags.Aperture = 1;
+        Adapter.KmdExclusiveOwnerThread = NULL;
+        Allocations[Reserved].Device = &Device;
+        Allocations[Reserved].ApertureMapped = TRUE;
+        Allocations[Reserved].SubmissionResidencyPinCount = 1;
+        CopyStatus = Index ? STATUS_IO_TIMEOUT : STATUS_SUCCESS;
+        LostDevices = Maps = 0;
+        DxgkVidMmSaveBeforeSleep(&Adapter, 5000);
+        HOST_CHECK(Allocations[Reserved].ApertureMapped);
+        Adapter.KmdExclusiveOwnerThread = PsGetCurrentThread();
+        HOST_CHECK(DxgkVidMmPrepareForPowerDown(&Adapter) == STATUS_SUCCESS);
+        HOST_CHECK(Allocations[Reserved].Resident && !Allocations[Reserved].ApertureMapped);
+        HOST_CHECK(DxgkVidMmRestoreAfterPowerUp(&Adapter) == STATUS_SUCCESS && Maps == 0);
+        Adapter.KmdExclusiveOwnerThread = NULL;
+        HOST_CHECK(DxgkVidMmRestoreAfterPowerUp(&Adapter) == CopyStatus);
+        HOST_CHECK_MSG(Maps == 1 && MappedOffset == Reserved * SIZE / PAGE_SIZE, "a waiting job uses an aperture: mapped %u times", (unsigned)Maps);
+        HOST_CHECK(Allocations[Reserved].ApertureMapped == !Index && Allocations[Reserved].ContentLost == !!Index && LostDevices == Index);
+        HOST_CHECK(!Allocations[Reserved].SavedInPlace);
+    }
+
+    /* Memory of a program with a waiting job is given up without waiting for the job */
+    Setup();
+    for (Index = 0; Index < Count; ++Index)
+        Allocations[Index].Device = &Device;
+    PowerCycle();
+    HOST_CHECK(!Allocations[Unused].Resident && Differences(System[Unused], Unused) == 0);
+    CheckRestored("a job of the program waits");
+    SetupHidden();
+    for (Index = 0; Index < Count; ++Index)
+        Allocations[Index].Device = &Device;
+    DxgkVidMmSaveBeforeSleep(&Adapter, 5000);
+    HOST_CHECK_MSG(Copies == Count, "%u allocations copied while a job waits", (unsigned)Copies);
+    PowerCycle();
+    CheckRestored("a job of the program waits, only the hardware reads it");
+    HOST_CHECK_MSG(QueueWaits == 0, "the sleep waited %u times for a job that cannot run", (unsigned)QueueWaits);
 
     /* Memory that cannot be copied now is lost, as after a reset, and does not keep the adapter from sleeping */
     Setup();
@@ -233,6 +319,7 @@ int main(void)
     HOST_CHECK(!Allocations[Unused].Resident && Allocations[Unused].ContentLost);
     HOST_CHECK(!Allocations[Reserved].Resident && Allocations[Reserved].ContentLost);
     HOST_CHECK(Allocations[Locked].Resident && !Allocations[Locked].SavedInPlace);
+    HOST_CHECK_MSG(Allocations[Locked].ContentLost, "%s: it lost its content and nobody was told", Names[Locked]);
 
     SetupHidden();
     DxgkVidMmSaveBeforeSleep(&Adapter, 5000);

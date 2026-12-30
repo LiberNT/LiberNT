@@ -28,6 +28,8 @@ static ULONG LowerCalls, KmdCalls, Invalidations, Completions;
 static ULONG RunningRequests, FailedCommits, CommitDelays;
 static NTSTATUS CommitStatus;
 static char Steps[32];
+static BOOLEAN RenderingHeld;
+static NTSTATUS HoldStatus;
 
 /* 3 and 0 the miniport's DxgkDdiSetPowerState, h hide the sources, e empty video memory, a CPU windows, p paging tables, t process tables,
  * q programs wait, b back up what only the hardware reads, g programs go on, i interrupts, m memory that kept its place, s scheduler, l links, c commit the mode, r repaint, w the compositor draws the whole desktop */
@@ -109,9 +111,21 @@ VOID DxgkBlockInterruptCallbacks(PDXGKRNL_ADAPTER Target) { InterlockedExchange(
 VOID DxgkUnblockInterruptCallbacks(PDXGKRNL_ADAPTER Target) { InterlockedExchange(&Target->InterruptCallbacksBlocked, 0); Step('i'); }
 NTSTATUS VidSchSuspendScheduler(PDXGKRNL_ADAPTER Target) { return SuspendStatus; }
 NTSTATUS VidSchResumeScheduler(PDXGKRNL_ADAPTER Target) { Step('s'); return ResumeStatus; }
+NTSTATUS VidSchHoldRendering(PDXGKRNL_ADAPTER Target, ULONG TimeoutMs)
+{
+    HOST_CHECK(TimeoutMs != 0 && Target->KmtRequestsHeld);
+    RenderingHeld = TRUE;
+    return HoldStatus;
+}
+VOID VidSchReleaseRendering(PDXGKRNL_ADAPTER Target) { RenderingHeld = FALSE; }
 NTSTATUS DxgkVidMmPrepareForIdle(PDXGKRNL_ADAPTER Target) { return PrepareStatus; }
 NTSTATUS DxgkVidMmPrepareForPowerDown(PDXGKRNL_ADAPTER Target) { Step('e'); return PrepareStatus; }
-NTSTATUS DxgkVidMmRestoreAfterPowerUp(PDXGKRNL_ADAPTER Target) { Step('m'); return STATUS_SUCCESS; }
+NTSTATUS DxgkVidMmRestoreAfterPowerUp(PDXGKRNL_ADAPTER Target)
+{
+    HOST_CHECK_MSG(RenderingHeld || !Target->KmtRequestsHeld, "rendering reaches the hardware before its memory is back");
+    Step('m');
+    return STATUS_SUCCESS;
+}
 NTSTATUS DxgkVidMmRestoreHostApertures(PDXGKRNL_ADAPTER Target) { Step('a'); return STATUS_SUCCESS; }
 NTSTATUS DxgkGpuVaRestorePagingProcess(PDXGKRNL_ADAPTER Target) { Step('p'); return STATUS_SUCCESS; }
 VOID DxgkMarkAdapterProcessTablesLost(PDXGKRNL_ADAPTER Target) { Step('t'); }
@@ -123,6 +137,7 @@ VOID DxgkPresentStopScanout(PDXGKRNL_ADAPTER Target)
 VOID DxgkKmtInitializeHold(VOID) { }
 VOID DxgkKmtHoldRequests(PDXGKRNL_ADAPTER Target, BOOLEAN Hold)
 {
+    HOST_CHECK_MSG(!RenderingHeld || Hold || Target->KmdCallsBlocked, "programs go on while their rendering is still held");
     if (Target->KmtRequestsHeld != Hold)
         Step(Hold ? 'q' : 'g');
     Target->KmtRequestsHeld = Hold;
@@ -132,6 +147,7 @@ VOID DxgkVidMmSaveBeforeSleep(PDXGKRNL_ADAPTER Target, ULONG TimeoutMs)
 {
     HOST_CHECK(TimeoutMs != 0 && !Target->KmdExclusiveOwnerThread && !Target->KmdCallsBlocked && !Target->Level3TransitionOwnerThread);
     HOST_CHECK(Target->KmtRequestsHeld && !Target->KmdMonitorPowerWindow);
+    HOST_CHECK_MSG(RenderingHeld && NT_SUCCESS(HoldStatus), "rendering can change the memory after it was copied");
     Step('b');
 }
 VOID DxgkDisplayMarkLinksLost(PDXGKRNL_ADAPTER Target) { Step('l'); }
@@ -153,6 +169,7 @@ VOID DxgkRequestCompositionRefresh(VOID) { Step('w'); }
 static NTSTATUS APIENTRY AddMiniport(const PDEVICE_OBJECT PhysicalDeviceObject, PVOID *Context)
 {
     *Context = &Miniport;
+    RenderingHeld = FALSE;
     return STATUS_SUCCESS;
 }
 

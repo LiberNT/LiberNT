@@ -19096,8 +19096,17 @@ DxgkpPrepareAdapterSleep(
     DxgkEndKmdExclusive(Adapter, WasBlocked == 0);
     InterlockedExchange(&Adapter->KmdMonitorPowerWindow, 0);
     KeReleaseMutex(&Adapter->KmdExclusiveMutex, FALSE);
-    if (!WasBlocked)
+    /* No program may write what has been copied */
+    if (!WasBlocked && NT_SUCCESS(VidSchHoldRendering(Adapter, DXGKP_SLEEP_COPY_MS)))
         DxgkVidMmSaveBeforeSleep(Adapter, DXGKP_SLEEP_COPY_MS);
+}
+
+static VOID
+DxgkpEndAdapterSleep(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    VidSchReleaseRendering(Adapter);
+    DxgkKmtHoldRequests(Adapter, FALSE);
 }
 
 /* The adapter takes work again: what only the hardware writes returns first, then programs go on */
@@ -19113,7 +19122,7 @@ DxgkpFinishPowerUp(
     Status = DxgkVidMmRestoreAfterPowerUp(Adapter);
     if (!NT_SUCCESS(Status))
         DXGKRNL_ERR("DxgkpFinishPowerUp: lost video memory 0x%08lX\n", Status);
-    DxgkKmtHoldRequests(Adapter, FALSE);
+    DxgkpEndAdapterSleep(Adapter);
     if (Adapter->NumberOfVideoPresentSources != 0)
         DxgkpRestoreLostDisplay(Adapter);
 }
