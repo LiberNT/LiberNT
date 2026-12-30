@@ -14,13 +14,55 @@
 #include <shlwapi.h>
 #include <strsafe.h>
 
-#define FOLDER_NAME L"lntautomation"
 #define WAIT_LIMIT 30000
 
 typedef HRESULT (STDMETHODCALLTYPE *GET_BOOL)(IWebBrowser2 *, VARIANT_BOOL *);
 typedef HRESULT (STDMETHODCALLTYPE *PUT_BOOL)(IWebBrowser2 *, VARIANT_BOOL);
 
 static WCHAR Root[MAX_PATH], First[MAX_PATH], Second[MAX_PATH];
+
+static BOOL
+CreateFolder(PCWSTR Path)
+{
+    BOOL Created = CreateDirectoryW(Path, NULL);
+
+    ok(Created, "%ls was not created: %lu\n", Path, GetLastError());
+    return Created;
+}
+
+static void
+RemoveFolder(PCWSTR Path)
+{
+    ULONGLONG End = GetTickCount64() + WAIT_LIMIT;
+    BOOL Removed;
+
+    while (!(Removed = RemoveDirectoryW(Path)) && GetLastError() == ERROR_SHARING_VIOLATION && GetTickCount64() < End)
+        MsgWaitForMultipleObjects(0, NULL, FALSE, 20, QS_ALLINPUT);
+    ok(Removed, "%ls was not removed: %lu\n", Path, GetLastError());
+}
+
+static BOOL
+BuildPaths(void)
+{
+    WCHAR Temp[MAX_PATH];
+    DWORD Length;
+    BOOL Built;
+
+    Length = GetTempPathW(ARRAYSIZE(Temp), Temp);
+    ok(Length != 0 && Length < ARRAYSIZE(Temp), "GetTempPathW returned %lu\n", Length);
+    if (Length == 0 || Length >= ARRAYSIZE(Temp))
+        return FALSE;
+    Length = GetLongPathNameW(Temp, Temp, ARRAYSIZE(Temp));
+    ok(Length != 0 && Length < ARRAYSIZE(Temp), "GetLongPathNameW returned %lu\n", Length);
+    if (Length == 0 || Length >= ARRAYSIZE(Temp))
+        return FALSE;
+    Built = StringCchPrintfW(Root, ARRAYSIZE(Root), L"%slntautomation-%lu-%I64u", Temp, GetCurrentProcessId(),
+                             GetTickCount64()) == S_OK &&
+            StringCchPrintfW(First, ARRAYSIZE(First), L"%s\\first", Root) == S_OK &&
+            StringCchPrintfW(Second, ARRAYSIZE(Second), L"%s\\second", Root) == S_OK;
+    ok(Built, "The paths are too long\n");
+    return Built;
+}
 
 static BOOL
 IsAt(IWebBrowser2 *Browser, PCWSTR Path)
@@ -374,32 +416,20 @@ TestBrowserBar(IWebBrowser2 *Browser)
     VariantClear(&Class);
 }
 
-START_TEST(FolderAutomation)
+static void
+TestFolderWindow(void)
 {
     IShellWindows *Windows = NULL;
     IWebBrowser2 *Browser = NULL;
     SHANDLE_PTR Window = 0;
-    WCHAR Temp[MAX_PATH];
     ULONGLONG End;
     DWORD Process = 0;
     HRESULT Result;
 
-    if (!FindWindowW(L"Shell_TrayWnd", NULL))
-    {
-        skip("No shell is running\n");
-        return;
-    }
-    GetTempPathW(ARRAYSIZE(Temp), Temp);
-    GetLongPathNameW(Temp, Temp, ARRAYSIZE(Temp));
-    StringCchPrintfW(Root, ARRAYSIZE(Root), L"%s%s", Temp, FOLDER_NAME);
-    StringCchPrintfW(First, ARRAYSIZE(First), L"%s\\first", Root);
-    StringCchPrintfW(Second, ARRAYSIZE(Second), L"%s\\second", Root);
-    CreateDirectoryW(Root, NULL);
-    CreateDirectoryW(First, NULL);
-    CreateDirectoryW(Second, NULL);
-
     Result = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     ok(Result == S_OK, "CoInitializeEx returned 0x%08lx\n", Result);
+    if (FAILED(Result))
+        return;
     Result = CoCreateInstance(&CLSID_ShellWindows, NULL, CLSCTX_LOCAL_SERVER, &IID_IShellWindows, (void **)&Windows);
     ok(Result == S_OK, "The shell windows were not created: 0x%08lx\n", Result);
     if (Windows)
@@ -434,7 +464,25 @@ START_TEST(FolderAutomation)
     if (Windows)
         IShellWindows_Release(Windows);
     CoUninitialize();
-    RemoveDirectoryW(Second);
-    RemoveDirectoryW(First);
-    RemoveDirectoryW(Root);
+}
+
+START_TEST(FolderAutomation)
+{
+    if (!FindWindowW(L"Shell_TrayWnd", NULL))
+    {
+        skip("No shell is running\n");
+        return;
+    }
+    if (!BuildPaths() || !CreateFolder(Root))
+        return;
+    if (CreateFolder(First))
+    {
+        if (CreateFolder(Second))
+        {
+            TestFolderWindow();
+            RemoveFolder(Second);
+        }
+        RemoveFolder(First);
+    }
+    RemoveFolder(Root);
 }
