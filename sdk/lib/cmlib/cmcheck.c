@@ -506,6 +506,45 @@ CmpValidateClass(
     return CM_CHECK_REGISTRY_GOOD;
 }
 
+static
+BOOLEAN
+CmpClaimBigValue(
+    _In_ PHHIVE Hive,
+    _Inout_ PCMP_CELL_MAP Map,
+    _In_ HCELL_INDEX BigCell,
+    _In_ ULONG DataSize)
+{
+    PCM_BIG_DATA Big;
+    PCELL_DATA List;
+    ULONG Size, i;
+
+    Big = (PCM_BIG_DATA)HvGetCell(Hive, BigCell);
+    if ((ULONG)HvGetCellSize(Hive, Big) < sizeof(CM_BIG_DATA) ||
+        Big->Signature != CM_BIG_DATA_SIGNATURE ||
+        Big->Count != (DataSize + CM_KEY_VALUE_BIG - 1) / CM_KEY_VALUE_BIG ||
+        !CmpClaimCell(Map, Big->List))
+    {
+        return FALSE;
+    }
+
+    List = (PCELL_DATA)HvGetCell(Hive, Big->List);
+    if (Big->Count > (ULONG)HvGetCellSize(Hive, List) / sizeof(HCELL_INDEX))
+        return FALSE;
+
+    for (i = 0; i < Big->Count; i++)
+    {
+        Size = min(DataSize, CM_KEY_VALUE_BIG);
+        if (!CmpClaimCell(Map, List->u.KeyList[i]) ||
+            (ULONG)HvGetCellSize(Hive, HvGetCell(Hive, List->u.KeyList[i])) < Size)
+        {
+            return FALSE;
+        }
+        DataSize -= Size;
+    }
+
+    return TRUE;
+}
+
 /**
  * @brief
  * Validates each value in the list by count. A
@@ -727,8 +766,9 @@ CmpValidateValueListByCount(
         if (CmpIsKeyValueSmall(&DataSize, ValueData->u.KeyValue.DataLength) ?
                 DataSize > CM_KEY_VALUE_SMALL :
                 (DataSize != 0 &&
-                 !CmpIsKeyValueBig(Hive, DataSize) &&
-                 (ULONG)HvGetCellSize(Hive, HvGetCell(Hive, DataCell)) < DataSize))
+                 (CmpIsKeyValueBig(Hive, DataSize) ?
+                      !CmpClaimBigValue(Hive, Map, DataCell, DataSize) :
+                      (ULONG)HvGetCellSize(Hive, HvGetCell(Hive, DataCell)) < DataSize)))
         {
             if (!CmpRepairValueListCount(Hive,
                                          CurrentCell,
@@ -882,6 +922,13 @@ CmpValidateValueList(
         {
             DPRINT1("%u values removed in the list\n", ValuesRemoved);
         }
+    }
+    else if (ValueListCell != HCELL_NIL)
+    {
+        DPRINT1("The key has no values but a value list, resetting it\n");
+        if (!Hive->ReadOnly)
+            HvMarkCellDirty(Hive, CurrentCell, FALSE);
+        CellData->u.KeyNode.ValueList.List = HCELL_NIL;
     }
 
     return CM_CHECK_REGISTRY_GOOD;

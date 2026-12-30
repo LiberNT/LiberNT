@@ -49,3 +49,5 @@ target_include_directories(lntweb_limit PRIVATE ${REACTOS_HOST_SOURCE_ROOT}/dll/
 target_compile_features(lntweb_limit PRIVATE cxx_std_17)
 target_compile_options(lntweb_limit PRIVATE -Wall -Wextra)
 add_test(NAME lntweb.limit COMMAND lntweb_limit)
+add_subdirectory(engine)
+add_subdirectory(vector)

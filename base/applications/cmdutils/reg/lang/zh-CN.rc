@@ -11,13 +11,7 @@ LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
 
 STRINGTABLE
 {
-    STRING_USAGE, "Usage:\n\
-  REG [operation] [parameters]\n\n\
-Supported operations:\n\
-  ADD | COPY | DELETE | EXPORT | IMPORT | LOAD |\n\
-  QUERY | UNLOAD\n\n\
-For help on a specific operation, type:\n\
-  REG [operation] /?\n\n"
+    STRING_USAGE, "用法：\n  REG [操作] [参数]\n\n支持的操作：\n  ADD | COPY | DELETE | EXPORT | IMPORT | LOAD |\n  QUERY | UNLOAD\n\n要获取特定操作的帮助，请键入：\n  REG [操作] /?\n\n"
 
     STRING_ADD_USAGE, "REG ADD <key> [/v value_name | /ve] [/t type] [/s separator] [/d data] [/f]\n\n\
   Adds a key to the registry or adds a new value to a given registry key.\n\n\
@@ -51,52 +45,71 @@ For help on a specific operation, type:\n\
   /f\n\
      Modify the registry without prompting for confirmation.\n\n"
 
-    STRING_DELETE_USAGE, "REG DELETE <key> [/v value_name | /ve | /va] [/f]\n\n\
-  Deletes a registry key (including all subkeys and values), or deletes\n\
-  one or more values from a given registry key.\n\n\
-  <key>\n\
-     The registry key to delete or, if one of [/v], [/ve] or [/va] is\n\
-     specified, the registry key in which to delete one or more values.\n\n\
-     Format: ROOT\\Subkey\n\n\
-     ROOT: A predefined registry key. This must be one of the following:\n\n\
+    STRING_DELETE_USAGE, "REG DELETE <项> [/v 值名称 | /ve | /va] [/f]\n\
+\n\
+  删除指定的注册表项（包括所有子项和值），或者从给定的注册表项中\n\
+  删除一个或多个值。\n\
+\n\
+  <项>\n\
+     要删除的注册表项；或者如果指定了 [/v]、[/ve] 或 [/va]，则为要在其中\n\
+     删除一个或多个值的注册表项。\n\
+\n\
+     格式：ROOT\\Subkey\n\
+\n\
+     ROOT：预定义的注册表根项。必须是下列之一：\n\
+\n\
          HKEY_LOCAL_MACHINE  | HKLM\n\
          HKEY_CURRENT_USER   | HKCU\n\
          HKEY_CLASSES_ROOT   | HKCR\n\
          HKEY_USERS          | HKU\n\
-         HKEY_CURRENT_CONFIG | HKCC\n\n\
-     Subkey: The full path to a registry key under a given ROOT key.\n\n\
-  /v <value_name>\n\
-     The name of the registry value to delete.\n\n\
+         HKEY_CURRENT_CONFIG | HKCC\n\
+\n\
+     Subkey：给定 ROOT 项下注册表项的完整路径。\n\
+\n\
+  /v <值名称>\n\
+     要删除的注册表值的名称。\n\
+\n\
   /ve\n\
-     Delete an unnamed registry value. This option deletes the (Default)\n\
-     registry value.\n\n\
+     删除未命名的注册表值。此选项将删除“(默认)”注册表值。\n\
+\n\
   /va\n\
-     Delete all values from a registry key.\n\n\
+     删除注册表项中的所有值。\n\
+\n\
   /f\n\
-     Delete a registry key (including all subkeys and values) without\n\
-     prompting for confirmation.\n\n"
+     删除注册表项（包括所有子项和值）时不提示确认。\n\
+\n"
 
-    STRING_QUERY_USAGE, "REG QUERY <key> [/v value_name | /ve] [/s]\n\n\
-  Queries a specified registry key and lists all immediate subkeys, values\n\
-  and data within that key. Use [/s] to recursively query each subkey.\n\n\
-  <key>\n\
-     The registry key to query.\n\n\
-     Format: ROOT\\Subkey\n\n\
-     ROOT: A predefined registry key. This must be one of the following:\n\n\
+    STRING_QUERY_USAGE, "REG QUERY <项> [/v 值名称 | /ve] [/s]\n\
+\n\
+  查询指定的注册表项，并列出该项中的所有直接子项、值和\n\
+  数据。使用 [/s] 可递归查询每个子项。\n\
+\n\
+  <项>\n\
+     要查询的注册表项。\n\
+\n\
+     格式：ROOT\\Subkey\n\
+\n\
+     ROOT：预定义的注册表项。必须为以下项之一：\n\
+\n\
          HKEY_LOCAL_MACHINE  | HKLM\n\
          HKEY_CURRENT_USER   | HKCU\n\
          HKEY_CLASSES_ROOT   | HKCR\n\
          HKEY_USERS          | HKU\n\
-         HKEY_CURRENT_CONFIG | HKCC\n\n\
-     Subkey: The full path to a registry key under a given ROOT key.\n\n\
-  /v <value_name>\n\
-     The name of the registry value to query. If neither [/v] nor [/ve] is\n\
-     specified, all values under <key> are listed.\n\n\
+         HKEY_CURRENT_CONFIG | HKCC\n\
+\n\
+     Subkey：给定 ROOT 项下注册表项的完整路径。\n\
+\n\
+  /v <值名称>\n\
+     要查询的注册表值的名称。如果未指定 [/v] 也未指定 [/ve]，\n\
+     则会列出 <项> 下的所有值。\n\
+\n\
  /ve\n\
-     Query an unnamed registry value. This option queries the (Default)\n\
-     registry value.\n\n\
+     查询未命名的注册表值。此选项查询（默认）\n\
+     注册表值。\n\
+\n\
   /s\n\
-     List all registry entries under <key> and its subkeys.\n\n"
+     列出 <项> 及其子项下的所有注册表条目。\n\
+\n"
 
     STRING_SUCCESS, "操作成功完成\n"
     STRING_INVALID_KEY, "reg: 无效键名\n"
@@ -111,8 +124,8 @@ For help on a specific operation, type:\n\
     STRING_YES, "Y"
     STRING_NO, "N"
     STRING_ALL, "A"
-    STRING_YESNO, " (Yes|No)"
-    STRING_YESNOALL, " (Yes|No|All)"
+    STRING_YESNO, " (是|否)"
+    STRING_YESNOALL, " (是|否|全部)"
     STRING_CANCELLED, "注册表操作被取消。\n"
     STRING_DEFAULT_VALUE, "（默认）"
     STRING_DELETE_VALUE, "您确认要删除注册表值“%1”？"
@@ -127,65 +140,165 @@ For help on a specific operation, type:\n\
     STRING_FUNC_HELP, "输入 “REG %1 /?” 来查看帮助。\n"
     STRING_VALUE_NOT_SET, "（值未设置）"
 
-    STRING_IMPORT_USAGE, "REG IMPORT <file>\n\n\
-  Imports keys, values and data from a given file into the registry.\n\n\
-  <file>\n\
-     The name and path of the registry file to import.\n\n"
+    STRING_IMPORT_USAGE, "REG IMPORT <文件>\n\n  将给定文件中的项、值和数据导入注册表。\n\n  <文件>\n     要导入的注册表文件的名称和路径。\n\n"
 
     STRING_FILE_NOT_FOUND, "reg：无法找到文件“%1”。\n"
     STRING_ESCAPE_SEQUENCE, "reg：无法识别的转义字符 [\\%1!c!]\n"
 
-    STRING_EXPORT_USAGE, "REG EXPORT <key> <file> [/y]\n\n\
-  Exports a specified registry key (including all subkeys and values)\n\
-  to a file.\n\n\
-  <key>\n\
-     The registry key to export.\n\n\
-     Format: ROOT\\Subkey\n\n\
-     ROOT: A predefined registry key. This must be one of the following:\n\n\
+    STRING_EXPORT_USAGE, "REG EXPORT <项> <文件> [/y]\n\
+\n\
+  将指定的注册表项（包括所有子项和值）导出到文件。\n\
+\n\
+  <项>\n\
+     要导出的注册表项。\n\
+\n\
+     格式：ROOT\\Subkey\n\
+\n\
+     ROOT：预定义的注册表根项。必须是下列之一：\n\
+\n\
          HKEY_LOCAL_MACHINE  | HKLM\n\
          HKEY_CURRENT_USER   | HKCU\n\
          HKEY_CLASSES_ROOT   | HKCR\n\
          HKEY_USERS          | HKU\n\
-         HKEY_CURRENT_CONFIG | HKCC\n\n\
-     Subkey: The full path to a registry key under a given ROOT key.\n\n\
-  <file>\n\
-     The name and path of the registry file that will be created.\n\
-     This file must have a .reg extension.\n\n\
+         HKEY_CURRENT_CONFIG | HKCC\n\
+\n\
+     Subkey：给定 ROOT 项下注册表项的完整路径。\n\
+\n\
+  <文件>\n\
+     将要创建的注册表文件的名称和路径。\n\
+     该文件必须具有 .reg 扩展名。\n\
+\n\
   /y\n\
-     Overwrite <file> without prompting for confirmation.\n\n"
+     覆盖 <文件> 时不提示确认。\n\
+\n"
 
     STRING_INVALID_SYSTEM_KEY, "reg：无效的系统键 [%1]\n"
     STRING_OVERWRITE_FILE, "文件“%1”已经存在。您是否要覆盖它？"
-    STRING_KEY_NONEXIST, "reg: Unable to find the specified registry key\n"
-    STRING_KEY_IMPORT_FAILED, "reg: Unable to import the registry key '%1'\n"
+    STRING_KEY_NONEXIST, "reg: 找不到指定的注册表项\n"
+    STRING_KEY_IMPORT_FAILED, "reg: 无法导入注册表项 '%1'\n"
 
-    STRING_REG_VIEW_USAGE, "  /reg:32\n\
-     Access the registry using the 32-bit view.\n\n\
-  /reg:64\n\
-     Access the registry using the 64-bit view.\n\n"
-    STRING_ACCESS_DENIED, "reg: Unable to access or create the specified registry key\n"
+    STRING_REG_VIEW_USAGE, "  /reg:32\n     使用 32 位视图访问注册表。\n\n  /reg:64\n     使用 64 位视图访问注册表。\n\n"
+    STRING_ACCESS_DENIED, "reg: 无法访问或创建指定的注册表项\n"
 
-    STRING_COPY_USAGE, "REG COPY <key1> <key2> [/s] [/f]\n\n\
-  Copies the contents of a specified registry key to another location.\n\
-  By default, this operation only copies registry values. Use [/s] to\n\
-  recursively copy all subkeys and values.\n\n\
-  <key1>, <key2>\n\
-     Registry keys specifying the source (<key1>) and destination (<key2>)\n\
-     of the data. If <key2> does not exist, it is created.\n\n\
-     Format: ROOT\\Subkey\n\n\
-     ROOT: A predefined registry key. This must be one of the following:\n\n\
+    STRING_COPY_USAGE, "REG COPY <项1> <项2> [/s] [/f]\n\
+\n\
+  将指定注册表项的内容复制到另一个位置。\n\
+  默认情况下，此操作仅复制注册表值。使用 [/s]\n\
+  可递归复制所有子项和值。\n\
+\n\
+  <项1>，<项2>\n\
+     指定数据的源（<项1>）和目标（<项2>）\n\
+     注册表项。如果 <项2> 不存在，则会创建该项。\n\
+\n\
+     格式：ROOT\\Subkey\n\
+\n\
+     ROOT：预定义的注册表项。必须为以下之一：\n\
+\n\
          HKEY_LOCAL_MACHINE  | HKLM\n\
          HKEY_CURRENT_USER   | HKCU\n\
          HKEY_CLASSES_ROOT   | HKCR\n\
          HKEY_USERS          | HKU\n\
-         HKEY_CURRENT_CONFIG | HKCC\n\n\
-     Subkey: The full path to a registry key under a given ROOT key.\n\n\
+         HKEY_CURRENT_CONFIG | HKCC\n\
+\n\
+     Subkey：指定 ROOT 项下某注册表项的完整路径。\n\
+\n\
   /s\n\
-     Copy all subkeys and values from <key1> to <key2>.\n\n\
+     将 <项1> 中的所有子项和值复制到 <项2>。\n\
+\n\
   /f\n\
-     Overwrite all registry data in <key2> without prompting for confirmation.\n\
-     This option does not modify subkeys and values that only exist in <key2>.\n\n"
+     不经确认提示直接覆盖 <项2> 中的所有注册表数据。\n\
+     此选项不会修改仅存在于 <项2> 中的子项和值。\n\
+\n"
 
-    STRING_COPY_SRC_DEST_SAME, "reg: The source and destination keys cannot be the same\n"
-    STRING_COPY_CONFIRM, "The value '%1\\%2' already exists in the destination key. Do you want to overwrite it?"
+    STRING_COPY_SRC_DEST_SAME, "reg: 源项和目标项不能相同\n"
+    STRING_COPY_CONFIRM, "目标项中的值 '%1\\%2' 已存在。是否要覆盖它？"
+    STRING_HIVE_ROOT, "reg: 只能在 HKEY_LOCAL_MACHINE 或 HKEY_USERS 下加载配置单元\n"
+    STRING_LNT_BAD_HEX, "错误：语法无效。请为 '/d' 指定有效的十六进制值。\n请键入 ""REG ADD /?"" 了解用法。\n"
+    STRING_LNT_BAD_NUMBER, "错误：语法无效。请为 '/d' 指定有效的数值。\n请键入 ""REG ADD /?"" 了解用法。\n"
+    STRING_LNT_BAD_TYPE, "错误：语法无效。\n请键入 ""REG ADD /?"" 了解用法。\n"
+    STRING_LNT_BAD_VALUE, "错误：为 '/d' 指定的值无效。\n请键入 ""REG ADD /?"" 了解用法。\n"
+    STRING_LNT_COMPARE_DIFFERENT, "\n比较结果：不同\n"
+    STRING_LNT_COMPARE_IDENTICAL, "\n比较结果：相同\n"
+    STRING_LNT_COMPARE_INCOMPLETE, "\n未能成功访问所有项。您可能没有足够的权限执行此操作。\n"
+    STRING_LNT_COMPARE_ITSELF, "错误：正在将注册表项与其自身进行比较。\n"
+    STRING_LNT_COMPARE_KEY, "%c 项：%s\\%s\n"
+    STRING_LNT_COMPARE_USAGE, "REG COMPARE key1 key2 [/v value_name | /ve] [/oa | /od | /os | /on] [/s]\n\
+\n\
+  比较两个注册表项的值，或比较两者的某一个值。\n\
+\n\
+  key1, key2\n\
+     要比较的项，格式为 ROOT\\Subkey。若 key2 为 \\\\.，则表示 key1 本身。\n\
+\n\
+  /v <value_name>\n\
+     仅比较此值。\n\
+\n\
+  /ve\n\
+     仅比较未命名的（默认）值。\n\
+\n\
+  /oa  列出匹配和不同的值与子项。\n\
+  /od  仅列出不同的值与子项；这是默认设置。\n\
+  /os  仅列出匹配的值与子项。\n\
+  /on  不列出任何内容，仅返回结果。\n\
+     输出选项应位于 /v 或 /ve 之前。\n\
+\n\
+  /s\n\
+     同时比较所有层级的子项。不可与 /v 或 /ve 一起使用。\n\
+\n\
+  以 = 开头的行表示在两个项中相同，< 表示 key1 中不同的数据，\n\
+  > 表示 key2 中不同的数据。\n\
+\n\
+  相同时返回 0，失败时返回 1，不同时返回 2。\n\
+\n"
+    STRING_LNT_COMPARE_VALUE, "%c 值：%s  %s %s %s\n"
+    STRING_LNT_COPY_ITSELF, "错误：无法将注册表项复制到其自身。\n请键入 ""REG COPY /?"" 了解用法。\n"
+    STRING_LNT_DELETE_KEY, "永久删除注册表项 %s (Yes/No)? "
+    STRING_LNT_DELETE_VALUE, "删除注册表值 %s (Yes/No)? "
+    STRING_LNT_DELETE_VALUEALL, "删除注册表项 %s 下的所有值 (Yes/No)? "
+    STRING_LNT_FILE_OPEN, "错误：打开文件时出错。可能存在磁盘或文件系统错误。\n"
+    STRING_LNT_FUNC_HELP, "请键入 ""REG %s /?"" 了解用法。\n"
+    STRING_LNT_HIVE_ROOT, "错误：对于 LOAD/UNLOAD，根项必须为 HKLM 或 HKU。\n请键入 ""REG %s /?"" 了解用法。\n"
+    STRING_LNT_INVALID_KEY, "错误：无效的项名称。\n请键入 ""REG %s /?"" 了解用法。\n"
+    STRING_LNT_INVALID_OPTION, "错误：无效的参数/选项 - '%s'。\n"
+    STRING_LNT_INVALID_SYNTAX, "错误：无效的语法。\n"
+    STRING_LNT_NOT_FOUND, "错误：系统找不到指定的注册表项或值。\n"
+    STRING_LNT_OVERWRITE_FILE, "文件 %s 已存在。是否覆盖 (Yes/No)?"
+    STRING_LNT_OVERWRITE_VALUE, "值 %s 已存在，是否覆盖 (Yes/No)? "
+    STRING_LNT_REG_HELP, "请键入 ""REG /?"" 了解用法。\n"
+    STRING_LNT_USAGE, "用法：\n  REG operation [parameters]\n\n操作：\n  ADD | COMPARE | COPY | DELETE | EXPORT | IMPORT | LOAD | QUERY | UNLOAD\n\n若要查看操作的参数，请键入：\n  REG operation /?\n\n当项相同时，REG COMPARE 返回 0，失败时返回 1，不同时返回 2；\n其他所有操作成功时返回 0，失败时返回 1。\n"
+    STRING_LOAD_USAGE, "REG LOAD <key> <file>\n\
+\n\
+  将文件中的注册表配置单元加载到新项中。\n\
+\n\
+  <key>\n\
+     要为配置单元创建的注册表项。\n\
+\n\
+     格式：ROOT\\Subkey\n\
+\n\
+     ROOT：预定义的注册表项。必须为以下项之一：\n\
+\n\
+         HKEY_LOCAL_MACHINE  | HKLM\n\
+         HKEY_USERS          | HKU\n\
+\n\
+     Subkey：直接位于指定 ROOT 项下的子项名称。\n\
+\n\
+  <file>\n\
+     配置单元文件的名称和路径。如果该文件不存在，\n\
+     将创建一个空配置单元。\n\
+\n"
+    STRING_UNLOAD_USAGE, "REG UNLOAD <项>\n\
+\n\
+  卸载使用 REG LOAD 加载的注册表配置单元。\n\
+\n\
+  <项>\n\
+     加载配置单元的注册表项。\n\
+\n\
+     格式：ROOT\\Subkey\n\
+\n\
+     ROOT：预定义的注册表项。必须为以下项之一：\n\
+\n\
+         HKEY_LOCAL_MACHINE  | HKLM\n\
+         HKEY_USERS          | HKU\n\
+\n\
+     Subkey：直接位于给定 ROOT 项下的项的名称。\n\
+\n"
 }

@@ -1,6 +1,7 @@
 spec2def(mfmediaengine.dll mfmediaengine.spec)
 
 list(APPEND SOURCE
+    engine_stream.c
     main.c
     video_frame_sink.c)
 

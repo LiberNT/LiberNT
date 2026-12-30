@@ -1,0 +1,5 @@
+add_executable(dataclen_apitest cleaner.c testlist.c)
+set_module_type(dataclen_apitest win32cui)
+target_link_libraries(dataclen_apitest uuid)
+add_importlibs(dataclen_apitest oleaut32 ole32 advapi32 msvcrt kernel32)
+add_rostests_file(TARGET dataclen_apitest)

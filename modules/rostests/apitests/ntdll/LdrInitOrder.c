@@ -103,6 +103,57 @@ static DWORD RunStaticImporter(VOID)
     return Code;
 }
 
+static VOID TestPendingImport(PCWSTR Path)
+{
+    WCHAR Order[32];
+    HMODULE A;
+    DWORD Error;
+    UINT i;
+
+    SetEnvironmentVariableW(L"LDRINIT_LOAD", L"ldrinit_c.dll");
+    SetEnvironmentVariableW(L"LDRINIT_ORDER", NULL);
+    A = LoadLibraryExW(Path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+    ok(A != NULL, "LoadLibraryExW failed with %lu\n", GetLastError());
+    Order[0] = UNICODE_NULL;
+    GetEnvironmentVariableW(L"LDRINIT_ORDER", Order, _countof(Order));
+    ok(!wcscmp(Order, L"XCxA"), "Initialization order is %ls, expected XCxA\n", Order);
+    if (A)
+        ok_int(FreeLibrary(A), TRUE);
+    for (i = 0; i < _countof(s_Dlls); i++)
+        ok(GetModuleHandleW(s_Dlls[i].Name) == NULL, "%ls is still loaded\n", s_Dlls[i].Name);
+
+    ok_hex(RunStaticImporter(), 0x02000000 | 'X' | ('C' << 8) | ('x' << 16));
+
+    SetEnvironmentVariableW(L"LDRINIT_FAIL_C", L"1");
+    SetEnvironmentVariableW(L"LDRINIT_ORDER", NULL);
+    SetLastError(0xdeadbeef);
+    A = LoadLibraryExW(Path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+    Error = GetLastError();
+    ok(A == NULL, "The load succeeded although ldrinit_c.dll failed its process attach\n");
+    ok_long(Error, ERROR_DLL_INIT_FAILED);
+    Order[0] = UNICODE_NULL;
+    GetEnvironmentVariableW(L"LDRINIT_ORDER", Order, _countof(Order));
+    ok(!wcscmp(Order, L"XCn"), "Initialization order is %ls, expected XCn\n", Order);
+    if (A)
+        FreeLibrary(A);
+    for (i = 0; i < _countof(s_Dlls); i++)
+        ok(GetModuleHandleW(s_Dlls[i].Name) == NULL, "%ls is loaded after the failed load\n", s_Dlls[i].Name);
+    SetEnvironmentVariableW(L"LDRINIT_FAIL_C", NULL);
+
+    SetEnvironmentVariableW(L"LDRINIT_LOAD", L"ldrinit_a.dll");
+    SetEnvironmentVariableW(L"LDRINIT_ORDER", NULL);
+    A = LoadLibraryExW(Path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+    ok(A != NULL, "LoadLibraryExW failed with %lu\n", GetLastError());
+    Order[0] = UNICODE_NULL;
+    GetEnvironmentVariableW(L"LDRINIT_ORDER", Order, _countof(Order));
+    ok(!wcscmp(Order, L"XCxA"), "Initialization order is %ls, expected XCxA\n", Order);
+    if (A)
+        ok_int(FreeLibrary(A), TRUE);
+    for (i = 0; i < _countof(s_Dlls); i++)
+        ok(GetModuleHandleW(s_Dlls[i].Name) == NULL, "%ls is still loaded\n", s_Dlls[i].Name);
+    SetEnvironmentVariableW(L"LDRINIT_LOAD", NULL);
+}
+
 START_TEST(LdrInitOrder)
 {
     BOOL (WINAPI *pLdrInitAReady)(VOID);
@@ -192,6 +243,8 @@ START_TEST(LdrInitOrder)
         ok(GetModuleHandleW(s_Dlls[i].Name) == NULL, "%ls is still loaded\n", s_Dlls[i].Name);
 
     ok_hex(RunStaticImporter(), 0x03000000 | 'X' | ('C' << 8) | ('B' << 16));
+
+    TestPendingImport(Path);
 
     Cleanup();
 }

@@ -2363,7 +2363,7 @@ Return Value:
             // Update the error count for the device.
             //
 
-            fdoExtension->ErrorCount++;
+            InterlockedIncrement((PLONG)&fdoExtension->ErrorCount);
 
     } else if (SRB_STATUS(Srb->SrbStatus) == SRB_STATUS_ERROR &&
                scsiStatus == SCSISTAT_BUSY) {
@@ -2379,7 +2379,7 @@ Return Value:
         // Update the error count for the device.
         //
 
-        fdoExtension->ErrorCount++;
+        InterlockedIncrement((PLONG)&fdoExtension->ErrorCount);
 
     } else {
 
@@ -2592,7 +2592,7 @@ Return Value:
             // on this disk is in need of verification
             //
 
-            SET_FLAG(Fdo->Flags, DO_VERIFY_VOLUME);
+            InterlockedOr((PLONG)&Fdo->Flags, DO_VERIFY_VOLUME);
         }
     }
 
@@ -5312,7 +5312,7 @@ Return Value:
 
     if (Irp->RequestorMode == KernelMode) {
 
-        SET_FLAG(DeviceObject->Flags, DO_VERIFY_VOLUME);
+        InterlockedOr((PLONG)&DeviceObject->Flags, DO_VERIFY_VOLUME);
         status = STATUS_SUCCESS;
 
     }
@@ -5361,7 +5361,7 @@ Return Value:
 
     if (Irp->RequestorMode == KernelMode) {
 
-        CLEAR_FLAG(DeviceObject->Flags, DO_VERIFY_VOLUME);
+        InterlockedAnd((PLONG)&DeviceObject->Flags, ~DO_VERIFY_VOLUME);
         status = STATUS_SUCCESS;
 
     }

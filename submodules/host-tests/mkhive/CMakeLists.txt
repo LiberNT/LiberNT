@@ -110,6 +110,7 @@ target_compile_options(mkhive_inflib PRIVATE -g -std=gnu99 -fshort-wchar -w)
 
 set(MKHIVE_CMLIB ${MKHIVE_ROOT}/sdk/lib/cmlib)
 add_library(mkhive_cmlib STATIC
+    ${MKHIVE_CMLIB}/cmbigvalue.c
     ${MKHIVE_CMLIB}/cmcheck.c
     ${MKHIVE_CMLIB}/cmheal.c
     ${MKHIVE_CMLIB}/cmindex.c

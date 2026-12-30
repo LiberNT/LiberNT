@@ -55,12 +55,11 @@ DWORD WINAPI WaitForSingleObject(HANDLE event, DWORD timeout)
     return was_set ? WAIT_OBJECT_0 : WAIT_TIMEOUT;
 }
 
-static void reset_stream(BOOL client)
+static void reset_stream(void)
 {
     ZeroMemory(&stream, sizeof(stream));
     stream.rt_event = (HANDLE)2;
     stream.rt_enabled = stream.started = TRUE;
-    stream.rt_client_writes = client;
     stream.rt_period_frames = PERIOD;
     stream.rt_buffer_frames = stream.padding = 2 * PERIOD;
     stream.device_frame_size = stream.frame_size = FRAME_SIZE;
@@ -102,7 +101,7 @@ static int wake(UINT64 time_us, UINT32 play, UINT32 write, enum reactos_wavert_w
 enum { WAITING, GOT_SIGNAL, GOT_TIMEOUT };
 struct order
 {
-    UINT32 index, dma_offset, age;
+    UINT32 index;
     struct reactos_wavert_signals signals;
     unsigned char step, event, waiter, timeout, held, ahead, calls;
 };
@@ -138,8 +137,6 @@ static void call(struct order *order, enum reactos_wavert_wake source)
 
     stream.rt_signals = order->signals;
     stream.rt_period_index = order->index;
-    stream.rt_dma_offset = order->dma_offset;
-    stream.rt_dma_qpc_100ns = order->age == 255 ? 0 : 10000000 + time * 10 - order->age * (100000 / STEPS);
     stream.rt_period_queued_frames[0] = stream.rt_period_queued_frames[1] = PERIOD;
     stream.padding = 2 * PERIOD;
     stream.position = 0;
@@ -155,8 +152,6 @@ static void call(struct order *order, enum reactos_wavert_wake source)
     order->ahead -= min(retired, order->ahead);
     order->signals = stream.rt_signals;
     order->index = stream.rt_period_index;
-    order->dma_offset = stream.rt_client_writes ? stream.rt_dma_offset : 0;
-    order->age = stream.rt_client_writes ? 0 : 255;
     order->event = event_set;
     if (source != REACTOS_WAVERT_WAKE_PRODUCER)
     {
@@ -166,16 +161,15 @@ static void call(struct order *order, enum reactos_wavert_wake source)
     }
 }
 
-static void test_orders(BOOL client, unsigned char max_held)
+static void test_orders(unsigned char max_held)
 {
     unsigned int i, failures = HostCheckFailures;
     struct order order, next;
 
-    reset_stream(client);
+    reset_stream();
     ZeroMemory(table, sizeof(table));
     order_count = 0;
     ZeroMemory(&order, sizeof(order));
-    order.age = 255;
     order.timeout = STEPS + 2;
     add_order(&order);
     for (i = 0; i < order_count && HostCheckFailures == failures; ++i)
@@ -209,8 +203,6 @@ static void test_orders(BOOL client, unsigned char max_held)
         order.step = (order.step + 1) % (2 * STEPS);
         if (order.timeout)
             --order.timeout;
-        if (order.age != 255)
-            ++order.age;
         if (!(order.step % STEPS))
         {
             order.event = TRUE;
@@ -222,9 +214,9 @@ static void test_orders(BOOL client, unsigned char max_held)
     printf("%u states\n", order_count);
 }
 
-static void test_late(BOOL client)
+static void test_late(void)
 {
-    reset_stream(client);
+    reset_stream();
     /* One signal, handled 16 ms after the start: the cursor already shows the half it was for */
     HOST_CHECK(wake(16000, 24576, 24576, REACTOS_WAVERT_WAKE_SIGNAL) == 0);
     HOST_CHECK(stream.position == PERIOD && stream.completed_render_frames == PERIOD);
@@ -243,7 +235,7 @@ static void test_late(BOOL client)
     HOST_CHECK(stream.position == 7 * PERIOD && stream.completed_render_frames == 7 * PERIOD);
 }
 
-static void test_early(BOOL client, BOOL lost)
+static void test_early(BOOL lost)
 {
     static const UINT32 plays[2][4] = { { 14176, 14176, 14208, 14184 }, { 29568, 29536, 29504, 29568 } };
     static const UINT32 writes[2][4] = { { 14176, 14208, 14208, 14196 }, { 29568, 29568, 29504, 29568 } };
@@ -252,7 +244,7 @@ static void test_early(BOOL client, BOOL lost)
     UINT32 i, half, after;
     int expected, next;
 
-    reset_stream(client);
+    reset_stream();
     for (i = 0; i < 16; ++i, time += 10000)
     {
         half = i % 2;
@@ -292,7 +284,7 @@ static void test_far_ahead(void)
     UINT32 i, half, play;
     UINT64 time = 8480;
 
-    reset_stream(FALSE);
+    reset_stream();
     for (i = 0; i < 16; ++i, time += 10000)
     {
         half = i % 2;
@@ -311,9 +303,9 @@ static void test_far_ahead(void)
 }
 
 /* A card whose position is exact: the half ends when the cursor leaves it, notified or not */
-static void test_exact(BOOL client)
+static void test_exact(void)
 {
-    reset_stream(client);
+    reset_stream();
     HOST_CHECK(wake(100, 160, 160, REACTOS_WAVERT_WAKE_TIMEOUT) == -1);
     HOST_CHECK(wake(10010, 15376, 15376, REACTOS_WAVERT_WAKE_SIGNAL) == 0);
     HOST_CHECK(wake(20010, 16, 16, REACTOS_WAVERT_WAKE_TIMEOUT) == 1);
@@ -323,20 +315,15 @@ static void test_exact(BOOL client)
 
 int main(void)
 {
-    BOOL client;
-
-    for (client = FALSE; client <= TRUE; ++client)
-    {
-        test_early(client, FALSE);
-        test_early(client, TRUE);
-        test_exact(client);
-        test_late(client);
-        test_orders(client, 3 * STEPS);
-    }
+    test_early(FALSE);
+    test_early(TRUE);
+    test_exact();
+    test_late();
+    test_orders(3 * STEPS);
     test_far_ahead();
     /* Behind a FIFO a signal can be for a half that is still heard, so a late one is told apart less long */
     fifo = HALF / STEPS;
-    test_orders(FALSE, STEPS - 2);
+    test_orders(STEPS - 2);
     /* The wait ends just after the playing half does, also while the cursor is still before it */
     HOST_CHECK(reactos_wavert_boundary_ms(PERIOD, FRAME_SIZE, RATE, 0, 160) == 11);
     HOST_CHECK(reactos_wavert_boundary_ms(PERIOD, FRAME_SIZE, RATE, 1, 14176) == 12);

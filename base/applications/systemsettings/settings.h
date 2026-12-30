@@ -83,6 +83,7 @@ enum class PageId
     Time,
     DateTime,
     Language,
+    LanguageOptions,
     Gaming,
     Controller,
     Accessibility,
@@ -91,6 +92,7 @@ enum class PageId
     Search,
     Legacy,
     DefaultApp,
+    InstalledApp,
     Count
 };
 
@@ -484,6 +486,9 @@ struct InstalledAppsWatch
 
 void BuildApps(PageBuilder &page);
 void BuildInstalledApps(PageBuilder &page);
+void BuildInstalledApp(PageBuilder &page);
+bool InstalledAppExists(const std::wstring &key);
+void SearchInstalledApps(PageBuilder &page, LPCWSTR query);
 void BuildDefaultApps(PageBuilder &page);
 void BuildDefaultApp(PageBuilder &page);
 void BuildStartup(PageBuilder &page);
@@ -494,6 +499,8 @@ void BuildUser(PageBuilder &page);
 void BuildTime(PageBuilder &page);
 void BuildDateTime(PageBuilder &page);
 void BuildLanguage(PageBuilder &page);
+void BuildLanguageOptions(PageBuilder &page);
+void BuildInputLanguages(PageBuilder &page);
 void BuildGaming(PageBuilder &page);
 void BuildController(PageBuilder &page);
 void BuildAccessibility(PageBuilder &page);

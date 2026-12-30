@@ -617,6 +617,11 @@ static xmlParserInputPtr external_entity_loader(const char *URL, const char *ID,
     assert(datatypes_handle != NULL);
     assert(datatypes_src != NULL);
 
+#ifdef __LIBERNT__
+    if (xslt_is_restricted_parser(ctxt))
+        return NULL;
+
+#endif
     /* TODO: if the desired schema is in the cache, load it from there */
     if (lstrcmpA(URL, "urn:schemas-microsoft-com:datatypes") == 0)
     {
@@ -947,7 +952,7 @@ static xmlDocPtr create_xmldoc_for_text(BSTR xml)
     xmlChar *str = xmlchar_from_wchar(xml);
     xmlDocPtr doc;
 
-    doc = xmlParseMemory((const char *)str, xmlStrlen(str));
+    doc = xmlReadMemory((const char *)str, xmlStrlen(str), NULL, "UTF-8", 0);
     free(str);
     return doc;
 }

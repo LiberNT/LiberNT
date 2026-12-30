@@ -9,8 +9,9 @@
 
 NTSTATUS IGMPStartup(VOID);
 NTSTATUS IGMPShutdown(VOID);
-NTSTATUS IGMPJoinGroup(PVOID Owner, ULONG InterfaceIndex, IPv4_RAW_ADDRESS Group);
-NTSTATUS IGMPLeaveGroup(PVOID Owner, ULONG InterfaceIndex, IPv4_RAW_ADDRESS Group);
+NTSTATUS IGMPJoinGroup(PVOID Owner, PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Group, BOOLEAN Default);
+VOID IGMPRemoveInterface(PIP_INTERFACE Interface);
+NTSTATUS IGMPLeaveGroup(PVOID Owner, PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Group, BOOLEAN Default);
 VOID IGMPLeaveAllGroups(PVOID Owner);
 BOOLEAN IGMPIsMember(PVOID Owner, ULONG InterfaceIndex, IPv4_RAW_ADDRESS Group);
 BOOLEAN IGMPIsJoined(ULONG InterfaceIndex, IPv4_RAW_ADDRESS Group);

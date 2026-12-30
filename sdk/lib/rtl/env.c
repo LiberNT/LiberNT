@@ -140,13 +140,13 @@ RtlExpandEnvironmentStrings(
                 Tail--;
             }
 
-            if (Tail != 0)
+            if (Tail != 0 && VariableEnd - (SourceBuffer + 1) <= UNICODE_STRING_MAX_CHARS)
             {
                 Variable.MaximumLength =
                     Variable.Length = (USHORT)(VariableEnd - (SourceBuffer + 1)) * sizeof(WCHAR);
                 Variable.Buffer = (PWSTR)SourceBuffer + 1;
 
-                Available = Stopped ? 0 : DestMax - Position;
+                Available = DestMax - Position;
                 Value.Length = 0;
                 Value.MaximumLength = (USHORT)min(Available, UNICODE_STRING_MAX_CHARS) * sizeof(WCHAR);
                 Value.Buffer = Destination + Position;
@@ -160,7 +160,7 @@ RtlExpandEnvironmentStrings(
                     TotalLength += Value.Length / sizeof(WCHAR);
                     if (Status == STATUS_BUFFER_TOO_SMALL)
                         Stopped = TRUE;
-                    else if (!Stopped)
+                    else
                         Position += Value.Length / sizeof(WCHAR);
                     continue;
                 }
@@ -172,6 +172,14 @@ RtlExpandEnvironmentStrings(
                     SourceLength -= CopyLength;
                     SourceBuffer += CopyLength;
                 }
+            }
+            else if (Tail != 0)
+            {
+               /* Too long for a variable name. */
+                CopyBuffer = SourceBuffer;
+                CopyLength = SourceLength - Tail + 1;
+                SourceLength -= CopyLength;
+                SourceBuffer += CopyLength;
             }
             else
             {

@@ -158,6 +158,12 @@ typedef struct _DXGKP_MPO_POST_COMPOSITION
     D3DDDI_ROTATION                 Rotation;
 } DXGKP_MPO_POST_COMPOSITION;
 
+typedef struct _DXGK_FLIP_COMPLETION
+{
+    KEVENT Done;
+    NTSTATUS Status;
+} DXGK_FLIP_COMPLETION;
+
 typedef struct _DXGKRNL_PRESENT_ENTRY
 {
     /* Monotonically increasing present identifier (per VidPn source). */
@@ -172,6 +178,11 @@ typedef struct _DXGKRNL_PRESENT_ENTRY
     /* Captured registration identity survives queueing and DMA retirement. */
     ULONG_PTR                       Window;
     ULONG64                         CompositorGeneration;
+    ULONGLONG                      FlipRevision;
+    ULONGLONG                      FlipUpdate;
+    ULONGLONG                      FlipTicket;
+    PKEVENT                        FlipReleased;
+    DXGK_FLIP_COMPLETION           *FlipCompletion;
     BOOLEAN                         CddPresent;
 
     /* Source and destination allocation handles (D3DKMT_HANDLE). */
@@ -331,7 +342,7 @@ typedef struct _DXGKRNL_PRESENT_QUEUE
     volatile LONG                   FrameEpoch;
 
     /* First DMA flip of FlipEpoch that has not reached scanout yet, under
-     * ExecutionMutex. */
+     * QueueLock. */
     volatile LONG64                 FlipPresentId;
     LONG                            FlipEpoch;
 
@@ -358,9 +369,11 @@ typedef struct _DXGKRNL_PRESENT_QUEUE
     KEVENT                          MmioVSyncEvent;
     PDXGKVMM_ALLOCATION             MmioCurrentAllocation;
     PDXGKVMM_ALLOCATION             MmioPendingAllocation;
+    PKEVENT                        CurrentReleased;
+    PKEVENT                        PendingReleased;
     D3DKMT_HANDLE                   MmioCurrentHandle;
     D3DKMT_HANDLE                   MmioPendingHandle;
-    BOOLEAN                         DmaFlipActive;
+    volatile LONG                   DmaFlipActive;
     DXGKRNL_SCANOUT_OWNER           MmioCurrentOwner;
     DXGKRNL_SCANOUT_OWNER           MmioPendingOwner;
     /* Pinned overlay planes of the scanned and the armed flip. */
@@ -374,6 +387,7 @@ typedef struct _DXGKRNL_PRESENT_QUEUE
     BOOLEAN                         HdrMetadataFromFlip;
     DXGK_FLIP_FAULT_CORE            MmioFault;
     ULONG64                         MmioFaultClaim;
+    BOOLEAN                         MmioFaultFromWindow;
     /* Flips that never reached the screen before a mode set or a new claim, pinned until a later one does. */
     LIST_ENTRY                      MmioUnconfirmedList;
     LONG64                          MmioLastFlipSequence;
@@ -419,6 +433,9 @@ NTSTATUS DxgkpResolveCrossAdapterSource(_In_ const DXGKRNL_PRESENT_ENTRY *Entry,
                                         _Out_ PULONG SourcePitch);
 /* Only a successful reset/stop or final removal permits forced retirement. */
 VOID DxgkPresentRetireScanout(_In_ struct _DXGKRNL_ADAPTER *Adapter);
+VOID DxgkPresentSourceGivenUp(_In_ struct _DXGKRNL_ADAPTER *Adapter, _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
+/* A source given up while the present queues were stopped returns its pictures here, once they run again. */
+VOID DxgkPresentReturnGivenUpSources(_In_ struct _DXGKRNL_ADAPTER *Adapter);
 
 /* ========================================================================
  * Function prototypes — present.c
@@ -609,6 +626,11 @@ NTSTATUS
 DxgkMpoCaptureOverlay(
     _In_ const RXGK_PRESENT_OVERLAY *Overlay,
     _Out_ PDXGKRNL_PRESENT_OVERLAY Plane);
+
+NTSTATUS
+DxgkpCheckWindowFlip(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ const DXGKRNL_PRESENT_ENTRY *Entry);
 
 VOID
 DxgkMpoPrimaryPlane(

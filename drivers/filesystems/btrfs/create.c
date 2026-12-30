@@ -169,6 +169,7 @@ BtrfsCreateNew(
     _In_ ULONGLONG Directory,
     _In_ PCUNICODE_STRING Name,
     _In_ BOOLEAN IsDirectory,
+    _In_ ULONG FileAttributes,
     _Out_ PULONGLONG Inode)
 {
     ULONG Sequence;
@@ -180,7 +181,7 @@ BtrfsCreateNew(
     BtrfsAcquireTreeExclusive(Vcb);
     Sequence = Vcb->ChangeSequence;
     Status = BtrfsStartTransaction(Vcb);
-    if (NT_SUCCESS(Status)) Status = BtrfsCreateEntry(Vcb, Root, Directory, Name, IsDirectory, Inode);
+    if (NT_SUCCESS(Status)) Status = BtrfsCreateEntry(Vcb, Root, Directory, Name, IsDirectory, FileAttributes, Inode);
     Status = BtrfsFinishChange(Vcb, Status, Sequence);
     BtrfsReleaseTree(Vcb);
     return Status;
@@ -240,6 +241,7 @@ BtrfsCreateWorker(
     ACCESS_MASK Access = Stack->Parameters.Create.SecurityContext->DesiredAccess;
     ULONG Options = Stack->Parameters.Create.Options & FILE_VALID_OPTION_FLAGS;
     ULONG Disposition = Stack->Parameters.Create.Options >> 24;
+    ULONG CreateAttributes = Stack->Parameters.Create.FileAttributes & FILE_ATTRIBUTE_VALID_SET_FLAGS;
     BOOLEAN IgnoreCase = !(Stack->Flags & SL_CASE_SENSITIVE);
     BOOLEAN TargetDirectory = BooleanFlagOn(Stack->Flags, SL_OPEN_TARGET_DIRECTORY);
     UNICODE_STRING Remaining = FileObject->FileName;
@@ -254,6 +256,11 @@ BtrfsCreateWorker(
     PBTRFS_FCB Fcb = NULL;
     PBTRFS_CCB Ccb;
     NTSTATUS Status;
+
+    if ((CreateAttributes & ~FILE_ATTRIBUTE_NORMAL) != 0)
+        CreateAttributes &= ~FILE_ATTRIBUTE_NORMAL;
+    if (!(Options & FILE_DIRECTORY_FILE))
+        CreateAttributes = (CreateAttributes & ~FILE_ATTRIBUTE_NORMAL) | FILE_ATTRIBUTE_ARCHIVE;
 
     *Information = 0;
 
@@ -338,7 +345,8 @@ BtrfsCreateWorker(
 
         if (!Directory) return STATUS_OBJECT_PATH_NOT_FOUND;
 
-        Status = BtrfsLookupName(Vcb, &Root, Inode, &Component, IgnoreCase, &Location, &Type);
+        Status = BtrfsLookupName(Vcb, &Root, Inode, &Component, IgnoreCase, &Location, &Type,
+                                 Last && !TargetDirectory ? Component.Buffer : NULL);
 
         if (Last && TargetDirectory)
         {
@@ -360,7 +368,7 @@ BtrfsCreateWorker(
 
             ParentInode = Inode;
             ParentRootId = Root.Id;
-            Status = BtrfsCreateNew(Vcb, &Root, Inode, &Component, BooleanFlagOn(Options, FILE_DIRECTORY_FILE), &Inode);
+            Status = BtrfsCreateNew(Vcb, &Root, Inode, &Component, BooleanFlagOn(Options, FILE_DIRECTORY_FILE), CreateAttributes, &Inode);
             if (!NT_SUCCESS(Status)) return Status;
 
             Directory = BooleanFlagOn(Options, FILE_DIRECTORY_FILE);
@@ -478,6 +486,8 @@ BtrfsCreateWorker(
         IoSetShareAccess(Access, Stack->Parameters.Create.ShareAccess, FileObject, &Fcb->ShareAccess);
     if (WriterLocked) ExReleaseResourceLite(&Fcb->MainResource);
 
+    if (Fcb->OpenHandles == 0) InitializeListHead(&Fcb->OpenFiles);
+    InsertTailList(&Fcb->OpenFiles, &Ccb->OpenEntry);
     Ccb->ParentInode = ParentInode;
     Ccb->ParentRootId = ParentRootId;
     Ccb->DeleteOnClose = BooleanFlagOn(Options, FILE_DELETE_ON_CLOSE);

@@ -290,7 +290,6 @@ NtUserCallOneParam(
         case ONEPARAM_ROUTINE_GETCURSORPOS:
         case ONEPARAM_ROUTINE_GETPROCDEFLAYOUT:
         case ONEPARAM_ROUTINE_DWMISENABLED:
-        case ONEPARAM_ROUTINE_GETINPUTEVENT:
         case ONEPARAM_ROUTINE_GETQUEUESTATUS:
             UserEnterShared();
             break;
@@ -1162,9 +1161,6 @@ NtUserCallHwndLock(
             break;
 
         case HWNDLOCK_ROUTINE_SETFOREGROUNDWINDOW:
-        {
-            PUSER_MESSAGE_QUEUE ForegroundBefore = IntGetFocusMessageQueue();
-
             TRACE("co_IntSetForegroundWindow 1 0x%p\n", hWnd);
             if (Window->head.rpdesk != gpdeskInputDesktop)
             {
@@ -1172,11 +1168,8 @@ NtUserCallHwndLock(
                 break;
             }
             Ret = co_IntSetForegroundWindow(Window);
-            if (Ret && IntGetFocusMessageQueue() != ForegroundBefore && IntGetFocusMessageQueue() != NULL)
-                IntGetSysCursorInfo()->bClipped = FALSE;
             TRACE("co_IntSetForegroundWindow 2 0x%p\n", hWnd);
             break;
-        }
 
         case HWNDLOCK_ROUTINE_SETFOREGROUNDWINDOWMOUSE:
             TRACE("co_IntSetForegroundWindow M 1 0x%p\n", hWnd);
@@ -1793,34 +1786,16 @@ GetWindowLongExit:
         case HWNDPARAM_ROUTINE_ROS_NOTIFYWINEVENT:
         {
             PWND pWnd;
-            PNOTIFYEVENT pne;
+            NOTIFYEVENT ne;
+
+            if (!NT_SUCCESS(MmCopyFromCaller(&ne, (PVOID)Param, sizeof(ne))))
+                return 0;
             UserEnterExclusive();
-            pne = (PNOTIFYEVENT)Param;
             if (hWnd)
                 pWnd = UserGetWindowObject(hWnd);
             else
                 pWnd = NULL;
-            IntNotifyWinEvent(pne->event, pWnd, pne->idObject, pne->idChild, pne->flags);
-            UserLeave();
-            return 0;
-        }
-
-        case HWNDPARAM_ROUTINE_CLEARWINDOWSTATE:
-        {
-            PWND pWnd;
-            UserEnterExclusive();
-            pWnd = UserGetWindowObject(hWnd);
-            if (pWnd) IntClearWindowState(pWnd, (UINT)Param);
-            UserLeave();
-            return 0;
-        }
-
-        case HWNDPARAM_ROUTINE_SETWINDOWSTATE:
-        {
-            PWND pWnd;
-            UserEnterExclusive();
-            pWnd = UserGetWindowObject(hWnd);
-            if (pWnd) IntSetWindowState(pWnd, (UINT)Param);
+            IntNotifyWinEvent(ne.event, pWnd, ne.idObject, ne.idChild, ne.flags);
             UserLeave();
             return 0;
         }

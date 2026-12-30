@@ -5,6 +5,7 @@ add_definitions(
     -DNTDDI_VERSION=${REACTOS_TARGET_NTDDI})
 
 list(APPEND SOURCE
+    cmbigvalue.c
     cmcheck.c
     cminit.c
     cmheal.c
