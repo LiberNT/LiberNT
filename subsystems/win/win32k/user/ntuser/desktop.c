@@ -214,7 +214,7 @@ IntLeaveInputDesktop(_In_ PDESKTOP pdesk)
     for (Entry = WinSta->DesktopListHead.Flink; Entry != &WinSta->DesktopListHead; Entry = Entry->Flink)
     {
         Next = CONTAINING_RECORD(Entry, DESKTOP, ListEntry);
-        if (Next->pDeskInfo == NULL || Next->pDeskInfo->spwnd == NULL || !ObReferenceObjectSafe(Next))
+        if (Next->pDeskInfo == NULL || Next->pDeskInfo->spwnd == NULL || !ObReferenceObjectSafeWithTag(Next, 'tlfD'))
             continue;
         IntSetInputDesktop(Next);
         gbShowInputDesktop = TRUE;
@@ -3492,8 +3492,13 @@ HDESK UserOpenInputDesktop(DWORD dwFlags,
     ULONG HandleAttributes = 0;
     HDESK hdesk = NULL;
 
-    if (!gpdeskInputDesktop || (gpdeskInputDesktop->dwDTFlags & DF_DYING))
+    if (!gpdeskInputDesktop)
     {
+        return NULL;
+    }
+    if (gpdeskInputDesktop->dwDTFlags & DF_DYING)
+    {
+        EngSetLastError(ERROR_ACCESS_DENIED);
         return NULL;
     }
 
