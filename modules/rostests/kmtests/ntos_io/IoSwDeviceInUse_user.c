@@ -443,15 +443,62 @@ START_TEST(IoSwDeviceUninstallInUse)
     CloseHandle(Created.Event);
 }
 
+enum
+{
+    EVENT_CREATED,
+    EVENT_CLOSED,
+    EVENT_EXIT,
+    EVENT_READ,
+    EVENT_COUNT
+};
+
 typedef struct _PENDING_READ
 {
-    HANDLE Closed;
-    HANDLE Exit;
+    HANDLE Events[EVENT_COUNT];
+    HANDLE Hold;
+    HANDLE Thread;
+    CREATE_RESULT Created;
     OVERLAPPED Overlapped;
     BYTE Buffer[16];
     DWORD Error;
     BOOL Pending;
 } PENDING_READ, *PPENDING_READ;
+
+static VOID FreePendingRead(PPENDING_READ Read)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < EVENT_COUNT; Index++)
+    {
+        if (Read->Events[Index] != NULL)
+            CloseHandle(Read->Events[Index]);
+    }
+    if (Read->Thread != NULL)
+        CloseHandle(Read->Thread);
+    HeapFree(GetProcessHeap(), 0, Read);
+}
+
+static PPENDING_READ AllocatePendingRead(ULONG FailedEvent)
+{
+    PPENDING_READ Read;
+    ULONG Index;
+
+    Read = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Read));
+    if (Read == NULL)
+        return NULL;
+    for (Index = 0; Index < EVENT_COUNT; Index++)
+    {
+        Read->Events[Index] = Index == FailedEvent ? NULL : CreateEventW(NULL, TRUE, FALSE, NULL);
+        if (Read->Events[Index] == NULL)
+        {
+            FreePendingRead(Read);
+            return NULL;
+        }
+    }
+    Read->Created.Event = Read->Events[EVENT_CREATED];
+    Read->Overlapped.hEvent = Read->Events[EVENT_READ];
+    return Read;
+}
 
 static DWORD WINAPI PendingReadThread(PVOID Parameter)
 {
@@ -462,53 +509,108 @@ static DWORD WINAPI PendingReadThread(PVOID Parameter)
     if (File == INVALID_HANDLE_VALUE)
     {
         Read->Error = GetLastError();
-        SetEvent(Read->Closed);
+        SetEvent(Read->Events[EVENT_CLOSED]);
         return 0;
     }
     Read->Pending = !ReadFile(File, Read->Buffer, sizeof(Read->Buffer), NULL, &Read->Overlapped);
     Read->Error = GetLastError();
     Read->Pending = Read->Pending && Read->Error == ERROR_IO_PENDING;
     CloseHandle(File);
-    SetEvent(Read->Closed);
-    WaitForSingleObject(Read->Exit, INFINITE);
+    SetEvent(Read->Events[EVENT_CLOSED]);
+    WaitForSingleObject(Read->Events[EVENT_EXIT], INFINITE);
     return 0;
 }
 
-/* The read the fixture keeps after its handle is closed is ended by the exit of the thread that issued it */
-START_TEST(IoSwDeviceQueryRemoveClosed)
+static DWORD WINAPI HeldThread(PVOID Parameter)
 {
-    CREATE_RESULT Created = { 0 };
-    PENDING_READ Read = { 0 };
-    HSWDEVICE Device = NULL;
-    HANDLE Thread = NULL;
-    WCHAR VetoName[MAX_PATH];
-    PNP_VETO_TYPE VetoType;
+    PPENDING_READ Read = Parameter;
+
+    WaitForSingleObject(Read->Hold, INFINITE);
+    SetEvent(Read->Events[EVENT_CLOSED]);
+    WaitForSingleObject(Read->Events[EVENT_EXIT], INFINITE);
+    WaitForSingleObject(Read->Hold, INFINITE);
+    return 0;
+}
+
+static BOOL StartPendingRead(PPENDING_READ Read, LPTHREAD_START_ROUTINE Routine)
+{
+    Read->Thread = CreateThread(NULL, 0, Routine, Read, 0, NULL);
+    ok(Read->Thread != NULL, "CreateThread: %lu\n", GetLastError());
+    return Read->Thread != NULL;
+}
+
+static BOOL WaitReadClosed(PPENDING_READ Read, DWORD Timeout)
+{
+    return WaitForSingleObject(Read->Events[EVENT_CLOSED], Timeout) == WAIT_OBJECT_0;
+}
+
+/* The thread and its read use the structure until both have ended, so it is only freed after TRUE */
+static BOOL StopPendingRead(PPENDING_READ Read, DWORD Timeout)
+{
+    if (Read->Thread != NULL)
+    {
+        SetEvent(Read->Events[EVENT_EXIT]);
+        if (WaitForSingleObject(Read->Thread, Timeout) != WAIT_OBJECT_0)
+            return FALSE;
+        if (Read->Pending)
+        {
+            ok(WaitForSingleObject(Read->Events[EVENT_READ], 0) == WAIT_OBJECT_0,
+               "The read did not end with its thread\n");
+            if (WaitForSingleObject(Read->Events[EVENT_READ], Timeout) != WAIT_OBJECT_0)
+                return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+static VOID TestPendingReadFailures(VOID)
+{
+    PPENDING_READ Read;
+    HANDLE Hold;
+    ULONG Index;
+
+    for (Index = 0; Index < EVENT_COUNT; Index++)
+        ok(AllocatePendingRead(Index) == NULL, "The test goes on without event %lu\n", Index);
+
+    Hold = CreateEventW(NULL, FALSE, FALSE, NULL);
+    Read = AllocatePendingRead(EVENT_COUNT);
+    ok(Hold != NULL && Read != NULL, "No events: %lu\n", GetLastError());
+    if (Hold != NULL && Read != NULL)
+    {
+        Read->Hold = Hold;
+        if (StartPendingRead(Read, HeldThread))
+        {
+            ok(!WaitReadClosed(Read, 0), "A held thread closed its handle\n");
+            SetEvent(Hold);
+            ok(WaitReadClosed(Read, 15000), "The released thread did not go on\n");
+            ok(!StopPendingRead(Read, 0), "A held thread ended\n");
+            ok(Read->Hold == Hold && WaitForSingleObject(Read->Thread, 0) == WAIT_TIMEOUT,
+               "The storage of a running thread was released\n");
+            SetEvent(Hold);
+        }
+        if (!StopPendingRead(Read, 15000))
+        {
+            ok(FALSE, "The released thread did not end\n");
+            return;
+        }
+    }
+    if (Read != NULL)
+        FreePendingRead(Read);
+    if (Hold != NULL)
+        CloseHandle(Hold);
+}
+
+static VOID CheckQueryRemoveVeto(VOID)
+{
+    WCHAR VetoName[MAX_PATH] = L"";
+    PNP_VETO_TYPE VetoType = PNP_VetoTypeUnknown;
     DEVINST DevInst;
     CONFIGRET cr;
-
-    Created.Event = CreateEventW(NULL, TRUE, FALSE, NULL);
-    Read.Closed = CreateEventW(NULL, TRUE, FALSE, NULL);
-    Read.Exit = CreateEventW(NULL, TRUE, FALSE, NULL);
-    Read.Overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (!StartFixture(&Created, &Device))
-        goto Cleanup;
-
-    Thread = CreateThread(NULL, 0, PendingReadThread, &Read, 0, NULL);
-    ok(Thread != NULL, "CreateThread: %lu\n", GetLastError());
-    if (Thread == NULL)
-        goto Cleanup;
-    ok(WaitForSingleObject(Read.Closed, 15000) == WAIT_OBJECT_0, "The reading thread did not close its handle\n");
-    ok(Read.Pending, "The read did not stay pending: %lu\n", Read.Error);
-    if (!Read.Pending)
-        goto Cleanup;
-    ok(WaitForSingleObject(Read.Overlapped.hEvent, 0) == WAIT_TIMEOUT, "The read ended when its handle closed\n");
 
     cr = CM_Locate_DevNodeW(&DevInst, (DEVINSTID_W)TEST_DEVICE_ID, CM_LOCATE_DEVNODE_NORMAL);
     ok_eq_ulong(cr, (ULONG)CR_SUCCESS);
     if (cr != CR_SUCCESS)
-        goto Cleanup;
-    VetoType = PNP_VetoTypeUnknown;
-    VetoName[0] = UNICODE_NULL;
+        return;
     cr = CM_Query_And_Remove_SubTreeW(DevInst, &VetoType, VetoName, RTL_NUMBER_OF(VetoName),
                                       CM_REMOVE_UI_NOT_OK | CM_REMOVE_NO_RESTART);
     ok_eq_ulong(cr, (ULONG)CR_REMOVE_VETOED);
@@ -516,22 +618,42 @@ START_TEST(IoSwDeviceQueryRemoveClosed)
     ok(!_wcsicmp(VetoName, TEST_DEVICE_ID), "Veto name '%ls'\n", VetoName);
     ok_eq_ulong(ReadValue(L"Removes"), 0UL);
     CheckStarted();
+}
 
-Cleanup:
-    if (Thread != NULL)
+/* The read the fixture keeps after its handle is closed is ended by the exit of the thread that issued it */
+START_TEST(IoSwDeviceQueryRemoveClosed)
+{
+    PPENDING_READ Read;
+    HSWDEVICE Device = NULL;
+    BOOL Closed, Stopped;
+
+    TestPendingReadFailures();
+
+    Read = AllocatePendingRead(EVENT_COUNT);
+    ok(Read != NULL, "No events: %lu\n", GetLastError());
+    if (Read == NULL)
+        return;
+    if (StartFixture(&Read->Created, &Device) && StartPendingRead(Read, PendingReadThread))
     {
-        SetEvent(Read.Exit);
-        ok(WaitForSingleObject(Thread, 15000) == WAIT_OBJECT_0, "The reading thread did not end\n");
-        CloseHandle(Thread);
-        if (Read.Pending)
-            ok(WaitForSingleObject(Read.Overlapped.hEvent, 0) == WAIT_OBJECT_0, "The read did not end with its thread\n");
+        Closed = WaitReadClosed(Read, 15000);
+        ok(Closed, "The reading thread did not close its handle\n");
+        if (Closed)
+        {
+            ok(Read->Pending, "The read did not stay pending: %lu\n", Read->Error);
+            if (Read->Pending)
+            {
+                ok(WaitForSingleObject(Read->Events[EVENT_READ], 0) == WAIT_TIMEOUT,
+                   "The read ended when its handle closed\n");
+                CheckQueryRemoveVeto();
+            }
+        }
     }
+    Stopped = StopPendingRead(Read, 15000);
+    ok(Stopped, "The reading thread or its read did not end\n");
     if (Device != NULL)
         SwDeviceClose(Device);
     ok(WaitChildren(0), "%lu device nodes after the last close\n", CountRootChildren());
     Uninstall();
-    CloseHandle(Read.Overlapped.hEvent);
-    CloseHandle(Read.Exit);
-    CloseHandle(Read.Closed);
-    CloseHandle(Created.Event);
+    if (Stopped)
+        FreePendingRead(Read);
 }
