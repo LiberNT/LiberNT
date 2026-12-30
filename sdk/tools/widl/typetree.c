@@ -56,6 +56,7 @@ type_t *make_type(enum type_type type)
     t->param_name = NULL;
     t->short_name = NULL;
     t->winmd_short_name = NULL;
+    t->winmd_params = NULL;
     memset(&t->details, 0, sizeof(t->details));
     memset(&t->md, 0, sizeof(t->md));
     t->typestring_offset = 0;
@@ -1072,7 +1073,7 @@ type_t *type_dispinterface_define(type_t *iface, attr_list_t *attrs,
     iface->details.iface->disp_inherit = NULL;
     iface->details.iface->async_iface = NULL;
     iface->details.iface->requires = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     iface->details.iface->runtime_class = NULL;
 #endif
     define_type(iface, where);
@@ -1093,7 +1094,7 @@ type_t *type_dispinterface_define_from_iface(type_t *dispiface,
     dispiface->details.iface->disp_inherit = iface;
     dispiface->details.iface->async_iface = NULL;
     dispiface->details.iface->requires = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     dispiface->details.iface->runtime_class = NULL;
 #endif
     define_type(dispiface, where);
@@ -1258,7 +1259,7 @@ type_t *type_delegate_define(type_t *delegate, attr_list_t *attrs,
     iface->details.iface->disp_inherit = NULL;
     iface->details.iface->async_iface = NULL;
     iface->details.iface->requires = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     iface->details.iface->runtime_class = NULL;
 #endif
     define_type(iface, where);
@@ -1304,7 +1305,7 @@ type_t *type_parameterized_interface_define(type_t *type, attr_list_t *attrs, ty
     iface->details.iface->disp_inherit = NULL;
     iface->details.iface->async_iface = NULL;
     iface->details.iface->requires = requires;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     iface->details.iface->runtime_class = NULL;
 #endif
 
@@ -1346,7 +1347,7 @@ type_t *type_parameterized_delegate_define(type_t *type, attr_list_t *attrs,
     iface->details.iface->disp_inherit = NULL;
     iface->details.iface->async_iface = NULL;
     iface->details.iface->requires = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     iface->details.iface->runtime_class = NULL;
 #endif
 
@@ -1362,6 +1363,8 @@ type_t *type_parameterized_type_specialize_partial(type_t *type, typeref_list_t 
     type_t *new_type = duptype(type, 0);
     new_type->details.parameterized.type = type;
     new_type->details.parameterized.params = params;
+    new_type->winmd_short_name = format_parameterized_type_winmd_short_name(type, params);
+    new_type->winmd_params = params;
     return new_type;
 }
 
@@ -1540,7 +1543,7 @@ static void type_parameterized_interface_specialize(type_t *tmpl, type_t *iface,
     iface->details.iface->disp_inherit = NULL;
     iface->details.iface->async_iface = NULL;
     iface->details.iface->requires = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     iface->details.iface->runtime_class = NULL;
 #endif
 }
@@ -1562,6 +1565,7 @@ type_t *type_parameterized_type_specialize_declare(type_t *type, typeref_list_t 
     new_type->short_name = format_parameterized_type_short_name(type, params, "");
     new_type->param_name = format_parameterized_type_c_name(type, params, "", "__C");
     new_type->winmd_short_name = format_parameterized_type_winmd_short_name(type, params);
+    new_type->winmd_params = params;
 
     if (new_type->type_type == TYPE_DELEGATE)
     {

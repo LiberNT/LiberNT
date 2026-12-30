@@ -226,6 +226,14 @@ VhdmpWorker(
                     Irp->IoStatus.Status = STATUS_NO_SUCH_DEVICE;
                     Irp->IoStatus.Information = 0;
                 }
+                else if (IoGetCurrentIrpStackLocation(Irp)->MajorFunction == IRP_MJ_FLUSH_BUFFERS)
+                {
+                    /* The queue is serial: every write queued before the flush
+                     * has already completed, so flushing the backing file here
+                     * carries the whole pending state with it */
+                    Irp->IoStatus.Status = VhdmpImageFlush(Disk->Image);
+                    Irp->IoStatus.Information = 0;
+                }
                 else
                 {
                     VhdmpNonPnpTransfer(Disk, Irp);
@@ -2517,6 +2525,7 @@ VhdmpDispatch(
                 {
                     case IRP_MJ_READ:
                     case IRP_MJ_WRITE:
+                    case IRP_MJ_FLUSH_BUFFERS:
                         return VhdmpQueueSrb(Disk, Irp);
                     case IRP_MJ_DEVICE_CONTROL:
                         return VhdmpNonPnpDeviceControl(Disk, Irp);
@@ -2587,7 +2596,7 @@ VhdmpAddDevice(
     }
     if (!NT_SUCCESS(Status))
         return Status;
-    IoGetConfigurationInformation()->ScsiPortCount++;
+    InterlockedIncrement((PLONG)&IoGetConfigurationInformation()->ScsiPortCount);
 
     Hba = Fdo->DeviceExtension;
     RtlZeroMemory(Hba, sizeof(*Hba));

@@ -61,8 +61,8 @@ static void TestSharedLayout(void)
     ULONG Occupied = 0;
     ULONG i;
 
-    C_ASSERT(sizeof(TEST_SHARED_SESSION) == 2036);
-    C_ASSERT(sizeof(TEST_SHARED_REGISTRY) == 16 + 128 * 2036);
+    C_ASSERT(sizeof(TEST_SHARED_SESSION) == 2040);
+    C_ASSERT(sizeof(TEST_SHARED_REGISTRY) == 16 + 128 * 2040);
     C_ASSERT(FIELD_OFFSET(TEST_SHARED_SESSION, Generation) == 4);
     C_ASSERT(FIELD_OFFSET(TEST_SHARED_SESSION, ChannelVolumes) == 84);
     C_ASSERT(FIELD_OFFSET(TEST_SHARED_REGISTRY, Sessions) == 16);
@@ -395,13 +395,15 @@ static void TestGenerationParity(void)
         ok_eq_long(Snapshot.generation, Generation);
     }
 
+    /* An odd number that nobody holds the lock for: the writer ended in its update */
     InterlockedExchange(&Session->Generation, 3);
     hr = reactos_audio_session_read(&MainId, 0, &Snapshot);
-    ok_hr(hr, HRESULT_FROM_WIN32(ERROR_RETRY));
+    ok_hr(hr, S_OK);
+    ok_eq_long(Snapshot.generation, 3);
+    ok(Snapshot.master_volume == 0.25f, "the read under the lock lost the record: %f\n", Snapshot.master_volume);
 
-    InterlockedExchange(&Session->Generation, 3);
     hr = reactos_audio_session_read(&MainId, 3, &Snapshot);
-    ok_hr(hr, HRESULT_FROM_WIN32(ERROR_RETRY));
+    ok_hr(hr, S_FALSE);
 
     InterlockedExchange(&Session->Generation, 4);
     hr = reactos_audio_session_read(&MainId, 0, &Snapshot);

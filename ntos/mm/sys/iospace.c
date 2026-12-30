@@ -35,6 +35,7 @@ MiMapIoSpace(
     ULONG64 Offset = PhysicalAddress & (PAGE_SIZE - 1);
     ULONG64 Pages = (Offset + Bytes + PAGE_SIZE - 1) >> PAGE_SHIFT;
     ULONG Flags = MiCacheTypeLeafFlags(CacheType);
+    NTSTATUS ReserveStatus;
     ULONG64 Base;
     ULONG64 i;
 
@@ -44,9 +45,12 @@ MiMapIoSpace(
         (PhysicalAddress + Bytes < PhysicalAddress && PhysicalAddress + Bytes != 0))
         return STATUS_INVALID_PARAMETER;
 
-    Base = MiReserveSystemPtes(System, (ULONG)Pages);
-    if (Base == 0)
-        return STATUS_INSUFFICIENT_RESOURCES;
+    ReserveStatus = MiReserveSystemPtesEx(System, (ULONG)Pages, &Base);
+    if (!NT_SUCCESS(ReserveStatus))
+        return ReserveStatus;
+
+    MI_ASSERT(Base != 0);
+    MI_ASSERT((Base & (PAGE_SIZE - 1)) == 0);
 
     for (i = 0; i < Pages; i++)
     {
@@ -90,8 +94,8 @@ MiIoSetAllocationHeader(
 
     MI_ASSERT(Header != NULL);
     MI_ASSERT(MiArchPteRead(Header) == 0);
-    MI_ASSERT(Pages != 0 && Pages <= 0x7FFFFFFFULL);
-    MiArchPteWrite(Header, (MI_PTE)Pages << 1);
+    MI_ASSERT(Pages != 0 && Pages < MI_PAGEFILE_SLOT_LIMIT);
+    MiArchPteWrite(Header, MiSoftMake(MiSoftNone, 0, Pages));
 }
 
 NTSTATUS
@@ -239,9 +243,10 @@ MiFreeContiguousMemory(
     MI_ASSERT((VirtualAddress & (PAGE_SIZE - 1)) == 0);
     MI_ASSERT(Header != NULL);
     HeaderValue = MiArchPteRead(Header);
-    Pages = HeaderValue >> 1;
-    MI_ASSERT(Pages != 0 && Pages <= 0x7FFFFFFFULL);
     MI_ASSERT(!MiArchPteIsValid(HeaderValue));
+    MI_ASSERT(MiSoftKind(HeaderValue) == MiSoftNone && MiSoftProtection(HeaderValue) == 0);
+    Pages = MiSoftValue(HeaderValue);
+    MI_ASSERT(Pages != 0 && Pages < MI_PAGEFILE_SLOT_LIMIT);
 
     MiSystemUnmap(System, VirtualAddress, (ULONG)Pages, TRUE);
     MiArchPteWrite(Header, 0);

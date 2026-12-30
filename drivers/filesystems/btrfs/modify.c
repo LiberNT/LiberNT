@@ -189,13 +189,19 @@ BtrfsAddDirEntries(
         BtrfsCompareKeys(&BtrfsPathItem(&Path)->Key, &Key) == 0)
     {
         ULONG Size;
+        PUCHAR Data;
 
-        BtrfsPathItemData(Vcb, &Path, &Size);
-        Status = BtrfsResizeItemAt(Vcb, &Path, Size + EntrySize);
+        if (BtrfsPathItemData(Vcb, &Path, &Size) == NULL)
+            Status = STATUS_FILE_CORRUPT_ERROR;
+        else
+            Status = BtrfsResizeItemAt(Vcb, &Path, Size + EntrySize);
         if (NT_SUCCESS(Status))
         {
-            PUCHAR Data = BtrfsPathItemData(Vcb, &Path, &Size);
-            RtlCopyMemory(Data + Size - EntrySize, Buffer, EntrySize);
+            Data = BtrfsPathItemData(Vcb, &Path, &Size);
+            if (Data == NULL)
+                Status = STATUS_FILE_CORRUPT_ERROR;
+            else
+                RtlCopyMemory(Data + Size - EntrySize, Buffer, EntrySize);
         }
         BtrfsReleasePath(Vcb, &Path);
     }
@@ -297,13 +303,19 @@ BtrfsAddInodeRef(
         BtrfsCompareKeys(&BtrfsPathItem(&Path)->Key, &Key) == 0)
     {
         ULONG Size;
+        PUCHAR Data;
 
-        BtrfsPathItemData(Vcb, &Path, &Size);
-        Status = BtrfsResizeItemAt(Vcb, &Path, Size + RefSize);
+        if (BtrfsPathItemData(Vcb, &Path, &Size) == NULL)
+            Status = STATUS_FILE_CORRUPT_ERROR;
+        else
+            Status = BtrfsResizeItemAt(Vcb, &Path, Size + RefSize);
         if (NT_SUCCESS(Status))
         {
-            PUCHAR Data = BtrfsPathItemData(Vcb, &Path, &Size);
-            RtlCopyMemory(Data + Size - RefSize, Buffer, RefSize);
+            Data = BtrfsPathItemData(Vcb, &Path, &Size);
+            if (Data == NULL)
+                Status = STATUS_FILE_CORRUPT_ERROR;
+            else
+                RtlCopyMemory(Data + Size - RefSize, Buffer, RefSize);
         }
         BtrfsReleasePath(Vcb, &Path);
         return Status;
@@ -516,6 +528,7 @@ BtrfsCreateEntry(
     _In_ ULONGLONG Directory,
     _In_ PCUNICODE_STRING Name,
     _In_ BOOLEAN IsDirectory,
+    _In_ ULONG FileAttributes,
     _Out_ PULONGLONG Inode)
 {
     PBTRFS_LIVE_ROOT Live = BtrfsLiveRoot(Vcb, Root->Id);
@@ -548,6 +561,16 @@ BtrfsCreateEntry(
     Key.Offset = 0;
     Status = BtrfsInsertItem(Vcb, Live, &Key, &Item, sizeof(Item), NULL);
     if (!NT_SUCCESS(Status)) return Status;
+
+    /* The creation-time attributes land in the same transaction, the way NTFS applies them to the new record.
+       The derived defaults need no record: a file already reads back as archive, a directory as nothing */
+    if ((FileAttributes & BTRFS_DOS_ATTRIBUTES) != (IsDirectory ? 0 : FILE_ATTRIBUTE_ARCHIVE))
+    {
+        ULONG Base = IsDirectory ? 0 : FILE_ATTRIBUTE_ARCHIVE;
+
+        Status = BtrfsWriteDosAttributesInode(Vcb, Root, *Inode, Base, FileAttributes);
+        if (!NT_SUCCESS(Status)) return Status;
+    }
 
     return BtrfsLinkEntry(Vcb, Root, Directory, Name, *Inode, IsDirectory ? BTRFS_FT_DIR : BTRFS_FT_REG_FILE);
 }

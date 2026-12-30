@@ -384,6 +384,7 @@ NtSetInformationThread(
     Status = PspCheckInformationClass(&PspSetThreadClasses[ThreadInformationClass],
                                       ThreadInformation,
                                       ThreadInformationLength,
+                                      NULL,
                                       PreviousMode);
     if (!NT_SUCCESS(Status)) return Status;
 
@@ -601,7 +602,8 @@ NtSetInformationThread(
                                                     sizeof(Value));
             if (!NT_SUCCESS(Status)) break;
 
-            KeSetDisableBoostThread(&Thread->Tcb, (BOOLEAN)(Value == 0));
+            ASSERT(ThreadInformationLength == sizeof(ULONG));
+            KeSetDisableBoostThread(&Thread->Tcb, (BOOLEAN)(Value != 0));
             Status = STATUS_SUCCESS;
             break;
 

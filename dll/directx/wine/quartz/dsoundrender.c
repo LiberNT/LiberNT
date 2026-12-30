@@ -43,6 +43,8 @@ struct dsound_render
     IAMDirectSound IAMDirectSound_iface;
     IBasicAudio IBasicAudio_iface;
     IQualityControl IQualityControl_iface;
+    IPersistPropertyBag IPersistPropertyBag_iface;
+    IDirectSound3DBuffer IDirectSound3DBuffer_iface;
     IUnknown *system_clock;
 
     struct strmbase_sink sink;
@@ -430,8 +432,11 @@ static HRESULT WINAPI dsound_render_sink_Receive(struct strmbase_sink *iface, IM
 
     TRACE("filter %p, sample %p.\n", filter, sample);
 
-    if (filter->eos || filter->sink.flushing)
+    if (filter->sink.flushing)
         return S_FALSE;
+
+    if (filter->eos)
+        return VFW_E_SAMPLE_REJECTED_EOS;
 
     if (filter->filter.state == State_Stopped)
         return VFW_E_WRONG_STATE;
@@ -465,6 +470,8 @@ static HRESULT dsound_render_sink_query_interface(struct strmbase_pin *iface, RE
 
     if (IsEqualGUID(iid, &IID_IMemInputPin))
         *out = &filter->sink.IMemInputPin_iface;
+    else if (IsEqualGUID(iid, &IID_IQualityControl))
+        *out = &filter->sink.IQualityControl_iface;
     else
         return E_NOINTERFACE;
 
@@ -474,9 +481,56 @@ static HRESULT dsound_render_sink_query_interface(struct strmbase_pin *iface, RE
 
 static HRESULT dsound_render_sink_query_accept(struct strmbase_pin *iface, const AM_MEDIA_TYPE * pmt)
 {
+    struct dsound_render *filter = impl_from_strmbase_pin(iface);
+    const WAVEFORMATEX *format = (const WAVEFORMATEX *)pmt->pbFormat;
+    IDirectSoundBuffer *buffer;
+    DSBUFFERDESC desc = {0};
+    WAVEFORMATEX pcm;
+    HRESULT hr;
+
     if (!IsEqualIID(&pmt->majortype, &MEDIATYPE_Audio))
         return S_FALSE;
 
+    if (!IsEqualGUID(&pmt->formattype, &FORMAT_WaveFormatEx) || !format
+            || pmt->cbFormat < sizeof(PCMWAVEFORMAT))
+        return S_FALSE;
+
+    if (format->wFormatTag == WAVE_FORMAT_PCM)
+    {
+        memcpy(&pcm, format, sizeof(PCMWAVEFORMAT));
+        pcm.cbSize = 0;
+        format = &pcm;
+    }
+    else if (pmt->cbFormat < sizeof(WAVEFORMATEX) || pmt->cbFormat - sizeof(WAVEFORMATEX) < format->cbSize)
+    {
+        return S_FALSE;
+    }
+
+    if (!format->nAvgBytesPerSec)
+        return S_FALSE;
+
+    desc.dwSize = sizeof(desc);
+    desc.dwBufferBytes = format->nAvgBytesPerSec;
+    desc.lpwfxFormat = (WAVEFORMATEX *)format;
+    if (FAILED(hr = IDirectSound8_CreateSoundBuffer(filter->dsound, &desc, &buffer, NULL)))
+    {
+        TRACE("DirectSound rejected the format, hr %#lx.\n", hr);
+        return S_FALSE;
+    }
+    IDirectSoundBuffer_Release(buffer);
+    return S_OK;
+}
+
+static HRESULT dsound_render_sink_get_media_type(struct strmbase_pin *iface,
+        unsigned int index, AM_MEDIA_TYPE *mt)
+{
+    if (index)
+        return VFW_S_NO_MORE_ITEMS;
+
+    memset(mt, 0, sizeof(*mt));
+    mt->majortype = MEDIATYPE_Audio;
+    mt->bFixedSizeSamples = TRUE;
+    mt->lSampleSize = 1;
     return S_OK;
 }
 
@@ -539,6 +593,9 @@ static HRESULT dsound_render_sink_eos(struct strmbase_sink *iface)
     struct dsound_render *filter = impl_from_strmbase_pin(&iface->pin);
     BOOL complete_pending;
 
+    if (filter->sink.flushing)
+        return S_FALSE;
+
     EnterCriticalSection(&filter->render_cs);
     filter->eos = TRUE;
     filter->eos_complete_pending = complete_pending = (filter->filter.state == State_Running);
@@ -598,6 +655,7 @@ static const struct strmbase_sink_ops sink_ops =
 {
     .base.pin_query_interface = dsound_render_sink_query_interface,
     .base.pin_query_accept = dsound_render_sink_query_accept,
+    .base.pin_get_media_type = dsound_render_sink_get_media_type,
     .pfnReceive = dsound_render_sink_Receive,
     .sink_connect = dsound_render_sink_connect,
     .sink_disconnect = dsound_render_sink_disconnect,
@@ -658,6 +716,10 @@ static HRESULT dsound_render_query_interface(struct strmbase_filter *iface, REFI
         *out = &filter->passthrough.IMediaSeeking_iface;
     else if (IsEqualGUID(iid, &IID_IQualityControl))
         *out = &filter->IQualityControl_iface;
+    else if (IsEqualGUID(iid, &IID_IPersistPropertyBag))
+        *out = &filter->IPersistPropertyBag_iface;
+    else if (IsEqualGUID(iid, &IID_IDirectSound3DBuffer))
+        *out = &filter->IDirectSound3DBuffer_iface;
     else if (IsEqualGUID(iid, &IID_IReferenceClock))
         return IUnknown_QueryInterface(filter->system_clock, iid, out);
     else
@@ -1080,6 +1142,220 @@ static const IQualityControlVtbl quality_control_vtbl =
     quality_control_SetSink,
 };
 
+static struct dsound_render *impl_from_IPersistPropertyBag(IPersistPropertyBag *iface)
+{
+    return CONTAINING_RECORD(iface, struct dsound_render, IPersistPropertyBag_iface);
+}
+
+static HRESULT WINAPI property_bag_QueryInterface(IPersistPropertyBag *iface, REFIID iid, void **out)
+{
+    struct dsound_render *filter = impl_from_IPersistPropertyBag(iface);
+    return IUnknown_QueryInterface(filter->filter.outer_unk, iid, out);
+}
+
+static ULONG WINAPI property_bag_AddRef(IPersistPropertyBag *iface)
+{
+    struct dsound_render *filter = impl_from_IPersistPropertyBag(iface);
+    return IUnknown_AddRef(filter->filter.outer_unk);
+}
+
+static ULONG WINAPI property_bag_Release(IPersistPropertyBag *iface)
+{
+    struct dsound_render *filter = impl_from_IPersistPropertyBag(iface);
+    return IUnknown_Release(filter->filter.outer_unk);
+}
+
+static HRESULT WINAPI property_bag_GetClassID(IPersistPropertyBag *iface, CLSID *clsid)
+{
+    struct dsound_render *filter = impl_from_IPersistPropertyBag(iface);
+    return IBaseFilter_GetClassID(&filter->filter.IBaseFilter_iface, clsid);
+}
+
+static HRESULT WINAPI property_bag_InitNew(IPersistPropertyBag *iface)
+{
+    TRACE("iface %p.\n", iface);
+    return S_OK;
+}
+
+static HRESULT create_dsound(const GUID *device, IDirectSound8 **dsound)
+{
+    HRESULT hr;
+
+    if (FAILED(hr = DirectSoundCreate8(device, dsound, NULL)))
+        return hr == DSERR_NODRIVER ? VFW_E_NO_AUDIO_HARDWARE : hr;
+
+    if (FAILED(hr = IDirectSound8_SetCooperativeLevel(*dsound, GetDesktopWindow(), DSSCL_PRIORITY)))
+    {
+        IDirectSound8_Release(*dsound);
+        *dsound = NULL;
+    }
+    return hr;
+}
+
+static HRESULT WINAPI property_bag_Load(IPersistPropertyBag *iface, IPropertyBag *bag, IErrorLog *log)
+{
+    struct dsound_render *filter = impl_from_IPersistPropertyBag(iface);
+    IDirectSound8 *dsound;
+    VARIANT var;
+    GUID device;
+    HRESULT hr;
+
+    TRACE("filter %p, bag %p, log %p.\n", filter, bag, log);
+
+    if (!bag)
+        return E_POINTER;
+
+    V_VT(&var) = VT_BSTR;
+    if (FAILED(hr = IPropertyBag_Read(bag, L"DSGuid", &var, log)))
+        return hr;
+    if (V_VT(&var) != VT_BSTR)
+    {
+        VariantClear(&var);
+        return E_INVALIDARG;
+    }
+    hr = CLSIDFromString(V_BSTR(&var), &device);
+    VariantClear(&var);
+    if (FAILED(hr))
+        return hr;
+
+    TRACE("Using device %s.\n", debugstr_guid(&device));
+
+    EnterCriticalSection(&filter->filter.filter_cs);
+    if (filter->sink.pin.peer)
+    {
+        LeaveCriticalSection(&filter->filter.filter_cs);
+        return VFW_E_ALREADY_CONNECTED;
+    }
+    if (SUCCEEDED(hr = create_dsound(&device, &dsound)))
+    {
+        assert(!filter->dsbuffer);
+        IDirectSound8_Release(filter->dsound);
+        filter->dsound = dsound;
+    }
+    LeaveCriticalSection(&filter->filter.filter_cs);
+    return hr;
+}
+
+static HRESULT WINAPI property_bag_Save(IPersistPropertyBag *iface, IPropertyBag *bag,
+        BOOL clear_dirty, BOOL save_all)
+{
+    /* TODO: saving the selected DirectSound device to a property bag */
+    FIXME("iface %p, bag %p, clear_dirty %d, save_all %d, stub!\n", iface, bag, clear_dirty, save_all);
+    return E_NOTIMPL;
+}
+
+static const IPersistPropertyBagVtbl property_bag_vtbl =
+{
+    property_bag_QueryInterface,
+    property_bag_AddRef,
+    property_bag_Release,
+    property_bag_GetClassID,
+    property_bag_InitNew,
+    property_bag_Load,
+    property_bag_Save,
+};
+
+static struct dsound_render *impl_from_IDirectSound3DBuffer(IDirectSound3DBuffer *iface)
+{
+    return CONTAINING_RECORD(iface, struct dsound_render, IDirectSound3DBuffer_iface);
+}
+
+static HRESULT get_3d_buffer(struct dsound_render *filter, IDirectSound3DBuffer **buffer)
+{
+    HRESULT hr = E_FAIL;
+
+    *buffer = NULL;
+    EnterCriticalSection(&filter->filter.filter_cs);
+    /* FIXME: without a 3D-capable secondary buffer the calls fail with E_FAIL */
+    if (filter->dsbuffer)
+        hr = IDirectSoundBuffer_QueryInterface(filter->dsbuffer, &IID_IDirectSound3DBuffer, (void **)buffer);
+    LeaveCriticalSection(&filter->filter.filter_cs);
+    if (FAILED(hr))
+        return E_FAIL;
+    assert(*buffer);
+    return S_OK;
+}
+
+static HRESULT WINAPI ds3d_buffer_QueryInterface(IDirectSound3DBuffer *iface, REFIID iid, void **out)
+{
+    struct dsound_render *filter = impl_from_IDirectSound3DBuffer(iface);
+    return IUnknown_QueryInterface(filter->filter.outer_unk, iid, out);
+}
+
+static ULONG WINAPI ds3d_buffer_AddRef(IDirectSound3DBuffer *iface)
+{
+    struct dsound_render *filter = impl_from_IDirectSound3DBuffer(iface);
+    return IUnknown_AddRef(filter->filter.outer_unk);
+}
+
+static ULONG WINAPI ds3d_buffer_Release(IDirectSound3DBuffer *iface)
+{
+    struct dsound_render *filter = impl_from_IDirectSound3DBuffer(iface);
+    return IUnknown_Release(filter->filter.outer_unk);
+}
+
+#define DS3D_FORWARD(name, params, args) \
+static HRESULT WINAPI ds3d_buffer_##name params \
+{ \
+    struct dsound_render *filter = impl_from_IDirectSound3DBuffer(iface); \
+    IDirectSound3DBuffer *buffer; \
+    HRESULT hr; \
+\
+    TRACE("filter %p.\n", filter); \
+\
+    if (FAILED(hr = get_3d_buffer(filter, &buffer))) \
+        return hr; \
+    hr = IDirectSound3DBuffer_##name args; \
+    IDirectSound3DBuffer_Release(buffer); \
+    return hr; \
+}
+
+DS3D_FORWARD(GetAllParameters, (IDirectSound3DBuffer *iface, DS3DBUFFER *params), (buffer, params))
+DS3D_FORWARD(GetConeAngles, (IDirectSound3DBuffer *iface, DWORD *inside, DWORD *outside), (buffer, inside, outside))
+DS3D_FORWARD(GetConeOrientation, (IDirectSound3DBuffer *iface, D3DVECTOR *orientation), (buffer, orientation))
+DS3D_FORWARD(GetConeOutsideVolume, (IDirectSound3DBuffer *iface, LONG *volume), (buffer, volume))
+DS3D_FORWARD(GetMaxDistance, (IDirectSound3DBuffer *iface, D3DVALUE *distance), (buffer, distance))
+DS3D_FORWARD(GetMinDistance, (IDirectSound3DBuffer *iface, D3DVALUE *distance), (buffer, distance))
+DS3D_FORWARD(GetMode, (IDirectSound3DBuffer *iface, DWORD *mode), (buffer, mode))
+DS3D_FORWARD(GetPosition, (IDirectSound3DBuffer *iface, D3DVECTOR *position), (buffer, position))
+DS3D_FORWARD(GetVelocity, (IDirectSound3DBuffer *iface, D3DVECTOR *velocity), (buffer, velocity))
+DS3D_FORWARD(SetAllParameters, (IDirectSound3DBuffer *iface, const DS3DBUFFER *params, DWORD apply), (buffer, params, apply))
+DS3D_FORWARD(SetConeAngles, (IDirectSound3DBuffer *iface, DWORD inside, DWORD outside, DWORD apply), (buffer, inside, outside, apply))
+DS3D_FORWARD(SetConeOrientation, (IDirectSound3DBuffer *iface, D3DVALUE x, D3DVALUE y, D3DVALUE z, DWORD apply), (buffer, x, y, z, apply))
+DS3D_FORWARD(SetConeOutsideVolume, (IDirectSound3DBuffer *iface, LONG volume, DWORD apply), (buffer, volume, apply))
+DS3D_FORWARD(SetMaxDistance, (IDirectSound3DBuffer *iface, D3DVALUE distance, DWORD apply), (buffer, distance, apply))
+DS3D_FORWARD(SetMinDistance, (IDirectSound3DBuffer *iface, D3DVALUE distance, DWORD apply), (buffer, distance, apply))
+DS3D_FORWARD(SetMode, (IDirectSound3DBuffer *iface, DWORD mode, DWORD apply), (buffer, mode, apply))
+DS3D_FORWARD(SetPosition, (IDirectSound3DBuffer *iface, D3DVALUE x, D3DVALUE y, D3DVALUE z, DWORD apply), (buffer, x, y, z, apply))
+DS3D_FORWARD(SetVelocity, (IDirectSound3DBuffer *iface, D3DVALUE x, D3DVALUE y, D3DVALUE z, DWORD apply), (buffer, x, y, z, apply))
+
+#undef DS3D_FORWARD
+
+static const IDirectSound3DBufferVtbl ds3d_buffer_vtbl =
+{
+    ds3d_buffer_QueryInterface,
+    ds3d_buffer_AddRef,
+    ds3d_buffer_Release,
+    ds3d_buffer_GetAllParameters,
+    ds3d_buffer_GetConeAngles,
+    ds3d_buffer_GetConeOrientation,
+    ds3d_buffer_GetConeOutsideVolume,
+    ds3d_buffer_GetMaxDistance,
+    ds3d_buffer_GetMinDistance,
+    ds3d_buffer_GetMode,
+    ds3d_buffer_GetPosition,
+    ds3d_buffer_GetVelocity,
+    ds3d_buffer_SetAllParameters,
+    ds3d_buffer_SetConeAngles,
+    ds3d_buffer_SetConeOrientation,
+    ds3d_buffer_SetConeOutsideVolume,
+    ds3d_buffer_SetMaxDistance,
+    ds3d_buffer_SetMinDistance,
+    ds3d_buffer_SetMode,
+    ds3d_buffer_SetPosition,
+    ds3d_buffer_SetVelocity,
+};
+
 HRESULT dsound_render_create(IUnknown *outer, IUnknown **out)
 {
     static const DSBUFFERDESC buffer_desc =
@@ -1106,18 +1382,8 @@ HRESULT dsound_render_create(IUnknown *outer, IUnknown **out)
         return hr;
     }
 
-    if (FAILED(hr = DirectSoundCreate8(NULL, &object->dsound, NULL)))
+    if (FAILED(hr = create_dsound(NULL, &object->dsound)))
     {
-        IUnknown_Release(object->system_clock);
-        strmbase_filter_cleanup(&object->filter);
-        free(object);
-        return hr == DSERR_NODRIVER ? VFW_E_NO_AUDIO_HARDWARE : hr;
-    }
-
-    if (FAILED(hr = IDirectSound8_SetCooperativeLevel(object->dsound,
-            GetDesktopWindow(), DSSCL_PRIORITY)))
-    {
-        IDirectSound8_Release(object->dsound);
         IUnknown_Release(object->system_clock);
         strmbase_filter_cleanup(&object->filter);
         free(object);
@@ -1142,6 +1408,8 @@ HRESULT dsound_render_create(IUnknown *outer, IUnknown **out)
     object->IBasicAudio_iface.lpVtbl = &basic_audio_vtbl;
     object->IAMDirectSound_iface.lpVtbl = &direct_sound_vtbl;
     object->IQualityControl_iface.lpVtbl = &quality_control_vtbl;
+    object->IPersistPropertyBag_iface.lpVtbl = &property_bag_vtbl;
+    object->IDirectSound3DBuffer_iface.lpVtbl = &ds3d_buffer_vtbl;
 
     InitializeCriticalSectionEx(&object->render_cs, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
     object->render_cs.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": dsound_render.render_cs");

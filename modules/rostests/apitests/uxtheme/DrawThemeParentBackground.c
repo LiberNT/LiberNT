@@ -208,8 +208,69 @@ void Test_Params()
 
 }
 
+static LRESULT CALLBACK SplitParentProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    if (message == WM_ERASEBKGND || message == WM_PRINTCLIENT)
+    {
+        RECT Left = { 0, 0, 50, 200 }, Right = { 50, 0, 200, 200 };
+        HBRUSH Red = CreateSolidBrush(RGB(255, 0, 0)), Blue = CreateSolidBrush(RGB(0, 0, 255));
+
+        FillRect((HDC)wParam, &Left, Red);
+        FillRect((HDC)wParam, &Right, Blue);
+        DeleteObject(Red);
+        DeleteObject(Blue);
+        return 1;
+    }
+    return DefWindowProc(hwnd, message, wParam, lParam);
+}
+
+/* prc is the area to draw in the child's coordinates: the parent stays aligned with the child, whatever prc's origin */
+static void Test_Offset()
+{
+    WNDCLASSW Class = { 0 };
+    HWND Parent, Child;
+    HDC Screen, Memory;
+    HBITMAP Bitmap;
+    HGDIOBJ Old;
+    RECT Area = { 5, 0, 15, 40 };
+
+    Class.lpfnWndProc = SplitParentProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"SplitParent";
+    RegisterClassW(&Class);
+    Parent = CreateWindowW(L"SplitParent", L"", WS_POPUP, 0, 0, 200, 200, NULL, NULL, NULL, NULL);
+    Child = Parent ? CreateWindowW(L"STATIC", L"", WS_CHILD | WS_VISIBLE, 40, 20, 40, 40, Parent, NULL, NULL, NULL)
+                   : NULL;
+    ok(Child != NULL, "Expected the windows to be created\n");
+    if (Child)
+    {
+        Screen = GetDC(NULL);
+        Memory = CreateCompatibleDC(Screen);
+        Bitmap = CreateCompatibleBitmap(Screen, 40, 40);
+        Old = SelectObject(Memory, Bitmap);
+        PatBlt(Memory, 0, 0, 40, 40, WHITENESS);
+        ok(DrawThemeParentBackground(Child, Memory, &Area) == S_OK, "Expected success\n");
+        ok(GetPixel(Memory, 7, 10) == RGB(255, 0, 0),
+           "At child x 7 the parent background is 0x%06lx instead of the parent's red at its x 47\n",
+           GetPixel(Memory, 7, 10));
+        ok(GetPixel(Memory, 12, 10) == RGB(0, 0, 255),
+           "At child x 12 the parent background is 0x%06lx instead of the parent's blue at its x 52\n",
+           GetPixel(Memory, 12, 10));
+        ok(GetPixel(Memory, 2, 10) == RGB(255, 255, 255), "Outside prc the parent drew 0x%06lx\n",
+           GetPixel(Memory, 2, 10));
+        SelectObject(Memory, Old);
+        DeleteObject(Bitmap);
+        DeleteDC(Memory);
+        ReleaseDC(NULL, Screen);
+    }
+    if (Parent)
+        DestroyWindow(Parent);
+    UnregisterClassW(L"SplitParent", GetModuleHandleW(NULL));
+}
+
 START_TEST(DrawThemeParentBackground)
 {
     Test_Messages();
     Test_Params();
+    Test_Offset();
 }

@@ -76,7 +76,7 @@ public:
 };
 
 // Yes this sucks, but we have to support GCC. (CORE-12710)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define DECLARE_QIPTR(type)     CComQIIDPtr<I_ID(type)>
 #elif defined(__GNUC__)
 #define DECLARE_QIPTR(type)     CComQIIDPtr<I_ID(type)>
@@ -130,7 +130,7 @@ START_TEST(CComQIPtr)
 
         spUnk = ppMarshal;
         ok_long(testObject.m_dwRef, 3);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         // CORE-12710
         todo_if(1)
 #endif

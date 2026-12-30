@@ -140,7 +140,7 @@ HRESULT __cdecl __wine_unregister_resources(void)
     return info.result;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT __cdecl __wine_register_resources_module(HMODULE module)
 {
     struct reg_info info;

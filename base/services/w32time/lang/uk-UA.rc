@@ -1,0 +1,13 @@
+/*
+ * PROJECT:     ReactOS W32Time Service
+ * LICENSE:     GPL-2.0+ (https://spdx.org/licenses/GPL-2.0+)
+ * PURPOSE:     Ukrainian (Ukraine) resource file
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_DISPLAYNAME "Служба часу"
+    IDS_DESCRIPTION "Підтримує синхронізацію дати й часу на всіх клієнтах і серверах у мережі."
+END

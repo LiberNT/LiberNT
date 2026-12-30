@@ -531,6 +531,19 @@ SetJobW(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Command
         goto Cleanup;
     }
 
+    if (Level > 4)
+    {
+        dwErrorCode = ERROR_INVALID_LEVEL;
+        goto Cleanup;
+    }
+
+    // Only level 0 carries no job information.
+    if (Level != 0 && !pJobInfo)
+    {
+        dwErrorCode = ERROR_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
     // pJobContainer->JobInfo is a union of pointers, so we can just set any element to our BYTE pointer.
     JobContainer.Level = Level;
     JobContainer.JobInfo.Level1 = (WINSPOOL_JOB_INFO_1*)pJobInfo;
@@ -538,7 +551,7 @@ SetJobW(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Command
     // Do the RPC call
     RpcTryExcept
     {
-        dwErrorCode = _RpcSetJob(pHandle->hPrinter, JobId, &JobContainer, Command);
+        dwErrorCode = _RpcSetJob(pHandle->hPrinter, JobId, pJobInfo ? &JobContainer : NULL, Command);
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {

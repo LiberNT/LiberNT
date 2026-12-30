@@ -26,6 +26,7 @@ BEGIN
     IDS_CANTDISCONNECT "Tidak bisa memutuskan (Kode Kesalahan: %lu)."
     IDS_SHV_COLUMN_NAME "Nama"
     IDS_SHV_COLUMN_TYPE "Jenis"
+    IDS_SHV_COLUMN_ITEMTYPE "Jenis"
     IDS_SHV_COLUMN_DISK_CAPACITY "Ukuran Total"
     IDS_SHV_COLUMN_DISK_AVAILABLE "Ruang Bebas"
     IDS_SHV_COLUMN_COMMENTS "Komentar"
@@ -46,4 +47,7 @@ BEGIN
     IDS_PROGRAM_FILES "Berkas Program"
     IDS_SHORTCUT_INFOTIP_LOCATION "Lokasi: %s (%s)"
     IDS_PROGRAM_FILES_COMMON "Berkas Program\\Berkas Umum"
+    IDS_QUICKACCESS_NAME "Home"
+    IDS_PINTOHOME "Pin to &Quick access"
+    IDS_UNPINFROMHOME "Unpin from &Quick access"
 END

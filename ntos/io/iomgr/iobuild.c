@@ -41,11 +41,10 @@ IopDescribeTransferBuffer(
 
         Irp->Flags |= IRP_BUFFERED_IO | IRP_DEALLOCATE_BUFFER;
 
-        if (MajorFunction == IRP_MJ_WRITE)
-        {
+        if (MajorFunction != IRP_MJ_READ)
             RtlCopyMemory(Irp->AssociatedIrp.SystemBuffer, Buffer, Length);
+        if (MajorFunction == IRP_MJ_WRITE)
             return TRUE;
-        }
 
         Irp->Flags |= IRP_INPUT_OPERATION;
         Irp->UserBuffer = Buffer;
@@ -56,7 +55,12 @@ IopDescribeTransferBuffer(
     Mdl = IoAllocateMdl(Buffer, Length, FALSE, FALSE, Irp);
     if (Mdl == NULL) return FALSE;
 
-    Operation = (MajorFunction == IRP_MJ_READ) ? IoWriteAccess : IoReadAccess;
+    if (MajorFunction == IRP_MJ_READ)
+        Operation = IoWriteAccess;
+    else if (MajorFunction == IRP_MJ_WRITE)
+        Operation = IoReadAccess;
+    else
+        Operation = IoModifyAccess;
 
     _SEH2_TRY
     {
@@ -154,6 +158,14 @@ IoBuildAsynchronousFsdRequest(
         }
 
         return Irp;
+    }
+
+    /* The disk class driver passes its SRB_IO_CONTROL this way, and the port driver transfers through the MDL */
+    if (MajorFunction == IRP_MJ_SCSI &&
+        !IopDescribeTransferBuffer(Irp, DeviceObject, MajorFunction, Buffer, Length))
+    {
+        IoFreeIrp(Irp);
+        return NULL;
     }
 
     /* FIXME: Microsoft documents five major functions; the others in-tree drivers pass get a bare packet, unverified on Windows 11 */

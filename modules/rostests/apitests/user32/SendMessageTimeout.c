@@ -224,8 +224,169 @@ TestRecursiveInterThreadMessages(
     //TRACE_CACHE();
 }
 
+#define WM_INFINITE_TEST (WM_USER + 20)
+
+static HANDLE hInfiniteReady;
+static HWND hWndInfinite;
+
+static
+LRESULT
+CALLBACK
+InfiniteWndProc(
+    _In_ HWND hWnd,
+    _In_ UINT message,
+    _In_ WPARAM wParam,
+    _In_ LPARAM lParam)
+{
+    if (message == WM_INFINITE_TEST)
+        return 0x1234 + wParam;
+    return DefWindowProcW(hWnd, message, wParam, lParam);
+}
+
+static
+DWORD
+WINAPI
+InfiniteReceiverThread(
+    _Inout_opt_ PVOID Parameter)
+{
+    MSG msg;
+
+    hWndInfinite = CreateWindowExW(0, L"SendInfiniteTest", NULL, 0, 10, 10, 20, 20, NULL, NULL, 0, NULL);
+    ok(hWndInfinite != NULL, "CreateWindow failed\n");
+    SetEvent(hInfiniteReady);
+
+    while (GetMessageW(&msg, NULL, 0, 0) > 0)
+        DispatchMessageW(&msg);
+
+    DestroyWindow(hWndInfinite);
+    return 0;
+}
+
+#define WM_NOTIFY_TEST (WM_USER + 21)
+
+static BOOL bNotifyReceived;
+static HWND hWndNotifyTarget;
+static HANDLE hNotifySent;
+
+static
+LRESULT
+CALLBACK
+NotifyWndProc(
+    _In_ HWND hWnd,
+    _In_ UINT message,
+    _In_ WPARAM wParam,
+    _In_ LPARAM lParam)
+{
+    if (message == WM_NOTIFY_TEST)
+    {
+        bNotifyReceived = TRUE;
+        return 0;
+    }
+    return DefWindowProcW(hWnd, message, wParam, lParam);
+}
+
+static
+DWORD
+WINAPI
+NotifySenderThread(
+    _Inout_opt_ PVOID Parameter)
+{
+    SendNotifyMessageW(hWndNotifyTarget, WM_NOTIFY_TEST, 0, 0);
+    SetEvent(hNotifySent);
+    return 0;
+}
+
+static
+void
+TestBlockDoesNotDispatch(void)
+{
+    HANDLE hThread;
+    DWORD_PTR result;
+    LRESULT ret;
+    MSG msg;
+
+    RegisterSimpleClass(NotifyWndProc, L"SendNotifyTest");
+    hWndNotifyTarget = CreateWindowExW(0, L"SendNotifyTest", NULL, 0, 10, 10, 20, 20, NULL, NULL, 0, NULL);
+    ok(hWndNotifyTarget != NULL, "CreateWindow failed\n");
+    hNotifySent = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(hNotifySent != NULL, "CreateEvent failed with %lu\n", GetLastError());
+    if (!hWndNotifyTarget || !hNotifySent)
+        return;
+
+    bNotifyReceived = FALSE;
+    hThread = CreateThread(NULL, 0, NotifySenderThread, NULL, 0, NULL);
+    ok(hThread != NULL, "CreateThread failed with %lu\n", GetLastError());
+    if (!hThread)
+        return;
+    WaitForSingleObject(hNotifySent, INFINITE);
+    WaitForSingleObject(hThread, INFINITE);
+    CloseHandle(hThread);
+    ok(bNotifyReceived == FALSE, "notification dispatched before the send\n");
+
+    result = 0x55555555;
+    ret = SendMessageTimeoutW(hWndInfinite, WM_INFINITE_TEST, 4, 0, SMTO_BLOCK, 0x7fffffff, &result);
+    ok(ret != 0, "SMTO_BLOCK: ret = %Id, error %lu\n", (ptrdiff_t)ret, GetLastError());
+    ok(result == 0x1238, "SMTO_BLOCK: result = %Iu\n", (size_t)result);
+    ok(bNotifyReceived == FALSE, "SMTO_BLOCK dispatched a pending sent message\n");
+
+    while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+        DispatchMessageW(&msg);
+    ok(bNotifyReceived == TRUE, "pending sent message was not dispatched by PeekMessage\n");
+
+    DestroyWindow(hWndNotifyTarget);
+    CloseHandle(hNotifySent);
+}
+
+static
+void
+TestInfiniteTimeout(void)
+{
+    HANDLE hThread;
+    DWORD dwThread;
+    DWORD_PTR result;
+    LRESULT ret;
+
+    RegisterSimpleClass(InfiniteWndProc, L"SendInfiniteTest");
+
+    hInfiniteReady = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(hInfiniteReady != NULL, "CreateEvent failed with %lu\n", GetLastError());
+    hThread = CreateThread(NULL, 0, InfiniteReceiverThread, NULL, 0, &dwThread);
+    ok(hThread != NULL, "CreateThread failed with %lu\n", GetLastError());
+    if (!hThread || !hInfiniteReady)
+        return;
+    WaitForSingleObject(hInfiniteReady, INFINITE);
+
+    result = 0x55555555;
+    SetLastError(0xdeadbeef);
+    ret = SendMessageTimeoutW(hWndInfinite, WM_INFINITE_TEST, 1, 0, SMTO_BLOCK, INFINITE, &result);
+    ok(ret == 0, "SMTO_BLOCK INFINITE: ret = %Id\n", (ptrdiff_t)ret);
+    ok(GetLastError() == ERROR_TIMEOUT, "SMTO_BLOCK INFINITE: error %lu\n", GetLastError());
+    ok(result == 0, "SMTO_BLOCK INFINITE: result = %Iu\n", (size_t)result);
+
+    result = 0x55555555;
+    SetLastError(0xdeadbeef);
+    ret = SendMessageTimeoutW(hWndInfinite, WM_INFINITE_TEST, 2, 0, SMTO_NORMAL, INFINITE, &result);
+    ok(ret == 0, "SMTO_NORMAL INFINITE: ret = %Id\n", (ptrdiff_t)ret);
+    ok(GetLastError() == ERROR_TIMEOUT, "SMTO_NORMAL INFINITE: error %lu\n", GetLastError());
+    ok(result == 0, "SMTO_NORMAL INFINITE: result = %Iu\n", (size_t)result);
+
+    result = 0x55555555;
+    ret = SendMessageTimeoutW(hWndInfinite, WM_INFINITE_TEST, 3, 0, SMTO_BLOCK, 0x7fffffff, &result);
+    ok(ret != 0, "SMTO_BLOCK 0x7fffffff: ret = %Id, error %lu\n", (ptrdiff_t)ret, GetLastError());
+    ok(result == 0x1237, "SMTO_BLOCK 0x7fffffff: result = %Iu\n", (size_t)result);
+
+    TestBlockDoesNotDispatch();
+
+    PostThreadMessageW(dwThread, WM_QUIT, 0, 0);
+    WaitForSingleObject(hThread, INFINITE);
+    CloseHandle(hThread);
+    CloseHandle(hInfiniteReady);
+}
+
 START_TEST(SendMessageTimeout)
 {
+    TestInfiniteTimeout();
+
     TestSendMessageTimeout(NULL, WM_USER);
     TestSendMessageTimeout(NULL, WM_PAINT);
     TestSendMessageTimeout(NULL, WM_GETICON);

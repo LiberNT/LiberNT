@@ -505,6 +505,9 @@ static inline void iso_dump_types(const char* header, IsolatedRun *iso_run)
 static void resolveWeak(IsolatedRun * iso_run)
 {
     int i;
+#ifdef __LIBERNT__
+    WORD strong;
+#endif
 
     /* W1 */
     for (i=0; i < iso_run->length; i++)
@@ -522,6 +525,17 @@ static void resolveWeak(IsolatedRun * iso_run)
     }
 
     /* W2 */
+#ifdef __LIBERNT__
+    for (i = 0, strong = ON; i < iso_run->length; i++)
+    {
+        WORD *pcls = iso_run->item[i].pcls;
+
+        if (*pcls == R || *pcls == L || *pcls == AL)
+            strong = *pcls;
+        else if (*pcls == EN && strong == AL)
+            *pcls = AN;
+    }
+#else
     for (i = 0; i < iso_run->length; i++)
     {
         if (*iso_run->item[i].pcls == EN)
@@ -539,6 +553,7 @@ static void resolveWeak(IsolatedRun * iso_run)
             }
         }
     }
+#endif
 
     /* W3 */
     for (i = 0; i < iso_run->length; i++)
@@ -571,6 +586,28 @@ static void resolveWeak(IsolatedRun * iso_run)
     }
 
     /* W5 */
+#ifdef __LIBERNT__
+    for (i = 0; i < iso_run->length; i++)
+    {
+        BOOL number = FALSE;
+        int start = i;
+
+        for (; i < iso_run->length; i++)
+        {
+            WORD cls = *iso_run->item[i].pcls;
+
+            if (cls == EN)
+                number = TRUE;
+            else if (cls != ET && cls != BN)
+                break;
+        }
+        for (; number && start < i; start++)
+        {
+            if (*iso_run->item[start].pcls == ET)
+                *iso_run->item[start].pcls = EN;
+        }
+    }
+#else
     for (i = 0; i < iso_run->length; i++)
     {
         if (*iso_run->item[i].pcls == ET)
@@ -595,6 +632,7 @@ static void resolveWeak(IsolatedRun * iso_run)
             }
         }
     }
+#endif
 
     /* W6 */
     for (i = 0; i < iso_run->length; i++)
@@ -613,6 +651,17 @@ static void resolveWeak(IsolatedRun * iso_run)
     }
 
     /* W7 */
+#ifdef __LIBERNT__
+    for (i = 0, strong = iso_run->sos; i < iso_run->length; i++)
+    {
+        WORD *pcls = iso_run->item[i].pcls;
+
+        if (*pcls == R || *pcls == L)
+            strong = *pcls;
+        else if (*pcls == EN && strong == L)
+            *pcls = L;
+    }
+#else
     for (i = 0; i < iso_run->length; i++)
     {
         if (*iso_run->item[i].pcls == EN)
@@ -629,6 +678,7 @@ static void resolveWeak(IsolatedRun * iso_run)
                 *iso_run->item[i].pcls = L;
         }
     }
+#endif
 }
 
 typedef struct tagBracketPair
@@ -743,8 +793,26 @@ static void resolveNeutrals(IsolatedRun *iso_run)
 
         switch(*iso_run->item[i].pcls)
         {
+#ifdef __LIBERNT__
+            /* Windows 11: a line break, and a tab right after text, take the direction of the paragraph */
+            case S:
+            {
+                int b = iso_previousValidChar(iso_run, i);
+
+                if (b != -1 && *iso_run->item[b].pcls == NI)
+                {
+                    *iso_run->item[i].pcls = NI;
+                    break;
+                }
+            }
+            /* fall through */
+            case B:
+                *iso_run->item[i].pcls = EmbeddingDirection(iso_run->e);
+                break;
+#else
             case B:
             case S:
+#endif
             case WS: *iso_run->item[i].pcls = NI;
         }
 
@@ -919,7 +987,12 @@ static void resolveResolved(unsigned baselevel, const WORD * pcls, WORD *plevel,
         if (pcls[i] == B || pcls[i] == S)
         {
             int j = i -1;
+#ifdef __LIBERNT__
+            /* Windows 11: the spaces before a tab keep their level */
+            while (pcls[i] == B && j >= sos &&
+#else
             while (i > sos  && j >= sos &&
+#endif
                    (pcls[j] == WS || pcls[j] == FSI || pcls[j] == LRI || pcls[j] == RLI ||
                     pcls[j] == PDI || pcls[j] == LRE || pcls[j] == RLE || pcls[j] == LRO ||
                     pcls[j] == RLO || pcls[j] == PDF || pcls[j] == BN))
@@ -933,8 +1006,12 @@ static void resolveResolved(unsigned baselevel, const WORD * pcls, WORD *plevel,
         }
         if (i == eos &&
             (pcls[i] == WS || pcls[i] == FSI || pcls[i] == LRI || pcls[i] == RLI ||
+#ifdef __LIBERNT__
+             pcls[i] == PDI || pcls[i] == BN ))  /* Windows 11: an embedding mark at the end keeps the level before it */
+#else
              pcls[i] == PDI || pcls[i] == LRE || pcls[i] == RLE || pcls[i] == LRO ||
              pcls[i] == RLO || pcls[i] == PDF || pcls[i] == BN ))
+#endif
         {
             int j = i;
             while (j >= sos && (pcls[j] == WS || pcls[j] == FSI || pcls[j] == LRI || pcls[j] == RLI ||
@@ -945,6 +1022,22 @@ static void resolveResolved(unsigned baselevel, const WORD * pcls, WORD *plevel,
     }
 }
 
+#ifdef __LIBERNT__
+static BOOL iso_run_reserve(IsolatedRun **iso_run, int *capacity, int length)
+{
+    IsolatedRun *grown;
+
+    if (length <= *capacity)
+        return TRUE;
+    length = max(length, *capacity * 2);
+    if (!(grown = realloc(*iso_run, offsetof(IsolatedRun, item[length]))))
+        return FALSE;
+    *iso_run = grown;
+    *capacity = length;
+    return TRUE;
+}
+#endif
+
 static void computeIsolatingRunsSet(unsigned baselevel, WORD *pcls, const WORD *pLevel,
         const WCHAR *string, unsigned int uCount, struct list *set)
 {
@@ -953,10 +1046,10 @@ static void computeIsolatingRunsSet(unsigned baselevel, WORD *pcls, const WORD *
     Run *runs;
     IsolatedRun *current_isolated;
 
+    list_init(set);
+
     if (!(runs = calloc(uCount, sizeof(*runs))))
         return;
-
-    list_init(set);
 
     /* Build Runs */
     run_start = 0;
@@ -981,9 +1074,17 @@ static void computeIsolatingRunsSet(unsigned baselevel, WORD *pcls, const WORD *
         {
             int type_fence, real_end;
             int j;
+#ifdef __LIBERNT__
+            int capacity = 0;
+
+            current_isolated = NULL;
+            if (!iso_run_reserve(&current_isolated, &capacity, runs[k].end - runs[k].start + 1))
+                break;
+#else
 
             if (!(current_isolated = malloc(offsetof(IsolatedRun, item[uCount]))))
                 break;
+#endif
 
             run_start = runs[k].start;
             current_isolated->e = runs[k].e;
@@ -1018,6 +1119,13 @@ search:
                     int m;
                     int l = current_isolated->length;
 
+#ifdef __LIBERNT__
+                    if (!iso_run_reserve(&current_isolated, &capacity, l + runs[j].end - runs[j].start + 1))
+                    {
+                        run_end = uCount;
+                        break;
+                    }
+#endif
                     current_isolated->length += (runs[j].end - runs[j].start)+1;
                     for (m = 0; l < current_isolated->length; l++, m++)
                     {
@@ -1283,7 +1391,7 @@ BOOL BIDI_GetStrengths(const WCHAR *string, unsigned int count, const SCRIPT_CON
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* FIXME: Windows counts U+00AD and other characters outside ASCII differently from their Unicode class */
 BOOL BIDI_IsNeutral(WCHAR ch)
 {

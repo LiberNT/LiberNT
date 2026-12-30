@@ -91,12 +91,17 @@ RPC_STATUS WINAPI RpcAsyncInitializeHandle(PRPC_ASYNC_STATE pAsync, unsigned int
  */
 RPC_STATUS WINAPI RpcAsyncGetCallStatus(PRPC_ASYNC_STATE pAsync)
 {
-#ifdef __REACTOS__
+    struct async_call_data *data;
+
+    TRACE("(%p)\n", pAsync);
+
     if (!valid_async_handle(pAsync) || !pAsync->StubInfo)
         return RPC_S_INVALID_BINDING;
-#endif
-    FIXME("(%p): stub\n", pAsync);
-    return RPC_S_INVALID_ASYNC_HANDLE;
+
+    data = pAsync->StubInfo;
+    if (!data->pStubMsg->IsClient)
+        return RPC_S_OK;
+    return RPCRT4_GetAsyncCallStatus(data);
 }
 
 /***********************************************************************
@@ -121,11 +126,11 @@ RPC_STATUS WINAPI RpcAsyncCompleteCall(PRPC_ASYNC_STATE pAsync, void *Reply)
     if (!valid_async_handle(pAsync))
         return RPC_S_INVALID_ASYNC_HANDLE;
 
-    /* FIXME: check completed */
-
     TRACE("pAsync %p, pAsync->StubInfo %p\n", pAsync, pAsync->StubInfo);
 
     data = pAsync->StubInfo;
+    if (!data)
+        return RPC_S_INVALID_ASYNC_HANDLE;
     if (data->pStubMsg->IsClient)
         return NdrpCompleteAsyncClientCall(pAsync, Reply);
 
@@ -147,8 +152,17 @@ RPC_STATUS WINAPI RpcAsyncCompleteCall(PRPC_ASYNC_STATE pAsync, void *Reply)
  */
 RPC_STATUS WINAPI RpcAsyncAbortCall(PRPC_ASYNC_STATE pAsync, ULONG ExceptionCode)
 {
-    FIXME("(%p, %ld/0x%lx): stub\n", pAsync, ExceptionCode, ExceptionCode);
-    return RPC_S_INVALID_ASYNC_HANDLE;
+    struct async_call_data *data;
+
+    TRACE("(%p, %ld/0x%lx)\n", pAsync, ExceptionCode, ExceptionCode);
+
+    if (!valid_async_handle(pAsync) || !pAsync->StubInfo)
+        return RPC_S_INVALID_ASYNC_HANDLE;
+
+    data = pAsync->StubInfo;
+    if (data->pStubMsg->IsClient)
+        return RPC_S_INVALID_ASYNC_CALL;
+    return NdrpAbortAsyncServerCall(pAsync, ExceptionCode);
 }
 
 /***********************************************************************
@@ -167,6 +181,19 @@ RPC_STATUS WINAPI RpcAsyncAbortCall(PRPC_ASYNC_STATE pAsync, ULONG ExceptionCode
  */
 RPC_STATUS WINAPI RpcAsyncCancelCall(PRPC_ASYNC_STATE pAsync, BOOL fAbortCall)
 {
-    FIXME("(%p, %s): stub\n", pAsync, fAbortCall ? "TRUE" : "FALSE");
-    return RPC_S_INVALID_ASYNC_HANDLE;
+    struct async_call_data *data;
+
+    TRACE("(%p, %s)\n", pAsync, fAbortCall ? "TRUE" : "FALSE");
+
+    if (!valid_async_handle(pAsync) || !pAsync->StubInfo)
+        return RPC_S_INVALID_ASYNC_HANDLE;
+
+    data = pAsync->StubInfo;
+    if (!data->pStubMsg->IsClient)
+        return RPC_S_OK;
+
+    /* TODO: tell the server that the client wants the call cancelled */
+    if (fAbortCall)
+        RPCRT4_CancelAsyncCall(data);
+    return RPC_S_OK;
 }

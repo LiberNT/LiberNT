@@ -16,6 +16,8 @@
 #include <strsafe.h>
 #include <cjkcode.h>
 
+void uniscribe_fonts_changed(void);
+
 #define NDEBUG
 #include <debug.h>
 
@@ -208,7 +210,15 @@ NewTextMetricExW2A(NEWTEXTMETRICEXA *tma, NEWTEXTMETRICEXW *tmw)
 #define IFFCX_CHARSET 1
 #define IFFCX_STYLE 2
 
-FORCEINLINE int FASTCALL
+static BYTE g_AcpCharSet = DEFAULT_CHARSET;
+
+static int
+IntCharSetSortKey(BYTE CharSet)
+{
+    return (CharSet == g_AcpCharSet) ? -1 : CharSet;
+}
+
+static inline int FASTCALL
 IntFontFamilyCompareEx(const FONTFAMILYINFO *ffi1,
                        const FONTFAMILYINFO *ffi2, DWORD dwCompareFlags)
 {
@@ -224,9 +234,9 @@ IntFontFamilyCompareEx(const FONTFAMILYINFO *ffi1,
         return bVert1 ? 1 : -1;
     if (dwCompareFlags & IFFCX_CHARSET)
     {
-        if (plf1->lfCharSet < plf2->lfCharSet)
+        if (IntCharSetSortKey(plf1->lfCharSet) < IntCharSetSortKey(plf2->lfCharSet))
             return -1;
-        if (plf1->lfCharSet > plf2->lfCharSet)
+        if (IntCharSetSortKey(plf1->lfCharSet) > IntCharSetSortKey(plf2->lfCharSet))
             return 1;
     }
     if (dwCompareFlags & IFFCX_STYLE)
@@ -474,6 +484,13 @@ IntEnumFontFamilies(HDC Dc, const LOGFONTW *LogFont, PVOID EnumProc, LPARAM lPar
     }
 
     /* Sort and remove redundant information */
+    if (g_AcpCharSet == DEFAULT_CHARSET)
+    {
+        CHARSETINFO AcpInfo;
+
+        if (TranslateCharsetInfo(ULongToPtr(GetACP()), &AcpInfo, TCI_SRCCODEPAGE))
+            g_AcpCharSet = (BYTE)AcpInfo.ciCharset;
+    }
     qsort(Info, FontFamilyCount, sizeof(*Info), IntFontFamilyCompare);
     FontFamilyCount = IntFontFamilyListUnique(Info, FontFamilyCount, &lfW, dwFlags);
     if (!(dwFlags & IEFF_EXTENDED))
@@ -2588,6 +2605,7 @@ RemoveFontResourceExW(
     if (pszConverted)
     {
         ret = NtGdiRemoveFontResourceW(pszConverted, cwc, cFiles, fl, 0, NULL);
+        uniscribe_fonts_changed();
         HEAP_free(pszConverted);
     }
 
@@ -2912,6 +2930,7 @@ GdiAddFontResourceW(
         return 0;
 
     ret = NtGdiAddFontResourceW(pszConverted, cwc, cFiles, fl, 0, pdv);
+    uniscribe_fonts_changed();
     HEAP_free(pszConverted);
     if (ret)
         return ret;
@@ -2921,6 +2940,7 @@ GdiAddFontResourceW(
     if (bConverted)
     {
         ret = NtGdiAddFontResourceW(pszConverted, cwc, cFiles, fl, 0, pdv);
+        uniscribe_fonts_changed();
         HEAP_free(pszConverted);
     }
 
@@ -2956,7 +2976,10 @@ AddFontMemResourceEx(
 {
     if ( pbFont && cbFont && pcFonts)
     {
-        return NtGdiAddFontMemResourceEx(pbFont, cbFont, NULL, 0, pcFonts);
+        HANDLE hFont = NtGdiAddFontMemResourceEx(pbFont, cbFont, NULL, 0, pcFonts);
+
+        uniscribe_fonts_changed();
+        return hFont;
     }
     SetLastError(ERROR_INVALID_PARAMETER);
     return NULL;
@@ -2971,7 +2994,10 @@ RemoveFontMemResourceEx(HANDLE fh)
 {
     if (fh)
     {
-        return NtGdiRemoveFontMemResourceEx(fh);
+        BOOL bRemoved = NtGdiRemoveFontMemResourceEx(fh);
+
+        uniscribe_fonts_changed();
+        return bRemoved;
     }
     SetLastError(ERROR_INVALID_PARAMETER);
     return FALSE;
@@ -3381,7 +3407,7 @@ GetFontData(HDC hdc,
     return NtGdiGetFontData(hdc, dwTable, dwOffset, lpvBuffer, cbData);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL WINAPI
 GetFontRealizationInfo(HDC hdc, PFONT_REALIZATION_INFO info)
 {

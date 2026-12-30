@@ -49,11 +49,15 @@ typedef struct _SPOOLSS_PRINTER_HANDLE
 {
     PSPOOLSS_PRINT_PROVIDER pPrintProvider;         /** Pointer to the Print Provider that opened this printer. */
     HANDLE hPrinter;                                /** The handle returned by fpOpenPrinter of the Print Provider and passed to subsequent Print Provider functions. */
+    struct _SPOOLSS_CHANGE* pChange;                /** The change notification of this handle, if any. Protected by the lock in notifications.c. */
 }
 SPOOLSS_PRINTER_HANDLE, *PSPOOLSS_PRINTER_HANDLE;
 
 // main.c
 extern HANDLE hProcessHeap;
 extern LIST_ENTRY PrintProviderList;
+
+// notifications.c
+void InitializeNotifications(void);
 
 #endif

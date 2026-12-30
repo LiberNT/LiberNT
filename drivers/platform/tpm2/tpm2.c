@@ -27,6 +27,8 @@
 #define TPM2_PLUTON_PARAMETERS_OFFSET 52
 #define TPM2_PLUTON_TABLE_LENGTH 68
 #define TPM2_RC_INITIALIZE 0x00000100
+#define TPM2_SU_CLEAR 0x00
+#define TPM2_SU_STATE 0x01
 #define TPM2_CC_STARTUP 0x00000144
 #define TPM2_CC_GET_CAPABILITY 0x0000017A
 #define TPM2_CAP_TPM_PROPERTIES 0x00000006
@@ -87,6 +89,11 @@ typedef struct _TPM2_DEVICE_EXTENSION
     PDEVICE_OBJECT PhysicalDevice;
     PDEVICE_OBJECT LowerDevice;
     IO_REMOVE_LOCK RemoveLock;
+    PIO_WORKITEM PowerWork;
+    PIO_WORKITEM RetryWork;
+    EX_RUNDOWN_REF IoRundown;
+    BOOLEAN Suspended;
+    SYSTEM_POWER_STATE SystemState;
     KMUTEX CommandMutex;
     UNICODE_STRING InterfaceName;
     TPM2_RESOURCE_RANGE ResourceRanges[TPM2_RESOURCE_RANGE_COUNT];
@@ -249,7 +256,7 @@ Tpm2UnmapHardware(
     DeviceExtension->LocalityArea = NULL;
     DeviceExtension->ControlArea = NULL;
     DeviceExtension->SharedCommandResponseBuffer = FALSE;
-    DeviceExtension->Started = FALSE;
+    WriteBooleanRelease(&DeviceExtension->Started, FALSE);
 }
 
 static
@@ -1189,7 +1196,7 @@ Tpm2StartHardware(
     if (NT_SUCCESS(Status))
         Status = Tpm2InitializeChip(DeviceExtension);
     if (NT_SUCCESS(Status))
-        DeviceExtension->Started = TRUE;
+        WriteBooleanRelease(&DeviceExtension->Started, TRUE);
     else
         Tpm2UnmapHardware(DeviceExtension);
 
@@ -1217,7 +1224,7 @@ VOID
 Tpm2StopHardware(
     _Inout_ PTPM2_DEVICE_EXTENSION DeviceExtension)
 {
-    DeviceExtension->Started = FALSE;
+    WriteBooleanRelease(&DeviceExtension->Started, FALSE);
     Tpm2CancelHardware(DeviceExtension);
     KeWaitForSingleObject(&DeviceExtension->CommandMutex, Executive, KernelMode, FALSE, NULL);
     Tpm2UnmapHardware(DeviceExtension);
@@ -1244,7 +1251,7 @@ Tpm2DeviceControl(
     Status = IoAcquireRemoveLock(&DeviceExtension->RemoveLock, Irp);
     if (!NT_SUCCESS(Status))
         goto Complete;
-    if (!DeviceExtension->Started)
+    if (!ReadBooleanAcquire(&DeviceExtension->Started) || !ExAcquireRundownProtection(&DeviceExtension->IoRundown))
     {
         Status = STATUS_DEVICE_NOT_READY;
         goto Release;
@@ -1298,6 +1305,8 @@ Tpm2DeviceControl(
             break;
     }
 
+    ExReleaseRundownProtection(&DeviceExtension->IoRundown);
+
 Release:
     IoReleaseRemoveLock(&DeviceExtension->RemoveLock, Irp);
 Complete:
@@ -1341,7 +1350,7 @@ Tpm2Pnp(
         case IRP_MN_REMOVE_DEVICE:
             if (!NT_SUCCESS(IoSetDeviceInterfaceState(&DeviceExtension->InterfaceName, FALSE)))
                 DPRINT1("IoSetDeviceInterfaceState(%wZ) failed\n", &DeviceExtension->InterfaceName);
-            DeviceExtension->Started = FALSE;
+            WriteBooleanRelease(&DeviceExtension->Started, FALSE);
             Tpm2CancelHardware(DeviceExtension);
             Status = IoAcquireRemoveLock(&DeviceExtension->RemoveLock, Irp);
             if (NT_SUCCESS(Status))
@@ -1351,11 +1360,177 @@ Tpm2Pnp(
             Status = IoCallDriver(DeviceExtension->LowerDevice, Irp);
             IoDetachDevice(DeviceExtension->LowerDevice);
             RtlFreeUnicodeString(&DeviceExtension->InterfaceName);
+            IoFreeWorkItem(DeviceExtension->RetryWork);
+            IoFreeWorkItem(DeviceExtension->PowerWork);
             IoDeleteDevice(DeviceObject);
             return Status;
     }
     IoSkipCurrentIrpStackLocation(Irp);
     return IoCallDriver(DeviceExtension->LowerDevice, Irp);
+}
+
+static
+VOID
+NTAPI
+Tpm2SystemDone(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ UCHAR MinorFunction,
+    _In_ POWER_STATE State,
+    _In_opt_ PVOID Context,
+    _In_ PIO_STATUS_BLOCK Result)
+{
+    PTPM2_DEVICE_EXTENSION Device = DeviceObject->DeviceExtension;
+    PIRP Irp = Context;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(MinorFunction == IRP_MN_SET_POWER);
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    PoStartNextPowerIrp(Irp);
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    IoReleaseRemoveLock(&Device->RemoveLock, Irp);
+}
+
+/* The system IRP still owns the remove lock. A retry can itself start
+ * a device IRP that needs PowerWork before PoRequestPowerIrp returns. */
+static
+VOID
+NTAPI
+Tpm2RetryPower(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_opt_ PVOID Context)
+{
+    PTPM2_DEVICE_EXTENSION Device = DeviceObject->DeviceExtension;
+    PIRP Irp = Context;
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    POWER_STATE State;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Stack->MinorFunction == IRP_MN_SET_POWER);
+    ASSERT(Stack->Parameters.Power.Type == SystemPowerState);
+    State.DeviceState = Stack->Parameters.Power.State.SystemState == PowerSystemWorking ? PowerDeviceD0 : PowerDeviceD3;
+    if (ReadBooleanAcquire(&Device->Started))
+    {
+        Status = PoRequestPowerIrp(DeviceObject, IRP_MN_SET_POWER, State, Tpm2SystemDone, Irp, NULL);
+        if (Status == STATUS_PENDING)
+            return;
+    }
+    Tpm2SystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
+}
+
+static
+NTSTATUS
+NTAPI
+Tpm2SystemPassed(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp,
+    _In_opt_ PVOID Context)
+{
+    PTPM2_DEVICE_EXTENSION Device = DeviceObject->DeviceExtension;
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    POWER_STATE State;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Stack->Parameters.Power.Type == SystemPowerState);
+    Device->SystemState = Stack->Parameters.Power.State.SystemState;
+    State.DeviceState = Stack->Parameters.Power.State.SystemState == PowerSystemWorking ? PowerDeviceD0 : PowerDeviceD3;
+    Status = PoRequestPowerIrp(DeviceObject, IRP_MN_SET_POWER, State, Tpm2SystemDone, Irp, NULL);
+    if (Status == STATUS_INSUFFICIENT_RESOURCES)
+        IoQueueWorkItem(Device->RetryWork, Tpm2RetryPower, DelayedWorkQueue, Irp);
+    else if (Status != STATUS_PENDING)
+        Tpm2SystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+/* Without this command the firmware cannot restore the TPM on wake, and a power-off counts as unexpected */
+static
+VOID
+Tpm2Shutdown(
+    _In_ PTPM2_DEVICE_EXTENSION Device)
+{
+    UCHAR Command[12] = {0x80, 0x01, 0x00, 0x00, 0x00, 0x0C, 0x00, 0x00, 0x01, 0x45, 0x00, TPM2_SU_STATE};
+    UCHAR Response[32];
+    ULONG ResponseLength = 0;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Device->SystemState > PowerSystemWorking && Device->SystemState <= PowerSystemShutdown);
+    if (Device->SystemState == PowerSystemShutdown)
+        Command[11] = TPM2_SU_CLEAR;
+    KeWaitForSingleObject(&Device->CommandMutex, Executive, KernelMode, FALSE, NULL);
+    if (ReadBooleanAcquire(&Device->Started))
+    {
+        Status = Tpm2SubmitHardware(Device, Command, sizeof(Command), Response, sizeof(Response), &ResponseLength);
+        if (!NT_SUCCESS(Status) || ResponseLength < TPM2_HEADER_SIZE)
+            DPRINT1("TPM2: the shutdown command failed: 0x%08lx, %lu bytes\n", Status, ResponseLength);
+        else if (Tpm2ReadBigEndian32(Response + 6) != 0)
+            DPRINT1("TPM2: the shutdown command was refused: 0x%08lx\n", Tpm2ReadBigEndian32(Response + 6));
+    }
+    KeReleaseMutex(&Device->CommandMutex, FALSE);
+}
+
+static IO_WORKITEM_ROUTINE Tpm2ChangePower;
+
+static
+NTSTATUS
+NTAPI
+Tpm2DevicePassed(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp,
+    _In_opt_ PVOID Context)
+{
+    PTPM2_DEVICE_EXTENSION Device = DeviceObject->DeviceExtension;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    if (IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State.DeviceState == PowerDeviceD0)
+    {
+        IoQueueWorkItem(Device->PowerWork, Tpm2ChangePower, CriticalWorkQueue, Irp);
+        return STATUS_MORE_PROCESSING_REQUIRED;
+    }
+    PoStartNextPowerIrp(Irp);
+    IoReleaseRemoveLock(&Device->RemoveLock, Irp);
+    return STATUS_CONTINUE_COMPLETION;
+}
+
+static
+VOID
+NTAPI
+Tpm2ChangePower(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_opt_ PVOID Context)
+{
+    PTPM2_DEVICE_EXTENSION Device = DeviceObject->DeviceExtension;
+    PIRP Irp = Context;
+    POWER_STATE State = IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (State.DeviceState != PowerDeviceD0)
+    {
+        if (!Device->Suspended)
+        {
+            ExWaitForRundownProtectionRelease(&Device->IoRundown);
+            ExRundownCompleted(&Device->IoRundown);
+            if (Device->SystemState != PowerSystemWorking)
+                Tpm2Shutdown(Device);
+            Device->Suspended = TRUE;
+        }
+        PoSetPowerState(DeviceObject, DevicePowerState, State);
+        PoCallDriver(Device->LowerDevice, Irp);
+        return;
+    }
+    if (NT_SUCCESS(Irp->IoStatus.Status))
+    {
+        if (Device->Suspended)
+        {
+            ExReInitializeRundownProtection(&Device->IoRundown);
+            Device->Suspended = FALSE;
+        }
+        PoSetPowerState(DeviceObject, DevicePowerState, State);
+    }
+    PoStartNextPowerIrp(Irp);
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    IoReleaseRemoveLock(&Device->RemoveLock, Irp);
 }
 
 static
@@ -1365,11 +1540,37 @@ Tpm2Power(
     _In_ PDEVICE_OBJECT DeviceObject,
     _Inout_ PIRP Irp)
 {
-    PTPM2_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
+    PTPM2_DEVICE_EXTENSION Device = DeviceObject->DeviceExtension;
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
 
-    PoStartNextPowerIrp(Irp);
-    IoSkipCurrentIrpStackLocation(Irp);
-    return PoCallDriver(DeviceExtension->LowerDevice, Irp);
+    if (Stack->MinorFunction != IRP_MN_SET_POWER)
+    {
+        PoStartNextPowerIrp(Irp);
+        IoSkipCurrentIrpStackLocation(Irp);
+        return PoCallDriver(Device->LowerDevice, Irp);
+    }
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    if (!NT_SUCCESS(IoAcquireRemoveLock(&Device->RemoveLock, Irp)))
+    {
+        PoStartNextPowerIrp(Irp);
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_SUCCESS;
+    }
+    IoMarkIrpPending(Irp);
+    IoCopyCurrentIrpStackLocationToNext(Irp);
+    if (Stack->Parameters.Power.Type == SystemPowerState)
+        IoSetCompletionRoutine(Irp, Tpm2SystemPassed, NULL, TRUE, TRUE, TRUE);
+    else
+    {
+        IoSetCompletionRoutine(Irp, Tpm2DevicePassed, NULL, TRUE, TRUE, TRUE);
+        if (Stack->Parameters.Power.State.DeviceState != PowerDeviceD0)
+        {
+            IoQueueWorkItem(Device->PowerWork, Tpm2ChangePower, CriticalWorkQueue, Irp);
+            return STATUS_PENDING;
+        }
+    }
+    PoCallDriver(Device->LowerDevice, Irp);
+    return STATUS_PENDING;
 }
 
 static
@@ -1405,7 +1606,21 @@ Tpm2AddDevice(
         IoDeleteDevice(DeviceObject);
         return Status;
     }
-    DeviceObject->Flags |= DO_BUFFERED_IO | DO_POWER_PAGABLE;
+    DeviceExtension->PowerWork = IoAllocateWorkItem(DeviceObject);
+    if (DeviceExtension->PowerWork)
+        DeviceExtension->RetryWork = IoAllocateWorkItem(DeviceObject);
+    if (!DeviceExtension->RetryWork)
+    {
+        if (DeviceExtension->PowerWork)
+            IoFreeWorkItem(DeviceExtension->PowerWork);
+        IoDetachDevice(DeviceExtension->LowerDevice);
+        RtlFreeUnicodeString(&DeviceExtension->InterfaceName);
+        IoDeleteDevice(DeviceObject);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    ExInitializeRundownProtection(&DeviceExtension->IoRundown);
+    DeviceExtension->SystemState = PowerSystemWorking;
+    DeviceObject->Flags |= DO_BUFFERED_IO | (DeviceExtension->LowerDevice->Flags & DO_POWER_PAGABLE);
     DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
     return STATUS_SUCCESS;
 }

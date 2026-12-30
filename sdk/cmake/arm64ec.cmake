@@ -23,6 +23,8 @@ foreach(_target IN LISTS ARM64EC_RUNTIME_BUILD_MODULES)
     endif()
 endforeach()
 
+compat_runtime_check_dynamic_modules("ARM64EC" ${ARM64EC_RUNTIME_BUILD_MODULES})
+
 # A nested build mirrors the primary tree, so target output paths can be
 # derived from the already configured primary target without hard-coded paths.
 function(_arm64ec_get_target_file _target _output)
@@ -72,6 +74,9 @@ if(TARGET mesa_gallium)
     list(APPEND ARM64EC_RUNTIME_BUILD_MODULES mesa_gallium)
     list(APPEND ARM64EC_RUNTIME_VALIDATION_FILES "${_arm64ec_mesa_file}")
 endif()
+if(_mesa_swcore_source)
+    list(APPEND ARM64EC_RUNTIME_BUILD_MODULES mesa-llvmpipe)
+endif()
 
 get_filename_component(_fex_toolchain "${CMAKE_TOOLCHAIN_FILE}" ABSOLUTE BASE_DIR "${REACTOS_SOURCE_DIR}")
 if(HOST_TOOLS_DIR)
@@ -96,7 +101,6 @@ set(_fex_common_cmake_args
     -DPCH:BOOL=${PCH}
     -DREACTOS_CLANG_LLVM_MINGW_ROOT:PATH=${REACTOS_CLANG_LLVM_MINGW_ROOT}
     -DREACTOS_LIBCXX_ROOT:PATH=${REACTOS_LIBCXX_ROOT}
-    -DREACTOS_GRAPHICS_DRIVER_MODEL:STRING=${REACTOS_GRAPHICS_DRIVER_MODEL}
     -DREACTOS_TARGET_NT:STRING=${REACTOS_TARGET_NT}
     -DREACTOS_WDDM_LEVEL:STRING=${REACTOS_WDDM_LEVEL}
     -DLNTCONFIG_PROFILE:STRING=generic
@@ -112,18 +116,19 @@ set(_arm64ec_cmake_args
     -DARM64EC_NATIVE_BINARY_DIR:PATH=${REACTOS_BINARY_DIR}
     ${_fex_common_cmake_args})
 
-if(TARGET mesa_gallium)
+list(APPEND _arm64ec_cmake_args
+    -DENABLE_MESA_LLVMPIPE:BOOL=${_mesa_swcore_source}
+    -DMESA_LLVMPIPE_FROM_SOURCE:BOOL=${_mesa_swcore_source}
+    -DMESA_GALLIUM_FROM_SOURCE:BOOL=${MESA_GALLIUM_FROM_SOURCE})
+if(TARGET mesa_gallium OR _mesa_swcore_source)
     list(APPEND _arm64ec_cmake_args
-        -DENABLE_MESA_LLVMPIPE:BOOL=${ENABLE_MESA_LLVMPIPE}
-        -DMESA_LLVMPIPE_FROM_SOURCE:BOOL=${MESA_LLVMPIPE_FROM_SOURCE}
-        -DMESA_GALLIUM_FROM_SOURCE:BOOL=ON
         -DMESA_LLVM_ROOT:PATH=${MESA_ARM64EC_LLVM_ROOT}
         -DMESA_LLVM_LICENSE_FILE:FILEPATH=${MESA_ARM64EC_LLVM_LICENSE_FILE}
+        -DMESA_DIRECTX_HEADERS_ROOT:PATH=${MESA_DIRECTX_HEADERS_ROOT}
+        -DMESA_GLSLANG_VALIDATOR:FILEPATH=${MESA_GLSLANG_VALIDATOR}
         -DMESA_BISON:FILEPATH=${MESA_BISON}
         -DMESA_FLEX:FILEPATH=${MESA_FLEX}
         -DMESA_PYTHON:FILEPATH=${MESA_PYTHON})
-else()
-    list(APPEND _arm64ec_cmake_args -DMESA_GALLIUM_FROM_SOURCE:BOOL=OFF)
 endif()
 
 function(_fex_add_nested_configure _name _binary_dir _arguments)
@@ -168,8 +173,9 @@ endif()
 
 include("${REACTOS_SOURCE_DIR}/sdk/cmake/nested-build.cmake")
 
+set(_arm64ec_sdk_libraries ${FEX_SDK_LIBRARIES} libntdll_chpe)
 set(_arm64ec_sdk_library_targets)
-foreach(_library IN LISTS FEX_SDK_LIBRARIES)
+foreach(_library IN LISTS _arm64ec_sdk_libraries)
     if(TARGET ${_library}_implib_target)
         list(APPEND _arm64ec_sdk_library_targets ${_library}_implib_target)
     elseif(TARGET ${_library}_target)
@@ -191,7 +197,7 @@ add_dependencies(fex_arm64ec_runtime fex_arm64ec_configure)
 
 export_sdk_libraries(fex_arm64ec_sdk_libs "${FEX_ARM64EC_SDK_LIBDIR}"
     FROM "${ARM64EC_BINARY_DIR}"
-    LIBRARIES ${FEX_SDK_LIBRARIES}
+    LIBRARIES ${_arm64ec_sdk_libraries}
     FILES "${ARM64EC_BINARY_DIR}/sdk/lib/vcruntime/libchpe.a"
     DEPENDS fex_arm64ec_runtime)
 

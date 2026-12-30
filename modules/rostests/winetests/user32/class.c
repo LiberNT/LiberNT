@@ -22,12 +22,12 @@
 #include <stdarg.h>
 #include <stdio.h>
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define WIN32_NO_STATUS
 #endif
 #include "wine/test.h"
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #undef wait_child_process
 #define wait_child_process(pi) wait_child_process_(__FILE__, __LINE__)((pi)->hProcess)
 #endif
@@ -37,7 +37,7 @@
 #include "winreg.h"
 #include "wingdi.h"
 #include "winuser.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #undef WIN32_NO_STATUS
 #include <ntndk.h>
 #else
@@ -57,7 +57,7 @@
 #define ARCH "amd64"
 #elif defined __arm__
 #define ARCH "arm"
-#elif defined(__REACTOS__) && defined(__riscv) && (__riscv_xlen == 64)
+#elif defined(__LIBERNT__) && defined(__riscv) && (__riscv_xlen == 64)
 #define ARCH "riscv64"
 #else
 #define ARCH "none"
@@ -340,7 +340,7 @@ static void test_styles(void)
     check_style( "#32768",     1, CS_DROPSHADOW | CS_SAVEBITS | CS_DBLCLKS, CS_DROPSHADOW );  /* menu */
     check_style( "#32769",     1, CS_DBLCLKS, 0 );  /* desktop */
     check_style( "#32770",     1, CS_SAVEBITS | CS_DBLCLKS, 0 );  /* dialog */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     check_style( "#32771",     0, CS_SAVEBITS | CS_HREDRAW | CS_VREDRAW, 0 ); /* task switch */
 #else
     todo_wine { check_style( "#32771",     1, CS_SAVEBITS | CS_HREDRAW | CS_VREDRAW, 0 ); } /* task switch */
@@ -1484,7 +1484,7 @@ static void test_IME(void)
     ok(!lstrcmpiA(ptr, "user32.dll") || !lstrcmpiA(ptr, "ntdll.dll"), "IME window proc implemented in %s\n", ptr);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #undef IS_INTRESOURCE
 #endif
 #define IS_INTRESOURCE(x)   (((ULONG_PTR)(x) >> 16) == 0)

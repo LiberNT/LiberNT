@@ -1780,15 +1780,11 @@ ULONG_PTR NTAPI ChpeStubNtGetNextProcess(ULONG a0, ULONG a1, ULONG a2, ULONG a3,
     return 0;
 }
 
-/* Native definition: dll/ntdll/rtl/nls.c */
-#ifdef NtGetNlsSectionPtr
-#undef NtGetNlsSectionPtr
-#endif
-NTSTATUS NTAPI NtGetNlsSectionPtr(ULONG a0, ULONG a1, PVOID a2, PVOID a3, PVOID a4);
-NTSTATUS NTAPI ChpeAutoNtGetNlsSectionPtr(ULONG a0, ULONG a1, PVOID a2, PVOID a3, PVOID a4)
+NTSTATUS NTAPI ChpeAutoNtGetNlsSectionPtr(ULONG a0, ULONG a1, PVOID * a2, PVOID * a3, PSIZE_T a4)
 {
     return NtGetNlsSectionPtr(a0, a1, a2, a3, a4);
 }
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoNtGetNlsSectionPtr), __typeof__(&NtGetNlsSectionPtr)), "NtGetNlsSectionPtr bridge signature mismatch");
 
 /* No public prototype: ABI slots and arity from native ntdll.spec. */
 NTSTATUS NTAPI NtGetNotificationResourceManager(PVOID a0, PVOID a1, ULONG a2, PVOID a3, PVOID a4, ULONG a5, PVOID a6);
@@ -2215,12 +2211,6 @@ NTSTATUS NTAPI ChpeAutoNtPulseEvent(HANDLE a0, PLONG a1)
     return NtPulseEvent(a0, a1);
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoNtPulseEvent), __typeof__(&NtPulseEvent)), "NtPulseEvent bridge signature mismatch");
-
-NTSTATUS NTAPI ChpeAutoNtQueryAttributesFile(POBJECT_ATTRIBUTES a0, PFILE_BASIC_INFORMATION a1)
-{
-    return NtQueryAttributesFile(a0, a1);
-}
-_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoNtQueryAttributesFile), __typeof__(&NtQueryAttributesFile)), "NtQueryAttributesFile bridge signature mismatch");
 
 NTSTATUS NTAPI ChpeAutoNtQueryBootEntryOrder(PULONG a0, PULONG a1)
 {
@@ -3431,7 +3421,7 @@ ULONG_PTR NTAPI ChpeStubRtlAddCompoundAce(PVOID a0, ULONG a1, ULONG a2, ULONG a3
     return 0;
 }
 
-NTSTATUS NTAPI ChpeAutoRtlAddMandatoryAce(PACL a0, ULONG a1, ULONG a2, ULONG a3, UCHAR a4, PSID a5)
+NTSTATUS NTAPI ChpeAutoRtlAddMandatoryAce(PACL a0, ULONG a1, ULONG a2, PSID a3, UCHAR a4, ACCESS_MASK a5)
 {
     return RtlAddMandatoryAce(a0, a1, a2, a3, a4, a5);
 }
@@ -4731,15 +4721,11 @@ VOID NTAPI ChpeAutoRtlExitUserProcess(NTSTATUS a0)
     RtlExitUserProcess(a0);
 }
 
-/* Native definition: sdk/lib/rtl/env.c */
-#ifdef RtlExpandEnvironmentStrings
-#undef RtlExpandEnvironmentStrings
-#endif
-NTSTATUS NTAPI RtlExpandEnvironmentStrings(ULONG a0, PVOID a1, SIZE_T a2, PVOID a3, SIZE_T a4, PVOID a5);
-NTSTATUS NTAPI ChpeAutoRtlExpandEnvironmentStrings(ULONG a0, PVOID a1, SIZE_T a2, PVOID a3, SIZE_T a4, PVOID a5)
+NTSTATUS NTAPI ChpeAutoRtlExpandEnvironmentStrings(PVOID a0, PCWSTR a1, SIZE_T a2, PWSTR a3, SIZE_T a4, PSIZE_T a5)
 {
     return RtlExpandEnvironmentStrings(a0, a1, a2, a3, a4, a5);
 }
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlExpandEnvironmentStrings), __typeof__(&RtlExpandEnvironmentStrings)), "RtlExpandEnvironmentStrings bridge signature mismatch");
 
 NTSTATUS NTAPI ChpeAutoRtlExpandEnvironmentStrings_U(PWSTR a0, PUNICODE_STRING a1, PUNICODE_STRING a2, PULONG a3)
 {
@@ -8911,12 +8897,11 @@ NTSTATUS NTAPI ChpeAutoZwGetNextThread(HANDLE a0, HANDLE a1, ACCESS_MASK a2, ULO
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoZwGetNextThread), __typeof__(&NtGetNextThread)), "ZwGetNextThread bridge signature mismatch");
 
-/* No public prototype: ABI slots and arity from native ntdll.spec. */
-NTSTATUS NTAPI NtGetNlsSectionPtr(ULONG a0, ULONG a1, PVOID a2, PVOID a3, PVOID a4);
-NTSTATUS NTAPI ChpeAutoZwGetNlsSectionPtr(ULONG a0, ULONG a1, PVOID a2, PVOID a3, PVOID a4)
+NTSTATUS NTAPI ChpeAutoZwGetNlsSectionPtr(ULONG a0, ULONG a1, PVOID * a2, PVOID * a3, PSIZE_T a4)
 {
     return NtGetNlsSectionPtr(a0, a1, a2, a3, a4);
 }
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoZwGetNlsSectionPtr), __typeof__(&NtGetNlsSectionPtr)), "ZwGetNlsSectionPtr bridge signature mismatch");
 
 /* No public prototype: ABI slots and arity from native ntdll.spec. */
 NTSTATUS NTAPI NtGetNotificationResourceManager(PVOID a0, PVOID a1, ULONG a2, PVOID a3, PVOID a4, ULONG a5, PVOID a6);

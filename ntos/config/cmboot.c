@@ -561,6 +561,7 @@ CmpFindDrivers(
     _In_ PHHIVE Hive,
     _In_ HCELL_INDEX ControlSet,
     _In_ SERVICE_LOAD_TYPE LoadType,
+    _In_ ULONG BootFlags,
     _In_opt_ PCWSTR BootFileSystem,
     _Inout_ PLIST_ENTRY DriverListHead)
 {
@@ -571,9 +572,12 @@ CmpFindDrivers(
     PCM_KEY_NODE DriverNode;
     HCELL_INDEX ServicesCell;
     HCELL_INDEX DriverCell;
+    ULONG Promote;
     ULONG Start;
     ULONG Type;
     ULONG i;
+
+    ASSERT(LoadType == BootLoad || BootFlags == 0);
 
     ControlNode = (PCM_KEY_NODE)HvGetCell(Hive, ControlSet);
     if (ControlNode == NULL) return FALSE;
@@ -601,9 +605,14 @@ CmpFindDrivers(
             continue;
         }
 
+        CmpReadDword(Hive, DriverNode, L"BootFlags", &Promote);
         HvReleaseCell(Hive, DriverCell);
 
-        if (Start != (ULONG)LoadType) continue;
+        if (Start != (ULONG)LoadType &&
+            (Start == (ULONG)DisableLoad || (Promote & BootFlags) == 0))
+        {
+            continue;
+        }
         if (!CmpIsDriverServiceType(Type)) continue;
 
         CmpAddDriverToList(Hive, DriverCell, DriverListHead);

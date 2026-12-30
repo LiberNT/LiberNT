@@ -354,6 +354,8 @@ TestMap(
     ExFreePool(Mdl);
 }
 
+VOID KmtCheckReservedMapping(VOID);
+
 START_TEST(MmReservedMapping)
 {
     PVOID Mapping;
@@ -364,6 +366,8 @@ START_TEST(MmReservedMapping)
     g_IsReactOS = *(PULONG)(KI_USER_SHARED_DATA + PAGE_SIZE - sizeof(ULONG)) == 0x8eac705;
     if (!g_IsReactOS)
         trace("Not ReactOS\n");
+
+    KmtCheckReservedMapping();
 
     pMmAllocatePagesForMdlEx = KmtGetSystemRoutineAddress(L"MmAllocatePagesForMdlEx");
 

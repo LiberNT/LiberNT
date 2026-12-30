@@ -1,41 +1,50 @@
+/*
+ * PROJECT:     LiberNT File Compare Utility
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Ukrainian strings
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
 LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
 
 STRINGTABLE
 BEGIN
-    IDS_USAGE "Compares two files or sets of files and displays the differences between\n\
-them.\n\
-\n\
-FC [/A] [/C] [/L] [/LBn] [/N] [/OFF[LINE]] [/T] [/U] [/W] [/nnnn]\n\
-   [drive1:][path1]filename1 [drive2:][path2]filename2\n\
-FC /B [drive1:][path1]filename1 [drive2:][path2]filename2\n\
-\n\
-  /A         Displays only first and last lines for each set of differences.\n\
-  /B         Performs a binary comparison.\n\
-  /C         Disregards the case of letters.\n\
-  /L         Compares files as ASCII text.\n\
-  /LBn       Sets the maximum consecutive mismatches to the specified\n\
-             number of lines (default: 100).\n\
-  /N         Displays the line numbers on an ASCII comparison.\n\
-  /OFF[LINE] Doesn't skip files with offline attribute set.\n\
-  /T         Doesn't expand tabs to spaces (default: expand).\n\
-  /U         Compare files as UNICODE text files.\n\
-  /W         Compresses white space (tabs and spaces) for comparison.\n\
-  /nnnn      Specifies the number of consecutive lines that must match\n\
-             after a mismatch (default: 2).\n\
-  [drive1:][path1]filename1\n\
-             Specifies the first file or set of files to compare.\n\
-  [drive2:][path2]filename2\n\
-             Specifies the second file or set of files to compare.\n"
-    IDS_NO_DIFFERENCE "FC: no differences encountered\n"
-    IDS_LONGER_THAN "FC: %ls longer than %ls\n"
-    IDS_COMPARING "Comparing files %ls and %ls\n"
-    IDS_OUT_OF_MEMORY "FC: Out of memory\n"
-    IDS_CANNOT_READ "FC: cannot read from %ls\n"
-    IDS_INVALID_SWITCH "FC: Invalid Switch\n"
-    IDS_CANNOT_OPEN "FC: cannot open %ls - No such file or folder\n"
-    IDS_NEEDS_FILES "FC: Insufficient number of file specifications\n"
-    IDS_CANT_USE_WILDCARD "Wildcard ('*' and '?') are not supported yet\n"
-    IDS_DIFFERENT "FC: File %ls and %ls are different\n"
-    IDS_TOO_LARGE "FC: File %ls too large\n"
-    IDS_RESYNC_FAILED "Resync failed.  Files are too different.\n"
+    IDS_HELP "Порівнює два файли або два набори файлів та показує відмінності між ними.\r\n\
+\r\n\
+FC [/A] [/C] [/L] [/LBn] [/N] [/OFF[LINE]] [/T] [/U] [/W] [/nnnn]\r\n\
+   [диск1:][шлях1]ім’я_файлу1 [диск2:][шлях2]ім’я_файлу2\r\n\
+FC /B [диск1:][шлях1]ім’я_файлу1 [диск2:][шлях2]ім’я_файлу2\r\n\
+\r\n\
+  /A         Показує лише перший і останній рядки кожного блоку відмінностей.\r\n\
+  /B         Виконує побайтне порівняння.\r\n\
+  /C         Ігнорує регістр літер під час порівняння.\r\n\
+  /L         Порівнює файли як текст.\r\n\
+  /LBn       Задає максимальну кількість послідовних розбіжностей (за замовчуванням 100).\r\n\
+  /N         Показує номери рядків у текстовому режимі порівняння.\r\n\
+  /OFF[LINE] Не пропускати файли з атрибутом офлайн.\r\n\
+  /T         Не розгортати символи табуляції у пробіли.\r\n\
+  /U         Порівнює файли як текст у форматі Unicode.\r\n\
+  /W         Стискає послідовності пробілів і табуляції до одного пробілу,\r\n\
+             ігноруючи їх на початку та в кінці рядка.\r\n\
+  /nnnn      Кількість рядків, які мають збігатися після розбіжності (за замовчуванням 2).\r\n\
+  [диск1:][шлях1]ім’я_файлу1\r\n\
+             Перший файл або набір файлів для порівняння.\r\n\
+  [диск2:][шлях2]ім’я_файлу2\r\n\
+             Другий файл або набір файлів для порівняння.\r\n\
+\r\n"
+    IDS_INCOMPATIBLE "FC: несумісні параметри\r\n\r\n"
+    IDS_INVALID_SWITCH "FC: неприпустимий параметр\r\n\r\n"
+    IDS_INSUFFICIENT "FC: недостатня кількість специфікацій файлів\r\n\r\n"
+    IDS_COMPARING "Порівняння файлів %ls та %ls\r\n"
+    IDS_CANT_OPEN "FC: не вдалося відкрити %ls - немає такого файлу або папки\r\n\r\n"
+    IDS_CANT_EXPAND "%ls      %ls\r\nНе вдалося розгорнути ім’я другого файлу відповідно до першого\r\n\r\n"
+    IDS_NO_DIFFERENCES "FC: відмінностей не виявлено\r\n\r\n"
+    IDS_CAPTION "***** %ls\r\n"
+    IDS_BLOCK_END "*****\r\n\r\n"
+    IDS_LONGER "FC: %ls довший за %ls\r\n\r\n\r\n"
+    IDS_RESYNC_FAILED "Повторна синхронізація не вдалася. Файли надто відрізняються.\r\n"
+    IDS_CANT_READ "FC: не вдалося відкрити %ls. Файл недоступний для читання.\r\n\r\n"
+    IDS_DOTS "...\r\n"
+    IDS_OUT_OF_MEMORY "FC: недостатньо пам’яті\r\n"
+    IDS_OFFLINE_SKIPPED "Файли з атрибутом офлайн було пропущено.\r\nВикористовуйте /OFFLINE, щоб не пропускати такі файли.\r\n"
 END

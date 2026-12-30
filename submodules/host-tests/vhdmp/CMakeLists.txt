@@ -1,10 +1,12 @@
 # PROJECT:     LiberNT host-native tests
-# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
-# PURPOSE:     Virtual disk miniport host regression tests
-# COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+# LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+# PURPOSE:     Virtual hard disk driver host regression tests
+# COPYRIGHT:   Copyright 2026 LiberNT
 
-find_package(Python3 QUIET COMPONENTS Interpreter)
-if(Python3_Interpreter_FOUND)
-    add_test(NAME vhdmp.log_entry COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/vhdmp-log-entry-test.py
-        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-endif()
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/vhdmp_flush_code.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/storage/vhdmp/vhdmp.c
+    FUNCTIONS VhdmpCompleteIrp VhdmpQueueSrb VhdmpWorker VhdmpDispatch)
+host_c_test(NAME vhdmp.flush_ordering SOURCE t_flush_ordering.c COMPONENT vhdmp
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/vhdmp_flush_code.h
+    INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
+host_c_test(NAME vhdmp.port_count SOURCE t_port_count.c COMPONENT vhdmp)

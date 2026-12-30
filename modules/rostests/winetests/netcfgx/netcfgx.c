@@ -20,7 +20,7 @@
 
 #define COBJMACROS
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <objbase.h>
 #endif
 #include "netcfgx.h"

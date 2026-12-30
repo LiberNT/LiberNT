@@ -77,6 +77,7 @@
 #endif
 
 #include "private/error.h"
+#include "private/regexp.h"
 #include "private/string.h"
 
 /* #define WXS_ELEM_DECL_CONS_ENABLED */
@@ -624,6 +625,7 @@ struct _xmlSchemaParserCtxt {
     xmlSchemaValidCtxtPtr vctxt;
     int isS4S;
     int isRedefine;
+    int msxml6;
     int xsiAssemble;
     int stop; /* If the parser should stop; i.e. a critical error. */
     const xmlChar *targetNamespace;
@@ -5750,7 +5752,7 @@ xmlSchemaPValAttrNodeQNameValue(xmlSchemaParserCtxtPtr ctxt,
 				       const xmlChar **uri,
 				       const xmlChar **local)
 {
-    const xmlChar *pref;
+    const xmlChar *pref, *end;
     xmlNsPtr ns;
     int len, ret;
 
@@ -5768,7 +5770,13 @@ xmlSchemaPValAttrNodeQNameValue(xmlSchemaParserCtxtPtr ctxt,
     } else if (ret < 0)
 	return (-1);
 
-    if (!strchr((char *) value, ':')) {
+    while (IS_BLANK_CH(*value))
+        value++;
+    end = value + xmlStrlen(value);
+    while (end > value && IS_BLANK_CH(end[-1]))
+        end--;
+    *local = xmlSplitQName3(value, &len);
+    if (*local == NULL) {
 	ns = xmlSearchNs(attr->doc, attr->parent, NULL);
 	if (ns && ns->href && ns->href[0])
 	    *uri = xmlDictLookup(ctxt->dict, ns->href, -1);
@@ -5781,15 +5789,13 @@ xmlSchemaPValAttrNodeQNameValue(xmlSchemaParserCtxtPtr ctxt,
 	    */
 	    *uri = ctxt->targetNamespace;
 	}
-	*local = xmlDictLookup(ctxt->dict, value, -1);
-	return (0);
+	*local = xmlDictLookup(ctxt->dict, value, end - value);
+	return (*local == NULL ? -1 : 0);
     }
-    /*
-    * At this point xmlSplitQName3 has to return a local name.
-    */
-    *local = xmlSplitQName3(value, &len);
-    *local = xmlDictLookup(ctxt->dict, *local, -1);
+    *local = xmlDictLookup(ctxt->dict, *local, end - *local);
     pref = xmlDictLookup(ctxt->dict, value, len);
+    if (*local == NULL || pref == NULL)
+        return (-1);
     ns = xmlSearchNs(attr->doc, attr->parent, pref);
     if (ns == NULL) {
 	xmlSchemaPSimpleTypeErr(ctxt,
@@ -10179,6 +10185,7 @@ xmlSchemaParseNewDoc(xmlSchemaParserCtxtPtr pctxt,
     xmlSchemaSetParserStructuredErrors(newpctxt, pctxt->serror,
 	pctxt->errCtxt);
     newpctxt->counter = pctxt->counter;
+    newpctxt->msxml6 = pctxt->msxml6;
 
 
     res = xmlSchemaParseNewDocWithContext(newpctxt, schema, bucket);
@@ -18683,7 +18690,7 @@ xmlSchemaCheckFacet(xmlSchemaFacetPtr facet,
                 break;
             }
         case XML_SCHEMA_FACET_PATTERN:
-            facet->regexp = xmlRegexpCompile(facet->value);
+            facet->regexp = xmlRegexpCompileInternal(facet->value, pctxt && pctxt->msxml6);
             if (facet->regexp == NULL) {
 		ret = XML_SCHEMAP_REGEXP_INVALID;
 		/* No error message for RelaxNG. */
@@ -21347,6 +21354,21 @@ exit_failure:
     ctxt->schema = NULL;
     return(NULL);
 }
+
+#ifdef LIBXML_STATIC
+xmlSchemaPtr
+xmlSchemaParseMsxml6(xmlSchemaParserCtxtPtr ctxt)
+{
+    xmlSchemaPtr schema;
+
+    if (ctxt == NULL)
+        return NULL;
+    ctxt->msxml6 = 1;
+    schema = xmlSchemaParse(ctxt);
+    ctxt->msxml6 = 0;
+    return schema;
+}
+#endif
 
 /**
  * xmlSchemaSetParserErrors:

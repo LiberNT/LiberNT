@@ -121,6 +121,10 @@ BOOLEAN
 NTAPI
 ExpWnfInitialization(VOID);
 
+VOID
+NTAPI
+ExpWnfExitProcess(PEPROCESS Process);
+
 NTSTATUS
 NTAPI
 NtCreateWnfStateName(

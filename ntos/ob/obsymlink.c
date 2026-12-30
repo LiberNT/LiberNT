@@ -135,6 +135,27 @@ ObpResolveDriveType(
 }
 
 /* Publishes a drive letter in the device map of the directory holding it. */
+/* How many device maps other than the system one define each drive letter; ObpDeviceMapLock guards it */
+static ULONG ObpLocalDriveCount[26];
+
+NTSTATUS
+NTAPI
+ObIsDosDeviceLocallyMapped(
+    _In_ ULONG DriveIndex,
+    _Out_ PBOOLEAN LocallyMapped)
+{
+    PAGED_CODE();
+
+    if (DriveIndex - 1 >= RTL_NUMBER_OF(ObpLocalDriveCount))
+        return STATUS_INVALID_PARAMETER;
+
+    KeAcquireGuardedMutex(&ObpDeviceMapLock);
+    *LocallyMapped = (BOOLEAN)(ObpLocalDriveCount[DriveIndex - 1] != 0);
+    KeReleaseGuardedMutex(&ObpDeviceMapLock);
+
+    return STATUS_SUCCESS;
+}
+
 VOID
 NTAPI
 ObpCreateSymbolicLinkName(
@@ -181,6 +202,7 @@ ObpCreateSymbolicLinkName(
             SymbolicLink->DosDeviceDriveIndex = Index;
             DeviceMap->DriveType[Index - 1] = DriveType;
             DeviceMap->DriveMap |= 1u << (Index - 1);
+            if (DeviceMap != ObSystemDeviceMap) ObpLocalDriveCount[Index - 1]++;
         }
 
         KeReleaseGuardedMutex(&ObpDeviceMapLock);
@@ -213,6 +235,11 @@ ObpDeleteSymbolicLinkName(
     {
         DeviceMap->DriveType[Index - 1] = DOSDEVICE_DRIVE_UNKNOWN;
         DeviceMap->DriveMap &= ~(1u << (Index - 1));
+        if (DeviceMap != ObSystemDeviceMap)
+        {
+            ASSERT(ObpLocalDriveCount[Index - 1] != 0);
+            ObpLocalDriveCount[Index - 1]--;
+        }
     }
 
     SymbolicLink->DosDeviceDriveIndex = 0;
