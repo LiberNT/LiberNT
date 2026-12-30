@@ -26,6 +26,25 @@ if(NOT CMAKE_HOST_WIN32)
     add_test(NAME bootloader.ntfs_reader COMMAND bootloader_ntfs_reader)
     set_tests_properties(bootloader.ntfs_reader PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
 
+    set(BOOTLOADER_LIBWIM ${BOOTLOADER_TEST_ROOT}/sdk/lib/libwim)
+    add_executable(bootloader_ntfs_writer t_ntfs_writer.c
+        ${BOOTLOADER_LIBWIM}/lzx.c
+        ${BOOTLOADER_LIBWIM}/sha1.c
+        ${BOOTLOADER_LIBWIM}/wimcore.c
+        ${BOOTLOADER_LIBWIM}/xpress_huff.c)
+    target_compile_features(bootloader_ntfs_writer PRIVATE c_std_11)
+    target_compile_definitions(bootloader_ntfs_writer PRIVATE XPRESS_HUFF_DECOMPRESS_ONLY=1)
+    target_compile_options(bootloader_ntfs_writer PRIVATE
+        -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+    target_link_options(bootloader_ntfs_writer PRIVATE -fsanitize=address,undefined)
+    target_include_directories(bootloader_ntfs_writer PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/ntfswriteenv
+        ${BOOTLOADER_TEST_ROOT}/bootloader/include
+        ${BOOTLOADER_TEST_ROOT}/bootloader/lib
+        ${BOOTLOADER_TEST_ROOT}/sdk/include/libernt/libs/libwim)
+    add_test(NAME bootloader.ntfs_writer COMMAND bootloader_ntfs_writer)
+    set_tests_properties(bootloader.ntfs_writer PROPERTIES TIMEOUT 300 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
+
     add_executable(bootloader_bios_disk_chs t_bios_disk_chs.c)
     target_compile_features(bootloader_bios_disk_chs PRIVATE c_std_11)
     target_compile_options(bootloader_bios_disk_chs PRIVATE
