@@ -19,7 +19,8 @@ static FILE_OBJECT AddressFile, ConnectionFile;
 static POBJECT_TYPE FileType;
 POBJECT_TYPE *IoFileObjectType = &FileType;
 static NTSTATUS ConnectAnswer, DisconnectAnswer;
-static PIRP PendingConnect;
+static PIRP PendingConnect, LateConnect;
+static BOOLEAN AnswerLate;
 static PWORK_QUEUE_ITEM Work[MAX_WORK];
 static ULONG WorkCount;
 static CHAR Log[64];
@@ -62,6 +63,21 @@ NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESS
 
 NTSTATUS NTAPI PsTerminateSystemThread(NTSTATUS Status) { return Status; }
 
+/* A transport that cancels a connect after the connection has been closed */
+static void CompleteLateConnect(void)
+{
+    PIRP Irp = LateConnect;
+    KIRQL OldIrql;
+
+    if (!Irp)
+        return;
+    LateConnect = NULL;
+    HOST_CHECK_MSG(Close.Completions == 0, "the close completed before the connect");
+    KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    KeLowerIrql(OldIrql);
+}
+
 static void RunWork(void)
 {
     while (WorkCount)
@@ -69,6 +85,7 @@ static void RunWork(void)
         PWORK_QUEUE_ITEM WorkItem = Work[--WorkCount];
         WorkItem->WorkerRoutine(WorkItem->Parameter);
     }
+    CompleteLateConnect();
 
     /* The thread that drops references for callers above PASSIVE_LEVEL, one round */
     DereferenceSocketsThreadShouldRun = TRUE;
@@ -108,7 +125,10 @@ NTSTATUS NTAPI ZwClose(HANDLE Handle)
         PendingConnect = NULL;
         Irp->IoStatus.Status = STATUS_CANCELLED;
         Irp->IoStatus.Information = 0;
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        if (AnswerLate)
+            LateConnect = Irp;
+        else
+            IoCompleteRequest(Irp, IO_NO_INCREMENT);
     }
     return STATUS_SUCCESS;
 }
@@ -195,7 +215,7 @@ static PIRP Prepare(PPACKET Packet)
 #define USE_CONNECT    2
 #define USE_DISCONNECT 4
 
-static const struct
+typedef struct _CASE
 {
     PCSTR Name;
     USHORT Type;
@@ -205,7 +225,9 @@ static const struct
     NTSTATUS ConnectAnswer;
     PCSTR Log;
     NTSTATUS ConnectStatus;
-} Cases[] =
+} CASE;
+
+static const CASE Cases[] =
 {
     { "datagram: bind, close",            SOCK_DGRAM,  FALSE, FALSE, USE_BIND, 0, "bBeQ" },
     { "datagram: bind, close at passive", SOCK_DGRAM,  FALSE, TRUE,  USE_BIND, 0, "bBeQ" },
@@ -289,16 +311,18 @@ int main(void)
     Prepare(&Close);
     Before = HostPoolAllocations - HostPoolFrees;
 
-    for (i = 0; i < RTL_NUMBER_OF(Cases); i++)
+    for (i = 0; i < 2 * RTL_NUMBER_OF(Cases); i++)
     {
-        BOOLEAN Stream = Cases[i].Type == SOCK_STREAM;
+        const CASE *Case = &Cases[i % RTL_NUMBER_OF(Cases)];
+        BOOLEAN Stream = Case->Type == SOCK_STREAM;
         const WSK_PROVIDER_CONNECTION_DISPATCH *Dispatch;
 
-        ConnectAnswer = Cases[i].ConnectAnswer;
-        HOST_CHECK(NT_SUCCESS(CreateSocket(AF_INET, Cases[i].Type, Stream ? IPPROTO_TCP : IPPROTO_UDP,
+        AnswerLate = i >= RTL_NUMBER_OF(Cases);
+        ConnectAnswer = Case->ConnectAnswer;
+        HOST_CHECK(NT_SUCCESS(CreateSocket(AF_INET, Case->Type, Stream ? IPPROTO_TCP : IPPROTO_UDP,
                                            Stream ? WSK_FLAG_CONNECTION_SOCKET : WSK_FLAG_DATAGRAM_SOCKET, &Socket)));
         Dispatch = Socket->Socket.Dispatch;
-        if (Cases[i].Bound)
+        if (Case->Bound)
         {
             Dispatch->WskBind(&Socket->Socket, (PSOCKADDR)&Address, 0, Prepare(&Bind));
             HOST_CHECK(Bind.Completions == 1 && Bind.Status == STATUS_SUCCESS);
@@ -306,29 +330,29 @@ int main(void)
         Log[0] = 0;
 
         KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
-        if (Cases[i].Requests & USE_BIND)
+        if (Case->Requests & USE_BIND)
             Dispatch->WskBind(&Socket->Socket, (PSOCKADDR)&Address, 0, Prepare(&Bind));
-        if (Cases[i].Requests & USE_CONNECT)
+        if (Case->Requests & USE_CONNECT)
             Dispatch->WskConnect(&Socket->Socket, (PSOCKADDR)&Address, 0, Prepare(&Connect));
-        if (Cases[i].Requests & USE_DISCONNECT)
+        if (Case->Requests & USE_DISCONNECT)
             Dispatch->WskDisconnect(&Socket->Socket, NULL, WSK_FLAG_ABORTIVE, Prepare(&Disconnect));
-        if (Cases[i].CloseAtPassive)
+        if (Case->CloseAtPassive)
             KeLowerIrql(OldIrql);
         Dispatch->WskCloseSocket(&Socket->Socket, Prepare(&Close));
-        if (!Cases[i].CloseAtPassive)
+        if (!Case->CloseAtPassive)
             KeLowerIrql(OldIrql);
         RunWork();
 
-        HOST_CHECK_MSG(!strcmp(Log, Cases[i].Log), "%s: %s, expected %s", Cases[i].Name, Log, Cases[i].Log);
-        HOST_CHECK_MSG(Close.Completions == 1 && Close.Status == STATUS_SUCCESS, "%s: close completed %u times", Cases[i].Name, Close.Completions);
-        if (Cases[i].Requests & USE_BIND)
-            HOST_CHECK_MSG(Bind.Completions == 1 && Bind.Status == STATUS_SUCCESS, "%s: bind completed %u times", Cases[i].Name, Bind.Completions);
-        if (Cases[i].Requests & USE_CONNECT)
-            HOST_CHECK_MSG(Connect.Completions == 1 && Connect.Status == Cases[i].ConnectStatus, "%s: connect completed %u times with %x",
-                           Cases[i].Name, Connect.Completions, (unsigned)Connect.Status);
-        if (Cases[i].Requests & USE_DISCONNECT)
-            HOST_CHECK_MSG(Disconnect.Completions == 1, "%s: disconnect completed %u times", Cases[i].Name, Disconnect.Completions);
-        HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == Before, "%s: memory left", Cases[i].Name);
+        HOST_CHECK_MSG(!strcmp(Log, Case->Log), "%s%s: %s, expected %s", Case->Name, AnswerLate ? ", late answer" : "", Log, Case->Log);
+        HOST_CHECK_MSG(Close.Completions == 1 && Close.Status == STATUS_SUCCESS, "%s: close completed %u times", Case->Name, Close.Completions);
+        if (Case->Requests & USE_BIND)
+            HOST_CHECK_MSG(Bind.Completions == 1 && Bind.Status == STATUS_SUCCESS, "%s: bind completed %u times", Case->Name, Bind.Completions);
+        if (Case->Requests & USE_CONNECT)
+            HOST_CHECK_MSG(Connect.Completions == 1 && Connect.Status == Case->ConnectStatus, "%s: connect completed %u times with %x",
+                           Case->Name, Connect.Completions, (unsigned)Connect.Status);
+        if (Case->Requests & USE_DISCONNECT)
+            HOST_CHECK_MSG(Disconnect.Completions == 1, "%s: disconnect completed %u times", Case->Name, Disconnect.Completions);
+        HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == Before, "%s: memory left", Case->Name);
     }
     Log[0] = 0;
     RefusedAtOnce((PSOCKADDR)&Address);
