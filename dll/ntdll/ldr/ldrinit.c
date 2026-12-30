@@ -124,7 +124,6 @@ ULONG LdrpActiveUnloadCount;
 //extern LIST_ENTRY RtlCriticalSectionList;
 
 VOID NTAPI RtlInitializeHeapManager(VOID);
-NTSTATUS NTAPI RtlpInitializeLocaleTable(VOID);
 
 extern ULONG RtlpDisableHeapLookaside;
 ULONG RtlpShutdownProcessFlags; // TODO: Use it
@@ -3118,13 +3117,6 @@ LdrpInitializeProcess(IN PCONTEXT Context,
 
         ImageFileName = ProcessParameters->ImagePathName;
         CommandLine = ProcessParameters->CommandLine;
-    }
-
-    Status = RtlpInitializeLocaleTable();
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("Failed to initialize locale table\n");
-        return Status;
     }
 
     /* Allocate an Activation Context Stack */

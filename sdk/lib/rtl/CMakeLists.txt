@@ -85,7 +85,7 @@ list(APPEND SOURCE
     exchange64.c
     istextunicode.c
     integer.c
-    locale.c
+    localename.c
     localid.c
     memory.c
     mappedcopy.c
