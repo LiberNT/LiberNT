@@ -102,7 +102,7 @@ RtlStringFromGUIDEx(REFGUID Guid, PUNICODE_STRING String, BOOLEAN Allocate)
     }
     else
     {
-        if (!String->Buffer || String->MaximumLength < Bytes - sizeof(WCHAR))
+        if (!String->Buffer || String->MaximumLength < Bytes)
             return STATUS_BUFFER_TOO_SMALL;
         Cursor = String->Buffer;
     }
@@ -121,8 +121,9 @@ RtlStringFromGUIDEx(REFGUID Guid, PUNICODE_STRING String, BOOLEAN Allocate)
     }
     *Cursor++ = L'}';
     ASSERT(Cursor - String->Buffer == RTL_GUID_TEXT_LENGTH);
-    if (String->MaximumLength >= Bytes)
-        *Cursor = UNICODE_NULL;
+    ASSERT(String->MaximumLength >= Bytes);
+    *Cursor = UNICODE_NULL;
+    String->Buffer[String->MaximumLength / sizeof(WCHAR) - 1] = UNICODE_NULL;
     String->Length = Bytes - sizeof(WCHAR);
     return STATUS_SUCCESS;
 }
