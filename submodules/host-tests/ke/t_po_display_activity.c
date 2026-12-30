@@ -210,5 +210,13 @@ int main(void)
             HOST_CHECK(HeldSeconds == 0);
         }
     }
+
+    /* A change that is over is not reported as slow */
+    PopDisplayCallback = CheckHeld;
+    Reports = 0;
+    SetTime(Start + 1000);
+    PopCheckDisplayChange();
+    HOST_CHECK_MSG(Reports == 0, "a change that is over is reported as still running");
+    PopDisplayCallback = NULL;
     return HOST_CHECK_DONE();
 }

@@ -8,7 +8,13 @@
 #include "drivers/directx/dxgkrnl/adapter.c"
 #include "drivers/directx/dxgkrnl/pnp.c"
 #include "drivers/directx/dxgkrnl/child_core.c"
+static VOID UnlockChildren(PKSPIN_LOCK Lock, KIRQL OldIrql) { KeReleaseSpinLock(Lock, OldIrql); }
+static VOID UnlockAndArrive(PKSPIN_LOCK Lock, KIRQL OldIrql);
+#undef KeReleaseSpinLock
+#define KeReleaseSpinLock UnlockAndArrive
 #include "drivers/directx/dxgkrnl/acpievent.c"
+#undef KeReleaseSpinLock
+#define KeReleaseSpinLock UnlockChildren
 #include "drivers/directx/dxgkrnl/sharedpower.c"
 #include <hostrt.h>
 #include <ucontext.h>
@@ -45,13 +51,16 @@ static ULONG AllRequests;
 static BOOLEAN DriverLeaves, NoMemory, SplitWait, SplitRelease;
 static ucontext_t MainContext, EarlyContext;
 static char EarlyStack[256 * 1024];
+static BOOLEAN ArriveAtUnlock;
 static VOID Publish(ULONG State);
+static VOID Create(VOID);
 static DELIVERY Delivery;
 
 VOID NTAPI PoSetSystemState(EXECUTION_STATE Flags) { WakeRequests++; }
 NTSTATUS NTAPI IoSetDevicePropertyData(PDEVICE_OBJECT Pdo, CONST DEVPROPKEY *Key, LCID Lcid, ULONG Flags, DEVPROPTYPE Type, ULONG Size, PVOID Data) { return STATUS_NOT_SUPPORTED; }
 NTSTATUS NTAPI IoOpenDeviceRegistryKey(PDEVICE_OBJECT DeviceObject, ULONG Type, ACCESS_MASK Access, PHANDLE Key) { return STATUS_NOT_SUPPORTED; }
 NTSTATUS NTAPI IoRegisterDeviceInterface(PDEVICE_OBJECT Pdo, CONST GUID *Guid, PUNICODE_STRING Reference, PUNICODE_STRING Link) { return STATUS_NOT_SUPPORTED; }
+NTSTATUS NTAPI PoUnregisterPowerSettingCallback(PVOID Handle) { HOST_CHECK(Handle == &Adapter); return STATUS_SUCCESS; }
 VOID NTAPI IoDeleteDevice(PDEVICE_OBJECT DeviceObject) { }
 VOID NTAPI IoInvalidateDeviceRelations(PDEVICE_OBJECT DeviceObject, DEVICE_RELATION_TYPE Type) { }
 VOID NTAPI IoInvalidateDeviceState(PDEVICE_OBJECT DeviceObject) { }
@@ -87,7 +96,7 @@ LONG NTAPI KeReleaseMutex(PRKMUTEX Mutex, BOOLEAN Wait)
 {
     HOST_CHECK((Mutex == &Adapter.KmdExclusiveMutex || Mutex == &Adapter.MiniportCallbackMutex) && MutexesHeld > 0);
     MutexesHeld--;
-    if (SplitRelease && Mutex == &Adapter.KmdExclusiveMutex)
+    if (SplitRelease && MutexesHeld == 0)
     {
         SplitRelease = FALSE;
         swapcontext(&MainContext, &EarlyContext);
@@ -107,6 +116,17 @@ static NTSTATUS APIENTRY SetPower(PVOID Context, ULONG Uid, DEVICE_POWER_STATE S
     }
     Hardware[Uid - 0x100] = State;
     return STATUS_SUCCESS;
+}
+
+/* A monitor gets its device right after the display callback has looked at the list */
+static VOID UnlockAndArrive(PKSPIN_LOCK Lock, KIRQL OldIrql)
+{
+    UnlockChildren(Lock, OldIrql);
+    if (ArriveAtUnlock && Lock == &Adapter.ChildListLock)
+    {
+        ArriveAtUnlock = FALSE;
+        Create();
+    }
 }
 
 static BOOLEAN IsRemoved(PDEVICE_OBJECT Device)
@@ -230,7 +250,7 @@ static VOID Begin(ULONG Count, DELIVERY When)
     OutputCount = Count;
     DisplayState = PowerMonitorOn;
     RequestCount = RemovedCount = WakeRequests = AllRequests = 0;
-    DriverLeaves = NoMemory = SplitWait = SplitRelease = FALSE;
+    DriverLeaves = NoMemory = SplitWait = SplitRelease = ArriveAtUnlock = FALSE;
     ChangeDuringRequest = ChangeDuringDriverCall = NO_CHANGE;
     for (i = 0; i < Count; i++)
     {
@@ -313,6 +333,53 @@ static VOID ChangeWhileArriving(ULONG From, ULONG To)
     Create();
     HOST_CHECK(ChangeDuringRequest == NO_CHANGE);
     Check("a change while a monitor arrives", From, To);
+}
+
+static VOID ArriveDuringCallback(ULONG From, ULONG To)
+{
+    Begin(1, AtOnce);
+    Publish(From);
+    Connect(0, FALSE);
+    Remove(0);
+    Connect(0, TRUE);
+    ArriveAtUnlock = TRUE;
+    Publish(To);
+    HOST_CHECK(!ArriveAtUnlock && Outputs[0].DeviceObject != NULL);
+    Check("a monitor arrives while the drivers are told", From, To);
+}
+
+/* An adapter that has stopped is told the state again when it starts, so the last one counts for nothing */
+static VOID ArriveAfterStop(VOID)
+{
+    Begin(1, AtTheEnd);
+    Connect(0, FALSE);
+    Remove(0);
+    Publish(PowerMonitorOff);
+    DxgkAcpiEventsStop(&Adapter);
+    HOST_CHECK(Adapter.DisplayPowerSettingHandle == NULL);
+    Connect(0, TRUE);
+    Create();
+    HOST_CHECK_MSG(AllRequests == 0, "a monitor follows a display state the adapter no longer hears of");
+}
+
+/* The driver is gone, the request ends and the state is known all the same */
+static VOID PowerWithoutDriver(VOID)
+{
+    PIRP Irp;
+
+    Begin(1, AtOnce);
+    Adapter.RemoveRundownStarted = 1;
+    Irp = IoAllocateIrp(1, FALSE);
+    IoSetNextIrpStackLocation(Irp);
+    IoGetCurrentIrpStackLocation(Irp)->MajorFunction = IRP_MJ_POWER;
+    IoGetCurrentIrpStackLocation(Irp)->MinorFunction = IRP_MN_SET_POWER;
+    IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.Type = DevicePowerState;
+    IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State.DeviceState = PowerDeviceD3;
+    HOST_CHECK(DxgkpMiniportPowerDispatch(Outputs[0].DeviceObject, Irp) == STATUS_SUCCESS);
+    HOST_CHECK(Irp->IoStatus.Status == STATUS_SUCCESS);
+    IoFreeIrp(Irp);
+    HOST_CHECK_MSG(Hardware[0] == PowerDeviceD0, "the driver was called after it was gone");
+    HOST_CHECK_MSG(Outputs[0].DevicePowerState == PowerDeviceD3, "the monitor is in D%u without a driver, not in D3", (unsigned)Outputs[0].DevicePowerState - 1);
 }
 
 /* The request to the device alone and the one to its attached driver run side by side */
@@ -419,5 +486,9 @@ int main(void)
     Restart(PowerMonitorOn, PowerMonitorOff);
     LateOff();
     CheckRequests();
+    ArriveDuringCallback(PowerMonitorOn, PowerMonitorOff);
+    ArriveDuringCallback(PowerMonitorOff, PowerMonitorOn);
+    ArriveAfterStop();
+    PowerWithoutDriver();
     return HOST_CHECK_DONE();
 }
