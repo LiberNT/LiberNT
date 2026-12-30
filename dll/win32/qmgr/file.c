@@ -288,6 +288,7 @@ static void fail_transfer(BackgroundCopyJobImpl *job)
             if (!job->transient_since)
                 job->transient_since = job->retry_time;
         }
+        notify_job_state(job, state);
     }
     LeaveCriticalSection(&globalMgr.cs);
 }
@@ -498,6 +499,9 @@ static BOOL transfer_file_http(BackgroundCopyFileImpl *file, URL_COMPONENTSW *uc
         job->transient_since = 0;
 #endif
         LeaveCriticalSection(&job->cs);
+#ifdef __LIBERNT__
+        notify_job(job, BG_NOTIFY_JOB_MODIFICATION);
+#endif
     }
 
     CloseHandle(handle);
@@ -545,6 +549,9 @@ static DWORD CALLBACK progress_callback_local(LARGE_INTEGER totalSize, LARGE_INT
     update_job_bytes_total(job);
 #endif
     LeaveCriticalSection(&job->cs);
+#ifdef __LIBERNT__
+    notify_job(job, BG_NOTIFY_JOB_MODIFICATION);
+#endif
 
     return (job->state == BG_JOB_STATE_TRANSFERRING
             ? PROGRESS_CONTINUE
@@ -566,7 +573,15 @@ static BOOL transfer_file_local(BackgroundCopyFileImpl *file, const WCHAR *tmpna
 
     if (!(ret = CopyFileExW(ptr, tmpname, progress_callback_local, file, NULL, 0)))
     {
+#ifdef __LIBERNT__
+        DWORD error = GetLastError();
+
+        WARN("Local file copy failed: error %lu\n", error);
+        if (job->state == BG_JOB_STATE_TRANSFERRING)
+            set_remote_file_error(job, file, HRESULT_FROM_WIN32(error));
+#else
         WARN("Local file copy failed: error %lu\n", GetLastError());
+#endif
         transitionJobState(job, BG_JOB_STATE_TRANSFERRING, BG_JOB_STATE_ERROR);
     }
 
