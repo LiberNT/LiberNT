@@ -3,7 +3,7 @@
 # PURPOSE:     Storage class driver library host regression tests
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-set(CLASSPNP ${REACTOS_HOST_SOURCE_ROOT}/drivers/storage/class/classpnp)
+set(CLASSPNP ${LIBERNT_HOST_SOURCE_ROOT}/drivers/storage/class/classpnp)
 
 host_c_test(NAME classpnp.firmware_download_send SOURCE t_firmware_download_send.c COMPONENT classpnp
     SOURCES ${CLASSPNP}/class.c ${CLASSPNP}/lock.c ${CLASSPNP}/obsolete.c)
@@ -27,7 +27,7 @@ if(TARGET classpnp_data_overrun_length)
     target_link_options(classpnp_data_overrun_length PRIVATE -fsanitize=address,undefined)
 endif()
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/classpnp_create_code.h
-    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/storage/class/classpnp/create.c
+    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/drivers/storage/class/classpnp/create.c
     FUNCTIONS ClasspCleanupDisableMcn)
 host_c_test(NAME classpnp.shared_words SOURCE t_shared_words.c COMPONENT classpnp
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/classpnp_create_code.h

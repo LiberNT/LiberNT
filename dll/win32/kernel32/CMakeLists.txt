@@ -36,10 +36,10 @@ set(KERNEL32_API_SOURCE
     client/api.c)
 
 set_source_files_properties(${KERNEL32_API_SOURCE} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
-set_source_files_properties(client/firmware.c PROPERTIES COMPILE_DEFINITIONS NTDDI_VERSION=${REACTOS_TARGET_NTDDI})
+set_source_files_properties(client/firmware.c PROPERTIES COMPILE_DEFINITIONS NTDDI_VERSION=${LIBERNT_TARGET_NTDDI})
 
 add_definitions(-D_KERNEL32_)
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/subsys)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/subsys)
 spec2def(kernel32.dll kernel32.spec ADD_IMPORTLIB)
 
 add_library(kernel32_shared
@@ -233,7 +233,7 @@ if(CLANG_NATIVE_SEH AND CMAKE_C_COMPILER_ID STREQUAL "Clang" AND NOT USE_DUMMY_P
     set_property(SOURCE client/except.c client/faultlog.c APPEND PROPERTY COMPILE_OPTIONS -Xclang -fasync-exceptions)
 endif()
 add_dependencies(kernel32 psdk errcodes asm)
-add_cd_file(TARGET kernel32 DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET kernel32 DESTINATION libernt/system32 FOR all)
 
 if(WOW64_I386_RUNTIME AND ARCH STREQUAL "i386")
     target_compile_definitions(kernel32 PRIVATE WOW64_I386_RUNTIME)

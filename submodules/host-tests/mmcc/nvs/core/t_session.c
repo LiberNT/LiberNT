@@ -231,9 +231,16 @@ SessionSetKeepsProcess(void)
     MiSessionAddProcess(&Keeper0);
     MiSessionAddProcess(&Mover);
     CHECK(MmSessionDelete(Id0) == STATUS_SUCCESS);
+    CHECK(MmGetNewProcessSessionId() == 0);
     CHECK(MmSessionCreate(&Id1) == STATUS_SUCCESS && Id1 != Id0);
+    CHECK(MmGetSessionId(&Leader) == 0 && MmGetNewProcessSessionId() == Id1);
     MiSessionAddProcess(&Keeper1);
+    CHECK(MmGetSessionId(&Keeper1) == Id1);
+    MiSessionTestCurrent = &Keeper1;
+    CHECK(MmGetNewProcessSessionId() == Id1);
+    MiSessionTestCurrent = &Leader;
     CHECK(MmSessionDelete(Id1) == STATUS_SUCCESS);
+    CHECK(MmGetNewProcessSessionId() == 0);
     Session0 = Mover.Session;
 
     CHECK(MmSetProcessSession(&Mover, Id0) == STATUS_SUCCESS && Mover.Session == Session0);

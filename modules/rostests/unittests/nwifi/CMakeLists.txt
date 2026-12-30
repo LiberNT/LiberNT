@@ -1,7 +1,7 @@
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/modules/rostests/apitests/include
-    ${REACTOS_SOURCE_DIR}/drivers/network/nwifi)
+    ${LIBERNT_SOURCE_DIR}/modules/rostests/apitests/include
+    ${LIBERNT_SOURCE_DIR}/drivers/network/nwifi)
 
 add_executable(nwifi_unittest RxFrame.c testlist.c)
 set_module_type(nwifi_unittest win32cui)

@@ -729,6 +729,10 @@ MmGetSessionIdEx(
 
 ULONG
 NTAPI
+MmGetNewProcessSessionId(VOID);
+
+ULONG
+NTAPI
 MmGetSessionLocaleId(VOID);
 
 BOOLEAN

@@ -23,5 +23,5 @@ execute_process(
     OUTPUT_VARIABLE _apply_output
     ERROR_VARIABLE _apply_error)
 if(NOT _apply_result EQUAL 0)
-    message(FATAL_ERROR "Failed to apply Vulkan loader ReactOS patch: ${_apply_output}${_apply_error}")
+    message(FATAL_ERROR "Failed to apply Vulkan loader LiberNT patch: ${_apply_output}${_apply_error}")
 endif()

@@ -4,7 +4,7 @@ add_definitions(
     -DWINE_REGISTER_DLL
     -DPROXY_DELEGATION)
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/libmpg123)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/libmpg123)
 
 spec2def(quartz.dll quartz.spec)
 add_rpcproxy_files(quartz_strmif.idl)
@@ -60,5 +60,5 @@ target_link_libraries(quartz libmpg123 oldnames strmbase strmiids dxguid uuid wi
 add_importlibs(quartz dsound msacm32 msvfw32 ole32 oleaut32 rpcrt4 user32 gdi32 advapi32 winmm kernelbase msvcrt kernel32 ntdll)
 add_delay_importlibs(quartz ddraw)
 add_dependencies(quartz dxsdk stdole2 wineheaders)
-add_cd_file(TARGET quartz DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET quartz DESTINATION libernt/system32 FOR all)
 set_wine_module_FIXME(quartz) # CORE-5743: No CONST_VTABLE

@@ -3,7 +3,7 @@
 # COPYRIGHT:   Copyright 2026 Ahmed Arif <arif193@gmail.com>
 # PURPOSE:     Build the BCM2837 platform provider over the common KMDOD core
 
-include(${REACTOS_SOURCE_DIR}/sdk/lib/drivers/softgpu/softgpu.cmake)
+include(${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/softgpu/softgpu.cmake)
 spec2def(rpi3vc4.sys ${SOFTGPU_ENGINE_SPEC} ADD_IMPORTLIB)
 
 add_softgpu_engine(rpi3vc4_softgpu DEFINITIONS
@@ -31,7 +31,7 @@ set_module_type(rpi3vc4 kernelmodedriver)
 target_link_libraries(rpi3vc4 rpi3vc4_softgpu displib)
 add_importlibs(rpi3vc4 ntoskrnl hal)
 add_pch(rpi3vc4 ${SOFTGPU_ENGINE_DIR}/softgpu.h "${SOURCE}")
-add_cd_file(TARGET rpi3vc4 DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET rpi3vc4 DESTINATION libernt/system32/drivers FOR all)
 set(RPI3VC4_OPENGL_ICD rpi3vc4ogl.dll)
 if(TARGET mesa_gallium AND NOT RPI3VC4_MESA_VC4_ICD)
     set(RPI3VC4_OPENGL_ICD mesa_gallium.dll)

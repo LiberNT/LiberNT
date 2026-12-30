@@ -863,8 +863,9 @@ PataExecuteAtaCommand(
     {
         ChanData->CommandFlags = CommandFlags | CMD_FLAG_DMA_TRANSFER;
 
-        /* Start the DMA engine */
-        PciIdeDmaStart(ChanData, Request);
+        /* Some controllers started DMA before the task file was issued. */
+        if (!(ChanData->ChanInfo & CHANNEL_FLAG_DMA_BEFORE_CMD))
+            PciIdeDmaStart(ChanData, Request);
         return FALSE;
     }
 

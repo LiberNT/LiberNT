@@ -438,28 +438,6 @@ IntDeregisterClassAtom(IN RTL_ATOM Atom)
                                       Atom);
 }
 
-VOID
-UserAddCallProcToClass(IN OUT PCLS Class,
-                       IN PCALLPROCDATA CallProc)
-{
-    PCLS BaseClass;
-
-    ASSERT(CallProc->spcpdNext == NULL);
-
-    BaseClass = Class->pclsBase;
-    ASSERT(CallProc->spcpdNext == NULL);
-    CallProc->spcpdNext = BaseClass->spcpdFirst;
-    BaseClass->spcpdFirst = CallProc;
-
-    /* Update all clones */
-    Class = Class->pclsClone;
-    while (Class != NULL)
-    {
-        Class->spcpdFirst = BaseClass->spcpdFirst;
-        Class = Class->pclsNext;
-    }
-}
-
 static BOOL
 IntSetClassAtom(IN OUT PCLS Class,
                 IN PUNICODE_STRING ClassName)

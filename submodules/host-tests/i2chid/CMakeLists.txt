@@ -3,14 +3,14 @@
 # PURPOSE:     Serial IO I2C to Resource Hub to I2C-HID chain host regression tests
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-set(BUSPDO ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/acpi/buspdo.c)
-set(GSBREGION ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/acpi/gsbregion.c)
-set(RESHUB ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/reshub/reshub.c)
-set(HIDI2C ${REACTOS_HOST_SOURCE_ROOT}/drivers/hid/hidi2c/hidi2c.c)
-set(INTELI2C ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/inteli2c/inteli2c.c)
-set(RESHUB_H ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/psdk/reshub.h)
-set(RESHUBIO_H ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/drivers/reshubio.h)
-set(CMTYPES ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/xdk/cmtypes.h)
+set(BUSPDO ${LIBERNT_HOST_SOURCE_ROOT}/drivers/bus/acpi/buspdo.c)
+set(GSBREGION ${LIBERNT_HOST_SOURCE_ROOT}/drivers/bus/acpi/gsbregion.c)
+set(RESHUB ${LIBERNT_HOST_SOURCE_ROOT}/drivers/bus/reshub/reshub.c)
+set(HIDI2C ${LIBERNT_HOST_SOURCE_ROOT}/drivers/hid/hidi2c/hidi2c.c)
+set(INTELI2C ${LIBERNT_HOST_SOURCE_ROOT}/drivers/bus/inteli2c/inteli2c.c)
+set(RESHUB_H ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/psdk/reshub.h)
+set(RESHUBIO_H ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/libernt/drivers/reshubio.h)
+set(CMTYPES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/xdk/cmtypes.h)
 
 # The names, sizes and resource constants the chain shares, taken from the headers the drivers include
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/i2chid_hub_names.h SOURCE ${RESHUB_H}

@@ -180,6 +180,7 @@ NtGdiExtEscape(
     * vblank event. The compositor invokes the driver directly in
     * composition.c, so no legitimate user-mode caller needs this path. */
    if (Escape == CDD_ESCAPE_SUPPRESS_CURSOR ||
+       Escape == CDD_ESCAPE_MIRROR_DROP ||
        Escape == CDD_ESCAPE_PRESENT_SOURCE)
    {
       EngSetLastError(ERROR_ACCESS_DENIED);
@@ -366,6 +367,14 @@ NtGdiExtEscape(
       goto Exit;
    }
    ASSERT(psurfDevice->SurfObj.dhpdev == ppdev->dhpdev);
+
+   /* A compositor that detached since the check above has had its copy dropped under this lock */
+   if (Escape == DWM_ESCAPE_MIRROR_FRAME && !IntCompositionIsAttachedProcess())
+   {
+      EngSetLastError(ERROR_ACCESS_DENIED);
+      Result = 0;
+      goto Exit;
+   }
 
    /* Finally call the driver */
    Result = ppdev->DriverFunctions.Escape(
