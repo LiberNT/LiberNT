@@ -92,6 +92,7 @@ list(APPEND SOURCE
     ConsoleVirtualTerminal.c
     CopyContext.c
     CopyFile.c
+    UnstartedThreadExit.c
     VerifyPackageNames.c
     ZeroFillExtend.c
     OplockCreate.c
@@ -111,6 +112,7 @@ list(APPEND SOURCE
     BatchShellPath.c
     JobCloseAssign.c
     ProcessIdToSessionId.c
+    ProcessInitModuleName.c
     ProcessImageRename.c
     PipeRelisten.c
     PipeTransactMoreData.c

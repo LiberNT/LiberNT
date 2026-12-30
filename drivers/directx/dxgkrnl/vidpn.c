@@ -1103,7 +1103,7 @@ DxgkVidPnReleaseProcessOwners(
     return STATUS_SUCCESS;
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 NTSTATUS
 DxgkVidPnQueryExclusiveOwnership(
     _In_ HANDLE ProcessId,
@@ -1880,7 +1880,7 @@ DxgkVidPnEnsurePinnedSourceMode(
         return TRUE;
     }
 
-    if (SrcSet->NumModes >= DXGKP_MAX_MODES)
+    if (SrcSet->NumModes >= DXGKP_MAX_SOURCE_MODES)
         return FALSE;
 
     Mode.Id = SrcSet->NextModeId++;
@@ -3381,7 +3381,7 @@ DxgkpAddEdidPreferredModes(
     }
     if (!Found)
     {
-        if (SourceSet->NumModes >= DXGKP_MAX_MODES)
+        if (SourceSet->NumModes >= DXGKP_MAX_SOURCE_MODES)
             return STATUS_GRAPHICS_RESOURCES_NOT_RELATED;
         SourceMode.Id = SourceSet->NextModeId++;
         SourceSet->Modes[SourceSet->NumModes++] = SourceMode;
@@ -3643,7 +3643,7 @@ DxgkpKeepUnchangedModes(
         for (Mode = 0; Mode < Set->NumModes && !DxgkpAreEquivalentSourceModes(&Set->Modes[Mode], &OldSources->Modes[Source]); Mode++);
         if (Mode == Set->NumModes)
         {
-            if (Set->NumModes >= DXGKP_MAX_MODES)
+            if (Set->NumModes >= DXGKP_MAX_SOURCE_MODES)
                 continue;
             Set->Modes[Mode] = OldSources->Modes[Source];
             Set->Modes[Mode].Id = Set->NextModeId++;
@@ -5687,7 +5687,7 @@ VidPnSourceModeSet_AddMode(
         }
     }
 
-    if (ModeSet->NumModes >= DXGKP_MAX_MODES)
+    if (ModeSet->NumModes >= DXGKP_MAX_SOURCE_MODES)
         return STATUS_GRAPHICS_RESOURCES_NOT_RELATED;
 
     RtlCopyMemory(&ModeSet->Modes[ModeSet->NumModes], &NewMode, sizeof(NewMode));
@@ -9459,11 +9459,13 @@ DxgkpAppendDisplayMode(
         if (DxgkpDisplayModesEqual(&Cache->Entries[Index].Mode, &Mode))
             return STATUS_SUCCESS;
     }
+    /* A mode index has no room for more modes, the listed ones stay usable */
+    if (Cache->Count > DXGKP_DISPLAY_MODE_INDEX_MASK)
+        return STATUS_SUCCESS;
     if (Cache->Count == Cache->Capacity)
     {
         Capacity = Cache->Capacity == 0 ? 8 : Cache->Capacity * 2;
-        if (Capacity > DXGKP_DISPLAY_MODE_INDEX_MASK + 1)
-            return STATUS_INSUFFICIENT_RESOURCES;
+        ASSERT(Capacity <= DXGKP_DISPLAY_MODE_INDEX_MASK + 1);
         Entries = ExAllocatePoolWithTag(PagedPool, Capacity * sizeof(*Entries), TAG_DXGK_MODE);
         if (Entries == NULL)
             return STATUS_INSUFFICIENT_RESOURCES;
@@ -9824,6 +9826,8 @@ PublishCache:
     if (Adapter->DisplayModeGeneration == 0)
         Adapter->DisplayModeGeneration = 1;
     Cache->Generation = Adapter->DisplayModeGeneration;
+    if (Cache->Count > DXGKP_DISPLAY_MODE_INDEX_MASK)
+        DXGKRNL_WARN("DxgkpEnsureDisplayModeCacheLocked: the mode list of source %u is full\n", Cache->SourceId);
     ASSERT(VidPnSourceId == D3DDDI_ID_ALL || Cache->SourceId == VidPnSourceId);
     DxgkpFreeDisplayModeCache(*Slot);
     *Slot = Cache;

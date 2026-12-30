@@ -1,6 +1,6 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs
-                    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/zlib)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs
+                    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/zlib)
 
 list(APPEND SOURCE
     _reactos_strsafe_wrapper.c

@@ -13,6 +13,7 @@ DBG_DEFAULT_CHANNEL(UserFocus);
 
 PUSER_MESSAGE_QUEUE gpqForeground = NULL;
 PUSER_MESSAGE_QUEUE gpqForegroundPrev = NULL;
+PUSER_MESSAGE_QUEUE gpqForegroundLast = NULL;
 HWND ghwndForeground = NULL;
 HWND ghwndForegroundPrev = NULL;
 PTHREADINFO gptiForeground = NULL;

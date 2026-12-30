@@ -4,11 +4,11 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 enable_language(CXX)
-set(source "${REACTOS_HOST_SOURCE_ROOT}/base/applications/taskmgr")
+set(source "${LIBERNT_HOST_SOURCE_ROOT}/base/applications/taskmgr")
 host_extract(types.inc SOURCE "${source}/app.h"
     BLOCKS "#define PF_HASWINDOW" "enum ProcCategory" "struct ProcExtra" "}" "struct ProcRow" "}"
            "struct UserRow" "}" "#define MIF_SEP" "}" "struct ConfirmOpts" "}")
-host_extract(priority.inc SOURCE "${REACTOS_HOST_SOURCE_ROOT}/sdk/include/psdk/winbase.h"
+host_extract(priority.inc SOURCE "${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/psdk/winbase.h"
     BLOCKS "#define NORMAL_PRIORITY_CLASS" "#define ABOVE_NORMAL_PRIORITY_CLASS")
 host_extract(lookup.inc SOURCE "${source}/data.cpp" FUNCTIONS FindProc IsEfficiency)
 host_extract(target.inc SOURCE "${source}/app.h"

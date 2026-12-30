@@ -19,7 +19,7 @@ if(ARM64EC_RUNTIME)
 endif()
 
 set(_payload_name "libernt-icu-${ICU_PAYLOAD_RELEASE}-${ARCH}.zip")
-set(_payload_dir "${REACTOS_BINARY_DIR}/submodules/icu-payload")
+set(_payload_dir "${LIBERNT_BINARY_DIR}/submodules/icu-payload")
 set(_payload_extract "${_payload_dir}/${ICU_PAYLOAD_RELEASE}")
 file(MAKE_DIRECTORY "${_payload_dir}")
 

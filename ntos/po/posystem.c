@@ -301,7 +301,9 @@ PopCallSettingWatcher(
     if (Watcher->Session == NULL ||
         PsGetProcessSessionIdEx(PsGetCurrentProcess()) == Watcher->SessionId)
     {
+        PopNoteDisplayCallback((PVOID)(ULONG_PTR)Watcher->Callback);
         Watcher->Callback(Setting, Value, Length, Watcher->Context);
+        PopNoteDisplayCallback(NULL);
         return;
     }
 
@@ -1168,7 +1170,7 @@ NtSetThreadExecutionState(
     }
 
     if (NewFlags & ES_DISPLAY_REQUIRED)
-        PopNoteDisplayActivity();
+        PopNoteDisplayActivity(ES_DISPLAY_REQUIRED);
 
     _SEH2_TRY
     {

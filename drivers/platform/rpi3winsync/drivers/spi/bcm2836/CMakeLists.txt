@@ -13,6 +13,6 @@ target_include_directories(bcmspi BEFORE PRIVATE
 target_compile_options(bcmspi PRIVATE -Wno-unknown-pragmas -Wno-missing-braces -Wno-pragma-pack)
 target_link_libraries(bcmspi spbcxstubs libcntpr ${PSEH_LIB})
 add_importlibs(bcmspi ntoskrnl hal)
-add_cd_file(TARGET bcmspi DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET bcmspi DESTINATION libernt/system32/drivers FOR all)
 add_driver_inf(bcmspi ${_rpi3winsync_root}/reactos-compat/spi/bcmspi.inf)
 set_target_properties(bcmspi PROPERTIES FOLDER "Drivers/Platform/Raspberry Pi 3")

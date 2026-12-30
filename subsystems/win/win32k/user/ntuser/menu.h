@@ -137,6 +137,15 @@ IntGetMenuObject(HMENU hMenu);
 BOOLEAN
 UserDestroyMenuObject(PVOID Object);
 
+VOID FASTCALL
+MenuFreePopup(PWND Wnd);
+
+VOID
+IntReleaseSubMenu(PMENU SubMenu, BOOL bDestroy);
+
+VOID
+IntDerefMenuObjectCo(PMENU Menu);
+
 BOOL FASTCALL
 IntDestroyMenuObject(PMENU MenuObject, BOOL bRecurse);
 

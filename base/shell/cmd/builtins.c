@@ -64,7 +64,11 @@ const WCHAR inbuilt[][10] = {
         L"GOTO",
         L"HELP",
         L"IF",
+#ifdef __LIBERNT__
+        L"",
+#else
         L"LABEL",
+#endif
         L"MD",
         L"MKDIR",
         L"MOVE",
@@ -100,6 +104,9 @@ const WCHAR inbuilt[][10] = {
 };
 static const WCHAR externals[][10] = {
         L"ATTRIB",
+#ifdef __LIBERNT__
+        L"LABEL",
+#endif
         L"XCOPY"
 };
 
@@ -4354,14 +4361,15 @@ static BOOL WCMD_type_copy(HANDLE in, HANDLE out, BOOL ascii)
         if (!ok || !bytesread) break;
         have += bytesread;
         count = have / sizeof(WCHAR);
+        if (count && IS_HIGH_SURROGATE(text[count - 1])) count--;
         if (!count) continue;
         if (!WriteConsoleW(out, text, count, &written, NULL))
         {
-            length = WideCharToMultiByte(GetOEMCP(), 0, text, count, converted, sizeof(converted), "?", NULL);
+            length = WideCharToMultiByte(WCMD_output_code_page(), 0, text, count, converted, sizeof(converted), NULL, NULL);
             WriteFile(out, converted, length, &written, NULL);
         }
         have -= count * sizeof(WCHAR);
-        if (have) bytes[0] = bytes[count * sizeof(WCHAR)];
+        if (have) memmove(bytes, bytes + count * sizeof(WCHAR), have);
     }
     return ok;
 }

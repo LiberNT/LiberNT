@@ -399,7 +399,7 @@ typedef struct _DXGKRNL_PRESENT_QUEUE
     WORK_QUEUE_ITEM                 MmioFlipWorkItem;
     KSPIN_LOCK                      VBlankWaitLock;
     LIST_ENTRY                      VBlankWaiterList;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
     /*
      * Kernel-owned synchronization event exposed to DWM through a caller-owned
      * handle.  Target fields are protected by VBlankWaitLock.
@@ -516,7 +516,7 @@ DxgkpWaitForVerticalBlank(
     _In_ UINT NumObjects,
     _In_reads_opt_(NumObjects) CONST D3DKMT_PTR_TYPE *ObjectHandleArray);
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
 NTSTATUS
 DxgkPresentOpenDwmVBlankEvent(
     _In_ struct _DXGKRNL_ADAPTER *Adapter,

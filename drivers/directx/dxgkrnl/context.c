@@ -551,7 +551,7 @@ DxgkDeviceSetExecutionState(
         DxgkTdrResetDeviceSynchronizationObjects(Device);
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 VOID
 DxgkDeviceCompleteHungRecovery(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -895,7 +895,7 @@ DxgkpFindProcessRecordLocked(
     return NULL;
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 VOID
 DxgkMarkAdapterProcessTablesLost(
     _In_ PDXGKRNL_ADAPTER Adapter)
@@ -1201,7 +1201,7 @@ DxgkpAcquireProcessRecordKind(
                        &Candidate->GlobalProcessListEntry);
         ExReleaseFastMutex(&DxgkProcessListLock);
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
         Status = DxgkGpuVaCreateProcess(Adapter, Candidate);
         if (!NT_SUCCESS(Status))
         {
@@ -1352,7 +1352,7 @@ DxgkDereferenceProcessRecord(
         if (DxgkCapsCoreStablePowerRelease(&ProcessRecord->StablePowerReferences, &ProcessRecord->Adapter->StablePowerReferences))
             DxgkStablePowerNotify(ProcessRecord->Adapter, FALSE);
         KeReleaseMutex(&ProcessRecord->Adapter->StablePowerMutex, FALSE);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
         DxgkGpuVaDestroyProcess(ProcessRecord->Adapter, ProcessRecord);
 #endif
 
@@ -1843,7 +1843,7 @@ DxgkCreatePagingSystemContext(
     DxgkSyncWaitCoreInitializeRegistry(&Device->SyncWaitRegistry);
     DxgkGpuVaUpdateQueueInitialize(&Device->GpuVaUpdateQueue);
     KeInitializeEvent(&Device->RetirementEvent, NotificationEvent, FALSE);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     KeInitializeSpinLock(&Device->PageFaultLock);
 #endif
     DxgkDevicePresentLimitInitialize(&Device->PresentLimit,
@@ -1906,7 +1906,7 @@ DxgkCreatePagingSystemContext(
     RtlZeroMemory(&CreateDeviceArg, sizeof(CreateDeviceArg));
     CreateDeviceArg.hDevice = NULL;
     CreateDeviceArg.Flags.SystemDevice = 1;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     CreateDeviceArg.hKmdProcess = ProcessRecord->hMiniportProcess;
 #endif
     Status = DXGK_CB_FULL(Adapter, DxgkDdiCreateDevice)(
@@ -1935,7 +1935,7 @@ DxgkCreatePagingSystemContext(
     RtlZeroMemory(&CreateDeviceArg, sizeof(CreateDeviceArg));
     CreateDeviceArg.hDevice = NULL;
     CreateDeviceArg.Flags.SystemDevice = 1;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     CreateDeviceArg.hKmdProcess = ProcessRecord->hMiniportProcess;
 #endif
     Status = DXGK_CB_FULL(Adapter, DxgkDdiCreateDevice)(
@@ -2415,7 +2415,7 @@ DxgkpCreateDevice(
     DxgkSyncWaitCoreInitializeRegistry(&Device->SyncWaitRegistry);
     DxgkGpuVaUpdateQueueInitialize(&Device->GpuVaUpdateQueue);
     KeInitializeEvent(&Device->RetirementEvent, NotificationEvent, FALSE);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     KeInitializeSpinLock(&Device->PageFaultLock);
 #endif
     DxgkDevicePresentLimitInitialize(&Device->PresentLimit, DXGKRNL_DEFAULT_QUEUED_PRESENT_LIMIT);
@@ -2447,7 +2447,7 @@ DxgkpCreateDevice(
     /* UMD D3DKMT flags are not bit-compatible with the KMD device flags. */
     CreateDeviceArg.Flags.Value         = 0;
     CreateDeviceArg.Flags.GdiDevice     = GdiDevice;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     CreateDeviceArg.hKmdProcess         = Device->ProcessRecord->hMiniportProcess;
 #endif
 
@@ -3034,7 +3034,7 @@ DxgkpCreateContextCaptured(
     Context->EngineAffinity = pCreateContext->EngineAffinity;
     Context->SchedulingPriority = 0;
     Context->AbsoluteSchedulingPriority = 0;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1300)
     Context->InProcessSchedulingPriority = 0;
 #endif
     Context->ReferenceCount = 1;
@@ -3401,7 +3401,7 @@ DxgkCreateContextVirtual(
     Context->EngineAffinity = pCreateContext->EngineAffinity;
     Context->SchedulingPriority = 0;
     Context->AbsoluteSchedulingPriority = 0;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1300)
     Context->InProcessSchedulingPriority = 0;
 #endif
     Context->VirtualAddressing = TRUE;

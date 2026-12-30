@@ -4,7 +4,7 @@
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 
 function(rtl_rbtree_variant NAME)
-    add_executable(${NAME} t_rbtree.c ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl/rbtree.c)
+    add_executable(${NAME} t_rbtree.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/rbtree.c)
     target_include_directories(${NAME} PRIVATE include)
     target_compile_features(${NAME} PRIVATE c_std_11)
     target_compile_options(${NAME} PRIVATE -Wall -Wextra -Werror -g)
@@ -37,7 +37,7 @@ target_compile_options(rtl_srw_tsan PRIVATE -O1 -fsanitize=thread -fno-omit-fram
 target_link_options(rtl_srw_tsan PRIVATE -fsanitize=thread)
 
 function(rtl_critsec_variant NAME)
-    add_executable(${NAME} t_critsec.c ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl/critical.c)
+    add_executable(${NAME} t_critsec.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/critical.c)
     target_include_directories(${NAME} PRIVATE critsec)
     target_compile_features(${NAME} PRIVATE c_std_11)
     target_compile_options(${NAME} PRIVATE -Wall -Wextra -Werror -Wno-unused-parameter -g)
@@ -54,7 +54,7 @@ target_compile_options(rtl_critsec_tsan PRIVATE -O1 -fsanitize=thread -fno-omit-
 target_link_options(rtl_critsec_tsan PRIVATE -fsanitize=thread)
 
 function(rtl_pushlock_variant NAME)
-    add_executable(${NAME} t_pushlock.c ${REACTOS_HOST_SOURCE_ROOT}/ntos/ex/expushlock.c)
+    add_executable(${NAME} t_pushlock.c ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ex/expushlock.c)
     target_include_directories(${NAME} PRIVATE pushlock)
     target_compile_features(${NAME} PRIVATE c_std_11)
     target_compile_options(${NAME} PRIVATE -Wall -Wextra -Werror -Wno-unused-parameter -g)
@@ -92,7 +92,7 @@ rtl_fls_variant(rtl_fls_tsan)
 target_compile_options(rtl_fls_tsan PRIVATE -O1 -fsanitize=thread -fno-omit-frame-pointer)
 target_link_options(rtl_fls_tsan PRIVATE -fsanitize=thread)
 
-set(nt ${REACTOS_HOST_SOURCE_ROOT}/ntos)
+set(nt ${LIBERNT_HOST_SOURCE_ROOT}/ntos)
 set(out ${CMAKE_CURRENT_BINARY_DIR})
 host_extract(${out}/floors.h SOURCE ${nt}/include/internal/ke_x.h
     BLOCKS "#define KI_UNUSUAL_BOOST_SHIFT" "C_ASSERT(LOW_REALTIME_PRIORITY"
@@ -117,7 +117,7 @@ target_include_directories(lock_owner PRIVATE ${out} ${HOSTWDK_DIR}/include)
 target_compile_features(lock_owner PRIVATE c_std_11)
 add_test(NAME ke.lock_owner COMMAND lock_owner)
 
-add_executable(rtl_assert t_assert.c ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl/assert.c)
+add_executable(rtl_assert t_assert.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/assert.c)
 target_include_directories(rtl_assert PRIVATE assert)
 target_compile_features(rtl_assert PRIVATE c_std_11)
 target_compile_options(rtl_assert PRIVATE -Wall -Wextra -Werror -g -O2)
@@ -125,7 +125,7 @@ add_test(NAME rtl_assert COMMAND rtl_assert)
 set_tests_properties(rtl_assert PROPERTIES TIMEOUT 20)
 
 add_executable(rtl_sidhash t_sidhash.c)
-target_include_directories(rtl_sidhash PRIVATE sidhash ${REACTOS_HOST_SOURCE_ROOT})
+target_include_directories(rtl_sidhash PRIVATE sidhash ${LIBERNT_HOST_SOURCE_ROOT})
 target_compile_features(rtl_sidhash PRIVATE c_std_11)
 target_compile_options(rtl_sidhash PRIVATE -Wall -Wextra -Werror -g -O1 -fno-builtin -fsanitize=address -fno-omit-frame-pointer)
 target_link_options(rtl_sidhash PRIVATE -fsanitize=address)

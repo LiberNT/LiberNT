@@ -13,5 +13,5 @@ set(HOSTWDK_COMPONENTS
     uxtheme vc4kmt vhdmp wddm_bridge wdf01000 win32k winload wlansvc wevtsvc bcmgenet btrfs d3d12_apitest dc21x4 e1000e exfat ext4
     kdnet kd_usbnet lsasrv samsrv secur32 scsiport stornvme usbrndis usbuhci videoprt vmbus rpcrt4 pcmcia fastfat wdfldr syssetup
     winlogon netio sffdisk sffp_sd classpnp pciidex btha2dp vbthhci ufx01000 rdbsslib services setuplib_static mscoree ks userenv hdaudio
-    dbghelp opengl32 rdpserver umpnpmgr portcls wificx kernel32 liberpy hdgfx cdrom parport
+    dbghelp opengl32 rdpserver umpnpmgr csrsrv portcls wificx kernel32 liberpy hdgfx cdrom parport
     cdfs udfs)

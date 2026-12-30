@@ -485,7 +485,7 @@ typedef struct _DXGKRNL_SUBMIT_DMA_BUFFER
     /* ResetFenceIdentities invalidates ownership from older epochs. */
     BOOLEAN                     FenceIdentityOwned;
     ULONG                       FenceIdentityEpoch;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     /* PASSIVE retire worker outcome; failed GPU work must never publish. */
     BOOLEAN                     CleanupAsCompleted;
 #endif
@@ -501,7 +501,7 @@ typedef struct _DXGKRNL_SUBMIT_DMA_BUFFER
     ULONG64                     SignalFenceValue;
     /* Owner of the fence when the packet itself belongs to no device. */
     PDXGKRNL_DEVICE             SignalDevice;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     /* The DMA stream writes the value; retirement retains lifetime only. */
     BOOLEAN                     SignalWrittenByGpu;
 #endif
@@ -1090,7 +1090,7 @@ struct _DXGKRNL_ADAPTER
      */
     DXGK_PERIODIC_INTERRUPT_CORE PeriodicInterruptCore;
     BOOLEAN                     PeriodicInterruptOverflowReported;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     /* Type-11 notifications coalesce by node until the adapter DPC evaluates
      * the GPU-written regular monitored-fence pages. */
     volatile LONG               MonitoredFencePendingNodes;
@@ -1237,6 +1237,7 @@ struct _DXGKRNL_ADAPTER
     LIST_ENTRY                  ChildListHead;
     ULONG                       ChildPdoCount;
     PVOID                       DisplayPowerSettingHandle;
+    volatile LONG               ConsoleDisplayOff;
 
     /*
      * List of DXGKRNL_DEVICE instances created against this adapter.
@@ -1789,7 +1790,7 @@ struct _DXGKRNL_DEVICE
 
     DXGKRNL_GPUVA_UPDATE_QUEUE  GpuVaUpdateQueue;
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     /* Last valid WDDM 2.0 page-fault report for D3DKMTGetDeviceState. */
     KSPIN_LOCK                  PageFaultLock;
     volatile LONG               PageFaultValid;
@@ -1912,14 +1913,14 @@ struct _DXGKRNL_CONTEXT
     UINT                        EngineAffinity;
     volatile LONG               SchedulingPriority;
     volatile LONG               AbsoluteSchedulingPriority;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1300)
     volatile LONG               InProcessSchedulingPriority;
 #endif
 
     /* TRUE when created through D3DKMTCreateContextVirtual. */
     BOOLEAN                     VirtualAddressing;
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     /* Serialized by the context stream worker. A reset invalidates the
      * miniport association even when VidMm retains the same root address. */
     BOOLEAN                     RootPageTablePublished;
@@ -2527,7 +2528,7 @@ typedef struct _DXGKRNL_SYNC_OBJECT
     LIST_ENTRY                  SemaphoreWaitQueue;
     PKEVENT                     CpuNotificationEvent;
     BOOLEAN                     CpuNotificationEventReferenced;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3000)
     /*
      * WDDM 3.0 SignalByKmd CPU notification ownership.  hKmdCpuEvent is
      * supplied by DxgkDdiCreateCpuEvent and remains private to the miniport.
@@ -2561,7 +2562,7 @@ typedef struct _DXGKRNL_SYNC_OBJECT
     /* The storage page whose slot holds the value; NULL when the fence owns a page of its own. */
     PDXGKRNL_FENCE_STORAGE_PAGE FenceStoragePage;
     ULONG                       FenceStorageSlot;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     UINT                        MonitoredEngineAffinity;
     EX_RUNDOWN_REF              MonitoredInterruptRundown;
     ULONG                       MonitoredInterruptSequence;
@@ -3084,7 +3085,7 @@ DxgkYieldKmdTransactionForContextRoom(
     _In_ ULONGLONG Deadline,
     _Inout_ PBOOLEAN TransactionHeld);
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3200)
 NTSTATUS
 DxgkQueryFeatureState(
     _In_opt_ PDXGKRNL_ADAPTER Adapter,
@@ -3999,7 +4000,7 @@ VOID
 DxgkpDereferenceSyncObject(
     _In_ PDXGKRNL_SYNC_OBJECT SyncObj);
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3000)
 NTSTATUS
 APIENTRY
 DxgkCbSignalEvent(
@@ -4137,7 +4138,7 @@ DxgkSyncObjectReferenceTrackedSignal(
     _In_ PDXGKRNL_DEVICE Device,
     _Outptr_ PVOID *Reference);
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
 NTSTATUS
 NTAPI
 DxgkSyncObjectQueryTrackedSignalAddress(
@@ -4312,6 +4313,11 @@ DxgkAcpiEventsStart(
 VOID
 DxgkAcpiEventsStop(
     _In_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
+DxgkpChildFollowDisplayState(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDEVICE_OBJECT Monitor);
 
 /* adapter.c: IRP_MN_QUERY_INTERFACE to the top of the adapter's stack. */
 NTSTATUS
@@ -5034,7 +5040,7 @@ typedef struct _DXGKRNL_TRACK_DMA_ARGS
     D3DKMT_HANDLE                   hSignalSyncObject;
     ULONG64                         SignalFenceValue;
     PDXGKRNL_DEVICE                 SignalDevice;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     /* Borrowed pre-reference while an op16 signal is built. */
     PVOID                           SignalSyncObjectReference;
     BOOLEAN                         SignalWrittenByGpu;
@@ -5466,14 +5472,14 @@ DxgkDeviceSetExecutionState(
     _In_ PDXGKRNL_DEVICE Device,
     _In_ D3DKMT_DEVICEEXECUTION_STATE ExecutionState);
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 VOID
 DxgkDeviceCompleteHungRecovery(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKRNL_DEVICE Device);
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 BOOLEAN
 DxgkDeviceSetDmaFaultExecutionState(
     _In_ PDXGKRNL_DEVICE Device);
@@ -5645,7 +5651,7 @@ NTAPI
 DxgkCancelTrackedDmaBuffer(
     _In_opt_ PDXGKRNL_SUBMIT_DMA_BUFFER Entry);
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 BOOLEAN
 NTAPI
 DxgkFailTrackedDmaBuffer(

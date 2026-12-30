@@ -391,7 +391,13 @@ PopInitializeStandby(VOID);
 
 VOID
 NTAPI
-PopNoteDisplayActivity(VOID);
+PopNoteDisplayActivity(
+    _In_ EXECUTION_STATE Reason);
+
+VOID
+NTAPI
+PopNoteDisplayCallback(
+    _In_opt_ PVOID Callback);
 
 VOID
 NTAPI
