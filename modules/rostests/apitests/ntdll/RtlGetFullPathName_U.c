@@ -298,8 +298,7 @@ START_TEST(RtlGetFullPathName_U)
         Length = RtlGetFullPathName_U(NULL, 0, NULL, &ShortName);
         ok(Length == 0, "Length = %lu\n", Length);
     EndSeh(STATUS_SUCCESS);
-    ok(ShortName == InvalidPointer ||
-        broken(ShortName == NULL) /* Win7 */, "ShortName = %p\n", ShortName);
+    ok(ShortName == NULL, "ShortName = %p\n", ShortName);
 
     StartSeh()
         Length = RtlGetFullPathName_U(L"", 0, NULL, NULL);
@@ -311,8 +310,7 @@ START_TEST(RtlGetFullPathName_U)
         Length = RtlGetFullPathName_U(L"", 0, NULL, &ShortName);
         ok(Length == 0, "Length = %lu\n", Length);
     EndSeh(STATUS_SUCCESS);
-    ok(ShortName == InvalidPointer ||
-        broken(ShortName == NULL) /* Win7 */, "ShortName = %p\n", ShortName);
+    ok(ShortName == NULL, "ShortName = %p\n", ShortName);
 
     StartSeh()
         Length = RtlGetFullPathName_U(L"C:\\test", 0, NULL, NULL);
@@ -325,8 +323,7 @@ START_TEST(RtlGetFullPathName_U)
         Length = RtlGetFullPathName_U(FileName, 0, NULL, &ShortName);
         ok(Length == sizeof(L"C:\\test"), "Length = %lu\n", Length);
     EndSeh(STATUS_SUCCESS);
-    ok(ShortName == InvalidPointer ||
-        broken(ShortName == NULL) /* Win7 */, "ShortName = %p\n", ShortName);
+    ok(ShortName == NULL, "ShortName = %p\n", ShortName);
 
     /* Check the actual functionality with different paths */
     RunTestCases();

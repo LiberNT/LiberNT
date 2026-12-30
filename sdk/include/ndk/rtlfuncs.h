@@ -3449,6 +3449,11 @@ RtlDoesFileExists_U(
 );
 
 NTSYSAPI
+BOOLEAN
+NTAPI
+RtlAreLongPathsEnabled(VOID);
+
+NTSYSAPI
 RTL_PATH_TYPE
 NTAPI
 RtlDetermineDosPathNameType_U(
@@ -3515,7 +3520,7 @@ RtlNtPathNameToDosPathName(
     _In_ ULONG Flags,
     _Inout_ PRTL_UNICODE_STRING_BUFFER Path,
     _Out_opt_ PULONG PathType,
-    _Out_opt_ PULONG Unknown
+    _Inout_opt_ PWSTR *FilePart
 );
 
 

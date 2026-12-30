@@ -6084,7 +6084,7 @@ NTSTATUS NTAPI ChpeAutoRtlNormalizeString(ULONG a0, PCWSTR a1, LONG a2, PWSTR a3
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlNormalizeString), __typeof__(&RtlNormalizeString)), "RtlNormalizeString bridge signature mismatch");
 
-NTSTATUS NTAPI ChpeAutoRtlNtPathNameToDosPathName(ULONG a0, PRTL_UNICODE_STRING_BUFFER a1, PULONG a2, PULONG a3)
+NTSTATUS NTAPI ChpeAutoRtlNtPathNameToDosPathName(ULONG a0, PRTL_UNICODE_STRING_BUFFER a1, PULONG a2, PWSTR *a3)
 {
     return RtlNtPathNameToDosPathName(a0, a1, a2, a3);
 }
