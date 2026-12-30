@@ -9,9 +9,12 @@ list(APPEND SOURCE
     chipset/ati.c
     chipset/cmd.c
     chipset/intel.c
-    chipset/pata_generic.c
+    chipset/pata_channel.c
+    chipset/pata_controller.c
     chipset/pata_hw.c
     chipset/pata_io.c
+    chipset/pata_mode.c
+    chipset/pata_timing.c
     chipset/pctech.c
     chipset/sil680.c
     chipset/svw_pata.c
@@ -20,12 +23,19 @@ list(APPEND SOURCE
     chipset/via.c
     acpi.c
     ahci.h
+    chanops.c
+    channel.c
+    channelid.c
+    channelif.c
+    channelres.c
+    channels.h
+    children.c
+    controller.c
+    controllerpci.c
     debug.h
-    fdo.c
     miniport.c
     pciidex.c
     pciidex.h
-    pdo.c
     power.c)
 
 # PowerPC PReP machines also wire PATA channels to ISA legacy ports.

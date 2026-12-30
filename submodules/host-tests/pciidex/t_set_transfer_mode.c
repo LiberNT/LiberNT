@@ -5,7 +5,7 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "drivers/storage/ide/pciidex/fdo.c"
+#include "drivers/storage/ide/pciidex/chanops.c"
 #include <hostrt.h>
 
 ULONG InitSafeBootMode;
