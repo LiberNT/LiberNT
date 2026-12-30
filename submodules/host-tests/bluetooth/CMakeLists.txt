@@ -23,5 +23,6 @@ host_c_test(NAME bluetooth.scan_removal SOURCE t_scan_removal.cpp COMPONENT syst
     DEFINES _ATL_NO_EXCEPTIONS)
 host_c_test(NAME bluetooth.gatt SOURCE t_gatt.c COMPONENT bthmini)
 host_c_test(NAME bluetooth.sdp_one_channel SOURCE t_sdp_one_channel.c COMPONENT bthmini)
+host_c_test(NAME bluetooth.comport_cleanup_order SOURCE t_comport_cleanup_order.c COMPONENT bthmini)
 host_c_test(NAME bluetooth.authremove SOURCE t_authremove.c COMPONENT bluetoothapis)
 host_c_test(NAME bluetooth.device_info SOURCE t_device_info.c COMPONENT bluetoothapis)
