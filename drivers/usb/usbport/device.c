@@ -2631,6 +2631,8 @@ USBPORT_HandleSelectInterface(IN PDEVICE_OBJECT FdoDevice,
                 PipeHandle += 1;
             }
         }
+
+        ExFreePoolWithTag(InterfaceHandle, USB_PORT_TAG);
     }
 
     iHandle = 0;
@@ -2650,9 +2652,6 @@ USBPORT_HandleSelectInterface(IN PDEVICE_OBJECT FdoDevice,
     }
     else
     {
-        if (InterfaceHandle)
-            ExFreePoolWithTag(InterfaceHandle, USB_PORT_TAG);
-
         Interface->InterfaceHandle = iHandle;
 
         InsertTailList(&ConfigurationHandle->InterfaceHandleList,

@@ -13,4 +13,4 @@
 #include <rtl.h>
 VOID NTAPI KeBugCheckEx(ULONG, ULONG_PTR, ULONG_PTR, ULONG_PTR, ULONG_PTR);
 #include "sdk/lib/rtl/rbtree.c"
-#include "sdk/lib/rtl/bitmap.c"
+#include "sdk/lib/rtl/bitset.c"

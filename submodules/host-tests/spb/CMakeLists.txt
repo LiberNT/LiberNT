@@ -3,7 +3,7 @@
 # PURPOSE:     SPB controller driver host regression tests
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-set(TEGRAI2C_SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/base/tegrai2c/tegrai2c.c)
+set(TEGRAI2C_SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/drivers/base/tegrai2c/tegrai2c.c)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/tegrai2c_packet_defines.h SOURCE ${TEGRAI2C_SOURCE}
     BLOCKS "#define TEGRAI2C_SIZE" "#define TEGRAI2C_ACPI_I2C_LENGTH")
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/tegrai2c_packet_types.h SOURCE ${TEGRAI2C_SOURCE}

@@ -8,4 +8,4 @@ add_library(twinapi_appcore MODULE
 set_target_properties(twinapi_appcore PROPERTIES OUTPUT_NAME "twinapi.appcore")
 set_module_type(twinapi_appcore win32dll ENTRYPOINT DllMain 12)
 add_importlibs(twinapi_appcore kernel32)
-add_cd_file(TARGET twinapi_appcore DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET twinapi_appcore DESTINATION libernt/system32 FOR all)

@@ -13,6 +13,7 @@ extern void func_comp(void);
 extern void func_dbgprint(void);
 extern void func_doskey(void);
 extern void func_comp_oem_case(void);
+extern void func_comp_quoted_switches(void);
 extern void func_eventmanifest(void);
 extern void func_fc(void);
 extern void func_fc_text_boundaries(void);
@@ -68,6 +69,7 @@ const struct test winetest_testlist[] =
     { "dbgprint", func_dbgprint },
     { "doskey", func_doskey },
     { "comp_oem_case", func_comp_oem_case },
+    { "comp_quoted_switches", func_comp_quoted_switches },
     { "eventmanifest", func_eventmanifest },
     { "fc", func_fc },
     { "fc_text_boundaries", func_fc_text_boundaries },

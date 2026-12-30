@@ -1,9 +1,9 @@
 
-include(${REACTOS_SOURCE_DIR}/sdk/lib/drivers/softgpu/softgpu.cmake)
+include(${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/softgpu/softgpu.cmake)
 spec2def(qemuvga.sys ${SOFTGPU_ENGINE_SPEC} ADD_IMPORTLIB)
 
-remove_definitions(-D_WIN32_WINNT=${REACTOS_TARGET_NT})
-remove_definitions(-DWINVER=${REACTOS_TARGET_NT})
+remove_definitions(-D_WIN32_WINNT=${LIBERNT_TARGET_NT})
+remove_definitions(-DWINVER=${LIBERNT_TARGET_NT})
 add_definitions(-D_WIN32_WINNT=0x0603 -DWINVER=0x0603)
 add_definitions(-DNTDDI_VERSION=0x06030000)
 
@@ -18,5 +18,5 @@ add_library(qemuvga MODULE
 set_module_type(qemuvga kernelmodedriver)
 target_link_libraries(qemuvga softgpu_engine displib)
 add_importlibs(qemuvga ntoskrnl hal)
-add_cd_file(TARGET qemuvga DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET qemuvga DESTINATION libernt/system32/drivers FOR all)
 add_driver_inf(qemuvga qemuvga.inf)

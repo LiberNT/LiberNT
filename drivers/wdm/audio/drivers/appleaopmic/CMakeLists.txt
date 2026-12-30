@@ -22,5 +22,5 @@ add_library(appleaopmic MODULE
 set_module_type(appleaopmic kernelmodedriver)
 target_link_libraries(appleaopmic applertkit fdtdrv libcntpr ${PSEH_LIB})
 add_importlibs(appleaopmic ntoskrnl hal portcls)
-add_cd_file(TARGET appleaopmic DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET appleaopmic DESTINATION libernt/system32/drivers FOR all)
 add_driver_inf(appleaopmic appleaopmic.inf)

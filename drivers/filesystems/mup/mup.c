@@ -51,8 +51,8 @@ PDRIVER_DISPATCH MupDispatchTable[IRP_MJ_MAXIMUM_FUNCTION + 1];
 NTSTATUS MupOrderedErrorList[] = { STATUS_UNSUCCESSFUL,
                                    STATUS_INVALID_PARAMETER,
                                    STATUS_REDIRECTOR_NOT_STARTED,
-                                   STATUS_BAD_NETWORK_NAME,
-                                   STATUS_BAD_NETWORK_PATH, 0 };
+                                   STATUS_BAD_NETWORK_PATH,
+                                   STATUS_BAD_NETWORK_NAME, 0 };
 
 /* FUNCTIONS ****************************************************************/
 
@@ -149,11 +149,8 @@ MuppIsDfsEnabled(VOID)
 VOID
 MupCalculateTimeout(PLARGE_INTEGER EntryTime)
 {
-    LARGE_INTEGER CurrentTime;
-
     /* Just get now + our allowed timeout */
-    KeQuerySystemTime(&CurrentTime);
-    EntryTime->QuadPart = CurrentTime.QuadPart + MupKnownPrefixTimeout.QuadPart;
+    EntryTime->QuadPart = KeQueryInterruptTime() + MupKnownPrefixTimeout.QuadPart;
 }
 
 PMUP_CCB
@@ -298,6 +295,7 @@ MupAllocateMasterQueryContext(VOID)
     InitializeListHead(&MasterQueryContext->QueryPathList);
     InitializeListHead(&MasterQueryContext->MQCListEntry);
     ExInitializeResourceLite(&MasterQueryContext->QueryPathListLock);
+    KeInitializeEvent(&MasterQueryContext->QueryAnswered, SynchronizationEvent, FALSE);
 
     return MasterQueryContext;
 }
@@ -493,7 +491,7 @@ MupRemoveKnownPrefixEntry(PMUP_PFX Prefix)
 }
 
 VOID
-MupInvalidatePrefixTable(VOID)
+MupInvalidateProviderPrefixes(PMUP_UNC UncProvider)
 {
     PMUP_PFX Prefix;
     PLIST_ENTRY Entry, NextEntry;
@@ -507,8 +505,8 @@ MupInvalidatePrefixTable(VOID)
         NextEntry = Entry->Flink;
         Prefix = CONTAINING_RECORD(Entry, MUP_PFX, PrefixListEntry);
 
-        /* And remove any entry in it */
-        if (Prefix->InTable)
+        /* And remove any entry this provider claimed */
+        if (Prefix->InTable && Prefix->UncProvider == UncProvider)
         {
             MupRemoveKnownPrefixEntry(Prefix);
         }
@@ -2029,7 +2027,15 @@ MupDereferenceMasterQueryContext(PMUP_MQC MasterQueryContext)
     BOOLEAN KeepExtraRef;
 
     ExAcquireResourceExclusiveLite(&MupGlobalLock, TRUE);
+    ASSERT(MasterQueryContext->NodeReferences > 0);
     --MasterQueryContext->NodeReferences;
+    /* The last reference is the cancel routine's: take it back, or leave the end to the cancel that is running */
+    if (MasterQueryContext->NodeReferences == 1 && MasterQueryContext->CancelReferenced &&
+        IoSetCancelRoutine(MasterQueryContext->Irp, NULL) != NULL)
+    {
+        MasterQueryContext->CancelReferenced = FALSE;
+        --MasterQueryContext->NodeReferences;
+    }
     References = MasterQueryContext->NodeReferences;
     ExReleaseResourceLite(&MupGlobalLock);
 
@@ -2082,7 +2088,7 @@ MupDereferenceMasterQueryContext(PMUP_MQC MasterQueryContext)
     ExReleaseResourceLite(&MupPrefixTableLock);
 
     /* Return the highest failed status we had */
-    Status = MasterQueryContext->LatestStatus;
+    Status = MasterQueryContext->Cancelled ? STATUS_CANCELLED : MasterQueryContext->LatestStatus;
 
 Complete:
     /* In finally, complete the IRP for real! */
@@ -2093,6 +2099,72 @@ Complete:
     MupFreeMasterQueryContext(MasterQueryContext);
 
     return Status;
+}
+
+static
+VOID
+NTAPI
+MupCancelQueries(
+    _In_ PVOID Context)
+{
+    PMUP_MQC MasterQueryContext = Context;
+    PQUERY_PATH_CONTEXT QueryContext;
+    PLIST_ENTRY Entry;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+
+    FsRtlEnterFileSystem();
+    ExAcquireResourceExclusiveLite(&MasterQueryContext->QueryPathListLock, TRUE);
+    ASSERT(!MasterQueryContext->Cancelled);
+    MasterQueryContext->Cancelled = TRUE;
+
+    /* A query on the list cannot be freed while the lock is held, except by its own cancel, which ends on this thread */
+    Entry = MasterQueryContext->QueryPathList.Flink;
+    while (Entry != &MasterQueryContext->QueryPathList)
+    {
+        QueryContext = CONTAINING_RECORD(Entry, QUERY_PATH_CONTEXT, QueryPathListEntry);
+        if (QueryContext->Cancelled)
+        {
+            Entry = Entry->Flink;
+            continue;
+        }
+        QueryContext->Cancelled = TRUE;
+        IoCancelIrp(QueryContext->Irp);
+        Entry = MasterQueryContext->QueryPathList.Flink;
+    }
+    ExReleaseResourceLite(&MasterQueryContext->QueryPathListLock);
+
+    ExAcquireResourceExclusiveLite(&MupGlobalLock, TRUE);
+    ASSERT(MasterQueryContext->CancelReferenced);
+    MasterQueryContext->CancelReferenced = FALSE;
+    ExReleaseResourceLite(&MupGlobalLock);
+    MupDereferenceMasterQueryContext(MasterQueryContext);
+    FsRtlExitFileSystem();
+}
+
+static
+VOID
+NTAPI
+MupCancelCreate(
+    _Inout_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp)
+{
+    PMUP_MQC MasterQueryContext = Irp->Tail.Overlay.DriverContext[0];
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    ASSERT(MasterQueryContext->Irp == Irp);
+
+    IoReleaseCancelSpinLock(Irp->CancelIrql);
+
+    if (KeGetCurrentIrql() > APC_LEVEL)
+    {
+        ExInitializeWorkItem(&MasterQueryContext->CancelWork, MupCancelQueries, MasterQueryContext);
+        ExQueueWorkItem(&MasterQueryContext->CancelWork, CriticalWorkQueue);
+        return;
+    }
+
+    MupCancelQueries(MasterQueryContext);
 }
 
 NTSTATUS
@@ -2125,52 +2197,7 @@ QueryPathCompletionRoutine(PDEVICE_OBJECT DeviceObject,
     {
         Prefix = MasterQueryContext->Prefix;
 
-        /* Check if we already found a provider from a previous iteration */
-        if (MasterQueryContext->LatestProvider != NULL)
-        {
-           /* If the current provider has a lower priority (ie, a greater order), then, bailout and keep previous one */
-            if (QueryContext->UncProvider->ProviderOrder >= MasterQueryContext->LatestProvider->ProviderOrder)
-            {
-                MupDereferenceUncProvider(QueryContext->UncProvider);
-                goto Cleanup;
-            }
-
-            /* Otherwise, if the prefix was in the prefix table, just drop it:
-             * we have a provider which supersedes the accepted prefix, so leave
-             * room for the new prefix/provider
-             */
-            ExAcquireResourceExclusiveLite(&MupPrefixTableLock, TRUE);
-            if (Prefix->InTable)
-            {
-                RtlRemoveUnicodePrefix(&MupPrefixTable, &Prefix->PrefixTableEntry);
-                RemoveEntryList(&Prefix->PrefixListEntry);
-                Prefix->InTable = FALSE;
-            }
-            ExReleaseResourceLite(&MupPrefixTableLock);
-
-            Prefix->KeepExtraRef = FALSE;
-
-            /* Release data associated with the current prefix, if any
-             * We'll renew them with the new accepted prefix
-             */
-            if (Prefix->AcceptedPrefix.Length != 0 && Prefix->AcceptedPrefix.Buffer != NULL)
-            {
-                ExFreePoolWithTag(Prefix->AcceptedPrefix.Buffer, TAG_MUP);
-                Prefix->AcceptedPrefix.MaximumLength = 0;
-                Prefix->AcceptedPrefix.Length = 0;
-                Prefix->AcceptedPrefix.Buffer = NULL;
-                Prefix->ExternalAlloc = FALSE;
-            }
-
-            /* If there was also a provider, drop it, the new one
-             * is different
-             */
-            if (Prefix->UncProvider != NULL)
-            {
-                MupDereferenceUncProvider(Prefix->UncProvider);
-                Prefix->UncProvider = NULL;
-            }
-        }
+        ASSERT(MasterQueryContext->LatestProvider == NULL);
 
         /* Now, set our information about the provider that accepted the prefix */
         MasterQueryContext->LatestProvider = QueryContext->UncProvider;
@@ -2273,12 +2300,12 @@ QueryPathCompletionRoutine(PDEVICE_OBJECT DeviceObject,
         }
     }
 
-Cleanup:
     ExFreePoolWithTag(QueryResponse, TAG_MUP);
     ExFreePoolWithTag(QueryContext, TAG_MUP);
     IoFreeIrp(Irp);
 
     ExReleaseResourceLite(&MasterQueryContext->QueryPathListLock);
+    KeSetEvent(&MasterQueryContext->QueryAnswered, IO_NO_INCREMENT, FALSE);
     MupDereferenceMasterQueryContext(MasterQueryContext);
 
     return STATUS_MORE_PROCESSING_REQUIRED;
@@ -2337,12 +2364,11 @@ CreateRedirectedFile(PIRP Irp,
     PLIST_ENTRY Entry;
     PMUP_UNC UncProvider;
     PIO_STACK_LOCATION Stack;
-    LARGE_INTEGER CurrentTime;
     PMUP_MQC MasterQueryContext;
     PQUERY_PATH_CONTEXT QueryContext;
     PQUERY_PATH_REQUEST QueryPathRequest;
     PUNICODE_PREFIX_TABLE_ENTRY TableEntry;
-    BOOLEAN Locked, Referenced, BreakOnFirst;
+    BOOLEAN Locked, Referenced, Claimed;
 
     /* We cannot open a file without a name */
     if (FileObject->FileName.Length == 0)
@@ -2364,7 +2390,7 @@ CreateRedirectedFile(PIRP Irp,
     DPRINT("Request for opening: %wZ\n", &FileObject->FileName);
 
     Referenced = FALSE;
-    BreakOnFirst = TRUE;
+    Claimed = FALSE;
     Status = STATUS_BAD_NETWORK_PATH;
 
     ExAcquireResourceExclusiveLite(&MupPrefixTableLock, TRUE);
@@ -2377,11 +2403,9 @@ CreateRedirectedFile(PIRP Irp,
         DPRINT("Matching prefix found: %wZ\n", &Prefix->AcceptedPrefix);
 
         /* If so, check whether the prefix is still valid */
-        KeQuerySystemTime(&CurrentTime);
-        if (Prefix->ValidityTimeout.QuadPart < CurrentTime.QuadPart)
+        if (Prefix->ValidityTimeout.QuadPart > (LONGLONG)KeQueryInterruptTime() && Prefix->UncProvider->Registered)
         {
-            /* It is: so, update its validity period and reroute file opening */
-            MupCalculateTimeout(&Prefix->ValidityTimeout);
+            /* It is: so, reroute file opening */
             Status = MupRerouteOpen(FileObject, Prefix->UncProvider);
             ExReleaseResourceLite(&MupPrefixTableLock);
 
@@ -2396,7 +2420,7 @@ CreateRedirectedFile(PIRP Irp,
             return Status;
         }
 
-        /* When here, we found a matching prefix, but expired, remove it from the table
+        /* When here, we found a matching prefix, but expired or left by its provider, remove it from the table
          * We'll redo a full search
          */
         if (Prefix->InTable)
@@ -2491,14 +2515,24 @@ CreateRedirectedFile(PIRP Irp,
         ExAcquireResourceExclusiveLite(&MupGlobalLock, TRUE);
         InsertTailList(&MupMasterQueryList, &MasterQueryContext->MQCListEntry);
         InterlockedIncrement(&Prefix->NodeReferences);
+        MasterQueryContext->Cancelled = FALSE;
+        MasterQueryContext->CancelReferenced = TRUE;
+        InterlockedIncrement(&MasterQueryContext->NodeReferences);
         ExReleaseResourceLite(&MupGlobalLock);
+
+        Irp->Tail.Overlay.DriverContext[0] = MasterQueryContext;
+        IoSetCancelRoutine(Irp, MupCancelCreate);
+        if (Irp->Cancel && IoSetCancelRoutine(Irp, NULL) != NULL)
+        {
+            MupCancelQueries(MasterQueryContext);
+        }
 
         _SEH2_TRY
         {
             ExAcquireResourceExclusiveLite(&MupGlobalLock, TRUE);
             Locked = TRUE;
 
-            /* Now, we will browse all the providers we know, to ask for their accepted prefix regarding the path */
+            /* Ask the providers for their accepted prefix one after another, in ProviderOrder, until one claims the path */
             for (Entry = MupProviderList.Flink; Entry != &MupProviderList; Entry = Entry->Flink)
             {
                 UncProvider = CONTAINING_RECORD(Entry, MUP_UNC, ProviderListEntry);
@@ -2599,20 +2633,32 @@ CreateRedirectedFile(PIRP Irp,
                     QueryIrp->RequestorMode = KernelMode;
                     QueryContext->UncProvider = UncProvider;
                     QueryContext->Irp = QueryIrp;
+                    QueryContext->Cancelled = FALSE;
+
+                    ExAcquireResourceExclusiveLite(&MasterQueryContext->QueryPathListLock, TRUE);
+                    if (MasterQueryContext->Cancelled)
+                    {
+                        ExReleaseResourceLite(&MasterQueryContext->QueryPathListLock);
+                        IoFreeIrp(QueryIrp);
+                        ExFreePoolWithTag(QueryContext, TAG_MUP);
+                        ExFreePoolWithTag(QueryPathRequest, TAG_MUP);
+                        _SEH2_LEAVE;
+                    }
 
                     ExAcquireResourceExclusiveLite(&MupGlobalLock, TRUE);
                     InterlockedIncrement(&UncProvider->NodeReferences);
                     InterlockedIncrement(&MasterQueryContext->NodeReferences);
                     ExReleaseResourceLite(&MupGlobalLock);
 
-                    ExAcquireResourceExclusiveLite(&MasterQueryContext->QueryPathListLock, TRUE);
                     InsertTailList(&MasterQueryContext->QueryPathList, &QueryContext->QueryPathListEntry);
                     ExReleaseResourceLite(&MasterQueryContext->QueryPathListLock);
 
                     /* Query the provider !*/
                     DPRINT("Requesting UNC provider: %wZ\n", &UncProvider->DeviceName);
                     DPRINT("Calling: %wZ\n", &UncProvider->DeviceObject->DriverObject->DriverName);
-                    Status = IoCallDriver(UncProvider->DeviceObject, QueryIrp);
+                    IoCallDriver(UncProvider->DeviceObject, QueryIrp);
+                    KeWaitForSingleObject(&MasterQueryContext->QueryAnswered, Executive, KernelMode, FALSE, NULL);
+                    Claimed = (MasterQueryContext->LatestProvider != NULL);
                 }
 
                 ExAcquireResourceExclusiveLite(&MupGlobalLock, TRUE);
@@ -2622,13 +2668,10 @@ CreateRedirectedFile(PIRP Irp,
                 MupDereferenceUncProvider(UncProvider);
                 Referenced = FALSE;
 
-                /* If query went fine on the first request, just break and leave */
-                if (BreakOnFirst && Status == STATUS_SUCCESS)
+                if (Claimed)
                 {
                     break;
                 }
-
-                BreakOnFirst = FALSE;
             }
         }
         _SEH2_FINALLY
@@ -2774,6 +2817,8 @@ MupCloseUncProvider(PMUP_UNC UncProvider)
         UncProvider->NodeStatus = NODE_STATUS_CLEANUP;
         UncProvider->Registered = FALSE;
         ExReleaseResourceLite(&MupGlobalLock);
+
+        MupInvalidateProviderPrefixes(UncProvider);
 
         if (UncProvider->FileObject != NULL)
         {

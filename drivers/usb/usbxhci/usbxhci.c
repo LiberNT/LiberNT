@@ -83,6 +83,7 @@ static inline BOOLEAN XHCI_IsLockIrql(VOID)
 #define XHCI_ENDPOINT_INTERVAL_MAX 15
 #define XHCI_ISOCH_BINTERVAL_MAX 16
 #define XHCI_FRAME_INTERVAL 3
+#define XHCI_FRAME_INTERVAL_MAX 10
 #ifndef VERBOSE_SHARED_IRQ
 #define VERBOSE_SHARED_IRQ 0
 #endif
@@ -6210,8 +6211,9 @@ XHCI_CalculateEndpointInterval(
         else
             Microframes = (Period ? Period : 1) * 8;
 
-        while (Microframes > (1u << Interval) &&
-               Interval < XHCI_ENDPOINT_INTERVAL_MAX)
+        Interval = XHCI_FRAME_INTERVAL;
+        while (Interval < XHCI_FRAME_INTERVAL_MAX &&
+               (2u << Interval) <= Microframes)
         {
             Interval++;
         }

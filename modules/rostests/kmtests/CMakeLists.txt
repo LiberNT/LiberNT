@@ -1,7 +1,7 @@
 
 include_directories(
     include
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/drivers)
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/drivers)
 
 #
 # subdirectories containing special-purpose drivers
@@ -581,35 +581,35 @@ list(APPEND KMTEST_DRV_SOURCE
     win32ss/CddDisplay.c
     ${COMMON_SOURCE}
 
-    ${REACTOS_SOURCE_DIR}/drivers/bus/acpi/cmos_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/input/i8042prt/hook_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/input/i8042prt/sync_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/gpuva_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/adapter_map_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/adapter_start_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/child_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/fence_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/node_stats_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/dma_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/residency_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/paging_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/feature_query_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/display_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/object_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/keyedmutex_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/device_work_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/present_queue_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/submit_reservation_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/context_sync_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/sync_wait_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/tracked_work_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/vidmm_worker_drain_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/host_aperture_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgmms2/context_stream_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/sharedpower_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgmms2/scheduler_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgmms2/timeline_core.c
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgmms2/vidmm_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/bus/acpi/cmos_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/input/i8042prt/hook_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/input/i8042prt/sync_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/gpuva_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/adapter_map_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/adapter_start_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/child_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/fence_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/node_stats_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/dma_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/residency_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/paging_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/feature_query_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/display_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/object_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/keyedmutex_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/device_work_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/present_queue_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/submit_reservation_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/context_sync_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/sync_wait_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/tracked_work_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/vidmm_worker_drain_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/host_aperture_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgmms2/context_stream_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl/sharedpower_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgmms2/scheduler_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgmms2/timeline_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgmms2/vidmm_core.c
     kmtest_drv/kmtest_drv.rc)
 
 list(APPEND KMTEST_DRV_SOURCE
@@ -713,12 +713,12 @@ endif()
 
 add_library(kmtest_drv MODULE ${KMTEST_DRV_SOURCE})
 target_include_directories(kmtest_drv PRIVATE
-    ${REACTOS_SOURCE_DIR}/drivers/bus/acpi
-    ${REACTOS_SOURCE_DIR}/drivers/input/i8042prt
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl
-    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgmms2
-    ${REACTOS_SOURCE_DIR}/sdk/lib/drivers/softgpu
-    ${REACTOS_SOURCE_DIR}/sdk/lib/drivers/arblib)
+    ${LIBERNT_SOURCE_DIR}/drivers/bus/acpi
+    ${LIBERNT_SOURCE_DIR}/drivers/input/i8042prt
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgkrnl
+    ${LIBERNT_SOURCE_DIR}/drivers/directx/dxgmms2
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/softgpu
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/arblib)
 if(KMTEST_DXGK_WDDM_ABI)
     target_compile_definitions(kmtest_drv PRIVATE
         KMT_DXGK_WDDM_ABI)
@@ -786,17 +786,17 @@ add_dependencies(kmtest_drv bugcodes xdk)
 if(ARCH STREQUAL "arm64")
     add_dependencies(kmtest_drv asm)
 endif()
-target_compile_definitions(kmtest_drv PRIVATE KMT_KERNEL_MODE NTDDI_VERSION=${REACTOS_TARGET_NTDDI})
+target_compile_definitions(kmtest_drv PRIVATE KMT_KERNEL_MODE NTDDI_VERSION=${LIBERNT_TARGET_NTDDI})
 #add_pch(kmtest_drv include/kmt_test.h)
 add_rostests_file(TARGET kmtest_drv)
 
 add_library(kmtest_printf
     kmtest_drv/printf_stubs.c
-    ${REACTOS_SOURCE_DIR}/sdk/lib/crt/string/strnlen.c
-    ${REACTOS_SOURCE_DIR}/sdk/lib/crt/string/wcsnlen.c
-    ${REACTOS_SOURCE_DIR}/sdk/lib/crt/printf/streamout.c)
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/string/strnlen.c
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/string/wcsnlen.c
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/printf/streamout.c)
 target_compile_definitions(kmtest_printf PRIVATE _LIBCNT_ _USER32_WSPRINTF wctomb=KmtWcToMb)
-target_include_directories(kmtest_printf PRIVATE ${REACTOS_SOURCE_DIR}/sdk/lib/crt/include)
+target_include_directories(kmtest_printf PRIVATE ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/include)
 
 #
 # kmtest.exe loader application
@@ -881,6 +881,7 @@ list(APPEND KMTEST_SOURCE
     ntos_io/IoErrorLogEntry_user.c
     ntos_io/IoInterfaceOrder_user.c
     ntos_etw/EtwWriteIrql_user.c
+    ntos_io/IoCancelOpen_user.c
     ntos_io/IoMessageRestart_user.c
     ntos_io/IoPciOrphanPdo_user.c
     ntos_io/IoRemovalPolicy_user.c
@@ -942,7 +943,7 @@ target_link_libraries(kmtest ${PSEH_LIB})
 # kmtest/filter.c resolves fltlib.dll at runtime so kmtest still starts on
 # NT 5.x systems without Filter Manager.
 add_importlibs(kmtest netapi32 advapi32 ws2_32 setupapi newdev cfgmgr32 fwpuclnt user32 msvcrt kernel32 ntdll)
-target_compile_definitions(kmtest PRIVATE KMT_USER_MODE NTDDI_VERSION=${REACTOS_TARGET_NTDDI})
+target_compile_definitions(kmtest PRIVATE KMT_USER_MODE NTDDI_VERSION=${LIBERNT_TARGET_NTDDI})
 #add_pch(kmtest include/kmt_test.h)
 add_rostests_file(TARGET kmtest)
 configure_file(ntos_po/kmtest_pofx.inf kmtest_pofx.inf COPYONLY)
@@ -997,6 +998,7 @@ add_dependencies(kmtest_drivers
     dispclass_drv
     iofilterrequirements_drv
     iocreatefile_drv
+    iocancelopen_drv
     iodeviceobject_drv
     iohelper_drv
     ioi8042startinformation_drv

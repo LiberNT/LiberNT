@@ -22,6 +22,7 @@ typedef struct _IOP_CANCEL_FILTER
     PEPROCESS Process;
     BOOLEAN SynchronousOnly;
     BOOLEAN Retry;
+    BOOLEAN OpensOnly;
 } IOP_CANCEL_FILTER, *PIOP_CANCEL_FILTER;
 
 /* PRIVATE FUNCTIONS **********************************************************/
@@ -44,6 +45,7 @@ IopIrpMatchesFilter(
     if (Filter->Thread != NULL && Irp->Tail.Overlay.Thread != Filter->Thread) return FALSE;
     if (Filter->Process != NULL && PsGetThreadProcess(Irp->Tail.Overlay.Thread) != Filter->Process) return FALSE;
     if (Filter->SynchronousOnly && !IsIrpSynchronous(Irp, Irp->Tail.Overlay.OriginalFileObject)) return FALSE;
+    if (Filter->OpensOnly && !IopIsOpenIrp(Irp)) return FALSE;
     return TRUE;
 }
 
@@ -244,6 +246,21 @@ IoCancelThreadIo(
 
         Attempts = 0;
     }
+}
+
+/* An open waits in the kernel, where a thread told to end cannot run its exit */
+VOID
+NTAPI
+IoCancelThreadOpens(
+    _In_ PETHREAD Thread)
+{
+    IOP_CANCEL_FILTER Filter = { NULL, NULL, NULL, NULL, FALSE, FALSE, TRUE };
+
+    PAGED_CODE();
+
+    ASSERT(PsIsThreadTerminating(Thread));
+
+    IopCancelListIrps(&Thread->IrpList, &Thread->IrpListLock, &Filter);
 }
 
 VOID

@@ -3,7 +3,7 @@
 # PURPOSE:     RDP server session broker host tests
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-set(source "${REACTOS_HOST_SOURCE_ROOT}/base/services/rdpserver/broker.c")
+set(source "${LIBERNT_HOST_SOURCE_ROOT}/base/services/rdpserver/broker.c")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
 file(READ "${source}" implementation)
 string(FIND "${implementation}" "static DWORD ConnectSessionTo(" first)

@@ -11,6 +11,7 @@ DBG_DEFAULT_CHANNEL(UserObj);
 
 //int usedHandles=0;
 PUSER_HANDLE_TABLE gHandleTable = NULL;
+ULONG gUserProcessHandleQuota = USER_PROCESS_HANDLE_QUOTA_DEFAULT;
 
 /* Forward declarations */
 _Success_(return!=NULL)
@@ -186,6 +187,43 @@ void FreeProcMarkObject(
 }
 
 _Success_(return!=NULL)
+static PVOID AllocOwnedObject(
+    _In_ PDESKTOP pDesk,
+    _In_ PTHREADINFO pti,
+    _In_ SIZE_T Size,
+    _Out_ PVOID* HandleOwner)
+{
+    PVOID Object;
+
+    UNREFERENCED_PARAMETER(pDesk);
+
+    ASSERT(Size > sizeof(HEAD));
+    ASSERT(pti != NULL);
+
+    Object = UserHeapAlloc(Size);
+    if (!Object)
+        return NULL;
+
+    RtlZeroMemory(Object, Size);
+
+    IntReferenceThreadInfo(pti);
+    *HandleOwner = pti;
+    pti->ppi->UserHandleCount++;
+
+    return Object;
+}
+
+static void ReleaseObjectOwner(
+    _In_ PTHREADINFO pti)
+{
+    ASSERT(pti != NULL);
+    ASSERT(pti->ppi->UserHandleCount > 0);
+
+    pti->ppi->UserHandleCount--;
+    IntDereferenceThreadInfo(pti);
+}
+
+_Success_(return!=NULL)
 static PVOID AllocSysObject(
     _In_ PDESKTOP pDesk,
     _In_ PTHREADINFO pti,
@@ -259,7 +297,7 @@ static const struct
     { AllocDeskThreadObject,    co_UserDestroyWindow,       FreeDeskThreadObject }, /* TYPE_WINDOW */
     { AllocDeskProcObject,      UserDestroyMenuObject,      FreeDeskProcObject },   /* TYPE_MENU */
     { AllocProcMarkObject,      IntDestroyCurIconObject,    FreeCurIconObject },    /* TYPE_CURSOR */
-    { AllocSysObject,           /*UserSetWindowPosCleanup*/NULL, FreeSysObject },   /* TYPE_SETWINDOWPOS */
+    { AllocOwnedObject,         UserDestroySetWindowPos,    UserFreeSetWindowPos }, /* TYPE_SETWINDOWPOS */
     { AllocDeskThreadObject,    IntRemoveHook,              FreeDeskThreadObject }, /* TYPE_HOOK */
     { AllocSysObjectCB,         /*UserClipDataCleanup*/NULL,FreeSysObjectCB },      /* TYPE_CLIPDATA */
     { AllocDeskProcObject,      DestroyCallProc,            FreeDeskProcObject },   /* TYPE_CALLPROC */
@@ -271,7 +309,7 @@ static const struct
     { AllocSysObject,           /*UserKbdLayoutCleanup*/NULL,FreeSysObject },       /* TYPE_KBDLAYOUT */
     { AllocSysObject,           /*UserKbdFileCleanup*/NULL, FreeSysObject },        /* TYPE_KBDFILE */
     { AllocThreadObject,        IntRemoveEvent,             FreeThreadObject },     /* TYPE_WINEVENTHOOK */
-    { AllocSysObject,           /*UserTimerCleanup*/NULL,   FreeSysObject },        /* TYPE_TIMER */
+    { AllocOwnedObject,         UserDestroyTimer,           FreeSysObject },        /* TYPE_TIMER */
     { AllocInputContextObject,  UserDestroyInputContext,    UserFreeInputContext }, /* TYPE_INPUTCONTEXT */
     { NULL,                     NULL,                       NULL },                 /* TYPE_HIDDATA */
     { AllocSysObject,           NULL,                       FreeSysObject },        /* TYPE_DEVICEINFO */
@@ -416,6 +454,8 @@ __inline static void *free_user_entry(PUSER_HANDLE_TABLE ht, PUSER_HANDLE_ENTRY 
            case TYPE_WINDOW:
            case TYPE_HOOK:
            case TYPE_WINEVENTHOOK:
+           case TYPE_SETWINDOWPOS:
+           case TYPE_TIMER:
                ppi = ((PTHREADINFO)entry->pi)->ppi;
                break;
            case TYPE_MENU:
@@ -609,10 +649,22 @@ UserCreateObject( PUSER_HANDLE_TABLE ht,
 
    /* Allocate the object */
    ASSERT(ObjectCallbacks[type].ObjectAlloc != NULL);
+   if (pti)
+   {
+       ASSERT(UserIsEnteredExclusive());
+       ASSERT(pti->ppi->UserHandleCount >= 0);
+       if ((ULONG)pti->ppi->UserHandleCount >= gUserProcessHandleQuota)
+       {
+           WARN("Process %p has reached its limit of %lu user objects\n", pti->ppi->peProcess, gUserProcessHandleQuota);
+           EngSetLastError(ERROR_NO_MORE_USER_HANDLES);
+           return NULL;
+       }
+   }
    Object = ObjectCallbacks[type].ObjectAlloc(pDesktop, pti, size, &ObjectOwner);
    if (!Object)
    {
        ERR("User object allocation failed. Out of memory!\n");
+       EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
        return NULL;
    }
 
@@ -621,6 +673,9 @@ UserCreateObject( PUSER_HANDLE_TABLE ht,
    {
        ERR("Out of user handles!\n");
        ObjectCallbacks[type].ObjectFree(Object);
+       if (ObjectCallbacks[type].ObjectAlloc == AllocOwnedObject)
+           ReleaseObjectOwner(ObjectOwner);
+       EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
        return NULL;
    }
 
@@ -739,6 +794,7 @@ UserDereferenceObject(PVOID Object)
     {
         PUSER_HANDLE_ENTRY entry;
         HANDLE_TYPE type;
+        PVOID Owner;
 
         if (UserIsEnteredShared())
         {
@@ -764,6 +820,8 @@ UserDereferenceObject(PVOID Object)
         ASSERT(type != TYPE_FREE);
         ASSERT(type < TYPE_CTYPES);
 
+        Owner = entry->pi;
+
         /* We can now get rid of everything */
         free_user_entry(gHandleTable, entry );
         UserDomainUnlockExclusive(DLT_HANDLEMANAGER, bDom5);
@@ -777,6 +835,8 @@ UserDereferenceObject(PVOID Object)
         /* And free it */
         ASSERT(ObjectCallbacks[type].ObjectFree != NULL);
         ObjectCallbacks[type].ObjectFree(Object);
+        if (ObjectCallbacks[type].ObjectAlloc == AllocOwnedObject)
+            ReleaseObjectOwner(Owner);
 
         return TRUE;
     }
@@ -794,6 +854,8 @@ UserFreeHandle(PUSER_HANDLE_TABLE ht,  HANDLE handle )
      SetLastNtError( STATUS_INVALID_HANDLE );
      return FALSE;
   }
+
+  ASSERT(!(entry->flags & HANDLEENTRY_INDESTROY));
 
   /* HANDLEENTRY_GRANTED has to survive for free_user_entry */
   entry->flags = (entry->flags & HANDLEENTRY_GRANTED) | HANDLEENTRY_INDESTROY;
@@ -969,14 +1031,14 @@ NtUserValidateHandleSecure(
    {
        case TYPE_WINDOW:
        case TYPE_INPUTCONTEXT:
+       case TYPE_SETWINDOWPOS:
+       case TYPE_HOOK:
           ppi = ((PTHREADINFO)entry->pi)->ppi;
           break;
        case TYPE_MENU:
        case TYPE_ACCELTABLE:
        case TYPE_CURSOR:
-       case TYPE_HOOK:
        case TYPE_CALLPROC:
-       case TYPE_SETWINDOWPOS:
           ppi = entry->pi;
           break;
        default:
