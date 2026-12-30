@@ -9464,6 +9464,13 @@ DxgkVidMmUpdateContextAllocation(
     if (Allocation == NULL)
         return STATUS_INVALID_HANDLE;
 
+    /* The memory must not move while the GPU writes it */
+    Status = DxgkVidMmAcquireSubmissionResidencyPinEx(Allocation, Adapter, NULL, FALSE);
+    if (!NT_SUCCESS(Status))
+    {
+        DxgkVidMmDereferenceAllocation(Allocation);
+        return Status;
+    }
     ContextHandle = (PDXGKP_CONTEXT_ALLOCATION_HANDLE)Allocation->ContextAllocationHandle;
     RtlZeroMemory(&Op, sizeof(Op));
     Op.Type = DxgkPagingOpUpdateContextAllocation;
@@ -9475,6 +9482,7 @@ DxgkVidMmUpdateContextAllocation(
     Op.PrivateDriverData = PrivateDriverData;
     Op.PrivateDriverDataSize = PrivateDriverDataSize;
     Status = DxgkPagingExecuteSynchronous(Adapter, Allocation->Device, &Op);
+    DxgkVidMmReleaseSubmissionResidencyPin(Allocation);
     DxgkVidMmDereferenceAllocation(Allocation);
     return Status;
 }

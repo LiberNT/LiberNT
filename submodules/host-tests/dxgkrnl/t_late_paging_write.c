@@ -41,6 +41,8 @@ static UCHAR BufferMemory[RTL_NUMBER_OF(Buffers)][65536];
 static ULONG BufferCount;
 static ULONG Recoveries;
 static PUCHAR ContextMemory;
+DPT_BANK g_DxgPresentTrace;
+static PDXGKVMM_ALLOCATION UpdatedContext;
 static VOID (*OtherThread)(VOID);
 static PUCHAR FreedPages;
 static ULONG PageFrees, WritesToFreedPages;
@@ -86,7 +88,6 @@ VOID FASTCALL KeInvalidateRangeAllCaches(PVOID BaseAddress, ULONG Length) { }
 BOOLEAN NTAPI MmIsAddressValid(PVOID VirtualAddress) { return FALSE; }
 PETHREAD NTAPI PsGetCurrentThread(VOID) { return (PETHREAD)(ULONG_PTR)0x1000; }
 
-BOOLEAN DxgkSubmissionResidencyPinIsHeld(volatile const LONG *PinCount) { return *PinCount != 0; }
 BOOLEAN DxgkBeginKmdTransaction(PDXGKRNL_ADAPTER a) { return TRUE; }
 VOID DxgkEndKmdTransaction(PDXGKRNL_ADAPTER a) { }
 BOOLEAN DxgkReserveKmdCall(PDXGKRNL_ADAPTER a) { return TRUE; }
@@ -269,6 +270,12 @@ KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPROCESSOR_MODE Wai
 
     if (Object == &Adapter->FenceProgressEvent)
     {
+        if (UpdatedContext != NULL)
+        {
+            BOOLEAN Unmap;
+
+            HOST_CHECK_MSG(DxgkpVidMmPrepareEvictionOwned(UpdatedContext, &Unmap) == STATUS_DEVICE_BUSY, "context memory can be moved while the card writes it");
+        }
         HostSetInterruptTime(KeQueryInterruptTime() + 600ULL * 10000000);
         return STATUS_TIMEOUT;
     }
@@ -614,7 +621,11 @@ ContextLeaves(PCSTR Name, BOOLEAN Update)
     {
         HOST_CHECK_MSG(Status == STATUS_SUCCESS && Handle != NULL, "%s: the context memory is not created: 0x%08x", Name, (unsigned)Status);
         CardRuns = FALSE;
+        UpdatedContext = CONTAINING_RECORD(DxgkVidMmAllocationListHead.Flink, DXGKVMM_ALLOCATION, GlobalAllocationEntry);
+        HOST_CHECK(UpdatedContext->ContextAllocation);
         Status = DxgkVidMmUpdateContextAllocation(Adapter, Handle, NULL, 0);
+        HOST_CHECK(UpdatedContext->SubmissionResidencyPinCount == 0);
+        UpdatedContext = NULL;
     }
     HOST_CHECK_MSG(Status == STATUS_IO_TIMEOUT, "%s: 0x%08x", Name, (unsigned)Status);
     if (Update)
