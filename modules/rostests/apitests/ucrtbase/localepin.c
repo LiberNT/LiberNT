@@ -334,55 +334,56 @@ START_TEST(localepin)
     ok(SavedLocale != NULL, "failed to save the incoming locale\n");
     ok(ThreadLocaleEnabled, "enabling the scoped thread locale failed\n");
 
-    StepSet("init-all-C", LC_ALL, "C", "C", 0, 0);
-    CheckLconvC("C");
-    StepQuery("query-all", LC_ALL, "C", 0, 0);
-    StepQuery("query-collate", LC_COLLATE, "C", 0, 0);
-    StepQuery("query-ctype", LC_CTYPE, "C", 0, 0);
-    StepQuery("query-monetary", LC_MONETARY, "C", 0, 0);
-    StepQuery("query-numeric", LC_NUMERIC, "C", 0, 0);
-    StepQuery("query-time", LC_TIME, "C", 0, 0);
-
-    StepSet("percat-collate-C", LC_COLLATE, "C", "C", 0, 0);
-    StepSet("percat-monetary-C", LC_MONETARY, "C", "C", 0, 0);
-    StepQuery("after-percat-all", LC_ALL, "C", 0, 0);
-
-    StepSet("invalid-name", LC_ALL, "xx-bogus-locale", NULL, 0, 0);
-    StepQuery("after-invalid", LC_ALL, "C", 0, 0);
-
-    StepSet("explicit-en-US", LC_ALL, "en-US", "en-US", 0, 0);
-    CheckLconv("explicit en-US", &EnUs);
-
-    GuestDerived = FillGuestExpectation(&Guest, ExpectedGuestName, sizeof(ExpectedGuestName));
-    ok(GuestDerived, "failed to derive the guest empty-locale expectation\n");
-    if (GuestDerived)
+    if (SavedLocale != NULL && ThreadLocaleEnabled)
     {
-        StepSet("empty-name", LC_ALL, "", ExpectedGuestName, 0, 0);
-        StepQuery("after-empty-all", LC_ALL, ExpectedGuestName, 0, 0);
-        CheckLconv("guest empty locale", &Guest);
+        StepSet("init-all-C", LC_ALL, "C", "C", 0, 0);
+        CheckLconvC("C");
+        StepQuery("query-all", LC_ALL, "C", 0, 0);
+        StepQuery("query-collate", LC_COLLATE, "C", 0, 0);
+        StepQuery("query-ctype", LC_CTYPE, "C", 0, 0);
+        StepQuery("query-monetary", LC_MONETARY, "C", 0, 0);
+        StepQuery("query-numeric", LC_NUMERIC, "C", 0, 0);
+        StepQuery("query-time", LC_TIME, "C", 0, 0);
+
+        StepSet("percat-collate-C", LC_COLLATE, "C", "C", 0, 0);
+        StepSet("percat-monetary-C", LC_MONETARY, "C", "C", 0, 0);
+        StepQuery("after-percat-all", LC_ALL, "C", 0, 0);
+
+        StepSet("invalid-name", LC_ALL, "xx-bogus-locale", NULL, 0, 0);
+        StepQuery("after-invalid", LC_ALL, "C", 0, 0);
+
+        StepSet("explicit-en-US", LC_ALL, "en-US", "en-US", 0, 0);
+        CheckLconv("explicit en-US", &EnUs);
+
+        GuestDerived = FillGuestExpectation(&Guest, ExpectedGuestName, sizeof(ExpectedGuestName));
+        ok(GuestDerived, "failed to derive the guest empty-locale expectation\n");
+        if (GuestDerived)
+        {
+            StepSet("empty-name", LC_ALL, "", ExpectedGuestName, 0, 0);
+            StepQuery("after-empty-all", LC_ALL, ExpectedGuestName, 0, 0);
+            CheckLconv("guest empty locale", &Guest);
+        }
+
+        StepSet("restore-C-before-matrix", LC_ALL, "C", "C", 0, 0);
+        StepSet("en-US", LC_ALL, "en-US", "en-US", 0, 0);
+        StepSet("en_US", LC_ALL, "en_US", "en_US", 0, 0);
+        StepSet("English", LC_ALL, "English", "English_United States.1252", 0, 0);
+        StepSet("american", LC_ALL, "american", "English_United States.1252", 0, 0);
+        StepQuery("after-en-all", LC_ALL, "English_United States.1252", 0, 0);
+        StepSet("restore-C", LC_ALL, "C", "C", 0, 0);
+
+        StepWide("wide-C", LC_ALL, L"C", L"C", 0);
+        StepWide("wide-enUS", LC_ALL, L"en-US", L"en-US", 0);
+        StepWide("wide-invalid", LC_ALL, L"xx-bogus-locale", NULL, 0);
+        StepSet("final-C", LC_ALL, "C", "C", 0, 0);
+
+        StepSet("bad-category", 42, "C", NULL, EINVAL, 1);
+        StepQuery("query-badcat", 42, NULL, EINVAL, 1);
     }
 
-    StepSet("restore-C-before-matrix", LC_ALL, "C", "C", 0, 0);
-    StepSet("en-US", LC_ALL, "en-US", "en-US", 0, 0);
-    StepSet("en_US", LC_ALL, "en_US", "en_US", 0, 0);
-    StepSet("English", LC_ALL, "English", "English_United States.1252", 0, 0);
-    StepSet("american", LC_ALL, "american", "English_United States.1252", 0, 0);
-    StepQuery("after-en-all", LC_ALL, "English_United States.1252", 0, 0);
-    StepSet("restore-C", LC_ALL, "C", "C", 0, 0);
-
-    StepWide("wide-C", LC_ALL, L"C", L"C", 0);
-    StepWide("wide-enUS", LC_ALL, L"en-US", L"en-US", 0);
-    StepWide("wide-invalid", LC_ALL, L"xx-bogus-locale", NULL, 0);
-    StepSet("final-C", LC_ALL, "C", "C", 0, 0);
-
-    StepSet("bad-category", 42, "C", NULL, EINVAL, 1);
-    StepQuery("query-badcat", 42, NULL, EINVAL, 1);
-
-    if (SavedLocale)
-    {
+    if (SavedLocale != NULL && ThreadLocaleEnabled)
         ok(RestoreProcessLocale(SavedLocale), "incoming locale restoration failed\n");
-        free(SavedLocale);
-    }
+    free(SavedLocale);
     if (ThreadLocaleEnabled)
         ok(_configthreadlocale(PreviousThreadLocale) != -1, "thread-locale mode restoration failed\n");
     _set_thread_local_invalid_parameter_handler(PreviousHandler);
