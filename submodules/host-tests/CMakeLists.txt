@@ -166,6 +166,7 @@ option(HOST_TEST_RDBSS "Build native RDBSS library tests" ON)
 option(HOST_TEST_SYSTEMSETTINGS "Build native Settings UI tests" ON)
 option(HOST_TEST_SHELL32 "Build native shell tests" ON)
 option(HOST_TEST_SHELLLINK "Build native shell link tests" ON)
+option(HOST_TEST_SHELLEXECUTE "Build native tests of the start of programs" ON)
 option(HOST_TEST_WSHOM "Build native script host object tests" ON)
 option(HOST_TEST_CALC "Build native calculator tests" ON)
 option(HOST_TEST_WMI "Build native WMI periodic capture tests" ON)
@@ -213,6 +214,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_SHELLLINK)
     add_subdirectory(shelllink)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_SHELLEXECUTE)
+    add_subdirectory(shellexecute)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_WSHOM)

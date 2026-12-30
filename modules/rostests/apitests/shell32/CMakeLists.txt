@@ -105,6 +105,7 @@ list(APPEND SOURCE
     ShellExecuteSlash.cpp
     TimeDateApplet.c
     ShellExecuteLink.cpp
+    ShellExecuteRules.cpp
     ShellApplicationScript.cpp
     ShellExtensionNames.cpp
     ShellExecuteUrlExe.cpp
