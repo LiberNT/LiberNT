@@ -290,6 +290,50 @@ static HRESULT send_sample_data(struct dsound_render *filter,
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+static HRESULT dsound_render_sink_query_accept(struct strmbase_pin *iface, const AM_MEDIA_TYPE *pmt);
+
+static HRESULT configure_buffer(struct dsound_render *filter, IMediaSample *sample)
+{
+    AM_MEDIA_TYPE *current = &filter->sink.pin.mt, *type;
+    const WAVEFORMATEX *old_format, *new_format;
+    HRESULT hr = S_OK;
+
+    if (IMediaSample_GetMediaType(sample, &type) != S_OK)
+        return S_OK;
+
+    if (dsound_render_sink_query_accept(&filter->sink.pin, type) != S_OK)
+    {
+        DeleteMediaType(type);
+        /* TODO: end the stream and send EC_ERRORABORT */
+        return VFW_E_INVALIDMEDIATYPE;
+    }
+
+    old_format = (const WAVEFORMATEX *)current->pbFormat;
+    new_format = (const WAVEFORMATEX *)type->pbFormat;
+
+    if (old_format->wFormatTag != new_format->wFormatTag
+            || old_format->nChannels != new_format->nChannels
+            || old_format->nBlockAlign != new_format->nBlockAlign
+            || old_format->wBitsPerSample != new_format->wBitsPerSample
+            || (new_format->wFormatTag != WAVE_FORMAT_PCM && old_format->cbSize != new_format->cbSize))
+        hr = VFW_E_TYPE_NOT_ACCEPTED;
+    else if (old_format->nSamplesPerSec != new_format->nSamplesPerSec)
+    {
+        if (FAILED(IDirectSoundBuffer_SetFrequency(filter->dsbuffer, new_format->nSamplesPerSec)))
+            hr = VFW_E_TYPE_NOT_ACCEPTED;
+        else
+        {
+            FreeMediaType(current);
+            CopyMediaType(current, type);
+            IMediaSample_SetMediaType(sample, NULL);
+        }
+    }
+
+    DeleteMediaType(type);
+    return hr;
+}
+#else
 static HRESULT configure_buffer(struct dsound_render *filter, IMediaSample *pSample)
 {
     HRESULT hr;
@@ -326,6 +370,7 @@ static HRESULT configure_buffer(struct dsound_render *filter, IMediaSample *pSam
     }
     return S_OK;
 }
+#endif
 
 static HRESULT render_sample(struct dsound_render *filter, IMediaSample *pSample)
 {
