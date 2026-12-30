@@ -18,6 +18,7 @@
 
 #define WMI_KEY_FLAVOR (WBEM_FLAVOR_FLAG_PROPAGATE_TO_INSTANCE | WBEM_FLAVOR_FLAG_PROPAGATE_TO_DERIVED_CLASS | \
                         WBEM_FLAVOR_NOT_OVERRIDABLE)
+#define WMI_CLASS_FLAGS (WBEM_FLAG_CLASS_OVERRIDES_ONLY | WBEM_FLAG_CLASS_LOCAL_AND_OVERRIDES)
 #define WMI_FLAVOR_PROPAGATION (WBEM_FLAVOR_FLAG_PROPAGATE_TO_INSTANCE | WBEM_FLAVOR_FLAG_PROPAGATE_TO_DERIVED_CLASS)
 
 typedef struct _WMI_QUALIFIER
@@ -750,6 +751,22 @@ WmiPropertyFlavor(WMI_OBJECT *Object, const WMI_PROPERTY *Property)
                                                                           WBEM_FLAVOR_ORIGIN_LOCAL;
 }
 
+/* A class overrides an inherited property when it gives it a qualifier of its own */
+static BOOL
+WmiPropertyIsOverridden(WMI_OBJECT *Object, const WMI_PROPERTY *Property)
+{
+    ULONG Index;
+
+    if (Object->Genus != WBEM_GENUS_CLASS || WmiPropertyFlavor(Object, Property) == WBEM_FLAVOR_ORIGIN_LOCAL)
+        return FALSE;
+    for (Index = 0; Index < Property->Qualifiers.Count; Index++)
+    {
+        if (!(Property->Qualifiers.Items[Index].Flavor & WBEM_FLAVOR_ORIGIN_PROPAGATED))
+            return TRUE;
+    }
+    return FALSE;
+}
+
 static HRESULT
 WmiCloneObject(WMI_OBJECT *Source, WMI_OBJECT **Result)
 {
@@ -995,6 +1012,20 @@ BOOL
 WmiObjectIsOurs(IWbemClassObject *Object)
 {
     return Object && Object->lpVtbl == &WmiObjectVtbl;
+}
+
+/* The qualifiers of a property that comes from a base class belong to that class too */
+void
+WmiObjectInheritQualifiers(IWbemClassObject *Iface, const WCHAR *Name)
+{
+    WMI_OBJECT *Object = WmiObjectFromIface(Iface);
+    WMI_PROPERTY *Property = WmiPropertyFind(Object, Name);
+    ULONG Index;
+
+    if (!Property || WmiPropertyFlavor(Object, Property) == WBEM_FLAVOR_ORIGIN_LOCAL)
+        return;
+    for (Index = 0; Index < Property->Qualifiers.Count; Index++)
+        Property->Qualifiers.Items[Index].Flavor |= WBEM_FLAVOR_ORIGIN_PROPAGATED;
 }
 
 LONG
@@ -1601,6 +1632,10 @@ WmiNameSelected(WMI_OBJECT *Object, WMI_PROPERTY *Property, LONG Flags, const WC
         return FALSE;
     if (Origin == WBEM_FLAG_PROPAGATED_ONLY && WmiPropertyFlavor(Object, Property) != WBEM_FLAVOR_ORIGIN_PROPAGATED)
         return FALSE;
+    if ((Flags & WMI_CLASS_FLAGS) && !WmiPropertyIsOverridden(Object, Property) &&
+        (!(Flags & WBEM_FLAG_CLASS_LOCAL_AND_OVERRIDES) ||
+         WmiPropertyFlavor(Object, Property) != WBEM_FLAVOR_ORIGIN_LOCAL))
+        return FALSE;
     if ((Flags & WBEM_FLAG_KEYS_ONLY) && !WmiPropertyIsKey(Property))
         return FALSE;
     if ((Flags & WBEM_FLAG_REFS_ONLY) && Property->Type != CIM_REFERENCE)
@@ -1687,7 +1722,7 @@ WmiObject_Next(IWbemClassObject *Iface, LONG Flags, BSTR *Name, VARIANT *Value, 
 {
     WMI_OBJECT *Object = WmiObjectFromIface(Iface);
     LONG Origin = Object->EnumFlags & WBEM_MASK_CONDITION_ORIGIN;
-    BOOL System = !(Object->EnumFlags & (WBEM_FLAG_KEYS_ONLY | WBEM_FLAG_REFS_ONLY)) &&
+    BOOL System = !(Object->EnumFlags & (WBEM_FLAG_KEYS_ONLY | WBEM_FLAG_REFS_ONLY | WMI_CLASS_FLAGS)) &&
                   (Origin == WBEM_FLAG_ALWAYS || Origin == WBEM_FLAG_SYSTEM_ONLY);
 
     if (!Object->Enumerating)
@@ -1800,14 +1835,19 @@ WmiObject_GetObjectText(IWbemClassObject *Iface, LONG Flags, BSTR *Result)
         for (Index = 0; Index < Object->PropertyCount; Index++)
         {
             WMI_PROPERTY *Property = &Object->Properties[Index];
+            const BOOL Overridden = WmiPropertyIsOverridden(Object, Property);
 
-            if (WmiPropertyFlavor(Object, Property) != WBEM_FLAVOR_ORIGIN_LOCAL)
+            if (!Overridden && WmiPropertyFlavor(Object, Property) != WBEM_FLAVOR_ORIGIN_LOCAL)
                 continue;
             WmiTextAppend(&Text, &Length, L"\t");
             WmiTextAppend(&Text, &Length, WmiTypeName(Property->Type));
             WmiTextAppend(&Text, &Length, L" ");
             WmiTextAppend(&Text, &Length, Property->Name);
-            WmiTextAppend(&Text, &Length, (Property->Type & CIM_FLAG_ARRAY) ? L"[];\n" : L";\n");
+            WmiTextAppend(&Text, &Length, (Property->Type & CIM_FLAG_ARRAY) ? L"[]" : L"");
+            /* TODO: the qualifiers, the methods and other default values */
+            if (Overridden && V_VT(&Property->Value) == VT_NULL)
+                WmiTextAppend(&Text, &Length, L" = NULL");
+            WmiTextAppend(&Text, &Length, L";\n");
         }
     }
     else

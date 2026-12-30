@@ -6,3 +6,8 @@
 host_c_test(NAME wbemprox.object_text SOURCE t_object_text.c DEFINES __WINESRC__ _WINSOCK2API_ _WINSOCKAPI_
             INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/wbemprox ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/wine
                      ${LIBERNT_BINARY_DIR}/sdk/include/wine)
+host_c_test(NAME wbemprox.class_overrides SOURCE t_class_overrides.c DEFINES __WINESRC__ _WINSOCK2API_ _WINSOCKAPI_
+            SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/wbemprox/wmiclass.c
+                    ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/wbemprox/wmibaseclass.c
+            INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/wbemprox ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/wine
+                     ${LIBERNT_BINARY_DIR}/sdk/include/wine)
