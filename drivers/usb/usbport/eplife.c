@@ -11,6 +11,48 @@
 #define NDEBUG
 #include <debug.h>
 
+/* USBPORT_ResumeController clears the miniport's memory, no call may be under way or begin until the controller runs again */
+static
+VOID
+USBPORT_BeginPassiveCall(
+    _In_ PDEVICE_OBJECT FdoDevice)
+{
+    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    BOOLEAN IsReset;
+    KIRQL OldIrql;
+
+    for (;;)
+    {
+        KeAcquireSpinLock(&FdoExtension->EndpointListSpinLock, &OldIrql);
+        IsReset = (FdoExtension->TimerFlags & USBPORT_TMFLAG_HC_RESUME) != 0;
+        if (!IsReset)
+            FdoExtension->PassiveCalls++;
+        KeReleaseSpinLock(&FdoExtension->EndpointListSpinLock, OldIrql);
+
+        if (!IsReset)
+            return;
+
+        USBPORT_Wait(FdoDevice, 1);
+    }
+}
+
+/* An endpoint that was opened is listed before the call ends, so that USBPORT_NukeAllEndpoints finds it */
+static
+VOID
+USBPORT_EndPassiveCall(
+    _In_ PDEVICE_OBJECT FdoDevice,
+    _In_opt_ PUSBPORT_ENDPOINT OpenedEndpoint)
+{
+    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&FdoExtension->EndpointListSpinLock, &OldIrql);
+    if (OpenedEndpoint && !OpenedEndpoint->EndpointLink.Flink)
+        InsertTailList(&FdoExtension->EndpointList, &OpenedEndpoint->EndpointLink);
+    FdoExtension->PassiveCalls--;
+    KeReleaseSpinLock(&FdoExtension->EndpointListSpinLock, OldIrql);
+}
+
 MPSTATUS
 NTAPI
 MiniportOpenEndpoint(
@@ -23,6 +65,8 @@ MiniportOpenEndpoint(
     KIRQL OldIrql;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    USBPORT_BeginPassiveCall(FdoDevice);
 
     KeAcquireSpinLock(&FdoExtension->MiniportSpinLock, &OldIrql);
     InterlockedAnd((PLONG)&Endpoint->Flags, ~ENDPOINT_FLAG_CLOSED);
@@ -45,6 +89,8 @@ MiniportOpenEndpoint(
 
     KeReleaseSpinLock(&FdoExtension->MiniportSpinLock, OldIrql);
 
+    USBPORT_EndPassiveCall(FdoDevice, MpStatus == MP_STATUS_SUCCESS ? Endpoint : NULL);
+
     return MpStatus;
 }
 
@@ -60,6 +106,9 @@ MiniportCloseEndpoint(
     BOOLEAN IsOpened;
     BOOLEAN IsLastPeriodic = FALSE;
     KIRQL OldIrql;
+
+    if (IsPassive)
+        USBPORT_BeginPassiveCall(FdoDevice);
 
     KeAcquireSpinLock(&FdoExtension->MiniportSpinLock, &OldIrql);
 
@@ -82,6 +131,9 @@ MiniportCloseEndpoint(
 
     if (IsOpened && IsPassive)
         Packet->CloseEndpoint(FdoExtension->MiniPortExt, Endpoint + 1, IsLastPeriodic);
+
+    if (IsPassive)
+        USBPORT_EndPassiveCall(FdoDevice, NULL);
 }
 
 BOOLEAN
@@ -115,20 +167,30 @@ USBPORT_NukeAllEndpoints(
 {
     PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
     PUSBPORT_ENDPOINT Endpoint;
+    BOOLEAN IsCalled = TRUE;
     PLIST_ENTRY Entry;
     KIRQL OldIrql;
 
-    KeAcquireSpinLock(&FdoExtension->EndpointListSpinLock, &OldIrql);
-
-    for (Entry = FdoExtension->EndpointList.Flink; Entry != &FdoExtension->EndpointList; Entry = Entry->Flink)
+    while (IsCalled)
     {
-        Endpoint = CONTAINING_RECORD(Entry, USBPORT_ENDPOINT, EndpointLink);
+        KeAcquireSpinLock(&FdoExtension->EndpointListSpinLock, &OldIrql);
 
-        if (!(Endpoint->Flags & ENDPOINT_FLAG_ROOTHUB_EP0))
-            InterlockedOr((PLONG)&Endpoint->Flags, ENDPOINT_FLAG_NUKE);
+        for (Entry = FdoExtension->EndpointList.Flink; Entry != &FdoExtension->EndpointList; Entry = Entry->Flink)
+        {
+            Endpoint = CONTAINING_RECORD(Entry, USBPORT_ENDPOINT, EndpointLink);
+
+            if (!(Endpoint->Flags & ENDPOINT_FLAG_ROOTHUB_EP0))
+                InterlockedOr((PLONG)&Endpoint->Flags, ENDPOINT_FLAG_NUKE);
+        }
+
+        IsCalled = FdoExtension->PassiveCalls != 0;
+
+        KeReleaseSpinLock(&FdoExtension->EndpointListSpinLock, OldIrql);
+
+        /* The call can list an endpoint that the loop has not seen */
+        if (IsCalled)
+            USBPORT_Wait(FdoDevice, 1);
     }
-
-    KeReleaseSpinLock(&FdoExtension->EndpointListSpinLock, OldIrql);
 
     KeAcquireSpinLock(&FdoExtension->MiniportSpinLock, &OldIrql);
     KeReleaseSpinLock(&FdoExtension->MiniportSpinLock, OldIrql);
@@ -184,6 +246,7 @@ USBPORT_DeleteEndpoint(
     return TRUE;
 }
 
+/* The last step of every run of the worker thread */
 VOID
 NTAPI
 USBPORT_FlushClosedEndpointList(
@@ -195,6 +258,9 @@ USBPORT_FlushClosedEndpointList(
     PLIST_ENTRY Entry;
     BOOLEAN IsRetry;
     KIRQL OldIrql;
+
+    if (USBPORT_ListMissedVisits(FdoExtension))
+        USBPORT_SignalWorkerThread(FdoDevice);
 
     InitializeListHead(&ClosedList);
 
@@ -246,21 +312,26 @@ USBPORT_SignalClosedEndpoints(
         USBPORT_SignalWorkerThread(FdoDevice);
 }
 
-/* The worker thread can delete the endpoint as soon as nobody holds it, so only the controller is used after that */
+/* EndpointListSpinLock can be held here: the worker thread lists the endpoint for whoever found it locked */
 VOID
 NTAPI
 USBPORT_ReleaseEndpointLock(
     _In_ PUSBPORT_ENDPOINT Endpoint)
 {
-    PDEVICE_OBJECT FdoDevice = Endpoint->FdoDevice;
-    LONG LockCounter = InterlockedDecrement(&Endpoint->LockCounter);
+    LONG LockCounter;
 
+    InterlockedIncrement(&Endpoint->TimeoutPin);
+
+    LockCounter = InterlockedDecrement(&Endpoint->LockCounter);
     ASSERT(LockCounter >= -1);
 
-    if (LockCounter == -1)
-        USBPORT_SignalClosedEndpoints(FdoDevice);
+    if (LockCounter == -1 && (ReadAcquire((volatile LONG *)&Endpoint->Flags) & ENDPOINT_FLAG_VISIT))
+        USBPORT_SignalWorkerThread(Endpoint->FdoDevice);
+
+    USBPORT_ReleaseEndpointPin(Endpoint);
 }
 
+/* The worker thread can delete the endpoint as soon as nobody holds it, so only the controller is used after that */
 VOID
 NTAPI
 USBPORT_ReleaseEndpointPin(

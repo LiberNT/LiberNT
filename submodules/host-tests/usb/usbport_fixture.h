@@ -9,6 +9,8 @@
 
 #include "drivers/usb/usbport/usbport.h"
 #include "usbport_endpoint.h"
+#include "drivers/usb/usbport/abort.c"
+#include "drivers/usb/usbport/irpqueue.c"
 #include "drivers/usb/usbport/queue.c"
 #include "drivers/usb/usbport/usbport.c"
 #include "drivers/usb/usbport/iso.c"
@@ -539,6 +541,8 @@ static PUSBPORT_ENDPOINT OpenEndpointOf(PUSBPORT_DEVICE_HANDLE Device, PUSBPORT_
     HOST_CHECK_MSG(Status == STATUS_SUCCESS, "opening a pipe gave 0x%x", (unsigned)Status);
     if (Status != STATUS_SUCCESS)
         exit(HOST_CHECK_DONE());
+    /* The endpoint is visited once when it has become active */
+    USBPORT_WorkerThreadHandler(&Fdo);
     Calls[0] = 0;
     Signals = Waits = 0;
     return Pipe->Endpoint;

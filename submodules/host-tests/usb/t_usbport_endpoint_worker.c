@@ -240,11 +240,13 @@ static VOID TestAbort(VOID)
 
     HOST_CHECK(!Work(Endpoint));
     CHECK_CALLS("poll pause sof ", "a transfer to abort");
-    HOST_CHECK_MSG(Work(Endpoint), "a worker that comes before the endpoint is paused is not asked to come again");
+    Signals = 0;
+    HOST_CHECK_MSG(!Work(Endpoint) && !Signals && !Endpoint->WorkerLink.Flink, "a worker comes again before the endpoint is paused");
     CHECK_CALLS("poll ", "an endpoint that is not paused yet");
     HOST_CHECK(CountList(&Endpoint->TransferList) == 5);
 
     NextFrame();
+    HOST_CHECK_MSG(Signals && Endpoint->WorkerLink.Flink, "nobody comes when the endpoint is paused");
     Signals = 0;
     HOST_CHECK(!Work(Endpoint));
     CHECK_CALLS("poll abort0 abort2 activate sof ", "a paused endpoint");
@@ -293,13 +295,21 @@ static VOID TestAbortIso(ULONG FirstFrame, const char *Name)
     NextFrame();
     HOST_CHECK(StateOf(Endpoint) == USBPORT_ENDPOINT_PAUSED && Frame == FirstFrame);
 
-    for (i = 0; i < 6; i++, Frame++)
+    for (i = 0; i < 6; i++)
     {
+        RemoveEntryList(&Endpoint->WorkerLink);
+        Endpoint->WorkerLink.Flink = Endpoint->WorkerLink.Blink = NULL;
         Calls[0] = 0;
         Signals = 0;
         HOST_CHECK(!Work(Endpoint));
-        HOST_CHECK_MSG(!strcmp(Calls, "poll "), "%s: frame %u of the transfer: the miniport saw \"%s\"", Name, i, Calls);
-        HOST_CHECK(StateOf(Endpoint) == USBPORT_ENDPOINT_PAUSED && Signals && Endpoint->WorkerLink.Flink);
+        HOST_CHECK_MSG(!strcmp(Calls, "poll sof "), "%s: frame %u of the transfer: the miniport saw \"%s\"", Name, i, Calls);
+        HOST_CHECK(StateOf(Endpoint) == USBPORT_ENDPOINT_PAUSED && !Signals && !Endpoint->WorkerLink.Flink);
+        NextFrame();
+        if (!Frame)
+            NextFrame();
+        HOST_CHECK_MSG(StateOf(Endpoint) == USBPORT_ENDPOINT_PAUSED && Signals && Endpoint->WorkerLink.Flink,
+                       "%s: nobody comes after frame %u", Name, i);
+        i += !Frame || Frame == 1;
     }
     Calls[0] = 0;
     HOST_CHECK(!Work(Endpoint));
@@ -354,7 +364,7 @@ static VOID TestGivenUp(VOID)
     CheckCanceled(0, USBD_STATUS_DEVICE_GONE, "a nuked endpoint");
     CheckCanceled(1, USBD_STATUS_DEVICE_GONE, "a nuked endpoint");
     CheckCanceled(2, USBD_STATUS_DEVICE_GONE, "a nuked endpoint");
-    HOST_CHECK(StateOf(Endpoint) == USBPORT_ENDPOINT_PAUSED && PoolBlocks == 1 && Signals && Endpoint->WorkerLink.Flink);
+    HOST_CHECK(StateOf(Endpoint) == USBPORT_ENDPOINT_PAUSED && PoolBlocks == 1 && !Signals && !Endpoint->WorkerLink.Flink);
 
     /* No frame comes any more: the state change is forced, and the transfers are taken back */
     Start(USB3_FLAGS, USB_ENDPOINT_TYPE_BULK);
@@ -367,7 +377,7 @@ static VOID TestGivenUp(VOID)
     HOST_CHECK(!Work(Endpoint));
     CHECK_CALLS("poll abort0 ", "an endpoint of a removed device");
     CheckCanceled(0, USBD_STATUS_CANCELED, "an endpoint of a removed device");
-    HOST_CHECK(StateOf(Endpoint) == USBPORT_ENDPOINT_PAUSED && Signals && Endpoint->WorkerLink.Flink);
+    HOST_CHECK(StateOf(Endpoint) == USBPORT_ENDPOINT_PAUSED && !Signals && !Endpoint->WorkerLink.Flink);
 
     /* A controller that reports its states finishes the change itself */
     Start(USB_MINIPORT_FLAGS_ASYNC_ENDPOINT_STATE, USB_ENDPOINT_TYPE_BULK);
@@ -377,9 +387,11 @@ static VOID TestGivenUp(VOID)
     Calls[0] = 0;
     Mark(0, TRANSFER_FLAG_ABORTED);
     InterlockedOr((PLONG)&Endpoint->Flags, ENDPOINT_FLAG_ABORTING);
-    HOST_CHECK(Work(Endpoint));
+    HOST_CHECK(!Work(Endpoint));
     CHECK_CALLS("poll ", "an endpoint that still leaves the schedule");
     CheckCanceled(0, PENDING_STATUS, "an endpoint that still leaves the schedule");
+    NextFrame();
+    HOST_CHECK(Signals && Endpoint->WorkerLink.Flink);
 }
 
 /* The controller is reset by another processor just before the miniport is called */
@@ -448,10 +460,13 @@ static VOID TestLocked(VOID)
     Start(0, USB_ENDPOINT_TYPE_BULK);
     Add(0);
     HOST_CHECK(InterlockedIncrement(&Endpoint->LockCounter) == 0);
-    HOST_CHECK_MSG(Work(Endpoint) && Endpoint->LockCounter == 0, "an endpoint in use is visited, or its visit is forgotten");
+    HOST_CHECK_MSG(!Work(Endpoint) && Endpoint->LockCounter == 0 && (Endpoint->Flags & ENDPOINT_FLAG_VISIT),
+                   "an endpoint in use is visited, or its visit is forgotten");
     CHECK_CALLS("", "an endpoint in use");
     KfRaiseIrql(DISPATCH_LEVEL);
+    Signals = 0;
     HOST_CHECK(!USBPORT_EndpointWorker(Endpoint, TRUE) && Endpoint->LockCounter == -1);
+    HOST_CHECK_MSG(!Signals && !(Endpoint->Flags & ENDPOINT_FLAG_VISIT), "the visit of the holder does not count");
     KeLowerIrql(PASSIVE_LEVEL);
     CHECK_CALLS("poll submit0 ", "an endpoint its visitor has locked");
 }

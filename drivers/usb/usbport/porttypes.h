@@ -341,6 +341,7 @@ typedef struct _USBPORT_DEVICE_EXTENSION
     KDPC SoftInterruptDpc;
 
     ULONG PeriodicEndpoints;
+    ULONG PassiveCalls; /* of the miniport without MiniportSpinLock, guarded by EndpointListSpinLock */
     LIST_ENTRY EndpointList;
     KSPIN_LOCK EndpointListSpinLock;
     LIST_ENTRY EpStateChangeList;

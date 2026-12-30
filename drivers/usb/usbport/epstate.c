@@ -120,6 +120,30 @@ USBPORT_UnblockStateChanges(
     return HasWork;
 }
 
+static
+VOID
+USBPORT_QueueForNextFrame(
+    _In_ PUSBPORT_ENDPOINT Endpoint)
+{
+    PUSBPORT_DEVICE_EXTENSION FdoExtension = Endpoint->FdoDevice->DeviceExtension;
+
+    USBPORT_QueueEndpointStateChange(Endpoint, FALSE);
+
+    KeAcquireSpinLockAtDpcLevel(&FdoExtension->MiniportSpinLock);
+    if (!USBPORT_IsEndpointLost(Endpoint))
+        FdoExtension->MiniPortInterface->Packet.InterruptNextSOF(FdoExtension->MiniPortExt);
+    KeReleaseSpinLockFromDpcLevel(&FdoExtension->MiniportSpinLock);
+}
+
+/* The state stays as it is: USBPORT_IsrDpcHandler asks for a visit in the next frame. The caller holds EndpointSpinLock */
+VOID
+USBPORT_VisitAfterFrame(
+    _In_ PUSBPORT_ENDPOINT Endpoint)
+{
+    Endpoint->FrameNumber = 0;
+    USBPORT_QueueForNextFrame(Endpoint);
+}
+
 VOID
 NTAPI
 USBPORT_SetEndpointState(
@@ -157,12 +181,7 @@ USBPORT_SetEndpointState(
 
     if (IsPending)
     {
-        USBPORT_QueueEndpointStateChange(Endpoint, FALSE);
-
-        KeAcquireSpinLockAtDpcLevel(&FdoExtension->MiniportSpinLock);
-        if (!USBPORT_IsEndpointLost(Endpoint))
-            Packet->InterruptNextSOF(FdoExtension->MiniPortExt);
-        KeReleaseSpinLockFromDpcLevel(&FdoExtension->MiniportSpinLock);
+        USBPORT_QueueForNextFrame(Endpoint);
         return;
     }
 
@@ -229,6 +248,35 @@ USBPORT_AddToWorkerList(
 
     InsertTailList(&FdoExtension->WorkerList, &Endpoint->WorkerLink);
     return TRUE;
+}
+
+/* Returns TRUE when the worker thread has to run again, for an endpoint that was locked and is free now */
+BOOLEAN
+USBPORT_ListMissedVisits(
+    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+{
+    PUSBPORT_ENDPOINT Endpoint;
+    BOOLEAN IsAdded = FALSE;
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&FdoExtension->EndpointListSpinLock, &OldIrql);
+
+    for (Entry = FdoExtension->EndpointList.Flink; Entry != &FdoExtension->EndpointList; Entry = Entry->Flink)
+    {
+        Endpoint = CONTAINING_RECORD(Entry, USBPORT_ENDPOINT, EndpointLink);
+
+        if ((Endpoint->Flags & ENDPOINT_FLAG_VISIT) && ReadAcquire(&Endpoint->LockCounter) == -1)
+        {
+            InterlockedAnd((PLONG)&Endpoint->Flags, ~ENDPOINT_FLAG_VISIT);
+            if (USBPORT_AddToWorkerList(FdoExtension, Endpoint))
+                IsAdded = TRUE;
+        }
+    }
+
+    KeReleaseSpinLock(&FdoExtension->EndpointListSpinLock, OldIrql);
+
+    return IsAdded;
 }
 
 /* The worker thread can delete the endpoint as soon as EndpointListSpinLock is free again */

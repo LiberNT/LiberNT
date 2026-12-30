@@ -2,6 +2,7 @@
 spec2def(usbport.sys usbport.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
+    abort.c
     bandwidth.c
     debug.c
     device.c
@@ -11,6 +12,7 @@ list(APPEND SOURCE
     epworker.c
     iface.c
     ioctl.c
+    irpqueue.c
     iso.c
     fdostart.c
     pipe.c

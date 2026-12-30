@@ -141,6 +141,7 @@
 #define ENDPOINT_FLAG_IDLE          0x00000100
 #define ENDPOINT_FLAG_OPENED        0x00000200
 #define ENDPOINT_FLAG_CLOSED        0x00000400
+#define ENDPOINT_FLAG_VISIT         0x00000800 /* somebody found the endpoint locked and has to come again */
 
 /* The UsbdFlags of an URB */
 #define USBD_FLAG_ALLOCATED_MDL      0x00000002

@@ -8,6 +8,8 @@
 #include "drivers/usb/usbport/usbport.h"
 #include <hostatomic.h>
 #include "usbport_endpoint.h"
+#include "drivers/usb/usbport/abort.c"
+#include "drivers/usb/usbport/irpqueue.c"
 #include "drivers/usb/usbport/queue.c"
 #include "drivers/usb/usbport/urb.c"
 #include "drivers/usb/usbport/usbport.c"
@@ -49,6 +51,7 @@ int main(void)
     Extension.MiniPortInterface = &Interface;
     Extension.Flags = USBPORT_FLAG_HC_SUSPEND;
     InitializeListHead(&Extension.EndpointList);
+    InitializeListHead(&Extension.EndpointClosedList);
     KeInitializeSpinLock(&Extension.EndpointListSpinLock);
     KeInitializeSpinLock(&Extension.MiniportSpinLock);
     KeInitializeSpinLock(&Extension.FlushPendingTransferSpinLock);
@@ -76,6 +79,7 @@ int main(void)
     Check("resetting the pipe", ENDPOINT_FLAG_QUEUENE_EMPTY, 0);
 
     Transfer.Endpoint = &Endpoint;
+    Transfer.Urb = &Submit;
     Submit.UrbHeader.UsbdDeviceHandle = &Device;
     Submit.UrbControlTransfer.hca.Reserved8[0] = &Transfer;
     Device.DeviceHandleLock = 1;

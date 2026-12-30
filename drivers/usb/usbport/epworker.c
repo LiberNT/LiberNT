@@ -220,9 +220,7 @@ VOID
 USBPORT_DmaEndpointWorker(
     _In_ PUSBPORT_ENDPOINT Endpoint)
 {
-    PDEVICE_OBJECT FdoDevice = Endpoint->FdoDevice;
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
-    BOOLEAN IsVisitNeeded = FALSE;
+    PUSBPORT_DEVICE_EXTENSION FdoExtension = Endpoint->FdoDevice->DeviceExtension;
     ULONG NextState;
     ULONG State;
 
@@ -241,13 +239,7 @@ USBPORT_DmaEndpointWorker(
         if (USBPORT_TakeTransfersBack(FdoExtension, Endpoint))
             NextState = USBPORT_ENDPOINT_ACTIVE;
         else
-            IsVisitNeeded = TRUE;
-    }
-    else
-    {
-        IsVisitNeeded = !IsListEmpty(&Endpoint->TransferList) ||
-                        !IsListEmpty(&Endpoint->PendingTransferList) ||
-                        !IsListEmpty(&Endpoint->CancelList);
+            USBPORT_VisitAfterFrame(Endpoint);
     }
 
     KeReleaseSpinLockFromDpcLevel(&Endpoint->EndpointSpinLock);
@@ -258,22 +250,15 @@ USBPORT_DmaEndpointWorker(
     {
         KeAcquireSpinLockAtDpcLevel(&Endpoint->EndpointSpinLock);
 
-        /* USBPORT_ClosePipe removes an endpoint that is given up, it is not started again */
-        if (NextState == USBPORT_ENDPOINT_ACTIVE &&
-            (USBPORT_IsEndpointLost(Endpoint) || (Endpoint->Flags & ENDPOINT_FLAG_ABORTING)))
-        {
-            IsVisitNeeded = TRUE;
-        }
-        else
+        /* An endpoint that is given up is not started again, the next abort or USBPORT_ClosePipe asks for a visit */
+        if (NextState != USBPORT_ENDPOINT_ACTIVE ||
+            !(USBPORT_IsEndpointLost(Endpoint) || (Endpoint->Flags & ENDPOINT_FLAG_ABORTING)))
         {
             USBPORT_SetEndpointState(Endpoint, NextState);
         }
 
         KeReleaseSpinLockFromDpcLevel(&Endpoint->EndpointSpinLock);
     }
-
-    if (IsVisitNeeded)
-        USBPORT_InvalidateEndpointHandler(FdoDevice, Endpoint, INVALIDATE_ENDPOINT_WORKER_THREAD);
 }
 
 /* Returns FALSE when the endpoint stays locked until its transaction translator is cleared */
@@ -335,7 +320,11 @@ USBPORT_SettleState(
     return IsSettled;
 }
 
-/* Returns TRUE when the caller has to come again */
+/*
+ * Returns FALSE, the caller does not have to come again: whoever holds the endpoint asks for a visit when it is released,
+ * and USBPORT_IsrDpcHandler asks for one when a state change is through.
+ */
+/* TODO: no return value, once usbport.c does not look at it any more */
 BOOLEAN
 NTAPI
 USBPORT_EndpointWorker(
@@ -351,9 +340,12 @@ USBPORT_EndpointWorker(
 
     if (!IsLocked && InterlockedIncrement(&Endpoint->LockCounter) != 0)
     {
+        InterlockedOr((PLONG)&Endpoint->Flags, ENDPOINT_FLAG_VISIT);
         USBPORT_ReleaseEndpointLock(Endpoint);
-        return TRUE;
+        return FALSE;
     }
+
+    InterlockedAnd((PLONG)&Endpoint->Flags, ~ENDPOINT_FLAG_VISIT);
 
     KeAcquireSpinLockAtDpcLevel(&Endpoint->EndpointSpinLock);
 
@@ -406,5 +398,5 @@ USBPORT_EndpointWorker(
         USBPORT_FlushAbortList(Endpoint);
 
     USBPORT_ReleaseEndpointLock(Endpoint);
-    return !IsSettled;
+    return FALSE;
 }

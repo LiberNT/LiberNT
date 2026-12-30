@@ -196,6 +196,55 @@ static VOID TestTurnedAway(VOID)
     CheckVisited("an endpoint that could not be opened");
 }
 
+/* Two processors visit an endpoint at the same time: the one that is turned away leaves its visit to the worker thread */
+#define ROUNDS 2000
+static volatile LONG Round, SecondRound;
+
+static void *VisitWithFirst(void *Argument)
+{
+    LONG i;
+
+    for (i = 1; i <= ROUNDS; i++)
+    {
+        while (__atomic_load_n(&Round, __ATOMIC_SEQ_CST) < i)
+            sched_yield();
+        Work(Endpoint);
+        __atomic_store_n(&SecondRound, i, __ATOMIC_SEQ_CST);
+    }
+    return NULL;
+}
+
+static VOID TestVisitedTogether(VOID)
+{
+    ULONG Lost = 0, Turned = 0;
+    pthread_t Second;
+    LONG i;
+
+    Start();
+    Round = SecondRound = 0;
+    Second = RunSecond(VisitWithFirst);
+    for (i = 1; i <= ROUNDS; i++)
+    {
+        Signals = 0;
+        Calls[0] = 0;
+        __atomic_store_n(&Round, i, __ATOMIC_SEQ_CST);
+        Work(Endpoint);
+        while (__atomic_load_n(&SecondRound, __ATOMIC_SEQ_CST) < i)
+            sched_yield();
+        if (!(Endpoint->Flags & ENDPOINT_FLAG_VISIT))
+            continue;
+        Turned++;
+        Lost += !Signals;
+        USBPORT_WorkerThreadHandler(&Fdo);
+        Lost += (Endpoint->Flags & ENDPOINT_FLAG_VISIT) || !Endpoint->WorkerLink.Flink;
+        USBPORT_WorkerThreadHandler(&Fdo);
+        Lost += Endpoint->WorkerLink.Flink != NULL;
+    }
+    pthread_join(Second, NULL);
+    HOST_CHECK_MSG(!Lost, "%u of %u visits were forgotten", (unsigned)Lost, (unsigned)Turned);
+    HOST_CHECK(Endpoint->LockCounter == -1 && !Endpoint->TimeoutPin);
+}
+
 /* One function of a device selects an interface while another one sends a transfer: the pipe under the reader goes away */
 static PUSBPORT_PIPE_HANDLE Removed;
 
@@ -264,6 +313,7 @@ int main(void)
     TestDeletedWhileChanging();
     TestNukedDuringCall();
     TestTurnedAway();
+    TestVisitedTogether();
     TestPipeRemovedUnderReader();
     CheckLockOrder();
     return HOST_CHECK_DONE();
