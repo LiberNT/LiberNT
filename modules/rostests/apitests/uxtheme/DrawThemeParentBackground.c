@@ -111,9 +111,17 @@ void Test_Messages()
     COMPARE_CACHE(empty_chain);
 }
 
+BOOL bGotException;
+
 static LONG WINAPI VEHandler_1(PEXCEPTION_POINTERS ExceptionInfo)
 {
     ok(FALSE, "VEHandler_1 called!\n");
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static LONG WINAPI VEHandler_2(PEXCEPTION_POINTERS ExceptionInfo)
+{
+    bGotException = TRUE;
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
@@ -122,6 +130,8 @@ void Test_Params()
     HRESULT hr;
     HDC hdc;
     PVOID pVEH;
+
+    bGotException = FALSE;
 
     pVEH = AddVectoredExceptionHandler(1, VEHandler_1);
 
@@ -165,6 +175,12 @@ void Test_Params()
 
     hr = DrawThemeParentBackground(hWnd1, (HDC)(ULONG_PTR)0xdeaddeaddeaddeadULL, NULL);
     ok (hr == S_OK, "Expected success got 0x%lx error\n", hr);
+
+    pVEH = AddVectoredExceptionHandler(1, VEHandler_2);
+    hr = DrawThemeParentBackground(hWnd1, hdc, (RECT*)(ULONG_PTR)0xdeaddeaddeaddeadULL);
+    ok (hr == E_POINTER, "Expected success got 0x%lx error\n", hr);
+    RemoveVectoredExceptionHandler(pVEH);
+    ok (bGotException == TRUE, "Excepted a handled exception\n");
 
     hr = DrawThemeParentBackground(hWnd2, NULL, NULL);
     ok (hr == E_HANDLE, "Expected E_HANDLE got 0x%lx error\n", hr);
