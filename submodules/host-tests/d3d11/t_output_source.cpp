@@ -210,10 +210,14 @@ CheckOverlays(IDXGISwapChain1 *Chain, UINT Source)
     const bool Shown = SameAdapter(DisplayAdapter, RenderAdapter);
     DXGI_PRESENT_PARAMETERS Parameters = {};
     DWM_OVERLAY_PLANE Plane = {};
+    const LONG References = Device->references;
+    const LONG Children = Device->children;
 
     Presents = OverlayPresents = 0;
     OverlaySource = NO_SOURCE;
     Plane.Texture = new NativeTexture2D(Device);
+    CHECK(Plane.Texture != NULL);
+    if (!Plane.Texture) return;
     Plane.Source.right = Plane.Source.bottom = 64;
     Plane.Destination = Plane.Source;
     CHECK(static_cast<NativeSwapChain *>(Chain)->PresentWithOverlays(0, 0, &Parameters, 1, &Plane) ==
@@ -222,6 +226,9 @@ CheckOverlays(IDXGISwapChain1 *Chain, UINT Source)
     CHECK(OverlaySource == (Shown ? Source : NO_SOURCE));
     CHECK(!Presents);
     CHECK(!static_cast<NativeSwapChain *>(Chain)->overlay_count);
+    Plane.Texture->Release();
+    CHECK(Device->references == References);
+    CHECK(Device->children == Children);
 }
 
 static HRESULT
