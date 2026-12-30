@@ -101,3 +101,28 @@ If a dependency is missing, identify its public contract and exact observable fa
 ### Phase D — decision record
 
 Maintain a per-build matrix with component, version, architecture, source, permitted-use evidence, target OS, activation proof, positive control, negative control, rollback evidence and disposition. Allowed dispositions are **verified on LiberNT**, **Windows only**, **blocked by dependency**, **permission unresolved** and **not tested**. Re-evaluate on SDK or OS changes. Only after this decision consider automating local provisioning. No implementation of a replacement verifier is scheduled in this phase.
+
+### Phase D — record of the December 2026 measurement
+
+The bounded experiment ran twice on the master CI image (os-master-bd2e3f0e4a5)
+with the sdk-10.0.26100 payload pinned in `provision.py`, inside a disposable
+guest, with IFEO rollback after every phase. VerifierFlags values below are the
+documented Basics bit set with the Locks bit present (0x4A22F) or masked out
+(0xA22F).
+
+| Component | Version | Arch | Activation proof | Positive control | Negative control | Disposition |
+|---|---|---|---|---|---|---|
+| vrfcore.dll | sdk-10.0.26100, sha256 332b4ce2… | x64 | AVRF engine loaded the provider at process start; stop banners on the serial console carry the engine format | lockscanary static died in `VERIFIER STOP 0x210` during process init, rc 0xC0000142 | control-attributed stops are the only stops in a clean matrix run | **verified on LiberNT** |
+| vfbasics.dll | sdk-10.0.26100, sha256 deba92d8… | x64 | provider loaded through the IFEO `VerifierDlls` chain alongside vrfcore | as above — the 0x210 stop is a vfbasics Locks-layer diagnostic | as above | **verified on LiberNT** |
+| Basics minus Locks (0xA22F) | — | x64 | nine critical applications (cmd, chkdsk, format, diskpart, notepad, regedit, taskmgr, mmc, msconfig) completed a smoke matrix armed, zero unattributed stops | indirect: enforcement of the same engine proven by the Locks-armed control in the same run | matrix processes initialize and exit normally under arming | **verified on LiberNT** |
+| Locks layer (0x4A22F) at process scope | — | x64 | armed processes die before `main()` | — | — | **blocked by dependency**: winesync kernel32 enters a statically initialized critical section inside `DLL_PROCESS_ATTACH`; stop 0x210 fires in the loader for every Locks-armed process whatever the application does, so the layer cannot measure application code on LiberNT |
+| vfcuzz.dll, cuzzapi.dll | sdk-10.0.26100 | x64 | file injection only | — | — | **not tested**: no Cuzz-layer activation measurement exists |
+| LowRes/Cuzz layer bits | — | x64 | — | — | — | **not tested**: the lane rejects non-basics modes until measured |
+| appverif.exe / MSI install flow | — | — | — | — | — | **Windows only**: the installer wires Windows System32 state; the LiberNT lane arms IFEO directly and needs no executable |
+
+Two honest gaps the next measurement should close: no positive control exists
+yet for the layers the matrix actually runs (Heaps, Handles, …) — enforcement
+proof is currently inferred from the same engine enforcing Locks in the paired
+control run; and regedit exited earlier than its dwell in one matrix run with
+no stop recorded, an unexplained observation, not a verdict.
+

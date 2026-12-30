@@ -25,7 +25,7 @@ from pathlib import Path
 # Executables are supplied by the operator. Discovering one proves presence only.
 TOOLS = {
     "driver": ("verifier.exe", "Win11", "query standard systematic"),
-    "app": ("appverif.exe", "Win11", "basics lowres cuzz"),
+    "app": ("appverif.exe", "both", "basics lowres cuzz"),
     "blkdebug": ("qemu-io", "both", "read write flush sector second"),
     "sqlite": ("mptester.exe", "both", "wal crash"),
     "fs": ("FileSystemTest.exe", "both", "quiet"),
@@ -168,6 +168,72 @@ def positive(value):
     return value
 
 
+def _app_libernt_steps(a, target, extra):
+    """Verifier-inside-LiberNT job steps: IFEO arming with injected providers.
+
+    Unlike the Windows lane there is no appverif.exe on LiberNT: arming writes
+    the documented IFEO verifier values directly, the MS provider DLLs
+    (operator-fetched per the SDD phase-B decision, staged in the kit as
+    x64-*.dll) are copied into System32, and the AVRF engine reports stops on
+    the serial console. The job proves enforcement first: lockscanary static
+    under Locks arming must die in stop 0x210 — a survival means the chain did
+    not enforce and every quiet target log in the same run is a false clean.
+    Locks arming itself is unusable at process scope on LiberNT (winesync
+    kernel32 enters a statically initialized critical section inside
+    DLL_PROCESS_ATTACH, so every Locks-armed process dies during init), hence
+    the target matrix runs with the full documented Basics set minus Locks.
+    """
+    if a.mode != "basics":
+        raise ValueError(
+            "the LiberNT lane has exactly one validated configuration — full "
+            "Basics minus Locks (VerifierFlags 0xA22F); lowres/cuzz layer bits "
+            "are unproven there and stay win11-only until validated"
+        )
+    ifeo = (
+        "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"
+        "\\Image File Execution Options\\"
+    )
+    dlls = "vrfcore.dll vfbasics.dll"
+    locks_off = 41519   # 0xA22F: full Basics minus Locks
+    locks_on = 303663   # 0x4A22F: full Basics including Locks
+
+    def arm(exe, flags):
+        key = ifeo + exe
+        return [
+            f'reg add "{key}" /v GlobalFlag /t REG_DWORD /d 256 /f',
+            f'reg add "{key}" /v VerifierDlls /t REG_SZ /d "{dlls}" /f',
+            f'reg add "{key}" /v VerifierFlags /t REG_DWORD /d {flags} /f',
+        ]
+
+    steps = []
+    for provider in ("vrfcore.dll", "vfbasics.dll", "vfcuzz.dll", "cuzzapi.dll"):
+        steps.append(
+            f'if exist "%KIT%x64-{provider}" copy /y "%KIT%x64-{provider}" '
+            f'"%windir%\\System32\\{provider}"'
+        )
+    # positive control: the static critical section probe must not survive
+    steps += arm("lockscanary.exe", locks_on)
+    steps.append('@ctrl "%KIT%lockscanary.exe" static')
+    steps.append('reg delete "' + ifeo + 'lockscanary.exe" /f')
+    # target phase
+    exe_ref = "%windir%\\System32\\" + target
+    steps += arm(target, locks_off)
+    target_args = ""
+    if extra.get("args"):
+        target_args = " " + str(extra["args"])
+    if extra.get("gui"):
+        gui_seconds = str(extra.get("gui_seconds", "15"))
+        steps += [
+            f'start "" "{exe_ref}"{target_args}',
+            f"ping -n {gui_seconds} 127.0.0.1 >nul 2>&1",
+            f"taskkill /im {target} /f >taskkill.txt 2>&1",
+        ]
+    else:
+        steps.append("@rcap " + f'"{exe_ref}"{target_args}')
+    steps.append('reg delete "' + ifeo + target + '" /f')
+    return steps
+
+
 def commands(a):
     """Return a sequence of commands for a new, private working directory."""
     name, mode = a.tool, a.mode
@@ -201,6 +267,9 @@ def commands(a):
         ]
     if name == "app":
         target = filename(a.target, "exe")
+        extra = getattr(a, "arguments", None) or {}
+        if a.os == "libernt":
+            return _app_libernt_steps(a, target, extra)
         # Operator-controlled invocation arguments (e.g. '/c dir' for cmd.exe):
         # non-interactive binaries must exit on their own for the lifecycle to
         # complete. Not adversarial input; embedded verbatim like every other
@@ -544,7 +613,19 @@ def generate(a):
             f'set "TOOL=%KIT%{exe}"',
             f'if not exist "%TOOL%" for %%I in ({exe}) do set "TOOL=%%~$PATH:I"',
         ]
-        if a.tool == "app":
+        if a.tool == "app" and getattr(a, "os", "win11") == "libernt":
+            # The LiberNT lane has no appverif.exe: arming is written to IFEO
+            # directly by the job, and the operator-fetched MS provider DLLs
+            # ride the kit as x64-*.dll. The lane is impossible without the
+            # core provider and the positive control, so their absence fails
+            # the job before any arming.
+            lines += [
+                'if not exist "%KIT%x64-vrfcore.dll" (echo MISSING x64-vrfcore.dll & exit /b 2)',
+                'if not exist "%KIT%x64-vfbasics.dll" (echo MISSING x64-vfbasics.dll & exit /b 2)',
+                'if not exist "%KIT%lockscanary.exe" (echo MISSING lockscanary.exe & exit /b 2)',
+                'set "TOOL=libernt-avrf"',
+            ]
+        elif a.tool == "app":
             # The provisioned kit carries the installer rather than the exe:
             # Application Verifier must wire System32 provider DLLs, so the
             # disposable guest runs the silent install once and resolution is
@@ -585,15 +666,24 @@ def generate(a):
             lines.append(step)
             continue
         stream = "" if ">" in step else ' >>"%LOG%" 2>&1'
-        emit_step = step[len("@rcap "):] if step.startswith("@rcap ") else step
-        lines.append(emit_step + stream)
+        step_body = step
+        for prefix in ("@rcap ", "@ctrl "):
+            if step.startswith(prefix):
+                step_body = step[len(prefix):]
+                break
+        lines.append(step_body + stream)
         if a.tool in ("blkdebug", "heap", "power"):
             # the matrix must run to completion; the oracle grades outcomes
             continue
         if a.tool == "app":
             # Dispositions are content-keyed, never positional: the detached
             # harness spans a variable number of steps, so indexes lie.
-            if step.startswith(("start ", "timeout ", "taskkill ")):
+            if step.startswith("@ctrl "):
+                # positive control: nonzero means the Locks enforcement fired
+                # and killed the probe — the inverted bar is graded by the
+                # oracle, never by the job chain
+                lines.append('>"ctrl-rc.txt" echo %ERRORLEVEL%')
+            elif step.startswith(("start ", "timeout ", "taskkill ", "ping ", "reg delete ")):
                 # harness lifecycle noise: start's rc is meaningless, a
                 # self-exited target makes taskkill fail, and neither is
                 # evidence — the verifier log is. Never abort on them.
@@ -1835,6 +1925,97 @@ def _app_log_oracle(adapter_results_dir, mode, kit_dir=None, target=None):
 
 
 
+def _app_libernt_oracle(adapter_results_dir, mode, kit_dir=None, target=None):
+    """Grade a verifier-inside-LiberNT run from serial stops and control rc.
+
+    The lane has no export.xml: the AVRF engine reports stops on the serial
+    console instead. Grading order mirrors the Windows lane's attachment
+    logic — enforcement must be proven before a quiet target means anything:
+
+    - ctrl-rc.txt records the positive control's exit code. lockscanary
+      static runs under Locks arming and must die in stop 0x210 during
+      process init (structural: winesync kernel32 enters a statically
+      initialized critical section inside DLL_PROCESS_ATTACH). A zero rc
+      means enforcement never fired, so every quiet target log in the same
+      run is a false clean and nothing can pass.
+    - serial.log carries the stops themselves. A stop is attributed to the
+      control when its follow-up window names lockscanary (the LDR init
+      failure line and the kernel Kill line both do); any stop that is not
+      control-attributed is a target-phase violation.
+    """
+    import collect as collector
+
+    run_dir, marker, verdict = _checked_run(adapter_results_dir, mode)
+    if not run_dir:
+        return verdict
+    if marker == b"FAILED":
+        return "failed", (
+            "application verifier chain failed before completion; check the harvested "
+            f"{mode}.log for the step that exited nonzero"
+        )
+    if marker != b"EXIT_ZERO":
+        return "incomplete", "job never completed; no status marker written"
+
+    ctrl = collector.case_insensitive_child(run_dir, "ctrl-rc.txt")
+    ctrl_rc = None
+    if ctrl is not None and ctrl.is_file():
+        try:
+            ctrl_rc = int(ctrl.read_bytes().strip())
+        except ValueError:
+            ctrl_rc = None
+    if ctrl_rc is None:
+        return "incomplete", (
+            "no positive-control evidence: ctrl-rc.txt is missing or unparsable, "
+            "so enforcement is unproven and a quiet target log cannot earn a pass"
+        )
+    if ctrl_rc == 0:
+        return "incomplete", (
+            "positive control survived: lockscanary static exited zero under Locks "
+            "arming, so the verifier chain did not enforce and every quiet target "
+            "log in this run is a false clean"
+        )
+
+    serial = adapter_results_dir / "serial.log"
+    if not serial.is_file():
+        return "incomplete", "no serial.log captured; verifier stop evidence unavailable"
+    serial_lines = _guest_text(serial).splitlines()
+    stops = [i for i, line in enumerate(serial_lines) if "VERIFIER STOP" in line]
+    control_stops = 0
+    violations = []
+    for pos, idx in enumerate(stops):
+        end = stops[pos + 1] if pos + 1 < len(stops) else min(idx + 25, len(serial_lines))
+        window = "\n".join(serial_lines[idx:end]).lower()
+        if "lockscanary" in window:
+            control_stops += 1
+        else:
+            violations.append(serial_lines[idx].strip())
+    if control_stops == 0:
+        return "incomplete", (
+            f"positive control died (rc {ctrl_rc}) but no control-attributed verifier "
+            "stop appears in serial.log: enforcement chain unproven"
+        )
+    if violations:
+        codes = sorted(set(re.findall(r"VERIFIER STOP ([0-9A-Fa-f]+)", "\n".join(violations))))
+        return "failed", (
+            f"verifier fired outside the positive control: {len(violations)} unattributed "
+            f"stops (codes: {', '.join(codes) or 'unparsed'}); enforcement itself is proven "
+            f"by {control_stops} control-attributed stop(s), so these are target-phase "
+            "evidence — inspect serial.log around the first stop"
+        )
+
+    if collector.case_insensitive_child(run_dir, "taskkill.txt").is_file():
+        return "review", (
+            "detached application has no verified process exit; no verifier stops "
+            "beyond the positive control, but the target was never observed exiting"
+        )
+    return "passed", (
+        f"application verifier LiberNT lane: enforcement proven (positive control died "
+        f"with rc {ctrl_rc}, {control_stops} control-attributed stop(s) in serial), "
+        "no verifier stops in the target phase"
+    )
+
+
+
 def _heap_log_oracle(adapter_results_dir, mode, kit_dir=None):
     """Grade a UMDH heap-delta run.
 
@@ -2322,8 +2503,10 @@ def execute_phase(lab, resolution, machine, job, phase_dir, multi_phase):
         and adapter_results_dir is not None
     ):
         oracle = {"sqlite": _sqlite_log_oracle, "fio": _fio_log_oracle, "fs": _fs_log_oracle, "blkdebug": _blkdebug_log_oracle, "traffic": _traffic_log_oracle, "driver": _driver_log_oracle, "app": _app_log_oracle, "heap": _heap_log_oracle, "power": _power_log_oracle}.get(resolution.get("tool"))
+        if oracle is _app_log_oracle and resolution.get("os") == "libernt":
+            oracle = _app_libernt_oracle
         if oracle is not None:
-            kwargs = {"target": resolution["arguments"].get("file")} if oracle in (_app_log_oracle, _driver_log_oracle) else {}
+            kwargs = {"target": resolution["arguments"].get("file")} if oracle in (_app_log_oracle, _app_libernt_oracle, _driver_log_oracle) else {}
             verdict = oracle(adapter_results_dir, job.get("mode") or job["name"], lab.machine_kit(machine), **kwargs)
             if verdict:
                 dispatch["outcome"], dispatch["reason"] = verdict

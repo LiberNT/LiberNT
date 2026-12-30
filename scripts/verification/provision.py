@@ -134,6 +134,17 @@ ARTIFACTS = {
         "sha256": "d700b203f048abb7298f16548c41fc6551685c59c770c0a722a8bf773ef449ee",
         "version": "sdk-10.0.26100",
         "provides": "appverif.msi",
+        # x64 provider DLLs for the LiberNT lane, where no installer can run:
+        # the job copies them into System32 and arms IFEO directly. Identified
+        # inside the hashed MSI cabs by content sha256, same extraction oracle
+        # as the debuggers pipeline; the pins below are of the validated
+        # sdk-10.0.26100 payload.
+        "provider_members": {
+            "x64-vrfcore.dll": "332b4ce241fccbb8344ccd7a829afc83ff6f950728b6585ddefc70235e1c32f2",
+            "x64-vfbasics.dll": "deba92d8a63b7943b0a4f14fb989733f8d1a341aa5a4611c5848b26c2655da34",
+            "x64-vfcuzz.dll": "ffc8f08976d0dedc0f37124a010cd5817f966b1a9c0dcfdd86ddf37f7ad5659e",
+            "x64-cuzzapi.dll": "afcb4990a16a9d7bb9df975d9c17b39437a6557bbfcdfebfbe8315fe73bf8153",
+        },
         "license": "Microsoft proprietary; provisioned from Microsoft's own CDN, not redistributed",
     },
 }
@@ -1096,7 +1107,50 @@ def provision_msi_payload(tool, kit, work):
     shutil.copy2(blob, dest)
     if sha256(dest) != ARTIFACTS[tool]["sha256"]:
         raise ValueError(f"{provides} copy verification failed")
-    return {"file": provides, "sha256": sha256(dest), "source_sha256": source_hash, "method": "msi-payload"}
+    result = {"file": provides, "sha256": sha256(dest), "source_sha256": source_hash, "method": "msi-payload"}
+    members = ARTIFACTS[tool].get("provider_members")
+    if members:
+        # The LiberNT lane cannot run the installer (there is nothing to
+        # install — arming is IFEO-only), so the x64 provider DLLs are
+        # extracted here by content hash, exactly like the debuggers
+        # pipeline: the pins are the extraction oracle and a layout change
+        # fails loudly instead of silently staging the wrong bytes.
+        extract = work / "avfmsi"
+        extract.mkdir()
+        subprocess.run(["7z", "x", str(blob), f"-o{extract}"], check=True, capture_output=True)
+        cabs = sorted(extract.rglob("*.cab"))
+        if not cabs:
+            raise ValueError("application verifier MSI carries no cabs; the layout changed")
+        for cab in cabs:
+            sub = extract / ("x-" + cab.stem)
+            sub.mkdir()
+            subprocess.run(["7z", "x", str(cab), f"-o{sub}"], check=True, capture_output=True)
+        hashes = {}
+        for blob_file in extract.rglob("fil*"):
+            if blob_file.is_file():
+                hashes.setdefault(sha256(blob_file), blob_file)
+        missing = []
+        staged = {}
+        for name, want in sorted(members.items()):
+            hit = hashes.get(want)
+            if hit is None:
+                missing.append(name)
+                continue
+            member_dest = kit / name
+            shutil.copy2(hit, member_dest)
+            if sha256(member_dest) != want:
+                raise ValueError(f"{name} copy verification failed")
+            if member_dest.read_bytes()[:2] != b"MZ":
+                raise ValueError(f"{name} is not a PE binary")
+            staged[name] = want
+        if missing:
+            raise ValueError(
+                "application verifier providers not found by content hash: "
+                + ", ".join(missing)
+                + " — the SDK layout changed; re-derive the member pins"
+            )
+        result["providers"] = staged
+    return result
 
 
 def provision_fio(kit, work):
