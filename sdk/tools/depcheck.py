@@ -143,7 +143,7 @@ class Graph:
         if workdir is None:
             workdir = self.build_dir + '/'
         else:
-            workdir = unescape(workdir)
+            workdir = unescape(workdir, self.globals)
         token = unescape(token, {'cmake_ninja_workdir': workdir})
         if not os.path.isabs(token):
             token = os.path.join(self.build_dir, token)
@@ -197,7 +197,7 @@ class Graph:
                 current = None
                 key, sep, value = line.partition('=')
                 if sep and not key.strip().startswith('pool'):
-                    self.globals[key.strip()] = value.strip()
+                    self.globals[key.strip()] = unescape(value.strip(), self.globals)
 
     def parse_build(self, text):
         edge = Edge()
@@ -885,3 +885,4 @@ def main():
 
 if __name__ == '__main__':
     sys.exit(main())
+

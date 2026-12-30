@@ -65,6 +65,18 @@ class DepcheckPathTests(unittest.TestCase):
             graph = DEPCHECK.Graph(directory)
             self.assertIn(str(build / "generated" / "$cache" / "file.h"), graph.producer)
 
+    def test_workdir_assignment_expands_known_variable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            build = pathlib.Path(directory)
+            (build / "build.ninja").write_text(
+                "prefix = generated/\n"
+                "cmake_ninja_workdir = $prefix\n"
+                "build " + "${cmake_ninja_workdir}" + "file.h: phony\n",
+                encoding="utf-8",
+            )
+            graph = DEPCHECK.Graph(directory)
+            self.assertIn(str(build / "generated" / "file.h"), graph.producer)
+
     def test_default_reaches_generated_dependency(self):
         with tempfile.TemporaryDirectory() as directory:
             build = pathlib.Path(directory)
@@ -124,3 +136,4 @@ class DepcheckPathTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
