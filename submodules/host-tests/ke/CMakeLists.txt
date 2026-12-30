@@ -44,6 +44,8 @@ host_c_test(NAME kd.boot_dump_volume_lock SOURCE t_boot_dump_volume_lock.c COMPO
 host_c_test(NAME ke.system_start_devices SOURCE t_system_start_devices.c COMPONENT ntoskrnl LIBS pthread)
 host_c_test(NAME ke.thread_misc_flags SOURCE t_thread_misc_flags.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.pnp_software_device_database SOURCE t_pnp_software_device_database.c COMPONENT ntoskrnl)
+host_c_test(NAME ke.pnp_changed_ids SOURCE t_pnp_changed_ids.c COMPONENT ntoskrnl)
+host_c_test(NAME ke.pnp_update_ids SOURCE t_pnp_update_ids.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.pool_kdbg_region SOURCE t_pool_kdbg_region.c COMPONENT ntoskrnl)
 
 if(TARGET ke_smp_check)

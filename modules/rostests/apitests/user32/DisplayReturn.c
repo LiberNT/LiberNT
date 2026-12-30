@@ -531,8 +531,16 @@ START_TEST(DisplayReturn)
     Wnd = CreateWindowExW(0, L"STATIC", L"DisplayReturn", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 300, 200, NULL, NULL,
                           GetModuleHandleW(NULL), NULL);
     ok(Wnd != NULL, "CreateWindowExW failed with %lu\n", GetLastError());
+    if (!Wnd)
+        return;
+    if (!SetWindowLongPtrW(Wnd, GWLP_WNDPROC, (LONG_PTR)DisplayChangeProc))
+    {
+        ok(FALSE, "SetWindowLongPtrW failed with %lu\n", GetLastError());
+        DestroyWindow(Wnd);
+        return;
+    }
     Remote = CreateRemoteDisplay();
-    if (!Wnd || !Remote)
+    if (!Remote)
     {
         skip("no virtual display\n");
         DestroyWindow(Wnd);

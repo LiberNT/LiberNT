@@ -230,6 +230,7 @@ list(APPEND SOURCE
     SnapZones.c
     PointerRect.c
     MinimizedPosition.c
+    ModeChangePicture.c
     ModernUser32.c
     MonitorFromRect.c
     MonitorMany.c

@@ -1101,6 +1101,7 @@ DxgkPagingExecute(
     ULONG MultipassOffset = 0;
     ULONG PendingBytes = 0;
     ULONG LastFenceId = 0;
+    ULONG SubmittedFenceId = 0;
     ULONG Pass;
     NTSTATUS Status;
     NTSTATUS BuildStatus = STATUS_UNSUCCESSFUL;
@@ -1247,9 +1248,10 @@ DxgkPagingExecute(
             RtlZeroMemory(&TrackArgs, sizeof(TrackArgs));
             TrackArgs.Device = Device;
             ASSERT(!Adapter->GpuMmuCapsValid || DxgkGpuVaCorePagingBufferReachable(Adapter->GpuMmuCaps.PageTableUpdateMode, Adapter->PagingProcessInitializing, PendingBuffer->GpuVirtualAddress != 0));
-            Status = VidSchSubmitCommandTracked(Adapter, DxgkpPagingNode(Adapter, Op->NodeOrdinal), Op->EngineOrdinal, PendingBuffer, PendingBuffer->PrivateData, PendingBuffer->PrivateDataSize, NULL, 0, NULL, 0, Adapter->SchedulingCaps.MultiEngineAware ? NULL : Op->hMiniportDevice, Adapter->SchedulingCaps.MultiEngineAware ? Adapter->PagingSystemContext->hMiniportContext : NULL, 0, &TrackArgs, VIDSCH_SUBMITFLAG_PAGING, 0, &LastFenceId);
+            Status = VidSchSubmitCommandTracked(Adapter, DxgkpPagingNode(Adapter, Op->NodeOrdinal), Op->EngineOrdinal, PendingBuffer, PendingBuffer->PrivateData, PendingBuffer->PrivateDataSize, NULL, 0, NULL, 0, Adapter->SchedulingCaps.MultiEngineAware ? NULL : Op->hMiniportDevice, Adapter->SchedulingCaps.MultiEngineAware ? Adapter->PagingSystemContext->hMiniportContext : NULL, 0, &TrackArgs, VIDSCH_SUBMITFLAG_PAGING, 0, &SubmittedFenceId);
             if (!NT_SUCCESS(Status))
                 goto Cleanup;
+            LastFenceId = SubmittedFenceId;
             PendingBuffer = NULL;
         }
         PendingBuffer = DmaBuffer;
@@ -1281,9 +1283,10 @@ DxgkPagingExecute(
     TrackArgs.hSignalSyncObject = hSignalSyncObject;
     TrackArgs.SignalFenceValue = SignalFenceValue;
     ASSERT(!Adapter->GpuMmuCapsValid || DxgkGpuVaCorePagingBufferReachable(Adapter->GpuMmuCaps.PageTableUpdateMode, Adapter->PagingProcessInitializing, PendingBuffer->GpuVirtualAddress != 0));
-    Status = VidSchSubmitCommandTracked(Adapter, DxgkpPagingNode(Adapter, Op->NodeOrdinal), Op->EngineOrdinal, PendingBuffer, PendingBuffer->PrivateData, PendingBuffer->PrivateDataSize, NULL, 0, NULL, 0, Adapter->SchedulingCaps.MultiEngineAware ? NULL : Op->hMiniportDevice, Adapter->SchedulingCaps.MultiEngineAware ? Adapter->PagingSystemContext->hMiniportContext : NULL, 0, &TrackArgs, VIDSCH_SUBMITFLAG_PAGING, 0, &LastFenceId);
+    Status = VidSchSubmitCommandTracked(Adapter, DxgkpPagingNode(Adapter, Op->NodeOrdinal), Op->EngineOrdinal, PendingBuffer, PendingBuffer->PrivateData, PendingBuffer->PrivateDataSize, NULL, 0, NULL, 0, Adapter->SchedulingCaps.MultiEngineAware ? NULL : Op->hMiniportDevice, Adapter->SchedulingCaps.MultiEngineAware ? Adapter->PagingSystemContext->hMiniportContext : NULL, 0, &TrackArgs, VIDSCH_SUBMITFLAG_PAGING, 0, &SubmittedFenceId);
     if (!NT_SUCCESS(Status))
         goto Cleanup;
+    LastFenceId = SubmittedFenceId;
     PendingBuffer = NULL;
     if (OutPagingFenceId != NULL)
         *OutPagingFenceId = LastFenceId;
@@ -1291,6 +1294,8 @@ DxgkPagingExecute(
 
 Cleanup:
     ASSERT(!NT_SUCCESS(Status));
+    if (OutPagingFenceId != NULL)
+        *OutPagingFenceId = LastFenceId;
     if (Built && Op->Type == DxgkPagingOpMapAperture)
     {
         /* Passes that were already submitted must not map the pages after this */
@@ -1349,6 +1354,22 @@ DxgkPagingWaitForFence(
     }
 }
 
+/* Updates of one context allocation can run at the same time, so the newest fence stays */
+static VOID
+DxgkpPagingNoteUnfinishedFence(
+    _Inout_ PDXGKVMM_ALLOCATION Allocation,
+    _In_ ULONG PagingFenceId)
+{
+    LONG Noted;
+
+    do
+    {
+        Noted = InterlockedCompareExchange(&Allocation->UnfinishedPagingFenceId, 0, 0);
+        if (Noted != 0 && (LONG)(PagingFenceId - (ULONG)Noted) <= 0)
+            return;
+    } while (InterlockedCompareExchange(&Allocation->UnfinishedPagingFenceId, (LONG)PagingFenceId, Noted) != Noted);
+}
+
 /*
  * DxgkPagingExecuteSynchronous
  *
@@ -1368,11 +1389,10 @@ DxgkPagingExecuteSynchronous(
 
     PAGED_CODE();
     Status = DxgkPagingExecute(Adapter, Device, Op, 0, 0, &FenceId);
-    if (!NT_SUCCESS(Status))
-        return Status;
-    Status = DxgkPagingWaitForFence(Adapter,
-                                    FenceId,
-                                    DXGKP_PAGING_SYNC_TIMEOUT_MS);
+    if (NT_SUCCESS(Status))
+        Status = DxgkPagingWaitForFence(Adapter, FenceId, DXGKP_PAGING_SYNC_TIMEOUT_MS);
+    if (!NT_SUCCESS(Status) && Op->Allocation != NULL && !DxgkPagingFenceCompleted(Adapter, FenceId))
+        DxgkpPagingNoteUnfinishedFence(Op->Allocation, FenceId);
     return Status;
 }
 
@@ -1385,25 +1405,37 @@ DxgkPagingExecuteSynchronous(
  * completed-fence watermark has passed.
  * ====================================================================== */
 
-BOOLEAN
-DxgkPagingFenceCompleted(
-    _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_ ULONG PagingFenceId)
+ULONG
+DxgkPagingNewestFinishedFence(
+    _In_ PDXGKRNL_ADAPTER Adapter)
 {
     ULONG Completed;
     ULONG Terminal;
     ULONG Node;
 
-    if (PagingFenceId == 0)
-        return TRUE;
-    if (Adapter == NULL)
-        return FALSE;
+    ASSERT(Adapter != NULL);
     Node = DxgkpPagingNode(Adapter, 0);
     ASSERT(Node < DXGK_MAX_TRACKED_NODES);
     Completed = (ULONG)InterlockedCompareExchange((volatile LONG *)&Adapter->NodeLastCompletedFenceId[Node], 0, 0);
     Terminal = (ULONG)InterlockedCompareExchange((volatile LONG *)&Adapter->NodeLastTerminalFenceId[Node], 0, 0);
-    return (Completed != 0 && (LONG)(Completed - PagingFenceId) >= 0) ||
-           (Terminal != 0 && (LONG)(Terminal - PagingFenceId) >= 0);
+    if (Completed == 0 || (Terminal != 0 && (LONG)(Terminal - Completed) > 0))
+        return Terminal;
+    return Completed;
+}
+
+BOOLEAN
+DxgkPagingFenceCompleted(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG PagingFenceId)
+{
+    ULONG Finished;
+
+    if (PagingFenceId == 0)
+        return TRUE;
+    if (Adapter == NULL)
+        return FALSE;
+    Finished = DxgkPagingNewestFinishedFence(Adapter);
+    return Finished != 0 && (LONG)(Finished - PagingFenceId) >= 0;
 }
 
 VOID
