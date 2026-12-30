@@ -3984,7 +3984,8 @@ static void CRYPT_MakeCertInfo(PCERT_INFO info, const CRYPT_DATA_BLOB *pSerialNu
             info->SubjectPublicKeyInfo.Algorithm.Parameters.cbData = sizeof(nullParams);
             info->SubjectPublicKeyInfo.Algorithm.Parameters.pbData = nullParams;
         }
-        if (!strncmp(info->SignatureAlgorithm.pszObjId, szOID_PKCS_1 ".", sizeof(szOID_PKCS_1)) &&
+        if (info->SignatureAlgorithm.pszObjId &&
+            !strncmp(info->SignatureAlgorithm.pszObjId, szOID_PKCS_1 ".", sizeof(szOID_PKCS_1)) &&
             !info->SignatureAlgorithm.Parameters.cbData)
         {
             info->SignatureAlgorithm.Parameters.cbData = sizeof(nullParams);

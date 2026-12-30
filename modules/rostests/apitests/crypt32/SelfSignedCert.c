@@ -100,16 +100,55 @@ TestCertificate(
     winetest_pop_context();
 }
 
+static VOID
+TestMissingObjId(
+    _In_ HCRYPTPROV Provider)
+{
+    CRYPT_ALGORITHM_IDENTIFIER Algorithm = {NULL};
+    CRYPT_OBJID_BLOB None = {0}, Null = {sizeof(NullData), NullData};
+    PCCERT_CONTEXT Certificate;
+    CERT_NAME_BLOB Name;
+    BYTE NameData[64];
+    BOOL Result;
+
+    Name.pbData = NameData;
+    Name.cbData = sizeof(NameData);
+    Result = CertStrToNameW(X509_ASN_ENCODING, L"CN=LiberNT", CERT_X500_NAME_STR, NULL, NameData, &Name.cbData, NULL);
+    ok(Result, "CertStrToNameW failed %#lx\n", GetLastError());
+    if (!Result)
+        return;
+
+    SetLastError(0xdeadbeef);
+    Certificate = CertCreateSelfSignCertificate(Provider, &Name, CERT_CREATE_SELFSIGN_NO_KEY_INFO, NULL, &Algorithm,
+                                                NULL, NULL, NULL);
+    ok(Certificate == NULL, "CertCreateSelfSignCertificate succeeded\n");
+    ok(GetLastError() == (DWORD)NTE_BAD_ALGID, "error %#lx\n", GetLastError());
+    if (Certificate != NULL)
+        CertFreeCertificateContext(Certificate);
+
+    Certificate = CertCreateSelfSignCertificate(Provider, &Name,
+                                                CERT_CREATE_SELFSIGN_NO_SIGN | CERT_CREATE_SELFSIGN_NO_KEY_INFO, NULL,
+                                                &Algorithm, NULL, NULL, NULL);
+    ok(Certificate != NULL, "CertCreateSelfSignCertificate failed %#lx\n", GetLastError());
+    if (Certificate != NULL)
+    {
+        CheckAlgorithm("missing signature", &Certificate->pCertInfo->SignatureAlgorithm, "", &None);
+        CheckAlgorithm("public key", &Certificate->pCertInfo->SubjectPublicKeyInfo.Algorithm, szOID_RSA_RSA, &Null);
+        CertFreeCertificateContext(Certificate);
+    }
+}
+
 START_TEST(SelfSignedCert)
 {
     static BYTE OtherData[] = {4, 1, 7};
     CRYPT_OBJID_BLOB None = {0}, Null = {sizeof(NullData), NullData}, Other = {sizeof(OtherData), OtherData};
+    WCHAR Container[64];
     HCRYPTPROV Provider;
     HCRYPTKEY Key;
     BOOL Result;
 
-    CryptAcquireContextW(&Provider, L"LiberNTSelfSigned", MS_ENH_RSA_AES_PROV_W, PROV_RSA_AES, CRYPT_DELETEKEYSET);
-    Result = CryptAcquireContextW(&Provider, L"LiberNTSelfSigned", MS_ENH_RSA_AES_PROV_W, PROV_RSA_AES, CRYPT_NEWKEYSET);
+    swprintf(Container, ARRAYSIZE(Container), L"LiberNTSelfSigned-%lu-%lu", GetCurrentProcessId(), GetTickCount());
+    Result = CryptAcquireContextW(&Provider, Container, MS_ENH_RSA_AES_PROV_W, PROV_RSA_AES, CRYPT_NEWKEYSET);
     ok(Result, "CryptAcquireContextW failed %#lx\n", GetLastError());
     if (!Result)
         return;
@@ -125,8 +164,10 @@ START_TEST(SelfSignedCert)
         TestCertificate(Provider, szOID_RSA_SHA256RSA, &Other, &Other, CERT_CREATE_SELFSIGN_NO_SIGN);
         TestCertificate(Provider, szOID_RSA_SSA_PSS, NULL, &Null, CERT_CREATE_SELFSIGN_NO_SIGN);
         TestCertificate(Provider, szOID_ECDSA_SHA256, NULL, &None, CERT_CREATE_SELFSIGN_NO_SIGN);
+        TestMissingObjId(Provider);
         CryptDestroyKey(Key);
     }
     CryptReleaseContext(Provider, 0);
-    CryptAcquireContextW(&Provider, L"LiberNTSelfSigned", MS_ENH_RSA_AES_PROV_W, PROV_RSA_AES, CRYPT_DELETEKEYSET);
+    Result = CryptAcquireContextW(&Provider, Container, MS_ENH_RSA_AES_PROV_W, PROV_RSA_AES, CRYPT_DELETEKEYSET);
+    ok(Result, "CryptAcquireContextW failed %#lx\n", GetLastError());
 }
