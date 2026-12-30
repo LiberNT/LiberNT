@@ -36,7 +36,9 @@ PointerQueryFrame(
     _Out_ PVOID info)
 {
     POINTER_TOUCH_INFO Pair[2];
-    ULONG EntriesCount = 1, Count;
+    ULONG EntriesCount = 1, Count, Capacity;
+    DWORD LastError = GetLastError();
+    PVOID All;
 
     if (pointerCount == NULL || (info != NULL && *pointerCount == 0))
     {
@@ -46,8 +48,6 @@ PointerQueryFrame(
 
     if (info == NULL)
     {
-        DWORD LastError = GetLastError();
-
         Count = RTL_NUMBER_OF(Pair);
         if (!NtUserGetPointerInfoList(pointerId, pointerType, 0, 0, entrySize, &EntriesCount, &Count, Pair))
         {
@@ -59,24 +59,32 @@ PointerQueryFrame(
         return TRUE;
     }
 
-    Count = (*pointerCount > 1) ? *pointerCount : RTL_NUMBER_OF(Pair);
+    Capacity = *pointerCount;
+    Count = max(Capacity, RTL_NUMBER_OF(Pair));
     if (!NtUserGetPointerInfoList(pointerId, pointerType, 0, 0, entrySize, &EntriesCount, &Count,
-                                  (*pointerCount > 1) ? info : (PVOID)Pair))
+                                  Capacity > 1 ? info : (PVOID)Pair))
     {
-        if (GetLastError() == ERROR_INSUFFICIENT_BUFFER)
-            *pointerCount = Count;
-        return FALSE;
-    }
+        if (GetLastError() != ERROR_INSUFFICIENT_BUFFER)
+            return FALSE;
 
-    if (*pointerCount <= 1)
-    {
-        if (Count > *pointerCount)
+        All = HeapAlloc(GetProcessHeap(), 0, Count * entrySize);
+        if (All == NULL)
         {
-            *pointerCount = Count;
-            SetLastError(ERROR_INSUFFICIENT_BUFFER);
+            SetLastError(ERROR_NOT_ENOUGH_MEMORY);
             return FALSE;
         }
-        RtlCopyMemory(info, Pair, entrySize);
+        if (!NtUserGetPointerInfoList(pointerId, pointerType, 0, 0, entrySize, &EntriesCount, &Count, All))
+        {
+            HeapFree(GetProcessHeap(), 0, All);
+            return FALSE;
+        }
+        RtlCopyMemory(info, All, min(Count, Capacity) * entrySize);
+        HeapFree(GetProcessHeap(), 0, All);
+        SetLastError(LastError);
+    }
+    else if (Capacity <= 1)
+    {
+        RtlCopyMemory(info, Pair, min(Count, Capacity) * entrySize);
     }
 
     *pointerCount = Count;
