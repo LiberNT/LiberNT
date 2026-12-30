@@ -1056,12 +1056,27 @@ DxgkDisplayNotifyWin32kSessions(VOID)
     } while (Found);
 }
 
+VOID
+DxgkDisplayRequestDesktopFrame(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    PDXGKP_DISPLAY_BRIDGE Bridge;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+
+    Bridge = DxgkpAcquireDisplayBridge(Adapter);
+    if (Bridge == NULL)
+        return;
+    (VOID)DxgkpDisplayCallWin32k(Bridge, VideoRepaintDesktop, FALSE);
+    ExReleaseRundownProtection(&Bridge->Rundown);
+}
+
 /* Something else drew over the picture on the screen, so all of it has to be drawn again */
 VOID
 DxgkDisplayRepaintDesktop(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
-    PDXGKP_DISPLAY_BRIDGE Bridge;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -1072,11 +1087,7 @@ DxgkDisplayRepaintDesktop(
     if (!NT_SUCCESS(Status))
         DXGKRNL_WARN("DxgkDisplayRepaintDesktop: present failed 0x%08lX\n", Status);
 
-    Bridge = DxgkpAcquireDisplayBridge(Adapter);
-    if (Bridge == NULL)
-        return;
-    (VOID)DxgkpDisplayCallWin32k(Bridge, VideoRepaintDesktop, FALSE);
-    ExReleaseRundownProtection(&Bridge->Rundown);
+    DxgkDisplayRequestDesktopFrame(Adapter);
 }
 
 VOID

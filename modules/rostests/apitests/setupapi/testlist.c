@@ -18,6 +18,7 @@ extern void func_DeviceClassName(void);
 extern void func_DeviceDescription(void);
 extern void func_DeviceDisableScope(void);
 extern void func_DeviceExtension(void);
+extern void func_DeviceIdChange(void);
 extern void func_DeviceInterfaceAlias(void);
 extern void func_DeviceSecurityAlias(void);
 extern void func_DeviceSecurityString(void);
@@ -114,6 +115,7 @@ const struct test winetest_testlist[] =
     { "DeviceDescription", func_DeviceDescription },
     { "DeviceDisableScope", func_DeviceDisableScope },
     { "DeviceExtension", func_DeviceExtension },
+    { "DeviceIdChange", func_DeviceIdChange },
     { "DeviceInterfaceAlias", func_DeviceInterfaceAlias },
     { "DeviceSecurityAlias", func_DeviceSecurityAlias },
     { "DeviceSecurityString", func_DeviceSecurityString },

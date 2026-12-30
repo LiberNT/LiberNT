@@ -64,6 +64,12 @@ LONG WINAPI RegOpenKeyExW(HKEY key, LPCWSTR name, DWORD options, REGSAM access, 
     return ERROR_SUCCESS;
 }
 
+LONG WINAPI RegQueryValueExW(HKEY key, LPCWSTR name, LPDWORD reserved, LPDWORD type, LPBYTE data, LPDWORD size)
+{
+    (void)key; (void)name; (void)reserved; (void)type; (void)data; (void)size;
+    return ERROR_FILE_NOT_FOUND;
+}
+
 LONG WINAPI RegSetValueExW(HKEY key, LPCWSTR name, DWORD reserved, DWORD type, CONST BYTE *data, DWORD size)
 {
     (void)key; (void)reserved; (void)type; (void)data; (void)size;

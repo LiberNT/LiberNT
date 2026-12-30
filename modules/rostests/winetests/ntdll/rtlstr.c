@@ -2686,6 +2686,37 @@ static void testfmt_arg_eaten( const WCHAR *src, ... )
     va_end( args );
 }
 
+#ifdef __LIBERNT__
+static void test_RtlFormatMessage_tabs(void)
+{
+    WCHAR buffer[5];
+    NTSTATUS status;
+    ULONG size;
+
+    testfmt( L"a%t\nb", L"a\t\r\nb", 0, FALSE );
+    testfmt( L"a\tb", L"a\tb", 9, FALSE );
+    testfmt( L"a%tb", L"a\r\nb", 10, FALSE );
+    testfmt( L"a%tb", L"a\tb", 11, FALSE );
+    testfmt( L"12345678%tX", L"12345678\r\nX", 18, FALSE );
+    testfmt( L"a%tb%tc", L"a\tb\r\nc", 18, FALSE );
+    testfmt( L"a%tb%tc", L"a\tb\tc", 19, FALSE );
+    testfmt( L"a%tbc%tx", L"a\r\nbc\tx", 11, FALSE );
+    testfmt( L"a%t%nxyz%tQ%rxyz%tQ", L"a\t\r\nxyz\tQ\rxyz\tQ", 11, FALSE );
+
+    lstrcpyW( buffer, L"xxxx" );
+    status = fmt( L"a%tb", 11, TRUE, FALSE, buffer, sizeof(L"a\tb"), &size );
+    ok( !status, "failed %lx\n", status );
+    ok( !memcmp( buffer, L"a\tb", sizeof(L"a\tb") ), "got %s\n", wine_dbgstr_wn(buffer, 4) );
+    ok( size == sizeof(L"a\tb"), "wrong size %lu\n", size );
+
+    lstrcpyW( buffer, L"xxxx" );
+    status = fmt( L"a%tb", 11, TRUE, FALSE, buffer, 3 * sizeof(WCHAR), &size );
+    ok( status == STATUS_BUFFER_OVERFLOW, "failed %lx\n", status );
+    ok( !memcmp( buffer, L"a\tbx", sizeof(buffer) ), "got %s\n", wine_dbgstr_wn(buffer, 5) );
+    ok( size == 0xdeadbeef, "wrong size %lu\n", size );
+}
+#endif
+
 static void test_RtlFormatMessage(void)
 {
     WCHAR buffer[128];
@@ -3032,4 +3063,7 @@ START_TEST(rtlstr)
     test_RtlUnicodeToUTF8N();
     test_RtlUTF8ToUnicodeN();
     test_RtlFormatMessage();
+#ifdef __LIBERNT__
+    test_RtlFormatMessage_tabs();
+#endif
 }

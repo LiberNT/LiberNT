@@ -1026,6 +1026,8 @@ __typeof__(DxgkRetireCompletedDmaBuffers) AdapterRetireCompletedDmaBuffers;
 #define DxgkNotifySubmissionFenceTermination AdapterNotifySubmissionFenceTermination
 #include "drivers/directx/dxgkrnl/adapter.c"
 
+VOID DxgkPresentSubmissionsOpened(PDXGKRNL_ADAPTER Target) { }
+
 static VOID EnableTimeline(VOID)
 {
     Adapter.Mms2Timeline.TimelineHandle = &Provider.Timeline;
