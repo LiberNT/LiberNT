@@ -167,10 +167,12 @@ elseif(ARCH STREQUAL "arm")
         arm/except.c
         arm/unwind.c)
 elseif(ARCH STREQUAL "arm64")
+    list(REMOVE_ITEM SOURCE slist.c)
     list(APPEND ASM_SOURCE
         arm64/context_asm.S
         arm64/debug_asm.S
-        arm64/except_asm.S)
+        arm64/except_asm.S
+        arm64/slist_asm.S)
     if(MSVC)
         list(APPEND ASM_SOURCE arm64/pacauth_asm.S)
     endif()
@@ -178,6 +180,7 @@ elseif(ARCH STREQUAL "arm64")
         bitset64.c
         arm64/context.c
         arm64/except.c
+        arm64/slist.c
         arm64/unwind.c
         functiontables.c
         unwind2.c)

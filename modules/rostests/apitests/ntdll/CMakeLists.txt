@@ -266,6 +266,7 @@ list(APPEND SOURCE
     RtlBitmap.c
     RtlBarrier.c
     RtlSList.c
+    RtlSListHeader.c
     RtlComputePrivatizedDllName_U.c
     RtlConditionVariable.c
     RtlCopyMappedMemory.c
