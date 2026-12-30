@@ -10195,6 +10195,20 @@ DxgkpKeepPinnedTimings(
     }
 }
 
+static NTSTATUS
+DxgkpCommitCurrentModeLocked(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Out_ PBOOLEAN Repaint)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    *Repaint = Adapter->DisplayCommitFailed;
+    Status = DxgkpDisplayCommitVidPnWhileSharedPrimaryLocked(Adapter);
+    ASSERT(!NT_SUCCESS(Status) || !Adapter->DisplayCommitFailed);
+    return Status;
+}
+
 NTSTATUS
 DxgkVidPnSetVideoMode(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -10227,8 +10241,9 @@ DxgkVidPnSetVideoMode(
     if (ModeIndex == 0)
     {
         if (Adapter->DisplayCommitFailed || (!Adapter->VidPnCommitted && !Adapter->HeadlessDesktop))
-            goto CommitCurrent;
-        Status = STATUS_SUCCESS;
+            Status = DxgkpCommitCurrentModeLocked(Adapter, &Repaint);
+        else
+            Status = STATUS_SUCCESS;
         goto Cleanup;
     }
     Status = DxgkpEnsureDisplayModeCacheLocked(Adapter, VidPnSourceId, FALSE, &Cache);
@@ -10248,7 +10263,7 @@ DxgkVidPnSetVideoMode(
     if (NT_SUCCESS(Status) && DxgkpDisplayModesEqual(&CurrentMode.DisplayMode, &Entry->Mode))
     {
         if (Adapter->DisplayCommitFailed)
-            goto CommitCurrent;
+            Status = DxgkpCommitCurrentModeLocked(Adapter, &Repaint);
         goto Cleanup;
     }
     if (NT_SUCCESS(Status))
@@ -10464,12 +10479,6 @@ DxgkVidPnSetVideoMode(
         DxgkpNotifyActivePathChanged(Adapter, &Current->Paths[PathIndex],
                                      &((PDXGKP_VIDPN)Adapter->VidPn)->Paths[PathIndex]);
     }
-    goto Cleanup;
-
-CommitCurrent:
-    Repaint = Adapter->DisplayCommitFailed;
-    Status = DxgkpDisplayCommitVidPnWhileSharedPrimaryLocked(Adapter);
-    ASSERT(!NT_SUCCESS(Status) || !Adapter->DisplayCommitFailed);
 
 Cleanup:
     if (Transaction)
