@@ -17,6 +17,15 @@ host_c_test(NAME explorer.traywnd_message SOURCE t_traywnd_message.cpp COMPONENT
             DEFINES _ATL_NO_EXCEPTIONS
             OPTIONS -fno-access-control)
 
+host_extract(desktop_folder.inc
+    SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../../../dll/win32/windows.storage/folders/CDesktopFolder.cpp"
+    FUNCTIONS CDesktopFolder::CDesktopFolder CDesktopFolder::~CDesktopFolder CDesktopFolder::FinalConstruct)
+add_executable(storage_desktop_folder t_desktop_folder.cpp desktop_folder.inc)
+target_include_directories(storage_desktop_folder PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${HOSTWDK_DIR}/include")
+target_compile_definitions(storage_desktop_folder PRIVATE __LIBERNT__)
+target_compile_options(storage_desktop_folder PRIVATE -Wall -Wextra -Werror)
+add_test(NAME windows.storage.desktop_folder COMMAND storage_desktop_folder)
+
 host_c_test(NAME explorer.plasma_shadow_teardown SOURCE t_plasma_shadow_teardown.cpp COMPONENT explorer
             INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl
             DEFINES _ATL_NO_EXCEPTIONS
