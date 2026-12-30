@@ -6,3 +6,7 @@
 host_c_test(NAME desk.display_modes SOURCE t_display_modes.c
             DEFINES UNICODE _UNICODE
             INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${LIBERNT_HOST_SOURCE_ROOT}/dll/cpl/desk)
+
+host_c_test(NAME desk.advanced_settings SOURCE t_advanced_settings.c
+            DEFINES UNICODE _UNICODE
+            INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${LIBERNT_HOST_SOURCE_ROOT}/dll/cpl/desk)
