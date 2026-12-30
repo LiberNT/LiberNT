@@ -350,6 +350,7 @@ list(APPEND SOURCE
     RtlIpv6StringToAddressEx.c
     RtlNetworkAddress.c
     RtlRunOnce.c
+    LdrVerifyImageMatchesChecksum.c
     RtlFunctionTables.c
     RtlRaiseException.c
     RtlVectoredHandlers.c

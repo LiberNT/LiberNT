@@ -46,6 +46,7 @@ list(APPEND SOURCE
     dbg/dbgui.c
     ldr/ldrapi.c
     ldr/ldrcfg.c
+    ldr/ldrchecksum.c
     ldr/ldremul.c
     ldr/ldrfind.c
     ldr/ldrguard.c
