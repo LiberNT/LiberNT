@@ -23,7 +23,7 @@ list(APPEND SOURCE
     ${NTOS_RTL_SOURCE_DIR}/imagefile.c
     ${NTOS_RTL_SOURCE_DIR}/integer.c
     ## message.c
-    # ${NTOS_RTL_SOURCE_DIR}/nls.c      ## Requires a local implementation.
+    # ${NTOS_RTL_SOURCE_DIR}/codepagetable.c ## Requires a local implementation.
     nlsboot.c
     ${NTOS_RTL_SOURCE_DIR}/random.c
     ## res.c    ## Optional? Needs SEH

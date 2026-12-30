@@ -196,28 +196,6 @@ RtlpDidUnicodeToOemWork(PCUNICODE_STRING Source, PCOEM_STRING Result)
     return Index == Source->Length / sizeof(WCHAR) && Offset == Result->Length;
 }
 
-BOOLEAN
-NTAPI
-RtlIsValidOemCharacter(PWCHAR Character)
-{
-    CHAR Bytes[2];
-    ULONG Count, Written;
-    WCHAR Mapped;
-    NTSTATUS Status;
-
-    Status = RtlUnicodeToOemN(Bytes, sizeof(Bytes), &Count, Character, sizeof(*Character));
-    if (!NT_SUCCESS(Status) || !Count)
-        return FALSE;
-    ASSERT(Count <= sizeof(Bytes));
-    Status = RtlOemToUnicodeN(&Mapped, sizeof(Mapped), &Written, Bytes, Count);
-    if (!NT_SUCCESS(Status) || Written != sizeof(Mapped))
-        return FALSE;
-    if (Mapped == NlsUnicodeDefaultChar && Mapped != *Character)
-        return FALSE;
-    *Character = Mapped;
-    return TRUE;
-}
-
 typedef enum
 {
     RtlpAnsi,

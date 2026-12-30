@@ -28,6 +28,7 @@ add_library(rtl_um OBJECT
     rtl/bootstatus.c
     rtl/imageheader.c
     rtl/libsupp.c
+    rtl/nlstables.c
     rtl/tokenmembership.c
     rtl/tracememory.c
     rtl/uilist.c

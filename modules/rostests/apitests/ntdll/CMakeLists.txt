@@ -351,6 +351,7 @@ list(APPEND SOURCE
     RtlIpv6StringToAddressEx.c
     RtlNetworkAddress.c
     RtlRunOnce.c
+    RtlCodePageTables.c
     RtlBootStatus.c
     RtlFormatMessage.c
     DebugPrintState.c

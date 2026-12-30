@@ -91,7 +91,6 @@ list(APPEND SOURCE
     mappedcopy.c
     memorystream.c
     netaddr.c
-    nls.c
     path.c
     prefixtable.c
     priv.c
@@ -118,6 +117,7 @@ list(APPEND SOURCE
     zoneinfo.c
     tracedatabase.c
     codepages.c
+    codepagetable.c
     computername.c
     counted.c
     createprocess.c

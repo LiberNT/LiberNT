@@ -124,6 +124,7 @@ ULONG LdrpActiveUnloadCount;
 //extern LIST_ENTRY RtlCriticalSectionList;
 
 VOID NTAPI RtlInitializeHeapManager(VOID);
+VOID NTAPI RtlpSetNlsTables(_In_ PUSHORT AnsiTableBase, _In_ PUSHORT OemTableBase, _In_ PUSHORT CaseTableBase);
 
 extern ULONG RtlpDisableHeapLookaside;
 ULONG RtlpShutdownProcessFlags; // TODO: Use it
@@ -2832,7 +2833,6 @@ LdrpInitializeProcess(IN PCONTEXT Context,
     PIMAGE_NT_HEADERS NtHeader;
     LPWSTR NtDllName = NULL;
     NTSTATUS Status, ImportStatus;
-    NLSTABLEINFO NlsTable;
     PIMAGE_LOAD_CONFIG_DIRECTORY LoadConfig;
     PTEB Teb = NtCurrentTeb();
     PLIST_ENTRY ListHead;
@@ -2962,13 +2962,7 @@ LdrpInitializeProcess(IN PCONTEXT Context,
     }
 
     /* Initialize NLS data */
-    RtlInitNlsTables(Peb->AnsiCodePageData,
-                     Peb->OemCodePageData,
-                     Peb->UnicodeCaseTableData,
-                     &NlsTable);
-
-    /* Reset NLS Translations */
-    RtlResetRtlTranslations(&NlsTable);
+    RtlpSetNlsTables(Peb->AnsiCodePageData, Peb->OemCodePageData, Peb->UnicodeCaseTableData);
 
     /* Get the Image Config Directory */
     if (IsWow64)

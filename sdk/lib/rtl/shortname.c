@@ -127,9 +127,19 @@ RtlpDosWidth(WCHAR Ch)
 
     if (Ch < 0x80 || !NLS_MB_OEM_CODE_PAGE_TAG)
         return 1;
-    if (!NT_SUCCESS(RtlUnicodeToOemN(Bytes, sizeof(Bytes), &Count, &Ch, sizeof(Ch))))
+    if (!NT_SUCCESS(RtlUpcaseUnicodeToOemN(Bytes, sizeof(Bytes), &Count, &Ch, sizeof(Ch))))
         return 0;
     return Count;
+}
+
+/* The character that takes the place of the given one in a short name, or none. An extended character can
+ * turn into a dot and then separates the extension as well. */
+static WCHAR
+RtlpDosMapCharacter(WCHAR Ch, BOOLEAN Extended)
+{
+    if (Ch >= 0x7f && (!Extended || !RtlIsValidOemCharacter(&Ch)))
+        return UNICODE_NULL;
+    return Ch;
 }
 
 /* Count characters for the WDK context, but charge each component in OEM
@@ -145,9 +155,10 @@ RtlpDosComponent(PCWCH Input, ULONG Length, BOOLEAN Extended, PWCHAR Output, ULO
     {
         WCHAR Ch = Input[i];
 
-        if (Ch <= L' ' || Ch == L'.')
+        if (Ch <= L' ')
             continue;
-        if (Ch >= 0x7f && (!Extended || !RtlIsValidOemCharacter(&Ch)))
+        Ch = RtlpDosMapCharacter(Ch, Extended);
+        if (Ch == UNICODE_NULL || Ch == L'.')
             continue;
         Ch = RtlpIllegalDosChar(Ch) ? L'_' : RtlUpcaseUnicodeChar(Ch);
         Width = RtlpDosWidth(Ch);
@@ -182,11 +193,11 @@ RtlpDosPrepare(PCUNICODE_STRING Name, BOOLEAN Extended, PGENERATE_NAME_CONTEXT C
 
     if (Length && Name->Buffer[0] == L'.')
     {
-        while (Start < Length && (Name->Buffer[Start] == L'.' || Name->Buffer[Start] == L' '))
+        while (Start < Length && (Name->Buffer[Start] == L' ' || RtlpDosMapCharacter(Name->Buffer[Start], Extended) == L'.'))
             ++Start;
     }
 
-    while (Dot > Start && Name->Buffer[Dot - 1] != L'.')
+    while (Dot > Start && RtlpDosMapCharacter(Name->Buffer[Dot - 1], Extended) != L'.')
         --Dot;
     if (Dot > Start && Dot < Length)
     {

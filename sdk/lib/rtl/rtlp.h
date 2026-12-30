@@ -460,7 +460,14 @@ typedef struct _RTL_BITMAP_RUN64
 #define TAG_ASTR        'RTSA'
 #define TAG_OSTR        'RTSO'
 
-/* nls.c */
+/* codepagetable.c */
+VOID
+NTAPI
+RtlpSetNlsTables(
+    _In_ PUSHORT AnsiTableBase,
+    _In_ PUSHORT OemTableBase,
+    _In_ PUSHORT CaseTableBase);
+
 WCHAR
 NTAPI
 RtlpUpcaseUnicodeChar(IN WCHAR Source);
