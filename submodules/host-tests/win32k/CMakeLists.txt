@@ -59,3 +59,18 @@ host_c_test(NAME win32k.font_match_replay SOURCE t_font_replay.c COMPONENT win32
     OPTIONS -Wno-incompatible-pointer-types)
 
 host_c_test(NAME win32k.wow64_pointer_info SOURCE t_wow64_pointer_info.c COMPONENT wow64win)
+
+include(CheckCCompilerFlag)
+set(CMAKE_REQUIRED_LINK_OPTIONS "-fsanitize=address,undefined")
+check_c_compiler_flag("-fsanitize=address,undefined -fno-sanitize-recover=undefined" WIN32K_SHADOW_FLUSH_HAS_ASAN_UBSAN)
+unset(CMAKE_REQUIRED_LINK_OPTIONS)
+set(WIN32K_SHADOW_FLUSH_SAN_ARGS "")
+if(WIN32K_SHADOW_FLUSH_HAS_ASAN_UBSAN)
+    set(WIN32K_SHADOW_FLUSH_SAN_ARGS
+        OPTIONS -fsanitize=address,undefined -fno-sanitize-recover=undefined
+        LIBS -fsanitize=address,undefined)
+endif()
+host_c_test(NAME win32k.software_pointer_shadow_flush SOURCE t_software_pointer_shadow_flush.c COMPONENT win32k
+    SOURCES t_software_pointer_shadow_fb.c
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/drivers/displays/framebuf
+    ${WIN32K_SHADOW_FLUSH_SAN_ARGS})
