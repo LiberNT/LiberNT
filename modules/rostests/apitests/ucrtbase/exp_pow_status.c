@@ -284,7 +284,8 @@ static void ExpectedFor(const ROW *Row, ULONGLONG *Expected, int *Errno, unsigne
     /* The x87 f2xm1 path signals invalid for a signaling NaN input */
     if (Row->Function == Exp && Row->X == D_SNAN)
         *Status |= _SW_INVALID;
-    /* The x87 fyl2x/frndint pow sequence leaves inexact raised even for quiet NaN inputs */
+    /* The pinned NaN payloads use low payload bits; the x87 fyl2x/frndint pow
+       sequence leaves inexact raised for them, including the quiet input. */
     if (Row->Function == Pow &&
         ((Row->X == D_QNAN && (Row->Y == D_ZERO || Row->Y == D_TWO)) ||
          (Row->X == D_SNAN && Row->Y == D_TWO)))

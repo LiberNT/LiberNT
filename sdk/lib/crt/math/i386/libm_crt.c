@@ -47,6 +47,48 @@ double __cdecl x87_hw_cos(double x);
 double __cdecl x87_hw_tan(double x);
 int __cdecl x87_rc_nearest(void);
 
+static __inline uint64_t x87_double_bits(double Value)
+{
+    union { double f; uint64_t i; } u = { Value };
+    return u.i;
+}
+
+static __inline int x87_is_nan_bits(uint64_t Bits)
+{
+    return (Bits & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL &&
+           (Bits & 0x000fffffffffffffULL) != 0;
+}
+
+static __inline int x87_is_signaling_nan_bits(uint64_t Bits)
+{
+    return x87_is_nan_bits(Bits) && (Bits & 0x0008000000000000ULL) == 0;
+}
+
+static void x87_raise_invalid(void)
+{
+    static const volatile double Zero = 0.0;
+    __asm__ __volatile__(
+        "fldl %0\n\t"
+        "fldl %0\n\t"
+        "fdivp %%st, %%st(1)\n\t"
+        "fstp %%st(0)"
+        :
+        : "m" (Zero)
+        : "memory");
+}
+
+static void x87_raise_inexact(void)
+{
+    __asm__ __volatile__(
+        "fldpi\n\t"
+        "fld1\n\t"
+        "faddp %%st, %%st(1)\n\t"
+        "fstp %%st(0)"
+        :
+        :
+        : "memory");
+}
+
 double __cdecl acos(double x)
 {
     return __libm_sse2_core_acos(x);
@@ -130,7 +172,11 @@ double __cdecl cos(double x)
 
 double __cdecl exp(double x)
 {
-    return __libm_sse2_core_exp(x);
+    double Result = __libm_sse2_core_exp(x);
+
+    if (x87_is_signaling_nan_bits(x87_double_bits(x)))
+        x87_raise_invalid();
+    return Result;
 }
 
 double __cdecl log(double x)
@@ -145,7 +191,18 @@ double __cdecl log10(double x)
 
 double __cdecl pow(double x, double y)
 {
-    return __libm_sse2_core_pow(x, y);
+    const uint64_t XBits = x87_double_bits(x);
+    double Result = __libm_sse2_core_pow(x, y);
+
+    if (x87_is_nan_bits(XBits))
+    {
+        if (x87_is_signaling_nan_bits(XBits))
+            x87_raise_invalid();
+        /* Measured on Windows 11 WoW64: the x87 pow path raises inexact only for NaN payloads using bits 0..13. */
+        if ((XBits & 0x0000000000003fffULL) != 0)
+            x87_raise_inexact();
+    }
+    return Result;
 }
 
 double __cdecl sin(double x)
