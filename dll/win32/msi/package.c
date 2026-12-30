@@ -818,7 +818,11 @@ static VOID set_installer_properties(MSIPACKAGE *package)
     len = swprintf( bufstr, ARRAY_SIZE(bufstr), L"%u", OSVersion.wServicePackMajor );
     msi_set_property( package->db, L"ServicePackLevel", bufstr, len );
 
+#ifdef __LIBERNT__
+    len = swprintf( bufstr, ARRAY_SIZE(bufstr), L"%u.%02u", MSI_MAJORVERSION, MSI_MINORVERSION );
+#else
     len = swprintf( bufstr, ARRAY_SIZE(bufstr), L"%u.%u", MSI_MAJORVERSION, MSI_MINORVERSION );
+#endif
     msi_set_property( package->db, L"VersionMsi", bufstr, len );
     len = swprintf( bufstr, ARRAY_SIZE(bufstr), L"%u", MSI_MAJORVERSION * 100 );
     msi_set_property( package->db, L"VersionDatabase", bufstr, len );

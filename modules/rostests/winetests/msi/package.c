@@ -5563,7 +5563,11 @@ static void test_installprops(void)
     size = MAX_PATH;
     r = MsiGetPropertyA(hpkg, "VersionMsi", buf, &size);
     ok( r == ERROR_SUCCESS, "failed to get property: %d\n", r);
+#ifdef __LIBERNT__
+    ok( !strcmp(buf, "5.00"), "Expected 5.00, got %s\n", buf);
+#else
     trace("VersionMsi = %s\n", buf);
+#endif
 
     buf[0] = 0;
     size = MAX_PATH;
