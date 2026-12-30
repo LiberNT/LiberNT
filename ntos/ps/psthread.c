@@ -236,9 +236,39 @@ PspStartTerminatedThread(
     _In_ PETHREAD Thread)
 {
     PspSetCrossThreadFlag(Thread, CT_TERMINATED_BIT);
-    KeStartThread(&Thread->Tcb);
     KeForceResumeThread(&Thread->Tcb);
     KeReadyThread(&Thread->Tcb);
+}
+
+/* The stack the kernel made for a thread is the kernel's to free, however the thread ends */
+static
+NTSTATUS
+PspMarkKernelMadeStack(
+    _In_ PETHREAD Thread,
+    _In_ BOOLEAN Wow64Thread)
+{
+    PTEB Teb = Thread->Tcb.Teb;
+    NTSTATUS Status = STATUS_SUCCESS;
+    KAPC_STATE ApcState;
+
+    PAGED_CODE();
+
+    /* A Pico process has no thread blocks */
+    if (Teb == NULL) return STATUS_SUCCESS;
+
+    KeStackAttachProcess(&THREAD_TO_PROCESS(Thread)->Pcb, &ApcState);
+    _SEH2_TRY
+    {
+        Teb->ReservedPad1 = TRUE;
+        if (Wow64Thread) ((TEB32 *)((PUCHAR)Teb + Teb->WowTebOffset))->ReservedPad1 = TRUE;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    KeUnstackDetachProcess(&ApcState);
+    return Status;
 }
 
 /*
@@ -261,7 +291,8 @@ PspCreateThread(
     _In_opt_ PKSTART_ROUTINE StartRoutine,
     _In_opt_ PVOID StartContext,
     _In_opt_ PVOID Win32StartAddress,
-    _In_opt_ PCPSP_PROCESS_SOURCE ProcessSource)
+    _In_opt_ PCPSP_PROCESS_SOURCE ProcessSource,
+    _In_opt_ const PSP_CREATE_ATTRIBUTES *Attributes)
 {
     /* A thread given a routine is the kernel's own, whoever the calling thread last served */
     KPROCESSOR_MODE PreviousMode = (StartRoutine != NULL) ? KernelMode
@@ -297,6 +328,16 @@ PspCreateThread(
                                            (PVOID*)&Process,
                                            NULL);
         if (!NT_SUCCESS(Status)) return Status;
+    }
+
+    if (Attributes != NULL)
+    {
+        Status = PspCheckThreadAttributes(Process, Attributes);
+        if (!NT_SUCCESS(Status))
+        {
+            ObDereferenceObject(Process);
+            return Status;
+        }
     }
 
     Status = ObCreateObject(PreviousMode,
@@ -428,6 +469,9 @@ PspCreateThread(
         return Status;
     }
 
+    KeStartThread(&Thread->Tcb);
+    if (Attributes != NULL) PspApplyThreadAttributes(Thread, Attributes);
+
     /*
      * A thread the caller wants suspended is suspended before it can run, so
      * it never executes an instruction the caller did not allow.
@@ -475,14 +519,33 @@ PspCreateThread(
     {
         /* The process is told to end before its thread starts, so the thread runs only its own termination */
         ObCloseHandle(Handle, KernelMode);
-        KeStartThread(&Thread->Tcb);
         PspTerminateProcess(Process, Status);
         KeReadyThread(&Thread->Tcb);
         ObDereferenceObject(Process);
         return Status;
     }
 
-    if (ClientId != NULL)
+    if (Attributes != NULL && Attributes->TebAddress != NULL)
+    {
+        if (PreviousMode != KernelMode)
+        {
+            _SEH2_TRY
+            {
+                *Attributes->TebAddress = Teb;
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                Status = _SEH2_GetExceptionCode();
+            }
+            _SEH2_END;
+        }
+        else
+        {
+            *Attributes->TebAddress = Teb;
+        }
+    }
+
+    if (NT_SUCCESS(Status) && ClientId != NULL)
     {
         if (PreviousMode != KernelMode)
         {
@@ -522,6 +585,11 @@ PspCreateThread(
         }
     }
 
+    /* Last, because a failure leaves the stack to the caller, and the thread that ends would free it a second time */
+    /* FIXME: MmCreateTeb marks the native stack of a 32-bit thread before, so a late failure frees that one twice */
+    if (NT_SUCCESS(Status) && Attributes != NULL && Attributes->KernelMadeStack)
+        Status = PspMarkKernelMadeStack(Thread, Wow64InitialTeb != NULL);
+
     if (!NT_SUCCESS(Status))
     {
         ObCloseHandle(Handle, KernelMode);
@@ -531,7 +599,6 @@ PspCreateThread(
     }
 
     /* From here the thread runs, so nothing of it may be touched again */
-    KeStartThread(&Thread->Tcb);
     KeReadyThread(&Thread->Tcb);
 
     ObDereferenceObject(Process);
@@ -571,6 +638,7 @@ PsCreateSystemThread(
                            0,
                            StartRoutine,
                            StartContext,
+                           NULL,
                            NULL,
                            NULL);
 }
@@ -629,6 +697,7 @@ PsCreateSystemThreadEx(
                              THREAD_CREATE_FLAGS_CREATE_SUSPENDED,
                              StartRoutine,
                              StartContext,
+                             NULL,
                              NULL,
                              NULL);
     if (!NT_SUCCESS(Status))
@@ -754,6 +823,7 @@ PspCreateWow64ThreadFromContext(
                                  NULL,
                                  NULL,
                                  NULL,
+                                 NULL,
                                  NULL);
     }
 
@@ -851,6 +921,7 @@ NtCreateThread(
                            NULL,
                            NULL,
                            PsArchGetUserThreadStartRoutine(&SafeContext),
+                           NULL,
                            NULL);
 }
 
@@ -900,37 +971,6 @@ PspCreateWow64ThreadState(
 }
 #endif
 
-/* The stack the kernel made for a thread is the kernel's to free, however the thread ends */
-static
-NTSTATUS
-PspMarkKernelMadeStack(
-    _In_ PETHREAD Thread,
-    _In_ BOOLEAN Wow64Thread)
-{
-    PTEB Teb = Thread->Tcb.Teb;
-    NTSTATUS Status = STATUS_SUCCESS;
-    KAPC_STATE ApcState;
-
-    PAGED_CODE();
-
-    /* A Pico process has no thread blocks */
-    if (Teb == NULL) return STATUS_SUCCESS;
-
-    KeStackAttachProcess(&THREAD_TO_PROCESS(Thread)->Pcb, &ApcState);
-    _SEH2_TRY
-    {
-        Teb->ReservedPad1 = TRUE;
-        if (Wow64Thread) ((TEB32 *)((PUCHAR)Teb + Teb->WowTebOffset))->ReservedPad1 = TRUE;
-    }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-    {
-        Status = _SEH2_GetExceptionCode();
-    }
-    _SEH2_END;
-    KeUnstackDetachProcess(&ApcState);
-    return Status;
-}
-
 static
 NTSTATUS
 PspCreateThreadOnNewStack(
@@ -939,23 +979,22 @@ PspCreateThreadOnNewStack(
     _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes,
     _In_ PEPROCESS Process,
     _In_ HANDLE TargetHandle,
-    _Out_opt_ PCLIENT_ID ClientId,
+    _In_ const PSP_CREATE_ATTRIBUTES *Attributes,
     _In_ PVOID StartRoutine,
     _In_opt_ PVOID Argument,
     _In_ ULONG CreateFlags,
     _In_ SIZE_T ZeroBits,
     _In_ SIZE_T Reserve,
-    _In_ SIZE_T Commit,
-    _Out_ PBOOLEAN Wow64Thread)
+    _In_ SIZE_T Commit)
 {
     INITIAL_TEB InitialTeb;
     INITIAL_TEB Wow64InitialTeb;
+    BOOLEAN Wow64Thread = FALSE;
     CONTEXT Context;
     NTSTATUS Status;
 
     PAGED_CODE();
 
-    *Wow64Thread = FALSE;
     Status = PspAllocateUserStack(TargetHandle,
                                   ZeroBits,
                                   Reserve,
@@ -973,7 +1012,7 @@ PspCreateThreadOnNewStack(
                                        Commit,
                                        &InitialTeb,
                                        &Wow64InitialTeb,
-                                       Wow64Thread);
+                                       &Wow64Thread);
     if (!NT_SUCCESS(Status))
     {
         SIZE_T Size = 0;
@@ -995,15 +1034,16 @@ PspCreateThreadOnNewStack(
                              ObjectAttributes,
                              NULL,
                              Process,
-                             ClientId,
+                             Attributes->ClientId,
                              &Context,
                              &InitialTeb,
-                             *Wow64Thread ? &Wow64InitialTeb : NULL,
+                             Wow64Thread ? &Wow64InitialTeb : NULL,
                              CreateFlags,
                              NULL,
                              NULL,
                              StartRoutine,
-                             NULL);
+                             NULL,
+                             Attributes);
     if (!NT_SUCCESS(Status))
     {
         SIZE_T Size = 0;
@@ -1012,7 +1052,7 @@ PspCreateThreadOnNewStack(
                             &InitialTeb.AllocatedStackBase,
                             &Size,
                             MEM_RELEASE);
-        if (*Wow64Thread)
+        if (Wow64Thread)
         {
             Size = 0;
             ZwFreeVirtualMemory(TargetHandle, &Wow64InitialTeb.AllocatedStackBase, &Size, MEM_RELEASE);
@@ -1043,12 +1083,8 @@ NtCreateThreadEx(
 {
     KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
     PSP_CREATE_ATTRIBUTES Attributes;
-    BOOLEAN Wow64Thread;
     HANDLE TargetHandle;
-    HANDLE Handle = NULL;
-    CLIENT_ID ClientId;
     PEPROCESS Process;
-    PETHREAD Thread;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -1070,93 +1106,25 @@ NtCreateThreadEx(
 
     Status = PspCaptureAttributes(AttributeList, PreviousMode, &Attributes);
     if (!NT_SUCCESS(Status)) return Status;
+    Attributes.KernelMadeStack = TRUE;
 
     Status = PspOpenThreadTarget(ProcessHandle, PreviousMode, &Process, &TargetHandle);
     if (!NT_SUCCESS(Status)) return Status;
 
-    Status = PspCreateThreadOnNewStack(&Handle,
+    Status = PspCreateThreadOnNewStack(ThreadHandle,
                                        DesiredAccess,
                                        ObjectAttributes,
                                        Process,
                                        TargetHandle,
-                                       &ClientId,
+                                       &Attributes,
                                        StartRoutine,
                                        Argument,
-                                       CreateFlags | THREAD_CREATE_FLAGS_CREATE_SUSPENDED,
+                                       CreateFlags,
                                        ZeroBits,
                                        MaximumStackSize,
-                                       StackSize,
-                                       &Wow64Thread);
+                                       StackSize);
     ObCloseHandle(TargetHandle, KernelMode);
     ObDereferenceObject(Process);
-    if (!NT_SUCCESS(Status)) return Status;
-
-    /*
-     * Where the thread runs, who owns its stack and where its own block
-     * landed are settled before it runs for the first time.
-     */
-    Status = ObReferenceObjectByHandle(Handle,
-                                       0,
-                                       PsThreadType,
-                                       KernelMode,
-                                       (PVOID*)&Thread,
-                                       NULL);
-    if (NT_SUCCESS(Status))
-    {
-        PVOID Teb = Thread->Tcb.Teb;
-
-        Status = PspMarkKernelMadeStack(Thread, Wow64Thread);
-        if (NT_SUCCESS(Status)) Status = PspApplyThreadAttributes(Thread, &Attributes);
-
-        if (NT_SUCCESS(Status) && PreviousMode != KernelMode)
-        {
-            _SEH2_TRY
-            {
-                if (Attributes.ClientId != NULL) *Attributes.ClientId = ClientId;
-                if (Attributes.TebAddress != NULL) *Attributes.TebAddress = Teb;
-            }
-            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-            {
-                Status = _SEH2_GetExceptionCode();
-            }
-            _SEH2_END;
-        }
-        else if (NT_SUCCESS(Status))
-        {
-            if (Attributes.ClientId != NULL) *Attributes.ClientId = ClientId;
-            if (Attributes.TebAddress != NULL) *Attributes.TebAddress = Teb;
-        }
-
-        if (!NT_SUCCESS(Status))
-            PspTerminateThreadByPointer(Thread, Status, FALSE);
-        else if ((CreateFlags & THREAD_CREATE_FLAGS_CREATE_SUSPENDED) == 0)
-            KeResumeThread(&Thread->Tcb);
-        ObDereferenceObject(Thread);
-    }
-
-    if (!NT_SUCCESS(Status))
-    {
-        ZwClose(Handle);
-        return Status;
-    }
-
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            *ThreadHandle = Handle;
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            Status = _SEH2_GetExceptionCode();
-        }
-        _SEH2_END;
-    }
-    else
-    {
-        *ThreadHandle = Handle;
-    }
-
     return Status;
 }
 

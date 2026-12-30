@@ -187,7 +187,7 @@ static NTSTATUS Create(ULONG Flags)
     InitializeListHead(&Process.Pcb.ThreadListHead);
     Process.PicoCreated = TRUE;
     return PspCreateThread(&Handle, THREAD_ALL_ACCESS, NULL, NULL, &Process, NULL, &Context, NULL, NULL,
-                           Flags, NULL, NULL, NULL, NULL);
+                           Flags, NULL, NULL, NULL, NULL, NULL);
 }
 
 static VOID TestCreate(VOID)

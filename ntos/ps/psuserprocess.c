@@ -536,17 +536,14 @@ PspCaptureAttributes(
     return STATUS_SUCCESS;
 }
 
-/*
- * Puts the new thread where the caller asked for it to run. A thread that
- * was given neither a group nor an ideal processor runs wherever its
- * process runs, which is what the scheduler would pick anyway.
- */
 NTSTATUS
 NTAPI
-PspApplyThreadAttributes(
-    _In_ PETHREAD Thread,
-    _In_ PPSP_CREATE_ATTRIBUTES Attributes)
+PspCheckThreadAttributes(
+    _In_ PEPROCESS Process,
+    _In_ const PSP_CREATE_ATTRIBUTES *Attributes)
 {
+    PROCESSOR_NUMBER Ideal = Attributes->IdealProcessor;
+
     PAGED_CODE();
 
     if (Attributes->HasGroupAffinity)
@@ -555,21 +552,43 @@ PspApplyThreadAttributes(
 
         if ((Attributes->GroupAffinity.Mask & KeQueryGroupAffinity(Attributes->GroupAffinity.Group)) == 0 ||
             (Attributes->GroupAffinity.Mask &
-             ~KeQueryGroupAffinityProcess(&THREAD_TO_PROCESS(Thread)->Pcb, Attributes->GroupAffinity.Group)) != 0)
+             ~KeQueryGroupAffinityProcess(&Process->Pcb, Attributes->GroupAffinity.Group)) != 0)
         {
             return STATUS_INVALID_PARAMETER;
         }
-
-        KeSetGroupAffinityThread(&Thread->Tcb, Attributes->GroupAffinity.Group, Attributes->GroupAffinity.Mask);
     }
+
+    if (Attributes->HasIdealProcessor && KeGetProcessorIndexFromNumber(&Ideal) == INVALID_PROCESSOR_INDEX)
+        return STATUS_INVALID_PARAMETER;
+
+    return STATUS_SUCCESS;
+}
+
+/*
+ * Puts the new thread where the caller asked for it to run. A thread that
+ * was given neither a group nor an ideal processor runs wherever its
+ * process runs, which is what the scheduler would pick anyway.
+ */
+VOID
+NTAPI
+PspApplyThreadAttributes(
+    _In_ PETHREAD Thread,
+    _In_ const PSP_CREATE_ATTRIBUTES *Attributes)
+{
+    PAGED_CODE();
+
+    if (Attributes->HasGroupAffinity && NT_SUCCESS(PspCheckThreadAttributes(THREAD_TO_PROCESS(Thread), Attributes)))
+        KeSetGroupAffinityThread(&Thread->Tcb, Attributes->GroupAffinity.Group, Attributes->GroupAffinity.Mask);
 
     if (Attributes->HasIdealProcessor)
     {
+        PROCESSOR_NUMBER Ideal = Attributes->IdealProcessor;
         PROCESSOR_NUMBER Previous;
         NTSTATUS Status;
 
-        Status = KeSetIdealProcessorThreadEx(&Thread->Tcb, &Attributes->IdealProcessor, &Previous);
-        if (!NT_SUCCESS(Status)) return Status;
+        Status = KeSetIdealProcessorThreadEx(&Thread->Tcb, &Ideal, &Previous);
+        ASSERT(NT_SUCCESS(Status));
+        DBG_UNREFERENCED_LOCAL_VARIABLE(Status);
     }
 
     if (Attributes->HasPreferredNode)
@@ -578,8 +597,6 @@ PspApplyThreadAttributes(
          * named, rather than wherever the memory manager would pick */
         NOTHING;
     }
-
-    return STATUS_SUCCESS;
 }
 
 static
@@ -1975,57 +1992,12 @@ NtCreateUserProcess(
                                  NULL,
                                  NULL,
                                  ImageInformation.TransferAddress,
-                                 &Source);
+                                 &Source,
+                                 &Attributes);
     }
 
     if (KernelParameters != NULL) ExFreePoolWithTag(KernelParameters, TAG_PS_PROCESS_PARAMETERS);
     PspFreeImageName(NameBuffer);
-
-    /*
-     * Where the thread's own block landed, and what the image asked for, are
-     * written back only once the thread exists: before that there is no
-     * block, and a caller that was told of one would read nothing.
-     */
-    if (NT_SUCCESS(Status))
-    {
-        PETHREAD Created;
-
-        Status = ObReferenceObjectByHandle(NewThread,
-                                           0,
-                                           PsThreadType,
-                                           KernelMode,
-                                           (PVOID*)&Created,
-                                           NULL);
-        if (NT_SUCCESS(Status))
-        {
-            PVOID Teb = Created->Tcb.Teb;
-
-            Status = PspApplyThreadAttributes(Created, &Attributes);
-            ObDereferenceObject(Created);
-
-            if (!NT_SUCCESS(Status) || Attributes.TebAddress == NULL)
-            {
-                /* Nothing to write back, or nothing worked */
-                NOTHING;
-            }
-            else if (PreviousMode != KernelMode)
-            {
-                _SEH2_TRY
-                {
-                    *Attributes.TebAddress = Teb;
-                }
-                _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-                {
-                    Status = _SEH2_GetExceptionCode();
-                }
-                _SEH2_END;
-            }
-            else
-            {
-                *Attributes.TebAddress = Teb;
-            }
-        }
-    }
 
     if (NT_SUCCESS(Status) && Attributes.ImageInfo != NULL)
     {
