@@ -97,7 +97,6 @@ static RECT CellRect(HWND hWnd, INT Item, INT Column, INT Part)
     return Rect;
 }
 
-/* The theme can have a font of its own for the groups */
 static INT GroupTextHeight(HWND hWnd, INT FontHeight)
 {
     HTHEME hTheme = OpenThemeData(hWnd, L"ListView");
@@ -175,7 +174,6 @@ static void TestLayout(DWORD View, BOOL Themed, HFONT Font, INT FontHeight)
                 ok(IsRectEmpty(&Hidden) && !Hidden.left && !Hidden.top, "Group %d: collapsed item at %ld,%ld\n", j, Hidden.left, Hidden.top);
                 ok(SendMessageW(hWnd, LVM_GETITEMPOSITION, (WPARAM)j * ITEM_COUNT, (LPARAM)&Pos), "Group %d: no position for a collapsed item\n", j);
                 ok(View != LV_VIEW_DETAILS || (Pos.x == -7 && Pos.y == -9), "Group %d: position %ld,%ld for a collapsed item\n", j, Pos.x, Pos.y);
-                /* The other columns of a collapsed item keep a place, from the bottom of the header */
                 for (k = 0; View == LV_VIEW_DETAILS && k < ITEM_COUNT; k++)
                 {
                     RECT Cell = CellRect(hWnd, j * ITEM_COUNT + k, 1, LVIR_BOUNDS);
@@ -241,7 +239,6 @@ static void TestPlaces(DWORD View)
     AddGroup(hWnd, 2, LVGA_HEADER_LEFT, LVGS_HIDDEN, NULL, NULL, 1);
     SendMessageW(hWnd, LVM_ENABLEGROUPVIEW, TRUE, 0);
 
-    /* A group without items has a place but takes no room */
     First = GroupRect(hWnd, 0, LVGGR_GROUP);
     Header = GroupRect(hWnd, 1, LVGGR_HEADER);
     Group = GroupRect(hWnd, 1, LVGGR_GROUP);
@@ -249,13 +246,11 @@ static void TestPlaces(DWORD View)
        Group.top, Group.bottom, First.bottom);
     ok(Header.top == First.bottom && Header.bottom > Header.top, "Empty group: header from %ld to %ld\n", Header.top, Header.bottom);
 
-    /* LVGS_HIDDEN does not hide a group */
     Group = GroupRect(hWnd, 2, LVGGR_GROUP);
     ok(Group.top == First.bottom && Group.bottom - Group.top == First.bottom - First.top, "Hidden group from %ld to %ld\n",
        Group.top, Group.bottom);
 
     Before = ItemRect(hWnd, 1);
-    /* A work area moves the items, not the groups */
     SendMessageW(hWnd, LVM_SETWORKAREAS, 1, (LPARAM)&Areas[0]);
     After = ItemRect(hWnd, 1);
     ok(After.left == Before.left + x && After.top == Before.top + y, "Item at %ld,%ld instead of %ld,%ld\n",
@@ -266,7 +261,6 @@ static void TestPlaces(DWORD View)
     After = ItemRect(hWnd, 1);
     ok(EqualRect(&After, &Before), "Item at %ld,%ld without a work area\n", After.left, After.top);
 
-    /* The view is as wide as the longest row, without the borders */
     if (View != LV_VIEW_DETAILS)
     {
         RECT Rect;
@@ -282,7 +276,6 @@ static void TestPlaces(DWORD View)
     DestroyWindow(hWnd);
 }
 
-/* A new font gives the same places as a list created with it */
 static void TestFontChange(DWORD View, HFONT Font, HFONT NewFont)
 {
     HWND hWnd = CreateList(View, FALSE, Font), hExpected = CreateList(View, FALSE, NewFont);
@@ -329,7 +322,6 @@ static BOOL HasGrid(HWND hWnd)
         PatBlt(hDC, 0, 0, LIST_WIDTH, LIST_HEIGHT, WHITENESS);
         SendMessageW(hWnd, WM_PRINTCLIENT, (WPARAM)hDC, PRF_CLIENT | PRF_ERASEBKGND);
         GdiFlush();
-        /* The line at the right of the only column, at the bottom of the list */
         Ret = (Pixels[(LIST_HEIGHT - 5) * LIST_WIDTH + 100] & 0xFFFFFF) != 0xFFFFFF ||
               (Pixels[(LIST_HEIGHT - 5) * LIST_WIDTH + 99] & 0xFFFFFF) != 0xFFFFFF;
     }
@@ -369,7 +361,6 @@ static void TestReport(HFONT Font)
     ok(!SendMessageW(hWnd, LVM_GETSUBITEMRECT, 1, (LPARAM)&Cell), "Rectangle for a collapsed item\n");
     ok(IsRectEmpty(&Cell), "Collapsed item at %ld,%ld\n", Cell.left, Cell.top);
 
-    /* The other columns of the collapsed item are between the visible rows, also after a scroll */
     for (i = 0; i < 2; i++)
     {
         winetest_push_context("scroll %d", i);
@@ -391,7 +382,6 @@ static void TestReport(HFONT Font)
         Cell = CellRect(hWnd, 1, 2, LVIR_BOUNDS);
         ok(Cell.left == 180 && Cell.right == 240 && Cell.top == Header.bottom && Cell.bottom - Cell.top == Above.bottom - Above.top,
            "Cell %ld,%ld-%ld,%ld, header until %ld\n", Cell.left, Cell.top, Cell.right, Cell.bottom, Header.bottom);
-        /* It cannot be clicked there */
         Hit.pt.x = Cell.left + 5;
         Hit.pt.y = Cell.top + 1;
         ok(SendMessageW(hWnd, LVM_SUBITEMHITTEST, 0, (LPARAM)&Hit) == -1 && Hit.iItem == -1, "Hit item %d\n", Hit.iItem);
@@ -400,7 +390,6 @@ static void TestReport(HFONT Font)
     DestroyWindow(hWnd);
 }
 
-/* Checks where the text of a line is, and its color unless it is CLR_NONE */
 static void CheckText(const DWORD *Pixels, INT Top, INT Height, INT Align, COLORREF Color, PCSTR Name)
 {
     DWORD Wanted = RGB(GetBValue(Color), GetGValue(Color), GetRValue(Color));
@@ -475,7 +464,6 @@ static void TestTexts(BOOL Themed, HFONT Font, INT FontHeight)
         ok(TextHeight > 0 && Rect.top >= 0 && Rect.bottom <= 2 * LIST_HEIGHT, "Group from %ld to %ld\n", Rect.top, Rect.bottom);
         if (TextHeight > 0 && Rect.top >= 0 && Rect.bottom <= 2 * LIST_HEIGHT)
         {
-            /* With a theme, a line is drawn next to the header and the theme has its own colors */
             if (Themed)
             {
                 INT Pixel, Wrong = 0;

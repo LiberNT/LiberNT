@@ -216,7 +216,7 @@ typedef struct tagITEM_INFO
   INT groupLabelWidth;     /* 0 when not measured yet */
   INT groupRank;           /* place in the order of the groups, -1 without a group; set by the group layout */
   POINT groupPos;          /* set by the group layout; y is INT_MIN when the item is not shown */
-  INT groupHiddenTop;      /* set by the group layout; top of the cells of a collapsed item in report view */
+  INT groupHiddenTop;
   struct tagITEM_INFO *groupNext; /* only used while the group layout is computed */
   BOOL position_pending;
 #endif
@@ -412,7 +412,7 @@ typedef struct tagLISTVIEW_INFO
   INT groupItemCount;
   INT groupViewHeight;
   INT groupViewWidth;
-  INT groupRowsWidth;      /* without the left border */
+  INT groupRowsWidth;
   DWORD groupLayoutView;
   INT groupLayoutItemHeight;
   INT groupLayoutItemWidth;
@@ -6485,7 +6485,6 @@ enddraw:
     /* For LVS_EX_GRIDLINES go and draw lines */
     /*  This includes the case where there were *no* items */
 #ifdef __LIBERNT__
-    /* Windows 11 draws no grid in the group view */
     if (!LISTVIEW_IsGroupLayout(infoPtr))
 #endif
     if ((infoPtr->uView == LV_VIEW_DETAILS) && infoPtr->dwLvExStyle & LVS_EX_GRIDLINES)
@@ -8666,7 +8665,6 @@ static BOOL LISTVIEW_GetSubItemRect(const LISTVIEW_INFO *infoPtr, INT item, LPRE
         const ITEM_INFO *info = LISTVIEW_GetItemInfo(infoPtr, item);
 
         if (pos && pos->y != INT_MIN) y = pos->y + origin.y;
-        /* The cells of a collapsed item have a place, only the item itself has none */
         else if (info && info->group) y = info->groupHiddenTop + origin.y;
     }
 #endif
@@ -13873,7 +13871,6 @@ static void LISTVIEW_UpdateGroupLayout(LISTVIEW_INFO *infoPtr)
         rowLimit -= left + (INT)infoPtr->groupMetrics.Right;
         if (infoPtr->nWorkAreas)
         {
-            /* the items move into the work area, the groups and the width of the rows stay */
             left += infoPtr->rcWorkAreas[0].left;
             down = infoPtr->rcWorkAreas[0].top;
         }
@@ -13923,14 +13920,12 @@ static void LISTVIEW_UpdateGroupLayout(LISTVIEW_INFO *infoPtr)
         else header = max(texts, (INT)infoPtr->groupMetrics.Top) + GROUP_PADDING;
         if (group->state & LVGS_NOHEADER)
         {
-            /* no header, footer or border, but without a theme the padding of the header moves below the items */
             header = footer = 0;
             if (!themed) padding += GROUP_PADDING;
         }
         SetRect(&group->rcHeader, 0, top, width, top + (collapsed && !themed && header ? header - GROUP_PADDING : header));
         if (empty)
         {
-            /* an empty group is not shown and takes no room, but it has a place */
             SetRect(&group->rcGroup, 0, top, width, top);
             continue;
         }
@@ -14008,7 +14003,6 @@ static const POINT *LISTVIEW_GroupItemPos(const LISTVIEW_INFO *infoPtr, INT nIte
     return item ? &item->groupPos : NULL;
 }
 
-/* An item of a collapsed group or without a group has no rectangle */
 static BOOL LISTVIEW_IsHiddenGroupItem(const LISTVIEW_INFO *infoPtr, INT nItem, RECT *rect)
 {
     const POINT *pos;
@@ -14549,7 +14543,6 @@ static LRESULT LISTVIEW_GroupHitTest(const LISTVIEW_INFO *infoPtr, LVHITTESTINFO
     return -1;
 }
 
-/* Without a theme, a group has a line below its header and above its footer; it fades away from the text */
 static void LISTVIEW_DrawGroupLine(HDC hdc, INT width, INT y, UINT align)
 {
     COLORREF colors[2] = {GetSysColor(COLOR_GRADIENTACTIVECAPTION), GetSysColor(COLOR_WINDOW)};
@@ -14602,7 +14595,6 @@ static void LISTVIEW_DrawGroupHeaders(const LISTVIEW_INFO *infoPtr, HDC hdc)
     SetBkMode(hdc, TRANSPARENT);
     textHeight = LISTVIEW_GetGroupTextHeight(infoPtr);
     if (theme && IsThemePartDefined(theme, LVP_GROUPHEADER, 0)) partTheme = theme;
-    /* the colors of the application are only used without a theme */
     if (theme) headerColor = comctl32_color.clrHighlight;
     else if (headerColor == CLR_DEFAULT) headerColor = comctl32_color.clrWindowText;
     if (theme || footerColor == CLR_DEFAULT) footerColor = comctl32_color.clrWindowText;
@@ -14873,7 +14865,6 @@ LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 
   case LVM_GETITEMPOSITION:
 #ifdef __LIBERNT__
-    /* As on Windows 11, this succeeds for an item that is not shown but leaves the point alone */
     if (lParam && infoPtr->uView == LV_VIEW_DETAILS && LISTVIEW_IsGroupLayout(infoPtr))
     {
         const POINT *pos = LISTVIEW_GroupItemPos(infoPtr, (INT)wParam);
