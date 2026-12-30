@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A session to port 636 or 3269 starts with a TLS handshake, one to port 3268 does not
+ * PURPOSE:     A session starts with a TLS handshake when the port of its host is 636 or 3269
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -11,16 +11,22 @@
 
 #define TLS_HANDSHAKE 0x16
 
+typedef struct _SESSION_TARGET
+{
+    PWCHAR HostName;
+    USHORT Port;
+} SESSION_TARGET;
+
 static
 DWORD
 WINAPI
 ConnectThread(PVOID Context)
 {
-    static WCHAR HostName[] = L"127.0.0.1";
+    const SESSION_TARGET *Target = Context;
     struct l_timeval Timeout = { 5, 0 };
     LDAP *Session;
 
-    Session = ldap_initW(HostName, *(const USHORT *)Context);
+    Session = ldap_initW(Target->HostName, Target->Port);
     if (!Session)
         return LDAP_LOCAL_ERROR;
     ldap_connect(Session, &Timeout);
@@ -42,8 +48,9 @@ IsReadable(SOCKET Socket)
 
 static
 VOID
-CheckPort(USHORT Port, BOOL Secure)
+CheckPort(PWCHAR HostName, USHORT DefaultPort, USHORT Port, BOOL Secure)
 {
+    SESSION_TARGET Target = { HostName, DefaultPort };
     struct sockaddr_in Address = { 0 };
     SOCKET Listener, Peer;
     HANDLE Thread;
@@ -62,7 +69,7 @@ CheckPort(USHORT Port, BOOL Secure)
         return;
     }
 
-    Thread = CreateThread(NULL, 0, ConnectThread, &Port, 0, NULL);
+    Thread = CreateThread(NULL, 0, ConnectThread, &Target, 0, NULL);
     ok(Thread != NULL, "Port %u: no thread, error %lu\n", Port, GetLastError());
     Peer = IsReadable(Listener) ? accept(Listener, NULL, NULL) : INVALID_SOCKET;
     ok(Peer != INVALID_SOCKET, "Port %u: no connection\n", Port);
@@ -82,11 +89,16 @@ CheckPort(USHORT Port, BOOL Secure)
 
 START_TEST(SecurePort)
 {
+    static WCHAR HostName[] = L"127.0.0.1", Secure[] = L"127.0.0.1:636", SecureCatalog[] = L"127.0.0.1:3269";
+    static WCHAR Catalog[] = L"127.0.0.1:3268";
     WSADATA Data;
 
     ok(WSAStartup(MAKEWORD(2, 2), &Data) == 0, "WSAStartup failed\n");
-    CheckPort(3268, FALSE);
-    CheckPort(636, TRUE);
-    CheckPort(3269, TRUE);
+    CheckPort(HostName, 3268, 3268, FALSE);
+    CheckPort(HostName, 636, 636, TRUE);
+    CheckPort(HostName, 3269, 3269, TRUE);
+    CheckPort(Secure, 389, 636, TRUE);
+    CheckPort(SecureCatalog, 389, 3269, TRUE);
+    CheckPort(Catalog, 636, 3268, FALSE);
     WSACleanup();
 }

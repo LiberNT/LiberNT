@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A session uses the low 16 bits of the port number it is given, and TLS on the two secure ports
+ * PURPOSE:     A session uses the low 16 bits of the port number it is given, and TLS for each host on a secure port
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -93,6 +93,9 @@ static VOID CheckPort(const char *Name, PFN_OPEN Open, WCHAR *HostName, ULONG Po
 int main(void)
 {
     static WCHAR One[] = L"server", Two[] = L"first second:3268";
+    static WCHAR Plain[] = L"server:389", Secure[] = L"server:636", SecureCatalog[] = L"server:3269";
+    static WCHAR SecureFirst[] = L"first:636 second", PlainFirst[] = L"first:389 second";
+    static WCHAR SecureAddress[] = L"[fe80::1]:636", Address[] = L"fe80::636";
 
     CheckPort("ldap_init", ldap_initW, One, 389, "ldap://server:389");
     CheckPort("ldap_init", ldap_initW, One, 636, "ldaps://server:636");
@@ -113,5 +116,18 @@ int main(void)
     CheckPort("ldap_sslinit", OpenSecure, One, 65536 + 389, "ldaps://server:389");
     CheckPort("ldap_sslinit", OpenSecure, One, 3269, "ldaps://server:3269");
     CheckPort("cldap_open", cldap_openW, One, 65536 + 389, "cldap://server:389");
+    CheckPort("ldap_init", ldap_initW, Secure, 389, "ldaps://server:636");
+    CheckPort("ldap_init", ldap_initW, SecureCatalog, 389, "ldaps://server:3269");
+    CheckPort("ldap_init", ldap_initW, Plain, 636, "ldap://server:389");
+    CheckPort("ldap_init", ldap_initW, SecureFirst, 389, "ldaps://first:636 ldap://second:389");
+    CheckPort("ldap_init", ldap_initW, PlainFirst, 636, "ldap://first:389 ldaps://second:636");
+    CheckPort("ldap_init", ldap_initW, SecureAddress, 389, "ldaps://[fe80::1]:636");
+    CheckPort("ldap_init", ldap_initW, Address, 389, "ldap://fe80::636");
+    CheckPort("ldap_open", ldap_openW, Secure, 389, "ldaps://server:636");
+    CheckPort("ldap_open", ldap_openW, PlainFirst, 636, "ldap://first:389 ldaps://second:636");
+    CheckPort("ldap_sslinit", OpenPlain, Secure, 389, "ldaps://server:636");
+    CheckPort("ldap_sslinit", OpenPlain, Plain, 636, "ldap://server:389");
+    CheckPort("ldap_sslinit", OpenSecure, Plain, 636, "ldaps://server:389");
+    CheckPort("cldap_open", cldap_openW, Secure, 389, "cldap://server:636");
     return HOST_CHECK_DONE();
 }

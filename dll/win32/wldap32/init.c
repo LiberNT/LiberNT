@@ -114,6 +114,18 @@ static BOOL has_ldap_scheme( char *url )
            !_strnicmp( url, "cldap://", 8 );
 }
 
+#ifdef __LIBERNT__
+static const char *get_host_scheme( const char *scheme, const char *host, ULONG portnumber )
+{
+    const char *port = strrchr( host, ':' );
+    ULONG number = 0;
+
+    if (strcmp( scheme, "ldap://" )) return scheme;
+    if (port && (port == strchr( host, ':' ) || port[-1] == ']')) number = strtoul( port + 1, NULL, 10 );
+    return is_secure_port( (USHORT)(number ? number : portnumber) ) ? "ldaps://" : scheme;
+}
+#endif
+
 /* Flatten an array of hostnames into a space separated string of URLs.
  * Prepend a given scheme and append a given port number to each hostname
  * if necessary.
@@ -135,7 +147,11 @@ static char *join_hostnames( const char *scheme, char **hostnames, ULONG portnum
     {
         if (!has_ldap_scheme( *v ))
         {
+#ifdef __LIBERNT__
+            size += strlen( get_host_scheme( scheme, *v, portnumber ) );
+#else
             size += strlen( scheme );
+#endif
             q = *v;
         }
         else
@@ -164,8 +180,13 @@ static char *join_hostnames( const char *scheme, char **hostnames, ULONG portnum
 
         if (!has_ldap_scheme( *v ))
         {
+#ifdef __LIBERNT__
+            strcpy( p, get_host_scheme( scheme, *v, portnumber ) );
+            p += strlen( p );
+#else
             strcpy( p, scheme );
             p += strlen( scheme );
+#endif
             q = *v;
         }
         else
@@ -351,12 +372,7 @@ LDAP * CDECL ldap_initW( const PWCHAR hostname, ULONG portnumber )
     {
         if (!(hostnameW = wcsdup( hostname ))) return NULL;
         if (!(hostnameU = strWtoU( hostnameW ))) goto exit;
-#ifdef __LIBERNT__
-        if (!(url = urlify_hostnames( is_secure_port( (USHORT)portnumber ) ? "ldaps://" : "ldap://", hostnameU, portnumber )))
-            goto exit;
-#else
         if (!(url = urlify_hostnames( "ldap://", hostnameU, portnumber ))) goto exit;
-#endif
     }
     ld = create_context( url );
 exit:
@@ -402,12 +418,7 @@ LDAP * CDECL ldap_openW( WCHAR *hostname, ULONG portnumber )
     {
         if (!(hostnameW = wcsdup( hostname ))) return NULL;
         if (!(hostnameU = strWtoU( hostnameW ))) goto exit;
-#ifdef __LIBERNT__
-        if (!(url = urlify_hostnames( is_secure_port( (USHORT)portnumber ) ? "ldaps://" : "ldap://", hostnameU, portnumber )))
-            goto exit;
-#else
         if (!(url = urlify_hostnames( "ldap://", hostnameU, portnumber ))) goto exit;
-#endif
     }
     ld = create_context( url );
 exit:
@@ -454,11 +465,7 @@ LDAP * CDECL ldap_sslinitW( WCHAR *hostname, ULONG portnumber, int secure )
         if (!(hostnameW = wcsdup( hostname ))) return NULL;
         if (!(hostnameU = strWtoU( hostnameW ))) goto exit;
 
-#ifdef __LIBERNT__
-        if (secure || is_secure_port( (USHORT)portnumber ))
-#else
         if (secure)
-#endif
             url = urlify_hostnames( "ldaps://", hostnameU, portnumber );
         else
             url = urlify_hostnames( "ldap://", hostnameU, portnumber );
