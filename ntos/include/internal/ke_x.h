@@ -1605,7 +1605,7 @@ KiAssertReadyQueue(IN PKPRCB Prcb,
     ASSERT(Prcb->DispatcherReadyListHead[Priority].Blink->Flink == &Prcb->DispatcherReadyListHead[Priority]);
 }
 
-FORCEINLINE
+static inline
 VOID
 KiReadyQueueInsert(
     _Inout_ PKPRCB Prcb,
@@ -1627,7 +1627,7 @@ KiReadyQueueInsert(
     KiAssertReadyQueue(Prcb, Priority);
 }
 
-FORCEINLINE
+static inline
 VOID
 KiReadyQueueRemove(
     _Inout_ PKPRCB Prcb,
@@ -1690,7 +1690,7 @@ KiReadyQueueRemove(
 
 _Requires_lock_held_(Prcb->PrcbLock)
 _Releases_lock_(Prcb->PrcbLock)
-FORCEINLINE
+static inline
 VOID
 KxQueueReadyThread(
     _Inout_ PKTHREAD Thread,
@@ -1729,7 +1729,7 @@ KxQueueReadyThread(
     KiReleasePrcbLock(Prcb);
 }
 
-FORCEINLINE
+static inline
 PKTHREAD
 KiSelectReadyThread(
     _In_ KPRIORITY Priority,
