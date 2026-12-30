@@ -89,7 +89,18 @@ int main()
     HOST_CHECK(NT_SUCCESS(NtfsCacheFlushRange(&A.Device, 0, 4 * Block)));
     HOST_CHECK(A.Writes == 2 && A.BlocksWritten == 3 && !NtfsCacheDirtyCount);
 
+    Prepare(2);
+    Redirty = 1;
+    HOST_CHECK(NT_SUCCESS(NtfsCacheFlushRange(&A.Device, 0, 2 * Block)));
+    HOST_CHECK(!NtfsCacheProbe(&A.Device, 0)->Dirty && NtfsCacheProbe(&A.Device, 1)->Dirty);
+    HOST_CHECK(NtfsCacheDirtyCount == 1 && NtfsCacheProbe(&A.Device, 1)->Data[0] == 2);
+    HOST_CHECK(NT_SUCCESS(NtfsCacheFlushRange(&A.Device, Block, Block)) && !NtfsCacheDirtyCount);
+
     Prepare(4);
+    FailAll = true;
+    HOST_CHECK(NtfsCacheFlushRange(&A.Device, 0, 4 * Block) == STATUS_INSUFFICIENT_RESOURCES);
+    HOST_CHECK(!A.Writes && NtfsCacheDirtyCount == 4 && A.Device.ReferenceCount == 4 && !NtfsCacheMutex.Owner);
+    FailAll = false;
     FailLarge = true;
     HOST_CHECK(NT_SUCCESS(NtfsCacheFlushRange(&A.Device, 0, 4 * Block)));
     HOST_CHECK(A.Writes == 4 && !NtfsCacheDirtyCount);
