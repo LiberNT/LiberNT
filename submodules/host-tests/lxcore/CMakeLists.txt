@@ -20,3 +20,12 @@ host_c_test(NAME lxcore.unix_bind SOURCE t_unix_bind.c COMPONENT lxcore LIBS pth
 host_c_test(NAME lxcore.unix_receive SOURCE t_unix_receive.c COMPONENT lxcore
     OPTIONS -fsanitize=address -fno-omit-frame-pointer -ftrivial-auto-var-init=pattern LIBS -fsanitize=address pthread
     SOURCES ${lxcore_dir}/process.c ${lxcore_dir}/cred.c ${lxcore_dir}/ns.c ${lxcore_dir}/file.c ${lxcore_dir}/poll.c)
+host_c_test(NAME lxcore.unix_limits SOURCE t_unix_limits.c COMPONENT lxcore
+    OPTIONS -fsanitize=address -fno-omit-frame-pointer -ftrivial-auto-var-init=pattern LIBS -fsanitize=address pthread
+    SOURCES ${lxcore_dir}/process.c ${lxcore_dir}/cred.c ${lxcore_dir}/ns.c ${lxcore_dir}/file.c ${lxcore_dir}/poll.c)
+host_c_test(NAME lxcore.inet_limits SOURCE t_inet_limits.c COMPONENT lxcore
+    OPTIONS "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/hostsockets.h" -fsanitize=address -fno-omit-frame-pointer
+        -ftrivial-auto-var-init=pattern
+    LIBS -fsanitize=address pthread
+    SOURCES ${lxcore_dir}/process.c ${lxcore_dir}/cred.c ${lxcore_dir}/ns.c ${lxcore_dir}/file.c ${lxcore_dir}/poll.c
+        ${lxcore_dir}/fs.c ${lxcore_dir}/socket.c ${lxcore_dir}/netlink.c)

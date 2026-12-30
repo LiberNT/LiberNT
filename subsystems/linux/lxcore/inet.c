@@ -957,14 +957,16 @@ LONG64
 LxInetWait(
     _In_ PLX_FILE File,
     _In_ ULONG Events,
-    _In_ LONG64 Timeout)
+    _In_ LONG64 Deadline)
 {
-    LARGE_INTEGER Due;
+    LARGE_INTEGER Timeout;
 
-    if (Timeout <= 0)
+    if (Deadline == LX_SOCKET_NO_DEADLINE)
         return LxFileWait(File, Events, NULL);
-    Due.QuadPart = -Timeout;
-    return LxFileWait(File, Events, &Due);
+    Timeout.QuadPart = (LONG64)KeQueryInterruptTime() - Deadline;
+    if (Timeout.QuadPart >= 0)
+        return -LX_EAGAIN;
+    return LxFileWait(File, Events, &Timeout);
 }
 
 static
@@ -976,6 +978,7 @@ LxInetTransfer(
     _Inout_updates_bytes_(Length) PUCHAR Buffer,
     _In_ ULONG Length,
     _In_ ULONG Flags,
+    _In_ LONG64 Deadline,
     _Inout_opt_ PTA_IP_ADDRESS Address,
     _Out_opt_ PBOOLEAN Truncated)
 {
@@ -1091,7 +1094,7 @@ LxInetTransfer(
         if ((Status != STATUS_CANT_WAIT) || LxInetNonBlocking(File, Flags))
             break;
 
-        Result = LxInetWait(File, Send ? LX_POLLOUT : LX_POLLIN, Send ? Socket->SendTimeout : Socket->RecvTimeout);
+        Result = LxInetWait(File, Send ? LX_POLLOUT : LX_POLLIN, Deadline);
         if (Result != 0)
             return Result;
     }
@@ -1333,8 +1336,8 @@ LxInetCarryQueued(
     for (;;)
     {
         RtlZeroMemory(&Source, sizeof(Source));
-        Received = LxInetTransfer(File, Socket, FALSE, Bounce, 65536, LX_MSG_DONTWAIT | LX_INET_GATE_HELD, &Source,
-                                  &Truncated);
+        Received = LxInetTransfer(File, Socket, FALSE, Bounce, 65536, LX_MSG_DONTWAIT | LX_INET_GATE_HELD,
+                                  LX_SOCKET_NO_DEADLINE, &Source, &Truncated);
         if (Received == -LX_ECONNREFUSED)
             continue;
         if (Received < 0)
@@ -1625,8 +1628,8 @@ LxInetConnect(
     USHORT Port, Family = 0;
     BOOLEAN LoopbackV6;
     LX_SOCKADDR_IN6 Address6 = {0};
+    LONG64 Result, Deadline;
     KIRQL OldIrql;
-    LONG64 Result;
     LONG Error;
     PIRP Irp;
 
@@ -1747,6 +1750,7 @@ LxInetConnect(
     LxInetUnlock(Socket);
     IoCallDriver(Socket->DeviceObject, Irp);
 
+    Deadline = LxSocketDeadline(Socket->SendTimeout);
     while (Socket->State == LX_INET_CONNECTING)
     {
         if (File->Flags & LX_O_NONBLOCK)
@@ -1754,7 +1758,7 @@ LxInetConnect(
             LxInetDereference(Socket);
             return -LX_EINPROGRESS;
         }
-        Result = LxInetWait(File, LX_POLLOUT, Socket->SendTimeout);
+        Result = LxInetWait(File, LX_POLLOUT, Deadline);
         if (Result != 0)
         {
             LxInetDereference(Socket);
@@ -1805,9 +1809,9 @@ LxInetAccept(
     PAFD_RECEIVED_ACCEPT_DATA Pending = (PAFD_RECEIVED_ACCEPT_DATA)Received;
     PTA_IP_ADDRESS Remote = (PTA_IP_ADDRESS)&Pending->Address;
     AFD_ACCEPT_DATA Accept;
+    LONG64 Result, Deadline;
     PLX_FILE ChildFile;
     NTSTATUS Status;
-    LONG64 Result;
     LONG Error;
     LONG Fd;
 
@@ -1818,40 +1822,43 @@ LxInetAccept(
     if (Socket->State != LX_INET_LISTENING)
         return -LX_EINVAL;
 
+    Deadline = LxSocketDeadline(Socket->RecvTimeout);
     for (;;)
     {
         RtlZeroMemory(Received, sizeof(Received));
         Status = LxAfdIoctl(Socket, IOCTL_AFD_WAIT_FOR_LISTEN, NULL, 0, Received, sizeof(Received), NULL);
-        if (NT_SUCCESS(Status))
-            break;
-        if ((Status != STATUS_CANT_WAIT) || (File->Flags & LX_O_NONBLOCK))
+        if (Status == STATUS_CANT_WAIT && !(File->Flags & LX_O_NONBLOCK))
+        {
+            Result = LxInetWait(File, LX_POLLIN, Deadline);
+            if (Result != 0)
+                return Result;
+            continue;
+        }
+        if (!NT_SUCCESS(Status))
         {
             LxInetArm(Socket);
             return -LxInetErrno(Status);
         }
-        Result = LxInetWait(File, LX_POLLIN, Socket->RecvTimeout);
-        if (Result != 0)
-            return Result;
-    }
 
-    Child = LxInetCreate(Socket->Family, Socket->Type, Socket->Protocol, &Error);
-    if (Child == NULL)
-    {
+        Child = LxInetCreate(Socket->Family, Socket->Type, Socket->Protocol, &Error);
+        if (Child == NULL)
+        {
+            LxInetArm(Socket);
+            return Error;
+        }
+
+        RtlZeroMemory(&Accept, sizeof(Accept));
+        Accept.SequenceNumber = Pending->SequenceNumber;
+        Accept.ListenHandle = Child->Handle;
+        Status = LxAfdIoctl(Socket, IOCTL_AFD_ACCEPT, &Accept, sizeof(Accept), NULL, 0, NULL);
         LxInetArm(Socket);
-        return Error;
-    }
-
-    RtlZeroMemory(&Accept, sizeof(Accept));
-    Accept.SequenceNumber = Pending->SequenceNumber;
-    Accept.ListenHandle = Child->Handle;
-    Status = LxAfdIoctl(Socket, IOCTL_AFD_ACCEPT, &Accept, sizeof(Accept), NULL, 0, NULL);
-    LxInetArm(Socket);
-    if (!NT_SUCCESS(Status))
-    {
+        if (NT_SUCCESS(Status))
+            break;
         Child->Closing = TRUE;
         ZwClose(Child->Handle);
         LxInetDereference(Child);
-        return -LxInetErrno(Status);
+        if (Status != STATUS_UNSUCCESSFUL)
+            return -LxInetErrno(Status);
     }
 
     Child->State = LX_INET_CONNECTED;
@@ -1969,7 +1976,7 @@ LxInetSendmsg(
     PLX_IOVEC Vectors;
     ULONG64 Total, Done = 0;
     PUCHAR Bounce;
-    LONG64 Result;
+    LONG64 Result, Deadline;
 
     if ((Socket->Type == LX_SOCK_DGRAM) && Socket->PeerValid)
     {
@@ -2039,6 +2046,7 @@ LxInetSendmsg(
         return -LX_ENOMEM;
     }
 
+    Deadline = LxSocketDeadline(Socket->SendTimeout);
     do
     {
         ULONG Chunk = (ULONG)min(Total - Done, LX_INET_CHUNK);
@@ -2047,7 +2055,7 @@ LxInetSendmsg(
         Result = LxSocketCopyIn(Vectors, Header->IovLength, Done, Bounce, Chunk);
         if (Result != 0)
             break;
-        Sent = LxInetTransfer(File, Socket, TRUE, Bounce, Chunk, (Done != 0) ? (Flags | LX_MSG_DONTWAIT) : Flags,
+        Sent = LxInetTransfer(File, Socket, TRUE, Bounce, Chunk, Flags, Deadline,
                               (Socket->Type == LX_SOCK_DGRAM) ? &Destination : NULL, NULL);
         if (Sent < 0)
         {
@@ -2055,7 +2063,7 @@ LxInetSendmsg(
             break;
         }
         Done += (ULONG64)Sent;
-        if ((ULONG)Sent < Chunk)
+        if ((Sent == 0) || (((ULONG)Sent < Chunk) && LxInetNonBlocking(File, Flags)))
             break;
     } while (Done < Total);
 
@@ -2130,7 +2138,7 @@ LxInetRecvmsg(
     BOOLEAN Truncated = FALSE;
     PUCHAR Bounce;
     BOOLEAN Drained;
-    LONG64 Result;
+    LONG64 Result, Deadline;
 
     Flags &= ~LX_INET_GATE_HELD;
     if ((Flags & LX_MSG_OOB) && (Socket->Type != LX_SOCK_STREAM))
@@ -2168,6 +2176,7 @@ LxInetRecvmsg(
     }
 
     RtlZeroMemory(&Source, sizeof(Source));
+    Deadline = LxSocketDeadline(Socket->RecvTimeout);
     do
     {
         ULONG Chunk = (Socket->Type == LX_SOCK_DGRAM) ? 65536 : (ULONG)min(Total - Done, LX_INET_CHUNK);
@@ -2176,7 +2185,7 @@ LxInetRecvmsg(
         Received = LxInetTransfer(File, Socket, FALSE, Bounce, Chunk,
                                   (Drained || ((Done != 0) && !(Flags & LX_MSG_WAITALL))) ? (Flags | LX_MSG_DONTWAIT) :
                                                                                            Flags,
-                                  (Socket->Type == LX_SOCK_DGRAM) ? &Source : NULL, &Truncated);
+                                  Deadline, (Socket->Type == LX_SOCK_DGRAM) ? &Source : NULL, &Truncated);
         if ((Received == -LX_ECONNREFUSED) && (Socket->Type == LX_SOCK_DGRAM))
         {
             LONG Error;
@@ -2487,10 +2496,8 @@ LxInetSetsockopt(
                 if (Result != 0)
                     return Result;
                 if ((Name == LX_SO_RCVTIMEO_OLD) || (Name == LX_SO_RCVTIMEO_NEW))
-                    Socket->RecvTimeout = LxSocketTimeout(&Timeval);
-                else
-                    Socket->SendTimeout = LxSocketTimeout(&Timeval);
-                return 0;
+                    return LxSocketTimeout(&Timeval, &Socket->RecvTimeout);
+                return LxSocketTimeout(&Timeval, &Socket->SendTimeout);
             }
 
             case LX_SO_LINGER:
@@ -2943,7 +2950,7 @@ LxInetIoctl(
                 return -LX_ENOTTY;
             /* FIXME: AFD keeps urgent data apart from the stream, so the mark is only seen once nothing else is queued */
             if (LxInetTransfer(File, Socket, FALSE, &Byte, sizeof(Byte), LX_MSG_OOB | LX_MSG_PEEK | LX_MSG_DONTWAIT,
-                               NULL, NULL) > 0)
+                               LX_SOCKET_NO_DEADLINE, NULL, NULL) > 0)
             {
                 RtlZeroMemory(&Info, sizeof(Info));
                 Info.InformationClass = AFD_INFO_RECEIVE_CONTENT_SIZE;
@@ -3002,10 +3009,12 @@ LxInetSiftQueue(
     for (;;)
     {
         RtlZeroMemory(&Source, sizeof(Source));
-        Result = LxInetTransfer(File, Socket, FALSE, &Byte, sizeof(Byte), Flags | LX_MSG_PEEK, &Source, &Truncated);
+        Result = LxInetTransfer(File, Socket, FALSE, &Byte, sizeof(Byte), Flags | LX_MSG_PEEK, LX_SOCKET_NO_DEADLINE, &Source,
+                                &Truncated);
         if (Result == -LX_ECONNREFUSED)
         {
-            if (LxInetTransfer(File, Socket, FALSE, &Byte, sizeof(Byte), Flags, &Source, &Truncated) != -LX_ECONNREFUSED)
+            if (LxInetTransfer(File, Socket, FALSE, &Byte, sizeof(Byte), Flags, LX_SOCKET_NO_DEADLINE, &Source, &Truncated) !=
+                -LX_ECONNREFUSED)
                 break;
             if (Socket->PeerValid && LxInetFromPeer(Socket, &Source))
                 InterlockedExchange(&Socket->Error, LX_ECONNREFUSED);
@@ -3014,7 +3023,7 @@ LxInetSiftQueue(
         }
         if ((Result < 0) || !Socket->PeerValid || (Socket->QueuedAtConnect != 0) || LxInetFromPeer(Socket, &Source))
             break;
-        if (LxInetTransfer(File, Socket, FALSE, &Byte, sizeof(Byte), Flags, &Source, &Truncated) < 0)
+        if (LxInetTransfer(File, Socket, FALSE, &Byte, sizeof(Byte), Flags, LX_SOCKET_NO_DEADLINE, &Source, &Truncated) < 0)
             break;
         Taken = TRUE;
     }

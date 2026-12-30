@@ -52,6 +52,8 @@
 #define LX_JOBCTL_STOPPED        0x01
 #define LX_JOBCTL_CONTINUED      0x02
 #define LX_KTIME_SEC_MAX         (MAXLONG64 / 1000000000LL)
+#define LX_SOCKET_NO_WAIT        (-1LL)
+#define LX_SOCKET_NO_DEADLINE    MAXLONG64
 #define LX_KTIME_MAX_100NS       (MAXLONG64 / 100)
 #define LX_VMA_DONTDUMP     0x00040000
 #define LX_VMA_TOUCHED      0x00080000
@@ -1041,7 +1043,8 @@ LONG64 LxTimespecToNtTime(_In_ PLX_TIMESPEC Timespec);
 LONG64 LxTimespecToNs(_In_ PLX_TIMESPEC Timespec);
 LONG64 LxTimespecTo100ns(_In_ PLX_TIMESPEC Timespec);
 LONG64 LxTimevalTo100ns(_In_ PLX_TIMEVAL Timeval);
-LONG64 LxSocketTimeout(_In_ PLX_TIMEVAL Timeval);
+LONG64 LxSocketTimeout(_In_ PLX_TIMEVAL Timeval, _Out_ PLONG64 Timeout);
+LONG64 LxSocketDeadline(_In_ LONG64 Timeout);
 VOID LxSchedInherit(_Inout_ PLX_THREAD Child, _In_ PLX_THREAD Parent);
 VOID LxSchedInitialize(VOID);
 ULONG64 LxSchedActiveMask(VOID);
@@ -1112,6 +1115,7 @@ PLX_PRECISE_TIMER LxPreciseTimerStart(_In_ LONG64 Interval100ns);
 VOID LxPreciseTimerStop(_In_ PLX_PRECISE_TIMER Precise);
 LONG64 LxFileWait(_In_ PLX_FILE File, _In_ ULONG Events, _In_opt_ PLARGE_INTEGER Timeout);
 LONG64 LxWaitHead(_In_ PLX_POLL_HEAD Head, _In_ BOOLEAN (*Ready)(_In_ PVOID Context), _In_ PVOID Context, _In_opt_ PLARGE_INTEGER Timeout);
+LONG64 LxSocketWaitHead(_In_ PLX_POLL_HEAD Head, _In_ BOOLEAN (*Ready)(_In_ PVOID Context), _In_ PVOID Context, _In_ LONG64 Deadline);
 LONG LxQueryClock(_In_ ULONG Clock, _Out_ PLX_TIMESPEC Timespec);
 BOOLEAN LxSignalPending(_In_opt_ PLX_THREAD Thread);
 ULONG LxFilePoll(_In_ PLX_FILE File, _In_opt_ PLX_POLL_ENTRY Entry);

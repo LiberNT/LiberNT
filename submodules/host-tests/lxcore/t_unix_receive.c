@@ -6,8 +6,6 @@
  */
 
 #include "unixhost.h"
-#include <sys/wait.h>
-#include <unistd.h>
 
 #define FIRST_PASSED 2 /* The descriptors 0 and 1 are the two ends */
 
@@ -274,31 +272,7 @@ PassFiles(ULONG Files, BOOLEAN WantsCredentials)
     HOST_CHECK(Close() == Files);
 }
 
-/* The cases from here on have a process of their own, and one that hangs is ended */
 static __thread PLX_PROCESS Owner = &Process;
-
-static void
-Run(PCSTR What, void (*Case)(int), int First, int Last)
-{
-    int i, Status;
-    pid_t Child;
-
-    for (i = First; i <= Last; i++)
-    {
-        fflush(NULL);
-        Child = fork();
-        if (Child == 0)
-        {
-            HostCheckFailures = 0;
-            alarm(10);
-            Case(i);
-            _exit(HostCheckFailures != 0);
-        }
-        HOST_CHECK(Child > 0 && waitpid(Child, &Status, 0) == Child);
-        HOST_CHECK_MSG(!WIFSIGNALED(Status) || WTERMSIG(Status) != SIGALRM, "%s, %d: hangs", What, i);
-        HOST_CHECK_MSG(WIFEXITED(Status) && WEXITSTATUS(Status) == 0, "%s, %d", What, i);
-    }
-}
 
 static const ULONG Types[] = { LX_SOCK_STREAM, LX_SOCK_SEQPACKET, LX_SOCK_DGRAM };
 
@@ -740,6 +714,7 @@ LongChain(int Length)
     pthread_t Thread;
     int i;
 
+    Process.Cred.CapEffective = 1ULL << LX_CAP_SYS_RESOURCE; /* More files under way than RLIMIT_NOFILE */
     for (i = 0; i < Length; i++)
     {
         Pair(LX_SOCK_STREAM, Fds);
