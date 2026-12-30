@@ -79,8 +79,26 @@ static VOID RunRemover(VOID)
     Locked = WasLocked;
 }
 
+static VOID SendSystemPower(PDEVICE_OBJECT Device, SYSTEM_POWER_STATE State);
+static ULONG SleepAt;
+
+static VOID SleepNow(VOID)
+{
+    KIRQL Irql = HostIrql;
+    int WasLocked = Locked;
+
+    Locked = 0;
+    HostIrql = PASSIVE_LEVEL;
+    SendSystemPower(&MouseDevice, PowerSystemSleeping3);
+    SendSystemPower(&KeyboardDevice, PowerSystemSleeping3);
+    HostIrql = Irql;
+    Locked = WasLocked;
+}
+
 static VOID CountAccess(VOID)
 {
+    if (SleepAt && --SleepAt == 0)
+        SleepNow();
     if (++Accesses != SwitchAt)
         return;
     getcontext(&Remover);
@@ -767,6 +785,37 @@ int main(void)
     HOST_CHECK_MSG(Tries == 0, "the mode of the keyboard is set %d times for the mouse", Tries);
     PressEnter("after the mouse was given up");
     i8042HwFlags = 0;
+
+    /* The system sleeps again at any moment of a later try */
+    for (i = 1; i < 400; i++)
+    {
+        PDEVICE_OBJECT Tries = i & 1 ? &MouseDevice : &KeyboardDevice, Other = i & 1 ? &KeyboardDevice : &MouseDevice;
+
+        Start(TRUE);
+        SetSystemPower(&MouseDevice, PowerSystemSleeping3);
+        SetSystemPower(&KeyboardDevice, PowerSystemSleeping3);
+        LosePower(0);
+        Chip.Silent = 1;
+        SetSystemPower(Tries, PowerSystemWorking);
+        QueueRetry(Tries);
+        SleepAt = i;
+        HostRunWorkItems();
+        if (SleepAt)
+        {
+            SleepAt = 0;
+            Remove(&KeyboardDevice);
+            Remove(&MouseDevice);
+            break;
+        }
+        LosePower(Modes[0]);
+        SetSystemPower(Tries, PowerSystemWorking);
+        SetSystemPower(Other, PowerSystemWorking);
+        PressEnter("after a sleep during a later try");
+        MoveMouse("after a sleep during a later try");
+        Remove(&KeyboardDevice);
+        Remove(&MouseDevice);
+    }
+    HOST_CHECK_MSG(i > 20 && i < 400, "%u moments", i);
 
     /* The keyboard refuses its lights at first, or always */
     for (i = 0; i < 2; i++)

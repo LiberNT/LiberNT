@@ -571,13 +571,14 @@ i8042StartResumeRetry(
 
 static BOOLEAN
 i8042IsResumeBlocked(
-	IN PFDO_DEVICE_EXTENSION DeviceExtension)
+	IN PFDO_DEVICE_EXTENSION DeviceExtension,
+	IN ULONG Reasons)
 {
 	BOOLEAN IsBlocked;
 	KIRQL Irql;
 
 	KeAcquireSpinLock(&DeviceExtension->RetryLock, &Irql);
-	IsBlocked = DeviceExtension->ResumeBlocks != 0;
+	IsBlocked = (DeviceExtension->ResumeBlocks & Reasons) != 0;
 	KeReleaseSpinLock(&DeviceExtension->RetryLock, Irql);
 	return IsBlocked;
 }
@@ -624,6 +625,9 @@ i8042ResumeDevice(
 	if (PortDeviceExtension->ControllerSleeping || PortDeviceExtension->ControllerFailed || (IsMouse && PortDeviceExtension->MouseFailed))
 	{
 		i8042RestoreController(PortDeviceExtension);
+		/* A sleep that began meanwhile takes the setup again */
+		if (i8042IsResumeBlocked(DeviceExtension, RESUME_SLEEPING))
+			InterlockedExchange(&PortDeviceExtension->ControllerSleeping, TRUE);
 		IsRestored = TRUE;
 	}
 	IsFailed = PortDeviceExtension->ControllerFailed || (IsMouse && PortDeviceExtension->MouseFailed);
@@ -669,7 +673,7 @@ i8042RetryWorkItem(
 	ASSERT(DeviceExtension->RetryActive);
 
 	KeWaitForSingleObject(&DeviceExtension->ResumeSemaphore, Executive, KernelMode, FALSE, NULL);
-	if (!i8042IsResumeBlocked(DeviceExtension))
+	if (!i8042IsResumeBlocked(DeviceExtension, MAXULONG))
 		IsDone = i8042ResumeDevice(DeviceExtension);
 
 	KeAcquireSpinLock(&DeviceExtension->RetryLock, &Irql);
@@ -715,7 +719,7 @@ i8042ResumeWorkItem(
 
 	KeWaitForSingleObject(&DeviceExtension->ResumeSemaphore, Executive, KernelMode, FALSE, NULL);
 	DeviceExtension->SettingsLost = DeviceExtension->Type == Keyboard;
-	if (!i8042IsResumeBlocked(DeviceExtension) && !i8042ResumeDevice(DeviceExtension))
+	if (!i8042IsResumeBlocked(DeviceExtension, MAXULONG) && !i8042ResumeDevice(DeviceExtension))
 		i8042StartResumeRetry(DeviceExtension);
 	KeReleaseSemaphore(&DeviceExtension->ResumeSemaphore, IO_NO_INCREMENT, 1, FALSE);
 

@@ -558,6 +558,7 @@ i8042RestoreController(
     {
         WARN_(I8042PRT, "The controller is busy after the sleep\n");
         DeviceExtension->ControllerFailed = TRUE;
+        InterlockedExchange(&DeviceExtension->ControllerSleeping, FALSE);
         return;
     }
 
