@@ -140,6 +140,9 @@ UserDestroyMenuObject(PVOID Object);
 VOID FASTCALL
 MenuFreePopup(PWND Wnd);
 
+VOID
+IntReleaseSubMenu(PMENU SubMenu, BOOL bDestroy);
+
 BOOL FASTCALL
 IntDestroyMenuObject(PMENU MenuObject, BOOL bRecurse);
 

@@ -639,9 +639,11 @@ static UINT FASTCALL MENU_FindSubMenu(PMENU *menu, PMENU SubTarget )
     return NO_SELECTED_ITEM;
 }
 
-static VOID
+/* A menu that was destroyed while it was in use goes with its last reference */
+VOID
 IntReleaseSubMenu(PMENU SubMenu, BOOL bDestroy)
 {
+    ASSERT(UserIsEnteredExclusive());
     bDestroy = bDestroy || UserObjectMarkedDestroy(UserHMGetHandle(SubMenu));
     IntReleaseMenuObject(SubMenu);
     if (bDestroy)
@@ -5549,7 +5551,7 @@ MenuFreePopup(PWND Wnd)
 
   if (pPopupMenu->spmenu)
   {
-     IntReleaseMenuObject(pPopupMenu->spmenu);
+     IntReleaseSubMenu(pPopupMenu->spmenu, FALSE);
   }
   DesktopHeapFree(Wnd->head.rpdesk, pPopupMenu);
   ((PMENUWND)Wnd)->ppopupmenu = NULL;
