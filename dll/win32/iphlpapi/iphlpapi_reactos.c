@@ -12,7 +12,51 @@
 #include <netiodef.h>
 #include <wine/nsi.h>
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
+DWORD WINAPI GetIpErrorString(IP_STATUS status, WCHAR *buffer, DWORD *size)
+{
+    static const WCHAR *const messages[] =
+    {
+        [IP_BUF_TOO_SMALL - IP_STATUS_BASE] = L"Buffer too small. ",
+        [IP_DEST_NO_ROUTE - IP_STATUS_BASE] = L"No route to destination. ",
+        [IP_DEST_ADDR_UNREACHABLE - IP_STATUS_BASE] = L"Destination address unreachable. ",
+        [IP_DEST_PROHIBITED - IP_STATUS_BASE] = L"Communication prohibited. ",
+        [IP_DEST_PORT_UNREACHABLE - IP_STATUS_BASE] = L"Destination port unreachable. ",
+        [IP_NO_RESOURCES - IP_STATUS_BASE] = L"No resources. ",
+        [IP_BAD_OPTION - IP_STATUS_BASE] = L"Bad option. ",
+        [IP_HW_ERROR - IP_STATUS_BASE] = L"Hardware error. ",
+        [IP_PACKET_TOO_BIG - IP_STATUS_BASE] = L"Packet too big and can't fragment. ",
+        [IP_REQ_TIMED_OUT - IP_STATUS_BASE] = L"Request timed out. ",
+        [IP_BAD_REQ - IP_STATUS_BASE] = L"Bad request. ",
+        [IP_BAD_ROUTE - IP_STATUS_BASE] = L"Invalid source route specified. ",
+        [IP_HOP_LIMIT_EXCEEDED - IP_STATUS_BASE] = L"Hop limit exceeded. ",
+        [IP_REASSEMBLY_TIME_EXCEEDED - IP_STATUS_BASE] = L"Reassembly time exceeded. ",
+        [IP_PARAMETER_PROBLEM - IP_STATUS_BASE] = L"Parameter problem. ",
+        [IP_OPTION_TOO_BIG - IP_STATUS_BASE] = L"Option too large. ",
+        [IP_BAD_DESTINATION - IP_STATUS_BASE] = L"Invalid destination. ",
+        [IP_DEST_UNREACHABLE - IP_STATUS_BASE] = L"Destination unreachable. ",
+        [IP_TIME_EXCEEDED - IP_STATUS_BASE] = L"Time exceeded. ",
+        [IP_BAD_HEADER - IP_STATUS_BASE] = L"Invalid field in header. ",
+        [IP_UNRECOGNIZED_NEXT_HEADER - IP_STATUS_BASE] = L"Unrecognized next header value. ",
+        [IP_ICMP_ERROR - IP_STATUS_BASE] = L"ICMP error. ",
+        [IP_DEST_SCOPE_MISMATCH - IP_STATUS_BASE] = L"Source address scope too small. ",
+    };
+    const WCHAR *message = L"General failure. ";
+    DWORD index = status - IP_STATUS_BASE;
+    DWORD length;
+
+    if (!size || !buffer) return ERROR_INVALID_PARAMETER;
+    if (index < ARRAYSIZE(messages) && messages[index]) message = messages[index];
+    length = wcslen(message);
+    if (*size < length)
+    {
+        *size = length;
+        return ERROR_INSUFFICIENT_BUFFER;
+    }
+    CopyMemory(buffer, message, (length + 1) * sizeof(*buffer));
+    return NO_ERROR;
+}
+
 static DWORD get_interface_alias(const GUID *guid, WCHAR *name, ULONG *size)
 {
     WCHAR alias[IF_MAX_STRING_SIZE + 1];
@@ -388,7 +432,7 @@ static DWORD WINAPI network_change_notification_worker(PVOID parameter)
     struct network_change_notification *notification = parameter;
     ADDRESS_FAMILY families[3];
     HANDLE waits[3];
-    DWORD bytes, error, index, count = 1;
+    DWORD bytes, error, rearm, index, count = 1;
     BOOL completed;
 
     waits[0] = notification->stop_event;
@@ -417,13 +461,14 @@ static DWORD WINAPI network_change_notification_worker(PVOID parameter)
         if (families[index] == AF_INET) completed = GetOverlappedResult(notification->ipv4_nsi_handle, &notification->ipv4_overlapped, &bytes, FALSE);
         else completed = GetOverlappedResult(notification->ipv6_nsi_handle, &notification->ipv6_overlapped, &bytes, FALSE);
         error = completed ? ERROR_SUCCESS : GetLastError();
-        if (!network_change_notification_cancelled(notification) && (completed || error != ERROR_OPERATION_ABORTED)) dispatch_network_changes(notification, families[index]);
 
         EnterCriticalSection(&notification->lock);
-        if (network_change_notification_cancelled(notification)) error = ERROR_OPERATION_ABORTED;
-        else error = request_network_change_locked(notification, families[index]);
+        if (network_change_notification_cancelled(notification)) rearm = ERROR_OPERATION_ABORTED;
+        else rearm = request_network_change_locked(notification, families[index]);
         LeaveCriticalSection(&notification->lock);
-        if (error) break;
+
+        if (!network_change_notification_cancelled(notification) && (completed || error != ERROR_OPERATION_ABORTED)) dispatch_network_changes(notification, families[index]);
+        if (rearm) break;
     }
 
     network_change_notification_release(notification);

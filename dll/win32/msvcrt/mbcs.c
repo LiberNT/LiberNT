@@ -57,7 +57,7 @@ static struct cp_extra_info_t g_cpextrainfo[] =
     {0, {1, 255, 0, 0}}       /* match all with FIXME */
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BYTE johab_lead_bytes[MAX_LEADBYTES] = {0x81, 0xd3, 0xd8, 0xde, 0xe0, 0xf9, 0, 0};
 
 #endif
@@ -185,7 +185,7 @@ static inline unsigned char *u__strnset( unsigned char *s, unsigned char c, size
  */
 unsigned char* CDECL __p__mbctype(void)
 {
-#if defined(__REACTOS__) && _MSVCR_VER == 0
+#if defined(__LIBERNT__) && _MSVCR_VER == 0
   return MSVCRT_mbctype;
 #else
   return get_mbcinfo()->mbctype;
@@ -331,7 +331,7 @@ threadmbcinfo* create_mbcinfo(int cp, LCID lcid, threadmbcinfo *old_mbcinfo)
   memset(mbcinfo->mbcasemap, 0, sizeof(unsigned char[256]));
 
   bytes = cpi.LeadByte;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (newcp == 1361)
     bytes = johab_lead_bytes;
 #endif
@@ -776,28 +776,16 @@ unsigned char* CDECL _mbsinc(const unsigned char* str)
  */
 unsigned char* CDECL _mbsninc_l(const unsigned char* str, size_t num, _locale_t locale)
 {
+  pthreadmbcinfo mbcinfo;
+
   if(!str)
     return NULL;
 
-  while(num && *str)
-  {
-    str++;
-    num--;
-  }
-  return (unsigned char*)str;
-}
-
-/*********************************************************************
- *		_mbsninc(MSVCRT.@)
- */
-unsigned char* CDECL _mbsninc(const unsigned char* str, size_t num)
-{
-  if(!str)
-    return NULL;
+  mbcinfo = locale ? locale->mbcinfo : get_mbcinfo();
 
   while (num > 0 && *str)
   {
-    if (_ismbblead(*str))
+    if (mbcinfo->ismbcodepage && (mbcinfo->mbctype[*str + 1] & _M1))
     {
       if (!*(str+1))
          break;
@@ -808,6 +796,14 @@ unsigned char* CDECL _mbsninc(const unsigned char* str, size_t num)
   }
 
   return (unsigned char*)str;
+}
+
+/*********************************************************************
+ *		_mbsninc(MSVCRT.@)
+ */
+unsigned char* CDECL _mbsninc(const unsigned char* str, size_t num)
+{
+  return _mbsninc_l(str, num, NULL);
 }
 
 /*********************************************************************
@@ -1323,8 +1319,13 @@ int CDECL _mbsnbicoll_l(const unsigned char *str1, const unsigned char *str2, si
             return _NLSCMPERROR;
         }
 
+#ifdef __LIBERNT__
+        result = CompareStringA(mbcinfo->mblcid, NORM_IGNORECASE | SORT_STRINGSORT,
+                (const char*)str1, len1, (const char*)str2, len2);
+#else
         result = CompareStringA(mbcinfo->mblcid, NORM_IGNORECASE,
                 (const char*)str1, len1, (const char*)str2, len2);
+#endif
     }
     if (!result)
         return _NLSCMPERROR;
@@ -1416,8 +1417,18 @@ int CDECL _mbsnbcoll_l(const unsigned char *str1, const unsigned char *str2, siz
  */
 int CDECL _mbscoll_l(const unsigned char *str1, const unsigned char *str2, _locale_t locale)
 {
+    pthreadmbcinfo mbcinfo;
+
     if(!MSVCRT_CHECK_PMT(str1 && str2))
         return _NLSCMPERROR;
+
+    if(!locale)
+        mbcinfo = get_mbcinfo();
+    else
+        mbcinfo = locale->mbcinfo;
+
+    if(!mbcinfo->ismbcodepage)
+        return _strcoll_l((const char*)str1, (const char*)str2, locale);
     return _mbsnbcoll_l(str1, str2, INT_MAX, locale);
 }
 
@@ -1438,7 +1449,7 @@ int CDECL _mbscoll(const unsigned char* str, const unsigned char* cmp)
     return CompareStringA(get_mbcinfo()->mblcid, 0,
             (const char*)str, -1, (const char*)cmp, -1)-CSTR_EQUAL;
 #else
-    return _mbsnbcoll_l(str, cmp, INT_MAX, NULL);
+    return _mbscoll_l(str, cmp, NULL);
 #endif
 }
 
@@ -2679,7 +2690,7 @@ int CDECL _mbbtype_l(unsigned char c, int type, _locale_t locale)
         return _ismbbtrail_l(c, locale) ? _MBC_TRAIL : _MBC_ILLEGAL;
     else
         return _ismbblead_l(c, locale) ? _MBC_LEAD
-                : _isprint_l(c, locale) ? _MBC_SINGLE : _MBC_ILLEGAL;
+                : (_isprint_l(c, locale) || _ismbbkana_l(c, locale)) ? _MBC_SINGLE : _MBC_ILLEGAL;
 }
 
 /*********************************************************************
@@ -2708,7 +2719,6 @@ int CDECL _mbsbtype_l(const unsigned char *str, size_t count, _locale_t locale)
 
     if (!mbcinfo->ismbcodepage)
         return _MBC_SINGLE;
-
     do
     {
         if (!count && !*str)
@@ -3343,7 +3353,7 @@ unsigned char* CDECL _mbsnbcat_l(unsigned char *dst, const unsigned char *src, s
 {
     pthreadmbcinfo mbcinfo;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!len)
         return dst;
 #endif
@@ -4502,17 +4512,16 @@ int CDECL _mbstowcs_s_l(size_t *ret, wchar_t *wcstr,
     size_t conv;
     int err = 0;
 
-    if(!wcstr && !size) {
-        conv = _mbstowcs_l(NULL, mbstr, 0, locale);
-        if(ret)
-            *ret = conv+1;
-        return 0;
-    }
+    if (!MSVCRT_CHECK_PMT((wcstr && size) || (!wcstr && !size))) return EINVAL;
+    if (ret) *ret = 0;
+    if (wcstr) wcstr[0] = '\0';
+    if (!MSVCRT_CHECK_PMT(mbstr != NULL)) return EINVAL;
 
-    if (!MSVCRT_CHECK_PMT(wcstr != NULL)) return EINVAL;
-    if (!MSVCRT_CHECK_PMT(mbstr != NULL)) {
-        if(size) wcstr[0] = '\0';
-        return EINVAL;
+    if (!wcstr) {
+        conv = _mbstowcs_l(NULL, mbstr, 0, locale);
+        if (conv == (size_t)-1) return *_errno();
+        if (ret) *ret = conv + 1;
+        return 0;
     }
 
     if(count==_TRUNCATE || size<count)
@@ -4521,15 +4530,17 @@ int CDECL _mbstowcs_s_l(size_t *ret, wchar_t *wcstr,
         conv = count;
 
     conv = _mbstowcs_l(wcstr, mbstr, conv, locale);
-    if(conv<size)
+    if(conv == (size_t)-1) {
+        conv = 0;
+        err = *_errno();
+    }else if(conv<size)
         wcstr[conv++] = '\0';
     else if(conv==size && count==_TRUNCATE && wcstr[conv-1]!='\0') {
         wcstr[conv-1] = '\0';
         err = STRUNCATE;
     }else if(conv==size && wcstr[conv-1]!='\0') {
         MSVCRT_INVALID_PMT("wcstr[size] is too small", ERANGE);
-        if(size)
-            wcstr[0] = '\0';
+        wcstr[0] = '\0';
         return ERANGE;
     }
 
@@ -4739,7 +4750,7 @@ int CDECL _ismbcl2(unsigned int c)
     return _ismbcl2_l(c, NULL);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 int CDECL _isalnum_l(int c, _locale_t locale);
 int CDECL _isalpha_l(int c, _locale_t locale);
 int CDECL _isgraph_l(int c, _locale_t locale);

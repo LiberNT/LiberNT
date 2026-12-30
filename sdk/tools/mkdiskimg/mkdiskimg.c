@@ -204,7 +204,7 @@ static void print_usage(const char* name)
     printf("  -format <raw|vhd|vhdx> Output container format (default: raw)\n");
     printf("  -vhd                Shorthand for -format vhd\n");
     printf("  -vhdx               Shorthand for -format vhdx (Hyper-V Generation 2 takes no VHD)\n");
-    printf("\nUsage: %s -cd <image.iso> [-mbr <isombr.bin>] [-signature <hex>] [-diskid <guid>]\n\n", name);
+    printf("\nUsage: %s -cd <image.iso> [-mbr <isombr.bin>]\n\n", name);
     printf("  -cd <image.iso>     Make an El Torito CD image bootable from a disk, in place: a GPT behind a\n");
     printf("                      protective MBR gets an EFI system partition over the EFI boot image and,\n");
     printf("                      with -mbr, the MBR gets the boot code that starts the BIOS boot image\n");
@@ -1519,11 +1519,8 @@ static int make_hybrid_cd(const char* image_path, const char* mbr_path)
         esp.StartSector = (unsigned int)esp_start;
         esp.SectorCount = (unsigned int)esp_sectors;
         esp.Type = MBR_TYPE_EFI_SYSTEM;
-        if (!has_disk_guid)
-        {
-            make_gpt_guid(disk_guid, 0, &esp);
-            has_disk_guid = 1;
-        }
+        make_gpt_guid(disk_guid, 0, &esp);
+        has_disk_guid = 1;
 
         gpt_tail = calloc(CD_GPT_TAIL_SECTORS, SECTOR_SIZE);
         if (!gpt_tail)
@@ -1575,7 +1572,6 @@ static int make_hybrid_cd(const char* image_path, const char* mbr_path)
         write_chs(entry->LBASize - 1, entry->CHSLast);
     }
 
-    write_le32(mbr_sector + MBR_BOOT_CODE_SIZE, disk_signature);
     mbr_sector[MBR_SIGNATURE_OFFSET] = 0x55;
     mbr_sector[MBR_SIGNATURE_OFFSET + 1] = 0xAA;
 
@@ -1618,6 +1614,7 @@ int main(int argc, char* argv[])
     unsigned char* gpt_entries = NULL;
     OUTPUT_FORMAT output_format = OUTPUT_FORMAT_RAW;
     FILE* f_output = NULL;
+    char* temp_path = NULL;
     FILE* f_final = NULL;
     FILE* f_mbr = NULL;
     unsigned char mbr_sector[SECTOR_SIZE];
@@ -1823,9 +1820,10 @@ int main(int argc, char* argv[])
 
     if (cd_path)
     {
-        if (output_path || partition_count != 0 || blob_count != 0 || gpt || output_format != OUTPUT_FORMAT_RAW)
+        if (output_path || partition_count != 0 || blob_count != 0 || gpt || has_disk_guid ||
+            disk_signature != 0 || output_format != OUTPUT_FORMAT_RAW)
         {
-            fprintf(stderr, "Error: -cd only combines with -mbr, -signature and -diskid.\n");
+            fprintf(stderr, "Error: -cd only combines with -mbr.\n");
             goto cleanup;
         }
         ret = make_hybrid_cd(cd_path, mbr_path);
@@ -2054,7 +2052,13 @@ int main(int argc, char* argv[])
     }
     else
     {
-        f_output = tmpfile();
+        temp_path = malloc(strlen(output_path) + sizeof(".raw.tmp"));
+        if (temp_path)
+        {
+            strcpy(temp_path, output_path);
+            strcat(temp_path, ".raw.tmp");
+            f_output = fopen(temp_path, "w+b");
+        }
         if (!f_output)
         {
             fprintf(stderr, "Error: Cannot create temporary raw image for VHD output.\n");
@@ -2161,6 +2165,11 @@ int main(int argc, char* argv[])
 cleanup:
     if (f_final) fclose(f_final);
     if (f_output) fclose(f_output);
+    if (temp_path)
+    {
+        remove(temp_path);
+        free(temp_path);
+    }
     if (f_mbr) fclose(f_mbr);
     for (index = 0; index < partition_count; index++)
     {

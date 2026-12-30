@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+ PROJECT:     LiberNT PowerShell modules
+ LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ PURPOSE:     Type extensions of the NetAdapter module
+ COPYRIGHT:   Copyright 2026 LiberNT
+-->
+<Types>
+  <Type>
+    <Name>Microsoft.Management.Infrastructure.CimInstance#ROOT/StandardCimv2/MSFT_NetAdapter</Name>
+    <Members>
+      <AliasProperty>
+        <Name>ifIndex</Name>
+        <ReferencedMemberName>InterfaceIndex</ReferencedMemberName>
+      </AliasProperty>
+      <AliasProperty>
+        <Name>ifAlias</Name>
+        <ReferencedMemberName>Name</ReferencedMemberName>
+      </AliasProperty>
+      <AliasProperty>
+        <Name>ifDesc</Name>
+        <ReferencedMemberName>InterfaceDescription</ReferencedMemberName>
+      </AliasProperty>
+      <AliasProperty>
+        <Name>InterfaceAlias</Name>
+        <ReferencedMemberName>Name</ReferencedMemberName>
+      </AliasProperty>
+      <AliasProperty>
+        <Name>ifName</Name>
+        <ReferencedMemberName>Name</ReferencedMemberName>
+      </AliasProperty>
+      <AliasProperty>
+        <Name>DriverVersion</Name>
+        <ReferencedMemberName>DriverVersionString</ReferencedMemberName>
+      </AliasProperty>
+      <AliasProperty>
+        <Name>LinkLayerAddress</Name>
+        <ReferencedMemberName>MacAddress</ReferencedMemberName>
+      </AliasProperty>
+      <ScriptProperty>
+        <Name>Status</Name>
+        <GetScriptBlock>if ($this.InterfaceAdminStatus -eq 2) { 'Disabled' } elseif ($this.MediaConnectState -eq 2) { 'Disconnected' } elseif ($this.InterfaceOperationalStatus -eq 1) { 'Up' } else { 'Not Present' }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>MacAddress</Name>
+        <GetScriptBlock>if ($this.PermanentAddress -and $this.PermanentAddress.Length -eq 12) { ($this.PermanentAddress -split '(..)' -ne '') -join '-' } else { '' }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>LinkSpeed</Name>
+        <GetScriptBlock>$s = [double]$this.ReceiveLinkSpeed; if ($s -ge 1e9) { '{0} Gbps' -f ($s / 1e9) } elseif ($s -ge 1e6) { '{0} Mbps' -f ($s / 1e6) } elseif ($s -ge 1e3) { '{0} Kbps' -f ($s / 1e3) } else { '{0} bps' -f $s }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>MediaConnectionState</Name>
+        <GetScriptBlock>if ($null -ne $this.MediaConnectState) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetAdapter.NET_IF_MEDIA_CONNECT_STATE]$this.MediaConnectState }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>ifOperStatus</Name>
+        <GetScriptBlock>if ($null -ne $this.InterfaceOperationalStatus) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetAdapter.IF_OPER_STATUS]$this.InterfaceOperationalStatus }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>AdminStatus</Name>
+        <GetScriptBlock>if ($null -ne $this.InterfaceAdminStatus) { [Microsoft.PowerShell.Cmdletization.GeneratedTypes.NetAdapter.NET_IF_ADMIN_STATUS]$this.InterfaceAdminStatus }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>MediaType</Name>
+        <GetScriptBlock>switch ($this.NdisMedium) { $null { $null } 0 { '802.3' } default { [string]$this.NdisMedium } }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>PhysicalMediaType</Name>
+        <GetScriptBlock>switch ($this.NdisPhysicalMedium) { $null { $null } 14 { '802.3' } default { [string]$this.NdisPhysicalMedium } }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>DriverInformation</Name>
+        <GetScriptBlock>'Driver Date {0} Version {1} NDIS {2}.{3}' -f $this.DriverDate, $this.DriverVersionString, $this.DriverMajorNdisVersion, $this.DriverMinorNdisVersion</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>DriverFileName</Name>
+        <GetScriptBlock>if ($this.DriverName) { Split-Path -Leaf $this.DriverName }</GetScriptBlock>
+      </ScriptProperty>
+      <ScriptProperty>
+        <Name>NdisVersion</Name>
+        <GetScriptBlock>'{0}.{1}' -f $this.DriverMajorNdisVersion, $this.DriverMinorNdisVersion</GetScriptBlock>
+      </ScriptProperty>
+    </Members>
+  </Type>
+</Types>

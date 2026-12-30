@@ -539,6 +539,9 @@ RtlpLfhOwner(PVOID Ptr);
 PHEAP
 RtlpLfhLookup(PVOID Ptr, PRTLP_LFH_SLOT Slot);
 
+PHEAP_ENTRY_EXTRA
+RtlpLfhExtraOfEntry(PHEAP_ENTRY Entry);
+
 BOOLEAN
 RtlpLfhFree(PVOID Ptr, PRTLP_LFH_SLOT Slot);
 

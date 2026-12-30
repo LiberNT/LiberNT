@@ -74,6 +74,29 @@ VOID TestInitialize(_In_ IShellFolder2 *psf2)
     }
 }
 
+static VOID TestNoObjectFolders(_In_ IShellFolder2 *psf2)
+{
+    CComPtr<IEnumIDList> items;
+    CComHeapPtr<ITEMID_CHILD> child;
+    UINT count = 0;
+
+    HRESULT hr = psf2->EnumObjects(NULL, SHCONTF_FOLDERS | SHCONTF_NONFOLDERS, &items);
+    ok(hr == S_OK, "hr = %lx\n", hr);
+    while (hr == S_OK && items->Next(1, &child, NULL) == S_OK)
+    {
+        WCHAR name[MAX_PATH] = L"";
+        STRRET value;
+
+        if (SUCCEEDED(psf2->GetDisplayNameOf(child, SHGDN_FORPARSING | SHGDN_INFOLDER, &value)))
+            StrRetToBufW(&value, child, name, _countof(name));
+        ok(!StrStrIW(name, L"{845B0FB2-66E0-416B-8F91-314E23F7C12D}") && !StrStrIW(name, L"{1C6D6E08-2332-4A7B-A94D-6432DB2B5AE6}"),
+           "This PC lists %ls\n", name);
+        count++;
+        child.Free();
+    }
+    ok(count != 0, "This PC lists nothing\n");
+}
+
 START_TEST(CMyComputer)
 {
     HRESULT hr;
@@ -107,6 +130,7 @@ START_TEST(CMyComputer)
 
     TestShellFolder(psf2);
     TestInitialize(psf2);
+    TestNoObjectFolders(psf2);
 }
 
 static BOOL CountDriveLinks(PCWSTR directory, IShellFolder *desktop, PCIDLIST_ABSOLUTE drive,
@@ -292,5 +316,77 @@ START_TEST(DriveDesktopShortcut)
         if (SUCCEEDED(hr) && desktop)
             TestDriveDesktopShortcut(desktop);
     }
+    OleUninitialize();
+}
+
+static void TestDesktopThisPCFind()
+{
+    CComHeapPtr<ITEMIDLIST> computer;
+    HRESULT hr = SHGetSpecialFolderLocation(NULL, CSIDL_DRIVES, &computer);
+    ok(hr == S_OK && computer, "Getting the desktop This PC item returned %#lx\n", hr);
+    if (hr != S_OK || !computer)
+        return;
+
+    CComPtr<IShellFolder> desktop;
+    hr = SHGetDesktopFolder(&desktop);
+    ok(hr == S_OK && desktop, "SHGetDesktopFolder returned %#lx\n", hr);
+    if (hr != S_OK || !desktop)
+        return;
+
+    CComPtr<IContextMenu> context;
+    PCUITEMID_CHILD item = ILFindLastID(computer);
+    hr = desktop->GetUIObjectOf(NULL, 1, &item, IID_IContextMenu, NULL, reinterpret_cast<void **>(&context));
+    ok(hr == S_OK && context, "Getting the This PC context menu returned %#lx\n", hr);
+    if (hr != S_OK || !context)
+        return;
+
+    HMENU menu = CreatePopupMenu();
+    ok(menu != NULL, "Expected a popup menu\n");
+    if (!menu)
+        return;
+
+    hr = context->QueryContextMenu(menu, 0, 1, 0x7fff, CMF_NORMAL);
+    ok(SUCCEEDED(hr), "QueryContextMenu returned %#lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        UINT open = 0, manage = 0, find = 0;
+        const int count = GetMenuItemCount(menu);
+        for (int i = 0; i < count; ++i)
+        {
+            WCHAR label[128];
+            if (!GetMenuStringW(menu, i, label, _countof(label), MF_BYPOSITION))
+                continue;
+
+            WCHAR *out = label;
+            for (const WCHAR *in = label; *in && *in != L'\t'; ++in)
+                if (*in != L'&')
+                    *out++ = *in;
+            *out = 0;
+            if (!lstrcmpiW(label, L"Open"))
+                ++open;
+            if (!lstrcmpiW(label, L"Manage"))
+                ++manage;
+            if (!lstrcmpiW(label, L"Find") || !lstrcmpiW(label, L"Search"))
+                ++find;
+        }
+        ok(open == 1, "Expected one Open entry, found %u\n", open);
+        ok(manage == 1, "Expected one Manage entry, found %u\n", manage);
+        ok(find == 0, "Expected no Find or Search entry, found %u\n", find);
+    }
+    DestroyMenu(menu);
+}
+
+START_TEST(DesktopThisPCFind)
+{
+    if (PRIMARYLANGID(GetUserDefaultUILanguage()) != LANG_ENGLISH)
+    {
+        skip("The This PC menu labels are checked on an English desktop\n");
+        return;
+    }
+    const HRESULT hr = OleInitialize(NULL);
+    ok(SUCCEEDED(hr), "OleInitialize returned %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+    TestDesktopThisPCFind();
     OleUninitialize();
 }

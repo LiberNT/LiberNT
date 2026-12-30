@@ -228,7 +228,10 @@ KiRetireDpcListInDpcStack(
     _In_ PKPRCB Prcb,
     _In_ PVOID DpcStack)
 {
-    UNREFERENCED_PARAMETER(DpcStack);
-    /* TODO: run deferred routines on the processor DPC stack */
-    KiRetireDpcList(Prcb);
+    ULONG_PTR StackPointer = (ULONG_PTR)&StackPointer;
+
+    ASSERT(DpcStack != NULL);
+    ASSERT((StackPointer >= (ULONG_PTR)DpcStack) || (StackPointer < (ULONG_PTR)DpcStack - KERNEL_STACK_SIZE));
+
+    KiArmCallOnStack(Prcb, NULL, (PVOID)KiRetireDpcList, DpcStack);
 }

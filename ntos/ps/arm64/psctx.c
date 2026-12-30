@@ -221,6 +221,14 @@ PsArchGetWow64StartContext(
     return TRUE;
 }
 
+PVOID
+NTAPI
+PsArchGetUserThreadStartRoutine(
+    _In_ PCONTEXT Context)
+{
+    return (PVOID)(ULONG_PTR)Context->X0;
+}
+
 VOID
 NTAPI
 PsArchInitializeUserThreadContext(

@@ -85,3 +85,5 @@
 @ stdcall SspiUnmarshalAuthIdentity(long ptr ptr)
 @ stdcall SspiValidateAuthIdentity(ptr)
 @ stdcall SspiZeroAuthIdentity(ptr)
+@ stdcall CredMarshalTargetInfo(ptr ptr ptr)
+@ stdcall CredUnmarshalTargetInfo(ptr long ptr ptr)

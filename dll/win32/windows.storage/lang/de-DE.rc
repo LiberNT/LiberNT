@@ -26,6 +26,7 @@ BEGIN
     IDS_CANTDISCONNECT "Trennen nicht möglich (Fehlercode: %lu)."
     IDS_SHV_COLUMN_NAME "Name"
     IDS_SHV_COLUMN_TYPE "Typ"
+    IDS_SHV_COLUMN_ITEMTYPE "Typ"
     IDS_SHV_COLUMN_DISK_CAPACITY "Gesamtgröße"
     IDS_SHV_COLUMN_DISK_AVAILABLE "Freier Speicher"
     IDS_SHV_COLUMN_COMMENTS "Kommentare"
@@ -46,4 +47,7 @@ BEGIN
     IDS_PROGRAM_FILES "Programme"
     IDS_SHORTCUT_INFOTIP_LOCATION "Ort: %s (%s)"
     IDS_PROGRAM_FILES_COMMON "Programme\\Gemeinsame Dateien"
+    IDS_QUICKACCESS_NAME "Home"
+    IDS_PINTOHOME "Pin to &Quick access"
+    IDS_UNPINFROMHOME "Unpin from &Quick access"
 END

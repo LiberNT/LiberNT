@@ -829,3 +829,32 @@ WlanSvcDeleteProfile(PWLANSVC_INTERFACE Iface, LPCWSTR Name)
     WlanSvcIndicateAcm(Iface, wlan_notification_acm_profile_change);
     return ERROR_SUCCESS;
 }
+
+DWORD
+WlanSvcSetProfilePosition(PWLANSVC_INTERFACE Iface, LPCWSTR Name, DWORD Position)
+{
+    PWLANSVC_PROFILE prof = WlanSvcFindProfile(Iface, Name);
+    PLIST_ENTRY next;
+    DWORD index;
+
+    if (prof == NULL)
+        return ERROR_NOT_FOUND;
+
+    ASSERT(Iface->ProfileCount != 0);
+    /* FIXME: the Windows results for an unknown profile and for a position past the last profile are not known */
+    if (Position >= Iface->ProfileCount)
+        return ERROR_INVALID_PARAMETER;
+
+    RemoveEntryList(&prof->ListEntry);
+    next = Iface->ProfileListHead.Flink;
+    for (index = 0; index < Position; index++)
+    {
+        ASSERT(next != &Iface->ProfileListHead);
+        next = next->Flink;
+    }
+    InsertTailList(next, &prof->ListEntry);
+    ASSERT(WlanSvcFindProfile(Iface, Name) == prof);
+
+    /* TODO: persist the profile order; the store reloads profiles in directory order */
+    return ERROR_SUCCESS;
+}

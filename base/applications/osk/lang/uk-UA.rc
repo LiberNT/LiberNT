@@ -1,0 +1,70 @@
+/*
+ * PROJECT:         On-Screen Keyboard
+ * LICENSE:         GPL - See COPYING in the top level directory
+ * FILE:            base/applications/osk/lang/uk-UA.rc
+ * PURPOSE:         On screen keyboard (Ukrainian resources).
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+IDR_OSK_MENU MENU
+BEGIN
+    POPUP "Файл"
+    BEGIN
+        MENUITEM "&Вихід", IDM_EXIT
+    END
+
+    POPUP "Клавіатура"
+    BEGIN
+        MENUITEM "Розширена клавіатура", IDM_ENHANCED_KB, CHECKED
+        MENUITEM "Стандартна клавіатура", IDM_STANDARD_KB
+        MENUITEM SEPARATOR
+        MENUITEM "Звичайна розкладка", IDM_REG_LAYOUT, CHECKED, GRAYED
+        MENUITEM "Блочна розкладка", IDM_BLOCK_LAYOUT, GRAYED
+        MENUITEM SEPARATOR
+        MENUITEM "101 клавіша", IDM_101_KEYS, CHECKED, GRAYED
+        MENUITEM "102 клавіші", IDM_102_KEYS, GRAYED
+        MENUITEM "106 клавіш", IDM_106_KEYS, GRAYED
+    END
+
+    POPUP "Параметри"
+    BEGIN
+        MENUITEM "Поверх усіх вікон", IDM_ON_TOP, CHECKED
+        MENUITEM SEPARATOR
+        MENUITEM "&Звук натискання клавіш", IDM_CLICK_SOUND
+        MENUITEM SEPARATOR
+        MENUITEM "&Режим введення...", IDM_TYPE_MODE, GRAYED
+        MENUITEM SEPARATOR
+        MENUITEM "&Шрифт...", IDM_FONT
+    END
+
+    POPUP "Довідка"
+    BEGIN
+        MENUITEM "&Розділи довідки", IDM_HELP_TOPICS, GRAYED
+        MENUITEM SEPARATOR
+        MENUITEM "&Про екранну клавіатуру...", IDM_ABOUT
+    END
+END
+
+STRINGTABLE
+BEGIN
+    IDS_OSK "Екранна клавіатура"
+    IDS_AUTHORS "Copyright Denis Robert"
+    IDS_NUMLOCK "Num"
+    IDS_CAPSLOCK "Caps"
+    IDS_SCROLLLOCK "Scroll"
+    /* Make sure the text fits onto the buttons */
+    IDS_ESCAPE "Esc"
+    IDS_PRN "Prn"
+    IDS_STOP "Stop"
+    IDS_ATTN "Attn"
+    IDS_INSERT "ins"
+    IDS_NUMLOCKKEY "nlk"
+    IDS_DELETE "del"
+    IDS_END "end"
+    IDS_CTRL "ctrl"
+    IDS_LEFTALT "alt"
+    IDS_RIGHTALT "alt"
+END
+
+/* EOF */

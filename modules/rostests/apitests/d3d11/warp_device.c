@@ -42,6 +42,93 @@ static BOOL GetDeviceLuid(ID3D11Device *Device, LUID *Luid)
     return TRUE;
 }
 
+static void CheckExplicitAdapter(IDXGIAdapter *Adapter)
+{
+    const struct
+    {
+        IDXGIAdapter *Adapter;
+        D3D_DRIVER_TYPE DriverType;
+    } Cases[] =
+    {
+        {Adapter, D3D_DRIVER_TYPE_HARDWARE},
+        {Adapter, D3D_DRIVER_TYPE_WARP},
+        {NULL, D3D_DRIVER_TYPE_SOFTWARE},
+    };
+    DXGI_SWAP_CHAIN_DESC Desc = {0};
+    ID3D11DeviceContext *Context;
+    D3D_FEATURE_LEVEL Level;
+    IDXGISwapChain *SwapChain;
+    ID3D11Device *Device;
+    char RuntimePath[MAX_PATH];
+    unsigned int i;
+    HRESULT hr;
+    DWORD Length;
+
+    Length = GetModuleFileNameA(GetModuleHandleA("d3d11.dll"), RuntimePath, ARRAYSIZE(RuntimePath));
+    if (Length && Length < ARRAYSIZE(RuntimePath))
+        trace("D3D11 runtime %s\n", RuntimePath);
+
+    Desc.OutputWindow = CreateWindowA("static", "D3D11 adapter test", WS_OVERLAPPEDWINDOW,
+                                      0, 0, 160, 120, NULL, NULL, NULL, NULL);
+    ok(Desc.OutputWindow != NULL, "Failed to create a swap chain window.\n");
+    if (!Desc.OutputWindow)
+        return;
+
+    Desc.BufferDesc.Width = 64;
+    Desc.BufferDesc.Height = 64;
+    Desc.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    Desc.SampleDesc.Count = 1;
+    Desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    Desc.BufferCount = 1;
+    Desc.Windowed = TRUE;
+    Desc.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Device = NULL;
+        Context = NULL;
+        Level = D3D_FEATURE_LEVEL_9_1;
+        hr = D3D11CreateDevice(Cases[i].Adapter, Cases[i].DriverType, NULL, 0, Levels, ARRAYSIZE(Levels),
+                               D3D11_SDK_VERSION, &Device, &Level, &Context);
+        ok(hr == E_INVALIDARG, "Driver type %u returned %#lx.\n", Cases[i].DriverType, hr);
+        ok(!Device && !Context && !Level, "Driver type %u gave device %p, context %p, level %#x.\n",
+           Cases[i].DriverType, Device, Context, Level);
+        if (Context)
+            ID3D11DeviceContext_Release(Context);
+        if (Device)
+            ID3D11Device_Release(Device);
+
+        Device = NULL;
+        Context = NULL;
+        SwapChain = NULL;
+        Level = D3D_FEATURE_LEVEL_9_1;
+        hr = D3D11CreateDeviceAndSwapChain(Cases[i].Adapter, Cases[i].DriverType, NULL, 0, Levels, ARRAYSIZE(Levels),
+                                           D3D11_SDK_VERSION, &Desc, &SwapChain, &Device, &Level, &Context);
+        ok(hr == E_INVALIDARG, "Swap chain with driver type %u returned %#lx.\n", Cases[i].DriverType, hr);
+        ok(!SwapChain && !Device && !Context && !Level,
+           "Driver type %u gave swap chain %p, device %p, context %p, level %#x.\n",
+           Cases[i].DriverType, SwapChain, Device, Context, Level);
+        if (SwapChain)
+            IDXGISwapChain_Release(SwapChain);
+        if (Context)
+            ID3D11DeviceContext_Release(Context);
+        if (Device)
+            ID3D11Device_Release(Device);
+    }
+
+    Device = NULL;
+    SwapChain = NULL;
+    hr = D3D11CreateDeviceAndSwapChain(Adapter, D3D_DRIVER_TYPE_UNKNOWN, NULL, 0, Levels, ARRAYSIZE(Levels),
+                                       D3D11_SDK_VERSION, &Desc, &SwapChain, &Device, NULL, NULL);
+    ok(hr == S_OK, "Swap chain with explicit adapter returned %#lx.\n", hr);
+    ok(!!SwapChain && !!Device, "Explicit adapter gave swap chain %p and device %p.\n", SwapChain, Device);
+    if (SwapChain)
+        IDXGISwapChain_Release(SwapChain);
+    if (Device)
+        ID3D11Device_Release(Device);
+    DestroyWindow(Desc.OutputWindow);
+}
+
 START_TEST(warp_device)
 {
     IDXGIFactory4 *Factory;
@@ -68,6 +155,7 @@ START_TEST(warp_device)
 
     AdapterHr = D3D11CreateDevice(WarpAdapter, D3D_DRIVER_TYPE_UNKNOWN, NULL, 0, Levels, ARRAYSIZE(Levels),
                                   D3D11_SDK_VERSION, &AdapterDevice, &AdapterLevel, NULL);
+    CheckExplicitAdapter(WarpAdapter);
     IDXGIAdapter_Release(WarpAdapter);
     TypeHr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_WARP, NULL, 0, Levels, ARRAYSIZE(Levels),
                                D3D11_SDK_VERSION, &TypeDevice, &TypeLevel, NULL);

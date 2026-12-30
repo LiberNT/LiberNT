@@ -55,12 +55,8 @@
 #define IP_MIB_ADDRTABLE_ENTRY_ID       0x102
 #define IP_INTFC_INFO_ID                0x103
 /* Non public TOIID used to query modules info */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define IP_SPECIFIC_MODULE_ENTRY_ID     0x110
-/* LiberNT-private TOIID for the ICMP statistics. The public MIB stat ids
- * are all 1 and the NL entities already carry the IP statistics there,
- * so the ICMP statistics get their own private id. */
-#define ICMP_MIB_STATS_ID               0x111
 #endif
 #define MAX_PHYSADDR_SIZE               8
 
@@ -114,6 +110,8 @@
 #define TCP_SOCKET_KEEPALIVE 2
 #define TCP_SOCKET_KEEPALIVEVALS 3
 #define TCP_SOCKET_KEEPALIVECOUNT 4
+/* Low word: initial RTT in ms. High word: SYN attempts including the first. Zero selects the default for either. */
+#define TCP_SOCKET_INITIAL_RTO 5
 #define AO_OPTION_UDP_SEND_MSG_SIZE 39
 #define AO_OPTION_IP_RECVTTL 40
 #define AO_OPTION_IP_RECVTOS 41
@@ -198,5 +196,10 @@ typedef struct IPInterfaceInfo
     ULONG iii_addrlength;
     UCHAR iii_addr[1];
 } IPInterfaceInfo;
+
+/* LiberNT-private TOIID for the ICMP statistics. The public MIB stat ids
+ * are all 1 and the NL entities already carry the IP statistics there,
+ * so the ICMP statistics get their own private id. */
+#define ICMP_MIB_STATS_ID               0x111
 
 #endif/*_TCPIOCTL_H*/

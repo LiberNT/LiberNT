@@ -15,7 +15,11 @@
 #endif
 
 #include "mkhive.h"
-#include <bitmap.c>
+#ifndef min
+#define min(a, b) (((a) < (b)) ? (a) : (b))
+#endif
+#define RtlFillMemory(Destination, Length, Value) memset(Destination, Value, Length)
+#include <bitset.c>
 
 /*
  * @implemented

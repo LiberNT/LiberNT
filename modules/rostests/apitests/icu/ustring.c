@@ -7,6 +7,7 @@
 
 #include <apitest.h>
 #include <stdint.h>
+#include <string.h>
 
 typedef int32_t (__cdecl *PFN_U_STRLEN)(const WCHAR *);
 
@@ -49,5 +50,198 @@ START_TEST(ustring)
         TestStrlen("icuuc.dll", IcuUcStrlen);
 
     FreeLibrary(IcuUc);
+    FreeLibrary(Icu);
+}
+
+typedef struct UConverter UConverter;
+
+static UConverter *(__cdecl *pucnv_open)(const char *, int32_t *);
+static void (__cdecl *pucnv_close)(UConverter *);
+static void (__cdecl *pucnv_reset)(UConverter *);
+static const char *(__cdecl *pucnv_getName)(const UConverter *, int32_t *);
+static void (__cdecl *pucnv_toUnicode)(UConverter *, WCHAR **, const WCHAR *,
+                                      const char **, const char *, int32_t *, int8_t, int32_t *);
+static int32_t (__cdecl *pucnv_toUCountPending)(const UConverter *, int32_t *);
+static void (__cdecl *pucnv_fromUnicode)(UConverter *, char **, const char *,
+                                        const WCHAR **, const WCHAR *, int32_t *, int8_t, int32_t *);
+static int32_t (__cdecl *pucnv_fromUCountPending)(const UConverter *, int32_t *);
+
+static void TestUtf8Names(void)
+{
+    static const char *const Names[] = {"UTF-8", "utf8"};
+
+    for (UINT i = 0; i < ARRAYSIZE(Names); ++i)
+    {
+        int32_t Status = 0;
+        UConverter *Converter = pucnv_open(Names[i], &Status);
+        ok(Converter && Status <= 0, "Could not open %s, status %d\n", Names[i], Status);
+        if (Converter)
+        {
+            const char *Name = pucnv_getName(Converter, &Status);
+            ok(Name && !strcmp(Name, "UTF-8") && Status <= 0,
+               "Unexpected canonical name for %s, status %d\n", Names[i], Status);
+            pucnv_close(Converter);
+        }
+    }
+}
+
+static void TestDecode(void)
+{
+    static const char Input[] = "A\xc3\xa9\xf0\x9f\x98\x80Z";
+    static const WCHAR Expected[] = {L'A', 0x00e9, 0xd83d, 0xde00, L'Z'};
+    WCHAR Buffer[8] = {0};
+    int32_t Offsets[ARRAYSIZE(Buffer)] = {-2, -2, -2, -2, -2, -2, -2, -2};
+    WCHAR *Target = Buffer;
+    const char *Source = Input;
+    int32_t Status = 0;
+    UConverter *Converter = pucnv_open("UTF-8", &Status);
+    int32_t Pending;
+
+    ok(Converter && Status <= 0, "Could not open UTF-8, status %d\n", Status);
+    if (!Converter)
+        return;
+
+    pucnv_toUnicode(Converter, &Target, Buffer + ARRAYSIZE(Buffer), &Source, Input + 5, Offsets, 0, &Status);
+    Pending = pucnv_toUCountPending(Converter, &Status);
+    ok(Status <= 0, "Decoding the first chunk failed, status %d\n", Status);
+    ok_ptr(Source, Input + 5);
+    ok_ptr(Target, Buffer + 2);
+    ok_int(Pending, 2);
+    ok_int(Offsets[0], 0);
+    ok_int(Offsets[1], 1);
+    ok_int(Offsets[2], -2);
+
+    pucnv_toUnicode(Converter, &Target, Buffer + ARRAYSIZE(Buffer), &Source, Input + sizeof(Input) - 1,
+                    NULL, 1, &Status);
+    Pending = pucnv_toUCountPending(Converter, &Status);
+    ok(Status <= 0, "Decoding the final chunk failed, status %d\n", Status);
+    ok_ptr(Source, Input + sizeof(Input) - 1);
+    ok_ptr(Target, Buffer + ARRAYSIZE(Expected));
+    ok_int(Pending, 0);
+    ok(!memcmp(Buffer, Expected, sizeof(Expected)), "Incorrect UTF-16 output\n");
+
+    pucnv_close(Converter);
+}
+
+static void TestEncode(void)
+{
+    static const WCHAR Input[] = {L'A', 0x00e9, 0xd83d, 0xde00, L'Z'};
+    static const char Expected[] = "A\xc3\xa9\xf0\x9f\x98\x80Z";
+    char Buffer[16] = {0};
+    int32_t Offsets[ARRAYSIZE(Buffer)] = {0};
+    char *Target = Buffer;
+    const WCHAR *Source = Input;
+    int32_t Status = 0;
+    UConverter *Converter = pucnv_open("UTF-8", &Status);
+    int32_t Pending;
+
+    ok(Converter && Status <= 0, "Could not open UTF-8, status %d\n", Status);
+    if (!Converter)
+        return;
+
+    pucnv_fromUnicode(Converter, &Target, Buffer + ARRAYSIZE(Buffer), &Source, Input + 3, Offsets, 0, &Status);
+    Pending = pucnv_fromUCountPending(Converter, &Status);
+    ok(Status <= 0, "Encoding the first chunk failed, status %d\n", Status);
+    ok_ptr(Source, Input + 3);
+    ok_ptr(Target, Buffer + 3);
+    ok_int(Pending, 1);
+    ok_int(Offsets[0], 0);
+    ok_int(Offsets[1], 1);
+    ok_int(Offsets[2], 1);
+
+    pucnv_fromUnicode(Converter, &Target, Buffer + ARRAYSIZE(Buffer), &Source, Input + ARRAYSIZE(Input),
+                      Offsets + (Target - Buffer), 1, &Status);
+    Pending = pucnv_fromUCountPending(Converter, &Status);
+    ok(Status <= 0, "Encoding the final chunk failed, status %d\n", Status);
+    ok_ptr(Source, Input + ARRAYSIZE(Input));
+    ok_ptr(Target, Buffer + sizeof(Expected) - 1);
+    ok_int(Pending, 0);
+    for (UINT i = 3; i < 7; ++i)
+        ok_int(Offsets[i], -1);
+    ok_int(Offsets[7], 1);
+    ok(!memcmp(Buffer, Expected, sizeof(Expected) - 1), "Incorrect UTF-8 output\n");
+
+    pucnv_close(Converter);
+}
+
+static void TestReset(void)
+{
+    static const char Utf8Prefix[] = "\xf0\x9f";
+    static const WCHAR Utf16Prefix[] = {0xd83d};
+    static const char Byte[] = "Z";
+    static const WCHAR Unit[] = {L'Z'};
+    WCHAR WideBuffer[4] = {0};
+    char ByteBuffer[4] = {0};
+    WCHAR *WideTarget = WideBuffer;
+    char *ByteTarget = ByteBuffer;
+    const char *ByteSource = Utf8Prefix;
+    const WCHAR *WideSource = Utf16Prefix;
+    int32_t Status = 0;
+    UConverter *Converter = pucnv_open("UTF-8", &Status);
+
+    ok(Converter && Status <= 0, "Could not open UTF-8, status %d\n", Status);
+    if (!Converter)
+        return;
+
+    pucnv_toUnicode(Converter, &WideTarget, WideBuffer + ARRAYSIZE(WideBuffer),
+                    &ByteSource, Utf8Prefix + sizeof(Utf8Prefix) - 1, NULL, 0, &Status);
+    pucnv_fromUnicode(Converter, &ByteTarget, ByteBuffer + ARRAYSIZE(ByteBuffer),
+                      &WideSource, Utf16Prefix + ARRAYSIZE(Utf16Prefix), NULL, 0, &Status);
+    ok(Status <= 0, "Could not queue the partial input, status %d\n", Status);
+    ok_int(pucnv_toUCountPending(Converter, &Status), 2);
+    ok_int(pucnv_fromUCountPending(Converter, &Status), 1);
+
+    pucnv_reset(Converter);
+    ok_int(pucnv_toUCountPending(Converter, &Status), 0);
+    ok_int(pucnv_fromUCountPending(Converter, &Status), 0);
+
+    ByteSource = Byte;
+    WideSource = Unit;
+    pucnv_toUnicode(Converter, &WideTarget, WideBuffer + ARRAYSIZE(WideBuffer),
+                    &ByteSource, Byte + 1, NULL, 1, &Status);
+    pucnv_fromUnicode(Converter, &ByteTarget, ByteBuffer + ARRAYSIZE(ByteBuffer),
+                      &WideSource, Unit + 1, NULL, 1, &Status);
+    ok(Status <= 0, "Conversion after reset failed, status %d\n", Status);
+    ok_ptr(WideTarget, WideBuffer + 1);
+    ok_ptr(ByteTarget, ByteBuffer + 1);
+    ok_int(WideBuffer[0], L'Z');
+    ok_int(ByteBuffer[0], 'Z');
+
+    pucnv_close(Converter);
+}
+
+START_TEST(converter)
+{
+    HMODULE Icu = LoadLibraryExW(L"icu.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+
+    ok(Icu != NULL, "Could not load icu.dll, error %lu\n", GetLastError());
+    if (!Icu)
+        return;
+
+    pucnv_open = (void *)GetProcAddress(Icu, "ucnv_open");
+    pucnv_close = (void *)GetProcAddress(Icu, "ucnv_close");
+    pucnv_getName = (void *)GetProcAddress(Icu, "ucnv_getName");
+    ok(pucnv_open && pucnv_close && pucnv_getName, "Missing converter exports\n");
+    if (pucnv_open && pucnv_close && pucnv_getName)
+        TestUtf8Names();
+
+    pucnv_toUnicode = (void *)GetProcAddress(Icu, "ucnv_toUnicode");
+    pucnv_toUCountPending = (void *)GetProcAddress(Icu, "ucnv_toUCountPending");
+    ok(pucnv_toUnicode && pucnv_toUCountPending, "Missing UTF-8 decoding exports\n");
+    if (pucnv_open && pucnv_close && pucnv_toUnicode && pucnv_toUCountPending)
+        TestDecode();
+
+    pucnv_fromUnicode = (void *)GetProcAddress(Icu, "ucnv_fromUnicode");
+    pucnv_fromUCountPending = (void *)GetProcAddress(Icu, "ucnv_fromUCountPending");
+    ok(pucnv_fromUnicode && pucnv_fromUCountPending, "Missing UTF-16 encoding exports\n");
+    if (pucnv_open && pucnv_close && pucnv_fromUnicode && pucnv_fromUCountPending)
+        TestEncode();
+
+    pucnv_reset = (void *)GetProcAddress(Icu, "ucnv_reset");
+    ok(pucnv_reset != NULL, "Missing converter reset export\n");
+    if (pucnv_open && pucnv_close && pucnv_toUnicode && pucnv_fromUnicode &&
+        pucnv_toUCountPending && pucnv_fromUCountPending && pucnv_reset)
+        TestReset();
+
     FreeLibrary(Icu);
 }

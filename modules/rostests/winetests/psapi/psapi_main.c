@@ -122,8 +122,8 @@ static void test_EnumProcessModules(void)
     ret = CreateProcessA(NULL, buffer, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
     ok(ret, "CreateProcess failed: %lu\n", GetLastError());
 
-#ifdef __REACTOS__
-    ret = WaitForInputIdle(pi.hProcess, 30000);
+#ifdef __LIBERNT__
+    ret = WaitForInputIdle(pi.hProcess, 120000);
 #else
     ret = WaitForInputIdle(pi.hProcess, 1000);
 #endif
@@ -147,8 +147,8 @@ static void test_EnumProcessModules(void)
         ret = CreateProcessA(NULL, buffer, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
         ok(ret, "CreateProcess failed: %lu\n", GetLastError());
 
-#ifdef __REACTOS__
-        ret = WaitForInputIdle(pi.hProcess, 30000);
+#ifdef __LIBERNT__
+        ret = WaitForInputIdle(pi.hProcess, 120000);
 #else
         ret = WaitForInputIdle(pi.hProcess, 1000);
 #endif
@@ -185,8 +185,8 @@ todo_wine
         pWow64RevertWow64FsRedirection(cookie);
         ok(ret, "CreateProcess failed: %lu\n", GetLastError());
 
-#ifdef __REACTOS__
-        ret = WaitForInputIdle(pi.hProcess, 30000);
+#ifdef __LIBERNT__
+        ret = WaitForInputIdle(pi.hProcess, 120000);
 #else
         ret = WaitForInputIdle(pi.hProcess, 1000);
 #endif

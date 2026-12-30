@@ -70,7 +70,7 @@ BEGIN
         MENUITEM SEPARATOR
         MENUITEM "Create &shortcut", IDM_CREATELINK
         MENUITEM "&Delete", IDM_DELETE
-        MENUITEM "&Rename", IDM_RENAME //FIXME: accel is wrong, check the comment in "context menus" comment-section on how to proceed
+        MENUITEM "Rena&me", IDM_RENAME
         MENUITEM SEPARATOR
         MENUITEM "P&roperties", IDM_PROPERTIES
     END
@@ -734,10 +734,10 @@ BEGIN
     IDS_SHV_COLUMN_MODEL "Model"
 
     /* modern Computer folder view */
-    IDS_COMPUTER_DEVICES_AND_DRIVES "Devices and drives (%u)"
-    IDS_COMPUTER_SYSTEM_LOCATIONS "System locations (%u)"
+    IDS_COMPUTER_DEVICES_AND_DRIVES "Devices and drives"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "System locations"
     IDS_COMPUTER_FREE_SPACE "%s free of %s"
-    IDS_COMPUTER_FOLDERS "Folders (%u)"
+    IDS_COMPUTER_FOLDERS "Folders"
 
     /* special folders */
     IDS_DESKTOP "Desktop"
@@ -762,14 +762,14 @@ BEGIN
     IDS_VIEW_DETAILS "&Details"
     IDS_SELECT "Select"
     IDS_OPEN "Open"
-    IDS_CREATELINK "Create &Link"
+    IDS_CREATELINK "Create &shortcut"
     IDS_COPY "&Copy"
     IDS_DELETE "Delete"
-    IDS_PROPERTIES "Properties" //FIXME: 3rd: must be changed to &R for all en-US,en-gb,ja-JP,ko-KO,3xChinese (and yet undecided langs). In-sync with IDM_PROPERTIES. This will free &P for 4th step for &Paste
+    IDS_PROPERTIES "P&roperties"
     IDS_CUT "C&ut" //FIXME: 1st: This must be changed FIRST to &T for all en-US,en-gb,ja-JP,ko-KO,3xChinese (and yet undecided langs). It must match IDM_CUT and is already offsync.
     IDS_RESTORE "Restore"
     IDS_FORMATDRIVE "Format..."
-    IDS_RENAME "Rename" //FIXME: 2nd: This must be changed to &M for all en-US,en-gb,ja-JP,ko-KO,3xChinese (and yet undecided langs). In-sync with IDM_RENAME. This will free &R for P&roperties.
+    IDS_RENAME "Rena&me"
     IDS_PASTE "Paste" //FIXME: 4th: must be changed to &P for all en-US,en-gb,ja-JP,ko-KO,3xChinese (and yet undecided langs). In-sync with IDM_INSERT.
     IDS_EJECT "Eject"
     IDS_DISCIMAGEFILE "Disc Image File"
@@ -948,6 +948,8 @@ BEGIN
     IDS_ANY_FILE "%s File"
 
     IDS_OPEN_VERB "&Open"
+    IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
+    IDS_FOLDER_EMPTY "This folder is empty."
     IDS_EXPLORE_VERB "E&xplore"
     IDS_RUNAS_VERB "Run as..."
     IDS_EDIT_VERB "Edit"
@@ -965,6 +967,7 @@ BEGIN
 
     IDS_DEFAULT_CLUSTER_SIZE "Default allocation size"
     IDS_COPY_OF "Copy of"
+    IDS_COPY_NAME "%s - Copy"
 
     IDS_SHLEXEC_NOASSOC "There is no LiberNT program configured to open this type of file."
 
@@ -1061,4 +1064,17 @@ BEGIN
     IDS_FILE_EXPLORER "File Explorer"
     IDS_SEARCHBAND_COMMAND "Search"
     IDS_FOLDERSHORTCUT_TYPE "Folder Shortcut"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_DESKMENU_LARGEICONS "La&rge icons"
+    IDS_DESKMENU_MEDIUMICONS "&Medium icons"
+    IDS_DESKMENU_SMALLICONS "Small ico&ns"
+    IDS_DESKMENU_AUTOARRANGE "&Auto arrange icons"
+    IDS_DESKMENU_ALIGNTOGRID "Al&ign icons to grid"
+    IDS_DESKMENU_SHOWICONS "Show &desktop icons"
+    IDS_DESKMENU_SORTBY "S&ort by"
+    IDS_DESKMENU_DISPLAY "&Display settings"
+    IDS_DESKMENU_PERSONALIZE "Pe&rsonalize"
 END

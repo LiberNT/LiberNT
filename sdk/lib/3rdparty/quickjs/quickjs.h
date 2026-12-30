@@ -27,6 +27,7 @@
 #ifndef QUICKJS_H
 #define QUICKJS_H
 
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -463,6 +464,7 @@ static inline bool JS_VALUE_IS_NAN(JSValue v)
 /* allow top-level await in normal script. JS_Eval() returns a
    promise. Only allowed with JS_EVAL_TYPE_GLOBAL */
 #define JS_EVAL_FLAG_ASYNC (1 << 7)
+#define JS_EVAL_FLAG_DISCARD_RESULT (1 << 8)
 
 typedef JSValue JSCFunction(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 typedef JSValue JSCFunctionMagic(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic);
@@ -849,21 +851,46 @@ JS_EXTERN void JS_ClearUncatchableError(JSContext *ctx, JSValueConst val);
 //  JS_Throw(ctx, exc);
 JS_EXTERN void JS_ResetUncatchableError(JSContext *ctx);
 JS_EXTERN JSValue JS_NewError(JSContext *ctx);
+// clang crashes on an external variadic function that returns a 16 byte struct for ARM64EC
+#define JS_ERROR_FUNCTION(name)                                         \
+    JS_EXTERN JSValue name##V(JSContext *ctx, const char *fmt, va_list ap); \
+    static inline JSValue JS_PRINTF_FORMAT_ATTR(2, 3)                   \
+    name(JSContext *ctx, JS_PRINTF_FORMAT const char *fmt, ...)         \
+    {                                                                   \
+        JSValue val;                                                    \
+        va_list ap;                                                     \
+                                                                        \
+        va_start(ap, fmt);                                              \
+        val = name##V(ctx, fmt, ap);                                    \
+        va_end(ap);                                                     \
+        return val;                                                     \
+    }
 // InternalError cannot be caught by JS code
-JS_EXTERN JSValue JS_PRINTF_FORMAT_ATTR(2, 3) JS_NewInternalError(JSContext *ctx, JS_PRINTF_FORMAT const char *fmt, ...);
-JS_EXTERN JSValue JS_PRINTF_FORMAT_ATTR(2, 3) JS_NewPlainError(JSContext *ctx, JS_PRINTF_FORMAT const char *fmt, ...);
-JS_EXTERN JSValue JS_PRINTF_FORMAT_ATTR(2, 3) JS_NewRangeError(JSContext *ctx, JS_PRINTF_FORMAT const char *fmt, ...);
-JS_EXTERN JSValue JS_PRINTF_FORMAT_ATTR(2, 3) JS_NewReferenceError(JSContext *ctx, JS_PRINTF_FORMAT const char *fmt, ...);
-JS_EXTERN JSValue JS_PRINTF_FORMAT_ATTR(2, 3) JS_NewSyntaxError(JSContext *ctx, JS_PRINTF_FORMAT const char *fmt, ...);
-JS_EXTERN JSValue JS_PRINTF_FORMAT_ATTR(2, 3) JS_NewTypeError(JSContext *ctx, JS_PRINTF_FORMAT const char *fmt, ...);
+JS_ERROR_FUNCTION(JS_NewInternalError)
+JS_ERROR_FUNCTION(JS_NewPlainError)
+JS_ERROR_FUNCTION(JS_NewRangeError)
+JS_ERROR_FUNCTION(JS_NewReferenceError)
+JS_ERROR_FUNCTION(JS_NewSyntaxError)
+JS_ERROR_FUNCTION(JS_NewTypeError)
 // InternalError cannot be caught by JS code
-JS_EXTERN JSValue JS_PRINTF_FORMAT_ATTR(2, 3) JS_ThrowInternalError(JSContext *ctx, JS_PRINTF_FORMAT const char *fmt, ...);
-JS_EXTERN JSValue JS_PRINTF_FORMAT_ATTR(2, 3) JS_ThrowPlainError(JSContext *ctx, JS_PRINTF_FORMAT const char *fmt, ...);
-JS_EXTERN JSValue JS_PRINTF_FORMAT_ATTR(2, 3) JS_ThrowRangeError(JSContext *ctx, JS_PRINTF_FORMAT const char *fmt, ...);
-JS_EXTERN JSValue JS_PRINTF_FORMAT_ATTR(2, 3) JS_ThrowReferenceError(JSContext *ctx, JS_PRINTF_FORMAT const char *fmt, ...);
-JS_EXTERN JSValue JS_PRINTF_FORMAT_ATTR(2, 3) JS_ThrowSyntaxError(JSContext *ctx, JS_PRINTF_FORMAT const char *fmt, ...);
-JS_EXTERN JSValue JS_PRINTF_FORMAT_ATTR(2, 3) JS_ThrowTypeError(JSContext *ctx, JS_PRINTF_FORMAT const char *fmt, ...);
-JS_EXTERN JSValue JS_PRINTF_FORMAT_ATTR(3, 4) JS_ThrowDOMException(JSContext *ctx, const char *name, JS_PRINTF_FORMAT const char *fmt, ...);
+JS_ERROR_FUNCTION(JS_ThrowInternalError)
+JS_ERROR_FUNCTION(JS_ThrowPlainError)
+JS_ERROR_FUNCTION(JS_ThrowRangeError)
+JS_ERROR_FUNCTION(JS_ThrowReferenceError)
+JS_ERROR_FUNCTION(JS_ThrowSyntaxError)
+JS_ERROR_FUNCTION(JS_ThrowTypeError)
+#undef JS_ERROR_FUNCTION
+JS_EXTERN JSValue JS_ThrowDOMExceptionV(JSContext *ctx, const char *name, const char *fmt, va_list ap);
+static inline JSValue JS_PRINTF_FORMAT_ATTR(3, 4) JS_ThrowDOMException(JSContext *ctx, const char *name, JS_PRINTF_FORMAT const char *fmt, ...)
+{
+    JSValue val;
+    va_list ap;
+
+    va_start(ap, fmt);
+    val = JS_ThrowDOMExceptionV(ctx, name, fmt, ap);
+    va_end(ap);
+    return val;
+}
 JS_EXTERN JSValue JS_ThrowOutOfMemory(JSContext *ctx);
 JS_EXTERN void JS_FreeValue(JSContext *ctx, JSValue v);
 JS_EXTERN void JS_FreeValueRT(JSRuntime *rt, JSValue v);
@@ -1195,6 +1222,17 @@ JS_EXTERN void JS_SetInterruptHandler(JSRuntime *rt, JSInterruptHandler *cb, voi
 JS_EXTERN void JS_SetCanBlock(JSRuntime *rt, bool can_block);
 /* set the [IsHTMLDDA] internal slot */
 JS_EXTERN void JS_SetIsHTMLDDA(JSContext *ctx, JSValueConst obj);
+JS_EXTERN void JS_SetIsHostObject(JSContext *ctx, JSValueConst obj);
+JS_EXTERN void JS_SetTypedArrayCallable(JSContext *ctx, bool callable);
+JS_EXTERN void JS_SetKeywordPropertyNamesForbidden(JSContext *ctx, bool forbidden);
+JS_EXTERN void JS_SetIndirectEvalScope(JSContext *ctx, bool enabled);
+JS_EXTERN void JS_SetJScriptFunctions(JSContext *ctx, bool enabled);
+JS_EXTERN void JS_SetTypeofUnknown(JSContext *ctx, JSValueConst error);
+JS_EXTERN void JS_SetLegacyArguments(JSContext *ctx, bool enabled);
+JS_EXTERN void JS_SetPlainProtoLiterals(JSContext *ctx, bool enabled);
+JS_EXTERN void JS_SetDeleteHook(JSContext *ctx, JSValueConst obj, JSValueConst func);
+JS_EXTERN void JS_SetFunctionCaller(JSContext *ctx, bool enabled);
+JS_EXTERN void JS_SetDatePrototypeDate(JSContext *ctx);
 
 typedef struct JSModuleDef JSModuleDef;
 
@@ -1332,6 +1370,8 @@ JS_EXTERN int JS_ResolveModule(JSContext *ctx, JSValueConst obj);
 
 /* only exported for os.Worker() */
 JS_EXTERN JSAtom JS_GetScriptOrModuleName(JSContext *ctx, int n_stack_levels);
+JS_EXTERN bool JS_IsCallResultDiscarded(JSContext *ctx, int n_stack_levels);
+JS_EXTERN bool JS_IsMethodRead(JSContext *ctx, int n_stack_levels);
 /* don't call this recursively */
 JS_EXTERN JSValue JS_LoadModule(JSContext *ctx, const char *basename,
                                 const char *filename, JSValueConst attributes);

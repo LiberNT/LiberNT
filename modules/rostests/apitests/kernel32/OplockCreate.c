@@ -131,7 +131,7 @@ START_TEST(OplockCreate)
     Status = OpenTestFile(Path, FILE_COMPLETE_IF_OPLOCKED, &Opener, &IoStatus);
     ok(Status == STATUS_OPLOCK_BREAK_IN_PROGRESS, "the breaking open returned %#lx\n", Status);
     ok(IoStatus.Status == Status, "the breaking open reported %#lx in its I/O status\n", IoStatus.Status);
-    ok(IoStatus.Information == FILE_OPENED, "the breaking open reported %Iu\n", IoStatus.Information);
+    ok(IoStatus.Information == FILE_OPENED, "the breaking open reported %Iu\n", (size_t)IoStatus.Information);
 
     ok(WaitForSingleObject(Overlapped.hEvent, 1000) == WAIT_OBJECT_0, "the holder was not told about the break\n");
     ok(GetOverlappedResult(Holder, &Overlapped, &Count, FALSE), "the oplock request failed with %lu\n", GetLastError());

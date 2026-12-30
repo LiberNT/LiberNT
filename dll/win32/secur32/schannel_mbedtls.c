@@ -35,11 +35,13 @@ WINE_DEFAULT_DEBUG_CHANNEL(schannel);
 #include <mbedtls/entropy.h>
 #include <mbedtls/ctr_drbg.h>
 #include <psa/crypto.h>
+#include <ncrypt.h>
 
 typedef struct
 {
     mbedtls_x509_crt   cert;
     mbedtls_pk_context key;
+    const CERT_CONTEXT *key_cert;
 } MBEDTLS_CREDENTIALS;
 
 typedef struct
@@ -48,6 +50,7 @@ typedef struct
     mbedtls_ssl_config       conf;
     mbedtls_entropy_context  entropy;
     mbedtls_ctr_drbg_context ctr_drbg;
+    SRWLOCK                  lock;
     struct schan_transport  *transport;
     char                   **alpn_protocols;
     MBEDTLS_CREDENTIALS     *credentials;
@@ -227,6 +230,10 @@ DWORD schan_imp_enabled_protocols(void)
     TRACE("MBEDTLS schan_imp_enabled_protocols()\n");
 
     return 0
+#ifdef MBEDTLS_SSL_PROTO_TLS1_LEGACY
+        | SP_PROT_TLS1_0_CLIENT | SP_PROT_TLS1_0_SERVER
+        | SP_PROT_TLS1_1_CLIENT | SP_PROT_TLS1_1_SERVER
+#endif
 #ifdef MBEDTLS_SSL_PROTO_TLS1_2
         | SP_PROT_TLS1_2_CLIENT | SP_PROT_TLS1_2_SERVER
 #endif
@@ -241,12 +248,49 @@ static void schan_imp_debug(void *ctx, int level, const char *file, int line, co
     WARN("MBEDTLS schan_imp_debug: %s:%04d: %s\n", file, line, str);
 }
 
+static const struct
+{
+    DWORD client;
+    DWORD server;
+    mbedtls_ssl_protocol_version version;
+}
+schan_protocol_versions[] =
+{
+    { SP_PROT_TLS1_0_CLIENT, SP_PROT_TLS1_0_SERVER, MBEDTLS_SSL_VERSION_TLS1_0 },
+    { SP_PROT_TLS1_1_CLIENT, SP_PROT_TLS1_1_SERVER, MBEDTLS_SSL_VERSION_TLS1_1 },
+    { SP_PROT_TLS1_2_CLIENT, SP_PROT_TLS1_2_SERVER, MBEDTLS_SSL_VERSION_TLS1_2 },
+    { SP_PROT_TLS1_3_CLIENT, SP_PROT_TLS1_3_SERVER, MBEDTLS_SSL_VERSION_TLS1_3 },
+};
+
+static void schan_set_version_range(mbedtls_ssl_config *conf, DWORD enabled_protocols, BOOL server)
+{
+    mbedtls_ssl_protocol_version min_version = MBEDTLS_SSL_VERSION_UNKNOWN;
+    mbedtls_ssl_protocol_version max_version = MBEDTLS_SSL_VERSION_UNKNOWN;
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(schan_protocol_versions); i++)
+    {
+        DWORD flag = server ? schan_protocol_versions[i].server : schan_protocol_versions[i].client;
+
+        if (!(enabled_protocols & flag))
+            continue;
+        if (min_version == MBEDTLS_SSL_VERSION_UNKNOWN)
+            min_version = schan_protocol_versions[i].version;
+        max_version = schan_protocol_versions[i].version;
+    }
+
+    if (min_version == MBEDTLS_SSL_VERSION_UNKNOWN)
+        return;
+
+    /* FIXME: a disabled version between two enabled ones is still negotiable */
+    mbedtls_ssl_conf_min_tls_version(conf, min_version);
+    mbedtls_ssl_conf_max_tls_version(conf, max_version);
+}
+
 BOOL schan_imp_create_session(schan_imp_session *session, schan_credentials *cred)
 {
     MBEDTLS_SESSION *s;
     BOOL server = !!(cred->credential_use & SECPKG_CRED_INBOUND);
-    DWORD tls12 = server ? SP_PROT_TLS1_2_SERVER : SP_PROT_TLS1_2_CLIENT;
-    DWORD tls13 = server ? SP_PROT_TLS1_3_SERVER : SP_PROT_TLS1_3_CLIENT;
 
     if (psa_crypto_init() != PSA_SUCCESS)
     {
@@ -264,6 +308,8 @@ BOOL schan_imp_create_session(schan_imp_session *session, schan_credentials *cre
         ERR("Not enough memory to create session\n");
         return FALSE;
     }
+
+    InitializeSRWLock(&s->lock);
 
     TRACE("MBEDTLS init entropy\n");
     mbedtls_entropy_init(&s->entropy);
@@ -287,13 +333,7 @@ BOOL schan_imp_create_session(schan_imp_session *session, schan_credentials *cre
     mbedtls_ssl_conf_endpoint(&s->conf,   (cred->credential_use & SECPKG_CRED_INBOUND) ? MBEDTLS_SSL_IS_SERVER :
                                                                                          MBEDTLS_SSL_IS_CLIENT);
 
-    if (cred->enabled_protocols & (tls12 | tls13))
-    {
-        mbedtls_ssl_conf_min_tls_version(&s->conf, (cred->enabled_protocols & tls12) ? MBEDTLS_SSL_VERSION_TLS1_2 :
-                                                                                       MBEDTLS_SSL_VERSION_TLS1_3);
-        mbedtls_ssl_conf_max_tls_version(&s->conf, (cred->enabled_protocols & tls13) ? MBEDTLS_SSL_VERSION_TLS1_3 :
-                                                                                       MBEDTLS_SSL_VERSION_TLS1_2);
-    }
+    schan_set_version_range(&s->conf, cred->enabled_protocols, server);
 
     if (!(cred->credential_use & SECPKG_CRED_INBOUND))
         mbedtls_ssl_conf_renegotiation(&s->conf, MBEDTLS_SSL_RENEGOTIATION_ENABLED);
@@ -325,6 +365,11 @@ BOOL schan_imp_create_session(schan_imp_session *session, schan_credentials *cre
 
         if (mbedtls_pk_get_bitlen(&creds->key) < 1024)
             mbedtls_ssl_conf_sig_algs(&s->conf, small_key_sig_algs);
+
+        /* FIXME: a key storage provider key signs with PKCS #1 v1.5 only here, so TLS 1.3 is not negotiated */
+        if (mbedtls_pk_get_type(&creds->key) == MBEDTLS_PK_RSA_ALT)
+            schan_set_version_range(&s->conf, cred->enabled_protocols & ~(SP_PROT_TLS1_3_CLIENT | SP_PROT_TLS1_3_SERVER),
+                                    server);
 
         s->credentials = creds;
     }
@@ -368,6 +413,7 @@ void schan_imp_set_session_transport(schan_imp_session session,
 
     TRACE("MBEDTLS schan_imp_set_session_transport: %p %p\n", session, t);
 
+    ASSERT(!t != !s->transport);
     s->transport = t;
 }
 
@@ -476,6 +522,14 @@ static DWORD schannel_get_protocol(const mbedtls_ssl_context *ssl, const mbedtls
 
     switch (mbedtls_ssl_get_version_number(ssl))
     {
+        case MBEDTLS_SSL_VERSION_TLS1_0:
+            return (mbedtls_ssl_conf_get_endpoint(conf) == MBEDTLS_SSL_IS_CLIENT) ? SP_PROT_TLS1_0_CLIENT :
+                                                                                    SP_PROT_TLS1_0_SERVER;
+
+        case MBEDTLS_SSL_VERSION_TLS1_1:
+            return (mbedtls_ssl_conf_get_endpoint(conf) == MBEDTLS_SSL_IS_CLIENT) ? SP_PROT_TLS1_1_CLIENT :
+                                                                                    SP_PROT_TLS1_1_SERVER;
+
         case MBEDTLS_SSL_VERSION_TLS1_2:
             return (mbedtls_ssl_conf_get_endpoint(conf) == MBEDTLS_SSL_IS_CLIENT) ? SP_PROT_TLS1_2_CLIENT :
                                                                                     SP_PROT_TLS1_2_SERVER;
@@ -649,6 +703,33 @@ unsigned int schan_imp_get_session_cipher_block_size(schan_imp_session session)
     return cipher_block_size;
 }
 
+static unsigned int schan_imp_get_record_iv_size(schan_imp_session session)
+{
+    MBEDTLS_SESSION *s = (MBEDTLS_SESSION *)session;
+    const mbedtls_ssl_ciphersuite_t *ssl_cipher_suite;
+    const mbedtls_cipher_info_t *cipher_info;
+
+    if (mbedtls_ssl_get_version_number(&s->ssl) != MBEDTLS_SSL_VERSION_TLS1_2 &&
+        mbedtls_ssl_get_version_number(&s->ssl) != MBEDTLS_SSL_VERSION_TLS1_1)
+        return 0;
+
+    ssl_cipher_suite = mbedtls_ssl_ciphersuite_from_id(mbedtls_ssl_get_ciphersuite_id_from_ssl(&s->ssl));
+    cipher_info = ssl_cipher_suite ? mbedtls_cipher_info_from_type(ssl_cipher_suite->cipher) : NULL;
+    if (!cipher_info)
+        return 0;
+
+    switch (mbedtls_cipher_info_get_mode(cipher_info))
+    {
+    case MBEDTLS_MODE_GCM:
+    case MBEDTLS_MODE_CCM:
+        return 8;
+    case MBEDTLS_MODE_CBC:
+        return mbedtls_cipher_info_get_iv_size(cipher_info);
+    default:
+        return 0;
+    }
+}
+
 unsigned int schan_imp_get_max_message_size(schan_imp_session session)
 {
     MBEDTLS_SESSION *s = (MBEDTLS_SESSION *)session;
@@ -813,6 +894,7 @@ void schan_imp_free_certificate_credentials(schan_credentials *c)
     {
         mbedtls_x509_crt_free(&creds->cert);
         mbedtls_pk_free(&creds->key);
+        if (creds->key_cert) CertFreeCertificateContext(creds->key_cert);
         HeapFree(GetProcessHeap(), 0, creds);
         c->credentials = 0;
     }
@@ -863,6 +945,52 @@ static BOOL schan_import_rsa_key(mbedtls_pk_context *key, const BYTE *blob, ULON
     return mbedtls_rsa_complete(rsa) == 0;
 }
 
+static size_t schan_ncrypt_key_len(void *ctx)
+{
+    DWORD bits = 0, size;
+
+    if (NCryptGetProperty((NCRYPT_KEY_HANDLE)ctx, NCRYPT_LENGTH_PROPERTY, (BYTE *)&bits, sizeof(bits), &size, 0))
+        return 0;
+    return (bits + 7) / 8;
+}
+
+static int schan_ncrypt_sign(void *ctx, int (*f_rng)(void *, unsigned char *, size_t), void *p_rng,
+                             mbedtls_md_type_t md_alg, unsigned int hashlen, const unsigned char *hash,
+                             unsigned char *sig)
+{
+    BCRYPT_PKCS1_PADDING_INFO padding;
+    DWORD sig_len = schan_ncrypt_key_len(ctx), ret_len = 0;
+
+    switch (md_alg)
+    {
+        case MBEDTLS_MD_NONE:   padding.pszAlgId = NULL; break;
+        case MBEDTLS_MD_MD5:    padding.pszAlgId = BCRYPT_MD5_ALGORITHM; break;
+        case MBEDTLS_MD_SHA1:   padding.pszAlgId = BCRYPT_SHA1_ALGORITHM; break;
+        case MBEDTLS_MD_SHA256: padding.pszAlgId = BCRYPT_SHA256_ALGORITHM; break;
+        case MBEDTLS_MD_SHA384: padding.pszAlgId = BCRYPT_SHA384_ALGORITHM; break;
+        case MBEDTLS_MD_SHA512: padding.pszAlgId = BCRYPT_SHA512_ALGORITHM; break;
+        default: return MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE;
+    }
+
+    if (!sig_len || NCryptSignHash((NCRYPT_KEY_HANDLE)ctx, &padding, (BYTE *)hash, hashlen, sig, sig_len, &ret_len,
+                                   NCRYPT_PAD_PKCS1_FLAG) || ret_len != sig_len)
+        return MBEDTLS_ERR_RSA_PRIVATE_FAILED;
+    return 0;
+}
+
+static int schan_ncrypt_decrypt(void *ctx, size_t *olen, const unsigned char *input, unsigned char *output,
+                                size_t output_max_len)
+{
+    DWORD in_len = schan_ncrypt_key_len(ctx), ret_len = 0;
+
+    if (!in_len || output_max_len > MAXDWORD ||
+        NCryptDecrypt((NCRYPT_KEY_HANDLE)ctx, (BYTE *)input, in_len, NULL, output, (DWORD)output_max_len, &ret_len,
+                      NCRYPT_PAD_PKCS1_FLAG))
+        return MBEDTLS_ERR_RSA_PRIVATE_FAILED;
+    *olen = ret_len;
+    return 0;
+}
+
 static NTSTATUS backend_allocate_certificate_credentials(void *args)
 {
     const struct allocate_certificate_credentials_params *params = args;
@@ -877,7 +1005,10 @@ static NTSTATUS backend_allocate_certificate_credentials(void *args)
     mbedtls_x509_crt_init(&creds->cert);
     mbedtls_pk_init(&creds->key);
     if (mbedtls_x509_crt_parse_der(&creds->cert, params->cert_blob, params->cert_size) ||
-        !schan_import_rsa_key(&creds->key, params->key_blob, params->key_size))
+        (params->key_blob && !schan_import_rsa_key(&creds->key, params->key_blob, params->key_size)) ||
+        (!params->key_blob && (!params->ncrypt_key ||
+                               mbedtls_pk_setup_rsa_alt(&creds->key, (void *)params->ncrypt_key, schan_ncrypt_decrypt,
+                                                        schan_ncrypt_sign, schan_ncrypt_key_len))))
     {
         ERR("Failed to import the certificate or its private key\n");
         mbedtls_x509_crt_free(&creds->cert);
@@ -886,6 +1017,7 @@ static NTSTATUS backend_allocate_certificate_credentials(void *args)
         return STATUS_INTERNAL_ERROR;
     }
 
+    if (!params->key_blob) creds->key_cert = CertDuplicateCertificateContext(params->key_cert);
     params->c->credentials = (ULONG_PTR)creds;
     return STATUS_SUCCESS;
 }
@@ -1096,7 +1228,7 @@ static NTSTATUS backend_handshake(void *args)
     init_schan_buffers(&transport.in, params->input);
     transport.in.limit = params->input_size;
     init_schan_buffers(&transport.out, params->output);
-    session->transport = &transport;
+    schan_imp_set_session_transport(session, &transport);
 
     if (params->control_token == CONTROL_TOKEN_SHUTDOWN || params->control_token == CONTROL_TOKEN_ALERT)
     {
@@ -1114,7 +1246,7 @@ static NTSTATUS backend_handshake(void *args)
         status = schan_imp_handshake(session);
     }
 
-    session->transport = NULL;
+    schan_imp_set_session_transport(session, NULL);
     *params->input_offset = transport.in.offset;
     *params->output_buffer_idx = transport.out.current_buffer_idx;
     *params->output_offset = transport.out.offset;
@@ -1132,9 +1264,9 @@ static NTSTATUS backend_recv(void *args)
     init_schan_buffers(&transport.in, params->input);
     transport.in.limit = params->input_size;
     init_schan_buffers(&transport.out, NULL);
-    session->transport = &transport;
+    schan_imp_set_session_transport(session, &transport);
     status = schan_imp_recv(session, params->buffer, &length);
-    session->transport = NULL;
+    schan_imp_set_session_transport(session, NULL);
     *params->length = length;
     return status;
 }
@@ -1149,9 +1281,9 @@ static NTSTATUS backend_send(void *args)
 
     init_schan_buffers(&transport.in, NULL);
     init_schan_buffers(&transport.out, params->output);
-    session->transport = &transport;
+    schan_imp_set_session_transport(session, &transport);
     status = schan_imp_send(session, params->buffer, &length);
-    session->transport = NULL;
+    schan_imp_set_session_transport(session, NULL);
     *params->output_buffer_idx = transport.out.current_buffer_idx;
     *params->output_offset = transport.out.offset;
     return status;
@@ -1215,7 +1347,7 @@ failed:
     return STATUS_INTERNAL_ERROR;
 }
 
-NTSTATUS schan_backend_call(enum schan_funcs func, void *params)
+static NTSTATUS schan_backend_dispatch(enum schan_funcs func, void *params)
 {
     switch (func)
     {
@@ -1244,6 +1376,8 @@ NTSTATUS schan_backend_call(enum schan_funcs func, void *params)
         return backend_get_key_signature_algorithm(params);
     case unix_get_max_message_size:
         return schan_imp_get_max_message_size(session_from_handle(((struct session_params *)params)->session));
+    case unix_get_record_iv_size:
+        return schan_imp_get_record_iv_size(session_from_handle(((struct session_params *)params)->session));
     case unix_get_session_cipher_block_size:
         return schan_imp_get_session_cipher_block_size(session_from_handle(((struct session_params *)params)->session));
     case unix_get_session_peer_certificate:
@@ -1270,6 +1404,49 @@ NTSTATUS schan_backend_call(enum schan_funcs func, void *params)
     default:
         return STATUS_NOT_IMPLEMENTED;
     }
+}
+
+C_ASSERT(FIELD_OFFSET(struct session_params, session) == 0);
+C_ASSERT(FIELD_OFFSET(struct get_application_protocol_params, session) == 0);
+C_ASSERT(FIELD_OFFSET(struct get_cipher_info_params, session) == 0);
+C_ASSERT(FIELD_OFFSET(struct get_connection_info_params, session) == 0);
+C_ASSERT(FIELD_OFFSET(struct get_session_peer_certificate_params, session) == 0);
+C_ASSERT(FIELD_OFFSET(struct get_unique_channel_binding_params, session) == 0);
+C_ASSERT(FIELD_OFFSET(struct handshake_params, session) == 0);
+C_ASSERT(FIELD_OFFSET(struct recv_params, session) == 0);
+C_ASSERT(FIELD_OFFSET(struct send_params, session) == 0);
+C_ASSERT(FIELD_OFFSET(struct set_application_protocols_params, session) == 0);
+C_ASSERT(FIELD_OFFSET(struct set_dtls_mtu_params, session) == 0);
+C_ASSERT(FIELD_OFFSET(struct set_dtls_timeouts_params, session) == 0);
+C_ASSERT(FIELD_OFFSET(struct set_session_target_params, session) == 0);
+
+NTSTATUS schan_backend_call(enum schan_funcs func, void *params)
+{
+    MBEDTLS_SESSION *session;
+    NTSTATUS status;
+
+    switch (func)
+    {
+    case unix_process_attach:
+    case unix_process_detach:
+    case unix_allocate_certificate_credentials:
+    case unix_free_certificate_credentials:
+    case unix_get_enabled_protocols:
+    case unix_create_session:
+    case unix_dispose_session:
+        return schan_backend_dispatch(func, params);
+    default:
+        break;
+    }
+
+    /* mbed TLS does not lock an ssl_context, and one thread may send while another receives */
+    session = session_from_handle(((const struct session_params *)params)->session);
+    AcquireSRWLockExclusive(&session->lock);
+    ASSERT(!session->transport);
+    status = schan_backend_dispatch(func, params);
+    ASSERT(!session->transport);
+    ReleaseSRWLockExclusive(&session->lock);
+    return status;
 }
 
 #endif /* SONAME_LIBMBEDTLS && !HAVE_SECURITY_SECURITY_H && !SONAME_LIBGNUTLS */

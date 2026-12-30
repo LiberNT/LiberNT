@@ -323,6 +323,44 @@ BthL2capStartConnect(
 }
 
 static
+BOOLEAN
+BthL2capPeerBusy(
+    _In_ PBTHMINI_DEVICE Dev,
+    _In_ PBTHMINI_CHANNEL Waiting)
+{
+    PLIST_ENTRY Entry;
+
+    for (Entry = Dev->Channels.Flink; Entry != &Dev->Channels; Entry = Entry->Flink)
+    {
+        PBTHMINI_CHANNEL Channel = CONTAINING_RECORD(Entry, BTHMINI_CHANNEL, Link);
+
+        if (Channel != Waiting && Channel->Remote == Waiting->Remote && Channel->Psm == Waiting->Psm &&
+            Channel->Outgoing && Channel->State != BthChannelWaitLink && Channel->State != BthChannelWaitPeer)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static
+VOID
+BthL2capRetryRefused(
+    _In_ PBTHMINI_DEVICE Dev)
+{
+    PLIST_ENTRY Entry;
+
+    for (Entry = Dev->Channels.Flink; Entry != &Dev->Channels; Entry = Entry->Flink)
+    {
+        PBTHMINI_CHANNEL Channel = CONTAINING_RECORD(Entry, BTHMINI_CHANNEL, Link);
+
+        if (Channel->State != BthChannelWaitPeer || BthL2capPeerBusy(Dev, Channel))
+            continue;
+        ASSERT(Channel->Outgoing);
+        ASSERT(Channel->Remote->Flags & BDIF_CONNECTED);
+        BthL2capStartConnect(Dev, Channel);
+    }
+}
+
+static
 ULONG
 BthL2capCountChannels(
     _In_ PBTHMINI_DEVICE Dev,
@@ -554,7 +592,8 @@ BthL2capReject(
         PBTHMINI_CHANNEL Channel = CONTAINING_RECORD(Entry, BTHMINI_CHANNEL, Link);
 
         if (Channel->Remote == Remote && Channel->Identifier == Identifier &&
-            Channel->State != BthChannelOpen && Channel->State != BthChannelWaitLink)
+            Channel->State != BthChannelOpen && Channel->State != BthChannelWaitLink &&
+            Channel->State != BthChannelWaitPeer)
         {
             BthL2capClose(Dev, Channel, STATUS_CONNECTION_REFUSED);
             return;
@@ -601,6 +640,11 @@ BthL2capSignaling(
                     Channel->RemoteCid = BthGet16(Command);
                     Channel->State = BthChannelConfig;
                     BthL2capSendConfiguration(Dev, Channel);
+                }
+                else if (BthGet16(Command + 4) == L2CAP_RESULT_NO_RESOURCES && BthL2capPeerBusy(Dev, Channel))
+                {
+                    Channel->State = BthChannelWaitPeer;
+                    Channel->Deadline = BthNowMs() + L2CAP_SIGNAL_TIMEOUT_MS;
                 }
                 else
                 {
@@ -692,6 +736,7 @@ BthL2capSignaling(
         Data += 4 + CommandLength;
         Length -= 4 + CommandLength;
     }
+    BthL2capRetryRefused(Dev);
 }
 
 static
@@ -923,7 +968,8 @@ BthL2capDisconnect(
 
     if (Channel->State == BthChannelWaitDisconnect)
         return;
-    if (Channel->State == BthChannelWaitLink || Channel->State == BthChannelWaitConnect)
+    if (Channel->State == BthChannelWaitLink || Channel->State == BthChannelWaitPeer ||
+        Channel->State == BthChannelWaitConnect)
     {
         BthL2capClose(Dev, Channel, STATUS_CANCELLED);
         return;
@@ -1021,6 +1067,7 @@ BthL2capTick(
             BthL2capClose(Dev, Channel, STATUS_IO_TIMEOUT);
         }
     }
+    BthL2capRetryRefused(Dev);
 }
 
 VOID

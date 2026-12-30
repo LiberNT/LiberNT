@@ -1,7 +1,7 @@
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/zlib
-    ${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/zlib/contrib)
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/zlib
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/3rdparty/zlib/contrib)
 
 spec2def(zipfldr.dll zipfldr.spec ADD_IMPORTLIB)
 
@@ -43,4 +43,4 @@ target_link_libraries(zipfldr minizip zlib uuid cpprt atl_classes)
 set_target_cpp_properties(zipfldr WITH_EXCEPTIONS)
 add_importlibs(zipfldr oleaut32 ole32 shlwapi comctl32 shell32 user32 advapi32 msvcrt kernel32 ntdll)
 add_pch(zipfldr precomp.h SOURCE)
-add_cd_file(TARGET zipfldr DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET zipfldr DESTINATION libernt/system32 FOR all)

@@ -1,5 +1,5 @@
 
-spec2def(bthprops.cpl bthprops.cpl.spec)
+spec2def(bthprops.cpl bthprops.cpl.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
     ${CMAKE_CURRENT_BINARY_DIR}/bthprops_stubs.c
@@ -9,5 +9,5 @@ add_library(bthprops MODULE ${SOURCE})
 set_module_type(bthprops cpl UNICODE)
 target_link_libraries(bthprops wine wine_dll_canunload)
 add_importlibs(bthprops bluetoothapis msvcrt kernel32 ntdll)
-add_cd_file(TARGET bthprops DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET bthprops DESTINATION libernt/system32 FOR all)
 set_wine_module(bthprops)

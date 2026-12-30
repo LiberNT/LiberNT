@@ -66,6 +66,7 @@ typedef union _IP_HEADER {
 #define IPv4_FRAGOFS_MASK       0x1FFF /* Fragment offset mask (host byte order) */
 #define IPv4_MF_MASK            0x2000 /* More fragments (host byte order) */
 #define IPv4_DF_MASK            0x4000 /* Don't fragment (host byte order) */
+#define IPv4_OPT_COPIED_MASK 0x80 /* The option is in every fragment */
 #define IPv4_MAX_HEADER_SIZE    60
 #define IP_DHCP_CLIENT_PORT     68
 
@@ -86,6 +87,7 @@ typedef struct _IP_PACKET {
     PVOID Data;                         /* Current pointer into packet data */
     UINT TotalSize;                     /* Total amount of data in packet (IP header and data) */
     UINT Position;                      /* Current logical offset into packet */
+    UINT LargestFragment;               /* Largest fragment it was received in, 0 if it was not reassembled */
     PNDIS_PACKET NdisPacket;            /* Pointer to NDIS packet */
     IP_ADDRESS SrcAddr;                 /* Source address */
     IP_ADDRESS DstAddr;                 /* Destination address */
@@ -93,8 +95,8 @@ typedef struct _IP_PACKET {
     BOOLEAN WfpAccepted;
 } IP_PACKET, *PIP_PACKET;
 
-#define IP_PACKET_FLAG_FORWARDED 0x02   /* Transit datagram */
 #define IP_PACKET_FLAG_RAW      0x01    /* Raw IP packet */
+#define IP_PACKET_FLAG_FORWARDED 0x02   /* Transit datagram */
 
 
 /* Packet context */
@@ -112,6 +114,7 @@ typedef struct _PACKET_CONTEXT {
 
 /* Values for address type -- also the interface flags */
 /* These values are mean to overlap meaningfully with the BSD ones */
+#define IP4_REASSEMBLY_SECONDS 60
 #define ADE_UNICAST     0x01
 #define ADE_BROADCAST   0x02
 #define ADE_ADDRMASK    0x04
@@ -139,13 +142,13 @@ typedef struct _LLIP_BIND_INFO {
 } LLIP_BIND_INFO, *PLLIP_BIND_INFO;
 
 typedef struct _SEND_RECV_STATS {
-    UINT InBytes;
+    volatile LONG64 InBytes;
     UINT InUnicast;
     UINT InNUnicast;
     UINT InDiscarded;
     UINT InErrors;
     UINT InDiscardedUnknownProto;
-    UINT OutBytes;
+    volatile LONG64 OutBytes;
     UINT OutUnicast;
     UINT OutNUnicast;
     UINT OutDiscarded;
@@ -257,9 +260,6 @@ extern LIST_ENTRY NetTableListHead;
 extern KSPIN_LOCK NetTableListLock;
 extern FAST_MUTEX NetTableMutex;
 
-PIP_PACKET IPCreatePacket(
-  ULONG Type);
-
 PIP_PACKET IPInitializePacket(
     PIP_PACKET IPPacket,
     ULONG Type);
@@ -291,7 +291,10 @@ UINT IPInterfaceMetric(
 struct _IP4_INTERFACE_INFO;
 
 NTSTATUS IPQueryInterfaceV4(
-    struct _IP4_INTERFACE_INFO *Info);
+    struct _IP4_INTERFACE_INFO *Info,
+    ULONG Size);
+
+VOID IPQueryInterfaceErrors(PIP_INTERFACE Interface, PULONG64 InErrors, PULONG64 OutErrors);
 
 NTSTATUS IPSetInterfaceV4(
     struct _IP4_INTERFACE_INFO *Info);
@@ -315,9 +318,7 @@ VOID NTAPI IPTimeoutDpcFn(PKDPC Dpc,
                           PVOID SystemArgument1,
                           PVOID SystemArgument2);
 
-VOID IPDispatchProtocol(
-    PIP_INTERFACE Interface,
-    PIP_PACKET IPPacket);
+BOOLEAN IPDispatchProtocol(PIP_INTERFACE Interface, PIP_PACKET Packet, UCHAR Protocol);
 
 VOID IPRegisterProtocol(
     UINT ProtocolNumber,

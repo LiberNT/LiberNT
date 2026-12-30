@@ -25,6 +25,7 @@ list(APPEND SOURCE
     init.c
     hardware.c
     pchlan.c
+    igc.c
     interrupt_ndis6.c
     send_ndis6.c
     receive_ndis6.c
@@ -36,6 +37,7 @@ list(APPEND SOURCE
     e1000.h
     e1000hw.h
     pchlan.h
+    igc.h
     ndis6_compat.h)
 
 add_library(e1000e MODULE ${SOURCE} e1000e.rc)
@@ -52,5 +54,5 @@ endif()
 
 target_link_libraries(e1000e wdmguid)
 add_importlibs(e1000e ndis ntoskrnl hal)
-add_cd_file(TARGET e1000e DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET e1000e DESTINATION libernt/system32/drivers FOR all)
 add_driver_inf(e1000e nete1000e.inf)

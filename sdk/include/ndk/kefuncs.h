@@ -34,6 +34,27 @@ extern "C"
 #ifndef NTOS_MODE_USER
 
 NTKERNELAPI
+NTSTATUS
+NTAPI
+KeAllocateCalloutStackEx(
+    _In_ ULONG Type,
+    _In_ UCHAR RecursionDepth,
+    _Reserved_ PVOID Reserved,
+    _Outptr_ PVOID *StackContext);
+
+NTKERNELAPI
+PVOID
+NTAPI
+KeAllocateCalloutStack(
+    _In_ BOOLEAN LargeStack);
+
+NTKERNELAPI
+VOID
+NTAPI
+KeFreeCalloutStack(
+    _In_ PVOID Context);
+
+NTKERNELAPI
 KIRQL
 NTAPI
 KeGetEffectiveIrql(VOID);

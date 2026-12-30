@@ -16,6 +16,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
+#include <assert.h>
 #include <stdarg.h>
 #include "windef.h"
 #include "winbase.h"
@@ -435,7 +436,7 @@ static BOOL CRYPT_ReadContextProp(
         case CERT_ENROLLMENT_PROP_ID:
         case CERT_CROSS_CERT_DIST_POINTS_PROP_ID:
         case CERT_RENEWAL_PROP_ID:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case CERT_NOT_BEFORE_FILETIME_PROP_ID:
         case CERT_NOT_BEFORE_ENHKEY_USAGE_PROP_ID:
 #endif
@@ -619,6 +620,104 @@ static const BYTE fileHeader[] = { 0, 0, 0, 0, 'C','E','R','T' };
 typedef BOOL (*read_serialized_func)(void *handle, void *buffer,
  DWORD bytesToRead, DWORD *bytesRead);
 
+#ifdef __LIBERNT__
+/* The properties of a context precede it, and a context is added as it is found */
+static BOOL CRYPT_ReadSerializedStore(void *handle,
+ read_serialized_func read_func, HCERTSTORE store)
+{
+    BYTE fileHeaderBuf[sizeof(fileHeader)];
+    WINE_CERT_PROP_HEADER propHdr;
+    BYTE *props = NULL, *data;
+    DWORD read, propsSize = 0, propsUsed = 0;
+    BOOL ret;
+
+    if (!read_func(handle, fileHeaderBuf, sizeof(fileHeaderBuf), &read) || !read)
+        return TRUE;
+    if (read != sizeof(fileHeaderBuf) || memcmp(fileHeaderBuf, fileHeader, read))
+        return FALSE;
+
+    ret = TRUE;
+    while (ret)
+    {
+        const WINE_CONTEXT_INTERFACE *contextInterface;
+        const void *context = NULL;
+        DWORD needed, offset;
+
+        if (!read_func(handle, &propHdr, sizeof(propHdr), &read) || !read)
+            break;
+        if (read != sizeof(propHdr))
+        {
+            ret = FALSE;
+            break;
+        }
+        if (!propHdr.propID && !propHdr.cb)
+            break;
+
+        if (propHdr.cb > MAXDWORD - sizeof(propHdr) - propsUsed)
+        {
+            ret = FALSE;
+            break;
+        }
+        needed = propsUsed + sizeof(propHdr) + propHdr.cb;
+        if (needed > propsSize)
+        {
+            BYTE *grown = props ? CryptMemRealloc(props, needed) : CryptMemAlloc(needed);
+
+            if (!grown)
+            {
+                ret = FALSE;
+                break;
+            }
+            props = grown;
+            propsSize = needed;
+        }
+        memcpy(props + propsUsed, &propHdr, sizeof(propHdr));
+        data = props + propsUsed + sizeof(propHdr);
+        if (propHdr.cb && (!read_func(handle, data, propHdr.cb, &read) || read != propHdr.cb))
+        {
+            ret = FALSE;
+            break;
+        }
+
+        switch (propHdr.propID)
+        {
+        case CERT_CERT_PROP_ID:
+            contextInterface = pCertInterface;
+            break;
+        case CERT_CRL_PROP_ID:
+            contextInterface = pCRLInterface;
+            break;
+        case CERT_CTL_PROP_ID:
+            contextInterface = pCTLInterface;
+            break;
+        default:
+            propsUsed = needed;
+            continue;
+        }
+
+        ret = contextInterface->addEncodedToStore(store, X509_ASN_ENCODING, data, propHdr.cb,
+         CERT_STORE_ADD_ALWAYS, &context);
+        for (offset = 0; ret && offset < propsUsed; )
+        {
+            const WINE_CERT_PROP_HEADER *hdr = (const WINE_CERT_PROP_HEADER *)(props + offset);
+
+            assert(offset + sizeof(*hdr) + hdr->cb <= propsUsed);
+            ret = CRYPT_ReadContextProp(contextInterface, context, hdr, props + offset + sizeof(*hdr), hdr->cb);
+            offset += sizeof(*hdr) + hdr->cb;
+        }
+        if (context)
+            Context_Release(context_from_ptr(context));
+        propsUsed = 0;
+    }
+    if (ret && propsUsed)
+    {
+        SetLastError(CRYPT_E_FILE_ERROR);
+        ret = FALSE;
+    }
+    CryptMemFree(props);
+    return ret;
+}
+#else
 static BOOL CRYPT_ReadSerializedStore(void *handle,
  read_serialized_func read_func, HCERTSTORE store)
 {
@@ -726,6 +825,8 @@ static BOOL CRYPT_ReadSerializedStore(void *handle,
     return ret;
 }
 
+#endif
+
 static BOOL read_file_wrapper(void *handle, void *buffer, DWORD bytesToRead,
  DWORD *bytesRead)
 {
@@ -774,6 +875,7 @@ BOOL CRYPT_ReadSerializedStoreFromBlob(const CRYPT_DATA_BLOB *blob,
     return CRYPT_ReadSerializedStore(&reader, read_blob_wrapper, store);
 }
 
+#ifndef __LIBERNT__
 static BOOL WINAPI CRYPT_SerializeCertNoHash(PCCERT_CONTEXT pCertContext,
  DWORD dwFlags, BYTE *pbElement, DWORD *pcbElement)
 {
@@ -797,6 +899,7 @@ static BOOL WINAPI CRYPT_SerializeCTLNoHash(PCCTL_CONTEXT pCtlContext,
      pCtlContext->pbCtlEncoded, pCtlContext->cbCtlEncoded,
      CERT_CTL_PROP_ID, pCTLInterface, dwFlags, TRUE, pbElement, pcbElement);
 }
+#endif
 
 typedef BOOL (*SerializedOutputFunc)(void *handle, const void *buffer,
  DWORD size);
@@ -844,21 +947,27 @@ static BOOL CRYPT_WriteSerializedStoreToStream(HCERTSTORE store,
     if (ret)
     {
         interface = *pCertInterface;
+#ifndef __LIBERNT__
         interface.serialize = (SerializeElementFunc)CRYPT_SerializeCertNoHash;
+#endif
         ret = CRYPT_SerializeContextsToStream(output, handle, &interface,
          store);
     }
     if (ret)
     {
         interface = *pCRLInterface;
+#ifndef __LIBERNT__
         interface.serialize = (SerializeElementFunc)CRYPT_SerializeCRLNoHash;
+#endif
         ret = CRYPT_SerializeContextsToStream(output, handle, &interface,
          store);
     }
     if (ret)
     {
         interface = *pCTLInterface;
+#ifndef __LIBERNT__
         interface.serialize = (SerializeElementFunc)CRYPT_SerializeCTLNoHash;
+#endif
         ret = CRYPT_SerializeContextsToStream(output, handle, &interface,
          store);
     }

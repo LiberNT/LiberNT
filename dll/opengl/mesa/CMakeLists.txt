@@ -50,6 +50,7 @@ list(APPEND SOURCE
     rect.c
     scissor.c
     shade.c
+    shared.c
     span.c
     stencil.c
     teximage.c

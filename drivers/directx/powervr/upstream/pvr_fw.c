@@ -1102,7 +1102,7 @@ pvr_fw_structure_cleanup(struct pvr_device *pvr_dev, u32 type, struct pvr_fw_obj
 			 u32 offset)
 {
 	struct rogue_fwif_kccb_cmd cmd;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	u32 slot_nr;
 #else
 	int slot_nr;

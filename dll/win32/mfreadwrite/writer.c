@@ -35,6 +35,7 @@ enum writer_state
 {
     SINK_WRITER_STATE_INITIAL = 0,
     SINK_WRITER_STATE_WRITING,
+    SINK_WRITER_STATE_FINALIZED,
 };
 
 struct marker_context
@@ -60,6 +61,7 @@ struct stream
     IMFStreamSink *stream_sink;
     IMFTransform *converter, *encoder;
     MF_SINK_WRITER_STATISTICS stats;
+    BOOL type_is_default;
     struct list queue; /* struct pending_item. */
 };
 
@@ -85,7 +87,12 @@ struct sink_writer
 
     IMFAttributes *attributes;
     IMFSinkWriterCallback *callback;
+    IMFAsyncCallback finalize_callback;
+    HANDLE finalize_event;
+    HRESULT finalize_status;
+    BOOL owns_sink;
 
+    CONDITION_VARIABLE progress;
     CRITICAL_SECTION cs;
 };
 
@@ -97,6 +104,11 @@ static struct sink_writer *impl_from_IMFSinkWriterEx(IMFSinkWriterEx *iface)
 static struct sink_writer *impl_from_events_callback_IMFAsyncCallback(IMFAsyncCallback *iface)
 {
     return CONTAINING_RECORD(iface, struct sink_writer, events_callback);
+}
+
+static struct sink_writer *impl_from_finalize_callback_IMFAsyncCallback(IMFAsyncCallback *iface)
+{
+    return CONTAINING_RECORD(iface, struct sink_writer, finalize_callback);
 }
 
 static struct marker_context *impl_from_marker_context_IUnknown(IUnknown *iface)
@@ -242,20 +254,41 @@ static HRESULT stream_enumerate_transforms(struct stream *stream, IMFMediaType *
 static HRESULT stream_set_transform(struct stream *stream, IMFTransform *transform,
         IMFMediaType *input_type, IMFMediaType *output_type, BOOL use_encoder)
 {
-    IMFMediaType *output_current_type;
+    IMFMediaType *current_type = NULL;
     HRESULT hr;
 
     /* Set the output type on transform. */
-    if (FAILED(hr = IMFTransform_SetOutputType(transform, 0, output_type, 0))
-            || FAILED(hr = IMFTransform_GetOutputCurrentType(transform, 0, &output_current_type)))
-        return hr;
+    if (FAILED(hr = IMFTransform_SetOutputType(transform, 0, output_type, 0)))
+    {
+        if (hr != MF_E_TRANSFORM_TYPE_NOT_SET)
+            return hr;
+    }
+    else
+    {
+        if (FAILED(hr = IMFTransform_GetOutputCurrentType(transform, 0, &current_type)))
+            return hr;
+    }
 
     /* Set the input type on transform. */
-    if (FAILED(hr = update_media_type(input_type, output_current_type, FALSE))
+    if ((current_type && FAILED(hr = update_media_type(input_type, current_type, FALSE)))
             || FAILED(hr = IMFTransform_SetInputType(transform, 0, input_type, 0)))
     {
-        IMFMediaType_Release(output_current_type);
+        IMFMediaType_Release(current_type);
         return hr;
+    }
+
+    /* Set the output type on transform if input type is required first (e.g. audio converter). */
+    if (!current_type)
+    {
+        if (FAILED(hr = IMFTransform_GetInputCurrentType(transform, 0, &current_type)))
+            return hr;
+
+        if (FAILED(hr = update_media_type(output_type, current_type, FALSE))
+                || FAILED(hr = IMFTransform_SetOutputType(transform, 0, output_type, 0)))
+        {
+            IMFMediaType_Release(current_type);
+            return hr;
+        }
     }
 
     /* Set the transform to stream. */
@@ -270,7 +303,7 @@ static HRESULT stream_set_transform(struct stream *stream, IMFTransform *transfo
         stream->converter = transform;
     }
 
-    IMFMediaType_Release(output_current_type);
+    IMFMediaType_Release(current_type);
     return hr;
 }
 
@@ -298,6 +331,8 @@ static HRESULT stream_create_transforms(struct stream *stream,
         {
             /* Create the converter with a recursive call. */
             hr = stream_create_transforms(stream, input_type, encoder_input_type, FALSE, attributes);
+            if (SUCCEEDED(hr) && FAILED(hr = IMFTransform_SetInputType(transform, 0, encoder_input_type, 0)))
+                stream_release_transforms(stream);
             IMFMediaType_Release(encoder_input_type);
             if (SUCCEEDED(hr))
             {
@@ -407,6 +442,8 @@ static ULONG WINAPI sink_writer_Release(IMFSinkWriterEx *iface)
 
 static HRESULT sink_writer_add_stream(struct sink_writer *writer, IMFStreamSink *stream_sink, DWORD *index)
 {
+    IMFMediaTypeHandler *type_handler;
+    IMFMediaType *media_type;
     struct stream *stream;
     DWORD id = 0;
     HRESULT hr;
@@ -429,6 +466,21 @@ static HRESULT sink_writer_add_stream(struct sink_writer *writer, IMFStreamSink 
     list_init(&stream->queue);
 
     writer->streams.next_id = max(writer->streams.next_id, id);
+
+    if (FAILED(hr = IMFStreamSink_GetMediaTypeHandler(stream_sink, &type_handler))) return hr;
+
+    if (SUCCEEDED(hr = IMFMediaTypeHandler_GetCurrentMediaType(type_handler, &media_type)))
+        IMFMediaType_Release(media_type);
+    else
+    {
+        if (SUCCEEDED(hr = IMFMediaTypeHandler_GetMediaTypeByIndex(type_handler, 0, &media_type)))
+        {
+            hr = IMFMediaTypeHandler_SetCurrentMediaType(type_handler, media_type);
+            IMFMediaType_Release(media_type);
+        }
+        stream->type_is_default = TRUE;
+    }
+    IMFMediaTypeHandler_Release(type_handler);
 
     return hr;
 }
@@ -469,10 +521,10 @@ static HRESULT WINAPI sink_writer_SetInputMediaType(IMFSinkWriterEx *iface, DWOR
         IMFAttributes *parameters)
 {
     struct sink_writer *writer = impl_from_IMFSinkWriterEx(iface);
+    HRESULT hr = MF_E_INVALIDMEDIATYPE;
     IMFMediaType *stream_type = NULL;
     struct stream *stream;
     DWORD flags;
-    HRESULT hr;
 
     TRACE("%p, %lu, %p, %p.\n", iface, index, type, parameters);
 
@@ -487,23 +539,41 @@ static HRESULT WINAPI sink_writer_SetInputMediaType(IMFSinkWriterEx *iface, DWOR
         goto done;
     }
 
-    if (FAILED(hr = stream_get_type(stream, &stream_type))
-            || FAILED(hr = IMFMediaType_IsEqual(type, stream_type, &flags)))
-        goto done;
-
-    if (!(flags & MF_MEDIATYPE_EQUAL_MAJOR_TYPES))
+    /* Stream media type may be set once only, if the sink supports the type. If the stream
+     * sink had a type when the stream was added, that counts and type_is_default is false.
+     * Subsequent type changes will add transform(s) as required. */
+    if (stream->type_is_default)
     {
-        hr = MF_E_INVALIDMEDIATYPE;
-        goto done;
+        IMFMediaTypeHandler *type_handler;
+
+        if (FAILED(hr = IMFStreamSink_GetMediaTypeHandler(stream->stream_sink, &type_handler)))
+            goto done;
+        if (FAILED(hr = IMFMediaTypeHandler_SetCurrentMediaType(type_handler, type)))
+            FIXME("Type not supported (which may not match native), inserting a transform.\n");
+        IMFMediaTypeHandler_Release(type_handler);
+        stream->type_is_default = FALSE;
     }
 
-    /* Types are not compatible, create transforms. */
-    stream_release_transforms(stream);
-    if (!(flags & MF_MEDIATYPE_EQUAL_FORMAT_DATA))
+    if (FAILED(hr))
     {
-        /* Try only using converter first, then try again with encoder. */
-        if (FAILED(hr = stream_create_transforms(stream, type, stream_type, FALSE, writer->attributes)))
-            hr = stream_create_transforms(stream, type, stream_type, TRUE, writer->attributes);
+        if (FAILED(hr = stream_get_type(stream, &stream_type))
+                || FAILED(hr = IMFMediaType_IsEqual(type, stream_type, &flags)))
+            goto done;
+
+        if (!(flags & MF_MEDIATYPE_EQUAL_MAJOR_TYPES))
+        {
+            hr = MF_E_INVALIDMEDIATYPE;
+            goto done;
+        }
+
+        /* Types are not compatible, create transforms. */
+        stream_release_transforms(stream);
+        if (!(flags & MF_MEDIATYPE_EQUAL_FORMAT_DATA))
+        {
+            /* Try only using converter first, then try again with encoder. */
+            if (FAILED(hr = stream_create_transforms(stream, type, stream_type, FALSE, writer->attributes)))
+                hr = stream_create_transforms(stream, type, stream_type, TRUE, writer->attributes);
+        }
     }
 
 done:
@@ -700,7 +770,11 @@ static HRESULT sink_writer_process_sample(struct sink_writer *writer, struct str
 
     hr = IMFStreamSink_ProcessSample(stream->stream_sink, sample);
     IMFSample_Release(sample);
-    if (FAILED(hr)) return hr;
+    if (FAILED(hr))
+    {
+        writer->status = hr;
+        return hr;
+    }
 
     LIST_FOR_EACH_ENTRY_SAFE(item, next, &stream->queue, struct pending_item, entry)
     {
@@ -712,11 +786,9 @@ static HRESULT sink_writer_process_sample(struct sink_writer *writer, struct str
     return hr;
 }
 
-static HRESULT sink_writer_encode_sample(struct sink_writer *writer, struct stream *stream, IMFSample *sample)
+static HRESULT sink_writer_queue_sample(struct stream *stream, IMFSample *sample)
 {
     struct pending_item *item;
-
-    /* FIXME: call the encoder, queue its output */
 
     if (!(item = calloc(1, sizeof(*item))))
         return E_OUTOFMEMORY;
@@ -728,12 +800,100 @@ static HRESULT sink_writer_encode_sample(struct sink_writer *writer, struct stre
     return S_OK;
 }
 
+static HRESULT transform_get_output(IMFTransform *transform, IMFSample **sample)
+{
+    MFT_OUTPUT_DATA_BUFFER output = {0};
+    MFT_OUTPUT_STREAM_INFO info = {0};
+    IMFMediaBuffer *buffer;
+    DWORD status = 0;
+    HRESULT hr;
+
+    *sample = NULL;
+    if (FAILED(hr = IMFTransform_GetOutputStreamInfo(transform, 0, &info)))
+        return hr;
+    if (!(info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES)))
+    {
+        if (FAILED(hr = MFCreateSample(&output.pSample)))
+            return hr;
+        if (SUCCEEDED(hr = MFCreateAlignedMemoryBuffer(info.cbSize, max(info.cbAlignment, 1) - 1, &buffer)))
+        {
+            hr = IMFSample_AddBuffer(output.pSample, buffer);
+            IMFMediaBuffer_Release(buffer);
+        }
+    }
+    if (SUCCEEDED(hr))
+        hr = IMFTransform_ProcessOutput(transform, 0, 1, &output, &status);
+    if (output.pEvents)
+        IMFCollection_Release(output.pEvents);
+    if (SUCCEEDED(hr))
+        *sample = output.pSample;
+    else if (output.pSample)
+        IMFSample_Release(output.pSample);
+    return hr;
+}
+
+static HRESULT stream_process_sample(struct stream *stream, IMFTransform *transform, IMFSample *sample);
+
+static HRESULT stream_pull_samples(struct stream *stream, IMFTransform *transform)
+{
+    IMFTransform *next = transform == stream->converter ? stream->encoder : NULL;
+    IMFSample *sample;
+    HRESULT hr;
+
+    while (SUCCEEDED(hr = transform_get_output(transform, &sample)))
+    {
+        if (!sample)
+            return E_UNEXPECTED;
+        hr = stream_process_sample(stream, next, sample);
+        IMFSample_Release(sample);
+        if (FAILED(hr))
+            return hr;
+    }
+    return hr == MF_E_TRANSFORM_NEED_MORE_INPUT ? S_OK : hr;
+}
+
+static HRESULT stream_process_sample(struct stream *stream, IMFTransform *transform, IMFSample *sample)
+{
+    HRESULT hr;
+
+    if (!transform)
+        return sink_writer_queue_sample(stream, sample);
+
+    if ((hr = IMFTransform_ProcessInput(transform, 0, sample, 0)) == MF_E_NOTACCEPTING)
+    {
+        if (FAILED(hr = stream_pull_samples(stream, transform)))
+            return hr;
+        hr = IMFTransform_ProcessInput(transform, 0, sample, 0);
+    }
+    return SUCCEEDED(hr) ? stream_pull_samples(stream, transform) : hr;
+}
+
+static HRESULT stream_drain(struct stream *stream)
+{
+    IMFTransform *transforms[] = {stream->converter, stream->encoder};
+    unsigned int i;
+    HRESULT hr;
+
+    for (i = 0; i < ARRAY_SIZE(transforms); ++i)
+    {
+        if (!transforms[i] || !stream->stats.qwNumSamplesReceived)
+            continue;
+        IMFTransform_ProcessMessage(transforms[i], MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
+        if (FAILED(hr = IMFTransform_ProcessMessage(transforms[i], MFT_MESSAGE_COMMAND_DRAIN, 0)))
+            return hr;
+        if (FAILED(hr = stream_pull_samples(stream, transforms[i])))
+            return hr;
+    }
+    return S_OK;
+}
+
 static HRESULT sink_writer_write_sample(struct sink_writer *writer, struct stream *stream, IMFSample *sample)
 {
     LONGLONG timestamp;
     DWORD length;
     HRESULT hr;
 
+    if (FAILED(writer->status)) return writer->status;
     if (FAILED(hr = sink_writer_get_buffer_length(sample, &timestamp, &length))) return hr;
 
     stream->stats.llLastTimestampReceived = timestamp;
@@ -744,7 +904,8 @@ static HRESULT sink_writer_write_sample(struct sink_writer *writer, struct strea
     writer->stats.qwNumSamplesReceived++;
     writer->stats.dwByteCountQueued += length;
 
-    if (FAILED(hr = sink_writer_encode_sample(writer, stream, sample))) return hr;
+    if (FAILED(hr = stream_process_sample(stream, stream->converter ? stream->converter : stream->encoder, sample)))
+        return hr;
 
     if (stream->stats.dwNumOutstandingSinkSampleRequests)
         hr = sink_writer_process_sample(writer, stream);
@@ -756,8 +917,6 @@ static HRESULT WINAPI sink_writer_WriteSample(IMFSinkWriterEx *iface, DWORD inde
 {
     struct sink_writer *writer = impl_from_IMFSinkWriterEx(iface);
     struct stream *stream;
-    LONGLONG timestamp;
-    DWORD length;
     HRESULT hr;
 
     TRACE("%p, %lu, %p.\n", iface, index, sample);
@@ -773,18 +932,8 @@ static HRESULT WINAPI sink_writer_WriteSample(IMFSinkWriterEx *iface, DWORD inde
     {
         hr = MF_E_INVALIDSTREAMNUMBER;
     }
-    else if (SUCCEEDED(hr = sink_writer_get_buffer_length(sample, &timestamp, &length)))
-    {
-        stream->stats.llLastTimestampReceived = timestamp;
-        stream->stats.qwNumSamplesReceived++;
-        stream->stats.dwByteCountQueued += length;
-
-        writer->stats.llLastTimestampReceived = timestamp;
-        writer->stats.qwNumSamplesReceived++;
-        writer->stats.dwByteCountQueued += length;
-
+    else
         hr = sink_writer_write_sample(writer, stream, sample);
-    }
 
     LeaveCriticalSection(&writer->cs);
 
@@ -845,12 +994,14 @@ static HRESULT WINAPI sink_writer_NotifyEndOfSegment(IMFSinkWriterEx *iface, DWO
     EnterCriticalSection(&writer->cs);
 
     if (writer->state != SINK_WRITER_STATE_WRITING)
+    {
         hr = MF_E_INVALIDREQUEST;
+    }
     else if (index == MF_SINK_WRITER_ALL_STREAMS)
     {
         for (i = 0; i < writer->streams.count; ++i)
         {
-            if (FAILED(hr = sink_writer_notify_end_of_segment(writer, index)))
+            if (FAILED(hr = sink_writer_notify_end_of_segment(writer, i)))
             {
                 WARN("Failed to place a marker for stream %u.\n", i);
                 break;
@@ -858,7 +1009,9 @@ static HRESULT WINAPI sink_writer_NotifyEndOfSegment(IMFSinkWriterEx *iface, DWO
         }
     }
     else
+    {
         hr = sink_writer_notify_end_of_segment(writer, index);
+    }
 
     LeaveCriticalSection(&writer->cs);
 
@@ -896,11 +1049,102 @@ static HRESULT WINAPI sink_writer_Flush(IMFSinkWriterEx *iface, DWORD index)
     return hr;
 }
 
+static BOOL sink_writer_is_busy(const struct sink_writer *writer)
+{
+    unsigned int i;
+
+    for (i = 0; SUCCEEDED(writer->status) && i < writer->streams.count; ++i)
+    {
+        if (!list_empty(&writer->streams.items[i].queue))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static HRESULT sink_writer_finalize_sink(struct sink_writer *writer)
+{
+    IMFFinalizableMediaSink *sink;
+    HRESULT hr;
+
+    if (FAILED(IMFMediaSink_QueryInterface(writer->sink, &IID_IMFFinalizableMediaSink, (void **)&sink)))
+        return S_OK;
+    if (!(writer->finalize_event = CreateEventW(NULL, TRUE, FALSE, NULL)))
+        hr = HRESULT_FROM_WIN32(GetLastError());
+    else if (SUCCEEDED(hr = IMFFinalizableMediaSink_BeginFinalize(sink, &writer->finalize_callback, (IUnknown *)sink)))
+    {
+        WaitForSingleObject(writer->finalize_event, INFINITE);
+        hr = writer->finalize_status;
+    }
+    if (writer->finalize_event)
+        CloseHandle(writer->finalize_event);
+    writer->finalize_event = NULL;
+    IMFFinalizableMediaSink_Release(sink);
+    return hr;
+}
+
+static HRESULT sink_writer_complete(struct sink_writer *writer)
+{
+    HRESULT hr, finalize_hr;
+
+    EnterCriticalSection(&writer->cs);
+    while (sink_writer_is_busy(writer))
+        SleepConditionVariableCS(&writer->progress, &writer->cs, INFINITE);
+    hr = writer->status;
+    LeaveCriticalSection(&writer->cs);
+
+    finalize_hr = sink_writer_finalize_sink(writer);
+    if (SUCCEEDED(hr))
+        hr = finalize_hr;
+    IMFPresentationClock_Stop(writer->clock);
+    if (writer->owns_sink)
+        IMFMediaSink_Shutdown(writer->sink);
+    return hr;
+}
+
+static void CALLBACK sink_writer_complete_async(TP_CALLBACK_INSTANCE *instance, void *context)
+{
+    struct sink_writer *writer = context;
+
+    IMFSinkWriterCallback_OnFinalize(writer->callback, sink_writer_complete(writer));
+    IMFSinkWriterEx_Release(&writer->IMFSinkWriterEx_iface);
+}
+
 static HRESULT WINAPI sink_writer_Finalize(IMFSinkWriterEx *iface)
 {
-    FIXME("%p.\n", iface);
+    struct sink_writer *writer = impl_from_IMFSinkWriterEx(iface);
+    unsigned int i;
+    HRESULT hr = S_OK;
 
-    return E_NOTIMPL;
+    TRACE("%p.\n", iface);
+
+    EnterCriticalSection(&writer->cs);
+    if (writer->state != SINK_WRITER_STATE_WRITING)
+    {
+        LeaveCriticalSection(&writer->cs);
+        return MF_E_INVALIDREQUEST;
+    }
+    writer->state = SINK_WRITER_STATE_FINALIZED;
+    for (i = 0; i < writer->streams.count; ++i)
+    {
+        struct stream *stream = &writer->streams.items[i];
+
+        if (SUCCEEDED(writer->status) && FAILED(hr = stream_drain(stream)))
+            writer->status = hr;
+        while (SUCCEEDED(writer->status) && stream->stats.dwNumOutstandingSinkSampleRequests &&
+                !list_empty(&stream->queue) && SUCCEEDED(sink_writer_process_sample(writer, stream)))
+            ;
+        if (SUCCEEDED(writer->status))
+            sink_writer_queue_marker(writer, stream, MFSTREAMSINK_MARKER_ENDOFSEGMENT, 0, NULL);
+    }
+    LeaveCriticalSection(&writer->cs);
+
+    if (!writer->callback)
+        return sink_writer_complete(writer);
+
+    IMFSinkWriterEx_AddRef(iface);
+    if (!TrySubmitThreadpoolCallback(sink_writer_complete_async, writer, NULL))
+        sink_writer_complete_async(NULL, writer);
+    return S_OK;
 }
 
 static HRESULT sink_writer_get_service(void *object, REFGUID service, REFIID riid, void **ret)
@@ -987,9 +1231,11 @@ static HRESULT WINAPI sink_writer_GetTransformForStream(IMFSinkWriterEx *iface,
         DWORD stream_index, DWORD transform_index, GUID *out_category, IMFTransform **out_transform)
 {
     struct sink_writer *writer = impl_from_IMFSinkWriterEx(iface);
+    GUID major_type = {}, category = {};
     IMFTransform *transform = NULL;
+    IMFMediaType *stream_type;
     struct stream *stream;
-    GUID category = {};
+    BOOL is_audio;
     HRESULT hr;
 
     TRACE("%p, %#lx, %#lx, %p, %p.\n", iface, stream_index, transform_index, out_category, out_transform);
@@ -1006,16 +1252,25 @@ static HRESULT WINAPI sink_writer_GetTransformForStream(IMFSinkWriterEx *iface,
         return MF_E_INVALIDSTREAMNUMBER;
     }
 
+    if (FAILED(hr = stream_get_type(stream, &stream_type)))
+        goto done;
+    hr = IMFMediaType_GetMajorType(stream_type, &major_type);
+    IMFMediaType_Release(stream_type);
+
+    if (FAILED(hr))
+        goto done;
+
+    is_audio = IsEqualGUID(&major_type, &MFMediaType_Audio);
     if (stream->converter && transform_index == 0)
     {
         transform = stream->converter;
-        category = MFT_CATEGORY_VIDEO_PROCESSOR;
+        category = is_audio ? MFT_CATEGORY_AUDIO_EFFECT : MFT_CATEGORY_VIDEO_PROCESSOR;
     }
     else if ((stream->converter && transform_index == 1)
             || (!stream->converter && transform_index == 0))
     {
         transform = stream->encoder;
-        category = MFT_CATEGORY_VIDEO_ENCODER;
+        category = is_audio ? MFT_CATEGORY_AUDIO_ENCODER : MFT_CATEGORY_VIDEO_ENCODER;
     }
 
     hr = MF_E_INVALIDINDEX;
@@ -1027,6 +1282,7 @@ static HRESULT WINAPI sink_writer_GetTransformForStream(IMFSinkWriterEx *iface,
         hr = S_OK;
     }
 
+done:
     LeaveCriticalSection(&writer->cs);
     return hr;
 }
@@ -1119,7 +1375,14 @@ static HRESULT WINAPI sink_writer_events_callback_Invoke(IMFAsyncCallback *iface
     stream_sink = (IMFStreamSink *)IMFAsyncResult_GetStateNoAddRef(result);
 
     if (FAILED(hr = IMFStreamSink_EndGetEvent(stream_sink, result, &event)))
+    {
+        EnterCriticalSection(&writer->cs);
+        if (SUCCEEDED(writer->status))
+            writer->status = hr;
+        LeaveCriticalSection(&writer->cs);
+        WakeAllConditionVariable(&writer->progress);
         return hr;
+    }
 
     IMFMediaEvent_GetType(event, &event_type);
     IMFMediaEvent_GetStatus(event, &status);
@@ -1166,6 +1429,7 @@ static HRESULT WINAPI sink_writer_events_callback_Invoke(IMFAsyncCallback *iface
     }
 
     LeaveCriticalSection(&writer->cs);
+    WakeAllConditionVariable(&writer->progress);
 
     PropVariantClear(&value);
 
@@ -1183,6 +1447,37 @@ static const IMFAsyncCallbackVtbl sink_writer_events_callback_vtbl =
     sink_writer_events_callback_Release,
     sink_writer_callback_GetParameters,
     sink_writer_events_callback_Invoke,
+};
+
+static ULONG WINAPI sink_writer_finalize_callback_AddRef(IMFAsyncCallback *iface)
+{
+    struct sink_writer *writer = impl_from_finalize_callback_IMFAsyncCallback(iface);
+    return IMFSinkWriterEx_AddRef(&writer->IMFSinkWriterEx_iface);
+}
+
+static ULONG WINAPI sink_writer_finalize_callback_Release(IMFAsyncCallback *iface)
+{
+    struct sink_writer *writer = impl_from_finalize_callback_IMFAsyncCallback(iface);
+    return IMFSinkWriterEx_Release(&writer->IMFSinkWriterEx_iface);
+}
+
+static HRESULT WINAPI sink_writer_finalize_callback_Invoke(IMFAsyncCallback *iface, IMFAsyncResult *result)
+{
+    struct sink_writer *writer = impl_from_finalize_callback_IMFAsyncCallback(iface);
+    IMFFinalizableMediaSink *sink = (IMFFinalizableMediaSink *)IMFAsyncResult_GetStateNoAddRef(result);
+
+    writer->finalize_status = IMFFinalizableMediaSink_EndFinalize(sink, result);
+    SetEvent(writer->finalize_event);
+    return S_OK;
+}
+
+static const IMFAsyncCallbackVtbl sink_writer_finalize_callback_vtbl =
+{
+    sink_writer_callback_QueryInterface,
+    sink_writer_finalize_callback_AddRef,
+    sink_writer_finalize_callback_Release,
+    sink_writer_callback_GetParameters,
+    sink_writer_finalize_callback_Invoke,
 };
 
 static HRESULT sink_writer_initialize_existing_streams(struct sink_writer *writer, IMFMediaSink *sink)
@@ -1205,7 +1500,7 @@ static HRESULT sink_writer_initialize_existing_streams(struct sink_writer *write
     return hr;
 }
 
-HRESULT create_sink_writer_from_sink(IMFMediaSink *sink, IMFAttributes *attributes,
+static HRESULT sink_writer_create(IMFMediaSink *sink, IMFAttributes *attributes, BOOL owns_sink,
         REFIID riid, void **out)
 {
     struct sink_writer *object;
@@ -1221,11 +1516,14 @@ HRESULT create_sink_writer_from_sink(IMFMediaSink *sink, IMFAttributes *attribut
 
     object->IMFSinkWriterEx_iface.lpVtbl = &sink_writer_vtbl;
     object->events_callback.lpVtbl = &sink_writer_events_callback_vtbl;
+    object->finalize_callback.lpVtbl = &sink_writer_finalize_callback_vtbl;
+    object->owns_sink = owns_sink;
     object->refcount = 1;
     object->sink = sink;
     IMFMediaSink_AddRef(sink);
     object->stats.cb = sizeof(object->stats);
     InitializeCriticalSection(&object->cs);
+    InitializeConditionVariable(&object->progress);
 
     if (attributes)
     {
@@ -1243,6 +1541,12 @@ HRESULT create_sink_writer_from_sink(IMFMediaSink *sink, IMFAttributes *attribut
     hr = IMFSinkWriterEx_QueryInterface(&object->IMFSinkWriterEx_iface, riid, out);
     IMFSinkWriterEx_Release(&object->IMFSinkWriterEx_iface);
     return hr;
+}
+
+HRESULT create_sink_writer_from_sink(IMFMediaSink *sink, IMFAttributes *attributes,
+        REFIID riid, void **out)
+{
+    return sink_writer_create(sink, attributes, FALSE, riid, out);
 }
 
 /***********************************************************************
@@ -1370,7 +1674,7 @@ HRESULT create_sink_writer_from_url(const WCHAR *url, IMFByteStream *bytestream,
         return hr;
     }
 
-    hr = create_sink_writer_from_sink(sink, attributes, riid, out);
+    hr = sink_writer_create(sink, attributes, TRUE, riid, out);
     IMFMediaSink_Release(sink);
 
     return hr;

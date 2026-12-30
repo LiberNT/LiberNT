@@ -1,0 +1,191 @@
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+IDD_DEVICES DIALOGEX 0, 0, 252, 218
+STYLE DS_SHELLFONT | WS_CHILD | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "", IDC_DEVICE_HINT, 7, 7, 238, 10
+    LISTBOX IDC_DEVICE_LIST, 7, 20, 238, 170, LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_BORDER | WS_TABSTOP
+    PUSHBUTTON "&Test", IDC_TEST, 7, 197, 60, 14
+    PUSHBUTTON "&Set Default", IDC_SET_DEFAULT, 121, 197, 60, 14
+    PUSHBUTTON "&Properties", IDC_PROPERTIES, 185, 197, 60, 14
+END
+
+IDD_SCHEME DIALOGEX 0, 0, 252, 218
+STYLE DS_SHELLFONT | WS_CHILD | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "A sound scheme is a set of sounds for events in the system and in programs. Choose one, or save one that you have changed.", -1, 7, 7, 238, 18
+    LTEXT "Sound Sc&heme:", -1, 7, 30, 120, 8
+    COMBOBOX IDC_SCHEMES, 7, 40, 130, 150, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON "Sa&ve As...", IDC_SAVE_SCHEME, 141, 39, 50, 14
+    PUSHBUTTON "&Delete", IDC_DELETE_SCHEME, 195, 39, 50, 14
+    LTEXT "To change a sound, click a program event in the list and then select the sound for it.", -1, 7, 60, 238, 18
+    LTEXT "Program &Events:", -1, 7, 83, 120, 8
+    CONTROL "", IDC_EVENTS, WC_TREEVIEW, TVS_HASBUTTONS | TVS_LINESATROOT | TVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 7, 93, 238, 88
+    LTEXT "&Sounds:", -1, 7, 186, 100, 8
+    COMBOBOX IDC_SOUNDS, 7, 197, 130, 150, CBS_DROPDOWNLIST | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON "&Test", IDC_TEST, 141, 196, 50, 14
+    PUSHBUTTON "&Browse...", IDC_BROWSE, 195, 196, 50, 14
+END
+
+IDD_COMMUNICATIONS DIALOGEX 0, 0, 252, 218
+STYLE DS_SHELLFONT | WS_CHILD | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "The volume of different sounds can be adjusted automatically when you use your PC to place or receive telephone calls.", -1, 7, 7, 238, 18
+    LTEXT "When communications activity is detected:", -1, 7, 34, 238, 8
+    AUTORADIOBUTTON "&Mute all other sounds", IDC_MUTE_OTHERS, 14, 47, 220, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "&Reduce the volume of other sounds by 80%", IDC_REDUCE_80, 14, 60, 220, 10
+    AUTORADIOBUTTON "R&educe the volume of other sounds by 50%", IDC_REDUCE_50, 14, 73, 220, 10
+    AUTORADIOBUTTON "Do &nothing", IDC_DO_NOTHING, 14, 86, 220, 10
+END
+
+IDD_SAVE_SCHEME DIALOGEX 0, 0, 200, 62
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Save Scheme As"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "Save this sound scheme &as:", -1, 7, 7, 186, 8
+    EDITTEXT IDC_SCHEME_NAME, 7, 18, 186, 13, ES_AUTOHSCROLL
+    DEFPUSHBUTTON "OK", IDOK, 89, 41, 50, 14, WS_DISABLED
+    PUSHBUTTON "Cancel", IDCANCEL, 143, 41, 50, 14
+END
+
+IDD_DEVICE_GENERAL DIALOGEX 0, 0, 252, 218
+STYLE DS_SHELLFONT | WS_CHILD | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON "", IDC_DEVICE_ICON, 7, 7, 21, 20
+    EDITTEXT IDC_DEVICE_NAME, 40, 10, 205, 13, ES_AUTOHSCROLL | ES_READONLY
+    GROUPBOX "Controller Information", -1, 7, 36, 238, 34
+    LTEXT "", IDC_CONTROLLER, 16, 50, 220, 10, SS_ENDELLIPSIS | SS_NOPREFIX
+    GROUPBOX "Jack Information", -1, 7, 78, 238, 60
+    LTEXT "", IDC_JACKS, 16, 92, 220, 40, SS_NOPREFIX
+END
+
+IDD_DEVICE_LEVELS DIALOGEX 0, 0, 252, 218
+STYLE DS_SHELLFONT | WS_CHILD | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "&Volume", -1, 7, 7, 238, 52
+    CONTROL "", IDC_LEVEL, TRACKBAR_CLASS, TBS_HORZ | TBS_NOTICKS | TBS_BOTH | WS_TABSTOP, 12, 20, 200, 18
+    RTEXT "", IDC_LEVEL_TEXT, 214, 24, 24, 8
+    AUTOCHECKBOX "&Mute", IDC_MUTE, 16, 42, 100, 10, WS_TABSTOP
+    GROUPBOX "&Balance", -1, 7, 66, 238, 40
+    LTEXT "Left", -1, 16, 84, 24, 8
+    CONTROL "", IDC_BALANCE, TRACKBAR_CLASS, TBS_HORZ | TBS_AUTOTICKS | WS_TABSTOP, 42, 80, 168, 20
+    RTEXT "Right", -1, 212, 84, 26, 8
+END
+
+IDD_DEVICE_ADVANCED DIALOGEX 0, 0, 252, 218
+STYLE DS_SHELLFONT | WS_CHILD | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "Default Format", -1, 7, 7, 238, 60
+    LTEXT "Select the sample rate and bit depth to be used when running in shared mode.", -1, 16, 20, 220, 18
+    COMBOBOX IDC_FORMATS, 16, 44, 165, 150, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON "&Test", IDC_TEST, 186, 43, 50, 14
+    PUSHBUTTON "Restore &Defaults", IDC_RESTORE, 165, 196, 80, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_NAME "Sound"
+    IDS_DESCRIPTION "Configure your audio devices or change the sound scheme for your computer."
+    IDS_PLAYBACK "Playback"
+    IDS_RECORDING "Recording"
+    IDS_SOUNDS "Sounds"
+    IDS_COMMUNICATIONS "Communications"
+    IDS_PLAYBACK_HINT "Select a playback device below to modify its settings:"
+    IDS_RECORDING_HINT "Select a recording device below to modify its settings:"
+    IDS_NO_PLAYBACK "No audio devices are installed."
+    IDS_NO_RECORDING "No recording devices are installed."
+    IDS_DEFAULT_DEVICE "Default Device"
+    IDS_DEFAULT_CALLS "Default Communications Device"
+    IDS_READY "Ready"
+    IDS_DISABLED "Disabled"
+    IDS_UNPLUGGED "Not plugged in"
+    IDS_MENU_DEFAULT "Set as &Default Device"
+    IDS_MENU_CALLS "Set as Default &Communications Device"
+    IDS_MENU_TEST "&Test"
+    IDS_MENU_DISCONNECTED "Show Dis&connected Devices"
+    IDS_MENU_PROPERTIES "&Properties"
+    IDS_GENERAL "General"
+    IDS_LEVELS "Levels"
+    IDS_ADVANCED "Advanced"
+    IDS_FORMAT "%u channel, %u bit, %u Hz"
+    IDS_NO_JACK "No jack information is available."
+    IDS_JACK "%s %s"
+    IDS_NO_SOUND "(None)"
+    IDS_NO_SCHEME "No Sounds"
+    IDS_MODIFIED " (modified)"
+    IDS_WAVE_FILTER "Wave Files (*.wav)|*.wav|"
+    IDS_BROWSE_TITLE "Browse for a sound"
+    IDS_DELETE_SCHEME "Do you want to delete this sound scheme?"
+    IDS_REPLACE_SCHEME "A sound scheme with this name exists already. Do you want to replace it?"
+    IDS_CANNOT_PLAY "The sound cannot be played. The device or the file may be in use by another program."
+END
+
+STRINGTABLE
+BEGIN
+    IDS_JACK_PLACE + 1 "Rear"
+    IDS_JACK_PLACE + 2 "Front"
+    IDS_JACK_PLACE + 3 "Left"
+    IDS_JACK_PLACE + 4 "Right"
+    IDS_JACK_PLACE + 5 "Top"
+    IDS_JACK_PLACE + 6 "Bottom"
+    IDS_JACK_PLACE + 7 "Rear panel"
+    IDS_JACK_PLACE + 8 "Riser card"
+    IDS_JACK_PLACE + 9 "Inside of the lid"
+    IDS_JACK_PLACE + 10 "Drive bay"
+    IDS_JACK_PLACE + 11 "HDMI"
+    IDS_JACK_PLACE + 12 "Outside of the lid"
+    IDS_JACK_PLACE + 13 "ATAPI"
+    IDS_JACK_KIND + 1 "3.5 mm jack"
+    IDS_JACK_KIND + 2 "6.3 mm jack"
+    IDS_JACK_KIND + 3 "internal connector"
+    IDS_JACK_KIND + 4 "RCA jack"
+    IDS_JACK_KIND + 5 "optical jack"
+    IDS_JACK_KIND + 6 "digital connector"
+    IDS_JACK_KIND + 7 "analog connector"
+    IDS_JACK_KIND + 8 "DIN connector"
+    IDS_JACK_KIND + 9 "XLR connector"
+    IDS_JACK_KIND + 10 "modem jack"
+    IDS_JACK_KIND + 11 "combined jack"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_EVENT_FIRST "Default Beep"
+    IDS_EVENT_FIRST + 1 "Program Error"
+    IDS_EVENT_FIRST + 2 "Close Program"
+    IDS_EVENT_FIRST + 3 "Critical Battery Alarm"
+    IDS_EVENT_FIRST + 4 "Device Connect"
+    IDS_EVENT_FIRST + 5 "Device Disconnect"
+    IDS_EVENT_FIRST + 6 "Device Failed to Connect"
+    IDS_EVENT_FIRST + 7 "Empty Recycle Bin"
+    IDS_EVENT_FIRST + 8 "Low Battery Alarm"
+    IDS_EVENT_FIRST + 9 "Maximize"
+    IDS_EVENT_FIRST + 10 "Menu Command"
+    IDS_EVENT_FIRST + 11 "Menu Pop-up"
+    IDS_EVENT_FIRST + 12 "Minimize"
+    IDS_EVENT_FIRST + 13 "New Mail Notification"
+    IDS_EVENT_FIRST + 14 "Start Navigation"
+    IDS_EVENT_FIRST + 15 "Open Program"
+    IDS_EVENT_FIRST + 16 "Print Complete"
+    IDS_EVENT_FIRST + 17 "Restore Down"
+    IDS_EVENT_FIRST + 18 "Restore Up"
+    IDS_EVENT_FIRST + 19 "Asterisk"
+    IDS_EVENT_FIRST + 21 "Exclamation"
+    IDS_EVENT_FIRST + 22 "Exit Windows"
+    IDS_EVENT_FIRST + 23 "Critical Stop"
+    IDS_EVENT_FIRST + 24 "System Notification"
+    IDS_EVENT_FIRST + 25 "Question"
+    IDS_EVENT_FIRST + 26 "Start Windows"
+    IDS_EVENT_FIRST + 27 "Start Menu"
+    IDS_EVENT_FIRST + 28 "Log Off"
+    IDS_EVENT_FIRST + 29 "Log On"
+    IDS_EVENT_FIRST + 30 "File Explorer"
+    IDS_EVENT_FIRST + 32 "LiberNT"
+END

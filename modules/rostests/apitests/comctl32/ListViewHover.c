@@ -82,7 +82,7 @@ static void Hover_(int Line, HWND List, HWND Focus, LPARAM Point, int ExpectDlgC
     DlgCodeAsked = HoverSeen = HoverBeforeDlgCode = 0;
     Result = SendMessageA(List, WM_MOUSEHOVER, 0, Point);
     Selected = (int)SendMessageA(List, LVM_GETSELECTEDCOUNT, 0, 0);
-    ok_(__FILE__, Line)(Result == 0, "WM_MOUSEHOVER returned %Id\n", Result);
+    ok_(__FILE__, Line)(Result == 0, "WM_MOUSEHOVER returned %Id\n", (ptrdiff_t)Result);
     ok_(__FILE__, Line)(DlgCodeAsked == ExpectDlgCode, "The parent was asked for its dialog code %d times, expected %d\n", DlgCodeAsked, ExpectDlgCode);
     ok_(__FILE__, Line)(HoverSeen == ExpectHover, "The parent got NM_HOVER %d times, expected %d\n", HoverSeen, ExpectHover);
     ok_(__FILE__, Line)(!ExpectDlgCode || !HoverBeforeDlgCode, "NM_HOVER came before WM_GETDLGCODE\n");
@@ -240,7 +240,7 @@ static void TestHover(BOOL Version6)
 
     for (i = 0; i < ARRAYSIZE(Codes); i++)
     {
-        winetest_push_context("dialog code 0x%Ix", Codes[i]);
+        winetest_push_context("dialog code 0x%Ix", (size_t)Codes[i]);
         DlgCode = Codes[i];
         List = CreateList(LVS_EX_ONECLICKACTIVATE, 1);
         Hover(List, Parent, OverItem(List, 0), 1, 1, 1, List);

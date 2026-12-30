@@ -320,19 +320,21 @@ RtlpDphPostProcessing(PDPH_HEAP_ROOT DphRoot)
 }
 
 NTSTATUS NTAPI
-RtlpSecMemFreeVirtualMemory(HANDLE Process, PVOID *Base, PSIZE_T Size, ULONG Type)
+RtlpSecMemFreeVirtualMemory(ULONG HeapFlags, PVOID *Base, PSIZE_T Size, ULONG Type)
 {
     NTSTATUS Status;
     //PVOID *SavedBase = Base;
     //PSIZE_T SavedSize = Size;
 
     /* Free the memory */
-    Status = ZwFreeVirtualMemory(Process, Base, Size, Type);
+    if (HeapFlags & HEAP_CREATE_ENABLE_EXECUTE)
+        Status = RtlpFreeExecutableMemory(Base, Size, Type);
+    else
+        Status = ZwFreeVirtualMemory(NtCurrentProcess(), Base, Size, Type);
 
     /* Flush secure memory cache if needed and retry freeing */
 #if 0
     if (Status == STATUS_INVALID_PAGE_PROTECTION &&
-        Process == NtCurrentProcess() &&
         RtlFlushSecureMemoryCache(*SavedBase, *SavedSize))
     {
         Status = ZwFreeVirtualMemory(NtCurrentProcess(), SavedBase, SavedSize, Type);
@@ -382,12 +384,12 @@ RtlpDphAllocateVm(PVOID *Base, SIZE_T Size, ULONG Type, ULONG Protection)
 }
 
 NTSTATUS NTAPI
-RtlpDphFreeVm(PVOID Base, SIZE_T Size, ULONG Type)
+RtlpDphFreeVm(ULONG HeapFlags, PVOID Base, SIZE_T Size, ULONG Type)
 {
     NTSTATUS Status;
 
     /* Free the memory */
-    Status = RtlpSecMemFreeVirtualMemory(NtCurrentProcess(), &Base, &Size, Type);
+    Status = RtlpSecMemFreeVirtualMemory(HeapFlags, &Base, &Size, Type);
     DPRINT("Page heap: FreeVm (%p, %Ix, %lx) status %lx\n", Base, Size, Type, Status);
     /* Log/report failures */
     if (!NT_SUCCESS(Status))
@@ -418,13 +420,16 @@ RtlpDphFreeVm(PVOID Base, SIZE_T Size, ULONG Type)
 }
 
 NTSTATUS NTAPI
-RtlpDphProtectVm(PVOID Base, SIZE_T Size, ULONG Protection)
+RtlpDphProtectVm(ULONG HeapFlags, PVOID Base, SIZE_T Size, ULONG Protection)
 {
     NTSTATUS Status;
     ULONG OldProtection;
 
     /* Change protection */
-    Status = ZwProtectVirtualMemory(NtCurrentProcess(), &Base, &Size, Protection, &OldProtection);
+    if (HeapFlags & HEAP_CREATE_ENABLE_EXECUTE)
+        Status = RtlpProtectExecutableMemory(&Base, &Size, Protection, &OldProtection);
+    else
+        Status = ZwProtectVirtualMemory(NtCurrentProcess(), &Base, &Size, Protection, &OldProtection);
 
     /* Log/report failures */
     if (!NT_SUCCESS(Status))
@@ -996,7 +1001,7 @@ RtlpDphSetProtectionBeforeUse(PDPH_HEAP_ROOT DphRoot, PUCHAR VirtualBlock, ULONG
     Protection = (DphRoot->HeapFlags & HEAP_CREATE_ENABLE_EXECUTE) ?
                  PAGE_EXECUTE_READWRITE : PAGE_READWRITE;
 
-    return RtlpDphProtectVm(Base, UserSize, Protection);
+    return RtlpDphProtectVm(DphRoot->HeapFlags, Base, UserSize, Protection);
 }
 
 NTSTATUS NTAPI
@@ -1067,7 +1072,7 @@ RtlpDphAllocateNode(PDPH_HEAP_ROOT DphRoot)
         }
 
         /* VM is allocated at this point, set protection */
-        Status = RtlpDphProtectVm(Ptr, Size, PAGE_READWRITE);
+        Status = RtlpDphProtectVm(0, Ptr, Size, PAGE_READWRITE);
         if (!NT_SUCCESS(Status))
         {
             if (Node)
@@ -1566,7 +1571,7 @@ RtlpPageHeapCreate(ULONG Flags,
     }
 
     /* Set protection */
-    Status = RtlpDphProtectVm(Base, 2*PAGE_SIZE + DPH_POOL_SIZE, PAGE_READWRITE);
+    Status = RtlpDphProtectVm(0, Base, 2*PAGE_SIZE + DPH_POOL_SIZE, PAGE_READWRITE);
     if (!NT_SUCCESS(Status))
     {
         //RtlpDphFreeVm(Base, 0, 0, 0);
@@ -1583,7 +1588,7 @@ RtlpPageHeapCreate(ULONG Flags,
     HeapPtr->ForceFlags = Flags | HEAP_FLAG_PAGE_ALLOCS;
 
     /* Set 1st page to read only now */
-    Status = RtlpDphProtectVm(Base, PAGE_SIZE, PAGE_READONLY);
+    Status = RtlpDphProtectVm(0, Base, PAGE_SIZE, PAGE_READONLY);
     if (!NT_SUCCESS(Status))
     {
         ASSERT(FALSE);
@@ -1683,6 +1688,7 @@ RtlpPageHeapDestroy(HANDLE HeapPtr)
     PDPH_HEAP_BLOCK Node, Next;
     PHEAP NormalHeap;
     ULONG Value;
+    ULONG HeapFlags;
 
     /* Check if it's not a process heap */
     if (HeapPtr == RtlGetProcessHeap())
@@ -1742,13 +1748,15 @@ RtlpPageHeapDestroy(HANDLE HeapPtr)
     RtlLeaveHeapLock(DphRoot->HeapCritSect);
     RtlDeleteHeapLock(DphRoot->HeapCritSect);
 
+    HeapFlags = DphRoot->HeapFlags;
+
     /* Now go through all virtual list nodes and release the VM */
     Node = DphRoot->pVirtualStorageListHead;
     while (Node)
     {
         Next = Node->pNextAlloc;
         /* Release the memory without checking result */
-        RtlpDphFreeVm(Node->pVirtualBlock, 0, MEM_RELEASE);
+        RtlpDphFreeVm(HeapFlags, Node->pVirtualBlock, 0, MEM_RELEASE);
         Node = Next;
     }
 
@@ -1989,14 +1997,14 @@ RtlpPageHeapFree(HANDLE HeapPtr,
             Info->StartStamp = DPH_FILL_START_STAMP_2;
             Info->EndStamp = DPH_FILL_END_STAMP_2;
 
-            RtlpDphProtectVm(Node->pVirtualBlock, Node->nVirtualAccessSize, PAGE_NOACCESS);
+            RtlpDphProtectVm(DphRoot->HeapFlags, Node->pVirtualBlock, Node->nVirtualAccessSize, PAGE_NOACCESS);
         }
     }
     else
     {
         // FIXME: Should go inside RtlpDphSetProtectionAfterUse
         if (Node->nVirtualAccessSize != 0)
-            RtlpDphProtectVm(Node->pVirtualBlock + PAGE_SIZE, Node->nVirtualAccessSize, PAGE_NOACCESS);
+            RtlpDphProtectVm(DphRoot->HeapFlags, Node->pVirtualBlock + PAGE_SIZE, Node->nVirtualAccessSize, PAGE_NOACCESS);
     }
 
     /* Set new protection */
@@ -2166,7 +2174,7 @@ RtlpPageHeapReAllocate(HANDLE HeapPtr,
     /* Mark the old block as no access */
     if (AllocatedNode->nVirtualAccessSize != 0)
     {
-        RtlpDphProtectVm(AllocatedNode->pVirtualBlock, AllocatedNode->nVirtualAccessSize, PAGE_NOACCESS);
+        RtlpDphProtectVm(DphRoot->HeapFlags, AllocatedNode->pVirtualBlock, AllocatedNode->nVirtualAccessSize, PAGE_NOACCESS);
     }
 
     /* And place it on the free list */

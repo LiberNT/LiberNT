@@ -189,6 +189,42 @@ void test_fpclass(void)
     /* MSDN example */
     class = _fpclass(2.387000);
     ok(class == _FPCLASS_PN, "class = %d\n", class);
+
+#ifdef _M_IX86
+    {
+        static const struct
+        {
+            unsigned int Low;
+            unsigned int High;
+            int Class;
+            unsigned int Status;
+        } BitsCases[] =
+        {
+            { 0x00000001, 0x7FF00000, _FPCLASS_QNAN, _SW_INVALID },
+            { 0xFFFFFFFF, 0xFFF7FFFF, _FPCLASS_QNAN, _SW_INVALID },
+            { 0x00000000, 0x7FF80000, _FPCLASS_QNAN, 0 },
+            { 0x00000000, 0x7FF00000, _FPCLASS_PINF, 0 },
+            { 0x00000001, 0x00000000, _FPCLASS_PD, 0 },
+        };
+        int (__cdecl *FpclassBits)(unsigned int Low, unsigned int High);
+        unsigned int Index;
+        unsigned int Status;
+
+        /* The operand goes on the stack as two integers, so no x87 load quiets a signaling NaN before the call */
+        FpclassBits = (int (__cdecl *)(unsigned int, unsigned int))GetProcAddress(GetModuleHandleA("msvcrt.dll"), "_fpclass");
+        ok(FpclassBits != NULL, "_fpclass not found\n");
+        for (Index = 0; FpclassBits && Index < ARRAYSIZE(BitsCases); Index++)
+        {
+            _clearfp();
+            class = FpclassBits(BitsCases[Index].Low, BitsCases[Index].High);
+            Status = _statusfp();
+            ok(class == BitsCases[Index].Class, "%08x%08x: class = %d\n",
+               BitsCases[Index].High, BitsCases[Index].Low, class);
+            ok(Status == BitsCases[Index].Status, "%08x%08x: status = %x\n",
+               BitsCases[Index].High, BitsCases[Index].Low, Status);
+        }
+    }
+#endif
 }
 
 void test_isnan(void)
@@ -242,7 +278,7 @@ void test_isnan(void)
     ok(_isnan(2.387000) == FALSE, "_isnan = TRUE\n");
 }
 
-void test_j0(void)
+static void test_j0(BOOL X86OnAmd64)
 {
     ieee_double tested;
     ieee_double expected;
@@ -288,7 +324,7 @@ void test_j0(void)
     ok(errno == EDOM, "errno: %d\n", errno);
     errno = 0xDEADBEEF;
     tested.l = 0xFFEFFFFFFFFFFFFFLL;
-    expected.l = 0x8000000000000000LL;
+    expected.d = X86OnAmd64 ? 0.0 : -0.0;
     result.d =  _j0(tested.d);
     ok(result_matches(result.l, expected.l), "_j0 returned: %I64x\n", result.l);
     ok(errno == 0xDEADBEEF, "errno: %d\n", errno);
@@ -342,7 +378,7 @@ void test_j0(void)
     ok(errno == 0xDEADBEEF, "errno: %d\n", errno);
     errno = 0xDEADBEEF;
     tested.l = 0x7FEFFFFFFFFFFFFFLL;
-    expected.l = 0x8000000000000000LL;
+    expected.d = X86OnAmd64 ? 0.0 : -0.0;
     result.d =  _j0(tested.d);
     ok(result_matches(result.l, expected.l), "_j0 returned: %I64x\n", result.l);
     ok(errno == 0xDEADBEEF, "errno: %d\n", errno);
@@ -386,7 +422,7 @@ void test_j0(void)
     ok(errno == 0xDEADBEEF, "errno: %d\n", errno);
 }
 
-void test_j1(void)
+static void test_j1(BOOL X86OnAmd64)
 {
     ieee_double tested;
     ieee_double expected;
@@ -432,7 +468,7 @@ void test_j1(void)
     ok(errno == EDOM, "errno: %d\n", errno);
     errno = 0xDEADBEEF;
     tested.l = 0xFFEFFFFFFFFFFFFFLL;
-    expected.l = 0;
+    expected.d = X86OnAmd64 ? -0.0 : 0.0;
     result.d =  _j1(tested.d);
     ok(result_matches(result.l, expected.l), "_j1 returned: %I64x\n", result.l);
     ok(errno == 0xDEADBEEF, "errno: %d\n", errno);
@@ -486,7 +522,7 @@ void test_j1(void)
     ok(errno == 0xDEADBEEF, "errno: %d\n", errno);
     errno = 0xDEADBEEF;
     tested.l = 0x7FEFFFFFFFFFFFFFLL;
-    expected.l = 0x8000000000000000LL;
+    expected.d = X86OnAmd64 ? 0.0 : -0.0;
     result.d =  _j1(tested.d);
     ok(result_matches(result.l, expected.l), "_j1 returned: %I64x, expected %I64x\n", result.l, expected.l);
     ok(errno == 0xDEADBEEF, "errno: %d\n", errno);
@@ -674,7 +710,7 @@ void test_scalb(void)
     ok(errno == 0xDEADBEEF, "errno: %d\n", errno);
 }
 
-void test_y0(void)
+static void test_y0(BOOL X86OnAmd64)
 {
     ieee_double tested;
     ieee_double expected;
@@ -774,7 +810,7 @@ void test_y0(void)
     ok(errno == 0xDEADBEEF, "errno: %d\n", errno);
     errno = 0xDEADBEEF;
     tested.l = 0x7FEFFFFFFFFFFFFFLL;
-    expected.l = 0;
+    expected.d = X86OnAmd64 ? -0.0 : 0.0;
     result.d =  _y0(tested.d);
     ok(result_matches(result.l, expected.l), "_y0 returned: %I64x\n", result.l);
     ok(errno == 0xDEADBEEF, "errno: %d\n", errno);
@@ -818,7 +854,7 @@ void test_y0(void)
     ok(errno == 0xDEADBEEF, "errno: %d\n", errno);
 }
 
-void test_y1(void)
+static void test_y1(BOOL X86OnAmd64)
 {
     volatile double zero = 0.0;
     ieee_double tested;
@@ -919,7 +955,7 @@ void test_y1(void)
     ok(errno == 0xDEADBEEF, "errno: %d\n", errno);
     errno = 0xDEADBEEF;
     tested.l = 0x7FEFFFFFFFFFFFFFLL;
-    expected.l = 0;
+    expected.d = X86OnAmd64 ? -0.0 : 0.0;
     result.d =  _y1(tested.d);
     ok(result_matches(result.l, expected.l), "_y1 returned: %I64x\n", result.l);
     ok(errno == 0xDEADBEEF, "errno: %d\n", errno);
@@ -965,12 +1001,19 @@ void test_y1(void)
 
 START_TEST(ieee)
 {
+    USHORT ProcessMachine = IMAGE_FILE_MACHINE_UNKNOWN;
+    USHORT NativeMachine = IMAGE_FILE_MACHINE_UNKNOWN;
+    BOOL X86OnAmd64;
+
+    ok(IsWow64Process2(GetCurrentProcess(), &ProcessMachine, &NativeMachine), "IsWow64Process2 failed: %lu\n", GetLastError());
+    X86OnAmd64 = ProcessMachine == IMAGE_FILE_MACHINE_I386 && NativeMachine == IMAGE_FILE_MACHINE_AMD64;
+
     test_finite();
     test_fpclass();
     test_isnan();
-    test_j0();
-    test_j1();
+    test_j0(X86OnAmd64);
+    test_j1(X86OnAmd64);
     test_scalb();
-    test_y0();
-    test_y1();
+    test_y0(X86OnAmd64);
+    test_y1(X86OnAmd64);
 }

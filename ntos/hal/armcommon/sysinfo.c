@@ -325,38 +325,6 @@ HalGetProcessorIdByNtNumber(
  * Windows 8+ DMA Crash Dump Register APIs (NT 6.2+)
  * Extended crash dump register allocation with support for multiple register sets.
  */
-NTSTATUS
-NTAPI
-HalDmaAllocateCrashDumpRegistersEx(
-    _In_ PADAPTER_OBJECT Adapter,
-    _In_ ULONG NumberOfMapRegisters,
-    _In_ HAL_DMA_CRASH_DUMP_REGISTER_TYPE Type,
-    _Out_ PVOID *MapRegisterBase,
-    _Out_ PULONG MapRegistersAvailable)
-{
-    DPRINT1("HalDmaAllocateCrashDumpRegistersEx: STUB (Win8+ API)\n");
-    UNREFERENCED_PARAMETER(Adapter);
-    UNREFERENCED_PARAMETER(NumberOfMapRegisters);
-    UNREFERENCED_PARAMETER(Type);
-    if (MapRegisterBase)
-        *MapRegisterBase = NULL;
-    if (MapRegistersAvailable)
-        *MapRegistersAvailable = 0;
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-NTAPI
-HalDmaFreeCrashDumpRegistersEx(
-    _In_ PADAPTER_OBJECT Adapter,
-    _In_ HAL_DMA_CRASH_DUMP_REGISTER_TYPE Type)
-{
-    DPRINT1("HalDmaFreeCrashDumpRegistersEx: STUB (Win8+ API)\n");
-    UNREFERENCED_PARAMETER(Adapter);
-    UNREFERENCED_PARAMETER(Type);
-    return STATUS_SUCCESS;
-}
-
 /*
  * Windows 8.1+ APIs (NT 6.3+)
  * Interrupt controller and IRQ management extensions.

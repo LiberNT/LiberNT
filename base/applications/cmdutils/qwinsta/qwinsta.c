@@ -15,6 +15,7 @@
 
 #include <conutils.h>
 
+#include <tscounter.h>
 #include "resource.h"
 
 #define NAME_WIDTH 26
@@ -131,6 +132,26 @@ PrintSession(
         WTSFreeMemory(User);
 }
 
+static VOID
+PrintCounters(VOID)
+{
+    BOOLEAN (WINAPI *GetCounters)(HANDLE, ULONG, PTS_COUNTER);
+    TS_COUNTER Counters[3];
+    HMODULE Winsta;
+    ULONG Index;
+
+    RtlZeroMemory(Counters, sizeof(Counters));
+    for (Index = 0; Index < ARRAYSIZE(Counters); Index++)
+        Counters[Index].counterHead.dwCounterID = TERMSRV_TOTAL_SESSIONS + Index;
+    Winsta = LoadLibraryW(L"winsta.dll");
+    GetCounters = Winsta ? (void *)GetProcAddress(Winsta, "WinStationGetTermSrvCountersValue") : NULL;
+    if (!GetCounters || !GetCounters(NULL, ARRAYSIZE(Counters), Counters))
+        return;
+    ConResPrintf(StdOut, IDS_COUNTER_CREATED, Counters[0].dwValue);
+    ConResPrintf(StdOut, IDS_COUNTER_DISCONNECTED, Counters[1].dwValue);
+    ConResPrintf(StdOut, IDS_COUNTER_RECONNECTED, Counters[2].dwValue);
+}
+
 static BOOL
 Matches(
     _In_ const WTS_SESSION_INFOW *Session,
@@ -212,7 +233,8 @@ int wmain(int argc, WCHAR *argv[])
         PrintSession(&Sessions[Index], Row++, Sessions[Index].SessionId == Current && !(Show & SHOW_VM), Show);
     }
     WTSFreeMemory(Sessions);
-    /* TODO: /COUNTER adds the totals of sessions created, disconnected and reconnected, which the RDP server does not keep */
+    if (Show & SHOW_COUNTER)
+        PrintCounters();
     if (!Row && Filter)
         ConResPrintf(StdOut, IDS_NO_SESSION, Filter);
     return 0;

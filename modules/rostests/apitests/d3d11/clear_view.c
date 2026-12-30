@@ -31,6 +31,13 @@ static void TestClearView(ID3D11Device *device, ID3D11DeviceContext1 *context1, 
     static const FLOAT black[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
     static const FLOAT red[4] = { 1.0f, 0.0f, 0.0f, 1.0f };
     D3D11_RECT rect = { 4, 4, 12, 12 };
+    static const D3D11_RECT outside[] = { { -4, -4, 2, 2 }, { 14, 14, 40, 40 }, { 6, 6, 6, 10 } };
+    static const struct { UINT x, y; DWORD color; } pixels[] =
+    {
+        { 0, 0, 0xffff0000 }, { 1, 1, 0xffff0000 }, { 2, 2, 0xff000000 }, { 6, 8, 0xff000000 },
+        { 13, 13, 0xff000000 }, { 14, 14, 0xffff0000 }, { 15, 15, 0xffff0000 }, { 15, 0, 0xff000000 },
+    };
+    UINT i;
     ID3D11RenderTargetView *view = NULL;
     HRESULT hr;
 
@@ -50,6 +57,12 @@ static void TestClearView(ID3D11Device *device, ID3D11DeviceContext1 *context1, 
     ID3D11DeviceContext1_ClearView(context1, (ID3D11View *)view, black, NULL, 0);
     ID3D11DeviceContext1_CopyResource(context1, (ID3D11Resource *)staging, (ID3D11Resource *)target);
     ok(ReadPixel(context1, staging, 8, 8) == 0xff000000, "no rectangle clears the whole view: 0x%08lx\n", ReadPixel(context1, staging, 8, 8));
+
+    ID3D11DeviceContext1_ClearView(context1, (ID3D11View *)view, red, outside, ARRAYSIZE(outside));
+    ID3D11DeviceContext1_CopyResource(context1, (ID3D11Resource *)staging, (ID3D11Resource *)target);
+    for (i = 0; i < ARRAYSIZE(pixels); ++i)
+        ok(ReadPixel(context1, staging, pixels[i].x, pixels[i].y) == pixels[i].color, "pixel %u,%u after clamped rectangles: 0x%08lx\n",
+           pixels[i].x, pixels[i].y, ReadPixel(context1, staging, pixels[i].x, pixels[i].y));
     ID3D11RenderTargetView_Release(view);
 }
 

@@ -1997,6 +1997,19 @@ typedef struct _OPEN_REPARSE_LIST {
     LIST_ENTRY OpenReparseList;
 } OPEN_REPARSE_LIST, *POPEN_REPARSE_LIST;
 
+DEFINE_GUID( /* 323eb6a8-affd-4d95-8230-863bce09d37a */
+    ECP_TYPE_OPEN_REPARSE_GUID,
+    0x323eb6a8,
+    0xaffd,
+    0x4d95,
+    0x82, 0x30, 0x86, 0x3b, 0xce, 0x09, 0xd3, 0x7a);
+
+DEFINE_GUID( GUID_ECP_QUERY_ON_CREATE,
+             0x1aca62e9,
+             0xabb4,
+             0x4ff2,
+             0xbb, 0x5c, 0x1c, 0x79, 0x2, 0x5e, 0x41, 0x7f );
+
 #ifdef __cplusplus
 }
 #endif
@@ -6627,7 +6640,7 @@ NTSYSAPI CHAR NTAPI RtlQueryProcessPlaceholderCompatibilityMode(void);
 NTSYSAPI CHAR NTAPI RtlQueryThreadPlaceholderCompatibilityMode(void);
 NTSYSAPI CHAR NTAPI RtlSetProcessPlaceholderCompatibilityMode(CHAR Mode);
 NTSYSAPI CHAR NTAPI RtlSetThreadPlaceholderCompatibilityMode(CHAR Mode);
-NTSTATUS RtlUnicodeStringToUTF8String(PUTF8_STRING DestinationString, PCUNICODE_STRING SourceString, BOOLEAN AllocateDestinationString);
+NTSYSAPI NTSTATUS NTAPI RtlUnicodeStringToUTF8String(PUTF8_STRING DestinationString, PCUNICODE_STRING SourceString, BOOLEAN AllocateDestinationString);
 BOOLEAN NTAPI SeAccessCheckFromStateEx(PSECURITY_DESCRIPTOR SecurityDescriptor, PACCESS_TOKEN PrimaryToken, PACCESS_TOKEN ClientToken, ACCESS_MASK DesiredAccess, ACCESS_MASK PreviouslyGrantedAccess, PPRIVILEGE_SET *Privileges, PGENERIC_MAPPING GenericMapping, KPROCESSOR_MODE AccessMode, PACCESS_MASK GrantedAccess, PNTSTATUS AccessStatus);
 void NTAPI SeAdjustAccessStateForAccessConstraints(PVOID ObjectType, PSECURITY_DESCRIPTOR SecurityDescriptor, PACCESS_STATE AccessState);
 void NTAPI SeAdjustAccessStateForTrustLabel(PVOID ObjectType, PSECURITY_DESCRIPTOR SecurityDescriptor, PACCESS_STATE AccessState);

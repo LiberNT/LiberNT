@@ -223,6 +223,7 @@ typedef struct _FLTP_IRP_CTRL
     PMDL CallerMdl;
     PFLT_COMPLETE_CANCELED_CALLBACK CanceledCallback;
     PFLTP_COMPLETION_NODE Nodes;
+    PIRP PropagateFrom;
 } FLTP_IRP_CTRL, *PFLTP_IRP_CTRL;
 
 #define FLTP_IRP_CTRL_SIGNATURE 'CIlF'
@@ -498,6 +499,15 @@ FltpStartIrp(
 PFLT_INSTANCE
 FltpCreateTargetInstance(
     _In_ PIRP Irp);
+
+NTSTATUS
+FltpQueryVolumeFile(
+    _In_ PFLT_VOLUME Volume,
+    _In_ PFILE_OBJECT FileObject,
+    _Out_writes_bytes_to_(Length, *LengthReturned) PVOID FileInformation,
+    _In_ ULONG Length,
+    _In_ FILE_INFORMATION_CLASS FileInformationClass,
+    _Out_ PULONG LengthReturned);
 
 NTSTATUS
 FltpGeneratedIo(

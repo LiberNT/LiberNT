@@ -1,7 +1,7 @@
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/sdk/include/wine
-    ${REACTOS_SOURCE_DIR}/subsystems/win/win32k/include
+    ${LIBERNT_SOURCE_DIR}/sdk/include/wine
+    ${LIBERNT_SOURCE_DIR}/subsystems/win/win32k/include
     ../include
     .)
 
@@ -16,6 +16,7 @@ list(APPEND SOURCE
     uniscribe/bracket.c
     uniscribe/breaking.c
     uniscribe/direction.c
+    uniscribe/fallback_cache.c
     uniscribe/indic.c
     uniscribe/indicsyllable.c
     uniscribe/linebreak.c

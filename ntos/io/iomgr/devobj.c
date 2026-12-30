@@ -220,11 +220,31 @@ IopDecrementDeviceObjectHandleCount(
     if (Closed) PiDeviceObjectClosed(DeviceObject);
 }
 
+/* fast-io-detach-device: the driver of a device attached to one being deleted is told to detach it */
+static
+VOID
+IopNotifyAttachedOfDelete(
+    _In_ PDEVICE_OBJECT Attached,
+    _In_ PDEVICE_OBJECT DeviceObject)
+{
+    PFAST_IO_DISPATCH FastIoDispatch = Attached->DriverObject->FastIoDispatch;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+
+    if (FastIoDispatch != NULL &&
+        FastIoDispatch->SizeOfFastIoDispatch > FIELD_OFFSET(FAST_IO_DISPATCH, FastIoDetachDevice) &&
+        FastIoDispatch->FastIoDetachDevice != NULL)
+    {
+        FastIoDispatch->FastIoDetachDevice(Attached, DeviceObject);
+    }
+}
+
 VOID
 NTAPI
 IopUnloadDevice(
     IN PDEVICE_OBJECT DeviceObject)
 {
+    PDEVICE_OBJECT Attached;
     PEXTENDED_DEVOBJ_EXTENSION Extension = IoGetDevObjExtension(DeviceObject);
     PDRIVER_OBJECT DriverObject = DeviceObject->DriverObject;
     BOOLEAN UnloadWaiting;
@@ -238,6 +258,17 @@ IopUnloadDevice(
                                        DOE_UNLOAD_PENDING)))
     {
         KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
+        return;
+    }
+
+    Attached = DeviceObject->AttachedDevice;
+    if ((Extension->ExtensionFlags & DOE_DELETE_PENDING) && Attached != NULL)
+    {
+        ASSERT(IoGetDevObjExtension(Attached)->AttachedTo == DeviceObject);
+        ObReferenceObject(Attached);
+        KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
+        IopNotifyAttachedOfDelete(Attached, DeviceObject);
+        ObDereferenceObject(Attached);
         return;
     }
 
@@ -310,6 +341,13 @@ IopCheckDeviceAndDriver(
                                      DOE_REMOVE_PROCESSED))
     {
         return STATUS_DELETE_PENDING;
+    }
+
+    /* Create requests fail until the start request completes (design guidelines for starting devices) */
+    if ((DeviceObject->Flags & DO_DEVICE_INITIALIZING) ||
+        (Extension->ExtensionFlags & DOE_START_PENDING))
+    {
+        return STATUS_NO_SUCH_DEVICE;
     }
 
     if (DeviceObject->DriverObject->Flags & DRVO_UNLOAD_INVOKED) return STATUS_DELETE_PENDING;
@@ -471,8 +509,8 @@ IopCreateDeviceObject(
     CreatedDevice->SectorSize = 0;
     CreatedDevice->Flags = DO_DEVICE_INITIALIZING;
 
-    if (DeviceName != NULL) CreatedDevice->Flags |= DO_DEVICE_HAS_NAME;
-    if (Exclusive) CreatedDevice->Flags |= DO_EXCLUSIVE;
+    if (DeviceName != NULL) InterlockedOr((PLONG)&CreatedDevice->Flags, DO_DEVICE_HAS_NAME);
+    if (Exclusive) InterlockedOr((PLONG)&CreatedDevice->Flags, DO_EXCLUSIVE);
 
     if (DeviceExtensionSize != 0)
     {
@@ -519,8 +557,8 @@ IopCreateDeviceObject(
     /* Naming the device assigned it the descriptor, which is the one the system keeps for this kind of device */
     if (DefaultSdPresent)
     {
-        IoGetDevObjExtension(CreatedDevice)->ExtensionFlags |=
-            DOE_DEFAULT_SD_PRESENT;
+        InterlockedOr((PLONG)&IoGetDevObjExtension(CreatedDevice)->ExtensionFlags,
+                      DOE_DEFAULT_SD_PRESENT);
     }
 
     IopEditDeviceList(DriverObject, CreatedDevice, IopAdd);
@@ -750,6 +788,7 @@ IoDeleteDevice(
 {
     PEXTENDED_DEVOBJ_EXTENSION Extension;
     PDRIVER_OBJECT DriverObject;
+    PDEVICE_OBJECT Attached;
     BOOLEAN Unload = FALSE;
     KIRQL OldIrql;
     PVPB Vpb;
@@ -771,12 +810,22 @@ IoDeleteDevice(
 
     Extension = IoGetDevObjExtension(DeviceObject);
     DriverObject = DeviceObject->DriverObject;
-    Extension->ExtensionFlags |= DOE_DELETE_PENDING;
+    InterlockedOr((PLONG)&Extension->ExtensionFlags, DOE_DELETE_PENDING);
 
-    if (DeviceObject->ReferenceCount != 0 ||
-        DeviceObject->AttachedDevice != NULL)
+    if (DeviceObject->ReferenceCount != 0)
     {
         KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
+        return;
+    }
+
+    Attached = DeviceObject->AttachedDevice;
+    if (Attached != NULL)
+    {
+        ASSERT(IoGetDevObjExtension(Attached)->AttachedTo == DeviceObject);
+        ObReferenceObject(Attached);
+        KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
+        IopNotifyAttachedOfDelete(Attached, DeviceObject);
+        ObDereferenceObject(Attached);
         return;
     }
 
@@ -821,6 +870,45 @@ IoGetAttachedDevice(
     while (Top->AttachedDevice != NULL) Top = Top->AttachedDevice;
 
     return Top;
+}
+
+NTSTATUS
+NTAPI
+IoAdjustStackSizeForRedirection(
+    _In_ PDEVICE_OBJECT SourceDevice,
+    _In_ PDEVICE_OBJECT TargetDevice,
+    _Out_opt_ PCHAR SourceDeviceStackSizeIncrement)
+{
+    PDEVICE_OBJECT Device;
+    NTSTATUS Status = STATUS_SUCCESS;
+    CHAR Increment = 0;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&IopDeviceTreeLock, &OldIrql);
+    if (SourceDevice->StackSize < TargetDevice->StackSize)
+    {
+        Increment = (CHAR)(TargetDevice->StackSize - SourceDevice->StackSize);
+        if (IoGetAttachedDevice(SourceDevice)->StackSize + Increment >= 125)
+        {
+            Status = STATUS_INVALID_PARAMETER;
+        }
+        else
+        {
+            for (Device = IoGetAttachedDevice(SourceDevice);
+                 Device != SourceDevice;
+                 Device = IoGetDevObjExtension(Device)->AttachedTo)
+            {
+                ASSERT(Device != NULL);
+                Device->StackSize = (CCHAR)(Device->StackSize + Increment);
+            }
+            SourceDevice->StackSize = (CCHAR)(SourceDevice->StackSize + Increment);
+        }
+    }
+    KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
+
+    if (NT_SUCCESS(Status) && SourceDeviceStackSizeIncrement != NULL)
+        *SourceDeviceStackSizeIncrement = Increment;
+    return Status;
 }
 
 PDEVICE_OBJECT
@@ -989,6 +1077,7 @@ IoAttachDeviceToDeviceStackSafe(
 
     SourceExtension = IoGetDevObjExtension(SourceDevice);
     SourceExtension->AttachedTo = Top;
+    InterlockedOr((PLONG)&SourceExtension->ExtensionFlags, TargetExtension->ExtensionFlags & DOE_START_PENDING);
 
     SourceDevice->StackSize = (CCHAR)(Top->StackSize + 1);
     SourceDevice->AlignmentRequirement = Top->AlignmentRequirement;
@@ -1068,14 +1157,14 @@ IopReadyDeviceObjects(
     PDEVICE_OBJECT DeviceObject;
     KIRQL OldIrql;
 
-    Driver->Flags |= DRVO_INITIALIZED;
+    InterlockedOr((PLONG)&Driver->Flags, DRVO_INITIALIZED);
 
     KeAcquireSpinLock(&IopDeviceTreeLock, &OldIrql);
 
     DeviceObject = Driver->DeviceObject;
     while (DeviceObject != NULL)
     {
-        DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
+        InterlockedAnd((PLONG)&DeviceObject->Flags, ~DO_DEVICE_INITIALIZING);
         DeviceObject = DeviceObject->NextDevice;
     }
 
@@ -1093,44 +1182,33 @@ IoEnumerateDeviceObjectList(
     PDEVICE_OBJECT DeviceObject;
     ULONG Capacity;
     ULONG Count = 0;
-    ULONG Stored = 0;
     KIRQL OldIrql;
 
-    Capacity = DeviceObjectListSize / (ULONG)sizeof(PDEVICE_OBJECT);
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(DriverObject != NULL);
+    ASSERT(ActualNumberDeviceObjects != NULL);
+    Capacity = DeviceObjectList ? DeviceObjectListSize / sizeof(*DeviceObjectList) : 0;
 
     KeAcquireSpinLock(&IopDeviceTreeLock, &OldIrql);
 
     DeviceObject = DriverObject->DeviceObject;
     while (DeviceObject != NULL)
     {
-        Count++;
-
-        if (Stored < Capacity)
+        ASSERT(DeviceObject->DriverObject == DriverObject);
+        if (Count < Capacity)
         {
             ObReferenceObject(DeviceObject);
-            DeviceObjectList[Stored] = DeviceObject;
-            Stored++;
+            DeviceObjectList[Count] = DeviceObject;
         }
 
+        Count++;
         DeviceObject = DeviceObject->NextDevice;
     }
 
     KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
 
     *ActualNumberDeviceObjects = Count;
-
-    if (Count > Capacity)
-    {
-        while (Stored != 0)
-        {
-            Stored--;
-            ObDereferenceObject(DeviceObjectList[Stored]);
-        }
-
-        return STATUS_BUFFER_TOO_SMALL;
-    }
-
-    return STATUS_SUCCESS;
+    return Count > Capacity ? STATUS_BUFFER_TOO_SMALL : STATUS_SUCCESS;
 }
 
 NTSTATUS

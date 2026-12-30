@@ -42,10 +42,15 @@ class CFSDropTarget :
         DWORD m_dwDefaultEffect;
         DWORD m_AllowedEffects;
         CComPtr<IUnknown> m_site;
+        CFSDropTarget *m_nextTarget;
+        CFSDropTarget **m_previousLink;
 
         BOOL _QueryDrop (DWORD dwKeyState, LPDWORD pdwEffect);
-        HRESULT _DoDrop(IDataObject *pDataObject, DWORD dwKeyState, POINTL pt, DWORD *pdwEffect);
-        HRESULT _CopyItems(IDataObject *pDO, IShellFolder *pSFFrom, UINT cidl, LPCITEMIDLIST *apidl, BOOL bCopy);
+        HRESULT _Drop(IDataObject *data, DWORD keyState, POINTL point, DWORD *effect, bool fromClipboard);
+        HRESULT _DoDrop(IDataObject *pDataObject, DWORD dwKeyState, POINTL pt, DWORD *pdwEffect,
+                        bool fromClipboard = false);
+        HRESULT _CopyItems(IDataObject *pDO, IShellFolder *pSFFrom, UINT cidl, LPCITEMIDLIST *apidl,
+                           BOOL bCopy, bool useWorker);
         BOOL _HasFileContents(IDataObject *pDataObject);
         HRESULT _CopyFileContents(IDataObject *pDataObject);
         BOOL _GetUniqueFileName(LPCWSTR pwszBasePath, LPCWSTR pwszExt, LPWSTR pwszTarget, BOOL bShortcut);
@@ -58,6 +63,7 @@ class CFSDropTarget :
         ~CFSDropTarget();
         HRESULT Initialize(LPWSTR PathTarget);
 
+        static void SimulateClipboardPaste(IDropTarget *target, IDataObject *data, DWORD keyState);
         static UINT TrackPopupMenu(HMENU hMenu, const POINTL &pt);
 
         // IDropTarget

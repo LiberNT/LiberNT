@@ -77,9 +77,9 @@ InternalSelectEx(
         ::ReleaseDC(imcLock.get().hWnd, hDC);
 
         imcLock.get().lfFont.W = lf;
+        imcLock.get().lfFont.W.lfCharSet = GetCharsetFromLangId(LangID);
         imcLock.get().fdwInit |= INIT_LOGFONT;
     }
-    imcLock.get().lfFont.W.lfCharSet = GetCharsetFromLangId(LangID);
 
     imcLock.InitContext();
 
@@ -119,7 +119,7 @@ Inquire(
         }
         case LANGID_KOREAN: // Korean
         {
-            lpIMEInfo->fdwProperty = IME_PROP_COMPLETE_ON_UNSELECT | IME_PROP_SPECIAL_UI |
+            lpIMEInfo->fdwProperty = IME_PROP_COMPLETE_ON_UNSELECT | IME_PROP_CANDLIST_START_FROM_1 |
                                      IME_PROP_AT_CARET | IME_PROP_NEED_ALTKEY |
                                      IME_PROP_KBD_CHAR_FIRST;
             lpIMEInfo->fdwConversionCaps = IME_CMODE_FULLSHAPE | IME_CMODE_NATIVE;
@@ -132,7 +132,7 @@ Inquire(
         case LANGID_CHINESE_SIMPLIFIED: // Simplified Chinese
         case LANGID_CHINESE_TRADITIONAL: // Traditional Chinese
         {
-            lpIMEInfo->fdwProperty = IME_PROP_SPECIAL_UI | IME_PROP_AT_CARET |
+            lpIMEInfo->fdwProperty = IME_PROP_CANDLIST_START_FROM_1 | IME_PROP_AT_CARET |
                                      IME_PROP_NEED_ALTKEY | IME_PROP_KBD_CHAR_FIRST;
             lpIMEInfo->fdwConversionCaps = IME_CMODE_FULLSHAPE | IME_CMODE_NATIVE;
             lpIMEInfo->fdwSentenceCaps = SELECT_CAP_CONVERSION;
@@ -393,11 +393,7 @@ ImeProcessKey(
             pDocMgr->Release();
     }
 
-    LANGID LangID = LOWORD(::GetKeyboardLayout(0));
-    if (((pTLS->m_dwFlags2 & 1) && MsimtfIsGuidMapEnable(hIMC, NULL)) ||
-        ((lParam & (KF_ALTDOWN << 16)) &&
-         (LangID == MAKELANGID(LANG_JAPANESE, SUBLANG_DEFAULT)) &&
-         IsVKDBEKey(uVirtKey)))
+    if (((pTLS->m_dwFlags2 & 1) && MsimtfIsGuidMapEnable(hIMC, NULL)) || IsAltVKDBEKey(uVirtKey, lParam))
     {
         return FALSE;
     }
@@ -675,12 +671,11 @@ NotifyIME(
     {
         HRESULT hr = pTLS->m_pBridge->Notify(pTLS, pTLS->m_pThreadMgr, hIMC, dwAction, dwIndex, dwValue);
         if (hr == S_OK)
+            return TRUE;
+        if (hr == S_FALSE && dwAction == NI_COMPOSITIONSTR)
         {
-            if (dwAction == NI_COMPOSITIONSTR && (dwIndex == CPS_COMPLETE || dwIndex == CPS_CANCEL) &&
-                HasImmCompositionString(hIMC))
-            {
+            if (HasImmCompositionString(hIMC))
                 FinishImmCompositionString(hIMC, dwIndex == CPS_CANCEL);
-            }
             return TRUE;
         }
     }
@@ -869,12 +864,40 @@ ProcessAppDocumentKey(ITfThreadMgrEx *pThreadMgr, WPARAM wParam, LPARAM lParam)
     return SUCCEEDED(hr) && fEaten;
 }
 
+static BOOL
+ToggleOpenStatus(ITfThreadMgrEx *pThreadMgr, WPARAM wParam, LPARAM lParam)
+{
+    if (wParam != VK_KANJI || (lParam & 0x80000000) ||
+        ((lParam & (KF_ALTDOWN << 16)) && !(::GetKeyState(VK_CONTROL) & 0x8000)) ||
+        LOWORD(::GetKeyboardLayout(0)) != MAKELANGID(LANG_JAPANESE, SUBLANG_DEFAULT))
+    {
+        return FALSE;
+    }
+
+    ITfDocumentMgr *pDocMgr = NULL;
+    if (FAILED(pThreadMgr->GetFocus(&pDocMgr)) || !pDocMgr)
+        return FALSE;
+    BOOL fOwn = CicBridge::IsOwnDim(pDocMgr);
+    pDocMgr->Release();
+    if (!fOwn)
+        return FALSE;
+
+    HWND hWnd = ::GetFocus();
+    HIMC hIMC = ::ImmGetContext(hWnd);
+    if (!hIMC)
+        return FALSE;
+    ::ImmSetOpenStatus(hIMC, !::ImmGetOpenStatus(hIMC));
+    ::ImmReleaseContext(hWnd, hIMC);
+    return TRUE;
+}
+
 static LRESULT CALLBACK
 KeyboardHookProc(INT nCode, WPARAM wParam, LPARAM lParam)
 {
     TLS *pTLS = TLS::PeekTLS();
     if (nCode == HC_ACTION && pTLS && pTLS->m_pBridge && pTLS->m_pThreadMgr &&
-        ProcessAppDocumentKey(pTLS->m_pThreadMgr, wParam, lParam))
+        (ToggleOpenStatus(pTLS->m_pThreadMgr, wParam, lParam) ||
+         ProcessAppDocumentKey(pTLS->m_pThreadMgr, wParam, lParam)))
     {
         return 1;
     }
@@ -1027,7 +1050,7 @@ CtfImeProcessCicHotkey(
     TRACE("(%p, %u, %p)\n", hIMC, vKey, lParam);
 
     TLS *pTLS = TLS::GetTLS();
-    if (!pTLS)
+    if (!pTLS || !IsAltVKDBEKey(vKey, lParam))
         return S_OK;
 
     HRESULT hr = S_OK;

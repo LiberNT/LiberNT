@@ -218,6 +218,8 @@ BtrfsDispatchFileSystemControl(
                 Status = STATUS_INVALID_DEVICE_REQUEST;
             else
                 Status = BtrfsMountVolume(Stack->Parameters.MountVolume.DeviceObject, Stack->Parameters.MountVolume.Vpb);
+            if (NT_SUCCESS(Status))
+                ObDereferenceObject(Stack->Parameters.MountVolume.DeviceObject);
             break;
 
         case IRP_MN_VERIFY_VOLUME:

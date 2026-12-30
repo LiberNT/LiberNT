@@ -560,6 +560,7 @@
 564 stub -noname SHGetPrivateProfileSectionNames
 565 stub -noname SHGetPrivateProfileString
 566 stub -noname SHGetPrivateProfileStruct
+568 stdcall IStream_Copy(ptr ptr long) shcore.IStream_Copy
 
 571 stdcall -noname -version=0x600+ SHInvokeCommandWithFlagsAndSite(ptr ptr ptr ptr long str)
 

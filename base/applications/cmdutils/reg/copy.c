@@ -256,7 +256,14 @@ int reg_copy(int argc, WCHAR *argvW[])
 
     src.path = src.subkey;
 
+#ifdef __LIBERNT__
+    if (run_copy(&src, &dest, sam, recurse, force))
+        return 1;
+    output_message(STRING_SUCCESS);
+    return 0;
+#else
     return run_copy(&src, &dest, sam, recurse, force);
+#endif
 
 invalid:
     output_message(STRING_INVALID_SYNTAX);

@@ -114,7 +114,7 @@ START_TEST(CallWndProcHookThread)
     ok(HookPosChanged >= 1, "the hook saw %ld WM_WINDOWPOSCHANGED after a cross-thread resize\n", HookPosChanged);
 
     Result = SendMessageW(Owner.Window, HOOK_TEST_MESSAGE, 1, 2);
-    ok(Result == 0, "SendMessageW returned %Id\n", Result);
+    ok(Result == 0, "SendMessageW returned %Id\n", (ptrdiff_t)Result);
     ok(HookTestMessage == 1, "the hook saw the sent message %ld times\n", HookTestMessage);
     ok(HookCalls >= 2, "the hook ran %ld times\n", HookCalls);
     ok(HookWrongThread == 0, "the hook ran %ld times outside the owner thread\n", HookWrongThread);

@@ -454,6 +454,12 @@ NwifiDispatchNotification(const NWIFI_NOTIFICATION *pNotif)
         case NwifiNotifyScanComplete:
             if (iface != NULL)
             {
+                if (pNotif->StatusCode != 0)
+                {
+                    WlanSvcIndicateScanFailure(iface, NwifiReasonFromStatus(pNotif->StatusCode));
+                    break;
+                }
+
                 /* Snapshot the driver identity; iface may be freed while the
                  * service lock is dropped for the blocking IOCTL. */
                 interfaceGuid = iface->InterfaceGuid;
@@ -470,12 +476,17 @@ NwifiDispatchNotification(const NWIFI_NOTIFICATION *pNotif)
                 iface = WlanSvcFindInterface(&interfaceGuid);
                 if (iface != NULL && iface->NwifiIndex == interfaceIndex && iface->UpperLuid == upperLuid && memcmp(&iface->MacAddress, &macAddress, sizeof(macAddress)) == 0)
                 {
-                    if (dwResult == ERROR_SUCCESS && bssList != NULL)
-                        WlanSvcApplyBssCache(iface, bssList);
-                    WlanSvcIndicateAcm(iface, wlan_notification_acm_scan_complete);
-                    WlanSvcSeedLinkState(iface);
-                    if (!iface->Connected)
-                        WlanSvcTryAutoConnect(iface);
+                    if (dwResult == ERROR_SUCCESS)
+                        dwResult = WlanSvcApplyBssCache(iface, bssList);
+                    if (dwResult == ERROR_SUCCESS)
+                    {
+                        WlanSvcIndicateAcm(iface, wlan_notification_acm_scan_complete);
+                        WlanSvcSeedLinkState(iface);
+                        if (!iface->Connected)
+                            WlanSvcTryAutoConnect(iface);
+                    }
+                    else
+                        WlanSvcIndicateScanFailure(iface, WLAN_REASON_CODE_UNKNOWN);
                 }
 
                 if (bssList != NULL)
@@ -489,15 +500,20 @@ NwifiDispatchNotification(const NWIFI_NOTIFICATION *pNotif)
                 PWLANSVC_PROFILE profile = (iface->ConnectedProfile[0] != L'\0')
                                                ? WlanSvcFindProfile(iface, iface->ConnectedProfile)
                                                : NULL;
+                BOOL requested = iface->ConnectPending;
 
+                iface->ConnectPending = FALSE;
                 WlanSvcUpdateLinkState(iface);
                 if (profile != NULL && pNotif->StatusCode == NWIFI_STATUS_PSK_MISMATCH)
                     profile->KeyRejected = TRUE;
                 else if (profile != NULL && pNotif->StatusCode == 0 /* NDIS_STATUS_SUCCESS */)
                     profile->KeyRejected = FALSE;
                 if (pNotif->StatusCode == 0 /* NDIS_STATUS_SUCCESS */ &&
-                    iface->Connected)
+                    (iface->Connected || requested))
                 {
+                    /* The link may already be gone again; its loss is reported by the indications queued after this one */
+                    iface->Connected = TRUE;
+                    iface->State = wlan_interface_state_connected;
                     WlanSvcIndicateMsm(iface, WLANSVC_NOTIFICATION_MSM_CONNECTED, WLAN_REASON_CODE_SUCCESS);
                     WlanSvcIndicateConnection(iface,
                         wlan_notification_acm_connection_complete,

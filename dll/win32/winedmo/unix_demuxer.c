@@ -141,13 +141,21 @@ NTSTATUS demuxer_create( void *arg )
     BOOL needs_find_stream_info = FALSE;
     const AVInputFormat *format;
     struct demuxer *demuxer;
+#ifdef __LIBERNT__
+    struct winedmo_stream *input;
+#endif
     int i, ret;
 
     TRACE( "context %p, url %s, mime %s\n", params->context, debugstr_a(params->url), debugstr_a(params->mime_type) );
 
     if (!(demuxer = calloc( 1, sizeof(*demuxer) ))) return STATUS_NO_MEMORY;
     if (!(demuxer->ctx = avformat_alloc_context())) goto failed;
+#ifdef __LIBERNT__
+    input = (struct winedmo_stream *)(UINT_PTR)params->context->stream;
+    if (!(demuxer->ctx->pb = avio_alloc_context( NULL, 0, 0, params->context, unix_read_callback, NULL, input->p_seek ? unix_seek_callback : NULL ))) goto failed;
+#else
     if (!(demuxer->ctx->pb = avio_alloc_context( NULL, 0, 0, params->context, unix_read_callback, NULL, unix_seek_callback ))) goto failed;
+#endif
 
     if ((ret = avformat_open_input( &demuxer->ctx, NULL, NULL, NULL )) < 0)
     {
@@ -211,14 +219,14 @@ NTSTATUS demuxer_create( void *arg )
     return STATUS_SUCCESS;
 
 failed:
+    for (i = 0; demuxer->streams && i < demuxer->ctx->nb_streams; i++)
+        av_bsf_free( &demuxer->streams[i].filter );
+    free( demuxer->streams );
     if (demuxer->ctx)
     {
         avio_context_free( &demuxer->ctx->pb );
         avformat_free_context( demuxer->ctx );
     }
-    for (i = 0; demuxer->streams && i < demuxer->ctx->nb_streams; i++)
-        av_bsf_free( &demuxer->streams[i].filter );
-    free( demuxer->streams );
     free( demuxer );
     return STATUS_UNSUCCESSFUL;
 }
@@ -231,12 +239,12 @@ NTSTATUS demuxer_destroy( void *arg )
 
     TRACE( "demuxer %p\n", demuxer );
 
-    params->context = demuxer->ctx->pb->opaque;
-    avio_context_free( &demuxer->ctx->pb );
-    avformat_free_context( demuxer->ctx );
     for (i = 0; i < demuxer->ctx->nb_streams; i++)
         av_bsf_free( &demuxer->streams[i].filter );
     free( demuxer->streams );
+    params->context = demuxer->ctx->pb->opaque;
+    avio_context_free( &demuxer->ctx->pb );
+    avformat_free_context( demuxer->ctx );
     free( demuxer );
 
     return STATUS_SUCCESS;

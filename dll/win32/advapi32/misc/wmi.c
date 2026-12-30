@@ -186,7 +186,7 @@ WmiOpenBlock(
     Device = WmipGetDevice();
     if (Device == INVALID_HANDLE_VALUE)
         return GetLastError();
-    _snwprintf(Name, ARRAYSIZE(Name), L"\\WmiGuid\\%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X",
+    _snwprintf(Name, ARRAYSIZE(Name), L"%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X",
              Guid->Data1, Guid->Data2, Guid->Data3, Guid->Data4[0], Guid->Data4[1], Guid->Data4[2],
              Guid->Data4[3], Guid->Data4[4], Guid->Data4[5], Guid->Data4[6], Guid->Data4[7]);
     RtlInitUnicodeString(&ObjectName, Name);
@@ -409,4 +409,48 @@ WmiExecuteMethodA(
                               OutputBufferSize, OutputBuffer);
     HeapFree(GetProcessHeap(), 0, Name);
     return Error;
+}
+
+ULONG
+WMIAPI
+WmiDevInstToInstanceNameW(
+    _Out_writes_opt_(InstanceNameLength) PWSTR InstanceName,
+    _In_ ULONG InstanceNameLength,
+    _In_ PWSTR DevInst,
+    _In_ ULONG InstanceIndex)
+{
+    WCHAR Suffix[16];
+    ULONG Needed;
+    int SuffixLength;
+
+    SuffixLength = _snwprintf(Suffix, ARRAYSIZE(Suffix), L"_%d", (int)InstanceIndex);
+    Needed = (ULONG)wcslen(DevInst) + (ULONG)SuffixLength + 1;
+    if (InstanceName && InstanceNameLength >= Needed)
+    {
+        wcscpy(InstanceName, DevInst);
+        wcscat(InstanceName, Suffix);
+    }
+    return Needed;
+}
+
+ULONG
+WMIAPI
+WmiDevInstToInstanceNameA(
+    _Out_writes_opt_(InstanceNameLength) PSTR InstanceName,
+    _In_ ULONG InstanceNameLength,
+    _In_ PSTR DevInst,
+    _In_ ULONG InstanceIndex)
+{
+    CHAR Suffix[16];
+    ULONG Needed;
+    int SuffixLength;
+
+    SuffixLength = _snprintf(Suffix, ARRAYSIZE(Suffix), "_%d", (int)InstanceIndex);
+    Needed = (ULONG)strlen(DevInst) + (ULONG)SuffixLength + 1;
+    if (InstanceName && InstanceNameLength >= Needed)
+    {
+        strcpy(InstanceName, DevInst);
+        strcat(InstanceName, Suffix);
+    }
+    return Needed;
 }

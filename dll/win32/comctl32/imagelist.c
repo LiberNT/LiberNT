@@ -3810,8 +3810,24 @@ static HRESULT WINAPI ImageListImpl_PreloadImages(IImageList2 *iface, IMAGELISTD
 
 static HRESULT WINAPI ImageListImpl_GetStatistics(IImageList2 *iface, IMAGELISTSTATS *stats)
 {
-    FIXME("(%p)->(%p): stub\n", iface, stats);
-    return E_NOTIMPL;
+    HIMAGELIST himl = impl_from_IImageList2(iface);
+    BITMAP bitmap;
+    INT allocated = 0;
+
+    TRACE("(%p)->(%p)\n", iface, stats);
+
+    if (!stats || stats->cbSize != sizeof(*stats)) return E_INVALIDARG;
+    if (himl->hbmImage && himl->cx > 0 && himl->cy > 0)
+    {
+        if (GetObjectW(himl->hbmImage, sizeof(bitmap), &bitmap) != sizeof(bitmap))
+            return E_FAIL;
+        allocated = (bitmap.bmWidth / himl->cx) * (bitmap.bmHeight / himl->cy);
+    }
+
+    stats->cAlloc = allocated;
+    stats->cUsed = himl->cCurImage;
+    stats->cStandby = 0;
+    return S_OK;
 }
 
 static HRESULT WINAPI ImageListImpl_Initialize(IImageList2 *iface, INT cx, INT cy, UINT flags, INT initial, INT grow)

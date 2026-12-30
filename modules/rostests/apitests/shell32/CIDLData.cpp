@@ -233,6 +233,8 @@ static void TestDefaultFormat(PCIDLIST_ABSOLUTE pidlFolder, UINT cidl, PCUIDLIST
             {
                 PVOID pData = GlobalLock(medium.hGlobal);
                 SIZE_T Size = GlobalSize(medium.hGlobal);
+                ok(pData == (PVOID)medium.hGlobal, "0x%x (%s): the handle %p is not the address %p\n",
+                   Expected[Count], szExpected, medium.hGlobal, pData);
                 TestFormats[Count](pData, Size, ExpectRoot, ExpectItem1, ExpectItem2);
                 GlobalUnlock(medium.hGlobal);
             }
@@ -356,6 +358,7 @@ static void TestSetAndGetExtraFormat(PCIDLIST_ABSOLUTE pidlFolder, UINT cidl, PC
         ok_size_t(size, sizeof(DWORD));
 
         data = (PDWORD)GlobalLock(medium2.hGlobal);
+        ok(data == (PDWORD)medium2.hGlobal, "The handle %p is not the address %p\n", medium2.hGlobal, data);
         if (data)
             ok_int(*data, 12345);
         else
@@ -363,11 +366,20 @@ static void TestSetAndGetExtraFormat(PCIDLIST_ABSOLUTE pidlFolder, UINT cidl, PC
         GlobalUnlock(medium2.hGlobal);
 
         HGLOBAL backup = medium2.hGlobal;
+        BOOL bFixed = data == (PDWORD)backup;
         ReleaseStgMedium(&medium2);
 
-        flags = GlobalFlags(backup);
-        size = GlobalSize(backup);
-        if (g_WinVersion < _WIN32_WINNT_VISTA)
+        /* The handle of a fixed block is a heap address and may not be used once it is freed */
+        if (!bFixed)
+        {
+            flags = GlobalFlags(backup);
+            size = GlobalSize(backup);
+        }
+        if (bFixed)
+        {
+            trace("The block was fixed\n");
+        }
+        else if (g_WinVersion < _WIN32_WINNT_VISTA)
         {
             /* Same object! just the pUnkForRelease was set, so original hGlobal is still valid */
             ok_hex(flags, 0);

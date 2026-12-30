@@ -136,12 +136,14 @@ AweExhaustion(void)
     CHECK(NT_SUCCESS(MiAweAllocatePages(&Space, &Count, &Page)));
     while ((Frame = MiPfnAllocatePage(&World.System.Pfn, TEST_ANY_FRAME)) != MI_FRAME_INVALID)
         Held[HeldCount++] = Frame;
-    for (Count = 0; Count < 2; Count++)
+    for (Count = 0; Count < MiArchDescribe()->PagingLevels - 2U; Count++)
         MiPfnShareDecrement(&World.System.Pfn, Held[--HeldCount], TRUE);
     Available = MiPfnAvailablePages(&World.System.Pfn);
     CHECK(MiAweMapPages(&Space, Base, NULL, 1, &Page) == STATUS_NO_MEMORY);
     CHECK(Space.PageTablePages == 0 && MiPfnAvailablePages(&World.System.Pfn) == Available);
     CHECK(MiPtCheck(&Space) == 0 && Space.AwePages == 1);
+    for (; Count < 2; Count++)
+        MiPfnShareDecrement(&World.System.Pfn, Held[--HeldCount], TRUE);
     Count = 4;
     CHECK(NT_SUCCESS(MiAweAllocatePages(&Space, &Count, Extra)) && Count == 2);
     CHECK(Space.AwePages == 3 && Space.CommittedPages == 0);
@@ -151,6 +153,7 @@ AweExhaustion(void)
     CHECK(NT_SUCCESS(MiAweMapPages(&Space, Base, NULL, 1, &Page)));
     {
         ULONG64 Other = Base + (1ULL << 30), Addresses[2], TablePages;
+        ULONG Spare;
         NTSTATUS Status;
 
         Size = PAGE_SIZE;
@@ -161,7 +164,8 @@ AweExhaustion(void)
         CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base, 0xD3D3)));
         while ((Frame = MiPfnAllocatePage(&World.System.Pfn, TEST_ANY_FRAME)) != MI_FRAME_INVALID)
             Held[HeldCount++] = Frame;
-        MiPfnShareDecrement(&World.System.Pfn, Held[--HeldCount], TRUE);
+        for (Spare = 1; Spare < TestNewTables(Base, Other); Spare++)
+            MiPfnShareDecrement(&World.System.Pfn, Held[--HeldCount], TRUE);
         Available = MiPfnAvailablePages(&World.System.Pfn);
         TablePages = Space.PageTablePages;
         Addresses[0] = Base;

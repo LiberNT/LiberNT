@@ -280,7 +280,8 @@ RegReadUserSetting(
         if (pInfo->Type == ulType)
         {
             /* Copy the contents to the caller */
-            RtlCopyMemory(pvData, pInfo->Data, cbDataSize);
+            ASSERT(pInfo->DataLength <= cbDataSize);
+            RtlCopyMemory(pvData, pInfo->Data, min(pInfo->DataLength, cbDataSize));
         }
     }
 

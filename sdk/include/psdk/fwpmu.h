@@ -83,6 +83,36 @@ FwpmProviderDeleteByKey0(
 
 DWORD
 WINAPI
+FwpmProviderGetByKey0(
+    _In_ HANDLE engineHandle,
+    _In_ const GUID *key,
+    _Outptr_ FWPM_PROVIDER0 **provider);
+
+#if (NTDDI_VERSION >= NTDDI_WIN8)
+DWORD
+WINAPI
+FwpmProviderContextAdd2(
+    _In_ HANDLE engineHandle,
+    _In_ const FWPM_PROVIDER_CONTEXT2 *providerContext,
+    _In_opt_ PSECURITY_DESCRIPTOR sd,
+    _Out_opt_ UINT64 *id);
+
+DWORD
+WINAPI
+FwpmProviderContextGetByKey2(
+    _In_ HANDLE engineHandle,
+    _In_ const GUID *key,
+    _Outptr_ FWPM_PROVIDER_CONTEXT2 **providerContext);
+#endif
+
+DWORD
+WINAPI
+FwpmProviderContextDeleteByKey0(
+    _In_ HANDLE engineHandle,
+    _In_ const GUID *key);
+
+DWORD
+WINAPI
 FwpmSubLayerAdd0(
     _In_ HANDLE engineHandle,
     _In_ const FWPM_SUBLAYER0 *subLayer,
@@ -140,6 +170,42 @@ WINAPI
 FwpmFilterDeleteByKey0(
     _In_ HANDLE engineHandle,
     _In_ const GUID *key);
+
+DWORD
+WINAPI
+FwpmFilterGetById0(
+    _In_ HANDLE engineHandle,
+    _In_ UINT64 id,
+    _Outptr_ FWPM_FILTER0 **filter);
+
+DWORD
+WINAPI
+FwpmFilterGetByKey0(
+    _In_ HANDLE engineHandle,
+    _In_ const GUID *key,
+    _Outptr_ FWPM_FILTER0 **filter);
+
+DWORD
+WINAPI
+FwpmFilterCreateEnumHandle0(
+    _In_ HANDLE engineHandle,
+    _In_opt_ const FWPM_FILTER_ENUM_TEMPLATE0 *enumTemplate,
+    _Out_ HANDLE *enumHandle);
+
+DWORD
+WINAPI
+FwpmFilterEnum0(
+    _In_ HANDLE engineHandle,
+    _In_ HANDLE enumHandle,
+    _In_ UINT32 numEntriesRequested,
+    _Outptr_result_buffer_(*numEntriesReturned) FWPM_FILTER0 ***entries,
+    _Out_ UINT32 *numEntriesReturned);
+
+DWORD
+WINAPI
+FwpmFilterDestroyEnumHandle0(
+    _In_ HANDLE engineHandle,
+    _Inout_ HANDLE enumHandle);
 
 DWORD
 WINAPI
