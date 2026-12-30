@@ -141,10 +141,12 @@ BasepSeekFile(HANDLE File, LARGE_INTEGER Delta, DWORD Method, BOOL Narrow, PLARG
     Position.CurrentByteOffset.QuadPart = (LONGLONG)Offset;
     Status = NtSetInformationFile(File, &Io, &Position, sizeof(Position), FilePositionInformation);
     if (!BasepMetadataResult(Status))
+    {
+        Result->QuadPart = -1;
         return FALSE;
+    }
     ASSERT(!Narrow || Position.CurrentByteOffset.HighPart == 0);
-    if (Result)
-        *Result = Position.CurrentByteOffset;
+    *Result = Position.CurrentByteOffset;
     return TRUE;
 }
 
@@ -152,7 +154,13 @@ BOOL
 WINAPI
 SetFilePointerEx(HANDLE File, LARGE_INTEGER Delta, PLARGE_INTEGER Result, DWORD Method)
 {
-    return BasepSeekFile(File, Delta, Method, FALSE, Result);
+    LARGE_INTEGER Position;
+
+    if (!BasepSeekFile(File, Delta, Method, FALSE, &Position))
+        return FALSE;
+    if (Result)
+        *Result = Position;
+    return TRUE;
 }
 
 DWORD
@@ -160,15 +168,18 @@ WINAPI
 SetFilePointer(HANDLE File, LONG Low, PLONG High, DWORD Method)
 {
     LARGE_INTEGER Delta, Result;
+    BOOL Succeeded;
 
     Delta.QuadPart = Low;
     if (High)
         Delta.HighPart = *High;
-    if (!BasepSeekFile(File, Delta, Method, High == NULL, &Result))
-        return INVALID_SET_FILE_POINTER;
-
+    Result = Delta;
+    Succeeded = BasepSeekFile(File, Delta, Method, High == NULL, &Result);
     if (High)
         *High = Result.HighPart;
+    if (!Succeeded)
+        return INVALID_SET_FILE_POINTER;
+
     if (Result.LowPart == INVALID_SET_FILE_POINTER)
         SetLastError(ERROR_SUCCESS);
     return Result.LowPart;

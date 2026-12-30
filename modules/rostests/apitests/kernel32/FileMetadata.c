@@ -12,7 +12,7 @@ TestPositions(HANDLE File)
 {
     LARGE_INTEGER Delta, Position;
     LONG High;
-    DWORD Low, Error;
+    DWORD Low, Error, Method;
 
     High = 0;
     SetLastError(42);
@@ -42,6 +42,19 @@ TestPositions(HANDLE File)
     ok_eq_ulong(Low, INVALID_SET_FILE_POINTER);
     ok_eq_ulong(Error, ERROR_INVALID_PARAMETER);
     ok_eq_long(High, 5);
+
+    /* Only a position that could not be set replaces the high part */
+    for (Method = FILE_BEGIN; Method <= FILE_END; Method++)
+    {
+        High = 1;
+        Low = SetFilePointer(INVALID_HANDLE_VALUE, 0, &High, Method);
+        Error = GetLastError();
+        ok_eq_ulong(Low, INVALID_SET_FILE_POINTER);
+        ok_eq_ulong(Error, ERROR_INVALID_HANDLE);
+        ok_eq_long(High, (Method == FILE_BEGIN) ? -1L : 1L);
+        ok(!SetFilePointerEx(INVALID_HANDLE_VALUE, Delta, &Position, Method), "Seek without a file succeeded\n");
+        ok_eq_longlong(Position.QuadPart, 42);
+    }
 
     Delta.QuadPart = MAXLONGLONG;
     ok(SetFilePointerEx(File, Delta, NULL, FILE_BEGIN), "Cannot seek to final offset\n");
