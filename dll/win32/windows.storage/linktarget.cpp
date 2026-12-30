@@ -200,17 +200,16 @@ BOOL CShellLink::GetRelativeTarget(PWSTR Path)
     return PathCombineW(Path, Folder, m_RelativePath) != NULL;
 }
 
-/* Works out how the target is reached from a file */
+/* Works out how the target is reached from a file. The path that was read stays as long as no other one is known */
 void CShellLink::UpdateRelativePath(PCWSTR Source)
 {
     WCHAR Target[MAX_PATH], Relative[MAX_PATH];
 
+    if (!m_Target || !SHGetPathFromIDListW(m_Target, Target) || !*Target)
+        return;
     m_RelativePath.Free();
-    if (m_Target && wcslen(Source) < MAX_PATH && SHGetPathFromIDListW(m_Target, Target) && *Target &&
-        PathRelativePathToW(Relative, Source, 0, Target, m_Header.dwFileAttributes))
-    {
+    if (wcslen(Source) < MAX_PATH && PathRelativePathToW(Relative, Source, 0, Target, m_Header.dwFileAttributes))
         SHStrDupW(Relative, &m_RelativePath);
-    }
 }
 
 /* Takes "::{component}:descriptor::" apart, a product may follow. S_FALSE means that it is no such string */

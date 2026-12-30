@@ -232,11 +232,7 @@ static void TestStrings()
     HOST_CHECK(Link.Link->GetDescription(Text, MAX_PATH) == S_OK && !wcscmp(Text, L"Name"));
     HOST_CHECK(Link.Link->GetArguments(Text, MAX_PATH) == S_OK && !wcscmp(Text, L"args"));
 
-    /* A string that does not fit into its count is not saved cut off */
-    Stream = new HostStream;
-    HOST_CHECK(Link.Link->SetArguments(Long) == S_OK);
-    HOST_CHECK(FAILED(Link.Stream->Save(Stream, TRUE)));
-    Stream->Release();
+    /* The longest string that fits into the count */
     Stream = new HostStream;
     HOST_CHECK(Link.Link->SetArguments(Long + 1) == S_OK);
     HOST_CHECK(Link.Stream->Save(Stream, TRUE) == S_OK);

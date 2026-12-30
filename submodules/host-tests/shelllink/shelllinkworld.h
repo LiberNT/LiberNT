@@ -152,7 +152,19 @@ public:
         return S_OK;
     }
     STDMETHODIMP SetSize(ULARGE_INTEGER NewSize) override { return E_NOTIMPL; }
-    STDMETHODIMP CopyTo(IStream *, ULARGE_INTEGER, ULARGE_INTEGER *, ULARGE_INTEGER *) override { return E_NOTIMPL; }
+    STDMETHODIMP CopyTo(IStream *Target, ULARGE_INTEGER Count, ULARGE_INTEGER *Read, ULARGE_INTEGER *Written) override
+    {
+        const ULONG Part = (ULONG)min(Count.QuadPart, (ULONGLONG)(Size - Position));
+        ULONG Done = 0;
+        HRESULT hr = Target->Write(Data + Position, Part, &Done);
+
+        Position += Part;
+        if (Read)
+            Read->QuadPart = Part;
+        if (Written)
+            Written->QuadPart = Done;
+        return hr;
+    }
     STDMETHODIMP Commit(DWORD Flags) override
     {
         if (File)
@@ -432,7 +444,8 @@ WINBASEAPI LPVOID WINAPI HeapAlloc(HANDLE Heap, DWORD Flags, SIZE_T Size)
 WINBASEAPI LPVOID WINAPI HeapReAlloc(HANDLE Heap, DWORD Flags, LPVOID Memory, SIZE_T Size) { return realloc(Memory, Size); }
 WINBASEAPI BOOL WINAPI HeapFree(HANDLE Heap, DWORD Flags, LPVOID Memory) { free(Memory); return TRUE; }
 LPVOID WINAPI CoTaskMemAlloc(SIZE_T Size) { return malloc(Size); }
-LPVOID WINAPI CoTaskMemRealloc(LPVOID Memory, SIZE_T Size) { return realloc(Memory, Size); }
+static BOOL HostNoMemory;
+LPVOID WINAPI CoTaskMemRealloc(LPVOID Memory, SIZE_T Size) { return HostNoMemory ? NULL : realloc(Memory, Size); }
 VOID WINAPI CoTaskMemFree(LPVOID Memory) { free(Memory); }
 LPVOID WINAPI SHAlloc(SIZE_T Size) { return malloc(Size); }
 VOID WINAPI SHFree(LPVOID Memory) { free(Memory); }
@@ -565,6 +578,12 @@ LPWSTR WINAPI lstrcpynW(LPWSTR Target, LPCWSTR Source, int Count)
 }
 HRESULT WINAPI SHLoadIndirectString(LPCWSTR Source, LPWSTR Target, UINT Count, void **Reserved)
 {
+    /* No module of the tests has a string */
+    if (Source[0] == L'@')
+    {
+        Target[0] = 0;
+        return E_FAIL;
+    }
     StringCchCopyW(Target, Count, Source);
     return S_OK;
 }
@@ -745,17 +764,23 @@ BOOL WINAPI PathRelativePathToW(LPWSTR Target, LPCWSTR From, DWORD FromAttribute
     wcscpy(Target, Text);
     return TRUE;
 }
+BOOL WINAPI PathFileExistsW(LPCWSTR Path);
 int WINAPI PathResolveW(LPWSTR Path, LPCWSTR *Folders, UINT Flags)
 {
+    static const PCWSTR System[] = { L"C:\\Windows\\System32", NULL };
+    const PCWSTR *const Lists[] = { Folders, System };
     WCHAR Text[2 * MAX_PATH];
 
-    if (PathIsFileSpecW(Path) && *Path)
+    for (UINT i = 0; i < _countof(Lists) && *Path && PathIsFileSpecW(Path); i++)
     {
-        _snwprintf(Text, _countof(Text), L"C:\\Windows\\System32\\%s%s", Path, wcschr(Path, L'.') ? L"" : L".exe");
-        if (HostFind(Text))
-            wcscpy(Path, Text);
+        for (UINT k = 0; Lists[i] && Lists[i][k] && PathIsFileSpecW(Path); k++)
+        {
+            _snwprintf(Text, _countof(Text), L"%s\\%s%s", Lists[i][k], Path, wcschr(Path, L'.') ? L"" : L".exe");
+            if (HostFind(Text))
+                wcscpy(Path, Text);
+        }
     }
-    return TRUE;
+    return !(Flags & PRF_VERIFYEXISTS) || PathFileExistsW(Path);
 }
 WINBASEAPI DWORD WINAPI GetFullPathNameW(LPCWSTR Path, DWORD Count, LPWSTR Target, LPWSTR *Name)
 {
@@ -815,7 +840,7 @@ WINBASEAPI BOOL WINAPI FindClose(HANDLE Handle) { return TRUE; }
 BOOL WINAPI PathFileExistsW(LPCWSTR Path) { return HostFind(Path) && !HostFind(Path)->Error; }
 BOOL WINAPI PathIsDirectoryW(LPCWSTR Path) { return PathFileExistsW(Path) && (HostFind(Path)->Attributes & FILE_ATTRIBUTE_DIRECTORY); }
 WINBASEAPI BOOL WINAPI DeleteFileW(LPCWSTR Path) { HostRemove(Path); return TRUE; }
-WINBASEAPI UINT WINAPI GetDriveTypeW(LPCWSTR Root) { return DRIVE_FIXED; }
+WINBASEAPI UINT WINAPI GetDriveTypeW(LPCWSTR Root) { return Root && Root[0] == L'A' ? DRIVE_REMOVABLE : DRIVE_FIXED; }
 WINBASEAPI BOOL WINAPI GetVolumeInformationW(LPCWSTR Root, LPWSTR Label, DWORD Count, LPDWORD Serial, LPDWORD Longest,
                                              LPDWORD Flags, LPWSTR System, DWORD SystemCount)
 {
