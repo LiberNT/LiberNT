@@ -18,7 +18,13 @@ include_directories(
     ${REACTOS_SOURCE_DIR}/sdk/include/libernt/subsys
     ${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/symcrypt/inc)
 
+# The other architectures unwind the stack in the shared runtime library
+if(ARCH MATCHES "^(i386|arm|arm64)$")
+    set(FRAME_CHAIN_SOURCE rtl/framechain.c)
+endif()
+
 add_library(rtl_um OBJECT
+    ${FRAME_CHAIN_SOURCE}
     rtl/libsupp.c
     rtl/tokenmembership.c
     rtl/tracememory.c

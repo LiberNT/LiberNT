@@ -65,7 +65,8 @@ list(APPEND SOURCE
     runencode.c
     processenv.c
     error.c
-    exception.c
+    raiseexception.c
+    unhandledfilter.c
     fls.c
     orderedtable.c
     hashtable.c
