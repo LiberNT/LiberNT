@@ -629,3 +629,126 @@ START_TEST(CShellLinkExecuteProcessHandle)
 
     CoUninitialize();
 }
+
+static void CheckLinkExecution(PCWSTR LinkFile, PCSTR Name, ULONG Mask, PCWSTR ClassName, HKEY ClassKey, DWORD Expected)
+{
+    SHELLEXECUTEINFOW Info = { sizeof(Info) };
+    DWORD ExitCode = 0;
+
+    Info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI | Mask;
+    Info.lpFile = LinkFile;
+    Info.lpClass = ClassName;
+    Info.hkeyClass = ClassKey;
+    Info.nShow = SW_HIDE;
+    ok(ShellExecuteExW(&Info), "%s: ShellExecuteExW failed: %lu\n", Name, GetLastError());
+    ok(Info.hProcess != NULL, "%s: no process handle\n", Name);
+    if (!Info.hProcess)
+        return;
+    ok_long(WaitForSingleObject(Info.hProcess, INFINITE), WAIT_OBJECT_0);
+    ok(GetExitCodeProcess(Info.hProcess, &ExitCode), "%s: GetExitCodeProcess failed: %lu\n", Name, GetLastError());
+    ok(ExitCode == Expected, "%s: exit code %lu, expected %lu\n", Name, ExitCode, Expected);
+    CloseHandle(Info.hProcess);
+}
+
+static void CheckNoCommand(PCWSTR LinkFile, PCSTR Name, ULONG Mask, PCWSTR ClassName, HKEY ClassKey)
+{
+    SHELLEXECUTEINFOW Info = { sizeof(Info) };
+
+    Info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI | Mask;
+    Info.lpFile = LinkFile;
+    Info.lpClass = ClassName;
+    Info.hkeyClass = ClassKey;
+    Info.nShow = SW_HIDE;
+    SetLastError(0xdeadbeef);
+    ok(!ShellExecuteExW(&Info), "%s: ShellExecuteExW succeeded\n", Name);
+    ok(GetLastError() == ERROR_NO_ASSOCIATION, "%s: error %lu\n", Name, GetLastError());
+    ok(Info.hInstApp == (HINSTANCE)SE_ERR_NOASSOC, "%s: hInstApp %p\n", Name, Info.hInstApp);
+    ok(Info.hProcess == NULL, "%s: got a process handle\n", Name);
+    if (Info.hProcess)
+        CloseHandle(Info.hProcess);
+}
+
+/* Another run may use the same names, so only a directory and a key that this run created belong to it */
+static BOOL CreateOwnDirectory(PCWSTR Parent, PWSTR Directory)
+{
+    for (UINT i = 0; i < 1000; i++)
+    {
+        wsprintfW(Directory, L"%sCShellLinkExecuteClass%u", Parent, i);
+        if (CreateDirectoryW(Directory, NULL))
+            return TRUE;
+        if (GetLastError() != ERROR_ALREADY_EXISTS)
+            return FALSE;
+    }
+    return FALSE;
+}
+
+static HKEY CreateOwnClass(PWSTR ClassName, PWSTR ClassPath)
+{
+    for (UINT i = 0; i < 1000; i++)
+    {
+        DWORD Disposition;
+        HKEY Key;
+
+        wsprintfW(ClassName, L"CShellLinkExecuteClass%u", i);
+        wsprintfW(ClassPath, L"Software\\Classes\\%s", ClassName);
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, ClassPath, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Key, &Disposition))
+            return NULL;
+        if (Disposition == REG_CREATED_NEW_KEY)
+            return Key;
+        RegCloseKey(Key);
+    }
+    return NULL;
+}
+
+START_TEST(CShellLinkExecuteClass)
+{
+    WCHAR ClassName[64], ClassPath[96];
+    WCHAR Parent[MAX_PATH], LongParent[MAX_PATH], Directory[MAX_PATH], LinkFile[MAX_PATH];
+    WCHAR ComSpec[MAX_PATH], Command[MAX_PATH * 3];
+    BOOL OwnDirectory;
+    CComPtr<IShellLinkW> Link;
+    CComPtr<IPersistFile> File;
+    HKEY Key, LinkKey = NULL;
+
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    GetEnvironmentVariableW(L"ComSpec", ComSpec, _countof(ComSpec));
+    GetTempPathW(_countof(Parent), Parent);
+    GetLongPathNameW(Parent, LongParent, _countof(LongParent));
+    OwnDirectory = CreateOwnDirectory(LongParent, Directory);
+    ok(OwnDirectory, "No directory created: %lu\n", GetLastError());
+    Key = CreateOwnClass(ClassName, ClassPath);
+    ok(Key != NULL, "No class key created\n");
+    wsprintfW(LinkFile, L"%s\\link.lnk", Directory);
+    wsprintfW(Command, L"\"%s\" /c if /i \"%%1\"==\"%s\" (exit 22) else (exit 33)", ComSpec, LinkFile);
+
+    ok_hex(CoCreateInstance(CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARG(IShellLinkW, &Link)), S_OK);
+    ok_hex(Link ? Link->QueryInterface(IID_PPV_ARG(IPersistFile, &File)) : E_FAIL, S_OK);
+    if (File && Key && OwnDirectory)
+    {
+        ok_hex(Link->SetPath(ComSpec), S_OK);
+        ok_hex(Link->SetArguments(L"/c exit 11"), S_OK);
+        ok_hex(File->Save(LinkFile, TRUE), S_OK);
+        ok_long(RegSetValueW(Key, L"shell\\open\\command", REG_SZ, Command, 0), ERROR_SUCCESS);
+
+        CheckLinkExecution(LinkFile, "no class", 0, NULL, NULL, 11);
+        CheckLinkExecution(LinkFile, "class name", SEE_MASK_CLASSNAME, ClassName, NULL, 22);
+        CheckLinkExecution(LinkFile, "class key", SEE_MASK_CLASSKEY, NULL, Key, 22);
+
+        ok_long(RegOpenKeyExW(HKEY_CLASSES_ROOT, L"lnkfile", 0, KEY_READ, &LinkKey), ERROR_SUCCESS);
+        CheckNoCommand(LinkFile, "class name lnkfile", SEE_MASK_CLASSNAME, L"lnkfile", NULL);
+        CheckNoCommand(LinkFile, "class key lnkfile", SEE_MASK_CLASSKEY, NULL, LinkKey);
+        if (LinkKey)
+            RegCloseKey(LinkKey);
+        ok(DeleteFileW(LinkFile), "DeleteFileW failed: %lu\n", GetLastError());
+    }
+    if (Key)
+    {
+        RegCloseKey(Key);
+        ok_long(SHDeleteKeyW(HKEY_CURRENT_USER, ClassPath), ERROR_SUCCESS);
+    }
+    File.Release();
+    Link.Release();
+    if (OwnDirectory)
+        ok(RemoveDirectoryW(Directory), "RemoveDirectoryW failed: %lu\n", GetLastError());
+    CoUninitialize();
+}

@@ -244,6 +244,7 @@ set(COMPAT_RUNTIME_MODULES
     mscoree
     msctf
     msctfime
+    msctfp
     msdmo
     msftedit
     msg711.acm
@@ -509,7 +510,7 @@ set(COMPAT_RUNTIME_MODULES
     xolehlp
     zipfldr)
 
-if(NOT EXISTS "${REACTOS_SOURCE_DIR}/submodules/mesa/include/vulkan/vulkan.h")
+if(NOT EXISTS "${LIBERNT_SOURCE_DIR}/submodules/mesa/include/vulkan/vulkan.h")
     list(REMOVE_ITEM COMPAT_RUNTIME_MODULES vulkan-1)
 endif()
 

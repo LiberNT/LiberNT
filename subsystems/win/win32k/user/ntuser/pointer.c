@@ -1118,7 +1118,7 @@ co_PointerMouseToSink(
 
     if (Button && Down && Source)
     {
-        gppiLastInput = ptiSink->ppi;
+        IntSetLastInputProcess(ptiSink->ppi);
         Source = IntGetNonChildAncestor(Source);
         if (Source && !UserIsDesktopWindow(Source))
         {

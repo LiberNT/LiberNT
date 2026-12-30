@@ -2916,8 +2916,14 @@ static void test_SHGetNameFromIDList(void)
         }
         IShellFolder_Release(psf);
 
+#ifdef __LIBERNT__
+        nameSI = buf;
+#endif
         hrSI = pSHGetNameFromIDList(pidl, SIGDN_FILESYSPATH, &nameSI);
         ok(hrSI == E_INVALIDARG, "Got 0x%08lx\n", hrSI);
+#ifdef __LIBERNT__
+        ok(nameSI == NULL, "Expected a NULL path, got %p\n", nameSI);
+#endif
         res = SHGetPathFromIDListW(pidl, buf);
         ok(res == FALSE, "Got %d\n", res);
         if(SUCCEEDED(hrSI) && res)

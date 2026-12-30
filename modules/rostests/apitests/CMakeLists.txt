@@ -1,4 +1,3 @@
-
 PROJECT(ApiTests)
 
 include_directories(include)

@@ -4,7 +4,7 @@ host_c_test(NAME fastfat.redirty SOURCE t_redirty.c COMPONENT fastfat)
 host_c_test(NAME fastfat.mark_volume SOURCE t_mark_volume.c COMPONENT fastfat)
 host_c_test(NAME fastfat.fat_entry SOURCE t_fat_entry.c COMPONENT fastfat)
 
-set(driver "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/fastfat")
+set(driver "${LIBERNT_HOST_SOURCE_ROOT}/drivers/filesystems/fastfat")
 
 function(fastfat_routine name source signature)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
@@ -32,7 +32,7 @@ fastfat_routine(FatFlushAndCleanVolume "${driver}/fsctrl.c" "NTSTATUS")
 fastfat_routine(FatPnpQueryRemove "${driver}/pnp.c" "NTSTATUS")
 fastfat_routine(FatUnpinRepinnedBcbsSafe "${driver}/verfysup.c" "static\nVOID")
 fastfat_routine(FatDeferredCleanVolume "${driver}/verfysup.c" "VOID\nNTAPI")
-fastfat_routine(CcIsThereDirtyData "${REACTOS_HOST_SOURCE_ROOT}/ntos/cc/api/ccmap.c" "BOOLEAN\nNTAPI")
+fastfat_routine(CcIsThereDirtyData "${LIBERNT_HOST_SOURCE_ROOT}/ntos/cc/api/ccmap.c" "BOOLEAN\nNTAPI")
 
 set(flush "${FatFlushCompletionRoutine}${FatCommonFlushBuffers}")
 set(deferred "${FatUnpinRepinnedBcbsSafe}${FatDeferredCleanVolume}")

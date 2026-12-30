@@ -159,7 +159,7 @@ const char *debug_dxgi_format(DXGI_FORMAT format)
 
 #undef WINE_DXGI_TO_STR
 
-#if !defined(__LIBERNT__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if !defined(__LIBERNT__) || !defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
 DXGI_FORMAT dxgi_format_from_wined3dformat(enum wined3d_format_id format)
 {
     switch(format)
@@ -430,7 +430,7 @@ void dump_feature_levels(const D3D_FEATURE_LEVEL *feature_levels, unsigned int l
         TRACE("    [%u] = %s.\n", i, debug_feature_level(feature_levels[i]));
 }
 
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
 struct dxgi_private_data_entry
 {
     struct list entry;

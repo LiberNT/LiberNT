@@ -3,6 +3,7 @@
 #define STANDALONE
 #include <wine/test.h>
 
+extern void func_configuration(void);
 extern void func_device8(void);
 extern void func_dinput(void);
 extern void func_force_feedback(void);
@@ -12,6 +13,7 @@ extern void func_joystick8(void);
 
 const struct test winetest_testlist[] =
 {
+    { "configuration", func_configuration },
     { "device8", func_device8 },
     { "dinput", func_dinput },
     { "force_feedback", func_force_feedback },

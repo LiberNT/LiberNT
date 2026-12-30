@@ -40,7 +40,7 @@ static const char *const RequiredDeviceClasses[] =
 #define SERVICE_COUNT (sizeof(RequiredServices) / sizeof(RequiredServices[0]))
 #define CLASS_COUNT (sizeof(RequiredDeviceClasses) / sizeof(RequiredDeviceClasses[0]))
 
-static const char RegistryHive[] = REACTOS_SOURCE_ROOT "/image/data/hivesys.inf";
+static const char RegistryHive[] = LIBERNT_SOURCE_ROOT "/image/data/hivesys.inf";
 static const char MinimalPrefix[] = "HKLM,\"SYSTEM\\CurrentControlSet\\Control\\SafeBoot\\Minimal\\";
 static const char NetworkPrefix[] = "HKLM,\"SYSTEM\\CurrentControlSet\\Control\\SafeBoot\\Network\\";
 

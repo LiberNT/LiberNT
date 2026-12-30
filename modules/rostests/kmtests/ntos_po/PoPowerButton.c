@@ -10,6 +10,7 @@
 typedef struct _BUTTON_WATCH
 {
     KEVENT Matched;
+    KEVENT Called;
     volatile LONG Value;
     volatile LONG Expected;
 } BUTTON_WATCH, *PBUTTON_WATCH;
@@ -46,6 +47,7 @@ DisplayCallback(
         return STATUS_SUCCESS;
 
     InterlockedExchange(&Watch->Value, *(PLONG)Value);
+    KeSetEvent(&Watch->Called, IO_NO_INCREMENT, FALSE);
     if (*(PLONG)Value == InterlockedCompareExchange(&Watch->Expected, 0, 0))
         KeSetEvent(&Watch->Matched, IO_NO_INCREMENT, FALSE);
 
@@ -126,7 +128,17 @@ START_TEST(PoPowerButton)
     OriginalPolicyFound = 0;
     Status = PoRegisterPowerSettingCallback(NULL, &GUID_POWERBUTTON_ACTION, PolicyCallback, NULL, &PolicyHandle);
     ok_eq_hex(Status, STATUS_SUCCESS);
+
+    /* The policy may have no value and no call; the calls come one after another, so it was told before the display state */
+    KeInitializeEvent(&DisplayWatch.Matched, NotificationEvent, FALSE);
+    KeInitializeEvent(&DisplayWatch.Called, NotificationEvent, FALSE);
+    DisplayWatch.Value = -1;
+    DisplayWatch.Expected = -1;
+    Status = PoRegisterPowerSettingCallback(NULL, &GUID_CONSOLE_DISPLAY_STATE, DisplayCallback, &DisplayWatch, &DisplayHandle);
+    ok_eq_hex(Status, STATUS_SUCCESS);
     if (NT_SUCCESS(Status))
+        KeWaitForSingleObject(&DisplayWatch.Called, Executive, KernelMode, FALSE, NULL);
+    if (PolicyHandle != NULL)
         PoUnregisterPowerSettingCallback(PolicyHandle);
 
     RtlZeroMemory(&Policy, sizeof(Policy));
@@ -134,11 +146,6 @@ START_TEST(PoPowerButton)
     Status = SetButtonPolicy(Condition, &Policy);
     ok_eq_hex(Status, STATUS_SUCCESS);
 
-    KeInitializeEvent(&DisplayWatch.Matched, NotificationEvent, FALSE);
-    DisplayWatch.Value = -1;
-    DisplayWatch.Expected = -1;
-    Status = PoRegisterPowerSettingCallback(NULL, &GUID_CONSOLE_DISPLAY_STATE, DisplayCallback, &DisplayWatch, &DisplayHandle);
-    ok_eq_hex(Status, STATUS_SUCCESS);
     ok_eq_long(DisplayWatch.Value, PowerMonitorOn);
 
     ok(PressAndWait(PowerMonitorOff), "the power button did not turn the display off, state %ld\n", DisplayWatch.Value);

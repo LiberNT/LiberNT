@@ -1,5 +1,5 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/sqlite)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/lib/3rdparty/sqlite)
 
 list(APPEND SOURCE
     sqlite.c

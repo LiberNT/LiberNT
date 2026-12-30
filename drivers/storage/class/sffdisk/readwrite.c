@@ -355,7 +355,7 @@ SffdiskReadWrite(
 
     MdlVa = MmGetMdlVirtualAddress(Mdl);
 
-    Status = SffdiskAcquireBusRequest(DeviceExtension, IrpSp->FileObject);
+    Status = SffdiskAcquireBusRequest(DeviceExtension, Irp, FALSE);
     if (!NT_SUCCESS(Status))
     {
         goto Complete;

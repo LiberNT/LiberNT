@@ -141,6 +141,9 @@ typedef DECLSPEC_NORETURN VOID (NTAPI *PCHPE_BEGIN_SIMULATION)(VOID);
 
 /* CHPE emulator state, stored in ntdll globals (per-process) */
 static HMODULE ChpeEmulatorModule;
+static VOID ChpepRegisterSyscallStubs(PVOID ImageBase);
+static VOID ChpepRelinkPatchableImports(PVOID ImageBase);
+static VOID ChpepResolvePatchableStubs(PVOID ImageBase);
 static PCHPE_PROCESS_INIT              pChpeProcessInit;
 static PCHPE_PROCESS_TERM              pChpeProcessTerm;
 static PCHPE_THREAD_INIT               pChpeThreadInit;
@@ -908,6 +911,21 @@ ChpepPatchArm64EcPointer(PVOID ImageBase,
     return ChpepWritePointer((PBYTE)ImageBase + Rva, Value);
 }
 
+#define CHPE_SYSCALL_STUB_SIZE  32
+#define CHPE_SYSCALL_STUB_COUNT 0x400
+
+typedef struct _CHPE_SYSCALL_STUB
+{
+    ULONG64 Code;
+    PVOID Target;
+} CHPE_SYSCALL_STUB;
+C_ASSERT(sizeof(CHPE_SYSCALL_STUB) * 2 == CHPE_SYSCALL_STUB_SIZE);
+
+/* The original code of the x64 system call stubs and the native functions behind them, by position */
+CHPE_SYSCALL_STUB ChpepSyscallStubs[CHPE_SYSCALL_STUB_COUNT];
+ULONG_PTR ChpepSyscallStubStart;
+static ULONG_PTR ChpepSyscallStubEnd;
+
 /*
  * Resolve indirect ARM64EC calls without entering FEX when the target is
  * native code or one of the standard hybrid/import forwarding thunks.
@@ -937,7 +955,7 @@ ChpepArm64EcCheckCall(VOID)
         "ldr x16, [x11]\n"
         "ldr x17, 6f\n"
         "cmp x16, x17\n"
-        "b.ne 3f\n"
+        "b.ne 2f\n"
         "ldr x16, [x11, #8]\n"
         "ldr x17, 7f\n"
         "eor x17, x16, x17\n"
@@ -946,6 +964,28 @@ ChpepArm64EcCheckCall(VOID)
         "add x11, x11, #14\n"
         "lsr x9, x16, #16\n"
         "add x11, x11, w9, sxtw\n"
+        "ret\n"
+        "2:\n"
+        "adrp x17, ChpepSyscallStubStart\n"
+        "ldr x17, [x17, :lo12:ChpepSyscallStubStart]\n"
+        "sub x9, x11, x17\n"
+        "tst x9, #31\n"
+        "b.ne 3f\n"
+        "cmp x9, %0\n"
+        "b.hs 3f\n"
+        "adrp x17, ChpepSyscallStubs\n"
+        "add x17, x17, :lo12:ChpepSyscallStubs\n"
+        "add x17, x17, x9, lsr #1\n"
+        "ldr x9, [x17]\n"
+        "cmp x16, x9\n"
+        "b.ne 4f\n"
+        "ldr w16, [x11, #8]\n"
+        "ldr w9, 8f\n"
+        "cmp w16, w9\n"
+        "b.ne 4f\n"
+        "ldr x17, [x17, #8]\n"
+        "cbz x17, 4f\n"
+        "mov x11, x17\n"
         "ret\n"
         "3:\n"
         "ldrb w16, [x11]\n"
@@ -967,7 +1007,10 @@ ChpepArm64EcCheckCall(VOID)
         "6:\n"
         ".byte 0x48, 0x8b, 0xc4, 0x48, 0x89, 0x58, 0x20, 0x55\n"
         "7:\n"
-        ".byte 0x5d, 0xe9, 0, 0, 0, 0, 0, 0\n");
+        ".byte 0x5d, 0xe9, 0, 0, 0, 0, 0, 0\n"
+        "8:\n"
+        ".byte 0x0f, 0x05, 0xc3, 0x90\n"
+        :: "i" (CHPE_SYSCALL_STUB_COUNT * CHPE_SYSCALL_STUB_SIZE));
 }
 #else
 VOID
@@ -1296,18 +1339,20 @@ ChpepInvokeX64Routine(ULONG_PTR Arg0,
                       ULONG_PTR Arg2,
                       ULONG_PTR Arg3,
                       ULONG_PTR Arg4,
+                      ULONG_PTR Arg5,
                       PVOID EntryPoint,
                       PVOID Dispatch);
 #endif
 
 static
 ULONG_PTR
-ChpepCallX64Routine(PVOID EntryPoint,
-                    ULONG_PTR Arg0,
-                    ULONG_PTR Arg1,
-                    ULONG_PTR Arg2,
-                    ULONG_PTR Arg3,
-                    ULONG_PTR Arg4)
+ChpepCallX64RoutineEx(PVOID EntryPoint,
+                      ULONG_PTR Arg0,
+                      ULONG_PTR Arg1,
+                      ULONG_PTR Arg2,
+                      ULONG_PTR Arg3,
+                      ULONG_PTR Arg4,
+                      ULONG_PTR Arg5)
 {
     ULONG_PTR Result;
 
@@ -1328,7 +1373,7 @@ ChpepCallX64Routine(PVOID EntryPoint,
         "stp q10, q11, [sp, #0xb0]\n"
         "stp q12, q13, [sp, #0xd0]\n"
         "stp q14, q15, [sp, #0xf0]\n"
-        "str %x[arg4], [sp, #0x20]\n"
+        "stp %x[arg4], %x[arg5], [sp, #0x20]\n"
         "mov x0, %x[arg0]\n"
         "mov x1, %x[arg1]\n"
         "mov x2, %x[arg2]\n"
@@ -1354,6 +1399,7 @@ ChpepCallX64Routine(PVOID EntryPoint,
           [arg2] "r" (Arg2),
           [arg3] "r" (Arg3),
           [arg4] "r" (Arg4),
+          [arg5] "r" (Arg5),
           [target] "r" (EntryPoint),
           [dispatch] "r" (ChpeDispatchTable.ExitToX64)
         : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
@@ -1364,10 +1410,22 @@ ChpepCallX64Routine(PVOID EntryPoint,
           "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31",
           "cc", "memory");
 #else
-    Result = ChpepInvokeX64Routine(Arg0, Arg1, Arg2, Arg3, Arg4, EntryPoint, ChpeDispatchTable.ExitToX64);
+    Result = ChpepInvokeX64Routine(Arg0, Arg1, Arg2, Arg3, Arg4, Arg5, EntryPoint, ChpeDispatchTable.ExitToX64);
 #endif
 
     return Result;
+}
+
+static
+ULONG_PTR
+ChpepCallX64Routine(PVOID EntryPoint,
+                    ULONG_PTR Arg0,
+                    ULONG_PTR Arg1,
+                    ULONG_PTR Arg2,
+                    ULONG_PTR Arg3,
+                    ULONG_PTR Arg4)
+{
+    return ChpepCallX64RoutineEx(EntryPoint, Arg0, Arg1, Arg2, Arg3, Arg4, 0);
 }
 
 static
@@ -1544,7 +1602,7 @@ ChpepGetNativeProcedureAddress(PVOID Base,
 
 static
 VOID
-ChpepResetEmulatorState(BOOLEAN UnloadModule)
+ChpepResetEmulatorState(VOID)
 {
     HMODULE Module = ChpeEmulatorModule;
 
@@ -1576,7 +1634,7 @@ ChpepResetEmulatorState(BOOLEAN UnloadModule)
     pChpeEmulationDispatch = NULL;
     RtlZeroMemory(ChpeProcessorFeatures, sizeof(ChpeProcessorFeatures));
 
-    if (UnloadModule && Module)
+    if (Module)
         LdrUnloadDll(Module);
 }
 
@@ -1612,6 +1670,8 @@ ChpepLoadEmulator(VOID)
     UNICODE_STRING BridgeDllName = RTL_CONSTANT_STRING(L"ntdll_chpe.dll");
     PVOID Base;
     PVOID BridgeBase;
+    PLIST_ENTRY Entry;
+    PLDR_DATA_TABLE_ENTRY LdrEntry;
 
     RtlInitUnicodeString(&DllName, ChpeDllName.Buffer);
 
@@ -1624,6 +1684,9 @@ ChpepLoadEmulator(VOID)
         DPRINT1("CHPE: Failed to load %wZ, Status = 0x%08lx\n", &BridgeDllName, Status);
         return Status;
     }
+
+    ChpepRegisterSyscallStubs(BridgeBase);
+    ChpepResolvePatchableStubs(BridgeBase);
 
     Status = LdrLoadDll(NULL, NULL, &DllName, &Base);
     if (!NT_SUCCESS(Status))
@@ -1684,11 +1747,21 @@ ChpepLoadEmulator(VOID)
 
     RtlpDispatchExceptionHook = ChpepDispatchMixedException;
     ChpeEmulatorLoaded = TRUE;
+
+    /* The images the emulator brought in were linked straight to the native functions */
+    for (Entry = NtCurrentPeb()->Ldr->InLoadOrderModuleList.Flink;
+         Entry != &NtCurrentPeb()->Ldr->InLoadOrderModuleList;
+         Entry = Entry->Flink)
+    {
+        LdrEntry = CONTAINING_RECORD(Entry, LDR_DATA_TABLE_ENTRY, InLoadOrderLinks);
+        if (LdrEntry->DllBase != Base && LdrEntry->DllBase != BridgeBase)
+            ChpepRelinkPatchableImports(LdrEntry->DllBase);
+    }
     return STATUS_SUCCESS;
 
 Failure:
 #undef CHPE_GET_PROC
-    ChpepResetEmulatorState(TRUE);
+    ChpepResetEmulatorState();
     return Status;
 }
 
@@ -1762,7 +1835,7 @@ ProcessFailure:
 Failure:
     ChpepFreeCrossProcessWorkList();
     ChpepFreeProcessData();
-    ChpepResetEmulatorState(TRUE);
+    ChpepResetEmulatorState();
     return Status;
 }
 
@@ -1820,7 +1893,7 @@ ChpeCleanupThread(HANDLE ThreadHandle, LONG ExitCode)
 
 /*
  * Prepare an explicitly terminated thread while its TEB and emulator state
- * are still addressable. Normal self-exit remains handled by LdrShutdownThread.
+ * are still addressable. A thread that ends itself uses ChpeCleanupThread.
  */
 NTSTATUS
 NTAPI
@@ -1838,23 +1911,6 @@ ChpeNotifyProcessTermination(HANDLE ProcessHandle, BOOLEAN After, NTSTATUS Statu
 {
     if (ChpeIsEmulatorReady() && pChpeProcessTerm)
         pChpeProcessTerm(ProcessHandle, After, Status);
-}
-
-/*
- * Called during process teardown.
- */
-VOID
-NTAPI
-ChpeCleanupProcess(HANDLE ProcessHandle, NTSTATUS ExitStatus)
-{
-    if (!ChpeProcessInitialized)
-        return;
-
-    ChpeCleanupThread(NtCurrentThread(), ExitStatus);
-    pChpeProcessTerm(ProcessHandle, TRUE, ExitStatus);
-    ChpepFreeCrossProcessWorkList();
-    ChpepFreeProcessData();
-    ChpepResetEmulatorState(FALSE);
 }
 
 /*
@@ -2381,6 +2437,198 @@ ChpeGetArm64EcNativeFunction(PVOID ExportBase,
     return ChpeRegisterArm64EcImage(ExportBase);
 }
 
+static
+BOOLEAN
+ChpepIsSyscallStub(ULONG_PTR Address)
+{
+    static const UCHAR Move[] = {0x4C, 0x8B, 0xD1, 0xB8}, Call[] = {0x0F, 0x05, 0xC3, 0x90};
+
+    return RtlEqualMemory((PVOID)Address, Move, sizeof(Move)) &&
+           RtlEqualMemory((PVOID)(Address + sizeof(ULONG64)), Call, sizeof(Call));
+}
+
+static
+VOID
+ChpepRegisterSyscallStubs(PVOID ImageBase)
+{
+    PIMAGE_ARM64EC_REDIRECTION_ENTRY Redirection;
+    PIMAGE_ARM64EC_METADATA Metadata;
+    PIMAGE_NT_HEADERS NtHeader;
+    ULONG SizeOfImage, Index;
+    ULONG_PTR Stub, Start = MAXULONG_PTR, End = 0, Position;
+
+    ASSERT(!ChpeEmulatorLoaded);
+    NtHeader = ChpepGetImageNtHeader(ImageBase);
+    Metadata = ChpepGetArm64EcMetadata(ImageBase);
+    if (!NtHeader || !Metadata || !Metadata->RedirectionMetadata)
+        return;
+
+    SizeOfImage = NtHeader->OptionalHeader.SizeOfImage;
+    if (Metadata->RedirectionMetadata >= SizeOfImage ||
+        Metadata->RedirectionMetadataCount > (SizeOfImage - Metadata->RedirectionMetadata) / sizeof(*Redirection))
+    {
+        return;
+    }
+
+    Redirection = (PIMAGE_ARM64EC_REDIRECTION_ENTRY)((PBYTE)ImageBase + Metadata->RedirectionMetadata);
+    for (Index = 0; Index < Metadata->RedirectionMetadataCount; Index++)
+    {
+        Stub = (ULONG_PTR)ImageBase + Redirection[Index].Source;
+        if (Redirection[Index].Source > SizeOfImage - CHPE_SYSCALL_STUB_SIZE || !ChpepIsSyscallStub(Stub))
+            continue;
+        Start = min(Start, Stub);
+        End = max(End, Stub + CHPE_SYSCALL_STUB_SIZE);
+    }
+    if (!End)
+        return;
+
+    ASSERT((Start & 15) == 0);
+    ASSERT(End - Start <= CHPE_SYSCALL_STUB_COUNT * CHPE_SYSCALL_STUB_SIZE);
+    for (Index = 0; Index < Metadata->RedirectionMetadataCount; Index++)
+    {
+        Stub = (ULONG_PTR)ImageBase + Redirection[Index].Source;
+        if (Stub < Start || Stub >= End || Redirection[Index].Destination >= SizeOfImage || !ChpepIsSyscallStub(Stub))
+            continue;
+
+        Position = (Stub - Start) / CHPE_SYSCALL_STUB_SIZE;
+        ASSERT((Stub - Start) % CHPE_SYSCALL_STUB_SIZE == 0);
+        if (Position >= CHPE_SYSCALL_STUB_COUNT || (Stub - Start) % CHPE_SYSCALL_STUB_SIZE)
+            continue;
+
+        ChpepSyscallStubs[Position].Code = *(PULONG64)Stub;
+        ChpepSyscallStubs[Position].Target = (PBYTE)ImageBase + Redirection[Index].Destination;
+    }
+
+    ChpepSyscallStubEnd = End;
+    ChpepSyscallStubStart = Start;
+}
+
+/* The x64 stubs behind the native file calls, in the order of CHPE_PATCHABLE_CALL */
+static PVOID ChpepPatchableStubs[ChpePatchableCallMaximum];
+
+static
+VOID
+ChpepResolvePatchableStubs(PVOID ImageBase)
+{
+    static const PCSTR Names[ChpePatchableCallMaximum] = {"NtOpenFile", "NtQueryAttributesFile", "NtClose"};
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Names); Index++)
+    {
+        ChpepPatchableStubs[Index] = RtlFindExportedRoutineByName(ImageBase, Names[Index]);
+        ASSERT(ChpepPatchableStubs[Index]);
+        ASSERT(ChpepIsSyscallStub((ULONG_PTR)ChpepPatchableStubs[Index]));
+    }
+}
+
+/*
+ * On x64 the loader and the application share one copy of each system call, so a patch
+ * sees the calls of both. Returns the x64 entry when the application has patched it.
+ */
+PVOID
+NTAPI
+ChpeGetPatchedCall(CHPE_PATCHABLE_CALL Call)
+{
+    PCHPE_V2_CPU_AREA_INFO CpuArea;
+    PULONG64 Stub;
+    ULONG_PTR Position;
+
+    ASSERT(Call < ChpePatchableCallMaximum);
+    Stub = ChpepPatchableStubs[Call];
+    if (!ChpeProcessInitialized || !Stub || !ChpepSyscallStubStart)
+        return NULL;
+
+    Position = ((ULONG_PTR)Stub - ChpepSyscallStubStart) / CHPE_SYSCALL_STUB_SIZE;
+    if (Position >= CHPE_SYSCALL_STUB_COUNT ||
+        (Stub[0] == ChpepSyscallStubs[Position].Code && ChpepIsSyscallStub((ULONG_PTR)Stub)))
+    {
+        return NULL;
+    }
+
+    /* The emulator's own calls must never be emulated */
+    CpuArea = ChpepGetCurrentCpuArea();
+    if (!CpuArea || !CpuArea->EmulatorData[1] || CpuArea->InSimulation || CpuArea->InSyscallCallback)
+        return NULL;
+
+    return Stub;
+}
+
+ULONG_PTR
+NTAPI
+ChpeCallPatchedCall(PVOID Entry,
+                    ULONG_PTR Arg0,
+                    ULONG_PTR Arg1,
+                    ULONG_PTR Arg2,
+                    ULONG_PTR Arg3,
+                    ULONG_PTR Arg4,
+                    ULONG_PTR Arg5)
+{
+    return ChpepCallX64RoutineEx(Entry, Arg0, Arg1, Arg2, Arg3, Arg4, Arg5);
+}
+
+/* An application can patch these x64 entries, so their callers have to look at the code on every call. */
+static
+BOOLEAN
+ChpepIsPatchableEntry(ULONG_PTR Function)
+{
+    static const UCHAR SectionName[IMAGE_SIZEOF_SHORT_NAME] = {'.', 'h', 'e', 'x', 'p', 't', 'h', 'k'};
+    PLDR_DATA_TABLE_ENTRY LdrEntry;
+    PIMAGE_SECTION_HEADER Section;
+    PIMAGE_NT_HEADERS NtHeader;
+
+    if (Function >= ChpepSyscallStubStart && Function < ChpepSyscallStubEnd)
+        return TRUE;
+
+    if (!NT_SUCCESS(LdrFindEntryForAddress((PVOID)Function, &LdrEntry)))
+        return FALSE;
+
+    NtHeader = ChpepGetImageNtHeader(LdrEntry->DllBase);
+    if (!NtHeader)
+        return FALSE;
+
+    Section = RtlImageRvaToSection(NtHeader, LdrEntry->DllBase, (ULONG)(Function - (ULONG_PTR)LdrEntry->DllBase));
+    return Section && RtlEqualMemory(Section->Name, SectionName, sizeof(SectionName));
+}
+
+static
+VOID
+ChpepRelinkPatchableImports(PVOID ImageBase)
+{
+    PIMAGE_ARM64EC_METADATA Metadata;
+    PIMAGE_DATA_DIRECTORY Directory;
+    PIMAGE_NT_HEADERS NtHeader;
+    PULONG_PTR Iat, Auxiliary, Copy;
+    ULONG SizeOfImage, Index;
+
+    ASSERT(ChpeEmulatorLoaded);
+    if (ChpepGetImageMachine(ImageBase) != IMAGE_FILE_MACHINE_ARM64EC)
+        return;
+
+    NtHeader = ChpepGetImageNtHeader(ImageBase);
+    Metadata = ChpepGetArm64EcMetadata(ImageBase);
+    if (!NtHeader || !Metadata || !Metadata->AuxiliaryIat || !Metadata->AuxiliaryIatCopy)
+        return;
+
+    SizeOfImage = NtHeader->OptionalHeader.SizeOfImage;
+    Directory = &NtHeader->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IAT];
+    if (!Directory->VirtualAddress || Directory->Size > SizeOfImage ||
+        Directory->VirtualAddress > SizeOfImage - Directory->Size ||
+        Metadata->AuxiliaryIat > SizeOfImage - Directory->Size ||
+        Metadata->AuxiliaryIatCopy > SizeOfImage - Directory->Size)
+    {
+        return;
+    }
+
+    Iat = (PULONG_PTR)((PBYTE)ImageBase + Directory->VirtualAddress);
+    Auxiliary = (PULONG_PTR)((PBYTE)ImageBase + Metadata->AuxiliaryIat);
+    Copy = (PULONG_PTR)((PBYTE)ImageBase + Metadata->AuxiliaryIatCopy);
+    for (Index = 0; Index < Directory->Size / sizeof(*Iat); Index++)
+    {
+        if (Iat[Index] && Copy[Index] && Auxiliary[Index] != Copy[Index] && ChpepIsPatchableEntry(Iat[Index]))
+            ChpepWritePointer(&Auxiliary[Index], (PVOID)Copy[Index]);
+    }
+}
+
 BOOLEAN
 NTAPI
 ChpePatchArm64EcAuxiliaryIat(PVOID ImportBase,
@@ -2450,7 +2698,9 @@ ChpePatchArm64EcAuxiliaryIat(PVOID ImportBase,
     }
     else if (ChpeGetArm64EcNativeFunction(ExportBase, Function, &NativeFunction))
     {
-        AuxiliaryFunction = NativeFunction;
+        /* The emulator is loaded before this is set, and its own calls must never be emulated. */
+        if (!ChpeEmulatorLoaded || !ChpepIsPatchableEntry(Function))
+            AuxiliaryFunction = NativeFunction;
     }
     else
     {

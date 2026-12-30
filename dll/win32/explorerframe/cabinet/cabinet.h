@@ -249,8 +249,18 @@ private:
     void ApplyNavigationTitles();
     BOOL NavigationDivider(UINT index) const { return index && (index == m_PinStart || index == m_LocationStart); }
     BOOL DrawPlainNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW *item);
-    BOOL NavigationMouse(HWND tree, UINT msg, LPARAM lParam);
-    void SetNavigationHot(HWND tree, HTREEITEM item);
+    BOOL NavigationMouse(HWND tree, UINT msg, WPARAM wParam, LPARAM lParam);
+    void SetNavigationHot(HWND tree, HTREEITEM item, bool pin = false);
+    struct PinDrop
+    {
+        int Index = -1;
+        bool After = false;
+    };
+    PinDrop NavigationPinDrop(HWND tree, POINT point, int source);
+    void SetPinMark(HWND tree, PinDrop mark);
+    void DrawPinMark(HDC dc, const RECT &row, int index, COLORREF color);
+    void CancelPinGesture();
+    BOOL TrackPinGesture(UINT msg, WPARAM wParam, POINT point);
     int NavigationRoot(IShellItem *item);
     HICON NavigationIcon(int index, int image);
     void SetViewToggleSpacing();
@@ -326,6 +336,17 @@ private:
     BOOL m_QuickAccess;
     BOOL m_NavigationSpec;
     HTREEITEM m_NavigationHot;
+    bool m_PinHot = false;
+    struct PinGesture
+    {
+        HWND Tree;
+        POINT Origin;
+        RECT Bounds;
+        int Source;
+        bool Button;
+        bool Dragging;
+    } m_PinGesture = {};
+    PinDrop m_PinMark;
     IContextMenu3 *m_NavigationMenu;
     HWND m_FocusSave;
     RECT m_PanelRect;

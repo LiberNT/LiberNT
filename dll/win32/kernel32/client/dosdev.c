@@ -644,6 +644,10 @@ QueryDosDeviceW(
                 lpTargetPath[Length] = UNICODE_NULL;
                 Length++;
             }
+            else
+            {
+                Status = STATUS_BUFFER_TOO_SMALL;
+            }
 
             _SEH2_LEAVE;
         }
@@ -996,7 +1000,7 @@ QueryDosDeviceW(
         if (Length < ucchMax)
         {
             *Ptr = UNICODE_NULL;
-            ++Ptr;
+            ++Length;
         }
         else
         {
