@@ -1,0 +1,9 @@
+/*
+ * PROJECT:     LiberNT Media Foundation decoders
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Registration of the decoders with Media Foundation, this file and decoders.rgs
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+/* @makedep: decoders.rgs */
+2 WINE_REGISTRY decoders.rgs

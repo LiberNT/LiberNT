@@ -16,6 +16,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
+#define COBJMACROS
 #include "d3dx11.h"
 #include "d3dcompiler.h"
 #include "dxhelpers.h"
@@ -204,6 +205,114 @@ static const ID3DX11DataLoaderVtbl resourcedataloadervtbl =
     resourcedataloader_Load,
     resourcedataloader_Decompress,
     resourcedataloader_Destroy
+};
+
+struct texture_info_processor
+{
+    ID3DX11DataProcessor ID3DX11DataProcessor_iface;
+    D3DX11_IMAGE_INFO *info;
+};
+
+static inline struct texture_info_processor *impl_from_ID3DX11DataProcessor(ID3DX11DataProcessor *iface)
+{
+    return CONTAINING_RECORD(iface, struct texture_info_processor, ID3DX11DataProcessor_iface);
+}
+
+static HRESULT WINAPI texture_info_processor_Process(ID3DX11DataProcessor *iface, void *data, SIZE_T size)
+{
+    struct texture_info_processor *processor = impl_from_ID3DX11DataProcessor(iface);
+
+    TRACE("iface %p, data %p, size %Iu.\n", iface, data, size);
+    return get_image_info(data, size, processor->info);
+}
+
+static HRESULT WINAPI texture_info_processor_CreateDeviceObject(ID3DX11DataProcessor *iface, void **object)
+{
+    TRACE("iface %p, object %p.\n", iface, object);
+    return S_OK;
+}
+
+static HRESULT WINAPI texture_info_processor_Destroy(ID3DX11DataProcessor *iface)
+{
+    struct texture_info_processor *processor = impl_from_ID3DX11DataProcessor(iface);
+
+    TRACE("iface %p.\n", iface);
+
+    free(processor);
+    return S_OK;
+}
+
+static ID3DX11DataProcessorVtbl texture_info_processor_vtbl =
+{
+    texture_info_processor_Process,
+    texture_info_processor_CreateDeviceObject,
+    texture_info_processor_Destroy
+};
+
+struct texture_processor
+{
+    ID3DX11DataProcessor ID3DX11DataProcessor_iface;
+    ID3D11Device *device;
+    D3DX11_IMAGE_INFO img_info;
+    D3DX11_IMAGE_INFO *img_info_out;
+    D3DX11_IMAGE_LOAD_INFO load_info;
+    D3D11_SUBRESOURCE_DATA *resource_data;
+};
+
+static inline struct texture_processor *texture_processor_from_ID3DX11DataProcessor(ID3DX11DataProcessor *iface)
+{
+    return CONTAINING_RECORD(iface, struct texture_processor, ID3DX11DataProcessor_iface);
+}
+
+static HRESULT WINAPI texture_processor_Process(ID3DX11DataProcessor *iface, void *data, SIZE_T size)
+{
+    struct texture_processor *processor = texture_processor_from_ID3DX11DataProcessor(iface);
+    HRESULT hr;
+
+    TRACE("iface %p, data %p, size %Iu.\n", iface, data, size);
+
+    if (processor->resource_data)
+    {
+        WARN("Called multiple times.\n");
+        free(processor->resource_data);
+        processor->resource_data = NULL;
+    }
+    hr = load_texture_data(data, size, &processor->load_info, &processor->resource_data);
+    if (SUCCEEDED(hr) && processor->img_info_out)
+        *processor->img_info_out = processor->img_info;
+    return hr;
+}
+
+static HRESULT WINAPI texture_processor_CreateDeviceObject(ID3DX11DataProcessor *iface, void **object)
+{
+    struct texture_processor *processor = texture_processor_from_ID3DX11DataProcessor(iface);
+
+    TRACE("iface %p, object %p.\n", iface, object);
+
+    if (!processor->resource_data)
+        return E_FAIL;
+
+    return create_d3d_texture(processor->device, &processor->load_info,
+            processor->resource_data, (ID3D11Resource **)object);
+}
+
+static HRESULT WINAPI texture_processor_Destroy(ID3DX11DataProcessor *iface)
+{
+    struct texture_processor *processor = texture_processor_from_ID3DX11DataProcessor(iface);
+
+    TRACE("iface %p.\n", iface);
+
+    ID3D11Device_Release(processor->device);
+    free(processor->resource_data);
+    free(processor);
+    return S_OK;
+}
+
+static ID3DX11DataProcessorVtbl texture_processor_vtbl =
+{
+    texture_processor_Process,
+    texture_processor_CreateDeviceObject,
+    texture_processor_Destroy
 };
 
 HRESULT WINAPI D3DX11CompileFromMemory(const char *data, SIZE_T data_size, const char *filename,
@@ -399,5 +508,51 @@ HRESULT WINAPI D3DX11CreateAsyncResourceLoaderW(HMODULE module, const WCHAR *res
 
     *loader = &object->ID3DX11DataLoader_iface;
 
+    return S_OK;
+}
+
+HRESULT WINAPI D3DX11CreateAsyncTextureInfoProcessor(D3DX11_IMAGE_INFO *info, ID3DX11DataProcessor **processor)
+{
+    struct texture_info_processor *object;
+
+    TRACE("info %p, processor %p.\n", info, processor);
+
+    if (!processor)
+        return E_INVALIDARG;
+
+    object = malloc(sizeof(*object));
+    if (!object)
+        return E_OUTOFMEMORY;
+
+    object->ID3DX11DataProcessor_iface.lpVtbl = &texture_info_processor_vtbl;
+    object->info = info;
+
+    *processor = &object->ID3DX11DataProcessor_iface;
+    return S_OK;
+}
+
+HRESULT WINAPI D3DX11CreateAsyncTextureProcessor(ID3D11Device *device,
+        D3DX11_IMAGE_LOAD_INFO *load_info, ID3DX11DataProcessor **processor)
+{
+    struct texture_processor *object;
+
+    TRACE("device %p, load_info %p, processor %p.\n", device, load_info, processor);
+
+    if (!device || !processor)
+        return E_INVALIDARG;
+
+    object = calloc(1, sizeof(*object));
+    if (!object)
+        return E_OUTOFMEMORY;
+
+    object->ID3DX11DataProcessor_iface.lpVtbl = &texture_processor_vtbl;
+    object->device = device;
+    ID3D11Device_AddRef(device);
+    if (load_info)
+        object->img_info_out = load_info->pSrcInfo;
+    init_load_info(load_info, &object->load_info);
+    object->load_info.pSrcInfo = &object->img_info;
+
+    *processor = &object->ID3DX11DataProcessor_iface;
     return S_OK;
 }

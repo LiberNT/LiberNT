@@ -49,7 +49,6 @@ AcpiOpRegionNtStatusToAcpiStatus(
     }
 }
 
-static
 NTSTATUS
 NTAPI
 AcpiOpRegionAcpiStatusToNtStatus(
@@ -298,4 +297,174 @@ DeRegisterOpRegionHandler(
     }
 
     return Status;
+}
+
+#define ACPI_GPIO_REGION_TAG 'pGcA'
+
+/* ACPICA writes the Connection of the accessed field into the handler context, so it comes first */
+typedef struct _ACPI_GPIO_REGION
+{
+    ACPI_CONNECTION_INFO Connection;
+    ULONG Signature;
+    PACPI_GPIO_REGION_ACCESS Access;
+    PVOID AccessContext;
+    EX_RUNDOWN_REF Rundown;
+} ACPI_GPIO_REGION, *PACPI_GPIO_REGION;
+
+static
+ACPI_STATUS
+ACPI_SYSTEM_XFACE
+AcpiGpioRegionSetup(
+    _In_ ACPI_HANDLE RegionHandle,
+    _In_ UINT32 Function,
+    _In_ PVOID HandlerContext,
+    _Outptr_result_maybenull_ PVOID *RegionContext)
+{
+    PACPI_GPIO_REGION Region = HandlerContext;
+
+    ASSERT(Region != NULL);
+    ASSERT(Region->Signature == ACPI_GPIO_REGION_TAG);
+    ASSERT(RegionContext != NULL);
+
+    *RegionContext = (Function == ACPI_REGION_ACTIVATE) ? RegionHandle : NULL;
+    return AE_OK;
+}
+
+static
+ACPI_STATUS
+ACPI_SYSTEM_XFACE
+AcpiGpioRegionHandler(
+    _In_ UINT32 Function,
+    _In_ ACPI_PHYSICAL_ADDRESS Address,
+    _In_ UINT32 BitWidth,
+    _Inout_ UINT64 *Value,
+    _In_ PVOID HandlerContext,
+    _In_opt_ PVOID RegionContext)
+{
+    PACPI_GPIO_REGION Region = HandlerContext;
+    ULONG64 Data;
+    NTSTATUS Status;
+
+    UNREFERENCED_PARAMETER(RegionContext);
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Region != NULL);
+    ASSERT(Region->Signature == ACPI_GPIO_REGION_TAG);
+    ASSERT((Function == ACPI_READ) || (Function == ACPI_WRITE));
+
+    /* Address is the index of the field's first pin in its Connection, BitWidth the number of pins */
+    if ((Value == NULL) || (Region->Connection.Connection == NULL) || (Region->Connection.Length == 0) ||
+        (BitWidth == 0) || (BitWidth > sizeof(ULONG64) * 8) || (Address > MAXULONG))
+    {
+        return AE_BAD_PARAMETER;
+    }
+
+    if (!ExAcquireRundownProtection(&Region->Rundown))
+        return AE_NOT_EXIST;
+
+    Data = (Function == ACPI_WRITE) ? *Value : 0;
+    Status = Region->Access(Region->AccessContext,
+                            (BOOLEAN)(Function == ACPI_WRITE),
+                            Region->Connection.Connection,
+                            Region->Connection.Length,
+                            (ULONG)Address,
+                            BitWidth,
+                            &Data);
+    ExReleaseRundownProtection(&Region->Rundown);
+
+    if (NT_SUCCESS(Status) && (Function == ACPI_READ))
+        *Value = Data;
+
+    return AcpiOpRegionNtStatusToAcpiStatus(Status);
+}
+
+NTSTATUS
+NTAPI
+AcpiGpioRegionConnect(
+    _In_ PVOID InterfaceContext,
+    _In_ PACPI_GPIO_REGION_ACCESS Access,
+    _In_ PVOID AccessContext)
+{
+    PPDO_DEVICE_DATA DeviceData;
+    PACPI_GPIO_REGION Region;
+    PVOID Previous;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    if (Access == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    Status = AcpiOpRegionGetDeviceData(InterfaceContext, &DeviceData);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Region = ExAllocatePoolZero(NonPagedPool, sizeof(*Region), ACPI_GPIO_REGION_TAG);
+    if (Region == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    Region->Signature = ACPI_GPIO_REGION_TAG;
+    Region->Access = Access;
+    Region->AccessContext = AccessContext;
+    ExInitializeRundownProtection(&Region->Rundown);
+
+    Previous = InterlockedCompareExchangePointer(&DeviceData->GpioRegion, Region, NULL);
+    if (Previous != NULL)
+    {
+        ExFreePoolWithTag(Region, ACPI_GPIO_REGION_TAG);
+        return STATUS_INVALID_DEVICE_STATE;
+    }
+
+    /* Installing the handler runs _REG(GeneralPurposeIo, 1) for the controller's regions */
+    Status = AcpiOpRegionAcpiStatusToNtStatus(AcpiInstallAddressSpaceHandler(DeviceData->AcpiHandle,
+                                                                             ACPI_ADR_SPACE_GPIO,
+                                                                             AcpiGpioRegionHandler,
+                                                                             AcpiGpioRegionSetup,
+                                                                             Region));
+    if (!NT_SUCCESS(Status))
+    {
+        Previous = InterlockedExchangePointer(&DeviceData->GpioRegion, NULL);
+        ASSERT(Previous == Region);
+        ExFreePoolWithTag(Region, ACPI_GPIO_REGION_TAG);
+        return Status;
+    }
+
+    AcpiGpioEventsConnect(DeviceData);
+
+    /* Devices whose _DEP waited for this controller can be reported now */
+    if (DeviceData->ParentFdo != NULL)
+        Bus_InvalidateUnreportedRelations(DeviceData->ParentFdo->DeviceExtension);
+
+    return STATUS_SUCCESS;
+}
+
+VOID
+NTAPI
+AcpiGpioRegionDisconnect(
+    _In_ PVOID InterfaceContext)
+{
+    PPDO_DEVICE_DATA DeviceData;
+    PACPI_GPIO_REGION Region;
+    ACPI_STATUS AcpiStatus;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    if (!NT_SUCCESS(AcpiOpRegionGetDeviceData(InterfaceContext, &DeviceData)))
+        return;
+
+    Region = InterlockedExchangePointer(&DeviceData->GpioRegion, NULL);
+    if (Region == NULL)
+        return;
+
+    ASSERT(Region->Signature == ACPI_GPIO_REGION_TAG);
+
+    AcpiGpioEventsDisconnect(DeviceData);
+
+    /* Removing the handler runs _REG(GeneralPurposeIo, 0); an access already in the handler finishes first */
+    AcpiStatus = AcpiRemoveAddressSpaceHandler(DeviceData->AcpiHandle, ACPI_ADR_SPACE_GPIO, AcpiGpioRegionHandler);
+    ASSERT(ACPI_SUCCESS(AcpiStatus));
+    ExWaitForRundownProtectionRelease(&Region->Rundown);
+
+    Region->Signature = 0;
+    ExFreePoolWithTag(Region, ACPI_GPIO_REGION_TAG);
 }

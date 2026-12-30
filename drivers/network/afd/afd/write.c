@@ -20,7 +20,10 @@ AfdBufferedSendComplete(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
 {
     /* Release the transport resources before SendComplete can signal FCB
      * rundown and allow the socket's paged send window to be freed. */
-    MmUnlockPages(Irp->MdlAddress);
+    if (Irp->MdlAddress->MdlFlags & MDL_PAGES_LOCKED)
+        MmUnlockPages(Irp->MdlAddress);
+    else
+        ASSERT(Irp->MdlAddress->MdlFlags & MDL_SOURCE_IS_NONPAGED_POOL);
     IoFreeMdl(Irp->MdlAddress);
     Irp->MdlAddress = NULL;
     SendComplete(DeviceObject, Irp, Context);
@@ -62,7 +65,10 @@ AfdSubmitBufferedSend(PAFD_FCB FCB)
 
     _SEH2_TRY
     {
-        MmProbeAndLockPages(Mdl, KernelMode, IoReadAccess);
+        if (AfdWindowResident(FCB->Send.Window))
+            MmBuildMdlForNonPagedPool(Mdl);
+        else
+            MmProbeAndLockPages(Mdl, KernelMode, IoReadAccess);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -83,7 +89,7 @@ AfdSubmitBufferedSend(PAFD_FCB FCB)
     return IoCallDriver(DeviceObject, Irp);
 }
 
-NTSTATUS
+static NTSTATUS
 AfdStartBufferedSend(PAFD_FCB FCB)
 {
     NTSTATUS Status = STATUS_SUCCESS;
@@ -111,8 +117,8 @@ AfdStartBufferedSend(PAFD_FCB FCB)
 }
 
 /* The send window owns buffered bytes independently of the caller's IRP. */
-static VOID
-AfdFailSendRequests(PAFD_FCB FCB, NTSTATUS Status, NTSTATUS TransmitStatus)
+VOID
+AfdFailSendQueue(PAFD_FCB FCB, NTSTATUS Status)
 {
     PLIST_ENTRY Entry;
     PIRP Irp;
@@ -123,21 +129,19 @@ AfdFailSendRequests(PAFD_FCB FCB, NTSTATUS Status, NTSTATUS TransmitStatus)
     {
         FCB->Send.BytesUsed = 0;
         FCB->SendUrgentEnd = 0;
+        AfdApplySendWindow(FCB);
     }
     FCB->PollState &= ~AFD_EVENT_SEND;
+    ASSERT(!NT_SUCCESS(Status));
     FCB->PollState |= AFD_EVENT_ABORT;
     FCB->PollStatus[FD_CLOSE_BIT] = Status;
+    /* The peer's orderly close, which was received before, no longer describes the connection */
+    FCB->LastReceiveStatus = Status;
 
     while (!IsListEmpty(&FCB->PendingIrpList[FUNCTION_SEND]))
     {
         Entry = RemoveHeadList(&FCB->PendingIrpList[FUNCTION_SEND]);
         Irp = CONTAINING_RECORD(Entry, IRP, Tail.Overlay.ListEntry);
-        if (AfdIsTransmitIrp(Irp))
-        {
-            InitializeListHead(&Irp->Tail.Overlay.ListEntry);
-            AfdWakeTransmit(Irp, TransmitStatus);
-            continue;
-        }
         IrpSp = IoGetCurrentIrpStackLocation(Irp);
         SendReq = GetLockedData(Irp, IrpSp);
         Irp->IoStatus.Status = Status;
@@ -151,22 +155,20 @@ AfdFailSendRequests(PAFD_FCB FCB, NTSTATUS Status, NTSTATUS TransmitStatus)
     PollReeval(FCB->DeviceExt, FCB->FileObject);
 }
 
-VOID
-AfdFailSendQueue(PAFD_FCB FCB, NTSTATUS Status)
-{
-    AfdFailSendRequests(FCB, Status, Status);
-}
-
 static NTSTATUS NTAPI SendComplete
 ( PDEVICE_OBJECT DeviceObject,
   PIRP Irp,
   PVOID Context ) {
     NTSTATUS Status = Irp->IoStatus.Status;
     PAFD_FCB FCB = (PAFD_FCB)Context;
-    PLIST_ENTRY NextIrpEntry;
-    PIRP NextIrp;
-    PAFD_SEND_INFO SendReq;
-    UINT SendLength;
+    PLIST_ENTRY NextIrpEntry, Entry;
+    PIRP NextIrp = NULL;
+    PIO_STACK_LOCATION NextIrpSp;
+    PAFD_SEND_INFO SendReq = NULL;
+    PAFD_MAPBUF Map;
+    SIZE_T BytesAlreadyCopied, CompletionOffset, RequestLength;
+    SIZE_T TotalBytesCopied = 0, SpaceAvail, i;
+    UINT BufferOffset, SendLength, BytesCopied;
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
@@ -195,13 +197,8 @@ static NTSTATUS NTAPI SendComplete
         while( !IsListEmpty( &FCB->PendingIrpList[FUNCTION_SEND] ) ) {
             NextIrpEntry = RemoveHeadList(&FCB->PendingIrpList[FUNCTION_SEND]);
             NextIrp = CONTAINING_RECORD(NextIrpEntry, IRP, Tail.Overlay.ListEntry);
-            if (AfdIsTransmitIrp(NextIrp))
-            {
-                InitializeListHead(&NextIrp->Tail.Overlay.ListEntry);
-                AfdWakeTransmit(NextIrp, STATUS_FILE_CLOSED);
-                continue;
-            }
-            SendReq = GetLockedData(NextIrp, IoGetCurrentIrpStackLocation(NextIrp));
+            NextIrpSp = IoGetCurrentIrpStackLocation( NextIrp );
+            SendReq = GetLockedData(NextIrp, NextIrpSp);
             NextIrp->IoStatus.Status = STATUS_FILE_CLOSED;
             NextIrp->IoStatus.Information = 0;
             UnlockBuffers(SendReq->BufferArray, SendReq->BufferCount, FALSE);
@@ -218,10 +215,7 @@ static NTSTATUS NTAPI SendComplete
     }
 
     if( !NT_SUCCESS(Status) ) {
-        NTSTATUS SendStatus = Status == STATUS_CANCELLED ? STATUS_CONNECTION_ABORTED : Status;
-        NTSTATUS TransmitStatus = FCB->DisconnectPending && (FCB->DisconnectFlags & TDI_DISCONNECT_RELEASE)
-                                  ? Status : SendStatus;
-        AfdFailSendRequests(FCB, SendStatus, TransmitStatus);
+        AfdFailSendQueue(FCB, Status == STATUS_CANCELLED ? STATUS_CONNECTION_ABORTED : Status);
         RetryDisconnectCompletion(FCB);
 
         if (FCB->TdiRundownEvent) AfdSignalTdiRundown(FCB);
@@ -235,27 +229,7 @@ static NTSTATUS NTAPI SendComplete
     FCB->Send.BytesUsed -= SendLength;
     FCB->SendUrgentEnd = (FCB->SendUrgentEnd > SendLength) ? FCB->SendUrgentEnd - SendLength : 0;
     RtlMoveMemory(FCB->Send.Window, FCB->Send.Window + SendLength, FCB->Send.BytesUsed);
-
-    AfdAdvanceSendQueue(FCB, SendLength);
-
-    if (FCB->TdiRundownEvent) AfdSignalTdiRundown(FCB);
-    SocketStateUnlock( FCB );
-
-    return STATUS_SUCCESS;
-}
-
-VOID
-AfdAdvanceSendQueue(PAFD_FCB FCB, UINT SendLength)
-{
-    NTSTATUS Status;
-    PLIST_ENTRY NextIrpEntry, Entry;
-    PIRP NextIrp = NULL;
-    PIO_STACK_LOCATION NextIrpSp;
-    PAFD_SEND_INFO SendReq = NULL;
-    PAFD_MAPBUF Map;
-    SIZE_T BytesAlreadyCopied, CompletionOffset, RequestLength;
-    SIZE_T TotalBytesCopied = 0, SpaceAvail, i;
-    UINT BufferOffset, BytesCopied;
+    AfdApplySendWindow(FCB);
 
     /* DriverContext[3] is the end of this IRP's data relative to the start
      * of the send window, or zero if it has not been buffered yet. Update
@@ -266,8 +240,6 @@ AfdAdvanceSendQueue(PAFD_FCB FCB, UINT SendLength)
         NextIrpEntry = Entry;
         Entry = Entry->Flink;
         NextIrp = CONTAINING_RECORD(NextIrpEntry, IRP, Tail.Overlay.ListEntry);
-        if (AfdIsTransmitIrp(NextIrp))
-            break;
         CompletionOffset = (ULONG_PTR)NextIrp->Tail.Overlay.DriverContext[3];
         if (!CompletionOffset)
             break;
@@ -296,7 +268,7 @@ AfdAdvanceSendQueue(PAFD_FCB FCB, UINT SendLength)
 
         RemoveEntryList(NextIrpEntry);
 
-        NextIrp->IoStatus.Status = STATUS_SUCCESS;
+        NextIrp->IoStatus.Status = Irp->IoStatus.Status;
 
         (void)IoSetCancelRoutine(NextIrp, NULL);
 
@@ -312,12 +284,7 @@ AfdAdvanceSendQueue(PAFD_FCB FCB, UINT SendLength)
    if (!IsListEmpty(&FCB->PendingIrpList[FUNCTION_SEND])) {
         NextIrpEntry = FCB->PendingIrpList[FUNCTION_SEND].Flink;
         NextIrp = CONTAINING_RECORD(NextIrpEntry, IRP, Tail.Overlay.ListEntry);
-        if (AfdIsTransmitIrp(NextIrp))
-        {
-            AfdWakeTransmit(NextIrp, STATUS_SUCCESS);
-            goto UpdatePoll;
-        }
-        NextIrpSp = IoGetCurrentIrpStackLocation(NextIrp);
+        NextIrpSp = IoGetCurrentIrpStackLocation( NextIrp );
         SendReq = GetLockedData(NextIrp, NextIrpSp);
         Map = (PAFD_MAPBUF)(SendReq->BufferArray + SendReq->BufferCount);
 
@@ -401,7 +368,6 @@ AfdAdvanceSendQueue(PAFD_FCB FCB, UINT SendLength)
         }
     }
 
-UpdatePoll:
     if (FCB->Send.BytesUsed < FCB->Send.Size && !FCB->SendClosed &&
         IsListEmpty(&FCB->PendingIrpList[FUNCTION_SEND]))
     {
@@ -431,6 +397,10 @@ UpdatePoll:
         RetryDisconnectCompletion(FCB);
     }
 
+    if (FCB->TdiRundownEvent) AfdSignalTdiRundown(FCB);
+    SocketStateUnlock( FCB );
+
+    return STATUS_SUCCESS;
 }
 
 static IO_COMPLETION_ROUTINE PacketSocketSendComplete;
@@ -454,6 +424,7 @@ static NTSTATUS NTAPI PacketSocketSendComplete
 
     ASSERT(FCB->SendIrp.InFlightRequest == Irp);
     FCB->SendIrp.InFlightRequest = NULL;
+    AfdApplySendWindow(FCB);
     /* Request is not in flight any longer */
 
     if (FCB->SendDatagramBuffer)
@@ -573,6 +544,88 @@ AfdSendDatagram(PAFD_FCB FCB,
     return Status;
 }
 
+/* A complete synchronous write can be copied into the existing send
+ * window before returning to user mode. No user address is retained. */
+BOOLEAN
+AfdFastConnectedSocketWriteData(PFILE_OBJECT FileObject, PVOID InputBuffer, ULONG InputBufferLength, PIO_STATUS_BLOCK IoStatus)
+{
+    PAFD_FCB FCB = FileObject->FsContext;
+    KPROCESSOR_MODE Mode = ExGetPreviousMode();
+    BOOLEAN Is32Bit = AfdIs32bitCaller(Mode);
+    AFD_RECV_INFO Request;
+    AFD_WSABUF Buffer;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    if (!AfdCaptureStreamRequest(InputBuffer, InputBufferLength, Mode, Is32Bit, &Request) ||
+        (Request.AfdFlags & ~AFD_IMMEDIATE) || Request.TdiFlags ||
+        !Request.BufferArray || Request.BufferCount != 1)
+        return FALSE;
+
+    _SEH2_TRY
+    {
+        AfdReadUserWsaBuf(Request.BufferArray, 0, Mode, Is32Bit, &Buffer);
+        if (Mode != KernelMode && Buffer.len)
+            ProbeForRead(Buffer.buf, Buffer.len, sizeof(UCHAR));
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = STATUS_INVALID_USER_BUFFER;
+    }
+    _SEH2_END;
+
+    if (!NT_SUCCESS(Status) || !Buffer.len || !Buffer.buf || !SocketAcquireStateLock(FCB))
+        return FALSE;
+
+    if ((FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) || FCB->CleanedUp || FCB->SendClosed ||
+        FCB->SharedData.State != SOCKET_STATE_CONNECTED || !FCB->Send.Window ||
+        (FCB->PollState & (AFD_EVENT_CLOSE | AFD_EVENT_ABORT)) ||
+        !IsListEmpty(&FCB->PendingIrpList[FUNCTION_SEND]) ||
+        FCB->Send.BytesUsed >= FCB->Send.Size || Buffer.len > FCB->Send.Size)
+    {
+        SocketStateUnlock(FCB);
+        return FALSE;
+    }
+
+    /* The second half accommodates a complete write crossing the threshold.
+     * Publish no bytes on a fault so the IRP path can still handle it. */
+    ASSERT(Buffer.len <= FCB->Send.Size * 2 - FCB->Send.BytesUsed);
+    _SEH2_TRY
+    {
+        RtlCopyMemory(FCB->Send.Window + FCB->Send.BytesUsed, Buffer.buf, Buffer.len);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = STATUS_INVALID_USER_BUFFER;
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        SocketStateUnlock(FCB);
+        return FALSE;
+    }
+
+    FCB->Send.BytesUsed += Buffer.len;
+    if (FCB->Send.BytesUsed < FCB->Send.Size)
+    {
+        FCB->PollState |= AFD_EVENT_SEND;
+        FCB->PollStatus[FD_WRITE_BIT] = STATUS_SUCCESS;
+        PollReeval(FCB->DeviceExt, FCB->FileObject);
+    }
+    else
+        FCB->PollState &= ~AFD_EVENT_SEND;
+
+    if (!FCB->SendIrp.InFlightRequest)
+    {
+        Status = AfdStartBufferedSend(FCB);
+        if (!NT_SUCCESS(Status))
+            AfdFailSendQueue(FCB, Status);
+    }
+    IoStatus->Status = NT_SUCCESS(Status) ? STATUS_SUCCESS : Status;
+    IoStatus->Information = NT_SUCCESS(Status) ? Buffer.len : 0;
+    SocketStateUnlock(FCB);
+    return TRUE;
+}
+
 NTSTATUS NTAPI
 AfdConnectedSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
                             PIO_STACK_LOCATION IrpSp, BOOLEAN Short) {
@@ -676,6 +729,7 @@ AfdConnectedSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         AFD_DbgPrint(MIN_TRACE,("Connection reset by remote peer\n"));
 
         /* This is an unexpected remote disconnect */
+        ASSERT(!NT_SUCCESS(FCB->PollStatus[FD_CLOSE_BIT]));
         return UnlockAndMaybeComplete(FCB, FCB->PollStatus[FD_CLOSE_BIT], Irp, 0);
     }
 
@@ -684,6 +738,7 @@ AfdConnectedSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         AFD_DbgPrint(MIN_TRACE,("Connection aborted\n"));
 
         /* This is an abortive socket closure on our side */
+        ASSERT(!NT_SUCCESS(FCB->PollStatus[FD_CLOSE_BIT]));
         return UnlockAndMaybeComplete(FCB, FCB->PollStatus[FD_CLOSE_BIT], Irp, 0);
     }
 
@@ -762,8 +817,8 @@ AfdConnectedSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         {
             FCB->PollState &= ~AFD_EVENT_SEND;
 
-            /* Non-overlapped sockets will fail if we can send nothing */
-            if (!(SendReq->AfdFlags & AFD_OVERLAPPED))
+            /* Immediate sends fail if we can send nothing */
+            if (Immediate)
             {
                 FCB->EventSelectDisabled &= ~AFD_EVENT_SEND;
                 UnlockBuffers( SendReq->BufferArray, SendReq->BufferCount, FALSE );
@@ -771,7 +826,7 @@ AfdConnectedSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
             }
             else
             {
-                /* Overlapped sockets just pend */
+                /* Blocking and overlapped sends wait for buffer space */
                 return LeaveIrpUntilLater(FCB, Irp, FUNCTION_SEND);
             }
         }

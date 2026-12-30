@@ -91,7 +91,7 @@ def main():
     if selected is None:
         parser.error(f'--reactos-build is configured for {arch}, which has no runtime recipe here')
     triple, processor, builtins_name, machine_flags, builtins_options = selected
-    toolchain = (args.toolchain or Path(cache['REACTOS_CLANG_LLVM_MINGW_ROOT'])).resolve()
+    toolchain = (args.toolchain or Path(cache['LIBERNT_CLANG_LLVM_MINGW_ROOT'])).resolve()
     llvm = (args.llvm_source or Path(os.environ.get('REACTOS_LLVM_SOURCE') or toolchain / 'src/llvm-project')).resolve()
     prefix = (args.prefix or build / f'{arch}-cxx-runtime').resolve()
     runtime = build / f'{arch}-cxx-build'
@@ -109,7 +109,7 @@ def main():
                 build / 'sdk/include', build / 'sdk/include/psdk', build / 'sdk/include/ddk']
     flags = (f'{machine_flags} -fms-extensions -funwind-tables '
              '-D_DLL -D__USE_CRTIMP -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 '
-             '-D__REACTOS__ -D_CRT_DECLARE_NONSTDC_NAMES=1 -D__LARGE_MBSTATE_T '
+             '-D__LIBERNT__ -D_CRT_DECLARE_NONSTDC_NAMES=1 -D__LARGE_MBSTATE_T '
              '-nostdlibinc ').lstrip()
     flags += ' '.join('-isystem ' + cmake_string(path) for path in includes)
     config = ['set(CMAKE_SYSTEM_NAME Windows)', f'set(CMAKE_SYSTEM_PROCESSOR {processor})',

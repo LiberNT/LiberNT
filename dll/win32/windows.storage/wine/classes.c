@@ -1,4 +1,4 @@
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 /*
  *	file type mapping
  *	(HKEY_CLASSES_ROOT - Stuff)
@@ -459,7 +459,7 @@ BOOL HCR_GetFolderAttributes(LPCITEMIDLIST pidlFolder, LPDWORD pdwAttributes)
 
     return TRUE;
 }
-#else /* __REACTOS__ */
+#else /* __LIBERNT__ */
 /*
  *	file type mapping
  *	(HKEY_CLASSES_ROOT - Stuff)
@@ -496,7 +496,7 @@ BOOL HCR_GetFolderAttributes(LPCITEMIDLIST pidlFolder, LPDWORD pdwAttributes)
 #include <shlwapi.h>
 #include <wine/debug.h>
 #include <wine/unicode.h>
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <strsafe.h>
 #endif
 
@@ -514,6 +514,42 @@ static LONG GetRegString(HKEY hKey, PCWSTR SubKey, PCWSTR Name, PWSTR Buffer, UI
     return RegGetValueW(hKey, SubKey, Name, RRF_RT_REG_SZ, NULL, Buffer, &cb);
 }
 
+static BOOL GetUserChoiceProgId(PCWSTR szKey, PWSTR szProgId, DWORD cchProgId)
+{
+    HKEY hKey;
+
+    if (GetRegString(HKEY_CURRENT_USER, szKey, L"ProgId", szProgId, cchProgId) != ERROR_SUCCESS || !szProgId[0])
+        return FALSE;
+    if (RegOpenKeyExW(HKEY_CLASSES_ROOT, szProgId, 0, KEY_READ, &hKey) != ERROR_SUCCESS)
+        return FALSE;
+    RegCloseKey(hKey);
+    return TRUE;
+}
+
+BOOL HCR_GetUserChoiceProgIdW(PCWSTR szExtension, PWSTR szProgId, DWORD cchProgId)
+{
+    WCHAR key[MAX_PATH];
+
+    if (szExtension[0] != '.' ||
+        FAILED(StringCchPrintfW(key, _countof(key),
+                                L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\%s\\UserChoice",
+                                szExtension)))
+        return FALSE;
+    return GetUserChoiceProgId(key, szProgId, cchProgId);
+}
+
+BOOL HCR_GetUrlUserChoiceProgIdW(PCWSTR szScheme, PWSTR szProgId, DWORD cchProgId)
+{
+    WCHAR key[MAX_PATH];
+
+    if (!szScheme[0] || szScheme[0] == '.' ||
+        FAILED(StringCchPrintfW(key, _countof(key),
+                                L"Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\%s\\UserChoice",
+                                szScheme)))
+        return FALSE;
+    return GetUserChoiceProgId(key, szProgId, cchProgId);
+}
+
 HRESULT HCR_GetProgIdKeyOfExtension(PCWSTR szExtension, PHKEY phKey, BOOL AllowFallback)
 {
     LONG err;
@@ -525,6 +561,9 @@ HRESULT HCR_GetProgIdKeyOfExtension(PCWSTR szExtension, PHKEY phKey, BOOL AllowF
         lstrcpynW(ext + 1, szExtension, _countof(ext) - 1);
         szExtension = ext;
     }
+    if (HCR_GetUserChoiceProgIdW(szExtension, progid, _countof(progid)) &&
+        RegOpenKeyExW(HKEY_CLASSES_ROOT, progid, 0, KEY_READ, phKey) == ERROR_SUCCESS)
+        return S_OK;
     err = GetRegString(HKEY_CLASSES_ROOT, szExtension, NULL, progid, _countof(progid));
     if (!err && progid[0] != UNICODE_NULL)
     {
@@ -556,6 +595,9 @@ BOOL HCR_MapTypeToValueW(LPCWSTR szExtension, LPWSTR szFileType, LONG len, BOOL 
 	  szTemp[0] = '.';
 
 	lstrcpynW(szTemp + (bPrependDot?1:0), szExtension, MAX_EXTENSION_LENGTH);
+
+	if (len > 0 && HCR_GetUserChoiceProgIdW(szTemp, szFileType, (DWORD)len))
+	  return TRUE;
 
 	if (RegOpenKeyExW(HKEY_CLASSES_ROOT, szTemp, 0, KEY_READ, &hkey))
 	{ 
@@ -656,7 +698,7 @@ BOOL HCR_GetDefaultVerbW( HKEY hkeyClass, LPCWSTR szVerb, LPWSTR szDest, DWORD l
         }
 
         /* and then just use the first verb on Windows >= 2000 */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!RegOpenKeyExW(hkeyClass, L"shell", 0, KEY_READ, &hkey))
         {
             if (!RegEnumKeyW(hkey, 0, szDest, len) && *szDest)
@@ -822,7 +864,7 @@ BOOL HCR_GetIconA(LPCSTR szClass, LPSTR szDest, LPCSTR szName, DWORD len, int* p
 	return ret;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL HCU_GetIconW(LPCWSTR szClass, LPWSTR szDest, LPCWSTR szName, DWORD len, int* picon_idx)
 {
     HKEY hkey;
@@ -886,14 +928,14 @@ BOOL HCR_GetClassNameW(REFIID riid, LPWSTR szDest, DWORD len)
 	HKEY	hkey;
 	BOOL ret = FALSE;
 	DWORD buflen = len;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         WCHAR szName[100];
         LPOLESTR pStr;
 #endif
 
  	szDest[0] = 0;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (StringFromCLSID(riid, &pStr) == S_OK)
         {
             DWORD dwLen = buflen * sizeof(WCHAR);
@@ -931,7 +973,7 @@ BOOL HCR_GetClassNameW(REFIID riid, LPWSTR szDest, DWORD len)
 	    if(LoadStringW(shell32_hInstance, IDS_MYCOMPUTER, szDest, buflen))
 	      ret = TRUE;
 	  }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           else if (IsEqualIID(riid, &CLSID_MyDocuments))
           {
               if(LoadStringW(shell32_hInstance, IDS_PERSONAL, szDest, buflen))
@@ -962,14 +1004,14 @@ BOOL HCR_GetClassNameA(REFIID riid, LPSTR szDest, DWORD len)
 {	HKEY	hkey;
 	BOOL ret = FALSE;
 	DWORD buflen = len;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         CHAR szName[100];
         LPOLESTR pStr;
 #endif
 
 	szDest[0] = 0;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (StringFromCLSID(riid, &pStr) == S_OK)
         {
             DWORD dwLen = buflen * sizeof(CHAR);
@@ -1005,7 +1047,7 @@ BOOL HCR_GetClassNameA(REFIID riid, LPSTR szDest, DWORD len)
 	    if(LoadStringA(shell32_hInstance, IDS_MYCOMPUTER, szDest, buflen))
 	      ret = TRUE;
 	  }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           else if (IsEqualIID(riid, &CLSID_MyDocuments))
           {
               if(LoadStringA(shell32_hInstance, IDS_PERSONAL, szDest, buflen))
@@ -1077,7 +1119,7 @@ BOOL HCR_GetFolderAttributes(LPCITEMIDLIST pidlFolder, LPDWORD pdwAttributes)
     }
     
     lResult = RegOpenKeyExW(HKEY_CLASSES_ROOT, wszShellFolderKey, 0, KEY_READ, &hSFKey);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (lResult != ERROR_SUCCESS)
     {
         ERR("Cannot open key: %ls\n", wszShellFolderKey);
@@ -1119,4 +1161,4 @@ BOOL HCR_GetFolderAttributes(LPCITEMIDLIST pidlFolder, LPDWORD pdwAttributes)
 
     return TRUE;
 }
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */

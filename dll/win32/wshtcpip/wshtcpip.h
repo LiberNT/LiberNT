@@ -31,6 +31,8 @@
 #define DD_TCPV6_DEVICE_NAME    L"\\Device\\Tcp6"
 #define DD_UDPV6_DEVICE_NAME    L"\\Device\\Udp6"
 
+#define TL_INSTANCE 0
+
 typedef enum _SOCKET_STATE {
     SocketStateCreated,
     SocketStateBound,
@@ -60,6 +62,7 @@ typedef struct _SOCKET_CONTEXT {
     BOOLEAN NoDelay;
     ULONG MulticastInterface;
     ULONG MulticastTTL;
+    ULONG MulticastLoop;
     ULONG UnicastInterface;
     BOOLEAN UdpNoChecksum;
     ULONG UdpSendMsgSize;

@@ -153,13 +153,17 @@ PciOpenAcpiInterface(VOID)
         return STATUS_SUCCESS;
     }
 
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
     /* Acquire mutex for exclusive access during initialization */
-    ExAcquireFastMutex(&AcpiInterfaceMutex);
+    KeEnterCriticalRegion();
+    ExAcquireFastMutexUnsafe(&AcpiInterfaceMutex);
 
     /* Double-check after acquiring mutex */
     if (AcpiInterfaceInitialized)
     {
-        ExReleaseFastMutex(&AcpiInterfaceMutex);
+        ExReleaseFastMutexUnsafe(&AcpiInterfaceMutex);
+        KeLeaveCriticalRegion();
         return STATUS_SUCCESS;
     }
 
@@ -173,7 +177,8 @@ PciOpenAcpiInterface(VOID)
     if (!NT_SUCCESS(Status))
     {
         DPRINT("PCI: Failed to get ACPI PCI interface list (0x%08lx)\n", Status);
-        ExReleaseFastMutex(&AcpiInterfaceMutex);
+        ExReleaseFastMutexUnsafe(&AcpiInterfaceMutex);
+        KeLeaveCriticalRegion();
         return Status;
     }
 
@@ -183,7 +188,8 @@ PciOpenAcpiInterface(VOID)
     {
         DPRINT("PCI: ACPI PCI interface not found\n");
         ExFreePool(SymbolicLinkList);
-        ExReleaseFastMutex(&AcpiInterfaceMutex);
+        ExReleaseFastMutexUnsafe(&AcpiInterfaceMutex);
+        KeLeaveCriticalRegion();
         return STATUS_NOT_FOUND;
     }
 
@@ -207,7 +213,8 @@ PciOpenAcpiInterface(VOID)
     if (!NT_SUCCESS(Status))
     {
         DPRINT("PCI: Failed to open ACPI interface (0x%08lx)\n", Status);
-        ExReleaseFastMutex(&AcpiInterfaceMutex);
+        ExReleaseFastMutexUnsafe(&AcpiInterfaceMutex);
+        KeLeaveCriticalRegion();
         return Status;
     }
 
@@ -216,7 +223,8 @@ PciOpenAcpiInterface(VOID)
     AcpiInterfaceDeviceObject = LocalDeviceObject;
     AcpiInterfaceInitialized = TRUE;
 
-    ExReleaseFastMutex(&AcpiInterfaceMutex);
+    ExReleaseFastMutexUnsafe(&AcpiInterfaceMutex);
+    KeLeaveCriticalRegion();
 
     DPRINT("PCI: ACPI interface opened successfully (FileObject %p, DeviceObject %p)\n",
            AcpiInterfaceFileObject, AcpiInterfaceDeviceObject);
@@ -236,7 +244,10 @@ PciCloseAcpiInterface(VOID)
 {
     PFILE_OBJECT LocalFileObject;
 
-    ExAcquireFastMutex(&AcpiInterfaceMutex);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    KeEnterCriticalRegion();
+    ExAcquireFastMutexUnsafe(&AcpiInterfaceMutex);
 
     if (AcpiInterfaceInitialized && AcpiInterfaceFileObject != NULL)
     {
@@ -248,7 +259,8 @@ PciCloseAcpiInterface(VOID)
         AcpiInterfaceDeviceObject = NULL;
         AcpiInterfaceInitialized = FALSE;
 
-        ExReleaseFastMutex(&AcpiInterfaceMutex);
+        ExReleaseFastMutexUnsafe(&AcpiInterfaceMutex);
+        KeLeaveCriticalRegion();
 
         /*
          * Dereference the file object outside the lock.
@@ -261,7 +273,8 @@ PciCloseAcpiInterface(VOID)
     }
     else
     {
-        ExReleaseFastMutex(&AcpiInterfaceMutex);
+        ExReleaseFastMutexUnsafe(&AcpiInterfaceMutex);
+        KeLeaveCriticalRegion();
     }
 }
 
@@ -775,6 +788,14 @@ PciAcpiSendWaitWake(
     return IoCallDriver(AcpiInterfaceDeviceObject, Irp);
 }
 
+/* nvlddmkm takes only this status from a PCI function without an ACPI namespace node */
+static NTSTATUS
+PciAcpiPdoRequestStatus(
+    _In_ NTSTATUS Status)
+{
+    return (Status == STATUS_NOT_FOUND) ? STATUS_INVALID_DEVICE_REQUEST : Status;
+}
+
 static NTSTATUS
 NTAPI
 PciDispatchDeviceControl(
@@ -842,6 +863,7 @@ PciDispatchDeviceControl(
                     OutputBuffer,
                     OutputBufferSize,
                     &BytesReturned);
+                Status = PciAcpiPdoRequestStatus(Status);
 
                 /* ACPI returns a valid fixed header on STATUS_BUFFER_OVERFLOW;
                  * preserve its byte count so METHOD_BUFFERED completion copies
@@ -870,6 +892,7 @@ PciDispatchDeviceControl(
                                                    Irp->AssociatedIrp.SystemBuffer,
                                                    IrpSp->Parameters.DeviceIoControl.OutputBufferLength,
                                                    &BytesReturned);
+                Status = PciAcpiPdoRequestStatus(Status);
                 Irp->IoStatus.Information = BytesReturned;
                 break;
             }
@@ -979,6 +1002,7 @@ PciDispatchDeviceControl(
                         Irp->AssociatedIrp.SystemBuffer,
                     OutputLength,
                     &BytesReturned);
+                Status = PciAcpiPdoRequestStatus(Status);
                 Irp->IoStatus.Information = BytesReturned;
                 break;
             }
@@ -1173,6 +1197,8 @@ PciAddDevice(
     DeviceExtension->PhysicalDeviceObject = PhysicalDeviceObject;
     InitializeListHead(&DeviceExtension->SlotNotifyListHead);
     InitializeListHead(&DeviceExtension->ArbiterListHead);
+    InitializeListHead(&DeviceExtension->DeviceListHead);
+    KeInitializeSpinLock(&DeviceExtension->DeviceListLock);
 
     DeviceExtension->State = PciNotStarted;
 
@@ -1236,12 +1262,14 @@ PciLocateKdDevices(VOID)
     RTL_QUERY_REGISTRY_TABLE QueryTable[3];
 
     RtlZeroMemory(QueryTable, sizeof(QueryTable));
-    QueryTable[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_REQUIRED;
+    QueryTable[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_REQUIRED | RTL_QUERY_REGISTRY_TYPECHECK;
     QueryTable[0].Name = L"Bus";
     QueryTable[0].EntryContext = &BusNumber;
-    QueryTable[1].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_REQUIRED;
+    QueryTable[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
+    QueryTable[1].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_REQUIRED | RTL_QUERY_REGISTRY_TYPECHECK;
     QueryTable[1].Name = L"Slot";
     QueryTable[1].EntryContext = &SlotNumber;
+    QueryTable[1].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
 
     for (i = 0; i < RTL_NUMBER_OF(PciDebuggingDevice); ++i)
     {
@@ -1310,12 +1338,14 @@ PciReadInterruptPolicy(
         return;
 
     RtlZeroMemory(QueryTable, sizeof(QueryTable));
-    QueryTable[0].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    QueryTable[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     QueryTable[0].Name = L"EnableMSI";
     QueryTable[0].EntryContext = &EnableMsi;
-    QueryTable[1].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    QueryTable[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
+    QueryTable[1].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     QueryTable[1].Name = L"EnableMSIX";
     QueryTable[1].EntryContext = &EnableMsix;
+    QueryTable[1].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
 
     Status = RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE,
                                     ParametersPath.Buffer,

@@ -54,6 +54,7 @@ extern void func_StrCmpNICW(void);
 extern void func_StrDup(void);
 extern void func_StrCmpLogicalW(void);
 extern void func_StrFormatByteSizeW(void);
+extern void func_StrRChr(void);
 extern void func_StrCSpnW(void);
 extern void func_StrFormatKBSizeA(void);
 extern void func_StrFormatKBSizeW(void);
@@ -62,6 +63,7 @@ extern void func_StrToInt(void);
 
 extern void func_UrlGetPartA(void);
 extern void func_UrlGetPartW(void);
+extern void func_UrlBounds(void);
 extern void func_UrlCanonicalizeA(void);
 extern void func_UrlCanonicalizeW(void);
 extern void func_UrlEscapeA(void);
@@ -124,6 +126,7 @@ const struct test winetest_testlist[] =
     { "StrDup", func_StrDup },
     { "StrCmpLogicalW", func_StrCmpLogicalW },
     { "StrFormatByteSizeW", func_StrFormatByteSizeW },
+    { "StrRChr", func_StrRChr },
     { "StrCSpnW", func_StrCSpnW },
     { "StrFormatKBSizeA", func_StrFormatKBSizeA },
     { "StrFormatKBSizeW", func_StrFormatKBSizeW },
@@ -132,6 +135,7 @@ const struct test winetest_testlist[] =
     { "StrChrNIW", func_StrChrNIW },
     { "UrlGetPartA", func_UrlGetPartA },
     { "UrlGetPartW", func_UrlGetPartW },
+    { "UrlBounds", func_UrlBounds },
     { "UrlCanonicalizeA", func_UrlCanonicalizeA },
     { "UrlCanonicalizeW", func_UrlCanonicalizeW },
     { "UrlEscapeA", func_UrlEscapeA },

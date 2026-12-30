@@ -13,6 +13,6 @@ target_include_directories(bcm2836sdhc BEFORE PRIVATE
 target_compile_options(bcm2836sdhc PRIVATE -Wno-unknown-pragmas -Wno-missing-braces -Wno-microsoft-string-literal-from-predefined -Wno-unused-value)
 target_link_libraries(bcm2836sdhc libcntpr ${PSEH_LIB})
 add_importlibs(bcm2836sdhc sdport ntoskrnl hal)
-add_cd_file(TARGET bcm2836sdhc DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET bcm2836sdhc DESTINATION libernt/system32/drivers FOR all)
 add_driver_inf(bcm2836sdhc ${_rpi3winsync_root}/reactos-compat/sd/bcm2836sdhc.inf)
 set_target_properties(bcm2836sdhc PROPERTIES FOLDER "Drivers/Platform/Raspberry Pi 3")

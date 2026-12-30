@@ -30,6 +30,7 @@
 #include "windows.storage.h"
 #include "robuffer.h"
 #include "windows.data.xml.dom.h"
+#include "../msxml3/domdoc_runtime.h"
 
 #define DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from, iface_mem, expr )             \
     static inline impl_type *impl_from( iface_type *iface )                                        \

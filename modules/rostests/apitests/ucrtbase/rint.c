@@ -19,6 +19,8 @@ START_TEST(rint)
         { FE_UPWARD, 1.25, 2.0, -0.75f, -0.0f, FE_INEXACT },
         { FE_TOWARDZERO, -0.75, -0.0, 1.75f, 1.0f, FE_INEXACT },
         { FE_UPWARD, -3.0, -3.0, 4.0f, 4.0f, 0 },
+        { FE_UPWARD, 4.9406564584124654e-324, 1.0, -1.40129846e-45f, -0.0f, FE_INEXACT },
+        { FE_DOWNWARD, -4.9406564584124654e-324, -1.0, 1.40129846e-45f, 0.0f, FE_INEXACT },
     };
     fenv_t Environment;
     int Status;

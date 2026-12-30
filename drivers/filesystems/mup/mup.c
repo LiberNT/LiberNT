@@ -45,11 +45,14 @@ ULONG MupProviderCount;
 BOOLEAN MupOrderInitialized;
 BOOLEAN MupEnableDfs;
 PDEVICE_OBJECT mupDeviceObject;
+KSPIN_LOCK MupForwardLock;
+LIST_ENTRY MupForwardBuckets[MUP_FORWARD_BUCKETS];
+PDRIVER_DISPATCH MupDispatchTable[IRP_MJ_MAXIMUM_FUNCTION + 1];
 NTSTATUS MupOrderedErrorList[] = { STATUS_UNSUCCESSFUL,
                                    STATUS_INVALID_PARAMETER,
                                    STATUS_REDIRECTOR_NOT_STARTED,
-                                   STATUS_BAD_NETWORK_NAME,
-                                   STATUS_BAD_NETWORK_PATH, 0 };
+                                   STATUS_BAD_NETWORK_PATH,
+                                   STATUS_BAD_NETWORK_NAME, 0 };
 
 /* FUNCTIONS ****************************************************************/
 
@@ -68,6 +71,11 @@ MupInitializeData(VOID)
     RtlInitializeUnicodePrefix(&MupPrefixTable);
     MupKnownPrefixTimeout.QuadPart = 9000000000LL;
     MupOrderInitialized = FALSE;
+    KeInitializeSpinLock(&MupForwardLock);
+    for (ULONG i = 0; i < MUP_FORWARD_BUCKETS; i++)
+    {
+        InitializeListHead(&MupForwardBuckets[i]);
+    }
 }
 
 VOID
@@ -141,11 +149,8 @@ MuppIsDfsEnabled(VOID)
 VOID
 MupCalculateTimeout(PLARGE_INTEGER EntryTime)
 {
-    LARGE_INTEGER CurrentTime;
-
     /* Just get now + our allowed timeout */
-    KeQuerySystemTime(&CurrentTime);
-    EntryTime->QuadPart = CurrentTime.QuadPart + MupKnownPrefixTimeout.QuadPart;
+    EntryTime->QuadPart = KeQueryInterruptTime() + MupKnownPrefixTimeout.QuadPart;
 }
 
 PMUP_CCB
@@ -228,6 +233,7 @@ MupAllocateUncProvider(ULONG RedirectorDeviceNameLength)
     UncProvider->ProviderFlags = 0;
     UncProvider->MailslotsSupported = FALSE;
     UncProvider->QueryPathEx = FALSE;
+    UncProvider->LinkCreated = FALSE;
 
     return UncProvider;
 }
@@ -289,6 +295,7 @@ MupAllocateMasterQueryContext(VOID)
     InitializeListHead(&MasterQueryContext->QueryPathList);
     InitializeListHead(&MasterQueryContext->MQCListEntry);
     ExInitializeResourceLite(&MasterQueryContext->QueryPathListLock);
+    KeInitializeEvent(&MasterQueryContext->QueryAnswered, SynchronizationEvent, FALSE);
 
     return MasterQueryContext;
 }
@@ -318,7 +325,7 @@ MupDecodeFileObject(PFILE_OBJECT FileObject, PMUP_FCB * pFcb, PMUP_CCB * pCcb)
         return 0;
     }
 
-    ++Fcb->NodeReferences;
+    InterlockedIncrement(&Fcb->NodeReferences);
     ExReleaseResourceLite(&MupGlobalLock);
 
     return Type;
@@ -346,13 +353,37 @@ MupDereferenceCcb(PMUP_CCB Ccb)
     /* Just dereference and delete (and clean) if no references left */
     if (InterlockedDecrement(&Ccb->NodeReferences) == 0)
     {
-        ExAcquireResourceExclusiveLite(&MupCcbListLock, TRUE);
-        RemoveEntryList(&Ccb->CcbListEntry);
-        ExReleaseResourceLite(&MupCcbListLock);
         ObDereferenceObject(Ccb->FileObject);
         MupDereferenceFcb(Ccb->Fcb);
         MupFreeNode(Ccb);
     }
+}
+
+PMUP_CCB
+MupReferenceNextCcb(PMUP_FCB Fcb,
+                    PMUP_CCB Previous)
+{
+    PMUP_CCB Ccb;
+    PLIST_ENTRY Head, Entry;
+
+    Ccb = NULL;
+    Head = (Previous != NULL ? &Previous->CcbListEntry : &Fcb->CcbList);
+
+    ExAcquireResourceExclusiveLite(&MupCcbListLock, TRUE);
+    Entry = Head->Flink;
+    if (Entry != Head && Entry != &Fcb->CcbList)
+    {
+        Ccb = CONTAINING_RECORD(Entry, MUP_CCB, CcbListEntry);
+        InterlockedIncrement(&Ccb->NodeReferences);
+    }
+    ExReleaseResourceLite(&MupCcbListLock);
+
+    if (Previous != NULL)
+    {
+        MupDereferenceCcb(Previous);
+    }
+
+    return Ccb;
 }
 
 VOID
@@ -460,21 +491,22 @@ MupRemoveKnownPrefixEntry(PMUP_PFX Prefix)
 }
 
 VOID
-MupInvalidatePrefixTable(VOID)
+MupInvalidateProviderPrefixes(PMUP_UNC UncProvider)
 {
     PMUP_PFX Prefix;
-    PLIST_ENTRY Entry;
+    PLIST_ENTRY Entry, NextEntry;
 
     /* Browse the prefix table */
     ExAcquireResourceExclusiveLite(&MupPrefixTableLock, TRUE);
     for (Entry = MupPrefixList.Flink;
          Entry != &MupPrefixList;
-         Entry = Entry->Flink)
+         Entry = NextEntry)
     {
+        NextEntry = Entry->Flink;
         Prefix = CONTAINING_RECORD(Entry, MUP_PFX, PrefixListEntry);
 
-        /* And remove any entry in it */
-        if (Prefix->InTable)
+        /* And remove any entry this provider claimed */
+        if (Prefix->InTable && Prefix->UncProvider == UncProvider)
         {
             MupRemoveKnownPrefixEntry(Prefix);
         }
@@ -492,6 +524,7 @@ MupCleanupVcb(PDEVICE_OBJECT DeviceObject,
     /* Check we're not doing anything wrong first */
     if (Vcb->NodeStatus != NODE_STATUS_HEALTHY || Vcb->NodeType != NODE_TYPE_VCB)
     {
+        ExReleaseResourceLite(&MupVcbLock);
         ExRaiseStatus(STATUS_INVALID_HANDLE);
     }
 
@@ -513,6 +546,7 @@ MupCleanupFcb(PDEVICE_OBJECT DeviceObject,
     /* Check we're not doing anything wrong first */
     if (Fcb->NodeStatus != NODE_STATUS_HEALTHY || Fcb->NodeType != NODE_TYPE_FCB)
     {
+        ExReleaseResourceLite(&MupGlobalLock);
         ExRaiseStatus(STATUS_INVALID_HANDLE);
     }
     Fcb->NodeStatus = NODE_STATUS_CLEANUP;
@@ -520,10 +554,10 @@ MupCleanupFcb(PDEVICE_OBJECT DeviceObject,
 
     /* Dereference any CCB associated with the FCB */
     ExAcquireResourceExclusiveLite(&MupCcbListLock, TRUE);
-    for (Entry = Fcb->CcbList.Flink;
-         Entry != &Fcb->CcbList;
-         Entry = Entry->Flink)
+    while (!IsListEmpty(&Fcb->CcbList))
     {
+        Entry = RemoveHeadList(&Fcb->CcbList);
+        InitializeListHead(Entry);
         Ccb = CONTAINING_RECORD(Entry, MUP_CCB, CcbListEntry);
         ExReleaseResourceLite(&MupCcbListLock);
         MupDereferenceCcb(Ccb);
@@ -561,6 +595,7 @@ CommonForwardedIoCompletionRoutine(PDEVICE_OBJECT DeviceObject,
      */
     MupDereferenceCcb(FwdCtxt->Ccb);
     MupDereferenceMasterIoContext(FwdCtxt->MasterIoContext, &Status);
+    IoFreeWorkItem(FwdCtxt->WorkItem);
     ExFreePoolWithTag(FwdCtxt, TAG_MUP);
 
     return STATUS_MORE_PROCESSING_REQUIRED;
@@ -568,7 +603,8 @@ CommonForwardedIoCompletionRoutine(PDEVICE_OBJECT DeviceObject,
 
 VOID
 NTAPI
-DeferredForwardedIoCompletionRoutine(PVOID Context)
+DeferredForwardedIoCompletionRoutine(PDEVICE_OBJECT DeviceObject,
+                                     PVOID Context)
 {
     PFORWARDED_IO_CONTEXT FwdCtxt = (PFORWARDED_IO_CONTEXT)Context;
 
@@ -591,9 +627,10 @@ ForwardedIoCompletionRoutine(PDEVICE_OBJECT DeviceObject,
     else
     {
         FwdCtxt = (PFORWARDED_IO_CONTEXT)Context;
+        FwdCtxt->DeviceObject = DeviceObject;
+        FwdCtxt->Irp = Irp;
 
-        ExInitializeWorkItem(&FwdCtxt->WorkQueueItem, DeferredForwardedIoCompletionRoutine, Context);
-        ExQueueWorkItem(&FwdCtxt->WorkQueueItem, CriticalWorkQueue);
+        IoQueueWorkItem(FwdCtxt->WorkItem, DeferredForwardedIoCompletionRoutine, CriticalWorkQueue, Context);
     }
 
     return STATUS_MORE_PROCESSING_REQUIRED;
@@ -610,10 +647,12 @@ BuildAndSubmitIrp(PIRP Irp,
     PIO_STACK_LOCATION Stack;
     PDEVICE_OBJECT DeviceObject;
     PFORWARDED_IO_CONTEXT FwdCtxt;
+    volatile BOOLEAN Submitted;
 
     Status = STATUS_SUCCESS;
     LowerIrp = NULL;
     Mdl = NULL;
+    Submitted = FALSE;
 
     /* Allocate a context for the completion routine */
     FwdCtxt = ExAllocatePoolWithTag(NonPagedPool, sizeof(FORWARDED_IO_CONTEXT), TAG_MUP);
@@ -626,6 +665,12 @@ BuildAndSubmitIrp(PIRP Irp,
     /* Init it */
     FwdCtxt->DeviceObject = NULL;
     FwdCtxt->Irp = NULL;
+    FwdCtxt->WorkItem = IoAllocateWorkItem(mupDeviceObject);
+    if (FwdCtxt->WorkItem == NULL)
+    {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+        goto Cleanup;
+    }
 
     /* Allocate the IRP */
     DeviceObject = IoGetRelatedDeviceObject(Ccb->FileObject);
@@ -720,13 +765,13 @@ BuildAndSubmitIrp(PIRP Irp,
         FwdCtxt->Ccb = Ccb;
         FwdCtxt->MasterIoContext = MasterIoContext;
 
-        ExAcquireResourceExclusiveLite(&MupGlobalLock, TRUE);
-        ++MasterIoContext->NodeReferences;
-        ExReleaseResourceLite(&MupGlobalLock);
+        InterlockedIncrement(&Ccb->NodeReferences);
+        InterlockedIncrement(&MasterIoContext->NodeReferences);
 
         /* Set out completion routine */
         IoSetCompletionRoutine(LowerIrp, ForwardedIoCompletionRoutine, FwdCtxt, TRUE, TRUE, TRUE);
         /* And call the device with our brand new IRP */
+        Submitted = TRUE;
         Status = IoCallDriver(Ccb->DeviceObject, LowerIrp);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
@@ -736,16 +781,20 @@ BuildAndSubmitIrp(PIRP Irp,
     _SEH2_END;
 
 Cleanup:
-    if (!NT_SUCCESS(Status))
+    if (!NT_SUCCESS(Status) && !Submitted)
     {
         if (FwdCtxt != NULL)
         {
+            if (FwdCtxt->WorkItem != NULL)
+            {
+                IoFreeWorkItem(FwdCtxt->WorkItem);
+            }
             ExFreePoolWithTag(FwdCtxt, TAG_MUP);
         }
 
         if (LowerIrp != NULL)
         {
-            if (LowerIrp->AssociatedIrp.SystemBuffer == NULL)
+            if (LowerIrp->AssociatedIrp.SystemBuffer != NULL)
             {
                 ExFreePoolWithTag(LowerIrp->AssociatedIrp.SystemBuffer, TAG_MUP);
             }
@@ -769,10 +818,9 @@ MupForwardIoRequest(PDEVICE_OBJECT DeviceObject,
 {
     PMUP_FCB Fcb;
     PMUP_CCB Ccb;
+    ULONG Type;
     NTSTATUS Status;
-    PLIST_ENTRY Entry;
     PMUP_CCB FcbListCcb;
-    BOOLEAN CcbLockAcquired;
     PMUP_MIC MasterIoContext;
     PIO_STACK_LOCATION Stack;
 
@@ -787,9 +835,14 @@ MupForwardIoRequest(PDEVICE_OBJECT DeviceObject,
     FsRtlEnterFileSystem();
 
     /* Write request is only possible for a mailslot, we need a FCB */
-    MupDecodeFileObject(Stack->FileObject, &Fcb, &Ccb);
-    if (Fcb == NULL || Fcb->NodeType != NODE_TYPE_FCB)
+    Type = MupDecodeFileObject(Stack->FileObject, &Fcb, &Ccb);
+    if (Type != NODE_TYPE_FCB)
     {
+        if (Type == NODE_TYPE_VCB)
+        {
+            MupDereferenceVcb((PMUP_VCB)Fcb);
+        }
+
         FsRtlExitFileSystem();
         Status = STATUS_INVALID_DEVICE_REQUEST;
         goto Complete;
@@ -799,6 +852,7 @@ MupForwardIoRequest(PDEVICE_OBJECT DeviceObject,
     MasterIoContext = MupAllocateMasterIoContext();
     if (MasterIoContext == NULL)
     {
+        MupDereferenceFcb(Fcb);
         FsRtlExitFileSystem();
         Status = STATUS_INSUFFICIENT_RESOURCES;
         goto Complete;
@@ -813,41 +867,13 @@ MupForwardIoRequest(PDEVICE_OBJECT DeviceObject,
     MasterIoContext->LastFailed = STATUS_BAD_NETWORK_PATH;
     MasterIoContext->Fcb = Fcb;
 
-    _SEH2_TRY
+    /* For all the CCB (ie, the mailslots) we have, forward the write request */
+    for (FcbListCcb = MupReferenceNextCcb(Fcb, NULL);
+         FcbListCcb != NULL;
+         FcbListCcb = MupReferenceNextCcb(Fcb, FcbListCcb))
     {
-        ExAcquireResourceExclusiveLite(&MupCcbListLock, TRUE);
-        CcbLockAcquired = TRUE;
-
-        /* For all the CCB (ie, the mailslots) we have */
-        for (Entry = Fcb->CcbList.Flink;
-             Entry != &Fcb->CcbList;
-             Entry = Entry->Flink)
-        {
-            FcbListCcb = CONTAINING_RECORD(Entry, MUP_CCB, CcbListEntry);
-            ExReleaseResourceLite(&MupCcbListLock);
-            CcbLockAcquired = FALSE;
-
-            ExAcquireResourceExclusiveLite(&MupGlobalLock, TRUE);
-            ++FcbListCcb->NodeReferences;
-            ExReleaseResourceLite(&MupGlobalLock);
-
-            /* Forward the write request */
-            BuildAndSubmitIrp(Irp, FcbListCcb, MasterIoContext);
-            ExAcquireResourceExclusiveLite(&MupCcbListLock, TRUE);
-            CcbLockAcquired = TRUE;
-        }
-
-        ExReleaseResourceLite(&MupCcbListLock);
-        CcbLockAcquired = FALSE;
+        BuildAndSubmitIrp(Irp, FcbListCcb, MasterIoContext);
     }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-    {
-        if (CcbLockAcquired)
-        {
-            ExReleaseResourceLite(&MupCcbListLock);
-        }
-    }
-    _SEH2_END;
 
     /* And done */
     MupDereferenceMasterIoContext(MasterIoContext, NULL);
@@ -1084,11 +1110,336 @@ MupCheckForUnregisteredProvider(PUNICODE_STRING RedirectorDeviceName)
     return UncProvider;
 }
 
+static
+VOID
+MupGetProviderShortName(PCUNICODE_STRING DeviceName,
+                        PUNICODE_STRING ShortName)
+{
+    USHORT Index = DeviceName->Length / sizeof(WCHAR);
+
+    while (Index > 0 && DeviceName->Buffer[Index - 1] != L'\\')
+    {
+        --Index;
+    }
+
+    ShortName->Buffer = &DeviceName->Buffer[Index];
+    ShortName->Length = DeviceName->Length - Index * sizeof(WCHAR);
+    ShortName->MaximumLength = ShortName->Length;
+}
+
+static
+NTSTATUS
+MupCreateProviderLink(PMUP_UNC UncProvider)
+{
+    UNICODE_STRING Prefix = RTL_CONSTANT_STRING(L"\\Device\\Mup\\;");
+    UNICODE_STRING ShortName, Target;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    MupGetProviderShortName(&UncProvider->DeviceName, &ShortName);
+    if (ShortName.Length == 0 || ShortName.Length > MAXUSHORT - Prefix.Length)
+    {
+        return STATUS_OBJECT_NAME_INVALID;
+    }
+
+    Target.Length = 0;
+    Target.MaximumLength = Prefix.Length + ShortName.Length;
+    Target.Buffer = ExAllocatePoolWithTag(PagedPool, Target.MaximumLength, TAG_MUP);
+    if (Target.Buffer == NULL)
+    {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    RtlCopyUnicodeString(&Target, &Prefix);
+    RtlAppendUnicodeStringToString(&Target, &ShortName);
+    ASSERT(Target.Length == Target.MaximumLength);
+
+    Status = IoCreateSymbolicLink(&UncProvider->DeviceName, &Target);
+    ExFreePoolWithTag(Target.Buffer, TAG_MUP);
+
+    return Status;
+}
+
+static
+PDEVICE_OBJECT
+MupReferenceProviderByShortName(PCUNICODE_STRING Name)
+{
+    PDEVICE_OBJECT ProviderDevice = NULL;
+    UNICODE_STRING ShortName;
+    PLIST_ENTRY Entry;
+    PMUP_UNC UncProvider;
+
+    PAGED_CODE();
+
+    ExAcquireResourceSharedLite(&MupGlobalLock, TRUE);
+    for (Entry = MupProviderList.Flink; Entry != &MupProviderList; Entry = Entry->Flink)
+    {
+        UncProvider = CONTAINING_RECORD(Entry, MUP_UNC, ProviderListEntry);
+        if (!UncProvider->Registered || !UncProvider->LinkCreated)
+        {
+            continue;
+        }
+
+        ASSERT(UncProvider->QueryPathEx);
+        ASSERT(UncProvider->DeviceObject != NULL);
+
+        MupGetProviderShortName(&UncProvider->DeviceName, &ShortName);
+        if (RtlEqualUnicodeString(&ShortName, Name, TRUE))
+        {
+            ProviderDevice = UncProvider->DeviceObject;
+            ObReferenceObject(ProviderDevice);
+            break;
+        }
+    }
+    ExReleaseResourceLite(&MupGlobalLock);
+
+    return ProviderDevice;
+}
+
+static
+ULONG
+MupForwardBucket(PFILE_OBJECT FileObject)
+{
+    return (ULONG)(((ULONG_PTR)FileObject >> 6) % MUP_FORWARD_BUCKETS);
+}
+
+static
+PMUP_FORWARD
+MupFindForwardLocked(PFILE_OBJECT FileObject)
+{
+    PLIST_ENTRY Bucket, Entry;
+    PMUP_FORWARD Forward;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+
+    Bucket = &MupForwardBuckets[MupForwardBucket(FileObject)];
+    for (Entry = Bucket->Flink; Entry != Bucket; Entry = Entry->Flink)
+    {
+        Forward = CONTAINING_RECORD(Entry, MUP_FORWARD, Links);
+        if (Forward->FileObject == FileObject)
+        {
+            return Forward;
+        }
+    }
+
+    return NULL;
+}
+
+/* The entry's reference outlives every request on the file object: it is dropped only at its close */
+static
+PDEVICE_OBJECT
+MupGetForwardedDevice(PFILE_OBJECT FileObject)
+{
+    PDEVICE_OBJECT ProviderDevice = NULL;
+    PMUP_FORWARD Forward;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&MupForwardLock, &OldIrql);
+    Forward = MupFindForwardLocked(FileObject);
+    if (Forward != NULL)
+    {
+        ProviderDevice = Forward->DeviceObject;
+    }
+    KeReleaseSpinLock(&MupForwardLock, OldIrql);
+
+    return ProviderDevice;
+}
+
+static
+PDEVICE_OBJECT
+MupRemoveForward(PFILE_OBJECT FileObject)
+{
+    PDEVICE_OBJECT ProviderDevice = NULL;
+    PMUP_FORWARD Forward;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&MupForwardLock, &OldIrql);
+    Forward = MupFindForwardLocked(FileObject);
+    if (Forward != NULL)
+    {
+        RemoveEntryList(&Forward->Links);
+    }
+    KeReleaseSpinLock(&MupForwardLock, OldIrql);
+
+    if (Forward != NULL)
+    {
+        ASSERT(Forward->FileObject == FileObject);
+        ProviderDevice = Forward->DeviceObject;
+        ExFreePoolWithTag(Forward, TAG_MUP);
+    }
+
+    return ProviderDevice;
+}
+
+/* Takes over the caller's reference on ProviderDevice */
+static
+NTSTATUS
+MupForwardCreate(PDEVICE_OBJECT ProviderDevice,
+                 PIRP Irp)
+{
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    PFILE_OBJECT FileObject = Stack->FileObject;
+    PMUP_FORWARD Forward;
+    NTSTATUS Status;
+    KIRQL OldIrql;
+
+    PAGED_CODE();
+    ASSERT(ProviderDevice != NULL);
+    ASSERT(FileObject != NULL);
+    ASSERT(Stack->MajorFunction == IRP_MJ_CREATE ||
+           Stack->MajorFunction == IRP_MJ_CREATE_NAMED_PIPE ||
+           Stack->MajorFunction == IRP_MJ_CREATE_MAILSLOT);
+
+    Forward = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*Forward), TAG_MUP);
+    if (Forward == NULL)
+    {
+        ObDereferenceObject(ProviderDevice);
+        Irp->IoStatus.Status = STATUS_INSUFFICIENT_RESOURCES;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    if (!IoForwardIrpSynchronously(ProviderDevice, Irp))
+    {
+        Irp->IoStatus.Status = STATUS_INSUFFICIENT_RESOURCES;
+        Irp->IoStatus.Information = 0;
+    }
+
+    Status = Irp->IoStatus.Status;
+    if (NT_SUCCESS(Status) && Status != STATUS_REPARSE)
+    {
+        Forward->FileObject = FileObject;
+        Forward->DeviceObject = ProviderDevice;
+
+        KeAcquireSpinLock(&MupForwardLock, &OldIrql);
+        ASSERT(MupFindForwardLocked(FileObject) == NULL);
+        InsertTailList(&MupForwardBuckets[MupForwardBucket(FileObject)], &Forward->Links);
+        KeReleaseSpinLock(&MupForwardLock, OldIrql);
+    }
+    else
+    {
+        ExFreePoolWithTag(Forward, TAG_MUP);
+        ObDereferenceObject(ProviderDevice);
+    }
+
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return Status;
+}
+
+/* \;<provider>\<rest> is the target of the link MUP made for the provider's registration */
+static
+NTSTATUS
+MupOpenThroughProvider(PIRP Irp,
+                       PFILE_OBJECT FileObject)
+{
+    PDEVICE_OBJECT ProviderDevice;
+    UNICODE_STRING Name;
+    USHORT Chars, Index, Skip;
+
+    PAGED_CODE();
+    ASSERT(FileObject->FileName.Length >= 2 * sizeof(WCHAR));
+    ASSERT(FileObject->FileName.Buffer[0] == L'\\' && FileObject->FileName.Buffer[1] == L';');
+
+    Chars = FileObject->FileName.Length / sizeof(WCHAR);
+    for (Index = 2; Index < Chars && FileObject->FileName.Buffer[Index] != L'\\'; Index++);
+
+    Name.Buffer = &FileObject->FileName.Buffer[2];
+    Name.Length = (Index - 2) * sizeof(WCHAR);
+    Name.MaximumLength = Name.Length;
+
+    ProviderDevice = (Name.Length != 0) ? MupReferenceProviderByShortName(&Name) : NULL;
+    if (ProviderDevice == NULL)
+    {
+        Irp->IoStatus.Status = STATUS_OBJECT_PATH_INVALID;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_DISK_INCREMENT);
+        return STATUS_OBJECT_PATH_INVALID;
+    }
+
+    Skip = Index * sizeof(WCHAR);
+    RtlMoveMemory(FileObject->FileName.Buffer,
+                  &FileObject->FileName.Buffer[Index],
+                  FileObject->FileName.Length - Skip);
+    FileObject->FileName.Length -= Skip;
+
+    return MupForwardCreate(ProviderDevice, Irp);
+}
+
+static
+NTSTATUS
+NTAPI
+MupForwardedCloseCompletion(PDEVICE_OBJECT DeviceObject,
+                            PIRP Irp,
+                            PVOID Context)
+{
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    if (Irp->PendingReturned)
+    {
+        IoMarkIrpPending(Irp);
+    }
+
+    ObDereferenceObject(Context);
+    return STATUS_CONTINUE_COMPLETION;
+}
+
+NTSTATUS
+NTAPI
+MupDispatch(PDEVICE_OBJECT DeviceObject,
+            PIRP Irp)
+{
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    PDEVICE_OBJECT ProviderDevice = NULL;
+    PDRIVER_DISPATCH Dispatch;
+
+    ASSERT(Stack->MajorFunction <= IRP_MJ_MAXIMUM_FUNCTION);
+
+    if (DeviceObject == mupDeviceObject && Stack->FileObject != NULL &&
+        Stack->MajorFunction != IRP_MJ_CREATE &&
+        Stack->MajorFunction != IRP_MJ_CREATE_NAMED_PIPE &&
+        Stack->MajorFunction != IRP_MJ_CREATE_MAILSLOT)
+    {
+        if (Stack->MajorFunction == IRP_MJ_CLOSE)
+        {
+            ProviderDevice = MupRemoveForward(Stack->FileObject);
+            if (ProviderDevice != NULL)
+            {
+                IoCopyCurrentIrpStackLocationToNext(Irp);
+                IoSetCompletionRoutine(Irp, MupForwardedCloseCompletion, ProviderDevice, TRUE, TRUE, TRUE);
+                return IoCallDriver(ProviderDevice, Irp);
+            }
+        }
+        else
+        {
+            ProviderDevice = MupGetForwardedDevice(Stack->FileObject);
+            if (ProviderDevice != NULL)
+            {
+                IoSkipCurrentIrpStackLocation(Irp);
+                return IoCallDriver(ProviderDevice, Irp);
+            }
+        }
+    }
+
+    Dispatch = MupDispatchTable[Stack->MajorFunction];
+    if (Dispatch != NULL)
+    {
+        return Dispatch(DeviceObject, Irp);
+    }
+
+    Irp->IoStatus.Status = STATUS_INVALID_DEVICE_REQUEST;
+    Irp->IoStatus.Information = 0;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return STATUS_INVALID_DEVICE_REQUEST;
+}
+
 NTSTATUS
 RegisterUncProvider(PDEVICE_OBJECT DeviceObject,
                     PIRP Irp)
 
 {
+    ULONG Type;
     BOOLEAN New;
     PMUP_FCB Fcb;
     PMUP_CCB Ccb;
@@ -1124,8 +1475,14 @@ RegisterUncProvider(PDEVICE_OBJECT DeviceObject,
     Stack = IoGetCurrentIrpStackLocation(Irp);
 
     /* This can only happen with a volume open */
-    if (MupDecodeFileObject(Stack->FileObject, &Fcb, &Ccb) != NODE_TYPE_VCB)
+    Type = MupDecodeFileObject(Stack->FileObject, &Fcb, &Ccb);
+    if (Type != NODE_TYPE_VCB)
     {
+        if (Type == NODE_TYPE_FCB)
+        {
+            MupDereferenceFcb(Fcb);
+        }
+
         Irp->IoStatus.Status = STATUS_INVALID_HANDLE;
         IoCompleteRequest(Irp, IO_DISK_INCREMENT);
 
@@ -1182,17 +1539,26 @@ RegisterUncProvider(PDEVICE_OBJECT DeviceObject,
         UncProvider->ProviderFlags = ProviderFlags;
         UncProvider->MailslotsSupported = (ProviderFlags & FSRTL_UNC_PROVIDER_FLAGS_MAILSLOTS_SUPPORTED) != 0;
         UncProvider->QueryPathEx = (ProviderDevice != NULL);
-        ++UncProvider->NodeReferences;
+        InterlockedIncrement(&UncProvider->NodeReferences);
 
         if (ProviderDevice != NULL)
         {
             /* FsRtlRegisterUncProviderEx/Ex2: the provider gave its device; queries go straight to it */
-            ObReferenceObject(ProviderDevice);
-            UncProvider->DeviceObject = ProviderDevice;
-            UncProvider->DeviceHandle = NULL;
-            UncProvider->FileObject = NULL;
-            Stack->FileObject->FsContext2 = UncProvider;
-            Status = STATUS_SUCCESS;
+            ASSERT(!UncProvider->LinkCreated);
+            Status = MupCreateProviderLink(UncProvider);
+            if (NT_SUCCESS(Status))
+            {
+                UncProvider->LinkCreated = TRUE;
+                ObReferenceObject(ProviderDevice);
+                UncProvider->DeviceObject = ProviderDevice;
+                UncProvider->DeviceHandle = NULL;
+                UncProvider->FileObject = NULL;
+                if (DeviceObject->StackSize <= ProviderDevice->StackSize)
+                {
+                    DeviceObject->StackSize = ProviderDevice->StackSize + 1;
+                }
+                Stack->FileObject->FsContext2 = UncProvider;
+            }
         }
         else
         {
@@ -1424,7 +1790,7 @@ BroadcastOpen(PIRP Irp)
         for (Entry = MupProviderList.Flink; Entry != &MupProviderList; Entry = Entry->Flink)
         {
             UncProvider = CONTAINING_RECORD(Entry, MUP_UNC, ProviderListEntry);
-            ++UncProvider->NodeReferences;
+            InterlockedIncrement(&UncProvider->NodeReferences);
             Referenced = TRUE;
 
             ExReleaseResourceLite(&MupGlobalLock);
@@ -1486,7 +1852,13 @@ BroadcastOpen(PIRP Irp)
                     if (NT_SUCCESS(Status))
                     {
                         Status = ObReferenceObjectByHandle(Handle, 0, 0, 0, (PVOID *)&Ccb->FileObject, &HandleInfo);
-                        ZwClose(Handle);
+                    }
+                    ZwClose(Handle);
+
+                    if (!NT_SUCCESS(Status) && Ccb != NULL)
+                    {
+                        MupFreeNode(Ccb);
+                        Ccb = NULL;
                     }
                 }
 
@@ -1507,7 +1879,7 @@ BroadcastOpen(PIRP Irp)
 
                     ExAcquireResourceExclusiveLite(&MupGlobalLock, TRUE);
                     Locked = TRUE;
-                    ++Fcb->NodeReferences;
+                    InterlockedIncrement(&Fcb->NodeReferences);
                     ExReleaseResourceLite(&MupGlobalLock);
                     Locked = FALSE;
                     CcbInitialized = TRUE;
@@ -1655,7 +2027,15 @@ MupDereferenceMasterQueryContext(PMUP_MQC MasterQueryContext)
     BOOLEAN KeepExtraRef;
 
     ExAcquireResourceExclusiveLite(&MupGlobalLock, TRUE);
+    ASSERT(MasterQueryContext->NodeReferences > 0);
     --MasterQueryContext->NodeReferences;
+    /* The last reference is the cancel routine's: take it back, or leave the end to the cancel that is running */
+    if (MasterQueryContext->NodeReferences == 1 && MasterQueryContext->CancelReferenced &&
+        IoSetCancelRoutine(MasterQueryContext->Irp, NULL) != NULL)
+    {
+        MasterQueryContext->CancelReferenced = FALSE;
+        --MasterQueryContext->NodeReferences;
+    }
     References = MasterQueryContext->NodeReferences;
     ExReleaseResourceLite(&MupGlobalLock);
 
@@ -1708,7 +2088,7 @@ MupDereferenceMasterQueryContext(PMUP_MQC MasterQueryContext)
     ExReleaseResourceLite(&MupPrefixTableLock);
 
     /* Return the highest failed status we had */
-    Status = MasterQueryContext->LatestStatus;
+    Status = MasterQueryContext->Cancelled ? STATUS_CANCELLED : MasterQueryContext->LatestStatus;
 
 Complete:
     /* In finally, complete the IRP for real! */
@@ -1719,6 +2099,72 @@ Complete:
     MupFreeMasterQueryContext(MasterQueryContext);
 
     return Status;
+}
+
+static
+VOID
+NTAPI
+MupCancelQueries(
+    _In_ PVOID Context)
+{
+    PMUP_MQC MasterQueryContext = Context;
+    PQUERY_PATH_CONTEXT QueryContext;
+    PLIST_ENTRY Entry;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+
+    FsRtlEnterFileSystem();
+    ExAcquireResourceExclusiveLite(&MasterQueryContext->QueryPathListLock, TRUE);
+    ASSERT(!MasterQueryContext->Cancelled);
+    MasterQueryContext->Cancelled = TRUE;
+
+    /* A query on the list cannot be freed while the lock is held, except by its own cancel, which ends on this thread */
+    Entry = MasterQueryContext->QueryPathList.Flink;
+    while (Entry != &MasterQueryContext->QueryPathList)
+    {
+        QueryContext = CONTAINING_RECORD(Entry, QUERY_PATH_CONTEXT, QueryPathListEntry);
+        if (QueryContext->Cancelled)
+        {
+            Entry = Entry->Flink;
+            continue;
+        }
+        QueryContext->Cancelled = TRUE;
+        IoCancelIrp(QueryContext->Irp);
+        Entry = MasterQueryContext->QueryPathList.Flink;
+    }
+    ExReleaseResourceLite(&MasterQueryContext->QueryPathListLock);
+
+    ExAcquireResourceExclusiveLite(&MupGlobalLock, TRUE);
+    ASSERT(MasterQueryContext->CancelReferenced);
+    MasterQueryContext->CancelReferenced = FALSE;
+    ExReleaseResourceLite(&MupGlobalLock);
+    MupDereferenceMasterQueryContext(MasterQueryContext);
+    FsRtlExitFileSystem();
+}
+
+static
+VOID
+NTAPI
+MupCancelCreate(
+    _Inout_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp)
+{
+    PMUP_MQC MasterQueryContext = Irp->Tail.Overlay.DriverContext[0];
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    ASSERT(MasterQueryContext->Irp == Irp);
+
+    IoReleaseCancelSpinLock(Irp->CancelIrql);
+
+    if (KeGetCurrentIrql() > APC_LEVEL)
+    {
+        ExInitializeWorkItem(&MasterQueryContext->CancelWork, MupCancelQueries, MasterQueryContext);
+        ExQueueWorkItem(&MasterQueryContext->CancelWork, CriticalWorkQueue);
+        return;
+    }
+
+    MupCancelQueries(MasterQueryContext);
 }
 
 NTSTATUS
@@ -1751,52 +2197,7 @@ QueryPathCompletionRoutine(PDEVICE_OBJECT DeviceObject,
     {
         Prefix = MasterQueryContext->Prefix;
 
-        /* Check if we already found a provider from a previous iteration */
-        if (MasterQueryContext->LatestProvider != NULL)
-        {
-           /* If the current provider has a lower priority (ie, a greater order), then, bailout and keep previous one */
-            if (QueryContext->UncProvider->ProviderOrder >= MasterQueryContext->LatestProvider->ProviderOrder)
-            {
-                MupDereferenceUncProvider(QueryContext->UncProvider);
-                goto Cleanup;
-            }
-
-            /* Otherwise, if the prefix was in the prefix table, just drop it:
-             * we have a provider which supersedes the accepted prefix, so leave
-             * room for the new prefix/provider
-             */
-            ExAcquireResourceExclusiveLite(&MupPrefixTableLock, TRUE);
-            if (Prefix->InTable)
-            {
-                RtlRemoveUnicodePrefix(&MupPrefixTable, &Prefix->PrefixTableEntry);
-                RemoveEntryList(&Prefix->PrefixListEntry);
-                Prefix->InTable = FALSE;
-            }
-            ExReleaseResourceLite(&MupPrefixTableLock);
-
-            Prefix->KeepExtraRef = FALSE;
-
-            /* Release data associated with the current prefix, if any
-             * We'll renew them with the new accepted prefix
-             */
-            if (Prefix->AcceptedPrefix.Length != 0 && Prefix->AcceptedPrefix.Buffer != NULL)
-            {
-                ExFreePoolWithTag(Prefix->AcceptedPrefix.Buffer, TAG_MUP);
-                Prefix->AcceptedPrefix.MaximumLength = 0;
-                Prefix->AcceptedPrefix.Length = 0;
-                Prefix->AcceptedPrefix.Buffer = NULL;
-                Prefix->ExternalAlloc = FALSE;
-            }
-
-            /* If there was also a provider, drop it, the new one
-             * is different
-             */
-            if (Prefix->UncProvider != NULL)
-            {
-                MupDereferenceUncProvider(Prefix->UncProvider);
-                Prefix->UncProvider = NULL;
-            }
-        }
+        ASSERT(MasterQueryContext->LatestProvider == NULL);
 
         /* Now, set our information about the provider that accepted the prefix */
         MasterQueryContext->LatestProvider = QueryContext->UncProvider;
@@ -1899,12 +2300,12 @@ QueryPathCompletionRoutine(PDEVICE_OBJECT DeviceObject,
         }
     }
 
-Cleanup:
     ExFreePoolWithTag(QueryResponse, TAG_MUP);
     ExFreePoolWithTag(QueryContext, TAG_MUP);
     IoFreeIrp(Irp);
 
     ExReleaseResourceLite(&MasterQueryContext->QueryPathListLock);
+    KeSetEvent(&MasterQueryContext->QueryAnswered, IO_NO_INCREMENT, FALSE);
     MupDereferenceMasterQueryContext(MasterQueryContext);
 
     return STATUS_MORE_PROCESSING_REQUIRED;
@@ -1963,12 +2364,11 @@ CreateRedirectedFile(PIRP Irp,
     PLIST_ENTRY Entry;
     PMUP_UNC UncProvider;
     PIO_STACK_LOCATION Stack;
-    LARGE_INTEGER CurrentTime;
     PMUP_MQC MasterQueryContext;
     PQUERY_PATH_CONTEXT QueryContext;
     PQUERY_PATH_REQUEST QueryPathRequest;
     PUNICODE_PREFIX_TABLE_ENTRY TableEntry;
-    BOOLEAN Locked, Referenced, BreakOnFirst;
+    BOOLEAN Locked, Referenced, Claimed;
 
     /* We cannot open a file without a name */
     if (FileObject->FileName.Length == 0)
@@ -1990,7 +2390,7 @@ CreateRedirectedFile(PIRP Irp,
     DPRINT("Request for opening: %wZ\n", &FileObject->FileName);
 
     Referenced = FALSE;
-    BreakOnFirst = TRUE;
+    Claimed = FALSE;
     Status = STATUS_BAD_NETWORK_PATH;
 
     ExAcquireResourceExclusiveLite(&MupPrefixTableLock, TRUE);
@@ -2003,11 +2403,9 @@ CreateRedirectedFile(PIRP Irp,
         DPRINT("Matching prefix found: %wZ\n", &Prefix->AcceptedPrefix);
 
         /* If so, check whether the prefix is still valid */
-        KeQuerySystemTime(&CurrentTime);
-        if (Prefix->ValidityTimeout.QuadPart < CurrentTime.QuadPart)
+        if (Prefix->ValidityTimeout.QuadPart > (LONGLONG)KeQueryInterruptTime() && Prefix->UncProvider->Registered)
         {
-            /* It is: so, update its validity period and reroute file opening */
-            MupCalculateTimeout(&Prefix->ValidityTimeout);
+            /* It is: so, reroute file opening */
             Status = MupRerouteOpen(FileObject, Prefix->UncProvider);
             ExReleaseResourceLite(&MupPrefixTableLock);
 
@@ -2022,7 +2420,7 @@ CreateRedirectedFile(PIRP Irp,
             return Status;
         }
 
-        /* When here, we found a matching prefix, but expired, remove it from the table
+        /* When here, we found a matching prefix, but expired or left by its provider, remove it from the table
          * We'll redo a full search
          */
         if (Prefix->InTable)
@@ -2116,20 +2514,30 @@ CreateRedirectedFile(PIRP Irp,
         MasterQueryContext->LatestStatus = STATUS_BAD_NETWORK_PATH;
         ExAcquireResourceExclusiveLite(&MupGlobalLock, TRUE);
         InsertTailList(&MupMasterQueryList, &MasterQueryContext->MQCListEntry);
-        ++Prefix->NodeReferences;
+        InterlockedIncrement(&Prefix->NodeReferences);
+        MasterQueryContext->Cancelled = FALSE;
+        MasterQueryContext->CancelReferenced = TRUE;
+        InterlockedIncrement(&MasterQueryContext->NodeReferences);
         ExReleaseResourceLite(&MupGlobalLock);
+
+        Irp->Tail.Overlay.DriverContext[0] = MasterQueryContext;
+        IoSetCancelRoutine(Irp, MupCancelCreate);
+        if (Irp->Cancel && IoSetCancelRoutine(Irp, NULL) != NULL)
+        {
+            MupCancelQueries(MasterQueryContext);
+        }
 
         _SEH2_TRY
         {
             ExAcquireResourceExclusiveLite(&MupGlobalLock, TRUE);
             Locked = TRUE;
 
-            /* Now, we will browse all the providers we know, to ask for their accepted prefix regarding the path */
+            /* Ask the providers for their accepted prefix one after another, in ProviderOrder, until one claims the path */
             for (Entry = MupProviderList.Flink; Entry != &MupProviderList; Entry = Entry->Flink)
             {
                 UncProvider = CONTAINING_RECORD(Entry, MUP_UNC, ProviderListEntry);
 
-                ++UncProvider->NodeReferences;
+                InterlockedIncrement(&UncProvider->NodeReferences);
                 Referenced = TRUE;
 
                 ExReleaseResourceLite(&MupGlobalLock);
@@ -2225,20 +2633,32 @@ CreateRedirectedFile(PIRP Irp,
                     QueryIrp->RequestorMode = KernelMode;
                     QueryContext->UncProvider = UncProvider;
                     QueryContext->Irp = QueryIrp;
-
-                    ExAcquireResourceExclusiveLite(&MupGlobalLock, TRUE);
-                    ++UncProvider->NodeReferences;
-                    ++MasterQueryContext->NodeReferences;
-                    ExReleaseResourceLite(&MupGlobalLock);
+                    QueryContext->Cancelled = FALSE;
 
                     ExAcquireResourceExclusiveLite(&MasterQueryContext->QueryPathListLock, TRUE);
+                    if (MasterQueryContext->Cancelled)
+                    {
+                        ExReleaseResourceLite(&MasterQueryContext->QueryPathListLock);
+                        IoFreeIrp(QueryIrp);
+                        ExFreePoolWithTag(QueryContext, TAG_MUP);
+                        ExFreePoolWithTag(QueryPathRequest, TAG_MUP);
+                        _SEH2_LEAVE;
+                    }
+
+                    ExAcquireResourceExclusiveLite(&MupGlobalLock, TRUE);
+                    InterlockedIncrement(&UncProvider->NodeReferences);
+                    InterlockedIncrement(&MasterQueryContext->NodeReferences);
+                    ExReleaseResourceLite(&MupGlobalLock);
+
                     InsertTailList(&MasterQueryContext->QueryPathList, &QueryContext->QueryPathListEntry);
                     ExReleaseResourceLite(&MasterQueryContext->QueryPathListLock);
 
                     /* Query the provider !*/
                     DPRINT("Requesting UNC provider: %wZ\n", &UncProvider->DeviceName);
                     DPRINT("Calling: %wZ\n", &UncProvider->DeviceObject->DriverObject->DriverName);
-                    Status = IoCallDriver(UncProvider->DeviceObject, QueryIrp);
+                    IoCallDriver(UncProvider->DeviceObject, QueryIrp);
+                    KeWaitForSingleObject(&MasterQueryContext->QueryAnswered, Executive, KernelMode, FALSE, NULL);
+                    Claimed = (MasterQueryContext->LatestProvider != NULL);
                 }
 
                 ExAcquireResourceExclusiveLite(&MupGlobalLock, TRUE);
@@ -2248,13 +2668,10 @@ CreateRedirectedFile(PIRP Irp,
                 MupDereferenceUncProvider(UncProvider);
                 Referenced = FALSE;
 
-                /* If query went fine on the first request, just break and leave */
-                if (BreakOnFirst && Status == STATUS_SUCCESS)
+                if (Claimed)
                 {
                     break;
                 }
-
-                BreakOnFirst = FALSE;
             }
         }
         _SEH2_FINALLY
@@ -2306,7 +2723,7 @@ OpenMupFileSystem(PMUP_VCB Vcb,
         Status = IoCheckShareAccess(DesiredAccess, ShareAccess, FileObject, &Vcb->ShareAccess, TRUE);
         if (NT_SUCCESS(Status))
         {
-            ++Vcb->NodeReferences;
+            InterlockedIncrement(&Vcb->NodeReferences);
             MupSetFileObject(FileObject, (PMUP_FCB)Vcb, NULL);
             Status = STATUS_SUCCESS;
         }
@@ -2328,6 +2745,7 @@ MupCreate(PDEVICE_OBJECT DeviceObject,
     NTSTATUS Status = STATUS_UNSUCCESSFUL;
     PIO_STACK_LOCATION Stack;
     PFILE_OBJECT FileObject, RelatedFileObject;
+    PDEVICE_OBJECT ProviderDevice;
 
     FsRtlEnterFileSystem();
 
@@ -2343,9 +2761,20 @@ MupCreate(PDEVICE_OBJECT DeviceObject,
             Stack = IoGetCurrentIrpStackLocation(Irp);
             FileObject = Stack->FileObject;
             RelatedFileObject = FileObject->RelatedFileObject;
+            ProviderDevice = (RelatedFileObject != NULL) ? MupGetForwardedDevice(RelatedFileObject) : NULL;
 
+            if (ProviderDevice != NULL)
+            {
+                ObReferenceObject(ProviderDevice);
+                Status = MupForwardCreate(ProviderDevice, Irp);
+            }
+            else if (RelatedFileObject == NULL && FileObject->FileName.Length >= 2 * sizeof(WCHAR) &&
+                     FileObject->FileName.Buffer[0] == L'\\' && FileObject->FileName.Buffer[1] == L';')
+            {
+                Status = MupOpenThroughProvider(Irp, FileObject);
+            }
             /* If we have a file name or if the associated FCB of the related FO isn't the VCB, then, it's a regular opening */
-            if (FileObject->FileName.Length != 0 || (RelatedFileObject != NULL && ((PMUP_FCB)(RelatedFileObject->FsContext))->NodeType != NODE_TYPE_VCB))
+            else if (FileObject->FileName.Length != 0 || (RelatedFileObject != NULL && ((PMUP_FCB)(RelatedFileObject->FsContext))->NodeType != NODE_TYPE_VCB))
             {
                 Status = CreateRedirectedFile(Irp, FileObject, Stack->Parameters.Create.SecurityContext);
             }
@@ -2389,6 +2818,8 @@ MupCloseUncProvider(PMUP_UNC UncProvider)
         UncProvider->Registered = FALSE;
         ExReleaseResourceLite(&MupGlobalLock);
 
+        MupInvalidateProviderPrefixes(UncProvider);
+
         if (UncProvider->FileObject != NULL)
         {
             ZwClose(UncProvider->DeviceHandle);
@@ -2397,6 +2828,11 @@ MupCloseUncProvider(PMUP_UNC UncProvider)
         }
         else if (UncProvider->QueryPathEx && UncProvider->DeviceObject != NULL)
         {
+            if (UncProvider->LinkCreated)
+            {
+                IoDeleteSymbolicLink(&UncProvider->DeviceName);
+                UncProvider->LinkCreated = FALSE;
+            }
             ObDereferenceObject(UncProvider->DeviceObject);
             UncProvider->DeviceObject = NULL;
         }
@@ -2662,13 +3098,17 @@ DriverEntry(PDRIVER_OBJECT DriverObject,
 
     /* Set our MJ */
     DriverObject->DriverUnload = MupUnload;
-    DriverObject->MajorFunction[IRP_MJ_CREATE] = MupCreate;
-    DriverObject->MajorFunction[IRP_MJ_CREATE_NAMED_PIPE] = MupCreate;
-    DriverObject->MajorFunction[IRP_MJ_CREATE_MAILSLOT] = MupCreate;
-    DriverObject->MajorFunction[IRP_MJ_WRITE] = MupForwardIoRequest;
-    DriverObject->MajorFunction[IRP_MJ_FILE_SYSTEM_CONTROL] = MupFsControl;
-    DriverObject->MajorFunction[IRP_MJ_CLEANUP] = MupCleanup;
-    DriverObject->MajorFunction[IRP_MJ_CLOSE] = MupClose;
+    MupDispatchTable[IRP_MJ_CREATE] = MupCreate;
+    MupDispatchTable[IRP_MJ_CREATE_NAMED_PIPE] = MupCreate;
+    MupDispatchTable[IRP_MJ_CREATE_MAILSLOT] = MupCreate;
+    MupDispatchTable[IRP_MJ_WRITE] = MupForwardIoRequest;
+    MupDispatchTable[IRP_MJ_FILE_SYSTEM_CONTROL] = MupFsControl;
+    MupDispatchTable[IRP_MJ_CLEANUP] = MupCleanup;
+    MupDispatchTable[IRP_MJ_CLOSE] = MupClose;
+    for (ULONG i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; i++)
+    {
+        DriverObject->MajorFunction[i] = MupDispatch;
+    }
 
     /* And finish init */
     mupDeviceObject = DeviceObject;

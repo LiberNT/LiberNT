@@ -8,10 +8,12 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_RedistributableVersion(void);
 extern void func_VerQueryValue(void);
 
 const struct test winetest_testlist[] =
 {
+    { "RedistributableVersion",        func_RedistributableVersion },
     { "VerQueryValue",                 func_VerQueryValue },
 
     { 0, 0 }

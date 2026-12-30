@@ -336,7 +336,7 @@ std::string
 Screen::SgrMouseReport(SgrMouseEvent event, int column, int row) const
 {
     if (!TracksSgrButtons() || column < 0 || column >= m_Cols || row < 0 || row >= m_Rows)
-        return {};
+        return std::string();
 
     int button = 0;
     char final = 'M';
@@ -511,6 +511,7 @@ Screen::Reset()
     m_AppCursorKeys = false;
     m_AppKeypad = false;
     m_BracketedPaste = false;
+    m_Win32Input = false;
     m_ReverseVideo = false;
     m_MouseMode = 0;
     m_SgrMouse = false;
@@ -1454,6 +1455,9 @@ Screen::SetMode(bool privateMode, bool set)
                 break;
             case 2004:
                 m_BracketedPaste = set;
+                break;
+            case 9001:
+                m_Win32Input = set;
                 break;
             default:
                 break;

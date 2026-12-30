@@ -34,6 +34,7 @@ protected:
     BOOL m_fRecursive;
     CDirectoryList m_dir_list;
     OVERLAPPED m_overlapped;
+    DWORD m_buffer[0x1000 / sizeof(DWORD)];
 
     BOOL CreateAPCThread();
     void ProcessNotification();

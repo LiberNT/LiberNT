@@ -362,6 +362,50 @@ static DWORD WINAPI Arm64ChpeThreadExit(PVOID Parameter)
     return (ULONG_PTR)Parameter;
 }
 
+START_TEST(arm64ec_stack_probe)
+{
+    PFN_IsWow64Process2 QueryMachines;
+    PIMAGE_NT_HEADERS Headers;
+    USHORT ProcessMachine, NativeMachine;
+    char **Arguments;
+    int ArgumentCount;
+    HMODULE Module;
+    FARPROC StackProbe;
+    BOOL Result;
+
+    QueryMachines = (PFN_IsWow64Process2)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "IsWow64Process2");
+    if (!QueryMachines)
+    {
+        skip("IsWow64Process2 is unavailable\n");
+        return;
+    }
+
+    Result = QueryMachines(GetCurrentProcess(), &ProcessMachine, &NativeMachine);
+    ok(Result, "IsWow64Process2 failed: %lu\n", GetLastError());
+    if (!Result)
+        return;
+    Headers = RtlImageNtHeader(GetModuleHandleW(NULL));
+    if (NativeMachine != IMAGE_FILE_MACHINE_ARM64 ||
+        !Headers || Headers->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64)
+    {
+        skip("requires an AMD64 image on ARM64 (process %x, native %x, image %x)\n",
+             ProcessMachine, NativeMachine, Headers ? Headers->FileHeader.Machine : 0);
+        return;
+    }
+
+    ArgumentCount = winetest_get_mainargs(&Arguments);
+    Module = LoadLibraryA(ArgumentCount > 2 ? Arguments[2] : "kernelbase.dll");
+    ok(Module != NULL, "kernelbase load failed: %lu\n", GetLastError());
+    if (Module)
+    {
+        StackProbe = GetProcAddress(Module, "__chkstk_arm64ec");
+        ok(StackProbe != NULL,
+           "ARM64EC stack probe forwarder failed: %lu\n", GetLastError());
+        Result = FreeLibrary(Module);
+        ok(Result, "FreeLibrary failed: %lu\n", GetLastError());
+    }
+}
+
 static VOID Arm64ChpeTestNativeModuleLookupAfterFls(VOID)
 {
 #if defined(_M_ARM64)

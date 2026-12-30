@@ -119,7 +119,7 @@ static VOID TestModule(PCWSTR ModuleName)
     }
 
     GetSystemDirectoryA(System, ARRAYSIZE(System));
-    sprintf(Expected, "%s\\kernel32.dll", System);
+    snprintf(Expected, sizeof(Expected), "%s\\kernel32.dll", System);
     Found[0] = 0;
     ok(FindInPath(Process, System, "kernel32.dll", (PVOID)(ULONG_PTR)Stamp, ImageSize, 0, SSRVOPT_DWORD, Found) &&
        !_stricmp(Found, Expected), "%ls: FindFileInPath [%s]\n", ModuleName, Found);

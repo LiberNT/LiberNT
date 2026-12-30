@@ -13,6 +13,7 @@ DBG_DEFAULT_CHANNEL(UserFocus);
 
 PUSER_MESSAGE_QUEUE gpqForeground = NULL;
 PUSER_MESSAGE_QUEUE gpqForegroundPrev = NULL;
+PUSER_MESSAGE_QUEUE gpqForegroundLast = NULL;
 HWND ghwndForeground = NULL;
 HWND ghwndForegroundPrev = NULL;
 PTHREADINFO gptiForeground = NULL;
@@ -20,6 +21,7 @@ PPROCESSINFO gppiLockSFW = NULL;
 ULONG guSFWLockCount = 0; // Rule #8, No menus are active. So should be zero.
 PTHREADINFO ptiLastInput = NULL;
 PPROCESSINFO gppiLastInput = NULL;
+PPROCESSINFO gppiThreadForeground = NULL;
 HWND ghwndOldFullscreen = NULL;
 
 static VOID FASTCALL
@@ -179,11 +181,8 @@ BOOL FASTCALL IntCheckFullscreen(PWND Window)
         return FALSE;
 
     hWnd = UserHMGetHandle(Window);
-    if (ghwndOldFullscreen != hWnd)
-    {
-        co_IntShellHookNotify(HSHELL_RUDEAPPACTIVATED, (WPARAM)hWnd, TRUE);
-        ghwndOldFullscreen = hWnd;
-    }
+    co_IntShellHookNotify(HSHELL_RUDEAPPACTIVATED, (WPARAM)hWnd, TRUE);
+    ghwndOldFullscreen = hWnd;
     return TRUE;
 }
 
@@ -208,6 +207,9 @@ co_IntUpdateFullscreenState(PWND Window)
 VOID FASTCALL
 UpdateShellHook(PWND Window)
 {
+   /* The shell reads the layout of a window it is told was activated */
+   ghKLSentToShell = Window->head.pti->KeyboardLayout ? Window->head.pti->KeyboardLayout->hkl : NULL;
+
    if (IntCheckFullscreen(Window))
        return;
 
@@ -756,6 +758,9 @@ IntSendFocusMessages( PTHREADINFO pti, PWND pWnd)
             IntFocusSetInputContext(pWndPrev, FALSE, FALSE);
          }
       }
+      if (ThreadQueue->spwndFocus == pWnd && pWnd->head.pti == PsGetCurrentThreadWin32Thread())
+         co_IntSyncForegroundKeyboardLayout(pWnd->head.pti);
+
       if (ThreadQueue->spwndFocus == pWnd)
       {
          if (IS_IMM_MODE())
@@ -878,7 +883,6 @@ CanActivateForeground(PTHREADINFO pti)
    PPROCESSINFO ppi = pti->ppi;
 
    return pti->MessageQueue == gpqForeground ||
-          (ptiLastInput && ptiLastInput->ppi == ppi) ||
           ppi == ppiScrnSaver ||
           (pti->TIF_flags & (TIF_SYSTEMTHREAD | TIF_CSRSSTHREAD | TIF_ALLOWFOREGROUNDACTIVATE)) ||
           (ppi->W32PF_flags & W32PF_ALLOWFOREGROUNDACTIVATE);
@@ -1057,7 +1061,8 @@ co_IntSetForegroundAndFocusWindow(
     _In_opt_ PWND Wnd,
     _In_ BOOL MouseActivate,
     _In_ BOOL bFlash,
-    _In_ BOOL bFocus )
+    _In_ BOOL bFocus,
+    _In_ BOOL IgnoreSFWLock )
 {
    HWND hWnd = Wnd ? UserHMGetHandle(Wnd) : NULL;
    PUSER_MESSAGE_QUEUE PrevForegroundQueue;
@@ -1106,7 +1111,7 @@ co_IntSetForegroundAndFocusWindow(
       }
    }
 
-   if ( (( !IsFGLocked() || pti->ppi == gppiInputProvider ) &&
+   if ( (( !IsFGLocked() || (IgnoreSFWLock && !guSFWLockCount) || pti->ppi == gppiInputProvider ) &&
          ( CanForceFG(pti->ppi) || pti->TIF_flags & (TIF_SYSTEMTHREAD|TIF_CSRSSTHREAD|TIF_ALLOWFOREGROUNDACTIVATE) )) ||
         pti->ppi == ppiScrnSaver
       )
@@ -1274,6 +1279,13 @@ co_IntSetActiveWindow(
 
    /* set the current thread active window */
    ThreadQueue->spwndActive = Wnd;
+   if (ThreadQueue == gpqForeground && WndPrev != Wnd)
+   {
+      if (WndPrev)
+         IntCompositionDamageWindowMetadata(WndPrev);
+      if (Wnd)
+         IntCompositionDamageWindowMetadata(Wnd);
+   }
 
    if (ThreadQueue == gpqForeground && hWnd != ghwndForeground)
    {
@@ -1397,7 +1409,7 @@ IntUserSetActiveWindow(
       {
          pti->TIF_flags |= TIF_ALLOWFOREGROUNDACTIVATE;
          //ERR("IntUserSetActiveWindow 3c FG set\n");
-         Ret = co_IntSetForegroundAndFocusWindow(Wnd, bMouse, TRUE, TRUE);
+         Ret = co_IntSetForegroundAndFocusWindow(Wnd, bMouse, TRUE, TRUE, FALSE);
          if (AllowFG)
          {
             pti->TIF_flags |= TIF_ALLOWFOREGROUNDACTIVATE;
@@ -1416,10 +1428,22 @@ IntUserSetActiveWindow(
 BOOL FASTCALL
 co_IntMouseActivateWindow(PWND Wnd)
 {
+   PPROCESSINFO ppiLock;
+   BOOL Background;
+   BOOL Ret;
+
    TRACE("Mouse Active\n");
+   ASSERT(UserIsEnteredExclusive());
    if (Wnd && (Wnd->ExStyle & WS_EX_NOACTIVATE))
       return TRUE;
-   return co_IntSetForegroundAndFocusWindow(Wnd, TRUE, TRUE, TRUE);
+   Background = !gpqForeground || Wnd != gpqForeground->spwndActive;
+   ppiLock = Background ? gppiLockSFW : NULL;
+   Ret = co_IntSetForegroundAndFocusWindow(Wnd, TRUE, TRUE, TRUE, Background);
+   ASSERT(UserIsEnteredExclusive());
+   /* Clicking a background window releases LockSetForegroundWindow once it is the foreground */
+   if (ppiLock && gppiLockSFW == ppiLock && gpqForeground && gpqForeground->spwndActive == Wnd)
+      gppiLockSFW = NULL;
+   return Ret;
 }
 
 BOOL FASTCALL
@@ -1543,7 +1567,7 @@ co_UserSetFocus(PWND Window)
             {
                 pti->ppi->W32PF_flags |= W32PF_ALLOWFOREGROUNDACTIVATE;
             }
-            if (!co_IntSetForegroundAndFocusWindow(pwndTop, FALSE, TRUE, FALSE))
+            if (!co_IntSetForegroundAndFocusWindow(pwndTop, FALSE, TRUE, FALSE, FALSE))
             {
                ERR("SetFocus: Set Foreground and Focus Failed!\n");
                return 0;
@@ -1727,7 +1751,7 @@ co_IntSetForegroundWindow(PWND Window)
 {
    if (Window) ASSERT_REFS_CO(Window);
 
-   return co_IntSetForegroundAndFocusWindow(Window, FALSE, TRUE, TRUE);
+   return co_IntSetForegroundAndFocusWindow(Window, FALSE, TRUE, TRUE, FALSE);
 }
 
 /*
@@ -1738,7 +1762,7 @@ co_IntSetForegroundWindowMouse(PWND Window)
 {
    if (Window) ASSERT_REFS_CO(Window);
 
-   return co_IntSetForegroundAndFocusWindow(Window, TRUE, FALSE, TRUE);
+   return co_IntSetForegroundAndFocusWindow(Window, TRUE, FALSE, TRUE, FALSE);
 }
 
 /*
@@ -1772,6 +1796,15 @@ IntLockSetForegroundWindow(UINT uLockCode)
    return FALSE;
 }
 
+VOID FASTCALL
+IntSetLastInputProcess(_In_ PPROCESSINFO ppi)
+{
+   ASSERT(UserIsEnteredExclusive());
+   ASSERT(ppi);
+   gppiLastInput = ppi;
+   gppiThreadForeground = ppi;
+}
+
 /*
   API Call
 */
@@ -1803,6 +1836,8 @@ IntAllowSetForegroundWindow(DWORD dwProcessId)
       EngSetLastError(ERROR_ACCESS_DENIED);
       return FALSE;
    }
+   ASSERT(UserIsEnteredExclusive());
+   gppiThreadForeground = (Process && !PsGetProcessExitProcessCalled(Process)) ? ppi : NULL;
    if (dwProcessId == ASFW_ANY)
    {  // All processes will be enabled to set the foreground window.
       //ERR("ptiLastInput is CLEARED!!\n");

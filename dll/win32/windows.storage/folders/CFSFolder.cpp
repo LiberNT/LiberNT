@@ -28,7 +28,7 @@ static LPCWSTR GetItemFileName(PCUITEMID_CHILD pidl, LPWSTR Buf, UINT cchMax)
     FileStructW* pDataW = _ILGetFileStructW(pidl);
     if (pDataW)
     {
-        lstrcpynW(Buf, pDataW->wszName, cchMax);
+        lstrcpynW(Buf, _ILGetFileStructName(pDataW), cchMax);
         return Buf;
     }
     LPPIDLDATA pdata = _ILGetDataPointer(pidl);
@@ -755,7 +755,7 @@ CFSFolder::~CFSFolder()
 static const shvheader GenericSFHeader[] = {
     {IDS_SHV_COLUMN_NAME, SHCOLSTATE_TYPE_STR | SHCOLSTATE_ONBYDEFAULT, LVCFMT_LEFT, 18},
     {IDS_SHV_COLUMN_SIZE, SHCOLSTATE_TYPE_INT | SHCOLSTATE_ONBYDEFAULT, LVCFMT_RIGHT, 10},
-    {IDS_SHV_COLUMN_TYPE, SHCOLSTATE_TYPE_STR | SHCOLSTATE_ONBYDEFAULT, LVCFMT_LEFT, 10},
+    {IDS_SHV_COLUMN_ITEMTYPE, SHCOLSTATE_TYPE_STR | SHCOLSTATE_ONBYDEFAULT, LVCFMT_LEFT, 10},
     {IDS_SHV_COLUMN_MODIFIED, SHCOLSTATE_TYPE_DATE | SHCOLSTATE_ONBYDEFAULT, LVCFMT_LEFT, 15},
     {IDS_SHV_COLUMN_ATTRIBUTES, SHCOLSTATE_TYPE_STR | SHCOLSTATE_ONBYDEFAULT, LVCFMT_LEFT, 8},
     {IDS_SHV_COLUMN_COMMENTS, SHCOLSTATE_TYPE_STR | SHCOLSTATE_SLOW, LVCFMT_LEFT, 10},  // We don't currently support comments but CRegFolder does
@@ -1892,7 +1892,11 @@ HRESULT WINAPI CFSFolder::SetNameOf(
     {
         LPCWSTR ext = PathFindExtensionW(szSrc);
         if (*ext)
-            PathAddExtensionW(szDest, ext);
+        {
+            HRESULT hrCat = StringCchCatW(szDest, _countof(szDest), ext);
+            if (FAILED(hrCat))
+                return hrCat;
+        }
     }
 
     HRESULT hr = S_OK;

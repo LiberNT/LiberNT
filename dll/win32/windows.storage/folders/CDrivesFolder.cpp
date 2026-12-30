@@ -841,7 +841,20 @@ class CDrivesFolderEnum :
                 for (; wszDriveName[0] <= 'Z'; wszDriveName[0]++)
                 {
                     if ((dwDrivemap & 1) && folder->ShouldEnumDrive(wszDriveName))
+#ifdef __LIBERNT__
+                    {
+                        PIDLIST_RELATIVE pidl = _ILCreateDrive(wszDriveName);
+                        if (!pidl)
+                            return E_OUTOFMEMORY;
+                        if (!AddToEnumList(pidl))
+                        {
+                            ILFree(pidl);
+                            return E_OUTOFMEMORY;
+                        }
+                    }
+#else
                         AddToEnumList(_ILCreateDrive(wszDriveName));
+#endif
                     dwDrivemap >>= 1;
                 }
             }
@@ -1196,6 +1209,8 @@ HRESULT WINAPI CDrivesFolder::CompareIDs(LPARAM lParam, PCUIDLIST_RELATIVE pidl1
         int result = _stricmp(_ILGetDataPointer(pidl1)->u.drive.szDriveName, _ILGetDataPointer(pidl2)->u.drive.szDriveName);
         if (result)
             return MAKE_COMPARE_HRESULT(result);
+        if (lParam & SHCIDS_CANONICALONLY)
+            return SHELL32_CompareChildren(this, lParam, pidl1, pidl2);
     }
     if (type1 != 1)
         return SHELL32_CompareDetails(this, lParam, pidl1, pidl2);

@@ -1046,8 +1046,30 @@ DWORD _RpcSetProfilePosition(
     wchar_t *strProfileName,
     DWORD dwPosition)
 {
-    UNIMPLEMENTED;
-    return ERROR_CALL_NOT_IMPLEMENTED;
+    PWLANSVC_INTERFACE iface;
+    DWORD dwResult;
+
+    if (strProfileName == NULL)
+        return ERROR_INVALID_PARAMETER;
+
+    if (!WlanSvcValidateHandle(hClientHandle))
+        return ERROR_INVALID_HANDLE;
+
+    dwResult = WlanSvcCheckObjectWrite(wlan_secure_all_user_profiles_order);
+    if (dwResult != ERROR_SUCCESS)
+        return dwResult;
+
+    EnterCriticalSection(&WlanSvcLock);
+    iface = WlanSvcFindInterface(pInterfaceGuid);
+    if (iface == NULL)
+    {
+        LeaveCriticalSection(&WlanSvcLock);
+        return ERROR_INVALID_PARAMETER;
+    }
+
+    dwResult = WlanSvcSetProfilePosition(iface, strProfileName, dwPosition);
+    LeaveCriticalSection(&WlanSvcLock);
+    return dwResult;
 }
 
 DWORD _RpcSetProfileCustomUserData(

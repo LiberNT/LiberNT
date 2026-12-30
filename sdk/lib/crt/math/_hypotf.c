@@ -1,4 +1,5 @@
 
+#include <errno.h>
 #include <math.h>
 
 #if (_MSC_VER >= 1920)
@@ -12,5 +13,7 @@ _hypotf(
     _In_ float x,
     _In_ float y)
 {
-    return (float)_hypot((double)x, (double)y);
+    float result = (float)_hypot((double)x, (double)y);
+
+    return result;
 }

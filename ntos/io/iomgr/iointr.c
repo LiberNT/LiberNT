@@ -298,6 +298,7 @@ IopConnectInterruptMessage(
     _In_ ULONG Message,
     _In_ ULONG MessageIndex,
     _In_ KIRQL UnifiedIrql,
+    _In_ KAFFINITY TargetProcessors,
     _Out_ PIO_INTERRUPT_MESSAGE_INFO_ENTRY Entry)
 {
     HAL_MESSAGE_ROUTING_INFO RoutingInfo;
@@ -307,7 +308,7 @@ IopConnectInterruptMessage(
 
     Entry->Vector = Descriptor->u.MessageInterrupt.Translated.Vector + Message;
     Entry->Irql = (KIRQL)Descriptor->u.MessageInterrupt.Translated.Level;
-    Entry->TargetProcessorSet = Descriptor->u.MessageInterrupt.Translated.Affinity;
+    Entry->TargetProcessorSet = TargetProcessors;
 
     Mode = (Descriptor->Flags & CM_RESOURCE_INTERRUPT_LATCHED) ? Latched
                                                                : LevelSensitive;
@@ -391,23 +392,34 @@ IopConnectInterruptMessages(
         if (Descriptor->Type == CmResourceTypeInterrupt &&
             (Descriptor->Flags & CM_RESOURCE_INTERRUPT_MESSAGE))
         {
+            PIO_INTERRUPT_MESSAGE_INFO_ENTRY First = &MessageTable->MessageInfo[MessageIndex];
+
+            /* The messages of one descriptor are an MSI block behind a single address register: all go where the first goes */
             for (Message = 0;
                  Message < RawDescriptor->u.MessageInterrupt.Raw.MessageCount;
                  Message++)
             {
+                PIO_INTERRUPT_MESSAGE_INFO_ENTRY Entry = &MessageTable->MessageInfo[MessageIndex];
+
+                ASSERT(MessageIndex < MessageCount);
                 Status = IopConnectInterruptMessage(
                     Parameters,
                     Descriptor,
                     Message,
                     MessageIndex,
                     UnifiedIrql,
-                    &MessageTable->MessageInfo[MessageIndex]);
+                    Message == 0 ? Descriptor->u.MessageInterrupt.Translated.Affinity
+                                 : First->TargetProcessorSet,
+                    Entry);
                 if (!NT_SUCCESS(Status))
                 {
                     IopDisconnectInterruptMessages(MessageTable);
                     return Status;
                 }
 
+                ASSERT(Entry->TargetProcessorSet == First->TargetProcessorSet);
+                ASSERT(Entry->MessageAddress.QuadPart == First->MessageAddress.QuadPart);
+                ASSERT(Entry->MessageData == First->MessageData + Message);
                 MessageIndex++;
             }
         }

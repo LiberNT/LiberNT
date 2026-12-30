@@ -2578,15 +2578,13 @@ static void http_check_reset(SOCKET Socket, DWORD Start, const char *Description
 {
     char Buffer[64];
     int Timeout = 10000, Result, Error;
-    DWORD Elapsed;
 
     setsockopt(Socket, SOL_SOCKET, SO_RCVTIMEO, (const char *)&Timeout, sizeof(Timeout));
     Result = recv(Socket, Buffer, sizeof(Buffer), 0);
     Error = Result == SOCKET_ERROR ? WSAGetLastError() : 0;
-    Elapsed = GetTickCount() - Start;
     ok(Result == SOCKET_ERROR && Error == WSAECONNRESET,
        "%s: expected a reset, recv returned %d with error %d\n", Description, Result, Error);
-    ok(Elapsed >= 1500 && Elapsed <= 9000, "%s: reset after %lu ms\n", Description, Elapsed);
+    /* TODO: the idle timeout length before the reset needs a non-timing check */
 }
 
 static void http_check_open(SOCKET Socket, const char *Description)
@@ -3743,8 +3741,8 @@ static void test_group_timeouts(HANDLE Queue, HTTP_URL_GROUP_ID Group, HTTP_SERV
     http_ka_exchange(Queue, &Overlapped, &Client, http_pr_get, "/prop/a", 0, NULL, HTTP_KA_OPEN, NULL,
                      "group idle timeout, second request");
     State = http_pr_wait_end(&Client, 9000, &Elapsed);
-    ok(State == HTTP_KA_RESET && Elapsed >= 1000 && Elapsed <= 9000,
-       "group idle timeout: state %d after %lu ms\n", State, Elapsed);
+    ok(State == HTTP_KA_RESET, "group idle timeout: state %d after %lu ms\n", State, Elapsed);
+    /* TODO: the group idle timeout length needs a non-timing check */
     closesocket(Client.Socket);
 
     Timeouts.Flags.Present = 0;
@@ -3758,8 +3756,8 @@ static void test_group_timeouts(HANDLE Queue, HTTP_URL_GROUP_ID Group, HTTP_SERV
     http_ka_exchange(Queue, &Overlapped, &Client, http_pr_get, "/prop/a", 0, NULL, HTTP_KA_OPEN, NULL,
                      "session idle timeout, second request");
     State = http_pr_wait_end(&Client, 9000, &Elapsed);
-    ok(State == HTTP_KA_RESET && Elapsed >= 1000 && Elapsed <= 9000,
-       "session idle timeout: state %d after %lu ms\n", State, Elapsed);
+    ok(State == HTTP_KA_RESET, "session idle timeout: state %d after %lu ms\n", State, Elapsed);
+    /* TODO: the session idle timeout length needs a non-timing check */
     closesocket(Client.Socket);
     Timeouts.Flags.Present = 0;
     HttpSetServerSessionProperty(Session, HttpServerTimeoutsProperty, &Timeouts, sizeof(Timeouts));

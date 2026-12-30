@@ -116,18 +116,6 @@ BEGIN
     PUSHBUTTON "&Yazıcı...", psh3, 310, 170, 50, 14
 END
 
-/* Dialog 'Encoding' */
-DIALOG_ENCODING DIALOGEX 0, 0, 256, 44
-STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD | WS_CLIPSIBLINGS | WS_CAPTION | WS_SYSMENU
-FONT 8, "MS Shell Dlg"
-CAPTION "Kodlama"
-BEGIN
-    COMBOBOX ID_ENCODING, 124, 0, 125, 80, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
-    LTEXT "Kodlama:", 0x155, 64, 2, 41, 12
-    COMBOBOX ID_EOLN, 124, 18, 125, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT "Sonlanma:", 0x156, 64, 20, 41, 12
-END
-
 /* Dialog 'Go To' */
 DIALOG_GOTO DIALOGEX 0, 0, 165, 50
 STYLE DS_SHELLFONT | DS_MODALFRAME | WS_CAPTION | WS_SYSMENU
@@ -177,6 +165,8 @@ BEGIN
     STRING_CRLF "Windows (CR + LF)"
     STRING_LF "Unix (LF)"
     STRING_CR "Mac (CR)"
+    STRING_ENCODING_LABEL "Kodlama:"
+    STRING_EOLN_LABEL "Sonlanma:"
     STRING_LINE_COLUMN "%d. Satır, %d. Sütun"
     STRING_PRINTERROR """%s"" dosyası yazdırılamıyor.\n\nYazıcının, açık olduğundan ve doğru yapılandırıldığından emin olunuz."
     STRING_DEFAULTFONT "Lucida Console"

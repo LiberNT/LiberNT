@@ -121,6 +121,7 @@ static const IClassFactoryVtbl class_factory_vtbl =
 
 static struct class_factory h264_decoder_factory = {{&class_factory_vtbl}, h264_decoder_create};
 static struct class_factory aac_decoder_factory = {{&class_factory_vtbl}, aac_decoder_create};
+static struct class_factory vpx_decoder_factory = {{&class_factory_vtbl}, vpx_decoder_create};
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
 {
@@ -136,7 +137,8 @@ HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void **out)
     TRACE("clsid %s, iid %s, out %p.\n", debugstr_guid(clsid), debugstr_guid(iid), out);
 
     *out = NULL;
-    if ((IsEqualGUID(clsid, &CLSID_MSH264DecoderMFT) || IsEqualGUID(clsid, &CLSID_MSAACDecMFT)) &&
+    if ((IsEqualGUID(clsid, &CLSID_MSH264DecoderMFT) || IsEqualGUID(clsid, &CLSID_MSAACDecMFT) ||
+         IsEqualGUID(clsid, &CLSID_MSVPxDecoder)) &&
         !msmpeg2vdec_load_ffmpeg())
     {
         WARN("FFmpeg is not installed.\n");
@@ -146,6 +148,8 @@ HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void **out)
         return IClassFactory_QueryInterface(&h264_decoder_factory.IClassFactory_iface, iid, out);
     if (IsEqualGUID(clsid, &CLSID_MSAACDecMFT))
         return IClassFactory_QueryInterface(&aac_decoder_factory.IClassFactory_iface, iid, out);
+    if (IsEqualGUID(clsid, &CLSID_MSVPxDecoder))
+        return IClassFactory_QueryInterface(&vpx_decoder_factory.IClassFactory_iface, iid, out);
 
     FIXME("Unknown class %s.\n", debugstr_guid(clsid));
     return CLASS_E_CLASSNOTAVAILABLE;
@@ -153,56 +157,14 @@ HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void **out)
 
 HRESULT WINAPI DllRegisterServer(void)
 {
-    MFT_REGISTER_TYPE_INFO h264_decoder_inputs[] =
-    {
-        {MFMediaType_Video, MFVideoFormat_H264},
-        {MFMediaType_Video, MFVideoFormat_H264_ES},
-    };
-    MFT_REGISTER_TYPE_INFO h264_decoder_outputs[] =
-    {
-        {MFMediaType_Video, MFVideoFormat_NV12},
-        {MFMediaType_Video, MFVideoFormat_YV12},
-        {MFMediaType_Video, MFVideoFormat_IYUV},
-        {MFMediaType_Video, MFVideoFormat_I420},
-        {MFMediaType_Video, MFVideoFormat_YUY2},
-    };
-    MFT_REGISTER_TYPE_INFO aac_decoder_inputs[] =
-    {
-        {MFMediaType_Audio, MFAudioFormat_AAC},
-        {MFMediaType_Audio, MFAudioFormat_RAW_AAC},
-        {MFMediaType_Audio, MFAudioFormat_ADTS},
-    };
-    MFT_REGISTER_TYPE_INFO aac_decoder_outputs[] =
-    {
-        {MFMediaType_Audio, MFAudioFormat_Float},
-        {MFMediaType_Audio, MFAudioFormat_PCM},
-    };
-    HRESULT hr;
-
     TRACE(".\n");
 
-    if (FAILED(hr = __wine_register_resources()))
-        return hr;
-    if (FAILED(hr = MFTRegister(CLSID_MSH264DecoderMFT, MFT_CATEGORY_VIDEO_DECODER,
-            (WCHAR *)L"Microsoft H264 Video Decoder MFT", MFT_ENUM_FLAG_SYNCMFT,
-            ARRAY_SIZE(h264_decoder_inputs), h264_decoder_inputs,
-            ARRAY_SIZE(h264_decoder_outputs), h264_decoder_outputs, NULL)))
-        return hr;
-    return MFTRegister(CLSID_MSAACDecMFT, MFT_CATEGORY_AUDIO_DECODER,
-            (WCHAR *)L"Microsoft AAC Audio Decoder MFT", MFT_ENUM_FLAG_SYNCMFT,
-            ARRAY_SIZE(aac_decoder_inputs), aac_decoder_inputs,
-            ARRAY_SIZE(aac_decoder_outputs), aac_decoder_outputs, NULL);
+    return __wine_register_resources();
 }
 
 HRESULT WINAPI DllUnregisterServer(void)
 {
-    HRESULT hr;
-
     TRACE(".\n");
 
-    if (FAILED(hr = __wine_unregister_resources()))
-        return hr;
-    MFTUnregister(CLSID_MSH264DecoderMFT);
-    MFTUnregister(CLSID_MSAACDecMFT);
-    return S_OK;
+    return __wine_unregister_resources();
 }

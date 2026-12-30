@@ -26,6 +26,29 @@ ScreenDpi(void)
     return Dpi;
 }
 
+/* The theme keeps its own sizes when the user changes the system's. */
+static void TestChangedScrollBar(HTHEME Theme)
+{
+    NONCLIENTMETRICSW Metrics = { sizeof(Metrics) };
+    int ThemeSize = GetThemeSysSize(Theme, SM_CXVSCROLL);
+    int Metric = GetSystemMetrics(SM_CXVSCROLL);
+    int Old;
+
+    ok(SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0), "error %lu\n", GetLastError());
+    Old = Metrics.iScrollWidth;
+    Metrics.iScrollWidth = Old + 6;
+    /* FIXME: a run that is stopped here leaves the scroll bar width changed */
+    ok(SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0), "error %lu\n", GetLastError());
+    ok(GetSystemMetrics(SM_CXVSCROLL) > Metric, "system metric %d, was %d\n", GetSystemMetrics(SM_CXVSCROLL), Metric);
+    ok(GetThemeSysSize(NULL, SM_CXVSCROLL) == GetSystemMetrics(SM_CXVSCROLL), "%d without a theme, system metric %d\n",
+       GetThemeSysSize(NULL, SM_CXVSCROLL), GetSystemMetrics(SM_CXVSCROLL));
+    ok(GetThemeSysSize(Theme, SM_CXVSCROLL) == ThemeSize, "theme size %d, was %d\n",
+       GetThemeSysSize(Theme, SM_CXVSCROLL), ThemeSize);
+    Metrics.iScrollWidth = Old;
+    ok(SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0), "error %lu\n", GetLastError());
+    ok(GetSystemMetrics(SM_CXVSCROLL) == Metric, "system metric %d, was %d\n", GetSystemMetrics(SM_CXVSCROLL), Metric);
+}
+
 START_TEST(ThemeSysSize)
 {
     int Aware[ARRAYSIZE(ThemeMetrics)], Unaware[ARRAYSIZE(ThemeMetrics)];
@@ -50,15 +73,16 @@ START_TEST(ThemeSysSize)
     for (Index = 0; Index < ARRAYSIZE(ThemeMetrics); ++Index)
         Aware[Index] = GetThemeSysSize(Theme, ThemeMetrics[Index]);
     Metric = GetSystemMetrics(SM_CXVSCROLL);
-    ok(Aware[0] == Metric, "theme scroll bar width %d, system metric %d at %u DPI\n", Aware[0], Metric, AwareDpi);
+    ok(GetThemeSysSize(NULL, SM_CXVSCROLL) == Metric, "scroll bar width %d without a theme, system metric %d at %u DPI\n",
+       GetThemeSysSize(NULL, SM_CXVSCROLL), Metric, AwareDpi);
 
     SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE);
     UnawareDpi = ScreenDpi();
     for (Index = 0; Index < ARRAYSIZE(ThemeMetrics); ++Index)
         Unaware[Index] = GetThemeSysSize(Theme, ThemeMetrics[Index]);
     Metric = GetSystemMetrics(SM_CXVSCROLL);
-    ok(Unaware[0] == Metric, "unaware theme scroll bar width %d, system metric %d at %u DPI\n",
-       Unaware[0], Metric, UnawareDpi);
+    ok(GetThemeSysSize(NULL, SM_CXVSCROLL) == Metric, "unaware scroll bar width %d without a theme, system metric %d at %u DPI\n",
+       GetThemeSysSize(NULL, SM_CXVSCROLL), Metric, UnawareDpi);
 
     if (Old)
         SetThreadDpiAwarenessContext(Old);
@@ -77,5 +101,6 @@ START_TEST(ThemeSysSize)
            ThemeMetrics[Index], Unaware[Index], UnawareDpi, Aware[Index], AwareDpi);
     }
 
+    TestChangedScrollBar(Theme);
     CloseThemeData(Theme);
 }

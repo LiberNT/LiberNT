@@ -208,8 +208,7 @@ StartGdiplus()
 static BOOL
 WallpaperPath(PGINA_CONTEXT Context, BOOL User, PWSTR Path)
 {
-    WCHAR Value[MAX_PATH];
-    DWORD Size = sizeof(Value);
+    DWORD Size = MAX_PATH * sizeof(WCHAR);
     HKEY Root = NULL;
     LONG Error;
 
@@ -221,14 +220,31 @@ WallpaperPath(PGINA_CONTEXT Context, BOOL User, PWSTR Path)
     if (Error != ERROR_SUCCESS)
         return FALSE;
 
-    Error = RegGetValueW(Root, L"Control Panel\\Desktop", L"Wallpaper", RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, NULL,
-                         Value, &Size);
+    /* RegGetValueW expands REG_EXPAND_SZ before checking the result type. */
+    Error = RegGetValueW(Root, L"Control Panel\\Desktop", L"Wallpaper", RRF_RT_REG_SZ, NULL, Path, &Size);
     RegCloseKey(Root);
-    if (Error != ERROR_SUCCESS || !Value[0])
+    if (Error != ERROR_SUCCESS || Size < sizeof(WCHAR) || Size > MAX_PATH * sizeof(WCHAR) ||
+        Size % sizeof(WCHAR) || Path[Size / sizeof(WCHAR) - 1] != UNICODE_NULL || !Path[0] ||
+        GetFileAttributesW(Path) == INVALID_FILE_ATTRIBUTES)
+    {
+        Path[0] = UNICODE_NULL;
         return FALSE;
+    }
+    return TRUE;
+}
 
-    return ExpandEnvironmentStringsW(Value, Path, MAX_PATH) != 0 &&
-           GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES;
+static BOOL
+LockScreenUsesWallpaper(PGINA_CONTEXT Context)
+{
+    DWORD Value = 1, Size = sizeof(Value);
+    HKEY Root;
+
+    if (RegOpenLoggedOnHKCU(Context->UserToken, KEY_QUERY_VALUE, &Root) != ERROR_SUCCESS)
+        return TRUE;
+    RegGetValueW(Root, L"Software\\LiberNT\\Personalization", L"LockScreenUsesWallpaper", RRF_RT_REG_DWORD, NULL,
+                 &Value, &Size);
+    RegCloseKey(Root);
+    return Value != 0;
 }
 
 static void
@@ -404,10 +420,13 @@ ShadeLockScreen(UINT32 *Bits, int Width, int Height)
 static Backdrop *
 LoadBackdrop(PGINA_CONTEXT Context, BOOL User, int Width, int Height)
 {
-    Backdrop *Entry = &g_Backdrops[User ? 1 : 0];
+    Backdrop *Entry;
     WCHAR Path[MAX_PATH];
     HDC Dc;
     HGDIOBJ Old;
+
+    User = User && LockScreenUsesWallpaper(Context);
+    Entry = &g_Backdrops[User ? 1 : 0];
 
     WallpaperPath(Context, User, Path);
     if (Entry->Sharp && Entry->Width == Width && Entry->Height == Height && !_wcsicmp(Entry->Path, Path))
@@ -724,34 +743,12 @@ public:
         return Edit;
     }
 
-    void LoadBlankDefaultUser(PWSTR User, DWORD Count)
-    {
-        HKEY Key;
-        DWORD Value = 0, Type, Size = 2 * sizeof(WCHAR);
-        WCHAR Password[2] = L"";
-
-        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon", 0,
-                          KEY_QUERY_VALUE, &Key) != ERROR_SUCCESS)
-            return;
-        if (ReadRegDwordValue(Key, L"AutoAdminLogon", &Value) == ERROR_SUCCESS && Value &&
-            RegQueryValueExW(Key, L"DefaultPassword", NULL, &Type, (PBYTE)Password, &Size) == ERROR_SUCCESS &&
-            Type == REG_SZ && !Password[0])
-        {
-            Size = (Count - 1) * sizeof(WCHAR);
-            if (RegQueryValueExW(Key, L"DefaultUserName", NULL, &Type, (PBYTE)User, &Size) != ERROR_SUCCESS ||
-                Type != REG_SZ)
-                User[0] = UNICODE_NULL;
-        }
-        RegCloseKey(Key);
-    }
-
     void LoadUsers()
     {
         PUSER_INFO_1 Info;
         DWORD Read, Total, Resume = 0, i;
         NET_API_STATUS Status;
         int Default = -1;
-        WCHAR Blank[UNLEN + 1] = L"";
 
         if (Mode == LogonUiUnlock)
         {
@@ -762,7 +759,6 @@ public:
             return;
         }
 
-        LoadBlankDefaultUser(Blank, _countof(Blank));
         do
         {
             Info = NULL;
@@ -776,8 +772,7 @@ public:
                 if (Info[i].usri1_flags & UF_ACCOUNTDISABLE)
                     continue;
                 StringCchCopyW(Users[UserCount], _countof(Users[UserCount]), Info[i].usri1_name);
-                NoPassword[UserCount] = (Blank[0] && !_wcsicmp(Users[UserCount], Blank)) ||
-                                        IsUserPasswordBlank(Users[UserCount]);
+                NoPassword[UserCount] = IsLogonUserPasswordBlank(Users[UserCount]);
                 if (!_wcsicmp(Users[UserCount], Context->UserName))
                     Default = UserCount;
                 UserCount++;
@@ -1682,6 +1677,8 @@ public:
         LoadText(IDS_SHUTDOWN_RESTART, Restart, _countof(Restart));
         AppendMenuW(Menu, MF_STRING, WLX_SAS_ACTION_SHUTDOWN_POWER_OFF, ShutDown);
         AppendMenuW(Menu, MF_STRING, WLX_SAS_ACTION_SHUTDOWN_REBOOT, Restart);
+        ShellFrame::SetMenuGlyph(Menu, WLX_SAS_ACTION_SHUTDOWN_POWER_OFF, FALSE, L"power_20_regular");
+        ShellFrame::SetMenuGlyph(Menu, WLX_SAS_ACTION_SHUTDOWN_REBOOT, FALSE, L"arrow_counterclockwise_16_regular");
         SetForegroundWindow(Window);
         Command = TrackPopupMenuEx(Menu, TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_BOTTOMALIGN, Power.right,
                                    Power.top - S(8), Window, NULL);
@@ -2413,6 +2410,16 @@ LogonUiDialogProc(HWND Dialog, UINT Message, WPARAM wParam, LPARAM lParam)
                 Screen->Activate(Target);
             return TRUE;
         }
+
+        case WM_GETDLGCODE:
+            if (Screen->Current != Page::Options && Screen->Current != Page::Power)
+                return FALSE;
+            SetWindowLongPtrW(Dialog, DWLP_MSGRESULT, DLGC_WANTARROWS | DLGC_WANTTAB);
+            return TRUE;
+
+        case WM_SETFOCUS:
+            /* The dialog manager would hand the focus to the hidden password fields */
+            return Screen->Current == Page::Options || Screen->Current == Page::Power;
 
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN:

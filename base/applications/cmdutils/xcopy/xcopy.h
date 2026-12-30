@@ -48,6 +48,9 @@
 #define OPT_DATERANGE    0x00040000
 #define OPT_DATENEWER    0x00080000
 #define OPT_KEEPATTRS    0x00100000
+#ifdef __LIBERNT__
+#define OPT_RESTARTABLE  0x00200000
+#endif
 
 #define MAXSTRING 8192
 
@@ -70,3 +73,8 @@
 #define STRING_DIR_CHAR         116
 #define STRING_HELP             117
 #define STRING_NOCOPYTOSELF     128
+#ifdef __LIBERNT__
+#define STRING_BADPARAMETER     200
+#define STRING_FILENOTFOUND     201
+#define STRING_ACCESSDENIED     202
+#endif

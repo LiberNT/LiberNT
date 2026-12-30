@@ -25,6 +25,7 @@
 #include <pseh/pseh2.h>
 
 #include <libernt/drivers/qosmark.h>
+#include <libernt/drivers/udprecv.h>
 #include "tdi_proto.h"
 #include "tdiconn.h"
 #include "debug.h"
@@ -56,6 +57,7 @@
 #define TAG_AFD_TDI_CONNECTION_INFORMATION 'cTfA'
 #define TAG_AFD_WSA_BUFFER                 'bWfA'
 #define TAG_AFD_TDI_IRP_CONTEXT            'iTfA'
+#define TAG_AFD_TRANSMIT                   'mTfA'
 
 #define AFD_CMSG32_HEADER_LENGTH (3 * sizeof(ULONG))
 
@@ -269,6 +271,7 @@ typedef struct _AFD_FCB {
     UINT ConnSeq;
     USHORT DisconnectFlags;
     BOOLEAN DisconnectPending;
+    BOOLEAN BackgroundDisconnect;
     LARGE_INTEGER DisconnectTimeout;
     KTIMER DisconnectTimer;
     KDPC DisconnectDpc;
@@ -286,6 +289,8 @@ typedef struct _AFD_FCB {
     AFD_IN_FLIGHT_REQUEST ConnectIrp, ListenIrp, ReceiveIrp, SendIrp, DisconnectIrp;
     PIO_WORKITEM ReceiveWorkItem;
     AFD_DATA_WINDOW Send, Recv;
+    PCHAR PendingSendWindow;
+    UINT PendingSendWindowSize;
     UINT ReceiveWindowAllocationSize, PendingReceiveWindowSize, ReportedReceiveWindowSize;
     KMUTEX Mutex;
     PKEVENT TdiRundownEvent;
@@ -319,18 +324,7 @@ typedef struct _AFD_FCB {
     ULONG QosDscp;
     PIRP SuperAcceptIrp;
     PFILE_OBJECT SuperAcceptListener;
-    PVOID ReuseTransfer;
 } AFD_FCB, *PAFD_FCB;
-
-BOOLEAN AfdIsTransmitIrp(PIRP Irp);
-VOID AfdWakeTransmit(PIRP Irp, NTSTATUS Status);
-VOID AfdAdvanceSendQueue(PAFD_FCB FCB, UINT SendLength);
-NTSTATUS AfdStartBufferedSend(PAFD_FCB FCB);
-VOID AfdFailSendQueue(PAFD_FCB FCB, NTSTATUS Status);
-VOID AfdTransmitReuseCheck(PAFD_FCB FCB);
-VOID AfdTransmitReuseAbort(PAFD_FCB FCB);
-NTSTATUS AfdTransmitPackets(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp);
-
 
 /* bind.c */
 
@@ -394,6 +388,9 @@ BOOLEAN
 AfdTryApplyPendingReceiveWindow(PAFD_FCB FCB);
 
 NTSTATUS
+AfdApplyDatagramReceiveWindow(PAFD_FCB FCB);
+
+NTSTATUS
 AfdApplyQosMarking(PAFD_FCB FCB);
 
 NTSTATUS NTAPI
@@ -411,6 +408,7 @@ AfdGetPeerName( PDEVICE_OBJECT DeviceObject, PIRP Irp,
                 PIO_STACK_LOCATION IrpSp );
 
 /* listen.c */
+VOID AfdFreeQueuedConnection( PAFD_TDI_OBJECT_QELT Qelt, BOOLEAN CloseConnection );
 NTSTATUS AfdSuperAccept( PDEVICE_OBJECT DeviceObject, PIRP Irp,
                          PIO_STACK_LOCATION IrpSp );
 VOID AfdSuperAcceptRelease( PIRP Irp );
@@ -450,7 +448,7 @@ PVOID LockRequest( PIRP Irp, PIO_STACK_LOCATION IrpSp, BOOLEAN Output, KPROCESSO
 VOID UnlockRequest( PIRP Irp, PIO_STACK_LOCATION IrpSp );
 PVOID GetLockedData( PIRP Irp, PIO_STACK_LOCATION IrpSp );
 NTSTATUS AfdCopyToUserBuffer(PIRP Irp, PVOID Source, ULONG Length);
-BOOLEAN AfdCaptureRecvRequest(PVOID InputBuffer, ULONG InputBufferLength, KPROCESSOR_MODE Mode, BOOLEAN Is32Bit, PAFD_RECV_INFO Request);
+BOOLEAN AfdCaptureStreamRequest(PVOID InputBuffer, ULONG InputBufferLength, KPROCESSOR_MODE Mode, BOOLEAN Is32Bit, PAFD_RECV_INFO Request);
 VOID AfdReadUserWsaBuf(PAFD_WSABUF Array, UINT Index, KPROCESSOR_MODE Mode, BOOLEAN Is32Bit, PAFD_WSABUF Buffer);
 NTSTATUS LeaveIrpUntilLater( PAFD_FCB FCB, PIRP Irp, UINT Function );
 NTSTATUS QueueUserModeIrp(PAFD_FCB FCB, PIRP Irp, UINT Function);
@@ -475,6 +473,8 @@ NTSTATUS NTAPI
 AfdConnectedSocketReadData(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp, BOOLEAN Short);
 BOOLEAN
 AfdFastConnectedSocketReadData(PFILE_OBJECT FileObject, PVOID InputBuffer, ULONG InputBufferLength, PIO_STATUS_BLOCK IoStatus);
+BOOLEAN
+AfdFastConnectedSocketWriteData(PFILE_OBJECT FileObject, PVOID InputBuffer, ULONG InputBufferLength, PIO_STATUS_BLOCK IoStatus);
 NTSTATUS NTAPI
 AfdPacketSocketReadData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
 			PIO_STACK_LOCATION IrpSp );
@@ -496,6 +496,21 @@ VOID KillSelectsForFCB( PAFD_DEVICE_EXTENSION DeviceExt,
 VOID ZeroEvents( PAFD_HANDLE HandleArray,
 		 UINT HandleCount );
 BOOLEAN SignalSocket(PAFD_ACTIVE_POLL Poll OPTIONAL, PIRP _Irp OPTIONAL, PAFD_POLL_INFO PollReq OPTIONAL, NTSTATUS Status, BOOLEAN CancelOwner);
+
+PCHAR AfdAllocateWindow(ULONG Size);
+BOOLEAN AfdWindowResident(PCHAR Window);
+VOID AfdFreeWindow(PCHAR Window);
+NTSTATUS AfdSetSendWindowSize(PAFD_FCB FCB, ULONG Size);
+
+/* transmit.c */
+
+NTSTATUS NTAPI
+AfdTransmitFile(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp);
+
+NTSTATUS
+NTAPI
+AfdTransmitPackets(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp);
+VOID AfdApplySendWindow(PAFD_FCB FCB);
 
 /* write.c */
 

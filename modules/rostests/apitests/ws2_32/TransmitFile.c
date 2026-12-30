@@ -1,1227 +1,491 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Check Winsock file-transfer data, events and completion packets
- * COPYRIGHT:   Copyright 2026 LiberNT contributors
+ * PURPOSE:     Test the TransmitFile extension function
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <apitest.h>
-#include <winsock2.h>
+#include "ws2_32.h"
 #include <mswsock.h>
 
-#define TEST_OFFSET 1000
+#define FILE_LENGTH (200 * 1024 + 123)
 
-/* Progress markers land in the kernel log over the serial console even when
- * the run dies later, unlike the flushed-at-exit stdout result file. */
-static void
-mark(const char *Text)
+typedef struct _RECEIVER
 {
-    OutputDebugStringA("TFXMARK ");
-    OutputDebugStringA(Text);
-    OutputDebugStringA("\n");
+    SOCKET Socket;
+    PUCHAR Buffer;
+    ULONG Expected;
+    ULONG Received;
+    int LastResult;
+} RECEIVER, *PRECEIVER;
+
+static UCHAR FileData[FILE_LENGTH];
+static int TransmitError;
+static UCHAR Received[FILE_LENGTH + 64];
+static CHAR Head[] = "head of the transfer";
+static CHAR Tail[] = "and its tail";
+
+static DWORD WINAPI
+ReceiverThread(PVOID Parameter)
+{
+    PRECEIVER Receiver = Parameter;
+    int Result;
+
+    while (Receiver->Received < Receiver->Expected)
+    {
+        Result = recv(Receiver->Socket, (char *)Receiver->Buffer + Receiver->Received,
+                      Receiver->Expected - Receiver->Received, 0);
+        if (Result <= 0)
+        {
+            Receiver->LastResult = Result;
+            return 0;
+        }
+        Receiver->Received += Result;
+    }
+    Receiver->LastResult = 1;
+    return 0;
 }
 
+static HANDLE
+StartReceiver(PRECEIVER Receiver, SOCKET Socket, ULONG Expected)
+{
+    HANDLE Thread;
+
+    ZeroMemory(Receiver, sizeof(*Receiver));
+    ZeroMemory(Received, sizeof(Received));
+    Receiver->Socket = Socket;
+    Receiver->Buffer = Received;
+    Receiver->Expected = Expected;
+    Thread = CreateThread(NULL, 0, ReceiverThread, Receiver, 0, NULL);
+    ok(Thread != NULL, "CreateThread failed, error %lu\n", GetLastError());
+    return Thread;
+}
 
 static BOOL
-OpenLoopback(SOCKET *Sender, SOCKET *Peer)
+ConnectedPair(SOCKET *Client, SOCKET *Server)
 {
-    SOCKADDR_IN Local = {0};
-    int Size = sizeof(Local);
-    DWORD Timeout = 5000;
-    SOCKET Listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    struct sockaddr_in Address;
+    int Length = sizeof(Address);
+    SOCKET Listener;
 
-    *Sender = *Peer = INVALID_SOCKET;
+    *Client = *Server = INVALID_SOCKET;
+    Listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    ok(Listener != INVALID_SOCKET, "socket failed, error %d\n", WSAGetLastError());
     if (Listener == INVALID_SOCKET)
         return FALSE;
-    Local.sin_family = AF_INET;
-    Local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (bind(Listener, (SOCKADDR *)&Local, Size) || listen(Listener, 1) ||
-        getsockname(Listener, (SOCKADDR *)&Local, &Size))
-        goto Done;
-    *Sender = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, NULL, 0, WSA_FLAG_OVERLAPPED);
-    if (*Sender == INVALID_SOCKET || connect(*Sender, (SOCKADDR *)&Local, Size))
-        goto Done;
-    *Peer = accept(Listener, NULL, NULL);
-    if (*Peer != INVALID_SOCKET &&
-        setsockopt(*Peer, SOL_SOCKET, SO_RCVTIMEO, (const char *)&Timeout, sizeof(Timeout)))
-    {
-        closesocket(*Peer);
-        *Peer = INVALID_SOCKET;
-    }
-Done:
+
+    ZeroMemory(&Address, sizeof(Address));
+    Address.sin_family = AF_INET;
+    Address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    ok(!bind(Listener, (struct sockaddr *)&Address, sizeof(Address)), "bind failed, error %d\n", WSAGetLastError());
+    ok(!listen(Listener, 1), "listen failed, error %d\n", WSAGetLastError());
+    ok(!getsockname(Listener, (struct sockaddr *)&Address, &Length), "getsockname failed, error %d\n", WSAGetLastError());
+
+    *Client = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, NULL, 0, WSA_FLAG_OVERLAPPED);
+    ok(*Client != INVALID_SOCKET, "WSASocket failed, error %d\n", WSAGetLastError());
+    ok(!connect(*Client, (struct sockaddr *)&Address, sizeof(Address)), "connect failed, error %d\n", WSAGetLastError());
+    *Server = accept(Listener, NULL, NULL);
+    ok(*Server != INVALID_SOCKET, "accept failed, error %d\n", WSAGetLastError());
     closesocket(Listener);
-    if (*Peer == INVALID_SOCKET && *Sender != INVALID_SOCKET)
-    {
-        closesocket(*Sender);
-        *Sender = INVALID_SOCKET;
-    }
-    return *Peer != INVALID_SOCKET;
-}
-
-static DWORD
-ReceiveBytes(SOCKET Peer, BYTE *Output, DWORD Count)
-{
-    DWORD Left = Count;
-    while (Left)
-    {
-        int Got = recv(Peer, (char *)Output, Left, 0);
-        if (Got <= 0)
-            break;
-        Output += Got;
-        Left -= Got;
-    }
-    return Count - Left;
-}
-
-static SOCKET
-ConnectToListener(SOCKET Listener, SOCKADDR_IN *Address)
-{
-    int Size = sizeof(*Address);
-    SOCKET Client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-
-    if (Client == INVALID_SOCKET)
-        return INVALID_SOCKET;
-    if (!getsockname(Listener, (SOCKADDR *)Address, &Size) &&
-        !connect(Client, (SOCKADDR *)Address, Size))
-        return Client;
-    closesocket(Client);
-    return INVALID_SOCKET;
-}
-
-static SOCKET
-OpenListener(SOCKADDR_IN *Address)
-{
-    int Size = sizeof(*Address);
-    SOCKET Listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-
-    if (Listener == INVALID_SOCKET)
-        return INVALID_SOCKET;
-    ZeroMemory(Address, sizeof(*Address));
-    Address->sin_family = AF_INET;
-    Address->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (!bind(Listener, (SOCKADDR *)Address, sizeof(*Address)) &&
-        !listen(Listener, 4) &&
-        !getsockname(Listener, (SOCKADDR *)Address, &Size))
-        return Listener;
-    closesocket(Listener);
-    return INVALID_SOCKET;
+    return *Client != INVALID_SOCKET && *Server != INVALID_SOCKET;
 }
 
 static LPFN_TRANSMITFILE
 GetTransmitFile(SOCKET Socket)
 {
-    GUID Guid = WSAID_TRANSMITFILE;
-    LPFN_TRANSMITFILE Transmit = NULL;
-    DWORD Size = 0;
+    GUID TransmitFileGuid = WSAID_TRANSMITFILE;
+    LPFN_TRANSMITFILE TransmitFile = NULL;
+    DWORD Bytes = 0xdeadbeef;
+    int Result;
 
-    if (WSAIoctl(Socket, SIO_GET_EXTENSION_FUNCTION_POINTER, &Guid, sizeof(Guid),
-                 &Transmit, sizeof(Transmit), &Size, NULL, NULL) ||
-        Size != sizeof(Transmit))
-        return NULL;
-    return Transmit;
-}
-
-static LPFN_TRANSMITPACKETS
-GetTransmitPackets(SOCKET Socket)
-{
-    GUID Guid = WSAID_TRANSMITPACKETS;
-    LPFN_TRANSMITPACKETS Transmit = NULL;
-    DWORD Size = 0;
-
-    if (WSAIoctl(Socket, SIO_GET_EXTENSION_FUNCTION_POINTER, &Guid, sizeof(Guid),
-                 &Transmit, sizeof(Transmit), &Size, NULL, NULL) ||
-        Size != sizeof(Transmit))
-        return NULL;
-    return Transmit;
-}
-
-static LPFN_ACCEPTEX
-GetAcceptEx(SOCKET Socket)
-{
-    GUID Guid = WSAID_ACCEPTEX;
-    LPFN_ACCEPTEX Accept = NULL;
-    DWORD Size = 0;
-
-    if (WSAIoctl(Socket, SIO_GET_EXTENSION_FUNCTION_POINTER, &Guid, sizeof(Guid),
-                 &Accept, sizeof(Accept), &Size, NULL, NULL) ||
-        Size != sizeof(Accept))
-        return NULL;
-    return Accept;
-}
-
-static LPFN_CONNECTEX
-GetConnectEx(SOCKET Socket)
-{
-    GUID Guid = WSAID_CONNECTEX;
-    LPFN_CONNECTEX Connect = NULL;
-    DWORD Size = 0;
-
-    if (WSAIoctl(Socket, SIO_GET_EXTENSION_FUNCTION_POINTER, &Guid, sizeof(Guid),
-                 &Connect, sizeof(Connect), &Size, NULL, NULL) ||
-        Size != sizeof(Connect))
-        return NULL;
-    return Connect;
-}
-
-/* Issue one overlapped TransmitFile and report how the submit itself went. */
-static int
-SubmitTransmit(LPFN_TRANSMITFILE Transmit, SOCKET Socket, HANDLE File, DWORD Length,
-               OVERLAPPED *Overlapped, DWORD Flags)
-{
-    BOOL Ret;
-
-    ZeroMemory(Overlapped, sizeof(*Overlapped));
-    Overlapped->hEvent = WSACreateEvent();
-    if (!Overlapped->hEvent)
-        return -1;
-    Ret = Transmit(Socket, File, Length, 0, Overlapped, NULL, Flags);
-    if (Ret)
-        return 0;
-    return WSAGetLastError();
-}
-
-/* Wait for an overlapped operation, reporting the WSAGetOverlappedResult error. */
-static int
-AwaitTransmit(SOCKET Socket, OVERLAPPED *Overlapped, DWORD *Bytes, DWORD Timeout)
-{
-    DWORD Flags = 0;
-    BOOL Ret;
-
-    if (WaitForSingleObject(Overlapped->hEvent, Timeout) != WAIT_OBJECT_0)
-        return -1;
-    *Bytes = 0;
-    Ret = WSAGetOverlappedResult(Socket, Overlapped, Bytes, FALSE, &Flags);
-    if (Ret)
-        return 0;
-    return WSAGetLastError();
-}
-
-static void
-CloseOverlapped(OVERLAPPED *Overlapped)
-{
-    if (Overlapped->hEvent)
-        WSACloseEvent(Overlapped->hEvent);
-    Overlapped->hEvent = NULL;
-}
-
-static void
-CheckTransmitPackets(SOCKET Client, SOCKET Server, HANDLE Port, HANDLE File, PUCHAR Data)
-{
-    GUID Guid = WSAID_TRANSMITPACKETS;
-    LPFN_TRANSMITPACKETS TransmitPackets = NULL;
-    TRANSMIT_PACKETS_ELEMENT Elements[3] = { 0 };
-    OVERLAPPED Overlapped;
-    LPOVERLAPPED Completed;
-    HANDLE Event;
-    ULONG_PTR Key;
-    DWORD Bytes, Flags, i;
-    BOOL Ret;
-    CHAR Head[] = "before", Tail[] = "after";
-    UCHAR Received[sizeof(Head) + 37 + sizeof(Tail)];
-
-    Ret = WSAIoctl(Client, SIO_GET_EXTENSION_FUNCTION_POINTER, &Guid, sizeof(Guid),
-                   &TransmitPackets, sizeof(TransmitPackets), &Bytes, NULL, NULL) == 0;
-    ok(Ret && TransmitPackets != NULL, "No TransmitPackets pointer, error %d\n", WSAGetLastError());
-    if (!Ret || !TransmitPackets) return;
-    Event = CreateEventW(NULL, TRUE, FALSE, NULL);
-    ok(Event != NULL, "Event creation failed, error %lu\n", GetLastError());
-    if (!Event) return;
-    Elements[0].dwElFlags = TP_ELEMENT_MEMORY | TP_ELEMENT_EOP;
-    Elements[0].pBuffer = Head;
-    Elements[0].cLength = sizeof(Head);
-    Elements[1].dwElFlags = TP_ELEMENT_FILE;
-    Elements[1].nFileOffset.QuadPart = 16383;
-    Elements[1].hFile = File;
-    Elements[1].cLength = 37;
-    Elements[2].dwElFlags = TP_ELEMENT_MEMORY;
-    Elements[2].pBuffer = Tail;
-    Elements[2].cLength = sizeof(Tail);
-    for (i = 0; i < 2; ++i)
-    {
-        ZeroMemory(&Overlapped, sizeof(Overlapped));
-        ResetEvent(Event);
-        Overlapped.hEvent = (HANDLE)((ULONG_PTR)Event | i);
-        Ret = TransmitPackets(Client, Elements, 3, 0, &Overlapped, 0);
-        ok(Ret || WSAGetLastError() == WSA_IO_PENDING, "TransmitPackets error %d\n", WSAGetLastError());
-        if (!Ret && WSAGetLastError() != WSA_IO_PENDING) break;
-        Bytes = ReceiveBytes(Server, Received, sizeof(Received));
-        ok(Bytes == sizeof(Received), "Received %lu bytes\n", Bytes);
-        if (Bytes == sizeof(Received))
-        {
-            ok(!memcmp(Received, Head, sizeof(Head)) &&
-               !memcmp(Received + sizeof(Head), Data + 16383, 37) &&
-               !memcmp(Received + sizeof(Head) + 37, Tail, sizeof(Tail)),
-               "Memory and file elements were delivered out of order or with incorrect contents\n");
-        }
-        ok_int(WaitForSingleObject(Event, 5000), WAIT_OBJECT_0);
-        Flags = 0;
-        Bytes = 0;
-        Ret = WSAGetOverlappedResult(Client, &Overlapped, &Bytes, FALSE, &Flags);
-        ok(Ret && Bytes == sizeof(Received), "Overlapped result %d, bytes %lu\n", Ret, Bytes);
-        Completed = NULL;
-        Key = 0;
-        Ret = GetQueuedCompletionStatus(Port, &Bytes, &Key, &Completed, i ? 0 : 5000);
-        if (!i)
-            ok(Ret && Key == 0x55 && Completed == &Overlapped && Bytes == sizeof(Received),
-               "Unexpected port completion %d, key %Iu, context %p, bytes %lu\n", Ret, (size_t)Key, Completed, Bytes);
-        else
-            ok(!Ret && Completed == NULL && GetLastError() == WAIT_TIMEOUT,
-               "Port completion was not suppressed: result %d, context %p\n", Ret, Completed);
-    }
-    CloseHandle(Event);
-}
-
-static void
-CheckCancelledTransmitFile(LPFN_TRANSMITFILE TransmitFile)
-{
-    LARGE_INTEGER End, Position, Start;
-    OVERLAPPED Overlapped;
-    LPOVERLAPPED Completed;
-    SOCKET Client, Server;
-    DWORD Error, Bytes, Mode, i, Flags, Timeout = 5000;
-    static CHAR Block[8192];
-    int BufferSize = sizeof(Block), Count;
-    u_long Nonblocking = 1;
-    ULONG_PTR Key;
-    HANDLE Port, File;
-    WCHAR Dir[MAX_PATH], Path[MAX_PATH];
-    BOOL Ret;
-    CHAR Byte;
-
-    GetTempPathW(MAX_PATH, Dir);
-    if (!GetTempFileNameW(Dir, L"txc", 0, Path))
-    {
-        ok(0, "Could not create test file, error %lu\n", GetLastError());
-        return;
-    }
-    File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    memset(Block, 0xa5, sizeof(Block));
-    Ret = File != INVALID_HANDLE_VALUE;
-    for (i = 0; Ret && i < 512; ++i)
-        Ret = WriteFile(File, Block, sizeof(Block), &Bytes, NULL) && Bytes == sizeof(Block);
-    if (File != INVALID_HANDLE_VALUE) CloseHandle(File);
-    File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
-                       FILE_FLAG_DELETE_ON_CLOSE, NULL);
-    Ret = Ret && File != INVALID_HANDLE_VALUE && GetFileSizeEx(File, &End) &&
-          End.QuadPart == 512 * sizeof(Block);
-    ok(Ret, "Could not reopen verified file, error %lu\n", GetLastError());
-    if (!Ret)
-    {
-        if (File != INVALID_HANDLE_VALUE) CloseHandle(File);
-        DeleteFileW(Path);
-        return;
-    }
-    for (Mode = 0; Mode < 2; ++Mode)
-    {
-        if (!OpenLoopback(&Client, &Server))
-        {
-            ok(0, "Loopback connection failed, error %d\n", WSAGetLastError());
-            CloseHandle(File);
-            return;
-        }
-        setsockopt(Server, SOL_SOCKET, SO_RCVBUF, (const char *)&BufferSize, sizeof(BufferSize));
-        setsockopt(Client, SOL_SOCKET, SO_SNDBUF, (const char *)&BufferSize, sizeof(BufferSize));
-        ioctlsocket(Client, FIONBIO, &Nonblocking);
-        for (i = 0; i != 2048; ++i)
-        {
-            Count = send(Client, Block, sizeof(Block), 0);
-            if (Count == SOCKET_ERROR)
-                break;
-        }
-        ok(i < 2048 && WSAGetLastError() == WSAEWOULDBLOCK,
-           "Could not establish send backpressure, error %d\n", WSAGetLastError());
-        Port = CreateIoCompletionPort((HANDLE)Client, NULL, 0x81, 0);
-        ok(Port != NULL, "Could not associate port, error %lu\n", GetLastError());
-        if (Port)
-        {
-            ZeroMemory(&Overlapped, sizeof(Overlapped));
-            Start.QuadPart = TEST_OFFSET;
-            Ret = SetFilePointerEx(File, Start, NULL, FILE_BEGIN) &&
-                  ReadFile(File, &Byte, 1, &Bytes, NULL) && Bytes == 1 && (BYTE)Byte == 0xa5;
-            Start.QuadPart = 0;
-            Ret = Ret && SetFilePointerEx(File, Start, &Position, FILE_BEGIN) && Position.QuadPart == 0;
-            ok(Ret, "File offset or sampled data invalid before mode %lu\n", Mode);
-            Overlapped.Offset = TEST_OFFSET;
-            Ret = TransmitFile(Client, File, End.LowPart / 2, 0, &Overlapped, NULL, 0);
-            Error = WSAGetLastError();
-            ok(!Ret && Error == ERROR_IO_PENDING, "Mode %lu did not pend, error %lu\n", Mode, Error);
-            if (!Ret && Error == ERROR_IO_PENDING)
-            {
-                Flags = 0;
-                Ret = WSAGetOverlappedResult(Client, &Overlapped, &Bytes, FALSE, &Flags);
-                Error = WSAGetLastError();
-                ok(!Ret && Error == WSA_IO_INCOMPLETE, "Mode %lu already completed: %d, error %lu, bytes %lu\n",
-                   Mode, Ret, Error, Bytes);
-                if (Mode == 0 && !Ret && Error == WSA_IO_INCOMPLETE)
-                {
-                    Ret = CancelIoEx((HANDLE)Client, &Overlapped);
-                    ok(Ret, "CancelIoEx failed, error %lu\n", GetLastError());
-                }
-                else if (Mode == 1 && !Ret && Error == WSA_IO_INCOMPLETE)
-                {
-                    ok_int(closesocket(Client), 0);
-                    Client = INVALID_SOCKET;
-                }
-                Completed = NULL;
-                Key = 0;
-                Ret = GetQueuedCompletionStatus(Port, &Bytes, &Key, &Completed, 5000);
-                Error = GetLastError();
-                trace("TransmitFile mode %lu completion error %lu, bytes %lu\n", Mode, Error, Bytes);
-                ok(!Ret && Error == ERROR_OPERATION_ABORTED && Bytes == 0 && Key == 0x81 && Completed == &Overlapped,
-                   "Mode %lu completion %d, error %lu, key %Iu, overlapped %p\n",
-                   Mode, Ret, Error, (size_t)Key, Completed);
-                Ret = GetQueuedCompletionStatus(Port, &Bytes, &Key, &Completed, 0);
-                ok(!Ret && GetLastError() == WAIT_TIMEOUT && Completed == NULL, "Duplicate completion\n");
-            }
-            CloseHandle(Port);
-        }
-        if (Client != INVALID_SOCKET) closesocket(Client);
-        closesocket(Server);
-    }
-    CloseHandle(File);
-    if (!OpenLoopback(&Client, &Server))
-    {
-        ok(0, "Follow-up loopback connection failed, error %d\n", WSAGetLastError());
-        return;
-    }
-    setsockopt(Server, SOL_SOCKET, SO_RCVTIMEO, (const char *)&Timeout, sizeof(Timeout));
-    ok_int(send(Client, "q", 1, 0), 1);
-    ok(recv(Server, &Byte, 1, 0) == 1 && Byte == 'q', "Follow-up socket did not transfer data\n");
-    closesocket(Client);
-    closesocket(Server);
+    Result = WSAIoctl(Socket, SIO_GET_EXTENSION_FUNCTION_POINTER, &TransmitFileGuid, sizeof(TransmitFileGuid),
+                      &TransmitFile, sizeof(TransmitFile), &Bytes, NULL, NULL);
+    ok(Result == 0, "WSAIoctl returned %d, error %d\n", Result, WSAGetLastError());
+    ok(TransmitFile != NULL, "TransmitFile pointer is NULL\n");
+    ok(Bytes == sizeof(TransmitFile), "WSAIoctl returned %lu bytes\n", Bytes);
+    return Result == 0 ? TransmitFile : NULL;
 }
 
 static HANDLE
-CreatePayload(BYTE *Data, DWORD Length)
+CreateDataFile(VOID)
 {
-    WCHAR Directory[MAX_PATH], Path[MAX_PATH];
-    DWORD Index, Written;
-    DWORD Chars = GetTempPathW(ARRAYSIZE(Directory), Directory);
+    CHAR Directory[MAX_PATH], Path[MAX_PATH];
     HANDLE File;
+    DWORD Written = 0;
+    ULONG i;
 
-    if (!Chars || Chars >= ARRAYSIZE(Directory) || !GetTempFileNameW(Directory, L"wtx", 0, Path))
-        return INVALID_HANDLE_VALUE;
-    File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
-                       FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    for (i = 0; i < FILE_LENGTH; i++)
+        FileData[i] = (UCHAR)(i * 7 + i / 251);
+
+    GetTempPathA(sizeof(Directory), Directory);
+    GetTempFileNameA(Directory, "tf", 0, Path);
+    File = CreateFileA(Path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS,
+                       FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "CreateFile failed, error %lu\n", GetLastError());
     if (File == INVALID_HANDLE_VALUE)
-    {
-        DeleteFileW(Path);
-        return INVALID_HANDLE_VALUE;
-    }
-    for (Index = 0; Index < Length; ++Index)
-        Data[Index] = (BYTE)((Index >> 8) ^ (Index * 37));
-    if (!WriteFile(File, Data, Length, &Written, NULL) || Written != Length)
-    {
-        CloseHandle(File);
-        return INVALID_HANDLE_VALUE;
-    }
+        return NULL;
+    ok(WriteFile(File, FileData, FILE_LENGTH, &Written, NULL), "WriteFile failed, error %lu\n", GetLastError());
+    ok(Written == FILE_LENGTH, "Written %lu\n", Written);
     return File;
 }
 
-static void
-CheckFileRange(LPFN_TRANSMITFILE Transmit, HANDLE File, SOCKET Sender, SOCKET Peer,
-               HANDLE Queue, const BYTE *Data)
+static VOID
+TestErrors(LPFN_TRANSMITFILE TransmitFile, HANDLE File)
 {
-    static BYTE Delivered[69000];
-    static OVERLAPPED Request;
-    OVERLAPPED *Packet = NULL;
+    SOCKET Socket;
+
+    SetLastError(0xdeadbeef);
+    ok(!TransmitFile(INVALID_SOCKET, File, 0, 0, NULL, NULL, 0), "TransmitFile succeeded\n");
+    ok(WSAGetLastError() == WSAENOTSOCK, "Error %d\n", WSAGetLastError());
+
+    Socket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    SetLastError(0xdeadbeef);
+    ok(!TransmitFile(Socket, NULL, 0, 0, NULL, NULL, TF_REUSE_SOCKET), "TransmitFile succeeded\n");
+    ok(WSAGetLastError() == WSAENOTCONN, "Error %d\n", WSAGetLastError());
+    closesocket(Socket);
+
+    Socket = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    SetLastError(0xdeadbeef);
+    ok(!TransmitFile(Socket, NULL, 0, 0, NULL, NULL, 0), "TransmitFile succeeded\n");
+    ok(WSAGetLastError() == WSAENOTCONN, "Error %d\n", WSAGetLastError());
+    closesocket(Socket);
+}
+
+static VOID
+TestBlocking(LPFN_TRANSMITFILE TransmitFile, HANDLE File)
+{
+    TRANSMIT_FILE_BUFFERS Buffers = { Head, sizeof(Head), Tail, sizeof(Tail) };
+    const ULONG Expected = sizeof(Head) + FILE_LENGTH + sizeof(Tail);
+    SOCKET Client, Server;
+    RECEIVER Receiver;
+    HANDLE Thread;
+    DWORD Position;
+    BOOL Result;
+
+    if (!ConnectedPair(&Client, &Server))
+        return;
+
+    SetFilePointer(File, 0, NULL, FILE_BEGIN);
+    Thread = StartReceiver(&Receiver, Server, Expected);
+    Result = TransmitFile(Client, File, 0, 0, NULL, &Buffers, 0);
+    ok(Result, "TransmitFile failed, error %d\n", WSAGetLastError());
+    if (!Result)
+        closesocket(Client);
+    WaitForSingleObject(Thread, INFINITE);
+    CloseHandle(Thread);
+
+    ok(Receiver.Received == Expected, "Received %lu of %lu bytes\n", Receiver.Received, Expected);
+    ok(!memcmp(Received, Head, sizeof(Head)), "Head differs\n");
+    ok(!memcmp(Received + sizeof(Head), FileData, FILE_LENGTH), "File data differs\n");
+    ok(!memcmp(Received + sizeof(Head) + FILE_LENGTH, Tail, sizeof(Tail)), "Tail differs\n");
+    Position = SetFilePointer(File, 0, NULL, FILE_CURRENT);
+    ok(Position == 0, "File pointer moved to %lu\n", Position);
+
+    if (Result)
+        closesocket(Client);
+    closesocket(Server);
+}
+
+static VOID
+TestCurrentPosition(LPFN_TRANSMITFILE TransmitFile, HANDLE File)
+{
+    SOCKET Client, Server;
+    RECEIVER Receiver;
+    HANDLE Thread;
+    DWORD Position;
+    BOOL Result;
+
+    if (!ConnectedPair(&Client, &Server))
+        return;
+
+    SetFilePointer(File, 1000, NULL, FILE_BEGIN);
+    Thread = StartReceiver(&Receiver, Server, 3000);
+    Result = TransmitFile(Client, File, 3000, 0, NULL, NULL, 0);
+    ok(Result, "TransmitFile failed, error %d\n", WSAGetLastError());
+    if (!Result)
+        closesocket(Client);
+    WaitForSingleObject(Thread, INFINITE);
+    CloseHandle(Thread);
+
+    ok(Receiver.Received == 3000, "Received %lu bytes\n", Receiver.Received);
+    ok(!memcmp(Received, FileData + 1000, 3000), "File data differs\n");
+    Position = SetFilePointer(File, 0, NULL, FILE_CURRENT);
+    ok(Position == 1000, "File pointer moved to %lu\n", Position);
+
+    if (Result)
+        closesocket(Client);
+    closesocket(Server);
+}
+
+static VOID
+TestCompletionPort(LPFN_TRANSMITFILE TransmitFile, HANDLE File)
+{
+    const ULONG Offset = 5000, Length = 70000;
+    LPOVERLAPPED Completed = NULL;
+    SOCKET Client, Server;
+    OVERLAPPED Overlapped;
+    RECEIVER Receiver;
     ULONG_PTR Key = 0;
-    DWORD Received, Sent = 0, Error;
-    BOOL Success;
+    DWORD Bytes = 0;
+    HANDLE Port, Thread;
+    BOOL Result;
 
-    Request.Offset = TEST_OFFSET;
-    Success = Transmit(Sender, File, sizeof(Delivered), 0, &Request, NULL, 0);
-    Error = Success ? ERROR_SUCCESS : WSAGetLastError();
-    ok(Success || Error == WSA_IO_PENDING, "Submitting file range failed, error %lu\n", Error);
-    if (!Success && Error != WSA_IO_PENDING)
+    if (!ConnectedPair(&Client, &Server))
         return;
 
-    Received = ReceiveBytes(Peer, Delivered, sizeof(Delivered));
-    ok(Received == sizeof(Delivered), "Peer received %lu of %Iu bytes\n", Received, sizeof(Delivered));
-    ok(Received == sizeof(Delivered) && !memcmp(Delivered, Data + Request.Offset, sizeof(Delivered)),
-       "File range differs from the requested contents\n");
-    Success = GetQueuedCompletionStatus(Queue, &Sent, &Key, &Packet, 5000);
-    ok(Success, "File transfer completion failed, error %lu\n", GetLastError());
-    ok(Key == 0x55 && Packet == &Request, "Completion identity was %Ix, %p\n", (size_t)Key, Packet);
-    ok(Sent == sizeof(Delivered), "Completion reported %lu bytes\n", Sent);
-    if (!Packet)
+    Port = CreateIoCompletionPort((HANDLE)Client, NULL, 0x1234, 0);
+    ok(Port != NULL, "CreateIoCompletionPort failed, error %lu\n", GetLastError());
+
+    ZeroMemory(&Overlapped, sizeof(Overlapped));
+    Overlapped.Offset = Offset;
+    SetFilePointer(File, 0, NULL, FILE_BEGIN);
+    Thread = StartReceiver(&Receiver, Server, Length);
+    Result = TransmitFile(Client, File, Length, 0, &Overlapped, NULL, 0);
+    ok(Result || WSAGetLastError() == WSA_IO_PENDING, "TransmitFile failed, error %d\n", WSAGetLastError());
+    if (Result || WSAGetLastError() == WSA_IO_PENDING)
     {
-        CancelIoEx((HANDLE)Sender, &Request);
-        GetQueuedCompletionStatus(Queue, &Sent, &Key, &Packet, 5000);
-        return;
-    }
-    Success = GetQueuedCompletionStatus(Queue, &Sent, &Key, &Packet, 0);
-    ok(!Success && !Packet && GetLastError() == WAIT_TIMEOUT, "Unexpected extra completion\n");
-}
-
-/* Probe how the flags-only error cases are reported at submit time. Each case
- * uses a fresh loopback pair so an unexpected success cannot corrupt later probes. */
-static void
-CheckTransmitMisuse(LPFN_TRANSMITFILE Transmit)
-{
-    static const struct {
-        DWORD Flags;
-        const char *Name;
-    } Cases[] = {
-        { TF_REUSE_SOCKET, "reuse-alone" },
-        { TF_WRITE_BEHIND | TF_DISCONNECT, "writebehind-disconnect" },
-        { TF_WRITE_BEHIND | TF_DISCONNECT | TF_REUSE_SOCKET, "writebehind-reuse" },
-        { 0x40, "unknown-bit" },
-        { TF_USE_SYSTEM_THREAD, "system-thread" },
-    };
-    OVERLAPPED Overlapped;
-    HANDLE File;
-    SOCKET Client, Server;
-    DWORD Bytes;
-    BYTE Data[64];
-    int Error, Wait;
-    UINT i;
-
-    File = CreatePayload(Data, sizeof(Data));
-    ok(File != INVALID_HANDLE_VALUE, "Creating misuse input failed, error %lu\n", GetLastError());
-    if (File == INVALID_HANDLE_VALUE)
-        return;
-    for (i = 0; i < ARRAYSIZE(Cases); ++i)
-    {
-        if (!OpenLoopback(&Client, &Server))
-        {
-            ok(0, "Misuse loopback connection failed, error %d\n", WSAGetLastError());
-            break;
-        }
-        Error = SubmitTransmit(Transmit, Client, File, sizeof(Data), &Overlapped, Cases[i].Flags);
-        if (Error == ERROR_IO_PENDING || Error == 0)
-        {
-            /* A valid combination: drain the peer and let it complete normally */
-            BYTE Sink[sizeof(Data)];
-            ReceiveBytes(Server, Sink, sizeof(Sink));
-            Wait = AwaitTransmit(Client, &Overlapped, &Bytes, 5000);
-            trace("misuse %s: pended, completion %d bytes %lu\n", Cases[i].Name, Wait, Bytes);
-        }
-        else
-            trace("misuse %s: submit error %d\n", Cases[i].Name, Error);
-        CloseOverlapped(&Overlapped);
-        closesocket(Client);
-        closesocket(Server);
-    }
-    /* A disconnect request on a socket that never connected */
-    Client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (Client != INVALID_SOCKET)
-    {
-        Error = SubmitTransmit(Transmit, Client, File, sizeof(Data), &Overlapped, TF_DISCONNECT);
-        trace("misuse disconnect-unconnected: submit error %d\n", Error);
-        if (Error == ERROR_IO_PENDING || Error == 0)
-        {
-            CancelIoEx((HANDLE)Client, &Overlapped);
-            Wait = AwaitTransmit(Client, &Overlapped, &Bytes, 5000);
-            trace("misuse disconnect-unconnected: completion %d bytes %lu\n", Wait, Bytes);
-        }
-        CloseOverlapped(&Overlapped);
-        closesocket(Client);
-    }
-    CloseHandle(File);
-}
-
-/* Probe the TF_DISCONNECT lifecycle on a connected TCP socket: when the
- * transmit completes relative to the peer closing, and what state the socket
- * is left in. */
-static void
-CheckTcpDisconnect(LPFN_TRANSMITFILE Transmit)
-{
-    UCHAR Contents[256], Received[sizeof(Contents)];
-    OVERLAPPED Overlapped;
-    SOCKADDR_IN Before, After;
-    SOCKET Client, Server;
-    DWORD Bytes, Timeout = 4000;
-    HANDLE File;
-    int Error, Got, Size;
-    BOOL Same;
-
-    File = CreatePayload(Contents, sizeof(Contents));
-    ok(File != INVALID_HANDLE_VALUE, "Creating disconnect input failed, error %lu\n", GetLastError());
-    if (File == INVALID_HANDLE_VALUE)
-        return;
-    if (!OpenLoopback(&Client, &Server))
-    {
-        ok(0, "Disconnect loopback connection failed, error %d\n", WSAGetLastError());
-        CloseHandle(File);
-        return;
-    }
-    setsockopt(Server, SOL_SOCKET, SO_RCVTIMEO, (const char *)&Timeout, sizeof(Timeout));
-    setsockopt(Client, SOL_SOCKET, SO_RCVTIMEO, (const char *)&Timeout, sizeof(Timeout));
-    Size = sizeof(Before);
-    if (getsockname(Client, (SOCKADDR *)&Before, &Size))
-        Before.sin_port = 0;
-
-    Error = SubmitTransmit(Transmit, Client, File, sizeof(Contents), &Overlapped, TF_DISCONNECT);
-    trace("disconnect: submit error %d\n", Error);
-    mark("dsc-submit");
-    if (Error == 0 || Error == ERROR_IO_PENDING)
-    {
-        Bytes = ReceiveBytes(Server, Received, sizeof(Received));
-        mark("dsc-rx");
-        ok(Bytes == sizeof(Received) && !memcmp(Received, Contents, sizeof(Contents)),
-           "disconnect: peer received %lu bytes, content match %d\n", Bytes,
-           Bytes == sizeof(Received) && !memcmp(Received, Contents, sizeof(Contents)));
-
-        /* Poll for completion while the peer stays open */
-        Error = AwaitTransmit(Client, &Overlapped, &Bytes, 1500);
-        mark("dsc-await1");
-        trace("disconnect: completion before peer close: error %d bytes %lu\n", Error, Bytes);
-        if (Error == -1)
-        {
-            closesocket(Server);
-            Server = INVALID_SOCKET;
-            Error = AwaitTransmit(Client, &Overlapped, &Bytes, 5000);
-            trace("disconnect: completion after peer close: error %d bytes %lu\n", Error, Bytes);
-        }
-
-        /* The peer must observe a graceful end of stream once the data is consumed */
-        if (Server != INVALID_SOCKET)
-        {
-            Got = recv(Server, (char *)Received, sizeof(Received), 0);
-            mark("dsc-postrecv");
-            trace("disconnect: peer post-data recv %d error %d\n", Got, Got < 0 ? WSAGetLastError() : 0);
-        }
-
-        Error = send(Client, "x", 1, 0);
-        mark("dsc-send");
-        trace("disconnect: send after completion %d error %d\n", Error, Error < 0 ? WSAGetLastError() : 0);
-        Error = recv(Client, (char *)Received, sizeof(Received), 0);
-        mark("dsc-recv");
-        trace("disconnect: recv after completion %d error %d\n", Error, Error < 0 ? WSAGetLastError() : 0);
-        Size = sizeof(After);
-        Error = getsockname(Client, (SOCKADDR *)&After, &Size);
-        Same = !Error && After.sin_port == Before.sin_port && After.sin_addr.s_addr == Before.sin_addr.s_addr;
-        trace("disconnect: getsockname after completion %d error %d same-address %d\n",
-              Error, Error ? WSAGetLastError() : 0, Same);
-        Size = sizeof(After);
-        Error = getpeername(Client, (SOCKADDR *)&After, &Size);
-        trace("disconnect: getpeername after completion %d error %d\n", Error, Error ? WSAGetLastError() : 0);
-        Error = shutdown(Client, SD_SEND);
-        mark("dsc-shutdown");
-        trace("disconnect: shutdown after completion %d error %d\n", Error, Error ? WSAGetLastError() : 0);
-    }
-    CloseOverlapped(&Overlapped);
-    if (Server != INVALID_SOCKET)
-        closesocket(Server);
-    mark("dsc-closepeer");
-    closesocket(Client);
-    mark("dsc-closeclient");
-    CloseHandle(File);
-}
-
-/* Probe the TF_DISCONNECT | TF_REUSE_SOCKET lifecycle on an accepted socket:
- * completion relative to the peer close, unread receive data, and reuse of the
- * socket through AcceptEx. With UseAcceptEx the connection arrives through
- * AcceptEx first, the combination the documentation describes for recycling. */
-static void
-CheckTcpReuse(LPFN_TRANSMITFILE Transmit, BOOL UseAcceptEx)
-{
-    UCHAR Contents[128], Received[256];
-    CHAR AcceptBuffer[2 * (sizeof(SOCKADDR_IN) + 16)];
-    OVERLAPPED Overlapped, AcceptOverlapped;
-    SOCKADDR_IN Address;
-    SOCKET Listener, Client, Server, Client2;
-    LPFN_ACCEPTEX AcceptEx;
-    DWORD Bytes, Timeout = 4000;
-    HANDLE File;
-    BOOL Ret;
-    int Error, Got;
-    const char *Tag = UseAcceptEx ? "reusex" : "reuse";
-
-    File = CreatePayload(Contents, sizeof(Contents));
-    ok(File != INVALID_HANDLE_VALUE, "Creating reuse input failed, error %lu\n", GetLastError());
-    if (File == INVALID_HANDLE_VALUE)
-        return;
-    Listener = OpenListener(&Address);
-    ok(Listener != INVALID_SOCKET, "%s: listener failed, error %d\n", Tag, WSAGetLastError());
-    if (Listener == INVALID_SOCKET)
-    {
-        CloseHandle(File);
-        return;
-    }
-    if (UseAcceptEx)
-    {
-        Server = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-        AcceptEx = GetAcceptEx(Listener);
-        ZeroMemory(&AcceptOverlapped, sizeof(AcceptOverlapped));
-        AcceptOverlapped.hEvent = WSACreateEvent();
-        Bytes = 0;
-        Ret = AcceptEx && Server != INVALID_SOCKET &&
-              AcceptEx(Listener, Server, AcceptBuffer, 0,
-                       sizeof(SOCKADDR_IN) + 16, sizeof(SOCKADDR_IN) + 16, &Bytes, &AcceptOverlapped);
-        Error = Ret ? 0 : WSAGetLastError();
-        Client = ConnectToListener(Listener, &Address);
-        if (!Ret && Error == ERROR_IO_PENDING)
-            Error = AwaitTransmit(Listener, &AcceptOverlapped, &Bytes, 5000);
-        trace("%s: initial AcceptEx error %d\n", Tag, Error);
-        if (!Error)
-        {
-            Error = setsockopt(Server, SOL_SOCKET, SO_UPDATE_ACCEPT_CONTEXT,
-                               (const char *)&Listener, sizeof(Listener));
-            trace("%s: initial update accept context %d error %d\n", Tag, Error, Error ? WSAGetLastError() : 0);
-        }
-        CloseOverlapped(&AcceptOverlapped);
-        if (Error)
-            goto Cleanup;
+        Result = GetQueuedCompletionStatus(Port, &Bytes, &Key, &Completed, INFINITE);
+        ok(Result, "GetQueuedCompletionStatus failed, error %lu\n", GetLastError());
+        ok(Key == 0x1234, "Key %lu\n", (ULONG)Key);
+        ok(Completed == &Overlapped, "Completed %p, expected %p\n", Completed, &Overlapped);
+        ok(Bytes == Length, "Completion reported %lu bytes\n", Bytes);
     }
     else
     {
-        Client = ConnectToListener(Listener, &Address);
-        Server = accept(Listener, NULL, NULL);
-    }
-    ok(Client != INVALID_SOCKET && Server != INVALID_SOCKET,
-       "%s: connection failed, error %d\n", Tag, WSAGetLastError());
-    if (Client == INVALID_SOCKET || Server == INVALID_SOCKET)
-        goto Cleanup;
-    setsockopt(Client, SOL_SOCKET, SO_RCVTIMEO, (const char *)&Timeout, sizeof(Timeout));
-    setsockopt(Server, SOL_SOCKET, SO_RCVTIMEO, (const char *)&Timeout, sizeof(Timeout));
-
-    Error = SubmitTransmit(Transmit, Server, File, sizeof(Contents), &Overlapped,
-                           TF_DISCONNECT | TF_REUSE_SOCKET);
-    trace("%s: submit error %d\n", Tag, Error);    mark("reuse-submit\n");
-
-    if (Error != 0 && Error != ERROR_IO_PENDING)
-        goto Cleanup;
-
-    Bytes = ReceiveBytes(Client, Received, sizeof(Contents));    mark("reuse-rxbytes\n");
-
-    ok(Bytes == sizeof(Contents) && !memcmp(Received, Contents, sizeof(Contents)),
-       "%s: client received %lu bytes, content match %d\n", Tag, Bytes,
-       Bytes == sizeof(Contents) && !memcmp(Received, Contents, sizeof(Contents)));
-
-    Error = AwaitTransmit(Server, &Overlapped, &Bytes, 1500);
-    trace("%s: completion before peer close: error %d bytes %lu\n", Tag, Error, Bytes);    mark("reuse-await1\n");
-
-    if (Error == -1)
-    {
-        closesocket(Client);
-        Client = INVALID_SOCKET;
-        Error = AwaitTransmit(Server, &Overlapped, &Bytes, 5000);
-        trace("%s: completion after peer close: error %d bytes %lu\n", Tag, Error, Bytes);
-    }
-    if (Client != INVALID_SOCKET)
-    {
         closesocket(Client);
         Client = INVALID_SOCKET;
     }
+    WaitForSingleObject(Thread, INFINITE);
+    CloseHandle(Thread);
 
-    Error = send(Server, "x", 1, 0);    mark("reuse-presend\n");
+    ok(Receiver.Received == Length, "Received %lu bytes\n", Receiver.Received);
+    ok(!memcmp(Received, FileData + Offset, Length), "File data differs\n");
 
-    trace("%s: send after completion %d error %d\n", Tag, Error, Error < 0 ? WSAGetLastError() : 0);
-    Error = recv(Server, (char *)Received, sizeof(Received), 0);
-    trace("%s: recv after completion %d error %d\n", Tag, Error, Error < 0 ? WSAGetLastError() : 0);    mark("reuse-recv\n");
-
-    {
-        SOCKADDR_IN Name;
-        int Size = sizeof(Name);
-        Error = getsockname(Server, (SOCKADDR *)&Name, &Size);
-        trace("%s: getsockname after completion %d error %d port-zero %d\n", Tag,
-              Error, Error ? WSAGetLastError() : 0, !Error && Name.sin_port == 0);
-    }
-
-    /* The documented reuse: hand the socket back to AcceptEx */
-    AcceptEx = GetAcceptEx(Listener);
-    ok(AcceptEx != NULL, "%s: no AcceptEx pointer, error %d\n", Tag, WSAGetLastError());
-    if (!AcceptEx)
-        goto Cleanup;
-    ZeroMemory(&AcceptOverlapped, sizeof(AcceptOverlapped));
-    AcceptOverlapped.hEvent = WSACreateEvent();
-    Bytes = 0;
-    Ret = AcceptEx(Listener, Server, AcceptBuffer, 0,
-                   sizeof(SOCKADDR_IN) + 16, sizeof(SOCKADDR_IN) + 16, &Bytes, &AcceptOverlapped);
-    Error = Ret ? 0 : WSAGetLastError();
-    trace("%s: AcceptEx submit %d error %d\n", Tag, Ret, Error);    mark("reuse-acceptex\n");
-
-    if (Ret || Error == ERROR_IO_PENDING)
-    {
-        Client2 = ConnectToListener(Listener, &Address);
-        ok(Client2 != INVALID_SOCKET, "%s: second connect failed, error %d\n", Tag, WSAGetLastError());
-        if (Client2 != INVALID_SOCKET)
-        {
-            Error = AwaitTransmit(Listener, &AcceptOverlapped, &Bytes, 5000);
-            trace("%s: AcceptEx completion error %d bytes %lu\n", Tag, Error, Bytes);    mark("reuse-acceptdone\n");
-
-            if (Error == 0)
-            {
-                Error = setsockopt(Server, SOL_SOCKET, SO_UPDATE_ACCEPT_CONTEXT,
-                                   (const char *)&Listener, sizeof(Listener));
-                trace("%s: update accept context %d error %d\n", Tag, Error, Error ? WSAGetLastError() : 0);
-                Error = send(Client2, "abc", 3, 0);
-                ok(Error == 3, "%s: client2 send %d error %d\n", Tag, Error, Error < 0 ? WSAGetLastError() : 0);
-                Got = recv(Server, (char *)Received, sizeof(Received), 0);
-                trace("%s: reused socket recv %d error %d content %d\n", Tag,
-                      Got, Got < 0 ? WSAGetLastError() : 0, Got == 3 && !memcmp(Received, "abc", 3));
-                Error = send(Server, "de", 2, 0);
-                trace("%s: reused socket send %d error %d\n", Tag, Error, Error < 0 ? WSAGetLastError() : 0);
-                setsockopt(Client2, SOL_SOCKET, SO_RCVTIMEO, (const char *)&Timeout, sizeof(Timeout));
-                Got = recv(Client2, (char *)Received, sizeof(Received), 0);
-                trace("%s: client2 recv %d error %d content %d\n", Tag,
-                      Got, Got < 0 ? WSAGetLastError() : 0, Got == 2 && !memcmp(Received, "de", 2));
-            }
-            closesocket(Client2);
-        }
-    }
-    CloseOverlapped(&AcceptOverlapped);
-Cleanup:
-    CloseOverlapped(&Overlapped);    mark("reuse-precleanup\n");
-
-    if (Client != INVALID_SOCKET)
-        closesocket(Client);
-    if (Server != INVALID_SOCKET)
-        closesocket(Server);
-    closesocket(Listener);
-    CloseHandle(File);
-}
-
-/* Probe reuse of an outbound ConnectEx-established socket: after a disconnecting
- * reuse transmit, the documented recycling target is ConnectEx again. */
-static void
-CheckTcpReuseConnect(LPFN_TRANSMITFILE Transmit)
-{
-    UCHAR Contents[64], Received[128];
-    OVERLAPPED Overlapped, ConnectOverlapped;
-    SOCKADDR_IN Address, Any;
-    SOCKET Listener, Client, Server;
-    LPFN_CONNECTEX ConnectEx;
-    DWORD Bytes, Timeout = 4000;
-    HANDLE File;
-    BOOL Ret;
-    int Error, Got;
-
-    File = CreatePayload(Contents, sizeof(Contents));
-    if (File == INVALID_HANDLE_VALUE)
-        return;
-    Listener = OpenListener(&Address);
-    if (Listener == INVALID_SOCKET)
-    {
-        CloseHandle(File);
-        return;
-    }
-    Client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (Client == INVALID_SOCKET)
-        goto Cleanup;
-    ConnectEx = GetConnectEx(Client);
-    if (!ConnectEx)
-    {
-        trace("reuse-connect: no ConnectEx pointer, error %d\n", WSAGetLastError());
-        goto Cleanup;
-    }
-    ZeroMemory(&Any, sizeof(Any));
-    Any.sin_family = AF_INET;
-    if (bind(Client, (SOCKADDR *)&Any, sizeof(Any)))
-    {
-        trace("reuse-connect: bind failed, error %d\n", WSAGetLastError());
-        goto Cleanup;
-    }
-    ZeroMemory(&ConnectOverlapped, sizeof(ConnectOverlapped));
-    ConnectOverlapped.hEvent = WSACreateEvent();
-    Ret = ConnectEx(Client, (SOCKADDR *)&Address, sizeof(Address), NULL, 0, NULL, &ConnectOverlapped);
-    Error = Ret ? 0 : WSAGetLastError();
-    if (!Ret && Error == ERROR_IO_PENDING)
-        Error = AwaitTransmit(Client, &ConnectOverlapped, &Bytes, 5000);
-    trace("reuse-connect: initial ConnectEx error %d\n", Error);
-    if (Error)
-    {
-        CloseOverlapped(&ConnectOverlapped);
-        goto Cleanup;
-    }
-    setsockopt(Client, SOL_SOCKET, SO_UPDATE_CONNECT_CONTEXT, NULL, 0);
-    Server = accept(Listener, NULL, NULL);
-    if (Server == INVALID_SOCKET)
-    {
-        CloseOverlapped(&ConnectOverlapped);
-        goto Cleanup;
-    }
-    setsockopt(Server, SOL_SOCKET, SO_RCVTIMEO, (const char *)&Timeout, sizeof(Timeout));
-
-    Error = SubmitTransmit(Transmit, Client, File, sizeof(Contents), &Overlapped,
-                           TF_DISCONNECT | TF_REUSE_SOCKET);
-    trace("reuse-connect: submit error %d\n", Error);
-    if (Error == 0 || Error == ERROR_IO_PENDING)
-    {
-        Bytes = ReceiveBytes(Server, Received, sizeof(Contents));
-        ok(Bytes == sizeof(Contents), "reuse-connect: server received %lu bytes\n", Bytes);
-        Error = AwaitTransmit(Client, &Overlapped, &Bytes, 1500);
-        trace("reuse-connect: completion before peer close: error %d bytes %lu\n", Error, Bytes);
-        if (Error == -1)
-        {
-            closesocket(Server);
-            Server = INVALID_SOCKET;
-            Error = AwaitTransmit(Client, &Overlapped, &Bytes, 5000);
-            trace("reuse-connect: completion after peer close: error %d bytes %lu\n", Error, Bytes);
-        }
-
-        /* The documented recycling target for a ConnectEx socket is ConnectEx */
-        ZeroMemory(&ConnectOverlapped, sizeof(ConnectOverlapped));
-        ConnectOverlapped.hEvent = WSACreateEvent();
-        Ret = ConnectEx(Client, (SOCKADDR *)&Address, sizeof(Address), NULL, 0, NULL, &ConnectOverlapped);
-        Error = Ret ? 0 : WSAGetLastError();
-        if (!Ret && Error == ERROR_IO_PENDING)
-        {
-            fd_set Readfds;
-            struct timeval AcceptTimeout;
-
-            FD_ZERO(&Readfds);
-            FD_SET(Listener, &Readfds);
-            AcceptTimeout.tv_sec = 5;
-            AcceptTimeout.tv_usec = 0;
-            if (select(0, &Readfds, NULL, NULL, &AcceptTimeout) == 1)
-                Server = accept(Listener, NULL, NULL);
-            else
-                trace("reuse-connect: accept timed out\n");
-            Error = AwaitTransmit(Client, &ConnectOverlapped, &Bytes, 5000);
-        }
-        trace("reuse-connect: recycled ConnectEx error %d\n", Error);
-        if (!Error)
-        {
-            Error = setsockopt(Client, SOL_SOCKET, SO_UPDATE_CONNECT_CONTEXT, NULL, 0);
-            trace("reuse-connect: update connect context %d error %d\n", Error, Error ? WSAGetLastError() : 0);
-            if (Server != INVALID_SOCKET)
-            {
-                Error = send(Client, "xy", 2, 0);
-                trace("reuse-connect: recycled send %d error %d\n", Error, Error < 0 ? WSAGetLastError() : 0);
-                Got = recv(Server, (char *)Received, sizeof(Received), 0);
-                trace("reuse-connect: server recv %d error %d content %d\n",
-                      Got, Got < 0 ? WSAGetLastError() : 0, Got == 2 && !memcmp(Received, "xy", 2));
-            }
-        }
-    }
-    CloseOverlapped(&ConnectOverlapped);
-    CloseOverlapped(&Overlapped);
-    if (Server != INVALID_SOCKET)
-        closesocket(Server);
-Cleanup:
-    if (Client != INVALID_SOCKET)
-        closesocket(Client);
-    closesocket(Listener);
-    CloseHandle(File);
-}
-
-/* Probe the documented drain condition: unread receive data plus the peer's
- * close must both be consumed before a reuse transmit completes. */
-static void
-CheckReuseDrain(LPFN_TRANSMITFILE Transmit)
-{
-    UCHAR Contents[64], Received[128];
-    OVERLAPPED Overlapped;
-    SOCKET Client, Server;
-    DWORD Bytes, Timeout = 4000;
-    HANDLE File;
-    int Error, Got;
-
-    File = CreatePayload(Contents, sizeof(Contents));
-    if (File == INVALID_HANDLE_VALUE || !OpenLoopback(&Client, &Server))
-    {
-        ok(0, "drain: setup failed, error %lu\n", GetLastError());
-        if (File != INVALID_HANDLE_VALUE)
-            CloseHandle(File);
-        return;
-    }
-    setsockopt(Server, SOL_SOCKET, SO_RCVTIMEO, (const char *)&Timeout, sizeof(Timeout));
-
-    Error = SubmitTransmit(Transmit, Server, File, sizeof(Contents), &Overlapped,
-                           TF_DISCONNECT | TF_REUSE_SOCKET);
-    trace("drain: submit error %d\n", Error);
-    if (Error != 0 && Error != ERROR_IO_PENDING)
-        goto Cleanup;
-    Bytes = ReceiveBytes(Client, Received, sizeof(Contents));
-    ok(Bytes == sizeof(Contents), "drain: client received %lu bytes\n", Bytes);
-
-    /* Extra unread data ahead of the peer's close */
-    Error = send(Client, "xy", 2, 0);
-    ok(Error == 2, "drain: client extra send %d error %d\n", Error, Error < 0 ? WSAGetLastError() : 0);
-    closesocket(Client);
-    Client = INVALID_SOCKET;
-
-    Error = AwaitTransmit(Server, &Overlapped, &Bytes, 2000);
-    trace("drain: completion with unread data: error %d bytes %lu\n", Error, Bytes);
-    if (Error == -1)
-    {
-        Got = recv(Server, (char *)Received, sizeof(Received), 0);
-        trace("drain: server recv of extra data %d error %d content %d\n",
-              Got, Got < 0 ? WSAGetLastError() : 0, Got == 2 && !memcmp(Received, "xy", 2));
-        Error = AwaitTransmit(Server, &Overlapped, &Bytes, 5000);
-        trace("drain: completion after drain: error %d bytes %lu\n", Error, Bytes);
-    }
-Cleanup:
-    CloseOverlapped(&Overlapped);
     if (Client != INVALID_SOCKET)
         closesocket(Client);
     closesocket(Server);
-    CloseHandle(File);
+    CloseHandle(Port);
 }
 
-/* Probe datagram TransmitPackets: how elements pack into datagrams, the EOP
- * boundary control, file elements, and misuse errors. */
-static void
-CheckDatagramTransmit(LPFN_TRANSMITPACKETS TransmitPackets, LPFN_TRANSMITFILE TransmitFile, HANDLE File)
+static VOID
+TestDisconnect(LPFN_TRANSMITFILE TransmitFile)
 {
-    static CHAR Alpha[] = "alpha", Beta[] = "beta", Gamma[] = "gamma", Tail[] = "tail";
-    TRANSMIT_PACKETS_ELEMENT Elements[4];
-    OVERLAPPED Overlapped;
-    SOCKADDR_IN Address;
-    SOCKET Receiver, Sender;
-    DWORD Bytes, Timeout = 700;
-    UCHAR Buffer[256];
-    int Error, Size, Got, Index;
-    BOOL Ret;
+    TRANSMIT_FILE_BUFFERS Buffers = { Head, sizeof(Head), NULL, 0 };
+    SOCKET Client, Server;
+    CHAR Extra[4];
+    int Result;
 
-    if (!TransmitPackets)
-    {
-        ok(0, "No TransmitPackets pointer for datagram probes\n");
+    if (!ConnectedPair(&Client, &Server))
         return;
-    }
 
-    for (Index = 0; Index < 6; ++Index)
+    ok(TransmitFile(Client, NULL, 0, 0, NULL, &Buffers, TF_DISCONNECT), "TransmitFile failed, error %d\n", WSAGetLastError());
+    ZeroMemory(Received, sizeof(Head));
+    Result = recv(Server, (char *)Received, sizeof(Head), MSG_WAITALL);
+    ok(Result == sizeof(Head), "recv returned %d, error %d\n", Result, WSAGetLastError());
+    ok(!memcmp(Received, Head, sizeof(Head)), "Head differs\n");
+    Result = recv(Server, Extra, sizeof(Extra), 0);
+    ok(Result == 0, "recv after TF_DISCONNECT returned %d, error %d\n", Result, WSAGetLastError());
+
+    closesocket(Client);
+    closesocket(Server);
+}
+
+static BOOL
+TransmitAndReceive(LPFN_TRANSMITFILE TransmitFile, HANDLE File, DWORD WriteLength, DWORD PerSend,
+                   LPOVERLAPPED Overlapped, LPTRANSMIT_FILE_BUFFERS Buffers, DWORD Flags, ULONG Expected,
+                   PULONG Bytes, PRECEIVER Receiver)
+{
+    SOCKET Client, Server;
+    HANDLE Thread;
+    BOOL Result;
+    DWORD Done = 0;
+
+    *Bytes = 0;
+    ZeroMemory(Receiver, sizeof(*Receiver));
+    if (!ConnectedPair(&Client, &Server))
+        return FALSE;
+
+    Thread = StartReceiver(Receiver, Server, Expected);
+    Result = TransmitFile(Client, File, WriteLength, PerSend, Overlapped, Buffers, Flags);
+    TransmitError = Result ? 0 : WSAGetLastError();
+    if (!Result && Overlapped && WSAGetLastError() == WSA_IO_PENDING)
     {
-        Receiver = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-        Sender = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-        ok(Receiver != INVALID_SOCKET && Sender != INVALID_SOCKET,
-           "udp: socket creation failed, error %d\n", WSAGetLastError());
-        if (Receiver == INVALID_SOCKET || Sender == INVALID_SOCKET)
-            return;
-        ZeroMemory(&Address, sizeof(Address));
-        Address.sin_family = AF_INET;
-        Address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        Size = sizeof(Address);
-        if (bind(Receiver, (SOCKADDR *)&Address, sizeof(Address)) ||
-            getsockname(Receiver, (SOCKADDR *)&Address, &Size) ||
-            connect(Sender, (SOCKADDR *)&Address, sizeof(Address)))
-        {
-            ok(0, "udp: pair setup failed, error %d\n", WSAGetLastError());
-            closesocket(Receiver);
-            closesocket(Sender);
-            return;
-        }
-        setsockopt(Receiver, SOL_SOCKET, SO_RCVTIMEO, (const char *)&Timeout, sizeof(Timeout));
+        Result = GetOverlappedResult((HANDLE)Client, Overlapped, &Done, TRUE);
+        TransmitError = Result ? 0 : (int)GetLastError();
+        *Bytes = Done;
+    }
+    else if (Result && Overlapped)
+    {
+        ok(GetOverlappedResult((HANDLE)Client, Overlapped, &Done, TRUE), "GetOverlappedResult failed, error %lu\n", GetLastError());
+        *Bytes = Done;
+    }
+    closesocket(Client);
+    WaitForSingleObject(Thread, INFINITE);
+    CloseHandle(Thread);
+    closesocket(Server);
+    return Result;
+}
 
-        ZeroMemory(Elements, sizeof(Elements));
-        switch (Index)
-        {
-            case 0: /* three memory elements, no EOP */
-                Elements[0].dwElFlags = TP_ELEMENT_MEMORY;
-                Elements[0].pBuffer = Alpha;
-                Elements[0].cLength = sizeof(Alpha);
-                Elements[1].dwElFlags = TP_ELEMENT_MEMORY;
-                Elements[1].pBuffer = Beta;
-                Elements[1].cLength = sizeof(Beta);
-                Elements[2].dwElFlags = TP_ELEMENT_MEMORY;
-                Elements[2].pBuffer = Gamma;
-                Elements[2].cLength = sizeof(Gamma);
-                break;
-            case 1: /* EOP on the first and third elements */
-                Elements[0].dwElFlags = TP_ELEMENT_MEMORY | TP_ELEMENT_EOP;
-                Elements[0].pBuffer = Alpha;
-                Elements[0].cLength = sizeof(Alpha);
-                Elements[1].dwElFlags = TP_ELEMENT_MEMORY;
-                Elements[1].pBuffer = Beta;
-                Elements[1].cLength = sizeof(Beta);
-                Elements[2].dwElFlags = TP_ELEMENT_MEMORY | TP_ELEMENT_EOP;
-                Elements[2].pBuffer = Gamma;
-                Elements[2].cLength = sizeof(Gamma);
-                break;
-            case 2: /* file element between memory elements */
-                Elements[0].dwElFlags = TP_ELEMENT_MEMORY;
-                Elements[0].pBuffer = Alpha;
-                Elements[0].cLength = sizeof(Alpha);
-                Elements[1].dwElFlags = TP_ELEMENT_FILE;
-                Elements[1].nFileOffset.QuadPart = TEST_OFFSET + 3;
-                Elements[1].hFile = File;
-                Elements[1].cLength = 11;
-                Elements[2].dwElFlags = TP_ELEMENT_MEMORY;
-                Elements[2].pBuffer = Tail;
-                Elements[2].cLength = sizeof(Tail);
-                break;
-            case 3: /* zero elements */
-                break;
-            case 4: /* disconnect on a datagram socket */
-                Elements[0].dwElFlags = TP_ELEMENT_MEMORY;
-                Elements[0].pBuffer = Alpha;
-                Elements[0].cLength = sizeof(Alpha);
-                break;
-            case 5: /* caller-controlled messages through EOP with nSendSize -1 */
-                Elements[0].dwElFlags = TP_ELEMENT_MEMORY;
-                Elements[0].pBuffer = Alpha;
-                Elements[0].cLength = sizeof(Alpha);
-                Elements[1].dwElFlags = TP_ELEMENT_MEMORY | TP_ELEMENT_EOP;
-                Elements[1].pBuffer = Beta;
-                Elements[1].cLength = sizeof(Beta);
-                Elements[2].dwElFlags = TP_ELEMENT_MEMORY;
-                Elements[2].pBuffer = Gamma;
-                Elements[2].cLength = sizeof(Gamma);
-                break;
-        }
+static VOID
+TestSmallPackets(LPFN_TRANSMITFILE TransmitFile, HANDLE File)
+{
+    RECEIVER Receiver;
+    ULONG Bytes;
+    BOOL Result;
 
+    SetFilePointer(File, 0, NULL, FILE_BEGIN);
+    Result = TransmitAndReceive(TransmitFile, File, 0, 1000, NULL, NULL, 0, FILE_LENGTH, &Bytes, &Receiver);
+    ok(Result, "TransmitFile with 1000 bytes per send failed, error %d\n", TransmitError);
+    ok(Receiver.Received == FILE_LENGTH, "Received %lu of %u bytes with 1000 bytes per send\n", Receiver.Received, FILE_LENGTH);
+    ok(!memcmp(Received, FileData, FILE_LENGTH), "File data sent 1000 bytes at a time differs\n");
+
+    SetFilePointer(File, 0, NULL, FILE_BEGIN);
+    Result = TransmitAndReceive(TransmitFile, File, 4097, 1, NULL, NULL, 0, 4097, &Bytes, &Receiver);
+    ok(Result, "TransmitFile with 1 byte per send failed, error %d\n", TransmitError);
+    ok(Receiver.Received == 4097, "Received %lu of 4097 bytes with 1 byte per send\n", Receiver.Received);
+    ok(!memcmp(Received, FileData, 4097), "File data sent 1 byte at a time differs\n");
+}
+
+static VOID
+TestEndOfFile(LPFN_TRANSMITFILE TransmitFile, HANDLE File)
+{
+    OVERLAPPED Overlapped;
+    RECEIVER Receiver;
+    ULONG Bytes;
+    BOOL Result;
+
+    ZeroMemory(&Overlapped, sizeof(Overlapped));
+    Overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Overlapped.Offset = FILE_LENGTH - 100;
+    Result = TransmitAndReceive(TransmitFile, File, 5000, 0, &Overlapped, NULL, 0, 101, &Bytes, &Receiver);
+    ok(!Result, "TransmitFile of more bytes than the file has left succeeded\n");
+    ok(TransmitError == ERROR_HANDLE_EOF, "TransmitFile of more bytes than the file has left, error %d\n", TransmitError);
+    ok(Receiver.Received == 0, "Received %lu bytes of a transfer longer than the file\n", Receiver.Received);
+
+    ResetEvent(Overlapped.hEvent);
+    Result = TransmitAndReceive(TransmitFile, File, 100, 0, &Overlapped, NULL, 0, 101, &Bytes, &Receiver);
+    ok(Result, "TransmitFile of the last bytes of the file failed, error %d\n", TransmitError);
+    ok(Bytes == 100, "TransmitFile of the last bytes of the file reported %lu bytes\n", Bytes);
+    ok(Receiver.Received == 100 && Receiver.LastResult == 0, "Received %lu bytes at the end of the file, last recv %d\n", Receiver.Received, Receiver.LastResult);
+    ok(!memcmp(Received, FileData + FILE_LENGTH - 100, 100), "The last bytes of the file differ\n");
+
+    ResetEvent(Overlapped.hEvent);
+    Overlapped.Offset = FILE_LENGTH + 10;
+    Result = TransmitAndReceive(TransmitFile, File, 0, 0, &Overlapped, NULL, 0, 1, &Bytes, &Receiver);
+    ok(!Result, "TransmitFile from past the end of the file succeeded\n");
+    ok(TransmitError == ERROR_INVALID_PARAMETER, "TransmitFile from past the end of the file, error %d\n", TransmitError);
+    ok(Bytes == 0, "TransmitFile from past the end of the file reported %lu bytes\n", Bytes);
+    ok(Receiver.Received == 0, "Received %lu bytes from past the end of the file\n", Receiver.Received);
+    CloseHandle(Overlapped.hEvent);
+}
+
+static VOID
+TestBuffersOnly(LPFN_TRANSMITFILE TransmitFile)
+{
+    TRANSMIT_FILE_BUFFERS Buffers = { NULL, 0, Tail, sizeof(Tail) };
+    RECEIVER Receiver;
+    ULONG Bytes;
+    BOOL Result;
+
+    Result = TransmitAndReceive(TransmitFile, NULL, 0, 0, NULL, &Buffers, 0, sizeof(Tail), &Bytes, &Receiver);
+    ok(Result, "TransmitFile with only a tail failed, error %d\n", TransmitError);
+    ok(Receiver.Received == sizeof(Tail) && !memcmp(Received, Tail, sizeof(Tail)), "Received %lu bytes of the tail\n", Receiver.Received);
+
+    Result = TransmitAndReceive(TransmitFile, NULL, 0, 0, NULL, NULL, 0, 1, &Bytes, &Receiver);
+    ok(Result, "TransmitFile with nothing to send failed, error %d\n", TransmitError);
+    ok(Receiver.Received == 0, "Received %lu bytes when nothing was sent\n", Receiver.Received);
+}
+
+static VOID
+TestOtherFiles(LPFN_TRANSMITFILE TransmitFile)
+{
+    TRANSMIT_FILE_BUFFERS Buffers = { Head, sizeof(Head), Tail, sizeof(Tail) };
+    CHAR Directory[MAX_PATH], Path[MAX_PATH];
+    OVERLAPPED Overlapped;
+    RECEIVER Receiver;
+    HANDLE File, Async;
+    DWORD Written;
+    ULONG Bytes;
+    BOOL Result;
+
+    GetTempPathA(sizeof(Directory), Directory);
+    GetTempFileNameA(Directory, "tf", 0, Path);
+    File = CreateFileA(Path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, CREATE_ALWAYS,
+                       FILE_ATTRIBUTE_TEMPORARY, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "CreateFile failed, error %lu\n", GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+        return;
+
+    Result = TransmitAndReceive(TransmitFile, File, 0, 0, NULL, &Buffers, 0, sizeof(Head) + sizeof(Tail), &Bytes, &Receiver);
+    ok(Result, "TransmitFile of an empty file failed, error %d\n", TransmitError);
+    ok(Receiver.Received == sizeof(Head) + sizeof(Tail), "Received %lu bytes around an empty file\n", Receiver.Received);
+    ok(!memcmp(Received + sizeof(Head), Tail, sizeof(Tail)), "The tail after an empty file differs\n");
+
+    ok(WriteFile(File, FileData, 9000, &Written, NULL) && Written == 9000, "WriteFile failed, error %lu\n", GetLastError());
+    CloseHandle(File);
+
+    Async = CreateFileA(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+    ok(Async != INVALID_HANDLE_VALUE, "CreateFile for an overlapped file failed, error %lu\n", GetLastError());
+    if (Async != INVALID_HANDLE_VALUE)
+    {
         ZeroMemory(&Overlapped, sizeof(Overlapped));
-        Overlapped.hEvent = WSACreateEvent();
-        Ret = TransmitPackets(Sender, Index == 3 ? NULL : Elements, Index == 3 ? 0 : 3,
-                              Index == 5 ? 0xFFFFFFFF : 0, &Overlapped, Index == 4 ? TF_DISCONNECT : 0);
-        Error = Ret ? 0 : WSAGetLastError();
-        if (Ret || Error == ERROR_IO_PENDING)
-        {
-            Error = AwaitTransmit(Sender, &Overlapped, &Bytes, 5000);
-            trace("udp case %d: completion error %d bytes %lu\n", Index, Error, Bytes);
-        }
-        else
-            trace("udp case %d: submit error %d\n", Index, Error);
-        CloseOverlapped(&Overlapped);
-
-        for (Got = 0; Got < 4; ++Got)
-        {
-            int Length = recv(Receiver, (char *)Buffer, sizeof(Buffer), 0);
-            if (Length <= 0)
-            {
-                trace("udp case %d: datagram %d length %d error %d\n", Index, Got, Length,
-                      Length < 0 ? WSAGetLastError() : 0);
-                break;
-            }
-            trace("udp case %d: datagram %d length %d content %02x %02x %02x %02x\n", Index, Got, Length,
-                  Length > 0 ? Buffer[0] : 0, Length > 1 ? Buffer[1] : 0,
-                  Length > 2 ? Buffer[2] : 0, Length > 3 ? Buffer[3] : 0);
-        }
-        closesocket(Sender);
-        closesocket(Receiver);
+        Overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+        Overlapped.Offset = 1234;
+        Result = TransmitAndReceive(TransmitFile, Async, 0, 0, &Overlapped, NULL, 0, 9000 - 1234, &Bytes, &Receiver);
+        ok(Result, "TransmitFile of an overlapped file failed, error %d\n", TransmitError);
+        ok(Bytes == 9000 - 1234, "TransmitFile of an overlapped file reported %lu bytes\n", Bytes);
+        ok(Receiver.Received == 9000 - 1234 && !memcmp(Received, FileData + 1234, 9000 - 1234),
+           "Received %lu bytes of an overlapped file\n", Receiver.Received);
+        CloseHandle(Overlapped.hEvent);
+        CloseHandle(Async);
     }
 
-    /* TransmitPackets on a datagram socket that was never connected */
-    Sender = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    if (Sender != INVALID_SOCKET)
+    File = CreateFileA(Path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "CreateFile for writing failed, error %lu\n", GetLastError());
+    if (File != INVALID_HANDLE_VALUE)
     {
-        ZeroMemory(Elements, sizeof(Elements));
-        Elements[0].dwElFlags = TP_ELEMENT_MEMORY;
-        Elements[0].pBuffer = Alpha;
-        Elements[0].cLength = sizeof(Alpha);
-        ZeroMemory(&Overlapped, sizeof(Overlapped));
-        Overlapped.hEvent = WSACreateEvent();
-        Ret = TransmitPackets(Sender, Elements, 1, 0, &Overlapped, 0);
-        Error = Ret ? 0 : WSAGetLastError();
-        if (Ret || Error == ERROR_IO_PENDING)
-        {
-            Error = AwaitTransmit(Sender, &Overlapped, &Bytes, 2000);
-            trace("udp unconnected: completion error %d bytes %lu\n", Error, Bytes);
-        }
-        else
-            trace("udp unconnected: submit error %d\n", Error);
-        CloseOverlapped(&Overlapped);
-        closesocket(Sender);
+        Result = TransmitAndReceive(TransmitFile, File, 0, 0, NULL, NULL, 0, 1, &Bytes, &Receiver);
+        ok(!Result, "TransmitFile of a file opened without read access succeeded\n");
+        ok(TransmitError == ERROR_ACCESS_DENIED, "TransmitFile of a file opened without read access, error %d\n", TransmitError);
+        ok(Receiver.Received == 0, "Received %lu bytes of a file opened without read access\n", Receiver.Received);
+        CloseHandle(File);
     }
-
-    /* TransmitFile on a connected datagram socket */
-    Receiver = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    Sender = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    if (Receiver != INVALID_SOCKET && Sender != INVALID_SOCKET)
-    {
-        ZeroMemory(&Address, sizeof(Address));
-        Address.sin_family = AF_INET;
-        Address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        Size = sizeof(Address);
-        if (!bind(Receiver, (SOCKADDR *)&Address, sizeof(Address)) &&
-            !getsockname(Receiver, (SOCKADDR *)&Address, &Size) &&
-            !connect(Sender, (SOCKADDR *)&Address, sizeof(Address)))
-        {
-            Error = SubmitTransmit(TransmitFile, Sender, File, 16, &Overlapped, 0);
-            if (Error == ERROR_IO_PENDING)
-            {
-                CancelIoEx((HANDLE)Sender, &Overlapped);
-                Error = AwaitTransmit(Sender, &Overlapped, &Bytes, 2000);
-                trace("udp transmitfile: completion error %d bytes %lu\n", Error, Bytes);
-            }
-            else
-                trace("udp transmitfile: submit error %d\n", Error);
-            CloseOverlapped(&Overlapped);
-        }
-    }
-    if (Sender != INVALID_SOCKET)
-        closesocket(Sender);
-    if (Receiver != INVALID_SOCKET)
-        closesocket(Receiver);
+    DeleteFileA(Path);
 }
 
 START_TEST(TransmitFile)
 {
-    static BYTE Data[TEST_OFFSET + 69000 + 27];
-    WSADATA Wsa;
-    SOCKET Sender, Peer;
-    HANDLE Queue, File;
-    LPFN_TRANSMITFILE Transmit = NULL;
-    DWORD Size = 0;
-    INT Result;
+    LPFN_TRANSMITFILE TransmitFile;
+    WSADATA WsaData;
+    HANDLE File;
+    SOCKET Socket;
 
-    /* Keep every diagnostic byte visible even when a probe dies mid-run */
-    setvbuf(stdout, NULL, _IONBF, 0);
-    mark("start\n");
-    Result = WSAStartup(MAKEWORD(2, 2), &Wsa);
-    ok(!Result, "WSAStartup returned %d\n", Result);
-    if (Result)
-        return;
-    if (!OpenLoopback(&Sender, &Peer))
+    if (WSAStartup(MAKEWORD(2, 2), &WsaData))
     {
-        ok(0, "Creating transfer endpoints failed, error %d\n", WSAGetLastError());
-        WSACleanup();
+        skip("WSAStartup failed\n");
         return;
     }
-    Transmit = GetTransmitFile(Sender);
-    Result = Transmit ? 0 : -1;
-    Size = Transmit ? sizeof(Transmit) : 0;
-    ok(Transmit && Size == sizeof(Transmit), "TransmitFile lookup returned %d, size %lu\n", Result, Size);
-    Queue = CreateIoCompletionPort((HANDLE)Sender, NULL, 0x55, 1);
-    ok(Queue != NULL, "Port association failed, error %lu\n", GetLastError());
-    File = CreatePayload(Data, sizeof(Data));
-    ok(File != INVALID_HANDLE_VALUE, "Creating transfer input failed, error %lu\n", GetLastError());
-    if (File != INVALID_HANDLE_VALUE)
+
+    Socket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    ok(Socket != INVALID_SOCKET, "socket failed, error %d\n", WSAGetLastError());
+    TransmitFile = GetTransmitFile(Socket);
+    closesocket(Socket);
+
+    File = CreateDataFile();
+    if (TransmitFile && File)
     {
-        if (Queue)
-        {
-            if (!Result && Transmit)
-                CheckFileRange(Transmit, File, Sender, Peer, Queue, Data);
-            mark("filerange-done\n");
-            CheckTransmitPackets(Sender, Peer, Queue, File, Data);
-            mark("tcpackets-done\n");
-        }
+        TestErrors(TransmitFile, File);
+        TestBlocking(TransmitFile, File);
+        TestCurrentPosition(TransmitFile, File);
+        TestCompletionPort(TransmitFile, File);
+        TestDisconnect(TransmitFile);
+        TestSmallPackets(TransmitFile, File);
+        TestEndOfFile(TransmitFile, File);
+        TestBuffersOnly(TransmitFile);
+        TestOtherFiles(TransmitFile);
+    }
+
+    if (File)
         CloseHandle(File);
-        File = INVALID_HANDLE_VALUE;
-    }
-    if (Queue)
-        CloseHandle(Queue);
-    closesocket(Peer);
-    closesocket(Sender);
-    if (!Result && Transmit)
-    {
-        LPFN_TRANSMITPACKETS TransmitPackets;
-
-        CheckCancelledTransmitFile(Transmit);
-        mark("cancel-done\n");
-        CheckTransmitMisuse(Transmit);
-        mark("misuse-done\n");
-        CheckTcpDisconnect(Transmit);
-        mark("disconnect-done\n");
-        CheckTcpReuse(Transmit, FALSE);
-        mark("reuse-done\n");
-        CheckTcpReuse(Transmit, TRUE);
-        mark("reusex-done\n");
-        CheckReuseDrain(Transmit);
-        mark("drain-done\n");
-        CheckTcpReuseConnect(Transmit);
-        mark("reuseconnect-done\n");
-        TransmitPackets = GetTransmitPackets(Sender);
-        if (!TransmitPackets)
-        {
-            Sender = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-            if (Sender != INVALID_SOCKET)
-            {
-                TransmitPackets = GetTransmitPackets(Sender);
-                closesocket(Sender);
-            }
-        }
-        if (File == INVALID_HANDLE_VALUE)
-            File = CreatePayload(Data, sizeof(Data));
-        if (File != INVALID_HANDLE_VALUE)
-        {
-            CheckDatagramTransmit(TransmitPackets, Transmit, File);
-            mark("datagram-done\n");
-            CloseHandle(File);
-        }
-    }
     WSACleanup();
 }

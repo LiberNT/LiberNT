@@ -125,6 +125,7 @@ typedef struct _BTHMINI_ATT_OP
 {
     LIST_ENTRY Link;
     BTHMINI_ATT_OP_TYPE Type;
+    struct _BTHMINI_GATT_SUBSCRIPTION *Subscription;
     WDFREQUEST Request;
     USHORT Handle;
     USHORT Offset;
@@ -177,6 +178,7 @@ typedef struct _BTHMINI_GATT_SUBSCRIPTION
 {
     USHORT Handle;
     USHORT Service;
+    PBTHMINI_ATT_OP Pending;
     PFN_BTHMINI_GATT_NOTIFY Callback;
     PVOID Context;
 } BTHMINI_GATT_SUBSCRIPTION, *PBTHMINI_GATT_SUBSCRIPTION;
@@ -611,7 +613,16 @@ BthGattCompleteOp(
     _In_ NTSTATUS Status)
 {
     WDFREQUEST Request = Op->Request;
+    PBTHMINI_GATT_SUBSCRIPTION Subscription = Op->Subscription;
 
+    if (Subscription && Subscription->Pending == Op)
+    {
+        ASSERT(Op->Type == AttOpWrite);
+        ASSERT(Subscription->Callback != NULL);
+        Subscription->Pending = NULL;
+        if (!NT_SUCCESS(Status))
+            RtlZeroMemory(Subscription, sizeof(*Subscription));
+    }
     if (Request)
     {
         WDF_REQUEST_PARAMETERS Parameters;
@@ -1808,14 +1819,15 @@ BthGattKick(
 
 static
 NTSTATUS
-BthGattQueue(
+BthGattQueueOp(
     _In_ PBTHMINI_DEVICE Dev,
     _In_ PBTHMINI_REMOTE Remote,
     _In_ BTHMINI_ATT_OP_TYPE Type,
     _In_opt_ WDFREQUEST Request,
     _In_ USHORT Handle,
     _In_reads_bytes_opt_(Length) const UCHAR *Data,
-    _In_ ULONG Length)
+    _In_ ULONG Length,
+    _In_opt_ PBTHMINI_GATT_SUBSCRIPTION Subscription)
 {
     PBTHMINI_GATT Gatt = BthGattGet(Remote);
     PBTHMINI_ATT_OP Op;
@@ -1842,6 +1854,13 @@ BthGattQueue(
         RtlCopyMemory(Op->Data, Data, Length);
         Op->Length = Length;
     }
+    if (Subscription)
+    {
+        ASSERT(Type == AttOpWrite);
+        ASSERT(!Subscription->Pending);
+        Op->Subscription = Subscription;
+        Subscription->Pending = Op;
+    }
     InsertTailList(&Gatt->Operations, &Op->Link);
     if (Gatt->Ready)
     {
@@ -1856,6 +1875,20 @@ BthGattQueue(
         return Status;
     }
     return STATUS_PENDING;
+}
+
+static
+NTSTATUS
+BthGattQueue(
+    _In_ PBTHMINI_DEVICE Dev,
+    _In_ PBTHMINI_REMOTE Remote,
+    _In_ BTHMINI_ATT_OP_TYPE Type,
+    _In_opt_ WDFREQUEST Request,
+    _In_ USHORT Handle,
+    _In_reads_bytes_opt_(Length) const UCHAR *Data,
+    _In_ ULONG Length)
+{
+    return BthGattQueueOp(Dev, Remote, Type, Request, Handle, Data, Length, NULL);
 }
 
 static
@@ -2502,6 +2535,7 @@ BthGattInternal(
         case BthMiniGattSubscribe:
         {
             PBTHMINI_GATT_SUBSCRIPTION Free = NULL;
+            NTSTATUS Status;
             USHORT Cccd = 0;
             UCHAR Value[2];
 
@@ -2518,6 +2552,8 @@ BthGattInternal(
                     break;
                 }
             }
+            if (!Cccd)
+                return STATUS_NOT_FOUND;
             for (Index = 0; Index < GATT_MAX_SUBSCRIPTIONS; Index++)
             {
                 PBTHMINI_GATT_SUBSCRIPTION Subscription = &State->Subscriptions[Index];
@@ -2525,6 +2561,8 @@ BthGattInternal(
                 if (Subscription->Callback && Subscription->Handle == Gatt->Handle &&
                     Subscription->Context == Gatt->NotifyContext)
                 {
+                    if (Subscription->Pending)
+                        return STATUS_DEVICE_BUSY;
                     Free = Subscription;
                     break;
                 }
@@ -2537,10 +2575,11 @@ BthGattInternal(
             Free->Service = ServiceHandle;
             Free->Callback = Gatt->Notify;
             Free->Context = Gatt->NotifyContext;
-            if (!Cccd)
-                return STATUS_SUCCESS;
             BthGattPut16(Value, Characteristic->Info.IsNotifiable ? GATT_CCCD_NOTIFY : GATT_CCCD_INDICATE);
-            return BthGattQueue(Dev, Remote, AttOpWrite, Request, Cccd, Value, sizeof(Value));
+            Status = BthGattQueueOp(Dev, Remote, AttOpWrite, Request, Cccd, Value, sizeof(Value), Free);
+            if (!NT_SUCCESS(Status))
+                RtlZeroMemory(Free, sizeof(*Free));
+            return Status;
         }
 
         default:

@@ -85,7 +85,17 @@ typedef struct _MUP_UNC
     BOOLEAN Registered;
     BOOLEAN QueryPathEx;        /* registered with its device object (FsRtlRegisterUncProviderEx/Ex2): queried with
                                    IOCTL_REDIR_QUERY_PATH_EX on DeviceObject, which MUP references; no handle */
+    BOOLEAN LinkCreated;
 } MUP_UNC, *PMUP_UNC;
+
+#define MUP_FORWARD_BUCKETS 64
+
+typedef struct _MUP_FORWARD
+{
+    LIST_ENTRY Links;
+    PFILE_OBJECT FileObject;
+    PDEVICE_OBJECT DeviceObject;
+} MUP_FORWARD, *PMUP_FORWARD;
 
 typedef struct _MUP_PFX
 {
@@ -115,17 +125,21 @@ typedef struct _MUP_MQC
     PFILE_OBJECT FileObject;
     PMUP_UNC LatestProvider;
     ERESOURCE QueryPathListLock;
+    KEVENT QueryAnswered;
     PMUP_PFX Prefix;
     NTSTATUS LatestStatus;
     LIST_ENTRY QueryPathList;
     LIST_ENTRY MQCListEntry;
+    WORK_QUEUE_ITEM CancelWork;
+    BOOLEAN CancelReferenced;   /* MupGlobalLock */
+    BOOLEAN Cancelled;          /* QueryPathListLock */
 } MUP_MQC, *PMUP_MQC;
 
 typedef struct _FORWARDED_IO_CONTEXT
 {
     PMUP_CCB Ccb;
     PMUP_MIC MasterIoContext;
-    WORK_QUEUE_ITEM WorkQueueItem;
+    PIO_WORKITEM WorkItem;
     PDEVICE_OBJECT DeviceObject;
     PIRP Irp;
 } FORWARDED_IO_CONTEXT, *PFORWARDED_IO_CONTEXT;
@@ -137,6 +151,7 @@ typedef struct _QUERY_PATH_CONTEXT
     PQUERY_PATH_REQUEST QueryPathRequest;
     LIST_ENTRY QueryPathListEntry;
     PIRP Irp;
+    BOOLEAN Cancelled;
 } QUERY_PATH_CONTEXT, *PQUERY_PATH_CONTEXT;
 
 #include "dfs.h"

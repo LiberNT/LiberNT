@@ -1,5 +1,6 @@
 #include "plutovg-private.h"
 #include "plutovg-utils.h"
+#include "plutovg-stroker.h"
 
 #include "plutovg-ft-raster.h"
 #include "plutovg-ft-stroker.h"
@@ -15,7 +16,11 @@ void plutovg_span_buffer_init(plutovg_span_buffer_t* span_buffer)
 void plutovg_span_buffer_init_rect(plutovg_span_buffer_t* span_buffer, int x, int y, int width, int height)
 {
     plutovg_array_clear(span_buffer->spans);
-    plutovg_array_ensure(span_buffer->spans, height);
+    if(!plutovg_array_ensure(span_buffer->spans, height)) {
+        plutovg_span_buffer_reset(span_buffer);
+        return;
+    }
+
     plutovg_span_t* spans = span_buffer->spans.data;
     for(int i = 0; i < height; i++) {
         spans[i].x = x;
@@ -112,7 +117,8 @@ void plutovg_span_buffer_extents(plutovg_span_buffer_t* span_buffer, plutovg_rec
 void plutovg_span_buffer_intersect(plutovg_span_buffer_t* span_buffer, const plutovg_span_buffer_t* a, const plutovg_span_buffer_t* b)
 {
     plutovg_span_buffer_reset(span_buffer);
-    plutovg_array_ensure(span_buffer->spans, plutovg_max(a->spans.size, b->spans.size));
+    if(!plutovg_array_ensure(span_buffer->spans, plutovg_max(a->spans.size, b->spans.size)))
+        return;
 
     plutovg_span_t* a_spans = a->spans.data;
     plutovg_span_t* a_end = a_spans + a->spans.size;
@@ -147,7 +153,8 @@ void plutovg_span_buffer_intersect(plutovg_span_buffer_t* span_buffer, const plu
         int x = plutovg_max(ax1, bx1);
         int len = plutovg_min(ax2, bx2) - x;
         if(len) {
-            plutovg_array_ensure(span_buffer->spans, 1);
+            if(!plutovg_array_ensure(span_buffer->spans, 1))
+                return;
             plutovg_span_t* span = span_buffer->spans.data + span_buffer->spans.size;
             span->x = x;
             span->len = len;
@@ -172,6 +179,8 @@ static PVG_FT_Outline* ft_outline_create(int points, int contours)
     size_t contours_size = ALIGN_SIZE(contours * sizeof(int));
     size_t contours_flag_size = ALIGN_SIZE(contours * sizeof(char));
     PVG_FT_Outline* outline = malloc(points_size + tags_size + contours_size + contours_flag_size + sizeof(PVG_FT_Outline));
+    if(outline == NULL)
+        return NULL;
 
     PVG_FT_Byte* outline_data = (PVG_FT_Byte*)(outline + 1);
     outline->points = (PVG_FT_Vector*)(outline_data);
@@ -189,8 +198,8 @@ static void ft_outline_destroy(PVG_FT_Outline* outline)
     free(outline);
 }
 
-#define FT_COORD(x) (PVG_FT_Pos)(roundf(x * 64))
-static void ft_outline_move_to(PVG_FT_Outline* ft, float x, float y)
+#define FT_COORD(x) (PVG_FT_Pos)(round((x) * 64.0))
+static void ft_outline_move_to(PVG_FT_Outline* ft, double x, double y)
 {
     ft->points[ft->n_points].x = FT_COORD(x);
     ft->points[ft->n_points].y = FT_COORD(y);
@@ -204,7 +213,7 @@ static void ft_outline_move_to(PVG_FT_Outline* ft, float x, float y)
     ft->n_points++;
 }
 
-static void ft_outline_line_to(PVG_FT_Outline* ft, float x, float y)
+static void ft_outline_line_to(PVG_FT_Outline* ft, double x, double y)
 {
     ft->points[ft->n_points].x = FT_COORD(x);
     ft->points[ft->n_points].y = FT_COORD(y);
@@ -212,7 +221,7 @@ static void ft_outline_line_to(PVG_FT_Outline* ft, float x, float y)
     ft->n_points++;
 }
 
-static void ft_outline_cubic_to(PVG_FT_Outline* ft, float x1, float y1, float x2, float y2, float x3, float y3)
+static void ft_outline_cubic_to(PVG_FT_Outline* ft, double x1, double y1, double x2, double y2, double x3, double y3)
 {
     ft->points[ft->n_points].x = FT_COORD(x1);
     ft->points[ft->n_points].y = FT_COORD(y1);
@@ -252,29 +261,41 @@ static void ft_outline_end(PVG_FT_Outline* ft)
 
 static PVG_FT_Outline* ft_outline_convert_stroke(const plutovg_path_t* path, const plutovg_matrix_t* matrix, const plutovg_stroke_data_t* stroke_data);
 
+static PVG_FT_Outline* ft_outline_convert_flat(plutovg_path_t* flat);
+
 static PVG_FT_Outline* ft_outline_convert(const plutovg_path_t* path, const plutovg_matrix_t* matrix, const plutovg_stroke_data_t* stroke_data)
 {
     if(stroke_data) {
         return ft_outline_convert_stroke(path, matrix, stroke_data);
     }
 
+    return ft_outline_convert_flat(plutovg_stroker_flatten(path, matrix));
+}
+
+static PVG_FT_Outline* ft_outline_convert_flat(plutovg_path_t* flat)
+{
+    if(flat == NULL)
+        return ft_outline_create(0, 0);
+
     plutovg_path_iterator_t it;
-    plutovg_path_iterator_init(&it, path);
+    plutovg_path_iterator_init(&it, flat);
 
     plutovg_point_t points[3];
-    PVG_FT_Outline* outline = ft_outline_create(path->num_points, path->num_contours);
+    PVG_FT_Outline* outline = ft_outline_create(flat->num_points, flat->num_contours);
+    if(outline == NULL) {
+        plutovg_path_destroy(flat);
+        return NULL;
+    }
+
     while(plutovg_path_iterator_has_next(&it)) {
         switch(plutovg_path_iterator_next(&it, points)) {
         case PLUTOVG_PATH_COMMAND_MOVE_TO:
-            plutovg_matrix_map_points(matrix, points, points, 1);
             ft_outline_move_to(outline, points[0].x, points[0].y);
             break;
         case PLUTOVG_PATH_COMMAND_LINE_TO:
-            plutovg_matrix_map_points(matrix, points, points, 1);
             ft_outline_line_to(outline, points[0].x, points[0].y);
             break;
         case PLUTOVG_PATH_COMMAND_CUBIC_TO:
-            plutovg_matrix_map_points(matrix, points, points, 3);
             ft_outline_cubic_to(outline, points[0].x, points[0].y, points[1].x, points[1].y, points[2].x, points[2].y);
             break;
         case PLUTOVG_PATH_COMMAND_CLOSE:
@@ -284,6 +305,7 @@ static PVG_FT_Outline* ft_outline_convert(const plutovg_path_t* path, const plut
     }
 
     ft_outline_end(outline);
+    plutovg_path_destroy(flat);
     return outline;
 }
 
@@ -292,6 +314,8 @@ static PVG_FT_Outline* ft_outline_convert_dash(const plutovg_path_t* path, const
     if(stroke_dash->array.size == 0)
         return ft_outline_convert(path, matrix, NULL);
     plutovg_path_t* dashed = plutovg_path_clone_dashed(path, stroke_dash->offset, stroke_dash->array.data, stroke_dash->array.size);
+    if(dashed == NULL)
+        return NULL;
     PVG_FT_Outline* outline = ft_outline_convert(dashed, matrix, NULL);
     plutovg_path_destroy(dashed);
     return outline;
@@ -299,6 +323,13 @@ static PVG_FT_Outline* ft_outline_convert_dash(const plutovg_path_t* path, const
 
 static PVG_FT_Outline* ft_outline_convert_stroke(const plutovg_path_t* path, const plutovg_matrix_t* matrix, const plutovg_stroke_data_t* stroke_data)
 {
+    if(stroke_data->dash.array.size == 0) {
+        plutovg_path_t* outline_path = plutovg_stroker_outline(path, matrix, &stroke_data->style);
+        PVG_FT_Outline* outline = ft_outline_convert_flat(outline_path ? plutovg_stroker_flatten_outline(outline_path, matrix) : NULL);
+        plutovg_path_destroy(outline_path);
+        return outline;
+    }
+
     double scale_x = sqrt(matrix->a * matrix->a + matrix->b * matrix->b);
     double scale_y = sqrt(matrix->c * matrix->c + matrix->d * matrix->d);
 
@@ -336,17 +367,24 @@ static PVG_FT_Outline* ft_outline_convert_stroke(const plutovg_path_t* path, con
 
     PVG_FT_Stroker stroker;
     PVG_FT_Stroker_New(&stroker);
+    if(stroker == NULL)
+        return NULL;
     PVG_FT_Stroker_Set(stroker, ftWidth, ftCap, ftJoin, ftMiterLimit);
 
     PVG_FT_Outline* outline = ft_outline_convert_dash(path, matrix, &stroke_data->dash);
-    PVG_FT_Stroker_ParseOutline(stroker, outline);
+    if(PVG_FT_Stroker_ParseOutline(stroker, outline)) {
+        PVG_FT_Stroker_Done(stroker);
+        ft_outline_destroy(outline);
+        return NULL;
+    }
 
     PVG_FT_UInt points;
     PVG_FT_UInt contours;
     PVG_FT_Stroker_GetCounts(stroker, &points, &contours);
 
     PVG_FT_Outline* stroke_outline = ft_outline_create(points, contours);
-    PVG_FT_Stroker_Export(stroker, stroke_outline);
+    if(stroke_outline)
+        PVG_FT_Stroker_Export(stroker, stroke_outline);
 
     PVG_FT_Stroker_Done(stroker);
     ft_outline_destroy(outline);
@@ -362,6 +400,11 @@ static void spans_generation_callback(int count, const PVG_FT_Span* spans, void*
 void plutovg_rasterize(plutovg_span_buffer_t* span_buffer, const plutovg_path_t* path, const plutovg_matrix_t* matrix, const plutovg_rect_t* clip_rect, const plutovg_stroke_data_t* stroke_data, plutovg_fill_rule_t winding)
 {
     PVG_FT_Outline* outline = ft_outline_convert(path, matrix, stroke_data);
+    if(outline == NULL) {
+        plutovg_span_buffer_reset(span_buffer);
+        return;
+    }
+
     if(stroke_data) {
         outline->flags = PVG_FT_OUTLINE_NONE;
     } else {

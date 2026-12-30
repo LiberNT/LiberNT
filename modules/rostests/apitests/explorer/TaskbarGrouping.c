@@ -77,6 +77,155 @@ static INT WaitForButtonCount(HWND toolbar, INT expected, BOOL settle)
     return count;
 }
 
+static BOOL GetMarkerColor(HWND toolbar, DWORD timeout, COLORREF *color)
+{
+    DWORD_PTR result;
+
+    if (!SendMessageTimeoutW(toolbar, TB_GETINSERTMARKCOLOR, 0, 0, SMTO_ABORTIFHUNG, timeout, &result))
+        return FALSE;
+    *color = (COLORREF)result;
+    return TRUE;
+}
+
+static BOOL WaitForMarker(HWND toolbar, COLORREF wanted, ULONGLONG start, DWORD timeout)
+{
+    COLORREF color;
+    ULONGLONG elapsed;
+    MSG message;
+    BOOL dispatched;
+
+    for (;;)
+    {
+        elapsed = GetTickCount64() - start;
+        if (elapsed >= timeout)
+            return FALSE;
+        dispatched = PeekMessageW(&message, NULL, 0, 0, PM_REMOVE);
+        if (dispatched)
+            DispatchMessageW(&message);
+        else if (!GetMarkerColor(toolbar, (DWORD)(timeout - elapsed), &color))
+            return FALSE;
+        else if (color == wanted)
+            return TRUE;
+    }
+}
+
+/* The taskbar handles posted messages in order, so one posted now follows all the pending ones. */
+static BOOL FinishTaskbarUpdates(HWND toolbar, DWORD timeout)
+{
+    const ULONGLONG start = GetTickCount64();
+    COLORREF original;
+    BOOL applied, restoring;
+
+    if (!GetMarkerColor(toolbar, timeout, &original) ||
+        !PostMessageW(toolbar, TB_SETINSERTMARKCOLOR, 0, original ^ 1))
+    {
+        return FALSE;
+    }
+    applied = WaitForMarker(toolbar, original ^ 1, start, timeout);
+    restoring = PostMessageW(toolbar, TB_SETINSERTMARKCOLOR, 0, original);
+    return applied && restoring && WaitForMarker(toolbar, original, start, timeout);
+}
+
+typedef struct
+{
+    HANDLE ready, finish;
+    HWND window;
+} SILENT_TOOLBAR;
+
+static DWORD WINAPI SilentToolbarThread(PVOID parameter)
+{
+    SILENT_TOOLBAR *toolbar = parameter;
+
+    toolbar->window = CreateWindowExW(0, L"Static", NULL, WS_POPUP, 0, 0, 10, 10, NULL, NULL, NULL, NULL);
+    SetEvent(toolbar->ready);
+    WaitForSingleObject(toolbar->finish, INFINITE);
+    if (toolbar->window)
+        DestroyWindow(toolbar->window);
+    return 0;
+}
+
+static struct
+{
+    enum { MARKER_IGNORE, MARKER_HOLD, MARKER_FLOOD, MARKER_APPLY } mode;
+    COLORREF color, held;
+    UINT holding;
+} Marker;
+
+static LRESULT CALLBACK MarkerProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    if (message == TB_GETINSERTMARKCOLOR)
+        return Marker.color;
+    if (message == TB_SETINSERTMARKCOLOR && Marker.mode == MARKER_HOLD)
+    {
+        Marker.held = (COLORREF)lParam;
+        Marker.holding++;
+    }
+    if (message == TB_SETINSERTMARKCOLOR && Marker.mode == MARKER_APPLY)
+        Marker.color = (COLORREF)lParam;
+    if ((message == TB_SETINSERTMARKCOLOR || message == WM_APP) && Marker.mode == MARKER_FLOOD)
+        PostMessageW(hwnd, WM_APP, 0, 0);
+    return DefWindowProcW(hwnd, message, wParam, lParam);
+}
+
+static void DispatchPending(HWND window)
+{
+    MSG message;
+
+    while (PeekMessageW(&message, window, 0, 0, PM_REMOVE))
+        DispatchMessageW(&message);
+}
+
+static void TestFinishTaskbarUpdates(void)
+{
+    SILENT_TOOLBAR silent = { CreateEventW(NULL, TRUE, FALSE, NULL), CreateEventW(NULL, TRUE, FALSE, NULL), NULL };
+    HANDLE thread = NULL;
+    HWND window = CreateWindowExW(0, L"Static", NULL, WS_POPUP, 0, 0, 10, 10, NULL, NULL, NULL, NULL);
+
+    ok(window != NULL, "could not create a window: %lu\n", GetLastError());
+    if (window)
+    {
+        SetWindowLongPtrW(window, GWLP_WNDPROC, (LONG_PTR)MarkerProc);
+        Marker.mode = MARKER_IGNORE;
+        ok(!FinishTaskbarUpdates(window, 100), "a toolbar that ignores the marker was accepted\n");
+        DispatchPending(window);
+
+        Marker.mode = MARKER_HOLD;
+        ok(!FinishTaskbarUpdates(window, 100), "a toolbar that holds the marker back was accepted\n");
+        ok(Marker.holding == 1, "the toolbar holds %u markers back\n", Marker.holding);
+        Marker.mode = MARKER_APPLY;
+        SendMessageW(window, TB_SETINSERTMARKCOLOR, 0, Marker.held);
+        DispatchPending(window);
+        ok(Marker.color == 0, "a marker applied after the timeout leaves the color %#lx\n", Marker.color);
+
+        Marker.mode = MARKER_FLOOD;
+        ok(!FinishTaskbarUpdates(window, 100), "a toolbar that never finishes its messages was accepted\n");
+        Marker.mode = MARKER_APPLY;
+        DispatchPending(window);
+
+        ok(FinishTaskbarUpdates(window, 30000), "a toolbar that applies the marker was refused\n");
+        DestroyWindow(window);
+        ok(!FinishTaskbarUpdates(window, 30000), "a toolbar that is gone was accepted\n");
+    }
+
+    if (silent.ready && silent.finish)
+        thread = CreateThread(NULL, 0, SilentToolbarThread, &silent, 0, NULL);
+    ok(thread != NULL, "could not start the thread of the silent toolbar: %lu\n", GetLastError());
+    if (thread)
+    {
+        WaitForSingleObject(silent.ready, INFINITE);
+        ok(silent.window != NULL, "could not create the silent toolbar\n");
+        if (silent.window)
+            ok(!FinishTaskbarUpdates(silent.window, 100), "a toolbar that does not answer was accepted\n");
+        SetEvent(silent.finish);
+        WaitForSingleObject(thread, INFINITE);
+        CloseHandle(thread);
+    }
+    if (silent.ready)
+        CloseHandle(silent.ready);
+    if (silent.finish)
+        CloseHandle(silent.finish);
+}
+
 static void SetGrouping(HWND tray, HWND toolbar, INT initial, INT titleLength, HKEY key, DWORD grouping)
 {
     DWORD_PTR result;
@@ -90,6 +239,11 @@ static void SetGrouping(HWND tray, HWND toolbar, INT initial, INT titleLength, H
         return;
 
     /* Allow the tray to send messages back to our window while handling the notification. */
+    if (!FinishTaskbarUpdates(toolbar, 30000))
+    {
+        ok(FALSE, "the taskbar did not finish its updates before grouping %lu\n", grouping);
+        return;
+    }
     IconRequests = 0;
     sent = SendMessageTimeoutW(tray, WM_SETTINGCHANGE, 0, (LPARAM)L"TraySettings", SMTO_ABORTIFHUNG, 4000, &result);
     ok(sent, "the tray did not process the settings notification for grouping %lu\n", grouping);
@@ -197,6 +351,8 @@ START_TEST(TaskbarGrouping)
     LSTATUS status;
     char **argv;
     BOOL toggle = winetest_get_mainargs(&argv) >= 3 && !strcmp(argv[2], "toggle");
+
+    TestFinishTaskbarUpdates();
 
     if (!winetest_interactive || !tray || IsThemeActive())
     {

@@ -31,7 +31,7 @@ STRINGTABLE
     13 "hiányzó tulajdonság a hálózati meghajtóhoz"
     14 "tulajdonság innen:"
     15 "válassza ki, melyik mappa tartalmazza ezt: %s"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     34 "LiberNT Installer Package"
     35 "LiberNT Installer Patch"
     36 "&Install"

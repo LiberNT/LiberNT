@@ -1,921 +1,1016 @@
 /*
  * PROJECT:     LiberNT Ancillary Function Driver
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Stream file and memory elements through the connected send queue
- * COPYRIGHT:   Copyright 2026 Igor Zateryukin <xor2003@users.noreply.github.com>
+ * PURPOSE:     TransmitFile requests
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "afd.h"
 
-#define AFD_TP_MEMORY 1
-#define AFD_TP_FILE   2
-#define AFD_TP_EOP    4
-#define AFD_TP_DISCONNECT  0x01
-#define AFD_TP_REUSE        0x02
-#define AFD_TP_WRITE_BEHIND 0x04
-#define AFD_TP_SYSTEM       0x10
-#define AFD_TP_APC          0x20
-#define AFD_TP_MAX_LENGTH   (MAXLONG - 1)
-#define AFD_TP_CHUNK        16384
+NTKERNELAPI
+NTSTATUS
+NTAPI
+LntReadFileAt(HANDLE FileHandle, HANDLE Event, PIO_STATUS_BLOCK IoStatusBlock,
+              PVOID Buffer, ULONG Length, PLARGE_INTEGER ByteOffset);
 
-typedef struct {
+#define AFD_TRANSMIT_PACKET_LENGTH (64 * 1024)
+
+/* A transmit-packet element after capture: memory contents are owned kernel
+ * copies, file objects are referenced, user layout differences are resolved. */
+typedef struct _AFD_TRANSMIT_PKT_ELEMENT
+{
     ULONG Flags;
     ULONG Length;
-    union {
-        struct {
-            LARGE_INTEGER Offset;
-            HANDLE File;
-        };
-        PVOID Buffer;
-    };
-} AFD_TP_ELEMENT;
+    PVOID CapturedBuffer;
+    PFILE_OBJECT FileObject;
+    LARGE_INTEGER FileOffset;
+} AFD_TRANSMIT_PKT_ELEMENT, *PAFD_TRANSMIT_PKT_ELEMENT;
 
-typedef struct {
-    PMDL Mdl;
-    HANDLE Section;
-    LARGE_INTEGER Offset;
-    ULONG Length;
-    ULONG Flags;
-} AFD_TRANSMIT_SEGMENT;
-
-typedef struct {
+typedef struct _AFD_TRANSMIT_CONTEXT
+{
+    KSPIN_LOCK Lock;
+    LONG References;
+    BOOLEAN Cancelled;
+    PIRP SendIrp;
+    KEVENT SendDone;
     PIRP Irp;
-    PAFD_FCB Fcb;
-    PIO_WORKITEM Work;
-    PIO_WORKITEM ReuseWork;
-    BOOLEAN Scheduled, WriteBehind;
-    ULONG DisconnectFlags;
-    NTSTATUS Status;
-    ULONG Count, Index, Position, ChunkSize, Sent;
-    ULONG Buffered, Consumed;
-    PUCHAR Buffer;
-    PTDI_CONNECTION_INFORMATION TargetAddress;
-    AFD_TRANSMIT_SEGMENT Segment[ANYSIZE_ARRAY];
-} AFD_TRANSMIT;
+    PFILE_OBJECT SocketObject;
+    PDEVICE_OBJECT DeviceObject;
+    PFILE_OBJECT FileObject;
+    LARGE_INTEGER Offset;
+    ULONG WriteLength;
+    ULONG PacketLength;
+    ULONG Flags;
+    PVOID Head;
+    ULONG HeadLength;
+    PVOID Tail;
+    ULONG TailLength;
+    AFD_WSABUF SendBuffer;
+    AFD_SEND_INFO SendInfo;
+    AFD_DISCONNECT_INFO DisconnectInfo;
+    ULONG ElementCount;
+    PAFD_TRANSMIT_PKT_ELEMENT Elements;
+} AFD_TRANSMIT_CONTEXT, *PAFD_TRANSMIT_CONTEXT;
 
-typedef struct {
-    KEVENT Event;
-    NTSTATUS Status;
-    ULONG_PTR Information;
-} AFD_TRANSMIT_DGRAM_IO;
-
-C_ASSERT(sizeof(AFD_TP_ELEMENT) == 24);
-C_ASSERT(FIELD_OFFSET(AFD_TP_ELEMENT, Buffer) == 8);
-C_ASSERT(FIELD_OFFSET(AFD_TP_ELEMENT, File) == 16);
-
-static IO_WORKITEM_ROUTINE AfdTransmitWorker;
-static IO_WORKITEM_ROUTINE AfdTransmitReuseWorker;
-
-BOOLEAN
-AfdIsTransmitIrp(PIRP Irp)
-{
-    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
-    return Stack->MajorFunction == IRP_MJ_DEVICE_CONTROL &&
-           Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_AFD_TRANSMIT_PACKETS;
-}
-
-static VOID
-AfdScheduleTransmit(AFD_TRANSMIT *Transfer)
-{
-    if (!Transfer->Scheduled)
-    {
-        Transfer->Scheduled = TRUE;
-        IoQueueWorkItem(Transfer->Work, AfdTransmitWorker, DelayedWorkQueue, Transfer);
-    }
-}
-
+static
 VOID
-AfdWakeTransmit(PIRP Irp, NTSTATUS Status)
+AfdDereferenceTransmit(PAFD_TRANSMIT_CONTEXT Context)
 {
-    AFD_TRANSMIT *Transfer = Irp->Tail.Overlay.DriverContext[0];
+    LONG References = InterlockedDecrement(&Context->References);
+
+    ASSERT(References >= 0);
+    if (References)
+        return;
+
+    ASSERT(Context->SendIrp == NULL);
+    ASSERT(Context->Head == NULL);
+    ASSERT(Context->Tail == NULL);
+    ASSERT(Context->FileObject == NULL);
+    ExFreePoolWithTag(Context, TAG_AFD_TRANSMIT);
+}
+
+static
+VOID
+NTAPI
+AfdCancelTransmit(PDEVICE_OBJECT DeviceObject, PIRP Irp)
+{
+    PAFD_TRANSMIT_CONTEXT Context = Irp->Tail.Overlay.DriverContext[0];
     KIRQL OldIrql;
-    if (!NT_SUCCESS(Status))
-        Transfer->Status = Status;
-    IoAcquireCancelSpinLock(&OldIrql);
-    AfdScheduleTransmit(Transfer);
-    IoReleaseCancelSpinLock(OldIrql);
-}
 
-static VOID NTAPI
-AfdCancelTransmit(PDEVICE_OBJECT Device, PIRP Irp)
-{
-    UNREFERENCED_PARAMETER(Device);
-    AfdScheduleTransmit(Irp->Tail.Overlay.DriverContext[0]);
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    ASSERT(Context != NULL);
+    ASSERT(Context->Irp == Irp);
     IoReleaseCancelSpinLock(Irp->CancelIrql);
+
+    KeAcquireSpinLock(&Context->Lock, &OldIrql);
+    Context->Cancelled = TRUE;
+    if (Context->SendIrp)
+        IoCancelIrp(Context->SendIrp);
+    KeReleaseSpinLock(&Context->Lock, OldIrql);
+
+    AfdDereferenceTransmit(Context);
 }
 
-static VOID
-AfdFreeTransmit(AFD_TRANSMIT *Transfer)
+static
+VOID
+AfdStopTransmitCancel(PAFD_TRANSMIT_CONTEXT Context)
 {
-    ULONG i;
-    for (i = 0; i < Transfer->Count; ++i)
+    KIRQL CancelIrql;
+
+    if (IoSetCancelRoutine(Context->Irp, NULL))
     {
-        if (Transfer->Segment[i].Section)
-            ZwClose(Transfer->Segment[i].Section);
-        if (Transfer->Segment[i].Mdl)
-        {
-            MmUnlockPages(Transfer->Segment[i].Mdl);
-            IoFreeMdl(Transfer->Segment[i].Mdl);
-        }
+        AfdDereferenceTransmit(Context);
+        return;
     }
-    if (Transfer->TargetAddress)
-        ExFreePoolWithTag(Transfer->TargetAddress, TAG_AFD_TDI_CONNECTION_INFORMATION);
-    if (Transfer->Buffer)
-        ExFreePoolWithTag(Transfer->Buffer, TAG_AFD_DATA_BUFFER);
-    if (Transfer->Work)
-        IoFreeWorkItem(Transfer->Work);
-    if (Transfer->ReuseWork)
-        IoFreeWorkItem(Transfer->ReuseWork);
-    ExFreePoolWithTag(Transfer, TAG_AFD_DATA_BUFFER);
+
+    /* The cancel routine reads the IRP until it drops the cancel lock */
+    IoAcquireCancelSpinLock(&CancelIrql);
+    IoReleaseCancelSpinLock(CancelIrql);
 }
 
-static NTSTATUS
-AfdCaptureTransmitFile(AFD_TRANSMIT_SEGMENT *Segment, HANDLE UserHandle, LONGLONG Offset,
-                       ULONG Length, KPROCESSOR_MODE Mode)
+static
+NTSTATUS
+NTAPI
+AfdTransmitCallComplete(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Parameter)
 {
-    FILE_STANDARD_INFORMATION Standard;
-    FILE_POSITION_INFORMATION Position;
-    PFILE_OBJECT File;
-    ULONG Returned;
-    LONGLONG Available;
-    HANDLE FileHandle;
-    OBJECT_ATTRIBUTES Attributes;
+    PAFD_TRANSMIT_CONTEXT Context = Parameter;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+    UNREFERENCED_PARAMETER(Irp);
+
+    KeSetEvent(&Context->SendDone, IO_NO_INCREMENT, FALSE);
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+static
+NTSTATUS
+AfdTransmitCall(PAFD_TRANSMIT_CONTEXT Context, ULONG Code, PVOID Input, ULONG InputLength, PULONG_PTR Information)
+{
+    PIO_STACK_LOCATION IrpSp;
+    NTSTATUS Status;
+    KIRQL OldIrql;
+    PIRP Irp;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Input != NULL);
+    ASSERT(InputLength != 0);
+
+    *Information = 0;
+    Irp = IoAllocateIrp(Context->DeviceObject->StackSize, FALSE);
+    if (!Irp)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    Irp->RequestorMode = KernelMode;
+    Irp->Tail.Overlay.Thread = PsGetCurrentThread();
+    Irp->Tail.Overlay.OriginalFileObject = Context->SocketObject;
+    Irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
+    Irp->IoStatus.Information = 0;
+
+    IrpSp = IoGetNextIrpStackLocation(Irp);
+    IrpSp->MajorFunction = IRP_MJ_DEVICE_CONTROL;
+    IrpSp->FileObject = Context->SocketObject;
+    IrpSp->Parameters.DeviceIoControl.IoControlCode = Code;
+    IrpSp->Parameters.DeviceIoControl.InputBufferLength = InputLength;
+    IrpSp->Parameters.DeviceIoControl.OutputBufferLength = 0;
+    IrpSp->Parameters.DeviceIoControl.Type3InputBuffer = Input;
+    IoSetCompletionRoutine(Irp, AfdTransmitCallComplete, Context, TRUE, TRUE, TRUE);
+    KeClearEvent(&Context->SendDone);
+
+    KeAcquireSpinLock(&Context->Lock, &OldIrql);
+    if (Context->Cancelled)
+    {
+        KeReleaseSpinLock(&Context->Lock, OldIrql);
+        IoFreeIrp(Irp);
+        return STATUS_CANCELLED;
+    }
+    ASSERT(Context->SendIrp == NULL);
+    Context->SendIrp = Irp;
+    KeReleaseSpinLock(&Context->Lock, OldIrql);
+
+    (VOID)IoCallDriver(Context->DeviceObject, Irp);
+    KeWaitForSingleObject(&Context->SendDone, Executive, KernelMode, FALSE, NULL);
+
+    KeAcquireSpinLock(&Context->Lock, &OldIrql);
+    ASSERT(Context->SendIrp == Irp);
+    Context->SendIrp = NULL;
+    KeReleaseSpinLock(&Context->Lock, OldIrql);
+
+    Status = Irp->IoStatus.Status;
+    *Information = Irp->IoStatus.Information;
+    ASSERT(Status != STATUS_PENDING);
+    IoFreeIrp(Irp);
+    return Status;
+}
+
+static
+NTSTATUS
+AfdTransmitSend(PAFD_TRANSMIT_CONTEXT Context, PVOID Buffer, ULONG Length, PULONG_PTR Total)
+{
+    ULONG_PTR Sent;
     NTSTATUS Status;
 
-    Status = ObReferenceObjectByHandle(UserHandle, FILE_READ_DATA, *IoFileObjectType,
-                                       Mode, (PVOID *)&File, NULL);
-    if (!NT_SUCCESS(Status))
-        return Status;
-    if (File->Flags & (FO_VOLUME_OPEN | FO_DIRECT_DEVICE_OPEN) ||
-        (IoGetRelatedDeviceObject(File)->DeviceType != FILE_DEVICE_DISK_FILE_SYSTEM &&
-         IoGetRelatedDeviceObject(File)->DeviceType != FILE_DEVICE_CD_ROM_FILE_SYSTEM &&
-         IoGetRelatedDeviceObject(File)->DeviceType != FILE_DEVICE_NETWORK_FILE_SYSTEM))
+    ASSERT(Buffer != NULL);
+
+    while (Length)
     {
-        Status = STATUS_INVALID_PARAMETER;
-        goto Done;
-    }
-    Status = IoQueryFileInformation(File, FileStandardInformation, sizeof(Standard), &Standard, &Returned);
-    if (!NT_SUCCESS(Status))
-        goto Done;
-    if (Standard.Directory)
-    {
-        Status = STATUS_FILE_IS_A_DIRECTORY;
-        goto Done;
-    }
-    if (Offset == -1)
-    {
-        Status = IoQueryFileInformation(File, FilePositionInformation, sizeof(Position), &Position, &Returned);
+        Context->SendBuffer.buf = Buffer;
+        Context->SendBuffer.len = Length;
+        Context->SendInfo.BufferArray = &Context->SendBuffer;
+        Context->SendInfo.BufferCount = 1;
+        Context->SendInfo.AfdFlags = AFD_OVERLAPPED;
+        Context->SendInfo.TdiFlags = 0;
+
+        Status = AfdTransmitCall(Context, IOCTL_AFD_SEND, &Context->SendInfo, sizeof(Context->SendInfo), &Sent);
         if (!NT_SUCCESS(Status))
-            goto Done;
-        Offset = Position.CurrentByteOffset.QuadPart;
+            return Status;
+        ASSERT(Sent <= Length);
+        if (!Sent)
+            return STATUS_UNSUCCESSFUL;
+
+        *Total += Sent;
+        Buffer = (PUCHAR)Buffer + Sent;
+        Length -= (ULONG)Sent;
     }
-    if (Offset < 0 || Offset > Standard.EndOfFile.QuadPart)
-    {
-        Status = STATUS_INVALID_PARAMETER;
-        goto Done;
-    }
-    Available = Standard.EndOfFile.QuadPart - Offset;
-    if (Length ? Length > Available : Available > AFD_TP_MAX_LENGTH)
-    {
-        Status = STATUS_INVALID_PARAMETER;
-        goto Done;
-    }
-    Segment->Offset.QuadPart = Offset;
-    Segment->Length = Length ? Length : (ULONG)Available;
-    if (!Segment->Length)
-        goto Done;
-    Status = ObOpenObjectByPointer(File, OBJ_KERNEL_HANDLE, NULL, FILE_READ_DATA,
+
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+AfdTransmitFileData(PAFD_TRANSMIT_CONTEXT Context, PULONG_PTR Total)
+{
+    OBJECT_ATTRIBUTES Attributes;
+    LARGE_INTEGER Offset = Context->Offset;
+    IO_STATUS_BLOCK Iosb;
+    HANDLE FileHandle, EventHandle;
+    ULONG Done = 0, Length;
+    NTSTATUS Status;
+    PVOID Buffer;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Context->FileObject != NULL);
+    ASSERT(Context->PacketLength != 0);
+
+    Buffer = ExAllocatePoolWithTag(PagedPool, Context->PacketLength, TAG_AFD_TRANSMIT);
+    if (!Buffer)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    Status = ObOpenObjectByPointer(Context->FileObject, OBJ_KERNEL_HANDLE, NULL, GENERIC_READ,
                                    *IoFileObjectType, KernelMode, &FileHandle);
     if (!NT_SUCCESS(Status))
-        goto Done;
+    {
+        ExFreePoolWithTag(Buffer, TAG_AFD_TRANSMIT);
+        return Status;
+    }
+
     InitializeObjectAttributes(&Attributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
-    Status = ZwCreateSection(&Segment->Section, SECTION_MAP_READ, &Attributes,
-                             NULL, PAGE_READONLY, SEC_COMMIT, FileHandle);
-    ZwClose(FileHandle);
-Done:
-    ObDereferenceObject(File);
-    return Status;
-}
-
-static NTSTATUS
-AfdCaptureTransmitMemory(AFD_TRANSMIT_SEGMENT *Segment, PVOID Buffer, ULONG Length, KPROCESSOR_MODE Mode)
-{
-    PMDL Mdl;
-    NTSTATUS Status = STATUS_SUCCESS;
-    if (!Length)
-        return STATUS_SUCCESS;
-    Mdl = IoAllocateMdl(Buffer, Length, FALSE, FALSE, NULL);
-    if (!Mdl)
-        return STATUS_INSUFFICIENT_RESOURCES;
-    _SEH2_TRY
-    {
-        MmProbeAndLockPages(Mdl, Mode, IoReadAccess);
-    }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-    {
-        Status = _SEH2_GetExceptionCode();
-    }
-    _SEH2_END;
-    if (NT_SUCCESS(Status))
-    {
-        Segment->Mdl = Mdl;
-        Segment->Length = Length;
-    }
-    else
-        IoFreeMdl(Mdl);
-    return Status;
-}
-
-/* Copies Want bytes starting at Position within the current segment into Dest.
- * Does not advance Position; the caller accounts consumed bytes itself. */
-static NTSTATUS
-AfdReadTransmitBytes(AFD_TRANSMIT *Transfer, PUCHAR Dest, ULONG Position, ULONG Want)
-{
-    AFD_TRANSMIT_SEGMENT *Segment = &Transfer->Segment[Transfer->Index];
-    ULONG Delta;
-    LARGE_INTEGER Offset;
-    SIZE_T ViewSize;
-    PVOID View = NULL;
-    NTSTATUS Status;
-
-    if (Segment->Mdl)
-    {
-        PUCHAR Address = MmGetSystemAddressForMdlSafe(Segment->Mdl, NormalPagePriority);
-        if (!Address)
-            return STATUS_INSUFFICIENT_RESOURCES;
-        RtlCopyMemory(Dest, Address + Position, Want);
-        return STATUS_SUCCESS;
-    }
-    Offset.QuadPart = Segment->Offset.QuadPart + Position;
-    Delta = Offset.LowPart & 0xffff;
-    Offset.QuadPart -= Delta;
-    ViewSize = (SIZE_T)Delta + Want;
-    Status = ZwMapViewOfSection(Segment->Section, ZwCurrentProcess(), &View, 0, 0,
-                                &Offset, &ViewSize, ViewUnmap, 0, PAGE_READONLY);
+    Status = ZwCreateEvent(&EventHandle, EVENT_ALL_ACCESS, &Attributes, NotificationEvent, FALSE);
     if (!NT_SUCCESS(Status))
+    {
+        ZwClose(FileHandle);
+        ExFreePoolWithTag(Buffer, TAG_AFD_TRANSMIT);
         return Status;
-    _SEH2_TRY
-    {
-        RtlCopyMemory(Dest, (PUCHAR)View + Delta, Want);
-    }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-    {
-        Status = _SEH2_GetExceptionCode();
-    }
-    _SEH2_END;
-    ZwUnmapViewOfSection(ZwCurrentProcess(), View);
-    return Status;
-}
-
-static NTSTATUS
-AfdReadTransmitChunk(AFD_TRANSMIT *Transfer, ULONG Want)
-{
-    if (!Transfer->Buffer)
-    {
-        Transfer->Buffer = ExAllocatePoolWithTag(PagedPool, Transfer->ChunkSize, TAG_AFD_DATA_BUFFER);
-        if (!Transfer->Buffer)
-            return STATUS_INSUFFICIENT_RESOURCES;
-    }
-    return AfdReadTransmitBytes(Transfer, Transfer->Buffer, Transfer->Position, Want);
-}
-
-static NTSTATUS NTAPI
-AfdTransmitDatagramComplete(PDEVICE_OBJECT Device, PIRP Irp, PVOID Context)
-{
-    AFD_TRANSMIT_DGRAM_IO *Io = Context;
-
-    UNREFERENCED_PARAMETER(Device);
-    Io->Status = Irp->IoStatus.Status;
-    Io->Information = Irp->IoStatus.Information;
-    KeSetEvent(&Io->Event, IO_NETWORK_INCREMENT, FALSE);
-    return STATUS_SUCCESS;
-}
-
-/* Sends one assembled datagram and waits for the transport to hand back the
- * request. Runs inside the transmit work item, so blocking here serializes
- * only this transfer. */
-static NTSTATUS
-AfdSendTransmitDatagram(PAFD_FCB Fcb, PTDI_CONNECTION_INFORMATION Target,
-                        PUCHAR Buffer, ULONG Length, ULONG *Sent)
-{
-    AFD_TRANSMIT_DGRAM_IO Io;
-    PIRP Irp = NULL;
-    NTSTATUS Status;
-
-    KeInitializeEvent(&Io.Event, NotificationEvent, FALSE);
-    Status = TdiSendDatagram(&Irp, Fcb->AddressFile.Object, (PCHAR)Buffer, Length,
-                             Target, AfdTransmitDatagramComplete, &Io);
-    if (Status != STATUS_PENDING)
-        return Status;
-    KeWaitForSingleObject(&Io.Event, Executive, KernelMode, FALSE, NULL);
-    if (!NT_SUCCESS(Io.Status))
-        return Io.Status;
-    *Sent += Io.Information;
-    return STATUS_SUCCESS;
-}
-
-/* Returns a socket whose transfer ended with TF_REUSE_SOCKET to the bound
- * state: the dead connection endpoint goes back to the transport, the
- * transfer windows are released and the connection state is reset, so the
- * socket can be handed to the establishing call (AcceptEx or ConnectEx)
- * again. Runs with the state lock held; the receive stream must already be
- * over and drained, which also guarantees no transport receive is in
- * flight. */
-static VOID
-AfdTransmitReuseTeardown(AFD_TRANSMIT *Transfer, PAFD_FCB Fcb)
-{
-    ASSERT(Fcb->TdiReceiveClosed);
-    ASSERT(!Fcb->ReceiveIrp.InFlightRequest);
-
-    Fcb->ReuseTransfer = NULL;
-    TdiDisassociateAddressFile(Fcb->Connection.Object);
-    ObDereferenceObject(Fcb->Connection.Object);
-    Fcb->Connection.Object = NULL;
-    ZwClose(Fcb->Connection.Handle);
-    Fcb->Connection.Handle = INVALID_HANDLE_VALUE;
-
-    ExFreePoolWithTag(Fcb->Recv.Window, TAG_AFD_DATA_BUFFER);
-    Fcb->Recv.Window = NULL;
-    Fcb->Recv.Content = 0;
-    Fcb->Recv.BytesUsed = 0;
-    Fcb->ReceiveWindowAllocationSize = 0;
-    ExFreePoolWithTag(Fcb->Send.Window, TAG_AFD_DATA_BUFFER);
-    Fcb->Send.Window = NULL;
-    Fcb->Send.Content = 0;
-    Fcb->Send.BytesUsed = 0;
-
-    if (Fcb->RemoteAddress)
-    {
-        ExFreePoolWithTag(Fcb->RemoteAddress, TAG_AFD_TRANSPORT_ADDRESS);
-        Fcb->RemoteAddress = NULL;
     }
 
-    Fcb->SendClosed = FALSE;
-    Fcb->TdiReceiveClosed = FALSE;
-    Fcb->ReceiveShutdown = FALSE;
-    Fcb->LastReceiveStatus = STATUS_SUCCESS;
-    Fcb->PollState = 0;
-    Fcb->SharedData.State = SOCKET_STATE_BOUND;
-}
-
-/* Completion condition of a TF_REUSE_SOCKET transfer: the remote end has
- * closed its side of the connection and every byte it sent before that has
- * been read. Both the receive-close indication and the application drain
- * can arrive in either order, so every state change that can finish the
- * wait calls here: the receive completion, the receive ioctl paths and the
- * transmit disconnect completion itself. Runs with the state lock held. */
-VOID
-AfdTransmitReuseCheck(PAFD_FCB Fcb)
-{
-    AFD_TRANSMIT *Transfer = Fcb->ReuseTransfer;
-    PIRP TransmitIrp;
-
-    if (!Transfer)
-        return;
-    if (Fcb->SharedData.State != SOCKET_STATE_CONNECTED)
-        return;
-    if (!Fcb->TdiReceiveClosed)
-        return;
-    if (Fcb->Recv.Content != Fcb->Recv.BytesUsed)
-        return;
-    Fcb->ReuseTransfer = NULL;
-    /* The transmit work item can still be unwinding on another processor
-     * when the disconnect completion satisfies the gate, so the teardown
-     * runs on its own item rather than reusing a busy one. */
-    IoQueueWorkItem(Transfer->ReuseWork, AfdTransmitReuseWorker, DelayedWorkQueue, Transfer);
-}
-
-
-/* Receive-side completion and application receive dispatch are transport
- * callback paths. The endpoint close involved in reuse teardown can itself
- * re-enter tcpip and complete transport requests, so it is deferred to this
- * worker; the transmit IRP is completed only after the endpoint is reusable.
- * The IRP keeps the file object alive for the whole wait, so the FCB memory
- * itself cannot go away here, but a close in flight can already have run the
- * endpoint down: in that case the reuse is pointless, nothing is reset, and
- * the transfer just reports the closure. */
-static VOID NTAPI
-AfdTransmitReuseWorker(PDEVICE_OBJECT Device, PVOID Context)
-{
-    AFD_TRANSMIT *Transfer = Context;
-    PAFD_FCB Fcb = Transfer->Fcb;
-    PIRP TransmitIrp = Transfer->Irp;
-    NTSTATUS Status = STATUS_FILE_CLOSED;
-
-    UNREFERENCED_PARAMETER(Device);
-    if (SocketAcquireStateLock(Fcb))
+    while (!Context->WriteLength || Done < Context->WriteLength)
     {
-        if (Fcb->SharedData.State == SOCKET_STATE_CONNECTED && Fcb->Connection.Object)
-        {
-            AfdTransmitReuseTeardown(Transfer, Fcb);
-            Status = STATUS_SUCCESS;
-        }
-        SocketStateUnlock(Fcb);
-    }
-    TransmitIrp->IoStatus.Status = Status;
-    TransmitIrp->IoStatus.Information = NT_SUCCESS(Status) ? Transfer->Sent : 0;
-    AfdFreeTransmit(Transfer);
-    IoCompleteRequest(TransmitIrp, IO_NETWORK_INCREMENT);
-}
+        Length = Context->PacketLength;
+        if (Context->WriteLength && Context->WriteLength - Done < Length)
+            Length = Context->WriteLength - Done;
 
-/* Fails a TF_REUSE_SOCKET transmit whose socket is being closed before the
- * receive side finished its graceful closure: the wait can never end once
- * the application handle is gone, so the transfer completes with the rest of
- * the endpoint teardown. Runs with the state lock held. */
-VOID
-AfdTransmitReuseAbort(PAFD_FCB Fcb)
-{
-    AFD_TRANSMIT *Transfer = Fcb->ReuseTransfer;
-    PIRP TransmitIrp;
-
-    if (!Transfer)
-        return;
-    Fcb->ReuseTransfer = NULL;
-    TransmitIrp = Transfer->Irp;
-    TransmitIrp->IoStatus.Status = STATUS_FILE_CLOSED;
-    TransmitIrp->IoStatus.Information = 0;
-    AfdFreeTransmit(Transfer);
-    IoCompleteRequest(TransmitIrp, IO_NETWORK_INCREMENT);
-}
-
-/* Completion of the transport disconnect that ends a stream transfer. The
- * transmit IRP spent the disconnect outside every queue, owned by this
- * request, so completing it here cannot lose it; the transfer itself is the
- * completion context and dies with the completion. With TF_REUSE_SOCKET the
- * completion instead waits for the graceful closure of the receive side and
- * the application drain, as documented, before the socket is reset. */
-static NTSTATUS NTAPI
-AfdTransmitDisconnectComplete(PDEVICE_OBJECT Device, PIRP Irp, PVOID Context)
-{
-    AFD_TRANSMIT *Transfer = Context;
-    PAFD_FCB Fcb = Transfer->Fcb;
-    PIRP TransmitIrp = Transfer->Irp;
-    NTSTATUS Status = Irp->IoStatus.Status;
-
-    UNREFERENCED_PARAMETER(Device);
-    if (NT_SUCCESS(Status) && (Transfer->DisconnectFlags & AFD_TP_REUSE))
-    {
-        if (SocketAcquireStateLock(Fcb))
-        {
-            ASSERT(Fcb->DisconnectIrp.InFlightRequest == Irp);
-            Fcb->DisconnectIrp.InFlightRequest = NULL;
-            ASSERT(!Fcb->ReuseTransfer);
-            Fcb->ReuseTransfer = Transfer;
-            AfdTransmitReuseCheck(Fcb);
-            if (Fcb->TdiRundownEvent) AfdSignalTdiRundown(Fcb);
-            SocketStateUnlock(Fcb);
-            return STATUS_SUCCESS;
-        }
-    }
-    else if (SocketAcquireStateLock(Fcb))
-    {
-        ASSERT(Fcb->DisconnectIrp.InFlightRequest == Irp);
-        Fcb->DisconnectIrp.InFlightRequest = NULL;
-        if (Fcb->TdiRundownEvent) AfdSignalTdiRundown(Fcb);
-        SocketStateUnlock(Fcb);
-    }
-    TransmitIrp->IoStatus.Status = Status;
-    TransmitIrp->IoStatus.Information = NT_SUCCESS(Status) ? Transfer->Sent : 0;
-    AfdFreeTransmit(Transfer);
-    IoCompleteRequest(TransmitIrp, IO_NETWORK_INCREMENT);
-    return STATUS_SUCCESS;
-}
-
-/* Starts the graceful send-side disconnect that ends a stream transfer, with
- * the state lock held and every byte already accepted by the transport. The
- * worker must not wait for the network here: the transport finishes the
- * disconnect from its own work items, which a blocked worker would starve.
- * The transmit IRP leaves the send queue instead and is completed by
- * AfdTransmitDisconnectComplete, so completion ordering still guarantees
- * that the send direction is closed by the time userspace sees it. */
-static NTSTATUS
-AfdTransmitDisconnectStart(AFD_TRANSMIT *Transfer, PAFD_FCB Fcb, PIRP Irp)
-{
-    LARGE_INTEGER Timeout;
-    NTSTATUS Status;
-    BOOLEAN AtHead, Cancelled;
-    KIRQL OldIrql;
-
-    /* Every byte is already with the transport, so this is the point of no
-     * return: userspace can no longer retract the transfer. */
-    IoAcquireCancelSpinLock(&OldIrql);
-    IoSetCancelRoutine(Irp, NULL);
-    Cancelled = Irp->Cancel;
-    IoReleaseCancelSpinLock(OldIrql);
-    if (Cancelled)
-        return STATUS_CANCELLED;
-    AtHead = Fcb->PendingIrpList[FUNCTION_SEND].Flink == &Irp->Tail.Overlay.ListEntry;
-    if (!IsListEmpty(&Irp->Tail.Overlay.ListEntry))
-    {
-        RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
-        InitializeListHead(&Irp->Tail.Overlay.ListEntry);
-    }
-    if (AtHead)
-        AfdAdvanceSendQueue(Fcb, 0);
-
-    Fcb->SendClosed = TRUE;
-    Fcb->PollState &= ~AFD_EVENT_SEND;
-
-    Timeout.QuadPart = -1000000LL;
-    Status = TdiDisconnect(&Fcb->DisconnectIrp.InFlightRequest, Fcb->Connection.Object,
-                           &Timeout, TDI_DISCONNECT_RELEASE,
-                           AfdTransmitDisconnectComplete, Transfer, NULL, NULL);
-    if (Status == STATUS_PENDING)
-        return STATUS_PENDING;
-
-    /* The request never reached the transport; hand the transmit back to the
-     * worker so it completes the IRP with this error. */
-    Fcb->DisconnectIrp.InFlightRequest = NULL;
-    return Status;
-}
-
-/* Length of the message that starts at the current position: every element up
- * to and including the next one carrying TP_ELEMENT_EOP, or the remaining
- * elements when none of them does. */
-static ULONG
-AfdTransmitMessageLength(AFD_TRANSMIT *Transfer, ULONG *Elements)
-{
-    ULONG i, Length = Transfer->Segment[Transfer->Index].Length - Transfer->Position;
-
-    *Elements = 1;
-    if (Transfer->Segment[Transfer->Index].Flags & AFD_TP_EOP)
-        return Length;
-    for (i = Transfer->Index + 1; i < Transfer->Count; ++i)
-    {
-        Length += Transfer->Segment[i].Length;
-        ++*Elements;
-        if (Transfer->Segment[i].Flags & AFD_TP_EOP)
-            break;
-    }
-    return Length;
-}
-
-/* Connectionless transmit loop: assembles one datagram per EOP-delimited
- * message and hands it to the transport in order. */
-static NTSTATUS
-AfdTransmitDatagrams(AFD_TRANSMIT *Transfer, PAFD_FCB Fcb)
-{
-    NTSTATUS Status = STATUS_SUCCESS;
-    ULONG MessageElements, MessageLength, Copied, Sent = 0;
-    PUCHAR Message = NULL;
-
-    while (Transfer->Index < Transfer->Count)
-    {
-        while (Transfer->Index < Transfer->Count &&
-               Transfer->Position == Transfer->Segment[Transfer->Index].Length)
-        {
-            ++Transfer->Index;
-            Transfer->Position = 0;
-        }
-        if (Transfer->Index == Transfer->Count)
-            break;
-        if (Transfer->Irp->Cancel || Fcb->CleanedUp)
-        {
-            Status = STATUS_CANCELLED;
-            break;
-        }
-        if (!NT_SUCCESS(Transfer->Status))
-        {
-            Status = Transfer->Status;
-            break;
-        }
-        MessageLength = AfdTransmitMessageLength(Transfer, &MessageElements);
-        if (!MessageLength)
-        {
-            Transfer->Position = Transfer->Segment[Transfer->Index].Length;
-            continue;
-        }
-        Message = ExAllocatePoolWithTag(NonPagedPool, MessageLength, TAG_AFD_DATA_BUFFER);
-        if (!Message)
-        {
-            Status = STATUS_INSUFFICIENT_RESOURCES;
-            break;
-        }
-        Copied = 0;
-        while (Copied < MessageLength && MessageElements)
-        {
-            ULONG Left = Transfer->Segment[Transfer->Index].Length - Transfer->Position;
-            ULONG Want = min(MessageLength - Copied, Left);
-
-            Status = AfdReadTransmitBytes(Transfer, Message + Copied, Transfer->Position, Want);
-            if (!NT_SUCCESS(Status))
-                break;
-            Copied += Want;
-            Transfer->Position += Want;
-            if (Transfer->Position == Transfer->Segment[Transfer->Index].Length)
-            {
-                ++Transfer->Index;
-                Transfer->Position = 0;
-                --MessageElements;
-            }
-        }
-        if (!NT_SUCCESS(Status))
-        {
-            ExFreePoolWithTag(Message, TAG_AFD_DATA_BUFFER);
-            break;
-        }
-        Status = AfdSendTransmitDatagram(Fcb, Transfer->TargetAddress, Message, MessageLength, &Sent);
-        ExFreePoolWithTag(Message, TAG_AFD_DATA_BUFFER);
-        if (!NT_SUCCESS(Status))
-            break;
-    }
-    Transfer->Sent = Sent;
-    return Status;
-}
-
-static VOID NTAPI
-AfdTransmitWorker(PDEVICE_OBJECT Device, PVOID Context)
-{
-    AFD_TRANSMIT *Transfer = Context;
-    PAFD_FCB Fcb = Transfer->Fcb;
-    PIRP Irp = Transfer->Irp;
-    KIRQL OldIrql;
-    ULONG Space, Bytes, Left;
-    NTSTATUS Status = STATUS_SUCCESS;
-    BOOLEAN AtHead;
-
-    UNREFERENCED_PARAMETER(Device);
-    if (Fcb->Flags & AFD_ENDPOINT_CONNECTIONLESS)
-    {
-        /* UDP gives no ordering guarantees across independent sends, so
-         * datagram transfers never wait on each other: every transfer sends
-         * its messages as soon as its work item runs. */
-        Status = AfdTransmitDatagrams(Transfer, Fcb);
-        SocketAcquireStateLock(Fcb);
-        goto Complete;
-    }
-    SocketAcquireStateLock(Fcb);
-    for (;;)
-    {
-        if (Irp->Cancel || Fcb->CleanedUp)
-            Status = STATUS_CANCELLED;
-        else if (!NT_SUCCESS(Transfer->Status))
-            Status = Transfer->Status;
-        else if (Fcb->SendClosed)
-            Status = STATUS_END_OF_FILE;
-        else if (Fcb->SharedData.State != SOCKET_STATE_CONNECTED)
-            Status = STATUS_INVALID_CONNECTION;
-        if (!NT_SUCCESS(Status))
-            break;
-        AtHead = Fcb->PendingIrpList[FUNCTION_SEND].Flink == &Irp->Tail.Overlay.ListEntry;
-        if (AtHead)
-        {
-            while (Transfer->Index < Transfer->Count &&
-                   Transfer->Position == Transfer->Segment[Transfer->Index].Length)
-            {
-                ++Transfer->Index;
-                Transfer->Position = 0;
-            }
-            if (Transfer->Index == Transfer->Count && (Transfer->WriteBehind || !Fcb->Send.BytesUsed))
-                break;
-        }
-        Space = Fcb->Send.BytesUsed < Fcb->Send.Size ? Fcb->Send.Size - Fcb->Send.BytesUsed : 0;
-        if (!AtHead || Transfer->Index == Transfer->Count || !Space)
-        {
-            IoAcquireCancelSpinLock(&OldIrql);
-            if (Irp->Cancel)
-            {
-                IoReleaseCancelSpinLock(OldIrql);
-                continue;
-            }
-            Transfer->Scheduled = FALSE;
-            IoReleaseCancelSpinLock(OldIrql);
-            SocketStateUnlock(Fcb);
-            return;
-        }
-        if (Transfer->Buffered == Transfer->Consumed)
-        {
-            Left = Transfer->Segment[Transfer->Index].Length - Transfer->Position;
-            Bytes = min(Transfer->ChunkSize, Left);
-            SocketStateUnlock(Fcb);
-            Status = AfdReadTransmitChunk(Transfer, Bytes);
-            SocketAcquireStateLock(Fcb);
-            Transfer->Buffered = Bytes;
-            Transfer->Consumed = 0;
-            continue;
-        }
-        Bytes = min(Space, Transfer->Buffered - Transfer->Consumed);
-        RtlCopyMemory(Fcb->Send.Window + Fcb->Send.BytesUsed, Transfer->Buffer + Transfer->Consumed, Bytes);
-        Fcb->Send.BytesUsed += Bytes;
-        Transfer->Consumed += Bytes;
-        Transfer->Position += Bytes;
-        Transfer->Sent += Bytes;
-        Status = AfdStartBufferedSend(Fcb);
-        if (!NT_SUCCESS(Status))
-            AfdFailSendQueue(Fcb, Status);
-        else
-            Status = STATUS_SUCCESS;
-    }
-
-    /* A disconnecting transfer takes the connection down once every byte
-     * reached the transport. The disconnect runs asynchronously: the worker
-     * returns without completing the transmit IRP, and the transport
-     * disconnect completion completes it, so no work item ever blocks in a
-     * network wait here. When a user disconnect already owns the connection
-     * shutdown, it covers the transmit's disconnect semantics by itself. */
-    if (NT_SUCCESS(Status) && (Transfer->DisconnectFlags & AFD_TP_DISCONNECT) &&
-        !Irp->Cancel && !Fcb->CleanedUp && Fcb->Connection.Object &&
-        !Fcb->DisconnectPending && !Fcb->DisconnectIrp.InFlightRequest)
-    {
-        Status = AfdTransmitDisconnectStart(Transfer, Fcb, Irp);
+        ZwClearEvent(EventHandle);
+        Status = LntReadFileAt(FileHandle, EventHandle, &Iosb, Buffer, Length, &Offset);
         if (Status == STATUS_PENDING)
         {
-            SocketStateUnlock(Fcb);
-            return;
+            ZwWaitForSingleObject(EventHandle, FALSE, NULL);
+            Status = Iosb.Status;
         }
+        if (Status == STATUS_END_OF_FILE)
+        {
+            Status = STATUS_SUCCESS;
+            break;
+        }
+        if (!NT_SUCCESS(Status))
+            break;
+        ASSERT(Iosb.Information <= Length);
+        if (!Iosb.Information)
+            break;
+
+        Status = AfdTransmitSend(Context, Buffer, (ULONG)Iosb.Information, Total);
+        if (!NT_SUCCESS(Status))
+            break;
+
+        Offset.QuadPart += Iosb.Information;
+        Done += (ULONG)Iosb.Information;
     }
 
-Complete:
-    IoAcquireCancelSpinLock(&OldIrql);
-    IoSetCancelRoutine(Irp, NULL);
-    if (Irp->Cancel)
-        Status = STATUS_CANCELLED;
-    IoReleaseCancelSpinLock(OldIrql);
-    AtHead = Fcb->PendingIrpList[FUNCTION_SEND].Flink == &Irp->Tail.Overlay.ListEntry;
-    if (!IsListEmpty(&Irp->Tail.Overlay.ListEntry))
-        RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
-    if (AtHead)
-        AfdAdvanceSendQueue(Fcb, 0);
-    SocketStateUnlock(Fcb);
+    ZwClose(EventHandle);
+    ZwClose(FileHandle);
+    ExFreePoolWithTag(Buffer, TAG_AFD_TRANSMIT);
+    return Status;
+}
+
+static
+VOID
+NTAPI
+AfdTransmitThread(PVOID Parameter)
+{
+    PAFD_TRANSMIT_CONTEXT Context = Parameter;
+    PIRP Irp = Context->Irp;
+    PFILE_OBJECT SocketObject = Context->SocketObject;
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG_PTR Total = 0, Information;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Context->References > 0);
+
+    if (Context->HeadLength)
+        Status = AfdTransmitSend(Context, Context->Head, Context->HeadLength, &Total);
+
+    if (NT_SUCCESS(Status) && Context->FileObject)
+        Status = AfdTransmitFileData(Context, &Total);
+
+    if (NT_SUCCESS(Status) && Context->TailLength)
+        Status = AfdTransmitSend(Context, Context->Tail, Context->TailLength, &Total);
+
+    if (NT_SUCCESS(Status) && (Context->Flags & AFD_TF_DISCONNECT))
+    {
+        Context->DisconnectInfo.DisconnectType = AFD_DISCONNECT_SEND;
+        Context->DisconnectInfo.Timeout.QuadPart = -1000000LL;
+        Status = AfdTransmitCall(Context, IOCTL_AFD_DISCONNECT, &Context->DisconnectInfo,
+                                 sizeof(Context->DisconnectInfo), &Information);
+    }
+
+    if (Context->Head)
+    {
+        ExFreePoolWithTag(Context->Head, TAG_AFD_TRANSMIT);
+        Context->Head = NULL;
+    }
+    if (Context->Tail)
+    {
+        ExFreePoolWithTag(Context->Tail, TAG_AFD_TRANSMIT);
+        Context->Tail = NULL;
+    }
+    if (Context->FileObject)
+    {
+        ObDereferenceObject(Context->FileObject);
+        Context->FileObject = NULL;
+    }
+
+    AfdStopTransmitCancel(Context);
+
     Irp->IoStatus.Status = Status;
-    Irp->IoStatus.Information = NT_SUCCESS(Status) ? Transfer->Sent : 0;
-    AfdFreeTransmit(Transfer);
+    Irp->IoStatus.Information = Total;
     IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
+
+    ObDereferenceObject(SocketObject);
+    AfdDereferenceTransmit(Context);
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+static
+NTSTATUS
+AfdCaptureTransmitBuffer(PIRP Irp, ULONGLONG Address, ULONG Length, PVOID *Captured)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+    PVOID Source = (PVOID)(ULONG_PTR)Address;
+    PVOID Buffer;
+
+    *Captured = NULL;
+    if (!Length)
+        return STATUS_SUCCESS;
+    if ((ULONGLONG)(ULONG_PTR)Address != Address)
+        return STATUS_INVALID_PARAMETER;
+
+    Buffer = ExAllocatePoolWithTag(PagedPool, Length, TAG_AFD_TRANSMIT);
+    if (!Buffer)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    _SEH2_TRY
+    {
+        if (Irp->RequestorMode != KernelMode)
+            ProbeForRead(Source, Length, sizeof(UCHAR));
+        RtlCopyMemory(Buffer, Source, Length);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Buffer, TAG_AFD_TRANSMIT);
+        return Status;
+    }
+
+    *Captured = Buffer;
+    return STATUS_SUCCESS;
+}
+
+static
+VOID
+AfdReleaseTransmitCapture(PAFD_TRANSMIT_CONTEXT Context)
+{
+    if (Context->Head)
+        ExFreePoolWithTag(Context->Head, TAG_AFD_TRANSMIT);
+    if (Context->Tail)
+        ExFreePoolWithTag(Context->Tail, TAG_AFD_TRANSMIT);
+    if (Context->FileObject)
+        ObDereferenceObject(Context->FileObject);
+    Context->Head = NULL;
+    Context->Tail = NULL;
+    Context->FileObject = NULL;
 }
 
 NTSTATUS
-AfdTransmitPackets(PDEVICE_OBJECT Device, PIRP Irp, PIO_STACK_LOCATION Stack)
+NTAPI
+AfdTransmitFile(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
-    PAFD_FCB Fcb = Stack->FileObject->FsContext;
-    AFD_TPACKETS_INFO Info;
-    AFD_TP_ELEMENT Element;
-    AFD_TRANSMIT *Transfer = NULL;
-    AFD_TRANSMIT_SEGMENT *Segment;
-    PVOID Input = Stack->Parameters.DeviceIoControl.Type3InputBuffer;
-    ULONG InputLength = Stack->Parameters.DeviceIoControl.InputBufferLength;
-    ULONG i, Total = 0;
-    SIZE_T Size;
-    KIRQL OldIrql;
-    NTSTATUS Status = STATUS_SUCCESS;
-#ifdef _WIN64
-    BOOLEAN Wow64 = AfdIs32bitIoctl(Irp);
-#endif
+    PFILE_OBJECT FileObject = IrpSp->FileObject;
+    PAFD_FCB FCB = FileObject->FsContext;
+    PAFD_TRANSMIT_FILE_INFO Info = Irp->AssociatedIrp.SystemBuffer;
+    PAFD_TRANSMIT_CONTEXT Context;
+    HANDLE ThreadHandle;
+    NTSTATUS Status;
 
-    if (!Fcb)
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    if (!SocketAcquireStateLock(FCB))
         return LostSocket(Irp);
-    _SEH2_TRY
+
+    if (IrpSp->Parameters.DeviceIoControl.InputBufferLength < sizeof(*Info) || !Info)
+        return UnlockAndMaybeComplete(FCB, STATUS_INVALID_PARAMETER, Irp, 0);
+
+    if (FCB->CleanedUp)
+        return UnlockAndMaybeComplete(FCB, STATUS_FILE_CLOSED, Irp, 0);
+
+    if ((FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) || FCB->SharedData.State != SOCKET_STATE_CONNECTED)
+        return UnlockAndMaybeComplete(FCB, STATUS_INVALID_CONNECTION, Irp, 0);
+
+    ASSERT(FCB->Mutex.OwnerThread == KeGetCurrentThread());
+    if (FCB->SendClosed)
+        return UnlockAndMaybeComplete(FCB, STATUS_INVALID_DEVICE_STATE, Irp, 0);
+
+    SocketStateUnlock(FCB);
+
+    if ((ULONGLONG)(ULONG_PTR)Info->FileHandle != Info->FileHandle)
     {
-#ifdef _WIN64
-        if (Wow64)
+        Irp->IoStatus.Status = STATUS_INVALID_HANDLE;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_INVALID_HANDLE;
+    }
+
+    Context = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*Context), TAG_AFD_TRANSMIT);
+    if (!Context)
+    {
+        Irp->IoStatus.Status = STATUS_INSUFFICIENT_RESOURCES;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    KeInitializeSpinLock(&Context->Lock);
+    KeInitializeEvent(&Context->SendDone, NotificationEvent, FALSE);
+    Context->Irp = Irp;
+    Context->SocketObject = FileObject;
+    Context->DeviceObject = IoGetRelatedDeviceObject(FileObject);
+    Context->Offset = Info->Offset;
+    Context->WriteLength = Info->WriteLength;
+    Context->PacketLength = Info->SendPacketLength ? Info->SendPacketLength : AFD_TRANSMIT_PACKET_LENGTH;
+    if (Context->PacketLength > AFD_TRANSMIT_PACKET_LENGTH)
+        Context->PacketLength = AFD_TRANSMIT_PACKET_LENGTH;
+    Context->Flags = Info->Flags;
+    Context->HeadLength = Info->HeadLength;
+    Context->TailLength = Info->TailLength;
+
+    Status = AfdCaptureTransmitBuffer(Irp, Info->Head, Info->HeadLength, &Context->Head);
+    if (NT_SUCCESS(Status))
+        Status = AfdCaptureTransmitBuffer(Irp, Info->Tail, Info->TailLength, &Context->Tail);
+    if (NT_SUCCESS(Status) && Info->FileHandle)
+    {
+        Status = ObReferenceObjectByHandle((HANDLE)(ULONG_PTR)Info->FileHandle, FILE_READ_DATA, *IoFileObjectType,
+                                           Irp->RequestorMode, (PVOID *)&Context->FileObject, NULL);
+    }
+    if (NT_SUCCESS(Status) && Context->FileObject)
+    {
+        LARGE_INTEGER FileSize;
+
+        if (NT_SUCCESS(FsRtlGetFileSize(Context->FileObject, &FileSize)))
         {
-            struct { ULONG Array, Count, Size, Flags; } Info32;
-            if (InputLength < sizeof(Info32)) ExRaiseStatus(STATUS_INVALID_PARAMETER);
-            if (Irp->RequestorMode != KernelMode) ProbeForRead(Input, sizeof(Info32), sizeof(ULONG));
-            RtlCopyMemory(&Info32, Input, sizeof(Info32));
-            Info.ElementArray = ULongToPtr(Info32.Array);
-            Info.ElementCount = Info32.Count;
-            Info.SendSize = Info32.Size;
-            Info.Flags = Info32.Flags;
+            if (Context->Offset.QuadPart < 0 || Context->Offset.QuadPart > FileSize.QuadPart)
+                Status = STATUS_INVALID_PARAMETER;
+            else if (Context->WriteLength && FileSize.QuadPart - Context->Offset.QuadPart < Context->WriteLength)
+                Status = STATUS_END_OF_FILE;
+        }
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        AfdReleaseTransmitCapture(Context);
+        ExFreePoolWithTag(Context, TAG_AFD_TRANSMIT);
+        Irp->IoStatus.Status = Status;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return Status;
+    }
+
+    ObReferenceObject(FileObject);
+    Context->References = 2;
+    Irp->Tail.Overlay.DriverContext[0] = Context;
+    IoMarkIrpPending(Irp);
+    IoSetCancelRoutine(Irp, AfdCancelTransmit);
+    if (Irp->Cancel && IoSetCancelRoutine(Irp, NULL))
+    {
+        Context->Cancelled = TRUE;
+        AfdDereferenceTransmit(Context);
+    }
+
+    Status = PsCreateSystemThread(&ThreadHandle, THREAD_ALL_ACCESS, NULL, NULL, NULL, AfdTransmitThread, Context);
+    if (NT_SUCCESS(Status))
+    {
+        ZwClose(ThreadHandle);
+        return STATUS_PENDING;
+    }
+
+    AfdReleaseTransmitCapture(Context);
+    AfdStopTransmitCancel(Context);
+    Irp->IoStatus.Status = Status;
+    Irp->IoStatus.Information = 0;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    ObDereferenceObject(FileObject);
+    AfdDereferenceTransmit(Context);
+    return STATUS_PENDING;
+}
+
+/*
+ * TransmitPackets: an ordered array of memory and file elements. Streams send
+ * the elements in order; datagram sockets join the elements of one message
+ * (up to TP_ELEMENT_EOP) into a single datagram.
+ */
+
+#define AFD_TRANSMIT_MAX_ELEMENTS 256
+
+static
+VOID
+AfdReleaseTransmitPackets(PAFD_TRANSMIT_CONTEXT Context)
+{
+    ULONG i;
+
+    if (!Context->Elements)
+        return;
+
+    for (i = 0; i < Context->ElementCount; i++)
+    {
+        if (Context->Elements[i].CapturedBuffer)
+        {
+            ExFreePoolWithTag(Context->Elements[i].CapturedBuffer, TAG_AFD_TRANSMIT);
+            Context->Elements[i].CapturedBuffer = NULL;
+        }
+        if (Context->Elements[i].FileObject)
+        {
+            ObDereferenceObject(Context->Elements[i].FileObject);
+            Context->Elements[i].FileObject = NULL;
+        }
+    }
+    ExFreePoolWithTag(Context->Elements, TAG_AFD_TRANSMIT);
+    Context->Elements = NULL;
+}
+
+/* Read one file element and send its contents; mirrors AfdTransmitFileData. */
+static
+NTSTATUS
+AfdTransmitPktFileData(PAFD_TRANSMIT_CONTEXT Context, PAFD_TRANSMIT_PKT_ELEMENT Element, PULONG_PTR Total)
+{
+    OBJECT_ATTRIBUTES Attributes;
+    LARGE_INTEGER Offset = Element->FileOffset;
+    IO_STATUS_BLOCK Iosb;
+    HANDLE FileHandle, EventHandle;
+    ULONG Done = 0, Length;
+    NTSTATUS Status;
+    PVOID Buffer;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Element->FileObject != NULL);
+
+    Buffer = ExAllocatePoolWithTag(PagedPool, Context->PacketLength, TAG_AFD_TRANSMIT);
+    if (!Buffer)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    Status = ObOpenObjectByPointer(Element->FileObject, OBJ_KERNEL_HANDLE, NULL, GENERIC_READ,
+                                   *IoFileObjectType, KernelMode, &FileHandle);
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Buffer, TAG_AFD_TRANSMIT);
+        return Status;
+    }
+
+    InitializeObjectAttributes(&Attributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwCreateEvent(&EventHandle, EVENT_ALL_ACCESS, &Attributes, NotificationEvent, FALSE);
+    if (!NT_SUCCESS(Status))
+    {
+        ZwClose(FileHandle);
+        ExFreePoolWithTag(Buffer, TAG_AFD_TRANSMIT);
+        return Status;
+    }
+
+    while (!Element->Length || Done < Element->Length)
+    {
+        Length = Context->PacketLength;
+        if (Element->Length && Element->Length - Done < Length)
+            Length = Element->Length - Done;
+
+        ZwClearEvent(EventHandle);
+        Status = LntReadFileAt(FileHandle, EventHandle, &Iosb, Buffer, Length, &Offset);
+        if (Status == STATUS_PENDING)
+        {
+            ZwWaitForSingleObject(EventHandle, FALSE, NULL);
+            Status = Iosb.Status;
+        }
+        if (Status == STATUS_END_OF_FILE)
+        {
+            Status = STATUS_SUCCESS;
+            break;
+        }
+        if (!NT_SUCCESS(Status))
+            break;
+        ASSERT(Iosb.Information <= Length);
+        if (!Iosb.Information)
+            break;
+
+        Status = AfdTransmitSend(Context, Buffer, (ULONG)Iosb.Information, Total);
+        if (!NT_SUCCESS(Status))
+            break;
+
+        Offset.QuadPart += Iosb.Information;
+        Done += (ULONG)Iosb.Information;
+    }
+
+    ZwClose(EventHandle);
+    ZwClose(FileHandle);
+    ExFreePoolWithTag(Buffer, TAG_AFD_TRANSMIT);
+    return Status;
+}
+
+/* Read a file element into a message assembly buffer at the given position; datagram path. */
+static
+NTSTATUS
+AfdTransmitPktFileIntoBuffer(PAFD_TRANSMIT_CONTEXT Context, PAFD_TRANSMIT_PKT_ELEMENT Element,
+                             PVOID Buffer, ULONG Capacity, PULONG Position)
+{
+    OBJECT_ATTRIBUTES Attributes;
+    LARGE_INTEGER Offset = Element->FileOffset;
+    IO_STATUS_BLOCK Iosb;
+    HANDLE FileHandle, EventHandle;
+    ULONG Done = 0, Length;
+    NTSTATUS Status;
+
+    ASSERT(Element->FileObject != NULL);
+
+    Status = ObOpenObjectByPointer(Element->FileObject, OBJ_KERNEL_HANDLE, NULL, GENERIC_READ,
+                                   *IoFileObjectType, KernelMode, &FileHandle);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    InitializeObjectAttributes(&Attributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwCreateEvent(&EventHandle, EVENT_ALL_ACCESS, &Attributes, NotificationEvent, FALSE);
+    if (!NT_SUCCESS(Status))
+    {
+        ZwClose(FileHandle);
+        return Status;
+    }
+
+    while (!Element->Length || Done < Element->Length)
+    {
+        if (*Position >= Capacity)
+        {
+            Status = STATUS_BUFFER_TOO_SMALL;
+            break;
+        }
+
+        Length = Capacity - *Position;
+        if (Element->Length && Element->Length - Done < Length)
+            Length = Element->Length - Done;
+
+        ZwClearEvent(EventHandle);
+        Status = LntReadFileAt(FileHandle, EventHandle, &Iosb,
+                               (PUCHAR)Buffer + *Position, Length, &Offset);
+        if (Status == STATUS_PENDING)
+        {
+            ZwWaitForSingleObject(EventHandle, FALSE, NULL);
+            Status = Iosb.Status;
+        }
+        if (Status == STATUS_END_OF_FILE)
+        {
+            Status = STATUS_SUCCESS;
+            break;
+        }
+        if (!NT_SUCCESS(Status))
+            break;
+        if (!Iosb.Information)
+            break;
+
+        *Position += (ULONG)Iosb.Information;
+        Offset.QuadPart += Iosb.Information;
+        Done += (ULONG)Iosb.Information;
+    }
+
+    ZwClose(EventHandle);
+    ZwClose(FileHandle);
+    return Status;
+}
+
+static
+VOID
+NTAPI
+AfdTransmitPacketsThread(PVOID Parameter)
+{
+    PAFD_TRANSMIT_CONTEXT Context = Parameter;
+    PIRP Irp = Context->Irp;
+    PFILE_OBJECT SocketObject = Context->SocketObject;
+    PAFD_FCB FCB = SocketObject->FsContext;
+    BOOLEAN Connectionless = (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) != 0;
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG_PTR Total = 0, Information;
+    PVOID Message = NULL;
+    ULONG MessageLength = 0, i;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Context->References > 0);
+
+    if (Connectionless)
+    {
+        /* One message assembly buffer reused for every datagram of the request. */
+        Message = ExAllocatePoolWithTag(PagedPool, AFD_TRANSMIT_PACKET_LENGTH, TAG_AFD_TRANSMIT);
+        if (!Message)
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    for (i = 0; NT_SUCCESS(Status) && i < Context->ElementCount; i++)
+    {
+        PAFD_TRANSMIT_PKT_ELEMENT Element = &Context->Elements[i];
+
+        if (!Connectionless)
+        {
+            if (Element->Flags & AFD_TP_ELEMENT_MEMORY)
+                Status = AfdTransmitSend(Context, Element->CapturedBuffer, Element->Length, &Total);
+            else
+                Status = AfdTransmitPktFileData(Context, Element, &Total);
+            continue;
+        }
+
+        /* Datagram: join the element into the current message. */
+        if (Element->Flags & AFD_TP_ELEMENT_MEMORY)
+        {
+            if (Element->Length > AFD_TRANSMIT_PACKET_LENGTH - MessageLength)
+            {
+                Status = STATUS_BUFFER_TOO_SMALL;
+                break;
+            }
+            RtlCopyMemory((PUCHAR)Message + MessageLength, Element->CapturedBuffer, Element->Length);
+            MessageLength += Element->Length;
         }
         else
-#endif
         {
-            if (InputLength < sizeof(Info)) ExRaiseStatus(STATUS_INVALID_PARAMETER);
-            if (Irp->RequestorMode != KernelMode) ProbeForRead(Input, sizeof(Info), TYPE_ALIGNMENT(AFD_TPACKETS_INFO));
-            RtlCopyMemory(&Info, Input, sizeof(Info));
+            Status = AfdTransmitPktFileIntoBuffer(Context, Element, Message,
+                                                  AFD_TRANSMIT_PACKET_LENGTH, &MessageLength);
+            if (!NT_SUCCESS(Status))
+                break;
         }
-        if (Info.ElementCount > (MAXULONG - FIELD_OFFSET(AFD_TRANSMIT, Segment)) / sizeof(*Segment) ||
-            Info.ElementCount > MAXULONG / sizeof(Element) ||
-            (Info.Flags & ~(AFD_TP_DISCONNECT | AFD_TP_REUSE | AFD_TP_WRITE_BEHIND | AFD_TP_SYSTEM | AFD_TP_APC)) ||
-            ((Info.Flags & AFD_TP_REUSE) && !(Info.Flags & AFD_TP_DISCONNECT)) ||
-            ((Info.Flags & AFD_TP_WRITE_BEHIND) && (Info.Flags & AFD_TP_DISCONNECT)))
-            ExRaiseStatus(STATUS_INVALID_PARAMETER);
-        /* TF_USE_SYSTEM_THREAD and TF_USE_KERNEL_APC only name the thread the
-         * provider prefers for long transfers; every worker-driven transfer
-         * already satisfies them, so they change nothing here. */
-        if (Irp->RequestorMode != KernelMode && Info.ElementCount)
-            ProbeForRead(Info.ElementArray, (SIZE_T)Info.ElementCount * sizeof(Element), sizeof(ULONG));
-        Size = FIELD_OFFSET(AFD_TRANSMIT, Segment) + (SIZE_T)Info.ElementCount * sizeof(*Segment);
-        Transfer = ExAllocatePoolWithQuotaTag(NonPagedPoolNx | POOL_QUOTA_FAIL_INSTEAD_OF_RAISE,
-                                               Size, TAG_AFD_DATA_BUFFER);
-        if (!Transfer)
-            ExRaiseStatus(STATUS_INSUFFICIENT_RESOURCES);
-        RtlZeroMemory(Transfer, Size);
-        Transfer->Fcb = Fcb;
-        Transfer->Irp = Irp;
-        Transfer->Count = Info.ElementCount;
-        Transfer->WriteBehind = !!(Info.Flags & AFD_TP_WRITE_BEHIND);
-        Transfer->DisconnectFlags = Info.Flags & (AFD_TP_DISCONNECT | AFD_TP_REUSE);
-        Transfer->ChunkSize = Info.SendSize ? min(Info.SendSize, AFD_TP_CHUNK) : AFD_TP_CHUNK;
-        for (i = 0; i < Info.ElementCount; ++i)
+
+        if ((Element->Flags & AFD_TP_ELEMENT_EOP) || i == Context->ElementCount - 1)
         {
-            RtlCopyMemory(&Element, (AFD_TP_ELEMENT *)Info.ElementArray + i, sizeof(Element));
-            Segment = &Transfer->Segment[i];
-            if (Element.Flags & ~(AFD_TP_MEMORY | AFD_TP_FILE | AFD_TP_EOP) ||
-                Element.Length > AFD_TP_MAX_LENGTH - Total)
-                ExRaiseStatus(STATUS_INVALID_PARAMETER);
-            Segment->Flags = Element.Flags;
-            switch (Element.Flags & ~AFD_TP_EOP)
+            if (MessageLength)
             {
-                case AFD_TP_MEMORY:
-#ifdef _WIN64
-                    if (Wow64) Element.Buffer = ULongToPtr(PtrToUlong(Element.Buffer));
-#endif
-                    Status = AfdCaptureTransmitMemory(Segment, Element.Buffer, Element.Length, Irp->RequestorMode);
+                Status = AfdTransmitSend(Context, Message, MessageLength, &Total);
+                if (!NT_SUCCESS(Status))
                     break;
-                case AFD_TP_FILE:
-#ifdef _WIN64
-                    if (Wow64) Element.File = LongToHandle(HandleToLong(Element.File));
-#endif
-                    Status = AfdCaptureTransmitFile(Segment, Element.File, Element.Offset.QuadPart,
-                                                    Element.Length, Irp->RequestorMode);
-                    break;
-                default:
-                    Status = STATUS_INVALID_PARAMETER;
             }
-            if (!NT_SUCCESS(Status)) break;
-            if (Segment->Length > AFD_TP_MAX_LENGTH - Total) ExRaiseStatus(STATUS_INVALID_PARAMETER);
-            Total += Segment->Length;
+            MessageLength = 0;
         }
+    }
+
+    if (Message)
+        ExFreePoolWithTag(Message, TAG_AFD_TRANSMIT);
+
+    if (NT_SUCCESS(Status) && (Context->Flags & AFD_TF_DISCONNECT))
+    {
+        Context->DisconnectInfo.DisconnectType = AFD_DISCONNECT_SEND;
+        Context->DisconnectInfo.Timeout.QuadPart = -1000000LL;
+        Status = AfdTransmitCall(Context, IOCTL_AFD_DISCONNECT, &Context->DisconnectInfo,
+                                 sizeof(Context->DisconnectInfo), &Information);
+    }
+
+    AfdReleaseTransmitPackets(Context);
+
+    AfdStopTransmitCancel(Context);
+
+    Irp->IoStatus.Status = Status;
+    Irp->IoStatus.Information = Total;
+    IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
+
+    ObDereferenceObject(SocketObject);
+    AfdDereferenceTransmit(Context);
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+static
+NTSTATUS
+AfdCapturePacketOffset(PAFD_TRANSMIT_PKT_ELEMENT Element)
+{
+    FILE_POSITION_INFORMATION Position;
+    IO_STATUS_BLOCK Iosb;
+    HANDLE FileHandle = NULL;
+    NTSTATUS Status;
+
+    if (Element->FileOffset.QuadPart < 0)
+        return STATUS_INVALID_PARAMETER;
+    if (Element->FileOffset.QuadPart != 0 || !(Element->FileObject->Flags & FO_SYNCHRONOUS_IO))
+        return STATUS_SUCCESS;
+
+    Status = ObOpenObjectByPointer(Element->FileObject, OBJ_KERNEL_HANDLE, NULL, FILE_READ_DATA,
+                                   *IoFileObjectType, KernelMode, &FileHandle);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = ZwQueryInformationFile(FileHandle, &Iosb, &Position, sizeof(Position), FilePositionInformation);
+    ZwClose(FileHandle);
+    if (Status == STATUS_ALERTED || Status == STATUS_USER_APC)
+        return STATUS_CANCELLED;
+    if (Status == STATUS_SUCCESS)
+        Element->FileOffset = Position.CurrentByteOffset;
+    return Status;
+}
+
+NTSTATUS
+NTAPI
+AfdTransmitPackets(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
+{
+    PFILE_OBJECT FileObject = IrpSp->FileObject;
+    PAFD_FCB FCB = FileObject->FsContext;
+    PAFD_TRANSMIT_PACKETS_INFO Info = Irp->AssociatedIrp.SystemBuffer;
+    PAFD_TRANSMIT_PACKET_ELEMENT_INFO UserElements;
+    PAFD_TRANSMIT_CONTEXT Context;
+    HANDLE ThreadHandle;
+    NTSTATUS Status;
+    BOOLEAN Connectionless;
+    ULONG i;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    if (!SocketAcquireStateLock(FCB))
+        return LostSocket(Irp);
+
+    if (IrpSp->Parameters.DeviceIoControl.InputBufferLength < sizeof(*Info) || !Info)
+        return UnlockAndMaybeComplete(FCB, STATUS_INVALID_PARAMETER, Irp, 0);
+
+    if (FCB->CleanedUp)
+        return UnlockAndMaybeComplete(FCB, STATUS_FILE_CLOSED, Irp, 0);
+
+    Connectionless = (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) != 0;
+    if (!Connectionless && FCB->SharedData.State != SOCKET_STATE_CONNECTED)
+        return UnlockAndMaybeComplete(FCB, STATUS_INVALID_CONNECTION, Irp, 0);
+
+    if (!Info->ElementCount || Info->ElementCount > AFD_TRANSMIT_MAX_ELEMENTS || !Info->Elements)
+        return UnlockAndMaybeComplete(FCB, STATUS_INVALID_PARAMETER, Irp, 0);
+
+    SocketStateUnlock(FCB);
+
+    Context = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*Context), TAG_AFD_TRANSMIT);
+    if (!Context)
+    {
+        Irp->IoStatus.Status = STATUS_INSUFFICIENT_RESOURCES;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    Context->ElementCount = Info->ElementCount;
+    Context->Elements = ExAllocatePoolZero(NonPagedPoolNx, Info->ElementCount * sizeof(*Context->Elements),
+                                           TAG_AFD_TRANSMIT);
+    if (!Context->Elements)
+    {
+        ExFreePoolWithTag(Context, TAG_AFD_TRANSMIT);
+        Irp->IoStatus.Status = STATUS_INSUFFICIENT_RESOURCES;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    /* Capture the canonical element array msafd prepared into a kernel copy first:
+     * probing alone does not protect the reads below from concurrent unmapping. */
+    UserElements = ExAllocatePoolWithTag(PagedPool, Info->ElementCount * sizeof(*UserElements), TAG_AFD_TRANSMIT);
+    if (!UserElements)
+    {
+        AfdReleaseTransmitPackets(Context);
+        ExFreePoolWithTag(Context, TAG_AFD_TRANSMIT);
+        Irp->IoStatus.Status = STATUS_INSUFFICIENT_RESOURCES;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    Status = STATUS_SUCCESS;
+    _SEH2_TRY
+    {
+        if (Irp->RequestorMode != KernelMode)
+            ProbeForRead((PVOID)(ULONG_PTR)Info->Elements, Info->ElementCount * sizeof(*UserElements), sizeof(UCHAR));
+        RtlCopyMemory(UserElements, (PVOID)(ULONG_PTR)Info->Elements, Info->ElementCount * sizeof(*UserElements));
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
         Status = _SEH2_GetExceptionCode();
     }
     _SEH2_END;
+
+    if (NT_SUCCESS(Status))
+    {
+        for (i = 0; i < Info->ElementCount; i++)
+        {
+            Context->Elements[i].Flags = UserElements[i].Flags;
+            Context->Elements[i].Length = UserElements[i].Length;
+            Context->Elements[i].FileOffset = UserElements[i].FileOffset;
+        }
+    }
+
+    if (NT_SUCCESS(Status))
+    {
+        for (i = 0; i < Info->ElementCount && NT_SUCCESS(Status); i++)
+        {
+            PAFD_TRANSMIT_PKT_ELEMENT Element = &Context->Elements[i];
+            ULONGLONG Address = UserElements[i].Address;
+
+            if ((Element->Flags & (AFD_TP_ELEMENT_MEMORY | AFD_TP_ELEMENT_FILE)) == AFD_TP_ELEMENT_MEMORY)
+            {
+                Status = AfdCaptureTransmitBuffer(Irp, Address, Element->Length, &Element->CapturedBuffer);
+            }
+            else if ((Element->Flags & (AFD_TP_ELEMENT_MEMORY | AFD_TP_ELEMENT_FILE)) == AFD_TP_ELEMENT_FILE)
+            {
+                if ((ULONGLONG)(ULONG_PTR)Address != Address)
+                    Status = STATUS_INVALID_HANDLE;
+                else if (!Address)
+                    Status = STATUS_INVALID_PARAMETER;
+                else
+                    Status = ObReferenceObjectByHandle((HANDLE)(ULONG_PTR)Address, FILE_READ_DATA, *IoFileObjectType,
+                                                       Irp->RequestorMode, (PVOID *)&Element->FileObject, NULL);
+                if (NT_SUCCESS(Status))
+                {
+                    if (Element->FileObject == FileObject)
+                        Status = STATUS_INVALID_PARAMETER;
+                    else
+                        Status = AfdCapturePacketOffset(Element);
+                }
+                if (NT_SUCCESS(Status))
+                {
+                    LARGE_INTEGER FileSize;
+
+                    if (NT_SUCCESS(FsRtlGetFileSize(Element->FileObject, &FileSize)))
+                    {
+                        if (Element->FileOffset.QuadPart > FileSize.QuadPart)
+                            Status = STATUS_INVALID_PARAMETER;
+                        else if (Element->Length && FileSize.QuadPart - Element->FileOffset.QuadPart < Element->Length)
+                            Status = STATUS_END_OF_FILE;
+                    }
+                }
+            }
+            else
+            {
+                Status = STATUS_INVALID_PARAMETER;
+            }
+        }
+    }
+
+    ExFreePoolWithTag(UserElements, TAG_AFD_TRANSMIT);
+
     if (!NT_SUCCESS(Status))
-        goto Fail;
-    Transfer->Work = IoAllocateWorkItem(Device);
-    Transfer->ReuseWork = IoAllocateWorkItem(Device);
-    if (!Transfer->Work || !Transfer->ReuseWork)
     {
-        Status = STATUS_INSUFFICIENT_RESOURCES;
-        goto Fail;
+        AfdReleaseTransmitPackets(Context);
+        ExFreePoolWithTag(Context, TAG_AFD_TRANSMIT);
+        Irp->IoStatus.Status = Status;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return Status;
     }
-    if (!SocketAcquireStateLock(Fcb))
-    {
-        Status = STATUS_FILE_CLOSED;
-        goto Fail;
-    }
-    if (Fcb->CleanedUp || Fcb->SendClosed)
-    {
-        SocketStateUnlock(Fcb);
-        Status = STATUS_INVALID_CONNECTION;
-        goto Fail;
-    }
-    if (Fcb->Flags & AFD_ENDPOINT_CONNECTIONLESS)
-    {
-        /* Datagram sockets transmit through their default destination: the
-         * socket has to be bound and connected, and disconnecting one is not
-         * meaningful. */
-        if (Info.Flags & AFD_TP_DISCONNECT)
-        {
-            SocketStateUnlock(Fcb);
-            Status = STATUS_INVALID_PARAMETER;
-            goto Fail;
-        }
-        if (!Fcb->RemoteAddress || Fcb->SharedData.State != SOCKET_STATE_BOUND)
-        {
-            SocketStateUnlock(Fcb);
-            Status = STATUS_INVALID_CONNECTION;
-            goto Fail;
-        }
-        Status = TdiBuildConnectionInfo(&Transfer->TargetAddress, Fcb->RemoteAddress);
-        if (!NT_SUCCESS(Status))
-        {
-            SocketStateUnlock(Fcb);
-            goto Fail;
-        }
-    }
-    else if (Fcb->SharedData.State != SOCKET_STATE_CONNECTED)
-    {
-        SocketStateUnlock(Fcb);
-        Status = STATUS_INVALID_CONNECTION;
-        goto Fail;
-    }
-    if (Fcb->PollState & (AFD_EVENT_CLOSE | AFD_EVENT_ABORT))
-    {
-        Status = Fcb->PollStatus[FD_CLOSE_BIT];
-        SocketStateUnlock(Fcb);
-        if (NT_SUCCESS(Status))
-            Status = STATUS_CONNECTION_RESET;
-        goto Fail;
-    }
-    Irp->Tail.Overlay.DriverContext[0] = Transfer;
+
+    KeInitializeSpinLock(&Context->Lock);
+    KeInitializeEvent(&Context->SendDone, NotificationEvent, FALSE);
+    Context->Irp = Irp;
+    Context->SocketObject = FileObject;
+    Context->DeviceObject = IoGetRelatedDeviceObject(FileObject);
+    Context->PacketLength = Info->SendPacketLength ? Info->SendPacketLength : AFD_TRANSMIT_PACKET_LENGTH;
+    if (Context->PacketLength > AFD_TRANSMIT_PACKET_LENGTH)
+        Context->PacketLength = AFD_TRANSMIT_PACKET_LENGTH;
+    Context->Flags = Info->Flags;
+
+    ObReferenceObject(FileObject);
+    Context->References = 2;
+    Irp->Tail.Overlay.DriverContext[0] = Context;
     IoMarkIrpPending(Irp);
-    InsertTailList(&Fcb->PendingIrpList[FUNCTION_SEND], &Irp->Tail.Overlay.ListEntry);
-    Fcb->PollState &= ~AFD_EVENT_SEND;
-    IoAcquireCancelSpinLock(&OldIrql);
-    if (!Irp->Cancel)
-        IoSetCancelRoutine(Irp, AfdCancelTransmit);
-    AfdScheduleTransmit(Transfer);
-    IoReleaseCancelSpinLock(OldIrql);
-    SocketStateUnlock(Fcb);
-    return STATUS_PENDING;
-Fail:
-    if (Transfer) AfdFreeTransmit(Transfer);
+    IoSetCancelRoutine(Irp, AfdCancelTransmit);
+    if (Irp->Cancel && IoSetCancelRoutine(Irp, NULL))
+    {
+        Context->Cancelled = TRUE;
+        AfdDereferenceTransmit(Context);
+    }
+
+    Status = PsCreateSystemThread(&ThreadHandle, THREAD_ALL_ACCESS, NULL, NULL, NULL, AfdTransmitPacketsThread, Context);
+    if (NT_SUCCESS(Status))
+    {
+        ZwClose(ThreadHandle);
+        return STATUS_PENDING;
+    }
+
+    AfdReleaseTransmitPackets(Context);
+    AfdStopTransmitCancel(Context);
     Irp->IoStatus.Status = Status;
     Irp->IoStatus.Information = 0;
-    IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
-    return Status;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    ObDereferenceObject(FileObject);
+    AfdDereferenceTransmit(Context);
+    return STATUS_PENDING;
 }
+

@@ -1,0 +1,101 @@
+; PROJECT:     LiberNT Basic Ethernet Driver
+; LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+; PURPOSE:     Installation file for Ethernet adapters that wait for their own driver
+; COPYRIGHT:   Copyright 2026 LiberNT
+
+[Version]
+Signature  = "$Windows NT$"
+LayoutFile = layout.inf
+Class      = Net
+ClassGUID  = {4D36E972-E325-11CE-BFC1-08002BE10318}
+Provider   = %LiberNT%
+DriverVer  = 06/21/2006,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[Manufacturer]
+%BasicMfg% = BasicMfg
+
+; Only compatible IDs, so that any driver made for the adapter ranks above this one.
+[BasicMfg]
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_10EC&DEV_8125
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_10EC&DEV_8136
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_10EC&DEV_8161
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_10EC&DEV_8167
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_10EC&DEV_8168
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_10EC&DEV_8169
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_1029
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_1030
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_1059
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_1209
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_1229
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_1031
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_1032
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_1033
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_1034
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_1038
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_1039
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_103A
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_103B
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_103C
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_103D
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_103E
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_1050
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_1051
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_1052
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_1053
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_1054
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_1055
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_1056
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_1057
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_1064
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_1065
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_1066
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_1067
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_1068
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_1069
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_106A
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_106B
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_1091
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_1092
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_1093
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_1094
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_1095
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_10FE
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_2449
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_2459
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_245D
+%BasicNet.DeviceDesc% = BasicNet_Inst.ndi,,PCI\VEN_8086&DEV_27DC
+
+[BasicNet_Inst.ndi.NT]
+Characteristics = 0x4
+*IfType = 6
+*MediaType = 0
+*PhysicalMediaType = 14
+BusType = 5
+AddReg = BasicNet_AddReg.NT
+CopyFiles = BasicNet_CopyFiles.NT
+
+[BasicNet_CopyFiles.NT]
+basicnet.sys
+
+[BasicNet_AddReg.NT]
+HKR, Ndi,            Service,    0, "basicnet"
+HKR, Ndi\Interfaces, UpperRange, 0, "ndis5"
+HKR, Ndi\Interfaces, LowerRange, 0, "ethernet"
+
+[BasicNet_Inst.ndi.NT.Services]
+AddService = basicnet, 0x00000002, BasicNet_Service_Inst
+
+[BasicNet_Service_Inst]
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 1
+ServiceBinary  = %12%\basicnet.sys
+LoadOrderGroup = NDIS
+
+[Strings]
+LiberNT = "LiberNT Project"
+BasicMfg = "(Standard Ethernet adapters)"
+BasicNet.DeviceDesc = "Basic Ethernet Adapter"

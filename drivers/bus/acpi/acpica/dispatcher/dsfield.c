@@ -379,6 +379,7 @@ AcpiDsGetFieldNames (
              */
             Info->ResourceBuffer = NULL;
             Info->ConnectionNode = NULL;
+            Info->ConnectionPath = NULL;
             Info->PinNumberIndex = 0;
 
             /*
@@ -399,7 +400,13 @@ AcpiDsGetFieldNames (
                     Child->Common.Value.Name, ACPI_TYPE_ANY,
                     ACPI_IMODE_EXECUTE, ACPI_NS_DONT_OPEN_SCOPE,
                     WalkState, &Info->ConnectionNode);
-                if (ACPI_FAILURE (Status))
+                if (Status == AE_NOT_FOUND)
+                {
+                    ASSERT (Child->Common.Value.Name != NULL);
+                    Info->ConnectionNode = NULL;
+                    Info->ConnectionPath = Child->Common.Value.Name;
+                }
+                else if (ACPI_FAILURE (Status))
                 {
                     ACPI_ERROR_NAMESPACE (WalkState->ScopeInfo,
                         Child->Common.Value.Name, Status);

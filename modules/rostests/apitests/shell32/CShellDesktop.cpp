@@ -1082,7 +1082,88 @@ START_TEST(FileContextMenuMnemonics)
 }
 
 
+static void TestDesktopItemMnemonics(IShellFolder *desktop, int csidl, PCWSTR name, BOOL needsProperties)
+{
+    CComHeapPtr<ITEMIDLIST> child;
+    HRESULT result = SHGetFolderLocation(NULL, csidl, NULL, 0, &child);
+    if (FAILED(result) || !child || !child->mkid.cb || ILGetNext(child)->mkid.cb)
+    {
+        skip("%ls: no desktop item (%#lx)\n", name, result);
+        return;
+    }
+
+    CComPtr<IShellFolder> folder;
+    result = desktop->BindToObject(child, NULL, IID_PPV_ARG(IShellFolder, &folder));
+    ok(SUCCEEDED(result) && folder, "%ls: BindToObject returned %#lx\n", name, result);
+    if (FAILED(result) || !folder)
+        return;
+    CComPtr<IShellView> view;
+    result = folder->CreateViewObject(NULL, IID_PPV_ARG(IShellView, &view));
+    ok(SUCCEEDED(result) && view, "%ls: CreateViewObject returned %#lx\n", name, result);
+    if (FAILED(result) || !view)
+        return;
+    CComPtr<IContextMenu> menu;
+    result = view->GetItemObject(SVGIO_BACKGROUND, IID_PPV_ARG(IContextMenu, &menu));
+    ok(SUCCEEDED(result) && menu, "%ls: Could not obtain the background menu: %#lx\n", name, result);
+    if (FAILED(result) || !menu)
+        return;
+
+    HMENU popup = CreatePopupMenu();
+    ok(popup != NULL, "%ls: Could not create popup menu\n", name);
+    if (!popup)
+        return;
+
+    result = menu->QueryContextMenu(popup, 0, 1, 0x7fff, CMF_NORMAL);
+    ok(SUCCEEDED(result), "%ls: QueryContextMenu failed: %#lx\n", name, result);
+    if (SUCCEEDED(result))
+    {
+        UINT matches[_countof(MenuMnemonics)] = {};
+        const INT count = GetMenuItemCount(popup);
+        for (INT index = 0; index < count; ++index)
+        {
+            WCHAR caption[64];
+            INT length = GetMenuStringW(popup, index, caption, _countof(caption), MF_BYPOSITION);
+            if (!length)
+                continue;
+            trace("%ls: item '%ls'\n", name, caption);
+
+            WCHAR *marker = wcschr(caption, L'&');
+            WCHAR mnemonic = marker ? marker[1] : 0;
+            if (marker)
+                memmove(marker, marker + 1, (caption + length - marker) * sizeof(*marker));
+
+            for (UINT entry = 0; entry < _countof(MenuMnemonics); ++entry)
+            {
+                if (_wcsicmp(caption, MenuMnemonics[entry].Caption))
+                    continue;
+                ++matches[entry];
+                ok(towlower(mnemonic) == MenuMnemonics[entry].Key, "%ls: %ls has mnemonic %#x, expected %#x\n",
+                   name, MenuMnemonics[entry].Caption, mnemonic, MenuMnemonics[entry].Key);
+            }
+        }
+        if (needsProperties)
+            ok(matches[1] == 1, "%ls: Expected one Properties entry, got %u\n", name, matches[1]);
+    }
+    DestroyMenu(popup);
+}
+
 START_TEST(DirectoryContextMenuMnemonics)
 {
     TestFilesystemMenuMnemonics(_countof(MenuMnemonics), TRUE);
+
+    HRESULT result = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok(SUCCEEDED(result), "CoInitializeEx returned %#lx\n", result);
+    if (FAILED(result))
+        return;
+    {
+        CComPtr<IShellFolder> desktop;
+        result = SHGetDesktopFolder(&desktop);
+        ok(SUCCEEDED(result) && desktop, "SHGetDesktopFolder returned %#lx\n", result);
+        if (SUCCEEDED(result) && desktop)
+        {
+            TestDesktopItemMnemonics(desktop, CSIDL_BITBUCKET, L"Recycle Bin", TRUE);
+            TestDesktopItemMnemonics(desktop, CSIDL_NETWORK, L"Network", FALSE);
+        }
+    }
+    CoUninitialize();
 }

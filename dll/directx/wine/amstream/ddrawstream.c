@@ -26,8 +26,6 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(quartz);
 
-static const WCHAR sink_id[] = L"I{A35FF56A-9FDA-11D0-8FDF-00C04FD9189D}";
-
 struct format
 {
     DWORD flags;
@@ -55,6 +53,7 @@ struct ddraw_stream
     IFilterGraph *graph;
 
     IPin *peer;
+    IMemInputPin *peer_meminput;
     BOOL using_private_allocator;
     AM_MEDIA_TYPE mt;
     struct format format;
@@ -581,8 +580,12 @@ static void subtype_from_pf(GUID *subtype, const DDPIXELFORMAT *pf)
         FIXME("Unknown flags %#lx, bit count %lu.\n", pf->dwFlags, pf->dwRGBBitCount);
 }
 
-static void set_mt_from_desc(AM_MEDIA_TYPE *mt, const DDSURFACEDESC *format, unsigned int pitch)
+static void set_mt_from_desc(AM_MEDIA_TYPE *mt, const DDSURFACEDESC *format, unsigned int pitch,
+        IDirectDrawPalette *palette)
 {
+    PALETTEENTRY entries[256];
+    unsigned int i;
+
     VIDEOINFO *videoinfo = CoTaskMemAlloc(sizeof(VIDEOINFO));
 
     memset(mt, 0, sizeof(*mt));
@@ -617,8 +620,55 @@ static void set_mt_from_desc(AM_MEDIA_TYPE *mt, const DDSURFACEDESC *format, uns
     else if (format->ddpfPixelFormat.dwRGBBitCount == 8 && (format->ddpfPixelFormat.dwFlags & DDPF_PALETTEINDEXED8))
     {
         videoinfo->bmiHeader.biClrUsed = 256;
-        /* FIXME: Translate the palette. */
+        if (palette && SUCCEEDED(IDirectDrawPalette_GetEntries(palette, 0, 0, ARRAY_SIZE(entries), entries)))
+        {
+            for (i = 0; i < ARRAY_SIZE(entries); ++i)
+            {
+                videoinfo->bmiColors[i].rgbRed = entries[i].peRed;
+                videoinfo->bmiColors[i].rgbGreen = entries[i].peGreen;
+                videoinfo->bmiColors[i].rgbBlue = entries[i].peBlue;
+            }
+        }
     }
+}
+
+static PIN_DIRECTION ddraw_stream_direction(const struct ddraw_stream *stream)
+{
+    return stream->stream_type == STREAMTYPE_WRITE ? PINDIR_OUTPUT : PINDIR_INPUT;
+}
+
+static void ddraw_stream_get_pin_id(const struct ddraw_stream *stream, WCHAR *id)
+{
+    if (IsEqualGUID(&stream->purpose_id, &GUID_NULL))
+    {
+        id[0] = 0;
+        return;
+    }
+
+    id[0] = ddraw_stream_direction(stream) == PINDIR_OUTPUT ? 'O' : 'I';
+    StringFromGUID2(&stream->purpose_id, id + 1, CHARS_IN_GUID);
+}
+
+static void ddraw_stream_get_media_type(const struct ddraw_stream *stream, AM_MEDIA_TYPE *mt)
+{
+    DDSURFACEDESC desc = {sizeof(desc)};
+
+    desc.dwFlags = DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+    desc.dwWidth = stream->format.width;
+    desc.dwHeight = stream->format.height;
+    if (stream->peer || (stream->format.flags & DDSD_PIXELFORMAT))
+    {
+        desc.ddpfPixelFormat = stream->format.pf;
+    }
+    else
+    {
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB | DDPF_PALETTEINDEXED8;
+        desc.ddpfPixelFormat.dwRGBBitCount = 8;
+    }
+
+    /* FIXME: rows are not padded to a DWORD when width * bytes per pixel is not a multiple of 4. */
+    set_mt_from_desc(mt, &desc, desc.dwWidth * desc.ddpfPixelFormat.dwRGBBitCount / 8, NULL);
 }
 
 static HRESULT WINAPI ddrawstream_check_pixel_format(const DDSURFACEDESC *format)
@@ -732,7 +782,7 @@ static HRESULT WINAPI ddraw_IDirectDrawMediaStream_SetFormat(IDirectDrawMediaStr
     TRACE("stream %p, format %p, palette %p.\n", stream, format, palette);
 
     if (palette)
-        FIXME("Setting palette is not yet supported.\n");
+        FIXME("Retaining the palette is not yet supported.\n");
 
     if (FAILED(hr = ddrawstream_check_pixel_format(format)))
         return hr;
@@ -761,11 +811,20 @@ static HRESULT WINAPI ddraw_IDirectDrawMediaStream_SetFormat(IDirectDrawMediaStr
             return MS_E_SAMPLEALLOC;
         }
 
-        set_mt_from_desc(&new_mt, format, format->dwWidth * format->ddpfPixelFormat.dwRGBBitCount / 8);
+        set_mt_from_desc(&new_mt, format, format->dwWidth * format->ddpfPixelFormat.dwRGBBitCount / 8, palette);
 
         if (!stream->using_private_allocator || IPin_QueryAccept(stream->peer, &new_mt) != S_OK)
         {
             AM_MEDIA_TYPE old_mt;
+
+            if (stream->state != State_Stopped)
+            {
+                WARN("Cannot reconnect while not stopped, returning DDERR_INVALIDSURFACETYPE.\n");
+                stream->format = old_format;
+                FreeMediaType(&new_mt);
+                LeaveCriticalSection(&stream->cs);
+                return DDERR_INVALIDSURFACETYPE;
+            }
 
             /* Reconnect. */
             old_peer = stream->peer;
@@ -1093,10 +1152,60 @@ static ULONG WINAPI ddraw_sink_Release(IPin *iface)
     return IAMMediaStream_Release(&stream->IAMMediaStream_iface);
 }
 
+static HRESULT WINAPI ddraw_sink_ReceiveConnection(IPin *iface, IPin *peer, const AM_MEDIA_TYPE *mt);
+static HRESULT WINAPI ddraw_sink_Disconnect(IPin *iface);
+
+static HRESULT ddraw_stream_connect_media_type(struct ddraw_stream *stream, IPin *peer, const AM_MEDIA_TYPE *mt)
+{
+    IMemInputPin *meminput;
+    HRESULT hr;
+
+    if (FAILED(hr = IPin_ReceiveConnection(peer, &stream->IPin_iface, mt)))
+        return hr;
+
+    if (FAILED(IPin_QueryInterface(peer, &IID_IMemInputPin, (void **)&meminput)))
+        return VFW_E_TYPE_NOT_ACCEPTED;
+
+    if (SUCCEEDED(hr = ddraw_sink_ReceiveConnection(&stream->IPin_iface, peer, mt))
+            && SUCCEEDED(hr = IMemInputPin_NotifyAllocator(meminput, &stream->IMemAllocator_iface, TRUE)))
+    {
+        EnterCriticalSection(&stream->cs);
+        stream->peer_meminput = meminput;
+        stream->using_private_allocator = TRUE;
+        LeaveCriticalSection(&stream->cs);
+        return hr;
+    }
+
+    IMemInputPin_Release(meminput);
+    ddraw_sink_Disconnect(&stream->IPin_iface);
+    return hr;
+}
+
 static HRESULT WINAPI ddraw_sink_Connect(IPin *iface, IPin *peer, const AM_MEDIA_TYPE *mt)
 {
-    WARN("iface %p, peer %p, mt %p, unexpected call!\n", iface, peer, mt);
-    return E_UNEXPECTED;
+    struct ddraw_stream *stream = impl_from_IPin(iface);
+    AM_MEDIA_TYPE stream_mt;
+    HRESULT hr;
+
+    TRACE("stream %p, peer %p, mt %p.\n", stream, peer, mt);
+
+    if (ddraw_stream_direction(stream) != PINDIR_OUTPUT)
+    {
+        /* TODO: connecting from a read or transform stream pin is not implemented. */
+        WARN("iface %p, peer %p, mt %p, unexpected call!\n", iface, peer, mt);
+        return E_UNEXPECTED;
+    }
+
+    if (mt)
+        return ddraw_stream_connect_media_type(stream, peer, mt);
+
+    EnterCriticalSection(&stream->cs);
+    ddraw_stream_get_media_type(stream, &stream_mt);
+    LeaveCriticalSection(&stream->cs);
+
+    hr = ddraw_stream_connect_media_type(stream, peer, &stream_mt);
+    FreeMediaType(&stream_mt);
+    return hr;
 }
 
 static HRESULT WINAPI ddraw_sink_ReceiveConnection(IPin *iface, IPin *peer, const AM_MEDIA_TYPE *mt)
@@ -1178,9 +1287,9 @@ static HRESULT WINAPI ddraw_sink_ReceiveConnection(IPin *iface, IPin *peer, cons
     }
 
     IPin_QueryDirection(peer, &dir);
-    if (dir != PINDIR_OUTPUT)
+    if (dir == ddraw_stream_direction(stream))
     {
-        WARN("Rejecting connection from input pin.\n");
+        WARN("Rejecting connection from a pin of the same direction.\n");
         LeaveCriticalSection(&stream->cs);
         return VFW_E_INVALID_DIRECTION;
     }
@@ -1231,6 +1340,9 @@ static HRESULT WINAPI ddraw_sink_Disconnect(IPin *iface)
 
     IPin_Release(stream->peer);
     stream->peer = NULL;
+    if (stream->peer_meminput)
+        IMemInputPin_Release(stream->peer_meminput);
+    stream->peer_meminput = NULL;
     FreeMediaType(&stream->mt);
     memset(&stream->mt, 0, sizeof(AM_MEDIA_TYPE));
 
@@ -1296,27 +1408,31 @@ static HRESULT WINAPI ddraw_sink_QueryPinInfo(IPin *iface, PIN_INFO *info)
     TRACE("stream %p, info %p.\n", stream, info);
 
     IBaseFilter_AddRef(info->pFilter = (IBaseFilter *)stream->filter);
-    info->dir = PINDIR_INPUT;
-    wcscpy(info->achName, sink_id);
+    info->dir = ddraw_stream_direction(stream);
+    ddraw_stream_get_pin_id(stream, info->achName);
 
     return S_OK;
 }
 
 static HRESULT WINAPI ddraw_sink_QueryDirection(IPin *iface, PIN_DIRECTION *dir)
 {
+    struct ddraw_stream *stream = impl_from_IPin(iface);
+
     TRACE("iface %p, dir %p.\n", iface, dir);
-    *dir = PINDIR_INPUT;
+    *dir = ddraw_stream_direction(stream);
     return S_OK;
 }
 
 static HRESULT WINAPI ddraw_sink_QueryId(IPin *iface, WCHAR **id)
 {
+    struct ddraw_stream *stream = impl_from_IPin(iface);
+
     TRACE("iface %p, id %p.\n", iface, id);
 
-    if (!(*id = CoTaskMemAlloc(sizeof(sink_id))))
+    if (!(*id = CoTaskMemAlloc(MAX_PIN_NAME * sizeof(WCHAR))))
         return E_OUTOFMEMORY;
 
-    wcscpy(*id, sink_id);
+    ddraw_stream_get_pin_id(stream, *id);
 
     return S_OK;
 }
@@ -1426,6 +1542,7 @@ static HRESULT WINAPI ddraw_sink_BeginFlush(IPin *iface)
     stream->flushing = TRUE;
     stream->eos = FALSE;
     WakeConditionVariable(&stream->update_queued_cv);
+    WakeAllConditionVariable(&stream->allocator_cv);
 
     LeaveCriticalSection(&stream->cs);
 
@@ -1512,6 +1629,15 @@ static ULONG WINAPI ddraw_mem_allocator_Release(IMemAllocator *iface)
     return IAMMediaStream_Release(&stream->IAMMediaStream_iface);
 }
 
+static LONG ddraw_stream_buffer_size(const struct ddraw_stream *stream)
+{
+    DWORD bit_count = 8;
+
+    if (stream->peer || (stream->format.flags & DDSD_PIXELFORMAT))
+        bit_count = stream->format.pf.dwRGBBitCount;
+    return stream->format.width * stream->format.height * bit_count / 8;
+}
+
 static HRESULT WINAPI ddraw_mem_allocator_SetProperties(IMemAllocator *iface,
         ALLOCATOR_PROPERTIES *req_props, ALLOCATOR_PROPERTIES *ret_props)
 {
@@ -1536,7 +1662,7 @@ static HRESULT WINAPI ddraw_mem_allocator_SetProperties(IMemAllocator *iface,
     stream->buffer_count = max(req_props->cBuffers, 1);
 
     ret_props->cBuffers = stream->buffer_count;
-    ret_props->cbBuffer = stream->format.width * stream->format.height * stream->format.pf.dwRGBBitCount / 8;
+    ret_props->cbBuffer = ddraw_stream_buffer_size(stream);
     ret_props->cbAlign = 1;
     ret_props->cbPrefix = 0;
 
@@ -1553,7 +1679,7 @@ static HRESULT WINAPI ddraw_mem_allocator_GetProperties(IMemAllocator *iface, AL
 
     EnterCriticalSection(&stream->cs);
     props->cBuffers = stream->buffer_count;
-    props->cbBuffer = stream->format.width * stream->format.height * stream->format.pf.dwRGBBitCount / 8;
+    props->cbBuffer = ddraw_stream_buffer_size(stream);
     props->cbAlign = 1;
     props->cbPrefix = 0;
     LeaveCriticalSection(&stream->cs);
@@ -1616,10 +1742,10 @@ static HRESULT WINAPI ddraw_mem_allocator_GetBuffer(IMemAllocator *iface,
 
     EnterCriticalSection(&stream->cs);
 
-    while (stream->committed && !(sample = get_pending_sample(stream)))
+    while (stream->committed && !stream->flushing && !(sample = get_pending_sample(stream)))
         SleepConditionVariableCS(&stream->allocator_cv, &stream->cs, INFINITE);
 
-    if (!stream->committed)
+    if (!stream->committed || stream->flushing)
     {
         LeaveCriticalSection(&stream->cs);
         return VFW_E_NOT_COMMITTED;
@@ -1640,6 +1766,7 @@ static HRESULT WINAPI ddraw_mem_allocator_GetBuffer(IMemAllocator *iface,
     sample->discontinuity = false;
 
     sample->media_sample_refcount = 1;
+    sample->update_hr = S_OK;
 
     LeaveCriticalSection(&stream->cs);
 
@@ -1895,7 +2022,6 @@ HRESULT ddraw_stream_create(IUnknown *outer, void **out)
     object->IMemInputPin_iface.lpVtbl = &ddraw_meminput_vtbl;
     object->IMemAllocator_iface.lpVtbl = &ddraw_mem_allocator_vtbl;
     object->IPin_iface.lpVtbl = &ddraw_sink_vtbl;
-    object->IMemAllocator_iface.lpVtbl = &ddraw_mem_allocator_vtbl;
     object->ref = 1;
 
     object->format.width = 100;
@@ -2392,7 +2518,7 @@ static HRESULT WINAPI media_sample_GetMediaType(IMediaSample *iface, AM_MEDIA_TY
      * surface for everything except rcSource/rcTarget. */
     if (!(*ret_mt = CoTaskMemAlloc(sizeof(AM_MEDIA_TYPE))))
         return E_OUTOFMEMORY;
-    set_mt_from_desc(*ret_mt, &sample->surface_desc, sample->surface_desc.lPitch);
+    set_mt_from_desc(*ret_mt, &sample->surface_desc, sample->surface_desc.lPitch, NULL);
     video_info = (VIDEOINFOHEADER *)(*ret_mt)->pbFormat;
     SetRect(&video_info->rcSource, 0, 0, sample->rect.right - sample->rect.left,
             sample->rect.bottom - sample->rect.top);
@@ -2403,11 +2529,28 @@ static HRESULT WINAPI media_sample_GetMediaType(IMediaSample *iface, AM_MEDIA_TY
 static HRESULT WINAPI media_sample_SetMediaType(IMediaSample *iface, AM_MEDIA_TYPE *mt)
 {
     struct ddraw_sample *sample = impl_from_IMediaSample(iface);
+    const VIDEOINFOHEADER *video_info, *surface_info;
+    AM_MEDIA_TYPE surface_mt;
+    BOOL match;
 
-    FIXME("sample %p, mt %p, stub!\n", sample, mt);
+    TRACE("sample %p, mt %p.\n", sample, mt);
     strmbase_dump_media_type(mt);
 
-    return E_NOTIMPL;
+    if (!mt)
+        return E_POINTER;
+
+    /* FIXME: Only the types and the bitmap header are compared with the surface format. */
+    set_mt_from_desc(&surface_mt, &sample->surface_desc, sample->surface_desc.lPitch, NULL);
+    video_info = (const VIDEOINFOHEADER *)mt->pbFormat;
+    surface_info = (const VIDEOINFOHEADER *)surface_mt.pbFormat;
+    match = IsEqualGUID(&mt->majortype, &surface_mt.majortype)
+            && IsEqualGUID(&mt->subtype, &surface_mt.subtype)
+            && IsEqualGUID(&mt->formattype, &surface_mt.formattype)
+            && mt->cbFormat >= sizeof(VIDEOINFOHEADER) && video_info
+            && !memcmp(&video_info->bmiHeader, &surface_info->bmiHeader, sizeof(BITMAPINFOHEADER));
+    FreeMediaType(&surface_mt);
+
+    return match ? S_OK : VFW_E_TYPE_NOT_ACCEPTED;
 }
 
 static HRESULT WINAPI media_sample_IsDiscontinuity(IMediaSample *iface)

@@ -435,12 +435,12 @@ PciIdeXAddDeviceEx(
     else
 #endif
     {
-        BUS_INTERFACE_STANDARD BusInterface;
+        BUS_INTERFACE_STANDARD BusInterface = {0};
 
         Status = PciIdeXPnpQueryInterface(&FdoExtension->Common,
                                           &GUID_BUS_INTERFACE_STANDARD,
                                           &BusInterface,
-                                          PCI_BUS_INTERFACE_STANDARD_VERSION,
+                                          1,
                                           sizeof(BusInterface));
         if (!NT_SUCCESS(Status))
         {
@@ -448,7 +448,9 @@ PciIdeXAddDeviceEx(
             goto Failure;
         }
 
+        ASSERT(BusInterface.InterfaceDereference != NULL);
         FdoExtension->Controller.BusInterfaceContext = BusInterface.Context;
+        FdoExtension->Controller.BusInterfaceDereference = BusInterface.InterfaceDereference;
         FdoExtension->Controller.SetBusData = BusInterface.SetBusData;
         FdoExtension->Controller.GetBusData = BusInterface.GetBusData;
     }

@@ -19,7 +19,7 @@ if(CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_C_COMPILER_ID STREQUAL "Clang")
 endif()
 target_link_libraries(hdaudbus libcntpr ${PSEH_LIB})
 add_importlibs(hdaudbus wdfldr ntoskrnl hal)
-add_cd_file(TARGET hdaudbus DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET hdaudbus DESTINATION libernt/system32/drivers FOR all)
 add_driver_inf(hdaudbus hdaudbus.inf)
 
 if(CMAKE_C_COMPILER_ID STREQUAL "Clang")
