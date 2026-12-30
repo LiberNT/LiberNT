@@ -1065,6 +1065,8 @@ AppendAllDnsServers(USHORT Family, PDNS_SERVER_LIST List)
             return ERROR_NOT_ENOUGH_MEMORY;
         Error = GetAdaptersAddresses(AF_UNSPEC, Flags, NULL, Adapters, &Size);
     } while (Error == ERROR_BUFFER_OVERFLOW);
+    if (Error != ERROR_SUCCESS && Error != ERROR_NO_DATA)
+        Status = Error;
 
     for (Adapter = Error ? NULL : Adapters; Adapter && Status == ERROR_SUCCESS; Adapter = Adapter->Next)
     {
