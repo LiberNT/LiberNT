@@ -6,7 +6,15 @@ host_c_test(NAME win32k.screen_cursor SOURCE t_screen_cursor.c COMPONENT win32kb
 host_c_test(NAME win32k.dc_lifetime SOURCE t_dc_lifetime.c COMPONENT win32kfull SOURCES ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/gdi/xform.c)
 host_c_test(NAME win32k.defer_window_pos SOURCE t_defer_window_pos.c COMPONENT win32kfull SOURCES ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/region.c ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/threadlock.c ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/focus.c)
 host_c_test(NAME win32k.monitor SOURCE t_monitor.c COMPONENT win32kbase)
-host_c_test(NAME win32k.session_start SOURCE t_session_start.c COMPONENT win32kbase)
+
+set(display_devices_code ${CMAKE_CURRENT_BINARY_DIR}/display_devices_code.h)
+host_extract(${display_devices_code}
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/eng/pdev.c
+    BLOCKS "#define W32K_MAX_DISPLAY_DEVICES" "#define W32kPrimaryPdev"
+    FUNCTIONS W32kStartDisplayDevices)
+host_c_test(NAME win32k.session_start SOURCE t_session_start.c COMPONENT win32kbase
+    INCLUDES ${CMAKE_CURRENT_BINARY_DIR} SOURCES ${display_devices_code})
+
 host_c_test(NAME win32k.defwnd SOURCE t_defwnd.c COMPONENT win32kfull)
 host_c_test(NAME win32k.dce SOURCE t_dce.c COMPONENT win32kfull SOURCES ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/region.c)
 host_c_test(NAME win32k.paint SOURCE t_paint.c COMPONENT win32kfull SOURCES ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/region.c ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/threadlock.c)

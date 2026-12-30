@@ -248,6 +248,7 @@ extern void func_SendMessageNoStructure(void);
 extern void func_SendMessageTimeoutHung(void);
 extern void func_ServiceAccountDesktop(void);
 extern void func_ServiceNotification(void);
+extern void func_SessionDisplay(void);
 extern void func_SetActiveWindow(void);
 extern void func_SetCursorNoForeground(void);
 extern void func_SetCursorPos(void);
@@ -558,6 +559,7 @@ const struct test winetest_testlist[] =
     { "SendMessageTimeoutHung", func_SendMessageTimeoutHung },
     { "ServiceAccountDesktop", func_ServiceAccountDesktop },
     { "ServiceNotification", func_ServiceNotification },
+    { "SessionDisplay", func_SessionDisplay },
     { "SetActiveWindow", func_SetActiveWindow },
     { "SetCursorNoForeground", func_SetCursorNoForeground },
     { "SetCursorPos", func_SetCursorPos },

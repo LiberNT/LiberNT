@@ -12,6 +12,9 @@
 #define NDEBUG
 #include <debug.h>
 
+#define W32K_DISPLAY_START_INTERVAL (100LL * 10000LL)
+#define W32K_DISPLAY_START_RETRIES 150
+
 static
 NTSTATUS
 W32kCreateDirectory(
@@ -149,6 +152,29 @@ W32kCreateWindowStationsDirectory(
     return Status;
 }
 
+/* FIXME: nothing announces a display adapter that starts beside the session, so it is polled for */
+static
+NTSTATUS
+W32kWaitForDisplayDevices(VOID)
+{
+    LARGE_INTEGER Interval;
+    ULONG Attempt;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Interval.QuadPart = -W32K_DISPLAY_START_INTERVAL;
+    for (Attempt = 0;; Attempt++)
+    {
+        Status = W32kStartDisplayDevices();
+        if (Status != STATUS_DEVICE_DOES_NOT_EXIST && Status != STATUS_OBJECT_NAME_NOT_FOUND)
+            return Status;
+        if (Attempt == W32K_DISPLAY_START_RETRIES)
+            return Status;
+        KeDelayExecutionThread(KernelMode, FALSE, &Interval);
+    }
+}
+
 static
 NTSTATUS
 W32kStartDisplay(
@@ -172,7 +198,7 @@ W32kStartDisplay(
         return Status;
     }
 
-    Status = W32kStartDisplayDevices();
+    Status = W32kWaitForDisplayDevices();
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("win32kbase: no display device started: 0x%08lx\n", Status);
