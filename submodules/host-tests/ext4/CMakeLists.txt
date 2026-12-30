@@ -3,8 +3,8 @@
 # PURPOSE:     ext4 driver core on real mkfs.ext4 images, checked by e2fsck: file operations, growing and shrinking
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 
-set(LWEXT4_DIR ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/lwext4)
-set(EXT4_CORE_DIR ${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ext4/core)
+set(LWEXT4_DIR ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/lwext4)
+set(EXT4_CORE_DIR ${LIBERNT_HOST_SOURCE_ROOT}/drivers/filesystems/ext4/core)
 
 file(GLOB LWEXT4_SOURCE ${LWEXT4_DIR}/src/*.c)
 list(REMOVE_ITEM LWEXT4_SOURCE ${LWEXT4_DIR}/src/ext4.c ${LWEXT4_DIR}/src/ext4_mbr.c)
@@ -43,7 +43,7 @@ add_test(NAME ext4.dosattrib COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/dosattrib.sh $<
 set_tests_properties(ext4.dosattrib PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/ext4_verify_code.h
-    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/ext4/volume.c
+    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/drivers/filesystems/ext4/volume.c
     FUNCTIONS Ext4VerifyVolume)
 host_c_test(NAME ext4.verify_flag SOURCE t_verify_flag.c COMPONENT ext4
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/ext4_verify_code.h

@@ -9,4 +9,4 @@ add_library(d3d10_1core MODULE
 set_module_type(d3d10_1core win32dll)
 add_importlibs(d3d10_1core d3d11 msvcrt kernel32 ntdll)
 add_dependencies(d3d10_1core d3d_idl_headers)
-add_cd_file(TARGET d3d10_1core DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET d3d10_1core DESTINATION libernt/system32 FOR all)

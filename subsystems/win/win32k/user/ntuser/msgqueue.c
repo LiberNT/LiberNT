@@ -475,7 +475,7 @@ IntMsqSetWakeMask(DWORD WakeMask)
       KeClearEvent(Win32Thread->pEventQueueServer);
    }
 
-   IdlePing();
+   IdlePing(TRUE);
 
    return MessageEventHandle;
 }
@@ -491,7 +491,6 @@ IntMsqClearWakeMask(VOID)
 
    if (Win32Thread->pcti)
       Win32Thread->pcti->fsWakeMask = 0;
-   IdlePong();
 
    return TRUE;
 }
@@ -2762,7 +2761,7 @@ co_MsqWaitForNewMessages(PTHREADINFO pti, PWND WndFilter,
    }
 
    /* A thread that is about to block in GetMessage is input-idle. */
-   IdlePing();
+   IdlePing(TRUE);
 
    if (pti->pcti)
       pti->pcti->fsWakeMask = (WORD)GetWakeMask(MsgFilterMin, MsgFilterMax);
@@ -2780,6 +2779,8 @@ co_MsqWaitForNewMessages(PTHREADINFO pti, PWND WndFilter,
                                    NULL,
                                    NULL );
    UserEnterCo();
+   /* FIXME: on Windows 11 the process stays idle when a timer ends GetMessage */
+   IdlePong();
    if (pti->pcti)
       pti->pcti->fsWakeMask = 0;
    if ( ret == STATUS_USER_APC )
@@ -3087,6 +3088,10 @@ MsqCleanupMessageQueue(PTHREADINFO pti)
    if (gpqForeground == MessageQueue)
    {
       IntSetFocusMessageQueue(NULL);
+   }
+   if (gpqForegroundLast == MessageQueue)
+   {
+      gpqForegroundLast = NULL;
    }
    if (gpqForegroundPrev == MessageQueue)
    {

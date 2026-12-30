@@ -205,7 +205,7 @@ typedef struct _VIDSCH_DMA_PACKET
      * assigned; the packet is not dispatched before. */
     volatile LONG               FencePending;
     ULONG                       FenceIdentityEpoch;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     /* Set before the provider retires a faulted packet as a fence watermark. */
     volatile LONG               Faulted;
     NTSTATUS                    FaultStatus;
@@ -299,7 +299,7 @@ typedef struct _VIDSCH_ENGINE
      */
     KSPIN_LOCK                  QueueLock;
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     /*
      * QueueLock protects ActivePacketList. The provider owns every packet
      * reference while its entry is published; retirement removes the entry
@@ -495,7 +495,7 @@ VidSchPrepareForStop(
     _In_ struct _DXGKRNL_ADAPTER *Adapter);
 
 VOID VidSchCancelContextPackets(_In_ struct _DXGKRNL_ADAPTER *Adapter, _In_ struct _DXGKRNL_CONTEXT *Context, _In_ NTSTATUS CompletionStatus);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 VOID VidSchCancelDevicePackets(_In_ struct _DXGKRNL_ADAPTER *Adapter, _In_ struct _DXGKRNL_DEVICE *Device, _In_ NTSTATUS CompletionStatus);
 #endif
 VOID VidSchAbortAllPackets(_In_ struct _DXGKRNL_ADAPTER *Adapter, _In_ NTSTATUS CompletionStatus);

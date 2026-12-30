@@ -3,7 +3,7 @@
 # PURPOSE:     Disk image creator host-test build configuration
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 
-add_executable(mkdiskimg_tool ${REACTOS_HOST_SOURCE_ROOT}/sdk/tools/mkdiskimg/mkdiskimg.c)
+add_executable(mkdiskimg_tool ${LIBERNT_HOST_SOURCE_ROOT}/sdk/tools/mkdiskimg/mkdiskimg.c)
 target_compile_options(mkdiskimg_tool PRIVATE -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)
 target_link_options(mkdiskimg_tool PRIVATE -fsanitize=address,undefined)
 

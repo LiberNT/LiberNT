@@ -2113,7 +2113,7 @@ DxgkpEnumerateOutputsAlone(
         {
             PDXGKP_VIDPN_SOURCE_MODESET Set = VidPn->SourceModeSets[Path->VidPnSourceId];
 
-            ASSERT(Sources->NumModes <= DXGKP_MAX_MODES);
+            ASSERT(Sources->NumModes <= DXGKP_MAX_SOURCE_MODES);
             RtlCopyMemory(Set->Modes, Sources->Modes, Sources->NumModes * sizeof(Sources->Modes[0]));
             Set->NumModes = Sources->NumModes;
             Set->PinnedModeId = Sources->PinnedModeId;

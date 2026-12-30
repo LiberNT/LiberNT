@@ -465,9 +465,10 @@ GetFinalPathNameByHandleA(IN HANDLE hFile,
 {
     UNICODE_STRING FilePathU;
     ANSI_STRING FilePathA;
-    DWORD Length, Result;
+    DWORD Length, Result, LastError;
     NTSTATUS Status;
 
+    LastError = GetLastError();
     Length = GetFinalPathNameByHandleW(hFile, NULL, 0, dwFlags);
     if (Length == 0)
         return 0;
@@ -479,6 +480,7 @@ GetFinalPathNameByHandleA(IN HANDLE hFile,
         return 0;
     }
 
+    SetLastError(LastError);
     Result = GetFinalPathNameByHandleW(hFile, FilePathU.Buffer, Length, dwFlags);
     if (Result != Length - 1)
     {

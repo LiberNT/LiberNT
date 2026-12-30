@@ -777,7 +777,7 @@ DxgkpBuildRedirectedBltPresent(
     }
 
     TokenOffset = FIELD_OFFSET(D3DKMT_PRESENT, PresentHistoryToken);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
     UnionOffset = 16;
 #else
     UnionOffset = 8;

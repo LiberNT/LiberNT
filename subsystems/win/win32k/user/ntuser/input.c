@@ -40,7 +40,8 @@ IntLastInputTick(BOOL bUpdate)
     if (bUpdate)
     {
         LastInputTick = EngGetTickCount32();
-        UserConsoleDisplayInput();
+        if (gbConsoleSession)
+            PoSetSystemState(ES_USER_PRESENT);
         if (gpsi)
         {
             gpsi->dwLastRITEventTickCount = LastInputTick;

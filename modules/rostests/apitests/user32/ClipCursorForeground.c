@@ -8,6 +8,15 @@
 #include "precomp.h"
 
 static const POINT Spot = { 500, 300 };
+static const char EmptyDesktop[] = "ClipCursorForeground";
+
+typedef struct _EMPTY_DESKTOP
+{
+    const char *Program;
+    HDESK Desktop;
+    HANDLE Ready;
+    HANDLE Continue;
+} EMPTY_DESKTOP;
 
 typedef enum _LEAVE
 {
@@ -24,6 +33,7 @@ typedef enum _LEAVE
     LeaveAttachedToThread,
     LeaveDetach,
     LeaveNoWindow,
+    LeaveReturn,
 } LEAVE;
 
 static const struct
@@ -48,6 +58,22 @@ static const struct
     { LeaveAttachedToThread, "attached to a thread", TRUE, TRUE, FALSE },
     { LeaveDetach, "detached from a thread", TRUE, TRUE, FALSE },
     { LeaveNoWindow, "never in the foreground", FALSE, FALSE, TRUE },
+};
+
+static const struct
+{
+    LEAVE Leave;
+    const char *Name;
+    BOOL Foreground;
+} EmptyCases[] =
+{
+    { LeaveExit, "exit, nothing else open", FALSE },
+    { LeaveCrash, "crash, nothing else open", FALSE },
+    { LeaveKilled, "killed, nothing else open", FALSE },
+    { LeaveDestroy, "window destroyed, nothing else open", FALSE },
+    { LeaveHide, "window hidden, nothing else open", TRUE },
+    { LeaveMinimize, "window minimized, nothing else open", TRUE },
+    { LeaveReturn, "window created again, nothing else open", FALSE },
 };
 
 static void DrainMessages(void)
@@ -138,6 +164,16 @@ static int RunChild(LEAVE Leave, HWND ParentWindow, HANDLE Ready, HANDLE Continu
             break;
         case LeaveDestroy:
             DestroyWindow(Window);
+            break;
+        case LeaveReturn:
+            DestroyWindow(Window);
+            DrainMessages();
+            SetEvent(Ready);
+            while (MsgWaitForMultipleObjects(1, &Continue, FALSE, INFINITE, QS_ALLINPUT) != WAIT_OBJECT_0)
+                DrainMessages();
+            Window = CreateTestWindow(L"ClipChild", 300);
+            if (!Window || GetForegroundWindow() != Window)
+                return 6;
             break;
         case LeaveHide:
             ShowWindow(Window, SW_HIDE);
@@ -266,6 +302,107 @@ Done:
     CloseHandle(Process.hProcess);
 }
 
+static void TestLeaveEmpty(const char *Program, UINT Index, HANDLE Ready, HANDLE Continue)
+{
+    const char *Name = EmptyCases[Index].Name;
+    LEAVE Leave = EmptyCases[Index].Leave;
+    STARTUPINFOA Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Process;
+    char CommandLine[MAX_PATH + 128];
+    DWORD ExitCode = 0;
+    HWND Window;
+
+    ok(ClipCursor(NULL), "%s: ClipCursor failed, error %lu\n", Name, GetLastError());
+    ok(GetForegroundWindow() == NULL, "%s: %p is in the foreground at the start\n", Name, GetForegroundWindow());
+    sprintf(CommandLine, "\"%s\" ClipCursorForeground child %u %p %p %p", Program, Leave, NULL, Ready, Continue);
+    Startup.lpDesktop = (char *)EmptyDesktop;
+    if (!CreateProcessA(NULL, CommandLine, NULL, NULL, TRUE, DETACHED_PROCESS, NULL, NULL, &Startup, &Process))
+    {
+        ok(FALSE, "%s: CreateProcess failed, error %lu\n", Name, GetLastError());
+        return;
+    }
+    if (!WaitForChild(Process.hProcess, Ready))
+    {
+        GetExitCodeProcess(Process.hProcess, &ExitCode);
+        ok(FALSE, "%s: the program ended early with %lu\n", Name, ExitCode);
+        goto Done;
+    }
+    CheckPointer(Name, "while confined", TRUE);
+
+    if (Leave == LeaveKilled)
+        ok(TerminateProcess(Process.hProcess, 0), "%s: TerminateProcess failed, error %lu\n", Name, GetLastError());
+    else
+        SetEvent(Continue);
+    if (Leave == LeaveCrash || Leave == LeaveKilled)
+    {
+        WaitForSingleObject(Process.hProcess, INFINITE);
+    }
+    else
+    {
+        ok(WaitForChild(Process.hProcess, Ready), "%s: the program ended early\n", Name);
+        if (!EmptyCases[Index].Foreground && Leave != LeaveExit)
+            ok(GetForegroundWindow() == NULL, "%s: %p is in the foreground\n", Name, GetForegroundWindow());
+        CheckPointer(Name, "still running", TRUE);
+        if (Leave == LeaveReturn)
+        {
+            SetEvent(Continue);
+            ok(WaitForChild(Process.hProcess, Ready), "%s: the program ended early\n", Name);
+            CheckPointer(Name, "with the new window", TRUE);
+        }
+        SetEvent(Continue);
+        WaitForSingleObject(Process.hProcess, INFINITE);
+    }
+    ok(GetForegroundWindow() == NULL, "%s: %p is in the foreground after the end\n", Name, GetForegroundWindow());
+    CheckPointer(Name, "after the end", TRUE);
+
+    Window = CreateTestWindow(L"ClipParent", 100);
+    ok(ActivateByClick(Window), "%s: the test window is not in the foreground\n", Name);
+    CheckPointer(Name, "with another window", FALSE);
+    DestroyWindow(Window);
+
+Done:
+    CloseHandle(Process.hThread);
+    CloseHandle(Process.hProcess);
+}
+
+static DWORD WINAPI EmptyDesktopThread(PVOID Parameter)
+{
+    EMPTY_DESKTOP *Empty = Parameter;
+    UINT i;
+
+    ok(SetThreadDesktop(Empty->Desktop), "SetThreadDesktop failed, error %lu\n", GetLastError());
+    ok(SwitchDesktop(Empty->Desktop), "SwitchDesktop failed, error %lu\n", GetLastError());
+    for (i = 0; i < _countof(EmptyCases); ++i)
+        TestLeaveEmpty(Empty->Program, i, Empty->Ready, Empty->Continue);
+    ClipCursor(NULL);
+    return 0;
+}
+
+static void TestEmptyDesktop(const char *Program, HANDLE Ready, HANDLE Continue)
+{
+    EMPTY_DESKTOP Empty = { Program, NULL, Ready, Continue };
+    HDESK InputDesktop = OpenInputDesktop(0, FALSE, GENERIC_ALL);
+    HANDLE Thread;
+
+    Empty.Desktop = CreateDesktopA(EmptyDesktop, NULL, NULL, 0, GENERIC_ALL, NULL);
+    ok(InputDesktop && Empty.Desktop, "the empty desktop could not be set up, error %lu\n", GetLastError());
+    if (InputDesktop && Empty.Desktop)
+    {
+        Thread = CreateThread(NULL, 0, EmptyDesktopThread, &Empty, 0, NULL);
+        ok(Thread != NULL, "CreateThread failed, error %lu\n", GetLastError());
+        if (Thread)
+        {
+            WaitForSingleObject(Thread, INFINITE);
+            CloseHandle(Thread);
+        }
+        ok(SwitchDesktop(InputDesktop), "SwitchDesktop back failed, error %lu\n", GetLastError());
+    }
+    if (Empty.Desktop)
+        CloseDesktop(Empty.Desktop);
+    if (InputDesktop)
+        CloseDesktop(InputDesktop);
+}
+
 START_TEST(ClipCursorForeground)
 {
     SECURITY_ATTRIBUTES Inherit = { sizeof(Inherit), NULL, TRUE };
@@ -294,6 +431,7 @@ START_TEST(ClipCursorForeground)
     {
         for (i = 0; i < _countof(Cases); ++i)
             TestLeave(Arguments[0], i, Window, Ready, Continue);
+        TestEmptyDesktop(Arguments[0], Ready, Continue);
     }
     ClipCursor(NULL);
     DestroyWindow(Window);

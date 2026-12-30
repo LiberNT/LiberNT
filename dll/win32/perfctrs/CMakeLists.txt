@@ -12,4 +12,4 @@ add_library(perfctrs MODULE
 set_module_type(perfctrs win32dll)
 target_link_libraries(perfctrs perfprov)
 add_importlibs(perfctrs iphlpapi msvcrt kernel32 ntdll)
-add_cd_file(TARGET perfctrs DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET perfctrs DESTINATION libernt/system32 FOR all)

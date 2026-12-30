@@ -102,6 +102,7 @@ extern void func_ServiceDependents(void);
 extern void func_ServiceDriverStart(void);
 extern void func_ServiceDriverStatus(void);
 extern void func_ServiceInitialStatus(void);
+extern void func_ServiceLongArgs(void);
 extern void func_ServiceDelayedStart(void);
 extern void func_ServiceDisplay(void);
 extern void func_LsaAccountRights(void);
@@ -243,6 +244,7 @@ const struct test winetest_testlist[] =
     { "ServiceDriverStart", func_ServiceDriverStart },
     { "ServiceDriverStatus", func_ServiceDriverStatus },
     { "ServiceInitialStatus", func_ServiceInitialStatus },
+    { "ServiceLongArgs", func_ServiceLongArgs },
     { "ServiceDelayedStart", func_ServiceDelayedStart },
     { "ServiceDisplay", func_ServiceDisplay },
     { "LsaAccountRights", func_LsaAccountRights },

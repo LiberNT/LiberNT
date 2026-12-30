@@ -54,6 +54,8 @@ enum class ChunkType : DWORD
     Shape = 'pahS',
     Pointer = 'tniP',
     Patch = 'hctP',
+    Keys = 'syeK',
+    KeyPatch = 'hctK',
     System = 'mtsS',
     Microphone = 'ciMS',
     Title = 'ltiT'
@@ -90,6 +92,8 @@ struct TitleMark
     int Frame;
     wchar_t Text[64];
 };
+
+inline int KeyFrames(int rate) { return rate * 3 / 2; }
 
 struct Shape
 {
@@ -132,6 +136,8 @@ private:
 void DrawShape(Bitmap &target, const Shape &shape, int x, int y, float size);
 void DrawClick(Bitmap &target, int x, int y, int buttons, float size);
 int ClickRadius(float size);
+Box KeyBox(Canvas &canvas, int width, int height, const wchar_t *text);
+void DrawKeyText(Canvas &canvas, Bitmap &target, const wchar_t *text);
 
 void ToNv12(const Bitmap &source, BYTE *out, int stride);
 void FromNv12(const BYTE *luma, const BYTE *chroma, int stride, Bitmap &target);
@@ -145,6 +151,7 @@ public:
     void Close();
     bool Add(const short *samples, int count);
     LONGLONG Count() const { return m_Count; }
+    int PeakCount() const { return (int)(Count() * PeakRate / SoundRate); }
     const short *Data() const { return m_Data; }
 
     std::vector<uint8_t> Peaks;
@@ -171,7 +178,8 @@ public:
     LONGLONG TimeOf(int frame) const { return (LONGLONG)(frame * (double)Second / Rate + 0.5); }
     bool LoadPatch(const Patch &patch, std::vector<Pixel> *pixels);
     const PointerState *PointerAt(int frame) const;
-    const Patch *PatchAt(int frame) const;
+    const Patch *PatchAt(int frame, int layer) const;
+    const wchar_t *KeysAt(int frame) const;
     const wchar_t *TitleAt(int frame) const;
     bool Split() const { return (Sources & 3) == 3; }
     bool PointerBurned() const { return (Sources & 4) != 0; }
@@ -184,8 +192,8 @@ public:
     DWORD Sources;
     std::vector<Shape> Shapes;
     std::vector<PointerState> Pointers;
-    std::vector<Patch> Patches;
-    std::vector<TitleMark> Titles;
+    std::vector<Patch> Patches[2];
+    std::vector<TitleMark> Titles, Keys;
     Sound Tracks[2];
     volatile LONG SoundDone;
 

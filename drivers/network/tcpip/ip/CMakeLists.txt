@@ -6,6 +6,7 @@ list(APPEND SOURCE
     lwip_glue/ip6cfg.c
     lwip_glue/pool.c
     lwip_glue/runtime.c
+    lwip_glue/corelock.c
     lwip_glue/wfpreceive.c
     lwip_glue/wfpsend.c
     ipv4/address.c
@@ -55,6 +56,6 @@ add_importlibs(lwipcore ntoskrnl)
 target_include_directories(ip BEFORE
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     PRIVATE ${LWIP_INCLUDE_DIRS}
-    PRIVATE ${REACTOS_SOURCE_DIR}/drivers/network/tcpip/include)
+    PRIVATE ${LIBERNT_SOURCE_DIR}/drivers/network/tcpip/include)
 
 add_pch(ip precomp.h SOURCE)

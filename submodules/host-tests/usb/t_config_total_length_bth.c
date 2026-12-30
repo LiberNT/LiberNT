@@ -120,8 +120,11 @@ static void SystemSet(PDEVICE_OBJECT Object, SYSTEM_POWER_STATE State)
     free(Irp);
 }
 
-static ULONG Polls;
+static ULONG Polls, Resets;
 static PIRP Poll;
+static PREADER_EXTENSION ResetReader;
+static NTSTATUS ResetStatus;
+static BOOLEAN StopInReset;
 
 static VOID NTAPI CancelPoll(PDEVICE_OBJECT Object, PIRP Irp)
 {
@@ -134,7 +137,19 @@ static VOID NTAPI CancelPoll(PDEVICE_OBJECT Object, PIRP Irp)
 
 static NTSTATUS NTAPI Interrupt(PDEVICE_OBJECT Object, PIRP Irp)
 {
+    PURB Urb = IoGetCurrentIrpStackLocation(Irp)->Parameters.Others.Argument1;
+
     HOST_CHECK(Awake && !Poll);
+    if (Urb->UrbHeader.Function == URB_FUNCTION_SYNC_RESET_PIPE_AND_CLEAR_STALL)
+    {
+        HOST_CHECK(HostIrql == PASSIVE_LEVEL && Urb->UrbPipeRequest.PipeHandle == ResetReader->Interrupt);
+        Resets++;
+        if (StopInReset)
+            InterlockedExchange(&ResetReader->InterruptStopping, 1);
+        Irp->IoStatus.Status = ResetStatus;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return ResetStatus;
+    }
     Polls++;
     Poll = Irp;
     IoMarkIrpPending(Irp);
@@ -178,13 +193,11 @@ static void Cycle(ULONG Flags)
     Device->Started = TRUE;
     PREADER_EXTENSION Reader = &Device->Reader;
     Bus.MajorFunction[IRP_MJ_INTERNAL_DEVICE_CONTROL] = Interrupt;
-    Reader->InterruptIrp = IoAllocateIrp(Lower.StackSize, FALSE);
     Reader->Interrupt = (USBD_PIPE_HANDLE)Reader;
     Reader->InterruptLength = sizeof(Reader->InterruptBuffer);
-    KeInitializeEvent(&Reader->InterruptStopped, NotificationEvent, FALSE);
+    KeInitializeEvent(&Reader->InterruptStopped, NotificationEvent, TRUE);
     Polls = 0;
-    CcidSubmitInterrupt(Reader);
-    HOST_CHECK(Polls == 1 && Poll);
+    HOST_CHECK(CcidStartInterrupt(Reader) == STATUS_SUCCESS && Polls == 1 && Poll);
     SystemSet(Object, PowerSystemSleeping3);
     PIRP First = Packet(Object, IRP_MJ_DEVICE_CONTROL);
     PIRP Second = Packet(Object, IRP_MJ_DEVICE_CONTROL);
@@ -249,10 +262,110 @@ static void Cycle(ULONG Flags)
     HOST_CHECK(!HostQueuedWorkItems() && HostPoolAllocations == HostPoolFrees);
 }
 
+static void FinishPoll(PREADER_EXTENSION Reader, NTSTATUS Status, UCHAR Slot)
+{
+    PIRP Irp = Poll;
+
+    HOST_CHECK(Irp == Reader->InterruptIrp && IoSetCancelRoutine(Irp, NULL) == CancelPoll);
+    Poll = NULL;
+    Reader->InterruptBuffer[0] = RDR_TO_PC_NOTIFY_SLOT_CHANGE;
+    Reader->InterruptBuffer[1] = Slot;
+    Reader->InterruptUrb.UrbBulkOrInterruptTransfer.TransferBufferLength = NT_SUCCESS(Status) ? 2 : 0;
+    Irp->IoStatus.Status = Status;
+    HostIrql = DISPATCH_LEVEL;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    HostIrql = PASSIVE_LEVEL;
+    HostRunWorkItems();
+}
+
+/* A failed transfer halts its pipe: without a reset no card change is reported any more */
+static void FailedPoll(void)
+{
+    DRIVER_OBJECT Driver = {0}, Bus = {0};
+    DEVICE_OBJECT Lower = {0};
+    PDEVICE_OBJECT Object;
+    PCCID_DEVICE Device;
+    PREADER_EXTENSION Reader;
+    OS_DEP_DATA OsData = {0};
+    PIRP Irp;
+
+    Awake = TRUE;
+    Lower.DriverObject = &Bus;
+    Lower.StackSize = 1;
+    Bus.MajorFunction[IRP_MJ_INTERNAL_DEVICE_CONTROL] = Interrupt;
+    Bus.MajorFunction[IRP_MJ_PNP] = Remove;
+    HOST_CHECK(CcidAddDevice(&Driver, &Lower) == STATUS_SUCCESS);
+    Object = Driver.DeviceObject;
+    Device = Object->DeviceExtension;
+    Device->Smartcard.OsData = &OsData;
+    Device->Started = TRUE;
+    KeInitializeSpinLock(&OsData.SpinLock);
+    Reader = ResetReader = &Device->Reader;
+    Reader->Smartcard = &Device->Smartcard;
+    Reader->Interrupt = (USBD_PIPE_HANDLE)Reader;
+    Reader->InterruptLength = sizeof(Reader->InterruptBuffer);
+    KeInitializeEvent(&Reader->InterruptStopped, NotificationEvent, TRUE);
+    Polls = Resets = 0;
+    HOST_CHECK(CcidStartInterrupt(Reader) == STATUS_SUCCESS && Polls == 1);
+    FinishPoll(Reader, STATUS_SUCCESS, 3);
+    HOST_CHECK(Polls == 2 && !Resets && Device->Smartcard.ReaderCapabilities.CurrentState == SCARD_SWALLOWED);
+
+    FinishPoll(Reader, STATUS_UNSUCCESSFUL, 0);
+    HOST_CHECK_MSG(Resets == 1, "the halted pipe is not reset");
+    HOST_CHECK_MSG(Poll && Polls == 3, "the driver does not wait for card changes any more");
+    HOST_CHECK(!KeReadStateEvent(&Reader->InterruptStopped));
+    if (Poll)
+        FinishPoll(Reader, STATUS_SUCCESS, 2);
+    HOST_CHECK_MSG(Device->Smartcard.ReaderCapabilities.CurrentState == SCARD_ABSENT, "a removed card is not noticed");
+
+    if (Poll)
+    {
+        ULONG BeforeStop = Polls;
+        ULONG BeforeResume;
+
+        StopInReset = TRUE;
+        FinishPoll(Reader, STATUS_UNSUCCESSFUL, 0);
+        StopInReset = FALSE;
+        HOST_CHECK(Resets == 2 && !Poll && KeReadStateEvent(&Reader->InterruptStopped));
+        HOST_CHECK_MSG(Polls == BeforeStop, "stop during reset submitted another poll (%lu to %lu)", (unsigned long)BeforeStop, (unsigned long)Polls);
+        BeforeResume = Polls;
+        CcidResumeReader(Reader);
+        HOST_CHECK(Poll != NULL);
+        HOST_CHECK(Polls == BeforeResume + 1);
+        HOST_CHECK(!KeReadStateEvent(&Reader->InterruptStopped));
+        Polls = 0;
+        FinishPoll(Reader, STATUS_DEVICE_NOT_CONNECTED, 0);
+        HOST_CHECK_MSG(Resets == 2, "a reader that is gone gets a request to reset its pipe");
+        HOST_CHECK(!Polls && !Poll && KeReadStateEvent(&Reader->InterruptStopped));
+        CcidPauseReader(Reader);
+        CcidResumeReader(Reader);
+        Resets = Polls = 0;
+        ResetStatus = STATUS_UNSUCCESSFUL;
+        FinishPoll(Reader, STATUS_UNSUCCESSFUL, 0);
+        ResetStatus = STATUS_SUCCESS;
+        HOST_CHECK(Resets == 1 && !Polls && !Poll && KeReadStateEvent(&Reader->InterruptStopped));
+        CcidPauseReader(Reader);
+        CcidResumeReader(Reader);
+        Resets = 0;
+        for (Polls = 0; Poll && Polls < 20;)
+            FinishPoll(Reader, STATUS_UNSUCCESSFUL, 0);
+        HOST_CHECK_MSG(Resets == 3 && !Poll, "a pipe that fails every time is reset %lu times", (unsigned long)Resets);
+        HOST_CHECK(KeReadStateEvent(&Reader->InterruptStopped));
+    }
+    CcidPauseReader(Reader);
+    HOST_CHECK(!Poll);
+    Irp = Packet(Object, IRP_MJ_PNP);
+    IoGetCurrentIrpStackLocation(Irp)->MinorFunction = IRP_MN_REMOVE_DEVICE;
+    HOST_CHECK(CcidPnp(Object, Irp) == STATUS_SUCCESS && !Driver.DeviceObject);
+    free(Irp);
+    HOST_CHECK(!HostQueuedWorkItems() && HostPoolAllocations == HostPoolFrees);
+}
+
 int main(void)
 {
     Cycle(0);
     Cycle(DO_POWER_PAGABLE);
+    FailedPoll();
     return HOST_CHECK_DONE();
 }
 

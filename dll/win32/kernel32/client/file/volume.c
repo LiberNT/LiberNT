@@ -716,7 +716,11 @@ FindFirstVolumeW(IN LPWSTR volume,
         if (!DeviceIoControl( mgr, IOCTL_MOUNTMGR_QUERY_POINTS, &input, sizeof(input),
                               output, size, &br, NULL ))
         {
-            if (GetLastError() != ERROR_MORE_DATA) break;
+            if (GetLastError() != ERROR_MORE_DATA)
+            {
+                RtlFreeHeap( RtlGetProcessHeap(), 0, output );
+                break;
+            }
             size = output->Size;
             RtlFreeHeap( RtlGetProcessHeap(), 0, output );
             continue;

@@ -4,9 +4,10 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 host_c_test(NAME config.app_hive_close SOURCE t_app_hive_close.c COMPONENT ntoskrnl)
+host_c_test(NAME config.hive_flush_hard_errors SOURCE t_hive_flush_hard_errors.c COMPONENT ntoskrnl)
 
 if(HOST_TEST_MKHIVE AND NOT CMAKE_HOST_WIN32)
-set(keyapi "${REACTOS_HOST_SOURCE_ROOT}/ntos/config/cmkeyapi.c")
+set(keyapi "${LIBERNT_HOST_SOURCE_ROOT}/ntos/config/cmkeyapi.c")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${keyapi}")
 file(READ "${keyapi}" source)
 string(FIND "${source}" "NTSTATUS\nNTAPI\nCmRenameKey(" start)
@@ -22,14 +23,14 @@ math(EXPR end "${end} + 3")
 string(SUBSTRING "${source}" 0 ${end} source)
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/cmrenamekey.inc" "${source}")
 
-set(CMLIB ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/cmlib)
-set(MKHIVE ${REACTOS_HOST_SOURCE_ROOT}/sdk/tools/mkhive)
+set(CMLIB ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/cmlib)
+set(MKHIVE ${LIBERNT_HOST_SOURCE_ROOT}/sdk/tools/mkhive)
 add_executable(config_rename_key t_rename_key.c ${MKHIVE}/rtl.c)
 target_compile_definitions(config_rename_key PRIVATE
     CMLIB_HOST MKHIVE_HOST NASSERT NTDDI_VERSION=0x0A000010 TARGET_amd64 _NTSYSTEM_ __NO_CTYPE_INLINES __LIBERNT__)
 target_include_directories(config_rename_key PRIVATE
-    ${CMAKE_CURRENT_BINARY_DIR} ${CMLIB} ${MKHIVE} ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl
-    ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/host ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/inflib)
+    ${CMAKE_CURRENT_BINARY_DIR} ${CMLIB} ${MKHIVE} ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl
+    ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/host ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/inflib)
 target_compile_options(config_rename_key PRIVATE -g -std=gnu99 -fshort-wchar -Wno-multichar -w)
 target_link_libraries(config_rename_key PRIVATE mkhive_cmlib mkhive_unicode)
 add_test(NAME config.rename_key COMMAND config_rename_key)
@@ -39,13 +40,13 @@ add_library(config_cmlib STATIC ${CONFIG_CMLIB_SOURCES} ${MKHIVE}/rtl.c)
 target_compile_definitions(config_cmlib PUBLIC
     CMLIB_HOST MKHIVE_HOST NASSERT NTDDI_VERSION=0x0A000010 TARGET_amd64 _NTSYSTEM_ __NO_CTYPE_INLINES __LIBERNT__)
 target_include_directories(config_cmlib PUBLIC
-    ${CMLIB} ${MKHIVE} ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl
-    ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/host ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/inflib)
+    ${CMLIB} ${MKHIVE} ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl
+    ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/host ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/inflib)
 target_compile_options(config_cmlib PUBLIC
     -g -O1 -std=gnu99 -fshort-wchar -fno-builtin-wcslen -Wno-multichar -w -fsanitize=address -fno-omit-frame-pointer)
 target_link_options(config_cmlib PUBLIC -fsanitize=address)
 
-set(bigdata "${REACTOS_HOST_SOURCE_ROOT}/ntos/config/cmbigdata.c")
+set(bigdata "${LIBERNT_HOST_SOURCE_ROOT}/ntos/config/cmbigdata.c")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${bigdata}")
 file(READ "${bigdata}" source)
 string(REGEX REPLACE "#include [^\n]*\n" "" source "${source}")
@@ -56,7 +57,7 @@ target_link_libraries(config_value_cells PRIVATE config_cmlib mkhive_unicode)
 add_test(NAME config.value_cells COMMAND config_value_cells)
 set_tests_properties(config.value_cells PROPERTIES TIMEOUT 120 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/cmkeyname.inc SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/config/cmkeycache.c
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/cmkeyname.inc SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/config/cmkeycache.c
     FUNCTIONS CmpNameCharCount CmpReadNameFromBlock CmpGetNameLength? CmpConstructName)
 add_executable(config_key_name t_key_name.c ${CMAKE_CURRENT_BINARY_DIR}/cmkeyname.inc)
 target_include_directories(config_key_name PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
@@ -75,14 +76,14 @@ if(CONFIG_HOST_PYTHON3)
     add_custom_command(
         OUTPUT ${SECURITY_CACHE_LOCK_TEST_SOURCE}
         COMMAND ${CONFIG_HOST_PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/make_security_cache_lock_harness.py
-                ${REACTOS_HOST_SOURCE_ROOT}/ntos/config/cmkeysecurity.c
+                ${LIBERNT_HOST_SOURCE_ROOT}/ntos/config/cmkeysecurity.c
                 ${CMAKE_CURRENT_SOURCE_DIR}/security_cache_prelude.c
                 ${CMAKE_CURRENT_SOURCE_DIR}/security_cache_postlude.c
                 ${SECURITY_CACHE_LOCK_TEST_SOURCE}
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/make_security_cache_lock_harness.py
                 ${CMAKE_CURRENT_SOURCE_DIR}/security_cache_prelude.c
                 ${CMAKE_CURRENT_SOURCE_DIR}/security_cache_postlude.c
-                ${REACTOS_HOST_SOURCE_ROOT}/ntos/config/cmkeysecurity.c
+                ${LIBERNT_HOST_SOURCE_ROOT}/ntos/config/cmkeysecurity.c
         COMMENT "Extracting the registry security-cache locking paths verbatim")
 
     add_executable(config_security_cache_lock ${SECURITY_CACHE_LOCK_TEST_SOURCE})

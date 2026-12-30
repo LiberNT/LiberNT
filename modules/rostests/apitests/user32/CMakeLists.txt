@@ -11,6 +11,9 @@ list(APPEND SOURCE
     PointerData.c
     ThreadCompletions.c
     TouchProximity.c
+    AcceleratorAlignment.c
+    ForeignObjectOwner.c
+    PositionListOwner.c
     AltTabHook.c
     AnimatedCursor.c
     AttachThreadInput.c
@@ -149,6 +152,9 @@ list(APPEND SOURCE
     HiddenTopmostActivation.c
     ImeWindow.c
     ImeWindowZOrder.c
+    HookChainNested.c
+    HookChainRemoval.c
+    HookThreadEnds.c
     HookEntry.c
     InitializeLpkHooks.c
     KeyboardAttachedThread.c
@@ -180,6 +186,9 @@ list(APPEND SOURCE
     MenuKeyboardCues.c
     MenuUI.c
     MenuItemData.c
+    MenuAfterEndedThread.c
+    MenuDestroyedWhileOpen.c
+    MenuOfEndedThread.c
     MenuBarBackground.c
     MenuWindowBarInfo.c
     SystemMenuBarInfo.c
@@ -225,6 +234,7 @@ list(APPEND SOURCE
     RealGetWindowClass.c
     RedrawWindow.c
     RemoveSubMenu.c
+    RemoveTwice.c
     RegisterClassEx.c
     RegisterDeviceNotification.c
     RegisterHotKey.c
@@ -288,6 +298,7 @@ list(APPEND SOURCE
     UpdateRegion.c
     UserHandleCount.c
     UserHandleGrantAccess.c
+    UserObjectQuota.c
     VirtualKey.c
     WaitForInputIdle.c
     WaitMessage.c
@@ -315,7 +326,7 @@ add_executable(user32_apitest
     ${PCH_SKIP_SOURCE}
     user32_apitest.rc
     user32_apitest_1bpp.rc)
-target_include_directories(user32_apitest PRIVATE ${REACTOS_SOURCE_DIR}/subsystems/win/win32k)
+target_include_directories(user32_apitest PRIVATE ${LIBERNT_SOURCE_DIR}/subsystems/win/win32k)
 
 target_link_libraries(user32_apitest wine win32ksys ${PSEH_LIB})
 set_module_type(user32_apitest win32cui)
@@ -354,6 +365,12 @@ set_module_type(user32_apitest_defwindow win32gui UNICODE)
 add_importlibs(user32_apitest_defwindow user32 msvcrt kernel32)
 add_rostests_file(TARGET user32_apitest_defwindow)
 add_dependencies(user32_apitest user32_apitest_defwindow)
+
+add_executable(user32_apitest_waitidle user32_apitest_waitidle.c)
+set_module_type(user32_apitest_waitidle win32gui UNICODE)
+add_importlibs(user32_apitest_waitidle user32 msvcrt kernel32)
+add_rostests_file(TARGET user32_apitest_waitidle)
+add_dependencies(user32_apitest user32_apitest_waitidle)
 
 add_rostests_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/verclasstest1.manifest")
 add_rostests_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/verclasstest2.manifest")

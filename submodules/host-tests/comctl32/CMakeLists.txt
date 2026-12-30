@@ -4,7 +4,7 @@
 # COPYRIGHT:   Copyright 2026 Erkin Alp Güney <erkinalp9035@gmail.com>
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/listview_item_metrics.h
-    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/comctl32/listview.c
+    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/comctl32/listview.c
     FUNCTIONS LISTVIEW_GetItemMetrics)
 
 add_executable(comctl32_listview_label

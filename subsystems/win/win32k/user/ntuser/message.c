@@ -1120,7 +1120,7 @@ CopyMsgToUserMem(MSG *UserModeMsg, MSG *KernelModeMsg, UINT CapturedSize, SIZE_T
 // Wakeup any thread/process waiting on idle input.
 //
 VOID FASTCALL
-IdlePing(VOID)
+IdlePing(_In_ BOOL Waiting)
 {
    PPROCESSINFO ppi = PsGetCurrentProcessWin32Process();
    PTHREADINFO pti;
@@ -1150,7 +1150,11 @@ IdlePing(VOID)
    if ( ppi && ppi->InputIdleEvent )
    {
       TRACE("InputIdleEvent\n");
-      KeSetEvent( ppi->InputIdleEvent, IO_NO_INCREMENT, FALSE);
+      ASSERT(UserIsEnteredExclusive());
+      if (Waiting)
+         KeSetEvent( ppi->InputIdleEvent, IO_NO_INCREMENT, FALSE);
+      else if (!KeReadStateEvent(ppi->InputIdleEvent))
+         KePulseEvent( ppi->InputIdleEvent, IO_NO_INCREMENT, FALSE);
    }
 }
 
@@ -1162,6 +1166,7 @@ IdlePong(VOID)
    TRACE("IdlePong ppi %p\n", ppi);
    if ( ppi && ppi->InputIdleEvent )
    {
+      ASSERT(UserIsEnteredExclusive());
       KeClearEvent(ppi->InputIdleEvent);
    }
 }
@@ -1645,8 +1650,6 @@ co_IntPeekMessage( PMSG Msg,
     RunEvents = Window != PWND_BOTTOM &&
                 (bGMSG || ((ProcessMask & QS_SENDMESSAGE) && (ProcessMask & QS_INPUT)));
 
-    IdlePong();
-
     do
     {
         /* Update the last message-queue access time */
@@ -1982,13 +1985,12 @@ co_IntGetPeekMessage( PMSG pMsg,
         {
            if (!(RemoveMsg & PM_NOYIELD))
            {
-              IdlePing();
+              IdlePing(FALSE);
               // Yield this thread!
               UserLeave();
               ZwYieldExecution();
               UserEnterExclusive();
               // Fall through to exit.
-              IdlePong();
            }
            break;
         }
@@ -4249,24 +4251,20 @@ NtUserMessageCall( HWND hWnd,
         {
             PTHREADINFO pti;
             PCLIENTINFO ClientInfo;
-            PHOOK NextObj, Hook;
+            PHOOK NextObj;
+            HOOK_CALL Call;
             PMSGMEMORY MsgMemoryEntry;
             LPARAM HookLParam = lParam;
             INT cbSaved;
 
             pti = GetW32ThreadInfo();
 
-            Hook = pti->sphkCurrent;
+            if (!pti->sphkCurrent) break;
 
-            if (!Hook) break;
-
-            NextObj = Hook->phkNext;
+            NextObj = IntGetNextHookToCall(pti);
+            if (!NextObj) break;
             ClientInfo = pti->pClientInfo;
 
-            /* Advance both the kernel and client views of the current hook.
-             * CallNextHookEx may recurse again from NextObj, so leaving the
-             * kernel view on Hook would re-enter the first hook forever. */
-            pti->sphkCurrent = NextObj;
             _SEH2_TRY
             {
                 ClientInfo->phkCurrent = NextObj;
@@ -4277,9 +4275,12 @@ NtUserMessageCall( HWND hWnd,
             }
             _SEH2_END;
 
-            if (!ClientInfo || !NextObj) break;
+            if (!ClientInfo) break;
 
-            NextObj->phkNext = IntGetNextHook(NextObj);
+            /* Advance both the kernel and client views of the current hook.
+             * CallNextHookEx may recurse again from NextObj, so leaving the
+             * kernel view on the first hook would re-enter it forever. */
+            IntBeginHookCall(&Call, NextObj);
 
             cbSaved = pti->cbCwpHookLParam;
             MsgMemoryEntry = FindMsgMemory(Msg);
@@ -4298,7 +4299,7 @@ NtUserMessageCall( HWND hWnd,
                 CWP.message = Msg;
                 CWP.wParam  = wParam;
                 CWP.lParam  = HookLParam;
-                TRACE("WH_CALLWNDPROC: Hook %p NextHook %p\n", Hook, NextObj);
+                TRACE("WH_CALLWNDPROC: Hook %p NextHook %p\n", Call.Previous, NextObj);
 
                 lResult = co_IntCallHookProc( NextObj->HookId,
                                               HC_ACTION,
@@ -4330,6 +4331,16 @@ NtUserMessageCall( HWND hWnd,
                                               &NextObj->ModuleName);
             }
             pti->cbCwpHookLParam = cbSaved;
+            IntEndHookCall(&Call);
+            _SEH2_TRY
+            {
+                ClientInfo->phkCurrent = pti->sphkCurrent;
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                (void)0;
+            }
+            _SEH2_END;
         }
         break;
     }

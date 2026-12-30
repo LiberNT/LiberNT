@@ -1095,11 +1095,13 @@ ExitThreadCallback(PETHREAD Thread)
         }
 
         DceFreeThreadDCE(ptiCurrent);
-        DestroyTimersForThread(ptiCurrent);
         KeSetEvent(ptiCurrent->pEventQueueServer, IO_NO_INCREMENT, FALSE);
         UnregisterThreadHotKeys(ptiCurrent);
         RawInputCleanupThread(ptiCurrent);
 
+        MENU_ForgetThread(ptiCurrent);
+        IntForgetHookCalls(ptiCurrent);
+        IntRemoveThreadHooks(ptiCurrent);
         if (!UserDestroyObjectsForOwner(gHandleTable, ptiCurrent))
         {
             DPRINT1("Failed to delete objects belonging to thread %p. This is VERY BAD!.\n", ptiCurrent);
@@ -1126,13 +1128,17 @@ ExitThreadCallback(PETHREAD Thread)
         {
             PUSER_REFERENCE_ENTRY ref = CONTAINING_RECORD(psle, USER_REFERENCE_ENTRY, Entry);
             TRACE_CH(UserThread, "thread clean: remove reference obj 0x%p\n",ref->obj);
-            UserDereferenceObject(ref->obj);
+            if (UserGetObjectNoErr(gHandleTable, ((PHEAD)ref->obj)->h, TYPE_MENU))
+                IntReleaseSubMenu(ref->obj, FALSE);
+            else
+                UserDereferenceObject(ref->obj);
 
             psle = PopEntryList(&ptiCurrent->ReferencesList);
 #if DBG
             ptiCurrent->cRefObjectCo--;
 #endif
         }
+        ASSERT(ptiCurrent->sphkCurrent == NULL);
     }
 
     for (Entry = usmList.Flink; Entry != &usmList; Entry = Entry->Flink)

@@ -406,7 +406,7 @@ RtlpInitializeTimerThread(VOID);
 
 #endif /* !_BLDR_ */
 
-/* bitmap64.c */
+/* bitset64.c */
 typedef struct _RTL_BITMAP64
 {
     ULONG64 SizeOfBitMap;

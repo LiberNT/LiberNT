@@ -550,6 +550,8 @@ PspTerminateThreadByPointer(
     /* Woken only once the APC is queued: a thread that sees it is ending must not get back to user mode first */
     KeAlertThread(&Thread->Tcb, KernelMode);
 
+    IoCancelThreadOpens(Thread);
+
     /*
      * A thread waiting in user mode has to be woken for the APC to run, and
      * one that never started has to be let go.

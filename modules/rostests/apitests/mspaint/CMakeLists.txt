@@ -1,7 +1,7 @@
 
-set(MSPAINT_DIR ${REACTOS_SOURCE_DIR}/base/applications/mspaint)
+set(MSPAINT_DIR ${LIBERNT_SOURCE_DIR}/base/applications/mspaint)
 
-include_directories(${MSPAINT_DIR} ${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/zlib)
+include_directories(${MSPAINT_DIR} ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/zlib)
 
 add_executable(mspaint_apitest
     editing.cpp
