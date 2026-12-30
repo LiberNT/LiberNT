@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Samples and times of a stream are converted exactly, and not at all without a rate or a scale
+ * PURPOSE:     Samples and times of a stream are converted exactly, and searches get a direction and a type
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -47,7 +47,13 @@ static HRESULT WINAPI StreamInfo(IAVIStream *Iface, AVISTREAMINFOW *Info, LONG S
     return InfoResult;
 }
 
-static const IAVIStreamVtbl StreamTable = { .Info = StreamInfo };
+static LONG WINAPI StreamFindSample(IAVIStream *Iface, LONG Position, LONG Flags)
+{
+    (void)Iface; (void)Position;
+    return Flags;
+}
+
+static const IAVIStreamVtbl StreamTable = { .Info = StreamInfo, .FindSample = StreamFindSample };
 static IAVIStream Stream = { &StreamTable };
 
 static LONG Convert(LONG (WINAPI *Function)(PAVISTREAM, LONG), LONG Value)
@@ -55,6 +61,30 @@ static LONG Convert(LONG (WINAPI *Function)(PAVISTREAM, LONG), LONG Value)
     if (sigsetjmp(DivideError, 1))
         return DIVIDED_BY_ZERO;
     return Function(&Stream, Value);
+}
+
+static void CheckSearches(void)
+{
+    static const struct { LONG Given, Passed; } Searches[] =
+    {
+        { 0, FIND_PREV | FIND_KEY },
+        { FIND_NEXT, FIND_NEXT | FIND_KEY },
+        { 2, 2 | FIND_KEY },
+        { FIND_FROM_START, FIND_FROM_START | FIND_KEY },
+        { FIND_ANY, FIND_PREV | FIND_ANY },
+        { FIND_FORMAT, FIND_PREV | FIND_FORMAT },
+        { 0x80, FIND_PREV | 0x80 },
+        { FIND_LENGTH, FIND_LENGTH | FIND_PREV | FIND_KEY },
+        { FIND_NEXT | FIND_ANY, FIND_NEXT | FIND_ANY },
+    };
+    LONG Passed;
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(Searches); i++)
+    {
+        Passed = AVIStreamFindSample(&Stream, 3, Searches[i].Given);
+        HOST_CHECK_MSG(Passed == Searches[i].Passed, "search flags %#x passed as %#x", (unsigned)Searches[i].Given, (unsigned)Passed);
+    }
 }
 
 int main(void)
@@ -91,5 +121,6 @@ int main(void)
     InfoResult = AVIERR_INTERNAL;
     HOST_CHECK(Convert(AVIStreamSampleToTime, 7) == 7);
     HOST_CHECK(Convert(AVIStreamTimeToSample, 7) == 7);
+    CheckSearches();
     return HOST_CHECK_DONE();
 }

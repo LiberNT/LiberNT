@@ -543,6 +543,13 @@ LONG WINAPI AVIStreamFindSample(PAVISTREAM pstream, LONG pos, LONG flags)
   if (pstream == NULL)
     return -1;
 
+#ifdef __LIBERNT__
+  if ((flags & FIND_DIR) == 0)
+    flags |= FIND_PREV;
+  if ((flags & FIND_TYPE) == 0)
+    flags |= FIND_KEY;
+
+#endif
   return IAVIStream_FindSample(pstream, pos, flags);
 }
 
