@@ -186,6 +186,7 @@ list(APPEND SOURCE
     MenuKeyboardCues.c
     MenuUI.c
     MenuItemData.c
+    MenuAfterEndedThread.c
     MenuDestroyedWhileOpen.c
     MenuOfEndedThread.c
     MenuBarBackground.c
@@ -201,6 +202,7 @@ list(APPEND SOURCE
     SnapZones.c
     PointerRect.c
     MinimizedPosition.c
+    ModeChangePicture.c
     ModernUser32.c
     MonitorFromRect.c
     MonitorMany.c

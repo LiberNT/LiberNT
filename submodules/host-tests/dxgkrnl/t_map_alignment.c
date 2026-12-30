@@ -90,6 +90,7 @@ Start(VOID)
     InitializeListHead(&Process.GpuVaPageTableList);
     InitializeListHead(&Process.GpuVaChangedTableList);
     ExInitializeFastMutex(&Process.GpuVaLock);
+    ExInitializeFastMutex(&Adapter.RetiredBackingLock);
     GpuVaInitializeRanges(&Process);
 }
 

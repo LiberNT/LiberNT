@@ -99,6 +99,7 @@ list(APPEND SOURCE
     OplockFilter.c
     OplockLevel2Break.c
     CopyFileProgress.c
+    CopyFileRestart.c
     CopyFileSharing.c
     CpuSetsApi.c
     CreateAfterMissingName.c
@@ -188,6 +189,7 @@ list(APPEND SOURCE
     interlck.c
     IoCompletion.c
     CancelIoEx.c
+    CancelWaitingOpen.c
     CreateProcessParameters.c
     IsDBCSLeadByteEx.c
     JapaneseCalendar.c

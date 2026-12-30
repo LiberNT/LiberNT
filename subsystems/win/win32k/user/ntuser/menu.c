@@ -99,6 +99,7 @@ typedef struct
 } MTRACKER;
 
 static MTRACKER *pActiveTracker = NULL;
+static PTHREADINFO ActiveTrackThread = NULL;
 static UINT ActiveTrackFlags = 0;
 static BOOL fTrackingExited = FALSE;
 
@@ -3321,6 +3322,27 @@ PWND MENU_IsMenuActive(VOID)
    return ValidateHwndNoErr(top_popup);
 }
 
+VOID FASTCALL
+MENU_ForgetThread(PTHREADINFO pti)
+{
+    PWND Wnd = ValidateHwndNoErr(top_popup);
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT((pActiveTracker == NULL) == (ActiveTrackThread == NULL));
+
+    if (Wnd && Wnd->head.pti == pti)
+    {
+        top_popup = NULL;
+        top_popup_hmenu = NULL;
+    }
+    if (ActiveTrackThread == pti)
+    {
+        pActiveTracker = NULL;
+        ActiveTrackThread = NULL;
+        fInsideMenuLoop = FALSE;
+    }
+}
+
 /**********************************************************************
  *         MENU_EndMenu
  *
@@ -5033,6 +5055,7 @@ static INT FASTCALL MENU_TrackMenu(PMENU pmenu, UINT wFlags, INT x, INT y,
     capture_win = IntGetCapture();
 
     pActiveTracker = &mt;
+    ActiveTrackThread = pti;
     ActiveTrackFlags = wFlags;
 
     while (fInsideMenuLoop)
@@ -5297,6 +5320,7 @@ static INT FASTCALL MENU_TrackMenu(PMENU pmenu, UINT wFlags, INT x, INT y,
 
     MENU_EndTracking(&mt, wFlags);
     pActiveTracker = NULL;
+    ActiveTrackThread = NULL;
     if (mt.TopMenu)
         IntDerefMenuObjectCo(mt.TopMenu);
 

@@ -178,6 +178,9 @@ PopPublishDisplayState(
         PopSetPowerSettingValue(&GUID_MONITOR_POWER_ON, (SYSTEM_POWER_CONDITION)Condition, &MonitorOn, sizeof(MonitorOn));
     }
 
+    /* The monitors follow the state before win32k hears of it */
+    PopWaitForSettingCalls();
+
     if (PopAoAc && State == PowerMonitorOff)
     {
         PopSleepCallWin32(PowerState_MonitorOff, PowerActionSleep, PowerSystemWorking, 0);
@@ -350,8 +353,7 @@ NTAPI
 PopNoteDisplayCallback(
     _In_opt_ PVOID Callback)
 {
-    if (PopDisplayLock.OwnerThread == KeGetCurrentThread())
-        InterlockedExchangePointer(&PopDisplayCallback, Callback);
+    InterlockedExchangePointer(&PopDisplayCallback, Callback);
 }
 
 static

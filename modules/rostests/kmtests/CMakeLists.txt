@@ -881,6 +881,7 @@ list(APPEND KMTEST_SOURCE
     ntos_io/IoErrorLogEntry_user.c
     ntos_io/IoInterfaceOrder_user.c
     ntos_etw/EtwWriteIrql_user.c
+    ntos_io/IoCancelOpen_user.c
     ntos_io/IoMessageRestart_user.c
     ntos_io/IoPciOrphanPdo_user.c
     ntos_io/IoRemovalPolicy_user.c
@@ -997,6 +998,7 @@ add_dependencies(kmtest_drivers
     dispclass_drv
     iofilterrequirements_drv
     iocreatefile_drv
+    iocancelopen_drv
     iodeviceobject_drv
     iohelper_drv
     ioi8042startinformation_drv

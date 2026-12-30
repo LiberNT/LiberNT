@@ -93,6 +93,7 @@ extern void func_OplockCreate(void);
 extern void func_OplockFilter(void);
 extern void func_OplockLevel2Break(void);
 extern void func_CopyFileProgress(void);
+extern void func_CopyFileRestart(void);
 extern void func_CopyFileSharing(void);
 extern void func_CpuSetsApi(void);
 extern void func_CreateAfterMissingName(void);
@@ -180,6 +181,7 @@ extern void func_InitOnce(void);
 extern void func_interlck(void);
 extern void func_IoCompletion(void);
 extern void func_CancelIoEx(void);
+extern void func_CancelWaitingOpen(void);
 extern void func_IsDBCSLeadByteEx(void);
 extern void func_JapaneseCalendar(void);
 extern void func_JobObject(void);
@@ -466,6 +468,7 @@ const struct test winetest_testlist[] =
     { "OplockFilter",            func_OplockFilter },
     { "OplockLevel2Break",            func_OplockLevel2Break },
     { "CopyFileProgress",            func_CopyFileProgress },
+    { "CopyFileRestart",             func_CopyFileRestart },
     { "CopyFileSharing",             func_CopyFileSharing },
     { "CpuSetsApi",                  func_CpuSetsApi },
     { "CreateAfterMissingName",      func_CreateAfterMissingName },
@@ -553,6 +556,7 @@ const struct test winetest_testlist[] =
     { "interlck",                    func_interlck },
     { "IoCompletion",                func_IoCompletion },
     { "CancelIoEx",                  func_CancelIoEx },
+    { "CancelWaitingOpen",           func_CancelWaitingOpen },
     { "IsDBCSLeadByteEx",            func_IsDBCSLeadByteEx },
     { "JapaneseCalendar",            func_JapaneseCalendar },
     { "JobObject",                   func_JobObject },

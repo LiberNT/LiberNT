@@ -50,6 +50,11 @@ HANDLE WINAPI CreateEventW(LPSECURITY_ATTRIBUTES Attributes, BOOL Manual, BOOL S
 BOOL WINAPI CloseHandle(HANDLE Object) { return TRUE; }
 DWORD WINAPI WaitForSingleObject(HANDLE Object, DWORD Timeout) { return WAIT_OBJECT_0; }
 DWORD WINAPI GetTickCount(VOID) { return 1; }
+ULONGLONG WINAPI GetTickCount64(VOID) { return 1; }
+DWORD WINAPI GetCurrentThreadId(VOID) { return 1; }
+VOID WINAPI AcquireSRWLockExclusive(PSRWLOCK Lock) { }
+VOID WINAPI ReleaseSRWLockExclusive(PSRWLOCK Lock) { }
+VOID WINAPI WakeAllConditionVariable(PCONDITION_VARIABLE Variable) { }
 BOOL WINAPI IsWindow(HWND Window) { return Window == OutputWindow; }
 HANDLE WINAPI GetPropW(HWND Window, LPCWSTR Name) { return (HANDLE)(ULONG_PTR)(Window == OutputWindow); }
 
@@ -187,9 +192,10 @@ CheckPresents(IDXGISwapChain1 *Chain, UINT Source)
         CHECK(CheckedSource == Source);
     }
     Context.swapchain = static_cast<NativeSwapChain *>(Chain);
-    Callback.pDXGIContext = &Context;
+    Callback.pDXGIContext = NativeBeginPresent(Device, &Context);
     Callback.hSrcAllocation = 9;
     CHECK(NativePresent(Device->runtime_device, &Callback) == S_OK);
+    CHECK(NativeEndPresent(Device, 0));
     CHECK(Presented.VidPnSourceId == Source);
     CHECK(Presented.hSource == 9);
 }
@@ -210,10 +216,14 @@ CheckOverlays(IDXGISwapChain1 *Chain, UINT Source)
     const bool Shown = SameAdapter(DisplayAdapter, RenderAdapter);
     DXGI_PRESENT_PARAMETERS Parameters = {};
     DWM_OVERLAY_PLANE Plane = {};
+    const LONG References = Device->references;
+    const LONG Children = Device->children;
 
     Presents = OverlayPresents = 0;
     OverlaySource = NO_SOURCE;
     Plane.Texture = new NativeTexture2D(Device);
+    CHECK(Plane.Texture != NULL);
+    if (!Plane.Texture) return;
     Plane.Source.right = Plane.Source.bottom = 64;
     Plane.Destination = Plane.Source;
     CHECK(static_cast<NativeSwapChain *>(Chain)->PresentWithOverlays(0, 0, &Parameters, 1, &Plane) ==
@@ -222,6 +232,9 @@ CheckOverlays(IDXGISwapChain1 *Chain, UINT Source)
     CHECK(OverlaySource == (Shown ? Source : NO_SOURCE));
     CHECK(!Presents);
     CHECK(!static_cast<NativeSwapChain *>(Chain)->overlay_count);
+    Plane.Texture->Release();
+    CHECK(Device->references == References);
+    CHECK(Device->children == Children);
 }
 
 static HRESULT
