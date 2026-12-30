@@ -43,15 +43,7 @@ TestFree(void *Block)
 #define realloc TestRealloc
 #define free TestFree
 
-#define COBJMACROS
-#include <stdarg.h>
-#include <libxml/parser.h>
-#include "windef.h"
-#include "winbase.h"
-#include "ole2.h"
-#include "msxml6.h"
-#include "msxml_private.h"
-#include "string_buffer.h"
+#include "dll/win32/msxml3/node.c"
 
 #undef realloc
 #undef free
