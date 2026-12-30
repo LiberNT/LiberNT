@@ -9612,6 +9612,10 @@ static HRESULT dxgi_device_manager_get_handle_index(struct dxgi_device_manager *
     if (!hdevice || hdevice > ULongToHandle(manager->count))
         return E_HANDLE;
     *idx = (ULONG_PTR)hdevice - 1;
+#ifdef __LIBERNT__
+    if (!(manager->handles[*idx] & DXGI_DEVICE_HANDLE_FLAG_OPEN))
+        return E_HANDLE;
+#endif
     return S_OK;
 }
 
@@ -9757,6 +9761,11 @@ static HRESULT WINAPI dxgi_device_manager_LockDevice(IMFDXGIDeviceManager *iface
         }
         else if (manager->locking_tid == GetCurrentThreadId())
         {
+#ifdef __LIBERNT__
+            if (manager->handles[idx] & DXGI_DEVICE_HANDLE_FLAG_INVALID)
+                hr = MF_E_DXGI_NEW_VIDEO_DEVICE;
+            else
+#endif
             if (SUCCEEDED(hr = IUnknown_QueryInterface(manager->device, riid, obj)))
                 dxgi_device_manager_lock_handle(manager, idx);
         }

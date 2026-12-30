@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The DXGI device manager numbers its handles from the lowest free number
+ * PURPOSE:     The DXGI device manager numbers its handles from the lowest free number and refuses closed ones
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -74,9 +74,25 @@ DWORD WINAPI GetTickCount(VOID)
     return 1234;
 }
 
+static DWORD Thread = 8;
+
 DWORD WINAPI GetCurrentThreadId(VOID)
 {
-    return 8;
+    return Thread;
+}
+
+static IMFDXGIDeviceManager *WaitedFor;
+
+/* While the caller waits for the lock, another thread closes the handle that it waits with and gives the lock back */
+BOOL WINAPI SleepConditionVariableCS(PCONDITION_VARIABLE Variable, PCRITICAL_SECTION Section, DWORD Timeout)
+{
+    (void)Variable;
+    HOST_CHECK(Section->RecursionCount == 1 && Timeout == INFINITE);
+    LeaveCriticalSection(Section);
+    HOST_CHECK(IMFDXGIDeviceManager_CloseDeviceHandle(WaitedFor, ULongToHandle(2)) == S_OK);
+    HOST_CHECK(IMFDXGIDeviceManager_UnlockDevice(WaitedFor, ULongToHandle(1), FALSE) == S_OK);
+    EnterCriticalSection(Section);
+    return TRUE;
 }
 
 static UINT Open(IMFDXGIDeviceManager *Manager)
@@ -95,6 +111,84 @@ static HRESULT Close(IMFDXGIDeviceManager *Manager, UINT Handle)
 static HRESULT Test(IMFDXGIDeviceManager *Manager, UINT Handle)
 {
     return IMFDXGIDeviceManager_TestDevice(Manager, ULongToHandle(Handle));
+}
+
+static HRESULT Lock(IMFDXGIDeviceManager *Manager, UINT Handle, BOOL Wait)
+{
+    void *Locked = NULL;
+    HRESULT Result = IMFDXGIDeviceManager_LockDevice(Manager, ULongToHandle(Handle), &IID_ID3D11Device, &Locked, Wait);
+
+    HOST_CHECK(Locked == (Result == S_OK ? &Device : NULL));
+    if (Locked)
+        IUnknown_Release(&Device);
+    return Result;
+}
+
+static HRESULT Unlock(IMFDXGIDeviceManager *Manager, UINT Handle)
+{
+    return IMFDXGIDeviceManager_UnlockDevice(Manager, ULongToHandle(Handle), FALSE);
+}
+
+static void TestClosedHandles(void)
+{
+    IMFDXGIDeviceManager *Manager;
+    struct dxgi_device_manager *State;
+    void *Service = NULL;
+    HRESULT Result;
+    UINT Token;
+
+    HOST_CHECK(MFCreateDXGIDeviceManager(&Token, &Manager) == S_OK);
+    State = impl_from_IMFDXGIDeviceManager(Manager);
+    HOST_CHECK(IMFDXGIDeviceManager_ResetDevice(Manager, &Device, Token) == S_OK);
+    HOST_CHECK(Open(Manager) == 1 && Open(Manager) == 2 && Open(Manager) == 3);
+    HOST_CHECK(Close(Manager, 2) == S_OK);
+
+    Result = Lock(Manager, 2, FALSE);
+    HOST_CHECK_MSG(Result == E_HANDLE, "a closed handle locks the device: 0x%x", (unsigned)Result);
+    HOST_CHECK_MSG(!State->locks && !State->locking_tid, "a closed handle holds the lock");
+    if (Result == S_OK)
+        HOST_CHECK(Unlock(Manager, 2) == S_OK);
+    Result = Unlock(Manager, 2);
+    HOST_CHECK_MSG(Result == E_FAIL, "a closed handle unlocks the device: 0x%x", (unsigned)Result);
+    HOST_CHECK(Unlock(Manager, 3) == E_INVALIDARG);
+
+    HOST_CHECK(Lock(Manager, 1, FALSE) == S_OK);
+    Result = Lock(Manager, 2, FALSE);
+    HOST_CHECK_MSG(Result == E_HANDLE, "a closed handle locks the device once more: 0x%x", (unsigned)Result);
+    HOST_CHECK_MSG(State->locks == 1, "%u locks", (unsigned)State->locks);
+    if (Result == S_OK)
+        HOST_CHECK(Unlock(Manager, 2) == S_OK);
+
+    Thread = 9;
+    HOST_CHECK(Lock(Manager, 3, FALSE) == MF_E_DXGI_VIDEO_DEVICE_LOCKED);
+    Result = Lock(Manager, 2, FALSE);
+    HOST_CHECK_MSG(Result == E_HANDLE, "a closed handle while the device is locked: 0x%x", (unsigned)Result);
+    HOST_CHECK(Open(Manager) == 2);
+    WaitedFor = Manager;
+    Result = Lock(Manager, 2, TRUE);
+    HOST_CHECK_MSG(Result == E_HANDLE, "a handle that was closed during the wait: 0x%x", (unsigned)Result);
+    if (Result == S_OK)
+        HOST_CHECK(Unlock(Manager, 2) == S_OK);
+    Thread = 8;
+
+    HOST_CHECK(IMFDXGIDeviceManager_ResetDevice(Manager, &Device, Token) == S_OK);
+    HOST_CHECK(Test(Manager, 1) == MF_E_DXGI_NEW_VIDEO_DEVICE && Lock(Manager, 1, FALSE) == MF_E_DXGI_NEW_VIDEO_DEVICE);
+    Result = Test(Manager, 2);
+    HOST_CHECK_MSG(Result == E_HANDLE, "a closed handle after a new device: 0x%x", (unsigned)Result);
+    Result = Lock(Manager, 2, FALSE);
+    HOST_CHECK_MSG(Result == E_HANDLE, "a closed handle locks the new device: 0x%x", (unsigned)Result);
+    Result = IMFDXGIDeviceManager_GetVideoService(Manager, ULongToHandle(2), &IID_ID3D11Device, &Service);
+    HOST_CHECK_MSG(Result == E_HANDLE, "a closed handle asks for a service after a new device: 0x%x", (unsigned)Result);
+    HOST_CHECK(Close(Manager, 2) == E_HANDLE);
+
+    HOST_CHECK(Open(Manager) == 2 && Lock(Manager, 2, FALSE) == S_OK);
+    Result = Lock(Manager, 1, FALSE);
+    HOST_CHECK_MSG(Result == MF_E_DXGI_NEW_VIDEO_DEVICE, "an old handle locks the new device once more: 0x%x", (unsigned)Result);
+    HOST_CHECK_MSG(State->locks == 1, "%u locks with an old handle", (unsigned)State->locks);
+    HOST_CHECK(Unlock(Manager, 2) == S_OK);
+
+    IMFDXGIDeviceManager_Release(Manager);
+    HOST_CHECK(DeviceReferences == 0);
 }
 
 int main(void)
@@ -137,5 +231,6 @@ int main(void)
     HOST_CHECK(impl_from_IMFDXGIDeviceManager(Manager)->count == 4);
     IMFDXGIDeviceManager_Release(Manager);
     HOST_CHECK(DeviceReferences == 0);
+    TestClosedHandles();
     return HOST_CHECK_DONE();
 }
