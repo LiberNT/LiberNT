@@ -1956,6 +1956,7 @@ DWORD WINAPI GetIfEntry( MIB_IFROW *row )
     return err;
 }
 
+#ifdef __LIBERNT__
 /******************************************************************
  *    GetIpNetworkConnectionBandwidthEstimates (IPHLPAPI.@)
  */
@@ -1975,6 +1976,7 @@ DWORD WINAPI GetIpNetworkConnectionBandwidthEstimates( NET_IFINDEX index, ADDRES
     /* TODO: measure the throughput, the estimate stays at zero until then */
     return NO_ERROR;
 }
+#endif
 
 static int DWORD_cmp( DWORD a, DWORD b )
 {

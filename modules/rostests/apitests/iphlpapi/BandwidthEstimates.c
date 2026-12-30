@@ -16,7 +16,7 @@
 typedef DWORD (WINAPI *FN_ESTIMATES)(NET_IFINDEX, ADDRESS_FAMILY, PMIB_IP_NETWORK_CONNECTION_BANDWIDTH_ESTIMATES);
 
 /* The estimate is a measured throughput, zero while there is none, and never the link speed */
-static void CheckNotLinkSpeed(FN_ESTIMATES Estimate, DWORD Index)
+static void CheckNotLinkSpeed(FN_ESTIMATES Estimate, DWORD Index, ADDRESS_FAMILY Family)
 {
     MIB_IP_NETWORK_CONNECTION_BANDWIDTH_ESTIMATES Estimates;
     MIB_IF_ROW2 Row;
@@ -29,8 +29,10 @@ static void CheckNotLinkSpeed(FN_ESTIMATES Estimate, DWORD Index)
     ok(Row.ReceiveLinkSpeed != 0, "interface %lu has no link speed\n", Index);
 
     memset(&Estimates, 0xcc, sizeof(Estimates));
-    Error = Estimate(Index, AF_INET, &Estimates);
+    Error = Estimate(Index, Family, &Estimates);
     ok(Error == NO_ERROR, "got %lu\n", Error);
+    ok(Estimates.InboundBandwidthInformation.Bandwidth != 0xccccccccccccccccull, "inbound was not written\n");
+    ok(Estimates.OutboundBandwidthInformation.Bandwidth != 0xccccccccccccccccull, "outbound was not written\n");
     ok(Estimates.InboundBandwidthInformation.Bandwidth != Row.ReceiveLinkSpeed, "inbound is the link speed %I64u\n",
        Estimates.InboundBandwidthInformation.Bandwidth);
     ok(Estimates.OutboundBandwidthInformation.Bandwidth != Row.TransmitLinkSpeed, "outbound is the link speed %I64u\n",
@@ -62,7 +64,8 @@ START_TEST(BandwidthEstimates)
     ok(Error == ERROR_INVALID_PARAMETER, "got %lu\n", Error);
     Error = pEstimates(Index, 5, &Estimates);
     ok(Error == ERROR_INVALID_PARAMETER, "got %lu\n", Error);
-    CheckNotLinkSpeed(pEstimates, Index);
+    CheckNotLinkSpeed(pEstimates, Index, AF_INET);
+    CheckNotLinkSpeed(pEstimates, Index, AF_INET6);
 
     Error = GetBestInterface(0x08080808, &Index);
     if (Error != NO_ERROR)
@@ -70,5 +73,5 @@ START_TEST(BandwidthEstimates)
         skip("No route: %lu\n", Error);
         return;
     }
-    CheckNotLinkSpeed(pEstimates, Index);
+    CheckNotLinkSpeed(pEstimates, Index, AF_INET);
 }
