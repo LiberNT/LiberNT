@@ -24,10 +24,11 @@ struct Clip
 {
     int Start, End;
     float Speed, Volume, PointerSize;
-    bool Gap, Muted, Pointer, Marks;
+    bool Gap, Muted, Pointer, Marks, Keys;
     Join Next;
 
     int Length() const;
+    bool Still() const { return End == Start + 1 && Speed < 0.2f; }
 };
 
 enum class Kind
@@ -39,9 +40,18 @@ enum class Kind
     Voice
 };
 
+enum class Figure
+{
+    Arrow,
+    Line,
+    Box,
+    Marker
+};
+
 struct Item
 {
     Kind What;
+    Figure Form;
     int Start, End;
     float X0, Y0, X1, Y1, Amount;
     uint32_t Color;
@@ -49,12 +59,18 @@ struct Item
     wchar_t Text[64];
 };
 
+struct SavedAs
+{
+    int Size, Rate;
+};
+
 struct Cut
 {
     std::vector<Clip> Clips;
     std::vector<Item> Items;
     float Crop[4];
-    bool Quiet[2];
+    bool Quiet[2], Fade[2];
+    SavedAs Saved;
 };
 
 struct Place
@@ -77,13 +93,16 @@ public:
     int StartOf(int clip) const;
     Place At(int frame) const;
     int FrameOf(int source) const;
+    int FrameIn(int clip, int source) const;
+    float FadeAt(double frame) const;
+    bool VoiceAt(const Item &item, int *from, int *to, int *skipped) const;
     double SourceTime(double seconds, int *clip) const;
 
     void Mark();
     void Forget();
     bool Undo();
     bool Redo();
-    bool CanUndo() const { return !m_Undo.empty(); }
+    bool CanUndo() const;
     bool CanRedo() const { return !m_Redo.empty(); }
     bool Touched() const;
     int Version() const { return m_Version; }
@@ -91,6 +110,7 @@ public:
 
     int Split(int frame);
     void Range(int from, int to, int *first, int *last);
+    int Freeze(int frame, float seconds);
     void DropGap(int clip);
     void CloseGaps();
     int Quiet(const std::vector<uint8_t> &peaks, int perSecond, int threshold, float least);

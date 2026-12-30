@@ -17,7 +17,7 @@ if(ENABLE_CLANG_STATIC_ANALYZER)
         set(_CLANG_CSA_REPORT_DIR "clang-csa")
     endif()
     if(NOT IS_ABSOLUTE "${_CLANG_CSA_REPORT_DIR}")
-        set(_CLANG_CSA_REPORT_DIR "${REACTOS_BINARY_DIR}/${_CLANG_CSA_REPORT_DIR}")
+        set(_CLANG_CSA_REPORT_DIR "${LIBERNT_BINARY_DIR}/${_CLANG_CSA_REPORT_DIR}")
     endif()
 
     set(_CLANG_CSA_SCOPE_ARGS)
@@ -38,10 +38,10 @@ if(ENABLE_CLANG_STATIC_ANALYZER)
     endforeach()
 
     add_custom_target(clang-csa
-        COMMAND "${CLANG_CSA_PYTHON_EXECUTABLE}" "${REACTOS_SOURCE_DIR}/sdk/tools/clang-csa.py"
+        COMMAND "${CLANG_CSA_PYTHON_EXECUTABLE}" "${LIBERNT_SOURCE_DIR}/sdk/tools/clang-csa.py"
                 run
-                --build-dir "${REACTOS_BINARY_DIR}"
-                --source-root "${REACTOS_SOURCE_DIR}"
+                --build-dir "${LIBERNT_BINARY_DIR}"
+                --source-root "${LIBERNT_SOURCE_DIR}"
                 --report-dir "${_CLANG_CSA_REPORT_DIR}"
                 --jobs "${CLANG_STATIC_ANALYZER_JOBS}"
                 --timeout "${CLANG_STATIC_ANALYZER_TIMEOUT}"
@@ -51,7 +51,7 @@ if(ENABLE_CLANG_STATIC_ANALYZER)
         VERBATIM)
 
     add_custom_target(clang-csa-report
-        COMMAND "${CLANG_CSA_PYTHON_EXECUTABLE}" "${REACTOS_SOURCE_DIR}/sdk/tools/clang-csa.py"
+        COMMAND "${CLANG_CSA_PYTHON_EXECUTABLE}" "${LIBERNT_SOURCE_DIR}/sdk/tools/clang-csa.py"
                 summary --report-dir "${_CLANG_CSA_REPORT_DIR}"
         COMMENT "Aggregating Clang static analyzer reports"
         VERBATIM)

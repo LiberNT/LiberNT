@@ -18,6 +18,9 @@ struct Theme
 };
 
 extern Theme Colors;
+static const Pixel Green = 0xFF6BCB8Bu;
+static const float TextSize = 12;
+
 void LoadTheme();
 const wchar_t *Str(int id);
 
@@ -31,6 +34,7 @@ struct Input
 enum class Look
 {
     Plain,
+    Clear,
     Panel,
     Primary,
     Danger,
@@ -52,15 +56,17 @@ public:
     bool Pressed(const Box &box) const { return In.Pressed && Over(box); }
 
     void Label(const Box &box, const wchar_t *text, Align align = Align::Left, bool faint = false, bool bold = false,
-               float size = 13);
+               float size = TextSize);
     bool Button(int id, const Box &box, Icon icon, const wchar_t *text, Look look = Look::Panel, bool enabled = true,
                 const wchar_t *tip = NULL);
     int ButtonWidth(Icon icon, const wchar_t *text);
+    int Wide(const wchar_t *text, bool bold = false) { return TextWidth(text, TextSize * Scale, bold); }
+    bool Tabs(int id, const Box &row, const int *names, int count, int &chosen);
     bool Toggle(int id, const Box &row, const wchar_t *text, bool &value);
     bool Slider(int id, const Box &row, const wchar_t *text, const wchar_t *shown, float &value);
     bool Track(int id, const Box &box, float &value);
     void Meter(const Box &box, float level);
-    bool Value(int id, const Box &row, const wchar_t *text, const wchar_t *shown);
+    bool Pick(int id, const Box &row, const wchar_t *text, const wchar_t *shown);
     void Rule(const Box &box) { Fill(box, Colors.Line); }
 
     Input In;
@@ -68,7 +74,7 @@ public:
     int Hot, Active, Focus;
     bool Again, ShowFocus;
     const wchar_t *Tip;
-    Box TipBox;
+    Box TipBox, PickBox;
 
 private:
     int m_Order[128], m_Count;
@@ -96,6 +102,7 @@ protected:
 
     void Frame();
     void SetHidden();
+    int Choose(const wchar_t (*names)[32], int count, int now);
 
     HWND m_Window;
     UINT m_Dpi;

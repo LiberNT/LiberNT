@@ -35,6 +35,7 @@ static CURICON_OBJECT Arrow;
 static SYSTEM_CURSORINFO Cursor = {.CurrentCursorObject = &Arrow};
 PSYSTEM_CURSORINFO IntGetSysCursorInfo(VOID) { return &Cursor; }
 HDC ScreenDeviceContext;
+PMDEVOBJ gpmdev;
 
 VOID IntDCompositionDisconnectProcess(PEPROCESS Process)
 {
@@ -324,9 +325,11 @@ TestDisplayChange(VOID)
     HOST_CHECK(g_Flip.Phase == FlipIndependent);
     IntCompositionOnDisplayChangeBegin();
     HOST_CHECK(Resets == Changes + 1 && g_Flip.Stats.EventRevocations == Before + 1);
-    HOST_CHECK(!g_Redirects[0].Redirect.DxWindow && g_DxPublications[0].Retired);
+    HOST_CHECK(g_Flip.Phase == FlipLeaving);
+    HOST_CHECK(g_Redirects[0].Redirect.DxWindow && !g_DxPublications[0].Retired);
     HOST_CHECK(g_CompositionDamaged && g_CompositionFullDamage);
     HOST_CHECK(IntFlipNominate(&Nomination, Serial) == STATUS_INVALID_PARAMETER);
+    g_DisplayChange = CompositionDisplayStable;
 }
 
 static KEVENT Wake;
@@ -638,6 +641,7 @@ TestTwoMonitors(VOID)
         gbCompositionEnabled = TRUE;
         IntCompositionOnDisplayChangeBegin();
         HOST_CHECK(!g_Flip.Refused.Count);
+        g_DisplayChange = CompositionDisplayStable;
         IntFlipRevoke();
         g_DxPublications[0].Primaries.Count = 0;
     }

@@ -1520,14 +1520,6 @@ LdrShutdownProcess(VOID)
 
     /* FIXME: Do Heap detection and Etw final shutdown */
 
-#if defined(_M_ARM64)
-    /* CHPE: notify the emulator that this process is terminating */
-    if (ChpeIsChpeProcess())
-    {
-        ChpeCleanupProcess(NtCurrentProcess(), 0);
-    }
-#endif
-
     /* Release the lock */
     RtlLeaveCriticalSection(&LdrpLoaderLock);
     DPRINT("LdrpShutdownProcess() done\n");
@@ -1704,14 +1696,6 @@ LdrShutdownThread(VOID)
 
     /* Free the activation context stack */
     RtlFreeThreadActivationContextStack();
-
-#if defined(_M_ARM64)
-    /* CHPE: notify the emulator that this thread is terminating */
-    if (ChpeIsChpeProcess())
-    {
-        ChpeCleanupThread(NtCurrentThread(), 0);
-    }
-#endif
 
     LdrpArchDetachThread();
 

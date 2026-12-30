@@ -4,11 +4,11 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 set(PciFunctions ${CMAKE_CURRENT_BINARY_DIR}/pci_functions.inc)
-host_extract(${PciFunctions} SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/linux/lxcore/sysdev.c
+host_extract(${PciFunctions} SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/linux/lxcore/sysdev.c
     FUNCTIONS LxSysDevCollectPciFunctions)
 host_c_test(NAME lxcore.pci_functions SOURCE t_pci_functions.c SOURCES ${PciFunctions} INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
 
-set(lxcore_dir "${REACTOS_HOST_SOURCE_ROOT}/subsystems/linux/lxcore")
+set(lxcore_dir "${LIBERNT_HOST_SOURCE_ROOT}/subsystems/linux/lxcore")
 host_extract("${CMAKE_CURRENT_BINARY_DIR}/sync_open.h" SOURCE "${lxcore_dir}/vfs.c"
     FUNCTIONS LxOpenFileFlags? LxNtOpenAs LxNtOpenHandle LxNtCreateById LxNtReopenById LxVfsOpenNode)
 host_extract("${CMAKE_CURRENT_BINARY_DIR}/sync_client.h" SOURCE "${lxcore_dir}/drvfs.c"

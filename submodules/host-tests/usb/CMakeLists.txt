@@ -36,8 +36,9 @@ host_c_test(NAME usb.usbport_surprise_remove SOURCE t_usbport_surprise_remove.c 
 host_c_test(NAME usb.usbhub_surprise_remove SOURCE t_usbhub_surprise_remove.c COMPONENT usbhub)
 host_c_test(NAME usb.usbhub_hub_descriptor SOURCE t_usbhub_hub_descriptor.c COMPONENT usbhub)
 host_c_test(NAME usb.usbaudio_descriptors SOURCE t_usbaudio_descriptors.c COMPONENT usbaudio
-    INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/kmtests/include)
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/modules/rostests/kmtests/include)
 host_c_test(NAME usb.usbport_closed_endpoint SOURCE t_usbport_closed_endpoint.c COMPONENT usbport)
+host_c_test(NAME usb.usbport_select_interface SOURCE t_usbport_select_interface.c COMPONENT usbport)
 host_c_test(NAME usb.winusb_power SOURCE t_hidusb_select_config.c DEFINES TEST_WINUSB_POWER)
 host_c_test(NAME usb.usbaudio_volume SOURCE t_usbaudio_volume.c COMPONENT usbaudio)
 host_c_test(NAME usb.usbstor_csw_residue SOURCE t_usbstor_csw_residue.c COMPONENT usbstor)
@@ -48,11 +49,11 @@ host_c_test(NAME usb.usbstor_csw_residue SOURCE t_usbstor_csw_residue.c COMPONEN
 add_executable(usbxhci_startunwind startunwind/t_startunwind.c)
 target_include_directories(usbxhci_startunwind PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/startunwind/shim
-    ${REACTOS_HOST_SOURCE_ROOT}/drivers/usb/usbxhci
-    ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/psdk
-    ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/ddk
-    ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt
-    ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
+    ${LIBERNT_HOST_SOURCE_ROOT}/drivers/usb/usbxhci
+    ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/psdk
+    ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/ddk
+    ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/libernt
+    ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include)
 target_compile_definitions(usbxhci_startunwind PRIVATE _WIN64 HOSTSHIM_NO_CASSERT)
 target_compile_options(usbxhci_startunwind PRIVATE -fms-extensions -fshort-wchar -fgnu89-inline -w)
 add_test(NAME usb.xhci_startunwind COMMAND usbxhci_startunwind)

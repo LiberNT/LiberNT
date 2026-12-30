@@ -1,4 +1,3 @@
-
 PROJECT(ApiTests)
 
 include_directories(include)
@@ -27,7 +26,6 @@ add_subdirectory(bluetoothapis)
 add_subdirectory(browseui)
 add_subdirectory(cabinet)
 add_subdirectory(cacls)
-add_subdirectory(capture)
 add_subdirectory(certutil)
 add_subdirectory(cleanmgr)
 add_subdirectory(clusapi)

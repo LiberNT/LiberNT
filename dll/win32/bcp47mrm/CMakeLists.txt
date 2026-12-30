@@ -10,4 +10,4 @@ add_library(bcp47mrm MODULE
 
 set_module_type(bcp47mrm win32dll)
 add_importlibs(bcp47mrm msvcrt kernel32 ntdll)
-add_cd_file(TARGET bcp47mrm DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET bcp47mrm DESTINATION libernt/system32 FOR all)

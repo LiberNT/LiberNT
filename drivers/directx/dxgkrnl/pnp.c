@@ -1100,6 +1100,7 @@ DxgkpEnsureChildDeviceObjects(
     for (;;)
     {
         PDXGK_CHILD_PDO_EXTENSION Pending = NULL;
+        PDEVICE_OBJECT Published = NULL;
         PDEVICE_OBJECT Pdo;
         PLIST_ENTRY Entry;
         KIRQL OldIrql;
@@ -1127,9 +1128,20 @@ DxgkpEnsureChildDeviceObjects(
         if (Pending->DeviceObject == NULL)
         {
             Pending->DeviceObject = Pdo;
+            if (Pending->Descriptor.ChildDeviceType == TypeVideoOutput &&
+                (InterlockedCompareExchange(&Adapter->ConsoleDisplayOff, 0, 0) || Pending->DevicePowerState != PowerDeviceD0))
+            {
+                Published = Pdo;
+                ObReferenceObject(Published);
+            }
             Pdo = NULL;
         }
         KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
+        if (Published != NULL)
+        {
+            DxgkpChildFollowDisplayState(Adapter, Published);
+            ObDereferenceObject(Published);
+        }
         if (Pdo != NULL)
             DxgkpDeleteChildDeviceObject(Pdo);
     }
@@ -2656,6 +2668,13 @@ DxgkpChildPdoPnpDispatch(
             DXGKRNL_TRACE("DxgkpChildPdoPnpDispatch: START_DEVICE ChildUid=%lu\n",
                           ChildExt->Descriptor.ChildUid);
             DxgkpChildPublishMonitor(DeviceObject, ChildExt);
+            /* While its driver was replaced, the monitor may have refused a power request */
+            if (ChildExt->ParentAdapter != NULL && ChildExt->Descriptor.ChildDeviceType == TypeVideoOutput &&
+                (ChildExt->DevicePowerState == PowerDeviceD3) !=
+                (InterlockedCompareExchange(&ChildExt->ParentAdapter->ConsoleDisplayOff, 0, 0) != FALSE))
+            {
+                DxgkpChildFollowDisplayState(ChildExt->ParentAdapter, DeviceObject);
+            }
             Status = STATUS_SUCCESS;
             Irp->IoStatus.Status = Status;
             IoCompleteRequest(Irp, IO_NO_INCREMENT);

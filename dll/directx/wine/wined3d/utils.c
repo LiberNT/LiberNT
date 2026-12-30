@@ -5755,7 +5755,7 @@ BOOL wined3d_get_primary_adapter_luid(LUID *luid)
         return FALSE;
 
     if (D3DKMTOpenAdapterFromGdiDisplayName(&open_adapter_param))
-#if defined(__LIBERNT__) && defined(REACTOS_WINE_WDDM)
+#if defined(__LIBERNT__) && defined(LIBERNT_WINE_WDDM)
         return wined3d_get_first_wddm_adapter_luid(luid);
 #else
         return FALSE;

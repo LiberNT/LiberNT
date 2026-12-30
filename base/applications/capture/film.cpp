@@ -194,6 +194,27 @@ int ClickRadius(float size)
     return (int)(22 * size + 0.5f);
 }
 
+static float KeySize(int height) { return Clamp(height / 32.0f, 14.0f, 40.0f); }
+
+Box KeyBox(Canvas &canvas, int width, int height, const wchar_t *text)
+{
+    float size = KeySize(height);
+    int across = Min(1020, canvas.TextWidth(text, size, true) + (int)(size * 1.6f)), down = (int)(size * 2);
+
+    return MakeBox((width - across) / 2, height - down - (int)size, across, down);
+}
+
+void DrawKeyText(Canvas &canvas, Bitmap &target, const wchar_t *text)
+{
+    float size = KeySize(target.Height);
+    Box box = KeyBox(canvas, target.Width, target.Height, text);
+
+    canvas.Begin(target);
+    canvas.Round(box, size * 0.4f, Rgb(16, 20, 28), 0.85f);
+    canvas.Text(text, box, size, true, Align::Center, Rgb(255, 255, 255));
+    canvas.End();
+}
+
 void DrawClick(Bitmap &target, int x, int y, int buttons, float size)
 {
     int radius = ClickRadius(size);
@@ -361,7 +382,9 @@ void Film::Close()
     Tracks[1].Close();
     Shapes.clear();
     Pointers.clear();
-    Patches.clear();
+    Patches[0].clear();
+    Patches[1].clear();
+    Keys.clear();
     Titles.clear();
     Sources = 0;
     Frames = 0;
@@ -431,24 +454,26 @@ bool Film::ReadSide()
                 break;
             Pointers.push_back(state);
         }
-        else if (chunk.Type == ChunkType::Title && chunk.Size == sizeof(TitleMark))
+        else if ((chunk.Type == ChunkType::Title || chunk.Type == ChunkType::Keys) && chunk.Size == sizeof(TitleMark))
         {
+            std::vector<TitleMark> &marks = chunk.Type == ChunkType::Keys ? Keys : Titles;
             TitleMark mark;
-            if (!ReadAt(m_File, at, &mark, sizeof(mark)) || (!Titles.empty() && mark.Frame <= Titles.back().Frame))
+            if (!ReadAt(m_File, at, &mark, sizeof(mark)) || (!marks.empty() && mark.Frame <= marks.back().Frame))
                 break;
             mark.Text[ARRAYSIZE(mark.Text) - 1] = 0;
-            Titles.push_back(mark);
+            marks.push_back(mark);
         }
-        else if (chunk.Type == ChunkType::Patch && chunk.Size > sizeof(PatchHead))
+        else if ((chunk.Type == ChunkType::Patch || chunk.Type == ChunkType::KeyPatch) && chunk.Size > sizeof(PatchHead))
         {
+            std::vector<Patch> &patches = Patches[chunk.Type == ChunkType::KeyPatch];
             Patch patch;
             if (!ReadAt(m_File, at, &patch.Head, sizeof(patch.Head)) || patch.Head.Width < 1 ||
                 patch.Head.Width > 1024 || patch.Head.Height < 1 || patch.Head.Height > 1024 || patch.Head.X < 0 ||
-                patch.Head.Y < 0 || (!Patches.empty() && patch.Head.Frame <= Patches.back().Head.Frame))
+                patch.Head.Y < 0 || (!patches.empty() && patch.Head.Frame <= patches.back().Head.Frame))
                 break;
             patch.Offset = at + (LONGLONG)sizeof(PatchHead);
             patch.Size = chunk.Size - sizeof(PatchHead);
-            Patches.push_back(patch);
+            patches.push_back(patch);
         }
     }
     return Frames > 0;
@@ -646,9 +671,16 @@ const PointerState *Film::PointerAt(int frame) const
     return LastBefore(Pointers, frame, FrameOfPointer);
 }
 
-const Patch *Film::PatchAt(int frame) const
+const Patch *Film::PatchAt(int frame, int layer) const
 {
-    return LastBefore(Patches, frame, FrameOfPatch);
+    return LastBefore(Patches[layer], frame, FrameOfPatch);
+}
+
+const wchar_t *Film::KeysAt(int frame) const
+{
+    const TitleMark *mark = LastBefore(Keys, frame, FrameOfTitle);
+
+    return mark && frame <= mark->Frame + KeyFrames((int)Rate) ? mark->Text : NULL;
 }
 
 const wchar_t *Film::TitleAt(int frame) const

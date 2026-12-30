@@ -29,13 +29,13 @@ endif()
 
 if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
     set(TUNE "generic" CACHE STRING
-    "Which CPU ReactOS should be optimized for.")
+    "Which CPU LiberNT should be optimized for.")
 elseif(ARCH STREQUAL "arm")
     set(TUNE "generic-armv7-a" CACHE STRING
-    "Which CPU ReactOS should be optimized for.")
+    "Which CPU LiberNT should be optimized for.")
 elseif(ARCH STREQUAL "arm64" OR ARCH STREQUAL "riscv64")
     set(TUNE "generic" CACHE STRING
-    "Which CPU ReactOS should be optimized for.")
+    "Which CPU LiberNT should be optimized for.")
 endif()
 
 set(OPTIMIZE "0" CACHE STRING
@@ -80,16 +80,16 @@ endif()
 
 set(GDB FALSE CACHE BOOL
 "Whether to use by default KDGDB.DLL instead of KDCOM.DLL for debugging with GDB.
-Mainly used for cloud-based ReactOS development using Gitpod and Docker.
+Mainly used for cloud-based LiberNT development using Gitpod and Docker.
 If you don't use GDB, don't enable this.")
 
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-    set(_REACTOS_DEFAULT_DBG TRUE)
+    set(_LIBERNT_DEFAULT_DBG TRUE)
 else()
-    set(_REACTOS_DEFAULT_DBG FALSE)
+    set(_LIBERNT_DEFAULT_DBG FALSE)
 endif()
 
-set(DBG ${_REACTOS_DEFAULT_DBG} CACHE BOOL
+set(DBG ${_LIBERNT_DEFAULT_DBG} CACHE BOOL
 "Whether to compile for debugging.")
 
 set(SEPARATE_DBG TRUE CACHE BOOL
@@ -98,12 +98,12 @@ set(SEPARATE_DBG TRUE CACHE BOOL
 if(CMAKE_BUILD_TYPE STREQUAL "Debug" OR
    CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo" OR
    SEPARATE_DBG)
-    set(_REACTOS_DEFAULT_DEBUG_SYMBOLS TRUE)
+    set(_LIBERNT_DEFAULT_DEBUG_SYMBOLS TRUE)
 else()
-    set(_REACTOS_DEFAULT_DEBUG_SYMBOLS FALSE)
+    set(_LIBERNT_DEFAULT_DEBUG_SYMBOLS FALSE)
 endif()
 
-set(WITH_DEBUG_SYMBOLS ${_REACTOS_DEFAULT_DEBUG_SYMBOLS} CACHE BOOL
+set(WITH_DEBUG_SYMBOLS ${_LIBERNT_DEFAULT_DEBUG_SYMBOLS} CACHE BOOL
 "Whether to compile debug information.")
 
 if(MSVC)
@@ -119,30 +119,30 @@ else()
     set(_WINKD_ FALSE CACHE BOOL "Whether to compile with the KD protocol.")
 endif()
 
-string(TOUPPER "${KD_DEBUGGER}" _REACTOS_KD_DEBUGGER)
-if(NOT _REACTOS_KD_DEBUGGER MATCHES "^(AUTO|NONE|KDBG|EXTERNAL)$")
+string(TOUPPER "${KD_DEBUGGER}" _LIBERNT_KD_DEBUGGER)
+if(NOT _LIBERNT_KD_DEBUGGER MATCHES "^(AUTO|NONE|KDBG|EXTERNAL)$")
     message(FATAL_ERROR
         "Unknown KD_DEBUGGER '${KD_DEBUGGER}'; expected AUTO, NONE, KDBG or EXTERNAL")
 endif()
 
-string(TOUPPER "${KD_DEFAULT_TRANSPORT}" _REACTOS_KD_DEFAULT_TRANSPORT)
-if(NOT _REACTOS_KD_DEFAULT_TRANSPORT MATCHES "^(KDCOM|KDGDB)$")
+string(TOUPPER "${KD_DEFAULT_TRANSPORT}" _LIBERNT_KD_DEFAULT_TRANSPORT)
+if(NOT _LIBERNT_KD_DEFAULT_TRANSPORT MATCHES "^(KDCOM|KDGDB)$")
     message(FATAL_ERROR
         "Unknown KD_DEFAULT_TRANSPORT '${KD_DEFAULT_TRANSPORT}'; expected KDCOM or KDGDB")
 endif()
 
-if(_REACTOS_KD_DEBUGGER STREQUAL "NONE")
+if(_LIBERNT_KD_DEBUGGER STREQUAL "NONE")
     set(KDBG FALSE)
     set(_WINKD_ FALSE)
     set(GDB FALSE)
-elseif(_REACTOS_KD_DEBUGGER STREQUAL "KDBG")
+elseif(_LIBERNT_KD_DEBUGGER STREQUAL "KDBG")
     set(KDBG TRUE)
     set(_WINKD_ FALSE)
     set(GDB FALSE)
-elseif(_REACTOS_KD_DEBUGGER STREQUAL "EXTERNAL")
+elseif(_LIBERNT_KD_DEBUGGER STREQUAL "EXTERNAL")
     set(KDBG FALSE)
     set(_WINKD_ TRUE)
-    if(_REACTOS_KD_DEFAULT_TRANSPORT STREQUAL "KDGDB")
+    if(_LIBERNT_KD_DEFAULT_TRANSPORT STREQUAL "KDGDB")
         set(GDB TRUE)
     else()
         set(GDB FALSE)
@@ -151,14 +151,14 @@ elseif(NOT MSVC)
     set(KDBG TRUE)
 endif()
 
-if(KDBG AND _REACTOS_KD_DEBUGGER STREQUAL "AUTO" AND (ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64") AND
-   NOT EXISTS "${REACTOS_SOURCE_DIR}/submodules/fex-arm64ec/External/zydis/dependencies/zycore/src/API/Memory.c")
+if(KDBG AND _LIBERNT_KD_DEBUGGER STREQUAL "AUTO" AND (ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64") AND
+   NOT EXISTS "${LIBERNT_SOURCE_DIR}/submodules/fex-arm64ec/External/zydis/dependencies/zycore/src/API/Memory.c")
     message(STATUS "KDBG: the fex-arm64ec feed is not checked out; building without the integrated debugger. "
         "Run scripts/feeds update fex-arm64ec to build it.")
     set(KDBG FALSE)
 endif()
 
-if(KDBG AND _REACTOS_KD_DEBUGGER STREQUAL "AUTO" AND ARCH STREQUAL "ppc")
+if(KDBG AND _LIBERNT_KD_DEBUGGER STREQUAL "AUTO" AND ARCH STREQUAL "ppc")
     set(KDBG FALSE)
 endif()
 
@@ -202,7 +202,7 @@ set(CLANG_STATIC_ANALYZER_JOBS "4" CACHE STRING
 set(CLANG_STATIC_ANALYZER_TIMEOUT "120" CACHE STRING
     "Per-translation-unit Clang static analyzer timeout in seconds; zero disables the timeout.")
 
-cmake_dependent_option(ENABLE_ROSTESTS "Whether to build the ReactOS test suite." OFF
+cmake_dependent_option(ENABLE_ROSTESTS "Whether to build the LiberNT test suite." OFF
                        "CMAKE_BUILD_TYPE STREQUAL Debug" OFF)
 
 cmake_dependent_option(MESA_LLVMPIPE_FROM_SOURCE
@@ -274,7 +274,7 @@ if(MESA_SOFTGPU_D3D OR MESA_LLVMPIPE_FROM_SOURCE)
     if(MESA_LLVMPIPE_PAYLOAD)
         message(FATAL_ERROR "Select either a BasicRender source build or MESA_LLVMPIPE_PAYLOAD, not both.")
     endif()
-    if(NOT EXISTS "${REACTOS_SOURCE_DIR}/submodules/mesa/cmake/softgpu-sdk.cmake")
+    if(NOT EXISTS "${LIBERNT_SOURCE_DIR}/submodules/mesa/cmake/softgpu-sdk.cmake")
         message(FATAL_ERROR "BasicRender requires a Mesa feed with softgpu_sdk support. Update the mesa feed.")
     endif()
     set(_mesa_swcore_source ON)
@@ -397,27 +397,27 @@ endif()
 set(USE_DUMMY_PSEH FALSE CACHE BOOL
 "Whether to disable PSEH support.")
 
-set(REACTOS_TARGET_NT "0xA00" CACHE STRING
+set(LIBERNT_TARGET_NT "0xA00" CACHE STRING
 "Target NT version (0xA00 or later)")
-if(REACTOS_TARGET_NT LESS 0xA00)
+if(LIBERNT_TARGET_NT LESS 0xA00)
     message(FATAL_ERROR "LiberNT requires NT 10 or later")
 endif()
 
-set(REACTOS_WDDM_LEVEL "3.2" CACHE STRING
+set(LIBERNT_WDDM_LEVEL "3.2" CACHE STRING
 "Windows 11 24H2 WDDM host contract level. Pre-WDDM 2 miniports are not supported." FORCE)
-set_property(CACHE REACTOS_WDDM_LEVEL PROPERTY STRINGS "3.2")
+set_property(CACHE LIBERNT_WDDM_LEVEL PROPERTY STRINGS "3.2")
 
 # The active WDDM tree has one ABI target: Windows 11 24H2 / WDDM 3.2.
 # Individual features still advertise only completed behavior. A 3.2 build
 # target must never be interpreted as claiming that every optional feature is
 # present; feature support is negotiated through the 3.2 feature interface.
-set(REACTOS_WDDM_TARGET_LEVEL 3200)
-set(REACTOS_WDDM_TARGET_INTERFACE_VERSION 0x11007)
-set(REACTOS_WDDM_TARGET_UMD_INTERFACE_VERSION 0x11000)
+set(LIBERNT_WDDM_TARGET_LEVEL 3200)
+set(LIBERNT_WDDM_TARGET_INTERFACE_VERSION 0x11007)
+set(LIBERNT_WDDM_TARGET_UMD_INTERFACE_VERSION 0x11000)
 
 # Runtime callbacks currently complete the WDDM 2.1 tail. This is an
 # implementation ceiling, not a second selectable OS contract.
-set(REACTOS_WDDM_EFFECTIVE_UMD_INTERFACE_VERSION 0x6003)
+set(LIBERNT_WDDM_EFFECTIVE_UMD_INTERFACE_VERSION 0x6003)
 
-set(DLL_EXPORT_VERSION "${REACTOS_TARGET_NT}" CACHE INTERNAL
+set(DLL_EXPORT_VERSION "${LIBERNT_TARGET_NT}" CACHE INTERNAL
 "The NT version the user mode DLLs target." FORCE)

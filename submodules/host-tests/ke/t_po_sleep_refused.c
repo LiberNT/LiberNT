@@ -87,7 +87,20 @@ VOID NTAPI KdpLogWatchdogDisable(VOID)
     HOST_CHECK(!PopAction.IrpMinor && !PopShutdownListAvailable);
 }
 VOID NTAPI IoShutdownSystem(ULONG Pass) {}
-PEPROCESS NTAPI PsGetNextProcess(PEPROCESS Process) { return NULL; }
+
+BOOLEAN NTAPI IoSetThreadHardErrorMode(BOOLEAN EnableHardErrors)
+{
+    BOOLEAN Previous = !PsGetCurrentThread()->HardErrorsAreDisabled;
+
+    PsGetCurrentThread()->HardErrorsAreDisabled = !EnableHardErrors;
+    return Previous;
+}
+
+PEPROCESS NTAPI PsGetNextProcess(PEPROCESS Process)
+{
+    HOST_CHECK_MSG(PsGetCurrentThread()->HardErrorsAreDisabled, "a disk error of the shutdown would wait for an answer from a held process");
+    return NULL;
+}
 NTSTATUS NTAPI ZwOpenKey(PHANDLE Key, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes) { return STATUS_ACCESS_DENIED; }
 VOID NTAPI CmShutdownSystem(VOID) {}
 VOID NTAPI KdShutdownBootLog(VOID) {}
@@ -106,6 +119,7 @@ VOID NTAPI HalReturnToFirmware(FIRMWARE_REENTRY Action)
 static PVOID RunShutdown(PVOID Context)
 {
     ShuttingDown = TRUE;
+    PsGetCurrentThread()->HardErrorsAreDisabled = FALSE;
     if (sigsetjmp(Shutdown, 0) == 0)
     {
         PopShutdownSystem(PowerActionShutdownOff);
