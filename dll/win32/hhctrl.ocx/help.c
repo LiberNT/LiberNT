@@ -241,13 +241,24 @@ BOOL NavigateToUrl(HHInfo *info, LPCWSTR surl)
 static BOOL AppendFullPathURL(LPCWSTR file, LPWSTR buf, LPCWSTR index)
 {
     WCHAR full_path[MAX_PATH];
+#ifdef __LIBERNT__
+    DWORD len;
+#endif
 
     TRACE("%s %p %s\n", debugstr_w(file), buf, debugstr_w(index));
 
+#ifdef __LIBERNT__
+    len = GetFullPathNameW(file, ARRAY_SIZE(full_path), full_path, NULL);
+    if (!len || len >= ARRAY_SIZE(full_path)) {
+        WARN("No full path for %s: %lu\n", debugstr_w(file), len);
+        return FALSE;
+    }
+#else
     if (!GetFullPathNameW(file, ARRAY_SIZE(full_path), full_path, NULL)) {
         WARN("GetFullPathName failed: %lu\n", GetLastError());
         return FALSE;
     }
+#endif
 
     wsprintfW(buf, L"mk:@MSITStore:%s::%s%s", full_path, (!index || index[0] == '/') ? L"" : L"/", index);
     return TRUE;
