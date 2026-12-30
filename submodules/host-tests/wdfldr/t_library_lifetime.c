@@ -43,8 +43,10 @@ static SERVICE Services[] =
     { RTL_CONSTANT_STRING(SERVICES L"Wdf01000"), L"system32\\drivers\\Wdf01000.sys", "\\SystemRoot\\system32\\drivers\\Wdf01000.sys", 3 },
     { RTL_CONSTANT_STRING(SERVICES L"First"), L"system32\\drivers\\first.sys", "\\SystemRoot\\system32\\drivers\\first.sys", 3 },
     { RTL_CONSTANT_STRING(SERVICES L"Second"), L"system32\\drivers\\second.sys", "\\SystemRoot\\system32\\drivers\\second.sys", 3 },
+    { RTL_CONSTANT_STRING(SERVICES L"TestCx0101"), L"system32\\drivers\\testcx.sys", "\\SystemRoot\\system32\\drivers\\testcx.sys", 3 },
 };
 #define LIBRARY (&Services[0])
+#define CLASS (&Services[3])
 
 static CLIENT First = { &Services[1] };
 static CLIENT Second = { &Services[2] };
@@ -54,7 +56,10 @@ static ULONG BlockCount;
 static ULONG HeldResources;
 static ULONG OpenKeys, FileReferences;
 static ULONG Loads, Unloads, Commissions, Decommissions, Registered;
-static BOOLEAN LibraryLoaded, LoadFails, RegistersNothing, AuxFails;
+static BOOLEAN LibraryLoaded, LoadFails, RegistersNothing, OpenFails, CommissionFails, AuxFails, AuxFailsInLibrary;
+static BOOLEAN ClassLoaded, ClassMissing, ClassStartFails, ClassBindFails;
+static ULONG ClassStarts, ClassStops, ClassClients;
+static PUNICODE_STRING ClientPath;
 static VOID (*WhenSecondIsRead)(VOID);
 static VOID (*WhenLibraryUnloads)(VOID);
 static DRIVER_OBJECT LibraryDriver;
@@ -202,6 +207,8 @@ NTSTATUS NTAPI AuxKlibQueryModuleInformation(PULONG BufferSize, ULONG ElementSiz
 NTSTATUS NTAPI IoGetDeviceObjectPointer(PUNICODE_STRING ObjectName, ACCESS_MASK DesiredAccess, PFILE_OBJECT *FileObject,
                                         PDEVICE_OBJECT *DeviceObject)
 {
+    if (OpenFails)
+        return STATUS_OBJECT_NAME_NOT_FOUND;
     FileReferences++;
     *FileObject = &LibraryFile;
     *DeviceObject = &LibraryDevice;
@@ -218,7 +225,7 @@ static NTSTATUS NTAPI Commission(VOID)
 {
     HOST_CHECK_MSG(HeldResources == 0, "the library was called with a loader lock held");
     Commissions++;
-    return STATUS_SUCCESS;
+    return CommissionFails ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
 }
 
 static NTSTATUS NTAPI Decommission(VOID)
@@ -234,6 +241,7 @@ static NTSTATUS NTAPI RegisterClient(PWDF_BIND_INFO Info, PWDF_COMPONENT_GLOBALS
 {
     HOST_CHECK_MSG(LibraryLoaded, "a library that is not loaded was given a client");
     Registered++;
+    ClientPath = *Context && ((PCLIENT_INFO)*Context)->Size >= sizeof(CLIENT_INFO) ? ((PCLIENT_INFO)*Context)->RegistryPath : NULL;
     *ComponentGlobals = (PWDF_COMPONENT_GLOBALS)Info;
     *Context = Info;
     return STATUS_SUCCESS;
@@ -250,11 +258,56 @@ static WDF_LIBRARY_INFO LibraryInfo =
     sizeof(LibraryInfo), Commission, Decommission, RegisterClient, UnregisterClient, { 1, 33, 0 }
 };
 
+static NTSTATUS NTAPI ClassStart(VOID)
+{
+    HOST_CHECK_MSG(HeldResources == 0, "the class library was called with a loader lock held");
+    ClassStarts++;
+    return ClassStartFails ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
+}
+
+static VOID NTAPI ClassStop(VOID)
+{
+    ClassStops++;
+}
+
+static NTSTATUS NTAPI ClassBind(PWDF_CLASS_BIND_INFO Info, PWDF_COMPONENT_GLOBALS Globals)
+{
+    HOST_CHECK_MSG(Globals == First.Globals, "the class library did not get the globals of the client");
+    if (ClassBindFails)
+        return STATUS_UNSUCCESSFUL;
+    ClassClients++;
+    return STATUS_SUCCESS;
+}
+
+static VOID NTAPI ClassUnbind(PWDF_CLASS_BIND_INFO Info, PWDF_COMPONENT_GLOBALS Globals)
+{
+    HOST_CHECK(Globals == First.Globals);
+    if (!ClassBindFails)
+        ClassClients--;
+}
+
+static WDF_CLASS_LIBRARY_INFO ClassInfo = { sizeof(ClassInfo), { 1, 1, 0 }, ClassStart, ClassStop, ClassBind, ClassUnbind };
+
+static NTSTATUS LoadClass(VOID)
+{
+    UNICODE_STRING Device = RTL_CONSTANT_STRING(L"\\Device\\TestCx");
+    NTSTATUS Status;
+
+    HOST_CHECK_MSG(HeldResources == 0, "a class library was loaded with a loader lock held");
+    if (ClassMissing)
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    Status = WdfRegisterClassLibrary(&ClassInfo, &CLASS->Path, &Device);
+    ClassLoaded = NT_SUCCESS(Status);
+    return Status;
+}
+
 NTSTATUS NTAPI ZwLoadDriver(PUNICODE_STRING DriverServiceName)
 {
     UNICODE_STRING Device = RTL_CONSTANT_STRING(L"\\Device\\KMDF0");
     NTSTATUS Status = STATUS_SUCCESS;
 
+    if (RtlEqualUnicodeString(DriverServiceName, &CLASS->Path, TRUE))
+        return LoadClass();
     HOST_CHECK_MSG(HeldResources == 0, "a driver was loaded with a loader lock held");
     HOST_CHECK(RtlEqualUnicodeString(DriverServiceName, &LIBRARY->Path, TRUE));
     Loads++;
@@ -263,6 +316,7 @@ NTSTATUS NTAPI ZwLoadDriver(PUNICODE_STRING DriverServiceName)
     if (LibraryLoaded)
         return STATUS_IMAGE_ALREADY_LOADED;
     LibraryLoaded = TRUE;
+    AuxFails |= AuxFailsInLibrary;
     if (!RegistersNothing)
         Status = WdfRegisterLibrary(&LibraryInfo, DriverServiceName, &Device);
     if (!NT_SUCCESS(Status))
@@ -275,6 +329,12 @@ NTSTATUS NTAPI ZwUnloadDriver(PUNICODE_STRING DriverServiceName)
     VOID (*Hook)(VOID) = WhenLibraryUnloads;
 
     HOST_CHECK_MSG(HeldResources == 0, "a driver was unloaded with a loader lock held");
+    if (RtlEqualUnicodeString(DriverServiceName, &CLASS->Path, TRUE))
+    {
+        HOST_CHECK_MSG(ClassLoaded, "a class library that is not loaded was unloaded");
+        ClassLoaded = FALSE;
+        return STATUS_SUCCESS;
+    }
     HOST_CHECK_MSG(LibraryLoaded, "a driver that is not loaded was unloaded");
     HOST_CHECK(RtlEqualUnicodeString(DriverServiceName, &LIBRARY->Path, TRUE));
     if (Hook)
@@ -295,7 +355,10 @@ static VOID Start(ULONG LibraryStart)
     gAlreadyUnloaded = FALSE;
     BlockCount = HeldResources = OpenKeys = FileReferences = 0;
     Loads = Unloads = Commissions = Decommissions = Registered = 0;
-    LibraryLoaded = LoadFails = RegistersNothing = AuxFails = FALSE;
+    LibraryLoaded = LoadFails = RegistersNothing = OpenFails = CommissionFails = AuxFails = AuxFailsInLibrary = FALSE;
+    ClassLoaded = ClassMissing = ClassStartFails = ClassBindFails = FALSE;
+    ClassStarts = ClassStops = ClassClients = 0;
+    ClientPath = NULL;
 }
 
 static NTSTATUS Bind(PCLIENT Client)
@@ -419,6 +482,40 @@ static VOID LoadFailure(VOID)
     CheckNothingLeft("library that does not register");
 }
 
+static VOID RegistrationFailure(PBOOLEAN Failure, NTSTATUS Expected, ULONG Calls, PCSTR What)
+{
+    NTSTATUS Status;
+
+    Start(3);
+    *Failure = TRUE;
+    Status = Bind(&First);
+    HOST_CHECK_MSG(Status == Expected, "%s, loaded for a client: status %#x", What, (unsigned)Status);
+    HOST_CHECK_MSG(Loads == 1 && Commissions == Calls && Decommissions == 0 && Unloads == 0 && !First.Info.Module,
+                   "%s, loaded for a client: %u starts, %u stops, %u unloads", What, Commissions, Decommissions, Unloads);
+    CheckNothingLeft(What);
+    *Failure = AuxFails = FALSE;
+    HOST_CHECK_MSG(Bind(&First) == STATUS_SUCCESS, "%s: no client could bind after the failure", What);
+    Unbind(&First);
+    CheckNothingLeft(What);
+    if (Failure == &AuxFailsInLibrary)
+        return;
+    Start(3);
+    *Failure = TRUE;
+    Status = ZwLoadDriver(&LIBRARY->Path);
+    HOST_CHECK_MSG(Status == Expected && Commissions == Calls, "%s, loaded on its own: status %#x, %u starts", What,
+                   (unsigned)Status, Commissions);
+    CheckNothingLeft(What);
+}
+
+static VOID LibraryKnowsItsClient(VOID)
+{
+    Start(3);
+    HOST_CHECK(Bind(&First) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(ClientPath == &First.Service->Path, "the library was not told the service path of its client");
+    Unbind(&First);
+    CheckNothingLeft("library that knows its client");
+}
+
 static VOID LinkFailure(VOID)
 {
     Start(3);
@@ -433,9 +530,85 @@ static VOID LoaderUnload(VOID)
 {
     Start(3);
     HOST_CHECK(ZwLoadDriver(&LIBRARY->Path) == STATUS_SUCCESS);
-    DllUnload();
+    HOST_CHECK(DllUnload() == STATUS_SUCCESS);
     HOST_CHECK(Unloads == 1 && Decommissions == 1);
+    HOST_CHECK(DllUnload() == STATUS_SUCCESS);
     CheckNothingLeft("loader unload");
+}
+
+static VOID ClassRegistration(VOID)
+{
+    BOOLEAN *Failures[] = { &OpenFails, &ClassStartFails };
+    ULONG i;
+
+    Start(3);
+    HOST_CHECK_MSG(!NT_SUCCESS(LoadClass()), "a class library was registered without a library");
+    CheckNothingLeft("class library without a library");
+
+    Start(3);
+    HOST_CHECK(ZwLoadDriver(&LIBRARY->Path) == STATUS_SUCCESS);
+    HOST_CHECK(LoadClass() == STATUS_SUCCESS && ClassStarts == 1);
+    DllUnload();
+    HOST_CHECK(ClassStops == 1 && !ClassLoaded && Unloads == 1);
+    CheckNothingLeft("class library");
+
+    for (i = 0; i < RTL_NUMBER_OF(Failures); i++)
+    {
+        Start(3);
+        HOST_CHECK(ZwLoadDriver(&LIBRARY->Path) == STATUS_SUCCESS);
+        *Failures[i] = TRUE;
+        HOST_CHECK_MSG(!NT_SUCCESS(LoadClass()), "failure %u of a class library was lost", i);
+        DllUnload();
+        HOST_CHECK_MSG(ClassStops == 0, "a class library that did not start was stopped");
+        CheckNothingLeft("class library that fails to start");
+    }
+}
+
+static VOID ClassClientBinds(VOID)
+{
+    WDF_CLASS_BIND_INFO Info;
+    BOOLEAN *Failures[] = { &ClassMissing, &ClassStartFails, &ClassBindFails };
+    ULONG i;
+
+    for (i = 0; i <= RTL_NUMBER_OF(Failures); i++)
+    {
+        BOOLEAN Fails = i < RTL_NUMBER_OF(Failures);
+        NTSTATUS Status;
+
+        Start(3);
+        HOST_CHECK(Bind(&First) == STATUS_SUCCESS);
+        if (Fails)
+            *Failures[i] = TRUE;
+        memset(&Info, 0, sizeof(Info));
+        Info.Size = sizeof(Info);
+        Info.ClassName = L"TestCx";
+        Info.Version.Major = 1;
+        Status = WdfVersionBindClass(&First.Info, First.Globals, &Info);
+        HOST_CHECK_MSG(NT_SUCCESS(Status) == !Fails, "class bind %u: status %#x", i, (unsigned)Status);
+        HOST_CHECK(ClassClients == !Fails && HeldResources == 0 && OpenKeys == 0);
+        if (NT_SUCCESS(Status))
+            WdfVersionUnbindClass(&First.Info, First.Globals, &Info);
+        HOST_CHECK(ClassClients == 0 && Info.ClassModule == NULL);
+        HOST_CHECK(IsListEmpty(&((PCLIENT_MODULE)CONTAINING_RECORD(((PLIBRARY_MODULE)First.Info.Module)->ClientsListHead.Flink,
+                                                                  CLIENT_MODULE, LibListEntry))->ClassListHead));
+    }
+}
+
+static VOID InterfaceQuery(VOID)
+{
+    WDF_LOADER_INTERFACE Standard = { { &GUID_WDF_LOADER_INTERFACE_STANDARD, sizeof(Standard) } };
+    WDF_LOADER_INTERFACE_CLASS_BIND Class = { { &GUID_WDF_LOADER_INTERFACE_CLASS_BIND, sizeof(Class) } };
+    WDF_LOADER_INTERFACE_DIAGNOSTIC Diagnostic = { { &GUID_WDF_LOADER_INTERFACE_DIAGNOSTIC, sizeof(Diagnostic) } };
+    static const GUID Unknown = { 0x12345678 };
+    WDF_INTERFACE_HEADER Other = { &Unknown, sizeof(Other) };
+
+    HOST_CHECK(WdfLdrQueryInterface(&Standard.Header) == STATUS_SUCCESS && Standard.VersionBind == WdfVersionBind);
+    HOST_CHECK(WdfLdrQueryInterface(&Class.Header) == STATUS_SUCCESS && Class.ClassUnbind == WdfVersionUnbindClass);
+    HOST_CHECK(WdfLdrQueryInterface(&Diagnostic.Header) == STATUS_SUCCESS && Diagnostic.DiagnosticsValueByNameAsULONG);
+    Standard.Header.InterfaceSize += 8;
+    HOST_CHECK_MSG(WdfLdrQueryInterface(&Standard.Header) == STATUS_INVALID_PARAMETER, "an interface of another size was filled in");
+    HOST_CHECK(WdfLdrQueryInterface(&Other) == STATUS_NOINTERFACE);
+    HOST_CHECK(WdfLdrQueryInterface(NULL) == STATUS_INVALID_PARAMETER);
 }
 
 static VOID UnbindFirst(VOID) { Unbind(&First); }
@@ -479,8 +652,15 @@ int main(void)
     BootLibraryStays();
     UnknownClient();
     LoadFailure();
+    RegistrationFailure(&OpenFails, STATUS_OBJECT_NAME_NOT_FOUND, 0, "library without its device");
+    RegistrationFailure(&AuxFailsInLibrary, STATUS_UNSUCCESSFUL, 0, "library whose image is not found");
+    RegistrationFailure(&CommissionFails, STATUS_UNSUCCESSFUL, 1, "library that fails to start");
+    LibraryKnowsItsClient();
     LinkFailure();
     LoaderUnload();
+    ClassRegistration();
+    ClassClientBinds();
+    InterfaceQuery();
     LastClientLeavesWhileAnotherBinds();
     ClientBindsDuringUnload();
     return HOST_CHECK_DONE();

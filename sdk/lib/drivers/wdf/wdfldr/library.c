@@ -201,14 +201,6 @@ LibraryDereference(
     }
 }
 
-VOID
-NTAPI
-LibraryReleaseReference(
-    _In_ PLIBRARY_MODULE LibModule)
-{
-    LibraryDereference(LibModule);
-}
-
 static
 BOOLEAN
 LibraryReleaseClient(

@@ -1,10 +1,8 @@
 /*
- * PROJECT:     ReactOS WdfLdr driver
+ * PROJECT:     LiberNT WDF loader
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     WdfLdr driver - library functions
- * COPYRIGHT:   Copyright 2019 Max Korostil <mrmks04@yandex.ru>
- *              Copyright 2021 Victor Perevertkin <victor.perevertkin@reactos.org>
- *              Copyright 2024 Justin Miller <justin.miller@reactos.org>
+ * PURPOSE:     Modules, messages and internal functions of the loader
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #pragma once
@@ -16,257 +14,143 @@
 
 #define WDFLDR_TAG 'LfdW'
 
-/* PRINT macros based on the open source segments of KMDF for consistency */
-#define __PrintUnfiltered(...)          \
-    DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, __VA_ARGS__)
-
-#define DPRINT(_x_)                                                            \
-do {                                                                           \
-    if (WdfLdrDiags.DiagFlags & DIAGFLAG_ENABLED) {                            \
-        DbgPrint("WdfLdr: %s - ", __FUNCTION__);                               \
-        __PrintUnfiltered _x_;                                                 \
-    }                                                                          \
-} while (0)
-
-#define DPRINT_VERBOSE(_x_)                                                    \
-do {                                                                           \
-    if (WdfLdrDiags.DiagFlags & DIAGFLAG_VERBOSE_LOGGING) {                    \
-        DbgPrint("WdfLdr: %s - ", __FUNCTION__);                               \
-        __PrintUnfiltered _x_;                                                 \
-    }                                                                          \
-} while (0)
-
-#define DPRINT_ERROR(_x_)                                                      \
-do {                                                                           \
-    if (WdfLdrDiags.DiagFlags & DIAGFLAG_LOG_ERRORS) {                         \
-        DbgPrint("WdfLdr: ERROR: %s - ", __FUNCTION__);                        \
-        __PrintUnfiltered _x_;                                                 \
-    }                                                                          \
-} while (0)
-
-#define DPRINT_TRACE_ENTRY()                                                   \
-do {                                                                           \
-    if (WdfLdrDiags.DiagFlags & DIAGFLAG_TRACE_FUNCTION_ENTRY) {               \
-        DbgPrint("WdfLdr: ENTER: %s\n", __FUNCTION__);                         \
-    }                                                                          \
-} while (0)
-
-#define DPRINT_TRACE_EXIT()                                                    \
-do {                                                                           \
-    if (WdfLdrDiags.DiagFlags & DIAGFLAG_TRACE_FUNCTION_EXIT) {                \
-        DbgPrint("WdfLdr: EXIT: %s\n", __FUNCTION__);                          \
-    }                                                                          \
-} while (0)
-
-// Legacy compatibility - use do-while pattern for consistency
-#define __DBGPRINT(_x_)                                                        \
-do {                                                                           \
-    if (WdfLdrDiags.DiagFlags & DIAGFLAG_ENABLED) {                            \
-        DbgPrint("Wdfldr: %s - ", __FUNCTION__);                               \
-        __PrintUnfiltered _x_;                                                 \
-    }                                                                          \
-} while (0)
-
-typedef struct _WDF_LDR_GLOBALS {
-    OSVERSIONINFOEXW OsVersion;
-    ERESOURCE LoadedModulesListLock;
-    LIST_ENTRY LoadedModulesList;
-} WDF_LDR_GLOBALS, *PWDF_LDR_GLOBALS;
-
-//
-// Diagnostics Flags
-//
 #define DIAGFLAG_ENABLED                0x00000001
 #define DIAGFLAG_VERBOSE_LOGGING        0x00000002
 #define DIAGFLAG_TRACE_FUNCTION_ENTRY   0x00000004
 #define DIAGFLAG_TRACE_FUNCTION_EXIT    0x00000008
-#define DIAGFLAG_LOG_ERRORS             0x00000010
-#define DIAGFLAG_LOG_WARNINGS           0x00000020
 
-//
-// Enhanced diagnostics structure similar to Windows 10
-//
-typedef struct _WDFLDR_DIAGS {
-    union {
-        UINT32 DiagFlags;
-        struct {
-            UINT32 DbgPrintOn :      1;
-            UINT32 Verbose :         1;
-            UINT32 FunctionEntries : 1;
-            UINT32 FunctionExits :   1;
-            UINT32 Errors :          1;
-            UINT32 Warnings :        1;
-            UINT32 Reserved :       26;
-        } DiagFlagsByName;
-    };
+typedef struct _WDFLDR_DIAGS
+{
+    ULONG DiagFlags;
 } WDFLDR_DIAGS, *PWDFLDR_DIAGS;
 
-extern WDFLDR_DIAGS WdfLdrDiags;
-extern WDF_LDR_GLOBALS WdfLdrGlobals;
+#define WDFLDR_MESSAGE(...) DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, __VA_ARGS__)
 
-typedef struct _LIBRARY_MODULE {
-    LONG              LibraryRefCount;
-    LIST_ENTRY        LibraryListEntry;
-    LONG              ClientRefCount;
-    BOOLEAN           IsBootDriver;
-    BOOLEAN           ImplicitlyLoaded;
-    UNICODE_STRING    ServicePath;
-    UNICODE_STRING    ImageName;
-    PVOID             ImageAddress;
-    ULONG             ImageSize;
-    PFILE_OBJECT      LibraryFileObject;
-    PDRIVER_OBJECT    LibraryDriverObject;
+#define WDFLDR_PRINT(Flag, Kind, Message) \
+    do \
+    { \
+        if (WdfLdrDiags.DiagFlags & (Flag)) \
+        { \
+            DbgPrint("WdfLdr: " Kind "%s - ", __FUNCTION__); \
+            WDFLDR_MESSAGE Message; \
+        } \
+    } while (0)
+
+#define WDFLDR_TRACE(Flag, Kind) \
+    do \
+    { \
+        if (WdfLdrDiags.DiagFlags & (Flag)) \
+            DbgPrint("WdfLdr: " Kind ": %s\n", __FUNCTION__); \
+    } while (0)
+
+#define __DBGPRINT(Message)     WDFLDR_PRINT(DIAGFLAG_ENABLED, "", Message)
+#define DPRINT(Message)         WDFLDR_PRINT(DIAGFLAG_ENABLED, "", Message)
+#define DPRINT_ERROR(Message)   WDFLDR_PRINT(DIAGFLAG_ENABLED, "ERROR: ", Message)
+#define DPRINT_VERBOSE(Message) WDFLDR_PRINT(DIAGFLAG_VERBOSE_LOGGING, "", Message)
+#define DPRINT_TRACE_ENTRY()    WDFLDR_TRACE(DIAGFLAG_TRACE_FUNCTION_ENTRY, "ENTER")
+#define DPRINT_TRACE_EXIT()     WDFLDR_TRACE(DIAGFLAG_TRACE_FUNCTION_EXIT, "EXIT")
+
+typedef struct _LIBRARY_MODULE
+{
+    LIST_ENTRY LibraryListEntry;
+    LONG LibraryRefCount;
+    LONG ClientRefCount;
+    UNICODE_STRING ServicePath;
+    UNICODE_STRING ImageName;
+    PVOID ImageAddress;
+    ULONG ImageSize;
+    BOOLEAN IsBootDriver;
+    BOOLEAN ImplicitlyLoaded;
+    PFILE_OBJECT LibraryFileObject;
+    PDRIVER_OBJECT LibraryDriverObject;
     PWDF_LIBRARY_INFO LibraryInfo;
-    LIST_ENTRY        ClientsListHead;
-    ERESOURCE         ClientsListLock;
-    WDF_VERSION       Version;
-    KEVENT            LoaderEvent;
-    PKTHREAD          LoaderThread;
-    LIST_ENTRY        ClassListHead;
-} LIBRARY_MODULE, *PLIBRARY_MODULE;
+    WDF_VERSION Version;
+    ERESOURCE ClientsListLock;
+    LIST_ENTRY ClientsListHead;
+    KEVENT LoaderEvent;
+    PKTHREAD LoaderThread;
+    LIST_ENTRY ClassListHead;
+} LIBRARY_MODULE;
 
+typedef struct _CLIENT_MODULE
+{
+    LIST_ENTRY LibListEntry;
+    PWDF_BIND_INFO Info;
+    PVOID Globals;
+    PVOID Context;
+    UNICODE_STRING ImageName;
+    PVOID ImageAddr;
+    ULONG ImageSize;
+    LIST_ENTRY ClassListHead;
+} CLIENT_MODULE, *PCLIENT_MODULE;
 
-typedef
-NTSTATUS
-(NTAPI *PWDF_CLASS_BIND)(
-    PWDF_BIND_INFO BindInfo,
-    PWDF_COMPONENT_GLOBALS Globals,
-    PWDF_CLASS_BIND_INFO ClassBindInfo);
+typedef struct _CLASS_MODULE
+{
+    LIST_ENTRY LibraryLinkage;
+    PLIBRARY_MODULE Library;
+    LONG ClassRefCount;
+    LONG ClientRefCount;
+    UNICODE_STRING Service;
+    UNICODE_STRING ImageName;
+    PVOID ImageAddress;
+    ULONG ImageSize;
+    BOOLEAN IsBootDriver;
+    BOOLEAN ImplicitlyLoaded;
+    PFILE_OBJECT ClassFileObject;
+    PDRIVER_OBJECT ClassDriverObject;
+    PWDF_CLASS_LIBRARY_INFO ClassLibraryInfo;
+    WDF_CLASS_VERSION Version;
+    ERESOURCE ClientsListLock;
+    LIST_ENTRY ClientsListHead;
+} CLASS_MODULE, *PCLASS_MODULE;
 
-typedef
-VOID
-(NTAPI *PWDF_CLASS_UNBIND)(
-    PWDF_BIND_INFO BindInfo,
-    PWDF_COMPONENT_GLOBALS Globals,
-    PWDF_CLASS_BIND_INFO ClassBindInfo);
+typedef struct _CLASS_CLIENT_MODULE
+{
+    LIST_ENTRY ClientLinkage;
+    LIST_ENTRY ClassLinkage;
+    PCLIENT_MODULE Client;
+    PCLASS_MODULE Class;
+    PWDF_CLASS_BIND_INFO ClientClassBindInfo;
+} CLASS_CLIENT_MODULE, *PCLASS_CLIENT_MODULE;
 
+typedef struct _WDF_LDR_GLOBALS
+{
+    ERESOURCE LoadedModulesListLock;
+    LIST_ENTRY LoadedModulesList;
+    OSVERSIONINFOEXW OsVersion;
+} WDF_LDR_GLOBALS, *PWDF_LDR_GLOBALS;
 
-typedef struct _WDF_LOADER_INTERFACE_DIAGNOSTIC {
+extern WDF_LDR_GLOBALS WdfLdrGlobals;
+extern WDFLDR_DIAGS WdfLdrDiags;
+
+typedef struct _WDF_LOADER_INTERFACE_DIAGNOSTIC
+{
     WDF_INTERFACE_HEADER Header;
     PWDF_LDR_DIAGNOSTICS_VALUE_BY_NAME_AS_ULONG DiagnosticsValueByNameAsULONG;
 } WDF_LOADER_INTERFACE_DIAGNOSTIC, *PWDF_LOADER_INTERFACE_DIAGNOSTIC;
 
-typedef struct _WDF_LOADER_INTERFACE_CLASS_BIND {
+typedef struct _WDF_LOADER_INTERFACE_CLASS_BIND
+{
     WDF_INTERFACE_HEADER Header;
-    PWDF_CLASS_BIND ClassBind;
-    PWDF_CLASS_UNBIND ClassUnbind;
+    PFN_WDF_VERSION_BIND_CLASS ClassBind;
+    PFN_WDF_VERSION_UNBIND_CLASS ClassUnbind;
 } WDF_LOADER_INTERFACE_CLASS_BIND, *PWDF_LOADER_INTERFACE_CLASS_BIND;
-
-
-typedef struct _CLIENT_MODULE {
-    LIST_ENTRY     LibListEntry;
-    PVOID          Globals;
-    PVOID          Context;
-    PVOID          ImageAddr;
-    ULONG          ImageSize;
-    UNICODE_STRING ImageName;
-    PWDF_BIND_INFO Info;
-    LIST_ENTRY     ClassListHead;
-} CLIENT_MODULE, *PCLIENT_MODULE;
-
-
-typedef struct _CLASS_MODULE {
-    ERESOURCE      ClientsListLock;
-    LIST_ENTRY     ClientsListHead;
-    LIST_ENTRY     LibraryLinkage;
-    UNICODE_STRING Service;
-    PWDF_CLASS_LIBRARY_INFO ClassLibraryInfo;
-    WDF_CLASS_VERSION Version;
-    PFILE_OBJECT ClassFileObject;
-    PDRIVER_OBJECT ClassDriverObject;
-    LONG ClassRefCount;
-    LONG ClientRefCount;
-    PLIBRARY_MODULE Library;
-    PVOID ImageAddress;
-    ULONG ImageSize;
-    UNICODE_STRING ImageName;
-    BOOLEAN ImplicitlyLoaded;
-    BOOLEAN IsBootDriver;
-    BOOLEAN ImageAlreadyLoaded;
-} CLASS_MODULE, *PCLASS_MODULE;
-
-
-typedef struct _CLASS_CLIENT_MODULE {
-    LIST_ENTRY           ClientLinkage;
-    LIST_ENTRY           ClassLinkage;
-    PCLIENT_MODULE       Client;
-    PCLASS_MODULE        Class;
-    PWDF_CLASS_BIND_INFO ClientClassBindInfo;
-} CLASS_CLIENT_MODULE, *PCLASS_CLIENT_MODULE;
-
-// class.c
-
-PCLASS_MODULE
-ClassCreate(
-    _In_ PWDF_CLASS_LIBRARY_INFO ClassLibInfo,
-    _In_ PLIBRARY_MODULE LibModule,
-    _In_ PUNICODE_STRING ServiceName);
-
-NTSTATUS
-ClassOpen(
-    _Inout_ PCLASS_MODULE ClassModule,
-    _In_ PUNICODE_STRING ObjectName);
-
-PLIST_ENTRY
-LibraryAddToClassListLocked(
-    _In_ PLIBRARY_MODULE LibModule,
-    _In_ PCLASS_MODULE ClassModule);
-
-VOID
-ClassRemoveFromLibraryList(
-    _In_ PCLASS_MODULE ClassModule);
-
-PLIST_ENTRY
-LibraryUnloadClasses(
-    _In_ PLIBRARY_MODULE LibModule);
-
-PCLASS_CLIENT_MODULE
-ClassClientCreate();
-
-NTSTATUS
-ReferenceClassVersion(
-    _In_ PWDF_CLASS_BIND_INFO ClassBindInfo,
-    _In_ PWDF_BIND_INFO BindInfo,
-    _Out_ PCLASS_MODULE* ClassModule);
-
-VOID
-DereferenceClassVersion(
-    _In_ PWDF_CLASS_BIND_INFO ClassBindInfo,
-    _In_ PWDF_BIND_INFO BindInfo,
-    _In_ PWDF_COMPONENT_GLOBALS Globals);
-
-NTSTATUS
-ClassLinkInClient(
-    _In_ PCLASS_MODULE ClassModule,
-    _In_ PWDF_CLASS_BIND_INFO ClassBindInfo,
-    _In_ PWDF_BIND_INFO BindInfo,
-    _Out_ PCLASS_CLIENT_MODULE ClassClientModule);
-
-PCLASS_MODULE
-FindClassByServiceNameLocked(
-    _In_ PUNICODE_STRING Path,
-    _Out_ PLIBRARY_MODULE* LibModule);
-
-VOID
-NTAPI
-ClassAddReference(
-    _In_ PCLASS_MODULE ClassModule);
-
-VOID
-ClassClose(
-    _In_ PCLASS_MODULE ClassModule);
-
-VOID
-ClassReleaseClientReference(
-    _In_ PCLASS_MODULE ClassModule);
-
-// common.c
 
 VOID
 FxLdrAcquireLoadedModuleLock(VOID);
 
 VOID
 FxLdrReleaseLoadedModuleLock(VOID);
+
+VOID
+GetNameFromPath(
+    _In_ PCUNICODE_STRING Path,
+    _Out_ PUNICODE_STRING Name);
+
+NTSTATUS
+GetImageName(
+    _In_ PCUNICODE_STRING ServicePath,
+    _Out_ PUNICODE_STRING ImageName);
 
 NTSTATUS
 GetImageInfo(
@@ -275,22 +159,41 @@ GetImageInfo(
     _Out_ PULONG ImageSize);
 
 NTSTATUS
-GetImageName(
-    _In_ PCUNICODE_STRING ServicePath,
-    _In_ PUNICODE_STRING ImageName);
+FxLdrQueryUlong(
+    _In_ HANDLE KeyHandle,
+    _In_ PUNICODE_STRING ValueName,
+    _Out_ PULONG Value);
 
-VOID
-GetNameFromPath(
-    _In_ PCUNICODE_STRING Path,
-    _Out_ PUNICODE_STRING Name);
+NTSTATUS
+FxLdrQueryData(
+    _In_ HANDLE KeyHandle,
+    _In_ PUNICODE_STRING ValueName,
+    _In_ ULONG Tag,
+    _Out_ PKEY_VALUE_PARTIAL_INFORMATION* KeyValPartialInfo);
 
-// library.c
+NTSTATUS
+BuildServicePath(
+    _In_ PKEY_VALUE_PARTIAL_INFORMATION KeyValueInformation,
+    _In_ PUNICODE_STRING ServicePath);
+
+NTSTATUS
+GetVersionServicePath(
+    _In_ PWDF_BIND_INFO BindInfo,
+    _Out_ PUNICODE_STRING ServicePath);
+
+BOOLEAN
+ServiceCheckBootStart(
+    _In_ PUNICODE_STRING Service);
 
 NTSTATUS
 LibraryCreate(
     _In_opt_ PWDF_LIBRARY_INFO LibraryInfo,
     _In_ PCUNICODE_STRING ServicePath,
     _Out_ PLIBRARY_MODULE* OutLibraryModule);
+
+VOID
+LibraryFree(
+    _In_ PLIBRARY_MODULE LibModule);
 
 NTSTATUS
 LibraryOpen(
@@ -301,11 +204,6 @@ VOID
 LibraryClose(
     _Inout_ PLIBRARY_MODULE LibModule);
 
-NTSTATUS
-LibraryFindOrLoad(
-    _In_ PCUNICODE_STRING ServicePath,
-    _Out_ PLIBRARY_MODULE* LibModule);
-
 VOID
 LibraryReference(
     _In_ PLIBRARY_MODULE LibModule);
@@ -314,13 +212,24 @@ VOID
 LibraryDereference(
     _In_ PLIBRARY_MODULE LibModule);
 
+NTSTATUS
+LibraryFindOrLoad(
+    _In_ PCUNICODE_STRING ServicePath,
+    _Out_ PLIBRARY_MODULE* LibModule);
+
 VOID
 LibraryUnload(
     _In_ PLIBRARY_MODULE LibModule);
 
-VOID
-LibraryFree(
-    _In_ PLIBRARY_MODULE LibModule);
+PLIBRARY_MODULE
+FindLibraryByServicePathLocked(
+    _In_ PCUNICODE_STRING ServicePath);
+
+NTSTATUS
+NTAPI
+FindModuleByClientService(
+    _In_ PUNICODE_STRING RegistryPath,
+    _Out_ PLIBRARY_MODULE* Library);
 
 BOOLEAN
 LibraryAcquireClientLock(
@@ -343,59 +252,57 @@ LibraryUnlinkClient(
     _In_ PLIBRARY_MODULE LibModule,
     _In_ PWDF_BIND_INFO BindInfo);
 
-PLIBRARY_MODULE
-FindLibraryByServicePathLocked(
-    _In_ PCUNICODE_STRING ServicePath);
+PCLASS_MODULE
+ClassCreate(
+    _In_ PWDF_CLASS_LIBRARY_INFO ClassLibInfo,
+    _In_ PLIBRARY_MODULE LibModule,
+    _In_ PUNICODE_STRING ServiceName);
+
+NTSTATUS
+ClassOpen(
+    _Inout_ PCLASS_MODULE ClassModule,
+    _In_ PUNICODE_STRING ObjectName);
 
 VOID
-NTAPI
-LibraryReleaseReference(
+ClassClose(
+    _In_ PCLASS_MODULE ClassModule);
+
+PCLASS_MODULE
+FindClassByServiceNameLocked(
+    _In_ PUNICODE_STRING Path,
+    _Out_ PLIBRARY_MODULE* LibModule);
+
+PLIST_ENTRY
+LibraryAddToClassListLocked(
+    _In_ PLIBRARY_MODULE LibModule,
+    _In_ PCLASS_MODULE ClassModule);
+
+VOID
+ClassRemoveFromLibraryList(
+    _In_ PCLASS_MODULE ClassModule);
+
+PLIST_ENTRY
+LibraryUnloadClasses(
     _In_ PLIBRARY_MODULE LibModule);
 
-NTSTATUS
-NTAPI
-FindModuleByClientService(
-    _In_ PUNICODE_STRING RegistryPath,
-    _Out_ PLIBRARY_MODULE* Library);
-
-// Version management functions
-NTSTATUS
-NTAPI
-ReferenceVersion(
-    _In_ PWDF_BIND_INFO Info,
-    _Out_ PLIBRARY_MODULE* Module);
+PCLASS_CLIENT_MODULE
+ClassClientCreate(VOID);
 
 NTSTATUS
-NTAPI
-DereferenceVersion(
-    _In_ PWDF_BIND_INFO Info,
-    _In_opt_ PWDF_COMPONENT_GLOBALS Globals);
-
-// registry.c
-
-NTSTATUS
-BuildServicePath(
-    _In_ PKEY_VALUE_PARTIAL_INFORMATION KeyValueInformation,
-    _In_ PUNICODE_STRING ServicePath);
-
-NTSTATUS
-GetVersionServicePath(
+ClassLinkInClient(
+    _In_ PCLASS_MODULE ClassModule,
+    _In_ PWDF_CLASS_BIND_INFO ClassBindInfo,
     _In_ PWDF_BIND_INFO BindInfo,
-    _Out_ PUNICODE_STRING ServicePath);
-
-BOOLEAN
-ServiceCheckBootStart(
-    _In_ PUNICODE_STRING Service);
+    _Out_ PCLASS_CLIENT_MODULE ClassClientModule);
 
 NTSTATUS
-FxLdrQueryUlong(
-    _In_ HANDLE KeyHandle,
-    _In_ PUNICODE_STRING ValueName,
-    _Out_  PULONG Value);
+ReferenceClassVersion(
+    _In_ PWDF_CLASS_BIND_INFO ClassBindInfo,
+    _In_ PWDF_BIND_INFO BindInfo,
+    _Out_ PCLASS_MODULE* ClassModule);
 
-NTSTATUS
-FxLdrQueryData(
-    _In_ HANDLE KeyHandle,
-    _In_ PUNICODE_STRING ValueName,
-    _In_ ULONG Tag,
-    _Out_  PKEY_VALUE_PARTIAL_INFORMATION* KeyValPartialInfo);
+VOID
+DereferenceClassVersion(
+    _In_ PWDF_CLASS_BIND_INFO ClassBindInfo,
+    _In_ PWDF_BIND_INFO BindInfo,
+    _In_ PWDF_COMPONENT_GLOBALS Globals);

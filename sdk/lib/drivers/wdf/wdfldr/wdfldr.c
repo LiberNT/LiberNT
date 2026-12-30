@@ -1,103 +1,63 @@
 /*
- * PROJECT:     ReactOS WdfLdr driver
+ * PROJECT:     LiberNT WDF loader
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     WdfLdr driver
- * COPYRIGHT:   Copyright 2019 Max Korostil <mrmks04@yandex.ru>
- *              Copyright 2021 Victor Perevertkin <victor.perevertkin@reactos.org>
- *              Copyright 2024 Justin Miller <justin.miller@reactos.org>
+ * PURPOSE:     Exported functions: libraries, class libraries and their clients
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "wdfloader.h"
 
-//
-// WDF Loader Interface GUIDs
-//
 DEFINE_GUID(GUID_WDF_LOADER_INTERFACE_DIAGNOSTIC, 0x55905BA4, 0x1DD2, 0x45D3, 0xAB, 0xEA, 0xF7, 0xA8, 0x70, 0x11, 0xD6, 0x9F);
 DEFINE_GUID(GUID_WDF_LOADER_INTERFACE_CLASS_BIND, 0xFA4838CB, 0x1D08, 0x41E1, 0x8B, 0xA8, 0x71, 0x9C, 0xF8, 0x44, 0xEA, 0x74);
 
-//
-// Global State Variables
-//
 BOOLEAN gAlreadyInitialized = FALSE;
 BOOLEAN gAlreadyUnloaded = FALSE;
-
-//
-// Diagnostics and Global State
-//
 WDFLDR_DIAGS WdfLdrDiags = { 0 };
 WDF_LDR_GLOBALS WdfLdrGlobals;
 
-
-VOID
-NTAPI
-WdfLdrUnload(
-    _In_ PDRIVER_OBJECT DriverObject)
-{
-    DllUnload();
-}
-
-NTSTATUS
-NTAPI
-DriverEntry(
-    _In_ PDRIVER_OBJECT DriverObject,
-    _In_ PUNICODE_STRING RegistryPath)
-{
-    DriverObject->DriverUnload = WdfLdrUnload;
-    return DllInitialize(RegistryPath);
-}
-
-/**
- * @brief Retrieves an ULONG value from KMDF diagnostics registry key
- */
 NTSTATUS
 NTAPI
 WdfLdrDiagnosticsValueByNameAsULONG(
     _In_ PUNICODE_STRING ValueName,
     _Out_ PULONG Value)
 {
-    HANDLE keyHandle = NULL;
+    UNICODE_STRING path = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Wdf\\Kmdf\\Diagnostics");
+    OBJECT_ATTRIBUTES attributes;
+    HANDLE key;
     NTSTATUS status;
 
     if (ValueName == NULL || Value == NULL)
-    {
-        __DBGPRINT(("ERROR: Invalid Input Parameter\n"));
         return STATUS_INVALID_PARAMETER;
-    }
 
-    *Value = 0; // for compatibility
+    *Value = 0;
 
     if (KeGetCurrentIrql() > PASSIVE_LEVEL)
-    {
-        __DBGPRINT(("Not at PASSIVE_LEVEL\n"));
         return STATUS_INVALID_PARAMETER;
-    }
 
-    // open framework diagnostics key
-    OBJECT_ATTRIBUTES attributes;
-    static UNICODE_STRING diagPath = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Wdf\\Kmdf\\Diagnostics");
+    InitializeObjectAttributes(&attributes, &path, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
 
-    InitializeObjectAttributes(&attributes,
-                               &diagPath,
-                               OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE,
-                               NULL,
-                               NULL);
+    status = ZwOpenKey(&key, KEY_QUERY_VALUE, &attributes);
+    if (!NT_SUCCESS(status))
+        return status;
 
-    status = ZwOpenKey(&keyHandle, KEY_QUERY_VALUE, &attributes);
-
-    if (NT_SUCCESS(status))
-    {
-        status = FxLdrQueryUlong(keyHandle, ValueName, Value);
-
-        __DBGPRINT(("Status %x, value 0x%x\n", status, *Value));
-
-        ZwClose(keyHandle);
-    }
-    else
-    {
-        __DBGPRINT(("ERROR: ZwOpenKey failed with Status 0x%x\n", status));
-    }
+    status = FxLdrQueryUlong(key, ValueName, Value);
+    ZwClose(key);
 
     return status;
+}
+
+static
+VOID
+ReadDiagnosticFlag(
+    _In_ PCWSTR Name,
+    _In_ ULONG Flags)
+{
+    UNICODE_STRING valueName;
+    ULONG value;
+
+    RtlInitUnicodeString(&valueName, Name);
+    if (NT_SUCCESS(WdfLdrDiagnosticsValueByNameAsULONG(&valueName, &value)) && value != 0)
+        WdfLdrDiags.DiagFlags |= Flags;
 }
 
 NTSTATUS
@@ -106,115 +66,60 @@ DllInitialize(
     _In_ PUNICODE_STRING RegistryPath)
 {
     NTSTATUS status;
-    UNICODE_STRING dbgPrintOn = RTL_CONSTANT_STRING(L"DbgPrintOn");
-    UNICODE_STRING verboseLogging = RTL_CONSTANT_STRING(L"VerboseLogging");
-    UNICODE_STRING traceEntry = RTL_CONSTANT_STRING(L"TraceEntry");
-    ULONG diagValue = 0;
 
     UNREFERENCED_PARAMETER(RegistryPath);
 
     if (gAlreadyInitialized)
-    {
         return STATUS_SUCCESS;
-    }
 
-    gAlreadyInitialized = TRUE;
     RtlZeroMemory(&WdfLdrGlobals, sizeof(WdfLdrGlobals));
     RtlZeroMemory(&WdfLdrDiags, sizeof(WdfLdrDiags));
-
     InitializeListHead(&WdfLdrGlobals.LoadedModulesList);
+
     status = ExInitializeResourceLite(&WdfLdrGlobals.LoadedModulesListLock);
     if (!NT_SUCCESS(status))
-    {
-        DPRINT_ERROR(("ExInitializeResourceLite failed with Status 0x%x\n", status));
         return status;
-    }
 
-#if 0
-    /* Force debugging everything */
-    WdfLdrDiags.DiagFlags = DIAGFLAG_ENABLED | DIAGFLAG_VERBOSE_LOGGING |
-                            DIAGFLAG_TRACE_FUNCTION_ENTRY | DIAGFLAG_TRACE_FUNCTION_EXIT |
-                            DIAGFLAG_LOG_ERRORS | DIAGFLAG_LOG_WARNINGS;
-#endif
-    status = WdfLdrDiagnosticsValueByNameAsULONG(&dbgPrintOn, &diagValue);
-    if (NT_SUCCESS(status) && diagValue != 0)
-    {
-        WdfLdrDiags.DiagFlags |= DIAGFLAG_ENABLED;
-    }
-
-    status = WdfLdrDiagnosticsValueByNameAsULONG(&verboseLogging, &diagValue);
-    if (NT_SUCCESS(status) && diagValue != 0)
-    {
-        WdfLdrDiags.DiagFlags |= DIAGFLAG_VERBOSE_LOGGING;
-    }
-
-    status = WdfLdrDiagnosticsValueByNameAsULONG(&traceEntry, &diagValue);
-    if (NT_SUCCESS(status) && diagValue != 0)
-    {
-        WdfLdrDiags.DiagFlags |= (DIAGFLAG_TRACE_FUNCTION_ENTRY | DIAGFLAG_TRACE_FUNCTION_EXIT);
-    }
+    ReadDiagnosticFlag(L"DbgPrintOn", DIAGFLAG_ENABLED);
+    ReadDiagnosticFlag(L"VerboseLogging", DIAGFLAG_VERBOSE_LOGGING);
+    ReadDiagnosticFlag(L"TraceEntry", DIAGFLAG_TRACE_FUNCTION_ENTRY | DIAGFLAG_TRACE_FUNCTION_EXIT);
 
     status = AuxKlibInitialize();
-    if (NT_SUCCESS(status))
+    if (!NT_SUCCESS(status))
     {
-        RtlGetVersion((POSVERSIONINFOW)&WdfLdrGlobals.OsVersion);
-        DPRINT(("Initialized WdfLdr - OS Version %d.%d.%d\n",
-                WdfLdrGlobals.OsVersion.dwMajorVersion,
-                WdfLdrGlobals.OsVersion.dwMinorVersion,
-                WdfLdrGlobals.OsVersion.dwBuildNumber));
-    }
-    else
-    {
-        DPRINT_ERROR(("AuxKlibInitialize failed with Status 0x%x\n", status));
+        __DBGPRINT(("ERROR: AuxKlibInitialize failed with status 0x%x\n", status));
         ExDeleteResourceLite(&WdfLdrGlobals.LoadedModulesListLock);
-        gAlreadyInitialized = FALSE;
         return status;
     }
 
+    WdfLdrGlobals.OsVersion.dwOSVersionInfoSize = sizeof(WdfLdrGlobals.OsVersion);
+    RtlGetVersion((POSVERSIONINFOW)&WdfLdrGlobals.OsVersion);
 
-    DPRINT(("WDF Loader initialization completed successfully\n"));
+    gAlreadyInitialized = TRUE;
     return STATUS_SUCCESS;
 }
 
-
-VOID
+NTSTATUS
 NTAPI
 DllUnload(VOID)
 {
     if (gAlreadyUnloaded)
-    {
-        return;
-    }
+        return STATUS_SUCCESS;
 
-    DPRINT_TRACE_ENTRY();
     gAlreadyUnloaded = TRUE;
 
-    //
-    // Unload all loaded libraries - CRITICAL: proper cleanup sequence
-    //
     while (!IsListEmpty(&WdfLdrGlobals.LoadedModulesList))
     {
         PLIST_ENTRY entry = RemoveHeadList(&WdfLdrGlobals.LoadedModulesList);
-        PLIBRARY_MODULE module = CONTAINING_RECORD(entry, LIBRARY_MODULE, LibraryListEntry);
+        PLIBRARY_MODULE libModule = CONTAINING_RECORD(entry, LIBRARY_MODULE, LibraryListEntry);
 
-        DPRINT(("Unloading module %p (%wZ)\n", module, &module->ServicePath));
-
-        InitializeListHead(&module->LibraryListEntry);
-        LibraryUnloadClasses(module);
-
-        if (module->LibraryInfo)
-        {
-            LibraryUnload(module);
-        }
-        else
-        {
-            LibraryClose(module);
-            LibraryFree(module);
-        }
+        InitializeListHead(entry);
+        LibraryUnloadClasses(libModule);
+        LibraryUnload(libModule);
     }
 
     ExDeleteResourceLite(&WdfLdrGlobals.LoadedModulesListLock);
-    DPRINT_TRACE_EXIT();
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS
@@ -222,89 +127,50 @@ NTAPI
 WdfLdrQueryInterface(
     _In_ PWDF_INTERFACE_HEADER LoaderInterface)
 {
-    DPRINT_TRACE_ENTRY();
-
-    if (LoaderInterface == NULL)
-    {
-        DPRINT_ERROR(("LoaderInterface is NULL\n"));
+    if (LoaderInterface == NULL || LoaderInterface->InterfaceType == NULL)
         return STATUS_INVALID_PARAMETER;
-    }
-
-    if (LoaderInterface->InterfaceType == NULL)
-    {
-        DPRINT_ERROR(("InterfaceType is NULL\n"));
-        return STATUS_INVALID_PARAMETER;
-    }
 
     if (IsEqualGUID(LoaderInterface->InterfaceType, &GUID_WDF_LOADER_INTERFACE_STANDARD))
     {
-        if (LoaderInterface->InterfaceSize < sizeof(WDF_LOADER_INTERFACE))
-        {
-            DPRINT_ERROR(("Interface size too small: %u, expected: %u\n",
-                         LoaderInterface->InterfaceSize, sizeof(WDF_LOADER_INTERFACE)));
+        PWDF_LOADER_INTERFACE standard = (PWDF_LOADER_INTERFACE)LoaderInterface;
+
+        if (LoaderInterface->InterfaceSize != sizeof(*standard))
             return STATUS_INVALID_PARAMETER;
-        }
 
-        PWDF_LOADER_INTERFACE lInterface = (PWDF_LOADER_INTERFACE)LoaderInterface;
-
-        lInterface->RegisterLibrary = WdfRegisterLibrary;
-        lInterface->VersionBind = WdfVersionBind;
-        lInterface->VersionUnbind = WdfVersionUnbind;
-        lInterface->DiagnosticsValueByNameAsULONG = WdfLdrDiagnosticsValueByNameAsULONG;
-
-        DPRINT_VERBOSE(("Provided standard WDF loader interface\n"));
+        standard->RegisterLibrary = WdfRegisterLibrary;
+        standard->VersionBind = WdfVersionBind;
+        standard->VersionUnbind = WdfVersionUnbind;
+        standard->DiagnosticsValueByNameAsULONG = WdfLdrDiagnosticsValueByNameAsULONG;
         return STATUS_SUCCESS;
     }
-    else if (IsEqualGUID(LoaderInterface->InterfaceType, &GUID_WDF_LOADER_INTERFACE_DIAGNOSTIC))
+
+    if (IsEqualGUID(LoaderInterface->InterfaceType, &GUID_WDF_LOADER_INTERFACE_DIAGNOSTIC))
     {
-        if (LoaderInterface->InterfaceSize < sizeof(WDF_LOADER_INTERFACE_DIAGNOSTIC))
-        {
-            DPRINT_ERROR(("Diagnostic interface size too small: %u, expected: %u\n",
-                         LoaderInterface->InterfaceSize, sizeof(WDF_LOADER_INTERFACE_DIAGNOSTIC)));
+        PWDF_LOADER_INTERFACE_DIAGNOSTIC diagnostic = (PWDF_LOADER_INTERFACE_DIAGNOSTIC)LoaderInterface;
+
+        if (LoaderInterface->InterfaceSize != sizeof(*diagnostic))
             return STATUS_INVALID_PARAMETER;
-        }
 
-        PWDF_LOADER_INTERFACE_DIAGNOSTIC lInterface =
-            (PWDF_LOADER_INTERFACE_DIAGNOSTIC)LoaderInterface;
-
-        lInterface->DiagnosticsValueByNameAsULONG = WdfLdrDiagnosticsValueByNameAsULONG;
-
-        DPRINT_VERBOSE(("Provided diagnostic interface\n"));
+        diagnostic->DiagnosticsValueByNameAsULONG = WdfLdrDiagnosticsValueByNameAsULONG;
         return STATUS_SUCCESS;
     }
-    else if (IsEqualGUID(LoaderInterface->InterfaceType, &GUID_WDF_LOADER_INTERFACE_CLASS_BIND))
+
+    if (IsEqualGUID(LoaderInterface->InterfaceType, &GUID_WDF_LOADER_INTERFACE_CLASS_BIND))
     {
-        if (LoaderInterface->InterfaceSize < sizeof(WDF_LOADER_INTERFACE_CLASS_BIND))
-        {
-            DPRINT_ERROR(("Class bind interface size too small: %u, expected: %u\n",
-                         LoaderInterface->InterfaceSize, sizeof(WDF_LOADER_INTERFACE_CLASS_BIND)));
+        PWDF_LOADER_INTERFACE_CLASS_BIND classBind = (PWDF_LOADER_INTERFACE_CLASS_BIND)LoaderInterface;
 
+        if (LoaderInterface->InterfaceSize != sizeof(*classBind))
             return STATUS_INVALID_PARAMETER;
-        }
 
-        PWDF_LOADER_INTERFACE_CLASS_BIND lInterface =
-            (PWDF_LOADER_INTERFACE_CLASS_BIND)LoaderInterface;
-
-        lInterface->ClassBind = WdfVersionBindClass;
-        lInterface->ClassUnbind = WdfVersionUnbindClass;
-
-        DPRINT_VERBOSE(("Provided class bind interface\n"));
+        classBind->ClassBind = WdfVersionBindClass;
+        classBind->ClassUnbind = WdfVersionUnbindClass;
         return STATUS_SUCCESS;
     }
 
-    DPRINT_ERROR(("Unknown interface type requested\n"));
-    DPRINT_TRACE_EXIT();
+    /* TODO: the interface that reports a failed DriverEntry */
     return STATUS_NOINTERFACE;
 }
 
-/**
- * @brief Register wdf01000 library
- *
- * @param LibraryInfo Information about the library being registered
- * @param ServicePath Service path in registry
- * @param LibraryDeviceName KMDF device name
- * @return STATUS_SUCCESS on success, error code otherwise
- */
 CODE_SEG("PAGE")
 NTSTATUS
 NTAPI
@@ -313,98 +179,54 @@ WdfRegisterLibrary(
     _In_ PUNICODE_STRING ServicePath,
     _In_ PCUNICODE_STRING LibraryDeviceName)
 {
-    NTSTATUS status;
-    PLIBRARY_MODULE pLibModule;
+    PLIBRARY_MODULE libModule;
+    BOOLEAN created = FALSE;
+    NTSTATUS status = STATUS_SUCCESS;
 
     PAGED_CODE();
 
     FxLdrAcquireLoadedModuleLock();
-    pLibModule = FindLibraryByServicePathLocked(ServicePath);
 
-    if (pLibModule != NULL)
+    libModule = FindLibraryByServicePathLocked(ServicePath);
+    if (libModule != NULL)
     {
-        // This happens when a driver which uses KMDF library is loaded before the library itself.
-        // In such case, LibraryCreate(NULL, ...) was called in from WdfVersionBind
-
-        ASSERT(pLibModule->ImplicitlyLoaded == TRUE);
-        ASSERT(pLibModule->LibraryInfo == NULL);
-
-        pLibModule->Version = LibraryInfo->Version;
-        pLibModule->LibraryInfo = LibraryInfo;
-
-        status = GetImageInfo(&pLibModule->ImageName,
-                              &pLibModule->ImageAddress,
-                              &pLibModule->ImageSize);
-        if (!NT_SUCCESS(status))
-        {
-            __DBGPRINT(("ERROR: GetImageInfo(%wZ) failed with status 0x%x\n",
-                        pLibModule->ImageName, status));
-        }
+        libModule->LibraryInfo = LibraryInfo;
+        libModule->Version = LibraryInfo->Version;
+        status = GetImageInfo(&libModule->ImageName, &libModule->ImageAddress, &libModule->ImageSize);
     }
     else
     {
-        status = LibraryCreate(LibraryInfo, ServicePath, &pLibModule);
+        created = NT_SUCCESS(LibraryCreate(LibraryInfo, ServicePath, &libModule));
     }
 
-    // Reference the library while we're working on it
-    if (pLibModule)
-    {
-        InterlockedIncrement(&pLibModule->LibraryRefCount);
-    }
+    if (libModule != NULL)
+        InterlockedIncrement(&libModule->LibraryRefCount);
 
     FxLdrReleaseLoadedModuleLock();
 
-    if (!pLibModule)
-    {
-        __DBGPRINT(("WdfRegisterLibrary: LibraryCreate(%wZ) failed, status %X\n",
-                    ServicePath, status));
-        return status;
-    }
+    if (libModule == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
 
-    __DBGPRINT(("Registering library(%p) %wZ\n", pLibModule, &pLibModule->ImageName));
+    if (NT_SUCCESS(status))
+        status = LibraryOpen(libModule, LibraryDeviceName);
 
-    // WdfRegisterLibrary is called from the library itself so we're sure it is loaded
-    // Now reference the library's device object
-    status = LibraryOpen(pLibModule, LibraryDeviceName);
+    if (NT_SUCCESS(status))
+        status = LibraryInfo->LibraryCommission();
+
     if (!NT_SUCCESS(status))
     {
-        __DBGPRINT(("ERROR: LibraryOpen(%wZ) failed with status %x\n", LibraryDeviceName, status));
-        goto Failure;
+        __DBGPRINT(("ERROR: The library %wZ cannot start, status 0x%x\n", ServicePath, status));
+
+        libModule->LibraryInfo = NULL;
+        LibraryClose(libModule);
+        if (created)
+            LibraryDereference(libModule);
     }
 
-    // Now call the custom library callback
-    status = pLibModule->LibraryInfo->LibraryCommission();
-    if (!NT_SUCCESS(status))
-    {
-        __DBGPRINT(("ERROR: WdfRegisterLibrary: LibraryCommission failed status 0x%X\n", status));
-        goto Failure;
-    }
-
-    // The work is finished
-    LibraryDereference(pLibModule);
-    return status;
-
-Failure:
-    // Dereference two times - the library should be cleaned up then
-    // Setting LibraryInfo to NULL so ZwUnloadDriver is not called
-    pLibModule->LibraryInfo = NULL;
-    LibraryDereference(pLibModule);
-
-    // If the library was created in WdfVersionBind, it will be dereferenced there
-    if (pLibModule->ImplicitlyLoaded)
-        LibraryDereference(pLibModule);
+    LibraryDereference(libModule);
     return status;
 }
 
-/**
- * @brief Bind client driver with framework
- *
- * @param DriverObject Driver object
- * @param ServicePath Registry service path
- * @param BindInfo Client driver bind information
- * @param ComponentGlobals Client driver global settings
- * @return STATUS_SUCCESS on success, error code otherwise
- */
 CODE_SEG("PAGE")
 NTSTATUS
 NTAPI
@@ -414,105 +236,54 @@ WdfVersionBind(
     _Inout_ PWDF_BIND_INFO BindInfo,
     _Out_ PWDF_COMPONENT_GLOBALS *ComponentGlobals)
 {
+    CLIENT_INFO clientInfo = { sizeof(clientInfo), ServicePath };
+    PVOID context = &clientInfo;
+    UNICODE_STRING libraryPath;
+    PLIBRARY_MODULE libModule;
+    PCLIENT_MODULE clientModule;
     NTSTATUS status;
-    PLIBRARY_MODULE pLibModule = NULL;
-    PCLIENT_MODULE clientModule = NULL;
-    UNICODE_STRING libraryServicePath = { 0 };
-    CLIENT_INFO clientInfo;
-    PVOID context = NULL;
 
     UNREFERENCED_PARAMETER(DriverObject);
     PAGED_CODE();
 
-    DPRINT_TRACE_ENTRY();
-
     if (ComponentGlobals == NULL || BindInfo == NULL || BindInfo->FuncTable == NULL)
-    {
-        DPRINT_ERROR(("Invalid parameters: ComponentGlobals=%p, BindInfo=%p\n",
-                     ComponentGlobals, BindInfo));
-        status = STATUS_INVALID_PARAMETER;
-        goto Exit;
-    }
+        return STATUS_INVALID_PARAMETER;
 
     *ComponentGlobals = NULL;
 
-    status = ReferenceVersion(BindInfo, &pLibModule);
+    status = GetVersionServicePath(BindInfo, &libraryPath);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    status = LibraryFindOrLoad(&libraryPath, &libModule);
+    ExFreePoolWithTag(libraryPath.Buffer, WDFLDR_TAG);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    BindInfo->Module = libModule;
+
+    status = LibraryLinkInClient(libModule, ServicePath, BindInfo, NULL, &clientModule);
+    LibraryDereference(libModule);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    if (libModule->LibraryInfo != NULL)
+        status = libModule->LibraryInfo->LibraryRegisterClient(BindInfo, ComponentGlobals, &context);
+    else
+        status = STATUS_INVALID_DEVICE_STATE;
+
     if (!NT_SUCCESS(status))
     {
-        DPRINT_ERROR(("ReferenceVersion failed with status 0x%x\n", status));
-        goto Exit;
+        __DBGPRINT(("ERROR: The client %wZ was not registered, status 0x%x\n", ServicePath, status));
+        WdfVersionUnbind(ServicePath, BindInfo, *ComponentGlobals);
+        return status;
     }
 
-    DPRINT_VERBOSE(("Referenced library version for %wZ\n", &pLibModule->ServicePath));
-
-
-    clientInfo.Size = sizeof(CLIENT_INFO);
-    clientInfo.RegistryPath = ServicePath;
-
-    status = LibraryLinkInClient(pLibModule, ServicePath, BindInfo, &clientInfo, &clientModule);
-    if (!NT_SUCCESS(status))
-    {
-        DPRINT_ERROR(("LibraryLinkInClient failed with status 0x%x\n", status));
-        LibraryDereference(pLibModule);
-        goto Exit;
-    }
-
-    /* Dereference the library as LibraryLinkInClient has its own reference */
-    LibraryDereference(pLibModule);
-
-    BindInfo->Module = pLibModule;
-
-    if (!pLibModule->LibraryInfo)
-    {
-        DPRINT_ERROR(("Library not properly initialized - LibraryInfo is NULL\n"));
-        status = STATUS_INVALID_DEVICE_STATE;
-        goto Cleanup;
-    }
-
-    if (!pLibModule->LibraryInfo->LibraryRegisterClient)
-    {
-        DPRINT_ERROR(("Library missing LibraryRegisterClient function pointer\n"));
-        status = STATUS_INVALID_DEVICE_STATE;
-        goto Cleanup;
-    }
-
-    DPRINT_VERBOSE(("Calling LibraryRegisterClient at %p for library %wZ\n",
-                   pLibModule->LibraryInfo->LibraryRegisterClient, &pLibModule->ServicePath));
-
-    status = pLibModule->LibraryInfo->LibraryRegisterClient(BindInfo, ComponentGlobals, &context);
-    if (NT_SUCCESS(status))
-    {
-        clientModule->Globals = *ComponentGlobals;
-        clientModule->Context = context; // Pointer to FX_DRIVER_GLOBALS
-
-        DPRINT(("Successfully bound client %wZ to library %wZ\n",
-               ServicePath, &libraryServicePath));
-        goto Exit;
-    }
-
-    DPRINT_ERROR(("LibraryRegisterClient failed with status 0x%x\n", status));
-
-Cleanup:
-    WdfVersionUnbind(ServicePath, BindInfo, *ComponentGlobals);
-
-Exit:
-    if (libraryServicePath.Buffer)
-    {
-        RtlFreeUnicodeString(&libraryServicePath);
-    }
-
-    DPRINT_TRACE_EXIT();
+    clientModule->Globals = *ComponentGlobals;
+    clientModule->Context = context;
     return status;
 }
 
-/**
- * @brief Unbind client driver from framework
- *
- * @param RegistryPath Registry path
- * @param BindInfo Client driver bind information
- * @param ComponentGlobals Client driver global settings
- * @return STATUS_SUCCESS on success, error code otherwise
- */
 CODE_SEG("PAGE")
 NTSTATUS
 NTAPI
@@ -521,175 +292,33 @@ WdfVersionUnbind(
     _In_ PWDF_BIND_INFO BindInfo,
     _In_ PWDF_COMPONENT_GLOBALS ComponentGlobals)
 {
-    PLIBRARY_MODULE pLibModule;
-    NTSTATUS status = STATUS_SUCCESS;
-    NTSTATUS unregisterStatus = STATUS_SUCCESS;
+    PLIBRARY_MODULE libModule;
+    NTSTATUS status;
 
     PAGED_CODE();
-    DPRINT_TRACE_ENTRY();
 
-    if (!BindInfo || !BindInfo->Module)
+    if (BindInfo == NULL || BindInfo->Module == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    libModule = BindInfo->Module;
+    LibraryReference(libModule);
+
+    if (ComponentGlobals != NULL && libModule->LibraryInfo != NULL)
     {
-        DPRINT_ERROR(("Invalid BindInfo or Module is NULL\n"));
-        status = STATUS_INVALID_PARAMETER;
-        goto Exit;
-    }
-
-    pLibModule = BindInfo->Module;
-
-    /* Reference the module while working on it and unregister if globals are valid. */
-    LibraryReference(pLibModule);
-    if (ComponentGlobals != NULL && pLibModule->LibraryInfo &&
-        pLibModule->LibraryInfo->LibraryUnregisterClient)
-    {
-        unregisterStatus = pLibModule->LibraryInfo->LibraryUnregisterClient(BindInfo, ComponentGlobals);
-        if (!NT_SUCCESS(unregisterStatus))
+        status = libModule->LibraryInfo->LibraryUnregisterClient(BindInfo, ComponentGlobals);
+        if (!NT_SUCCESS(status))
         {
-            DPRINT_ERROR(("LibraryUnregisterClient failed with status 0x%x\n", unregisterStatus));
+            __DBGPRINT(("ERROR: The client %wZ was not unregistered, status 0x%x\n", RegistryPath, status));
         }
     }
 
-    if (!LibraryUnlinkClient(pLibModule, BindInfo))
-    {
-        DPRINT_ERROR(("LibraryUnlinkClient failed for BindInfo %p\n", BindInfo));
-    }
-
-    LibraryDereference(pLibModule);
+    LibraryUnlinkClient(libModule, BindInfo);
+    LibraryDereference(libModule);
     BindInfo->Module = NULL;
 
-    DPRINT_VERBOSE(("Successfully unbound client %wZ\n", RegistryPath));
-
-Exit:
-    DPRINT_TRACE_EXIT();
-    return NT_SUCCESS(unregisterStatus) ? status : unregisterStatus;
+    return STATUS_SUCCESS;
 }
 
-/**
- * @brief Reference a WDF library version
- *
- * @param Info Binding information containing version details
- * @param Module Pointer to receive the library module
- * @return NTSTATUS Success or failure status
- */
-NTSTATUS
-NTAPI
-ReferenceVersion(
-    _In_ PWDF_BIND_INFO Info,
-    _Out_ PLIBRARY_MODULE* Module)
-{
-    NTSTATUS status;
-    UNICODE_STRING libraryServicePath = { 0 };
-
-    DPRINT_TRACE_ENTRY();
-
-    if (!Info || !Module)
-    {
-        DPRINT_ERROR(("Invalid parameters: Info=%p, Module=%p\n", Info, Module));
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    *Module = NULL;
-    /* Multiple ways to find the correct library - once again UCX stresses this extensively */
-    status = GetVersionServicePath(Info, &libraryServicePath);
-    if (!NT_SUCCESS(status))
-    {
-        DPRINT_ERROR(("GetVersionServicePath failed with status 0x%x\n", status));
-        goto Exit;
-    }
-
-    status = LibraryFindOrLoad(&libraryServicePath, Module);
-    if (NT_SUCCESS(status))
-    {
-        Info->Module = *Module;
-        DPRINT_VERBOSE(("Referenced version for library %wZ\n", &libraryServicePath));
-    }
-    else
-    {
-        DPRINT_ERROR(("LibraryFindOrLoad failed with status 0x%x\n", status));
-    }
-
-Exit:
-    if (libraryServicePath.Buffer)
-    {
-        RtlFreeUnicodeString(&libraryServicePath);
-    }
-
-    DPRINT_TRACE_EXIT();
-    return status;
-}
-
-/**
- * @brief Dereference a WDF library version
- *
- * @param Info Binding information
- * @param Globals Component globals to clean up
- * @return NTSTATUS Success or failure status
- */
-NTSTATUS
-NTAPI
-DereferenceVersion(
-    _In_ PWDF_BIND_INFO Info,
-    _In_opt_ PWDF_COMPONENT_GLOBALS Globals)
-{
-    NTSTATUS status = STATUS_SUCCESS;
-    NTSTATUS unregisterStatus = STATUS_SUCCESS;
-    PLIBRARY_MODULE pLibModule;
-
-    DPRINT_TRACE_ENTRY();
-
-    if (!Info || !Info->Module)
-    {
-        DPRINT_ERROR(("Invalid Info or Module is NULL\n"));
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    pLibModule = Info->Module;
-
-    // Unregister the client if we have globals
-    if (Globals && pLibModule->LibraryInfo &&
-        pLibModule->LibraryInfo->LibraryUnregisterClient)
-    {
-        unregisterStatus = pLibModule->LibraryInfo->LibraryUnregisterClient(Info, Globals);
-        if (!NT_SUCCESS(unregisterStatus))
-        {
-            DPRINT_ERROR(("LibraryUnregisterClient failed with status 0x%x\n", unregisterStatus));
-            if (WdfLdrDiags.DiagFlags & DIAGFLAG_ENABLED)
-            {
-                DPRINT_VERBOSE(("LibraryUnregisterClient failed\n"));
-            }
-        }
-    }
-
-    // Unlink the client
-    if (!LibraryUnlinkClient(pLibModule, Info))
-    {
-        DPRINT_ERROR(("LibraryUnlinkClient failed\n"));
-        if (WdfLdrDiags.DiagFlags & DIAGFLAG_ENABLED)
-        {
-            DPRINT_VERBOSE(("LibraryUnlinkClient failed\n"));
-        }
-    }
-
-    // Release the reference
-    LibraryReleaseReference(pLibModule);
-
-    // Clear the module reference
-    Info->Module = NULL;
-
-    DPRINT_TRACE_EXIT();
-    return NT_SUCCESS(unregisterStatus) ? status : unregisterStatus;
-}
-
-/**
- * @brief Register class extension library (e.g., UCX)
- *
- * @see http://redplait.blogspot.com/2013/03/ucxfunctionsidc.html
- *
- * @param ClassLibInfo Class library information
- * @param SourceString Service name of the class library
- * @param ObjectName Device object name
- * @return STATUS_SUCCESS on success, error code otherwise
- */
 CODE_SEG("PAGE")
 NTSTATUS
 NTAPI
@@ -698,97 +327,67 @@ WdfRegisterClassLibrary(
     _In_ PUNICODE_STRING SourceString,
     _In_ PUNICODE_STRING ObjectName)
 {
-    NTSTATUS status;
-    PCLASS_MODULE pClassModule;
-    PFN_CLASS_LIBRARY_INIT fnClassLibInit;
     PLIBRARY_MODULE libModule;
+    PCLASS_MODULE classModule;
+    BOOLEAN created = FALSE;
+    NTSTATUS status = STATUS_SUCCESS;
 
     PAGED_CODE();
 
-    status = STATUS_SUCCESS;
     FxLdrAcquireLoadedModuleLock();
 
-    // First, try to find an existing class module
-    pClassModule = FindClassByServiceNameLocked(SourceString, &libModule);
-
-    if (pClassModule)
+    classModule = FindClassByServiceNameLocked(SourceString, &libModule);
+    if (classModule != NULL)
     {
-        /* Another behavior you can observe by running UCX */
-        pClassModule->ClassLibraryInfo = ClassLibInfo;
+        classModule->ClassLibraryInfo = ClassLibInfo;
     }
     else
     {
         status = FindModuleByClientService(SourceString, &libModule);
-        if (!NT_SUCCESS(status))
+        if (!NT_SUCCESS(status) && !IsListEmpty(&WdfLdrGlobals.LoadedModulesList))
         {
-            if (WdfLdrDiags.DiagFlags & DIAGFLAG_ENABLED)
-            {
-                DPRINT_VERBOSE(("No library found for class module %wZ, status 0x%x\n",
-                               SourceString, status));
-            }
+            /* FIXME: takes the first library, because FindModuleByClientService does not look at the clients */
+            libModule = CONTAINING_RECORD(WdfLdrGlobals.LoadedModulesList.Flink, LIBRARY_MODULE, LibraryListEntry);
+            status = STATUS_SUCCESS;
+        }
 
-            /*
-             * This ensures class modules are always searchable through library class lists
-             * The behavior here can be observed from UCX
-             */
-            if (!IsListEmpty(&WdfLdrGlobals.LoadedModulesList))
+        if (NT_SUCCESS(status))
+        {
+            classModule = ClassCreate(ClassLibInfo, libModule, SourceString);
+            if (classModule != NULL)
             {
-                PLIST_ENTRY entry = WdfLdrGlobals.LoadedModulesList.Flink;
-                libModule = CONTAINING_RECORD(entry, LIBRARY_MODULE, LibraryListEntry);
-                DPRINT(("Using default WDF library %wZ for class module %wZ\n",
-                       &libModule->ServicePath, SourceString));
+                LibraryAddToClassListLocked(libModule, classModule);
+                created = TRUE;
             }
             else
             {
-                libModule = NULL;
+                status = STATUS_INSUFFICIENT_RESOURCES;
             }
         }
-
-        pClassModule = ClassCreate(ClassLibInfo, libModule, SourceString);
-        if (pClassModule)
-        {
-            if (libModule)
-                LibraryAddToClassListLocked(libModule, pClassModule);
-            ClassAddReference(pClassModule);
-        }
     }
+
     FxLdrReleaseLoadedModuleLock();
 
-    if (!pClassModule)
-    {
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
+    if (classModule == NULL)
+        return status;
 
-    __DBGPRINT(("Class Library (%p)\n", pClassModule));
-
-    status = ClassOpen(pClassModule, ObjectName);
+    status = ClassOpen(classModule, ObjectName);
+    if (NT_SUCCESS(status) && ClassLibInfo->ClassLibraryInitialize != NULL)
+        status = ClassLibInfo->ClassLibraryInitialize();
 
     if (!NT_SUCCESS(status))
     {
-        __DBGPRINT(("ERROR: ClassOpen(%wZ) failed, status 0x%x\n", ObjectName, status));
-        ClassRemoveFromLibraryList(pClassModule);
-        return status;
+        __DBGPRINT(("ERROR: The class library %wZ cannot start, status 0x%x\n", SourceString, status));
+
+        classModule->ClassLibraryInfo = NULL;
+        ClassClose(classModule);
+        if (created)
+            ClassRemoveFromLibraryList(classModule);
     }
 
-    fnClassLibInit = pClassModule->ClassLibraryInfo->ClassLibraryInitialize;
-    if (fnClassLibInit)
-    {
-        status = fnClassLibInit();
-        if (!NT_SUCCESS(status))
-        {
-            __DBGPRINT(("ERROR: WdfRegisterClassLibrary: ClassLibraryInitialize failed, status 0x%x\n", status));
-            pClassModule->ClassLibraryInfo = NULL;
-            ClassClose(pClassModule);
-        }
-    }
-
-    /* Classes always stay loaded after registration - (UCX, NDIS) */
     return status;
 }
 
-/*
- * http://redplait.blogspot.com/2013/03/ucxfunctionsidc.html
- */
 NTSTATUS
 NTAPI
 WdfVersionBindClass(
@@ -796,54 +395,37 @@ WdfVersionBindClass(
     _In_ PWDF_COMPONENT_GLOBALS ClientGlobals,
     _In_ PWDF_CLASS_BIND_INFO ClassBindInfo)
 {
-    PCLASS_CLIENT_MODULE pClassClientModule = NULL;
+    PCLASS_CLIENT_MODULE classClient;
+    PCLASS_MODULE classModule;
     NTSTATUS status;
-    PCLASS_MODULE pClassModule = NULL;
 
-    DPRINT_TRACE_ENTRY();
-
-    pClassClientModule = ClassClientCreate();
-    if (pClassClientModule == NULL)
-    {
-        DPRINT_ERROR(("Could not create class client struct\n"));
+    classClient = ClassClientCreate();
+    if (classClient == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
-    }
 
-    status = ReferenceClassVersion(ClassBindInfo, BindInfo, &pClassModule);
+    status = ReferenceClassVersion(ClassBindInfo, BindInfo, &classModule);
     if (!NT_SUCCESS(status))
     {
-        ExFreePoolWithTag(pClassClientModule, WDFLDR_TAG);
+        ExFreePoolWithTag(classClient, WDFLDR_TAG);
         return status;
     }
 
-    status = ClassLinkInClient(pClassModule, ClassBindInfo, BindInfo, pClassClientModule);
+    status = ClassLinkInClient(classModule, ClassBindInfo, BindInfo, classClient);
+    if (!NT_SUCCESS(status))
+        ExFreePoolWithTag(classClient, WDFLDR_TAG);
+    else if (classModule->ClassLibraryInfo == NULL)
+        status = STATUS_DRIVER_INTERNAL_ERROR;
+    else
+        status = classModule->ClassLibraryInfo->ClassLibraryBindClient(ClassBindInfo, ClientGlobals);
+
     if (!NT_SUCCESS(status))
     {
-        DPRINT_ERROR(("ClassLinkInClient failed 0x%x\n", status));
-    }
-    else
-    {
-        // Success - clear pClassClientModule so we don't free it
-        pClassClientModule = NULL;
-        status = pClassModule->ClassLibraryInfo->ClassLibraryBindClient(ClassBindInfo, ClientGlobals);
-        if (NT_SUCCESS(status))
-        {
-            DPRINT_TRACE_EXIT();
-            return status;
-        }
-
-        DPRINT_ERROR(("ClassLibraryBindClient failed, status 0x%x\n", status));
-    }
-
-    if (pClassModule != NULL)
+        __DBGPRINT(("ERROR: The class library %S was not bound, status 0x%x\n", ClassBindInfo->ClassName, status));
         DereferenceClassVersion(ClassBindInfo, BindInfo, ClientGlobals);
-    if (pClassClientModule != NULL)
-        ExFreePoolWithTag(pClassClientModule, WDFLDR_TAG);
+    }
 
-    DPRINT_TRACE_EXIT();
     return status;
 }
-
 
 VOID
 NTAPI
