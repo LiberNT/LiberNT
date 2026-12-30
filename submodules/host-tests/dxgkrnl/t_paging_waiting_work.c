@@ -43,7 +43,8 @@ static PWORK_QUEUE_ITEM Work[16];
 static ULONG WorkCount;
 static BOOLEAN KickInPatch, AbortInPatch, FlushFails;
 static NTSTATUS PatchStatus;
-static ULONG CompleteInWait, RunInWait, Timeouts, AdapterKicks;
+static ULONG CompleteInWait, RunInWait, EndInWait, Timeouts, AdapterKicks;
+static BOOLEAN LateInWait;
 
 VOID DxgkContextOrderKickAdapter(PDXGKRNL_ADAPTER Target) { AdapterKicks++; }
 
@@ -582,6 +583,18 @@ KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, B
 
         RunInWait = CLIENTS;
         CompleteInWait = 0;
+        if (EndInWait)
+        {
+            Id = EndInWait - 1;
+            EndInWait = 0;
+            VidSchCancelContextPackets(&Adapter, &Contexts[Id], STATUS_CANCELLED);
+            if (Header->SignalState != 0)
+            {
+                Header->SignalState = 0;
+                return STATUS_SUCCESS;
+            }
+            Id = CLIENTS;
+        }
         if (Id < CLIENTS)
         {
             Run(Id);
@@ -589,8 +602,9 @@ KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, B
         }
         if (Fence)
             Complete(Fence);
-        if (Id == CLIENTS && !Fence)
+        if (LateInWait || (Id == CLIENTS && !Fence))
         {
+            LateInWait = FALSE;
             ++Timeouts;
             HostSetInterruptTime(KeQueryInterruptTime() + 600ULL * 10000000);
             return STATUS_TIMEOUT;
@@ -702,6 +716,37 @@ static VOID TestHoldReady(VOID)
     CheckIdle();
 }
 
+/* The program of the last ready job ends: nothing is left to wait for */
+static VOID TestHoldEnded(VOID)
+{
+    Start();
+    Queue(0);
+    HOST_CHECK(VidSchIsContextOrderPacketDispatchable(&Clients[0]));
+    EndInWait = 1;
+    HOST_CHECK(VidSchHoldRendering(&Adapter, 5000) == STATUS_SUCCESS);
+    HOST_CHECK(EndInWait == 0 && Submitted == 0);
+    HOST_CHECK_MSG(Timeouts == 0, "the scheduler waits to the end for a job that is gone");
+    VidSchReleaseRendering(&Adapter);
+    CheckIdle();
+}
+
+/* The card finishes just after the time is over: the engine is quiet all the same */
+static VOID TestQuietAtTimeout(BOOLEAN Sleep)
+{
+    Start();
+    Queue(0);
+    Run(0);
+    CompleteInWait = ClientFence[0];
+    LateInWait = TRUE;
+    HOST_CHECK_MSG((Sleep ? VidSchSuspendScheduler(&Adapter) : VidSchHoldRendering(&Adapter, 5000)) == STATUS_SUCCESS, "a quiet engine counts as busy");
+    HOST_CHECK(Timeouts == 1 && !LateInWait && CompleteInWait == 0);
+    if (Sleep)
+        HOST_CHECK(VidSchResumeScheduler(&Adapter) == STATUS_SUCCESS);
+    else
+        VidSchReleaseRendering(&Adapter);
+    CheckIdle();
+}
+
 /* The card never finishes: stopping fails after its time and the scheduler goes on */
 static VOID TestSleepTimeout(VOID)
 {
@@ -743,6 +788,9 @@ int main(void)
     TestHold(TRUE, FALSE);
     TestHold(TRUE, TRUE);
     TestHoldReady();
+    TestHoldEnded();
+    TestQuietAtTimeout(FALSE);
+    TestQuietAtTimeout(TRUE);
     TestRenderReplay(FALSE);
     TestRenderReplay(TRUE);
     return HOST_CHECK_DONE();

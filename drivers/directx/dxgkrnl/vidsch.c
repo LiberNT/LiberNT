@@ -1089,9 +1089,14 @@ VidSchpRetireResetSuffixes(_In_ PDXGKRNL_ADAPTER Adapter)
 static ULONG
 VidSchpDrainRetirements(_In_ PDXGKRNL_ADAPTER Adapter)
 {
+    PVIDSCH_CONTEXT Ctx = (PVIDSCH_CONTEXT)Adapter->VidSchContext;
     ULONG Total = VidSchpDrainRetirementRecords(Adapter);
+    ULONG Index;
 
     VidSchpRetireResetSuffixes(Adapter);
+    if (Total != 0 && Ctx != NULL)
+        for (Index = 0; Index < Ctx->EngineCount; Index++)
+            KeSetEvent(&Ctx->Engines[Index].CompletionEvent, IO_NO_INCREMENT, FALSE);
     return Total;
 }
 
@@ -5956,19 +5961,16 @@ VidSchpWaitForQuiet(
         {
             ULONGLONG Now = KeQueryInterruptTime();
             LARGE_INTEGER Timeout;
-            NTSTATUS Status = STATUS_TIMEOUT;
+            NTSTATUS Status;
 
-            if (Now < Deadline)
-            {
-                Timeout.QuadPart = -(LONGLONG)(Deadline - Now);
-                Status = KeWaitForSingleObject(&Engine->CompletionEvent, Executive, KernelMode, FALSE, &Timeout);
-            }
-            if (Status == STATUS_TIMEOUT)
+            if (Now >= Deadline)
             {
                 DXGKRNL_WARN("VidSch: suspend timeout on engine %lu (state=%d pending=%lu)\n",
                              Index, (int)VidSchpReadState(Engine), VidSchpEnginePendingCount(Engine->Adapter, Engine->SchedulerOrdinal));
                 return STATUS_IO_TIMEOUT;
             }
+            Timeout.QuadPart = -(LONGLONG)(Deadline - Now);
+            Status = KeWaitForSingleObject(&Engine->CompletionEvent, Executive, KernelMode, FALSE, &Timeout);
             if (!NT_SUCCESS(Status))
                 return Status;
         }
