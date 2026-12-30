@@ -4579,7 +4579,7 @@ BOOLEAN NTAPI ChpeAutoRtlEqualDomainName(PVOID a0, PVOID a1)
     return RtlEqualDomainName(a0, a1);
 }
 
-/* Native definition: sdk/lib/rtl/luid.c */
+/* Native definition: sdk/lib/rtl/localid.c */
 #ifdef RtlEqualLuid
 #undef RtlEqualLuid
 #endif

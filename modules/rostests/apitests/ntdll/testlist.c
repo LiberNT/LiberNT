@@ -321,6 +321,9 @@ extern void func_RtlMemoryStream(void);
 extern void func_PfxPrefixTable(void);
 extern void func_RtlSetTimeZoneInformation(void);
 extern void func_RtlApplicationVerifierStop(void);
+extern void func_RtlRunEncodeUnicodeString(void);
+extern void func_RtlLuid(void);
+extern void func_RtlAccessMask(void);
 extern void func_RtlAddressInSectionTable(void);
 extern void func_RtlAddMandatoryAce(void);
 extern void func_RtlAtomNames(void);
@@ -740,6 +743,9 @@ const struct test winetest_testlist[] =
     { "PfxPrefixTable", func_PfxPrefixTable },
     { "RtlSetTimeZoneInformation", func_RtlSetTimeZoneInformation },
     { "RtlApplicationVerifierStop", func_RtlApplicationVerifierStop },
+    { "RtlRunEncodeUnicodeString", func_RtlRunEncodeUnicodeString },
+    { "RtlLuid", func_RtlLuid },
+    { "RtlAccessMask", func_RtlAccessMask },
     { "RtlAddressInSectionTable", func_RtlAddressInSectionTable },
     { "RtlAddMandatoryAce", func_RtlAddMandatoryAce },
     { "RtlAtomNames",                 func_RtlAtomNames },

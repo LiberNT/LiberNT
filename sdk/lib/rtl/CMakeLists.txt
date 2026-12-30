@@ -7,7 +7,7 @@ add_definitions(
     -DNTDDI_VERSION=${REACTOS_TARGET_NTDDI})
 
 if(WOW64_I386_RUNTIME)
-    set_property(SOURCE processor.c APPEND PROPERTY COMPILE_DEFINITIONS WOW64_I386_RUNTIME)
+    set_property(SOURCE processorinfo.c APPEND PROPERTY COMPILE_DEFINITIONS WOW64_I386_RUNTIME)
 endif()
 
 if (CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_C_COMPILER_ID STREQUAL "Clang")
@@ -36,7 +36,7 @@ list(APPEND SOURCE
     ${RTL_WINE_SOURCE}
     conditionvar.c
     expression.c
-    product.c
+    edition.c
     runonce.c
     srw.c
     utfconvert.c
@@ -44,7 +44,7 @@ list(APPEND SOURCE
     rtlextras.c
     waitaddr.c
     wine_debug.c
-    access.c
+    accessmask.c
     aceutil.c
     acl.c
     altitude.c
@@ -63,7 +63,7 @@ list(APPEND SOURCE
     critical.c
     dbgbuffer.c
     debug.c
-    encode.c
+    runencode.c
     processenv.c
     error.c
     exception.c
@@ -77,11 +77,11 @@ list(APPEND SOURCE
     heappage.c
     heapuser.c
     image.c
-    interlck.c
+    exchange64.c
     istextunicode.c
     integer.c
     locale.c
-    luid.c
+    localid.c
     memory.c
     memstream.c
     message.c
@@ -92,8 +92,7 @@ list(APPEND SOURCE
     prefixtable.c
     priv.c
     process.c
-    processor.c
-    propvar.c
+    processorinfo.c
     random.c
     rangelist.c
     rbtree.c

@@ -334,6 +334,7 @@ list(APPEND SOURCE
     RtlMemoryStream.c
     PfxPrefixTable.c
     RtlApplicationVerifierStop.c
+    RtlSmallHelpers.c
     RtlAddressInSectionTable.c
     RtlAddMandatoryAce.c
     RtlAtomNames.c
