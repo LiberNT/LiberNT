@@ -655,6 +655,8 @@ BOOL StartMenu2_Execute(IN PCWSTR pszVerb, IN PCWSTR pszFile)
     Info.nShow = SW_SHOWNORMAL;
     return SM2ExecuteOnPanel(&Info);
 }
+
+static HICON
 SM2LoadItemIcon(const SM2ITEM *pItem, BOOL bLarge)
 {
     SHFILEINFOW sfi;
@@ -1421,6 +1423,7 @@ public:
 
     int m_iHot, m_iSel, m_iPressed;
     HOTANIM m_Hot[SM2_HOT_ROWS];
+    HOTANIM m_HotIn, m_HotOut;
 
     int m_AnimPhase;
     ULONGLONG m_AnimT0;
@@ -2118,6 +2121,8 @@ public:
 
         attributes = GetFileAttributesW(pszPath);
         return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
+    }
+
     VOID ClearSearchItems()
     {
         for (SIZE_T i = 0; i < m_SearchItems.GetCount(); i++)
