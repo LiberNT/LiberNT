@@ -1,10 +1,8 @@
 /*
- * PROJECT:     ReactOS WdfLdr driver
+ * PROJECT:     LiberNT WDF loader
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     WdfLdr driver - library functions
- * COPYRIGHT:   Copyright 2019 Max Korostil <mrmks04@yandex.ru>
- *              Copyright 2021 Victor Perevertkin <victor.perevertkin@reactos.org>
- *              Copyright 2024 Justin Miller <justin.miller@reactos.org>
+ * PURPOSE:     Modules of the framework libraries: load, clients, unload and lifetime
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "wdfloader.h"
@@ -15,85 +13,37 @@ LibraryFree(
 {
     DPRINT_TRACE_ENTRY();
 
-    if (!LibModule)
-    {
-        DPRINT_ERROR(("LibModule is NULL\n"));
-        return;
-    }
+    ASSERT(IsListEmpty(&LibModule->LibraryListEntry));
+    ASSERT(IsListEmpty(&LibModule->ClientsListHead));
 
-    if (LibModule->ServicePath.Buffer)
-    {
-        RtlFreeUnicodeString(&LibModule->ServicePath);
-        LibModule->ServicePath.Buffer = NULL;
-    }
+    if (LibModule->ServicePath.Buffer != NULL)
+        ExFreePoolWithTag(LibModule->ServicePath.Buffer, WDFLDR_TAG);
 
-    if (LibModule->ImageName.Buffer)
-    {
-        RtlFreeUnicodeString(&LibModule->ImageName);
-        LibModule->ImageName.Buffer = NULL;
-    }
+    if (LibModule->ImageName.Buffer != NULL)
+        ExFreePoolWithTag(LibModule->ImageName.Buffer, WDFLDR_TAG);
 
     ExDeleteResourceLite(&LibModule->ClientsListLock);
-    RtlZeroMemory(LibModule, sizeof(*LibModule));
     ExFreePoolWithTag(LibModule, WDFLDR_TAG);
 
     DPRINT_TRACE_EXIT();
 }
 
-/**
- * @brief      Creates a new KMDF library (wdf01000)
- *
- * @param[in]  LibraryInfo  The library information (version and functons)
- * @param[in]  ServicePath  The registry path for the KMDF driver
- *
- * @return     The Pointer to the created library or NULL.
- */
-_Requires_exclusive_lock_held_(WdfLdrGlobals.LoadedModulesListLock)
+static
 NTSTATUS
-LibraryCreate(
+LibraryInitialize(
+    _Inout_ PLIBRARY_MODULE LibModule,
     _In_opt_ PWDF_LIBRARY_INFO LibraryInfo,
-    _In_ PCUNICODE_STRING ServicePath,
-    _Out_ PLIBRARY_MODULE* OutLibraryModule)
+    _In_ PCUNICODE_STRING ServicePath)
 {
     NTSTATUS status;
-    PLIBRARY_MODULE LibModule = NULL;
-
-    DPRINT_TRACE_ENTRY();
-    if (!ServicePath || !OutLibraryModule)
-    {
-        DPRINT_ERROR(("Invalid parameters: ServicePath=%p, OutLibraryModule=%p\n",
-                     ServicePath, OutLibraryModule));
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    *OutLibraryModule = NULL;
-
-    LibModule = ExAllocatePoolZero(NonPagedPool, sizeof(*LibModule), WDFLDR_TAG);
-    if (LibModule == NULL)
-    {
-        DPRINT_ERROR(("Failed to allocate library module structure\n"));
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
 
     LibModule->LibraryRefCount = 1;
     LibModule->ImplicitlyLoaded = (LibraryInfo == NULL);
     LibModule->IsBootDriver = ServiceCheckBootStart((PUNICODE_STRING)ServicePath);
     LibModule->LoaderThread = KeGetCurrentThread();
-
-    InitializeListHead(&LibModule->ClientsListHead);
-    InitializeListHead(&LibModule->ClassListHead);
-
-    status = ExInitializeResourceLite(&LibModule->ClientsListLock);
-    if (!NT_SUCCESS(status))
-    {
-        DPRINT_ERROR(("ExInitializeResourceLite failed with status 0x%x\n", status));
-        goto Failure;
-    }
-
     KeInitializeEvent(&LibModule->LoaderEvent, SynchronizationEvent, FALSE);
 
-    /* Only set library information if provided */
-    if (LibraryInfo)
+    if (LibraryInfo != NULL)
     {
         LibModule->LibraryInfo = LibraryInfo;
         LibModule->Version = LibraryInfo->Version;
@@ -103,94 +53,108 @@ LibraryCreate(
                        LibraryInfo->Version.Build));
     }
 
-    LibModule->ServicePath.Buffer = ExAllocatePoolWithTag(PagedPool,
-                                                           ServicePath->MaximumLength,
-                                                           WDFLDR_TAG);
-    if (!LibModule->ServicePath.Buffer)
+    LibModule->ServicePath.Buffer = ExAllocatePoolZero(PagedPool, ServicePath->MaximumLength, WDFLDR_TAG);
+    if (LibModule->ServicePath.Buffer == NULL)
     {
         DPRINT_ERROR(("Failed to allocate service path buffer\n"));
-        status = STATUS_INSUFFICIENT_RESOURCES;
-        goto Failure;
+        return STATUS_INSUFFICIENT_RESOURCES;
     }
 
     LibModule->ServicePath.MaximumLength = ServicePath->MaximumLength;
-    LibModule->ServicePath.Length = ServicePath->Length;
-    RtlCopyMemory(LibModule->ServicePath.Buffer, ServicePath->Buffer, ServicePath->Length);
+    RtlCopyUnicodeString(&LibModule->ServicePath, ServicePath);
+    ASSERT(LibModule->ServicePath.Length == ServicePath->Length);
 
     status = GetImageName(ServicePath, &LibModule->ImageName);
     if (!NT_SUCCESS(status))
     {
         DPRINT_ERROR(("Failed to get image name from service path\n"));
-        goto Failure;
+        return status;
     }
 
-    status = GetImageInfo(&LibModule->ImageName,
-                          &LibModule->ImageAddress,
-                          &LibModule->ImageSize);
-    if (NT_SUCCESS(status))
+    status = GetImageInfo(&LibModule->ImageName, &LibModule->ImageAddress, &LibModule->ImageSize);
+    if (!NT_SUCCESS(status))
     {
-        // Insert into loaded modules list. The LoadedModulesListLock is held here
-        InsertHeadList(&WdfLdrGlobals.LoadedModulesList, &LibModule->LibraryListEntry);
-
-        *OutLibraryModule = LibModule;
-
-        DPRINT_VERBOSE(("Successfully created library module %wZ (Image: %wZ, Base: %p, Size: 0x%x)\n",
-               &LibModule->ServicePath,
-               &LibModule->ImageName,
-               LibModule->ImageAddress,
-               LibModule->ImageSize));
-
-        DPRINT_TRACE_EXIT();
-        return STATUS_SUCCESS;
+        DPRINT_ERROR(("GetImageInfo failed with status 0x%x\n", status));
     }
 
-    DPRINT_ERROR(("GetImageInfo failed with status 0x%x\n", status));
-
-Failure:
-    if (LibModule)
-    {
-        LibraryFree(LibModule);
-    }
-
-    DPRINT_TRACE_EXIT();
     return status;
 }
 
-/**
- * @brief Opens KMDF library's driver object by its name and fills some library structure data
- *
- * @param LibModule Library module to update
- * @param ObjectName Device object name
- * @return STATUS_SUCCESS on success, error code otherwise
- */
+_Requires_exclusive_lock_held_(WdfLdrGlobals.LoadedModulesListLock)
+NTSTATUS
+LibraryCreate(
+    _In_opt_ PWDF_LIBRARY_INFO LibraryInfo,
+    _In_ PCUNICODE_STRING ServicePath,
+    _Out_ PLIBRARY_MODULE* OutLibraryModule)
+{
+    NTSTATUS status;
+    PLIBRARY_MODULE libModule;
+
+    DPRINT_TRACE_ENTRY();
+
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&WdfLdrGlobals.LoadedModulesListLock));
+
+    *OutLibraryModule = NULL;
+
+    libModule = ExAllocatePoolZero(NonPagedPool, sizeof(*libModule), WDFLDR_TAG);
+    if (libModule == NULL)
+    {
+        DPRINT_ERROR(("Failed to allocate library module structure\n"));
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    InitializeListHead(&libModule->LibraryListEntry);
+    InitializeListHead(&libModule->ClientsListHead);
+    InitializeListHead(&libModule->ClassListHead);
+
+    status = ExInitializeResourceLite(&libModule->ClientsListLock);
+    if (!NT_SUCCESS(status))
+    {
+        DPRINT_ERROR(("ExInitializeResourceLite failed with status 0x%x\n", status));
+        ExFreePoolWithTag(libModule, WDFLDR_TAG);
+        return status;
+    }
+
+    status = LibraryInitialize(libModule, LibraryInfo, ServicePath);
+    if (!NT_SUCCESS(status))
+    {
+        LibraryFree(libModule);
+        return status;
+    }
+
+    InsertHeadList(&WdfLdrGlobals.LoadedModulesList, &libModule->LibraryListEntry);
+    *OutLibraryModule = libModule;
+
+    DPRINT_VERBOSE(("Successfully created library module %wZ (Image: %wZ, Base: %p, Size: 0x%x)\n",
+                   &libModule->ServicePath,
+                   &libModule->ImageName,
+                   libModule->ImageAddress,
+                   libModule->ImageSize));
+    DPRINT_TRACE_EXIT();
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 LibraryOpen(
     _Inout_ PLIBRARY_MODULE LibModule,
     _In_ PCUNICODE_STRING ObjectName)
 {
+    NTSTATUS status;
     PDEVICE_OBJECT deviceObject;
 
     if (ObjectName == NULL)
-    {
         return STATUS_SUCCESS;
-    }
 
-    NTSTATUS status = IoGetDeviceObjectPointer((PUNICODE_STRING)ObjectName,
-                                               FILE_READ_DATA,
-                                               &LibModule->LibraryFileObject,
-                                               &deviceObject);
-
+    status = IoGetDeviceObjectPointer((PUNICODE_STRING)ObjectName,
+                                      FILE_READ_DATA,
+                                      &LibModule->LibraryFileObject,
+                                      &deviceObject);
     if (NT_SUCCESS(status))
-    {
         LibModule->LibraryDriverObject = deviceObject->DriverObject;
-    }
 
     return status;
 }
 
-/**
- * @brief Dereferences KMDF library's device object
- */
 VOID
 LibraryClose(
     _Inout_ PLIBRARY_MODULE LibModule)
@@ -202,126 +166,139 @@ LibraryClose(
     }
 }
 
-NTSTATUS
-LibraryFindOrLoad(
-    _In_ PCUNICODE_STRING ServicePath,
-    _Out_ PLIBRARY_MODULE* LibModule)
-{
-    BOOLEAN loadNeeded = FALSE;
-    NTSTATUS status;
-
-    FxLdrAcquireLoadedModuleLock();
-    PLIBRARY_MODULE pLibModule = FindLibraryByServicePathLocked(ServicePath);
-
-    if (pLibModule == NULL)
-    {
-        // Client driver is loaded before the library, we need to create it here
-        status = LibraryCreate(NULL, ServicePath, &pLibModule);
-        if (NT_SUCCESS(status))
-        {
-            loadNeeded = TRUE;
-        }
-    }
-    else
-    {
-        status = STATUS_SUCCESS;
-    }
-
-    // Reference the library
-    if (pLibModule)
-        InterlockedIncrement(&pLibModule->LibraryRefCount);
-
-    FxLdrReleaseLoadedModuleLock();
-
-    // We've just created a library, time to load the actual driver
-    if (loadNeeded)
-    {
-        // This will call WdfRegisterLibrary (as part of KMDF's DriverEntry)
-        status = ZwLoadDriver((PUNICODE_STRING)ServicePath);
-        if (NT_SUCCESS(status) && !pLibModule->LibraryInfo)
-        {
-            __DBGPRINT(("ZwLoadDriver(%wZ) succeeded but Libray information was returned\n",
-                        ServicePath));
-            status = STATUS_NOT_SAFE_MODE_DRIVER;
-        }
-        else if (!NT_SUCCESS(status))
-        {
-            __DBGPRINT(("ZwLoadDriver(%wZ) failed with status %x\n", ServicePath, status));
-        }
-
-        if (!NT_SUCCESS(status))
-        {
-            LibraryDereference(pLibModule);
-            // Cleanup created library
-            ASSERT(pLibModule->LibraryInfo == NULL);
-            LibraryDereference(pLibModule);
-            pLibModule = NULL;
-        }
-    }
-
-    *LibModule = pLibModule;
-    return status;
-}
-
 VOID
 LibraryReference(
     _In_ PLIBRARY_MODULE LibModule)
 {
+    LONG references;
+
     FxLdrAcquireLoadedModuleLock();
-    InterlockedIncrement(&LibModule->LibraryRefCount);
+    references = InterlockedIncrement(&LibModule->LibraryRefCount);
+    ASSERT(references > 1);
     FxLdrReleaseLoadedModuleLock();
-}
-
-/**
- * @brief Release a reference to a library module
- */
-VOID
-NTAPI
-LibraryReleaseReference(
-    _In_ PLIBRARY_MODULE LibModule)
-{
-    LONG refCount;
-    DPRINT_TRACE_ENTRY();
-
-    refCount = InterlockedDecrement(&LibModule->LibraryRefCount);
-    DPRINT_VERBOSE(("Released reference to library %wZ, RefCount=%d\n",
-                   &LibModule->ServicePath, refCount));
-
-    if (refCount <= 0)
-    {
-        DPRINT(("Library %wZ reference count reached zero, unloading\n", &LibModule->ServicePath));
-        LibraryUnload(LibModule);
-    }
-
-    DPRINT_TRACE_EXIT();
 }
 
 VOID
 LibraryDereference(
     _In_ PLIBRARY_MODULE LibModule)
 {
-    BOOLEAN cleanupNeeded = FALSE;
+    LONG references;
 
     FxLdrAcquireLoadedModuleLock();
-    if (InterlockedDecrement(&LibModule->LibraryRefCount) == 0)
+    references = InterlockedDecrement(&LibModule->LibraryRefCount);
+    ASSERT(references >= 0);
+    if (references == 0 && !IsListEmpty(&LibModule->LibraryListEntry))
     {
-        if (!IsListEmpty(&LibModule->LibraryListEntry))
-        {
-            RemoveEntryList(&LibModule->LibraryListEntry);
-            InitializeListHead(&LibModule->LibraryListEntry); // Indicate removal process
-            cleanupNeeded = TRUE;
-        }
+        RemoveEntryList(&LibModule->LibraryListEntry);
+        InitializeListHead(&LibModule->LibraryListEntry);
     }
     FxLdrReleaseLoadedModuleLock();
 
-    if (cleanupNeeded)
+    if (references == 0)
     {
-        if (LibModule->LibraryInfo)
-            LibraryUnload(LibModule);
-        else
-            LibraryClose(LibModule);
+        LibraryClose(LibModule);
         LibraryFree(LibModule);
     }
+}
+
+VOID
+NTAPI
+LibraryReleaseReference(
+    _In_ PLIBRARY_MODULE LibModule)
+{
+    LibraryDereference(LibModule);
+}
+
+static
+BOOLEAN
+LibraryReleaseClient(
+    _In_ PLIBRARY_MODULE LibModule,
+    _In_ BOOLEAN Discard)
+{
+    BOOLEAN removed = FALSE;
+    LONG clients;
+
+    FxLdrAcquireLoadedModuleLock();
+    clients = InterlockedDecrement(&LibModule->ClientRefCount);
+    ASSERT(clients >= 0);
+    if ((Discard || (clients == 0 && !LibModule->IsBootDriver)) &&
+        !IsListEmpty(&LibModule->LibraryListEntry))
+    {
+        RemoveEntryList(&LibModule->LibraryListEntry);
+        InitializeListHead(&LibModule->LibraryListEntry);
+        removed = TRUE;
+    }
+    FxLdrReleaseLoadedModuleLock();
+
+    __DBGPRINT(("Dereference module %wZ, %d references left\n", &LibModule->ServicePath, clients));
+
+    return removed;
+}
+
+static
+VOID
+LibraryClientDereference(
+    _In_ PLIBRARY_MODULE LibModule)
+{
+    if (LibraryReleaseClient(LibModule, FALSE))
+        LibraryUnload(LibModule);
+}
+
+NTSTATUS
+LibraryFindOrLoad(
+    _In_ PCUNICODE_STRING ServicePath,
+    _Out_ PLIBRARY_MODULE* LibModule)
+{
+    NTSTATUS status = STATUS_SUCCESS;
+    PLIBRARY_MODULE libModule;
+    BOOLEAN created = FALSE;
+
+    *LibModule = NULL;
+
+    FxLdrAcquireLoadedModuleLock();
+    libModule = FindLibraryByServicePathLocked(ServicePath);
+    if (libModule == NULL)
+    {
+        status = LibraryCreate(NULL, ServicePath, &libModule);
+        created = NT_SUCCESS(status);
+    }
+
+    if (libModule != NULL)
+    {
+        InterlockedIncrement(&libModule->LibraryRefCount);
+        InterlockedIncrement(&libModule->ClientRefCount);
+    }
+    FxLdrReleaseLoadedModuleLock();
+
+    if (!created)
+    {
+        *LibModule = libModule;
+        return status;
+    }
+
+    /* TODO: wait for a library that is being unloaded and load it again; ZwLoadDriver fails while its driver is there */
+    status = ZwLoadDriver((PUNICODE_STRING)ServicePath);
+    if (!NT_SUCCESS(status))
+    {
+        __DBGPRINT(("ZwLoadDriver(%wZ) failed with status %x\n", ServicePath, status));
+    }
+    else if (libModule->LibraryInfo == NULL)
+    {
+        __DBGPRINT(("ZwLoadDriver(%wZ) succeeded but no library information was returned\n", ServicePath));
+        status = STATUS_NOT_SAFE_MODE_DRIVER;
+    }
+
+    if (!NT_SUCCESS(status))
+    {
+        libModule->LibraryInfo = NULL;
+        if (LibraryReleaseClient(libModule, TRUE))
+            LibraryDereference(libModule);
+        LibraryDereference(libModule);
+        return status;
+    }
+
+    *LibModule = libModule;
+    return STATUS_SUCCESS;
 }
 
 VOID
@@ -330,35 +307,35 @@ LibraryUnload(
 {
     NTSTATUS status;
 
-    /* This occurs because of how WDF ClassDrivers behave. */
+    ASSERT(IsListEmpty(&LibModule->LibraryListEntry));
+
     if (LibModule->IsBootDriver)
         return;
 
-    ASSERT(LibModule->LibraryInfo);
-
-    status = LibModule->LibraryInfo->LibraryDecommission();
-    if (!NT_SUCCESS(status))
+    if (LibModule->LibraryInfo != NULL)
     {
-        __DBGPRINT(("LibraryDecommission failed %X\n", status));
+        status = LibModule->LibraryInfo->LibraryDecommission();
+        if (!NT_SUCCESS(status))
+        {
+            __DBGPRINT(("LibraryDecommission failed %X\n", status));
+        }
+
+        LibModule->LibraryInfo = NULL;
+        LibraryClose(LibModule);
+
+        __DBGPRINT(("Unloading library %wZ\n", &LibModule->ServicePath));
+
+        status = ZwUnloadDriver(&LibModule->ServicePath);
+        if (!NT_SUCCESS(status))
+        {
+            __DBGPRINT(("unload of %wZ returned 0x%x (this may not be a true error if someone else attempted to stop"
+                        " the service first)\n",
+                        &LibModule->ServicePath,
+                        status));
+        }
     }
 
-    LibModule->LibraryInfo = NULL;
-
-    __DBGPRINT(("Unloading library %wZ\n", &LibModule->ServicePath));
-
-    LibraryClose(LibModule);
-
-    status = ZwUnloadDriver(&LibModule->ServicePath);
-    if (!NT_SUCCESS(status))
-    {
-        __DBGPRINT(("unload of %wZ returned 0x%x (this may not be a true error if someone else attempted to stop"
-            " the service first)\n",
-            &LibModule->ServicePath,
-            status));
-    }
-
-    // Free the library module directly - caller handles the cleanup sequence
-    LibraryFree(LibModule);
+    LibraryDereference(LibModule);
 }
 
 BOOLEAN
@@ -373,6 +350,8 @@ VOID
 LibraryReleaseClientLock(
     _In_ PLIBRARY_MODULE LibModule)
 {
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&LibModule->ClientsListLock));
+
     ExReleaseResourceLite(&LibModule->ClientsListLock);
     KeLeaveCriticalRegion();
 }
@@ -382,50 +361,31 @@ VOID
 ClientFree(
     _In_ PCLIENT_MODULE ClientModule)
 {
-    if (ClientModule->ImageName.Buffer)
-    {
-        RtlFreeUnicodeString(&ClientModule->ImageName);
-    }
+    if (ClientModule->ImageName.Buffer != NULL)
+        ExFreePoolWithTag(ClientModule->ImageName.Buffer, WDFLDR_TAG);
 
     ExFreePoolWithTag(ClientModule, WDFLDR_TAG);
 }
 
-/**
- * @brief Create client module and add it to library client list
- *
- * @param LibModule Library that client is being added to
- * @param ServicePath Client driver service registry path
- * @param BindInfo Bind information
- * @param Context Client context
- * @param OutClientModule Created client module added to library clients list
- * @return STATUS_SUCCESS on success, error code otherwise
- */
+static
 NTSTATUS
-LibraryLinkInClient(
-    _In_ PLIBRARY_MODULE LibModule,
-    _In_ PUNICODE_STRING ServicePath,
+ClientCreate(
+    _In_ PCUNICODE_STRING ServicePath,
     _In_ PWDF_BIND_INFO BindInfo,
     _In_ PVOID Context,
     _Out_ PCLIENT_MODULE* OutClientModule)
 {
-    PCLIENT_MODULE clientModule;
     NTSTATUS status;
+    PCLIENT_MODULE clientModule;
 
-    clientModule = ExAllocatePoolWithTag(NonPagedPool, sizeof(*clientModule), WDFLDR_TAG);
+    *OutClientModule = NULL;
 
+    clientModule = ExAllocatePoolZero(NonPagedPool, sizeof(*clientModule), WDFLDR_TAG);
     if (clientModule == NULL)
-    {
-        __DBGPRINT(("ERROR: ExAllocatePoolWithTag failed\n"));
-        __DBGPRINT(("ERROR: Client module NOT linked\n"));
-
         return STATUS_INSUFFICIENT_RESOURCES;
-    }
 
-    *clientModule = (CLIENT_MODULE){
-        .Context = Context,
-        .Info = BindInfo
-    };
-
+    clientModule->Context = Context;
+    clientModule->Info = BindInfo;
     InitializeListHead(&clientModule->ClassListHead);
     InitializeListHead(&clientModule->LibListEntry);
 
@@ -434,41 +394,44 @@ LibraryLinkInClient(
     {
         __DBGPRINT(("Client Image Name: %wZ\n", &clientModule->ImageName));
 
-        status = GetImageInfo(&clientModule->ImageName,
-                              &clientModule->ImageAddr,
-                              &clientModule->ImageSize);
+        status = GetImageInfo(&clientModule->ImageName, &clientModule->ImageAddr, &clientModule->ImageSize);
         if (!NT_SUCCESS(status))
         {
-            __DBGPRINT(("GetImageInfo failed with status 0x%x\n", status));
-            __DBGPRINT(("ERROR: Client module NOT linked\n"));
             ClientFree(clientModule);
-
             return status;
         }
     }
-
-    LibraryAcquireClientLock(LibModule);
-    InsertHeadList(&LibModule->ClientsListHead, &clientModule->LibListEntry);
-    InterlockedIncrement(&LibModule->ClientRefCount);
-    LibraryReleaseClientLock(LibModule);
 
     *OutClientModule = clientModule;
     return STATUS_SUCCESS;
 }
 
-static
-VOID
-LibraryClientDereference(
-    _In_ PLIBRARY_MODULE LibModule)
+NTSTATUS
+LibraryLinkInClient(
+    _In_ PLIBRARY_MODULE LibModule,
+    _In_ PUNICODE_STRING ServicePath,
+    _In_ PWDF_BIND_INFO BindInfo,
+    _In_ PVOID Context,
+    _Out_ PCLIENT_MODULE* OutClientModule)
 {
-    LONG refs = InterlockedDecrement(&LibModule->ClientRefCount);
+    NTSTATUS status;
+    PCLIENT_MODULE clientModule;
 
-    __DBGPRINT(("Dereference module %wZ, %d references left\n", &LibModule->ServicePath, refs));
-
-    if (refs <= 0)
+    status = ClientCreate(ServicePath, BindInfo, Context, &clientModule);
+    *OutClientModule = clientModule;
+    if (!NT_SUCCESS(status))
     {
-        LibraryUnload(LibModule);
+        __DBGPRINT(("ERROR: Client module NOT linked, status 0x%x\n", status));
+        BindInfo->Module = NULL;
+        LibraryClientDereference(LibModule);
+        return status;
     }
+
+    LibraryAcquireClientLock(LibModule);
+    InsertHeadList(&LibModule->ClientsListHead, &clientModule->LibListEntry);
+    LibraryReleaseClientLock(LibModule);
+
+    return STATUS_SUCCESS;
 }
 
 BOOLEAN
@@ -476,40 +439,34 @@ LibraryUnlinkClient(
     _In_ PLIBRARY_MODULE LibModule,
     _In_ PWDF_BIND_INFO BindInfo)
 {
-    LibraryAcquireClientLock(LibModule);
+    PCLIENT_MODULE clientModule = NULL;
+    PLIST_ENTRY entry;
 
-    // search in library clients entry to remove
-    BOOLEAN found = FALSE;
-    PCLIENT_MODULE clientModule;
-    for (PLIST_ENTRY entry = LibModule->ClientsListHead.Flink;
+    LibraryAcquireClientLock(LibModule);
+    for (entry = LibModule->ClientsListHead.Flink;
          entry != &LibModule->ClientsListHead;
          entry = entry->Flink)
     {
-        clientModule = CONTAINING_RECORD(entry, CLIENT_MODULE, LibListEntry);
-        if (clientModule->Info == BindInfo)
+        PCLIENT_MODULE candidate = CONTAINING_RECORD(entry, CLIENT_MODULE, LibListEntry);
+
+        if (candidate->Info == BindInfo)
         {
-            found = TRUE;
+            RemoveEntryList(&candidate->LibListEntry);
+            clientModule = candidate;
             break;
         }
     }
-
-    if (found)
-    {
-        RemoveEntryList(&clientModule->LibListEntry);
-        LibraryClientDereference(LibModule);
-    }
-
     LibraryReleaseClientLock(LibModule);
 
-    if (found)
+    if (clientModule == NULL)
     {
-        InitializeListHead(&clientModule->LibListEntry);
-        ClientFree(clientModule);
-        return TRUE;
+        __DBGPRINT(("ERROR: Client module %p, bind %p NOT found\n", LibModule, BindInfo));
+        return FALSE;
     }
 
-    __DBGPRINT(("ERROR: Client module %p, bind %p NOT found\n", LibModule, BindInfo));
-    return FALSE;
+    ClientFree(clientModule);
+    LibraryClientDereference(LibModule);
+    return TRUE;
 }
 
 _Requires_lock_held_(WdfLdrGlobals.LoadedModulesListLock)
@@ -517,27 +474,26 @@ PLIBRARY_MODULE
 FindLibraryByServicePathLocked(
     _In_ PCUNICODE_STRING ServicePath)
 {
-    PLIBRARY_MODULE foundModule = NULL;
-    UNICODE_STRING needleName;
+    UNICODE_STRING serviceName;
+    PLIST_ENTRY entry;
 
-    GetNameFromPath(ServicePath, &needleName);
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&WdfLdrGlobals.LoadedModulesListLock));
 
-    for (PLIST_ENTRY entry = WdfLdrGlobals.LoadedModulesList.Flink;
+    GetNameFromPath(ServicePath, &serviceName);
+
+    for (entry = WdfLdrGlobals.LoadedModulesList.Flink;
          entry != &WdfLdrGlobals.LoadedModulesList;
          entry = entry->Flink)
     {
-        UNICODE_STRING haystackName;
-        PLIBRARY_MODULE currentLib = CONTAINING_RECORD(entry, LIBRARY_MODULE, LibraryListEntry);
-        GetNameFromPath(&currentLib->ServicePath, &haystackName);
+        PLIBRARY_MODULE libModule = CONTAINING_RECORD(entry, LIBRARY_MODULE, LibraryListEntry);
+        UNICODE_STRING libraryName;
 
-        if (RtlEqualUnicodeString(&needleName, &haystackName, TRUE))
-        {
-            foundModule = currentLib;
-            break;
-        }
+        GetNameFromPath(&libModule->ServicePath, &libraryName);
+        if (RtlEqualUnicodeString(&serviceName, &libraryName, TRUE))
+            return libModule;
     }
 
-    return foundModule;
+    return NULL;
 }
 
 _Requires_lock_held_(WdfLdrGlobals.LoadedModulesListLock)
@@ -548,51 +504,41 @@ FindModuleByClientService(
     _Out_ PLIBRARY_MODULE* Library)
 {
     NTSTATUS status;
-    UNICODE_STRING imageName = { 0 };
-    PLIBRARY_MODULE foundModule = NULL;
+    UNICODE_STRING imageName;
+    PLIST_ENTRY entry;
 
     DPRINT_TRACE_ENTRY();
 
     if (!RegistryPath || !Library)
-    {
         return STATUS_INVALID_PARAMETER;
-    }
+
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&WdfLdrGlobals.LoadedModulesListLock));
 
     *Library = NULL;
 
     status = GetImageName(RegistryPath, &imageName);
     if (!NT_SUCCESS(status))
     {
-        if (WdfLdrDiags.DiagFlags & DIAGFLAG_ENABLED)
-        {
-            DbgPrint("WdfLdr: FindModuleByClientService - ");
-            DbgPrint("WdfLdr: FindModuleByClientService: GetImageName for %wZ failed with status 0x%x\n", RegistryPath, status);
-        }
-        goto Exit;
+        DPRINT(("GetImageName for %wZ failed with status 0x%x\n", RegistryPath, status));
+        return status;
     }
 
-    /* Search through loaded modules by comparing image names only */
-    for (PLIST_ENTRY entry = WdfLdrGlobals.LoadedModulesList.Flink;
+    status = STATUS_NOT_FOUND;
+    for (entry = WdfLdrGlobals.LoadedModulesList.Flink;
          entry != &WdfLdrGlobals.LoadedModulesList;
          entry = entry->Flink)
     {
-        PLIBRARY_MODULE currentLib = CONTAINING_RECORD(entry, LIBRARY_MODULE, LibraryListEntry);
+        PLIBRARY_MODULE libModule = CONTAINING_RECORD(entry, LIBRARY_MODULE, LibraryListEntry);
 
-        if (RtlEqualUnicodeString(&imageName, &currentLib->ImageName, TRUE))
+        if (RtlEqualUnicodeString(&imageName, &libModule->ImageName, TRUE))
         {
-            foundModule = currentLib;
+            *Library = libModule;
+            status = STATUS_SUCCESS;
             break;
         }
     }
 
-    *Library = foundModule;
-    status = foundModule ? STATUS_SUCCESS : STATUS_NOT_FOUND;
-
-Exit:
-    if (imageName.Buffer)
-    {
-        RtlFreeUnicodeString(&imageName);
-    }
+    ExFreePoolWithTag(imageName.Buffer, WDFLDR_TAG);
 
     DPRINT_TRACE_EXIT();
     return status;
