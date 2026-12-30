@@ -350,6 +350,7 @@ list(APPEND SOURCE
     RtlIpv6StringToAddressEx.c
     RtlNetworkAddress.c
     RtlRunOnce.c
+    DebugPrintState.c
     RtlCreateUserProcess.c
     RtlEncodePointer.c
     RtlProcessParameters.c

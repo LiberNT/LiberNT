@@ -72,6 +72,7 @@ list(APPEND SOURCE
     rtl/telemetry.c
     rtl/transaction.c
     rtl/userpfn.c
+    rtl/debugprint.c
     rtl/encodepointer.c
     rtl/processparams.c
     rtl/userstack.c

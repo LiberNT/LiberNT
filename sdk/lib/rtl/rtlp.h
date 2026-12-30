@@ -322,23 +322,23 @@ NTAPI
 RtlGetTickCount(VOID);
 #define NtGetTickCount RtlGetTickCount
 
-BOOLEAN
+/* debugprint.c */
+#define RTL_DEBUG_PRINT_UNFILTERED MAXULONG
+
+NTSTATUS
 NTAPI
-RtlpSetInDbgPrint(
-    VOID
+RtlpPrintDebugMessage(
+    _In_z_ PCCH Prefix,
+    _In_ ULONG ComponentId,
+    _In_ ULONG Level,
+    _In_z_ PCCH Format,
+    _In_ va_list Arguments,
+    _In_ BOOLEAN BreakOnControlC
 );
 
-VOID
-NTAPI
-RtlpClearInDbgPrint(
-    VOID
-);
-
 BOOLEAN
 NTAPI
-RtlpDebugPrintWanted(
-    _Out_ PNTSTATUS Status
-);
+RtlpDebugPrintWanted(VOID);
 
 NTSTATUS
 NTAPI
@@ -346,14 +346,6 @@ RtlpDebugPrint(
     _In_ PSTRING DebugString,
     _In_ ULONG ComponentId,
     _In_ ULONG Level
-);
-
-ULONG
-NTAPI
-DebugPrint(
-    IN PSTRING DebugString,
-    IN ULONG ComponentId,
-    IN ULONG Level
 );
 
 /* i386/except.S */

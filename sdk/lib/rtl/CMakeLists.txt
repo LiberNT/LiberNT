@@ -42,7 +42,7 @@ list(APPEND SOURCE
     utf8string.c
     rtlextras.c
     waitaddr.c
-    wine_debug.c
+    winetrace.c
     accessmask.c
     aceutil.c
     acl.c
@@ -62,7 +62,9 @@ list(APPEND SOURCE
     crc32.c
     criticalsection.c
     dbgbuffer.c
-    debug.c
+    activeframe.c
+    debugprint.c
+    debugservice.c
     runencode.c
     processenv.c
     error.c

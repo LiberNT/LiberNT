@@ -7,8 +7,6 @@
 
 #include "precomp.h"
 
-NTSTATUS NTAPI TpCheckTerminateWorker(HANDLE Thread);
-
 static HANDLE Reached;
 static HANDLE Continue;
 static HANDLE Worker;

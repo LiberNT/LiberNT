@@ -3889,6 +3889,9 @@ LdrpInit(PCONTEXT Context,
         /* Let other code know we're initializing */
         LdrpInLdrInit = TRUE;
 
+        Teb->InitialThread = TRUE;
+        Teb->RanProcessInit = TRUE;
+
         /* Protect with SEH */
         _SEH2_TRY
         {
