@@ -427,6 +427,7 @@ extern void func_RtlIpv6StringToAddressEx(void);
 extern void func_RtlIpv4StringToAddressEx(void);
 extern void func_RtlEthernetAddress(void);
 extern void func_RtlRunOnce(void);
+extern void func_RtlSecurityDescriptor(void);
 extern void func_RtlAcl(void);
 extern void func_RtlSid(void);
 extern void func_RtlImportTableHash(void);
@@ -881,6 +882,7 @@ const struct test winetest_testlist[] =
     { "RtlIpv4StringToAddressEx", func_RtlIpv4StringToAddressEx },
     { "RtlEthernetAddress", func_RtlEthernetAddress },
     { "RtlRunOnce", func_RtlRunOnce },
+    { "RtlSecurityDescriptor", func_RtlSecurityDescriptor },
     { "RtlAcl", func_RtlAcl },
     { "RtlSid", func_RtlSid },
     { "RtlImportTableHash", func_RtlImportTableHash },
