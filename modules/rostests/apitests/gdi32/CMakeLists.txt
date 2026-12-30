@@ -1,5 +1,5 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/subsystems/win/win32k ../gditools)
+include_directories(${LIBERNT_SOURCE_DIR}/subsystems/win/win32k ../gditools)
 
 list(APPEND SOURCE
     AddFontMemResourceEx.c
@@ -9,6 +9,7 @@ list(APPEND SOURCE
     BeginPath.c
     BrushOrgState.c
     CjkFaceNames.c
+    ClearTypeBlend.c
     ClearTypeStrikes.c
     CombineRgn.c
     CombineTransform.c
@@ -25,15 +26,18 @@ list(APPEND SOURCE
     CreatePen.c
     CreateRectRgn.c
     DPtoLP.c
+    DrawTextShortcut.c
     EngAcquireSemaphore.c
     EngCreateSemaphore.c
     EngReleaseSemaphore.c
     EnumFontFamilies.c
     FontFolder.c
     FontLinkBaseline.c
+    FontSmoothingType.c
     ExcludeClipRect.c
     ExtCreatePen.c
     ExtCreateRegion.c
+    ExtEscape.c
     ExtTextOut.c
     GdiBatch.c
     FrameRgn.c
@@ -66,6 +70,8 @@ list(APPEND SOURCE
     GetTextExtentExPoint.c
     GetTextFace.c
     GetTextMetrics.c
+    ItemizeOverride.c
+    ItemizeSpaces.c
     LongFamilyName.c
     LPtoDP.c
     MaskBlt.c
@@ -93,20 +99,29 @@ list(APPEND SOURCE
     SetPixel.c
     SetSysColors.c
     SetWindowExtEx.c
+    SoftHyphen.c
     SetWorldTransform.c
+    TextReadingOrder.c
+    LayoutTextAlign.c
     StretchBlt.c
     StretchDIBitsLimits.c
     StretchDIBitsRle.c
+    TextAdvance.c
+    TextOutRows.c
+    SymbolFont.c
     TextTransform.c
     TypoMetrics.c)
 
 list(APPEND PCH_SKIP_SOURCE
     ArabicJoining.c
+    FontFallback.c
+    FontFallbackModes.c
     FontLinkCjk.c
     ScriptGetFontTags.c
     ScriptGetLogicalWidths.c
     ScriptIsComplex.c
     ScriptShapeCache.c
+    ScriptStringTabs.c
     testlist.c)
 
 add_executable(gdi32_apitest

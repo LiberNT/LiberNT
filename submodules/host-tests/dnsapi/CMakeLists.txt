@@ -1,10 +1,10 @@
 # PROJECT:     LiberNT host-native tests
-# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
-# PURPOSE:     DNS client host tests
-# COPYRIGHT:   Copyright 2026 LiberNT
+# LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+# PURPOSE:     DNS API host tests
+# COPYRIGHT:   Copyright 2026 Michael Burch <me@michaelburch.net>
 
-find_package(Python3 QUIET COMPONENTS Interpreter)
-if(Python3_Interpreter_FOUND)
-    add_test(NAME dnsapi.address_name COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/address-name-test.py
-        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-endif()
+find_package(Threads REQUIRED)
+host_c_test(NAME dnsapi.local_name SOURCE local_name.c COMPONENT dnsapi DEFINES _POSIX_C_SOURCE=200809L)
+host_c_test(NAME dnsapi.local_host_name SOURCE local_host_name.c COMPONENT dnsapi DEFINES _POSIX_C_SOURCE=200809L)
+host_c_test(NAME dnsapi.resolver_servers SOURCE resolver_servers.c COMPONENT dnsapi
+    DEFINES _POSIX_C_SOURCE=200809L LIBS Threads::Threads)

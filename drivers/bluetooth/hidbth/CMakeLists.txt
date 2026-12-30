@@ -5,10 +5,10 @@
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 #
 
-include_directories(${REACTOS_SOURCE_DIR}/drivers/bluetooth/include)
+include_directories(${LIBERNT_SOURCE_DIR}/drivers/bluetooth/include)
 
 add_library(hidbth MODULE hidbth.c hidbth.h hidbth.rc)
 set_module_type(hidbth kernelmodedriver)
 add_importlibs(hidbth hidclass ntoskrnl hal)
-add_cd_file(TARGET hidbth DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET hidbth DESTINATION libernt/system32/drivers FOR all)
 add_driver_inf(hidbth hidbth.inf)

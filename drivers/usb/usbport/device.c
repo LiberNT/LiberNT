@@ -1373,7 +1373,7 @@ USBPORT_AbortTransfers(IN PDEVICE_OBJECT FdoDevice,
 
         if (!(PipeHandle->Flags & DEVICE_HANDLE_FLAG_ROOTHUB))
         {
-            PipeHandle->Endpoint->Flags |= ENDPOINT_FLAG_ABORTING;
+            InterlockedOr((PLONG)&PipeHandle->Endpoint->Flags, ENDPOINT_FLAG_ABORTING);
 
             USBPORT_AbortEndpoint(FdoDevice, PipeHandle->Endpoint, NULL);
             USBPORT_FlushMapTransfers(FdoDevice);
@@ -1418,7 +1418,7 @@ USBPORT_AbortTransfers(IN PDEVICE_OBJECT FdoDevice,
                 {
                     KeAcquireSpinLock(&PipeHandle->Endpoint->EndpointSpinLock, &OldIrql);
                     if (!USBPORT_EndpointHasAsyncState(PipeHandle->Endpoint, &FdoExtension->MiniPortInterface->Packet))
-                        PipeHandle->Endpoint->Flags |= ENDPOINT_FLAG_NUKE;
+                        InterlockedOr((PLONG)&PipeHandle->Endpoint->Flags, ENDPOINT_FLAG_NUKE);
                     KeReleaseSpinLock(&PipeHandle->Endpoint->EndpointSpinLock, OldIrql);
 
                     /* Retry without bypassing hardware retirement. */
@@ -2631,6 +2631,8 @@ USBPORT_HandleSelectInterface(IN PDEVICE_OBJECT FdoDevice,
                 PipeHandle += 1;
             }
         }
+
+        ExFreePoolWithTag(InterfaceHandle, USB_PORT_TAG);
     }
 
     iHandle = 0;
@@ -2650,9 +2652,6 @@ USBPORT_HandleSelectInterface(IN PDEVICE_OBJECT FdoDevice,
     }
     else
     {
-        if (InterfaceHandle)
-            ExFreePoolWithTag(InterfaceHandle, USB_PORT_TAG);
-
         Interface->InterfaceHandle = iHandle;
 
         InsertTailList(&ConfigurationHandle->InterfaceHandleList,

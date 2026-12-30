@@ -59,6 +59,8 @@
 #define E4_SET_CREATE       0x0040
 #define E4_SET_DEVICE       0x0080
 #define E4_SET_TYPE         0x0100
+#define E4_SET_ARCHIVE      0x0200
+#define E4_SET_NTATTR       0x0400
 
 typedef struct _E4_TIME
 {
@@ -82,6 +84,9 @@ typedef struct _E4_ATTR
     E4_TIME Modify;
     E4_TIME Change;
     E4_TIME Create;
+    bool ArchiveCleared;
+    bool HasNtAttrs;
+    uint32_t NtAttrs;
 } E4_ATTR;
 
 typedef struct _E4_STATFS

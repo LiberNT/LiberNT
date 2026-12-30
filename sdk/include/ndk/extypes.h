@@ -551,17 +551,6 @@ NTSTATUS
 #else
 
 //
-// Handle Enumeration Callback
-//
-struct _HANDLE_TABLE_ENTRY;
-typedef BOOLEAN
-(NTAPI *PEX_ENUM_HANDLE_CALLBACK)(
-    _In_ struct _HANDLE_TABLE_ENTRY *HandleTableEntry,
-    _In_ HANDLE Handle,
-    _In_ PVOID Context
-);
-
-//
 // Executive Work Queue Structures
 //
 typedef struct _EX_QUEUE_WORKER_INFO
@@ -674,6 +663,49 @@ typedef __ALIGNED(16) struct _EX_PUSH_LOCK_WAIT_BLOCK
 #endif
 } EX_PUSH_LOCK_WAIT_BLOCK, *PEX_PUSH_LOCK_WAIT_BLOCK;
 
+typedef union _EX_PUSH_LOCK_AUTO_EXPAND_STATE
+{
+    struct
+    {
+        ULONG Expanded:1;
+        ULONG Transitioning:1;
+        ULONG Pageable:1;
+    };
+    ULONG Value;
+} EX_PUSH_LOCK_AUTO_EXPAND_STATE, *PEX_PUSH_LOCK_AUTO_EXPAND_STATE;
+
+typedef struct _EX_PUSH_LOCK_AUTO_EXPAND
+{
+    EX_PUSH_LOCK LocalLock;
+    EX_PUSH_LOCK_AUTO_EXPAND_STATE State;
+    ULONG Stats;
+} EX_PUSH_LOCK_AUTO_EXPAND, *PEX_PUSH_LOCK_AUTO_EXPAND;
+
+//
+// Cache-Aware Push Lock
+//
+#define EX_CACHE_LINE_SIZE 128
+#define EX_PUSH_LOCK_FANNED_COUNT (PAGE_SIZE / EX_CACHE_LINE_SIZE)
+
+typedef struct _EX_PUSH_LOCK_CACHE_AWARE_LEGACY
+{
+    PEX_PUSH_LOCK Locks[EX_PUSH_LOCK_FANNED_COUNT];
+} EX_PUSH_LOCK_CACHE_AWARE_LEGACY, *PEX_PUSH_LOCK_CACHE_AWARE_LEGACY;
+
+typedef struct _EX_PUSH_LOCK_CACHE_AWARE_PADDED
+{
+    EX_PUSH_LOCK Lock;
+    union
+    {
+        UCHAR Pad[EX_CACHE_LINE_SIZE - sizeof(EX_PUSH_LOCK)];
+        struct
+        {
+            BOOLEAN Single;
+            PVOID ParentLock;
+        };
+    };
+} EX_PUSH_LOCK_CACHE_AWARE_PADDED, *PEX_PUSH_LOCK_CACHE_AWARE_PADDED;
+
 #if defined(_MSC_VER)
 #pragma warning(pop)
 #endif
@@ -761,38 +793,7 @@ typedef struct _HANDLE_TRACE_DEBUG_INFO
     HANDLE_TRACE_DB_ENTRY TraceDb[1];
 } HANDLE_TRACE_DEBUG_INFO, *PHANDLE_TRACE_DEBUG_INFO;
 
-typedef struct _HANDLE_TABLE_ENTRY_INFO
-{
-    ULONG AuditMask;
-} HANDLE_TABLE_ENTRY_INFO, *PHANDLE_TABLE_ENTRY_INFO;
-
-typedef struct _HANDLE_TABLE_ENTRY
-{
-    union
-    {
-#ifdef _WIN64
-        volatile LONGLONG VolatileLowValue;
-        LONGLONG LowValue;
-#endif
-        PVOID Object;
-        ULONG_PTR ObAttributes;
-        volatile PHANDLE_TABLE_ENTRY_INFO InfoTable;
-        ULONG_PTR Value;
-    };
-    union
-    {
-        ULONG_PTR HighValue;
-        struct _HANDLE_TABLE_ENTRY *NextFreeHandleEntry;
-        ULONG_PTR LeafHandleValue;
-        ULONG GrantedAccess;
-        struct
-        {
-            USHORT GrantedAccessIndex;
-            USHORT CreatorBackTraceIndex;
-        };
-        LONG NextFreeTableEntry;
-    };
-} HANDLE_TABLE_ENTRY, *PHANDLE_TABLE_ENTRY;
+#include <libernt/handletable.h>
 
 typedef struct DECLSPEC_ALIGN(128) _HANDLE_TABLE_FREE_LIST
 {
@@ -1680,6 +1681,10 @@ typedef struct _SYSTEM_BOOT_GRAPHICS_INFORMATION
 } SYSTEM_BOOT_GRAPHICS_INFORMATION, *PSYSTEM_BOOT_GRAPHICS_INFORMATION;
 
 #ifndef CODEINTEGRITY_OPTION_ENABLED
+#define CODEINTEGRITY_OPTION_ENABLED            0x01
+#define CODEINTEGRITY_OPTION_TESTSIGN           0x02
+#define CODEINTEGRITY_OPTION_DEBUGMODE_ENABLED  0x80
+
 typedef struct _SYSTEM_CODEINTEGRITY_INFORMATION
 {
     ULONG Length;

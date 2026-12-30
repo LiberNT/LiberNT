@@ -1378,6 +1378,86 @@ static void TestDesktopFolderBurst(void)
     }
 }
 
+static void TestDriveNotifications(LPCWSTR dir)
+{
+    CComPtr<IShellFolder> desktop, folder;
+    CComHeapPtr<ITEMIDLIST> pidl;
+    ok_hex(SHGetDesktopFolder(&desktop), S_OK);
+    ok_hex(SHParseDisplayName(dir, NULL, &pidl, 0, NULL), S_OK);
+    if (!desktop || !pidl)
+        return;
+    ok_hex(desktop->BindToObject(pidl, NULL, IID_PPV_ARG(IShellFolder, &folder)), S_OK);
+    if (!folder)
+        return;
+
+    CIconPositionsBrowser browser;
+    CComPtr<IShellView> view;
+    SFV_CREATE create = { sizeof(create), folder };
+    ok_hex(SHCreateShellFolderView(&create, &view), S_OK);
+    if (!view)
+        return;
+
+    FOLDERSETTINGS settings = { FVM_ICON, 0 };
+    RECT rect = { 0, 0, 400, 300 };
+    HWND window = NULL;
+    HRESULT hr = view->CreateViewWindow(NULL, &settings, &browser, &rect, &window);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    CComPtr<IFolderView> items;
+    ok_hex(view->QueryInterface(IID_PPV_ARG(IFolderView, &items)), S_OK);
+    WCHAR drive[] = L"Z:", root[] = L"Z:\\";
+    DWORD drives = GetLogicalDrives();
+    while (drive[0] >= L'D' && (drives & (1u << (drive[0] - L'A'))))
+        --drive[0];
+    if (!drives || drive[0] < L'D')
+        skip("No free drive letter\n");
+    else if (items)
+    {
+        int count = -1;
+        ok_hex(items->ItemCount(SVGIO_ALLVIEW, &count), S_OK);
+        ok_int(count, 0);
+        root[0] = drive[0];
+        BOOL added = DefineDosDeviceW(DDD_NO_BROADCAST_SYSTEM, drive, dir);
+        ok(added, "Mapping %ls failed, error %lu\n", drive, GetLastError());
+        if (added)
+        {
+            SHChangeNotify(SHCNE_DRIVEADD, SHCNF_PATHW | SHCNF_FLUSH, root, NULL);
+            ok_hex(items->ItemCount(SVGIO_ALLVIEW, &count), S_OK);
+            ok(count == 0, "Adding %ls put %d items in an empty folder view\n", root, count);
+
+            BOOL removed = DefineDosDeviceW(DDD_NO_BROADCAST_SYSTEM | DDD_REMOVE_DEFINITION | DDD_EXACT_MATCH_ON_REMOVE, drive, dir);
+            ok(removed, "Removing %ls failed, error %lu\n", drive, GetLastError());
+            if (removed)
+                SHChangeNotify(SHCNE_DRIVEREMOVED, SHCNF_PATHW | SHCNF_FLUSH, root, NULL);
+            ok_hex(items->ItemCount(SVGIO_ALLVIEW, &count), S_OK);
+            ok_int(count, 0);
+        }
+    }
+    view->DestroyViewWindow();
+}
+
+START_TEST(FolderViewDriveNotifications)
+{
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    WCHAR temp[MAX_PATH], dir[MAX_PATH];
+    DWORD length = GetTempPathW(_countof(temp), temp);
+    BOOL created = length && length < _countof(temp) && GetTempFileNameW(temp, L"drv", 0, dir) &&
+                   DeleteFileW(dir) && CreateDirectoryW(dir, NULL);
+    ok(created, "Creating the test folder failed, error %lu\n", GetLastError());
+    if (created)
+    {
+        TestDriveNotifications(dir);
+        ok(RemoveDirectoryW(dir), "Removing the test folder failed, error %lu\n", GetLastError());
+    }
+    CoUninitialize();
+}
+
 START_TEST(DesktopFolderNotifications)
 {
     HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);

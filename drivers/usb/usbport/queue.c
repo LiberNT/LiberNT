@@ -1247,7 +1247,7 @@ USBPORT_QueueTransferUrb(IN PURB Urb)
     Parameters = &Transfer->TransferParameters;
 
     Endpoint = Transfer->Endpoint;
-    Endpoint->Flags &= ~ENDPOINT_FLAG_QUEUENE_EMPTY;
+    InterlockedAnd((PLONG)&Endpoint->Flags, ~(LONG)ENDPOINT_FLAG_QUEUENE_EMPTY);
 
     Parameters->TransferBufferLength = Urb->UrbControlTransfer.TransferBufferLength;
     Parameters->TransferFlags = Urb->UrbControlTransfer.TransferFlags;
@@ -1509,7 +1509,7 @@ USBPORT_FlushController(IN PDEVICE_OBJECT FdoDevice)
             KilledTransfers += USBPORT_KillEndpointActiveTransfers(FdoDevice,
                                                                    Endpoint);
 
-            InterlockedDecrement(&Endpoint->LockCounter);
+            USBPORT_ReleaseEndpointLock(Endpoint);
         }
 
         if (!KilledTransfers)
@@ -1645,6 +1645,6 @@ USBPORT_AbortEndpoint(IN PDEVICE_OBJECT FdoDevice,
     USBPORT_FlushPendingTransfers(Endpoint);
     USBPORT_FlushCancelList(Endpoint);
 
-    InterlockedDecrement(&Endpoint->TimeoutPin);
+    USBPORT_ReleaseEndpointPin(Endpoint);
     KeLowerIrql(OldIrql);
 }

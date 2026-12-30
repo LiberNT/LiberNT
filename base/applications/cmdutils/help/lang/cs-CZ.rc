@@ -17,62 +17,50 @@ BEGIN
     IDS_USAGE "Poskytuje informace nápovědy pro příkazy LiberNT.\n\n\
 HELP [command]\n\n\
   command - Zobrazí nápovědu pro daný příkaz.\n"
-    IDS_HELP1 "Vypíše všechny dostupné příkazy (+ jejich popis)\n\n\
-  help command\n\
-  command /?     Pro více informací o konkrétním příkazu\n\n\
-?        Vypíše všechny dostupné příkazy (bez popisu).\n\
-ALIAS    Nastaví, odstraní nebo zobrazí aliasy.\n\
-ATTRIB   Zobrazí nebo změní atributy souboru.\n\
-BEEP     Zazní pípnutí z reproduktoru.\n\
-CALL     Zavolá jeden dávkový soubor z jiného.\n\
-CD       Zobrazí název pracovní složky, nebo ji změní.\n\
-CHCP     Zobrazí nebo nastaví aktivní číslo znakové stránky.\n\
-CHOICE   Počká na uživatele, až vybere jednu z několika možností.\n\
-CLS      Vyčistí obrazovku.\n\
-CMD      Spustí novou instanci interpreteru příkazového řádku LiberNT.\n\
-COLOR    Nastaví výchozí barvu popředí a pozadí konzole.\n\
-COPY     Zkopíruje jeden nebo více souborů na jiné místo.\n\
-DATE     Zobrazí nebo nastaví datum.\n\
-DELETE   Odstraní jeden nebo vícero souborů.\n\
-DIR      Zobrazí seznam souborů a podsložek v dané složce.\n\
-ECHO     Zobrazí zprávy, nebo vypne či zapne výpis z příkazu.\n\
-ERASE    Odstraní jeden nebo vícero souborů.\n\
-EXIT     Ukončí program CMD.EXE (interpreter příkazů).\n\
-FOR      Spustí určitý příkaz pro každý soubor v množině souborů.\n\
-FREE     (volné) místo na disku.\n\
-GOTO     Navede interpreter příkazového řádku LiberNT na označený řádek\n\
-         v dávkovém souboru.\n\
-HELP     Poskytuje informace nápovědy pro příkazy LiberNT.\n\
-HISTORY  Vypíše všechny příkazy, které byly použity\n\
-IF       Provede podmíněné vyhodnocení v dávkovém souboru.\n\
-LABEL    Vytvoří, změní nebo smaže název svazku disku.\n\
-MD       Vytvoří složku.\n\
-MKDIR    Vytvoří složku.\n\
-MKLINK   Vytvoří odkaz na objekt souborového systému.\n\
-MOVE     Přemístí jeden nebo více souborů z jedné složky do jiné.\n\
-PATH     Zobrazí nebo nastaví cestu ke spustitelným souborům.\n\
-PAUSE    Pozastaví provádění dávkového souboru a zobrazí zprávu.\n\
-POPD     Obnoví předchozí hodnotu pracovní složky uloženou příkazem\n\
-         PUSHD.\n\
-PROMPT   Změní prompt příkazového řádku.\n\
-PUSHD    Uloží pracovní složku a poté ji změní.\n\
-RD       Odstraní složku.\n\
-REM      Označí komentáře (poznámky) v dávkovém souboru.\n\
-REN      Přejmenuje jeden nebo více souborů.\n\
-RENAME   Přejmenuje jeden nebo více souborů.\n\
-REPLACE  Nahradí soubory.\n\
-RMDIR    Odstraní složku.\n\
-SCREEN   Přemístí kurzor a volitelně vypíše text.\n\
-SET      Zobrazí, nastaví nebo odstraní proměnné prostředí LiberNT.\n\
-SHIFT    Posune pozici nahraditelných parametrů v dávkovém souboru.\n"
-    IDS_HELP2 "START    Spustí nové okno pro provedení určitého programu nebo příkazu.\n\
-         Spustí příkaz.\n\
-TIME     Zobrazí nebo nastaví systémový čas.\n\
-TIMER    Umožňuje použití až deseti měřičů času.\n\
-TITLE    Nastaví titulek okna pro sezení CMD.EXE.\n\
-TYPE     Zobrazí obsah textového souboru.\n\
-VER      Zobrazí verzi LiberNT.\n\
-VERIFY   Určí LiberNT jestli má ověřit, že vaše soubory byly zapsány\n\
-         na disk správně.\n\
-VOL      Zobrazí název a sériové číslo svazku disku.\n"
+    IDS_ASSOC "Manage file name associations."
+    IDS_ATTRIB "Zobrazí nebo změní atributy souboru."
+    IDS_CALL "Zavolá jeden dávkový soubor z jiného."
+    IDS_CD "Zobrazí název pracovní složky, nebo ji změní."
+    IDS_CHCP "Zobrazí nebo nastaví aktivní číslo znakové stránky."
+    IDS_CHDIR "Zobrazí název pracovní složky, nebo ji změní."
+    IDS_CHOICE "Počká na uživatele, až vybere jednu z několika možností."
+    IDS_CLS "Vyčistí obrazovku."
+    IDS_CMD "Spustí novou instanci interpreteru příkazového řádku LiberNT."
+    IDS_COLOR "Nastaví výchozí barvu popředí a pozadí konzole."
+    IDS_COPY "Zkopíruje jeden nebo více souborů na jiné místo."
+    IDS_DATE "Zobrazí nebo nastaví datum."
+    IDS_DEL "Odstraní jeden nebo vícero souborů."
+    IDS_DIR "Zobrazí seznam souborů a podsložek v dané složce."
+    IDS_ECHO "Zobrazí zprávy, nebo vypne či zapne výpis z příkazu."
+    IDS_ERASE "Odstraní jeden nebo vícero souborů."
+    IDS_EXIT "Ukončí program CMD.EXE (interpreter příkazů)."
+    IDS_FOR "Spustí určitý příkaz pro každý soubor v množině souborů."
+    IDS_GOTO "Navede interpreter příkazového řádku LiberNT na označený řádek v dávkovém souboru."
+    IDS_HELP "Poskytuje informace nápovědy pro příkazy LiberNT."
+    IDS_IF "Provede podmíněné vyhodnocení v dávkovém souboru."
+    IDS_LABEL "Vytvoří, změní nebo smaže název svazku disku."
+    IDS_MD "Vytvoří složku."
+    IDS_MKDIR "Vytvoří složku."
+    IDS_MKLINK "Vytvoří odkaz na objekt souborového systému."
+    IDS_MOVE "Přemístí jeden nebo více souborů z jedné složky do jiné."
+    IDS_PATH "Zobrazí nebo nastaví cestu ke spustitelným souborům."
+    IDS_PAUSE "Pozastaví provádění dávkového souboru a zobrazí zprávu."
+    IDS_POPD "Obnoví předchozí hodnotu pracovní složky uloženou příkazem PUSHD."
+    IDS_PROMPT "Změní prompt příkazového řádku."
+    IDS_PUSHD "Uloží pracovní složku a poté ji změní."
+    IDS_RD "Odstraní složku."
+    IDS_REM "Označí komentáře (poznámky) v dávkovém souboru."
+    IDS_REN "Přejmenuje jeden nebo více souborů."
+    IDS_RENAME "Přejmenuje jeden nebo více souborů."
+    IDS_REPLACE "Nahradí soubory."
+    IDS_RMDIR "Odstraní složku."
+    IDS_SET "Zobrazí, nastaví nebo odstraní proměnné prostředí LiberNT."
+    IDS_SHIFT "Posune pozici nahraditelných parametrů v dávkovém souboru."
+    IDS_START "Spustí nové okno pro provedení určitého programu nebo příkazu. Spustí příkaz."
+    IDS_TIME "Zobrazí nebo nastaví systémový čas."
+    IDS_TITLE "Nastaví titulek okna pro sezení CMD.EXE."
+    IDS_TYPE "Zobrazí obsah textového souboru."
+    IDS_VER "Zobrazí verzi LiberNT."
+    IDS_VERIFY "Určí LiberNT jestli má ověřit, že vaše soubory byly zapsány na disk správně."
+    IDS_VOL "Zobrazí název a sériové číslo svazku disku."
 END

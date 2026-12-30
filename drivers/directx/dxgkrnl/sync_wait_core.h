@@ -112,6 +112,12 @@ DxgkSyncWaitCoreCancelObject(
     _In_ NTSTATUS Status);
 
 VOID
+DxgkSyncWaitCoreCancelAdmitted(
+    _Inout_ PDXGK_SYNC_WAIT_CORE_REGISTRY Registry,
+    _In_ PDXGK_SYNC_WAIT_CORE_ADMISSION AdmissionRoutine,
+    _In_ NTSTATUS Status);
+
+VOID
 DxgkSyncWaitCoreCancelAll(
     _Inout_ PDXGK_SYNC_WAIT_CORE_REGISTRY Registry,
     _In_ NTSTATUS Status,

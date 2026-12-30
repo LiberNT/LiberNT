@@ -31,6 +31,7 @@ typedef struct _GPU
     ID3D11Device *Device;
     ID3D11DeviceContext *Context;
     IMFDXGIDeviceManager *Manager;
+    BOOL HasVideoDevice;
 } GPU;
 
 typedef struct _PICTURE
@@ -43,6 +44,7 @@ typedef struct _PICTURE
 static BOOL CreateGpu(GPU *Gpu)
 {
     ID3D10Multithread *Multithread;
+    ID3D11VideoDevice *Video;
     UINT Token;
     HRESULT Hr;
 
@@ -59,6 +61,10 @@ static BOOL CreateGpu(GPU *Gpu)
         ID3D10Multithread_SetMultithreadProtected(Multithread, TRUE);
         ID3D10Multithread_Release(Multithread);
     }
+    Hr = ID3D11Device_QueryInterface(Gpu->Device, &IID_ID3D11VideoDevice, (void **)&Video);
+    ok(Hr == S_OK || Hr == E_NOINTERFACE, "ID3D11VideoDevice: %#lx\n", Hr);
+    Gpu->HasVideoDevice = SUCCEEDED(Hr);
+    if (Gpu->HasVideoDevice) ID3D11VideoDevice_Release(Video);
     Hr = MFCreateDXGIDeviceManager(&Token, &Gpu->Manager);
     ok(Hr == S_OK, "MFCreateDXGIDeviceManager: %#lx\n", Hr);
     if (FAILED(Hr)) return FALSE;
@@ -90,9 +96,10 @@ static IMFMediaType *CreateType(const GUID *Format)
 static IMFTransform *CreateDecoder(GPU *Gpu, const char *Name, const CLSID *Clsid, const GUID *Format, UINT Asked)
 {
     IMFTransform *Transform = NULL;
+    MFT_OUTPUT_STREAM_INFO Info;
     IMFAttributes *Attributes;
     IMFMediaType *Type;
-    HRESULT Hr;
+    HRESULT Hr, ManagerHr;
 
     Hr = CoCreateInstance(Clsid, NULL, CLSCTX_INPROC_SERVER, &IID_IMFTransform, (void **)&Transform);
     if (FAILED(Hr))
@@ -111,8 +118,9 @@ static IMFTransform *CreateDecoder(GPU *Gpu, const char *Name, const CLSID *Clsi
             IMFAttributes_Release(Attributes);
         }
     }
-    Hr = IMFTransform_ProcessMessage(Transform, MFT_MESSAGE_SET_D3D_MANAGER, (ULONG_PTR)Gpu->Manager);
-    ok(Hr == S_OK, "%s: MFT_MESSAGE_SET_D3D_MANAGER: %#lx\n", Name, Hr);
+    ManagerHr = IMFTransform_ProcessMessage(Transform, MFT_MESSAGE_SET_D3D_MANAGER, (ULONG_PTR)Gpu->Manager);
+    ok(ManagerHr == (Gpu->HasVideoDevice ? S_OK : E_NOINTERFACE),
+       "%s: MFT_MESSAGE_SET_D3D_MANAGER: %#lx, video device %d\n", Name, ManagerHr, Gpu->HasVideoDevice);
     Type = CreateType(Format);
     Hr = IMFTransform_SetInputType(Transform, 0, Type, 0);
     ok(Hr == S_OK, "%s: SetInputType: %#lx\n", Name, Hr);
@@ -121,6 +129,18 @@ static IMFTransform *CreateDecoder(GPU *Gpu, const char *Name, const CLSID *Clsi
     Hr = IMFTransform_SetOutputType(Transform, 0, Type, 0);
     ok(Hr == S_OK, "%s: SetOutputType: %#lx\n", Name, Hr);
     IMFMediaType_Release(Type);
+    Hr = IMFTransform_GetOutputStreamInfo(Transform, 0, &Info);
+    ok(Hr == S_OK, "%s: GetOutputStreamInfo: %#lx\n", Name, Hr);
+    if (SUCCEEDED(Hr))
+        ok(!!(Info.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES) == Gpu->HasVideoDevice,
+           "%s: output flags %#lx, video device %d\n", Name, Info.dwFlags, Gpu->HasVideoDevice);
+    if (FAILED(ManagerHr))
+    {
+        if (!Gpu->HasVideoDevice && ManagerHr == E_NOINTERFACE)
+            skip("%s: no ID3D11VideoDevice for the surface checks\n", Name);
+        IMFTransform_Release(Transform);
+        return NULL;
+    }
     IMFTransform_ProcessMessage(Transform, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
     IMFTransform_ProcessMessage(Transform, MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
     return Transform;

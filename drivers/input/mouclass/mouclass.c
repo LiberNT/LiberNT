@@ -445,24 +445,24 @@ ReadRegistryEntries(
 
 	RtlZeroMemory(Parameters, sizeof(Parameters));
 
-	Parameters[0].Flags = RTL_QUERY_REGISTRY_DIRECT;
+	Parameters[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
 	Parameters[0].Name = L"ConnectMultiplePorts";
 	Parameters[0].EntryContext = &DriverExtension->ConnectMultiplePorts;
-	Parameters[0].DefaultType = REG_DWORD;
+	Parameters[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
 	Parameters[0].DefaultData = &DefaultConnectMultiplePorts;
 	Parameters[0].DefaultLength = sizeof(ULONG);
 
-	Parameters[1].Flags = RTL_QUERY_REGISTRY_DIRECT;
+	Parameters[1].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
 	Parameters[1].Name = L"MouseDataQueueSize";
 	Parameters[1].EntryContext = &DriverExtension->DataQueueSize;
-	Parameters[1].DefaultType = REG_DWORD;
+	Parameters[1].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
 	Parameters[1].DefaultData = &DefaultDataQueueSize;
 	Parameters[1].DefaultLength = sizeof(ULONG);
 
-	Parameters[2].Flags = RTL_QUERY_REGISTRY_DIRECT;
+	Parameters[2].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
 	Parameters[2].Name = L"PointerDeviceBaseName";
 	Parameters[2].EntryContext = &DriverExtension->DeviceBaseName;
-	Parameters[2].DefaultType = REG_SZ;
+	Parameters[2].DefaultType = (REG_SZ << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_SZ;
 	Parameters[2].DefaultData = (PVOID)DefaultDeviceBaseName;
 	Parameters[2].DefaultLength = 0;
 
@@ -486,9 +486,10 @@ ReadRegistryEntries(
 			DriverExtension->DataQueueSize = DefaultDataQueueSize;
 		}
 	}
-	else if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
+	else if (Status == STATUS_OBJECT_NAME_NOT_FOUND || Status == STATUS_OBJECT_TYPE_MISMATCH)
 	{
 		/* Registry path doesn't exist. Set defaults */
+		RtlFreeUnicodeString(&DriverExtension->DeviceBaseName);
 		DriverExtension->ConnectMultiplePorts = DefaultConnectMultiplePorts;
 		DriverExtension->DataQueueSize = DefaultDataQueueSize;
 		if (RtlCreateUnicodeString(&DriverExtension->DeviceBaseName, DefaultDeviceBaseName))
@@ -765,23 +766,17 @@ ConnectPortDriver(
 	else
 		IoStatus.Status = Status;
 
-	if (NT_SUCCESS(IoStatus.Status))
-	{
-		ObReferenceObject(PortDO);
-		ExInterlockedInsertTailList(
-			&((PCLASS_DEVICE_EXTENSION)ClassDO->DeviceExtension)->ListHead,
-			&((PPORT_DEVICE_EXTENSION)PortDO->DeviceExtension)->ListEntry,
-			&((PCLASS_DEVICE_EXTENSION)ClassDO->DeviceExtension)->ListSpinLock);
-		if (ClassDO->StackSize <= PortDO->StackSize)
-		{
-			/* Increase the stack size, in case we have to
-			 * forward some IRPs to the port device object
-			 */
-			ClassDO->StackSize = PortDO->StackSize + 1;
-		}
-	}
+	if (!NT_SUCCESS(IoStatus.Status))
+		WARN_(CLASS_NAME, "The port refused the connection with status 0x%08lx\n", IoStatus.Status);
+	ObReferenceObject(PortDO);
+	ExInterlockedInsertTailList(
+		&((PCLASS_DEVICE_EXTENSION)ClassDO->DeviceExtension)->ListHead,
+		&((PPORT_DEVICE_EXTENSION)PortDO->DeviceExtension)->ListEntry,
+		&((PCLASS_DEVICE_EXTENSION)ClassDO->DeviceExtension)->ListSpinLock);
+	if (ClassDO->StackSize <= PortDO->StackSize)
+		ClassDO->StackSize = PortDO->StackSize + 1;
 
-	return IoStatus.Status;
+	return STATUS_SUCCESS;
 }
 
 /* Destroy the Port DO */
@@ -799,7 +794,6 @@ DestroyPortDriver(
 	DeviceExtension = (PPORT_DEVICE_EXTENSION)PortDO->DeviceExtension;
 	DriverExtension = IoGetDriverObjectExtension(PortDO->DriverObject, PortDO->DriverObject);
 
-	/* It is on the list only once ConnectPortDriver has succeeded */
 	if (DeviceExtension->ListEntry.Flink)
 	{
 		ClassDeviceExtension = DeviceExtension->ClassDO->DeviceExtension;
@@ -1052,7 +1046,7 @@ ClassCancelWaitWake(
 		/* The request is not here yet, and is turned back when it comes, or it has ended already */
 		WakeState = InterlockedCompareExchange(&DeviceExtension->WakeState, CLASS_WAKE_CANCELLING, CLASS_WAKE_ARMED);
 		if (WakeState != CLASS_WAKE_SENT)
-			return WakeState == CLASS_WAKE_ARMED;
+			return WakeState != CLASS_WAKE_IDLE;
 	} while (InterlockedCompareExchange(&DeviceExtension->WakeState, CLASS_WAKE_STOPPING, CLASS_WAKE_SENT) != CLASS_WAKE_SENT);
 
 	IoCancelIrp(DeviceExtension->WakeIrp);

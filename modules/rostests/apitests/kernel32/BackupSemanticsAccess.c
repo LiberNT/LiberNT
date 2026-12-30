@@ -44,6 +44,65 @@ OpenError(PCWSTR Path, DWORD Access, DWORD Flags, HANDLE *Handle)
     return *Handle == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
 }
 
+static DWORD
+CreateDirectoryError(PCWSTR Path)
+{
+    return CreateDirectoryW(Path, NULL) ? ERROR_SUCCESS : GetLastError();
+}
+
+static DWORD
+CreateFileError(PCWSTR Path, DWORD Flags)
+{
+    HANDLE File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_NEW, Flags, NULL);
+
+    if (File == INVALID_HANDLE_VALUE)
+        return GetLastError();
+    CloseHandle(File);
+    return ERROR_SUCCESS;
+}
+
+static VOID
+TestNewEntries(PCWSTR Parent)
+{
+    WCHAR Dir[MAX_PATH], SubDir[MAX_PATH], File[MAX_PATH];
+    DWORD Error;
+
+    GetTempFileNameW(Parent, L"bkd", 0, Dir);
+    DeleteFileW(Dir);
+    StringCchPrintfW(SubDir, ARRAYSIZE(SubDir), L"%s\\dir", Dir);
+    StringCchPrintfW(File, ARRAYSIZE(File), L"%s\\file", Dir);
+    ok(CreateDirectoryW(Dir, NULL), "got %lu\n", GetLastError());
+    ok(SetDacl(Dir, L"D:P(D;;FA;;;WD)"), "got %lu\n", GetLastError());
+
+    EnableRestorePrivilege(FALSE);
+    Error = CreateDirectoryError(SubDir);
+    ok(Error == ERROR_ACCESS_DENIED, "folder without the privilege: got %lu\n", Error);
+    Error = CreateFileError(File, FILE_FLAG_BACKUP_SEMANTICS);
+    ok(Error == ERROR_ACCESS_DENIED, "file without the privilege: got %lu\n", Error);
+
+    if (!EnableRestorePrivilege(TRUE))
+    {
+        skip("SeRestorePrivilege is not held (not elevated)\n");
+    }
+    else
+    {
+        Error = CreateFileError(File, 0);
+        ok(Error == ERROR_ACCESS_DENIED, "file without backup semantics: got %lu\n", Error);
+        Error = CreateFileError(File, FILE_FLAG_BACKUP_SEMANTICS);
+        ok(Error == ERROR_SUCCESS, "file with backup semantics: got %lu\n", Error);
+        Error = CreateDirectoryError(SubDir);
+        ok(Error == ERROR_SUCCESS, "folder with the privilege: got %lu\n", Error);
+        EnableRestorePrivilege(FALSE);
+    }
+
+    ok(SetDacl(Dir, L"D:(A;OICI;FA;;;WD)"), "got %lu\n", GetLastError());
+    SetDacl(SubDir, L"D:(A;OICI;FA;;;WD)");
+    SetDacl(File, L"D:(A;;FA;;;WD)");
+    RemoveDirectoryW(SubDir);
+    DeleteFileW(File);
+    ok(RemoveDirectoryW(Dir), "got %lu\n", GetLastError());
+}
+
 START_TEST(BackupSemanticsAccess)
 {
     WCHAR Dir[MAX_PATH], Path[MAX_PATH];
@@ -108,4 +167,6 @@ START_TEST(BackupSemanticsAccess)
 
     SetDacl(Path, L"D:P(A;;FA;;;WD)");
     ok(DeleteFileW(Path), "delete failed: %lu\n", GetLastError());
+
+    TestNewEntries(Dir);
 }

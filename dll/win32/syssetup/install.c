@@ -330,56 +330,31 @@ VOID
 InstallStartMenuItems(
     _In_ PITEMSDATA pItemsData)
 {
-    HINF hShortcutsInf1 = INVALID_HANDLE_VALUE;
-    HINF hShortcutsInf2 = INVALID_HANDLE_VALUE;
+    HINF hShortcutsInf = INVALID_HANDLE_VALUE;
     LONG Steps = 0;
     DWORD LastError = 0;
     REGISTRATIONNOTIFY Notify;
 
     ZeroMemory(&Notify, sizeof(Notify));
 
-    hShortcutsInf1 = SetupOpenInfFileW(L"shortcuts.inf",
-                                      NULL,
-                                      INF_STYLE_WIN4,
-                                      NULL);
-    if (hShortcutsInf1 == INVALID_HANDLE_VALUE)
+    hShortcutsInf = SetupOpenInfFileW(L"shortcuts.inf",
+                                     NULL,
+                                     INF_STYLE_WIN4,
+                                     NULL);
+    if (hShortcutsInf == INVALID_HANDLE_VALUE)
     {
         DPRINT1("Failed to open shortcuts.inf");
         return;
     }
 
-    hShortcutsInf2 = SetupOpenInfFileW(L"rosapps_shortcuts.inf",
-                                       NULL,
-                                       INF_STYLE_WIN4,
-                                       NULL);
-
-    Steps = CountShortcuts(hShortcutsInf1, L"ShortcutFolders");
-    if (hShortcutsInf2 != INVALID_HANDLE_VALUE)
-        Steps += CountShortcuts(hShortcutsInf2, L"ShortcutFolders");
+    Steps = CountShortcuts(hShortcutsInf, L"ShortcutFolders");
 
     SendMessage(pItemsData->hwndDlg, PM_ITEM_START, 1, (LPARAM)Steps);
 
-    if (!CreateShortcuts(pItemsData, &Notify, hShortcutsInf1, L"ShortcutFolders"))
-    {
+    if (!CreateShortcuts(pItemsData, &Notify, hShortcutsInf, L"ShortcutFolders"))
         DPRINT1("CreateShortcuts() failed");
-        goto done;
-    }
 
-    if (hShortcutsInf2 != INVALID_HANDLE_VALUE)
-    {
-        if (!CreateShortcuts(pItemsData, &Notify, hShortcutsInf2, L"ShortcutFolders"))
-        {
-            DPRINT1("CreateShortcuts(rosapps) failed");
-            goto done;
-        }
-    }
-
-done:
-    if (hShortcutsInf2 != INVALID_HANDLE_VALUE)
-        SetupCloseInfFile(hShortcutsInf2);
-
-    if (hShortcutsInf1 != INVALID_HANDLE_VALUE)
-        SetupCloseInfFile(hShortcutsInf1);
+    SetupCloseInfFile(hShortcutsInf);
 
     SendMessage(pItemsData->hwndDlg, PM_ITEM_END, 1, LastError);
 }
@@ -1618,7 +1593,7 @@ error:
     if (!pSetupEnablePrivilege(SE_SHUTDOWN_NAME, TRUE))
         DPRINT1("pSetupEnablePrivilege(SE_SHUTDOWN_NAME) failed (Error %lu)\n", GetLastError());
     ExitWindowsEx(EWX_REBOOT, 0);
-    return 0;
+    return ERROR_INSTALL_FAILURE;
 }
 
 

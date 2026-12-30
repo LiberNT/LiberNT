@@ -4267,6 +4267,8 @@ static void test_CryptQueryObject(void)
     ok( ctx == NULL, "got %p\n", ctx );
 }
 
+void TestRegistryControl(const BYTE *Encoded, DWORD Length);
+
 START_TEST(store)
 {
     /* various combinations of CertOpenStore */
@@ -4274,6 +4276,7 @@ START_TEST(store)
     testCollectionStore();
     testStoresInCollection();
 
+    TestRegistryControl(signedBigCert, sizeof(signedBigCert));
     testRegStore();
     testRegStoreSavedCerts();
 

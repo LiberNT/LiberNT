@@ -39,11 +39,13 @@
 #include "sddl.h"
 
 #include "kernelbase.h"
+#include "nls_display.h"
 #include "wine/debug.h"
 #include "wine/exception.h"
 #include "wine/list.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "../../advapi32/reg/reg.h"
+#include <regview.h>
 #endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(reg);
@@ -51,7 +53,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(reg);
 #define HKEY_SPECIAL_ROOT_FIRST   HKEY_CLASSES_ROOT
 #define HKEY_SPECIAL_ROOT_LAST    HKEY_DYN_DATA
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Native registry paths pass through the case-sensitive object namespace. */
 #define REG_KEY_ATTRIBUTES OBJ_CASE_INSENSITIVE
 #else
@@ -160,32 +162,50 @@ static BOOL is_classes_wow6432node( HKEY key )
     return ret;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL is_redirected_classes_subkey( const UNICODE_STRING *name )
 {
-    static const WCHAR * const redirected[] =
-        { L"CLSID", L"DirectShow", L"Interface", L"Media Type", L"MediaFoundation" };
-    DWORD i, len = 0, total = name->Length / sizeof(WCHAR);
-
-    while (len < total && name->Buffer[len] != '\\') len++;
-    for (i = 0; i < ARRAY_SIZE(redirected); i++)
-    {
-        if (wcslen( redirected[i] ) == len && !wcsnicmp( name->Buffer, redirected[i], len )) return TRUE;
-    }
-    return FALSE;
+    return RegViewIsRedirectedClass( name );
 }
 #endif
 
 /* Open the Wow6432Node subkey of the specified key */
+#ifdef __LIBERNT__
+static HANDLE open_wow6432node( HANDLE key, const UNICODE_STRING *name, BOOL create )
+#else
 static HANDLE open_wow6432node( HANDLE key )
+#endif
 {
+#ifdef __LIBERNT__
+    char buffer[sizeof(KEY_NAME_INFORMATION) + 512 * sizeof(WCHAR)];
+    KEY_NAME_INFORMATION *info = (KEY_NAME_INFORMATION *)buffer;
+    UNICODE_STRING key_name;
+    ULONG len;
+#endif
     UNICODE_STRING nameW = RTL_CONSTANT_STRING( L"Wow6432Node" );
     OBJECT_ATTRIBUTES attr;
     HANDLE ret;
 
     InitializeObjectAttributes( &attr, &nameW, REG_KEY_ATTRIBUTES, key, NULL );
+#ifdef __LIBERNT__
+    if (NtOpenKeyEx( &ret, MAXIMUM_ALLOWED | KEY_WOW64_64KEY, &attr, 0 )) ret = 0;
+    if (!ret && !create) return key;
+    if (!NtQueryKey( key, KeyNameInformation, info, sizeof(buffer), &len ))
+    {
+        key_name.Buffer = info->Name;
+        key_name.Length = key_name.MaximumLength = info->NameLength;
+        if (RegViewEntersNode( &key_name, name ))
+        {
+            if (ret || !NtCreateKey( &ret, MAXIMUM_ALLOWED | KEY_WOW64_64KEY, &attr, 0, NULL, 0, NULL )) return ret;
+            return key;
+        }
+    }
+    if (ret) NtClose( ret );
+    return key;
+#else
     if (NtOpenKeyEx( &ret, MAXIMUM_ALLOWED | KEY_WOW64_64KEY, &attr, 0 )) return key;
     return ret;
+#endif
 }
 
 /* Open HKCR, which should already exist because it's used when we're in its Wow6432Node child */
@@ -205,7 +225,7 @@ static HKEY get_perflib_key( HANDLE key )
 {
     static const WCHAR performance_text[] =
             L"\\Registry\\Machine\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Perflib\\009";
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     static const WCHAR performance_nlstext[] =
             L"\\Registry\\Machine\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Perflib\\CurrentLanguage";
     char buffer[256];
@@ -221,7 +241,7 @@ static HKEY get_perflib_key( HANDLE key )
             NtClose( key );
             return HKEY_PERFORMANCE_TEXT;
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!wcsicmp( info->Name.Buffer, performance_nlstext ))
         {
             NtClose( key );
@@ -235,7 +255,7 @@ static HKEY get_perflib_key( HANDLE key )
 
 static NTSTATUS open_key( HKEY *retkey, HKEY root, UNICODE_STRING *name, DWORD options, ACCESS_MASK access, BOOL create );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static NTSTATUS open_subkey( HKEY *subkey, HKEY root, UNICODE_STRING *name, DWORD options, ACCESS_MASK access, BOOL create )
 #else
 static NTSTATUS open_subkey( HKEY *subkey, HKEY root, UNICODE_STRING *name, DWORD options, ACCESS_MASK access )
@@ -254,14 +274,14 @@ static NTSTATUS open_subkey( HKEY *subkey, HKEY root, UNICODE_STRING *name, DWOR
 
     str.Buffer = name->Buffer;
     str.Length = i * sizeof(WCHAR);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     str.MaximumLength = str.Length;
 #endif
 
     if (i < len)
         options &= ~REG_OPTION_OPEN_LINK;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (create)
     {
         DWORD next = i;
@@ -295,7 +315,11 @@ static NTSTATUS open_subkey( HKEY *subkey, HKEY root, UNICODE_STRING *name, DWOR
 
         if (is_wow64_key && !is_wow6432node( name ))
         {
+#ifdef __LIBERNT__
+            HKEY wow6432node = open_wow6432node( *subkey, name, create );
+#else
             HKEY wow6432node = open_wow6432node( *subkey );
+#endif
             if (wow6432node != *subkey)
             {
                 NtClose( *subkey );
@@ -306,6 +330,26 @@ static NTSTATUS open_subkey( HKEY *subkey, HKEY root, UNICODE_STRING *name, DWOR
 
     return status;
 }
+
+#ifdef __LIBERNT__
+static BOOL is_same_key( HANDLE key1, HANDLE key2 )
+{
+    char buffer1[sizeof(KEY_NAME_INFORMATION) + 512 * sizeof(WCHAR)];
+    char buffer2[sizeof(KEY_NAME_INFORMATION) + 512 * sizeof(WCHAR)];
+    KEY_NAME_INFORMATION *info1 = (KEY_NAME_INFORMATION *)buffer1;
+    KEY_NAME_INFORMATION *info2 = (KEY_NAME_INFORMATION *)buffer2;
+    UNICODE_STRING name1, name2;
+    ULONG len;
+
+    if (NtQueryKey( key1, KeyNameInformation, info1, sizeof(buffer1), &len )) return FALSE;
+    if (NtQueryKey( key2, KeyNameInformation, info2, sizeof(buffer2), &len )) return FALSE;
+    name1.Buffer = info1->Name;
+    name1.Length = name1.MaximumLength = info1->NameLength;
+    name2.Buffer = info2->Name;
+    name2.Length = name2.MaximumLength = info2->NameLength;
+    return RtlEqualUnicodeString( &name1, &name2, TRUE );
+}
+#endif
 
 static NTSTATUS open_wow6432node_parent( HKEY *retkey, HKEY root, DWORD options, ACCESS_MASK access )
 {
@@ -342,7 +386,7 @@ static NTSTATUS open_wow6432node_parent( HKEY *retkey, HKEY root, DWORD options,
     /* Obtain the parent Wow6432Node if it exists */
     while (!status && name.Length)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         status = open_subkey( retkey, root, &name, options & ~REG_OPTION_OPEN_LINK, access, FALSE );
 #else
         status = open_subkey( retkey, root, &name, options & ~REG_OPTION_OPEN_LINK, access );
@@ -384,18 +428,38 @@ static NTSTATUS open_key( HKEY *retkey, HKEY root, UNICODE_STRING *name, DWORD o
     if (root && (access & KEY_WOW64_32KEY) && !is_wow6432node( name ))
     {
         status = open_wow6432node_parent( &subkey_root, root, options, access );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (status)
         {
             subkey_root = root;
             status = STATUS_SUCCESS;
         }
+        else if (subkey_root != root && is_same_key( subkey_root, root ))
+        {
+            NtClose( subkey_root );
+            subkey_root = root;
+        }
+
+        if (!status)
+        {
+            HKEY wow6432node = open_wow6432node( subkey_root, name, create );
+            if (wow6432node != subkey_root)
+            {
+                if (subkey_root != root) NtClose( subkey_root );
+                subkey_root = wow6432node;
+            }
+        }
 #endif
     }
     else if (root && is_wow64 && !(access & KEY_WOW64_64KEY) && !is_wow6432node( name ))
     {
+#ifdef __LIBERNT__
+        subkey_root = open_wow6432node( root, name, create );
+        if (!is_classes_wow6432node( subkey_root ) && subkey_root != root && !is_redirected_classes_subkey( name ))
+#else
         subkey_root = open_wow6432node( root );
         if (!is_classes_wow6432node( subkey_root ) && subkey_root != root)
+#endif
         {
             NtClose( subkey_root );
             subkey_root = root;
@@ -405,7 +469,7 @@ static NTSTATUS open_key( HKEY *retkey, HKEY root, UNICODE_STRING *name, DWORD o
     while (!status && (name->Length || !subkey))
     {
         was_wow6432node = is_wow6432node( name );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (subkey && is_win64 && (access & KEY_WOW64_32KEY) && name->Length &&
             !is_wow6432node( name ) && !is_redirected_classes_subkey( name ) &&
             is_classes_wow6432node( subkey_root ))
@@ -458,7 +522,7 @@ static NTSTATUS create_subkey( HKEY *subkey, HKEY root, UNICODE_STRING *name, DW
 
     str.Buffer = name->Buffer;
     str.Length = i * sizeof(WCHAR);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     str.MaximumLength = str.Length;
 #endif
 
@@ -467,7 +531,7 @@ static NTSTATUS create_subkey( HKEY *subkey, HKEY root, UNICODE_STRING *name, DW
 
     next = i;
     while (next < len && buffer[next] == '\\') next++;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (next < len) access_64 = KEY_CREATE_SUB_KEY | (access_64 & KEY_WOW64_RES);
 #endif
     status = create_key( subkey, root, str, options, access_64, class,
@@ -508,7 +572,7 @@ static NTSTATUS create_key( HKEY *retkey, HKEY root, UNICODE_STRING name, ULONG 
 
         if (!status || status != STATUS_OBJECT_NAME_NOT_FOUND)
             return status;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {
             /* A single name the kernel cannot create, a link whose target has no parent, cannot be made a piece at a time */
             DWORD i, len = name.Length / sizeof(WCHAR);
@@ -548,9 +612,21 @@ static NTSTATUS create_key( HKEY *retkey, HKEY root, UNICODE_STRING name, ULONG 
         status = STATUS_SUCCESS;
         while (!status && name.Length)
         {
+#ifdef __LIBERNT__
+            if (((is_win64 && (access & KEY_WOW64_32KEY)) || (is_wow64 && !(access & KEY_WOW64_64KEY))) &&
+                is_redirected_classes_subkey( &name ))
+            {
+                HKEY wow6432node = open_wow6432node( subkey_root, &name, TRUE );
+                if (wow6432node != subkey_root)
+                {
+                    if (subkey_root && subkey_root != root) NtClose( subkey_root );
+                    subkey_root = wow6432node;
+                }
+            }
+#endif
             status = create_subkey( &subkey, subkey_root, &name, options, access, class, sa, dispos );
             if (subkey_root && subkey_root != root) NtClose( subkey_root );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!status) subkey_root = subkey;
 #else
             subkey_root = subkey;
@@ -582,7 +658,7 @@ static HKEY create_special_root_hkey( HKEY hkey, DWORD access, BOOL *owned )
         UNICODE_STRING name;
 
         RtlInitUnicodeString( &name, root_key_names[idx] );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* The native registry roots already exist and must only be opened. */
         if (open_key( &hkey, 0, &name, 0, access, FALSE )) return 0;
         if (idx == HandleToUlong(HKEY_CLASSES_ROOT) - HandleToUlong(HKEY_SPECIAL_ROOT_FIRST))
@@ -706,7 +782,7 @@ static LSTATUS RegCreateKeyExW_root( HKEY hkey, HKEY root, LPCWSTR name, DWORD r
     if (!retkey) return ERROR_BADKEY;
     if (reserved) return ERROR_INVALID_PARAMETER;
     if (!(hkey = root)) return ERROR_INVALID_HANDLE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (IsHKCRKey( hkey ))
         return CreateHKCRKey( hkey, name, reserved, class, options, access, sa, retkey, dispos );
 #endif
@@ -778,7 +854,7 @@ static LSTATUS RegCreateKeyExA_root( HKEY hkey, HKEY root, LPCSTR name, DWORD re
     {
         if (!(status = RtlAnsiStringToUnicodeString( &classW, &classA, TRUE )))
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (IsHKCRKey( hkey ))
             {
                 UNICODE_STRING nameW;
@@ -824,7 +900,7 @@ static LSTATUS RegOpenKeyExW_root( HKEY hkey, HKEY root, LPCWSTR name, DWORD opt
 {
     UNICODE_STRING nameW;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((ULONG_PTR)name & 1)
     {
         SIZE_T size = (lstrlenW( name ) + 1) * sizeof(WCHAR);
@@ -853,7 +929,7 @@ static LSTATUS RegOpenKeyExW_root( HKEY hkey, HKEY root, LPCWSTR name, DWORD opt
     if (!retkey) return ERROR_INVALID_PARAMETER;
     *retkey = NULL;
     if (!(hkey = root)) return ERROR_INVALID_HANDLE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (IsHKCRKey( hkey ))
         return OpenHKCRKey( hkey, name, options, access, retkey );
 #endif
@@ -916,7 +992,7 @@ static LSTATUS RegOpenKeyExA_root( HKEY hkey, HKEY root, LPCSTR name, DWORD opti
     if (!(hkey = root)) return ERROR_INVALID_HANDLE;
 
     RtlInitAnsiString( &nameA, name );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (IsHKCRKey( hkey ))
     {
         UNICODE_STRING nameW;
@@ -1044,7 +1120,7 @@ static LSTATUS RegEnumKeyExW_root( HKEY hkey, HKEY root, DWORD index, LPWSTR nam
 
     if (reserved) return ERROR_INVALID_PARAMETER;
     if (!(hkey = root)) return ERROR_INVALID_HANDLE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (IsHKCRKey( hkey ))
         return EnumHKCRKey( hkey, index, name, name_len, reserved, class, class_len, ft );
 #endif
@@ -1242,7 +1318,7 @@ static LSTATUS RegQueryInfoKeyW_root( HKEY hkey, HKEY root, LPWSTR class, LPDWOR
         return ERROR_SUCCESS;
     }
     if (!(hkey = root)) return ERROR_INVALID_HANDLE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (IsHKCRKey( hkey ))
         return QueryInfoHKCRKey( hkey, class, class_len, reserved, subkeys, max_subkey, max_class,
                                  values, max_value, max_data, security, modif );
@@ -1278,7 +1354,7 @@ static LSTATUS RegQueryInfoKeyW_root( HKEY hkey, HKEY root, LPWSTR class, LPDWOR
     }
     else status = STATUS_SUCCESS;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (class_len && !(class && !*class_len)) *class_len = info->ClassLength / sizeof(WCHAR);
 #else
     if (class_len) *class_len = info->ClassLength / sizeof(WCHAR);
@@ -1293,7 +1369,7 @@ static LSTATUS RegQueryInfoKeyW_root( HKEY hkey, HKEY root, LPWSTR class, LPDWOR
 
     if (security)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (NtQuerySecurityObject( hkey, OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION |
                                    DACL_SECURITY_INFORMATION, NULL, 0, security ) != STATUS_BUFFER_TOO_SMALL)
             *security = 0;
@@ -1375,7 +1451,7 @@ static LSTATUS RegQueryInfoKeyA_root( HKEY hkey, HKEY root, LPSTR class, LPDWORD
         return ERROR_SUCCESS;
     }
     if (!(hkey = root)) return ERROR_INVALID_HANDLE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (security) *security = 0;
 #endif
 
@@ -1408,7 +1484,7 @@ static LSTATUS RegQueryInfoKeyA_root( HKEY hkey, HKEY root, LPSTR class, LPDWORD
             }
             class[*class_len] = 0;
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         else if (class_len && !class)
 #else
         else if (class_len)
@@ -1428,7 +1504,7 @@ static LSTATUS RegQueryInfoKeyA_root( HKEY hkey, HKEY root, LPSTR class, LPDWORD
 
     if (security)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (NtQuerySecurityObject( hkey, OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION |
                                    DACL_SECURITY_INFORMATION, NULL, 0, security ) != STATUS_BUFFER_TOO_SMALL)
             *security = 0;
@@ -1581,16 +1657,20 @@ static LSTATUS RegSetValueExW_root( HKEY hkey, HKEY root, LPCWSTR name, DWORD re
     {
         LPCWSTR str = (LPCWSTR)data;
         /* if user forgot to count terminating null, add it (yes NT does this) */
+#ifdef __LIBERNT__
+        if (!(count % sizeof(WCHAR)) && str[count / sizeof(WCHAR) - 1] && !str[count / sizeof(WCHAR)])
+#else
         if (str[count / sizeof(WCHAR) - 1] && !str[count / sizeof(WCHAR)])
+#endif
             count += sizeof(WCHAR);
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (HandleToUlong(hkey) == HandleToUlong(HKEY_PERFORMANCE_TEXT) ||
         HandleToUlong(hkey) == HandleToUlong(HKEY_PERFORMANCE_NLSTEXT))
         return ERROR_BADKEY;
 #endif
     if (!(hkey = root)) return ERROR_INVALID_HANDLE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (IsHKCRKey( hkey ))
         return SetHKCRValue( hkey, name, reserved, type, data, count );
 #endif
@@ -1642,7 +1722,7 @@ static LSTATUS RegSetValueExA_root( HKEY hkey, HKEY root, LPCSTR name, DWORD res
         if (data[count-1] && !data[count]) count++;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (HandleToUlong(hkey) == HandleToUlong(HKEY_PERFORMANCE_TEXT) ||
         HandleToUlong(hkey) == HandleToUlong(HKEY_PERFORMANCE_NLSTEXT))
         return ERROR_BADKEY;
@@ -1662,7 +1742,7 @@ static LSTATUS RegSetValueExA_root( HKEY hkey, HKEY root, LPCSTR name, DWORD res
     RtlInitAnsiString( &nameA, name );
     if (!(status = RtlAnsiStringToUnicodeString( &nameW, &nameA, TRUE )))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (IsHKCRKey( hkey ))
         {
             LSTATUS ret = SetHKCRValue( hkey, nameW.Buffer, 0, type, data, count );
@@ -2114,7 +2194,7 @@ static LSTATUS RegQueryValueExW_root( HKEY hkey, HKEY root, LPCWSTR name, LPDWOR
         return query_perf_data( name, type, data, count, TRUE );
 
     if (!(hkey = root)) return ERROR_INVALID_HANDLE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (IsHKCRKey( hkey ))
         return QueryHKCRValue( hkey, name, reserved, type, data, count );
 #endif
@@ -2164,7 +2244,7 @@ static LSTATUS RegQueryValueExW_root( HKEY hkey, HKEY root, LPCWSTR name, LPDWOR
     if (count) *count = total_size - info_size;
 
  done:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (status && status != STATUS_BUFFER_OVERFLOW && type) *type = REG_NONE;
 #endif
     if (buf_ptr != buffer) HeapFree( GetProcessHeap(), 0, buf_ptr );
@@ -2223,7 +2303,7 @@ static LSTATUS RegQueryValueExA_root( HKEY hkey, HKEY root, LPCSTR name, LPDWORD
     if ((data && !count) || reserved) return ERROR_INVALID_PARAMETER;
     if (!(hkey = root))
         return ERROR_INVALID_HANDLE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (IsHKCRKey( hkey ))
     {
         HKEY value_key;
@@ -2343,6 +2423,11 @@ static void apply_restrictions( DWORD dwFlags, DWORD dwType, DWORD cbData, PLONG
     {
         DWORD dwMask = 0;
 
+#ifdef __LIBERNT__
+        if ((dwFlags & RRF_RT_ANY) == RRF_RT_ANY)
+            return;
+#endif
+
         switch (dwType)
         {
         case REG_NONE: dwMask = RRF_RT_REG_NONE; break;
@@ -2374,6 +2459,40 @@ static void apply_restrictions( DWORD dwFlags, DWORD dwType, DWORD cbData, PLONG
     }
 }
 
+
+#ifdef __LIBERNT__
+static LONG finish_string_value( DWORD type, WCHAR *buf, DWORD raw, void *data, DWORD capacity, DWORD *size )
+{
+    DWORD count = raw / sizeof(WCHAR);
+    DWORD wanted = (type == REG_MULTI_SZ) ? 2 : 1;
+    DWORD nuls = 0;
+    DWORD fixed = raw;
+
+    while (nuls < wanted && nuls < count && !buf[count - 1 - nuls])
+        nuls++;
+
+    if (nuls < wanted)
+    {
+        for (fixed = count * sizeof(WCHAR); nuls < wanted; nuls++)
+        {
+            buf[fixed / sizeof(WCHAR)] = 0;
+            fixed += sizeof(WCHAR);
+        }
+    }
+
+    if (data && raw <= capacity)
+    {
+        *size = fixed;
+        if (fixed > capacity)
+            return ERROR_MORE_DATA;
+        CopyMemory(data, buf, fixed);
+        return ERROR_SUCCESS;
+    }
+
+    *size = raw + wanted * sizeof(WCHAR);
+    return data ? ERROR_MORE_DATA : ERROR_SUCCESS;
+}
+#endif
 
 /******************************************************************************
  * RegGetValueW   (kernelbase.@)
@@ -2442,15 +2561,23 @@ LSTATUS WINAPI RegGetValueW( HKEY hKey, LPCWSTR pszSubKey, LPCWSTR pszValue,
     /* If the value is a string, we need to read in the whole value to be able
      * to know exactly how many bytes are needed after expanding the string and
      * ensuring that it is null-terminated. */
+#ifdef __LIBERNT__
+    if (is_string(dwType) && (ret == ERROR_MORE_DATA || ret == ERROR_SUCCESS))
+#else
     if (is_string(dwType) &&
         (ret == ERROR_MORE_DATA ||
          (ret == ERROR_SUCCESS && dwType == REG_EXPAND_SZ && !(dwFlags & RRF_NOEXPAND)) ||
          (ret == ERROR_SUCCESS && (cbData < sizeof(WCHAR) || (pvData && *((WCHAR *)pvData + cbData / sizeof(WCHAR) - 1))))))
+#endif
     {
         do {
             HeapFree(GetProcessHeap(), 0, pvBuf);
 
+#ifdef __LIBERNT__
+            pvBuf = HeapAlloc(GetProcessHeap(), 0, cbData + 2 * sizeof(WCHAR));
+#else
             pvBuf = HeapAlloc(GetProcessHeap(), 0, cbData + sizeof(WCHAR));
+#endif
             if (!pvBuf)
             {
                 ret = ERROR_NOT_ENOUGH_MEMORY;
@@ -2469,6 +2596,14 @@ LSTATUS WINAPI RegGetValueW( HKEY hKey, LPCWSTR pszSubKey, LPCWSTR pszValue,
             }
         } while (ret == ERROR_MORE_DATA);
 
+#ifdef __LIBERNT__
+        if (ret == ERROR_SUCCESS && is_string(dwType) &&
+            (dwType != REG_EXPAND_SZ || (dwFlags & RRF_NOEXPAND)))
+        {
+            ret = finish_string_value(dwType, pvBuf, cbData, pvData, pvData ? *pcbData : 0, &cbData);
+        }
+        else
+#endif
         if (ret == ERROR_SUCCESS)
         {
             /* Ensure null termination */
@@ -2481,7 +2616,7 @@ LSTATUS WINAPI RegGetValueW( HKEY hKey, LPCWSTR pszSubKey, LPCWSTR pszValue,
             /* Recheck dwType in case it changed since the first call */
             if (dwType == REG_EXPAND_SZ && !(dwFlags & RRF_NOEXPAND))
             {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 cbData = ExpandEnvironmentStringsW(pvBuf, pvData,
                                                    pvData ? *pcbData / sizeof(WCHAR) : 0) * sizeof(WCHAR);
 #else
@@ -2601,11 +2736,11 @@ LSTATUS WINAPI RegGetValueA( HKEY hKey, LPCSTR pszSubKey, LPCSTR pszValue,
             /* Recheck dwType in case it changed since the first call */
             if (dwType == REG_EXPAND_SZ && !(dwFlags & RRF_NOEXPAND))
             {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 DWORD cbRaw = cbData;
 
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 cbData = ExpandEnvironmentStringsA(pvBuf, pvData,
                                                    pvData ? *pcbData : 0);
 #else
@@ -2615,7 +2750,7 @@ LSTATUS WINAPI RegGetValueA( HKEY hKey, LPCSTR pszSubKey, LPCSTR pszValue,
                 dwType = REG_SZ;
                 if (pvData && cbData > *pcbData)
                     ret = ERROR_MORE_DATA;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 else if (pvData && cbData < cbRaw)
                     cbData = cbRaw;
 #endif
@@ -2631,7 +2766,7 @@ LSTATUS WINAPI RegGetValueA( HKEY hKey, LPCSTR pszSubKey, LPCSTR pszValue,
 
         HeapFree(GetProcessHeap(), 0, pvBuf);
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (ret == ERROR_SUCCESS && !pvData && dwType == REG_EXPAND_SZ && (dwFlags & RRF_NOEXPAND))
     {
         cbData++;
@@ -2688,7 +2823,7 @@ static LSTATUS RegEnumValueW_root( HKEY hkey, HKEY root, DWORD index, LPWSTR val
         return ERROR_INVALID_PARAMETER;
     if (is_perf_key( hkey )) return ERROR_MORE_DATA;
     if (!(hkey = root)) return ERROR_INVALID_HANDLE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (IsHKCRKey( hkey ))
         return EnumHKCRValue( hkey, index, value, val_count, reserved, type, data, count );
 #endif
@@ -2773,7 +2908,7 @@ static LSTATUS RegEnumValueA_root( HKEY hkey, HKEY root, DWORD index, LPSTR valu
     char buffer[256], *buf_ptr = buffer;
     KEY_VALUE_FULL_INFORMATION *info = (KEY_VALUE_FULL_INFORMATION *)buffer;
     static const int info_size = offsetof( KEY_VALUE_FULL_INFORMATION, Name );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     UNICODE_STRING name_str;
     WCHAR *name_buf = NULL;
     HKEY value_key = NULL;
@@ -2786,7 +2921,7 @@ static LSTATUS RegEnumValueA_root( HKEY hkey, HKEY root, DWORD index, LPSTR valu
         return ERROR_INVALID_PARAMETER;
     if (is_perf_key( hkey )) return ERROR_MORE_DATA;
     if (!(hkey = root)) return ERROR_INVALID_HANDLE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (IsHKCRKey( hkey ))
     {
         DWORD name_len = 16384;
@@ -2810,7 +2945,7 @@ static LSTATUS RegEnumValueA_root( HKEY hkey, HKEY root, DWORD index, LPSTR valu
     if (data) total_size += *count;
     total_size = min( sizeof(buffer), total_size );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (value_key)
         status = NtQueryValueKey( value_key, &name_str, KeyValueFullInformation,
                                   buffer, total_size, &total_size );
@@ -2829,7 +2964,7 @@ static LSTATUS RegEnumValueA_root( HKEY hkey, HKEY root, DWORD index, LPSTR valu
         if (!(buf_ptr = HeapAlloc( GetProcessHeap(), 0, total_size )))
             return ERROR_NOT_ENOUGH_MEMORY;
         info = (KEY_VALUE_FULL_INFORMATION *)buf_ptr;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (value_key)
             status = NtQueryValueKey( value_key, &name_str, KeyValueFullInformation,
                                       buf_ptr, total_size, &total_size );
@@ -2894,7 +3029,7 @@ static LSTATUS RegEnumValueA_root( HKEY hkey, HKEY root, DWORD index, LPSTR valu
 
  done:
     if (buf_ptr != buffer) HeapFree( GetProcessHeap(), 0, buf_ptr );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (value_key && value_key != hkey) RegCloseKey( value_key );
     HeapFree( GetProcessHeap(), 0, name_buf );
 #endif
@@ -2959,7 +3094,7 @@ static LONG RegDeleteKeyValueW_root( HKEY hkey, HKEY root, LPCWSTR subkey, LPCWS
     }
 
     RtlInitUnicodeString( &nameW, name );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (IsHKCRKey( hkey ))
         ret = DeleteHKCRValue( hkey, &nameW );
     else
@@ -3112,7 +3247,7 @@ static LSTATUS RegSaveKeyExW_root( HKEY hkey, HKEY root, LPCWSTR file, SECURITY_
     if ((status = RtlDosPathNameToNtPathName_U_WithStatus( file, &nameW, NULL, NULL )))
         return RtlNtStatusToDosError( status );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     InitializeObjectAttributes( &attr, &nameW, OBJ_CASE_INSENSITIVE, 0, sa ? sa->lpSecurityDescriptor : NULL );
     status = NtCreateFile( &handle, GENERIC_WRITE | SYNCHRONIZE, &attr, &io, NULL, FILE_ATTRIBUTE_NORMAL,
                            FILE_SHARE_READ, FILE_CREATE,
@@ -3176,7 +3311,7 @@ LSTATUS WINAPI RegSaveKeyExA( HKEY hkey, LPCSTR file, SECURITY_ATTRIBUTES *sa, D
  */
 static LSTATUS RegRestoreKeyW_root( HKEY hkey, HKEY root, LPCWSTR lpFile, DWORD dwFlags )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     UNICODE_STRING nameW;
     OBJECT_ATTRIBUTES attr;
     IO_STATUS_BLOCK io;
@@ -3190,7 +3325,7 @@ static LSTATUS RegRestoreKeyW_root( HKEY hkey, HKEY root, LPCWSTR lpFile, DWORD 
     if (!lpFile || !*lpFile)
         return ERROR_INVALID_PARAMETER;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!(hkey = root)) return ERROR_INVALID_HANDLE;
 
     if ((status = RtlDosPathNameToNtPathName_U_WithStatus( lpFile, &nameW, NULL, NULL )))
@@ -3297,7 +3432,7 @@ LSTATUS WINAPI RegUnLoadKeyA( HKEY hkey, LPCSTR lpSubKey )
 }
 
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static NTSTATUS validate_key_security_handle( HKEY hkey )
 {
     static const UNICODE_STRING key_type = RTL_CONSTANT_STRING(L"Key");
@@ -3336,7 +3471,7 @@ static NTSTATUS validate_key_security_handle( HKEY hkey )
 static LSTATUS RegSetKeySecurity_root( HKEY hkey, HKEY root, SECURITY_INFORMATION SecurityInfo,
                                   PSECURITY_DESCRIPTOR pSecurityDesc )
 {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     NTSTATUS status;
 
 #endif
@@ -3355,7 +3490,7 @@ static LSTATUS RegSetKeySecurity_root( HKEY hkey, HKEY root, SECURITY_INFORMATIO
         return ERROR_INVALID_PARAMETER;
 
     if (!(hkey = root)) return ERROR_INVALID_HANDLE;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     if ((status = validate_key_security_handle( hkey ))) return RtlNtStatusToDosError( status );
 #endif
 
@@ -3393,7 +3528,7 @@ static LSTATUS RegGetKeySecurity_root( HKEY hkey, HKEY root, SECURITY_INFORMATIO
                                   PSECURITY_DESCRIPTOR pSecurityDescriptor,
                                   LPDWORD lpcbSecurityDescriptor )
 {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     NTSTATUS status;
 
 #endif
@@ -3401,7 +3536,7 @@ static LSTATUS RegGetKeySecurity_root( HKEY hkey, HKEY root, SECURITY_INFORMATIO
           *lpcbSecurityDescriptor);
 
     if (!(hkey = root)) return ERROR_INVALID_HANDLE;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     if ((status = validate_key_security_handle( hkey ))) return RtlNtStatusToDosError( status );
 #endif
 
@@ -3475,7 +3610,7 @@ static LSTATUS RegNotifyChangeKeyValue_root( HKEY hkey, HKEY root, BOOL fWatchSu
                                         BOOL fAsync )
 {
     NTSTATUS status;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     static IO_STATUS_BLOCK iosb;
 #else
     IO_STATUS_BLOCK iosb;
@@ -3532,7 +3667,7 @@ LSTATUS WINAPI RegNotifyChangeKeyValue( HKEY hkey, BOOL fWatchSubTree,
  */
 LSTATUS WINAPI RegOpenUserClassesRoot( HANDLE hToken, DWORD dwOptions, REGSAM samDesired, PHKEY phkResult )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     static const WCHAR prefixW[] = L"\\Registry\\User\\";
     static const WCHAR suffixW[] = L"\\Software\\Classes";
     BYTE buffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
@@ -3608,7 +3743,7 @@ static int reg_mui_cache_get(const WCHAR *file_name, UINT index, WCHAR **buffer)
 
     LIST_FOR_EACH_ENTRY(ent, &reg_mui_cache, struct mui_cache_entry, entry)
     {
-        if (ent->index == index && ent->locale == GetThreadLocale() &&
+        if (ent->index == index && ent->locale == (LCID)NlsGetCurrentUILangId() &&
             !lstrcmpiW(ent->file_name, file_name))
             goto found;
     }
@@ -3642,7 +3777,7 @@ static void reg_mui_cache_put(const WCHAR *file_name, UINT index, const WCHAR *b
     }
     lstrcpyW(ent->file_name, file_name);
     ent->index = index;
-    ent->locale = GetThreadLocale();
+    ent->locale = (LCID)NlsGetCurrentUILangId();
     ent->text = HeapAlloc(GetProcessHeap(), 0, (size + 1) * sizeof(WCHAR));
     if (!ent->text) {
         free_mui_cache_entry(ent);
@@ -3777,7 +3912,7 @@ LSTATUS WINAPI RegLoadMUIStringW(HKEY hKey, LPCWSTR pwszValue, LPWSTR pwszBuffer
     /* Parameter sanity checks. */
     if (!hKey || (!pwszBuffer && cbBuffer) || (cbBuffer % sizeof(WCHAR))
         || ((dwFlags & REG_MUI_STRING_TRUNCATE) && pcbData)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         || (!(dwFlags & REG_MUI_STRING_TRUNCATE) && !pcbData)
 #endif
         || (dwFlags & ~REG_MUI_STRING_TRUNCATE))
@@ -4041,7 +4176,7 @@ cleanup:
  */
 LSTATUS WINAPI RegLoadAppKeyA(const char *file, HKEY *result, REGSAM sam, DWORD options, DWORD reserved)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     UNICODE_STRING fileW;
     ANSI_STRING fileA;
     NTSTATUS status;
@@ -4073,7 +4208,7 @@ LSTATUS WINAPI RegLoadAppKeyA(const char *file, HKEY *result, REGSAM sam, DWORD 
  */
 LSTATUS WINAPI RegLoadAppKeyW(const WCHAR *file, HKEY *result, REGSAM sam, DWORD options, DWORD reserved)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     OBJECT_ATTRIBUTES key_attr, file_attr;
     UNICODE_STRING keyW, fileW;
     ULARGE_INTEGER time;
@@ -4452,7 +4587,7 @@ LONG WINAPI SHRegCreateUSKeyW(const WCHAR *path, REGSAM samDesired, HUSKEY relat
 
     *new_uskey = NULL;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!(flags & (SHREGSET_HKCU | SHREGSET_FORCE_HKCU | SHREGSET_HKLM | SHREGSET_FORCE_HKLM)) ||
         (flags & ~(SHREGSET_HKCU | SHREGSET_FORCE_HKCU | SHREGSET_HKLM | SHREGSET_FORCE_HKLM)))
         return ERROR_INVALID_PARAMETER;
@@ -4481,7 +4616,7 @@ LONG WINAPI SHRegCreateUSKeyW(const WCHAR *path, REGSAM samDesired, HUSKEY relat
         ret_key->HKLMstart = HKEY_LOCAL_MACHINE;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (flags & (SHREGSET_HKCU | SHREGSET_FORCE_HKCU))
     {
         ret = RegCreateKeyExW(ret_key->HKCUstart, path, 0, NULL, 0, samDesired, NULL, &ret_key->HKCUkey, NULL);
@@ -4665,7 +4800,7 @@ LONG WINAPI SHRegOpenUSKeyW(const WCHAR *path, REGSAM access_mask, HUSKEY relati
 
     /* Create internal HUSKEY */
     key = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*key));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!key) return ERROR_NOT_ENOUGH_MEMORY;
 #endif
     lstrcpynW(key->path, path, ARRAY_SIZE(key->path));
@@ -5010,7 +5145,7 @@ LONG WINAPI SHRegGetUSValueW(const WCHAR *subkey, const WCHAR *value, DWORD *typ
 BOOL WINAPI SHRegGetBoolUSValueA(const char *subkey, const char *value, BOOL ignore_hkcu, BOOL default_value)
 {
     BOOL ret = default_value;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD type, datalen, number;
 #else
     DWORD type, datalen;
@@ -5025,7 +5160,7 @@ BOOL WINAPI SHRegGetBoolUSValueA(const char *subkey, const char *value, BOOL ign
         switch (type)
         {
             case REG_SZ:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 data[datalen] = '\0';
 #else
                 data[9] = '\0';
@@ -5036,7 +5171,7 @@ BOOL WINAPI SHRegGetBoolUSValueA(const char *subkey, const char *value, BOOL ign
                     ret = FALSE;
                 break;
             case REG_DWORD:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (datalen != sizeof(number)) break;
                 memcpy(&number, data, sizeof(number));
                 ret = number != 0;
@@ -5065,7 +5200,7 @@ BOOL WINAPI SHRegGetBoolUSValueA(const char *subkey, const char *value, BOOL ign
 BOOL WINAPI SHRegGetBoolUSValueW(const WCHAR *subkey, const WCHAR *value, BOOL ignore_hkcu, BOOL default_value)
 {
     BOOL ret = default_value;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD type, datalen, number;
 #else
     DWORD type, datalen;
@@ -5080,7 +5215,7 @@ BOOL WINAPI SHRegGetBoolUSValueW(const WCHAR *subkey, const WCHAR *value, BOOL i
         switch (type)
         {
             case REG_SZ:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (datalen % sizeof(WCHAR)) break;
                 data[datalen / sizeof(WCHAR)] = '\0';
 #else
@@ -5092,7 +5227,7 @@ BOOL WINAPI SHRegGetBoolUSValueW(const WCHAR *subkey, const WCHAR *value, BOOL i
                     ret = FALSE;
                 break;
             case REG_DWORD:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (datalen != sizeof(number)) break;
                 memcpy(&number, data, sizeof(number));
                 ret = number != 0;

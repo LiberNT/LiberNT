@@ -28,5 +28,5 @@ target_link_libraries(wshom uuid wine wine_dll_canunload wine_dll_register oldna
 add_importlibs(wshom oleaut32 ole32 shell32 user32 advapi32 scrrun msvcrt kernel32 ntdll)
 add_dependencies(wshom stdole2 wshom_idlheader)
 add_pch(wshom precomp.h "${PCH_SKIP_SOURCE}")
-add_cd_file(TARGET wshom DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET wshom DESTINATION libernt/system32 FOR all)
 set_wine_module_FIXME(wshom) # CORE-5743: No ARRAY_SIZE and CONST_VTABLE

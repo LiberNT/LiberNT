@@ -1,4 +1,4 @@
-include_directories(${REACTOS_SOURCE_DIR}/sdk/lib/drivers/softgpu)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/softgpu)
 
 add_library(hdgfx MODULE
     core/hdgfx_blt.c
@@ -25,5 +25,5 @@ add_library(hdgfx MODULE
 set_module_type(hdgfx kernelmodedriver ENTRYPOINT HdgfxDriverEntry 8)
 target_link_libraries(hdgfx displib ${PSEH_LIB})
 add_importlibs(hdgfx ntoskrnl hal)
-add_cd_file(TARGET hdgfx DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET hdgfx DESTINATION libernt/system32/drivers FOR all)
 add_driver_inf(hdgfx hdgfx.inf)

@@ -1017,8 +1017,14 @@ static void test_release(void)
     HRESULT hr;
 
     byte_stream = create_resource_byte_stream(L"test_thinning.avi");
+    source = NULL;
     hr = create_source(&CLSID_AVIByteStreamPlugin, byte_stream, &source);
-    ok(hr == S_OK, "failed to create MediaSource with hr %#lx\n", hr);
+    ok(hr == S_OK && !!source, "failed to create MediaSource with hr %#lx\n", hr);
+    if (hr != S_OK || !source)
+    {
+        IMFByteStream_Release(byte_stream);
+        return;
+    }
 
     ref = get_refcount(byte_stream);
     ok(ref > 1, "got unexpected ref %lu\n", ref);

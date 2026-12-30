@@ -108,7 +108,7 @@ EnumerateTimeZoneList(
         if (RegOpenKeyExW(hZonesKey, KeyName, 0, KEY_QUERY_VALUE, &hZoneKey) != ERROR_SUCCESS)
             continue;
 
-        Callback(hZoneKey, Context);
+        Callback(hZoneKey, KeyName, Context);
         RegCloseKey(hZoneKey);
     }
 

@@ -20,21 +20,6 @@ CreateNestedKey(PHANDLE KeyHandle,
                 POBJECT_ATTRIBUTES ObjectAttributes,
                 ULONG CreateOptions);
 
-/*
- * Should be called under SE_BACKUP_PRIVILEGE privilege
- */
-NTSTATUS
-CreateRegistryFile(
-    IN PUNICODE_STRING NtSystemRoot,
-    IN PCWSTR RegistryKey,
-    IN BOOLEAN IsHiveNew,
-    IN HANDLE ProtoKeyHandle
-/*
-    IN PUCHAR Descriptor,
-    IN ULONG DescriptorLength
-*/
-    );
-
 /* Adapted from ntoskrnl/config/cmsysini.c:CmpLinkKeyToHive() */
 NTSTATUS
 CreateSymLinkKey(

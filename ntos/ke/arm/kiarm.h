@@ -35,6 +35,12 @@
 #define KI_REC_TF           (KI_VFP_SIZE + KI_EF_SIZE)
 #define KI_REC_SIZE         (KI_REC_TF + KI_TF_SIZE)
 
+#define KI_PCR_CURRENT_PRCB 0x010
+#define KI_PRCB_PANIC_STACK 0xFF0
+
+#define KI_BUGCHECK_UNEXPECTED_KERNEL_MODE_TRAP 0x7F
+#define KI_EXCEPTION_DOUBLE_FAULT 8
+
 #define KI_VECTOR_UNDEFINED 1
 #define KI_VECTOR_SVC       2
 #define KI_VECTOR_PABORT    3
@@ -54,6 +60,14 @@
 #define KI_SB_CONTINUATION        0x020
 #define KI_SB_PCR                 0x024
 #define KI_SB_KERNEL_STACK        0x028
+
+#define KI_ARM_SPIN_SLOT_MASK     0x7
+
+/* Firmware call record (KI_ARM_FIRMWARE_CALL) the protected firmware thunk reads and writes. */
+#define KI_FC_STACK               0x000
+#define KI_FC_FUNCTION            0x004
+#define KI_FC_ARGUMENTS           0x008
+#define KI_FC_RESULT              0x01C
 
 /* Switch frame: d8-d15, pad, r4-r11, lr. */
 #define KI_SWITCH_FRAME_SIZE (8 * 8 + 4 + 9 * 4)

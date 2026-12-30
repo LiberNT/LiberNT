@@ -63,7 +63,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(button);
 #define BUTTON_BTNPRESSED      0x40
 #define BUTTON_UNKNOWN2        0x20
 #define BUTTON_UNKNOWN3        0x10
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define BUTTON_BMCLICK         0x100
 #endif
 
@@ -97,7 +97,7 @@ typedef struct _BUTTON_INFO
         HBITMAP bitmap;
         HANDLE  image; /* Duplicated handle used for drawing. */
     } u;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     int              last_draw_state;
 #endif
 } BUTTON_INFO;
@@ -110,7 +110,7 @@ static void UB_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action );
 static void OB_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action );
 static void SB_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action );
 static void CL_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void PX_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action );
 #endif
 static void BUTTON_CheckAutoRadioButton( HWND hwnd );
@@ -165,7 +165,7 @@ static const pfPaint btnPaintFunc[MAX_BTN_TYPE] =
     GB_Paint,    /* BS_GROUPBOX */
     UB_Paint,    /* BS_USERBUTTON */
     CB_Paint,    /* BS_AUTORADIOBUTTON */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     PX_Paint,    /* BS_PUSHBOX */
 #else
     NULL,        /* BS_PUSHBOX */
@@ -184,7 +184,7 @@ static void CB_ThemedPaint( HTHEME theme, const BUTTON_INFO *infoPtr, HDC hdc, i
 static void GB_ThemedPaint( HTHEME theme, const BUTTON_INFO *infoPtr, HDC hdc, int drawState, UINT dtflags, BOOL focused);
 static void SB_ThemedPaint( HTHEME theme, const BUTTON_INFO *infoPtr, HDC hdc, int drawState, UINT dtflags, BOOL focused);
 static void CL_ThemedPaint( HTHEME theme, const BUTTON_INFO *infoPtr, HDC hdc, int drawState, UINT dtflags, BOOL focused);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void PX_ThemedPaint( HTHEME theme, const BUTTON_INFO *infoPtr, HDC hdc, int drawState, UINT dtflags, BOOL focused);
 #endif
 
@@ -200,7 +200,7 @@ static const pfThemedPaint btnThemedPaintFunc[MAX_BTN_TYPE] =
     GB_ThemedPaint, /* BS_GROUPBOX */
     NULL,           /* BS_USERBUTTON */
     CB_ThemedPaint, /* BS_AUTORADIOBUTTON */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     PX_ThemedPaint, /* BS_PUSHBOX */
 #else
     NULL,           /* BS_PUSHBOX */
@@ -286,11 +286,11 @@ static LONG get_default_glyph_size(const BUTTON_INFO *infoPtr)
         /* Size it to fit, including the left and right edges */
         int w, h;
         if (!ImageList_GetIconSize(infoPtr->glyph, &w, &h)) w = 0;
-        return w + GetSystemMetrics(SM_CXEDGE) * 2;
+        return w + GetSystemMetricsForDpi(SM_CXEDGE, GetDpiForWindow(infoPtr->hwnd)) * 2;
     }
 
     /* The glyph size relies on the default menu font's cell height */
-    return GetSystemMetrics(SM_CYMENUCHECK);
+    return GetSystemMetricsForDpi(SM_CYMENUCHECK, GetDpiForWindow(infoPtr->hwnd));
 }
 
 static BOOL is_themed_paint_supported(HTHEME theme, UINT btn_type)
@@ -452,7 +452,7 @@ static int get_draw_state(const BUTTON_INFO *infoPtr)
     }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void BUTTON_SetHot( BUTTON_INFO *infoPtr, BOOL hot )
 {
     NMBCHOTITEM nmhot;
@@ -657,7 +657,7 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
         }
 
     case WM_ENABLE:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         BUTTON_Repaint( infoPtr, btn_type );
 #else
         theme = GetWindowTheme( hWnd );
@@ -678,7 +678,7 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
         infoPtr->parent = cs->hwndParent;
         infoPtr->style = cs->style;
         infoPtr->split_style = BCSS_STRETCH;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         SetRect(&infoPtr->text_margin, 1, 1, 1, 1);
         infoPtr->last_draw_state = -1;
 #endif
@@ -724,7 +724,7 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
         break;
 
     case WM_THEMECHANGED:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         NMHDR nmhdr;
 
@@ -764,7 +764,7 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
 
         if (is_themed_paint_supported(theme, btn_type))
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             BUTTON_ThemedPaint(infoPtr, theme, hdc, btn_type, uMsg == WM_PAINT && !wParam);
 #else
             int drawState = get_draw_state(infoPtr);
@@ -820,7 +820,7 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
             break;
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (GetCapture() != hWnd)
             SetCapture( hWnd );
         infoPtr->state |= BUTTON_UNKNOWN2;
@@ -850,7 +850,7 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
         }
         SendMessageW( hWnd, BM_SETSTATE, FALSE, 0 );
         GetClientRect( hWnd, &rect );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* A button that is still pushed is clicked wherever the mouse button goes up */
 	if (uMsg == WM_KEYUP || uMsg == WM_LBUTTONUP)
 #else
@@ -863,7 +863,7 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
                 SendMessageW( hWnd, BM_SETCHECK, !(infoPtr->state & BST_CHECKED), 0 );
                 break;
             case BS_AUTORADIOBUTTON:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 SendMessageW( hWnd, BM_SETCHECK, BST_CHECKED, 0 );
                 BUTTON_CheckAutoRadioButton( hWnd );
 #else
@@ -876,7 +876,7 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
                 break;
             }
             ReleaseCapture();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             /* A click is announced to accessibility clients before the parent hears of it, as on Windows 11 */
             NotifyWinEvent( EVENT_OBJECT_INVOKED, hWnd, OBJID_CLIENT, 0 );
 #endif
@@ -903,7 +903,7 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
     {
         TRACKMOUSEEVENT mouse_event;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!(infoPtr->state & BST_HOT))
         {
             mouse_event.cbSize = sizeof(TRACKMOUSEEVENT);
@@ -933,7 +933,7 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
         break;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case WM_MOUSELEAVE:
         if (infoPtr->state & BST_HOT)
             BUTTON_SetHot( infoPtr, FALSE );
@@ -1142,14 +1142,14 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
         break;
     }
     case BM_CLICK:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (infoPtr->state & BUTTON_BMCLICK)
             break;
         infoPtr->state |= BUTTON_BMCLICK;
 #endif
 	SendMessageW( hWnd, WM_LBUTTONDOWN, 0, 0 );
 	SendMessageW( hWnd, WM_LBUTTONUP, 0, 0 );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         infoPtr->state &= ~BUTTON_BMCLICK;
 #endif
 	break;
@@ -1246,7 +1246,7 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
             NotifyWinEvent( UIA_ToggleToggleStatePropertyId, hWnd, OBJID_CLIENT, 0 );
             NotifyWinEvent( EVENT_OBJECT_STATECHANGE, hWnd, OBJID_CLIENT, 0 );
         }
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         if ((btn_type == BS_AUTORADIOBUTTON) && (wParam == BST_CHECKED) && (style & WS_CHILD))
             BUTTON_CheckAutoRadioButton( hWnd );
 #endif
@@ -1649,13 +1649,14 @@ static BOOL CB_GetIdealSize(BUTTON_INFO *infoPtr, SIZE *size)
         BUTTON_GetLabelIdealSize(infoPtr, maxWidth, &labelSize);
 
     size->cx = labelSize.cx + checkboxWidth + textOffset;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     size->cy = labelSize.cy;
     /* Without a theme the label is measured inside edge margins */
     if (!GetWindowTheme(infoPtr->hwnd))
     {
-        size->cx += 2 * GetSystemMetrics(SM_CXEDGE) + 1;
-        size->cy += 3 * GetSystemMetrics(SM_CYEDGE) + 1;
+        UINT dpi = GetDpiForWindow(infoPtr->hwnd);
+        size->cx += 2 * GetSystemMetricsForDpi(SM_CXEDGE, dpi) + GetSystemMetricsForDpi(SM_CXBORDER, dpi);
+        size->cy += 3 * GetSystemMetricsForDpi(SM_CYEDGE, dpi) + GetSystemMetricsForDpi(SM_CYBORDER, dpi);
     }
     size->cy = max(size->cy, checkboxHeight);
 #else
@@ -1665,7 +1666,7 @@ static BOOL CB_GetIdealSize(BUTTON_INFO *infoPtr, SIZE *size)
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL PB_GetIdealSizeReactOS(BUTTON_INFO *infoPtr, SIZE *size)
 {
     const RECT *textMargin = &infoPtr->text_margin;
@@ -1783,7 +1784,7 @@ cleanup:
 static BOOL PB_GetIdealSize(BUTTON_INFO *infoPtr, SIZE *size)
 {
     SIZE labelSize;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return PB_GetIdealSizeReactOS(infoPtr, size);
 #endif
 
@@ -1803,7 +1804,8 @@ static BOOL PB_GetIdealSize(BUTTON_INFO *infoPtr, SIZE *size)
 
 static BOOL SB_GetIdealSize(BUTTON_INFO *infoPtr, SIZE *size)
 {
-    LONG extra_width = infoPtr->glyph_size.cx * 2 + GetSystemMetrics(SM_CXEDGE);
+    LONG extra_width = infoPtr->glyph_size.cx * 2 +
+                       GetSystemMetricsForDpi(SM_CXEDGE, GetDpiForWindow(infoPtr->hwnd));
     SIZE label_size;
 
     if (SendMessageW(infoPtr->hwnd, WM_GETTEXTLENGTH, 0, 0) == 0)
@@ -1832,7 +1834,7 @@ static BOOL CL_GetIdealSize(BUTTON_INFO *infoPtr, SIZE *size)
     RECT margin;
     WCHAR *text;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!is_themed_paint_supported(theme, get_button_type(GetWindowLongW(infoPtr->hwnd, GWL_STYLE))))
         theme = NULL;
 #endif
@@ -2242,6 +2244,10 @@ static void PB_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action )
     HWND parent;
     HRGN hrgn;
 
+    UINT dpi = GetDpiForWindow(infoPtr->hwnd);
+    INT borderX = GetSystemMetricsForDpi(SM_CXBORDER, dpi);
+    INT borderY = GetSystemMetricsForDpi(SM_CYBORDER, dpi);
+
     GetClientRect( infoPtr->hwnd, &rc );
 
     /* Send WM_CTLCOLOR to allow changing the font (the colors are fixed) */
@@ -2266,8 +2272,15 @@ static void PB_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action )
     if (get_button_type(style) == BS_DEFPUSHBUTTON)
     {
         if (action != ODA_FOCUS)
-            Rectangle(hDC, rc.left, rc.top, rc.right, rc.bottom);
-	InflateRect( &rc, -1, -1 );
+        {
+            HBRUSH hFrameOld = SelectObject(hDC, GetSysColorBrush(COLOR_WINDOWFRAME));
+            PatBlt(hDC, rc.left, rc.top, rc.right - rc.left, borderY, PATCOPY);
+            PatBlt(hDC, rc.left, rc.bottom - borderY, rc.right - rc.left, borderY, PATCOPY);
+            PatBlt(hDC, rc.left, rc.top, borderX, rc.bottom - rc.top, PATCOPY);
+            PatBlt(hDC, rc.right - borderX, rc.top, borderX, rc.bottom - rc.top, PATCOPY);
+            SelectObject(hDC, hFrameOld);
+        }
+        InflateRect( &rc, -borderX, -borderY );
     }
 
     /* Skip the frame drawing if only focus has changed */
@@ -2306,13 +2319,13 @@ static void PB_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action )
     {
         /* draw button label */
         labelRect = rc;
-        /* Shrink label rect at all sides by 2 so that the content won't touch the surrounding frame */
-        InflateRect(&labelRect, -2, -2);
+        /* Shrink label rect by scaled border margin so content won't touch the surrounding frame */
+        InflateRect(&labelRect, -2 * borderX, -2 * borderY);
         dtFlags = BUTTON_CalcLayoutRects(infoPtr, hDC, &labelRect, &imageRect, &textRect);
 
         if (dtFlags != (UINT)-1L)
         {
-            if (pushedState) OffsetRect(&labelRect, 1, 1);
+            if (pushedState) OffsetRect(&labelRect, borderX, borderY);
 
             oldTxtColor = SetTextColor( hDC, GetSysColor(COLOR_BTNTEXT) );
 
@@ -2331,7 +2344,7 @@ static void PB_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action )
 
     if (action == ODA_FOCUS || (state & BST_FOCUS))
     {
-        InflateRect( &rc, -2, -2 );
+        InflateRect( &rc, -2 * borderX, -2 * borderY );
         DrawFocusRect( hDC, &rc );
     }
 
@@ -2354,6 +2367,9 @@ static RECT get_box_rect(LONG style, LONG ex_style, const RECT *content_rect,
 {
     RECT rect;
     int delta;
+#ifdef __LIBERNT__
+    int content_height = content_rect->bottom - content_rect->top;
+#endif
 
     rect = *content_rect;
 
@@ -2368,6 +2384,15 @@ static RECT get_box_rect(LONG style, LONG ex_style, const RECT *content_rect,
         rect.top = label_rect->top;
         rect.bottom = label_rect->bottom;
     }
+
+#ifdef __LIBERNT__
+    if ((style & BS_VCENTER) != BS_TOP && (style & BS_VCENTER) != BS_BOTTOM)
+    {
+        rect.top = content_rect->top + (content_height - box_size.cy) / 2;
+        rect.bottom = rect.top + box_size.cy;
+        return rect;
+    }
+#endif
 
     /* Box must have the correct height */
     delta = rect.bottom - rect.top - box_size.cy;
@@ -2399,6 +2424,13 @@ static RECT get_box_rect(LONG style, LONG ex_style, const RECT *content_rect,
         }
     }
 
+#ifdef __LIBERNT__
+    if ((style & BS_VCENTER) == BS_TOP && rect.top < content_rect->top)
+        OffsetRect(&rect, 0, content_rect->top - rect.top);
+    else if ((style & BS_VCENTER) == BS_BOTTOM && rect.bottom > content_rect->bottom)
+        OffsetRect(&rect, 0, content_rect->bottom - rect.bottom);
+#endif
+
     return rect;
 }
 
@@ -2427,7 +2459,8 @@ static void CB_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action )
     GetClientRect(infoPtr->hwnd, &client);
     labelRect = client;
 
-    box_size.cx = 12 * GetDpiForWindow(infoPtr->hwnd) / 96 + 1;
+    UINT dpi = GetDpiForWindow(infoPtr->hwnd);
+    box_size.cx = MulDiv(12, dpi, USER_DEFAULT_SCREEN_DPI) + GetSystemMetricsForDpi(SM_CXBORDER, dpi);
     box_size.cy = box_size.cx;
 
     if ((hFont = infoPtr->font)) SelectObject( hDC, hFont );
@@ -2684,7 +2717,7 @@ static void OB_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action )
     dis.itemState  = ((state & BST_FOCUS) ? ODS_FOCUS : 0) |
                      ((state & BST_PUSHED) ? ODS_SELECTED : 0) |
                      (IsWindowEnabled(infoPtr->hwnd) ? 0: ODS_DISABLED);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         LRESULT ui = DefWindowProcW( infoPtr->hwnd, WM_QUERYUISTATE, 0, 0 );
         if (ui & UISF_HIDEFOCUS) dis.itemState |= ODS_NOFOCUSRECT;
@@ -2947,7 +2980,7 @@ static void draw_split_button_dropdown_glyph(const BUTTON_INFO *infoPtr, HDC hdc
 /**********************************************************************
  *       Command Link Functions
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void PX_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action )
 {
     RECT rc;
@@ -3170,7 +3203,7 @@ static void PB_ThemedPaint(HTHEME theme, const BUTTON_INFO *infoPtr, HDC hDC, in
     parent = GetParent(infoPtr->hwnd);
     if (!parent) parent = infoPtr->hwnd;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (IsThemeBackgroundPartiallyTransparent(theme, BP_PUSHBUTTON, state))
     {
         DrawThemeParentBackground(infoPtr->hwnd, hDC, NULL);

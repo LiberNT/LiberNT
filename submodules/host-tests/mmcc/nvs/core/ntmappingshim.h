@@ -17,6 +17,7 @@ extern PMI_SYSTEM MiMappingTestSystem;
 extern jmp_buf MiMappingTestBugCheck;
 extern ULONG_PTR MiMappingTestBugCheckCode;
 #define MiSystem (*MiMappingTestSystem)
+#define DISPATCH_LEVEL 2
 #define BYTES_TO_PAGES(Size) (((Size) + PAGE_SIZE - 1) >> PAGE_SHIFT)
 #define PAGE_ALIGN(Address) ((PVOID)((ULONG_PTR)(Address) & ~(ULONG_PTR)(PAGE_SIZE - 1)))
 #define ALIGN_DOWN_POINTER_BY(Address, Alignment) ((PVOID)((ULONG_PTR)(Address) & ~((ULONG_PTR)(Alignment) - 1)))

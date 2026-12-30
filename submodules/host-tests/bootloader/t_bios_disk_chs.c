@@ -21,7 +21,8 @@ PBIOS_STARTUP_INFO BiosStartup;
 PBIOS_APPLICATION_PARAMETERS BiosParameters;
 
 static UCHAR* TestDisk;
-static BOOLEAN TestExtensions;
+static BOOLEAN TestExtensions, TestSilentEnd;
+static ULONG TestReported = TEST_SECTORS;
 static ULONG TestExtendedCalls, TestChsCalls, TestFailNext;
 static int Failures;
 
@@ -121,7 +122,7 @@ VOID BiosCall(UCHAR Interrupt, PBIOS_REGISTERS Registers)
             if (!TestExtensions)
                 break;
             Packet = TestReal(Registers->Ds, Registers->Esi);
-            *(PULONGLONG)(Packet + 0x10) = TEST_SECTORS;
+            *(PULONGLONG)(Packet + 0x10) = TestReported;
             *(PUSHORT)(Packet + 0x18) = BIOS_SECTOR;
             Registers->Eax &= ~0xFF00U;
             return;
@@ -136,7 +137,10 @@ VOID BiosCall(UCHAR Interrupt, PBIOS_REGISTERS Registers)
             Block = *(PULONGLONG)(Packet + 8);
             if (Block >= TEST_SECTORS || Count > TEST_SECTORS - Block)
             {
-                TestFail(Registers, 0x04);
+                if (TestSilentEnd)
+                    Registers->Eax &= ~0xFF00U;
+                else
+                    TestFail(Registers, 0x04);
                 return;
             }
             Data = TestReal(*(PUSHORT)(Packet + 6), *(PUSHORT)(Packet + 4));
@@ -283,6 +287,50 @@ static VOID TestDrive(BOOLEAN Extensions)
     }
 }
 
+/* The Hyper-V BIOS reports whole cylinders only, and success for a read past the last sector that transfers nothing */
+static VOID TestShortSize(VOID)
+{
+    static const UCHAR Fills[] = {0x00, 0x55, 0xAA, 0xFF};
+    UCHAR Sectors[3 * BIOS_SECTOR];
+    DK_DEVICE Disk;
+    ULONG Index;
+
+    BiosDiskCount = 0;
+    TestExtensions = TestSilentEnd = TRUE;
+    TestReported = TEST_SECTORS - 200;
+    TestFailNext = 0;
+    TestFill();
+
+    if (!BiosProbeDisk(TEST_DRIVE, FALSE) || !FwGetDisk(0, &Disk))
+    {
+        CHECK(FALSE, "short size: no disk 0");
+        return;
+    }
+    CHECK(Disk.Length == (ULONGLONG)TestReported * BIOS_SECTOR, "short size: length %llu", (unsigned long long)Disk.Length);
+
+    TestRead(&Disk, TestReported - 1, 1, "short size");
+    TestRead(&Disk, TestReported - 1, 2, "short size");
+    TestRead(&Disk, TestReported, 1, "short size");
+    TestRead(&Disk, TestReported - 100, 300, "short size");
+    TestRead(&Disk, TEST_SECTORS - 1, 1, "short size");
+
+    CHECK(!FwReadBlocks(Disk.Firmware, TEST_SECTORS, 1, Sectors), "short size: read past the last sector");
+    CHECK(!FwReadBlocks(Disk.Firmware, TEST_SECTORS - 1, 2, Sectors), "short size: read across the last sector");
+    CHECK(!FwReadBlocks(Disk.Firmware, 0x100000000ULL, 1, Sectors), "short size: read at 4 GiB sectors");
+
+    for (Index = 0; Index < sizeof(Fills); Index++)
+    {
+        memset(TestDisk + (TEST_SECTORS - 1) * BIOS_SECTOR, Fills[Index], BIOS_SECTOR);
+        memset(Sectors, 0x11, sizeof(Sectors));
+        CHECK(FwReadBlocks(Disk.Firmware, TEST_SECTORS - 1, 1, Sectors) &&
+              memcmp(Sectors, TestDisk + (TEST_SECTORS - 1) * BIOS_SECTOR, BIOS_SECTOR) == 0,
+              "short size: a last sector of 0x%02X bytes does not read back", Fills[Index]);
+    }
+
+    TestSilentEnd = FALSE;
+    TestReported = TEST_SECTORS;
+}
+
 int main(void)
 {
     TestDisk = malloc((SIZE_T)TEST_SECTORS * BIOS_SECTOR);
@@ -291,6 +339,7 @@ int main(void)
 
     TestDrive(TRUE);
     TestDrive(FALSE);
+    TestShortSize();
 
     BiosDiskCount = 0;
     TestExtensions = FALSE;

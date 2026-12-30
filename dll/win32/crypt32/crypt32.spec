@@ -19,6 +19,7 @@
 @ stdcall CertControlStore(ptr long long ptr)
 @ stdcall CertCreateCRLContext(long ptr long)
 @ stdcall CertCreateCTLContext(long ptr long)
+@ stdcall CertCreateCTLEntryFromCertificateContextProperties(ptr long ptr long ptr ptr ptr)
 @ stdcall CertCreateCertificateChainEngine(ptr ptr)
 @ stdcall CertCreateCertificateContext(long ptr long)
 @ stdcall CertCreateContext(long long ptr long long ptr)
