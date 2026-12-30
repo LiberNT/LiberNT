@@ -175,7 +175,14 @@ ObInsertObject(PVOID Object, PACCESS_STATE State, ACCESS_MASK Access, ULONG Bias
 ULONG NTAPI MmGetSessionId(PEPROCESS Process) { return 1; }
 SIZE_T NTAPI MmQueryProcessCommitCharge(PEPROCESS Process) { return 1; }
 PVOID NTAPI PsGetProcessWin32Process(PEPROCESS Process) { return NULL; }
-BOOLEAN NTAPI SeSinglePrivilegeCheck(LUID Privilege, KPROCESSOR_MODE Mode) { return TRUE; }
+static BOOLEAN Unprivileged;
+
+BOOLEAN NTAPI
+SeSinglePrivilegeCheck(LUID Privilege, KPROCESSOR_MODE Mode)
+{
+    HOST_CHECK(Privilege.LowPart == SE_INC_BASE_PRIORITY_PRIVILEGE);
+    return !Unprivileged;
+}
 
 NTSTATUS NTAPI
 PspSetProcessPriorityClass(PEPROCESS Process, UCHAR PriorityClass)
@@ -608,6 +615,42 @@ CheckBasicClass(void)
     HOST_CHECK(NtSetInformationJobObject(Job, JobObjectBasicLimitInformation, &Basic, sizeof(Basic)) == STATUS_INVALID_PARAMETER);
 }
 
+/* A class above the normal ones is for whoever may raise priorities, and a refused change leaves the job alone */
+static void
+CheckPriorityPrivilege(void)
+{
+    static const BOOLEAN Raised[] = { FALSE, FALSE, FALSE, TRUE, TRUE, FALSE, FALSE };
+    JOBOBJECT_BASIC_LIMIT_INFORMATION Basic;
+    NTSTATUS Status, Expected;
+    ULONG Class, Flags, Set;
+    HANDLE Job;
+
+    for (Set = 0; Set < 8; Set++)
+    {
+        for (Class = 0; Class <= RTL_NUMBER_OF(Raised); Class++)
+        {
+            Reset();
+            Job = CreateJob();
+            Unprivileged = (Set & 1) != 0;
+            Flags = (Set & 2) ? PRIORITY : 0;
+            Expected = Flags == 0 ? STATUS_SUCCESS :
+                       Class == RTL_NUMBER_OF(Raised) ? STATUS_INVALID_PARAMETER :
+                       Unprivileged && Raised[Class] ? STATUS_PRIVILEGE_NOT_HELD : STATUS_SUCCESS;
+            RtlZeroMemory(&Basic, sizeof(Basic));
+            Basic.LimitFlags = Flags;
+            Basic.PriorityClass = Class;
+            Status = (Set & 4) ? NtSetInformationJobObject(Job, JobObjectBasicLimitInformation, &Basic, sizeof(Basic)) :
+                                 LimitAll(Job, Flags, 0, Class, 0);
+            HOST_CHECK_MSG(Status == Expected, "class %u in set %u: %#x and not %#x", (unsigned)Class, (unsigned)Set,
+                           (unsigned)Status, (unsigned)Expected);
+            HOST_CHECK(NtQueryInformationJobObject(Job, JobObjectBasicLimitInformation, &Basic, sizeof(Basic), NULL) ==
+                       STATUS_SUCCESS);
+            HOST_CHECK(Basic.LimitFlags == (NT_SUCCESS(Expected) ? Flags : 0));
+            Unprivileged = FALSE;
+        }
+    }
+}
+
 /* TWO CALLERS ****************************************************************/
 
 typedef NTSTATUS (*CHANGE)(KAFFINITY Mask);
@@ -736,6 +779,7 @@ main(void)
     CheckSchedulingClass();
     CheckSet();
     CheckBasicClass();
+    CheckPriorityPrivilege();
     CheckOrder("mask", SetThreadMask);
     CheckOrder("group mask", SetThreadGroupMask);
     CheckTogether();

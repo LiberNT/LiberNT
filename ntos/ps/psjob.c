@@ -2145,13 +2145,16 @@ NtSetInformationJobObject(
             }
 
             /*
-             * Asking for the real-time class for a whole job needs the
-             * privilege to raise priority, as it does for one process.
+             * Asking for a class above the normal ones for a whole job needs
+             * the privilege to raise priority. One process may have the high
+             * class without it.
              */
             if ((Extended.BasicLimitInformation.LimitFlags &
                  JOB_OBJECT_LIMIT_PRIORITY_CLASS) != 0 &&
-                Extended.BasicLimitInformation.PriorityClass ==
-                    PROCESS_PRIORITY_CLASS_REALTIME &&
+                (Extended.BasicLimitInformation.PriorityClass ==
+                     PROCESS_PRIORITY_CLASS_HIGH ||
+                 Extended.BasicLimitInformation.PriorityClass ==
+                     PROCESS_PRIORITY_CLASS_REALTIME) &&
                 !SeSinglePrivilegeCheck(SeIncreaseBasePriorityPrivilege,
                                         PreviousMode))
             {

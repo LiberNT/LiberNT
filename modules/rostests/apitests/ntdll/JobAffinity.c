@@ -232,8 +232,10 @@ static void CheckNewThread(int Line, LONG_PTR Mask, int Ideal, NTSTATUS Expected
         NtTerminateThread(Handle, 0);
         NtClose(Handle);
     }
-    ok_(__FILE__, Line)(Basic.AffinityMask == Thread, "thread %Ix, expected %Ix\n", Basic.AffinityMask, Thread);
-    ok_(__FILE__, Line)(ProcessMask() == Process, "process %Ix, expected %Ix\n", ProcessMask(), Process);
+    ok_(__FILE__, Line)(Basic.AffinityMask == Thread, "thread %Ix, expected %Ix\n", (size_t)Basic.AffinityMask,
+                        (size_t)Thread);
+    ok_(__FILE__, Line)(ProcessMask() == Process, "process %Ix, expected %Ix\n", (size_t)ProcessMask(),
+                        (size_t)Process);
 }
 
 #define NEW_THREAD(Start, ...) do { \
@@ -368,9 +370,58 @@ static void TestBasicClass(void)
     NtClose(Job);
 }
 
+/* A class above the normal ones is for whoever may raise priorities, and a refused change leaves the job alone */
+static void TestPriorityPrivilege(void)
+{
+    HANDLE Job = CreateJob();
+    JOBOBJECT_BASIC_LIMIT_INFORMATION Basic;
+    BOOLEAN Enabled, Ignored, Raised;
+    NTSTATUS Expected;
+    ULONG Class, Set;
+
+    for (Enabled = FALSE; Enabled <= TRUE; Enabled++)
+    {
+        ok_hex(RtlAdjustPrivilege(SE_INC_BASE_PRIORITY_PRIVILEGE, Enabled, FALSE, &Ignored), STATUS_SUCCESS);
+        for (Class = PROCESS_PRIORITY_CLASS_IDLE; Class <= PROCESS_PRIORITY_CLASS_ABOVE_NORMAL + 1; Class++)
+        {
+            Raised = Class == PROCESS_PRIORITY_CLASS_HIGH || Class == PROCESS_PRIORITY_CLASS_REALTIME;
+            Expected = Class > PROCESS_PRIORITY_CLASS_ABOVE_NORMAL ? STATUS_INVALID_PARAMETER :
+                       Raised && !Enabled ? STATUS_PRIVILEGE_NOT_HELD : STATUS_SUCCESS;
+
+            winetest_push_context("privilege %d class %lu", Enabled, Class);
+            for (Set = 0; Set < 2; Set++)
+            {
+                RtlZeroMemory(&Basic, sizeof(Basic));
+                Basic.LimitFlags = PRIORITY;
+                Basic.PriorityClass = Class;
+                ok_hex(Limit(Job, 0, 0, 0), STATUS_SUCCESS);
+                if (Set == 0)
+                    ok_hex(Limit(Job, PRIORITY, 0, Class), Expected);
+                else
+                    ok_hex(NtSetInformationJobObject(Job, JobObjectBasicLimitInformation, &Basic, sizeof(Basic)), Expected);
+                ok_hex(NtQueryInformationJobObject(Job, JobObjectBasicLimitInformation, &Basic, sizeof(Basic), NULL), STATUS_SUCCESS);
+                ok_hex(Basic.LimitFlags, NT_SUCCESS(Expected) ? PRIORITY : 0);
+                ok_long(Basic.PriorityClass, NT_SUCCESS(Expected) ? Class : 0);
+            }
+            /* The class is only looked at when its limit is asked for */
+            ok_hex(Limit(Job, 0, 0, Class), STATUS_SUCCESS);
+            winetest_pop_context();
+        }
+    }
+    NtClose(Job);
+}
+
 START_TEST(JobAffinity)
 {
+    BOOLEAN Enabled;
+
     TestBasicClass();
+    if (RtlAdjustPrivilege(SE_INC_BASE_PRIORITY_PRIVILEGE, TRUE, FALSE, &Enabled) != STATUS_SUCCESS)
+    {
+        skip("The process may not raise priorities\n");
+        return;
+    }
+    TestPriorityPrivilege();
     if (NtCurrentTeb()->ProcessEnvironmentBlock->NumberOfProcessors < 2)
     {
         skip("One processor only\n");
