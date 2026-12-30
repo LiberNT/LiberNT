@@ -10,10 +10,12 @@
 
 extern void func_DecoderFrameSize(void);
 extern void func_FilterGraphPosition(void);
+extern void func_StreamMediaType(void);
 
 const struct test winetest_testlist[] =
 {
     { "DecoderFrameSize", func_DecoderFrameSize },
     { "FilterGraphPosition", func_FilterGraphPosition },
+    { "StreamMediaType", func_StreamMediaType },
     { 0, 0 }
 };

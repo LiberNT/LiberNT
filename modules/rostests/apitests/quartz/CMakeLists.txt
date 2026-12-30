@@ -6,6 +6,7 @@
 list(APPEND SOURCE
     DecoderFrameSize.c
     FilterGraphPosition.c
+    StreamMediaType.c
     testlist.c)
 
 add_executable(quartz_apitest ${SOURCE})

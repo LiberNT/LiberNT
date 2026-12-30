@@ -566,6 +566,15 @@ static unsigned int align(unsigned int n, unsigned int alignment)
 
 static void subtype_from_pf(GUID *subtype, const DDPIXELFORMAT *pf)
 {
+#ifdef __LIBERNT__
+    if (pf->dwFlags & DDPF_FOURCC)
+    {
+        *subtype = MEDIATYPE_Video;
+        subtype->Data1 = pf->dwFourCC;
+        return;
+    }
+#endif
+
     if (pf->dwRGBBitCount == 16 && pf->dwRBitMask == 0x7c00)
         *subtype = MEDIASUBTYPE_RGB555;
     else if (pf->dwRGBBitCount == 16 && pf->dwRBitMask == 0xf800)
@@ -601,6 +610,11 @@ static void set_mt_from_desc(AM_MEDIA_TYPE *mt, const DDSURFACEDESC *format, uns
     videoinfo->bmiHeader.biWidth = pitch * 8 / format->ddpfPixelFormat.dwRGBBitCount;
     videoinfo->bmiHeader.biHeight = -format->dwHeight;
     videoinfo->bmiHeader.biBitCount = format->ddpfPixelFormat.dwRGBBitCount;
+#ifdef __LIBERNT__
+    if (format->ddpfPixelFormat.dwFlags & DDPF_FOURCC)
+        videoinfo->bmiHeader.biCompression = format->ddpfPixelFormat.dwFourCC;
+    else
+#endif
     videoinfo->bmiHeader.biCompression = BI_RGB;
     videoinfo->bmiHeader.biPlanes = 1;
     videoinfo->bmiHeader.biSizeImage = align(pitch * format->dwHeight, 4);
@@ -1033,8 +1047,12 @@ static HRESULT WINAPI enum_media_types_Next(IEnumMediaTypes *iface, ULONG count,
 {
     struct enum_media_types *enum_media_types = impl_from_IEnumMediaTypes(iface);
     struct format *format;
+#ifdef __LIBERNT__
+    DWORD bit_count;
+#else
     DWORD bytes_per_pixel;
     GUID *subtype;
+#endif
 
     TRACE("iface %p, count %lu, mts %p, ret_count %p.\n", iface, count, mts, ret_count);
 
@@ -1045,8 +1063,29 @@ static HRESULT WINAPI enum_media_types_Next(IEnumMediaTypes *iface, ULONG count,
     {
         format = &enum_media_types->stream->format;
         mts[0] = CoTaskMemAlloc(sizeof(AM_MEDIA_TYPE));
+#ifdef __LIBERNT__
+        if (!mts[0])
+        {
+            *ret_count = 0;
+            return E_OUTOFMEMORY;
+        }
+#endif
         memset(mts[0], 0, sizeof(AM_MEDIA_TYPE));
         mts[0]->majortype = MEDIATYPE_Video;
+#ifdef __LIBERNT__
+        if (enum_media_types->stream->peer || (format->flags & DDSD_PIXELFORMAT))
+        {
+            subtype_from_pf(&mts[0]->subtype, &format->pf);
+            bit_count = format->pf.dwRGBBitCount;
+        }
+        else
+        {
+            mts[0]->subtype = MEDIASUBTYPE_RGB8;
+            bit_count = 8;
+        }
+        mts[0]->bFixedSizeSamples = TRUE;
+        mts[0]->lSampleSize = align((format->width * bit_count + 7) / 8, 4) * format->height;
+#else
         if (enum_media_types->stream->peer)
             mts[0]->subtype = enum_media_types->stream->mt.subtype;
         else if (enum_media_types->stream->format.flags & DDSD_PIXELFORMAT)
@@ -1068,6 +1107,7 @@ static HRESULT WINAPI enum_media_types_Next(IEnumMediaTypes *iface, ULONG count,
             bytes_per_pixel = 4;
 
         mts[0]->lSampleSize = format->width * format->height * bytes_per_pixel;
+#endif
         ++enum_media_types->index;
         *ret_count = 1;
         return count == 1 ? S_OK : S_FALSE;
@@ -1451,6 +1491,10 @@ static HRESULT WINAPI ddraw_sink_QueryAccept(IPin *iface, const AM_MEDIA_TYPE *m
 
     if (stream->format.flags & DDSD_PIXELFORMAT)
     {
+#ifdef __LIBERNT__
+        if (stream->format.pf.dwFlags & DDPF_FOURCC)
+            return VFW_E_TYPE_NOT_ACCEPTED;
+#endif
         subtype_from_pf(&subtype, &stream->format.pf);
 
         return IsEqualGUID(&mt->subtype, &subtype) ? S_OK : VFW_E_TYPE_NOT_ACCEPTED;
