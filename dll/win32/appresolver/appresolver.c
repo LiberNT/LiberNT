@@ -213,12 +213,30 @@ AppGetImagePath(HANDLE Process, PWSTR *ImagePath)
         return HRESULT_FROM_WIN32(GetLastError());
 
     assert(Length < ARRAYSIZE(Buffer));
+    /* The System process has an empty image name */
+    if (!Length)
+        return E_FAIL;
+
     LongLength = GetLongPathNameW(Buffer, LongPath, ARRAYSIZE(LongPath));
     if (LongLength && LongLength < ARRAYSIZE(LongPath))
         *ImagePath = AppDuplicateString(LongPath, LongLength);
     else
         *ImagePath = AppDuplicateString(Buffer, Length);
     return *ImagePath ? S_OK : E_OUTOFMEMORY;
+}
+
+static BOOL
+AppHasExited(DWORD ProcessId)
+{
+    HANDLE Process = OpenProcess(SYNCHRONIZE, FALSE, ProcessId);
+    BOOL Exited;
+
+    if (!Process)
+        return FALSE;
+
+    Exited = WaitForSingleObject(Process, 0) == WAIT_OBJECT_0;
+    CloseHandle(Process);
+    return Exited;
 }
 
 static HRESULT
@@ -355,7 +373,8 @@ AppResolver_GetAppIDForProcess(IApplicationResolver *iface, DWORD dwProcessID, P
         hr = HRESULT_FROM_WIN32(GetLastError());
         goto Done;
     }
-    if (ExitCode != STILL_ACTIVE)
+    /* STILL_ACTIVE is also a valid exit code */
+    if (ExitCode != STILL_ACTIVE || AppHasExited(dwProcessID))
     {
         hr = E_ACCESSDENIED;
         goto Done;

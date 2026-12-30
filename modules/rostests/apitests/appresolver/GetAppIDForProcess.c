@@ -174,6 +174,32 @@ TestExitedProcess(void)
 }
 
 static void
+TestSystemProcess(void)
+{
+    /* Windows 11 refuses a standard user before it looks at the image name */
+    ok_appid_hr(4, IsUserAnAdmin() ? E_FAIL : E_ACCESSDENIED);
+}
+
+static void
+TestExitCodeStillActive(void)
+{
+    WCHAR Path[MAX_PATH];
+    PROCESS_INFORMATION Info;
+
+    GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
+    if (!StartSuspended(Path, L"GetAppIDForProcess exit259", &Info))
+    {
+        ok(0, "CreateProcess failed with %lu\n", GetLastError());
+        return;
+    }
+    ResumeThread(Info.hThread);
+    ok(WaitForSingleObject(Info.hProcess, INFINITE) == WAIT_OBJECT_0, "child did not exit\n");
+    ok_appid_hr(Info.dwProcessId, E_ACCESSDENIED);
+    CloseHandle(Info.hThread);
+    CloseHandle(Info.hProcess);
+}
+
+static void
 TestLowerCasePath(PCWSTR SystemDir)
 {
     WCHAR Path[MAX_PATH], Expected[MAX_PATH];
@@ -260,6 +286,8 @@ START_TEST(GetAppIDForProcess)
     }
     if (argc >= 3 && !strcmp(argv[2], "exit"))
         return;
+    if (argc >= 3 && !strcmp(argv[2], "exit259"))
+        ExitProcess(259);
 
     hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     ok(hr == S_OK, "CoInitializeEx returned %08lx\n", hr);
@@ -313,6 +341,8 @@ START_TEST(GetAppIDForProcess)
     }
     TestPlainPath();
     TestExitedProcess();
+    TestExitCodeStillActive();
+    TestSystemProcess();
     TestChildExplicitAppId();
 
     hr = SetCurrentProcessExplicitAppUserModelID(L"LiberNT.Test.AppId");
