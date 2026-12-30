@@ -1328,6 +1328,7 @@ static void test_debug_loop_wow64(void)
             ok(0, "Unexpected event: %lu\n", ev.dwDebugEventCode);
             /* fall through */
 #ifdef __LIBERNT__
+        case OUTPUT_DEBUG_STRING_EVENT:
         /* The debuggee may still be loading when its window shows */
         case LOAD_DLL_DEBUG_EVENT:
             if (ev.dwDebugEventCode == LOAD_DLL_DEBUG_EVENT && ev.u.LoadDll.hFile) CloseHandle( ev.u.LoadDll.hFile );
@@ -1340,7 +1341,12 @@ static void test_debug_loop_wow64(void)
         case CREATE_THREAD_DEBUG_EVENT:
 #endif
         case EXIT_THREAD_DEBUG_EVENT:
+#ifdef __LIBERNT__
+            ret = ContinueDebugEvent( ev.dwProcessId, ev.dwThreadId,
+                                      ev.dwDebugEventCode == EXCEPTION_DEBUG_EVENT ? DBG_EXCEPTION_NOT_HANDLED : DBG_CONTINUE );
+#else
             ret = ContinueDebugEvent( ev.dwProcessId, ev.dwThreadId, DBG_CONTINUE );
+#endif
             ok(ret, "ContinueDebugEvent failed, last error %#lx.\n", GetLastError());
             break;
         }
