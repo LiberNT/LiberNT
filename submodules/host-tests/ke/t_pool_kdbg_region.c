@@ -5,6 +5,10 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#ifndef KDBG
+#define KDBG 1
+#endif
+
 #include "ntos/mm/pool/debug/poolkdbg.c"
 #include <hostrt.h>
 #include <stdarg.h>
