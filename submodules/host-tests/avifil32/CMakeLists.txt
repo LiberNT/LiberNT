@@ -5,7 +5,7 @@
 
 host_c_test(NAME avifil32.wave_format SOURCE t_wave_format.c
     INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/avifil32 ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/wine
-    DEFINES __WINESRC__ _WINSOCK2API_ _WINSOCKAPI_)
+    DEFINES __WINESRC__ WINE_NO_TRACE_MSGS WINE_NO_DEBUG_MSGS _WINSOCK2API_ _WINSOCKAPI_)
 
 host_c_test(NAME avifil32.stream_time SOURCE t_stream_time.c
     INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/avifil32 ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/wine

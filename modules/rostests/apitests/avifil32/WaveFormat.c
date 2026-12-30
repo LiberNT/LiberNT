@@ -111,6 +111,48 @@ CheckWave(
 }
 
 static VOID
+CheckLongName(VOID)
+{
+    WCHAR Folder[MAX_PATH];
+    AVISTREAMINFOW Info;
+    PAVISTREAM Stream;
+    PAVIFILE File = NULL;
+    WCHAR *Name, *Start;
+    ULONG i;
+    HRESULT Result;
+
+    if (!GetTempPathW(ARRAYSIZE(Folder), Folder))
+        return;
+    Name = Folder + wcslen(Folder);
+    for (i = 0; i < 120; i++)
+        Name[i] = L'a' + i % 26;
+    wcscpy(Name + i, L".wav");
+    ok(CopyFileW(FileName, Folder, FALSE), "CopyFileW failed: %lu\n", GetLastError());
+
+    Result = AVIFileOpenW(&File, Folder, OF_READ | OF_SHARE_DENY_WRITE, (CLSID *)&WaveHandler);
+    ok(Result == AVIERR_OK, "long name: AVIFileOpenW returned 0x%lx\n", Result);
+    if (SUCCEEDED(Result))
+    {
+        Result = AVIFileGetStream(File, &Stream, streamtypeAUDIO, 0);
+        ok(Result == AVIERR_OK, "long name: AVIFileGetStream returned 0x%lx\n", Result);
+        if (SUCCEEDED(Result))
+        {
+            memset(&Info, 0, sizeof(Info));
+            Result = AVIStreamInfoW(Stream, &Info, sizeof(Info));
+            ok(Result == AVIERR_OK, "long name: AVIStreamInfoW returned 0x%lx\n", Result);
+            ok(wcslen(Info.szName) == ARRAYSIZE(Info.szName) - 1, "long name: %u characters\n", (UINT)wcslen(Info.szName));
+            Start = wcsstr(Info.szName, L": abc");
+            ok(Start != NULL, "long name: '%ls'\n", Info.szName);
+            if (Start)
+                ok(!wcsncmp(Start + 2, Name, wcslen(Start + 2)), "long name: '%ls'\n", Info.szName);
+            AVIStreamRelease(Stream);
+        }
+        AVIFileRelease(File);
+    }
+    DeleteFileW(Folder);
+}
+
+static VOID
 CheckSun(
     _In_ PCSTR Name,
     _In_ DWORD Encoding,
@@ -143,6 +185,7 @@ START_TEST(WaveFormat)
     AVIFileInit();
 
     CheckWave("PCM", WAVE_FORMAT_PCM, 4, 0, sizeof(PCMWAVEFORMAT), AVIERR_OK);
+    CheckLongName();
     CheckWave("u-law", WAVE_FORMAT_MULAW, 2, 0, sizeof(WAVEFORMATEX), AVIERR_OK);
     CheckWave("ADPCM", WAVE_FORMAT_ADPCM, 2, 14, sizeof(WAVEFORMATEX) + 14, AVIERR_OK);
     CheckWave("PCM without a block alignment", WAVE_FORMAT_PCM, 0, 0, sizeof(PCMWAVEFORMAT), AVIERR_FILEREAD);

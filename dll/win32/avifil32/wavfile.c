@@ -524,8 +524,15 @@ static HRESULT WINAPI IPersistFile_fnLoad(IPersistFile *iface, LPCOLESTR pszFile
 	      ARRAY_SIZE(This->fInfo.szFileType));
   if (LoadStringW(AVIFILE_hModule, IDS_WAVESTREAMFORMAT,
 		  wszStreamFmt, ARRAY_SIZE(wszStreamFmt)) > 0) {
+#ifdef __LIBERNT__
+    WCHAR szName[1024];
+
+    wsprintfW(szName, wszStreamFmt, AVIFILE_BasenameW(This->szFileName));
+    lstrcpynW(This->sInfo.szName, szName, ARRAY_SIZE(This->sInfo.szName));
+#else
     wsprintfW(This->sInfo.szName, wszStreamFmt,
 	      AVIFILE_BasenameW(This->szFileName));
+#endif
   }
 
   /* should we create a new file? */

@@ -172,6 +172,86 @@ static VOID CheckRefused(const char *Name, HRESULT Result, const IAVIFileImpl *L
     HOST_CHECK_MSG(Loaded->sInfo.dwSampleSize == 0, "%s: sample size %#x", Name, (unsigned)Loaded->sInfo.dwSampleSize);
 }
 
+HMODULE AVIFILE_hModule;
+
+HMMIO WINAPI mmioOpenW(LPWSTR Name, LPMMIOINFO Info, DWORD Flags)
+{
+    (void)Name; (void)Info; (void)Flags;
+    return TEST_FILE;
+}
+
+INT WINAPI LoadStringW(HINSTANCE Instance, UINT Id, LPWSTR Buffer, INT Size)
+{
+    (void)Instance; (void)Id;
+    HOST_CHECK(Size > 2);
+    Buffer[0] = '%';
+    Buffer[1] = 's';
+    Buffer[2] = 0;
+    return 2;
+}
+
+INT WINAPI lstrlenW(LPCWSTR Text)
+{
+    INT Length = 0;
+
+    while (Text[Length])
+        Length++;
+    return Length;
+}
+
+LPWSTR WINAPI lstrcpynW(LPWSTR Target, LPCWSTR Source, INT Size)
+{
+    INT i;
+
+    for (i = 0; i + 1 < Size && Source[i]; i++)
+        Target[i] = Source[i];
+    Target[i] = 0;
+    return Target;
+}
+
+LPWSTR WINAPI lstrcpyW(LPWSTR Target, LPCWSTR Source)
+{
+    return lstrcpynW(Target, Source, lstrlenW(Source) + 1);
+}
+
+INT WINAPIV wsprintfW(LPWSTR Buffer, LPCWSTR Format, ...)
+{
+    va_list Arguments;
+
+    va_start(Arguments, Format);
+    lstrcpyW(Buffer, va_arg(Arguments, LPCWSTR));
+    va_end(Arguments);
+    return lstrlenW(Buffer);
+}
+
+LPCWSTR AVIFILE_BasenameW(LPCWSTR FileName)
+{
+    return FileName;
+}
+
+static VOID CheckName(INT Length)
+{
+    WCHAR Name[256] = { 0 };
+    IAVIFileImpl Loaded;
+    HRESULT Result;
+    INT Limit;
+    INT i;
+
+    for (i = 0; i < Length; i++)
+        Name[i] = 'a' + i % 26;
+    memset(&Loaded, 0, sizeof(Loaded));
+    Limit = ARRAYSIZE(Loaded.sInfo.szName) - 1;
+    Result = IPersistFile_fnLoad(&Loaded.IPersistFile_iface, Name, OF_CREATE);
+    HOST_CHECK_MSG(Result == AVIERR_OK, "name of %d characters: result %#x", Length, (unsigned)Result);
+    HOST_CHECK_MSG(Loaded.lpFormat == NULL, "name of %d characters: format %p", Length, (void *)Loaded.lpFormat);
+    HOST_CHECK_MSG(Loaded.cbFormat == 0, "name of %d characters: format size %#x", Length, (unsigned)Loaded.cbFormat);
+    for (i = 0; i < min(Length, Limit) && Loaded.sInfo.szName[i] == Name[i]; i++)
+        continue;
+    HOST_CHECK_MSG(i == min(Length, Limit), "name of %d characters differs at %d", Length, i);
+    HOST_CHECK_MSG(Loaded.sInfo.szName[i] == 0, "name of %d characters goes on at %d", Length, i);
+    free(Loaded.szFileName);
+}
+
 int main(void)
 {
     IAVIFileImpl Loaded;
@@ -201,5 +281,10 @@ int main(void)
     CheckLoaded("stereo au file", Result, &Loaded, 4);
     Result = LoadSun(&Loaded, AU_ENCODING_PCM_8, 0x10000);
     CheckLoaded("au file with 65536 channels", Result, &Loaded, 1);
+
+    CheckName(8);
+    CheckName(63);
+    CheckName(64);
+    CheckName(200);
     return HOST_CHECK_DONE();
 }
