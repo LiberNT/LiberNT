@@ -285,6 +285,7 @@ typedef struct _LX_TTY
 struct _LX_FILE
 {
     volatile LONG RefCount;
+    volatile LONG Passed;
     const LX_FILE_OPS *Ops;
     ULONG Flags;
     ULONG Type;
@@ -1362,6 +1363,7 @@ PLX_FILE LxEpollTarget(_In_ PLX_FILE EpollFile, _In_ LONG Fd, _In_ ULONG Offset,
 VOID LxPipeInitialize(VOID);
 BOOLEAN LxFileIsSocket(_In_ PLX_FILE File);
 VOID LxSocketInitialize(VOID);
+VOID LxSocketSettle(VOID);
 VOID LxInotifyNotify(_In_ PLX_INSTANCE Instance, _In_ PCSTR Path, _In_ ULONG Mask, _In_ BOOLEAN Removed);
 VOID LxInotifyEvent(_In_ PLX_PROCESS Process, _In_ PCSTR Path, _In_ ULONG Mask, _In_ BOOLEAN Removed);
 VOID LxInotifyFileEvent(_In_ PLX_FILE File, _In_ ULONG Mask);

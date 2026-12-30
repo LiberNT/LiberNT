@@ -13,8 +13,8 @@
 
 static pthread_mutex_t State = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t Changed = PTHREAD_COND_INITIALIZER;
-static pthread_mutex_t Mutexes;
 static ULONG Blocked;
+static BOOLEAN HoldWoken; /* A thread that has waited for data goes on once this is cleared */
 static LX_INSTANCE Instance;
 static LX_NS NetNs;
 static LX_PROCESS Process;
@@ -29,18 +29,42 @@ KeInitializeEvent(PRKEVENT Event, EVENT_TYPE Type, BOOLEAN Signaled)
 NTSTATUS
 KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
 {
+    LONG64 Deadline = Timeout != NULL ? (LONG64)KeQueryInterruptTime() - Timeout->QuadPart : MAXLONGLONG;
+    NTSTATUS Status = STATUS_SUCCESS;
     PKEVENT Event = Object;
 
+    HOST_CHECK(Timeout == NULL || Timeout->QuadPart <= 0);
     pthread_mutex_lock(&State);
     Blocked++;
     pthread_cond_broadcast(&Changed);
-    while (Event->Header.SignalState == 0)
+    while (Event->Header.SignalState == 0 && (LONG64)KeQueryInterruptTime() < Deadline)
         pthread_cond_wait(&Changed, &State);
     Blocked--;
-    if (Event->Header.Type == SynchronizationEvent)
+    pthread_cond_broadcast(&Changed);
+    if (Event->Header.SignalState == 0)
+        Status = STATUS_TIMEOUT;
+    else if (Event->Header.Type == SynchronizationEvent)
         Event->Header.SignalState = 0;
+    while (Mode == UserMode && HoldWoken)
+        pthread_cond_wait(&Changed, &State);
     pthread_mutex_unlock(&State);
-    return STATUS_SUCCESS;
+    return Status;
+}
+
+/* No timer object, so a wait takes its time limit along */
+PEX_TIMER NTAPI
+ExAllocateTimer(PEXT_CALLBACK Callback, PVOID Context, ULONG Attributes)
+{
+    return NULL;
+}
+
+static inline void
+PassTime(ULONG Milliseconds)
+{
+    pthread_mutex_lock(&State);
+    HostSetInterruptTime(HostGetInterruptTime() + Milliseconds * 10000ULL);
+    pthread_cond_broadcast(&Changed);
+    pthread_mutex_unlock(&State);
 }
 
 LONG
@@ -56,13 +80,23 @@ KeSetEvent(PRKEVENT Event, KPRIORITY Increment, BOOLEAN Wait)
 VOID
 ExAcquireFastMutex(PFAST_MUTEX Mutex)
 {
-    pthread_mutex_lock(&Mutexes);
+    pthread_mutex_lock(&State);
+    if (Mutex->Owner == (PVOID)pthread_self())
+        HostFail("a thread takes a fast mutex that it holds");
+    while (Mutex->Owner != NULL)
+        pthread_cond_wait(&Changed, &State);
+    Mutex->Owner = (PVOID)pthread_self();
+    pthread_mutex_unlock(&State);
 }
 
 VOID
 ExReleaseFastMutex(PFAST_MUTEX Mutex)
 {
-    pthread_mutex_unlock(&Mutexes);
+    pthread_mutex_lock(&State);
+    HOST_CHECK(Mutex->Owner == (PVOID)pthread_self());
+    Mutex->Owner = NULL;
+    pthread_cond_broadcast(&Changed);
+    pthread_mutex_unlock(&State);
 }
 
 NTSTATUS WINAPI
@@ -111,11 +145,6 @@ LxCurrentClient(VOID)
 static void
 PrepareProcess(void)
 {
-    pthread_mutexattr_t Recursive;
-
-    pthread_mutexattr_init(&Recursive);
-    pthread_mutexattr_settype(&Recursive, PTHREAD_MUTEX_RECURSIVE);
-    pthread_mutex_init(&Mutexes, &Recursive);
     Instance.RefCount = 1;
     NetNs.RefCount = 1;
     Process.Instance = &Instance;
