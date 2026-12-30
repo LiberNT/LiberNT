@@ -199,7 +199,9 @@ static HRESULT WINAPI tables_GetRow(IMetaDataTables *iface, ULONG idx_tbl, ULONG
 
     if (FAILED(hr = assembly_get_table(impl->assembly, idx_tbl, &table))) return hr;
 
+#ifndef __LIBERNT__
     assert(table.start);
+#endif
     idx_row--; /* Row indices are 1-based. */
     if (idx_row >= table.num_rows) return E_INVALIDARG;
     *(const BYTE **)row = table.start + (size_t)(table.row_size * idx_row);
@@ -562,9 +564,20 @@ static struct clr_type_path type_split_name(const char *nameA)
     struct clr_type_path path;
     const char *sep;
 
+#ifdef __LIBERNT__
+    sep = strrchr(nameA, '.');
+    if (sep && sep != nameA && sep[-1] == '.')
+        sep--;
+    else if (sep == nameA)
+        sep = NULL;
+    if (sep)
+    {
+        path.namespace = sep == nameA ? "" : nameA;
+#else
     if ((sep = strrchr(nameA, '.')))
     {
         path.namespace = nameA;
+#endif
         path.ns_len = sep - nameA;
         path.type_name = &sep[1];
     }
@@ -672,6 +685,9 @@ static HRESULT WINAPI import_FindTypeDefByName(IMetaDataImport *iface, const WCH
     TRACE("(%p, %s, %s, %p)\n", iface, debugstr_w(name), debugstr_mdToken(enclosing_class), type_def);
 
     if (!name) return E_INVALIDARG;
+#ifdef __LIBERNT__
+    *type_def = mdTypeDefNil;
+#endif
     if (!IsNilToken(enclosing_class) && enclosing_class != TokenFromRid(1, mdtModule))
     {
         CorTokenType type = TypeFromToken(enclosing_class);
