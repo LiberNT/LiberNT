@@ -3815,6 +3815,10 @@ static DWORD get_device_reg_properties(HKEY base_key, DEVPROPKEY *buf, DWORD buf
         len = ARRAY_SIZE(guid_string);
         if ((error = RegEnumKeyExW(properties, i, guid_string, &len, NULL, NULL, NULL, NULL)))
         {
+#ifdef __LIBERNT__
+            if (error == ERROR_MORE_DATA)
+                continue;
+#endif
             if (error == ERROR_NO_MORE_ITEMS)
                 error = ERROR_SUCCESS;
             break;
@@ -3831,16 +3835,31 @@ static DWORD get_device_reg_properties(HKEY base_key, DEVPROPKEY *buf, DWORD buf
         for (j = 0; ; j++)
         {
             DEVPROPID pid;
+#ifdef __LIBERNT__
+            WCHAR key_name[9];
+
+            len = ARRAY_SIZE(key_name);
+#else
             WCHAR key_name[6];
 
             len = 5;
+#endif
             if ((error = RegEnumKeyExW(format_key, j, key_name, &len, NULL, NULL, NULL, NULL)))
             {
+#ifdef __LIBERNT__
+                if (error == ERROR_MORE_DATA)
+                    continue;
+#endif
                 if (error == ERROR_NO_MORE_ITEMS)
                     error = ERROR_SUCCESS;
                 break;
             }
+#ifdef __LIBERNT__
+            /* TODO: Leave out a key that holds no value */
+            pid = wcstoul(key_name, NULL, 16);
+#else
             swscanf(key_name, L"%04X", &pid);
+#endif
             if (++count <= buf_len)
             {
                 keys[count - 1].fmtid = guid;
