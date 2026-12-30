@@ -939,14 +939,19 @@ WmiRepoOwnsClass(const WCHAR *Namespace, const WCHAR *Class)
 
     if (!Class)
         return FALSE;
-    if (!_wcsicmp(Class, L"__SystemSecurity"))
-        return FALSE;
     if (Class[0] == L'_' && Class[1] == L'_')
         return TRUE;
     if (FAILED(WmiRepoGetClass(Namespace, Class, &Object)))
         return FALSE;
     IWbemClassObject_Release(Object);
     return TRUE;
+}
+
+/* A built-in table holds the instance of __SystemSecurity, so reads of it are left to that table */
+static BOOL
+WmiRepoReadsClass(const WCHAR *Namespace, const WCHAR *Class)
+{
+    return Class && _wcsicmp(Class, L"__SystemSecurity") && WmiRepoOwnsClass(Namespace, Class);
 }
 
 HRESULT
@@ -983,7 +988,8 @@ WmiBuiltinNamespaceHook(const WCHAR *Namespace, const WCHAR *Operation, const WC
     if (SUCCEEDED(WmiParsePath(Text, &Path)))
     {
         Class = Path.Class;
-        *Handled = WmiRepoOwnsClass(Services.Namespace, Class);
+        *Handled = _wcsicmp(Operation, L"GetObject") ? WmiRepoOwnsClass(Services.Namespace, Class) :
+                                                       WmiRepoReadsClass(Services.Namespace, Class);
         WmiFreePath(&Path);
     }
     else if (!_wcsicmp(Operation, L"ExecQuery") || !_wcsicmp(Operation, L"CreateInstanceEnum"))
@@ -1027,7 +1033,7 @@ WmiBuiltinNamespaceEnum(const WCHAR *Namespace, const WCHAR *Operation, const WC
             return S_OK;
         Class = WmiQueryClass(Query);
     }
-    if (WmiRepoOwnsClass(Services.Namespace, Class))
+    if (WmiRepoReadsClass(Services.Namespace, Class))
     {
         BSTR Language = SysAllocString(L"WQL"), String = SysAllocString(Text);
 
