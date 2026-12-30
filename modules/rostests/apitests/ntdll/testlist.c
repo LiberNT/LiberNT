@@ -320,6 +320,7 @@ extern void func_RtlLocateExtendedFeature(void);
 extern void func_RtlMemoryStream(void);
 extern void func_PfxPrefixTable(void);
 extern void func_RtlSetTimeZoneInformation(void);
+extern void func_RtlApplicationVerifierStop(void);
 extern void func_RtlAddressInSectionTable(void);
 extern void func_RtlAddMandatoryAce(void);
 extern void func_RtlAtomNames(void);
@@ -738,6 +739,7 @@ const struct test winetest_testlist[] =
     { "RtlMemoryStream",                func_RtlMemoryStream },
     { "PfxPrefixTable", func_PfxPrefixTable },
     { "RtlSetTimeZoneInformation", func_RtlSetTimeZoneInformation },
+    { "RtlApplicationVerifierStop", func_RtlApplicationVerifierStop },
     { "RtlAddressInSectionTable", func_RtlAddressInSectionTable },
     { "RtlAddMandatoryAce", func_RtlAddMandatoryAce },
     { "RtlAtomNames",                 func_RtlAtomNames },

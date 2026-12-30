@@ -48,7 +48,7 @@ list(APPEND SOURCE
     aceutil.c
     acl.c
     altitude.c
-    appverifier.c
+    verifierstop.c
     assert.c
     atomtable.c
     balancedtable.c

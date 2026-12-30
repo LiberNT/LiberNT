@@ -333,6 +333,7 @@ list(APPEND SOURCE
     RtlLocateExtendedFeature.c
     RtlMemoryStream.c
     PfxPrefixTable.c
+    RtlApplicationVerifierStop.c
     RtlAddressInSectionTable.c
     RtlAddMandatoryAce.c
     RtlAtomNames.c

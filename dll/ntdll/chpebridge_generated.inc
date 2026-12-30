@@ -3546,7 +3546,7 @@ NTSTATUS NTAPI ChpeAutoRtlAppendUnicodeToString(PUNICODE_STRING a0, PCWSTR a1)
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlAppendUnicodeToString), __typeof__(&RtlAppendUnicodeToString)), "RtlAppendUnicodeToString bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/appverifier.c */
+/* Native definition: sdk/lib/rtl/verifierstop.c */
 #ifdef RtlApplicationVerifierStop
 #undef RtlApplicationVerifierStop
 #endif
