@@ -76,6 +76,10 @@ list(APPEND MM_TESTS ${LXCORE_TESTS} ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/rbt
 
 set(MM_AREAS pfn pagetable vad vm large lockrun awe clone session fault fault_smp paging section image fixup viewcharge imagecache noexec stress ccmm ntfile writeback ntpaging async sys process reclaim highmem lxmm)
 
+if(APPLE)
+    set_source_files_properties(${NVS_ROOT}/vad/vadtree.c PROPERTIES COMPILE_OPTIONS "-UMiVadInsert;-UMiVadNext")
+endif()
+
 include(${NVS_ROOT}/check-standalone.cmake)
 nvs_assert_standalone(${MM_CORE} ${CC_ENGINE})
 
@@ -89,7 +93,15 @@ function(mm_test_variant NAME ARCH MACHINE)
     target_include_directories(${NAME} PRIVATE ${NVS_ROOT}/.. ${NVS_ROOT}/arch/${ARCH})
     target_compile_options(${NAME} PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-multichar -g)
     find_package(Threads REQUIRED)
-    target_link_libraries(${NAME} PRIVATE Threads::Threads -Wl,--wrap=MiVadInsert -Wl,--wrap=MiVadNext)
+    target_link_libraries(${NAME} PRIVATE Threads::Threads)
+    if(APPLE)
+        # ld64 has no --wrap: rename the callers and alias __real_ to the definition in vadtree.c
+        target_compile_definitions(${NAME} PRIVATE MiVadInsert=__wrap_MiVadInsert MiVadNext=__wrap_MiVadNext)
+        target_link_options(${NAME} PRIVATE
+            -Wl,-alias,_MiVadInsert,___real_MiVadInsert -Wl,-alias,_MiVadNext,___real_MiVadNext)
+    else()
+        target_link_options(${NAME} PRIVATE -Wl,--wrap=MiVadInsert -Wl,--wrap=MiVadNext)
+    endif()
     foreach(AREA ${MM_AREAS})
         add_test(NAME ${NAME}.${AREA} COMMAND ${NAME} ${AREA})
     endforeach()

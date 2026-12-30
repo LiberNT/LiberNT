@@ -244,4 +244,7 @@ add_executable(tcpip_core_lock core-lock.c "${core_lock}")
 target_include_directories(tcpip_core_lock PRIVATE "${CMAKE_CURRENT_BINARY_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/../hostwdk/include")
 target_compile_features(tcpip_core_lock PRIVATE c_std_11)
+if(APPLE)
+    target_compile_definitions(tcpip_core_lock PRIVATE _XOPEN_SOURCE=600 _DARWIN_C_SOURCE)
+endif()
 add_test(NAME tcpip.core_lock COMMAND tcpip_core_lock)

@@ -115,6 +115,9 @@ add_executable(lock_owner t_pushlock.c ${out}/guarded.h ${out}/quantum.h ${out}/
 target_compile_definitions(lock_owner PRIVATE LOCK_OWNER_TEST)
 target_include_directories(lock_owner PRIVATE ${out} ${HOSTWDK_DIR}/include)
 target_compile_features(lock_owner PRIVATE c_std_11)
+if(APPLE)
+    target_compile_definitions(lock_owner PRIVATE _XOPEN_SOURCE=600 _DARWIN_C_SOURCE)
+endif()
 add_test(NAME ke.lock_owner COMMAND lock_owner)
 
 add_executable(rtl_assert t_assert.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/assert.c)

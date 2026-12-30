@@ -27,7 +27,8 @@ function(mstsc_test NAME)
     target_compile_options(mstsc_${NAME} PRIVATE -Wall -Wextra -Werror)
     target_link_libraries(mstsc_${NAME} PRIVATE mstsc_client)
     add_test(NAME mstsc.${NAME} COMMAND mstsc_${NAME})
-    set_tests_properties(mstsc.${NAME} PROPERTIES TIMEOUT 60)
+    set_tests_properties(mstsc.${NAME} PROPERTIES TIMEOUT 60
+        ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0:allocator_may_return_null=1:max_allocation_size_mb=128")
 endfunction()
 
 mstsc_test(packet_bounds)

@@ -56,6 +56,7 @@ static unsigned jsstr_length(jsstr_t *String) { return String->length; }
 static void jsstr_flush(jsstr_t *String, WCHAR *Target) { Written(Target, String->length * sizeof(WCHAR)); }
 
 #define realloc HostRealloc
+#undef memcpy
 #define memcpy(Target, Source, Bytes) ((void)(Source), Written(Target, Bytes))
 #include "strbuf.h"
 #undef memcpy

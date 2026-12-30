@@ -26,7 +26,9 @@ if(NOT HOST_TEST_CXX_COMPILER)
     else()
         set(HOST_TEST_CXX_NAMES g++ clang++)
     endif()
-    find_program(HOST_TEST_CXX_COMPILER NAMES ${HOST_TEST_CXX_NAMES} NO_CMAKE_FIND_ROOT_PATH)
+    # Objects of two Clang builds do not link together with the sanitizers: prefer the directory of the C compiler
+    get_filename_component(HOST_TEST_C_DIR "${HOST_TEST_C_COMPILER}" DIRECTORY)
+    find_program(HOST_TEST_CXX_COMPILER NAMES ${HOST_TEST_CXX_NAMES} HINTS "${HOST_TEST_C_DIR}" NO_CMAKE_FIND_ROOT_PATH)
 endif()
 
 include(${HOST_TEST_SOURCE_DIR}/hostwdk/components.cmake)
