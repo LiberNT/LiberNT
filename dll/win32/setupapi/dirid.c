@@ -49,21 +49,7 @@ struct user_dirid
     WCHAR *str;
 };
 
-#ifdef __i386__
-static const WCHAR printer_env[] = L"w32x86";
-#elif defined __x86_64__
-static const WCHAR printer_env[] = L"x64";
-#elif defined __arm__
-static const WCHAR printer_env[] = L"arm";
-#elif defined __aarch64__
-static const WCHAR printer_env[] = L"arm64";
-#elif defined(__riscv) && (__riscv_xlen == 64)
-static const WCHAR printer_env[] = L"riscv64";
-#elif defined(__powerpc__) && !defined(__powerpc64__)
-static const WCHAR printer_env[] = L"w32ppc";
-#else
-#error not defined for this cpu
-#endif
+static const WCHAR printer_env[] = SETUPAPI_PRINTER_ENV;
 
 static int nb_user_dirids;     /* number of user dirids in use */
 static int alloc_user_dirids;  /* number of allocated user dirids */

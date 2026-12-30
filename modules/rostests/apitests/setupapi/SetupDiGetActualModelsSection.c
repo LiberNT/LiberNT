@@ -14,6 +14,7 @@
 #include <winreg.h>
 #include <winuser.h>
 #include <setupapi.h>
+#include <libernt/processorarch.h>
 
 static const char TestInfData[] =
     "[Version]\n"
@@ -23,6 +24,13 @@ static const char TestInfData[] =
     "\n"
     "[Manufacturer]\n"
     "%TestMfg%=TestModels,NTx86,NTamd64,NT\n"
+    "Native=NativeModels,NTloongarch64,NT\n"
+    "\n"
+    "[NativeModels.NTloongarch64]\n"
+    "%DeviceDesc%=InstallSection,TEST\\VID_1234&PID_5678\n"
+    "\n"
+    "[NativeModels.NT]\n"
+    "%DeviceDesc%=InstallSection,TEST\\VID_1234&PID_5678\n"
     "\n"
     "[TestModels.NTx86]\n"
     "%DeviceDesc%=InstallSection,TEST\\VID_1234&PID_5678\n"
@@ -62,6 +70,7 @@ static void test_SetupDiGetActualModelsSectionW(void)
     HINF hInf;
     INFCONTEXT ctx;
     WCHAR Buffer[LINE_LEN];
+    SYSTEM_INFO SystemInfo;
     DWORD Required = 0;
     BOOL ret;
     char path[MAX_PATH];
@@ -76,6 +85,20 @@ static void test_SetupDiGetActualModelsSectionW(void)
     {
         DeleteFileA(path);
         return;
+    }
+
+    GetSystemInfo(&SystemInfo);
+    ret = SetupFindFirstLineW(hInf, L"Manufacturer", L"Native", &ctx);
+    ok(ret, "Native manufacturer line missing: %lu\n", GetLastError());
+    if (ret)
+    {
+        LPCWSTR Expected = SystemInfo.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_LOONGARCH
+                           ? L"NativeModels.NTloongarch64" : L"NativeModels.NT";
+        ret = SetupDiGetActualModelsSectionW(&ctx, NULL, Buffer, ARRAYSIZE(Buffer), &Required, NULL);
+        ok(ret, "Native models query failed: %lu\n", GetLastError());
+        if (ret)
+            ok(!lstrcmpiW(Buffer, Expected), "Got %s, expected %s\n",
+               wine_dbgstr_w(Buffer), wine_dbgstr_w(Expected));
     }
 
     /* Find the manufacturer line */

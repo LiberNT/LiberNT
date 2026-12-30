@@ -809,6 +809,8 @@ GetNativeInfArchitecture(VOID)
             return L"ia64";
         case PROCESSOR_ARCHITECTURE_INTEL:
             return L"x86";
+        case PROCESSOR_ARCHITECTURE_LOONGARCH:
+            return L"loongarch64";
         case PROCESSOR_ARCHITECTURE_RISCV64:
             return L"riscv64";
         default:

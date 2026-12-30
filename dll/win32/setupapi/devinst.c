@@ -244,6 +244,9 @@ CheckSectionValidEx(
         case PROCESSOR_ARCHITECTURE_PPC:
             pExtensionArchitecture = ExtensionArchitectureppc;
             break;
+        case PROCESSOR_ARCHITECTURE_LOONGARCH:
+            pExtensionArchitecture = L"LOONGARCH64";
+            break;
         case PROCESSOR_ARCHITECTURE_RISCV64:
             pExtensionArchitecture = ExtensionArchitectureriscv64;
             break;

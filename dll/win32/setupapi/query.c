@@ -35,25 +35,8 @@
 WINE_DEFAULT_DEBUG_CHANNEL(setupapi);
 #endif
 
-#ifdef __i386__
-static const WCHAR source_disks_names_platform[] = L"SourceDisksNames.x86";
-static const WCHAR source_disks_files_platform[] = L"SourceDisksFiles.x86";
-#elif defined(__x86_64__)
-static const WCHAR source_disks_names_platform[] = L"SourceDisksNames.amd64";
-static const WCHAR source_disks_files_platform[] = L"SourceDisksFiles.amd64";
-#elif defined(__arm__)
-static const WCHAR source_disks_names_platform[] = L"SourceDisksNames.arm";
-static const WCHAR source_disks_files_platform[] = L"SourceDisksFiles.arm";
-#elif defined(__aarch64__)
-static const WCHAR source_disks_names_platform[] = L"SourceDisksNames.arm64";
-static const WCHAR source_disks_files_platform[] = L"SourceDisksFiles.arm64";
-#elif defined(__LIBERNT__) && defined(__riscv)
-static const WCHAR source_disks_names_platform[] = L"SourceDisksNames.riscv64";
-static const WCHAR source_disks_files_platform[] = L"SourceDisksFiles.riscv64";
-#else  /* FIXME: other platforms */
-static const WCHAR source_disks_names_platform[] = L"SourceDisksNames";
-static const WCHAR source_disks_files_platform[] = L"SourceDisksFiles";
-#endif
+static const WCHAR source_disks_names_platform[] = L"SourceDisksNames." SETUPAPI_INF_ARCH;
+static const WCHAR source_disks_files_platform[] = L"SourceDisksFiles." SETUPAPI_INF_ARCH;
 static const WCHAR source_disks_names[] = L"SourceDisksNames";
 static const WCHAR source_disks_files[] = L"SourceDisksFiles";
 

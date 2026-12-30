@@ -9,7 +9,9 @@
 #define _REACTOS_PRTPROCENV_H
 
 const WCHAR wszCurrentEnvironment[] =
-#if defined(_X86_)
+#ifdef NATIVE_PRINT_ENVIRONMENT
+    NATIVE_PRINT_ENVIRONMENT;
+#elif defined(_X86_)
     L"Windows NT x86";
 #elif defined(_AMD64_)
     L"Windows x64";
