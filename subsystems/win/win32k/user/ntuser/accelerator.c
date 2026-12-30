@@ -29,7 +29,7 @@ PACCELERATOR_TABLE FASTCALL UserGetAccelObject(HACCEL hAccel)
     }
 
     Accel = UserGetObject(gHandleTable, hAccel, TYPE_ACCELTABLE);
-    if (!Accel)
+    if (!Accel || UserObjectInDestroy(hAccel))
     {
         EngSetLastError(ERROR_INVALID_ACCEL_HANDLE);
         return NULL;

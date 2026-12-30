@@ -231,6 +231,7 @@ list(APPEND SOURCE
     RealGetWindowClass.c
     RedrawWindow.c
     RemoveSubMenu.c
+    RemoveTwice.c
     RegisterClassEx.c
     RegisterDeviceNotification.c
     RegisterHotKey.c

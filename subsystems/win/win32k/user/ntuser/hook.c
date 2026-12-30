@@ -997,7 +997,7 @@ IntGetHookObject(HHOOK hHook)
     }
 
     Hook = (PHOOK)UserGetObject(gHandleTable, hHook, TYPE_HOOK);
-    if (!Hook)
+    if (!Hook || UserObjectInDestroy(hHook))
     {
        EngSetLastError(ERROR_INVALID_HOOK_HANDLE);
        return NULL;
@@ -1441,7 +1441,7 @@ co_HOOK_CallHooks( INT HookId,
        for(i = 0; pHookHandles[i]; ++i)
        {
           Hook = (PHOOK)UserGetObject(gHandleTable, pHookHandles[i], TYPE_HOOK);
-          if(!Hook)
+          if (!Hook || UserObjectInDestroy(pHookHandles[i]))
           {
               ERR("Invalid hook!\n");
               continue;
