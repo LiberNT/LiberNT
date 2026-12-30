@@ -4582,13 +4582,24 @@ PNP_HwProfFlags(
     HKEY hKey;
     HKEY hDeviceKey;
     DWORD dwSize;
+    LSTATUS Error;
 
     UNREFERENCED_PARAMETER(hBinding);
 
     DPRINT("PNP_HwProfFlags() called\n");
 
     if (!IsValidDeviceInstanceID(pDeviceID))
-        return CR_INVALID_DEVINST;
+        return ulAction == PNP_GET_HWPROFFLAGS ? CR_INVALID_DEVICE_ID : CR_INVALID_DEVINST;
+
+    if (ulAction == PNP_GET_HWPROFFLAGS)
+    {
+        if (pulValue == NULL)
+            return CR_INVALID_POINTER;
+
+        *pulValue = 0;
+        if (ulConfig == MAXDWORD)
+            return CR_REGISTRY_ERROR;
+    }
 
     if (ulConfig == 0)
     {
@@ -4602,12 +4613,15 @@ PNP_HwProfFlags(
                   ulConfig);
     }
 
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,
-                      szKeyName,
-                      0,
-                      KEY_QUERY_VALUE,
-                      &hKey) != ERROR_SUCCESS)
+    Error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, szKeyName, 0, KEY_QUERY_VALUE, &hKey);
+    if (Error != ERROR_SUCCESS)
+    {
+        if (ulAction == PNP_GET_HWPROFFLAGS &&
+            (Error == ERROR_FILE_NOT_FOUND || Error == ERROR_PATH_NOT_FOUND))
+            return CR_SUCCESS;
+
         return CR_REGISTRY_ERROR;
+    }
 
     if (ulAction == PNP_GET_HWPROFFLAGS)
     {

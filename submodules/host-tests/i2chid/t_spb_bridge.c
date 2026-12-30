@@ -23,12 +23,6 @@
  *             separately from the lock, and the release paths leaving the gate free (reshub.c:903-1017, 1144-1156).
  *          6. Whether an open is reparsed to the controller at all (reshub.c:200-220).
  *
- * WHAT IS REAL HERE: reshub.c is compiled in full, so every function above is the shipped one. The controller end
- *          is a device object whose DeviceIoControl handler records the request: what inteli2c does with the
- *          recorded ioctl is not pinned by any test, and the two are only joined by IOCTL_INTELI2C_* in
- *          sdk/include/libernt/drivers/inteli2c.h. A host process has no object manager, so IoGetDeviceInterfaces
- *          and IoGetDeviceObjectPointer are supplied here; IoCallDriver and completion are the runtime's own
- *          (hostrt.c:885, hostrt.c:900), so the ioctls reach the handler through the driver dispatch table.
  *          MDL transfer buffers are not exercised: a host process has no MDL mapper, and SpbTransferBufferFormatMdl
  *          needs one (reshub.c:1185). That format is reported as not covered rather than faked.
  */
@@ -166,6 +160,7 @@ ControllerDeviceControl(
             Information->RxFifoDepth = 8;
             Irp->IoStatus.Status = AnswerQueryStatus;
             IoCompleteRequest(Irp, IO_NO_INCREMENT);
+            IoFreeIrp(Irp);
             return AnswerQueryStatus;
         }
 
@@ -206,6 +201,7 @@ ControllerDeviceControl(
             }
             Irp->IoStatus.Status = AnswerTransferStatus;
             IoCompleteRequest(Irp, IO_NO_INCREMENT);
+            IoFreeIrp(Irp);
             return AnswerTransferStatus;
         }
 
@@ -214,6 +210,7 @@ ControllerDeviceControl(
     }
     Irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    IoFreeIrp(Irp);
     return STATUS_NOT_SUPPORTED;
 }
 
@@ -1011,6 +1008,405 @@ TestReparseDecision(void)
     ExFreePoolWithTag(Entry, TEST_TAG);
 }
 
+static ULONG Registers[0x300 / sizeof(ULONG)], Accesses, Commands[8], CommandCount;
+static BOOLEAN Powered, FailWake, FailFirstWake, FailIssue, SystemPassed;
+static ULONG PowerRequests, Invalidations;
+static PIRP DownInWrite;
+
+#define REG32(Offset) Registers[(Offset) / sizeof(ULONG)]
+static ULONG ReadI2c(PULONG Address);
+static void WriteI2c(PULONG Address, ULONG Data);
+
+#undef READ_REGISTER_ULONG
+#undef WRITE_REGISTER_ULONG
+#define READ_REGISTER_ULONG ReadI2c
+#define WRITE_REGISTER_ULONG WriteI2c
+#define DriverEntry I2cEntry
+#include "drivers/bus/inteli2c/inteli2c.c"
+#undef DriverEntry
+#undef READ_REGISTER_ULONG
+#undef WRITE_REGISTER_ULONG
+
+static ULONG ReadI2c(PULONG Address)
+{
+    if (!Powered)
+        Accesses++;
+    return *Address;
+}
+
+static void WriteI2c(PULONG Address, ULONG Data)
+{
+    if (!Powered)
+        Accesses++;
+    *Address = Data;
+    if (Address == &REG32(DW_IC_ENABLE))
+        REG32(DW_IC_ENABLE_STATUS) = Data;
+    if (Address == &REG32(DW_IC_DATA_CMD) && CommandCount < RTL_NUMBER_OF(Commands))
+    {
+        if (DownInWrite)
+        {
+            PDEVICE_OBJECT Object = IoGetCurrentIrpStackLocation(DownInWrite)->DeviceObject;
+            KIRQL Old = HostIrql;
+            HostIrql = PASSIVE_LEVEL;
+            IntelI2cPower(Object, DownInWrite);
+            CHECK(!HostQueuedWorkItems() && DownInWrite->CurrentLocation == 2, "D3 raced the writer");
+            HostIrql = Old;
+        }
+        Commands[CommandCount++] = Data;
+        REG32(DW_IC_RAW_INTR_STAT) = DW_IC_INTR_STOP_DET;
+    }
+}
+
+NTSTATUS NTAPI IoGetDeviceProperty(PDEVICE_OBJECT Object, DEVICE_REGISTRY_PROPERTY Property, ULONG Length,
+                                   PVOID Buffer, PULONG Size)
+{
+    static const WCHAR Id[] = L"PCI\\VEN_8086&DEV_7A4C\0";
+    *Size = sizeof(Id);
+    if (Length < *Size)
+        return STATUS_BUFFER_TOO_SMALL;
+    RtlCopyMemory(Buffer, Id, *Size);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI IoRegisterDeviceInterface(PDEVICE_OBJECT Object, const GUID *Guid, PUNICODE_STRING Name, PUNICODE_STRING Link)
+{
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI IoSetDeviceInterfaceState(PUNICODE_STRING Name, BOOLEAN Enable)
+{
+    return STATUS_SUCCESS;
+}
+
+VOID NTAPI MmUnmapIoSpace(PVOID Address, SIZE_T Length)
+{
+    CHECK(Address == Registers, "unexpected unmap");
+}
+
+VOID NTAPI IoInvalidateDeviceState(PDEVICE_OBJECT Object)
+{
+    Invalidations++;
+}
+
+POWER_STATE NTAPI PoSetPowerState(PDEVICE_OBJECT Object, POWER_STATE_TYPE Type, POWER_STATE State)
+{
+    CHECK(Type == DevicePowerState && (Powered || State.DeviceState != PowerDeviceD0), "power reported too early");
+    return State;
+}
+
+static NTSTATUS NTAPI I2cBus(PDEVICE_OBJECT Object, PIRP Irp)
+{
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    if (Stack->MajorFunction == IRP_MJ_POWER)
+    {
+        if (Stack->Parameters.Power.Type == SystemPowerState)
+            SystemPassed = TRUE;
+        else if (Stack->Parameters.Power.State.DeviceState == PowerDeviceD0 && FailWake)
+            Status = STATUS_DEVICE_REMOVED;
+        else
+            Powered = Stack->Parameters.Power.State.DeviceState == PowerDeviceD0;
+    }
+    Irp->IoStatus.Status = Status;
+    KIRQL Old = HostIrql;
+    CHECK(!(Object->Flags & DO_POWER_PAGABLE) || Old == PASSIVE_LEVEL, "power flags or IRQL");
+    if (Stack->MajorFunction == IRP_MJ_POWER && Stack->Parameters.Power.Type == DevicePowerState)
+        HostIrql = DISPATCH_LEVEL;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    HostIrql = Old;
+    return Status;
+}
+
+static PIRP I2cIrp(PDEVICE_OBJECT Object, UCHAR Major, UCHAR Minor)
+{
+    PIRP Irp = HostAllocateIrp(2);
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+
+    Stack->MajorFunction = Major;
+    Stack->MinorFunction = Minor;
+    Stack->DeviceObject = Object;
+    return Irp;
+}
+
+NTSTATUS NTAPI PoRequestPowerIrp(PDEVICE_OBJECT Object, UCHAR Minor, POWER_STATE State,
+                                 PREQUEST_POWER_COMPLETE Done, PVOID Context, PIRP *Out)
+{
+    PIRP Irp;
+    PIO_STACK_LOCATION Stack;
+
+    PowerRequests++;
+    CHECK(SystemPassed && Minor == IRP_MN_SET_POWER && !Out, "wrong S/D order");
+    if (FailIssue || (FailFirstWake && PowerRequests == 1))
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Irp = I2cIrp(Object, IRP_MJ_POWER, Minor);
+    Stack = IoGetCurrentIrpStackLocation(Irp);
+    Stack->Parameters.Power.Type = DevicePowerState;
+    Stack->Parameters.Power.State = State;
+    HostIrql = Object->Flags & DO_POWER_PAGABLE ? PASSIVE_LEVEL : DISPATCH_LEVEL;
+    IntelI2cPower(Object, Irp);
+    HostIrql = PASSIVE_LEVEL;
+    HostRunWorkItems();
+    CHECK(Irp->CurrentLocation == 3 && ((PIRP)Context)->CurrentLocation <= 2, "wrong completion order");
+    Done(Object, Minor, State, Context, &Irp->IoStatus);
+    free(Irp);
+    return STATUS_PENDING;
+}
+
+static void I2cSystem(PDEVICE_OBJECT Object, SYSTEM_POWER_STATE State)
+{
+    PIRP Irp = I2cIrp(Object, IRP_MJ_POWER, IRP_MN_SET_POWER);
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+
+    SystemPassed = FALSE;
+    PowerRequests = 0;
+    Stack->Parameters.Power.Type = SystemPowerState;
+    Stack->Parameters.Power.State.SystemState = State;
+    IntelI2cPower(Object, Irp);
+    HostRunWorkItems();
+    ULONG Expected = State == PowerSystemWorking && (FailFirstWake || FailIssue) ? 2 : 1;
+    CHECK(PowerRequests == Expected && SystemPassed, "power request count %u", PowerRequests);
+    CHECK(Irp->CurrentLocation == 3 && Irp->IoStatus.Status == STATUS_SUCCESS, "system SET failed or lost");
+    if (State == PowerSystemSleeping3)
+    {
+        if (FailIssue)
+            CHECK(Powered, "bus received an unallocated D3 request");
+        else
+            CHECK(!Powered, "controller left on");
+        Powered = FALSE;
+        RtlZeroMemory(Registers, sizeof(Registers));
+        REG32(DW_IC_COMP_TYPE) = DW_IC_COMP_TYPE_VALUE;
+    }
+    free(Irp);
+}
+
+static PIRP PrepareWrite(PDEVICE_OBJECT Object, UCHAR Byte)
+{
+    PIRP Irp = I2cIrp(Object, IRP_MJ_DEVICE_CONTROL, 0);
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    PINTELI2C_TRANSFER_REQUEST Request = calloc(1, sizeof(*Request) + 1);
+
+    if (!Request)
+        HostFail("no memory for a controller request");
+    Request->Version = INTELI2C_INTERFACE_VERSION;
+    Request->ControllerIndex = ((PINTELI2C_DEVICE_EXTENSION)Object->DeviceExtension)->ControllerIndex;
+    Request->SlaveAddress = 0x38;
+    Request->ConnectionSpeed = 100000;
+    Request->TransferCount = 1;
+    Request->Transfers[0].BufferLength = 1;
+    Request->Transfers[0].BufferOffset = sizeof(*Request);
+    Request->Transfers[0].Direction = IntelI2cTransferDirectionWrite;
+    *((PUCHAR)(Request + 1)) = Byte;
+    Stack->Parameters.DeviceIoControl.InputBufferLength = sizeof(*Request) + 1;
+    Stack->Parameters.DeviceIoControl.OutputBufferLength = sizeof(*Request) + 1;
+    Stack->Parameters.DeviceIoControl.IoControlCode = IOCTL_INTELI2C_EXECUTE_TRANSFER;
+    Irp->AssociatedIrp.SystemBuffer = Request;
+    return Irp;
+}
+
+static PIRP QueueWrite(PDEVICE_OBJECT Object, UCHAR Byte)
+{
+    PIRP Irp = PrepareWrite(Object, Byte);
+
+    if (DownInWrite)
+        CHECK(IntelI2cDeviceControl(Object, Irp) == STATUS_SUCCESS, "active write failed");
+    else
+        CHECK(IntelI2cDeviceControl(Object, Irp) == STATUS_PENDING && Irp->CurrentLocation == 2, "write ran while off");
+    return Irp;
+}
+
+static void FinishWrite(PIRP Irp, NTSTATUS Status)
+{
+    PINTELI2C_TRANSFER_REQUEST Request = Irp->AssociatedIrp.SystemBuffer;
+
+    CHECK(Irp->CurrentLocation == 3 && Irp->IoStatus.Status == Status, "completion %08x", Irp->IoStatus.Status);
+    CHECK(Request->Transfers[0].Transferred == (Status == STATUS_SUCCESS), "wrong byte count");
+    free(Request);
+    free(Irp);
+}
+
+static void TestControllerPower(BOOLEAN StopFirst)
+{
+    DRIVER_OBJECT Driver = {0}, Bus = {0};
+    DEVICE_OBJECT Lower = {0};
+    PDEVICE_OBJECT Object;
+    PINTELI2C_DEVICE_EXTENSION Extension;
+    PIRP First, Cancel, Last, Remove;
+
+    ULONG Live = HostPoolAllocations - HostPoolFrees;
+
+    Scenario = "I2C power";
+    Accesses = CommandCount = Invalidations = 0;
+    RtlZeroMemory(Registers, sizeof(Registers));
+    Lower.DriverObject = &Bus;
+    Lower.StackSize = 1;
+    Bus.MajorFunction[IRP_MJ_POWER] = I2cBus;
+    Bus.MajorFunction[IRP_MJ_PNP] = I2cBus;
+    for (LONG Fail = 1; Fail <= 2; Fail++)
+    {
+        HostPoolFailAfter = Fail;
+        NTSTATUS Status = IntelI2cAddDevice(&Driver, &Lower);
+        HostPoolFailAfter = -1;
+        if (NT_SUCCESS(Status))
+        {
+            IoDetachDevice(&Lower);
+            IoDeleteDevice(Driver.DeviceObject);
+        }
+        else
+            CHECK(Status == STATUS_INSUFFICIENT_RESOURCES && !Driver.DeviceObject && !Lower.AttachedDevice, "add unwind");
+    }
+    CHECK(NT_SUCCESS(IntelI2cAddDevice(&Driver, &Lower)), "controller not found");
+    Object = Driver.DeviceObject;
+    if (!Object)
+        return;
+    CHECK(!(Object->Flags & DO_POWER_PAGABLE), "power flags or IRQL");
+    Extension = Object->DeviceExtension;
+    Extension->Registers = Registers;
+    Extension->RegisterLength = sizeof(Registers);
+    Extension->RegisterAddress.QuadPart = 0x124000000ULL;
+    Extension->TxFifoDepth = Extension->RxFifoDepth = 1;
+    Extension->Started = Powered = TRUE;
+    Extension->TargetActive = Extension->TargetStatus.Active = TRUE;
+    Extension->TargetStatus.TargetAddress = REG32(DW_IC_SAR) = 0x234;
+    Extension->TargetStatus.AddressMode = INTELI2C_ADDRESS_MODE_10BIT;
+    Extension->TargetStatus.ReceivedTotal = 17;
+    REG32(DW_IC_ENABLE_STATUS) = REG32(DW_IC_ENABLE) = 1;
+    I2cSystem(Object, PowerSystemSleeping3);
+    ExAcquireFastMutex(&Extension->TransferLock);
+    IntelI2cServiceTarget(Extension);
+    ExReleaseFastMutex(&Extension->TransferLock);
+    CHECK(!Accesses, "target accessed suspended controller");
+    I2cSystem(Object, PowerSystemWorking);
+    CHECK(REG32(LPSS_PRIV_RESETS) == (LPSS_PRIV_RESETS_FUNC | LPSS_PRIV_RESETS_IDMA), "LPSS still in reset");
+    CHECK(REG32(LPSS_PRIV_REMAP_ADDR_LOW) == 0x24000000 && REG32(LPSS_PRIV_REMAP_ADDR_HIGH) == 1, "BAR lost");
+    CHECK(REG32(DW_IC_SAR) == 0x234 && (REG32(DW_IC_CON) & DW_IC_CON_10BITADDR_SLAVE), "target address lost");
+    CHECK(REG32(DW_IC_ENABLE) && Extension->TargetStatus.ReceivedTotal == 17, "target state lost");
+    /* S3 still loses the registers when there was no device power IRP. */
+    FailIssue = TRUE;
+    I2cSystem(Object, PowerSystemSleeping3);
+    FailIssue = FALSE;
+    ExAcquireFastMutex(&Extension->TransferLock);
+    IntelI2cServiceTarget(Extension);
+    ExReleaseFastMutex(&Extension->TransferLock);
+    CHECK(!Accesses, "target accessed the controller after D3 allocation failed");
+    I2cSystem(Object, PowerSystemWorking);
+    CHECK(REG32(LPSS_PRIV_RESETS) == (LPSS_PRIV_RESETS_FUNC | LPSS_PRIV_RESETS_IDMA), "missed D3 left LPSS in reset");
+    CHECK(REG32(DW_IC_SAR) == 0x234 && (REG32(DW_IC_CON) & DW_IC_CON_10BITADDR_SLAVE), "missed D3 lost the target");
+    CHECK(REG32(DW_IC_ENABLE) && Extension->TargetStatus.ReceivedTotal == 17, "missed D3 lost target state");
+    IntelI2cTargetStop(Extension, NULL, NULL);
+    I2cSystem(Object, PowerSystemSleeping3);
+    First = QueueWrite(Object, 1);
+    Cancel = QueueWrite(Object, 2);
+    Last = QueueWrite(Object, 3);
+    CHECK(Cancel->CurrentLocation == 2 && IoCancelIrp(Cancel), "cannot cancel");
+    FinishWrite(Cancel, STATUS_CANCELLED);
+    CHECK(!Accesses && !CommandCount, "off-state MMIO");
+    I2cSystem(Object, PowerSystemWorking);
+    FinishWrite(First, STATUS_SUCCESS);
+    FinishWrite(Last, STATUS_SUCCESS);
+    CHECK(CommandCount == 2 && Commands[0] == (DW_IC_DATA_CMD_STOP | 1) &&
+          Commands[1] == (DW_IC_DATA_CMD_STOP | 3), "wrong writes");
+    Lower.Flags |= DO_POWER_PAGABLE;
+    Object->Flags |= DO_POWER_PAGABLE;
+    /* The failed request must still wait for the transfer that is on the bus. */
+    DownInWrite = I2cIrp(Object, IRP_MJ_POWER, IRP_MN_SET_POWER);
+    IoGetCurrentIrpStackLocation(DownInWrite)->Parameters.Power.Type = SystemPowerState;
+    IoGetCurrentIrpStackLocation(DownInWrite)->Parameters.Power.State.SystemState = PowerSystemSleeping3;
+    SystemPassed = FALSE;
+    PowerRequests = 0;
+    FailIssue = TRUE;
+    FinishWrite(QueueWrite(Object, 9), STATUS_SUCCESS);
+    FailIssue = FALSE;
+    CHECK(Powered && CommandCount == 3 && SystemPassed && PowerRequests == 1, "wrong sleep sequence");
+    HostRunWorkItems();
+    CHECK(DownInWrite->CurrentLocation == 3 && DownInWrite->IoStatus.Status == STATUS_SUCCESS, "sleep lost");
+    free(DownInWrite);
+    DownInWrite = NULL;
+    Powered = FALSE;
+    RtlZeroMemory(Registers, sizeof(Registers));
+    REG32(DW_IC_COMP_TYPE) = DW_IC_COMP_TYPE_VALUE;
+    First = QueueWrite(Object, 10);
+    CHECK(!Accesses && CommandCount == 3, "write ran before wake");
+    I2cSystem(Object, PowerSystemWorking);
+    FinishWrite(First, STATUS_SUCCESS);
+    CHECK(CommandCount == 4 && Commands[3] == (DW_IC_DATA_CMD_STOP | 10), "held write lost");
+    DownInWrite = I2cIrp(Object, IRP_MJ_POWER, IRP_MN_SET_POWER);
+    IoGetCurrentIrpStackLocation(DownInWrite)->Parameters.Power.Type = DevicePowerState;
+    IoGetCurrentIrpStackLocation(DownInWrite)->Parameters.Power.State.DeviceState = PowerDeviceD3;
+    FinishWrite(QueueWrite(Object, 8), STATUS_SUCCESS);
+    CHECK(Powered && CommandCount == 5, "power lost during transfer");
+    HostRunWorkItems();
+    CHECK(!Powered && DownInWrite->CurrentLocation == 3, "D3 not sent after write");
+    free(DownInWrite);
+    DownInWrite = NULL;
+    First = QueueWrite(Object, 4);
+    FailWake = TRUE;
+    I2cSystem(Object, PowerSystemWorking);
+    FailWake = FALSE;
+    FinishWrite(First, STATUS_DEVICE_REMOVED);
+    I2cSystem(Object, PowerSystemWorking);
+    I2cSystem(Object, PowerSystemSleeping3);
+    First = QueueWrite(Object, 12);
+    FailFirstWake = TRUE;
+    I2cSystem(Object, PowerSystemWorking);
+    FailFirstWake = FALSE;
+    FinishWrite(First, STATUS_SUCCESS);
+    First = PrepareWrite(Object, 11);
+    CHECK(IntelI2cDeviceControl(Object, First) == STATUS_SUCCESS, "fresh write failed");
+    FinishWrite(First, STATUS_SUCCESS);
+    CHECK(CommandCount == 7 && Commands[5] == (DW_IC_DATA_CMD_STOP | 12) &&
+          Commands[6] == (DW_IC_DATA_CMD_STOP | 11), "lost a write on the first wake");
+    CHECK(!Invalidations && !HostQueuedWorkItems(), "unexpected failure or extra retry");
+    I2cSystem(Object, PowerSystemSleeping3);
+    First = QueueWrite(Object, 5);
+    FailIssue = TRUE;
+    I2cSystem(Object, PowerSystemWorking);
+    FailIssue = FALSE;
+    FinishWrite(First, STATUS_DEVICE_REMOVED);
+    CHECK(Invalidations == 1 && !HostQueuedWorkItems(), "persistent allocation failure not reported");
+    I2cSystem(Object, PowerSystemWorking);
+    I2cSystem(Object, PowerSystemSleeping3);
+    Last = QueueWrite(Object, 6);
+    REG32(DW_IC_COMP_TYPE) = 0;
+    I2cSystem(Object, PowerSystemWorking);
+    FinishWrite(Last, STATUS_DEVICE_REMOVED);
+    CHECK(Invalidations == 2, "failed controller not reported");
+    PIRP Query = I2cIrp(Object, IRP_MJ_PNP, IRP_MN_QUERY_PNP_DEVICE_STATE);
+    IntelI2cPnp(Object, Query);
+    CHECK(Query->IoStatus.Information & PNP_DEVICE_FAILED, "PnP failure missing");
+    free(Query);
+    REG32(DW_IC_COMP_TYPE) = DW_IC_COMP_TYPE_VALUE;
+    I2cSystem(Object, PowerSystemWorking);
+    I2cSystem(Object, PowerSystemSleeping3);
+    Last = QueueWrite(Object, 7);
+    if (StopFirst)
+    {
+        /* Stop between the missed request and its queued retry. */
+        PIRP Wake = I2cIrp(Object, IRP_MJ_POWER, IRP_MN_SET_POWER);
+        IoGetCurrentIrpStackLocation(Wake)->Parameters.Power.Type = SystemPowerState;
+        IoGetCurrentIrpStackLocation(Wake)->Parameters.Power.State.SystemState = PowerSystemWorking;
+        PowerRequests = 0;
+        SystemPassed = FALSE;
+        FailFirstWake = TRUE;
+        IntelI2cPower(Object, Wake);
+        CHECK(HostQueuedWorkItems() == 1 && Wake->CurrentLocation == 2, "wake not deferred");
+        PIRP Stop = I2cIrp(Object, IRP_MJ_PNP, IRP_MN_STOP_DEVICE);
+        IntelI2cPnp(Object, Stop);
+        HostRunWorkItems();
+        FailFirstWake = FALSE;
+        CHECK(Wake->CurrentLocation == 3 && Wake->IoStatus.Status == STATUS_SUCCESS, "lost stopped wake");
+        CHECK(PowerRequests == 1 && Invalidations == 2 && !HostQueuedWorkItems(), "retried stopped device");
+        free(Stop);
+        free(Wake);
+    }
+    Remove = I2cIrp(Object, IRP_MJ_PNP, IRP_MN_REMOVE_DEVICE);
+    IntelI2cPnp(Object, Remove);
+    FinishWrite(Last, STATUS_DEVICE_REMOVED);
+    CHECK(!Accesses && CommandCount == 7 && !Driver.DeviceObject, "off-state access or device leak");
+    free(Remove);
+    CHECK(HostPoolAllocations - HostPoolFrees == Live, "controller leak");
+}
+
 int
 main(void)
 {
@@ -1062,6 +1458,9 @@ main(void)
     TestReparseDecision();
     ResetController();
     TestOpenByName();
+    ResetController();
+    TestControllerPower(FALSE);
+    TestControllerPower(TRUE);
 
     printf("%u checks, %u failures\n", Checks, Failures);
     return Failures != 0;

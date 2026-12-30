@@ -201,6 +201,8 @@ NTAPI
 PDEVOBJ_vRelease(
     _Inout_ PPDEVOBJ ppdev)
 {
+    BOOL bUpdate = FALSE;
+
     /* Lock loader */
     EngAcquireSemaphore(ghsemPDEV);
 
@@ -248,6 +250,9 @@ PDEVOBJ_vRelease(
             return;
         }
 
+        /* Nothing else would free a removed device that was still in use at its removal */
+        bUpdate = ppdev->pGraphicsDevice != NULL && ppdev->pGraphicsDevice->bRemoved;
+
         SURFACE_vMoveRedirection(ppdev, NULL);
 
         /* Unload display driver */
@@ -259,6 +264,9 @@ PDEVOBJ_vRelease(
 
     /* Unlock loader */
     EngReleaseSemaphore(ghsemPDEV);
+
+    if (bUpdate)
+        UserQueueDisplayConfigurationUpdate();
 }
 
 BOOL
@@ -886,7 +894,13 @@ PDEVOBJ_Create(
     _In_ ULONG dwAccelerationLevel,
     _In_ ULONG ldevtype)
 {
-    return PDEVOBJ_CreateOrReuse(pGraphicsDevice, pdm, dwAccelerationLevel, ldevtype, TRUE);
+    FLONG StateFlags = pGraphicsDevice != NULL ? pGraphicsDevice->StateFlags : 0;
+    PPDEVOBJ ppdev = PDEVOBJ_CreateOrReuse(pGraphicsDevice, pdm, dwAccelerationLevel, ldevtype, TRUE);
+
+    /* A display that cannot be set up is not on the desktop */
+    if (ppdev == NULL && pGraphicsDevice != NULL)
+        pGraphicsDevice->StateFlags = StateFlags;
+    return ppdev;
 }
 
 FORCEINLINE
@@ -1436,7 +1450,8 @@ PDEVOBJ_bMoveToDisplay(
     if (!gppdevDetached)
     {
         StateFlags = pGraphicsDevice->StateFlags;
-        ppdevNew = PDEVOBJ_Create(pGraphicsDevice, pdm, 0, LDEV_DEVICE_DISPLAY);
+        /* As for a display that joins, the mode of a PDEV still open is no longer set on the device */
+        ppdevNew = PDEVOBJ_CreateOrReuse(pGraphicsDevice, pdm, 0, LDEV_DEVICE_DISPLAY, FALSE);
         pGraphicsDevice->StateFlags = StateFlags;
         if (ppdevNew && PDEVOBJ_bExchangeDisplay(ppdev, ppdevNew))
         {

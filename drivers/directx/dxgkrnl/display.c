@@ -95,6 +95,12 @@ static PDXGKP_DISPLAY_BRIDGE g_DisplayDetachBridge;
 static PDXGKP_DISPLAY_BRIDGE g_DisplayParkedBridge;
 
 static
+BOOLEAN
+DxgkpSourceDisplaysSetRemovePending(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ BOOLEAN RemovePending);
+
+static
 PDXGKP_DISPLAY_BRIDGE
 DxgkpAcquireDisplayBridge(
     _In_ PDXGKRNL_ADAPTER Adapter)
@@ -141,15 +147,20 @@ DxgkDisplayBeginRemove(
     BOOLEAN Removable = TRUE;
 
     Bridge = DxgkpAcquireDisplayBridge(Adapter);
-    if (Bridge == NULL)
-        return TRUE;
-    InterlockedExchange(&Bridge->RemovePending, 1);
-    if (Bridge->DeviceObject->ReferenceCount != 0)
+    if (Bridge != NULL)
     {
-        InterlockedExchange(&Bridge->RemovePending, 0);
-        Removable = FALSE;
+        InterlockedExchange(&Bridge->RemovePending, 1);
+        if (Bridge->DeviceObject->ReferenceCount != 0)
+        {
+            InterlockedExchange(&Bridge->RemovePending, 0);
+            Removable = FALSE;
+        }
+        ExReleaseRundownProtection(&Bridge->Rundown);
     }
-    ExReleaseRundownProtection(&Bridge->Rundown);
+    if (Removable)
+        (VOID)DxgkpSourceDisplaysSetRemovePending(Adapter, TRUE);
+    else
+        DxgkNotifyDesktopDisplaysAdded(); /* win32k can have let go of other outputs, which stay */
     return Removable;
 }
 
@@ -159,12 +170,19 @@ DxgkDisplaySetRemovePending(
     _In_ BOOLEAN RemovePending)
 {
     PDXGKP_DISPLAY_BRIDGE Bridge;
+    BOOLEAN Changed;
 
+    Changed = DxgkpSourceDisplaysSetRemovePending(Adapter, RemovePending);
     Bridge = DxgkpAcquireDisplayBridge(Adapter);
-    if (Bridge == NULL)
-        return;
-    InterlockedExchange(&Bridge->RemovePending, RemovePending);
-    ExReleaseRundownProtection(&Bridge->Rundown);
+    if (Bridge != NULL)
+    {
+        if ((InterlockedExchange(&Bridge->RemovePending, RemovePending) != 0) != (RemovePending != FALSE))
+            Changed = TRUE;
+        ExReleaseRundownProtection(&Bridge->Rundown);
+    }
+    /* win32k let go of the outputs for the removal that does not take place */
+    if (Changed && !RemovePending)
+        DxgkNotifyDesktopDisplaysAdded();
 }
 
 static
@@ -194,6 +212,7 @@ typedef struct _DXGKP_WIN32K_SESSION
     ULONG SessionId;
     ULONG64 Generation;
     PEPROCESS Process;
+    PVIDEO_WIN32K_CALLOUT Callout;
     EX_RUNDOWN_REF Rundown;
 } DXGKP_WIN32K_SESSION, *PDXGKP_WIN32K_SESSION;
 
@@ -279,6 +298,109 @@ DxgkpDisplayFormatSettingsPath(
 }
 
 static const WCHAR DxgkpDesktopSettingsName[] = L"Desktop";
+static const WCHAR DxgkpOutputOrdersValueName[] = L"OutputOrders";
+
+/* The key above the settings of the adapter's displays, which persists */
+static NTSTATUS
+DxgkpDisplayOpenAdapterSettings(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ACCESS_MASK Access,
+    _Out_ PHANDLE Key)
+{
+    OBJECT_ATTRIBUTES Attributes;
+    UNICODE_STRING KeyName;
+    WCHAR Path[256];
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    *Key = NULL;
+    if (Adapter->DeviceRegistryPath.Buffer == NULL)
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    Status = RtlStringCchPrintfW(Path, RTL_NUMBER_OF(Path), L"%wZ\\Display", &Adapter->DeviceRegistryPath);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    RtlInitUnicodeString(&KeyName, Path);
+    InitializeObjectAttributes(&Attributes, &KeyName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    return ZwCreateKey(Key, Access, &Attributes, 0, NULL, REG_OPTION_NON_VOLATILE, NULL);
+}
+
+/* The first rebuild after the start gives each source the output it had, so that the settings of a display stay with its monitor */
+VOID
+DxgkDisplayLoadOutputOrders(
+    _Inout_ PDXGKRNL_ADAPTER Adapter)
+{
+    const ULONG Size = FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + sizeof(DXGK_HOTPLUG_SAVED_ORDERS);
+    PKEY_VALUE_PARTIAL_INFORMATION Info;
+    PDXGK_HOTPLUG_SAVED_ORDERS Saved;
+    UNICODE_STRING Name;
+    ULONG Length, Slot;
+    HANDLE Key;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Adapter->SharedPrimaryMutex.OwnerThread == KeGetCurrentThread());
+    if (Adapter->OutputOrdersLoaded)
+        return;
+    Info = ExAllocatePoolWithTag(PagedPool, Size, TAG_DXGK_REGISTRY);
+    if (Info == NULL)
+        return;
+    Status = DxgkpDisplayOpenAdapterSettings(Adapter, KEY_QUERY_VALUE, &Key);
+    if (NT_SUCCESS(Status))
+    {
+        RtlInitUnicodeString(&Name, DxgkpOutputOrdersValueName);
+        Status = ZwQueryValueKey(Key, &Name, KeyValuePartialInformation, Info, Size, &Length);
+        ZwClose(Key);
+        /* After another failure the value may still be good, so it is read again with the next rebuild */
+        Adapter->OutputOrdersLoaded = NT_SUCCESS(Status) || Status == STATUS_OBJECT_NAME_NOT_FOUND || Status == STATUS_BUFFER_OVERFLOW;
+    }
+    if (NT_SUCCESS(Status))
+    {
+        Saved = (PDXGK_HOTPLUG_SAVED_ORDERS)Info->Data;
+        if (Info->Type == REG_BINARY && DxgkHotPlugWorkCoreSavedOrdersValid(Saved, Info->DataLength))
+        {
+            for (Slot = RTL_NUMBER_OF(Adapter->OutputOrders); Slot-- != 0;)
+                DxgkHotPlugWorkCoreRememberOutputOrder(Saved->Orders, &Adapter->OutputOrders[Slot]);
+            RtlCopyMemory(Adapter->OutputOrders, Saved->Orders, sizeof(Adapter->OutputOrders));
+        }
+        else
+            DXGKRNL_WARN("DxgkDisplayLoadOutputOrders: adapter %p ignores its saved output orders\n", Adapter);
+    }
+    ExFreePoolWithTag(Info, TAG_DXGK_REGISTRY);
+}
+
+VOID
+DxgkDisplaySaveOutputOrders(
+    _Inout_ PDXGKRNL_ADAPTER Adapter)
+{
+    PDXGK_HOTPLUG_SAVED_ORDERS Saved;
+    UNICODE_STRING Name;
+    HANDLE Key;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Adapter->SharedPrimaryMutex.OwnerThread == KeGetCurrentThread());
+    if (!Adapter->OutputOrdersLoaded || !Adapter->OutputOrdersChanged)
+        return;
+    Saved = ExAllocatePoolWithTag(PagedPool, sizeof(*Saved), TAG_DXGK_REGISTRY);
+    if (Saved == NULL)
+        return;
+    Saved->Version = DXGK_HOTPLUG_SAVED_ORDERS_VERSION;
+    RtlCopyMemory(Saved->Orders, Adapter->OutputOrders, sizeof(Saved->Orders));
+    ASSERT(DxgkHotPlugWorkCoreSavedOrdersValid(Saved, sizeof(*Saved)));
+    Status = DxgkpDisplayOpenAdapterSettings(Adapter, KEY_SET_VALUE, &Key);
+    if (NT_SUCCESS(Status))
+    {
+        RtlInitUnicodeString(&Name, DxgkpOutputOrdersValueName);
+        Status = ZwSetValueKey(Key, &Name, 0, REG_BINARY, Saved, sizeof(*Saved));
+        ZwClose(Key);
+    }
+    /* A failed write is tried again with the next rebuild */
+    if (NT_SUCCESS(Status))
+        Adapter->OutputOrdersChanged = FALSE;
+    else
+        DXGKRNL_WARN("DxgkDisplaySaveOutputOrders: adapter %p, 0x%08lX\n", Adapter, Status);
+    ExFreePoolWithTag(Saved, TAG_DXGK_REGISTRY);
+}
 
 static NTSTATUS
 DxgkpDisplaySeedDesktopSettings(
@@ -571,6 +693,7 @@ DxgkpBindWin32kSession(
             Session = NewSession;
             NewSession = NULL;
         }
+        Session->Callout = Callbacks->Callout;
         Bridge->Win32kPhysDisp = Callbacks->PhysDisp;
         Bridge->Win32kSessionId = SessionId;
         Bridge->Win32kGeneration = Session->Generation;
@@ -890,6 +1013,49 @@ DxgkpDisplayRefreshWin32k(
     return DxgkpDisplayCallWin32k(Bridge, VideoDxgkMonitorEventCallout, DesktopMonitorEvent);
 }
 
+/* Each registered session looks for displays, for a display that no session has open yet */
+VOID
+DxgkDisplayNotifyWin32kSessions(VOID)
+{
+    VIDEO_WIN32K_CALLBACKS_PARAMS Params;
+    DXGK_WIN32K_ATTACHMENT Attachment;
+    PDXGKP_WIN32K_SESSION Session;
+    PVIDEO_WIN32K_CALLOUT Callout;
+    ULONG64 Generation = 0;
+    PLIST_ENTRY Entry;
+    BOOLEAN Found;
+    KIRQL OldIrql;
+
+    PAGED_CODE();
+
+    do
+    {
+        RtlZeroMemory(&Attachment, sizeof(Attachment));
+        Callout = NULL;
+        Found = FALSE;
+        KeAcquireSpinLock(&g_DisplayWin32kProcessLock, &OldIrql);
+        for (Entry = g_DisplayWin32kSessions.Flink; !Found && Entry != &g_DisplayWin32kSessions; Entry = Entry->Flink)
+        {
+            Session = CONTAINING_RECORD(Entry, DXGKP_WIN32K_SESSION, Entry);
+            if (Session->Generation <= Generation)
+                continue;
+            Generation = Session->Generation;
+            Callout = Session->Callout;
+            Found = DxgkpAttachWin32kSessionLocked(Session, &Attachment);
+        }
+        KeReleaseSpinLock(&g_DisplayWin32kProcessLock, OldIrql);
+        if (Found)
+        {
+            ASSERT(Callout != NULL);
+            RtlZeroMemory(&Params, sizeof(Params));
+            Params.CalloutType = VideoDxgkMonitorEventCallout;
+            DxgkpEnterWin32kSession(&Attachment);
+            Callout(&Params);
+            DxgkDisplayDetachWin32kSession(&Attachment);
+        }
+    } while (Found);
+}
+
 /* Something else drew over the picture on the screen, so all of it has to be drawn again */
 VOID
 DxgkDisplayRepaintDesktop(
@@ -934,20 +1100,22 @@ DxgkDisplayNotifyMonitorEvent(
         DxgkNotifyDesktopDisplaysAdded();
 }
 
-VOID
+BOOLEAN
 DxgkDisplayNotifyDisplaysAdded(
     _In_ PDXGKRNL_ADAPTER DesktopAdapter)
 {
     PDXGKP_DISPLAY_BRIDGE Bridge;
+    BOOLEAN Delivered;
 
     PAGED_CODE();
     ASSERT(DesktopAdapter != NULL);
 
     Bridge = DxgkpAcquireDisplayBridge(DesktopAdapter);
     if (Bridge == NULL)
-        return;
-    DxgkpDisplayRefreshWin32k(Bridge, FALSE);
+        return FALSE;
+    Delivered = DxgkpDisplayRefreshWin32k(Bridge, FALSE);
     ExReleaseRundownProtection(&Bridge->Rundown);
+    return Delivered;
 }
 
 BOOLEAN
@@ -1945,7 +2113,7 @@ DxgkpEnumerateOutputsAlone(
         {
             PDXGKP_VIDPN_SOURCE_MODESET Set = VidPn->SourceModeSets[Path->VidPnSourceId];
 
-            ASSERT(Sources->NumModes <= DXGKP_MAX_MODES);
+            ASSERT(Sources->NumModes <= DXGKP_MAX_SOURCE_MODES);
             RtlCopyMemory(Set->Modes, Sources->Modes, Sources->NumModes * sizeof(Sources->Modes[0]));
             Set->NumModes = Sources->NumModes;
             Set->PinnedModeId = Sources->PinnedModeId;
@@ -3283,7 +3451,8 @@ DxgkpDisplayCommitSwitchesPrimary(
 static LONG64
 DxgkpPinnedScanoutSize(
     _In_ PDXGKP_VIDPN VidPn,
-    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId)
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId,
+    _Out_ D3DDDIFORMAT *Format)
 {
     PDXGKP_VIDPN_SOURCE_MODESET Set;
     ULARGE_INTEGER Size;
@@ -3292,11 +3461,13 @@ DxgkpPinnedScanoutSize(
     ASSERT(VidPn != NULL);
     ASSERT(SourceId < DXGKP_MAX_SOURCES);
     Size.QuadPart = 0;
+    *Format = D3DDDIFMT_UNKNOWN;
     Set = VidPn->SourceModeSets[SourceId];
     for (Mode = 0; Set != NULL && Set->PinnedModeId != (UINT)-1 && Mode < Set->NumModes; Mode++)
     {
         if (Set->Modes[Mode].Id != Set->PinnedModeId || Set->Modes[Mode].Type != D3DKMDT_RMT_GRAPHICS)
             continue;
+        *Format = Set->Modes[Mode].Format.Graphics.PixelFormat;
         Size.LowPart = Set->Modes[Mode].Format.Graphics.PrimSurfSize.cx;
         Size.HighPart = Set->Modes[Mode].Format.Graphics.PrimSurfSize.cy;
         break;
@@ -4554,8 +4725,12 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
 
             if (SourceId < RTL_NUMBER_OF(Adapter->ScanoutModeSetGeneration))
             {
-                InterlockedExchange64(&Adapter->ScanoutSourceSize[SourceId], DxgkpPinnedScanoutSize(VidPn, SourceId));
+                D3DDDIFORMAT Format;
+                LONG64 Size = DxgkpPinnedScanoutSize(VidPn, SourceId, &Format);
+                InterlockedExchange64(&Adapter->ScanoutSourceSize[SourceId], Size);
+                InterlockedExchange(&Adapter->ScanoutSourceFormat[SourceId], Format);
                 InterlockedIncrement64(&Adapter->ScanoutModeSetGeneration[SourceId]);
+                DxgkpFlipStop(Adapter, SourceId);
             }
         }
     }
@@ -5896,6 +6071,9 @@ DxgkpSetSourceOnDesktop(
     }
     if (!OnDesktop)
         InterlockedAnd(&Adapter->DeferredVisibleSourceMask, ~(LONG)(1UL << VidPnSourceId));
+    /* It becomes visible with its first picture */
+    else if (InterlockedCompareExchange(&Adapter->DeferredVisibleSourceMask, 0, 0) & (LONG)(1UL << VidPnSourceId))
+        return STATUS_SUCCESS;
     if (!DxgkBeginKmdTransaction(Adapter))
         return STATUS_DELETE_PENDING;
     if (DxgkAcquireKmdCall(Adapter))
@@ -7229,7 +7407,9 @@ typedef struct _DXGKP_SOURCE_DISPLAY
     BOOLEAN Published;
     /* The session drawing on the display, under g_DisplayWin32kProcessLock */
     ULONG UseSessionId;
-    /* Guards every field below; held across each request */
+    /* The adapter is being removed or gone, so no open succeeds; under g_DisplayBridgeLock, as a removal cannot wait for a request */
+    BOOLEAN RemovePending;
+    /* Guards every field below; held across each request. The adapter also changes only under g_DisplayBridgeLock */
     KMUTEX Mutex;
     PDXGKRNL_ADAPTER Adapter;
     DXGKP_SOURCE_DISPLAY_MAPPING Mappings[DXGKP_SOURCE_DISPLAY_MAPPINGS];
@@ -7246,6 +7426,68 @@ DxgkDisplayInitializeGlobals(VOID)
     KeInitializeSpinLock(&g_DisplayBridgeLock);
     KeInitializeMutex(&g_SourceDisplayTableMutex, 0);
     KeInitializeMutex(&g_DeviceMapMutex, 0);
+}
+
+static
+BOOLEAN
+DxgkpSourceDisplaysSetRemovePending(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ BOOLEAN RemovePending)
+{
+    PDXGKP_SOURCE_DISPLAY Display;
+    PDEVICE_OBJECT DeviceObject;
+    BOOLEAN Changed = FALSE;
+    KIRQL OldIrql;
+    ULONG Index;
+
+    ASSERT(Adapter != NULL);
+    KeAcquireSpinLock(&g_DisplayBridgeLock, &OldIrql);
+    for (Index = 0; Index < RTL_NUMBER_OF(g_SourceDisplayDevices); Index++)
+    {
+        DeviceObject = ReadPointerAcquire((PVOID *)&g_SourceDisplayDevices[Index]);
+        if (DeviceObject == NULL)
+            continue;
+        Display = (PDXGKP_SOURCE_DISPLAY)DeviceObject->DeviceExtension;
+        ASSERT(Display->Signature == DXGKP_SOURCE_DISPLAY_SIGNATURE);
+        if (Display->Adapter != Adapter || Display->RemovePending == RemovePending)
+            continue;
+        Display->RemovePending = RemovePending;
+        Changed = TRUE;
+    }
+    KeReleaseSpinLock(&g_DisplayBridgeLock, OldIrql);
+    return Changed;
+}
+
+/* Without an adapter a display cannot be opened */
+static
+VOID
+DxgkpSourceDisplaySetAdapter(
+    _Inout_ PDXGKP_SOURCE_DISPLAY Display,
+    _In_opt_ PDXGKRNL_ADAPTER Adapter)
+{
+    KIRQL OldIrql;
+
+    ASSERT(KeReadStateMutex(&Display->Mutex) == 0);
+    KeAcquireSpinLock(&g_DisplayBridgeLock, &OldIrql);
+    ASSERT((Display->Adapter == NULL) != (Adapter == NULL));
+    Display->Adapter = Adapter;
+    Display->RemovePending = Adapter == NULL;
+    KeReleaseSpinLock(&g_DisplayBridgeLock, OldIrql);
+}
+
+static
+BOOLEAN
+DxgkpSourceDisplayRefusesOpens(
+    _In_ PDXGKP_SOURCE_DISPLAY Display)
+{
+    BOOLEAN Refuses;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&g_DisplayBridgeLock, &OldIrql);
+    Refuses = Display->RemovePending;
+    ASSERT(Refuses || Display->Adapter != NULL);
+    KeReleaseSpinLock(&g_DisplayBridgeLock, OldIrql);
+    return Refuses;
 }
 
 static PDXGKP_SOURCE_DISPLAY
@@ -8020,7 +8262,7 @@ DxgkpSourceDisplayClaim(
         (VOID)KeWaitForSingleObject(&Display->Mutex, Executive, KernelMode, FALSE, NULL);
         ASSERT(Display->Adapter == NULL);
         ASSERT(!Display->Published);
-        Display->Adapter = Adapter;
+        DxgkpSourceDisplaySetAdapter(Display, Adapter);
         Display->VidPnSourceId = SourceId;
         KeReleaseMutex(&Display->Mutex, FALSE);
         *Claimed = Display;
@@ -8033,10 +8275,20 @@ DxgkpSourceDisplayClaim(
     if (!NT_SUCCESS(Status))
         return Status;
     Display = (PDXGKP_SOURCE_DISPLAY)DeviceObject->DeviceExtension;
-    Display->Adapter = Adapter;
+    (VOID)KeWaitForSingleObject(&Display->Mutex, Executive, KernelMode, FALSE, NULL);
+    DxgkpSourceDisplaySetAdapter(Display, Adapter);
+    KeReleaseMutex(&Display->Mutex, FALSE);
     InterlockedExchangePointer((PVOID *)&g_SourceDisplayDevices[Empty], DeviceObject);
     *Claimed = Display;
     return STATUS_SUCCESS;
+}
+
+/* win32k is told once the adapter has started */
+static VOID
+DxgkpDisplaysAdded(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    InterlockedExchange(&Adapter->DisplaysAddedPending, 1);
 }
 
 static VOID
@@ -8086,7 +8338,7 @@ DxgkpSourceDisplayRegisterAll(
     }
     KeReleaseMutex(&g_SourceDisplayTableMutex, FALSE);
     if (Added)
-        DxgkNotifyDesktopDisplaysAdded();
+        DxgkpDisplaysAdded(Adapter);
 }
 
 static VOID
@@ -8098,6 +8350,7 @@ DxgkpSourceDisplayUnregisterAll(
     ULONG Index;
 
     PAGED_CODE();
+    InterlockedExchange(&Adapter->DisplaysAddedPending, 0);
     (VOID)KeWaitForSingleObject(&g_SourceDisplayTableMutex, Executive, KernelMode, FALSE, NULL);
     for (Index = 0; Index < RTL_NUMBER_OF(g_SourceDisplayDevices); Index++)
     {
@@ -8112,7 +8365,7 @@ DxgkpSourceDisplayUnregisterAll(
             if (Display->Published)
                 DxgkpRemoveDeviceMapEntry(Display->DeviceNumber);
             Display->Published = FALSE;
-            Display->Adapter = NULL;
+            DxgkpSourceDisplaySetAdapter(Display, NULL);
         }
         KeReleaseMutex(&Display->Mutex, FALSE);
         if (Left)
@@ -8632,6 +8885,8 @@ DxgkDisplayRegister(
                  Adapter, Adapter->CommittedWidth, Adapter->CommittedHeight,
                  Adapter->HeadlessDesktop ? "detached" : "scanout");
     DxgkpSourceDisplayRegisterAll(Adapter);
+    if (!Adopted)
+        DxgkpDisplaysAdded(Adapter);
     Status = STATUS_SUCCESS;
 
 Cleanup:
@@ -8642,12 +8897,16 @@ Cleanup:
 
     if (NT_SUCCESS(Status) && Adopted)
     {
+        BOOLEAN Delivered = FALSE;
+
         DxgkpDisplayEndDetach(Bridge);
         if (ExAcquireRundownProtection(&Bridge->Rundown))
         {
-            DxgkpDisplayRefreshWin32k(Bridge, TRUE);
+            Delivered = DxgkpDisplayRefreshWin32k(Bridge, TRUE);
             ExReleaseRundownProtection(&Bridge->Rundown);
         }
+        if (!Delivered)
+            DxgkpDisplaysAdded(Adapter);
     }
     else if (!NT_SUCCESS(Status) && Adopted)
     {
@@ -8893,8 +9152,19 @@ DxgkDisplayDispatchCreate(
     _In_  PIRP           Irp,
     _Out_ PNTSTATUS      Status)
 {
-    if (DxgkpDisplayBridgeFromDevice(DeviceObject) == NULL && DxgkpSourceDisplayFromDevice(DeviceObject) == NULL)
+    PDXGKP_SOURCE_DISPLAY Display = DxgkpSourceDisplayFromDevice(DeviceObject);
+
+    if (Display == NULL && DxgkpDisplayBridgeFromDevice(DeviceObject) == NULL)
         return FALSE;
+
+    if (Display != NULL && DxgkpSourceDisplayRefusesOpens(Display))
+    {
+        *Status = STATUS_DELETE_PENDING;
+        Irp->IoStatus.Status = STATUS_DELETE_PENDING;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return TRUE;
+    }
 
     *Status = DxgkpDisplayCreate(DeviceObject, Irp);
     return TRUE;

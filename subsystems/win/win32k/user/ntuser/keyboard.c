@@ -8,6 +8,7 @@
  */
 
 #include <win32k.h>
+#include <ime.h>
 DBG_DEFAULT_CHANNEL(UserKbd);
 
 BYTE gafAsyncKeyState[256 * 2 / 8]; // 2 bits per key
@@ -1288,8 +1289,15 @@ IntIsKeyDownForQueue(PUSER_MESSAGE_QUEUE MessageQueue, WORD wSimpleVk)
  *
  * Process keyboard input from input devices and SendInput API
  */
-BOOL NTAPI
-ProcessKeyEvent(WORD wVk, WORD wScanCode, DWORD dwFlags, BOOL bInjected, DWORD dwTime, DWORD dwExtraInfo)
+static BOOL
+IntProcessKeyEvent(
+    _In_ WORD wVk,
+    _In_ WORD wScanCode,
+    _In_ DWORD dwFlags,
+    _In_ BOOL bInjected,
+    _In_ DWORD dwTime,
+    _In_ DWORD dwExtraInfo,
+    _In_ BOOL bModeEnds)
 {
     WORD wSimpleVk, wFixedVk, wVk2;
     PUSER_MESSAGE_QUEUE pFocusQueue;
@@ -1308,18 +1316,6 @@ ProcessKeyEvent(WORD wVk, WORD wScanCode, DWORD dwFlags, BOOL bInjected, DWORD d
 
     /* Get virtual key without shifts (VK_(L|R)* -> VK_*) */
     wSimpleVk = IntSimplifyVk(wVk);
-
-    if (PRIMARYLANGID(gusLanguageID) == LANG_JAPANESE)
-    {
-        /* Japanese special! */
-        if (IS_KEY_DOWN(gafAsyncKeyState, VK_SHIFT))
-        {
-            if (wSimpleVk == VK_OEM_ATTN)
-                wSimpleVk = VK_CAPITAL;
-            else if (wSimpleVk == VK_OEM_COPY)
-                wSimpleVk = VK_OEM_FINISH;
-        }
-    }
 
     /* Handle Alt+Numpad character composition */
     if (IntHandleAltNumpad(wSimpleVk, bIsDown, dwTime))
@@ -1417,6 +1413,8 @@ ProcessKeyEvent(WORD wVk, WORD wScanCode, DWORD dwFlags, BOOL bInjected, DWORD d
     /* Update async state of not simplified vk here.
        See user32_apitest:GetKeyState */
     UpdateAsyncKeyState(wFixedVk, bIsDown);
+    if (bModeEnds)
+        SET_KEY_LOCKED(gafAsyncKeyState, wFixedVk, FALSE);
 
     /* Alt-Tab/Esc Check. Use FocusQueue or RIT Queue */
     if (bIsSimpleDown && !bWasSimpleDown &&
@@ -1554,12 +1552,163 @@ ProcessKeyEvent(WORD wVk, WORD wScanCode, DWORD dwFlags, BOOL bInjected, DWORD d
         else if (!RawInputIsNoLegacy(pti->ppi, RIM_TYPEKEYBOARD))
         {
             INPUT_MESSAGE_SOURCE KbdSource = { IMDT_KEYBOARD, bInjected ? IMO_INJECTED : IMO_HARDWARE };
-            MsqPostMessageEx(pti, &Msg, TRUE, QS_KEY, 0, dwExtraInfo, &KbdSource);
+            MsqPostMessageEx(pti, &Msg, TRUE, QS_KEY, bModeEnds ? POSTEVENT_MODEENDS : 0, dwExtraInfo, &KbdSource);
             if (bIsDown)
                 gppiLastInput = pti->ppi;
         }
     }
     return TRUE;
+}
+
+BOOL NTAPI
+ProcessKeyEvent(WORD wVk, WORD wScanCode, DWORD dwFlags, BOOL bInjected, DWORD dwTime, DWORD dwExtraInfo)
+{
+    return IntProcessKeyEvent(wVk, wScanCode, dwFlags, bInjected, dwTime, dwExtraInfo, FALSE);
+}
+
+static BOOL
+IntToggleInputMode(
+    _In_ WORD wVkOn,
+    _In_ WORD wVkOff,
+    _In_ WORD wScanCode,
+    _In_ DWORD dwFlags,
+    _In_ BOOL bInjected,
+    _In_ DWORD dwTime,
+    _In_ DWORD dwExtraInfo)
+{
+    BOOL bOn = IS_KEY_LOCKED(gafAsyncKeyState, wVkOn) && !IS_KEY_LOCKED(gafAsyncKeyState, wVkOff);
+
+    if (dwFlags & KEYEVENTF_KEYUP)
+        return TRUE;
+
+    IntProcessKeyEvent(bOn ? wVkOn : wVkOff, wScanCode, dwFlags | KEYEVENTF_KEYUP,
+                       bInjected, dwTime, dwExtraInfo, TRUE);
+    return ProcessKeyEvent(bOn ? wVkOff : wVkOn, wScanCode, dwFlags, bInjected, dwTime, dwExtraInfo);
+}
+
+static BOOL
+IntSelectInputMode(
+    _In_ WORD wVk,
+    _In_ WORD wScanCode,
+    _In_ DWORD dwFlags,
+    _In_ BOOL bInjected,
+    _In_ DWORD dwTime,
+    _In_ DWORD dwExtraInfo)
+{
+    WORD wVkOld = VK_DBE_ALPHANUMERIC;
+
+    if (dwFlags & KEYEVENTF_KEYUP)
+        return TRUE;
+
+    if (!IS_KEY_LOCKED(gafAsyncKeyState, wVk))
+    {
+        if (!IS_KEY_LOCKED(gafAsyncKeyState, VK_DBE_ALPHANUMERIC))
+        {
+            if (IS_KEY_LOCKED(gafAsyncKeyState, VK_DBE_HIRAGANA))
+                wVkOld = VK_DBE_HIRAGANA;
+            else if (IS_KEY_LOCKED(gafAsyncKeyState, VK_DBE_KATAKANA))
+                wVkOld = VK_DBE_KATAKANA;
+        }
+        IntProcessKeyEvent(wVkOld, wScanCode, dwFlags | KEYEVENTF_KEYUP,
+                           bInjected, dwTime, dwExtraInfo, TRUE);
+    }
+    return ProcessKeyEvent(wVk, wScanCode, dwFlags, bInjected, dwTime, dwExtraInfo);
+}
+
+static VK_FPARAM
+IntGetNlsFunction(
+    _Inout_ PKBDFILE pkf,
+    _In_ const VK_F *pVkToF,
+    _In_ BOOL bIsDown)
+{
+    PULONG pfAlternate = &pkf->afNlsAlternate[pVkToF->Vk / 32];
+    ULONG fMask = 1UL << (pVkToF->Vk % 32);
+    UINT iModifiers = 0;
+    BOOL bAlternate;
+
+    if (IS_KEY_DOWN(gafAsyncKeyState, VK_SHIFT))
+        iModifiers |= KBDSHIFT;
+    if (IS_KEY_DOWN(gafAsyncKeyState, VK_CONTROL))
+        iModifiers |= KBDCTRL;
+    if (IS_KEY_DOWN(gafAsyncKeyState, VK_MENU))
+        iModifiers |= KBDALT;
+
+    if (pVkToF->NLSFEProcType == KBDNLS_TYPE_TOGGLE && bIsDown && (pVkToF->NLSFEProcSwitch & (1 << iModifiers)))
+        *pfAlternate |= fMask;
+
+    bAlternate = (*pfAlternate & fMask) != 0;
+    if (!bIsDown)
+        *pfAlternate &= ~fMask;
+
+    return bAlternate ? pVkToF->NLSFEProcAlt[iModifiers] : pVkToF->NLSFEProc[iModifiers];
+}
+
+static BOOL
+IntProcessNlsKeyEvent(
+    _Inout_ PKBDFILE pkf,
+    _In_ WORD wVk,
+    _In_ WORD wScanCode,
+    _In_ DWORD dwFlags,
+    _In_ BOOL bInjected,
+    _In_ DWORD dwTime,
+    _In_ DWORD dwExtraInfo)
+{
+    PKBDNLSTABLES pKbdNlsTbl = pkf->pKbdNlsTbl;
+    VK_FPARAM Function = { KBDNLS_SEND_BASE_VK, 0 };
+    UINT i;
+
+    if (pKbdNlsTbl && !(dwFlags & KEYEVENTF_UNICODE))
+    {
+        for (i = 0; i < pKbdNlsTbl->NumOfVkToF; ++i)
+        {
+            if (pKbdNlsTbl->pVkToF[i].Vk == wVk)
+            {
+                Function = IntGetNlsFunction(pkf, &pKbdNlsTbl->pVkToF[i], !(dwFlags & KEYEVENTF_KEYUP));
+                break;
+            }
+        }
+    }
+
+    switch (Function.NLSFEProcIndex)
+    {
+        case KBDNLS_NULL:
+        case KBDNLS_NOEVENT:
+            return TRUE;
+
+        case KBDNLS_SEND_PARAM_VK:
+            wVk = (WORD)Function.NLSFEProcParam;
+            break;
+
+        case KBDNLS_KANALOCK:
+            wVk = VK_KANA;
+            break;
+
+        case KBDNLS_ALPHANUM:
+            return IntSelectInputMode(VK_DBE_ALPHANUMERIC, wScanCode, dwFlags, bInjected, dwTime, dwExtraInfo);
+
+        case KBDNLS_HIRAGANA:
+            return IntSelectInputMode(VK_DBE_HIRAGANA, wScanCode, dwFlags, bInjected, dwTime, dwExtraInfo);
+
+        case KBDNLS_KATAKANA:
+            return IntSelectInputMode(VK_DBE_KATAKANA, wScanCode, dwFlags, bInjected, dwTime, dwExtraInfo);
+
+        case KBDNLS_SBCSDBCS:
+            return IntToggleInputMode(VK_DBE_DBCSCHAR, VK_DBE_SBCSCHAR, wScanCode, dwFlags,
+                                      bInjected, dwTime, dwExtraInfo);
+
+        case KBDNLS_ROMAN:
+            return IntToggleInputMode(VK_DBE_ROMAN, VK_DBE_NOROMAN, wScanCode, dwFlags,
+                                      bInjected, dwTime, dwExtraInfo);
+
+        case KBDNLS_CODEINPUT:
+            return IntToggleInputMode(VK_DBE_CODEINPUT, VK_DBE_NOCODEINPUT, wScanCode, dwFlags,
+                                      bInjected, dwTime, dwExtraInfo);
+
+        default:
+            break;
+    }
+
+    return ProcessKeyEvent(wVk, wScanCode, dwFlags, bInjected, dwTime, dwExtraInfo);
 }
 
 BOOL NTAPI
@@ -1647,7 +1796,8 @@ UserSendKeyboardInput(KEYBDINPUT *pKbdInput, BOOL bInjected)
     }
 
     /* Finally process this key */
-    return ProcessKeyEvent(wVk, wScanCode, dwFlags, bInjected, dwTime, pKbdInput->dwExtraInfo);
+    return IntProcessNlsKeyEvent(pKl->spkf, wVk, wScanCode, dwFlags,
+                                 bInjected, dwTime, pKbdInput->dwExtraInfo);
 }
 
 /*

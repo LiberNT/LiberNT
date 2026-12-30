@@ -94,6 +94,10 @@ SdBusInterruptErrorToStatus(
     return STATUS_SD_IO_ERROR;
 }
 
+#define SDBUS_TRANSFER_INTERRUPTS (SDHCI_INT_CMD_COMPLETE | SDHCI_INT_XFER_COMPLETE | SDHCI_INT_DMA | \
+                                   SDHCI_INT_BUFFER_READ_READY | SDHCI_INT_BUFFER_WRITE_READY | \
+                                   SDHCI_INT_ERROR | SDHCI_INT_ERROR_MASK)
+
 typedef struct _SDBUS_INTERRUPT_CAPTURE_CONTEXT {
     PFDO_EXTENSION FdoExtension;
     ULONG Mask;
@@ -117,10 +121,12 @@ SdBusCaptureInterruptStatusSynchronized(
                         Capture->Status);
     }
 
+    Capture->Status |= (ULONG)InterlockedAnd(&Capture->FdoExtension->CommandInterruptStatus,
+                                              ~(LONG)Capture->Mask) & Capture->Mask;
     return TRUE;
 }
 
-static ULONG
+ULONG
 SdBusCaptureInterruptStatus(
     _In_ PFDO_EXTENSION FdoExtension,
     _In_ ULONG Mask)
@@ -176,11 +182,14 @@ SdBusWaitForInterrupt(
     _In_ ULONG TimeoutMs,
     _Out_ PULONG ResultBits)
 {
+    ULONGLONG Deadline;
     ULONG RemainingMs;
+    BOOLEAN FinalPoll = FALSE;
     ULONG ErrorMask;
     ULONG MatchMask;
     ULONG Spin;
 
+    Deadline = KeQueryInterruptTime() + TimeoutMs * 10000ULL;
     RemainingMs = TimeoutMs;
     ErrorMask = ErrorBits != 0 ?
         (SDHCI_INT_ERROR | SDHCI_INT_ERROR_MASK) : 0;
@@ -228,10 +237,15 @@ SdBusWaitForInterrupt(
             continue;
         }
 
-        if (RemainingMs == 0)
+        if (FinalPoll)
         {
             *ResultBits = 0;
             return STATUS_IO_TIMEOUT;
+        }
+        if (RemainingMs == 0 || KeQueryInterruptTime() >= Deadline)
+        {
+            FinalPoll = TRUE;
+            continue;
         }
 
         {
@@ -1224,10 +1238,12 @@ SdBusSendSdhciCommand(
         }
     }
 
-    /* Step 2: Clear pending command/data interrupt state for this new command */
+    /* Step 2: Clear pending command/data interrupt state for this new command.
+     * The interrupt routine reports the end of a transfer before it is done with
+     * the DMA address: the interrupt lock keeps it off the address set below. */
+    (void)SdBusCaptureInterruptStatus(FdoExtension, SDBUS_TRANSFER_INTERRUPTS);
     InterlockedExchange(&FdoExtension->CommandInterruptStatus, 0);
     KeClearEvent(&FdoExtension->CommandEvent);
-    SdBusWriteReg32(FdoExtension, SDHCI_INT_STATUS, SDHCI_INT_ALL_MASK);
 
     /* Build ADMA2 descriptor table for this transfer */
     if (TransferPath == SdTransferPathAdma2)
@@ -2287,14 +2303,6 @@ SdBusR1Status(
                   SD_STATUS_ERASE_PARAM))
     {
         return STATUS_INVALID_PARAMETER;
-    }
-    if (Errors & SD_STATUS_COM_CRC_ERROR)
-    {
-        return STATUS_SD_CMD_CRC_ERROR;
-    }
-    if (Errors & SD_STATUS_ILLEGAL_COMMAND)
-    {
-        return STATUS_INVALID_DEVICE_REQUEST;
     }
 
     return STATUS_DEVICE_DATA_ERROR;
@@ -3529,7 +3537,8 @@ SdBusAcquireRequestAdmission(
     if (FdoExtension->Common.DeviceState != SdBusDeviceStateStarted ||
         !FdoExtension->WorkerStarted ||
         InterlockedCompareExchange(&FdoExtension->WorkerShutdown, 0, 0) != 0 ||
-        InterlockedCompareExchange(&FdoExtension->RequestsBlocked, 0, 0) != 0)
+        InterlockedCompareExchange(&FdoExtension->RequestsBlocked, 0, 0) != 0 ||
+        InterlockedCompareExchange(&FdoExtension->PowerGate, 0, 0) != SdBusPowerGateOpen)
     {
         return STATUS_DEVICE_NOT_READY;
     }
@@ -3557,9 +3566,10 @@ SdBusAcquireRequestAdmission(
     if (FdoExtension->Common.DeviceState != SdBusDeviceStateStarted ||
         !FdoExtension->WorkerStarted ||
         InterlockedCompareExchange(&FdoExtension->WorkerShutdown, 0, 0) != 0 ||
-        InterlockedCompareExchange(&FdoExtension->RequestsBlocked, 0, 0) != 0)
+        InterlockedCompareExchange(&FdoExtension->RequestsBlocked, 0, 0) != 0 ||
+        InterlockedCompareExchange(&FdoExtension->PowerGate, 0, 0) != SdBusPowerGateOpen)
     {
-        InterlockedDecrement(&FdoExtension->OutstandingRequestCount);
+        SdBusReleaseRequestAdmission(FdoExtension);
         return STATUS_DEVICE_NOT_READY;
     }
 
@@ -3570,7 +3580,11 @@ VOID
 SdBusReleaseRequestAdmission(
     _In_ PFDO_EXTENSION FdoExtension)
 {
-    InterlockedDecrement(&FdoExtension->OutstandingRequestCount);
+    LONG Count = InterlockedDecrement(&FdoExtension->OutstandingRequestCount);
+
+    ASSERT(Count >= 0);
+    if (!Count && InterlockedCompareExchange(&FdoExtension->PowerGate, 0, 0) == SdBusPowerGateHeld)
+        KeSetEvent(&FdoExtension->RequestArrived, IO_NO_INCREMENT, FALSE);
 }
 
 static NTSTATUS
@@ -3587,6 +3601,14 @@ SdBusCsqInsertIrpEx(
     if (InterlockedCompareExchange(&FdoExtension->WorkerShutdown, 0, 0) != 0)
     {
         return STATUS_DEVICE_REMOVED;
+    }
+
+    /* A request that finds the controller powered down waits in the queue */
+    if (FdoExtension->Common.DeviceState != SdBusDeviceStateStarted ||
+        InterlockedCompareExchange(&FdoExtension->RequestsBlocked, 0, 0) != 0 ||
+        InterlockedCompareExchange(&FdoExtension->PowerGate, 0, 0) == SdBusPowerGateFailed)
+    {
+        return STATUS_DEVICE_NOT_READY;
     }
 
     InsertTailList(&FdoExtension->RequestQueue,
@@ -3664,10 +3686,11 @@ SdBusCsqCompleteCanceledIrp(
     _In_ PIO_CSQ Csq,
     _In_ PIRP Irp)
 {
-    PFDO_EXTENSION FdoExtension = SdBusCsqGetFdo(Csq);
     PIO_STACK_LOCATION IoStack = IoGetCurrentIrpStackLocation(Irp);
     PDEVICE_OBJECT PdoDeviceObject = IoStack->DeviceObject;
     PPDO_EXTENSION PdoExtension = NULL;
+
+    UNREFERENCED_PARAMETER(Csq);
 
     if (PdoDeviceObject != NULL)
     {
@@ -3676,8 +3699,6 @@ SdBusCsqCompleteCanceledIrp(
 
     Irp->IoStatus.Status = STATUS_CANCELLED;
     Irp->IoStatus.Information = 0;
-
-    SdBusReleaseRequestAdmission(FdoExtension);
 
     if (PdoExtension != NULL)
     {
@@ -3694,6 +3715,7 @@ SdBusRequestWorker(
 {
     PFDO_EXTENSION FdoExtension = (PFDO_EXTENSION)Context;
     PIRP Irp;
+    LONG PowerGate;
     PIO_STACK_LOCATION IoStack;
     PDEVICE_OBJECT PdoDeviceObject;
     PPDO_EXTENSION PdoExtension;
@@ -3719,10 +3741,28 @@ SdBusRequestWorker(
             break;
         }
 
+        SdBusProcessMissedPower(FdoExtension);
         SdBusProcessPendingSdioEnables(FdoExtension);
 
         for (;;)
         {
+            Irp = SdBusTakeDevicePowerIrp(FdoExtension);
+            if (Irp != NULL)
+            {
+                SdBusExecuteDevicePowerIrp(FdoExtension, Irp);
+                if (InterlockedCompareExchange(&FdoExtension->WorkerShutdown, 0, 0))
+                {
+                    break;
+                }
+                continue;
+            }
+
+            PowerGate = InterlockedCompareExchange(&FdoExtension->PowerGate, 0, 0);
+            if (PowerGate == SdBusPowerGateHeld)
+            {
+                break;
+            }
+
             Irp = IoCsqRemoveNextIrp(&FdoExtension->RequestCsq, NULL);
             if (Irp == NULL)
             {
@@ -3735,7 +3775,12 @@ SdBusRequestWorker(
             RequestPacket = (PSDBUS_REQUEST_PACKET)
                 IoStack->Parameters.Others.Argument1;
 
-            if (RequestPacket == NULL)
+            if (PowerGate == SdBusPowerGateFailed)
+            {
+                Irp->IoStatus.Status = STATUS_DEVICE_NOT_READY;
+                Irp->IoStatus.Information = 0;
+            }
+            else if (RequestPacket == NULL)
             {
                 Status = STATUS_INVALID_PARAMETER;
                 Irp->IoStatus.Status = Status;
@@ -3771,7 +3816,6 @@ SdBusRequestWorker(
                 Irp->IoStatus.Status = Status;
             }
 
-            SdBusReleaseRequestAdmission(FdoExtension);
             IoReleaseRemoveLock(&PdoExtension->RemoveLock, Irp);
             /* The caller completes its outer disk/network IRP with the
                appropriate boost. The private bus request must not boost it a
@@ -3801,6 +3845,7 @@ SdBusInitializeRequestQueue(
 {
     NTSTATUS Status;
     PVOID ThreadObject;
+    KIRQL OldIrql;
 
     if (FdoExtension->WorkerStarted)
     {
@@ -3869,7 +3914,9 @@ SdBusInitializeRequestQueue(
     FdoExtension->WorkerThread = ThreadObject;
     ZwClose(FdoExtension->WorkerThreadHandle);
     FdoExtension->WorkerThreadHandle = NULL;
+    KeAcquireSpinLock(&FdoExtension->RequestQueueLock, &OldIrql);
     FdoExtension->WorkerStarted = TRUE;
+    KeReleaseSpinLock(&FdoExtension->RequestQueueLock, OldIrql);
 
     return STATUS_SUCCESS;
 }
@@ -3884,7 +3931,11 @@ SdBusTearDownRequestQueue(
 
     if (FdoExtension->WorkerStarted)
     {
+        KIRQL OldIrql;
+
+        KeAcquireSpinLock(&FdoExtension->RequestQueueLock, &OldIrql);
         InterlockedExchange(&FdoExtension->WorkerShutdown, 1);
+        KeReleaseSpinLock(&FdoExtension->RequestQueueLock, OldIrql);
         KeSetEvent(&FdoExtension->RequestArrived, IO_NO_INCREMENT, FALSE);
 
         if (FdoExtension->WorkerThread != NULL)
@@ -3898,7 +3949,17 @@ SdBusTearDownRequestQueue(
             FdoExtension->WorkerThread = NULL;
         }
 
+        KeAcquireSpinLock(&FdoExtension->RequestQueueLock, &OldIrql);
         FdoExtension->WorkerStarted = FALSE;
+        KeReleaseSpinLock(&FdoExtension->RequestQueueLock, OldIrql);
+        SdBusProcessMissedPower(FdoExtension);
+
+        /* The lower drivers still have to see a power request the worker did not reach */
+        Irp = SdBusTakeDevicePowerIrp(FdoExtension);
+        if (Irp != NULL)
+        {
+            (VOID)SdBusForwardFdoPowerIrp(FdoExtension, Irp);
+        }
     }
 
     if (FdoExtension->CsqInitialized)
@@ -3920,8 +3981,6 @@ SdBusTearDownRequestQueue(
 
             Irp->IoStatus.Status = STATUS_DEVICE_REMOVED;
             Irp->IoStatus.Information = 0;
-
-            SdBusReleaseRequestAdmission(FdoExtension);
 
             if (PdoExtension != NULL)
             {

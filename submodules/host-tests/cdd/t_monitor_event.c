@@ -9,7 +9,6 @@
 #include "subsystems/win/win32k/user/ntuser/display.c"
 #include <hostrt.h>
 
-BOOLEAN gbConsoleSession = TRUE;
 static GRAPHICS_DEVICE Device;
 static PDEVOBJ Pdev;
 static union { MDEVOBJ Mdev; UCHAR Space[sizeof(MDEVOBJ) + sizeof(MDEVDISPLAY)]; } Desktop;
@@ -149,6 +148,12 @@ DWORD FASTCALL IntGetCharDimensions(HDC hdc, PTEXTMETRICW Metrics, PDWORD Height
 VOID EngpAnswerRemovalQueries(VOID) { }
 BOOL EngpIsDisplayAttached(PGRAPHICS_DEVICE p) { return TRUE; }
 BOOL EngpIsKeptOffForSession(PGRAPHICS_DEVICE p) { return TRUE; }
+BOOLEAN gbConsoleSession = TRUE;
+PPDEVOBJ gppdevDetached;
+BOOL EngpGraphicsDeviceRemoved(PGRAPHICS_DEVICE p) { return FALSE; }
+BOOLEAN EngpIsDisconnectedGraphicsDevice(PGRAPHICS_DEVICE p) { return FALSE; }
+VOID NTAPI EngpReleaseDisconnectedGraphicsDevice(VOID) { }
+VOID NTAPI EngpReleaseRemovedGraphicsDevices(VOID) { }
 BOOL EngpDisplayLostMonitor(PGRAPHICS_DEVICE p, PBOOL Removed)
 {
     if (Removed)

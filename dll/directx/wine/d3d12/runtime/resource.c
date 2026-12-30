@@ -251,6 +251,15 @@ static BOOL d3d12_check_video_reference(const struct d3d12_runtime *runtime, con
             && (use != D3D12_RESOURCE_FLAG_VIDEO_DECODE_REFERENCE_ONLY || (support.Support1 & D3D12_FORMAT_SUPPORT1_DECODER_OUTPUT));
 }
 
+static BOOL d3d12_depth_unordered_access(const struct d3d12_runtime *runtime, const D3D12_RESOURCE_DESC *desc)
+{
+    DXGI_FORMAT family = d3d12_format_family(desc->Format);
+
+    return runtime->depth_unordered_access && desc->SampleDesc.Count == 1
+            && !(desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS)
+            && (family == DXGI_FORMAT_R32_TYPELESS || family == DXGI_FORMAT_R16_TYPELESS || family == DXGI_FORMAT_R32G8X24_TYPELESS);
+}
+
 static HRESULT d3d12_check_resource_desc(const struct d3d12_runtime *runtime, const struct d3d12_runtime_formats *formats,
         const D3D12_RESOURCE_DESC *desc)
 {
@@ -299,9 +308,11 @@ static HRESULT d3d12_check_resource_desc(const struct d3d12_runtime *runtime, co
         return E_INVALIDARG;
     /* The texels of B8G8R8X8_TYPELESS can only be written as words. */
     if ((flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) && desc->Format != DXGI_FORMAT_B8G8R8X8_TYPELESS
+            && !(flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)
             && !d3d12_family_supports(formats, desc->Format, D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW))
         return E_INVALIDARG;
-    if ((flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL) && ((flags & shared_writes)
+    if ((flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)
+            && (((flags & shared_writes) && !d3d12_depth_unordered_access(runtime, desc))
             || desc->Format == DXGI_FORMAT_R10G10B10_XR_BIAS_A2_UNORM
             || !d3d12_family_supports(formats, desc->Format, D3D12_FORMAT_SUPPORT1_DEPTH_STENCIL)))
         return E_INVALIDARG;

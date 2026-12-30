@@ -35,7 +35,7 @@ ScrollOrRefuse(HWND Hwnd, int X, int Y, const RECT *Scrolled, const RECT *Clip, 
 static HWND Window, Controls[ROWS];
 static const RECT Page = { 0, HEADER, WIDTH, HEADER + VIEW };
 static int Scroll, Previous, Changed = -1;
-static UINT Looks, Astray, Paints[ROWS];
+static UINT Looks, Astray, Paints[ROWS], Moves[ROWS];
 static RECT Painted;
 static HDC PictureDc;
 static DWORD *Picture;
@@ -144,6 +144,8 @@ ControlProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
 
     if (Message == WM_ERASEBKGND)
         return 1;
+    if (Message == WM_WINDOWPOSCHANGING)
+        Moves[Row]++;
     if (Message != WM_PAINT)
         return DefWindowProcW(Hwnd, Message, WParam, LParam);
     Look();
@@ -165,10 +167,11 @@ Settle(void)
         DispatchMessageW(&Message);
 }
 
+static SCROLL_CHILD Children[ROWS];
+
 static void
 ScrollTo(int Position)
 {
-    SCROLL_CHILD Children[ROWS];
     int Row;
 
     Previous = Scroll;
@@ -182,7 +185,7 @@ ScrollTo(int Position)
         SetRect(&Children[Row].Place, CONTROL_LEFT, HEADER + Row * ROW + CONTROL_TOP - Position, CONTROL_LEFT + CONTROL_SIZE,
                 HEADER + Row * ROW + CONTROL_TOP + CONTROL_SIZE - Position);
     }
-    SettingsScrollPage(Window, &Page, Position - Previous, Children, ROWS);
+    SettingsScrollPage(Window, &Page, Position - Previous, Children, ROWS, TRUE);
     Look();
     Settle();
     Look();
@@ -190,7 +193,7 @@ ScrollTo(int Position)
 
 /* The final picture, wherever it came from */
 static void
-CheckPicture(void)
+CheckPicture(BOOL Stopped)
 {
     UINT Wrong = 0;
     int Row, Y;
@@ -211,10 +214,11 @@ CheckPicture(void)
                 HEADER + Row * ROW + CONTROL_TOP + CONTROL_SIZE - Scroll);
         GetWindowRect(Controls[Row], &Place);
         MapWindowPoints(NULL, Window, (POINT *)&Place, 2);
-        ok(EqualRect(&Place, &Expected), "At %d: control %d is at %s\n", Scroll, Row, wine_dbgstr_rect(&Place));
         Shown = IntersectRect(&Visible, &Expected, &Page);
         ok(!!(GetWindowLongW(Controls[Row], GWL_STYLE) & WS_VISIBLE) == Shown, "At %d: control %d shown %d\n", Scroll, Row,
            !Shown);
+        if (Shown || Stopped)
+            ok(EqualRect(&Place, &Expected), "At %d: control %d is at %s\n", Scroll, Row, wine_dbgstr_rect(&Place));
         if (!Shown)
             continue;
         OffsetRect(&Visible, -Expected.left, -Expected.top);
@@ -261,14 +265,33 @@ START_TEST(PageScroll)
     ScrollTo(0);
     ShowWindow(Window, SW_SHOWNOACTIVATE);
     Settle();
-    CheckPicture();
+    CheckPicture(FALSE);
 
     for (Step = 0; Step < _countof(Steps); Step++)
     {
         int Distance = Steps[Step] - Scroll;
-        UINT Repainted = 0;
+        UINT Repainted = 0, Moved = 0;
+        BOOL Hidden[ROWS];
 
+        for (Row = 0; Row < ROWS; Row++)
+            Hidden[Row] = !(GetWindowLongW(Controls[Row], GWL_STYLE) & WS_VISIBLE);
+        ZeroMemory(Moves, sizeof(Moves));
         ScrollTo(Steps[Step]);
+        for (Row = 0; Row < ROWS; Row++)
+        {
+            if (Hidden[Row] && !(GetWindowLongW(Controls[Row], GWL_STYLE) & WS_VISIBLE) && Moves[Row])
+                Moved++;
+        }
+        ok(Moved == 0, "To %d: %u controls that stayed out of view were moved\n", Scroll, Moved);
+        if (abs(Distance) < VIEW)
+        {
+            RECT Fresh = { 0, HEADER, WIDTH, HEADER + abs(Distance) };
+
+            if (Distance > 0)
+                OffsetRect(&Fresh, 0, VIEW - Distance);
+            ok(EqualRect(&Painted, &Fresh), "To %d: painted %s instead of %s\n", Scroll, wine_dbgstr_rect(&Painted),
+               wine_dbgstr_rect(&Fresh));
+        }
         if (abs(Distance) < VIEW - ROW)
             ok(Looks != 0, "To %d: nothing was looked at\n", Scroll);
         ok(Astray == 0, "To %d: %u of %u looks found a line of a row or its control out of place\n", Scroll, Astray, Looks);
@@ -278,7 +301,13 @@ START_TEST(PageScroll)
                 Repainted++;
         }
         ok(Repainted == 0, "To %d: %u controls that stayed in view were painted again\n", Scroll, Repainted);
-        CheckPicture();
+        CheckPicture(FALSE);
+
+        SetRectEmpty(&Painted);
+        SettingsScrollPage(Window, &Page, 0, Children, ROWS, FALSE);
+        Settle();
+        ok(IsRectEmpty(&Painted), "At %d: painted %s when the page stopped\n", Scroll, wine_dbgstr_rect(&Painted));
+        CheckPicture(TRUE);
     }
 
     /* A row that waits to be painted moves on before it is */
@@ -286,13 +315,13 @@ START_TEST(PageScroll)
     SetRect(&Waiting, 0, HEADER + Changed * ROW, WIDTH, HEADER + (Changed + 1) * ROW);
     InvalidateRect(Window, &Waiting, FALSE);
     ScrollTo(55);
-    CheckPicture();
+    CheckPicture(FALSE);
 
     RefuseScroll = TRUE;
     ScrollTo(76);
-    CheckPicture();
+    CheckPicture(FALSE);
     ScrollTo(33);
-    CheckPicture();
+    CheckPicture(FALSE);
     RefuseScroll = FALSE;
     DeleteDC(PictureDc);
     DeleteObject(Bitmap);

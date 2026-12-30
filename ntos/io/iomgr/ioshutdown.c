@@ -46,7 +46,7 @@ IopRegisterShutdownEntry(
     Entry->DeviceObject = DeviceObject;
 
     ObReferenceObject(DeviceObject);
-    DeviceObject->Flags |= DO_SHUTDOWN_REGISTERED;
+    InterlockedOr((PLONG)&DeviceObject->Flags, DO_SHUTDOWN_REGISTERED);
 
     KeAcquireSpinLock(&ShutdownListLock, &OldIrql);
     InsertHeadList(ListHead, &Entry->ShutdownList);
@@ -228,7 +228,7 @@ IoUnregisterShutdownNotification(
         ListEntry = LastChanceShutdownListHead.Flink;
     }
 
-    DeviceObject->Flags &= ~DO_SHUTDOWN_REGISTERED;
+    InterlockedAnd((PLONG)&DeviceObject->Flags, ~DO_SHUTDOWN_REGISTERED);
 
     KeReleaseSpinLock(&ShutdownListLock, OldIrql);
 }

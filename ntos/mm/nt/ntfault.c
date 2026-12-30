@@ -76,7 +76,7 @@ MiCheckForUserStackOverflow(
                 StackLimit = Wow64Teb->NtTib.StackLimit;
                 DeallocationStack = Wow64Teb->DeallocationStack;
                 Guaranteed = Wow64Teb->GuaranteedStackBytes;
-                GuardSize = PAGE_SIZE;
+                GuardSize = MM_WOW64_STACK_GUARD_PAGES * PAGE_SIZE;
             }
             else
             {

@@ -38,6 +38,7 @@ typedef ULONG_PTR MI_FRAME_NUMBER, *PMI_FRAME_NUMBER;
 #define MI_ALLOCATE_NO_RECLAIM    0x02
 #define MI_ALLOCATE_HIGH          0x04
 #define MI_ALLOCATE_RESERVE       0x08
+#define MI_RUN_BACKOFF            64
 #define MI_PFN_CACHE_UNASSIGNED   (-1L)
 #define MI_PFN_MODIFIED_EPOCHS    1024
 
@@ -152,6 +153,7 @@ typedef struct _MI_PFN_DATABASE
     MI_PFN_CPU_CACHE Cache[MI_PFN_CPU_CACHES];
     volatile LONG64 Repurposed;
     ULONG ContiguousHint;
+    volatile LONG RunBackoff;
     volatile LONG64 ZeroedOnDemand;
     volatile LONG ModifiedCursor;
     volatile LONG ZeroingPaused;

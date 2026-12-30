@@ -10,6 +10,7 @@
 #include "../d3d11/nativeadapter.h"
 #include "native12_device.h"
 #include "native12_objects.h"
+#include "native12_depth.h"
 #include <assert.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d12);
@@ -424,6 +425,7 @@ static HRESULT APIENTRY Native12Allocate(D3D12DDI_HRTDEVICE handle, D3D12DDICB_A
         }
     }
 
+    Native12NameDisplay(&device->display_requests, args->hResource, args->NumAllocations, info);
     D3DDDICB_ALLOCATE allocate = {};
     allocate.pPrivateDriverData = args->pPrivateDriverData;
     allocate.PrivateDriverDataSize = args->PrivateDriverDataSize;
@@ -436,6 +438,7 @@ static HRESULT APIENTRY Native12Allocate(D3D12DDI_HRTDEVICE handle, D3D12DDICB_A
     if (SUCCEEDED(hr))
     {
         args->hKMResource = allocate.hKMResource;
+        Native12RecordDisplay(&device->display_requests, args->hResource, args->NumAllocations, info);
         for (UINT i = 0; i < args->NumAllocations; ++i)
         {
             args->pAllocationInfo[i].hAllocation = info[i].hAllocation;
@@ -478,6 +481,7 @@ static HRESULT APIENTRY Native12KernelAllocate(HANDLE handle, D3DDDICB_ALLOCATE 
         info[i].Flags.Stereo = source.Flags.Stereo;
     }
 
+    Native12NameDisplay(&device->display_requests, args->hResource, args->NumAllocations, info);
     D3DDDICB_ALLOCATE allocate = *args;
     allocate.pAllocationInfo2 = info;
     HRESULT hr = device->kernel_callbacks.pfnAllocateCb(handle, &allocate);
@@ -486,6 +490,7 @@ static HRESULT APIENTRY Native12KernelAllocate(HANDLE handle, D3DDDICB_ALLOCATE 
     if (SUCCEEDED(hr))
     {
         args->hKMResource = allocate.hKMResource;
+        Native12RecordDisplay(&device->display_requests, args->hResource, args->NumAllocations, info);
         for (UINT i = 0; i < args->NumAllocations; ++i)
             args->pAllocationInfo[i].hAllocation = info[i].hAllocation;
     }
@@ -943,6 +948,10 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter)
     }
     if (highest_shader_model > D3D_HIGHEST_SHADER_MODEL) highest_shader_model = D3D_HIGHEST_SHADER_MODEL;
     validation.sampler_feedback_tier = SamplerFeedbackTier();
+    UINT depth_answer[2] = {NATIVE12_DEPTH_UNANSWERED, NATIVE12_DEPTH_UNANSWERED};
+    hr = QueryCaps(static_cast<D3D12DDICAPS_TYPE>(NATIVE12_CAPS_TYPE_DEPTH_UNORDERED_ACCESS), NULL, depth_answer, sizeof(depth_answer));
+    Native12DepthAnswer(hr, depth_answer, &validation.depth_unordered_access, &validation.depth_stencil_interleaved);
+    TRACE("Unordered access to depth: hr %#lx, answer %#x %#x.\n", hr, depth_answer[0], depth_answer[1]);
     if (highest_shader_model >= D3D_SHADER_MODEL_6_7)
     {
         D3D12DDI_OPTIONS_DATA_0093 texture_ops = {};
@@ -1973,6 +1982,14 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
             D3D12_FEATURE_DATA_HARDWARE_COPY *caps;
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
             return QueryFeature106(D3D12DDI_FEATURE_HARDWARE_COPY_106, caps, sizeof(*caps), &caps->Supported);
+        }
+        case D3D12_FEATURE_UAV_OF_DEPTH_STENCIL:
+        {
+            D3D12_FEATURE_DATA_UAV_OF_DEPTH_STENCIL *caps;
+            if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
+            caps->UAVOfDepthStencilSupported = validation.depth_unordered_access;
+            caps->D32S8Interleaved = validation.depth_stencil_interleaved;
+            return S_OK;
         }
         default:
             WARN("Unknown feature %#x.\n", feature);

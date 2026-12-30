@@ -3,6 +3,8 @@
 
 extern void func_AddressCommand(void);
 extern void func_AutostartUser(void);
+extern void func_DesktopShellExit(void);
+extern void func_DesktopShellWindow(void);
 extern void func_ExplorerPin(void);
 extern void func_DisplayChangeInDisplayChange(void);
 extern void func_FilesChrome(void);
@@ -10,6 +12,7 @@ extern void func_FilesClassicChrome(void);
 extern void func_FilesDefaultChrome(void);
 extern void func_FilesCommands(void);
 extern void func_FilesComputer(void);
+extern void func_FilesDarkFrame(void);
 extern void func_FilesRows(void);
 extern void func_FilesFirstOpen(void);
 extern void func_FilesNavigationScroll(void);
@@ -20,6 +23,7 @@ extern void func_FilesNavDriveRemoved(void);
 extern void func_FilesNavDriveReplaced(void);
 extern void func_FilesNavDriveExpanded(void);
 extern void func_FilesQuickAccessPane(void);
+extern void func_FilesNavPins(void);
 extern void func_FilesSavedColumns(void);
 extern void func_FilesComputerLayout(void);
 extern void func_FilesEmptyLayout(void);
@@ -58,6 +62,7 @@ extern void func_StartSearchPrefix(void);
 extern void func_StartUninstall(void);
 extern void func_DockRunningDots(void);
 extern void func_TaskPreview(void);
+extern void func_TaskbarAddTab(void);
 extern void func_TaskIconScale(void);
 extern void func_TaskIconWait(void);
 extern void func_TaskbarAutoHide(void);
@@ -76,6 +81,8 @@ extern void func_ZoomedWorkArea(void);
 const struct test winetest_testlist[] =
 {
     { "AddressCommand", func_AddressCommand },
+    { "DesktopShellExit", func_DesktopShellExit },
+    { "DesktopShellWindow", func_DesktopShellWindow },
     { "ExplorerPin", func_ExplorerPin },
     { "DisplayChangeInDisplayChange", func_DisplayChangeInDisplayChange },
     { "FilesChrome", func_FilesChrome },
@@ -83,6 +90,7 @@ const struct test winetest_testlist[] =
     { "FilesDefaultChrome", func_FilesDefaultChrome },
     { "FilesCommands", func_FilesCommands },
     { "FilesComputer", func_FilesComputer },
+    { "FilesDarkFrame", func_FilesDarkFrame },
     { "FilesRows", func_FilesRows },
     { "FilesFirstOpen", func_FilesFirstOpen },
     { "FilesNavigationScroll", func_FilesNavigationScroll },
@@ -93,6 +101,7 @@ const struct test winetest_testlist[] =
     { "FilesNavDriveReplaced", func_FilesNavDriveReplaced },
     { "FilesNavDriveExpanded", func_FilesNavDriveExpanded },
     { "FilesQuickAccessPane", func_FilesQuickAccessPane },
+    { "FilesNavPins", func_FilesNavPins },
     { "FilesSavedColumns", func_FilesSavedColumns },
     { "FilesComputerLayout", func_FilesComputerLayout },
     { "FilesEmptyLayout", func_FilesEmptyLayout },
@@ -131,6 +140,7 @@ const struct test winetest_testlist[] =
     { "StartUninstall", func_StartUninstall },
     { "DockRunningDots", func_DockRunningDots },
     { "TaskPreview", func_TaskPreview },
+    { "TaskbarAddTab", func_TaskbarAddTab },
     { "TaskIconScale", func_TaskIconScale },
     { "TaskIconWait", func_TaskIconWait },
     { "TaskbarAutoHide", func_TaskbarAutoHide },

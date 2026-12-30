@@ -327,6 +327,7 @@ LdrpPendingImports(
 }
 
 VOID LdrpFreePendingImports(_In_ PLDR_DATA_TABLE_ENTRY LdrEntry);
+NTSTATUS LdrpInitializePendingModule(_In_ PLDR_DATA_TABLE_ENTRY LdrEntry);
 
 NTSTATUS NTAPI
 LdrpLoadDll(IN BOOLEAN Redirected,
@@ -514,6 +515,30 @@ NTAPI
 ChpeInitializeThread(
     VOID);
 
+typedef enum _CHPE_PATCHABLE_CALL
+{
+    ChpePatchableNtOpenFile,
+    ChpePatchableNtQueryAttributesFile,
+    ChpePatchableNtClose,
+    ChpePatchableCallMaximum
+} CHPE_PATCHABLE_CALL;
+
+PVOID
+NTAPI
+ChpeGetPatchedCall(
+    CHPE_PATCHABLE_CALL Call);
+
+ULONG_PTR
+NTAPI
+ChpeCallPatchedCall(
+    PVOID Entry,
+    ULONG_PTR Arg0,
+    ULONG_PTR Arg1,
+    ULONG_PTR Arg2,
+    ULONG_PTR Arg3,
+    ULONG_PTR Arg4,
+    ULONG_PTR Arg5);
+
 VOID
 NTAPI
 ChpeCleanupThread(
@@ -532,12 +557,6 @@ ChpeNotifyProcessTermination(
     HANDLE ProcessHandle,
     BOOLEAN After,
     NTSTATUS Status);
-
-VOID
-NTAPI
-ChpeCleanupProcess(
-    HANDLE ProcessHandle,
-    NTSTATUS ExitStatus);
 
 BOOLEAN
 NTAPI

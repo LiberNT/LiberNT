@@ -723,6 +723,10 @@ LRESULT co_UserFreeWindow(PWND Window,
       ExFreePoolWithTag(Children, USERTAG_WINDOWLIST);
    }
 
+   /* The window of an ended thread gets no WM_NCDESTROY */
+   if (Window->fnid == FNID_MENU)
+      MenuFreePopup(Window);
+
    UserClipboardFreeWindow(Window);
 
    DestroyTimersForWindow(ThreadData, Window);
@@ -2231,7 +2235,7 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
 
    if (!pWnd)
    {
-      goto AllocError;
+      return NULL;
    }
 
    /* A thread that ends inside a creation callout releases the co-reference in its cleanup */
@@ -2412,25 +2416,6 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
       }
    }
 
-   /* BugBoy Comments: if the window being created is a edit control, ATOM 0xCxxx,
-      then my testing shows that windows (2k and XP) creates a CallProc for it immediately
-      Dont understand why it does this. */
-   if (Class->atomClassName == gpsi->atomSysClass[ICLS_EDIT])
-   {
-      PCALLPROCDATA CallProc;
-      CallProc = CreateCallProc(pWnd->head.rpdesk, pWnd->lpfnWndProc, pWnd->Unicode , pWnd->head.pti->ppi);
-
-      if (!CallProc)
-      {
-         EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
-         ERR("Warning: Unable to create CallProc for edit control. Control may not operate correctly! hwnd %p\n", hWnd);
-      }
-      else
-      {
-         UserAddCallProcToClass(pWnd->pcls, CallProc);
-      }
-   }
-
    if (!(pWnd->style & (WS_CHILD | WS_POPUP)))
       pWnd->state |= WNDS_SENDSIZEMOVEMSGS;
 
@@ -2505,9 +2490,6 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
 
    return pWnd;
 
-AllocError:
-   ERR("IntCreateWindow Allocation Error.\n");
-   SetLastNtError(STATUS_INSUFFICIENT_RESOURCES);
 Error:
    if(pWnd)
    {
@@ -3725,7 +3707,6 @@ NtUserFindWindowEx(HWND hwndParent,
                if (!IntGetAtomFromStringOrAtom(&ClassName,
                                                &ClassAtom))
                {
-                   EngSetLastError(ERROR_CANNOT_FIND_WND_CLASS);
                    _SEH2_LEAVE;
                }
            }
