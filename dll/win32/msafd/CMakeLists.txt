@@ -10,6 +10,7 @@ list(APPEND SOURCE
     misc/dllmain.c
     misc/event.c
     misc/helpers.c
+    misc/select.c
     misc/sndrcv.c
     misc/stubs.c
     msafd.h)
