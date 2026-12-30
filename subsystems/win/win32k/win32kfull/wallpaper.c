@@ -9,6 +9,7 @@
 #include "gdi/gdip.h"
 #include <ndk/inbvfuncs.h>
 #include <ntstrsafe.h>
+#include <libernt/dwmframe.h>
 
 /* How the wallpaper covers a monitor, from the WallpaperStyle and TileWallpaper values the shell writes */
 typedef enum _W32K_WALLPAPER_FIT
@@ -24,6 +25,9 @@ typedef enum _W32K_WALLPAPER_FIT
 typedef struct _W32K_WALLPAPER_SESSION
 {
     HBITMAP Bitmap;
+    /* The darkened copy, made by the first paint the theme wants dimmed; Dim is then 1 above the thousandths taken away */
+    HBITMAP DimBitmap;
+    volatile LONG Dim;
     LONG Width;
     LONG Height;
     W32K_WALLPAPER_FIT Fit;
@@ -66,14 +70,139 @@ W32kDeleteWallpaper(
     _Inout_ PW32K_WALLPAPER_SESSION Wallpaper)
 {
     HBITMAP Bitmap = Wallpaper->Bitmap;
+    HBITMAP DimBitmap = Wallpaper->DimBitmap;
 
     ASSERT(W32kIsUserLockedExclusive());
 
     Wallpaper->Bitmap = NULL;
+    Wallpaper->DimBitmap = NULL;
+    Wallpaper->Dim = 0;
     Wallpaper->Width = 0;
     Wallpaper->Height = 0;
     if (Bitmap != NULL)
         NtGdiDeleteObjectApp(Bitmap);
+    if (DimBitmap != NULL)
+        NtGdiDeleteObjectApp(DimBitmap);
+}
+
+#define W32K_MAX_WALLPAPER_DIM 500
+
+/* The dim follows the mean luma of the wallpaper: clamp((luma - .32) * .9, 0, .5), in thousandths */
+static
+ULONG
+W32kMeasureWallpaperDim(
+    _In_ const SURFOBJ *Surface)
+{
+    ULONGLONG Sum = 0, Total;
+    LONGLONG Excess;
+    const ULONG *Row;
+    LONG X, Y;
+
+    ASSERT(Surface->iBitmapFormat == BMF_32BPP);
+    ASSERT(Surface->sizlBitmap.cx > 0);
+    ASSERT(Surface->sizlBitmap.cy > 0);
+
+    for (Y = 0; Y < Surface->sizlBitmap.cy; Y++)
+    {
+        Row = (const ULONG *)((const UCHAR *)Surface->pvScan0 + (LONG_PTR)Y * Surface->lDelta);
+        for (X = 0; X < Surface->sizlBitmap.cx; X++)
+            Sum += 2126 * ((Row[X] >> 16) & 0xFF) + 7152 * ((Row[X] >> 8) & 0xFF) + 722 * (Row[X] & 0xFF);
+    }
+    Total = (ULONGLONG)Surface->sizlBitmap.cx * Surface->sizlBitmap.cy * 255;
+    Sum /= 10000;
+    ASSERT(Sum <= Total);
+    Excess = (LONGLONG)(Sum * 1000) - (LONGLONG)(320 * Total);
+    return Excess > 0 ? (ULONG)min((ULONGLONG)(Excess * 9 + 5 * Total) / (10 * Total), W32K_MAX_WALLPAPER_DIM) : 0;
+}
+
+static
+HBITMAP
+W32kDarkenWallpaper(
+    _In_ const SURFOBJ *Surface,
+    _In_ ULONG Dim)
+{
+    UCHAR Levels[256];
+    PW32K_BITMAP Bitmap;
+    HBITMAP Handle;
+    const ULONG *From;
+    PULONG To;
+    ULONG Level;
+    LONG X, Y;
+
+    ASSERT(Dim != 0);
+    ASSERT(Dim <= W32K_MAX_WALLPAPER_DIM);
+
+    Handle = NtGdiCreateBitmap(Surface->sizlBitmap.cx, Surface->sizlBitmap.cy, 1, 32, NULL);
+    if (Handle == NULL)
+        return NULL;
+    Bitmap = W32kReferenceBitmap(Handle);
+    if (Bitmap == NULL)
+    {
+        NtGdiDeleteObjectApp(Handle);
+        return NULL;
+    }
+    ASSERT(Bitmap->Surface.SurfObj.iBitmapFormat == BMF_32BPP);
+    for (Level = 0; Level < RTL_NUMBER_OF(Levels); Level++)
+        Levels[Level] = (UCHAR)((Level * (1000 - Dim) + 500) / 1000);
+    for (Y = 0; Y < Surface->sizlBitmap.cy; Y++)
+    {
+        From = (const ULONG *)((const UCHAR *)Surface->pvScan0 + (LONG_PTR)Y * Surface->lDelta);
+        To = (PULONG)((PUCHAR)Bitmap->Surface.SurfObj.pvScan0 + (LONG_PTR)Y * Bitmap->Surface.SurfObj.lDelta);
+        for (X = 0; X < Surface->sizlBitmap.cx; X++)
+        {
+            To[X] = (From[X] & 0xFF000000) | ((ULONG)Levels[(From[X] >> 16) & 0xFF] << 16) |
+                    ((ULONG)Levels[(From[X] >> 8) & 0xFF] << 8) | Levels[From[X] & 0xFF];
+        }
+    }
+    W32kDereferenceGdiObject(Bitmap);
+    if (NtGdiMakeObjectXferable(Handle, 0))
+        return Handle;
+    NtGdiDeleteObjectApp(Handle);
+    return NULL;
+}
+
+/* The bitmap a paint shows: the darkened copy when the theme dims the wallpaper and the wallpaper is bright */
+static
+PW32K_BITMAP
+W32kReferenceShownWallpaper(
+    _Inout_ PW32K_WALLPAPER_SESSION Wallpaper)
+{
+    PW32K_DESKTOP Desktop = W32kGetInputDesktop();
+    PW32K_WINDOW DesktopWindow = (Desktop != NULL) ? W32kGetDesktopWindow(Desktop) : NULL;
+    PW32K_BITMAP Bitmap, DimBitmap;
+    HBITMAP Handle;
+    ULONG Dim;
+
+    ASSERT(W32kIsUserLocked());
+
+    Bitmap = (Wallpaper->Bitmap != NULL) ? W32kReferenceBitmap(Wallpaper->Bitmap) : NULL;
+    if (Bitmap == NULL || DesktopWindow == NULL || W32kGetPropertyByName(DesktopWindow, DWM_PROP_WALLPAPER_DIM) == NULL)
+        return Bitmap;
+    /* TODO: dim a wallpaper that is not kept with 32 bits per pixel */
+    if (Bitmap->Surface.SurfObj.iBitmapFormat != BMF_32BPP || Bitmap->Surface.SurfObj.pvScan0 == NULL)
+        return Bitmap;
+    if (ReadAcquire(&Wallpaper->Dim) == 0)
+    {
+        Dim = W32kMeasureWallpaperDim(&Bitmap->Surface.SurfObj);
+        if (Dim != 0)
+        {
+            Handle = W32kDarkenWallpaper(&Bitmap->Surface.SurfObj, Dim);
+            if (Handle == NULL)
+                return Bitmap;
+            if (InterlockedCompareExchangePointer((PVOID *)&Wallpaper->DimBitmap, Handle, NULL) != NULL)
+                NtGdiDeleteObjectApp(Handle);
+        }
+        InterlockedExchange(&Wallpaper->Dim, (LONG)Dim + 1);
+    }
+    if (Wallpaper->DimBitmap == NULL)
+        return Bitmap;
+    DimBitmap = W32kReferenceBitmap(Wallpaper->DimBitmap);
+    if (DimBitmap == NULL)
+        return Bitmap;
+    ASSERT(DimBitmap->Info.bmWidth == Wallpaper->Width);
+    ASSERT(DimBitmap->Info.bmHeight == Wallpaper->Height);
+    W32kDereferenceGdiObject(Bitmap);
+    return DimBitmap;
 }
 
 /* The bitmap user32 made for the calling process becomes the session's; a DIB section would die with the process */
@@ -186,6 +315,7 @@ W32kWallpaperChanged(
     }
     ASSERT((Wallpaper->Bitmap != NULL) == (Wallpaper->Width > 0 && Wallpaper->Height > 0));
     Wallpaper->Fit = W32kWallpaperFitOf(Settings->Style, Settings->Tile);
+    W32kCompositionDesktopChanged();
 
     Desktop = W32kGetInputDesktop();
     Window = (Desktop != NULL) ? W32kGetDesktopWindow(Desktop) : NULL;
@@ -424,7 +554,7 @@ W32kPaintWallpaperLocked(
 {
     PW32K_WALLPAPER_SESSION Wallpaper = W32kWallpaperOf();
     RECT Bounds, Area, Work, Target, Source;
-    PW32K_BITMAP Bitmap = NULL;
+    PW32K_BITMAP Bitmap;
     POINT ScreenOffset;
     BOOL Result;
 
@@ -434,8 +564,7 @@ W32kPaintWallpaperLocked(
     if (!W32kGetDcSurfaceBounds(Dc, &Bounds, &ScreenOffset))
         return TRUE;
     W32kOffsetRect(&Bounds, ScreenOffset.x, ScreenOffset.y);
-    if (Wallpaper->Bitmap != NULL)
-        Bitmap = W32kReferenceBitmap(Wallpaper->Bitmap);
+    Bitmap = W32kReferenceShownWallpaper(Wallpaper);
     if (Bitmap == NULL)
     {
         Result = W32kFillDcBackground(Dc, NULL, COLOR_BACKGROUND + 1);
