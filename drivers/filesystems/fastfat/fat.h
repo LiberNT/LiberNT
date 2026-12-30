@@ -224,7 +224,7 @@ typedef struct _FSINFO_SECTOR {
 
 typedef ULONG32 FAT_ENTRY;
 
-#define FAT32_ENTRY_MASK 0x0FFFFFFFUL
+#define FAT32_ENTRY_MASK 0x0FFFFFFFU
 
 //
 //  We use these special index values to set the dirty info for

@@ -1386,7 +1386,7 @@ Return Value:
     //  the EaOffet table for this index.
     //
 
-    EaOffsetVbo = sizeof( EA_FILE_HEADER ) + (((ULONGLONG)EaHandle >> 7) << 8);
+    EaOffsetVbo = sizeof( EA_FILE_HEADER ) + (((ULONG)EaHandle >> 7) << 8);
 
     //
     //  Zero the Ea range structures.
@@ -1636,7 +1636,7 @@ Return Value:
     //  the EaOffet table for this index.
     //
 
-    EaOffsetVbo = sizeof( EA_FILE_HEADER ) + (((ULONGLONG)EaHandle >> 7) << 8);
+    EaOffsetVbo = sizeof( EA_FILE_HEADER ) + (((ULONG)EaHandle >> 7) << 8);
 
     //
     //  Zero the Ea range structures.
@@ -2669,7 +2669,7 @@ Return Value:
                        VirtualEaFile,
                        EaFcb,
                        &EaOffsetRange,
-                       sizeof( EA_FILE_HEADER ) + (((ULONGLONG)NewEaIndex >> 7) << 8),
+                       sizeof( EA_FILE_HEADER ) + (((ULONG)NewEaIndex >> 7) << 8),
                        sizeof( EA_OFF_TABLE ),
                        STATUS_DATA_ERROR );
 

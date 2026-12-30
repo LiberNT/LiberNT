@@ -1407,13 +1407,14 @@ Return Value:
                     //
 
 #if (NTDDI_VERSION >= NTDDI_WIN8)
+                    PIRP ReadIrp = Irp;
                     if (!CcCopyReadEx( FileObject,
                                        &StartingByte,
                                        ByteCount,
                                        Wait,
                                        SystemBuffer,
-                                       &Irp->IoStatus,
-                                       Irp->Tail.Overlay.Thread )) {
+                                       &ReadIrp->IoStatus,
+                                       ReadIrp->Tail.Overlay.Thread )) {
 #else
                     if (!CcCopyRead( FileObject,
                                      &StartingByte,
@@ -1446,13 +1447,14 @@ Return Value:
 
                     NT_ASSERT( Wait );
 
+                    PIRP MdlIrp = Irp;
                     CcMdlRead( FileObject,
                                &StartingByte,
                                ByteCount,
-                               &Irp->MdlAddress,
-                               &Irp->IoStatus );
+                               &MdlIrp->MdlAddress,
+                               &MdlIrp->IoStatus );
 
-                    Status = Irp->IoStatus.Status;
+                    Status = MdlIrp->IoStatus.Status;
 
                     NT_ASSERT( NT_SUCCESS( Status ));
 

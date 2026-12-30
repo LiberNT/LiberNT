@@ -1612,11 +1612,11 @@ SectorsFromLlBytes(
 }
 
 #define LlBytesFromSectors(L) (                                         \
-    Int64ShllMod32( (LONGLONG)(L), SECTOR_SHIFT )                       \
+    ((ULONGLONG)(L)) << SECTOR_SHIFT                                    \
 )
 
 #define LlSectorsFromBytes(L) (                                         \
-    Int64ShraMod32( (LONGLONG)(L), SECTOR_SHIFT )                       \
+    ((LONGLONG)(L)) >> SECTOR_SHIFT                                     \
 )
 
 #define SectorOffset(L) (                                               \
@@ -1632,7 +1632,7 @@ SectorsFromLlBytes(
 )
 
 #define LlBytesFromBlocks(V,B) (                                        \
-    Int64ShllMod32( (LONGLONG) (B), (V)->BlockToByteShift )             \
+    ((ULONGLONG)(B)) << (V)->BlockToByteShift                           \
 )
 
 #define BlockAlign(V,L) (                                               \

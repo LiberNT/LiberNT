@@ -936,7 +936,7 @@ NtfsFindMftRecord(
     PCHAR BitmapData;
     PCHAR IndexRecord;
     PNTFS_INDEX_ENTRY IndexEntry, IndexEntryEnd;
-    ULONG RecordOffset;
+    ULONGLONG RecordOffset;
     ULONG IndexBlockSize;
     SIZE_T FileNameLen;
 
@@ -1052,7 +1052,7 @@ NtfsFindMftRecord(
                 for (; RecordOffset < IndexAllocationSize;)
                 {
                     UCHAR Bit = 1 << ((RecordOffset / IndexBlockSize) & 7);
-                    ULONG Byte = (RecordOffset / IndexBlockSize) >> 3;
+                    ULONGLONG Byte = (RecordOffset / IndexBlockSize) >> 3;
                     if (Byte >= BitmapDataSize)
                     {
                         RecordOffset = IndexAllocationSize;

@@ -315,7 +315,7 @@ OslLoadNlsData(
 
         if (Block)
         {
-            ULONG Padding = ALIGN_UP_BY(Sizes[i], MM_PAGE_SIZE) - Sizes[i];
+            ULONG Padding = (ULONG)(ALIGN_UP_BY(Sizes[i], MM_PAGE_SIZE) - Sizes[i]);
 
             RtlCopyMemory(Block + Offsets[i], Files[i], Sizes[i]);
             RtlZeroMemory(Block + Offsets[i] + Sizes[i], Padding);

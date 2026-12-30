@@ -912,7 +912,8 @@ Return Value:
 
     PDEVICE_OBJECT _SEH2_VOLATILE RealDevice = NULL;
     PVOLUME_DEVICE_OBJECT _SEH2_VOLATILE VolDo = NULL;
-    PVCB _SEH2_VOLATILE Vcb = NULL;
+    PVCB _SEH2_VOLATILE MountedVcb = NULL;
+    PVCB Vcb;
     PFILE_OBJECT RootDirectoryFile = NULL;
 
     PLIST_ENTRY Links;
@@ -1040,7 +1041,6 @@ Return Value:
     BootBcb = NULL;
     DirentBcb = NULL;
 
-    Vcb = NULL;
     VolDo = NULL;
     MountNewVolume = FALSE;
 
@@ -1178,6 +1178,7 @@ Return Value:
         //
 
         Vcb = &VolDo->Vcb;
+        MountedVcb = Vcb;
 
         //
         //  Read in the boot sector, and have the read be the minumum size
@@ -1765,14 +1766,14 @@ Return Value:
 
         if ( !MountNewVolume ) {
 
-            if ( Vcb != NULL ) {
+            if ( MountedVcb != NULL ) {
 
                 //
                 //  A VCB was created and initialized.  We need to try to tear it down.
                 //
 
                 FatCheckForDismount( IrpContext,
-                                     Vcb,
+                                     MountedVcb,
                                      TRUE );
 
                 IrpContext->Vcb = NULL;

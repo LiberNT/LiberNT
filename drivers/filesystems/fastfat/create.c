@@ -5910,10 +5910,6 @@ Return Value:
         if ((DirentByteOffset / PAGE_SIZE) !=
             ((DirentByteOffset + (DirentsNeeded - 1) * sizeof(DIRENT)) / PAGE_SIZE)) {
 
-            SecondPageBcb;
-            SecondPageOffset;
-            SecondPageDirent;
-
             SecondPageOffset = (DirentByteOffset & ~(PAGE_SIZE - 1)) + PAGE_SIZE;
 
             BytesInFirstPage = SecondPageOffset - DirentByteOffset;
