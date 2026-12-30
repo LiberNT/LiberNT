@@ -127,18 +127,14 @@ static	DWORD	G711_GetFormatIndex(const WAVEFORMATEX *wfx)
 #ifdef __LIBERNT__
 static BOOL G711_IsStreamFormat(const WAVEFORMATEX *wfx)
 {
-    WAVEFORMATEX known = *wfx;
-    int i;
-
-    if (!wfx->nSamplesPerSec)
+    if (wfx->nChannels != 1 && wfx->nChannels != 2)
         return FALSE;
-    for (i = 0; i < ARRAY_SIZE(ALaw_Formats); i++)
-    {
-        known.nSamplesPerSec = ALaw_Formats[i].rate;
-        if (G711_GetFormatIndex(&known) != 0xFFFFFFFF)
-            return TRUE;
-    }
-    return FALSE;
+    if (wfx->wFormatTag == WAVE_FORMAT_PCM)
+        return wfx->wBitsPerSample == 16 && wfx->nBlockAlign == 2 * wfx->nChannels &&
+               wfx->nAvgBytesPerSec == wfx->nSamplesPerSec * wfx->nBlockAlign;
+    return (wfx->wFormatTag == WAVE_FORMAT_ALAW || wfx->wFormatTag == WAVE_FORMAT_MULAW) &&
+           wfx->wBitsPerSample == 8 && wfx->nBlockAlign % wfx->nChannels == 0 &&
+           wfx->nAvgBytesPerSec == wfx->nSamplesPerSec * wfx->nChannels && !wfx->cbSize;
 }
 
 #endif

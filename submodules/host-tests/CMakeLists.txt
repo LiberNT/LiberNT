@@ -191,6 +191,7 @@ option(HOST_TEST_ODBC32 "Build native ODBC driver manager tests" ON)
 option(HOST_TEST_MSADP32 "Build native MS ADPCM codec tests" ON)
 option(HOST_TEST_L3CODECA "Build native MP3 codec tests" ON)
 option(HOST_TEST_MSACM32 "Build native audio compression manager tests" ON)
+option(HOST_TEST_MSG711 "Build native G.711 codec tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_EVENTLOG)
     add_subdirectory(eventlog)
@@ -848,4 +849,8 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_MSACM32)
     add_subdirectory(msacm32)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_MSG711)
+    add_subdirectory(msg711)
 endif()

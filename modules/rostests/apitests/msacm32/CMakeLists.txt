@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     DriverLoad.c
+    G711Formats.c
     ImaAdpcm.c
     Mp3Size.c
     MsAdpcm.c
