@@ -8,6 +8,8 @@
 #include "drivers/usb/usbport/usbport.h"
 #include <hostatomic.h>
 #include "drivers/usb/usbport/usbport.c"
+#include "drivers/usb/usbport/interrupt.c"
+#include "drivers/usb/usbport/worker.c"
 #include "drivers/usb/usbport/complete.c"
 #include "drivers/usb/usbport/split.c"
 #include <hostrt.h>

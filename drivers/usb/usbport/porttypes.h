@@ -144,7 +144,6 @@ struct _USBPORT_ENDPOINT
     LIST_ENTRY DispatchLink;
     LIST_ENTRY FlushLink;
     LIST_ENTRY FlushControllerLink;
-    LIST_ENTRY FlushAbortLink;
     LIST_ENTRY TtLink;
     LIST_ENTRY RebalanceLink;
     LIST_ENTRY TimeoutLink;
@@ -370,6 +369,7 @@ typedef struct _USBPORT_DEVICE_EXTENSION
     KEVENT TimerDpcEvent;
     KSPIN_LOCK TimerFlagsSpinLock;
 
+    /* TODO: remove WorkerThread and WorkerThreadEventSpinLock together with the initialization in pnp.c */
     PRKTHREAD WorkerThread;
     HANDLE WorkerThreadHandle;
     KEVENT WorkerThreadEvent;

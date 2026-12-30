@@ -14,6 +14,8 @@
 #include "drivers/usb/usbport/done.c"
 #include "drivers/usb/usbport/irpqueue.c"
 #include "drivers/usb/usbport/queue.c"
+#include "drivers/usb/usbport/interrupt.c"
+#include "drivers/usb/usbport/worker.c"
 #include "drivers/usb/usbport/usbport.c"
 #include "drivers/usb/usbport/iso.c"
 #include "drivers/usb/usbport/split.c"
@@ -52,6 +54,7 @@ static ULONG Signals, Waits, Buffers, PoolBlocks;
 static LONG FailBuffers;
 static VOID (*WaitHook)(VOID);
 static VOID (*EventHook)(PRKEVENT Event);
+static VOID (*SignalHook)(VOID);
 static VOID (*AcquireHook)(PKSPIN_LOCK Lock);
 static VOID (*ReleaseHook)(PKSPIN_LOCK Lock);
 
@@ -279,9 +282,15 @@ static VOID NTAPI FreeBuffer(PDMA_ADAPTER DmaAdapter, ULONG Length, PHYSICAL_ADD
 LONG NTAPI KeSetEvent(PRKEVENT Event, KPRIORITY Increment, BOOLEAN Wait)
 {
     if (Event == &Controller.Extension.WorkerThreadEvent)
+    {
         Signals++;
+        if (SignalHook)
+            SignalHook();
+    }
     else if (EventHook)
+    {
         EventHook(Event);
+    }
     return 0;
 }
 
@@ -515,6 +524,7 @@ static VOID StartController(ULONG MiniportFlags, ULONG BusBandwidth)
     FailBuffers = HostPoolFailAfter = -1;
     WaitHook = NULL;
     EventHook = NULL;
+    SignalHook = NULL;
     AcquireHook = ReleaseHook = NULL;
     Calls[0] = 0;
 }

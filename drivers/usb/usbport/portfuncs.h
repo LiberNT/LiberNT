@@ -94,7 +94,7 @@ VOID NTAPI USBPORT_ReleaseEndpointPin(_In_ PUSBPORT_ENDPOINT Endpoint);
 VOID NTAPI USBPORT_NukeAllEndpoints(_In_ PDEVICE_OBJECT FdoDevice);
 
 /* epstate.c */
-VOID NTAPI USBPORT_QueueEndpointStateChange(_In_ PUSBPORT_ENDPOINT Endpoint, _In_ BOOLEAN AtHead);
+VOID NTAPI USBPORT_QueueEndpointStateChange(_In_ PUSBPORT_ENDPOINT Endpoint);
 VOID NTAPI USBPORT_SetEndpointState(_In_ PUSBPORT_ENDPOINT Endpoint, _In_ ULONG State);
 ULONG NTAPI USBPORT_GetEndpointState(_In_ PUSBPORT_ENDPOINT Endpoint);
 VOID NTAPI USBPORT_InvalidateEndpointHandler(_In_ PDEVICE_OBJECT FdoDevice, _In_opt_ PUSBPORT_ENDPOINT Endpoint, _In_ ULONG Type);
@@ -106,6 +106,21 @@ BOOLEAN NTAPI USBPORT_EndpointWorker(_In_ PUSBPORT_ENDPOINT Endpoint, _In_ BOOLE
 
 /* iface.c */
 NTSTATUS NTAPI USBPORT_PdoQueryInterface(_In_ PDEVICE_OBJECT FdoDevice, _In_ PDEVICE_OBJECT PdoDevice, _In_ PIRP Irp);
+
+/* interrupt.c */
+VOID NTAPI USBPORT_MiniportInterrupts(_In_ PDEVICE_OBJECT FdoDevice, _In_ BOOLEAN IsEnable);
+VOID USBPORT_StartIsrDpcRundown(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
+VOID USBPORT_StopIsrDpcRundown(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
+VOID NTAPI USBPORT_InvalidateControllerHandler(_In_ PDEVICE_OBJECT FdoDevice, _In_ ULONG Type);
+ULONG NTAPI USBPORT_InvalidateController(_In_ PVOID MiniPortExtension, _In_ ULONG Type);
+VOID NTAPI USBPORT_DpcHandler(_In_ PDEVICE_OBJECT FdoDevice);
+VOID NTAPI USBPORT_WorkerRequestDpc(
+    _In_ PRKDPC Dpc, _In_opt_ PVOID DeferredContext, _In_opt_ PVOID SystemArgument1, _In_opt_ PVOID SystemArgument2);
+VOID NTAPI USBPORT_IsrDpcHandler(_In_ PDEVICE_OBJECT FdoDevice, _In_ BOOLEAN IsInterrupt);
+VOID NTAPI USBPORT_IsrDpc(
+    _In_ PRKDPC Dpc, _In_opt_ PVOID DeferredContext, _In_opt_ PVOID SystemArgument1, _In_opt_ PVOID SystemArgument2);
+BOOLEAN NTAPI USBPORT_InterruptService(_In_ PKINTERRUPT Interrupt, _In_ PVOID ServiceContext);
+BOOLEAN NTAPI USBPORT_MessageInterruptService(_In_ PKINTERRUPT Interrupt, _In_ PVOID ServiceContext, _In_ ULONG MessageId);
 
 /* ioctl.c */
 NTSTATUS NTAPI USBPORT_PdoDeviceControl(_In_ PDEVICE_OBJECT PdoDevice, _In_ PIRP Irp);
@@ -223,11 +238,10 @@ VOID NTAPI USB2_InitController(_Out_ PUSB2_HC_EXTENSION HcExtension);
 VOID USBPORT_ReferenceRootHubCallbackData(_Inout_opt_ PUSBPORT_ROOT_HUB_CALLBACK_DATA CallbackData);
 VOID USBPORT_DereferenceRootHubCallbackData(_Inout_opt_ PUSBPORT_ROOT_HUB_CALLBACK_DATA CallbackData);
 VOID USBPORT_StopControllerTimer(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
+VOID NTAPI USBPORT_SynchronizeRootHubCallback(_In_ PDEVICE_OBJECT FdoDevice, _In_opt_ PDEVICE_OBJECT Usb2FdoDevice);
 NTSTATUS NTAPI USBPORT_Wait(_In_ PVOID MiniPortExtension, _In_ ULONG Milliseconds);
 VOID NTAPI USBPORT_MapTransferDpc(
     _In_ PRKDPC Dpc, _In_opt_ PVOID DeferredContext, _In_opt_ PVOID SystemArgument1, _In_opt_ PVOID SystemArgument2);
-NTSTATUS NTAPI USBPORT_CreateWorkerThread(_In_ PDEVICE_OBJECT FdoDevice);
-VOID NTAPI USBPORT_StopWorkerThread(_In_ PDEVICE_OBJECT FdoDevice);
 BOOLEAN NTAPI USBPORT_StartTimer(_In_ PDEVICE_OBJECT FdoDevice, _In_ ULONG Time);
 PUSBPORT_COMMON_BUFFER_HEADER NTAPI USBPORT_AllocateCommonBuffer(_In_ PDEVICE_OBJECT FdoDevice, _In_ SIZE_T BufferLength);
 VOID NTAPI USBPORT_FreeCommonBuffer(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_COMMON_BUFFER_HEADER HeaderBuffer);
@@ -235,23 +249,12 @@ USBD_STATUS NTAPI USBPORT_AllocateTransfer(
     _In_ PDEVICE_OBJECT FdoDevice, _In_ PURB Urb, _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _In_opt_ PIRP Irp,
     _In_opt_ PRKEVENT Event);
 NTSTATUS NTAPI USBPORT_FlushMapTransfers(_In_ PDEVICE_OBJECT FdoDevice);
-VOID NTAPI USBPORT_IsrDpc(
-    _In_ PRKDPC Dpc, _In_opt_ PVOID DeferredContext, _In_opt_ PVOID SystemArgument1, _In_opt_ PVOID SystemArgument2);
-VOID USBPORT_StartIsrDpcRundown(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
-VOID USBPORT_StopIsrDpcRundown(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
-BOOLEAN NTAPI USBPORT_InterruptService(_In_ PKINTERRUPT Interrupt, _In_ PVOID ServiceContext);
-BOOLEAN NTAPI USBPORT_MessageInterruptService(_In_ PKINTERRUPT Interrupt, _In_ PVOID ServiceContext, _In_ ULONG MessageId);
-VOID NTAPI USBPORT_SignalWorkerThread(_In_ PDEVICE_OBJECT FdoDevice);
 BOOLEAN NTAPI USBPORT_QueueTtClear(_In_ PUSBPORT_ENDPOINT Endpoint);
 VOID USBPORT_StopTtClearRundown(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
 NTSTATUS USBPORT_StartAsyncCallbacks(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
 VOID USBPORT_DrainAsyncCallbacks(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
 VOID USBPORT_AllowAsyncCallbacks(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
 VOID USBPORT_StopAsyncCallbacks(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
-VOID NTAPI USBPORT_DpcHandler(_In_ PDEVICE_OBJECT FdoDevice);
-VOID NTAPI USBPORT_WorkerRequestDpc(
-    _In_ PRKDPC Dpc, _In_opt_ PVOID DeferredContext, _In_opt_ PVOID SystemArgument1, _In_opt_ PVOID SystemArgument2);
-VOID NTAPI USBPORT_MiniportInterrupts(_In_ PDEVICE_OBJECT FdoDevice, _In_ BOOLEAN IsEnable);
 NTSTATUS NTAPI USBPORT_SetRegistryKeyValue(
     _In_ PDEVICE_OBJECT DeviceObject, _In_ BOOL UseDriverKey, _In_ ULONG Type, _In_ PCWSTR ValueNameString, _In_ PVOID Data,
     _In_ ULONG DataSize);
@@ -264,6 +267,11 @@ VOID NTAPI USBPORT_RemoveUSBxFdo(_In_ PDEVICE_OBJECT FdoDevice);
 PDEVICE_OBJECT NTAPI USBPORT_FindUSB2Controller(_In_ PDEVICE_OBJECT FdoDevice);
 PDEVICE_RELATIONS NTAPI USBPORT_FindCompanionControllers(
     _In_ PDEVICE_OBJECT USB2FdoDevice, _In_ BOOLEAN IsObRefer, _In_ BOOLEAN IsFDOsReturned);
-VOID NTAPI USBPORT_InvalidateControllerHandler(_In_ PDEVICE_OBJECT FdoDevice, _In_ ULONG Type);
 NTSTATUS USBPORT_SetupTransferBounceBuffer(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_TRANSFER Transfer, _In_ PURB Urb);
 VOID NTAPI USBPORT_ResetEndpointIdle(_In_ PUSBPORT_ENDPOINT Endpoint);
+
+/* worker.c */
+VOID NTAPI USBPORT_SignalWorkerThread(_In_ PDEVICE_OBJECT FdoDevice);
+VOID NTAPI USBPORT_WorkerThreadHandler(_In_ PDEVICE_OBJECT FdoDevice);
+NTSTATUS NTAPI USBPORT_CreateWorkerThread(_In_ PDEVICE_OBJECT FdoDevice);
+VOID NTAPI USBPORT_StopWorkerThread(_In_ PDEVICE_OBJECT FdoDevice);
