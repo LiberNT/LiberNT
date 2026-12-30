@@ -56,5 +56,5 @@ target_compile_definitions(ldap PRIVATE _DLL __USE_CRTIMP _CRT_DECLARE_NONSTDC_N
 target_link_libraries(ldap oldnames)
 
 if(CMAKE_C_COMPILER_ID STREQUAL "Clang")
-    target_compile_options(ldap PRIVATE -Wno-unused-but-set-variable)
+    target_compile_options(ldap PRIVATE -Wno-unused-but-set-variable -Wno-missing-braces)
 endif()
