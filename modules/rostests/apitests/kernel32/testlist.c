@@ -119,6 +119,7 @@ extern void func_DeleteFileOpenHandle(void);
 extern void func_DeviceIoControl(void);
 extern void func_DiskAttributes(void);
 extern void func_DiskDumpRequests(void);
+extern void func_RawDiskPosition(void);
 extern void func_DiskSignatureCollision(void);
 extern void func_DispatcherStress(void);
 extern void func_ProcessorAffinity(void);
@@ -494,6 +495,7 @@ const struct test winetest_testlist[] =
     { "DeviceIoControl",             func_DeviceIoControl },
     { "DiskAttributes",              func_DiskAttributes },
     { "DiskDumpRequests",            func_DiskDumpRequests },
+    { "RawDiskPosition",             func_RawDiskPosition },
     { "DiskSignatureCollision",      func_DiskSignatureCollision },
     { "DispatcherStress",            func_DispatcherStress },
     { "ProcessorAffinity",           func_ProcessorAffinity },
