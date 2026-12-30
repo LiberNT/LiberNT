@@ -112,6 +112,7 @@ list(APPEND SOURCE
     BatchShellPath.c
     JobCloseAssign.c
     ProcessIdToSessionId.c
+    ProcessInitModuleName.c
     ProcessImageRename.c
     PipeRelisten.c
     PipeTransactMoreData.c
