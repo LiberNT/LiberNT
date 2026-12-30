@@ -38,7 +38,7 @@ struct error_table
     const DWORD *table;
 };
 
-static const struct error_table error_table[34];
+static const struct error_table error_table[35];
 
 /**************************************************************************
  *           RtlNtStatusToDosErrorNoTeb (NTDLL.@)
@@ -696,7 +696,7 @@ static const DWORD table_c0000001[411] =
    ERROR_ACCESS_DENIED,                    /* c00000d5 (STATUS_FILE_RENAMED) */
    ERROR_VC_DISCONNECTED,                  /* c00000d6 (STATUS_VIRTUAL_CIRCUIT_CLOSED) */
    ERROR_NO_SECURITY_ON_OBJECT,            /* c00000d7 (STATUS_NO_SECURITY_ON_OBJECT) */
-   0,                                      /* c00000d8 (STATUS_CANT_WAIT) */
+   ERROR_CANT_WAIT,                        /* c00000d8 (STATUS_CANT_WAIT) */
    ERROR_NO_DATA,                          /* c00000d9 (STATUS_PIPE_EMPTY) */
    ERROR_CANT_ACCESS_DOMAIN_INFO,          /* c00000da (STATUS_CANT_ACCESS_DOMAIN_INFO) */
    0,                                      /* c00000db (STATUS_CANT_TERMINATE_SELF) */
@@ -1599,6 +1599,11 @@ static const DWORD table_c0000716[] =
     ERROR_NO_UNICODE_TRANSLATION          /* c0000717 (STATUS_NO_UNICODE_TRANSLATION) */
 };
 
+static const DWORD table_c000a013[] =
+{
+    ERROR_NOT_SUPPORTED
+};
+
 static const DWORD table_c000a200[] =
 {
     ERROR_NOT_APPCONTAINER,               /* c000a200 (STATUS_NOT_APPCONTAINER) */
@@ -1866,6 +1871,7 @@ static const struct error_table error_table[] =
     { 0xc000049d, 0xc000049e, table_c000049d },
     { 0xc0000604, 0xc0000605, table_c0000604 },
     { 0xc0000716, 0xc0000718, table_c0000716 },
+    { 0xc000a013, 0xc000a014, table_c000a013 },
     { 0xc000a200, 0xc000a205, table_c000a200 },
     { 0xc0020001, 0xc0020064, table_c0020001 },
     { 0xc0030001, 0xc003000d, table_c0030001 },
