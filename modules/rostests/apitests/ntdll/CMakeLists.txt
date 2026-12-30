@@ -351,6 +351,7 @@ list(APPEND SOURCE
     RtlIpv6StringToAddressEx.c
     RtlNetworkAddress.c
     RtlRunOnce.c
+    RtlSid.c
     RtlImportTableHash.c
     RtlFileIsolation.c
     RtlHeapBlocks.c

@@ -1785,6 +1785,41 @@ RtlLengthSid(IN PSID Sid);
 NTSYSAPI
 NTSTATUS
 NTAPI
+RtlLengthSidAsUnicodeString(
+    _In_ PSID Sid,
+    _Out_ PULONG StringLength
+);
+
+NTSYSAPI
+BOOLEAN
+NTAPI
+RtlIsPackageSid(
+    _In_ PSID Sid
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlAllocateAndInitializeSidEx(
+    _In_ PSID_IDENTIFIER_AUTHORITY IdentifierAuthority,
+    _In_ UCHAR SubAuthorityCount,
+    _In_reads_(SubAuthorityCount) PULONG SubAuthorities,
+    _Outptr_ PSID *Sid
+);
+
+NTSYSAPI
+NTSTATUS
+__cdecl
+RtlInitializeSidEx(
+    _Out_ PSID Sid,
+    _In_ PSID_IDENTIFIER_AUTHORITY IdentifierAuthority,
+    _In_ UCHAR SubAuthorityCount,
+    ...
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
 RtlMakeSelfRelativeSD(
     _In_ PSECURITY_DESCRIPTOR AbsoluteSD,
     _Out_ PSECURITY_DESCRIPTOR SelfRelativeSD,

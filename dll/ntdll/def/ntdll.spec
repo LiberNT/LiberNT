@@ -2193,3 +2193,7 @@
 @ stdcall RtlRestoreBootStatusDefaults(ptr)
 @ stdcall RtlRestoreSystemBootStatusDefaults()
 @ stdcall RtlSetSystemBootStatus(long ptr long ptr)
+@ stdcall RtlAllocateAndInitializeSidEx(ptr long ptr ptr)
+@ varargs RtlInitializeSidEx(ptr ptr long)
+@ stdcall RtlIsPackageSid(ptr)
+@ stdcall RtlLengthSidAsUnicodeString(ptr ptr)
