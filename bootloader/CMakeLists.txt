@@ -152,16 +152,15 @@ if(ARCH STREQUAL "amd64" OR ARCH STREQUAL "i386")
 endif()
 add_dependencies(bootlib bugcodes asm xdk)
 
-add_library(bootntfs lib/ntfsenv.cpp $<TARGET_PROPERTY:ntfslib_new,SOURCES>
-    ${LIBERNT_SOURCE_DIR}/sdk/lib/fslib/ntfslib_new/src/format/bootsect.cpp
-    ${LIBERNT_SOURCE_DIR}/sdk/lib/fslib/ntfslib_new/src/format/format.cpp
-    ${LIBERNT_SOURCE_DIR}/sdk/lib/fslib/ntfslib_new/src/format/record.cpp
-    ${LIBERNT_SOURCE_DIR}/sdk/lib/fslib/ntfslib_new/src/format/sysfiles.cpp
-    ${LIBERNT_SOURCE_DIR}/sdk/lib/fslib/ntfslib_new/src/format/tables.cpp)
-target_include_directories(bootntfs PRIVATE
-    ${LIBERNT_SOURCE_DIR}/sdk/lib/fslib/ntfslib_new/include/public
-    ${LIBERNT_SOURCE_DIR}/sdk/lib/fslib/ntfslib_new/include/internal
-    ${LIBERNT_SOURCE_DIR}/sdk/lib/fslib/ntfslib_new/src/format)
+add_library(bootntfs
+    lib/ntfsbl.c
+    lib/ntfsdata.c
+    lib/ntfsformat.c
+    lib/ntfssecurity.c
+    lib/ntfstree.c
+    lib/ntfsvol.c)
+target_include_directories(bootntfs PRIVATE ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/libwim)
+target_compile_definitions(bootntfs PRIVATE XPRESS_HUFF_DECOMPRESS_ONLY=1)
 add_dependencies(bootntfs bugcodes xdk psdk)
 
 foreach(_asset font mono icons logo)
