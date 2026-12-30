@@ -35,10 +35,12 @@ static GpFont Font;
 static GpSolidFill Brush;
 static GpPath Path;
 static GpBitmap Bitmap;
+static GpImageAttributes Attributes;
+static const GpImageAttributes *UsedAttributes;
 
 static jmp_buf OutOfMemoryRaised;
 static size_t LargestAlloc;
-static UINT PathsMade, CurvesFilled, StringsDrawn, BitmapsMade, ReadsPastRecord;
+static UINT PathsMade, CurvesFilled, StringsDrawn, BitmapsMade, ImagesDrawn, ReadsPastRecord;
 
 int ros_dbg_log(enum __wine_debug_class Class, struct __wine_debug_channel *Channel, const char *File,
                 const char *Function, const int Line, const char *Format, ...)
@@ -128,6 +130,16 @@ GpStatus WINGDIPAPI GdipSetImagePalette(GpImage *Image, GDIPCONST ColorPalette *
     return Ok;
 }
 
+GpStatus WINGDIPAPI GdipDrawImagePointsRect(GpGraphics *Target, GpImage *Image, GDIPCONST GpPointF *Points, INT Count, REAL X,
+                                            REAL Y, REAL Width, REAL Height, GpUnit Unit, GDIPCONST GpImageAttributes *Used,
+                                            DrawImageAbort Callback, VOID *Context)
+{
+    HOST_CHECK(Image == &Bitmap.image && Count == 3 && Points[1].X == 8 && Points[2].Y == 8);
+    ImagesDrawn++;
+    UsedAttributes = Used;
+    return Ok;
+}
+
 GpStatus WINGDIPAPI GdipDisposeImage(GpImage *Image)
 {
     return Image == &Bitmap.image ? Ok : InvalidParameter;
@@ -138,10 +150,14 @@ static GpStatus Play(EmfPlusRecordType Type, UINT Flags, UINT Size)
     HOST_CHECK(Size <= RECORD_MAX);
     DataSize = Size;
     LargestAlloc = 0;
-    PathsMade = CurvesFilled = StringsDrawn = BitmapsMade = ReadsPastRecord = 0;
+    PathsMade = CurvesFilled = StringsDrawn = BitmapsMade = ImagesDrawn = ReadsPastRecord = 0;
     memset(Metafile.objtable, 0, sizeof(Metafile.objtable));
     Metafile.objtable[1].type = ObjectTypeFont;
     Metafile.objtable[1].u.font = &Font;
+    Metafile.objtable[2].type = ObjectTypeImage;
+    Metafile.objtable[2].u.image = &Bitmap.image;
+    Metafile.objtable[3].type = ObjectTypeImageAttributes;
+    Metafile.objtable[3].u.image_attributes = &Attributes;
     if (setjmp(OutOfMemoryRaised))
         return OutOfMemory;
     return GdipPlayMetafileRecord(&Metafile, Type, Flags, Size, Data);
@@ -210,6 +226,34 @@ static GpStatus PlayBitmap(UINT Width, UINT Height, UINT Stride, PixelFormat For
                 FIELD_OFFSET(EmfPlusImage, ImageData.bitmap.BitmapData) + Size);
 }
 
+/* Only the whole number of an attributes object selects it, any other number stands for no attributes */
+static VOID CheckImage(DWORD AttributesId, const GpImageAttributes *Expected)
+{
+    EmfPlusDrawImagePoints *Points = (EmfPlusDrawImagePoints *)&Record.Header;
+    EmfPlusDrawImage *Draw = (EmfPlusDrawImage *)&Record.Header;
+    char Name[64];
+    GpStatus Status;
+
+    memset(&Record, 0, sizeof(Record));
+    Draw->ImageAttributesID = AttributesId;
+    Draw->RectData.rectF.Width = Draw->RectData.rectF.Height = 8;
+    sprintf(Name, "image with attributes %#x", (unsigned)AttributesId);
+    Status = Play(EmfPlusRecordTypeDrawImage, 2,
+                  FIELD_OFFSET(EmfPlusDrawImage, RectData) - sizeof(EmfPlusRecordHeader) + sizeof(EmfPlusRectF));
+    CheckPlayed(Name, Status, ImagesDrawn);
+    HOST_CHECK_MSG(!ImagesDrawn || UsedAttributes == Expected, "%s: drawn with %p", Name, (void *)UsedAttributes);
+
+    memset(&Record, 0, sizeof(Record));
+    Points->ImageAttributesID = AttributesId;
+    Points->count = 3;
+    Points->PointData.pointsF[1].X = Points->PointData.pointsF[2].Y = 8;
+    sprintf(Name, "image points with attributes %#x", (unsigned)AttributesId);
+    Status = Play(EmfPlusRecordTypeDrawImagePoints, 2,
+                  FIELD_OFFSET(EmfPlusDrawImagePoints, PointData) - sizeof(EmfPlusRecordHeader) + 3 * sizeof(EmfPlusPointF));
+    CheckPlayed(Name, Status, ImagesDrawn);
+    HOST_CHECK_MSG(!ImagesDrawn || UsedAttributes == Expected, "%s: drawn with %p", Name, (void *)UsedAttributes);
+}
+
 int main(void)
 {
     GpStatus Status;
@@ -248,5 +292,13 @@ int main(void)
     CheckRefused("bitmap of 2^32 + 64 bytes", PlayBitmap(4, 0x10000004, 16, PixelFormat32bppARGB, 0, 4 * 16));
     CheckRefused("bitmap with rows longer than its stride", PlayBitmap(0x1000, 4, 16, PixelFormat32bppARGB, 0, 4 * 16));
     CheckRefused("palette of 2^32 + 8 bytes", PlayBitmap(4, 4, 4, PixelFormat8bppIndexed, 0x40000002, 8 + 2 * 4 + 4 * 4));
+
+    CheckImage(3, &Attributes);
+    CheckImage(0xFFFFFFFF, NULL);
+    CheckImage(EmfPlusObjectTableSize, NULL);
+    CheckImage(EmfPlusObjectTableSize - 1, NULL);
+    CheckImage(2, NULL);
+    CheckImage(0x103, NULL);
+    CheckImage(0xFFFF0003, NULL);
     return HOST_CHECK_DONE();
 }

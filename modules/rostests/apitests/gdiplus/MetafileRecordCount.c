@@ -20,6 +20,7 @@
 #define SOLID_COLOR 0x8000
 #define COMPRESSED 0x4000
 #define RELATIVE_POINTS 0x800
+#define NO_ATTRIBUTES 0xFFFFFFFF
 
 static BYTE Records[RECORDS_MAX];
 static UINT RecordsSize;
@@ -156,12 +157,22 @@ static void AddString(DWORD Count, UINT TextSize)
     AddRecord(EmfPlusRecordTypeDrawDriverString, SOLID_COLOR | 1, &String, FIELD_OFFSET(__typeof__(String), Text) + TextSize);
 }
 
-static void AddBitmap(DWORD Width, DWORD Height)
+static void AddAttributes(BYTE Id)
+{
+    static const struct { DWORD Version, Reserved1, WrapMode, ClampColor, ObjectClamp, Reserved2; } Attributes =
+        { EMFPLUS_VERSION, 0, WrapModeTile, 0, 0, 0 };
+
+    AddRecord(EmfPlusRecordTypeObject, (ObjectTypeImageAttributes << 8) | Id, &Attributes, sizeof(Attributes));
+}
+
+static void AddBitmap(DWORD Width, DWORD Height, REAL Source, DWORD Attributes, BOOL Points)
 {
     struct { DWORD Version, ImageType, Width, Height, Stride, Format, BitmapType; ARGB Pixels[4][4]; } Image =
         { EMFPLUS_VERSION, 1, 0, 0, 4 * sizeof(ARGB), PixelFormat32bppARGB, 0 };
     struct { DWORD Attributes; DWORD Unit; GpRectF Source, Target; } Draw =
-        { 0xFFFFFFFF, UnitPixel, { 0, 0, 4, 4 }, { -1000, -1000, 6000, 6000 } };
+        { Attributes, UnitPixel, { Source, Source, 4, 4 }, { -1000, -1000, 6000, 6000 } };
+    struct { DWORD Attributes; DWORD Unit; GpRectF Source; DWORD Count; PointF Target[3]; } DrawPoints =
+        { Attributes, UnitPixel, { Source, Source, 4, 4 }, 3, { { -1000, -1000 }, { 5000, -1000 }, { -1000, 5000 } } };
     UINT i;
 
     Image.Width = Width;
@@ -169,7 +180,10 @@ static void AddBitmap(DWORD Width, DWORD Height)
     for (i = 0; i < 16; i++)
         Image.Pixels[i / 4][i % 4] = BLUE;
     AddRecord(EmfPlusRecordTypeObject, (ObjectTypeImage << 8) | 2, &Image, sizeof(Image));
-    AddRecord(EmfPlusRecordTypeDrawImage, 2, &Draw, sizeof(Draw));
+    if (Points)
+        AddRecord(EmfPlusRecordTypeDrawImagePoints, 2, &DrawPoints, sizeof(DrawPoints));
+    else
+        AddRecord(EmfPlusRecordTypeDrawImage, 2, &Draw, sizeof(Draw));
 }
 
 static void AddRedFill(void)
@@ -215,8 +229,35 @@ static void AddTest(UINT Index)
         case CompressedCurve: AddCurve(Count, COMPRESSED); break;
         case RelativeCurve: AddCurve(Count, RELATIVE_POINTS); break;
         case String: AddString(Count, 4); break;
-        case BitmapHeight: AddBitmap(4, Count); break;
-        case BitmapWidth: AddBitmap(Count, 4); break;
+        case BitmapHeight: AddBitmap(4, Count, 0, NO_ATTRIBUTES, FALSE); break;
+        case BitmapWidth: AddBitmap(Count, 4, 0, NO_ATTRIBUTES, FALSE); break;
+    }
+}
+
+/* Image attributes are optional. The ones in slot 3 repeat the image, so they show in the space next to it */
+static void CheckImageAttributes(void)
+{
+    static const DWORD Ids[] = { 3, NO_ATTRIBUTES, 0xFFFF0003, 0x103, 64, 63, 5, 2 };
+    char Name[64];
+    ARGB Color;
+    UINT i;
+
+    for (i = 0; i < 2 * ARRAYSIZE(Ids); i++)
+    {
+        DWORD Id = Ids[i / 2];
+
+        sprintf(Name, "%s with attributes 0x%lX", i % 2 ? "image points" : "image", Id);
+        StartRecords();
+        AddAttributes(3);
+        AddBitmap(4, 4, 0, Id, i % 2);
+        Color = PlayRecords(Name);
+        ok(Color == BLUE, "%s: the image left 0x%08lX\n", Name, Color);
+
+        StartRecords();
+        AddAttributes(3);
+        AddBitmap(4, 4, 8, Id, i % 2);
+        Color = PlayRecords(Name);
+        ok(Color == (Id == 3 ? BLUE : WHITE), "%s: the space next to the image left 0x%08lX\n", Name, Color);
     }
 }
 
@@ -245,5 +286,6 @@ START_TEST(MetafileRecordCount)
         Color = PlayRecords(Tests[i].Name);
         ok(Color == RED, "%s: the record after it left 0x%08lX\n", Tests[i].Name, Color);
     }
+    CheckImageAttributes();
     GdiplusShutdown(Token);
 }

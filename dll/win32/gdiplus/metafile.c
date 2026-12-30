@@ -2041,6 +2041,16 @@ static void metafile_set_object_table_entry(GpMetafile *metafile, BYTE id, BYTE 
     metafile->objtable[id].u.object = object;
 }
 
+#ifdef __LIBERNT__
+/* The attributes of an image are optional, a number that names none stands for an image without them */
+static const GpImageAttributes *metafile_get_image_attributes(const GpMetafile *metafile, DWORD id)
+{
+    if (id >= EmfPlusObjectTableSize || metafile->objtable[id].type != ObjectTypeImageAttributes)
+        return NULL;
+    return metafile->objtable[id].u.image_attributes;
+}
+#endif
+
 static GpStatus metafile_deserialize_image(const BYTE *record_data, UINT data_size, GpImage **image)
 {
     EmfPlusImage *data = (EmfPlusImage *)record_data;
@@ -3416,9 +3426,11 @@ GpStatus WINGDIPAPI GdipPlayMetafileRecord(GDIPCONST GpMetafile *metafile,
                     (flags & 0x4000 ? sizeof(EmfPlusRect) : sizeof(EmfPlusRectF)))
                 return InvalidParameter;
 
+#ifndef __LIBERNT__
             if (draw->ImageAttributesID >= EmfPlusObjectTableSize ||
                     real_metafile->objtable[draw->ImageAttributesID].type != ObjectTypeImageAttributes)
                 return InvalidParameter;
+#endif
 
             if (flags & 0x4000) /* C */
             {
@@ -3441,7 +3453,11 @@ GpStatus WINGDIPAPI GdipPlayMetafileRecord(GDIPCONST GpMetafile *metafile,
 
             return GdipDrawImagePointsRect(real_metafile->playback_graphics, real_metafile->objtable[image].u.image,
                 points, 3, draw->SrcRect.X, draw->SrcRect.Y, draw->SrcRect.Width, draw->SrcRect.Height, draw->SrcUnit,
+#ifdef __LIBERNT__
+                metafile_get_image_attributes(real_metafile, draw->ImageAttributesID), NULL, NULL);
+#else
                 real_metafile->objtable[draw->ImageAttributesID].u.image_attributes, NULL, NULL);
+#endif
         }
         case EmfPlusRecordTypeDrawImagePoints:
         {
@@ -3460,9 +3476,11 @@ GpStatus WINGDIPAPI GdipPlayMetafileRecord(GDIPCONST GpMetafile *metafile,
                 return InvalidParameter;
             dataSize -= fixed_part_size;
 
+#ifndef __LIBERNT__
             if (draw->ImageAttributesID >= EmfPlusObjectTableSize ||
                     real_metafile->objtable[draw->ImageAttributesID].type != ObjectTypeImageAttributes)
                 return InvalidParameter;
+#endif
 
             if (draw->count != 3)
                 return InvalidParameter;
@@ -3503,7 +3521,11 @@ GpStatus WINGDIPAPI GdipPlayMetafileRecord(GDIPCONST GpMetafile *metafile,
 
             return GdipDrawImagePointsRect(real_metafile->playback_graphics, real_metafile->objtable[image].u.image,
                 points, 3, draw->SrcRect.X, draw->SrcRect.Y, draw->SrcRect.Width, draw->SrcRect.Height, draw->SrcUnit,
+#ifdef __LIBERNT__
+                metafile_get_image_attributes(real_metafile, draw->ImageAttributesID), NULL, NULL);
+#else
                 real_metafile->objtable[draw->ImageAttributesID].u.image_attributes, NULL, NULL);
+#endif
         }
         case EmfPlusRecordTypeFillPath:
         {
