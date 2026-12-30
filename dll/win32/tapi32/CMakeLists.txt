@@ -17,6 +17,6 @@ add_library(tapi32 MODULE
 set_module_type(tapi32 win32dll)
 target_compile_definitions(tapi32 PRIVATE __WINESRC__)
 target_link_libraries(tapi32 wine)
-add_importlibs(tapi32 advapi32 msvcrt kernel32 ntdll)
+add_importlibs(tapi32 advapi32 user32 msvcrt kernel32 ntdll)
 add_cd_file(TARGET tapi32 DESTINATION libernt/system32 FOR all)
 set_wine_module(tapi32)

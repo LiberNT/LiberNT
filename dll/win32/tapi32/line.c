@@ -26,6 +26,9 @@
 #include "winbase.h"
 #include "winternl.h"
 #include "wingdi.h"
+#ifdef __LIBERNT__
+#include "winuser.h"
+#endif
 #include "winreg.h"
 #include "winnls.h"
 #include "winerror.h"
@@ -43,6 +46,9 @@ static const char szLocationsKey[] =
 static const char szCardsKey[] =
     "Software\\Microsoft\\Windows\\CurrentVersion\\Telephony\\Cards";
 
+#ifdef __LIBERNT__
+static LONG line_app_active;
+#endif
 
 /***********************************************************************
  *		lineAccept (TAPI32.@)
@@ -143,14 +149,47 @@ DWORD WINAPI lineConfigDialogW(DWORD dwDeviceID, HWND hwndOwner, LPCWSTR lpszDev
     return 0;
 }
 
+#ifdef __LIBERNT__
+static DWORD line_config_dialog_edit(HWND owner, const void *config_in, DWORD size, const VARSTRING *config_out)
+{
+    if ((size && !config_in) || !config_out)
+        return LINEERR_INVALPOINTER;
+    if (config_out->dwTotalSize < sizeof(*config_out))
+        return LINEERR_STRUCTURETOOSMALL;
+    if (owner && !IsWindow(owner))
+        return LINEERR_INVALPARAM;
+    if (!ReadAcquire(&line_app_active))
+        return LINEERR_UNINITIALIZED;
+    return LINEERR_BADDEVICEID;
+}
+#endif
+
 /***********************************************************************
  *		lineConfigDialogEdit (TAPI32.@)
  */
 DWORD WINAPI lineConfigDialogEditA(DWORD dwDeviceID, HWND hwndOwner, LPCSTR lpszDeviceClass, LPVOID const lpDeviceConfigIn, DWORD dwSize, LPVARSTRING lpDeviceConfigOut)
 {
+#ifdef __LIBERNT__
+    TRACE("(%08lx, %p, %s, %p, %ld, %p)\n", dwDeviceID, hwndOwner, debugstr_a(lpszDeviceClass),
+          lpDeviceConfigIn, dwSize, lpDeviceConfigOut);
+    return line_config_dialog_edit(hwndOwner, lpDeviceConfigIn, dwSize, lpDeviceConfigOut);
+#else
     FIXME("stub.\n");
     return 0;
+#endif
 }
+
+#ifdef __LIBERNT__
+/***********************************************************************
+ *		lineConfigDialogEditW (TAPI32.@)
+ */
+DWORD WINAPI lineConfigDialogEditW(DWORD dwDeviceID, HWND hwndOwner, LPCWSTR lpszDeviceClass, LPVOID const lpDeviceConfigIn, DWORD dwSize, LPVARSTRING lpDeviceConfigOut)
+{
+    TRACE("(%08lx, %p, %s, %p, %ld, %p)\n", dwDeviceID, hwndOwner, debugstr_w(lpszDeviceClass),
+          lpDeviceConfigIn, dwSize, lpDeviceConfigOut);
+    return line_config_dialog_edit(hwndOwner, lpDeviceConfigIn, dwSize, lpDeviceConfigOut);
+}
+#endif
 
 /***********************************************************************
  *		lineConfigProvider (TAPI32.@)
@@ -1198,6 +1237,7 @@ DWORD WINAPI lineInitialize(
         return LINEERR_INVALPOINTER;
 
     *lphLineApp = ULongToHandle(InterlockedIncrement(&line_app_count));
+    InterlockedIncrement(&line_app_active);
     *lpdwNumDevs = 0;
 #endif
     return 0;
@@ -1565,10 +1605,23 @@ DWORD WINAPI lineSetupTransferA(HCALL hCall, LPHCALL lphConsultCall, LPLINECALLP
  */
 DWORD WINAPI lineShutdown(HLINEAPP hLineApp)
 {
+#ifdef __LIBERNT__
+    LONG active;
+
+#endif
     FIXME("(%p): stub.\n", hLineApp);
 #ifdef __LIBERNT__
     if (!hLineApp)
         return LINEERR_INVALAPPHANDLE;
+
+    active = ReadAcquire(&line_app_active);
+    while (active > 0)
+    {
+        LONG previous = InterlockedCompareExchange(&line_app_active, active - 1, active);
+        if (previous == active)
+            break;
+        active = previous;
+    }
 #endif
     return 0;
 }

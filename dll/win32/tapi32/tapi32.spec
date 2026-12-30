@@ -14,6 +14,7 @@
 @ stdcall lineConfigDialogW(long long wstr)
 @ stdcall lineConfigDialogEdit(long long str ptr long ptr) lineConfigDialogEditA
 @ stdcall lineConfigDialogEditA(long long str ptr long ptr)
+@ stdcall lineConfigDialogEditW(long long wstr ptr long ptr)
 @ stdcall lineConfigProvider(long long)
 @ stdcall lineDeallocateCall(long)
 @ stdcall lineDevSpecific(long long long ptr long)
