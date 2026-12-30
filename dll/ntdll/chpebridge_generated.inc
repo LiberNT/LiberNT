@@ -3513,7 +3513,7 @@ NTSTATUS NTAPI ChpeAutoRtlAnsiStringToUnicodeString(PUNICODE_STRING a0, PCANSI_S
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlAnsiStringToUnicodeString), __typeof__(&RtlAnsiStringToUnicodeString)), "RtlAnsiStringToUnicodeString bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/unicode.c */
+/* Native definition: sdk/lib/rtl/counted.c */
 #ifdef RtlAppendAsciizToString
 #undef RtlAppendAsciizToString
 #endif
@@ -3617,7 +3617,7 @@ ULONG_PTR NTAPI ChpeStubRtlBarrierForDelete(ULONG a0, ULONG a1)
     return 0;
 }
 
-/* Native definition: sdk/lib/rtl/timerqueue.c */
+/* Native definition: sdk/lib/rtl/threadpool.c */
 #ifdef RtlCancelTimer
 #undef RtlCancelTimer
 #endif
@@ -3633,7 +3633,7 @@ NTSTATUS NTAPI ChpeAutoRtlCharToInteger(PCSZ a0, ULONG a1, PULONG a2)
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlCharToInteger), __typeof__(&RtlCharToInteger)), "RtlCharToInteger bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/critical.c */
+/* Native definition: sdk/lib/rtl/criticalsection.c */
 #ifdef RtlCheckForOrphanedCriticalSections
 #undef RtlCheckForOrphanedCriticalSections
 #endif
@@ -3683,7 +3683,7 @@ ULONG_PTR NTAPI ChpeStubRtlCloneUserProcess(ULONG a0, ULONG a1, ULONG a2, ULONG 
     return 0;
 }
 
-/* Native definition: sdk/lib/rtl/cmresource.c */
+/* Native definition: sdk/lib/rtl/resourcelength.c */
 #ifdef RtlCmDecodeMemIoResource
 #undef RtlCmDecodeMemIoResource
 #endif
@@ -3693,7 +3693,7 @@ ULONGLONG NTAPI ChpeAutoRtlCmDecodeMemIoResource(PVOID a0, PVOID a1)
     return RtlCmDecodeMemIoResource(a0, a1);
 }
 
-/* Native definition: sdk/lib/rtl/cmresource.c */
+/* Native definition: sdk/lib/rtl/resourcelength.c */
 #ifdef RtlCmEncodeMemIoResource
 #undef RtlCmEncodeMemIoResource
 #endif
@@ -4276,15 +4276,11 @@ void NTAPI ChpeAutoRtlDeleteNoSplay(PRTL_SPLAY_LINKS a0, PRTL_SPLAY_LINKS * a1)
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlDeleteNoSplay), __typeof__(&RtlDeleteNoSplay)), "RtlDeleteNoSplay bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/registry.c */
-#ifdef RtlDeleteRegistryValue
-#undef RtlDeleteRegistryValue
-#endif
-NTSTATUS NTAPI RtlDeleteRegistryValue(ULONG a0, PVOID a1, PVOID a2);
-NTSTATUS NTAPI ChpeAutoRtlDeleteRegistryValue(ULONG a0, PVOID a1, PVOID a2)
+NTSTATUS NTAPI ChpeAutoRtlDeleteRegistryValue(ULONG a0, PCWSTR a1, PCWSTR a2)
 {
     return RtlDeleteRegistryValue(a0, a1, a2);
 }
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlDeleteRegistryValue), __typeof__(&RtlDeleteRegistryValue)), "RtlDeleteRegistryValue bridge signature mismatch");
 
 void NTAPI ChpeAutoRtlDeleteResource(PRTL_RESOURCE a0)
 {
@@ -4392,7 +4388,7 @@ BOOLEAN NTAPI ChpeAutoRtlDllShutdownInProgress(VOID)
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlDllShutdownInProgress), __typeof__(&RtlDllShutdownInProgress)), "RtlDllShutdownInProgress bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/unicode.c */
+/* Native definition: sdk/lib/rtl/computername.c */
 #ifdef RtlDnsHostNameToComputerName
 #undef RtlDnsHostNameToComputerName
 #endif
@@ -4559,7 +4555,7 @@ PVOID NTAPI ChpeAutoRtlEnumerateGenericTableWithoutSplayingAvl(PRTL_AVL_TABLE a0
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlEnumerateGenericTableWithoutSplayingAvl), __typeof__(&RtlEnumerateGenericTableWithoutSplayingAvl)), "RtlEnumerateGenericTableWithoutSplayingAvl bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/unicode.c */
+/* Native definition: sdk/lib/rtl/computername.c */
 #ifdef RtlEqualComputerName
 #undef RtlEqualComputerName
 #endif
@@ -4569,7 +4565,7 @@ BOOLEAN NTAPI ChpeAutoRtlEqualComputerName(PVOID a0, PVOID a1)
     return RtlEqualComputerName(a0, a1);
 }
 
-/* Native definition: sdk/lib/rtl/unicode.c */
+/* Native definition: sdk/lib/rtl/computername.c */
 #ifdef RtlEqualDomainName
 #undef RtlEqualDomainName
 #endif
@@ -4814,7 +4810,7 @@ ULONG NTAPI ChpeAutoRtlFindClearRuns(PRTL_BITMAP a0, PRTL_BITMAP_RUN a1, ULONG a
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlFindClearRuns), __typeof__(&RtlFindClearRuns)), "RtlFindClearRuns bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/cmresource.c */
+/* Native definition: sdk/lib/rtl/resourcelength.c */
 #ifdef RtlFindClosestEncodableLength
 #undef RtlFindClosestEncodableLength
 #endif
@@ -5001,7 +4997,7 @@ NTSTATUS NTAPI ChpeAutoRtlGetControlSecurityDescriptor(PSECURITY_DESCRIPTOR a0, 
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlGetControlSecurityDescriptor), __typeof__(&RtlGetControlSecurityDescriptor)), "RtlGetControlSecurityDescriptor bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/critical.c */
+/* Native definition: sdk/lib/rtl/criticalsection.c */
 #ifdef RtlGetCriticalSectionRecursionCount
 #undef RtlGetCriticalSectionRecursionCount
 #endif
@@ -5237,15 +5233,11 @@ ULONG_PTR NTAPI ChpeStubRtlGetUILanguageInfo(ULONG a0, PVOID a1, ULONG a2, PVOID
     return 0;
 }
 
-/* Native definition: sdk/lib/rtl/trace.c */
-#ifdef RtlGetUnloadEventTraceEx
-#undef RtlGetUnloadEventTraceEx
-#endif
-VOID NTAPI RtlGetUnloadEventTraceEx(PVOID a0, PVOID a1, PVOID a2);
-VOID NTAPI ChpeAutoRtlGetUnloadEventTraceEx(PVOID a0, PVOID a1, PVOID a2)
+VOID NTAPI ChpeAutoRtlGetUnloadEventTraceEx(PULONG * a0, PULONG * a1, PVOID * a2)
 {
     RtlGetUnloadEventTraceEx(a0, a1, a2);
 }
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlGetUnloadEventTraceEx), __typeof__(&RtlGetUnloadEventTraceEx)), "RtlGetUnloadEventTraceEx bridge signature mismatch");
 
 BOOLEAN NTAPI ChpeAutoRtlGetUserInfoHeap(PVOID a0, ULONG a1, PVOID a2, PVOID * a3, PULONG a4)
 {
@@ -5542,7 +5534,7 @@ PVOID NTAPI ChpeAutoRtlInsertElementGenericTableFullAvl(PRTL_AVL_TABLE a0, PVOID
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlInsertElementGenericTableFullAvl), __typeof__(&RtlInsertElementGenericTableFullAvl)), "RtlInsertElementGenericTableFullAvl bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/unicode.c */
+/* Native definition: sdk/lib/rtl/numbertext.c */
 #ifdef RtlInt64ToUnicodeString
 #undef RtlInt64ToUnicodeString
 #endif
@@ -5564,7 +5556,7 @@ NTSTATUS NTAPI ChpeAutoRtlIntegerToUnicodeString(ULONG a0, ULONG a1, PUNICODE_ST
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlIntegerToUnicodeString), __typeof__(&RtlIntegerToUnicodeString)), "RtlIntegerToUnicodeString bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/cmresource.c */
+/* Native definition: sdk/lib/rtl/resourcelength.c */
 #ifdef RtlIoDecodeMemIoResource
 #undef RtlIoDecodeMemIoResource
 #endif
@@ -5574,7 +5566,7 @@ ULONGLONG NTAPI ChpeAutoRtlIoDecodeMemIoResource(PVOID a0, PVOID a1, PVOID a2, P
     return RtlIoDecodeMemIoResource(a0, a1, a2, a3);
 }
 
-/* Native definition: sdk/lib/rtl/cmresource.c */
+/* Native definition: sdk/lib/rtl/resourcelength.c */
 #ifdef RtlIoEncodeMemIoResource
 #undef RtlIoEncodeMemIoResource
 #endif
@@ -6000,7 +5992,7 @@ NTSTATUS NTAPI ChpeAutoRtlMapSecurityErrorToNtStatus(ULONG a0)
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlMapSecurityErrorToNtStatus), __typeof__(&RtlMapSecurityErrorToNtStatus)), "RtlMapSecurityErrorToNtStatus bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/unicode.c */
+/* Native definition: sdk/lib/rtl/stringbuffer.c */
 #ifdef RtlMultiAppendUnicodeStringBuffer
 #undef RtlMultiAppendUnicodeStringBuffer
 #endif
@@ -6808,7 +6800,7 @@ NTSTATUS NTAPI ChpeAutoRtlSetTimeZoneInformation(PRTL_TIME_ZONE_INFORMATION a0)
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlSetTimeZoneInformation), __typeof__(&RtlSetTimeZoneInformation)), "RtlSetTimeZoneInformation bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/timerqueue.c */
+/* Native definition: sdk/lib/rtl/threadpool.c */
 #ifdef RtlSetTimer
 #undef RtlSetTimer
 #endif
@@ -6975,85 +6967,53 @@ void NTAPI ChpeAutoRtlTimeToTimeFields(PLARGE_INTEGER a0, PTIME_FIELDS a1)
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlTimeToTimeFields), __typeof__(&RtlTimeToTimeFields)), "RtlTimeToTimeFields bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/trace.c */
-#ifdef RtlTraceDatabaseAdd
-#undef RtlTraceDatabaseAdd
-#endif
-BOOLEAN NTAPI RtlTraceDatabaseAdd(PVOID a0, ULONG a1, PVOID a2, PVOID a3);
-BOOLEAN NTAPI ChpeAutoRtlTraceDatabaseAdd(PVOID a0, ULONG a1, PVOID a2, PVOID a3)
+BOOLEAN NTAPI ChpeAutoRtlTraceDatabaseAdd(PRTL_TRACE_DATABASE a0, ULONG a1, PVOID * a2, PRTL_TRACE_BLOCK * a3)
 {
     return RtlTraceDatabaseAdd(a0, a1, a2, a3);
 }
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlTraceDatabaseAdd), __typeof__(&RtlTraceDatabaseAdd)), "RtlTraceDatabaseAdd bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/trace.c */
-#ifdef RtlTraceDatabaseCreate
-#undef RtlTraceDatabaseCreate
-#endif
-PVOID NTAPI RtlTraceDatabaseCreate(ULONG a0, SIZE_T a1, ULONG a2, ULONG a3, PVOID a4);
-PVOID NTAPI ChpeAutoRtlTraceDatabaseCreate(ULONG a0, SIZE_T a1, ULONG a2, ULONG a3, PVOID a4)
+PRTL_TRACE_DATABASE NTAPI ChpeAutoRtlTraceDatabaseCreate(ULONG a0, SIZE_T a1, ULONG a2, ULONG a3, RTL_TRACE_HASH_FUNCTION a4)
 {
     return RtlTraceDatabaseCreate(a0, a1, a2, a3, a4);
 }
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlTraceDatabaseCreate), __typeof__(&RtlTraceDatabaseCreate)), "RtlTraceDatabaseCreate bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/trace.c */
-#ifdef RtlTraceDatabaseDestroy
-#undef RtlTraceDatabaseDestroy
-#endif
-BOOLEAN NTAPI RtlTraceDatabaseDestroy(PVOID a0);
-BOOLEAN NTAPI ChpeAutoRtlTraceDatabaseDestroy(PVOID a0)
+BOOLEAN NTAPI ChpeAutoRtlTraceDatabaseDestroy(PRTL_TRACE_DATABASE a0)
 {
     return RtlTraceDatabaseDestroy(a0);
 }
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlTraceDatabaseDestroy), __typeof__(&RtlTraceDatabaseDestroy)), "RtlTraceDatabaseDestroy bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/trace.c */
-#ifdef RtlTraceDatabaseEnumerate
-#undef RtlTraceDatabaseEnumerate
-#endif
-BOOLEAN NTAPI RtlTraceDatabaseEnumerate(PVOID a0, PVOID a1, PVOID a2);
-BOOLEAN NTAPI ChpeAutoRtlTraceDatabaseEnumerate(PVOID a0, PVOID a1, PVOID a2)
+BOOLEAN NTAPI ChpeAutoRtlTraceDatabaseEnumerate(PRTL_TRACE_DATABASE a0, PRTL_TRACE_ENUMERATE a1, PRTL_TRACE_BLOCK * a2)
 {
     return RtlTraceDatabaseEnumerate(a0, a1, a2);
 }
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlTraceDatabaseEnumerate), __typeof__(&RtlTraceDatabaseEnumerate)), "RtlTraceDatabaseEnumerate bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/trace.c */
-#ifdef RtlTraceDatabaseFind
-#undef RtlTraceDatabaseFind
-#endif
-BOOLEAN NTAPI RtlTraceDatabaseFind(PVOID a0, ULONG a1, PVOID a2, PVOID a3);
-BOOLEAN NTAPI ChpeAutoRtlTraceDatabaseFind(PVOID a0, ULONG a1, PVOID a2, PVOID a3)
+BOOLEAN NTAPI ChpeAutoRtlTraceDatabaseFind(PRTL_TRACE_DATABASE a0, ULONG a1, PVOID * a2, PRTL_TRACE_BLOCK * a3)
 {
     return RtlTraceDatabaseFind(a0, a1, a2, a3);
 }
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlTraceDatabaseFind), __typeof__(&RtlTraceDatabaseFind)), "RtlTraceDatabaseFind bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/trace.c */
-#ifdef RtlTraceDatabaseLock
-#undef RtlTraceDatabaseLock
-#endif
-BOOLEAN NTAPI RtlTraceDatabaseLock(PVOID a0);
-BOOLEAN NTAPI ChpeAutoRtlTraceDatabaseLock(PVOID a0)
+VOID NTAPI ChpeAutoRtlTraceDatabaseLock(PRTL_TRACE_DATABASE a0)
 {
-    return RtlTraceDatabaseLock(a0);
+    RtlTraceDatabaseLock(a0);
 }
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlTraceDatabaseLock), __typeof__(&RtlTraceDatabaseLock)), "RtlTraceDatabaseLock bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/trace.c */
-#ifdef RtlTraceDatabaseUnlock
-#undef RtlTraceDatabaseUnlock
-#endif
-BOOLEAN NTAPI RtlTraceDatabaseUnlock(PVOID a0);
-BOOLEAN NTAPI ChpeAutoRtlTraceDatabaseUnlock(PVOID a0)
+VOID NTAPI ChpeAutoRtlTraceDatabaseUnlock(PRTL_TRACE_DATABASE a0)
 {
-    return RtlTraceDatabaseUnlock(a0);
+    RtlTraceDatabaseUnlock(a0);
 }
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlTraceDatabaseUnlock), __typeof__(&RtlTraceDatabaseUnlock)), "RtlTraceDatabaseUnlock bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/trace.c */
-#ifdef RtlTraceDatabaseValidate
-#undef RtlTraceDatabaseValidate
-#endif
-BOOLEAN NTAPI RtlTraceDatabaseValidate(PVOID a0);
-BOOLEAN NTAPI ChpeAutoRtlTraceDatabaseValidate(PVOID a0)
+BOOLEAN NTAPI ChpeAutoRtlTraceDatabaseValidate(PRTL_TRACE_DATABASE a0)
 {
     return RtlTraceDatabaseValidate(a0);
 }
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlTraceDatabaseValidate), __typeof__(&RtlTraceDatabaseValidate)), "RtlTraceDatabaseValidate bridge signature mismatch");
 
 LOGICAL NTAPI ChpeAutoRtlTryAcquirePebLock(VOID)
 {
@@ -7215,7 +7175,7 @@ NTSTATUS NTAPI ChpeAutoRtlUpcaseUnicodeString(PUNICODE_STRING a0, PCUNICODE_STRI
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlUpcaseUnicodeString), __typeof__(&RtlUpcaseUnicodeString)), "RtlUpcaseUnicodeString bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/unicode.c */
+/* Native definition: sdk/lib/rtl/codepages.c */
 #ifdef RtlUpcaseUnicodeStringToAnsiString
 #undef RtlUpcaseUnicodeStringToAnsiString
 #endif
@@ -7593,7 +7553,7 @@ ULONG_PTR NTAPI ChpeStubRtlpMuiRegLoadRegistryInfo(ULONG a0, ULONG a1)
     return 0;
 }
 
-/* Native definition: sdk/lib/rtl/critical.c */
+/* Native definition: sdk/lib/rtl/criticalsection.c */
 #ifdef RtlpNotOwnerCriticalSection
 #undef RtlpNotOwnerCriticalSection
 #endif
