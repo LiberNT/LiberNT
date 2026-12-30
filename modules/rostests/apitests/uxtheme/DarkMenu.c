@@ -40,6 +40,40 @@ static const struct
     { MENU_POPUPCHECK, MC_CHECKMARKNORMAL, 2, "check mark" },
 };
 
+static void Paint(HTHEME Theme, HDC Dc, const DWORD *Bits, DWORD *Copy, int Item, BOOL CheckBackground, int Check)
+{
+    RECT Rect = {0, 0, SURFACE, SURFACE};
+
+    DrawThemeBackground(Theme, Dc, MENU_POPUPBACKGROUND, 0, &Rect, NULL);
+    DrawThemeBackground(Theme, Dc, MENU_POPUPGUTTER, 0, &Rect, NULL);
+    DrawThemeBackground(Theme, Dc, MENU_POPUPITEM, Item, &Rect, NULL);
+    if (CheckBackground)
+        DrawThemeBackground(Theme, Dc, MENU_POPUPCHECKBACKGROUND, MCB_NORMAL, &Rect, NULL);
+    if (Check)
+        DrawThemeBackground(Theme, Dc, MENU_POPUPCHECK, Check, &Rect, NULL);
+    GdiFlush();
+    memcpy(Copy, Bits, SURFACE * SURFACE * sizeof(*Copy));
+}
+
+static void CheckStates(HTHEME Theme, HDC Dc, const DWORD *Bits, const char *Name)
+{
+    static DWORD Normal[SURFACE * SURFACE], Hot[SURFACE * SURFACE], Checked[SURFACE * SURFACE], Mark[SURFACE * SURFACE];
+    int State;
+
+    Paint(Theme, Dc, Bits, Normal, MPI_NORMAL, FALSE, 0);
+    Paint(Theme, Dc, Bits, Hot, MPI_HOT, FALSE, 0);
+    ok(memcmp(Normal, Hot, sizeof(Normal)) != 0, "%s: a hot item looks like a normal one\n", Name);
+    Paint(Theme, Dc, Bits, Checked, MPI_NORMAL, TRUE, 0);
+    ok(memcmp(Normal, Checked, sizeof(Normal)) != 0, "%s: the check background draws nothing\n", Name);
+    for (State = MC_CHECKMARKNORMAL; State <= MC_BULLETDISABLED; State++)
+    {
+        Paint(Theme, Dc, Bits, Mark, MPI_NORMAL, TRUE, State);
+        ok(memcmp(Checked, Mark, sizeof(Mark)) != 0, "%s: check state %d draws no mark\n", Name, State);
+        Paint(Theme, Dc, Bits, Mark, MPI_HOT, TRUE, State);
+        ok(memcmp(Hot, Mark, sizeof(Mark)) != 0, "%s: check state %d is lost on a hot item\n", Name, State);
+    }
+}
+
 static void CheckMenu(HWND Window, BOOL Dark, const char *Name)
 {
     BITMAPINFO Info = {{sizeof(BITMAPINFOHEADER), SURFACE, -SURFACE, 1, 32, BI_RGB}};
@@ -87,6 +121,8 @@ static void CheckMenu(HWND Window, BOOL Dark, const char *Name)
             ok((Luma(Background) < 128) == Dark, "%s: %s background %06lx for a %s menu\n", Name, Layers[i].Name,
                Background, Dark ? "dark" : "light");
         }
+        if (Dark)
+            CheckStates(Theme, Dc, Bits, Name);
         SelectObject(Dc, OldBitmap);
     }
     if (Bitmap)

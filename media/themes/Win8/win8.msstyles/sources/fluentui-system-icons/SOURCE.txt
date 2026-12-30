@@ -12,9 +12,17 @@ Files used:
 - assets/Arrow Right/SVG/ic_fluent_arrow_right_20_regular.svg
 - assets/Arrow Right/SVG/ic_fluent_arrow_right_24_regular.svg
 - assets/Arrow Right/SVG/ic_fluent_arrow_right_28_regular.svg
+- assets/Checkmark/SVG/ic_fluent_checkmark_16_regular.svg
+- assets/Checkmark/SVG/ic_fluent_checkmark_20_regular.svg
+- assets/Checkmark/SVG/ic_fluent_checkmark_24_regular.svg
+- assets/Circle Small/SVG/ic_fluent_circle_small_20_filled.svg
+- assets/Circle Small/SVG/ic_fluent_circle_small_24_filled.svg
 
 The Win8 theme bitmap strips preserve these paths and apply only the theme's
 per-state colors. The minimize path is translated three pixels downward inside
 its 16-pixel caption glyph cell to match caption-button baseline placement.
 The command link glyph strips (sources/commandlink.py) rasterize the arrow
 paths unchanged at their native sizes and apply only the per-state colors.
+The menu check mark strips (sources/menucheck.py) rasterize the paths unchanged
+and apply only the per-state colors; the 16-pixel bullet keeps the middle of its
+20-pixel icon.
