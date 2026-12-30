@@ -1745,6 +1745,10 @@ UINT MSI_OpenPackageW(LPCWSTR szPackage, DWORD dwOptions, MSIPACKAGE **pPackage)
     free(info_template);
     MSI_ProcessMessage(package, INSTALLMESSAGE_INFO|MB_ICONHAND, info_row);
 
+#ifdef __LIBERNT__
+    MSI_RecordSetInteger(data_row, 2, msi_get_property_int(package->db, L"ProductLanguage",
+                                                           package->num_langids ? package->langids[0] : 0));
+#endif
     MSI_ProcessMessage(package, INSTALLMESSAGE_COMMONDATA, data_row);
 
     productname = msi_dup_property(package->db, INSTALLPROPERTY_PRODUCTNAMEW);
@@ -2088,6 +2092,37 @@ static LPCWSTR get_internal_error_message(int error)
     return NULL;
 }
 
+#ifdef __LIBERNT__
+LANGID msi_get_product_language( MSIDATABASE *db )
+{
+    return msi_get_property_int( db, L"ProductLanguage", 0 );
+}
+
+/* Returned string must be freed */
+WCHAR *msi_dup_string( UINT id, LANGID language )
+{
+    const WCHAR *text = NULL;
+    HRSRC resource;
+    WCHAR *ret;
+    UINT i;
+    int len = 0;
+
+    if (language &&
+        (resource = FindResourceExW( msi_hInstance, (const WCHAR *)RT_STRING, MAKEINTRESOURCEW((id >> 4) + 1),
+                                     language )) &&
+        (text = LockResource( LoadResource( msi_hInstance, resource ) )))
+    {
+        for (i = id & 15; i; i--) text += *text + 1;
+        len = *text++;
+    }
+    if (!len) len = LoadStringW( msi_hInstance, id, (WCHAR *)&text, 0 );
+    if (!len || !(ret = malloc( (len + 1) * sizeof(WCHAR) ))) return NULL;
+    memcpy( ret, text, len * sizeof(WCHAR) );
+    ret[len] = 0;
+    return ret;
+}
+#endif
+
 /* Returned string must be freed */
 LPWSTR msi_get_error_message(MSIDATABASE *db, int error)
 {
@@ -2099,6 +2134,12 @@ LPWSTR msi_get_error_message(MSIDATABASE *db, int error)
         ret = msi_dup_record_field(record, 1);
         msiobj_release(&record->hdr);
     }
+#ifdef __LIBERNT__
+    else if (error < 2000)
+    {
+        ret = msi_dup_string( IDS_ERROR_BASE + error, msi_get_product_language( db ) );
+    }
+#else
     else if (error < 2000)
     {
         int len = LoadStringW(msi_hInstance, IDS_ERROR_BASE + error, (LPWSTR) &ret, 0);
@@ -2110,6 +2151,7 @@ LPWSTR msi_get_error_message(MSIDATABASE *db, int error)
         else
             ret = NULL;
     }
+#endif
 
     return ret;
 }

@@ -1102,6 +1102,10 @@ extern WCHAR *msi_dup_property( MSIDATABASE *db, const WCHAR *prop ) __WINE_DEAL
 extern UINT msi_set_property( MSIDATABASE *, const WCHAR *, const WCHAR *, int );
 extern UINT msi_get_property( MSIDATABASE *, LPCWSTR, LPWSTR, LPDWORD );
 extern int msi_get_property_int( MSIDATABASE *package, LPCWSTR prop, int def );
+#ifdef __LIBERNT__
+extern LANGID msi_get_product_language( MSIDATABASE * );
+extern WCHAR *msi_dup_string( UINT, LANGID ) __WINE_DEALLOC(free) __WINE_MALLOC;
+#endif
 extern WCHAR *msi_resolve_source_folder(MSIPACKAGE *package, const WCHAR *name,
                                         MSIFOLDER **folder) __WINE_DEALLOC(free) __WINE_MALLOC;
 extern void msi_resolve_target_folder(MSIPACKAGE *package, const WCHAR *name, BOOL load_prop);

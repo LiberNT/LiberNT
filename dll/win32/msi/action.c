@@ -5760,6 +5760,10 @@ static UINT ACTION_ExecuteAction(MSIPACKAGE *package)
         msiobj_release(&uirow_info->hdr);
     }
 
+#ifdef __LIBERNT__
+    MSI_RecordSetInteger(uirow, 2, msi_get_property_int(package->db, L"ProductLanguage",
+                                                        package->num_langids ? package->langids[0] : 0));
+#endif
     MSI_ProcessMessage(package, INSTALLMESSAGE_COMMONDATA, uirow);
 
     productname = msi_dup_property(package->db, INSTALLPROPERTY_PRODUCTNAMEW);
@@ -8160,6 +8164,18 @@ static UINT ACTION_HandleStandardAction(MSIPACKAGE *package, LPCWSTR action)
     {
         if (!wcscmp( StandardActions[i].action, action ))
         {
+#ifdef __LIBERNT__
+            LANGID language = msi_get_product_language( package->db );
+            WCHAR *description = NULL, *template = NULL;
+
+            if (StandardActions[i].description)
+                description = msi_dup_string( StandardActions[i].description, language );
+            if (StandardActions[i].template)
+                template = msi_dup_string( StandardActions[i].template, language );
+            ui_actionstart( package, action, description ? description : L"", template ? template : L"" );
+            free( description );
+            free( template );
+#else
             WCHAR description[100] = {0}, template[100] = {0};
 
             if (StandardActions[i].description != 0)
@@ -8168,6 +8184,7 @@ static UINT ACTION_HandleStandardAction(MSIPACKAGE *package, LPCWSTR action)
                 LoadStringW(msi_hInstance, StandardActions[i].template, (LPWSTR)&template, 100);
 
             ui_actionstart(package, action, description, template);
+#endif
             if (StandardActions[i].handler)
             {
                 ui_actioninfo( package, action, TRUE, 0 );
