@@ -1,0 +1,10 @@
+# PROJECT:     LiberNT host-native tests
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Directory client tests
+# COPYRIGHT:   Copyright 2026 LiberNT
+
+host_c_test(NAME wldap32.port_number SOURCE t_port_number.c
+            INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/wldap32 ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/ldap/include
+                     ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/wine
+            DEFINES __WINESRC__ WINE_NO_TRACE_MSGS WINE_NO_DEBUG_MSGS WINVER=0xA00 _WIN32_WINNT=0xA00 _WINSOCK2API_ _WINSOCKAPI_
+            OPTIONS -fsanitize=address -fno-omit-frame-pointer LIBS -fsanitize=address)

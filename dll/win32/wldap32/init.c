@@ -125,7 +125,11 @@ static char *join_hostnames( const char *scheme, char **hostnames, ULONG portnum
     static const char sep[] = " ";
     char port[7];
 
+#ifdef __LIBERNT__
+    sprintf( port, ":%u", (USHORT)portnumber );
+#else
     sprintf( port, ":%lu", portnumber );
+#endif
 
     for (v = hostnames; *v; v++)
     {
@@ -348,7 +352,7 @@ LDAP * CDECL ldap_initW( const PWCHAR hostname, ULONG portnumber )
         if (!(hostnameW = wcsdup( hostname ))) return NULL;
         if (!(hostnameU = strWtoU( hostnameW ))) goto exit;
 #ifdef __LIBERNT__
-        if (!(url = urlify_hostnames( portnumber == LDAPS_PORT ? "ldaps://" : "ldap://", hostnameU, portnumber )))
+        if (!(url = urlify_hostnames( (USHORT)portnumber == LDAPS_PORT ? "ldaps://" : "ldap://", hostnameU, portnumber )))
             goto exit;
 #else
         if (!(url = urlify_hostnames( "ldap://", hostnameU, portnumber ))) goto exit;
@@ -399,7 +403,7 @@ LDAP * CDECL ldap_openW( WCHAR *hostname, ULONG portnumber )
         if (!(hostnameW = wcsdup( hostname ))) return NULL;
         if (!(hostnameU = strWtoU( hostnameW ))) goto exit;
 #ifdef __LIBERNT__
-        if (!(url = urlify_hostnames( portnumber == LDAPS_PORT ? "ldaps://" : "ldap://", hostnameU, portnumber )))
+        if (!(url = urlify_hostnames( (USHORT)portnumber == LDAPS_PORT ? "ldaps://" : "ldap://", hostnameU, portnumber )))
             goto exit;
 #else
         if (!(url = urlify_hostnames( "ldap://", hostnameU, portnumber ))) goto exit;
@@ -451,7 +455,7 @@ LDAP * CDECL ldap_sslinitW( WCHAR *hostname, ULONG portnumber, int secure )
         if (!(hostnameU = strWtoU( hostnameW ))) goto exit;
 
 #ifdef __LIBERNT__
-        if (secure || portnumber == LDAPS_PORT)
+        if (secure || (USHORT)portnumber == LDAPS_PORT)
 #else
         if (secure)
 #endif
