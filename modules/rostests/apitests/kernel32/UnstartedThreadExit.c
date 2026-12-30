@@ -9,6 +9,7 @@
 #include <ndk/obfuncs.h>
 
 #define OTHERS 32
+#define STUCK_TIMEOUT 120000
 
 static DWORD WINAPI
 Idle(PVOID Parameter)
@@ -38,8 +39,19 @@ Child(_In_ ULONG Unstarted, _In_ BOOL End, _In_ PCSTR Ready)
         if (End && (!TerminateThread(Thread, 0) || WaitForSingleObject(Thread, INFINITE) != WAIT_OBJECT_0))
             ExitProcess(2);
     }
-    SetEvent((HANDLE)(ULONG_PTR)strtoul(Ready, NULL, 16));
+    if (!SetEvent((HANDLE)(ULONG_PTR)strtoul(Ready, NULL, 16))) ExitProcess(3);
     Sleep(INFINITE);
+}
+
+static BOOL
+Kill(_In_ HANDLE Process)
+{
+    DWORD Result;
+
+    ok(TerminateProcess(Process, 7), "Error %lu\n", GetLastError());
+    Result = WaitForSingleObject(Process, STUCK_TIMEOUT);
+    ok(Result == WAIT_OBJECT_0, "Result %lu, error %lu\n", Result, GetLastError());
+    return Result == WAIT_OBJECT_0;
 }
 
 /* a program that waits, with this many threads that never ran */
@@ -51,10 +63,11 @@ Start(_In_ PCSTR Self, _In_ ULONG Unstarted, _In_ BOOL End)
     PROCESS_INFORMATION Process;
     CHAR CommandLine[MAX_PATH + 64];
     HANDLE Wait[2];
-    DWORD Result;
+    DWORD Result, Error, ExitCode = 0;
 
     Wait[0] = CreateEventW(&Inherit, TRUE, FALSE, NULL);
     ok(Wait[0] != NULL, "Error %lu\n", GetLastError());
+    if (!Wait[0]) return NULL;
     StringCchPrintfA(CommandLine, _countof(CommandLine), "\"%s\" UnstartedThreadExit child %lu %d %lx", Self, Unstarted, End,
                      HandleToUlong(Wait[0]));
     if (!CreateProcessA(NULL, CommandLine, NULL, NULL, TRUE, 0, NULL, NULL, &Startup, &Process))
@@ -63,38 +76,58 @@ Start(_In_ PCSTR Self, _In_ ULONG Unstarted, _In_ BOOL End)
         CloseHandle(Wait[0]);
         return NULL;
     }
-    Wait[1] = Process.hProcess;
-    Result = WaitForMultipleObjects(2, Wait, FALSE, INFINITE);
-    ok(Result == WAIT_OBJECT_0, "Result %lu\n", Result);
     CloseHandle(Process.hThread);
+    Wait[1] = Process.hProcess;
+    Result = WaitForMultipleObjects(2, Wait, FALSE, STUCK_TIMEOUT);
+    Error = GetLastError();
     CloseHandle(Wait[0]);
-    return Process.hProcess;
+    if (Result == WAIT_OBJECT_0) return Process.hProcess;
+
+    if (Result == WAIT_OBJECT_0 + 1)
+    {
+        GetExitCodeProcess(Process.hProcess, &ExitCode);
+        ok(FALSE, "The program ended with %lu before it was ready\n", ExitCode);
+    }
+    else
+    {
+        ok(FALSE, "The program is not ready, result %lu, error %lu\n", Result, Error);
+        Kill(Process.hProcess);
+    }
+    CloseHandle(Process.hProcess);
+    return NULL;
 }
 
-static VOID
-Kill(_In_ HANDLE Process)
+/* a program without such threads, which everyone has to let go of */
+static BOOL
+Control(_In_ PCSTR Self)
 {
-    ok(TerminateProcess(Process, 7), "Error %lu\n", GetLastError());
-    ok(WaitForSingleObject(Process, INFINITE) == WAIT_OBJECT_0, "Error %lu\n", GetLastError());
+    HANDLE Process = Start(Self, 0, FALSE);
+    ULONG Count = 0;
+    DWORD Begin;
+
+    if (!Process) return FALSE;
+    if (Kill(Process))
+    {
+        Begin = GetTickCount();
+        while ((Count = Handles(Process)) > 1 && GetTickCount() - Begin < STUCK_TIMEOUT)
+            SwitchToThread();
+        ok(Count == 1, "%lu handles to the ended control program\n", Count);
+    }
+    CloseHandle(Process);
+    return Count == 1;
 }
 
 /* the subsystem hears of an end some time later, so other programs that end after this one give the order of events */
-static ULONG
-HandlesAfterOthers(_In_ PCSTR Self, _In_ HANDLE Process)
+static BOOL
+HandlesAfterOthers(_In_ PCSTR Self, _In_ HANDLE Process, _Out_ PULONG Count)
 {
-    HANDLE Other;
     ULONG i;
 
-    for (i = 0; i < OTHERS && Handles(Process) != 1; i++)
+    for (i = 0; (*Count = Handles(Process)) > 1 && i < OTHERS; i++)
     {
-        Other = Start(Self, 0, FALSE);
-        if (!Other) break;
-        Kill(Other);
-        while (Handles(Other) > 1)
-            SwitchToThread();
-        CloseHandle(Other);
+        if (!Control(Self)) return FALSE;
     }
-    return Handles(Process);
+    return TRUE;
 }
 
 START_TEST(UnstartedThreadExit)
@@ -104,6 +137,7 @@ START_TEST(UnstartedThreadExit)
     HANDLE Living, Process;
     char **Arguments;
     ULONG i, Count;
+    BOOL Valid = TRUE;
 
     if (winetest_get_mainargs(&Arguments) >= 6 && !strcmp(Arguments[2], "child"))
     {
@@ -117,18 +151,18 @@ START_TEST(UnstartedThreadExit)
     for (i = 0; i < _countof(Tests); i++)
     {
         Process = Start(Self, Tests[i].Unstarted, Tests[i].End);
-        if (!Process) continue;
+        Valid = Process != NULL;
+        if (!Valid) break;
         ok(Handles(Process) > 1, "%lu: nobody else knows the living process\n", i);
-        Kill(Process);
-        Count = HandlesAfterOthers(Self, Process);
-        ok(Count == 1, "%lu: %lu handles to the ended process\n", i, Count);
+        Valid = Kill(Process) && HandlesAfterOthers(Self, Process, &Count);
+        if (Valid) ok(Count == 1, "%lu: %lu handles to the ended process\n", i, Count);
         CloseHandle(Process);
+        if (!Valid) break;
     }
 
     ok(WaitForSingleObject(Living, 0) == WAIT_TIMEOUT, "The other process ended\n");
     ok(Handles(Living) > 1, "Nobody else knows the other process any more\n");
-    Kill(Living);
-    Count = HandlesAfterOthers(Self, Living);
-    ok(Count == 1, "%lu handles to the other process\n", Count);
+    if (Kill(Living) && Valid && HandlesAfterOthers(Self, Living, &Count))
+        ok(Count == 1, "%lu handles to the other process\n", Count);
     CloseHandle(Living);
 }
