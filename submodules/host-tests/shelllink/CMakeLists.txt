@@ -8,7 +8,7 @@ COPYRIGHT:   Copyright 2026 LiberNT
 enable_language(CXX)
 
 # The socket headers collide with those of the host, and no link needs them
-foreach(Case long_strings format target resolve commands properties save)
+foreach(Case long_strings format target resolve commands properties save property_page)
     host_c_test(NAME shelllink.${Case} SOURCE t_${Case}.cpp
         SOURCES guids.c ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/shlwapi/clist.c
                 ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/uuid/undoc.c
