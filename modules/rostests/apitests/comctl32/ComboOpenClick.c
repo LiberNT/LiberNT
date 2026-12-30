@@ -158,10 +158,15 @@ START_TEST(ComboOpenClick)
     }
     else
     {
-        ok(ActivateActCtx(ActCtx, &Cookie), "ActivateActCtx failed: %lu\n", GetLastError());
-        for (i = 0; i < ARRAYSIZE(Cases); i++)
-            TestOpen(Parent, "v5", TRUE, &Cases[i]);
-        DeactivateActCtx(0, Cookie);
+        BOOL Activated = ActivateActCtx(ActCtx, &Cookie);
+
+        ok(Activated, "ActivateActCtx failed: %lu\n", GetLastError());
+        if (Activated)
+        {
+            for (i = 0; i < ARRAYSIZE(Cases); i++)
+                TestOpen(Parent, "v5", TRUE, &Cases[i]);
+            DeactivateActCtx(0, Cookie);
+        }
         ReleaseActCtx(ActCtx);
     }
     DestroyWindow(Parent);

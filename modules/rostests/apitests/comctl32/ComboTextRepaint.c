@@ -216,9 +216,14 @@ TestCombos(VOID)
     }
     else
     {
-        ok(ActivateActCtx(ActCtx, &Cookie), "ActivateActCtx failed: %lu\n", GetLastError());
-        TestCombo(Parent, "v5", FALSE);
-        DeactivateActCtx(0, Cookie);
+        BOOL Activated = ActivateActCtx(ActCtx, &Cookie);
+
+        ok(Activated, "ActivateActCtx failed: %lu\n", GetLastError());
+        if (Activated)
+        {
+            TestCombo(Parent, "v5", FALSE);
+            DeactivateActCtx(0, Cookie);
+        }
         ReleaseActCtx(ActCtx);
     }
     DestroyWindow(Parent);
