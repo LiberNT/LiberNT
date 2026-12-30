@@ -4886,7 +4886,7 @@ BOOLEAN NTAPI ChpeAutoRtlFlushSecureMemoryCache(PVOID a0, SIZE_T a1)
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlFlushSecureMemoryCache), __typeof__(&RtlFlushSecureMemoryCache)), "RtlFlushSecureMemoryCache bridge signature mismatch");
 
-/* Native definition: sdk/lib/rtl/message.c */
+/* Native definition: sdk/lib/rtl/formatmessage.c */
 #ifdef RtlFormatMessage
 #undef RtlFormatMessage
 #endif
@@ -4896,12 +4896,12 @@ NTSTATUS NTAPI ChpeAutoRtlFormatMessage(PVOID a0, ULONG a1, BOOLEAN a2, BOOLEAN 
     return RtlFormatMessage(a0, a1, a2, a3, a4, a5, a6, a7, a8);
 }
 
-/* Native definition: sdk/lib/rtl/message.c */
+/* Native definition: sdk/lib/rtl/formatmessage.c */
 #ifdef RtlFormatMessageEx
 #undef RtlFormatMessageEx
 #endif
-NTSTATUS NTAPI RtlFormatMessageEx(PVOID a0, ULONG a1, BOOLEAN a2, BOOLEAN a3, BOOLEAN a4, PVOID a5, PVOID a6, ULONG a7, PVOID a8, ULONG a9);
-NTSTATUS NTAPI ChpeAutoRtlFormatMessageEx(PVOID a0, ULONG a1, BOOLEAN a2, BOOLEAN a3, BOOLEAN a4, PVOID a5, PVOID a6, ULONG a7, PVOID a8, ULONG a9)
+NTSTATUS NTAPI RtlFormatMessageEx(PVOID a0, ULONG a1, BOOLEAN a2, BOOLEAN a3, BOOLEAN a4, PVOID a5, PVOID a6, ULONG a7, PVOID a8, PVOID a9);
+NTSTATUS NTAPI ChpeAutoRtlFormatMessageEx(PVOID a0, ULONG a1, BOOLEAN a2, BOOLEAN a3, BOOLEAN a4, PVOID a5, PVOID a6, ULONG a7, PVOID a8, PVOID a9)
 {
     return RtlFormatMessageEx(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9);
 }

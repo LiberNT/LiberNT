@@ -967,7 +967,7 @@
 @ stdcall RtlFlushSecureMemoryCache(ptr ptr)
 @ stdcall RtlFormatCurrentUserKeyPath(ptr)
 @ stdcall RtlFormatMessage(ptr long long long long ptr ptr long ptr)
-@ stdcall RtlFormatMessageEx(ptr long long long long ptr ptr long ptr long)
+@ stdcall RtlFormatMessageEx(ptr long long long long ptr ptr long ptr ptr)
 @ stdcall RtlFreeActivationContextStack(ptr)
 @ stdcall RtlFreeAnsiString(long)
 @ stdcall RtlFreeHandle(ptr ptr)

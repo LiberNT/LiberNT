@@ -70,7 +70,9 @@ list(APPEND SOURCE
     error.c
     raiseexception.c
     unhandledfilter.c
+    findmessage.c
     fls.c
+    formatmessage.c
     orderedtable.c
     hashtable.c
     handles.c
@@ -88,7 +90,6 @@ list(APPEND SOURCE
     memory.c
     mappedcopy.c
     memorystream.c
-    message.c
     netaddr.c
     nls.c
     path.c

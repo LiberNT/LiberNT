@@ -1041,7 +1041,7 @@
 898 stdcall RtlFirstFreeAce(ptr ptr) ChpeAutoRtlFirstFreeAce
 903 stdcall RtlFlushSecureMemoryCache(ptr ptr) ChpeAutoRtlFlushSecureMemoryCache
 905 stdcall RtlFormatMessage(ptr long long long long ptr ptr long ptr) ChpeAutoRtlFormatMessage
-906 stdcall RtlFormatMessageEx(ptr long long long long ptr ptr long ptr long) ChpeAutoRtlFormatMessageEx
+906 stdcall RtlFormatMessageEx(ptr long long long long ptr ptr long ptr ptr) ChpeAutoRtlFormatMessageEx
 907 stdcall RtlFreeActivationContextStack(ptr) ChpeAutoRtlFreeActivationContextStack
 908 stdcall RtlFreeAnsiString(long) ChpeAutoRtlFreeAnsiString
 909 stdcall RtlFreeHandle(ptr ptr) ChpeAutoRtlFreeHandle
