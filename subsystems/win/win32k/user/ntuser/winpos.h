@@ -28,6 +28,7 @@ typedef struct _SMWP
 } SMWP, *PSMWP;
 
 BOOLEAN UserDestroySetWindowPos(PVOID Object);
+VOID UserFreeSetWindowPos(_In_ PVOID Object);
 
 FORCEINLINE BOOL IntPtInWindow(PWND pwnd, INT x, INT y)
 {
