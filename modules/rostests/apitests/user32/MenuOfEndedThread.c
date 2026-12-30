@@ -21,6 +21,8 @@ typedef struct
     HANDLE Shown;
 } OPENER;
 
+static HDESK Desktop;
+
 static const char *Names[] = { "popup", "popup with a submenu", "system menu" };
 
 static DWORD
@@ -48,6 +50,7 @@ OpenerThread(PVOID Parameter)
     HMENU Menu = Opener->Menu;
     HWND Window;
 
+    ok(SetThreadDesktop(Desktop), "SetThreadDesktop failed with %lu\n", GetLastError());
     Window = CreateWindowExW(0, L"MenuOfEndedThread", L"MenuOfEndedThread", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                              0, 0, 200, 200, NULL, NULL, GetModuleHandleW(NULL), NULL);
     SetWindowLongPtrW(Window, GWLP_USERDATA, (LONG_PTR)Opener->Shown);
@@ -101,6 +104,11 @@ START_TEST(MenuOfEndedThread)
 {
     WNDCLASSW Class = { 0 };
     UINT Round, Kind;
+
+    /* On a desktop of its own, no other program holds a window of the test while it sends a message */
+    Desktop = CreateDesktopW(L"MenuOfEndedThread", NULL, NULL, 0, GENERIC_ALL, NULL);
+    ok(Desktop != NULL, "CreateDesktop failed with %lu\n", GetLastError());
+    ok(SetThreadDesktop(Desktop), "SetThreadDesktop failed with %lu\n", GetLastError());
 
     Class.lpfnWndProc = OwnerProc;
     Class.hInstance = GetModuleHandleW(NULL);
