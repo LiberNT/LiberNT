@@ -2499,7 +2499,7 @@ todo_wine {
     free_bstrs();
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define check_domdoc_xml(a,b) _check_domdoc_xml(__LINE__,a,b)
 static void _check_domdoc_xml(unsigned line, IXMLDOMDocument *doc, const WCHAR *expected)
 {
@@ -5702,7 +5702,7 @@ START_TEST(saxreader)
         test_mxwriter_properties();
         test_mxwriter_flush();
         test_mxwriter_domdoc();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         test_mxwriter_domdoc_build();
 #endif
         test_mxwriter_encoding();

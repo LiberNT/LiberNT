@@ -734,10 +734,10 @@ BEGIN
     IDS_SHV_COLUMN_MODEL "الطراز"
 
     /* modern Computer folder view */
-    IDS_COMPUTER_DEVICES_AND_DRIVES "الأجهزة ومحركات الأقراص (%u)"
-    IDS_COMPUTER_SYSTEM_LOCATIONS "مواقع النظام (%u)"
+    IDS_COMPUTER_DEVICES_AND_DRIVES "الأجهزة ومحركات الأقراص"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "مواقع النظام"
     IDS_COMPUTER_FREE_SPACE "%s متوفرة من %s"
-    IDS_COMPUTER_FOLDERS "المجلدات (%u)"
+    IDS_COMPUTER_FOLDERS "المجلدات"
 
     /* special folders */
     IDS_DESKTOP "سطح المكتب"
@@ -772,6 +772,12 @@ BEGIN
     IDS_RENAME "إعادة تسمية" //FIXME: 2nd: This must be changed to &M for all en-US,en-gb,ja-JP,ko-KO,3xChinese (and yet undecided langs). In-sync with IDM_RENAME. This will free &R for P&roperties.
     IDS_PASTE "لصق" //FIXME: 4th: must be changed to &P for all en-US,en-gb,ja-JP,ko-KO,3xChinese (and yet undecided langs). In-sync with IDM_INSERT.
     IDS_EJECT "إخراج"
+    IDS_DISCIMAGEFILE "ملف صورة قرص"
+    IDS_MOUNT_VERB "تحميل"
+    IDS_MOUNT_ERROR_TITLE "تعذّر تحميل الملف"
+    IDS_MOUNT_ERROR_TEXT "عذرًا، حدثت مشكلة أثناء تحميل الملف."
+    IDS_VHDFILE "ملف صورة قرص صلب"
+    IDS_MOUNT_NO_VOLUME_TEXT "تم تحميل صورة القرص، لكن ليس لها وحدة تخزين بحرف محرك أقراص. استخدم إدارة الأقراص لتهيئة القرص أو لتعيين حرف محرك أقراص لوحدات التخزين فيه."
     IDS_DISCONNECT "قطع الاتصال"
     IDS_OPENFILELOCATION "فتح موقع ال&ملف"
     IDS_SENDTO_MENU "إر&سال إلى"
@@ -943,6 +949,7 @@ BEGIN
 
     IDS_OPEN_VERB "&فتح"
     IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
+    IDS_FOLDER_EMPTY "هذا المجلد فارغ."
     IDS_EXPLORE_VERB "ا&ستكشاف"
     IDS_RUNAS_VERB "تشغيل كـ..."
     IDS_EDIT_VERB "تحرير"
@@ -1057,4 +1064,17 @@ BEGIN
     IDS_FILE_EXPLORER "مستكشف الملفات"
     IDS_SEARCHBAND_COMMAND "بحث"
     IDS_FOLDERSHORTCUT_TYPE "اختصار مجلد"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_DESKMENU_LARGEICONS "La&rge icons"
+    IDS_DESKMENU_MEDIUMICONS "&Medium icons"
+    IDS_DESKMENU_SMALLICONS "Small ico&ns"
+    IDS_DESKMENU_AUTOARRANGE "&Auto arrange icons"
+    IDS_DESKMENU_ALIGNTOGRID "Al&ign icons to grid"
+    IDS_DESKMENU_SHOWICONS "Show &desktop icons"
+    IDS_DESKMENU_SORTBY "S&ort by"
+    IDS_DESKMENU_DISPLAY "&Display settings"
+    IDS_DESKMENU_PERSONALIZE "Pe&rsonalize"
 END

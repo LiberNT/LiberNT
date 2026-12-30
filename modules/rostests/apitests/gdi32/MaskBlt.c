@@ -333,6 +333,68 @@ void Test_MaskBlt_DefaultBitmap()
     DeleteDC(hdcMem);
 }
 
+void Test_MaskBlt_MaskOrigin()
+{
+    static const struct
+    {
+        LONG x, y, cx, cy;
+        BOOL Result;
+    } Tests[] =
+    {
+        { 0, 0, 32, 32, TRUE },
+        { 32, 32, 32, 32, TRUE },
+        { 33, 0, 32, 32, FALSE },
+        { 0, 33, 32, 32, FALSE },
+        { 64, 0, 32, 32, FALSE },
+        { -1, 0, 32, 32, FALSE },
+        { 0, -1, 32, 32, FALSE },
+        { -8, 0, 8, 8, FALSE },
+        { 0, -8, 8, 8, FALSE },
+        { -0x10000000, 0, 32, 32, FALSE },
+        { 0, -0x1000000, 32, 32, FALSE },
+        { MAXLONG - 15, 0, 32, 32, FALSE },
+        { 0, MAXLONG - 15, 32, 32, FALSE },
+        { MAXLONG, MAXLONG, 32, 32, FALSE },
+        { MINLONG, 0, 32, 32, FALSE },
+        { 0, MINLONG, 32, 32, FALSE },
+        { 0, 0, -8, 8, TRUE },
+        { 0, 0, 0, 0, TRUE },
+        { 100, 0, 0, 0, TRUE },
+    };
+    HDC hdcDst, hdcSrc;
+    HBITMAP hbmDst, hbmSrc, hbmMsk;
+    BYTE ajMask[64 * 8];
+    ULONG i;
+    BOOL ret;
+
+    FillMemory(ajMask, sizeof(ajMask), 0xFF);
+    hdcDst = CreateCompatibleDC(NULL);
+    hdcSrc = CreateCompatibleDC(NULL);
+    hbmDst = CreateBitmap(64, 64, 1, 32, NULL);
+    hbmSrc = CreateBitmap(64, 64, 1, 32, NULL);
+    hbmMsk = CreateBitmap(64, 64, 1, 1, ajMask);
+    ok(hbmDst && hbmSrc && hbmMsk, "CreateBitmap failed\n");
+    hbmDst = SelectObject(hdcDst, hbmDst);
+    hbmSrc = SelectObject(hdcSrc, hbmSrc);
+
+    for (i = 0; i < _countof(Tests); i++)
+    {
+        SetLastError(0xDEADBEEF);
+        ret = MaskBlt(hdcDst, 0, 0, Tests[i].cx, Tests[i].cy, hdcSrc, 0, 0, hbmMsk, Tests[i].x, Tests[i].y,
+                      MAKEROP4(WHITENESS, SRCCOPY));
+        ok(ret == Tests[i].Result, "%ld,%ld %ldx%ld: returned %d\n",
+           Tests[i].x, Tests[i].y, Tests[i].cx, Tests[i].cy, ret);
+        ok(GetLastError() == (Tests[i].Result ? 0xDEADBEEF : ERROR_INVALID_PARAMETER), "%ld,%ld %ldx%ld: error %lu\n",
+           Tests[i].x, Tests[i].y, Tests[i].cx, Tests[i].cy, GetLastError());
+    }
+
+    DeleteObject(SelectObject(hdcDst, hbmDst));
+    DeleteObject(SelectObject(hdcSrc, hbmSrc));
+    DeleteObject(hbmMsk);
+    DeleteDC(hdcDst);
+    DeleteDC(hdcSrc);
+}
+
 START_TEST(MaskBlt)
 {
     ok(GdiToolsInit(), "GdiToolsInit failed\n");
@@ -342,4 +404,5 @@ START_TEST(MaskBlt)
     Test_MaskBlt_32bpp();
     Test_MaskBlt_Brush();
     Test_MaskBlt_DefaultBitmap();
+    Test_MaskBlt_MaskOrigin();
 }

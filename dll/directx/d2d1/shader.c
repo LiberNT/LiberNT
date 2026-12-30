@@ -324,11 +324,12 @@ static const char shape_ps_code[] =
     "bool outline;\n"
     "bool is_arc;\n"
     "bool mask;\n"
-    "bool mask_pad;\n"
+    "float cleartype_offset;\n"
     "int2 mask_origin;\n"
     "float4 clip_rect;\n"
     "bool clip_on;\n"
     "bool blend_min;\n"
+    "float cleartype_level;\n"
     "struct brush\n"
     "{\n"
     "    uint type;\n"
@@ -516,10 +517,22 @@ static const char shape_ps_code[] =
     "    struct output o;\n"
     "    float4 colour;\n"
     "    float coverage = 1.0;\n"
+    "    float3 subpixels = 1.0;\n"
     "\n"
     "    colour = sample_brush(colour_brush, t0, s0, b0, i.p);\n"
     "    if (opacity_brush.type < BRUSH_TYPE_COUNT)\n"
-    "        colour *= sample_brush(opacity_brush, t1, s1, b1, i.p).a;\n"
+    "    {\n"
+    "        float alpha = sample_brush(opacity_brush, t1, s1, b1, i.p).a;\n"
+    "        if (cleartype_offset != 0.0)\n"
+    "        {\n"
+    "            float2 offset = float2(cleartype_offset, 0.0);\n"
+    "            float left = sample_brush(opacity_brush, t1, s1, b1, i.p - offset).a;\n"
+    "            float right = sample_brush(opacity_brush, t1, s1, b1, i.p + offset).a;\n"
+    "            subpixels = lerp(alpha, float3(left, alpha, right), saturate(cleartype_level));\n"
+    "        }\n"
+    "        else\n"
+    "            colour *= alpha;\n"
+    "    }\n"
     "    if (mask)\n"
     "        coverage *= t4.Load(int3(int2(pos.xy) - mask_origin, 0)).x;\n"
     "    if (clip_on)\n"
@@ -586,9 +599,15 @@ static const char shape_ps_code[] =
     "    }\n"
     "\n"
     "    o.colour = colour * coverage;\n"
+    "    o.coverage = coverage;\n"
+    "    if (cleartype_offset != 0.0)\n"
+    "    {\n"
+    "        float4 channels = float4(subpixels, max(max(subpixels.r, subpixels.g), subpixels.b));\n"
+    "        o.coverage = channels * o.colour.a;\n"
+    "        o.colour *= channels;\n"
+    "    }\n"
     "    if (blend_min)\n"
     "        o.colour += 1.0 - o.colour.a;\n"
-    "    o.coverage = coverage;\n"
     "    return o;\n"
     "}\n";
 static const struct shape_info
@@ -645,6 +664,7 @@ HRESULT d2d_device_context_init(struct d2d_device_context *render_target,
 
     render_target->ID2D1DeviceContext6_iface.lpVtbl = &d2d_device_context_vtbl;
     render_target->ID2D1GdiInteropRenderTarget_iface.lpVtbl = &d2d_gdi_interop_render_target_vtbl;
+    render_target->ID2D1PrivateCompositorDeviceContext_iface.lpVtbl = &d2d_compositor_context_vtbl;
     render_target->IDWriteTextRenderer_iface.lpVtbl = &d2d_text_renderer_vtbl;
     render_target->IUnknown_iface.lpVtbl = &d2d_device_context_inner_unknown_vtbl;
     render_target->refcount = 1;
@@ -667,7 +687,8 @@ HRESULT d2d_device_context_init(struct d2d_device_context *render_target,
     }
 
     if (FAILED(hr = ID3D11Device1_CreateDeviceContextState(render_target->d3d_device,
-            0, &feature_levels, 1, D3D11_SDK_VERSION, &IID_ID3D11Device1, NULL,
+            ID3D11Device1_GetCreationFlags(render_target->d3d_device) & D3D11_CREATE_DEVICE_SINGLETHREADED
+            ? D3D11_1_CREATE_DEVICE_CONTEXT_STATE_SINGLETHREADED : 0, &feature_levels, 1, D3D11_SDK_VERSION, &IID_ID3D11Device1, NULL,
             &render_target->d3d_state)))
     {
         WARN("Failed to create device context state, hr %#lx.\n", hr);

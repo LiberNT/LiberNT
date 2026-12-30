@@ -1,0 +1,17 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test list for the NFS daemon ACL mapping tests
+ * COPYRIGHT:   Copyright 2026 xor2003 <1642627+xor2003@users.noreply.github.com>
+ */
+
+#define STANDALONE
+#include <apitest.h>
+
+extern void func_AclMap(void);
+
+const struct test winetest_testlist[] =
+{
+    { "AclMap", func_AclMap },
+    { 0, 0 }
+};

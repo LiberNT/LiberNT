@@ -387,6 +387,7 @@ SdBusDispatchDeviceControl(
 
     Irp->IoStatus.Information = 0;
     if (!Common->IsFdo &&
+        (Irp->RequestorMode == KernelMode) &&
         (IoStack->Parameters.DeviceIoControl.IoControlCode == IOCTL_REACTOS_STORAGE_GET_DUMP_INTERFACE))
     {
         if ((Irp->AssociatedIrp.SystemBuffer == NULL) ||

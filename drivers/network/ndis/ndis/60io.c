@@ -1093,7 +1093,7 @@ Ndis6QueueIsrDpcs(
 
     if (QueueDefaultDpc)
     {
-        if (!Ndis6QueueInterruptDpc(Ext, MessageId, KeGetCurrentProcessorNumber(), NULL))
+        if (!Ndis6QueueInterruptDpc(Ext, MessageId, KeGetCurrentProcessorIndex(), NULL))
             Ndis6DereferenceInterrupt(Ext, FALSE);
         return;
     }

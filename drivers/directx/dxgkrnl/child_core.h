@@ -10,6 +10,12 @@
 #include <ntddk.h>
 #include <dispmprt.h>
 
+/* DXGK_DISPLAYPANELORIENTATION values; d3dkmddi.h names them only for C++ */
+#define DXGKP_DPO_0   0
+#define DXGKP_DPO_90  1
+#define DXGKP_DPO_180 2
+#define DXGKP_DPO_270 3
+
 VOID
 DxgkChildNormalizeDescriptors(
     _Inout_updates_(Count) PDXGK_CHILD_DESCRIPTOR Children,
@@ -78,3 +84,27 @@ DxgkChildResolveEnumeratedConnection(
     _In_ BOOLEAN QueryConnected,
     _In_opt_ const DXGK_CHILD_CONNECTION_RECORD *Record,
     _In_ ULONG SequenceBeforeQuery);
+
+ULONG
+DxgkChildCollectIntegratedDisplayUids(
+    _In_reads_(Count) const DXGK_CHILD_DESCRIPTOR *Children,
+    _In_ ULONG Count,
+    _Out_writes_to_(Capacity, return) PULONG Uids,
+    _In_ ULONG Capacity);
+
+BOOLEAN
+DxgkChildResolveReportedConnection(
+    _In_ DXGK_CHILD_DEVICE_HPD_AWARENESS HpdAwareness,
+    _In_ BOOLEAN Connected);
+
+UINT
+DxgkChildIntegratedDisplayOrientation(
+    _In_reads_(Count) const ULONG *Uids,
+    _In_reads_(Count) const UINT *Orientations,
+    _In_ ULONG Count,
+    _In_ ULONG TargetId);
+
+D3DKMDT_VIDPN_PRESENT_PATH_ROTATION
+DxgkChildSelectPanelRotation(
+    _In_ D3DKMDT_VIDPN_PRESENT_PATH_ROTATION_SUPPORT Support,
+    _In_ UINT PanelOrientation);

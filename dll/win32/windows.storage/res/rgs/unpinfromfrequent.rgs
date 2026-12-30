@@ -1,0 +1,29 @@
+HKCR
+{
+	NoRemove CLSID
+	{
+		ForceRemove {ee20eeba-df64-4a4e-b7bb-2d1c6b2dfcc1} = s 'UnPin From Frequent Command'
+		{
+			InprocServer32 = s '%MODULE%'
+			{
+				val ThreadingModel = s 'Apartment'
+			}
+		}
+	}
+	ForceRemove PinnedFrequentPlace
+	{
+		val NoStaticDefaultVerb = s ''
+		shell
+		{
+			unpinfromhome
+			{
+				val MUIVerb = e '@%%SystemRoot%%\system32\windows.storage.dll,-402'
+				val SkipCloudDownload = d '0'
+				command
+				{
+					val DelegateExecute = s '{ee20eeba-df64-4a4e-b7bb-2d1c6b2dfcc1}'
+				}
+			}
+		}
+	}
+}

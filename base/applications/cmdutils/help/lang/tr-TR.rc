@@ -12,66 +12,50 @@ BEGIN
     IDS_USAGE "LiberNT komutları için yardım bilgisini sağlar.\n\n\
 HELP [komut]\n\n\
   komut - Bu komut için yardım bilgisini görüntüler.\n"
-    IDS_HELP1 "Tüm kullanılabilir komutların (ve tanımların) listesi:\n\n\
-  help komut\n\
-  komut /?     Belirtilen bir komut hakkında daha çok bilgi\n\n\
-?        Tüm kullanılabilir komutları listeler (tanımlar olmadan).\n\
-ALIAS    Başka adları ayarlar, siler ya da gösterir.\n\
-ATTRIB   Dosya öz niteliklerini görüntüler ya da değiştirir.\n\
-BEEP     Hoparlörden ""bip"" sesi çıkartır.\n\
-CALL     Bir toplu iş dosyasını bir başkasından çağırır.\n\
-CD       Şimdiki dizinin adını görüntüler ya da şimdiki dizini değiştirir.\n\
-CHCP     Etkin kod sayfası numarasını görüntüler ya da ayarlar.\n\
-CHOICE   Bir dizi seçimden birini seçmek için kullanıcıyı bekler.\n\
-CLS      Ekranı siler.\n\
-CMD      LiberNT komut satırının yeni bir örneğini başlatır.\n\
-COLOR    Varsayılan konsol ön plan ve arka plan renklerini ayarlar.\n\
-COPY     Bir ya da daha çok dosyayı başka bir konuma kopyalar.\n\
-DATE     Tarihi görüntüler ya da ayarlar.\n\
-DELETE   Bir ya da daha çok dosya siler.\n\
-DIR      Bir dizindeki dosyaların ve alt dizinlerin bir listesini görüntüler.\n\
-ECHO     İletileri görüntüler ya da komut yankılanmasını açar ya da kapatır.\n\
-ERASE    Bir ya da daha çok dosyayı siler.\n\
-EXIT     CMD.EXE programından (komut yorumcusundan) çıkarır.\n\
-FOR      Bir takım dosyalar içinde tüm dosyalar için belirtilen bir komut\n\
-         çalıştırır.\n\
-FREE     (boş) disk alanını görüntüler.\n\
-GOTO     Bir toplu iş dosyasında LiberNT komut istemini etiketlenmiş bir\n\
-         satıra yönlendirir.\n\
-HELP     LiberNT komutları için yardım bilgisini sağlar.\n\
-HISTORY  Kullanılan tüm komutları listeler.\n\
-IF       Toplu iş dosyalarında şartlı eşleşmeyi gerçekleştirir.\n\
-LABEL    Bir diskin birim etiketini oluşturur, değiştirir ya da siler.\n\
-MD       Bir dizin oluşturur.\n\
-MKDIR    Bir dizin oluşturur.\n\
-MKLINK   Bir dosya dizisi bağlantı nesnesi oluşturur.\n"
-	IDS_HELP2 "MOVE     Bir dizinden bir ya da daha çok dosyayı başka bir dizine taşır.\n\
-PATH     Çalıştırılabilir dosyalar için varsayılan arama yolunu görüntüler ya da\n\
-         yeni bir arama yolu oluşturur.\n\
-PAUSE    Bir toplu iş dosyasında işlemeyi askıya alır ve bir ileti görüntüler.\n\
-POPD     PUSHD ile kaydedilen şimdiki dizinin bir önceki değerini\n\
-         yeniden yükler.\n\
-PROMPT   Komut isteminin işaretlerini değiştirir.\n\
-PUSHD    Şimdiki dizini kaydeder, sonra onu değiştirir.\n\
-RD       Bir dizin siler.\n\
-REM      Toplu iş dosyalarındaki yorum satırlarını kaydeder.\n\
-REN      Bir dosya ya da dizinin adını değiştirir.\n\
-RENAME   Bir dosya ya da dizinin adını değiştirir.\n\
-REPLACE  Dosyaların yerlerini değiştirir.\n\
-RMDIR    Bir dizin siler.\n\
-SCREEN   İmleci taşır ve isteğe bağlı olarak olarak metin yazdır.\n\
-SET      LiberNT çevresel değişkenlerini görüntüler, ayarlar ya da kaldırır.\n\
-SHIFT    Toplu iş dosyalarındaki yerine konulabilir değişkenlerin konumunu\n\
-         değiştirir.\n\
-START    Belirtilen bir programı ya da komutu çalıştırmak için ayrı bir\n\
-         pencere başlatır.\n\
-         Komut çalıştırır.\n\
-TIME     Sistem saatini görüntüler ya da ayarlar.\n\
-TIMER    On farklı kronometre kullanmaya izin verir.\n\
-TITLE    Bir CMD.EXE oturumu için pencere başlığını ayarlar.\n\
-TYPE     Bir metin dosyasının içeriğini görüntüler.\n\
-VER      LiberNT sürümünü görüntüler.\n\
-VERIFY   LiberNT'a dosyalarınızın bir diske doğru yazıldığını doğrulayıp\n\
-         doğrulamayacağını söyler.\n\
-VOL      Bir disk bölümünün birim etiketi ve seri numarasını görüntüler.\n"
+    IDS_ASSOC "Manage file name associations."
+    IDS_ATTRIB "Dosya öz niteliklerini görüntüler ya da değiştirir."
+    IDS_CALL "Bir toplu iş dosyasını bir başkasından çağırır."
+    IDS_CD "Şimdiki dizinin adını görüntüler ya da şimdiki dizini değiştirir."
+    IDS_CHCP "Etkin kod sayfası numarasını görüntüler ya da ayarlar."
+    IDS_CHDIR "Şimdiki dizinin adını görüntüler ya da şimdiki dizini değiştirir."
+    IDS_CHOICE "Bir dizi seçimden birini seçmek için kullanıcıyı bekler."
+    IDS_CLS "Ekranı siler."
+    IDS_CMD "LiberNT komut satırının yeni bir örneğini başlatır."
+    IDS_COLOR "Varsayılan konsol ön plan ve arka plan renklerini ayarlar."
+    IDS_COPY "Bir ya da daha çok dosyayı başka bir konuma kopyalar."
+    IDS_DATE "Tarihi görüntüler ya da ayarlar."
+    IDS_DEL "Bir ya da daha çok dosya siler."
+    IDS_DIR "Bir dizindeki dosyaların ve alt dizinlerin bir listesini görüntüler."
+    IDS_ECHO "İletileri görüntüler ya da komut yankılanmasını açar ya da kapatır."
+    IDS_ERASE "Bir ya da daha çok dosyayı siler."
+    IDS_EXIT "CMD.EXE programından (komut yorumcusundan) çıkarır."
+    IDS_FOR "Bir takım dosyalar içinde tüm dosyalar için belirtilen bir komut çalıştırır."
+    IDS_GOTO "Bir toplu iş dosyasında LiberNT komut istemini etiketlenmiş bir satıra yönlendirir."
+    IDS_HELP "LiberNT komutları için yardım bilgisini sağlar."
+    IDS_IF "Toplu iş dosyalarında şartlı eşleşmeyi gerçekleştirir."
+    IDS_LABEL "Bir diskin birim etiketini oluşturur, değiştirir ya da siler."
+    IDS_MD "Bir dizin oluşturur."
+    IDS_MKDIR "Bir dizin oluşturur."
+    IDS_MKLINK "Bir dosya dizisi bağlantı nesnesi oluşturur."
+    IDS_MOVE "Bir dizinden bir ya da daha çok dosyayı başka bir dizine taşır."
+    IDS_PATH "Çalıştırılabilir dosyalar için varsayılan arama yolunu görüntüler ya da yeni bir arama yolu oluşturur."
+    IDS_PAUSE "Bir toplu iş dosyasında işlemeyi askıya alır ve bir ileti görüntüler."
+    IDS_POPD "PUSHD ile kaydedilen şimdiki dizinin bir önceki değerini yeniden yükler."
+    IDS_PROMPT "Komut isteminin işaretlerini değiştirir."
+    IDS_PUSHD "Şimdiki dizini kaydeder, sonra onu değiştirir."
+    IDS_RD "Bir dizin siler."
+    IDS_REM "Toplu iş dosyalarındaki yorum satırlarını kaydeder."
+    IDS_REN "Bir dosya ya da dizinin adını değiştirir."
+    IDS_RENAME "Bir dosya ya da dizinin adını değiştirir."
+    IDS_REPLACE "Dosyaların yerlerini değiştirir."
+    IDS_RMDIR "Bir dizin siler."
+    IDS_SET "LiberNT çevresel değişkenlerini görüntüler, ayarlar ya da kaldırır."
+    IDS_SHIFT "Toplu iş dosyalarındaki yerine konulabilir değişkenlerin konumunu değiştirir."
+    IDS_START "Belirtilen bir programı ya da komutu çalıştırmak için ayrı bir pencere başlatır. Komut çalıştırır."
+    IDS_TIME "Sistem saatini görüntüler ya da ayarlar."
+    IDS_TITLE "Bir CMD.EXE oturumu için pencere başlığını ayarlar."
+    IDS_TYPE "Bir metin dosyasının içeriğini görüntüler."
+    IDS_VER "LiberNT sürümünü görüntüler."
+    IDS_VERIFY "LiberNT'a dosyalarınızın bir diske doğru yazıldığını doğrulayıp doğrulamayacağını söyler."
+    IDS_VOL "Bir disk bölümünün birim etiketi ve seri numarasını görüntüler."
 END

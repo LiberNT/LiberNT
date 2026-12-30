@@ -92,7 +92,7 @@ static HRESULT WINAPI devenum_parser_ParseDisplayName(IParseDisplayName *iface,
         type = DEVICE_DMO;
         name += 4;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (!wcsncmp(name, L"pnp:", 4))
     {
         if (!(moniker = pnp_moniker_create(name + 4)))

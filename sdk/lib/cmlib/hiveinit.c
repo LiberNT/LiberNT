@@ -1045,6 +1045,13 @@ HvpRecoverDataFromLog(
         return SelfHeal;
     }
 
+    StorageLength = BaseBlock->Length / HBLOCK_SIZE;
+    if (StorageLength > sizeof(DirtyVector) - sizeof(HV_LOG_DIRTY_SIGNATURE))
+    {
+        DPRINT1("The hive has more blocks than its log can name (%u)\n", StorageLength);
+        return Fail;
+    }
+
     Buffer = Hive->Allocate(HBLOCK_SIZE, TRUE, TAG_CM);
     if (!Buffer)
     {
@@ -1054,7 +1061,6 @@ HvpRecoverDataFromLog(
 
     /* Now read each data individually and write it back to hive */
     LogIndex = 0;
-    StorageLength = BaseBlock->Length / HBLOCK_SIZE;
     for (BlockIndex = 0; BlockIndex < StorageLength && Result == HiveSuccess; BlockIndex++)
     {
         /* Skip this block if it's not dirty and go to the next one */
@@ -1548,6 +1554,13 @@ HvInitialize(
              */
             if (Status == STATUS_REGISTRY_RECOVERED)
             {
+                /* The log can name a hive without a root, which is not worth to be written */
+                if (Hive->BaseBlock->RootCell == HCELL_NIL)
+                {
+                    HvFree(Hive);
+                    return STATUS_REGISTRY_CORRUPT;
+                }
+
                 if (!HvSyncHiveFromRecover(Hive))
                 {
                     DPRINT1("Fail to write healthy data back to hive\n");

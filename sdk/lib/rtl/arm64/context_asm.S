@@ -120,7 +120,10 @@ RtlpRestoreContextInternal:
     ldp     x14, x15, [x16, #CxX14]
 #ifndef RTL_KERNEL_CONTEXT
     /* User-mode x18 belongs to the restored thread context (TEB). */
+    ldr     w1,       [x16, #CxContextFlags]
+    tbz     w1, #4, 1f
     ldr     x18,      [x16, #CxX18]
+1:
 #else
     /*
      * Kernel x18 identifies the current processor, not the saved thread.

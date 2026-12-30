@@ -1018,7 +1018,7 @@ PortFdoQueryBusRelations(
 
     Size = FIELD_OFFSET(DEVICE_RELATIONS, Objects) +
            Count * sizeof(PDEVICE_OBJECT);
-    Relations = ExAllocatePoolWithTag(PagedPool,
+    Relations = ExAllocatePoolWithTag(NonPagedPool,
                                       Size,
                                       TAG_DEVICE_RELATION);
     if (Relations == NULL)
@@ -1410,6 +1410,8 @@ PortFdoStartRequest(
     else
     {
         PortFdoCountRequestLocked(DeviceExtension, Irp, 1);
+        ASSERT(PortRequest || DeviceExtension->RequestLimit == 0 ||
+               DeviceExtension->OutstandingRequests <= (LONG)DeviceExtension->RequestLimit);
     }
     KeReleaseSpinLock(&DeviceExtension->RequestHoldLock, OldIrql);
     if (Timed)
@@ -1507,6 +1509,8 @@ PortFdoRestartRequestsDpc(
             RemoveEntryList(Entry);
             Irp = Held;
             PortFdoCountRequestLocked(DeviceExtension, Irp, 1);
+            ASSERT(DeviceExtension->RequestLimit == 0 ||
+                   DeviceExtension->OutstandingRequests <= (LONG)DeviceExtension->RequestLimit);
             break;
         }
         KeReleaseSpinLockFromDpcLevel(&DeviceExtension->RequestHoldLock);
@@ -1989,6 +1993,8 @@ PortFdoResetBus(
     _In_ PFDO_DEVICE_EXTENSION DeviceExtension)
 {
     STOR_LOCK_HANDLE LockHandle;
+    STOR_LOCK_HANDLE InterruptLockHandle;
+    BOOLEAN HalfDuplex = PortHalfDuplex(DeviceExtension);
     BOOLEAN Result;
     KIRQL OldIrql;
 
@@ -2005,9 +2011,13 @@ PortFdoResetBus(
     KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
     ExAcquireSpinLockExclusiveAtDpcLevel(&DeviceExtension->ChannelLock);
     PortAcquireSpinLock(DeviceExtension, StartIoLock, NULL, &LockHandle);
-    /* FIXME: a half-duplex miniport's HwResetBus must also run under the interrupt lock */
+    if (HalfDuplex)
+        PortAcquireSpinLock(DeviceExtension, InterruptLock, NULL, &InterruptLockHandle);
     Result = DeviceExtension->Miniport.InitData->HwResetBus(
         &DeviceExtension->Miniport.MiniportExtension->HwDeviceExtension, DeviceExtension->ResetPathId);
+    if (HalfDuplex)
+        PortReleaseSpinLock(DeviceExtension, &InterruptLockHandle);
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
     PortReleaseSpinLock(DeviceExtension, &LockHandle);
     ExReleaseSpinLockExclusiveFromDpcLevel(&DeviceExtension->ChannelLock);
     KeLowerIrql(OldIrql);

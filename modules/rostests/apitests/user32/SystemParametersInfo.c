@@ -353,6 +353,17 @@ static BOOL ReadUserPreferencesMask(BYTE *Mask, DWORD *Size)
     return Error == ERROR_SUCCESS && Type == REG_BINARY;
 }
 
+static void Test_MenuAnimationDefault(void)
+{
+    BOOL Animation = 7, Fade = 7;
+
+    ok(SystemParametersInfoW(SPI_GETMENUANIMATION, 0, &Animation, 0), "SPI_GETMENUANIMATION failed: %lu\n",
+       GetLastError());
+    ok(SystemParametersInfoW(SPI_GETMENUFADE, 0, &Fade, 0), "SPI_GETMENUFADE failed: %lu\n", GetLastError());
+    ok(Animation == TRUE, "menu animation is %d by default\n", Animation);
+    ok(Fade == TRUE, "menu fade is %d by default\n", Fade);
+}
+
 static void Test_ClientAreaAnimation(void)
 {
     BYTE Mask[16] = { 0 }, Previous[16] = { 0 };
@@ -415,6 +426,7 @@ START_TEST(SystemParametersInfo)
 {
     test_modern_queries();
     Test_NonClientMetricsSize();
+    Test_MenuAnimationDefault();
     Test_ClientAreaAnimation();
 
     RegisterSimpleClass(SysParamsTestProc, L"sysparamstest");

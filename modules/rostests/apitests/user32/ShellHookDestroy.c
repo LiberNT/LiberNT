@@ -232,7 +232,7 @@ static DWORD SetTaskmanInProcess(HWND hwnd)
     DWORD dwExit = 0xdeadbeef;
 
     winetest_get_mainargs(&argv);
-    sprintf(szCommand, "\"%s\" ShellHookDestroy taskman %Iu", argv[0], (ULONG_PTR)hwnd);
+    sprintf(szCommand, "\"%s\" ShellHookDestroy taskman %Iu", argv[0], (UINT_PTR)hwnd);
     if (!CreateProcessA(NULL, szCommand, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
     {
         skip("cannot start the child process, error %lu\n", GetLastError());
@@ -251,7 +251,7 @@ static void CheckTaskmanSet(const char *pszName, HWND hwnd, BOOL fExpected, DWOR
 
     SetLastError(0xdeadbeef);
     Ret = (ULONG_PTR)SetTaskmanWindow(hwnd);
-    ok(Ret == (ULONG_PTR)fExpected, "%s: SetTaskmanWindow returned %Iu\n", pszName, Ret);
+    ok(Ret == (ULONG_PTR)fExpected, "%s: SetTaskmanWindow returned %Iu\n", pszName, (UINT_PTR)Ret);
     ok(GetLastError() == dwError, "%s: error %lu, expected %lu\n", pszName, GetLastError(), dwError);
     ok(GetTaskmanWindow() == hwndExpected, "%s: taskman window %p, expected %p\n", pszName, GetTaskmanWindow(),
        hwndExpected);

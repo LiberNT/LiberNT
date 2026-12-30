@@ -737,6 +737,8 @@ RawInputGetHidTargets(PRAWINPUT_HID_TARGET Targets, ULONG MaxTargets)
         Targets[Count].Path.MaximumLength = Device->Path.MaximumLength;
         Targets[Count].hDevice = UserHMGetHandle(Device);
         Targets[Count].ReportLength = Device->InputLength;
+        Targets[Count].UsagePage = Device->Info.hid.usUsagePage;
+        Targets[Count].Usage = Device->Info.hid.usUsage;
         Count++;
     }
     return Count;

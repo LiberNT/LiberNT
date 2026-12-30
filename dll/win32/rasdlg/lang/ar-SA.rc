@@ -1097,7 +1097,7 @@ STYLE DS_SHELLFONT | DS_MODALFRAME | WS_CHILD | WS_CAPTION
 FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT "أدخل اسم جهاز التوجيه الذي تتصل به أو عنوان IP الخاص به.", 1535, 10, 8, 289, 18
-    LTEXT "اسم ال&مضيف أو عنوان IP (مثل reactos.org أو 145.52.0.1):", 1537, 21, 35, 285, 8
+    LTEXT "اسم ال&مضيف أو عنوان IP (مثل libernt.com أو 145.52.0.1):", 1537, 21, 35, 285, 8
     EDITTEXT 1536, 21, 47, 285, 14, ES_AUTOHSCROLL
 END
 
@@ -1453,7 +1453,7 @@ STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION
 CAPTION "عام"
 FONT 8, "MS Shell Dlg"
 BEGIN
-    LTEXT "اسم المضيف أو عنوان &IP للوجهة (مثل reactos.org أو 145.52.0.1):", 1430, 7, 5, 217, 18
+    LTEXT "اسم المضيف أو عنوان &IP للوجهة (مثل libernt.com أو 145.52.0.1):", 1430, 7, 5, 217, 18
     EDITTEXT 1427, 7, 25, 215, 14, ES_AUTOHSCROLL
     GROUPBOX "الاتصال أولاً", 1431, 9, 48, 213, 78
     LTEXT "يمكن لـ LiberNT الاتصال أولاً بالشبكة العامة، مثل الإنترنت، قبل محاولة إنشاء هذا الاتصال الظاهري.", 1432, 17, 63, 199, 24
@@ -1486,7 +1486,7 @@ STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
 FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT "اكتب اسم المضيف أو عنوان بروتوكول الإنترنت (IP) للكمبيوتر الذي تتصل به.", -1, 10, 6, 275, 16
-    LTEXT "اسم ال&مضيف أو عنوان IP (على سبيل المثال، reactos.org أو 145.52.0.1 ):", -1, 21, 28, 277, 11
+    LTEXT "اسم ال&مضيف أو عنوان IP (على سبيل المثال، libernt.com أو 145.52.0.1 ):", -1, 21, 28, 277, 11
     EDITTEXT 1433, 21, 42, 275, 14, ES_AUTOHSCROLL
 END
 

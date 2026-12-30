@@ -7,6 +7,9 @@
 
 #include "settings.h"
 #include <libernt/dwmframe.h>
+#include "backdrop.h"
+
+ULONG_PTR DwmBackdropBlurScale;
 
 static const struct
 {
@@ -40,6 +43,7 @@ LONG
 DwmSettingsRead(DWORD *Effects)
 {
     ANIMATIONINFO Animation = {sizeof(Animation)};
+    DWORD Transparency, Size = sizeof(Transparency);
     HKEY Key;
     LONG Error;
     UINT Index;
@@ -49,6 +53,11 @@ DwmSettingsRead(DWORD *Effects)
         return ERROR_READ_FAULT;
     if (!Animation.iMinAnimate)
         *Effects &= ~DWM_EFFECT_ANIMATIONS;
+    if (RegGetValueW(HKEY_CURRENT_USER, DWM_PERSONALIZE_KEY, L"EnableTransparency", RRF_RT_REG_DWORD,
+                     NULL, &Transparency, &Size) == ERROR_SUCCESS && Transparency == 0)
+    {
+        *Effects &= ~(DWM_EFFECT_BLUR | DWM_EFFECT_ACRYLIC);
+    }
 
     Error = RegOpenKeyExW(HKEY_CURRENT_USER, DWM_SETTINGS_KEY, 0, KEY_QUERY_VALUE, &Key);
     if (Error == ERROR_FILE_NOT_FOUND)
@@ -123,14 +132,10 @@ DwmSettingsWindowProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
         {
             Error = DwmSettingsRead(&Effects);
             if (Error == ERROR_SUCCESS)
-            {
                 Settings->Effects = Effects;
-                Settings->Changed = TRUE;
-            }
-            else
-            {
-                Settings->Changed = TRUE;
-            }
+            InterlockedExchange(&Settings->Changed, TRUE);
+            if (Settings->Thread != 0)
+                PostThreadMessageW(Settings->Thread, WM_NULL, 0, 0);
         }
         return DWM_SETTINGS_REPLY | Settings->Effects |
                (Settings->GpuActive() ? DWM_SETTINGS_GPU : 0) |
@@ -149,7 +154,8 @@ DwmSettingsCreateWindow(HINSTANCE Instance, DWM_SETTINGS *Settings)
     Class.lpszClassName = DWM_SETTINGS_CLASS;
     if (!RegisterClassW(&Class) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
         return NULL;
-    return CreateWindowExW(0, DWM_SETTINGS_CLASS, NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, Instance, Settings);
+    return CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, DWM_SETTINGS_CLASS, NULL, WS_POPUP,
+                           0, 0, 0, 0, NULL, NULL, Instance, Settings);
 }
 
 void
@@ -160,6 +166,17 @@ DwmSettingsUpdateRemote(DWM_SETTINGS *Settings)
     if (Remote == Settings->Remote)
         return;
     Settings->Remote = Remote;
+    Settings->Changed = TRUE;
+}
+
+void
+DwmSettingsUpdateBlurScale(DWM_SETTINGS *Settings)
+{
+    ULONG_PTR Scale = (ULONG_PTR)GetPropW(GetDesktopWindow(), DWM_PROP_BLUR_SCALE);
+
+    if (Scale == DwmBackdropBlurScale)
+        return;
+    DwmBackdropBlurScale = Scale;
     Settings->Changed = TRUE;
 }
 

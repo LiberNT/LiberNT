@@ -606,9 +606,11 @@ E1000SetGeneralAttributes(
     )
 {
     NDIS_MINIPORT_ADAPTER_GENERAL_ATTRIBUTES GenAttrs;
+    NDIS_PM_CAPABILITIES PmCaps;
     NDIS_STATUS Status;
 
     NdisZeroMemory(&GenAttrs, sizeof(GenAttrs));
+    NdisZeroMemory(&PmCaps, sizeof(PmCaps));
 
     GenAttrs.Header.Type = NDIS_OBJECT_TYPE_MINIPORT_ADAPTER_GENERAL_ATTRIBUTES;
     GenAttrs.Header.Revision = NDIS_MINIPORT_ADAPTER_GENERAL_ATTRIBUTES_REVISION_2;
@@ -618,7 +620,7 @@ E1000SetGeneralAttributes(
     GenAttrs.MediaType = NdisMedium802_3;
     GenAttrs.PhysicalMediumType = NdisPhysicalMedium802_3;
     GenAttrs.MtuSize = E1000_MTU;
-    GenAttrs.MaxXmitLinkSpeed = Adapter->IsIgc ? E1000_LINK_SPEED_2500MBPS : E1000_LINK_SPEED_1GBPS;
+    GenAttrs.MaxXmitLinkSpeed = Adapter->IsIgc && !Adapter->IsIgb ? E1000_LINK_SPEED_2500MBPS : E1000_LINK_SPEED_1GBPS;
     GenAttrs.MaxRcvLinkSpeed = GenAttrs.MaxXmitLinkSpeed;
     GenAttrs.XmitLinkSpeed = NDIS_LINK_SPEED_UNKNOWN;
     GenAttrs.RcvLinkSpeed = NDIS_LINK_SPEED_UNKNOWN;
@@ -684,6 +686,16 @@ E1000SetGeneralAttributes(
     GenAttrs.IfConnectorPresent = TRUE;
 
     /* Power management */
+    PmCaps.Header.Type = NDIS_OBJECT_TYPE_DEFAULT;
+    PmCaps.Header.Revision = NDIS_PM_CAPABILITIES_REVISION_1;
+    PmCaps.Header.Size = NDIS_SIZEOF_NDIS_PM_CAPABILITIES_REVISION_1;
+    if (E1000WakesFromD3(Adapter))
+    {
+        PmCaps.SupportedWoLPacketPatterns = NDIS_PM_WOL_MAGIC_PACKET_SUPPORTED;
+        PmCaps.MinMagicPacketWakeUp = NdisDeviceStateD3;
+        PmCaps.MinLinkChangeWakeUp = NdisDeviceStateD3;
+    }
+    GenAttrs.PowerManagementCapabilitiesEx = &PmCaps;
     GenAttrs.SupportedPauseFunctions = NdisPauseFunctionsUnsupported;
     GenAttrs.AutoNegotiationFlags =
         NDIS_LINK_STATE_XMIT_LINK_SPEED_AUTO_NEGOTIATED |

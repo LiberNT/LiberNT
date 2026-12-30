@@ -47,6 +47,144 @@ TouchOnNewStack(
     ok_eq_uint(Fill[Level], Level);
 }
 
+static
+VOID
+NTAPI
+CountCallout(
+    _In_ PVOID Parameter)
+{
+    (*(PULONG)Parameter)++;
+}
+
+static
+VOID
+TestSizeLimit(VOID)
+{
+    ULONG Calls = 0;
+    NTSTATUS Status;
+
+    Status = KeExpandKernelStackAndCalloutEx(CountCallout, &Calls, MAXIMUM_EXPANSION_SIZE, TRUE, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_ulong(Calls, 1UL);
+
+    Calls = 0;
+    Status = KeExpandKernelStackAndCalloutEx(CountCallout, &Calls, MAXIMUM_EXPANSION_SIZE + 1, TRUE, NULL);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER_3);
+    ok_eq_ulong(Calls, 0UL);
+
+    Calls = 0;
+    Status = KeExpandKernelStackAndCalloutEx(CountCallout, &Calls, KERNEL_LARGE_STACK_SIZE, TRUE, NULL);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER_3);
+    ok_eq_ulong(Calls, 0UL);
+
+    Calls = 0;
+    Status = KeExpandKernelStackAndCallout(CountCallout, &Calls, MAXIMUM_EXPANSION_SIZE + 1);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER_3);
+    ok_eq_ulong(Calls, 0UL);
+}
+
+typedef struct _IRQL_CALLOUT
+{
+    ULONG Calls;
+    KIRQL Irql;
+    ULONG_PTR OuterLow;
+    ULONG_PTR OuterHigh;
+    BOOLEAN Moved;
+} IRQL_CALLOUT, *PIRQL_CALLOUT;
+
+static
+VOID
+NTAPI
+IrqlCallout(
+    _In_ PVOID Parameter)
+{
+    PIRQL_CALLOUT Callout = Parameter;
+    ULONG_PTR Low, High;
+
+    Callout->Calls++;
+    Callout->Irql = KeGetCurrentIrql();
+    IoGetStackLimits(&Low, &High);
+    Callout->Moved = (High <= Callout->OuterLow) || (Low >= Callout->OuterHigh);
+}
+
+static
+NTSTATUS
+CalloutAtDispatch(
+    _Inout_ PIRQL_CALLOUT Callout,
+    _In_ SIZE_T Size,
+    _In_ BOOLEAN Wait)
+{
+    NTSTATUS Status;
+    KIRQL OldIrql;
+
+    RtlZeroMemory(Callout, sizeof(*Callout));
+    Callout->Irql = PASSIVE_LEVEL;
+    KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+    IoGetStackLimits(&Callout->OuterLow, &Callout->OuterHigh);
+    Status = KeExpandKernelStackAndCalloutEx(IrqlCallout, Callout, Size, Wait, NULL);
+    KeLowerIrql(OldIrql);
+    return Status;
+}
+
+static
+VOID
+TestDispatchLevel(VOID)
+{
+    IRQL_CALLOUT Callout;
+    NTSTATUS Status;
+
+    Status = CalloutAtDispatch(&Callout, 256, FALSE);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_ulong(Callout.Calls, 1UL);
+    ok_eq_uint(Callout.Irql, DISPATCH_LEVEL);
+    ok_eq_bool(Callout.Moved, FALSE);
+
+    Status = CalloutAtDispatch(&Callout, MAXIMUM_EXPANSION_SIZE, FALSE);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_ulong(Callout.Calls, 1UL);
+    ok_eq_uint(Callout.Irql, DISPATCH_LEVEL);
+    ok_eq_bool(Callout.Moved, TRUE);
+
+    Status = CalloutAtDispatch(&Callout, 256, TRUE);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER_4);
+    ok_eq_ulong(Callout.Calls, 0UL);
+
+    Status = CalloutAtDispatch(&Callout, MAXIMUM_EXPANSION_SIZE, TRUE);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER_4);
+    ok_eq_ulong(Callout.Calls, 0UL);
+
+    Status = CalloutAtDispatch(&Callout, MAXIMUM_EXPANSION_SIZE + 1, TRUE);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER_3);
+    ok_eq_ulong(Callout.Calls, 0UL);
+
+    Status = CalloutAtDispatch(&Callout, MAXIMUM_EXPANSION_SIZE + 1, FALSE);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER_3);
+    ok_eq_ulong(Callout.Calls, 0UL);
+}
+
+static
+VOID
+TestZeroSize(VOID)
+{
+    IRQL_CALLOUT Callout;
+    ULONG Calls = 0;
+    NTSTATUS Status;
+
+    Status = KeExpandKernelStackAndCalloutEx(CountCallout, &Calls, 0, TRUE, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_ulong(Calls, 1UL);
+
+    Calls = 0;
+    Status = KeExpandKernelStackAndCallout(CountCallout, &Calls, 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_ulong(Calls, 1UL);
+
+    Status = CalloutAtDispatch(&Callout, 0, FALSE);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_ulong(Callout.Calls, 1UL);
+    ok_eq_uint(Callout.Irql, DISPATCH_LEVEL);
+}
+
 START_TEST(KeExpandKernelStack)
 {
     SIZE_T Size = CALLOUT_DEPTH * PAGE_SIZE;
@@ -54,6 +192,10 @@ START_TEST(KeExpandKernelStack)
     PVOID Base = NULL;
     NTSTATUS Status;
     ULONG Level;
+
+    TestSizeLimit();
+    TestDispatchLevel();
+    TestZeroSize();
 
     Status = ZwAllocateVirtualMemory(ZwCurrentProcess(), &Base, 0, &Size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     ok_eq_hex(Status, STATUS_SUCCESS);

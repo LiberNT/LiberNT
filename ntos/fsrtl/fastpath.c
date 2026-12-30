@@ -263,6 +263,7 @@ VOID
 NTAPI
 FsRtlIncrementCcFastReadWait(VOID)
 {
+    InterlockedIncrement((volatile LONG *)&KeGetCurrentPrcb()->CcFastReadWait);
     InterlockedIncrement((PLONG)&CcFastReadWait);
 }
 

@@ -11,6 +11,7 @@
 #include <trapamd64.inc>
 
 EXTERN KiDispatchException:PROC
+EXTERN KiCallInterruptServiceRoutine:PROC
 EXTERN KeBugCheckWithTf:PROC
 EXTERN KeBugCheckEx:PROC
 EXTERN KiRaiseSecurityCheckFailureHandler:PROC
@@ -1001,8 +1002,7 @@ FUNC KiInterruptDispatch
     call KeAcquireSpinLockAtDpcLevel
 
     mov rcx, rbx
-    mov rdx, [rbx + KINTERRUPT_ServiceContext]
-    call qword ptr [rbx + KINTERRUPT_ServiceRoutine]
+    call KiCallInterruptServiceRoutine
 
     mov rcx, [rbx + KINTERRUPT_ActualLock]
     call KeReleaseSpinLockFromDpcLevel
@@ -1046,6 +1046,11 @@ KiInterruptDispatchEoiDone:
 ENDFUNC
 
 EXTERN KiSystemCallHandler:PROC
+
+#define KI_SERVICE_OFFSET_SHIFT 4
+
+EXTERN KeServiceDescriptorTable:QWORD
+EXTERN KeServiceDescriptorTableShadow:QWORD
 
 /* 64-bit SYSCALL: rax = service number, rcx = user RIP, r11 = user RFLAGS, r10/rdx/r8/r9 = parameters 1-4 */
 PUBLIC KiSystemCallEntry64
@@ -1112,11 +1117,16 @@ SystemServiceSegmentsLoaded:
 
 GLOBAL_LABEL KiSystemCall64Again
 
+    lea r10, KeServiceDescriptorTable[rip]
+    lea r11, KeServiceDescriptorTableShadow[rip]
+
     /* Pass TrapFrame pointer in rcx for the C-handler.
      * This is needed because Clang's _AddressOfReturnAddress() intrinsic
      * computes the wrong address when the function uses a non-standard
      * frame pointer setup (lea-based instead of mov rbp,rsp). */
     lea rcx, [rsp + MAX_SYSCALL_PARAM_SIZE]
+    mov rdx, r10
+    mov r8, r11
 
     call KiSystemCallHandler
 
@@ -1356,12 +1366,22 @@ KiSystemCallEntry32:
     swapgs
     jmp KiInvalidOpcodeFault
 
-PUBLIC KiZwSystemService
-FUNC KiZwSystemService
-    push rbp
-    .pushreg rbp
-    sub rsp, KTRAP_FRAME_LENGTH
-    .allocstack KTRAP_FRAME_LENGTH
+EXTERN MainSSDT:QWORD
+EXTERN MainSSPT:BYTE
+EXTERN KiServiceLimit:DWORD
+
+PUBLIC KiServiceLinkage
+KiServiceLinkage:
+    ret
+
+/* Kernel-mode service: eax = service number, the stack holds the return address, CS, RFLAGS and RSP of the caller, interrupts are off */
+PUBLIC KiServiceInternal
+FUNC KiServiceInternal
+    .pushframe
+    sub rsp, (KTRAP_FRAME_LENGTH - MachineFrameLength)
+    .allocstack (KTRAP_FRAME_LENGTH - MachineFrameLength)
+    mov [rsp + KTRAP_FRAME_Rbp], rbp
+    .savereg rbp, KTRAP_FRAME_Rbp
     mov [rsp + KTRAP_FRAME_Rsi], rsi
     .savereg rsi, KTRAP_FRAME_Rsi
     mov [rsp + KTRAP_FRAME_Rdi], rdi
@@ -1375,20 +1395,34 @@ FUNC KiZwSystemService
     mov dil, byte ptr [r11 + KTHREAD_PreviousMode]
     mov byte ptr [rbp + KTRAP_FRAME_PreviousMode], dil
 
-    /* Link the old trap frame and mark this one as a kernel-mode frame */
     mov rdi, [r11 + KTHREAD_TrapFrame]
     mov [rbp + KTRAP_FRAME_TrapFrame], rdi
-    mov word ptr [rbp + KTRAP_FRAME_SegCs], KGDT64_R0_CODE
 
     mov [r11 + ThTrapFrame], rbp
     mov byte ptr [r11 + KTHREAD_PreviousMode], 0
+
+    /* The caller saved RFLAGS after it turned interrupts off */
+    or dword ptr [rbp + KTRAP_FRAME_EFlags], HEX(200)
+    sti
+
+    mov eax, eax
+    cmp eax, dword ptr KiServiceLimit[rip]
+    jae KiServiceInternalInvalid
+
+    lea r10, MainSSPT[rip]
+    movzx r10d, byte ptr [r10 + rax]
+    lea r11, MainSSDT[rip]
+    movsxd rax, dword ptr [r11 + rax * 4]
+    sar rax, KI_SERVICE_OFFSET_SHIFT
+    add rax, r11
 
     sub rsp, r10
     and rsp, HEX(0fffffffffffffff0)
 
     mov [rbp + KTRAP_FRAME_Rcx], rcx
 
-    lea rsi, [rbp + KTRAP_FRAME_LENGTH + 16]
+    mov rsi, [rbp + KTRAP_FRAME_Rsp]
+    add rsi, 8
     lea rdi, [rsp]
     mov rcx, r10
     shr rcx, 3
@@ -1398,6 +1432,7 @@ FUNC KiZwSystemService
 
     call rax
 
+KiServiceInternalReturn:
     mov r11, gs:[PcCurrentThread]
     mov rsi, [rbp + KTRAP_FRAME_TrapFrame]
     mov [r11 + KTHREAD_TrapFrame], rsi
@@ -1408,9 +1443,15 @@ FUNC KiZwSystemService
     mov rsi, [rbp + KTRAP_FRAME_Rsi]
     mov rdi, [rbp + KTRAP_FRAME_Rdi]
 
-    lea rsp, [rbp + KTRAP_FRAME_LENGTH]
-    pop rbp
-    ret
+    mov rdx, [rbp + KTRAP_FRAME_Rip]
+    mov r11, [rbp + KTRAP_FRAME_Rsp]
+    mov rbp, [rbp + KTRAP_FRAME_Rbp]
+    mov rsp, r11
+    jmp rdx
+
+KiServiceInternalInvalid:
+    mov eax, STATUS_INVALID_SYSTEM_SERVICE
+    jmp KiServiceInternalReturn
 
 ENDFUNC
 

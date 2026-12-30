@@ -1,0 +1,114 @@
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+IDR_BROWSE_MAIN_MENU MENU
+{
+    POPUP "&Файл"
+    {
+        POPUP "&Створити"
+        {
+            MENUITEM "&Вікно",                  ID_BROWSE_NEW_WINDOW
+        }
+        MENUITEM "&Відкрити...",                ID_BROWSE_OPEN
+        MENUITEM "З&берегти",                   ID_BROWSE_SAVE
+        MENUITEM "Зберегти &як...",             ID_BROWSE_SAVE_AS
+        MENUITEM SEPARATOR
+        MENUITEM "П&араметри друку...",         ID_BROWSE_PRINT_FORMAT
+        MENUITEM "&Друк...",                    ID_BROWSE_PRINT
+        MENUITEM "Попередній п&ерегляд",        ID_BROWSE_PRINT_PREVIEW
+        MENUITEM SEPARATOR
+        MENUITEM "В&ластивості",                ID_BROWSE_PROPERTIES
+        MENUITEM "&Закрити",                    ID_BROWSE_QUIT
+    }
+    POPUP "&Вигляд"
+    {
+        POPUP "&Панелі інструментів"
+        {
+            MENUITEM "&Звичайна панель",        ID_BROWSE_BAR_STD
+            MENUITEM "&Рядок адреси",           ID_BROWSE_BAR_ADDR
+        }
+    }
+    POPUP "&Уподобання"
+    {
+        MENUITEM "&Додати до уподобань...",     ID_BROWSE_ADDFAV
+        MENUITEM SEPARATOR
+    }
+    POPUP "&Довідка"
+    {
+        MENUITEM "&Про Internet Explorer",      ID_BROWSE_ABOUT
+    }
+}
+
+STRINGTABLE
+{
+    IDS_INTERNET "Простий веб-браузер"
+    IDS_INTERNET_DESCRIPTION "Відкриває веб-браузер і відображає відомості з Інтернету."
+
+    IDS_TB_BACK             "Назад"
+    IDS_TB_FORWARD          "Уперед"
+    IDS_TB_STOP             "Зупинити"
+    IDS_TB_REFRESH          "Оновити"
+    IDS_TB_HOME             "Домашня"
+    IDS_TB_PRINT            "Друк..."
+}
+
+STRINGTABLE
+{
+    IDS_ADDRESS             "Адреса"
+}
+
+STRINGTABLE
+{
+    IDS_FINDINGRESOURCE     "Пошук %s"
+    IDS_BEGINDOWNLOADDATA   "Початок завантаження %s"
+    IDS_ENDDOWNLOADDATA     "Завантаження %s"
+    IDS_SENDINGREQUEST      "Запит до %s"
+}
+
+
+IDD_BROWSE_OPEN DIALOGEX 10, 10, 200, 70
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_CAPTION
+CAPTION "Відкрити URL"
+FONT 8, "MS Shell Dlg"
+{
+    LTEXT "Укажіть URL-адресу, яку потрібно відкрити в Internet Explorer",-1, 35,5,160,25
+    LTEXT "Відкрити:", -1, 5, 32, 30, 15
+#ifdef __LIBERNT__
+    ICON IDC_PAGEICO, IDC_PAGEICO, 2, 5, 21, 20, SS_ICON
+#endif
+    EDITTEXT IDC_BROWSE_OPEN_URL, 35, 30, 160, 13
+    DEFPUSHBUTTON "OK", IDOK, 90, 50, 50, 14
+    PUSHBUTTON "Скасувати", IDCANCEL, 145, 50, 50, 14
+}
+
+#ifdef __LIBERNT__
+STRINGTABLE
+{
+    IDS_INTSHCUT_OPEN           "&Відкрити"
+    IDS_INTSHCUT_NEWNAME        "Новий інтернет-ярлик"
+    IDS_INTSHCUT_RUN_NORMAL     "Звичайне вікно"
+    IDS_INTSHCUT_RUN_MINIMIZED  "Згорнуте"
+    IDS_INTSHCUT_RUN_MAXIMIZED  "Розгорнуте"
+    IDS_INTSHCUT_OPEN_HELP      "Відкриває цю сторінку."
+    IDS_COMMBAND_REFRESH        "&Оновити"
+    IDS_COMMBAND_OPENWINDOW     "&Відкрити у вікні"
+    IDS_INTERNET_FOLDER         "Інтернет"
+}
+
+IDD_INTSHCUT_PROP DIALOGEX 0, 0, 252, 218
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION
+CAPTION "Веб-документ"
+FONT 8, "MS Shell Dlg"
+{
+    ICON "", IDC_INTSHCUT_ICON, 8, 8, 21, 20
+    EDITTEXT IDC_INTSHCUT_NAME, 44, 12, 200, 12, ES_READONLY | ES_AUTOHSCROLL | NOT WS_BORDER | NOT WS_TABSTOP
+    CONTROL "", -1, "Static", SS_ETCHEDHORZ, 8, 35, 236, 1
+    LTEXT "&URL:", -1, 8, 46, 60, 10
+    EDITTEXT IDC_INTSHCUT_URL, 72, 44, 172, 12, ES_AUTOHSCROLL
+    LTEXT "&Комбінація клавіш:", -1, 8, 64, 60, 10
+    CONTROL "", IDC_INTSHCUT_HOTKEY, "msctls_hotkey32", WS_BORDER | WS_TABSTOP, 72, 62, 172, 12
+    LTEXT "&Вікно:", -1, 8, 82, 60, 10
+    COMBOBOX IDC_INTSHCUT_SHOWCMD, 72, 80, 172, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    CONTROL "", -1, "Static", SS_ETCHEDHORZ, 8, 102, 236, 1
+    PUSHBUTTON "&Змінити піктограму...", IDC_INTSHCUT_CHANGEICON, 72, 110, 70, 14
+}
+#endif

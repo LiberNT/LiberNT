@@ -40,6 +40,33 @@ service_handler(DWORD ctrl)
 }
 
 static void
+check_monitors(void)
+{
+    static const DWORD Flags[] = { 0, EDD_GET_DEVICE_INTERFACE_NAME };
+    static const POINT Origin = { 0, 0 };
+    DISPLAY_DEVICEW Device;
+    MONITORINFOEXW Info;
+    HMONITOR hMonitor;
+    ULONG i;
+
+    hMonitor = MonitorFromPoint(Origin, MONITOR_DEFAULTTOPRIMARY);
+    service_ok(hMonitor != NULL, "Session 0 has no primary monitor\n");
+    ZeroMemory(&Info, sizeof(Info));
+    Info.cbSize = sizeof(Info);
+    service_ok(GetMonitorInfoW(hMonitor, (LPMONITORINFO)&Info), "GetMonitorInfoW failed: %lu\n", GetLastError());
+    service_ok(Info.szDevice[0] != UNICODE_NULL, "The primary monitor of session 0 has no device name\n");
+    service_trace("Session 0 monitor is on %S\n", Info.szDevice);
+
+    for (i = 0; i < ARRAYSIZE(Flags); i++)
+    {
+        ZeroMemory(&Device, sizeof(Device));
+        Device.cb = sizeof(Device);
+        service_ok(!EnumDisplayDevicesW(Info.szDevice, 0, &Device, Flags[i]), "[%lu] %S has monitor %S\n", i, Info.szDevice, Device.DeviceName);
+        service_ok(Device.DeviceName[0] == UNICODE_NULL, "[%lu] The device name is %S\n", i, Device.DeviceName);
+    }
+}
+
+static void
 check_screen_dc(void)
 {
     DISPLAY_DEVICEW Device;
@@ -84,6 +111,7 @@ service_main(DWORD dwArgc, LPWSTR *lpszArgv)
 
     report_service_status(SERVICE_RUNNING);
     check_screen_dc();
+    check_monitors();
     report_service_status(SERVICE_STOPPED);
 }
 

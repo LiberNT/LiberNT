@@ -1,10 +1,11 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/modules/rostests/apitests/include)
+include_directories(${LIBERNT_SOURCE_DIR}/modules/rostests/apitests/include)
 
 list(APPEND SOURCE
     PkgqCache.c
     PkgqCore.c
     PkgqRun.c
+    PkgqView.c
     testlist.c)
 
 add_executable(pkgqueue_unittest ${SOURCE})

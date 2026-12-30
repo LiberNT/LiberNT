@@ -10,61 +10,50 @@ BEGIN
     IDS_USAGE "Provides Help information for LiberNT commands.\n\n\
 HELP [command]\n\n\
   command - Display help information for this command.\n"
-    IDS_HELP1 "Liste av alle tilgjengelige kommandoer (+ beskrivelse)\n\n\
-help kommando\n\
-kommando /?     For mer informasjon om en bestemt kommando\n\n\
-?        Lister alle tilgjengelige kommando uten beskrivelse).\n\
-ALIAS    Sett, fjern eller vis alias.\n\
-ATTRIB   Viser eller endre fil attributter.\n\
-BEEP     Piper i høyttaleren.\n\
-CALL     Starte et satsvis program fra et annet.\n\
-CD       Vis navnet på eller endrer gjeldende mappe.\n\
-CHCP     Viser eller angir nummer på aktiv tegntabell.\n\
-CHOICE   Venter til bruken velger en av et sett av valg.\n\
-CLS      Tømmer skjermen.\n\
-CMD      Start en ny forekomst av LiberNT kommandotolk.\n\
-COLOR    Angir standard forgrunn- og bakgrunnsfargr for konsollen.\n\
-COPY     Kopierer en eller flere filer til en annen plassering.\n\
-DATE     Viser eller angir datoen.\n\
-DELETE   Sletter en eller flere filer.\n\
-DIR      Viser en liste over filer og undermapper i en mappe.\n\
-ECHO     Viser meldinger, eller slår kommandoecho på eller av.\n\
-ERASE    Sletter en eller flere filer.\n\
-EXIT     Avslutter programmet CMD.EXE program (kommandotolken).\n\
-FOR      Kjør en bestemt kommando for hver fil i et sett av filer.\n\
-FREE     Viser ledig diskplass.\n\
-GOTO     Leder LiberNT kommandotolk til en merket linje i\n\
-         et satsvis program.\n\
-HELP     Viser hjelpeinformasjon for LiberNT-kommandoer.\n\
-HISTORY  Lister alle kommandoer som har blitt brukt\n\
-IF       Utføre betinget behandling i satsvise programmer.\n\
-LABEL    Oppretter, endrer, eller sletter volumnavnet på en disk.\n\
-MD       Oppretter en mappe.\n\
-MKDIR    Oppretter en mappe.\n\
-MKLINK   Creates a filesystem link object.\n\
-MOVE     Flytter en eller flere filer fra en mappe til en annen.\n\
-PATH     Vis eller sett en søkesti for kjørbare filer.\n\
-PAUSE    Avbryter behandling av en satsvis fil, og viser en melding.\n\
-POPD     Fjenoppretter den forige verdien av gjeldende mappe, lagret av\n\
-         PUSHD.\n\
-PROMPT   Endre kommandoledeteksten.\n\
-PUSHD    Lagre gjeldende mappe og endrer den etterpå.\n\
-RD       Fjerner en mappe.\n\
-REM      Angir kommentarer i satsvise filer.\n\
-REN      Gir nytt navn til en eller flere filer.\n\
-RENAME   Gir nytt navn til en eller flere filer.\n\
-RMDIR    Fjerner en mappe.\n\
-SCREEN   Flytter markør.\n\
-SET      Vis, sett, eller fjern LiberNT miljøvariabel.\n\
-SHIFT    Shift plass for erstattelige parameter i satsvise filer.\n"
-    IDS_HELP2 "START    Start et separat vindu til å kjøre et spesifisert program eller kommando.\n\
-         Utfører kommando.\n\
-TIME     Vis eller sett system tid.\n\
-TIMER    Håndtere stoppeklokker (maks 10 stk).\n\
-TITLE    Sett vindustittel for CMD.EXE sesjon.\n\
-TYPE     Vis innholdet i en tekst fil.\n\
-VER      Viser LiberNT versjon.\n\
-VERIFY   Forteller LiberNT om å bekrefte om dine filer er skrevet\n\
-         riktig til disk.\n\
-VOL      Vis et volums navn og serienummer.\n"
+    IDS_ASSOC "Manage file name associations."
+    IDS_ATTRIB "Viser eller endre fil attributter."
+    IDS_CALL "Starte et satsvis program fra et annet."
+    IDS_CD "Vis navnet på eller endrer gjeldende mappe."
+    IDS_CHCP "Viser eller angir nummer på aktiv tegntabell."
+    IDS_CHDIR "Vis navnet på eller endrer gjeldende mappe."
+    IDS_CHOICE "Venter til bruken velger en av et sett av valg."
+    IDS_CLS "Tømmer skjermen."
+    IDS_CMD "Start en ny forekomst av LiberNT kommandotolk."
+    IDS_COLOR "Angir standard forgrunn- og bakgrunnsfargr for konsollen."
+    IDS_COPY "Kopierer en eller flere filer til en annen plassering."
+    IDS_DATE "Viser eller angir datoen."
+    IDS_DEL "Sletter en eller flere filer."
+    IDS_DIR "Viser en liste over filer og undermapper i en mappe."
+    IDS_ECHO "Viser meldinger, eller slår kommandoecho på eller av."
+    IDS_ERASE "Sletter en eller flere filer."
+    IDS_EXIT "Avslutter programmet CMD.EXE program (kommandotolken)."
+    IDS_FOR "Kjør en bestemt kommando for hver fil i et sett av filer."
+    IDS_GOTO "Leder LiberNT kommandotolk til en merket linje i et satsvis program."
+    IDS_HELP "Viser hjelpeinformasjon for LiberNT-kommandoer."
+    IDS_IF "Utføre betinget behandling i satsvise programmer."
+    IDS_LABEL "Oppretter, endrer, eller sletter volumnavnet på en disk."
+    IDS_MD "Oppretter en mappe."
+    IDS_MKDIR "Oppretter en mappe."
+    IDS_MKLINK "Creates a filesystem link object."
+    IDS_MOVE "Flytter en eller flere filer fra en mappe til en annen."
+    IDS_PATH "Vis eller sett en søkesti for kjørbare filer."
+    IDS_PAUSE "Avbryter behandling av en satsvis fil, og viser en melding."
+    IDS_POPD "Fjenoppretter den forige verdien av gjeldende mappe, lagret av PUSHD."
+    IDS_PROMPT "Endre kommandoledeteksten."
+    IDS_PUSHD "Lagre gjeldende mappe og endrer den etterpå."
+    IDS_RD "Fjerner en mappe."
+    IDS_REM "Angir kommentarer i satsvise filer."
+    IDS_REN "Gir nytt navn til en eller flere filer."
+    IDS_RENAME "Gir nytt navn til en eller flere filer."
+    IDS_REPLACE "Replace files in a destination directory."
+    IDS_RMDIR "Fjerner en mappe."
+    IDS_SET "Vis, sett, eller fjern LiberNT miljøvariabel."
+    IDS_SHIFT "Shift plass for erstattelige parameter i satsvise filer."
+    IDS_START "Start et separat vindu til å kjøre et spesifisert program eller kommando. Utfører kommando."
+    IDS_TIME "Vis eller sett system tid."
+    IDS_TITLE "Sett vindustittel for CMD.EXE sesjon."
+    IDS_TYPE "Vis innholdet i en tekst fil."
+    IDS_VER "Viser LiberNT versjon."
+    IDS_VERIFY "Forteller LiberNT om å bekrefte om dine filer er skrevet riktig til disk."
+    IDS_VOL "Vis et volums navn og serienummer."
 END

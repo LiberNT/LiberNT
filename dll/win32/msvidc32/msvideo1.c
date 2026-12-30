@@ -340,7 +340,7 @@ CRAM_DecompressQuery( Msvideo1Context *info, LPBITMAPINFO in, LPBITMAPINFO out )
             return ICERR_BADFORMAT;
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if(( in->bmiHeader.biPlanes != out->bmiHeader.biPlanes ) ||
           ( in->bmiHeader.biHeight != out->bmiHeader.biHeight &&
             in->bmiHeader.biHeight != -out->bmiHeader.biHeight ) ||
@@ -428,7 +428,7 @@ static void convert_depth(char *input, int depth_in, char *output, BITMAPINFOHEA
             0xc5, 0xce, 0xd6, 0xde, 0xe6, 0xef, 0xf7, 0xff,
         };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         for (y = 0; y < abs(out_hdr->biHeight); y++)
         {
             WORD *src_row = (WORD *)(input + y * stride_in);
@@ -471,7 +471,7 @@ static LRESULT CRAM_Decompress( Msvideo1Context *info, ICDECOMPRESS *icd, DWORD 
 
     output = icd->lpOutput;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (icd->lpbiOutput->biBitCount != info->depth)
     {
         output = HeapAlloc(GetProcessHeap(), 0, get_stride(width, info->depth) * abs(height));
@@ -546,7 +546,7 @@ static LRESULT CRAM_DecompressEx( Msvideo1Context *info, ICDECOMPRESSEX *icd, DW
 
     output = icd->lpDst;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (icd->lpbiDst->biBitCount != info->depth)
     {
         output = HeapAlloc(GetProcessHeap(), 0, get_stride(width, info->depth) * abs(height));
@@ -610,7 +610,7 @@ static LRESULT CRAM_GetInfo( const Msvideo1Context *info, ICINFO *icinfo, DWORD 
 
     icinfo->dwSize = sizeof(ICINFO);
     icinfo->fccType = ICTYPE_VIDEO;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     icinfo->fccHandler = MSVC_MAGIC;
 #else
     icinfo->fccHandler = info ? info->dwMagic : CRAM_MAGIC;

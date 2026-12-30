@@ -28,12 +28,14 @@
 #include "winnt.h"
 #include "winternl.h"
 #include "wow64_private.h"
+#include <regview.h>
 #include "wine/debug.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(wow);
 
 static const UNICODE_STRING wow6432node_str = RTL_CONSTANT_STRING( L"Wow6432Node" );
 static const UNICODE_STRING registry_str = RTL_CONSTANT_STRING( L"\\REGISTRY" );
+static const UNICODE_STRING software_str = RTL_CONSTANT_STRING( L"\\REGISTRY\\MACHINE\\SOFTWARE" );
 static const UNICODE_STRING classes_str = RTL_CONSTANT_STRING( L"\\REGISTRY\\MACHINE\\SOFTWARE\\Classes" );
 static const UNICODE_STRING classes_wow64_str = RTL_CONSTANT_STRING( L"\\REGISTRY\\MACHINE\\SOFTWARE\\Classes\\Wow6432Node" );
 
@@ -60,20 +62,35 @@ static BOOL is_wow6432node_element( const UNICODE_STRING *name )
     return RtlEqualUnicodeString( &element, &wow6432node_str, TRUE );
 }
 
-static NTSTATUS open_relative( HANDLE *ret, HANDLE root, const UNICODE_STRING *name, ACCESS_MASK access )
+static NTSTATUS open_relative( HANDLE *ret, HANDLE root, const UNICODE_STRING *name, ACCESS_MASK access, HANDLE transaction )
 {
     OBJECT_ATTRIBUTES attr;
 
     InitializeObjectAttributes( &attr, (UNICODE_STRING *)name, OBJ_CASE_INSENSITIVE, root, NULL );
+    if (transaction) return NtOpenKeyTransactedEx( ret, access, &attr, 0, transaction );
     return NtOpenKeyEx( ret, access, &attr, 0 );
 }
 
-static HANDLE open_wow6432node( HANDLE key, ACCESS_MASK access )
+static HANDLE open_wow6432node( HANDLE key, ACCESS_MASK access, HANDLE transaction )
 {
     HANDLE ret;
 
-    if (open_relative( &ret, key, &wow6432node_str, access )) return 0;
+    if (open_relative( &ret, key, &wow6432node_str, access, transaction )) return 0;
     return ret;
+}
+
+/* Whether the 32-bit view of a key looks the name up in its Wow6432Node */
+static BOOL enters_wow6432node( HANDLE key, const UNICODE_STRING *rest )
+{
+    char buffer[sizeof(KEY_NAME_INFORMATION) + 512 * sizeof(WCHAR)];
+    KEY_NAME_INFORMATION *info = (KEY_NAME_INFORMATION *)buffer;
+    UNICODE_STRING name;
+    ULONG len;
+
+    if (NtQueryKey( key, KeyNameInformation, info, sizeof(buffer), &len )) return FALSE;
+    name.Buffer = info->Name;
+    name.Length = name.MaximumLength = info->NameLength;
+    return RegViewEntersNode( &name, rest );
 }
 
 static NTSTATUS final_open( HANDLE *ret, ACCESS_MASK access, OBJECT_ATTRIBUTES *attr, ULONG options, HANDLE transaction )
@@ -87,6 +104,23 @@ static NTSTATUS final_create( HANDLE *ret, ACCESS_MASK access, OBJECT_ATTRIBUTES
 {
     if (transaction) return NtCreateKeyTransacted( ret, access, attr, index, class, options, transaction, dispos );
     return NtCreateKey( ret, access, attr, index, class, options, dispos );
+}
+
+static HANDLE open_view_node( HANDLE key, const UNICODE_STRING *rest, BOOL create, HANDLE transaction )
+{
+    HANDLE ret = open_wow6432node( key, MAXIMUM_ALLOWED, transaction );
+    OBJECT_ATTRIBUTES attr;
+
+    if (!ret && !create) return 0;
+    if (enters_wow6432node( key, rest ))
+    {
+        if (ret) return ret;
+        InitializeObjectAttributes( &attr, (UNICODE_STRING *)&wow6432node_str, OBJ_CASE_INSENSITIVE, key, NULL );
+        if (final_create( &ret, MAXIMUM_ALLOWED, &attr, 0, NULL, 0, transaction, NULL )) return 0;
+        return ret;
+    }
+    if (ret) NtClose( ret );
+    return 0;
 }
 
 static NTSTATUS final_open_relative( HANDLE *ret, HANDLE root, const UNICODE_STRING *name, ACCESS_MASK access,
@@ -111,12 +145,30 @@ static BOOL key_has_name( HANDLE key, const UNICODE_STRING *expect )
     return RtlEqualUnicodeString( &name, expect, TRUE );
 }
 
-static NTSTATUS open_shared_classes( HANDLE *ret )
+static BOOL is_same_key( HANDLE key1, HANDLE key2 )
 {
-    return open_relative( ret, 0, &classes_str, MAXIMUM_ALLOWED );
+    char buffer1[sizeof(KEY_NAME_INFORMATION) + 512 * sizeof(WCHAR)];
+    char buffer2[sizeof(KEY_NAME_INFORMATION) + 512 * sizeof(WCHAR)];
+    KEY_NAME_INFORMATION *info1 = (KEY_NAME_INFORMATION *)buffer1;
+    KEY_NAME_INFORMATION *info2 = (KEY_NAME_INFORMATION *)buffer2;
+    UNICODE_STRING name1, name2;
+    ULONG len;
+
+    if (NtQueryKey( key1, KeyNameInformation, info1, sizeof(buffer1), &len )) return FALSE;
+    if (NtQueryKey( key2, KeyNameInformation, info2, sizeof(buffer2), &len )) return FALSE;
+    name1.Buffer = info1->Name;
+    name1.Length = name1.MaximumLength = info1->NameLength;
+    name2.Buffer = info2->Name;
+    name2.Length = name2.MaximumLength = info2->NameLength;
+    return RtlEqualUnicodeString( &name1, &name2, TRUE );
 }
 
-static NTSTATUS open_view_by_name( HANDLE *ret, HANDLE key )
+static NTSTATUS open_shared_classes( HANDLE *ret, HANDLE transaction )
+{
+    return open_relative( ret, 0, &classes_str, MAXIMUM_ALLOWED, transaction );
+}
+
+static NTSTATUS open_view_by_name( HANDLE *ret, HANDLE key, HANDLE transaction )
 {
     char buffer[sizeof(KEY_NAME_INFORMATION) + 512 * sizeof(WCHAR)];
     KEY_NAME_INFORMATION *info = (KEY_NAME_INFORMATION *)buffer;
@@ -131,7 +183,7 @@ static NTSTATUS open_view_by_name( HANDLE *ret, HANDLE key )
     element.Buffer = name.Buffer;
     element.Length = element.MaximumLength = min( name.Length, registry_str.Length );
     if (!RtlEqualUnicodeString( &element, &registry_str, TRUE )) return STATUS_OBJECT_NAME_NOT_FOUND;
-    if ((status = open_relative( &current, 0, &registry_str, MAXIMUM_ALLOWED ))) return status;
+    if ((status = open_relative( &current, 0, &registry_str, MAXIMUM_ALLOWED, transaction ))) return status;
     skip_element( &name, registry_str.Length );
 
     while (name.Length)
@@ -140,11 +192,11 @@ static NTSTATUS open_view_by_name( HANDLE *ret, HANDLE key )
 
         element.Buffer = name.Buffer;
         element.Length = element.MaximumLength = element_length( &name );
-        status = open_relative( &child, current, &element, MAXIMUM_ALLOWED );
+        status = open_relative( &child, current, &element, MAXIMUM_ALLOWED, transaction );
         NtClose( current );
         if (status) return status;
         skip_element( &name, element.Length );
-        if (descend && (!name.Length || !is_wow6432node_element( &name )) && (view = open_wow6432node( child, MAXIMUM_ALLOWED )))
+        if (descend && (!name.Length || !is_wow6432node_element( &name )) && (view = open_view_node( child, &name, FALSE, transaction )))
         {
             NtClose( child );
             child = view;
@@ -178,6 +230,7 @@ static NTSTATUS open_redirected_key( HANDLE *ret, ACCESS_MASK access, const OBJE
     ACCESS_MASK native_access = access & ~KEY_WOW64_RES;
     UNICODE_STRING name, element;
     OBJECT_ATTRIBUTES final_attr;
+    UNICODE_STRING no_rest = { 0 };
     HANDLE current, owned = 0, child, view, shared;
     BOOL final_is_wow6432node, wowshare;
     NTSTATUS status;
@@ -194,7 +247,7 @@ static NTSTATUS open_redirected_key( HANDLE *ret, ACCESS_MASK access, const OBJE
         if (!RtlEqualUnicodeString( &element, &registry_str, TRUE ) ||
             (name.Length > registry_str.Length && name.Buffer[registry_str.Length / sizeof(WCHAR)] != '\\'))
             return STATUS_NOT_SUPPORTED;
-        if (open_relative( &owned, 0, &registry_str, MAXIMUM_ALLOWED )) return STATUS_NOT_SUPPORTED;
+        if (open_relative( &owned, 0, &registry_str, MAXIMUM_ALLOWED, transaction )) return STATUS_NOT_SUPPORTED;
         current = owned;
         skip_element( &name, registry_str.Length );
     }
@@ -206,13 +259,21 @@ static NTSTATUS open_redirected_key( HANDLE *ret, ACCESS_MASK access, const OBJE
     {
         if (access & KEY_WOW64_32KEY)
         {
-            if (!open_view_by_name( &view, current ))
+            if (!open_view_by_name( &view, current, transaction ))
             {
-                owned = current = view;
+                if (is_same_key( view, current )) NtClose( view );
+                else owned = current = view;
             }
         }
-        else if (key_has_name( current, &classes_str ) && (view = open_wow6432node( current, MAXIMUM_ALLOWED )))
+        else if (key_has_name( current, &classes_str ) && (view = open_wow6432node( current, MAXIMUM_ALLOWED, transaction )))
         {
+            owned = current = view;
+        }
+
+        if (RegViewIsRedirectedClass( &name ) && !key_has_name( current, &software_str ) && !key_has_name( current, &classes_str ) &&
+            (view = open_view_node( current, &name, create, transaction )))
+        {
+            if (owned) NtClose( owned );
             owned = current = view;
         }
     }
@@ -224,11 +285,11 @@ static NTSTATUS open_redirected_key( HANDLE *ret, ACCESS_MASK access, const OBJE
         skip_element( &name, element.Length );
         if (!name.Length) break;
 
-        status = open_relative( &child, current, &element, MAXIMUM_ALLOWED );
+        status = open_relative( &child, current, &element, MAXIMUM_ALLOWED, transaction );
         if (status == STATUS_OBJECT_NAME_NOT_FOUND && key_has_name( current, &classes_wow64_str ) &&
-            !open_shared_classes( &shared ))
+            !open_shared_classes( &shared, transaction ))
         {
-            status = open_relative( &child, shared, &element, MAXIMUM_ALLOWED );
+            status = open_relative( &child, shared, &element, MAXIMUM_ALLOWED, transaction );
             NtClose( shared );
         }
         if (status)
@@ -236,7 +297,7 @@ static NTSTATUS open_redirected_key( HANDLE *ret, ACCESS_MASK access, const OBJE
             if (owned) NtClose( owned );
             return status == STATUS_ACCESS_DENIED ? STATUS_NOT_SUPPORTED : status;
         }
-        if (!is_wow6432node_element( &name ) && (view = open_wow6432node( child, MAXIMUM_ALLOWED )))
+        if (!is_wow6432node_element( &name ) && (view = open_view_node( child, &name, create, transaction )))
         {
             NtClose( child );
             child = view;
@@ -264,7 +325,7 @@ static NTSTATUS open_redirected_key( HANDLE *ret, ACCESS_MASK access, const OBJE
     else
     {
         status = final_open( ret, native_access, &final_attr, create ? 0 : options, transaction );
-        if (status == STATUS_OBJECT_NAME_NOT_FOUND && wowshare && !open_shared_classes( &shared ))
+        if (status == STATUS_OBJECT_NAME_NOT_FOUND && wowshare && !open_shared_classes( &shared, transaction ))
         {
             final_attr.RootDirectory = shared;
             if (create) status = final_create( ret, native_access, &final_attr, index, class, options, transaction, dispos );
@@ -288,7 +349,8 @@ static NTSTATUS open_redirected_key( HANDLE *ret, ACCESS_MASK access, const OBJE
                 *ret = shared;
             }
         }
-        else if (!final_open_relative( &view, *ret, &wow6432node_str, native_access, attr->Attributes & OBJ_INHERIT, transaction ))
+        else if (enters_wow6432node( *ret, &no_rest ) &&
+                 !final_open_relative( &view, *ret, &wow6432node_str, native_access, attr->Attributes & OBJ_INHERIT, transaction ))
         {
             if (key_has_name( view, &classes_wow64_str )) NtClose( view );
             else
@@ -374,6 +436,7 @@ NTSTATUS WINAPI wow64_NtCreateKeyTransacted( UINT *args )
     HANDLE handle = 0;
     NTSTATUS status;
 
+    if (!transacted) return STATUS_INVALID_HANDLE;
     *handle_ptr = 0;
     status = wow64_create_key( &handle, access, objattr_32to64( &attr, attr32 ), index, unicode_str_32to64( &class, class32 ), options, transacted, dispos );
     put_handle( handle_ptr, handle );
@@ -609,6 +672,7 @@ NTSTATUS WINAPI wow64_NtOpenKeyTransacted( UINT *args )
     HANDLE handle = 0;
     NTSTATUS status;
 
+    if (!transaction) return STATUS_INVALID_HANDLE;
     *handle_ptr = 0;
     status = wow64_open_key( &handle, access, objattr_32to64( &attr, attr32 ), 0, transaction );
     put_handle( handle_ptr, handle );
@@ -631,6 +695,7 @@ NTSTATUS WINAPI wow64_NtOpenKeyTransactedEx( UINT *args )
     HANDLE handle = 0;
     NTSTATUS status;
 
+    if (!transaction) return STATUS_INVALID_HANDLE;
     *handle_ptr = 0;
     status = wow64_open_key( &handle, access, objattr_32to64( &attr, attr32 ), options, transaction );
     put_handle( handle_ptr, handle );

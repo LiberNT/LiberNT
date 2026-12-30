@@ -2282,7 +2282,15 @@ LibIP6GetBestRouteCallback(void *arg)
         struct netif *Owner;
 
         if (ip6_addr_has_scope(&Source, IP6_UNICAST) && (Netif || Request->ScopeId))
-            ip6_addr_assign_zone(&Source, IP6_UNICAST, Netif ? Netif : LibIP6FindNetif(Request->ScopeId));
+        {
+            Owner = Netif ? Netif : LibIP6FindNetif(Request->ScopeId);
+            if (!Owner)
+            {
+                Msg->Status = STATUS_NOT_FOUND;
+                return;
+            }
+            ip6_addr_assign_zone(&Source, IP6_UNICAST, Owner);
+        }
         Owner = LibIP6SourceNetif(&Source);
         if (!Owner || (Netif && Owner != Netif))
         {

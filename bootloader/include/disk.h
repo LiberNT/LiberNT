@@ -37,6 +37,14 @@ DkFlush(
     _In_ PDK_DEVICE Device);
 
 BOOLEAN
+DkOpenPartition(
+    _In_ PDK_DEVICE Disk,
+    _In_ ULONGLONG Offset,
+    _In_ ULONGLONG Length,
+    _In_ ULONG Number,
+    _Out_ PDK_DEVICE Partition);
+
+BOOLEAN
 DkOpenBcdDevice(
     _In_ PBCD_DEVICE BcdDevice,
     _Out_ PDK_DEVICE Device);

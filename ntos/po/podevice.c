@@ -421,9 +421,21 @@ PoRequestPowerIrp(
     }
     else
     {
+        Stack->Parameters.Power.SystemContext = 0;
         Stack->Parameters.Power.Type = DevicePowerState;
         Stack->Parameters.Power.State = PowerState;
         Stack->Parameters.Power.ShutdownType = PowerActionNone;
+        if (PowerState.DeviceState >= PowerDeviceD1 && PowerState.DeviceState <= PowerDeviceD3)
+        {
+            KeAcquireSpinLock(&PopDopeGlobalLock, &OldIrql);
+            if (PopAction.IrpMinor != 0 && PopAction.SystemState != PowerSystemWorking)
+            {
+                ASSERT(PopAction.IrpMinor == IRP_MN_QUERY_POWER || PopAction.IrpMinor == IRP_MN_SET_POWER);
+                ASSERT(PopAction.Action != PowerActionNone);
+                Stack->Parameters.Power.ShutdownType = PopAction.Action;
+            }
+            KeReleaseSpinLock(&PopDopeGlobalLock, OldIrql);
+        }
     }
 
     if (IrpOut != NULL) *IrpOut = Irp;
@@ -789,4 +801,45 @@ PoSetSystemWakeDevice(
 {
     ASSERT(DeviceObject != NULL);
     InterlockedExchangePointer((PVOID volatile *)&PopWakeDevice, DeviceObject);
+}
+
+#define POP_DIRECTED_DRIPS_VALID_FLAGS 0x0000003F
+
+NTSTATUS
+NTAPI
+PoDirectedDripsSetDeviceFlags(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ ULONG Flags)
+{
+    PDEVICE_NODE DeviceNode;
+
+    if (DeviceObject == NULL || (Flags & ~POP_DIRECTED_DRIPS_VALID_FLAGS))
+        return STATUS_INVALID_PARAMETER;
+
+    DeviceNode = IoGetDevObjExtension(DeviceObject)->DeviceNode;
+    if (DeviceNode == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    /* TODO: the flags are kept; no directed runtime idle transition reads them */
+    InterlockedOr((volatile LONG *)&DeviceNode->DirectedDripsState.Flags, (LONG)Flags);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+PoDirectedDripsClearDeviceFlags(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ ULONG Flags)
+{
+    PDEVICE_NODE DeviceNode;
+
+    if (DeviceObject == NULL || (Flags & ~POP_DIRECTED_DRIPS_VALID_FLAGS))
+        return STATUS_INVALID_PARAMETER;
+
+    DeviceNode = IoGetDevObjExtension(DeviceObject)->DeviceNode;
+    if (DeviceNode == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    InterlockedAnd((volatile LONG *)&DeviceNode->DirectedDripsState.Flags, ~(LONG)Flags);
+    return STATUS_SUCCESS;
 }
