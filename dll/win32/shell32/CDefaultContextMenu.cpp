@@ -670,14 +670,14 @@ CDefaultContextMenu::EnumerateDynamicContextHandlerForKey(HKEY hRootKey)
 
         /* Key name or key value is CLSID */
         CLSID clsid;
-        hr = CLSIDFromString(wszName, &clsid);
+        hr = IIDFromString(wszName, &clsid);
         if (hr == S_OK)
             pwszClsid = wszName;
         else
         {
             DWORD cchBuf = _countof(wszBuf);
             if (RegGetValueW(hKey, wszName, NULL, RRF_RT_REG_SZ, NULL, wszBuf, &cchBuf) == ERROR_SUCCESS)
-                hr = CLSIDFromString(wszBuf, &clsid);
+                hr = IIDFromString(wszBuf, &clsid);
             pwszClsid = wszBuf;
         }
 
@@ -875,18 +875,23 @@ CDefaultContextMenu::AddStaticContextMenusToMenu(
         if (RegOpenKeyExW(info.hkClass, wszKey, 0, KEY_READ, &hkVerb) == ERROR_SUCCESS)
         {
             DWORD cbIcon = sizeof(wszIcon);
+            /* TODO: take the icon and state of an ExplorerCommandHandler verb from IExplorerCommand::GetIcon and GetState */
             if (RegGetValueW(hkVerb, NULL, L"Icon", RRF_RT_REG_SZ, NULL, wszIcon, &cbIcon) != ERROR_SUCCESS)
                 wszIcon[0] = UNICODE_NULL;
             if (!(uFlags & CMF_OPTIMIZEFORINVOKE))
             {
                 DWORD cbVerb = sizeof(wszDispVerb);
-                LONG res = RegLoadMUIStringW(hkVerb, L"MUIVerb", wszDispVerb, cbVerb, NULL, 0, NULL);
-                if (res || !*wszDispVerb)
-                    res = RegLoadMUIStringW(hkVerb, NULL, wszDispVerb, cbVerb, NULL, 0, NULL);
+                LONG res = ERROR_SUCCESS;
+
+                if (FAILED(SHELL_GetExplorerCommandTitle(hkVerb, m_pDataObj, m_pidlFolder, wszDispVerb, _countof(wszDispVerb))))
+                {
+                    res = RegLoadMUIStringW(hkVerb, L"MUIVerb", wszDispVerb, cbVerb, NULL, 0, NULL);
+                    if (res || !*wszDispVerb)
+                        res = RegLoadMUIStringW(hkVerb, NULL, wszDispVerb, cbVerb, NULL, 0, NULL);
+                }
 
                 if ((res == ERROR_SUCCESS && *wszDispVerb) ||
                     (idVerbRes && LoadStringW(shell32_hInstance, idVerbRes, wszDispVerb, _countof(wszDispVerb))) ||
-                    SUCCEEDED(SHELL_GetExplorerCommandTitle(hkVerb, m_pDataObj, m_pidlFolder, wszDispVerb, _countof(wszDispVerb))) ||
                     SUCCEEDED(GetFriendlyVerb(info.Verb, wszDispVerb, _countof(wszDispVerb))))
                 {
                     mii.dwTypeData = wszDispVerb;
@@ -1786,7 +1791,12 @@ CDefaultContextMenu::InvokePidl(LPCMINVOKECOMMANDINFOEX lpcmi, LPCITEMIDLIST pid
     if (!sei.lpClass && (lpcmi->fMask & (CMIC_MASK_HASLINKNAME | CMIC_MASK_HASTITLE)) && unicode)
         sei.lpClass = lpcmi->lpTitleW; // Forward .lnk path from CShellLink::DoOpen (for consrv STARTF_TITLEISLINKNAME)
 
-    HRESULT hr = ShellExecuteExW(&sei) ? S_OK : HResultFromWin32(GetLastError());
+    HRESULT hr = S_OK;
+    if (!ShellExecuteExW(&sei))
+    {
+        DWORD dwError = (lpcmi->fMask & CMIC_MASK_FLAG_NO_UI) ? GetLastError() : ERROR_CANCELLED;
+        hr = dwError ? HResultFromWin32(dwError) : E_FAIL;
+    }
     ILFree(pidlFull);
     return hr;
 }
@@ -1829,7 +1839,7 @@ CDefaultContextMenu::InvokeRegVerb(
     LPCMINVOKECOMMANDINFOEX lpcmi)
 {
     INT iCmd = LOWORD(lpcmi->lpVerb);
-    HRESULT hr;
+    HRESULT hr, hrItems = S_OK;
     UINT i;
 
     POSITION it = m_StaticEntries.FindIndex(iCmd);
@@ -1881,6 +1891,23 @@ CDefaultContextMenu::InvokeRegVerb(
                                          lpcmi, static_cast<IContextMenu*>(this));
         }
 
+        CComPtr<IExplorerCommand> pCommand;
+        hr = SHELL_GetRegCLSID(VerbKey, NULL, L"ExplorerCommandHandler", clsid);
+        if (SUCCEEDED(hr))
+            hr = CoCreateInstance(clsid, NULL, CLSCTX_ALL, IID_PPV_ARG(IExplorerCommand, &pCommand));
+        if (SUCCEEDED(hr))
+        {
+            CScopedSetObjectWithSite site(pCommand, static_cast<IContextMenu*>(this));
+            CComPtr<IPropertyBag> pPB;
+            CComPtr<IShellItemArray> pSIA;
+            SHCreatePropertyBagOnRegKey(VerbKey, NULL, STGM_READ, IID_PPV_ARG(IPropertyBag, &pPB));
+            IUnknown_InitializeCommand(pCommand, pEntry->Verb.GetString(), pPB);
+            hr = GetSelectionItemArray(&pSIA);
+            if (FAILED_UNEXPECTEDLY(hr))
+                return hr;
+            return pCommand->Invoke(pSIA, NULL);
+        }
+
         CComPtr<IDropTarget> pDT;
         hr = m_pDataObj ? SHELL_GetRegCLSID(VerbKey, L"DropTarget", L"CLSID", clsid) : E_FAIL;
         if (SUCCEEDED(hr))
@@ -1918,13 +1945,15 @@ CDefaultContextMenu::InvokeRegVerb(
             }
         }
 
-        InvokePidl(lpcmi, m_apidl[i], pEntry);
+        HRESULT hrItem = InvokePidl(lpcmi, m_apidl[i], pEntry);
+        if (FAILED(hrItem) && SUCCEEDED(hrItems))
+            hrItems = hrItem;
     }
 
     if (!m_cidl && m_pidlFolder)
         return InvokePidl(lpcmi, NULL, pEntry);
 
-    return S_OK;
+    return hrItems;
 }
 
 HRESULT

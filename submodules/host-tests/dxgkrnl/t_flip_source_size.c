@@ -256,6 +256,27 @@ static VOID Refused(PCSTR Name, ULONG Width, BOOLEAN ColorFill, BOOLEAN Blt, BOO
     Finish();
 }
 
+/* A window's buffer may be made for the desktop's source: it is still scanned out at the mode of the source it is shown on */
+static VOID WindowFlip(PCSTR Name, ULONG Width, BOOLEAN Admitted)
+{
+    RXGK_FLIP_REQUEST Request;
+    NTSTATUS Status;
+
+    Start(Name, Width, Width / 2, Width, Width / 2);
+    RtlZeroMemory(&Request, sizeof(Request));
+    Primary.PrimaryVidPnSourceId = 0;
+    Request.Source = 1;
+    Request.Window = 9;
+    Request.Revision = Request.Update = 1;
+    Request.Frame.Set.Device = 1;
+    Request.Frame.Set.Count = 2;
+    Request.Frame.Set.Allocations[0] = PRIMARY;
+    Request.Frame.Released = 1;
+    Status = DxgkpFlipSubmit(&Request);
+    HOST_CHECK_MSG((Status == ADMITTED) == Admitted, "%s: 0x%08X", Case, Status);
+    Finish();
+}
+
 /* The mode of the source changes after the flip was admitted and before it is scanned out */
 static VOID ModeChange(PCSTR Name, ULONG Width, ULONG Height, ULONG NewWidth, ULONG NewHeight, NTSTATUS Expected)
 {
@@ -289,6 +310,8 @@ int main(void)
     Refused("a flip with a blt", 0, FALSE, TRUE, FALSE, FALSE, STATUS_INVALID_PARAMETER);
     Refused("a flip with a destination", 0, FALSE, FALSE, TRUE, FALSE, STATUS_INVALID_PARAMETER);
     Refused("a flip with sub-rectangles", 0, FALSE, FALSE, FALSE, TRUE, STATUS_INVALID_PARAMETER);
+    WindowFlip("a window flip to a source with a mode", 4, TRUE);
+    WindowFlip("a window flip to a source without a mode", 0, FALSE);
     ModeChange("the same mode", 8, 4, 8, 4, STATUS_SUCCESS);
     ModeChange("a larger mode", 8, 4, 12, 6, STATUS_SUCCESS);
     ModeChange("a smaller mode", 12, 6, 8, 4, STATUS_SUCCESS);

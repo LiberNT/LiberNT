@@ -187,10 +187,14 @@ class Commits(unittest.TestCase):
     def test_bad_subject(self):
         self.assertEqual(commits("Address review"), ["commit_subject"])
 
-    def test_ai_trailer(self):
-        message = "[DOC] Fix a typo\n\nCo-Authored-By: Claude <noreply@anthropic.com>"
-        self.assertEqual(commits(message), ["commit_ai"])
-        self.assertEqual(commits("[DOC] Fix a typo\n\nGenerated with [Devin](https://devin.ai)"), ["commit_ai"])
+    def test_ai_trailer_is_kept(self):
+        self.assertEqual(commits("[DOC] Fix a typo\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"), [])
+        self.assertEqual(commits("[DOC] Fix a typo\n\nGenerated with [Devin](https://devin.ai)"), [])
+        self.assertEqual(commits(
+            "[NTOS:MM] Free the page table\n\nProblem: it leaked.\n\nWhy: the error path.\n\nHow: free it.\n\n"
+            "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"), [])
+        self.assertEqual(commits("[NTOS:MM] Free the page table\n\nThe error path leaked it.\n\n"
+                                 "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"), ["commit_body"])
         self.assertEqual(commits("[DOC] Fix a typo\n\nSigned-off-by: A Person <a@example.org>"), ["commit_body"])
 
     def test_merge_commit_is_skipped(self):

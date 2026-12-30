@@ -160,6 +160,16 @@ extern HRESULT BitmapClipper_Create(IWICBitmapClipper **clipper);
 
 extern HRESULT create_stream_wrapper(IStream *input, ULONG offset, IStream **wrapper);
 
+#ifdef __LIBERNT__
+static inline BOOL pixel_buffer_fits(UINT bpp, const WICRect *rect, UINT stride, UINT size)
+{
+    ULONGLONG row = ((ULONGLONG)(UINT)rect->Width * bpp + 7) / 8;
+
+    return rect->Width >= 0 && rect->Height > 0 && row <= stride &&
+            (ULONGLONG)stride * (rect->Height - 1) + row <= size;
+}
+
+#endif
 extern HRESULT copy_pixels(UINT bpp, const BYTE *srcbuffer,
     UINT srcwidth, UINT srcheight, INT srcstride,
     const WICRect *rc, UINT dststride, UINT dstbuffersize, BYTE *dstbuffer);

@@ -186,7 +186,7 @@ WmiOpenBlock(
     Device = WmipGetDevice();
     if (Device == INVALID_HANDLE_VALUE)
         return GetLastError();
-    _snwprintf(Name, ARRAYSIZE(Name), L"\\WmiGuid\\%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X",
+    _snwprintf(Name, ARRAYSIZE(Name), L"%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X",
              Guid->Data1, Guid->Data2, Guid->Data3, Guid->Data4[0], Guid->Data4[1], Guid->Data4[2],
              Guid->Data4[3], Guid->Data4[4], Guid->Data4[5], Guid->Data4[6], Guid->Data4[7]);
     RtlInitUnicodeString(&ObjectName, Name);

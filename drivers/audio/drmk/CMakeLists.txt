@@ -10,4 +10,4 @@ add_library(drmk MODULE
 set_module_type(drmk kernelmodedriver ENTRYPOINT 0)
 target_link_libraries(drmk libcntpr)
 add_importlibs(drmk ntoskrnl hal)
-add_cd_file(TARGET drmk DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET drmk DESTINATION libernt/system32/drivers FOR all)

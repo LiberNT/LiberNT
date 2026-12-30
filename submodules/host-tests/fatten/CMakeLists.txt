@@ -3,8 +3,8 @@
 # PURPOSE:     FAT image creator host-test build configuration
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 
-set(FATTEN_SOURCE_DIR ${REACTOS_HOST_SOURCE_ROOT}/sdk/tools/fatten)
-set(FATTEN_FATFS_DIR ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/fatfs)
+set(FATTEN_SOURCE_DIR ${LIBERNT_HOST_SOURCE_ROOT}/sdk/tools/fatten)
+set(FATTEN_FATFS_DIR ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/fatfs)
 
 add_executable(fatten_tool
     ${FATTEN_SOURCE_DIR}/fatten.c

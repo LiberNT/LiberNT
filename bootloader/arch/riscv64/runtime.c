@@ -31,6 +31,12 @@ FwArchDebugPutChar(
 }
 
 BOOLEAN
+FwArchHasDirectSerial(VOID)
+{
+    return FALSE;
+}
+
+BOOLEAN
 FwArchMemoryUsable(
     _In_ ULONGLONG Address,
     _In_ SIZE_T Size)

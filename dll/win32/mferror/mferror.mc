@@ -16,7 +16,7 @@
 ; Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
 ;
 
-LanguageNames=(ENU=0x409:mferror)
+LanguageNames=(ENU=0x409:mferror Chinese=0x804:MSG00804 Taiwanese=0x404:MSG00404)
 
 SeverityNames=(Error=0x3:STATUS_SEVERITY_ERROR
 Success=0x0:STATUS_SEVERITY_SUCCESS)
@@ -29,12 +29,24 @@ SymbolicName=MF_E_PLATFORM_NOT_INITIALIZED
 Language=ENU
 Media Foundation platform is not initialized.
 .
+Language=Chinese
+Media Foundation 平台未初始化。
+.
+Language=Taiwanese
+Media Foundation 平台尚未初始化。
+.
 MessageId=14001
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_BUFFERTOOSMALL
 Language=ENU
 Buffer is too small.
+.
+Language=Chinese
+缓冲区太小。
+.
+Language=Taiwanese
+緩衝區太小。
 .
 MessageId=14002
 Severity=Error
@@ -43,12 +55,24 @@ SymbolicName=MF_E_INVALIDREQUEST
 Language=ENU
 Invalid request.
 .
+Language=Chinese
+请求无效。
+.
+Language=Taiwanese
+要求無效。
+.
 MessageId=14003
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_INVALIDSTREAMNUMBER
 Language=ENU
 Invalid stream number.
+.
+Language=Chinese
+流编号无效。
+.
+Language=Taiwanese
+資料流編號無效。
 .
 MessageId=14004
 Severity=Error
@@ -57,12 +81,24 @@ SymbolicName=MF_E_INVALIDMEDIATYPE
 Language=ENU
 Invalid media type.
 .
+Language=Chinese
+媒体类型无效。
+.
+Language=Taiwanese
+媒體類型無效。
+.
 MessageId=14005
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_NOTACCEPTING
 Language=ENU
 No more input is accepted.
+.
+Language=Chinese
+不再接受输入。
+.
+Language=Taiwanese
+不再接受輸入。
 .
 MessageId=14006
 Severity=Error
@@ -71,12 +107,24 @@ SymbolicName=MF_E_NOT_INITIALIZED
 Language=ENU
 Object is not initialized.
 .
+Language=Chinese
+对象未初始化。
+.
+Language=Taiwanese
+物件未初始化。
+.
 MessageId=14007
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_UNSUPPORTED_REPRESENTATION
 Language=ENU
 Representation is not supported.
+.
+Language=Chinese
+不支持该表示形式。
+.
+Language=Taiwanese
+不支援此表示法。
 .
 MessageId=14009
 Severity=Error
@@ -85,12 +133,24 @@ SymbolicName=MF_E_NO_MORE_TYPES
 Language=ENU
 No more types in the list of suggested media types.
 .
+Language=Chinese
+建议的媒体类型列表中没有更多类型。
+.
+Language=Taiwanese
+建議的媒體類型清單中沒有更多類型。
+.
 MessageId=14010
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_UNSUPPORTED_SERVICE
 Language=ENU
 Unsupported service.
+.
+Language=Chinese
+不支持的服务。
+.
+Language=Taiwanese
+不支援的服務。
 .
 MessageId=14011
 Severity=Error
@@ -99,12 +159,24 @@ SymbolicName=MF_E_UNEXPECTED
 Language=ENU
 Unexpected error.
 .
+Language=Chinese
+意外错误。
+.
+Language=Taiwanese
+未預期的錯誤。
+.
 MessageId=14012
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_INVALIDNAME
 Language=ENU
 Invalid name.
+.
+Language=Chinese
+名称无效。
+.
+Language=Taiwanese
+無效的名稱。
 .
 MessageId=14013
 Severity=Error
@@ -113,12 +185,24 @@ SymbolicName=MF_E_INVALIDTYPE
 Language=ENU
 Invalid type.
 .
+Language=Chinese
+类型无效。
+.
+Language=Taiwanese
+無效的類型。
+.
 MessageId=14014
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_INVALID_FILE_FORMAT
 Language=ENU
 Invalid file format.
+.
+Language=Chinese
+文件格式无效。
+.
+Language=Taiwanese
+無效的檔案格式。
 .
 MessageId=14015
 Severity=Error
@@ -127,12 +211,24 @@ SymbolicName=MF_E_INVALIDINDEX
 Language=ENU
 Invalid index.
 .
+Language=Chinese
+索引无效。
+.
+Language=Taiwanese
+無效的索引。
+.
 MessageId=14016
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_INVALID_TIMESTAMP
 Language=ENU
 Invalid timestamp.
+.
+Language=Chinese
+时间戳无效。
+.
+Language=Taiwanese
+無效的時間戳記。
 .
 MessageId=14019
 Severity=Error
@@ -141,12 +237,24 @@ SymbolicName=MF_E_UNSUPPORTED_SCHEME
 Language=ENU
 Unsupported scheme.
 .
+Language=Chinese
+不支持的方案。
+.
+Language=Taiwanese
+不支援的配置。
+.
 MessageId=14020
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_UNSUPPORTED_BYTESTREAM_TYPE
 Language=ENU
 Unsupported bytestream type.
+.
+Language=Chinese
+不支持的字节流类型。
+.
+Language=Taiwanese
+不支援的位元組資料流類型。
 .
 MessageId=14021
 Severity=Error
@@ -155,12 +263,24 @@ SymbolicName=MF_E_UNSUPPORTED_TIME_FORMAT
 Language=ENU
 Unsupported time format.
 .
+Language=Chinese
+不支持的时间格式。
+.
+Language=Taiwanese
+不支援的時間格式。
+.
 MessageId=14024
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_NO_SAMPLE_TIMESTAMP
 Language=ENU
 Timestamp is not set for the sample.
+.
+Language=Chinese
+未为样本设置时间戳。
+.
+Language=Taiwanese
+未針對樣本設定時間戳記。
 .
 MessageId=14025
 Severity=Error
@@ -169,12 +289,24 @@ SymbolicName=MF_E_NO_SAMPLE_DURATION
 Language=ENU
 No duration set for the sample.
 .
+Language=Chinese
+未为样本设置持续时间。
+.
+Language=Taiwanese
+未針對樣本設定持續時間。
+.
 MessageId=14027
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_INVALID_STREAM_DATA
 Language=ENU
 Invalid stream data.
+.
+Language=Chinese
+流数据无效。
+.
+Language=Taiwanese
+無效的資料流資料。
 .
 MessageId=14031
 Severity=Error
@@ -183,12 +315,24 @@ SymbolicName=MF_E_RT_UNAVAILABLE
 Language=ENU
 Realtime support is not available.
 .
+Language=Chinese
+实时支持不可用。
+.
+Language=Taiwanese
+即時支援無法使用。
+.
 MessageId=14032
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_UNSUPPORTED_RATE
 Language=ENU
 Unsupported rate.
+.
+Language=Chinese
+不支持的速率。
+.
+Language=Taiwanese
+不支援的速率。
 .
 MessageId=14033
 Severity=Error
@@ -197,12 +341,24 @@ SymbolicName=MF_E_THINNING_UNSUPPORTED
 Language=ENU
 Unsupported thinning.
 .
+Language=Chinese
+不支持的精简。
+.
+Language=Taiwanese
+不支援的精簡。
+.
 MessageId=14034
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_REVERSE_UNSUPPORTED
 Language=ENU
 Reversing is not supported.
+.
+Language=Chinese
+不支持反向播放。
+.
+Language=Taiwanese
+不支援反向播放。
 .
 MessageId=14035
 Severity=Error
@@ -211,12 +367,24 @@ SymbolicName=MF_E_UNSUPPORTED_RATE_TRANSITION
 Language=ENU
 Unsupported rate transition.
 .
+Language=Chinese
+不支持的速率转换。
+.
+Language=Taiwanese
+不支援的速率轉換。
+.
 MessageId=14036
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_RATE_CHANGE_PREEMPTED
 Language=ENU
 Rate change was preempted.
+.
+Language=Chinese
+速率更改已被抢占。
+.
+Language=Taiwanese
+速率變更已被搶佔。
 .
 MessageId=14037
 Severity=Error
@@ -225,12 +393,24 @@ SymbolicName=MF_E_NOT_FOUND
 Language=ENU
 Object or value wasn't found.
 .
+Language=Chinese
+未找到对象或值。
+.
+Language=Taiwanese
+找不到物件或值。
+.
 MessageId=14038
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_NOT_AVAILABLE
 Language=ENU
 Value is not available.
+.
+Language=Chinese
+值不可用。
+.
+Language=Taiwanese
+值無法使用。
 .
 MessageId=14039
 Severity=Error
@@ -239,12 +419,24 @@ SymbolicName=MF_E_NO_CLOCK
 Language=ENU
 Clock is not available.
 .
+Language=Chinese
+时钟不可用。
+.
+Language=Taiwanese
+時鐘無法使用。
+.
 MessageId=14040
 Severity=Success
 Facility=MF
 SymbolicName=MF_S_MULTIPLE_BEGIN
 Language=ENU
 Begin request has already been made.
+.
+Language=Chinese
+已发出开始请求。
+.
+Language=Taiwanese
+已提出開始要求。
 .
 MessageId=14041
 Severity=Error
@@ -253,12 +445,24 @@ SymbolicName=MF_E_MULTIPLE_BEGIN
 Language=ENU
 Begin request has already been made.
 .
+Language=Chinese
+已发出开始请求。
+.
+Language=Taiwanese
+已提出開始要求。
+.
 MessageId=14042
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_MULTIPLE_SUBSCRIBERS
 Language=ENU
 Multiple subscribers are not supported.
+.
+Language=Chinese
+不支持多个订阅者。
+.
+Language=Taiwanese
+不支援多個訂閱者。
 .
 MessageId=14043
 Severity=Error
@@ -267,12 +471,24 @@ SymbolicName=MF_E_TIMER_ORPHANED
 Language=ENU
 The timer was orphaned.
 .
+Language=Chinese
+计时器已孤立。
+.
+Language=Taiwanese
+計時器已被孤立。
+.
 MessageId=14044
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_STATE_TRANSITION_PENDING
 Language=ENU
 State transition is pending.
+.
+Language=Chinese
+状态转换正在挂起。
+.
+Language=Taiwanese
+狀態轉換正在擱置。
 .
 MessageId=14045
 Severity=Error
@@ -281,12 +497,24 @@ SymbolicName=MF_E_UNSUPPORTED_STATE_TRANSITION
 Language=ENU
 Unsupported state transition.
 .
+Language=Chinese
+不支持的状态转换。
+.
+Language=Taiwanese
+不支援的狀態轉換。
+.
 MessageId=14046
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_UNRECOVERABLE_ERROR_OCCURRED
 Language=ENU
 Unrecoverable error occurred.
+.
+Language=Chinese
+发生了不可恢复的错误。
+.
+Language=Taiwanese
+發生無法復原的錯誤。
 .
 MessageId=14047
 Severity=Error
@@ -295,12 +523,24 @@ SymbolicName=MF_E_SAMPLE_HAS_TOO_MANY_BUFFERS
 Language=ENU
 Sample has too many buffers.
 .
+Language=Chinese
+样本包含过多缓冲区。
+.
+Language=Taiwanese
+樣本包含過多緩衝區。
+.
 MessageId=14048
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_SAMPLE_NOT_WRITABLE
 Language=ENU
 Sample is not writable.
+.
+Language=Chinese
+样本不可写。
+.
+Language=Taiwanese
+樣本無法寫入。
 .
 MessageId=14050
 Severity=Error
@@ -309,12 +549,24 @@ SymbolicName=MF_E_INVALID_KEY
 Language=ENU
 Key is invalid.
 .
+Language=Chinese
+键无效。
+.
+Language=Taiwanese
+索引鍵無效。
+.
 MessageId=14051
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_BAD_STARTUP_VERSION
 Language=ENU
 Bad startup version.
+.
+Language=Chinese
+启动版本错误。
+.
+Language=Taiwanese
+錯誤的啟動版本。
 .
 MessageId=14052
 Severity=Error
@@ -323,12 +575,24 @@ SymbolicName=MF_E_UNSUPPORTED_CAPTION
 Language=ENU
 Unsupported caption.
 .
+Language=Chinese
+不支持的字幕。
+.
+Language=Taiwanese
+不支援的字幕。
+.
 MessageId=14053
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_INVALID_POSITION
 Language=ENU
 Invalid position.
+.
+Language=Chinese
+位置无效。
+.
+Language=Taiwanese
+無效的位置。
 .
 MessageId=14054
 Severity=Error
@@ -337,12 +601,24 @@ SymbolicName=MF_E_ATTRIBUTENOTFOUND
 Language=ENU
 Attribute is not found.
 .
+Language=Chinese
+未找到属性。
+.
+Language=Taiwanese
+找不到屬性。
+.
 MessageId=14055
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_PROPERTY_TYPE_NOT_ALLOWED
 Language=ENU
 Property type is not allowed.
+.
+Language=Chinese
+不允许该属性类型。
+.
+Language=Taiwanese
+不允許此屬性類型。
 .
 MessageId=14056
 Severity=Error
@@ -351,12 +627,24 @@ SymbolicName=MF_E_PROPERTY_TYPE_NOT_SUPPORTED
 Language=ENU
 Property type is not supported.
 .
+Language=Chinese
+不支持该属性类型。
+.
+Language=Taiwanese
+不支援此屬性類型。
+.
 MessageId=14057
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_PROPERTY_EMPTY
 Language=ENU
 Property is empty.
+.
+Language=Chinese
+属性为空。
+.
+Language=Taiwanese
+屬性為空。
 .
 MessageId=14058
 Severity=Error
@@ -365,12 +653,24 @@ SymbolicName=MF_E_PROPERTY_NOT_EMPTY
 Language=ENU
 Property is not empty.
 .
+Language=Chinese
+属性非空。
+.
+Language=Taiwanese
+屬性不是空的。
+.
 MessageId=14059
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_PROPERTY_VECTOR_NOT_ALLOWED
 Language=ENU
 Vector property is not allowed.
+.
+Language=Chinese
+不允许使用向量属性。
+.
+Language=Taiwanese
+不允許使用向量屬性。
 .
 MessageId=14060
 Severity=Error
@@ -379,12 +679,24 @@ SymbolicName=MF_E_PROPERTY_VECTOR_REQUIRED
 Language=ENU
 Vector property is required.
 .
+Language=Chinese
+需要向量属性。
+.
+Language=Taiwanese
+需要向量屬性。
+.
 MessageId=14061
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_OPERATION_CANCELLED
 Language=ENU
 Operation was canceled.
+.
+Language=Chinese
+操作已取消。
+.
+Language=Taiwanese
+操作已取消。
 .
 MessageId=14062
 Severity=Error
@@ -393,12 +705,24 @@ SymbolicName=MF_E_BYTESTREAM_NOT_SEEKABLE
 Language=ENU
 Bytestream is not seekable.
 .
+Language=Chinese
+字节流不可搜索。
+.
+Language=Taiwanese
+位元組資料流無法搜尋。
+.
 MessageId=14063
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_DISABLED_IN_SAFEMODE
 Language=ENU
 Platform is disabled in safe mode.
+.
+Language=Chinese
+平台在安全模式下已禁用。
+.
+Language=Taiwanese
+平台在安全模式下已停用。
 .
 MessageId=14064
 Severity=Error
@@ -407,12 +731,24 @@ SymbolicName=MF_E_CANNOT_PARSE_BYTESTREAM
 Language=ENU
 Cannot parse bytestream.
 .
+Language=Chinese
+无法解析字节流。
+.
+Language=Taiwanese
+無法剖析位元組資料流。
+.
 MessageId=14065
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_SOURCERESOLVER_MUTUALLY_EXCLUSIVE_FLAGS
 Language=ENU
 Mutually exclusive flags passed to source resolver.
+.
+Language=Chinese
+传递给源解析程序的标志互斥。
+.
+Language=Taiwanese
+傳遞給來源解析程式的旗標互斥。
 .
 MessageId=14075
 Severity=Error
@@ -421,12 +757,24 @@ SymbolicName=MF_E_BYTESTREAM_UNKNOWN_LENGTH
 Language=ENU
 Unknown bytestream length.
 .
+Language=Chinese
+未知的字节流长度。
+.
+Language=Taiwanese
+未知的位元組資料流長度。
+.
 MessageId=14079
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_INVALID_WORKQUEUE
 Language=ENU
 Invalid work queue index.
+.
+Language=Chinese
+工作队列索引无效。
+.
+Language=Taiwanese
+無效的工作佇列索引。
 .
 MessageId=16000
 Severity=Error
@@ -435,12 +783,24 @@ SymbolicName=MF_E_NO_EVENTS_AVAILABLE
 Language=ENU
 No events available.
 .
+Language=Chinese
+没有可用的事件。
+.
+Language=Taiwanese
+沒有可用的事件。
+.
 MessageId=16002
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_INVALID_STATE_TRANSITION
 Language=ENU
 Invalid media source state transition.
+.
+Language=Chinese
+媒体源状态转换无效。
+.
+Language=Taiwanese
+無效的媒體來源狀態轉換。
 .
 MessageId=16004
 Severity=Error
@@ -449,12 +809,24 @@ SymbolicName=MF_E_END_OF_STREAM
 Language=ENU
 End of media stream has been reached.
 .
+Language=Chinese
+已到达媒体流末尾。
+.
+Language=Taiwanese
+已到達媒體資料流結尾。
+.
 MessageId=16005
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_SHUTDOWN
 Language=ENU
 Shutdown() was called.
+.
+Language=Chinese
+已调用 Shutdown()。
+.
+Language=Taiwanese
+已呼叫 Shutdown()。
 .
 MessageId=16010
 Severity=Error
@@ -463,12 +835,24 @@ SymbolicName=MF_E_NO_DURATION
 Language=ENU
 Media stream has no duration set.
 .
+Language=Chinese
+媒体流未设置持续时间。
+.
+Language=Taiwanese
+媒體串流未設定持續時間。
+.
 MessageId=16012
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_INVALID_FORMAT
 Language=ENU
 Media format was recognized but is invalid.
+.
+Language=Chinese
+已识别媒体格式，但该格式无效。
+.
+Language=Taiwanese
+已辨識媒體格式，但該格式無效。
 .
 MessageId=16013
 Severity=Error
@@ -477,12 +861,24 @@ SymbolicName=MF_E_PROPERTY_NOT_FOUND
 Language=ENU
 Property wasn't found.
 .
+Language=Chinese
+未找到属性。
+.
+Language=Taiwanese
+找不到屬性。
+.
 MessageId=16014
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_PROPERTY_READ_ONLY
 Language=ENU
 Property is read-only.
+.
+Language=Chinese
+属性为只读。
+.
+Language=Taiwanese
+屬性為唯讀。
 .
 MessageId=16015
 Severity=Error
@@ -491,12 +887,24 @@ SymbolicName=MF_E_PROPERTY_NOT_ALLOWED
 Language=ENU
 Property is not allowed.
 .
+Language=Chinese
+不允许该属性。
+.
+Language=Taiwanese
+不允許該屬性。
+.
 MessageId=16017
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_MEDIA_SOURCE_NOT_STARTED
 Language=ENU
 Media source is not started.
+.
+Language=Chinese
+媒体源未启动。
+.
+Language=Taiwanese
+媒體來源未啟動。
 .
 MessageId=16024
 Severity=Error
@@ -505,12 +913,24 @@ SymbolicName=MF_E_UNSUPPORTED_FORMAT
 Language=ENU
 Unsupported media format.
 .
+Language=Chinese
+不支持的媒体格式。
+.
+Language=Taiwanese
+不支援的媒體格式。
+.
 MessageId=16027
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_MEDIA_SOURCE_WRONGSTATE
 Language=ENU
 Media source is in wrong state.
+.
+Language=Chinese
+媒体源处于错误状态。
+.
+Language=Taiwanese
+媒體來源處於錯誤狀態。
 .
 MessageId=16028
 Severity=Error
@@ -519,12 +939,24 @@ SymbolicName=MF_E_MEDIA_SOURCE_NO_STREAMS_SELECTED
 Language=ENU
 No media streams were selected.
 .
+Language=Chinese
+未选择任何媒体流。
+.
+Language=Taiwanese
+未選取任何媒體串流。
+.
 MessageId=16030
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_UNSUPPORTED_CHARACTERISTICS
 Language=ENU
 Unsupported media source characteristics.
+.
+Language=Chinese
+不支持的媒体源特性。
+.
+Language=Taiwanese
+不支援的媒體來源特性。
 .
 MessageId=19000
 Severity=Error
@@ -533,12 +965,24 @@ SymbolicName=MF_E_STREAMSINK_REMOVED
 Language=ENU
 Stream sink was removed.
 .
+Language=Chinese
+流接收器已移除。
+.
+Language=Taiwanese
+串流接收器已移除。
+.
 MessageId=19002
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_STREAMSINKS_OUT_OF_SYNC
 Language=ENU
 Stream sinks are out of sync.
+.
+Language=Chinese
+流接收器不同步。
+.
+Language=Taiwanese
+串流接收器不同步。
 .
 MessageId=19003
 Severity=Error
@@ -547,12 +991,24 @@ SymbolicName=MF_E_STREAMSINKS_FIXED
 Language=ENU
 Media sink stream sinks set is fixed.
 .
+Language=Chinese
+媒体接收器的流接收器集合是固定的。
+.
+Language=Taiwanese
+媒體接收器的串流接收器集合是固定的。
+.
 MessageId=19004
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_STREAMSINK_EXISTS
 Language=ENU
 Stream sink already exists.
+.
+Language=Chinese
+流接收器已存在。
+.
+Language=Taiwanese
+串流接收器已存在。
 .
 MessageId=19005
 Severity=Error
@@ -561,12 +1017,24 @@ SymbolicName=MF_E_SAMPLEALLOCATOR_CANCELED
 Language=ENU
 Sample allocation was canceled.
 .
+Language=Chinese
+样本分配已取消。
+.
+Language=Taiwanese
+樣本配置已取消。
+.
 MessageId=19006
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_SAMPLEALLOCATOR_EMPTY
 Language=ENU
 Sample allocator is empty.
+.
+Language=Chinese
+样本分配器为空。
+.
+Language=Taiwanese
+樣本配置器為空。
 .
 MessageId=19007
 Severity=Error
@@ -575,12 +1043,24 @@ SymbolicName=MF_E_SINK_ALREADYSTOPPED
 Language=ENU
 Sink was already stopped.
 .
+Language=Chinese
+接收器已停止。
+.
+Language=Taiwanese
+接收器已停止。
+.
 MessageId=19008
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_ASF_FILESINK_BITRATE_UNKNOWN
 Language=ENU
 Bitrate was unknown for ASF file sink.
+.
+Language=Chinese
+ASF 文件接收器的比特率未知。
+.
+Language=Taiwanese
+ASF 檔案接收器的位元速率未知。
 .
 MessageId=19009
 Severity=Error
@@ -589,12 +1069,24 @@ SymbolicName=MF_E_SINK_NO_STREAMS
 Language=ENU
 No streams were selected for the sink.
 .
+Language=Chinese
+未为接收器选择任何流。
+.
+Language=Taiwanese
+未為接收器選取任何串流。
+.
 MessageId=19010
 Severity=Success
 Facility=MF
 SymbolicName=MF_S_SINK_NOT_FINALIZED
 Language=ENU
 Sink has not been finalized.
+.
+Language=Chinese
+接收器尚未完成。
+.
+Language=Taiwanese
+接收器尚未完成。
 .
 MessageId=19011
 Severity=Error
@@ -603,12 +1095,24 @@ SymbolicName=MF_E_METADATA_TOO_LONG
 Language=ENU
 Metadata was too long.
 .
+Language=Chinese
+元数据过长。
+.
+Language=Taiwanese
+中繼資料過長。
+.
 MessageId=19012
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_SINK_NO_SAMPLES_PROCESSED
 Language=ENU
 No samples were processed by the sink.
+.
+Language=Chinese
+接收器未处理任何样本。
+.
+Language=Taiwanese
+接收器未處理任何樣本。
 .
 MessageId=19013
 Severity=Error
@@ -617,12 +1121,24 @@ SymbolicName=MF_E_SINK_HEADERS_NOT_FOUND
 Language=ENU
 Sink was not provided with required headers.
 .
+Language=Chinese
+未向接收器提供所需的标头。
+.
+Language=Taiwanese
+未向接收器提供所需的標頭。
+.
 MessageId=21006
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_TOPO_INVALID_OPTIONAL_NODE
 Language=ENU
 Optional node is invalid.
+.
+Language=Chinese
+可选节点无效。
+.
+Language=Taiwanese
+選用節點無效。
 .
 MessageId=21009
 Severity=Error
@@ -631,12 +1147,24 @@ SymbolicName=MF_E_TOPO_CANNOT_FIND_DECRYPTOR
 Language=ENU
 Cannot find decryptor.
 .
+Language=Chinese
+找不到解密器。
+.
+Language=Taiwanese
+找不到解密器。
+.
 MessageId=21010
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_TOPO_CODEC_NOT_FOUND
 Language=ENU
 Codec was not found.
+.
+Language=Chinese
+未找到编解码器。
+.
+Language=Taiwanese
+找不到轉碼器。
 .
 MessageId=21011
 Severity=Error
@@ -645,12 +1173,24 @@ SymbolicName=MF_E_TOPO_CANNOT_CONNECT
 Language=ENU
 Cannot connect topology nodes.
 .
+Language=Chinese
+无法连接拓扑节点。
+.
+Language=Taiwanese
+無法連接拓撲節點。
+.
 MessageId=21012
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_TOPO_UNSUPPORTED
 Language=ENU
 Topology request is not supported.
+.
+Language=Chinese
+不支持该拓扑请求。
+.
+Language=Taiwanese
+不支援該拓撲要求。
 .
 MessageId=21013
 Severity=Error
@@ -659,12 +1199,24 @@ SymbolicName=MF_E_TOPO_INVALID_TIME_ATTRIBUTES
 Language=ENU
 Invalid topology time attributes.
 .
+Language=Chinese
+拓扑时间属性无效。
+.
+Language=Taiwanese
+拓撲時間屬性無效。
+.
 MessageId=21014
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_TOPO_LOOPS_IN_TOPOLOGY
 Language=ENU
 Found loops in topology.
+.
+Language=Chinese
+在拓扑中发现循环。
+.
+Language=Taiwanese
+在拓撲中發現迴圈。
 .
 MessageId=21015
 Severity=Error
@@ -673,12 +1225,24 @@ SymbolicName=MF_E_TOPO_MISSING_PRESENTATION_DESCRIPTOR
 Language=ENU
 Presentation descriptor is missing.
 .
+Language=Chinese
+缺少演示描述符。
+.
+Language=Taiwanese
+缺少簡報描述元。
+.
 MessageId=21016
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_TOPO_MISSING_STREAM_DESCRIPTOR
 Language=ENU
 Stream descriptor is missing.
+.
+Language=Chinese
+缺少流描述符。
+.
+Language=Taiwanese
+缺少串流描述元。
 .
 MessageId=21017
 Severity=Error
@@ -687,12 +1251,24 @@ SymbolicName=MF_E_TOPO_STREAM_DESCRIPTOR_NOT_SELECTED
 Language=ENU
 Stream descriptor is not selected.
 .
+Language=Chinese
+未选择流描述符。
+.
+Language=Taiwanese
+未選取串流描述元。
+.
 MessageId=21018
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_TOPO_MISSING_SOURCE
 Language=ENU
 Source is missing.
+.
+Language=Chinese
+缺少源。
+.
+Language=Taiwanese
+缺少來源。
 .
 MessageId=21019
 Severity=Error
@@ -701,12 +1277,24 @@ SymbolicName=MF_E_TOPO_SINK_ACTIVATES_UNSUPPORTED
 Language=ENU
 Topology loader does not support sink activates.
 .
+Language=Chinese
+拓扑加载程序不支持接收器激活。
+.
+Language=Taiwanese
+拓撲載入器不支援接收器啟用。
+.
 MessageId=40001
 Severity=Error
 Facility=MF
 SymbolicName=MF_E_CLOCK_NO_TIME_SOURCE
 Language=ENU
 Clock has no time source set.
+.
+Language=Chinese
+时钟未设置时间源。
+.
+Language=Taiwanese
+時鐘未設定時間來源。
 .
 MessageId=40002
 Severity=Error
@@ -715,6 +1303,12 @@ SymbolicName=MF_E_CLOCK_STATE_ALREADY_SET
 Language=ENU
 Clock state was already set.
 .
+Language=Chinese
+已设置时钟状态。
+.
+Language=Taiwanese
+已設定時鐘狀態。
+.
 MessageId=40003
 Severity=Error
 Facility=MF
@@ -722,10 +1316,22 @@ SymbolicName=MF_E_CLOCK_NOT_SIMPLE
 Language=ENU
 Clock is not simple
 .
+Language=Chinese
+时钟不是简单时钟
+.
+Language=Taiwanese
+時鐘不是簡單時鐘
+.
 MessageId=40004
 Severity=Success
 Facility=MF
 SymbolicName=MF_S_CLOCK_STOPPED
 Language=ENU
 Clock was stopped
+.
+Language=Chinese
+时钟已停止
+.
+Language=Taiwanese
+時鐘已停止
 .

@@ -923,6 +923,10 @@ SdBusFdoStartDevice(
         }
     }
 
+    ASSERT(FdoExtension->DevicePowerIrp == NULL);
+    FdoExtension->Common.DevicePowerState = PowerDeviceD0;
+    InterlockedExchange(&FdoExtension->PowerGate, SdBusPowerGateOpen);
+
     /* Initialize the SDHCI controller */
     Status = SdBusInitializeController(FdoExtension);
     if (!NT_SUCCESS(Status))
@@ -1184,7 +1188,8 @@ SdBusFdoStopDevice(
     FdoExtension->Common.DeviceState = SdBusDeviceStateStopped;
 
     /* Disable all interrupts */
-    if (FdoExtension->RegistersMapped && FdoExtension->HostType == SdBusHostSdhci)
+    if (FdoExtension->RegistersMapped && FdoExtension->HostType == SdBusHostSdhci &&
+        FdoExtension->Common.DevicePowerState == PowerDeviceD0)
     {
         SdBusWriteReg32(FdoExtension, SDHCI_INT_SIGNAL_ENABLE, 0);
         SdBusWriteReg32(FdoExtension, SDHCI_INT_STATUS_ENABLE, 0);
@@ -1238,7 +1243,8 @@ SdBusFdoRemoveDevice(
     FdoExtension->Common.DeviceState = SdBusDeviceStateRemoved;
 
     /* Disable all interrupts and disconnect */
-    if (FdoExtension->RegistersMapped && FdoExtension->HostType == SdBusHostSdhci)
+    if (FdoExtension->RegistersMapped && FdoExtension->HostType == SdBusHostSdhci &&
+        FdoExtension->Common.DevicePowerState == PowerDeviceD0)
     {
         SdBusWriteReg32(FdoExtension, SDHCI_INT_SIGNAL_ENABLE, 0);
         SdBusWriteReg32(FdoExtension, SDHCI_INT_STATUS_ENABLE, 0);
@@ -1310,7 +1316,8 @@ SdBusFdoSurpriseRemoval(
     InterlockedExchange(&FdoExtension->RequestsBlocked, 1);
     FdoExtension->Common.DeviceState = SdBusDeviceStateSurpriseRemoved;
 
-    if (FdoExtension->RegistersMapped && FdoExtension->HostType == SdBusHostSdhci)
+    if (FdoExtension->RegistersMapped && FdoExtension->HostType == SdBusHostSdhci &&
+        FdoExtension->Common.DevicePowerState == PowerDeviceD0)
     {
         SdBusWriteReg32(FdoExtension, SDHCI_INT_SIGNAL_ENABLE, 0);
         SdBusWriteReg32(FdoExtension, SDHCI_INT_STATUS_ENABLE, 0);

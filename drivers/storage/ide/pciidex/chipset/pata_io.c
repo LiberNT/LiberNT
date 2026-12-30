@@ -863,8 +863,9 @@ PataExecuteAtaCommand(
     {
         ChanData->CommandFlags = CommandFlags | CMD_FLAG_DMA_TRANSFER;
 
-        /* Start the DMA engine */
-        PciIdeDmaStart(ChanData, Request);
+        /* Some controllers started DMA before the task file was issued. */
+        if (!(ChanData->ChanInfo & CHANNEL_FLAG_DMA_BEFORE_CMD))
+            PciIdeDmaStart(ChanData, Request);
         return FALSE;
     }
 
@@ -1182,7 +1183,7 @@ PataPollingTimerDpc(
 {
     PCHANNEL_DATA_PATA ChanData = DeferredContext;
     KIRQL OldIrql;
-    BOOLEAN IsRequestCompleted;
+    BOOLEAN Requeue = FALSE;
 
     UNREFERENCED_PARAMETER(Dpc);
     UNREFERENCED_PARAMETER(SystemArgument1);
@@ -1192,19 +1193,17 @@ PataPollingTimerDpc(
 
     OldIrql = KeAcquireInterruptSpinLock(ChanData->InterruptObject);
 
-    if (!(ChanData->ActiveSlotsBitmap & (1 << PATA_CHANNEL_SLOT)) ||
-        (ChanData->CommandFlags & CMD_FLAG_AWAIT_INTERRUPT))
+    if ((ChanData->ActiveSlotsBitmap & (1 << PATA_CHANNEL_SLOT)) &&
+        !(ChanData->CommandFlags & CMD_FLAG_AWAIT_INTERRUPT))
     {
-        IsRequestCompleted = FALSE;
-    }
-    else
-    {
-        IsRequestCompleted = PataPoll(ChanData);
+        ASSERT(ChanData->IsPollingActive);
+
+        Requeue = !PataPoll(ChanData);
     }
 
     KeReleaseInterruptSpinLock(ChanData->InterruptObject, OldIrql);
 
-    if (!IsRequestCompleted)
+    if (Requeue)
         KeInsertQueueDpc(&ChanData->PollingTimerDpc, NULL, NULL);
 }
 

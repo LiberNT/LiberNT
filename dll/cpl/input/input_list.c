@@ -597,7 +597,7 @@ InputList_CreateTips(VOID)
         LAYOUT_LIST_NODE *pLayout;
         INPUT_LIST_NODE *pInput;
 
-        if (aProfiles[i].dwProfileType != LOTP_INPUTPROCESSOR)
+        if (aProfiles[i].dwProfileType != LOTP_INPUTPROCESSOR || (aProfiles[i].dwFlags & LOT_DISABLED))
             continue;
         pLocale = LocaleList_GetByHkl(UlongToHandle(aProfiles[i].langid));
         pLayout = LayoutList_GetTip(aProfiles[i].langid, &aProfiles[i].clsid, &aProfiles[i].guidProfile);

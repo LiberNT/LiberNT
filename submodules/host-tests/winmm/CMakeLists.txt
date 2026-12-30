@@ -4,7 +4,7 @@
 # COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
 
 add_executable(winmm_devmap t_devmap.c)
-target_include_directories(winmm_devmap PRIVATE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/winmm)
+target_include_directories(winmm_devmap PRIVATE ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/winmm)
 target_compile_features(winmm_devmap PRIVATE c_std_99)
 target_compile_options(winmm_devmap PRIVATE -Wall -Wextra -Werror -g
     -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)

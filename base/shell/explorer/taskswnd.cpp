@@ -2983,7 +2983,7 @@ public:
     {
         PTASK_ITEM TaskItem;
 
-        if (!::IsWindow(hWnd) || m_Tray->IsSpecialHWND(hWnd))
+        if (!::IsWindowVisible(hWnd) || m_Tray->IsSpecialHWND(hWnd))
             return FALSE;
         if (!ShowsTask(hWnd))
         {
@@ -3592,6 +3592,7 @@ public:
         case HSHELL_RUDEAPPACTIVATED:
         case HSHELL_WINDOWACTIVATED:
             ::SendMessageW(m_Tray->GetHWND(), TWM_WINDOWACTIVATED, 0, lParam);
+            HandleFullScreenApp(FindRudeApp(NULL));
             OnWindowActivated((HWND)lParam);
             ActivateTask((HWND)lParam);
             if (FindTaskItem((HWND)lParam))
@@ -4790,7 +4791,7 @@ public:
     {
         const RECT *pRect;
         HMONITOR hTargetMonitor;
-        ITrayWindow *pTray;
+        CTaskSwitchWnd *pThis;
     } FULLSCREENDATA, *PFULLSCREENDATA;
 
     // Notify ABN_FULLSCREENAPP for each monitor
@@ -4808,12 +4809,15 @@ public:
             bFullOpening = ::EqualRect(&rc, &rcMon);
         }
 
+        if (!bFullOpening)
+            bFullOpening = pData->pThis->FindRudeApp(NULL, hMonitor) != NULL;
+
         // Notify ABN_FULLSCREENAPP to appbars
-        pData->pTray->NotifyFullScreenToAppBars(hMonitor, bFullOpening);
+        pData->pThis->m_Tray->NotifyFullScreenToAppBars(hMonitor, bFullOpening);
         return TRUE;
     }
 
-    void HandleFullScreenApp(_In_opt_ HWND hwndRude)
+    void HandleFullScreenApp(_In_opt_ HWND hwndRude, _In_ BOOL bActivate = FALSE)
     {
         // Notify ABN_FULLSCREENAPP for every monitor
         RECT rc;
@@ -4823,8 +4827,9 @@ public:
             Data.pRect = &rc;
             Data.hTargetMonitor = ::MonitorFromWindow(hwndRude, MONITOR_DEFAULTTONULL);
         }
-        Data.pTray = m_Tray;
-        ::EnumDisplayMonitors(NULL, NULL, FullScreenEnumProc, (LPARAM)&Data);
+        Data.pThis = this;
+        if (IsMainTaskbar())
+            ::EnumDisplayMonitors(NULL, NULL, FullScreenEnumProc, (LPARAM)&Data);
 
         HWND hwndTray = m_Tray->GetHWND();
         if (!hwndRude && m_bTrayLoweredForRude)
@@ -4842,15 +4847,22 @@ public:
 
             // Switch to the rude app if necessary
             DWORD exstyle = (DWORD)::GetWindowLongPtrW(hwndRude, GWL_EXSTYLE);
-            if (!(exstyle & WS_EX_TOPMOST) && !SHELL_IsRudeWindowActive(hwndRude))
+            if (bActivate && !(exstyle & WS_EX_TOPMOST) && !SHELL_IsRudeWindowActive(hwndRude))
                 ::SwitchToThisWindow(hwndRude, TRUE);
         }
     }
 
+    /* Each taskbar looks at its own monitor only */
     HWND FindRudeApp(_In_opt_ HWND hwndFirstCheck)
     {
+        return FindRudeApp(hwndFirstCheck, ::MonitorFromWindow(m_Tray->GetHWND(), MONITOR_DEFAULTTONEAREST));
+    }
+
+    HWND FindRudeApp(_In_opt_ HWND hwndFirstCheck, _In_ HMONITOR hMon)
+    {
+        ATLASSERT(hMon != NULL);
+
         // Quick check
-        HMONITOR hMon = MonitorFromWindow(hwndFirstCheck, MONITOR_DEFAULTTONEAREST);
         RUDEAPPDATA data = { hMon, NULL, hwndFirstCheck, this };
         if (::IsWindow(hwndFirstCheck) && !IsRudeEnumProc(hwndFirstCheck, (LPARAM)&data))
             return hwndFirstCheck;
@@ -4883,7 +4895,7 @@ public:
         m_MarkedFullscreen.Remove(hwndTarget);
         if (lParam && ::IsWindow(hwndTarget))
             m_MarkedFullscreen.Add(hwndTarget);
-        HandleFullScreenApp(FindRudeApp(hwndTarget));
+        HandleFullScreenApp(FindRudeApp(hwndTarget), TRUE);
         OnWindowActivated(hwndTarget);
         return 0;
     }
@@ -4904,7 +4916,7 @@ public:
         if (!FindTaskItem(hwndTarget))
             return;
         HWND hwndRude = FindRudeApp(hwndTarget);
-        HandleFullScreenApp(hwndRude);
+        HandleFullScreenApp(hwndRude, TRUE);
     }
 
     LRESULT OnEraseBackground(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)

@@ -26,3 +26,6 @@ IDI_SAVER ICON "res/icon_3dtext.ico"
 #pragma code_page(65001)
 
 #include "lang/en-US.rc"
+#ifdef LANGUAGE_UK_UA
+    #include "lang/uk-UA.rc"
+#endif

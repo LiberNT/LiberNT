@@ -1320,6 +1320,37 @@ BuspCountRequirementsFromAcpiResources(
 }
 
 static
+VOID
+BuspRecordInterruptShape(
+    _In_ const ACPI_RESOURCE_EXTENDED_IRQ *Irq)
+{
+    UCHAR Polarity;
+    UCHAR TriggerMode;
+    ULONG i;
+
+    if (Irq->ResourceSource.StringLength)
+        return;
+
+    switch (Irq->Polarity)
+    {
+        case ACPI_ACTIVE_HIGH:
+            Polarity = HAL_ACPI_POLARITY_HIGH;
+            break;
+        case ACPI_ACTIVE_LOW:
+            Polarity = HAL_ACPI_POLARITY_LOW;
+            break;
+        case ACPI_ACTIVE_BOTH:
+            Polarity = HAL_ACPI_POLARITY_BOTH;
+            break;
+        default:
+            return;
+    }
+    TriggerMode = Irq->Triggering == ACPI_LEVEL_SENSITIVE ? HAL_ACPI_TRIGGER_LEVEL : HAL_ACPI_TRIGGER_EDGE;
+    for (i = 0; i < Irq->InterruptCount; i++)
+        HalpSetAcpiInterruptShape(Irq->Interrupts[i], Polarity, TriggerMode);
+}
+
+static
 NTSTATUS
 BuspCreateRequirementsListFromAcpiResources(
     _In_ PPDO_DEVICE_DATA DeviceData,
@@ -1414,6 +1445,7 @@ BuspCreateRequirementsListFromAcpiResources(
                 if (irq->ProducerConsumer == ACPI_PRODUCER)
                     break;
 
+                BuspRecordInterruptShape(irq);
                 for (i = 0; i < irq->InterruptCount; i++)
                 {
                     ULONG Interrupt = irq->Interrupts[i];
@@ -2290,6 +2322,7 @@ BuspCreateResourceListFromAcpiResources(
                 if (irq->ProducerConsumer == ACPI_PRODUCER)
                     break;
 
+                BuspRecordInterruptShape(irq);
                 for (i = 0; i < irq->InterruptCount; i++)
                 {
                     ULONG Interrupt = irq->Interrupts[i];

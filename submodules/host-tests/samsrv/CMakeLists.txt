@@ -5,7 +5,7 @@
 
 set(implementation "${CMAKE_CURRENT_BINARY_DIR}/account-name-implementation.h")
 host_extract("${implementation}"
-    SOURCE "${REACTOS_HOST_SOURCE_ROOT}/dll/win32/samsrv/domain.c"
+    SOURCE "${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/samsrv/domain.c"
     FUNCTIONS SampCheckAccountNameInDomain)
 add_executable(samsrv_account_name_keys account-name-keys.c "${implementation}")
 target_include_directories(samsrv_account_name_keys PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")

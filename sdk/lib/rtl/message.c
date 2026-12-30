@@ -163,6 +163,57 @@ RtlpFormatGetArg(
     return Args->ArgList[Number - 1];
 }
 
+#define RTLP_MAX_FORMAT_LENGTH 30
+
+static
+NTSTATUS
+RtlpFormatCopyInsert(
+    _Inout_ PWSTR *Buffer,
+    _In_ PWSTR End,
+    _Inout_ PCWSTR *Source)
+{
+    PCWSTR Start = *Source - 1;
+    PCWSTR Next = *Source;
+    ULONG Length, Count, Stars = 0;
+
+    ASSERT(*Buffer <= End);
+    ASSERT(*Next >= L'1' && *Next <= L'9');
+    do
+    {
+        if (Next - *Source == 3)
+            return STATUS_INVALID_PARAMETER;
+        Next++;
+    } while (*Next >= L'0' && *Next <= L'9');
+
+    Length = (ULONG)(Next - Start);
+    if (*Next == L'!')
+    {
+        PCWSTR Format = ++Next;
+
+        while (*Next != L'!')
+        {
+            if (!*Next || Next - Format == RTLP_MAX_FORMAT_LENGTH)
+                return STATUS_INVALID_PARAMETER;
+            if (*Next == L'*' && ++Stars > 2)
+                return STATUS_INVALID_PARAMETER;
+            Next++;
+        }
+        if (Next - Format != 1 || *Format != L's')
+            Length = (ULONG)(Next + 1 - Start);
+        Next++;
+    }
+
+    if (*Buffer == End)
+        return STATUS_BUFFER_OVERFLOW;
+    Count = min(Length, (ULONG)(End - *Buffer) - 1);
+    RtlCopyMemory(*Buffer, Start, Count * sizeof(WCHAR));
+    *Buffer += Count;
+    ASSERT(*Buffer < End);
+    **Buffer = UNICODE_NULL;
+    *Source = Next;
+    return Count == Length ? STATUS_SUCCESS : STATUS_BUFFER_OVERFLOW;
+}
+
 static
 NTSTATUS
 RtlpFormatAddInsert(
@@ -174,7 +225,7 @@ RtlpFormatAddInsert(
     _Inout_ PRTLP_FORMAT_MESSAGE_ARGS Args)
 {
     PCWSTR Format = *Source;
-    WCHAR *p, Fmt[32];
+    WCHAR *p, Fmt[RTLP_MAX_FORMAT_LENGTH + 2];
     ULONG_PTR Values[5] = { 0 };
     BOOLEAN Is64 = FALSE;
     ULONG64 Value;
@@ -276,6 +327,7 @@ RtlFormatMessageEx(
     PWSTR End = Buffer + BufferSize / sizeof(WCHAR);
     PWSTR Line = Buffer;
     PWSTR LastSpace = NULL;
+    ULONGLONG TabPadding = 0;
 
     Args.Last = 0;
     Args.Array = ArgumentsAreAnArray ? (ULONG_PTR *)Arguments : NULL;
@@ -309,20 +361,28 @@ RtlFormatMessageEx(
                 {
                     case 0:
                         return STATUS_INVALID_PARAMETER;
+                    case L'b':
+                        LastSpace = Buffer;
+                        Status = RtlpFormatAddChars(&Buffer, End, &Space, 1);
+                        break;
                     case L't':
-                        if (!MaxWidth)
+                        if (MaxWidth)
                         {
-                            Status = RtlpFormatAddChars(&Buffer, End, &Tab, 1);
-                            break;
+                            TabPadding += 8 - ((Buffer - Line + TabPadding) % 8);
+                            LastSpace = Buffer;
                         }
+                        Status = RtlpFormatAddChars(&Buffer, End, &Tab, 1);
+                        break;
                     case L'n':
                         Status = RtlpFormatAddChars(&Buffer, End, CrLf, 2);
                         Line = Buffer;
+                        TabPadding = 0;
                         LastSpace = NULL;
                         break;
                     case L'r':
                         Status = RtlpFormatAddChars(&Buffer, End, &Cr, 1);
                         Line = Buffer;
+                        TabPadding = 0;
                         LastSpace = NULL;
                         break;
                     case L'0':
@@ -330,7 +390,11 @@ RtlFormatMessageEx(
                         break;
                     case L'1': case L'2': case L'3': case L'4': case L'5':
                     case L'6': case L'7': case L'8': case L'9':
-                        if (!IgnoreInserts)
+                        if (IgnoreInserts)
+                        {
+                            Status = RtlpFormatCopyInsert(&Buffer, End, &Source);
+                        }
+                        else
                         {
                             INT Number = *Source++ - L'0';
 
@@ -338,9 +402,9 @@ RtlFormatMessageEx(
                                 Number = Number * 10 + *Source++ - L'0';
                             Status = RtlpFormatAddInsert(&Buffer, End, &Source, Number,
                                                          ArgumentsAreAnsi, &Args);
-                            Source--;
-                            break;
                         }
+                        Source--;
+                        break;
                     default:
                         if (IgnoreInserts)
                             Status = RtlpFormatAddChars(&Buffer, End, Source - 1, 2);
@@ -357,7 +421,12 @@ RtlFormatMessageEx(
         if (!NT_SUCCESS(Status))
             return Status;
 
-        if (MaxWidth && (ULONG)(Buffer - Line) >= MaxWidth)
+        ASSERT(Line >= Start);
+        ASSERT(Line <= Buffer);
+        ASSERT(Buffer <= End);
+        ASSERT(!LastSpace || (LastSpace >= Line && LastSpace < Buffer));
+        ASSERT(TabPadding <= (ULONGLONG)(Buffer - Line) * 8);
+        if (MaxWidth && Buffer - Line + TabPadding >= MaxWidth)
         {
             LONG_PTR Diff = 2;
             PWSTR Next;
@@ -380,6 +449,7 @@ RtlFormatMessageEx(
             Buffer += Diff;
             RtlCopyMemory(LastSpace, CrLf, sizeof(CrLf));
             Line = LastSpace + 2;
+            TabPadding = 0;
             LastSpace = NULL;
         }
     }

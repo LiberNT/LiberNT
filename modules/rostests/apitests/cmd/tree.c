@@ -151,6 +151,14 @@ RemoveTree(PCWSTR Path)
 
 START_TEST(tree)
 {
+    static const WCHAR Help[] =
+        L"Graphically displays the folder structure of a drive or path.\r\n"
+        L"\r\n"
+        L"TREE [drive:][path] [/F] [/A]\r\n"
+        L"\r\n"
+        L"   /F   Display the names of the files in each folder.\r\n"
+        L"   /A   Use ASCII instead of extended characters.\r\n"
+        L"\r\n";
     WCHAR Temp[MAX_PATH], Arguments[MAX_PATH * 2], Path[MAX_PATH];
     BOOL Ready;
 
@@ -233,16 +241,30 @@ START_TEST(tree)
     StringCchPrintfW(Arguments, _countof(Arguments), L"\"%s\" /Q", TreeRoot);
     ExpectBody(Arguments, FALSE, NULL, L"Invalid switch - /Q\r\n");
 
+    StringCchPrintfW(Arguments, _countof(Arguments), L"\"%s\" /F /f", TreeRoot);
+    ExpectBody(Arguments, FALSE, NULL, L"Parameter format not correct - /f\r\n");
+    StringCchPrintfW(Arguments, _countof(Arguments), L"/a \"%s\" /A", TreeRoot);
+    ExpectBody(Arguments, FALSE, NULL, L"Parameter format not correct - /A\r\n");
+    ExpectBody(L"/? /?", FALSE, NULL, L"Parameter format not correct - /?\r\n");
+    ExpectBody(L"/AF", FALSE, NULL, L"Parameter format not correct - /AF\r\n");
+    ExpectBody(L"/f:1", FALSE, NULL, L"Parameter format not correct - /f:1\r\n");
+    ExpectBody(L"/?x", FALSE, NULL, L"Parameter format not correct - /?x\r\n");
+    ExpectBody(L"/? /Q", FALSE, NULL, L"Invalid switch - /Q\r\n");
+    ExpectBody(L"/? x y", FALSE, NULL, L"Too many parameters - y\r\n");
+    ExpectBody(L"/A /? /a", FALSE, NULL, L"Parameter format not correct - /a\r\n");
+    ExpectBody(L"/fX /f", FALSE, NULL, L"Parameter format not correct - /fX\r\n");
+    ExpectBody(L"/AF /Fa", FALSE, NULL, L"Parameter format not correct - /Fa\r\n");
+    ExpectBody(L"/?X /a+", FALSE, NULL, L"Parameter format not correct - /a+\r\n");
+    ExpectBody(L"/F /F /q", FALSE, NULL, L"Invalid switch - /q\r\n");
+    ExpectBody(L"/f /F /f", FALSE, NULL, L"Invalid switch - /f\r\n");
+    ExpectBody(L"/fx /fy", FALSE, NULL, L"Invalid switch - /fy\r\n");
+    ExpectBody(L"/Q /R", FALSE, NULL, L"Too many parameters - /R\r\n");
+    ExpectBody(L"/q x y", FALSE, NULL, L"Too many parameters - y\r\n");
+    ExpectBody(L"/", FALSE, NULL, L"Invalid switch - /\r\n");
     ExpectBody(L"x y", FALSE, NULL, L"Too many parameters - y\r\n");
 
-    ExpectBody(L"/?", FALSE, NULL,
-               L"Graphically displays the folder structure of a drive or path.\r\n"
-               L"\r\n"
-               L"TREE [drive:][path] [/F] [/A]\r\n"
-               L"\r\n"
-               L"   /F   Display the names of the files in each folder.\r\n"
-               L"   /A   Use ASCII instead of extended characters.\r\n"
-               L"\r\n");
+    ExpectBody(L"/?", FALSE, NULL, Help);
+    ExpectBody(L"/? /f /a", FALSE, NULL, Help);
 
     RemoveTree(TreeRoot);
 }

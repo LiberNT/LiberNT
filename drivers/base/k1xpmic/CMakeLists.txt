@@ -8,5 +8,5 @@
 add_library(k1xpmic MODULE k1xpmic.c k1xpmic.rc)
 set_module_type(k1xpmic kernelmodedriver)
 add_importlibs(k1xpmic ntoskrnl hal)
-add_cd_file(TARGET k1xpmic DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET k1xpmic DESTINATION libernt/system32/drivers NO_CAB FOR all)
 add_driver_inf(k1xpmic k1xpmic.inf)

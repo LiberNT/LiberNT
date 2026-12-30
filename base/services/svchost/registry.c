@@ -88,10 +88,10 @@ RegQueryDword (
 
     /* Attempt to read 4 bytes */
     cbData = sizeof(DWORD);
-    dwError = RegQueryValueExW(hKey, pszValueName, 0, &dwType, 0, &cbData);
+    dwError = RegQueryValueExW(hKey, pszValueName, NULL, &dwType, (PBYTE)pdwValue, &cbData);
 
     /* If we didn't get back a DWORD... */
-    if ((dwError == ERROR_SUCCESS) && (dwType != REG_DWORD))
+    if ((dwError == ERROR_SUCCESS) && ((dwType != REG_DWORD) || (cbData != sizeof(DWORD))))
     {
         /* Zero out the output and fail */
         *pdwValue = 0;

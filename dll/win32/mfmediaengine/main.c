@@ -18,6 +18,7 @@
 
 #define COBJMACROS
 
+#include <assert.h>
 #include <math.h>
 #include <stdarg.h>
 
@@ -33,6 +34,7 @@
 #include "wincodec.h"
 #include "mmdeviceapi.h"
 #include "audiosessiontypes.h"
+#include "audiopolicy.h"
 
 #include "mediaengine_private.h"
 
@@ -81,6 +83,8 @@ enum media_engine_mode
     MEDIA_ENGINE_FRAME_SERVER_MODE,
 };
 
+#define TIME_UPDATE_PERIOD 250
+
 /* Used with create flags. */
 enum media_engine_flags
 {
@@ -100,6 +104,8 @@ enum media_engine_flags
     FLAGS_ENGINE_PLAY_PENDING = 0x20000,
     FLAGS_ENGINE_SEEKING = 0x40000,
     FLAGS_ENGINE_SCRUBBING = 0x80000,
+    FLAGS_ENGINE_TIME_UPDATES = 0x100000,
+    FLAGS_ENGINE_PLAYING = 0x200000,
 };
 
 struct vec3
@@ -145,6 +151,8 @@ struct media_engine
     IMFAsyncCallback session_events;
     IMFAsyncCallback sink_events;
     IMFAsyncCallback load_handler;
+    IMFAsyncCallback time_update;
+    MFWORKITEM_KEY time_update_key;
     LONG refcount;
     IMFMediaEngineNotify *callback;
     IMFAttributes *attributes;
@@ -163,6 +171,7 @@ struct media_engine
     MF_MEDIA_ENGINE_READY ready_state;
     MF_MEDIA_ENGINE_PRELOAD preload;
     IMFMediaSession *session;
+    IAudioSessionControl *audio_session;
     IMFPresentationClock *clock;
     IMFSourceResolver *resolver;
     IMFMediaEngineExtension *extension;
@@ -941,6 +950,63 @@ static HRESULT media_engine_set_rate(struct media_engine *engine, BOOL thin, dou
 static HRESULT media_engine_set_current_time(struct media_engine *engine, double seektime);
 static void media_engine_start_playback(struct media_engine *engine);
 
+static void media_engine_schedule_time_update(struct media_engine *engine)
+{
+    HRESULT hr;
+
+    assert(!engine->time_update_key);
+    if (FAILED(hr = MFScheduleWorkItem(&engine->time_update, NULL, -TIME_UPDATE_PERIOD, &engine->time_update_key)))
+    {
+        WARN("Failed to schedule a time update, hr %#lx.\n", hr);
+        engine->time_update_key = 0;
+    }
+}
+
+static void media_engine_start_time_updates(struct media_engine *engine)
+{
+    media_engine_set_flag(engine, FLAGS_ENGINE_TIME_UPDATES, TRUE);
+    if (!engine->time_update_key)
+        media_engine_schedule_time_update(engine);
+}
+
+static ULONG WINAPI media_engine_time_update_AddRef(IMFAsyncCallback *iface)
+{
+    struct media_engine *engine = CONTAINING_RECORD(iface, struct media_engine, time_update);
+    return IMFMediaEngineEx_AddRef(&engine->IMFMediaEngineEx_iface);
+}
+
+static ULONG WINAPI media_engine_time_update_Release(IMFAsyncCallback *iface)
+{
+    struct media_engine *engine = CONTAINING_RECORD(iface, struct media_engine, time_update);
+    return IMFMediaEngineEx_Release(&engine->IMFMediaEngineEx_iface);
+}
+
+static HRESULT WINAPI media_engine_time_update_Invoke(IMFAsyncCallback *iface, IMFAsyncResult *result)
+{
+    struct media_engine *engine = CONTAINING_RECORD(iface, struct media_engine, time_update);
+
+    EnterCriticalSection(&engine->cs);
+    engine->time_update_key = 0;
+    if (engine->flags & FLAGS_ENGINE_TIME_UPDATES)
+    {
+        IMFMediaEngineNotify_EventNotify(engine->callback, MF_MEDIA_ENGINE_EVENT_TIMEUPDATE, 0, 0);
+        if (engine->flags & FLAGS_ENGINE_TIME_UPDATES && !engine->time_update_key)
+            media_engine_schedule_time_update(engine);
+    }
+    LeaveCriticalSection(&engine->cs);
+
+    return S_OK;
+}
+
+static const IMFAsyncCallbackVtbl media_engine_time_update_vtbl =
+{
+    media_engine_callback_QueryInterface,
+    media_engine_time_update_AddRef,
+    media_engine_time_update_Release,
+    media_engine_callback_GetParameters,
+    media_engine_time_update_Invoke,
+};
+
 static HRESULT WINAPI media_engine_session_events_Invoke(IMFAsyncCallback *iface, IMFAsyncResult *result)
 {
     struct media_engine *engine = impl_from_session_events_IMFAsyncCallback(iface);
@@ -1007,9 +1073,16 @@ static HRESULT WINAPI media_engine_session_events_Invoke(IMFAsyncCallback *iface
 
             IMFMediaEngineNotify_EventNotify(engine->callback, MF_MEDIA_ENGINE_EVENT_LOADEDDATA, 0, 0);
             IMFMediaEngineNotify_EventNotify(engine->callback, MF_MEDIA_ENGINE_EVENT_CANPLAY, 0, 0);
+            IMFMediaEngineNotify_EventNotify(engine->callback, MF_MEDIA_ENGINE_EVENT_CANPLAYTHROUGH, 0, 0);
+
+            if (!(engine->flags & (FLAGS_ENGINE_PAUSED | FLAGS_ENGINE_IS_ENDED)))
+                media_engine_start_time_updates(engine);
 
             if (engine->flags & FLAGS_ENGINE_SCRUBBING)
                 media_engine_set_rate(engine, FALSE, 0.0);
+
+            if (engine->flags & FLAGS_ENGINE_AUTO_PLAY && engine->flags & FLAGS_ENGINE_PAUSED)
+                IMFMediaEngineEx_Play(&engine->IMFMediaEngineEx_iface);
 
             LeaveCriticalSection(&engine->cs);
 
@@ -1028,7 +1101,9 @@ static HRESULT WINAPI media_engine_session_events_Invoke(IMFAsyncCallback *iface
                     media_engine_set_current_time(engine, engine->next_seek);
             }
 
-            playing_event = !(engine->flags & FLAGS_ENGINE_SCRUBBING);
+            playing_event = !(engine->flags & (FLAGS_ENGINE_SCRUBBING | FLAGS_ENGINE_PLAYING));
+            if (playing_event)
+                media_engine_set_flag(engine, FLAGS_ENGINE_PLAYING, TRUE);
             LeaveCriticalSection(&engine->cs);
             if (playing_event)
                 IMFMediaEngineNotify_EventNotify(engine->callback, MF_MEDIA_ENGINE_EVENT_PLAYING, 0, 0);
@@ -1042,8 +1117,9 @@ static HRESULT WINAPI media_engine_session_events_Invoke(IMFAsyncCallback *iface
             else
             {
                 engine->video_frame.pts = MINLONGLONG;
-                media_engine_set_flag(engine, FLAGS_ENGINE_FIRST_FRAME, FALSE);
+                media_engine_set_flag(engine, FLAGS_ENGINE_TIME_UPDATES | FLAGS_ENGINE_PLAYING, FALSE);
                 media_engine_set_flag(engine, FLAGS_ENGINE_IS_ENDED, TRUE);
+                IMFMediaEngineNotify_EventNotify(engine->callback, MF_MEDIA_ENGINE_EVENT_TIMEUPDATE, 0, 0);
                 ended_event = TRUE;
             }
             LeaveCriticalSection(&engine->cs);
@@ -1137,7 +1213,11 @@ static HRESULT WINAPI media_engine_sink_events_Invoke(IMFAsyncCallback *iface, I
     switch (event)
     {
         case MF_MEDIA_ENGINE_EVENT_FIRSTFRAMEREADY:
+            if (engine->flags & FLAGS_ENGINE_FIRST_FRAME)
+                break;
+            media_engine_set_flag(engine, FLAGS_ENGINE_FIRST_FRAME, TRUE);
             IMFMediaEngineNotify_EventNotify(engine->callback, event, 0, 0);
+            IMFMediaEngineNotify_EventNotify(engine->callback, MF_MEDIA_ENGINE_EVENT_TIMEUPDATE, 0, 0);
             break;
         default:
             ;
@@ -1226,20 +1306,56 @@ static HRESULT media_engine_create_effects(struct effect *effects, size_t count,
     return hr;
 }
 
+static GUID audio_session_id;
+
+static BOOL CALLBACK init_audio_session_id(INIT_ONCE *once, void *param, void **context)
+{
+    return SUCCEEDED(CoCreateGuid(&audio_session_id));
+}
+
+static HRESULT media_engine_open_audio_session(struct media_engine *engine)
+{
+    IMMDeviceEnumerator *enumerator;
+    IAudioSessionManager *manager;
+    UINT32 role = eMultimedia;
+    IMMDevice *device;
+    HRESULT hr;
+
+    IMFAttributes_GetUINT32(engine->attributes, &MF_MEDIA_ENGINE_AUDIO_ENDPOINT_ROLE, &role);
+    if (FAILED(hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_INPROC_SERVER,
+            &IID_IMMDeviceEnumerator, (void **)&enumerator)))
+        return hr;
+    hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator, eRender, role, &device);
+    IMMDeviceEnumerator_Release(enumerator);
+    if (FAILED(hr))
+        return hr;
+
+    hr = IMMDevice_Activate(device, &IID_IAudioSessionManager, CLSCTX_INPROC_SERVER, NULL, (void **)&manager);
+    IMMDevice_Release(device);
+    if (FAILED(hr))
+        return hr;
+
+    hr = IAudioSessionManager_GetAudioSessionControl(manager, &audio_session_id, 0, &engine->audio_session);
+    IAudioSessionManager_Release(manager);
+    return hr;
+}
+
 static HRESULT media_engine_create_audio_renderer(struct media_engine *engine, IMFTopologyNode **node)
 {
     unsigned int category, role;
     IMFActivate *sar_activate;
     HRESULT hr;
-    GUID guid;
 
     *node = NULL;
 
     if (FAILED(hr = MFCreateAudioRendererActivate(&sar_activate)))
         return hr;
 
-    CoCreateGuid(&guid);
-    IMFActivate_SetGUID(sar_activate, &MF_AUDIO_RENDERER_ATTRIBUTE_SESSION_ID, &guid);
+    if (FAILED(hr = IMFActivate_SetGUID(sar_activate, &MF_AUDIO_RENDERER_ATTRIBUTE_SESSION_ID, &audio_session_id)))
+    {
+        IMFActivate_Release(sar_activate);
+        return hr;
+    }
     /* Configuration attributes keys differ between Engine and SAR. */
     if (SUCCEEDED(IMFAttributes_GetUINT32(engine->attributes, &MF_MEDIA_ENGINE_AUDIO_CATEGORY, &category)))
         IMFActivate_SetUINT32(sar_activate, &MF_AUDIO_RENDERER_ATTRIBUTE_STREAM_CATEGORY, category);
@@ -1524,9 +1640,6 @@ static HRESULT WINAPI media_engine_load_handler_Invoke(IMFAsyncCallback *iface, 
         return S_OK;
     }
 
-    engine->network_state = MF_MEDIA_ENGINE_NETWORK_LOADING;
-    IMFMediaEngineNotify_EventNotify(engine->callback, MF_MEDIA_ENGINE_EVENT_LOADSTART, 0, 0);
-
     start_playback = engine->flags & FLAGS_ENGINE_PLAY_PENDING;
     media_engine_set_flag(engine, FLAGS_ENGINE_SOURCE_PENDING | FLAGS_ENGINE_PLAY_PENDING, FALSE);
 
@@ -1632,6 +1745,8 @@ static void free_media_engine(struct media_engine *engine)
         IMFPresentationClock_Release(engine->clock);
     if (engine->session)
         IMFMediaSession_Release(engine->session);
+    if (engine->audio_session)
+        IAudioSessionControl_Release(engine->audio_session);
     if (engine->attributes)
         IMFAttributes_Release(engine->attributes);
     if (engine->resolver)
@@ -1721,8 +1836,12 @@ static HRESULT WINAPI media_engine_SetSourceElements(IMFMediaEngineEx *iface, IM
 static HRESULT media_engine_set_source(struct media_engine *engine, IMFByteStream *bytestream, BSTR url)
 {
     IPropertyStore *props = NULL;
+    IMFByteStream *stream = NULL;
     unsigned int flags;
     HRESULT hr = S_OK;
+
+    if (bytestream && FAILED(hr = CreateEngineStream(bytestream, &stream)))
+        return hr;
 
     SysFreeString(engine->current_source);
     engine->current_source = NULL;
@@ -1730,6 +1849,7 @@ static HRESULT media_engine_set_source(struct media_engine *engine, IMFByteStrea
         engine->current_source = SysAllocString(url);
 
     engine->ready_state = MF_MEDIA_ENGINE_READY_HAVE_NOTHING;
+    media_engine_set_flag(engine, FLAGS_ENGINE_FIRST_FRAME, FALSE);
 
     IMFMediaEngineNotify_EventNotify(engine->callback, MF_MEDIA_ENGINE_EVENT_PURGEQUEUEDEVENTS, 0, 0);
 
@@ -1737,13 +1857,16 @@ static HRESULT media_engine_set_source(struct media_engine *engine, IMFByteStrea
 
     if (url || bytestream)
     {
+        engine->network_state = MF_MEDIA_ENGINE_NETWORK_LOADING;
+        IMFMediaEngineNotify_EventNotify(engine->callback, MF_MEDIA_ENGINE_EVENT_LOADSTART, 0, 0);
+
         if (SUCCEEDED(hr))
             media_engine_set_flag(engine, FLAGS_ENGINE_SOURCE_PENDING, TRUE);
 
         if (engine->extension)
         {
-            hr = IMFMediaEngineExtension_BeginCreateObject(engine->extension, url, bytestream, MF_OBJECT_MEDIASOURCE, NULL,
-                    &engine->load_handler, (IUnknown *)bytestream);
+            hr = IMFMediaEngineExtension_BeginCreateObject(engine->extension, url, stream, MF_OBJECT_MEDIASOURCE, NULL,
+                    &engine->load_handler, (IUnknown *)stream);
         }
         else
         {
@@ -1753,9 +1876,9 @@ static HRESULT media_engine_set_source(struct media_engine *engine, IMFByteStrea
 
             IMFAttributes_GetUnknown(engine->attributes, &MF_MEDIA_ENGINE_SOURCE_RESOLVER_CONFIG_STORE,
                     &IID_IPropertyStore, (void **)&props);
-            if (bytestream)
-                hr = IMFSourceResolver_BeginCreateObjectFromByteStream(engine->resolver, bytestream, url, flags,
-                        props, NULL, &engine->load_handler, (IUnknown *)bytestream);
+            if (stream)
+                hr = IMFSourceResolver_BeginCreateObjectFromByteStream(engine->resolver, stream, url, flags,
+                        props, NULL, &engine->load_handler, (IUnknown *)stream);
             else
                 hr = IMFSourceResolver_BeginCreateObjectFromURL(engine->resolver, url, flags, props, NULL,
                         &engine->load_handler, NULL);
@@ -1763,6 +1886,8 @@ static HRESULT media_engine_set_source(struct media_engine *engine, IMFByteStrea
 
         if (props)
             IPropertyStore_Release(props);
+        if (stream)
+            IMFByteStream_Release(stream);
     }
 
     return hr;
@@ -2252,9 +2377,12 @@ static HRESULT WINAPI media_engine_Play(IMFMediaEngineEx *iface)
         hr = MF_E_SHUTDOWN;
     else
     {
-        IMFMediaEngineNotify_EventNotify(engine->callback, MF_MEDIA_ENGINE_EVENT_PURGEQUEUEDEVENTS, 0, 0);
-
-        if (!(engine->flags & FLAGS_ENGINE_WAITING))
+        if (engine->flags & FLAGS_ENGINE_IS_ENDED && !(engine->flags & FLAGS_ENGINE_PAUSED))
+        {
+            media_engine_set_flag(engine, FLAGS_ENGINE_IS_ENDED, FALSE);
+            hr = media_engine_set_current_time(engine, 0.0);
+        }
+        else if (!(engine->flags & FLAGS_ENGINE_WAITING))
         {
             media_engine_set_flag(engine, FLAGS_ENGINE_PAUSED | FLAGS_ENGINE_IS_ENDED, FALSE);
             IMFMediaEngineNotify_EventNotify(engine->callback, MF_MEDIA_ENGINE_EVENT_PLAY, 0, 0);
@@ -2267,7 +2395,10 @@ static HRESULT WINAPI media_engine_Play(IMFMediaEngineEx *iface)
             media_engine_set_flag(engine, FLAGS_ENGINE_WAITING, TRUE);
         }
 
-        IMFMediaEngineNotify_EventNotify(engine->callback, MF_MEDIA_ENGINE_EVENT_WAITING, 0, 0);
+        if (engine->ready_state < MF_MEDIA_ENGINE_READY_HAVE_FUTURE_DATA)
+            IMFMediaEngineNotify_EventNotify(engine->callback, MF_MEDIA_ENGINE_EVENT_WAITING, 0, 0);
+        else
+            media_engine_start_time_updates(engine);
     }
 
     LeaveCriticalSection(&engine->cs);
@@ -2292,15 +2423,14 @@ static HRESULT WINAPI media_engine_Pause(IMFMediaEngineEx *iface)
         {
             if (SUCCEEDED(hr = IMFMediaSession_Pause(engine->session)))
             {
-                media_engine_set_flag(engine, FLAGS_ENGINE_WAITING | FLAGS_ENGINE_IS_ENDED, FALSE);
+                media_engine_set_flag(engine, FLAGS_ENGINE_WAITING | FLAGS_ENGINE_IS_ENDED | FLAGS_ENGINE_TIME_UPDATES
+                        | FLAGS_ENGINE_PLAYING, FALSE);
                 media_engine_set_flag(engine, FLAGS_ENGINE_PAUSED, TRUE);
 
                 IMFMediaEngineNotify_EventNotify(engine->callback, MF_MEDIA_ENGINE_EVENT_TIMEUPDATE, 0, 0);
                 IMFMediaEngineNotify_EventNotify(engine->callback, MF_MEDIA_ENGINE_EVENT_PAUSE, 0, 0);
             }
         }
-
-        IMFMediaEngineNotify_EventNotify(engine->callback, MF_MEDIA_ENGINE_EVENT_PURGEQUEUEDEVENTS, 0, 0);
     }
 
     LeaveCriticalSection(&engine->cs);
@@ -2471,11 +2601,16 @@ static HRESULT WINAPI media_engine_Shutdown(IMFMediaEngineEx *iface)
         hr = MF_E_SHUTDOWN;
     else
     {
+        MFWORKITEM_KEY time_update_key = engine->time_update_key;
+
         media_engine_set_flag(engine, FLAGS_ENGINE_SHUT_DOWN, TRUE);
+        media_engine_set_flag(engine, FLAGS_ENGINE_TIME_UPDATES, FALSE);
         media_engine_clear_presentation(engine);
         /* critical section can not be held during shutdown, as shut down requires all pending
          * callbacks to complete, and some callbacks require this cs */
         LeaveCriticalSection(&engine->cs);
+        if (time_update_key)
+            MFCancelWorkItem(time_update_key);
         IMFMediaSession_Shutdown(engine->session);
         EnterCriticalSection(&engine->cs);
     }
@@ -3598,6 +3733,7 @@ static ULONG WINAPI media_engine_factory_Release(IMFMediaEngineClassFactoryEx *i
 
 static HRESULT init_media_engine(DWORD flags, IMFAttributes *attributes, struct media_engine *engine)
 {
+    static INIT_ONCE session_once = INIT_ONCE_STATIC_INIT;
     UINT32 output_format;
     UINT64 playback_hwnd = 0;
     IMFClock *clock;
@@ -3608,6 +3744,7 @@ static HRESULT init_media_engine(DWORD flags, IMFAttributes *attributes, struct 
     engine->session_events.lpVtbl = &media_engine_session_events_vtbl;
     engine->sink_events.lpVtbl = &media_engine_sink_events_vtbl;
     engine->load_handler.lpVtbl = &media_engine_load_handler_vtbl;
+    engine->time_update.lpVtbl = &media_engine_time_update_vtbl;
     engine->refcount = 1;
     engine->flags = (flags & MF_MEDIA_ENGINE_CREATEFLAGS_MASK) | FLAGS_ENGINE_PAUSED;
     engine->default_playback_rate = 1.0;
@@ -3630,6 +3767,9 @@ static HRESULT init_media_engine(DWORD flags, IMFAttributes *attributes, struct 
 
     IMFAttributes_GetUnknown(attributes, &MF_MEDIA_ENGINE_DXGI_MANAGER, &IID_IMFDXGIDeviceManager,
             (void **)&engine->device_manager);
+
+    if (!InitOnceExecuteOnce(&session_once, init_audio_session_id, NULL, NULL))
+        return E_FAIL;
 
     if (FAILED(hr = MFCreateMediaSession(NULL, &engine->session)))
         return hr;
@@ -3659,6 +3799,9 @@ static HRESULT init_media_engine(DWORD flags, IMFAttributes *attributes, struct 
         IMFAttributes_SetUINT32(engine->attributes, &MF_MEDIA_ENGINE_AUDIO_CATEGORY, AudioCategory_Other);
     if (FAILED(IMFAttributes_GetItem(engine->attributes, &MF_MEDIA_ENGINE_AUDIO_ENDPOINT_ROLE, NULL)))
         IMFAttributes_SetUINT32(engine->attributes, &MF_MEDIA_ENGINE_AUDIO_ENDPOINT_ROLE, eMultimedia);
+
+    if (FAILED(hr = media_engine_open_audio_session(engine)))
+        WARN("Could not open the audio session, hr %#lx.\n", hr);
 
     IMFAttributes_GetUINT64(attributes, &MF_MEDIA_ENGINE_PLAYBACK_HWND, &playback_hwnd);
     hr = IMFAttributes_GetUINT32(attributes, &MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, &output_format);

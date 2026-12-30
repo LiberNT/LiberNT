@@ -506,6 +506,59 @@ void test_step_messages(void)
     DestroyWindow(progress_bar);
 }
 
+#ifdef __LIBERNT__
+static void test_style_changes(BOOL version6)
+{
+    static const int lower[] = {-7, 0, 5};
+    STYLESTRUCT styles;
+    HWND parent, bar;
+    unsigned int i;
+    int position;
+    PBRANGE range;
+
+    parent = CreateWindowExW(0, L"Static", L"", WS_POPUP | WS_VISIBLE, 0, 0, 200, 30,
+                             NULL, NULL, NULL, NULL);
+    ok(!!parent, "Could not create the progress parent\n");
+    if (!parent) return;
+    bar = CreateWindowExW(0, PROGRESS_CLASSW, L"", WS_CHILD | WS_VISIBLE | PBS_SMOOTH,
+                          0, 0, 180, 20, parent, NULL, NULL, NULL);
+    ok(!!bar, "Could not create the progress bar\n");
+    if (bar)
+    {
+        styles.styleOld = GetWindowLongW(bar, GWL_STYLE);
+        styles.styleNew = styles.styleOld ^ PBS_SMOOTH;
+        for (i = 0; i < ARRAY_SIZE(lower); ++i)
+        {
+            SendMessageW(bar, PBM_SETRANGE32, (WPARAM)lower[i], 17);
+            SendMessageW(bar, PBM_SETSTEP, 4, 0);
+            SendMessageW(bar, PBM_SETPOS, 11, 0);
+            ValidateRect(bar, NULL);
+            SendMessageW(bar, WM_STYLECHANGING, GWL_STYLE, (LPARAM)&styles);
+            SendMessageW(bar, WM_STYLECHANGED, GWL_EXSTYLE, (LPARAM)&styles);
+            position = SendMessageW(bar, PBM_GETPOS, 0, 0);
+            ok(position == 11, "Unexpected reset to %d before a style change\n", position);
+            ok(!GetUpdateRect(bar, NULL, FALSE), "Unexpected redraw before a style change\n");
+            SendMessageW(bar, WM_STYLECHANGED, GWL_STYLE, (LPARAM)&styles);
+            position = SendMessageW(bar, PBM_GETPOS, 0, 0);
+            ok(position == (version6 ? lower[i] : 11), "Minimum %d, position %d\n", lower[i], position);
+            ok(!!GetUpdateRect(bar, NULL, FALSE) == version6, "Wrong update region for minimum %d\n", lower[i]);
+            ok(SendMessageW(bar, PBM_SETSTEP, 4, 0) == 4, "Step changed\n");
+            SendMessageW(bar, PBM_GETRANGE, 0, (LPARAM)&range);
+            ok(range.iLow == lower[i] && range.iHigh == 17, "Range changed to %d..%d\n", range.iLow, range.iHigh);
+            SendMessageW(bar, PBM_SETPOS, 11, 0);
+            ValidateRect(bar, NULL);
+            styles.styleNew = styles.styleOld;
+            SendMessageW(bar, WM_STYLECHANGED, GWL_STYLE, (LPARAM)&styles);
+            ok(!!GetUpdateRect(bar, NULL, FALSE) == version6, "Wrong update region for an unchanged style\n");
+            position = SendMessageW(bar, PBM_GETPOS, 0, 0);
+            ok(position == (version6 ? lower[i] : 11), "Unchanged style, position %d\n", position);
+            styles.styleNew ^= PBS_SMOOTH;
+        }
+    }
+    DestroyWindow(parent);
+}
+#endif
+
 static void init_functions(void)
 {
     HMODULE hComCtl32 = LoadLibraryA("comctl32.dll");
@@ -532,9 +585,15 @@ START_TEST(progress)
     test_redraw();
     test_setcolors();
     test_PBM_STEPIT();
+#ifdef __LIBERNT__
+    test_style_changes(FALSE);
+#endif
 
     if (!load_v6_module(&ctx_cookie, &hCtx))
         return;
+#ifdef __LIBERNT__
+    test_style_changes(TRUE);
+#endif
     init_msg_sequences(sequences, NUM_MSG_SEQUENCES);
 
     init_winevent_hook();

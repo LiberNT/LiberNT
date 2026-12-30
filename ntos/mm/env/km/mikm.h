@@ -14,6 +14,10 @@
 #define MI_CORE_TAG                     'rCmM'
 
 PVOID MiKmAllocate(_In_ SIZE_T Bytes);
+struct _MI_SEGMENT;
+struct _MI_PAGEFILE;
+PVOID MiKmSegmentFile(_In_ struct _MI_SEGMENT *Segment);
+PVOID MiKmPagingFile(_In_ struct _MI_PAGEFILE *PageFile);
 PVOID MiKmAllocatePaged(_In_ SIZE_T Bytes);
 VOID MiKmFree(_In_ PVOID Block);
 
