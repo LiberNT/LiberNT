@@ -23,6 +23,7 @@ typedef struct _ORDER_CONTEXT
     HANDLE Reached, Continue;
     HWND Foreground;
     BOOL TakesForeground;
+    UINT Case;
 } ORDER_CONTEXT;
 
 static BOOL Clicked;
@@ -113,7 +114,7 @@ GiveForegroundAway(VOID)
 }
 
 static VOID
-ShowTestWindow(HWND Previous, BOOL TakesForeground)
+ShowTestWindow(HWND Previous, BOOL TakesForeground, UINT Case)
 {
     HWND hWnd, Foreground;
 
@@ -126,13 +127,15 @@ ShowTestWindow(HWND Previous, BOOL TakesForeground)
     Foreground = GetForegroundWindow();
     if (TakesForeground)
     {
-        ok(Foreground == hWnd, "The foreground window is %p, expected the shown window %p\n", Foreground, hWnd);
+        ok(Foreground == hWnd, "Case %u: the foreground window is %p, expected the shown window %p\n", Case, Foreground, hWnd);
         GiveForegroundAway();
     }
     else
     {
-        ok(Foreground == Previous, "The foreground window is %p, expected the previous window %p\n", Foreground, Previous);
-        ok(GetActiveWindow() == hWnd, "The active window is %p, expected the shown window %p\n", GetActiveWindow(), hWnd);
+        ok(Foreground == Previous, "Case %u: the foreground window is %p, expected the previous window %p\n",
+           Case, Foreground, Previous);
+        ok(GetActiveWindow() == hWnd, "Case %u: the active window is %p, expected the shown window %p\n",
+           Case, GetActiveWindow(), hWnd);
     }
     DestroyWindow(hWnd);
 }
@@ -140,8 +143,8 @@ ShowTestWindow(HWND Previous, BOOL TakesForeground)
 static DWORD WINAPI
 ShowThread(LPVOID Parameter)
 {
-    ShowTestWindow(Parameter, TRUE);
-    ShowTestWindow(Parameter, FALSE);
+    ShowTestWindow(Parameter, TRUE, 0);
+    ShowTestWindow(Parameter, FALSE, 1);
     return 0;
 }
 
@@ -155,7 +158,7 @@ OrderThread(LPVOID Parameter)
     ok(IsGUIThread(TRUE), "IsGUIThread failed: %lu\n", GetLastError());
     SetEvent(Context->Reached);
     WaitForSingleObject(Context->Continue, INFINITE);
-    ShowTestWindow(Context->Foreground, Context->TakesForeground);
+    ShowTestWindow(Context->Foreground, Context->TakesForeground, Context->Case);
     return 0;
 }
 
@@ -202,8 +205,8 @@ TestInputOrder(HWND Own)
 
     for (i = 0; Context.Reached && Context.Continue && i < ARRAYSIZE(Orders); i++)
     {
-        winetest_push_context("Order %u", i);
         Context.TakesForeground = Orders[i].TakesForeground;
+        Context.Case = 10 + i;
         Ready = SendTestInput(InputOwn, Own, &Context.Foreground);
         if (Ready && Orders[i].BeforeCreation != InputOwn)
             Ready = SendTestInput(Orders[i].BeforeCreation, Own, &Context.Foreground);
@@ -220,7 +223,101 @@ TestInputOrder(HWND Own)
             WaitAndDispatch(Thread);
             CloseHandle(Thread);
         }
-        winetest_pop_context();
+    }
+
+    if (Context.Reached)
+        CloseHandle(Context.Reached);
+    if (Context.Continue)
+        CloseHandle(Context.Continue);
+}
+
+static DWORD WINAPI
+LauncherThread(LPVOID Parameter)
+{
+    ORDER_CONTEXT *Context = Parameter;
+
+    ok(IsGUIThread(TRUE), "IsGUIThread failed: %lu\n", GetLastError());
+    SetEvent(Context->Reached);
+    WaitForSingleObject(Context->Continue, INFINITE);
+    ShowTestWindow(Context->Foreground, Context->TakesForeground, Context->Case);
+    return 0;
+}
+
+static VOID
+TestLauncher(VOID)
+{
+    typedef enum { LauncherOpen, LauncherHidden, LauncherDestroyed } LAUNCHER_STATE;
+    static const struct
+    {
+        INPUT_TARGET LastClick;
+        LAUNCHER_STATE State;
+        BOOL OtherThread;
+        BOOL TakesForeground;
+    } Cases[] =
+    {
+        { InputOwn,   LauncherOpen,      FALSE, TRUE },
+        { InputOwn,   LauncherHidden,    FALSE, TRUE },
+        { InputOwn,   LauncherDestroyed, FALSE, TRUE },
+        { InputOther, LauncherOpen,      FALSE, FALSE },
+        { InputOther, LauncherHidden,    FALSE, FALSE },
+        { InputOther, LauncherDestroyed, FALSE, FALSE },
+        { InputOwn,   LauncherOpen,      TRUE,  FALSE },
+        { InputOwn,   LauncherHidden,    TRUE,  TRUE },
+        { InputOwn,   LauncherDestroyed, TRUE,  TRUE },
+        { InputOther, LauncherOpen,      TRUE,  TRUE },
+        { InputOther, LauncherHidden,    TRUE,  FALSE },
+        { InputOther, LauncherDestroyed, TRUE,  FALSE },
+    };
+    ORDER_CONTEXT Context;
+    HANDLE Thread;
+    HWND Launcher;
+    UINT i;
+
+    Context.Reached = CreateEventW(NULL, FALSE, FALSE, NULL);
+    Context.Continue = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(Context.Reached && Context.Continue, "CreateEventW failed: %lu\n", GetLastError());
+
+    for (i = 0; Context.Reached && Context.Continue && i < ARRAYSIZE(Cases); i++)
+    {
+        Thread = NULL;
+        Launcher = CreateWindowExW(WS_EX_TOPMOST, L"ForegroundAfterClick", L"launcher", WS_POPUP | WS_VISIBLE,
+                                   100, 100, 200, 150, NULL, NULL, GetModuleHandleW(NULL), NULL);
+        ok(Launcher != NULL, "CreateWindowExW failed: %lu\n", GetLastError());
+        if (Launcher && Cases[i].OtherThread)
+        {
+            Thread = CreateThread(NULL, 0, LauncherThread, &Context, 0, NULL);
+            ok(Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
+            if (Thread)
+                WaitAndDispatch(Context.Reached);
+        }
+
+        if (Launcher)
+        {
+            Click(Launcher);
+            ok(GetForegroundWindow() == Launcher, "The clicked window is not the foreground window\n");
+            if (Cases[i].LastClick == InputOther)
+                SendTestInput(InputOther, Launcher, &Context.Foreground);
+            if (Cases[i].State == LauncherHidden)
+                ShowWindow(Launcher, SW_HIDE);
+            else if (Cases[i].State == LauncherDestroyed)
+                DestroyWindow(Launcher);
+
+            Context.Foreground = GetForegroundWindow();
+            Context.TakesForeground = Cases[i].TakesForeground;
+            Context.Case = 20 + i;
+            if (Thread)
+            {
+                SetEvent(Context.Continue);
+                WaitAndDispatch(Thread);
+                CloseHandle(Thread);
+            }
+            else if (!Cases[i].OtherThread)
+            {
+                ShowTestWindow(Context.Foreground, Context.TakesForeground, Context.Case);
+            }
+            if (Cases[i].State != LauncherDestroyed)
+                DestroyWindow(Launcher);
+        }
     }
 
     if (Context.Reached)
@@ -259,7 +356,7 @@ TestClick(VOID)
         WaitForSingleObject(Thread, INFINITE);
         CloseHandle(Thread);
     }
-    ShowTestWindow(Neutral, FALSE);
+    ShowTestWindow(Neutral, FALSE, 2);
 
     hWnd = CreateWindowExW(WS_EX_TOPMOST, L"ForegroundAfterClick", L"launcher", WS_POPUP, 100, 100, 200, 150, NULL, NULL,
                            Instance, NULL);
@@ -338,6 +435,7 @@ START_TEST(ForegroundAfterClick)
     {
         SetWindowPos(ClickedOther, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         TestClick();
+        TestLauncher();
     }
 
     TerminateProcess(Helper.hProcess, 0);
