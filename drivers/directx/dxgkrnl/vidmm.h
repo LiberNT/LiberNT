@@ -1119,12 +1119,14 @@ typedef struct _DXGKVMM_RETIRED_BACKING
 {
     LIST_ENTRY  ListEntry;
     PVOID       SystemMemory;
+    PMDL        SysMemMdl;
     PMDL        SysMemPagesMdl;
     SIZE_T      Size;
     BOOLEAN     SysMemContiguousWc;
     BOOLEAN     SysMemContiguousCached;
     LONG        RefEpoch;
     ULONG       LastRefFenceId[DXGK_MAX_TRACKED_NODES];
+    ULONG       UnfinishedPagingFenceId;
 } DXGKVMM_RETIRED_BACKING, *PDXGKVMM_RETIRED_BACKING;
 
 typedef struct _DXGKVMM_KEPT_MAPPINGS
@@ -1132,7 +1134,7 @@ typedef struct _DXGKVMM_KEPT_MAPPINGS
     LIST_ENTRY                  ListEntry;
     LIST_ENTRY                  MappingList;
     DXGKVMM_RETIRED_BACKING     *Backing;
-    PMDL                        SysMemMdl;
+    PDXGKRNL_ADAPTER            Adapter;
     BOOLEAN                     BackingAttached;
 } DXGKVMM_KEPT_MAPPINGS, *PDXGKVMM_KEPT_MAPPINGS;
 

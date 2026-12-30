@@ -173,6 +173,8 @@ Reset(VOID)
     Adapter.MiniportContext = &Miniport;
     Adapter.MiniportDeviceContext = &Miniport;
     KeInitializeEvent(&Adapter.VidMmDestroyWorkersDrainedEvent, NotificationEvent, TRUE);
+    ExInitializeFastMutex(&Adapter.RetiredBackingLock);
+    InitializeListHead(&Adapter.RetiredBackingListHead);
     Adapter.Mms2VidMmValid = 1;
     Adapter.Mms2VidMmInterface.SetSegment = SetSegment;
     Adapter.Mms2VidMmInterface.ReserveFixedPlacement = ReserveFixed;

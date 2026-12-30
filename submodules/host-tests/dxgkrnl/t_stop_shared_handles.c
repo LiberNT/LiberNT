@@ -183,6 +183,10 @@ static VOID StopWithHandles(BOOLEAN Removed)
     OtherDevice.Adapter = &Other;
     KeInitializeEvent(&Stopping.VidMmBackingsDrainedEvent, NotificationEvent, TRUE);
     KeInitializeEvent(&Stopping.VidMmDestroyWorkersDrainedEvent, NotificationEvent, TRUE);
+    ExInitializeFastMutex(&Stopping.RetiredBackingLock);
+    InitializeListHead(&Stopping.RetiredBackingListHead);
+    ExInitializeFastMutex(&Other.RetiredBackingLock);
+    InitializeListHead(&Other.RetiredBackingListHead);
     KeInitializeEvent(&Other.VidMmBackingsDrainedEvent, NotificationEvent, TRUE);
     KeInitializeEvent(&Other.VidMmDestroyWorkersDrainedEvent, NotificationEvent, TRUE);
     StoppingDevice.OwnerProcess = OtherDevice.OwnerProcess = PsGetCurrentProcess();

@@ -41,6 +41,11 @@ static UCHAR BufferMemory[RTL_NUMBER_OF(Buffers)][65536];
 static ULONG BufferCount;
 static ULONG Recoveries;
 static PUCHAR ContextMemory;
+static VOID (*OtherThread)(VOID);
+static PUCHAR FreedPages;
+static ULONG PageFrees, WritesToFreedPages;
+static DECLSPEC_ALIGN(4096) UCHAR ProgramMemory[SIZE];
+static LONG Program, ProgramLockedPages;
 volatile LONG64 DxgkDiagGlobalSequence;
 
 static VOID
@@ -50,7 +55,9 @@ RunCardUntil(ULONG Count)
     {
         PACKET *Packet = &Packets[PacketsDone];
 
-        if (Packet->Source != NULL)
+        if (FreedPages != NULL && Packet->Target >= FreedPages && Packet->Target < FreedPages + SIZE)
+            WritesToFreedPages++;
+        else if (Packet->Source != NULL)
             RtlCopyMemory(Packet->Target, Packet->Source, Packet->Bytes);
         else
             RtlZeroMemory(Packet->Target, Packet->Bytes);
@@ -74,12 +81,12 @@ VOID NTAPI DxgkRetireCompletedDmaBuffers(PDXGKRNL_ADAPTER a) { }
 VOID DxgkFreeDmaBuffer(PDXGKRNL_DMA_BUFFER DmaBuffer) { HOST_CHECK(DmaBuffer >= Buffers && DmaBuffer < &Buffers[RTL_NUMBER_OF(Buffers)]); }
 VOID DxgkpRequestAdapterTimeoutRecovery(PDXGKRNL_ADAPTER a) { Recoveries++; }
 BOOLEAN DxgkRefreshAllocationMappings(PDXGKRNL_ADAPTER a, PDXGKVMM_ALLOCATION Allocation, BOOLEAN Flush) { return TRUE; }
-BOOLEAN DxgkSubmissionResidencyPinIsHeld(volatile const LONG *PinCount) { return *PinCount != 0; }
 BOOLEAN DxgkGpuVaPagingScratchAvailable(PDXGKRNL_ADAPTER a) { return FALSE; }
 VOID FASTCALL KeInvalidateRangeAllCaches(PVOID BaseAddress, ULONG Length) { }
 BOOLEAN NTAPI MmIsAddressValid(PVOID VirtualAddress) { return FALSE; }
 PETHREAD NTAPI PsGetCurrentThread(VOID) { return (PETHREAD)(ULONG_PTR)0x1000; }
 
+BOOLEAN DxgkSubmissionResidencyPinIsHeld(volatile const LONG *PinCount) { return *PinCount != 0; }
 BOOLEAN DxgkBeginKmdTransaction(PDXGKRNL_ADAPTER a) { return TRUE; }
 VOID DxgkEndKmdTransaction(PDXGKRNL_ADAPTER a) { }
 BOOLEAN DxgkReserveKmdCall(PDXGKRNL_ADAPTER a) { return TRUE; }
@@ -111,10 +118,52 @@ MmMapLockedPagesSpecifyCache(PMDL Mdl, KPROCESSOR_MODE AccessMode, MEMORY_CACHIN
     return Mdl->MappedSystemVa;
 }
 
+VOID NTAPI KeStackAttachProcess(PKPROCESS Process, PKAPC_STATE ApcState) { }
+VOID NTAPI KeUnstackDetachProcess(PKAPC_STATE ApcState) { }
 VOID NTAPI MmUnmapLockedPages(PVOID BaseAddress, PMDL Mdl) { }
 VOID NTAPI IoBuildPartialMdl(PMDL Source, PMDL Target, PVOID VirtualAddress, ULONG Length) { }
 
-VOID NTAPI MmFreePagesFromMdl(PMDL Mdl) { }
+VOID NTAPI
+MmFreePagesFromMdl(PMDL Mdl)
+{
+    FreedPages = Mdl->MappedSystemVa;
+    PageFrees++;
+}
+
+/* The pages of the program: the count of locked pages lives in its process */
+VOID NTAPI
+MmProbeAndLockPages(PMDL Mdl, KPROCESSOR_MODE AccessMode, LOCK_OPERATION Operation)
+{
+    Mdl->MdlFlags |= MDL_PAGES_LOCKED;
+    Mdl->MappedSystemVa = ProgramMemory;
+    Mdl->Process = (PEPROCESS)&Program;
+    ProgramLockedPages += ADDRESS_AND_SIZE_TO_SPAN_PAGES(MmGetMdlVirtualAddress(Mdl), MmGetMdlByteCount(Mdl));
+}
+
+VOID NTAPI
+MmUnlockPages(PMDL Mdl)
+{
+    HOST_CHECK_MSG(Program > 0, "the pages are unlocked after their process is gone");
+    HOST_CHECK(Mdl->Process == (PEPROCESS)&Program && (Mdl->MdlFlags & MDL_PAGES_LOCKED));
+    Mdl->MdlFlags &= ~MDL_PAGES_LOCKED;
+    ProgramLockedPages -= ADDRESS_AND_SIZE_TO_SPAN_PAGES(MmGetMdlVirtualAddress(Mdl), MmGetMdlByteCount(Mdl));
+    FreedPages = Mdl->MappedSystemVa;
+    PageFrees++;
+}
+
+LONG_PTR FASTCALL
+ObfReferenceObject(PVOID Object)
+{
+    HOST_CHECK(Object == &Program && Program > 0);
+    return ++Program;
+}
+
+LONG_PTR FASTCALL
+ObfDereferenceObject(PVOID Object)
+{
+    HOST_CHECK(Object == &Program && Program > 0);
+    return --Program;
+}
 
 PVOID NTAPI
 MmAllocateContiguousMemorySpecifyCache(SIZE_T Bytes, PHYSICAL_ADDRESS Low, PHYSICAL_ADDRESS High, PHYSICAL_ADDRESS Boundary, MEMORY_CACHING_TYPE CacheType)
@@ -229,6 +278,23 @@ KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPROCESSOR_MODE Wai
     return STATUS_SUCCESS;
 }
 
+/* What another thread does before this one gets the lock runs here */
+VOID NTAPI
+ExAcquireFastMutex(PFAST_MUTEX Mutex)
+{
+    VOID (*Other)(VOID) = OtherThread;
+    KIRQL OldIrql;
+
+    if (Other != NULL && Mutex == &Adapter->RetiredBackingLock)
+    {
+        OtherThread = NULL;
+        Other();
+    }
+    OldIrql = KfRaiseIrql(APC_LEVEL);
+    ExAcquireFastMutexUnsafe(Mutex);
+    Mutex->OldIrql = OldIrql;
+}
+
 static VOID
 Setup(ULONG Parts)
 {
@@ -243,7 +309,8 @@ Setup(ULONG Parts)
     RtlFillMemory(NewMemory, SIZE, NEW_DATA);
     PacketCount = PacketsDone = NextFence = Passes = FailingPass = Submissions = FailingSubmission = Recoveries = 0;
     CardRuns = FALSE;
-    ContextMemory = NULL;
+    ContextMemory = FreedPages = NULL;
+    PageFrees = WritesToFreedPages = 0;
     DxgkpVidMmEnsureGlobalsInitialized();
     ExInitializeFastMutex(&Segment.Lock);
     ExInitializeFastMutex(&DxgkVidMmPolicyLock);
@@ -589,6 +656,222 @@ TwoUpdates(VOID)
     Finish();
 }
 
+typedef enum _EVICTION_END
+{
+    CardFinishes,
+    CardFinishesFirst,
+    CardIsReset,
+    DriverStops
+} EVICTION_END;
+
+/* System memory that an eviction fills stays allocated until the card is done with it */
+static VOID
+EvictedOwnerLeaves(PCSTR Name, EVICTION_END End, BOOLEAN ProgramPages)
+{
+    PDXGKVMM_ALLOCATION Allocation;
+    DXGK_ALLOCATIONINFO Info;
+    HANDLE Handle;
+    NTSTATUS Status;
+
+    Setup(PARTS);
+    Segment.Flags.CpuVisible = 0;
+    RtlZeroMemory(&Info, sizeof(Info));
+    Info.Size = SIZE;
+    Info.SupportedWriteSegmentSet = 1;
+    HOST_CHECK(DxgkpVidMmCreateSystemAllocation(Adapter, NULL, &Info, &Handle, &Allocation) == STATUS_SUCCESS);
+    Program = 1;
+    ProgramLockedPages = 0;
+    if (ProgramPages)
+    {
+        Allocation->Initializing = TRUE;
+        HOST_CHECK(DxgkpVidMmAttachUserSystemBacking(Allocation, ProgramMemory, UserMode) == STATUS_SUCCESS);
+        Allocation->Initializing = FALSE;
+        HOST_CHECK(Allocation->SystemMemory == ProgramMemory && Allocation->SysMemMdl != NULL);
+        FreedPages = NULL;
+        PageFrees = 0;
+    }
+    CardRuns = TRUE;
+    HOST_CHECK(MakeResident(Allocation) == STATUS_SUCCESS && Allocation->Resident);
+    CardRuns = FALSE;
+    Status = DxgkpVidMmEvictOwned(Allocation);
+    HOST_CHECK_MSG(Status == STATUS_IO_TIMEOUT && Allocation->Resident, "%s: the eviction returns 0x%08x", Name, (unsigned)Status);
+    HOST_CHECK(PacketsDone < PacketCount && Packets[PacketsDone].Target == Allocation->SystemMemory);
+    if (End == CardFinishesFirst)
+        RunCard();
+    DxgkVidMmDereferenceAllocation(Allocation);
+    HOST_CHECK(DxgkVidMmDestroyAllocation(Adapter, Handle) == STATUS_SUCCESS);
+    Program--;
+    if (End != CardFinishesFirst)
+    {
+        DxgkVidMmReapRetiredBackings(Adapter, FALSE);
+        HOST_CHECK_MSG(PageFrees == 0, "%s: the memory is freed while the card can write it", Name);
+        HOST_CHECK(ProgramLockedPages == (ProgramPages ? SIZE / PAGE_SIZE : 0) && Program == (ProgramPages ? 1 : 0));
+        RunCardUntil(PacketCount - 1);
+        DxgkVidMmReapRetiredBackings(Adapter, FALSE);
+        HOST_CHECK_MSG(PageFrees == 0, "%s: the memory is freed before the last part is done", Name);
+    }
+    if (End == CardFinishes)
+    {
+        RunCard();
+        DxgkVidMmReapRetiredBackings(Adapter, FALSE);
+    }
+    else if (End == CardIsReset)
+    {
+        Adapter->SubmittedFenceIdentityEpoch++;
+        Reset();
+        DxgkVidMmReapRetiredBackings(Adapter, FALSE);
+    }
+    else if (End == DriverStops)
+        DxgkpVidMmRetireOwnerLedger(Adapter);
+    HOST_CHECK_MSG(WritesToFreedPages == 0, "%s: the card writes freed memory %u times", Name, (unsigned)WritesToFreedPages);
+    HOST_CHECK_MSG(PageFrees == 1, "%s: the memory is freed %u times", Name, (unsigned)PageFrees);
+    HOST_CHECK(Adapter->RetiredBackingBytes == 0 && IsListEmpty(&Adapter->RetiredBackingListHead));
+    HOST_CHECK_MSG(Program == 0, "%s: the process keeps %d references", Name, (int)Program);
+    HOST_CHECK_MSG(ProgramLockedPages == 0, "%s: %d pages stay counted as locked", Name, (int)ProgramLockedPages);
+    Finish();
+}
+
+/* An allocation whose first eviction is given up, and whose second one needs no paging work */
+static PDXGKVMM_ALLOCATION
+EvictTwice(PHANDLE Handle)
+{
+    PDXGKVMM_ALLOCATION Allocation;
+    DXGK_ALLOCATIONINFO Info;
+
+    Segment.Flags.CpuVisible = 0;
+    RtlZeroMemory(&Info, sizeof(Info));
+    Info.Size = SIZE;
+    Info.SupportedWriteSegmentSet = 1;
+    HOST_CHECK(DxgkpVidMmCreateSystemAllocation(Adapter, NULL, &Info, Handle, &Allocation) == STATUS_SUCCESS);
+    CardRuns = TRUE;
+    HOST_CHECK(MakeResident(Allocation) == STATUS_SUCCESS && Allocation->Resident);
+    CardRuns = FALSE;
+    HOST_CHECK(DxgkpVidMmEvictOwned(Allocation) == STATUS_IO_TIMEOUT && Allocation->Resident);
+    HOST_CHECK(PacketsDone < PacketCount && Packets[PacketsDone].Target == Allocation->SystemMemory);
+    Segment.Flags.CpuVisible = 1;
+    HOST_CHECK(DxgkpVidMmEvictOwned(Allocation) == STATUS_SUCCESS && !Allocation->Resident);
+    HOST_CHECK(PacketsDone < PacketCount);
+    return Allocation;
+}
+
+typedef enum _MEMORY_END
+{
+    AllocationGoes,
+    OfferIsTaken,
+    MemoryIsRenamed
+} MEMORY_END;
+
+static VOID
+EvictedTwice(PCSTR Name, MEMORY_END End)
+{
+    PDXGKVMM_ALLOCATION Allocation;
+    HANDLE Handle;
+
+    Setup(PARTS);
+    Allocation = EvictTwice(&Handle);
+    if (End == OfferIsTaken)
+    {
+        Allocation->Offered = Allocation->OfferAllowDecommit = TRUE;
+        DxgkpVidMmCompleteOfferedEvictionOwned(Allocation);
+        HOST_CHECK(Allocation->OfferDecommitted && Allocation->SystemMemory == NULL);
+    }
+    else if (End == MemoryIsRenamed)
+        HOST_CHECK(DxgkVidMmTryRenameForDiscard(Adapter, Allocation) == STATUS_SUCCESS);
+    else
+    {
+        DxgkVidMmDereferenceAllocation(Allocation);
+        HOST_CHECK(DxgkVidMmDestroyAllocation(Adapter, Handle) == STATUS_SUCCESS);
+    }
+    DxgkVidMmReapRetiredBackings(Adapter, FALSE);
+    HOST_CHECK_MSG(PageFrees == 0, "%s: the memory is freed while the card can write it", Name);
+    RunCard();
+    DxgkVidMmReapRetiredBackings(Adapter, FALSE);
+    HOST_CHECK_MSG(WritesToFreedPages == 0, "%s: the card writes freed memory %u times", Name, (unsigned)WritesToFreedPages);
+    HOST_CHECK_MSG(PageFrees == 1, "%s: the memory is freed %u times", Name, (unsigned)PageFrees);
+    HOST_CHECK(Adapter->RetiredBackingBytes == 0 && IsListEmpty(&Adapter->RetiredBackingListHead));
+    if (End != AllocationGoes)
+    {
+        DxgkVidMmDereferenceAllocation(Allocation);
+        HOST_CHECK(DxgkVidMmDestroyAllocation(Adapter, Handle) == STATUS_SUCCESS);
+        HOST_CHECK(PageFrees == (End == MemoryIsRenamed ? 2 : 1));
+    }
+    Finish();
+}
+
+/* A program still holds a lock on the memory when the driver stops */
+static VOID
+LockedMemoryOutlivesDriver(PCSTR Name, BOOLEAN DriverGoneFirst)
+{
+    PDXGKVMM_ALLOCATION Allocation;
+    PDXGKVMM_USER_MAPPING Mapping;
+    HANDLE Handle;
+
+    Setup(PARTS);
+    Allocation = EvictTwice(&Handle);
+    Mapping = ExAllocatePoolZero(NonPagedPool, sizeof(*Mapping), TAG_VIDMM_ALLOC);
+    Mapping->Process = (PEPROCESS)&Program;
+    Mapping->MapBase = Allocation->SystemMemory;
+    Program = 1;
+    Mapping->DeviceHandle = 1;
+    Mapping->LockCount = 1;
+    Mapping->Mdl = IoAllocateMdl(Allocation->SystemMemory, SIZE, FALSE, FALSE, NULL);
+    InsertTailList(&Allocation->UserModeMappingList, &Mapping->Entry);
+    Allocation->UserModeMappingCount = 1;
+    Allocation->UserModeMappingRegistered = TRUE;
+    InsertTailList(&DxgkVidMmUserMappingListHead, &Allocation->UserModeMappingGlobalEntry);
+    Adapter->AdapterStopInProgress = 1;
+    DxgkVidMmDereferenceAllocation(Allocation);
+    HOST_CHECK(DxgkVidMmDestroyAllocation(Adapter, Handle) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(!IsListEmpty(&DxgkVidMmKeptMappingsListHead) && PageFrees == 0, "%s: the locked memory is gone", Name);
+    if (DriverGoneFirst)
+    {
+        DxgkpVidMmRetireOwnerLedger(Adapter);
+        HOST_CHECK_MSG(PageFrees == 0, "%s: the driver stop frees locked memory", Name);
+        PacketsDone = PacketCount;
+        DxgkVidMmReleaseKeptMappings((PEPROCESS)&Program, 1);
+    }
+    else
+    {
+        DxgkVidMmReleaseKeptMappings((PEPROCESS)&Program, 1);
+        DxgkVidMmReapRetiredBackings(Adapter, FALSE);
+        HOST_CHECK_MSG(PageFrees == 0, "%s: the memory is freed while the card can write it", Name);
+        RunCard();
+        DxgkpVidMmRetireOwnerLedger(Adapter);
+    }
+    HOST_CHECK_MSG(WritesToFreedPages == 0, "%s: the card writes freed memory %u times", Name, (unsigned)WritesToFreedPages);
+    HOST_CHECK_MSG(PageFrees == 1, "%s: the memory is freed %u times", Name, (unsigned)PageFrees);
+    HOST_CHECK(Program == 0);
+    HOST_CHECK(IsListEmpty(&DxgkVidMmKeptMappingsListHead) && IsListEmpty(&Adapter->RetiredBackingListHead) && Adapter->RetiredBackingBytes == 0);
+    Finish();
+}
+
+static VOID
+ResetAndLateEviction(VOID)
+{
+    PDXGKVMM_ALLOCATION Allocation;
+    HANDLE Handle;
+
+    Adapter->SubmittedFenceIdentityEpoch++;
+    Allocation = EvictTwice(&Handle);
+    DxgkVidMmDereferenceAllocation(Allocation);
+    HOST_CHECK(DxgkVidMmDestroyAllocation(Adapter, Handle) == STATUS_SUCCESS);
+}
+
+/* Memory that is retired after a reset is not taken for memory from before it */
+static VOID
+ResetDuringCleanup(VOID)
+{
+    Setup(PARTS);
+    OtherThread = ResetAndLateEviction;
+    DxgkVidMmReapRetiredBackings(Adapter, FALSE);
+    HOST_CHECK(OtherThread == NULL && PacketsDone < PacketCount);
+    HOST_CHECK_MSG(PageFrees == 0, "a reset during the cleanup: the memory is freed while the card can write it");
+    RunCard();
+    DxgkVidMmReapRetiredBackings(Adapter, FALSE);
+    HOST_CHECK_MSG(PageFrees == 1 && WritesToFreedPages == 0, "a reset during the cleanup: %u frees, %u late writes", (unsigned)PageFrees, (unsigned)WritesToFreedPages);
+    Finish();
+}
+
 int
 main(void)
 {
@@ -606,5 +889,19 @@ main(void)
     ContextLeaves("context memory that is not initialized in time", FALSE);
     ContextLeaves("context memory that is not updated in time", TRUE);
     TwoUpdates();
+    EvictedOwnerLeaves("an eviction that ends late", CardFinishes, FALSE);
+    EvictedOwnerLeaves("an eviction that ends before its owner leaves", CardFinishesFirst, FALSE);
+    EvictedOwnerLeaves("an eviction that a reset ends", CardIsReset, FALSE);
+    EvictedOwnerLeaves("an eviction that the driver stop ends", DriverStops, FALSE);
+    EvictedOwnerLeaves("the program's memory, an eviction that ends late", CardFinishes, TRUE);
+    EvictedOwnerLeaves("the program's memory, an eviction that ends before its owner leaves", CardFinishesFirst, TRUE);
+    EvictedOwnerLeaves("the program's memory, an eviction that a reset ends", CardIsReset, TRUE);
+    EvictedOwnerLeaves("the program's memory, an eviction that the driver stop ends", DriverStops, TRUE);
+    EvictedTwice("an allocation that is evicted twice", AllocationGoes);
+    EvictedTwice("an offered allocation that is evicted twice", OfferIsTaken);
+    EvictedTwice("an allocation that is evicted twice and renamed", MemoryIsRenamed);
+    LockedMemoryOutlivesDriver("locked memory, unlocked before the driver is gone", FALSE);
+    LockedMemoryOutlivesDriver("locked memory, unlocked after the driver is gone", TRUE);
+    ResetDuringCleanup();
     return HOST_CHECK_DONE();
 }
