@@ -225,11 +225,18 @@ TestCase(const CASE *Case, UINT Round)
         Current = Case;
         if (Case->Kind == ClickedMenuBar)
         {
-            SetCursorPos(Item.left + 5, Item.top + 5);
-            mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
-            mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
-            while (!Destroyed && GetMessageW(&Msg, NULL, 0, 0))
-                DispatchMessageW(&Msg);
+            POINT Point = { Item.left + 5, Item.top + 5 };
+
+            ok(WindowFromPoint(Point) == Window, "Another window covers the menu bar\n");
+            if (WindowFromPoint(Point) == Window)
+            {
+                SetCursorPos(Point.x, Point.y);
+                mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+                mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+                /* The open menu takes the button release, so it only arrives here when the click opened none */
+                while (!Destroyed && GetMessageW(&Msg, NULL, 0, 0) && Msg.message != WM_NCLBUTTONUP && Msg.message != WM_LBUTTONUP)
+                    DispatchMessageW(&Msg);
+            }
         }
         else
             SendMessageW(Window, WM_SYSCOMMAND, SC_KEYMENU, Case->Kind == SwitchedMenuBar ? ' ' : 'm');
