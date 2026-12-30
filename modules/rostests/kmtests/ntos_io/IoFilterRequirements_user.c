@@ -15,6 +15,7 @@
 #include <cfgmgr32.h>
 #include <newdev.h>
 #include <dbt.h>
+#include "MessageSupport.h"
 
 /* ok_eq_ulong evaluates its value twice: a call with an effect goes through this once */
 #define ok_once(call, expected) \
@@ -33,7 +34,7 @@ static const GUID TestClass = {0x4d36e97d, 0xe325, 0x11ce, {0xbf, 0xc1, 0x08, 0x
 static const GUID ChildInterfaceGuid = { 0x5e1a6a42, 0x8c3b, 0x4b21, { 0x9c, 0x7e, 0x3f, 0x2d, 0x8a, 0x61, 0xb0, 0xc4 } };
 static const WCHAR BusHardwareIds[] = L"ROOT\\KMTESTFILTERREQ\0";
 static const WCHAR ChildHardwareIds[] = L"KMTEST\\FILTERREQCHILD\0";
-static const WCHAR ChildDeviceIds[] = L"KMTEST\\FILTERREQ";
+static const WCHAR ChildDeviceId[] = L"KMTEST\\FILTERREQCHILD\\";
 static const WCHAR NullDeviceId[] = L"KMTEST\\FILTERREQNULL\\";
 enum { FixtureFull, FixtureMessages, FixtureReregister };
 
@@ -1016,16 +1017,14 @@ static VOID CheckMessageBlock(DEVINST Bus)
 
     SetRequest(L"MessageBlock", 4);
     RestartChild(Bus);
-#ifdef _M_ARM64
-    /* Windows on ARM64 starts the child but connects no messages for it */
-    if (skip(!ReadValue(L"MessageBlockStatus", &Value) || Value != (DWORD)STATUS_NOT_SUPPORTED,
+    if (skip(!KmtMessageSupport.MayConnectNoMessages || !ReadValue(L"MessageBlockStatus", &Value) ||
+                 Value != (DWORD)STATUS_NOT_SUPPORTED,
              "The system connects no messages for this device\n"))
     {
         SetRequest(L"MessageBlock", 0);
         RestartChild(Bus);
         return;
     }
-#endif
     ok(ReadValue(L"MessageBlockStatus", &Value) && Value == 0, "Connecting the message block failed (0x%lx)\n", Value);
     ok(ReadValue(L"MessageBlockCount", &Value) && Value == 4, "The child got %lu messages instead of 4\n", Value);
     Value = 0;
@@ -1157,15 +1156,18 @@ static VOID CheckMessageFallback(DEVINST Bus)
     {
         Sleep(10);
     }
-#ifdef _M_ARM64
-    /* Windows on ARM64 starts the child, whatever number of messages it asks for */
-    ok(Status & DN_STARTED, "The child that asks for 32 messages did not start (status 0x%lx, problem %lu)\n", Status,
-       Problem);
-#else
-    ok(!(Status & DN_STARTED), "The child that asks for 32 messages started (status 0x%lx)\n", Status);
-    ok((Status & DN_HAS_PROBLEM) && Problem == CM_PROB_NORMAL_CONFLICT,
-       "The child that asks for 32 messages has problem %lu (status 0x%lx), expected a resource conflict\n", Problem, Status);
-#endif
+    if (KmtMessageSupport.StartsWithManyMessages)
+    {
+        ok(Status & DN_STARTED, "The child that asks for 32 messages did not start (status 0x%lx, problem %lu)\n",
+           Status, Problem);
+    }
+    else
+    {
+        ok(!(Status & DN_STARTED), "The child that asks for 32 messages started (status 0x%lx)\n", Status);
+        ok((Status & DN_HAS_PROBLEM) && Problem == CM_PROB_NORMAL_CONFLICT,
+           "The child that asks for 32 messages has problem %lu (status 0x%lx), expected a resource conflict\n",
+           Problem, Status);
+    }
 
     SetRequest(L"MessageBlock", 0);
     ok_once(CM_Disable_DevNode(Child, CM_DISABLE_UI_NOT_OK), (ULONG)CR_SUCCESS);
@@ -1322,6 +1324,33 @@ static VOID RemoveInstance(PCWSTR Instance)
     SetupDiDestroyDeviceInfoList(Devices);
 }
 
+static BOOL IsFixtureChild(PCWSTR Instance)
+{
+    return !_wcsnicmp(Instance, ChildDeviceId, wcslen(ChildDeviceId)) ||
+           !_wcsnicmp(Instance, NullDeviceId, wcslen(NullDeviceId));
+}
+
+static VOID CheckFixtureNames(VOID)
+{
+    static const struct { PCWSTR Instance; BOOL Ours; } Names[] =
+    {
+        { L"KMTEST\\FILTERREQCHILD\\0", TRUE },
+        { L"KMTEST\\FilterReqChild\\1&2A5F3C71&0&0", TRUE },
+        { L"KMTEST\\FILTERREQNULL\\0", TRUE },
+        { L"KMTEST\\FILTERREQCHILD2\\0", FALSE },
+        { L"KMTEST\\FILTERREQOLD\\1", FALSE },
+        { L"KMTEST\\FILTERREQ\\0", FALSE },
+        { L"KMTEST\\FILTERREQCHILD", FALSE },
+    };
+    ULONG i;
+
+    for (i = 0; i < RTL_NUMBER_OF(Names); i++)
+    {
+        ok(IsFixtureChild(Names[i].Instance) == Names[i].Ours, "%ls %s\n", Names[i].Instance,
+           Names[i].Ours ? "is not taken for a child of the fixture" : "is taken for a child of the fixture");
+    }
+}
+
 static VOID RemoveChildInstances(VOID)
 {
     PWSTR List, Instance;
@@ -1342,7 +1371,7 @@ static VOID RemoveChildInstances(VOID)
     ok(Result == CR_SUCCESS, "CM_Get_Device_ID_List failed: %lu\n", Result);
     for (Instance = List; Result == CR_SUCCESS && *Instance; Instance += wcslen(Instance) + 1)
     {
-        if (!_wcsnicmp(Instance, ChildDeviceIds, wcslen(ChildDeviceIds)))
+        if (IsFixtureChild(Instance))
             RemoveInstance(Instance);
     }
     HeapFree(GetProcessHeap(), 0, List);
@@ -1816,6 +1845,7 @@ START_TEST(IoFilterRequirements)
 
 START_TEST(IoFilterMessages)
 {
+    CheckFixtureNames();
     RunTest(FixtureMessages);
 }
 

@@ -937,6 +937,12 @@ if(ARCH STREQUAL "amd64")
         ntos_ke/amd64/KeSystemCallInt2E_user.c)
 endif()
 
+if(ARCH STREQUAL "arm64")
+    list(APPEND KMTEST_SOURCE ntos_io/arm64/MessageSupport.c)
+else()
+    list(APPEND KMTEST_SOURCE ntos_io/MessageSupport.c)
+endif()
+
 add_executable(kmtest ${KMTEST_SOURCE})
 set_module_type(kmtest win32cui)
 target_link_libraries(kmtest ${PSEH_LIB})
