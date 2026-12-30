@@ -125,6 +125,7 @@ static inline VOID NTAPI IoUnloadSessionDriver(PVOID Driver)
 NTSTATUS NTAPI MmSessionCreate(PULONG SessionId);
 NTSTATUS NTAPI MmSessionDelete(ULONG SessionId);
 ULONG NTAPI MmGetSessionId(PEPROCESS Process);
+ULONG NTAPI MmGetNewProcessSessionId(VOID);
 ULONG NTAPI MmGetSessionIdEx(PEPROCESS Process);
 ULONG NTAPI MmGetSessionLocaleId(VOID);
 VOID NTAPI MmSetSessionLocaleId(LCID LocaleId);

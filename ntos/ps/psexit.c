@@ -258,7 +258,12 @@ PspExitThread(
     PAGED_CODE();
 
     InterlockedCompareExchange((PLONG)&Thread->ExitStatus, ExitStatus, STATUS_PENDING);
+
+    /* A suspension still on its way in would stop the thread for good, because nobody ends it a second time */
+    KeEnterCriticalRegion();
     PspSetCrossThreadFlag(Thread, CT_TERMINATED_BIT);
+    while (KeResumeThread(&Thread->Tcb) != 0);
+    KeLeaveCriticalRegion();
 
     if (Thread->BreakOnTermination)
     {
@@ -519,6 +524,7 @@ PspTerminateThreadByPointer(
     _In_ BOOLEAN bSelf)
 {
     PKAPC Apc;
+    BOOLEAN Queued = FALSE;
 
     PAGED_CODE();
 
@@ -528,19 +534,12 @@ PspTerminateThreadByPointer(
         return STATUS_SUCCESS;
     }
 
-    /* A thread already told to end is not told twice */
-    if ((PspSetCrossThreadFlag(Thread, CT_TERMINATED_BIT) &
-         CT_TERMINATED_BIT) != 0)
-    {
+    if (PspThreadTerminationCommitted(Thread))
         return STATUS_SUCCESS;
-    }
 
     Apc = ExAllocatePoolWithTag(NonPagedPool, sizeof(KAPC), TAG_PS_APC);
     if (Apc == NULL)
-    {
-        PspClearCrossThreadFlag(Thread, CT_TERMINATED_BIT);
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
+        return PspThreadTerminationCommitted(Thread) ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
 
     KeInitializeApc(Apc,
                     &Thread->Tcb,
@@ -551,9 +550,17 @@ PspTerminateThreadByPointer(
                     KernelMode,
                     (PVOID)(ULONG_PTR)ExitStatus);
 
-    /* A thread that no longer takes APCs is already past the point where it could be stopped from ending */
-    if (!KeInsertQueueApc(Apc, Apc, NULL, 2))
+    /* A terminator stopped before it released the thread would leave a suspended one that nobody else can end */
+    /* Publish the flag and queue the APC before releasing concurrent suspend checks. */
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusive(&Thread->ThreadLock);
+    if (!(PspSetCrossThreadFlag(Thread, CT_TERMINATED_BIT) & CT_TERMINATED_BIT))
+        Queued = KeInsertQueueApc(Apc, Apc, NULL, 2);
+    ExReleasePushLockExclusive(&Thread->ThreadLock);
+
+    if (!Queued)
     {
+        KeLeaveCriticalRegion();
         ExFreePoolWithTag(Apc, TAG_PS_APC);
         return STATUS_SUCCESS;
     }
@@ -568,11 +575,17 @@ PspTerminateThreadByPointer(
      * A thread waiting in user mode has to be woken for the APC to run, and
      * one that never started has to be let go.
      */
-    if (Thread->Tcb.State == Terminated) return STATUS_SUCCESS;
+    if (Thread->Tcb.State == Terminated)
+    {
+        KeLeaveCriticalRegion();
+        return STATUS_SUCCESS;
+    }
 
     /* An alertable wait in kernel mode ends with STATUS_ALERTED so the thread reaches its exit */
     KeAlertThread(&Thread->Tcb, KernelMode);
+    ASSERT(Thread->Terminated);
     KeForceResumeThread(&Thread->Tcb);
+    KeLeaveCriticalRegion();
     return STATUS_SUCCESS;
 }
 

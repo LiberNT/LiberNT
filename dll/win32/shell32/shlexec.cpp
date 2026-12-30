@@ -2039,10 +2039,11 @@ static UINT_PTR SHELL_execute_class(LPCWSTR wszApplicationName, LPSHELLEXECUTEIN
     if (cmask != SEE_MASK_CLASSNAME)
     {
         WCHAR wcmd[1024];
-        HCR_GetExecuteCommandW((cmask == SEE_MASK_CLASSKEY) ? psei->hkeyClass : NULL,
-                               (cmask == SEE_MASK_CLASSNAME) ? psei->lpClass : NULL,
-                               psei->lpVerb,
-                               execCmd, sizeof(execCmd));
+        if (!HCR_GetExecuteCommandW((cmask == SEE_MASK_CLASSKEY) ? psei->hkeyClass : NULL,
+                                    (cmask == SEE_MASK_CLASSNAME) ? psei->lpClass : NULL,
+                                    psei->lpVerb,
+                                    execCmd, sizeof(execCmd)))
+            return SE_ERR_NOASSOC;
 
         /* FIXME: get the extension of lpFile, check if it fits to the lpClass */
         TRACE("SEE_MASK_CLASSNAME->%s, doc->%s\n", debugstr_w(execCmd), debugstr_w(wszApplicationName));
@@ -2662,6 +2663,7 @@ static BOOL SHELL_execute(LPSHELLEXECUTEINFOW sei, SHELL_ExecuteW32 execfunc)
     }
 
     if ((sei_tmp.fMask & SEE_MASK_NOCLOSEPROCESS) &&
+        !(sei_tmp.fMask & SEE_MASK_CLASSALL) &&
         (!sei_tmp.lpVerb || !lstrcmpiW(sei_tmp.lpVerb, L"open")) &&
         ShellExecute_ShellLinkWithProcess(&sei_tmp))
     {
@@ -2707,6 +2709,8 @@ static BOOL SHELL_execute(LPSHELLEXECUTEINFOW sei, SHELL_ExecuteW32 execfunc)
             do_error_dialog(retval, sei_tmp.hwnd, wszApplicationName);
         }
         sei->hInstApp = (HINSTANCE)(retval > 32 ? 33 : retval);
+        if (retval == SE_ERR_NOASSOC)
+            SetLastError(ERROR_NO_ASSOCIATION);
         return retval > 32;
     }
 
