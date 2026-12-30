@@ -109,7 +109,7 @@ typedef struct _REDIRECT_ENTRY
     BOOL         OpenChecked;
     BOOL         PictureComplete;
     BOOL         PictureLost;
-    PSURFACE     PictureSource; /* the picture was copied from here, a draw into it is lost */
+    PSURFACE     PictureSource;
     volatile LONG PictureSourceDrawn;
 } REDIRECT_ENTRY;
 
@@ -4600,7 +4600,6 @@ IntCompositionCopyPicture(_Inout_ PSURFACE psurfTo, _In_ PSURFACE psurfFrom, _In
     return Copied;
 }
 
-/* A shown OpenGL frame leaves an older one in the back buffer, only what was drawn since is newer there */
 static BOOL
 IntCompositionRefreshBack(_Inout_ PWND_REDIRECT r)
 {
@@ -4635,7 +4634,6 @@ IntCompositionKeepPicture(_Inout_ REDIRECT_ENTRY *Entry, _In_ BOOL Synchronized)
     ASSERT(Entry->PictureSource == NULL);
     Entry->PictureComplete = r->FrontValid && !r->FrontHeld &&
                              !IntCompositionPaintOpen(Entry, (LONGLONG)KeQueryInterruptTime());
-    /* Several changes can share one redraw, a picture stays lost until then */
     if (!g_LostPicturesOwed)
         Entry->PictureLost = FALSE;
     if (r->BackSection != NULL)
@@ -4786,7 +4784,6 @@ IntCompositionOnDisplayChangeEnd(_In_ BOOL Changed)
             IntCompositionFreeSurface(&e->Redirect, TRUE);
             e->PictureLost = TRUE;
         }
-        /* A DC without a buffer went to the display in Begin, and DceResetActiveDCEs leaves it there */
         DceRedirectDCs(e->Wnd);
         DceResetActiveDCEs(e->Wnd);
         InterlockedExchangePointer((PVOID *)&e->PictureSource, NULL);
@@ -9399,7 +9396,6 @@ IntCompositionRedirectDC(_In_opt_ PWND Wnd, _In_ HDC hDC, _In_ ULONG DcxFlags, _
         if (ancestor != NULL)
         {
             e = IntCompositionFind(ancestor);
-            /* A buffer made now would belong to the display that goes */
             if ((e == NULL || e->Redirect.psurf == NULL) && g_DisplayChange != CompositionDisplaySwitching)
             {
                 /* The backing may not exist yet — GL apps fetch their DC (and

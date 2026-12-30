@@ -38,7 +38,6 @@ static VOID Run(const char *Case, BOOL Device, BOOL Painting)
     g_Redirects[0].PaintCount = 0;
 }
 
-/* A shown OpenGL frame changes places with the picture before it: the old one is in the window's buffer then */
 static VOID RunOpenGl(BOOL Drawn, BOOL Painting)
 {
     PWND_REDIRECT r = Open(FALSE);

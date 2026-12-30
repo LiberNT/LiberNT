@@ -225,7 +225,6 @@ static VOID CheckMerged(BOOL Device, BOOL Refuse, BOOL Hidden, BOOL Late)
     RtlZeroMemory(g_DxPublications, 2 * sizeof(g_DxPublications[0]));
 }
 
-/* The window lost its picture in an earlier change and has painted since */
 static VOID CheckRepainted(BOOL Device)
 {
     PWND_REDIRECT r = Begin(Device);
@@ -237,7 +236,6 @@ static VOID CheckRepainted(BOOL Device)
     CheckKept("a repainted window", Device, r, OLD_COLOR);
 }
 
-/* The newest frame of an OpenGL window can't be copied out of the buffer that is shown */
 static VOID CheckOpenGl(BOOL Device)
 {
     PWND_REDIRECT r = Begin(Device);

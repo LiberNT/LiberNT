@@ -95,7 +95,6 @@ static VOID Switch(ULONG Stage)
     RefuseCopies = RefuseBuffers = FALSE;
 }
 
-/* Several switches of one change of the displays share the redraw at its end */
 static VOID SwitchThrice(BOOL Device, ULONG First, ULONG Second, ULONG Third, BOOL RefuseFirstRegion, BOOL Gl)
 {
     PWND_REDIRECT r = Open(Device);
@@ -131,7 +130,6 @@ static VOID SwitchThrice(BOOL Device, ULONG First, ULONG Second, ULONG Third, BO
     HOST_CHECK(!g_Redirects[0].PictureLost);
     HOST_CHECK(IntCompositionRedrawLostPictures() && Lost == Loses && Regions == 0);
 
-    /* The window paints, and the next change keeps its new picture */
     if (r->psurf == NULL)
         return;
     Fill(r->psurf, 0x445566);
@@ -146,7 +144,6 @@ static VOID SwitchThrice(BOOL Device, ULONG First, ULONG Second, ULONG Third, BO
 
 enum { HIDDEN, SHOWN_AGAIN, MINIMIZED, GROWN, REPLACED, WITHOUT_DWM, FAILED_SWITCH, EVENTS };
 
-/* The window changes between two switches, the first one loses its picture or keeps it */
 static VOID Between(BOOL Device, ULONG Event, BOOL Loses)
 {
     PWND_REDIRECT r = Open(Device);
@@ -198,7 +195,6 @@ static VOID Between(BOOL Device, ULONG Event, BOOL Loses)
     HOST_CHECK(!g_Redirects[0].PictureLost && !g_LostPicturesOwed);
 }
 
-/* The display could not switch, and there is no memory for the region of the window that lost its picture */
 static VOID FailedSwitch(ULONG Refused, ULONG ExpectedLost, ULONG ExpectedDesktops)
 {
     Fill(Open(FALSE)->psurf, 0x112233);
@@ -290,7 +286,6 @@ int main(void)
             HOST_CHECK(!g_Redirects[Index].PictureLost);
     }
 
-    /* Without memory for a region the caller has to paint the whole desktop, and the other windows are painted still */
     g_Redirects[LOST].PictureLost = TRUE;
     RefuseRegion = 1;
     HOST_CHECK(!IntCompositionRedrawLostPictures());
