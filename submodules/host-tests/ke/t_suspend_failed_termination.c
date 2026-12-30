@@ -115,6 +115,7 @@ static PVOID ExAllocatePoolWithTag(int Policy, unsigned Size, int Tag)
 }
 #define KeInitializeApc(...) ((void)0)
 #define KeAlertThread(...) ((void)0)
+#define IoCancelThreadOpens(...) ((void)0)
 #define ExFreePoolWithTag(...) ((void)0)
 static BOOLEAN KeInsertQueueApc(PKAPC Apc, PVOID Arg1, PVOID Arg2, int Increment)
 {
