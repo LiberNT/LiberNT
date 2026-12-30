@@ -102,14 +102,14 @@ TestOpen(
     ok(SendMessageW(Combo, CB_GETDROPPEDSTATE, 0, 0) == !Selects, "%s %s: the list is %s after the release\n",
        Context, Case->Name, Selects ? "open" : "closed");
     if (!Selects)
-        ok(Selection == Before, "%s %s: item %Id is selected after the release, expected %Id\n",
-           Context, Case->Name, Selection, Before);
+        ok(Selection == Before, "%s %s: item %d is selected after the release, expected %d\n",
+           Context, Case->Name, (INT)Selection, (INT)Before);
     else if (Case->Drag)
-        ok(Selection == Item, "%s %s: item %Id is selected after the release, expected %Id\n",
-           Context, Case->Name, Selection, Item);
+        ok(Selection == Item, "%s %s: item %d is selected after the release, expected %d\n",
+           Context, Case->Name, (INT)Selection, (INT)Item);
     else
-        ok(Selection != Before, "%s %s: the selection is still %Id after the release\n",
-           Context, Case->Name, Selection);
+        ok(Selection != Before, "%s %s: the selection is still %d after the release\n",
+           Context, Case->Name, (INT)Selection);
 
     if (!Selects)
     {
@@ -117,8 +117,8 @@ TestOpen(
         SendMouse(Info.hwndList, WM_LBUTTONDOWN, Point);
         SendMouse(Info.hwndList, WM_LBUTTONUP, Point);
         Selection = SendMessageW(Combo, CB_GETCURSEL, 0, 0);
-        ok(Selection == Item, "%s %s: item %Id is selected after the second click, expected %Id\n",
-           Context, Case->Name, Selection, Item);
+        ok(Selection == Item, "%s %s: item %d is selected after the second click, expected %d\n",
+           Context, Case->Name, (INT)Selection, (INT)Item);
         ok(SendMessageW(Combo, CB_GETDROPPEDSTATE, 0, 0) == FALSE, "%s %s: the second click left the list open\n",
            Context, Case->Name);
     }
