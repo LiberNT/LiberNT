@@ -1275,6 +1275,19 @@ DxgkpPresentCrossAdapterCompositor(
     return Status;
 }
 
+static BOOLEAN
+DxgkpPresentUsesSharedSurface(
+    _In_ const DXGKRNL_PRESENT_ENTRY *Entry)
+{
+    const DXGKRNL_SHARED_SURFACE_SNAPSHOT *Shared = &Entry->SharedSurface;
+
+    ASSERT(Shared->RundownHeld);
+    return (Entry->SourceAllocation != NULL &&
+            (Entry->SourceAllocation == Shared->PrimaryAllocation || Entry->SourceAllocation == Shared->ShadowAllocation)) ||
+           (Entry->DestinationAllocation != NULL &&
+            (Entry->DestinationAllocation == Shared->PrimaryAllocation || Entry->DestinationAllocation == Shared->ShadowAllocation));
+}
+
 static NTSTATUS
 DxgkpPresent(
     _Inout_ D3DKMT_PRESENT *pPresent,
@@ -1293,6 +1306,8 @@ DxgkpPresent(
     NTSTATUS                 Status;
     BOOLEAN                  DestinationIsInternal = FALSE;
     BOOLEAN                  WindowTargetIssued = FALSE;
+    BOOLEAN                  AsksWindow = FALSE;
+    BOOLEAN                  UsesSharedSurface = FALSE;
     DXGKRNL_WINDOW_BLT_TARGET WindowTarget;
     D3DDDI_VIDEO_PRESENT_SOURCE_ID PrimarySourceId = D3DDDI_ID_UNINITIALIZED;
     ULONG                    ModeWidth;
@@ -1569,6 +1584,15 @@ DxgkpPresent(
         }
     }
 
+    /* A mode change holds the USER lock while it waits for the last holder of the shared surfaces */
+    AsksWindow = Entry.Type == DxgkPresentTypeBlt && !DestinationIsInternal &&
+                 (Entry.DestinationAllocation != NULL || Entry.Window != 0);
+    if (AsksWindow)
+    {
+        UsesSharedSurface = DxgkpPresentUsesSharedSurface(&Entry);
+        DxgkpReleaseSharedSurfaceSnapshot(&Entry.SharedSurface);
+    }
+
     /* A hidden, minimized, or empty window has no destination pixels. Query
      * USER only after validating the device/context and allocation handles.
      * Do not send a BLT with a NULL destination to the miniport: NULL is valid
@@ -1715,6 +1739,19 @@ DxgkpPresent(
         DxgkCancelWindowBltTarget(Entry.Window, WindowTarget.UpdateId);
         DxgkpReleasePresentEntry(&Entry);
         return STATUS_GRAPHICS_PRESENT_OCCLUDED;
+    }
+
+    if (AsksWindow)
+    {
+        ASSERT(!Entry.SharedSurface.RundownHeld);
+        Status = DxgkpAcquireSharedSurfaceSnapshot(Adapter, &Entry.SharedSurface);
+        if (NT_SUCCESS(Status) && UsesSharedSurface && !DxgkpPresentUsesSharedSurface(&Entry))
+            Status = STATUS_GRAPHICS_PRESENT_OCCLUDED;
+        if (!NT_SUCCESS(Status))
+        {
+            DxgkpReleasePresentEntry(&Entry);
+            return Status;
+        }
     }
 
     Entry.SourceIsSharedPrimary = Entry.SourceAllocation != NULL && Entry.SourceAllocation == Entry.SharedSurface.PrimaryAllocation;
