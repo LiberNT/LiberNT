@@ -1,4 +1,4 @@
-add_executable(oledb32_apitest Convert.c DataInitialize.c Enumerator.c ErrorInfo.c Provider.c RowPosition.c testlist.c)
+add_executable(oledb32_apitest Convert.c DataInitialize.c Enumerator.c ErrorInfo.c Pool.c Provider.c RowPosition.c testlist.c)
 target_link_libraries(oledb32_apitest wine uuid ${PSEH_LIB})
 set_module_type(oledb32_apitest win32cui)
 add_importlibs(oledb32_apitest oleaut32 ole32 advapi32 version msvcrt kernel32)

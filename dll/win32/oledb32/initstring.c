@@ -209,7 +209,7 @@ static void ReportError(HRESULT Status)
     ICreateErrorInfo_Release(Create);
 }
 
-static void FreePropertySets(ULONG Count, DBPROPSET *Sets)
+void free_property_sets(ULONG Count, DBPROPSET *Sets)
 {
     ULONG i, j;
 
@@ -224,7 +224,7 @@ static void FreePropertySets(ULONG Count, DBPROPSET *Sets)
     CoTaskMemFree(Sets);
 }
 
-static void FreePropertyInfo(ULONG Count, DBPROPINFOSET *Sets, WCHAR *Descriptions)
+void free_property_info(ULONG Count, DBPROPINFOSET *Sets, WCHAR *Descriptions)
 {
     ULONG i, j;
 
@@ -238,7 +238,7 @@ static void FreePropertyInfo(ULONG Count, DBPROPINFOSET *Sets, WCHAR *Descriptio
     CoTaskMemFree(Descriptions);
 }
 
-static HRESULT GetInitPropertyInfo(IDBProperties *Properties, ULONG *Count, DBPROPINFOSET **Sets, WCHAR **Descriptions)
+HRESULT get_init_property_info(IDBProperties *Properties, ULONG *Count, DBPROPINFOSET **Sets, WCHAR **Descriptions)
 {
     DBPROPIDSET Request;
     HRESULT Status;
@@ -590,12 +590,13 @@ static const DBPROPINFO *FindPropertyInfo(ULONG Count, const DBPROPINFOSET *Sets
     return NULL;
 }
 
-static BOOL HasServices(REFCLSID Clsid)
+BOOL get_provider_services(REFCLSID Clsid, DWORD *Services)
 {
     WCHAR Path[64] = L"CLSID\\";
+    DWORD Size = sizeof(*Services);
 
     StringFromGUID2(Clsid, Path + 6, ARRAY_SIZE(Path) - 6);
-    return !RegGetValueW(HKEY_CLASSES_ROOT, Path, L"OLEDB_SERVICES", RRF_RT_REG_DWORD, NULL, NULL, NULL);
+    return !RegGetValueW(HKEY_CLASSES_ROOT, Path, L"OLEDB_SERVICES", RRF_RT_REG_DWORD, NULL, Services, &Size);
 }
 
 static const DBPROPINFO *FindServiceInfo(const INIT_PAIR *Pair)
@@ -773,14 +774,15 @@ static HRESULT ApplyProperties(IUnknown *Source, IDBProperties *Description, REF
     BSTR Extended;
     DBPROPSET *Sets;
     HRESULT Status;
+    DWORD Services;
 
     Status = IUnknown_QueryInterface(Source, &IID_IDBProperties, (void **)&Properties);
     if (FAILED(Status))
         return Status;
 
-    Status = GetInitPropertyInfo(Description ? Description : Properties, &InfoCount, &InfoSets, &Descriptions);
+    Status = get_init_property_info(Description ? Description : Properties, &InfoCount, &InfoSets, &Descriptions);
     if (SUCCEEDED(Status))
-        Status = ResolvePairs(String, HasServices(Clsid), InfoCount, InfoSets, &ExtendedInfo, &Extended);
+        Status = ResolvePairs(String, get_provider_services(Clsid, &Services), InfoCount, InfoSets, &ExtendedInfo, &Extended);
     if (SUCCEEDED(Status))
     {
         Status = BuildPropertySets(String, InfoCount, InfoSets, ExtendedInfo, Extended, &Count, &Sets);
@@ -792,10 +794,10 @@ static HRESULT ApplyProperties(IUnknown *Source, IDBProperties *Description, REF
             else if (SUCCEEDED(Status))
                 Status = S_OK;
         }
-        FreePropertySets(Count, Sets);
+        free_property_sets(Count, Sets);
         SysFreeString(Extended);
     }
-    FreePropertyInfo(InfoCount, InfoSets, Descriptions);
+    free_property_info(InfoCount, InfoSets, Descriptions);
     IDBProperties_Release(Properties);
     return Status;
 }
@@ -833,7 +835,7 @@ static HRESULT CheckExistingSource(IUnknown *Source, const WCHAR *Provider, CLSI
     Status = GetSourceClass(Source, Existing);
     if (FAILED(Status))
         return Status;
-    Status = CoCreateInstance(Existing, NULL, CLSCTX_INPROC_SERVER, &IID_IDBProperties, (void **)Description);
+    Status = create_db_instance(Existing, NULL, CLSCTX_INPROC_SERVER, &IID_IDBProperties, (IUnknown **)Description);
     if (FAILED(Status) || !Provider)
         return Status;
 
@@ -851,6 +853,7 @@ HRESULT create_db_instance(REFCLSID clsid, IUnknown *outer, DWORD clsctx, REFIID
 {
     IUnknown *Created = NULL;
     HRESULT Status;
+    DWORD Services;
 
     if (!datasource)
         return E_INVALIDARG;
@@ -859,7 +862,11 @@ HRESULT create_db_instance(REFCLSID clsid, IUnknown *outer, DWORD clsctx, REFIID
     if (!clsctx)
         return REGDB_E_CLASSNOTREG;
 
-    Status = CoCreateInstance(clsid, outer, clsctx, riid, (void **)&Created);
+    Status = E_FAIL;
+    if (!outer && get_provider_services(clsid, &Services))
+        Status = create_service_source(clsid, clsctx, riid, &Created);
+    if (FAILED(Status))
+        Status = CoCreateInstance(clsid, outer, clsctx, riid, (void **)&Created);
     if (SUCCEEDED(Status))
         *datasource = Created;
     return Status;
@@ -1031,7 +1038,91 @@ static HRESULT AppendValue(TEXT_BUFFER *Buffer, BOOL Init, DBPROPID Id, const VA
     return S_OK;
 }
 
-static const VARIANT *FindValue(ULONG Count, const DBPROPSET *Sets, REFGUID Set, DBPROPID Id)
+BOOL same_property_value(const VARIANT *first, const VARIANT *second)
+{
+    if (V_VT(first) != V_VT(second))
+        return FALSE;
+    switch (V_VT(first))
+    {
+        case VT_EMPTY:
+        case VT_NULL:
+            return TRUE;
+        case VT_BSTR:
+            return SysStringByteLen(V_BSTR(first)) == SysStringByteLen(V_BSTR(second)) &&
+                   !memcmp(V_BSTR(first) ? V_BSTR(first) : L"", V_BSTR(second) ? V_BSTR(second) : L"",
+                           SysStringByteLen(V_BSTR(first)));
+        case VT_BOOL:
+        case VT_I2:
+        case VT_UI2:
+            return V_UI2(first) == V_UI2(second);
+        case VT_I1:
+        case VT_UI1:
+            return V_UI1(first) == V_UI1(second);
+        case VT_I4:
+        case VT_UI4:
+        case VT_INT:
+        case VT_UINT:
+            return V_UI4(first) == V_UI4(second);
+        case VT_I8:
+        case VT_UI8:
+            return V_UI8(first) == V_UI8(second);
+        default:
+            return FALSE;
+    }
+}
+
+BOOL get_property_value_name(DBPROPID id, ULONG index, const WCHAR **name, LONG *value)
+{
+    const NAMED_VALUE *Names = GetValueNames(id);
+    ULONG i;
+
+    for (i = 0; Names && Names[i].Name; i++)
+    {
+        if (i != index)
+            continue;
+        *name = Names[i].Name;
+        *value = Names[i].Value;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+HRESULT parse_property_value(const DBPROPINFO *info, BOOL init, const WCHAR *text, VARIANT *value)
+{
+    INIT_PAIR Pair = { 0 };
+    HRESULT Status;
+
+    Pair.Value = SysAllocString(text);
+    if (!Pair.Value)
+        return E_OUTOFMEMORY;
+    Pair.Known = init;
+    Pair.Id = info->dwPropertyID;
+    Pair.Info = info;
+    Status = ConvertValue(&Pair, value);
+    SysFreeString(Pair.Value);
+    return Status;
+}
+
+HRESULT format_property_value(BOOL init, DBPROPID id, const VARIANT *value, WCHAR **text)
+{
+    TEXT_BUFFER Buffer = { 0 };
+    HRESULT Status = S_OK;
+
+    *text = NULL;
+    if (V_VT(value) == VT_BSTR)
+        Buffer_AppendString(&Buffer, V_BSTR(value) ? V_BSTR(value) : L"");
+    else
+        Status = AppendValue(&Buffer, init, id, value);
+    if (SUCCEEDED(Status) && Buffer.Failed)
+        Status = E_OUTOFMEMORY;
+    if (FAILED(Status))
+        CoTaskMemFree(Buffer.Text);
+    else
+        *text = Buffer.Text;
+    return Status;
+}
+
+const VARIANT *find_property_value(ULONG Count, const DBPROPSET *Sets, REFGUID Set, DBPROPID Id)
 {
     ULONG i, j;
 
@@ -1053,8 +1144,8 @@ static const VARIANT *FindValue(ULONG Count, const DBPROPSET *Sets, REFGUID Set,
     return NULL;
 }
 
-static HRESULT GetPropertyValues(IDBProperties *Properties, ULONG InfoCount, const DBPROPINFOSET *InfoSets,
-                                 ULONG *Count, DBPROPSET **Sets)
+HRESULT get_property_values(IDBProperties *Properties, ULONG InfoCount, const DBPROPINFOSET *InfoSets,
+                            ULONG *Count, DBPROPSET **Sets)
 {
     DBPROPIDSET *Requests;
     HRESULT Status = S_OK;
@@ -1097,11 +1188,11 @@ static HRESULT AppendProperties(TEXT_BUFFER *Buffer, IDBProperties *Properties, 
     const VARIANT *Value;
     HRESULT Status;
 
-    Status = GetInitPropertyInfo(Properties, &InfoCount, &InfoSets, &Descriptions);
+    Status = get_init_property_info(Properties, &InfoCount, &InfoSets, &Descriptions);
     if (SUCCEEDED(Status))
-        Status = GetPropertyValues(Properties, InfoCount, InfoSets, &Count, &Sets);
+        Status = get_property_values(Properties, InfoCount, InfoSets, &Count, &Sets);
 
-    Value = FindValue(Count, Sets, &DBPROPSET_DBINIT, DBPROP_AUTH_PERSIST_SENSITIVE_AUTHINFO);
+    Value = find_property_value(Count, Sets, &DBPROPSET_DBINIT, DBPROP_AUTH_PERSIST_SENSITIVE_AUTHINFO);
     if (Value && V_VT(Value) == VT_BOOL && !V_BOOL(Value))
         IncludePassword = FALSE;
 
@@ -1120,7 +1211,7 @@ static HRESULT AppendProperties(TEXT_BUFFER *Buffer, IDBProperties *Properties, 
             {
                 continue;
             }
-            Value = FindValue(Count, Sets, &InfoSets[i].guidPropertySet, Info->dwPropertyID);
+            Value = find_property_value(Count, Sets, &InfoSets[i].guidPropertySet, Info->dwPropertyID);
             if (!Value)
                 continue;
             Buffer_AppendString(Buffer, L";");
@@ -1130,8 +1221,8 @@ static HRESULT AppendProperties(TEXT_BUFFER *Buffer, IDBProperties *Properties, 
         }
     }
 
-    FreePropertySets(Count, Sets);
-    FreePropertyInfo(InfoCount, InfoSets, Descriptions);
+    free_property_sets(Count, Sets);
+    free_property_info(InfoCount, InfoSets, Descriptions);
     return Status;
 }
 

@@ -286,7 +286,14 @@ static ULONG WINAPI datainit_Release(IDataInitialize *iface)
 
     ref = InterlockedDecrement(&This->ref);
     if(ref == 0)
+#ifdef __LIBERNT__
+    {
         free(This);
+        release_pool_reference();
+    }
+#else
+        free(This);
+#endif
 
     return ref;
 }
@@ -1242,6 +1249,7 @@ HRESULT create_data_init(IUnknown *outer, void **obj)
 #ifdef __LIBERNT__
     This->IUnknown_inner.lpVtbl = &datainit_inner_vtbl;
     This->outer = outer ? outer : &This->IUnknown_inner;
+    add_pool_reference();
     *obj = &This->IUnknown_inner;
 #else
     *obj = &This->IDataInitialize_iface;

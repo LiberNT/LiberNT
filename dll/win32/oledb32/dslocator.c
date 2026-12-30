@@ -234,6 +234,9 @@ static ULONG WINAPI dslocator_Release(IDataSourceLocator *iface)
     if (!ref)
     {
         free(This);
+#ifdef __LIBERNT__
+        release_pool_reference();
+#endif
     }
 
     return ref;
@@ -1052,6 +1055,7 @@ HRESULT create_dslocator(IUnknown *outer, void **obj)
 #ifdef __LIBERNT__
     This->IUnknown_inner.lpVtbl = &dslocator_inner_vtbl;
     This->outer = outer ? outer : &This->IUnknown_inner;
+    add_pool_reference();
     *obj = &This->IUnknown_inner;
 #else
     *obj = &This->IDataSourceLocator_iface;

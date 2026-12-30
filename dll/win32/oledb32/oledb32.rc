@@ -50,6 +50,8 @@ STRINGTABLE
     IDS_ERROR_BADINITSTRING      "The connection string is not a valid OLE DB initialization string."
     IDS_ERROR_PROPERTIES         "The provider did not accept one or more values of the connection string."
     IDS_ERROR_MISMATCHEDPROVIDER "The connection string names a different provider from the one already in use."
+    IDS_PROPERTY_SERVICES "OLE DB Services"
+    IDS_PROPERTY_PERSIST "Persist Security Info"
 }
 
 STRINGTABLE

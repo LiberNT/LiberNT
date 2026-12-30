@@ -36,6 +36,9 @@ HRESULT get_data_source(IUnknown *outer, DWORD clsctx, LPCOLESTR initstring, REF
 #ifndef DB_E_BADINITSTRING
 #define DB_E_BADINITSTRING ((HRESULT)0x80040E73)
 #endif
+#ifndef DB_E_NOPROVIDERSREGISTERED
+#define DB_E_NOPROVIDERSREGISTERED ((HRESULT)0x80040E74)
+#endif
 #ifndef DB_S_UNWANTEDPHASE
 #define DB_S_UNWANTEDPHASE ((HRESULT)0x00040ECE)
 #endif
@@ -48,6 +51,20 @@ HRESULT get_data_source(IUnknown *outer, DWORD clsctx, LPCOLESTR initstring, REF
 
 HRESULT create_enumerator(IUnknown *outer, void **obj);
 HRESULT create_rowset_convert(void **obj);
+void add_pool_reference(void);
+void release_pool_reference(void);
+HRESULT create_service_source(REFCLSID clsid, DWORD clsctx, REFIID riid, IUnknown **datasource);
+BOOL get_provider_services(REFCLSID clsid, DWORD *services);
+void free_property_sets(ULONG count, DBPROPSET *sets);
+void free_property_info(ULONG count, DBPROPINFOSET *sets, WCHAR *descriptions);
+BOOL same_property_value(const VARIANT *first, const VARIANT *second);
+BOOL get_property_value_name(DBPROPID id, ULONG index, const WCHAR **name, LONG *value);
+HRESULT parse_property_value(const DBPROPINFO *info, BOOL init, const WCHAR *text, VARIANT *value);
+HRESULT format_property_value(BOOL init, DBPROPID id, const VARIANT *value, WCHAR **text);
+const VARIANT *find_property_value(ULONG count, const DBPROPSET *sets, REFGUID set, DBPROPID id);
+HRESULT get_init_property_info(IDBProperties *properties, ULONG *count, DBPROPINFOSET **sets, WCHAR **descriptions);
+HRESULT get_property_values(IDBProperties *properties, ULONG info_count, const DBPROPINFOSET *info_sets,
+    ULONG *count, DBPROPSET **sets);
 HRESULT create_db_instance(REFCLSID clsid, IUnknown *outer, DWORD clsctx, REFIID riid, IUnknown **datasource);
 HRESULT create_db_instance_ex(REFCLSID clsid, IUnknown *outer, DWORD clsctx, COSERVERINFO *server_info, DWORD cmq,
     MULTI_QI *results);

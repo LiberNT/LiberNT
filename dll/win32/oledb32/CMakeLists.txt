@@ -9,6 +9,7 @@ add_library(oledb32 MODULE
     initstring.c
     main.c
     oledb32.rc
+    pool.c
     rowposition.c
     ${CMAKE_CURRENT_BINARY_DIR}/oledb32_stubs.c
     ${CMAKE_CURRENT_BINARY_DIR}/oledb32.def)
