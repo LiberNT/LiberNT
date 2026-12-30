@@ -154,15 +154,15 @@ WhpVmxInvalidate:
 
 PUBLIC WhpVmxReadHostSegments
 WhpVmxReadHostSegments:
-    sgdt [rcx]
-    sidt [rcx + 10]
-    mov [rdx], es
-    mov [rdx + 2], cs
-    mov [rdx + 4], ss
-    mov [rdx + 6], ds
-    mov [rdx + 8], fs
-    mov [rdx + 10], gs
-    str [rdx + 12]
+    sgdt fword ptr [rcx]
+    sidt fword ptr [rcx + 10]
+    mov word ptr [rdx], es
+    mov word ptr [rdx + 2], cs
+    mov word ptr [rdx + 4], ss
+    mov word ptr [rdx + 6], ds
+    mov word ptr [rdx + 8], fs
+    mov word ptr [rdx + 10], gs
+    str word ptr [rdx + 12]
     ret
 
 END
