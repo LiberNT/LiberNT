@@ -8,6 +8,7 @@
 #pragma once
 
 #define DRIVER_TEXT L"Some wide text"
+#define ANSI_DRIVER_TEXT "Some ansi text"
 #define DRIVER_NUMBER 0x12345678
 #define DRIVER_TEXT_ATTRIBUTE 0x4001
 
@@ -25,4 +26,5 @@ typedef struct _DRIVER_CALL
 typedef DRIVER_CALL *(WINAPI *GET_DRIVER_CALL)(void);
 
 DRIVER_CALL *RegisterDriver(void);
+DRIVER_CALL *RegisterAnsiDriver(void);
 void UnregisterDriver(void);

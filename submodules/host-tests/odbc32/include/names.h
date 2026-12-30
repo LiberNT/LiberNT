@@ -15,6 +15,7 @@ size_t TestLengthLimited(const wchar_t *Text, size_t Limit);
 wchar_t *TestCopy(wchar_t *Target, const wchar_t *Source);
 wchar_t *TestFind(const wchar_t *Text, wchar_t Character);
 int TestCompare(const wchar_t *First, const wchar_t *Second);
+int TestCompareLimited(const wchar_t *First, const wchar_t *Second, size_t Count);
 int TestCompareNoCase(const wchar_t *First, const wchar_t *Second);
 int TestCompareNoCaseLimited(const wchar_t *First, const wchar_t *Second, size_t Count);
 int _wtoi(const wchar_t *Text);
@@ -24,6 +25,7 @@ int _wtoi(const wchar_t *Text);
 #define wcscpy TestCopy
 #define wcschr TestFind
 #define wcscmp TestCompare
+#define wcsncmp TestCompareLimited
 #define wcsicmp TestCompareNoCase
 #define _wcsicmp TestCompareNoCase
 #define wcsnicmp TestCompareNoCaseLimited

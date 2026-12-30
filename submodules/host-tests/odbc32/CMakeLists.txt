@@ -14,7 +14,8 @@ foreach(Name SQLBrowseConnect SQLColAttribute SQLColAttributes SQLColumns SQLCon
 endforeach()
 set(ApiTests ${LIBERNT_HOST_SOURCE_ROOT}/modules/rostests/apitests/odbc32)
 host_c_test(NAME odbc32.wide_driver SOURCE t_wide_driver.c
-            SOURCES testdriver.c ${ApiTests}/ConnectString.c ${ApiTests}/PassedText.c ${ApiTests}/WideDriver.c
+            SOURCES testansidriver.c testdriver.c ${ApiTests}/AnsiDriver.c ${ApiTests}/ConnectString.c
+                    ${ApiTests}/PassedText.c ${ApiTests}/WideDriver.c
             DEFINES __WINESRC__ WINE_NO_TRACE_MSGS WINE_NO_DEBUG_MSGS _WINSOCK2API_ _WINSOCKAPI_
             INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/odbc32
                      ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/wine

@@ -30,8 +30,8 @@ SetText(const WCHAR *Path, const WCHAR *Name, const WCHAR *Text)
     return Error;
 }
 
-DRIVER_CALL *
-RegisterDriver(void)
+static DRIVER_CALL *
+Register(const WCHAR *File)
 {
     GET_DRIVER_CALL GetDriverCall;
     WCHAR Path[MAX_PATH];
@@ -39,7 +39,7 @@ RegisterDriver(void)
     LONG Error;
 
     GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
-    wcscpy(wcsrchr(Path, L'\\') + 1, L"odbc32_widedrv.dll");
+    wcscpy(wcsrchr(Path, L'\\') + 1, File);
     Driver = LoadLibraryW(Path);
     GetDriverCall = Driver ? (GET_DRIVER_CALL)GetProcAddress(Driver, "GetDriverCall") : NULL;
     ok(GetDriverCall != NULL, "The test driver is missing, %lu\n", GetLastError());
@@ -52,6 +52,18 @@ RegisterDriver(void)
     Error = SetText(SOURCE_KEY, L"Driver", Path);
     ok(Error == ERROR_SUCCESS, "The source key returned %ld\n", Error);
     return GetDriverCall();
+}
+
+DRIVER_CALL *
+RegisterDriver(void)
+{
+    return Register(L"odbc32_widedrv.dll");
+}
+
+DRIVER_CALL *
+RegisterAnsiDriver(void)
+{
+    return Register(L"odbc32_ansidrv.dll");
 }
 
 void

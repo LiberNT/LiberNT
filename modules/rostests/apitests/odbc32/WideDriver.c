@@ -139,6 +139,12 @@ CheckText(GETTER Getter, const char *Name, const char *Function, SQLINTEGER Unit
         ok(Out[Stored - 1] == 0, "%s, %ld bytes: the text has no end\n", Name, Length);
         ok(!memcmp(Out, "Some wide text", Stored - 1), "%s, %ld bytes: the text is '%.64s'\n", Name, Length, Out);
     }
+    for (Length = 0; Length <= 20; Length += 20)
+    {
+        Result = Get(Getter, NULL, Length, &Needed);
+        ok(SQL_SUCCEEDED(Result), "%s without a buffer, %ld bytes: returned %d\n", Name, Length, Result);
+        ok(Needed == TEXT_LENGTH * Unit, "%s without a buffer, %ld bytes: the length is %ld\n", Name, Length, Needed);
+    }
 }
 
 static void

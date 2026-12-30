@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     ANSI programs work with a driver that has only the wide functions
+ * PURPOSE:     Programs and drivers work together when one has only wide and the other only ANSI functions
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -15,10 +15,15 @@
 #define USER_SOURCES_KEY ((HKEY)4)
 
 DRIVER_CALL *WINAPI GetDriverCall(void);
+DRIVER_CALL *WINAPI AnsiGetDriverCall(void);
 FARPROC FindDriverFunction(const char *Name);
+FARPROC FindAnsiDriverFunction(const char *Name);
+void func_AnsiDriver(void);
 void func_ConnectString(void);
 void func_PassedText(void);
 void func_WideDriver(void);
+
+static BOOL AnsiDriver;
 
 static WCHAR Upper(WCHAR Character)
 {
@@ -64,6 +69,12 @@ int TestCompare(const WCHAR *First, const WCHAR *Second)
     return *First - *Second;
 }
 
+int TestCompareLimited(const WCHAR *First, const WCHAR *Second, size_t Count)
+{
+    for (; Count && *First && *First == *Second; First++, Second++, Count--);
+    return Count ? *First - *Second : 0;
+}
+
 int TestCompareNoCaseLimited(const WCHAR *First, const WCHAR *Second, size_t Count)
 {
     for (; Count && *First && Upper(*First) == Upper(*Second); First++, Second++, Count--);
@@ -95,11 +106,17 @@ WCHAR *WINAPI lstrcpynW(WCHAR *Target, const WCHAR *Source, int Count)
     return Target;
 }
 
+char *WINAPI lstrcpynA(char *Target, const char *Source, int Count)
+{
+    snprintf(Target, Count, "%s", Source);
+    return Target;
+}
+
 INT WINAPI MultiByteToWideChar(UINT CodePage, DWORD Flags, LPCSTR Source, INT SourceLength, LPWSTR Target, INT TargetLength)
 {
     INT Length = SourceLength < 0 ? (INT)strlen(Source) + 1 : SourceLength, Index;
 
-    if (!SourceLength || SourceLength < -1)
+    if (!Source || !SourceLength || SourceLength < -1 || (!Target && TargetLength))
         return 0;
     if (!TargetLength)
         return Length;
@@ -113,6 +130,8 @@ INT WINAPI WideCharToMultiByte(UINT CodePage, DWORD Flags, LPCWCH Source, INT So
 {
     INT Length = SourceLength < 0 ? (INT)TestLength(Source) + 1 : SourceLength, Index;
 
+    if (!Target && TargetLength)
+        return 0;
     if (!TargetLength)
         return Length;
     for (Index = 0; Index < Length && Index < TargetLength; Index++)
@@ -145,7 +164,7 @@ LSTATUS WINAPI RegGetValueW(HKEY Key, LPCWSTR Path, LPCWSTR Name, DWORD Flags, L
     if (Key == SOURCES_KEY && !TestCompareNoCase(Name, L"lntwide"))
         Value = L"LiberNT wide test";
     else if (Key == DRIVER_KEY && !TestCompareNoCase(Name, L"Driver"))
-        Value = L"wide.dll";
+        Value = AnsiDriver ? L"ansi.dll" : L"wide.dll";
     else
         return ERROR_FILE_NOT_FOUND;
     if (Data)
@@ -161,12 +180,12 @@ LSTATUS WINAPI RegCloseKey(HKEY Key)
 
 HMODULE WINAPI LoadLibraryExW(LPCWSTR Name, HANDLE File, DWORD Flags)
 {
-    return (HMODULE)1;
+    return TestCompare(Name, L"ansi.dll") ? (HMODULE)1 : (HMODULE)2;
 }
 
 FARPROC WINAPI GetProcAddress(HMODULE Module, LPCSTR Name)
 {
-    return FindDriverFunction(Name);
+    return Module == (HMODULE)1 ? FindDriverFunction(Name) : FindAnsiDriverFunction(Name);
 }
 
 BOOL WINAPI InitializeCriticalSectionEx(LPCRITICAL_SECTION Section, DWORD SpinCount, DWORD Flags)
@@ -189,8 +208,15 @@ void WINAPI LeaveCriticalSection(LPCRITICAL_SECTION Section)
 {
 }
 
+DRIVER_CALL *RegisterAnsiDriver(void)
+{
+    AnsiDriver = TRUE;
+    return AnsiGetDriverCall();
+}
+
 DRIVER_CALL *RegisterDriver(void)
 {
+    AnsiDriver = FALSE;
     return GetDriverCall();
 }
 
@@ -200,6 +226,7 @@ void UnregisterDriver(void)
 
 int main(void)
 {
+    func_AnsiDriver();
     func_ConnectString();
     func_PassedText();
     func_WideDriver();

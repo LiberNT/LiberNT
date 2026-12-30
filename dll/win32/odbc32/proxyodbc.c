@@ -1037,6 +1037,79 @@ static SQLINTEGER return_text( const SQLWCHAR *wide, SQLINTEGER len, SQLINTEGER 
     return len;
 }
 
+/* The ANSI buffer that stands for the wide buffer of a caller, none if there is none */
+static BOOL alloc_ansi( const void *buffer, SQLINTEGER buflen, SQLCHAR **ansi )
+{
+    *ansi = NULL;
+    if (buflen < 0) return FALSE;
+    return !buffer || !buflen || (*ansi = calloc( (SIZE_T)buflen + 1, 1 ));
+}
+
+/* Stores the text of a driver and its length, the size of the buffer is in characters */
+static SQLRETURN return_wide_text( SQLRETURN ret, const SQLCHAR *ansi, SQLSMALLINT *len, SQLWCHAR *buffer, SQLINTEGER size )
+{
+    int count;
+
+    if (!ansi || !size) return ret;
+    count = MultiByteToWideChar( CP_ACP, 0, (const char *)ansi, -1, buffer, size );
+    if (count && *len < size)
+    {
+        *len = count - 1;
+        return ret;
+    }
+    buffer[size - 1] = 0;
+    return SQL_SUCCESS_WITH_INFO;
+}
+
+static BOOL is_text_info( SQLUSMALLINT type )
+{
+    switch (type)
+    {
+    case SQL_ACCESSIBLE_PROCEDURES:
+    case SQL_ACCESSIBLE_TABLES:
+    case SQL_CATALOG_NAME:
+    case SQL_CATALOG_NAME_SEPARATOR:
+    case SQL_CATALOG_TERM:
+    case SQL_COLLATION_SEQ:
+    case SQL_COLUMN_ALIAS:
+    case SQL_DATABASE_NAME:
+    case SQL_DATA_SOURCE_NAME:
+    case SQL_DATA_SOURCE_READ_ONLY:
+    case SQL_DBMS_NAME:
+    case SQL_DBMS_VER:
+    case SQL_DESCRIBE_PARAMETER:
+    case SQL_DM_VER:
+    case SQL_DRIVER_NAME:
+    case SQL_DRIVER_ODBC_VER:
+    case SQL_DRIVER_VER:
+    case SQL_EXPRESSIONS_IN_ORDERBY:
+    case SQL_IDENTIFIER_QUOTE_CHAR:
+    case SQL_INTEGRITY:
+    case SQL_KEYWORDS:
+    case SQL_LIKE_ESCAPE_CLAUSE:
+    case SQL_MAX_ROW_SIZE_INCLUDES_LONG:
+    case SQL_MULTIPLE_ACTIVE_TXN:
+    case SQL_MULT_RESULT_SETS:
+    case SQL_NEED_LONG_DATA_LEN:
+    case SQL_ODBC_VER:
+    case SQL_ORDER_BY_COLUMNS_IN_SELECT:
+    case SQL_OUTER_JOINS:
+    case SQL_PROCEDURES:
+    case SQL_PROCEDURE_TERM:
+    case SQL_ROW_UPDATES:
+    case SQL_SCHEMA_TERM:
+    case SQL_SEARCH_PATTERN_ESCAPE:
+    case SQL_SERVER_NAME:
+    case SQL_SPECIAL_CHARACTERS:
+    case SQL_TABLE_TERM:
+    case SQL_USER_NAME:
+    case SQL_XOPEN_CLI_YEAR:
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
 static BOOL is_text_field( SQLUSMALLINT field_id )
 {
     switch (field_id)
@@ -1671,6 +1744,22 @@ static SQLRETURN get_info_win32_w( struct connection *con, SQLUSMALLINT type, SQ
 
     if (con->hdr.win32_funcs->SQLGetInfo)
     {
+#ifdef __LIBERNT__
+        SQLSMALLINT len = 0;
+        SQLCHAR *strA;
+
+        if (!is_text_info( type ))
+            return con->hdr.win32_funcs->SQLGetInfo( con->hdr.win32_handle, type, value, buflen, retlen );
+
+        if (!alloc_ansi( value, buflen, &strA )) return SQL_ERROR;
+        ret = con->hdr.win32_funcs->SQLGetInfo( con->hdr.win32_handle, type, strA, buflen, &len );
+        if (SUCCESS( ret ))
+        {
+            ret = return_wide_text( ret, strA, &len, value, buflen / sizeof(WCHAR) );
+            if (retlen) *retlen = len * sizeof(WCHAR);
+        }
+        free( strA );
+#else
         switch (type)
         {
         case SQL_ACTIVE_CONNECTIONS:
@@ -1736,6 +1825,7 @@ static SQLRETURN get_info_win32_w( struct connection *con, SQLUSMALLINT type, SQ
         default:
             FIXME( "Unicode to ANSI conversion not handled, for info type %u.\n", type );
         }
+#endif
     }
 
     return ret;
@@ -3123,6 +3213,32 @@ static SQLRETURN get_data_win32( struct statement *stmt, SQLUSMALLINT column, SQ
 
     if (type == SQL_C_WCHAR && is_ansi_driver( &stmt->hdr ))
     {
+#ifdef __LIBERNT__
+        SQLLEN size = buflen / sizeof(WCHAR), len = 0;
+        char *data = NULL;
+        SQLRETURN ret;
+        int count;
+
+        if (!value || buflen < 0) return SQL_ERROR;
+        if (size && !(data = malloc( size ))) return SQL_ERROR;
+
+        /* A driver returns the rest of a text that was cut off with the next call */
+        ret = stmt->hdr.win32_funcs->SQLGetData( stmt->hdr.win32_handle, column, SQL_C_CHAR, data ? data : value,
+                                                 data ? size : buflen, &len );
+        if (SUCCESS( ret ))
+        {
+            if (data && len != SQL_NULL_DATA)
+            {
+                count = len == SQL_NO_TOTAL ? strnlen( data, size - 1 ) : min( len, size - 1 );
+                if (count) count = MultiByteToWideChar( CP_ACP, 0, data, count, value, size - 1 );
+                ((WCHAR *)value)[count] = 0;
+                if (len >= 0 && len < size) len = count;
+            }
+            if (retlen) *retlen = len >= 0 ? len * (SQLLEN)sizeof(WCHAR) : len;
+        }
+        free( data );
+        return ret;
+#else
         SQLLEN data_len = buflen / sizeof(WCHAR) - 1;
         char *data = malloc( data_len );
         SQLRETURN ret;
@@ -3141,6 +3257,7 @@ static SQLRETURN get_data_win32( struct statement *stmt, SQLUSMALLINT column, SQ
         }
         free( data );
         return ret;
+#endif
     }
 
     return stmt->hdr.win32_funcs->SQLGetData( stmt->hdr.win32_handle, column, type, value, buflen, retlen );
@@ -3717,11 +3834,10 @@ static SQLRETURN get_info_win32_a( struct connection *con, SQLUSMALLINT type, SQ
                                    SQLSMALLINT *retlen )
 {
     SQLRETURN ret = SQL_ERROR;
+#ifndef __LIBERNT__
     WCHAR *strW = NULL;
     SQLPOINTER buf = value;
     BOOL strvalue = FALSE;
-#ifdef __LIBERNT__
-    SQLSMALLINT len = 0, value_size = buflen;
 #endif
 
     if (type == SQL_OJ_CAPABILITIES)
@@ -3735,6 +3851,22 @@ static SQLRETURN get_info_win32_a( struct connection *con, SQLUSMALLINT type, SQ
 
     if (con->hdr.win32_funcs->SQLGetInfoW)
     {
+#ifdef __LIBERNT__
+        SQLSMALLINT len = 0;
+        SQLWCHAR *strW;
+
+        if (!is_text_info( type ))
+            return con->hdr.win32_funcs->SQLGetInfoW( con->hdr.win32_handle, type, value, buflen, retlen );
+
+        if (!alloc_wide( value, buflen, &strW )) return SQL_ERROR;
+        ret = con->hdr.win32_funcs->SQLGetInfoW( con->hdr.win32_handle, type, strW, wide_size( buflen ), &len );
+        if (SUCCESS( ret ))
+        {
+            len = return_text( strW, len, sizeof(WCHAR), value, buflen );
+            if (retlen) *retlen = len;
+        }
+        free( strW );
+#else
         switch (type)
         {
         case SQL_ACCESSIBLE_PROCEDURES:
@@ -3764,9 +3896,6 @@ static SQLRETURN get_info_win32_a( struct connection *con, SQLUSMALLINT type, SQ
         case SQL_MULTIPLE_ACTIVE_TXN:
         case SQL_NEED_LONG_DATA_LEN:
         case SQL_ODBC_VER:
-#ifdef __LIBERNT__
-        case SQL_OUTER_JOINS:
-#endif
         case SQL_ORDER_BY_COLUMNS_IN_SELECT:
         case SQL_PROCEDURE_TERM:
         case SQL_PROCEDURES:
@@ -3778,50 +3907,33 @@ static SQLRETURN get_info_win32_a( struct connection *con, SQLUSMALLINT type, SQ
         case SQL_TABLE_TERM:
         case SQL_USER_NAME:
         case SQL_XOPEN_CLI_YEAR:
-#ifdef __LIBERNT__
-            if (!alloc_wide( value, buflen, &strW )) return SQL_ERROR;
-            buf = strW;
-            buflen = wide_size( buflen );
-#else
             if (buf)
             {
                 if (!(strW = malloc( buflen * sizeof(WCHAR) ))) return SQL_ERROR;
                 buf = strW;
                 buflen *= sizeof(WCHAR);
             }
-#endif
             strvalue = TRUE;
             break;
 
         default: break;
         }
 
-#ifdef __LIBERNT__
-        ret = con->hdr.win32_funcs->SQLGetInfoW( con->hdr.win32_handle, type, buf, buflen, strW ? &len : retlen );
-#else
         ret = con->hdr.win32_funcs->SQLGetInfoW( con->hdr.win32_handle, type, buf, buflen, retlen );
-#endif
         if (SUCCESS( ret ))
         {
-#ifdef __LIBERNT__
-            if (strW)
-            {
-                len = return_text( strW, len, sizeof(WCHAR), value, value_size );
-                if (retlen) *retlen = len;
-            }
-#else
             if (strW)
             {
                 int len = WideCharToMultiByte( CP_ACP, 0, strW, -1, (char *)value, buflen / sizeof(WCHAR), NULL, NULL );
                 if (retlen) *retlen = len - 1;
             }
-#endif
             else if (strvalue && retlen)
             {
                 *retlen /= sizeof(WCHAR);
             }
         }
         free( strW );
+#endif
     }
     return ret;
 }
@@ -7121,6 +7233,21 @@ static SQLRETURN error_win32_w( struct env_handle *env, struct connection *con, 
                                        stmt ? stmt->hdr.win32_handle : NULL, state, native_err, msg, buflen, retlen );
     if (win32_funcs->SQLError)
     {
+#ifdef __LIBERNT__
+        SQLCHAR stateA[6] = "", *msgA;
+        SQLSMALLINT len = 0;
+
+        if (!alloc_ansi( msg, buflen, &msgA )) return SQL_ERROR;
+        ret = win32_funcs->SQLError( env ? env->win32_handle : NULL, con ? con->hdr.win32_handle : NULL,
+                                     stmt ? stmt->hdr.win32_handle : NULL, stateA, native_err, msgA, buflen, &len );
+        if (SUCCESS( ret ))
+        {
+            ret = return_wide_text( ret, msgA, &len, msg, buflen );
+            if (retlen) *retlen = len;
+            if (state) MultiByteToWideChar( CP_ACP, 0, (const char *)stateA, -1, state, 6 );
+        }
+        free( msgA );
+#else
         SQLCHAR stateA[6], *msgA;
         SQLSMALLINT lenA;
 
@@ -7134,6 +7261,7 @@ static SQLRETURN error_win32_w( struct env_handle *env, struct connection *con, 
             MultiByteToWideChar( CP_ACP, 0, (const char *)stateA, -1, state, 6 );
         }
         free( msgA );
+#endif
 
         return ret;
     }
@@ -7779,8 +7907,25 @@ static SQLRETURN get_diag_rec_win32_w( SQLSMALLINT type, struct object *obj, SQL
                                                  retlen );
     if (obj->win32_funcs->SQLGetDiagRec)
     {
+#ifdef __LIBERNT__
+        SQLCHAR stateA[6] = "", *msgA;
+        SQLSMALLINT len = 0;
+        SQLRETURN ret;
+
+        if (!alloc_ansi( msg, buflen, &msgA )) return SQL_ERROR;
+        ret = obj->win32_funcs->SQLGetDiagRec( type, obj->win32_handle, rec_num, stateA, native_err, msgA, buflen, &len );
+        if (SUCCESS( ret ))
+        {
+            ret = return_wide_text( ret, msgA, &len, msg, buflen );
+            if (retlen) *retlen = len;
+            if (state) MultiByteToWideChar( CP_ACP, 0, (const char *)stateA, -1, state, 6 );
+        }
+        free( msgA );
+        return ret;
+#else
         FIXME( "Unicode to ANSI conversion not handled\n" );
         return SQL_ERROR;
+#endif
     }
 
     if (obj->win32_funcs->SQLErrorW)
@@ -8097,6 +8242,24 @@ static SQLRETURN driver_connect_win32_w( struct connection *con, SQLHWND window,
                                                         buflen, len2, completion );
     if (con->hdr.win32_funcs->SQLDriverConnect)
     {
+#ifdef __LIBERNT__
+        SQLCHAR *in, *out;
+        SQLSMALLINT len = 0;
+
+        if (!alloc_ansi( out_conn_str, buflen, &out )) return SQL_ERROR;
+        if ((in = strnWtoA( in_conn_str, len1 )))
+        {
+            ret = con->hdr.win32_funcs->SQLDriverConnect( con->hdr.win32_handle, window, in, SQL_NTS, out, buflen, &len,
+                                                          completion );
+            if (SUCCESS( ret ))
+            {
+                ret = return_wide_text( ret, out, &len, out_conn_str, buflen );
+                if (len2) *len2 = len;
+            }
+        }
+        free( in );
+        free( out );
+#else
         SQLCHAR *in_conn_str_a, *out_conn_str_a;
         SQLSMALLINT out_len;
 
@@ -8113,6 +8276,7 @@ static SQLRETURN driver_connect_win32_w( struct connection *con, SQLHWND window,
 
         free(in_conn_str_a);
         free(out_conn_str_a);
+#endif
     }
 
     return ret;
