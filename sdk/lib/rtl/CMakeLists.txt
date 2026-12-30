@@ -105,6 +105,7 @@ list(APPEND SOURCE
     sd.c
     sectoken.c
     security.c
+    securityobject.c
     sid.c
     sidhash.c
     boundary.c
