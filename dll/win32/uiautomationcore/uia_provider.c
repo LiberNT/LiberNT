@@ -2081,8 +2081,6 @@ static HWND base_hwnd_get_uia_parent(HWND hwnd)
     return GetAncestor(hwnd, GA_PARENT);
 }
 
-#define UIA_MAX_HWND_CHILDREN 4096
-
 struct base_hwnd_children
 {
     HWND parent;
@@ -2099,9 +2097,6 @@ static BOOL CALLBACK base_hwnd_collect_proc(HWND hwnd, LPARAM lparam)
 
     if (base_hwnd_get_uia_parent(hwnd) != children->parent || !uia_hwnd_is_visible(hwnd))
         return TRUE;
-
-    if (children->count == UIA_MAX_HWND_CHILDREN)
-        return FALSE;
 
     if (children->count == children->capacity)
     {
@@ -2121,6 +2116,23 @@ static BOOL CALLBACK base_hwnd_collect_proc(HWND hwnd, LPARAM lparam)
     return TRUE;
 }
 
+static void base_hwnd_enumerate(HWND parent, struct base_hwnd_children *children)
+{
+    BOOL complete;
+    DWORD err;
+
+    /* EnumWindows also returns FALSE for an empty list, without setting a last error. */
+    SetLastError(ERROR_SUCCESS);
+    if (parent)
+        complete = EnumChildWindows(parent, base_hwnd_collect_proc, (LPARAM)children);
+    else
+        complete = EnumWindows(base_hwnd_collect_proc, (LPARAM)children);
+
+    err = GetLastError();
+    if (!complete && SUCCEEDED(children->hr) && err)
+        children->hr = HRESULT_FROM_WIN32(err);
+}
+
 static HRESULT base_hwnd_collect_uia_children(HWND parent, HWND **ret_children, ULONG *ret_count)
 {
     struct base_hwnd_children children = { parent };
@@ -2129,9 +2141,9 @@ static HRESULT base_hwnd_collect_uia_children(HWND parent, HWND **ret_children, 
     *ret_count = 0;
 
     /* Visible owned popups come first, then visible child windows, each in z-order. */
-    EnumWindows(base_hwnd_collect_proc, (LPARAM)&children);
+    base_hwnd_enumerate(NULL, &children);
     if (SUCCEEDED(children.hr) && parent != GetDesktopWindow())
-        EnumChildWindows(parent, base_hwnd_collect_proc, (LPARAM)&children);
+        base_hwnd_enumerate(parent, &children);
 
     if (FAILED(children.hr))
     {
