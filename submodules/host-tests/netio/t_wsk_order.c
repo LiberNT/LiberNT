@@ -19,7 +19,9 @@ static FILE_OBJECT AddressFile, ConnectionFile;
 static POBJECT_TYPE FileType;
 POBJECT_TYPE *IoFileObjectType = &FileType;
 static NTSTATUS ConnectAnswer, DisconnectAnswer;
-static PIRP PendingConnect, LateConnect;
+static PIRP Pending[3], Late[3];
+static UCHAR Data[16];
+static MDL DataMdl;
 static BOOLEAN AnswerLate;
 static PWORK_QUEUE_ITEM Work[MAX_WORK];
 static ULONG WorkCount;
@@ -33,7 +35,8 @@ typedef struct _PACKET
     NTSTATUS Status;
 } PACKET, *PPACKET;
 
-static PACKET Bind = { NULL, 'B' }, Connect = { NULL, 'C' }, Disconnect = { NULL, 'X' }, Close = { NULL, 'Q' };
+static PACKET Bind = { NULL, 'B' }, Connect = { NULL, 'C' }, Disconnect = { NULL, 'X' }, Close = { NULL, 'Q' },
+              Receive = { NULL, 'R' }, Open = { NULL, 'O' };
 
 static void Note(CHAR Event)
 {
@@ -63,19 +66,24 @@ NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESS
 
 NTSTATUS NTAPI PsTerminateSystemThread(NTSTATUS Status) { return Status; }
 
-/* A transport that cancels a connect after the connection has been closed */
-static void CompleteLateConnect(void)
+/* A transport that cancels its packets after the connection has been closed */
+static void CompleteLate(void)
 {
-    PIRP Irp = LateConnect;
     KIRQL OldIrql;
+    ULONG i;
 
-    if (!Irp)
-        return;
-    LateConnect = NULL;
-    HOST_CHECK_MSG(Close.Completions == 0, "the close completed before the connect");
-    KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
-    IoCompleteRequest(Irp, IO_NO_INCREMENT);
-    KeLowerIrql(OldIrql);
+    for (i = 0; i < RTL_NUMBER_OF(Late); i++)
+    {
+        PIRP Irp = Late[i];
+
+        if (!Irp)
+            continue;
+        Late[i] = NULL;
+        HOST_CHECK_MSG(Close.Completions == 0, "the close completed before packet %u", i);
+        KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        KeLowerIrql(OldIrql);
+    }
 }
 
 static void RunWork(void)
@@ -85,7 +93,7 @@ static void RunWork(void)
         PWORK_QUEUE_ITEM WorkItem = Work[--WorkCount];
         WorkItem->WorkerRoutine(WorkItem->Parameter);
     }
-    CompleteLateConnect();
+    CompleteLate();
 
     /* The thread that drops references for callers above PASSIVE_LEVEL, one round */
     DereferenceSocketsThreadShouldRun = TRUE;
@@ -116,17 +124,21 @@ LONG_PTR FASTCALL ObfDereferenceObject(PVOID Object) { return 1; }
 
 NTSTATUS NTAPI ZwClose(HANDLE Handle)
 {
-    PIRP Irp = PendingConnect;
+    ULONG i;
 
     HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL);
     Note(Handle == ADDRESS_HANDLE ? 'e' : 'q');
-    if (Handle == CONNECTION_HANDLE && Irp)
+    for (i = 0; Handle == CONNECTION_HANDLE && i < RTL_NUMBER_OF(Pending); i++)
     {
-        PendingConnect = NULL;
+        PIRP Irp = Pending[i];
+
+        if (!Irp)
+            continue;
+        Pending[i] = NULL;
         Irp->IoStatus.Status = STATUS_CANCELLED;
         Irp->IoStatus.Information = 0;
         if (AnswerLate)
-            LateConnect = Irp;
+            Late[i] = Irp;
         else
             IoCompleteRequest(Irp, IO_NO_INCREMENT);
     }
@@ -154,6 +166,14 @@ PIRP NTAPI IoBuildDeviceIoControlRequest(ULONG IoControlCode, PDEVICE_OBJECT Dev
     return Irp;
 }
 
+static NTSTATUS Wait(PIRP Irp, ULONG Slot)
+{
+    HOST_CHECK(Pending[Slot] == NULL);
+    IoMarkIrpPending(Irp);
+    Pending[Slot] = Irp;
+    return STATUS_PENDING;
+}
+
 static NTSTATUS NTAPI Transport(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
     NTSTATUS Status = STATUS_SUCCESS;
@@ -165,22 +185,23 @@ static NTSTATUS NTAPI Transport(PDEVICE_OBJECT DeviceObject, PIRP Irp)
             break;
         case TDI_DISASSOCIATE_ADDRESS:
             Note('d');
-            if (PendingConnect)
+            if (Pending[0])
                 Status = STATUS_CONNECTION_ACTIVE;
             break;
         case TDI_CONNECT:
             Note('c');
             Status = ConnectAnswer;
             if (Status == STATUS_PENDING)
-            {
-                IoMarkIrpPending(Irp);
-                PendingConnect = Irp;
-                return STATUS_PENDING;
-            }
+                return Wait(Irp, 0);
             break;
+        case TDI_RECEIVE:
+            Note('r');
+            return Wait(Irp, 1);
         case TDI_DISCONNECT:
             Note('x');
             Status = DisconnectAnswer;
+            if (Status == STATUS_PENDING)
+                return Wait(Irp, 2);
             break;
         default:
             HostFail("transport request %u", IoGetCurrentIrpStackLocation(Irp)->MinorFunction);
@@ -214,6 +235,8 @@ static PIRP Prepare(PPACKET Packet)
 #define USE_BIND       1
 #define USE_CONNECT    2
 #define USE_DISCONNECT 4
+#define USE_RECEIVE    8
+#define ACCEPTED       16
 
 typedef struct _CASE
 {
@@ -225,6 +248,7 @@ typedef struct _CASE
     NTSTATUS ConnectAnswer;
     PCSTR Log;
     NTSTATUS ConnectStatus;
+    NTSTATUS DisconnectAnswer;
 } CASE;
 
 static const CASE Cases[] =
@@ -238,6 +262,9 @@ static const CASE Cases[] =
     { "bind, connect, close",             SOCK_STREAM, FALSE, FALSE, USE_BIND | USE_CONNECT, STATUS_PENDING, "bBacdqCQe", STATUS_CANCELLED },
     { "connect, disconnect, close",       SOCK_STREAM, TRUE,  FALSE, USE_CONNECT | USE_DISCONNECT, STATUS_PENDING, "acxXdqCQe", STATUS_CANCELLED },
     { "refused connect, close",           SOCK_STREAM, TRUE,  FALSE, USE_CONNECT, STATUS_CONNECTION_REFUSED, "acCdqQe", STATUS_CONNECTION_REFUSED },
+    { "accepted, receive, close",         SOCK_STREAM, FALSE, FALSE, ACCEPTED | USE_RECEIVE, 0, "rqRQ" },
+    { "accepted, receive, close at passive", SOCK_STREAM, FALSE, TRUE, ACCEPTED | USE_RECEIVE, 0, "rqRQ" },
+    { "accepted, receive, disconnect, close", SOCK_STREAM, FALSE, FALSE, ACCEPTED | USE_RECEIVE | USE_DISCONNECT, 0, "rxqRXQ", 0, STATUS_PENDING },
 };
 
 /* The transport answers before the call returns, which completes the packet; nobody may complete it again */
@@ -290,14 +317,60 @@ static void OutOfMemory(PSOCKADDR Address)
         HOST_CHECK_MSG(Bind.Completions == 1 && Connect.Completions == 1 && Disconnect.Completions == 1 && Close.Completions == 1,
                        "allocation %u failed: completed %u, %u, %u and %u times", i,
                        Bind.Completions, Connect.Completions, Disconnect.Completions, Close.Completions);
+        HOST_CHECK_MSG(NT_SUCCESS(Connect.Status) == (strchr(Log, 'c') != NULL), "allocation %u failed: connect ended with %x, %s",
+                       i, (unsigned)Connect.Status, Log);
         HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == Before, "allocation %u failed: memory left", i);
     }
+}
+
+static NTSTATUS NTAPI NextRequest(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
+{
+    static SOCKADDR_IN Address = { AF_INET };
+    static PWSK_SOCKET Socket;
+    const WSK_PROVIDER_CONNECTION_DISPATCH *Dispatch;
+    PPACKET Packet = Context, Next = Packet == &Open ? &Bind : Packet == &Bind ? &Connect : &Close;
+    PIRP NextIrp;
+
+    Completed(DeviceObject, Irp, Context);
+    if (Packet == &Close)
+        return STATUS_MORE_PROCESSING_REQUIRED;
+    if (Packet == &Open)
+        Socket = (PWSK_SOCKET)Irp->IoStatus.Information;
+    Dispatch = Socket->Dispatch;
+    NextIrp = Prepare(Next);
+    IoSetCompletionRoutine(NextIrp, NextRequest, Next, TRUE, TRUE, TRUE);
+    if (Next == &Bind)
+        Dispatch->WskBind(Socket, (PSOCKADDR)&Address, 0, NextIrp);
+    else if (Next == &Connect)
+        Dispatch->WskConnect(Socket, (PSOCKADDR)&Address, 0, NextIrp);
+    else
+        Dispatch->WskCloseSocket(Socket, NextIrp);
+
+    /* The connect still holds its packet while its completion routine runs, so only the close comes later */
+    HOST_CHECK_MSG(Next->Completions == (Next != &Close), "request %c in the completion of %c completed %u times",
+                   Next->Name, Packet->Name, Next->Completions);
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+/* A request made in the completion routine of the one before it is not held up by that one */
+static void InCompletion(void)
+{
+    ULONG Before = HostPoolAllocations - HostPoolFrees;
+    PIRP Irp = Prepare(&Open);
+
+    Log[0] = 0;
+    ConnectAnswer = STATUS_SUCCESS;
+    IoSetCompletionRoutine(Irp, NextRequest, &Open, TRUE, TRUE, TRUE);
+    WskSocket(NULL, AF_INET, SOCK_STREAM, IPPROTO_TCP, WSK_FLAG_CONNECTION_SOCKET, NULL, NULL, NULL, NULL, NULL, Irp);
+    HOST_CHECK_MSG(!strcmp(Log, "oObBacCdqQe"), "requests in completions: %s", Log);
+    HOST_CHECK(Close.Completions == 1 && HostPoolAllocations - HostPoolFrees == Before);
 }
 
 int main(void)
 {
     SOCKADDR_IN Address = { AF_INET };
-    PWSK_SOCKET_INTERNAL Socket;
+    PWSK_SOCKET_INTERNAL Socket, Listener = NULL;
+    WSK_BUF Buffer = { &DataMdl, 0, sizeof(Data) };
     ULONG Before, i;
     KIRQL OldIrql;
 
@@ -309,6 +382,10 @@ int main(void)
     Prepare(&Connect);
     Prepare(&Disconnect);
     Prepare(&Close);
+    Prepare(&Receive);
+    Prepare(&Open);
+    MmInitializeMdl(&DataMdl, Data, sizeof(Data));
+    MmBuildMdlForNonPagedPool(&DataMdl);
     Before = HostPoolAllocations - HostPoolFrees;
 
     for (i = 0; i < 2 * RTL_NUMBER_OF(Cases); i++)
@@ -319,9 +396,16 @@ int main(void)
 
         AnswerLate = i >= RTL_NUMBER_OF(Cases);
         ConnectAnswer = Case->ConnectAnswer;
+        DisconnectAnswer = Case->DisconnectAnswer;
         HOST_CHECK(NT_SUCCESS(CreateSocket(AF_INET, Case->Type, Stream ? IPPROTO_TCP : IPPROTO_UDP,
                                            Stream ? WSK_FLAG_CONNECTION_SOCKET : WSK_FLAG_DATAGRAM_SOCKET, &Socket)));
         Dispatch = Socket->Socket.Dispatch;
+        if (Case->Requests & ACCEPTED)
+        {
+            HOST_CHECK(NT_SUCCESS(CreateSocket(AF_INET, SOCK_STREAM, IPPROTO_TCP, WSK_FLAG_CONNECTION_SOCKET, &Listener)));
+            ReferenceSocket(Listener);
+            Socket->ListenSocket = Listener;
+        }
         if (Case->Bound)
         {
             Dispatch->WskBind(&Socket->Socket, (PSOCKADDR)&Address, 0, Prepare(&Bind));
@@ -330,6 +414,8 @@ int main(void)
         Log[0] = 0;
 
         KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+        if (Case->Requests & USE_RECEIVE)
+            HOST_CHECK(Dispatch->WskReceive(&Socket->Socket, &Buffer, 0, Prepare(&Receive)) == STATUS_PENDING);
         if (Case->Requests & USE_BIND)
             Dispatch->WskBind(&Socket->Socket, (PSOCKADDR)&Address, 0, Prepare(&Bind));
         if (Case->Requests & USE_CONNECT)
@@ -352,10 +438,21 @@ int main(void)
                            Case->Name, Connect.Completions, (unsigned)Connect.Status);
         if (Case->Requests & USE_DISCONNECT)
             HOST_CHECK_MSG(Disconnect.Completions == 1, "%s: disconnect completed %u times", Case->Name, Disconnect.Completions);
+        if (Case->Requests & USE_RECEIVE)
+            HOST_CHECK_MSG(Receive.Completions == 1 && Receive.Status == STATUS_CANCELLED, "%s: receive completed %u times with %x",
+                           Case->Name, Receive.Completions, (unsigned)Receive.Status);
+        if (Case->Requests & ACCEPTED)
+        {
+            HOST_CHECK(Listener->RefCount == 1);
+            ((const WSK_PROVIDER_CONNECTION_DISPATCH *)Listener->Socket.Dispatch)->WskCloseSocket(&Listener->Socket, Prepare(&Close));
+            HOST_CHECK(Close.Completions == 1);
+        }
         HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == Before, "%s: memory left", Case->Name);
     }
+    DisconnectAnswer = STATUS_SUCCESS;
     Log[0] = 0;
     RefusedAtOnce((PSOCKADDR)&Address);
     OutOfMemory((PSOCKADDR)&Address);
+    InCompletion();
     return HOST_CHECK_DONE();
 }
