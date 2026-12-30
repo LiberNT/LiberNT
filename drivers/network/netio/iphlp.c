@@ -377,7 +377,7 @@ NetioFillInterfaceRow(
     _In_ MIB_IF_TABLE_LEVEL Level,
     _Out_ PMIB_IF_ROW2 Row)
 {
-    UCHAR EntryBuffer[FIELD_OFFSET(IFEntry, if_descr[256])];
+    UCHAR EntryBuffer[FIELD_OFFSET(IFEntry, if_descr) + 256];
     IFEntry *Entry = (IFEntry *)EntryBuffer;
     WCHAR Description[IF_MAX_STRING_SIZE + 1];
     ULONG Returned = 0;
@@ -395,7 +395,7 @@ NetioFillInterfaceRow(
                            IF_MIB_STATS_ID, EntryBuffer, sizeof(EntryBuffer), &Returned);
     if (!NT_SUCCESS(Status))
         return Status;
-    if (Returned < FIELD_OFFSET(IFEntry, if_descr[0]))
+    if (Returned < FIELD_OFFSET(IFEntry, if_descr))
         return STATUS_INVALID_PARAMETER;
 
     RtlZeroMemory(Row, sizeof(*Row));
@@ -403,7 +403,7 @@ NetioFillInterfaceRow(
     Row->InterfaceLuid.Info.IfType = Entry->if_type;
     Row->InterfaceLuid.Info.NetLuidIndex = Entry->if_index;
 
-    DescriptionOffset = FIELD_OFFSET(IFEntry, if_descr[0]);
+    DescriptionOffset = FIELD_OFFSET(IFEntry, if_descr);
     DescriptionLength = min(Entry->if_descrlen, Returned - DescriptionOffset);
     DescriptionLength = min(DescriptionLength, 255U);
     NetioCopyAnsiToUnicode(Description, RTL_NUMBER_OF(Description), Entry->if_descr, DescriptionLength);
