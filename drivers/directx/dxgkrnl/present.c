@@ -8490,7 +8490,6 @@ DxgkpVSyncWorker(
     PDXGKRNL_ADAPTER Adapter;
     BOOLEAN Dropped;
     ULONG64 PresentId;
-    NTSTATUS Status;
 
     ASSERT(Queue != NULL);
     ASSERT(Queue->Adapter != NULL);
@@ -8505,10 +8504,10 @@ DxgkpVSyncWorker(
         {
             do
             {
-                Status = DxgkpRunPresentQueueHead(Adapter, Queue->VidPnSourceId, &PresentId, &Dropped);
+                (VOID)DxgkpRunPresentQueueHead(Adapter, Queue->VidPnSourceId, &PresentId, &Dropped);
                 if (Dropped)
                     InterlockedExchange(&Queue->FrameWanted, 1);
-            } while (Status != STATUS_PENDING && Status != STATUS_NO_MORE_ENTRIES && Status != STATUS_DELETE_PENDING);
+            } while (PresentId != 0);
         }
         while (Pulses-- > 0)
         {
@@ -8520,10 +8519,10 @@ DxgkpVSyncWorker(
             DxgkSyncAdvancePeriodicFences(Adapter, Queue->VidPnSourceId);
             do
             {
-                Status = DxgkpRunPresentQueueHead(Adapter, Queue->VidPnSourceId, &PresentId, &Dropped);
+                (VOID)DxgkpRunPresentQueueHead(Adapter, Queue->VidPnSourceId, &PresentId, &Dropped);
                 if (Dropped)
                     InterlockedExchange(&Queue->FrameWanted, 1);
-            } while (Status != STATUS_PENDING && Status != STATUS_NO_MORE_ENTRIES && Status != STATUS_DELETE_PENDING);
+            } while (PresentId != 0);
         }
 
         if (InterlockedCompareExchange(&Queue->PendingVBlanks, 0, 0) != 0 ||

@@ -37,7 +37,7 @@ static DXGKP_DISPLAY_BRIDGE Bridge;
 static DXGKP_WIN32K_SESSION Session;
 static DXGKVMM_ALLOCATION Buffer, OtherBuffer, Primaries[2], Shadow;
 static ULONG Work, OtherWork, Ran, Ended, OtherEnded, Resolved, Repaints;
-static NTSTATUS EndStatus, OtherEndStatus;
+static NTSTATUS EndStatus, OtherEndStatus, OtherResult = STATUS_INVALID_DEVICE_STATE;
 static const char *Case = "start";
 
 static ucontext_t MainThread, ChangeThread;
@@ -265,7 +265,7 @@ NTSTATUS DxgkVidMmWaitForSubmissionSequence(PDXGKVMM_ALLOCATION Allocation, ULON
     HOST_CHECK_MSG(!Unheld || Adapter.SharedSurfaceRundown.Count < 2, "%s: a present holds a shared surface that it does not use", Case);
     ++Ran;
     if (Allocation == &OtherBuffer)
-        return STATUS_INVALID_DEVICE_STATE;
+        return OtherResult;
     return RunIsOccluded ? STATUS_GRAPHICS_PRESENT_OCCLUDED : STATUS_CANCELLED;
 }
 
@@ -1010,7 +1010,7 @@ static VOID CheckForeignFlip(VOID)
     ExpectOccludedAndDrawn(0);
 }
 
-/* Moves an entry to the other program, whose presents end with STATUS_INVALID_DEVICE_STATE when they run */
+/* Moves an entry to the other program, whose presents end with OtherResult when they run */
 static DXGKRNL_PRESENT_ENTRY FromOther(DXGKRNL_PRESENT_ENTRY Entry)
 {
     --Buffer.ReferenceCount;
@@ -1088,6 +1088,17 @@ static VOID CheckOwnResult(VOID)
     Status = Send(NewUnheldCopy(1));
     HOST_CHECK_MSG(Status == STATUS_CANCELLED, "%s: the copy returns 0x%08X", Case, Status);
     ExpectBoth(STATUS_CANCELLED, STATUS_GRAPHICS_PRESENT_OCCLUDED, 1);
+
+    /* The result of a present says nothing about the queue behind it, which gets no refresh */
+    OtherResult = STATUS_DELETE_PENDING;
+    Begin("the worker goes on after another program's copy, path lost");
+    HOST_CHECK(Send(FromOther(NewUnheldCopy(1))) == STATUS_SUCCESS);
+    HOST_CHECK(Send(NewUnheldCopy(1)) == STATUS_SUCCESS);
+    Change(NewVidPn(1));
+    HOST_CHECK(Queue(1)->Count == 2 && Ended == 0 && OtherEnded == 0);
+    HostRunWorkItems();
+    ExpectBoth(STATUS_CANCELLED, STATUS_DELETE_PENDING, 0);
+    OtherResult = STATUS_INVALID_DEVICE_STATE;
     Unheld = FALSE;
 
     Begin("flip without VSync behind another program's flip");
