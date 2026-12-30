@@ -288,7 +288,7 @@ PspAdoptIdleProcess(VOID)
     PsIdleProcess->Pcb.BasePriority = 0;
     PsIdleProcess->Pcb.QuantumReset = 6;
     PsIdleProcess->ActiveThreads = 1;
-    PsIdleProcess->HasAddressSpace = TRUE;
+    PspSetProcessFlag(PsIdleProcess, PSF_HAS_ADDRESS_SPACE_BIT);
     RtlCopyMemory(PsIdleProcess->ImageFileName, "Idle", sizeof("Idle"));
 
     InsertTailList(&PsIdleProcess->ThreadListHead, &Thread->ThreadListEntry);
@@ -364,7 +364,7 @@ PspBuildSystemProcess(VOID)
                         FALSE);
     Process->Pcb.QuantumReset = 6;
     Process->PriorityClass = PROCESS_PRIORITY_CLASS_NORMAL;
-    Process->SystemProcess = TRUE;
+    PspSetProcessFlag3(Process, PSF3_SYSTEM_PROCESS_BIT);
     Process->Protection.Type = PsProtectedTypeProtected;
     Process->Protection.Signer = PsProtectedSignerWinSystem;
     ASSERT(Process->Protection.Level == 0x72);
@@ -405,7 +405,7 @@ PspBuildSystemProcess(VOID)
 
     PsInitialSystemProcess = Process;
     InsertTailList(&PsActiveProcessHead, &Process->ActiveProcessLinks);
-    Process->ProcessInserted = TRUE;
+    PspSetProcessFlag(Process, PSF_PROCESS_INSERTED_BIT);
 
     Status = MmInitializeHandBuiltProcess2(Process);
     if (!NT_SUCCESS(Status)) return FALSE;

@@ -633,6 +633,9 @@ NtfsMountVolume(IN PDEVICE_OBJECT TargetDeviceObject,
         ExInitializeFastMutex(&VolCB->StreamBucketMutex[Index]);
     ExInitializeFastMutex(&VolCB->MissingNameMutex);
     ExInitializeFastMutex(&VolCB->OpenLinkMutex);
+    InitializeListHead(&VolCB->IdOpens);
+    for (Index = 0; Index < RTL_NUMBER_OF(VolCB->OpenParents); Index++)
+        InitializeListHead(&VolCB->OpenParents[Index].Active);
     InitializeListHead(&VolCB->MissingNameList);
     for (Index = 0; Index < NTFS_MISSING_NAME_BUCKETS; Index++)
     {

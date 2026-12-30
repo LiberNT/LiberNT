@@ -1559,6 +1559,13 @@ static const char *get_assembly_import( char *name )
 #define MAX_NAME        256
 #define MAX_SIGNATURE   256
 
+#ifdef __LIBERNT__
+static BOOL is_hresult( const type_t *type )
+{
+    return type->name && !strcmp( type->name, "HRESULT" );
+}
+
+#endif
 /* create a type reference if needed and store it in the base type */
 static void create_typeref( type_t *type )
 {
@@ -1575,6 +1582,9 @@ static void create_typeref( type_t *type )
         return;
     }
     base_type = type_get_real_type( type );
+#ifdef __LIBERNT__
+    if (is_hresult( type )) base_type = type;
+#endif
 
     if (base_type->md.ref || type_get_type( base_type ) == TYPE_PARAMETER) return;
 
@@ -1595,12 +1605,22 @@ static void create_typeref( type_t *type )
         return;
     }
 
-    if (base_type->winmd_short_name)
-        base_type->md.name = add_string( base_type->winmd_short_name );
+#ifdef __LIBERNT__
+    if (is_hresult( type ))
+    {
+        base_type->md.name = add_string( "HResult" );
+        namespace_str = xstrdup( "Windows.Foundation" );
+    }
     else
-        base_type->md.name = add_string( base_type->name );
+#endif
+    {
+        if (base_type->winmd_short_name)
+            base_type->md.name = add_string( base_type->winmd_short_name );
+        else
+            base_type->md.name = add_string( base_type->name );
 
-    namespace_str = format_namespace( base_type->namespace, "", ".", NULL, NULL );
+        namespace_str = format_namespace( base_type->namespace, "", ".", NULL, NULL );
+    }
     base_type->md.namespace = add_string( namespace_str );
 
     if (base_type->md.namespace && (import_name = get_assembly_import( namespace_str )))
@@ -1687,6 +1707,14 @@ static UINT make_struct_field_sig( const var_t *var, BYTE *buf )
         return make_field_value_sig( token, buf );
     }
 
+#ifdef __LIBERNT__
+    if (is_hresult( type ))
+    {
+        assert( type->md.ref );
+        return make_field_value_sig( typedef_or_ref(TABLE_TYPEREF, type->md.ref), buf );
+    }
+
+#endif
     type = type_get_real_type( type );
 
     if (type_get_type( type ) == TYPE_ENUM || type_get_type( type ) == TYPE_STRUCT)
@@ -1789,6 +1817,15 @@ static UINT make_type_sig( const type_t *type, BYTE *buf, const BYTE *end )
         return 1;
     }
 
+#ifdef __LIBERNT__
+    if (is_hresult( type ))
+    {
+        assert( type->md.ref );
+        buf[0] = ELEMENT_TYPE_VALUETYPE;
+        return 1 + encode_sig_int( type, typedef_or_ref(TABLE_TYPEREF, type->md.ref), buf + 1, end );
+    }
+
+#endif
     type = type_get_real_type( type );
 
     switch (type_get_type( type ))

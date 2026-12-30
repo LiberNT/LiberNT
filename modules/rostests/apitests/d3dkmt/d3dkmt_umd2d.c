@@ -306,8 +306,8 @@ Umd2DOpenSession(
 
     memset(&Open, 0, sizeof(Open));
     Open.hAdapter = (HANDLE)(ULONG_PTR)Session->hAdapter;
-    Open.Interface = REACTOS_EXPECTED_UMD_INTERFACE_VERSION;
-    Open.Version = REACTOS_EXPECTED_UMD_INTERFACE_VERSION;
+    Open.Interface = LIBERNT_EXPECTED_UMD_INTERFACE_VERSION;
+    Open.Version = LIBERNT_EXPECTED_UMD_INTERFACE_VERSION;
     Open.pAdapterCallbacks = &Session->AdapterCallbacks;
     Open.pAdapterFuncs = &Session->AdapterFuncs;
     Result = pOpenAdapter(&Open);
@@ -319,12 +319,12 @@ Umd2DOpenSession(
     Session->hUmdAdapter = Open.hAdapter;
 
     if (Open.DriverVersion !=
-        REACTOS_EXPECTED_UMD_INTERFACE_VERSION)
+        LIBERNT_EXPECTED_UMD_INTERFACE_VERSION)
     {
         skip("UMD interface 0x%04X does not match image interface "
              "0x%04X\n",
              (unsigned)Open.DriverVersion,
-             (unsigned)REACTOS_EXPECTED_UMD_INTERFACE_VERSION);
+             (unsigned)LIBERNT_EXPECTED_UMD_INTERFACE_VERSION);
         return FALSE;
     }
 
@@ -364,9 +364,9 @@ Umd2DOpenSession(
     memset(&CreateDevice, 0, sizeof(CreateDevice));
     CreateDevice.hDevice = Session->hRuntimeDevice;
     CreateDevice.Interface =
-        REACTOS_EXPECTED_UMD_INTERFACE_VERSION;
+        LIBERNT_EXPECTED_UMD_INTERFACE_VERSION;
     CreateDevice.Version =
-        REACTOS_EXPECTED_UMD_INTERFACE_VERSION;
+        LIBERNT_EXPECTED_UMD_INTERFACE_VERSION;
     CreateDevice.pCallbacks = &Session->Callbacks;
     CreateDevice.pDeviceFuncs = &Session->DeviceFuncs;
     Result = Session->AdapterFuncs.pfnCreateDevice(

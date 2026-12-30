@@ -7,7 +7,7 @@
 
 #pragma once
 
-#define KD_TERMINAL_INTERFACE_VERSION 3
+#define KD_TERMINAL_INTERFACE_VERSION 4
 
 #define KD_TERMINAL_INFORMATION_SYSTEM  1
 #define KD_TERMINAL_INFORMATION_PCI     2
@@ -79,6 +79,10 @@ typedef VOID
 (NTAPI *PKD_TERMINAL_SET_HOST)(
     _In_ const KD_TERMINAL_HOST *Host);
 
+/* Called around a system sleep, with the debugger port held */
+typedef VOID
+(NTAPI *PKD_TERMINAL_SLEEP)(VOID);
+
 typedef struct _KD_TERMINAL_INTERFACE
 {
     ULONG Version;
@@ -91,6 +95,8 @@ typedef struct _KD_TERMINAL_INTERFACE
     PKD_TERMINAL_QUERY_STATUS QueryStatus;
     PKD_TERMINAL_QUERY_KEY QueryKey;
     PKD_TERMINAL_SET_HOST SetHost;
+    PKD_TERMINAL_SLEEP Save;
+    PKD_TERMINAL_SLEEP Restore;
 } KD_TERMINAL_INTERFACE, *PKD_TERMINAL_INTERFACE;
 
 NTSTATUS

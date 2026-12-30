@@ -6,6 +6,6 @@ COPYRIGHT:   Copyright 2026 LiberNT
 ]=]
 
 host_c_test(NAME vkd3d.debug_messages SOURCE t_debug_messages.c
-            INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/vkd3d/include/private
-                     ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/vkd3d/include
-                     ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/vkd3d)
+            INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/vkd3d/include/private
+                     ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/vkd3d/include
+                     ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/vkd3d)

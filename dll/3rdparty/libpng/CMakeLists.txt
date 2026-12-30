@@ -6,8 +6,8 @@ add_definitions(
     -DPNG_BUILD_DLL)
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/libpng
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/zlib)
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/libpng
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/zlib)
 
 spec2def(libpng.dll libpng.spec ADD_IMPORTLIB)
 
@@ -35,4 +35,4 @@ if(ARCH STREQUAL "arm64" OR ARCH STREQUAL "arm")
 endif()
 target_link_libraries(libpng zlib ${PSEH_LIB})
 add_importlibs(libpng msvcrt kernel32 ntdll)
-add_cd_file(TARGET libpng DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET libpng DESTINATION libernt/system32 FOR all)

@@ -387,13 +387,20 @@ LxProcessDefaultLimits(
 
 PLX_PROCESS
 LxProcessCreate(
-    _In_ PLX_INSTANCE Instance)
+    _In_ PLX_INSTANCE Instance,
+    _In_opt_ PLX_CLIENT Client)
 {
-    PLX_PROCESS Process = LxAlloc(sizeof(*Process));
+    PLX_PROCESS Process;
+
+    if (Client == NULL)
+        return NULL;
+    Process = LxAlloc(sizeof(*Process));
 
     if (Process == NULL)
         return NULL;
 
+    LxClientReference(Client);
+    Process->Client = Client;
     Process->RefCount = 1;
     Process->Mm = Process;
     LxInstanceReference(Instance);
@@ -431,7 +438,7 @@ PLX_PROCESS
 LxProcessFork(
     _In_ PLX_PROCESS Parent)
 {
-    PLX_PROCESS Process = LxProcessCreate(Parent->Instance);
+    PLX_PROCESS Process = LxProcessCreate(Parent->Instance, Parent->Client);
     LONG Fd;
 
     if (Process == NULL)
@@ -566,6 +573,7 @@ LxProcessDereference(
     ASSERT(IsListEmpty(&Process->SignalQueue));
     LxRecordLocksPurge(Process);
     LxInstanceDereference(Process->Instance);
+    LxClientRelease(Process->Client);
     LxFree(Process);
 }
 

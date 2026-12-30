@@ -10,14 +10,14 @@ if(STACK_RESERVE_PYTHON3)
     add_custom_command(
         OUTPUT ${STACK_RESERVE_TEST_SOURCE}
         COMMAND ${STACK_RESERVE_PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/make_kernel_stack_reserve_harness.py
-                ${REACTOS_HOST_SOURCE_ROOT}/ntos/mm/nt/ntprocess.c
+                ${LIBERNT_HOST_SOURCE_ROOT}/ntos/mm/nt/ntprocess.c
                 ${CMAKE_CURRENT_SOURCE_DIR}/kernel_stack_reserve_prelude.c
                 ${CMAKE_CURRENT_SOURCE_DIR}/kernel_stack_reserve_postlude.c
                 ${STACK_RESERVE_TEST_SOURCE}
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/make_kernel_stack_reserve_harness.py
                 ${CMAKE_CURRENT_SOURCE_DIR}/kernel_stack_reserve_prelude.c
                 ${CMAKE_CURRENT_SOURCE_DIR}/kernel_stack_reserve_postlude.c
-                ${REACTOS_HOST_SOURCE_ROOT}/ntos/mm/nt/ntprocess.c
+                ${LIBERNT_HOST_SOURCE_ROOT}/ntos/mm/nt/ntprocess.c
         COMMENT "Extracting MmGrowKernelStackEx verbatim from ntprocess.c")
 
     foreach(STACK_MODEL x86 amd64 arm64 ppc riscv64)

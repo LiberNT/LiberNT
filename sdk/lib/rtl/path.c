@@ -396,8 +396,9 @@ RtlpCollapsePath(PWSTR Path, /* ULONG PathBufferSize, ULONG PathLength, */ ULONG
         while (*p && *p != L'\\') p++;
         if (*p == L'\\')
         {
+            ASSERT(p < EndPath);
             /* Remove last dot in previous dir name */
-            if (p > Path + mark && p[-1] == L'.')
+            if (p > Path + mark + 1 && p[-1] == L'.' && p[-2] != L'.')
             {
                 // ASSERT(EndPath - p == wcslen(p));
                 RtlMoveMemory(p - 1, p, (EndPath - p + 1) * sizeof(WCHAR));
@@ -1488,7 +1489,7 @@ RtlDoesFileExists_UstrEx(IN PCUNICODE_STRING FileName,
                                NULL);
 
     /* Query the attributes and free the buffer now */
-    Status = ZwQueryAttributesFile(&ObjectAttributes, &BasicInformation);
+    Status = NtQueryAttributesFile(&ObjectAttributes, &BasicInformation);
     RtlReleaseRelativeName(&RelativeName);
     RtlFreeHeap(RtlGetProcessHeap(), 0, Buffer);
 

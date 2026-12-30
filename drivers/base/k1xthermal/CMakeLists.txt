@@ -8,5 +8,5 @@
 add_library(k1xthermal MODULE k1xthermal.c k1xthermal.rc)
 set_module_type(k1xthermal kernelmodedriver)
 add_importlibs(k1xthermal ntoskrnl hal)
-add_cd_file(TARGET k1xthermal DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET k1xthermal DESTINATION libernt/system32/drivers NO_CAB FOR all)
 add_driver_inf(k1xthermal k1xthermal.inf)

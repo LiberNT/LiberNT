@@ -6,11 +6,11 @@
 enable_language(CXX)
 find_package(Threads REQUIRED)
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/cookies_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/base/ctf/msctf/msctf.cpp
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/cookies_code.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/base/ctf/msctf/msctf.cpp
     BLOCKS "typedef struct" "} CookieInternal" "static CookieInternal *cookies" "static UINT array_size"
     FUNCTIONS add_Cookie? generate_Cookie find_Cookie? get_Cookie_magic get_Cookie_data remove_Cookie enumerate_Cookie)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/guidatoms_code.h
-    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/base/ctf/msctf/categorymgr.cpp
+    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/base/ctf/msctf/categorymgr.cpp
     FUNCTIONS RegisterGuidAtom? CCategoryMgr::RegisterGUID)
 add_executable(msctf_cookies t_cookies.cpp ${CMAKE_CURRENT_BINARY_DIR}/cookies_code.h
     ${CMAKE_CURRENT_BINARY_DIR}/guidatoms_code.h)

@@ -2596,7 +2596,7 @@ VhdmpAddDevice(
     }
     if (!NT_SUCCESS(Status))
         return Status;
-    IoGetConfigurationInformation()->ScsiPortCount++;
+    InterlockedIncrement((PLONG)&IoGetConfigurationInformation()->ScsiPortCount);
 
     Hba = Fdo->DeviceExtension;
     RtlZeroMemory(Hba, sizeof(*Hba));

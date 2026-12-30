@@ -1,11 +1,11 @@
 
-set(MSVCRT_DIR ${REACTOS_SOURCE_DIR}/dll/win32/msvcrt)
+set(MSVCRT_DIR ${LIBERNT_SOURCE_DIR}/dll/win32/msvcrt)
 
 get_property(INCLUDE_DIRS DIRECTORY . PROPERTY INCLUDE_DIRECTORIES)
-list(REMOVE_ITEM INCLUDE_DIRS "${REACTOS_SOURCE_DIR}/sdk/include/crt")
+list(REMOVE_ITEM INCLUDE_DIRS "${LIBERNT_SOURCE_DIR}/sdk/include/crt")
 set_property(DIRECTORY . PROPERTY INCLUDE_DIRECTORIES ${INCLUDE_DIRS})
 include_directories(${MSVCRT_DIR}/include ${MSVCRT_DIR})
-include_directories(BEFORE ${REACTOS_SOURCE_DIR}/sdk/include/wine)
+include_directories(BEFORE ${LIBERNT_SOURCE_DIR}/sdk/include/wine)
 
 add_definitions(
     -D_CRTIMP=
@@ -30,4 +30,4 @@ set_module_type(vcruntime140_1 win32dll ENTRYPOINT DllMain 12)
 target_link_libraries(vcruntime140_1 wine ${PSEH_LIB})
 add_importlibs(vcruntime140_1 vcruntime140 ucrtbase kernel32 ntdll)
 add_dependencies(vcruntime140_1 psdk)
-add_cd_file(TARGET vcruntime140_1 DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET vcruntime140_1 DESTINATION libernt/system32 FOR all)

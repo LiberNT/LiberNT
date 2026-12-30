@@ -26,6 +26,13 @@ static VOID (*WhileCopying)(VOID);
 static NTSTATUS CallbackStatus, EarlyStatus, CopyStatus;
 static BOOLEAN LegacyAnswer;
 
+VOID FASTCALL KiSignalAlpcMessage(PETHREAD Receiver)
+{
+    HOST_CHECK(Receiver == &ClientThread || Receiver == &ServerThread);
+    HOST_CHECK(KeReadStateSemaphore(&Receiver->AlpcWaitSemaphore) == 0);
+    KeReleaseSemaphore(&Receiver->AlpcWaitSemaphore, SEMAPHORE_INCREMENT, 1, FALSE);
+}
+
 VOID NTAPI ExFreePoolWithTag(PVOID P, ULONG Tag)
 {
     if (Tag == 'McpA' && FreeCount < 8)
@@ -118,6 +125,15 @@ static VOID InitPort(PALPC_PORT Port, ULONG Type)
     InitializeListHead(&Port->Waiters);
 }
 
+static VOID ReleaseMessages(VOID)
+{
+    if (Request)
+        ExFreePool(Request);
+    if (Callback)
+        ExFreePool(Callback);
+    Request = Callback = NULL;
+}
+
 static VOID Setup(VOID)
 {
     RtlZeroMemory(&Domain, sizeof(Domain));
@@ -134,7 +150,6 @@ static VOID Setup(VOID)
     InitThread(&ServerThread, 8);
     InitThread(&ClientThread, 12);
     InitThread(&OtherThread, 16);
-    Request = Callback = NULL;
     FreeCount = 0;
     WhileWaiting = WhileCopying = NULL;
 }
@@ -152,7 +167,7 @@ static NTSTATUS Answer(PETHREAD Thread)
     if (LegacyAnswer)
         Status = NtReplyPort(&ClientPort, &Header);
     else
-        Status = AlpcpReplyToMessage(&ClientPort, &Header, &Header + 1, NULL, KernelMode, NULL);
+        Status = AlpcpReplyToMessage(&ClientPort, &Header, &Header + 1, NULL, KernelMode, TRUE, NULL);
     RunAs(Previous);
     return Status;
 }
@@ -265,7 +280,7 @@ static VOID ServerAnswersRequest(VOID)
     RunAs(&ServerThread);
     Header.u1.s1.DataLength = 0;
     Header.u1.s1.TotalLength = sizeof(Header);
-    CallbackStatus = AlpcpReplyToMessage(&ServerPort, &Header, &Header + 1, NULL, KernelMode, NULL);
+    CallbackStatus = AlpcpReplyToMessage(&ServerPort, &Header, &Header + 1, NULL, KernelMode, TRUE, NULL);
 }
 
 /* The client answers the callback and goes on waiting for the reply to its request in one call */
@@ -301,9 +316,15 @@ int main(void)
     ExInitializePagedLookasideList(&AlpcpSmallMessageLookaside, NULL, NULL, 0,
                                    FIELD_OFFSET(KALPC_MESSAGE, PortMessage) + ALPC_SMALL_MESSAGE_SIZE, 'McpA', 0);
     TestConnection(0);
+    ReleaseMessages();
     TestConnection(ALPC_MSG_STATE_LPC_MODE);
+    ReleaseMessages();
     for (Case = 0; Case < 8; Case++)
+    {
         TestAnswer(Case & 1, (Case >> 1) & 1, (Case & 4) ? &OtherThread : &ClientThread);
+        ReleaseMessages();
+    }
     TestAnswerAndWait();
+    ReleaseMessages();
     return HOST_CHECK_DONE();
 }

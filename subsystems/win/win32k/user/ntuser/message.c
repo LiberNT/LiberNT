@@ -1120,7 +1120,7 @@ CopyMsgToUserMem(MSG *UserModeMsg, MSG *KernelModeMsg, UINT CapturedSize, SIZE_T
 // Wakeup any thread/process waiting on idle input.
 //
 VOID FASTCALL
-IdlePing(VOID)
+IdlePing(_In_ BOOL Waiting)
 {
    PPROCESSINFO ppi = PsGetCurrentProcessWin32Process();
    PTHREADINFO pti;
@@ -1150,7 +1150,11 @@ IdlePing(VOID)
    if ( ppi && ppi->InputIdleEvent )
    {
       TRACE("InputIdleEvent\n");
-      KeSetEvent( ppi->InputIdleEvent, IO_NO_INCREMENT, FALSE);
+      ASSERT(UserIsEnteredExclusive());
+      if (Waiting)
+         KeSetEvent( ppi->InputIdleEvent, IO_NO_INCREMENT, FALSE);
+      else if (!KeReadStateEvent(ppi->InputIdleEvent))
+         KePulseEvent( ppi->InputIdleEvent, IO_NO_INCREMENT, FALSE);
    }
 }
 
@@ -1162,6 +1166,7 @@ IdlePong(VOID)
    TRACE("IdlePong ppi %p\n", ppi);
    if ( ppi && ppi->InputIdleEvent )
    {
+      ASSERT(UserIsEnteredExclusive());
       KeClearEvent(ppi->InputIdleEvent);
    }
 }
@@ -1645,8 +1650,6 @@ co_IntPeekMessage( PMSG Msg,
     RunEvents = Window != PWND_BOTTOM &&
                 (bGMSG || ((ProcessMask & QS_SENDMESSAGE) && (ProcessMask & QS_INPUT)));
 
-    IdlePong();
-
     do
     {
         /* Update the last message-queue access time */
@@ -1982,13 +1985,12 @@ co_IntGetPeekMessage( PMSG pMsg,
         {
            if (!(RemoveMsg & PM_NOYIELD))
            {
-              IdlePing();
+              IdlePing(FALSE);
               // Yield this thread!
               UserLeave();
               ZwYieldExecution();
               UserEnterExclusive();
               // Fall through to exit.
-              IdlePong();
            }
            break;
         }

@@ -797,12 +797,16 @@ static const int hex_table[] = {
     -1, 10, 11, 12, 13, 14, 15                                      /* 0x60-0x66 */
 };
 
-static BOOL parse_ipv4_component(const WCHAR **str, BOOL strict, ULONG *value)
+static BOOL parse_ipv4_component(const WCHAR **str, BOOL decimal, ULONG *value)
 {
     int base = 10, d;
     WCHAR c;
-    ULONG cur_value, prev_value = 0;
+    ULONG cur_value;
     BOOL success = FALSE;
+
+    ASSERT(str != NULL);
+    ASSERT(*str != NULL);
+    ASSERT(value != NULL);
 
     if (**str == '.')
     {
@@ -810,18 +814,16 @@ static BOOL parse_ipv4_component(const WCHAR **str, BOOL strict, ULONG *value)
         return FALSE;
     }
 
-    if ((*str)[0] == '0')
+    if (!decimal && (*str)[0] == '0')
     {
         if ((*str)[1] == 'x' || (*str)[1] == 'X')
         {
             *str += 2;
-            if (strict) return FALSE;
             base = 16;
         }
         else if ((*str)[1] >= '0' && (*str)[1] <= '9')
         {
             *str += 1;
-            if (strict) return FALSE;
             base = 8;
         }
     }
@@ -832,10 +834,9 @@ static BOOL parse_ipv4_component(const WCHAR **str, BOOL strict, ULONG *value)
         if (c >= ARRAYSIZE(hex_table)) break;
         d = hex_table[c];
         if (d == -1 || d >= base) break;
+        if (cur_value > (MAXULONG - d) / base) return FALSE;
         cur_value = cur_value * base + d;
         success = TRUE;
-        if (cur_value < prev_value) return FALSE; /* overflow */
-        prev_value = cur_value;
     }
 
     if (success) *value = cur_value;

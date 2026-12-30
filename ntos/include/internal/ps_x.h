@@ -17,6 +17,28 @@
 #define PspClearProcessFlag(Process, Flag) InterlockedAnd((PLONG)&(Process)->Flags, ~(Flag))
 #define PspSetProcessFlag2(Process, Flag) InterlockedOr((PLONG)&(Process)->Flags2, (Flag))
 #define PspClearProcessFlag2(Process, Flag) InterlockedAnd((PLONG)&(Process)->Flags2, ~(Flag))
+#define PspSetProcessFlag3(Process, Flag) InterlockedOr((PLONG)&(Process)->Flags3, (Flag))
+#define PspClearProcessFlag3(Process, Flag) InterlockedAnd((PLONG)&(Process)->Flags3, ~(Flag))
+#define PspSetJobFlag(Job, Flag) InterlockedOr((PLONG)&(Job)->JobFlags, (Flag))
+#define PspClearJobFlag(Job, Flag) InterlockedAnd((PLONG)&(Job)->JobFlags, ~(Flag))
+
+#define PSF2_PICO_CREATED_BIT 0x400
+
+#define PSF_ADDRESS_SPACE_READY_BIT (PSF_ADDRESS_SPACE_INITIALIZED_BIT << 1)
+
+#define PSF3_MINIMAL_BIT 0x1
+#define PSF3_CRASHED_BIT 0x4
+#define PSF3_SUBSYSTEM_PROCESS_BIT 0x40
+#define PSF3_HIGH_GRAPHICS_PRIORITY_BIT 0x200
+#define PSF3_SYSTEM_PROCESS_BIT 0x1000
+
+#define PSP_MITIGATION_HIGH_ENTROPY_ASLR_BIT 0x20
+#define PSP_MITIGATION_NO_STACK_RANDOMIZATION_BIT 0x40
+
+#define PSP_SAME_THREAD_MEMORY_MAKER_BIT 0x4
+
+#define PSP_JOB_CLOSE_DONE_BIT 0x1
+#define PSP_JOB_TERMINATING_BIT 0x80
 
 FORCEINLINE
 ULONG

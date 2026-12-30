@@ -107,6 +107,7 @@ list(APPEND SOURCE
     ForegroundAfterClick.c
     ForegroundLockClick.c
     ForegroundAfterHide.c
+    ForegroundClickActive.c
     FindWindowExBadName.c
     FontSmoothingSettings.c
     ForegroundConsoleMessageBox.c
@@ -314,7 +315,7 @@ add_executable(user32_apitest
     ${PCH_SKIP_SOURCE}
     user32_apitest.rc
     user32_apitest_1bpp.rc)
-target_include_directories(user32_apitest PRIVATE ${REACTOS_SOURCE_DIR}/subsystems/win/win32k)
+target_include_directories(user32_apitest PRIVATE ${LIBERNT_SOURCE_DIR}/subsystems/win/win32k)
 
 target_link_libraries(user32_apitest wine win32ksys ${PSEH_LIB})
 set_module_type(user32_apitest win32cui)
@@ -353,6 +354,12 @@ set_module_type(user32_apitest_defwindow win32gui UNICODE)
 add_importlibs(user32_apitest_defwindow user32 msvcrt kernel32)
 add_rostests_file(TARGET user32_apitest_defwindow)
 add_dependencies(user32_apitest user32_apitest_defwindow)
+
+add_executable(user32_apitest_waitidle user32_apitest_waitidle.c)
+set_module_type(user32_apitest_waitidle win32gui UNICODE)
+add_importlibs(user32_apitest_waitidle user32 msvcrt kernel32)
+add_rostests_file(TARGET user32_apitest_waitidle)
+add_dependencies(user32_apitest user32_apitest_waitidle)
 
 add_rostests_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/verclasstest1.manifest")
 add_rostests_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/verclasstest2.manifest")
