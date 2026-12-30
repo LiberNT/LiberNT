@@ -741,7 +741,11 @@ static HRESULT WINAPI audio_IAudioMediaStream_SetFormat(IAudioMediaStream *iface
     if (!format)
         return E_POINTER;
 
+#ifdef __LIBERNT__
+    if (format->wFormatTag != WAVE_FORMAT_PCM || !format->nBlockAlign)
+#else
     if (format->wFormatTag != WAVE_FORMAT_PCM)
+#endif
         return E_INVALIDARG;
 
     EnterCriticalSection(&stream->cs);
@@ -971,7 +975,12 @@ static HRESULT WINAPI audio_sink_ReceiveConnection(IPin *iface, IPin *peer, cons
             || mt->cbFormat < sizeof(WAVEFORMATEX))
         return VFW_E_TYPE_NOT_ACCEPTED;
 
+#ifdef __LIBERNT__
+    if (((const WAVEFORMATEX *)mt->pbFormat)->wFormatTag != WAVE_FORMAT_PCM
+            || !((const WAVEFORMATEX *)mt->pbFormat)->nBlockAlign)
+#else
     if (((const WAVEFORMATEX *)mt->pbFormat)->wFormatTag != WAVE_FORMAT_PCM)
+#endif
         return E_INVALIDARG;
 
     EnterCriticalSection(&stream->cs);

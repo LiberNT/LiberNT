@@ -94,6 +94,31 @@ struct ddraw_sample
     bool needs_mt;
 };
 
+#ifdef __LIBERNT__
+static HRESULT create_missing_ddraw(struct ddraw_stream *stream)
+{
+    HRESULT hr;
+
+    if (stream->ddraw)
+        return S_OK;
+    if (FAILED(hr = DirectDrawCreate(NULL, &stream->ddraw, NULL)))
+        return hr;
+    return IDirectDraw_SetCooperativeLevel(stream->ddraw, NULL, DDSCL_NORMAL);
+}
+
+static void get_sample_format(const struct ddraw_stream *stream, DDSURFACEDESC *desc)
+{
+    static const DDPIXELFORMAT default_pf = {sizeof(default_pf), DDPF_RGB, 0, {32}, {0xff0000}, {0x00ff00}, {0x0000ff}};
+
+    memset(desc, 0, sizeof(*desc));
+    desc->dwSize = sizeof(*desc);
+    desc->dwFlags = DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+    desc->dwWidth = stream->format.width;
+    desc->dwHeight = stream->format.height;
+    desc->ddpfPixelFormat = (stream->format.flags & DDSD_PIXELFORMAT) ? stream->format.pf : default_pf;
+}
+#endif
+
 static HRESULT ddrawstreamsample_create(struct ddraw_stream *parent, IDirectDrawSurface *surface,
     const RECT *rect, IDirectDrawStreamSample **ddraw_stream_sample);
 
@@ -1551,6 +1576,9 @@ static HRESULT WINAPI ddraw_sink_QueryId(IPin *iface, WCHAR **id)
 static HRESULT WINAPI ddraw_sink_QueryAccept(IPin *iface, const AM_MEDIA_TYPE *mt)
 {
     struct ddraw_stream *stream = impl_from_IPin(iface);
+#ifdef __LIBERNT__
+    const BITMAPINFOHEADER *header;
+#endif
     GUID subtype;
 
     TRACE("iface %p, mt %p.\n", iface, mt);
@@ -1559,6 +1587,13 @@ static HRESULT WINAPI ddraw_sink_QueryAccept(IPin *iface, const AM_MEDIA_TYPE *m
             || !IsEqualGUID(&mt->formattype, &FORMAT_VideoInfo)
             || ((VIDEOINFOHEADER *)mt->pbFormat)->bmiHeader.biHeight < 0)
         return VFW_E_TYPE_NOT_ACCEPTED;
+
+#ifdef __LIBERNT__
+    header = &((const VIDEOINFOHEADER *)mt->pbFormat)->bmiHeader;
+    if ((stream->format.flags & DDSD_HEIGHT)
+            && (header->biWidth != stream->format.width || header->biHeight != stream->format.height))
+        return VFW_E_TYPE_NOT_ACCEPTED;
+#endif
 
     if (stream->format.flags & DDSD_PIXELFORMAT)
     {
@@ -2760,6 +2795,16 @@ static HRESULT ddrawstreamsample_create(struct ddraw_stream *parent, IDirectDraw
         if (FAILED(hr = IDirectDrawMediaStream_SetFormat(&parent->IDirectDrawMediaStream_iface, &desc, NULL)))
             return hr;
     }
+#ifdef __LIBERNT__
+    else
+    {
+        if (FAILED(hr = create_missing_ddraw(parent)))
+            return hr;
+        get_sample_format(parent, &desc);
+        if (FAILED(hr = IDirectDrawMediaStream_SetFormat(&parent->IDirectDrawMediaStream_iface, &desc, NULL)))
+            return hr;
+    }
+#endif
 
     if (!(object = calloc(1, sizeof(*object))))
         return E_OUTOFMEMORY;

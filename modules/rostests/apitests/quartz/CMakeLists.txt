@@ -4,10 +4,12 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 list(APPEND SOURCE
+    AudioStreamFormats.c
     AudioStreamTimes.c
     DecoderFrameSize.c
     FilterGraphPosition.c
     StreamMediaType.c
+    StreamSampleFormat.c
     testlist.c)
 
 add_executable(quartz_apitest ${SOURCE})

@@ -8,6 +8,9 @@
 #pragma once
 
 static LONG AskedBufferSize;
+static GUID QueriedSubtype;
+static SIZE QueriedSize;
+static HRESULT QueryAnswer = S_OK;
 static IPin TestOutputPin, TestInputPin;
 static HRESULT WINAPI MemInput_QueryInterface(IMemInputPin *iface, REFIID iid, void **out);
 static ULONG WINAPI MemInput_AddRef(IMemInputPin *iface) { return 2; }
@@ -251,7 +254,19 @@ Pin_QueryPinInfo(IPin *iface, PIN_INFO *info)
 }
 
 static HRESULT WINAPI Pin_QueryId(IPin *iface, WCHAR **id) { return E_NOTIMPL; }
-static HRESULT WINAPI Pin_QueryAccept(IPin *iface, const AM_MEDIA_TYPE *mt) { return S_OK; }
+
+static HRESULT WINAPI
+Pin_QueryAccept(IPin *iface, const AM_MEDIA_TYPE *mt)
+{
+    QueriedSubtype = mt->subtype;
+    if (IsEqualGUID(&mt->formattype, &FORMAT_VideoInfo))
+    {
+        QueriedSize.cx = ((VIDEOINFOHEADER *)mt->pbFormat)->bmiHeader.biWidth;
+        QueriedSize.cy = abs(((VIDEOINFOHEADER *)mt->pbFormat)->bmiHeader.biHeight);
+    }
+    return QueryAnswer;
+}
+
 static HRESULT WINAPI Pin_EnumMediaTypes(IPin *iface, IEnumMediaTypes **out) { *out = NULL; return E_NOTIMPL; }
 static HRESULT WINAPI Pin_QueryInternalConnections(IPin *iface, IPin **pins, ULONG *count) { return E_NOTIMPL; }
 static HRESULT WINAPI Pin_EndOfStream(IPin *iface) { return S_OK; }

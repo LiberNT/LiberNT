@@ -131,6 +131,8 @@ CheckAccepted(struct ddraw_stream *Stream, const char *Name, const GUID *Subtype
     Type.majortype = MEDIATYPE_Video;
     Type.subtype = *Subtype;
     Type.formattype = FORMAT_VideoInfo;
+    Video.bmiHeader.biWidth = Stream->format.width;
+    Video.bmiHeader.biHeight = Stream->format.height;
     Type.pbFormat = (BYTE *)&Video;
     Type.cbFormat = sizeof(Video);
     Result = ddraw_sink_QueryAccept(&Stream->IPin_iface, &Type);

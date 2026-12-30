@@ -8,16 +8,20 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_AudioStreamFormats(void);
 extern void func_AudioStreamTimes(void);
 extern void func_DecoderFrameSize(void);
 extern void func_FilterGraphPosition(void);
 extern void func_StreamMediaType(void);
+extern void func_StreamSampleFormat(void);
 
 const struct test winetest_testlist[] =
 {
+    { "AudioStreamFormats", func_AudioStreamFormats },
     { "AudioStreamTimes", func_AudioStreamTimes },
     { "DecoderFrameSize", func_DecoderFrameSize },
     { "FilterGraphPosition", func_FilterGraphPosition },
     { "StreamMediaType", func_StreamMediaType },
+    { "StreamSampleFormat", func_StreamSampleFormat },
     { 0, 0 }
 };
