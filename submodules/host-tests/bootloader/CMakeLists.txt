@@ -45,6 +45,17 @@ if(NOT CMAKE_HOST_WIN32)
     add_test(NAME bootloader.ntfs_writer COMMAND bootloader_ntfs_writer)
     set_tests_properties(bootloader.ntfs_writer PROPERTIES TIMEOUT 300 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
 
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/install_verify.h SOURCE ${BOOTLOADER_TEST_ROOT}/bootloader/winload/install.c
+        FUNCTIONS OslHashImage OslVerifyImage)
+    add_executable(bootloader_install_verify t_install_verify.c
+        ${CMAKE_CURRENT_BINARY_DIR}/install_verify.h ${BOOTLOADER_TEST_ROOT}/bootloader/lib/sha256.c)
+    target_compile_features(bootloader_install_verify PRIVATE c_std_11)
+    target_compile_options(bootloader_install_verify PRIVATE -g -O1 -fshort-wchar -fsanitize=address,undefined)
+    target_link_options(bootloader_install_verify PRIVATE -fsanitize=address,undefined)
+    target_include_directories(bootloader_install_verify PRIVATE ${CMAKE_CURRENT_BINARY_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/ntfsenv ${BOOTLOADER_TEST_ROOT}/bootloader/include)
+    add_test(NAME bootloader.install_verify COMMAND bootloader_install_verify)
+
     add_executable(bootloader_bios_disk_chs t_bios_disk_chs.c)
     target_compile_features(bootloader_bios_disk_chs PRIVATE c_std_11)
     target_compile_options(bootloader_bios_disk_chs PRIVATE

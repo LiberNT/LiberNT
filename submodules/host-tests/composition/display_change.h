@@ -35,6 +35,7 @@ static LFONT Font;
 static PROCESSINFO Process;
 static THREADINFO Thread;
 static WND Desktop, Window;
+static BOOL Entered = TRUE;
 static BOOL RefuseBuffers, RefuseCopies, HeldDc, HeldDirect;
 static PSURFACE HeldSurface;
 static ULONG BuffersMade, DrawAfterUnlock, DrawBeforeReset;
@@ -48,8 +49,8 @@ POBJECT_TYPE MmSectionObjectType;
 PEPROCESS NTAPI PsGetCurrentProcess(VOID) { return (PEPROCESS)&Process; }
 PVOID NTAPI PsGetCurrentProcessWin32Process(VOID) { return &Process; }
 PVOID NTAPI PsGetCurrentThreadWin32Thread(VOID) { return &Thread; }
-BOOL FASTCALL UserIsEntered(VOID) { return TRUE; }
-BOOL FASTCALL UserIsEnteredExclusive(VOID) { return TRUE; }
+BOOL FASTCALL UserIsEntered(VOID) { return Entered; }
+BOOL FASTCALL UserIsEnteredExclusive(VOID) { return Entered; }
 PWND FASTCALL co_GetDesktopWindow(PWND pWnd) { return &Desktop; }
 BOOL FASTCALL UserDpiIsVirtualWindow(PWND Wnd) { return FALSE; }
 PGDIOBJ NTAPI GDIOBJ_LockObject(HGDIOBJ hobj, UCHAR objt) { return hobj; }

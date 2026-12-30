@@ -67,6 +67,7 @@ host_c_test(NAME ps.process_fault_flags SOURCE t_process_fault_flags.c COMPONENT
 host_c_test(NAME kd.terminal_size_answer SOURCE t_kd_terminal_size_answer.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.fstub_partition_style SOURCE t_fstub_partition_style.c COMPONENT ntoskrnl)
 host_c_test(NAME ps.tls_cell SOURCE t_ps_tls_cell.c COMPONENT ntoskrnl)
+host_c_test(NAME ps.suspend_ended_thread SOURCE t_suspend_ended_thread.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.amd64_hal_ipi_abi SOURCE t_amd64_hal_ipi_abi.c COMPONENT lib_hal_smp ARCH amd64)
 host_c_test(NAME ke.kd_bus_data SOURCE t_kd_bus_data.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.kd_usb_keyboard_drop SOURCE t_kd_usb_keyboard_drop.c COMPONENT ntoskrnl)
@@ -327,3 +328,22 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 host_c_test(NAME ex.user_locale SOURCE t_ex_user_locale.c COMPONENT ntoskrnl)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/exit_force_resume.h
+    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/thrdctrl.c FUNCTIONS KeForceResumeThread)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/exit_committed.h
+    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/include/internal/ps_x.h FUNCTIONS PspThreadTerminationCommitted?)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/exit_suspend.h
+    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ps/psstate.c FUNCTIONS PsSuspendThread)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/exit_terminate.h
+    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ps/psexit.c FUNCTIONS PspTerminateThreadByPointer)
+add_executable(ps_suspend_failed_termination t_suspend_failed_termination.c
+    ${CMAKE_CURRENT_BINARY_DIR}/exit_force_resume.h
+    ${CMAKE_CURRENT_BINARY_DIR}/exit_committed.h
+    ${CMAKE_CURRENT_BINARY_DIR}/exit_suspend.h
+    ${CMAKE_CURRENT_BINARY_DIR}/exit_terminate.h)
+target_include_directories(ps_suspend_failed_termination PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_features(ps_suspend_failed_termination PRIVATE c_std_11)
+find_package(Threads REQUIRED)
+target_link_libraries(ps_suspend_failed_termination PRIVATE Threads::Threads)
+add_test(NAME ps.suspend_failed_termination COMMAND ps_suspend_failed_termination)
