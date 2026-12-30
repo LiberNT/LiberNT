@@ -13,6 +13,7 @@
 #define OWN     ((HANDLE)(ULONG_PTR)0x18)
 #define EVENT   ((HANDLE)(ULONG_PTR)0x20)
 #define THREAD  ((HANDLE)(ULONG_PTR)0x30)
+#define DRIVE_THREADS 0x100
 #define MANAGER ((SC_HANDLE)(ULONG_PTR)0x40)
 #define SERVICE ((SC_HANDLE)(ULONG_PTR)0x50)
 
@@ -20,7 +21,10 @@ static LPTHREAD_START_ROUTINE Routine, Late;
 static PVOID Argument;
 static BOOL NoEvent, NoThread, NoService, NoUser, InThread, Impersonated, Cancelled, CancelledWait, Stuck, StuckClose, NoToken, NoMemory;
 static DWORD Results[2];
-static ULONG OwnToken, Handles, Restores, ServiceWaits, ThreadWaits, Ended, Cleared, LateCleared, Blocks;
+static ULONG OwnToken, Handles, Restores, ServiceWaits, ThreadWaits, Ended, Cleared, LateCleared, Blocks, DriveCount, Interrupted;
+static PNETWORK_DRIVE Drives[4];
+static BOOL SignOut, NoDriveThread;
+static CHAR Opened[8];
 static SECURITY_ATTRIBUTES UserSecurity;
 static DWORD WINAPI EndPrograms(PVOID Token);
 
@@ -38,7 +42,8 @@ static VOID RunThread(VOID)
 DWORD WINAPI GetLastError(VOID) { return ERROR_NOT_ENOUGH_MEMORY; }
 BOOL WINAPI CloseHandle(HANDLE Handle)
 {
-    HOST_CHECK(Handle == OWN || Handle == EVENT || Handle == THREAD);
+    HOST_CHECK(Handle == OWN || Handle == EVENT || Handle == THREAD ||
+               (ULONG_PTR)Handle - DRIVE_THREADS < DriveCount);
     OwnToken -= Handle == OWN;
     Handles--;
     return TRUE;
@@ -85,6 +90,15 @@ HANDLE WINAPI CreateThread(LPSECURITY_ATTRIBUTES Security, SIZE_T Stack, LPTHREA
                            DWORD Flags, LPDWORD Id)
 {
     HOST_CHECK(Security == (Start == EndPrograms ? &UserSecurity : NULL));
+    if (Start == NetworkDriveConnectThread)
+    {
+        HOST_CHECK(InThread && !Impersonated && DriveCount < _countof(Drives));
+        if (NoDriveThread)
+            return NULL;
+        Drives[DriveCount] = Context;
+        Handles++;
+        return (HANDLE)(ULONG_PTR)(DRIVE_THREADS + DriveCount++);
+    }
     if (NoThread)
         return NULL;
     Routine = Start;
@@ -151,6 +165,71 @@ DWORD WINAPI LntRestoreConnections(VOID)
     return Results[Restores++];
 }
 
+/* C: is a disk, F:, P: and Z: are network drives, and the server of F: does not answer until the wait for it is cancelled */
+UINT WINAPI GetDriveTypeW(LPCWSTR Root)
+{
+    HOST_CHECK(InThread && Impersonated && Restores != 0 && Root[0] >= 'A' && Root[0] <= 'Z');
+    HOST_CHECK(Root[1] == ':' && Root[2] == '\\' && Root[3] == 0);
+    return Root[0] == 'C' ? DRIVE_FIXED : Root[0] == 'F' || Root[0] == 'P' || Root[0] == 'Z' ? DRIVE_REMOTE : DRIVE_NO_ROOT_DIR;
+}
+
+DWORD WINAPI GetFileAttributesW(LPCWSTR Name)
+{
+    size_t Count = strlen(Opened);
+
+    HOST_CHECK(InThread && Impersonated && !Cancelled && Count < sizeof(Opened) - 1);
+    HOST_CHECK(Name[1] == ':' && Name[2] == '\\' && Name[3] == 0);
+    Opened[Count] = (CHAR)Name[0];
+    return Name[0] == 'P' ? INVALID_FILE_ATTRIBUTES : FILE_ATTRIBUTE_DIRECTORY;
+}
+
+static VOID RunDrive(ULONG Index)
+{
+    PNETWORK_DRIVE Drive = Drives[Index];
+
+    HOST_CHECK(Drive != NULL && InThread && !Impersonated);
+    Drives[Index] = NULL;
+    NetworkDriveConnectThread(Drive);
+}
+
+/* the other drives end in turn, and then the user signs out, or the server of F: answers after all */
+DWORD WINAPI WaitForMultipleObjects(DWORD Count, const HANDLE *Objects, BOOL All, DWORD Timeout)
+{
+    DWORD i, Dead = 0;
+
+    HOST_CHECK(InThread && !Impersonated && !All && Timeout == INFINITE && Count > 1 && Objects[0] == EVENT);
+    for (i = 1; i < Count; i++)
+    {
+        ULONG Index = (ULONG)((ULONG_PTR)Objects[i] - DRIVE_THREADS);
+
+        HOST_CHECK(Index < DriveCount && Drives[Index] != NULL);
+        if (Drives[Index]->Root[0] == 'F')
+        {
+            Dead = i;
+            continue;
+        }
+        RunDrive(Index);
+        return WAIT_OBJECT_0 + i;
+    }
+    HOST_CHECK(Dead != 0);
+    if (SignOut)
+    {
+        Cancelled = TRUE;
+        return WAIT_OBJECT_0;
+    }
+    RunDrive((ULONG)((ULONG_PTR)Objects[Dead] - DRIVE_THREADS));
+    return WAIT_OBJECT_0 + Dead;
+}
+
+BOOL WINAPI CancelSynchronousIo(HANDLE Thread)
+{
+    ULONG Index = (ULONG)((ULONG_PTR)Thread - DRIVE_THREADS);
+
+    HOST_CHECK(InThread && Cancelled && Index < DriveCount && Drives[Index] != NULL && Drives[Index]->Root[0] == 'F');
+    Interrupted++;
+    return TRUE;
+}
+
 static DWORD WINAPI EndPrograms(PVOID Token)
 {
     HOST_CHECK(InThread && (Token == USER || Token == NULL) && !Impersonated);
@@ -179,7 +258,9 @@ static VOID Reset(DWORD First, DWORD Second)
     NoEvent = NoThread = NoService = NoUser = Cancelled = CancelledWait = Stuck = StuckClose = NoToken = NoMemory = FALSE;
     Results[0] = First;
     Results[1] = Second;
-    Restores = ServiceWaits = ThreadWaits = Ended = Cleared = LateCleared = 0;
+    Restores = ServiceWaits = ThreadWaits = Ended = Cleared = LateCleared = DriveCount = Interrupted = 0;
+    SignOut = NoDriveThread = FALSE;
+    ZeroMemory(Opened, sizeof(Opened));
 }
 
 static VOID SignIn(PNETWORK_DRIVES Drives)
@@ -191,109 +272,134 @@ static VOID SignIn(PNETWORK_DRIVES Drives)
 
 int main(void)
 {
-    NETWORK_DRIVES Drives;
+    NETWORK_DRIVES Session;
     LPTHREAD_START_ROUTINE Kept;
     PVOID Context;
 
     /* the service runs already */
     Reset(NO_ERROR, NO_ERROR);
-    SignIn(&Drives);
+    SignIn(&Session);
     RunThread();
     HOST_CHECK(Restores == 1 && ServiceWaits == 0);
-    NetworkDrivesStop(&Drives);
-    HOST_CHECK(Drives.Thread == NULL && Drives.Restore == NULL);
-    NetworkDrivesStop(&Drives);
+    HOST_CHECK_MSG(!strcmp(Opened, "PZF"), "connected without a program that uses them: %s", Opened);
+    NetworkDrivesStop(&Session);
+    HOST_CHECK(Session.Thread == NULL && Session.Restore == NULL);
+    NetworkDrivesStop(&Session);
     HOST_CHECK(ThreadWaits == 1);
 
     /* the service starts after the sign-in */
     Reset(ERROR_NO_NETWORK, NO_ERROR);
-    SignIn(&Drives);
+    SignIn(&Session);
     RunThread();
     HOST_CHECK(Restores == 2 && ServiceWaits == 1);
-    NetworkDrivesStop(&Drives);
+    NetworkDrivesStop(&Session);
+
+    HOST_CHECK(!strcmp(Opened, "PZF"));
+
+    /* the user signs out while a server does not answer: the others are connected, and nothing waits for that one */
+    Reset(NO_ERROR, NO_ERROR);
+    SignOut = TRUE;
+    SignIn(&Session);
+    RunThread();
+    HOST_CHECK_MSG(!strcmp(Opened, "PZ"), "connected: %s", Opened);
+    HOST_CHECK(Interrupted == 1 && DriveCount == 3 && Drives[0] != NULL);
+    NetworkDrivesStop(&Session);
+    HOST_CHECK(OwnToken == 1 && Blocks == 2);
+    InThread = TRUE;
+    RunDrive(0);
+    InThread = FALSE;
+    HOST_CHECK_MSG(!strcmp(Opened, "PZ"), "connected after the sign-out: %s", Opened);
+
+    Reset(NO_ERROR, NO_ERROR);
+    NoDriveThread = TRUE;
+    SignIn(&Session);
+    RunThread();
+    HOST_CHECK(Restores == 1 && Opened[0] == 0);
+    NetworkDrivesStop(&Session);
 
     /* a drive that cannot come back is not tried for ever */
     Reset(ERROR_BAD_PROVIDER, ERROR_BAD_PROVIDER);
-    SignIn(&Drives);
+    SignIn(&Session);
     RunThread();
     HOST_CHECK(Restores == 2 && ServiceWaits == 1);
-    NetworkDrivesStop(&Drives);
+    HOST_CHECK_MSG(!strcmp(Opened, "PZF"), "one drive keeps the others from connecting: %s", Opened);
+    NetworkDrivesStop(&Session);
 
     /* the user signs out before the service runs */
     Reset(ERROR_NO_NETWORK, NO_ERROR);
-    SignIn(&Drives);
-    NetworkDrivesStop(&Drives);
+    SignIn(&Session);
+    NetworkDrivesStop(&Session);
     HOST_CHECK(Restores == 1 && ServiceWaits == 1 && CancelledWait);
 
     Reset(ERROR_NO_NETWORK, NO_ERROR);
     NoService = TRUE;
-    SignIn(&Drives);
+    SignIn(&Session);
     RunThread();
     HOST_CHECK(Restores == 1 && ServiceWaits == 0);
-    NetworkDrivesStop(&Drives);
+    NetworkDrivesStop(&Session);
 
     Reset(NO_ERROR, NO_ERROR);
     NoUser = TRUE;
-    SignIn(&Drives);
+    SignIn(&Session);
     RunThread();
     HOST_CHECK(Restores == 0);
-    NetworkDrivesStop(&Drives);
+    NetworkDrivesStop(&Session);
 
     Reset(NO_ERROR, NO_ERROR);
     NoEvent = TRUE;
-    HOST_CHECK(!NetworkDrivesStart(&Drives, USER));
-    NetworkDrivesStop(&Drives);
+    HOST_CHECK(!NetworkDrivesStart(&Session, USER));
+    NetworkDrivesStop(&Session);
     Reset(NO_ERROR, NO_ERROR);
     NoThread = TRUE;
-    HOST_CHECK(!NetworkDrivesStart(&Drives, USER));
-    NetworkDrivesStop(&Drives);
+    HOST_CHECK(!NetworkDrivesStart(&Session, USER));
+    NetworkDrivesStop(&Session);
     HOST_CHECK(Handles == 0 && ThreadWaits == 0);
     Reset(NO_ERROR, NO_ERROR);
     NoToken = TRUE;
-    HOST_CHECK(!NetworkDrivesStart(&Drives, USER));
+    HOST_CHECK(!NetworkDrivesStart(&Session, USER));
     HOST_CHECK(Handles == 0 && Blocks == 0);
     Reset(NO_ERROR, NO_ERROR);
     NoMemory = TRUE;
-    HOST_CHECK(!NetworkDrivesStart(&Drives, USER));
+    HOST_CHECK(!NetworkDrivesStart(&Session, USER));
     HOST_CHECK(Handles == 0);
 
     /* the sign-out, also while the drives come back, and when something of it cannot be done */
     Reset(ERROR_NO_NETWORK, NO_ERROR);
-    SignIn(&Drives);
-    NetworkDrivesClose(&Drives, EndPrograms, &UserSecurity, USER);
-    HOST_CHECK(Restores == 1 && Ended == 1 && Cleared == 1 && Drives.Thread == NULL);
+    SignIn(&Session);
+    NetworkDrivesClose(&Session, EndPrograms, &UserSecurity, USER);
+    HOST_CHECK(Restores == 1 && Ended == 1 && Cleared == 1 && Session.Thread == NULL);
     Reset(NO_ERROR, NO_ERROR);
     NoThread = TRUE;
-    NetworkDrivesClose(&Drives, EndPrograms, &UserSecurity, USER);
+    NetworkDrivesClose(&Session, EndPrograms, &UserSecurity, USER);
     HOST_CHECK(Ended == 0 && Cleared == 1);
     Reset(NO_ERROR, NO_ERROR);
     NoUser = TRUE;
-    NetworkDrivesClose(&Drives, EndPrograms, &UserSecurity, USER);
+    NetworkDrivesClose(&Session, EndPrograms, &UserSecurity, USER);
     HOST_CHECK(Ended == 1 && Cleared == 0);
     Reset(NO_ERROR, NO_ERROR);
-    NetworkDrivesClose(&Drives, EndPrograms, &UserSecurity, NULL);
+    NetworkDrivesClose(&Session, EndPrograms, &UserSecurity, NULL);
     HOST_CHECK(Ended == 1 && Cleared == 0);
     Reset(NO_ERROR, NO_ERROR);
 
     /* a server that does not answer while its drives are closed: the thread does that without the sign-out */
     StuckClose = TRUE;
-    NetworkDrivesClose(&Drives, EndPrograms, &UserSecurity, USER);
+    NetworkDrivesClose(&Session, EndPrograms, &UserSecurity, USER);
     HOST_CHECK(Ended == 1 && Cleared == 0 && ThreadWaits == 2 && OwnToken == 1 && Routine != NULL);
     RunThread();
     HOST_CHECK(Cleared == 1 && !OwnToken);
     Reset(NO_ERROR, NO_ERROR);
     NoToken = TRUE;
-    NetworkDrivesClose(&Drives, EndPrograms, &UserSecurity, USER);
+    NetworkDrivesClose(&Session, EndPrograms, &UserSecurity, USER);
     HOST_CHECK(Ended == 1 && Cleared == 1);
     Reset(NO_ERROR, NO_ERROR);
 
     /* a server that does not answer holds the thread: the programs still end and the sign-out goes on */
     Stuck = TRUE;
-    SignIn(&Drives);
+    SignIn(&Session);
     Kept = Routine;
     Context = Argument;
-    NetworkDrivesClose(&Drives, EndPrograms, &UserSecurity, USER);
-    HOST_CHECK(Ended == 1 && Cleared == 1 && Drives.Thread == NULL);
+    NetworkDrivesClose(&Session, EndPrograms, &UserSecurity, USER);
+    HOST_CHECK(Ended == 1 && Cleared == 1 && Session.Thread == NULL);
     /* the server answers when the user is gone: the thread has a token of its own, and takes back what it connected */
     HOST_CHECK(OwnToken == 1 && Restores == 0);
     Routine = Late = Kept;

@@ -25,6 +25,13 @@ typedef struct _NETWORK_RESTORE
     HANDLE Cancel;
 } NETWORK_RESTORE, *PNETWORK_RESTORE;
 
+/* A drive that connects; its thread frees it and has a reference */
+typedef struct _NETWORK_DRIVE
+{
+    PNETWORK_RESTORE Restore;
+    WCHAR Root[4];
+} NETWORK_DRIVE, *PNETWORK_DRIVE;
+
 static
 VOID
 NetworkRestoreRelease(
@@ -81,22 +88,6 @@ NetworkDrivesRestore(
 }
 
 static
-DWORD
-WINAPI
-NetworkDrivesThread(
-    _In_ PVOID Parameter)
-{
-    PNETWORK_RESTORE Restore = Parameter;
-    DWORD Error;
-
-    Error = NetworkDrivesRestore(Restore);
-    if (Error != NO_ERROR && NetworkDrivesWaitForService(Restore->Cancel))
-        Error = NetworkDrivesRestore(Restore);
-    NetworkRestoreRelease(Restore);
-    return Error;
-}
-
-static
 PNETWORK_RESTORE
 NetworkRestoreCreate(
     _In_ HANDLE Token)
@@ -130,6 +121,113 @@ NetworkRestoreRun(
     if (Thread == NULL)
         NetworkRestoreRelease(Restore);
     return Thread;
+}
+
+static
+DWORD
+WINAPI
+NetworkDriveConnectThread(
+    _In_ PVOID Parameter)
+{
+    PNETWORK_DRIVE Drive = Parameter;
+
+    if (ImpersonateLoggedOnUser(Drive->Restore->Token))
+    {
+        if (WaitForSingleObject(Drive->Restore->Cancel, 0) != WAIT_OBJECT_0)
+            GetFileAttributesW(Drive->Root);
+        RevertToSelf();
+    }
+    NetworkRestoreRelease(Drive->Restore);
+    HeapFree(GetProcessHeap(), 0, Drive);
+    return NO_ERROR;
+}
+
+static
+HANDLE
+NetworkDriveConnect(
+    _In_ PNETWORK_RESTORE Restore,
+    _In_ WCHAR Letter)
+{
+    PNETWORK_DRIVE Drive = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Drive));
+    HANDLE Thread;
+
+    if (Drive == NULL)
+        return NULL;
+    Drive->Restore = Restore;
+    Drive->Root[0] = Letter;
+    Drive->Root[1] = L':';
+    Drive->Root[2] = L'\\';
+    InterlockedIncrement(&Restore->References);
+    Thread = CreateThread(NULL, 0, NetworkDriveConnectThread, Drive, 0, NULL);
+    if (Thread == NULL)
+    {
+        NetworkRestoreRelease(Restore);
+        HeapFree(GetProcessHeap(), 0, Drive);
+    }
+    return Thread;
+}
+
+/* Like Windows, sign-in connects the drives and does not leave that to their first use; no drive waits for the server of another */
+static
+VOID
+NetworkDrivesConnect(
+    _In_ PNETWORK_RESTORE Restore)
+{
+    HANDLE Handles[1 + 26];
+    WCHAR Root[] = L"A:\\";
+    ULONG Drives = 0, Count = 1, Letter;
+    DWORD Wait;
+
+    if (!ImpersonateLoggedOnUser(Restore->Token))
+        return;
+    for (Letter = 0; Letter < 26; Letter++)
+    {
+        Root[0] = (WCHAR)(L'A' + Letter);
+        if (GetDriveTypeW(Root) == DRIVE_REMOTE)
+            Drives |= 1 << Letter;
+    }
+    RevertToSelf();
+
+    Handles[0] = Restore->Cancel;
+    for (Letter = 0; Letter < 26; Letter++)
+    {
+        if (!(Drives & (1 << Letter)))
+            continue;
+        Handles[Count] = NetworkDriveConnect(Restore, (WCHAR)(L'A' + Letter));
+        if (Handles[Count] != NULL)
+            Count++;
+    }
+    while (Count > 1)
+    {
+        assert(Count <= ARRAYSIZE(Handles));
+        Wait = WaitForMultipleObjects(Count, Handles, FALSE, INFINITE);
+        if (Wait <= WAIT_OBJECT_0 || Wait >= WAIT_OBJECT_0 + Count)
+            break;
+        CloseHandle(Handles[Wait - WAIT_OBJECT_0]);
+        Handles[Wait - WAIT_OBJECT_0] = Handles[--Count];
+    }
+    while (Count > 1)
+    {
+        CancelSynchronousIo(Handles[--Count]);
+        CloseHandle(Handles[Count]);
+    }
+}
+
+static
+DWORD
+WINAPI
+NetworkDrivesThread(
+    _In_ PVOID Parameter)
+{
+    PNETWORK_RESTORE Restore = Parameter;
+    DWORD Error;
+
+    Error = NetworkDrivesRestore(Restore);
+    if (Error != NO_ERROR && NetworkDrivesWaitForService(Restore->Cancel))
+        Error = NetworkDrivesRestore(Restore);
+    NetworkDrivesConnect(Restore);
+    NetworkRestoreRelease(Restore);
+    return Error;
 }
 
 BOOL
