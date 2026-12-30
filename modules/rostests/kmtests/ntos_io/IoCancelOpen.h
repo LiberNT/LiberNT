@@ -10,6 +10,9 @@
 #define CANCEL_OPEN_DEVICE L"\\Device\\Kmtest-IoCancelOpen-Holder"
 #define CANCEL_OPEN_UNC L"\\??\\UNC\\kmtcancelopen"
 
+/* only a test that fails waits this long */
+#define CANCEL_OPEN_WAIT_LIMIT 120000
+
 #define IOCTL_CANCEL_OPEN_RESET        1
 #define IOCTL_CANCEL_OPEN_WAIT_HELD    2
 #define IOCTL_CANCEL_OPEN_RELEASE      3
@@ -18,6 +21,7 @@
 #define IOCTL_CANCEL_OPEN_ON_EXIT      6
 #define IOCTL_CANCEL_OPEN_TEAR_DOWN    7
 #define IOCTL_CANCEL_OPEN_REGISTER     8
+#define IOCTL_CANCEL_OPEN_LET_GO       9
 
 typedef struct _CANCEL_OPEN_EXIT
 {

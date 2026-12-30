@@ -22,6 +22,7 @@ static KSPIN_LOCK HeldLock;
 static LIST_ENTRY HeldList;
 static KSEMAPHORE HeldSemaphore;
 static CANCEL_OPEN_STATE State;
+static BOOLEAN LetGo;
 static HANDLE ExitThreadId;
 static BOOLEAN AlertOnExit;
 static PDEVICE_OBJECT ProviderDevice;
@@ -108,27 +109,32 @@ Hold(
     _In_ PIRP Irp,
     _In_ BOOLEAN Cancellable)
 {
-    BOOLEAN Cancelled = FALSE;
+    NTSTATUS Status = STATUS_PENDING;
     KIRQL OldIrql;
 
     IoMarkIrpPending(Irp);
     Irp->Tail.Overlay.DriverContext[0] = (PVOID)(ULONG_PTR)Cancellable;
 
     KeAcquireSpinLock(&HeldLock, &OldIrql);
-    if (Cancellable)
+    if (LetGo)
+    {
+        Status = STATUS_DEVICE_BUSY;
+    }
+    else if (Cancellable)
     {
         IoSetCancelRoutine(Irp, TestCancel);
-        Cancelled = Irp->Cancel && IoSetCancelRoutine(Irp, NULL) != NULL;
+        if (Irp->Cancel && IoSetCancelRoutine(Irp, NULL) != NULL)
+            Status = STATUS_CANCELLED;
     }
-    if (!Cancelled)
+    if (Status == STATUS_PENDING)
     {
         InsertTailList(&HeldList, &Irp->Tail.Overlay.ListEntry);
         State.Held++;
     }
     KeReleaseSpinLock(&HeldLock, OldIrql);
 
-    if (Cancelled)
-        Complete(Irp, STATUS_CANCELLED);
+    if (Status != STATUS_PENDING)
+        Complete(Irp, Status);
     KeReleaseSemaphore(&HeldSemaphore, IO_NO_INCREMENT, 1, FALSE);
     return STATUS_PENDING;
 }
@@ -315,6 +321,31 @@ RegisterProviders(VOID)
     return Status;
 }
 
+/* The thread that should make the open may end without it */
+static
+NTSTATUS
+WaitHeld(
+    _In_ HANDLE ThreadHandle)
+{
+    LARGE_INTEGER Timeout;
+    PVOID Objects[2];
+    PETHREAD Thread;
+    NTSTATUS Status;
+
+    Status = ObReferenceObjectByHandle(ThreadHandle, SYNCHRONIZE, *PsThreadType, UserMode, (PVOID *)&Thread, NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Objects[0] = &HeldSemaphore;
+    Objects[1] = Thread;
+    Timeout.QuadPart = CANCEL_OPEN_WAIT_LIMIT * -10000LL;
+    Status = KeWaitForMultipleObjects(RTL_NUMBER_OF(Objects), Objects, WaitAny, Executive, KernelMode, FALSE, &Timeout, NULL);
+    ObDereferenceObject(Thread);
+    if (Status == STATUS_WAIT_1)
+        return STATUS_THREAD_IS_TERMINATING;
+    return Status == STATUS_TIMEOUT ? STATUS_IO_TIMEOUT : Status;
+}
+
 static
 NTSTATUS
 TestMessageHandler(
@@ -335,11 +366,14 @@ TestMessageHandler(
         case IOCTL_CANCEL_OPEN_RESET:
             ok_eq_ulong(State.Held, 0UL);
             RtlZeroMemory(&State, sizeof(State));
+            LetGo = FALSE;
             KeInitializeSemaphore(&HeldSemaphore, 0, MAXLONG);
             return STATUS_SUCCESS;
 
         case IOCTL_CANCEL_OPEN_WAIT_HELD:
-            return KeWaitForSingleObject(&HeldSemaphore, Executive, KernelMode, FALSE, NULL);
+            if (Buffer == NULL || InLength < sizeof(ULONG))
+                return STATUS_BUFFER_TOO_SMALL;
+            return WaitHeld(ULongToHandle(*(PULONG)Buffer));
 
         case IOCTL_CANCEL_OPEN_RELEASE:
             if (Buffer == NULL || InLength < sizeof(ULONG) || *OutLength < sizeof(ULONG))
@@ -374,6 +408,13 @@ TestMessageHandler(
                 return STATUS_BUFFER_TOO_SMALL;
             AlertOnExit = ((PCANCEL_OPEN_EXIT)Buffer)->Alert != 0;
             ExitThreadId = ULongToHandle(((PCANCEL_OPEN_EXIT)Buffer)->ThreadId);
+            return STATUS_SUCCESS;
+
+        case IOCTL_CANCEL_OPEN_LET_GO:
+            KeAcquireSpinLock(&HeldLock, &OldIrql);
+            LetGo = TRUE;
+            KeReleaseSpinLock(&HeldLock, OldIrql);
+            Release(STATUS_DEVICE_BUSY);
             return STATUS_SUCCESS;
 
         case IOCTL_CANCEL_OPEN_REGISTER:

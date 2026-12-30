@@ -23,6 +23,14 @@ typedef struct _WAITER
     IO_STATUS_BLOCK IoStatus;
 } WAITER, *PWAITER;
 
+typedef struct _IDLE
+{
+    HANDLE Ready;
+    HANDLE Stop;
+} IDLE, *PIDLE;
+
+static BOOLEAN ThreadStuck;
+
 static
 DWORD
 WINAPI
@@ -50,15 +58,73 @@ WINAPI
 IdleThread(
     _In_ PVOID Parameter)
 {
-    WaitForSingleObject(Parameter, INFINITE);
+    PIDLE Idle = Parameter;
+
+    SignalObjectAndWait(Idle->Ready, Idle->Stop, CANCEL_OPEN_WAIT_LIMIT, FALSE);
     return WAITER_EXIT_CODE;
 }
 
 static
-VOID
-WaitHeld(VOID)
+BOOLEAN
+WaitHeld(
+    _In_ HANDLE Thread)
 {
-    ok_eq_int(KmtSendToDriver(IOCTL_CANCEL_OPEN_WAIT_HELD), ERROR_SUCCESS);
+    DWORD Error = KmtSendUlongToDriver(IOCTL_CANCEL_OPEN_WAIT_HELD, HandleToUlong(Thread));
+
+    ok_eq_int(Error, ERROR_SUCCESS);
+    return Error == ERROR_SUCCESS;
+}
+
+static
+BOOLEAN
+WaitEnded(
+    _In_ HANDLE Thread)
+{
+    DWORD Result = WaitForSingleObject(Thread, CANCEL_OPEN_WAIT_LIMIT);
+
+    ok_eq_ulong(Result, (ULONG)WAIT_OBJECT_0);
+    if (Result != WAIT_OBJECT_0)
+        ThreadStuck = TRUE;
+    return Result == WAIT_OBJECT_0;
+}
+
+static
+ULONG
+Release(
+    _In_ NTSTATUS Status)
+{
+    ULONG Value = (ULONG)Status;
+    DWORD Length = sizeof(Value);
+
+    ok_eq_int(KmtSendBufferToDriver(IOCTL_CANCEL_OPEN_RELEASE, &Value, sizeof(Value), &Length), ERROR_SUCCESS);
+    return Value;
+}
+
+/* After a failure: a thread that is ended by force while it starts can keep the test program from exiting */
+static
+VOID
+LetGo(VOID)
+{
+    ok_eq_int(KmtSendToDriver(IOCTL_CANCEL_OPEN_LET_GO), ERROR_SUCCESS);
+}
+
+static
+DWORD
+Finish(
+    _Inout_ PWAITER Waiter)
+{
+    DWORD ExitCode = 0;
+
+    if (!WaitEnded(Waiter->Thread))
+    {
+        CloseHandle(Waiter->Thread);
+        return 0;
+    }
+    GetExitCodeThread(Waiter->Thread, &ExitCode);
+    CloseHandle(Waiter->Thread);
+    if (Waiter->Handle != UNTOUCHED_HANDLE)
+        NtClose(Waiter->Handle);
+    return ExitCode;
 }
 
 /* The waiter shares the test's processor: above it, whatever wakes it has run before the test goes on, below it not */
@@ -70,6 +136,8 @@ Start(
     _In_ BOOLEAN Query,
     _In_ INT Priority)
 {
+    BOOLEAN Resumed;
+
     RtlZeroMemory(Waiter, sizeof(*Waiter));
     Waiter->Name = Name;
     Waiter->Query = Query;
@@ -84,24 +152,15 @@ Start(
         return FALSE;
     ok(SetThreadAffinityMask(Waiter->Thread, 1) != 0, "SetThreadAffinityMask failed: %lu\n", GetLastError());
     ok(SetThreadPriority(Waiter->Thread, Priority), "SetThreadPriority failed: %lu\n", GetLastError());
-    ResumeThread(Waiter->Thread);
-    WaitHeld();
-    return TRUE;
-}
-
-static
-DWORD
-Finish(
-    _Inout_ PWAITER Waiter)
-{
-    DWORD ExitCode = 0;
-
-    WaitForSingleObject(Waiter->Thread, INFINITE);
-    GetExitCodeThread(Waiter->Thread, &ExitCode);
-    CloseHandle(Waiter->Thread);
-    if (Waiter->Handle != UNTOUCHED_HANDLE)
-        NtClose(Waiter->Handle);
-    return ExitCode;
+    Resumed = ResumeThread(Waiter->Thread) == 1;
+    ok(Resumed, "ResumeThread failed: %lu\n", GetLastError());
+    if (Resumed && WaitHeld(Waiter->Thread))
+        return TRUE;
+    LetGo();
+    if (!Resumed)
+        TerminateThread(Waiter->Thread, 0x4321);
+    Finish(Waiter);
+    return FALSE;
 }
 
 static
@@ -113,18 +172,6 @@ Cancel(
     IO_STATUS_BLOCK IoStatus;
 
     return NtCancelSynchronousIoFile(Thread, Which, &IoStatus);
-}
-
-static
-ULONG
-Release(
-    _In_ NTSTATUS Status)
-{
-    ULONG Value = (ULONG)Status;
-    DWORD Length = sizeof(Value);
-
-    ok_eq_int(KmtSendBufferToDriver(IOCTL_CANCEL_OPEN_RELEASE, &Value, sizeof(Value), &Length), ERROR_SUCCESS);
-    return Value;
 }
 
 static
@@ -140,10 +187,13 @@ Query(VOID)
 }
 
 static
-VOID
+BOOLEAN
 Reset(VOID)
 {
+    if (skip(!ThreadStuck, "A thread of an earlier test has not ended\n"))
+        return FALSE;
     ok_eq_int(KmtSendToDriver(IOCTL_CANCEL_OPEN_RESET), ERROR_SUCCESS);
+    return TRUE;
 }
 
 static
@@ -155,9 +205,10 @@ TestCancelled(
     _In_ ULONG Closes)
 {
     CANCEL_OPEN_STATE State;
-    WAITER Waiter;
+    static WAITER Waiter;
 
-    Reset();
+    if (!Reset())
+        return;
     if (!Start(&Waiter, Name, IsQuery, THREAD_PRIORITY_TIME_CRITICAL))
         return;
     ok_eq_hex(Cancel(Waiter.Thread, NULL), STATUS_SUCCESS);
@@ -181,9 +232,10 @@ VOID
 TestStatusBlock(VOID)
 {
     IO_STATUS_BLOCK Other;
-    WAITER Waiter;
+    static WAITER Waiter;
 
-    Reset();
+    if (!Reset())
+        return;
     if (!Start(&Waiter, CANCEL_OPEN_DEVICE L"\\Wait", FALSE, THREAD_PRIORITY_TIME_CRITICAL))
         return;
     ok_eq_hex(Cancel(Waiter.Thread, &Other), STATUS_NOT_FOUND);
@@ -202,9 +254,10 @@ TestSuccessAfterCancel(
     _In_ BOOLEAN Deaf)
 {
     CANCEL_OPEN_STATE State;
-    WAITER Waiter;
+    static WAITER Waiter;
 
-    Reset();
+    if (!Reset())
+        return;
     if (!Start(&Waiter, Name, FALSE, THREAD_PRIORITY_TIME_CRITICAL))
         return;
     ok_eq_hex(Cancel(Waiter.Thread, NULL), STATUS_SUCCESS);
@@ -226,9 +279,10 @@ static
 VOID
 TestRedirectAfterCancel(VOID)
 {
-    WAITER Waiter;
+    static WAITER Waiter;
 
-    Reset();
+    if (!Reset())
+        return;
     if (!Start(&Waiter, CANCEL_OPEN_DEVICE L"\\DeafRedirect", FALSE, THREAD_PRIORITY_TIME_CRITICAL))
         return;
     ok_eq_hex(Cancel(Waiter.Thread, NULL), STATUS_SUCCESS);
@@ -244,9 +298,10 @@ VOID
 TestOneOfTwo(VOID)
 {
     CANCEL_OPEN_STATE State;
-    WAITER First, Second;
+    static WAITER First, Second;
 
-    Reset();
+    if (!Reset())
+        return;
     if (!Start(&First, CANCEL_OPEN_DEVICE L"\\Wait", FALSE, THREAD_PRIORITY_TIME_CRITICAL))
         return;
     if (Start(&Second, CANCEL_OPEN_DEVICE L"\\Wait", FALSE, THREAD_PRIORITY_TIME_CRITICAL))
@@ -270,9 +325,10 @@ VOID
 TestCompletedBeforeCancel(VOID)
 {
     CANCEL_OPEN_STATE State;
-    WAITER Waiter;
+    static WAITER Waiter;
 
-    Reset();
+    if (!Reset())
+        return;
     if (!Start(&Waiter, CANCEL_OPEN_DEVICE L"\\Wait", FALSE, THREAD_PRIORITY_IDLE))
         return;
     ok_eq_ulong(Release(STATUS_SUCCESS), 1UL);
@@ -292,9 +348,10 @@ TestTerminated(
     _In_ BOOLEAN Deaf)
 {
     CANCEL_OPEN_STATE State;
-    WAITER Waiter;
+    static WAITER Waiter;
 
-    Reset();
+    if (!Reset())
+        return;
     if (!Start(&Waiter, Name, FALSE, THREAD_PRIORITY_TIME_CRITICAL))
         return;
     ok(TerminateThread(Waiter.Thread, 0x4321), "TerminateThread failed: %lu\n", GetLastError());
@@ -315,9 +372,10 @@ VOID
 TestAlerted(VOID)
 {
     CANCEL_OPEN_STATE State;
-    WAITER Waiter;
+    static WAITER Waiter;
 
-    Reset();
+    if (!Reset())
+        return;
     if (!Start(&Waiter, CANCEL_OPEN_DEVICE L"\\Wait", FALSE, THREAD_PRIORITY_TIME_CRITICAL))
         return;
     ok_eq_int(KmtSendUlongToDriver(IOCTL_CANCEL_OPEN_ALERT, HandleToUlong(Waiter.Thread)), ERROR_SUCCESS);
@@ -340,15 +398,25 @@ TestOpenOnExit(
     BOOLEAN Cancelled = Terminated || Alerted;
     CANCEL_OPEN_STATE State;
     CANCEL_OPEN_EXIT Exit;
-    HANDLE Thread, Event;
+    static IDLE Idle;
+    BOOLEAN Resumed;
+    HANDLE Thread;
     DWORD ThreadId, Length = 0;
 
-    Reset();
-    Event = CreateEventW(NULL, TRUE, FALSE, NULL);
-    ok(Event != NULL, "CreateEventW failed: %lu\n", GetLastError());
-    if (Event == NULL)
+    if (!Reset())
         return;
-    Thread = CreateThread(NULL, 0, IdleThread, Event, CREATE_SUSPENDED, &ThreadId);
+    Idle.Ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Idle.Stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(Idle.Ready != NULL && Idle.Stop != NULL, "CreateEventW failed: %lu\n", GetLastError());
+    if (Idle.Ready == NULL || Idle.Stop == NULL)
+    {
+        if (Idle.Ready != NULL)
+            CloseHandle(Idle.Ready);
+        if (Idle.Stop != NULL)
+            CloseHandle(Idle.Stop);
+        return;
+    }
+    Thread = CreateThread(NULL, 0, IdleThread, &Idle, CREATE_SUSPENDED, &ThreadId);
     ok(Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
     if (Thread != NULL)
     {
@@ -357,21 +425,33 @@ TestOpenOnExit(
         Exit.ThreadId = ThreadId;
         Exit.Alert = Alerted;
         ok_eq_int(KmtSendBufferToDriver(IOCTL_CANCEL_OPEN_ON_EXIT, &Exit, sizeof(Exit), &Length), ERROR_SUCCESS);
-        ResumeThread(Thread);
-        if (Terminated)
+        Resumed = ResumeThread(Thread) == 1;
+        ok(Resumed, "ResumeThread failed: %lu\n", GetLastError());
+        if (Resumed)
+            ok_eq_ulong(WaitForSingleObject(Idle.Ready, CANCEL_OPEN_WAIT_LIMIT), (ULONG)WAIT_OBJECT_0);
+        if (Terminated || !Resumed)
             ok(TerminateThread(Thread, 0x4321), "TerminateThread failed: %lu\n", GetLastError());
         else
-            SetEvent(Event);
-        WaitHeld();
+            ok(SetEvent(Idle.Stop), "SetEvent failed: %lu\n", GetLastError());
+        if (!WaitHeld(Thread))
+        {
+            SetEvent(Idle.Stop);
+            LetGo();
+        }
         State = Query();
         ok_eq_ulong(State.CancelCalls, Cancelled ? 1UL : 0UL);
         ok_eq_ulong(State.Held, Cancelled ? 0UL : 1UL);
         ok_eq_ulong(Release(STATUS_SUCCESS), Cancelled ? 0UL : 1UL);
-        WaitForSingleObject(Thread, INFINITE);
+        if (!WaitEnded(Thread))
+        {
+            CloseHandle(Thread);
+            return;
+        }
         ok_eq_hex(Query().ExitOpenStatus, Cancelled ? STATUS_CANCELLED : STATUS_SUCCESS);
         CloseHandle(Thread);
     }
-    CloseHandle(Event);
+    CloseHandle(Idle.Ready);
+    CloseHandle(Idle.Stop);
 }
 
 START_TEST(IoCancelOpen)
@@ -420,6 +500,11 @@ START_TEST(IoCancelOpen)
 
     if (Affinity != 0)
         SetThreadAffinityMask(GetCurrentThread(), Affinity);
+    if (skip(!ThreadStuck, "The driver stays, a thread still uses it\n"))
+    {
+        KmtCloseDriver();
+        return;
+    }
     ok_eq_int(KmtSendToDriver(IOCTL_CANCEL_OPEN_TEAR_DOWN), ERROR_SUCCESS);
     KmtCloseDriver();
     KmtUnloadDriver();
