@@ -410,6 +410,21 @@ static const struct
     { BYTES, "010203", BYTES, 2, 0, S_OK, TRUNC, 3, "0102" },
     { BYTES, "010203", BYTES, 5, DBDATACONVERT_DSTISFIXEDLENGTH, S_OK, OK, 5, "0102030000" },
     { BYTES, "010203", BYTES, 2, DBDATACONVERT_SETDATABEHAVIOR, E_ERRORS, BADVALUE, 3, "" },
+    { WSTR, "0g", BYTES, 8, 0, E_ERRORS, BADVALUE, 1, "00" },
+    { WSTR, "0a1g", BYTES, 8, 0, E_ERRORS, BADVALUE, 2, "0a10" },
+    { WSTR, "g0", BYTES, 8, 0, E_ERRORS, BADVALUE, 1, "" },
+    { WSTR, "0a1", BYTES, 8, DBDATACONVERT_SETDATABEHAVIOR, E_ERRORS, BADVALUE, 1, "" },
+    { WSTR, "0a1g", BYTES, 8, DBDATACONVERT_SETDATABEHAVIOR, E_ERRORS, BADVALUE, 2, "" },
+    { WSTR, "0a1b", BYTES, 1, DBDATACONVERT_SETDATABEHAVIOR, E_ERRORS, BADVALUE, 2, "" },
+    { WSTR, "abc", I8, 8, DBDATACONVERT_SETDATABEHAVIOR, E_ERRORS, BADVALUE, 8, "" },
+    { WSTR, "abc", NUM, 19, DBDATACONVERT_SETDATABEHAVIOR, E_ERRORS, BADVALUE, 19, "" },
+    { WSTR, "abc", GUID_, 16, DBDATACONVERT_SETDATABEHAVIOR, CO_E_CLASSSTRING, BADVALUE, 16, "" },
+    { UI4, "4294967295", DATE_, 8, 0, E_ERRORS, OVERFLOWS, 8, "0000e0ffffffef41" },
+    { UI4, "4294967295", DATE_, 8, DBDATACONVERT_SETDATABEHAVIOR, E_ERRORS, OVERFLOWS, 8, "" },
+    { R8, "3000000", DATE_, 8, DBDATACONVERT_SETDATABEHAVIOR, E_ERRORS, OVERFLOWS, 8, "" },
+    { I8, "-1", FTIME, 8, DBDATACONVERT_SETDATABEHAVIOR, E_ERRORS, OVERFLOWS, 8, "" },
+    { R8, "1e20", VNUM, 4, 0, E_ERRORS, BADVALUE, 0xdead, "" },
+    { I4, "123456", VNUM, 4, 0, E_ERRORS, BADVALUE, 0xdead, "" },
 };
 
 static void Test_FailureLengths(void)
@@ -446,6 +461,64 @@ static void Test_FailureLengths(void)
         Status = IDataConvert_DataConvert(Convert, Cases[i].From, Cases[i].To, 0, &Length, Source, Result,
                                           sizeof(Result), DBSTATUS_S_OK, &Column, 0, 0, 0);
         ok(FAILED(Status) && Length == Cases[i].Length, "got 0x%08lx, %lu\n", Status, (ULONG)Length);
+        winetest_pop_context();
+    }
+}
+
+static void Test_FailureData(void)
+{
+    static const struct
+    {
+        DBTYPE From;
+        const char *Source;
+        DBTYPE To;
+        HRESULT Status;
+        DBSTATUS Column;
+        DBLENGTH Length;
+        const char *Data;
+    } Cases[] =
+    {
+        { NUM, "39 0 + ffffffffffffffffffffffffffffffff", I8, E_ERRORS, OVERFLOWS, 8, "" },
+        { NUM, "39 0 + ffffffffffffffffffffffffffffffff", UI8, E_ERRORS, OVERFLOWS, 8, "" },
+        { VNUM, "39 0 + ffffffffffffffffffffffffffffffff", I8, E_ERRORS, OVERFLOWS, 8, "" },
+        { VNUM, "39 0 + ffffffffffffffffffffffffffffffff", UI8, E_ERRORS, OVERFLOWS, 8, "" },
+        { NUM, "38 5 + ffffffffffffffffffffffffff", I8, E_OVERFLOWS, OVERFLOWS, 8, "" },
+        { NUM, "38 5 + ffffffffffffffffffffffffff", UI8, E_OVERFLOWS, OVERFLOWS, 8, "" },
+        { NUM, "39 0 + ffffffffffffffffffffffffffffffff", I4, E_ERRORS, OVERFLOWS, 0xdead, "" },
+        { R8, "8e28", I8, E_OVERFLOWS, OVERFLOWS, 8, "" },
+        { R8, "8e28", NUM, E_OVERFLOWS, OVERFLOWS, 0, "" },
+        { R8, "8e28", VNUM, E_OVERFLOWS, OVERFLOWS, 0, "" },
+        { R8, "8e28", DATE_, E_ERRORS, OVERFLOWS, 8, "81121f2fe727f045" },
+        { WSTR, "abc", I8, E_ERRORS, BADVALUE, 8, "0000000000000000" },
+        { WSTR, "abc", UI8, E_ERRORS, BADVALUE, 8, "0000000000000000" },
+        { WSTR, "abc", NUM, E_ERRORS, BADVALUE, 19, "00000000000000000000000000000000000000" },
+        { WSTR, "abc", GUID_, CO_E_CLASSSTRING, BADVALUE, 16, "00000000000000000000000000000000" },
+        { BSTR_, "abc", GUID_, CO_E_CLASSSTRING, BADVALUE, 16, "00000000000000000000000000000000" },
+        { WSTR, "", GUID_, CO_E_CLASSSTRING, BADVALUE, 16, "" },
+        { WSTR, "abc", DATE_, DISP_E_TYPEMISMATCH, BADVALUE, 8, "" },
+        { WSTR, "abc", DEC, DISP_E_TYPEMISMATCH, BADVALUE, 16, "" },
+    };
+    BYTE Source[256], Result[32], Expected[32];
+    DBLENGTH Length, SourceLength;
+    DBSTATUS Column;
+    HRESULT Status;
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); i++)
+    {
+        winetest_push_context("failure data %u", i);
+        SourceLength = MakeSource(Cases[i].From, Cases[i].Source, Source);
+        memset(Expected, 0xcc, sizeof(Expected));
+        MakeSource(BYTES, Cases[i].Data, Expected);
+        memset(Result, 0xcc, sizeof(Result));
+        Length = 0xdead;
+        Status = IDataConvert_DataConvert(Convert, Cases[i].From, Cases[i].To, SourceLength, &Length, Source, Result,
+                                          sizeof(Result), DBSTATUS_S_OK, &Column, 38, 0, DBDATACONVERT_DEFAULT);
+        ok(Status == Cases[i].Status && Column == Cases[i].Column, "got 0x%08lx, %lu\n", Status, Column);
+        ok(Length == Cases[i].Length, "got %lu\n", (ULONG)Length);
+        ok(!memcmp(Result, Expected, sizeof(Result)), "got %s\n", Format(BYTES, Result, sizeof(Result)));
+        if (Cases[i].From == BSTR_)
+            SysFreeString(*(BSTR *)Source);
         winetest_pop_context();
     }
 }
@@ -512,6 +585,12 @@ static void Test_Buffers(void)
     Status = IDataConvert_DataConvert(Convert, WSTR, I4, 4, NULL, (void *)L"12", Result, 4, DBSTATUS_S_OK, NULL, 0, 0,
                                       0);
     ok(Status == S_OK && *(LONG *)Result == 12, "got 0x%08lx, %ld\n", Status, *(LONG *)Result);
+
+    memset(Result, 0xcc, sizeof(Result));
+    Status = IDataConvert_DataConvert(Convert, WSTR, GUID_, sizeof(WCHAR), &Length, (void *)L"", Result, sizeof(GUID),
+                                      DBSTATUS_S_OK, &Column, 0, 0, 0);
+    ok(Status == CO_E_CLASSSTRING && Column == BADVALUE, "got 0x%08lx, %lu\n", Status, Column);
+    ok(Result[0] == 0xcc, "got %x\n", Result[0]);
 }
 
 static void Test_Arrays(void)
@@ -951,6 +1030,7 @@ START_TEST(Convert)
         else
             skip("The user locale has other number separators\n");
         Test_FailureLengths();
+        Test_FailureData();
         Test_Buffers();
         Test_Arrays();
         Test_Objects();

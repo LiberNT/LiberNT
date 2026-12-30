@@ -312,6 +312,26 @@ static HRESULT without_length(struct request *req, HRESULT hr)
     return hr;
 }
 
+static HRESULT zero_length(struct request *req, HRESULT hr)
+{
+    if (FAILED(hr)) set_length(req, 0);
+    return hr;
+}
+
+static HRESULT clear_on_failure(struct request *req, HRESULT hr)
+{
+    if (FAILED(hr) && req->dst && !(req->flags & DBDATACONVERT_SETDATABEHAVIOR))
+        memset(req->dst, 0, type_info[req->type].size);
+    return hr;
+}
+
+static HRESULT date_overflow(struct request *req)
+{
+    HRESULT hr = overflow(req);
+
+    return (1u << req->type) & (VARIANTS | M(DATE)) ? without_length(req, hr) : hr;
+}
+
 static BOOL is_unsigned(enum type_index type)
 {
     return type == T_UI1 || type == T_UI2 || type == T_UI4 || type == T_UI8;
@@ -321,6 +341,11 @@ static HRESULT write_fixed(struct request *req, const void *data)
 {
     if (req->dst) memcpy(req->dst, data, type_info[req->type].size);
     return finish(req, S_OK, DBSTATUS_S_OK);
+}
+
+static void write_out_of_range(struct request *req, const void *data)
+{
+    if (!(req->flags & DBDATACONVERT_SETDATABEHAVIOR)) write_fixed(req, data);
 }
 
 static BOOL multiply_add(UINT32 *val, UINT count, UINT32 factor, UINT32 add)
@@ -537,13 +562,9 @@ static HRESULT write_integer(struct request *req, ULONGLONG value, BOOL negative
     return write_fixed(req, &value);
 }
 
-static HRESULT number_to_int64(struct request *req, struct number num)
+static HRESULT number_to_int64(struct request *req, struct number num, HRESULT overflow_hr)
 {
-    HRESULT overflow_hr;
     UINT32 rest = 0;
-    DECIMAL dec;
-
-    overflow_hr = number_to_decimal(num, &dec) ? DB_E_ERRORSOCCURRED : DB_E_DATAOVERFLOW;
 
     if (num.scale < 0 && !set_scale(&num, 0)) return finish(req, overflow_hr, DBSTATUS_E_DATAOVERFLOW);
     if (num.scale > 0)
@@ -803,6 +824,7 @@ static INT hex_digit(WCHAR c)
 
 static HRESULT text_to_bytes(struct request *req, const WCHAR *str, UINT count)
 {
+    BOOL partial;
     UINT used = count / 2, i;
     BYTE *bytes;
     HRESULT hr;
@@ -811,8 +833,14 @@ static HRESULT text_to_bytes(struct request *req, const WCHAR *str, UINT count)
     if (!req->dst) return finish(req, S_OK, DBSTATUS_S_OK);
 
     if (!req->byref && used > req->max_len) used = req->max_len;
-    for (i = 0; i < used * 2; i++)
-        if (hex_digit(str[i]) < 0) return cant_convert(req);
+    partial = !req->byref && !(req->flags & DBDATACONVERT_SETDATABEHAVIOR);
+    for (i = 0; i < used; i++)
+    {
+        INT high = hex_digit(str[2 * i]), low = hex_digit(str[2 * i + 1]);
+
+        if (high >= 0 && partial) ((BYTE *)req->dst)[i] = high << 4 | max(low, 0);
+        if (high < 0 || low < 0) return cant_convert(req);
+    }
     if (count % 2 && (req->flags & DBDATACONVERT_SETDATABEHAVIOR)) return cant_convert(req);
 
     if (!(bytes = calloc(1, count / 2 + 1))) return finish(req, E_OUTOFMEMORY, DBSTATUS_E_CANTCREATE);
@@ -849,7 +877,7 @@ static HRESULT real_to_text(struct request *req, double value, INT precision)
     char buffer[40], *mantissa_end;
     WCHAR str[64];
 
-    if (!isfinite(value)) return overflow(req);
+    if (!isfinite(value)) return req->type == T_BSTR ? without_length(req, overflow(req)) : overflow(req);
 
     snprintf(buffer, sizeof(buffer), "%.*e", precision - 1, value);
     buffer[buffer[0] == '-' ? 2 : 1] = '.';
@@ -968,7 +996,7 @@ static HRESULT write_timestamp(struct request *req, const DBTIMESTAMP *ts)
     {
         DATE date;
 
-        if (!timestamp_to_date(ts, &date)) return overflow(req);
+        if (!timestamp_to_date(ts, &date)) return date_overflow(req);
         return write_fixed(req, &date);
     }
     case T_VARIANT:
@@ -978,7 +1006,7 @@ static HRESULT write_timestamp(struct request *req, const DBTIMESTAMP *ts)
 
         VariantInit(&var);
         V_VT(&var) = VT_DATE;
-        if (!timestamp_to_date(ts, &V_DATE(&var))) return overflow(req);
+        if (!timestamp_to_date(ts, &V_DATE(&var))) return date_overflow(req);
         return write_fixed(req, &var);
     }
     case T_FILETIME:
@@ -1024,7 +1052,8 @@ static HRESULT filetime_to_any(struct request *req, const FILETIME *ft)
     if (req->type == T_I8) return write_fixed(req, &value);
     if (req->type == T_UI8) return value < 0 ? sign_mismatch(req) : write_fixed(req, &value);
 
-    if (!filetime_to_timestamp(ft, &ts)) return overflow(req);
+    if (!filetime_to_timestamp(ft, &ts))
+        return req->type == T_BSTR ? without_length(req, overflow(req)) : date_overflow(req);
     if ((1u << req->type) & STRINGS)
     {
         len = swprintf(str, ARRAY_SIZE(str), L"%05d-%02u-%02u %02u:%02u:%02u", ts.year, ts.month, ts.day, ts.hour,
@@ -1032,7 +1061,7 @@ static HRESULT filetime_to_any(struct request *req, const FILETIME *ft)
         if (ts.fraction) len += swprintf(str + len, ARRAY_SIZE(str) - len, L".%03lu", ts.fraction / 1000000);
         return write_string(req, str, len);
     }
-    if (req->type != T_DBTIME && ts.year > 9999) return overflow(req);
+    if (req->type != T_DBTIME && ts.year > 9999) return date_overflow(req);
     if (req->type != T_DBTIMESTAMP) ts.fraction = 0;
     return write_timestamp(req, &ts);
 }
@@ -1156,11 +1185,13 @@ static HRESULT number_to_any(struct request *req, const struct number *num, BOOL
     switch (req->type)
     {
     case T_NUMERIC:
+        return clear_on_failure(req, write_numeric(req, *num));
     case T_VARNUMERIC:
         return write_number(req, *num);
     case T_I8:
     case T_UI8:
-        return number_to_int64(req, *num);
+        return number_to_int64(req, *num, num->scale && !number_to_decimal(*num, &V_DECIMAL(&var))
+                               ? DB_E_DATAOVERFLOW : DB_E_ERRORSOCCURRED);
     case T_BSTR:
     case T_STR:
     case T_WSTR:
@@ -1186,12 +1217,12 @@ static HRESULT number_to_any(struct request *req, const struct number *num, BOOL
     }
 
     VariantInit(&var);
-    if (!number_to_decimal(*num, &V_DECIMAL(&var))) return overflow(req);
+    if (!number_to_decimal(*num, &V_DECIMAL(&var))) return without_length(req, overflow(req));
     V_VT(&var) = VT_DECIMAL;
     if ((1u << req->type) & VARIANTS) return write_fixed(req, &var);
     if (req->type == T_DECIMAL) return write_decimal(req, &V_DECIMAL(&var), reserved);
-    if (is_unsigned(req->type) && num->negative && !is_zero(num)) return sign_mismatch(req);
-    return write_automation(req, &var);
+    if (is_unsigned(req->type) && num->negative && !is_zero(num)) return without_length(req, sign_mismatch(req));
+    return zero_length(req, write_automation(req, &var));
 }
 
 static HRESULT text_to_any(struct request *req, BSTR str)
@@ -1209,16 +1240,18 @@ static HRESULT text_to_any(struct request *req, BSTR str)
     {
     case T_I8:
     case T_UI8:
-        return text_to_int64(req, str);
+        return clear_on_failure(req, text_to_int64(req, str));
     case T_NUMERIC:
+        return clear_on_failure(req, text_to_number(req, str));
     case T_VARNUMERIC:
         return text_to_number(req, str);
     case T_GUID:
     {
         GUID guid;
 
-        if (!count || FAILED(CLSIDFromString(str, &guid)) || *str != '{')
-            return finish(req, CO_E_CLASSSTRING, DBSTATUS_E_CANTCONVERTVALUE);
+        if (!count || !*str) return finish(req, CO_E_CLASSSTRING, DBSTATUS_E_CANTCONVERTVALUE);
+        if (FAILED(CLSIDFromString(str, &guid)) || *str != '{')
+            return clear_on_failure(req, finish(req, CO_E_CLASSSTRING, DBSTATUS_E_CANTCONVERTVALUE));
         return write_fixed(req, &guid);
     }
     case T_ERROR:
@@ -1247,10 +1280,19 @@ static HRESULT date_number_to_any(struct request *req, VARIANT *var)
     VariantInit(&date);
     V_DATE(&date) = 0;
     hr = VariantChangeTypeEx(&date, var, LOCALE_USER_DEFAULT, 0, VT_DATE);
-    if (FAILED(hr)) return req->type == T_DATE && hr == DISP_E_OVERFLOW ? overflow(req) : automation_error(req, hr);
+    if (FAILED(hr) && req->type != T_DATE) return zero_length(req, automation_error(req, hr));
+    if (FAILED(hr))
+    {
+        if (V_VT(var) == VT_R8) write_out_of_range(req, &V_R8(var));
+        return hr == DISP_E_OVERFLOW ? overflow(req) : automation_error(req, hr);
+    }
     if (req->type == T_DATE)
-        return is_date_in_range(V_DATE(&date)) ? write_fixed(req, &V_DATE(&date)) : overflow(req);
-    if (!date_to_timestamp(V_DATE(&date), &ts)) return data_overflow(req);
+    {
+        if (is_date_in_range(V_DATE(&date))) return write_fixed(req, &V_DATE(&date));
+        write_out_of_range(req, &V_DATE(&date));
+        return overflow(req);
+    }
+    if (!date_to_timestamp(V_DATE(&date), &ts)) return zero_length(req, data_overflow(req));
     return write_timestamp(req, &ts);
 }
 
@@ -1286,7 +1328,12 @@ static HRESULT integer_to_any(struct request *req, enum type_index src_type, con
         return hr;
     }
     if (req->type == T_BYTES) return write_bytes(req, src, size, FALSE);
-    if (req->type == T_FILETIME) return negative || value >> 63 ? overflow(req) : write_fixed(req, src);
+    if (req->type == T_FILETIME)
+    {
+        if (!negative && !(value >> 63)) return write_fixed(req, src);
+        write_out_of_range(req, src);
+        return overflow(req);
+    }
     if (src_type == T_BOOL && (req->type == T_BOOL)) return write_fixed(req, src);
     if (src_type == T_BOOL && (1u << req->type) & STRINGS)
         return value ? write_string(req, L"True", 4) : write_string(req, L"False", 5);
@@ -1364,7 +1411,11 @@ static HRESULT real_to_any(struct request *req, enum type_index src_type, VARIAN
     if ((1u << req->type) & VARIANTS) return write_fixed(req, var);
     if (src_type == T_DECIMAL && V_DECIMAL(var).scale > 28
         && !((1u << req->type) & (BIG_INTS | M(NUMERIC) | M(VARNUMERIC))))
-        return finish(req, E_INVALIDARG, DBSTATUS_E_CANTCONVERTVALUE);
+    {
+        hr = finish(req, E_INVALIDARG, DBSTATUS_E_CANTCONVERTVALUE);
+        if ((1u << req->type) & DB_DATES) return zero_length(req, hr);
+        return req->type == T_BSTR ? without_length(req, hr) : hr;
+    }
     if ((1u << req->type) & STRINGS)
     {
         BSTR str;
@@ -1373,7 +1424,11 @@ static HRESULT real_to_any(struct request *req, enum type_index src_type, VARIAN
         if (src_type == T_CY) hr = VarBstrFromCy(V_CY(var), LOCALE_USER_DEFAULT, 0, &str);
         else if (src_type == T_DATE) hr = VarBstrFromDate(V_DATE(var), LOCALE_USER_DEFAULT, 0, &str);
         else hr = VarBstrFromDec(&V_DECIMAL(var), LOCALE_USER_DEFAULT, 0, &str);
-        if (FAILED(hr)) return finish(req, hr, DBSTATUS_E_CANTCONVERTVALUE);
+        if (FAILED(hr))
+        {
+            hr = finish(req, hr, DBSTATUS_E_CANTCONVERTVALUE);
+            return req->type == T_BSTR ? without_length(req, hr) : hr;
+        }
         hr = write_string(req, str, SysStringLen(str));
         SysFreeString(str);
         return hr;
@@ -1391,8 +1446,12 @@ static HRESULT real_to_any(struct request *req, enum type_index src_type, VARIAN
     }
 
     if (isnan(value))
-        return req->type == src_type || req->type == T_R8 || req->type == T_DATE
-            ? write_fixed(req, req->type == T_R4 ? (void *)&V_R4(var) : &value) : data_overflow(req);
+    {
+        if (req->type == src_type || req->type == T_R8 || req->type == T_DATE)
+            return write_fixed(req, req->type == T_R4 ? (void *)&V_R4(var) : &value);
+        hr = data_overflow(req);
+        return req->type == T_NUMERIC || req->type == T_VARNUMERIC ? zero_length(req, hr) : hr;
+    }
 
     if ((1u << req->type) & (BIG_INTS | M(NUMERIC) | M(VARNUMERIC) | M(DECIMAL)))
     {
@@ -1405,14 +1464,22 @@ static HRESULT real_to_any(struct request *req, enum type_index src_type, VARIAN
             num.scale = 4;
         }
         else if (!number_from_real(value, src_type == T_R4 ? 7 : 15, &num))
-            return value < 0.0 && req->type == T_UI8 ? without_length(req, sign_mismatch(req)) : data_overflow(req);
+        {
+            if (value < 0.0 && req->type == T_UI8) return without_length(req, sign_mismatch(req));
+            hr = data_overflow(req);
+            return req->type == T_NUMERIC || req->type == T_VARNUMERIC ? zero_length(req, hr) : hr;
+        }
 
         if ((1u << req->type) & BIG_INTS)
         {
-            hr = number_to_int64(req, num);
+            hr = number_to_int64(req, num, number_to_decimal(num, &dec) ? DB_E_ERRORSOCCURRED : DB_E_DATAOVERFLOW);
             return value < 0.0 && req->type == T_UI8 && src_type != T_DECIMAL ? without_length(req, hr) : hr;
         }
-        if (req->type != T_DECIMAL) return write_number(req, num);
+        if (req->type != T_DECIMAL)
+        {
+            hr = write_number(req, num);
+            return hr == DB_E_DATAOVERFLOW && (src_type == T_R4 || src_type == T_R8) ? zero_length(req, hr) : hr;
+        }
         number_to_decimal(num, &dec);
         return write_decimal(req, &dec, FALSE);
     }
@@ -1599,7 +1666,11 @@ static HRESULT convert_variant(struct request *req, const VARIANT *src, BOOL blo
         return automation_error(req, DISP_E_TYPEMISMATCH);
     }
     if (req->type == T_GUID && src_type != T_EMPTY && src_type != T_BSTR)
-        return finish(req, src_type == T_ERROR ? DISP_E_TYPEMISMATCH : CO_E_CLASSSTRING, DBSTATUS_E_CANTCONVERTVALUE);
+    {
+        set_length(req, src_type == T_ERROR ? 0 : sizeof(GUID));
+        if (src_type == T_ERROR) return finish(req, DISP_E_TYPEMISMATCH, DBSTATUS_E_CANTCONVERTVALUE);
+        return clear_on_failure(req, finish(req, CO_E_CLASSSTRING, DBSTATUS_E_CANTCONVERTVALUE));
+    }
     if (!((type_info[src_type].version_2_00 >> req->type) & 1)
         || (req->type == T_VARNUMERIC && (src_type == T_I8 || src_type == T_UI8 || src_type == T_EMPTY))
         || (req->type == T_FILETIME && src_type == T_EMPTY))
@@ -1733,7 +1804,7 @@ static HRESULT convert_value(struct request *req, enum type_index src_type, cons
             return write_string(req, buffer, swprintf(buffer, ARRAY_SIZE(buffer), L"%04d-%02u-%02u", date->year,
                                                       date->month, date->day));
         }
-        if (!is_valid_date(&ts)) return overflow(req);
+        if (!is_valid_date(&ts)) return date_overflow(req);
         return write_timestamp(req, &ts);
     }
     case T_DBTIME:
@@ -1755,12 +1826,12 @@ static HRESULT convert_value(struct request *req, enum type_index src_type, cons
         ts.minute = time->minute;
         ts.second = time->second;
         ts.fraction = 0;
-        if (!is_valid_time(&ts)) return overflow(req);
+        if (!is_valid_time(&ts)) return req->type == T_FILETIME ? overflow(req) : without_length(req, overflow(req));
         return write_timestamp(req, &ts);
     }
     case T_DBTIMESTAMP:
         if (!((1u << req->type) & (STRINGS | M(DBTIMESTAMP))) && (!is_valid_date(src) || !is_valid_time(src)))
-            return overflow(req);
+            return date_overflow(req);
         return write_timestamp(req, src);
     case T_FILETIME:
         return filetime_to_any(req, src);
