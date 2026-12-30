@@ -1056,7 +1056,6 @@ DxgkDisplayNotifyWin32kSessions(VOID)
     } while (Found);
 }
 
-/* Only asks: the caller waits for nobody */
 VOID
 DxgkDisplayRequestDesktopFrame(
     _In_ PDXGKRNL_ADAPTER Adapter)

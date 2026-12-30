@@ -1253,7 +1253,6 @@ DxgkpPresentCrossAdapterCompositor(
     }
 
     *Handled = TRUE;
-    /* The frame is not shown here, and the wait below may last until this adapter's screens refresh */
     DxgkpReleaseSharedSurfaceSnapshot(&Entry->SharedSurface);
 
     Status = STATUS_SUCCESS;
