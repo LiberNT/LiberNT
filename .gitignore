@@ -1,4 +1,5 @@
 compile_commands.json
+/CMakeUserPresets.json
 output-*
 /.lntconfig/
 modules/optional
