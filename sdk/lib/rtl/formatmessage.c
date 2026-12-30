@@ -141,7 +141,8 @@ RtlpPrintMessageText(
     return STATUS_SUCCESS;
 }
 
-/* Reads the list up to the argument, because a va_list only goes forward */
+/* Reads the list up to the argument, because a va_list only goes forward. Only a width or
+   precision and the value that follows it can come after the last argument that is kept. */
 static
 ULONG64
 RtlpGetMessageArgument(
@@ -149,15 +150,19 @@ RtlpGetMessageArgument(
     _In_ ULONG Number,
     _In_ BOOLEAN Is64Bit)
 {
-    ASSERT(Number <= RTL_MESSAGE_ARGUMENTS);
+    ULONG64 Value = 0;
+
+    ASSERT(Number <= RTL_MESSAGE_ARGUMENTS || Number == Arguments->Count + 1);
 
     while (Arguments->Count < Number)
     {
-        Arguments->Values[Arguments->Count++] = Is64Bit ? va_arg(*Arguments->List, ULONG64)
-                                                        : va_arg(*Arguments->List, ULONG_PTR);
+        Value = Is64Bit ? va_arg(*Arguments->List, ULONG64) : va_arg(*Arguments->List, ULONG_PTR);
+        if (Arguments->Count < RTL_MESSAGE_ARGUMENTS)
+            Arguments->Values[Arguments->Count] = Value;
+        Arguments->Count++;
     }
 
-    return (Number != 0) ? Arguments->Values[Number - 1] : 0;
+    return (Number != 0 && Number <= RTL_MESSAGE_ARGUMENTS) ? Arguments->Values[Number - 1] : Value;
 }
 
 /* Turns the text between the exclamation marks into a printf format */
@@ -217,6 +222,10 @@ RtlpAddMessageInsert(
     ULONG Count = 0;
     ULONG64 Value;
 
+    ASSERT(Number != 0);
+    if (Number + Stars > RTL_MESSAGE_ARGUMENTS)
+        return STATUS_INVALID_PARAMETER;
+
     if (Arguments->Array != NULL)
     {
         /* The first value takes the room of a 64-bit one even when it is a width */
@@ -254,10 +263,11 @@ RtlpAddMessageInsert(
         return STATUS_INVALID_PARAMETER;
     }
 
+    ASSERT(Count <= RTL_NUMBER_OF(Values));
     return RtlpPrintMessageText(Output, Format, Values[0], Values[1], Values[2], Values[3], Values[4]);
 }
 
-/* Handles %1 to %99 with an optional !format!, and moves Source behind it */
+/* Handles %1 to %200 with an optional !format!, and moves Source behind it */
 static
 NTSTATUS
 RtlpAddMessageNumber(
@@ -276,8 +286,12 @@ RtlpAddMessageNumber(
     ULONG Stars = 0;
 
     Number = *Text++ - L'0';
-    if (*Text >= L'0' && *Text <= L'9')
+    while (*Text >= L'0' && *Text <= L'9')
+    {
+        if (Number > 99)
+            return STATUS_INVALID_PARAMETER;
         Number = Number * 10 + (*Text++ - L'0');
+    }
 
     if (*Text != L'!')
     {

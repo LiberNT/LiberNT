@@ -270,6 +270,74 @@ TestContext(VOID)
 
 static
 VOID
+TestInsertNumbers(VOID)
+{
+    static const struct
+    {
+        PCWSTR Message;
+        PCWSTR Expected;
+        PCWSTR Ignored;
+    } Tests[] =
+    {
+        { L"%99!d!", L"99", L"%99!d!" },
+        { L"%100!d!", L"100", L"%100!d!" },
+        { L"%1!d!%200!d!0", L"12000", L"%1!d!%200!d!0" },
+        { L"%200!d!%1!d!", L"2001", L"%200!d!%1!d!" },
+        { L"%201!d!", NULL, L"%201!d!" },
+        { L"%999!d!", NULL, L"%999!d!" },
+        { L"%1000!d!", NULL, NULL },
+        { L"%1234", NULL, NULL },
+        { L"%200!*d!", NULL, L"%200!*d!" },
+        { L"%199!*.*d!", NULL, L"%199!*.*d!" },
+        { L"%199!d!%1!*d!", L"199200", L"%199!d!%1!*d!" },
+    };
+    static WCHAR Message[1300];
+    static WCHAR Buffer[1300];
+    static WCHAR Expected[1300];
+    ULONG_PTR Values[210];
+    va_list List;
+    NTSTATUS Status;
+    ULONG Length;
+    ULONG Mode;
+    ULONG i;
+
+    for (i = 0; i < RTL_NUMBER_OF(Values); i++)
+        Values[i] = i + 1;
+
+    for (i = 0; i < RTL_NUMBER_OF(Tests); i++)
+    {
+        for (Mode = 0; Mode < 3; Mode++)
+        {
+            PCWSTR Text = (Mode == 2) ? Tests[i].Ignored : Tests[i].Expected;
+
+            RtlFillMemory(Buffer, sizeof(Buffer), 0x55);
+            Length = 0x1234;
+            List = (va_list)Values;
+            Status = RtlFormatMessage(Tests[i].Message, 0, Mode == 2, FALSE, Mode != 1,
+                                      (Mode == 1) ? &List : (va_list *)Values, Buffer, sizeof(Buffer), &Length);
+            ok(Status == (Text ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER), "%lu %lu: Status 0x%lx\n", i, Mode, Status);
+            if (Text && NT_SUCCESS(Status))
+                ok(!wcscmp(Buffer, Text), "%lu %lu: got '%ls'\n", i, Mode, Buffer);
+            else if (!Text)
+                ok(Length == 0x1234, "%lu %lu: Length %lu\n", i, Mode, Length);
+        }
+    }
+
+    /* Every width takes one more value of the list, also after the last insert that has a number */
+    for (i = 0; i < 206; i++)
+    {
+        wcscat(Message, L"%1!*d!");
+        _snwprintf(Expected + wcslen(Expected), 5, L"%lu", i + 2);
+    }
+    List = (va_list)Values;
+    Status = RtlFormatMessage(Message, 0, FALSE, FALSE, FALSE, &List, Buffer, sizeof(Buffer), &Length);
+    ok(Status == STATUS_SUCCESS, "Status 0x%lx\n", Status);
+    ok(!wcscmp(Buffer, Expected), "got '%ls'\n", Buffer);
+    ok(Length == (wcslen(Expected) + 1) * sizeof(WCHAR), "Length %lu\n", Length);
+}
+
+static
+VOID
 TestFindMessage(VOID)
 {
     PVOID Ntdll = GetModuleHandleW(L"ntdll.dll");
@@ -312,6 +380,7 @@ START_TEST(RtlFormatMessage)
     TestTexts();
     TestArguments();
     TestSizes();
+    TestInsertNumbers();
     TestFindMessage();
 
     if (pRtlFormatMessageEx == NULL)
