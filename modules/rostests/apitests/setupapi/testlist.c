@@ -26,9 +26,11 @@ extern void func_DeviceSecurityString(void);
 extern void func_DisabledService(void);
 extern void func_InstallCatalog(void);
 extern void func_DeviceListLowIntegrity(void);
+extern void func_InterfaceInfLines(void);
 extern void func_InterfaceKeySection(void);
 extern void func_InterfaceListLowIntegrity(void);
 extern void func_InterfaceNeedsSection(void);
+extern void func_InterfacesNullDriver(void);
 extern void func_KmdfServiceSection(void);
 extern void func_PackageRootDevice(void);
 extern void func_DriverFeatureScore(void);
@@ -124,9 +126,11 @@ const struct test winetest_testlist[] =
     { "DisabledService", func_DisabledService },
     { "InstallCatalog", func_InstallCatalog },
     { "DeviceListLowIntegrity", func_DeviceListLowIntegrity },
+    { "InterfaceInfLines", func_InterfaceInfLines },
     { "InterfaceKeySection", func_InterfaceKeySection },
     { "InterfaceListLowIntegrity", func_InterfaceListLowIntegrity },
     { "InterfaceNeedsSection", func_InterfaceNeedsSection },
+    { "InterfacesNullDriver", func_InterfacesNullDriver },
     { "KmdfServiceSection", func_KmdfServiceSection },
     { "PackageRootDevice", func_PackageRootDevice },
     { "DriverFeatureScore", func_DriverFeatureScore },
