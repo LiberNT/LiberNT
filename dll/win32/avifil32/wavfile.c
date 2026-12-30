@@ -235,15 +235,22 @@ static HRESULT WINAPI IAVIFile_fnInfo(IAVIFile *iface, AVIFILEINFOW *afi, LONG s
   This->fInfo.dwFlags = 0;
   This->fInfo.dwCaps  = AVIFILECAPS_CANREAD|AVIFILECAPS_CANWRITE;
   if (This->lpFormat != NULL) {
+#ifndef __LIBERNT__
     assert(This->sInfo.dwScale != 0);
 
+#endif
     This->fInfo.dwStreams             = 1;
     This->fInfo.dwScale               = This->sInfo.dwScale;
     This->fInfo.dwRate                = This->sInfo.dwRate;
     This->fInfo.dwLength              = This->sInfo.dwLength;
     This->fInfo.dwSuggestedBufferSize = This->ckData.cksize;
+#ifdef __LIBERNT__
+    This->fInfo.dwMaxBytesPerSec = This->sInfo.dwScale == 0 ? 0 :
+      MulDiv(This->sInfo.dwSampleSize,This->sInfo.dwRate,This->sInfo.dwScale);
+#else
     This->fInfo.dwMaxBytesPerSec =
       MulDiv(This->sInfo.dwSampleSize,This->sInfo.dwRate,This->sInfo.dwScale);
+#endif
   }
 
   memcpy(afi, &This->fInfo, min((DWORD)size, sizeof(This->fInfo)));

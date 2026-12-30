@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Check that a new sound file holds its format and its samples, whatever codecs there are
+ * PURPOSE:     Check that a new sound file holds its format and its samples, whatever codecs and block size there are
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -109,6 +109,40 @@ CheckWrite(
     DeleteFileW(FileName);
 }
 
+static VOID
+CheckNoBlockSize(
+    _In_ PCWSTR FileName)
+{
+    static const WAVEFORMATEX Format = { WAVE_FORMAT_PCM, 1, 8000, 16000, 0, 16 };
+    AVISTREAMINFOW Info = { streamtypeAUDIO };
+    AVIFILEINFOW FileInfo;
+    PAVISTREAM Stream = NULL;
+    PAVIFILE File = NULL;
+    HRESULT Result;
+
+    Info.dwScale = Info.dwSampleSize = 2;
+    Info.dwRate = 16000;
+    Result = AVIFileOpenW(&File, FileName, OF_CREATE | OF_READWRITE, (CLSID *)&WaveHandler);
+    ok(Result == AVIERR_OK, "No block size: AVIFileOpenW returned 0x%lx\n", Result);
+    if (FAILED(Result))
+        return;
+    Result = AVIFileCreateStreamW(File, &Stream, &Info);
+    ok(Result == AVIERR_OK, "No block size: AVIFileCreateStreamW returned 0x%lx\n", Result);
+    if (SUCCEEDED(Result))
+    {
+        Result = AVIStreamSetFormat(Stream, 0, (LPVOID)&Format, sizeof(Format));
+        ok(Result == AVIERR_OK, "No block size: AVIStreamSetFormat returned 0x%lx\n", Result);
+        memset(&FileInfo, 0xCC, sizeof(FileInfo));
+        Result = AVIFileInfoW(File, &FileInfo, sizeof(FileInfo));
+        ok(Result == AVIERR_OK, "No block size: AVIFileInfoW returned 0x%lx\n", Result);
+        ok(FileInfo.dwMaxBytesPerSec == 0, "No block size: %lu bytes per second\n", FileInfo.dwMaxBytesPerSec);
+        ok(FileInfo.dwStreams == 1, "No block size: %lu streams\n", FileInfo.dwStreams);
+        AVIStreamRelease(Stream);
+    }
+    AVIFileRelease(File);
+    DeleteFileW(FileName);
+}
+
 START_TEST(WaveWrite)
 {
     static const WAVEFORMATEX Pcm = { WAVE_FORMAT_PCM, 2, 8000, 32000, 4, 16 };
@@ -127,5 +161,6 @@ START_TEST(WaveWrite)
     CheckWrite("PCM with a short format", FileName, &Pcm, sizeof(PCMWAVEFORMAT));
     CheckWrite("sound with a codec", FileName, &Law, sizeof(Law));
     CheckWrite("sound without a codec", FileName, &Unknown, sizeof(Unknown));
+    CheckNoBlockSize(FileName);
     AVIFileExit();
 }

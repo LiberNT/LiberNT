@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A new sound file holds its format and its samples, whatever codecs there are
+ * PURPOSE:     A new sound file holds its format and its samples, whatever codecs and block size there are
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -141,6 +141,34 @@ static void CheckFile(const char *Name, const WAVEFORMATEX *Format, LONG FormatS
     HOST_CHECK_MSG(i == (UINT)ExpectedSize, "%s: file differs at %u", Name, i);
 }
 
+static void CheckNoBlockSize(void)
+{
+    static const WAVEFORMATEX Format = { WAVE_FORMAT_PCM, 1, 8000, 16000, 0, 16 };
+    AVISTREAMINFOW Info = { .fccType = streamtypeAUDIO, .dwScale = 1, .dwRate = 8000, .dwSampleSize = 1 };
+    IAVIFileImpl *This = calloc(1, sizeof(*This));
+    AVIFILEINFOW FileInfo = { 0 };
+    PAVISTREAM Stream;
+    HRESULT Result;
+
+    This->IUnknown_inner.lpVtbl = &unk_vtbl;
+    This->IAVIFile_iface.lpVtbl = &iwavft;
+    This->IAVIStream_iface.lpVtbl = &iwavst;
+    This->outer_unk = &This->IUnknown_inner;
+    This->ref = 1;
+    This->hmmio = TEST_FILE;
+    This->uMode = OF_READWRITE | OF_CREATE;
+    FileSize = Position = 0;
+    HOST_CHECK(IAVIFile_CreateStream(&This->IAVIFile_iface, &Stream, &Info) == AVIERR_OK);
+    Result = IAVIStream_SetFormat(Stream, 0, (void *)&Format, sizeof(Format));
+    HOST_CHECK_MSG(Result == AVIERR_OK, "no block size: set format returned %#x", (unsigned)Result);
+    Result = sigsetjmp(DivideError, 1) ? E_UNEXPECTED : IAVIFile_Info(&This->IAVIFile_iface, &FileInfo, sizeof(FileInfo));
+    HOST_CHECK_MSG(Result == AVIERR_OK, "no block size: file information returned %#x", (unsigned)Result);
+    HOST_CHECK_MSG(FileInfo.dwMaxBytesPerSec == 0 && FileInfo.dwStreams == 1, "no block size: %u bytes per second, %u streams",
+                   (unsigned)FileInfo.dwMaxBytesPerSec, (unsigned)FileInfo.dwStreams);
+    IAVIStream_Release(Stream);
+    IAVIFile_Release(&This->IAVIFile_iface);
+}
+
 int main(void)
 {
     static const WAVEFORMATEX Pcm = { WAVE_FORMAT_PCM, 2, 8000, 32000, 4, 16 };
@@ -148,9 +176,11 @@ int main(void)
     static const WAVEFORMATEX Unknown = { 0x7777, 1, 8000, 1000, 8, 1 };
 
     signal(SIGFPE, OnDivideError);
+    signal(SIGABRT, OnDivideError);
     CheckFile("PCM", &Pcm, sizeof(Pcm), MMSYSERR_NOERROR);
     CheckFile("PCM with a short format", &Pcm, sizeof(PCMWAVEFORMAT), MMSYSERR_NOERROR);
     CheckFile("sound with a codec", &Law, sizeof(Law), MMSYSERR_NOERROR);
     CheckFile("sound without a codec", &Unknown, sizeof(Unknown), ACMERR_NOTPOSSIBLE);
+    CheckNoBlockSize();
     return HOST_CHECK_DONE();
 }
