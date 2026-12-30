@@ -922,7 +922,11 @@ static HRESULT WINAPI import_EnumMethodsWithName(IMetaDataImport *iface, HCORENU
 
             hr = IMetaDataImport_GetMethodProps(iface, cur_method, NULL, cur_name, cur_name_len, &reqd, NULL, NULL,
                                                 NULL, NULL, NULL);
+#ifdef __LIBERNT__
+            if (hr == CLDB_S_TRUNCATION)
+#else
             if (hr == CLDB_E_TRUNCATION)
+#endif
             {
                 cur_name_len = reqd;
                 if (!(tmp = realloc(cur_name, sizeof(WCHAR) * cur_name_len)))
@@ -1026,7 +1030,11 @@ static HRESULT WINAPI import_EnumFieldsWithName(IMetaDataImport *iface, HCORENUM
 
             hr = IMetaDataImport_GetFieldProps(iface, cur_field, NULL, cur_name, cur_name_len, &reqd, NULL, NULL, NULL,
                                                NULL, NULL, NULL);
+#ifdef __LIBERNT__
+            if (hr == CLDB_S_TRUNCATION)
+#else
             if (hr == CLDB_E_TRUNCATION)
+#endif
             {
                 cur_name_len = reqd;
                 if (!(tmp = realloc(cur_name, sizeof(WCHAR) * cur_name_len)))
