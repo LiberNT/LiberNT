@@ -1346,7 +1346,7 @@ LdrUnloadDll(
         CurrentEntry = LdrEntry;
 
         /* Notify Application Verifier */
-        if (Peb->NtGlobalFlag & FLG_HEAP_ENABLE_TAIL_CHECK)
+        if (Peb->NtGlobalFlag & FLG_APPLICATION_VERIFIER)
         {
             AVrfDllUnloadNotification(LdrEntry);
         }

@@ -774,14 +774,11 @@ NTSTATUS NTAPI ChpeAutoLdrQueryImageFileExecutionOptions(PUNICODE_STRING a0, PCW
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoLdrQueryImageFileExecutionOptions), __typeof__(&LdrQueryImageFileExecutionOptions)), "LdrQueryImageFileExecutionOptions bridge signature mismatch");
 
 /* Native definition: dll/ntdll/ldr/ldrinit.c */
-#ifdef LdrQueryImageFileExecutionOptionsEx
-#undef LdrQueryImageFileExecutionOptionsEx
-#endif
-NTSTATUS NTAPI LdrQueryImageFileExecutionOptionsEx(PVOID a0, PVOID a1, ULONG a2, PVOID a3, ULONG a4, PVOID a5, BOOLEAN a6);
-NTSTATUS NTAPI ChpeAutoLdrQueryImageFileExecutionOptionsEx(PVOID a0, PVOID a1, ULONG a2, PVOID a3, ULONG a4, PVOID a5, BOOLEAN a6)
+NTSTATUS NTAPI ChpeAutoLdrQueryImageFileExecutionOptionsEx(PUNICODE_STRING a0, PCWSTR a1, ULONG a2, PVOID a3, ULONG a4, PULONG a5, BOOLEAN a6)
 {
     return LdrQueryImageFileExecutionOptionsEx(a0, a1, a2, a3, a4, a5, a6);
 }
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoLdrQueryImageFileExecutionOptionsEx), __typeof__(&LdrQueryImageFileExecutionOptionsEx)), "LdrQueryImageFileExecutionOptionsEx bridge signature mismatch");
 
 NTSTATUS NTAPI ChpeAutoLdrQueryImageFileKeyOption(HANDLE a0, PCWSTR a1, ULONG a2, PVOID a3, ULONG a4, PULONG a5)
 {
