@@ -152,9 +152,12 @@ static inline void CcHostResourceRelease(CC_RESOURCE *Resource)
 
 static inline void CcHostResourceReuse(CC_RESOURCE *Resource)
 {
-    if (Resource->Waiters != 0 || pthread_rwlock_trywrlock(Resource->Native) != 0)
+    if (Resource->Native == NULL || __atomic_load_n(&Resource->Waiters, __ATOMIC_ACQUIRE) != 0 ||
+        pthread_rwlock_trywrlock(Resource->Native) != 0)
         abort();
-    if (pthread_rwlock_unlock(Resource->Native) != 0)
+    if (pthread_rwlock_unlock(Resource->Native) != 0 ||
+        pthread_rwlock_destroy(Resource->Native) != 0 ||
+        pthread_rwlock_init(Resource->Native, NULL) != 0)
         abort();
 
     /* A reclaimed view can cover another file offset, so its lock gets a new identity. */
@@ -181,6 +184,8 @@ extern _Thread_local ULONG CcHostProcessor;
 
 #define CC_CACHE_ALIGNED                __attribute__((aligned(64)))
 #define CC_CURRENT_PROCESSOR()          CcHostProcessor
+#define CC_CURRENT_THREAD()             ((PVOID)&CcHostProcessor)
+#define CC_WAIT_BRIEFLY()               sched_yield()
 #define CC_LOCK_INIT(l)                 ((l)->Held = 0)
 #define CC_LOCK_ACQUIRE(l, i)           do { CcHostLockAcquire(l); *(i) = 0; } while (0)
 #define CC_LOCK_RELEASE(l, i)           do { __sync_lock_release(&(l)->Held); (void)(i); } while (0)
@@ -190,9 +195,33 @@ extern _Thread_local ULONG CcHostProcessor;
 #define CC_RESOURCE_ACQUIRE_EXCLUSIVE(r) CcHostResourceAcquireExclusive(r)
 #define CC_RESOURCE_RELEASE(r)          CcHostResourceRelease(r)
 #define CC_RESOURCE_REUSE(r)            CcHostResourceReuse(r)
+#ifdef CC_HOST_ALLOC_TEST
+extern _Thread_local SIZE_T CcHostFailAllocationSize;
+static inline PVOID CcHostAllocate(SIZE_T Bytes)
+{
+    if (CcHostFailAllocationSize != 0 && Bytes == CcHostFailAllocationSize)
+    {
+        CcHostFailAllocationSize = 0;
+        return NULL;
+    }
+    return malloc(Bytes);
+}
+#define CC_ALLOCATE(b)                  CcHostAllocate(b)
+#else
 #define CC_ALLOCATE(b)                  malloc(b)
+#endif
 #define CC_FREE(p)                      free(p)
-#define CC_ATOMIC_ADD32(v, d)           __sync_fetch_and_add((v), (d))
+
+extern BOOLEAN CcHostAtomicAdd32VetoHook(volatile LONG *Value, LONG Delta) __attribute__((weak));
+
+static inline LONG CcHostAtomicAdd32(volatile LONG *Value, LONG Delta)
+{
+    if (CcHostAtomicAdd32VetoHook != NULL && CcHostAtomicAdd32VetoHook(Value, Delta))
+        return 0;
+    return __sync_fetch_and_add(Value, Delta);
+}
+
+#define CC_ATOMIC_ADD32(v, d)           CcHostAtomicAdd32((v), (d))
 #define CC_ATOMIC_CAS32(v, n, c)        __sync_val_compare_and_swap((v), (c), (n))
 #define CC_ATOMIC_ADD64(v, d)           __sync_fetch_and_add((v), (d))
 #define CC_ATOMIC_READ32(v)             __atomic_load_n((v), __ATOMIC_SEQ_CST)

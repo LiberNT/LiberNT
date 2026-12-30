@@ -14,11 +14,26 @@
 #include <ntddk.h>
 #include <libernt/drivers/directx/dxgmms2.h>
 
+NTSYSAPI VOID NTAPI RtlRbInsertNodeEx(_Inout_ PRTL_RB_TREE Tree, _In_opt_ PRTL_BALANCED_NODE Parent,
+                                      _In_ BOOLEAN Right, _Out_ PRTL_BALANCED_NODE Node);
+NTSYSAPI VOID NTAPI RtlRbRemoveNode(_Inout_ PRTL_RB_TREE Tree, _Inout_ PRTL_BALANCED_NODE Node);
+
 /* Records pre-allocated with the adapter.  Beyond this the core allocates on
  * demand: a placement must never fail because the ledger ran out of records
  * while the segments still have space. */
 #define DXGMMS2_VIDMM_MAX_RANGES    2048
 #define DXGMMS2_VIDMM_RANGE_TAG     'RMXD'
+#define DXGMMS2_VIDMM_GAP_CLASSES   64
+#define DXGMMS2_VIDMM_OWNER_BUCKETS 256
+
+typedef struct _DXGMMS2_VIDMM_GAP
+{
+    RTL_BALANCED_NODE TreeNode;
+    ULONGLONG         Start;
+    ULONGLONG         End;
+    ULONG             Class;
+    BOOLEAN           Linked;
+} DXGMMS2_VIDMM_GAP, *PDXGMMS2_VIDMM_GAP;
 
 typedef struct _DXGMMS2_VIDMM_RANGE
 {
@@ -30,6 +45,8 @@ typedef struct _DXGMMS2_VIDMM_RANGE
     LONG       Priority;
     ULONG      Flags;
     BOOLEAN    Overflow;        /* allocated on demand, not from the pool */
+    LIST_ENTRY OwnerEntry;
+    DXGMMS2_VIDMM_GAP Gap;
 } DXGMMS2_VIDMM_RANGE, *PDXGMMS2_VIDMM_RANGE;
 
 typedef struct _DXGMMS2_VIDMM_SEGMENT
@@ -42,6 +59,8 @@ typedef struct _DXGMMS2_VIDMM_SEGMENT
     ULONG      RangeCount;
     ULONG      Flags;
     BOOLEAN    Valid;
+    DXGMMS2_VIDMM_GAP LowestGap;
+    RTL_RB_TREE GapTrees[DXGMMS2_VIDMM_GAP_CLASSES];
 } DXGMMS2_VIDMM_SEGMENT, *PDXGMMS2_VIDMM_SEGMENT;
 
 typedef struct _DXGMMS2_VIDMM_CORE
@@ -54,6 +73,7 @@ typedef struct _DXGMMS2_VIDMM_CORE
     ULONG                 LiveRangeCount;
     ULONG                 OverflowRangeCount;
     BOOLEAN               Started;
+    LIST_ENTRY            OwnerBuckets[DXGMMS2_VIDMM_OWNER_BUCKETS];
 } DXGMMS2_VIDMM_CORE, *PDXGMMS2_VIDMM_CORE;
 
 /* All of these run under one caller-owned lock. */

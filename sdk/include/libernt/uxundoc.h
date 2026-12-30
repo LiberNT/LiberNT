@@ -86,6 +86,7 @@ HRESULT WINAPI CloseThemeFile(HTHEMEFILE hThemeFile);
 
 #define UXTAPPLYFLAG_LOADSYSTEMMETRICS  0x01 // https://stackoverflow.com/a/1036903
 #define UXTAPPLYFLAG_APPLYSYSTEMMETRICS 0x20 // https://stackoverflow.com/a/1036903
+#define UXTAPPLYFLAG_NOBROADCAST        0x80000000u
 
 HRESULT WINAPI ApplyTheme(HTHEMEFILE hThemeFile,
                           UINT Flags,

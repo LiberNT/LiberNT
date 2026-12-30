@@ -200,6 +200,22 @@ DxgkpSharedPowerRegisterInterface(
 }
 
 VOID
+DxgkpSharedPowerArmInterfaceLocked(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    PAGED_CODE();
+    ASSERT(Adapter->AdapterMutex.Header.SignalState <= 0);
+    ASSERT(Adapter->State == DxgkAdapterStateStarted);
+    ASSERT(!Adapter->GraphicsPowerInterfacePending);
+
+    if (Adapter->GraphicsPowerInterfaceName.Buffer == NULL || Adapter->PoFxHandle == NULL)
+        return;
+    ASSERT(!Adapter->GraphicsPowerInterfaceEnabled);
+    Adapter->GraphicsPowerInterfacePending = TRUE;
+}
+
+/* Announced once the first hot-plug pass has read the children, as Windows announces it only after the adapter start. */
+VOID
 DxgkpSharedPowerEnableInterface(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
@@ -208,11 +224,19 @@ DxgkpSharedPowerEnableInterface(
 
     PAGED_CODE();
 
-    if (Adapter->GraphicsPowerInterfaceName.Buffer == NULL || Adapter->PoFxHandle == NULL)
+    (VOID)KeWaitForSingleObject(&Adapter->AdapterMutex, Executive, KernelMode, FALSE, NULL);
+    if (!Adapter->GraphicsPowerInterfacePending || Adapter->State != DxgkAdapterStateStarted)
+    {
+        KeReleaseMutex(&Adapter->AdapterMutex, FALSE);
         return;
+    }
+    Adapter->GraphicsPowerInterfacePending = FALSE;
+    ASSERT(Adapter->GraphicsPowerInterfaceName.Buffer != NULL);
+    ASSERT(Adapter->PoFxHandle != NULL);
     ASSERT(!Adapter->GraphicsPowerInterfaceEnabled);
 
     KeAcquireSpinLock(&Adapter->SharedPowerLock, &OldIrql);
+    ASSERT(!Adapter->SharedPowerOpen);
     ASSERT(IsListEmpty(&Adapter->SharedPowerRegistrations));
     Adapter->SharedPowerOpen = TRUE;
     KeReleaseSpinLock(&Adapter->SharedPowerLock, OldIrql);
@@ -222,6 +246,7 @@ DxgkpSharedPowerEnableInterface(
         Adapter->GraphicsPowerInterfaceEnabled = TRUE;
     else
         DXGKRNL_WARN("PoFx: GRAPHICSPOWER interface enable failed 0x%08lX\n", Status);
+    KeReleaseMutex(&Adapter->AdapterMutex, FALSE);
 }
 
 VOID
@@ -233,6 +258,8 @@ DxgkpSharedPowerShutdown(
 
     PAGED_CODE();
 
+    (VOID)KeWaitForSingleObject(&Adapter->AdapterMutex, Executive, KernelMode, FALSE, NULL);
+    Adapter->GraphicsPowerInterfacePending = FALSE;
     if (Adapter->GraphicsPowerInterfaceEnabled)
     {
         NTSTATUS Status = IoSetDeviceInterfaceState(&Adapter->GraphicsPowerInterfaceName, FALSE);
@@ -246,6 +273,7 @@ DxgkpSharedPowerShutdown(
         RtlFreeUnicodeString(&Adapter->GraphicsPowerInterfaceName);
         RtlInitUnicodeString(&Adapter->GraphicsPowerInterfaceName, NULL);
     }
+    KeReleaseMutex(&Adapter->AdapterMutex, FALSE);
 
     InitializeListHead(&Removed);
     KeAcquireSpinLock(&Adapter->SharedPowerLock, &OldIrql);

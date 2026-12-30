@@ -336,7 +336,7 @@ HRESULT WINAPI D3DCompile2VKD3D(const void *data, SIZE_T data_size, const char *
 {
     struct vkd3d_shader_preprocess_info preprocess_info;
     struct vkd3d_shader_hlsl_source_info hlsl_info;
-    struct vkd3d_shader_compile_option options[7];
+    struct vkd3d_shader_compile_option options[10];
     struct vkd3d_shader_compile_info compile_info;
     struct vkd3d_shader_compile_option *option;
     struct standard_include_ctx ctx = { 0 };
@@ -353,7 +353,9 @@ HRESULT WINAPI D3DCompile2VKD3D(const void *data, SIZE_T data_size, const char *
             debugstr_a(profile), flags, effect_flags, secondary_flags, secondary_data,
             (uintptr_t)secondary_data_size, shader_blob, messages_blob, compiler_version);
 
-    if (flags & ~(D3DCOMPILE_DEBUG | D3DCOMPILE_PACK_MATRIX_ROW_MAJOR | D3DCOMPILE_PACK_MATRIX_COLUMN_MAJOR))
+    if (flags & ~(D3DCOMPILE_DEBUG | D3DCOMPILE_PACK_MATRIX_ROW_MAJOR | D3DCOMPILE_PACK_MATRIX_COLUMN_MAJOR
+            | D3DCOMPILE_ENABLE_UNBOUNDED_DESCRIPTOR_TABLES | D3DCOMPILE_IEEE_STRICTNESS
+            | D3DCOMPILE_AVOID_FLOW_CONTROL))
         FIXME("Ignoring flags %#x.\n", flags);
     if (effect_flags & ~D3DCOMPILE_EFFECT_CHILD_EFFECT)
         FIXME("Ignoring effect flags %#x.\n", effect_flags);
@@ -436,6 +438,27 @@ HRESULT WINAPI D3DCompile2VKD3D(const void *data, SIZE_T data_size, const char *
         option->value = VKD3D_SHADER_COMPILE_OPTION_BACKCOMPAT_MAP_SEMANTIC_NAMES;
     else if (compiler_version >= 37)
         option->value = VKD3D_SHADER_COMPILE_OPTION_CONST_GLOBAL_UNIFORMS;
+
+    if (flags & D3DCOMPILE_ENABLE_UNBOUNDED_DESCRIPTOR_TABLES)
+    {
+        option = &options[compile_info.option_count++];
+        option->name = VKD3D_SHADER_COMPILE_OPTION_UNBOUNDED_DESCRIPTOR_ARRAYS;
+        option->value = 1;
+    }
+
+    if (flags & D3DCOMPILE_IEEE_STRICTNESS)
+    {
+        option = &options[compile_info.option_count++];
+        option->name = VKD3D_SHADER_COMPILE_OPTION_IEEE_STRICTNESS;
+        option->value = true;
+    }
+
+    if (flags & D3DCOMPILE_AVOID_FLOW_CONTROL)
+    {
+        option = &options[compile_info.option_count++];
+        option->name = VKD3D_SHADER_COMPILE_OPTION_AVOID_FLOW_CONTROL;
+        option->value = true;
+    }
 
     if (effect_flags & D3DCOMPILE_EFFECT_CHILD_EFFECT)
     {

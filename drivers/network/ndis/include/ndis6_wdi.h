@@ -413,6 +413,7 @@ struct _NDIS6_WDI_ADAPTER
     BOOLEAN HaveExtStaCapability;
     DOT11_EXTSTA_CAPABILITY ExtStaCapability;
     BOOLEAN BssTransitionSupported;
+    BOOLEAN OlderConnectionSettings;
     WDI_TXRX_CAPABILITIES TxRxCaps;
     UCHAR MaxNumPeers;
     UCHAR MaxNumPorts;

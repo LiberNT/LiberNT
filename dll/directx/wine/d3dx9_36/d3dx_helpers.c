@@ -1948,7 +1948,7 @@ static BOOL convert_dib_to_bmp(const void **data, unsigned int *size)
 
     TRACE("Converting DIB file to BMP\n");
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (*size > UINT_MAX - sizeof(BITMAPFILEHEADER))
         return FALSE;
 #endif

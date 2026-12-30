@@ -133,7 +133,7 @@ NTSTATUS APIENTRY D3DKMTOfferAllocations(CONST D3DKMT_OFFERALLOCATIONS *pData);
 NTSTATUS APIENTRY D3DKMTReclaimAllocations(CONST D3DKMT_RECLAIMALLOCATIONS *pData);
 NTSTATUS APIENTRY D3DKMTSetVidPnSourceOwner1(CONST D3DKMT_SETVIDPNSOURCEOWNER1 *pData);
 NTSTATUS APIENTRY D3DKMTWaitForVerticalBlankEvent2(CONST D3DKMT_WAITFORVERTICALBLANKEVENT2 *pData);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
 NTSTATUS APIENTRY D3DKMTGetDWMVerticalBlankEvent(CONST D3DKMT_GETVERTICALBLANKEVENT *pData);
 NTSTATUS APIENTRY D3DKMTSetSyncRefreshCountWaitTarget(CONST D3DKMT_SETSYNCREFRESHCOUNTWAITTARGET *pData);
 #endif
@@ -536,7 +536,7 @@ DEFINE_DXG_BRIDGE_FORWARDER(DxgBridgeWaitForVerticalBlankEvent2,
                             _In_,
                             CONST D3DKMT_WAITFORVERTICALBLANKEVENT2)
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
 DEFINE_DXG_BRIDGE_FORWARDER(DxgBridgeGetDwmVerticalBlankEvent,
                             D3DKMTGetDWMVerticalBlankEvent,
                             _In_,
@@ -762,7 +762,7 @@ WddmBridgeInitCallbacks(
     Interface->RxgkIntPfnSetDisplayMode = DxgBridgeSetDisplayMode;
     Interface->RxgkIntPfnSetDisplayPrivateDriverFormat = DxgBridgeSetDisplayPrivateDriverFormat;
     Interface->RxgkIntPfnUnlock = DxgBridgeUnlock;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
     Interface->RxgkIntPfnEnumAdapters = DxgBridgeEnumAdapters;
     Interface->RxgkIntPfnOpenAdapterFromLuid = DxgBridgeOpenAdapterFromLuid;
     Interface->RxgkIntPfnOfferAllocations = DxgBridgeOfferAllocations;
@@ -779,14 +779,14 @@ WddmBridgeInitCallbacks(
             DxgBridgeSetSyncRefreshCountWaitTarget;
     }
 #endif
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1105)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1105)
     Interface->RxgkIntPfnCreateSynchronizationObject2 = DxgBridgeCreateSynchronizationObject2;
     Interface->RxgkIntPfnWaitForSynchronizationObject2 = DxgBridgeWaitForSynchronizationObject2;
     Interface->RxgkIntPfnSignalSynchronizationObject2 = DxgBridgeSignalSynchronizationObject2;
 #endif
 
     /* WDDM 2.0 additions */
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     if (ProviderInterface.RxgkIntPfnMakeResident != NULL)
         Interface->RxgkIntPfnMakeResident = DxgBridgeMakeResident;
     if (ProviderInterface.RxgkIntPfnEvict != NULL)
@@ -822,15 +822,15 @@ WddmBridgeInitCallbacks(
         Interface->RxgkIntPfnSubmitCommand = DxgBridgeSubmitCommand;
     }
 #endif
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1105)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1105)
     if (InterfaceVersion >= DXGKRNL_INTERFACE_VERSION_3)
         Interface->RxgkIntPfnCreateAllocation2 = DxgBridgeCreateAllocation2;
 #endif
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     if (InterfaceVersion >= DXGKRNL_INTERFACE_VERSION_4)
         Interface->RxgkIntPfnGetAllocationPriority = DxgBridgeGetAllocationPriority;
 #endif
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1105)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1105)
     if (InterfaceVersion >= DXGKRNL_INTERFACE_VERSION_5)
         Interface->RxgkIntPfnOpenSynchronizationObject = DxgBridgeOpenSynchronizationObject;
 #endif

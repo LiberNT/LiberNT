@@ -13,4 +13,4 @@ add_library(parport MODULE
 set_module_type(parport kernelmodedriver)
 add_pch(parport parport.h SOURCE)
 add_importlibs(parport ntoskrnl hal)
-add_cd_file(TARGET parport DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET parport DESTINATION libernt/system32/drivers FOR all)

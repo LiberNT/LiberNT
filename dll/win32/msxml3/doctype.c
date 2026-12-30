@@ -41,7 +41,7 @@ typedef struct _domdoctype
     IXMLDOMDocumentType IXMLDOMDocumentType_iface;
     LONG refcount;
     struct domnode *node;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct node_tearoff tearoff;
 #endif
 } domdoctype;
@@ -61,7 +61,7 @@ static inline domdoctype *impl_from_IXMLDOMDocumentType( IXMLDOMDocumentType *if
     return CONTAINING_RECORD(iface, domdoctype, IXMLDOMDocumentType_iface);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const IID * const domdoctype_typed_iids[] =
 {
     &IID_IXMLDOMDocumentType,
@@ -74,7 +74,7 @@ static HRESULT WINAPI domdoctype_QueryInterface(IXMLDOMDocumentType *iface, REFI
     domdoctype *doctype = impl_from_IXMLDOMDocumentType(iface);
 
     TRACE("%p, %s, %p.\n", iface, debugstr_guid(riid), obj);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (node_tearoff_query_interface(&doctype->tearoff, (IUnknown *)iface, &doctype->dispex, doctype->node,
             domdoctype_typed_iids, riid, obj))
         return *obj ? S_OK : E_NOINTERFACE;
@@ -117,7 +117,7 @@ static ULONG WINAPI domdoctype_AddRef(IXMLDOMDocumentType *iface)
 
     TRACE("%p, refcount %ld.\n", iface, refcount);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return node_tearoff_refcount(&doctype->tearoff, doctype->node, refcount);
 #else
     return refcount;
@@ -127,7 +127,7 @@ static ULONG WINAPI domdoctype_AddRef(IXMLDOMDocumentType *iface)
 static ULONG WINAPI domdoctype_Release(IXMLDOMDocumentType *iface)
 {
     domdoctype *doctype = impl_from_IXMLDOMDocumentType(iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ULONG reported;
     ULONG refcount = node_tearoff_decrement(&doctype->tearoff, doctype->node, &doctype->refcount, &reported);
 #else
@@ -138,14 +138,14 @@ static ULONG WINAPI domdoctype_Release(IXMLDOMDocumentType *iface)
 
     if (!refcount)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         node_tearoff_cleanup(&doctype->tearoff);
 #endif
         domnode_release(doctype->node);
         free(doctype);
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return reported;
 #else
     return refcount;
@@ -265,13 +265,13 @@ static HRESULT WINAPI domdoctype_get_nextSibling(IXMLDOMDocumentType *iface, IXM
     return node_get_next_sibling(doctype->node, node);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const struct nodemap_funcs domdoctype_attr_map;
 #endif
 
 static HRESULT WINAPI domdoctype_get_attributes(IXMLDOMDocumentType *iface, IXMLDOMNamedNodeMap **map)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     domdoctype *doctype = impl_from_IXMLDOMDocumentType(iface);
 
     TRACE("%p, %p.\n", iface, map);
@@ -303,7 +303,7 @@ static HRESULT WINAPI domdoctype_replaceChild(IXMLDOMDocumentType *iface, IXMLDO
 static HRESULT WINAPI domdoctype_removeChild(IXMLDOMDocumentType *iface, IXMLDOMNode *node,
         IXMLDOMNode **oldNode)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("%p, %p, %p.\n", iface, node, oldNode);
 
     return E_FAIL;
@@ -463,7 +463,7 @@ static HRESULT WINAPI domdoctype_get_prefix(IXMLDOMDocumentType *iface, BSTR *pr
 
 static HRESULT WINAPI domdoctype_get_baseName(IXMLDOMDocumentType *iface, BSTR *name)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     domdoctype *doctype = impl_from_IXMLDOMDocumentType(iface);
 
     TRACE("%p, %p.\n", iface, name);
@@ -677,7 +677,7 @@ static HRESULT domdoctype_entities_next_node(const struct domnode *node, LONG *i
     return E_NOTIMPL;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT domdoctype_attr_get_named_item(const struct domnode *node, BSTR name, IXMLDOMNode **item)
 {
     if (!name || !item)

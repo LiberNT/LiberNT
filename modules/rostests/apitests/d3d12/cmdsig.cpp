@@ -156,6 +156,7 @@ START_TEST(cmdsig)
     static const struct argument unknown[] = { { 13 }, { DRAW } };
     static const struct argument incrementing[] = { { D3D12_INDIRECT_ARGUMENT_TYPE_INCREMENTING_CONSTANT, 0, 2 },
                                                     { DRAW } };
+    D3D12_FEATURE_DATA_D3D12_OPTIONS7 options7 = {};
     ID3D12RootSignature *root;
     ID3D12Device *device;
     HRESULT hr;
@@ -175,7 +176,11 @@ START_TEST(cmdsig)
     Check(device, NULL, indexed, 1, 20, 0, "indexed draw", S_OK);
     Check(device, NULL, indexed, 1, 16, 0, "short indexed draw", E_INVALIDARG);
     Check(device, NULL, dispatch, 1, 12, 0, "dispatch", S_OK);
-    Check(device, NULL, mesh, 1, 12, 0, "mesh dispatch", S_OK);
+    device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, &options7, sizeof(options7));
+    if (options7.MeshShaderTier != D3D12_MESH_SHADER_TIER_NOT_SUPPORTED)
+        Check(device, NULL, mesh, 1, 12, 0, "mesh dispatch", S_OK);
+    else
+        skip("No mesh shaders.\n");
     Check(device, root, draw, 1, 16, 0, "draw with an unused root signature", E_INVALIDARG);
     Check(device, NULL, draw, 1, 16, 1, "node 1", S_OK);
     Check(device, NULL, draw, 1, 16, 2, "node 2", E_INVALIDARG);

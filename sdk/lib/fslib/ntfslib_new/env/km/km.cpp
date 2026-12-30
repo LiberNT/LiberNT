@@ -135,8 +135,17 @@ static ULONG NtfsCacheDirtyCount = 0;
 #define NTFS_CACHE_DIRTY_SLICE 128
 static FAST_MUTEX NtfsCacheMutex;
 static ULONGLONG NtfsCacheWriteVersion[NTFS_CACHE_SETS];
-/* Serialize disk writebacks without holding the cache mutex at APC_LEVEL. */
-static KMUTEX NtfsCacheWritebackMutex;
+/* Serialize the disk writebacks of a volume without holding the cache mutex at APC_LEVEL. Volumes do not wait for
+ * each other: the disk of one can be a file on another, whose writebacks then complete those of the first.
+ * The first writer of a volume in the list writes, the others wait for their own event. */
+typedef struct _NTFS_CACHE_WRITER
+{
+    LIST_ENTRY Entry;
+    PDEVICE_OBJECT Owner;
+    KEVENT Turn;
+} NTFS_CACHE_WRITER, *PNTFS_CACHE_WRITER;
+
+static LIST_ENTRY NtfsCacheWriters;
 static volatile LONG NtfsCacheReady = 0;
 static volatile LONG NtfsCacheInitializing = 0;
 static KTIMER NtfsCacheLazyTimer;
@@ -209,6 +218,61 @@ NtfsCacheVictim(_In_ PDEVICE_OBJECT Owner,
     return &Set[0];
 }
 
+/* The first writer in the list for a volume, or NULL. Caller holds the lock. */
+static
+PNTFS_CACHE_WRITER
+NtfsCacheFirstWriter(_In_ PDEVICE_OBJECT Owner)
+{
+    PLIST_ENTRY Entry;
+
+    for (Entry = NtfsCacheWriters.Flink; Entry != &NtfsCacheWriters; Entry = Entry->Flink)
+    {
+        PNTFS_CACHE_WRITER Writer = CONTAINING_RECORD(Entry, NTFS_CACHE_WRITER, Entry);
+
+        if (Writer->Owner == Owner)
+            return Writer;
+    }
+    return NULL;
+}
+
+static
+VOID
+NtfsCacheBeginWriteback(_In_ PDEVICE_OBJECT Owner,
+                        _Out_ PNTFS_CACHE_WRITER Writer)
+{
+    BOOLEAN Wait;
+
+    ASSERT(KeGetCurrentIrql() < DISPATCH_LEVEL);
+    ASSERT(Owner != NULL);
+
+    KeEnterCriticalRegion();
+    Writer->Owner = Owner;
+    KeInitializeEvent(&Writer->Turn, NotificationEvent, FALSE);
+    ExAcquireFastMutex(&NtfsCacheMutex);
+    Wait = NtfsCacheFirstWriter(Owner) != NULL;
+    InsertTailList(&NtfsCacheWriters, &Writer->Entry);
+    ExReleaseFastMutex(&NtfsCacheMutex);
+    if (Wait)
+        KeWaitForSingleObject(&Writer->Turn, Executive, KernelMode, FALSE, NULL);
+}
+
+/* The next writer cannot leave before it takes the lock, so its event is still there when it is set. */
+static
+VOID
+NtfsCacheEndWriteback(_Inout_ PNTFS_CACHE_WRITER Writer)
+{
+    PNTFS_CACHE_WRITER Next;
+
+    ExAcquireFastMutex(&NtfsCacheMutex);
+    ASSERT(NtfsCacheFirstWriter(Writer->Owner) == Writer);
+    RemoveEntryList(&Writer->Entry);
+    Next = NtfsCacheFirstWriter(Writer->Owner);
+    if (Next)
+        KeSetEvent(&Next->Turn, IO_NO_INCREMENT, FALSE);
+    ExReleaseFastMutex(&NtfsCacheMutex);
+    KeLeaveCriticalRegion();
+}
+
 static
 VOID
 NtfsCacheInitialize(VOID)
@@ -216,7 +280,7 @@ NtfsCacheInitialize(VOID)
     if (InterlockedCompareExchange(&NtfsCacheInitializing, 1, 0) == 0)
     {
         ExInitializeFastMutex(&NtfsCacheMutex);
-        KeInitializeMutex(&NtfsCacheWritebackMutex, 0);
+        InitializeListHead(&NtfsCacheWriters);
         RtlZeroMemory(NtfsCacheSlots, sizeof(NtfsCacheSlots));
         NtfsCacheDiscardAll();
         KeInitializeTimer(&NtfsCacheLazyTimer);
@@ -363,13 +427,14 @@ NtfsCacheWriteBackOne(_In_ PDEVICE_OBJECT Owner,
     NTFS_CACHE_SLOT* Slot;
     PDEVICE_OBJECT Target = NULL;
     ULONGLONG Generation = 0;
+    NTFS_CACHE_WRITER Writer;
 
     Staged = (PUCHAR)ExAllocatePoolUninitialized(NonPagedPoolNx,
                                                 NTFS_CACHE_BLOCK_SIZE, 'CftN');
     if (!Staged)
         return STATUS_INSUFFICIENT_RESOURCES;
 
-    KeWaitForSingleObject(&NtfsCacheWritebackMutex, Executive, KernelMode, FALSE, NULL);
+    NtfsCacheBeginWriteback(Owner, &Writer);
     ExAcquireFastMutex(&NtfsCacheMutex);
     Slot = NtfsCacheProbe(Owner, Block);
     if (Slot && Slot->Dirty && Slot->Data)
@@ -397,7 +462,7 @@ NtfsCacheWriteBackOne(_In_ PDEVICE_OBJECT Owner,
         ExReleaseFastMutex(&NtfsCacheMutex);
         ObDereferenceObject(Target);
     }
-    KeReleaseMutex(&NtfsCacheWritebackMutex, FALSE);
+    NtfsCacheEndWriteback(&Writer);
     ExFreePoolWithTag(Staged, 'CftN');
     return Status;
 }
@@ -414,6 +479,7 @@ NtfsCacheWriteBackRun(_In_ PDEVICE_OBJECT Owner,
     ULONGLONG Generations[NTFS_CACHE_WRITEBACK_RUN];
     NTSTATUS Status = STATUS_SUCCESS;
     NTFS_CACHE_SLOT* Slot;
+    NTFS_CACHE_WRITER Writer;
     ULONG Count;
     ULONG Index;
     PUCHAR Staged;
@@ -432,7 +498,7 @@ NtfsCacheWriteBackRun(_In_ PDEVICE_OBJECT Owner,
         return NtfsCacheWriteBackOne(Owner, Block);
     }
 
-    KeWaitForSingleObject(&NtfsCacheWritebackMutex, Executive, KernelMode, FALSE, NULL);
+    NtfsCacheBeginWriteback(Owner, &Writer);
     ExAcquireFastMutex(&NtfsCacheMutex);
     for (Count = 0; Count < NTFS_CACHE_WRITEBACK_RUN; Count++)
     {
@@ -465,7 +531,7 @@ NtfsCacheWriteBackRun(_In_ PDEVICE_OBJECT Owner,
         ExReleaseFastMutex(&NtfsCacheMutex);
         ObDereferenceObject(Owner);
     }
-    KeReleaseMutex(&NtfsCacheWritebackMutex, FALSE);
+    NtfsCacheEndWriteback(&Writer);
     ExFreePoolWithTag(Staged, 'CftN');
     *Written = Count;
     return Status;
@@ -475,6 +541,7 @@ static
 NTSTATUS
 NtfsCacheFlushSome(_In_ ULONG Budget)
 {
+    static ULONG NextSlot;
     NTSTATUS Status = STATUS_SUCCESS;
     ULONG Index;
     ULONG Written = 0;
@@ -484,14 +551,18 @@ NtfsCacheFlushSome(_In_ ULONG Budget)
 
     for (Index = 0; Index < NTFS_CACHE_SLOTS && Written < Budget; Index++)
     {
+        NTFS_CACHE_SLOT* Slot;
         ULONGLONG Block;
         BOOLEAN Dirty;
         PDEVICE_OBJECT Owner;
 
         ExAcquireFastMutex(&NtfsCacheMutex);
-        Block = NtfsCacheSlots[Index].Tag;
-        Dirty = NtfsCacheSlots[Index].Dirty;
-        Owner = NtfsCacheSlots[Index].Owner;
+        ASSERT(NextSlot < NTFS_CACHE_SLOTS);
+        Slot = &NtfsCacheSlots[NextSlot];
+        NextSlot = (NextSlot + 1) % NTFS_CACHE_SLOTS;
+        Block = Slot->Tag;
+        Dirty = Slot->Dirty;
+        Owner = Slot->Owner;
         if (Owner)
             ObReferenceObject(Owner);
         ExReleaseFastMutex(&NtfsCacheMutex);
@@ -1283,12 +1354,18 @@ NTSTATUS
 NtfsFlushVolumeContext(_In_opt_ void* Context)
 {
     PDEVICE_OBJECT DeviceObject;
+    NTSTATUS Status;
 
+    PAGED_CODE();
     DeviceObject = static_cast<PDEVICE_OBJECT>(Context);
     if (!DeviceObject)
         return STATUS_INVALID_PARAMETER;
 
-    return NtfsCacheFlushAll(DeviceObject);
+    Status = NtfsCacheFlushAll(DeviceObject);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    return NtfsDiskFlushMediaKm(DeviceObject);
 }
 
 NTSTATUS

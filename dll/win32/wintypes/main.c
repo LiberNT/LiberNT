@@ -16,12 +16,18 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
+#if defined(__LIBERNT__) || defined(__REACTOS__)
+#include <float.h>
+#endif
 #include "initguid.h"
 #include "private.h"
+#if defined(__LIBERNT__) || defined(__REACTOS__)
+#include "property_marshaler.h"
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(wintypes);
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static const struct
 {
     const WCHAR *name;
@@ -147,7 +153,7 @@ DEFINE_IINSPECTABLE(api_information_statics, IApiInformationStatics, struct api_
 static HRESULT STDMETHODCALLTYPE api_information_statics_IsTypePresent(
         IApiInformationStatics *iface, HSTRING type_name, BOOLEAN *value)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("iface %p, type_name %s, value %p.\n", iface, debugstr_hstring(type_name), value);
 #else
     FIXME("iface %p, type_name %s, value %p stub!\n", iface, debugstr_hstring(type_name), value);
@@ -156,7 +162,7 @@ static HRESULT STDMETHODCALLTYPE api_information_statics_IsTypePresent(
     if (!type_name)
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *value = metadata_type_present(type_name);
     return S_OK;
 #else
@@ -167,7 +173,7 @@ static HRESULT STDMETHODCALLTYPE api_information_statics_IsTypePresent(
 static HRESULT STDMETHODCALLTYPE api_information_statics_IsMethodPresent(
         IApiInformationStatics *iface, HSTRING type_name, HSTRING method_name, BOOLEAN *value)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("iface %p, type_name %s, method_name %s, value %p.\n", iface,
             debugstr_hstring(type_name), debugstr_hstring(method_name), value);
 #else
@@ -178,7 +184,7 @@ static HRESULT STDMETHODCALLTYPE api_information_statics_IsMethodPresent(
     if (!type_name)
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *value = metadata_method_present(type_name, method_name, FALSE, 0);
     return S_OK;
 #else
@@ -191,7 +197,7 @@ static HRESULT STDMETHODCALLTYPE api_information_statics_IsMethodPresentWithArit
         IApiInformationStatics *iface, HSTRING type_name, HSTRING method_name,
         UINT32 input_parameter_count, BOOLEAN *value)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("iface %p, type_name %s, method_name %s, input_parameter_count %u, value %p.\n",
             iface, debugstr_hstring(type_name), debugstr_hstring(method_name),
             input_parameter_count, value);
@@ -204,7 +210,7 @@ static HRESULT STDMETHODCALLTYPE api_information_statics_IsMethodPresentWithArit
     if (!type_name)
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *value = metadata_method_present(type_name, method_name, TRUE, input_parameter_count);
     return S_OK;
 #else
@@ -215,7 +221,7 @@ static HRESULT STDMETHODCALLTYPE api_information_statics_IsMethodPresentWithArit
 static HRESULT STDMETHODCALLTYPE api_information_statics_IsEventPresent(
         IApiInformationStatics *iface, HSTRING type_name, HSTRING event_name, BOOLEAN *value)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("iface %p, type_name %s, event_name %s, value %p.\n", iface,
             debugstr_hstring(type_name), debugstr_hstring(event_name), value);
 #else
@@ -226,7 +232,7 @@ static HRESULT STDMETHODCALLTYPE api_information_statics_IsEventPresent(
     if (!type_name)
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *value = metadata_event_present(type_name, event_name);
     return S_OK;
 #else
@@ -237,7 +243,7 @@ static HRESULT STDMETHODCALLTYPE api_information_statics_IsEventPresent(
 static HRESULT STDMETHODCALLTYPE api_information_statics_IsPropertyPresent(
         IApiInformationStatics *iface, HSTRING type_name, HSTRING property_name, BOOLEAN *value)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("iface %p, type_name %s, property_name %s, value %p.\n", iface,
             debugstr_hstring(type_name), debugstr_hstring(property_name), value);
 #else
@@ -248,7 +254,7 @@ static HRESULT STDMETHODCALLTYPE api_information_statics_IsPropertyPresent(
     if (!type_name)
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *value = metadata_property_present(type_name, property_name, FALSE, FALSE);
     return S_OK;
 #else
@@ -260,7 +266,7 @@ static HRESULT STDMETHODCALLTYPE api_information_statics_IsReadOnlyPropertyPrese
         IApiInformationStatics *iface, HSTRING type_name, HSTRING property_name,
         BOOLEAN *value)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("iface %p, type_name %s, property_name %s, value %p.\n", iface,
             debugstr_hstring(type_name), debugstr_hstring(property_name), value);
 #else
@@ -271,7 +277,7 @@ static HRESULT STDMETHODCALLTYPE api_information_statics_IsReadOnlyPropertyPrese
     if (!type_name)
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *value = metadata_property_present(type_name, property_name, TRUE, FALSE);
     return S_OK;
 #else
@@ -282,7 +288,7 @@ static HRESULT STDMETHODCALLTYPE api_information_statics_IsReadOnlyPropertyPrese
 static HRESULT STDMETHODCALLTYPE api_information_statics_IsWriteablePropertyPresent(
         IApiInformationStatics *iface, HSTRING type_name, HSTRING property_name, BOOLEAN *value)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("iface %p, type_name %s, property_name %s, value %p.\n", iface,
             debugstr_hstring(type_name), debugstr_hstring(property_name), value);
 #else
@@ -293,7 +299,7 @@ static HRESULT STDMETHODCALLTYPE api_information_statics_IsWriteablePropertyPres
     if (!type_name)
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *value = metadata_property_present(type_name, property_name, FALSE, TRUE);
     return S_OK;
 #else
@@ -304,7 +310,7 @@ static HRESULT STDMETHODCALLTYPE api_information_statics_IsWriteablePropertyPres
 static HRESULT STDMETHODCALLTYPE api_information_statics_IsEnumNamedValuePresent(
         IApiInformationStatics *iface, HSTRING enum_type_name, HSTRING value_name, BOOLEAN *value)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("iface %p, enum_type_name %s, value_name %s, value %p.\n", iface,
             debugstr_hstring(enum_type_name), debugstr_hstring(value_name), value);
 #else
@@ -315,7 +321,7 @@ static HRESULT STDMETHODCALLTYPE api_information_statics_IsEnumNamedValuePresent
     if (!enum_type_name)
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *value = metadata_enum_value_present(enum_type_name, value_name);
     return S_OK;
 #else
@@ -326,7 +332,7 @@ static HRESULT STDMETHODCALLTYPE api_information_statics_IsEnumNamedValuePresent
 static HRESULT STDMETHODCALLTYPE api_information_statics_IsApiContractPresentByMajor(
         IApiInformationStatics *iface, HSTRING contract_name, UINT16 major_version, BOOLEAN *value)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("iface %p, contract_name %s, major_version %u, value %p.\n", iface,
             debugstr_hstring(contract_name), major_version, value);
 #else
@@ -337,7 +343,7 @@ static HRESULT STDMETHODCALLTYPE api_information_statics_IsApiContractPresentByM
     if (!contract_name)
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *value = metadata_contract_present(contract_name, major_version, 0);
     return S_OK;
 #else
@@ -350,7 +356,7 @@ static HRESULT STDMETHODCALLTYPE api_information_statics_IsApiContractPresentByM
         IApiInformationStatics *iface, HSTRING contract_name, UINT16 major_version,
         UINT16 minor_version, BOOLEAN *value)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("iface %p, contract_name %s, major_version %u, minor_version %u, value %p.\n", iface,
             debugstr_hstring(contract_name), major_version, minor_version, value);
 #else
@@ -361,7 +367,7 @@ static HRESULT STDMETHODCALLTYPE api_information_statics_IsApiContractPresentByM
     if (!contract_name)
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *value = metadata_contract_present(contract_name, major_version, minor_version);
     return S_OK;
 #else
@@ -521,6 +527,9 @@ struct property_value
     PropertyType type;
     unsigned int value_size;
     void *value;
+#if defined(__LIBERNT__) || defined(__REACTOS__)
+    IUnknown *marshaler;
+#endif
     LONG ref;
 };
 
@@ -549,6 +558,65 @@ static HRESULT _property_value_get_primitive(IPropertyValue *iface, PropertyType
     return S_OK;
 }
 
+#if defined(__LIBERNT__) || defined(__REACTOS__)
+static HRESULT copy_property_elements(PropertyType type, void *dest, const void *source, unsigned int count, size_t size)
+{
+    const HSTRING *strings = source;
+    HSTRING *copies = dest;
+    unsigned int i;
+    HRESULT hr;
+
+    if (type != PropertyType_StringArray)
+    {
+        if (count)
+            memcpy(dest, source, count * size);
+        return S_OK;
+    }
+
+    for (i = 0; i < count; ++i)
+    {
+        hr = WindowsDuplicateString(strings[i], &copies[i]);
+        if (FAILED(hr))
+        {
+            while (i)
+                WindowsDeleteString(copies[--i]);
+            return hr;
+        }
+    }
+    return S_OK;
+}
+
+#define property_value_get_primitive_array(type) _property_value_get_primitive_array(iface, type, value_size, (void **)value, sizeof(**value))
+static HRESULT _property_value_get_primitive_array(IPropertyValue *iface, PropertyType type, unsigned int *value_size,
+        void **value, size_t size)
+{
+    struct property_value *impl = impl_from_IPropertyValue(iface);
+    void *copy;
+    HRESULT hr;
+
+    if (!value_size || !value)
+        return E_POINTER;
+
+    *value_size = 0;
+    *value = NULL;
+    if (impl->type != type)
+        return TYPE_E_TYPEMISMATCH;
+
+    if (impl->value_size > SIZE_MAX / size)
+        return E_OUTOFMEMORY;
+    if (!(copy = CoTaskMemAlloc(impl->value_size * size)))
+        return E_OUTOFMEMORY;
+    hr = copy_property_elements(type, copy, impl->value, impl->value_size, size);
+    if (FAILED(hr))
+    {
+        CoTaskMemFree(copy);
+        return hr;
+    }
+    *value_size = impl->value_size;
+    *value = copy;
+    return S_OK;
+}
+#else
 #define property_value_get_primitive_array(type) _property_value_get_primitive_array(iface, type, value_size, (void **)value)
 static HRESULT _property_value_get_primitive_array(IPropertyValue *iface, PropertyType type, unsigned int *value_size, void **value)
 {
@@ -564,6 +632,7 @@ static HRESULT _property_value_get_primitive_array(IPropertyValue *iface, Proper
     *value = impl->value;
     return S_OK;
 }
+#endif
 
 static HRESULT STDMETHODCALLTYPE property_value_QueryInterface(IPropertyValue *iface, REFIID riid, void **out)
 {
@@ -573,12 +642,19 @@ static HRESULT STDMETHODCALLTYPE property_value_QueryInterface(IPropertyValue *i
 
     if (IsEqualIID(riid, &IID_IUnknown)
         || IsEqualIID(riid, &IID_IInspectable)
+#if defined(__LIBERNT__) || defined(__REACTOS__)
+        || IsEqualIID(riid, &IID_IAgileObject)
+#endif
         || IsEqualIID(riid, &IID_IPropertyValue))
     {
         IPropertyValue_AddRef(iface);
         *out = &impl->IPropertyValue_iface;
         return S_OK;
     }
+#if defined(__LIBERNT__) || defined(__REACTOS__)
+    else if (IsEqualIID(riid, &IID_IMarshal))
+        return query_property_marshaler((IUnknown *)iface, &impl->marshaler, riid, out);
+#endif
     else if (IsEqualIID(riid, &IID_IReference_BYTE) && impl->type == PropertyType_UInt8)
     {
         IReference_BYTE_AddRef(&impl->irefs.byte_iface);
@@ -700,6 +776,10 @@ static ULONG STDMETHODCALLTYPE property_value_Release(IPropertyValue *iface)
 
     if (!refcount)
     {
+#if defined(__LIBERNT__) || defined(__REACTOS__)
+        if (impl->marshaler)
+            IUnknown_Release(impl->marshaler);
+#endif
         if (impl->value)
         {
             if (impl->type == PropertyType_String)
@@ -730,8 +810,47 @@ static HRESULT STDMETHODCALLTYPE property_value_GetIids(IPropertyValue *iface, U
 
 static HRESULT STDMETHODCALLTYPE property_value_GetRuntimeClassName(IPropertyValue *iface, HSTRING *class_name)
 {
+#ifdef __LIBERNT__
+    struct property_value *impl = impl_from_IPropertyValue(iface);
+    const WCHAR *name;
+
+    if (!class_name)
+        return E_POINTER;
+
+    switch (impl->type)
+    {
+#define PROPERTY_NAME(type, text) \
+    case PropertyType_##type: name = L"Windows.Foundation.IReference`1<" text L">"; break; \
+    case PropertyType_##type##Array: name = L"Windows.Foundation.IReferenceArray`1<" text L">"; break
+    PROPERTY_NAME(UInt8, L"UInt8");
+    PROPERTY_NAME(Int16, L"Int16");
+    PROPERTY_NAME(UInt16, L"UInt16");
+    PROPERTY_NAME(Int32, L"Int32");
+    PROPERTY_NAME(UInt32, L"UInt32");
+    PROPERTY_NAME(Int64, L"Int64");
+    PROPERTY_NAME(UInt64, L"UInt64");
+    PROPERTY_NAME(Single, L"Single");
+    PROPERTY_NAME(Double, L"Double");
+    PROPERTY_NAME(Char16, L"Char16");
+    PROPERTY_NAME(Boolean, L"Boolean");
+    PROPERTY_NAME(String, L"String");
+    PROPERTY_NAME(DateTime, L"Windows.Foundation.DateTime");
+    PROPERTY_NAME(TimeSpan, L"Windows.Foundation.TimeSpan");
+    PROPERTY_NAME(Guid, L"Guid");
+    PROPERTY_NAME(Point, L"Windows.Foundation.Point");
+    PROPERTY_NAME(Size, L"Windows.Foundation.Size");
+    PROPERTY_NAME(Rect, L"Windows.Foundation.Rect");
+#undef PROPERTY_NAME
+    default:
+        *class_name = NULL;
+        return E_NOTIMPL;
+    }
+
+    return WindowsCreateString(name, wcslen(name), class_name);
+#else
     FIXME("iface %p, class_name %p stub!\n", iface, class_name);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT STDMETHODCALLTYPE property_value_GetTrustLevel(IPropertyValue *iface, TrustLevel *trust_level)
@@ -809,11 +928,64 @@ static HRESULT STDMETHODCALLTYPE property_value_GetSingle(IPropertyValue *iface,
     return property_value_get_primitive(PropertyType_Single);
 }
 
+#if defined(__LIBERNT__) || defined(__REACTOS__)
+static BOOL integer_fits_double(UINT64 magnitude)
+{
+    C_ASSERT(FLT_RADIX == 2);
+    C_ASSERT(DBL_MANT_DIG < 64);
+
+    while (magnitude >> DBL_MANT_DIG)
+    {
+        if (magnitude & 1)
+            return FALSE;
+        magnitude >>= 1;
+    }
+    return TRUE;
+}
+
+static HRESULT STDMETHODCALLTYPE property_value_GetDouble(IPropertyValue *iface, DOUBLE *value)
+{
+    const struct property_value *impl = impl_from_IPropertyValue(iface);
+    INT64 signed_value;
+    UINT64 unsigned_value;
+
+    TRACE("iface %p, value %p.\n", iface, value);
+    if (!value)
+        return E_POINTER;
+
+    *value = 0.0;
+    switch (impl->type)
+    {
+    case PropertyType_UInt8:  *value = *(const BYTE *)impl->value; break;
+    case PropertyType_Int16:  *value = *(const INT16 *)impl->value; break;
+    case PropertyType_UInt16: *value = *(const UINT16 *)impl->value; break;
+    case PropertyType_Int32:  *value = *(const INT32 *)impl->value; break;
+    case PropertyType_UInt32: *value = *(const UINT32 *)impl->value; break;
+    case PropertyType_Int64:
+        signed_value = *(const INT64 *)impl->value;
+        if (!integer_fits_double(signed_value < 0 ? 0 - (UINT64)signed_value : (UINT64)signed_value))
+            return DISP_E_OVERFLOW;
+        *value = (DOUBLE)signed_value;
+        break;
+    case PropertyType_UInt64:
+        unsigned_value = *(const UINT64 *)impl->value;
+        if (!integer_fits_double(unsigned_value))
+            return DISP_E_OVERFLOW;
+        *value = (DOUBLE)unsigned_value;
+        break;
+    case PropertyType_Single: *value = *(const FLOAT *)impl->value; break;
+    case PropertyType_Double: memcpy(value, impl->value, sizeof(*value)); break;
+    default: return TYPE_E_TYPEMISMATCH;
+    }
+    return S_OK;
+}
+#else
 static HRESULT STDMETHODCALLTYPE property_value_GetDouble(IPropertyValue *iface, DOUBLE *value)
 {
     TRACE("iface %p, value %p.\n", iface, value);
     return property_value_get_primitive(PropertyType_Double);
 }
+#endif
 
 static HRESULT STDMETHODCALLTYPE property_value_GetChar16(IPropertyValue *iface, WCHAR *value)
 {
@@ -942,6 +1114,13 @@ static HRESULT STDMETHODCALLTYPE property_value_GetBooleanArray(IPropertyValue *
     return property_value_get_primitive_array(PropertyType_BooleanArray);
 }
 
+#if defined(__LIBERNT__) || defined(__REACTOS__)
+static HRESULT STDMETHODCALLTYPE property_value_GetStringArray(IPropertyValue *iface, UINT32 *value_size, HSTRING **value)
+{
+    TRACE("iface %p, value_size %p, value %p.\n", iface, value_size, value);
+    return property_value_get_primitive_array(PropertyType_StringArray);
+}
+#else
 static HRESULT STDMETHODCALLTYPE property_value_GetStringArray(IPropertyValue *iface, UINT32 *value_size, HSTRING **value)
 {
     unsigned int i;
@@ -957,6 +1136,7 @@ static HRESULT STDMETHODCALLTYPE property_value_GetStringArray(IPropertyValue *i
     }
     return hr;
 }
+#endif
 
 static HRESULT STDMETHODCALLTYPE property_value_GetInspectableArray(IPropertyValue *iface, UINT32 *value_size, IInspectable ***value)
 {
@@ -1053,6 +1233,51 @@ static const struct IPropertyValueVtbl property_value_vtbl =
 
 #define create_primitive_property_value(type) _create_primitive_property_value(type, &value, 1, sizeof(value), property_value)
 #define create_primitive_property_value_array(type) _create_primitive_property_value(type, value, value_size, sizeof(*value), property_value)
+#if defined(__LIBERNT__) || defined(__REACTOS__)
+static HRESULT _create_primitive_property_value(PropertyType type, void *value,
+        unsigned int count, size_t unit_size, IInspectable **property_value)
+{
+    struct property_value *impl;
+    HRESULT hr;
+
+    if (!property_value)
+        return E_POINTER;
+
+    *property_value = NULL;
+    if (!value && count)
+        return E_POINTER;
+    if (count > SIZE_MAX / unit_size)
+        return E_OUTOFMEMORY;
+
+    impl = calloc(1, sizeof(*impl));
+    if (!impl)
+        return E_OUTOFMEMORY;
+
+    impl->IPropertyValue_iface.lpVtbl = &property_value_vtbl;
+    impl->type = type;
+    impl->ref = 1;
+    if (count)
+    {
+        impl->value = malloc(unit_size * count);
+        if (!impl->value)
+        {
+            free(impl);
+            return E_OUTOFMEMORY;
+        }
+        hr = copy_property_elements(type, impl->value, value, count, unit_size);
+        if (FAILED(hr))
+        {
+            free(impl->value);
+            free(impl);
+            return hr;
+        }
+        impl->value_size = count;
+    }
+
+    *property_value = (IInspectable *)&impl->IPropertyValue_iface;
+    return S_OK;
+}
+#else
 static HRESULT _create_primitive_property_value(PropertyType type, void *value,
         unsigned int count, size_t unit_size, IInspectable **property_value)
 {
@@ -1083,6 +1308,7 @@ static HRESULT _create_primitive_property_value(PropertyType type, void *value,
     *property_value = (IInspectable *)&impl->IPropertyValue_iface;
     return S_OK;
 }
+#endif
 
 #define create_primitive_property_value_iref(type, iref_vtbl, vtbl)                      \
     do                                                                                   \
@@ -1734,6 +1960,14 @@ static HRESULT STDMETHODCALLTYPE property_value_statics_CreateBooleanArray(IProp
     return create_primitive_property_value_array(PropertyType_BooleanArray);
 }
 
+#if defined(__LIBERNT__) || defined(__REACTOS__)
+static HRESULT STDMETHODCALLTYPE property_value_statics_CreateStringArray(IPropertyValueStatics *iface,
+        UINT32 value_size, HSTRING *value, IInspectable **property_value)
+{
+    TRACE("iface %p, value_size %u, value %p, property_value %p.\n", iface, value_size, value, property_value);
+    return create_primitive_property_value_array(PropertyType_StringArray);
+}
+#else
 static HRESULT STDMETHODCALLTYPE property_value_statics_CreateStringArray(IPropertyValueStatics *iface,
         UINT32 value_size, HSTRING *value, IInspectable **property_value)
 {
@@ -1770,6 +2004,7 @@ static HRESULT STDMETHODCALLTYPE property_value_statics_CreateStringArray(IPrope
     return S_OK;
 
 }
+#endif
 
 static HRESULT STDMETHODCALLTYPE property_value_statics_CreateInspectableArray(IPropertyValueStatics *iface,
         UINT32 value_size, IInspectable **value, IInspectable **property_value)
@@ -1898,7 +2133,7 @@ HRESULT WINAPI DllGetActivationFactory(HSTRING classid, IActivationFactory **fac
         IActivationFactory_AddRef((*factory = &property_value_statics.IActivationFactory_iface));
     if (!wcscmp(buffer, L"Windows.Foundation.Collections.PropertySet"))
         IActivationFactory_AddRef((*factory = property_set_factory));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!wcscmp(buffer, L"Windows.Foundation.Collections.ValueSet"))
         IActivationFactory_AddRef((*factory = value_set_factory));
 #endif
@@ -1913,7 +2148,7 @@ HRESULT WINAPI DllGetActivationFactory(HSTRING classid, IActivationFactory **fac
 
 HRESULT WINAPI RoIsApiContractMajorVersionPresent(const WCHAR *name, UINT16 major, BOOL *result)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HSTRING_HEADER header;
     HSTRING contract;
 
@@ -1935,7 +2170,7 @@ HRESULT WINAPI RoResolveNamespace(HSTRING name, HSTRING windowsMetaDataDir,
                                   DWORD *metaDataFilePathsCount, HSTRING **metaDataFilePaths,
                                   DWORD *subNamespacesCount, HSTRING **subNamespaces)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("name %s, windowsMetaDataDir %s, metaDataFilePaths %p, subNamespaces %p.\n",
             debugstr_hstring(name), debugstr_hstring(windowsMetaDataDir),
             metaDataFilePaths, subNamespaces);

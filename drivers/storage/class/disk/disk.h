@@ -69,7 +69,7 @@ Revision History:
 #define DISK_TAG_UPDATE_CAP     'UDcS'  // "ScDU" - update capacity path
 #define DISK_TAG_WI_CONTEXT     'WDcS'  // "ScDW" - work-item context
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #undef MdlMappingNoExecute
 #define MdlMappingNoExecute 0
 #define NonPagedPoolNx NonPagedPool
@@ -469,7 +469,7 @@ extern CLASSPNP_SCAN_FOR_SPECIAL_INFO DiskBadControllers[];
 extern const DISK_MEDIA_TYPES_LIST DiskMediaTypes[];
 extern const DISK_MEDIA_TYPES_LIST DiskMediaTypesExclude[];
 
-#if defined(__REACTOS__) && defined(_MSC_VER)
+#if defined(__LIBERNT__) && defined(_MSC_VER)
 # pragma section("PAGECONS", read)
 # pragma section("PAGEDATA", read,write)
 #endif
@@ -989,7 +989,7 @@ DiskIoctlSmartSendDriveCommand(
     IN OUT PIRP Irp
     );
 
-FORCEINLINE // __REACTOS__
+FORCEINLINE // __LIBERNT__
 PCDB
 GetSrbScsiData(
     _In_ PSTORAGE_REQUEST_BLOCK SrbEx,
@@ -1179,7 +1179,7 @@ Return Value:
     return Cdb;
 }
 
-FORCEINLINE // __REACTOS__
+FORCEINLINE // __LIBERNT__
 VOID
 SetSrbScsiData(
     _In_ PSTORAGE_REQUEST_BLOCK SrbEx,

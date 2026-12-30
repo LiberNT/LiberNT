@@ -103,9 +103,9 @@ if(ARCH STREQUAL "arm64" AND NOT CMAKE_C_COMPILER_ID STREQUAL "Clang")
     if(NOT MSVC_ARM64_NEON_HEADER)
         message(FATAL_ERROR "arm64_neon.h was not found next to ${CMAKE_C_COMPILER} or in INCLUDE")
     endif()
-    file(CONFIGURE OUTPUT ${REACTOS_BINARY_DIR}/sdk/include/arm64_neon.h CONTENT
+    file(CONFIGURE OUTPUT ${LIBERNT_BINARY_DIR}/sdk/include/arm64_neon.h CONTENT
         "#ifndef _VCRUNTIME_DISABLED_WARNINGS\n#define _VCRUNTIME_DISABLED_WARNINGS 4514 4820\n#endif\n#include \"${MSVC_ARM64_NEON_HEADER}\"\n")
-    file(CONFIGURE OUTPUT ${REACTOS_BINARY_DIR}/sdk/include/arm_neon.h CONTENT "#include <arm64_neon.h>\n")
+    file(CONFIGURE OUTPUT ${LIBERNT_BINARY_DIR}/sdk/include/arm_neon.h CONTENT "#include <arm64_neon.h>\n")
 endif()
 
 # Generate Warnings Level 3
@@ -472,7 +472,8 @@ function(spec2def _dllname _spec_file)
     set(_unresolvable_lines)
     foreach(_line IN LISTS _spec_lines)
         string(REGEX REPLACE "[ \t]#.*$" "" _line "${_line}")
-        if(_line MATCHES "[ \t]([A-Za-z0-9_]+)\\.([^ \t]+)[ \t]*$" AND NOT CMAKE_MATCH_1 STREQUAL _file)
+        _spec2def_arch_included("${_line}" _included)
+        if(_included AND _line MATCHES "[ \t]([A-Za-z0-9_]+)\\.([^ \t]+)[ \t]*$" AND NOT CMAKE_MATCH_1 STREQUAL _file)
             list(APPEND _forwards "${CMAKE_MATCH_1}|${CMAKE_MATCH_2}")
         endif()
         if(_line MATCHES "[ \t]-(private|impdata)[ \t]" AND _line MATCHES "[ \t]([^ \t(-][^ \t(]*)\\(")
@@ -498,6 +499,36 @@ function(spec2def _dllname _spec_file)
             cmake_language(DEFER DIRECTORY ${CMAKE_SOURCE_DIR} CALL _spec2def_resolve_forwarders)
         endif()
     endif()
+endfunction()
+
+function(_spec2def_arch_included _line _out)
+    if(SPEC2DEF_ARCH STREQUAL "x86_64" OR SPEC2DEF_ARCH STREQUAL "arm64")
+        set(_width win64)
+    else()
+        set(_width win32)
+    endif()
+    set(_included TRUE)
+    if(_line MATCHES "[ \t]-i386([ \t]|$)" AND NOT SPEC2DEF_ARCH STREQUAL "i386")
+        set(_included FALSE)
+    elseif(_line MATCHES "[ \t]-arch=([^ \t]+)")
+        string(REPLACE "," ";" _archs "${CMAKE_MATCH_1}")
+        set(_included FALSE)
+        foreach(_arch IN LISTS _archs)
+            set(_negated FALSE)
+            if(_arch MATCHES "^!(.*)$")
+                set(_negated TRUE)
+                set(_arch "${CMAKE_MATCH_1}")
+            endif()
+            set(_match FALSE)
+            if(_arch STREQUAL SPEC2DEF_ARCH OR _arch STREQUAL _width)
+                set(_match TRUE)
+            endif()
+            if(NOT _match STREQUAL _negated)
+                set(_included TRUE)
+            endif()
+        endforeach()
+    endif()
+    set(${_out} ${_included} PARENT_SCOPE)
 endfunction()
 
 function(_spec2def_forward_import_lib _target _kind _libname _dir _spec)
@@ -654,7 +685,7 @@ function(CreateBootSectorTarget _target_name _asm_file _binary_file _base_addres
 
     add_custom_command(
         OUTPUT ${_temp_file}
-        COMMAND ${CMAKE_C_COMPILER} /nologo ${_no_std_includes_flag} /I${REACTOS_SOURCE_DIR}/sdk/include/asm /I${REACTOS_BINARY_DIR}/sdk/include/asm ${_includes} ${_defines} /D__ASM__ /D_USE_ML /EP /c ${_asm_file} > ${_temp_file}
+        COMMAND ${CMAKE_C_COMPILER} /nologo ${_no_std_includes_flag} /I${LIBERNT_SOURCE_DIR}/sdk/include/asm /I${LIBERNT_BINARY_DIR}/sdk/include/asm ${_includes} ${_defines} /D__ASM__ /D_USE_ML /EP /c ${_asm_file} > ${_temp_file}
         DEPENDS ${_asm_file})
 
     set(_asm16_command ${CMAKE_ASM16_COMPILER} /nologo ${_quiet_flag} /Cp /Fo${_object_file} /c /Ta ${_temp_file})
@@ -697,13 +728,13 @@ macro(add_asm_files _target)
                 endif()
             endforeach()
             if(ARCH STREQUAL "arm64")
-                set(_asm_preprocess_command cl /nologo /X /I${REACTOS_SOURCE_DIR}/sdk/include/asm /I${REACTOS_BINARY_DIR}/sdk/include/asm ${_directory_includes} ${_source_file_defines} ${_directory_defines} /D__ASM__ /FI${REACTOS_SOURCE_DIR}/sdk/include/ndk/asm.h /EP /c)
+                set(_asm_preprocess_command cl /nologo /X /I${LIBERNT_SOURCE_DIR}/sdk/include/asm /I${LIBERNT_BINARY_DIR}/sdk/include/asm ${_directory_includes} ${_source_file_defines} ${_directory_defines} /D__ASM__ /FI${LIBERNT_SOURCE_DIR}/sdk/include/ndk/asm.h /EP /c)
                 set(_gas_file ${CMAKE_CURRENT_BINARY_DIR}/asm/${_source_file_base_name}_${_target}.gas)
                 if((CMAKE_GENERATOR MATCHES "Ninja") AND (CMAKE_C_COMPILER_ID STREQUAL "MSVC") AND (MSVC_VERSION GREATER_EQUAL 1927) AND NOT (CMAKE_VERSION VERSION_LESS 3.19))
                     add_custom_command(
                         OUTPUT ${_preprocessed_asm_file}
                         COMMAND ${_asm_preprocess_command} /sourceDependencies ${_gas_file}.json ${_source_file_full_path} > ${_gas_file}
-                        COMMAND ${CMAKE_COMMAND} -DJSON=${_gas_file}.json -DOUTPUT=${_preprocessed_asm_file} -DDEPFILE=${_preprocessed_asm_file}.d -P ${REACTOS_SOURCE_DIR}/sdk/cmake/msvc_sourcedeps.cmake
+                        COMMAND ${CMAKE_COMMAND} -DJSON=${_gas_file}.json -DOUTPUT=${_preprocessed_asm_file} -DDEPFILE=${_preprocessed_asm_file}.d -P ${LIBERNT_SOURCE_DIR}/sdk/cmake/msvc_sourcedeps.cmake
                         COMMAND native-gas2armasm ${_gas_file} -o ${_preprocessed_asm_file}
                         DEPENDS ${_source_file_full_path} native-gas2armasm
                         DEPFILE ${_preprocessed_asm_file}.d)
@@ -715,12 +746,12 @@ macro(add_asm_files _target)
                         DEPENDS ${_source_file_full_path} native-gas2armasm)
                 endif()
             else()
-                set(_asm_preprocess_command cl /nologo /X /I${REACTOS_SOURCE_DIR}/sdk/include/asm /I${REACTOS_BINARY_DIR}/sdk/include/asm ${_directory_includes} ${_source_file_defines} ${_directory_defines} /D__ASM__ /D_USE_ML /EP /c)
+                set(_asm_preprocess_command cl /nologo /X /I${LIBERNT_SOURCE_DIR}/sdk/include/asm /I${LIBERNT_BINARY_DIR}/sdk/include/asm ${_directory_includes} ${_source_file_defines} ${_directory_defines} /D__ASM__ /D_USE_ML /EP /c)
                 if((CMAKE_GENERATOR MATCHES "Ninja") AND (CMAKE_C_COMPILER_ID STREQUAL "MSVC") AND (MSVC_VERSION GREATER_EQUAL 1927) AND NOT (CMAKE_VERSION VERSION_LESS 3.19))
                     add_custom_command(
                         OUTPUT ${_preprocessed_asm_file}
                         COMMAND ${_asm_preprocess_command} /sourceDependencies ${_preprocessed_asm_file}.json ${_source_file_full_path} > ${_preprocessed_asm_file}
-                        COMMAND ${CMAKE_COMMAND} -DJSON=${_preprocessed_asm_file}.json -DOUTPUT=${_preprocessed_asm_file} -DDEPFILE=${_preprocessed_asm_file}.d -P ${REACTOS_SOURCE_DIR}/sdk/cmake/msvc_sourcedeps.cmake
+                        COMMAND ${CMAKE_COMMAND} -DJSON=${_preprocessed_asm_file}.json -DOUTPUT=${_preprocessed_asm_file} -DDEPFILE=${_preprocessed_asm_file}.d -P ${LIBERNT_SOURCE_DIR}/sdk/cmake/msvc_sourcedeps.cmake
                         DEPENDS ${_source_file_full_path}
                         DEPFILE ${_preprocessed_asm_file}.d)
                 else()

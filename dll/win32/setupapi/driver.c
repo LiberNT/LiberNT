@@ -517,7 +517,7 @@ AddDriverToList(
         DriverDescription,
         ProviderName,
         ManufacturerName,
-        MatchingId,
+        DriverType == SPDIT_CLASSDRIVER ? InfIds : MatchingId,
         DriverDate,
         DriverVersion,
         Rank,
@@ -2754,7 +2754,8 @@ DriverDatabaseRecordConfiguration(
     DriverDatabaseSetDword(Configuration, L"ConfigFlags",
                            (SetupFindFirstLineW(hInf, Path, NULL, &Context) ||
                             IsEqualGUID(ClassGuid, &GUID_DEVCLASS_NET) ||
-                            IsEqualGUID(ClassGuid, &GUID_DEVCLASS_MEDIA)) ? CONFIGFLAG_FINISH_INSTALL : 0);
+                            IsEqualGUID(ClassGuid, &GUID_DEVCLASS_MEDIA) ||
+                            IsEqualGUID(ClassGuid, &GUID_DEVCLASS_PORTS)) ? CONFIGFLAG_FINISH_INSTALL : 0);
 
     Included[0] = UNICODE_NULL;
     for (Found = SetupFindFirstLineW(hInf, Section, L"Include", &Context);
@@ -2987,7 +2988,7 @@ SETUPAPI_RecordDriverDatabasePackage(
 
     Configurations[0] = UNICODE_NULL;
     for (Found = SetupFindFirstLineW(hInf, INF_MANUFACTURER, NULL, &Manufacturer);
-         Found;
+         Found && Manufacturer.CurrentInf == hInf;
          Found = SetupFindNextLine(&Manufacturer, &Manufacturer))
     {
         BOOL ModelFound;
@@ -3000,7 +3001,7 @@ SETUPAPI_RecordDriverDatabasePackage(
         }
 
         for (ModelFound = SetupFindFirstLineW(hInf, ModelsSection, NULL, &Model);
-             ModelFound;
+             ModelFound && Model.CurrentInf == hInf;
              ModelFound = SetupFindNextLine(&Model, &Model))
         {
             if (!SetupGetStringFieldW(&Model, 1, Section, ARRAY_SIZE(Section), NULL) ||
@@ -3331,7 +3332,7 @@ SETUPAPI_FindDeviceExtensions(
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /***********************************************************************
  *		SetupDiGetDriverInstallParamsA (SETUPAPI.@)
  */

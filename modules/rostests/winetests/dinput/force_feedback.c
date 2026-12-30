@@ -4400,6 +4400,39 @@ done:
     return device != NULL;
 }
 
+static BOOL CALLBACK check_pid_driver( const DIDEVICEINSTANCEW *instance, void *context )
+{
+    if (!IsEqualGUID( &instance->guidProduct, &expect_guid_product )) return DIENUM_CONTINUE;
+    ok( IsEqualGUID( &instance->guidFFDriver, &IID_IDirectInputPIDDriver ), "got driver %s\n", debugstr_guid( &instance->guidFFDriver ) );
+    *(BOOL *)context = TRUE;
+    return DIENUM_STOP;
+}
+
+static void test_pool_enumeration( struct hid_device_desc *desc, struct hid_expect *pool )
+{
+    IDirectInput8W *di;
+    BOOL found = FALSE;
+    HANDLE bus;
+    HRESULT hr;
+
+    hr = DirectInput8Create( instance, DIRECTINPUT_VERSION, &IID_IDirectInput8W, (void **)&di, NULL );
+    ok( hr == DI_OK, "DirectInput8Create returned %#lx\n", hr );
+    if (FAILED(hr)) return;
+
+    bus = CreateFileW( L"\\\\?\\root#winetest#0#{deadbeef-29ef-4538-a5fd-b69573a362c0}", 0, 0, NULL, OPEN_EXISTING, 0, NULL );
+    ok( bus != INVALID_HANDLE_VALUE, "CreateFile failed, error %lu\n", GetLastError() );
+    if (bus != INVALID_HANDLE_VALUE)
+    {
+        bus_set_hid_expect( bus, desc, pool, sizeof(*pool) );
+        hr = IDirectInput8_EnumDevices( di, DI8DEVCLASS_ALL, check_pid_driver, &found, DIEDFL_ALLDEVICES );
+        ok( hr == DI_OK, "EnumDevices returned %#lx\n", hr );
+        ok( found, "PID device not enumerated\n" );
+        bus_set_hid_expect( bus, desc, NULL, 0 );
+        CloseHandle( bus );
+    }
+    IDirectInput8_Release( di );
+}
+
 static void test_device_managed_effect(void)
 {
 #include "psh_hid_macros.h"
@@ -5202,14 +5235,6 @@ static void test_device_managed_effect(void)
             .report_buf = {1,0x10,0x00,0x04,0x03},
             .todo = TRUE,
         },
-        /* device pool */
-        {
-            .code = IOCTL_HID_GET_FEATURE,
-            .report_id = 1,
-            .report_len = 5,
-            .report_buf = {1,0x10,0x00,0x04,0x03},
-            .todo = TRUE,
-        },
     };
     static const DWORD expect_axes[3] =
     {
@@ -5306,10 +5331,9 @@ static void test_device_managed_effect(void)
 
     desc.report_descriptor_len = sizeof(report_descriptor);
     memcpy( desc.report_descriptor_buf, report_descriptor, sizeof(report_descriptor) );
-    desc.expect_size = sizeof(expect_pool);
-    memcpy( desc.expect, expect_pool, sizeof(expect_pool) );
 
     if (!hid_device_start( &desc, 1 )) goto done;
+    test_pool_enumeration( &desc, expect_pool );
     if (FAILED(hr = dinput_test_create_device( DIRECTINPUT_VERSION, &devinst, &device ))) goto done;
 
     hr = IDirectInputDevice8_GetProperty( device, DIPROP_GUIDANDPATH, &prop_guid_path.diph );
@@ -5330,6 +5354,10 @@ static void test_device_managed_effect(void)
     hr = IDirectInputDevice8_SetDataFormat( device, &c_dfDIJoystick2 );
     ok( hr == DI_OK, "SetDataFormat returned: %#lx\n", hr );
 
+    set_hid_expect( file, expect_pool, sizeof(expect_pool) );
+    hr = IDirectInputDevice8_GetProperty( device, DIPROP_FFLOAD, &prop_dword.diph );
+    ok( hr == DIERR_NOTEXCLUSIVEACQUIRED, "GetProperty DIPROP_FFLOAD returned %#lx\n", hr );
+    set_hid_expect( file, NULL, 0 );
     hr = IDirectInputDevice8_GetProperty( device, DIPROP_FFLOAD, &prop_dword.diph );
     ok( hr == DIERR_NOTEXCLUSIVEACQUIRED, "GetProperty DIPROP_FFLOAD returned %#lx\n", hr );
     hr = IDirectInputDevice8_GetForceFeedbackState( device, &res );

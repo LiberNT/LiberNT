@@ -59,6 +59,11 @@ extern ULONG ExpUnicodeCaseTableDataOffset;
 
 extern PVOID ExpNlsSectionPointer;
 
+CODE_SEG("INIT")
+BOOLEAN
+NTAPI
+ExpCreateNlsDirectory(VOID);
+
 extern EX_WORK_QUEUE ExWorkerQueue[MaximumWorkQueue];
 
 extern ULONG NtGlobalFlag;
@@ -100,6 +105,10 @@ extern ULONG NtMajorVersion;
 extern ULONG NtMinorVersion;
 
 extern ULONG NtBuildNumber;
+
+#define NT_BUILD_TYPE_MASK    0xF0000000
+#define NT_BUILD_TYPE_FREE    0xF0000000
+#define NT_BUILD_TYPE_CHECKED 0xC0000000
 
 extern ULONG CmNtSpBuildNumber;
 
@@ -664,6 +673,17 @@ VOID
 NTAPI
 ExTimerRundown(VOID);
 
+BOOLEAN
+NTAPI
+ExQueryWakeTimer(
+    _Out_ PULONGLONG Deadline,
+    _Out_ PLONG Generation);
+
+BOOLEAN
+NTAPI
+ExWakeTimersChanged(
+    _In_ LONG Generation);
+
 CODE_SEG("INIT")
 BOOLEAN
 NTAPI
@@ -1173,24 +1193,23 @@ ExReleasePushLock(PEX_PUSH_LOCK PushLock)
 
 FORCEINLINE
 VOID
-ExpReleaseFastMutexState(IN OUT PFAST_MUTEX FastMutex)
+ExpTakeFastMutex(PFAST_MUTEX Mutex, PKTHREAD Thread)
 {
-    LONG OldValue, NewValue;
+    ASSERT(ReadPointerAcquire((PVOID volatile *)&Mutex->Owner) != Thread);
+    if (InterlockedBitTestAndReset(&Mutex->Count, FM_LOCK_BIT_V))
+        KiPublishMutexOwner(Mutex, &Mutex->Count, (PVOID volatile *)&Mutex->Owner, Thread);
+    else
+        KiWaitForMutex(Mutex, FALSE);
+}
 
-    OldValue = InterlockedExchangeAdd(&FastMutex->Count, FM_LOCK_BIT);
-    ASSERT((OldValue & FM_LOCK_BIT) == 0);
-    if (OldValue & FM_LOCK_BIT)
-        return;
-
-    if ((OldValue != 0) && !(OldValue & FM_LOCK_WAITER_WOKEN))
-    {
-        OldValue += FM_LOCK_BIT;
-        NewValue = OldValue + FM_LOCK_WAITER_WOKEN - FM_LOCK_WAITER_INC;
-        if (InterlockedCompareExchange(&FastMutex->Count, NewValue, OldValue) == OldValue)
-        {
-            KeSetEventBoostPriority(&FastMutex->Event, NULL);
-        }
-    }
+FORCEINLINE
+VOID
+ExpReleaseFastMutexState(PFAST_MUTEX Mutex)
+{
+    ASSERT(ReadPointerAcquire((PVOID volatile *)&Mutex->Owner) == KeGetCurrentThread());
+    WritePointerRelease((PVOID volatile *)&Mutex->Owner, NULL);
+    if (InterlockedCompareExchange(&Mutex->Count, FM_LOCK_BIT, 0) != 0)
+        KiReleaseContendedMutex(Mutex, FALSE);
 }
 
 FORCEINLINE
@@ -1203,15 +1222,7 @@ _ExAcquireFastMutexUnsafe(IN PFAST_MUTEX FastMutex)
            (Thread->CombinedApcDisable != 0) ||
            (Thread->Teb == NULL) ||
            (Thread->Teb >= (PTEB)MM_SYSTEM_RANGE_START));
-    ASSERT(FastMutex->Owner != Thread);
-
-
-    if (!InterlockedBitTestAndReset(&FastMutex->Count, FM_LOCK_BIT_V))
-    {
-        KiAcquireFastMutex(FastMutex);
-    }
-
-    FastMutex->Owner = Thread;
+    ExpTakeFastMutex(FastMutex, Thread);
 }
 
 FORCEINLINE
@@ -1222,10 +1233,6 @@ _ExReleaseFastMutexUnsafe(IN OUT PFAST_MUTEX FastMutex)
            (KeGetCurrentThread()->CombinedApcDisable != 0) ||
            (KeGetCurrentThread()->Teb == NULL) ||
            (KeGetCurrentThread()->Teb >= (PTEB)MM_SYSTEM_RANGE_START));
-    ASSERT(FastMutex->Owner == KeGetCurrentThread());
-
-    FastMutex->Owner = NULL;
-
     ExpReleaseFastMutexState(FastMutex);
 }
 
@@ -1238,13 +1245,7 @@ _ExAcquireFastMutex(IN PFAST_MUTEX FastMutex)
 
     KeRaiseIrql(APC_LEVEL, &OldIrql);
 
-
-    if (!InterlockedBitTestAndReset(&FastMutex->Count, FM_LOCK_BIT_V))
-    {
-        KiAcquireFastMutex(FastMutex);
-    }
-
-    FastMutex->Owner = KeGetCurrentThread();
+    ExpTakeFastMutex(FastMutex, KeGetCurrentThread());
     FastMutex->OldIrql = OldIrql;
 }
 
@@ -1255,9 +1256,7 @@ _ExReleaseFastMutex(IN OUT PFAST_MUTEX FastMutex)
     KIRQL OldIrql;
     ASSERT(KeGetCurrentIrql() == APC_LEVEL);
 
-    FastMutex->Owner = NULL;
     OldIrql = (KIRQL)FastMutex->OldIrql;
-
     ExpReleaseFastMutexState(FastMutex);
 
     KeLowerIrql(OldIrql);
@@ -1272,9 +1271,9 @@ _ExTryToAcquireFastMutex(IN OUT PFAST_MUTEX FastMutex)
 
     KeRaiseIrql(APC_LEVEL, &OldIrql);
 
-    if (InterlockedCompareExchange(&FastMutex->Count, 0, 1) == 1)
+    if (InterlockedCompareExchange(&FastMutex->Count, 0, FM_LOCK_BIT) == FM_LOCK_BIT)
     {
-        FastMutex->Owner = KeGetCurrentThread();
+        KiPublishMutexOwner(FastMutex, &FastMutex->Count, (PVOID volatile *)&FastMutex->Owner, KeGetCurrentThread());
         FastMutex->OldIrql = OldIrql;
         return TRUE;
     }

@@ -269,7 +269,7 @@ static void testInitialize(SAFE_PROVIDER_FUNCTIONS *funcs, GUID *actionID)
     }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static WCHAR unsigned_notepad_path[MAX_PATH];
 
 static BOOL strip_pe_signature(HANDLE file)
@@ -343,7 +343,7 @@ static void getNotepadPath(WCHAR *notepadPathW, DWORD size)
     GetWindowsDirectoryA(notepadPath, MAX_PATH);
     lstrcatA(notepadPath, notepad);
     MultiByteToWideChar(CP_ACP, 0, notepadPath, -1, notepadPathW, size);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* The image may embed a signature in notepad.exe: use a copy without it. */
     if (!unsigned_notepad_path[0])
         ok(create_unsigned_copy(notepadPathW), "failed to create an unsigned copy of %s: %lu\n",
@@ -2108,7 +2108,7 @@ START_TEST(softpub)
     test_multiple_signatures();
     test_no_ie4_chain_flag();
     test_pe_image_hash();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (unsigned_notepad_path[0])
         DeleteFileW(unsigned_notepad_path);
 #endif

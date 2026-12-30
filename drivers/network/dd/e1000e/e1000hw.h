@@ -232,6 +232,12 @@ C_ASSERT(FIELD_OFFSET(E1000_ADV_TRANSMIT_DESCRIPTOR, OffloadStatus) == FIELD_OFF
 #define E1000_IGC_DCTL_THRESHOLD_MASK   0x001F1F1F
 #define E1000_IGC_RXDCTL_THRESHOLDS     (8 | (8 << 8) | (4 << 16))
 #define E1000_IGC_TXDCTL_THRESHOLDS     (8 | (1 << 8))
+#define E1000_IGB_RXDCTL_THRESHOLDS     (8 | (8 << 8) | (1 << 16))
+
+#define E1000_IGB_PHY_CONTROL                   0
+#define E1000_IGB_PHY_CONTROL_RESTART           0x0200
+#define E1000_IGB_PHY_CONTROL_POWER_DOWN        0x0800
+#define E1000_IGB_PHY_CONTROL_AUTONEG           0x1000
 
 
 /* Descriptor ring sizes - increased from 128 for better performance
@@ -677,7 +683,7 @@ C_ASSERT(FIELD_OFFSET(E1000_ADV_TRANSMIT_DESCRIPTOR, OffloadStatus) == FIELD_OFF
 /* E1000_REG_WUC - Wake Up Control */
 #define E1000_WUC_PME_EN            (1 << 1)    /* PME Enable */
 #define E1000_WUC_PME_STATUS        (1 << 2)    /* PME Status */
-#define E1000_WUC_APMPME            (1 << 4)    /* Assert PME on APM Wakeup */
+#define E1000_WUC_APMPME            (1 << 3)    /* Assert PME on APM Wakeup */
 
 
 /* E1000_REG_WUFC - Wake Up Filter Control */
@@ -926,15 +932,6 @@ C_ASSERT(FIELD_OFFSET(E1000_ADV_TRANSMIT_DESCRIPTOR, OffloadStatus) == FIELD_OFF
 #define E1000_MRQC_RSS_FIELD_IPV4_UDP       0x00400000  /* IPv4/UDP (82576+) */
 #define E1000_MRQC_RSS_FIELD_IPV6_UDP       0x00800000  /* IPv6/UDP (82576+) */
 #define E1000_MRQC_RSS_FIELD_IPV6_UDP_EX    0x01000000  /* IPv6/UDP with extensions (82576+) */
-
-
-/* ============================================================================
- * Wake-on-LAN Register Definitions
- * ============================================================================ */
-
-/* WUC (Wake Up Control) Register bits - expanded definitions */
-#define E1000_WUC_MAGIC_PACKET      (1 << 1)    /* Magic Packet Wakeup Enable */
-#define E1000_WUC_LINK_CHANGE       (1 << 3)    /* Link Status Change Wakeup Enable */
 
 
 /* ============================================================================

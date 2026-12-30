@@ -14,4 +14,4 @@ list(APPEND SOURCE
 add_library(virtdisk MODULE ${SOURCE} virtdisk.rc)
 set_module_type(virtdisk win32dll UNICODE)
 add_importlibs(virtdisk msvcrt kernel32 ntdll)
-add_cd_file(TARGET virtdisk DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET virtdisk DESTINATION libernt/system32 FOR all)

@@ -9,5 +9,5 @@ add_library(applecpufreq MODULE applecpufreq.c cluster.c governor.c applecpufreq
 set_module_type(applecpufreq kernelmodedriver)
 target_link_libraries(applecpufreq fdtdrv)
 add_importlibs(applecpufreq ntoskrnl hal)
-add_cd_file(TARGET applecpufreq DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET applecpufreq DESTINATION libernt/system32/drivers FOR all)
 add_driver_inf(applecpufreq applecpufreq.inf)

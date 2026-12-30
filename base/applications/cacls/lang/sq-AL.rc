@@ -3,13 +3,19 @@ LANGUAGE LANG_ALBANIAN, SUBLANG_NEUTRAL
 STRINGTABLE
 BEGIN
     IDS_HELP "Shfaq ose modifiko kontrollin e listes se aksesit (ACLs) te skedarit\n\n\
-CACLS Emri i skedes [/T] [/E] [/C] [/G perdoruesi:perm [...]] [/R perdoruesi [...]]\n\
+CACLS Emri i skedes [/T] [/M] [/L] [/S[:SDDL]] [/E] [/C]\n\
+               [/G perdoruesi:perm [...]] [/R perdoruesi [...]]\n\
                [/P perdoruese:perm [...]] [/D perdoruesi [...]]\n\
    Emri Skedes   Sfaq ACLs.\n\
    /T            Ndryshon ACLs e skedave specifike ne\n\
                  direktorin e tanishme dhe nen-direktorite.\n\
    /E            Modifiko ACL dhe mos e zevendeso.\n\
    /C            Vazhdo ne erroret e rrefuzimit te hyrjes.\n\
+   /M            Punon me vëllimet e montuara në dosje.\n\
+   /L            Punon me vetë lidhjen simbolike, jo me objektivin e saj.\n\
+   /S            Shfaq ACL-të si vargje SDDL.\n\
+   /S:SDDL       Zëvendëson ACL-të me atë të vargut SDDL\n\
+                 (jo bashkë me /E, /G, /R, /P, /D).\n\
    /G perdorues:perm  Jep te drejta aksesi perdoruesit specifik.\n\
                  Perm can be: R  Lexo\n\
                               W  Shkruaj\n\
@@ -31,16 +37,18 @@ Shkurtesat:\n\
    OI - Objekti trashigues.\n\
         Asi do te trashëgohet nga dokumentat.\n\
    IO - Vetem e trashëguar.\n\
-        Asi nuk aplikohet tek dokumenti/skedari aktual.\n"
+        Asi nuk aplikohet tek dokumenti/skedari aktual.\n\
+   NP - Pa përhapje.\n\
+        Vetëm fëmijët e drejtpërdrejtë e trashëgojnë ACE-në.\n\
+   ID - E trashëguar.\n\
+        ACE-ja vjen nga direktoria mëmë.\n"
     IDS_ABBR_CI "(CI)"
     IDS_ABBR_OI "(OI)"
     IDS_ABBR_IO "(IO)"
     IDS_ABBR_FULL "F"
     IDS_ABBR_READ "R"
-    IDS_ABBR_WRITE "W"
     IDS_ABBR_CHANGE "C"
     IDS_ABBR_NONE "N"
-    IDS_ALLOW ""
     IDS_DENY "(DENY)"
     IDS_SPECIAL_ACCESS "(special access:)"
     IDS_GENERIC_READ "GENERIC_READ"
@@ -69,4 +77,12 @@ Shkurtesat:\n\
     IDS_READ_CONTROL "READ_CONTROL"
     IDS_DELETE "DELETE"
     IDS_STANDARD_RIGHTS_ALL "STANDARD_RIGHTS_ALL"
+    IDS_ABBR_NP "(NP)"
+    IDS_ABBR_ID "(ID)"
+    IDS_UNKNOWN_ACCOUNT "<Domeni i llogarisë nuk u gjet>"
+    IDS_NO_ACL "Nuk është caktuar asnjë leje. Të gjithë përdoruesit kanë kontroll të plotë."
+    IDS_PROCESSED_FILE "skedari i përpunuar: "
+    IDS_PROCESSED_DIR "direktoria e përpunuar: "
+    IDS_ARE_YOU_SURE "Jeni i sigurt (Y/N)?"
+    IDS_INVALID_ARGUMENTS "Argumente të pavlefshme."
 END

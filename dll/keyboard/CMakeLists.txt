@@ -96,7 +96,7 @@ foreach(_keyboard_layout ${_keyboard_layouts})
         ${_keyboard_layout}/${_keyboard_layout}.rc
         ${CMAKE_CURRENT_BINARY_DIR}/${_keyboard_layout}.def)
 
-    target_include_directories(${_keyboard_layout} PRIVATE ${REACTOS_SOURCE_DIR}/ntos/include)
+    target_include_directories(${_keyboard_layout} PRIVATE ${LIBERNT_SOURCE_DIR}/ntos/include)
     set_entrypoint(${_keyboard_layout} 0)
     if(NOT (MSVC AND ARCH STREQUAL "arm64"))
         set_image_base(${_keyboard_layout} 0x5FFF0000)
@@ -106,6 +106,10 @@ foreach(_keyboard_layout ${_keyboard_layouts})
     if(MSVC)
         # Merge the .text and .rdata section into the .data section
         target_link_options(${_keyboard_layout} PRIVATE "/ignore:4254;/SECTION:.data,ER;/MERGE:.text=.data;/MERGE:.rdata=.data;/MERGE:.bss=.data;/MERGE:.edata=.data")
+    elseif(CMAKE_C_COMPILER_ID STREQUAL "Clang" AND ARCH STREQUAL "arm")
+        # LLD sets the Thumb bit on every address into an executable section, KbdTables and its tables included
+        target_link_options(${_keyboard_layout} PRIVATE
+            "SHELL:-Xlinker /MERGE:.rdata=.data -Xlinker /MERGE:.bss=.data")
     elseif(CMAKE_C_COMPILER_ID STREQUAL "Clang")
         # LLD's MinGW driver already merges .edata into .rdata, which is
         # merged into .data below.
@@ -126,5 +130,7 @@ foreach(_keyboard_layout ${_keyboard_layouts})
     endif()
 
     add_dependencies(${_keyboard_layout} xdk)
-    add_cd_file(TARGET ${_keyboard_layout} DESTINATION reactos/system32 FOR all)
+    add_cd_file(TARGET ${_keyboard_layout} DESTINATION libernt/system32 FOR all)
+    # The kernel loads the layouts itself, so its catalog lists them
+    set_property(GLOBAL APPEND PROPERTY CI_SYSTEM_DRIVERS ${_keyboard_layout})
 endforeach()

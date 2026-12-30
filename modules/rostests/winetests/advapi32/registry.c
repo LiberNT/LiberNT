@@ -1734,7 +1734,7 @@ static void test_reg_load_app_key(void)
     delete_dir(hivefilepath);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void test_reg_load_app_key_private(void)
 {
     static const struct
@@ -5237,7 +5237,7 @@ START_TEST(registry)
     test_classesroot_mask();
     test_reg_load_key();
     test_reg_load_app_key();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     test_reg_load_app_key_private();
 #endif
     test_reg_copy_tree();

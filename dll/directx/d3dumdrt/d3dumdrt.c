@@ -33,6 +33,8 @@
 #include <d3dkmthk.h>
 #include <d3dumddi.h>
 #include <pseh/pseh2.h>
+#define NDEBUG
+#include <debug.h>
 #include "d3dumdrt.h"
 
 #define D3DUMDRT_DEVICE_MAGIC 0x54524D44u   /* 'DMRT' */
@@ -149,6 +151,7 @@ static PFND3DKMT_CREATECONTEXT     pfnCreateContext;
 static PFND3DKMT_SETCONTEXTSCHEDULINGPRIORITY pfnSetContextSchedulingPriority;
 static PFND3DKMT_DESTROYCONTEXT    pfnDestroyContext;
 static PFND3DKMT_ESCAPE            pfnEscape;
+static PFND3DKMT_GETDEVICESTATE    pfnGetDeviceState;
 static PFND3DKMT_SETDISPLAYMODE    pfnSetDisplayMode;
 static PFND3DKMT_CREATEOVERLAY     pfnCreateOverlay;
 static PFND3DKMT_UPDATEOVERLAY     pfnUpdateOverlay;
@@ -222,6 +225,7 @@ static BOOL D3DUmdRtResolveProcs(VOID)
     RESOLVE(SetContextSchedulingPriority, SETCONTEXTSCHEDULINGPRIORITY);
     RESOLVE(DestroyContext, DESTROYCONTEXT);
     RESOLVE(Escape, ESCAPE);
+    RESOLVE(GetDeviceState, GETDEVICESTATE);
     RESOLVE(SetDisplayMode, SETDISPLAYMODE);
     RESOLVE(CreateOverlay, CREATEOVERLAY);
     RESOLVE(UpdateOverlay, UPDATEOVERLAY);
@@ -1782,6 +1786,63 @@ D3DUmdRtDestroyOverlayCb(
  * Escape -- the driver's private channel to its own kernel half
  * ------------------------------------------------------------------------ */
 
+static HRESULT D3DUmdRtQueryExecutionState(HANDLE hAdapter, CONST D3DDDICB_ESCAPE *pData)
+{
+    PD3DUMDRT_DEVICE Device;
+    D3DDDI_EXECUTIONSTATEESCAPE *Query;
+    D3DKMT_GETDEVICESTATE State;
+    NTSTATUS Status;
+
+    ASSERT(pData != NULL);
+    ASSERT(pData->Flags.DeviceStatusQuery);
+    ASSERT(pData->PrivateDriverDataSize == sizeof(D3DDDI_EXECUTIONSTATEESCAPE));
+
+    if (pData->pPrivateDriverData == NULL || pData->hDevice == NULL ||
+        pData->Flags.HardwareAccess || pData->Flags.ChangeFrameLatency ||
+        pfnGetDeviceState == NULL)
+    {
+        return E_INVALIDARG;
+    }
+    Device = D3DUmdRtDevice(pData->hDevice);
+    if (Device == NULL || Device->hAdapter != (D3DKMT_HANDLE)(ULONG_PTR)hAdapter)
+        return E_INVALIDARG;
+
+    ZeroMemory(&State, sizeof(State));
+    State.hDevice = Device->hDevice;
+    State.StateType = D3DKMT_DEVICESTATE_EXECUTION;
+    Status = pfnGetDeviceState(&State);
+    if (Status < 0)
+        return D3DUmdRtStatusToHresult(Status);
+
+    Query = (D3DDDI_EXECUTIONSTATEESCAPE *)pData->pPrivateDriverData;
+    switch (State.ExecutionState)
+    {
+        case D3DKMT_DEVICEEXECUTION_ACTIVE:
+            Query->State = D3DDDI_DEVICEEXECUTION_ACTIVE;
+            break;
+        case D3DKMT_DEVICEEXECUTION_RESET:
+            Query->State = D3DDDI_DEVICEEXECUTION_RESET;
+            break;
+        case D3DKMT_DEVICEEXECUTION_HUNG:
+            Query->State = D3DDDI_DEVICEEXECUTION_HUNG;
+            break;
+        case D3DKMT_DEVICEEXECUTION_STOPPED:
+            Query->State = D3DDDI_DEVICEEXECUTION_STOPPED;
+            break;
+        case D3DKMT_DEVICEEXECUTION_ERROR_OUTOFMEMORY:
+            Query->State = D3DDDI_DEVICEEXECUTION_ERROR_OUTOFMEMORY;
+            break;
+        case D3DKMT_DEVICEEXECUTION_ERROR_DMAFAULT:
+        case D3DKMT_DEVICEEXECUTION_ERROR_DMAPAGEFAULT:
+            /* FIXME: D3DDDI_DEVICEEXECUTION_STATE has no page-fault state; reported as a DMA fault. */
+            Query->State = D3DDDI_DEVICEEXECUTION_ERROR_DMAFAULT;
+            break;
+        default:
+            return E_FAIL;
+    }
+    return S_OK;
+}
+
 static HRESULT APIENTRY D3DUmdRtEscapeCb(HANDLE hAdapter, CONST D3DDDICB_ESCAPE *pData)
 {
     PD3DUMDRT_DEVICE Device;
@@ -1789,6 +1850,18 @@ static HRESULT APIENTRY D3DUmdRtEscapeCb(HANDLE hAdapter, CONST D3DDDICB_ESCAPE 
 
     if (pData == NULL || pfnEscape == NULL)
         return E_INVALIDARG;
+
+    if (pData->Flags.DeviceStatusQuery &&
+        pData->PrivateDriverDataSize == sizeof(D3DDDI_EXECUTIONSTATEESCAPE))
+    {
+        return D3DUmdRtQueryExecutionState(hAdapter, pData);
+    }
+    if (pData->Flags.ChangeFrameLatency &&
+        pData->PrivateDriverDataSize == sizeof(D3DDDI_FRAMELATENCYESCAPE))
+    {
+        /* TODO: frame latency changes for a single-vendor linked adapter */
+        return E_INVALIDARG;
+    }
 
     ZeroMemory(&Escape, sizeof(Escape));
     /* Escape is the one callback keyed on the adapter rather than the device,
@@ -2124,8 +2197,7 @@ D3DUmdRtOfferAllocations2Cb(
         pfnOfferAllocations == NULL ||
         pData->NumAllocations == 0 ||
         (pData->pResources == NULL) ==
-            (pData->HandleList == NULL) ||
-        pData->Flags.Reserved != 0)
+            (pData->HandleList == NULL))
     {
         return E_INVALIDARG;
     }
@@ -3050,7 +3122,15 @@ D3DUmdRtOpenSyncObjectFromNtHandle(HANDLE hRuntimeDevice, HANDLE NtHandle, D3DKM
     ZeroMemory(&Open, sizeof(Open));
     Open.hNtHandle = NtHandle;
     Open.hDevice = Device->hDevice;
+    Open.Flags.Shared = 1;
+    Open.Flags.NtSecuritySharing = 1;
+    Open.Flags.NoGPUAccess = 1;
     Status = pfnOpenSyncObjectFromNtHandle2(&Open);
+    if (Status == STATUS_INVALID_PARAMETER)
+    {
+        Open.Flags.NoGPUAccess = 0;
+        Status = pfnOpenSyncObjectFromNtHandle2(&Open);
+    }
     if (Status < 0 || Open.hSyncObject == 0)
     {
         HeapFree(GetProcessHeap(), 0, SyncObject);
@@ -3222,6 +3302,55 @@ D3DUmdRtEnqueueSetEvent(HANDLE hDevice, HANDLE Event)
 #endif
 }
 
+#if (D3D_UMD_INTERFACE_VERSION >= D3D_UMD_INTERFACE_VERSION_WDDM2_0)
+static VOID
+D3DUmdRtCountMonitoredFences(PD3DUMDRT_DEVICE Device, CONST D3DKMT_HANDLE *Handles, UINT Count, UINT *Monitored, UINT *Other);
+
+/* A fence that came with a shared resource is not monitored: it has no CPU or GPU address and takes the WDDM 1.2 calls. */
+static BOOL
+D3DUmdRtIsMonitoredFence(PD3DUMDRT_DEVICE Device, D3DKMT_HANDLE hSyncObject)
+{
+    UINT Monitored, Other;
+
+    D3DUmdRtCountMonitoredFences(Device, &hSyncObject, 1, &Monitored, &Other);
+    return Monitored != 0;
+}
+
+static HRESULT
+D3DUmdRtWaitLegacyFence(D3DKMT_HANDLE hContext, D3DKMT_HANDLE hSyncObject, UINT64 Value)
+{
+    D3DKMT_WAITFORSYNCHRONIZATIONOBJECT2 Wait;
+
+    if (pfnWaitForSynchronizationObject2 == NULL)
+        return E_NOTIMPL;
+    ZeroMemory(&Wait, sizeof(Wait));
+    Wait.hContext = hContext;
+    Wait.ObjectCount = 1;
+    Wait.ObjectHandleArray[0] = hSyncObject;
+    Wait.Fence.FenceValue = Value;
+    return D3DUmdRtStatusToHresult(pfnWaitForSynchronizationObject2(&Wait));
+}
+
+static HRESULT
+D3DUmdRtSignalLegacyFence(const D3DKMT_HANDLE *Contexts, UINT Count, D3DKMT_HANDLE hSyncObject, UINT64 Value)
+{
+    D3DKMT_SIGNALSYNCHRONIZATIONOBJECT2 Signal;
+    UINT Index;
+
+    if (pfnSignalSynchronizationObject2 == NULL || Count == 0)
+        return E_NOTIMPL;
+    ZeroMemory(&Signal, sizeof(Signal));
+    Signal.hContext = Contexts[0];
+    Signal.ObjectCount = 1;
+    Signal.ObjectHandleArray[0] = hSyncObject;
+    Signal.BroadcastContextCount = Count - 1;
+    for (Index = 1; Index < Count; ++Index)
+        Signal.BroadcastContext[Index - 1] = Contexts[Index];
+    Signal.Fence.FenceValue = Value;
+    return D3DUmdRtStatusToHresult(pfnSignalSynchronizationObject2(&Signal));
+}
+#endif
+
 static HRESULT
 D3DUmdRtFenceOperation(HANDLE hDevice, D3DKMT_HANDLE hSyncObject, UINT64 Value, BOOL Wait)
 {
@@ -3230,10 +3359,12 @@ D3DUmdRtFenceOperation(HANDLE hDevice, D3DKMT_HANDLE hSyncObject, UINT64 Value, 
     PD3DUMDRT_CONTEXT Context, Captured[D3DDDI_MAX_BROADCAST_CONTEXT];
     D3DKMT_HANDLE Contexts[D3DDDI_MAX_BROADCAST_CONTEXT];
     UINT Count = 0, Index;
+    BOOL Monitored;
     HRESULT Result = S_OK;
 
     if (Device == NULL || hSyncObject == 0)
         return E_INVALIDARG;
+    Monitored = D3DUmdRtIsMonitoredFence(Device, hSyncObject);
     EnterCriticalSection(&D3DUmdRtDeviceLock);
     for (Context = Device->Contexts; Context != NULL; Context = Context->Next)
     {
@@ -3253,9 +3384,11 @@ D3DUmdRtFenceOperation(HANDLE hDevice, D3DKMT_HANDLE hSyncObject, UINT64 Value, 
 
     if (Wait)
     {
-        if (pfnWaitForSynchronizationObjectFromGpu == NULL)
+        for (Index = 0; !Monitored && Index < Count && SUCCEEDED(Result); ++Index)
+            Result = D3DUmdRtWaitLegacyFence(Contexts[Index], hSyncObject, Value);
+        if (Monitored && pfnWaitForSynchronizationObjectFromGpu == NULL)
             Result = E_NOTIMPL;
-        for (Index = 0; Index < Count && SUCCEEDED(Result); ++Index)
+        for (Index = 0; Monitored && Index < Count && SUCCEEDED(Result); ++Index)
         {
             D3DKMT_WAITFORSYNCHRONIZATIONOBJECTFROMGPU WaitData;
 
@@ -3267,6 +3400,10 @@ D3DUmdRtFenceOperation(HANDLE hDevice, D3DKMT_HANDLE hSyncObject, UINT64 Value, 
             Result = D3DUmdRtStatusToHresult(
                          pfnWaitForSynchronizationObjectFromGpu(&WaitData));
         }
+    }
+    else if (!Monitored)
+    {
+        Result = D3DUmdRtSignalLegacyFence(Contexts, Count, hSyncObject, Value);
     }
     else if (Count != 0)
     {
@@ -3692,6 +3829,27 @@ D3DUmdRtCreateDeviceCallbacksEx(
     return S_OK;
 }
 
+static VOID
+D3DUmdRtReportRetainedObjects(PD3DUMDRT_DEVICE Device)
+{
+    PD3DUMDRT_RESOURCE Resource;
+    PD3DUMDRT_SYNC_OBJECT SyncObject;
+    PD3DUMDRT_CONTEXT Context;
+    PD3DUMDRT_OVERLAY Overlay;
+    ULONG Resources = 0, SyncObjects = 0, Contexts = 0, Overlays = 0;
+
+    for (Resource = Device->Resources; Resource != NULL; Resource = Resource->Next)
+        ++Resources;
+    for (SyncObject = Device->SyncObjects; SyncObject != NULL; SyncObject = SyncObject->Next)
+        ++SyncObjects;
+    for (Context = Device->Contexts; Context != NULL; Context = Context->Next)
+        ++Contexts;
+    for (Overlay = Device->Overlays; Overlay != NULL; Overlay = Overlay->Next)
+        ++Overlays;
+    DPRINT1("The driver kept %ld objects: %lu contexts, %lu resources, %lu synchronization objects, %lu overlays\n",
+            Device->LiveObjectCount, Contexts, Resources, SyncObjects, Overlays);
+}
+
 HRESULT WINAPI
 D3DUmdRtDestroyDeviceCallbacks(HANDLE hRuntimeDevice)
 {
@@ -3718,6 +3876,7 @@ D3DUmdRtDestroyDeviceCallbacks(HANDLE hRuntimeDevice)
      */
     if (Device != NULL && InterlockedCompareExchange(&Device->LiveObjectCount, 0, 0) != 0)
     {
+        D3DUmdRtReportRetainedObjects(Device);
         LeaveCriticalSection(&D3DUmdRtDeviceLock);
         return E_FAIL;
     }

@@ -30,7 +30,7 @@ MiAllocateSystemImage(
 
     do
     {
-        Status = MiReserveSystemPtesEx(&MiSystem, Pages, &Base);
+        Status = MiReserveSystemImage(&MiSystem, Pages, &Base);
     } while (Status == STATUS_NO_MEMORY && NT_SUCCESS(MiWaitForMemory(Status, &Attempts)));
     if (!NT_SUCCESS(Status))
         return Status;
@@ -44,7 +44,7 @@ MiAllocateSystemImage(
 
     if (!NT_SUCCESS(Status))
     {
-        MiReleaseSystemPtes(&MiSystem, Base, Pages);
+        MiReleaseSystemImage(&MiSystem, Base, Pages);
         return Status;
     }
 
@@ -57,7 +57,7 @@ BOOLEAN
 MiIsLoadedSystemImage(
     _In_ PVOID ImageBase)
 {
-    return MiSystemPtesContain(&MiSystem, (ULONG64)(ULONG_PTR)ImageBase, 1);
+    return MiSystemImagesContain(&MiSystem, (ULONG64)(ULONG_PTR)ImageBase, 1);
 }
 
 static
@@ -70,7 +70,7 @@ MiFreeSystemImage(
         return;
 
     MiSystemDecommitPages(&MiSystem, (ULONG64)(ULONG_PTR)ImageBase, Pages);
-    MiReleaseSystemPtes(&MiSystem, (ULONG64)(ULONG_PTR)ImageBase, Pages);
+    MiReleaseSystemImage(&MiSystem, (ULONG64)(ULONG_PTR)ImageBase, Pages);
 }
 
 static
@@ -506,6 +506,8 @@ MmPrepareSystemImage(
                                        &PreparedImage->Section, NULL);
     ZwClose(SectionHandle);
     if (NT_SUCCESS(Status))
+        Status = MiValidateDriverSigning(PreparedImage->Section, FileName);
+    if (NT_SUCCESS(Status))
         return STATUS_SUCCESS;
 
 Fail:
@@ -536,6 +538,7 @@ MiCreateImageEntry(
     Entry->EntryPoint = (PUCHAR)ImageBase + Headers->OptionalHeader.AddressOfEntryPoint;
     Entry->SizeOfImage = ImageSize;
     Entry->CheckSum = Headers->OptionalHeader.CheckSum;
+    Entry->TimeDateStamp = Headers->FileHeader.TimeDateStamp;
     Entry->SectionPointer = Section;
     Entry->LoadCount = 1;
     Entry->LoadedImports = MM_SYSLDR_NO_IMPORTS;
@@ -816,11 +819,7 @@ MmLoadSystemImageEx(
 
     Status = MiLoadImageSection((PSECTION *)&Prepared.Section, &ImageBase, FileName, SessionLoad, NULL);
     ASSERT(Status != STATUS_ALREADY_COMMITTED);
-    if (!SessionLoad)
-    {
-        ObDereferenceObject(Prepared.Section);
-        Prepared.Section = NULL;
-    }
+    ASSERT(Prepared.Section != NULL);
 
     if (!NT_SUCCESS(Status))
     {
@@ -849,7 +848,8 @@ MmLoadSystemImageEx(
         goto Unlock;
     }
 
-    ASSERT(SessionLoad ? (Prepared.Section != NULL && MmIsSessionAddress(ImageBase)) : (Prepared.Section == NULL));
+    ASSERT(Entry->SectionPointer == Prepared.Section);
+    ASSERT(SessionLoad == MmIsSessionAddress(ImageBase));
     Prepared.Section = NULL;
 
     if (SessionLoad)
@@ -942,7 +942,10 @@ MmUnloadSystemImage(
 
     Published = (BOOLEAN)(Entry->InLoadOrderLinks.Flink != NULL);
     if (Published)
+    {
         MiWithdrawSystemImage(Entry);
+        MiRememberUnloadedDriver(Entry);
+    }
 
     MiFreeSystemImage(Entry->DllBase, (ULONG)(ROUND_TO_PAGES(Entry->SizeOfImage) >> PAGE_SHIFT));
 

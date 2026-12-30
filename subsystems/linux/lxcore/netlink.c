@@ -8,6 +8,9 @@
 #include "lxcore.h"
 #include <tdiinfo.h>
 #include <tcpioctl.h>
+#include <ipifcons.h>
+#include <nldef.h>
+#include <libernt/tcpip_undoc.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -55,6 +58,46 @@
 #define LX_RTM_MAX                  123
 
 #define LX_GENL_ID_CTRL             0x10
+#define LX_GENL_ID_MPTCP            (LX_GENL_ID_CTRL + 3)
+#define LX_MPTCP_PM_ADD_ADDR        1
+#define LX_MPTCP_PM_DEL_ADDR        2
+#define LX_MPTCP_PM_GET_ADDR        3
+#define LX_MPTCP_PM_FLUSH_ADDRS     4
+#define LX_MPTCP_PM_SET_FLAGS       7
+#define LX_MPTCP_PM_ADDR            1
+#define LX_MPTCP_PM_TOKEN           4
+#define LX_MPTCP_PM_LOCAL_ID        5
+#define LX_MPTCP_PM_REMOTE          6
+#define LX_MPTCP_ADDR_FAMILY        1
+#define LX_MPTCP_ADDR_ID            2
+#define LX_MPTCP_ADDR_V4            3
+#define LX_MPTCP_ADDR_V6            4
+#define LX_MPTCP_ADDR_PORT          5
+#define LX_MPTCP_ADDR_FLAGS         6
+#define LX_MPTCP_ADDR_IFINDEX       7
+#define LX_NLA_F_NESTED             0x8000
+#define LX_CTRL_ATTR_MCAST_GROUPS   7
+#define LX_CTRL_GRP_NAME            1
+#define LX_CTRL_GRP_ID              2
+#define LX_MPTCP_EVENT_GROUP        1
+#define LX_MPTCP_EVENT_MASK         (1UL << (LX_MPTCP_EVENT_GROUP - 1))
+#define LX_MPTCP_TOKEN              1
+#define LX_MPTCP_FAMILY             2
+#define LX_MPTCP_LOCAL_ID           3
+#define LX_MPTCP_REMOTE_ID          4
+#define LX_MPTCP_SOURCE4            5
+#define LX_MPTCP_SOURCE6            6
+#define LX_MPTCP_DEST4              7
+#define LX_MPTCP_DEST6              8
+#define LX_MPTCP_SPORT              9
+#define LX_MPTCP_DPORT              10
+#define LX_MPTCP_BACKUP             11
+#define LX_MPTCP_IFINDEX            15
+#define LX_MPTCP_SERVER             18
+#define LX_MPTCP_PM_SET_LIMITS      5
+#define LX_MPTCP_PM_GET_LIMITS      6
+#define LX_MPTCP_PM_RCV_ADD_ADDRS   2
+#define LX_MPTCP_PM_SUBFLOWS        3
 #define LX_CTRL_CMD_NEWFAMILY       1
 #define LX_CTRL_CMD_GETFAMILY       3
 #define LX_CTRL_ATTR_FAMILY_ID      1
@@ -87,6 +130,9 @@
 #define LX_IFA_BROADCAST            4
 #define LX_IFA_CACHEINFO            6
 #define LX_IFA_FLAGS                8
+#define LX_IFA_F_DADFAILED          0x08
+#define LX_IFA_F_DEPRECATED         0x20
+#define LX_IFA_F_TENTATIVE          0x40
 #define LX_IFA_F_PERMANENT          0x80
 
 #define LX_RTA_DST                  1
@@ -124,10 +170,6 @@
 
 #define LX_NL_DATAGRAM              3776
 #define LX_NL_HEADROOM              1024
-#define LX_NL_MAX_LINKS             16
-#define LX_NL_MAX_ADDRESSES         32
-#define LX_NL_MAX_ROUTES            64
-#define LX_NL_MAX_ENTITIES          256
 
 #define LX_NL_ALIGN(Length)         (((Length) + 3) & ~3UL)
 
@@ -335,17 +377,29 @@ typedef struct _LX_NL_STATE
     ULONG LinkCount;
     ULONG AddressCount;
     ULONG RouteCount;
-    LX_NL_LINK Links[LX_NL_MAX_LINKS];
-    LX_NL_ADDRESS Addresses[LX_NL_MAX_ADDRESSES];
-    LX_NL_ROUTE Routes[LX_NL_MAX_ROUTES];
+    ULONG AddressCapacity;
+    ULONG RouteCapacity;
+    PLX_NL_LINK Links;
+    PLX_NL_ADDRESS Addresses;
+    PLX_NL_ROUTE Routes;
 } LX_NL_STATE, *PLX_NL_STATE;
 
 typedef struct _LX_NL_MSG
 {
     LIST_ENTRY Link;
     ULONG Length;
+    ULONG Groups;
     UCHAR Data[1];
 } LX_NL_MSG, *PLX_NL_MSG;
+
+typedef struct _LX_NL_EVENTS
+{
+    ULONG Head;
+    ULONG Count;
+    BOOLEAN Overrun;
+    BOOLEAN Reported;
+    MP_EVENT Items[64];
+} LX_NL_EVENTS, *PLX_NL_EVENTS;
 
 typedef struct _LX_NL_SOCKET
 {
@@ -365,6 +419,9 @@ typedef struct _LX_NL_SOCKET
     BOOLEAN ExtAck;
     BOOLEAN StrictCheck;
     BOOLEAN NoEnobufs;
+    volatile BOOLEAN EventReady;
+    MP_OBSERVER Observer;
+    PLX_NL_EVENTS Events;
     BOOLEAN CapAck;
     BOOLEAN BroadcastError;
     BOOLEAN ListenAllNsid;
@@ -422,7 +479,7 @@ LxNlTdiQuery(
     _Out_ PULONG Returned)
 {
     TCP_REQUEST_QUERY_INFORMATION_EX Request;
-    IO_STATUS_BLOCK Iosb;
+    IO_STATUS_BLOCK Iosb = {0};
     NTSTATUS Status;
 
     RtlZeroMemory(&Request, sizeof(Request));
@@ -433,8 +490,34 @@ LxNlTdiQuery(
     Request.ID.toi_id = Id;
     Status = ZwDeviceIoControlFile(Tcp, NULL, NULL, NULL, &Iosb, IOCTL_TCP_QUERY_INFORMATION_EX,
                                    &Request, sizeof(Request), Buffer, Length);
-    *Returned = NT_SUCCESS(Status) ? (ULONG)Iosb.Information : 0;
+    *Returned = NT_SUCCESS(Status) || Status == STATUS_BUFFER_OVERFLOW || Status == STATUS_BUFFER_TOO_SMALL ?
+                (ULONG)Iosb.Information : 0;
     return Status;
+}
+
+static
+NTSTATUS
+LxNlReadTable(HANDLE Tcp, ULONG Instance, ULONG Id, PUCHAR *Buffer, PULONG Capacity, PULONG Returned)
+{
+    NTSTATUS Status;
+    PUCHAR Larger;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(*Buffer != NULL);
+    for (;;)
+    {
+        Status = LxNlTdiQuery(Tcp, CL_NL_ENTITY, Instance, INFO_CLASS_PROTOCOL, Id, *Buffer, *Capacity, Returned);
+        if (Status != STATUS_BUFFER_OVERFLOW && Status != STATUS_BUFFER_TOO_SMALL)
+            return Status;
+        if (*Returned <= *Capacity || *Returned > MAXLONG)
+            return STATUS_INSUFFICIENT_RESOURCES;
+        Larger = LxAllocPaged(*Returned);
+        if (!Larger)
+            return STATUS_INSUFFICIENT_RESOURCES;
+        LxFreePaged(*Buffer);
+        *Buffer = Larger;
+        *Capacity = *Returned;
+    }
 }
 
 static
@@ -522,25 +605,69 @@ LxNlLoopbackUp(
 
 static
 VOID
-LxNlSnapshot(
-    _Out_ PLX_NL_STATE State,
-    _In_opt_ PLX_NS NetNs)
+LxNlFreeState(PLX_NL_STATE State)
 {
+    LxFreePaged(State->Links);
+    LxFreePaged(State->Addresses);
+    LxFreePaged(State->Routes);
+    LxFreePaged(State);
+}
+
+static
+BOOLEAN
+LxNlReserve(PVOID *Array, PULONG Capacity, ULONG Count, ULONG Extra, ULONG Size)
+{
+    ULONG NewCount;
+    PVOID Data;
+
+    ASSERT(Count <= *Capacity);
+    ASSERT(Size);
+    if (Extra <= *Capacity - Count)
+        return TRUE;
+    if (Extra > MAXULONG / Size - Count)
+        return FALSE;
+    NewCount = max(Count + Extra, min(*Capacity, MAXULONG / Size / 2) * 2);
+    Data = LxAllocPaged((SIZE_T)NewCount * Size);
+    if (!Data)
+        return FALSE;
+    if (Count)
+        RtlCopyMemory(Data, *Array, (SIZE_T)Count * Size);
+    LxFreePaged(*Array);
+    *Array = Data;
+    *Capacity = NewCount;
+    return TRUE;
+}
+
+static
+PLX_NL_STATE
+LxNlSnapshot(_In_opt_ PLX_NS NetNs)
+{
+    PLX_NL_STATE State = LxAllocPaged(sizeof(*State));
     UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Device\\Tcp");
     OBJECT_ATTRIBUTES ObjectAttributes;
     IO_STATUS_BLOCK Iosb;
     TDIEntityID *Entities = NULL;
     PUCHAR Buffer = NULL;
-    ULONG EntityCount = 0, Returned, Index, Item, NextIndex = 2, Ether = 0;
+    ULONG Capacity = LX_IO_CHUNK;
+    ULONG EntityCount = 0, Returned, Index, Item, LoopbackIndex = 0;
     BOOLEAN HaveLoopback = FALSE;
     HANDLE Tcp = NULL;
     NTSTATUS Status;
 
+    if (!State)
+        return NULL;
     RtlZeroMemory(State, sizeof(*State));
+    if (!LxNlReserve((PVOID *)&State->Addresses, &State->AddressCapacity, 0, 1, sizeof(LX_NL_ADDRESS)))
+        goto failed;
     if (!LxNlIsRootNs(NetNs))
     {
-        PLX_NL_LINK Link = &State->Links[State->LinkCount++];
+        PLX_NL_LINK Link;
 
+        State->Links = LxAllocPaged(sizeof(*Link));
+        if (!State->Links)
+            goto failed;
+        Link = &State->Links[State->LinkCount++];
+        RtlZeroMemory(Link, sizeof(*Link));
         Link->Index = 1;
         Link->NtIndex = MAXULONG;
         Link->Loopback = TRUE;
@@ -555,29 +682,36 @@ LxNlSnapshot(
             State->Addresses[State->AddressCount].Mask = 0x000000FF;
             State->AddressCount++;
         }
-        return;
+        return State;
     }
     InitializeObjectAttributes(&ObjectAttributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
     Status = ZwCreateFile(&Tcp, GENERIC_READ | SYNCHRONIZE, &ObjectAttributes, &Iosb, NULL, FILE_ATTRIBUTE_NORMAL,
                           FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
     if (NT_SUCCESS(Status))
     {
-        Entities = LxAllocPaged(LX_NL_MAX_ENTITIES * sizeof(TDIEntityID));
-        Buffer = LxAllocPaged(LX_IO_CHUNK);
+        Entities = LxAllocPaged(MAX_TDI_ENTITIES * sizeof(TDIEntityID));
+        Buffer = LxAllocPaged(Capacity);
     }
     if ((Entities != NULL) && (Buffer != NULL) &&
         NT_SUCCESS(LxNlTdiQuery(Tcp, GENERIC_ENTITY, 0, INFO_CLASS_GENERIC, ENTITY_LIST_ID, Entities,
-                                LX_NL_MAX_ENTITIES * sizeof(TDIEntityID), &Returned)))
+                                MAX_TDI_ENTITIES * sizeof(TDIEntityID), &Returned)))
     {
         EntityCount = Returned / sizeof(TDIEntityID);
     }
+    if (Tcp && (!Entities || !Buffer))
+        goto failed;
+    ASSERT(EntityCount <= MAX_TDI_ENTITIES);
+    State->Links = LxAllocPaged((EntityCount + 1) * sizeof(LX_NL_LINK));
+    if (!State->Links)
+        goto failed;
+    RtlZeroMemory(State->Links, (EntityCount + 1) * sizeof(LX_NL_LINK));
 
     for (Index = 0; Index < EntityCount; Index++)
     {
         IFEntry *Entry = (IFEntry *)Buffer;
         PLX_NL_LINK Link;
 
-        if ((Entities[Index].tei_entity != IF_ENTITY) || (State->LinkCount >= LX_NL_MAX_LINKS))
+        if (Entities[Index].tei_entity != IF_ENTITY)
             continue;
         if (!NT_SUCCESS(LxNlTdiQuery(Tcp, IF_ENTITY, Entities[Index].tei_instance, INFO_CLASS_PROTOCOL,
                                      IF_MIB_STATS_ID, Buffer, LX_IO_CHUNK, &Returned)) ||
@@ -591,6 +725,9 @@ LxNlSnapshot(
         Link = &State->Links[State->LinkCount++];
         Link->NtIndex = Entry->if_index;
         Link->Loopback = (Entry->if_type == LX_NT_IF_TYPE_LOOPBACK);
+        Link->Up = Entry->if_adminstatus == MIB_IF_ADMIN_STATUS_UP;
+        if (Link->Loopback && !LoopbackIndex)
+            LoopbackIndex = Link->NtIndex;
         Link->Running = Link->Loopback || (Entry->if_operstatus == LX_NT_IF_OPER_OPERATIONAL);
         Link->Mtu = Link->Loopback ? 65536 : Entry->if_mtu;
         Link->MacLength = min(Entry->if_physaddrlen, sizeof(Link->Mac));
@@ -628,18 +765,20 @@ LxNlSnapshot(
         else
         {
             Link->Loopback = FALSE;
-            Link->Index = NextIndex++;
-            RtlStringCbPrintfA(Link->Name, sizeof(Link->Name), "eth%lu", Ether++);
+            Link->Index = !LoopbackIndex ? Link->NtIndex + 1 : (Link->NtIndex == 1 ? LoopbackIndex : Link->NtIndex);
+            ASSERT(Link->Index > 1);
+            RtlStringCbPrintfA(Link->Name, sizeof(Link->Name), "eth%lu", Link->Index - 2);
         }
     }
     {
-        if (!HaveLoopback && (State->LinkCount < LX_NL_MAX_LINKS))
+        if (!HaveLoopback)
         {
             PLX_NL_LINK Link = &State->Links[State->LinkCount++];
 
             Link->Index = 1;
             Link->NtIndex = MAXULONG;
             Link->Loopback = TRUE;
+            Link->Up = TRUE;
             Link->Running = TRUE;
             Link->Mtu = 65536;
             RtlStringCbCopyA(Link->Name, sizeof(Link->Name), "lo");
@@ -652,18 +791,22 @@ LxNlSnapshot(
 
     for (Index = 0; Index < EntityCount; Index++)
     {
-        IPAddrEntry *Address = (IPAddrEntry *)Buffer;
+        IPAddrEntry *Address;
         ULONG Count;
 
         if (Entities[Index].tei_entity != CL_NL_ENTITY)
             continue;
-        if (!NT_SUCCESS(LxNlTdiQuery(Tcp, CL_NL_ENTITY, Entities[Index].tei_instance, INFO_CLASS_PROTOCOL,
-                                     IP_MIB_ADDRTABLE_ENTRY_ID, Buffer, LX_IO_CHUNK, &Returned)))
-        {
+        Status = LxNlReadTable(Tcp, Entities[Index].tei_instance, IP_MIB_ADDRTABLE_ENTRY_ID, &Buffer, &Capacity, &Returned);
+        if (Status == STATUS_INSUFFICIENT_RESOURCES)
+            goto failed;
+        if (!NT_SUCCESS(Status))
             continue;
-        }
+        ASSERT(Returned <= Capacity);
+        Address = (IPAddrEntry *)Buffer;
         Count = Returned / sizeof(IPAddrEntry);
-        for (Item = 0; (Item < Count) && (State->AddressCount < LX_NL_MAX_ADDRESSES); Item++)
+        if (!LxNlReserve((PVOID *)&State->Addresses, &State->AddressCapacity, State->AddressCount, Count, sizeof(LX_NL_ADDRESS)))
+            goto failed;
+        for (Item = 0; Item < Count; Item++)
         {
             PLX_NL_LINK Link = LxNlLinkByNtIndex(State, Address[Item].iae_index);
 
@@ -675,13 +818,16 @@ LxNlSnapshot(
             State->AddressCount++;
         }
 
-        if (!NT_SUCCESS(LxNlTdiQuery(Tcp, CL_NL_ENTITY, Entities[Index].tei_instance, INFO_CLASS_PROTOCOL,
-                                     IP_MIB_ARPTABLE_ENTRY_ID, Buffer, LX_IO_CHUNK, &Returned)))
-        {
+        Status = LxNlReadTable(Tcp, Entities[Index].tei_instance, IP_MIB_ARPTABLE_ENTRY_ID, &Buffer, &Capacity, &Returned);
+        if (Status == STATUS_INSUFFICIENT_RESOURCES)
+            goto failed;
+        if (!NT_SUCCESS(Status))
             continue;
-        }
+        ASSERT(Returned <= Capacity);
         Count = Returned / sizeof(LX_NT_ROUTE);
-        for (Item = 0; (Item < Count) && (State->RouteCount < LX_NL_MAX_ROUTES); Item++)
+        if (!LxNlReserve((PVOID *)&State->Routes, &State->RouteCapacity, State->RouteCount, Count, sizeof(LX_NL_ROUTE)))
+            goto failed;
+        for (Item = 0; Item < Count; Item++)
         {
             PLX_NT_ROUTE Route = &((PLX_NT_ROUTE)Buffer)[Item];
             PLX_NL_LINK Link = LxNlLinkByNtIndex(State, Route->Index);
@@ -707,12 +853,17 @@ LxNlSnapshot(
         }
     }
 
-    for (Index = 0; Index < State->LinkCount; Index++)
-        State->Links[Index].Up = TRUE;
+    goto done;
+
+failed:
+    LxNlFreeState(State);
+    State = NULL;
+done:
     LxFreePaged(Entities);
     LxFreePaged(Buffer);
     if (Tcp != NULL)
         ZwClose(Tcp);
+    return State;
 }
 
 static
@@ -730,7 +881,7 @@ LxNlQueue(
     RtlCopyMemory(Message->Data, Data, Length);
     KeWaitForSingleObject(&Socket->Lock, Executive, KernelMode, FALSE, NULL);
     InsertTailList(&Socket->Queue, &Message->Link);
-    Socket->QueueBytes += Length;
+    WriteULongRelease(&Socket->QueueBytes, Socket->QueueBytes + Length);
     KeSetEvent(&Socket->Lock, IO_NO_INCREMENT, FALSE);
     LxPollWake(&Socket->Poll, LX_POLLIN | LX_POLLRDNORM);
 }
@@ -953,27 +1104,95 @@ LxNlEmitAddress(
 
 static
 VOID
-LxNlEmitLoopback6(
-    _Inout_ PLX_NL_BUILDER Builder,
-    _In_ PLX_NLMSGHDR Request)
+LxNlEmitAddress6(PLX_NL_BUILDER Builder, PLX_NLMSGHDR Request, ULONG Index, const IP6_ADDRESS_ROW *Row)
 {
-    static const UCHAR Loopback[16] = { 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1 };
     PLX_IFADDRMSG Info = LxNlBegin(Builder, Request, LX_RTM_NEWADDR, LX_NLM_F_MULTI, sizeof(LX_IFADDRMSG));
-    LX_NL_CACHEINFO Cache;
+    LX_NL_CACHEINFO Cache = {0};
 
+    ASSERT(Row->PrefixLength <= 128);
     Info->Family = LX_AF_INET6;
-    Info->PrefixLength = 128;
-    Info->Flags = LX_IFA_F_PERMANENT;
-    Info->Scope = LX_RT_SCOPE_HOST;
-    Info->Index = 1;
-    LxNlAttr(Builder, LX_IFA_ADDRESS, Loopback, sizeof(Loopback));
-    LxNlAttrU32(Builder, LX_IFA_FLAGS, LX_IFA_F_PERMANENT);
-    Cache.Preferred = MAXULONG;
-    Cache.Valid = MAXULONG;
-    Cache.Created = 0;
-    Cache.Updated = 0;
+    Info->PrefixLength = (UCHAR)Row->PrefixLength;
+    Info->Flags = Row->ValidLifetime == MAXULONG ? LX_IFA_F_PERMANENT : 0;
+    if (Row->DadState == IpDadStateTentative)
+        Info->Flags |= LX_IFA_F_TENTATIVE;
+    if (Row->DadState == IpDadStateDuplicate)
+        Info->Flags |= LX_IFA_F_DADFAILED;
+    if (Row->DadState == IpDadStateDeprecated)
+        Info->Flags |= LX_IFA_F_DEPRECATED;
+    Info->Scope = Index == 1 ? LX_RT_SCOPE_HOST :
+                  (Row->Address[0] == 0xfe && (Row->Address[1] & 0xc0) == 0x80 ? LX_RT_SCOPE_LINK : LX_RT_SCOPE_UNIVERSE);
+    Info->Index = Index;
+    LxNlAttr(Builder, LX_IFA_ADDRESS, Row->Address, sizeof(Row->Address));
+    LxNlAttrU32(Builder, LX_IFA_FLAGS, Info->Flags);
+    Cache.Preferred = Row->PreferredLifetime;
+    Cache.Valid = Row->ValidLifetime;
     LxNlAttr(Builder, LX_IFA_CACHEINFO, &Cache, sizeof(Cache));
     LxNlEnd(Builder);
+}
+
+static
+LONG
+LxNlAddresses6(PLX_NL_BUILDER Builder, PLX_NLMSGHDR Request, PLX_NL_STATE State)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Device\\Ip6");
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK Iosb;
+    HANDLE Device;
+    PIP6_TABLE_HEADER Table = NULL;
+    ULONG Length = sizeof(*Table) + State->LinkCount * sizeof(IP6_ADDRESS_ROW);
+    ULONG Selector = Ip6TableAddresses;
+    BOOLEAN HaveLoopback = FALSE;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (LxNlIsRootNs(Builder->Socket->NetNs) &&
+        NT_SUCCESS(ZwCreateFile(&Device, GENERIC_READ | SYNCHRONIZE, &Attributes, &Iosb, NULL, FILE_ATTRIBUTE_NORMAL,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0)))
+    {
+        for (;;)
+        {
+            Table = LxAllocPaged(Length);
+            if (!Table)
+                break;
+            Status = ZwDeviceIoControlFile(Device, NULL, NULL, NULL, &Iosb, IOCTL_IP6_QUERY_TABLE,
+                                           &Selector, sizeof(Selector), Table, Length);
+            if (Status != STATUS_BUFFER_OVERFLOW || Iosb.Information < sizeof(*Table) || Table->Needed <= Length)
+                break;
+            Length = Table->Needed;
+            LxFreePaged(Table);
+        }
+        ZwClose(Device);
+        if (!Table)
+            return -LX_ENOMEM;
+        if (!NT_SUCCESS(Status) || Iosb.Information < sizeof(*Table) || Iosb.Information > Length ||
+            Table->Count > (Iosb.Information - sizeof(*Table)) / sizeof(IP6_ADDRESS_ROW))
+        {
+            LxFreePaged(Table);
+            return -LX_EIO;
+        }
+        for (ULONG i = 0; i < Table->Count; ++i)
+        {
+            const IP6_ADDRESS_ROW *Row = (PIP6_ADDRESS_ROW)(Table + 1) + i;
+            PLX_NL_LINK Link = LxNlLinkByNtIndex(State, Row->Index);
+
+            if (!Link || Row->PrefixLength > 128)
+                continue;
+            LxNlEmitAddress6(Builder, Request, Link->Index, Row);
+            HaveLoopback |= Link->Loopback;
+        }
+        LxFreePaged(Table);
+    }
+    if (!HaveLoopback && LxNlLoopbackUp(State))
+    {
+        IP6_ADDRESS_ROW Row = {0};
+
+        Row.Address[15] = 1;
+        Row.PrefixLength = 128;
+        Row.PreferredLifetime = Row.ValidLifetime = MAXULONG;
+        LxNlEmitAddress6(Builder, Request, 1, &Row);
+    }
+    return 0;
 }
 
 static
@@ -1106,10 +1325,9 @@ LxNlSetLink(
         Offset += LX_NL_ALIGN(AttributeLength);
     }
 
-    State = LxAllocPaged(sizeof(*State));
+    State = LxNlSnapshot(NetNs);
     if (State == NULL)
         return -LX_ENOMEM;
-    LxNlSnapshot(State, NetNs);
     for (Index = 0; Index < State->LinkCount; Index++)
     {
         PLX_NL_LINK Candidate = &State->Links[Index];
@@ -1140,7 +1358,7 @@ LxNlSetLink(
         Result = LxNlChangeFlags(NetNs, Link, Info->Flags, (Info->Change != 0) ? Info->Change : MAXULONG);
     }
 
-    LxFreePaged(State);
+    LxNlFreeState(State);
     return Result;
 }
 
@@ -1217,10 +1435,9 @@ LxNlRoute(
         return 0;
     }
 
-    State = LxAllocPaged(sizeof(*State));
+    State = LxNlSnapshot(Builder->Socket->NetNs);
     if (State == NULL)
         return -LX_ENOMEM;
-    LxNlSnapshot(State, Builder->Socket->NetNs);
 
     if (Request->Type == LX_RTM_GETLINK)
     {
@@ -1254,7 +1471,7 @@ LxNlRoute(
             }
             if (!*Replied)
             {
-                LxFreePaged(State);
+                LxNlFreeState(State);
                 return -LX_ENODEV;
             }
         }
@@ -1263,7 +1480,7 @@ LxNlRoute(
     {
         if (!Dump)
         {
-            LxFreePaged(State);
+            LxNlFreeState(State);
             return -LX_EOPNOTSUPP;
         }
         if ((Family == LX_AF_UNSPEC) || (Family == LX_AF_INET))
@@ -1271,8 +1488,16 @@ LxNlRoute(
             for (Index = 0; Index < State->AddressCount; Index++)
                 LxNlEmitAddress(Builder, Request, State, &State->Addresses[Index]);
         }
-        if (((Family == LX_AF_UNSPEC) || (Family == LX_AF_INET6)) && LxNlLoopbackUp(State))
-            LxNlEmitLoopback6(Builder, Request);
+        if (Family == LX_AF_UNSPEC || Family == LX_AF_INET6)
+        {
+            LONG Error = LxNlAddresses6(Builder, Request, State);
+
+            if (Error)
+            {
+                LxNlFreeState(State);
+                return Error;
+            }
+        }
         LxNlDone(Builder, Request);
         *Replied = TRUE;
     }
@@ -1280,7 +1505,7 @@ LxNlRoute(
     {
         if (!Dump)
         {
-            LxFreePaged(State);
+            LxNlFreeState(State);
             return -LX_EOPNOTSUPP;
         }
         if ((Family == LX_AF_UNSPEC) || (Family == LX_AF_INET))
@@ -1295,8 +1520,316 @@ LxNlRoute(
         *Replied = TRUE;
     }
 
-    LxFreePaged(State);
+    LxNlFreeState(State);
     return 0;
+}
+
+static
+ULONG
+LxNlNest(PLX_NL_BUILDER Builder, USHORT Type)
+{
+    ULONG Start = Builder->Used;
+    PUSHORT Attribute = (PUSHORT)(Builder->Buffer + Start);
+
+    ASSERT(Start + 4 <= 2 * LX_NL_DATAGRAM);
+    Attribute[0] = 4;
+    Attribute[1] = Type | LX_NLA_F_NESTED;
+    Builder->Used += 4;
+    return Start;
+}
+
+static
+VOID
+LxNlNestEnd(PLX_NL_BUILDER Builder, ULONG Start)
+{
+    ASSERT(Start + 4 <= Builder->Used);
+    ASSERT(Builder->Used - Start <= MAXUSHORT);
+    *(PUSHORT)(Builder->Buffer + Start) = (USHORT)(Builder->Used - Start);
+}
+
+static
+LONG
+LxNlParseEndpoint(PUCHAR Data, ULONG Length, MP_ENDPOINT *Endpoint, ULONG Attribute)
+{
+    USHORT Family = 0;
+    ULONG Seen = 0, AddressSize = 0;
+
+    if (Length < 4 || *(PUSHORT)Data < 4 || LX_NL_ALIGN(*(PUSHORT)Data) != Length ||
+        (*(PUSHORT)(Data + 2) & 0x3fff) != Attribute)
+        return -LX_EINVAL;
+    Length = *(PUSHORT)Data - 4;
+    Data += 4;
+    while (Length)
+    {
+        USHORT Size, Type;
+        PUCHAR Value;
+
+        if (Length < 4)
+            return -LX_EINVAL;
+        Size = *(PUSHORT)Data;
+        Type = *(PUSHORT)(Data + 2) & 0x3fff;
+        if (Size < 4 || LX_NL_ALIGN(Size) > Length || !Type || Type > LX_MPTCP_ADDR_IFINDEX || (Seen & (1UL << Type)))
+            return -LX_EINVAL;
+        Seen |= 1UL << Type;
+        Value = Data + 4;
+        Data += LX_NL_ALIGN(Size);
+        Length -= LX_NL_ALIGN(Size);
+        Size -= 4;
+        switch (Type)
+        {
+            case LX_MPTCP_ADDR_FAMILY:
+                if (Size != sizeof(Family))
+                    return -LX_EINVAL;
+                RtlCopyMemory(&Family, Value, Size);
+                break;
+            case LX_MPTCP_ADDR_ID:
+                if (Size != 1)
+                    return -LX_EINVAL;
+                Endpoint->Id = *Value;
+                break;
+            case LX_MPTCP_ADDR_V4:
+            case LX_MPTCP_ADDR_V6:
+                if (AddressSize || Size != (Type == LX_MPTCP_ADDR_V4 ? 4 : 16))
+                    return -LX_EINVAL;
+                AddressSize = Size;
+                RtlCopyMemory(Endpoint->Address, Value, Size);
+                break;
+            case LX_MPTCP_ADDR_PORT:
+                if (Size != sizeof(Endpoint->Port))
+                    return -LX_EINVAL;
+                RtlCopyMemory(&Endpoint->Port, Value, Size);
+                break;
+            case LX_MPTCP_ADDR_FLAGS:
+                if (Size != sizeof(Endpoint->Flags))
+                    return -LX_EINVAL;
+                RtlCopyMemory(&Endpoint->Flags, Value, Size);
+                break;
+            case LX_MPTCP_ADDR_IFINDEX:
+                if (Size != sizeof(Endpoint->Interface))
+                    return -LX_EINVAL;
+                RtlCopyMemory(&Endpoint->Interface, Value, Size);
+                break;
+            default:
+                return -LX_EINVAL;
+        }
+    }
+    if (Family && Family != LX_AF_INET && Family != LX_AF_INET6)
+        return -LX_EAFNOSUPPORT;
+    Endpoint->Ipv6 = Family == LX_AF_INET6;
+    if (Family ? AddressSize != (Endpoint->Ipv6 ? 16 : 4) : AddressSize != 0)
+        return -LX_EINVAL;
+    return Family;
+}
+
+static
+VOID
+LxNlEmitEndpoint(PLX_NL_BUILDER Builder, PLX_NLMSGHDR Request, MP_ENDPOINT *Endpoint, BOOLEAN Dump)
+{
+    PLX_GENLMSGHDR Header = LxNlBegin(Builder, Request, LX_GENL_ID_MPTCP, Dump ? LX_NLM_F_MULTI : 0, sizeof(*Header));
+    USHORT Family = Endpoint->Ipv6 ? LX_AF_INET6 : LX_AF_INET;
+    ULONG Start;
+
+    Header->Command = LX_MPTCP_PM_GET_ADDR;
+    Header->Version = 1;
+    Start = LxNlNest(Builder, LX_MPTCP_PM_ADDR);
+    LxNlAttr(Builder, LX_MPTCP_ADDR_FAMILY, &Family, sizeof(Family));
+    LxNlAttrU8(Builder, LX_MPTCP_ADDR_ID, Endpoint->Id);
+    LxNlAttr(Builder, Endpoint->Ipv6 ? LX_MPTCP_ADDR_V6 : LX_MPTCP_ADDR_V4, Endpoint->Address, Endpoint->Ipv6 ? 16 : 4);
+    if (Endpoint->Port)
+        LxNlAttr(Builder, LX_MPTCP_ADDR_PORT, &Endpoint->Port, sizeof(Endpoint->Port));
+    LxNlAttrU32(Builder, LX_MPTCP_ADDR_FLAGS, Endpoint->Flags);
+    if (Endpoint->Interface)
+        LxNlAttrU32(Builder, LX_MPTCP_ADDR_IFINDEX, Endpoint->Interface);
+    LxNlNestEnd(Builder, Start);
+    LxNlEnd(Builder);
+}
+
+static
+LONG
+LxNlResolveInterface(PLX_NS Ns, MP_ENDPOINT *Endpoint)
+{
+    PLX_NL_STATE State = LxNlSnapshot(Ns);
+
+    if (!State)
+        return -LX_ENOMEM;
+    for (ULONG i = 0; i < State->LinkCount; ++i)
+        if (State->Links[i].Index == Endpoint->Interface)
+            Endpoint->NtIndex = State->Links[i].NtIndex;
+    LxNlFreeState(State);
+    return Endpoint->NtIndex ? 0 : -LX_ENODEV;
+}
+
+static
+LONG
+LxNlEndpoints(PLX_NL_BUILDER Builder, PLX_NLMSGHDR Request, PBOOLEAN Replied)
+{
+    PLX_NS Ns = Builder->Socket->NetNs;
+    MP_POLICY *Policy = Ns->Net.MptcpPolicy;
+    PLX_GENLMSGHDR Header = (PLX_GENLMSGHDR)(Request + 1);
+    BOOLEAN Dump = (Request->Flags & LX_NLM_F_DUMP) == LX_NLM_F_DUMP;
+    ULONG Length = Request->Length - sizeof(*Request) - sizeof(*Header);
+    UCHAR Command = Header->Command;
+    MP_ENDPOINTS Table;
+    MP_ENDPOINT Endpoint = {0};
+    PLX_FILE Retired[MP_MAX_ENDPOINTS];
+    ULONG RetiredCount = 0;
+    LONG Family = 0, Error = 0;
+    ULONG i, Match = MP_MAX_ENDPOINTS;
+    KIRQL Irql;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (Command != LX_MPTCP_PM_GET_ADDR)
+    {
+        PLX_THREAD Thread = LxCurrentThread();
+
+        if (!Thread || !LxNsCapable(Thread->Process, LxNsOwner(Ns), LX_CAP_NET_ADMIN))
+            return -LX_EPERM;
+        if (Dump)
+            return -LX_EINVAL;
+    }
+    if (!Dump && Command != LX_MPTCP_PM_FLUSH_ADDRS)
+    {
+        Family = LxNlParseEndpoint((PUCHAR)(Header + 1), Length, &Endpoint, LX_MPTCP_PM_ADDR);
+        if (Family < 0)
+            return Family;
+    }
+    if (Command == LX_MPTCP_PM_GET_ADDR)
+    {
+        MpReadEndpoints(Policy, &Table);
+        for (i = 0; i < Table.Count; ++i)
+        {
+            if (!Dump && Table.Items[i].Id != Endpoint.Id)
+                continue;
+            LxNlEmitEndpoint(Builder, Request, &Table.Items[i], Dump);
+            if (!Dump)
+                break;
+        }
+        if (Dump)
+            LxNlDone(Builder, Request);
+        else if (i == Table.Count)
+            return -LX_EINVAL;
+        *Replied = TRUE;
+        return 0;
+    }
+    if (Command == LX_MPTCP_PM_ADD_ADDR)
+    {
+        if (!Family || Endpoint.Flags & ~(MP_ENDPOINT_SIGNAL | MP_ENDPOINT_SUBFLOW | MP_ENDPOINT_BACKUP | MP_ENDPOINT_FULLMESH) ||
+            ((Endpoint.Flags & MP_ENDPOINT_SIGNAL) && (Endpoint.Flags & MP_ENDPOINT_FULLMESH)) ||
+            (Endpoint.Port && !(Endpoint.Flags & MP_ENDPOINT_SIGNAL)))
+            return -LX_EINVAL;
+        if (Endpoint.Interface)
+        {
+            Error = LxNlResolveInterface(Ns, &Endpoint);
+            if (Error)
+                return Error;
+        }
+    }
+    KeWaitForSingleObject(&Ns->Net.EndpointLock, Executive, KernelMode, FALSE, NULL);
+    MpReadEndpoints(Policy, &Table);
+    for (i = 0; i < Table.Count; ++i)
+    {
+        MP_ENDPOINT *Item = &Table.Items[i];
+        BOOLEAN Same = Family && Endpoint.Ipv6 == Item->Ipv6 &&
+                       RtlEqualMemory(Endpoint.Address, Item->Address, Endpoint.Ipv6 ? 16 : 4);
+
+        if (Command == LX_MPTCP_PM_ADD_ADDR)
+        {
+            if (Same && Endpoint.Port == Item->Port)
+                Error = -LX_EEXIST;
+            else if (Endpoint.Id == Item->Id)
+                Error = -LX_EBUSY;
+            if (Error)
+                break;
+        }
+        else if (Endpoint.Id ? Endpoint.Id == Item->Id : Same)
+        {
+            Match = i;
+            break;
+        }
+    }
+    if (Command == LX_MPTCP_PM_FLUSH_ADDRS)
+    {
+        for (i = 0; i < Table.Count; ++i)
+        {
+            if (Ns->Net.Listeners[i])
+                Retired[RetiredCount++] = Ns->Net.Listeners[i];
+            Ns->Net.Listeners[i] = NULL;
+        }
+        Table.Count = 0;
+    }
+    else if (Command == LX_MPTCP_PM_ADD_ADDR && !Error)
+    {
+        if (Table.Count == MP_MAX_ENDPOINTS)
+            Error = -LX_ENOSPC;
+        else
+        {
+            if (!Endpoint.Id)
+            {
+                for (Endpoint.Id = 1; Endpoint.Id <= MP_MAX_ENDPOINTS + 1; ++Endpoint.Id)
+                {
+                    for (i = 0; i < Table.Count && Table.Items[i].Id != Endpoint.Id; ++i)
+                        ;
+                    if (i == Table.Count)
+                        break;
+                }
+            }
+            ASSERT(Endpoint.Id);
+            ASSERT(!Ns->Net.Listeners[Table.Count]);
+            if (Endpoint.Port)
+                Error = LxInetEndpointListener(Policy, &Endpoint, &Ns->Net.Listeners[Table.Count]);
+            if (!Error)
+                Table.Items[Table.Count++] = Endpoint;
+        }
+    }
+    else if (!Error)
+    {
+        if (Match == MP_MAX_ENDPOINTS)
+            Error = -LX_EINVAL;
+        else if (Command == LX_MPTCP_PM_DEL_ADDR)
+        {
+            if (Ns->Net.Listeners[Match])
+                Retired[RetiredCount++] = Ns->Net.Listeners[Match];
+            --Table.Count;
+            for (i = Match; i < Table.Count; ++i)
+                Ns->Net.Listeners[i] = Ns->Net.Listeners[i + 1];
+            Ns->Net.Listeners[Table.Count] = NULL;
+            RtlMoveMemory(&Table.Items[Match], &Table.Items[Match + 1], (Table.Count - Match) * sizeof(Endpoint));
+        }
+        else
+        {
+            ULONG Mutable = MP_ENDPOINT_BACKUP | MP_ENDPOINT_FULLMESH;
+            MP_ENDPOINT *Item = &Table.Items[Match];
+
+            ASSERT(Command == LX_MPTCP_PM_SET_FLAGS);
+            if ((Endpoint.Flags & MP_ENDPOINT_FULLMESH) && (Item->Flags & MP_ENDPOINT_SIGNAL))
+                Error = -LX_EINVAL;
+            else
+                Item->Flags = (Item->Flags & ~Mutable) | (Endpoint.Flags & Mutable);
+        }
+    }
+    if (!Error)
+    {
+        KeAcquireSpinLock(&Policy->Lock, &Irql);
+        Policy->Endpoints = Table;
+        KeReleaseSpinLock(&Policy->Lock, Irql);
+
+        /* Readers must see the new table before a listener can wake a monitor. */
+        ASSERT(RetiredCount <= RTL_NUMBER_OF(Retired));
+        for (i = 0; i < RetiredCount; ++i)
+            LxFileDereference(Retired[i]);
+        if (Command == LX_MPTCP_PM_ADD_ADDR && Endpoint.Port)
+        {
+            MP_EVENT Event = {0};
+
+            Event.Kind = MpEventListenerCreated;
+            Event.Ipv6 = Endpoint.Ipv6;
+            Event.LocalPort = RtlUshortByteSwap(Endpoint.Port);
+            RtlCopyMemory(Event.Local, Endpoint.Address, sizeof(Event.Local));
+            MpPublish(Policy, &Event);
+        }
+    }
+    KeSetEvent(&Ns->Net.EndpointLock, IO_NO_INCREMENT, FALSE);
+    return Error;
 }
 
 static
@@ -1304,19 +1837,180 @@ VOID
 LxNlEmitControlFamily(
     _Inout_ PLX_NL_BUILDER Builder,
     _In_ PLX_NLMSGHDR Request,
-    _In_ USHORT Flags)
+    _In_ USHORT Flags,
+    _In_ USHORT Id)
 {
     PLX_GENLMSGHDR Header = LxNlBegin(Builder, Request, LX_GENL_ID_CTRL, Flags, sizeof(LX_GENLMSGHDR));
-    USHORT Id = LX_GENL_ID_CTRL;
+    BOOLEAN Mptcp = Id == LX_GENL_ID_MPTCP;
 
     Header->Command = LX_CTRL_CMD_NEWFAMILY;
     Header->Version = 2;
-    LxNlAttrString(Builder, LX_CTRL_ATTR_FAMILY_NAME, "nlctrl");
+    LxNlAttrString(Builder, LX_CTRL_ATTR_FAMILY_NAME, Mptcp ? "mptcp_pm" : "nlctrl");
     LxNlAttr(Builder, LX_CTRL_ATTR_FAMILY_ID, &Id, sizeof(Id));
-    LxNlAttrU32(Builder, LX_CTRL_ATTR_VERSION, 2);
+    LxNlAttrU32(Builder, LX_CTRL_ATTR_VERSION, Mptcp ? 1 : 2);
     LxNlAttrU32(Builder, LX_CTRL_ATTR_HDRSIZE, 0);
-    LxNlAttrU32(Builder, LX_CTRL_ATTR_MAXATTR, 10);
+    LxNlAttrU32(Builder, LX_CTRL_ATTR_MAXATTR, Mptcp ? 6 : 10);
+    if (Mptcp)
+    {
+        ULONG Groups = LxNlNest(Builder, LX_CTRL_ATTR_MCAST_GROUPS);
+        ULONG Group = LxNlNest(Builder, 1);
+
+        LxNlAttrString(Builder, LX_CTRL_GRP_NAME, "mptcp_pm_events");
+        LxNlAttrU32(Builder, LX_CTRL_GRP_ID, LX_MPTCP_EVENT_GROUP);
+        LxNlNestEnd(Builder, Group);
+        LxNlNestEnd(Builder, Groups);
+    }
     LxNlEnd(Builder);
+}
+
+static
+LONG
+LxNlManagePath(PLX_NS Ns, UCHAR Command, PUCHAR Data, ULONG Length)
+{
+    PLX_THREAD Thread = LxCurrentThread();
+    MP_COMMAND Request = {0};
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Device\\Tcp");
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK Iosb;
+    HANDLE Tcp;
+    NTSTATUS Status;
+    LONG Local = 0, Remote = 0;
+    ULONG Seen = 0;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (!Thread || !LxNsCapable(Thread->Process, LxNsOwner(Ns), LX_CAP_NET_ADMIN))
+        return -LX_EPERM;
+    Request.Policy = Ns->Net.MptcpPolicy;
+    Request.Command = Command;
+    while (Length)
+    {
+        ULONG Size, Type;
+
+        if (Length < 4)
+            return -LX_EINVAL;
+        Size = *(PUSHORT)Data;
+        Type = *(PUSHORT)(Data + 2) & 0x3fff;
+        if (Size < 4 || LX_NL_ALIGN(Size) > Length || Type > LX_MPTCP_PM_REMOTE || (Seen & (1UL << Type)))
+            return -LX_EINVAL;
+        Seen |= 1UL << Type;
+        if (Type == LX_MPTCP_PM_TOKEN && Size == 8)
+            RtlCopyMemory(&Request.Token, Data + 4, sizeof(Request.Token));
+        else if (Command == MpPmRemove)
+        {
+            if (Type != LX_MPTCP_PM_LOCAL_ID || Size != 5)
+                return -LX_EINVAL;
+            Request.Local.Id = Data[4];
+        }
+        else if (Type == LX_MPTCP_PM_ADDR)
+        {
+            Local = LxNlParseEndpoint(Data, LX_NL_ALIGN(Size), &Request.Local, Type);
+            if (Local < 0)
+                return Local;
+        }
+        else if (Type == LX_MPTCP_PM_REMOTE && (Command == MpPmCreate || Command == MpPmDestroy))
+        {
+            Remote = LxNlParseEndpoint(Data, LX_NL_ALIGN(Size), &Request.Remote, Type);
+            if (Remote < 0)
+                return Remote;
+        }
+        else
+            return -LX_EINVAL;
+        Data += LX_NL_ALIGN(Size);
+        Length -= LX_NL_ALIGN(Size);
+    }
+    if (!(Seen & (1UL << LX_MPTCP_PM_TOKEN)) || (Command == MpPmRemove ? !(Seen & (1UL << LX_MPTCP_PM_LOCAL_ID)) : !Local))
+        return -LX_EINVAL;
+    if ((Command == MpPmCreate || Command == MpPmDestroy) && (Remote != Local || !Request.Remote.Port))
+        return -LX_EINVAL;
+    if (Request.Local.Interface)
+    {
+        LONG Error = LxNlResolveInterface(Ns, &Request.Local);
+
+        if (Error)
+            return Error;
+    }
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = ZwCreateFile(&Tcp, GENERIC_READ | SYNCHRONIZE, &Attributes, &Iosb, NULL, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
+    if (!NT_SUCCESS(Status))
+        return -LX_ENODEV;
+    Status = ZwDeviceIoControlFile(Tcp, NULL, NULL, NULL, &Iosb, IOCTL_LIBERNT_MPTCP_MANAGE, &Request, sizeof(Request), NULL, 0);
+    ZwClose(Tcp);
+    return NT_SUCCESS(Status) ? 0 : -LX_EINVAL;
+}
+
+static
+LONG
+LxNlMptcp(
+    _Inout_ PLX_NL_BUILDER Builder,
+    _In_ PLX_NLMSGHDR Request,
+    _Out_ PBOOLEAN Replied)
+{
+    PLX_NS Ns = Builder->Socket->NetNs;
+    PLX_GENLMSGHDR Header = (PLX_GENLMSGHDR)(Request + 1);
+    ULONG Remaining = Request->Length - sizeof(*Request) - sizeof(*Header);
+    PUCHAR Attribute = (PUCHAR)(Header + 1);
+    PLX_THREAD Thread;
+    ULONG Subflows = MAXULONG, Accepted = MAXULONG;
+    MP_LIMITS Limits;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(Ns != NULL);
+    ASSERT(Ns->Kind == LxNsNet);
+    if ((Header->Command >= LX_MPTCP_PM_ADD_ADDR && Header->Command <= LX_MPTCP_PM_FLUSH_ADDRS) ||
+        Header->Command == LX_MPTCP_PM_SET_FLAGS)
+        return LxNlEndpoints(Builder, Request, Replied);
+    if ((Request->Flags & LX_NLM_F_DUMP) == LX_NLM_F_DUMP)
+        return -LX_EOPNOTSUPP;
+    if (Header->Command >= MpPmAnnounce && Header->Command <= MpPmDestroy)
+        return LxNlManagePath(Ns, Header->Command, Attribute, Remaining);
+    if (Header->Command == LX_MPTCP_PM_GET_LIMITS)
+    {
+        Limits = MpPolicyRead(Ns->Net.MptcpPolicy);
+        Header = LxNlBegin(Builder, Request, LX_GENL_ID_MPTCP, 0, sizeof(*Header));
+        Header->Command = LX_MPTCP_PM_GET_LIMITS;
+        Header->Version = 1;
+        LxNlAttrU32(Builder, LX_MPTCP_PM_RCV_ADD_ADDRS, Limits.Accepted);
+        LxNlAttrU32(Builder, LX_MPTCP_PM_SUBFLOWS, Limits.Subflows);
+        LxNlEnd(Builder);
+        *Replied = TRUE;
+        return 0;
+    }
+    if (Header->Command != LX_MPTCP_PM_SET_LIMITS)
+        return -LX_EOPNOTSUPP;
+    Thread = LxCurrentThread();
+    if (!Thread || !LxNsCapable(Thread->Process, LxNsOwner(Ns), LX_CAP_NET_ADMIN))
+        return -LX_EPERM;
+    while (Remaining)
+    {
+        USHORT Type;
+        ULONG Value;
+
+        if (Remaining < 8 || *(PUSHORT)Attribute != 8)
+            return -LX_EINVAL;
+        Type = *(PUSHORT)(Attribute + 2);
+        RtlCopyMemory(&Value, Attribute + 4, sizeof(Value));
+        if (Value >= LIBERNT_MPTCP_PATHS)
+            return -LX_EINVAL;
+        if (Type == LX_MPTCP_PM_SUBFLOWS)
+            Subflows = Value;
+        else if (Type == LX_MPTCP_PM_RCV_ADD_ADDRS)
+            Accepted = Value;
+        else
+            return -LX_EOPNOTSUPP;
+        Remaining -= 8;
+        Attribute += 8;
+    }
+    ExAcquireFastMutex(&Ns->Net.MptcpLock);
+    Limits = MpPolicyRead(Ns->Net.MptcpPolicy);
+    if (Subflows == MAXULONG)
+        Subflows = Limits.Subflows;
+    if (Accepted == MAXULONG)
+        Accepted = Limits.Accepted;
+    ASSERT(Subflows < LIBERNT_MPTCP_PATHS);
+    ASSERT(Accepted < LIBERNT_MPTCP_PATHS);
+    WriteULongRelease(&Ns->Net.MptcpPolicy->Value, Subflows | (Accepted << 8));
+    ExReleaseFastMutex(&Ns->Net.MptcpLock);
+    return 0;
 }
 
 static
@@ -1334,30 +2028,42 @@ LxNlGeneric(
     ULONG Length;
 
     *Replied = FALSE;
+    if (Payload < sizeof(*Header))
+        return -LX_EINVAL;
+    if (Request->Type == LX_GENL_ID_MPTCP)
+        return LxNlMptcp(Builder, Request, Replied);
     if (Request->Type != LX_GENL_ID_CTRL)
         return -LX_ENOENT;
-    if ((Payload < sizeof(LX_GENLMSGHDR)) || (Header->Command != LX_CTRL_CMD_GETFAMILY))
+    if (Header->Command != LX_CTRL_CMD_GETFAMILY)
         return -LX_EOPNOTSUPP;
 
     if ((Request->Flags & LX_NLM_F_DUMP) == LX_NLM_F_DUMP)
     {
-        LxNlEmitControlFamily(Builder, Request, LX_NLM_F_MULTI);
+        LxNlEmitControlFamily(Builder, Request, LX_NLM_F_MULTI, LX_GENL_ID_CTRL);
+        LxNlEmitControlFamily(Builder, Request, LX_NLM_F_MULTI, LX_GENL_ID_MPTCP);
         LxNlDone(Builder, Request);
         *Replied = TRUE;
         return 0;
     }
 
     Name = LxNlFindAttribute(Attributes, Payload - sizeof(LX_GENLMSGHDR), LX_CTRL_ATTR_FAMILY_NAME, &Length);
-    if ((Name != NULL) && (LxNlStringLength(Name, Length) == 6) && (strncmp(Name, "nlctrl", 6) == 0))
+    if (Name != NULL)
     {
-        LxNlEmitControlFamily(Builder, Request, 0);
+        ULONG Size = LxNlStringLength(Name, Length);
+
+        if (Size == 6 && RtlEqualMemory(Name, "nlctrl", 6))
+            LxNlEmitControlFamily(Builder, Request, 0, LX_GENL_ID_CTRL);
+        else if (Size == 8 && RtlEqualMemory(Name, "mptcp_pm", 8))
+            LxNlEmitControlFamily(Builder, Request, 0, LX_GENL_ID_MPTCP);
+        else
+            return -LX_ENOENT;
         *Replied = TRUE;
         return 0;
     }
     Id = (PUSHORT)LxNlFindAttribute(Attributes, Payload - sizeof(LX_GENLMSGHDR), LX_CTRL_ATTR_FAMILY_ID, &Length);
-    if ((Id != NULL) && (Length >= sizeof(USHORT)) && (*Id == LX_GENL_ID_CTRL))
+    if ((Id != NULL) && (Length >= sizeof(USHORT)) && (*Id == LX_GENL_ID_CTRL || *Id == LX_GENL_ID_MPTCP))
     {
-        LxNlEmitControlFamily(Builder, Request, 0);
+        LxNlEmitControlFamily(Builder, Request, 0, *Id);
         *Replied = TRUE;
         return 0;
     }
@@ -1520,12 +2226,12 @@ LxNlNetlinkDiag(
         Rows[Count].Cookie[0] = (ULONG)Other->Ino;
         Rows[Count].Cookie[1] = (ULONG)(Other->Ino >> 32);
         Values[0] = Other->Groups;
-        Values[1] = Other->QueueBytes;
+        Values[1] = ReadULongAcquire(&Other->QueueBytes);
         Values[2] = (ULONG)Other->RecvBuffer;
         Values[3] = (ULONG)Other->SendBuffer;
         Values[4] = (Other->PktInfo ? LX_NDIAG_FLAG_PKTINFO : 0) |
                     (Other->BroadcastError ? LX_NDIAG_FLAG_BROADCAST_ERROR : 0) |
-                    (Other->NoEnobufs ? LX_NDIAG_FLAG_NO_ENOBUFS : 0) |
+                    (ReadBooleanAcquire(&Other->NoEnobufs) ? LX_NDIAG_FLAG_NO_ENOBUFS : 0) |
                     (Other->ListenAllNsid ? LX_NDIAG_FLAG_LISTEN_ALL_NSID : 0) |
                     (Other->CapAck ? LX_NDIAG_FLAG_CAP_ACK : 0);
         Count++;
@@ -1670,10 +2376,9 @@ LxNetlinkAddressIndex(
 
     if ((Address & 0xFF) == 127)
         return 1;
-    State = LxAllocPaged(sizeof(*State));
+    State = LxNlSnapshot(NULL);
     if (State == NULL)
         return 0;
-    LxNlSnapshot(State, NULL);
     for (Index = 0; Index < State->AddressCount; Index++)
     {
         if (State->Addresses[Index].Address == Address)
@@ -1682,7 +2387,7 @@ LxNetlinkAddressIndex(
             break;
         }
     }
-    LxFreePaged(State);
+    LxNlFreeState(State);
     return Result;
 }
 
@@ -1696,10 +2401,9 @@ LxNetlinkSourceAddress(
 
     if ((Destination & 0xFF) == 127)
         return 0x0100007F;
-    State = LxAllocPaged(sizeof(*State));
+    State = LxNlSnapshot(NULL);
     if (State == NULL)
         return 0;
-    LxNlSnapshot(State, NULL);
     for (Index = 0; Index < State->AddressCount; Index++)
     {
         ULONG Address = State->Addresses[Index].Address, Mask = State->Addresses[Index].Mask;
@@ -1716,7 +2420,7 @@ LxNetlinkSourceAddress(
         else if (Result == 0)
             Result = Address;
     }
-    LxFreePaged(State);
+    LxNlFreeState(State);
     return Result;
 }
 
@@ -1778,6 +2482,186 @@ LxNetlinkSocket(
 }
 
 static
+VOID
+LxNlNotify(MP_OBSERVER *Observer, const MP_EVENT *Event)
+{
+    PLX_NL_SOCKET Socket = CONTAINING_RECORD(Observer, LX_NL_SOCKET, Observer);
+    PLX_NL_EVENTS Queue = Socket->Events;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(Queue != NULL);
+    ASSERT(Queue->Count <= RTL_NUMBER_OF(Queue->Items));
+    if (Queue->Count == RTL_NUMBER_OF(Queue->Items))
+        Queue->Overrun = !Queue->Reported;
+    else
+    {
+        Queue->Items[(Queue->Head + Queue->Count) % RTL_NUMBER_OF(Queue->Items)] = *Event;
+        ++Queue->Count;
+    }
+    WriteBooleanRelease(&Socket->EventReady, TRUE);
+    LxPollWake(&Socket->Poll, LX_POLLIN | LX_POLLRDNORM);
+}
+
+static
+LONG
+LxNlGroups(PLX_NL_SOCKET Socket, ULONG Add, ULONG Remove, const LX_SOCKADDR_NL *Bind)
+{
+    MP_POLICY *Policy = Socket->NetNs->Net.MptcpPolicy;
+    PLX_NL_EVENTS Events = NULL;
+    KIRQL Irql;
+    ULONG Groups;
+
+    if (Socket->Protocol == LX_NETLINK_GENERIC && (Add & LX_MPTCP_EVENT_MASK))
+    {
+        PLX_THREAD Thread = LxCurrentThread();
+
+        if (!Thread || !LxNsCapable(Thread->Process, LxNsOwner(Socket->NetNs), LX_CAP_NET_ADMIN))
+            return -LX_EPERM;
+        Events = LxAlloc(sizeof(*Events));
+        if (!Events)
+            return -LX_ENOMEM;
+    }
+    if (Bind)
+    {
+        if (Bind->Pid)
+        {
+            LONG Error = LxNlBindPort(Socket, Bind->Pid);
+
+            if (Error)
+            {
+                LxFree(Events);
+                return Error;
+            }
+        }
+        else
+            LxNlAutobind(Socket);
+    }
+    KeAcquireSpinLock(&LxNlSocketsLock, &Irql);
+    Groups = (Socket->Groups & ~Remove) | Add;
+    if (Socket->Protocol == LX_NETLINK_GENERIC && ((Groups ^ Socket->Groups) & LX_MPTCP_EVENT_MASK))
+    {
+        KeAcquireSpinLockAtDpcLevel(&Policy->Lock);
+        if (Groups & LX_MPTCP_EVENT_MASK)
+        {
+            if (!Socket->Events)
+            {
+                ASSERT(Events != NULL);
+                Socket->Events = Events;
+                Events = NULL;
+            }
+            Socket->Observer.Notify = LxNlNotify;
+            Socket->Observer.Next = Policy->Observers;
+            Policy->Observers = &Socket->Observer;
+        }
+        else
+        {
+            MP_OBSERVER **Link = &Policy->Observers;
+
+            while (*Link && *Link != &Socket->Observer)
+                Link = &(*Link)->Next;
+            ASSERT(*Link == &Socket->Observer);
+            if (*Link)
+                *Link = Socket->Observer.Next;
+            Socket->Observer.Next = NULL;
+        }
+        KeReleaseSpinLockFromDpcLevel(&Policy->Lock);
+    }
+    WriteULongRelease(&Socket->Groups, Groups);
+    KeReleaseSpinLock(&LxNlSocketsLock, Irql);
+    LxFree(Events);
+    return 0;
+}
+
+static
+LONG
+LxNlEventMessage(PLX_NL_SOCKET Socket)
+{
+    MP_POLICY *Policy = Socket->NetNs->Net.MptcpPolicy;
+    PLX_NL_EVENTS Queue = Socket->Events;
+    PLX_NL_MSG Message;
+    LX_NLMSGHDR Request = {0};
+    LX_NL_BUILDER Builder = {0};
+    PLX_GENLMSGHDR Header;
+    MP_EVENT Event;
+    KIRQL Irql;
+    USHORT Family;
+    BOOLEAN Listener, Subflow;
+    ULONG Size;
+
+    ASSERT(Queue != NULL);
+    ASSERT(IsListEmpty(&Socket->Queue));
+    Message = LxAlloc(FIELD_OFFSET(LX_NL_MSG, Data) + LX_NL_HEADROOM);
+    if (!Message)
+        return -LX_ENOMEM;
+    KeAcquireSpinLock(&Policy->Lock, &Irql);
+    ASSERT(Queue->Count && Queue->Count <= RTL_NUMBER_OF(Queue->Items));
+    if (Queue->Overrun)
+    {
+        Queue->Overrun = FALSE;
+        Queue->Reported = TRUE;
+        if (!ReadBooleanAcquire(&Socket->NoEnobufs))
+        {
+            KeReleaseSpinLock(&Policy->Lock, Irql);
+            LxFree(Message);
+            return -LX_ENOBUFS;
+        }
+    }
+    Event = Queue->Items[Queue->Head];
+    Queue->Head = (Queue->Head + 1) % RTL_NUMBER_OF(Queue->Items);
+    --Queue->Count;
+    Queue->Reported = FALSE;
+    KeReleaseSpinLock(&Policy->Lock, Irql);
+
+    Builder.Socket = Socket;
+    Builder.Buffer = Message->Data;
+    Header = LxNlBegin(&Builder, &Request, LX_GENL_ID_MPTCP, 0, sizeof(*Header));
+    ((PLX_NLMSGHDR)Message->Data)->Pid = 0;
+    Header->Command = Event.Kind;
+    Header->Version = 1;
+    Listener = Event.Kind == MpEventListenerCreated || Event.Kind == MpEventListenerClosed;
+    Subflow = Event.Kind == MpEventSubEstablished || Event.Kind == MpEventSubClosed || Event.Kind == MpEventSubPriority;
+    Family = Event.Ipv6 ? LX_AF_INET6 : LX_AF_INET;
+    Size = Event.Ipv6 ? 16 : 4;
+    if (!Listener)
+        LxNlAttrU32(&Builder, LX_MPTCP_TOKEN, Event.Token);
+    if (Subflow || Event.Kind == MpEventAnnounced || Event.Kind == MpEventRemoved)
+        LxNlAttrU8(&Builder, LX_MPTCP_REMOTE_ID, Event.RemoteId);
+    if (Event.Kind != MpEventClosed && Event.Kind != MpEventRemoved)
+    {
+        LxNlAttr(&Builder, LX_MPTCP_FAMILY, &Family, sizeof(Family));
+        if (Event.Kind != MpEventAnnounced)
+        {
+            LxNlAttr(&Builder, Event.Ipv6 ? LX_MPTCP_SOURCE6 : LX_MPTCP_SOURCE4, Event.Local, Size);
+            LxNlAttr(&Builder, LX_MPTCP_SPORT, &Event.LocalPort, sizeof(Event.LocalPort));
+        }
+        if (!Listener)
+        {
+            LxNlAttr(&Builder, Event.Ipv6 ? LX_MPTCP_DEST6 : LX_MPTCP_DEST4, Event.Remote, Size);
+            if (Event.RemotePort)
+                LxNlAttr(&Builder, LX_MPTCP_DPORT, &Event.RemotePort, sizeof(Event.RemotePort));
+        }
+    }
+    if (Subflow)
+    {
+        LxNlAttrU8(&Builder, LX_MPTCP_LOCAL_ID, Event.LocalId);
+        LxNlAttrU8(&Builder, LX_MPTCP_BACKUP, Event.Backup);
+        LxNlAttrU32(&Builder, LX_MPTCP_IFINDEX, Event.Interface);
+    }
+    if (Event.Kind == MpEventCreated || Event.Kind == MpEventEstablished)
+        LxNlAttrU8(&Builder, LX_MPTCP_SERVER, Event.Server);
+    LxNlEnd(&Builder);
+    ASSERT(Builder.Used <= LX_NL_HEADROOM);
+    Message->Length = Builder.Used;
+    Message->Groups = LX_MPTCP_EVENT_MASK;
+    InsertTailList(&Socket->Queue, &Message->Link);
+    WriteULongRelease(&Socket->QueueBytes, Socket->QueueBytes + Message->Length);
+    KeAcquireSpinLock(&Policy->Lock, &Irql);
+    WriteBooleanRelease(&Socket->EventReady, Queue->Count != 0);
+    KeReleaseSpinLock(&Policy->Lock, Irql);
+    return 0;
+}
+
+static
 LONG64
 LxNlBind(
     _In_ PLX_CALL Call,
@@ -1795,11 +2679,7 @@ LxNlBind(
     if (Address.Family != LX_AF_NETLINK)
         return -LX_EINVAL;
 
-    Socket->Groups = Address.Groups;
-    if (Address.Pid != 0)
-        return LxNlBindPort(Socket, Address.Pid);
-    LxNlAutobind(Socket);
-    return 0;
+    return LxNlGroups(Socket, Address.Groups, MAXULONG, &Address);
 }
 
 static
@@ -1882,7 +2762,7 @@ LxNlName(
     {
         LxNlAutobind(Socket);
         Address.Pid = Socket->PortId;
-        Address.Groups = Socket->Groups;
+        Address.Groups = ReadULongAcquire(&Socket->Groups);
     }
     else
     {
@@ -2004,7 +2884,7 @@ LxNlReady(
 {
     PLX_NL_SOCKET Socket = Context;
 
-    return !IsListEmpty(&Socket->Queue);
+    return ReadBooleanAcquire(&Socket->EventReady) || ReadULongAcquire(&Socket->QueueBytes) != 0;
 }
 
 static
@@ -2019,7 +2899,7 @@ LxNlRecvmsg(
     PLX_NL_MSG Message;
     PLX_IOVEC Vectors;
     ULONG64 Total;
-    ULONG Copy, Length;
+    ULONG Copy, Length, Groups;
     LONG64 Result;
 
     Result = LxSocketGatherIov(Header, KernelIov, &Vectors, &Total);
@@ -2029,6 +2909,16 @@ LxNlRecvmsg(
     for (;;)
     {
         KeWaitForSingleObject(&Socket->Lock, Executive, KernelMode, FALSE, NULL);
+        if (IsListEmpty(&Socket->Queue) && ReadBooleanAcquire(&Socket->EventReady))
+        {
+            Result = LxNlEventMessage(Socket);
+            if (Result)
+            {
+                KeSetEvent(&Socket->Lock, IO_NO_INCREMENT, FALSE);
+                LxFree(Vectors);
+                return Result;
+            }
+        }
         if (!IsListEmpty(&Socket->Queue))
             break;
         KeSetEvent(&Socket->Lock, IO_NO_INCREMENT, FALSE);
@@ -2057,12 +2947,13 @@ LxNlRecvmsg(
 
     Message = CONTAINING_RECORD(Socket->Queue.Flink, LX_NL_MSG, Link);
     Length = Message->Length;
+    Groups = Message->Groups;
     Copy = (ULONG)min(Total, (ULONG64)Length);
     Result = LxSocketCopyOut(Vectors, Header->IovLength, 0, Message->Data, Copy);
     if (!(Flags & LX_MSG_PEEK))
     {
         RemoveEntryList(&Message->Link);
-        Socket->QueueBytes -= Length;
+        WriteULongRelease(&Socket->QueueBytes, Socket->QueueBytes - Length);
         LxFree(Message);
     }
     KeSetEvent(&Socket->Lock, IO_NO_INCREMENT, FALSE);
@@ -2075,6 +2966,7 @@ LxNlRecvmsg(
 
         RtlZeroMemory(&Address, sizeof(Address));
         Address.Family = LX_AF_NETLINK;
+        Address.Groups = Groups;
         Result = LxCopyToUser(Header->Name, &Address, min((ULONG)Header->NameLength, sizeof(Address)));
         Header->NameLength = sizeof(Address);
     }
@@ -2163,15 +3055,12 @@ LxNlSetsockopt(
         case LX_NETLINK_DROP_MEMBERSHIP:
             if (Value <= 0)
                 return -LX_EINVAL;
-            if (Value <= 32)
-            {
-                if (Name == LX_NETLINK_ADD_MEMBERSHIP)
-                    Socket->Groups |= 1UL << (Value - 1);
-                else
-                    Socket->Groups &= ~(1UL << (Value - 1));
-            }
             LxNlAutobind(Socket);
-            return 0;
+            if (Value > 32)
+                return Socket->Protocol == LX_NETLINK_GENERIC ? -LX_EINVAL : 0;
+            if (Name == LX_NETLINK_ADD_MEMBERSHIP)
+                return LxNlGroups(Socket, 1UL << (Value - 1), 0, NULL);
+            return LxNlGroups(Socket, 0, 1UL << (Value - 1), NULL);
         case LX_NETLINK_PKTINFO:
             Socket->PktInfo = (Value != 0);
             return 0;
@@ -2179,7 +3068,7 @@ LxNlSetsockopt(
             Socket->BroadcastError = (Value != 0);
             return 0;
         case LX_NETLINK_NO_ENOBUFS:
-            Socket->NoEnobufs = (Value != 0);
+            WriteBooleanRelease(&Socket->NoEnobufs, Value != 0);
             return 0;
         case LX_NETLINK_LISTEN_ALL_NSID:
             Socket->ListenAllNsid = (Value != 0);
@@ -2251,7 +3140,7 @@ LxNlGetsockopt(
             Value = Socket->BroadcastError;
             break;
         case LX_NETLINK_NO_ENOBUFS:
-            Value = Socket->NoEnobufs;
+            Value = ReadBooleanAcquire(&Socket->NoEnobufs);
             break;
         case LX_NETLINK_LISTEN_ALL_NSID:
             Value = Socket->ListenAllNsid;
@@ -2266,7 +3155,7 @@ LxNlGetsockopt(
             Value = Socket->StrictCheck;
             break;
         case LX_NETLINK_LIST_MEMBERSHIPS:
-            Value = (LONG)Socket->Groups;
+            Value = (LONG)ReadULongAcquire(&Socket->Groups);
             break;
         default:
             return -LX_ENOPROTOOPT;
@@ -2327,7 +3216,7 @@ LxNlPoll(
 
     if (Entry != NULL)
         LxPollAdd(&Socket->Poll, Entry);
-    if (!IsListEmpty(&Socket->Queue))
+    if (LxNlReady(Socket))
         Mask |= LX_POLLIN | LX_POLLRDNORM;
     return Mask;
 }
@@ -2356,6 +3245,8 @@ LxNlRelease(
 
     if (Socket == NULL)
         return;
+    LxNlGroups(Socket, 0, MAXULONG, NULL);
+    LxFree(Socket->Events);
     KeAcquireSpinLock(&LxNlSocketsLock, &OldIrql);
     RemoveEntryList(&Socket->GlobalLink);
     KeReleaseSpinLock(&LxNlSocketsLock, OldIrql);
@@ -2523,15 +3414,14 @@ LxNetDeviceIoctl(
         IfReq.Name[sizeof(IfReq.Name) - 1] = '\0';
     }
 
-    State = LxAllocPaged(sizeof(*State));
+    State = LxNlSnapshot(NetNs);
     if (State == NULL)
         return -LX_ENOMEM;
-    LxNlSnapshot(State, NetNs);
 
     if (Request == LX_SIOCGIFCONF)
     {
         Result = LxNlIfconf(State, Argument);
-        LxFreePaged(State);
+        LxNlFreeState(State);
         return Result;
     }
 
@@ -2552,7 +3442,7 @@ LxNetDeviceIoctl(
     }
     if (Link == NULL)
     {
-        LxFreePaged(State);
+        LxNlFreeState(State);
         return -LX_ENODEV;
     }
     for (Index = 0; Index < State->AddressCount; Index++)
@@ -2618,7 +3508,7 @@ LxNetDeviceIoctl(
             break;
     }
 
-    LxFreePaged(State);
+    LxNlFreeState(State);
     if ((Result == 0) && (Request != LX_SIOCSIFFLAGS))
         Result = LxCopyToUser(Argument, &IfReq, sizeof(IfReq));
     return Result;
