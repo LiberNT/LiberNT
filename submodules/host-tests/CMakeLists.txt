@@ -213,6 +213,7 @@ option(HOST_TEST_SHELLEXECUTE "Build native tests of the start of programs" ON)
 option(HOST_TEST_KERNELBASE "Build native kernelbase tests" ON)
 option(HOST_TEST_WINDOWS_STORAGE "Build native file system folder tests" ON)
 option(HOST_TEST_DESK "Build native display control panel tests" ON)
+option(HOST_TEST_HAL "Build native HAL DMA tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_EVENTLOG)
     add_subdirectory(eventlog)
@@ -962,4 +963,8 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_DESK)
     add_subdirectory(desk)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_HAL)
+    add_subdirectory(hal)
 endif()

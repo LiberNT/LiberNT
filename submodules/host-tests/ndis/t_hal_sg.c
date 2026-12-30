@@ -6,6 +6,7 @@
  */
 
 #include "hal/halx86/generic/dma.c"
+#include "hal/halx86/generic/dmasg.c"
 #include <hostrt.h>
 
 #define HIGH_PAGE 0x200000
