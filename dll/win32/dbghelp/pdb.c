@@ -992,6 +992,15 @@ static enum pdb_result pdb_reader_subsection_next(struct pdb_reader *pdb, struct
     return result && result != R_PDB_INVALID_ARGUMENT ? result : R_PDB_NOT_FOUND;
 }
 
+#ifdef __LIBERNT__
+static enum pdb_result pdb_reader_alloc_and_read_lines(struct pdb_reader *pdb, struct pdb_reader_walker *walker,
+                                                       unsigned num_lines, struct CV_Line_t **lines)
+{
+    if (num_lines > (walker->last - walker->offset) / sizeof(**lines)) return R_PDB_INVALID_PDB_FILE;
+    return pdb_reader_alloc_and_read(pdb, walker, num_lines * sizeof(**lines), (void **)lines);
+}
+#endif
+
 struct pdb_reader_linetab2_location
 {
     pdbsize_t dbi_cu_header_offset; /* in DBI stream */
@@ -1044,7 +1053,11 @@ static enum pdb_result pdb_reader_locate_filehdr_in_linetab2(struct pdb_reader *
         if (*lineblk_base > address || address >= *lineblk_base + lines_hdr.cbCon)
             continue;
         if ((result = pdb_reader_READ(pdb, &sub_walker, files_hdr))) return result;
+#ifdef __LIBERNT__
+        return pdb_reader_alloc_and_read_lines(pdb, &sub_walker, files_hdr->nLines, lines);
+#else
         return pdb_reader_alloc_and_read(pdb, &sub_walker, files_hdr->nLines * sizeof((*lines)[0]),(void**)lines);
+#endif
         /*
           if (lines_hdr.flags & CV_LINES_HAVE_COLUMNS)
           sub_walker.offset += files_hdr.nLines * sizeof(struct CV_Column_t);
@@ -1091,6 +1104,9 @@ static enum pdb_result pdb_reader_search_linetab2(struct pdb_reader *pdb, struct
             /* found block... */
             line_info->address = lineblk_base + lines[i].offset;
             line_info->line_number = lines[i].linenumStart;
+#ifdef __LIBERNT__
+            pdb_reader_free(pdb, lines);
+#endif
             return pdb_reader_set_lineinfo_filename(pdb, *linetab2_walker, files_hdr.offFile, line_info);
         }
         pdb_reader_free(pdb, lines);
@@ -1249,21 +1265,39 @@ static enum pdb_result pdb_reader_enum_lines_linetab2(struct pdb_reader *pdb, co
             unsigned i;
             BOOL match = TRUE;
 
+#ifdef __LIBERNT__
+            if ((result = pdb_reader_alloc_and_read_lines(pdb, &sub_walker, files_hdr.nLines, &lines))) return result;
+#else
             if ((result = pdb_reader_alloc_and_read(pdb, &sub_walker, files_hdr.nLines * sizeof(lines[0]),
                                                     (void**)&lines))) return result;
+#endif
 
             /* should filter on filename */
             current_stream_offset = checksum_walker.offset;
             checksum_walker.offset += files_hdr.offFile;
+#ifdef __LIBERNT__
+            if ((result = pdb_reader_READ(pdb, &checksum_walker, &checksum)) ||
+                (result = pdb_reader_alloc_and_fetch_global_string(pdb, checksum.strOffset, &string)))
+            {
+                pdb_reader_free(pdb, lines);
+                return result;
+            }
+#else
             if ((result = pdb_reader_READ(pdb, &checksum_walker, &checksum))) return result;
             if ((result = pdb_reader_alloc_and_fetch_global_string(pdb, checksum.strOffset, &string))) return result;
+#endif
             checksum_walker.offset = current_stream_offset;
 
             if (source_file_regex)
                 match = symt_match_stringAW(string, source_file_regex, FALSE);
             if (!match)
             {
+#ifdef __LIBERNT__
+                pdb_reader_free(pdb, string);
+                pdb_reader_free(pdb, lines);
+#else
                 sub_walker.offset += files_hdr.nLines * sizeof(struct CV_Line_t);
+#endif
                 if (lines_hdr.flags & CV_LINES_HAVE_COLUMNS)
                     sub_walker.offset += files_hdr.nLines * sizeof(struct CV_Column_t);
                 continue;
@@ -1278,14 +1312,26 @@ static enum pdb_result pdb_reader_enum_lines_linetab2(struct pdb_reader *pdb, co
             {
                 source_code_info->Address = lineblk_base + lines[i].offset;
                 source_code_info->LineNumber = lines[i].linenumStart;
+#ifdef __LIBERNT__
+                if (!cb(source_code_info, user))
+                {
+                    pdb_reader_free(pdb, lines);
+                    return R_PDB_NOT_FOUND;
+                }
+#else
                 if (!cb(source_code_info, user)) return R_PDB_NOT_FOUND;
+#endif
             }
             pdb_reader_free(pdb, lines);
             if (lines_hdr.flags & CV_LINES_HAVE_COLUMNS)
                 sub_walker.offset += files_hdr.nLines * sizeof(struct CV_Column_t);
         }
     }
+#ifdef __LIBERNT__
+    return result == R_PDB_INVALID_ARGUMENT || result == R_PDB_NOT_FOUND ? R_PDB_SUCCESS : result;
+#else
     return result == R_PDB_INVALID_ARGUMENT ? R_PDB_SUCCESS : result;
+#endif
 }
 
 static BOOL pdb_method_enumerate_lines_internal(struct pdb_reader *pdb, const WCHAR* compiland_regex,
@@ -1313,6 +1359,9 @@ static BOOL pdb_method_enumerate_lines_internal(struct pdb_reader *pdb, const WC
         if (compiland_iter.dbi_cu_header.lineno2_size)
         {
             result = pdb_reader_enum_lines_linetab2(pdb, &compiland_iter.dbi_cu_header, source_file_regex, &source_code_info, cb, user);
+#ifdef __LIBERNT__
+            if (result == R_PDB_NOT_FOUND) return R_PDB_SUCCESS;
+#endif
         }
 
     } while (pdb_reader_compiland_iterator_next(pdb, &compiland_iter) == R_PDB_SUCCESS);

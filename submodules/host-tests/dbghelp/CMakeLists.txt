@@ -13,3 +13,7 @@ host_c_test(NAME dbghelp.long_image_name SOURCE t_long_image_name.c COMPONENT db
             SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/dbghelp/module.c ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/dbghelp/storage.c
             DEFINES _WINSOCK2API_ _WINSOCKAPI_ WINE_NO_TRACE_MSGS WINE_NO_DEBUG_MSGS stricmp=_stricmp wcsicmp=_wcsicmp wcsnicmp=_wcsnicmp wcsdup=_wcsdup
             OPTIONS "SHELL:-include wctype.h" -fsanitize=address -fno-omit-frame-pointer LIBS -fsanitize=address)
+host_c_test(NAME dbghelp.pdb_lines SOURCE t_pdb_lines.c COMPONENT dbghelp
+            DEFINES _WINSOCK2API_ _WINSOCKAPI_ WINE_NO_TRACE_MSGS WINE_NO_DEBUG_MSGS
+            OPTIONS -ffunction-sections -fdata-sections -fsanitize=address -fno-omit-frame-pointer
+            LIBS -Wl,--gc-sections -fsanitize=address)
