@@ -14,6 +14,7 @@ list(APPEND SOURCE
     power.c
     queue.c
     roothub.c
+    streams.c
     trfsplit.c
     urb.c
     usb2.c

@@ -8,6 +8,7 @@
 #include "drivers/usb/usbport/usbport.h"
 #include "drivers/usb/usbport/device.c"
 #include "drivers/usb/usbport/endpoint.c"
+#include "drivers/usb/usbport/streams.c"
 #include "drivers/usb/usbport/usbport.c"
 #include <hostrt.h>
 #include <stdlib.h>
