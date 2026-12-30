@@ -17,3 +17,6 @@ host_c_test(NAME lxcore.key_namespace SOURCE t_key_namespace.c COMPONENT lxcore
     SOURCES ${lxcore_dir}/process.c ${lxcore_dir}/cred.c ${lxcore_dir}/file.c)
 host_c_test(NAME lxcore.unix_bind SOURCE t_unix_bind.c COMPONENT lxcore LIBS pthread
     SOURCES ${lxcore_dir}/process.c ${lxcore_dir}/cred.c ${lxcore_dir}/ns.c ${lxcore_dir}/file.c ${lxcore_dir}/poll.c)
+host_c_test(NAME lxcore.unix_receive SOURCE t_unix_receive.c COMPONENT lxcore
+    OPTIONS -fsanitize=address -fno-omit-frame-pointer -ftrivial-auto-var-init=pattern LIBS -fsanitize=address pthread
+    SOURCES ${lxcore_dir}/process.c ${lxcore_dir}/cred.c ${lxcore_dir}/ns.c ${lxcore_dir}/file.c ${lxcore_dir}/poll.c)

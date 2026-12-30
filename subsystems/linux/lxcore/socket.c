@@ -43,6 +43,7 @@ struct _LX_UNIX_SOCKET
     volatile LONG RefCount;
     KEVENT Lock;
     KEVENT BindLock;
+    KEVENT ReceiveLock; /* Taken before Lock, and not held while a receiver waits for data */
     ULONG Type;
     ULONG State;
     PLX_UNIX_SOCKET Peer;
@@ -173,6 +174,7 @@ LxUnixCreate(
     Socket->RefCount = 1;
     KeInitializeEvent(&Socket->Lock, SynchronizationEvent, TRUE);
     KeInitializeEvent(&Socket->BindLock, SynchronizationEvent, TRUE);
+    KeInitializeEvent(&Socket->ReceiveLock, SynchronizationEvent, TRUE);
     Socket->Type = Type;
     InitializeListHead(&Socket->RecvQueue);
     InitializeListHead(&Socket->Backlog);
@@ -1984,6 +1986,7 @@ LxUnixRecvInternal(
         return -LX_ENOTCONN;
     }
 
+    KeWaitForSingleObject(&Socket->ReceiveLock, Executive, KernelMode, FALSE, NULL);
     for (;;)
     {
         PLX_UNIX_MSG Message = NULL, Consumed = NULL;
@@ -2111,10 +2114,13 @@ LxUnixRecvInternal(
             break;
         }
         Timeout.QuadPart = -Socket->RecvTimeout;
+        KeSetEvent(&Socket->ReceiveLock, IO_NO_INCREMENT, FALSE);
         Result = LxWaitHead(&Socket->Poll, LxUnixRecvReady, Socket, (Socket->RecvTimeout != 0) ? &Timeout : NULL);
+        KeWaitForSingleObject(&Socket->ReceiveLock, Executive, KernelMode, FALSE, NULL);
         if (Result != 0)
             break;
     }
+    KeSetEvent(&Socket->ReceiveLock, IO_NO_INCREMENT, FALSE);
 
     LxFree(Vectors);
     Header->Flags = OutFlags;

@@ -5,9 +5,7 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "subsystems/linux/lxcore/socket.c"
-#include <hostrt.h>
-#include <pthread.h>
+#include "unixhost.h"
 
 typedef struct _BIND
 {
@@ -17,99 +15,11 @@ typedef struct _BIND
     pthread_t Thread;
 } BIND;
 
-static pthread_mutex_t State = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t Changed = PTHREAD_COND_INITIALIZER;
-static pthread_mutex_t Mutexes;
-static ULONG Blocked, NodesCreated;
+static ULONG NodesCreated;
 static LONG NodeResult;
 static BIND *Second;
-static LX_INSTANCE Instance;
-static LX_NS NetNs;
 static LX_MOUNT Mount;
-static LX_PROCESS Process;
 static PLX_UNIX_SOCKET Sockets[2];
-
-VOID
-KeInitializeEvent(PRKEVENT Event, EVENT_TYPE Type, BOOLEAN Signaled)
-{
-    HOST_CHECK(Type == SynchronizationEvent);
-    Event->Header.SignalState = Signaled;
-}
-
-NTSTATUS
-KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
-{
-    PKEVENT Event = Object;
-
-    pthread_mutex_lock(&State);
-    Blocked++;
-    pthread_cond_broadcast(&Changed);
-    while (Event->Header.SignalState == 0)
-        pthread_cond_wait(&Changed, &State);
-    Blocked--;
-    Event->Header.SignalState = 0;
-    pthread_mutex_unlock(&State);
-    return STATUS_SUCCESS;
-}
-
-LONG
-KeSetEvent(PRKEVENT Event, KPRIORITY Increment, BOOLEAN Wait)
-{
-    pthread_mutex_lock(&State);
-    Event->Header.SignalState = 1;
-    pthread_cond_broadcast(&Changed);
-    pthread_mutex_unlock(&State);
-    return 0;
-}
-
-VOID
-ExAcquireFastMutex(PFAST_MUTEX Mutex)
-{
-    pthread_mutex_lock(&Mutexes);
-}
-
-VOID
-ExReleaseFastMutex(PFAST_MUTEX Mutex)
-{
-    pthread_mutex_unlock(&Mutexes);
-}
-
-NTSTATUS WINAPI
-BCryptGenRandom(BCRYPT_ALG_HANDLE Algorithm, PUCHAR Buffer, ULONG Length, ULONG Flags)
-{
-    memset(Buffer, 0x5A, Length);
-    return STATUS_SUCCESS;
-}
-
-BOOLEAN
-LxInetIsFile(PLX_FILE File)
-{
-    return FALSE;
-}
-
-BOOLEAN
-LxNetlinkIsFile(PLX_FILE File)
-{
-    return FALSE;
-}
-
-VOID
-LxInstanceReference(PLX_INSTANCE Target)
-{
-    InterlockedIncrement(&Target->RefCount);
-}
-
-VOID
-LxInstanceDereference(PLX_INSTANCE Target)
-{
-    InterlockedDecrement(&Target->RefCount);
-}
-
-PSTR
-LxStrPrintf(PCSTR Format, ...)
-{
-    return LxStrDup("socket");
-}
 
 LONG
 LxLookup(PLX_PROCESS Target, LONG DirFd, PCSTR Path, ULONG Flags, PLX_NODE Node)
@@ -129,12 +39,6 @@ BOOLEAN
 LxMountIsSynthetic(PLX_MOUNT Target)
 {
     return FALSE;
-}
-
-PLX_CLIENT
-LxCurrentClient(VOID)
-{
-    return NULL;
 }
 
 /* The file of the last node made is asked for by its number */
@@ -286,14 +190,7 @@ Bind(ULONG Fd, PCSTR Name, ULONG NameLength)
 int
 main(void)
 {
-    pthread_mutexattr_t Recursive;
-
-    pthread_mutexattr_init(&Recursive);
-    pthread_mutexattr_settype(&Recursive, PTHREAD_MUTEX_RECURSIVE);
-    pthread_mutex_init(&Mutexes, &Recursive);
-    Process.Instance = &Instance;
-    Process.Ns[LxNsNet] = &NetNs;
-    Process.Limits[LX_RLIMIT_NOFILE].Cur = 16;
+    PrepareProcess();
     Mount.Kind = LxFsNt;
 
     BothAtOnce(0, 0, -LX_EINVAL, "/run/a");
