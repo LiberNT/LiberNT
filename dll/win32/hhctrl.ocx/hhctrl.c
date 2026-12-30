@@ -561,7 +561,7 @@ int WINAPI doWinMain(HINSTANCE hInstance, LPSTR szCmdLine)
             space = strchr(ptr, ' ');
             if (!space)
                 return 0;
-            mapid = atoi(ptr);
+            mapid = strtoul(ptr, NULL, strncmp(ptr + (*ptr == '-' || *ptr == '+'), "0x", 2) ? 10 : 16);
 #else
             char idtxt[10];
 

@@ -174,6 +174,18 @@ static VOID TestLongNumber(VOID)
     CheckId("-mapid 000000000000000000000000000000000000000000000000000000000042 good.chm", 42);
 }
 
+static VOID TestHexadecimal(VOID)
+{
+    CheckId("-mapid 0x1f good.chm", 0x1f);
+    CheckId("-mapid 0x1F good.chm", 0x1f);
+    CheckId("-mapid 0xfffffffe good.chm", 0xfffffffe);
+    CheckId("-mapid +0x10 \"good.chm\"", 0x10);
+    CheckId("-mapid 0X1f good.chm", 0);
+    CheckId("-mapid 1f good.chm", 1);
+    CheckId("-mapid 010 good.chm", 10);
+    CheckId("-mapid -12 good.chm", -12);
+}
+
 static VOID TestNoNumber(VOID)
 {
     char *Line = strdup("-mapid");
@@ -263,6 +275,7 @@ int main(void)
     Run("ten digits", TestTenDigits);
     Run("largest number", TestLargestId);
     Run("long number", TestLongNumber);
+    Run("hexadecimal", TestHexadecimal);
     Run("no number", TestNoNumber);
     Run("long file name", TestLongFileName);
     Run("name in the help directory", TestHelpDirectory);
