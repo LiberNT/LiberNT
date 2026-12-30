@@ -919,3 +919,7 @@ endif()
 if(BUILD_TESTING AND HOST_TEST_AVIFIL32)
     add_subdirectory(avifil32)
 endif()
+
+if(BUILD_TESTING)
+    add_subdirectory(sac)
+endif()
