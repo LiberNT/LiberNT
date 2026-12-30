@@ -36,6 +36,19 @@ USBPORT_IsPeriodicEndpoint(
            Endpoint->EndpointProperties.TransferType == USBPORT_TRANSFER_TYPE_INTERRUPT;
 }
 
+/* FrameNumber of an endpoint that waits for no frame */
+#define USBPORT_FRAME_NONE MAXULONG
+
+/* The frame number starts again at 0 after 2^32 frames */
+FORCEINLINE
+BOOLEAN
+USBPORT_IsFrameOver(
+    _In_ ULONG FrameNumber,
+    _In_ ULONG CurrentFrame)
+{
+    return FrameNumber == USBPORT_FRAME_NONE || (LONG)(CurrentFrame - FrameNumber) > 0;
+}
+
 /* bandwidth.c */
 BOOLEAN USBPORT_AllocateBandwidth(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_ENDPOINT Endpoint);
 

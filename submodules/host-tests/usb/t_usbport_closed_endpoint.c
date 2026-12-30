@@ -12,6 +12,8 @@
 #include "drivers/usb/usbport/irpqueue.c"
 #include "drivers/usb/usbport/queue.c"
 #include "drivers/usb/usbport/usbport.c"
+#include "drivers/usb/usbport/interrupt.c"
+#include "drivers/usb/usbport/worker.c"
 #include <hostrt.h>
 #include <stdlib.h>
 #undef ExFreePoolWithTag

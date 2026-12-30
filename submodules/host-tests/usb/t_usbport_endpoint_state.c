@@ -52,9 +52,9 @@ static VOID TestChange(VOID)
     HOST_CHECK(First->LockCounter == -1 && Second->LockCounter == -1);
     Calls[0] = 0;
 
-    USBPORT_QueueEndpointStateChange(First, FALSE);
-    USBPORT_QueueEndpointStateChange(Second, TRUE);
-    USBPORT_QueueEndpointStateChange(First, TRUE);
+    USBPORT_QueueEndpointStateChange(Second);
+    USBPORT_QueueEndpointStateChange(First);
+    USBPORT_QueueEndpointStateChange(Second);
     HOST_CHECK(Extension->EpStateChangeList.Flink == &Second->StateChangeLink &&
                Extension->EpStateChangeList.Blink == &First->StateChangeLink && CountList(&Extension->EpStateChangeList) == 2);
 }

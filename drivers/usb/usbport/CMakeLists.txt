@@ -13,6 +13,7 @@ list(APPEND SOURCE
     epstate.c
     epworker.c
     iface.c
+    interrupt.c
     ioctl.c
     irpqueue.c
     iso.c
@@ -26,7 +27,8 @@ list(APPEND SOURCE
     streams.c
     urb.c
     usb2.c
-    usbport.c)
+    usbport.c
+    worker.c)
 
 list(APPEND PCH_SKIP_SOURCE
     guid.c)

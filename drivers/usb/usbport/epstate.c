@@ -46,8 +46,7 @@ USBPORT_IsStateChangeQueued(
 VOID
 NTAPI
 USBPORT_QueueEndpointStateChange(
-    _In_ PUSBPORT_ENDPOINT Endpoint,
-    _In_ BOOLEAN AtHead)
+    _In_ PUSBPORT_ENDPOINT Endpoint)
 {
     PUSBPORT_DEVICE_EXTENSION FdoExtension = Endpoint->FdoDevice->DeviceExtension;
     KIRQL OldIrql;
@@ -55,12 +54,7 @@ USBPORT_QueueEndpointStateChange(
     KeAcquireSpinLock(&FdoExtension->EpStateChangeSpinLock, &OldIrql);
 
     if (!USBPORT_IsStateChangeQueued(FdoExtension, Endpoint))
-    {
-        if (AtHead)
-            InsertHeadList(&FdoExtension->EpStateChangeList, &Endpoint->StateChangeLink);
-        else
-            InsertTailList(&FdoExtension->EpStateChangeList, &Endpoint->StateChangeLink);
-    }
+        InsertTailList(&FdoExtension->EpStateChangeList, &Endpoint->StateChangeLink);
 
     KeReleaseSpinLock(&FdoExtension->EpStateChangeSpinLock, OldIrql);
 }
@@ -127,7 +121,7 @@ USBPORT_QueueForNextFrame(
 {
     PUSBPORT_DEVICE_EXTENSION FdoExtension = Endpoint->FdoDevice->DeviceExtension;
 
-    USBPORT_QueueEndpointStateChange(Endpoint, FALSE);
+    USBPORT_QueueEndpointStateChange(Endpoint);
 
     KeAcquireSpinLockAtDpcLevel(&FdoExtension->MiniportSpinLock);
     if (!USBPORT_IsEndpointLost(Endpoint))
@@ -140,7 +134,7 @@ VOID
 USBPORT_VisitAfterFrame(
     _In_ PUSBPORT_ENDPOINT Endpoint)
 {
-    Endpoint->FrameNumber = 0;
+    Endpoint->FrameNumber = USBPORT_FRAME_NONE;
     USBPORT_QueueForNextFrame(Endpoint);
 }
 
@@ -167,6 +161,8 @@ USBPORT_SetEndpointState(
         {
             Packet->SetEndpointState(FdoExtension->MiniPortExt, Endpoint + 1, State);
             Endpoint->FrameNumber = Packet->Get32BitFrameNumber(FdoExtension->MiniPortExt);
+            if (Endpoint->FrameNumber == USBPORT_FRAME_NONE)
+                Endpoint->FrameNumber++;
             IsPending = TRUE;
         }
 

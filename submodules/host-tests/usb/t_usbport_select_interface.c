@@ -11,6 +11,8 @@
 #include "drivers/usb/usbport/streams.c"
 #include "drivers/usb/usbport/complete.c"
 #include "drivers/usb/usbport/usbport.c"
+#include "drivers/usb/usbport/interrupt.c"
+#include "drivers/usb/usbport/worker.c"
 #include <hostrt.h>
 #include <stdlib.h>
 #undef ExAllocatePoolWithTag
