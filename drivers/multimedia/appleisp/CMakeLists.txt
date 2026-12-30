@@ -19,5 +19,5 @@ add_library(appleisp MODULE
 set_module_type(appleisp kernelmodedriver)
 target_link_libraries(appleisp applertkit fdtdrv libcntpr)
 add_importlibs(appleisp ks ntoskrnl hal)
-add_cd_file(TARGET appleisp DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET appleisp DESTINATION libernt/system32/drivers FOR all)
 add_driver_inf(appleisp appleisp.inf)

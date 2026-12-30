@@ -240,7 +240,7 @@ NTSTATUS
 DxgkVidPnReleaseProcessOwners(
     _In_ PEPROCESS Process);
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 NTSTATUS
 DxgkVidPnQueryExclusiveOwnership(
     _In_ HANDLE ProcessId,

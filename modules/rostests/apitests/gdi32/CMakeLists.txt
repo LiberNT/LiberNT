@@ -1,5 +1,5 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/subsystems/win/win32k ../gditools)
+include_directories(${LIBERNT_SOURCE_DIR}/subsystems/win/win32k ../gditools)
 
 list(APPEND SOURCE
     AddFontMemResourceEx.c

@@ -1,4 +1,4 @@
-set(MOUNTMGR ${REACTOS_HOST_SOURCE_ROOT}/drivers/storage/mountmgr)
+set(MOUNTMGR ${LIBERNT_HOST_SOURCE_ROOT}/drivers/storage/mountmgr)
 
 
 host_c_test(NAME mountmgr.query_volume_name SOURCE t_query_volume_name.c COMPONENT mountmgr)

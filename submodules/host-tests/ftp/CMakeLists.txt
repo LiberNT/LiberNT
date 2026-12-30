@@ -3,7 +3,7 @@
 # PURPOSE:     FTP client reply host test
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-set(FTP_SOURCE_DIR ${REACTOS_HOST_SOURCE_ROOT}/base/applications/network/ftp)
+set(FTP_SOURCE_DIR ${LIBERNT_HOST_SOURCE_ROOT}/base/applications/network/ftp)
 host_extract("${CMAKE_CURRENT_BINARY_DIR}/getreply.h" SOURCE ${FTP_SOURCE_DIR}/ftp.c FUNCTIONS getreply)
 host_extract("${CMAKE_CURRENT_BINARY_DIR}/fgetcsocket.h" SOURCE ${FTP_SOURCE_DIR}/fake.c BLOCKS "   static int index" "}")
 add_executable(ftp_reply t_reply.c "${CMAKE_CURRENT_BINARY_DIR}/getreply.h" "${CMAKE_CURRENT_BINARY_DIR}/fgetcsocket.h")

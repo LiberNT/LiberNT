@@ -22,5 +22,5 @@ add_dependencies(atl stdole2)
 set_module_type(atl win32dll)
 target_link_libraries(atl uuid wine wine_dll_canunload wine_dll_register)
 add_importlibs(atl oleaut32 ole32 user32 gdi32 advapi32 shlwapi msvcrt kernel32 ntdll)
-add_cd_file(TARGET atl DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET atl DESTINATION libernt/system32 FOR all)
 set_wine_module_FIXME(atl) # CORE-5743: No ARRAY_SIZE macro

@@ -1,7 +1,7 @@
 
 add_definitions(-DDEBUG_MODE)
-include_directories(${REACTOS_SOURCE_DIR}/ntos/include)
+include_directories(${LIBERNT_SOURCE_DIR}/ntos/include)
 add_library(kbdhid MODULE kbdhid.c kbdhid.rc)
 set_module_type(kbdhid kernelmodedriver)
 add_importlibs(kbdhid ntoskrnl hal hidparse)
-add_cd_file(TARGET kbdhid DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET kbdhid DESTINATION libernt/system32/drivers NO_CAB FOR all)
