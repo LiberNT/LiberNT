@@ -231,7 +231,7 @@ void LxHostCopy(void *Destination, const void *Source, SIZE_T Length);
 #define LX_ALIGN_DOWN(v, a) ((v) & ~((ULONG64)(a) - 1))
 #define LX_ALIGN_UP(v, a)   (((v) + (ULONG64)(a) - 1) & ~((ULONG64)(a) - 1))
 
-#include "../rtl/include/rtltree.h"
+#include "rtltree.h"
 
 typedef struct _LX_FILE LX_FILE, *PLX_FILE;
 typedef struct _LX_MOUNT { ULONG Flags; } LX_MOUNT, *PLX_MOUNT;

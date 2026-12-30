@@ -15,10 +15,7 @@ extern "C" {
 #include "base/system/dwm/gpucomp.h"
 }
 #include "base/system/dwm/gpud3d.cpp"
-typedef struct _IRP *PIRP;
-typedef struct _KDPC *PRKDPC;
-typedef struct _KTIMER *PKTIMER;
-#include <hostrt.h>
+#include <hostcheck.h>
 
 extern "C" BOOL WINAPI SetRect(LPRECT Rect, int Left, int Top, int Right, int Bottom)
 {

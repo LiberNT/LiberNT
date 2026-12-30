@@ -12,6 +12,10 @@
 #include <stdarg.h>
 /* The host stdarg.h gives va_list */
 #define _VA_LIST_DEFINED
+/* The Microsoft intrinsic that the headers use in a build without assertions, which GCC does not have */
+#if !defined(__clang__) && !defined(__noop)
+#define __noop(...) ((void)0)
+#endif
 #ifdef __APPLE__
 /* These headers forbid the wide string functions when wchar_t has 16 bits; hostrt.c has them with that type */
 #pragma push_macro("__WCHAR_MAX__")

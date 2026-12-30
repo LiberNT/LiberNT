@@ -3,22 +3,8 @@
 # PURPOSE:     ACPI PCI interrupt routing host regression test
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 
-add_executable(acpi_pci_routing test.c
-    ${LIBERNT_HOST_SOURCE_ROOT}/drivers/bus/acpi/busmgr/acpi_pci_routing.c)
-target_include_directories(acpi_pci_routing BEFORE PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}
-    ${LIBERNT_HOST_SOURCE_ROOT}/drivers/bus/acpi/acpica/include)
-target_compile_options(acpi_pci_routing PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-multichar)
-add_test(NAME acpi.pci_bridge_prt COMMAND acpi_pci_routing)
-
-add_executable(acpi_pci_link_resume t_link_resume.c
-    ${LIBERNT_HOST_SOURCE_ROOT}/drivers/bus/acpi/busmgr/acpi_pci_routing.c)
-target_include_directories(acpi_pci_link_resume BEFORE PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}
-    ${LIBERNT_HOST_SOURCE_ROOT}/drivers/bus/acpi/acpica/include)
-target_compile_options(acpi_pci_link_resume PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-multichar)
-add_test(NAME acpi.pci_link_resume COMMAND acpi_pci_link_resume)
-
+host_c_test(NAME acpi.pci_bridge_prt SOURCE test.c COMPONENT acpi DEFINES ACPI_USE_SYSTEM_INTTYPES)
+host_c_test(NAME acpi.pci_link_resume SOURCE t_link_resume.c COMPONENT acpi DEFINES ACPI_USE_SYSTEM_INTTYPES)
 host_c_test(NAME acpi.debugger_path_type SOURCE t_debugger_path_type.c COMPONENT acpi DEFINES ACPI_USE_SYSTEM_INTTYPES)
 host_c_test(NAME acpi.tpm2_power SOURCE t_debugger_path_type.c COMPONENT acpi DEFINES TEST_TPM2_POWER)
 host_c_test(NAME acpi.pci_wake_state SOURCE t_pci_wake_state.c COMPONENT acpi DEFINES ACPI_USE_SYSTEM_INTTYPES)

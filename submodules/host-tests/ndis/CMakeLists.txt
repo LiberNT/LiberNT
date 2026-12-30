@@ -5,15 +5,8 @@
 
 host_c_test(NAME hal.chained_sg SOURCE t_hal_sg.c COMPONENT lib_hal_generic)
 
-add_executable(ndis_rnr t_rnr.c)
-target_include_directories(ndis_rnr PRIVATE ${LIBERNT_HOST_SOURCE_ROOT}/drivers/network/ndis/include)
-target_compile_options(ndis_rnr PRIVATE -Wall -Wextra)
-add_test(NAME ndis.rnr COMMAND ndis_rnr)
-
-add_executable(ndis_poll t_poll.c)
-target_include_directories(ndis_poll PRIVATE ${LIBERNT_HOST_SOURCE_ROOT}/drivers/network/ndis/include)
-target_compile_options(ndis_poll PRIVATE -Wall -Wextra)
-add_test(NAME ndis.poll COMMAND ndis_poll)
+host_c_test(NAME ndis.rnr SOURCE t_rnr.c COMPONENT ndis)
+host_c_test(NAME ndis.poll SOURCE t_poll.c COMPONENT ndis)
 
 host_c_test(NAME afd.send_window_lifetime SOURCE afd/sendwindow-test.c COMPONENT afd OPTIONS -fsanitize=address -fno-omit-frame-pointer
     LIBS -fsanitize=address)
@@ -21,9 +14,7 @@ host_c_test(NAME afd.packet_completion_bytes SOURCE afd/packets-test.c COMPONENT
 host_c_test(NAME afd.transmit_position SOURCE afd/position-test.c COMPONENT afd)
 host_c_test(NAME afd.fast_send SOURCE afd/fast-send-test.c COMPONENT afd)
 
-add_executable(tcpip_udpqueue t_udpqueue.c)
-target_include_directories(tcpip_udpqueue PRIVATE ${LIBERNT_HOST_SOURCE_ROOT}/drivers/network/tcpip/include)
-add_test(NAME tcpip.udp_receive_queue COMMAND tcpip_udpqueue)
+host_c_test(NAME tcpip.udp_receive_queue SOURCE t_udpqueue.c)
 
 host_c_test(NAME ndis.registry_type.export_name SOURCE t_registry_type_export.c COMPONENT ndis)
 host_c_test(NAME ndis.registry_type.add_device SOURCE t_registry_type_add.c COMPONENT ndis)

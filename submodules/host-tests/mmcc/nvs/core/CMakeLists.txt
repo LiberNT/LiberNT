@@ -67,7 +67,7 @@ set_source_files_properties(${LXCORE_TESTS} PROPERTIES
     INCLUDE_DIRECTORIES "${LXCORE_HOST};${CMAKE_CURRENT_SOURCE_DIR};${LXCORE_SOURCE};${LXCORE_SOURCE}/arm64")
 set_source_files_properties(${LXCORE_COPY}/mm.c PROPERTIES COMPILE_OPTIONS -Wno-clobbered)
 set_source_files_properties(${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/rbtree.c PROPERTIES
-    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/../../../rtl/include")
+    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/../../../lxcore/rbtree;${LXCORE_HOST}")
 list(APPEND MM_TESTS ${LXCORE_TESTS} ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/rbtree.c)
 
 set(MM_AREAS pfn pagetable vad vm large lockrun awe clone session fault fault_smp paging section image fixup viewcharge imagecache noexec stress ccmm ntfile writeback ntpaging async sys process reclaim highmem lxmm)

@@ -19,8 +19,8 @@ extern unsigned int HostChecks, HostCheckFailures;
 #ifdef __cplusplus
 }
 #endif
-#define HOST_CHECK(e) do { HostChecks++; if (!(e)) { HostCheckFailures++; fprintf(stderr, "%s:%d: check failed: %s\n", __FILE__, __LINE__, #e); } } while (0)
-#define HOST_CHECK_MSG(e, ...) do { HostChecks++; if (!(e)) { HostCheckFailures++; fprintf(stderr, "%s:%d: check failed: %s: ", __FILE__, __LINE__, #e); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } } while (0)
+#define HOST_CHECK(e) do { __atomic_add_fetch(&HostChecks, 1, __ATOMIC_RELAXED); if (!(e)) { __atomic_add_fetch(&HostCheckFailures, 1, __ATOMIC_RELAXED); fprintf(stderr, "%s:%d: check failed: %s\n", __FILE__, __LINE__, #e); } } while (0)
+#define HOST_CHECK_MSG(e, ...) do { __atomic_add_fetch(&HostChecks, 1, __ATOMIC_RELAXED); if (!(e)) { __atomic_add_fetch(&HostCheckFailures, 1, __ATOMIC_RELAXED); fprintf(stderr, "%s:%d: check failed: %s: ", __FILE__, __LINE__, #e); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } } while (0)
 #define HOST_CHECK_DONE() (printf("%u checks, %u failures\n", HostChecks, HostCheckFailures), HostCheckFailures ? 1 : 0)
 
 /* The symbol Name is the function Target of the same file, whatever the headers declare Name to be */

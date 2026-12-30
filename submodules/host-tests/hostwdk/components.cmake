@@ -15,7 +15,8 @@ set(HOSTWDK_COMPONENTS
     winlogon netio sffdisk sffp_sd classpnp pciidex btha2dp vbthhci ufx01000 rdbsslib services setuplib_static mscoree ks userenv hdaudio
     dbghelp opengl32 rdpserver umpnpmgr csrsrv portcls wificx kernel32 liberpy hdgfx cdrom parport
     cdfs udfs mrvlwifi cyw43455 mstsc msi shell32 comctl32 gdiplus dmusic msctf bluetoothapis conhost cmd ftp nwifi ksecdd msgina
-    spbcx msgpioclx rtkbtfw ifmon netsh taskmgr applaunch systemsettings lxcore hidi2c smss libernt lntupdate jscript oleaut32 xinput1_4 hal setuplib wow64win dhcpcsvc)
+    spbcx msgpioclx rtkbtfw ifmon netsh taskmgr applaunch systemsettings lxcore hidi2c smss libernt lntupdate jscript oleaut32 xinput1_4 hal setuplib wow64win dhcpcsvc
+    nslookup itss)
 
 # Drivers and HAL parts of x86 machines, which other target builds leave out: hostwdk_x86_component(<name> <target> <dirs>)
 # gives their tests the definitions of <target>, a component of the same kind, with the include directories <dirs> and the

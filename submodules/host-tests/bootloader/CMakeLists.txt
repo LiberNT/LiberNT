@@ -6,90 +6,6 @@
 if(NOT CMAKE_HOST_WIN32)
     set(BOOTLOADER_TEST_ROOT ${LIBERNT_HOST_SOURCE_ROOT})
 
-    add_executable(bootloader_ntfs_reader t_ntfs_reader.c ${BOOTLOADER_TEST_ROOT}/bootloader/lib/ntfsread.c)
-    target_compile_features(bootloader_ntfs_reader PRIVATE c_std_11)
-    target_compile_definitions(bootloader_ntfs_reader PRIVATE _DEFAULT_SOURCE)
-    target_compile_options(bootloader_ntfs_reader PRIVATE -g -O1 -fshort-wchar -fsanitize=address,undefined -fno-omit-frame-pointer)
-    target_link_options(bootloader_ntfs_reader PRIVATE -fsanitize=address,undefined)
-    target_include_directories(bootloader_ntfs_reader PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ntfsenv ${BOOTLOADER_TEST_ROOT}/bootloader/lib)
-    add_test(NAME bootloader.ntfs_reader COMMAND bootloader_ntfs_reader)
-    set_tests_properties(bootloader.ntfs_reader PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
-
-    set(BOOTLOADER_LIBWIM ${BOOTLOADER_TEST_ROOT}/sdk/lib/libwim)
-    add_executable(bootloader_ntfs_writer t_ntfs_writer.c
-        ${BOOTLOADER_LIBWIM}/lzx.c
-        ${BOOTLOADER_LIBWIM}/sha1.c
-        ${BOOTLOADER_LIBWIM}/wimcore.c
-        ${BOOTLOADER_LIBWIM}/xpress_huff.c)
-    target_compile_features(bootloader_ntfs_writer PRIVATE c_std_11)
-    target_compile_definitions(bootloader_ntfs_writer PRIVATE XPRESS_HUFF_DECOMPRESS_ONLY=1)
-    target_compile_options(bootloader_ntfs_writer PRIVATE
-        -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
-    target_link_options(bootloader_ntfs_writer PRIVATE -fsanitize=address,undefined)
-    target_include_directories(bootloader_ntfs_writer PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/ntfswriteenv
-        ${BOOTLOADER_TEST_ROOT}/bootloader/include
-        ${BOOTLOADER_TEST_ROOT}/bootloader/lib
-        ${BOOTLOADER_TEST_ROOT}/sdk/include/libernt/libs/libwim)
-    add_test(NAME bootloader.ntfs_writer COMMAND bootloader_ntfs_writer)
-    set_tests_properties(bootloader.ntfs_writer PROPERTIES TIMEOUT 300 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
-
-    add_executable(bootloader_bios_disk_chs t_bios_disk_chs.c)
-    target_compile_features(bootloader_bios_disk_chs PRIVATE c_std_11)
-    target_compile_options(bootloader_bios_disk_chs PRIVATE
-        -g -O1 -fshort-wchar -Wno-unused-function -fsanitize=address,undefined -fno-omit-frame-pointer)
-    target_link_options(bootloader_bios_disk_chs PRIVATE -fsanitize=address,undefined)
-    target_include_directories(bootloader_bios_disk_chs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/biosenv)
-    add_test(NAME bootloader.bios_disk_chs COMMAND bootloader_bios_disk_chs)
-    set_tests_properties(bootloader.bios_disk_chs PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
-
-    add_executable(bootloader_disk_short_size t_disk_short_size.c)
-    target_compile_features(bootloader_disk_short_size PRIVATE c_std_11)
-    target_compile_options(bootloader_disk_short_size PRIVATE
-        -g -O1 -fshort-wchar -fsanitize=address,undefined -fno-omit-frame-pointer)
-    target_link_options(bootloader_disk_short_size PRIVATE -fsanitize=address,undefined)
-    target_include_directories(bootloader_disk_short_size PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/diskenv)
-    add_test(NAME bootloader.disk_short_size COMMAND bootloader_disk_short_size)
-    set_tests_properties(bootloader.disk_short_size PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
-
-    foreach(writer bootloader_serial_writer bootloader_serial_writer_mirror)
-        add_executable(${writer}
-            t_serial_writer.c
-            ${BOOTLOADER_TEST_ROOT}/bootloader/uefi/serial.c
-            ${BOOTLOADER_TEST_ROOT}/bootloader/arch/x86/comport.c)
-        target_compile_definitions(${writer} PRIVATE UEFI_DIRECT_COM1)
-        target_compile_features(${writer} PRIVATE c_std_11)
-        target_compile_options(${writer} PRIVATE
-            -g -O1 -fshort-wchar -fsanitize=address,undefined -fno-omit-frame-pointer)
-        target_link_options(${writer} PRIVATE -fsanitize=address,undefined)
-        target_include_directories(${writer} PRIVATE
-            ${CMAKE_CURRENT_SOURCE_DIR}/serialenv
-            ${BOOTLOADER_TEST_ROOT}/sdk/include/libernt/edk2)
-    endforeach()
-    target_compile_definitions(bootloader_serial_writer_mirror PRIVATE UEFI_MIRROR_FIRMWARE_SERIAL)
-    add_test(NAME bootloader.serial_writer_mirror COMMAND bootloader_serial_writer_mirror mirror)
-    add_test(NAME bootloader.serial_writer_direct COMMAND bootloader_serial_writer direct)
-    add_test(NAME bootloader.serial_writer_firmware COMMAND bootloader_serial_writer_mirror firmware)
-    add_test(NAME bootloader.serial_writer_mixed COMMAND bootloader_serial_writer mixed)
-    add_test(NAME bootloader.serial_writer_dual_firmware COMMAND bootloader_serial_writer_mirror dual-firmware)
-    add_test(NAME bootloader.serial_writer_silent COMMAND bootloader_serial_writer silent)
-    add_test(NAME bootloader.serial_writer_dual_silent COMMAND bootloader_serial_writer dual-silent)
-    set_tests_properties(bootloader.serial_writer_silent bootloader.serial_writer_dual_silent
-        bootloader.serial_writer_direct bootloader.serial_writer_firmware
-        bootloader.serial_writer_mixed bootloader.serial_writer_dual_firmware
-        bootloader.serial_writer_mirror PROPERTIES
-        TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
-
-    add_executable(bootloader_tegrafb t_tegrafb.c ${BOOTLOADER_TEST_ROOT}/bootloader/board/tegra/tegrafbcore.c)
-    target_compile_features(bootloader_tegrafb PRIVATE c_std_11)
-    target_compile_options(bootloader_tegrafb PRIVATE -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)
-    target_link_options(bootloader_tegrafb PRIVATE -fsanitize=address,undefined)
-    target_include_directories(bootloader_tegrafb PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/tegrafbenv ${BOOTLOADER_TEST_ROOT}/bootloader/board/tegra
-        ${BOOTLOADER_TEST_ROOT}/sdk/include/libernt)
-    add_test(NAME bootloader.tegrafb COMMAND bootloader_tegrafb)
-    set_tests_properties(bootloader.tegrafb PROPERTIES TIMEOUT 30)
-
     set(BOOTLOADER_CMLIB ${BOOTLOADER_TEST_ROOT}/sdk/lib/cmlib)
     add_library(bootloader_test_cmlib STATIC
         ${BOOTLOADER_CMLIB}/cmbigvalue.c
@@ -152,6 +68,20 @@ host_c_test(NAME bootloader.startup_options SOURCE t_startup_options.c COMPONENT
 host_c_test(NAME bootloader.entry_options SOURCE t_entry_options.c COMPONENT winload)
 host_c_test(NAME bootloader.start_programs_nic SOURCE t_start_programs_nic.c COMPONENT winload DEFINES OSL_HAS_LIBERNT_DEBUGGER OSL_HAS_WINDBG)
 host_c_test(NAME bootloader.boot_video_uefi SOURCE t_boot_video_uefi.c COMPONENT winload DEFINES OSL_HAS_LIBERNT_DEBUGGER OSL_HAS_WINDBG)
+set(sanitize OPTIONS -O1 -fsanitize=address,undefined -fno-omit-frame-pointer LIBS -fsanitize=address,undefined)
+host_c_test(NAME bootloader.ntfs_reader SOURCE t_ntfs_reader.c COMPONENT winload ${sanitize} TIMEOUT 30)
+host_c_test(NAME bootloader.ntfs_writer SOURCE t_ntfs_writer.c COMPONENT winload ${sanitize} TIMEOUT 300
+    DEFINES XPRESS_HUFF_DECOMPRESS_ONLY=1 INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/libernt/libs/libwim
+    SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/libwim/lzx.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/libwim/sha1.c
+            ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/libwim/wimcore.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/libwim/xpress_huff.c)
+host_c_test(NAME bootloader.bios_disk_chs SOURCE t_bios_disk_chs.c COMPONENT winload ARCH amd64 ${sanitize} TIMEOUT 30)
+host_c_test(NAME bootloader.disk_short_size SOURCE t_disk_short_size.c COMPONENT winload ${sanitize} TIMEOUT 30
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/crc32.c)
+host_c_test(NAME bootloader.serial_writer SOURCE t_serial_writer.c COMPONENT winload ARCH amd64 ${sanitize} TIMEOUT 30
+    DEFINES UEFI_DIRECT_COM1 CASES direct mixed silent dual-silent)
+host_c_test(NAME bootloader.serial_mirror SOURCE t_serial_writer.c COMPONENT winload ARCH amd64 ${sanitize} TIMEOUT 30
+    DEFINES UEFI_DIRECT_COM1 UEFI_MIRROR_FIRMWARE_SERIAL CASES mirror firmware dual-firmware)
+host_c_test(NAME bootloader.tegrafb SOURCE t_tegrafb.c COMPONENT winload ${sanitize} TIMEOUT 30)
 host_c_test(NAME bootloader.nls SOURCE t_nls.c COMPONENT winload CASES pages sizes)
 host_c_test(NAME bootloader.install_verify SOURCE t_install_verify.c COMPONENT winload)
 host_c_test(NAME bootloader.ramdisk_medium SOURCE t_ramdisk_medium.c COMPONENT winload)
