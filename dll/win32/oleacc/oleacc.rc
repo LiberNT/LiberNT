@@ -96,7 +96,7 @@ LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
     #include "lang/oleacc_Zh.rc"
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 
 STRINGTABLE

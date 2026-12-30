@@ -11,5 +11,5 @@ add_library(vwifibus MODULE
 
 set_module_type(vwifibus kernelmodedriver)
 add_importlibs(vwifibus ntoskrnl hal)
-add_cd_file(TARGET vwifibus DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET vwifibus DESTINATION libernt/system32/drivers NO_CAB FOR all)
 add_driver_inf(vwifibus netvwifibus.inf)

@@ -268,10 +268,10 @@ DC_vInitDc(
 	pdc->dcattr.ptlViewportOrg.y = 0;
 	pdc->dcattr.szlViewportExt.cx = 1;
 	pdc->dcattr.szlViewportExt.cy = 1;
-    pdc->dcattr.szlVirtualDevicePixel.cx = ppdev->gdiinfo.ulHorzRes;
-    pdc->dcattr.szlVirtualDevicePixel.cy = ppdev->gdiinfo.ulVertRes;
-    pdc->dcattr.szlVirtualDeviceMm.cx = ppdev->gdiinfo.ulHorzSize;
-    pdc->dcattr.szlVirtualDeviceMm.cy = ppdev->gdiinfo.ulVertSize;
+    pdc->dcattr.szlVirtualDevicePixel.cx = 0;
+    pdc->dcattr.szlVirtualDevicePixel.cy = 0;
+    pdc->dcattr.szlVirtualDeviceMm.cx = 0;
+    pdc->dcattr.szlVirtualDeviceMm.cy = 0;
     pdc->dcattr.szlVirtualDeviceSize.cx = 0;
     pdc->dcattr.szlVirtualDeviceSize.cy = 0;
 
@@ -534,6 +534,9 @@ DC_vUpdateDC(PDC pdc)
 
     /* Mark EBRUSHOBJs as dirty */
     pdc->pdcattr->ulDirty_ |= DIRTY_DEFAULT ;
+
+    /* The new surface can be smaller than the region the DC was given for the old one */
+    CLIPPING_UpdateGCRegion(pdc);
 }
 
 /* Prepare a blit for up to 2 DCs */
@@ -970,6 +973,7 @@ GreCreateCompatibleDC(HDC hdc, BOOL bAltDc)
     HDC hdcNew;
     PPDEVOBJ ppdev;
     PDC pdc, pdcNew;
+    DWORD dwLayout = 0;
 
     DPRINT("NtGdiCreateCompatibleDC(0x%p)\n", hdc);
 
@@ -987,6 +991,7 @@ GreCreateCompatibleDC(HDC hdc, BOOL bAltDc)
         /* Get the pdev from the DC */
         ppdev = pdc->ppdev;
         PDEVOBJ_vReference(ppdev);
+        dwLayout = pdc->pdcattr->dwLayout;
 
         /* Unlock the source DC */
         DC_UnlockDc(pdc);
@@ -1021,6 +1026,9 @@ GreCreateCompatibleDC(HDC hdc, BOOL bAltDc)
 
     /* Allocate a dc attribute */
     DC_bAllocDcAttr(pdcNew);
+
+    if (dwLayout & LAYOUT_RTL)
+        DC_vSetLayout(pdcNew, -1, dwLayout);
 
     DC_UnlockDc(pdcNew);
 

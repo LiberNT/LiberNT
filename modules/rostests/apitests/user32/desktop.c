@@ -874,9 +874,8 @@ static DWORD WINAPI ThreadDesktopWindowThread(PVOID Param)
         ok(Desktop != Context->InputDesktopWindow, "GetDesktopWindow returned the input desktop's window %p\n", Desktop);
         CheckScreenDcWindow("thread on the created desktop", Desktop);
         ok(GetWindowRect(Desktop, &Rect), "GetWindowRect failed: %lu\n", GetLastError());
-        ok(Rect.left == GetSystemMetrics(SM_XVIRTUALSCREEN) && Rect.top == GetSystemMetrics(SM_YVIRTUALSCREEN) &&
-           Rect.right - Rect.left == GetSystemMetrics(SM_CXVIRTUALSCREEN) && Rect.bottom - Rect.top == GetSystemMetrics(SM_CYVIRTUALSCREEN),
-           "desktop window rectangle (%ld,%ld)-(%ld,%ld), expected the virtual screen\n", Rect.left, Rect.top, Rect.right, Rect.bottom);
+        ok(Rect.left == 0 && Rect.top == 0 && Rect.right == GetSystemMetrics(SM_CXSCREEN) && Rect.bottom == GetSystemMetrics(SM_CYSCREEN),
+           "desktop window rectangle (%ld,%ld)-(%ld,%ld), expected the main display\n", Rect.left, Rect.top, Rect.right, Rect.bottom);
         Context->Window = CreateWindowExW(0, L"STATIC", ThreadDesktopWindowTitle, WS_POPUP | SS_NOTIFY, 0, 0, 10, 10, NULL, NULL, NULL, NULL);
         ok(Context->Window != NULL, "CreateWindowExW failed: %lu\n", GetLastError());
         if (Context->Window != NULL)

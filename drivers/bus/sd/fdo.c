@@ -363,6 +363,104 @@ SdBusForwardIrpAndWait(
 }
 
 /**
+ * @brief Power the bus and then start the identification clock.
+ *
+ * Some controllers, the Tegra 3 SDMMC among them, drop the SD clock enable while the bus has no power.
+ *
+ * @param[in] FdoExtension  Pointer to the FDO device extension with mapped registers.
+ * @param[in] Caps          The capabilities register.
+ *
+ * @return STATUS_SUCCESS on success, or STATUS_IO_TIMEOUT / STATUS_SD_BUS_POWER_ERROR.
+ */
+static NTSTATUS
+SdBusPowerUpBus(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _In_ ULONG Caps)
+{
+    ULONG Timeout;
+    USHORT ClockControl;
+    UCHAR PowerControl;
+    LARGE_INTEGER Delay;
+    ULONGLONG Deadline;
+
+    /* Set bus power to 3.3V if supported */
+    if (Caps & SDHCI_CAP_VOLTAGE_330)
+    {
+        PowerControl = SDHCI_PC_BUS_VOLTAGE_330 | SDHCI_PC_BUS_POWER_ON;
+    }
+    else if (Caps & SDHCI_CAP_VOLTAGE_300)
+    {
+        PowerControl = SDHCI_PC_BUS_VOLTAGE_300 | SDHCI_PC_BUS_POWER_ON;
+    }
+    else if (Caps & SDHCI_CAP_VOLTAGE_180)
+    {
+        PowerControl = SDHCI_PC_BUS_VOLTAGE_180 | SDHCI_PC_BUS_POWER_ON;
+    }
+    else
+    {
+        DPRINT1("SDHCI: No supported voltage found in capabilities\n");
+        return STATUS_SD_BUS_POWER_ERROR;
+    }
+    SdBusWriteReg8(FdoExtension, SDHCI_POWER_CONTROL, PowerControl);
+
+    Delay.QuadPart = -(LONGLONG)SD_POWER_UP_DELAY_MS * 10000;
+    KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+
+    /* Set initial clock to 400 kHz for identification mode */
+    if (FdoExtension->MaxClockFrequency > 0)
+    {
+        USHORT Divisor;
+        USHORT DivisorHigh;
+
+        Divisor = (USHORT)SDHCI_CALC_CLK_DIVIDER(FdoExtension->MaxClockFrequency,
+                                              SD_INIT_CLOCK_KHZ);
+        /* Clamp to 8-bit + 2-bit extended divisor */
+        if (Divisor > 0x3FF)
+        {
+            Divisor = 0x3FF;
+        }
+
+        DivisorHigh = (Divisor & 0x300) >> 2; /* bits 9:8 -> bits 7:6 */
+        ClockControl = (USHORT)((Divisor & 0xFF) << SDHCI_CLK_FREQ_SEL_SHIFT);
+        ClockControl |= (USHORT)DivisorHigh;
+        ClockControl |= SDHCI_CLK_INT_CLK_ENABLE;
+
+        SdBusWriteReg16(FdoExtension, SDHCI_CLOCK_CONTROL, ClockControl);
+
+        /* Wait for internal clock to stabilize */
+        Deadline = KeQueryInterruptTime() + 200 * 10000ULL;
+        Delay.QuadPart = -10000LL;
+        Timeout = 1;
+        while (!(SdBusReadReg16(FdoExtension, SDHCI_CLOCK_CONTROL) & SDHCI_CLK_INT_CLK_STABLE))
+        {
+            if (KeQueryInterruptTime() >= Deadline)
+            {
+                Timeout = 0;
+                break;
+            }
+            KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+        }
+
+        if (Timeout == 0)
+        {
+            DPRINT1("SDHCI: Internal clock failed to stabilize\n");
+            return STATUS_IO_TIMEOUT;
+        }
+
+        /* Enable SD clock output */
+        ClockControl |= SDHCI_CLK_SD_CLK_ENABLE;
+        SdBusWriteReg16(FdoExtension, SDHCI_CLOCK_CONTROL, ClockControl);
+        InterlockedExchange(&FdoExtension->CurrentClockKhz,
+                            (LONG)(Divisor == 0 ?
+                                   FdoExtension->MaxClockFrequency :
+                                   FdoExtension->MaxClockFrequency /
+                                       ((ULONG)Divisor << 1)));
+    }
+
+    return STATUS_SUCCESS;
+}
+
+/**
  * @brief Perform a full SDHCI controller software reset and initialization.
  *
  * Reads controller capabilities, performs a software reset, configures the
@@ -381,9 +479,6 @@ SdBusInitializeController(
     ULONG Caps;
     ULONG Caps2;
     USHORT Version;
-    ULONG Timeout;
-    USHORT ClockControl;
-    UCHAR PowerControl;
     NTSTATUS Status;
     BOOLEAN HasMemoryAbove4Gb;
     BOOLEAN NeedDmaMappingForAdma2;
@@ -477,82 +572,12 @@ SdBusInitializeController(
 
     SdBusHardwareInitializeController(FdoExtension);
 
-    /* Set initial clock to 400 kHz for identification mode */
-    if (FdoExtension->MaxClockFrequency > 0)
-    {
-        USHORT Divisor;
-        USHORT DivisorHigh;
-
-        Divisor = (USHORT)SDHCI_CALC_CLK_DIVIDER(FdoExtension->MaxClockFrequency,
-                                              SD_INIT_CLOCK_KHZ);
-        /* Clamp to 8-bit + 2-bit extended divisor */
-        if (Divisor > 0x3FF)
-        {
-            Divisor = 0x3FF;
-        }
-
-        DivisorHigh = (Divisor & 0x300) >> 2; /* bits 9:8 -> bits 7:6 */
-        ClockControl = (USHORT)((Divisor & 0xFF) << SDHCI_CLK_FREQ_SEL_SHIFT);
-        ClockControl |= (USHORT)DivisorHigh;
-        ClockControl |= SDHCI_CLK_INT_CLK_ENABLE;
-
-        SdBusWriteReg16(FdoExtension, SDHCI_CLOCK_CONTROL, ClockControl);
-
-        /* Wait for internal clock to stabilize */
-        Deadline = KeQueryInterruptTime() + 200 * 10000ULL;
-        Delay.QuadPart = -10000LL;
-        Timeout = 1;
-        while (!(SdBusReadReg16(FdoExtension, SDHCI_CLOCK_CONTROL) & SDHCI_CLK_INT_CLK_STABLE))
-        {
-            if (KeQueryInterruptTime() >= Deadline)
-            {
-                Timeout = 0;
-                break;
-            }
-            KeDelayExecutionThread(KernelMode, FALSE, &Delay);
-        }
-
-        if (Timeout == 0)
-        {
-            DPRINT1("SDHCI: Internal clock failed to stabilize\n");
-            return STATUS_IO_TIMEOUT;
-        }
-
-        /* Enable SD clock output */
-        ClockControl |= SDHCI_CLK_SD_CLK_ENABLE;
-        SdBusWriteReg16(FdoExtension, SDHCI_CLOCK_CONTROL, ClockControl);
-        InterlockedExchange(&FdoExtension->CurrentClockKhz,
-                            (LONG)(Divisor == 0 ?
-                                   FdoExtension->MaxClockFrequency :
-                                   FdoExtension->MaxClockFrequency /
-                                       ((ULONG)Divisor << 1)));
-    }
+    Status = SdBusPowerUpBus(FdoExtension, Caps);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     /* Reset leaves the host in 1-bit mode until card enumeration widens it. */
     FdoExtension->CurrentBusWidth = 1;
-
-    /* Set bus power to 3.3V if supported */
-    if (Caps & SDHCI_CAP_VOLTAGE_330)
-    {
-        PowerControl = SDHCI_PC_BUS_VOLTAGE_330 | SDHCI_PC_BUS_POWER_ON;
-    }
-    else if (Caps & SDHCI_CAP_VOLTAGE_300)
-    {
-        PowerControl = SDHCI_PC_BUS_VOLTAGE_300 | SDHCI_PC_BUS_POWER_ON;
-    }
-    else if (Caps & SDHCI_CAP_VOLTAGE_180)
-    {
-        PowerControl = SDHCI_PC_BUS_VOLTAGE_180 | SDHCI_PC_BUS_POWER_ON;
-    }
-    else
-    {
-        DPRINT1("SDHCI: No supported voltage found in capabilities\n");
-        return STATUS_SD_BUS_POWER_ERROR;
-    }
-    SdBusWriteReg8(FdoExtension, SDHCI_POWER_CONTROL, PowerControl);
-
-    Delay.QuadPart = -(LONGLONG)SD_POWER_UP_DELAY_MS * 10000;
-    KeDelayExecutionThread(KernelMode, FALSE, &Delay);
 
     /* Set data timeout to maximum */
     SdBusWriteReg8(FdoExtension, SDHCI_TIMEOUT_CONTROL, 0x0E);
@@ -898,6 +923,10 @@ SdBusFdoStartDevice(
         }
     }
 
+    ASSERT(FdoExtension->DevicePowerIrp == NULL);
+    FdoExtension->Common.DevicePowerState = PowerDeviceD0;
+    InterlockedExchange(&FdoExtension->PowerGate, SdBusPowerGateOpen);
+
     /* Initialize the SDHCI controller */
     Status = SdBusInitializeController(FdoExtension);
     if (!NT_SUCCESS(Status))
@@ -1039,7 +1068,7 @@ SdBusFdoQueryBusRelations(
         KeReleaseSpinLock(&FdoExtension->Lock, OldIrql);
 
         Relations = (PDEVICE_RELATIONS)ExAllocatePoolWithTag(
-            PagedPool,
+            NonPagedPool,
             sizeof(DEVICE_RELATIONS) +
             (Capacity > 0 ? (Capacity - 1) : 0) * sizeof(PDEVICE_OBJECT),
             TAG_SDBUS);
@@ -1159,7 +1188,8 @@ SdBusFdoStopDevice(
     FdoExtension->Common.DeviceState = SdBusDeviceStateStopped;
 
     /* Disable all interrupts */
-    if (FdoExtension->RegistersMapped && FdoExtension->HostType == SdBusHostSdhci)
+    if (FdoExtension->RegistersMapped && FdoExtension->HostType == SdBusHostSdhci &&
+        FdoExtension->Common.DevicePowerState == PowerDeviceD0)
     {
         SdBusWriteReg32(FdoExtension, SDHCI_INT_SIGNAL_ENABLE, 0);
         SdBusWriteReg32(FdoExtension, SDHCI_INT_STATUS_ENABLE, 0);
@@ -1213,7 +1243,8 @@ SdBusFdoRemoveDevice(
     FdoExtension->Common.DeviceState = SdBusDeviceStateRemoved;
 
     /* Disable all interrupts and disconnect */
-    if (FdoExtension->RegistersMapped && FdoExtension->HostType == SdBusHostSdhci)
+    if (FdoExtension->RegistersMapped && FdoExtension->HostType == SdBusHostSdhci &&
+        FdoExtension->Common.DevicePowerState == PowerDeviceD0)
     {
         SdBusWriteReg32(FdoExtension, SDHCI_INT_SIGNAL_ENABLE, 0);
         SdBusWriteReg32(FdoExtension, SDHCI_INT_STATUS_ENABLE, 0);
@@ -1285,7 +1316,8 @@ SdBusFdoSurpriseRemoval(
     InterlockedExchange(&FdoExtension->RequestsBlocked, 1);
     FdoExtension->Common.DeviceState = SdBusDeviceStateSurpriseRemoved;
 
-    if (FdoExtension->RegistersMapped && FdoExtension->HostType == SdBusHostSdhci)
+    if (FdoExtension->RegistersMapped && FdoExtension->HostType == SdBusHostSdhci &&
+        FdoExtension->Common.DevicePowerState == PowerDeviceD0)
     {
         SdBusWriteReg32(FdoExtension, SDHCI_INT_SIGNAL_ENABLE, 0);
         SdBusWriteReg32(FdoExtension, SDHCI_INT_STATUS_ENABLE, 0);

@@ -483,7 +483,6 @@ FileRecord::SynchronizeFileNameInformation(
     if (Header->BaseFileRecord != 0)
     {
         /* An extension record holds no names; its base record carries them. */
-        ASSERT(BaseRecordOwner);
         return BaseRecordOwner
             ? BaseRecordOwner->SynchronizeFileNameInformation(Fields,
                                                               AllocatedSize,
@@ -491,7 +490,7 @@ FileRecord::SynchronizeFileNameInformation(
                                                               EaInformation,
                                                               ReparseTag,
                                                               StorageFlags)
-            : STATUS_SUCCESS;
+            : STATUS_FILE_CORRUPT_ERROR;
     }
     if (FileNameUpdatesDeferred)
     {
@@ -642,6 +641,49 @@ FileRecord::SynchronizeFileNameInformation(
         EaInformation,
         ReparseTag,
         StorageFlags);
+}
+
+BOOLEAN
+FileRecord::NamesAreOutdated()
+{
+    PAttribute Attribute;
+    PStandardInformationEx Standard;
+    PFileNameEx FileName;
+    ULONG DataLength;
+
+    if (RecordNumber <= NTFS_LAST_RESERVED_FILE_RECORD ||
+        !NT_SUCCESS(GetStandardInformationForUpdate(&Attribute, &Standard)))
+    {
+        return FALSE;
+    }
+    Attribute = GetAttribute(TypeFileName, NULL);
+    if (!Attribute || !NT_SUCCESS(ValidateResidentAttributeForUpdate(Attribute, &DataLength)) ||
+        DataLength < FIELD_OFFSET(FileNameEx, Name))
+    {
+        return FALSE;
+    }
+    FileName = reinterpret_cast<PFileNameEx>(GetResidentDataPointer(Attribute));
+    return FileName->CreationTime != Standard->CreationTime ||
+           FileName->LastWriteTime != Standard->LastWriteTime ||
+           FileName->ChangeTime != Standard->ChangeTime ||
+           ((FileName->Flags ^ Standard->FilePermissions) &
+            (NTFS_CREATE_MUTABLE_ATTRIBUTES & ~FILE_PERM_NORMAL)) != 0;
+}
+
+NTSTATUS
+FileRecord::RefreshNames()
+{
+    NTSTATUS Status;
+
+    if (!Header || Header->BaseFileRecord != 0 || !DiskVolume)
+        return STATUS_INVALID_PARAMETER;
+    if (DiskVolume->IsReadOnly)
+        return STATUS_ACCESS_DENIED;
+    Status = SynchronizeFileNameInformation(NTFS_FILE_NAME_UPDATE_BASIC, 0, 0, 0, 0, 0);
+    if (NT_SUCCESS(Status))
+        Status = DiskVolume->MFT->WriteFileRecordToMFT(this);
+    ASSERT(!NT_SUCCESS(Status) || FileNameUpdatesDeferred || !NamesAreOutdated());
+    return Status;
 }
 
 NTSTATUS

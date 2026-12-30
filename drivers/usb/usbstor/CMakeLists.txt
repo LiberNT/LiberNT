@@ -1,6 +1,6 @@
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/sdk/lib/drivers/sptilib)
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/sptilib)
 
 list(APPEND SOURCE
     descriptor.c
@@ -25,5 +25,5 @@ set_module_type(usbstor kernelmodedriver)
 target_link_libraries(usbstor sptilib usbdex ${PSEH_LIB})
 add_importlibs(usbstor ntoskrnl hal usbd)
 add_pch(usbstor usbstor.h "${PCH_SKIP_SOURCE}")
-add_cd_file(TARGET usbstor DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET usbstor DESTINATION libernt/system32/drivers NO_CAB FOR all)
 add_driver_inf(usbstor usbstor.inf)

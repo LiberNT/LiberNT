@@ -14,6 +14,7 @@ extern void func_ClipboardLifetime(void);
 extern void func_ContextMenu(void);
 extern void func_EditStyle(void);
 extern void func_ExtendedClasses(void);
+extern void func_FontTable(void);
 extern void func_SelectionLimit(void);
 extern void func_SelectionScroll(void);
 extern void func_Zoom(void);
@@ -26,6 +27,7 @@ const struct test winetest_testlist[] =
     { "ContextMenu", func_ContextMenu },
     { "EditStyle", func_EditStyle },
     { "ExtendedClasses", func_ExtendedClasses },
+    { "FontTable", func_FontTable },
     { "SelectionLimit", func_SelectionLimit },
     { "SelectionScroll", func_SelectionScroll },
     { "Zoom", func_Zoom },

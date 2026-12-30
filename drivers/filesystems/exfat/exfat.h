@@ -152,6 +152,7 @@ typedef struct _EXFAT_CCB
     BOOLEAN HandleOpen;
     BOOLEAN ShareAccessSet;
     BOOLEAN CleanedUp;
+    BOOLEAN DeleteOnClose;
     ULONG DirectoryIndex;
     BOOLEAN DirectoryIndexBacked;
     UNICODE_STRING SearchPattern;
@@ -246,6 +247,7 @@ NTSTATUS ExFatFileSystemControl(PDEVICE_OBJECT DeviceObject, PIRP Irp);
 NTSTATUS ExFatFlushBuffers(PDEVICE_OBJECT DeviceObject, PIRP Irp);
 NTSTATUS ExFatLockControl(PDEVICE_OBJECT DeviceObject, PIRP Irp);
 NTSTATUS ExFatShutdown(PDEVICE_OBJECT DeviceObject, PIRP Irp);
+NTSTATUS ExFatPnp(PDEVICE_OBJECT DeviceObject, PIRP Irp);
 
 NTSTATUS ExFatMapResult(FRESULT Result);
 PVOID ExFatGetUserBuffer(PIRP Irp, BOOLEAN PagingIo);
@@ -307,7 +309,7 @@ BOOLEAN NTAPI ExFatAcquireForReadAhead(PVOID Context, BOOLEAN Wait);
 VOID NTAPI ExFatReleaseFromReadAhead(PVOID Context);
 
 BOOLEAN NTAPI ExFatFastIoCheckIfPossible(PFILE_OBJECT FileObject, PLARGE_INTEGER FileOffset, ULONG Length, BOOLEAN Wait, ULONG LockKey, BOOLEAN CheckForReadOperation, PIO_STATUS_BLOCK IoStatus, PDEVICE_OBJECT DeviceObject);
-VOID NTAPI ExFatAcquireFileForNtCreateSection(PFILE_OBJECT FileObject);
+NTSTATUS NTAPI ExFatPreAcquireForSectionSynchronization(PFS_FILTER_CALLBACK_DATA Data, PVOID *CompletionContext);
 VOID NTAPI ExFatReleaseFileForNtCreateSection(PFILE_OBJECT FileObject);
 
 #define ExFatIsWriteAccess(Access) \

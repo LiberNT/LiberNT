@@ -141,6 +141,15 @@ NtSystemDebugControl(
     PAGED_CODE();
 
     /*
+     * The two dump requests are served by the system itself, every other one needs a debugger.
+     * One that is only turned off can still be asked, not least to turn it on again.
+     */
+    if ((Command != SysDbgGetTriageDump) && (Command != SysDbgGetLiveKernelDump) && KdPitchDebugger)
+    {
+        return STATUS_DEBUGGER_INACTIVE;
+    }
+
+    /*
      * Some of these read or write any address in the machine, so the whole call
      * is behind the one privilege that stands for being trusted with it.
      */
@@ -175,7 +184,6 @@ NtSystemDebugControl(
         _SEH2_END;
     }
 
-    /* The two dump requests are served by the system itself; every other one needs a debugger */
     if (Command == SysDbgGetTriageDump)
     {
         if (InputBufferLength != sizeof(SYSDBG_TRIAGE_DUMP))
@@ -215,11 +223,6 @@ NtSystemDebugControl(
         return KdpWriteLiveKernelDump(&Control, PreviousMode);
     }
 
-    if (!KdDebuggerEnabled || KdPitchDebugger || KdDebuggerNotPresent)
-    {
-        return STATUS_DEBUGGER_INACTIVE;
-    }
-
     switch ((ULONG)Command)
     {
         case SysDbgQueryModuleInformation:
@@ -234,6 +237,12 @@ NtSystemDebugControl(
             break;
 
         case SysDbgBreakPoint:
+
+            if (!KdDebuggerEnabled)
+            {
+                Status = STATUS_UNSUCCESSFUL;
+                break;
+            }
 
             DbgBreakPointWithStatus(DBG_STATUS_DEBUG_CONTROL);
             Status = STATUS_SUCCESS;

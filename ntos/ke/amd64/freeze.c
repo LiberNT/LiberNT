@@ -252,6 +252,30 @@ KiWakeFrozenProcessor(
     InterlockedOr((PLONG)&Prcb->IpiFrozen, 0);
 }
 
+static VOID
+KiServiceFrozenTlbRequests(
+    _In_ PKPRCB CurrentPrcb)
+{
+    for (ULONG Source = 0; Source < KeProcessorCount; Source++)
+    {
+        if (Source != CurrentPrcb->Number)
+            MiAmd64ProcessTlbRequest(Source);
+    }
+}
+
+/* The debugger lets the machine go through its owner. After a switch this word is no longer ours: the debugger may be back already */
+static VOID
+KiEndKdProcessorTurn(
+    _In_ PKPRCB CurrentPrcb,
+    _In_ KCONTINUE_STATUS ContinueStatus)
+{
+    if (ContinueStatus != ContinueSuccess && ContinueStatus != ContinueError)
+        return;
+
+    InterlockedExchange((PLONG)&CurrentPrcb->IpiFrozen, IPI_FROZEN_STATE_FROZEN);
+    InterlockedExchange((PLONG)&KiFreezeOwner->IpiFrozen, IPI_FROZEN_STATE_THAW);
+}
+
 /* Frozen wait shared by the NMI path and the deferred path: wait until the
  * owner thaws us, servicing a Kd processor switch while frozen. */
 static VOID
@@ -271,23 +295,14 @@ KiFreezeWaitForThaw(
 
             ContinueStatus = KdReportProcessorChange();
 
-            CurrentPrcb->IpiFrozen = IPI_FROZEN_STATE_FROZEN;
-
-            if (ContinueStatus == ContinueSuccess)
-            {
-                KiFreezeOwner->IpiFrozen = IPI_FROZEN_STATE_THAW;
-            }
+            KiEndKdProcessorTurn(CurrentPrcb, ContinueStatus);
         }
 
         /* Armed before the mailboxes are read: a request posted after the read writes this line */
         if (Mwait)
             KiFreezeArmMonitor(&CurrentPrcb->IpiFrozen);
 
-        for (ULONG Source = 0; Source < KeProcessorCount; Source++)
-        {
-            if (Source != CurrentPrcb->Number)
-                MiAmd64ProcessTlbRequest(Source);
-        }
+        KiServiceFrozenTlbRequests(CurrentPrcb);
 
         YieldProcessor();
         KeMemoryBarrier();
@@ -340,6 +355,8 @@ KiFreezeIfRequested(VOID)
         InterlockedExchange((PLONG)&CurrentPrcb->IpiFrozen, IPI_FROZEN_STATE_FROZEN);
 
         KiFreezeWaitForThaw(CurrentPrcb);
+
+        KiRestoreProcessorControlState(&CurrentPrcb->ProcessorState);
 
         CurrentPrcb->IpiFrozen = IPI_FROZEN_STATE_RUNNING;
     }
@@ -506,6 +523,8 @@ KxFreezeExecution(VOID)
 
     KiNoteFreezeEpoch();
 
+    KiSaveProcessorControlState(&CurrentPrcb->ProcessorState);
+
     CurrentPrcb->IpiFrozen = IPI_FROZEN_STATE_OWNER | IPI_FROZEN_FLAG_ACTIVE;
 
     /* No processor becomes active between the snapshot and the thaw */
@@ -599,6 +618,9 @@ KxThawExecution(VOID)
         return;
     ASSERT(CurrentPrcb->IpiFrozen & IPI_FROZEN_FLAG_ACTIVE);
 
+    /* A processor held in the middle of a timed wait starts it over: how long it was held is not a wait */
+    KiNoteFreezeEpoch();
+
     /* Thaw the marked set, not whatever KeNumberProcessors says now */
     for (ULONG i = 0; i < KeProcessorCount; i++)
     {
@@ -638,6 +660,8 @@ KxThawExecution(VOID)
     if (KiFreezeFailureRequiresReturn(CurrentPrcb))
         return;
 
+    KiRestoreProcessorControlState(&CurrentPrcb->ProcessorState);
+
     CurrentPrcb->IpiFrozen = IPI_FROZEN_STATE_RUNNING;
 
     InterlockedExchangePointer((volatile PVOID *)&KiFreezeOwner, NULL);
@@ -654,13 +678,18 @@ KxSwitchKdProcessor(
     if (KiFreezeFailureRequiresReturn(CurrentPrcb))
         return ContinueSuccess;
 
-    ASSERT(ProcessorIndex < KeProcessorCount);
+    TargetPrcb = (ProcessorIndex < KeProcessorCount) ? KiProcessorBlock[ProcessorIndex] : NULL;
+
+    /* Only a processor that the freeze holds can take over */
+    if (TargetPrcb == NULL || TargetPrcb == CurrentPrcb ||
+        (TargetPrcb->IpiFrozen != IPI_FROZEN_STATE_FROZEN && TargetPrcb->IpiFrozen != IPI_FROZEN_STATE_OWNER))
+    {
+        return ContinueProcessorReselected;
+    }
 
     ASSERT(CurrentPrcb->IpiFrozen & IPI_FROZEN_FLAG_ACTIVE);
-    CurrentPrcb->IpiFrozen &= ~IPI_FROZEN_FLAG_ACTIVE;
-
-    TargetPrcb = KiProcessorBlock[ProcessorIndex];
-    TargetPrcb->IpiFrozen |= IPI_FROZEN_FLAG_ACTIVE;
+    InterlockedAnd((PLONG)&CurrentPrcb->IpiFrozen, ~IPI_FROZEN_FLAG_ACTIVE);
+    InterlockedOr((PLONG)&TargetPrcb->IpiFrozen, IPI_FROZEN_FLAG_ACTIVE);
 
     if (KiFreezeOwner != CurrentPrcb)
     {
@@ -671,6 +700,7 @@ KxSwitchKdProcessor(
     {
         if (KiFreezeFailureRequiresReturn(CurrentPrcb))
             return ContinueSuccess;
+        KiServiceFrozenTlbRequests(CurrentPrcb);
         YieldProcessor();
         KeMemoryBarrier();
     }

@@ -59,8 +59,12 @@ BEGIN
     LTEXT "언어 및 국가/지역(&L):", IDC_STATIC, 0, 4, 95, 9
     COMBOBOX IDC_LANGUAGELIST, 100, 2, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
     LTEXT "키보드 또는 입력기(&K):", IDC_STATIC, 0, 24, 95, 9
-    COMBOBOX IDC_LAYOUTLIST, 100, 22, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
-    LTEXT "선택한 키보드는 설치 프로그램에서 바로 적용되므로 계정 이름과 암호를 입력할 때 사용할 수 있습니다.", IDC_STATIC, 0, 128, 290, 26
+    COMBOBOX IDC_LAYOUTLIST, 100, 22, 190, 140, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "두 번째 키보드(&S):", IDC_SECONDLAYOUTLABEL, 0, 44, 95, 9
+    COMBOBOX IDC_SECONDLAYOUTLIST, 100, 42, 190, 140, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "The selected second keyboard or input method will take effect after first-boot setup (OOBE) finishes.", IDC_SECONDHINT, 0, 60, 290, 18
+    LTEXT "No built-in language input method is currently available. For optional external input methods such as Google Japanese Input, kindly select them for download on the upcoming optional components page.", IDC_IMEHINT, 0, 62, 290, 38
+    LTEXT "선택한 키보드와 입력기는 설치 프로그램에서 바로 적용되므로 계정 이름과 암호를 입력할 때 사용할 수 있습니다.", IDC_STATIC, 0, 128, 290, 26
 END
 
 IDD_APPSPAGE DIALOGEX 0, 0, 290, 160
@@ -303,6 +307,17 @@ BEGIN
     IDS_OOBE_APPS_SPACE "선택한 구성 요소에는 약 %lu MB가 필요하며, C: 드라이브의 여유 공간은 %I64u MB입니다."
     IDS_OOBE_APPS_NOSPACE "선택한 구성 요소를 설치할 여유 공간 부족"
     IDS_OOBE_APPS_NOSPACE_TEXT "약 %lu MB가 필요하지만 C: 드라이브의 여유 공간은 %I64u MB입니다. 계속하려면 일부 항목의 선택을 해제하세요. 나중에 설치하려면 명령 프롬프트에서 lntexpandstorage로 C: 드라이브를 확장한 다음 %%SystemRoot%%\\system32\\oobe\\oobe.exe /components를 실행하세요."
+    IDS_OOBE_NO_SOFTGPU "소프트웨어 그래픽 드라이버가 선택되지 않음"
+    IDS_OOBE_NO_SOFTGPU_TEXT "이 PC 또는 가상 머신에 자체 그래픽 드라이버가 없으면 Direct3D 12, Vulkan 또는 최신 OpenGL을 사용하는 프로그램이 실행되지 않습니다.\n\n나중에 설치하려면 %SystemRoot%\\system32\\oobe\\oobe.exe /components를 실행하세요.\n\n설치하지 않고 계속하시겠습니까?"
+    IDS_LICENSE_CAPTION "사용 조건"
+    IDS_LICENSE_INTRO "%s은(는) 게시자의 사용 조건에 따라 설치됩니다. 계속하기 전에 읽어 보세요."
+    IDS_LICENSE_CONFIRM "Windows 라이선스가 있으며 이 조건에 동의합니다"
+    IDS_LICENSE_ACCEPT "동의"
+    IDS_LICENSE_DECLINE "동의 안 함"
+    IDS_TERMS_INTRO "설치하려면 게시자의 사용 조건을 읽고 동의하세요: %s"
+    IDS_TERMS_CONFIRM "이 조건에 동의합니다"
+    IDS_OOBE_APP_SUBSTITUTED "%s이(가) 설치되지 않았습니다. 대신 %s이(가) 설치되었습니다."
+    IDS_OOBE_SECOND_NONE "없음"
 END
 
 /* Progress Strings */
@@ -337,7 +352,6 @@ BEGIN
     IDS_REG_DONE "완료"
     IDS_REG_REGHIVEUPDATE "레지스트리 하이브 업데이트 중"
     IDS_REG_IMPORTFILE "%s 가져오는 중"
-    IDS_REG_DISPLAYSETTINGSUPDATE "디스플레이 레지스트리 설정 업데이트 중"
     IDS_REG_LOCALESETTINGSUPDATE "로캘 설정 업데이트 중"
     IDS_REG_ADDKBLAYOUTS "키보드 배열 추가 중"
     IDS_REG_KEYBOARDSETTINGSUPDATE "키보드 배열 설정 업데이트 중"
@@ -481,6 +495,7 @@ BEGIN
     IDS_UPDATE_CHECKTITLE "LiberNT 업데이트"
     IDS_UPDATE_CHECKSUBTITLE "더 새로운 버전의 LiberNT를 확인합니다."
     IDS_UPDATE_CHECKING "업데이트 확인 중..."
+    IDS_UPDATE_UNKNOWNBUILD "설치된 빌드 번호를 알 수 없어 LiberNT에서 업데이트를 확인할 수 없습니다."
     IDS_UPDATE_UPTODATE "LiberNT가 최신 상태입니다(빌드 %lu)."
     IDS_UPDATE_CHECKFAILED "업데이트를 확인하지 못했습니다(오류 0x%08lx). 네트워크 연결을 확인하고 나중에 다시 시도하세요."
     IDS_UPDATE_TITLE "LiberNT 업데이트 사용 가능"

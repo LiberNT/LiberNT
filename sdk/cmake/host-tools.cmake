@@ -2,7 +2,7 @@
 include(ExternalProject)
 
 function(setup_host_tools)
-    list(APPEND HOST_TOOLS armefi asmpp bin2c gas2armasm widl gendib cabman fatten hpp mkdiskimg mkdrvdb mkhive mkisofs obj2bin spec2def geninc mkshelllink txt2nls utf16le xml2sdb windmc wimage)
+    list(APPEND HOST_TOOLS armefi asmpp bin2c gas2armasm widl gendib cabman fatten hpp mkdiskimg mkdrvdb mkhive mkisofs obj2bin spec2def geninc mkshelllink syscatalog txt2nls utf16le xml2sdb windmc wimage)
     if(NOT CMAKE_HOST_WIN32)
         list(APPEND HOST_TOOLS ntfsimg)
     endif()
@@ -20,7 +20,7 @@ function(setup_host_tools)
             list(APPEND HOST_MODULES g++_plugin_seh)
         endif()
     endif()
-    list(TRANSFORM HOST_TOOLS PREPEND "${REACTOS_BINARY_DIR}/host-tools/bin/" OUTPUT_VARIABLE HOST_TOOLS_OUTPUT)
+    list(TRANSFORM HOST_TOOLS PREPEND "${LIBERNT_BINARY_DIR}/host-tools/bin/" OUTPUT_VARIABLE HOST_TOOLS_OUTPUT)
     if (CMAKE_HOST_WIN32)
         list(TRANSFORM HOST_TOOLS_OUTPUT APPEND ".exe")
         if(MSVC_IDE)
@@ -56,7 +56,7 @@ function(setup_host_tools)
         message("Not cross-compiling, no special host-tools cmake command")
     elseif(MSVC)
         message("Compiling on ${HOST_ARCH} for ${ARCH} (MSVC)")
-        set(HOST_TOOLS_CMAKE_COMMAND "${REACTOS_BINARY_DIR}/host-tools/cmake_shim.cmd")
+        set(HOST_TOOLS_CMAKE_COMMAND "${LIBERNT_BINARY_DIR}/host-tools/cmake_shim.cmd")
         if(MSVC_VERSION EQUAL 1900)
             file(WRITE ${HOST_TOOLS_CMAKE_COMMAND}
                 "set VSCMD_SKIP_SENDTELEMETRY=1\n"
@@ -124,7 +124,7 @@ function(setup_host_tools)
     if(HOST_TOOLS_PATH_DIRS)
         if(CMAKE_HOST_WIN32)
             file(TO_NATIVE_PATH "${HOST_TOOLS_PATH_DIRS}" HOST_TOOLS_ENV_PATH)
-            set(HOST_TOOLS_CMAKE_WRAPPER "${REACTOS_BINARY_DIR}/host-tools/cmake_env.cmd")
+            set(HOST_TOOLS_CMAKE_WRAPPER "${LIBERNT_BINARY_DIR}/host-tools/cmake_env.cmd")
             file(WRITE "${HOST_TOOLS_CMAKE_WRAPPER}"
                 "@echo off\r\n"
                 "set \"PATH=${HOST_TOOLS_ENV_PATH};%PATH%\"\r\n"
@@ -144,22 +144,22 @@ function(setup_host_tools)
         add_custom_target(host-tools)
     else()
         ExternalProject_Add(host-tools
-            SOURCE_DIR ${REACTOS_SOURCE_DIR}
-            PREFIX ${REACTOS_BINARY_DIR}/host-tools
-            BINARY_DIR ${REACTOS_BINARY_DIR}/host-tools/bin
+            SOURCE_DIR ${LIBERNT_SOURCE_DIR}
+            PREFIX ${LIBERNT_BINARY_DIR}/host-tools
+            BINARY_DIR ${LIBERNT_BINARY_DIR}/host-tools/bin
             CMAKE_COMMAND ${HOST_TOOLS_CMAKE_COMMAND}
             CMAKE_ARGS
                 -UCMAKE_TOOLCHAIN_FILE
                 -DARCH:STRING=${ARCH}
                 -DLNTCONFIG_PROFILE:STRING=generic
                 -DLNTCONFIG_SKIP_OVERRIDES:BOOL=ON
-                -DCMAKE_INSTALL_PREFIX=${REACTOS_BINARY_DIR}/host-tools
-                -DTOOLS_FOLDER=${REACTOS_BINARY_DIR}/host-tools/bin
+                -DCMAKE_INSTALL_PREFIX=${LIBERNT_BINARY_DIR}/host-tools
+                -DTOOLS_FOLDER=${LIBERNT_BINARY_DIR}/host-tools/bin
                 -DTARGET_COMPILER_ID=${CMAKE_C_COMPILER_ID}
                 -DTARGET_BUILD_TYPE=${CMAKE_BUILD_TYPE}
                 -DCMAKE_BUILD_TYPE=${HOST_BUILD_TYPE}
                 -DUSE_DUMMY_PSEH:BOOL=${USE_DUMMY_PSEH}
-                -DREACTOS_TARGET_NT:STRING=${REACTOS_TARGET_NT}
+                -DLIBERNT_TARGET_NT:STRING=${LIBERNT_TARGET_NT}
                 ${CMAKE_HOST_TOOLS_EXTRA_ARGS}
             BUILD_ALWAYS TRUE
             INSTALL_COMMAND ${CMAKE_COMMAND} -E true
@@ -169,7 +169,17 @@ function(setup_host_tools)
         )
 
         ExternalProject_Get_Property(host-tools INSTALL_DIR)
+
+        # Every build has its own key, the nested builds use the one of the build that owns the host tools
+        file(MAKE_DIRECTORY ${INSTALL_DIR}/syscatalog)
+        ExternalProject_Add_Step(host-tools syscatalog
+            COMMAND ${INSTALL_DIR}/bin/${HOST_EXTRA_DIR}syscatalog${HOST_EXE_SUFFIX} key
+                ${INSTALL_DIR}/syscatalog/key.der ${INSTALL_DIR}/syscatalog/certificate.der ${INSTALL_DIR}/syscatalog/syscatalog_root.h
+            DEPENDEES install
+            BYPRODUCTS ${INSTALL_DIR}/syscatalog/syscatalog_root.h
+            ALWAYS TRUE)
     endif()
+    set(SYSCATALOG_DIR ${INSTALL_DIR}/syscatalog PARENT_SCOPE)
 
     foreach(_tool ${HOST_TOOLS})
         add_executable(native-${_tool} IMPORTED)

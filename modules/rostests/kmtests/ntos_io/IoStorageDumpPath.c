@@ -65,6 +65,21 @@ TestQueryInterface(
 }
 
 static
+BOOLEAN
+TestDiskIsUsb(
+    _In_ HANDLE Disk)
+{
+    STORAGE_PROPERTY_QUERY Query = { StorageAdapterProperty, PropertyStandardQuery };
+    STORAGE_ADAPTER_DESCRIPTOR Adapter = { 0 };
+    IO_STATUS_BLOCK IoStatus;
+    NTSTATUS Status;
+
+    Status = ZwDeviceIoControlFile(Disk, NULL, NULL, NULL, &IoStatus, IOCTL_STORAGE_QUERY_PROPERTY,
+                                   &Query, sizeof(Query), &Adapter, sizeof(Adapter));
+    return (NT_SUCCESS(Status) || Status == STATUS_BUFFER_OVERFLOW) && Adapter.BusType == BusTypeUsb;
+}
+
+static
 VOID
 TestWritePath(
     _In_ PROS_STORAGE_DUMP_INTERFACE Interface,
@@ -78,6 +93,7 @@ TestWritePath(
     LARGE_INTEGER Offset;
     PUCHAR Source, ReadBack;
     ULONG64 Area = DiskLength - TEST_AREA_BACK;
+    BOOLEAN Usb = TestDiskIsUsb(Disk);
     KIRQL OldIrql;
     ULONG Index;
     NTSTATUS Status;
@@ -127,6 +143,9 @@ TestWritePath(
     for (Index = 0; Index < RTL_NUMBER_OF(TestWrites); Index++)
     {
         ok_eq_hex(Results[Index], STATUS_SUCCESS);
+        /* USBPORT polls a controller until the restart once a crash used it: the host reads these writes from the disk image */
+        if (skip(!Usb, "A USB disk does not go back to the normal driver\n"))
+            continue;
         Offset.QuadPart = Area + TestWrites[Index].Offset;
         Status = ZwReadFile(Disk, NULL, NULL, NULL, &IoStatus, ReadBack, TestWrites[Index].Length, &Offset, NULL);
         ok_eq_hex(Status, STATUS_SUCCESS);

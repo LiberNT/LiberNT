@@ -391,10 +391,10 @@ AvExtractProviderDlls(VOID)
         return FALSE;
     }
 
-    if (!AvExtractProviderDll(SystemDirectory, L"avrfap1.dll", 106) ||
-        !AvExtractProviderDll(SystemDirectory, L"avrfap2.dll", 107) ||
-        !AvExtractProviderDll(SystemDirectory, L"avrfaf4.dll", 108) ||
-        !AvExtractProviderDll(SystemDirectory, L"avrfa1.dll", 109))
+    if (!AvExtractProviderDll(SystemDirectory, L"avrfap1.dll", 111) ||
+        !AvExtractProviderDll(SystemDirectory, L"avrfap2.dll", 112) ||
+        !AvExtractProviderDll(SystemDirectory, L"avrfaf4.dll", 113) ||
+        !AvExtractProviderDll(SystemDirectory, L"avrfa1.dll", 114))
     {
         skip("cannot extract verifier-provider test DLLs\n");
         return FALSE;

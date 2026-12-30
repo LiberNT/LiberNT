@@ -423,7 +423,8 @@ static void topology_branch_find_best_up_type(struct topology_branch *branch, IM
         if ((hr = IMFMediaType_IsEqual(up_type, down_type, &flags)) != S_OK)
             TRACE("up type %s differs from down type %s, hr %#lx flags %#lx\n", debugstr_media_type(up_type),
                     debugstr_media_type(down_type), hr, flags);
-        else if (FAILED(hr = IMFMediaTypeHandler_IsMediaTypeSupported(branch->down.handler, up_type, NULL)))
+        else if (topology_node_get_type(branch->down.node) != MF_TOPOLOGY_TRANSFORM_NODE
+                && FAILED(hr = IMFMediaTypeHandler_IsMediaTypeSupported(branch->down.handler, up_type, NULL)))
             TRACE("up type %s not supported by downstream, hr %#lx\n", debugstr_media_type(up_type), hr);
         else if (*type && !is_better_media_type(up_type, *type))
             TRACE("up type %s isn't better than selected type %s\n", debugstr_media_type(up_type),
@@ -649,6 +650,9 @@ static HRESULT topology_branch_connect_direct(IMFTopology *topology, struct topo
 
     TRACE("topology %p, branch %s, up_type %s.\n", topology, debugstr_topology_branch(branch),
             debugstr_media_type(up_type));
+
+    if (topology_node_get_type(branch->down.node) == MF_TOPOLOGY_TRANSFORM_NODE)
+        return topology_branch_connect_with_type(topology, branch, up_type);
 
     if (SUCCEEDED(hr = IMFMediaTypeHandler_GetCurrentMediaType(branch->down.handler, &down_type)))
     {

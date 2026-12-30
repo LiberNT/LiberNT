@@ -7,9 +7,11 @@ list(APPEND SOURCE
     Internals.c
     IssuerConfidence.c
     MsiSip.c
+    PowerShellSip.c
     Registration.c
     SignedCatalog.c
     SipCaps.c
+    SystemCatalog.c
     TrustHelpers.c
     TrustSteps.c
     TrustedRoot.c

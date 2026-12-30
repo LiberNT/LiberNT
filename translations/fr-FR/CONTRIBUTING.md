@@ -41,11 +41,11 @@ Windows 11 est la référence de compatibilité. Avant de commencer un travail i
 
 ### Écrire de la documentation
 
-Les guides et les notes de conception vont dans le [Wiki](https://github.com/LiberNT/LiberNT/wiki). Respectez les pratiques de [rétro-ingénierie en salle blanche], et n'écrivez que ce que montrent le code source, la documentation ou une exécution de tests.
+Les guides et les notes de conception vont dans [docs](../../docs/README.md). Respectez les pratiques de [rétro-ingénierie en salle blanche], et n'écrivez que ce que montrent le code source, la documentation ou une exécution de tests.
 
 ### Code tiers
 
-Les composants synchronisés avec Wine sont listés dans [media/doc/WINESYNC.txt](../../media/doc/WINESYNC.txt), et le reste du code tiers dans [media/doc/3rd Party Files.txt](../../media/doc/3rd%20Party%20Files.txt). Gardez les modifications de LiberNT dans ce code sous `#ifdef __REACTOS__`, avec le code d'origine dans la branche `#else`, afin que la prochaine synchronisation les conserve.
+Les composants synchronisés avec Wine sont listés dans [media/doc/WINESYNC.txt](../../media/doc/WINESYNC.txt), et le reste du code tiers dans [media/doc/3rd Party Files.txt](../../media/doc/3rd%20Party%20Files.txt). Gardez les modifications de LiberNT dans ce code sous `#ifdef __LIBERNT__`, avec le code d'origine dans la branche `#else`, afin que la prochaine synchronisation les conserve.
 
 ## Comment contribuer ?
 
@@ -101,7 +101,7 @@ Consultez [CREDITS.md](../../CREDITS.md) pour connaître les personnes derrière
 
 - Parcourez les [Issues](https://github.com/LiberNT/LiberNT/issues) ouvertes.
 - Trouvez un test qui échoue, comparez-le avec Windows 11 et faites-le passer.
-- Lisez le [Wiki](https://github.com/LiberNT/LiberNT/wiki) pour les guides et les notes de conception.
+- Lisez le [Wiki](https://libernt.com/wiki/) pour les guides et les notes de conception.
 - Demandez de l'aide sur [Discord](https://discord.gg/ETvp4kxHDZ) ou sur [Matrix](https://matrix.to/#/#libernt:matrix.org).
 
   [rétro-ingénierie en salle blanche]:                           https://en.wikipedia.org/wiki/Clean_room_design

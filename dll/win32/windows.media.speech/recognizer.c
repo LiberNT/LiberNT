@@ -22,7 +22,7 @@
 #include "initguid.h"
 #include "audioclient.h"
 #include "mmdeviceapi.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "roapi.h"
 #endif
 
@@ -187,7 +187,7 @@ struct session
     HANDLE worker_thread, worker_control_event, audio_buf_event;
     BOOLEAN worker_running, worker_paused;
     CRITICAL_SECTION cs;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     LONG async_id;
     BOOLEAN capture_unavailable;
 #endif
@@ -356,7 +356,7 @@ static ULONG WINAPI session_Release( ISpeechContinuousRecognitionSession *iface 
         typed_event_handlers_clear(&impl->completed_handlers);
         typed_event_handlers_clear(&impl->result_handlers);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (impl->capture_client) IAudioCaptureClient_Release(impl->capture_client);
         if (impl->audio_client) IAudioClient_Release(impl->audio_client);
 #else
@@ -418,7 +418,7 @@ static HRESULT WINAPI session_StartAsync( ISpeechContinuousRecognitionSession *i
 
     TRACE("iface %p, action %p.\n", iface, action);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (FAILED(hr = async_action_create(NULL, session_start_async, InterlockedIncrement(&impl->async_id), action)))
 #else
     if (FAILED(hr = async_action_create(NULL, session_start_async, action)))
@@ -430,7 +430,7 @@ static HRESULT WINAPI session_StartAsync( ISpeechContinuousRecognitionSession *i
     {
         hr = COR_E_INVALIDOPERATION;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (impl->capture_unavailable)
     {
         impl->worker_running = TRUE;
@@ -480,7 +480,7 @@ static HRESULT WINAPI session_StopAsync( ISpeechContinuousRecognitionSession *if
 
     TRACE("iface %p, action %p.\n", iface, action);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (FAILED(hr = async_action_create(NULL, session_stop_async, InterlockedIncrement(&impl->async_id), action)))
 #else
     if (FAILED(hr = async_action_create(NULL, session_stop_async, action)))
@@ -488,7 +488,7 @@ static HRESULT WINAPI session_StopAsync( ISpeechContinuousRecognitionSession *if
         return hr;
 
     EnterCriticalSection(&impl->cs);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     thread = NULL;
     if (impl->worker_running && impl->capture_unavailable)
     {
@@ -512,7 +512,7 @@ static HRESULT WINAPI session_StopAsync( ISpeechContinuousRecognitionSession *if
     }
     LeaveCriticalSection(&impl->cs);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (SUCCEEDED(hr) && !thread)
         return hr;
 #endif
@@ -548,7 +548,7 @@ static HRESULT session_pause_async( IUnknown *invoker, IUnknown *param, PROPVARI
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT session_pause_aborted_async( IUnknown *invoker, IUnknown *param, PROPVARIANT *result, BOOL called_async )
 {
     if (!called_async) return STATUS_PENDING;
@@ -565,7 +565,7 @@ static HRESULT WINAPI session_PauseAsync( ISpeechContinuousRecognitionSession *i
 
     *action = NULL;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     EnterCriticalSection(&impl->cs);
     if (!impl->worker_running)
     {
@@ -693,7 +693,7 @@ struct recognizer
     LONG ref;
 
     ISpeechContinuousRecognitionSession *session;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     LONG async_id;
 #endif
 };
@@ -831,7 +831,7 @@ static HRESULT WINAPI recognizer_CompileConstraintsAsync( ISpeechRecognizer *ifa
                                                           IAsyncOperation_SpeechRecognitionCompilationResult **operation )
 {
     IAsyncOperation_IInspectable **value = (IAsyncOperation_IInspectable **)operation;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct recognizer *impl = impl_from_ISpeechRecognizer(iface);
 
     FIXME("iface %p, operation %p semi-stub!\n", iface, operation);
@@ -1229,7 +1229,7 @@ static HRESULT WINAPI recognizer_factory_Create( ISpeechRecognizerFactory *iface
     if (FAILED(hr = vector_inspectable_create(&constraints_iids, (IVector_IInspectable**)&session->constraints)))
         goto error;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((hr = recognizer_factory_create_audio_capture(session)) == HRESULT_FROM_WIN32(ERROR_NOT_FOUND))
     {
         TRACE("no audio capture endpoint, hr %#lx.\n", hr);
@@ -1296,7 +1296,7 @@ DEFINE_IINSPECTABLE(statics, ISpeechRecognizerStatics, struct recognizer_statics
 
 static HRESULT WINAPI statics_get_SystemSpeechLanguage( ISpeechRecognizerStatics *iface, ILanguage **language )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR name[LOCALE_NAME_MAX_LENGTH];
     ILanguageFactory *factory;
     HSTRING str;

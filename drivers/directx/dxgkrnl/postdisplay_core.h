@@ -119,6 +119,16 @@ DxgkPostDisplayCoreOutranks(
            Claimant > Owner;
 }
 
+/* Basic Display bound to the POST controller keeps that controller's display next to a full miniport of another device */
+FORCEINLINE
+BOOLEAN
+DxgkPostDisplayCoreTakesOverFrom(
+    _In_ DXGK_POST_DISPLAY_ROLE ClaimantRole,
+    _In_ DXGK_POST_DISPLAY_ROLE OwnerRole)
+{
+    return ClaimantRole == DxgkPostDisplayRoleMiniport && OwnerRole == DxgkPostDisplayRoleFallback;
+}
+
 /* TODO: INFO_NEEDED: whether Basic Display bound to the POST controller keeps the desktop from a full adapter that lights no output */
 FORCEINLINE
 DXGK_POST_DISPLAY_CLAIM
@@ -134,10 +144,9 @@ DxgkPostDisplayCoreClaim(
 
     if (ClaimantOwnsFramebuffer)
         return DxgkPostDisplayClaimFramebuffer;
-    if (ClaimantRole == DxgkPostDisplayRoleMiniport &&
+    if (DxgkPostDisplayCoreTakesOverFrom(ClaimantRole, OwnerRole) &&
         OwnerExists &&
-        !OwnerIsClaimant &&
-        DxgkPostDisplayCoreOutranks(ClaimantRole, OwnerRole))
+        !OwnerIsClaimant)
     {
         return DxgkPostDisplayClaimTakeOver;
     }

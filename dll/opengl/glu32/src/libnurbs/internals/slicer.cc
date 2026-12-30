@@ -620,7 +620,7 @@ static void triangulateRectTopGen(Arc_ptr arc, int n_ulines, REAL* u_val, Real v
     {
       int i,k;
       REAL* upper_val = (REAL*) malloc(sizeof(REAL) * arc->pwlArc->npts);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       if (!upper_val)
         abort();
 #endif
@@ -656,7 +656,7 @@ static void triangulateRectTopGen(Arc_ptr arc, int n_ulines, REAL* u_val, Real v
     {
       int i,k;
       REAL* left_val = (REAL*) malloc(sizeof(REAL) * arc->pwlArc->npts);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       if (!left_val)
         abort();
 #endif
@@ -700,7 +700,7 @@ static void triangulateRectTopGen(Arc_ptr arc, int n_ulines, REAL* u_val, Real v
   if(dir ==0) //have to reverse u_val
     {
       temp_u_val = (REAL*) malloc(sizeof(REAL) * n_ulines);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       if (!temp_u_val)
         abort();
 #endif
@@ -843,13 +843,13 @@ static void triangulateRectGen(Arc_ptr loop, int n_ulines, int n_vlines, Backend
 return;
 */
   REAL* u_val=(REAL*) malloc(sizeof(REAL)*n_ulines);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!u_val)
     abort();
 #endif
   assert(u_val);
   REAL* v_val=(REAL*)malloc(sizeof(REAL) * n_vlines);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!v_val)
     abort();
 #endif
@@ -985,7 +985,7 @@ directedLine* arcLoopToDLineLoop(Arc_ptr loop)
 void Slicer::evalRBArray(rectBlockArray* rbArray, gridWrap* grid)
 {
   TrimVertex *trimVert = (TrimVertex*)malloc(sizeof(TrimVertex));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!trimVert)
     abort();
 #endif
@@ -1054,7 +1054,7 @@ void Slicer::evalStream(primStream* pStream)
   k=0;
 /*  TrimVertex X;*/
   TrimVertex *trimVert =/*&X*/  (TrimVertex*)malloc(sizeof(TrimVertex));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!trimVert)
     abort();
 #endif

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <libernt/lntspi.h>
+
 // Create one struct
 // Make usable for different users (multiple structs!)
 
@@ -48,7 +50,8 @@ typedef enum
     wmTile,
     wmStretch,
     wmFit,
-    wmFill
+    wmFill,
+    wmSpan
 } WALLPAPER_MODE;
 
 typedef struct _SPIVALUES
@@ -163,8 +166,15 @@ typedef struct _SPIVALUES
     /* Snap */
     // BOOL bWinArranging; (g_bWindowSnapEnabled)
     BOOL bDockMoving;
+    BOOL bThemeActive;
     // BOOL bSnapSizing;
     // BOOL bDragFromMaximize;
+
+    LNTMENUMETRICS lntmenu;
+    LNTMENUGLASS lntmenuglass;
+    LNTMENUARROW lntmenuarrow;
+    LNTWINDOWSHADOW lntshadow;
+    LNTSCROLLMETRICS lntscroll;
 
 //    SPI_LANGDRIVER
 //    SPI_SETDESKPATTERN
@@ -203,6 +213,7 @@ extern BOOL g_PaintDesktopVersion;
 
 BOOL InitSysParams();
 VOID SpiSetBootScreenWallpaper(VOID);
+BOOLEAN SpiIsPortableChassis(VOID);
 UINT UserGetSystemDpi(VOID);
 INT UserScaleForDpi(INT Value, UINT Dpi);
 INT UserScaleForSystemDpi(INT Value);

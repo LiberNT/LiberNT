@@ -259,7 +259,8 @@ BtrfsMarkDeletePending(
     _In_ PBTRFS_FCB Fcb,
     _In_ PBTRFS_CCB Ccb,
     _In_ PFILE_OBJECT FileObject,
-    _In_ BOOLEAN Delete)
+    _In_ BOOLEAN Delete,
+    _In_ BOOLEAN IgnoreReadOnly)
 {
     PBTRFS_VCB Vcb = Fcb->Vcb;
     UNICODE_STRING Name, Copy;
@@ -276,6 +277,7 @@ BtrfsMarkDeletePending(
     }
     if (!Vcb->Writable) return STATUS_MEDIA_WRITE_PROTECTED;
     if (Fcb->Removed) return STATUS_FILE_DELETED;
+    if ((Fcb->Attributes & FILE_ATTRIBUTE_READONLY) && !IgnoreReadOnly) return STATUS_CANNOT_DELETE;
     if (Fcb->DeletePending)
     {
         FileObject->DeletePending = TRUE;
@@ -325,12 +327,9 @@ BtrfsSetBasicInformation(
     if (Fcb->Volume) return STATUS_INVALID_PARAMETER;
     if ((Info->FileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !Fcb->Directory) return STATUS_INVALID_PARAMETER;
     if ((Info->FileAttributes & FILE_ATTRIBUTE_TEMPORARY) && Fcb->Directory) return STATUS_INVALID_PARAMETER;
-    if (Info->CreationTime.QuadPart <= 0 && Info->LastAccessTime.QuadPart <= 0 &&
-        Info->LastWriteTime.QuadPart <= 0 && Info->ChangeTime.QuadPart <= 0)
-    {
-        /* TODO: DOS attributes are not stored on the volume */
-        return STATUS_SUCCESS;
-    }
+    if (Info->FileAttributes == 0 && Info->CreationTime.QuadPart <= 0 &&
+        Info->LastAccessTime.QuadPart <= 0 && Info->LastWriteTime.QuadPart <= 0 &&
+        Info->ChangeTime.QuadPart <= 0) return STATUS_SUCCESS;
     if (!Vcb->Writable) return STATUS_MEDIA_WRITE_PROTECTED;
     if (Fcb->Removed) return STATUS_FILE_DELETED;
 
@@ -338,6 +337,9 @@ BtrfsSetBasicInformation(
     Sequence = Vcb->ChangeSequence;
     Status = BtrfsStartTransaction(Vcb);
     if (NT_SUCCESS(Status)) Status = BtrfsLoadInode(Vcb, &Fcb->Root, Fcb->Inode, &Item);
+    if (NT_SUCCESS(Status) && Info->FileAttributes &&
+        ((Info->FileAttributes ^ Fcb->Attributes) & BTRFS_DOS_ATTRIBUTES))
+        Status = BtrfsWriteDosAttributes(Fcb, Info->FileAttributes);
     if (NT_SUCCESS(Status))
     {
         if (Info->CreationTime.QuadPart > 0) Item.CreateTime = BtrfsFromNtTime(Info->CreationTime);
@@ -354,6 +356,9 @@ BtrfsSetBasicInformation(
     if (NT_SUCCESS(Status))
     {
         Fcb->InodeItem = Item;
+        if (Info->FileAttributes)
+            Fcb->Attributes = (Fcb->Attributes & ~BTRFS_DOS_ATTRIBUTES) |
+                              (Info->FileAttributes & BTRFS_DOS_ATTRIBUTES);
         if (Info->LastWriteTime.QuadPart > 0) Fcb->Modified = FALSE;
     }
     return Status;
@@ -449,20 +454,56 @@ NTSTATUS
 BtrfsBuildName(
     _In_ PCUNICODE_STRING Directory,
     _In_ PCUNICODE_STRING Name,
-    _Out_ PUNICODE_STRING FullName)
+    _Out_ PUNICODE_STRING FullName,
+    _Out_ PBTRFS_RENAME_NAME *Storage)
 {
     BOOLEAN Separator = Directory->Length == 0 || Directory->Buffer[Directory->Length / sizeof(WCHAR) - 1] != L'\\';
     ULONG Length = Directory->Length + (Separator ? sizeof(WCHAR) : 0) + Name->Length;
 
     if (Length + sizeof(WCHAR) > MAXUSHORT) return STATUS_NAME_TOO_LONG;
-    FullName->Buffer = ExAllocatePoolUninitialized(PagedPool, Length + sizeof(WCHAR), TAG_BTRFS);
-    if (FullName->Buffer == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+    *Storage = ExAllocatePoolUninitialized(PagedPool, sizeof(BTRFS_RENAME_NAME) + Length, TAG_BTRFS);
+    if (*Storage == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+    (*Storage)->References = 1;
+    FullName->Buffer = (*Storage)->Buffer;
     FullName->Length = 0;
     FullName->MaximumLength = (USHORT)(Length + sizeof(WCHAR));
     RtlAppendUnicodeStringToString(FullName, Directory);
     if (Separator) RtlAppendUnicodeToString(FullName, L"\\");
     RtlAppendUnicodeStringToString(FullName, Name);
     return STATUS_SUCCESS;
+}
+
+/* A single inode can have several hard links. Update only opens of the
+ * renamed entry. The volume and FCB resources exclude create and cleanup.
+ * Share the already allocated name so publication cannot fail after commit. */
+static VOID
+BtrfsRenamePeers(
+    _Inout_ PBTRFS_FCB Fcb,
+    _Inout_ PBTRFS_CCB Source,
+    _In_ PCUNICODE_STRING OldName,
+    _In_ ULONGLONG NewParent,
+    _In_ PCUNICODE_STRING FullName,
+    _In_ PBTRFS_RENAME_NAME Storage)
+{
+    PLIST_ENTRY Entry;
+
+    for (Entry = Fcb->OpenFiles.Flink; Entry != &Fcb->OpenFiles; Entry = Entry->Flink)
+    {
+        PBTRFS_CCB Peer = CONTAINING_RECORD(Entry, BTRFS_CCB, OpenEntry);
+        UNICODE_STRING Leaf;
+
+        if (Peer == Source || Peer->ParentRootId != Source->ParentRootId ||
+            Peer->ParentInode != Source->ParentInode ||
+            !NT_SUCCESS(BtrfsLastComponent(&Peer->FullName, &Leaf)) ||
+            !RtlEqualUnicodeString(&Leaf, OldName, FALSE))
+            continue;
+
+        InterlockedIncrement(&Storage->References);
+        BtrfsReleaseRenameName(Peer->AllocatedName);
+        Peer->AllocatedName = Storage;
+        Peer->FullName = *FullName;
+        Peer->ParentInode = NewParent;
+    }
 }
 
 static
@@ -479,6 +520,7 @@ BtrfsRenameOrLink(
     PFILE_RENAME_INFORMATION Info = Irp->AssociatedIrp.SystemBuffer;
     PFILE_OBJECT Target = Stack->Parameters.SetFile.FileObject;
     UNICODE_STRING NewName, OldName, DirectoryName, FullName = { 0 };
+    PBTRFS_RENAME_NAME Storage;
     ULONGLONG NewParent;
     BOOLEAN Replace, Exists = FALSE, SameInode = FALSE;
     PBTRFS_FCB Victim = NULL;
@@ -564,7 +606,7 @@ BtrfsRenameOrLink(
         if (Within) return STATUS_INVALID_PARAMETER;
     }
 
-    Status = BtrfsLookupName(Vcb, &Fcb->Root, NewParent, &NewName, TRUE, &Location, &Type);
+    Status = BtrfsLookupName(Vcb, &Fcb->Root, NewParent, &NewName, TRUE, &Location, &Type, NULL);
     if (NT_SUCCESS(Status))
     {
         Exists = TRUE;
@@ -596,15 +638,22 @@ BtrfsRenameOrLink(
         if (Location.Type != BTRFS_INODE_ITEM_KEY || Type == BTRFS_FT_DIR) return STATUS_ACCESS_DENIED;
         Victim = BtrfsFindOpenFcb(Vcb, Fcb->Root.Id, Location.ObjectId);
         if (Victim != NULL && Victim->OpenHandles != 0) return STATUS_ACCESS_DENIED;
-        if (Victim != NULL)
-        {
-            if (!MmFlushImageSection(&Victim->SectionObjectPointers, MmFlushForDelete)) return STATUS_ACCESS_DENIED;
-            CcPurgeCacheSection(&Victim->SectionObjectPointers, NULL, 0, FALSE);
-        }
     }
 
-    Status = BtrfsBuildName(&DirectoryName, &NewName, &FullName);
+    Status = BtrfsBuildName(&DirectoryName, &NewName, &FullName, &Storage);
     if (!NT_SUCCESS(Status)) return Status;
+
+    if (Victim != NULL)
+    {
+        BtrfsReferenceFcb(Victim);
+        if (!MmFlushImageSection(&Victim->SectionObjectPointers, MmFlushForDelete))
+        {
+            BtrfsDereferenceFcb(Victim);
+            BtrfsReleaseRenameName(Storage);
+            return STATUS_ACCESS_DENIED;
+        }
+        CcPurgeCacheSection(&Victim->SectionObjectPointers, NULL, 0, FALSE);
+    }
 
     BtrfsAcquireTreeExclusive(Vcb);
     Sequence = Vcb->ChangeSequence;
@@ -630,7 +679,8 @@ BtrfsRenameOrLink(
 
     if (!NT_SUCCESS(Status))
     {
-        ExFreePoolWithTag(FullName.Buffer, TAG_BTRFS);
+        if (Victim != NULL) BtrfsDereferenceFcb(Victim);
+        BtrfsReleaseRenameName(Storage);
         return Status;
     }
 
@@ -638,10 +688,14 @@ BtrfsRenameOrLink(
     Fcb->InodeItem.ChangeTime = Item.ChangeTime;
     Fcb->InodeItem.TransId = Item.TransId;
     Fcb->InodeItem.Sequence = Item.Sequence;
-    if (Victim != NULL && VictimItem.LinkCount == 0)
+    if (Victim != NULL)
     {
-        Victim->Removed = TRUE;
-        BtrfsReleaseAllReservations(Victim);
+        if (VictimItem.LinkCount == 0)
+        {
+            Victim->Removed = TRUE;
+            BtrfsReleaseAllReservations(Victim);
+        }
+        BtrfsDereferenceFcb(Victim);
     }
 
     if (Exists)
@@ -650,7 +704,7 @@ BtrfsRenameOrLink(
     if (Link)
     {
         BtrfsNotifyChange(Vcb, &FullName, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_ACTION_ADDED);
-        ExFreePoolWithTag(FullName.Buffer, TAG_BTRFS);
+        BtrfsReleaseRenameName(Storage);
         return STATUS_SUCCESS;
     }
 
@@ -659,11 +713,13 @@ BtrfsRenameOrLink(
     BtrfsNotifyChange(Vcb, &FullName, Fcb->Directory ? FILE_NOTIFY_CHANGE_DIR_NAME : FILE_NOTIFY_CHANGE_FILE_NAME,
                       FILE_ACTION_RENAMED_NEW_NAME);
 
-    if (Ccb->AllocatedName != NULL) ExFreePoolWithTag(Ccb->AllocatedName, TAG_BTRFS);
-    Ccb->AllocatedName = FullName.Buffer;
+    BtrfsRenamePeers(Fcb, Ccb, &OldName, NewParent, &FullName, Storage);
+    BtrfsReleaseRenameName(Ccb->AllocatedName);
+    Ccb->AllocatedName = Storage;
     Ccb->FullName = FullName;
     Ccb->ParentInode = NewParent;
-    Fcb->Attributes = BtrfsInodeAttributes(&Fcb->InodeItem, &NewName, NULL);
+    Fcb->Attributes = (BtrfsInodeAttributes(&Fcb->InodeItem, &NewName, NULL) & ~BTRFS_DOS_ATTRIBUTES) |
+                      (Fcb->Attributes & BTRFS_DOS_ATTRIBUTES);
     return STATUS_SUCCESS;
 }
 
@@ -744,7 +800,9 @@ BtrfsDispatchSetInformation(
     }
 
     Namespace = (Class == FileRenameInformation || Class == FileRenameInformationEx ||
-                 Class == FileLinkInformation || Class == FileLinkInformationEx);
+                 Class == FileLinkInformation || Class == FileLinkInformationEx ||
+                 Class == FileDispositionInformation || Class == FileDispositionInformationEx ||
+                 Class == FileEndOfFileInformation || Class == FileAllocationInformation);
 
     KeEnterCriticalRegion();
     if (Namespace) ExAcquireResourceExclusiveLite(&Vcb->Resource, TRUE);
@@ -768,21 +826,27 @@ BtrfsDispatchSetInformation(
             break;
 
         case FileDispositionInformation:
-            Status = BtrfsMarkDeletePending(Fcb, Ccb, FileObject, ((PFILE_DISPOSITION_INFORMATION)Buffer)->DeleteFile);
+            Status = BtrfsMarkDeletePending(Fcb, Ccb, FileObject, ((PFILE_DISPOSITION_INFORMATION)Buffer)->DeleteFile, FALSE);
             break;
 
         case FileDispositionInformationEx:
         {
             ULONG Flags = ((PFILE_DISPOSITION_INFORMATION_EX)Buffer)->Flags;
 
+            BOOLEAN Delete = BooleanFlagOn(Flags, FILE_DISPOSITION_DELETE);
+            BOOLEAN IgnoreReadOnly = BooleanFlagOn(Flags, FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE);
+
             if (Flags & FILE_DISPOSITION_ON_CLOSE)
             {
-                Ccb->DeleteOnClose = BooleanFlagOn(Flags, FILE_DISPOSITION_DELETE);
+                /* Cleanup performs the delete, so retain the override on this
+                 * handle only and clear it when the request is cancelled. */
+                Ccb->DeleteOnClose = Delete;
+                Ccb->IgnoreReadOnlyOnClose = Delete && IgnoreReadOnly;
                 Status = STATUS_SUCCESS;
             }
             else
             {
-                Status = BtrfsMarkDeletePending(Fcb, Ccb, FileObject, BooleanFlagOn(Flags, FILE_DISPOSITION_DELETE));
+                Status = BtrfsMarkDeletePending(Fcb, Ccb, FileObject, Delete, IgnoreReadOnly);
             }
             break;
         }

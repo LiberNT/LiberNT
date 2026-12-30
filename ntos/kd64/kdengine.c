@@ -294,7 +294,7 @@ KdpDispatchManipulate(
 
         case DbgKdSwitchProcessor:
             /* Another processor takes over the conversation */
-            *WaitResult = ContinueNextProcessor;
+            *WaitResult = KxSwitchKdProcessor(State->Processor);
             return FALSE;
 
         default:

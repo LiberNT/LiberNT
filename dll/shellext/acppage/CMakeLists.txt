@@ -2,8 +2,8 @@
 project(appcompat)
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/dll/appcompat/apphelp
-    ${REACTOS_SOURCE_DIR})
+    ${LIBERNT_SOURCE_DIR}/dll/appcompat/apphelp
+    ${LIBERNT_SOURCE_DIR})
 spec2def(acppage.dll acppage.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
@@ -26,4 +26,4 @@ target_link_libraries(acppage wine uuid cpprt atl_classes)
 add_delay_importlibs(acppage apphelp ole32 oleaut32 shlwapi comctl32 sfc_os)
 add_importlibs(acppage shell32 user32 advapi32 msvcrt kernel32)
 add_pch(acppage precomp.h SOURCE)
-add_cd_file(TARGET acppage DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET acppage DESTINATION libernt/system32 FOR all)

@@ -33,7 +33,40 @@ typedef struct _CM_COPY_STACK
 
 #define CMP_COPY_STACK_GROW 64
 
+typedef struct _CMP_APP_HIVE_CLOSE
+{
+    WORK_QUEUE_ITEM WorkItem;
+    PCMHIVE Hive;
+} CMP_APP_HIVE_CLOSE, *PCMP_APP_HIVE_CLOSE;
+
+static PKTHREAD CmpLoadHiveLockOwner;
+static PCMHIVE CmpLoadingAppHive;
+
 /* PRIVATE FUNCTIONS **********************************************************/
+
+VOID
+NTAPI
+CmpAcquireLoadHiveLock(VOID)
+{
+    ASSERT(!CmpTestRegistryLock());
+    ASSERT(CmpLoadHiveLockOwner != KeGetCurrentThread());
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusive(&CmpLoadHiveLock);
+    ASSERT(CmpLoadHiveLockOwner == NULL);
+    CmpLoadHiveLockOwner = KeGetCurrentThread();
+}
+
+VOID
+NTAPI
+CmpReleaseLoadHiveLock(VOID)
+{
+    ASSERT(CmpLoadHiveLockOwner == KeGetCurrentThread());
+    CmpLoadHiveLockOwner = NULL;
+    ASSERT(CmpLoadingAppHive == NULL);
+    ExReleasePushLockExclusive(&CmpLoadHiveLock);
+    KeLeaveCriticalRegion();
+}
 
 static
 BOOLEAN
@@ -477,7 +510,8 @@ CmpCmdHiveOpen(
                                  0,
                                  NewHive,
                                  Allocate,
-                                 CheckFlags);
+                                 CheckFlags,
+                                 FALSE);
 
     if (ImpersonationContext != NULL) PsRevertToSelf();
 
@@ -659,9 +693,90 @@ CmpOpenHiveRootByName(
 }
 
 static
+BOOLEAN
+CmpIsAppHiveName(
+    _In_ PCUNICODE_STRING Name)
+{
+    UNICODE_STRING Prefix = RTL_CONSTANT_STRING(L"\\REGISTRY\\A\\");
+    UNICODE_STRING Leaf;
+    USHORT Index;
+
+    if (!RtlPrefixUnicodeString(&Prefix, Name, TRUE)) return FALSE;
+
+    Leaf.Buffer = Name->Buffer + Prefix.Length / sizeof(WCHAR);
+    Leaf.Length = Name->Length - Prefix.Length;
+    Leaf.MaximumLength = Leaf.Length;
+    if (Leaf.Length == 0) return FALSE;
+
+    for (Index = 0; Index < Leaf.Length / sizeof(WCHAR); Index++)
+    {
+        if (Leaf.Buffer[Index] == OBJ_NAME_PATH_SEPARATOR) return FALSE;
+    }
+
+    return TRUE;
+}
+
+static
+NTSTATUS
+CmpCheckHiveFileAccess(
+    _In_ PCMHIVE CmHive,
+    _In_ KPROCESSOR_MODE AccessMode)
+{
+    SECURITY_SUBJECT_CONTEXT Subject;
+    PSECURITY_DESCRIPTOR Descriptor;
+    PFILE_OBJECT FileObject;
+    ACCESS_MASK Granted;
+    BOOLEAN Allocated;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (AccessMode == KernelMode) return STATUS_SUCCESS;
+    if (CmHive->FileHandles[HFILE_TYPE_PRIMARY] == NULL) return STATUS_ACCESS_DENIED;
+
+    Status = ObReferenceObjectByHandle(CmHive->FileHandles[HFILE_TYPE_PRIMARY],
+                                       0,
+                                       IoFileObjectType,
+                                       KernelMode,
+                                       (PVOID*)&FileObject,
+                                       NULL);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    Status = ObGetObjectSecurity(FileObject, &Descriptor, &Allocated);
+    if (NT_SUCCESS(Status))
+    {
+        if (Descriptor != NULL)
+        {
+            SeCaptureSubjectContext(&Subject);
+            SeLockSubjectContext(&Subject);
+            if (!SeAccessCheck(Descriptor,
+                               &Subject,
+                               TRUE,
+                               FILE_READ_DATA | FILE_WRITE_DATA,
+                               0,
+                               NULL,
+                               IoGetFileObjectGenericMapping(),
+                               AccessMode,
+                               &Granted,
+                               &Status))
+            {
+                ASSERT(!NT_SUCCESS(Status));
+            }
+            SeUnlockSubjectContext(&Subject);
+            SeReleaseSubjectContext(&Subject);
+        }
+        ObReleaseObjectSecurity(Descriptor, Allocated);
+    }
+
+    ObDereferenceObject(FileObject);
+    return Status;
+}
+
+static
 PCMHIVE
-CmpFindSharedAppHive(
-    _In_ PCUNICODE_STRING FilePath)
+CmpFindHiveByFile(
+    _In_ PCUNICODE_STRING FilePath,
+    _In_ ULONG ApplicationFlag)
 {
     PCMHIVE Result = NULL;
     PLIST_ENTRY Entry;
@@ -675,7 +790,7 @@ CmpFindSharedAppHive(
     {
         Candidate = CONTAINING_RECORD(Entry, CMHIVE, HiveList);
 
-        if ((Candidate->Flags & CMHIVE_FLAG_APPLICATION_HIVE) == 0) continue;
+        if ((Candidate->Flags & CMHIVE_FLAG_APPLICATION_HIVE) != ApplicationFlag) continue;
         if (Candidate->Flags & CMHIVE_FLAG_PROCESS_PRIVATE) continue;
         if (Candidate->Hive.HiveFlags & HIVE_IS_UNLOADING) continue;
         if (Candidate->RootKcb == NULL || Candidate->HiveRootPath.Length == 0) continue;
@@ -687,6 +802,35 @@ CmpFindSharedAppHive(
 
     ExReleasePushLockShared(&CmpHiveListHeadLock);
     return Result;
+}
+
+/* Only the address of the hive is compared, because nothing keeps it loaded here */
+static
+BOOLEAN
+CmpIsHiveLoadedAt(
+    _In_ PCMHIVE CmHive,
+    _In_ POBJECT_ATTRIBUTES TargetKey)
+{
+    PCM_KEY_CONTROL_BLOCK Kcb;
+    PCM_KEY_BODY KeyBody;
+    BOOLEAN Loaded;
+
+    if (!NT_SUCCESS(CmpOpenHiveRootByName(TargetKey->ObjectName,
+                                          TargetKey->RootDirectory,
+                                          KernelMode,
+                                          NULL,
+                                          &KeyBody)))
+    {
+        return FALSE;
+    }
+
+    CmpLockRegistry();
+    Kcb = KeyBody->KeyControlBlock;
+    Loaded = !Kcb->Delete && (Kcb->Flags & KEY_HIVE_ENTRY) && Kcb->KeyHive == &CmHive->Hive;
+    CmpUnlockRegistry();
+
+    ObDereferenceObject(KeyBody);
+    return Loaded;
 }
 
 /*
@@ -709,6 +853,8 @@ CmpLoadHiveAtName(
 {
     UNICODE_STRING FilePath;
     BOOLEAN Allocate = TRUE;
+    BOOLEAN ForceAccessCheck;
+    BOOLEAN Unload;
     PCMHIVE CmHive = NULL;
     NTSTATUS Status;
 
@@ -721,25 +867,31 @@ CmpLoadHiveAtName(
         return STATUS_INVALID_PARAMETER;
     }
 
-    if ((Flags & REG_APP_HIVE) == 0 &&
-        !SeSinglePrivilegeCheck(SeRestorePrivilege, AccessMode))
+    if (Flags & REG_APP_HIVE)
+    {
+        if (TargetKey->RootDirectory != NULL) return STATUS_INVALID_PARAMETER_1;
+        if (!CmpIsAppHiveName(TargetKey->ObjectName)) return STATUS_ACCESS_DENIED;
+    }
+    else if (!SeSinglePrivilegeCheck(SeRestorePrivilege, AccessMode))
     {
         return STATUS_PRIVILEGE_NOT_HELD;
     }
 
+    ForceAccessCheck = ((Flags & REG_APP_HIVE) != 0 && AccessMode != KernelMode);
+
     Status = CmpBuildHiveFilePath(SourceFile, AccessMode, &FilePath);
     if (!NT_SUCCESS(Status)) return Status;
 
-    ExAcquirePushLockExclusive(&CmpLoadHiveLock);
+    CmpAcquireLoadHiveLock();
 
     if ((Flags & (REG_APP_HIVE | REG_PROCESS_PRIVATE)) == REG_APP_HIVE &&
         TrustClass == NULL)
     {
-        CmHive = CmpFindSharedAppHive(&FilePath);
+        CmHive = CmpFindHiveByFile(&FilePath, CMHIVE_FLAG_APPLICATION_HIVE);
         if (CmHive != NULL)
         {
-            Status = STATUS_SUCCESS;
-            if (RootHandle != NULL || RootBody != NULL)
+            Status = CmpCheckHiveFileAccess(CmHive, AccessMode);
+            if (NT_SUCCESS(Status) && (RootHandle != NULL || RootBody != NULL))
             {
                 Status = CmpOpenHiveRootByName(&CmHive->HiveRootPath,
                                                NULL,
@@ -750,10 +902,25 @@ CmpLoadHiveAtName(
 
             if (NT_SUCCESS(Status) && LoadedHive != NULL) *LoadedHive = CmHive;
 
-            ExReleasePushLockExclusive(&CmpLoadHiveLock);
+            CmpReleaseLoadHiveLock();
             if (FilePath.Buffer != SourceFile->ObjectName->Buffer)
                 ExFreePoolWithTag(FilePath.Buffer, TAG_CM);
             return Status;
+        }
+    }
+
+    if ((Flags & REG_APP_HIVE) == 0)
+    {
+        /* FIXME: a hive loaded through another name of the same file is not found, so the second load fails */
+        CmHive = CmpFindHiveByFile(&FilePath, 0);
+        if (CmHive != NULL && CmpIsHiveLoadedAt(CmHive, TargetKey))
+        {
+            if (LoadedHive != NULL) *LoadedHive = CmHive;
+
+            CmpReleaseLoadHiveLock();
+            if (FilePath.Buffer != SourceFile->ObjectName->Buffer)
+                ExFreePoolWithTag(FilePath.Buffer, TAG_CM);
+            return STATUS_SUCCESS;
         }
     }
 
@@ -764,10 +931,11 @@ CmpLoadHiveAtName(
                                  &CmHive,
                                  &Allocate,
                                  CM_CHECK_REGISTRY_VALIDATE_HIVE |
-                                 CM_CHECK_REGISTRY_PURGE_VOLATILES);
+                                 CM_CHECK_REGISTRY_PURGE_VOLATILES,
+                                 ForceAccessCheck);
     if (!NT_SUCCESS(Status))
     {
-        ExReleasePushLockExclusive(&CmpLoadHiveLock);
+        CmpReleaseLoadHiveLock();
         if (FilePath.Buffer != SourceFile->ObjectName->Buffer)
             ExFreePoolWithTag(FilePath.Buffer, TAG_CM);
         return Status;
@@ -789,7 +957,7 @@ CmpLoadHiveAtName(
         if (!NT_SUCCESS(Status))
         {
             CmpDestroyHive(CmHive);
-            ExReleasePushLockExclusive(&CmpLoadHiveLock);
+            CmpReleaseLoadHiveLock();
             if (FilePath.Buffer != SourceFile->ObjectName->Buffer)
                 ExFreePoolWithTag(FilePath.Buffer, TAG_CM);
             return Status;
@@ -810,11 +978,13 @@ CmpLoadHiveAtName(
 
     CmpLockRegistryExclusive();
 
+    if (Flags & REG_APP_HIVE) CmpLoadingAppHive = CmHive;
     Status = CmpLinkHiveToMaster(TargetKey->ObjectName,
                                  TargetKey->RootDirectory,
                                  CmHive,
                                  (BOOLEAN)Allocate,
                                  TargetKey->SecurityDescriptor);
+    CmpLoadingAppHive = NULL;
 
     CmpUnlockRegistry();
 
@@ -822,7 +992,7 @@ CmpLoadHiveAtName(
     {
         CmpUnregisterAppHive(CmHive);
         CmpDestroyHive(CmHive);
-        ExReleasePushLockExclusive(&CmpLoadHiveLock);
+        CmpReleaseLoadHiveLock();
         return Status;
     }
 
@@ -844,14 +1014,24 @@ CmpLoadHiveAtName(
             if (CmHive->RootKcb != NULL) CmpUnlinkAndReleaseHive(CmHive->RootKcb, CmHive);
             CmpUnlockRegistry();
 
-            ExReleasePushLockExclusive(&CmpLoadHiveLock);
+            CmpReleaseLoadHiveLock();
             return Status;
         }
     }
 
     if (LoadedHive != NULL) *LoadedHive = CmHive;
 
-    ExReleasePushLockExclusive(&CmpLoadHiveLock);
+    /* Nothing would close the last key of an application hive that is loaded without one */
+    Unload = (Flags & REG_APP_HIVE) && RootHandle == NULL && RootBody == NULL && LoadedHive == NULL;
+    if (Unload) CmpReferenceHive(CmHive);
+
+    CmpReleaseLoadHiveLock();
+
+    if (Unload)
+    {
+        CmpUnloadAppHiveIfUnused(CmHive);
+        CmpDereferenceHive(CmHive);
+    }
     return STATUS_SUCCESS;
 }
 
@@ -1041,7 +1221,7 @@ CmpUnloadAppHiveIfUnused(
 
     if ((Hive->Flags & CMHIVE_FLAG_APPLICATION_HIVE) == 0) return;
 
-    ExAcquirePushLockExclusive(&CmpLoadHiveLock);
+    CmpAcquireLoadHiveLock();
     CmpLockRegistryExclusive();
 
     Kcb = Hive->RootKcb;
@@ -1054,14 +1234,8 @@ CmpUnloadAppHiveIfUnused(
     }
 
     CmpUnlockRegistry();
-    ExReleasePushLockExclusive(&CmpLoadHiveLock);
+    CmpReleaseLoadHiveLock();
 }
-
-typedef struct _CMP_APP_HIVE_CLOSE
-{
-    WORK_QUEUE_ITEM WorkItem;
-    PCMHIVE Hive;
-} CMP_APP_HIVE_CLOSE, *PCMP_APP_HIVE_CLOSE;
 
 static
 VOID
@@ -1076,20 +1250,65 @@ CmpAppHiveCloseWorker(
     ExFreePoolWithTag(Close, TAG_CM);
 }
 
+/* The caller holds the registry lock, which keeps the hive from being unloaded here */
+BOOLEAN
+NTAPI
+CmpReferenceAppHiveForClose(
+    _In_ PCMHIVE Hive)
+{
+    PCM_KEY_CONTROL_BLOCK Kcb = Hive->RootKcb;
+    ULONG i;
+
+    ASSERT(CmpTestRegistryLock());
+
+    if ((Hive->Flags & CMHIVE_FLAG_APPLICATION_HIVE) == 0 || Kcb == NULL) return FALSE;
+
+    /* A key the load itself closes unloads nothing: the hive has just been linked for the caller */
+    if (Hive == CmpLoadingAppHive) return FALSE;
+
+    /* An open root key keeps the hive, and closing it comes through here again */
+    for (i = 0; i < RTL_NUMBER_OF(Kcb->KeyBodyArray); i++)
+    {
+        if (ReadPointerNoFence((PVOID*)&Kcb->KeyBodyArray[i]) != NULL) return FALSE;
+    }
+    if (!IsListEmpty(&Kcb->KeyBodyListHead)) return FALSE;
+
+    CmpReferenceHive(Hive);
+    return TRUE;
+}
+
+/*
+ * The file of an application hive is free once its last key is closed, so the
+ * thread that closes it unloads the hive. Only a thread that may not wait for
+ * the locks or the file leaves that to a worker.
+ */
 VOID
 NTAPI
-CmpQueueAppHiveClose(
+CmpCloseAppHive(
     _In_ PCMHIVE Hive)
 {
     PCMP_APP_HIVE_CLOSE Close;
 
-    if ((Hive->Flags & CMHIVE_FLAG_APPLICATION_HIVE) == 0) return;
+    ASSERT(Hive->Flags & CMHIVE_FLAG_APPLICATION_HIVE);
+
+    if (KeGetCurrentIrql() == PASSIVE_LEVEL &&
+        !KeAreAllApcsDisabled() &&
+        !CmpTestRegistryLock() &&
+        CmpLoadHiveLockOwner != KeGetCurrentThread())
+    {
+        CmpUnloadAppHiveIfUnused(Hive);
+        CmpDereferenceHive(Hive);
+        return;
+    }
 
     Close = ExAllocatePoolZero(NonPagedPool, sizeof(*Close), TAG_CM);
-    /* FIXME: without memory the hive stays loaded until another of its keys is closed */
-    if (Close == NULL) return;
+    if (Close == NULL)
+    {
+        /* FIXME: without memory the hive stays loaded until another of its keys is closed */
+        CmpDereferenceHive(Hive);
+        return;
+    }
 
-    CmpReferenceHive(Hive);
     Close->Hive = Hive;
     ExInitializeWorkItem(&Close->WorkItem, CmpAppHiveCloseWorker, Close);
     ExQueueWorkItem(&Close->WorkItem, DelayedWorkQueue);
@@ -1564,7 +1783,8 @@ CmpLoadHiveThread(
                                  &CmHive,
                                  &Allocate,
                                  CM_CHECK_REGISTRY_VALIDATE_HIVE |
-                                 CM_CHECK_REGISTRY_PURGE_VOLATILES);
+                                 CM_CHECK_REGISTRY_PURGE_VOLATILES,
+                                 FALSE);
     if (NT_SUCCESS(Status))
     {
         CmHive->Flags |= ListEntry->CmHiveFlags;

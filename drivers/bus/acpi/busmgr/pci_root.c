@@ -442,6 +442,9 @@ AcpiPciRootProcessResource(
         case ACPI_RESOURCE_TYPE_ADDRESS16:
         {
             const ACPI_RESOURCE_ADDRESS16 *Addr = &Resource->Data.Address16;
+            if (Addr->ProducerConsumer == ACPI_CONSUMER)
+                break;
+
             switch (Addr->ResourceType)
             {
                 case ACPI_BUS_NUMBER_RANGE:
@@ -493,6 +496,9 @@ AcpiPciRootProcessResource(
         case ACPI_RESOURCE_TYPE_ADDRESS32:
         {
             const ACPI_RESOURCE_ADDRESS32 *Addr = &Resource->Data.Address32;
+            if (Addr->ProducerConsumer == ACPI_CONSUMER)
+                break;
+
             switch (Addr->ResourceType)
             {
                 case ACPI_BUS_NUMBER_RANGE:
@@ -544,6 +550,9 @@ AcpiPciRootProcessResource(
         case ACPI_RESOURCE_TYPE_ADDRESS64:
         {
             const ACPI_RESOURCE_ADDRESS64 *Addr = &Resource->Data.Address64;
+            if (Addr->ProducerConsumer == ACPI_CONSUMER)
+                break;
+
             switch (Addr->ResourceType)
             {
                 case ACPI_BUS_NUMBER_RANGE:
@@ -595,6 +604,9 @@ AcpiPciRootProcessResource(
         case ACPI_RESOURCE_TYPE_EXTENDED_ADDRESS64:
         {
             const ACPI_RESOURCE_EXTENDED_ADDRESS64 *Addr = &Resource->Data.ExtAddress64;
+            if (Addr->ProducerConsumer == ACPI_CONSUMER)
+                break;
+
             switch (Addr->ResourceType)
             {
                 case ACPI_BUS_NUMBER_RANGE:

@@ -6,5 +6,5 @@ set_target_properties(activeds.tlb PROPERTIES LINKER_LANGUAGE "C" SUFFIX "")
 add_typelib(activeds_tlb.idl)
 add_idl_reg_scripts(activeds.tlb regtypelib activeds_tlb.idl)
 
-add_cd_file(TARGET activeds.tlb DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET activeds.tlb DESTINATION libernt/system32 FOR all)
 set_wine_module(activeds.tlb)

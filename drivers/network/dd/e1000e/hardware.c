@@ -2003,7 +2003,8 @@ E1000RecognizeHardware(
 
     if (E1000IgcRecognize(Adapter))
     {
-        DPRINT1("E1000: Device recognized: Intel I225/I226 DeviceId=0x%04x\n", Adapter->DeviceId);
+        DPRINT1("E1000: Device recognized: Intel %s DeviceId=0x%04x\n",
+                Adapter->IsIgb ? "82576" : "I225/I226", Adapter->DeviceId);
         return TRUE;
     }
 
@@ -2102,6 +2103,60 @@ E1000ResetHardware(
 
     DPRINT1("E1000: Reset timed out after %u attempts\n", MAX_RESET_ATTEMPTS);
     return NDIS_STATUS_HARD_ERRORS;
+}
+
+
+/*
+ * E1000RestartQueues - Give the descriptor rings to a device that was reset
+ *
+ * The device goes on where the driver is. The receiver and the transmitter are still off.
+ */
+VOID
+E1000RestartQueues(
+    _In_ PE1000_ADAPTER Adapter
+    )
+{
+    PE1000_RX_QUEUE RxQueue = &Adapter->RxQueues[0];
+    PE1000_TX_QUEUE TxQueue = &Adapter->TxQueues[0];
+    volatile PE1000_RECEIVE_DESCRIPTOR RxDesc;
+    ULONG Index;
+
+    ASSERT(!Adapter->IsIgc);
+    ASSERT(!(E1000_READ_REG(Adapter, E1000_REG_RCTL) & E1000_RCTL_EN));
+    ASSERT(!(E1000_READ_REG(Adapter, E1000_REG_TCTL) & E1000_TCTL_EN));
+    ASSERT(RxQueue->Descriptors != NULL);
+    ASSERT(TxQueue->Descriptors != NULL);
+
+    NdisAcquireSpinLock(&RxQueue->Lock);
+    ASSERT(RxQueue->Head < RxQueue->Count);
+    ASSERT(RxQueue->Tail < RxQueue->Count);
+    for (Index = RxQueue->Head; Index != RxQueue->Tail; Index = (Index + 1) % RxQueue->Count)
+    {
+        RxDesc = &RxQueue->Descriptors[Index];
+        RxDesc->Address = RxQueue->Buffers[Index].PhysicalAddress.QuadPart;
+        RxDesc->Status = 0;
+        RxDesc->Errors = 0;
+        RxDesc->Length = 0;
+    }
+    KeMemoryBarrier();
+
+    E1000_WRITE_REG(Adapter, E1000_REG_RDBAL, RxQueue->DescriptorsPa.LowPart);
+    E1000_WRITE_REG(Adapter, E1000_REG_RDBAH, (ULONG)RxQueue->DescriptorsPa.HighPart);
+    E1000_WRITE_REG(Adapter, E1000_REG_RDLEN, RxQueue->Count * sizeof(E1000_RECEIVE_DESCRIPTOR));
+    E1000_WRITE_REG(Adapter, E1000_REG_RDH, RxQueue->Head);
+    E1000_WRITE_REG(Adapter, E1000_REG_RDT, RxQueue->Tail);
+    RxQueue->CleanedCount = 0;
+    NdisReleaseSpinLock(&RxQueue->Lock);
+
+    NdisAcquireSpinLock(&TxQueue->Lock);
+    ASSERT(TxQueue->Head < TxQueue->Count);
+    ASSERT(TxQueue->Tail < TxQueue->Count);
+    E1000_WRITE_REG(Adapter, E1000_REG_TDBAL, TxQueue->DescriptorsPa.LowPart);
+    E1000_WRITE_REG(Adapter, E1000_REG_TDBAH, (ULONG)TxQueue->DescriptorsPa.HighPart);
+    E1000_WRITE_REG(Adapter, E1000_REG_TDLEN, TxQueue->Count * sizeof(E1000_TRANSMIT_DESCRIPTOR));
+    E1000_WRITE_REG(Adapter, E1000_REG_TDH, TxQueue->Head);
+    E1000_WRITE_REG(Adapter, E1000_REG_TDT, TxQueue->Tail);
+    NdisReleaseSpinLock(&TxQueue->Lock);
 }
 
 
@@ -2224,7 +2279,7 @@ E1000UpdateLinkStatus(
     /* Link speed */
     SpeedIndex = (DeviceStatus & E1000_STATUS_SPEEDMASK) >> E1000_STATUS_SPEEDSHIFT;
     Adapter->LinkSpeed = SpeedValues[SpeedIndex];
-    if (Adapter->IsIgc && (DeviceStatus & E1000_IGC_STATUS_SPEED_2500))
+    if (Adapter->IsIgc && !Adapter->IsIgb && (DeviceStatus & E1000_IGC_STATUS_SPEED_2500))
         Adapter->LinkSpeed = E1000_LINK_SPEED_2500MBPS;
 
     /* Duplex mode */

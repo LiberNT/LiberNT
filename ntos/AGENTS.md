@@ -1,5 +1,7 @@
 # Memory-manager development
 
+These rules add to the top-level `AGENTS.md` and cover `mm/` and `cc/`.
+
 Use only the `mm/` (NT Virtual Memory Subsystem, formerly `nvs/`) and `cc/` implementations. The user retired the old
 `mm/`, `vmm_backup/`, `cc_backup/`, pool backing bridge, and legacy debugger
 extension from this worktree on 2026-09-20.
@@ -11,4 +13,5 @@ regression tests first. Keep public NT ABI compatibility without importing the
 old internal implementation.
 
 Do not spawn subagents, commit, or push unless the user explicitly asks.
-Do not add code comments. Preserve unrelated worktree changes.
+Do not add code comments, except the `TODO:` and `FIXME:` markers of the
+top-level `AGENTS.md`. Preserve unrelated worktree changes.

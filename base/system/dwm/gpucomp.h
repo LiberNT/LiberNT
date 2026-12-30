@@ -8,6 +8,7 @@
 #pragma once
 
 #include <windows.h>
+#include "gpuretry.h"
 
 struct _DWM_WIN;
 
@@ -19,9 +20,15 @@ typedef enum _DWM_GPU_RESULT
     DWM_GPU_RETRY
 } DWM_GPU_RESULT;
 
+#ifdef __cplusplus
+extern "C"
+#endif
+BOOL DwmGpuComposeReadChrome(const struct _DWM_WIN *Window, ULONGLONG Request, ULONG Content,
+                             LONG OriginX, LONG OriginY);
 BOOL DwmGpuComposePrepare(void);
 BOOL DwmGpuComposePreparing(void);
-BOOL DwmGpuComposeInitialize(LONG Width, LONG Height);
+BOOL DwmGpuComposeWaitPrepared(HANDLE Stop);
+DWM_GPU_INITIALIZE_RESULT DwmGpuComposeInitialize(LONG Width, LONG Height);
 BOOL DwmGpuComposeResize(LONG Width, LONG Height);
 BOOL DwmGpuComposeOutputMoved(void);
 BOOL DwmGpuComposeIsActive(void);
@@ -40,6 +47,9 @@ void DwmGpuComposeScene(const struct _DWM_WIN *Windows, ULONG Count,
 void DwmGpuComposePrepareWindow(const struct _DWM_WIN *Window, ULONG Index);
 void DwmGpuComposeBlurStats(ULONGLONG *Filtered, ULONGLONG *Reused);
 BOOL DwmGpuComposeNeedsSurfacePixels(const struct _DWM_WIN *Window);
+/* Moves the last drawn pictures of a closed window to KeptId, where a new window cannot replace them */
+BOOL DwmGpuComposeKeepClosedWindow(struct _DWM_WIN *Window, ULONG KeptId);
+BOOL DwmGpuComposeHasClosedWindow(const struct _DWM_WIN *Window);
 
 /*
  * Draws the window base and optional shared client content. Supply the raw
@@ -47,6 +57,9 @@ BOOL DwmGpuComposeNeedsSurfacePixels(const struct _DWM_WIN *Window);
  */
 BOOL DwmGpuComposeWindow(const struct _DWM_WIN *Window, const BYTE *Pixels,
                          LONG OriginX, LONG OriginY);
+BOOL DwmGpuComposeAnimatedWindow(const struct _DWM_WIN *Window, const BYTE *Pixels,
+                                 LONG OriginX, LONG OriginY);
+void DwmGpuComposeCommitStableWindow(const struct _DWM_WIN *Window);
 BOOL DwmGpuComposeVisualTree(const struct _DWM_WIN *Window, BOOL Topmost,
                              LONG OriginX, LONG OriginY);
 
@@ -67,9 +80,11 @@ BOOL DwmGpuComposeWindowChrome(const struct _DWM_WIN *Window,
                                LONG OriginX, LONG OriginY);
 
 BOOL DwmGpuComposeShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y,
-                          LONG Width, LONG Height, LONG Offset, LONG WideExtent,
-                          LONG Radius, BOOL Active, ULONG WideOpacity,
+                          LONG Width, LONG Height, FLOAT WideSigma, FLOAT TightSigma,
+                          LONG WideOffset, LONG TightOffset, LONG Radius, ULONG WideOpacity,
                           ULONG TightOpacity, ULONG WindowAlpha);
+
+BOOL DwmGpuComposeOutline(const struct _DWM_WIN *Window, LONG OriginX, LONG OriginY, ULONG Rgb);
 
 /* TRUE when the frame's copies of new client publications have completed on
  * the GPU, so they may be acknowledged before the frame is presented. */
@@ -87,6 +102,7 @@ BOOL DwmGpuComposeMirror(HDC Screen, ULONG ReadRequest);
 /* COMPLETE means presentation was accepted. DEFERRED means the output is
  * temporarily unavailable and GPU reads have completed, so client copies
  * may be acknowledged without counting the frame as presented. */
+void DwmGpuComposeDirectOutput(const RECT *Output);
 DWM_GPU_RESULT DwmGpuComposeEnd(void);
 
 /* Discards an unpresented frame. A stale GDI FRONT import may be retried

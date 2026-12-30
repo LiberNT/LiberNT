@@ -76,7 +76,7 @@ MiBalanceSetManager(
 
     UNREFERENCED_PARAMETER(Context);
 
-    PsGetCurrentThread()->MemoryMaker = 1;
+    InterlockedOr((PLONG)&PsGetCurrentThread()->SameThreadPassiveFlags, PSP_SAME_THREAD_MEMORY_MAKER_BIT);
     Period.QuadPart = -10 * 1000 * 1000;
     KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY + 1);
 
@@ -98,6 +98,8 @@ MiBalanceSetManager(
         }
 
         MmAvailablePages = (PFN_COUNT)MiPfnAvailablePages(&MiSystem.Pfn);
+        if (MmAvailablePages < MiProcessManager.AvailableHigh)
+            KeSetEvent(&MiModifiedWriterEvent, 0, FALSE);
         MiUpdateMemoryNotification(MmAvailablePages);
         MmQuerySystemCommitCharge(NULL);
     }
@@ -113,7 +115,7 @@ MiModifiedPageWriter(
 
     UNREFERENCED_PARAMETER(Context);
 
-    PsGetCurrentThread()->MemoryMaker = 1;
+    InterlockedOr((PLONG)&PsGetCurrentThread()->SameThreadPassiveFlags, PSP_SAME_THREAD_MEMORY_MAKER_BIT);
     Period.QuadPart = -3 * 10 * 1000 * 1000;
     KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY + 1);
 
@@ -121,7 +123,7 @@ MiModifiedPageWriter(
     {
         KeWaitForSingleObject(&MiModifiedWriterEvent, WrPageOut, KernelMode, FALSE, &Period);
 
-        while (MiWriteModifiedPages(&MiSystem, 256) != 0)
+        while (MiWriteBackPages(&MiSystem, &MiProcessManager, 256) != 0)
             MiSignalMemoryAvailable();
     }
 }

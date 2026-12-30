@@ -268,10 +268,46 @@ typedef struct _PORT_SRBEX_REQUEST
     };
 } PORT_SRBEX_REQUEST, *PPORT_SRBEX_REQUEST;
 
+static ULONG
+PortAllocateSrbExtensions(
+    _In_ PFDO_DEVICE_EXTENSION FdoExtension,
+    _In_ ULONG Size,
+    _In_ ULONG Count)
+{
+    ULONG Allocated = 0, Block, Index;
+    PHYSICAL_ADDRESS Address;
+    PUCHAR Buffer;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Size != 0);
+    ASSERT(BYTE_OFFSET(Size) == 0);
+    ASSERT(Count != 0);
+    ASSERT(Count <= MAXULONG / Size);
+
+    Block = max(PORT_SRB_EXTENSION_BLOCK / Size, 1);
+    while (Allocated < Count)
+    {
+        Block = min(Block, Count - Allocated);
+        Buffer = PortAllocateDmaBuffer(FdoExtension, Block * Size, FALSE, &Address);
+        if (!Buffer)
+        {
+            if (Block == 1)
+                break;
+            Block /= 2;
+            continue;
+        }
+        ASSERT(((ULONG_PTR)Buffer & (MEMORY_ALLOCATION_ALIGNMENT - 1)) == 0);
+        for (Index = 0; Index < Block; Index++)
+            InterlockedPushEntrySList(&FdoExtension->FreeSrbExtensions, (PSLIST_ENTRY)(Buffer + Index * Size));
+        Allocated += Block;
+    }
+    ASSERT(Allocated <= Count);
+    return Allocated;
+}
+
 NTSTATUS PortFdoInitializeRequestPools(_In_ PFDO_DEVICE_EXTENSION FdoExtension)
 {
-    ULONG MaximumPages, Size, Count, Index;
-    PHYSICAL_ADDRESS Address;
+    ULONG MaximumPages, Size, Count, Allocated, Index;
 
     if (FdoExtension->RequestPoolsReady)
         return STATUS_SUCCESS;
@@ -288,19 +324,30 @@ NTSTATUS PortFdoInitializeRequestPools(_In_ PFDO_DEVICE_EXTENSION FdoExtension)
         Count = FdoExtension->Miniport.PortConfig.MaxNumberOfIO;
         if (!Count || Count == SP_UNINITIALIZED_VALUE)
             Count = 256;
-        if (Count > MAXULONG / Size)
+        if (MAXULONG / Size <= PORT_RESERVED_REQUESTS || Count > MAXULONG / Size - PORT_RESERVED_REQUESTS)
             return STATUS_INVALID_PARAMETER;
+        Count += PORT_RESERVED_REQUESTS;
         if (FdoExtension->Miniport.PortConfig.VirtualDevice)
+        {
             FdoExtension->SrbExtensionPool = ExAllocatePoolWithTag(NonPagedPool, Count * Size, TAG_SRB_EXTENSION);
+            if (!FdoExtension->SrbExtensionPool)
+                return STATUS_INSUFFICIENT_RESOURCES;
+            for (Index = 0; Index < Count; Index++)
+                InterlockedPushEntrySList(&FdoExtension->FreeSrbExtensions,
+                    (PSLIST_ENTRY)((PUCHAR)FdoExtension->SrbExtensionPool + Index * Size));
+            Allocated = Count;
+        }
         else
-            FdoExtension->SrbExtensionPool = PortAllocateDmaBuffer(
-                FdoExtension, Count * Size, FALSE, &Address);
-        if (!FdoExtension->SrbExtensionPool)
-            return STATUS_INSUFFICIENT_RESOURCES;
-        for (Index = 0; Index < Count; Index++)
-            InterlockedPushEntrySList(&FdoExtension->FreeSrbExtensions,
-                (PSLIST_ENTRY)((PUCHAR)FdoExtension->SrbExtensionPool + Index * Size));
-        FdoExtension->RequestLimit = Count;
+        {
+            Allocated = PortAllocateSrbExtensions(FdoExtension, Size, Count);
+            if (Allocated <= PORT_RESERVED_REQUESTS)
+                return STATUS_INSUFFICIENT_RESOURCES;
+            if (Allocated < Count)
+                DPRINT1("Storport: memory for %lu of %lu SRB extensions\n", Allocated, Count);
+        }
+        ASSERT(Allocated > PORT_RESERVED_REQUESTS);
+        ASSERT(Allocated <= Count);
+        FdoExtension->RequestLimit = Allocated - PORT_RESERVED_REQUESTS;
     }
     else if (FdoExtension->Miniport.PortConfig.MaxNumberOfIO != SP_UNINITIALIZED_VALUE)
     {
@@ -584,6 +631,44 @@ VOID PortFreeDumpContext(_In_opt_ PPORT_DUMP_CONTEXT DumpContext)
     ExFreePoolWithTag(DumpContext, TAG_DUMP_CONTEXT);
 }
 
+static NTSTATUS PortGetVirtualDumpInterface(_In_ PPDO_DEVICE_EXTENSION PdoExtension, _Inout_ PROS_STORAGE_DUMP_INTERFACE Interface)
+{
+    PMINIPORT Miniport = &PdoExtension->FdoExtension->Miniport;
+    PVOID HwDeviceExtension = &Miniport->MiniportExtension->HwDeviceExtension;
+    PSCSI_SUPPORTED_CONTROL_TYPE_LIST Supported;
+    ROS_ADAPTER_CONTROL_DUMP Request;
+    BOOLEAN Offered;
+    ULONG Size;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    if (Miniport->InitData->HwAdapterControl == NULL)
+        return STATUS_NOT_SUPPORTED;
+
+    Size = FIELD_OFFSET(SCSI_SUPPORTED_CONTROL_TYPE_LIST, SupportedTypeList) + (ROS_ADAPTER_CONTROL_DUMP_INTERFACE + 1) * sizeof(BOOLEAN);
+    Supported = ExAllocatePoolWithTag(NonPagedPool, Size, TAG_DUMP_CONTEXT);
+    if (Supported == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    RtlZeroMemory(Supported, Size);
+    Supported->MaxControlType = ROS_ADAPTER_CONTROL_DUMP_INTERFACE + 1;
+    Offered = (Miniport->InitData->HwAdapterControl(HwDeviceExtension, ScsiQuerySupportedControlTypes, Supported) == ScsiAdapterControlSuccess) &&
+              ((PBOOLEAN)Supported->SupportedTypeList)[ROS_ADAPTER_CONTROL_DUMP_INTERFACE];
+    ExFreePoolWithTag(Supported, TAG_DUMP_CONTEXT);
+    if (!Offered)
+        return STATUS_NOT_SUPPORTED;
+
+    RtlZeroMemory(&Request, sizeof(Request));
+    Request.Size = sizeof(Request);
+    Request.PathId = (UCHAR)PdoExtension->Bus;
+    Request.TargetId = (UCHAR)PdoExtension->Target;
+    Request.Lun = (UCHAR)PdoExtension->Lun;
+    Request.Status = STATUS_NOT_SUPPORTED;
+    Request.Interface = Interface;
+    if (Miniport->InitData->HwAdapterControl(HwDeviceExtension, (SCSI_ADAPTER_CONTROL_TYPE)ROS_ADAPTER_CONTROL_DUMP_INTERFACE, &Request) != ScsiAdapterControlSuccess)
+        return STATUS_NOT_SUPPORTED;
+    return Request.Status;
+}
+
 NTSTATUS PortGetDumpInterface(_In_ PPDO_DEVICE_EXTENSION PdoExtension, _Out_ PROS_STORAGE_DUMP_INTERFACE Interface)
 {
     PFDO_DEVICE_EXTENSION FdoExtension;
@@ -596,6 +681,8 @@ NTSTATUS PortGetDumpInterface(_In_ PPDO_DEVICE_EXTENSION PdoExtension, _Out_ PRO
     BytesPerSector = Interface->BytesPerSector;
     if (!RosDumpIsValidSectorSize(BytesPerSector))
         return STATUS_INVALID_PARAMETER;
+    if (FdoExtension->Miniport.PortConfig.VirtualDevice)
+        return PortGetVirtualDumpInterface(PdoExtension, Interface);
 
     DumpContext = PdoExtension->DumpContext;
     if (DumpContext == NULL)

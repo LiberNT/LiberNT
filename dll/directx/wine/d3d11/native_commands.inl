@@ -116,12 +116,14 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateDeviceContextState(UINT state_flag
 {
     if (chosen) *chosen = static_cast<D3D_FEATURE_LEVEL>(0);
     if (out) *out = NULL;
+    const bool d3d10 = IsEqualGUID(emulated, IID_ID3D10Device) || IsEqualGUID(emulated, IID_ID3D10Device1);
+    const bool d3d11 = IsEqualGUID(emulated, IID_ID3D11Device) || IsEqualGUID(emulated, IID_ID3D11Device1)
+            || IsEqualGUID(emulated, IID_ID3D11Device2) || IsEqualGUID(emulated, IID_ID3D11Device3)
+            || IsEqualGUID(emulated, IID_ID3D11Device4) || IsEqualGUID(emulated, IID_ID3D11Device5);
     if (!levels || !count || state_flags & ~D3D11_1_CREATE_DEVICE_CONTEXT_STATE_SINGLETHREADED
             || ((flags & D3D11_CREATE_DEVICE_SINGLETHREADED)
                 && !(state_flags & D3D11_1_CREATE_DEVICE_CONTEXT_STATE_SINGLETHREADED))
-            || sdk_version != D3D11_SDK_VERSION
-            || (!IsEqualGUID(emulated, IID_ID3D11Device) && !IsEqualGUID(emulated, IID_ID3D11Device1)
-                && !IsEqualGUID(emulated, IID_ID3D10Device) && !IsEqualGUID(emulated, IID_ID3D10Device1)))
+            || sdk_version != D3D11_SDK_VERSION || (!d3d10 && !d3d11))
         return E_INVALIDARG;
 
     D3D_FEATURE_LEVEL selected = static_cast<D3D_FEATURE_LEVEL>(0);
@@ -132,6 +134,7 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateDeviceContextState(UINT state_flag
                 && levels[i] != D3D_FEATURE_LEVEL_10_1
                 && levels[i] != D3D_FEATURE_LEVEL_11_0 && levels[i] != D3D_FEATURE_LEVEL_11_1
                 && levels[i] != D3D_FEATURE_LEVEL_12_0 && levels[i] != D3D_FEATURE_LEVEL_12_1) continue;
+        if (d3d10 && levels[i] > D3D_FEATURE_LEVEL_10_1) continue;
         if (levels[i] <= feature_level) { selected = levels[i]; break; }
     }
     if (!selected) return E_INVALIDARG;
@@ -142,10 +145,10 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateDeviceContextState(UINT state_flag
         state->AddRef();
         state->Drop();
         *out = state;
-        if (IsEqualGUID(emulated, IID_ID3D10Device) || IsEqualGUID(emulated, IID_ID3D10Device1))
+        if (d3d10)
         {
             state->emulates_d3d10 = true;
-            d3d10_feature_level = selected > D3D_FEATURE_LEVEL_10_1 ? D3D_FEATURE_LEVEL_10_1 : selected;
+            d3d10_feature_level = selected;
         }
         d3d10_exposed = true;
     }
@@ -354,6 +357,12 @@ static bool NativeUploadFormat(DXGI_FORMAT format, UINT width, UINT height, UINT
     else if (format == DXGI_FORMAT_AYUV || format == DXGI_FORMAT_Y410) bytes = 4;
     else if (format == DXGI_FORMAT_Y416) bytes = 8;
     else if (format == DXGI_FORMAT_Y210 || format == DXGI_FORMAT_Y216) { bytes = 8; block_width = 2; }
+    else if (format == DXGI_FORMAT_NV12)
+    {
+        if ((width | height) & 1) return false;
+        bytes = 1;
+        height += height / 2;
+    }
     else return false;
     ULONGLONG row = ((static_cast<ULONGLONG>(width) + block_width - 1) / block_width) * bytes;
     if (!width || !height || row > ~0u) return false;
@@ -409,21 +418,24 @@ HRESULT NativeContext::MapDeferred(ID3D11Resource *resource, UINT subresource,
     if (!mapped) return E_INVALIDARG;
     mapped->pData = NULL;
     if (type != D3D11_MAP_WRITE_DISCARD && type != D3D11_MAP_WRITE_NO_OVERWRITE) return E_INVALIDARG;
-    if (flags & ~D3D11_MAP_FLAG_DO_NOT_WAIT) return E_INVALIDARG;
     UINT row_bytes, rows, depth, cpu_access;
     D3D11_USAGE usage;
-    if (!NativeUploadLayout(device, resource, subresource, NULL, &row_bytes, &rows, &depth, &usage, &cpu_access)
+    if (!NativeUploadLayout(device, resource, 0, NULL, &row_bytes, &rows, &depth, &usage, &cpu_access)
             || usage != D3D11_USAGE_DYNAMIC || !(cpu_access & D3D11_CPU_ACCESS_WRITE)) return E_INVALIDARG;
-    if (type == D3D11_MAP_WRITE_NO_OVERWRITE)
-    {
-        NativeBuffer *buffer = GetNativeBuffer(resource, device);
-        if (!buffer || !(buffer->desc.BindFlags & (D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_INDEX_BUFFER))) return E_INVALIDARG;
-    }
+    const HRESULT refused = type == D3D11_MAP_WRITE_NO_OVERWRITE
+            ? D3D11_ERROR_DEFERRED_CONTEXT_MAP_WITHOUT_INITIAL_DISCARD : E_INVALIDARG;
+    /* A dynamic resource has one subresource. */
+    if (subresource || flags) return refused;
     NativeLock guard(device);
     NativeDeferredMapping *mapping = mappings;
     while (mapping && (mapping->resource.Get() != resource || mapping->subresource != subresource)) mapping = mapping->next;
-    if (mapping && mapping->mapped) return E_INVALIDARG;
-    if (!mapping && type == D3D11_MAP_WRITE_NO_OVERWRITE) return D3D11_ERROR_DEFERRED_CONTEXT_MAP_WITHOUT_INITIAL_DISCARD;
+    if (type == D3D11_MAP_WRITE_NO_OVERWRITE)
+    {
+        NativeBuffer *buffer = GetNativeBuffer(resource, device);
+
+        if (!mapping || !buffer || !NativeNoOverwriteAllowed(device, buffer)) return refused;
+    }
+    if (mapping && mapping->mapped) UnmapDeferred(resource, subresource);
     NativeCommandArray<BYTE> bytes(static_cast<SIZE_T>(row_bytes) * rows * depth,
             type == D3D11_MAP_WRITE_NO_OVERWRITE ? mapping->bytes.Data() : NULL);
     if (!bytes.Valid()) return E_OUTOFMEMORY;
@@ -470,7 +482,7 @@ void NativeContext::UnmapDeferred(ID3D11Resource *resource, UINT subresource)
 }
 
 void NativeContext::UpdateDeferred(ID3D11Resource *resource, UINT subresource,
-        const D3D11_BOX *box, const void *data, UINT row_pitch, UINT depth_pitch)
+        const D3D11_BOX *box, const void *data, UINT row_pitch, UINT depth_pitch, UINT flags)
 {
     UINT row_bytes, rows, depth, cpu_access;
     D3D11_USAGE usage;
@@ -489,7 +501,7 @@ void NativeContext::UpdateDeferred(ID3D11Resource *resource, UINT subresource,
     NativeCommandRef<ID3D11Resource> retained(resource);
     Record([=](NativeContext *context)
     {
-        context->UpdateSubresource(retained.Get(), subresource, region.Data(), bytes.Data(), row_bytes, row_bytes * rows);
+        context->Update(retained.Get(), subresource, region.Data(), bytes.Data(), row_bytes, row_bytes * rows, flags);
     });
 }
 

@@ -24,6 +24,7 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <msi.h>
+#include <msiquery.h>
 #include <winsvc.h>
 #include <objbase.h>
 
@@ -62,7 +63,7 @@ void report_error(const char* msg, ...)
         MsiMessageBoxA(NULL, buffer, "MsiExec", 0, GetUserDefaultLangID(), 0);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void report_package_error(DWORD error)
 {
     WCHAR *message = NULL;
@@ -424,7 +425,7 @@ static int custom_action_server(const WCHAR *arg)
 {
     GUID guid, *thread_guid;
     DWORD64 thread64;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR buffer[48];
     USHORT process_machine, native_machine;
     BOOL is_64bit = sizeof(void *) == 8;
@@ -445,7 +446,7 @@ static int custom_action_server(const WCHAR *arg)
         return 1;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (is_64bit && IsWow64Process2(GetCurrentProcess(), &process_machine, &native_machine) &&
         nt->FileHeader.Machine != native_machine)
         swprintf(buffer, ARRAY_SIZE(buffer), L"\\\\.\\pipe\\msica_%x_64_%04x", client_pid, nt->FileHeader.Machine);
@@ -462,7 +463,7 @@ static int custom_action_server(const WCHAR *arg)
     /* We need this to unmarshal streams, and some apps expect it to be present. */
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
 #endif
 
@@ -662,6 +663,83 @@ static WCHAR *get_path_with_extension(const WCHAR *package_name)
     return path;
 }
 
+static UINT get_package_product_code(const WCHAR *package, WCHAR *code, DWORD code_len)
+{
+    MSIHANDLE db, view, record;
+    DWORD len = code_len;
+    UINT r;
+
+    r = MsiOpenDatabaseW(package, MSIDBOPEN_READONLY, &db);
+    if (r != ERROR_SUCCESS)
+        return r;
+    r = MsiDatabaseOpenViewW(db, L"SELECT `Value` FROM `Property` WHERE `Property` = 'ProductCode'", &view);
+    if (r == ERROR_SUCCESS)
+    {
+        r = MsiViewExecute(view, 0);
+        if (r == ERROR_SUCCESS)
+            r = MsiViewFetch(view, &record);
+        if (r == ERROR_SUCCESS)
+        {
+            r = MsiRecordGetStringW(record, 1, code, &len);
+            MsiCloseHandle(record);
+        }
+        MsiViewClose(view);
+        MsiCloseHandle(view);
+    }
+    MsiCloseHandle(db);
+    if (r == ERROR_NO_MORE_ITEMS)
+        return ERROR_INSTALL_PACKAGE_INVALID;
+    return r;
+}
+
+static UINT repair_package(const WCHAR *package, DWORD mode, const WCHAR *properties)
+{
+    static const struct
+    {
+        DWORD flag;
+        WCHAR letter;
+    } letters[] =
+    {
+        { REINSTALLMODE_FILEMISSING, 'p' },
+        { REINSTALLMODE_FILEOLDERVERSION, 'o' },
+        { REINSTALLMODE_FILEEQUALVERSION, 'e' },
+        { REINSTALLMODE_FILEEXACT, 'd' },
+        { REINSTALLMODE_FILEVERIFY, 'c' },
+        { REINSTALLMODE_FILEREPLACE, 'a' },
+        { REINSTALLMODE_USERDATA, 'u' },
+        { REINSTALLMODE_MACHINEDATA, 'm' },
+        { REINSTALLMODE_SHORTCUT, 's' },
+        { REINSTALLMODE_PACKAGE, 'v' },
+    };
+    WCHAR code[39], reinstall_mode[ARRAY_SIZE(letters) + 1], *command_line;
+    unsigned int i, count = 0;
+    size_t len;
+    UINT r;
+
+    if (GetFileAttributesW(package) == INVALID_FILE_ATTRIBUTES)
+        return ERROR_FILE_NOT_FOUND;
+    r = get_package_product_code(package, code, ARRAY_SIZE(code));
+    if (r != ERROR_SUCCESS)
+        return r;
+    if (!IsProductCode(code) || MsiQueryProductStateW(code) != INSTALLSTATE_DEFAULT)
+        return ERROR_UNKNOWN_PRODUCT;
+
+    for (i = 0; i < ARRAY_SIZE(letters); i++)
+    {
+        if (mode & letters[i].flag)
+            reinstall_mode[count++] = letters[i].letter;
+    }
+    reinstall_mode[count] = 0;
+
+    len = wcslen(L"REINSTALL=ALL REINSTALLMODE= ") + count + (properties ? wcslen(properties) : 0) + 1;
+    if (!(command_line = malloc(len * sizeof(WCHAR))))
+        return ERROR_OUTOFMEMORY;
+    swprintf(command_line, len, L"REINSTALL=ALL REINSTALLMODE=%s %s", reinstall_mode, properties ? properties : L"");
+    r = MsiInstallProductW(package, command_line);
+    free(command_line);
+    return r;
+}
+
 static WCHAR *remove_quotes( const WCHAR *filename )
 {
     const WCHAR *ptr = filename;
@@ -780,7 +858,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 			PackageName = argvW[i];
 			StringListAppend(&property_list, L"ACTION=ADMIN");
 		}
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		else if(msi_option_equal(argvW[i], "norestart"))
 		{
 			StringListAppend(&property_list, L"REBOOT=ReallySuppress");
@@ -1156,7 +1234,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 				ReturnCode = MsiInstallProductW(path, Properties);
 				free(path);
 			}
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 			if (ReturnCode == ERROR_FILE_NOT_FOUND)
 				ReturnCode = ERROR_INSTALL_PACKAGE_OPEN_FAILED;
 			if ((ReturnCode == ERROR_INSTALL_PACKAGE_OPEN_FAILED || ReturnCode == ERROR_INSTALL_PACKAGE_INVALID) &&
@@ -1168,15 +1246,17 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 	else if(FunctionRepair)
 	{
 		if(IsProductCode(package_unquoted))
-			WINE_FIXME("Product code treatment not implemented yet\n");
+			ReturnCode = MsiReinstallProductW(package_unquoted, RepairMode);
 		else
 		{
-			if ((ReturnCode = MsiReinstallProductW(package_unquoted, RepairMode)) == ERROR_FILE_NOT_FOUND
+			if ((ReturnCode = repair_package(package_unquoted, RepairMode, Properties)) == ERROR_FILE_NOT_FOUND
 					&& (path = get_path_with_extension(package_unquoted)))
 			{
-				ReturnCode = MsiReinstallProductW(path, RepairMode);
+				ReturnCode = repair_package(path, RepairMode, Properties);
 				free(path);
 			}
+			if (ReturnCode == ERROR_FILE_NOT_FOUND)
+				ReturnCode = ERROR_INSTALL_PACKAGE_OPEN_FAILED;
 		}
 	}
 	else if(FunctionAdvertise)

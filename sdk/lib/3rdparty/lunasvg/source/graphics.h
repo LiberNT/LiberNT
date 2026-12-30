@@ -346,9 +346,9 @@ public:
     void arcTo(float rx, float ry, float xAxisRotation, bool largeArcFlag, bool sweepFlag, float x, float y);
     void close();
 
-    void addEllipse(float cx, float cy, float rx, float ry);
-    void addRoundRect(float x, float y, float w, float h, float rx, float ry);
-    void addRect(float x, float y, float w, float h);
+    void addEllipse(double cx, double cy, double rx, double ry);
+    void addRoundRect(double x, double y, double w, double h, double rx, double ry);
+    void addRect(double x, double y, double w, double h);
 
     void addEllipse(const Point& center, const Size& radii);
     void addRoundRect(const Rect& rect, const Size& radii);
@@ -517,6 +517,7 @@ public:
     void setLinearGradient(float x1, float y1, float x2, float y2, SpreadMethod spread, const GradientStops& stops, const Transform& transform);
     void setRadialGradient(float cx, float cy, float r, float fx, float fy, SpreadMethod spread, const GradientStops& stops, const Transform& transform);
     void setTexture(const Canvas& source, TextureType type, float opacity, const Transform& transform);
+    void setOpacity(float opacity);
 
     void fillPath(const Path& path, FillRule fillRule, const Transform& transform);
     void strokePath(const Path& path, const StrokeData& strokeData, const Transform& transform);
@@ -527,13 +528,15 @@ public:
     void clipPath(const Path& path, FillRule clipRule, const Transform& transform);
     void clipRect(const Rect& rect, FillRule clipRule, const Transform& transform);
 
-    void drawImage(const Bitmap& image, const Rect& dstRect, const Rect& srcRect, const Transform& transform);
+    void drawImage(const Bitmap& image, const Rect& dstRect, const Rect& srcRect, const Transform& transform, float opacity = 1.f);
     void blendCanvas(const Canvas& canvas, BlendMode blendMode, float opacity);
 
     void save();
     void restore();
 
     void convertToLuminanceMask();
+    void clipToRect(const Rect& rect);
+    void blur(const Rect& rect, float deviationX, float deviationY);
 
     int x() const { return m_x; }
     int y() const { return m_y; }

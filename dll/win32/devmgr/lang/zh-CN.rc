@@ -98,7 +98,7 @@ BEGIN
     IDS_DEV_FAILED_POST_START "因为此设备报告了问题，LiberNT 已将其停止。"
     IDS_DEV_HALTED "应用程序或服务已关闭这个硬件设备。"
     IDS_DEV_PHANTOM "此硬件设备没有连接到计算机。"
-    IDS_DEV_PHANTOM_RESOLUTION "To fix this problem, reconnect this hardware device to the computer."
+    IDS_DEV_PHANTOM_RESOLUTION "要解决此问题，请将此硬件设备重新连接到计算机。"
     IDS_DEV_SYSTEM_SHUTDOWN "因为操作系统正在关闭，LiberNT 无法访问这个硬件设备。"
     IDS_DEV_HELD_FOR_EJECT "LiberNT 不能使用这个硬件设备，因为它已被安全删除，但没有从计算机移除。"
     IDS_DEV_DRIVER_BLOCKED "此设备的软件已经被阻止启动，因为它已知在 LiberNT 上有问题。请与硬件供应商联系新的驱动程序。"
@@ -268,29 +268,29 @@ END
  This code relates to the device manager GUI
  */
 
-IDR_MAINMENU MENU
+IDM_MAINMENU MENU
 BEGIN
     POPUP "文件(&F)"
     BEGIN
-        MENUITEM "关闭(&X)",                       IDM_EXIT
+        MENUITEM "退出(&X)",                       IDM_EXIT
     END
-    POPUP "行动"
+    POPUP "操作(&A)"
     BEGIN
         MENUITEM "扫描检测硬件改动",      IDM_SCAN_HARDWARE
         MENUITEM "添加硬件",             IDM_ADD_HARDWARE
     END
-    POPUP "视图"
+    POPUP "查看(&V)"
     BEGIN
-        MENUITEM "按类型设备",             IDM_DEVBYTYPE
-        MENUITEM "依连接排序设备",       IDM_DEVBYCONN
-        MENUITEM "依类型排序资源",           IDM_RESBYTYPE
-        MENUITEM "依连接排序资源",     IDM_RESBYCONN, GRAYED
+        MENUITEM "依类型排序的设备(&E)",             IDM_DEVBYTYPE
+        MENUITEM "依连接排序的设备(&V)",       IDM_DEVBYCONN
+        MENUITEM "依类型排序的资源(&Y)",           IDM_RESBYTYPE
+        MENUITEM "依连接排序的资源(&N)",     IDM_RESBYCONN, GRAYED
         MENUITEM SEPARATOR
-        MENUITEM "显示隐藏的设备",         IDM_SHOWHIDDEN
+        MENUITEM "显示隐藏的设备(&W)",         IDM_SHOWHIDDEN
     END
-    POPUP "帮助"
+    POPUP "帮助(&H)"
     BEGIN
-        MENUITEM "关于",                       IDM_ABOUT
+        MENUITEM "关于(&A)",                       IDM_ABOUT
     END
 END
 
@@ -298,7 +298,7 @@ END
 STRINGTABLE
 BEGIN
   IDS_APPNAME               "LiberNT 设备管理器"
-  IDS_APP_AUTHORS           "Copyright 2015 Ged Murphy"
+  IDS_APP_AUTHORS           "版权所有 2015 Ged Murphy"
   IDS_CONFIRM_DISABLE       "禁用此设备会使其停止运行。\n你真的想要禁用它吗？"
   IDS_CONFIRM_UNINSTALL     "警告: 您将要从系统中卸载此设备。\n你想要继续吗？"
 END
@@ -326,11 +326,11 @@ END
 
 STRINGTABLE
 BEGIN
-  IDS_TYPE_MEMORY           "Memory"
-  IDS_TYPE_PORT             "Input/output (IO)"
-  IDS_TYPE_DMA              "Direct Memory Access (DMA)"
-  IDS_TYPE_IRQ              "Interrupt request (IRQ)"
-  IDS_TYPE_LARGEMEMORY      "Large Memory"
+  IDS_TYPE_MEMORY           "内存"
+  IDS_TYPE_PORT             "输入/输出 (IO)"
+  IDS_TYPE_DMA              "直接内存访问 (DMA)"
+  IDS_TYPE_IRQ              "中断请求 (IRQ)"
+  IDS_TYPE_LARGEMEMORY      "大内存"
 END
 
 /* Hints */

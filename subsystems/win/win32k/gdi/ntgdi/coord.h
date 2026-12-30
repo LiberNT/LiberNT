@@ -270,6 +270,7 @@ GreModifyWorldTransform(
     DWORD dwMode);
 
 VOID FASTCALL IntMirrorWindowOrg(PDC);
+VOID NTAPI DC_vSetLayout(_In_ PDC pdc, _In_ LONG wox, _In_ DWORD dwLayout);
 int APIENTRY IntGdiSetMapMode(PDC, int);
 BOOL FASTCALL GreLPtoDP(HDC, LPPOINT, INT);
 BOOL FASTCALL GreDPtoLP(HDC, LPPOINT, INT);
