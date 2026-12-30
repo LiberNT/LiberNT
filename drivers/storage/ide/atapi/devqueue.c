@@ -241,6 +241,7 @@ AtaDevStartNext(
     _In_ PATAPORT_IO_CONTEXT Device)
 {
     PREQUEST_QUEUE_ENTRY QueueEntry;
+    PATA_DEVICE_REQUEST Request;
     PSCSI_REQUEST_BLOCK Srb;
     PLIST_ENTRY Entry, Next;
 
@@ -254,8 +255,13 @@ AtaDevStartNext(
         QueueEntry = CONTAINING_RECORD(Entry, REQUEST_QUEUE_ENTRY, ListEntry);
         Srb = AtaDevSrbFromIrp(IRP_FROM_QUEUE_ENTRY(QueueEntry));
 
-        if (AtaDevMayStart(Device, Srb) && AtaDevClaimEntry(QueueEntry))
-            return AtaDevStartSrb(Device, Srb);
+        if (!AtaDevMayStart(Device, Srb) || !AtaDevClaimEntry(QueueEntry))
+            continue;
+
+        /* A request that ends at once needs no slot, and one without a slot freezes the queue */
+        Request = AtaDevStartSrb(Device, Srb);
+        if (Request)
+            return Request;
     }
 
     return NULL;
@@ -380,8 +386,16 @@ AtaReqThawQueue(
 
     if (Waiting)
         AtaReqStartOnChannel(Waiting);
-    if (Request)
+
+    /* The device gets as many commands as it takes: after this only the end of a command starts another one */
+    while (Request)
+    {
         AtaReqStartOnChannel(Request);
+
+        KeAcquireSpinLockAtDpcLevel(&Device->QueueLock);
+        Request = AtaDevStartNext(Device);
+        KeReleaseSpinLockFromDpcLevel(&Device->QueueLock);
+    }
 
     KeLowerIrql(OldIrql);
 }

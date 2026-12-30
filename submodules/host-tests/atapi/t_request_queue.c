@@ -927,6 +927,56 @@ static VOID TestFreeze(VOID)
     Idle();
 }
 
+/* As many commands start again as the device takes, not one after the other */
+static VOID TestThawStartsAll(VOID)
+{
+    PTEST_IO A, B, C, D;
+
+    Start(3);
+    AtaReqFreezeQueue(&Devices[0], QUEUE_FLAG_FROZEN_PNP);
+    A = SendFlags(0, 'a', REQUEST_FLAG_NCQ);
+    B = SendFlags(0, 'b', REQUEST_FLAG_NCQ);
+    C = SendFlags(0, 'c', REQUEST_FLAG_NCQ);
+    D = SendFlags(0, 'd', REQUEST_FLAG_NCQ);
+    EXPECT("");
+    AtaReqThawQueue(&Devices[0], QUEUE_FLAG_FROZEN_PNP);
+    EXPECT("start(a0) start(b1) start(c2)");
+    Good(A);
+    EXPECT("free(a) start(d0) done(a)");
+    Good(B); Good(C); Good(D);
+    Log[0] = 0;
+    Idle();
+
+    /* A request that ends at once does not hold up the ones behind it */
+    AtaReqFreezeQueue(&Devices[0], QUEUE_FLAG_FROZEN_PNP);
+    A = NewIo('a', SRB_FUNCTION_FLUSH);
+    Submit(0, A);
+    B = SendFlags(0, 'b', REQUEST_FLAG_NCQ);
+    C = SendFlags(0, 'c', REQUEST_FLAG_NCQ);
+    AtaReqThawQueue(&Devices[0], QUEUE_FLAG_FROZEN_PNP);
+    RunDpcs();
+    HOST_CHECK_MSG(A->Done == 1 && strstr(Log, "start(b") && strstr(Log, "start(c"), "%s", Log);
+    Good(B); Good(C);
+    Log[0] = 0;
+    Idle();
+
+    /* A reason that is left keeps all of them waiting, and a command that needs the port for itself is not passed */
+    AtaReqFreezeQueue(&Devices[0], QUEUE_FLAG_FROZEN_PNP | QUEUE_FLAG_FROZEN_POWER);
+    A = SendFlags(0, 'a', REQUEST_FLAG_NCQ);
+    B = SendFlags(0, 'b', 0);
+    C = SendFlags(0, 'c', REQUEST_FLAG_NCQ);
+    AtaReqThawQueue(&Devices[0], QUEUE_FLAG_FROZEN_PNP);
+    EXPECT("");
+    AtaReqThawQueue(&Devices[0], QUEUE_FLAG_FROZEN_POWER);
+    HOST_CHECK_MSG(strstr(Log, "start(a") && !strstr(Log, "start(b") && !strstr(Log, "start(c"), "%s", Log);
+    Good(A);
+    HOST_CHECK_MSG(strstr(Log, "start(b") && !strstr(Log, "start(c"), "%s", Log);
+    Good(B);
+    HOST_CHECK_MSG(strstr(Log, "start(c") != NULL, "%s", Log);
+    Good(C);
+    Idle();
+}
+
 static VOID TestErrorFreezes(VOID)
 {
     PTEST_IO A, B;
@@ -979,7 +1029,7 @@ static VOID TestPortStopped(VOID)
     RunDpcs();
     EXPECT("start(b0) free(b) free(a)");
     AtaReqThawQueue(&Devices[0], QUEUE_FLAG_FROZEN_PORT_BUSY);
-    EXPECT("start(b1)");
+    EXPECT("start(b1) start(a0)");
     Good(B);
     Good(A);
     HOST_CHECK(A->Done == 1 && B->Done == 1);
@@ -1744,6 +1794,7 @@ int main(void)
     RUN_CASE(TestCommandNeverRan);
     RUN_CASE(TestDataBeforeResult);
     RUN_CASE(TestFreeze);
+    RUN_CASE(TestThawStartsAll);
     RUN_CASE(TestErrorFreezes);
     RUN_CASE(TestPortStopped);
     RUN_CASE(TestPortIdle);
