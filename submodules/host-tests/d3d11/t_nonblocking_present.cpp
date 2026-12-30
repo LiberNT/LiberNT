@@ -33,8 +33,8 @@ static LPVOID StartedContext;
 static jmp_buf ThreadExit;
 static UINT Creates, FailingCreate;
 static bool Adding, NoScanout;
-static EVENT *GivenBack[2];
-static UINT GivenBackCount, Waits;
+static EVENT *GivenBack[4];
+static UINT GivenBackCount, Waits, FailingRotate;
 
 #define CHECK(Condition) \
     do { ++Checks; if (!(Condition)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #Condition); ++Failures; } } while (0)
@@ -162,7 +162,7 @@ DWORD WINAPI WaitForMultipleObjects(DWORD Count, const HANDLE *Handles, BOOL All
 {
     if (Handles[0] != &Stop)
     {
-        CHECK(!All && Timeout == INFINITE);
+        CHECK(!All && Timeout == 5000);
         if (Waits == GivenBackCount)
         {
             ++Blocked;
@@ -251,7 +251,7 @@ RuntimeRotate(HANDLE Runtime, const HANDLE *Resources, UINT Count)
 }
 
 static HRESULT WINAPI RuntimeSetEvent(HANDLE Runtime, HANDLE Event) { return SetEvent(Event) ? S_OK : E_FAIL; }
-static HRESULT APIENTRY DriverRotate(DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *) { return S_OK; }
+static HRESULT APIENTRY DriverRotate(DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES *) { return FailingRotate && !--FailingRotate ? DXGI_ERROR_DRIVER_INTERNAL_ERROR : S_OK; }
 static VOID APIENTRY DriverFlush(D3D10DDI_HDEVICE) { }
 static SIZE_T APIENTRY DriverResourceSize(D3D10DDI_HDEVICE, const D3D11DDIARG_CREATERESOURCE *) { return 1; }
 static VOID APIENTRY DriverDestroy(D3D10DDI_HDEVICE, D3D10DDI_HRESOURCE) { }
@@ -353,7 +353,7 @@ static void
 TestPresent(UINT Count, UINT Spare, UINT Busy, bool OnScreen, UINT Interval, UINT Flags)
 {
     UINT Usable = Interval ? NEXT : Count + Spare, Next = 0;
-    bool Refused;
+    bool Refused, Waited;
 
     Start(Count, Spare);
     for (UINT Share = NEXT; Share <= Buffers; Share++)
@@ -363,10 +363,11 @@ TestPresent(UINT Count, UINT Spare, UINT Busy, bool OnScreen, UINT Interval, UIN
         if (!IsBusy(Share))
             Next = Share;
     Refused = (Flags & DXGI_PRESENT_DO_NOT_WAIT) && !Next;
+    Waited = !Next && !Refused && !Interval && Buffers > 2;
 
     HRESULT Result = Chain->Present1(Interval, Flags, NULL);
     CHECK_CASE(Result == (Refused ? DXGI_ERROR_WAS_STILL_DRAWING : S_OK));
-    CHECK_CASE(!Blocked);
+    CHECK_CASE(Blocked == Waited);
     if (Result != S_OK)
     {
         CHECK_CASE(!Presents && !Chain->queued_publishes && !Chain->present_count && !Released);
@@ -379,10 +380,10 @@ TestPresent(UINT Count, UINT Spare, UINT Busy, bool OnScreen, UINT Interval, UIN
     CHECK_CASE(Chain->queued_publishes == 1 && native_publish_queue.head);
     CHECK_CASE(native_publish_queue.head && native_publish_queue.head->exchange.GlobalShare == SHOWN);
     CHECK_CASE(IsBusy(SHOWN));
-    /* Without a free buffer the program gets the next one, and its first use of it waits */
+    /* Without a free buffer, also after the time limit, the program gets the next one, and its first use of it waits */
     CHECK_CASE(BackBuffer() == (Next ? Next : NEXT));
     CHECK_CASE(!Chain->buffers[0]->pending_release == !!Next);
-    CHECK_CASE(!Blocked);
+    CHECK_CASE(Blocked == Waited);
 }
 
 /* The display holds an old frame while two more are presented; they reach it in order and the program never waits */
@@ -422,46 +423,19 @@ TestTwoFrames(void)
     CHECK(!Done[NEXT].Set && !Blocked);
 }
 
-/* The display shows one buffer and is given another, and a complete frame waits behind them. The new frame
- * takes its place only once the GPU has finished it, which is after Present: the program goes on with that buffer. */
-static void
-TestReplacedFrame(void)
-{
-    Start(3, 1);
-    Done[2].Set = Done[3].Set = Release[4].Set = FALSE;
-    Chain->newest_waiting = true;
-    Chain->newest.release = &Release[4];
-    CHECK(Chain->Present1(0, 0, NULL) == S_OK);
-    CHECK(!Blocked && !Waits);
-    CHECK(Chain->buffers[0]->pending_release != NULL);
-    CHECK(native_publish_queue.head != NULL);
-    if (!native_publish_queue.head)
-        return;
-    static_cast<EVENT *>(native_publish_queue.head->completion)->Set = TRUE;
-    Chain->CompletePublish(native_publish_queue.head);
-    CHECK(Release[4].Set);
-    NativeWaitPendingRelease(Chain->buffers[0]);
-    CHECK(!Blocked && !Waits);
-    CHECK(BackBuffer() == 4);
-    CHECK(!Chain->buffers[0]->pending_release && !Chain->buffers[0]->pending_scanout && !Device->pending_releases);
-    CHECK(IsBusy(SHOWN) && !Done[2].Set && !Done[3].Set);
-}
-
-/* The program draws while every buffer is busy: the first one that DWM and the display have both given back is used */
+/* Present returns with the first buffer that DWM and the display have both given back */
 static void
 TestFirstFree(UINT Share, bool OnScreen)
 {
     Start(3, 1);
     for (UINT Busy = NEXT; Busy <= Buffers; Busy++)
         Release[Busy].Set = Done[Busy].Set = FALSE;
-    CHECK(Chain->Present1(0, 0, NULL) == S_OK);
-    CHECK(!Blocked && !Waits);
     if (OnScreen)
         GivenBack[GivenBackCount++] = &Release[Share];
     else
         Release[Share].Set = TRUE;
     GivenBack[GivenBackCount++] = &Done[Share];
-    NativeWaitPendingRelease(Chain->buffers[0]);
+    CHECK(Chain->Present1(0, 0, NULL) == S_OK);
     CHECK(!Blocked && Waits == GivenBackCount);
     CHECK(BackBuffer() == Share);
     CHECK(!Chain->buffers[0]->pending_release && !Chain->buffers[0]->pending_scanout && !Device->pending_releases);
@@ -469,29 +443,66 @@ TestFirstFree(UINT Share, bool OnScreen)
         CHECK(IsBusy(Busy) == (Busy != Share));
 }
 
-/* With VSync the frames are shown in order, and a buffer the chain has dropped can only come back by itself */
+enum { DRAW, DRAW_THEN_COPY, TOUCH_NOTHING };
+
+/* A draw, a dispatch or a command list writes the back buffer without a call that the chain sees. What it
+ * wrote is what the next Present shows, also when another buffer comes back in the meantime. */
 static void
-TestOwnBuffer(bool Dropped)
+TestDrawnBuffer(UINT First, UINT Second, UINT Use, bool InTime)
+{
+    UINT Drawn;
+
+    Start(3, 1);
+    for (UINT Busy = NEXT; Busy <= Buffers; Busy++)
+        Done[Busy].Set = FALSE;
+    if (InTime)
+        GivenBack[GivenBackCount++] = &Done[First];
+    CHECK(Chain->Present1(0, 0, NULL) == S_OK);
+    Drawn = BackBuffer();
+    if (InTime)
+        CHECK(!IsBusy(Drawn));
+    Done[Second].Set = TRUE;
+    if (!InTime)
+        Done[Drawn].Set = TRUE;
+    if (Use == DRAW_THEN_COPY)
+    {
+        NativeWaitPendingRelease(Chain->buffers[0]);
+        CHECK(BackBuffer() == Drawn);
+    }
+    CHECK(Chain->Present1(0, 0, NULL) == S_OK);
+    CHECK(Presents == 2 && native_publish_queue.tail);
+    CHECK(native_publish_queue.tail && native_publish_queue.tail->exchange.GlobalShare == Drawn);
+    CHECK(BackBuffer() != Drawn);
+}
+
+/* With VSync the frames are shown in order, and the program waits for the next buffer when it uses it */
+static void
+TestOwnBuffer(void)
 {
     NativeTexture2D *Buffer;
 
     Start(3, 1);
     Release[NEXT].Set = Done[NEXT].Set = FALSE;
-    if (Dropped)
-        for (UINT Busy = NEXT; Busy <= Buffers; Busy++)
-            Release[Busy].Set = FALSE;
-    CHECK(Chain->Present1(Dropped ? 0 : 1, 0, NULL) == S_OK);
+    CHECK(Chain->Present1(1, 0, NULL) == S_OK);
     Buffer = Chain->buffers[0];
     CHECK(Buffer->pending_release == &Release[NEXT] && Buffer->pending_scanout == &Done[NEXT]);
-    if (Dropped)
-        Buffer->chain = NULL;
-    Release[3].Set = TRUE;
     Release[NEXT].Set = Done[NEXT].Set = TRUE;
     NativeWaitPendingRelease(Buffer);
     CHECK(!Blocked && !Waits);
     CHECK(BackBuffer() == NEXT);
     CHECK(!Buffer->pending_release && !Buffer->pending_scanout && !Device->pending_releases);
-    Buffer->chain = Chain;
+}
+
+/* A buffer that can't be taken is an error of the driver, not a reason to wait for another one */
+static void
+TestRefusedSwap(void)
+{
+    Start(3, 1);
+    Done[NEXT].Set = FALSE;
+    FailingRotate = 2;
+    CHECK(Chain->Present1(0, 0, NULL) == DXGI_ERROR_DRIVER_INTERNAL_ERROR);
+    CHECK(!Blocked && !Waits && !FailingRotate);
+    CHECK(Device->removed.Reason() == DXGI_ERROR_DRIVER_INTERNAL_ERROR);
 }
 
 /* A thread that ends needs the loader lock, which the program can hold while it gives the chain back */
@@ -566,18 +577,25 @@ main(void)
                 for (UINT Case = 0; Case < 8; Case++)
                     TestPresent(Count, Spare, Busy, Case & 1, Case >> 1 & 1, Case & 4 ? DXGI_PRESENT_DO_NOT_WAIT : 0);
     TestTwoFrames();
-    TestReplacedFrame();
     for (UINT Share = NEXT; Share <= 4; Share++)
         for (UINT Case = 0; Case < 2; Case++)
             TestFirstFree(Share, Case);
-    TestOwnBuffer(false);
-    TestOwnBuffer(true);
+    for (UINT First = NEXT; First <= 4; First++)
+        for (UINT Second = NEXT; Second <= 4; Second++)
+            for (UINT Use = DRAW; Use <= TOUCH_NOTHING; Use++)
+                if (First != Second)
+                {
+                    TestDrawnBuffer(First, Second, Use, true);
+                    TestDrawnBuffer(First, Second, Use, false);
+                }
+    TestOwnBuffer();
     TestLastRelease(false);
     TestLastRelease(true);
     for (UINT Count = 2; Count <= 4; Count++)
         for (UINT Failing = 0; Failing <= Count + 1; Failing++)
             for (UINT Case = 0; Case < 2; Case++)
                 TestSpareMissing(Count, Failing, Case);
+    TestRefusedSwap();
 
     printf("%d checks, %d failures\n", Checks, Failures);
     return Failures != 0;
