@@ -17,9 +17,11 @@
 #define MIRROR_CLUSTER 60
 #define DATA_CLUSTER   70
 #define INDEX_CLUSTER  80
-#define RECORDS        10
+#define RECORDS        11
 #define FILE_RECORD    6
 #define EXTRA_RECORD   7
+#define UPCASE_RECORD  10
+#define UPCASE_SIZE    (0x10000 * sizeof(WCHAR))
 #define INDEX_SIZE     4096
 #define FIRST_ATTR     0x48
 #define END_OF_VOLUME  0x7FFFFF
@@ -272,11 +274,13 @@ static void SetBlock(ULONG Index, const UCHAR* Entries, ULONG Length)
 static void Begin(ULONG Sector, ULONG ClusterSize, ULONG RecordBytes, ULONG StrideBytes)
 {
     UCHAR Entries[256];
-    ULONG Length, i;
+    RUN UpCaseRuns[2];
+    ULONG Length, i, UpCaseCluster;
 
     Cluster = ClusterSize;
     RecordSize = RecordBytes;
     Stride = StrideBytes;
+    UpCaseCluster = (IMAGE_SIZE - UPCASE_SIZE) / Cluster;
     memset(Image, 0, sizeof(Image));
     memcpy(Image + 3, "NTFS    ", 8);
     Put(Image + 0x0B, Sector, 2);
@@ -289,6 +293,21 @@ static void Begin(ULONG Sector, ULONG ClusterSize, ULONG RecordBytes, ULONG Stri
 
     for (i = 0; i < RECORDS; i++)
         StartRecord(i, 0);
+    for (i = 0; i < 0x10000; i++)
+    {
+        ULONG Upper = i;
+
+        if (i >= 'a' && i <= 'z')
+            Upper = i - ('a' - 'A');
+        else if (i == 0x00E9)
+            Upper = 0x00C9;
+        Put(Image + IMAGE_SIZE - UPCASE_SIZE + i * 2, Upper, 2);
+    }
+    UpCaseRuns[0].Count = UPCASE_SIZE / Cluster;
+    UpCaseRuns[0].Lcn = (LONG)UpCaseCluster;
+    UpCaseRuns[1].Count = 0;
+    UpCaseRuns[1].Lcn = 0;
+    AddMapped(UPCASE_RECORD, TYPE_DATA, "", 0, UpCaseRuns, UPCASE_SIZE, UPCASE_SIZE, 0);
     Length = AddEntry(Entries, "x", FILE_RECORD, -1);
     Length += AddEntry(Entries + Length, NULL, 0, -1);
     SetRoot(Entries, Length);
@@ -468,7 +487,10 @@ static void UnicodePath(void)
     Simple();
     StartRecord(8, 0);
     AddResident(8, TYPE_DATA, "", "unicode", 7);
+    StartRecord(9, 0);
+    AddResident(9, TYPE_DATA, "", "second", 6);
     Length = AddWideEntry(Entries, L"Caf\u00E9", 8, -1);
+    Length += AddWideEntry(Entries + Length, L"Caf\u00D4", 9, -1);
     Length += AddWideEntry(Entries + Length, NULL, 0, -1);
     SetRoot(Entries, Length);
     Seal();
@@ -476,6 +498,11 @@ static void UnicodePath(void)
     Data = LoadWide(L"\\caf\u00E9", &Size);
     CHECK(Data && Size == 7 && memcmp(Data, "unicode", 7) == 0,
           "a UTF-16 NTFS path with a non-ASCII name was not read");
+    if (Data)
+        FwFreePages(Data, Size);
+    Data = LoadWide(L"\\Caf\u00D4", &Size);
+    CHECK(Data && Size == 6 && memcmp(Data, "second", 6) == 0,
+          "an exact later filename was missed after a Unicode collation key");
     if (Data)
         FwFreePages(Data, Size);
     FsReadFile(&Reset, L"", &Size);
@@ -533,7 +560,7 @@ static void SplitStream(ULONG SecondVcn, unsigned Base, unsigned ListedSequence)
 static void Splits(void)
 {
     UCHAR Wanted[4 * 512], List[64];
-    RUN First[] = {{12, MFT_CLUSTER}, {0, 0}}, Second[] = {{8, DATA_CLUSTER}, {0, 0}};
+    RUN First[] = {{12, MFT_CLUSTER}, {0, 0}}, Second[] = {{10, DATA_CLUSTER}, {0, 0}};
     ULONG Length;
 
     SplitStream(2, FILE_RECORD, EXTRA_RECORD + 1);
