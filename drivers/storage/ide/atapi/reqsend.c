@@ -32,6 +32,7 @@ AtaReqIssue(
 {
     PATAPORT_IO_CONTEXT Device = (PATAPORT_IO_CONTEXT)Request->Device;
     PATAPORT_PORT_DATA PortData = Device->PortData;
+    BOOLEAN IsInternal = (Request->Flags & REQUEST_FLAG_INTERNAL) != 0;
     BOOLEAN Accepted;
     KIRQL OldIrql;
 
@@ -41,7 +42,12 @@ AtaReqIssue(
 
     OldIrql = KeAcquireInterruptSpinLock(PortData->InterruptObject);
 
-    Accepted = (PortData->InterruptFlags & PORT_INT_FLAG_IS_IO_ACTIVE) || (Request->Flags & REQUEST_FLAG_INTERNAL);
+    /* A channel that waits for its reset would never answer the command of the port thread */
+    if (IsInternal)
+        Accepted = !(PortData->Worker.EventsPending & ACTION_PORT_RESET);
+    else
+        Accepted = (PortData->InterruptFlags & PORT_INT_FLAG_IS_IO_ACTIVE) != 0;
+
     if (Accepted)
     {
         ASSERT(!(PortData->ActiveSlotsBitmap & (1UL << Request->Slot)));
@@ -50,7 +56,7 @@ AtaReqIssue(
         if (!PortData->StartIo(PortData->ChannelContext, Request))
             PortData->TimerCount[Request->Slot] = Request->TimeOut;
     }
-    else
+    else if (!IsInternal)
     {
         _InterlockedOr(&Device->QueueFlags, QUEUE_FLAG_FROZEN_PORT_BUSY);
     }
@@ -58,7 +64,7 @@ AtaReqIssue(
     KeReleaseInterruptSpinLock(PortData->InterruptObject, OldIrql);
 
     if (!Accepted)
-        AtaReqReturnToQueue(Request, SRB_STATUS_BUSY);
+        AtaReqReturnToQueue(Request, IsInternal ? SRB_STATUS_BUS_RESET : SRB_STATUS_BUSY);
 }
 
 static

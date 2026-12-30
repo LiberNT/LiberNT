@@ -7,6 +7,9 @@
 
 #pragma once
 
+/* ATAPORT_PORT_DATA.QueueFlags: the port thread owns the slots, no request gets one */
+#define PORT_QUEUE_FLAG_STOPPED                   0x00000004
+
 /* devqueue.c */
 
 _Requires_lock_held_(Device->QueueLock)
@@ -55,6 +58,14 @@ _Requires_lock_held_(Device->QueueLock)
 PATA_DEVICE_REQUEST
 AtaPortTakeBack(
     _In_ PATAPORT_IO_CONTEXT Device);
+
+VOID
+AtaPortStopQueue(
+    _In_ PATAPORT_PORT_DATA PortData);
+
+VOID
+AtaPortCheckIdle(
+    _In_ PATAPORT_PORT_DATA PortData);
 
 /* reqsend.c */
 

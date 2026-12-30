@@ -21,7 +21,7 @@ AtaPortClaimSlot(
     ULONG Slot, Candidates;
     LONG QueueDepth;
 
-    if (PortData->QueueFlags & PORT_QUEUE_FLAG_EXCLUSIVE_MODE)
+    if (PortData->QueueFlags & (PORT_QUEUE_FLAG_EXCLUSIVE_MODE | PORT_QUEUE_FLAG_STOPPED))
         return FALSE;
 
     if ((Request->Flags & REQUEST_EXCLUSIVE_ACCESS_FLAGS) && PortData->AllocatedSlots != 0)
@@ -78,7 +78,7 @@ AtaPortClaimForWaiting(
     PATA_DEVICE_REQUEST Request;
     PATAPORT_IO_CONTEXT Device;
 
-    if (IsListEmpty(&PortData->PortQueueList))
+    if (IsListEmpty(&PortData->PortQueueList) || (PortData->QueueFlags & PORT_QUEUE_FLAG_STOPPED))
         return NULL;
 
     Request = CONTAINING_RECORD(RemoveHeadList(&PortData->PortQueueList), ATA_DEVICE_REQUEST, PortEntry);
@@ -121,6 +121,36 @@ AtaPortGetSlot(
     return HasSlot;
 }
 
+/* A port is idle when every slot is free or holds a command that was paused */
+_Requires_lock_held_(PortData->QueueLock)
+static
+BOOLEAN
+AtaPortIsIdle(
+    _In_ PATAPORT_PORT_DATA PortData)
+{
+    BOOLEAN Idle;
+    KIRQL OldIrql;
+
+    OldIrql = KeAcquireInterruptSpinLock(PortData->InterruptObject);
+    Idle = AtaPortQueueEmpty(PortData);
+    KeReleaseInterruptSpinLock(PortData->InterruptObject, OldIrql);
+
+    return Idle;
+}
+
+_Requires_lock_held_(PortData->QueueLock)
+static
+VOID
+AtaPortReportIdle(
+    _In_ PATAPORT_PORT_DATA PortData)
+{
+    if (!(PortData->QueueFlags & PORT_QUEUE_FLAG_SIGNAL_STOP) || !AtaPortIsIdle(PortData))
+        return;
+
+    PortData->QueueFlags &= ~PORT_QUEUE_FLAG_SIGNAL_STOP;
+    KeSetEvent(&PortData->QueueStoppedEvent, IO_NO_INCREMENT, FALSE);
+}
+
 PATA_DEVICE_REQUEST
 AtaPortReleaseSlot(
     _In_ PATA_DEVICE_REQUEST Request)
@@ -148,12 +178,7 @@ AtaPortReleaseSlot(
     PortData->AllocateSlot(PortData->ChannelContext, Request, FALSE);
 
     Waiting = AtaPortClaimForWaiting(PortData);
-
-    if ((PortData->QueueFlags & PORT_QUEUE_FLAG_SIGNAL_STOP) && AtaPortQueueEmpty(PortData))
-    {
-        PortData->QueueFlags &= ~PORT_QUEUE_FLAG_SIGNAL_STOP;
-        KeSetEvent(&PortData->QueueStoppedEvent, IO_NO_INCREMENT, FALSE);
-    }
+    AtaPortReportIdle(PortData);
 
     KeReleaseSpinLockFromDpcLevel(&PortData->QueueLock);
 
@@ -208,6 +233,40 @@ AtaPortTakeBack(
     KeReleaseSpinLockFromDpcLevel(&PortData->QueueLock);
 
     return Found;
+}
+
+/* For commands that were paused: they keep their slots, so none of them reports an idle port */
+VOID
+AtaPortCheckIdle(
+    _In_ PATAPORT_PORT_DATA PortData)
+{
+    KeAcquireSpinLockAtDpcLevel(&PortData->QueueLock);
+    AtaPortReportIdle(PortData);
+    KeReleaseSpinLockFromDpcLevel(&PortData->QueueLock);
+}
+
+/* Waits for the commands under way and takes the slots over, until AtaPortResumeIo gives them back */
+VOID
+AtaPortStopQueue(
+    _In_ PATAPORT_PORT_DATA PortData)
+{
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&PortData->QueueLock, &OldIrql);
+
+    while (!AtaPortIsIdle(PortData))
+    {
+        KeClearEvent(&PortData->QueueStoppedEvent);
+        PortData->QueueFlags |= PORT_QUEUE_FLAG_SIGNAL_STOP;
+
+        KeReleaseSpinLock(&PortData->QueueLock, OldIrql);
+        KeWaitForSingleObject(&PortData->QueueStoppedEvent, Executive, KernelMode, FALSE, NULL);
+        KeAcquireSpinLock(&PortData->QueueLock, &OldIrql);
+    }
+
+    PortData->QueueFlags |= PORT_QUEUE_FLAG_STOPPED;
+
+    KeReleaseSpinLock(&PortData->QueueLock, OldIrql);
 }
 
 VOID
