@@ -36,6 +36,9 @@ WINE_DEFAULT_DEBUG_CHANNEL(wbemprox);
 struct enum_class_object
 {
     IEnumWbemClassObject IEnumWbemClassObject_iface;
+#ifdef __LIBERNT__
+    WMI_SECURITY security;
+#endif
     LONG refs;
     struct query *query;
     UINT index;
@@ -85,8 +88,12 @@ static HRESULT WINAPI enum_class_object_QueryInterface(
     }
     else if ( IsEqualGUID( riid, &IID_IClientSecurity ) )
     {
+#ifdef __LIBERNT__
+        *ppvObject = &ec->security.IClientSecurity_iface;
+#else
         *ppvObject = &client_security;
         return S_OK;
+#endif
     }
     else
     {
@@ -215,6 +222,9 @@ HRESULT EnumWbemClassObject_create( struct query *query, LPVOID *ppObj )
     if (!(ec = malloc( sizeof(*ec) ))) return E_OUTOFMEMORY;
 
     ec->IEnumWbemClassObject_iface.lpVtbl = &enum_class_object_vtbl;
+#ifdef __LIBERNT__
+    WmiSecurityInitialize( &ec->security, (IUnknown *)&ec->IEnumWbemClassObject_iface );
+#endif
     ec->refs  = 1;
     ec->query = addref_query( query );
     ec->index = 0;
