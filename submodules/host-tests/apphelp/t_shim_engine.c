@@ -7,7 +7,9 @@
 
 #include "dll/appcompat/apphelp/shimeng.c"
 #include <pseh/pseh2.h>
+#include <signal.h>
 #include <sys/mman.h>
+#include <unistd.h>
 #include "hostcheck.h"
 
 #define PAGE 4096
@@ -32,7 +34,7 @@ typedef struct _TEST_IMAGE
     {
         WORD Hint;
         CHAR Name[16];
-    } Function;
+    } Function, SecondFunction;
 } TEST_IMAGE, *PTEST_IMAGE;
 
 enum { APP, NTDLL, KERNEL32, TARGET, OTHER, INCLUDED, SYSTEM_DLL, SHIM_DLL, LATE, MODULES };
@@ -47,7 +49,7 @@ static const PCWSTR ModulePaths[MODULES] =
     SYSTEM L"included.dll", SYSTEM L"system.dll", L"C:\\Windows\\AppPatch\\AcTest.dll", L"C:\\app\\latest.dll"
 };
 
-static NODE Nodes[40];
+static NODE Nodes[56];
 static TAGID NodeCount;
 static TAGID ShimNode;
 static TAGID FlagNode;
@@ -68,6 +70,7 @@ static LONG Notifications;
 static LONG LoaderConnections;
 static BOOL ShimDllMissing;
 static CHAR CommandLines[2][16];
+static ULONG Setups[2];
 static PVOID CallerModule;
 
 static VOID Original(VOID) { }
@@ -223,7 +226,10 @@ static PHOOKAPIEX WINAPI TestGetHookAPIs(LPCSTR CommandLine, LPCWSTR ShimName, P
 {
     ULONG Shim = ShimName[0] == L'S';
 
+    ++Setups[Shim];
     StringCbCopyA(CommandLines[Shim], sizeof(CommandLines[Shim]), CommandLine);
+    if (!Hooks[Shim][0].LibraryName)
+        return NULL;
     *Count = _countof(Hooks[Shim]);
     return (PHOOKAPIEX)Hooks[Shim];
 }
@@ -241,7 +247,7 @@ NTSTATUS NTAPI LdrGetProcedureAddress(PVOID Base, PANSI_STRING Name, ULONG Ordin
         *Address = Base == &Images[TARGET] ? (PVOID)Original : NULL;
     else if (Base == &Images[SHIM_DLL])
         *Address = !strcmp(Name->Buffer, "GetHookAPIs") ? (PVOID)TestGetHookAPIs : (PVOID)TestNotifyShims;
-    else if (Base == &Images[TARGET] && !strcmp(Name->Buffer, "Hooked"))
+    else if (Base == &Images[TARGET] && (!strcmp(Name->Buffer, "Hooked") || !strcmp(Name->Buffer, "Else")))
         *Address = (PVOID)Original;
     else if (Base == &Images[KERNEL32] && !strcmp(Name->Buffer, "GetProcAddress"))
         *Address = (PVOID)KernelGetProcAddress;
@@ -273,8 +279,12 @@ void WINAPI SdbReleaseDatabase(HSDB hsdb)
 BOOL WINAPI SdbUnpackAppCompatData(HSDB hsdb, LPCWSTR pszImageName, PVOID pData, PSDBQUERYRESULT pQueryResult)
 {
     for (TAGID i = 1; i <= NodeCount; ++i)
+    {
         if (Nodes[i].Tag == TAG_EXE)
             pQueryResult->atrExes[pQueryResult->dwExeCount++] = i;
+        if (Nodes[i].Tag == TAG_LAYER)
+            pQueryResult->atrLayers[pQueryResult->dwLayerCount++] = i;
+    }
     return TRUE;
 }
 
@@ -333,6 +343,15 @@ static VOID AddShimRef(TAGID Parent, PCWSTR Name, PCWSTR CommandLine)
     Add(Entry, TAG_SHIM_TAGID, NULL, ShimNode);
     if (CommandLine)
         Add(Entry, TAG_COMMAND_LINE, CommandLine, 0);
+}
+
+static TAGID AddLayer(PCWSTR Name, PCWSTR ShimName, PCWSTR CommandLine)
+{
+    TAGID Layer = Add(0, TAG_LAYER, NULL, 0);
+
+    Add(Layer, TAG_NAME, Name, 0);
+    AddShimRef(Layer, ShimName, CommandLine);
+    return Layer;
 }
 
 static VOID BuildDatabase(VOID)
@@ -408,6 +427,7 @@ static VOID Start(VOID)
     Hooks[1][0] = (HOOKAPI){ "target.dll", "Hooked", (PVOID)Second };
     Hooks[1][1] = (HOOKAPI){ "kernel32.dll", "Sleep", (PVOID)KernelSecond };
     RtlZeroMemory(CommandLines, sizeof(CommandLines));
+    RtlZeroMemory(Setups, sizeof(Setups));
 
     BuildDatabase();
     DatabasesOpen = 0;
@@ -416,6 +436,8 @@ static VOID Start(VOID)
     ShimDllMissing = FALSE;
     CallerModule = &Images[APP];
 }
+
+static VOID OnAlarm(int Signal) { HostSehRaise(STATUS_TIMEOUT, NULL); }
 
 static BOOL Install(LONG Failure)
 {
@@ -427,10 +449,13 @@ static BOOL Install(LONG Failure)
     AllocationsUntilFailure = Failure;
     _SEH2_TRY
     {
+        alarm(5);
         SE_InstallBeforeInit(&Path, NULL);
+        alarm(0);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
+        alarm(0);
         Fault = TRUE;
     }
     _SEH2_END;
@@ -605,6 +630,122 @@ static VOID TestInstallWithoutMemory(VOID)
     HOST_CHECK_MSG(Failure > 10, "%d allocations", Failure - 1);
 }
 
+static VOID TestSameShim(VOID)
+{
+    Start();
+    AddLayer(L"Layer", L"firstshim", NULL);
+    AddLayer(L"Layer2", L"SecondShim", NULL);
+    HOST_CHECK_MSG(Install(0), "a shim named twice: no end or a memory fault");
+    HOST_CHECK(IsHooked());
+    HOST_CHECK_MSG(Setups[0] == 1 && Setups[1] == 1, "set up %u and %u times", Setups[0], Setups[1]);
+    HOST_CHECK_MSG(!strcmp(CommandLines[0], "argument"), "command line '%s'", CommandLines[0]);
+    HOST_CHECK(LoadLate() && Import(LATE) == (PVOID)First);
+
+    Start();
+    RtlZeroMemory(Hooks[1], sizeof(Hooks[1]));
+    AddLayer(L"Layer", L"SecondShim", NULL);
+    HOST_CHECK(Install(0));
+    HOST_CHECK(IsHookedBy(0, (PVOID)First, (PVOID)KernelFirst));
+    HOST_CHECK_MSG(Setups[1] == 1, "a shim without hooks: set up %u times", Setups[1]);
+
+    Start();
+    RtlZeroMemory(Hooks, sizeof(Hooks));
+    HOST_CHECK(Install(0));
+    HOST_CHECK(IsUntouched() && !g_IntHookEx[0].OriginalFunction);
+}
+
+static BOOL Request(const SDBQUERYRESULT *Query, LONG Failure)
+{
+    volatile BOOL Shimmed = FALSE;
+
+    AllocationFailed = FALSE;
+    AllocationsUntilFailure = Failure;
+    _SEH2_TRY
+    {
+        alarm(5);
+        Shimmed = SE_DynamicShim(ModulePaths[APP], (HSDB)Nodes, (PVOID)Query, NULL, NULL);
+        alarm(0);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        alarm(0);
+        Shimmed = -1;
+    }
+    _SEH2_END;
+    AllocationsUntilFailure = 0;
+    return Shimmed;
+}
+
+static VOID TestSecondRequest(VOID)
+{
+    SDBQUERYRESULT Queries[2] = { { { 0 } } };
+    LONG Failure;
+
+    for (ULONG Before = 0; Before < 2; ++Before)
+    {
+        Start();
+        Queries[0].atrLayers[0] = AddLayer(L"One", L"FirstShim", L"argument");
+        Queries[1].atrLayers[0] = AddLayer(L"Two", L"SecondShim", NULL);
+        Queries[0].dwLayerCount = Queries[1].dwLayerCount = 1;
+        for (TAGID n = 1; n <= NodeCount; ++n)
+            if (Nodes[n].Tag == TAG_EXE)
+                Nodes[n].Tag = TAG_NULL;
+        if (Before)
+        {
+            Nodes[Queries[1].atrLayers[0]].Tag = TAG_NULL;
+            HOST_CHECK(Install(0));
+            mprotect(DatabaseText, PAGE, PROT_READ | PROT_WRITE);
+        }
+        else
+        {
+            HOST_CHECK(Request(&Queries[0], 0) == TRUE);
+            HOST_CHECK_MSG(Notifications == 1, "first request: %d notifications", Notifications);
+        }
+        HOST_CHECK(IsHookedBy(0, (PVOID)First, (PVOID)KernelFirst));
+        HOST_CHECK(Import(OTHER) == (PVOID)Original && Import(SYSTEM_DLL) == (PVOID)Original);
+
+        Notifications = 0;
+        HOST_CHECK(Request(&Queries[1], 0) == TRUE);
+        HOST_CHECK_MSG(IsHooked(), "second request, engine %u: shim missing", Before);
+        HOST_CHECK_MSG(Notifications == 1, "second request: %d notifications", Notifications);
+        HOST_CHECK(Import(OTHER) == (PVOID)Original && Import(SYSTEM_DLL) == (PVOID)Original);
+        HOST_CHECK(Request(&Queries[0], 0) == TRUE && Request(&Queries[1], 0) == TRUE);
+        HOST_CHECK_MSG(IsHooked() && Setups[0] == 1 && Setups[1] == 1, "repeated requests: set up %u and %u times", Setups[0], Setups[1]);
+        HOST_CHECK(LoadLate() && Import(LATE) == (PVOID)First);
+    }
+
+    Start();
+    Hooks[1][0].FunctionName = "Else";
+    Images[APP].Names[1].u1.AddressOfData = FIELD_OFFSET(TEST_IMAGE, SecondFunction);
+    Images[APP].Addresses[1].u1.Function = (ULONG_PTR)Original;
+    strcpy(Images[APP].SecondFunction.Name, "Else");
+    Queries[0].atrLayers[0] = AddLayer(L"One", L"FirstShim", NULL);
+    Queries[1].atrLayers[0] = AddLayer(L"Two", L"SecondShim", NULL);
+    HOST_CHECK(Request(&Queries[0], 0) == TRUE);
+    HOST_CHECK(Import(APP) == (PVOID)First && Images[APP].Addresses[1].u1.Function == (ULONG_PTR)Original);
+    HOST_CHECK(Request(&Queries[1], 0) == TRUE);
+    HOST_CHECK_MSG(Import(APP) == (PVOID)First && Images[APP].Addresses[1].u1.Function == (ULONG_PTR)Second,
+                   "second request: another function is not hooked");
+
+    for (Failure = 1; ; ++Failure)
+    {
+        BOOL Shimmed;
+
+        Start();
+        Queries[0].atrLayers[0] = AddLayer(L"One", L"FirstShim", NULL);
+        Queries[1].atrLayers[0] = AddLayer(L"Two", L"SecondShim", NULL);
+        HOST_CHECK(Request(&Queries[0], 0) == TRUE);
+        Shimmed = Request(&Queries[1], Failure);
+        if (!AllocationFailed)
+            break;
+        HOST_CHECK_MSG(Shimmed == TRUE, "second request, allocation %d: result %d", Failure, Shimmed);
+        HOST_CHECK_MSG(IsHooked() || IsHookedBy(0, (PVOID)First, (PVOID)KernelFirst),
+                       "second request, allocation %d: shim installed in part", Failure);
+        HOST_CHECK_MSG(Request(&Queries[1], 0) == TRUE && IsHooked(), "second request, allocation %d: second try", Failure);
+    }
+    HOST_CHECK_MSG(Failure > 2, "%d allocations", Failure - 1);
+}
+
 static VOID TestDynamic(VOID)
 {
     SDBQUERYRESULT Result = { { 0 } };
@@ -617,7 +758,7 @@ static VOID TestDynamic(VOID)
     HOST_CHECK(LoaderConnections == 1);
     HOST_CHECK(EntriesRestored());
     HOST_CHECK(SE_DynamicShim(ModulePaths[APP], (HSDB)Nodes, &Result, NULL, NULL));
-    HOST_CHECK(LoaderConnections == 1);
+    HOST_CHECK(IsHooked());
 
     for (Failure = 1; ; ++Failure)
     {
@@ -655,18 +796,23 @@ static VOID TestDynamic(VOID)
 
 int main(void)
 {
+    struct sigaction Alarm = { .sa_handler = OnAlarm, .sa_flags = SA_NODEFER };
+
     Teb.NtTib.Self = &Teb.NtTib;
     Teb.ProcessEnvironmentBlock = &Peb;
     HostUseProcessorBlock(&Teb);
     wcscpy((PWSTR)SharedUserData->NtSystemRoot, L"C:\\Windows");
     DatabaseText = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     g_ShimEngDebugLevel = 0;
+    sigaction(SIGALRM, &Alarm, NULL);
 
     TestInstall();
     TestMissingShimDll();
     TestImportTables();
     TestInstallWithoutMemory();
     TestDynamic();
+    TestSameShim();
+    TestSecondRequest();
     TestReload();
     return HOST_CHECK_DONE();
 }

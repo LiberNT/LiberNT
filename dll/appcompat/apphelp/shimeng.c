@@ -425,9 +425,10 @@ static VOID SeiLinkHook(_Inout_ PHOOKMODULEINFO Hooked, _In_ PHOOKAPIEX Hook)
 
         if (SeiIsSameFunction(Hook->FunctionName, Last->FunctionName))
         {
-            while (Last->ApiLink)
+            while (Last != Hook && Last->ApiLink)
                 Last = Last->ApiLink;
-            Last->ApiLink = Hook;
+            if (Last != Hook)
+                Last->ApiLink = Hook;
             return;
         }
     }
@@ -788,8 +789,14 @@ static VOID SeiHookLoadedModules(VOID)
     PLIST_ENTRY ListHead = &NtCurrentPeb()->Ldr->InLoadOrderModuleList;
     PLIST_ENTRY Entry;
 
+    /* TODO: hold the loader lock when the process runs already */
     for (Entry = ListHead->Flink; Entry != ListHead; Entry = Entry->Flink)
-        SeiHookImports(CONTAINING_RECORD(Entry, LDR_DATA_TABLE_ENTRY, InLoadOrderLinks));
+    {
+        PLDR_DATA_TABLE_ENTRY LdrEntry = CONTAINING_RECORD(Entry, LDR_DATA_TABLE_ENTRY, InLoadOrderLinks);
+
+        LdrEntry->Flags &= ~LDRP_COMPAT_DATABASE_PROCESSED;
+        SeiHookImports(LdrEntry);
+    }
 }
 
 static BOOL SeiCreateSystemPath(_Out_ PUNICODE_STRING Path, _In_ PCWSTR Name)
@@ -989,6 +996,18 @@ static PSHIMINFO SeiCreateShim(_In_ PSHIMMODULE Module, _In_ PCWSTR Name, _In_ P
     return Shim;
 }
 
+static BOOL SeiIsShimEnabled(_In_ PSHIMMODULE Module, _In_ PCWSTR Name)
+{
+    DWORD Index;
+
+    for (Index = 0; Index < Module->EnabledShims.Size__; ++Index)
+    {
+        if (!_wcsicmp((*(PSHIMINFO *)SeiArrayAt(&Module->EnabledShims, Index))->ShimName, Name))
+            return TRUE;
+    }
+    return FALSE;
+}
+
 static BOOL SeiEnableShim(_In_ PSHIMMODULE Module,
                           _In_ PCWSTR Name,
                           _In_ PCSTR CommandLine,
@@ -1004,10 +1023,9 @@ static BOOL SeiEnableShim(_In_ PSHIMMODULE Module,
 
     Shim->pHookApi = Module->pGetHookAPIs(CommandLine, Name, &Shim->dwHookCount);
     SHIMENG_INFO("GetHookAPIs returns %u hooks for SHIM \"%S\"\n", Shim->dwHookCount, Name);
-    if (Shim->pHookApi && Shim->dwHookCount)
-        *(PSHIMINFO *)SeiArrayAppend(&Module->EnabledShims) = Shim;
-    else
-        SeiFreeShim(Shim);
+    if (!Shim->pHookApi)
+        Shim->dwHookCount = 0;
+    *(PSHIMINFO *)SeiArrayAppend(&Module->EnabledShims) = Shim;
     return TRUE;
 }
 
@@ -1032,6 +1050,13 @@ static BOOL SeiLoadShim(_In_ PDB Database, _In_ TAGID Reference)
     Module = SeiLoadShimModule(DllName);
     if (!Module)
         return FALSE;
+
+    /* TODO: a shim that takes more than one command line gets the one of the further reference too */
+    if (SeiIsShimEnabled(Module, Name))
+    {
+        SHIMENG_INFO("SHIM \"%S!%S\" is in use already\n", DllName, Name);
+        return TRUE;
+    }
 
     SHIMENG_INFO("Using SHIM \"%S!%S\"\n", DllName, Name);
     if (!CommandLine || !*CommandLine)
@@ -1068,23 +1093,23 @@ static VOID SeiLoadShims(_In_ HSDB Databases, _In_reads_(Count) const TAGREF *En
 
 static BOOL SeiHasHooks(VOID)
 {
-    DWORD Index;
+    DWORD ModuleIndex, ShimIndex;
 
-    for (Index = 0; Index < g_pShimInfo.Size__; ++Index)
+    for (ModuleIndex = 0; ModuleIndex < g_pShimInfo.Size__; ++ModuleIndex)
     {
-        if (SeiGetShimModule(Index)->EnabledShims.Size__)
-            return TRUE;
+        PSHIMMODULE Module = SeiGetShimModule(ModuleIndex);
+
+        for (ShimIndex = 0; ShimIndex < Module->EnabledShims.Size__; ++ShimIndex)
+        {
+            if ((*(PSHIMINFO *)SeiArrayAt(&Module->EnabledShims, ShimIndex))->dwHookCount)
+                return TRUE;
+        }
     }
     return FALSE;
 }
 
-static BOOL SeiInit(_In_ LPCWSTR ProcessImage,
-                    _In_ HSDB Databases,
-                    _In_ const SDBQUERYRESULT *Query,
-                    _In_ BOOLEAN ProcessInit)
+static BOOL SeiCreateEngine(VOID)
 {
-    ASSERT(!g_bShimEngInitialized);
-
     if (!SeiInitPaths())
     {
         SHIMENG_FAIL("Failed to create the engine\n");
@@ -1095,6 +1120,18 @@ static BOOL SeiInit(_In_ LPCWSTR ProcessImage,
     SeiArrayInit(&g_pHookArray, sizeof(HOOKMODULEINFO));
     SeiArrayInit(&g_InExclude, sizeof(INEXCLUDE));
     SeiArrayInit(&g_SuppressedEntries, sizeof(PLDR_DATA_TABLE_ENTRY));
+    return TRUE;
+}
+
+static BOOL SeiInit(_In_ LPCWSTR ProcessImage,
+                    _In_ HSDB Databases,
+                    _In_ const SDBQUERYRESULT *Query,
+                    _In_ BOOLEAN ProcessInit)
+{
+    BOOL Create = !g_bShimEngInitialized;
+
+    if (Create && !SeiCreateEngine())
+        return FALSE;
 
     if (ProcessInit)
         SeiSuppressLoadedModules();
@@ -1104,7 +1141,8 @@ static BOOL SeiInit(_In_ LPCWSTR ProcessImage,
     SeiApplyQuery(Databases, Query);
     SeiDbgPrint(SEI_MSG, NULL, "ShimInfo(Complete)\n");
 
-    SeiReadGlobalInExclude(Databases);
+    if (Create)
+        SeiReadGlobalInExclude(Databases);
     SeiLoadShims(Databases, Query->atrExes, Query->dwExeCount);
     SeiLoadShims(Databases, Query->atrLayers, Query->dwLayerCount);
 
@@ -1210,11 +1248,9 @@ BOOL WINAPI SE_IsShimDll(PVOID BaseAddress)
 
 BOOL WINAPI SE_DynamicShim(LPCWSTR ProcessImage, HSDB hsdb, PVOID pQueryResult, LPCSTR Module, LPDWORD lpdwDynamicToken)
 {
-    /* FIXME: a process that has the engine does not get the shims of a further request */
-    if (g_bShimEngInitialized)
-    {
-        SHIMENG_MSG("ShimEng already initialized!\n");
-        return TRUE;
-    }
-    return SeiInit(ProcessImage, hsdb, pQueryResult, FALSE) && LdrInitShimEngineDynamic(g_hInstance);
+    /* TODO: an engine lock, and the module that the request is for */
+    if (!SeiInit(ProcessImage, hsdb, pQueryResult, FALSE) || !LdrInitShimEngineDynamic(g_hInstance))
+        return FALSE;
+    SeiNotifyShims(SHIM_NOTIFY_ATTACH, (PVOID)(ULONG_PTR)TRUE);
+    return TRUE;
 }
