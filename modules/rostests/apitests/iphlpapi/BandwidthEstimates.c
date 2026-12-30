@@ -60,6 +60,8 @@ START_TEST(BandwidthEstimates)
 
     Error = GetBestInterface(0x0100007f, &Index);
     ok(Error == NO_ERROR, "no loopback interface: %lu\n", Error);
+    if (Error != NO_ERROR)
+        return;
     Error = pEstimates(Index, AF_UNSPEC, &Estimates);
     ok(Error == ERROR_INVALID_PARAMETER, "got %lu\n", Error);
     Error = pEstimates(Index, 5, &Estimates);
