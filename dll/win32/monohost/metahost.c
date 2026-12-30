@@ -2239,13 +2239,19 @@ HRESULT get_runtime_info(LPCWSTR exefile, LPCWSTR version, LPCWSTR config_file,
     IStream *config_stream, DWORD startup_flags, DWORD runtimeinfo_flags,
     BOOL legacy, ICLRRuntimeInfo **result)
 {
+#ifndef __LIBERNT__
     static const WCHAR dotconfig[] = {'.','c','o','n','f','i','g',0};
+#endif
     static const DWORD supported_startup_flags = 0;
     static const DWORD supported_runtime_flags = RUNTIME_INFO_UPGRADE_VERSION;
     int i;
     WCHAR local_version[MAX_PATH];
     ULONG local_version_size = MAX_PATH;
+#ifdef __LIBERNT__
+    WCHAR local_config_file[CONFIG_PATH_SIZE];
+#else
     WCHAR local_config_file[MAX_PATH];
+#endif
     HRESULT hr;
     parsed_config_file parsed_config;
 
@@ -2258,6 +2264,10 @@ HRESULT get_runtime_info(LPCWSTR exefile, LPCWSTR version, LPCWSTR config_file,
     if (exefile && !exefile[0])
         exefile = NULL;
 
+#ifdef __LIBERNT__
+    if (exefile && !config_file && !config_stream && get_config_path(exefile, local_config_file))
+        config_file = local_config_file;
+#else
     if (exefile && !config_file && !config_stream)
     {
         lstrcpyW(local_config_file, exefile);
@@ -2265,6 +2275,7 @@ HRESULT get_runtime_info(LPCWSTR exefile, LPCWSTR version, LPCWSTR config_file,
 
         config_file = local_config_file;
     }
+#endif
 
     if (config_file || config_stream)
     {

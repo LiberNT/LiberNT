@@ -5,14 +5,9 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <hostcheck.h>
+#include <setjmp.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
-#include <unistd.h>
-
-/* The C library of the target has it, the host's has not */
-wchar_t *wcstok_s(wchar_t *Text, const wchar_t *Separators, wchar_t **Rest);
 
 static int FailedAllocation, Allocations;
 
@@ -21,6 +16,7 @@ static void *TestMalloc(size_t Size) { return ++Allocations == FailedAllocation 
 #define malloc TestMalloc
 #include "dll/win32/monohost/corruntimehost.c"
 #undef malloc
+#include "monohostenv.h"
 
 #define CLASS_KEY  ((HKEY)(ULONG_PTR)0x40)
 #define CONTEXT    ((HANDLE)(ULONG_PTR)0x44)
@@ -30,24 +26,25 @@ static void *TestMalloc(size_t Size) { return ++Allocations == FailedAllocation 
 #define MARSHAL    ((MonoClass *)(ULONG_PTR)0x5C)
 #define CREATED    ((MonoObject *)(ULONG_PTR)0x60)
 #define BOXED      ((MonoObject *)(ULONG_PTR)0x64)
+#define APPDOMAIN  ((MonoClass *)(ULONG_PTR)0x68)
+#define UNKNOWN_OF ((MonoMethod *)(ULONG_PTR)0x6C)
+#define MANAGER_OF ((MonoMethod *)(ULONG_PTR)0x70)
+#define CONFIG_OF  ((MonoMethod *)(ULONG_PTR)0x74)
 #define FOLDER     L"C:\\Program\\"
 
 static const WCHAR *Class, *CodeBase, *Assembly, *Global, *Identity, *Program;
 static LONG OpenStatus;
 static DWORD LastError;
 static BOOL QueryFails;
-static int Keys, Contexts, Infos, Objects, Locks, Attached;
+static BOOL Native;
+static HRESULT ParseResult;
+static int Keys, Contexts, Infos, Objects, Locks, Attached, Texts, FailedText, Configured, Replaced, ExitCode;
+static char Config[600], DomainConfig[600];
+static WCHAR Parsed[600];
+static jmp_buf Exit;
 static char Space[400], Name[400];
 static WCHAR Opened[600];
 
-int ros_dbg_log(enum __wine_debug_class c, struct __wine_debug_channel *h, const char *f, const char *u, const int l,
-                const char *t, ...) { return 0; }
-const char *wine_dbgstr_wn(const WCHAR *s, int n) { return ""; }
-const char *wine_dbg_sprintf(const char *f, ...) { return ""; }
-
-INT WINAPI lstrlenW(LPCWSTR s) { INT n = 0; while (s[n]) n++; return n; }
-LPWSTR WINAPI lstrcpyW(LPWSTR d, LPCWSTR s) { memcpy(d, s, (lstrlenW(s) + 1) * sizeof(WCHAR)); return d; }
-LPWSTR WINAPI lstrcatW(LPWSTR d, LPCWSTR s) { lstrcpyW(d + lstrlenW(d), s); return d; }
 DWORD WINAPI GetLastError(void) { return LastError; }
 void WINAPI EnterCriticalSection(CRITICAL_SECTION *Lock) { Locks++; }
 void WINAPI LeaveCriticalSection(CRITICAL_SECTION *Lock) { Locks--; }
@@ -206,27 +203,77 @@ HRESULT get_runtime_info(LPCWSTR File, LPCWSTR Version, LPCWSTR Config, IStream 
 
 HRESULT ICLRRuntimeInfo_GetRuntimeHost(ICLRRuntimeInfo *This, RuntimeHost **Host) { return RuntimeHost_Construct(NULL, Host); }
 MonoDomain *get_root_domain(void) { return DOMAIN; }
-HRESULT parse_config_file(LPCWSTR File, parsed_config_file *Parsed) { return E_FAIL; }
-void free_parsed_config_file(parsed_config_file *Parsed) { }
+HRESULT parse_config_file(LPCWSTR File, parsed_config_file *Result)
+{
+    lstrcpyW(Parsed, File);
+    memset(Result, 0, sizeof(*Result));
+    return ParseResult;
+}
+void free_parsed_config_file(parsed_config_file *Result) { }
+void set_app_assembly_bindings(struct list *Bindings, const WCHAR *Folder, SIZE_T Size) { }
+void replace_app_assembly_bindings(struct list *Bindings) { Replaced++; }
+
+/* The start of a program */
+LPWSTR WINAPI GetCommandLineW(void) { return (LPWSTR)L"app"; }
+LPWSTR *WINAPI CommandLineToArgvW(LPCWSTR Line, int *Count)
+{
+    static LPWSTR Arguments[] = { (LPWSTR)L"app", NULL };
+
+    *Count = 1;
+    return Arguments;
+}
+HLOCAL WINAPI LocalFree(HLOCAL Memory) { return NULL; }
+HMODULE WINAPI GetModuleHandleW(LPCWSTR Module) { return NULL; }
+HRESULT assembly_from_hmodule(ASSEMBLY **Result, HMODULE Module) { return E_FAIL; }
+void WINAPI ExitProcess(UINT Code) { ExitCode = Code; longjmp(Exit, 1); }
+INT WINAPI WideCharToMultiByte(UINT Page, DWORD Flags, LPCWCH Wide, INT Length, LPSTR Narrow, INT Size, LPCCH Default, LPBOOL Lost)
+{
+    int i, Needed = lstrlenW(Wide) + 1;
+
+    for (i = 0; Size && i < Needed; i++)
+        Narrow[i] = (char)Wide[i];
+    return Needed;
+}
+INT WINAPI MultiByteToWideChar(UINT Page, DWORD Flags, LPCCH Narrow, INT Length, LPWSTR Wide, INT Size)
+{
+    int i, Needed = strlen(Narrow) + 1;
+
+    for (i = 0; Size && i < Needed; i++)
+        Wide[i] = (unsigned char)Narrow[i];
+    return Needed;
+}
 
 char *WtoA(const WCHAR *Wide)
 {
     int i, Length = lstrlenW(Wide) + 1;
-    char *Text = malloc(Length);
+    char *Text = ++Texts == FailedText ? NULL : malloc(Length);
 
+    if (Text == NULL)
+        return NULL;
     for (i = 0; i < Length; i++)
         Text[i] = (char)Wide[i];
     return Text;
 }
 
-static void SetConfig(MonoDomain *Domain, const char *Folder, const char *File) { HOST_CHECK(Domain == DOMAIN); }
-static MonoAssembly *OpenAssembly(const char *File, MonoImageOpenStatus *Status) { return (MonoAssembly *)1; }
+static void SetConfig(MonoDomain *Domain, const char *Folder, const char *File)
+{
+    HOST_CHECK(Domain == DOMAIN);
+    strcpy(Config, File);
+    Configured++;
+}
+static MonoAssembly *OpenAssembly(const char *File, MonoImageOpenStatus *Status)
+{
+    HOST_CHECK_MSG(File != NULL, "an assembly without a name is opened");
+    return (MonoAssembly *)1;
+}
 static MonoImage *GetImage(MonoAssembly *From) { return IMAGE; }
 static MonoImage *GetCorlib(void) { return CORLIB; }
 static MonoClass *FindClass(MonoImage *Image, const char *InSpace, const char *Called)
 {
     if (Image == CORLIB)
     {
+        if (!strcmp(InSpace, "System") && !strcmp(Called, "AppDomain"))
+            return APPDOMAIN;
         HOST_CHECK(!strcmp(InSpace, "System.Runtime.InteropServices") && !strcmp(Called, "Marshal"));
         return MARSHAL;
     }
@@ -237,16 +284,24 @@ static MonoClass *FindClass(MonoImage *Image, const char *InSpace, const char *C
 }
 static MonoMethod *FindMethod(MonoClass *Of, const char *Called, int Count)
 {
+    if (Of == APPDOMAIN && !strcmp(Called, "InitializeDomainManager") && Count == 2)
+        return MANAGER_OF;
+    if (Of == APPDOMAIN && !strcmp(Called, "GetConfigurationFileInternal") && Count == 0)
+        return CONFIG_OF;
     HOST_CHECK(Of == MARSHAL && !strcmp(Called, "GetIUnknownForObject") && Count == 1);
-    return (MonoMethod *)1;
+    return UNKNOWN_OF;
 }
 static MonoObject *NewObject(MonoDomain *Domain, MonoClass *Of) { return CREATED; }
 static void InitObject(MonoObject *Created) { HOST_CHECK(Created == CREATED); }
 static MonoObject *Invoke(MonoMethod *Method, void *This, void **Arguments, MonoObject **Thrown)
 {
-    HOST_CHECK(Arguments[0] == CREATED);
-    Objects++;
     *Thrown = NULL;
+    if (Method == MANAGER_OF)
+        return CREATED;
+    if (Method == CONFIG_OF)
+        return (MonoObject *)DomainConfig;
+    HOST_CHECK(Method == UNKNOWN_OF && Arguments[0] == CREATED);
+    Objects++;
     return BOXED;
 }
 static void *Unbox(MonoObject *Boxed)
@@ -256,6 +311,11 @@ static void *Unbox(MonoObject *Boxed)
     HOST_CHECK(Boxed == BOXED);
     return &Unknown;
 }
+static MonoString *NewString(MonoDomain *Domain, const char *From) { return (MonoString *)From; }
+static char *StringText(MonoString *From) { return strdup((const char *)From); }
+static void FreeText(void *From) { free(From); }
+static MonoImage *OpenProgram(HMODULE Module, char *File, UINT Entry, MonoImageOpenStatus *Status) { return NULL; }
+static void EndThreads(void) { }
 static MonoDomain *Attach(MonoDomain *Domain, void *Cookie) { Attached++; return NULL; }
 static void Detach(MonoDomain *Domain, void *Cookie) { Attached--; }
 
@@ -269,6 +329,12 @@ MonoObject *(CDECL *mono_object_new)(MonoDomain *, MonoClass *) = NewObject;
 void (CDECL *mono_runtime_object_init)(MonoObject *) = InitObject;
 MonoObject *(CDECL *mono_runtime_invoke)(MonoMethod *, void *, void **, MonoObject **) = Invoke;
 void *(CDECL *mono_object_unbox)(MonoObject *) = Unbox;
+MonoString *(CDECL *mono_string_new)(MonoDomain *, const char *) = NewString;
+char *(CDECL *mono_string_to_utf8)(MonoString *) = StringText;
+void (CDECL *mono_free)(void *) = FreeText;
+MonoImage *(CDECL *mono_image_open_from_module_handle)(HMODULE, char *, UINT, MonoImageOpenStatus *) = OpenProgram;
+void (CDECL *mono_thread_manage)(void) = EndThreads;
+void (CDECL *mono_runtime_quit)(void) = EndThreads;
 MonoDomain *(CDECL *mono_threads_attach_coop)(MonoDomain *, void *) = Attach;
 void (CDECL *mono_threads_detach_coop)(MonoDomain *, void *) = Detach;
 
@@ -282,28 +348,14 @@ FindActCtxSectionGuid(DWORD Flags, const GUID *Extension, ULONG Kind, const GUID
         LastError = ERROR_SXS_KEY_NOT_FOUND;
         return FALSE;
     }
-    Section.Redirect.clrdata_offset = FIELD_OFFSET(__typeof__(Section), Clr);
+    memset(&Section.Redirect.clsid, 0x7E, sizeof(Section.Redirect.clsid));
+    Section.Redirect.clrdata_offset = Native ? 0 : FIELD_OFFSET(__typeof__(Section), Clr);
     Section.Clr.name_offset = FIELD_OFFSET(__typeof__(Section), Class) - FIELD_OFFSET(__typeof__(Section), Clr);
     lstrcpyW(Section.Class, Class);
     Data->lpData = &Section;
     Data->hActCtx = CONTEXT;
     Contexts++;
     return TRUE;
-}
-
-/* One text of a given length, in one of a few buffers */
-static const WCHAR *
-Text(const WCHAR *Before, int Length, const WCHAR *After)
-{
-    static WCHAR Buffers[4][600];
-    static int Next;
-    WCHAR *Buffer = Buffers[Next++ % 4], *End;
-
-    lstrcpyW(Buffer, Before);
-    for (End = Buffer + lstrlenW(Buffer); End < Buffer + Length; End++)
-        *End = 'n';
-    lstrcpyW(End, After);
-    return Buffer;
 }
 
 static void
@@ -315,7 +367,12 @@ Reset(void)
     OpenStatus = ERROR_SUCCESS;
     LastError = 0;
     QueryFails = FALSE;
+    Native = FALSE;
+    ParseResult = E_FAIL;
     Keys = Contexts = Infos = Objects = Locks = Attached = FailedAllocation = Allocations = 0;
+    Texts = FailedText = Configured = Replaced = ExitCode = 0;
+    Config[0] = DomainConfig[0] = 0;
+    Parsed[0] = 0;
     Space[0] = Name[0] = 0;
     Opened[0] = 0;
 }
@@ -463,31 +520,101 @@ static void KeyChecked(int Which)
     HOST_CHECK(Keys == 0 && Contexts == 0);
 }
 
-static void
-Run(const char *What, void (*Case)(int), int First, int Last)
+/* A class that the manifest gives to another library than this one */
+static void NativeClass(int Which)
 {
-    int i, Status;
-    pid_t Child;
+    GUID Clsid = {0};
 
-    for (i = First; i <= Last; i++)
+    OpenStatus = ERROR_FILE_NOT_FOUND;
+    Identity = L"Widget,version=\"1.0.0.0\"";
+    Native = TRUE;
+    if (Which == 0)
+        Create(CLASS_E_CLASSNOTAVAILABLE, NULL);
+    else
+        HOST_CHECK(check_monodata_assembly(&Clsid) == S_OK);
+    HOST_CHECK(Contexts == 0);
+}
+
+/* The path of the configuration, of the program, of the assembly and the class name, in this order */
+static void NoMemoryForText(int Which)
+{
+    CodeBase = L"C:\\Lib\\Widget.dll";
+    FailedText = Which;
+    Create(Which <= 2 ? CLASS_E_CLASSNOTAVAILABLE : E_OUTOFMEMORY, CodeBase);
+    FailedText = 0;
+    Create(S_OK, CodeBase);
+    HOST_CHECK_MSG(Configured == 1, "the default domain is configured %d times", Configured);
+}
+
+static const WCHAR *ProgramOfLength(int Length)
+{
+    Program = Text(FOLDER, Length - 8, L"\\app.exe");
+    HOST_CHECK(lstrlenW(Program) == Length);
+    return Text(Program, Length, L".config");
+}
+
+static BOOL IsConfig(const WCHAR *Path)
+{
+    int i;
+
+    for (i = 0; Config[i] && Config[i] == (char)Path[i]; i++) ;
+    return !Config[i] && !Path[i];
+}
+
+/* The default domain takes the configuration beside the program */
+static void DomainProgram(int Length)
+{
+    const WCHAR *Path = ProgramOfLength(Length);
+
+    CodeBase = L"C:\\Lib\\Widget.dll";
+    Create(Length < MAX_PATH ? S_OK : CLASS_E_CLASSNOTAVAILABLE, CodeBase);
+    if (Length < MAX_PATH)
+        HOST_CHECK(Configured == 1 && IsConfig(Path) && !wcscmp(Parsed, Path));
+    else
     {
-        fflush(NULL);
-        Child = fork();
-        if (Child == 0)
-        {
-            HostCheckFailures = 0;
-            Reset();
-            Case(i);
-            _exit(HostCheckFailures != 0);
-        }
-        HOST_CHECK(Child > 0 && waitpid(Child, &Status, 0) == Child);
-        HOST_CHECK_MSG(WIFEXITED(Status) && WEXITSTATUS(Status) == 0, "%s, %d", What, i);
+        Create(CLASS_E_CLASSNOTAVAILABLE, CodeBase);
+        HOST_CHECK_MSG(Configured == 0, "a cut path is used");
     }
+}
+
+/* The configuration a domain manager chose replaces that of the program, and only if it is another one */
+static void ManagerProgram(int Length)
+{
+    static const WCHAR Given[] = L"C:\\Given.config", Other[] = L"C:\\Other\\manager.config";
+    const WCHAR *Path = ProgramOfLength(Length % 1000), *Chosen = Length < 1000 ? Other : Path;
+    MonoDomain *Domain;
+    RuntimeHost *Host;
+
+    WideCharToMultiByte(CP_UTF8, 0, Chosen, -1, DomainConfig, sizeof(DomainConfig), NULL, NULL);
+    ParseResult = S_OK;
+    HOST_CHECK(RuntimeHost_Construct(NULL, &Host) == S_OK);
+    Host->domain_manager_assembly = (WCHAR *)L"Manager";
+    Host->domain_manager_type = (WCHAR *)L"Company.Manager";
+    HOST_CHECK(RuntimeHost_GetDefaultDomain(Host, Given, &Domain) == S_OK && Domain == DOMAIN);
+    HOST_CHECK(Configured == 1 && IsConfig(Given));
+    HOST_CHECK(Replaced == (Chosen == Other) && !wcscmp(Parsed, Chosen == Other ? Other : Given));
+    HOST_CHECK(Locks == 0 && Attached == 0);
+}
+
+/* The start of a .NET program, up to the point where Mono opens it */
+static void StartProgram(int Length)
+{
+    const WCHAR *Path = ProgramOfLength(Length);
+    int Returned = 0;
+
+    if (setjmp(Exit) == 0)
+        Returned = _CorExeMain();
+    if (Length < MAX_PATH)
+        HOST_CHECK(ExitCode == -1 && !wcscmp(Opened, Program) && Configured == 1 && IsConfig(Path) && !wcscmp(Parsed, Path));
+    else
+        HOST_CHECK(Returned == -1 && ExitCode == 0 && !Opened[0] && !Parsed[0] && Configured == 0);
+    HOST_CHECK(Locks == 0 && Attached == 0 && Infos == 0);
 }
 
 int
 main(void)
 {
+    Reset();
     Run("class names", ClassNames, 0, 5);
     Run("assembly names", AssemblyNames, 0, 3);
     Run("code base of this length", CodeBases, 258, 269);
@@ -501,5 +628,11 @@ main(void)
     Run("long program folder", LongProgram, 0, 1);
     Run("key refused", KeyRefused, 0, 1);
     Run("key checked", KeyChecked, 0, 1);
+    Run("native class of the manifest", NativeClass, 0, 1);
+    Run("no memory for text", NoMemoryForText, 1, 4);
+    Run("default domain, program path of this length", DomainProgram, 248, 264);
+    Run("domain manager, program path of this length", ManagerProgram, 248, 264);
+    Run("domain manager with the same configuration, 1000 + length", ManagerProgram, 1248, 1259);
+    Run("program start, path of this length", StartProgram, 248, 264);
     return HOST_CHECK_DONE();
 }

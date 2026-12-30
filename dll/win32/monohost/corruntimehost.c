@@ -150,6 +150,20 @@ struct clrclass_data
 static HRESULT RuntimeHost_GetIUnknownForObject(RuntimeHost *This, MonoObject *obj, IUnknown **ppUnk);
 
 #ifdef __LIBERNT__
+/* TODO: Support paths of MAX_PATH characters and more */
+BOOL get_config_path(const WCHAR *exefile, WCHAR *config_path)
+{
+    SIZE_T len = exefile ? wcslen(exefile) : GetModuleFileNameW(NULL, config_path, MAX_PATH);
+
+    if (!len || len >= MAX_PATH)
+        return FALSE;
+
+    if (exefile)
+        memcpy(config_path, exefile, len * sizeof(WCHAR));
+    lstrcpyW(config_path + len, L".config");
+    return TRUE;
+}
+
 static void RuntimeHost_InitializeDomainManager(RuntimeHost *This, MonoDomain *domain);
 
 static void RuntimeHost_SetAssemblyProbing(const WCHAR *config_path, const WCHAR *base_dir, SIZE_T base_dir_size)
@@ -198,7 +212,11 @@ static void RuntimeHost_SetAssemblyProbing(const WCHAR *config_path, const WCHAR
 
 static HRESULT RuntimeHost_GetDefaultDomain(RuntimeHost *This, const WCHAR *config_path, MonoDomain **result)
 {
+#ifdef __LIBERNT__
+    WCHAR exe_config[CONFIG_PATH_SIZE];
+#else
     WCHAR exe_config[MAX_PATH];
+#endif
     WCHAR base_dir[MAX_PATH];
     char *base_dirA, *config_pathA, *slash;
     HRESULT res=S_OK;
@@ -215,8 +233,16 @@ static HRESULT RuntimeHost_GetDefaultDomain(RuntimeHost *This, const WCHAR *conf
 
     if (!config_path)
     {
+#ifdef __LIBERNT__
+        if (!get_config_path(NULL, exe_config))
+        {
+            res = COR_E_PATHTOOLONG;
+            goto end;
+        }
+#else
         GetModuleFileNameW(NULL, exe_config, MAX_PATH);
         lstrcatW(exe_config, L".config");
+#endif
 
         config_path = exe_config;
     }
@@ -256,9 +282,11 @@ static HRESULT RuntimeHost_GetDefaultDomain(RuntimeHost *This, const WCHAR *conf
 
 end:
 
-    configured_domain = TRUE;
 #ifdef __LIBERNT__
-    This->default_domain_started = TRUE;
+    if (SUCCEEDED(res))
+        configured_domain = This->default_domain_started = TRUE;
+#else
+    configured_domain = TRUE;
 #endif
 
     LeaveCriticalSection(&This->lock);
@@ -1430,7 +1458,7 @@ static const struct ICLRControlVtbl CLRControlVtbl =
 
 static void RuntimeHost_ApplyDomainConfiguration(RuntimeHost *This)
 {
-    WCHAR exe_config[MAX_PATH], *config;
+    WCHAR exe_config[CONFIG_PATH_SIZE], *config;
     parsed_config_file parsed_config;
     MonoObject *result = NULL;
     char *configA;
@@ -1450,9 +1478,8 @@ static void RuntimeHost_ApplyDomainConfiguration(RuntimeHost *This)
     if (!config)
         return;
 
-    GetModuleFileNameW(NULL, exe_config, MAX_PATH);
-    lstrcatW(exe_config, L".config");
-    if (config[0] && _wcsicmp(config, exe_config) && SUCCEEDED(parse_config_file(config, &parsed_config)))
+    if (config[0] && (!get_config_path(NULL, exe_config) || _wcsicmp(config, exe_config)) &&
+        SUCCEEDED(parse_config_file(config, &parsed_config)))
     {
         TRACE("domain manager configuration %s\n", debugstr_w(config));
         replace_app_assembly_bindings(&parsed_config.assembly_bindings);
@@ -2060,7 +2087,9 @@ static void FixupVTable(HMODULE hmodule)
 
 __int32 WINAPI _CorExeMain(void)
 {
+#ifndef __LIBERNT__
     static const WCHAR dotconfig[] = {'.','c','o','n','f','i','g',0};
+#endif
     static const WCHAR scW[] = {';',0};
     int exit_code;
     int argc;
@@ -2070,7 +2099,11 @@ __int32 WINAPI _CorExeMain(void)
     MonoImageOpenStatus status;
     MonoAssembly *assembly=NULL;
     void *attach_cookie;
+#ifdef __LIBERNT__
+    WCHAR filename[MAX_PATH], config_file[CONFIG_PATH_SIZE], *temp, **priv_path;
+#else
     WCHAR filename[MAX_PATH], config_file[MAX_PATH], *temp, **priv_path;
+#endif
     SIZE_T config_file_dir_size;
     char *filenameA;
     ICLRRuntimeInfo *info;
@@ -2098,8 +2131,17 @@ __int32 WINAPI _CorExeMain(void)
 
     FixupVTable(GetModuleHandleW(NULL));
 
+#ifdef __LIBERNT__
+    if (!get_config_path(NULL, config_file))
+    {
+        free(filenameA);
+        free(argv);
+        return -1;
+    }
+#else
     wcscpy(config_file, filename);
     wcscat(config_file, dotconfig);
+#endif
 
     hr = parse_config_file(config_file, &parsed_config);
     if (SUCCEEDED(hr) && parsed_config.private_path && parsed_config.private_path[0])
@@ -2372,6 +2414,10 @@ static BOOL try_create_registration_free_com(REFIID clsid, WCHAR *classname, UIN
     }
 
     redirect_data = guid_info.lpData;
+#ifdef __LIBERNT__
+    if (!redirect_data->clrdata_offset)
+        goto end;
+#endif
     class_data = (void *)((char *)redirect_data + redirect_data->clrdata_offset);
 
     ptr_name = (char *)class_data + class_data->name_offset;
@@ -2671,6 +2717,14 @@ HRESULT create_monodata(REFCLSID clsid, LPVOID *ppObj)
             prev_domain = mono_threads_attach_coop(domain, &attach_cookie);
 
             filenameA = WtoA(filename);
+#ifdef __LIBERNT__
+            if (!filenameA)
+            {
+                hr = E_OUTOFMEMORY;
+                mono_threads_detach_coop(prev_domain, &attach_cookie);
+                goto cleanup;
+            }
+#endif
             assembly = mono_assembly_open(filenameA, &status);
             free(filenameA);
             if (!assembly)
@@ -2689,6 +2743,14 @@ HRESULT create_monodata(REFCLSID clsid, LPVOID *ppObj)
             }
 
             classA = WtoA(classname);
+#ifdef __LIBERNT__
+            if (!classA)
+            {
+                hr = E_OUTOFMEMORY;
+                mono_threads_detach_coop(prev_domain, &attach_cookie);
+                goto cleanup;
+            }
+#endif
             ns = strrchr(classA, '.');
 #ifdef __LIBERNT__
             if (ns)
