@@ -111,6 +111,18 @@ if(TARGET wineheaders)
     add_dependencies(host_tests_build wineheaders)
 endif()
 
+if(TARGET advapi32_rpc_headers)
+    add_dependencies(host_tests_build advapi32_rpc_headers)
+endif()
+
+if(TARGET reactos_idls)
+    add_dependencies(host_tests_build reactos_idls)
+endif()
+
+if(TARGET msi_idlheader)
+    add_dependencies(host_tests_build msi_idlheader msi_winemsi_s_header)
+endif()
+
 add_custom_target(host_tests
     COMMAND ${CMAKE_CTEST_COMMAND} --test-dir ${HOST_TEST_BUILD_DIR}
             --output-on-failure --parallel ${HOST_TEST_JOBS}

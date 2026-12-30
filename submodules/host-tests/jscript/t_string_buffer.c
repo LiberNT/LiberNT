@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wctype.h>
 
 static size_t Allocated;
 static char *const Base = (char *)(uintptr_t)0x100000;

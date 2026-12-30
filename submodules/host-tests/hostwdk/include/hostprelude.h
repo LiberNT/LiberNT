@@ -16,7 +16,8 @@
 /* These headers forbid the wide string functions when wchar_t has 16 bits; hostrt.c has them with that type */
 #pragma push_macro("__WCHAR_MAX__")
 #undef __WCHAR_MAX__
-/* They also bring names of the Windows headers with them */
+#endif
+/* The headers of the host C library bring names of the Windows headers with them */
 #define timeval host_timeval
 #define uuid_t host_uuid_t
 #define fd_set host_fd_set
@@ -26,12 +27,14 @@
 #include <sys/types.h>
 #include <sys/select.h>
 #include <sys/time.h>
+#ifdef __APPLE__
 #include <sys/_types/_uuid_t.h>
 #include <sys/_endian.h>
 #include <unistd.h>
-#include <stdlib.h>
 #include <inttypes.h>
 #include <wchar.h>
+#endif
+#include <stdlib.h>
 #undef timeval
 #undef uuid_t
 #undef fd_set
@@ -43,6 +46,7 @@
 #undef FD_SET
 #undef FD_SETSIZE
 #undef FD_ZERO
+#ifdef __APPLE__
 #undef htonl
 #undef htons
 #undef ntohl
@@ -98,11 +102,14 @@
 #define _WIN64 1
 #define WIN32 1
 #define _MSC_EXTENSIONS 0
+#define _CRT_STRINGIZE_(_Value) #_Value
+#define _CRT_STRINGIZE(_Value) _CRT_STRINGIZE_(_Value)
 #define __unaligned
 #if defined(__cplusplus) && !defined(__clang__)
 #define __is_literal __is_literal_type
 #endif
 #include <wchar.h>
+#include <wctype.h>
 #ifdef __cplusplus
 #include <string.h>
 #include <new>

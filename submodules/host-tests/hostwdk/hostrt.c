@@ -14,6 +14,7 @@
 #include <pseh/pseh2.h>
 #include <wchar.h>
 #include <strings.h>
+#include <errno.h>
 
 #ifndef MAXSIZE_T
 #define MAXSIZE_T ((SIZE_T)~((SIZE_T)0))
@@ -1717,6 +1718,79 @@ int _vsnwprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, va_list Argume
 }
 int _snwprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, ...) { va_list ap; int n; va_start(ap, Format); n = _vsnwprintf(Buffer, Count, Format, ap); va_end(ap); return n; }
 int _swprintf(WCHAR *Buffer, const WCHAR *Format, ...) { va_list ap; int n; va_start(ap, Format); n = _vsnwprintf(Buffer, 0x10000, Format, ap); va_end(ap); return n; }
+/* The other wide functions of the C library: the host's own link, but read 32-bit characters.
+   Hidden, because the macOS loader prefers the C library to a weak definition it can see */
+#define HOST_WIDE __attribute__((weak, visibility("hidden")))
+static size_t HostSpan(const WCHAR *Text, const WCHAR *Set, BOOLEAN Member)
+{
+    size_t Length;
+    for (Length = 0; Text[Length] && (wcschr(Set, Text[Length]) != NULL) == Member; Length++)
+        ;
+    return Length;
+}
+HOST_WIDE size_t wcsspn(const WCHAR *Text, const WCHAR *Set) { return HostSpan(Text, Set, TRUE); }
+HOST_WIDE size_t wcscspn(const WCHAR *Text, const WCHAR *Set) { return HostSpan(Text, Set, FALSE); }
+HOST_WIDE WCHAR *wcspbrk(const WCHAR *Text, const WCHAR *Set) { Text += HostSpan(Text, Set, FALSE); return *Text ? (WCHAR *)Text : NULL; }
+HOST_WIDE WCHAR *
+wcstok(WCHAR *Text, const WCHAR *Set, WCHAR **Next)
+{
+    WCHAR *Token = Text ? Text : *Next;
+
+    if (!Token)
+        return NULL;
+    Token += HostSpan(Token, Set, TRUE);
+    *Next = Token + HostSpan(Token, Set, FALSE);
+    if (**Next)
+        *(*Next)++ = UNICODE_NULL;
+    return *Token ? Token : NULL;
+}
+HOST_WIDE size_t wcsnlen(const WCHAR *Text, size_t Count) { size_t n = 0; while (n < Count && Text[n]) n++; return n; }
+HOST_WIDE WCHAR *wcsncat(WCHAR *d, const WCHAR *s, size_t n) { WCHAR *e = d + wcslen(d); while (n-- && *s) *e++ = *s++; *e = 0; return d; }
+HOST_WIDE WCHAR *wcsdup(const WCHAR *Text) { size_t Size = (wcslen(Text) + 1) * sizeof(WCHAR); WCHAR *Copy = malloc(Size); return Copy ? memcpy(Copy, Text, Size) : NULL; }
+HOST_WIDE int wcscoll(const WCHAR *a, const WCHAR *b) { return wcscmp(a, b); }
+HOST_WIDE WCHAR *wmemcpy(WCHAR *d, const WCHAR *s, size_t n) { return memcpy(d, s, n * sizeof(WCHAR)); }
+HOST_WIDE WCHAR *wmemmove(WCHAR *d, const WCHAR *s, size_t n) { return memmove(d, s, n * sizeof(WCHAR)); }
+HOST_WIDE WCHAR *wmemset(WCHAR *d, WCHAR c, size_t n) { size_t i; for (i = 0; i < n; i++) d[i] = c; return d; }
+HOST_WIDE WCHAR *wmemchr(const WCHAR *s, WCHAR c, size_t n) { for (; n; n--, s++) { if (*s == c) return (WCHAR *)s; } return NULL; }
+HOST_WIDE int wmemcmp(const WCHAR *a, const WCHAR *b, size_t n) { for (; n; n--, a++, b++) { if (*a != *b) return *a < *b ? -1 : 1; } return 0; }
+/* long has 32 bits in the sources */
+static long long HostWideNumber(const WCHAR *Text, WCHAR **End, int Base, long long Low, long long High)
+{
+    char Narrow[128], *Stop;
+    size_t Length;
+    long long Value;
+    for (Length = 0; Length < sizeof(Narrow) - 1 && Text[Length] && Text[Length] < 0x80; Length++)
+        Narrow[Length] = (char)Text[Length];
+    Narrow[Length] = 0;
+    Value = strtoll(Narrow, &Stop, Base);
+    if (End)
+        *End = (WCHAR *)Text + (Stop - Narrow);
+    if (Value >= Low && Value <= High)
+        return Value;
+    errno = ERANGE;
+    return Value < Low ? Low : High;
+}
+HOST_WIDE long wcstol(const WCHAR *Text, WCHAR **End, int Base) { return (long)HostWideNumber(Text, End, Base, -0x80000000LL, 0x7FFFFFFFLL); }
+HOST_WIDE unsigned long wcstoul(const WCHAR *Text, WCHAR **End, int Base) { return (ULONG)HostWideNumber(Text, End, Base, -0xFFFFFFFFLL, 0xFFFFFFFFLL); }
+HOST_WIDE int vswprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, va_list Arguments)
+{
+    int Length = Count ? _vsnwprintf(Buffer, Count, Format, Arguments) : -1;
+    if (Length >= 0 && (size_t)Length < Count)
+        return Length;
+    if (Count)
+        Buffer[Count - 1] = 0;
+    return -1;
+}
+HOST_WIDE int swprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, ...) { va_list ap; int n; va_start(ap, Format); n = vswprintf(Buffer, Count, Format, ap); va_end(ap); return n; }
+HOST_WIDE WCHAR *fgetws(WCHAR *Buffer, int Count, FILE *File)
+{
+    int c = 0, n = 0;
+    while (n < Count - 1 && c != '\n' && (c = fgetc(File)) != EOF)
+        Buffer[n++] = (WCHAR)c;
+    if (Count > 0)
+        Buffer[n] = 0;
+    return n ? Buffer : NULL;
+}
 ULONG HostChecks, HostCheckFailures;
 
 /* An IRP as a dispatch routine receives it: its first stack location is current */

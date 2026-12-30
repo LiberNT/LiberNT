@@ -6,6 +6,7 @@
  */
 
 #include <sys/mman.h>
+#include <unistd.h>
 
 #include "drivers/storage/mountmgr/device.c"
 #include <hostrt.h>

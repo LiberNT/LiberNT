@@ -7,11 +7,10 @@
 
 #pragma once
 
+/* The ARM64 headers inline the instruction; those of amd64 call _mm_pause, and the kernel renames their routines first */
+#ifdef _M_ARM64
 #include <ntddk.h>
 
 void _mm_pause(void);
-
-/* The ARM64 headers inline the instruction */
-#ifdef _M_ARM64
 #define YieldProcessor() _mm_pause()
 #endif
