@@ -1046,6 +1046,17 @@ static VOID ReplaceOwnFlip(VOID)
     CountRefresh();
 }
 
+/* The same with two new flips, after which the source loses its path */
+static VOID ReplaceOwnFlipAndLoseThePath(VOID)
+{
+    Refresh(1);
+    Refresh(1);
+    HOST_CHECK(Send(FromOther(NewEntry(1))) == STATUS_SUCCESS);
+    HOST_CHECK(Send(FromOther(NewEntry(1))) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Ended == 1 && Queue(1)->Count == 2, "%s: ended %u, %u in the queue", Case, Ended, Queue(1)->Count);
+    Change(NewVidPn(1));
+}
+
 static VOID ExpectBoth(NTSTATUS Status, NTSTATUS OtherStatus, ULONG Frames)
 {
     HOST_CHECK_MSG(Ended == 1 && EndStatus == Status, "%s: ended %u times, 0x%08X, expected 0x%08X", Case, Ended, EndStatus, Status);
@@ -1123,6 +1134,19 @@ static VOID CheckOwnResult(VOID)
     HOST_CHECK(OnceQueued == NULL);
     HOST_CHECK_MSG(Status == STATUS_SUCCESS, "%s: the flip returns 0x%08X", Case, Status);
     ExpectBoth(STATUS_CANCELLED, STATUS_INVALID_DEVICE_STATE, 0);
+
+    Begin("another program's newer flips are left to the worker");
+    Entry = WithoutVSync(NewEntry(1));
+    OnceQueued = ReplaceOwnFlipAndLoseThePath;
+    Status = Send(Entry);
+    HOST_CHECK(OnceQueued == NULL);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "%s: the flip returns 0x%08X", Case, Status);
+    HOST_CHECK_MSG(Queue(1)->Count == 1 && OtherEnded == 1, "%s: the call goes on to %u newer flips", Case, OtherEnded);
+    HostRunWorkItems();
+    HOST_CHECK_MSG(OtherEnded == 2 && OtherEndStatus == STATUS_GRAPHICS_PRESENT_OCCLUDED, "%s: ended %u times, 0x%08X", Case, OtherEnded, OtherEndStatus);
+    HOST_CHECK_MSG(Ended == 1 && EndStatus == STATUS_CANCELLED, "%s: the own flip ended %u times, 0x%08X", Case, Ended, EndStatus);
+    HOST_CHECK_MSG(Repaints == 1, "%s: the desktop is asked for %u new frames, expected 1", Case, Repaints);
+    CheckIdle();
 
     Begin("the queues stop with the flip accepted");
     Entry = WithoutVSync(NewEntry(1));
