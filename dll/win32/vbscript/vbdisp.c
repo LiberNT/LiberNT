@@ -208,6 +208,47 @@ HRESULT vbdisp_get_id(vbdisp_t *This, BSTR name, vbdisp_invoke_type_t invoke_typ
     return DISP_E_UNKNOWNNAME;
 }
 
+#ifdef __LIBERNT__
+static HRESULT get_propput_arg(script_ctx_t *ctx, const DISPPARAMS *dp, WORD flags, VARIANT *v, BOOL *is_owned)
+{
+    IDispatch *disp;
+    HRESULT hres;
+    unsigned i;
+
+    for(i=0; i < dp->cNamedArgs; i++) {
+        if(dp->rgdispidNamedArgs[i] == DISPID_PROPERTYPUT)
+            break;
+    }
+    if(i == dp->cNamedArgs) {
+        WARN("no value to set\n");
+        return DISP_E_PARAMNOTOPTIONAL;
+    }
+
+    V_VT(v) = VT_EMPTY;
+    hres = VariantCopyInd(v, dp->rgvarg + i);
+    if(FAILED(hres))
+        return hres;
+    *is_owned = TRUE;
+
+    if(V_VT(v) == VT_DISPATCH) {
+        if(!(flags & DISPATCH_PROPERTYPUTREF)) {
+            disp = V_DISPATCH(v);
+            V_VT(v) = VT_EMPTY;
+            hres = get_disp_value(ctx, disp, v);
+            if(disp)
+                IDispatch_Release(disp);
+            if(FAILED(hres))
+                return hres;
+        }
+    }else if(!(flags & DISPATCH_PROPERTYPUT)) {
+        WARN("%s can't be assigned without DISPATCH_PROPERTYPUT flag\n", debugstr_variant(v));
+        VariantClear(v);
+        return DISP_E_EXCEPTION;
+    }
+
+    return S_OK;
+}
+#else
 static HRESULT get_propput_arg(script_ctx_t *ctx, const DISPPARAMS *dp, WORD flags, VARIANT *v, BOOL *is_owned)
 {
     unsigned i;
@@ -243,6 +284,7 @@ static HRESULT get_propput_arg(script_ctx_t *ctx, const DISPPARAMS *dp, WORD fla
 
     return S_OK;
 }
+#endif
 
 static HRESULT get_array_from_variant(VARIANT *v, SAFEARRAY **array)
 {
@@ -263,6 +305,10 @@ static HRESULT get_array_from_variant(VARIANT *v, SAFEARRAY **array)
 static HRESULT invoke_variant_prop(script_ctx_t *ctx, VARIANT *v, WORD flags, BOOL is_call, DISPPARAMS *dp, VARIANT *res)
 {
     HRESULT hres;
+#ifdef __LIBERNT__
+    SAFEARRAY *locked = NULL;
+    VARIANT old;
+#endif
 
     switch(flags) {
     case DISPATCH_PROPERTYGET|DISPATCH_METHOD:
@@ -277,6 +323,9 @@ static HRESULT invoke_variant_prop(script_ctx_t *ctx, VARIANT *v, WORD flags, BO
                 WARN("failed to access array element\n");
                 return hres;
             }
+#ifdef __LIBERNT__
+            locked = array;
+#endif
         }else if(is_call && (flags & DISPATCH_METHOD)) {
             /* Empty parens in script source on a variant-typed property:
              * not callable. is_call is set only for script-internal call
@@ -286,6 +335,10 @@ static HRESULT invoke_variant_prop(script_ctx_t *ctx, VARIANT *v, WORD flags, BO
         }
 
         hres = VariantCopyInd(res, v);
+#ifdef __LIBERNT__
+        if(locked)
+            SafeArrayUnlock(locked);
+#endif
         break;
 
     case DISPATCH_PROPERTYPUT:
@@ -313,17 +366,33 @@ static HRESULT invoke_variant_prop(script_ctx_t *ctx, VARIANT *v, WORD flags, BO
                     VariantClear(&put_val);
                 return hres;
             }
+#ifdef __LIBERNT__
+            locked = array;
+#endif
         }
 
         if(res)
             V_VT(res) = VT_EMPTY;
 
+#ifdef __LIBERNT__
+        if(is_array_in_use(v)) {
+            old = put_val;
+            hres = MAKE_VBSERROR(VBSE_ARRAY_LOCKED);
+        }else {
+            old = *v;
+            *v = put_val;
+        }
+        if(locked)
+            SafeArrayUnlock(locked);
+        VariantClear(&old);
+#else
         if(own_val) {
             VariantClear(v);
             *v = put_val;
         } else {
             hres = VariantCopyInd(v, &put_val);
         }
+#endif
         break;
     }
 
@@ -393,6 +462,9 @@ static HRESULT invoke_vbdisp(vbdisp_t *This, DISPID id, DWORD flags, BOOL extern
             func = This->desc->funcs[id].entries[(flags & DISPATCH_PROPERTYPUTREF) ? VBDISP_SET : VBDISP_LET];
             if(!func) {
                 FIXME("no letter/setter\n");
+#ifdef __LIBERNT__
+                VariantClear(dp.rgvarg);
+#endif
                 if(dp.rgvarg != buf)
                     free(dp.rgvarg);
                 return DISP_E_MEMBERNOTFOUND;
@@ -422,7 +494,11 @@ static HRESULT invoke_vbdisp(vbdisp_t *This, DISPID id, DWORD flags, BOOL extern
     return invoke_variant_prop(This->desc->ctx, This->props+(id-This->desc->func_cnt), flags, is_call, params, res);
 }
 
+#ifdef __LIBERNT__
+static BOOL run_terminator(vbdisp_t *This, BOOL extern_caller)
+#else
 static BOOL run_terminator(vbdisp_t *This)
+#endif
 {
     DISPPARAMS dp = {0};
 
@@ -434,8 +510,13 @@ static BOOL run_terminator(vbdisp_t *This)
         return TRUE;
 
     This->ref++;
+#ifdef __LIBERNT__
+    exec_script(This->desc->ctx, extern_caller, This->desc->funcs[This->desc->class_terminate_id].entries[VBDISP_CALLGET],
+            This, &dp, NULL);
+#else
     exec_script(This->desc->ctx, FALSE, This->desc->funcs[This->desc->class_terminate_id].entries[VBDISP_CALLGET],
             This, &dp, NULL);
+#endif
     return !--This->ref;
 }
 
@@ -502,7 +583,11 @@ static ULONG WINAPI DispatchEx_Release(IDispatchEx *iface)
 
     TRACE("(%p) ref=%ld\n", This, ref);
 
+#ifdef __LIBERNT__
+    if(!ref && run_terminator(This, FALSE)) {
+#else
     if(!ref && run_terminator(This)) {
+#endif
         clean_props(This);
         list_remove(&This->entry);
         free(This->arrays);
@@ -1484,6 +1569,11 @@ HRESULT create_vbdisp(const class_desc_t *desc, vbdisp_t **ret)
     vbdisp_t *vbdisp;
     HRESULT hres = S_OK;
 
+#ifdef __LIBERNT__
+    if(desc->ctx->releasing_objects)
+        return MAKE_VBSERROR(VBSE_PERMISSION_DENIED);
+
+#endif
     vbdisp = calloc( 1, FIELD_OFFSET( vbdisp_t, props[desc->prop_cnt] ));
     if(!vbdisp)
         return E_OUTOFMEMORY;
@@ -2679,8 +2769,27 @@ void collect_objects(script_ctx_t *ctx)
 {
     vbdisp_t *iter, *iter2;
 
+#ifdef __LIBERNT__
+    struct list *head;
+
+    ctx->releasing_objects = TRUE;
+    head = list_head(&ctx->objects);
+    iter = head ? LIST_ENTRY(head, vbdisp_t, entry) : NULL;
+    if(iter)
+        IDispatchEx_AddRef(&iter->IDispatchEx_iface);
+    while(iter) {
+        run_terminator(iter, TRUE);
+        head = list_next(&ctx->objects, &iter->entry);
+        iter2 = head ? LIST_ENTRY(head, vbdisp_t, entry) : NULL;
+        if(iter2)
+            IDispatchEx_AddRef(&iter2->IDispatchEx_iface);
+        IDispatchEx_Release(&iter->IDispatchEx_iface);
+        iter = iter2;
+    }
+#else
     LIST_FOR_EACH_ENTRY_SAFE(iter, iter2, &ctx->objects, vbdisp_t, entry)
         run_terminator(iter);
+#endif
 
     while(!list_empty(&ctx->objects)) {
         iter = LIST_ENTRY(list_head(&ctx->objects), vbdisp_t, entry);
@@ -2692,6 +2801,9 @@ void collect_objects(script_ctx_t *ctx)
         list_init(&iter->entry);
         IDispatchEx_Release(&iter->IDispatchEx_iface);
     }
+#ifdef __LIBERNT__
+    ctx->releasing_objects = FALSE;
+#endif
 }
 
 HRESULT disp_get_id(IDispatch *disp, BSTR name, vbdisp_invoke_type_t invoke_type, BOOL search_private, DISPID *id)
@@ -2788,7 +2900,42 @@ void map_vbs_exception(EXCEPINFO *ei)
             ei->bstrDescription = get_vbscript_string(VBS_UNKNOWN_RUNTIME_ERROR);
 }
 
+#ifdef __LIBERNT__
+static HRESULT call_disp_member(script_ctx_t *ctx, IDispatch *disp, DISPID id, BOOL is_call, DISPPARAMS *dp, VARIANT *retv);
+static HRESULT put_disp_member(script_ctx_t *ctx, IDispatch *disp, DISPID id, WORD flags, DISPPARAMS *dp);
+
 HRESULT disp_call(script_ctx_t *ctx, IDispatch *disp, DISPID id, BOOL is_call, DISPPARAMS *dp, VARIANT *retv)
+{
+    HRESULT hres;
+
+    if(!disp)
+        return MAKE_VBSERROR(VBSE_OBJECT_VARIABLE_NOT_SET);
+
+    IDispatch_AddRef(disp);
+    hres = call_disp_member(ctx, disp, id, is_call, dp, retv);
+    IDispatch_Release(disp);
+    if(retv && V_VT(retv) == (VT_BYREF|VT_VARIANT))
+        V_RECORDINFO(retv) = NULL;
+    return hres;
+}
+
+HRESULT disp_propput(script_ctx_t *ctx, IDispatch *disp, DISPID id, WORD flags, DISPPARAMS *dp)
+{
+    HRESULT hres;
+
+    if(!disp)
+        return MAKE_VBSERROR(VBSE_OBJECT_VARIABLE_NOT_SET);
+
+    IDispatch_AddRef(disp);
+    hres = put_disp_member(ctx, disp, id, flags, dp);
+    IDispatch_Release(disp);
+    return hres;
+}
+
+static HRESULT call_disp_member(script_ctx_t *ctx, IDispatch *disp, DISPID id, BOOL is_call, DISPPARAMS *dp, VARIANT *retv)
+#else
+HRESULT disp_call(script_ctx_t *ctx, IDispatch *disp, DISPID id, BOOL is_call, DISPPARAMS *dp, VARIANT *retv)
+#endif
 {
     const WORD flags = DISPATCH_METHOD|(retv ? DISPATCH_PROPERTYGET : 0);
     IDispatchEx *dispex;
@@ -2836,7 +2983,11 @@ HRESULT get_disp_value(script_ctx_t *ctx, IDispatch *disp, VARIANT *v)
     return disp_call(ctx, disp, DISPID_VALUE, TRUE, &dp, v);
 }
 
+#ifdef __LIBERNT__
+static HRESULT put_disp_member(script_ctx_t *ctx, IDispatch *disp, DISPID id, WORD flags, DISPPARAMS *dp)
+#else
 HRESULT disp_propput(script_ctx_t *ctx, IDispatch *disp, DISPID id, WORD flags, DISPPARAMS *dp)
+#endif
 {
     IDispatchEx *dispex;
     vbdisp_t *vbdisp;

@@ -96,8 +96,9 @@ DefWndHandleWindowPosChanged(PWND pWnd, WINDOWPOS* Pos)
    RECT Rect;
    LONG style = pWnd->style;
 
-   IntGetClientRect(pWnd, &Rect);
-   IntMapWindowPoints(pWnd, (style & WS_CHILD ? IntGetParent(pWnd) : NULL), (LPPOINT) &Rect, 2);
+   Rect = pWnd->rcClient;
+   if (style & WS_CHILD)
+      RECTL_vOffsetRect(&Rect, -pWnd->spwndParent->rcClient.left, -pWnd->spwndParent->rcClient.top);
 
    if (!(Pos->flags & SWP_NOCLIENTMOVE))
    {
@@ -705,7 +706,7 @@ co_UserTrackSystemMenu(_In_ PWND pWnd, _In_ LONG nClickPos, _In_opt_ PUINT puCmd
     IntTrackPopupMenuEx(pMenu, TPM_LEFTBUTTON | TPM_RIGHTBUTTON | TPM_SYSTEM_MENU,
                         LOWORD(nClickPos), HIWORD(nClickPos), pWnd, NULL);
 
-    UserDerefObjectCo(pMenu);
+    IntDerefMenuObjectCo(pMenu);
     UserDerefObjectCo(pWnd);
     return TRUE;
 }
@@ -1094,6 +1095,7 @@ IntDefWindowProc(
                 {
                     PMENU SystemMenu;
                     UINT Flags;
+                    USER_REFERENCE_ENTRY MenuRef;
 
                     if((SystemMenu = IntGetSystemMenu(Wnd, FALSE)))
                     {
@@ -1104,7 +1106,9 @@ IntDefWindowProc(
                       else
                         Flags = TPM_LEFTBUTTON;
 
+                      UserRefObjectCo(SystemMenu, &MenuRef);
                       IntTrackPopupMenuEx(SystemMenu, Flags|TPM_SYSTEM_MENU, Pt.x, Pt.y, Wnd, NULL);
+                      IntDerefMenuObjectCo(SystemMenu);
                     }
                 }
                 if (HitCode == HTHSCROLL || HitCode == HTVSCROLL)
@@ -1330,6 +1334,8 @@ IntDefWindowProc(
                  if (parent != UserGetDesktopWindow() &&
                      co_IntSendMessage( UserHMGetHandle(parent), WM_SETCURSOR, wParam, lParam))
                     return TRUE;
+                 if (!VerifyWnd(Wnd))
+                    return FALSE;
              }
          }
          return DefWndHandleSetCursor(Wnd, wParam, lParam);

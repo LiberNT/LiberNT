@@ -1534,6 +1534,115 @@ HdgfxUnlock(
     KeReleaseMutex(&Scanout->Lock, FALSE);
 }
 
+/* The interrupt lock is taken outside this one, so a holder must not be interrupted by the device */
+KIRQL
+HdgfxAcquirePlaneLock(
+    _Inout_ PKSPIN_LOCK PlaneLock)
+{
+    KIRQL OldIrql;
+
+    KeRaiseIrql(HIGH_LEVEL, &OldIrql);
+    KeAcquireSpinLockAtDpcLevel(PlaneLock);
+    return OldIrql;
+}
+
+VOID
+HdgfxReleasePlaneLock(
+    _Inout_ PKSPIN_LOCK PlaneLock,
+    _In_ KIRQL OldIrql)
+{
+    ASSERT(KeGetCurrentIrql() == HIGH_LEVEL);
+    KeReleaseSpinLockFromDpcLevel(PlaneLock);
+    KeLowerIrql(OldIrql);
+}
+
+static VOID
+HdgfxPlaneCommit(
+    _In_ PHDGFX_SCANOUT Scanout)
+{
+    BOOLEAN Active[HDGFX_DISPLAY_PIPES];
+    ULONG Pipe;
+
+    ASSERT(KeGetCurrentIrql() == HIGH_LEVEL);
+    ASSERT(!Scanout->PlaneHeld);
+
+    Active[0] = Scanout->LvdsActive && !Scanout->DisplayOff;
+    Active[1] = Scanout->CrtActive && !Scanout->CrtDisplayOff;
+    for (Pipe = 0; Pipe < HDGFX_DISPLAY_PIPES; Pipe++)
+    {
+        if (!Active[Pipe])
+            continue;
+        WRITE_REGISTER_ULONG((PULONG)(Scanout->Registers + HDGFX_REG(DSP_STRIDE, Pipe)), Scanout->Pitch);
+        WRITE_REGISTER_ULONG((PULONG)(Scanout->Registers + HDGFX_REG(DSP_SURF, Pipe)), Scanout->Surface);
+    }
+}
+
+VOID
+HdgfxPlaneFlip(
+    _Inout_ PHDGFX_SCANOUT Scanout,
+    _In_ ULONG Surface,
+    _In_ ULONG Pitch)
+{
+    ASSERT(KeGetCurrentIrql() == HIGH_LEVEL);
+
+    if (Scanout->PlaneHeld)
+    {
+        Scanout->PendingSurface = Surface;
+        Scanout->PendingPitch = Pitch;
+        Scanout->FlipPending = TRUE;
+        return;
+    }
+    ASSERT(!Scanout->FlipPending);
+    Scanout->Surface = Surface;
+    Scanout->Pitch = Pitch;
+    HdgfxPlaneCommit(Scanout);
+}
+
+static VOID
+HdgfxHoldPlane(
+    _Inout_ PHDGFX_SCANOUT Scanout)
+{
+    KIRQL OldIrql = HdgfxAcquirePlaneLock(Scanout->PlaneLock);
+
+    ASSERT(!Scanout->PlaneHeld);
+    ASSERT(!Scanout->FlipPending);
+    Scanout->PlaneHeld = TRUE;
+    HdgfxReleasePlaneLock(Scanout->PlaneLock, OldIrql);
+}
+
+static VOID
+HdgfxResumePlane(
+    _Inout_ PHDGFX_SCANOUT Scanout)
+{
+    KIRQL OldIrql = HdgfxAcquirePlaneLock(Scanout->PlaneLock);
+
+    ASSERT(Scanout->PlaneHeld);
+    Scanout->PlaneHeld = FALSE;
+    if (Scanout->FlipPending)
+    {
+        Scanout->FlipPending = FALSE;
+        HdgfxPlaneFlip(Scanout, Scanout->PendingSurface, Scanout->PendingPitch);
+    }
+    HdgfxReleasePlaneLock(Scanout->PlaneLock, OldIrql);
+}
+
+static VOID
+HdgfxSetPlaneSize(
+    _Inout_ PHDGFX_SCANOUT Scanout,
+    _In_ ULONG Width,
+    _In_ ULONG Height,
+    _In_ ULONG Pitch)
+{
+    KIRQL OldIrql = HdgfxAcquirePlaneLock(Scanout->PlaneLock);
+
+    if (Scanout->Width != Width || Scanout->Height != Height)
+        Scanout->FlipPending = FALSE;
+    Scanout->Width = Width;
+    Scanout->Height = Height;
+    Scanout->Pitch = Pitch;
+    HdgfxReleasePlaneLock(Scanout->PlaneLock, OldIrql);
+}
+
 static NTSTATUS
 HdgfxScanoutCommit(
     _In_ PHDGFX_SCANOUT Scanout,
@@ -1555,9 +1664,7 @@ HdgfxScanoutCommit(
     if (!Scanout->PanelPresent)
     {
         Scanout->Panel = *Panel;
-        Scanout->Width = Width;
-        Scanout->Height = Height;
-        Scanout->Pitch = Pitch;
+        HdgfxSetPlaneSize(Scanout, Width, Height, Pitch);
         return STATUS_SUCCESS;
     }
 
@@ -1588,9 +1695,7 @@ HdgfxScanoutCommit(
 
     Scanout->Panel = *Panel;
     Mode.Panel = &Scanout->Panel;
-    Scanout->Width = Width;
-    Scanout->Height = Height;
-    Scanout->Pitch = Pitch;
+    HdgfxSetPlaneSize(Scanout, Width, Height, Pitch);
     if (Scanout->DisplayOff || !Scanout->LvdsActive)
     {
         DPRINT1("LVDS %lux%lu pitch %lu deferred until the panel is on\n", Width, Height, Pitch);
@@ -1775,6 +1880,7 @@ HdgfxSetOutputs(
         return STATUS_INVALID_PARAMETER;
 
     HdgfxLock(Scanout);
+    HdgfxHoldPlane(Scanout);
     if (!Crt && Scanout->CrtActive)
     {
         if (!Scanout->CrtDisplayOff)
@@ -1802,6 +1908,7 @@ HdgfxSetOutputs(
     }
     if (NT_SUCCESS(Status) && Scanout->SlabGtt != NULL)
         HdgfxCursorCommit(Scanout);
+    HdgfxResumePlane(Scanout);
     HdgfxUnlock(Scanout);
     DPRINT1("Outputs: panel %s, CRT %s, source %lux%lu: 0x%08lx\n",
             Panel ? "on" : "off", Crt ? "on" : "off", Source->Width, Source->Height, Status);
@@ -1819,6 +1926,7 @@ HdgfxSetMonitorPower(
     PAGED_CODE();
 
     HdgfxLock(Scanout);
+    HdgfxHoldPlane(Scanout);
     if (ChildUid == HDGFX_CRT_CHILD_UID && Off != Scanout->CrtDisplayOff)
     {
         if (Off && Scanout->CrtActive)
@@ -1837,6 +1945,7 @@ HdgfxSetMonitorPower(
         if (NT_SUCCESS(Status) && !Off)
             Status = HdgfxScanoutCommit(Scanout, &Scanout->Panel, Scanout->Width, Scanout->Height, Scanout->Pitch);
     }
+    HdgfxResumePlane(Scanout);
     HdgfxUnlock(Scanout);
     return Status;
 }
@@ -2253,40 +2362,26 @@ HdgfxCursorCommit(
     }
 }
 
-VOID
-HdgfxPlaneCommit(
-    _In_ PHDGFX_SCANOUT Scanout)
-{
-    BOOLEAN Active[HDGFX_DISPLAY_PIPES];
-    ULONG Pipe;
-
-    Active[0] = Scanout->LvdsActive && !Scanout->DisplayOff;
-    Active[1] = Scanout->CrtActive && !Scanout->CrtDisplayOff;
-    for (Pipe = 0; Pipe < HDGFX_DISPLAY_PIPES; Pipe++)
-    {
-        if (!Active[Pipe])
-            continue;
-        WRITE_REGISTER_ULONG((PULONG)(Scanout->Registers + HDGFX_REG(DSP_STRIDE, Pipe)), Scanout->Pitch);
-        WRITE_REGISTER_ULONG((PULONG)(Scanout->Registers + HDGFX_REG(DSP_SURF, Pipe)), Scanout->Surface);
-    }
-}
-
 static VOID
 HdgfxDirectScanoutStop(
     _Inout_ PHDGFX_ADAPTER Adapter,
     _Inout_ PHDGFX_SCANOUT Scanout)
 {
     LARGE_INTEGER Frame;
+    KIRQL OldIrql;
     ULONG Index;
+
+    ASSERT(Adapter->Scanout == NULL);
 
     Adapter->HardwarePointer = FALSE;
     if (Scanout->SlabGtt == NULL)
         return;
 
     HdgfxLock(Scanout);
-    Scanout->Surface = 0;
     Scanout->CursorControl = HdgfxIlkCursorControl(false);
-    HdgfxPlaneCommit(Scanout);
+    OldIrql = HdgfxAcquirePlaneLock(Scanout->PlaneLock);
+    HdgfxPlaneFlip(Scanout, 0, Scanout->Pitch);
+    HdgfxReleasePlaneLock(Scanout->PlaneLock, OldIrql);
     HdgfxCursorCommit(Scanout);
     HdgfxUnlock(Scanout);
     Frame.QuadPart = -50LL * 10000;
@@ -2384,11 +2479,14 @@ HdgfxScanoutStop(
     _Inout_ PHDGFX_ADAPTER Adapter)
 {
     PHDGFX_SCANOUT Scanout = Adapter->Scanout;
+    KIRQL OldIrql;
 
     if (Scanout == NULL)
         return;
-    HdgfxDirectScanoutStop(Adapter, Scanout);
+    OldIrql = HdgfxAcquirePlaneLock(&Adapter->PlaneLock);
     Adapter->Scanout = NULL;
+    HdgfxReleasePlaneLock(&Adapter->PlaneLock, OldIrql);
+    HdgfxDirectScanoutStop(Adapter, Scanout);
     HdgfxScanoutFree(Scanout);
 }
 
@@ -2594,6 +2692,7 @@ HdgfxDdiAddDevice(
     ExWaitForRundownProtectionRelease(&Adapter->Rundown);
     KeInitializeSpinLock(&Adapter->RingLock);
     KeInitializeSpinLock(&Adapter->QueueLock);
+    KeInitializeSpinLock(&Adapter->PlaneLock);
     ExInitializeWorkItem(&Adapter->HotplugWork, HdgfxHotplugWorker, Adapter);
     *MiniportDeviceContext = Adapter;
     return STATUS_SUCCESS;
@@ -2618,6 +2717,7 @@ HdgfxStartOutputs(
         return STATUS_INSUFFICIENT_RESOURCES;
     KeInitializeMutex(&Scanout->OutputLock, 0);
     KeInitializeMutex(&Scanout->Lock, 0);
+    Scanout->PlaneLock = &Adapter->PlaneLock;
     Scanout->LvdsActive = TRUE;
     Status = HdgfxScanoutStart(&Adapter->DxgkInterface, Scanout);
     if (!NT_SUCCESS(Status))

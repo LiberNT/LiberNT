@@ -12,7 +12,8 @@
 #include <d3d11_4.h>
 #include <d3dkmthk.h>
 
-#define MAX_DEVICES 16
+/* Windows ignores the low six bits of a handle, so it finds each device 64 times. */
+#define MAX_DEVICES 1024
 
 struct Gpu
 {
@@ -155,6 +156,7 @@ START_TEST(idle_wait)
     }
     FindDevices(&State, Own);
     ok(State.Count != 0, "the kernel device of the runtime was not found\n");
+    ok(State.Count < MAX_DEVICES, "more devices than the test can hold\n");
     Hr = Worker.Device->CreateTexture2D(&Desc, NULL, &Texture);
     if (SUCCEEDED(Hr)) Hr = Worker.Device->CreateTexture2D(&Desc, NULL, &Copy);
     if (SUCCEEDED(Hr)) Hr = Worker.Device->CreateRenderTargetView(Texture, NULL, &View);

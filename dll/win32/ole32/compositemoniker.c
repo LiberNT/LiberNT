@@ -357,6 +357,15 @@ static HRESULT WINAPI CompositeMonikerImpl_BindToObject(IMoniker *iface, IBindCt
         {
             hr = IRunningObjectTable_GetObject(rot, iface, &object);
             IRunningObjectTable_Release(rot);
+#ifdef __LIBERNT__
+            if (SUCCEEDED(hr))
+            {
+                hr = IUnknown_QueryInterface(object, riid, result);
+                IUnknown_Release(object);
+                return hr;
+            }
+        }
+#else
             if (FAILED(hr)) return E_INVALIDARG;
 
             hr = IUnknown_QueryInterface(object, riid, result);
@@ -364,11 +373,22 @@ static HRESULT WINAPI CompositeMonikerImpl_BindToObject(IMoniker *iface, IBindCt
         }
 
         return hr;
+#endif
     }
 
     /* Try to bind rightmost component with (toleft, composite->left) composite at its left side */
     if (FAILED(hr = composite_get_rightmost(moniker, &left, &rightmost)))
         return hr;
+
+#ifdef __LIBERNT__
+    if (!toleft)
+    {
+        hr = IMoniker_BindToObject(rightmost, pbc, left, riid, result);
+        IMoniker_Release(left);
+        IMoniker_Release(rightmost);
+        return hr;
+    }
+#endif
 
     hr = compose_with(toleft, left, &c);
     IMoniker_Release(left);

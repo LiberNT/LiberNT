@@ -236,6 +236,7 @@ int acpi_pci_link_check (void);
 int acpi_pci_link_get_irq (ACPI_HANDLE handle, int index, int* edge_level, int* active_high_low);
 int acpi_pci_link_init (void);
 void acpi_pci_link_exit (void);
+void acpi_pci_link_resume (void);
 
 /* ACPI PCI Interrupt Routing (pci_irq.c) */
 

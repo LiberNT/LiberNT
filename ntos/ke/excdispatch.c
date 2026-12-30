@@ -270,6 +270,7 @@ KiDispatchUserException(
             ExceptionRecord->ExceptionCode,
             ExceptionRecord->ExceptionAddress,
             PsGetCurrentProcess()->SectionBaseAddress);
+    KiReportProcessFault(ExceptionRecord);
 
     ZwTerminateProcess(NtCurrentProcess(), ExceptionRecord->ExceptionCode);
 

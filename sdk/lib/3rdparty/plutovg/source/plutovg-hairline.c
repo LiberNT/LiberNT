@@ -41,7 +41,8 @@ static void add_pixel(hairline_t* hairline, int major, int minor, int xmajor, in
 {
     if(coverage <= 0)
         return;
-    plutovg_array_ensure(hairline->pixels, 1);
+    if(!plutovg_array_ensure(hairline->pixels, 1))
+        return;
     hairline_pixel_t* pixel = hairline->pixels.data + hairline->pixels.size++;
     pixel->x = xmajor ? major : minor;
     pixel->y = xmajor ? minor : major;
@@ -84,7 +85,8 @@ static void blend_pixels(hairline_t* hairline)
             }
         }
 
-        plutovg_array_ensure(spans->spans, 1);
+        if(!plutovg_array_ensure(spans->spans, 1))
+            break;
         plutovg_span_t* span = spans->spans.data + spans->spans.size++;
         span->x = pixel->x;
         span->y = pixel->y;
@@ -192,7 +194,8 @@ typedef struct {
 
 static void add_point(polyline_t* line, double x, double y)
 {
-    plutovg_array_ensure(line->points, 1);
+    if(!plutovg_array_ensure(line->points, 1))
+        return;
     line->points.data[line->points.size].x = x;
     line->points.data[line->points.size].y = y;
     line->points.size++;

@@ -907,6 +907,11 @@ E1000ConfigureWakeOnLan(
     _In_ PE1000_ADAPTER Adapter
     );
 
+BOOLEAN
+E1000WakesFromD3(
+    _In_ PE1000_ADAPTER Adapter
+    );
+
 
 /* ============================================================================
  * Function Prototypes - offload.c
@@ -958,6 +963,11 @@ E1000RecognizeHardware(
 
 NDIS_STATUS
 E1000ResetHardware(
+    _In_ PE1000_ADAPTER Adapter
+    );
+
+VOID
+E1000RestartQueues(
     _In_ PE1000_ADAPTER Adapter
     );
 

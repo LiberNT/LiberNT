@@ -104,7 +104,8 @@
 #define STATUS_MEDIA_WRITE_PROTECTED ((NTSTATUS)0xC00000A2)
 #define STATUS_FILE_IS_A_DIRECTORY ((NTSTATUS)0xC00000BA)
 #define STATUS_NOT_SUPPORTED ((NTSTATUS)0xC00000BB)
-#define STATUS_VOLUME_DISMOUNTED ((NTSTATUS)0xC0000263)
+#define STATUS_VOLUME_DISMOUNTED ((NTSTATUS)0xC000026E)
+#define STATUS_FILE_CLOSED ((NTSTATUS)0xC0000128)
 #define STATUS_NOT_A_DIRECTORY ((NTSTATUS)0xC0000103)
 #define STATUS_NAME_TOO_LONG ((NTSTATUS)0xC0000106)
 #define STATUS_DIRECTORY_NOT_EMPTY ((NTSTATUS)0xC0000101)
@@ -114,7 +115,7 @@
 #define STATUS_USER_MAPPED_FILE ((NTSTATUS)0xC0000243)
 #define STATUS_NOT_FOUND ((NTSTATUS)0xC0000225)
 #define STATUS_NO_EAS_ON_FILE ((NTSTATUS)0xC0000052)
-#define STATUS_OPERATION_NOT_SUPPORTED_IN_TRANSACTION ((NTSTATUS)0xC0190040)
+#define STATUS_OPERATION_NOT_SUPPORTED_IN_TRANSACTION ((NTSTATUS)0xC019005A)
 #define EXCEPTION_EXECUTE_HANDLER 1
 #define ASSERT(x) ((void)0)
 #define NT_ASSERT(x) ((void)0)
@@ -159,7 +160,7 @@
 #define _SEH2_END }
 #define NOTHING
 #define KernelMode 0
-#define MmFlushForDelete 0
+typedef enum _MMFLUSH_TYPE { MmFlushForDelete, MmFlushForWrite } MMFLUSH_TYPE;
 
 using VOID = void;
 using PBOOLEAN = BOOLEAN*;
@@ -173,6 +174,9 @@ union SLIST_HEADER { struct { SLIST_ENTRY *Next; ULONG Depth; ULONG Sequence; } 
 using PSLIST_HEADER = SLIST_HEADER*;
 struct ERESOURCE { unsigned Acquisitions; };
 using PERESOURCE = ERESOURCE*;
+struct IO_CSQ {};
+using PVPB = struct _VPB*;
+using KSPIN_LOCK = ULONG_PTR;
 struct EX_PUSH_LOCK { ULONG_PTR Value; };
 struct EX_RUNDOWN_REF { ULONG_PTR Count; };
 struct SHARE_ACCESS { int Unused; ULONG OpenCount; };
@@ -433,6 +437,7 @@ using PFILE_VALID_DATA_LENGTH_INFORMATION = FILE_VALID_DATA_LENGTH_INFORMATION*;
 static inline WCHAR RtlUpcaseUnicodeChar(WCHAR C) { return C; }
 static inline void *KeGetCurrentThread() { return nullptr; }
 static inline BOOLEAN ReadBooleanAcquire(BOOLEAN volatile *Value) { return *Value; }
+static inline void WriteBooleanRelease(BOOLEAN volatile *Target, BOOLEAN Value) { *Target = Value; }
 static inline void *ReadPointerAcquire(void *volatile *Value) { return (void*)*Value; }
 static inline LONG ReadAcquire(LONG volatile *Value) { return *Value; }
 static inline LONG InterlockedCompareExchange(LONG volatile *Target, LONG Exchange, LONG Comparand) { LONG Old=*Target; if(Old==Comparand)*Target=Exchange; return Old; }
@@ -450,9 +455,6 @@ static inline BOOLEAN ExAcquireResourceExclusiveLite(PERESOURCE Resource, BOOLEA
 static inline BOOLEAN ExAcquireResourceSharedLite(PERESOURCE Resource, BOOLEAN) { ++Resource->Acquisitions; return TRUE; }
 static inline void ExReleaseResourceLite(PERESOURCE Resource) { --Resource->Acquisitions; }
 #include <ntfs_km.h>
-/* This fixture never mounts a change journal or queues journal waiters. */
-struct IO_CSQ {};
-using KSPIN_LOCK = ULONG_PTR;
 #include "../include/ctxblks.h"
 #include "../include/usn.h"
 
@@ -577,6 +579,7 @@ extern "C" PAttribute NtfsFileRecordGetAttribute(PNtfsFileRecord, AttributeType,
 }
 extern "C" USHORT NtfsFileRecordGetLinkCount(PNtfsFileRecord) { return 1; }
 extern "C" ULONGLONG NtfsFileRecordGetReference(PNtfsFileRecord) { return 0x1000000000001ULL; }
+extern "C" ULONG NtfsFileRecordGetNumber(PNtfsFileRecord) { return 1; }
 #endif
 
 static NTSTATUS FsRtlCheckOplock(...) { return STATUS_SUCCESS; }
@@ -602,7 +605,7 @@ static void InterlockedOr(volatile LONG *Target, LONG Value) { *Target |= Value;
 static void SeCaptureSubjectContext(PSECURITY_SUBJECT_CONTEXT) {}
 static void SeReleaseSubjectContext(PSECURITY_SUBJECT_CONTEXT) {}
 static void SeFreePrivileges(void*) {}
-static BOOLEAN MmFlushImageSection(SECTION_OBJECT_POINTERS*, int) { return TRUE; }
+static BOOLEAN MmFlushImageSection(SECTION_OBJECT_POINTERS*, MMFLUSH_TYPE) { return TRUE; }
 static BOOLEAN CcIsFileCached(PFILE_OBJECT) { return TRUE; }
 static void CcSetFileSizes(PFILE_OBJECT, PCC_FILE_SIZES) {}
 static BOOLEAN CcPurgeCacheSection(SECTION_OBJECT_POINTERS*, PLARGE_INTEGER, ULONG, BOOLEAN) { return TRUE; }

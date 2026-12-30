@@ -1856,7 +1856,8 @@ static HRESULT dcomp_surface_create(struct dcomp_device *device, IUnknown *rende
     NTSTATUS status;
     HRESULT hr;
 
-    /* FIXME: Windows 11 refuses the sRGB formats with E_INVALIDARG */
+    if (format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB)
+        return E_INVALIDARG;
     if (!(surface = calloc(1, sizeof(*surface))))
         return E_OUTOFMEMORY;
     surface->IDCompositionSurface_iface.lpVtbl = &dcomp_surface_vtbl;

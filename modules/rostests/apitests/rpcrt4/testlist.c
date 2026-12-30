@@ -16,7 +16,9 @@ extern void func_ContextBinding(void);
 extern void func_CustomMarshal(void);
 extern void func_EmbeddedPointers(void);
 extern void func_ErrorRecords(void);
+extern void func_HttpChallenge(void);
 extern void func_InterfaceGroup(void);
+extern void func_InterfaceIid(void);
 extern void func_Ndr64Exports(void);
 extern void func_ProxyFactory(void);
 extern void func_RpcMisc(void);
@@ -34,7 +36,9 @@ const struct test winetest_testlist[] =
     { "CustomMarshal", func_CustomMarshal },
     { "EmbeddedPointers", func_EmbeddedPointers },
     { "ErrorRecords", func_ErrorRecords },
+    { "HttpChallenge", func_HttpChallenge },
     { "InterfaceGroup", func_InterfaceGroup },
+    { "InterfaceIid", func_InterfaceIid },
     { "Ndr64Exports", func_Ndr64Exports },
     { "ProxyFactory", func_ProxyFactory },
     { "RpcMisc", func_RpcMisc },

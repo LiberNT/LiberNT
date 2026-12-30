@@ -224,8 +224,8 @@ STRINGTABLE
 BEGIN
     IDS_NET_CONNECT_ETHERNET "Ethernet"
     IDS_NET_CONNECT_WIFI "Wi-Fi"
-    IDS_NET_CONNECT_BLUETOOTH "Bluetooth Network Connection"
-    IDS_NET_CONNECT_CELLULAR "Cellular"
+    IDS_NET_CONNECT_BLUETOOTH "蓝牙网络连接"
+    IDS_NET_CONNECT_CELLULAR "手机网络"
     IDS_NO_IPADDR_SET "适配器需要至少一个 IP 地址。请添加 IP 地址。"
     IDS_NO_SUBMASK_SET "您输入的地址缺少子网掩码。请添加子网掩码。"
     IDS_TCPFILTERDESC "TCP/IP 筛选器可控制到达计算机的 TCP/IP 网络通信的类型。"
@@ -253,5 +253,5 @@ BEGIN
     IDS_DUP_SUFFIX "此 DNS 后缀已经位于列表中。"
     IDS_DUP_IPADDR "此 IP 地址已在列表中。"
     IDS_DUP_GW "此默认网关已在列表中。"
-    IDS_METRIC_RANGE "Please enter a metric value between 1 and 9999."
+    IDS_METRIC_RANGE "请输入介于 1 到 9999 之间的跃点数值。"
 END

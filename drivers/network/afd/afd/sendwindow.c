@@ -7,16 +7,104 @@
 
 #include "afd.h"
 
+/* Limit the two-window allocation to twice the largest connected stream
+ * request verified by afd_apitest tcpbuffers on Windows 11. */
+#define AFD_MAX_STREAM_SEND_WINDOW (1024UL * 1024)
+
+/* Keep only a bounded set of active socket buffers resident. Each allocation
+ * carries its own charge so a resize can retire the old window only after
+ * the transport has released it. The charge includes pool page rounding. */
+#define AFD_RESIDENT_WINDOW_LIMIT (32 * 1024 * 1024)
+static volatile LONG AfdResidentWindowBytes;
+
+typedef union _AFD_WINDOW_HEADER
+{
+    LONG Charge;
+    unsigned char Alignment[SYSTEM_CACHE_ALIGNMENT_SIZE];
+} AFD_WINDOW_HEADER, *PAFD_WINDOW_HEADER;
+
+static VOID
+AfdReturnWindowCharge(LONG Charge)
+{
+    LONG Remaining;
+
+    ASSERT(Charge > 0);
+    Remaining = InterlockedAdd(&AfdResidentWindowBytes, -Charge);
+    ASSERT(Remaining >= 0);
+    ASSERT(Remaining <= AFD_RESIDENT_WINDOW_LIMIT - Charge);
+}
+
+PCHAR
+AfdAllocateWindow(ULONG Size)
+{
+    PAFD_WINDOW_HEADER Header;
+    SIZE_T Bytes;
+    LONG Used, Previous, Charge;
+
+    if (!Size || Size > AFD_MAX_STREAM_SEND_WINDOW * 2)
+        return NULL;
+    Bytes = sizeof(*Header) + Size;
+    Charge = (LONG)ROUND_TO_PAGES(Bytes);
+    Used = ReadAcquire(&AfdResidentWindowBytes);
+    while (Used <= AFD_RESIDENT_WINDOW_LIMIT - Charge)
+    {
+        ASSERT(Used >= 0);
+        Previous = InterlockedCompareExchange(&AfdResidentWindowBytes, Used + Charge, Used);
+        if (Previous == Used)
+        {
+            Header = ExAllocatePoolWithTag(NonPagedPoolNx, Bytes, TAG_AFD_DATA_BUFFER);
+            if (Header)
+            {
+                Header->Charge = Charge;
+                return (PCHAR)(Header + 1);
+            }
+            AfdReturnWindowCharge(Charge);
+            break;
+        }
+        Used = Previous;
+    }
+
+    Header = ExAllocatePoolWithTag(PagedPool, Bytes, TAG_AFD_DATA_BUFFER);
+    if (!Header)
+        return NULL;
+    Header->Charge = 0;
+    return (PCHAR)(Header + 1);
+}
+
+BOOLEAN
+AfdWindowResident(PCHAR Window)
+{
+    ASSERT(Window != NULL);
+    return ((PAFD_WINDOW_HEADER)Window)[-1].Charge != 0;
+}
+
+VOID
+AfdFreeWindow(PCHAR Window)
+{
+    PAFD_WINDOW_HEADER Header;
+    LONG Charge;
+
+    ASSERT(Window != NULL);
+    Header = (PAFD_WINDOW_HEADER)Window - 1;
+    Charge = Header->Charge;
+    ExFreePoolWithTag(Header, TAG_AFD_DATA_BUFFER);
+    if (Charge)
+        AfdReturnWindowCharge(Charge);
+}
+
 VOID
 AfdApplySendWindow(PAFD_FCB FCB)
 {
     if (!FCB->PendingSendWindow || FCB->SendIrp.InFlightRequest ||
         FCB->Send.BytesUsed > FCB->PendingSendWindowSize * 2)
         return;
+    ASSERT(FCB->PendingSendWindowSize != 0);
+    ASSERT(FCB->PendingSendWindowSize <= AFD_MAX_STREAM_SEND_WINDOW);
+    ASSERT(FCB->Send.Window || !FCB->Send.BytesUsed);
     if (FCB->Send.Window)
     {
         RtlCopyMemory(FCB->PendingSendWindow, FCB->Send.Window, FCB->Send.BytesUsed);
-        ExFreePoolWithTag(FCB->Send.Window, TAG_AFD_DATA_BUFFER);
+        AfdFreeWindow(FCB->Send.Window);
     }
     FCB->Send.Size = FCB->PendingSendWindowSize;
     FCB->Send.Window = FCB->PendingSendWindow;
@@ -28,16 +116,18 @@ NTSTATUS
 AfdSetSendWindowSize(PAFD_FCB FCB, ULONG Size)
 {
     PCHAR Replacement = NULL;
-    if (!Size || Size >= 0xffff || FCB->PendingSendWindowSize == Size)
+    if (!Size || Size > AFD_MAX_STREAM_SEND_WINDOW ||
+        ((FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) && Size >= 0xffff) ||
+        FCB->PendingSendWindowSize == Size)
         return STATUS_SUCCESS;
     if (Size != FCB->Send.Size)
     {
-        Replacement = ExAllocatePoolWithTag(PagedPool, Size * 2, TAG_AFD_DATA_BUFFER);
+        Replacement = AfdAllocateWindow(Size * 2);
         if (!Replacement)
             return STATUS_NO_MEMORY;
     }
     if (FCB->PendingSendWindow)
-        ExFreePoolWithTag(FCB->PendingSendWindow, TAG_AFD_DATA_BUFFER);
+        AfdFreeWindow(FCB->PendingSendWindow);
     FCB->PendingSendWindow = Replacement;
     FCB->PendingSendWindowSize = Replacement ? Size : 0;
     AfdApplySendWindow(FCB);

@@ -97,6 +97,25 @@ WINBASEAPI BOOL WINAPI FreeLibrary(HMODULE) { return TRUE; }
 WINBASEAPI DECLSPEC_NORETURN VOID WINAPI FreeLibraryAndExitThread(HMODULE, DWORD) { longjmp(Exit, 1); }
 HRESULT WINAPI CoInitializeEx(LPVOID, DWORD) { return S_OK; }
 void WINAPI CoUninitialize(void) { }
+static INT Redraws, Changes;
+
+WINUSERAPI LRESULT WINAPI SendMessageW(HWND List, UINT Message, WPARAM First, LPARAM Last)
+{
+    if (Message == LVM_REDRAWITEMS)
+    {
+        HOST_CHECK(First == 5 && Last == 5);
+        Redraws++;
+    }
+    else
+    {
+        LVITEMW *Entry = (LVITEMW *)Last;
+        HOST_CHECK(Message == LVM_SETITEMW && Entry->mask == LVIF_IMAGE);
+        HOST_CHECK(Entry->iItem == 5 && Entry->iImage == 3);
+        Changes++;
+    }
+    return TRUE;
+}
+
 WINUSERAPI BOOL WINAPI PostMessageW(HWND, UINT, WPARAM, LPARAM)
 {
     if (FullQueue)
@@ -175,6 +194,11 @@ int main(void)
 {
     static ITEMIDLIST_ABSOLUTE Root;
     int Image;
+
+    ApplyLoadedIcon(NULL, 5, 2, 3);
+    HOST_CHECK(Changes == 1 && !Redraws);
+    ApplyLoadedIcon(NULL, 5, 3, 3);
+    HOST_CHECK(Changes == 1 && Redraws == 1);
 
     Loader = CreateIconLoader(&Root, NULL, WM_USER);
 

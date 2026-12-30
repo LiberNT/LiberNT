@@ -918,6 +918,13 @@ NativeLegacyScript(JSContext *Context, JSValueConst, int Count, JSValueConst *Ar
 }
 
 static JSValue
+NativePlainProtoLiterals(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    JS_SetPlainProtoLiterals(Context, Count >= 1 && JS_ToBool(Context, Arguments[0]) > 0);
+    return JS_UNDEFINED;
+}
+
+static JSValue
 NativeJScriptFunctions(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
 {
     JS_SetJScriptFunctions(Context, Count >= 1 && JS_ToBool(Context, Arguments[0]) > 0);
@@ -1701,6 +1708,7 @@ Script::Install()
         { "deleteHook", NativeDeleteHook, 2 },
         { "legacyScript", NativeLegacyScript, 1 },
         { "jscriptFunctions", NativeJScriptFunctions, 1 },
+        { "plainProtoLiterals", NativePlainProtoLiterals, 1 },
         { "typeofUnknown", NativeTypeofUnknown, 1 },
         { "scroll", NativeScroll, 2 },
         { "measure", NativeMeasure, 0 },
@@ -1922,6 +1930,7 @@ Script::WaitHost(volatile LONG &Finished)
 {
     ScriptLimit Started = Task;
     ULONGLONG Entered = Clock(), Scripts = 0;
+    bool Woken = false;
 
     while (!Finished && !Stopping)
     {
@@ -1960,17 +1969,17 @@ Script::WaitHost(volatile LONG &Finished)
         Task = Started;
         if (!Nested.empty())
             continue;
-        MsgWaitForMultipleObjectsEx(1, &Wake, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (MsgWaitForMultipleObjectsEx(1, &Wake, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_OBJECT_0)
+            Woken = true;
     }
     /* the time of the host alone is not the script's; the time of the scripts that ran inside the call is */
     ULONGLONG Waited = Clock() - Entered;
 
     if (Waited > Scripts)
         Task.Exclude(Waited - Scripts);
-    AcquireSRWLockShared(&Lock);
-    if (!Tasks.empty())
+    /* The signal taken here may stand for a task or for a finished request, which only Run handles */
+    if (Woken)
         SetEvent(Wake);
-    ReleaseSRWLockShared(&Lock);
 }
 
 void

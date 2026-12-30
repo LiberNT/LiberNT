@@ -134,6 +134,8 @@ KdbgSendPacket(
                     }
 
                     KdbPutsN(MessageData->Buffer, MessageData->Length);
+                    if (KdbgPromptActive)
+                        KdpScreenHoldOutput(FALSE);
                 }
             }
 

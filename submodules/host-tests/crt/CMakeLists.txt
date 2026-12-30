@@ -4,10 +4,15 @@
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 
 add_executable(crt_fltround t_fltround.c)
-target_include_directories(crt_fltround PRIVATE ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/crt/math)
+target_include_directories(crt_fltround PRIVATE ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/crt/math)
 target_compile_options(crt_fltround PRIVATE -fno-builtin -Wall -Wextra)
 target_link_libraries(crt_fltround PRIVATE m)
 add_test(NAME crt.fltround COMMAND crt_fltround)
+
+add_executable(crt_div t_div.c)
+target_include_directories(crt_div PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/crt/math)
+target_compile_options(crt_div PRIVATE -fno-builtin -Wall -Wextra -Werror)
+add_test(NAME crt.div COMMAND crt_div)
 
 if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
     return()
@@ -16,12 +21,12 @@ endif()
 enable_language(ASM)
 find_package(Threads REQUIRED)
 
-add_executable(crt_chkstk_arm64 t_chkstk.c ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/crt/except/arm64/chkstk_asm.s)
+add_executable(crt_chkstk_arm64 t_chkstk.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/crt/except/arm64/chkstk_asm.s)
 target_compile_options(crt_chkstk_arm64 PRIVATE $<$<COMPILE_LANGUAGE:C>:-Wall -Wextra>)
 target_link_libraries(crt_chkstk_arm64 PRIVATE Threads::Threads)
 add_test(NAME crt.chkstk_arm64 COMMAND crt_chkstk_arm64)
 
-add_executable(ke_chkstk_arm64 t_chkstk.c ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/arm64/chkstk.S)
+add_executable(ke_chkstk_arm64 t_chkstk.c ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/arm64/chkstk.S)
 target_compile_options(ke_chkstk_arm64 PRIVATE $<$<COMPILE_LANGUAGE:C>:-Wall -Wextra>)
 target_link_libraries(ke_chkstk_arm64 PRIVATE Threads::Threads)
 add_test(NAME ke.chkstk_arm64 COMMAND ke_chkstk_arm64)
