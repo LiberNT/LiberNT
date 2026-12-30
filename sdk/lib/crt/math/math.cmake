@@ -1,5 +1,10 @@
 
 include_directories(libm_sse2)
+if(ARCH STREQUAL "i386")
+    include_directories(math/i386)
+else()
+    include_directories(math/generic)
+endif()
 
 list(APPEND LIBCNTPR_MATH_SOURCE
     math/_chgsignf.c
@@ -73,7 +78,7 @@ if(ARCH STREQUAL "i386")
     set_source_files_properties(math/exp.c PROPERTIES COMPILE_DEFINITIONS exp=__libm_sse2_core_exp)
     set_source_files_properties(math/log.c PROPERTIES COMPILE_DEFINITIONS log=__libm_sse2_core_log)
     set_source_files_properties(math/log10.c PROPERTIES COMPILE_DEFINITIONS log10=__libm_sse2_core_log10)
-    set_source_files_properties(math/pow.c PROPERTIES COMPILE_DEFINITIONS "pow=__libm_sse2_core_pow;POW_REPORT_SUBNORMAL")
+    set_source_files_properties(math/pow.c PROPERTIES COMPILE_DEFINITIONS pow=__libm_sse2_core_pow)
     set_source_files_properties(math/trig.c PROPERTIES COMPILE_DEFINITIONS "sin=__libm_sse2_core_sin;cos=__libm_sse2_core_cos;tan=__libm_sse2_core_tan")
     if(CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_C_COMPILER_ID STREQUAL "Clang")
         set_source_files_properties(
