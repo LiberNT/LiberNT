@@ -90,8 +90,8 @@ private:
     /* The working directory of the program, and what the caller gave for it */
     CStringW m_Directory, m_CallerDirectory;
     PCIDLIST_ABSOLUTE m_Items;
-    /* Somebody else has told the user about the failure */
-    BOOL m_Reported;
+    /* Why a menu failed that has told the user itself */
+    DWORD m_Reason;
     /* A file that no program is registered for */
     CStringW m_Unassociated;
 

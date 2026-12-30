@@ -7,19 +7,6 @@
 
 #include "execute.h"
 
-static void ShowMissingFile(HWND Window, PCWSTR Name)
-{
-    WCHAR Format[128];
-    CStringW Text;
-
-    if (LoadStringW(shell32_hInstance, IDS_FILE_NOT_FOUND, Format, _countof(Format)))
-    {
-        Text = Format;
-        Text.Replace(L"%s", Name);
-        MessageBoxW(Window, Text, NULL, MB_ICONERROR);
-    }
-}
-
 /* A line that names no program is a document, alone or with parameters behind it */
 static void SplitDocument(PCWSTR Line, PCWSTR Folder, CStringW &File, CStringW &Parameters)
 {
@@ -71,8 +58,6 @@ HRESULT WINAPI ShellExecCmdLine(HWND Window, LPCWSTR Command, LPCWSTR Folder, in
         }
         else
         {
-            if (!(Flags & SECL_NO_UI))
-                ShowMissingFile(Window, Line);
             return hr;
         }
     }
@@ -184,6 +169,7 @@ static PCWSTR TakeMask(PCWSTR Command, ULONG &Mask)
     return End ? End + 1 : Command;
 }
 
+/* FIXME: a line that names no program has to be ignored; the taskbar passes the names of folders */
 EXTERN_C VOID WINAPI ShellExec_RunDLLW(HWND Window, HINSTANCE Instance, PCWSTR Command, INT Show)
 {
     const DWORD Flags = PPCF_FORCEQUALIFY | PPCF_INCLUDEARGS | PPCF_ADDQUOTES;

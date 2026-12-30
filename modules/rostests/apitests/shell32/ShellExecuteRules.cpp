@@ -1214,6 +1214,214 @@ static void TestItems(void)
     Drop(CLASSES, L"lntrule");
 }
 
+/* A command counts, not whether the file of an item is there */
+static void TestMissingItems(void)
+{
+    static const ULONG Masks[] = { SEE_MASK_IDLIST, SEE_MASK_INVOKEIDLIST };
+    WCHAR Missing[MAX_PATH], Arguments[MAX_PATH + 20];
+
+    SetText(CLASSES, L".lntrule", L"", NULL, L"lntrule");
+    SetCommand(L"lntrule", L"open", L"[%1] [%*]");
+    for (UINT i = 0; i < _countof(Masks); i++)
+    {
+        for (UINT k = 0; k < 2; k++)
+        {
+            REQUEST Request(NULL, NULL, Masks[i]);
+
+            StringCchPrintfW(Missing, _countof(Missing), k ? L"%s\\none\\none.exe" : L"%s\\none.exe", TestFolder);
+            Request.lpIDList = SHSimpleIDListFromPath(Missing);
+            if (k)
+                EXPECT_FAILURE(Request, ERROR_PATH_NOT_FOUND, SE_ERR_PNF);
+            else
+                EXPECT_FAILURE(Request, ERROR_FILE_NOT_FOUND, SE_ERR_FNF);
+            Request.lpVerb = L"lntnone";
+            EXPECT_FAILURE(Request, ERROR_NO_ASSOCIATION, SE_ERR_NOASSOC);
+            ILFree((PIDLIST_ABSOLUTE)Request.lpIDList);
+
+            StringCchPrintfW(Missing, _countof(Missing), k ? L"%s\\none\\none.lntrule" : L"%s\\none.lntrule", TestFolder);
+            StringCchPrintfW(Arguments, _countof(Arguments), L"[%s] []", Missing);
+            Request.lpIDList = SHSimpleIDListFromPath(Missing);
+            Request.lpVerb = NULL;
+            EXPECT_START(Request, Arguments);
+            Request.lpVerb = L"lntnone";
+            EXPECT_FAILURE(Request, ERROR_NO_ASSOCIATION, SE_ERR_NOASSOC);
+            ILFree((PIDLIST_ABSOLUTE)Request.lpIDList);
+        }
+    }
+    Drop(CLASSES, L".lntrule");
+    Drop(CLASSES, L"lntrule");
+}
+
+static HANDLE MessageWatchReady;
+static UINT MessageCount;
+
+static void CALLBACK CloseMessage(HWINEVENTHOOK, DWORD, HWND Window, LONG Object, LONG, DWORD, DWORD)
+{
+    WCHAR Class[16];
+
+    if (Object != OBJID_WINDOW || !GetClassNameW(Window, Class, _countof(Class)) || wcscmp(Class, L"#32770") ||
+        GetAncestor(Window, GA_ROOT) != Window || GetPropW(Window, L"lntrule"))
+    {
+        return;
+    }
+    SetPropW(Window, L"lntrule", (HANDLE)1);
+    MessageCount++;
+    PostMessageW(Window, WM_COMMAND, IDCANCEL, 0);
+    PostMessageW(Window, WM_CLOSE, 0, 0);
+}
+
+static DWORD WINAPI WatchMessages(LPVOID)
+{
+    HWINEVENTHOOK Hook;
+    MSG Message;
+
+    PeekMessageW(&Message, NULL, 0, 0, PM_NOREMOVE);
+    Hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, CloseMessage, GetCurrentProcessId(), 0, WINEVENT_OUTOFCONTEXT);
+    ok(Hook != NULL, "error %lu\n", GetLastError());
+    SetEvent(MessageWatchReady);
+    while (GetMessageW(&Message, NULL, 0, 0) > 0)
+        DispatchMessageW(&Message);
+    UnhookWinEvent(Hook);
+    return 0;
+}
+
+static HANDLE StartMessageWatch(DWORD &Thread)
+{
+    HANDLE Watcher;
+
+    MessageWatchReady = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Watcher = CreateThread(NULL, 0, WatchMessages, NULL, 0, &Thread);
+    ok(Watcher != NULL, "error %lu\n", GetLastError());
+    if (Watcher)
+        WaitForSingleObject(MessageWatchReady, INFINITE);
+    return Watcher;
+}
+
+static void StopMessageWatch(HANDLE Watcher, DWORD Thread)
+{
+    if (Watcher)
+    {
+        PostThreadMessageW(Thread, WM_QUIT, 0, 0);
+        WaitForSingleObject(Watcher, INFINITE);
+        CloseHandle(Watcher);
+    }
+    CloseHandle(MessageWatchReady);
+}
+
+/* The user sees one message, which has to be closed before the call returns. After it only the instance has the reason */
+static void TestShownErrors(void)
+{
+    static const ULONG Masks[] = { 0, SEE_MASK_INVOKEIDLIST };
+    WCHAR Missing[MAX_PATH], Broken[MAX_PATH];
+    const struct { PCWSTR File, Verb, Class; INT_PTR Instance; } Cases[] =
+    {
+        { Missing, NULL, NULL, SE_ERR_FNF },
+        { Missing, L"lntnone", NULL, SE_ERR_FNF },
+        { L"lntnone.exe", NULL, NULL, SE_ERR_FNF },
+        { Broken, NULL, NULL, SE_ERR_ACCESSDENIED },
+        { Broken, L"lntnone", NULL, SE_ERR_NOASSOC },
+        { Document, L"lntnone", NULL, SE_ERR_NOASSOC },
+        { Missing, NULL, L"lntrule", SE_ERR_FNF },
+        { Document, NULL, L"lnkfile", SE_ERR_NOASSOC },
+        { Document, NULL, L"lntnone", SE_ERR_NOASSOC },
+    };
+    HANDLE Watcher;
+    DWORD Thread;
+
+    StringCchPrintfW(Missing, _countof(Missing), L"%s\\none.exe", TestFolder);
+    StringCchPrintfW(Broken, _countof(Broken), L"%s\\broken.exe", TestFolder);
+    WriteFileText(Broken, "", 0);
+    SetText(CLASSES, L".lntrule", L"", NULL, L"lntrule");
+    SetCommand(L"lntrule", L"open", L"[%1] [%*]");
+    Watcher = StartMessageWatch(Thread);
+    for (UINT i = 0; Watcher && i < _countof(Cases) * _countof(Masks); i++)
+    {
+        const UINT Case = i / _countof(Masks);
+        REQUEST Request(Cases[Case].File, Cases[Case].Verb, Cases[Case].Class ? SEE_MASK_CLASSNAME : Masks[i % _countof(Masks)]);
+
+        winetest_push_context("%u, mask %lx", Case, Request.fMask);
+        Request.fMask &= ~SEE_MASK_FLAG_NO_UI;
+        Request.lpClass = Cases[Case].Class;
+        MessageCount = 0;
+        EXPECT_FAILURE(Request, ERROR_CANCELLED, Cases[Case].Instance);
+        ok(MessageCount == 1, "%u messages\n", MessageCount);
+        winetest_pop_context();
+    }
+    StopMessageWatch(Watcher, Thread);
+    DeleteFileW(Broken);
+    Drop(CLASSES, L".lntrule");
+    Drop(CLASSES, L"lntrule");
+}
+
+/* A line that names nothing to start gets no message, only a start that fails does */
+static void TestShownLines(void)
+{
+    WCHAR Missing[MAX_PATH + 10], Broken[MAX_PATH];
+    const struct { PCWSTR Line; HRESULT Result; UINT Messages; } Tests[] =
+    {
+        { L"lntnone one", (HRESULT)CO_E_APPNOTFOUND, 0 },
+        { Missing, (HRESULT)CO_E_APPNOTFOUND, 0 },
+        { Broken, HRESULT_FROM_WIN32(ERROR_CANCELLED), 1 },
+    };
+    COMMAND_LINE_FUNCTION Function = (COMMAND_LINE_FUNCTION)GetProcAddress(GetModuleHandleW(L"shell32"), MAKEINTRESOURCEA(265));
+    HANDLE Watcher;
+    DWORD Thread;
+
+    if (!Function)
+    {
+        skip("no function\n");
+        return;
+    }
+    StringCchPrintfW(Missing, _countof(Missing), L"%s\\none.exe one", TestFolder);
+    StringCchPrintfW(Broken, _countof(Broken), L"%s\\broken.exe", TestFolder);
+    WriteFileText(Broken, "", 0);
+    Watcher = StartMessageWatch(Thread);
+    for (UINT i = 0; Watcher && i < _countof(Tests); i++)
+    {
+        MessageCount = 0;
+        ok_hr(Function(NULL, Tests[i].Line, TestFolder, SW_SHOWMINNOACTIVE, NULL, 0), Tests[i].Result);
+        ok(MessageCount == Tests[i].Messages, "%u: %u messages\n", i, MessageCount);
+    }
+    StopMessageWatch(Watcher, Thread);
+    DeleteFileW(Broken);
+}
+
+/* A caller that names the class gets the commands of the class, also for a link, and never its handlers */
+static void TestClassOfLink(void)
+{
+    WCHAR Link[MAX_PATH], Arguments[MAX_PATH + 20];
+    PCWSTR Files[] = { Link, Document };
+    HKEY Key;
+
+    StringCchPrintfW(Link, _countof(Link), L"%s\\class.lnk", TestFolder);
+    ok_hr(SaveLinkTo(Link, Self, FALSE), S_OK);
+    SetCommand(L"lntrule", L"open", L"[%1] [%*]");
+    SetText(CLASSES, L"lntrule", L"\\shellex\\ContextMenuHandlers\\{00021401-0000-0000-C000-000000000046}", NULL, L"");
+    for (UINT i = 0; i < _countof(Files) * 2; i++)
+    {
+        const BOOL ByKey = i % 2;
+        REQUEST Request(Files[i / 2], NULL, ByKey ? SEE_MASK_CLASSKEY : SEE_MASK_CLASSNAME);
+
+        StringCchPrintfW(Arguments, _countof(Arguments), L"[%s] []", Files[i / 2]);
+        for (UINT k = 0; k < 2; k++)
+        {
+            const PCWSTR Class = k ? L"lnkfile" : L"lntrule";
+
+            Key = NULL;
+            ok(!RegOpenKeyExW(HKEY_CLASSES_ROOT, Class, 0, KEY_READ, &Key), "no key of %S\n", Class);
+            Request.lpClass = ByKey ? NULL : Class;
+            Request.hkeyClass = Key;
+            if (k)
+                EXPECT_FAILURE(Request, ERROR_NO_ASSOCIATION, SE_ERR_NOASSOC);
+            else
+                EXPECT_START(Request, Arguments);
+            RegCloseKey(Key);
+        }
+    }
+    DeleteFileW(Link);
+    Drop(CLASSES, L"lntrule");
+}
+
 START_TEST(ShellExecuteRules)
 {
     GetTempPathW(_countof(TestFolder), TestFolder);
@@ -1245,6 +1453,10 @@ START_TEST(ShellExecuteRules)
     TestCommands();
     TestCommandLine();
     TestItems();
+    TestMissingItems();
+    TestShownErrors();
+    TestShownLines();
+    TestClassOfLink();
     CoUninitialize();
     DeleteFileW(Document);
     DeleteFileW(ReportFile);
