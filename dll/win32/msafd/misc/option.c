@@ -428,8 +428,8 @@ SetOption(
 
     if (!IsValidOption(Socket, Level, Name))
         return WSAENOPROTOOPT;
-    /* The helper reads without a guard */
-    if (MsafdCopy(&Value, Buffer, Length >= (INT)sizeof(Value) ? sizeof(Value) : 1) != NO_ERROR)
+    /* A negative length counts as a large one. The helper reads without a guard */
+    if (MsafdCopy(&Value, Buffer, (ULONG)Length >= sizeof(Value) ? sizeof(Value) : 1) != NO_ERROR)
         return WSAEFAULT;
     if (Level != SOL_SOCKET || Name == SO_KEEPALIVE || Name == SO_DONTROUTE)
         return Socket->HelperData->WSHSetSocketInformation(Socket->HelperContext, Socket->Handle, Socket->TdiAddressHandle,
@@ -445,7 +445,7 @@ SetOption(
         case SO_RCVTIMEO:
         case SO_SNDBUF:
         case SO_SNDTIMEO:
-            return Length < (INT)sizeof(Value) ? WSAEFAULT : SetNumber(Call, Socket, Name, Value);
+            return (ULONG)Length < sizeof(Value) ? WSAEFAULT : SetNumber(Call, Socket, Name, Value);
     }
     return SetFlag(Call, Socket, Name, Value != 0);
 }

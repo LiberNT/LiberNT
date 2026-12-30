@@ -127,6 +127,19 @@ ShortAndBadValues(VOID)
         Error = Set(Socket, SOL_SOCKET, Numbers[i], &Value, 3);
         ok(Error == WSAEFAULT, "Set %#x from three bytes: error %d\n", Numbers[i], Error);
     }
+    for (i = 0; i < ARRAYSIZE(Flags); i++)
+    {
+        Value = 1;
+        Error = Set(Socket, SOL_SOCKET, Flags[i], &Value, 0);
+        ok(Error == (Flags[i] == SO_EXCLUSIVEADDRUSE ? WSAEINVAL : 0), "Set %#x from no bytes: error %d\n", Flags[i], Error);
+    }
+    for (i = 0; i < ARRAYSIZE(Numbers); i++)
+    {
+        Error = Set(Socket, SOL_SOCKET, Numbers[i], &Value, 0);
+        ok(Error == WSAEFAULT, "Set %#x from no bytes: error %d\n", Numbers[i], Error);
+        Error = Set(Socket, SOL_SOCKET, Numbers[i], &Value, -1);
+        ok(!Error, "Set %#x from a negative length: error %d\n", Numbers[i], Error);
+    }
     Length = 0;
     Error = Get(Socket, SOL_SOCKET, SO_REUSEADDR, &Value, &Length);
     ok(Error == WSAEFAULT, "Get in no bytes: error %d\n", Error);
