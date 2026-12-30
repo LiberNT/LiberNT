@@ -650,6 +650,24 @@ static void CheckLinkExecution(PCWSTR LinkFile, PCSTR Name, ULONG Mask, PCWSTR C
     CloseHandle(Info.hProcess);
 }
 
+static void CheckNoCommand(PCWSTR LinkFile, PCSTR Name, ULONG Mask, PCWSTR ClassName, HKEY ClassKey)
+{
+    SHELLEXECUTEINFOW Info = { sizeof(Info) };
+
+    Info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI | Mask;
+    Info.lpFile = LinkFile;
+    Info.lpClass = ClassName;
+    Info.hkeyClass = ClassKey;
+    Info.nShow = SW_HIDE;
+    SetLastError(0xdeadbeef);
+    ok(!ShellExecuteExW(&Info), "%s: ShellExecuteExW succeeded\n", Name);
+    ok(GetLastError() == ERROR_NO_ASSOCIATION, "%s: error %lu\n", Name, GetLastError());
+    ok(Info.hInstApp == (HINSTANCE)SE_ERR_NOASSOC, "%s: hInstApp %p\n", Name, Info.hInstApp);
+    ok(Info.hProcess == NULL, "%s: got a process handle\n", Name);
+    if (Info.hProcess)
+        CloseHandle(Info.hProcess);
+}
+
 /* Another run may use the same names, so only a directory and a key that this run created belong to it */
 static BOOL CreateOwnDirectory(PCWSTR Parent, PWSTR Directory)
 {
@@ -690,7 +708,7 @@ START_TEST(CShellLinkExecuteClass)
     BOOL OwnDirectory;
     CComPtr<IShellLinkW> Link;
     CComPtr<IPersistFile> File;
-    HKEY Key;
+    HKEY Key, LinkKey = NULL;
 
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     GetEnvironmentVariableW(L"ComSpec", ComSpec, _countof(ComSpec));
@@ -715,6 +733,12 @@ START_TEST(CShellLinkExecuteClass)
         CheckLinkExecution(LinkFile, "no class", 0, NULL, NULL, 11);
         CheckLinkExecution(LinkFile, "class name", SEE_MASK_CLASSNAME, ClassName, NULL, 22);
         CheckLinkExecution(LinkFile, "class key", SEE_MASK_CLASSKEY, NULL, Key, 22);
+
+        ok_long(RegOpenKeyExW(HKEY_CLASSES_ROOT, L"lnkfile", 0, KEY_READ, &LinkKey), ERROR_SUCCESS);
+        CheckNoCommand(LinkFile, "class name lnkfile", SEE_MASK_CLASSNAME, L"lnkfile", NULL);
+        CheckNoCommand(LinkFile, "class key lnkfile", SEE_MASK_CLASSKEY, NULL, LinkKey);
+        if (LinkKey)
+            RegCloseKey(LinkKey);
         ok(DeleteFileW(LinkFile), "DeleteFileW failed: %lu\n", GetLastError());
     }
     if (Key)
