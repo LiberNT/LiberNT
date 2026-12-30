@@ -137,6 +137,18 @@ EmuReportProcessor(
 {
     PSYSTEM_PROCESSOR_INFORMATION Information = Buffer;
 
+    if ((Class == SystemBasicInformation || Class == SystemEmulationBasicInformation) &&
+        Length >= sizeof(SYSTEM_BASIC_INFORMATION))
+    {
+        PSYSTEM_BASIC_INFORMATION Basic = Buffer;
+        if (Basic->PageSize > 4096)
+        {
+            Basic->NumberOfPhysicalPages *= (Basic->PageSize / 4096);
+            Basic->PageSize = 4096;
+        }
+        return;
+    }
+
     if ((Class != SystemProcessorInformation && Class != SystemEmulationProcessorInformation) ||
         Length < sizeof(*Information))
     {
@@ -247,6 +259,12 @@ EmuNtService(
     SIZE_T Size = 0;
     PVOID ApcRecord = NULL;
     ULONG OriginalProtect = 0;
+#ifdef _M_ALPHA
+    ULONG64 CommitOrigBase = 0;
+    SIZE_T CommitOrigSize = 0;
+    ULONG64 DecommitOrigBase = 0;
+    SIZE_T DecommitOrigSize = 0;
+#endif
     NTSTATUS Status;
 
     switch (Service)
@@ -353,7 +371,78 @@ EmuNtService(
             if (EmuIsCurrentProcess((HANDLE)Arguments[0])) EmuQueryView((PVOID)Arguments[1], &Base, &Size);
             break;
 
+        case EmuNtAllocateVirtualMemory:
+#ifdef _M_ALPHA
+            if (EmuIsCurrentProcess((HANDLE)Arguments[0]) &&
+                (Arguments[4] & MEM_COMMIT) && !(Arguments[4] & MEM_RESERVE) &&
+                Arguments[1] && Arguments[3])
+            {
+                ULONG64 ReqBase = (ULONG64)(ULONG_PTR)(*(PVOID *)Arguments[1]);
+                SIZE_T ReqSize = *(PSIZE_T)Arguments[3];
+                if (ReqBase != 0 && (ReqBase & 0x1FFFULL) != 0)
+                {
+                    CommitOrigBase = ReqBase;
+                    CommitOrigSize = ReqSize;
+                }
+            }
+#endif
+            break;
+
+        case EmuNtFreeVirtualMemory:
+#ifdef _M_ALPHA
+            if (EmuIsCurrentProcess((HANDLE)Arguments[0]) &&
+                (Arguments[3] & MEM_DECOMMIT) && !(Arguments[3] & MEM_RELEASE) &&
+                Arguments[1] && Arguments[2])
+            {
+                ULONG64 ReqBase = (ULONG64)(ULONG_PTR)(*(PVOID *)Arguments[1]);
+                ULONG64 ReqSize = (ULONG64)(*(PSIZE_T)Arguments[2]);
+                ULONG64 Aligned4K = ReqBase & ~0xFFFULL;
+                ULONG64 End4K = (ReqBase + ReqSize + 0xFFFULL) & ~0xFFFULL;
+                SIZE_T Len4K = (SIZE_T)(End4K - Aligned4K);
+                EmuCoreForgetCode((PVOID)(ULONG_PTR)Aligned4K, Len4K);
+                EmuCoreInvalidate((PVOID)(ULONG_PTR)Aligned4K, Len4K);
+                /* Preserve Windows zero-on-recommit semantics (required by jemalloc calloc)
+                   without unmapping adjacent live 4 KB halves of an 8 KB Alpha page. */
+                for (ULONG64 pg = Aligned4K; pg < End4K; pg += 0x1000ULL)
+                {
+                    _SEH2_TRY
+                    {
+                        ULONG64 *q = (ULONG64 *)(ULONG_PTR)pg;
+                        for (ULONG i = 0; i < 512; ++i) q[i] = 0;
+                    }
+                    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+                    {
+                    }
+                    _SEH2_END;
+                }
+                *(PVOID *)Arguments[1] = (PVOID)(ULONG_PTR)Aligned4K;
+                *(PSIZE_T)Arguments[2] = Len4K;
+                return STATUS_SUCCESS;
+            }
+#endif
+            break;
+
         case EmuNtProtectVirtualMemory:
+#ifdef _M_ALPHA
+            if (EmuIsCurrentProcess((HANDLE)Arguments[0]) &&
+                ((Arguments[3] & 0xFF) == PAGE_NOACCESS) &&
+                Arguments[1] && Arguments[2])
+            {
+                ULONG64 ReqBase = (ULONG64)(ULONG_PTR)(*(PVOID *)Arguments[1]);
+                ULONG64 ReqSize = (ULONG64)(*(PSIZE_T)Arguments[2]);
+                ULONG64 Start = (ReqBase + 0x1FFFULL) & ~0x1FFFULL;
+                ULONG64 End = (ReqBase + ReqSize) & ~0x1FFFULL;
+                if (End <= Start)
+                {
+                    if (Arguments[4]) *(PULONG)Arguments[4] = PAGE_READWRITE;
+                    return STATUS_SUCCESS;
+                }
+                DecommitOrigBase = ReqBase;
+                DecommitOrigSize = ReqSize;
+                *(PVOID *)Arguments[1] = (PVOID)(ULONG_PTR)Start;
+                *(PSIZE_T)Arguments[2] = (SIZE_T)(End - Start);
+            }
+#endif
             if (EmuIsCurrentProcess((HANDLE)Arguments[0]))
                 OriginalProtect = EmuCoreForgetCode(*(PVOID *)Arguments[1], *(PSIZE_T)Arguments[2]);
             break;
@@ -361,6 +450,11 @@ EmuNtService(
         case EmuNtTerminateProcess:
             if (!Arguments[0]) EmuCoreBeginTermination();
             break;
+    }
+
+    {
+        static volatile LONG SyscallCount = 0;
+        (void)InterlockedIncrement(&SyscallCount);
     }
 
     Status = (NTSTATUS)EmuInvokeSystemService(Service, Arguments);
@@ -381,7 +475,18 @@ EmuNtService(
 
         case EmuNtAllocateVirtualMemory:
             if (EmuIsCurrentProcess((HANDLE)Arguments[0]))
+            {
                 EmuCoreForgetCode(*(PVOID *)Arguments[1], *(PSIZE_T)Arguments[3]);
+#ifdef _M_ALPHA
+                if (CommitOrigBase != 0)
+                {
+                    ULONG64 Aligned4K = CommitOrigBase & ~0xFFFULL;
+                    ULONG64 End4K = (CommitOrigBase + CommitOrigSize + 0xFFFULL) & ~0xFFFULL;
+                    *(PVOID *)Arguments[1] = (PVOID)(ULONG_PTR)Aligned4K;
+                    *(PSIZE_T)Arguments[3] = (SIZE_T)(End4K - Aligned4K);
+                }
+#endif
+            }
             break;
 
         case EmuNtMapViewOfSection:
@@ -399,6 +504,15 @@ EmuNtService(
                 if (OriginalProtect != 0)
                     *(PULONG)Arguments[4] = OriginalProtect;
                 EmuCoreInvalidate(*(PVOID *)Arguments[1], *(PSIZE_T)Arguments[2]);
+#ifdef _M_ALPHA
+                if (Service == EmuNtFreeVirtualMemory && DecommitOrigBase != 0)
+                {
+                    ULONG64 Aligned4K = DecommitOrigBase & ~0xFFFULL;
+                    ULONG64 End4K = (DecommitOrigBase + DecommitOrigSize + 0xFFFULL) & ~0xFFFULL;
+                    *(PVOID *)Arguments[1] = (PVOID)(ULONG_PTR)Aligned4K;
+                    *(PSIZE_T)Arguments[2] = (SIZE_T)(End4K - Aligned4K);
+                }
+#endif
             }
             break;
 
@@ -411,6 +525,33 @@ EmuNtService(
                 else
                     EmuCoreInvalidate((PVOID)Arguments[1], Service == EmuNtFlushInstructionCache ? Arguments[2] : Arguments[3]);
             }
+            break;
+
+        case EmuNtQueryVirtualMemory:
+#ifdef _M_ALPHA
+            if (EmuIsCurrentProcess((HANDLE)Arguments[0]) &&
+                (MEMORY_INFORMATION_CLASS)Arguments[2] == MemoryBasicInformation &&
+                Arguments[3] && Arguments[4] >= sizeof(MEMORY_BASIC_INFORMATION))
+            {
+                PMEMORY_BASIC_INFORMATION Mbi = (PMEMORY_BASIC_INFORMATION)Arguments[3];
+                if (Mbi->State == MEM_COMMIT && Mbi->Type != MEM_IMAGE && Mbi->AllocationBase)
+                {
+                    _SEH2_TRY
+                    {
+                        if (*(const USHORT *)Mbi->AllocationBase == IMAGE_DOS_SIGNATURE)
+                            Mbi->Type = MEM_IMAGE;
+                    }
+                    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+                    {
+                    }
+                    _SEH2_END;
+                }
+                if (Mbi->Type == MEM_IMAGE && Mbi->Protect == PAGE_EXECUTE_WRITECOPY)
+                {
+                    Mbi->Protect = PAGE_EXECUTE_READ;
+                }
+            }
+#endif
             break;
 
         case EmuNtQuerySystemInformation:

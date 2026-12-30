@@ -24,7 +24,9 @@ EmuFatal(
     _In_ PCSTR Message)
 {
     DbgPrint("AMD64EMU: %s: %08lx\n", Message, Status);
+#ifndef _M_ALPHA64
     Felix86NtReportError(Message, Status);
+#endif
     NtTerminateProcess(NtCurrentProcess(), Status);
     for (;;) NtYieldExecution();
 }
@@ -154,10 +156,10 @@ EmuBuildNativeStartContext(
     _Out_ AMD64_CONTEXT *Start)
 {
     RtlZeroMemory(Start, sizeof(*Start));
-    Start->Rcx = Native->A0;
-    Start->Rdx = Native->A1;
-    Start->Rsp = (Native->Sp & ~(ULONG64)15) - 5 * sizeof(ULONG64);
-    Start->Rip = Native->Pc == EmuProcess.NativeRtlUserThreadStart ? EmuProcess.RtlUserThreadStart : Native->Pc;
+    Start->Rcx = EMU_CTX_A0(Native);
+    Start->Rdx = EMU_CTX_A1(Native);
+    Start->Rsp = (EMU_CTX_SP(Native) & ~(ULONG64)15) - 5 * sizeof(ULONG64);
+    Start->Rip = EMU_CTX_PC(Native) == EmuProcess.NativeRtlUserThreadStart ? EmuProcess.RtlUserThreadStart : EMU_CTX_PC(Native);
     Start->MxCsr = 0x1F80;
     Start->FltSave.ControlWord = 0x27F;
     Start->FltSave.MxCsr = 0x1F80;
@@ -180,15 +182,22 @@ EmuBuildStartContext(
     PCONTEXT Native = &Host->StartContext;
     PEMU_THREAD_START Record;
 
-    if (Native->Pc != (ULONG_PTR)EmuGuestThreadEntry)
+    if (EMU_CTX_PC(Native) != (ULONG_PTR)EmuGuestThreadEntry)
     {
         EmuBuildNativeStartContext(Native, Start);
         return;
     }
 
-    Record = (PEMU_THREAD_START)Native->A0;
+    Record = (PEMU_THREAD_START)EMU_CTX_A0(Native);
     *Start = Record->Context;
     RtlFreeHeap(RtlGetProcessHeap(), 0, Record);
+
+    /* Windows x64 ABI requires RSP % 16 == 8 at entry (e.g. RtlUserThreadStart);
+       BaseInitializeContext passes StackBase (16-byte aligned), which misaligns
+       all __ALIGNED(16) locals (such as SRWLOCK waitblocks, colliding with bit 3
+       RTL_SRWLOCK_CONTENTION_LOCK) and leaves RSP on the unmapped top page. */
+    if ((Start->Rsp & 0xF) == 0)
+        Start->Rsp -= 5 * sizeof(ULONG64);
 
     Start->ContextFlags = CONTEXT_AMD64_FULL | CONTEXT_AMD64_SEGMENTS;
     Start->SegCs = EMU_SEG_CODE;
@@ -225,6 +234,17 @@ EmuThreadStart(
     Host->HostData = Thread;
 
     EmuBuildStartContext(Host, &Start);
+    {
+        extern volatile LONG EmuStartedThreads;
+        InterlockedIncrement(&EmuStartedThreads);
+    }
+    DbgPrint("EMU-THREAD-START: tid=%p host_pc=%p guest_rip=%p guest_rcx=%p guest_rdx=%p guest_rsp=%p\n",
+             NtCurrentTeb()->ClientId.UniqueThread,
+             (PVOID)(ULONG_PTR)EMU_CTX_PC(&Host->StartContext),
+             (PVOID)(ULONG_PTR)Start.Rip,
+             (PVOID)(ULONG_PTR)Start.Rcx,
+             (PVOID)(ULONG_PTR)Start.Rdx,
+             (PVOID)(ULONG_PTR)Start.Rsp);
     Status = EmuStartGuest(Thread, &Start);
     if (!NT_SUCCESS(Status)) EmuFatal(Status, "guest thread start failed");
 

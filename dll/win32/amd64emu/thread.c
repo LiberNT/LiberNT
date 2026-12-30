@@ -82,20 +82,20 @@ EmuCreateThread(
 
     RtlZeroMemory(&Context, sizeof(Context));
     Context.ContextFlags = CONTEXT_FULL;
-    Context.Sp = GuestContext->Rsp & ~(ULONG64)15;
+    EMU_CTX_SP(&Context) = GuestContext->Rsp & ~(ULONG64)15;
     if (Local)
     {
         Start = RtlAllocateHeap(RtlGetProcessHeap(), 0, sizeof(*Start));
         if (!Start) return STATUS_NO_MEMORY;
         Start->Context = *GuestContext;
-        Context.Pc = (ULONG_PTR)EmuGuestThreadEntry;
-        Context.A0 = (ULONG_PTR)Start;
+        EMU_CTX_SET_ENTRY(&Context, EmuGuestThreadEntry);
+        EMU_CTX_A0(&Context) = (ULONG_PTR)Start;
     }
     else
     {
-        Context.Pc = EmuProcess.NativeRtlUserThreadStart;
-        Context.A0 = GuestContext->Rcx;
-        Context.A1 = GuestContext->Rdx;
+        EMU_CTX_SET_ENTRY(&Context, EmuProcess.NativeRtlUserThreadStart);
+        EMU_CTX_A0(&Context) = GuestContext->Rcx;
+        EMU_CTX_A1(&Context) = GuestContext->Rdx;
     }
 
     Arguments[5] = (ULONG_PTR)&Context;
@@ -114,6 +114,8 @@ EmuExitThread(
     PTEB GuestTeb = Thread->GuestTeb;
     PVOID Base;
     SIZE_T Size;
+
+    DbgPrint("EMU-EXIT-THREAD: tid=%p status=%08lx\n", NtCurrentTeb()->ClientId.UniqueThread, ExitStatus);
 
     EmuUnregisterThread(Thread);
     Host->HostData = NULL;

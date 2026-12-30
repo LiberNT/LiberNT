@@ -25,6 +25,20 @@
 #define EMU_MAX_SERVICE_ARGUMENTS 32
 #define EMU_ADDRESS_SPACE_SIZE    ((SIZE_T)1 << 47)
 
+#ifdef _M_ALPHA
+#define EMU_CTX_PC(c)  ((c)->Fir)
+#define EMU_CTX_SP(c)  ((c)->IntSp)
+#define EMU_CTX_A0(c)  ((c)->IntA0)
+#define EMU_CTX_A1(c)  ((c)->IntA1)
+#define EMU_CTX_SET_ENTRY(c, fn) do { (c)->Fir = (ULONG64)(ULONG_PTR)(fn); (c)->IntT12 = (ULONG64)(ULONG_PTR)(fn); } while (0)
+#else
+#define EMU_CTX_PC(c)  ((c)->Pc)
+#define EMU_CTX_SP(c)  ((c)->Sp)
+#define EMU_CTX_A0(c)  ((c)->A0)
+#define EMU_CTX_A1(c)  ((c)->A1)
+#define EMU_CTX_SET_ENTRY(c, fn) do { (c)->Pc = (ULONG64)(ULONG_PTR)(fn); } while (0)
+#endif
+
 #define EMU_SEG_CODE 0x33
 #define EMU_SEG_DATA 0x2B
 #define EMU_SEG_TEB  0x53

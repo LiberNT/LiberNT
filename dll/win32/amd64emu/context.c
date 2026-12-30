@@ -174,7 +174,7 @@ EmuGetStartContextThread(
     Status = NtGetContextThread(ThreadHandle, &Native);
     if (!NT_SUCCESS(Status)) return Status;
 
-    if (Native.Pc != EmuProcess.NativeRtlUserThreadStart)
+    if (EMU_CTX_PC(&Native) != EmuProcess.NativeRtlUserThreadStart)
     {
         Status = NtQueryInformationThread(ThreadHandle, ThreadBasicInformation, &Thread, sizeof(Thread), NULL);
         if (!NT_SUCCESS(Status)) return Status;
@@ -214,7 +214,7 @@ EmuGetNativeViewContextThread(
     Native.ContextFlags = CONTEXT_FULL;
     Status = NtGetContextThread(ThreadHandle, &Native);
     if (!NT_SUCCESS(Status)) return Status;
-    if (Native.Pc == EmuProcess.NativeRtlUserThreadStart)
+    if (EMU_CTX_PC(&Native) == EmuProcess.NativeRtlUserThreadStart)
     {
         EmuBuildNativeStartContext(&Native, Context);
         Context->ContextFlags = Flags;
@@ -222,8 +222,8 @@ EmuGetNativeViewContextThread(
     }
     if ((Flags & CONTEXT_AMD64_CONTROL) == CONTEXT_AMD64_CONTROL)
     {
-        Context->Rip = Native.Pc;
-        Context->Rsp = Native.Sp;
+        Context->Rip = EMU_CTX_PC(&Native);
+        Context->Rsp = EMU_CTX_SP(&Native);
     }
     return STATUS_SUCCESS;
 }

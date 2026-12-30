@@ -1,4 +1,76 @@
 
+if(ARCH STREQUAL "alpha")
+    spec2def(amd64emu.dll amd64emu.spec ADD_IMPORTLIB)
+
+    add_custom_command(
+        OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/amd64emu.exp.o
+        COMMAND ${CMAKE_DLLTOOL} -d ${CMAKE_CURRENT_BINARY_DIR}/amd64emu.def -e ${CMAKE_CURRENT_BINARY_DIR}/amd64emu.exp.o -D amd64emu.dll
+        DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/amd64emu.def
+        COMMENT "Generating Alpha64 amd64emu.exp export object")
+
+    set_source_files_properties(w32ksignature.cpp PROPERTIES COMPILE_OPTIONS "-Wno-missing-declarations;-fpermissive;-Wno-error")
+    set_source_files_properties(alpha/cpu_interp.c PROPERTIES COMPILE_OPTIONS "-O3;-mieee")
+    set_source_files_properties(alpha/jit_cache.c PROPERTIES COMPILE_OPTIONS "-O3")
+    set_source_files_properties(alpha/jit_translate.c PROPERTIES COMPILE_OPTIONS "-O3")
+
+    list(APPEND ALPHA_EMU_SOURCE
+        ${LIBERNT_SOURCE_DIR}/dll/ntdll/chpedynfntbl.c
+        ${LIBERNT_SOURCE_DIR}/dll/ntdll/chpeunwind.c
+        apc.c
+        attach.c
+        bridge.c
+        callback.c
+        context.c
+        exception.c
+        hostcall.c
+        image.c
+        process.c
+        redirect.c
+        seh.c
+        syscall.c
+        thread.c
+        usercallback.c
+        alpha/cpu_interp.c
+        alpha/jit_cache.c
+        alpha/jit_translate.c
+        signature.cpp
+        w32ksignature.cpp
+        amd64emu.h)
+
+    add_library(amd64emu MODULE
+        ${ALPHA_EMU_SOURCE}
+        invoke_alpha.S
+        alpha/jit_trampoline.S
+        ${CMAKE_CURRENT_BINARY_DIR}/amd64emu_stubs.c
+        ${CMAKE_CURRENT_BINARY_DIR}/amd64emu.exp.o)
+
+    set_module_type(amd64emu win32dll ENTRYPOINT 0 IMAGEBASE 0x3d00000000)
+    target_include_directories(amd64emu PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${LIBERNT_SOURCE_DIR}/ntos/include
+        ${LIBERNT_SOURCE_DIR}/subsystems/win/win32k
+        ${LIBERNT_SOURCE_DIR}/subsystems/win/win32k/include)
+    target_compile_definitions(amd64emu PRIVATE
+        NTDDI_VERSION=${LIBERNT_TARGET_NTDDI}
+        _CRT_DECLARE_NONSTDC_NAMES=1
+        _CRT_NONSTDC_NO_DEPRECATE)
+    target_link_libraries(amd64emu
+        ${CMAKE_CURRENT_BINARY_DIR}/amd64emu.exp.o
+        crtmath
+        libcntpr
+        ${PSEH_LIB})
+    set_target_properties(amd64emu PROPERTIES CXX_STANDARD 20 CXX_EXTENSIONS ON)
+    add_importlibs(amd64emu ntdll)
+    add_cd_file(TARGET amd64emu DESTINATION libernt/system32 FOR all)
+
+    add_executable(amd64host host.c)
+    set_module_type(amd64host nativecui ENTRYPOINT EmuHostEntry IMAGEBASE 0x3d10000000)
+    target_link_options(amd64host PRIVATE -Wl,--stack,0x100000)
+    add_importlibs(amd64host amd64emu ntdll)
+    add_cd_file(TARGET amd64host DESTINATION libernt/system32 FOR all)
+    return()
+endif()
+
 include(${LIBERNT_SOURCE_DIR}/submodules/felix86.cmake)
 if(NOT FELIX86_AVAILABLE)
     return()
