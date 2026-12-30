@@ -15,7 +15,6 @@
 #define BLOCK 0x10000
 #define BLOCKS 0x14001
 #define SAVED 56
-#define COPY_STEP 0x40000
 #define SIZE (8 * 1048576 + 123)
 #define HALF (4 * 1048576)
 #define T0 0x01D9000011111100LL
@@ -465,7 +464,7 @@ static VOID TestContinues(VOID)
         CheckWhole("killed twice");
 
         Start(SIZE, Sides[i].Source, Sides[i].Target);
-        HOST_CHECK(Copy(R, NOTHING, 0) && Calls == 130 && SavedWrites == 32 && BytesRead == SIZE + SAVED);
+        HOST_CHECK(Copy(R, NOTHING, 0) && Calls == 130 && SavedWrites == 33 && BytesRead == SIZE + SAVED);
         CheckWhole("not interrupted");
         HOST_CHECK(Copy(R, NOTHING, 0) && Call[0].Total == 0 && BytesRead == SIZE + SAVED);
         CheckWhole("over a finished copy");
@@ -633,7 +632,7 @@ static VOID TestErrors(VOID)
     {
         { "reading in the middle", 5 * 1048576, -1, 0, 5 * 1048576 },
         { "writing in the middle", -1, 5 * 1048576 + BLOCK, 0, 5 * 1048576 },
-        { "reading before the first saved position", 2 * BLOCK, -1, 0, -1 },
+        { "reading before the first saved position", 2 * BLOCK, -1, 0, 0 },
         { "saving the first position", -1, 0, SAVED, 0 },
     };
     ULONG i, j;
@@ -645,10 +644,10 @@ static VOID TestErrors(VOID)
         FailWrite = Cases[i].Write;
         FailWriteLength = Cases[i].Length;
         HOST_CHECK_MSG(!Copy(R, NOTHING, 0) && LastError == ERROR_GEN_FAILURE, "%s: error %u", Cases[i].Name, LastError);
-        HOST_CHECK_MSG(Target.Exists == (Cases[i].From >= 0), "%s: target kept %d", Cases[i].Name, Target.Exists);
+        HOST_CHECK_MSG(Target.Exists, "%s: the target is gone", Cases[i].Name);
         FailRead = FailWrite = -1;
         HOST_CHECK(Copy(R, NOTHING, 0));
-        HOST_CHECK_MSG(Call[0].Total == max(Cases[i].From, 0), "%s: from %lld", Cases[i].Name, Call[0].Total);
+        HOST_CHECK_MSG(Call[0].Total == Cases[i].From, "%s: from %lld", Cases[i].Name, Call[0].Total);
         CheckWhole(Cases[i].Name);
     }
 
@@ -674,7 +673,7 @@ static VOID TestErrors(VOID)
         HOST_CHECK(Target.Written != Source.Written);
         FailWrite = -1;
         HOST_CHECK(Copy(R, NOTHING, 0));
-        HOST_CHECK_MSG(Call[0].Total == (i == 0 ? SIZE / COPY_STEP * COPY_STEP : 0), "torn after %u: from %lld", i, Call[0].Total);
+        HOST_CHECK_MSG(Call[0].Total == (i == 0 ? SIZE : 0), "torn after %u: from %lld", i, Call[0].Total);
         CheckWhole("torn");
     }
     for (i = 1; i < SAVED; i++)

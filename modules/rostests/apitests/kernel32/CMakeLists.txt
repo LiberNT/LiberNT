@@ -98,6 +98,7 @@ list(APPEND SOURCE
     OplockFilter.c
     OplockLevel2Break.c
     CopyFileProgress.c
+    CopyFileRestart.c
     CopyFileSharing.c
     CpuSetsApi.c
     CreateAfterMissingName.c
