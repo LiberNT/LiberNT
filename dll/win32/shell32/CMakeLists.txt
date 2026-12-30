@@ -173,7 +173,11 @@ add_library(shell32_shared STATIC
     debughlp.cpp
     nsutils.cpp
     shldataobject.cpp
-    shlfolder.cpp)
+    folderbind.cpp
+    foldercolumns.cpp
+    folderitems.cpp
+    folderkeys.cpp
+    folderopen.cpp)
 target_compile_definitions(shell32_shared PRIVATE UNICODE _UNICODE CONST_VTABLE)
 target_link_libraries(shell32_shared PRIVATE atl_classes libmsvcrt oldnames)
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU")

@@ -64,6 +64,7 @@ extern void func_DragDropAlt(void);
 extern void func_DriveOptimizeAvailability(void);
 extern void func_ExplorerCommandVerb(void);
 extern void func_ExtractIconEx(void);
+extern void func_FileSystemFolder(void);
 extern void func_FileTypeName(void);
 extern void func_FindExecutable(void);
 extern void func_FolderItemsEnum(void);
@@ -273,6 +274,7 @@ const struct test winetest_testlist[] =
     { "DriveOptimizeAvailability", func_DriveOptimizeAvailability },
     { "ExplorerCommandVerb", func_ExplorerCommandVerb },
     { "ExtractIconEx", func_ExtractIconEx },
+    { "FileSystemFolder", func_FileSystemFolder },
     { "FileTypeName", func_FileTypeName },
     { "FindExecutable", func_FindExecutable },
     { "FolderItemsEnum", func_FolderItemsEnum },
