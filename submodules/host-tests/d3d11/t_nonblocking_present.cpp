@@ -33,6 +33,8 @@ static LPVOID StartedContext;
 static jmp_buf ThreadExit;
 static UINT Creates, FailingCreate;
 static bool Adding, NoScanout;
+static EVENT *GivenBack[2];
+static UINT GivenBackCount, Waits;
 
 #define CHECK(Condition) \
     do { ++Checks; if (!(Condition)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #Condition); ++Failures; } } while (0)
@@ -158,6 +160,26 @@ DWORD WINAPI WaitForSingleObject(HANDLE Object, DWORD Timeout)
 
 DWORD WINAPI WaitForMultipleObjects(DWORD Count, const HANDLE *Handles, BOOL All, DWORD Timeout)
 {
+    if (Handles[0] != &Stop)
+    {
+        CHECK(!All && Timeout == INFINITE);
+        if (Waits == GivenBackCount)
+        {
+            ++Blocked;
+            return WAIT_TIMEOUT;
+        }
+        EVENT *Event = GivenBack[Waits++];
+        for (DWORD i = 0; i < Count; i++)
+        {
+            CHECK(!static_cast<EVENT *>(Handles[i])->Set);
+            if (Handles[i] != Event)
+                continue;
+            Event->Set = TRUE;
+            return WAIT_OBJECT_0 + i;
+        }
+        CHECK(!"waits for every buffer that can come back");
+        return WAIT_TIMEOUT;
+    }
     if (!static_cast<EVENT *>(Handles[1])->Set)
         return WAIT_OBJECT_0;
     static_cast<EVENT *>(Handles[1])->Set = FALSE;
@@ -269,7 +291,8 @@ Start(UINT Count, UINT Spare)
     DXGI_SWAP_CHAIN_DESC1 Desc = {};
 
     Buffers = Count + Spare;
-    Released = Blocked = Presents = SentCount = 0;
+    Released = Blocked = Presents = SentCount = Waits = GivenBackCount = 0;
+    Device->pending_releases = 0;
     native_publish_queue.head = native_publish_queue.tail = NULL;
     Idle.Set = TRUE;
     Wake.Set = Stop.Set = FALSE;
@@ -399,6 +422,78 @@ TestTwoFrames(void)
     CHECK(!Done[NEXT].Set && !Blocked);
 }
 
+/* The display shows one buffer and is given another, and a complete frame waits behind them. The new frame
+ * takes its place only once the GPU has finished it, which is after Present: the program goes on with that buffer. */
+static void
+TestReplacedFrame(void)
+{
+    Start(3, 1);
+    Done[2].Set = Done[3].Set = Release[4].Set = FALSE;
+    Chain->newest_waiting = true;
+    Chain->newest.release = &Release[4];
+    CHECK(Chain->Present1(0, 0, NULL) == S_OK);
+    CHECK(!Blocked && !Waits);
+    CHECK(Chain->buffers[0]->pending_release != NULL);
+    CHECK(native_publish_queue.head != NULL);
+    if (!native_publish_queue.head)
+        return;
+    static_cast<EVENT *>(native_publish_queue.head->completion)->Set = TRUE;
+    Chain->CompletePublish(native_publish_queue.head);
+    CHECK(Release[4].Set);
+    NativeWaitPendingRelease(Chain->buffers[0]);
+    CHECK(!Blocked && !Waits);
+    CHECK(BackBuffer() == 4);
+    CHECK(!Chain->buffers[0]->pending_release && !Chain->buffers[0]->pending_scanout && !Device->pending_releases);
+    CHECK(IsBusy(SHOWN) && !Done[2].Set && !Done[3].Set);
+}
+
+/* The program draws while every buffer is busy: the first one that DWM and the display have both given back is used */
+static void
+TestFirstFree(UINT Share, bool OnScreen)
+{
+    Start(3, 1);
+    for (UINT Busy = NEXT; Busy <= Buffers; Busy++)
+        Release[Busy].Set = Done[Busy].Set = FALSE;
+    CHECK(Chain->Present1(0, 0, NULL) == S_OK);
+    CHECK(!Blocked && !Waits);
+    if (OnScreen)
+        GivenBack[GivenBackCount++] = &Release[Share];
+    else
+        Release[Share].Set = TRUE;
+    GivenBack[GivenBackCount++] = &Done[Share];
+    NativeWaitPendingRelease(Chain->buffers[0]);
+    CHECK(!Blocked && Waits == GivenBackCount);
+    CHECK(BackBuffer() == Share);
+    CHECK(!Chain->buffers[0]->pending_release && !Chain->buffers[0]->pending_scanout && !Device->pending_releases);
+    for (UINT Busy = SHOWN; Busy <= Buffers; Busy++)
+        CHECK(IsBusy(Busy) == (Busy != Share));
+}
+
+/* With VSync the frames are shown in order, and a buffer the chain has dropped can only come back by itself */
+static void
+TestOwnBuffer(bool Dropped)
+{
+    NativeTexture2D *Buffer;
+
+    Start(3, 1);
+    Release[NEXT].Set = Done[NEXT].Set = FALSE;
+    if (Dropped)
+        for (UINT Busy = NEXT; Busy <= Buffers; Busy++)
+            Release[Busy].Set = FALSE;
+    CHECK(Chain->Present1(Dropped ? 0 : 1, 0, NULL) == S_OK);
+    Buffer = Chain->buffers[0];
+    CHECK(Buffer->pending_release == &Release[NEXT] && Buffer->pending_scanout == &Done[NEXT]);
+    if (Dropped)
+        Buffer->chain = NULL;
+    Release[3].Set = TRUE;
+    Release[NEXT].Set = Done[NEXT].Set = TRUE;
+    NativeWaitPendingRelease(Buffer);
+    CHECK(!Blocked && !Waits);
+    CHECK(BackBuffer() == NEXT);
+    CHECK(!Buffer->pending_release && !Buffer->pending_scanout && !Device->pending_releases);
+    Buffer->chain = Chain;
+}
+
 /* A thread that ends needs the loader lock, which the program can hold while it gives the chain back */
 static void
 TestLastRelease(bool Running)
@@ -471,6 +566,12 @@ main(void)
                 for (UINT Case = 0; Case < 8; Case++)
                     TestPresent(Count, Spare, Busy, Case & 1, Case >> 1 & 1, Case & 4 ? DXGI_PRESENT_DO_NOT_WAIT : 0);
     TestTwoFrames();
+    TestReplacedFrame();
+    for (UINT Share = NEXT; Share <= 4; Share++)
+        for (UINT Case = 0; Case < 2; Case++)
+            TestFirstFree(Share, Case);
+    TestOwnBuffer(false);
+    TestOwnBuffer(true);
     TestLastRelease(false);
     TestLastRelease(true);
     for (UINT Count = 2; Count <= 4; Count++)
