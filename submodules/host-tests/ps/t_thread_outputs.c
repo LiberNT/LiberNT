@@ -7,11 +7,17 @@
  */
 
 #include "threadhost.h"
+#include <setjmp.h>
 #include <sys/mman.h>
 
+#define JOB_HANDLE ((HANDLE)(ULONG_PTR)0x48)
+
+static OBJECT_TYPE JobType;
 static EJOB Job, ParentJob;
 static PEJOB JoinedJob, JobMeanwhile;
-static KAFFINITY ConfineTo;
+static KAFFINITY ConfineTo, NewLimit;
+static BOOLEAN Limiting, Limited;
+static jmp_buf Waits;
 static HANDLE Written;
 static CLIENT_ID ClientId;
 static PVOID TebAddress, Page;
@@ -30,6 +36,40 @@ ChangeProcess(void)
         ProcessAffinity = ConfineTo;
     if (JobMeanwhile != NULL)
         First.Job = JobMeanwhile;
+}
+
+/* Whoever waits for a lock begins again once it is free */
+BOOLEAN
+ExAcquireResourceExclusiveLite(PERESOURCE Resource, BOOLEAN Wait)
+{
+    if (Resource->ActiveCount != 0 && Limiting)
+        longjmp(Waits, 1);
+    HOST_CHECK(Resource->ActiveCount == 0);
+    Resource->ActiveCount = 1;
+    Resource->Flag |= 0x80;
+    Resource->OwnerEntry.OwnerThread = (ERESOURCE_THREAD)KeGetCurrentThread();
+    return TRUE;
+}
+
+/* Another thread limits the job to some processors, as soon as it gets the locks */
+static void
+LimitJob(void)
+{
+    JOBOBJECT_BASIC_LIMIT_INFORMATION Limits = { .LimitFlags = JOB_OBJECT_LIMIT_AFFINITY, .Affinity = NewLimit };
+    CHAR Mode = Creator.Tcb.PreviousMode;
+
+    Creator.Tcb.PreviousMode = KernelMode;
+    Handles[3] = (TEST_HANDLE){ JOB_HANDLE, &Job, PsJobType, JOB_OBJECT_ALL_ACCESS, FALSE };
+    InitializeListHead(&Job.ProcessListHead);
+    InsertTailList(&Job.ProcessListHead, &First.JobLinks);
+    Limiting = TRUE;
+    if (setjmp(Waits) == 0)
+    {
+        HOST_CHECK(NtSetInformationJobObject(JOB_HANDLE, JobObjectBasicLimitInformation, &Limits, sizeof(Limits)) == STATUS_SUCCESS);
+        Limited = TRUE;
+    }
+    Limiting = FALSE;
+    Creator.Tcb.PreviousMode = Mode;
 }
 
 static void
@@ -128,7 +168,8 @@ Works(const char *What, BOOLEAN Suspended, KAFFINITY Mask, ULONG Number)
     NTSTATUS Status = Create(&Written, Suspended, STATUS_SUCCESS);
 
     HOST_CHECK_MSG(Status == STATUS_SUCCESS, "%s: %#x", What, (unsigned)Status);
-    HOST_CHECK(Written == THREAD_HANDLE && ThreadHandles == 1 && LiveRegions(&First) == 1 && Made == 1);
+    HOST_CHECK(Written == THREAD_HANDLE && ThreadHandle() && LiveRegions(&First) == 1 && Made == 1);
+    HOST_CHECK(MadeHandles[0][ThreadKind].Access == THREAD_ALL_ACCESS && AccessStates == 0 && ThreadNotices == 1);
     HOST_CHECK(Wanted.TotalLength == 0 || (ClientId.UniqueProcess == PROCESS_ID && ClientId.UniqueThread == THREAD_ID));
     HOST_CHECK(Wanted.TotalLength == 0 || TebAddress == &Teb);
     HOST_CHECK(Readied == 1 && Held == Suspended && UserModeEntries == !Suspended && Terminations == 0);
@@ -146,10 +187,14 @@ Fails(const char *What, PHANDLE Handle, BOOLEAN Suspended, NTSTATUS Insert, NTST
 {
     NTSTATUS Status = Create(Handle, Suspended, Insert);
     const char *State = Suspended ? ", suspended" : "";
+    BOOLEAN Opened = Handle == Page && Wanted.Attributes[0].ValuePtr != Page;
 
     HOST_CHECK_MSG(Written == NULL, "%s%s: handle %p is returned", What, State, Written);
     HOST_CHECK_MSG(Status == Expected, "%s%s: %#x, not %#x", What, State, (unsigned)Status, (unsigned)Expected);
-    HOST_CHECK_MSG(ThreadHandles == 0 && Handles[4].Value == NULL, "%s%s: a handle stays open", What, State);
+    HOST_CHECK_MSG(OpenHandles(FALSE) + OpenHandles(TRUE) == 0, "%s%s: a handle stays open", What, State);
+    HOST_CHECK_MSG(HandlesMade[0][ThreadKind] == Opened, "%s%s: %u handles are made", What, State,
+                   (unsigned)HandlesMade[0][ThreadKind]);
+    HOST_CHECK(AccessStates == 0);
     HOST_CHECK_MSG(UserModeEntries == 0, "%s%s: the thread runs in user mode", What, State);
     HOST_CHECK_MSG(Made == Thread && Readied == Thread && Held == 0 && Terminations == Thread,
                    "%s%s: made %u, readied %u, held %u, ended %u", What, State, (unsigned)Made, (unsigned)Readied,
@@ -252,6 +297,57 @@ CheckJobMeanwhile(BOOLEAN Suspended)
     ConfineTo = 0;
 }
 
+/* A limit that is set while a thread is being placed holds for that thread too */
+static void
+CheckLimitMeanwhile(BOOLEAN Suspended)
+{
+    KAFFINITY Mask;
+
+    AtPlace = LimitJob;
+    JoinedJob = &Job;
+    for (Mask = 1; Mask <= ALL_PROCESSORS; Mask++)
+    {
+        WantJobs(0, 0);
+        NewLimit = 0x1;
+        Limited = FALSE;
+        WantAffinity(0, Mask);
+        HOST_CHECK(Create(&Written, Suspended, STATUS_SUCCESS) == STATUS_SUCCESS && Readied == 1);
+        if (!Limited)
+            LimitJob();
+        HOST_CHECK(Limited && Job.Affinity.Bitmap[0] == NewLimit);
+        HOST_CHECK_MSG((Affinity & ~NewLimit) == 0, "limited to %#zx while its thread is placed: the thread runs on %#zx",
+                       (size_t)NewLimit, (size_t)Affinity);
+        HOST_CHECK(Job.JobLock.ActiveCount == 0 && PspJobListLock.ActiveCount == 0);
+    }
+    JoinedJob = NULL;
+    AtPlace = NULL;
+}
+
+/* The handle has the access and the attributes its creator asked for */
+static void
+CheckHandle(ACCESS_MASK Access, ULONG HandleAttributes, NTSTATUS Open, NTSTATUS Expected)
+{
+    OBJECT_ATTRIBUTES Attributes;
+    BOOLEAN Kernel = (HandleAttributes & OBJ_KERNEL_HANDLE) != 0;
+    BOOLEAN Works = NT_SUCCESS(Expected);
+    HANDLE Handle = NULL;
+    NTSTATUS Status;
+
+    ResetHost(PROCESS_CREATE_THREAD);
+    Meanwhile = NULL;
+    OpenStatus = Open;
+    InitializeObjectAttributes(&Attributes, NULL, HandleAttributes, NULL, NULL);
+    Status = NtCreateThreadEx(&Handle, Access, &Attributes, USER_HANDLE, (PVOID)(ULONG_PTR)0x401000, NULL, 0, 0, 0, 0, NULL);
+    HOST_CHECK_MSG(Status == Expected && Handle == MadeHandles[Kernel][ThreadKind].Value && (Handle != NULL) == Works,
+                   "access %#x, attributes %#x: %#x, handle %p", (unsigned)Access, (unsigned)HandleAttributes,
+                   (unsigned)Status, Handle);
+    HOST_CHECK(!Works || MadeHandles[Kernel][ThreadKind].Access == Access);
+    HOST_CHECK(OpenHandles(FALSE) + OpenHandles(TRUE) == Works && AccessStates == 0 && Readied == 1);
+    HOST_CHECK(UserModeEntries == Works && Terminations == !Works && LiveRegions(&First) == Works);
+    HOST_CHECK(ProcessReferences == 1 && ThreadReferences == 1 + Works);
+    Meanwhile = ChangeProcess;
+}
+
 static void
 CheckListLength(void)
 {
@@ -288,8 +384,10 @@ main(void)
     Page = mmap(NULL, PAGE_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (Page == MAP_FAILED)
         HostFail("mmap");
+    PsJobType = &JobType;
     Meanwhile = ChangeProcess;
     AtReady = RememberStart;
+    PspThreadNotifyRoutineCount = 1;
 
     for (Suspended = 0; Suspended < 2; Suspended++)
     {
@@ -306,9 +404,17 @@ main(void)
             CheckJobPlaces("job in a limited job", 0, 0x5, (BOOLEAN)Suspended);
             CheckJobPlaces("two limited jobs", 0x3, 0x6, (BOOLEAN)Suspended);
             CheckJobMeanwhile((BOOLEAN)Suspended);
+            CheckLimitMeanwhile((BOOLEAN)Suspended);
             Want(&ClientId, &TebAddress);
             Fails("insertion", &Written, (BOOLEAN)Suspended, STATUS_ACCESS_DENIED, STATUS_ACCESS_DENIED, TRUE);
+            CheckHandle(THREAD_QUERY_INFORMATION, 0, STATUS_SUCCESS, STATUS_SUCCESS);
+            CheckHandle(THREAD_ALL_ACCESS, OBJ_INHERIT, STATUS_SUCCESS, STATUS_SUCCESS);
+            CheckHandle(THREAD_ALL_ACCESS, 0, STATUS_INSUFFICIENT_RESOURCES, STATUS_INSUFFICIENT_RESOURCES);
+            CheckHandle(0, 0, STATUS_SUCCESS, Mode == KernelMode ? STATUS_SUCCESS : STATUS_ACCESS_DENIED);
         }
+        Creator.Tcb.PreviousMode = KernelMode;
+        CheckHandle(THREAD_ALL_ACCESS, OBJ_KERNEL_HANDLE, STATUS_SUCCESS, STATUS_SUCCESS);
+        Creator.Tcb.PreviousMode = UserMode;
 
         Want(Page, NULL);
         Fails("client ID", &Written, (BOOLEAN)Suspended, STATUS_SUCCESS, STATUS_ACCESS_VIOLATION, TRUE);

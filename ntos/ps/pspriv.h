@@ -90,10 +90,36 @@ typedef struct _PSP_CREATE_ATTRIBUTES
     UNICODE_STRING CapturedImageName;
 } PSP_CREATE_ATTRIBUTES, *PPSP_CREATE_ATTRIBUTES;
 
+typedef struct _PSP_CREATOR_ACCESS
+{
+    ACCESS_STATE State;
+    AUX_ACCESS_DATA AuxData;
+    ULONG HandleAttributes;
+    KPROCESSOR_MODE AccessMode;
+} PSP_CREATOR_ACCESS, *PPSP_CREATOR_ACCESS;
+
+NTSTATUS
+NTAPI
+PspInsertNewObject(
+    _In_ PVOID Object,
+    _In_ POBJECT_TYPE ObjectType,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_ KPROCESSOR_MODE AccessMode,
+    _Out_ PPSP_CREATOR_ACCESS Access);
+
+NTSTATUS
+NTAPI
+PspOpenNewObject(
+    _In_ PVOID Object,
+    _In_ POBJECT_TYPE ObjectType,
+    _Inout_ PPSP_CREATOR_ACCESS Access,
+    _Out_ PHANDLE Handle);
+
 NTSTATUS
 NTAPI
 PspCreateImageProcess(
-    _Out_ PHANDLE ProcessHandle,
+    _Outptr_ PEPROCESS *NewProcess,
+    _Out_ PPSP_CREATOR_ACCESS Access,
     _In_ ACCESS_MASK DesiredAccess,
     _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes,
     _In_ HANDLE ParentProcess,

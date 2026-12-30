@@ -149,6 +149,24 @@ ObpValidateAccessMask(
 }
 
 /*
+ * Whoever creates an object is given the access it asked for; the
+ * descriptor it supplied governs the opens that come after, so the
+ * only thing filtered here is what the type does not define.
+ */
+static
+VOID
+ObpGrantCreatorAccess(
+    _In_ POBJECT_TYPE ObjectType,
+    _Inout_ PACCESS_STATE AccessState)
+{
+    AccessState->PreviouslyGrantedAccess =
+        (AccessState->RemainingDesiredAccess |
+         AccessState->PreviouslyGrantedAccess) &
+        (ObjectType->TypeInfo.ValidAccessMask | ACCESS_SYSTEM_SECURITY);
+    AccessState->RemainingDesiredAccess = 0;
+}
+
+/*
  * The create information is only needed until the object is named and secured.
  * Letting it go is what turns a new object into a live one.
  */
@@ -713,17 +731,8 @@ ObpIncrementHandleCount(
 
         if (OpenReason == ObCreateHandle)
         {
-            /*
-             * Whoever creates an object is given the access it asked for; the
-             * descriptor it supplied governs the opens that come after, so the
-             * only thing filtered here is what the type does not define.
-             */
             /* TODO: no object-creation audit alarm is raised */
-            AccessState->PreviouslyGrantedAccess =
-                (AccessState->RemainingDesiredAccess |
-                 AccessState->PreviouslyGrantedAccess) &
-                (ObjectType->TypeInfo.ValidAccessMask | ACCESS_SYSTEM_SECURITY);
-            AccessState->RemainingDesiredAccess = 0;
+            ObpGrantCreatorAccess(ObjectType, AccessState);
         }
         else if (CheckMode != KernelMode && CheckObjectAccess &&
                  OpenReason == ObOpenHandle &&
@@ -2202,6 +2211,12 @@ ObInsertObject(
     else
     {
         RealStatus = ChargeStatus;
+
+        if (NT_SUCCESS(RealStatus) && PassedAccessState != NULL && FoundObject == Object)
+        {
+            RealStatus = ObpValidateAccessMask(ObjectType, AccessState, TRUE, FALSE, KernelMode);
+            if (NT_SUCCESS(RealStatus)) ObpGrantCreatorAccess(ObjectType, AccessState);
+        }
 
         if (!NT_SUCCESS(RealStatus)) ObDereferenceObject(Object);
 

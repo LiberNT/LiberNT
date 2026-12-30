@@ -5,3 +5,4 @@
 
 host_c_test(NAME ps.thread_target SOURCE t_thread_target.c COMPONENT ntoskrnl)
 host_c_test(NAME ps.thread_outputs SOURCE t_thread_outputs.c COMPONENT ntoskrnl)
+host_c_test(NAME ps.create_process SOURCE t_create_process.c COMPONENT ntoskrnl)

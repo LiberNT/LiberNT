@@ -16,14 +16,14 @@ CheckLeft(HANDLE Handle, NTSTATUS Status)
 {
     LONG Expected = NT_SUCCESS(Status);
 
-    HOST_CHECK(Handle == (Expected ? THREAD_HANDLE : NULL) && ThreadHandles == (ULONG)Expected);
+    HOST_CHECK(Handle == (Expected ? THREAD_HANDLE : NULL) && ThreadHandle() == Expected && AccessStates == 0);
     HOST_CHECK_MSG(Readied == (ULONG)Expected && ThreadReferences == 2 * Expected && ProcessReferences == Expected,
                    "%#x: readied %u, %d references on the thread and %d on the process", (unsigned)Status, (unsigned)Readied,
                    (int)ThreadReferences, (int)ProcessReferences);
     HOST_CHECK_MSG(Tebs == (ULONG)Expected && KernelStacks == (ULONG)Expected && Cids == (ULONG)Expected,
                    "%#x: %u thread blocks, %u kernel stacks and %u identifiers", (unsigned)Status, (unsigned)Tebs,
                    (unsigned)KernelStacks, (unsigned)Cids);
-    HOST_CHECK_MSG(Handles[4].Value == NULL, "handle %p is left", Handles[4].Value);
+    HOST_CHECK_MSG(OpenHandles(TRUE) == 0, "%u kernel handles are left", (unsigned)OpenHandles(TRUE));
 }
 
 static NTSTATUS
