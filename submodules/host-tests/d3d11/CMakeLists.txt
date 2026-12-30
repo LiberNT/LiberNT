@@ -10,6 +10,8 @@ host_c_test(NAME d3d11.shader_signatures SOURCE t_shader_signatures.cpp COMPONEN
             DEFINES _WINSOCKAPI_ _WINSOCK2API_ _Thread_local=__thread stricmp=strcasecmp __WINE_D3DUKMDT_H)
 host_c_test(NAME d3d11.output_source SOURCE t_output_source.cpp COMPONENT d3d11
             DEFINES _WINSOCKAPI_ _WINSOCK2API_ _Thread_local=__thread stricmp=strcasecmp __WINE_D3DUKMDT_H)
+host_c_test(NAME d3d11.late_present SOURCE t_late_present.cpp COMPONENT d3d11
+            DEFINES _WINSOCKAPI_ _WINSOCK2API_ _Thread_local=__thread stricmp=strcasecmp __WINE_D3DUKMDT_H)
 host_c_test(NAME d3d11.exclusive_duplication SOURCE t_exclusive.c COMPONENT d3d11
             DEFINES _WINSOCKAPI_ _WINSOCK2API_ __WINE_D3DUKMDT_H LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
 host_c_test(NAME d3d11.scanout_release SOURCE t_scanout_release.c COMPONENT win32k
