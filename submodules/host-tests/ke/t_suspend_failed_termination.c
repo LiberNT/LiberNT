@@ -55,7 +55,7 @@ unsigned int HostChecks, HostCheckFailures;
 enum Step { Initial, Suspending, TerminationPaused, FinishTermination };
 static ETHREAD Thread, Self;
 static pthread_mutex_t Gate = PTHREAD_MUTEX_INITIALIZER;
-static pthread_mutex_t ApcLock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t HostApcMutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t Progress = PTHREAD_COND_INITIALIZER;
 static enum Step Current;
 static BOOLEAN FailAllocation;
@@ -128,8 +128,8 @@ static BOOLEAN KeInsertQueueApc(PKAPC Apc, PVOID Arg1, PVOID Arg2, int Increment
     return TRUE;
 }
 
-#define KiAcquireApcLockRaiseToSynch(t, l) do { (l)->OldIrql = 0; pthread_mutex_lock(&ApcLock); } while (0)
-#define KiReleaseApcLockFromSynchLevel(l) pthread_mutex_unlock(&ApcLock)
+#define KiAcquireApcLockRaiseToSynch(t, l) do { (l)->OldIrql = 0; pthread_mutex_lock(&HostApcMutex); } while (0)
+#define KiReleaseApcLockFromSynchLevel(l) pthread_mutex_unlock(&HostApcMutex)
 #define KiExitDispatcher(i) ((void)(i))
 static void KiReleaseThreadSuspension(PKTHREAD Tcb)
 {
@@ -144,9 +144,9 @@ static ULONG KeSuspendThread(PKTHREAD Tcb)
 
     Advance(Suspending);
     Reach(TerminationPaused);
-    pthread_mutex_lock(&ApcLock);
+    pthread_mutex_lock(&HostApcMutex);
     Previous = Tcb->SuspendCount++;
-    pthread_mutex_unlock(&ApcLock);
+    pthread_mutex_unlock(&HostApcMutex);
     return Previous;
 }
 
