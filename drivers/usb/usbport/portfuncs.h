@@ -7,6 +7,12 @@
 
 #pragma once
 
+/* abort.c */
+VOID NTAPI USBPORT_FlushAbortList(_In_ PUSBPORT_ENDPOINT Endpoint);
+VOID NTAPI USBPORT_FlushCancelList(_In_ PUSBPORT_ENDPOINT Endpoint);
+VOID NTAPI USBPORT_FlushController(_In_ PDEVICE_OBJECT FdoDevice);
+VOID NTAPI USBPORT_AbortEndpoint(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_ENDPOINT Endpoint, _In_opt_ PIRP Irp);
+
 /* bandwidth.c */
 VOID NTAPI USBPORT_FreeBandwidth(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_ENDPOINT Endpoint);
 
@@ -100,6 +106,26 @@ VOID USBPORT_RetargetDumpContext(
     _Inout_opt_ PUSBPORT_DUMP_CONTEXT DumpContext, _In_ PUSBPORT_DEVICE_HANDLE OldDeviceHandle,
     _In_opt_ PUSBPORT_DEVICE_HANDLE NewDeviceHandle);
 
+/* irpqueue.c */
+VOID NTAPI USBPORT_InsertIdleIrp(_In_ PIO_CSQ Csq, _In_ PIRP Irp);
+VOID NTAPI USBPORT_RemoveIdleIrp(_In_ PIO_CSQ Csq, _In_ PIRP Irp);
+PIRP NTAPI USBPORT_PeekNextIdleIrp(_In_ PIO_CSQ Csq, _In_opt_ PIRP Irp, _In_opt_ PVOID PeekContext);
+VOID NTAPI USBPORT_AcquireIdleLock(_In_ PIO_CSQ Csq, _Out_ PKIRQL Irql);
+VOID NTAPI USBPORT_ReleaseIdleLock(_In_ PIO_CSQ Csq, _In_ KIRQL Irql);
+VOID NTAPI USBPORT_CompleteCanceledIdleIrp(_In_ PIO_CSQ Csq, _In_ PIRP Irp);
+VOID NTAPI USBPORT_InsertBadRequest(_In_ PIO_CSQ Csq, _In_ PIRP Irp);
+VOID NTAPI USBPORT_RemoveBadRequest(_In_ PIO_CSQ Csq, _In_ PIRP Irp);
+PIRP NTAPI USBPORT_PeekNextBadRequest(_In_ PIO_CSQ Csq, _In_opt_ PIRP Irp, _In_opt_ PVOID PeekContext);
+VOID NTAPI USBPORT_AcquireBadRequestLock(_In_ PIO_CSQ Csq, _Out_ PKIRQL Irql);
+VOID NTAPI USBPORT_ReleaseBadRequestLock(_In_ PIO_CSQ Csq, _In_ KIRQL Irql);
+VOID NTAPI USBPORT_CompleteCanceledBadRequest(_In_ PIO_CSQ Csq, _In_ PIRP Irp);
+VOID NTAPI USBPORT_BadRequestFlush(_In_ PDEVICE_OBJECT FdoDevice);
+VOID NTAPI USBPORT_InsertIrpInTable(_In_ PUSBPORT_IRP_TABLE IrpTable, _In_ PIRP Irp);
+PIRP NTAPI USBPORT_RemovePendingTransferIrp(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp);
+PIRP NTAPI USBPORT_RemoveActiveTransferIrp(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp);
+BOOLEAN USBPORT_IsTransferIrpActive(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp);
+VOID NTAPI USBPORT_FindUrbInIrpTable(_In_ PUSBPORT_IRP_TABLE IrpTable, _In_ PURB Urb, _In_ PIRP Irp);
+
 /* iso.c */
 USBD_STATUS NTAPI USBPORT_InitializeIsoTransfer(
     _In_ PDEVICE_OBJECT FdoDevice, _Inout_ struct _URB_ISOCH_TRANSFER *Urb, _In_ PUSBPORT_TRANSFER Transfer);
@@ -139,32 +165,9 @@ VOID NTAPI USBPORT_HcWakeDpc(
 VOID NTAPI USBPORT_HcQueueWakeDpc(_In_ PDEVICE_OBJECT FdoDevice);
 
 /* queue.c */
-VOID NTAPI USBPORT_InsertIdleIrp(_In_ PIO_CSQ Csq, _In_ PIRP Irp);
-VOID NTAPI USBPORT_RemoveIdleIrp(_In_ PIO_CSQ Csq, _In_ PIRP Irp);
-PIRP NTAPI USBPORT_PeekNextIdleIrp(_In_ PIO_CSQ Csq, _In_opt_ PIRP Irp, _In_opt_ PVOID PeekContext);
-VOID NTAPI USBPORT_AcquireIdleLock(_In_ PIO_CSQ Csq, _Out_ PKIRQL Irql);
-VOID NTAPI USBPORT_ReleaseIdleLock(_In_ PIO_CSQ Csq, _In_ KIRQL Irql);
-VOID NTAPI USBPORT_CompleteCanceledIdleIrp(_In_ PIO_CSQ Csq, _In_ PIRP Irp);
-VOID NTAPI USBPORT_InsertBadRequest(_In_ PIO_CSQ Csq, _In_ PIRP Irp);
-VOID NTAPI USBPORT_RemoveBadRequest(_In_ PIO_CSQ Csq, _In_ PIRP Irp);
-PIRP NTAPI USBPORT_PeekNextBadRequest(_In_ PIO_CSQ Csq, _In_opt_ PIRP Irp, _In_opt_ PVOID PeekContext);
-VOID NTAPI USBPORT_AcquireBadRequestLock(_In_ PIO_CSQ Csq, _Out_ PKIRQL Irql);
-VOID NTAPI USBPORT_ReleaseBadRequestLock(_In_ PIO_CSQ Csq, _In_ KIRQL Irql);
-VOID NTAPI USBPORT_CompleteCanceledBadRequest(_In_ PIO_CSQ Csq, _In_ PIRP Irp);
-VOID NTAPI USBPORT_InsertIrpInTable(_In_ PUSBPORT_IRP_TABLE IrpTable, _In_ PIRP Irp);
-PIRP NTAPI USBPORT_RemovePendingTransferIrp(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp);
-PIRP NTAPI USBPORT_RemoveActiveTransferIrp(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp);
-VOID NTAPI USBPORT_FindUrbInIrpTable(_In_ PUSBPORT_IRP_TABLE IrpTable, _In_ PURB Urb, _In_ PIRP Irp);
-VOID NTAPI USBPORT_CancelActiveTransferIrp(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp);
-VOID NTAPI USBPORT_FlushAbortList(_In_ PUSBPORT_ENDPOINT Endpoint);
-VOID NTAPI USBPORT_FlushCancelList(_In_ PUSBPORT_ENDPOINT Endpoint);
 VOID NTAPI USBPORT_QueueTransferUrb(_In_ PURB Urb);
 VOID NTAPI USBPORT_FlushAllEndpoints(_In_ PDEVICE_OBJECT FdoDevice);
 VOID NTAPI USBPORT_FlushPendingTransfers(_In_ PUSBPORT_ENDPOINT Endpoint);
-BOOLEAN NTAPI USBPORT_QueueActiveUrbToEndpoint(_In_ PUSBPORT_ENDPOINT Endpoint, _In_ PURB Urb);
-VOID NTAPI USBPORT_FlushController(_In_ PDEVICE_OBJECT FdoDevice);
-VOID NTAPI USBPORT_BadRequestFlush(_In_ PDEVICE_OBJECT FdoDevice);
-VOID NTAPI USBPORT_AbortEndpoint(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_ENDPOINT Endpoint, _In_opt_ PIRP Irp);
 
 /* roothub.c */
 VOID NTAPI USBPORT_RootHubEndpointWorker(_In_ PUSBPORT_ENDPOINT Endpoint);

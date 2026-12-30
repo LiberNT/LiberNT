@@ -29,7 +29,12 @@ host_c_test(NAME usb.usbport_reopen_pipe SOURCE t_usbport_reopen_pipe.c COMPONEN
 host_c_test(NAME usb.usbport_topology SOURCE t_usbport_topology.c COMPONENT usbport LIBS pthread)
 host_c_test(NAME usb.usbport_endpoint_state SOURCE t_usbport_endpoint_state.c COMPONENT usbport LIBS pthread)
 host_c_test(NAME usb.usbport_endpoint_race SOURCE t_usbport_endpoint_race.c COMPONENT usbport LIBS pthread TIMEOUT 120)
+host_c_test(NAME usb.usbport_worker_visits SOURCE t_usbport_worker_visits.c COMPONENT usbport LIBS pthread)
+host_c_test(NAME usb.dwc2_completion SOURCE t_dwc2_completion.c COMPONENT usbohci)
 host_c_test(NAME usb.usbport_endpoint_worker SOURCE t_usbport_endpoint_worker.c COMPONENT usbport LIBS pthread)
+host_c_test(NAME usb.usbport_queue SOURCE t_usbport_queue.c COMPONENT usbport LIBS pthread)
+host_c_test(NAME usb.usbport_irp_queue SOURCE t_usbport_irp_queue.c COMPONENT usbport
+            SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/drivers/csq/csq.c)
 host_c_test(NAME usb.usbport_flags SOURCE t_usbport_flags.c COMPONENT usbport)
 host_c_test(NAME usb.usbport_endpoint_flags SOURCE t_usbport_endpoint_flags.c COMPONENT usbport)
 host_c_test(NAME usb.usbport_transfer_flags SOURCE t_usbport_transfer_flags.c COMPONENT usbport)

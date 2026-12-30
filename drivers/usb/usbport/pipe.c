@@ -46,7 +46,7 @@ USBPORT_RemovePipeHandle(
     KeReleaseSpinLock(&USBPORT_PipeListSpinLock, OldIrql);
 }
 
-/* TODO: Hold the pipe for the caller, it can be closed as soon as this function returns */
+/* The pipe is not held: a client sends no request to a pipe that it closes at the same time */
 BOOLEAN
 NTAPI
 USBPORT_ValidatePipeHandle(
@@ -354,17 +354,17 @@ USBPORT_StartEndpoint(
     MPSTATUS MpStatus;
     KIRQL OldIrql;
 
+    /* MiniportOpenEndpoint puts the endpoint on EndpointList, where others can find it */
     Endpoint->EndpointWorker = 1;
+    Endpoint->StateLast = USBPORT_ENDPOINT_PAUSED;
+    Endpoint->StateNext = USBPORT_ENDPOINT_PAUSED;
+    InterlockedOr((PLONG)&Endpoint->Flags, ENDPOINT_FLAG_DMA_TYPE | ENDPOINT_FLAG_QUEUENE_EMPTY);
 
     MpStatus = USBPORT_OpenInMiniport(FdoDevice, Endpoint);
     if (MpStatus != MP_STATUS_SUCCESS)
         return USBPORT_MpStatusToOpenStatus(MpStatus);
 
-    InterlockedOr((PLONG)&Endpoint->Flags, ENDPOINT_FLAG_DMA_TYPE | ENDPOINT_FLAG_QUEUENE_EMPTY);
-
     KeAcquireSpinLock(&Endpoint->EndpointSpinLock, &OldIrql);
-    Endpoint->StateLast = USBPORT_ENDPOINT_PAUSED;
-    Endpoint->StateNext = USBPORT_ENDPOINT_PAUSED;
     USBPORT_SetEndpointState(Endpoint, USBPORT_ENDPOINT_ACTIVE);
     KeReleaseSpinLock(&Endpoint->EndpointSpinLock, OldIrql);
 
@@ -382,6 +382,8 @@ USBPORT_StartRootHubEndpoint(
 
     if (Endpoint->EndpointProperties.TransferType == USBPORT_TRANSFER_TYPE_INTERRUPT)
         USBPORT_GetRootHubExtension(FdoExtension)->Endpoint = Endpoint;
+
+    ExInterlockedInsertTailList(&FdoExtension->EndpointList, &Endpoint->EndpointLink, &FdoExtension->EndpointListSpinLock);
 }
 
 /* The controller can use the endpoint until a frame has passed, so the worker thread closes it like that of a closed pipe */
@@ -391,7 +393,6 @@ USBPORT_AbandonEndpoint(
     _In_ PDEVICE_OBJECT FdoDevice,
     _In_ PUSBPORT_ENDPOINT Endpoint)
 {
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
     KIRQL OldIrql;
 
     OldIrql = USBPORT_BlockStateChanges(FdoDevice);
@@ -402,8 +403,6 @@ USBPORT_AbandonEndpoint(
     Endpoint->DeviceHandle = NULL;
     USBPORT_SetEndpointState(Endpoint, USBPORT_ENDPOINT_REMOVE);
     KeReleaseSpinLockFromDpcLevel(&Endpoint->EndpointSpinLock);
-
-    ExInterlockedInsertTailList(&FdoExtension->EndpointList, &Endpoint->EndpointLink, &FdoExtension->EndpointListSpinLock);
 
     if (USBPORT_UnblockStateChanges(FdoDevice, OldIrql))
         USBPORT_SignalWorkerThread(FdoDevice);
@@ -491,7 +490,6 @@ USBPORT_OpenEndpoint(
         return Status;
     }
 
-    ExInterlockedInsertTailList(&FdoExtension->EndpointList, &Endpoint->EndpointLink, &FdoExtension->EndpointListSpinLock);
     PipeHandle->Endpoint = Endpoint;
 
     return USBD_STATUS_SUCCESS;

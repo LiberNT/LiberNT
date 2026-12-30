@@ -6,6 +6,7 @@
  */
 
 #include "usbport_fixture.h"
+#include <unistd.h>
 
 #define USB3_FLAGS (USB_MINIPORT_FLAGS_USB3 | USB_MINIPORT_FLAGS_CLOSE_AT_PASSIVE)
 
@@ -382,6 +383,150 @@ static VOID TestTimeout(VOID)
     Calls[0] = 0;
 }
 
+/* The controller is reset and its memory cleared while a pipe is being opened: the miniport knows nothing of it any more */
+static VOID ResetController(VOID)
+{
+    WaitHook = NULL;
+    USBPORT_NukeAllEndpoints(&Fdo);
+    memset(Controller.Miniport, 0, sizeof(Controller.Miniport));
+    Calls[0] = 0;
+    NextFrame();
+}
+
+static VOID TestReset(VOID)
+{
+    USBPORT_PIPE_HANDLE Pipe;
+    USBD_STATUS UsbdStatus;
+
+    Start(0, TOTAL_USB11_BUS_BANDWIDTH, UsbFullSpeed);
+    InitPipe(&Pipe, USB_ENDPOINT_TYPE_INTERRUPT, 0x81, 8, 8);
+    WaitHook = ResetController;
+    HOST_CHECK(USBPORT_OpenPipe(&Fdo, &Device, &Pipe, &UsbdStatus) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Pipe.Endpoint->Flags & ENDPOINT_FLAG_NUKE, "the opened endpoint does not know that the controller was reset");
+    CHECK_CALLS("", "a reset while the endpoint becomes active");
+    InterlockedOr((PLONG)&Pipe.Endpoint->Flags, ENDPOINT_FLAG_NUKE);
+    CloseAll();
+}
+
+/* Another processor resets the controller while the miniport is in a call without the miniport lock */
+static volatile LONG IsCalled, IsReset;
+static BOOLEAN IsResetDuringCall;
+
+static void *ResetFromSecond(void *Argument)
+{
+    while (!__atomic_load_n(&IsCalled, __ATOMIC_SEQ_CST))
+        sched_yield();
+    USBPORT_NukeAllEndpoints(&Fdo);
+    __atomic_store_n(&IsReset, 1, __ATOMIC_SEQ_CST);
+    return NULL;
+}
+
+static VOID LetSecondReset(VOID)
+{
+    ULONG i;
+
+    __atomic_store_n(&IsCalled, 1, __ATOMIC_SEQ_CST);
+    for (i = 0; i < 500 && !__atomic_load_n(&IsReset, __ATOMIC_SEQ_CST); i++)
+        usleep(100);
+    IsResetDuringCall = __atomic_load_n(&IsReset, __ATOMIC_SEQ_CST) != 0;
+}
+
+static MPSTATUS NTAPI OpenDuringReset(PVOID MiniPortExtension, PUSBPORT_ENDPOINT_PROPERTIES Properties, PVOID MiniPortEndpoint)
+{
+    LetSecondReset();
+    return OpenEndpoint(MiniPortExtension, Properties, MiniPortEndpoint);
+}
+
+static VOID NTAPI CloseDuringReset(PVOID MiniPortExtension, PVOID MiniPortEndpoint, BOOLEAN DisablePeriodic)
+{
+    LetSecondReset();
+    CloseEndpoint(MiniPortExtension, MiniPortEndpoint, DisablePeriodic);
+}
+
+/* A frame is counted by the processor that opens or closes, the other one only waits */
+static pthread_t Opener;
+
+static VOID NextFrameOfOpener(VOID)
+{
+    if (pthread_equal(pthread_self(), Opener))
+        NextFrame();
+    else
+        usleep(100);
+}
+
+static VOID TestResetDuringCall(BOOLEAN IsClose, const char *Name)
+{
+    USBPORT_PIPE_HANDLE Pipe;
+    pthread_t Second;
+
+    Start(USB3_FLAGS, TOTAL_USB20_BUS_BANDWIDTH, UsbHighSpeed);
+    InitPipe(&Pipe, USB_ENDPOINT_TYPE_BULK, 0x81, 512, 0);
+    Opener = pthread_self();
+    WaitHook = NextFrameOfOpener;
+    if (IsClose)
+    {
+        OpenEndpointOf(&Device, &Pipe);
+        Interface.Packet.CloseEndpoint = CloseDuringReset;
+    }
+    else
+    {
+        Interface.Packet.OpenEndpoint = OpenDuringReset;
+    }
+    IsCalled = IsReset = 0;
+    IsResetDuringCall = FALSE;
+    pthread_create(&Second, NULL, ResetFromSecond, NULL);
+    if (IsClose)
+        CloseAll();
+    else
+        HOST_CHECK(USBPORT_OpenPipe(&Fdo, &Device, &Pipe, NULL) == STATUS_SUCCESS);
+    pthread_join(Second, NULL);
+    HOST_CHECK_MSG(!IsResetDuringCall, "%s: the controller was reset under the miniport", Name);
+    if (!IsClose)
+    {
+        HOST_CHECK_MSG(Pipe.Endpoint->Flags & ENDPOINT_FLAG_NUKE, "%s: the endpoint does not know of the reset", Name);
+        CloseAll();
+    }
+}
+
+/* Between the reset and the start of the controller nothing is opened or closed */
+static ULONG ResumeWaits;
+
+static VOID FinishResume(VOID)
+{
+    if (Controller.Extension.TimerFlags & USBPORT_TMFLAG_HC_RESUME)
+        HOST_CHECK(!strstr(Calls, "open") && !strstr(Calls, "close"));
+    if (++ResumeWaits == 3)
+        Controller.Extension.TimerFlags &= ~USBPORT_TMFLAG_HC_RESUME;
+    NextFrame();
+}
+
+static VOID TestOpenDuringResume(VOID)
+{
+    USBPORT_PIPE_HANDLE Pipe;
+
+    Start(USB3_FLAGS, TOTAL_USB20_BUS_BANDWIDTH, UsbHighSpeed);
+    InitPipe(&Pipe, USB_ENDPOINT_TYPE_BULK, 0x81, 512, 0);
+    WaitHook = FinishResume;
+    ResumeWaits = 0;
+    Controller.Extension.TimerFlags = USBPORT_TMFLAG_HC_RESUME;
+    USBPORT_NukeAllEndpoints(&Fdo);
+    HOST_CHECK(USBPORT_OpenPipe(&Fdo, &Device, &Pipe, NULL) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(ResumeWaits >= 3, "a pipe is opened before the controller runs again");
+    HOST_CHECK(!(Pipe.Endpoint->Flags & ENDPOINT_FLAG_NUKE));
+    Calls[0] = 0;
+
+    ResumeWaits = 0;
+    WaitHook = NULL;
+    USBPORT_RemovePipeHandle(&Device, &Pipe);
+    SetStateOf(Pipe.Endpoint, USBPORT_ENDPOINT_REMOVE);
+    NextFrame();
+    WaitHook = FinishResume;
+    Controller.Extension.TimerFlags = USBPORT_TMFLAG_HC_RESUME;
+    USBPORT_WorkerThreadHandler(&Fdo);
+    HOST_CHECK_MSG(ResumeWaits == 3 && strstr(Calls, "close"), "an endpoint is closed before the controller runs again");
+    HOST_CHECK(!PoolBlocks && !Buffers);
+}
+
 int main(void)
 {
     TestProperties();
@@ -391,6 +536,10 @@ int main(void)
     TestUsb2();
     TestRefused();
     TestTimeout();
+    TestReset();
+    TestResetDuringCall(FALSE, "opening an endpoint");
+    TestResetDuringCall(TRUE, "closing an endpoint");
+    TestOpenDuringResume();
     CheckLockOrder();
     return HOST_CHECK_DONE();
 }
