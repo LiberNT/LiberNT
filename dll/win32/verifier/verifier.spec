@@ -15,4 +15,4 @@
 @ stub VerifierSetFaultInjectionProbability
 @ stub VerifierSetFlags
 @ stub VerifierSetRuntimeFlags
-@ stub VerifierStopMessage
+@ stdcall VerifierStopMessage(ptr str ptr str ptr str ptr str ptr str)

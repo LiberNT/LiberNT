@@ -8,6 +8,10 @@
 #include <ndk/rtlfuncs.h>
 #include <libernt/verifier.h>
 
+BOOL
+NTAPI
+AVrfpInitializeEngine(_Inout_ PRTL_VERIFIER_HELPER_TABLE *HelperTablePointer);
+
 #if 0
 #define PROVIDER_PREFIX "AVRF"
 #else
@@ -80,6 +84,10 @@ BOOL WINAPI DllMain(HANDLE hInstance, DWORD dwReason, LPVOID lpReserved)
     case DLL_PROCESS_VERIFIER:
         *(PRTL_VERIFIER_PROVIDER_DESCRIPTOR*)lpReserved = &AVrfpProvider;
         break;
+    case DLL_PROCESS_VERIFIER_TABLE:
+        /* The loader mini-loaded the engine before the process heap exists;
+           exchange the helper table contents without any memory allocation */
+        return AVrfpInitializeEngine((PRTL_VERIFIER_HELPER_TABLE*)lpReserved);
     }
     return TRUE;
 }

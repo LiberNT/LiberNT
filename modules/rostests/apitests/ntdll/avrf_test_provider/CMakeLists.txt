@@ -1,0 +1,12 @@
+function(add_avrf_test_provider target id)
+    add_library(${target} MODULE avrf_test_provider.c)
+    set_module_type(${target} win32dll ENTRYPOINT DllMain)
+    target_compile_definitions(${target} PRIVATE AVRF_TEST_ID=${id} ${ARGN})
+    add_importlibs(${target} ntdll)
+    add_dependencies(${target} psdk)
+endfunction()
+
+add_avrf_test_provider(avrfap1 49)
+add_avrf_test_provider(avrfap2 50)
+add_avrf_test_provider(avrfaf4 70 AVRF_TEST_FAIL_VERIFIER=1)
+add_avrf_test_provider(avrfa1 65 AVRF_TEST_FAIL_ATTACH=1)
