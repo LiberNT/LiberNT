@@ -1,6 +1,6 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl)
-add_rpc_files(server ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/browser.idl)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl)
+add_rpc_files(server ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/browser.idl)
 spec2def(browser.dll browser.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
@@ -19,4 +19,4 @@ set_module_type(browser win32dll UNICODE)
 target_link_libraries(browser wine ${PSEH_LIB})
 add_importlibs(browser advapi32 rpcrt4 msvcrt kernel32 ntdll)
 add_pch(browser precomp.h SOURCE)
-add_cd_file(TARGET browser DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET browser DESTINATION libernt/system32 FOR all)

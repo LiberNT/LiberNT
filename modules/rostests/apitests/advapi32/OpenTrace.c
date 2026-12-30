@@ -465,6 +465,90 @@ static void test_stop_early(PCWSTR path)
     ok(ret == ERROR_SUCCESS, "CloseTrace returned %lu\n", ret);
 }
 
+static EVENT_TRACE_LOGFILEW *lifetime_caller, lifetime_seen;
+static ULONG lifetime_wrong, lifetime_caller_buffers;
+static BOOL lifetime_name_matches;
+static WCHAR lifetime_name[MAX_PATH], lifetime_name_copy[MAX_PATH];
+
+static void WINAPI wrong_record_callback(PEVENT_RECORD record)
+{
+    lifetime_wrong++;
+}
+
+static ULONG WINAPI wrong_buffer_callback(PEVENT_TRACE_LOGFILEW logfile)
+{
+    lifetime_wrong++;
+    return TRUE;
+}
+
+static ULONG WINAPI lifetime_buffer_callback(PEVENT_TRACE_LOGFILEW logfile)
+{
+    buffer_calls++;
+    if (logfile == lifetime_caller)
+        lifetime_caller_buffers++;
+    lifetime_seen = *logfile;
+    lifetime_name_matches = logfile->LogFileName && !wcscmp(logfile->LogFileName, lifetime_name_copy);
+    return TRUE;
+}
+
+static void test_logfile_lifetime(PCWSTR path, BOOL ansi, BOOL classic)
+{
+    EVENT_TRACE_LOGFILEW logfile, replaced;
+    CHAR path_a[MAX_PATH];
+    TRACEHANDLE handle;
+    ULONG ret;
+
+    WideCharToMultiByte(CP_ACP, 0, path, -1, path_a, sizeof(path_a), NULL, NULL);
+    StringCchCopyW(lifetime_name, ARRAYSIZE(lifetime_name), path);
+    StringCchCopyW(lifetime_name_copy, ARRAYSIZE(lifetime_name_copy), path);
+    ZeroMemory(&logfile, sizeof(logfile));
+    logfile.LogFileName = ansi ? (PWSTR)path_a : lifetime_name;
+    logfile.ProcessTraceMode = classic ? 0 : PROCESS_TRACE_MODE_EVENT_RECORD;
+    if (classic)
+        logfile.EventCallback = classic_callback;
+    else
+        logfile.EventRecordCallback = record_callback;
+    logfile.BufferCallback = lifetime_buffer_callback;
+    logfile.Context = (PVOID)0x1234;
+    handle = ansi ? OpenTraceA((PEVENT_TRACE_LOGFILEA)&logfile) : OpenTraceW(&logfile);
+    ok(handle != INVALID_PROCESSTRACE_HANDLE, "OpenTrace failed: %lu\n", GetLastError());
+    if (handle == INVALID_PROCESSTRACE_HANDLE)
+        return;
+
+    ok(logfile.LogFileName == (ansi ? (PWSTR)path_a : lifetime_name), "OpenTrace changed the file name\n");
+    trace("caller mode after open %lx\n", logfile.LogFileMode);
+    FillMemory(&logfile, sizeof(logfile), 0xcc);
+    FillMemory(lifetime_name, sizeof(lifetime_name), 0xcc);
+    FillMemory(path_a, sizeof(path_a), 0xcc);
+    logfile.ProcessTraceMode = PROCESS_TRACE_MODE_EVENT_RECORD;
+    logfile.EventRecordCallback = wrong_record_callback;
+    logfile.BufferCallback = wrong_buffer_callback;
+    logfile.Context = (PVOID)0x5678;
+    CopyMemory(&replaced, &logfile, sizeof(replaced));
+    ZeroMemory(&lifetime_seen, sizeof(lifetime_seen));
+    lifetime_caller = &logfile;
+    lifetime_name_matches = FALSE;
+    lifetime_wrong = lifetime_caller_buffers = buffer_calls = record_count = classic_count = 0;
+    record_context = NULL;
+
+    ret = ProcessTrace(&handle, 1, NULL, NULL);
+    ok(ret == ERROR_SUCCESS, "ProcessTrace returned %lu\n", ret);
+    ok(lifetime_wrong == 0, "%lu calls to the callbacks set after OpenTrace\n", lifetime_wrong);
+    ok(record_count == (classic ? 0 : TEST_EVENTS), "record events %lu\n", record_count);
+    ok(classic_count == (classic ? TEST_EVENTS : 0), "classic events %lu\n", classic_count);
+    if (!classic)
+        ok(record_context == (PVOID)0x1234, "record context %p\n", record_context);
+    ok(buffer_calls >= 1, "buffer callbacks %lu\n", buffer_calls);
+    ok(memcmp(&logfile, &replaced, sizeof(logfile)) == 0, "ProcessTrace wrote to the caller's structure\n");
+    ok(lifetime_caller_buffers == 0, "the buffer callback received the caller's structure\n");
+    ok(lifetime_seen.Context == (PVOID)0x1234, "buffer callback context %p\n", lifetime_seen.Context);
+    ok(lifetime_seen.BufferCallback == lifetime_buffer_callback, "buffer callback %p\n", lifetime_seen.BufferCallback);
+    ok(lifetime_seen.LogFileMode == EVENT_TRACE_FILE_MODE_SEQUENTIAL, "buffer callback mode %lx\n", lifetime_seen.LogFileMode);
+    ok(lifetime_name_matches, "the buffer callback received another file name\n");
+    ret = CloseTrace(handle);
+    ok(ret == ERROR_SUCCESS, "CloseTrace returned %lu\n", ret);
+}
+
 static void test_ansi(PCSTR path)
 {
     EVENT_TRACE_LOGFILEA logfile;
@@ -665,6 +749,10 @@ START_TEST(OpenTrace)
     test_event_record(path, buffer_size_kb);
     test_classic(path);
     test_stop_early(path);
+    test_logfile_lifetime(path, FALSE, FALSE);
+    test_logfile_lifetime(path, FALSE, TRUE);
+    test_logfile_lifetime(path, TRUE, FALSE);
+    test_logfile_lifetime(path, TRUE, TRUE);
     WideCharToMultiByte(CP_ACP, 0, path, -1, pathA, MAX_PATH, NULL, NULL);
     test_ansi(pathA);
 

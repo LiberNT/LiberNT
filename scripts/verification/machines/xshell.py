@@ -53,12 +53,19 @@ import time
 import zipfile
 from pathlib import Path
 
-DEFAULT_IMAGE = Path("/home/xor/win11vm/win11-cleanbase.qcow2")
-DEFAULT_WORKDIR = Path("/home/xor/reactos/work/xshell-work")
-DEFAULT_LANE_LOCK = Path("/home/xor/reactos/work/win11-xshell-lane.lock")
-FOREIGN_LANE_LOCKS = (Path("/home/xor/reactos/work/win11-lane.lock"),)
-CONCURRENT_LANE_LOCKS = (Path("/home/xor/reactos/work/lnt-guest-lane.lock"),)
-MONITOR_PATH = Path("/home/xor/win11vm/mon-w11run.sock")
+if __package__:
+    from . import guest
+else:
+    import guest
+
+VM_HOME = Path.home() / "win11vm"
+WORK = Path.home() / "reactos/work"
+DEFAULT_IMAGE = VM_HOME / "win11-cleanbase.qcow2"
+DEFAULT_WORKDIR = WORK / "xshell-work"
+DEFAULT_LANE_LOCK = WORK / "win11-xshell-lane.lock"
+FOREIGN_LANE_LOCKS = (WORK / "win11-lane.lock",)
+CONCURRENT_LANE_LOCKS = (WORK / "lnt-guest-lane.lock",)
+MONITOR_PATH = VM_HOME / "mon-w11run.sock"
 OVMF_CODE = Path("/usr/share/OVMF/OVMF_CODE_4M.fd")
 OVMF_VARS = Path("/usr/share/OVMF/OVMF_VARS_4M.fd")
 XSHELL_PORT = 2324
@@ -66,7 +73,6 @@ XSHELL_HOST = "127.0.0.1"
 REMOTE_ROOT_NAME = "lntkit"
 REMOTE_CTRL_NAME = "lntkit-control"
 UPLOAD_RAW_CHUNK = 192 * 1024
-UPLOAD_ECHO_LINE = 4000
 DOWNLOAD_CHUNK = 8 * 1024 * 1024
 DOWNLOAD_BATCH_BYTES = 4 * 1024 * 1024
 DOWNLOAD_BATCH_FILES = 32
@@ -80,14 +86,6 @@ WINDOWS_RESERVED = {
     *(f"COM{i}" for i in range(1, 10)),
     *(f"LPT{i}" for i in range(1, 10)),
 }
-REQUIRED_RESULT_FILES = (
-    "/RESULTS/DONE.TXT",
-    "/RESULTS/job.exitcode",
-    "/RESULTS/job.stdout.txt",
-    "/RESULTS/job.stderr.txt",
-    "/RESULTS/job.status",
-    "/RESULTS/launcher.log",
-)
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 FATAL_PATTERNS = {
     "bugcheck": re.compile(
@@ -128,63 +126,6 @@ class IncompleteResults(Exception):
 
 class VmUnreachable(Exception):
     pass
-
-
-def round_optional(value):
-    return None if value is None else round(value, 3)
-
-
-def sha256_file(path):
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for data in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(data)
-    return digest.hexdigest()
-
-
-def sha256_bytes(data):
-    return hashlib.sha256(data).hexdigest()
-
-
-def process_alive(pid):
-    try:
-        os.kill(pid, 0)
-    except OSError:
-        return False
-    try:
-        stat = Path(f"/proc/{pid}/stat").read_bytes()
-        state = stat.rsplit(b") ", 1)[1][:1]
-        return state != b"Z"
-    except (OSError, IndexError):
-        return True
-
-
-def qemu_processes():
-    try:
-        proc = subprocess.run(
-            ["ps", "-eo", "pid=,comm="], capture_output=True, text=True, check=False
-        )
-    except OSError:
-        return []
-    rows = []
-    for line in proc.stdout.splitlines():
-        parts = line.strip().split(None, 1)
-        if len(parts) == 2 and parts[1].startswith("qemu-system"):
-            try:
-                rows.append((int(parts[0]), parts[1]))
-            except ValueError:
-                pass
-    return rows
-
-
-def memory_available_mb():
-    try:
-        for line in Path("/proc/meminfo").read_text().splitlines():
-            if line.startswith("MemAvailable:"):
-                return int(line.split()[1]) // 1024
-    except (OSError, ValueError, IndexError):
-        pass
-    return 0
 
 
 def run_checked(command, what, timeout=None):
@@ -234,7 +175,7 @@ def lock_pid_live(lock_path):
     if not match:
         return False, None, "no-numeric-pid"
     pid = int(match.group(1))
-    return process_alive(pid), pid, f"pid={pid}"
+    return guest.process_alive(pid), pid, f"pid={pid}"
 
 
 def foreign_lane_locks():
@@ -580,7 +521,7 @@ def validate_ascii_job(job):
         data.decode("ascii")
     except UnicodeDecodeError as exc:
         raise XshellAdapterError(f"job file must contain ASCII cmd text: {job}") from exc
-    return sha256_bytes(data), len(data)
+    return guest.sha256_bytes(data), len(data)
 
 
 def scan_kit(job, kit):
@@ -604,7 +545,7 @@ def scan_kit(job, kit):
             files[posix] = {
                 "source": source,
                 "size": size,
-                "sha256": sha256_file(source),
+                "sha256": guest.sha256_file(source),
             }
 
     for root, dirnames, filenames in os.walk(kit):
@@ -665,7 +606,7 @@ def create_kit_archive(scan, workdir):
                 archive.writestr(rel.rstrip("/") + "/", b"")
             for rel, meta in sorted(scan["files"].items()):
                 archive.write(meta["source"], rel)
-        zip_sha256 = sha256_file(zip_path)
+        zip_sha256 = guest.sha256_file(zip_path)
         zip_size = zip_path.stat().st_size
         with (
             zip_path.open("rb") as source,
@@ -822,23 +763,6 @@ def build_qemu_command(overlay, vars_copy, serial, monitor, pidfile, memory, smp
     ]
 
 
-def qemu_pid_matches(pid, pidfile):
-    try:
-        argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-    except OSError:
-        return False
-    return bool(argv) and b"qemu-system" in argv[0] and str(pidfile).encode() in argv
-
-
-def wait_pid_exit(pid, seconds):
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        if not process_alive(pid):
-            return True
-        time.sleep(0.15)
-    return not process_alive(pid)
-
-
 def read_until_prompt(sock, timeout=3.0):
     end = time.monotonic() + timeout
     data = b""
@@ -889,76 +813,40 @@ def monitor_can_connect(monitor):
 
 
 def stop_guest(pid, monitor, graceful, pidfile):
-    if not process_alive(pid):
+    if not guest.process_alive(pid):
         return "already-exited"
-    if not qemu_pid_matches(pid, pidfile):
+    if not guest.qemu_pid_matches(pid, pidfile):
         return "owner-mismatch-no-signal"
     actions = []
     if graceful:
         probe = monitor_exchange(monitor, "system_powerdown", timeout=1.5)
         if probe.get("ok"):
             actions.append("system_powerdown")
-            if wait_pid_exit(pid, 3):
+            if guest.wait_pid_exit(pid, 3, 0.15):
                 return "+".join(actions) + ":exited"
     probe = monitor_exchange(monitor, "quit", timeout=1.5)
     if probe.get("ok"):
         actions.append("monitor_quit")
-        if wait_pid_exit(pid, 2.5):
+        if guest.wait_pid_exit(pid, 2.5, 0.15):
             return "+".join(actions) + ":exited"
-    if not qemu_pid_matches(pid, pidfile):
+    if not guest.qemu_pid_matches(pid, pidfile):
         return "+".join(actions) + ":owner-lost-no-signal"
     try:
         os.kill(pid, signal.SIGTERM)
         actions.append("sigterm")
     except OSError:
         pass
-    if wait_pid_exit(pid, 1.2):
+    if guest.wait_pid_exit(pid, 1.2, 0.15):
         return "+".join(actions) + ":exited"
-    if not qemu_pid_matches(pid, pidfile):
+    if not guest.qemu_pid_matches(pid, pidfile):
         return "+".join(actions) + ":owner-lost-no-signal"
     try:
         os.kill(pid, signal.SIGKILL)
         actions.append("sigkill")
     except OSError:
         pass
-    wait_pid_exit(pid, 0.8)
-    return "+".join(actions) + (":exited" if not process_alive(pid) else ":still-running")
-
-
-def start_guest(command, pidfile, launch_log):
-    pidfile.unlink(missing_ok=True)
-    with launch_log.open("wb") as output:
-        try:
-            proc = subprocess.run(
-                command,
-                stdout=output,
-                stderr=subprocess.STDOUT,
-                timeout=15,
-                check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            raise XshellAdapterError(f"QEMU did not start: {exc}") from exc
-    if proc.returncode:
-        try:
-            detail = launch_log.read_text(errors="replace").strip()
-        except OSError:
-            detail = ""
-        raise XshellAdapterError(f"QEMU did not start ({proc.returncode}): {detail}")
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:
-        try:
-            pid = int(pidfile.read_text().strip())
-            if qemu_pid_matches(pid, pidfile):
-                break
-        except (OSError, ValueError):
-            time.sleep(0.1)
-    else:
-        raise XshellAdapterError("QEMU started but its pidfile/process ownership is missing")
-    try:
-        Path(f"/proc/{pid}/oom_score_adj").write_text("1000\n")
-    except OSError:
-        pass
-    return pid
+    guest.wait_pid_exit(pid, 0.8, 0.15)
+    return "+".join(actions) + (":exited" if not guest.process_alive(pid) else ":still-running")
 
 
 def remaining_seconds(deadline):
@@ -981,33 +869,13 @@ Write-Output 'CONTROL-INIT-OK'
 """
 
 
-def upload_chunk_batch(encoded_chunk, sequence):
-    # Each chunk lands in its own sequence-named file written with overwrite
-    # semantics, which makes the batch idempotent: after a response timeout the
-    # sender may retransmit the same chunk blindly, because a partial or
-    # complete previous execution is simply replaced. The guest extraction
-    # concatenates the sequence-sorted chunk files. Appending to one shared
-    # payload file, the previous design, could not recover from a lost
-    # response: a retransmission would double-append and corrupt the archive.
-    lines = ["@echo off"]
-    target = "%USERPROFILE%\\" + REMOTE_CTRL_NAME + "\\chunk-%04d.b64" % sequence
-    first_line = True
-    for offset in range(0, len(encoded_chunk), UPLOAD_ECHO_LINE):
-        piece = encoded_chunk[offset : offset + UPLOAD_ECHO_LINE]
-        redirection = ">" if first_line else ">>"
-        first_line = False
-        lines.append(f'echo {piece} {redirection}"{target}"')
-    lines.append("echo XSHELL_CHUNK_OK")
-    return "\r\n".join(lines) + "\r\n"
-
-
-def chunk_size_script(sequence):
-    return (
-        "$ctrl = Join-Path $env:USERPROFILE '" + REMOTE_CTRL_NAME + "'\n"
-        "$f = Join-Path $ctrl 'chunk-%04d.b64'\n"
-        "if (Test-Path -LiteralPath $f) { Write-Output ('CHUNKSIZE ' + (Get-Item -LiteralPath $f).Length) }"
-        " else { Write-Output 'CHUNKSIZE 0' }\n"
-    ) % sequence
+def upload_chunk_script(encoded_chunk, sequence):
+    """Write one exact ASCII chunk. Repeating a write replaces the same file."""
+    return f"""$ErrorActionPreference = 'Stop'
+$file = Join-Path $env:USERPROFILE '{REMOTE_CTRL_NAME}\\chunk-{sequence:04d}.b64'
+[IO.File]::WriteAllText($file, '{encoded_chunk}', [Text.Encoding]::ASCII)
+if ((Get-Item -LiteralPath $file).Length -eq {len(encoded_chunk)}) {{ Write-Output 'XSHELL_CHUNK_OK' }}
+"""
 
 
 def extract_payload_script(expected_sha256, expected_files):
@@ -1144,7 +1012,7 @@ try {{
 def initialize_control(xs, deadline, transcript):
     last_error = None
     for attempt in range(1, 4):
-        timeout = timeout_for(deadline, 20, "control directory initialization")
+        timeout = timeout_for(deadline, 90, "control directory initialization")
         try:
             out = xs.ps64(control_init_script(), timeout)
         except XshellTimeout as exc:
@@ -1173,50 +1041,22 @@ def upload_payload_archive(xs, archive, file_count, deadline, transcript):
                 break
             encoded = base64.b64encode(data).decode("ascii")
             sequence = chunks + 1
-            batch = upload_chunk_batch(encoded, sequence)
-            # overwrite-idempotency makes retransmission safe, so a response
-            # timeout is recovered rather than aborting the multi-minute
-            # upload: verify the landed byte count, then skip or resend.
-            attempts = 0
-            while True:
-                attempts += 1
-                timeout = timeout_for(deadline, 45, f"upload chunk {sequence}")
+            script = upload_chunk_script(encoded, sequence)
+            for attempt in range(1, 5):
+                timeout = timeout_for(deadline, 90, f"upload chunk {sequence}")
                 try:
-                    out = xs.b64cmd(batch, timeout)
+                    out = xs.ps64(script, timeout)
                 except XshellTimeout:
                     out = ""
                 except XshellChannelError as exc:
-                    # the guest xshell client loops forever and reconnects —
-                    # proven across full reboots in driver jobs — so a dropped
-                    # connection mid-upload is recoverable exactly like a lost
-                    # response: reconnect, verify the landed bytes, resend.
                     transcript.event(f"channel dropped at chunk {sequence} ({exc}); reconnecting")
                     xs.reconnect(deadline)
                     out = ""
-                transcript.command(f"B64 upload-chunk-{sequence} (attempt {attempts})", timeout, out or "(timeout)")
-                if "XSHELL_CHUNK_OK" in out:
+                transcript.command(f"PS64 upload-chunk-{sequence} (attempt {attempt})", timeout, out or "(timeout)")
+                if "XSHELL_CHUNK_OK" in out.splitlines():
                     break
-                verify_timeout = timeout_for(deadline, 20, f"chunk {sequence} size verification")
-                try:
-                    verify = xs.ps64(chunk_size_script(sequence), verify_timeout)
-                except XshellTimeout:
-                    verify = ""
-                transcript.command(f"PS64 verify-chunk-{sequence}", verify_timeout, verify or "(timeout)")
-                landed = -1
-                for line in verify.splitlines():
-                    stripped = line.strip()
-                    if stripped.startswith("CHUNKSIZE "):
-                        try:
-                            landed = int(stripped.split()[1])
-                        except (IndexError, ValueError):
-                            landed = -1
-                if landed == len(encoded):
-                    break
-                if attempts >= 4:
-                    raise XshellChannelError(
-                        f"guest upload chunk {sequence} failed after {attempts} attempts "
-                        f"(landed {landed} of {len(encoded)} base64 bytes)"
-                    )
+            else:
+                raise XshellChannelError(f"guest upload chunk {sequence} failed after four attempts")
             chunks += 1
     if chunks == 0:
         raise XshellAdapterError("compressed kit archive is empty")
@@ -1247,7 +1087,7 @@ def upload_payload_archive(xs, archive, file_count, deadline, transcript):
 
 def install_launcher(xs, job_name, deadline, transcript):
     launcher = launcher_text(job_name).encode("ascii")
-    timeout = timeout_for(deadline, 20, "launcher installation")
+    timeout = timeout_for(deadline, 90, "launcher installation")
     out = xs.ps64(install_launcher_script(launcher), timeout)
     transcript.command("PS64 install-launcher", timeout, out)
     if "LAUNCHER-READY" not in out:
@@ -1256,7 +1096,7 @@ def install_launcher(xs, job_name, deadline, transcript):
 
 
 def start_guest_job(xs, deadline, transcript):
-    timeout = timeout_for(deadline, 20, "job start")
+    timeout = timeout_for(deadline, 90, "job start")
     out = xs.ps64(start_job_script(), timeout)
     transcript.command("PS64 start-job", timeout, out)
     if "JOB-STARTED" not in out:
@@ -1320,7 +1160,7 @@ def poll_guest_job(xs, deadline, transcript, alive=None):
                 "last_output": last_output[-500:],
             }
         try:
-            timeout = timeout_for(deadline, 20, "job status poll")
+            timeout = timeout_for(deadline, 90, "job status poll")
             out = xs.ps64(poll_job_script(), timeout)
         except XshellTimeout as exc:
             polls += 1
@@ -1514,7 +1354,7 @@ def redact_download_batch_output(output):
 def download_remote_batch(xs, relatives, total_size, deadline, transcript):
     if not relatives:
         return {}, {}
-    requested = max(30, 20 + (total_size // (1024 * 1024)) * 10)
+    requested = max(90, 20 + (total_size // (1024 * 1024)) * 10)
     timeout = timeout_for(deadline, requested, "batched file download")
     out = xs.ps64(download_batch_script(relatives), timeout)
     transcript.command(
@@ -1559,7 +1399,7 @@ def download_remote_file(xs, relative, size, expected_sha256, local, deadline, t
     local.parent.mkdir(parents=True, exist_ok=True)
     if size == 0:
         local.write_bytes(b"")
-        digest = sha256_file(local)
+        digest = guest.sha256_file(local)
         if digest != expected_sha256:
             raise XshellChannelError(f"downloaded empty file hash mismatch for {relative}")
         return {"size": 0, "sha256": digest, "chunks": 0}
@@ -1595,7 +1435,7 @@ def download_remote_file(xs, relative, size, expected_sha256, local, deadline, t
             output.write(data)
             offset += len(data)
             chunks += 1
-    digest = sha256_file(local)
+    digest = guest.sha256_file(local)
     if digest != expected_sha256:
         try:
             local.unlink()
@@ -1744,43 +1584,6 @@ def harvest_workspace(xs, scan, harvest_dir, manifest_output, deadline, transcri
     return document
 
 
-def result_file_state(entries):
-    paths = {entry["path"].lower(): entry for entry in entries}
-    missing = [path for path in REQUIRED_RESULT_FILES if path.lower() not in paths]
-    return paths, missing
-
-
-def parse_job_exit_code(harvest_dir):
-    results = harvest_dir / "RESULTS"
-    if not results.is_dir():
-        return None
-    candidates = [
-        path for path in results.iterdir() if path.is_file() and path.name.lower() == "job.exitcode"
-    ]
-    if not candidates:
-        return None
-    try:
-        return int(candidates[0].read_bytes().replace(b"\x00", b"").strip())
-    except (OSError, ValueError):
-        return None
-
-
-def collect_status_files(harvest_dir):
-    rows = {}
-    if not harvest_dir.is_dir():
-        return rows
-    for path in sorted(harvest_dir.rglob("*")):
-        if not path.is_file() or path.suffix.lower() != ".status":
-            continue
-        try:
-            rows[str(path.relative_to(harvest_dir))] = (
-                path.read_bytes().replace(b"\x00", b"").decode("utf-8", errors="replace").strip()
-            )
-        except OSError:
-            rows[str(path.relative_to(harvest_dir))] = "<unreadable>"
-    return rows
-
-
 def summarize_log(path):
     empty = {
         "line_count": 0,
@@ -1808,42 +1611,6 @@ def summarize_log(path):
         "fatal_counts": fatal_counts,
         "warning_or_error_lines": warning_count,
     }
-
-
-def file_sha256_map(results_dir, harvest_dir):
-    mapping = {}
-    for path in sorted(harvest_dir.rglob("*")) if harvest_dir.is_dir() else []:
-        if path.is_file():
-            rel = path.relative_to(results_dir).as_posix()
-            try:
-                mapping[rel] = sha256_file(path)
-            except OSError:
-                mapping[rel] = "<unreadable>"
-    for name in ("serial.log", "xshell-console.log"):
-        path = results_dir / name
-        if path.is_file():
-            mapping[name] = sha256_file(path)
-    return dict(sorted(mapping.items()))
-
-
-def write_result(results_dir, result):
-    result["schema_version"] = 1
-    result["written_utc"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
-    temporary = results_dir / ".result.json.tmp"
-    target = results_dir / "result.json"
-    temporary.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(temporary, target)
-
-
-def prepare_results_dir(path):
-    if path.exists() and not path.is_dir():
-        raise XshellAdapterError(f"results path exists and is not a directory: {path}")
-    path.mkdir(parents=True, exist_ok=True)
-    try:
-        next(path.iterdir())
-    except StopIteration:
-        return
-    raise XshellAdapterError(f"results directory must be empty or absent: {path}")
 
 
 def env_int(name, default):
@@ -1946,12 +1713,12 @@ def validate_prerequisites(args):
         raise XshellAdapterError("--smp must be between 1 and 4 on this shared validation host")
     if "," in str(args.workdir) or "," in str(args.results):
         raise XshellAdapterError("workdir/results paths containing commas are unsupported by QEMU")
-    available = memory_available_mb()
+    available = guest.memory_available_mb()
     if available < args.memory + 1536:
         raise XshellAdapterError(
             f"only {available} MiB memory available; refusing to start a {args.memory} MiB VM"
         )
-    running = qemu_processes()
+    running = guest.qemu_processes()
     if len(running) >= 2:
         detail = ", ".join(f"{pid}:{comm}" for pid, comm in running[:4])
         raise XshellAdapterError(f"two or more QEMU VMs are already running; refusing a third ({detail})")
@@ -2107,7 +1874,7 @@ def run_job(args, result):
         }
         transcript = Transcript(transcript_path, qemu_started_monotonic)
         transcript.event("starting qemu")
-        pid = start_guest(command, pidfile, launch_log)
+        pid = guest.start_guest(command, pidfile, launch_log, XshellAdapterError)
         lock.adopt_qemu(pid)
         result["qemu_pid"] = pid
         transcript.event(f"qemu started pid={pid}")
@@ -2146,7 +1913,7 @@ def run_job(args, result):
         if not monitor_ok:
             raise VmUnreachable(f"QEMU monitor did not report a running VM at {monitor}")
         transcript.event("monitor verified")
-        banner = xs.accept_until(job_deadline, alive=lambda: process_alive(pid))
+        banner = xs.accept_until(job_deadline, alive=lambda: guest.process_alive(pid))
         connect_seconds = time.monotonic() - qemu_started_monotonic
         result["connect_seconds"] = round(connect_seconds, 3)
         result["boot_seconds"] = round(connect_seconds, 3)
@@ -2174,7 +1941,7 @@ def run_job(args, result):
 
         def alive_or_relaunch():
             nonlocal pid
-            if process_alive(power_state["pid"]):
+            if guest.process_alive(power_state["pid"]):
                 return True
             if not job_started or power_state["relaunch_budget"] <= 0:
                 return False
@@ -2186,7 +1953,7 @@ def run_job(args, result):
             )
             time.sleep(2.0)
             try:
-                power_state["pid"] = start_guest(command, pidfile, launch_log)
+                power_state["pid"] = guest.start_guest(command, pidfile, launch_log, XshellAdapterError)
             except XshellAdapterError as exc:
                 transcript.event(f"relaunch failed: {exc}")
                 return False
@@ -2226,9 +1993,9 @@ def run_job(args, result):
         result["channel"]["harvest_seconds"] = round(time.monotonic() - harvest_begin, 3)
         entries = harvest_document.get("entries", [])
         harvest_errors = harvest_document.get("errors", [])
-        paths, missing = result_file_state(entries)
-        job_exit_code = parse_job_exit_code(harvest_dir)
-        status_rows = collect_status_files(harvest_dir)
+        paths, missing = guest.result_file_state(entries)
+        job_exit_code = guest.parse_job_exit_code(harvest_dir)
+        status_rows = guest.collect_status_files(harvest_dir)
         completion_problems = []
         if "/results/job.exitcode" in paths and job_exit_code is None:
             completion_problems.append("/RESULTS/job.exitcode unparseable")
@@ -2284,7 +2051,7 @@ def run_job(args, result):
         if xs is not None:
             xs.close()
         if pid is not None:
-            if args.keep_vm and process_alive(pid):
+            if args.keep_vm and guest.process_alive(pid):
                 result["notes"].append(
                     f"--keep-vm: QEMU pid {pid}, overlay {overlay}, monitor {monitor}, and lane lock were left in place"
                 )
@@ -2295,9 +2062,9 @@ def run_job(args, result):
                 result["vm"] = {
                     "keep_vm": False,
                     "stop_action": stop_action,
-                    "qemu_still_running": process_alive(pid),
+                    "qemu_still_running": guest.process_alive(pid),
                 }
-                if process_alive(pid):
+                if guest.process_alive(pid):
                     keep_lock = True
                     result["errors"].append(
                         f"adapter-started QEMU pid {pid} is still running after termination escalation"
@@ -2343,7 +2110,7 @@ def run_job(args, result):
 def main(argv=None):
     args = parse_args(argv)
     try:
-        prepare_results_dir(args.results)
+        guest.prepare_results_dir(args.results, XshellAdapterError)
     except XshellAdapterError as exc:
         print(f"xshell: {exc}", file=sys.stderr)
         return 2
@@ -2395,13 +2162,13 @@ def main(argv=None):
             for key, value in evidence.items()
             if (args.results / value.rstrip("/")).exists() or key == "result_json"
         }
-        result["sha256"] = file_sha256_map(args.results, harvest_dir)
+        result["sha256"] = guest.file_sha256_map(args.results, harvest_dir, ("serial.log", "xshell-console.log"))
         result["serial_tail_summary"] = summarize_log(args.results / "serial.log")
         result["console_tail_summary"] = summarize_log(args.results / "xshell-console.log")
         result["status"] = status
         result["exit_code"] = exit_code
         try:
-            write_result(args.results, result)
+            guest.write_result(args.results, result)
         except OSError as exc:
             print(f"xshell: cannot write result.json: {exc}", file=sys.stderr)
     print(f"xshell: status={status} exit={exit_code} results={args.results}")

@@ -4582,37 +4582,53 @@ PNP_HwProfFlags(
     HKEY hKey;
     HKEY hDeviceKey;
     DWORD dwSize;
+    LSTATUS Error;
 
     UNREFERENCED_PARAMETER(hBinding);
 
     DPRINT("PNP_HwProfFlags() called\n");
 
     if (!IsValidDeviceInstanceID(pDeviceID))
-        return CR_INVALID_DEVINST;
+        return ulAction == PNP_GET_HWPROFFLAGS ? CR_INVALID_DEVICE_ID : CR_INVALID_DEVINST;
+
+    if (ulAction == PNP_GET_HWPROFFLAGS)
+    {
+        if (pulValue == NULL)
+            return CR_INVALID_POINTER;
+
+        *pulValue = 0;
+        if (ulConfig == MAXDWORD)
+            return CR_REGISTRY_ERROR;
+    }
 
     if (ulConfig == 0)
     {
         wcscpy(szKeyName,
-               L"System\\CurrentControlSet\\HardwareProfiles\\Current\\System\\CurrentControlSet\\Enum");
+               L"System\\CurrentControlSet\\Hardware Profiles\\Current");
     }
     else
     {
         _swprintf(szKeyName,
-                  L"System\\CurrentControlSet\\HardwareProfiles\\%04lu\\System\\CurrentControlSet\\Enum",
+                  L"System\\CurrentControlSet\\Hardware Profiles\\%04lu",
                   ulConfig);
     }
 
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,
-                      szKeyName,
-                      0,
-                      KEY_QUERY_VALUE,
-                      &hKey) != ERROR_SUCCESS)
+    Error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, szKeyName, 0, KEY_QUERY_VALUE, &hKey);
+    if (Error != ERROR_SUCCESS)
+    {
+        if (ulAction == PNP_GET_HWPROFFLAGS &&
+            (Error == ERROR_FILE_NOT_FOUND || Error == ERROR_PATH_NOT_FOUND))
+            return CR_SUCCESS;
+
         return CR_REGISTRY_ERROR;
+    }
 
     if (ulAction == PNP_GET_HWPROFFLAGS)
     {
+        _snwprintf(szKeyName, _countof(szKeyName), L"System\\CurrentControlSet\\Enum\\%s", pDeviceID);
+        szKeyName[_countof(szKeyName) - 1] = UNICODE_NULL;
         if (RegOpenKeyExW(hKey,
-                          pDeviceID,
+                          szKeyName,
                           0,
                           KEY_QUERY_VALUE,
                           &hDeviceKey) != ERROR_SUCCESS)

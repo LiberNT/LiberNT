@@ -6,20 +6,9 @@ Find reproducible correctness and reliability defects in LiberNT applications, D
 
 ## Required user interface for all ten tools
 
-Every tool must be executable from the repository scripts. A contributor with provisioned machines and installed tools must be able to discover available tests, select one, start it and retrieve a verdict without operating a GUI or editing a script. The command surface, lab configuration loader, resolution, adapter dispatch, timeout enforcement, run-state tracking, status and offline collection in this section are implemented. The [README](README.md) describes the operational details and the current adapter contract.
-
-The commands use a single entry point. The checkout includes `lab.sample.json` as a dry-run configuration. A contributor supplies paths, machine names, target identities, scratch storage and limits in a local configuration. The same commands work in CI without interactive prompts. Real VM adapters, binary provisioning and some tool-specific orchestration remain separate deliverables: guest blkdebug coordination, HLK controller automation and full duplex peer orchestration currently resolve to explicit `unsupported` results rather than being silently omitted.
-
-```sh
-python lab.py list
-python lab.py query --lab lab.json --all
-python lab.py query --lab lab.json --tool hlk --target usb-controller
-python lab.py run --lab lab.json --tool sqlite --profile wal --target libernt
-python lab.py run --lab lab.json --suite all --plan-only
-python lab.py run --lab lab.json --suite all --run-id nightly-01
-python lab.py status --lab lab.json --run-id nightly-01
-python lab.py collect --lab lab.json --run-id nightly-01
-```
+See the [CLI examples](README.md#discover-configure-and-run) for inventory,
+planning, dispatch, resume and collection. Each tool must remain callable
+individually and as part of the ten-tool plan.
 
 For individual launches use the following values with `run --tool TOOL --profile PROFILE --target TARGET`. Each profile is independently selectable. Targets resolve to named entries in the lab configuration.
 
@@ -67,15 +56,7 @@ Scores are engineering priorities. Compatibility is established per workload and
 | 9 | [PwrTest](https://learn.microsoft.com/en-us/windows-hardware/drivers/devtest/pwrtest-sleep-scenario) | 8/10 | Windows 11. Record supported states, exercise one supported sleep cycle, then repeat and check device functionality. On LiberNT use native power transitions with a recovery controller when available. |
 | 10 | [fio](https://fio.readthedocs.io/en/latest/fio_doc.html) | 8/10 | Both. Write and sync a fixed-size test file, reboot, verify the same bytes and checksum. Keep boot IDs, I/O counts and corruption offsets. |
 
-## Implementation sequence
-
-| Workstream | First deliverable | Next gate |
-|---|---|---|
-| Driver lifecycle | Inventory and one-boot Verifier profiles on Windows 11 | One approved test driver, verified load and removal, then HLK and PwrTest with external recovery |
-| User mode | Generate jobs for known self-testing utilities and DLL harnesses | Add a curated batch manifest, argument and expected-exit fixtures, automated verifier log export and UMDH growth comparison |
-| Storage faults | Five qemu-io controls and reusable rules | Correlate a forced request with a guest log, run recovery from a preserved disk copy, then add fio reboot verification |
-| File APIs and SQLite | Same guest kit twice with fresh test directories | Compare case IDs and DB summaries, add integrity checks on surviving databases and matched NTFS volumes |
-| Networking | Two bounded duplex connections on loopback | Dedicated peer, repeat on e1000e, netkvm and vmxnet3 individually with adapter identities and traffic counters |
+## Targeted experiments
 
 ### Guest storage experiment
 

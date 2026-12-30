@@ -6,9 +6,9 @@ add_definitions(
     -DTIF_PLATFORM_CONSOLE)
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/libjpeg
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/libtiff
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/zlib)
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/libjpeg
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/libtiff
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/zlib)
 
 spec2def(libtiff.dll libtiff.spec ADD_IMPORTLIB)
 
@@ -64,7 +64,7 @@ set_module_type(libtiff win32dll)
 target_link_libraries(libtiff zlib getopt crtmath ${PSEH_LIB})
 add_importlibs(libtiff libjpeg user32 msvcrt kernel32 ntdll)
 add_pch(libtiff precomp.h SOURCE)
-add_cd_file(TARGET libtiff DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET libtiff DESTINATION libernt/system32 FOR all)
 
 if(MSVC)
     # error C4311: 'type cast': pointer truncation from 'thandle_t' to 'int'

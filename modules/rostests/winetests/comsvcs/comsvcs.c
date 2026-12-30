@@ -133,7 +133,7 @@ static HRESULT WINAPI driver_RateResource(IDispenserDriver *iface, const RESTYPI
     CHECK_EXPECT2(driver_RateResource);
 
     ok(!wcscmp((WCHAR *)restypid, L"data1"), "restypid = %s\n", wine_dbgstr_w((WCHAR *)restypid));
-    ok(resid >= 10 && resid <= 11, "resid = %Id\n", resid);
+    ok(resid >= 10 && resid <= 11, "resid = %Iu\n", (size_t)resid);
     ok(!requires, "requires = TRUE\n");
     ok(rating != NULL, "rating = NULL\n");
 
@@ -151,7 +151,7 @@ static HRESULT WINAPI driver_EnlistResource(IDispenserDriver *iface, const RESID
 static HRESULT WINAPI driver_ResetResource(IDispenserDriver *iface, const RESID resid)
 {
     CHECK_EXPECT2(driver_ResetResource);
-    ok(resid >= 10 && resid <= 12, "RESID %Id\n", resid);
+    ok(resid >= 10 && resid <= 12, "RESID %Iu\n", (size_t)resid);
     return S_OK;
 }
 
@@ -255,7 +255,7 @@ static void create_dispenser(void)
     str = SysAllocString(L"data1");
     hr = IHolder_AllocResource(holder1, (RESTYPID)str, &resid);
     ok(hr == S_OK, "got 0x%08lx\n", hr);
-    ok(resid == 10, "got %Id\n", resid);
+    ok(resid == 10, "got %Iu\n", (size_t)resid);
     CHECK_CALLED(driver_CreateResource);
     CHECK_CALLED_BROKEN(driver_Release);
 
@@ -263,7 +263,7 @@ static void create_dispenser(void)
     SET_EXPECT(driver_Release);
     hr = IHolder_AllocResource(holder1, (RESTYPID)str, &resid2);
     ok(hr == S_OK, "got 0x%08lx\n", hr);
-    ok(resid2 == 11, "got %Id\n", resid2);
+    ok(resid2 == 11, "got %Iu\n", (size_t)resid2);
     CHECK_CALLED(driver_CreateResource);
     CHECK_CALLED_BROKEN(driver_Release);
 
@@ -283,7 +283,7 @@ static void create_dispenser(void)
     SET_EXPECT(driver_RateResource);
     hr = IHolder_AllocResource(holder1, (RESTYPID)str, &resid);
     ok(hr == S_OK, "got 0x%08lx\n", hr);
-    ok(resid == 10, "got %Id\n", resid);
+    ok(resid == 10, "got %Iu\n", (size_t)resid);
     CHECK_CALLEDN(driver_RateResource, 2);
 
     SET_EXPECT(driver_ResetResource);
@@ -294,7 +294,7 @@ static void create_dispenser(void)
     SET_EXPECT(driver_RateResource);
     hr = IHolder_AllocResource(holder1, (RESTYPID)str, &resid);
     ok(hr == S_OK, "got 0x%08lx\n", hr);
-    ok(resid == 10, "got %Id\n", resid);
+    ok(resid == 10, "got %Iu\n", (size_t)resid);
     CHECK_CALLEDN(driver_RateResource, 1);
 
     SET_EXPECT(driver_DestroyResource);
@@ -319,7 +319,7 @@ static void create_dispenser(void)
     SET_EXPECT(driver_Release);
     hr = IHolder_AllocResource(holder2, (RESTYPID)str, &resid);
     ok(hr == S_OK, "got 0x%08lx\n", hr);
-    ok(resid == 12, "got %Id\n", resid);
+    ok(resid == 12, "got %Iu\n", (size_t)resid);
     SysFreeString(str);
     CHECK_CALLED(driver_CreateResource);
     CHECK_CALLED_BROKEN(driver_Release);

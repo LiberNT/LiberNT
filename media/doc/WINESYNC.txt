@@ -163,7 +163,6 @@ dll/win32/activeds            # Synced to Wine-11.14
 dll/win32/activeds.tlb        # Synced to Wine-11.14
 dll/win32/actxprxy            # Synced to Wine-11.14
 dll/win32/advpack             # Synced to Wine-11.14
-dll/win32/appxdeploymentclient # Synced to Wine-11.13
 dll/win32/atl                 # Synced to Wine-11.14
 dll/win32/atl80               # Synced to Wine-11.14
 dll/win32/atl100              # Synced to Wine-11.14
@@ -239,7 +238,6 @@ dll/win32/mf                  # Synced to Wine-11.23
 dll/win32/mf3216              # Synced to Wine-11.14
 dll/win32/mfasfsrcsnk         # Synced to Wine-11.23
 dll/win32/mferror             # Synced to Wine-11.14
-dll/win32/mfh264enc           # Synced to Wine-11.14
 dll/win32/mfmediaengine       # Synced to Wine-11.23
 dll/win32/mfmp4srcsnk         # Synced to Wine-11.23
 dll/win32/mfplat              # Synced to Wine-11.23

@@ -1,0 +1,85 @@
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+IDD_DRIVES DIALOGEX 0, 0, 204, 82
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE
+CAPTION "Disk Cleanup : Drive Selection"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT           "Select the drive you want to clean up.", IDC_STATIC, 14, 8, 176, 8
+    LTEXT           "&Drives:", IDC_STATIC, 14, 21, 49, 8
+    COMBOBOX        IDC_DRIVES, 13, 32, 174, 120, CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP
+    DEFPUSHBUTTON   "OK", IDOK, 45, 55, 50, 14
+    PUSHBUTTON      "E&xit", IDCANCEL, 108, 55, 50, 14
+END
+
+IDD_SCAN DIALOGEX 0, 0, 223, 70
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Disk Cleanup"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON            IDI_CLEANMGR, IDC_STATIC, 7, 7, 21, 20
+    LTEXT           "", IDC_SCAN_TEXT, 33, 7, 183, 24
+    LTEXT           "Calculating...", IDC_STATIC, 7, 37, 102, 8
+    CONTROL         "", IDC_SCAN_PROGRESS, PROGRESS_CLASSW, 0, 7, 48, 151, 8
+    LTEXT           "Scanning:", IDC_STATIC, 7, 59, 32, 8
+    LTEXT           "", IDC_SCAN_HANDLER, 44, 59, 172, 8, SS_NOPREFIX | SS_ENDELLIPSIS
+    DEFPUSHBUTTON   "Cancel", IDCANCEL, 166, 43, 50, 14
+END
+
+IDD_CLEAN DIALOGEX 0, 0, 223, 70
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Disk Cleanup"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON            IDI_CLEANMGR, IDC_STATIC, 7, 7, 21, 20
+    LTEXT           "The Disk Cleanup utility is cleaning up unnecessary files on your machine.", IDC_STATIC, 34, 7, 182, 17
+    LTEXT           "", IDC_CLEAN_TEXT, 7, 38, 152, 8, SS_NOPREFIX | SS_ENDELLIPSIS
+    CONTROL         "", IDC_CLEAN_PROGRESS, PROGRESS_CLASSW, 0, 7, 48, 151, 8
+    LTEXT           "Cleaning:", IDC_STATIC, 7, 59, 32, 8
+    LTEXT           "", IDC_CLEAN_HANDLER, 44, 59, 172, 8, SS_NOPREFIX | SS_ENDELLIPSIS
+    DEFPUSHBUTTON   "Cancel", IDCANCEL, 166, 43, 50, 14
+END
+
+IDD_PAGE DIALOGEX 0, 0, 235, 217
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Disk Cleanup"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON            "", IDC_PAGE_ICON, 7, 0, 21, 20
+    LTEXT           "", IDC_INTRO, 35, 7, 193, 21, SS_NOPREFIX
+    LTEXT           "&Files to delete:", IDC_FILES_LABEL, 7, 31, 221, 10
+    CONTROL         "", IDC_LIST, WC_LISTVIEWW, LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOCOLUMNHEADER | WS_VSCROLL | WS_TABSTOP, 7, 43, 221, 57, WS_EX_CLIENTEDGE
+    LTEXT           "Total amount of disk space you gain:", IDC_GAIN_LABEL, 7, 105, 148, 10
+    RTEXT           "", IDC_GAIN, 148, 105, 75, 9
+    GROUPBOX        "Description", IDC_STATIC, 7, 117, 221, 94
+    LTEXT           "", IDC_DESCRIPTION, 13, 129, 207, 60, SS_NOPREFIX
+    PUSHBUTTON      "Clean up &system files", IDC_SYSTEM_FILES, 14, 190, 92, 14
+    PUSHBUTTON      "&View Files", IDC_DETAILS, 161, 190, 60, 14
+END
+
+IDD_MORE DIALOGEX 0, 0, 235, 217
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "More Options"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX        "Programs and Features", IDC_STATIC, 7, 7, 221, 62
+    ICON            IDI_CLEANMGR, IDC_PROGRAMS_ICON, 13, 22, 21, 20
+    LTEXT           "You can free more disk space by removing programs that you do not use.", IDC_STATIC, 44, 22, 179, 25
+    PUSHBUTTON      "&Clean up...", IDC_PROGRAMS, 166, 48, 55, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_TITLE           "Disk Cleanup"
+    IDS_USAGE_TITLE     "USAGE"
+    IDS_USAGE           "cleanmgr [/D drive | /SAGESET:n | /SAGERUN:n | /TUNEUP:n | /LOWDISK | /VERYLOWDISK | /SETUP | /AUTOCLEAN]"
+    IDS_BAD_DRIVE       "Disk Cleanup cannot clean up drive %1.\nMake sure that there is a disk in the drive.\nPress OK to select another drive."
+    IDS_SCAN            "Disk Cleanup is calculating how much space you will be able to free on %1. This may take a few minutes to complete."
+    IDS_CLEAN           "Cleaning up drive %1."
+    IDS_TITLE_DRIVE     "Disk Cleanup for %1"
+    IDS_TITLE_SETTINGS  "Disk Cleanup Settings"
+    IDS_INTRO           "You can use Disk Cleanup to free up to %1 of disk space on %2."
+    IDS_INTRO_SETTINGS  "Check the items that you would like Disk Cleanup to automatically clean up during its scheduled run times."
+    IDS_CONFIRM         "Are you sure you want to permanently delete these files?"
+    IDS_DELETE          "Delete Files"
+END

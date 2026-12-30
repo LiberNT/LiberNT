@@ -348,10 +348,102 @@ static VOID DxgkHotPlugWorkTestOutputOrder(VOID)
     ok_eq_pointer(DxgkHotPlugWorkCoreFindOutputOrder(Orders, &Three), NULL);
 }
 
+static VOID DxgkHotPlugWorkTestNewOutputs(VOID)
+{
+    static const struct
+    {
+        DXGK_HOTPLUG_OUTPUT_ORDER InUse, Outputs, Expected;
+    } Cases[] =
+    {
+        { { 0 },             { 2, { 1, 2 } },    { 0 } },
+        { { 2, { 2, 1 } },   { 3, { 1, 2, 3 } }, { 2, { 2, 1 } } },
+        { { 1, { 3 } },      { 2, { 1, 3 } },    { 1, { 3 } } },
+        { { 1, { 4 } },      { 2, { 5, 7 } },    { 2, { 7, 5 } } },
+        { { 1, { 5 } },      { 2, { 5, 7 } },    { 1, { 5 } } },
+        { { 2, { 6, 7 } },   { 2, { 5, 7 } },    { 1, { 7 } } },
+        { { 2, { 5, 6 } },   { 3, { 7, 6, 5 } }, { 3, { 7, 5, 6 } } },
+        { { 1, { 6 } },      { 2, { 5, 6 } },    { 2, { 6, 5 } } },
+        { { 2, { 1, 2 } },   { 0 },              { 0 } },
+    };
+    DXGK_HOTPLUG_OUTPUT_ORDER Orders[DXGK_HOTPLUG_MAX_OUTPUT_ORDERS], Order;
+    ULONG Index;
+
+    RtlZeroMemory(Orders, sizeof(Orders));
+    Orders[0].Count = 3;
+    Orders[0].Target[0] = 7;
+    Orders[0].Target[1] = 5;
+    Orders[0].Target[2] = 6;
+    Orders[1].Count = 2;
+    Orders[1].Target[0] = 6;
+    Orders[1].Target[1] = 5;
+    for (Index = 0; Index < RTL_NUMBER_OF(Cases); Index++)
+    {
+        DxgkHotPlugWorkCoreOrderOutputs(Orders, &Cases[Index].InUse, &Cases[Index].Outputs, &Order);
+        ok(RtlEqualMemory(&Order, &Cases[Index].Expected, sizeof(Order)), "case %lu: %lu outputs, %lu, %lu, %lu\n", Index,
+           Order.Count, Order.Target[0], Order.Target[1], Order.Target[2]);
+    }
+}
+
+static VOID DxgkHotPlugWorkTestOverruledOrder(VOID)
+{
+    static const DXGK_HOTPLUG_OUTPUT_ORDER Two = { 2, { 1, 2 } }, Swapped = { 2, { 2, 1 } }, Three = { 3, { 2, 3, 1 } }, Other = { 2, { 4, 5 } };
+    DXGK_HOTPLUG_OUTPUT_ORDER Orders[DXGK_HOTPLUG_MAX_OUTPUT_ORDERS];
+
+    RtlZeroMemory(Orders, sizeof(Orders));
+    DxgkHotPlugWorkCoreRememberOutputOrder(Orders, &Other);
+    DxgkHotPlugWorkCoreRememberOutputOrder(Orders, &Swapped);
+    DxgkHotPlugWorkCoreForgetOverruledOrder(Orders, &Swapped, &Three);
+    ok(RtlEqualMemory(&Orders[0], &Swapped, sizeof(Swapped)), "an order that agrees is kept\n");
+    DxgkHotPlugWorkCoreRememberOutputOrder(Orders, &Two);
+    DxgkHotPlugWorkCoreForgetOverruledOrder(Orders, &Other, &Three);
+    DxgkHotPlugWorkCoreForgetOverruledOrder(Orders, &Two, &Swapped);
+    ok_eq_ulong(Orders[1].Count, 2UL);
+    ok(RtlEqualMemory(&Orders[0], &Two, sizeof(Two)), "only a larger desktop overrules an order\n");
+    DxgkHotPlugWorkCoreForgetOverruledOrder(Orders, &Two, &Three);
+    ok(RtlEqualMemory(&Orders[0], &Other, sizeof(Other)), "the order in between is still first\n");
+    ok_eq_ulong(Orders[1].Count, 0UL);
+}
+
+static VOID DxgkHotPlugWorkTestSavedOrders(VOID)
+{
+    static const DXGK_HOTPLUG_OUTPUT_ORDER Two = { 2, { 10, 11 } }, Swapped = { 2, { 11, 10 } }, Three = { 3, { 12, 11, 10 } };
+    DXGK_HOTPLUG_SAVED_ORDERS Saved;
+
+    RtlZeroMemory(&Saved, sizeof(Saved));
+    ok_bool_false(DxgkHotPlugWorkCoreSavedOrdersValid(&Saved, sizeof(Saved)), "a value without a version");
+    Saved.Version = DXGK_HOTPLUG_SAVED_ORDERS_VERSION;
+    ok_bool_true(DxgkHotPlugWorkCoreSavedOrdersValid(&Saved, sizeof(Saved)), "no order");
+    Saved.Orders[0] = Two;
+    Saved.Orders[1] = Three;
+    ok_bool_true(DxgkHotPlugWorkCoreSavedOrdersValid(&Saved, sizeof(Saved)), "two orders");
+    ok_bool_false(DxgkHotPlugWorkCoreSavedOrdersValid(&Saved, sizeof(Saved) - 1), "a short value");
+    ok_bool_false(DxgkHotPlugWorkCoreSavedOrdersValid(&Saved, 0), "an empty value");
+    Saved.Version++;
+    ok_bool_false(DxgkHotPlugWorkCoreSavedOrdersValid(&Saved, sizeof(Saved)), "another version");
+    Saved.Version--;
+    Saved.Orders[1] = Swapped;
+    ok_bool_false(DxgkHotPlugWorkCoreSavedOrdersValid(&Saved, sizeof(Saved)), "the same outputs twice");
+    Saved.Orders[1] = Three;
+    Saved.Orders[1].Target[2] = 12;
+    ok_bool_false(DxgkHotPlugWorkCoreSavedOrdersValid(&Saved, sizeof(Saved)), "an output twice in an order");
+    Saved.Orders[1] = Three;
+    Saved.Orders[0].Count = 1;
+    ok_bool_false(DxgkHotPlugWorkCoreSavedOrdersValid(&Saved, sizeof(Saved)), "an order of one output");
+    Saved.Orders[0].Count = DXGK_HOTPLUG_MAX_ORDER_OUTPUTS + 1;
+    ok_bool_false(DxgkHotPlugWorkCoreSavedOrdersValid(&Saved, sizeof(Saved)), "too many outputs");
+    Saved.Orders[0].Count = MAXULONG;
+    ok_bool_false(DxgkHotPlugWorkCoreSavedOrdersValid(&Saved, sizeof(Saved)), "a count out of range");
+    Saved.Orders[0].Count = 0;
+    ok_bool_false(DxgkHotPlugWorkCoreSavedOrdersValid(&Saved, sizeof(Saved)), "an order after an empty one");
+}
+
 START_TEST(DxgkHotPlugWork)
 {
     DxgkHotPlugWorkTestSystemChoosesTopology();
     DxgkHotPlugWorkTestOutputOrder();
+    DxgkHotPlugWorkTestOverruledOrder();
+    DxgkHotPlugWorkTestSavedOrders();
+    DxgkHotPlugWorkTestNewOutputs();
     DxgkHotPlugWorkTestMonitorOnDetachedDisplay();
     DxgkHotPlugWorkTestMonitorDeparture();
     DxgkHotPlugWorkTestSourceLeavesDesktop();

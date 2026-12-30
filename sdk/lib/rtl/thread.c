@@ -127,7 +127,7 @@ RtlpCreateUserStack(IN HANDLE ProcessHandle,
     Stack += StackReserve - StackCommit;
 
     /* Reserve the complete guard region below the committed stack. */
-    GuardPageSize = MM_USER_STACK_GUARD_PAGES * SystemBasicInfo.PageSize;
+    GuardPageSize = MM_CURRENT_STACK_GUARD_PAGES * SystemBasicInfo.PageSize;
     if (StackReserve >= StackCommit + GuardPageSize)
     {
         Stack -= GuardPageSize;

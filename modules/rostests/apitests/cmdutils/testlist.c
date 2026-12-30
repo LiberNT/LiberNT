@@ -13,6 +13,7 @@ extern void func_comp(void);
 extern void func_dbgprint(void);
 extern void func_doskey(void);
 extern void func_comp_oem_case(void);
+extern void func_comp_quoted_switches(void);
 extern void func_eventmanifest(void);
 extern void func_fc(void);
 extern void func_fc_text_boundaries(void);
@@ -23,7 +24,6 @@ extern void func_forfiles(void);
 extern void func_help(void);
 extern void func_forfiles_masks(void);
 extern void func_hostname(void);
-extern void func_hvpci(void);
 extern void func_more(void);
 extern void func_more_pipe_input(void);
 extern void func_more_bom_only(void);
@@ -69,6 +69,7 @@ const struct test winetest_testlist[] =
     { "dbgprint", func_dbgprint },
     { "doskey", func_doskey },
     { "comp_oem_case", func_comp_oem_case },
+    { "comp_quoted_switches", func_comp_quoted_switches },
     { "eventmanifest", func_eventmanifest },
     { "fc", func_fc },
     { "fc_text_boundaries", func_fc_text_boundaries },
@@ -79,7 +80,6 @@ const struct test winetest_testlist[] =
     { "help", func_help },
     { "forfiles_masks", func_forfiles_masks },
     { "hostname", func_hostname },
-    { "hvpci", func_hvpci },
     { "more", func_more },
     { "more_pipe_input", func_more_pipe_input },
     { "more_bom_only", func_more_bom_only },

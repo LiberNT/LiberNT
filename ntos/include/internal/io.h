@@ -647,18 +647,6 @@ IopDeleteDriver(
 
 NTSTATUS
 NTAPI
-HvInitializeSystem(VOID);
-
-NTSTATUS
-NTAPI
-IopInitializeDmaRemapping(VOID);
-
-BOOLEAN
-NTAPI
-IopIommuRemapsInterrupts(VOID);
-
-NTSTATUS
-NTAPI
 IopCreateDriver(
     _In_opt_ PUNICODE_STRING DriverName,
     _In_ PDRIVER_INITIALIZE InitializationFunction,
@@ -855,6 +843,11 @@ IopStopBootLog(VOID);
 VOID
 NTAPI
 IoCancelThreadIo(
+    _In_ PETHREAD Thread);
+
+VOID
+NTAPI
+IoCancelThreadOpens(
     _In_ PETHREAD Thread);
 
 VOID

@@ -10,6 +10,11 @@
 #include <hostrt.h>
 #include "win32k_displays.h"
 
+PPDEVOBJ gppdevDetached;
+BOOLEAN gbConsoleSession = TRUE;
+BOOLEAN EngpIsDisconnectedGraphicsDevice(PGRAPHICS_DEVICE pGraphicsDevice) { return FALSE; }
+VOID NTAPI EngpReleaseDisconnectedGraphicsDevice(VOID) { }
+
 static VOID ForgetLayouts(VOID)
 {
     ULONG i;

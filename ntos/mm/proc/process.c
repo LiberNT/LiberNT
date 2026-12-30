@@ -351,6 +351,18 @@ MiProcessQueryCounters(
     Counters->PageTablePages = (ULONG64)MI_ATOMIC_READ64(&Process->Space.PageTablePages);
 }
 
+VOID
+MiProcessQueryVirtualSize(
+    _Inout_ PMI_PROCESS Process,
+    _Out_ PULONG64 Size,
+    _Out_ PULONG64 Peak)
+{
+    MI_RW_ACQUIRE_SHARED(&Process->Space.Lock);
+    *Size = Process->Space.VadRoot.PageCount << PAGE_SHIFT;
+    *Peak = Process->Space.VadRoot.PeakPageCount << PAGE_SHIFT;
+    MI_RW_RELEASE_SHARED(&Process->Space.Lock);
+}
+
 ULONG
 MiProcessEmptyWorkingSet(
     _Inout_ PMI_PROCESS Process)
@@ -546,15 +558,16 @@ MiBalanceMemory(
 }
 
 static
-ULONG
-MiTrimForContiguousAllocation(
-    _Inout_ PMI_SYSTEM System,
+ULONG64
+MiTrimProcessWorkingSets(
     _Inout_ PMI_PROCESS_MANAGER Manager,
-    _In_ BOOLEAN Critical)
+    _In_opt_ const BOOLEAN *Critical)
 {
     PLIST_ENTRY Link;
-    ULONG Relieved = 0;
-    ULONG Round;
+    ULONG64 Trimmed = 0;
+
+    MI_ASSERT(Manager != NULL);
+    MI_ASSERT(MI_CAN_WAIT());
 
     MI_MUTEX_ACQUIRE(&Manager->Lock);
     MiAssertProcessList(Manager, NULL, NULL);
@@ -562,11 +575,32 @@ MiTrimForContiguousAllocation(
     {
         PMI_PROCESS Process = CONTAINING_RECORD(Link, MI_PROCESS, SystemLink);
 
-        if ((MiProcessTrimClass(Process) == MiTrimClassCritical) == Critical)
-            Relieved += MiProcessEmptyWorkingSet(Process);
+        if (!Critical || (MiProcessTrimClass(Process) == MiTrimClassCritical) == *Critical)
+            Trimmed += MiProcessEmptyWorkingSet(Process);
     }
     MiAssertProcessList(Manager, NULL, NULL);
     MI_MUTEX_RELEASE(&Manager->Lock);
+    return Trimmed;
+}
+
+VOID
+MiEmptyWorkingSets(
+    _Inout_ PMI_PROCESS_MANAGER Manager)
+{
+    ULONG64 Trimmed = MiTrimProcessWorkingSets(Manager, NULL);
+
+    MI_ATOMIC_ADD64(&Manager->PagesTrimmed, Trimmed);
+}
+
+static
+ULONG64
+MiTrimForContiguousAllocation(
+    _Inout_ PMI_SYSTEM System,
+    _Inout_ PMI_PROCESS_MANAGER Manager,
+    _In_ BOOLEAN Critical)
+{
+    ULONG64 Relieved = MiTrimProcessWorkingSets(Manager, &Critical);
+    ULONG Round;
 
     if (!Critical)
         Relieved += MiTrimAddressSpace(&System->SystemSpace, ~0u, TRUE);

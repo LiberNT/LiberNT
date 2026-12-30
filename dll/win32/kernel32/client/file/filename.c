@@ -98,6 +98,9 @@ GetTempFileNameW(IN LPCWSTR lpPathName,
     UNICODE_STRING PathNameString, PrefixString;
     static const WCHAR Ext[] = { L'.', 't', 'm', 'p', UNICODE_NULL };
 
+    if (!lpPathName)
+        lpPathName = L"";
+
     RtlInitUnicodeString(&PathNameString, lpPathName);
     if (PathNameString.Length == 0 || PathNameString.Buffer[(PathNameString.Length / sizeof(WCHAR)) - 1] != L'\\')
     {

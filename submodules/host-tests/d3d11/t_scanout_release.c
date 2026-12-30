@@ -114,6 +114,11 @@ static void TestRelease(RETIREMENT Reason, BOOL Delivered, BOOL Displayed, ENDIN
             break;
         case DisplayChange:
             IntCompositionOnDisplayChangeBegin();
+            g_DisplayChange = CompositionDisplayStable;
+            HOST_CHECK(KeReadStateEvent(&ReleaseEvent) == 0);
+            HOST_CHECK(IntCompositionCurrentDxPublication(&g_Redirects[0]) != NULL);
+            Exchange.Action = DWM_DX_SURFACE_UNREGISTER;
+            HOST_CHECK(IntCompositionDwmDxSurface(&Exchange) == STATUS_SUCCESS);
             break;
     }
     HOST_CHECK(KeReadStateEvent(&ReleaseEvent) == !Delivered);

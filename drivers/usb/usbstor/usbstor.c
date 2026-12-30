@@ -68,6 +68,8 @@ USBSTOR_AddDevice(
     DeviceExtension->LowerDeviceObject = IoAttachDeviceToDeviceStack(DeviceObject, PhysicalDeviceObject);
 
     KeInitializeSpinLock(&DeviceExtension->CommonLock);
+    IoInitializeRemoveLock(&DeviceExtension->PowerLock, USB_STOR_TAG, 0, 0);
+    USBSTOR_QueueInitialize(DeviceExtension);
 
     USBSTOR_InitializeRequestTimer(DeviceExtension);
 
@@ -102,7 +104,17 @@ USBSTOR_AddDevice(
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    DeviceObject->Flags |= DO_BUFFERED_IO | DO_POWER_PAGABLE;
+    DeviceExtension->PowerWorkItem = IoAllocateWorkItem(DeviceObject);
+    if (!DeviceExtension->PowerWorkItem)
+    {
+        ExFreePoolWithTag(DeviceExtension->CurrentIrpContext.CswAllocation, USB_STOR_TAG);
+        ExFreePoolWithTag(DeviceExtension->CurrentIrpContext.CbwAllocation, USB_STOR_TAG);
+        IoDetachDevice(DeviceExtension->LowerDeviceObject);
+        IoDeleteDevice(DeviceObject);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    DeviceObject->Flags |= DO_BUFFERED_IO | (DeviceExtension->LowerDeviceObject->Flags & DO_POWER_PAGABLE);
 
     // device is initialized
     DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
@@ -228,6 +240,163 @@ USBSTOR_DispatchSystemControl(
     }
 }
 
+static VOID NTAPI
+USBSTOR_DevicePowerDone(PDEVICE_OBJECT Device, UCHAR Minor, POWER_STATE Target, PVOID Context, PIO_STATUS_BLOCK Result)
+{
+    PIRP Irp = Context;
+    PIO_REMOVE_LOCK Lock = Irp->Tail.Overlay.DriverContext[0];
+
+    UNREFERENCED_PARAMETER(Device);
+    UNREFERENCED_PARAMETER(Minor);
+    UNREFERENCED_PARAMETER(Target);
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.Type == SystemPowerState);
+    ASSERT(Lock != NULL);
+
+    UNREFERENCED_PARAMETER(Result);
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    PoStartNextPowerIrp(Irp);
+    IoReleaseRemoveLock(Lock, Irp);
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+}
+
+static NTSTATUS NTAPI
+USBSTOR_SystemPowerDone(PDEVICE_OBJECT Device, PIRP Irp, PVOID Context)
+{
+    PIO_REMOVE_LOCK Lock = Context;
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    POWER_STATE Target;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Stack->MinorFunction == IRP_MN_SET_POWER);
+    ASSERT(Stack->Parameters.Power.Type == SystemPowerState);
+    if (NT_SUCCESS(Irp->IoStatus.Status))
+    {
+        Target.DeviceState = Stack->Parameters.Power.State.SystemState == PowerSystemWorking ? PowerDeviceD0 : PowerDeviceD3;
+        Irp->Tail.Overlay.DriverContext[0] = Lock;
+        Status = PoRequestPowerIrp(Device, IRP_MN_SET_POWER, Target, USBSTOR_DevicePowerDone, Irp, NULL);
+        if (Status == STATUS_PENDING)
+            return STATUS_MORE_PROCESSING_REQUIRED;
+    }
+    if (Stack->Parameters.Power.State.SystemState == PowerSystemWorking)
+        USBSTOR_SetAvailability(Device->DeviceExtension, TRUE, FALSE);
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    PoStartNextPowerIrp(Irp);
+    IoReleaseRemoveLock(Lock, Irp);
+    return STATUS_CONTINUE_COMPLETION;
+}
+
+static NTSTATUS
+USBSTOR_ForwardSystemPower(PDEVICE_OBJECT Lower, PIRP Irp, PIO_REMOVE_LOCK Lock)
+{
+    ASSERT(Lower != NULL);
+    ASSERT(Lock != NULL);
+    IoMarkIrpPending(Irp);
+    IoCopyCurrentIrpStackLocationToNext(Irp);
+    IoSetCompletionRoutine(Irp, USBSTOR_SystemPowerDone, Lock, TRUE, TRUE, TRUE);
+    PoCallDriver(Lower, Irp);
+    return STATUS_PENDING;
+}
+
+static NTSTATUS NTAPI
+USBSTOR_PowerDone(PDEVICE_OBJECT Device, PIRP Irp, PVOID Context)
+{
+    PFDO_DEVICE_EXTENSION Fdo = Device->DeviceExtension;
+    POWER_STATE State = IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State;
+    BOOLEAN Up = State.DeviceState == PowerDeviceD0;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    if (Up || (Context && !NT_SUCCESS(Irp->IoStatus.Status)))
+    {
+        if (!Up || NT_SUCCESS(Irp->IoStatus.Status))
+        {
+            State.DeviceState = PowerDeviceD0;
+            PoSetPowerState(Device, DevicePowerState, State);
+        }
+        USBSTOR_SetAvailability(Fdo, Up && !NT_SUCCESS(Irp->IoStatus.Status), FALSE);
+    }
+    if (Irp->PendingReturned)
+        IoMarkIrpPending(Irp);
+    IoReleaseRemoveLock(&Fdo->PowerLock, Irp);
+    return STATUS_CONTINUE_COMPLETION;
+}
+
+static VOID NTAPI
+USBSTOR_ForwardPowerWorker(PDEVICE_OBJECT Device, PVOID Context)
+{
+    PIRP Irp = Context;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    USBSTOR_ForwardDevicePower(Device->DeviceExtension, Irp, Irp->Tail.Overlay.DriverContext[0] != NULL);
+}
+
+VOID
+USBSTOR_ForwardDevicePower(PFDO_DEVICE_EXTENSION Fdo, PIRP Irp, BOOLEAN Stopped)
+{
+    POWER_STATE State = IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State;
+
+    /* The last transfer ends in a DPC, and a pageable bus driver may wait */
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL && (Fdo->LowerDeviceObject->Flags & DO_POWER_PAGABLE))
+    {
+        Irp->Tail.Overlay.DriverContext[0] = Stopped ? Fdo : NULL;
+        IoQueueWorkItem(Fdo->PowerWorkItem, USBSTOR_ForwardPowerWorker, CriticalWorkQueue, Irp);
+        return;
+    }
+
+    if (State.DeviceState != PowerDeviceD0)
+        PoSetPowerState(Fdo->FunctionalDeviceObject, DevicePowerState, State);
+    IoCopyCurrentIrpStackLocationToNext(Irp);
+    IoSetCompletionRoutine(Irp, USBSTOR_PowerDone, Stopped ? Fdo : NULL, TRUE, TRUE, TRUE);
+    PoCallDriver(Fdo->LowerDeviceObject, Irp);
+}
+
+static NTSTATUS
+USBSTOR_AdapterPower(PFDO_DEVICE_EXTENSION Fdo, PIRP Irp)
+{
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    BOOLEAN Set = Stack->MinorFunction == IRP_MN_SET_POWER;
+    BOOLEAN System = Set && Stack->Parameters.Power.Type == SystemPowerState;
+    NTSTATUS Status;
+    KIRQL Old;
+
+    KeAcquireSpinLock(&Fdo->IrpListLock, &Old);
+    Status = (Fdo->Removing || (Fdo->Flags & USBSTOR_FDO_FLAGS_DEVICE_GONE)) ?
+             STATUS_DELETE_PENDING : IoAcquireRemoveLock(&Fdo->PowerLock, Irp);
+    KeReleaseSpinLock(&Fdo->IrpListLock, Old);
+    if (!NT_SUCCESS(Status))
+    {
+        PoStartNextPowerIrp(Irp);
+        Irp->IoStatus.Status = System ? STATUS_SUCCESS : Status;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return System ? STATUS_SUCCESS : Status;
+    }
+    if (System)
+        return USBSTOR_ForwardSystemPower(Fdo->LowerDeviceObject, Irp, &Fdo->PowerLock);
+
+    PoStartNextPowerIrp(Irp);
+    if (!Set)
+    {
+        IoSkipCurrentIrpStackLocation(Irp);
+        Status = PoCallDriver(Fdo->LowerDeviceObject, Irp);
+        IoReleaseRemoveLock(&Fdo->PowerLock, Irp);
+        return Status;
+    }
+
+    IoMarkIrpPending(Irp);
+    if (Stack->Parameters.Power.State.DeviceState != PowerDeviceD0)
+    {
+        KeAcquireSpinLock(&Fdo->IrpListLock, &Old);
+        ASSERT(!Fdo->DownIrp);
+        Fdo->DownIrp = Irp;
+        KeReleaseSpinLock(&Fdo->IrpListLock, Old);
+        USBSTOR_QueueNextRequest(Fdo->FunctionalDeviceObject);
+    }
+    else
+        USBSTOR_ForwardDevicePower(Fdo, Irp, FALSE);
+    return STATUS_PENDING;
+}
+
 NTSTATUS
 NTAPI
 USBSTOR_DispatchPower(
@@ -241,9 +410,7 @@ USBSTOR_DispatchPower(
 
     if (DeviceExtension->Common.IsFDO)
     {
-        PoStartNextPowerIrp(Irp);
-        IoSkipCurrentIrpStackLocation(Irp);
-        return PoCallDriver(DeviceExtension->LowerDeviceObject, Irp);
+        return USBSTOR_AdapterPower(DeviceExtension, Irp);
     }
     else
     {

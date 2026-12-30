@@ -57,88 +57,37 @@
       "type": "object",
       "patternProperties": {
         "^driver$": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "target",
-            "profiles"
-          ],
+          "$ref": "#/$defs/tool",
           "properties": {
-            "target": {
-              "type": "string",
-              "minLength": 1
-            },
-            "description": {
-              "type": "string",
-              "minLength": 1
-            },
             "profiles": {
-              "type": "object",
-              "minProperties": 1,
               "propertyNames": {
                 "enum": [
                   "query",
                   "standard",
                   "systematic"
                 ]
-              },
-              "additionalProperties": {
-                "$ref": "#/$defs/profile"
               }
             }
           }
         },
         "^app$": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "target",
-            "profiles"
-          ],
+          "$ref": "#/$defs/tool",
           "properties": {
-            "target": {
-              "type": "string",
-              "minLength": 1
-            },
-            "description": {
-              "type": "string",
-              "minLength": 1
-            },
             "profiles": {
-              "type": "object",
-              "minProperties": 1,
               "propertyNames": {
                 "enum": [
                   "basics",
                   "lowres",
                   "cuzz"
                 ]
-              },
-              "additionalProperties": {
-                "$ref": "#/$defs/profile"
               }
             }
           }
         },
         "^blkdebug$": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "target",
-            "profiles"
-          ],
+          "$ref": "#/$defs/tool",
           "properties": {
-            "target": {
-              "type": "string",
-              "minLength": 1
-            },
-            "description": {
-              "type": "string",
-              "minLength": 1
-            },
             "profiles": {
-              "type": "object",
-              "minProperties": 1,
               "propertyNames": {
                 "enum": [
                   "read",
@@ -147,223 +96,94 @@
                   "sector",
                   "second"
                 ]
-              },
-              "additionalProperties": {
-                "$ref": "#/$defs/profile"
               }
             }
           }
         },
         "^sqlite$": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "target",
-            "profiles"
-          ],
+          "$ref": "#/$defs/tool",
           "properties": {
-            "target": {
-              "type": "string",
-              "minLength": 1
-            },
-            "description": {
-              "type": "string",
-              "minLength": 1
-            },
             "profiles": {
-              "type": "object",
-              "minProperties": 1,
               "propertyNames": {
                 "enum": [
                   "wal",
                   "crash"
                 ]
-              },
-              "additionalProperties": {
-                "$ref": "#/$defs/profile"
               }
             }
           }
         },
         "^fs$": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "target",
-            "profiles"
-          ],
+          "$ref": "#/$defs/tool",
           "properties": {
-            "target": {
-              "type": "string",
-              "minLength": 1
-            },
-            "description": {
-              "type": "string",
-              "minLength": 1
-            },
             "profiles": {
-              "type": "object",
-              "minProperties": 1,
               "propertyNames": {
                 "enum": [
                   "quiet",
                   "case"
                 ]
-              },
-              "additionalProperties": {
-                "$ref": "#/$defs/profile"
               }
             }
           }
         },
         "^hlk$": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "target",
-            "profiles"
-          ],
+          "$ref": "#/$defs/tool",
           "properties": {
-            "target": {
-              "type": "string",
-              "minLength": 1
-            },
-            "description": {
-              "type": "string",
-              "minLength": 1
-            },
             "profiles": {
-              "type": "object",
-              "minProperties": 1,
               "propertyNames": {
                 "enum": [
                   "device-fundamentals"
                 ]
-              },
-              "additionalProperties": {
-                "$ref": "#/$defs/profile"
               }
             }
           }
         },
         "^traffic$": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "target",
-            "profiles"
-          ],
+          "$ref": "#/$defs/tool",
           "properties": {
-            "target": {
-              "type": "string",
-              "minLength": 1
-            },
-            "description": {
-              "type": "string",
-              "minLength": 1
-            },
             "profiles": {
-              "type": "object",
-              "minProperties": 1,
               "propertyNames": {
                 "enum": [
                   "duplex",
                   "listen",
                   "connect"
                 ]
-              },
-              "additionalProperties": {
-                "$ref": "#/$defs/profile"
               }
             }
           }
         },
         "^heap$": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "target",
-            "profiles"
-          ],
+          "$ref": "#/$defs/tool",
           "properties": {
-            "target": {
-              "type": "string",
-              "minLength": 1
-            },
-            "description": {
-              "type": "string",
-              "minLength": 1
-            },
             "profiles": {
-              "type": "object",
-              "minProperties": 1,
               "propertyNames": {
                 "enum": [
                   "snapshots"
                 ]
-              },
-              "additionalProperties": {
-                "$ref": "#/$defs/profile"
               }
             }
           }
         },
         "^power$": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "target",
-            "profiles"
-          ],
+          "$ref": "#/$defs/tool",
           "properties": {
-            "target": {
-              "type": "string",
-              "minLength": 1
-            },
-            "description": {
-              "type": "string",
-              "minLength": 1
-            },
             "profiles": {
-              "type": "object",
-              "minProperties": 1,
               "propertyNames": {
                 "enum": [
                   "sleep-resume"
                 ]
-              },
-              "additionalProperties": {
-                "$ref": "#/$defs/profile"
               }
             }
           }
         },
         "^fio$": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "target",
-            "profiles"
-          ],
+          "$ref": "#/$defs/tool",
           "properties": {
-            "target": {
-              "type": "string",
-              "minLength": 1
-            },
-            "description": {
-              "type": "string",
-              "minLength": 1
-            },
             "profiles": {
-              "type": "object",
-              "minProperties": 1,
               "propertyNames": {
                 "enum": [
                   "persist"
                 ]
-              },
-              "additionalProperties": {
-                "$ref": "#/$defs/profile"
               }
             }
           }
@@ -556,6 +376,31 @@
             "disposable": {
               "type": "boolean"
             }
+          }
+        }
+      }
+    },
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "profiles"
+      ],
+      "properties": {
+        "target": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "profiles": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "$ref": "#/$defs/profile"
           }
         }
       }

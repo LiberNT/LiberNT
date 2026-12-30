@@ -436,6 +436,10 @@ CAppBarManager::MonitorEnumProc(
     CAppBarManager *pThis = (CAppBarManager *)lParam;
     UNREFERENCED_PARAMETER(hDC);
 
+    /* The taskbars reserve their room themselves once they are placed, and until then the work area keeps it */
+    if (!pThis->IsAutoHideState())
+        return TRUE;
+
     RECT rcWorkArea;
     if (pThis->RecomputeWorkArea(prc, hMonitor, &rcWorkArea) != WORKAREA_IS_NOT_MONITOR)
         return TRUE;

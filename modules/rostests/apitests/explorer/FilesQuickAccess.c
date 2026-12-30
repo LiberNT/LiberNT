@@ -5,6 +5,7 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#define COBJMACROS
 #include <apitest.h>
 #include <windows.h>
 #include <shellapi.h>
@@ -14,6 +15,7 @@
 #include <libernt/lnttheme.h>
 #include <cfgmgr32.h>
 #include <initguid.h>
+#include <libernt/shlguid_undoc.h>
 #include <ntddstor.h>
 
 #define IDC_CABINET_NAVBAR 103
@@ -274,7 +276,7 @@ OpenPaneWindow(PCWSTR Folder)
 }
 
 static BOOL
-RemoteToolbarRect(HWND Toolbar, UINT Index, RECT *Rect)
+RemoteItemRect(HWND Control, UINT Index, HTREEITEM Item, RECT *Rect)
 {
     DWORD Process = 0;
     HANDLE Handle;
@@ -282,21 +284,22 @@ RemoteToolbarRect(HWND Toolbar, UINT Index, RECT *Rect)
     SIZE_T Done = 0;
     BOOL Found = FALSE;
 
-    if (!GetWindowThreadProcessId(Toolbar, &Process))
+    if (!GetWindowThreadProcessId(Control, &Process))
         return FALSE;
-    Handle = OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_READ, FALSE, Process);
+    Handle = OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_READ | (Item ? PROCESS_VM_WRITE : 0), FALSE, Process);
     if (!Handle)
         return FALSE;
     Remote = VirtualAllocEx(Handle, NULL, sizeof(*Rect), MEM_COMMIT, PAGE_READWRITE);
     if (Remote)
     {
-        Found = SendMessageW(Toolbar, TB_GETITEMRECT, Index, (LPARAM)Remote) &&
+        Found = (!Item || WriteProcessMemory(Handle, Remote, &Item, sizeof(Item), &Done)) &&
+                SendMessageW(Control, Item ? TVM_GETITEMRECT : TB_GETITEMRECT, Index, (LPARAM)Remote) &&
                 ReadProcessMemory(Handle, Remote, Rect, sizeof(*Rect), &Done) && Done == sizeof(*Rect);
         VirtualFreeEx(Handle, Remote, 0, MEM_RELEASE);
     }
     CloseHandle(Handle);
-    if (Found)
-        MapWindowPoints(Toolbar, GetAncestor(Toolbar, GA_ROOT), (POINT *)Rect, 2);
+    if (Found && !Item)
+        MapWindowPoints(Control, GetAncestor(Control, GA_ROOT), (POINT *)Rect, 2);
     return Found;
 }
 
@@ -396,6 +399,142 @@ Done:
     CoUninitialize();
 }
 
+static BOOL
+PinFolder(PCWSTR Path, BOOL Pin)
+{
+    IShellItem *Item = NULL;
+    IShellItemArray *Items = NULL;
+    IExecuteCommand *Command = NULL;
+    IObjectWithSelection *Selection = NULL;
+    HRESULT hr = SHCreateItemFromParsingName(Path, NULL, &IID_IShellItem, (void **)&Item);
+
+    if (SUCCEEDED(hr))
+        hr = SHCreateShellItemArrayFromShellItem(Item, &IID_IShellItemArray, (void **)&Items);
+    if (SUCCEEDED(hr))
+        hr = CoCreateInstance(Pin ? &CLSID_PinToFrequentCommand : &CLSID_UnpinFromFrequentCommand, NULL,
+                              CLSCTX_INPROC_SERVER, &IID_IExecuteCommand, (void **)&Command);
+    if (SUCCEEDED(hr))
+        hr = IExecuteCommand_QueryInterface(Command, &IID_IObjectWithSelection, (void **)&Selection);
+    if (SUCCEEDED(hr))
+        hr = IObjectWithSelection_SetSelection(Selection, Items);
+    if (SUCCEEDED(hr))
+        hr = IExecuteCommand_Execute(Command);
+    if (Selection)
+        IObjectWithSelection_Release(Selection);
+    if (Command)
+        IExecuteCommand_Release(Command);
+    if (Items)
+        IShellItemArray_Release(Items);
+    if (Item)
+        IShellItem_Release(Item);
+    ok(hr == S_OK, "Pin command (%d) for '%S' failed with %#lx\n", Pin, Path, hr);
+    return hr == S_OK;
+}
+
+static BOOL
+CheckPinOrder(HWND Tree, PCWSTR First, PCWSTR Second, RECT *Rows)
+{
+    PANE_ROOT Roots[48];
+    UINT Count = ReadRoots(Tree, Roots, _countof(Roots), TRUE);
+    int A = FindRoot(Roots, Count, First, 0), B = FindRoot(Roots, Count, Second, 0);
+    BOOL Ordered = A >= 0 && (Rows ? B == A + 1 : B == -1);
+
+    ok(Ordered, "Pins '%S' and '%S' at %d and %d (%u roots), expected %s\n",
+       First, Second, A, B, Count, Rows ? "adjacent in order" : "only the first");
+    if (!Ordered || !Rows)
+        return Ordered;
+    TreeView_EnsureVisible(Tree, Roots[B].Item);
+    BOOL Found = RemoteItemRect(Tree, 0, Roots[A].Item, &Rows[0]) && RemoteItemRect(Tree, 0, Roots[B].Item, &Rows[1]);
+    ok(Found, "Could not read the pinned row rectangles\n");
+    return Found;
+}
+
+static HWND
+ReopenPane(HWND *Window, PCWSTR Folder)
+{
+    SendMessageW(*Window, WM_CLOSE, 0, 0);
+    *Window = OpenPaneWindow(Folder);
+    return PaneTree(*Window);
+}
+
+static VOID
+PinGesture(HWND Tree, int X, int From, int To, BOOL Cancel)
+{
+    SendMessageW(Tree, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(X, From));
+    if (From != To)
+        SendMessageW(Tree, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(X, To));
+    if (Cancel)
+        SendMessageW(Tree, WM_KEYDOWN, VK_ESCAPE, 0);
+    SendMessageW(Tree, WM_LBUTTONUP, 0, MAKELPARAM(X, To));
+}
+
+START_TEST(FilesNavPins)
+{
+    WCHAR Temp[MAX_PATH], Paths[2][MAX_PATH], Names[2][MAX_PATH], Folder[MAX_PATH], Previous[MAX_PATH];
+    PFN_APPLY pApply;
+    PFN_CLEAR pClear;
+    HWND Window = NULL, Tree;
+    RECT Rows[2], Client;
+    int Height, Label, Pin, Top, Bottom;
+    UINT Created = 0;
+    HRESULT hr = CoInitialize(NULL);
+
+    ok(SUCCEEDED(hr), "CoInitialize failed with %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+    if (!GetTempPathW(_countof(Temp), Temp))
+        goto Cleanup;
+    for (UINT i = 0; i < 2; ++i)
+    {
+        if (!GetTempFileNameW(Temp, L"nav", 0, Paths[i]) || !DeleteFileW(Paths[i]) || !CreateDirectoryW(Paths[i], NULL))
+            goto Cleanup;
+        ++Created;
+        if (!PaneName(Paths[i], Names[i], MAX_PATH) || !PinFolder(Paths[i], TRUE))
+            goto Cleanup;
+    }
+    Window = OpenDefaultWindow(Folder, Previous, _countof(Previous), &pApply, &pClear);
+    Tree = PaneTree(Window);
+    ok(Tree != NULL, "No navigation tree\n");
+    if (!Tree || !CheckPinOrder(Tree, Names[0], Names[1], Rows))
+        goto Close;
+    GetClientRect(Tree, &Client);
+    Height = TreeView_GetItemHeight(Tree);
+    Pin = Client.right - Height / 4;
+    Label = Client.right / 2;
+    Top = Rows[0].bottom - Height / 2;
+    Bottom = Rows[1].bottom - Height / 2;
+    ok(Top >= 0 && Bottom < Client.bottom, "Test pins outside the pane (%d, %d)\n", Top, Bottom);
+    if (Top < 0 || Bottom >= Client.bottom)
+        goto Close;
+
+    PinGesture(Tree, Pin, Bottom, Top, TRUE);
+    CheckPinOrder(Tree, Names[0], Names[1], Rows);
+    PinGesture(Tree, Label, Bottom, Top, FALSE);
+    Tree = ReopenPane(&Window, Folder);
+    if (CheckPinOrder(Tree, Names[1], Names[0], Rows))
+    {
+        PinGesture(Tree, Pin, Top, Bottom, FALSE);
+        Tree = ReopenPane(&Window, Folder);
+    }
+    if (CheckPinOrder(Tree, Names[0], Names[1], Rows))
+    {
+        PinGesture(Tree, Pin, Bottom, Bottom, FALSE);
+        Tree = ReopenPane(&Window, Folder);
+        CheckPinOrder(Tree, Names[0], Names[1], NULL);
+    }
+Close:
+    CloseDefaultWindow(Window, Folder, Previous, pApply, pClear);
+Cleanup:
+    ok(Window != NULL, "Could not set up test pins, error %lu\n", GetLastError());
+    while (Created)
+    {
+        --Created;
+        PinFolder(Paths[Created], FALSE);
+        ok(RemoveDirectoryW(Paths[Created]), "Could not remove '%S'\n", Paths[Created]);
+    }
+    CoUninitialize();
+}
+
 START_TEST(FilesNavButtons)
 {
     WCHAR Folder[MAX_PATH], Previous[MAX_PATH];
@@ -424,7 +563,7 @@ START_TEST(FilesNavButtons)
     }
     SetWindowPos(Window, NULL, 8, 8, 800, 600, SWP_NOZORDER | SWP_NOACTIVATE);
     for (UINT i = 0; i < _countof(Button); i++)
-        Found = Found && RemoteToolbarRect(Bar, i, &Button[i]);
+        Found = Found && RemoteItemRect(Bar, i, NULL, &Button[i]);
     ok(Found, "The navigation buttons could not be measured\n");
     if (Found)
     {

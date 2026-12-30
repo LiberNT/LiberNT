@@ -6,6 +6,7 @@
  */
 
 #include "base/system/services/dependents.c"
+#include "base/services/svchost/registry.c"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +28,7 @@ static const char *Case = "";
 static unsigned Checks, Failures, Calls, FailedCall, Allocations, OpenKeys, Growing;
 static DWORD InjectedError;
 static BOOL MissingKey[SERVICE_COUNT];
+static DWORD GroupValue[2], GroupType, GroupSize;
 
 LIST_ENTRY ServiceListHead;
 
@@ -81,9 +83,26 @@ LONG WINAPI RegCloseKey(HKEY Key)
 
 LONG WINAPI RegQueryValueExW(HKEY Key, LPCWSTR Name, LPDWORD Reserved, LPDWORD Type, LPBYTE Data, LPDWORD Size)
 {
-    const WCHAR *List = Lists[(ULONG_PTR)Key - 1];
+    const WCHAR *List;
     DWORD Length = 0;
 
+    if (Key == HKEY_LOCAL_MACHINE)
+    {
+        if (wcscmp(Name, L"AuthenticationCapabilities") != 0)
+            return ERROR_FILE_NOT_FOUND;
+        *Type = GroupType;
+        if (Data && *Size < GroupSize)
+        {
+            *Size = GroupSize;
+            return ERROR_MORE_DATA;
+        }
+        if (Data)
+            memcpy(Data, GroupValue, GroupSize);
+        *Size = GroupSize;
+        return ERROR_SUCCESS;
+    }
+
+    List = Lists[(ULONG_PTR)Key - 1];
     if (Fails(CallQuery))
         return InjectedError;
     if (!List[0])
@@ -176,6 +195,31 @@ static void CheckChain(void)
     HeapFree(NULL, 0, Found);
 }
 
+static void CheckGroupDword(void)
+{
+    DWORD Value = 0xdeadbeef;
+
+    Case = "svchost group settings";
+    GroupValue[0] = 0x2000;
+    GroupType = REG_DWORD;
+    GroupSize = sizeof(DWORD);
+    CHECK(RegQueryDword(HKEY_LOCAL_MACHINE, L"AuthenticationCapabilities", &Value) == ERROR_SUCCESS);
+    CHECK(Value == GroupValue[0]);
+    GroupValue[0] = 0;
+    CHECK(RegQueryDword(HKEY_LOCAL_MACHINE, L"AuthenticationCapabilities", &Value) == ERROR_SUCCESS);
+    CHECK(Value == 0);
+    CHECK(RegQueryDword(HKEY_LOCAL_MACHINE, L"AuthenticationLevel", &Value) == ERROR_FILE_NOT_FOUND);
+    Value = 0xdeadbeef;
+    GroupType = REG_BINARY;
+    CHECK(RegQueryDword(HKEY_LOCAL_MACHINE, L"AuthenticationCapabilities", &Value) == ERROR_INVALID_DATATYPE);
+    CHECK(Value == 0);
+    GroupType = REG_DWORD;
+    GroupSize = 1;
+    CHECK(RegQueryDword(HKEY_LOCAL_MACHINE, L"AuthenticationCapabilities", &Value) != ERROR_SUCCESS);
+    GroupSize = sizeof(DWORD) + 1;
+    CHECK(RegQueryDword(HKEY_LOCAL_MACHINE, L"AuthenticationCapabilities", &Value) == ERROR_MORE_DATA);
+}
+
 int main(void)
 {
     static const DWORD Errors[] = { ERROR_ACCESS_DENIED, ERROR_NOT_ENOUGH_MEMORY, ERROR_NO_SYSTEM_RESOURCES };
@@ -183,6 +227,7 @@ int main(void)
     unsigned i, Total;
     DWORD Count, Error;
 
+    CheckGroupDword();
     InitializeListHead(&ServiceListHead);
     for (i = 0; i < SERVICE_COUNT; i++)
     {

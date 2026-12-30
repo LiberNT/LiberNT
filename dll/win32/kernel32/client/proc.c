@@ -1136,6 +1136,7 @@ SetProcessAffinityMask(IN HANDLE hProcess,
 }
 
 #define BASEP_AFFINITY_UPDATE_MODE_PERMANENT 0x00000002UL
+#define BASEP_ISOLATION_OBJECTS 5
 
 BOOL
 WINAPI
@@ -2662,25 +2663,6 @@ BasepApplyThreadAttributeList(
 }
 
 static
-BOOLEAN
-BasepIsChildProcessBlocked(VOID)
-{
-    struct
-    {
-        ULONG Policy;
-        ULONG Flags;
-    } Information = {13, 0};
-    NTSTATUS Status;
-
-    Status = NtQueryInformationProcess(NtCurrentProcess(),
-                                       ProcessMitigationPolicy,
-                                       &Information,
-                                       sizeof(Information),
-                                       NULL);
-    return NT_SUCCESS(Status) && (Information.Flags & PROCESS_CREATION_CHILD_PROCESS_RESTRICTED);
-}
-
-static
 NTSTATUS
 BasepAssignJobListFromAttributes(
     _In_ LPSTARTUPINFOW StartupInfo,
@@ -2779,6 +2761,74 @@ BasepMapProtectionLevel(
         return STATUS_INVALID_PARAMETER;
 
     *Protection = Levels[Level];
+    return STATUS_SUCCESS;
+}
+
+static
+VOID
+BasepCloseIsolationObjects(
+    _In_ ULONG Count,
+    _In_reads_(Count) HANDLE *Handles)
+{
+    while (Count != 0) NtClose(Handles[--Count]);
+}
+
+/* The directory a prefix stands for, and the links a process expects to find in it. The new token keeps them open. */
+static
+NTSTATUS
+BasepCreateIsolationObjects(
+    _In_opt_ HANDLE Token,
+    _In_ PCWSTR Prefix,
+    _Out_writes_(BASEP_ISOLATION_OBJECTS) HANDLE *Handles)
+{
+    static const PCWSTR Links[BASEP_ISOLATION_OBJECTS - 1] = {L"Local", L"Global", L"Session", L"AppContainerNamedObjects"};
+    WCHAR Root[48], Directory[256], Target[96];
+    ULONG SessionId = NtCurrentPeb()->SessionId;
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    UNICODE_STRING Name, TargetName;
+    ULONG Length, Count;
+    NTSTATUS Status;
+
+    if (Token)
+    {
+        Status = NtQueryInformationToken(Token, TokenSessionId, &SessionId, sizeof(SessionId), &Length);
+        if (!NT_SUCCESS(Status)) return Status;
+    }
+
+    if (SessionId == 0)
+        RtlStringCbCopyW(Root, sizeof(Root), L"\\BaseNamedObjects");
+    else
+        RtlStringCbPrintfW(Root, sizeof(Root), L"\\Sessions\\%lu\\BaseNamedObjects", SessionId);
+    Status = RtlStringCbPrintfW(Directory, sizeof(Directory), L"%s\\%s", Root, Prefix);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    RtlInitUnicodeString(&Name, Directory);
+    InitializeObjectAttributes(&ObjectAttributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_OPENIF, NULL, NULL);
+    Status = NtCreateDirectoryObject(&Handles[0], DIRECTORY_ALL_ACCESS, &ObjectAttributes);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    for (Count = 1; Count < BASEP_ISOLATION_OBJECTS; Count++)
+    {
+        if (Count == 1)
+            RtlInitUnicodeString(&TargetName, Directory);
+        else if (Count == 2)
+            RtlInitUnicodeString(&TargetName, L"\\BaseNamedObjects");
+        else
+        {
+            RtlStringCbPrintfW(Target, sizeof(Target), L"%s\\%s", Root, Links[Count - 1]);
+            RtlInitUnicodeString(&TargetName, Target);
+        }
+
+        RtlInitUnicodeString(&Name, Links[Count - 1]);
+        InitializeObjectAttributes(&ObjectAttributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_OPENIF, Handles[0], NULL);
+        Status = NtCreateSymbolicLinkObject(&Handles[Count], SYMBOLIC_LINK_ALL_ACCESS, &ObjectAttributes, &TargetName);
+        if (!NT_SUCCESS(Status))
+        {
+            BasepCloseIsolationObjects(Count, Handles);
+            return Status;
+        }
+    }
+
     return STATUS_SUCCESS;
 }
 
@@ -3060,6 +3110,8 @@ BasepCreateUserProcess(IN HANDLE UserToken,
     PROCESS_SESSION_INFORMATION SessionInfo;
     NTSTATUS Status;
     PS_BNO_ISOLATION_PARAMETERS BnoIsolation;
+    HANDLE IsolationObjects[BASEP_ISOLATION_OBJECTS];
+    ULONG IsolationObjectCount = 0;
     ULONG BnoPrefixLength;
     ULONG LargePagePrivilege = SE_LOCK_MEMORY_PRIVILEGE;
     PVOID PrivilegeState = NULL;
@@ -3257,25 +3309,28 @@ BasepCreateUserProcess(IN HANDLE UserToken,
         AttributeList->Attributes[AttributeCount].ValuePtr = (PVOID)HandleList;
         AttributeCount++;
     }
-    if (Extended->BnoIsolation)
+    if (Extended->BnoIsolation && Extended->BnoIsolation->IsolationEnabled)
     {
         RtlZeroMemory(&BnoIsolation, sizeof(BnoIsolation));
         BnoPrefixLength = 0;
         while (BnoPrefixLength < RTL_NUMBER_OF(Extended->BnoIsolation->IsolationPrefix) &&
                Extended->BnoIsolation->IsolationPrefix[BnoPrefixLength])
             BnoPrefixLength++;
-        if (Extended->BnoIsolation->IsolationEnabled &&
-            (BnoPrefixLength == 0 ||
-             BnoPrefixLength == RTL_NUMBER_OF(Extended->BnoIsolation->IsolationPrefix)))
+        if (BnoPrefixLength == 0 || BnoPrefixLength == RTL_NUMBER_OF(Extended->BnoIsolation->IsolationPrefix))
         {
             Status = STATUS_INVALID_PARAMETER;
             goto Failure;
         }
+        Status = BasepCreateIsolationObjects(EffectiveToken, Extended->BnoIsolation->IsolationPrefix, IsolationObjects);
+        if (!NT_SUCCESS(Status)) goto Failure;
+        IsolationObjectCount = BASEP_ISOLATION_OBJECTS;
         BnoIsolation.IsolationPrefix.Buffer = Extended->BnoIsolation->IsolationPrefix;
         BnoIsolation.IsolationPrefix.Length = (USHORT)(BnoPrefixLength * sizeof(WCHAR));
         BnoIsolation.IsolationPrefix.MaximumLength =
             (USHORT)((BnoPrefixLength + 1) * sizeof(WCHAR));
-        BnoIsolation.IsolationEnabled = Extended->BnoIsolation->IsolationEnabled;
+        BnoIsolation.HandleCount = IsolationObjectCount;
+        BnoIsolation.Handles = IsolationObjects;
+        BnoIsolation.IsolationEnabled = TRUE;
         AttributeList->Attributes[AttributeCount].Attribute = PS_ATTRIBUTE_BNO_ISOLATION;
         AttributeList->Attributes[AttributeCount].Size = sizeof(BnoIsolation);
         AttributeList->Attributes[AttributeCount].ValuePtr = &BnoIsolation;
@@ -3311,6 +3366,7 @@ BasepCreateUserProcess(IN HANDLE UserToken,
         PrivilegeState = NULL;
     }
     Status = NtCreateUserProcess(&ProcessHandle, &ThreadHandle, PROCESS_ALL_ACCESS, THREAD_ALL_ACCESS, ProcessObjectAttributesPtr, ThreadObjectAttributesPtr, ProcessFlags, THREAD_CREATE_FLAGS_CREATE_SUSPENDED, ProcessParameters, &CreateInfo, AttributeList);
+    BasepCloseIsolationObjects(IsolationObjectCount, IsolationObjects);
     if (PrivilegeState)
     {
         RtlReleasePrivilege(PrivilegeState);
@@ -3673,12 +3729,6 @@ CreateProcessInternalW(IN HANDLE hUserToken,
 #endif
 
     DPRINT("CreateProcessInternalW: '%S' '%S' %lx\n", lpApplicationName, lpCommandLine, dwCreationFlags);
-
-    if (BasepIsChildProcessBlocked())
-    {
-        BaseSetLastNTError(STATUS_CHILD_PROCESS_BLOCKED);
-        return FALSE;
-    }
 
     /* Finally, set our TEB and PEB */
     Teb = NtCurrentTeb();

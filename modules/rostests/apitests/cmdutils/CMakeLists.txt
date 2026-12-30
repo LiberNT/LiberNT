@@ -13,7 +13,6 @@ list(APPEND SOURCE
     forfiles.c
     help.c
     hostname.c
-    hvpci.c
     more.c
     reg.c
     format.c

@@ -50,6 +50,7 @@ typedef struct
     mbedtls_ssl_config       conf;
     mbedtls_entropy_context  entropy;
     mbedtls_ctr_drbg_context ctr_drbg;
+    SRWLOCK                  lock;
     struct schan_transport  *transport;
     char                   **alpn_protocols;
     MBEDTLS_CREDENTIALS     *credentials;
@@ -308,6 +309,8 @@ BOOL schan_imp_create_session(schan_imp_session *session, schan_credentials *cre
         return FALSE;
     }
 
+    InitializeSRWLock(&s->lock);
+
     TRACE("MBEDTLS init entropy\n");
     mbedtls_entropy_init(&s->entropy);
 
@@ -410,6 +413,7 @@ void schan_imp_set_session_transport(schan_imp_session session,
 
     TRACE("MBEDTLS schan_imp_set_session_transport: %p %p\n", session, t);
 
+    ASSERT(!t != !s->transport);
     s->transport = t;
 }
 
@@ -1224,7 +1228,7 @@ static NTSTATUS backend_handshake(void *args)
     init_schan_buffers(&transport.in, params->input);
     transport.in.limit = params->input_size;
     init_schan_buffers(&transport.out, params->output);
-    session->transport = &transport;
+    schan_imp_set_session_transport(session, &transport);
 
     if (params->control_token == CONTROL_TOKEN_SHUTDOWN || params->control_token == CONTROL_TOKEN_ALERT)
     {
@@ -1242,7 +1246,7 @@ static NTSTATUS backend_handshake(void *args)
         status = schan_imp_handshake(session);
     }
 
-    session->transport = NULL;
+    schan_imp_set_session_transport(session, NULL);
     *params->input_offset = transport.in.offset;
     *params->output_buffer_idx = transport.out.current_buffer_idx;
     *params->output_offset = transport.out.offset;
@@ -1260,9 +1264,9 @@ static NTSTATUS backend_recv(void *args)
     init_schan_buffers(&transport.in, params->input);
     transport.in.limit = params->input_size;
     init_schan_buffers(&transport.out, NULL);
-    session->transport = &transport;
+    schan_imp_set_session_transport(session, &transport);
     status = schan_imp_recv(session, params->buffer, &length);
-    session->transport = NULL;
+    schan_imp_set_session_transport(session, NULL);
     *params->length = length;
     return status;
 }
@@ -1277,9 +1281,9 @@ static NTSTATUS backend_send(void *args)
 
     init_schan_buffers(&transport.in, NULL);
     init_schan_buffers(&transport.out, params->output);
-    session->transport = &transport;
+    schan_imp_set_session_transport(session, &transport);
     status = schan_imp_send(session, params->buffer, &length);
-    session->transport = NULL;
+    schan_imp_set_session_transport(session, NULL);
     *params->output_buffer_idx = transport.out.current_buffer_idx;
     *params->output_offset = transport.out.offset;
     return status;
@@ -1343,7 +1347,7 @@ failed:
     return STATUS_INTERNAL_ERROR;
 }
 
-NTSTATUS schan_backend_call(enum schan_funcs func, void *params)
+static NTSTATUS schan_backend_dispatch(enum schan_funcs func, void *params)
 {
     switch (func)
     {
@@ -1400,6 +1404,49 @@ NTSTATUS schan_backend_call(enum schan_funcs func, void *params)
     default:
         return STATUS_NOT_IMPLEMENTED;
     }
+}
+
+C_ASSERT(FIELD_OFFSET(struct session_params, session) == 0);
+C_ASSERT(FIELD_OFFSET(struct get_application_protocol_params, session) == 0);
+C_ASSERT(FIELD_OFFSET(struct get_cipher_info_params, session) == 0);
+C_ASSERT(FIELD_OFFSET(struct get_connection_info_params, session) == 0);
+C_ASSERT(FIELD_OFFSET(struct get_session_peer_certificate_params, session) == 0);
+C_ASSERT(FIELD_OFFSET(struct get_unique_channel_binding_params, session) == 0);
+C_ASSERT(FIELD_OFFSET(struct handshake_params, session) == 0);
+C_ASSERT(FIELD_OFFSET(struct recv_params, session) == 0);
+C_ASSERT(FIELD_OFFSET(struct send_params, session) == 0);
+C_ASSERT(FIELD_OFFSET(struct set_application_protocols_params, session) == 0);
+C_ASSERT(FIELD_OFFSET(struct set_dtls_mtu_params, session) == 0);
+C_ASSERT(FIELD_OFFSET(struct set_dtls_timeouts_params, session) == 0);
+C_ASSERT(FIELD_OFFSET(struct set_session_target_params, session) == 0);
+
+NTSTATUS schan_backend_call(enum schan_funcs func, void *params)
+{
+    MBEDTLS_SESSION *session;
+    NTSTATUS status;
+
+    switch (func)
+    {
+    case unix_process_attach:
+    case unix_process_detach:
+    case unix_allocate_certificate_credentials:
+    case unix_free_certificate_credentials:
+    case unix_get_enabled_protocols:
+    case unix_create_session:
+    case unix_dispose_session:
+        return schan_backend_dispatch(func, params);
+    default:
+        break;
+    }
+
+    /* mbed TLS does not lock an ssl_context, and one thread may send while another receives */
+    session = session_from_handle(((const struct session_params *)params)->session);
+    AcquireSRWLockExclusive(&session->lock);
+    ASSERT(!session->transport);
+    status = schan_backend_dispatch(func, params);
+    ASSERT(!session->transport);
+    ReleaseSRWLockExclusive(&session->lock);
+    return status;
 }
 
 #endif /* SONAME_LIBMBEDTLS && !HAVE_SECURITY_SECURITY_H && !SONAME_LIBGNUTLS */

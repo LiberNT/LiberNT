@@ -80,14 +80,12 @@ SetFilePointer(HANDLE hFile,
                    &FilePosition,
                    sizeof(FILE_POSITION_INFORMATION),
                    FilePositionInformation);
-    FilePosition.CurrentByteOffset.QuadPart += Distance.QuadPart;
     if (!NT_SUCCESS(errCode))
     {
-      if (lpDistanceToMoveHigh != NULL)
-          *lpDistanceToMoveHigh = -1;
       BaseSetLastNTError(errCode);
       return INVALID_SET_FILE_POINTER;
     }
+    FilePosition.CurrentByteOffset.QuadPart += Distance.QuadPart;
     break;
      case FILE_END:
     errCode = NtQueryInformationFile(hFile,
@@ -95,15 +93,13 @@ SetFilePointer(HANDLE hFile,
                                &FileStandard,
                                sizeof(FILE_STANDARD_INFORMATION),
                                FileStandardInformation);
-    FilePosition.CurrentByteOffset.QuadPart =
-                  FileStandard.EndOfFile.QuadPart + Distance.QuadPart;
     if (!NT_SUCCESS(errCode))
     {
-      if (lpDistanceToMoveHigh != NULL)
-          *lpDistanceToMoveHigh = -1;
       BaseSetLastNTError(errCode);
       return INVALID_SET_FILE_POINTER;
     }
+    FilePosition.CurrentByteOffset.QuadPart =
+                  FileStandard.EndOfFile.QuadPart + Distance.QuadPart;
     break;
      case FILE_BEGIN:
         FilePosition.CurrentByteOffset.QuadPart = Distance.QuadPart;

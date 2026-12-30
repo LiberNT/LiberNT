@@ -1,7 +1,7 @@
 include_directories(
-    ${REACTOS_SOURCE_DIR}/dll/3rdparty/libtirpc/tirpc
-    ${REACTOS_SOURCE_DIR}/drivers/filesystems/nfs
-    ${REACTOS_SOURCE_DIR}/dll/np/nfs)
+    ${LIBERNT_SOURCE_DIR}/dll/3rdparty/libtirpc/tirpc
+    ${LIBERNT_SOURCE_DIR}/drivers/filesystems/nfs
+    ${LIBERNT_SOURCE_DIR}/dll/np/nfs)
 
 list(APPEND SOURCE
     acl.c
@@ -55,9 +55,9 @@ set_module_type(nfsd win32cui)
 add_importlibs(nfsd advapi32 iphlpapi libtirpc msvcrt shell32 ws2_32 wldap32 kernel32 ntdll)
 add_pch(nfsd precomp.h SOURCE)
 
-add_cd_file(TARGET nfsd DESTINATION reactos/system32 FOR all)
-add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/netconfig" DESTINATION reactos/system32/drivers/etc FOR all)
-add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/ms-nfs41-idmap.conf" DESTINATION reactos/system32/drivers/etc FOR all)
+add_cd_file(TARGET nfsd DESTINATION libernt/system32 FOR all)
+add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/netconfig" DESTINATION libernt/system32/drivers/etc FOR all)
+add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/ms-nfs41-idmap.conf" DESTINATION libernt/system32/drivers/etc FOR all)
 add_registry_inf(nfsd_reg.inf)
 
 if(CMAKE_C_COMPILER_ID STREQUAL "Clang")

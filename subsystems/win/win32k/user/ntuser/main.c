@@ -271,6 +271,7 @@ UserProcessDestroy(PEPROCESS Process)
 
     if (gppiInputProvider == ppiCurrent) gppiInputProvider = NULL;
     if (gppiLastInput == ppiCurrent) gppiLastInput = NULL;
+    if (gppiThreadForeground == ppiCurrent) gppiThreadForeground = NULL;
 
     if (ppiCurrent->hdeskStartup)
     {
@@ -612,6 +613,41 @@ UserSyncWow64ClientInfo(PTHREADINFO pti)
 #endif
 }
 
+VOID
+UserSetMessageSource(
+    _In_ PTHREADINFO pti,
+    _In_ INPUT_MESSAGE_SOURCE Source)
+{
+    if (!pti->pClientInfo)
+        return;
+
+    pti->pClientInfo->MsgSource = Source;
+
+#ifdef _WIN64
+    if (PsGetCurrentProcessWow64Process())
+    {
+        _SEH2_TRY
+        {
+            PTEB Teb = NtCurrentTeb();
+            LONG Offset = *(volatile LONG *)&Teb->WowTebOffset;
+
+            if (Offset > 0)
+            {
+                PCLIENTINFO32 ClientInfo = (PCLIENTINFO32)((PTEB32)((PUCHAR)Teb + Offset))->Win32ClientInfo;
+
+                ProbeForWrite(&ClientInfo->MsgSource, sizeof(ClientInfo->MsgSource), sizeof(ULONG));
+                ClientInfo->MsgSource = Source;
+            }
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            NOTHING;
+        }
+        _SEH2_END;
+    }
+#endif
+}
+
 static
 BOOL
 IntIsGuiImage(
@@ -767,7 +803,7 @@ InitThreadCallback(PETHREAD Thread)
     }
 
     co_UserInitFallbackKeyLayout();
-    pDefKL = W32kGetDefaultKeyLayout();
+    pDefKL = IntGetNewThreadKeyboardLayout();
     UserAssignmentLock((PVOID*)&(ptiCurrent->KeyboardLayout), pDefKL);
 
     ptiCurrent->TIF_flags &= ~TIF_INCLEANUP;
@@ -931,7 +967,7 @@ InitThreadCallback(PETHREAD Thread)
     ptiCurrent->TIF_flags |= TIF_GUITHREADINITIALIZED;
 
     if (!(ptiCurrent->ppi->W32PF_flags & (W32PF_ALLOWFOREGROUNDACTIVATE | W32PF_APPSTARTING)) &&
-         (gptiForeground && gptiForeground->ppi == ptiCurrent->ppi ))
+         ((gptiForeground && gptiForeground->ppi == ptiCurrent->ppi) || gppiThreadForeground == ptiCurrent->ppi))
     {
         ptiCurrent->TIF_flags |= TIF_ALLOWFOREGROUNDACTIVATE;
     }
@@ -1060,11 +1096,13 @@ ExitThreadCallback(PETHREAD Thread)
         }
 
         DceFreeThreadDCE(ptiCurrent);
-        DestroyTimersForThread(ptiCurrent);
         KeSetEvent(ptiCurrent->pEventQueueServer, IO_NO_INCREMENT, FALSE);
         UnregisterThreadHotKeys(ptiCurrent);
         RawInputCleanupThread(ptiCurrent);
 
+        MENU_ForgetThread(ptiCurrent);
+        IntForgetHookCalls(ptiCurrent);
+        IntRemoveThreadHooks(ptiCurrent);
         if (!UserDestroyObjectsForOwner(gHandleTable, ptiCurrent))
         {
             DPRINT1("Failed to delete objects belonging to thread %p. This is VERY BAD!.\n", ptiCurrent);
@@ -1091,13 +1129,17 @@ ExitThreadCallback(PETHREAD Thread)
         {
             PUSER_REFERENCE_ENTRY ref = CONTAINING_RECORD(psle, USER_REFERENCE_ENTRY, Entry);
             TRACE_CH(UserThread, "thread clean: remove reference obj 0x%p\n",ref->obj);
-            UserDereferenceObject(ref->obj);
+            if (UserGetObjectNoErr(gHandleTable, ((PHEAD)ref->obj)->h, TYPE_MENU))
+                IntReleaseSubMenu(ref->obj, FALSE);
+            else
+                UserDereferenceObject(ref->obj);
 
             psle = PopEntryList(&ptiCurrent->ReferencesList);
 #if DBG
             ptiCurrent->cRefObjectCo--;
 #endif
         }
+        ASSERT(ptiCurrent->sphkCurrent == NULL);
     }
 
     for (Entry = usmList.Flink; Entry != &usmList; Entry = Entry->Flink)

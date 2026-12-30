@@ -6,6 +6,7 @@
  */
 
 #include "ws2_32.h"
+#include <mswsock.h>
 
 #define CLIENT_COUNT 16
 #define TEST_ROUNDS 32
@@ -113,6 +114,150 @@ DrainServerConnections(
     return TRUE;
 }
 
+static void
+CheckSelect(
+    _In_ SOCKET Socket,
+    _In_ int Error)
+{
+    struct timeval Now = { 0, 0 };
+    fd_set WriteSet, ExceptSet;
+    int Result, SocketError = -1, Length = sizeof(SocketError);
+
+    FD_ZERO(&WriteSet);
+    FD_ZERO(&ExceptSet);
+    FD_SET(Socket, &WriteSet);
+    FD_SET(Socket, &ExceptSet);
+    Result = select(0, NULL, &WriteSet, &ExceptSet, &Now);
+    ok(Result == 1, "select returned %d, error %d\n", Result, WSAGetLastError());
+    ok(!FD_ISSET(Socket, &WriteSet) == !!Error, "unexpected write state\n");
+    ok(!FD_ISSET(Socket, &ExceptSet) == !Error, "unexpected except state\n");
+    ok(!getsockopt(Socket, SOL_SOCKET, SO_ERROR, (char *)&SocketError, &Length),
+       "SO_ERROR query failed with %d\n", WSAGetLastError());
+    ok(SocketError == Error, "SO_ERROR is %d\n", SocketError);
+}
+
+static void
+TestBlockingAgain(
+    _In_ const struct sockaddr_in *Address,
+    _In_ int ExpectedError,
+    _In_ BOOL CheckFirst)
+{
+    struct timeval Now = { 0, 0 };
+    u_long NonBlocking = 0;
+    fd_set WriteSet, ExceptSet;
+    WSAEVENT Connected;
+    SOCKET Client;
+    int Result;
+
+    winetest_push_context("expected error %d, check first %d", ExpectedError, CheckFirst);
+    Connected = WSACreateEvent();
+    Client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    ok(Connected != WSA_INVALID_EVENT && Client != INVALID_SOCKET, "setup failed with %d\n", WSAGetLastError());
+
+    FD_ZERO(&WriteSet);
+    FD_ZERO(&ExceptSet);
+    FD_SET(Client, &WriteSet);
+    FD_SET(Client, &ExceptSet);
+    Result = select(0, NULL, &WriteSet, &ExceptSet, &Now);
+    ok(Result == 0, "select of a new socket returned %d, error %d\n", Result, WSAGetLastError());
+
+    ok(!WSAEventSelect(Client, Connected, FD_CONNECT), "WSAEventSelect failed with %d\n", WSAGetLastError());
+    Result = connect(Client, (const struct sockaddr *)Address, sizeof(*Address));
+    ok(Result == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK, "connect returned %d, error %d\n",
+       Result, WSAGetLastError());
+    WaitForSingleObject(Connected, INFINITE);
+    if (CheckFirst)
+        CheckSelect(Client, ExpectedError);
+
+    ok(!WSAEventSelect(Client, NULL, 0), "WSAEventSelect failed with %d\n", WSAGetLastError());
+    ok(!ioctlsocket(Client, FIONBIO, &NonBlocking), "FIONBIO failed with %d\n", WSAGetLastError());
+    winetest_push_context("blocking again");
+    CheckSelect(Client, ExpectedError);
+    winetest_pop_context();
+
+    closesocket(Client);
+    WSACloseEvent(Connected);
+    winetest_pop_context();
+}
+
+static void
+TestBlockingRefused(
+    _In_ const struct sockaddr_in *Address)
+{
+    struct timeval Now = { 0, 0 };
+    fd_set WriteSet, ExceptSet;
+    SOCKET Client;
+    int Result, Error = -1, Length = sizeof(Error);
+    u_long NonBlocking = 1;
+
+    Client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    Result = connect(Client, (const struct sockaddr *)Address, sizeof(*Address));
+    ok(Result == SOCKET_ERROR && WSAGetLastError() == WSAECONNREFUSED, "connect returned %d, error %d\n",
+       Result, WSAGetLastError());
+    FD_ZERO(&WriteSet);
+    FD_ZERO(&ExceptSet);
+    FD_SET(Client, &WriteSet);
+    FD_SET(Client, &ExceptSet);
+    Result = select(0, NULL, &WriteSet, &ExceptSet, &Now);
+    ok(Result == 1 && FD_ISSET(Client, &ExceptSet), "select returned %d, write %d, except %d\n", Result,
+       FD_ISSET(Client, &WriteSet), FD_ISSET(Client, &ExceptSet));
+    Result = getsockopt(Client, SOL_SOCKET, SO_ERROR, (char *)&Error, &Length);
+    ok(Result == 0 && Error == NO_ERROR, "getsockopt returned %d, SO_ERROR %d\n", Result, Error);
+    ok(!ioctlsocket(Client, FIONBIO, &NonBlocking), "FIONBIO failed with %d\n", WSAGetLastError());
+    Result = getsockopt(Client, SOL_SOCKET, SO_ERROR, (char *)&Error, &Length);
+    ok(Result == 0 && Error == NO_ERROR, "non-blocking: getsockopt returned %d, SO_ERROR %d\n", Result, Error);
+    closesocket(Client);
+}
+
+static void
+TestConnectExRefused(
+    _In_ const struct sockaddr_in *Address,
+    _In_ u_long NonBlocking)
+{
+    GUID ConnectExGuid = WSAID_CONNECTEX;
+    struct sockaddr_in Local = { AF_INET };
+    struct timeval Now = { 0, 0 };
+    LPFN_CONNECTEX ConnectExFunction;
+    WSAOVERLAPPED Overlapped = { 0 };
+    int Result, Error, Length, Round;
+    fd_set ExceptSet;
+    DWORD Bytes, Flags;
+    SOCKET Client;
+
+    winetest_push_context("ConnectEx, non-blocking %lu", NonBlocking);
+    Client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    Local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    ok(!bind(Client, (const struct sockaddr *)&Local, sizeof(Local)), "bind failed with %d\n", WSAGetLastError());
+    ok(!ioctlsocket(Client, FIONBIO, &NonBlocking), "FIONBIO failed with %d\n", WSAGetLastError());
+    Result = WSAIoctl(Client, SIO_GET_EXTENSION_FUNCTION_POINTER, &ConnectExGuid, sizeof(ConnectExGuid),
+                      &ConnectExFunction, sizeof(ConnectExFunction), &Bytes, NULL, NULL);
+    ok(!Result, "WSAIoctl failed with %d\n", WSAGetLastError());
+    Overlapped.hEvent = WSACreateEvent();
+    if (!Result)
+    {
+        Result = ConnectExFunction(Client, (const struct sockaddr *)Address, sizeof(*Address), NULL, 0, NULL,
+                                   &Overlapped);
+        ok(!Result && WSAGetLastError() == WSA_IO_PENDING, "ConnectEx returned %d, error %d\n", Result,
+           WSAGetLastError());
+        Result = WSAGetOverlappedResult(Client, &Overlapped, &Bytes, TRUE, &Flags);
+        ok(!Result && WSAGetLastError() == WSAECONNREFUSED, "the result is %d, error %d\n", Result, WSAGetLastError());
+        for (Round = 0; Round < 2; Round++)
+        {
+            Error = -1;
+            Length = sizeof(Error);
+            Result = getsockopt(Client, SOL_SOCKET, SO_ERROR, (char *)&Error, &Length);
+            ok(Result == 0 && Error == NO_ERROR, "round %d: getsockopt returned %d, SO_ERROR %d\n", Round, Result, Error);
+            FD_ZERO(&ExceptSet);
+            FD_SET(Client, &ExceptSet);
+            Result = select(0, NULL, NULL, &ExceptSet, &Now);
+            ok(Result == 1, "round %d: select returned %d\n", Round, Result);
+        }
+    }
+    WSACloseEvent(Overlapped.hEvent);
+    closesocket(Client);
+    winetest_pop_context();
+}
+
 START_TEST(connect_select)
 {
     WSADATA WsaData;
@@ -165,12 +310,23 @@ START_TEST(connect_select)
         goto Cleanup;
     }
 
+    TestBlockingAgain(&ServerAddress, WSAECONNREFUSED, TRUE);
+    TestBlockingAgain(&ServerAddress, WSAECONNREFUSED, FALSE);
+    TestBlockingRefused(&ServerAddress);
+    TestConnectExRefused(&ServerAddress, 0);
+    TestConnectExRefused(&ServerAddress, 1);
+
     Result = listen(ListenSocket, SOMAXCONN);
     if (Result == SOCKET_ERROR)
     {
         skip("listener listen failed with %d\n", WSAGetLastError());
         goto Cleanup;
     }
+
+    TestBlockingAgain(&ServerAddress, NO_ERROR, TRUE);
+    closesocket(accept(ListenSocket, NULL, NULL));
+    TestBlockingAgain(&ServerAddress, NO_ERROR, FALSE);
+    closesocket(accept(ListenSocket, NULL, NULL));
 
     for (Round = 0; Round < TEST_ROUNDS; ++Round)
     {

@@ -1,5 +1,6 @@
 host_c_test(NAME pci.registry_type SOURCE t_registry_type.c COMPONENT pci)
 host_c_test(NAME pci.pdo_properties SOURCE t_pdo_properties.c COMPONENT pci)
+host_c_test(NAME pci.pdo_bar_display SOURCE t_pdo_bar_display.c COMPONENT pci)
 host_c_test(NAME pci.platform_wake SOURCE t_platform_wake.c COMPONENT pci)
 
 # pci.pdo_power_restart compiles the power-sequencing translation unit against
@@ -8,6 +9,6 @@ host_c_test(NAME pci.platform_wake SOURCE t_platform_wake.c COMPONENT pci)
 add_executable(pci_pdo_power_restart t_pdo_power_restart.c)
 target_include_directories(pci_pdo_power_restart PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/pdopwshim
-    ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/pci)
+    ${LIBERNT_HOST_SOURCE_ROOT}/drivers/bus/pci)
 target_compile_options(pci_pdo_power_restart PRIVATE -fms-extensions -fshort-wchar -fgnu89-inline -w)
 add_test(NAME pci.pdo_power_restart COMMAND pci_pdo_power_restart)

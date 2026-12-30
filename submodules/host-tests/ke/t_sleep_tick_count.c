@@ -76,6 +76,60 @@ static void Sleep(ULONGLONG Time)
     CheckClocks();
 }
 
+KTIMER_TABLE_ENTRY KiTimerTableListHead[TIMER_TABLE_SIZE];
+KDPC KiTimerExpireDpc;
+BOOLEAN KdDebuggerEnabled;
+static BOOLEAN Busy;
+static ULONG Offers, Start, Span;
+
+VOID NTAPI KdpLogWatchdogCheck(ULONGLONG Time) { }
+
+BOOLEAN NTAPI KeInsertQueueDpc(PRKDPC Dpc, PVOID First, PVOID Count)
+{
+    HOST_CHECK(Dpc == &KiTimerExpireDpc);
+    ++Offers;
+    Start = PtrToUlong(First);
+    Span = PtrToUlong(Count);
+    return !Busy;
+}
+
+static void CheckTimerScan(void)
+{
+    static KIPCR Pcr;
+    ULONGLONG Now = KeQueryInterruptTime();
+    ULONGLONG Alarm = Now + (TIMER_TABLE_SIZE - 1ULL) * PERIOD;
+    ULONG Bucket = KiComputeTimerTableIndex(Alarm);
+    ULONG Index;
+    KIRQL Irql;
+
+    Pcr.Self = (PKPCR)&Pcr;
+    Pcr.CurrentPrcb = &Pcr.Prcb;
+    HostUseProcessorBlock(&Pcr);
+    KiClockOwnerPrcb = Pcr.CurrentPrcb;
+    KiQuantumCalibrated = TRUE;
+    for (Index = 0; Index < TIMER_TABLE_SIZE; ++Index)
+        KiTimerTableListHead[Index].Time.QuadPart = MAXLONGLONG;
+
+    KeRaiseIrql(CLOCK_LEVEL, &Irql);
+    KiTickClockOwner(Now);
+    KeLowerIrql(Irql);
+    HOST_CHECK(!Offers);
+    KiTimerTableListHead[Bucket].Time.QuadPart = Alarm;
+    Sleep(TIMER_TABLE_SIZE * (ULONGLONG)PERIOD);
+
+    KeRaiseIrql(CLOCK_LEVEL, &Irql);
+    Busy = TRUE;
+    KiTickClockOwner(KeQueryInterruptTime());
+    HOST_CHECK(Offers == 1 && Span == TIMER_TABLE_SIZE - 1);
+    Busy = FALSE;
+    KiTickClockOwner(KeQueryInterruptTime());
+    HOST_CHECK(Offers == 2 && Start == KiComputeTimerTableIndex(Now) && Span == TIMER_TABLE_SIZE - 1);
+    KiTickClockOwner(KeQueryInterruptTime());
+    HOST_CHECK(Offers == 2);
+    KeLowerIrql(Irql);
+    HostUseProcessorBlock(NULL);
+}
+
 int main(void)
 {
     /* 8 hours are more hundreds of nanoseconds than 32 bits hold */
@@ -94,5 +148,6 @@ int main(void)
         Sleep(Sleeps[Index]);
         Run(PERIOD, 3);
     }
+    CheckTimerScan();
     return HOST_CHECK_DONE();
 }
