@@ -95,7 +95,7 @@ list(APPEND SOURCE
     process.c
     processorinfo.c
     random.c
-    rangelist.c
+    rangeset.c
     rbtree.c
     regquery.c
     registry.c
