@@ -35,6 +35,7 @@ static ULONG PoolAllocCalls;
 static LONG LiveMdls;
 static BOOLEAN FailNextAlloc;
 static BOOLEAN ShortNextMdl;
+static SIZE_T ExtraPfnSlots;
 
 extern ULONG HostPoolAllocations, HostPoolFrees;
 
@@ -65,9 +66,12 @@ MmAllocatePagesForMdlEx(
     ULONG Flags)
 {
     SIZE_T PageCount;
+    SIZE_T ExtraSlots;
+    SIZE_T BackingSlots;
     SIZE_T MdlSize;
     PMDL Mdl;
     PPFN_NUMBER Pfn;
+    BOOLEAN ShortMdl;
     SIZE_T i;
 
     (void)LowAddress;
@@ -79,6 +83,11 @@ MmAllocatePagesForMdlEx(
     LastBytes = TotalBytes;
     LastCacheType = CacheType;
 
+    ShortMdl = ShortNextMdl;
+    ShortNextMdl = FALSE;
+    ExtraSlots = ExtraPfnSlots;
+    ExtraPfnSlots = 0;
+
     if (FailNextAlloc)
     {
         FailNextAlloc = FALSE;
@@ -86,17 +95,17 @@ MmAllocatePagesForMdlEx(
     }
 
     PageCount = (TotalBytes + PAGE_SIZE - 1) >> PAGE_SHIFT;
-    MdlSize = sizeof(MDL) + PageCount * sizeof(PFN_NUMBER);
+    BackingSlots = PageCount + ExtraSlots;
+    MdlSize = sizeof(MDL) + BackingSlots * sizeof(PFN_NUMBER);
     Mdl = ExAllocatePool2(POOL_FLAG_NON_PAGED, MdlSize, 'ldMT');
     if (!Mdl)
         return NULL;
 
     Mdl->Size = (CSHORT)MdlSize;
-    Mdl->ByteCount = ShortNextMdl ? (ULONG)(TotalBytes > PAGE_SIZE ? TotalBytes - PAGE_SIZE : 0) : (ULONG)TotalBytes;
-    ShortNextMdl = FALSE;
+    Mdl->ByteCount = ShortMdl ? (ULONG)(TotalBytes > PAGE_SIZE ? TotalBytes - PAGE_SIZE : 0) : (ULONG)TotalBytes;
 
     Pfn = MmGetMdlPfnArray(Mdl);
-    for (i = 0; i < PageCount; ++i)
+    for (i = 0; i < BackingSlots; ++i)
         Pfn[i] = (PFN_NUMBER)(0x1000 + i);
 
     LiveMdls++;
@@ -135,6 +144,46 @@ static void CheckAlloc(gfp_t gfp, unsigned int order, ULONG expected_flags)
         lc_free_pages(pages, order);
     }
     HOST_CHECK(LiveMdls == 0);
+}
+
+static void CheckDirectHelper(void)
+{
+    static const uint64_t Sentinel0 = 0xDEADBEEF00000001ULL;
+    static const uint64_t Sentinel1 = 0xDEADBEEF00000002ULL;
+    uint64_t pfns[2];
+    void *alloc;
+    ULONG calls_before;
+    ULONG alloc_before;
+
+    pfns[0] = Sentinel0;
+    pfns[1] = Sentinel1;
+    ExtraPfnSlots = 1;
+    calls_before = FreePagesCalls;
+    alloc = lc_nt_alloc_pages(PAGE_SIZE, ~0ULL, LC_NT_CACHE_WRITECOMBINED, pfns, 2, 0);
+    HOST_CHECK(alloc == NULL);
+    HOST_CHECK(FreePagesCalls == calls_before + 1);
+    HOST_CHECK(LiveMdls == 0);
+    HOST_CHECK(pfns[0] == Sentinel0 && pfns[1] == Sentinel1);
+    if (alloc)
+        lc_nt_free_pages(alloc);
+
+    pfns[0] = Sentinel0;
+    pfns[1] = Sentinel1;
+    ExtraPfnSlots = 1;
+    alloc = lc_nt_alloc_pages(PAGE_SIZE, ~0ULL, LC_NT_CACHE_WRITECOMBINED, pfns, 1, 0);
+    HOST_CHECK(alloc != NULL);
+    HOST_CHECK(pfns[0] == 0x1000 && pfns[1] == Sentinel1);
+    if (alloc)
+        lc_nt_free_pages(alloc);
+    HOST_CHECK(LiveMdls == 0);
+
+    alloc_before = AllocCalls;
+    HOST_CHECK(lc_nt_alloc_pages(0, ~0ULL, LC_NT_CACHE_WRITECOMBINED, pfns, 1, 0) == NULL &&
+               AllocCalls == alloc_before);
+    HOST_CHECK(lc_nt_alloc_pages(PAGE_SIZE, ~0ULL, LC_NT_CACHE_WRITECOMBINED, pfns, 0, 0) == NULL &&
+               AllocCalls == alloc_before);
+    HOST_CHECK(lc_nt_alloc_pages(PAGE_SIZE, ~0ULL, LC_NT_CACHE_WRITECOMBINED, NULL, 1, 0) == NULL &&
+               AllocCalls == alloc_before);
 }
 
 static void CheckOverflowOrder(unsigned int order)
@@ -186,6 +235,8 @@ int main(void)
     HOST_CHECK(pages == NULL);
     HOST_CHECK(FreePagesCalls == calls_before + 1);
     HOST_CHECK(LiveMdls == 0);
+
+    CheckDirectHelper();
 
     /* Order boundary checks: count << PAGE_SHIFT overflow must fail before allocating */
     CheckOverflowOrder(max_order);
