@@ -234,6 +234,7 @@ static VOID APIENTRY DriverFlush(D3D10DDI_HDEVICE) { }
 static SIZE_T APIENTRY DriverResourceSize(D3D10DDI_HDEVICE, const D3D11DDIARG_CREATERESOURCE *) { return 1; }
 static VOID APIENTRY DriverDestroy(D3D10DDI_HDEVICE, D3D10DDI_HRESOURCE) { }
 static HRESULT WINAPI RuntimeRegister(HANDLE, HANDLE, D3DKMT_CREATEALLOCATIONFLAGS, const void *, UINT) { return S_OK; }
+static HRESULT WINAPI RuntimeRelease(HANDLE, HANDLE) { return S_OK; }
 
 static VOID APIENTRY
 DriverCreate(D3D10DDI_HDEVICE, const D3D11DDIARG_CREATERESOURCE *Args, D3D10DDI_HRESOURCE, D3D10DDI_HRTRESOURCE)
@@ -260,7 +261,7 @@ DriverPresent(DXGI_DDI_ARG_PRESENT *Args)
 
 static void *FactoryMethods[64];
 static struct { void **Methods; } Factory = { FactoryMethods };
-static ULONG FactoryReference(void *) { return 1; }
+static ULONG WINAPI FactoryReference(void *) { return 1; }
 
 static void
 Start(UINT Count, UINT Spare)
@@ -447,8 +448,7 @@ TestSpareMissing(UINT Count, UINT Failing, bool Scanout)
 int
 main(void)
 {
-    for (UINT i = 0; i < ARRAYSIZE(FactoryMethods); i++)
-        FactoryMethods[i] = (void *)FactoryReference;
+    FactoryMethods[1] = FactoryMethods[2] = (void *)FactoryReference;
     Device = new NativeDevice;
     Device->context = new NativeContext(Device);
     Device->dxgi_functions.pfnPresent = DriverPresent;
@@ -463,7 +463,7 @@ main(void)
     Device->functions.pfnCreateResource = DriverCreate;
     Device->functions.pfnDestroyResource = DriverDestroy;
     Device->register_resource = RuntimeRegister;
-    Device->release_resource = reinterpret_cast<decltype(Device->release_resource)>((void *)FactoryReference);
+    Device->release_resource = RuntimeRelease;
 
     for (UINT Count = 3; Count <= 4; Count++)
         for (UINT Spare = 0; Spare <= 1; Spare++)
