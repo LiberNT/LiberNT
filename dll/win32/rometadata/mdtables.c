@@ -625,10 +625,34 @@ static BOOL clr_type_path_equals(const struct clr_type_path *path1, const struct
            !strcmp(path1->type_name, path2->type_name);
 }
 
+#ifdef __LIBERNT__
+static BOOL name_to_wide(const char *name, WCHAR *out, ULONG out_len, ULONG *needed)
+{
+    WCHAR *full_name;
+
+    *needed = MultiByteToWideChar(CP_UTF8, 0, name, -1, NULL, 0);
+    if (!out || !out_len) return TRUE;
+    if (*needed <= out_len)
+    {
+        MultiByteToWideChar(CP_UTF8, 0, name, -1, out, out_len);
+        return TRUE;
+    }
+    if (!(full_name = malloc(*needed * sizeof(*full_name)))) return FALSE;
+    MultiByteToWideChar(CP_UTF8, 0, name, -1, full_name, *needed);
+    memcpy(out, full_name, (out_len - 1) * sizeof(*out));
+    out[out_len - 1] = L'\0';
+    free(full_name);
+    return TRUE;
+}
+#endif
+
 static BOOL clr_type_path_join(const struct clr_type_path *path, WCHAR *out, ULONG out_len, ULONG *needed)
 {
     ULONG full_name_len;
     char *full_name;
+#ifdef __LIBERNT__
+    BOOL ret;
+#endif
 
     assert(!!path->ns_len == !!path->namespace[0]);
 
@@ -640,6 +664,11 @@ static BOOL clr_type_path_join(const struct clr_type_path *path, WCHAR *out, ULO
         snprintf(full_name, full_name_len, "%s.%s", path->namespace, path->type_name);
     else
         strcpy(full_name, path->ns_len ? path->namespace : path->type_name);
+#ifdef __LIBERNT__
+    ret = name_to_wide(full_name, out, out_len, needed);
+    free(full_name);
+    return ret;
+#else
     *needed = MultiByteToWideChar(CP_ACP, 0, full_name, -1, NULL, 0);
     if (out && out_len)
     {
@@ -648,6 +677,7 @@ static BOOL clr_type_path_join(const struct clr_type_path *path, WCHAR *out, ULO
     }
     free(full_name);
     return TRUE;
+#endif
 }
 
 static HRESULT table_get_column_as_string(IMetaDataTables *iface, enum table table, ULONG col, ULONG row,
@@ -723,9 +753,15 @@ static HRESULT WINAPI import_FindTypeDefByName(IMetaDataImport *iface, const WCH
         return CLDB_E_RECORD_NOTFOUND;
     }
 
+#ifdef __LIBERNT__
+    len = WideCharToMultiByte(CP_UTF8, 0, name, -1, NULL, 0, NULL, NULL);
+    if (!(nameA = malloc(len))) return E_OUTOFMEMORY;
+    WideCharToMultiByte(CP_UTF8, 0, name, -1, nameA, len, NULL, NULL);
+#else
     len = WideCharToMultiByte(CP_ACP, 0, name, -1, NULL, 0, NULL, NULL);
     if (!(nameA = malloc(len))) return E_OUTOFMEMORY;
     WideCharToMultiByte(CP_ACP, 0, name, -1, nameA, len, NULL, NULL);
+#endif
     type_path = type_split_name(nameA);
 
     hr = IMetaDataImport_EnumTypeDefs(&impl->IMetaDataImport_iface, &henum, NULL, 0, NULL);
@@ -1323,12 +1359,16 @@ static HRESULT WINAPI import_GetMethodProps(IMetaDataImport *iface, mdMethodDef 
         if (FAILED((hr = methoddef_get_parent_typedef(iface, method_def, &parent))))
             return hr;
 
+#ifdef __LIBERNT__
+        if (!name_to_wide(nameA, method_name, name_len, &name_needed)) return E_OUTOFMEMORY;
+#else
         name_needed = MultiByteToWideChar(CP_ACP, 0, nameA, -1, NULL, 0);
         if (method_name && name_len)
         {
             ULONG n = MultiByteToWideChar(CP_ACP, 0, nameA, min(strlen(nameA), name_len - 1), method_name, name_len - 1);
             method_name[n] = L'\0';
         }
+#endif
     }
     if (ret_parent)
         *ret_parent = parent;
@@ -1500,12 +1540,7 @@ static HRESULT WINAPI import_GetEventProps(IMetaDataImport *iface, mdEvent event
                 other_methods[others++] = TokenFromRid(method, mdtMethodDef);
         }
 
-        name_needed = MultiByteToWideChar(CP_ACP, 0, nameA, -1, NULL, 0);
-        if (name && name_len)
-        {
-            ULONG n = MultiByteToWideChar(CP_ACP, 0, nameA, min(strlen(nameA), name_len - 1), name, name_len - 1);
-            name[n] = L'\0';
-        }
+        if (!name_to_wide(nameA, name, name_len, &name_needed)) return E_OUTOFMEMORY;
     }
     if (class_typedef)
         *class_typedef = parent;
@@ -1766,12 +1801,16 @@ static HRESULT WINAPI import_GetFieldProps(IMetaDataImport *iface, mdFieldDef fi
         if (FAILED((hr = token_get_constant_value(iface, fielddef, &val_type, &val_blob, &val_len))))
             return hr;
 
+#ifdef __LIBERNT__
+        if (!name_to_wide(nameA, field_name, name_len, &name_needed)) return E_OUTOFMEMORY;
+#else
         name_needed = MultiByteToWideChar(CP_ACP, 0, nameA, -1, NULL, 0);
         if (field_name && name_len)
         {
             ULONG n = MultiByteToWideChar(CP_ACP, 0, nameA, min(strlen(nameA), name_len - 1), field_name, name_len - 1);
             field_name[n] = L'\0';
         }
+#endif
     }
     if (type_def)
         *type_def = parent;
@@ -1861,12 +1900,16 @@ static HRESULT WINAPI import_GetPropertyProps(IMetaDataImport *iface, mdProperty
                 other_methods[other_count++] = TokenFromRid(method, mdtMethodDef);
         }
 
+#ifdef __LIBERNT__
+        if (!name_to_wide(nameA, name, name_len, &name_needed)) return E_OUTOFMEMORY;
+#else
         name_needed = MultiByteToWideChar(CP_ACP, 0, nameA, -1, NULL, 0);
         if (name && name_len)
         {
             ULONG n = MultiByteToWideChar(CP_ACP, 0, nameA, min(strlen(nameA), name_len - 1), name, name_len - 1);
             name[n] = L'\0';
         }
+#endif
     }
     if (type_def)
         *type_def = parent;
@@ -1999,9 +2042,15 @@ static HRESULT WINAPI import_GetCustomAttributeByName(IMetaDataImport *iface, md
      * CustomAttribute table itself." */
     if (!name || IsNilToken(obj) || TypeFromToken(obj) == mdtCustomAttribute) return S_FALSE;
 
+#ifdef __LIBERNT__
+    lenA = WideCharToMultiByte(CP_UTF8, 0, name, -1, NULL, 0, NULL, NULL);
+    if (!(nameA = calloc(lenA, sizeof(*nameA)))) return E_OUTOFMEMORY;
+    WideCharToMultiByte(CP_UTF8, 0, name, -1, nameA, lenA, NULL, NULL);
+#else
     lenA = WideCharToMultiByte(0, 0, name, -1, NULL, 0, NULL, NULL);
     if (!(nameA = calloc(lenA, sizeof(*nameA)))) return E_OUTOFMEMORY;
     WideCharToMultiByte(0, 0, name, -1, nameA, lenA, NULL, NULL);
+#endif
     attr_type_path = type_split_name(nameA);
 
     if (FAILED((hr = table_get_num_rows(&impl->IMetaDataTables_iface, TABLE_CUSTOMATTRIBUTE, &num_rows)))) goto done;
