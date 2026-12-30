@@ -3,7 +3,7 @@
 # PURPOSE:     Remote Desktop client protocol host tests
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-set(MSTSC_SOURCE_DIR ${REACTOS_HOST_SOURCE_ROOT}/base/applications/mstsc)
+set(MSTSC_SOURCE_DIR ${LIBERNT_HOST_SOURCE_ROOT}/base/applications/mstsc)
 set(MSTSC_STUB_DIR ${CMAKE_CURRENT_BINARY_DIR}/include)
 foreach(Header windef.h winbase.h wingdi.h wincon.h shlobj.h wincrypt.h)
     file(WRITE ${MSTSC_STUB_DIR}/${Header} "#include \"hostwin.h\"\n")

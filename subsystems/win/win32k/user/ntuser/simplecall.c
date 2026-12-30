@@ -351,7 +351,7 @@ NtUserCallOneParam(
 
             psmwp = (PSMWP)UserCreateObject(gHandleTable,
                                             NULL,
-                                            NULL,
+                                            PsGetCurrentThreadWin32Thread(),
                                             (PHANDLE)&hDwp,
                                             TYPE_SETWINDOWPOS,
                                             sizeof(SMWP));
@@ -364,7 +364,7 @@ NtUserCallOneParam(
             psmwp->acvr = ExAllocatePoolWithTag(PagedPool, count * sizeof(CVR), USERTAG_SWP);
             if (!psmwp->acvr)
             {
-                UserDeleteObject(hDwp, TYPE_SETWINDOWPOS);
+                UserDestroySetWindowPos(psmwp);
                 Result = 0;
                 break;
             }
@@ -509,11 +509,7 @@ NtUserCallOneParam(
 
         case ONEPARAM_ROUTINE_CREATEEMPTYCUROBJECT:
         {
-            if (!(Result = (DWORD_PTR)IntCreateCurIconHandle((DWORD)Param)))
-            {
-                EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
-                Result = 0;
-            }
+            Result = (DWORD_PTR)IntCreateCurIconHandle((DWORD)Param);
             break;
         }
 

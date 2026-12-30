@@ -196,7 +196,7 @@ struct Native12ResourcePlan
 
     HRESULT Committed(Native12Device *device, const D3D12_HEAP_PROPERTIES *properties, D3D12_HEAP_FLAGS flags,
             const D3D12_RESOURCE_DESC *input, D3D12_RESOURCE_STATES initial_state, const D3D12_MIP_REGION *mip_region,
-            const Native12CreationLayout *layout);
+            const Native12CreationLayout *layout, bool flip = false);
     HRESULT Placed(Native12Device *device, Native12Heap *parent, UINT64 offset, const D3D12_RESOURCE_DESC *input,
             D3D12_RESOURCE_STATES initial_state, const D3D12_MIP_REGION *mip_region,
             const Native12CreationLayout *layout);
@@ -237,7 +237,8 @@ public:
     ~Native12Resource();
     static Native12Resource *Allocate(Native12Device *device, SIZE_T driver_size);
 
-    HRESULT Initialize(const Native12ResourcePlan &plan, const D3D12_CLEAR_VALUE *clear_value);
+    HRESULT Initialize(const Native12ResourcePlan &plan, const D3D12_CLEAR_VALUE *clear_value, D3DKMT_HANDLE *display = NULL,
+            D3DDDI_VIDEO_PRESENT_SOURCE_ID display_source = D3DDDI_ID_UNINITIALIZED);
     HRESULT InitializePlaced(const Native12ResourcePlan &plan, Native12Heap *parent, UINT64 offset,
             const D3D12_CLEAR_VALUE *clear_value);
     HRESULT InitializeReserved(const Native12ResourcePlan &plan, const D3D12_CLEAR_VALUE *clear_value);

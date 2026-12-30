@@ -6,6 +6,7 @@ The website publishes them in the [LiberNT wiki](https://libernt.com/wiki/).
 
 ## Pages
 
+- [Applications](applications/README.md)
 - [Kernel](kernel/README.md)
 - [Service start order](services/README.md)
 

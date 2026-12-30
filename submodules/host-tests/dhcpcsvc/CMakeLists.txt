@@ -4,14 +4,14 @@
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif193@gmail.com>
 
 add_executable(dhcpcsvc_retransmit t_retransmit.c
-    ${REACTOS_HOST_SOURCE_ROOT}/base/services/dhcpcsvc/dhcp/retransmit.c)
+    ${LIBERNT_HOST_SOURCE_ROOT}/base/services/dhcpcsvc/dhcp/retransmit.c)
 target_include_directories(dhcpcsvc_retransmit PRIVATE
-    ${REACTOS_HOST_SOURCE_ROOT}/base/services/dhcpcsvc/include)
+    ${LIBERNT_HOST_SOURCE_ROOT}/base/services/dhcpcsvc/include)
 target_compile_options(dhcpcsvc_retransmit PRIVATE -Wall -Wextra)
 add_test(NAME dhcpcsvc.retransmit COMMAND dhcpcsvc_retransmit)
 
 function(dhcp_route_test name path begin end)
-    set(source "${REACTOS_HOST_SOURCE_ROOT}/${path}")
+    set(source "${LIBERNT_HOST_SOURCE_ROOT}/${path}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
     file(READ "${source}" implementation)
     string(FIND "${implementation}" "${begin}" first)
@@ -39,8 +39,8 @@ dhcp_route_test(dispatch_loop base/services/dhcpcsvc/dhcp/dispatch.c
 
 # The parts of the client that decide about a lease, together with its timers
 function(dhcp_read_part result path begin end)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${REACTOS_HOST_SOURCE_ROOT}/${path}")
-    file(READ "${REACTOS_HOST_SOURCE_ROOT}/${path}" text)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${LIBERNT_HOST_SOURCE_ROOT}/${path}")
+    file(READ "${LIBERNT_HOST_SOURCE_ROOT}/${path}" text)
     string(FIND "${text}" "${begin}" first)
     string(FIND "${text}" "${end}" last)
     if(first LESS 0 OR last LESS first)
@@ -63,7 +63,7 @@ dhcp_read_part(implementation base/services/dhcpcsvc/dhcp/dhclient.c
 string(REPLACE "void\nstate_bound(" "static void\nstate_bound(" implementation "${implementation}")
 configure_file(lease_sleep.c.in lease_sleep.c @ONLY)
 add_executable(dhcpcsvc_lease_sleep "${CMAKE_CURRENT_BINARY_DIR}/lease_sleep.c"
-    ${REACTOS_HOST_SOURCE_ROOT}/base/services/dhcpcsvc/dhcp/retransmit.c)
+    ${LIBERNT_HOST_SOURCE_ROOT}/base/services/dhcpcsvc/dhcp/retransmit.c)
 target_include_directories(dhcpcsvc_lease_sleep PRIVATE
-    ${REACTOS_HOST_SOURCE_ROOT}/base/services/dhcpcsvc/include)
+    ${LIBERNT_HOST_SOURCE_ROOT}/base/services/dhcpcsvc/include)
 add_test(NAME dhcpcsvc.lease_sleep COMMAND dhcpcsvc_lease_sleep)

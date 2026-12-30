@@ -3,8 +3,8 @@
 # PURPOSE:     WIM image extraction host-test build configuration
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 
-set(LIBWIM_DIR ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/libwim)
-set(LIBWIM_INCLUDE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/libs/libwim)
+set(LIBWIM_DIR ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/libwim)
+set(LIBWIM_INCLUDE ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/libernt/libs/libwim)
 
 add_executable(wimextract_extract
     t_wimextract.c
@@ -41,7 +41,7 @@ add_test(NAME wimextract.lzx COMMAND wimextract_lzx)
 set_tests_properties(wimextract.lzx PROPERTIES TIMEOUT 30)
 
 add_executable(wimextract_wimage
-    ${REACTOS_HOST_SOURCE_ROOT}/sdk/tools/wimage/wimage.c
+    ${LIBERNT_HOST_SOURCE_ROOT}/sdk/tools/wimage/wimage.c
     ${LIBWIM_DIR}/lzx.c
     ${LIBWIM_DIR}/sha1.c
     ${LIBWIM_DIR}/wimcore.c
@@ -53,7 +53,7 @@ add_executable(wimextract_wimage
 target_compile_features(wimextract_wimage PRIVATE c_std_11)
 target_compile_definitions(wimextract_wimage PRIVATE
     WIMAGE_VERSION_STRING="1.0-test" _POSIX_C_SOURCE=200809L _DEFAULT_SOURCE _DARWIN_C_SOURCE)
-target_include_directories(wimextract_wimage PRIVATE ${LIBWIM_INCLUDE} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/host)
+target_include_directories(wimextract_wimage PRIVATE ${LIBWIM_INCLUDE} ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/host)
 find_package(Threads)
 if(Threads_FOUND)
     target_link_libraries(wimextract_wimage PRIVATE Threads::Threads)

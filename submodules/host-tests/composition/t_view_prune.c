@@ -147,6 +147,16 @@ LPVOID WINAPI VirtualAlloc(LPVOID Address, SIZE_T Size, DWORD Type, DWORD Protec
 }
 
 DWM_GPU_INITIALIZE_RESULT DwmGpuComposeInitialize(LONG W, LONG H) { (void)W; (void)H; return DWM_GPU_INITIALIZE_READY; }
+static int DirectOutputs, DirectOutputsCleared;
+
+void DwmGpuComposeDirectOutput(const RECT *Output)
+{
+    if (Output)
+        DirectOutputs++;
+    else
+        DirectOutputsCleared++;
+}
+
 DWM_GPU_RESULT DwmGpuComposeEnd(void) { return DWM_GPU_COMPLETE; }
 
 ULONG_PTR Zero(void) { return 0; }
@@ -218,5 +228,7 @@ int main(void)
     HOST_CHECK_MSG(PinnedKept, "pinned close-ghost view 50/1 must remain cached");
     HOST_CHECK_MSG(UnmapAtFrame == 3, "expected 3 unmapped views at frame time, got %d", UnmapAtFrame);
     HOST_CHECK_MSG(ClosedAtFrame == 3, "expected 3 closed section handles at frame time, got %d", ClosedAtFrame);
+    HOST_CHECK_MSG(DirectOutputs == 0 && DirectOutputsCleared == Fetches, "%d frames without a direct window, cleared %d times, set %d times",
+                   Fetches, DirectOutputsCleared, DirectOutputs);
     return HOST_CHECK_DONE();
 }

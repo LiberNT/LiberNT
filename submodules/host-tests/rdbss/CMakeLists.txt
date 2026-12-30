@@ -5,3 +5,5 @@
 
 host_c_test(NAME rdbss.work_dispatch SOURCE t_work_dispatch.c COMPONENT rxce)
 host_c_test(NAME rdbss.common_read SOURCE t_common_read.c COMPONENT rdbsslib)
+host_c_test(NAME rdbss.finalize_cancelled SOURCE t_finalize_cancelled.c COMPONENT rdbsslib)
+host_c_test(NAME rdbss.open_dropped SOURCE t_open_dropped.c COMPONENT rdbsslib)

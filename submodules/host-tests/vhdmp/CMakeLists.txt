@@ -4,7 +4,7 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/vhdmp_flush_code.h
-    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/storage/vhdmp/vhdmp.c
+    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/drivers/storage/vhdmp/vhdmp.c
     FUNCTIONS VhdmpCompleteIrp VhdmpQueueSrb VhdmpWorker VhdmpDispatch)
 host_c_test(NAME vhdmp.flush_ordering SOURCE t_flush_ordering.c COMPONENT vhdmp
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/vhdmp_flush_code.h

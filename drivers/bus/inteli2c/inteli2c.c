@@ -115,6 +115,16 @@ typedef struct _INTELI2C_DEVICE_EXTENSION
     PDEVICE_OBJECT PhysicalDevice;
     PDEVICE_OBJECT LowerDevice;
     IO_REMOVE_LOCK RemoveLock;
+    PIO_WORKITEM PowerWork;
+    PIO_WORKITEM IoWork;
+    PIRP DeferredDown;
+    LIST_ENTRY Held;
+    ULONG Active;
+    NTSTATUS IoStatus;
+    BOOLEAN Stopping;
+    BOOLEAN Draining;
+    BOOLEAN Suspended;
+    BOOLEAN RestartFailed;
     FAST_MUTEX TransferLock;
     KMUTEX TargetLock;
     KEVENT TargetStopEvent;
@@ -911,7 +921,7 @@ IntelI2cServiceTarget(
     ULONG Interrupts;
     BOOLEAN Serviced = FALSE;
 
-    if (!DeviceExtension->TargetActive)
+    if (!DeviceExtension->TargetActive || DeviceExtension->Suspended)
         return FALSE;
     Interrupts = IntelI2cRead32(DeviceExtension, DW_IC_RAW_INTR_STAT);
     if (Interrupts & DW_IC_INTR_TARGET_ERRORS)
@@ -1061,7 +1071,8 @@ IntelI2cTargetStop(
         IntelI2cServiceTarget(DeviceExtension);
         DeviceExtension->TargetActive = FALSE;
         DeviceExtension->TargetStatus.Active = FALSE;
-        IntelI2cRestoreMaster(DeviceExtension);
+        if (!DeviceExtension->Suspended)
+            IntelI2cRestoreMaster(DeviceExtension);
         Thread = DeviceExtension->TargetThread;
         DeviceExtension->TargetThread = NULL;
         DeviceExtension->TargetOwner = NULL;
@@ -1179,14 +1190,47 @@ IntelI2cStopHardware(
     DeviceExtension->Started = FALSE;
     if (DeviceExtension->Registers)
     {
-        IntelI2cDisable(DeviceExtension, IntelI2cDeadline(100));
-        if (DeviceExtension->Lpss)
-            IntelI2cWrite32(DeviceExtension, LPSS_PRIV_RESETS, 0);
+        if (!DeviceExtension->Suspended)
+        {
+            IntelI2cDisable(DeviceExtension, IntelI2cDeadline(100));
+            if (DeviceExtension->Lpss)
+                IntelI2cWrite32(DeviceExtension, LPSS_PRIV_RESETS, 0);
+        }
         MmUnmapIoSpace(DeviceExtension->Registers, DeviceExtension->RegisterLength);
         DeviceExtension->Registers = NULL;
         DeviceExtension->RegisterLength = 0;
     }
     ExReleaseFastMutex(&DeviceExtension->TransferLock);
+}
+
+static
+NTSTATUS
+IntelI2cInitializeController(
+    _Inout_ PINTELI2C_DEVICE_EXTENSION DeviceExtension)
+{
+    ULONG ComponentParameter;
+    ULONG Capabilities;
+
+    ASSERT(DeviceExtension->Registers != NULL);
+    Capabilities = 0;
+    if (DeviceExtension->Lpss)
+    {
+        IntelI2cWrite32(DeviceExtension, LPSS_PRIV_RESETS, 0);
+        KeStallExecutionProcessor(10);
+        IntelI2cWrite32(DeviceExtension, LPSS_PRIV_RESETS, LPSS_PRIV_RESETS_FUNC | LPSS_PRIV_RESETS_IDMA);
+        IntelI2cWrite32(DeviceExtension, LPSS_PRIV_REMAP_ADDR_LOW, DeviceExtension->RegisterAddress.LowPart);
+        IntelI2cWrite32(DeviceExtension, LPSS_PRIV_REMAP_ADDR_HIGH, DeviceExtension->RegisterAddress.HighPart);
+        Capabilities = IntelI2cRead32(DeviceExtension, LPSS_PRIV_CAPS);
+    }
+    if ((DeviceExtension->Lpss && (Capabilities & LPSS_PRIV_CAPS_TYPE_MASK) != LPSS_PRIV_CAPS_TYPE_I2C) || IntelI2cRead32(DeviceExtension, DW_IC_COMP_TYPE) != DW_IC_COMP_TYPE_VALUE)
+    {
+        DPRINT1("INTELI2C%lu: unsupported controller caps=0x%08lx component=0x%08lx\n", DeviceExtension->ControllerIndex, Capabilities, IntelI2cRead32(DeviceExtension, DW_IC_COMP_TYPE));
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+    ComponentParameter = IntelI2cRead32(DeviceExtension, DW_IC_COMP_PARAM_1);
+    DeviceExtension->TxFifoDepth = ((ComponentParameter >> 16) & 0xff) + 1;
+    DeviceExtension->RxFifoDepth = ((ComponentParameter >> 8) & 0xff) + 1;
+    return IntelI2cDisable(DeviceExtension, IntelI2cDeadline(100));
 }
 
 static
@@ -1198,8 +1242,6 @@ IntelI2cStartHardware(
 {
     PCM_PARTIAL_RESOURCE_LIST RawList;
     PCM_PARTIAL_RESOURCE_LIST TranslatedList;
-    ULONG ComponentParameter;
-    ULONG Capabilities;
     ULONG Index;
     NTSTATUS Status;
 
@@ -1222,26 +1264,8 @@ IntelI2cStartHardware(
     if (!DeviceExtension->Registers)
         return STATUS_DEVICE_CONFIGURATION_ERROR;
 
-    Capabilities = 0;
-    if (DeviceExtension->Lpss)
-    {
-        IntelI2cWrite32(DeviceExtension, LPSS_PRIV_RESETS, 0);
-        KeStallExecutionProcessor(10);
-        IntelI2cWrite32(DeviceExtension, LPSS_PRIV_RESETS, LPSS_PRIV_RESETS_FUNC | LPSS_PRIV_RESETS_IDMA);
-        IntelI2cWrite32(DeviceExtension, LPSS_PRIV_REMAP_ADDR_LOW, DeviceExtension->RegisterAddress.LowPart);
-        IntelI2cWrite32(DeviceExtension, LPSS_PRIV_REMAP_ADDR_HIGH, DeviceExtension->RegisterAddress.HighPart);
-        Capabilities = IntelI2cRead32(DeviceExtension, LPSS_PRIV_CAPS);
-    }
-    if ((DeviceExtension->Lpss && (Capabilities & LPSS_PRIV_CAPS_TYPE_MASK) != LPSS_PRIV_CAPS_TYPE_I2C) || IntelI2cRead32(DeviceExtension, DW_IC_COMP_TYPE) != DW_IC_COMP_TYPE_VALUE)
-    {
-        DPRINT1("INTELI2C%lu: unsupported controller caps=0x%08lx component=0x%08lx\n", DeviceExtension->ControllerIndex, Capabilities, IntelI2cRead32(DeviceExtension, DW_IC_COMP_TYPE));
-        IntelI2cStopHardware(DeviceExtension);
-        return STATUS_DEVICE_CONFIGURATION_ERROR;
-    }
-    ComponentParameter = IntelI2cRead32(DeviceExtension, DW_IC_COMP_PARAM_1);
-    DeviceExtension->TxFifoDepth = ((ComponentParameter >> 16) & 0xff) + 1;
-    DeviceExtension->RxFifoDepth = ((ComponentParameter >> 8) & 0xff) + 1;
-    Status = IntelI2cDisable(DeviceExtension, IntelI2cDeadline(100));
+    DeviceExtension->Suspended = FALSE;
+    Status = IntelI2cInitializeController(DeviceExtension);
     if (!NT_SUCCESS(Status))
     {
         IntelI2cStopHardware(DeviceExtension);
@@ -1323,23 +1347,73 @@ IntelI2cCleanup(
 }
 
 static
-NTSTATUS
+VOID
 NTAPI
-IntelI2cDeviceControl(
+IntelI2cCancelHeld(
     _In_ PDEVICE_OBJECT DeviceObject,
     _Inout_ PIRP Irp)
 {
     PINTELI2C_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
+    IoReleaseCancelSpinLock(Irp->CancelIrql);
+    Irp->IoStatus.Status = STATUS_CANCELLED;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    IoReleaseRemoveLock(&DeviceExtension->RemoveLock, Irp);
+}
+
+static
+VOID
+IntelI2cFailHeld(
+    _Inout_ PINTELI2C_DEVICE_EXTENSION DeviceExtension,
+    _In_ BOOLEAN Stopping)
+{
+    KIRQL Irql;
+    PIRP Irp;
+
+    IoAcquireCancelSpinLock(&Irql);
+    if (Stopping)
+        DeviceExtension->Stopping = TRUE;
+    DeviceExtension->IoStatus = STATUS_DEVICE_REMOVED;
+    while (!IsListEmpty(&DeviceExtension->Held))
+    {
+        Irp = CONTAINING_RECORD(RemoveHeadList(&DeviceExtension->Held), IRP, Tail.Overlay.ListEntry);
+        IoSetCancelRoutine(Irp, NULL);
+        IoReleaseCancelSpinLock(Irql);
+        Irp->IoStatus.Status = STATUS_DEVICE_REMOVED;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        IoReleaseRemoveLock(&DeviceExtension->RemoveLock, Irp);
+        IoAcquireCancelSpinLock(&Irql);
+    }
+    IoReleaseCancelSpinLock(Irql);
+}
+
+static IO_WORKITEM_ROUTINE IntelI2cChangePower;
+
+static
+VOID
+IntelI2cQueuePower(
+    _Inout_ PINTELI2C_DEVICE_EXTENSION DeviceExtension,
+    _Inout_ PIRP Irp)
+{
+    IoQueueWorkItem(DeviceExtension->PowerWork, IntelI2cChangePower, CriticalWorkQueue, Irp);
+}
+
+static
+NTSTATUS
+IntelI2cRunRequest(
+    _Inout_ PINTELI2C_DEVICE_EXTENSION DeviceExtension,
+    _Inout_ PIRP Irp)
+{
+    PIRP Down = NULL;
+    KIRQL Irql;
     PIO_STACK_LOCATION IrpStack = IoGetCurrentIrpStackLocation(Irp);
     PVOID Buffer = Irp->AssociatedIrp.SystemBuffer;
     ULONG InputLength = IrpStack->Parameters.DeviceIoControl.InputBufferLength;
     ULONG OutputLength = IrpStack->Parameters.DeviceIoControl.OutputBufferLength;
     NTSTATUS Status;
 
-    Irp->IoStatus.Information = 0;
-    Status = IoAcquireRemoveLock(&DeviceExtension->RemoveLock, Irp);
-    if (!NT_SUCCESS(Status))
-        goto Complete;
     switch (IrpStack->Parameters.DeviceIoControl.IoControlCode)
     {
         case IOCTL_INTELI2C_QUERY_CONTROLLER:
@@ -1410,9 +1484,112 @@ IntelI2cDeviceControl(
             Status = STATUS_INVALID_DEVICE_REQUEST;
             break;
     }
+    IoAcquireCancelSpinLock(&Irql);
+    ASSERT(DeviceExtension->Active > 0);
+    if (--DeviceExtension->Active == 0)
+    {
+        Down = DeviceExtension->DeferredDown;
+        DeviceExtension->DeferredDown = NULL;
+    }
+    IoReleaseCancelSpinLock(Irql);
+    if (Down)
+        IntelI2cQueuePower(DeviceExtension, Down);
+    Irp->IoStatus.Status = Status;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
     IoReleaseRemoveLock(&DeviceExtension->RemoveLock, Irp);
+    return Status;
+}
 
-Complete:
+static
+VOID
+NTAPI
+IntelI2cRunHeld(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_opt_ PVOID Context)
+{
+    PINTELI2C_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
+    KIRQL Irql;
+    PIRP Irp;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    IoAcquireCancelSpinLock(&Irql);
+    while (DeviceExtension->IoStatus == STATUS_SUCCESS && !IsListEmpty(&DeviceExtension->Held))
+    {
+        Irp = CONTAINING_RECORD(RemoveHeadList(&DeviceExtension->Held), IRP, Tail.Overlay.ListEntry);
+        IoSetCancelRoutine(Irp, NULL);
+        DeviceExtension->Active++;
+        IoReleaseCancelSpinLock(Irql);
+        IntelI2cRunRequest(DeviceExtension, Irp);
+        IoAcquireCancelSpinLock(&Irql);
+    }
+    DeviceExtension->Draining = FALSE;
+    IoReleaseCancelSpinLock(Irql);
+    IoReleaseRemoveLock(&DeviceExtension->RemoveLock, DeviceExtension->IoWork);
+}
+
+static
+VOID
+IntelI2cOpenQueue(
+    _Inout_ PINTELI2C_DEVICE_EXTENSION DeviceExtension,
+    _In_ BOOLEAN Starting)
+{
+    KIRQL Irql;
+    BOOLEAN Queue = FALSE;
+
+    IoAcquireCancelSpinLock(&Irql);
+    if (Starting)
+        DeviceExtension->Stopping = FALSE;
+    if (!DeviceExtension->Stopping)
+    {
+        DeviceExtension->IoStatus = STATUS_SUCCESS;
+        DeviceExtension->RestartFailed = FALSE;
+        if (!DeviceExtension->Draining && !IsListEmpty(&DeviceExtension->Held))
+        {
+            NTSTATUS Status = IoAcquireRemoveLock(&DeviceExtension->RemoveLock, DeviceExtension->IoWork);
+            ASSERT(NT_SUCCESS(Status));
+            DeviceExtension->Draining = Queue = NT_SUCCESS(Status);
+        }
+    }
+    IoReleaseCancelSpinLock(Irql);
+    if (Queue)
+        IoQueueWorkItem(DeviceExtension->IoWork, IntelI2cRunHeld, DelayedWorkQueue, NULL);
+}
+
+static
+NTSTATUS
+NTAPI
+IntelI2cDeviceControl(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp)
+{
+    PINTELI2C_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
+    NTSTATUS Status = IoAcquireRemoveLock(&DeviceExtension->RemoveLock, Irp);
+    KIRQL Irql;
+
+    Irp->IoStatus.Information = 0;
+    if (NT_SUCCESS(Status))
+    {
+        IoAcquireCancelSpinLock(&Irql);
+        Status = DeviceExtension->IoStatus;
+        if (Irp->Cancel)
+            Status = STATUS_CANCELLED;
+        else if (Status == STATUS_PENDING || (Status == STATUS_SUCCESS && DeviceExtension->Draining))
+        {
+            IoMarkIrpPending(Irp);
+            InsertTailList(&DeviceExtension->Held, &Irp->Tail.Overlay.ListEntry);
+            IoSetCancelRoutine(Irp, IntelI2cCancelHeld);
+            IoReleaseCancelSpinLock(Irql);
+            return STATUS_PENDING;
+        }
+        else if (Status == STATUS_SUCCESS)
+        {
+            DeviceExtension->Active++;
+            IoReleaseCancelSpinLock(Irql);
+            return IntelI2cRunRequest(DeviceExtension, Irp);
+        }
+        IoReleaseCancelSpinLock(Irql);
+        IoReleaseRemoveLock(&DeviceExtension->RemoveLock, Irp);
+    }
     Irp->IoStatus.Status = Status;
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
     return Status;
@@ -1428,6 +1605,7 @@ IntelI2cPnp(
     PINTELI2C_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
     PIO_STACK_LOCATION IrpStack = IoGetCurrentIrpStackLocation(Irp);
     NTSTATUS Status;
+    KIRQL Irql;
 
     switch (IrpStack->MinorFunction)
     {
@@ -1439,24 +1617,40 @@ IntelI2cPnp(
                 Status = IoSetDeviceInterfaceState(&DeviceExtension->InterfaceName, TRUE);
             if (!NT_SUCCESS(Status))
                 IntelI2cStopHardware(DeviceExtension);
+            else
+                IntelI2cOpenQueue(DeviceExtension, TRUE);
             Irp->IoStatus.Status = Status;
             IoCompleteRequest(Irp, IO_NO_INCREMENT);
             return Status;
 
+        case IRP_MN_QUERY_PNP_DEVICE_STATE:
+            IoAcquireCancelSpinLock(&Irql);
+            if (DeviceExtension->RestartFailed)
+            {
+                Irp->IoStatus.Information |= PNP_DEVICE_FAILED;
+                Irp->IoStatus.Status = STATUS_SUCCESS;
+            }
+            IoReleaseCancelSpinLock(Irql);
+            break;
+
         case IRP_MN_STOP_DEVICE:
         case IRP_MN_SURPRISE_REMOVAL:
+            IntelI2cFailHeld(DeviceExtension, TRUE);
             if (!NT_SUCCESS(IoSetDeviceInterfaceState(&DeviceExtension->InterfaceName, FALSE)))
                 DPRINT1("IoSetDeviceInterfaceState(%wZ) failed\n", &DeviceExtension->InterfaceName);
             IntelI2cStopHardware(DeviceExtension);
             break;
 
         case IRP_MN_REMOVE_DEVICE:
+            IntelI2cFailHeld(DeviceExtension, TRUE);
             if (!NT_SUCCESS(IoSetDeviceInterfaceState(&DeviceExtension->InterfaceName, FALSE)))
                 DPRINT1("IoSetDeviceInterfaceState(%wZ) failed\n", &DeviceExtension->InterfaceName);
             Status = IoAcquireRemoveLock(&DeviceExtension->RemoveLock, Irp);
             if (NT_SUCCESS(Status))
                 IoReleaseRemoveLockAndWait(&DeviceExtension->RemoveLock, Irp);
             IntelI2cStopHardware(DeviceExtension);
+            IoFreeWorkItem(DeviceExtension->PowerWork);
+            IoFreeWorkItem(DeviceExtension->IoWork);
             IoSkipCurrentIrpStackLocation(Irp);
             Status = IoCallDriver(DeviceExtension->LowerDevice, Irp);
             IoDetachDevice(DeviceExtension->LowerDevice);
@@ -1469,6 +1663,222 @@ IntelI2cPnp(
 }
 
 static
+VOID
+IntelI2cBeginPowerDown(
+    _Inout_ PINTELI2C_DEVICE_EXTENSION DeviceExtension,
+    _Inout_ PIRP Irp)
+{
+    KIRQL Irql;
+    BOOLEAN Queue;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    IoAcquireCancelSpinLock(&Irql);
+    ASSERT(!DeviceExtension->DeferredDown);
+    if (!DeviceExtension->Stopping)
+        DeviceExtension->IoStatus = STATUS_PENDING;
+    Queue = DeviceExtension->Active == 0;
+    if (!Queue)
+        DeviceExtension->DeferredDown = Irp;
+    IoReleaseCancelSpinLock(Irql);
+    if (Queue)
+        IntelI2cQueuePower(DeviceExtension, Irp);
+}
+
+static
+VOID
+NTAPI
+IntelI2cSystemDone(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ UCHAR MinorFunction,
+    _In_ POWER_STATE State,
+    _In_opt_ PVOID Context,
+    _In_ PIO_STATUS_BLOCK Result)
+{
+    PINTELI2C_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
+    PIRP Irp = Context;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(MinorFunction == IRP_MN_SET_POWER);
+    UNREFERENCED_PARAMETER(Result);
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    PoStartNextPowerIrp(Irp);
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    IoReleaseRemoveLock(&DeviceExtension->RemoveLock, Irp);
+}
+
+static
+VOID
+NTAPI
+IntelI2cRetryWake(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_opt_ PVOID Context)
+{
+    PINTELI2C_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
+    PIRP Irp = Context;
+    POWER_STATE State;
+    KIRQL Irql;
+    BOOLEAN Retry;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State.SystemState == PowerSystemWorking);
+    IoAcquireCancelSpinLock(&Irql);
+    Retry = !DeviceExtension->Stopping;
+    IoReleaseCancelSpinLock(Irql);
+    State.DeviceState = PowerDeviceD0;
+    if (Retry)
+    {
+        if (PoRequestPowerIrp(DeviceObject, IRP_MN_SET_POWER, State, IntelI2cSystemDone, Irp, NULL) == STATUS_PENDING)
+            return;
+
+        IntelI2cFailHeld(DeviceExtension, FALSE);
+        IoAcquireCancelSpinLock(&Irql);
+        Retry = !DeviceExtension->Stopping;
+        if (Retry)
+            DeviceExtension->RestartFailed = TRUE;
+        IoReleaseCancelSpinLock(Irql);
+        if (Retry)
+            IoInvalidateDeviceState(DeviceExtension->PhysicalDevice);
+    }
+    IntelI2cSystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
+}
+
+static
+NTSTATUS
+NTAPI
+IntelI2cSystemPassed(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp,
+    _In_opt_ PVOID Context)
+{
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    POWER_STATE State;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    State.DeviceState = Stack->Parameters.Power.State.SystemState == PowerSystemWorking ? PowerDeviceD0 : PowerDeviceD3;
+    Status = PoRequestPowerIrp(DeviceObject, IRP_MN_SET_POWER, State, IntelI2cSystemDone, Irp, NULL);
+    if (Status != STATUS_PENDING)
+    {
+        /* Sleep still costs us the registers. Use the pending system IRP
+         * to drain transfers and suspend locally without another allocation. */
+        if (State.DeviceState == PowerDeviceD3 && Status == STATUS_INSUFFICIENT_RESOURCES)
+        {
+            IntelI2cBeginPowerDown(DeviceObject->DeviceExtension, Irp);
+            return STATUS_MORE_PROCESSING_REQUIRED;
+        }
+        if (State.DeviceState == PowerDeviceD0 && Status == STATUS_INSUFFICIENT_RESOURCES)
+        {
+            PINTELI2C_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
+            IoQueueWorkItem(DeviceExtension->PowerWork, IntelI2cRetryWake, DelayedWorkQueue, Irp);
+            return STATUS_MORE_PROCESSING_REQUIRED;
+        }
+        if (State.DeviceState == PowerDeviceD0)
+            IntelI2cFailHeld(DeviceObject->DeviceExtension, FALSE);
+        IntelI2cSystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
+    }
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+static
+NTSTATUS
+NTAPI
+IntelI2cDevicePassed(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp,
+    _In_opt_ PVOID Context)
+{
+    PINTELI2C_DEVICE_EXTENSION DeviceExtension = Context;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    if (IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State.DeviceState == PowerDeviceD0)
+    {
+        IntelI2cQueuePower(DeviceExtension, Irp);
+        return STATUS_MORE_PROCESSING_REQUIRED;
+    }
+    PoStartNextPowerIrp(Irp);
+    IoReleaseRemoveLock(&DeviceExtension->RemoveLock, Irp);
+    return STATUS_CONTINUE_COMPLETION;
+}
+
+static
+VOID
+NTAPI
+IntelI2cChangePower(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_opt_ PVOID Context)
+{
+    PIRP Irp = Context;
+    PINTELI2C_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    POWER_STATE State = Stack->Parameters.Power.State;
+    NTSTATUS Status = Irp->IoStatus.Status;
+    BOOLEAN System = Stack->Parameters.Power.Type == SystemPowerState;
+    BOOLEAN Up = !System && State.DeviceState == PowerDeviceD0;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Stack->MinorFunction == IRP_MN_SET_POWER);
+    ASSERT(!System || State.SystemState != PowerSystemWorking);
+    ExAcquireFastMutex(&DeviceExtension->TransferLock);
+    if (DeviceExtension->Started && Up && DeviceExtension->Suspended && NT_SUCCESS(Status))
+    {
+        Status = IntelI2cInitializeController(DeviceExtension);
+        if (NT_SUCCESS(Status) && DeviceExtension->TargetActive)
+        {
+            INTELI2C_TARGET_CONFIGURATION Configuration = {0};
+            Configuration.TargetAddress = DeviceExtension->TargetStatus.TargetAddress;
+            Configuration.AddressMode = DeviceExtension->TargetStatus.AddressMode;
+            Status = IntelI2cConfigureTarget(DeviceExtension, &Configuration);
+            DeviceExtension->TargetResponseOffset = 0;
+        }
+        if (NT_SUCCESS(Status))
+            DeviceExtension->Suspended = FALSE;
+    }
+    if (!Up && !DeviceExtension->Suspended)
+    {
+        if (DeviceExtension->Started)
+        {
+            IntelI2cServiceTarget(DeviceExtension);
+            IntelI2cDisable(DeviceExtension, IntelI2cDeadline(100));
+        }
+        DeviceExtension->Suspended = TRUE;
+    }
+    ExReleaseFastMutex(&DeviceExtension->TransferLock);
+    if (System)
+    {
+        /* The lower stack has already completed this system IRP. */
+        Irp->IoStatus.Status = STATUS_SUCCESS;
+    }
+    else if (!Up)
+    {
+        PoSetPowerState(DeviceExtension->Self, DevicePowerState, State);
+        IoCopyCurrentIrpStackLocationToNext(Irp);
+        IoSetCompletionRoutine(Irp, IntelI2cDevicePassed, DeviceExtension, TRUE, TRUE, TRUE);
+        PoCallDriver(DeviceExtension->LowerDevice, Irp);
+        return;
+    }
+    else if (NT_SUCCESS(Status))
+    {
+        PoSetPowerState(DeviceExtension->Self, DevicePowerState, State);
+        IntelI2cOpenQueue(DeviceExtension, FALSE);
+    }
+    else
+    {
+        IntelI2cFailHeld(DeviceExtension, FALSE);
+        if (NT_SUCCESS(Irp->IoStatus.Status))
+        {
+            KIRQL Irql;
+            IoAcquireCancelSpinLock(&Irql);
+            DeviceExtension->RestartFailed = TRUE;
+            IoReleaseCancelSpinLock(Irql);
+            IoInvalidateDeviceState(DeviceExtension->PhysicalDevice);
+        }
+    }
+    PoStartNextPowerIrp(Irp);
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    IoReleaseRemoveLock(&DeviceExtension->RemoveLock, Irp);
+}
+
+static
 NTSTATUS
 NTAPI
 IntelI2cPower(
@@ -1476,10 +1886,34 @@ IntelI2cPower(
     _Inout_ PIRP Irp)
 {
     PINTELI2C_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
 
-    PoStartNextPowerIrp(Irp);
-    IoSkipCurrentIrpStackLocation(Irp);
-    return PoCallDriver(DeviceExtension->LowerDevice, Irp);
+    if (Stack->MinorFunction != IRP_MN_SET_POWER)
+    {
+        PoStartNextPowerIrp(Irp);
+        IoSkipCurrentIrpStackLocation(Irp);
+        return PoCallDriver(DeviceExtension->LowerDevice, Irp);
+    }
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    if (!NT_SUCCESS(IoAcquireRemoveLock(&DeviceExtension->RemoveLock, Irp)))
+    {
+        PoStartNextPowerIrp(Irp);
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_SUCCESS;
+    }
+    IoMarkIrpPending(Irp);
+    if (Stack->Parameters.Power.Type == DevicePowerState && Stack->Parameters.Power.State.DeviceState != PowerDeviceD0)
+    {
+        IntelI2cBeginPowerDown(DeviceExtension, Irp);
+        return STATUS_PENDING;
+    }
+    IoCopyCurrentIrpStackLocationToNext(Irp);
+    if (Stack->Parameters.Power.Type == SystemPowerState)
+        IoSetCompletionRoutine(Irp, IntelI2cSystemPassed, NULL, TRUE, TRUE, TRUE);
+    else
+        IoSetCompletionRoutine(Irp, IntelI2cDevicePassed, DeviceExtension, TRUE, TRUE, TRUE);
+    PoCallDriver(DeviceExtension->LowerDevice, Irp);
+    return STATUS_PENDING;
 }
 
 static
@@ -1518,6 +1952,7 @@ IntelI2cAddDevice(
         return STATUS_NO_SUCH_DEVICE;
     }
     IoInitializeRemoveLock(&DeviceExtension->RemoveLock, INTELI2C_TAG, 0, 0);
+    InitializeListHead(&DeviceExtension->Held);
     ExInitializeFastMutex(&DeviceExtension->TransferLock);
     KeInitializeMutex(&DeviceExtension->TargetLock, 0);
     KeInitializeEvent(&DeviceExtension->TargetStopEvent, NotificationEvent, FALSE);
@@ -1528,7 +1963,20 @@ IntelI2cAddDevice(
         IoDeleteDevice(DeviceObject);
         return Status;
     }
-    DeviceObject->Flags |= DO_BUFFERED_IO | DO_POWER_PAGABLE;
+    DeviceExtension->IoWork = IoAllocateWorkItem(DeviceObject);
+    DeviceExtension->PowerWork = IoAllocateWorkItem(DeviceObject);
+    if (!DeviceExtension->IoWork || !DeviceExtension->PowerWork)
+    {
+        if (DeviceExtension->IoWork)
+            IoFreeWorkItem(DeviceExtension->IoWork);
+        if (DeviceExtension->PowerWork)
+            IoFreeWorkItem(DeviceExtension->PowerWork);
+        RtlFreeUnicodeString(&DeviceExtension->InterfaceName);
+        IoDetachDevice(DeviceExtension->LowerDevice);
+        IoDeleteDevice(DeviceObject);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    DeviceObject->Flags |= DO_BUFFERED_IO | (DeviceExtension->LowerDevice->Flags & DO_POWER_PAGABLE);
     DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
     return STATUS_SUCCESS;
 }
