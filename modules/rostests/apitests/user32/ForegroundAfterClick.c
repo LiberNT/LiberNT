@@ -26,6 +26,7 @@ typedef struct _ORDER_CONTEXT
     UINT Case;
 } ORDER_CONTEXT;
 
+static HRESULT (WINAPI *pDwmFlush)(VOID);
 static BOOL Clicked;
 static HWND Neutral, ClickedOther;
 static HANDLE HelperFocus, HelperClick;
@@ -71,6 +72,9 @@ Click(HWND hWnd)
         ok(FALSE, "SetCursorPos failed: %lu\n", GetLastError());
         return FALSE;
     }
+    /* Windows 11 sends a click to the window that is on the screen, a new window gets none before it is composed */
+    if (pDwmFlush)
+        pDwmFlush();
     if (WindowFromPoint(Center) != hWnd)
     {
         ok(FALSE, "Window %p covers the window to click\n", WindowFromPoint(Center));
@@ -449,6 +453,7 @@ START_TEST(ForegroundAfterClick)
     HWND Control;
     POINT Cursor;
 
+    pDwmFlush = (PVOID)GetProcAddress(LoadLibraryW(L"dwmapi.dll"), "DwmFlush");
     Class.lpfnWndProc = WindowProc;
     Class.hInstance = GetModuleHandleW(NULL);
     Class.hbrBackground = GetStockObject(WHITE_BRUSH);
