@@ -53,6 +53,7 @@ list(APPEND SOURCE
     ApplicationRecovery.c
     ApplicationRestart.c
     AtomNames.c
+    SmallObjects.c
     AuditAlarmApis.c
     BaseSetLastNTError.c
     BaseThreadInitThunk.c

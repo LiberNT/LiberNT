@@ -20,7 +20,7 @@ set(KERNEL32_API_SOURCE
     client/GetNamedPipeClientProcessId.c
     client/GetProcessGroupAffinity.c
     client/GetTickCount64.c
-    client/InitOnce.c
+    client/onetime.c
     client/Packages.c
     client/ProcThreadAttributeList.c
     client/PrefetchVirtualMemory.c
@@ -78,8 +78,8 @@ list(APPEND SOURCE
     client/proc.c
     client/procansi.c
     client/loadstring.c
-    client/resntfy.c
-    client/session.c
+    client/memorynotify.c
+    client/sessionpath.c
     client/synch.c
     client/synchansi.c
     client/sysinfo.c

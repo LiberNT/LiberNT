@@ -29,6 +29,9 @@ extern void func_ApiSetCoreSynch(void);
 extern void func_ApplicationRecovery(void);
 extern void func_ApplicationRestart(void);
 extern void func_AtomNames(void);
+extern void func_InitOnceFlags(void);
+extern void func_DosPathToSessionPath(void);
+extern void func_MemoryResourceNotification(void);
 extern void func_AuditAlarmApis(void);
 extern void func_BaseSetLastNTError(void);
 extern void func_BaseThreadInitThunk(void);
@@ -383,6 +386,9 @@ extern void func_ReplacePartitionUnit(void);
 extern void func_LoadStringByReference(void);
 const struct test winetest_testlist[] =
 {
+    { "InitOnceFlags", func_InitOnceFlags },
+    { "DosPathToSessionPath", func_DosPathToSessionPath },
+    { "MemoryResourceNotification", func_MemoryResourceNotification },
     { "CommReadTimeout", func_CommReadTimeout },
     { "HeapGrowInPlace", func_HeapGrowInPlace },
     { "ExportForwarders", func_ExportForwarders },
