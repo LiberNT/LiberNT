@@ -50,6 +50,7 @@ static const WAVE_FILE Files[] =
     { "24 bits", HAS_FORMAT | HAS_DATA, 16, { WAVE_FORMAT_PCM, 1, 100, 300, 3, 24 }, E_INVALIDARG },
     { "coded format without its extra size", HAS_FORMAT | HAS_DATA, 16, { WAVE_FORMAT_ADPCM, 1, 8000, 4096, 256, 4 }, E_INVALIDARG },
     { "coded format with a cut extra part", HAS_FORMAT | HAS_DATA, 18, { WAVE_FORMAT_ADPCM, 1, 8000, 4096, 256, 4, 32 }, E_INVALIDARG },
+    { "coded format without a codec", HAS_SAMPLES | HAS_FORMAT | HAS_DATA, 18, { WAVE_FORMAT_DEVELOPMENT, 1, 8000, 8000, 1, 8 }, E_INVALIDARG },
 };
 
 static const WAVE_FILE CodedFiles[] =

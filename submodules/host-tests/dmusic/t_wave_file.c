@@ -5,11 +5,14 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#define COBJMACROS
 #define INITGUID
 #include <setjmp.h>
 #include <signal.h>
-#include "dll/directx/wine/dmusic/wave.c"
+#include <windows.h>
 #include <mmreg.h>
+#include <msacm.h>
+#include "dll/directx/wine/dmusic/wave.c"
 #include <hostcheck.h>
 
 #define DATA_SIZE 800
@@ -53,6 +56,9 @@ static const WAVE_FILE Files[] =
     { "coded format with no samples", NO_SAMPLES | HAS_FORMAT | HAS_DATA, 18, { WAVE_FORMAT_ALAW, 1, 800, 800, 1, 8 }, DSERR_BADFORMAT, 10000000 },
     { "no block alignment", HAS_FORMAT | HAS_DATA, 16, { WAVE_FORMAT_PCM, 1, 800, 800, 0, 8 }, E_INVALIDARG, 0 },
 };
+
+static const WAVE_FILE NoCodecFile =
+    { "coded format without a codec", HAS_SAMPLES | HAS_FORMAT | HAS_DATA, 18, { WAVE_FORMAT_DEVELOPMENT, 1, 800, 800, 1, 8 }, E_INVALIDARG };
 
 typedef struct _OTHER_FILE
 {
@@ -188,6 +194,14 @@ static const IStreamVtbl StreamTable =
     .Seek = StreamSeek,
     .Clone = StreamClone,
 };
+
+MMRESULT ACMAPI
+acmFormatSuggest(HACMDRIVER Driver, LPWAVEFORMATEX Source, LPWAVEFORMATEX Target, DWORD TargetSize, DWORD Flags)
+{
+    HOST_CHECK(Driver == NULL && TargetSize >= sizeof(*Target) && Flags == ACM_FORMATSUGGESTF_WFORMATTAG);
+    HOST_CHECK(Source->wFormatTag != WAVE_FORMAT_PCM && Target->wFormatTag == WAVE_FORMAT_PCM);
+    return Source->wFormatTag == WAVE_FORMAT_ALAW ? MMSYSERR_NOERROR : ACMERR_NOTPOSSIBLE;
+}
 
 static ULONG WINAPI
 DownloadRelease(IDirectMusicDownload *Iface)
@@ -361,6 +375,8 @@ int main(void)
         Result = DescribeFile(File, Size);
         HOST_CHECK_MSG(OtherFiles[Index].Described || Result == DMUS_E_CHUNKNOTFOUND, "%s: described with %08x", OtherFiles[Index].Name, (unsigned int)Result);
     }
+    Result = LoadFile(File, BuildFile(&NoCodecFile, File));
+    HOST_CHECK_MSG(Result == NoCodecFile.Result, "%s: the wave was loaded with %08x", NoCodecFile.Name, (unsigned int)Result);
     HOST_CHECK(DescribeFile(File, BuildFile(&Files[0], File)) == S_OK);
     HOST_CHECK(LoadFile(NULL, 0) == E_INVALIDARG);
 

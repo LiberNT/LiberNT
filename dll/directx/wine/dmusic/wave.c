@@ -18,6 +18,10 @@
 
 #include "dmusic_private.h"
 #include "soundfont.h"
+#ifdef __LIBERNT__
+#include <mmreg.h>
+#include <msacm.h>
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(dmusic);
 
@@ -282,11 +286,25 @@ static inline struct wave *impl_from_IPersistStream(IPersistStream *iface)
     return CONTAINING_RECORD(iface, struct wave, dmobj.IPersistStream_iface);
 }
 
+#ifdef __LIBERNT__
+/* TODO: convert coded waves for the sound buffer */
+static HRESULT check_coded_wave(const struct wave *This)
+{
+    WAVEFORMATEX target = {.wFormatTag = WAVE_FORMAT_PCM};
+
+    if (This->format->wFormatTag == WAVE_FORMAT_PCM) return S_OK;
+    if (acmFormatSuggest(NULL, This->format, &target, sizeof(target), ACM_FORMATSUGGESTF_WFORMATTAG))
+        return E_INVALIDARG;
+    return This->sample_count ? S_OK : DSERR_BADFORMAT;
+}
+
+#endif
 static HRESULT WINAPI wave_persist_stream_Load(IPersistStream *iface, IStream *stream)
 {
     struct wave *This = impl_from_IPersistStream(iface);
     struct chunk_entry chunk = {0};
 #ifdef __LIBERNT__
+    HRESULT hr;
 
     TRACE("(%p, %p)\n", This, stream);
 
@@ -296,7 +314,7 @@ static HRESULT WINAPI wave_persist_stream_Load(IPersistStream *iface, IStream *s
     {
         if (chunk.id != FOURCC_RIFF || chunk.type != mmioFOURCC('W','A','V','E')) continue;
         if (FAILED(parse_wave_chunk(This, stream, &chunk))) break;
-        if (This->format->wFormatTag != WAVE_FORMAT_PCM && !This->sample_count) return DSERR_BADFORMAT;
+        if (FAILED(hr = check_coded_wave(This))) return hr;
         stream_skip_chunk(stream, &chunk);
         return S_OK;
     }
