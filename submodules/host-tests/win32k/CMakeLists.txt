@@ -27,6 +27,12 @@ host_extract(${font_gsub_oom}
     FUNCTIONS get_GSUB_vert_feature)
 host_c_test(NAME win32k.font_gsub_oom SOURCE t_font_gsub_oom.c INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
     SOURCES ${font_gsub_oom})
+set(glyph_metrics ${CMAKE_CURRENT_BINARY_DIR}/glyph_metrics.h)
+host_extract(${glyph_metrics}
+    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/font/font.c
+    FUNCTIONS get_glyph_outline font_GetTextExtentExPoint font_GetTextExtentExPointI font_GetCharABCWidths font_GetCharABCWidthsI)
+host_c_test(NAME win32k.glyph_metrics SOURCE t_glyph_metrics.c INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
+    SOURCES ${glyph_metrics})
 host_c_test(NAME win32k.palette_format SOURCE t_palette_format.c COMPONENT win32kbase)
 host_c_test(NAME win32k.dib_section SOURCE t_dib_section.c COMPONENT win32kfull SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/gdi/dibinfo.c)
 host_c_test(NAME win32k.select_bitmap SOURCE t_select_bitmap.c COMPONENT win32kfull SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/region.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/gdi/xform.c)
