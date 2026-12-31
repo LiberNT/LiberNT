@@ -489,7 +489,7 @@ GetFinalPathNameByHandleA(IN HANDLE hFile,
     FilePathU.Length = (USHORT)(Result * sizeof(WCHAR));
     FilePathU.MaximumLength = (USHORT)(Length * sizeof(WCHAR));
 
-    Length = RtlUnicodeStringToAnsiSize(&FilePathU);
+    Length = AreFileApisANSI() ? RtlUnicodeStringToAnsiSize(&FilePathU) : RtlUnicodeStringToOemSize(&FilePathU);
     if (cchFilePath < Length)
     {
         RtlFreeHeap(RtlGetProcessHeap(), 0, FilePathU.Buffer);
@@ -499,7 +499,10 @@ GetFinalPathNameByHandleA(IN HANDLE hFile,
     FilePathA.Buffer = lpszFilePath;
     FilePathA.Length = 0;
     FilePathA.MaximumLength = (USHORT)min(cchFilePath, MAXUSHORT);
-    Status = RtlUnicodeStringToAnsiString(&FilePathA, &FilePathU, FALSE);
+    if (AreFileApisANSI())
+        Status = RtlUnicodeStringToAnsiString(&FilePathA, &FilePathU, FALSE);
+    else
+        Status = RtlUnicodeStringToOemString(&FilePathA, &FilePathU, FALSE);
 
     RtlFreeHeap(RtlGetProcessHeap(), 0, FilePathU.Buffer);
 
