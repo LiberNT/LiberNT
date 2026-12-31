@@ -112,6 +112,20 @@ DWORD WINAPI GetLastError(VOID)
     return MockLastError;
 }
 
+HANDLE WINAPI GetCurrentProcess(VOID)
+{
+    return (HANDLE)(ULONG_PTR)-1;
+}
+
+BOOL WINAPI IsWow64Process(HANDLE Process, PBOOL Wow64)
+{
+    (void)Process;
+    if (!Wow64)
+        return FALSE;
+    *Wow64 = FALSE;
+    return TRUE;
+}
+
 UINT WINAPI GetSystemDirectoryW(LPWSTR Path, UINT Size)
 {
     if (Size < 4)
@@ -119,6 +133,17 @@ UINT WINAPI GetSystemDirectoryW(LPWSTR Path, UINT Size)
     Path[0] = L's';
     Path[1] = L'y';
     Path[2] = L's';
+    Path[3] = UNICODE_NULL;
+    return 3;
+}
+
+UINT WINAPI GetSystemWindowsDirectoryW(LPWSTR Path, UINT Size)
+{
+    if (Size < 4)
+        return 0;
+    Path[0] = L'w';
+    Path[1] = L'i';
+    Path[2] = L'n';
     Path[3] = UNICODE_NULL;
     return 3;
 }

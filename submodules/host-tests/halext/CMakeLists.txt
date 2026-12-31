@@ -3,115 +3,22 @@
 # PURPOSE:     HAL extension host regression tests
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-set(HALEXT_ARMCOMMON ${LIBERNT_HOST_SOURCE_ROOT}/ntos/hal/armcommon)
+# The HAL of the ARM kernels, with the include directories ntos/ntos.cmake gives it
+set(ArmHal ${LIBERNT_HOST_SOURCE_ROOT}/ntos/hal/armcommon)
+set(ArmHalIncludes ${LIBERNT_HOST_SOURCE_ROOT}/ntos/hal/arm64 ${ArmHal} ${ArmHal}/include ${ArmHal}/gic
+    ${LIBERNT_HOST_SOURCE_ROOT}/hal/arch/common/include ${LIBERNT_BINARY_DIR}/hal/arch/common)
+function(arm_hal_test Name)
+    host_c_test(NAME halext.${Name} SOURCE t_${Name}.c COMPONENT ntoskrnl ARCH arm64 INCLUDES ${ArmHalIncludes} ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl
+        DEFINES _NTHAL_ _NTHALDLL_ ${ARGN})
+endfunction()
+arm_hal_test(timer_select)
+arm_hal_test(tegra30_timer SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/hal/halext/lib/halextlib.c)
+arm_hal_test(madt_gicc)
+arm_hal_test(arm_parking)
+arm_hal_test(firmware_reset)
+arm_hal_test(efi_reset)
+arm_hal_test(real_time_clock SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ex/exrundown.c
+    ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/calendar.c)
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/timer_select.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/libernt/hal/halext.h
-    BLOCKS "typedef struct _HAL_ARM64_TIMER" "#define HAL_ARM64_BUGCHECK_NO_TIMER")
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/timer_select_code.h SOURCE ${HALEXT_ARMCOMMON}/timer.c
-    FROM "#define HALP_GENERIC_TIMER_VECTOR")
-add_executable(halext_timer_select t_timer_select.c ${CMAKE_CURRENT_BINARY_DIR}/timer_select.h
-    ${CMAKE_CURRENT_BINARY_DIR}/timer_select_code.h)
-target_compile_options(halext_timer_select PRIVATE -std=gnu11 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function
-    -fsanitize=address,undefined -fno-sanitize-recover=all)
-target_link_options(halext_timer_select PRIVATE -fsanitize=address,undefined)
-target_include_directories(halext_timer_select PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME halext.timer_select COMMAND halext_timer_select)
-
-set(HALEXT_TEGRA30 ${LIBERNT_HOST_SOURCE_ROOT}/hal/halext/tegra30)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/tegra30_timer_defines.h SOURCE ${HALEXT_TEGRA30}/tegra30.h
-    BLOCKS "#define TEGRA30_CSRT_VENDOR_NVDA" "#define TEGRA30_CLOCK_COUNT")
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/tegra30_timer_counter.h SOURCE ${HALEXT_TEGRA30}/tegra30_timer.c
-    BLOCKS "static volatile LONG64 Tegra30CounterBase" "/* End of the counter. */")
-add_executable(halext_tegra30_timer t_tegra30_timer.c ${CMAKE_CURRENT_BINARY_DIR}/tegra30_timer_defines.h
-    ${CMAKE_CURRENT_BINARY_DIR}/tegra30_timer_counter.h)
-target_compile_options(halext_tegra30_timer PRIVATE -std=gnu11 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function
-    -fsanitize=address,undefined -fno-sanitize-recover=all)
-target_link_options(halext_tegra30_timer PRIVATE -fsanitize=address,undefined)
-target_include_directories(halext_tegra30_timer PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME halext.tegra30_timer COMMAND halext_tegra30_timer)
-
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/madt_gicc_types.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/libernt/arm64/acpi.h
-    BLOCKS "typedef struct _ARM64_ACPI_MADT_SUBTABLE" "} ARM64_ACPI_MADT,"
-           "typedef struct _ARM64_ACPI_MADT_GENERIC_INTERRUPT" "} ARM64_ACPI_MADT_GENERIC_INTERRUPT,")
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/madt_gicc_code.h SOURCE ${HALEXT_ARMCOMMON}/acpi/arm64.c
-    FUNCTIONS HalpReadUnalignedU64 HalpArm64ParseMadtGicc)
-add_executable(halext_madt_gicc t_madt_gicc.c ${CMAKE_CURRENT_BINARY_DIR}/madt_gicc_types.h
-    ${CMAKE_CURRENT_BINARY_DIR}/madt_gicc_code.h)
-target_compile_options(halext_madt_gicc PRIVATE -std=gnu11 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function
-    -fsanitize=address,undefined -fno-sanitize-recover=all)
-target_link_options(halext_madt_gicc PRIVATE -fsanitize=address,undefined)
-target_include_directories(halext_madt_gicc PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME halext.madt_gicc COMMAND halext_madt_gicc)
-
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_parking_code.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/hal/arm/start.c
-    BLOCKS "static const HAL_ARM64_PROCESSOR_START *HalpArmProcessorStart;"
-           "C_ASSERT(FIELD_OFFSET(HALP_ARM_PARKING_MAILBOX, JumpAddressLow) == 8);"
-    FUNCTIONS HalpArmWriteParkingMailbox HalpArmStartParkedProcessor HalStartNextProcessor)
-add_executable(halext_arm_parking t_arm_parking.c ${CMAKE_CURRENT_BINARY_DIR}/arm_parking_code.h)
-target_compile_options(halext_arm_parking PRIVATE -std=gnu11 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function
-    -fsanitize=address,undefined -fno-sanitize-recover=all)
-target_link_options(halext_arm_parking PRIVATE -fsanitize=address,undefined)
-target_include_directories(halext_arm_parking PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME halext.arm_parking COMMAND halext_arm_parking)
-
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/firmware_reset_types.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/ndk/haltypes.h
-    BLOCKS "typedef enum _FIRMWARE_REENTRY" "} FIRMWARE_REENTRY,")
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/firmware_reset_extension.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/libernt/hal/halext.h
-    BLOCKS "typedef struct _HAL_ARM64_SYSTEM_RESET" "} HAL_ARM64_SYSTEM_RESET,")
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/firmware_reset_code.h SOURCE ${HALEXT_ARMCOMMON}/halarm64.c
-    FUNCTIONS HalReturnToFirmware)
-add_executable(halext_firmware_reset t_firmware_reset.c ${CMAKE_CURRENT_BINARY_DIR}/firmware_reset_types.h
-    ${CMAKE_CURRENT_BINARY_DIR}/firmware_reset_extension.h ${CMAKE_CURRENT_BINARY_DIR}/firmware_reset_code.h)
-target_compile_options(halext_firmware_reset PRIVATE -std=gnu11 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function
-    -fsanitize=address,undefined -fno-sanitize-recover=all)
-target_link_options(halext_firmware_reset PRIVATE -fsanitize=address,undefined)
-target_include_directories(halext_firmware_reset PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME halext.firmware_reset COMMAND halext_firmware_reset)
-
-set(HALEXT_EFI ${LIBERNT_HOST_SOURCE_ROOT}/hal/arch/common)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/efi_reset_types.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/libernt/arc/arc.h
-    BLOCKS "typedef struct _VIRTUAL_EFI_RUNTIME_SERVICES" "} VIRTUAL_EFI_RUNTIME_SERVICES,")
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/efi_reset_defines.h SOURCE ${HALEXT_EFI}/include/halefi.h
-    BLOCKS "#define HALP_EFI_ARGUMENTS" "#define HALP_EFI_RESET_SHUTDOWN")
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/efi_reset_code.h SOURCE ${HALEXT_EFI}/generic/efi.c
-    BLOCKS "#define HALP_EFI_ERROR(Code)" "#define HALP_EFI_NOT_FOUND"
-           "static VIRTUAL_EFI_RUNTIME_SERVICES HalpEfiRuntimeServices;" "static LONG HalpEfiRuntimeFaulted;"
-    FUNCTIONS HalpEfiCall HalpEfiResetSystem)
-add_executable(halext_efi_reset t_efi_reset.c ${CMAKE_CURRENT_BINARY_DIR}/efi_reset_types.h
-    ${CMAKE_CURRENT_BINARY_DIR}/efi_reset_defines.h ${CMAKE_CURRENT_BINARY_DIR}/efi_reset_code.h)
-target_compile_options(halext_efi_reset PRIVATE -std=gnu11 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function
-    -Wno-unused-variable -fsanitize=address,undefined -fno-sanitize-recover=all)
-target_link_options(halext_efi_reset PRIVATE -fsanitize=address,undefined)
-target_include_directories(halext_efi_reset PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME halext.efi_reset COMMAND halext_efi_reset)
-
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/real_time_clock_types.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/libernt/hal/halrtc.h
-    BLOCKS "typedef struct _HAL_ARM64_REAL_TIME_CLOCK" "} HAL_ARM64_REAL_TIME_CLOCK,")
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/real_time_clock_code.h SOURCE ${HALEXT_ARMCOMMON}/halarm64.c
-    FUNCTIONS HalpArm64QueryRegisteredClock HalpArm64SetRegisteredClock HalQueryRealTimeClock HalSetRealTimeClock)
-add_executable(halext_real_time_clock t_real_time_clock.c ${CMAKE_CURRENT_BINARY_DIR}/real_time_clock_types.h
-    ${CMAKE_CURRENT_BINARY_DIR}/real_time_clock_code.h)
-target_compile_options(halext_real_time_clock PRIVATE -std=gnu11 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function
-    -Wno-unused-variable -fsanitize=address,undefined -fno-sanitize-recover=all)
-target_link_options(halext_real_time_clock PRIVATE -fsanitize=address,undefined)
-target_include_directories(halext_real_time_clock PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME halext.real_time_clock COMMAND halext_real_time_clock)
-
-set(HALX86 ${LIBERNT_HOST_SOURCE_ROOT}/hal/halx86)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/dma_grow_item.h SOURCE ${HALX86}/include/haldma.h
-    BLOCKS "typedef struct _GROW_WORK_ITEM" "} GROW_WORK_ITEM")
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/dma_map_registers_code.h SOURCE ${HALX86}/generic/dma.c
-    BLOCKS "#define MAX_MAP_REGISTERS" "#define TAG_DMA"
-    FUNCTIONS HalpMapRegisterNeedsGap HalpMapRegisterEntriesNeeded HalpGrowMapBuffers HalpDmaAllocateMasterAdapter
-              HalpTakeMapRegisters? HalpReserveMapRegisters? HalpFreeMapRegisters? HalpGrowMapBufferWorker
-              HalAllocateAdapterChannel IoFreeAdapterChannel IoFreeMapRegisters)
-add_executable(halext_dma_map_registers t_dma_map_registers.c ${CMAKE_CURRENT_BINARY_DIR}/dma_grow_item.h
-    ${CMAKE_CURRENT_BINARY_DIR}/dma_map_registers_code.h)
-target_compile_options(halext_dma_map_registers PRIVATE -std=gnu11 -g -Wall -Wextra -Wno-unused-parameter
-    -Wno-unused-function -Wno-multichar -fsanitize=address,undefined -fno-sanitize-recover=all)
-target_link_options(halext_dma_map_registers PRIVATE -fsanitize=address,undefined)
-target_include_directories(halext_dma_map_registers PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-foreach(Case grow parked reserved_buffer adapter_gone free_once)
-    add_test(NAME halext.dma_map_registers.${Case} COMMAND halext_dma_map_registers ${Case})
-    set_tests_properties(halext.dma_map_registers.${Case} PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
-endforeach()
+host_c_test(NAME halext.dma_map_registers SOURCE t_dma_map_registers.c COMPONENT lib_hal_generic
+    CASES grow parked reserved_buffer adapter_gone free_once)

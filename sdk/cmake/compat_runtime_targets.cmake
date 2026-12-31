@@ -193,6 +193,7 @@ set(COMPAT_RUNTIME_MODULES
     ksuser
     ktmw32
     l3codeca.acm
+    liberpy
     libjpeg
     libpng
     libtiff
@@ -246,6 +247,7 @@ set(COMPAT_RUNTIME_MODULES
     mscoree
     msctf
     msctfime
+    msctfp
     msdmo
     msftedit
     msg711.acm

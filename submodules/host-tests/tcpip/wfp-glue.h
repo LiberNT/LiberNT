@@ -1,249 +1,138 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Stand-ins that run the TCP glue and its stream filter code on the real lwIP core
+ * PURPOSE:     Run the stream sources and their filter code on the real lwIP core
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #pragma once
 
-#include <stdint.h>
-#include <stddef.h>
-#include <stdlib.h>
-#include <string.h>
+#include "drivers/network/tcpip/ip/precomp.h"
+#include "drivers/network/tcpip/ip/stream/stream.h"
 #include <lwip/priv/tcp_priv.h>
-#include "../hostwdk/include/hostcheck.h"
+#include <hostrt.h>
 
-typedef int32_t NTSTATUS;
-typedef int32_t LONG;
-typedef uint32_t ULONG;
-typedef uint64_t ULONG64;
-typedef unsigned char BOOLEAN, UCHAR;
-typedef void VOID, *PVOID;
-typedef struct _LIST_ENTRY { struct _LIST_ENTRY *Flink, *Blink; } LIST_ENTRY, *PLIST_ENTRY;
-typedef struct tcp_pcb *PTCP_PCB;
-typedef VOID WFP_SHIM_COMPLETE(PVOID Context, NTSTATUS Status);
-typedef WFP_SHIM_COMPLETE *PWFP_SHIM_COMPLETE;
+NPAGED_LOOKASIDE_LIST QueueEntryLookasideList;
+static WFP_SHIM_STREAM_ACTION Answer;
+static int Classified, RecvEvents, SendEvents, Ends, Completed, AllocationsLeft = -1, PoolEmpty, Entries, Poor;
+static unsigned Acquisitions;
+static ULONG ClassifiedFlags;
+static err_t EndError;
+static NTSTATUS CompletedStatus;
+static BOOLEAN StreamActive = TRUE;
 
-#define TRUE 1
-#define FALSE 0
-#define ASSERT(e) HOST_CHECK(e)
-#define NT_SUCCESS(s) ((NTSTATUS)(s) >= 0)
-#define CONTAINING_RECORD(a, t, f) ((t *)((char *)(a) - offsetof(t, f)))
-#define min(a, b) ((a) < (b) ? (a) : (b))
-#define NonPagedPool 0
-#define PACKET_BUFFER_TAG 0
-#define LibTCPCoreHeld() 1
-void LibTCPConfirmPath(PTCP_PCB Pcb) { (void)Pcb; }
-void StreamSyncMtu(PTCP_PCB Pcb) { (void)Pcb; }
-#define NTAPI
-#define _In_
-#define _In_reads_bytes_opt_(n)
-#define KeGetCurrentIrql() 0
-#define DISPATCH_LEVEL 2
-#define RtlZeroMemory(p, n) memset(p, 0, n)
+#define IsLocked(c) ExIsResourceAcquiredExclusiveLite(&(c)->Resource)
 
-/* Values from the Windows SDK ntstatus.h */
-#define STATUS_SUCCESS                  ((NTSTATUS)0x00000000L)
-#define STATUS_PENDING                  ((NTSTATUS)0x00000103L)
-#define STATUS_ACCESS_DENIED            ((NTSTATUS)0xC0000022L)
-#define STATUS_INSUFFICIENT_RESOURCES   ((NTSTATUS)0xC000009AL)
-#define STATUS_FILE_CLOSED              ((NTSTATUS)0xC0000128L)
-#define STATUS_CONNECTION_RESET         ((NTSTATUS)0xC000020DL)
-#define STATUS_CONNECTION_ABORTED       ((NTSTATUS)0xC0000241L)
-
-/* From sdk/include/libernt/drivers/wfp/wfpshim.h */
-#define WFP_SHIM_STREAM_SEND       0x00000001
-#define WFP_SHIM_STREAM_PUSH       0x00000002
-#define WFP_SHIM_STREAM_DISCONNECT 0x00000004
-#define WFP_SHIM_STREAM_ABORT      0x00000008
-typedef enum { WfpShimStreamPermit, WfpShimStreamBlock, WfpShimStreamDrop } WFP_SHIM_STREAM_ACTION;
-
-/* From the Windows driver kit's tdi.h */
-#define TDI_SEND_EXPEDITED         0x00000020
-
-typedef struct _QUEUE_ENTRY
-{
-    struct pbuf *p;
-    ULONG Offset;
-    ULONG UrgentOffset;
-    BOOLEAN Urgent;
-    BOOLEAN Injected;
-    LIST_ENTRY ListEntry;
-} QUEUE_ENTRY, *PQUEUE_ENTRY;
-
-typedef struct _CONNECTION_ENDPOINT
-{
-    PVOID SocketContext;
-    LIST_ENTRY PacketQueue;
-    LIST_ENTRY WfpInjectQueue;
-    ULONG64 WfpEndpointId;
-    BOOLEAN SendShutdown;
-    BOOLEAN ReceiveShutdown;
-    NTSTATUS ReceiveShutdownStatus, ResetStatus;
-    BOOLEAN Closing;
-    BOOLEAN WfpSendFinHeld;
-    BOOLEAN WfpSendFinQueued;
-    BOOLEAN WfpLingering;
-    BOOLEAN WfpReceiveFinHeld;
-    int References;
-    union { int Locked; int Resource; };
-} CONNECTION_ENDPOINT, *PCONNECTION_ENDPOINT;
-
-static int ExAcquireResourceExclusiveLite(int *Resource, int Wait)
-{
-    HOST_CHECK(!Wait);
-    if (*Resource)
-        return FALSE;
-    *Resource = TRUE;
-    return TRUE;
-}
-
-static void ExReleaseResourceLite(int *Resource)
-{
-    HOST_CHECK(*Resource);
-    *Resource = FALSE;
-}
-
-typedef void *PIO_WORKITEM;
-typedef ULONG *PULONG;
-typedef int NPAGED_LOOKASIDE_LIST;
-typedef void (*PTCP_COMPLETION_ROUTINE)(PVOID, NTSTATUS, ULONG);
-#define STATUS_INVALID_USER_BUFFER ((NTSTATUS)0xC00000E8L)
-#define STATUS_INVALID_CONNECTION ((NTSTATUS)0xC0000140L)
-#define ASSERT_TCPIP_OBJECT_LOCKED(c) HOST_CHECK((c)->Locked)
-#define UNREFERENCED_PARAMETER(x) ((void)(x))
-#include "stream.h"
-
-unsigned int HostChecks, HostCheckFailures;
-const ip_addr_t ip_addr_any = {0};
 #ifndef REAL_TCP_INPUT
 struct tcp_pcb *tcp_input_pcb;
 void tcp_trigger_input_pcb_close(void) { abort(); }
 #endif
-int QueueEntryLookasideList;
-static WFP_SHIM_STREAM_ACTION Answer;
-static int Classified, RecvEvents, SendEvents, Ends, Completed, AllocationsLeft = -1, PoolEmpty, Entries, Poor;
-static ULONG ClassifiedFlags;
-static err_t EndError;
-static NTSTATUS CompletedStatus;
 
-static void InitializeListHead(PLIST_ENTRY Head) { Head->Flink = Head->Blink = Head; }
-static BOOLEAN IsListEmpty(const LIST_ENTRY *Head) { return Head->Flink == Head; }
-static void InsertTailList(PLIST_ENTRY Head, PLIST_ENTRY Entry)
-{
-    Entry->Flink = Head;
-    Entry->Blink = Head->Blink;
-    Head->Blink->Flink = Entry;
-    Head->Blink = Entry;
-}
-static PLIST_ENTRY RemoveHeadList(PLIST_ENTRY Head)
-{
-    PLIST_ENTRY Entry = Head->Flink;
+BOOLEAN LibTCPCoreHeld(void) { return TRUE; }
+int MpTcpCoreHeld(void) { return TRUE; }
+#ifndef REAL_STREAM_DATA
+VOID LibTCPConfirmPath(PTCP_PCB Pcb) { }
+#endif
+VOID StreamSyncMtu(PTCP_PCB Pcb) { }
+void LibTCPInitialRto(struct tcp_pcb *Pcb) { }
+u16_t LibIP4PathMtu(const struct tcp_pcb *Pcb, struct netif *Interface) { return 0; }
+void LibTCPConfirmV4(const struct tcp_pcb *Pcb, const struct pbuf *Packet) { }
+u32_t sys_now(void) { return 0; }
+ULONG Random(void) { return 1; }
 
-    Head->Flink = Entry->Flink;
-    Entry->Flink->Blink = Head;
-    return Entry;
-}
+static sys_prot_t Protected;
+void sys_arch_protect(sys_prot_t *Level) { *Level = ++Protected; }
+void sys_arch_unprotect(sys_prot_t Level) { HOST_CHECK(Level == Protected && Protected > 0); Protected--; }
 
-static BOOLEAN RemoveEntryList(PLIST_ENTRY Entry)
+struct netif *ip4_route(const ip4_addr_t *Address) { return NULL; }
+struct netif *netif_get_by_index(u8_t Index) { return NULL; }
+void tcp_timer_needed(void) { }
+err_t ip4_output_if(struct pbuf *Packet, const ip4_addr_t *Source, const ip4_addr_t *Destination,
+                    u8_t Ttl, u8_t Tos, u8_t Protocol, struct netif *Interface)
 {
-    Entry->Blink->Flink = Entry->Flink;
-    Entry->Flink->Blink = Entry->Blink;
-    return Entry->Flink == Entry->Blink;
+    return ERR_OK;
 }
 
-static unsigned Acquisitions;
-#define LockObject(o) do { HOST_CHECK(!(o)->Locked); (o)->Locked = 1; Acquisitions++; } while (0)
-#define UnlockObject(o) do { HOST_CHECK((o)->Locked); (o)->Locked = 0; } while (0)
-#define ReferenceObject(o) ((void)(o)->References++)
-#define DereferenceObject(o) do { HOST_CHECK((o)->References > 1); (o)->References--; } while (0)
-/* Only fail allocations in the TCP core, including on linkers without --wrap. */
+/* LockObject enters one critical region for each lock it takes */
+VOID NTAPI KeEnterCriticalRegion(VOID) { Acquisitions++; }
+VOID NTAPI KeLeaveCriticalRegion(VOID) { }
+
+/* Only the TCP core gets its memory here */
 void *WfpTestMalloc(size_t Size) { return Poor ? NULL : malloc(Size); }
 
-static PVOID Allocate(size_t Size)
+static BOOLEAN Allowed(void)
 {
     if (AllocationsLeft == 0)
-        return NULL;
+        return FALSE;
     if (AllocationsLeft > 0)
         AllocationsLeft--;
+    return TRUE;
+}
+
+static PVOID NTAPI AllocateEntry(POOL_TYPE Type, SIZE_T Size, ULONG Tag)
+{
+    if (!Allowed())
+        return NULL;
+    Entries++;
     return malloc(Size);
 }
 
-static PVOID ExAllocateFromNPagedLookasideList(int *List)
-{
-    PVOID Entry = Allocate(sizeof(QUEUE_ENTRY));
-
-    if (Entry != NULL)
-        Entries++;
-    return Entry;
-}
-
-static void ExFreeToNPagedLookasideList(int *List, PVOID Entry)
+static VOID NTAPI FreeEntry(PVOID Entry)
 {
     Entries--;
     free(Entry);
 }
 
-#define ExAllocatePoolWithTag(Type, Size, Tag) (PoolEmpty ? NULL : Allocate(Size))
-#define ExFreePoolWithTag(Pointer, Tag) free(Pointer)
+PVOID NTAPI ExAllocatePoolWithTag(POOL_TYPE Type, SIZE_T Size, ULONG Tag) { return PoolEmpty || !Allowed() ? NULL : malloc(Size); }
+VOID NTAPI ExFreePoolWithTag(PVOID Pointer, ULONG Tag) { free(Pointer); }
 
-struct netif *ip4_route(const ip4_addr_t *Address) { return NULL; }
-struct netif *netif_get_by_index(u8_t Index) { return NULL; }
-void tcp_timer_needed(void) { }
-void LibTCPInitialRto(struct tcp_pcb *Pcb) { }
-err_t ip4_output_if(struct pbuf *Packet, const ip4_addr_t *Source, const ip4_addr_t *Destination,
-                    u8_t Ttl, u8_t Tos, u8_t Protocol, struct netif *Netif)
-{
-    return ERR_OK;
-}
+BOOLEAN WfpShimStreamActive(VOID) { return StreamActive; }
 
-static BOOLEAN StreamActive = TRUE;
-static BOOLEAN WfpShimStreamActive(void) { return StreamActive; }
-
-static WFP_SHIM_STREAM_ACTION WfpShimClassifyStream(ULONG64 EndpointId, ULONG Flags, const VOID *Data, ULONG Length)
+WFP_SHIM_STREAM_ACTION WfpShimClassifyStream(ULONG64 EndpointId, ULONG Flags, const VOID *Data, ULONG Length)
 {
     Classified++;
     ClassifiedFlags = Flags;
     return Answer;
 }
 
-void StreamDrainReadsLocked(PCONNECTION_ENDPOINT Connection)
+VOID StreamDrainReadsLocked(PCONNECTION_ENDPOINT Connection)
 {
-    HOST_CHECK(Connection->Locked);
+    HOST_CHECK(IsLocked(Connection));
     RecvEvents++;
 }
 
-void TCPRecvEventHandler(void *arg)
+VOID TCPRecvEventHandler(PVOID Context)
 {
-    PCONNECTION_ENDPOINT Connection = arg;
+    PCONNECTION_ENDPOINT Connection = Context;
 
     LockObject(Connection);
     StreamDrainReadsLocked(Connection);
     UnlockObject(Connection);
 }
 
-void TCPFinEventHandler(void *arg, const err_t err)
+VOID TCPFinEventHandler(PVOID Context, err_t Error)
 {
-    PCONNECTION_ENDPOINT Connection = arg;
+    PCONNECTION_ENDPOINT Connection = Context;
 
     HOST_CHECK(Connection->SocketContext == NULL);
     Ends++;
-    EndError = err;
+    EndError = Error;
 }
 
-static NTSTATUS TCPTranslateError(const err_t err) { return err == ERR_OK ? STATUS_SUCCESS : STATUS_FILE_CLOSED; }
+NTSTATUS TCPTranslateError(INT8 Error) { return Error == ERR_OK ? STATUS_SUCCESS : STATUS_FILE_CLOSED; }
+
 static PCONNECTION_ENDPOINT Current;
-static PCONNECTION_ENDPOINT TCPReferenceWfpConnection(ULONG64 EndpointId)
+PCONNECTION_ENDPOINT TCPReferenceWfpConnection(ULONG64 EndpointId)
 {
     ReferenceObject(Current);
     return Current;
 }
+
 static int SendWaiting;
 static UCHAR WaitingData[100];
-err_t TCPSendEventHandler(void *arg, const u16_t space)
+err_t TCPSendEventHandler(PVOID Context, u16_t Space)
 {
-    PCONNECTION_ENDPOINT Connection = arg;
+    PCONNECTION_ENDPOINT Connection = Context;
     ULONG Sent;
     NTSTATUS Status = STATUS_SUCCESS;
 
@@ -257,12 +146,11 @@ err_t TCPSendEventHandler(void *arg, const u16_t space)
     return Status == STATUS_CONNECTION_ABORTED ? ERR_ABRT : ERR_OK;
 }
 
-VOID LibTCPWfpFlushInjections(PCONNECTION_ENDPOINT Connection, NTSTATUS Status);
-static void (*Posted)(void *);
+static tcpip_callback_fn Posted;
 static void *Argument;
 static int FailPost, FailWrite, WritesBeforeFailure = -1;
 
-static err_t tcpip_try_callback(void (*Callback)(void *), void *Context)
+err_t tcpip_try_callback(tcpip_callback_fn Callback, void *Context)
 {
     HOST_CHECK(!Posted);
     if (FailPost)
@@ -274,7 +162,7 @@ static err_t tcpip_try_callback(void (*Callback)(void *), void *Context)
 
 static void Deliver(void)
 {
-    void (*Callback)(void *) = Posted;
+    tcpip_callback_fn Callback = Posted;
 
     Posted = NULL;
     HOST_CHECK(Callback != NULL);
@@ -292,11 +180,13 @@ static err_t Write(struct tcp_pcb *Pcb, const void *Data, u16_t Length, u8_t Fla
 }
 
 #define tcp_write Write
-#include "wfpreceive.c"
-#include "wfpsend.c"
-#include "filter.c"
-#include "inject.c"
+#include "drivers/network/tcpip/ip/lwip_glue/wfpreceive.c"
+#include "drivers/network/tcpip/ip/lwip_glue/wfpsend.c"
+#include "drivers/network/tcpip/ip/stream/filter.c"
+#include "drivers/network/tcpip/ip/stream/inject.c"
 #undef tcp_write
+
+static VOID LastReference(PVOID Object) { HostFail("the last reference of connection %p is gone", Object); }
 
 static void CloseStream(PCONNECTION_ENDPOINT Connection)
 {
@@ -336,7 +226,7 @@ static VOID Complete(PVOID Context, NTSTATUS Status)
 static void RetryFin(PCONNECTION_ENDPOINT Connection, ULONG Flags, const void *Data, ULONG Length)
 {
     NTSTATUS Status;
-    int References = Connection->References;
+    int References = Connection->RefCount;
 
     Current = Connection;
     Flags |= WFP_SHIM_STREAM_DISCONNECT;
@@ -355,14 +245,14 @@ static void RetryFin(PCONNECTION_ENDPOINT Connection, ULONG Flags, const void *D
     AllocationsLeft = -1;
     FailWrite = FALSE;
     HOST_CHECK(Completed == 1 && !NT_SUCCESS(CompletedStatus));
-    HOST_CHECK(Connection->References == References);
+    HOST_CHECK(Connection->RefCount == References);
     HOST_CHECK(IsListEmpty(&Connection->PacketQueue) && IsListEmpty(&Connection->WfpInjectQueue));
     HOST_CHECK(Flags & WFP_SHIM_STREAM_SEND ? Connection->WfpSendFinHeld : Connection->WfpReceiveFinHeld);
     HOST_CHECK(LibTCPWfpInjectStream(Connection->WfpEndpointId, Flags, Data, Length, Complete, NULL) == STATUS_SUCCESS);
     Deliver();
     HOST_CHECK(Completed == 2 && CompletedStatus == STATUS_SUCCESS);
     HOST_CHECK(!Connection->WfpSendFinHeld && !Connection->WfpReceiveFinHeld);
-    HOST_CHECK(Connection->References == 1 && Ends == 1);
+    HOST_CHECK(Connection->RefCount == 1 && Ends == 1);
 }
 
 static void Inject(PCONNECTION_ENDPOINT Connection, ULONG Flags, const void *Data, ULONG Length)
@@ -388,7 +278,11 @@ static struct tcp_pcb *Open(PCONNECTION_ENDPOINT Connection, enum tcp_state Stat
     if (!Pcb)
         abort();
     memset(Connection, 0, sizeof(*Connection));
-    Connection->References = 1;
+    Connection->RefCount = 1;
+    Connection->Free = LastReference;
+    ExInitializeResourceLite(&Connection->Resource);
+    if (!QueueEntryLookasideList.L.Allocate)
+        ExInitializeNPagedLookasideList(&QueueEntryLookasideList, AllocateEntry, FreeEntry, 0, sizeof(QUEUE_ENTRY), 0, 0);
     InitializeListHead(&Connection->PacketQueue);
     InitializeListHead(&Connection->WfpInjectQueue);
     Connection->SocketContext = Pcb;

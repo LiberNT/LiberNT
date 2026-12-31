@@ -1,3 +1,4 @@
+host_c_test(NAME win32k.capture_affinity SOURCE t_capture_affinity.c COMPONENT win32k)
 host_c_test(NAME win32k.display_layout SOURCE t_display_layout.c COMPONENT win32k)
 host_c_test(NAME win32k.lost_monitor SOURCE t_lost_monitor.c COMPONENT win32k)
 host_c_test(NAME win32k.returning_monitor SOURCE t_returning_monitor.c COMPONENT win32k)
@@ -48,27 +49,10 @@ host_c_test(NAME win32k.unplugged_only_display SOURCE t_unplugged_only_display.c
 host_c_test(NAME win32k.removed_device_wait SOURCE t_removed_device_wait.c COMPONENT win32k)
 host_c_test(NAME win32k.display_sequences SOURCE t_display_sequences.c COMPONENT win32k)
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/mouse_accel_code.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/mouse.c
-    BLOCKS "#define MOUSE_CURVE_POINTS" "static LONGLONG gMouseAccelRemainder"
-    FUNCTIONS IntMouseAccelApplyGain IntApplyMouseAcceleration)
-add_executable(win32k_mouse_accel t_mouse_accel.c ${CMAKE_CURRENT_BINARY_DIR}/mouse_accel_code.h)
-target_compile_options(win32k_mouse_accel PRIVATE -std=gnu11 -g -O1 -Wall -fsanitize=undefined -fno-sanitize-recover=undefined
-                       -fno-omit-frame-pointer)
-target_link_options(win32k_mouse_accel PRIVATE -fsanitize=undefined)
-target_include_directories(win32k_mouse_accel PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME win32k.mouse_accel COMMAND win32k_mouse_accel)
-set_tests_properties(win32k.mouse_accel PROPERTIES TIMEOUT 30)
+host_c_test(NAME win32k.mouse_accel SOURCE t_mouse_accel.c COMPONENT win32k TIMEOUT 30
+    OPTIONS -fsanitize=undefined -fno-sanitize-recover=undefined -fno-sanitize=alignment LIBS -fsanitize=undefined)
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/font_replay_code.h
-    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/gdi/ntgdi/freetype.c
-    BLOCKS "#define FONT_MATCH_CACHE_SIZE" "static ULONG g_FontMatchNext"
-    FUNCTIONS FindBestFontFromList)
-add_executable(font_replay t_font_replay.c ${CMAKE_CURRENT_BINARY_DIR}/font_replay_code.h)
-target_include_directories(font_replay PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME win32k.font_match_replay COMMAND font_replay)
+host_c_test(NAME win32k.font_match_replay SOURCE t_font_replay.c COMPONENT win32k
+    OPTIONS -Wno-incompatible-pointer-types)
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/wow64_pointer_info_code.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/wow64win/user.c
-    BLOCKS "    POINTER_INPUT_TYPE pointerType" "} POINTER_PEN_INFO32"
-    FUNCTIONS get_pointer_info_sizes put_pointer_info wow64_NtUserGetPointerInfoList)
-host_c_test(NAME win32k.wow64_pointer_info SOURCE t_wow64_pointer_info.c COMPONENT user32
-    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/wow64_pointer_info_code.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
+host_c_test(NAME win32k.wow64_pointer_info SOURCE t_wow64_pointer_info.c COMPONENT wow64win)

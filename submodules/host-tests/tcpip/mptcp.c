@@ -9,8 +9,6 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#include <openssl/hmac.h>
-#include <openssl/sha.h>
 #include "mptcp.h"
 
 static unsigned Next;
@@ -26,13 +24,6 @@ int MpRandom(uint8_t *Buffer, uint32_t Size)
 void MpClear(void *Buffer, size_t Size)
 {
     memset(Buffer, 0, Size);
-}
-
-int MpDigest(const uint8_t *Key, uint32_t KeySize, const uint8_t *Bytes, uint32_t Size, uint8_t *Hash)
-{
-    if (Key)
-        return HMAC(EVP_sha256(), Key, (int)KeySize, Bytes, Size, Hash, NULL) != NULL;
-    return SHA256(Bytes, Size, Hash) != NULL;
 }
 
 static void CheckCongestion(void)

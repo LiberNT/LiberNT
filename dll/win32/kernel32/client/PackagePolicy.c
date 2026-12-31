@@ -8,6 +8,7 @@
 #include <k32.h>
 #include <appmodel.h>
 #include <appxindex.h>
+#include "include/process.h"
 
 #define PACKAGE_KEEP_TREE 0x20ULL
 

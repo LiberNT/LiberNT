@@ -498,6 +498,16 @@ MmUseSpecialPool(
 
 NTSTATUS
 NTAPI
+MmAdjustWorkingSetSizeEx(
+    _In_ SIZE_T WorkingSetMinimumInBytes,
+    _In_ SIZE_T WorkingSetMaximumInBytes,
+    _In_ ULONG SystemCache,
+    _In_ BOOLEAN IncreaseOkay,
+    _In_ ULONG HardLimits
+);
+
+NTSTATUS
+NTAPI
 MmAdjustWorkingSetSize(
     _In_ SIZE_T WorkingSetMinimumInBytes,
     _In_ SIZE_T WorkingSetMaximumInBytes,
@@ -726,6 +736,10 @@ ULONG
 NTAPI
 MmGetSessionIdEx(
     _In_ PEPROCESS Process);
+
+ULONG
+NTAPI
+MmGetNewProcessSessionId(VOID);
 
 ULONG
 NTAPI

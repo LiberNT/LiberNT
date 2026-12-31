@@ -245,16 +245,20 @@ TestDriveDirectoryLeak(VOID)
 {
     static const ULONG Sizes[] = { 0, 2, 10, 18, 20, 22, 24, 32, 40, 46 };
     const ULONG Calls = 1000;
+    static const ULONG MissingLengths[] = { 34, 34, 32, 32, 32, 32, 32, 30, 30, 30 };
     WCHAR Directory[MAX_PATH], Variable[] = L"=Q:";
-    WCHAR Buffer[MAX_PATH];
-    ULONG Index, Call, Length, Before, After;
+    WCHAR Windows[MAX_PATH], Buffer[MAX_PATH];
+    ULONG Index, Call, Length, Before, After, Expected;
 
     GetCurrentDirectoryW(_countof(Directory), Directory);
     if (Directory[0] == L'Q')
     {
         Variable[1] = L'P';
     }
-    ok(SetEnvironmentVariableW(Variable, L"C:\\Windows"), "Error %lu\n", GetLastError());
+    Expected = GetWindowsDirectoryW(Windows, _countof(Windows));
+    ok(Expected != 0 && Expected < _countof(Windows), "Length = %lu\n", Expected);
+    Expected = Expected * sizeof(WCHAR) + sizeof(L"\\longname.txt");
+    ok(SetEnvironmentVariableW(Variable, Windows), "Error %lu\n", GetLastError());
 
     for (Index = 0; Index < _countof(Sizes); Index++)
     {
@@ -262,7 +266,7 @@ TestDriveDirectoryLeak(VOID)
 
         FileName[0] = Variable[1];
         Length = RtlGetFullPathName_U(FileName, Sizes[Index], Buffer, NULL);
-        ok(Length == sizeof(L"C:\\Windows\\longname.txt"), "Size %lu: Length = %lu\n", Sizes[Index], Length);
+        ok(Length == Expected, "Size %lu: Length = %lu, expected %lu\n", Sizes[Index], Length, Expected);
 
         Before = CountProcessHeapBlocks();
         for (Call = 0; Call < Calls; Call++)
@@ -271,6 +275,18 @@ TestDriveDirectoryLeak(VOID)
         }
         After = CountProcessHeapBlocks();
         ok(After < Before + Calls, "Size %lu: %lu blocks before, %lu after\n", Sizes[Index], Before, After);
+    }
+
+    wcscat(Windows, L"\\missing directory");
+    for (Index = 0; Index < _countof(Sizes); Index++)
+    {
+        WCHAR FileName[] = L"Q:longname.txt";
+
+        FileName[0] = Variable[1];
+        ok(SetEnvironmentVariableW(Variable, Windows), "Error %lu\n", GetLastError());
+        Length = RtlGetFullPathName_U(FileName, Sizes[Index], Buffer, NULL);
+        ok(Length == MissingLengths[Index], "Size %lu: Length = %lu, expected %lu\n",
+           Sizes[Index], Length, MissingLengths[Index]);
     }
 
     SetEnvironmentVariableW(Variable, NULL);
@@ -298,8 +314,7 @@ START_TEST(RtlGetFullPathName_U)
         Length = RtlGetFullPathName_U(NULL, 0, NULL, &ShortName);
         ok(Length == 0, "Length = %lu\n", Length);
     EndSeh(STATUS_SUCCESS);
-    ok(ShortName == InvalidPointer ||
-        broken(ShortName == NULL) /* Win7 */, "ShortName = %p\n", ShortName);
+    ok(ShortName == NULL, "ShortName = %p\n", ShortName);
 
     StartSeh()
         Length = RtlGetFullPathName_U(L"", 0, NULL, NULL);
@@ -311,8 +326,7 @@ START_TEST(RtlGetFullPathName_U)
         Length = RtlGetFullPathName_U(L"", 0, NULL, &ShortName);
         ok(Length == 0, "Length = %lu\n", Length);
     EndSeh(STATUS_SUCCESS);
-    ok(ShortName == InvalidPointer ||
-        broken(ShortName == NULL) /* Win7 */, "ShortName = %p\n", ShortName);
+    ok(ShortName == NULL, "ShortName = %p\n", ShortName);
 
     StartSeh()
         Length = RtlGetFullPathName_U(L"C:\\test", 0, NULL, NULL);
@@ -325,8 +339,7 @@ START_TEST(RtlGetFullPathName_U)
         Length = RtlGetFullPathName_U(FileName, 0, NULL, &ShortName);
         ok(Length == sizeof(L"C:\\test"), "Length = %lu\n", Length);
     EndSeh(STATUS_SUCCESS);
-    ok(ShortName == InvalidPointer ||
-        broken(ShortName == NULL) /* Win7 */, "ShortName = %p\n", ShortName);
+    ok(ShortName == NULL, "ShortName = %p\n", ShortName);
 
     /* Check the actual functionality with different paths */
     RunTestCases();

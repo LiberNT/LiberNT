@@ -1783,8 +1783,10 @@ ScmShutdownServiceDatabase(VOID)
 {
     DPRINT("ScmShutdownServiceDatabase() called\n");
 
+    /* The RPC threads still use the lock, so it is never deleted */
+    ScmLockDatabaseExclusive();
     ScmDeleteMarkedServices();
-    RtlDeleteResource(&DatabaseLock);
+    ScmUnlockDatabase();
 
     DPRINT("ScmShutdownServiceDatabase() done\n");
 }

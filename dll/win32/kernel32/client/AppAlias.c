@@ -6,6 +6,7 @@
  */
 
 #include <k32.h>
+#include "include/process.h"
 
 #define NDEBUG
 #include <debug.h>

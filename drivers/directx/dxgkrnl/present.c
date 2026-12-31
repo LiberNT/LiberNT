@@ -82,11 +82,12 @@ static volatile LONG g_SharedPrimaryPresentTraceCount = 0;
 static volatile LONG g_PresentOpenTraceCount = 0;
 static volatile LONG g_SharedPrimaryScanoutTraceCount = 0;
 
-typedef struct _DXGKRNL_VSYNC_WORK
+typedef struct _DXGKP_PRESENT_QUEUE_RUN
 {
-    WORK_QUEUE_ITEM WorkItem;
     PDXGKRNL_PRESENT_QUEUE Queue;
-} DXGKRNL_VSYNC_WORK, *PDXGKRNL_VSYNC_WORK;
+    ULONG64 PresentId;
+    BOOLEAN Dropped;
+} DXGKP_PRESENT_QUEUE_RUN, *PDXGKP_PRESENT_QUEUE_RUN;
 
 typedef struct _DXGKRNL_VBLANK_WAITER
 {
@@ -101,6 +102,10 @@ static VOID DxgkpDeliverMpoPostPresent(_In_ PDXGKRNL_ADAPTER Adapter, _Inout_ PD
 static NTSTATUS DxgkpExecuteFullPresent(_In_ PDXGKRNL_ADAPTER Adapter, _In_ PDXGKRNL_PRESENT_ENTRY Entry, _Inout_opt_ DXGK_PRESENT_DISPATCH *Dispatch);
 static NTSTATUS DxgkpSelectPresentNode(_In_ PDXGKRNL_ADAPTER Adapter, _In_ DXGKRNL_PRESENT_TYPE PresentType, _Out_ PULONG OutNode);
 static NTSTATUS DxgkpSelectCddPresentEngine(_In_ PDXGKRNL_ADAPTER Adapter, _Out_ PULONG OutNode, _Out_ PUINT OutEngineAffinity);
+static VOID DxgkpRunPresentQueues(_In_ PDXGKRNL_ADAPTER Adapter);
+static VOID DxgkpStartVSyncWorker(_In_ PDXGKRNL_PRESENT_QUEUE Queue);
+static NTSTATUS DxgkpRetakeSharedSurface(_In_ PDXGKRNL_ADAPTER Adapter, _Inout_ PDXGKRNL_PRESENT_ENTRY Entry);
+static VOID DxgkpLetGoOfSharedSurface(_Inout_ PDXGKRNL_PRESENT_ENTRY Entry);
 static NTSTATUS NTAPI DxgkpExecuteOrderedMmioFlip(_Inout_ PVOID CallbackContext);
 static VOID NTAPI DxgkpReleaseOrderedMmioFlip(_Inout_ PVOID CallbackContext, _In_ NTSTATUS CompletionStatus);
 
@@ -857,6 +862,16 @@ DxgkPresentResume(
     KeClearEvent(&Adapter->PresentStopEvent);
     KeMemoryBarrier();
     InterlockedExchange(&Adapter->PresentQueueStopping, 0);
+    DxgkpRunPresentQueues(Adapter);
+}
+
+VOID
+DxgkPresentSubmissionsOpened(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    ASSERT(Adapter != NULL);
+    if (InterlockedCompareExchange(&Adapter->SubmitDmaStopping, 0, 0) == 0)
+        DxgkpRunPresentQueues(Adapter);
 }
 
 VOID
@@ -1492,7 +1507,7 @@ DxgkpAccountPresent(
 }
 
 VOID
-DxgkpPublishPresentDispatch(DXGK_PRESENT_DISPATCH *Dispatch, ULONG Node, ULONG Fence)
+DxgkpPublishPresentDispatch(DXGK_PRESENT_DISPATCH *Dispatch, ULONG Node, ULONG Fence, BOOLEAN Shown)
 {
     PDXGKRNL_PRESENT_ENTRY Entry = &Dispatch->Entry;
     PDXGKRNL_ADAPTER Adapter = Entry->Device->Adapter;
@@ -1509,7 +1524,7 @@ DxgkpPublishPresentDispatch(DXGK_PRESENT_DISPATCH *Dispatch, ULONG Node, ULONG F
     if (NT_SUCCESS(Status) && DxgkpAcquirePresentQueues(Adapter))
     {
         PDXGKRNL_PRESENT_QUEUE Queues = Adapter->PresentQueues;
-        if (Queues && Entry->VidPnSourceId < Adapter->PresentQueueCount)
+        if (Shown && Queues && Entry->VidPnSourceId < Adapter->PresentQueueCount)
             DxgkpAccountPresent(Adapter, &Queues[Entry->VidPnSourceId], Entry, Dispatch->Epoch, Dispatch);
         DxgkpReleasePresentQueues(Adapter);
     }
@@ -1641,26 +1656,17 @@ NTSTATUS DxgkPresentGetQueueLimitState(_In_ PDXGKRNL_DEVICE Device, _In_ D3DDDI_
     return Status;
 }
 
-NTSTATUS
-DxgkpAcquireSharedSurfaceSnapshot(
+static NTSTATUS
+DxgkpCaptureSharedSurface(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _Out_ PDXGKRNL_SHARED_SURFACE_SNAPSHOT Snapshot)
 {
     NTSTATUS Status = STATUS_SUCCESS;
 
     PAGED_CODE();
-
-    if (Adapter == NULL || Snapshot == NULL)
-        return STATUS_INVALID_PARAMETER;
-
+    ASSERT(Adapter != NULL);
+    ASSERT(Snapshot != NULL);
     RtlZeroMemory(Snapshot, sizeof(*Snapshot));
-    (VOID)KeWaitForSingleObject(&Adapter->SharedPrimaryMutex, Executive, KernelMode, FALSE, NULL);
-    if (!ExAcquireRundownProtection(&Adapter->SharedSurfaceRundown))
-    {
-        Status = STATUS_DELETE_PENDING;
-        goto Cleanup;
-    }
-
     Snapshot->RundownHeld = TRUE;
     Snapshot->Adapter = Adapter;
     Snapshot->Generation = Adapter->SharedSurfaceGeneration;
@@ -1691,17 +1697,36 @@ DxgkpAcquireSharedSurfaceSnapshot(
     {
         Status = DxgkVidMmReferenceAllocation(Snapshot->PrimaryHandle, Adapter, NULL, &Snapshot->PrimaryAllocation);
         if (!NT_SUCCESS(Status))
-            goto Cleanup;
+            return Status;
     }
 
     if (Snapshot->ShadowHandle != NULL)
     {
         Status = DxgkVidMmReferenceAllocation(Snapshot->ShadowHandle, Adapter, NULL, &Snapshot->ShadowAllocation);
         if (!NT_SUCCESS(Status))
-            goto Cleanup;
+            return Status;
     }
+    return Status;
+}
 
-Cleanup:
+NTSTATUS
+DxgkpAcquireSharedSurfaceSnapshot(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Out_ PDXGKRNL_SHARED_SURFACE_SNAPSHOT Snapshot)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (Adapter == NULL || Snapshot == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    RtlZeroMemory(Snapshot, sizeof(*Snapshot));
+    (VOID)KeWaitForSingleObject(&Adapter->SharedPrimaryMutex, Executive, KernelMode, FALSE, NULL);
+    if (ExAcquireRundownProtection(&Adapter->SharedSurfaceRundown))
+        Status = DxgkpCaptureSharedSurface(Adapter, Snapshot);
+    else
+        Status = STATUS_DELETE_PENDING;
     KeReleaseMutex(&Adapter->SharedPrimaryMutex, FALSE);
     if (!NT_SUCCESS(Status))
         DxgkpReleaseSharedSurfaceSnapshot(Snapshot);
@@ -1747,6 +1772,82 @@ DxgkpBeginSharedSurfaceMutationLocked(
         ExWaitForRundownProtectionRelease(&Adapter->SharedSurfaceRundown);
 }
 
+static const DXGKP_SOURCE_SCAN_STATE *
+DxgkpSourceScanState(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId)
+{
+    static const DXGKP_SOURCE_SCAN_STATE Unknown;
+
+    return VidPnSourceId < RTL_NUMBER_OF(Adapter->SourceScanStates) ? &Adapter->SourceScanStates[VidPnSourceId] : &Unknown;
+}
+
+static VOID
+DxgkpRecordSourceScanStates(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    ULONG Count = min(Adapter->NumberOfVideoPresentSources, RTL_NUMBER_OF(Adapter->SourceScanStates));
+    ULONG SourceId;
+
+    C_ASSERT(DXGKP_SCAN_STATE_SOURCES == DXGKP_MAX_SOURCES);
+    PAGED_CODE();
+    ASSERT(Adapter->SharedSurfaceMutationDepth == 0);
+    for (SourceId = 0; SourceId < Count; ++SourceId)
+    {
+        PDXGKP_SOURCE_SCAN_STATE State = &Adapter->SourceScanStates[SourceId];
+        DXGKP_SOURCE_SCAN_STATE New;
+        D3DKMT_CURRENTDISPLAYMODE Current;
+        D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId;
+
+        RtlZeroMemory(&New, sizeof(New));
+        RtlZeroMemory(&Current, sizeof(Current));
+        Current.VidPnSourceId = SourceId;
+        if (NT_SUCCESS(DxgkVidPnQueryCurrentDisplayMode(Adapter, &Current)))
+        {
+            New.Width = Current.DisplayMode.Width;
+            New.Height = Current.DisplayMode.Height;
+            New.Format = Current.DisplayMode.Format;
+            New.Rotation = Current.DisplayMode.DisplayOrientation;
+        }
+        New.HasPath = NT_SUCCESS(DxgkVidPnResolveTargetForSource(Adapter, SourceId, &TargetId));
+        New.PathLost = !New.HasPath && (Adapter->VidPnCommitted || Adapter->HeadlessDesktop) &&
+                       (Adapter->MiniportContext == NULL || !Adapter->MiniportContext->IsDisplayOnlyDriver);
+        if (New.Width == State->Width && New.Height == State->Height && New.Format == State->Format &&
+            New.Rotation == State->Rotation && New.HasPath == State->HasPath && New.PathLost == State->PathLost)
+            continue;
+        New.Generation = Adapter->SharedSurfaceGeneration;
+        ASSERT(New.Generation > State->Generation);
+        *State = New;
+    }
+}
+
+static VOID
+DxgkpForgetStaleFlips(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG64 Generation)
+{
+    PDXGKRNL_PRESENT_QUEUE Queues;
+    KIRQL OldIrql;
+    ULONG Index;
+
+    if (!DxgkpAcquirePresentQueues(Adapter))
+        return;
+    Queues = Adapter->PresentQueues;
+    for (Index = 0; Queues != NULL && Index < Adapter->PresentQueueCount; ++Index)
+    {
+        const DXGKP_SOURCE_SCAN_STATE *State = DxgkpSourceScanState(Adapter, Index);
+
+        if (!State->PathLost && State->Generation != Generation)
+            continue;
+        KeAcquireSpinLock(&Queues[Index].QueueLock, &OldIrql);
+        InterlockedExchange64(&Queues[Index].FlipPresentId, 0);
+        Queues[Index].ProgrammedPresentId = 0;
+        KeReleaseSpinLock(&Queues[Index].QueueLock, OldIrql);
+        InterlockedExchange(&Queues[Index].DmaFlipActive, FALSE);
+    }
+    DxgkpReleasePresentQueues(Adapter);
+}
+
 VOID
 DxgkpEndSharedSurfaceMutationLocked(
     _In_ PDXGKRNL_ADAPTER Adapter)
@@ -1762,7 +1863,10 @@ DxgkpEndSharedSurfaceMutationLocked(
         return;
     Adapter->SharedSurfaceGeneration++;
     InterlockedExchange(&Adapter->SharedSurfaceAvailable, Adapter->ShadowFb != NULL && Adapter->ShadowFbPitch != 0 ? 1 : 0);
+    DxgkpRecordSourceScanStates(Adapter);
+    DxgkpForgetStaleFlips(Adapter, Adapter->SharedSurfaceGeneration);
     ExReInitializeRundownProtection(&Adapter->SharedSurfaceRundown);
+    DxgkpRunPresentQueues(Adapter);
 }
 
 FORCEINLINE ULONGLONG
@@ -4294,6 +4398,8 @@ DxgkpPresentSubmitDirect(
     Status = DxgkPrepareTrackedDmaBuffer(Adapter, TrackArgs, &Reservation);
     if (!NT_SUCCESS(Status))
         return Status;
+    if (Reservation->UsesSharedSurface)
+        DxgkTakeTrackedSurface(Adapter, Reservation);
 
     if (DXGK_CB_FULL(Adapter, DxgkDdiPatch) != NULL)
     {
@@ -7118,7 +7224,12 @@ DxgkpMmioFlipWorker(
             return;
         QueuesHeld = TRUE;
 
-        Status = DxgkpExecuteMmioFlip(Adapter, Queue, Entry);
+        Status = DxgkpRetakeSharedSurface(Adapter, Entry);
+        if (NT_SUCCESS(Status))
+            Status = DxgkpExecuteMmioFlip(Adapter, Queue, Entry);
+        else if (Status == STATUS_GRAPHICS_PRESENT_OCCLUDED && Entry->FlipCompletion == NULL)
+            DxgkDisplayRequestDesktopFrame(Adapter);
+        DxgkpLetGoOfSharedSurface(Entry);
         DxgkDeviceCompletePresent(Entry->Device, Entry->DeviceWork, Status);
         if (Entry->FlipCompletion)
             Entry->FlipCompletion->Status = Status;
@@ -7248,6 +7359,103 @@ DxgkpCheckPresentAdmission(
     return STATUS_SUCCESS;
 }
 
+VOID
+DxgkpForgetSharedSurface(
+    _Inout_ PDXGKRNL_SHARED_SURFACE_SNAPSHOT Snapshot)
+{
+    Snapshot->Adapter = NULL;
+    Snapshot->PrimaryAllocation = NULL;
+    Snapshot->ShadowAllocation = NULL;
+    Snapshot->RundownHeld = FALSE;
+}
+
+static NTSTATUS
+DxgkpRenewQueuedPresent(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGKRNL_PRESENT_ENTRY Entry)
+{
+    const DXGKP_SOURCE_SCAN_STATE *State = DxgkpSourceScanState(Adapter, Entry->VidPnSourceId);
+    ULONG64 Generation = Entry->SharedSurface.Generation;
+    D3DDDI_VIDEO_PRESENT_SOURCE_ID PrimarySourceId = Entry->SharedSurface.VidPnSourceId;
+    BOOLEAN UsesPrimary = Entry->SourceIsSharedPrimary || Entry->DestinationIsSharedPrimary;
+    BOOLEAN UsesShadow = Entry->SourceIsSharedShadow || Entry->DestinationIsSharedShadow;
+    BOOLEAN ShowsSource = Entry->Type == DxgkPresentTypeFlip || UsesPrimary ||
+                          Adapter->MiniportContext->IsDisplayOnlyDriver || DXGK_CB_FULL(Adapter, DxgkDdiPresent) == NULL;
+
+    PAGED_CODE();
+    ASSERT(Entry->UsesSharedSurface);
+    ASSERT(!Entry->SharedSurface.RundownHeld);
+    ASSERT(Entry->SharedSurface.PrimaryAllocation == NULL);
+    ASSERT(Entry->SharedSurface.ShadowAllocation == NULL);
+    ASSERT(Generation <= Adapter->SharedSurfaceGeneration);
+    ASSERT(State->Generation <= Adapter->SharedSurfaceGeneration);
+    if (!NT_SUCCESS(DxgkpCaptureSharedSurface(Adapter, &Entry->SharedSurface)))
+        return STATUS_GRAPHICS_PRESENT_OCCLUDED;
+    if (ShowsSource && (State->PathLost || Generation < State->Generation))
+        return STATUS_GRAPHICS_PRESENT_OCCLUDED;
+    if (Generation == Entry->SharedSurface.Generation)
+        return STATUS_SUCCESS;
+    if (Entry->Type == DxgkPresentTypeFlip)
+        return UsesPrimary || UsesShadow ? STATUS_GRAPHICS_PRESENT_OCCLUDED : STATUS_SUCCESS;
+    if ((Entry->SourceIsSharedPrimary && Entry->SourceAllocation != Entry->SharedSurface.PrimaryAllocation) ||
+        (Entry->DestinationIsSharedPrimary && Entry->DestinationAllocation != Entry->SharedSurface.PrimaryAllocation) ||
+        (Entry->SourceIsSharedShadow && Entry->SourceAllocation != Entry->SharedSurface.ShadowAllocation) ||
+        (Entry->DestinationIsSharedShadow && Entry->DestinationAllocation != Entry->SharedSurface.ShadowAllocation) ||
+        (UsesPrimary && PrimarySourceId != Entry->SharedSurface.VidPnSourceId))
+        return STATUS_GRAPHICS_PRESENT_OCCLUDED;
+    return STATUS_SUCCESS;
+}
+
+static VOID
+DxgkpLetGoOfSharedSurface(
+    _Inout_ PDXGKRNL_PRESENT_ENTRY Entry)
+{
+    DXGKRNL_SHARED_SURFACE_SNAPSHOT Held = Entry->SharedSurface;
+
+    ASSERT(!Held.RundownHeld || Entry->UsesSharedSurface);
+    DxgkpForgetSharedSurface(&Entry->SharedSurface);
+    DxgkpReleaseSharedSurfaceSnapshot(&Held);
+}
+
+static NTSTATUS
+DxgkpRetakeSharedSurface(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGKRNL_PRESENT_ENTRY Entry)
+{
+    PVOID WaitObjects[2] = { &Adapter->SharedPrimaryMutex, &Adapter->PresentStopEvent };
+    BOOLEAN Held;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    if (!Entry->UsesSharedSurface || Entry->SharedSurface.RundownHeld)
+        return STATUS_SUCCESS;
+    while (KeWaitForMultipleObjects(ARRAYSIZE(WaitObjects), WaitObjects, WaitAny, Executive, KernelMode, FALSE, NULL, NULL) != STATUS_WAIT_0)
+    {
+        Status = DxgkpCheckPresentAdmission(Adapter, Entry);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+    Held = ExAcquireRundownProtection(&Adapter->SharedSurfaceRundown);
+    KeReleaseMutex(&Adapter->SharedPrimaryMutex, FALSE);
+    if (!Held)
+        return STATUS_DELETE_PENDING;
+    return DxgkpRenewQueuedPresent(Adapter, Entry);
+}
+
+static NTSTATUS
+DxgkpRejectPresent(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGKRNL_PRESENT_ENTRY Entry,
+    _In_ PDXGKRNL_DEVICE_WORK DeviceWork,
+    _In_ NTSTATUS Status)
+{
+    ASSERT(!NT_SUCCESS(Status));
+    DxgkDeviceWorkDestroy(DeviceWork);
+    DxgkpReleasePresentEntry(Entry);
+    DxgkpReleasePresentQueues(Adapter);
+    return Status;
+}
+
 /* ========================================================================
  * DxgkpQueuePresent
  *
@@ -7269,6 +7477,7 @@ DxgkpQueuePresent(
     PDXGKRNL_DEVICE_WORK DeviceWork = NULL;
     LARGE_INTEGER WaitTimeout;
     PVOID WaitObjects[2];
+    BOOLEAN PathLost = FALSE;
     KIRQL OldIrql;
     NTSTATUS Status;
 
@@ -7297,6 +7506,8 @@ DxgkpQueuePresent(
         return STATUS_DEVICE_REMOVED;
     }
 
+    Entry->UsesSharedSurface = Entry->SharedSurface.RundownHeld;
+    ASSERT(Entry->UsesSharedSurface || Entry->Type != DxgkPresentTypeFlip);
     Status = DxgkpPrepareDetachedDesktopPresent(Adapter, Entry);
     if (!NT_SUCCESS(Status))
     {
@@ -7411,6 +7622,7 @@ DxgkpQueuePresent(
             Status = STATUS_DEVICE_BUSY;
             goto RejectPresent;
         }
+        DxgkpLetGoOfSharedSurface(Entry);
         KeWaitForMultipleObjects(ARRAYSIZE(WaitObjects), WaitObjects, WaitAny, Executive, KernelMode, FALSE, &WaitTimeout, NULL);
     }
     Entry->PresentLimitReservationOwned = TRUE;
@@ -7420,16 +7632,22 @@ DxgkpQueuePresent(
         Status = DxgkpCheckPresentAdmission(Adapter, Entry);
         if (!NT_SUCCESS(Status))
             goto RejectPresent;
-        if (Entry->DoNotWait)
-            Status = DxgkContextOrderCheckRoom(Entry->Context, DxgkContextOrderRoomWork);
-        else
+        Status = DxgkContextOrderCheckRoom(Entry->Context, DxgkContextOrderRoomWork);
+        if (!Entry->DoNotWait && Status == STATUS_DEVICE_BUSY)
+        {
+            DxgkpLetGoOfSharedSurface(Entry);
             Status = DxgkContextOrderWaitForRoom(Entry->Context, DxgkContextOrderRoomWork,
                                                  KeQueryInterruptTime() + (ULONGLONG)VIDSCH_CONTEXT_BACKPRESSURE_MS * 10000ULL);
+        }
         if (NT_SUCCESS(Status))
             break;
         if (Entry->DoNotWait || Status != STATUS_DEVICE_BUSY)
             goto RejectPresent;
     }
+
+    Status = DxgkpRetakeSharedSurface(Adapter, Entry);
+    if (!NT_SUCCESS(Status))
+        return DxgkpRejectPresent(Adapter, Entry, DeviceWork, Status);
 
     if (DxgkpIsMmioFlip(Adapter, Entry))
     {
@@ -7457,6 +7675,7 @@ DxgkpQueuePresent(
                 else
                 {
                     *OrderedEntry = *Entry;
+                    DxgkpForgetSharedSurface(&OrderedEntry->SharedSurface);
                     OrderedEntry->DeviceWork = DeviceWork;
                     OrderedEntry->MmioFlipReferences = 0;
                     BOOLEAN Wait = Entry->FlipRevision ||
@@ -7474,8 +7693,11 @@ DxgkpQueuePresent(
                                  DxgkpReleaseOrderedMmioFlip);
                     if (NT_SUCCESS(Status))
                     {
+                        DXGKRNL_SHARED_SURFACE_SNAPSHOT Held = Entry->SharedSurface;
+
                         DeviceWork = NULL;
                         RtlZeroMemory(Entry, sizeof(*Entry));
+                        DxgkpReleaseSharedSurfaceSnapshot(&Held);
                         if (Wait)
                         {
                             KeWaitForSingleObject(&Completion.Done, Executive, KernelMode, FALSE, NULL);
@@ -7520,7 +7742,11 @@ DxgkpQueuePresent(
             Status = STATUS_DEVICE_BUSY;
             goto RejectPresent;
         }
+        DxgkpLetGoOfSharedSurface(Entry);
         KeWaitForMultipleObjects(ARRAYSIZE(WaitObjects), WaitObjects, WaitAny, Executive, KernelMode, FALSE, &WaitTimeout, NULL);
+        Status = DxgkpRetakeSharedSurface(Adapter, Entry);
+        if (!NT_SUCCESS(Status))
+            return DxgkpRejectPresent(Adapter, Entry, DeviceWork, Status);
     }
 
     if (InterlockedCompareExchange(&Entry->Device->Destroying, 0, 0) != 0 || InterlockedCompareExchange(&Entry->Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE || (Entry->Context != NULL && InterlockedCompareExchange(&Entry->Context->Destroying, 0, 0) != 0))
@@ -7532,6 +7758,7 @@ DxgkpQueuePresent(
         return STATUS_DEVICE_REMOVED;
     }
 
+    ASSERT(Entry->SharedSurface.RundownHeld == Entry->UsesSharedSurface);
     Status = DxgkDeviceWorkActivate(DeviceWork);
     if (!NT_SUCCESS(Status))
     {
@@ -7550,6 +7777,7 @@ DxgkpQueuePresent(
 
     /* Copy the entry into the FIFO slot. */
     Queue->Entries[Queue->Tail] = *Entry;
+    DxgkpForgetSharedSurface(&Queue->Entries[Queue->Tail].SharedSurface);
     Entry->Context = NULL;
     Entry->Device = NULL;
     Entry->DeviceWork = NULL;
@@ -7558,10 +7786,6 @@ DxgkpQueuePresent(
     Entry->DestinationAllocation = NULL;
     Entry->SourceOpenBindingReference = NULL;
     Entry->DestinationOpenBindingReference = NULL;
-    Entry->SharedSurface.Adapter = NULL;
-    Entry->SharedSurface.PrimaryAllocation = NULL;
-    Entry->SharedSurface.ShadowAllocation = NULL;
-    Entry->SharedSurface.RundownHeld = FALSE;
     Entry->DstSubRects = NULL;
     Entry->DstSubRectCount = 0;
     Entry->RedirectedBltPresentAdmitted = FALSE;
@@ -7572,6 +7796,12 @@ DxgkpQueuePresent(
         KeClearEvent(&Queue->SpaceAvailableEvent);
 
     KeReleaseSpinLock(&Queue->QueueLock, OldIrql);
+    DxgkpReleaseSharedSurfaceSnapshot(&Entry->SharedSurface);
+    if (ExAcquireRundownProtection(&Adapter->SharedSurfaceRundown))
+    {
+        PathLost = DxgkpSourceScanState(Adapter, Entry->VidPnSourceId)->PathLost;
+        ExReleaseRundownProtection(&Adapter->SharedSurfaceRundown);
+    }
     DxgkVsyncPowerDemand(Adapter);
 
     /*
@@ -7579,15 +7809,12 @@ DxgkpQueuePresent(
      * than waiting for VSync.  This allows full WDDM adapters to present
      * without tearing protection when the application requests it.
      */
-    if (Entry->FlipInterval == D3DDDI_FLIPINTERVAL_IMMEDIATE)
+    if (PathLost || Entry->FlipInterval == D3DDDI_FLIPINTERVAL_IMMEDIATE)
     {
         NTSTATUS Status;
 
-        Status = DxgkpProcessPresentQueue(Adapter, Entry->VidPnSourceId);
-        /* Enqueue already transferred ownership. The VSync worker may have
-         * consumed the entry before this opportunistic drain acquired the
-         * queue lock; an empty queue is not a rejected present. */
-        if (!NT_SUCCESS(Status) && Status != STATUS_NO_MORE_ENTRIES)
+        Status = DxgkpProcessPresentQueue(Adapter, Entry->VidPnSourceId, Entry->PresentId);
+        if (!NT_SUCCESS(Status))
         {
             DxgkpReleasePresentQueues(Adapter);
             return Status;
@@ -7598,10 +7825,7 @@ DxgkpQueuePresent(
     return STATUS_SUCCESS;
 
 RejectPresent:
-    DxgkDeviceWorkDestroy(DeviceWork);
-    DxgkpReleasePresentEntry(Entry);
-    DxgkpReleasePresentQueues(Adapter);
-    return Status;
+    return DxgkpRejectPresent(Adapter, Entry, DeviceWork, Status);
 }
 
 static NTSTATUS
@@ -7748,6 +7972,7 @@ DxgkPresentCrossAdapter(
     PAGED_CODE();
     ASSERT(Entry->Device != NULL);
     ASSERT(Entry->Device->Adapter != DisplayAdapter);
+    ASSERT(!Entry->SharedSurface.RundownHeld);
 
     if (!DxgkpAcquirePresentQueues(DisplayAdapter))
     {
@@ -7791,9 +8016,12 @@ DxgkPresentCrossAdapter(
 static NTSTATUS NTAPI
 DxgkpProcessPresentQueueLocked(_In_ PVOID Context)
 {
-    PDXGKRNL_PRESENT_QUEUE Queue = Context;
+    PDXGKP_PRESENT_QUEUE_RUN Run = Context;
+    PDXGKRNL_PRESENT_QUEUE Queue = Run->Queue;
     PDXGKRNL_ADAPTER Adapter = Queue->Adapter;
+    const DXGKP_SOURCE_SCAN_STATE *State;
     DXGKRNL_PRESENT_ENTRY Entry;
+    BOOLEAN Late;
     KIRQL OldIrql;
     LONG Epoch;
     NTSTATUS Status;
@@ -7816,6 +8044,13 @@ DxgkpProcessPresentQueueLocked(_In_ PVOID Context)
         return STATUS_NO_MORE_ENTRIES;
     }
 
+    if (!ExAcquireRundownProtection(&Adapter->SharedSurfaceRundown))
+    {
+        KeReleaseSpinLock(&Queue->QueueLock, OldIrql);
+        return STATUS_PENDING;
+    }
+    State = DxgkpSourceScanState(Adapter, Queue->VidPnSourceId);
+
     /*
      * VSync gate: for flip presents with FlipInterval > 0, check that
      * at least FlipInterval VBlanks have elapsed since the last present.
@@ -7823,12 +8058,15 @@ DxgkpProcessPresentQueueLocked(_In_ PVOID Context)
     {
         PDXGKRNL_PRESENT_ENTRY Head = &Queue->Entries[Queue->Head];
 
-        if (Head->FlipInterval > D3DDDI_FLIPINTERVAL_IMMEDIATE)
+        Late = State->PathLost || (Head->Type == DxgkPresentTypeFlip && Head->CrossAdapterQueue == NULL &&
+                                   Head->SharedSurface.Generation < State->Generation);
+        if (!Late && Head->FlipInterval > D3DDDI_FLIPINTERVAL_IMMEDIATE)
         {
             if (!DxgkPresentIntervalElapsed(Queue->VBlankCount, Queue->LastPresentVBlank, (ULONG)Head->FlipInterval))
             {
                 /* Not time yet — leave the entry queued. */
                 KeReleaseSpinLock(&Queue->QueueLock, OldIrql);
+                ExReleaseRundownProtection(&Adapter->SharedSurfaceRundown);
                 return STATUS_PENDING;
             }
         }
@@ -7840,9 +8078,27 @@ DxgkpProcessPresentQueueLocked(_In_ PVOID Context)
     Queue->Head = (Queue->Head + 1) % DXGKRNL_PRESENT_QUEUE_DEPTH;
     Queue->Count--;
     KeSetEvent(&Queue->SpaceAvailableEvent, IO_NO_INCREMENT, FALSE);
-    Queue->LastPresentVBlank = Queue->VBlankCount;
+    if (!Late)
+        Queue->LastPresentVBlank = Queue->VBlankCount;
 
     KeReleaseSpinLock(&Queue->QueueLock, OldIrql);
+
+    ASSERT(Entry.PresentId != 0);
+    Run->PresentId = Entry.PresentId;
+    ASSERT(!Entry.UsesSharedSurface || Entry.CrossAdapterQueue == NULL);
+    if (Entry.UsesSharedSurface)
+    {
+        BOOLEAN Changed = State->PathLost || Entry.SharedSurface.Generation != Adapter->SharedSurfaceGeneration;
+
+        Status = DxgkpRenewQueuedPresent(Adapter, &Entry);
+        ASSERT(Entry.SharedSurface.RundownHeld);
+        Run->Dropped = !NT_SUCCESS(Status) && Changed;
+    }
+    else
+    {
+        ExReleaseRundownProtection(&Adapter->SharedSurfaceRundown);
+        Status = STATUS_SUCCESS;
+    }
 
     /* --- Execute the present ------------------------------------------- */
 
@@ -7861,6 +8117,10 @@ DxgkpProcessPresentQueueLocked(_In_ PVOID Context)
         /* A frame that lost its output is dropped; it does not fault the device that rendered it. */
         DxgkpReleasePresentEntry(&Entry);
         return Status;
+    }
+    else if (!NT_SUCCESS(Status))
+    {
+        ASSERT(Status == STATUS_GRAPHICS_PRESENT_OCCLUDED);
     }
     else if (Adapter->MiniportContext->IsDisplayOnlyDriver)
     {
@@ -7882,6 +8142,7 @@ DxgkpProcessPresentQueueLocked(_In_ PVOID Context)
             {
                 ASSERT(NT_SUCCESS(Status));
                 ASSERT(!Entry.DeviceWork);
+                DxgkpReleaseSharedSurfaceSnapshot(&Entry.SharedSurface);
                 DxgkpReleasePresentDispatch(Dispatch);
                 return Status;
             }
@@ -7908,7 +8169,7 @@ DxgkpProcessPresentQueueLocked(_In_ PVOID Context)
     if (NT_SUCCESS(Status))
         DxgkpAccountPresent(Adapter, Queue, &Entry, Epoch, NULL);
 
-    if (!NT_SUCCESS(Status) && Status != STATUS_NOT_SUPPORTED)
+    if (!NT_SUCCESS(Status) && Status != STATUS_NOT_SUPPORTED && Status != STATUS_GRAPHICS_PRESENT_OCCLUDED)
     {
         DXGKRNL_WARN("DxgkpProcessPresentQueue: present execution "
                      "returned 0x%08lX\n", Status);
@@ -7919,15 +8180,19 @@ DxgkpProcessPresentQueueLocked(_In_ PVOID Context)
     return Status;
 }
 
-NTSTATUS
-DxgkpProcessPresentQueue(
+static NTSTATUS
+DxgkpRunPresentQueueHead(
     _In_ PDXGKRNL_ADAPTER                  Adapter,
-    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID    VidPnSourceId)
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID    VidPnSourceId,
+    _Out_ PULONG64                         PresentId,
+    _Out_ PBOOLEAN                         Dropped)
 {
-    PDXGKRNL_PRESENT_QUEUE Queue;
+    DXGKP_PRESENT_QUEUE_RUN Run = {0};
     NTSTATUS Status;
     PAGED_CODE();
 
+    *PresentId = 0;
+    *Dropped = FALSE;
     if (Adapter == NULL)
         return STATUS_INVALID_PARAMETER;
 
@@ -7952,17 +8217,48 @@ DxgkpProcessPresentQueue(
         return STATUS_INVALID_PARAMETER;
     }
 
-    Queue = &((PDXGKRNL_PRESENT_QUEUE)Adapter->PresentQueues)[VidPnSourceId];
+    Run.Queue = &((PDXGKRNL_PRESENT_QUEUE)Adapter->PresentQueues)[VidPnSourceId];
 
     /* Serialize dequeue AND execution. The spinlock alone lets the direct
      * immediate caller and the vblank worker submit adjacent frames backwards.
      * This is a passive mutex: execution can wait for GPU work or a vblank,
      * whose DPC and retirement paths do not acquire this mutex. */
-    Status = DxgkPresentQueueCoreProcess(&Queue->ExecutionMutex,
+    Status = DxgkPresentQueueCoreProcess(&Run.Queue->ExecutionMutex,
                                        DxgkpProcessPresentQueueLocked,
-                                       Queue);
+                                       &Run);
+    ASSERT(!Run.Dropped || Run.PresentId != 0);
+    *PresentId = Run.PresentId;
+    *Dropped = Run.Dropped;
     DxgkpReleasePresentQueues(Adapter);
     return Status;
+}
+
+NTSTATUS
+DxgkpProcessPresentQueue(
+    _In_ PDXGKRNL_ADAPTER                  Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID    VidPnSourceId,
+    _In_ ULONG64                           OwnPresentId)
+{
+    BOOLEAN Dropped, FrameWanted = FALSE;
+    ULONG64 PresentId;
+    NTSTATUS Status;
+
+    ASSERT(OwnPresentId != 0);
+    do
+    {
+        Status = DxgkpRunPresentQueueHead(Adapter, VidPnSourceId, &PresentId, &Dropped);
+        if (Dropped && PresentId != OwnPresentId)
+            FrameWanted = TRUE;
+    } while (PresentId != 0 && PresentId < OwnPresentId);
+    if (FrameWanted && DxgkpAcquirePresentQueues(Adapter))
+    {
+        PDXGKRNL_PRESENT_QUEUE Queue = &((PDXGKRNL_PRESENT_QUEUE)Adapter->PresentQueues)[VidPnSourceId];
+
+        InterlockedExchange(&Queue->FrameWanted, 1);
+        InterlockedExchange(&Queue->RunRequested, 1);
+        DxgkpStartVSyncWorker(Queue);
+    }
+    return PresentId == OwnPresentId ? Status : STATUS_PENDING;
 }
 
 static BOOLEAN
@@ -8043,6 +8339,45 @@ DxgkpVsyncPowerPulse(
     ExQueueWorkItem(&Adapter->VsyncPowerWorkItem, DelayedWorkQueue);
 }
 
+static VOID
+DxgkpStartVSyncWorker(
+    _In_ PDXGKRNL_PRESENT_QUEUE Queue)
+{
+    if (InterlockedCompareExchange(&Queue->VSyncWorkQueued, 1, 0) == 0)
+    {
+        ExInitializeWorkItem(&Queue->VSyncWorkItem, DxgkpVSyncWorker, Queue);
+        ExQueueWorkItem(&Queue->VSyncWorkItem, DelayedWorkQueue);
+        return;
+    }
+    DxgkpReleasePresentQueues(Queue->Adapter);
+}
+
+static VOID
+DxgkpRunPresentQueues(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    PDXGKRNL_PRESENT_QUEUE Queues;
+    BOOLEAN HasEntries;
+    KIRQL OldIrql;
+    ULONG Index;
+
+    if (!DxgkpAcquirePresentQueues(Adapter))
+        return;
+    Queues = Adapter->PresentQueues;
+    for (Index = 0; Queues != NULL && Index < Adapter->PresentQueueCount; ++Index)
+    {
+        KeAcquireSpinLock(&Queues[Index].QueueLock, &OldIrql);
+        HasEntries = Queues[Index].Count != 0;
+        KeReleaseSpinLock(&Queues[Index].QueueLock, OldIrql);
+        if (!HasEntries)
+            continue;
+        InterlockedExchange(&Queues[Index].RunRequested, 1);
+        if (DxgkpAcquirePresentQueues(Adapter))
+            DxgkpStartVSyncWorker(&Queues[Index]);
+    }
+    DxgkpReleasePresentQueues(Adapter);
+}
+
 /* ========================================================================
  * DxgkpNotifyVSync
  *
@@ -8059,7 +8394,6 @@ DxgkpNotifyVSync(
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID    VidPnSourceId)
 {
     PDXGKRNL_PRESENT_QUEUE Queue;
-    PDXGKRNL_VSYNC_WORK Work;
     KIRQL OldIrql;
     BOOLEAN HasEntries;
 
@@ -8105,21 +8439,7 @@ DxgkpNotifyVSync(
     }
 
     InterlockedIncrement(&Queue->PendingVBlanks);
-    if (InterlockedCompareExchange(&Queue->VSyncWorkQueued, 1, 0) == 0)
-    {
-        Work = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Work), TAG_DXGK_PRESENT);
-        if (Work == NULL)
-        {
-            InterlockedExchange(&Queue->VSyncWorkQueued, 0);
-            DxgkpReleasePresentQueues(Adapter);
-            return;
-        }
-        Work->Queue = Queue;
-        ExInitializeWorkItem(&Work->WorkItem, DxgkpVSyncWorker, Work);
-        ExQueueWorkItem(&Work->WorkItem, DelayedWorkQueue);
-        return;
-    }
-    DxgkpReleasePresentQueues(Adapter);
+    DxgkpStartVSyncWorker(Queue);
 }
 
 /*
@@ -8137,7 +8457,6 @@ DxgkpNotifyMpoPostPresent(
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID    VidPnSourceId)
 {
     PDXGKRNL_PRESENT_QUEUE Queue;
-    PDXGKRNL_VSYNC_WORK Work;
 
     if (Adapter == NULL || !DxgkpAcquirePresentQueues(Adapter))
         return;
@@ -8148,19 +8467,7 @@ DxgkpNotifyMpoPostPresent(
     }
     Queue = &((PDXGKRNL_PRESENT_QUEUE)Adapter->PresentQueues)[VidPnSourceId];
     /* A running worker delivers the layers when it gives up the queue. */
-    if (InterlockedCompareExchange(&Queue->VSyncWorkQueued, 1, 0) == 0)
-    {
-        Work = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Work), TAG_DXGK_PRESENT);
-        if (Work != NULL)
-        {
-            Work->Queue = Queue;
-            ExInitializeWorkItem(&Work->WorkItem, DxgkpVSyncWorker, Work);
-            ExQueueWorkItem(&Work->WorkItem, DelayedWorkQueue);
-            return;
-        }
-        InterlockedExchange(&Queue->VSyncWorkQueued, 0);
-    }
-    DxgkpReleasePresentQueues(Adapter);
+    DxgkpStartVSyncWorker(Queue);
 }
 
 static VOID
@@ -8168,12 +8475,13 @@ NTAPI
 DxgkpVSyncWorker(
     _In_ PVOID Context)
 {
-    PDXGKRNL_VSYNC_WORK Work = Context;
-    PDXGKRNL_PRESENT_QUEUE Queue;
+    PDXGKRNL_PRESENT_QUEUE Queue = Context;
     PDXGKRNL_ADAPTER Adapter;
+    BOOLEAN Dropped;
+    ULONG64 PresentId;
 
-    ASSERT(Work != NULL && Work->Queue != NULL && Work->Queue->Adapter != NULL);
-    Queue = Work->Queue;
+    ASSERT(Queue != NULL);
+    ASSERT(Queue->Adapter != NULL);
     Adapter = Queue->Adapter;
 
     for (;;)
@@ -8181,10 +8489,17 @@ DxgkpVSyncWorker(
         LONG Pulses = InterlockedExchange(&Queue->PendingVBlanks, 0);
 
         DxgkpDeliverMpoPostPresent(Adapter, Queue);
+        if (InterlockedExchange(&Queue->RunRequested, 0) != 0)
+        {
+            do
+            {
+                (VOID)DxgkpRunPresentQueueHead(Adapter, Queue->VidPnSourceId, &PresentId, &Dropped);
+                if (Dropped)
+                    InterlockedExchange(&Queue->FrameWanted, 1);
+            } while (PresentId != 0);
+        }
         while (Pulses-- > 0)
         {
-            NTSTATUS Status;
-
             /*
              * PendingVBlanks deliberately coalesces DPCs into one worker.
              * A periodic monitored fence is a pulse counter, so advance it
@@ -8193,16 +8508,23 @@ DxgkpVSyncWorker(
             DxgkSyncAdvancePeriodicFences(Adapter, Queue->VidPnSourceId);
             do
             {
-                Status = DxgkpProcessPresentQueue(Adapter, Queue->VidPnSourceId);
-            } while (Status != STATUS_PENDING && Status != STATUS_NO_MORE_ENTRIES && Status != STATUS_DELETE_PENDING);
+                (VOID)DxgkpRunPresentQueueHead(Adapter, Queue->VidPnSourceId, &PresentId, &Dropped);
+                if (Dropped)
+                    InterlockedExchange(&Queue->FrameWanted, 1);
+            } while (PresentId != 0);
         }
 
-        if (InterlockedCompareExchange(&Queue->PendingVBlanks, 0, 0) != 0)
+        if (InterlockedCompareExchange(&Queue->PendingVBlanks, 0, 0) != 0 ||
+            InterlockedCompareExchange(&Queue->RunRequested, 0, 0) != 0)
             continue;
+
+        if (InterlockedExchange(&Queue->FrameWanted, 0) != 0)
+            DxgkDisplayRequestDesktopFrame(Adapter);
 
         InterlockedExchange(&Queue->VSyncWorkQueued, 0);
         KeMemoryBarrier();
-        if (InterlockedCompareExchange(&Queue->PendingVBlanks, 0, 0) == 0)
+        if (InterlockedCompareExchange(&Queue->PendingVBlanks, 0, 0) == 0 &&
+            InterlockedCompareExchange(&Queue->RunRequested, 0, 0) == 0)
         {
             /* Layers flagged before the queue was given up are delivered
              * here, or by the flip holding the mutex once it releases it;
@@ -8214,7 +8536,6 @@ DxgkpVSyncWorker(
             break;
     }
 
-    ExFreePoolWithTag(Work, TAG_DXGK_PRESENT);
     DxgkpReleasePresentQueues(Adapter);
 }
 

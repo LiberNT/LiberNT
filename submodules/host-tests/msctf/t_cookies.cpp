@@ -5,42 +5,14 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include <hostcrt.h>
+#include "base/ctf/msctf/msctf.cpp"
+#define __wine_dbch___default CategoryChannel
+#define __wine_dbch_msctf CategoryNamedChannel
+#include "base/ctf/msctf/categorymgr.cpp"
+#include <hostcheck.h>
+#include <hostwine.h>
 #include <pthread.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
-#define EXTERN_C extern "C"
-#define TRACE(...)
-#define ERR(...)
-#define STDMETHODIMP HRESULT
-#define _In_
-#define _Out_
-#define S_OK ((HRESULT)0)
-#define E_FAIL ((HRESULT)0x80004005)
-#define E_INVALIDARG ((HRESULT)0x80070057)
-#define E_OUTOFMEMORY ((HRESULT)0x8007000E)
-#define COOKIE_MAGIC_GUIDATOM 0x0030
-
-typedef uint32_t DWORD;
-typedef unsigned int UINT;
-typedef size_t SIZE_T;
-typedef void *LPVOID;
-typedef int32_t HRESULT;
-typedef DWORD TfGuidAtom;
-
-struct GUID
-{
-    uint64_t Low, High;
-    bool operator==(const GUID &Guid) const { return Low == Guid.Low && High == Guid.High; }
-};
-typedef const GUID &REFGUID;
-
-struct CCategoryMgr
-{
-    STDMETHODIMP RegisterGUID(REFGUID rguid, TfGuidAtom *pguidatom);
-};
 
 #define MAGIC 0x1234
 #define FIRST_SIZE 10
@@ -49,55 +21,39 @@ static pthread_mutex_t State = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t Changed = PTHREAD_COND_INITIALIZER;
 static bool OtherWaits, OtherDone;
 
-struct SRWLOCK
-{
-    bool Held;
-    int Readers;
-};
-#define SRWLOCK_INIT {}
+#define HELD ((PVOID)(LONG_PTR)-1)
 
-static void Acquire(SRWLOCK *Lock, bool Exclusive)
+static void Acquire(PSRWLOCK Lock, bool Exclusive)
 {
     pthread_mutex_lock(&State);
-    while (Lock->Held || (Exclusive && Lock->Readers))
+    while (Lock->Ptr == HELD || (Exclusive && Lock->Ptr))
     {
         OtherWaits = true;
         pthread_cond_broadcast(&Changed);
         pthread_cond_wait(&Changed, &State);
     }
-    if (Exclusive)
-        Lock->Held = true;
-    else
-        Lock->Readers++;
+    Lock->Ptr = Exclusive ? HELD : (PVOID)((ULONG_PTR)Lock->Ptr + 1);
     pthread_mutex_unlock(&State);
 }
 
-static void Release(SRWLOCK *Lock, bool Exclusive)
+static void Release(PSRWLOCK Lock, bool Exclusive)
 {
     pthread_mutex_lock(&State);
-    if (Exclusive)
-        Lock->Held = false;
-    else
-        Lock->Readers--;
+    HOST_CHECK(Exclusive ? Lock->Ptr == HELD : Lock->Ptr && Lock->Ptr != HELD);
+    Lock->Ptr = Exclusive ? NULL : (PVOID)((ULONG_PTR)Lock->Ptr - 1);
     pthread_cond_broadcast(&Changed);
     pthread_mutex_unlock(&State);
 }
 
-#define AcquireSRWLockExclusive(Lock) Acquire(Lock, true)
-#define ReleaseSRWLockExclusive(Lock) Release(Lock, true)
-#define AcquireSRWLockShared(Lock) Acquire(Lock, false)
-#define ReleaseSRWLockShared(Lock) Release(Lock, false)
+VOID WINAPI AcquireSRWLockExclusive(PSRWLOCK Lock) { Acquire(Lock, true); }
+VOID WINAPI ReleaseSRWLockExclusive(PSRWLOCK Lock) { Release(Lock, true); }
+VOID WINAPI AcquireSRWLockShared(PSRWLOCK Lock) { Acquire(Lock, false); }
+VOID WINAPI ReleaseSRWLockShared(PSRWLOCK Lock) { Release(Lock, false); }
 
 static void *(*Other)(void *);
 static pthread_t OtherThread;
 static void *Current;
 static int StaleBlocks;
-
-static LPVOID cicMemAllocClear(SIZE_T Size)
-{
-    Current = calloc(1, Size);
-    return Current;
-}
 
 static void *RunOther(void *Context)
 {
@@ -120,18 +76,22 @@ static void RunOtherNow(void)
     pthread_mutex_unlock(&State);
 }
 
-static LPVOID cicMemAlloc(SIZE_T Size)
+/* Only the table of cookies is allocated cleared */
+HLOCAL WINAPI LocalAlloc(UINT Flags, SIZE_T Size)
 {
+    if (Flags & LMEM_ZEROINIT)
+        return Current = calloc(1, Size);
     RunOtherNow();
     return malloc(Size);
 }
 
-static void cicMemFree(LPVOID Block)
+HLOCAL WINAPI LocalFree(HLOCAL Block)
 {
     free(Block);
+    return NULL;
 }
 
-static LPVOID cicMemReCalloc(LPVOID Old, SIZE_T Count, SIZE_T Size)
+LPVOID cicMemReCalloc(LPVOID Old, SIZE_T Count, SIZE_T Size) noexcept
 {
     void *New = calloc(Count, Size);
 
@@ -144,26 +104,12 @@ static LPVOID cicMemReCalloc(LPVOID Old, SIZE_T Count, SIZE_T Size)
     return New;
 }
 
-#include "cookies_code.h"
-#include "guidatoms_code.h"
-
-static int Checks, Failures, Data[2 * FIRST_SIZE];
+static int Data[2 * FIRST_SIZE];
 static DWORD Ids[2 * FIRST_SIZE];
 static DWORD OtherId, OtherMagic, OtherIndex;
 static LPVOID OtherData;
 static const GUID Guids[] = { { 1, 2 }, { 3, 4 } };
 static HRESULT OtherResult;
-
-#define CHECK(x) Check((x), #x, __LINE__)
-
-static void Check(bool Passed, const char *What, int Line)
-{
-    Checks++;
-    if (Passed)
-        return;
-    Failures++;
-    printf("FAIL %d: %s\n", Line, What);
-}
 
 static void *AddOne(void *)
 {
@@ -222,9 +168,9 @@ static void Grow(void *(*Function)(void *))
     Other = Function;
     Ids[FIRST_SIZE] = generate_Cookie(MAGIC, &Data[FIRST_SIZE]);
     pthread_join(OtherThread, NULL);
-    CHECK(StaleBlocks == 0);
-    CHECK(Ids[FIRST_SIZE] == FIRST_SIZE + 1);
-    CHECK(get_Cookie_data(Ids[FIRST_SIZE]) == &Data[FIRST_SIZE]);
+    HOST_CHECK(StaleBlocks == 0);
+    HOST_CHECK(Ids[FIRST_SIZE] == FIRST_SIZE + 1);
+    HOST_CHECK(get_Cookie_data(Ids[FIRST_SIZE]) == &Data[FIRST_SIZE]);
 }
 
 static void RegisterAtoms(void)
@@ -233,44 +179,43 @@ static void RegisterAtoms(void)
     TfGuidAtom First = 0, Atom = 0, Again = 0;
 
     Reset();
-    CHECK(CCategoryMgr().RegisterGUID(Guids[0], &First) == S_OK);
+    HOST_CHECK(CCategoryMgr().RegisterGUID(Guids[0], &First) == S_OK);
     Other = RegisterSame;
-    CHECK(CCategoryMgr().RegisterGUID(Guids[1], &Atom) == S_OK);
+    HOST_CHECK(CCategoryMgr().RegisterGUID(Guids[1], &Atom) == S_OK);
     pthread_join(OtherThread, NULL);
-    CHECK(OtherResult == S_OK);
-    CHECK(Atom != First);
-    CHECK(OtherId == Atom);
-    CHECK(CCategoryMgr().RegisterGUID(Guids[1], &Again) == S_OK);
-    CHECK(Again == Atom);
+    HOST_CHECK(OtherResult == S_OK);
+    HOST_CHECK(Atom != First);
+    HOST_CHECK(OtherId == Atom);
+    HOST_CHECK(CCategoryMgr().RegisterGUID(Guids[1], &Again) == S_OK);
+    HOST_CHECK(Again == Atom);
     while (enumerate_Cookie(COOKIE_MAGIC_GUIDATOM, &Index))
         Count++;
-    CHECK(Count == 2);
+    HOST_CHECK(Count == 2);
 }
 
 int main(void)
 {
     Grow(AddOne);
-    CHECK(OtherId != 0);
-    CHECK(OtherId != Ids[FIRST_SIZE]);
-    CHECK(get_Cookie_data(OtherId) == &Data[FIRST_SIZE + 1]);
+    HOST_CHECK(OtherId != 0);
+    HOST_CHECK(OtherId != Ids[FIRST_SIZE]);
+    HOST_CHECK(get_Cookie_data(OtherId) == &Data[FIRST_SIZE + 1]);
 
     Grow(ReadMagic);
-    CHECK(OtherMagic == MAGIC);
+    HOST_CHECK(OtherMagic == MAGIC);
 
     Grow(ReadData);
-    CHECK(OtherData == &Data[3]);
+    HOST_CHECK(OtherData == &Data[3]);
 
     Grow(RemoveOne);
-    CHECK(OtherData == &Data[3]);
-    CHECK(get_Cookie_data(Ids[3]) == NULL);
-    CHECK(remove_Cookie(Ids[3]) == NULL);
+    HOST_CHECK(OtherData == &Data[3]);
+    HOST_CHECK(get_Cookie_data(Ids[3]) == NULL);
+    HOST_CHECK(remove_Cookie(Ids[3]) == NULL);
 
     Grow(Enumerate);
-    CHECK(OtherId == Ids[3]);
-    CHECK(OtherIndex == 4);
+    HOST_CHECK(OtherId == Ids[3]);
+    HOST_CHECK(OtherIndex == 4);
 
     RegisterAtoms();
 
-    printf("%d checks, %d failed\n", Checks, Failures);
-    return Failures != 0;
+    return HOST_CHECK_DONE();
 }

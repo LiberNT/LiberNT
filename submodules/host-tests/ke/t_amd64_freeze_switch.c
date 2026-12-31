@@ -111,7 +111,7 @@ int main(void)
 
     for (i = 0; i < CPUS; i++)
     {
-        Pcr[i].Self = (PKPCR)&Pcr[i];
+        Pcr[i].Self = (PVOID)&Pcr[i];
         Pcr[i].CurrentPrcb = &Pcr[i].Prcb;
         Pcr[i].Prcb.Number = i;
         KiProcessorBlock[i] = &Pcr[i].Prcb;

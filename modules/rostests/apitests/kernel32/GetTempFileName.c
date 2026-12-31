@@ -64,6 +64,71 @@ static void TestNoPath(PCWSTR Path)
     ok(!_wcsicmp(Name, L"\\abc1234.tmp"), "unexpected name '%S'\n", Name);
 }
 
+static void TestIdSource(PCWSTR Dir)
+{
+    DWORD Before[9], After[9];
+    WCHAR Name[MAX_PATH];
+    UINT Ids[9], i, Step;
+
+    for (i = 0; i < ARRAYSIZE(Ids); i++)
+    {
+        Before[i] = GetTickCount();
+        Ids[i] = GetTempFileNameW(Dir, L"idt", 0, Name);
+        After[i] = GetTickCount();
+        ok(Ids[i] != 0, "Call %u failed, error %lu\n", i, GetLastError());
+        ok(DeleteFileW(Name), "Call %u: deleting failed, error %lu\n", i, GetLastError());
+    }
+
+    /* An identifier is the tick count plus the number of identifiers the process has used, and never 0 */
+    for (i = 1; i < ARRAYSIZE(Ids); i++)
+    {
+        Step = (Ids[i] - Ids[i - 1] - 1) & 0xffff;
+        ok(Step >= Before[i] - After[i - 1] && Step <= After[i] - Before[i - 1] + (Ids[i] < Ids[i - 1]),
+           "Call %u: %x after %x, ticks %lu to %lu\n", i, Ids[i], Ids[i - 1], Before[i] - After[i - 1], After[i] - Before[i - 1]);
+    }
+}
+
+/* Two calls in one tick of the system time, the first name now belongs to a directory */
+static void TestDirectoryName(PCWSTR Dir)
+{
+    WCHAR Taken[MAX_PATH], Name[MAX_PATH];
+    CHAR DirA[MAX_PATH], NameA[MAX_PATH];
+    FILETIME Start, End;
+    UINT Id, IdA, i, Forced = 0;
+    DWORD Error, ErrorA;
+
+    WideCharToMultiByte(CP_ACP, 0, Dir, -1, DirA, ARRAYSIZE(DirA), NULL, NULL);
+    for (i = 0; i < 4096 && Forced < 8; i++)
+    {
+        GetSystemTimeAsFileTime(&Start);
+        Id = GetTempFileNameW(Dir, L"dir", 0, Taken);
+        ok(Id != 0, "GetTempFileNameW failed, error %lu\n", GetLastError());
+        if (!Id || !DeleteFileW(Taken) || !CreateDirectoryW(Taken, NULL))
+            break;
+        SetLastError(0xdeadbeef);
+        Id = GetTempFileNameW(Dir, L"dir", 0, Name);
+        Error = GetLastError();
+        SetLastError(0xdeadbeef);
+        IdA = GetTempFileNameA(DirA, "dir", 0, NameA);
+        ErrorA = GetLastError();
+        GetSystemTimeAsFileTime(&End);
+
+        if (Start.dwLowDateTime == End.dwLowDateTime)
+        {
+            Forced++;
+            ok(Id != 0, "GetTempFileNameW failed next to a directory, error %lu\n", Error);
+            ok(IdA != 0, "GetTempFileNameA failed next to a directory, error %lu\n", ErrorA);
+        }
+        if (Id)
+            DeleteFileW(Name);
+        if (IdA)
+            DeleteFileA(NameA);
+        RemoveDirectoryW(Taken);
+    }
+    if (Forced < 8)
+        skip("The system time moved in all but %u of %u rounds\n", Forced, i);
+}
+
 static void CleanupDir(PCWSTR Dir)
 {
     WCHAR Pattern[MAX_PATH], Path[MAX_PATH];
@@ -127,6 +192,8 @@ START_TEST(GetTempFileName)
     ok(GetFileAttributesW(Name) == INVALID_FILE_ATTRIBUTES, "file '%S' was created\n", Name);
 
     TestUniqueWord(Dir);
+    TestIdSource(Dir);
+    TestDirectoryName(Dir);
     First = GetTempFileNameW(Dir, L"abc", 0, Name);
     ok(First != 0, "GetTempFileNameW failed, error %lu\n", GetLastError());
     if (!First)

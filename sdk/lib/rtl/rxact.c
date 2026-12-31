@@ -3,691 +3,511 @@
  * LICENSE:     MIT (https://spdx.org/licenses/MIT)
  * PURPOSE:     Registry Transaction API
  * COPYRIGHT:   Copyright 2014 Timo Kreuzer <timo.kreuzer@reactos.org>
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
-
-/* INCLUDES *****************************************************************/
 
 #include <rtl.h>
 #include <ndk/cmfuncs.h>
-
 #define NDEBUG
 #include <debug.h>
 
-#define RXACT_DEFAULT_BUFFER_SIZE (4 * PAGE_SIZE)
+#define TAG_RXACT 'aXtR'
+#define RXACT_REVISION 1
+#define RXACT_INITIAL_SIZE 0x4000
+#define RXACT_DELETE 1
+#define RXACT_SET_VALUE 2
 
 typedef struct _RXACT_INFO
 {
     ULONG Revision;
-    ULONG Unknown1;
-    ULONG Unknown2;
-} RXACT_INFO, *PRXACT_INFO;
+    ULONG Reserved[2];
+} RXACT_INFO;
 
-typedef struct _RXACT_DATA
+typedef struct _RXACT_LOG
 {
-    ULONG ActionCount;
-    ULONG BufferSize;
-    ULONG CurrentSize;
-} RXACT_DATA, *PRXACT_DATA;
+    ULONG OperationCount;
+    ULONG LogSize;
+    ULONG LogSizeInUse;
+    ULONG Reserved;
+} RXACT_LOG, *PRXACT_LOG;
+
+/* The names and the value are stored behind the action, as offsets from the start of the log */
+typedef struct _RXACT_ACTION
+{
+    ULONG Size;
+    ULONG Operation;
+    UNICODE_STRING SubKeyName;
+    UNICODE_STRING AttributeName;
+    HANDLE KeyHandle;
+    ULONG ValueType;
+    ULONG ValueSize;
+    ULONG_PTR Value;
+} RXACT_ACTION, *PRXACT_ACTION;
 
 typedef struct _RXACT_CONTEXT
 {
     HANDLE RootDirectory;
     HANDLE KeyHandle;
-    BOOLEAN CanUseHandles;
-    PRXACT_DATA Data;
+    BOOLEAN HandlesValid;
+    PRXACT_LOG Log;
 } RXACT_CONTEXT, *PRXACT_CONTEXT;
 
-typedef struct _RXACT_ACTION
-{
-    ULONG Size;
-    ULONG Type;
-    UNICODE_STRING KeyName;
-    UNICODE_STRING ValueName;
-    HANDLE KeyHandle;
-    ULONG ValueType;
-    ULONG ValueDataSize;
-    PVOID ValueData;
-} RXACT_ACTION, *PRXACT_ACTION;
+C_ASSERT(sizeof(RXACT_INFO) == 12);
+C_ASSERT(sizeof(RXACT_LOG) == 16);
+C_ASSERT(sizeof(PVOID) != sizeof(ULONG64) || sizeof(RXACT_ACTION) == 0x40);
 
-enum
-{
-    RXactDeleteKey = 1,
-    RXactSetValueKey = 2,
-};
-
-/* FUNCTIONS *****************************************************************/
+static const UNICODE_STRING RXactKeyName = RTL_CONSTANT_STRING(L"RXACT");
+static const UNICODE_STRING RXactLogName = RTL_CONSTANT_STRING(L"Log");
+static const UNICODE_STRING RXactNoName = { 0, 0, NULL };
 
 static
-VOID
-NTAPI
-RXactInitializeContext(
-    PRXACT_CONTEXT Context,
-    HANDLE RootDirectory,
-    HANDLE KeyHandle)
+BOOLEAN
+RXactpRangeInside(
+    _In_ ULONG_PTR Offset,
+    _In_ ULONG Size,
+    _In_ ULONG_PTR Start,
+    _In_ ULONG_PTR End)
 {
-    Context->Data = NULL;
-    Context->RootDirectory = RootDirectory;
-    Context->CanUseHandles = TRUE;
-    Context->KeyHandle = KeyHandle;
+    return Offset >= Start && Offset <= End && Size <= End - Offset;
+}
+
+static
+BOOLEAN
+RXactpValidAction(
+    _In_ const RXACT_LOG *Log,
+    _In_ ULONG Offset)
+{
+    const RXACT_ACTION *Action = (const RXACT_ACTION *)((const UCHAR *)Log + Offset);
+    ULONG_PTR Start = (ULONG_PTR)Offset + sizeof(*Action), End;
+
+    if (Log->LogSizeInUse - Offset < sizeof(*Action) || Action->Size < sizeof(*Action) ||
+        Action->Size > Log->LogSizeInUse - Offset || Action->Size % sizeof(ULONG64) != 0)
+    {
+        return FALSE;
+    }
+
+    End = (ULONG_PTR)Offset + Action->Size;
+    return RXactpRangeInside((ULONG_PTR)Action->SubKeyName.Buffer, Action->SubKeyName.Length, Start, End) &&
+           RXactpRangeInside((ULONG_PTR)Action->AttributeName.Buffer, Action->AttributeName.Length, Start, End) &&
+           (Action->Operation != RXACT_SET_VALUE || RXactpRangeInside(Action->Value, Action->ValueSize, Start, End));
 }
 
 static
 NTSTATUS
-NTAPI
-RXactpOpenTargetKey(
-    HANDLE RootDirectory,
-    ULONG ActionType,
-    PUNICODE_STRING KeyName,
-    PHANDLE KeyHandle)
+RXactpOpenTarget(
+    _In_ PRXACT_CONTEXT Context,
+    _In_ const RXACT_ACTION *Action,
+    _In_ PUNICODE_STRING SubKeyName,
+    _Out_ PHANDLE Key)
 {
-    NTSTATUS Status;
-    ULONG Disposition;
     OBJECT_ATTRIBUTES ObjectAttributes;
 
-    /* Check what kind of action this is */
-    if (ActionType == RXactDeleteKey)
+    InitializeObjectAttributes(&ObjectAttributes, SubKeyName, OBJ_CASE_INSENSITIVE, Context->RootDirectory, NULL);
+    if (Action->Operation == RXACT_DELETE)
+        return ZwOpenKey(Key, DELETE, &ObjectAttributes);
+    return ZwCreateKey(Key, KEY_WRITE, &ObjectAttributes, 0, NULL, 0, NULL);
+}
+
+static
+NTSTATUS
+RXactpPerformAction(
+    _In_ PRXACT_CONTEXT Context,
+    _In_ ULONG Offset)
+{
+    PUCHAR Base = (PUCHAR)Context->Log;
+    PRXACT_ACTION Action = (PRXACT_ACTION)(Base + Offset);
+    UNICODE_STRING SubKeyName = Action->SubKeyName, AttributeName = Action->AttributeName;
+    BOOLEAN Opened = Action->KeyHandle == INVALID_HANDLE_VALUE;
+    HANDLE Key = Action->KeyHandle;
+    NTSTATUS Status;
+
+    SubKeyName.Buffer = (PWSTR)(Base + (ULONG_PTR)SubKeyName.Buffer);
+    AttributeName.Buffer = (PWSTR)(Base + (ULONG_PTR)AttributeName.Buffer);
+    if (Opened)
     {
-        /* This is a delete, so open the key for delete */
-        InitializeObjectAttributes(&ObjectAttributes,
-                                   KeyName,
-                                   OBJ_CASE_INSENSITIVE,
-                                   RootDirectory,
-                                   NULL);
-        Status = ZwOpenKey(KeyHandle, DELETE, &ObjectAttributes);
-    }
-    else if (ActionType == RXactSetValueKey)
-    {
-        /* This is a create, so open or create with write access */
-        InitializeObjectAttributes(&ObjectAttributes,
-                                   KeyName,
-                                   OBJ_CASE_INSENSITIVE | OBJ_OPENIF,
-                                   RootDirectory,
-                                   NULL);
-        Status = ZwCreateKey(KeyHandle,
-                             KEY_WRITE,
-                             &ObjectAttributes,
-                             0,
-                             NULL,
-                             0,
-                             &Disposition);
-    }
-    else
-    {
-        return STATUS_INVALID_PARAMETER;
+        Status = RXactpOpenTarget(Context, Action, &SubKeyName, &Key);
+        if (Status == STATUS_OBJECT_NAME_NOT_FOUND && Action->Operation == RXACT_DELETE)
+            return STATUS_SUCCESS;
+        if (!NT_SUCCESS(Status))
+            return Status;
     }
 
+    if (Action->Operation == RXACT_DELETE)
+        Status = ZwDeleteKey(Key);
+    else
+        Status = ZwSetValueKey(Key, &AttributeName, 0, Action->ValueType, Base + Action->Value, Action->ValueSize);
+
+    if (Opened)
+        ZwClose(Key);
     return Status;
 }
 
 static
 NTSTATUS
-NTAPI
 RXactpCommit(
-    PRXACT_CONTEXT Context)
+    _In_ PRXACT_CONTEXT Context)
 {
-    PRXACT_DATA Data;
+    PRXACT_LOG Log = Context->Log;
+    ULONG Index, Offset = sizeof(*Log);
     PRXACT_ACTION Action;
-    NTSTATUS Status, TmpStatus;
-    HANDLE KeyHandle;
-    ULONG i;
+    NTSTATUS Status;
 
-    Data = Context->Data;
-
-    /* The first action record starts after the data header */
-    Action = (PRXACT_ACTION)(Data + 1);
-
-    /* Loop all recorded actions */
-    for (i = 0; i < Data->ActionCount; i++)
+    for (Index = 0; Index < Log->OperationCount; Index++)
     {
-        /* Translate relative offsets to actual pointers */
-        Action->KeyName.Buffer = (PWSTR)((PUCHAR)Data + (ULONG_PTR)Action->KeyName.Buffer);
-        Action->ValueName.Buffer = (PWSTR)((PUCHAR)Data + (ULONG_PTR)Action->ValueName.Buffer);
-        Action->ValueData = (PUCHAR)Data + (ULONG_PTR)Action->ValueData;
-
-        /* Check what kind of action this is */
-        if (Action->Type == RXactDeleteKey)
-        {
-            /* This is a delete action. Check if we can use a handle */
-            if ((Action->KeyHandle != INVALID_HANDLE_VALUE) && Context->CanUseHandles)
-            {
-                /* Delete the key by the given handle */
-                Status = ZwDeleteKey(Action->KeyHandle);
-                if (!NT_SUCCESS(Status))
-                {
-                    return Status;
-                }
-            }
-            else
-            {
-                /* We cannot use a handle, open the key first by it's name */
-                Status = RXactpOpenTargetKey(Context->RootDirectory,
-                                             RXactDeleteKey,
-                                             &Action->KeyName,
-                                             &KeyHandle);
-                if (NT_SUCCESS(Status))
-                {
-                    Status = ZwDeleteKey(KeyHandle);
-                    TmpStatus = NtClose(KeyHandle);
-                    ASSERT(NT_SUCCESS(TmpStatus));
-                    if (!NT_SUCCESS(Status))
-                    {
-                        return Status;
-                    }
-                }
-                else
-                {
-                    /* Failed to open the key, it's ok, if it was not found */
-                    if (Status != STATUS_OBJECT_NAME_NOT_FOUND)
-                        return Status;
-                }
-            }
-        }
-        else if (Action->Type == RXactSetValueKey)
-        {
-            /* This is a set action. Check if we can use a handle */
-            if ((Action->KeyHandle != INVALID_HANDLE_VALUE) && Context->CanUseHandles)
-            {
-                /* Set the key value using the given key handle */
-                Status = ZwSetValueKey(Action->KeyHandle,
-                                       &Action->ValueName,
-                                       0,
-                                       Action->ValueType,
-                                       Action->ValueData,
-                                       Action->ValueDataSize);
-                if (!NT_SUCCESS(Status))
-                {
-                    return Status;
-                }
-            }
-            else
-            {
-                /* We cannot use a handle, open the key first by it's name */
-                Status = RXactpOpenTargetKey(Context->RootDirectory,
-                                             RXactSetValueKey,
-                                             &Action->KeyName,
-                                             &KeyHandle);
-                if (!NT_SUCCESS(Status))
-                {
-                    return Status;
-                }
-
-                /* Set the key value */
-                Status = ZwSetValueKey(KeyHandle,
-                                       &Action->ValueName,
-                                       0,
-                                       Action->ValueType,
-                                       Action->ValueData,
-                                       Action->ValueDataSize);
-
-                TmpStatus = NtClose(KeyHandle);
-                ASSERT(NT_SUCCESS(TmpStatus));
-
-                if (!NT_SUCCESS(Status))
-                {
-                    return Status;
-                }
-            }
-        }
-        else
-        {
-            ASSERT(FALSE);
+        if (!RXactpValidAction(Log, Offset))
             return STATUS_INVALID_PARAMETER;
-        }
+        Action = (PRXACT_ACTION)((PUCHAR)Log + Offset);
+        if (Action->Operation != RXACT_DELETE && Action->Operation != RXACT_SET_VALUE)
+            return STATUS_INVALID_PARAMETER;
 
-        /* Go to the next action record */
-        Action = (PRXACT_ACTION)((PUCHAR)Action + Action->Size);
+        Status = RXactpPerformAction(Context, Offset);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        Offset += Action->Size;
     }
-
     return STATUS_SUCCESS;
 }
 
 NTSTATUS
 NTAPI
 RtlStartRXact(
-    PRXACT_CONTEXT Context)
+    _Inout_ PRXACT_CONTEXT Context)
 {
-    PRXACT_DATA Buffer;
+    PRXACT_LOG Log;
 
-    /* We must not have a buffer yet */
-    if (Context->Data != NULL)
-    {
+    if (Context->Log != NULL)
         return STATUS_RXACT_INVALID_STATE;
-    }
 
-    /* Allocate a buffer */
-    Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, RXACT_DEFAULT_BUFFER_SIZE);
-    if (Buffer == NULL)
-    {
+    Log = RtlpAllocateMemory(RXACT_INITIAL_SIZE, TAG_RXACT);
+    if (Log == NULL)
         return STATUS_NO_MEMORY;
-    }
 
-    /* Initialize the buffer */
-    Buffer->ActionCount = 0;
-    Buffer->BufferSize = RXACT_DEFAULT_BUFFER_SIZE;
-    Buffer->CurrentSize = sizeof(RXACT_DATA);
-    Context->Data = Buffer;
-
+    Log->OperationCount = 0;
+    Log->LogSize = RXACT_INITIAL_SIZE;
+    Log->LogSizeInUse = sizeof(*Log);
+    Log->Reserved = 0;
+    Context->Log = Log;
     return STATUS_SUCCESS;
 }
 
 NTSTATUS
 NTAPI
 RtlAbortRXact(
-    PRXACT_CONTEXT Context)
+    _Inout_ PRXACT_CONTEXT Context)
 {
-    /* We must have a data buffer */
-    if (Context->Data == NULL)
-    {
+    if (Context->Log == NULL)
         return STATUS_RXACT_INVALID_STATE;
-    }
 
-    /* Free the buffer */
-    RtlFreeHeap(RtlGetProcessHeap(), 0, Context->Data);
-
-    /* Reinitialize the context */
-    RXactInitializeContext(Context, Context->RootDirectory, Context->KeyHandle);
-
+    RtlpFreeMemory(Context->Log, TAG_RXACT);
+    Context->Log = NULL;
     return STATUS_SUCCESS;
 }
 
+static
 NTSTATUS
-NTAPI
-RtlInitializeRXact(
-    HANDLE RootDirectory,
-    BOOLEAN Commit,
-    PRXACT_CONTEXT *OutContext)
+RXactpReserve(
+    _Inout_ PRXACT_CONTEXT Context,
+    _In_ ULONG Size)
 {
-    NTSTATUS Status, TmpStatus;
-    PRXACT_CONTEXT Context;
-    PKEY_VALUE_FULL_INFORMATION KeyValueInformation;
-    KEY_VALUE_BASIC_INFORMATION KeyValueBasicInfo;
-    UNICODE_STRING ValueName;
-    UNICODE_STRING KeyName;
-    OBJECT_ATTRIBUTES ObjectAttributes;
-    RXACT_INFO TransactionInfo;
-    ULONG Disposition;
-    ULONG ValueType;
-    ULONG ValueDataLength;
-    ULONG Length;
-    HANDLE KeyHandle;
+    PRXACT_LOG Log = Context->Log, Larger;
+    ULONG NewSize = Log->LogSize;
 
-    /* Open or create the 'RXACT' key in the root directory */
-    RtlInitUnicodeString(&KeyName, L"RXACT");
-    InitializeObjectAttributes(&ObjectAttributes,
-                               &KeyName,
-                               OBJ_CASE_INSENSITIVE | OBJ_OPENIF,
-                               RootDirectory,
-                               NULL);
-    Status = ZwCreateKey(&KeyHandle,
-                         KEY_READ | KEY_WRITE | DELETE,
-                         &ObjectAttributes,
-                         0,
-                         NULL,
-                         0,
-                         &Disposition);
-    if (!NT_SUCCESS(Status))
+    ASSERT(Log->LogSizeInUse <= Log->LogSize);
+    while (NewSize - Log->LogSizeInUse < Size)
     {
-        return Status;
-    }
-
-    /* Allocate a new context */
-    Context = RtlAllocateHeap(RtlGetProcessHeap(), 0, sizeof(*Context));
-    *OutContext = Context;
-    if (Context == NULL)
-    {
-        TmpStatus = ZwDeleteKey(KeyHandle);
-        ASSERT(NT_SUCCESS(TmpStatus));
-
-        TmpStatus = NtClose(KeyHandle);
-        ASSERT(NT_SUCCESS(TmpStatus));
-
-        return STATUS_NO_MEMORY;
-    }
-
-    /* Initialize the context */
-    RXactInitializeContext(Context, RootDirectory, KeyHandle);
-
-    /* Check if we created a new key */
-    if (Disposition == REG_CREATED_NEW_KEY)
-    {
-        /* The key is new, set the default value */
-        TransactionInfo.Revision = 1;
-        RtlInitUnicodeString(&ValueName, NULL);
-        Status = ZwSetValueKey(KeyHandle,
-                               &ValueName,
-                               0,
-                               REG_NONE,
-                               &TransactionInfo,
-                               sizeof(TransactionInfo));
-        if (!NT_SUCCESS(Status))
-        {
-            TmpStatus = ZwDeleteKey(KeyHandle);
-            ASSERT(NT_SUCCESS(TmpStatus));
-
-            TmpStatus = NtClose(KeyHandle);
-            ASSERT(NT_SUCCESS(TmpStatus));
-
-            RtlFreeHeap(RtlGetProcessHeap(), 0, *OutContext);
-            return Status;
-        }
-
-        return STATUS_RXACT_STATE_CREATED;
-    }
-    else
-    {
-        /* The key exited, get the default key value */
-        ValueDataLength = sizeof(TransactionInfo);
-        Status = RtlpNtQueryValueKey(KeyHandle,
-                                     &ValueType,
-                                     &TransactionInfo,
-                                     &ValueDataLength,
-                                     0);
-        if (!NT_SUCCESS(Status))
-        {
-            TmpStatus = NtClose(KeyHandle);
-            ASSERT(NT_SUCCESS(TmpStatus));
-            RtlFreeHeap(RtlGetProcessHeap(), 0, Context);
-            return Status;
-        }
-
-        /* Check if the value date is valid */
-        if ((ValueDataLength != sizeof(TransactionInfo)) ||
-            (TransactionInfo.Revision != 1))
-        {
-            TmpStatus = NtClose(KeyHandle);
-            ASSERT(NT_SUCCESS(TmpStatus));
-            RtlFreeHeap(RtlGetProcessHeap(), 0, Context);
-            return STATUS_UNKNOWN_REVISION;
-        }
-
-        /* Query the 'Log' key value */
-        RtlInitUnicodeString(&ValueName, L"Log");
-        Status = ZwQueryValueKey(KeyHandle,
-                                 &ValueName,
-                                 KeyValueBasicInformation,
-                                 &KeyValueBasicInfo,
-                                 sizeof(KeyValueBasicInfo),
-                                 &Length);
-        if (!NT_SUCCESS(Status))
-        {
-            /* There is no 'Log', so we are done */
-            return STATUS_SUCCESS;
-        }
-
-        /* Check if the caller asked to commit the current state */
-        if (!Commit)
-        {
-            /* We have a log, that must be committed first! */
-            return STATUS_RXACT_COMMIT_NECESSARY;
-        }
-
-        /* Query the size of the 'Log' key value */
-        Status = ZwQueryValueKey(KeyHandle,
-                                 &ValueName,
-                                 KeyValueFullInformation,
-                                 NULL,
-                                 0,
-                                 &Length);
-        if (Status != STATUS_BUFFER_TOO_SMALL)
-        {
-            return Status;
-        }
-
-        /* Allocate a buffer for the key value information */
-        KeyValueInformation = RtlAllocateHeap(RtlGetProcessHeap(), 0, Length);
-        if (KeyValueInformation == NULL)
-        {
+        if (NewSize > MAXLONG)
             return STATUS_NO_MEMORY;
-        }
-
-        /* Query the 'Log' key value */
-        Status = ZwQueryValueKey(KeyHandle,
-                                 &ValueName,
-                                 KeyValueFullInformation,
-                                 KeyValueInformation,
-                                 Length,
-                                 &Length);
-        if (!NT_SUCCESS(Status))
-        {
-            RtlFreeHeap(RtlGetProcessHeap(), 0, KeyValueInformation);
-            RtlFreeHeap(RtlGetProcessHeap(), 0, Context);
-            return Status;
-        }
-
-        /* Set the Data pointer to the key value data */
-        Context->Data = (PRXACT_DATA)((PUCHAR)KeyValueInformation +
-                                      KeyValueInformation->DataOffset);
-
-        /* This is an old log, don't use handles when committing! */
-        Context->CanUseHandles = FALSE;
-
-        /* Commit the data */
-        Status = RXactpCommit(Context);
-        if (!NT_SUCCESS(Status))
-        {
-            RtlFreeHeap(RtlGetProcessHeap(), 0, KeyValueInformation);
-            RtlFreeHeap(RtlGetProcessHeap(), 0, Context);
-            return Status;
-        }
-
-        /* Delete the old key */
-        Status = NtDeleteValueKey(KeyHandle, &ValueName);
-        ASSERT(NT_SUCCESS(Status));
-
-        /* Set the data member to the allocated buffer, so it will get freed */
-        Context->Data = (PRXACT_DATA)KeyValueInformation;
-
-        /* Abort the old transaction */
-        Status = RtlAbortRXact(Context);
-        ASSERT(NT_SUCCESS(Status));
-
-        return Status;
+        NewSize *= 2;
     }
+    if (NewSize == Log->LogSize)
+        return STATUS_SUCCESS;
+
+    Larger = RtlpAllocateMemory(NewSize, TAG_RXACT);
+    if (Larger == NULL)
+        return STATUS_NO_MEMORY;
+    RtlCopyMemory(Larger, Log, Log->LogSizeInUse);
+    Larger->LogSize = NewSize;
+    RtlpFreeMemory(Log, TAG_RXACT);
+    Context->Log = Larger;
+    return STATUS_SUCCESS;
+}
+
+static
+ULONG
+RXactpAppend(
+    _Inout_ PRXACT_LOG Log,
+    _Inout_ PULONG Offset,
+    _In_reads_bytes_opt_(Size) const VOID *Data,
+    _In_ ULONG Size)
+{
+    ULONG Start = *Offset, Padded = (ULONG)ROUND_UP(Size, sizeof(ULONG));
+
+    RtlCopyMemory((PUCHAR)Log + Start, Data, Size);
+    RtlZeroMemory((PUCHAR)Log + Start + Size, Padded - Size);
+    *Offset = Start + Padded;
+    return Start;
 }
 
 NTSTATUS
 NTAPI
 RtlAddAttributeActionToRXact(
-    PRXACT_CONTEXT Context,
-    ULONG ActionType,
-    PUNICODE_STRING KeyName,
-    HANDLE KeyHandle,
-    PUNICODE_STRING ValueName,
-    ULONG ValueType,
-    PVOID ValueData,
-    ULONG ValueDataSize)
+    _Inout_ PRXACT_CONTEXT Context,
+    _In_ ULONG Operation,
+    _In_ PUNICODE_STRING SubKeyName,
+    _In_ HANDLE KeyHandle,
+    _In_ PUNICODE_STRING AttributeName,
+    _In_ ULONG NewValueType,
+    _In_reads_bytes_opt_(NewValueLength) PVOID NewValue,
+    _In_ ULONG NewValueLength)
 {
-    ULONG ActionSize;
-    ULONG RequiredSize;
-    ULONG BufferSize;
-    ULONG CurrentOffset;
-    PRXACT_DATA NewData;
+    ULONG Names, Size, Offset, Stored = Operation == RXACT_SET_VALUE ? NewValueLength : 0;
     PRXACT_ACTION Action;
+    PRXACT_LOG Log;
+    NTSTATUS Status;
 
-    /* Validate ActionType parameter */
-    if ((ActionType != RXactDeleteKey) && (ActionType != RXactSetValueKey))
-    {
+    if (Context->Log == NULL)
+        return STATUS_RXACT_INVALID_STATE;
+    if (Operation != RXACT_DELETE && Operation != RXACT_SET_VALUE)
         return STATUS_INVALID_PARAMETER;
-    }
 
-    /* Calculate the size of the new action record */
-    ActionSize = ALIGN_UP_BY(ValueName->Length, sizeof(ULONG)) +
-                 ALIGN_UP_BY(ValueDataSize, sizeof(ULONG)) +
-                 ALIGN_UP_BY(KeyName->Length, sizeof(ULONG)) +
-                 ALIGN_UP_BY(sizeof(RXACT_ACTION), sizeof(ULONG));
-
-    /* Calculate the new buffer size we need */
-    RequiredSize = ActionSize + Context->Data->CurrentSize;
-
-    /* Check for integer overflow */
-    if (RequiredSize < ActionSize)
-    {
+    Names = (ULONG)(ROUND_UP(SubKeyName->Length, sizeof(ULONG)) + ROUND_UP(AttributeName->Length, sizeof(ULONG)));
+    if (Stored > MAXLONG - Names - sizeof(*Action) - sizeof(ULONG64))
         return STATUS_NO_MEMORY;
-    }
+    Size = (ULONG)ROUND_UP(sizeof(*Action) + Names + ROUND_UP(Stored, sizeof(ULONG)), sizeof(ULONG64));
+    Status = RXactpReserve(Context, Size);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
-    /* Check if the buffer is large enough */
-    BufferSize = Context->Data->BufferSize;
-    if (RequiredSize > BufferSize)
-    {
-        /* Increase by a factor of 2, until it is large enough */
-        while (BufferSize < RequiredSize)
-        {
-            BufferSize *= 2;
-        }
-
-        /* Allocate a new buffer from the heap */
-        NewData = RtlAllocateHeap(RtlGetProcessHeap(), 0, BufferSize);
-        if (NewData == NULL)
-        {
-            return STATUS_NO_MEMORY;
-        }
-
-        /* Copy the old buffer to the new one */
-        RtlCopyMemory(NewData, Context->Data, Context->Data->CurrentSize);
-
-        /* Free the old buffer and use the new one */
-        RtlFreeHeap(RtlGetProcessHeap(), 0, Context->Data);
-        Context->Data = NewData;
-        NewData->BufferSize = BufferSize;
-    }
-
-    /* Get the next action record */
-    Action = (RXACT_ACTION *)((PUCHAR)Context->Data + Context->Data->CurrentSize);
-
-    /* Fill in the fields */
-    Action->Size = ActionSize;
-    Action->Type = ActionType;
-    Action->KeyName = *KeyName;
-    Action->ValueName = *ValueName;
-    Action->ValueType = ValueType;
-    Action->ValueDataSize = ValueDataSize;
+    Log = Context->Log;
+    Offset = Log->LogSizeInUse;
+    Action = (PRXACT_ACTION)((PUCHAR)Log + Offset);
+    RtlZeroMemory(Action, sizeof(*Action));
+    Action->Size = Size;
+    Action->Operation = Operation;
+    Action->SubKeyName = *SubKeyName;
+    Action->AttributeName = *AttributeName;
     Action->KeyHandle = KeyHandle;
+    Action->ValueType = NewValueType;
+    Action->ValueSize = NewValueLength;
 
-    /* Copy the key name (and convert the pointer to a buffer offset) */
-    CurrentOffset = Context->Data->CurrentSize + sizeof(RXACT_ACTION);
-    Action->KeyName.Buffer = UlongToPtr(CurrentOffset);
-    RtlCopyMemory((PUCHAR)Context->Data + CurrentOffset,
-                  KeyName->Buffer,
-                  KeyName->Length);
+    Offset += sizeof(*Action);
+    Action->SubKeyName.Buffer = (PWSTR)(ULONG_PTR)RXactpAppend(Log, &Offset, SubKeyName->Buffer, SubKeyName->Length);
+    Action->AttributeName.Buffer = (PWSTR)(ULONG_PTR)RXactpAppend(Log, &Offset, AttributeName->Buffer, AttributeName->Length);
+    if (Operation == RXACT_SET_VALUE)
+        Action->Value = RXactpAppend(Log, &Offset, NewValue, NewValueLength);
 
-    /* Copy the value name (and convert the pointer to a buffer offset) */
-    CurrentOffset += ALIGN_UP_BY(KeyName->Length, sizeof(ULONG));
-    Action->ValueName.Buffer = UlongToPtr(CurrentOffset);
-    RtlCopyMemory((PUCHAR)Context->Data + CurrentOffset,
-                  ValueName->Buffer,
-                  ValueName->Length);
-
-    /* Update the offset */
-    CurrentOffset += ALIGN_UP_BY(ValueName->Length, sizeof(ULONG));
-
-    /* Is this a set action? */
-    if (ActionType == RXactSetValueKey)
-    {
-        /* Copy the key value data as well */
-        Action->ValueData = UlongToPtr(CurrentOffset);
-        RtlCopyMemory((PUCHAR)Context->Data + CurrentOffset,
-                      ValueData,
-                      ValueDataSize);
-        CurrentOffset += ALIGN_UP_BY(ValueDataSize, sizeof(ULONG));
-    }
-
-    /* Update data site and action count */
-    Context->Data->CurrentSize = CurrentOffset;
-    Context->Data->ActionCount++;
-
+    ASSERT(Offset <= Log->LogSizeInUse + Size);
+    Log->LogSizeInUse += Size;
+    Log->OperationCount++;
+    ASSERT(Log->LogSizeInUse <= Log->LogSize);
     return STATUS_SUCCESS;
 }
 
 NTSTATUS
 NTAPI
 RtlAddActionToRXact(
-    PRXACT_CONTEXT Context,
-    ULONG ActionType,
-    PUNICODE_STRING KeyName,
-    ULONG ValueType,
-    PVOID ValueData,
-    ULONG ValueDataSize)
+    _Inout_ PRXACT_CONTEXT Context,
+    _In_ ULONG Operation,
+    _In_ PUNICODE_STRING SubKeyName,
+    _In_ ULONG NewKeyValueType,
+    _In_reads_bytes_opt_(NewKeyValueLength) PVOID NewKeyValue,
+    _In_ ULONG NewKeyValueLength)
 {
-    UNICODE_STRING ValueName;
+    return RtlAddAttributeActionToRXact(Context, Operation, SubKeyName, INVALID_HANDLE_VALUE, (PUNICODE_STRING)&RXactNoName,
+                                        NewKeyValueType, NewKeyValue, NewKeyValueLength);
+}
 
-    /* Create a key and set the default key value or delete a key. */
-    RtlInitUnicodeString(&ValueName, NULL);
-    return RtlAddAttributeActionToRXact(Context,
-                                        ActionType,
-                                        KeyName,
-                                        INVALID_HANDLE_VALUE,
-                                        &ValueName,
-                                        ValueType,
-                                        ValueData,
-                                        ValueDataSize);
+/* The log is on disk before the first action runs, so a crash in between is repaired by the next initialization */
+static
+NTSTATUS
+RXactpApply(
+    _Inout_ PRXACT_CONTEXT Context,
+    _In_ BOOLEAN Flush)
+{
+    NTSTATUS Status, DeleteStatus;
+
+    if (Context->Log == NULL)
+        return STATUS_RXACT_INVALID_STATE;
+
+    Status = ZwSetValueKey(Context->KeyHandle, (PUNICODE_STRING)&RXactLogName, 0, REG_NONE, Context->Log,
+                           Context->Log->LogSizeInUse);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (Flush)
+    {
+        Status = ZwFlushKey(Context->KeyHandle);
+        if (!NT_SUCCESS(Status))
+        {
+            ZwDeleteValueKey(Context->KeyHandle, (PUNICODE_STRING)&RXactLogName);
+            return Status;
+        }
+    }
+
+    Status = RXactpCommit(Context);
+    DeleteStatus = ZwDeleteValueKey(Context->KeyHandle, (PUNICODE_STRING)&RXactLogName);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (!NT_SUCCESS(DeleteStatus))
+        return DeleteStatus;
+    return RtlAbortRXact(Context);
 }
 
 NTSTATUS
 NTAPI
 RtlApplyRXactNoFlush(
-    PRXACT_CONTEXT Context)
+    _Inout_ PRXACT_CONTEXT Context)
 {
-    NTSTATUS Status;
-
-    /* Commit the transaction */
-    Status = RXactpCommit(Context);
-    if (!NT_SUCCESS(Status))
-    {
-        return Status;
-    }
-
-    /* Reset the transaction */
-    Status = RtlAbortRXact(Context);
-    ASSERT(NT_SUCCESS(Status));
-
-    return Status;
+    return RXactpApply(Context, FALSE);
 }
 
 NTSTATUS
 NTAPI
 RtlApplyRXact(
-    PRXACT_CONTEXT Context)
+    _Inout_ PRXACT_CONTEXT Context)
 {
-    UNICODE_STRING ValueName;
-    NTSTATUS Status;
-
-    /* Temporarily safe the current transaction in the 'Log' key value */
-    RtlInitUnicodeString(&ValueName, L"Log");
-    Status = ZwSetValueKey(Context->KeyHandle,
-                           &ValueName,
-                           0,
-                           REG_BINARY,
-                           Context->Data,
-                           Context->Data->CurrentSize);
-    if (!NT_SUCCESS(Status))
-    {
-        return Status;
-    }
-
-    /* Flush the key */
-    Status = NtFlushKey(Context->KeyHandle);
-    if (!NT_SUCCESS(Status))
-    {
-        NtDeleteValueKey(Context->KeyHandle, &ValueName);
-        return Status;
-    }
-
-    /* Now commit the transaction */
-    Status = RXactpCommit(Context);
-    if (!NT_SUCCESS(Status))
-    {
-        NtDeleteValueKey(Context->KeyHandle, &ValueName);
-        return Status;
-    }
-
-    /* Delete the 'Log' key value */
-    Status = NtDeleteValueKey(Context->KeyHandle, &ValueName);
-    ASSERT(NT_SUCCESS(Status));
-
-    /* Reset the transaction */
-    Status = RtlAbortRXact(Context);
-    ASSERT(NT_SUCCESS(Status));
-
-    return STATUS_SUCCESS;
+    return RXactpApply(Context, TRUE);
 }
 
+static
+NTSTATUS
+RXactpReadValue(
+    _In_ HANDLE Key,
+    _In_ const UNICODE_STRING *Name,
+    _Outptr_ PKEY_VALUE_PARTIAL_INFORMATION *Value)
+{
+    PKEY_VALUE_PARTIAL_INFORMATION Buffer = NULL;
+    ULONG Size = 0;
+    NTSTATUS Status;
+
+    for (;;)
+    {
+        Status = ZwQueryValueKey(Key, (PUNICODE_STRING)Name, KeyValuePartialInformation, Buffer, Size, &Size);
+        if (NT_SUCCESS(Status))
+        {
+            ASSERT(Buffer != NULL);
+            *Value = Buffer;
+            return STATUS_SUCCESS;
+        }
+        if (Buffer != NULL)
+            RtlpFreeMemory(Buffer, TAG_RXACT);
+        if (Status != STATUS_BUFFER_TOO_SMALL && Status != STATUS_BUFFER_OVERFLOW)
+            return Status;
+        Buffer = RtlpAllocateMemory(Size, TAG_RXACT);
+        if (Buffer == NULL)
+            return STATUS_NO_MEMORY;
+    }
+}
+
+static
+NTSTATUS
+RXactpCheckRevision(
+    _In_ HANDLE Key)
+{
+    PKEY_VALUE_PARTIAL_INFORMATION Value;
+    NTSTATUS Status;
+
+    Status = RXactpReadValue(Key, &RXactNoName, &Value);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (Value->DataLength > sizeof(RXACT_INFO))
+        Status = STATUS_BUFFER_OVERFLOW;
+    else if (Value->DataLength != sizeof(RXACT_INFO) || *(ULONG UNALIGNED *)Value->Data != RXACT_REVISION)
+        Status = STATUS_UNKNOWN_REVISION;
+    RtlpFreeMemory(Value, TAG_RXACT);
+    return Status;
+}
+
+static
+NTSTATUS
+RXactpRecover(
+    _Inout_ PRXACT_CONTEXT Context,
+    _In_ BOOLEAN Commit)
+{
+    PKEY_VALUE_PARTIAL_INFORMATION Value;
+    PRXACT_LOG Log;
+    ULONG Size;
+    NTSTATUS Status;
+
+    Status = RXactpReadValue(Context->KeyHandle, &RXactLogName, &Value);
+    if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
+        return STATUS_SUCCESS;
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (!Commit)
+    {
+        RtlpFreeMemory(Value, TAG_RXACT);
+        return STATUS_RXACT_COMMIT_NECESSARY;
+    }
+
+    Size = (ULONG)ROUND_UP(max(Value->DataLength, sizeof(*Log)), sizeof(ULONG64));
+    Log = RtlpAllocateMemory(Size, TAG_RXACT);
+    if (Log == NULL)
+    {
+        RtlpFreeMemory(Value, TAG_RXACT);
+        return STATUS_NO_MEMORY;
+    }
+    RtlZeroMemory(Log, Size);
+    RtlCopyMemory(Log, Value->Data, Value->DataLength);
+    RtlpFreeMemory(Value, TAG_RXACT);
+    Log->LogSize = Size;
+    Log->LogSizeInUse = Size;
+
+    Context->Log = Log;
+    Status = RXactpCommit(Context);
+    if (NT_SUCCESS(Status))
+        Status = ZwDeleteValueKey(Context->KeyHandle, (PUNICODE_STRING)&RXactLogName);
+    if (!NT_SUCCESS(Status))
+    {
+        Context->HandlesValid = FALSE;
+        return Status;
+    }
+    return RtlAbortRXact(Context);
+}
+
+/* Once the key is open the context goes to the caller, even when the state in the key is refused */
+NTSTATUS
+NTAPI
+RtlInitializeRXact(
+    _In_ HANDLE RootDirectory,
+    _In_ BOOLEAN Commit,
+    _Outptr_ PRXACT_CONTEXT *OutContext)
+{
+    static const RXACT_INFO Info = { RXACT_REVISION };
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    PRXACT_CONTEXT Context;
+    ULONG Disposition;
+    HANDLE Key;
+    NTSTATUS Status;
+
+    InitializeObjectAttributes(&ObjectAttributes, (PUNICODE_STRING)&RXactKeyName, OBJ_CASE_INSENSITIVE | OBJ_OPENIF,
+                               RootDirectory, NULL);
+    Status = ZwCreateKey(&Key, KEY_READ | KEY_WRITE | DELETE, &ObjectAttributes, 0, NULL, 0, &Disposition);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Context = RtlpAllocateMemory(sizeof(*Context), TAG_RXACT);
+    if (Context == NULL)
+    {
+        ZwClose(Key);
+        return STATUS_NO_MEMORY;
+    }
+    Context->RootDirectory = RootDirectory;
+    Context->KeyHandle = Key;
+    Context->HandlesValid = TRUE;
+    Context->Log = NULL;
+    *OutContext = Context;
+
+    if (Disposition == REG_CREATED_NEW_KEY)
+    {
+        Status = ZwSetValueKey(Key, (PUNICODE_STRING)&RXactNoName, 0, REG_NONE, (PVOID)&Info, sizeof(Info));
+        return NT_SUCCESS(Status) ? STATUS_RXACT_STATE_CREATED : Status;
+    }
+
+    Status = RXactpCheckRevision(Key);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    return RXactpRecover(Context, Commit);
+}
