@@ -38,6 +38,7 @@ list(APPEND SOURCE
     Embed.cpp
     FieldCover.c
     HostCallDownload.c
+    HostCallFlags.c
     HTMLAttributeCollection.c
     HTMLTableElement.c
     HTMLDocument.c

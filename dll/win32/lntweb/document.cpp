@@ -4162,6 +4162,8 @@ Document::InvokeMember(IDispatch *Target, DISPID Id, ExternalCall &Call)
             break;
         default:
             Flags = DISPATCH_METHOD;
+            if (!Arguments.empty() && !Call.Discarded && Id != DISPID_VALUE)
+                Flags |= DISPATCH_PROPERTYGET;
             break;
     }
     VariantInit(&Result);
