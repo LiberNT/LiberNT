@@ -1303,6 +1303,40 @@ Describe(LivePicture &Container, const litehtml::document::ptr &Document)
     return Boxes + Tree.Text;
 }
 
+/* A box in columns keeps its place when its layout is used again */
+static void
+TestColumnsAgain(void)
+{
+    static const char Style[] =
+        "<!DOCTYPE html><style>body{margin:0}i{display:inline-block;width:30px;height:20px;vertical-align:top}"
+        ".m{columns:2;column-gap:10px;width:70px;line-height:0}.r{overflow:hidden}</style>";
+    static const char Columns[] = "<div class=m><div class=r><i></i><i></i><i></i><i></i></div></div>";
+    static const char *const Around[][2] =
+    {
+        { "", "" },
+        { "<div style='display:flex;width:50%;position:absolute'>", "</div>" },
+        { "<div style='display:grid;align-items:start'><div>", "</div></div>" },
+        { "<div style='display:inline-flex;flex-direction:column'><div style='display:flex'>", "</div></div>" },
+    };
+
+    for (const auto &Pair : Around)
+    {
+        PictureContainer Container;
+        litehtml::document::ptr Document = Load(Container, std::string(Style) + Pair[0] + Columns + Pair[1]);
+        std::string Places;
+
+        for (const litehtml::element::ptr &Element : Document->root()->select_all("i"))
+        {
+            litehtml::position Place = Element->get_placement();
+
+            Places += std::to_string(int(Place.x)) + "," + std::to_string(int(Place.y)) + " ";
+        }
+        if (Places != "0,0 0,20 40,0 40,20 ")
+            printf("columns in '%s': %s\n", Pair[0], Places.c_str());
+        CHECK(Places == "0,0 0,20 40,0 40,20 ");
+    }
+}
+
 /* A document that is changed in place is the same as one that is created from the new text */
 static void
 TestLiveDocument(void)
@@ -1457,6 +1491,7 @@ main(int argc, char **argv)
     TestGeneratedOnce();
     TestLaidOutOnce();
     TestDrawnAgain();
+    TestColumnsAgain();
     TestLiveDocument();
     TestMatchesOnce();
     TestSameStyles();

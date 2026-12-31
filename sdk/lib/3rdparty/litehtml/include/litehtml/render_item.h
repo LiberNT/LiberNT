@@ -287,6 +287,15 @@ namespace litehtml
             }
         }
 
+        void invalidate_layout_tree()
+        {
+            invalidate_layout();
+            for(const auto& child : m_children)
+            {
+                child->invalidate_layout_tree();
+            }
+        }
+
         void update_intrinsic_size();
         // Drops the cached intrinsic sizes after a layout step changed the borders a box is laid out
         // with; the intrinsic size of a table cell depends on the collapsed borders of its slot.

@@ -301,6 +301,7 @@ litehtml::pixel_t litehtml::render_item_multicol::layout_columns(bool           
     std::vector<fragment_atom> atoms;
     for(const auto& el : m_children)
     {
+        el->invalidate_layout_tree();
         if(el->is_fragment_flow_box())
         {
             el->fragment_atoms(el->pos().x, el->pos().y, atoms);
