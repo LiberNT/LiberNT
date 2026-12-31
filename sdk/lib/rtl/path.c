@@ -21,7 +21,7 @@
 static const WCHAR RtlpNtPrefix[] = L"\\??\\";
 static const WCHAR RtlpNtUncPrefix[] = L"\\??\\UNC\\";
 
-static PRTLP_CURDIR_REF RtlpCurDirRef;
+PRTLP_CURDIR_REF RtlpCurDirRef;
 
 /* The caller holds the PEB lock. Windows keeps its own copy of the path and ignores changes of the PEB */
 static
