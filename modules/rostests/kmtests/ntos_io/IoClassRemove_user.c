@@ -8,7 +8,6 @@
 
 #include <kmt_test.h>
 #include <winuser.h>
-#include <winreg.h>
 #include <setupapi.h>
 #include <newdev.h>
 #include <cfgmgr32.h>
@@ -19,80 +18,43 @@
 static const GUID MouseClass = {0x4d36e96f, 0xe325, 0x11ce, {0xbf, 0xc1, 0x08, 0x00, 0x2b, 0xe1, 0x03, 0x18}};
 static const WCHAR HardwareIds[] = L"ROOT\\KMTESTMOUREMOVE\0";
 static const WCHAR KeyboardIds[] = L"KMTESTKBDREMOVE\0";
-static const WCHAR ServicesKey[] = L"SYSTEM\\CurrentControlSet\\Services\\";
-static PCWSTR ServiceName;
-static const PCWSTR Values[] = { L"Loaded", L"Started", L"Removed", L"ConnectBeforeRemove", L"DisconnectBeforeRemove",
-                                 L"RequestsAfterRemove" };
 
-static LONG OpenServiceKey(REGSAM Access, HKEY *Key)
+typedef struct _FIXTURE
 {
-    WCHAR Path[128];
+    HANDLE Started;
+    HANDLE Removed;
+    HANDLE Control;
+} FIXTURE, *PFIXTURE;
 
-    StringCchPrintfW(Path, RTL_NUMBER_OF(Path), L"%s%s", ServicesKey, ServiceName);
-    return RegOpenKeyExW(HKEY_LOCAL_MACHINE, Path, 0, Access, Key);
+static HANDLE CreateFixtureEvent(PCWSTR Service, PCWSTR Suffix)
+{
+    WCHAR Name[96];
+    HANDLE Event;
+
+    StringCchPrintfW(Name, RTL_NUMBER_OF(Name), L"Global\\%s%s", Service, Suffix);
+    Event = CreateEventW(NULL, TRUE, FALSE, Name);
+    ok(Event != NULL, "Creating the event %ls failed: %lu\n", Name, GetLastError());
+    return Event;
 }
 
-static DWORD ReadValue(PCWSTR Name)
+static VOID CloseFixture(PFIXTURE Fixture)
 {
-    DWORD Value = MAXDWORD, Size = sizeof(Value), Type = 0;
-    HKEY Key;
-
-    if (OpenServiceKey(KEY_QUERY_VALUE, &Key) != ERROR_SUCCESS)
-        return MAXDWORD;
-    if (RegQueryValueExW(Key, Name, NULL, &Type, (BYTE *)&Value, &Size) != ERROR_SUCCESS || Type != REG_DWORD)
-        Value = MAXDWORD;
-    RegCloseKey(Key);
-    return Value;
+    if (Fixture->Control != INVALID_HANDLE_VALUE)
+        CloseHandle(Fixture->Control);
+    if (Fixture->Started)
+        CloseHandle(Fixture->Started);
+    if (Fixture->Removed)
+        CloseHandle(Fixture->Removed);
 }
 
-static BOOL WaitValue(PCWSTR Name, DWORD Expected, DWORD Timeout)
-{
-    ULONGLONG Start = GetTickCount64();
-
-    while (ReadValue(Name) != Expected)
-    {
-        if (GetTickCount64() - Start > Timeout)
-            return FALSE;
-        Sleep(10);
-    }
-    return TRUE;
-}
-
-static VOID ReleaseFixture(VOID)
-{
-    WCHAR Path[64];
-    ULONGLONG Start;
-    HANDLE Handle;
-    DWORD Returned;
-    BOOL Success;
-
-    StringCchPrintfW(Path, RTL_NUMBER_OF(Path), L"\\\\.\\%s", ServiceName);
-    Handle = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
-    ok(Handle != INVALID_HANDLE_VALUE, "Opening the fixture failed: %lu\n", GetLastError());
-    if (Handle == INVALID_HANDLE_VALUE)
-        return;
-    Start = GetTickCount64();
-    while (!(Success = DeviceIoControl(Handle, IOCTL_CLASS_REMOVE_ATTACHED, NULL, 0, NULL, 0, &Returned, NULL)) &&
-           GetTickCount64() - Start < 60000)
-    {
-        Sleep(10);
-    }
-    ok(Success, "The class driver did not detach from the fixture: %lu\n", GetLastError());
-    ok(ReadValue(L"RequestsAfterRemove") == MAXDWORD, "The class driver sent %lu requests after the removal\n",
-       ReadValue(L"RequestsAfterRemove"));
-    Success = DeviceIoControl(Handle, IOCTL_CLASS_REMOVE_RELEASE, NULL, 0, NULL, 0, &Returned, NULL);
-    ok(Success, "Releasing the fixture failed: %lu\n", GetLastError());
-    CloseHandle(Handle);
-}
-
-static BOOL PrepareFixture(PCWSTR Service, PCWSTR InfName, PWSTR InfPath, DWORD Capacity)
+static BOOL PrepareFixture(PCWSTR Service, PCWSTR InfName, PWSTR InfPath, DWORD Capacity, PFIXTURE Fixture)
 {
     PWSTR Filename;
     DWORD Length;
-    HKEY Key;
-    ULONG Index;
 
-    ServiceName = Service;
+    Fixture->Control = INVALID_HANDLE_VALUE;
+    Fixture->Started = NULL;
+    Fixture->Removed = NULL;
     Length = GetModuleFileNameW(NULL, InfPath, Capacity);
     ok(Length != 0 && Length < Capacity, "Cannot locate kmtest.exe: %lu\n", GetLastError());
     if (!Length || Length >= Capacity)
@@ -105,22 +67,72 @@ static BOOL PrepareFixture(PCWSTR Service, PCWSTR InfName, PWSTR InfPath, DWORD 
     }
     wcscpy(Filename + 1, InfName);
 
-    if (OpenServiceKey(KEY_SET_VALUE, &Key) == ERROR_SUCCESS)
+    Fixture->Started = CreateFixtureEvent(Service, CLASS_REMOVE_STARTED);
+    Fixture->Removed = CreateFixtureEvent(Service, CLASS_REMOVE_REMOVED);
+    if (Fixture->Started && Fixture->Removed)
+        return TRUE;
+    CloseFixture(Fixture);
+    return FALSE;
+}
+
+static BOOL QueryFixture(PFIXTURE Fixture, PCLASS_REMOVE_COUNTS Counts)
+{
+    DWORD Returned = 0;
+    BOOL Success;
+
+    Success = DeviceIoControl(Fixture->Control, IOCTL_CLASS_REMOVE_QUERY, NULL, 0, Counts, sizeof(*Counts), &Returned,
+                              NULL);
+    ok(Success, "Reading the counts failed: %lu\n", GetLastError());
+    ok(!Success || Returned == sizeof(*Counts), "Read %lu bytes of counts\n", Returned);
+    return Success && Returned == sizeof(*Counts);
+}
+
+/* The control device stays open from the start to the release, so the counts cannot be those of another device */
+static BOOL OpenFixture(PCWSTR Service, PFIXTURE Fixture)
+{
+    CLASS_REMOVE_COUNTS Counts;
+    WCHAR Path[64];
+    DWORD Wait;
+
+    Wait = WaitForSingleObject(Fixture->Started, 60000);
+    ok(Wait == WAIT_OBJECT_0, "The device did not start: %lu\n", Wait);
+    if (Wait != WAIT_OBJECT_0)
+        return FALSE;
+    StringCchPrintfW(Path, RTL_NUMBER_OF(Path), L"\\\\.\\%s", Service);
+    Fixture->Control = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    ok(Fixture->Control != INVALID_HANDLE_VALUE, "Opening the fixture failed: %lu\n", GetLastError());
+    if (Fixture->Control == INVALID_HANDLE_VALUE)
+        return FALSE;
+    if (QueryFixture(Fixture, &Counts))
     {
-        for (Index = 0; Index < RTL_NUMBER_OF(Values); Index++)
-            RegDeleteValueW(Key, Values[Index]);
-        RegCloseKey(Key);
+        ok(Counts.Starts == 1, "The device was started %lu times\n", Counts.Starts);
+        ok(Counts.Removals == 0, "The device was removed %lu times too early\n", Counts.Removals);
+        ok(Counts.Attached, "The class driver is not attached\n");
     }
     return TRUE;
 }
 
-static VOID CheckRemoval(VOID)
+static VOID CheckRemoval(PFIXTURE Fixture)
 {
-    ok(ReadValue(L"Removed") == 1, "The fixture was removed %lu times\n", ReadValue(L"Removed"));
-    ok(ReadValue(L"ConnectBeforeRemove") == 1, "The class driver connected %lu times\n",
-       ReadValue(L"ConnectBeforeRemove"));
-    ok(ReadValue(L"DisconnectBeforeRemove") == 0, "The class driver sent %lu disconnect requests\n",
-       ReadValue(L"DisconnectBeforeRemove"));
+    CLASS_REMOVE_COUNTS Counts;
+    DWORD Wait, Returned;
+    BOOL Success;
+
+    Wait = WaitForSingleObject(Fixture->Removed, 60000);
+    ok(Wait == WAIT_OBJECT_0, "The device was not removed: %lu\n", Wait);
+    if (Wait != WAIT_OBJECT_0)
+        return;
+    if (QueryFixture(Fixture, &Counts))
+    {
+        ok(Counts.Removals == 1, "The device was removed %lu times\n", Counts.Removals);
+        ok(Counts.Connects == 1, "The class driver connected %lu times\n", Counts.Connects);
+        ok(Counts.Disconnects == 0, "The class driver sent %lu disconnect requests\n", Counts.Disconnects);
+        ok(Counts.RequestsAfterRemove == 0, "The class driver sent %lu requests after the removal\n",
+           Counts.RequestsAfterRemove);
+        ok(!Counts.Attached, "The class driver did not detach from the fixture\n");
+    }
+    Success = DeviceIoControl(Fixture->Control, IOCTL_CLASS_REMOVE_RELEASE, NULL, 0, NULL, 0, &Returned, NULL);
+    ok(Success, "Releasing the fixture failed: %lu\n", GetLastError());
 }
 
 START_TEST(IoClassRemove)
@@ -128,15 +140,19 @@ START_TEST(IoClassRemove)
     HDEVINFO Devices;
     SP_DEVINFO_DATA Device = { sizeof(Device) };
     WCHAR InfPath[MAX_PATH];
-    BOOL Success, Reboot = FALSE, Registered = FALSE, Installed = FALSE;
+    FIXTURE Fixture;
+    BOOL Success, Reboot = FALSE, Registered = FALSE, Opened = FALSE;
 
-    if (!PrepareFixture(CLASS_REMOVE_MOUSE, L"kmtest_mouremove.inf", InfPath, RTL_NUMBER_OF(InfPath)))
+    if (!PrepareFixture(CLASS_REMOVE_MOUSE, L"kmtest_mouremove.inf", InfPath, RTL_NUMBER_OF(InfPath), &Fixture))
         return;
 
     Devices = SetupDiCreateDeviceInfoList(&MouseClass, NULL);
     ok(Devices != INVALID_HANDLE_VALUE, "SetupDiCreateDeviceInfoList failed: %lu\n", GetLastError());
     if (Devices == INVALID_HANDLE_VALUE)
+    {
+        CloseFixture(&Fixture);
         return;
+    }
     Success = SetupDiCreateDeviceInfoW(Devices, CLASS_REMOVE_MOUSE, &MouseClass, L"Kmtest mouse class removal fixture",
                                        NULL, DICD_GENERATE_ID, &Device);
     ok(Success, "SetupDiCreateDeviceInfo failed: %lu\n", GetLastError());
@@ -156,15 +172,11 @@ START_TEST(IoClassRemove)
     Success = UpdateDriverForPlugAndPlayDevicesW(NULL, HardwareIds, InfPath, INSTALLFLAG_FORCE | INSTALLFLAG_NONINTERACTIVE,
                                                  &Reboot);
     ok(Success, "Installing the fixture failed: %lu\n", GetLastError());
-    Installed = (ReadValue(L"Loaded") == 1);
-    ok(Installed, "The fixture did not load\n");
-    ok(ReadValue(L"Started") == 1, "The device was started %lu times\n", ReadValue(L"Started"));
+    Opened = Success && OpenFixture(CLASS_REMOVE_MOUSE, &Fixture);
 
     Success = SetupDiCallClassInstaller(DIF_REMOVE, Devices, &Device);
     ok(Success, "Removing the devnode failed: %lu\n", GetLastError());
     Registered = !Success;
-
-    CheckRemoval();
 
 Cleanup:
     if (Registered)
@@ -172,8 +184,9 @@ Cleanup:
         Success = SetupDiCallClassInstaller(DIF_REMOVE, Devices, &Device);
         ok(Success, "Removing the test devnode failed: %lu\n", GetLastError());
     }
-    if (Installed)
-        ReleaseFixture();
+    if (Opened)
+        CheckRemoval(&Fixture);
+    CloseFixture(&Fixture);
     Success = SetupDiDestroyDeviceInfoList(Devices);
     ok(Success, "SetupDiDestroyDeviceInfoList failed: %lu\n", GetLastError());
 }
@@ -199,19 +212,31 @@ static VOID UninstallKeyboard(VOID)
 START_TEST(IoKeyboardRemove)
 {
     SW_DEVICE_CREATE_INFO Info = { sizeof(Info) };
-    WCHAR InfPath[MAX_PATH];
+    WCHAR InfPath[MAX_PATH], StoredInf[MAX_PATH];
+    PWSTR StoredName;
     HSWDEVICE Device = NULL;
-    BOOL Success, Reboot = FALSE, Started;
+    FIXTURE Fixture;
+    BOOL Success, Opened;
     HANDLE Created;
     HRESULT Result;
+    DWORD Wait;
 
-    if (!PrepareFixture(CLASS_REMOVE_KEYBOARD, L"kmtest_kbdremove.inf", InfPath, RTL_NUMBER_OF(InfPath)))
+    if (!PrepareFixture(CLASS_REMOVE_KEYBOARD, L"kmtest_kbdremove.inf", InfPath, RTL_NUMBER_OF(InfPath), &Fixture))
         return;
     UninstallKeyboard();
     Created = CreateEventW(NULL, TRUE, FALSE, NULL);
     ok(Created != NULL, "CreateEvent failed: %lu\n", GetLastError());
     if (!Created)
+    {
+        CloseFixture(&Fixture);
         return;
+    }
+
+    /* With the driver package in place the new device needs no other installation */
+    Success = SetupCopyOEMInfW(InfPath, NULL, SPOST_PATH, 0, StoredInf, RTL_NUMBER_OF(StoredInf), NULL, &StoredName);
+    ok(Success, "Adding the driver package failed: %lu\n", GetLastError());
+    if (!Success)
+        goto Cleanup;
 
     Info.pszInstanceId = L"0";
     Info.pszzHardwareIds = KeyboardIds;
@@ -219,30 +244,20 @@ START_TEST(IoKeyboardRemove)
     Info.pszDeviceDescription = L"Kmtest keyboard class removal fixture";
     Result = SwDeviceCreate(CLASS_REMOVE_KEYBOARD, L"HTREE\\ROOT\\0", &Info, 0, NULL, CreateCallback, Created, &Device);
     ok(Result == S_OK, "SwDeviceCreate failed: 0x%08lx\n", Result);
-    if (FAILED(Result))
+    if (SUCCEEDED(Result))
     {
-        CloseHandle(Created);
-        return;
+        Wait = WaitForSingleObject(Created, 60000);
+        ok(Wait == WAIT_OBJECT_0, "No creation callback: %lu\n", Wait);
+        Opened = OpenFixture(CLASS_REMOVE_KEYBOARD, &Fixture);
+        SwDeviceClose(Device);
+        if (Opened)
+            CheckRemoval(&Fixture);
+        UninstallKeyboard();
     }
-    ok(WaitForSingleObject(Created, 60000) == WAIT_OBJECT_0, "No creation callback\n");
+    Success = SetupUninstallOEMInfW(StoredName, SUOI_FORCEDELETE, NULL);
+    ok(Success, "Removing the driver package failed: %lu\n", GetLastError());
 
-    Started = WaitValue(L"Started", 1, 5000);
-    if (!Started)
-    {
-        Success = UpdateDriverForPlugAndPlayDevicesW(NULL, KeyboardIds, InfPath,
-                                                     INSTALLFLAG_FORCE | INSTALLFLAG_NONINTERACTIVE, &Reboot);
-        ok(Success, "Installing the fixture failed: %lu\n", GetLastError());
-        Started = Success && WaitValue(L"Started", 1, 60000);
-        ok(Started, "The keyboard did not start\n");
-    }
-
-    SwDeviceClose(Device);
-    if (Started)
-    {
-        ok(WaitValue(L"Removed", 1, 60000), "The keyboard was not removed\n");
-        CheckRemoval();
-        ReleaseFixture();
-    }
-    UninstallKeyboard();
+Cleanup:
     CloseHandle(Created);
+    CloseFixture(&Fixture);
 }
