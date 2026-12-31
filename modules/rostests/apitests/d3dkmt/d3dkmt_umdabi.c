@@ -24,7 +24,14 @@
 #define UMD_DEVICECALLBACK_SLOTS (sizeof(D3DDDI_DEVICECALLBACKS) / sizeof(void *))
 
 C_ASSERT(sizeof(D3DDDI_ADAPTERFUNCS) == 3 * sizeof(void *));
-C_ASSERT(sizeof(D3DDDI_ADAPTERCALLBACKS) == 2 * sizeof(void *));
+/* D3DDDI_ADAPTERCALLBACKS grows a third entry (pfnQueryAdapterInfoCb2) from
+ * WDDM 2.4 on, so its slot count follows the selected interface version. */
+#if (D3D_UMD_INTERFACE_VERSION >= D3D_UMD_INTERFACE_VERSION_WDDM2_4)
+#define UMD_ADAPTERCALLBACK_SLOTS 3UL
+#else
+#define UMD_ADAPTERCALLBACK_SLOTS 2UL
+#endif
+C_ASSERT(sizeof(D3DDDI_ADAPTERCALLBACKS) == UMD_ADAPTERCALLBACK_SLOTS * sizeof(void *));
 
 /* The first slot of each table is load-bearing: it is the one a driver that has
  * the layout wrong still appears to fill correctly. */
@@ -37,14 +44,14 @@ static void Test_TableSlotCounts(void)
     /*
      * This ABI-freeze test is compiled at the image's effective UMD version,
      * exactly like d3dumdrt and the in-tree UMDs.  Windows 11 build 26100 and
-     * the 0x6003 SDK layout expose these complete table lengths.
+     * the 0xA001 SDK layout expose these complete table lengths.
      */
     ok_eq_ulong((ULONG)UMD_DEVICEFUNC_SLOTS, 143UL);
     ok_eq_ulong((ULONG)(FIELD_OFFSET(D3DDDI_DEVICEFUNCS, pfnFlush1) / sizeof(void *)), 132UL);
-    ok_eq_ulong((ULONG)UMD_DEVICECALLBACK_SLOTS, 55UL);
+    ok_eq_ulong((ULONG)UMD_DEVICECALLBACK_SLOTS, 64UL);
     /* These are the slice the *effective* version selects, traced below. */
     ok_eq_ulong((ULONG)(sizeof(D3DDDI_ADAPTERFUNCS) / sizeof(void *)), 3UL);
-    ok_eq_ulong((ULONG)(sizeof(D3DDDI_ADAPTERCALLBACKS) / sizeof(void *)), 2UL);
+    ok_eq_ulong((ULONG)(sizeof(D3DDDI_ADAPTERCALLBACKS) / sizeof(void *)), UMD_ADAPTERCALLBACK_SLOTS);
     trace("UMD tables: %lu driver entries, %lu runtime callbacks\n",
           (unsigned long)UMD_DEVICEFUNC_SLOTS, (unsigned long)UMD_DEVICECALLBACK_SLOTS);
 }

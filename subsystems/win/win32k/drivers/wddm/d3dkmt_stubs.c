@@ -5751,8 +5751,7 @@ D3DKMTCreateHwContext(_Inout_ struct _D3DKMT_CREATEHWCONTEXT *pData)
     UNREFERENCED_PARAMETER(pData);
     return STATUS_NOT_IMPLEMENTED;
 #else
-    UNREFERENCED_PARAMETER(pData);
-    return WddmBridgeSendIoctl(IOCTL_D3DKMT_CREATEHWCONTEXT, NULL, 0, NULL, 0);
+    return WddmBridgeRejectBadBuffer(WddmBridgeCaptureFixedIoctl(IOCTL_D3DKMT_CREATEHWCONTEXT, pData, sizeof(*pData), TRUE));
 #endif
 }
 
@@ -5764,8 +5763,7 @@ D3DKMTDestroyHwContext(_In_ CONST struct _D3DKMT_DESTROYHWCONTEXT *pData)
     UNREFERENCED_PARAMETER(pData);
     return STATUS_NOT_IMPLEMENTED;
 #else
-    UNREFERENCED_PARAMETER(pData);
-    return WddmBridgeSendIoctl(IOCTL_D3DKMT_DESTROYHWCONTEXT, NULL, 0, NULL, 0);
+    return WddmBridgeRejectBadBuffer(WddmBridgeCaptureFixedIoctl(IOCTL_D3DKMT_DESTROYHWCONTEXT, (PVOID)pData, sizeof(*pData), FALSE));
 #endif
 }
 

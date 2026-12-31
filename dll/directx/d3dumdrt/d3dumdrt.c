@@ -196,6 +196,22 @@ static PFND3DKMT_OPENSYNCOBJECTFROMNTHANDLE2 pfnOpenSyncObjectFromNtHandle2;
 #if (D3D_UMD_INTERFACE_VERSION >= D3D_UMD_INTERFACE_VERSION_WDDM2_1_1)
 static PFND3DKMT_UPDATEALLOCATIONPROPERTY pfnUpdateAllocationProperty;
 #endif
+#if (D3D_UMD_INTERFACE_VERSION >= D3D_UMD_INTERFACE_VERSION_WDDM2_2_1)
+/* Hardware contexts and queues */
+static PFND3DKMT_CREATEHWCONTEXT pfnCreateHwContext;
+static PFND3DKMT_DESTROYHWCONTEXT pfnDestroyHwContext;
+static PFND3DKMT_CREATEHWQUEUE pfnCreateHwQueue;
+static PFND3DKMT_DESTROYHWQUEUE pfnDestroyHwQueue;
+static PFND3DKMT_SUBMITCOMMANDTOHWQUEUE pfnSubmitCommandToHwQueue;
+static PFND3DKMT_SUBMITWAITFORSYNCOBJECTSTOHWQUEUE pfnSubmitWaitForSyncObjectsToHwQueue;
+static PFND3DKMT_SUBMITSIGNALSYNCOBJECTSTOHWQUEUE pfnSubmitSignalSyncObjectsToHwQueue;
+#endif
+#if (D3D_UMD_INTERFACE_VERSION >= D3D_UMD_INTERFACE_VERSION_WDDM2_4_2)
+static PFND3DKMT_SUBMITPRESENTBLTTOHWQUEUE pfnSubmitPresentBltToHwQueue;
+#endif
+#if (D3D_UMD_INTERFACE_VERSION >= D3D_UMD_INTERFACE_VERSION_WDDM2_5_2)
+static PFND3DKMT_SUBMITPRESENTTOHWQUEUE pfnSubmitPresentToHwQueue;
+#endif
 static PFND3DKMT_PRESENT                   pfnPresent;
 static BOOL                        ProcsResolved;
 
@@ -268,6 +284,21 @@ static BOOL D3DUmdRtResolveProcs(VOID)
 #endif
 #if (D3D_UMD_INTERFACE_VERSION >= D3D_UMD_INTERFACE_VERSION_WDDM2_1_1)
     RESOLVE(UpdateAllocationProperty, UPDATEALLOCATIONPROPERTY);
+#endif
+#if (D3D_UMD_INTERFACE_VERSION >= D3D_UMD_INTERFACE_VERSION_WDDM2_2_1)
+    RESOLVE(CreateHwContext, CREATEHWCONTEXT);
+    RESOLVE(DestroyHwContext, DESTROYHWCONTEXT);
+    RESOLVE(CreateHwQueue, CREATEHWQUEUE);
+    RESOLVE(DestroyHwQueue, DESTROYHWQUEUE);
+    RESOLVE(SubmitCommandToHwQueue, SUBMITCOMMANDTOHWQUEUE);
+    RESOLVE(SubmitWaitForSyncObjectsToHwQueue, SUBMITWAITFORSYNCOBJECTSTOHWQUEUE);
+    RESOLVE(SubmitSignalSyncObjectsToHwQueue, SUBMITSIGNALSYNCOBJECTSTOHWQUEUE);
+#endif
+#if (D3D_UMD_INTERFACE_VERSION >= D3D_UMD_INTERFACE_VERSION_WDDM2_4_2)
+    RESOLVE(SubmitPresentBltToHwQueue, SUBMITPRESENTBLTTOHWQUEUE);
+#endif
+#if (D3D_UMD_INTERFACE_VERSION >= D3D_UMD_INTERFACE_VERSION_WDDM2_5_2)
+    RESOLVE(SubmitPresentToHwQueue, SUBMITPRESENTTOHWQUEUE);
 #endif
     RESOLVE(Present, PRESENT);
 #undef RESOLVE
@@ -3686,6 +3717,287 @@ D3DUmdRtSignalSynchronizationObjectFromGpu2Cb(
 #endif /* D3D_UMD_INTERFACE_VERSION >= D3D_UMD_INTERFACE_VERSION_WDDM2_0 */
 
 /* ------------------------------------------------------------------------ *
+ * Hardware contexts and queues (WDDM 2.2_1 and later)
+ * ------------------------------------------------------------------------ */
+
+#if (D3D_UMD_INTERFACE_VERSION >= D3D_UMD_INTERFACE_VERSION_WDDM2_2_1)
+
+/* Kernel handles are 32-bit; the callback table passes them in HANDLEs. */
+static BOOL D3DUmdRtKmtHandle(HANDLE hHandle, D3DKMT_HANDLE *phKmt)
+{
+    if (hHandle == NULL || (ULONG_PTR)hHandle > MAXDWORD)
+        return FALSE;
+    *phKmt = (D3DKMT_HANDLE)(ULONG_PTR)hHandle;
+    return TRUE;
+}
+
+static HRESULT APIENTRY D3DUmdRtCreateHwContextCb(HANDLE hDevice, D3DDDICB_CREATEHWCONTEXT *pData)
+{
+    PD3DUMDRT_DEVICE Device = D3DUmdRtDevice(hDevice);
+    D3DKMT_CREATEHWCONTEXT Create;
+    NTSTATUS Status;
+
+    if (Device == NULL || pData == NULL || pfnCreateHwContext == NULL)
+        return E_INVALIDARG;
+
+    ZeroMemory(&Create, sizeof(Create));
+    Create.hDevice = Device->hDevice;
+    Create.NodeOrdinal = pData->NodeOrdinal;
+    Create.EngineAffinity = pData->EngineAffinity;
+    Create.Flags = pData->Flags;
+    Create.PrivateDriverDataSize = pData->PrivateDriverDataSize;
+    Create.pPrivateDriverData = pData->pPrivateDriverData;
+
+    Status = pfnCreateHwContext(&Create);
+    if (Status < 0)
+        return D3DUmdRtStatusToHresult(Status);
+    if (Create.hHwContext == 0)
+        return E_FAIL;
+    pData->hHwContext = (HANDLE)(ULONG_PTR)Create.hHwContext;
+    return S_OK;
+}
+
+static HRESULT APIENTRY D3DUmdRtDestroyHwContextCb(HANDLE hDevice, CONST D3DDDICB_DESTROYHWCONTEXT *pData)
+{
+    PD3DUMDRT_DEVICE Device = D3DUmdRtDevice(hDevice);
+    D3DKMT_DESTROYHWCONTEXT Destroy;
+
+    if (Device == NULL || pData == NULL || pfnDestroyHwContext == NULL ||
+        !D3DUmdRtKmtHandle(pData->hHwContext, &Destroy.hHwContext))
+        return E_INVALIDARG;
+
+    return D3DUmdRtStatusToHresult(pfnDestroyHwContext(&Destroy));
+}
+
+static HRESULT APIENTRY D3DUmdRtCreateHwQueueCb(HANDLE hDevice, D3DDDICB_CREATEHWQUEUE *pData)
+{
+    PD3DUMDRT_DEVICE Device = D3DUmdRtDevice(hDevice);
+    D3DKMT_CREATEHWQUEUE Create;
+    NTSTATUS Status;
+
+    if (Device == NULL || pData == NULL || pfnCreateHwQueue == NULL ||
+        !D3DUmdRtKmtHandle(pData->hHwContext, &Create.hHwContext))
+        return E_INVALIDARG;
+
+    Create.Flags = pData->Flags;
+    Create.PrivateDriverDataSize = pData->PrivateDriverDataSize;
+    Create.pPrivateDriverData = pData->pPrivateDriverData;
+
+    Status = pfnCreateHwQueue(&Create);
+    if (Status < 0)
+        return D3DUmdRtStatusToHresult(Status);
+    if (Create.hHwQueue == 0)
+        return E_FAIL;
+    pData->hHwQueue = (HANDLE)(ULONG_PTR)Create.hHwQueue;
+    pData->hHwQueueProgressFence = Create.hHwQueueProgressFence;
+    pData->HwQueueProgressFenceCPUVirtualAddress = Create.HwQueueProgressFenceCPUVirtualAddress;
+    pData->HwQueueProgressFenceGPUVirtualAddress = Create.HwQueueProgressFenceGPUVirtualAddress;
+    return S_OK;
+}
+
+static HRESULT APIENTRY D3DUmdRtDestroyHwQueueCb(HANDLE hDevice, CONST D3DDDICB_DESTROYHWQUEUE *pData)
+{
+    PD3DUMDRT_DEVICE Device = D3DUmdRtDevice(hDevice);
+    D3DKMT_DESTROYHWQUEUE Destroy;
+
+    if (Device == NULL || pData == NULL || pfnDestroyHwQueue == NULL ||
+        !D3DUmdRtKmtHandle(pData->hHwQueue, &Destroy.hHwQueue))
+        return E_INVALIDARG;
+
+    return D3DUmdRtStatusToHresult(pfnDestroyHwQueue(&Destroy));
+}
+
+static HRESULT APIENTRY D3DUmdRtSubmitCommandToHwQueueCb(HANDLE hDevice, CONST D3DDDICB_SUBMITCOMMANDTOHWQUEUE *pData)
+{
+    PD3DUMDRT_DEVICE Device = D3DUmdRtDevice(hDevice);
+    D3DKMT_SUBMITCOMMANDTOHWQUEUE Submit;
+    D3DKMT_HANDLE hHwQueue;
+
+    if (Device == NULL || pData == NULL || pfnSubmitCommandToHwQueue == NULL ||
+        !D3DUmdRtKmtHandle(pData->hHwQueue, &hHwQueue))
+        return E_INVALIDARG;
+    if ((pData->PrivateDriverDataSize != 0 && pData->pPrivateDriverData == NULL) ||
+        (pData->NumPrimaries != 0 && pData->WrittenPrimaries == NULL))
+    {
+        return E_INVALIDARG;
+    }
+
+    /* The CB Flags struct holds only reserved bits and the kernel request has
+     * no counterpart, so the published zero stays zero. */
+    ZeroMemory(&Submit, sizeof(Submit));
+    Submit.hHwQueue = hHwQueue;
+    Submit.HwQueueProgressFenceId = pData->HwQueueProgressFenceId;
+    Submit.CommandBuffer = pData->Commands;
+    Submit.CommandLength = pData->CommandLength;
+    Submit.PrivateDriverDataSize = pData->PrivateDriverDataSize;
+    Submit.pPrivateDriverData = pData->pPrivateDriverData;
+    Submit.NumPrimaries = pData->NumPrimaries;
+    Submit.WrittenPrimaries = pData->WrittenPrimaries;
+
+    return D3DUmdRtStatusToHresult(pfnSubmitCommandToHwQueue(&Submit));
+}
+
+static HRESULT APIENTRY D3DUmdRtSubmitWaitForSyncObjectsToHwQueueCb(HANDLE hDevice, CONST D3DDDICB_SUBMITWAITFORSYNCOBJECTSTOHWQUEUE *pData)
+{
+    PD3DUMDRT_DEVICE Device = D3DUmdRtDevice(hDevice);
+    D3DKMT_SUBMITWAITFORSYNCOBJECTSTOHWQUEUE Wait;
+    D3DKMT_HANDLE hHwQueue;
+
+    if (Device == NULL || pData == NULL || pfnSubmitWaitForSyncObjectsToHwQueue == NULL ||
+        !D3DUmdRtKmtHandle(pData->hHwQueue, &hHwQueue))
+        return E_INVALIDARG;
+    if (pData->ObjectCount != 0 &&
+        (pData->ObjectHandleArray == NULL || pData->FenceValueArray == NULL))
+    {
+        return E_INVALIDARG;
+    }
+
+    ZeroMemory(&Wait, sizeof(Wait));
+    Wait.hHwQueue = hHwQueue;
+    Wait.ObjectCount = pData->ObjectCount;
+    Wait.ObjectHandleArray = pData->ObjectHandleArray;
+    Wait.FenceValueArray = pData->FenceValueArray;
+
+    return D3DUmdRtStatusToHresult(pfnSubmitWaitForSyncObjectsToHwQueue(&Wait));
+}
+
+static HRESULT APIENTRY D3DUmdRtSubmitSignalSyncObjectsToHwQueueCb(HANDLE hDevice, CONST D3DDDICB_SUBMITSIGNALSYNCOBJECTSTOHWQUEUE *pData)
+{
+    PD3DUMDRT_DEVICE Device = D3DUmdRtDevice(hDevice);
+    D3DKMT_SUBMITSIGNALSYNCOBJECTSTOHWQUEUE Signal;
+    D3DKMT_HANDLE *BroadcastQueues = NULL;
+    NTSTATUS Status;
+    ULONG Index;
+
+    if (Device == NULL || pData == NULL || pfnSubmitSignalSyncObjectsToHwQueue == NULL)
+        return E_INVALIDARG;
+    if ((pData->ObjectCount != 0 &&
+         (pData->ObjectHandleArray == NULL || pData->FenceValueArray == NULL)) ||
+        (pData->BroadcastHwQueueCount != 0 && pData->BroadcastHwQueueArray == NULL))
+    {
+        return E_INVALIDARG;
+    }
+
+    /* The callback names queues as HANDLEs; the kernel request as 32-bit
+     * handles, so the array is converted. */
+    if (pData->BroadcastHwQueueCount != 0)
+    {
+        if ((SIZE_T)pData->BroadcastHwQueueCount > MAXULONG_PTR / sizeof(*BroadcastQueues))
+            return E_INVALIDARG;
+        BroadcastQueues = (D3DKMT_HANDLE *)HeapAlloc(
+            GetProcessHeap(), 0, (SIZE_T)pData->BroadcastHwQueueCount * sizeof(*BroadcastQueues));
+        if (BroadcastQueues == NULL)
+            return E_OUTOFMEMORY;
+        for (Index = 0; Index < pData->BroadcastHwQueueCount; ++Index)
+        {
+            if (!D3DUmdRtKmtHandle(pData->BroadcastHwQueueArray[Index], &BroadcastQueues[Index]))
+            {
+                HeapFree(GetProcessHeap(), 0, BroadcastQueues);
+                return E_INVALIDARG;
+            }
+        }
+    }
+
+    ZeroMemory(&Signal, sizeof(Signal));
+    Signal.Flags = pData->Flags;
+    Signal.BroadcastHwQueueCount = pData->BroadcastHwQueueCount;
+    Signal.BroadcastHwQueueArray = BroadcastQueues;
+    Signal.ObjectCount = pData->ObjectCount;
+    Signal.ObjectHandleArray = pData->ObjectHandleArray;
+    Signal.FenceValueArray = pData->FenceValueArray;
+
+    Status = pfnSubmitSignalSyncObjectsToHwQueue(&Signal);
+    HeapFree(GetProcessHeap(), 0, BroadcastQueues);
+    return D3DUmdRtStatusToHresult(Status);
+}
+
+#endif /* D3D_UMD_INTERFACE_VERSION >= D3D_UMD_INTERFACE_VERSION_WDDM2_2_1 */
+
+#if (D3D_UMD_INTERFACE_VERSION >= D3D_UMD_INTERFACE_VERSION_WDDM2_4_2)
+
+static HRESULT APIENTRY D3DUmdRtSubmitPresentBltToHwQueueCb(HANDLE hDevice, D3DDDICB_SUBMITPRESENTBLTTOHWQUEUE *pData)
+{
+    PD3DUMDRT_DEVICE Device = D3DUmdRtDevice(hDevice);
+    D3DKMT_SUBMITPRESENTBLTTOHWQUEUE Submit;
+    D3DKMT_HANDLE hHwQueue;
+
+    if (Device == NULL || pData == NULL || pfnSubmitPresentBltToHwQueue == NULL ||
+        pData->hSrcAllocation == 0 || pData->hDstAllocation == 0 ||
+        !D3DUmdRtKmtHandle(pData->hHwQueue, &hHwQueue))
+        return E_INVALIDARG;
+
+    ZeroMemory(&Submit, sizeof(Submit));
+    Submit.hHwQueue = hHwQueue;
+    Submit.HwQueueProgressFenceId = pData->HwQueueProgressFenceId;
+    Submit.PrivatePresentData.hDevice = Device->hDevice;
+    Submit.PrivatePresentData.hSource = pData->hSrcAllocation;
+    Submit.PrivatePresentData.hDestination = pData->hDstAllocation;
+    Submit.PrivatePresentData.Flags.Blt = 1;
+    Submit.PrivatePresentData.PrivateDriverDataSize = pData->PrivateDriverDataSize;
+    Submit.PrivatePresentData.pPrivateDriverData = pData->pPrivateDriverData;
+
+    return D3DUmdRtStatusToHresult(pfnSubmitPresentBltToHwQueue(&Submit));
+}
+
+#endif /* D3D_UMD_INTERFACE_VERSION >= D3D_UMD_INTERFACE_VERSION_WDDM2_4_2 */
+
+#if (D3D_UMD_INTERFACE_VERSION >= D3D_UMD_INTERFACE_VERSION_WDDM2_5_2)
+
+static HRESULT APIENTRY D3DUmdRtSubmitPresentToHwQueueCb(HANDLE hDevice, D3DDDICB_SUBMITPRESENTTOHWQUEUE *pData)
+{
+    PD3DUMDRT_DEVICE Device = D3DUmdRtDevice(hDevice);
+    D3DKMT_SUBMITPRESENTTOHWQUEUE Submit;
+    D3DKMT_HANDLE *Queues;
+    NTSTATUS Status;
+    HRESULT Result;
+    UINT Index;
+
+    if (Device == NULL || pData == NULL || pfnSubmitPresentToHwQueue == NULL ||
+        pData->hHwQueues == NULL || pData->BroadcastHwQueueCount == 0)
+        return E_INVALIDARG;
+    if ((SIZE_T)pData->BroadcastHwQueueCount > MAXULONG_PTR / sizeof(*Queues))
+        return E_INVALIDARG;
+    if (pData->PrivateDriverDataSize != 0 && pData->pPrivateDriverData == NULL)
+        return E_INVALIDARG;
+
+    /* As in the signal case, the queue HANDLE array becomes a 32-bit kernel
+     * handle array. */
+    Queues = (D3DKMT_HANDLE *)HeapAlloc(
+        GetProcessHeap(), 0, (SIZE_T)pData->BroadcastHwQueueCount * sizeof(*Queues));
+    if (Queues == NULL)
+        return E_OUTOFMEMORY;
+    Result = S_OK;
+    for (Index = 0; Index < pData->BroadcastHwQueueCount; ++Index)
+    {
+        if (!D3DUmdRtKmtHandle(pData->hHwQueues[Index], &Queues[Index]))
+        {
+            Result = E_INVALIDARG;
+            break;
+        }
+    }
+    if (Result != S_OK)
+    {
+        HeapFree(GetProcessHeap(), 0, Queues);
+        return Result;
+    }
+
+    ZeroMemory(&Submit, sizeof(Submit));
+    Submit.hHwQueues = Queues;
+    Submit.PrivatePresentData.hDevice = Device->hDevice;
+    Submit.PrivatePresentData.BroadcastContextCount = pData->BroadcastHwQueueCount;
+    Submit.PrivatePresentData.BroadcastSrcAllocation = pData->BroadcastSrcAllocations;
+    Submit.PrivatePresentData.BroadcastDstAllocation = pData->BroadcastDstAllocations;
+    Submit.PrivatePresentData.PrivateDriverDataSize = pData->PrivateDriverDataSize;
+    Submit.PrivatePresentData.pPrivateDriverData = pData->pPrivateDriverData;
+
+    Status = pfnSubmitPresentToHwQueue(&Submit);
+    HeapFree(GetProcessHeap(), 0, Queues);
+    return D3DUmdRtStatusToHresult(Status);
+}
+
+#endif /* D3D_UMD_INTERFACE_VERSION >= D3D_UMD_INTERFACE_VERSION_WDDM2_5_2 */
+
+/* ------------------------------------------------------------------------ *
  * Building the table
  * ------------------------------------------------------------------------ */
 
@@ -3824,6 +4136,32 @@ D3DUmdRtCreateDeviceCallbacksEx(
     pCallbacks->pfnReleaseResourceCb =
         D3DUmdRtReleaseResourceCb;
 #endif
+#if (D3D_UMD_INTERFACE_VERSION >= D3D_UMD_INTERFACE_VERSION_WDDM2_2_1)
+    pCallbacks->pfnCreateHwContextCb = D3DUmdRtCreateHwContextCb;
+    pCallbacks->pfnDestroyHwContextCb = D3DUmdRtDestroyHwContextCb;
+    pCallbacks->pfnCreateHwQueueCb = D3DUmdRtCreateHwQueueCb;
+    pCallbacks->pfnDestroyHwQueueCb = D3DUmdRtDestroyHwQueueCb;
+    pCallbacks->pfnSubmitCommandToHwQueueCb =
+        D3DUmdRtSubmitCommandToHwQueueCb;
+    pCallbacks->pfnSubmitWaitForSyncObjectsToHwQueueCb =
+        D3DUmdRtSubmitWaitForSyncObjectsToHwQueueCb;
+    pCallbacks->pfnSubmitSignalSyncObjectsToHwQueueCb =
+        D3DUmdRtSubmitSignalSyncObjectsToHwQueueCb;
+#endif
+#if (D3D_UMD_INTERFACE_VERSION >= D3D_UMD_INTERFACE_VERSION_WDDM2_4_2)
+    pCallbacks->pfnSubmitPresentBltToHwQueueCb =
+        D3DUmdRtSubmitPresentBltToHwQueueCb;
+#endif
+#if (D3D_UMD_INTERFACE_VERSION >= D3D_UMD_INTERFACE_VERSION_WDDM2_5_2)
+    pCallbacks->pfnSubmitPresentToHwQueueCb =
+        D3DUmdRtSubmitPresentToHwQueueCb;
+#endif
+    /*
+     * pfnSubmitHistorySequenceCb (2.6_4) stays NULL: no D3DKMT entry point is
+     * published for it in the SDK headers or the tree (umd-tail-recon.md).
+     * pfnCreateNativeFenceCb: INFO_NEEDED -- its interface guard is not
+     * published in either installed kit's shared headers nor Learn.
+     */
 
     *phRuntimeDevice = (HANDLE)Device;
     return S_OK;
