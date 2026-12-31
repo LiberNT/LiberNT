@@ -12,44 +12,15 @@
 ULONG SACDebug;
 BOOLEAN CommandConsoleLaunchingEnabled;
 
-static UNICODE_STRING LinkName = RTL_CONSTANT_STRING(L"\\DosDevices\\SAC");
-static BOOLEAN GlobalDataInitialized;
-static PKEVENT SACEvent;
-static HANDLE SACEventHandle;
+static UNICODE_STRING ConsoleLink = RTL_CONSTANT_STRING(L"\\DosDevices\\SAC");
+static HANDLE ConsoleEvent;
+static BOOLEAN HasGlobalData;
 
-BOOLEAN
-NTAPI
-InitializeGlobalData(
-    _In_ PUNICODE_STRING RegistryPath,
-    _In_ PDRIVER_OBJECT DriverObject)
+static
+VOID
+ApplyCommandConsolePolicy(VOID)
 {
-    UNICODE_STRING DeviceName = RTL_CONSTANT_STRING(L"\\Device\\SAC");
-    UNICODE_STRING EventName = RTL_CONSTANT_STRING(L"\\SACEvent");
     NTSTATUS Status;
-
-    PAGED_CODE();
-
-    if (GlobalDataInitialized)
-        return TRUE;
-
-    Status = IoCreateSymbolicLink(&LinkName, &DeviceName);
-    if (!NT_SUCCESS(Status))
-        return FALSE;
-
-    if (!InitializeMemoryManagement())
-    {
-        IoDeleteSymbolicLink(&LinkName);
-        return FALSE;
-    }
-
-    GlobalDataInitialized = TRUE;
-
-    Status = PreloadGlobalMessageTable(DriverObject->DriverStart);
-    if (!NT_SUCCESS(Status))
-    {
-        SAC_DBG(SAC_DBG_INIT, "unable to pre-load message table: %X\n", Status);
-        return FALSE;
-    }
 
     Status = GetCommandConsoleLaunchingPermission(&CommandConsoleLaunchingEnabled);
     if (NT_SUCCESS(Status) && CommandConsoleLaunchingEnabled)
@@ -57,60 +28,90 @@ InitializeGlobalData(
 
     if (!NT_SUCCESS(Status))
     {
-        SAC_DBG(SAC_DBG_INIT, "unable to apply the command console policy: %X\n", Status);
+        SAC_DBG(SAC_DBG_INIT, "the command console policy is not applied: %X\n", Status);
+    }
+}
+
+static
+BOOLEAN
+AllocateBuffers(VOID)
+{
+    SerialPortBuffer = SacAllocatePool(SAC_SERIAL_PORT_BUFFER_SIZE, GLOBAL_BLOCK_TAG);
+    Utf8ConversionBuffer = SacAllocatePool(Utf8ConversionBufferSize, GLOBAL_BLOCK_TAG);
+    return SerialPortBuffer && Utf8ConversionBuffer;
+}
+
+static
+BOOLEAN
+CreateConsoleEvent(VOID)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\SACEvent");
+
+    return IoCreateSynchronizationEvent(&Name, &ConsoleEvent) != NULL;
+}
+
+BOOLEAN
+NTAPI
+InitializeGlobalData(
+    _In_ PUNICODE_STRING RegistryPath,
+    _In_ PDRIVER_OBJECT DriverObject)
+{
+    UNICODE_STRING Device = RTL_CONSTANT_STRING(L"\\Device\\SAC");
+
+    PAGED_CODE();
+
+    if (HasGlobalData)
+        return TRUE;
+
+    if (!NT_SUCCESS(IoCreateSymbolicLink(&ConsoleLink, &Device)))
+        return FALSE;
+
+    HasGlobalData = InitializeMemoryManagement();
+    if (!HasGlobalData)
+    {
+        IoDeleteSymbolicLink(&ConsoleLink);
+        return FALSE;
     }
 
-    Utf8ConversionBuffer = SacAllocatePool(Utf8ConversionBufferSize, GLOBAL_BLOCK_TAG);
-    if (!Utf8ConversionBuffer)
+    /* From here on the caller cleans up with FreeGlobalData */
+    if (!NT_SUCCESS(PreloadGlobalMessageTable(DriverObject->DriverStart)) || !AllocateBuffers())
         return FALSE;
 
-    Status = ChanMgrInitialize();
-    if (!NT_SUCCESS(Status))
-        return FALSE;
-
-    SerialPortBuffer = SacAllocatePool(SAC_SERIAL_PORT_BUFFER_SIZE, GLOBAL_BLOCK_TAG);
-    if (!SerialPortBuffer)
-        return FALSE;
-
+    ApplyCommandConsolePolicy();
     InitializeCmdEventInfo();
 
-    SACEvent = IoCreateSynchronizationEvent(&EventName, &SACEventHandle);
-    if (!SACEvent)
+    if (!NT_SUCCESS(ChanMgrInitialize()) || !CreateConsoleEvent())
         return FALSE;
 
-    InitializeMachineInformation();
-
     /* TODO: reload the messages when the Phase1InitComplete callback reports the end of the boot */
-    Status = RegisterBlueScreenMachineInformation();
-    return NT_SUCCESS(Status);
+    InitializeMachineInformation();
+    return NT_SUCCESS(RegisterBlueScreenMachineInformation());
 }
 
 VOID
 NTAPI
 FreeGlobalData(VOID)
 {
-    if (!GlobalDataInitialized)
+    if (!HasGlobalData)
         return;
 
-    if (SACEvent)
-    {
-        ZwClose(SACEventHandle);
-        SACEvent = NULL;
-    }
-
-    TearDownGlobalMessageTable();
-    IoDeleteSymbolicLink(&LinkName);
-
+    HasGlobalData = FALSE;
     ConMgrShutdown();
     ChanMgrShutdown();
+    FreeMachineInformation();
 
-    if (SerialPortBuffer)
-        SacFreePool(SerialPortBuffer);
+    if (ConsoleEvent)
+        ZwClose(ConsoleEvent);
+
+    ConsoleEvent = NULL;
 
     if (Utf8ConversionBuffer)
         SacFreePool(Utf8ConversionBuffer);
 
-    FreeMachineInformation();
+    if (SerialPortBuffer)
+        SacFreePool(SerialPortBuffer);
+
+    TearDownGlobalMessageTable();
     FreeMemoryManagement();
-    GlobalDataInitialized = FALSE;
+    IoDeleteSymbolicLink(&ConsoleLink);
 }

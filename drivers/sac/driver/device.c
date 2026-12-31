@@ -8,10 +8,13 @@
 #include "sacdrv.h"
 #include <ndk/obfuncs.h>
 
+#define POLL_MILLISECONDS 4
+#define REQUEST_STACK_SIZE 16
+
 static
 VOID
 NTAPI
-WorkerThreadStartUp(
+RunWorker(
     _In_ PVOID Context)
 {
     ConMgrWorkerProcessEvents(Context);
@@ -19,41 +22,37 @@ WorkerThreadStartUp(
 
 static
 VOID
-StopWorkerThread(
-    _In_ PSAC_DEVICE_EXTENSION DeviceExtension)
+StopWorker(
+    _Inout_ PSAC_DEVICE_EXTENSION Extension)
 {
-    DeviceExtension->RundownInProgress = TRUE;
-    KeSetEvent(&DeviceExtension->Event, DeviceExtension->PriorityBoost, FALSE);
+    HANDLE Thread = Extension->WorkerThreadHandle;
 
-    ZwWaitForSingleObject(DeviceExtension->WorkerThreadHandle, FALSE, NULL);
-    ZwClose(DeviceExtension->WorkerThreadHandle);
-    DeviceExtension->WorkerThreadHandle = NULL;
+    Extension->WorkerThreadHandle = NULL;
+    Extension->RundownInProgress = TRUE;
+    KeSetEvent(&Extension->Event, Extension->PriorityBoost, FALSE);
+
+    ZwWaitForSingleObject(Thread, FALSE, NULL);
+    ZwClose(Thread);
 }
 
 static
 NTSTATUS
-StartWorkerThread(
-    _In_ PSAC_DEVICE_EXTENSION DeviceExtension)
+StartWorker(
+    _Inout_ PSAC_DEVICE_EXTENSION Extension)
 {
     KPRIORITY Priority = HIGH_PRIORITY;
+    HANDLE Thread;
     NTSTATUS Status;
 
-    Status = PsCreateSystemThread(&DeviceExtension->WorkerThreadHandle,
-                                  THREAD_ALL_ACCESS,
-                                  NULL,
-                                  NULL,
-                                  NULL,
-                                  WorkerThreadStartUp,
-                                  DeviceExtension);
+    Extension->RundownInProgress = FALSE;
+    Status = PsCreateSystemThread(&Thread, THREAD_ALL_ACCESS, NULL, NULL, NULL, RunWorker, Extension);
     if (!NT_SUCCESS(Status))
         return Status;
 
-    Status = ZwSetInformationThread(DeviceExtension->WorkerThreadHandle,
-                                    ThreadPriority,
-                                    &Priority,
-                                    sizeof(Priority));
+    Extension->WorkerThreadHandle = Thread;
+    Status = ZwSetInformationThread(Thread, ThreadPriority, &Priority, sizeof(Priority));
     if (!NT_SUCCESS(Status))
-        StopWorkerThread(DeviceExtension);
+        StopWorker(Extension);
 
     return Status;
 }
@@ -103,16 +102,49 @@ static
 VOID
 SendMachineInformation(VOID)
 {
-    PWCHAR Message;
+    PWCHAR Description;
+
+    if (NT_SUCCESS(TranslateMachineInformationXML(&Description, NULL)))
+    {
+        UTF8EncodeAndSend(L"<?xml version=\"1.0\"?>\r\n");
+        UTF8EncodeAndSend(Description);
+        SacFreePool(Description);
+    }
+}
+
+static
+NTSTATUS
+StartConsole(
+    _In_ PDEVICE_OBJECT DeviceObject)
+{
+    PSAC_DEVICE_EXTENSION Extension = DeviceObject->DeviceExtension;
     NTSTATUS Status;
 
-    Status = TranslateMachineInformationXML(&Message, NULL);
-    if (!NT_SUCCESS(Status))
-        return;
+    Status = ProtectDevice(DeviceObject);
+    if (NT_SUCCESS(Status))
+        Status = StartWorker(Extension);
 
-    UTF8EncodeAndSend(L"<?xml version=\"1.0\"?>\r\n");
-    UTF8EncodeAndSend(Message);
-    SacFreePool(Message);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    SendMachineInformation();
+
+    Status = ConMgrInitialize();
+    if (!NT_SUCCESS(Status))
+        StopWorker(Extension);
+
+    return Status;
+}
+
+/* TODO: poll every 5 ms only while characters arrive, and once a second after 5 seconds without any */
+static
+VOID
+StartPolling(
+    _Inout_ PSAC_DEVICE_EXTENSION Extension)
+{
+    LARGE_INTEGER FirstPoll = { .QuadPart = -10000LL * POLL_MILLISECONDS };
+
+    KeSetTimerEx(&Extension->Timer, FirstPoll, POLL_MILLISECONDS, &Extension->Dpc);
 }
 
 BOOLEAN
@@ -120,60 +152,35 @@ NTAPI
 InitializeDeviceData(
     _In_ PDEVICE_OBJECT DeviceObject)
 {
-    PSAC_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
-    LARGE_INTEGER DueTime;
+    PSAC_DEVICE_EXTENSION Extension = DeviceObject->DeviceExtension;
     NTSTATUS Status;
 
-    PAGED_CODE();
-
-    if (DeviceExtension->Initialized)
+    if (Extension->Initialized)
         return TRUE;
 
-    DeviceObject->Flags |= DO_DIRECT_IO;
-    DeviceObject->StackSize = 16;
+    SetFlag(DeviceObject->Flags, DO_DIRECT_IO);
+    DeviceObject->StackSize = REQUEST_STACK_SIZE;
 
-    DeviceExtension->DeviceObject = DeviceObject;
-    DeviceExtension->PriorityBoost = IO_SERIAL_INCREMENT;
-    DeviceExtension->RundownInProgress = FALSE;
+    Extension->Process = IoGetCurrentProcess();
+    Extension->DeviceObject = DeviceObject;
+    Extension->PriorityBoost = IO_SERIAL_INCREMENT;
+    KeInitializeEvent(&Extension->Event, SynchronizationEvent, FALSE);
+    KeInitializeDpc(&Extension->Dpc, TimerDpcRoutine, Extension);
+    KeInitializeTimer(&Extension->Timer);
 
-    KeInitializeTimer(&DeviceExtension->Timer);
-    KeInitializeDpc(&DeviceExtension->Dpc, TimerDpcRoutine, DeviceExtension);
-    KeInitializeSpinLock(&DeviceExtension->Lock);
-    KeInitializeEvent(&DeviceExtension->Event, SynchronizationEvent, FALSE);
-    InitializeListHead(&DeviceExtension->List);
-
-    Status = EnableTerminal(TRUE);
-    if (!NT_SUCCESS(Status))
+    if (!NT_SUCCESS(EnableTerminal(TRUE)))
         return FALSE;
 
-    DeviceExtension->Process = IoGetCurrentProcess();
-
-    Status = ProtectDevice(DeviceObject);
-    if (NT_SUCCESS(Status))
-        Status = StartWorkerThread(DeviceExtension);
-
-    if (!NT_SUCCESS(Status))
-    {
-        SAC_DBG(SAC_DBG_INIT, "unable to start the device: %X\n", Status);
-        EnableTerminal(FALSE);
-        return FALSE;
-    }
-
-    SendMachineInformation();
-
-    Status = ConMgrInitialize();
+    Status = StartConsole(DeviceObject);
     if (!NT_SUCCESS(Status))
     {
         SAC_DBG(SAC_DBG_INIT, "unable to start the console: %X\n", Status);
-        StopWorkerThread(DeviceExtension);
         EnableTerminal(FALSE);
         return FALSE;
     }
 
-    /* TODO: poll every 5 ms only while characters arrive, and once a second after 5 seconds without any */
-    DueTime.QuadPart = -4000;
-    KeSetTimerEx(&DeviceExtension->Timer, DueTime, 4, &DeviceExtension->Dpc);
-    DeviceExtension->Initialized = TRUE;
+    StartPolling(Extension);
+    Extension->Initialized = TRUE;
     return TRUE;
 }
 
@@ -182,15 +189,16 @@ NTAPI
 FreeDeviceData(
     _In_ PDEVICE_OBJECT DeviceObject)
 {
-    PSAC_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
+    PSAC_DEVICE_EXTENSION Extension = DeviceObject->DeviceExtension;
 
-    if (!DeviceExtension->Initialized)
+    if (!Extension->Initialized)
         return;
 
-    KeCancelTimer(&DeviceExtension->Timer);
-    KeFlushQueuedDpcs();
-    StopWorkerThread(DeviceExtension);
-
+    Extension->Initialized = FALSE;
     IoUnregisterShutdownNotification(DeviceObject);
-    DeviceExtension->Initialized = FALSE;
+
+    /* The timer routine wakes the worker, so it has to be over before the worker is */
+    KeCancelTimer(&Extension->Timer);
+    KeFlushQueuedDpcs();
+    StopWorker(Extension);
 }

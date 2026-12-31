@@ -8,41 +8,57 @@
  */
 
 #include "sacdrv.h"
+#include <ntstrsafe.h>
 
-#include <initguid.h>
+#define ESCAPE '\x1B'
+#define CONTROL_C '\x03'
+#define DELETE_KEY '\x7F'
 
-DEFINE_GUID(PRIMARY_SAC_CHANNEL_APPLICATION_GUID,
-            0x63D02270, 0x8AA4, 0x11D5, 0xBC, 0xCF, 0x80, 0x6D, 0x61, 0x72, 0x69, 0x6F);
+/* The last column stays free, and the console shows the character that is typed there over the one before */
+#define MAX_LINE_LENGTH (SAC_VTUTF8_COL_WIDTH - 3)
 
-#define WRITE_ATTEMPTS 32
-#define WRITE_RETRY_DELAY (-100000LL)
+#define WRITE_RETRIES 32
+#define WRITE_RETRY_MILLISECONDS 10
 
-LONG CurrentChannelRefCount;
+typedef struct _CONSOLE_COMMAND
+{
+    PCSTR Name;
+    VOID (NTAPI *Run)(VOID);
+    VOID (NTAPI *RunWithArguments)(_In_ PCHAR Line);
+    SAC_POST_COMMANDS RunLater;
+} CONSOLE_COMMAND;
+
+/* <esc><tab> shows the next channel, and a 0 after it goes back to the console */
+typedef enum _KEY_SEQUENCE
+{
+    NoSequence,
+    EscapeTyped,
+    ChannelSwitched
+} KEY_SEQUENCE;
+
+static const GUID ConsoleChannelType =
+    { 0x63D02270, 0x8AA4, 0x11D5, { 0xBC, 0xCF, 0x80, 0x6D, 0x61, 0x72, 0x69, 0x6F } };
+
 KMUTEX CurrentChannelLock;
+LONG CurrentChannelRefCount;
+BOOLEAN GlobalPagingNeeded = TRUE;
+BOOLEAN GlobalDoThreads;
 
-PSAC_CHANNEL CurrentChannel;
-PSAC_CHANNEL SacChannel;
+/* The driver has a reference on the channel that is shown, and the console channel is its own */
+static PSAC_CHANNEL ConsoleChannel;
+static PSAC_CHANNEL ShownChannel;
 
-ULONG ExecutePostConsumerCommand;
-PSAC_CHANNEL ExecutePostConsumerCommandData;
-
-BOOLEAN InputInEscape, InputInEscTab, ConMgrLastCharWasCR;
-CHAR InputBuffer[SAC_VTUTF8_COL_WIDTH];
-
-BOOLEAN GlobalPagingNeeded = TRUE, GlobalDoThreads;
+static KEY_SEQUENCE KeySequence;
+static BOOLEAN AfterReturn;
+static CHAR CommandLine[MAX_LINE_LENGTH + 1];
+static SAC_POST_COMMANDS PendingCommand;
 
 VOID
 NTAPI
 SacPutString(
     _In_ PWCHAR String)
 {
-    NTSTATUS Status;
-
-    Status = ChannelOWrite(SacChannel, (PCHAR)String, (ULONG)(wcslen(String) * sizeof(WCHAR)));
-    if (!NT_SUCCESS(Status))
-    {
-        SAC_DBG(SAC_DBG_INIT, "SAC XmlMgrSacPutString: OWrite failed\n");
-    }
+    ChannelOWrite(ConsoleChannel, (PCHAR)String, (ULONG)(wcslen(String) * sizeof(*String)));
 }
 
 BOOLEAN
@@ -50,57 +66,56 @@ NTAPI
 SacPutSimpleMessage(
     _In_ ULONG MessageIndex)
 {
-    PWCHAR Message = GetMessage(MessageIndex);
+    PWCHAR Text = GetMessage(MessageIndex);
 
-    if (!Message)
-        return FALSE;
+    if (Text)
+        SacPutString(Text);
 
-    SacPutString(Message);
-    return TRUE;
+    return Text != NULL;
 }
 
-NTSTATUS
+BOOLEAN
 NTAPI
-ConMgrDisplayCurrentChannel(VOID)
+ConMgrSimpleEventMessage(
+    _In_ ULONG MessageIndex,
+    _In_ BOOLEAN LockHeld)
 {
-    NTSTATUS Status;
-    BOOLEAN HasRedraw;
+    BOOLEAN IsKnown = GetMessage(MessageIndex) != NULL;
 
-    SacAssertMutexLockHeld();
+    if (!IsKnown)
+        return FALSE;
 
-    Status = ChannelHasRedrawEvent(CurrentChannel, &HasRedraw);
-    if (!NT_SUCCESS(Status))
-        return Status;
+    if (!LockHeld)
+        SacAcquireMutexLock();
 
-    _InterlockedExchange(&CurrentChannel->WriteEnabled, TRUE);
-    if (HasRedraw)
-        ChannelSetRedrawEvent(CurrentChannel);
+    SacPutSimpleMessage(SAC_NEWLINE);
+    SacPutSimpleMessage(MessageIndex);
+    SacPutSimpleMessage(SAC_PROMPT);
 
-    return ChannelOFlush(CurrentChannel);
+    if (!LockHeld)
+        SacReleaseMutexLock();
+
+    return TRUE;
 }
 
 NTSTATUS
 NTAPI
 ConMgrWriteData(
     _In_ PSAC_CHANNEL Channel,
-    _In_ PVOID Buffer,
+    _In_reads_bytes_(BufferLength) PVOID Buffer,
     _In_ ULONG BufferLength)
 {
-    NTSTATUS Status = STATUS_UNSUCCESSFUL;
-    LARGE_INTEGER Interval;
-    ULONG i;
+    LARGE_INTEGER Delay = { .QuadPart = -10000LL * WRITE_RETRY_MILLISECONDS };
+    ULONG Retries = 0;
+    NTSTATUS Status;
 
-    for (i = 0; i < WRITE_ATTEMPTS; i++)
+    /* The terminal answers like this while it is busy */
+    while ((Status = HeadlessDispatch(HeadlessCmdPutData, Buffer, BufferLength, NULL, NULL)) == STATUS_UNSUCCESSFUL &&
+           Retries++ < WRITE_RETRIES)
     {
-        Status = HeadlessDispatch(HeadlessCmdPutData, Buffer, BufferLength, NULL, NULL);
-        if (Status != STATUS_UNSUCCESSFUL)
-            break;
-
-        Interval.QuadPart = WRITE_RETRY_DELAY;
-        KeDelayExecutionThread(KernelMode, FALSE, &Interval);
+        KeDelayExecutionThread(KernelMode, FALSE, &Delay);
     }
 
-    ASSERT(NT_SUCCESS(Status));
     return Status;
 }
 
@@ -114,581 +129,10 @@ ConMgrFlushData(
 
 BOOLEAN
 NTAPI
-ConMgrIsSacChannel(
-    _In_ PSAC_CHANNEL Channel)
-{
-    return Channel == SacChannel;
-}
-
-BOOLEAN
-NTAPI
 ConMgrIsWriteEnabled(
     _In_ PSAC_CHANNEL Channel)
 {
-    return ChannelIsEqual(Channel, &CurrentChannel->ChannelId);
-}
-
-NTSTATUS
-NTAPI
-ConMgrInitialize(VOID)
-{
-    SAC_CHANNEL_ATTRIBUTES Attributes;
-    PWCHAR Name = GetMessage(SAC_CHANNEL_NAME);
-    PWCHAR Description = GetMessage(SAC_CHANNEL_DESCRIPTION);
-    PSAC_CHANNEL Channel;
-    NTSTATUS Status;
-
-    if (!Name || !Description)
-        return STATUS_NO_MEMORY;
-
-    SacInitializeMutexLock();
-    SacAcquireMutexLock();
-
-    RtlZeroMemory(&Attributes, sizeof(Attributes));
-    Attributes.ChannelType = VtUtf8;
-    Attributes.Flag = SAC_CHANNEL_FLAG_APPLICATION | SAC_CHANNEL_FLAG_INTERNAL;
-    Attributes.ChannelId = PRIMARY_SAC_CHANNEL_APPLICATION_GUID;
-
-    wcsncpy(Attributes.NameBuffer, Name, SAC_CHANNEL_NAME_SIZE);
-    wcsncpy(Attributes.DescriptionBuffer, Description, SAC_CHANNEL_DESCRIPTION_SIZE);
-
-    Status = ChanMgrCreateChannel(&SacChannel, &Attributes);
-    if (NT_SUCCESS(Status))
-        Status = ChanMgrGetByHandle(SacChannel->ChannelId, &Channel);
-
-    if (NT_SUCCESS(Status))
-    {
-        SacChannel = CurrentChannel = Channel;
-
-        _InterlockedExchange(&Channel->WriteEnabled, FALSE);
-        Status = HeadlessDispatch(HeadlessCmdClearDisplay, NULL, 0, NULL, NULL);
-        if (!NT_SUCCESS(Status))
-        {
-            SAC_DBG(SAC_DBG_INIT, "SAC ConMgrInitialize: Failed dispatch\n");
-        }
-
-        SacPutSimpleMessage(SAC_NEWLINE);
-        SacPutSimpleMessage(SAC_INIT_STATUS);
-        SacPutSimpleMessage(SAC_NEWLINE);
-        SacPutSimpleMessage(SAC_PROMPT);
-        Status = ConMgrDisplayCurrentChannel();
-    }
-
-    SacReleaseMutexLock();
-
-    return Status;
-}
-
-VOID
-NTAPI
-ConMgrEventMessage(
-    _In_ PWCHAR EventMessage,
-    _In_ BOOLEAN LockHeld)
-{
-    if (!LockHeld)
-        SacAcquireMutexLock();
-
-    SacPutSimpleMessage(SAC_NEWLINE);
-    SacPutString(EventMessage);
-    SacPutSimpleMessage(SAC_PROMPT);
-
-    if (!LockHeld)
-        SacReleaseMutexLock();
-}
-
-BOOLEAN
-NTAPI
-ConMgrSimpleEventMessage(
-    _In_ ULONG MessageIndex,
-    _In_ BOOLEAN LockHeld)
-{
-    PWCHAR Message = GetMessage(MessageIndex);
-
-    if (!Message)
-        return FALSE;
-
-    ConMgrEventMessage(Message, LockHeld);
-    return TRUE;
-}
-
-NTSTATUS
-NTAPI
-ConMgrDisplayFastChannelSwitchingInterface(
-    _In_ PSAC_CHANNEL Channel)
-{
-    /* TODO: show the name, description and type of the channel and how to switch to it */
-    ASSERT(FALSE);
-    return STATUS_NOT_IMPLEMENTED;
-}
-
-NTSTATUS
-NTAPI
-ConMgrSetCurrentChannel(
-    _In_ PSAC_CHANNEL Channel)
-{
-    NTSTATUS Status;
-    BOOLEAN HasRedraw;
-
-    SacAssertMutexLockHeld();
-
-    Status = ChannelHasRedrawEvent(CurrentChannel, &HasRedraw);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-    if (HasRedraw)
-        ChannelClearRedrawEvent(CurrentChannel);
-
-    _InterlockedExchange(&CurrentChannel->WriteEnabled, FALSE);
-
-    Status = ChanMgrReleaseChannel(CurrentChannel);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-    CurrentChannel = Channel;
-    _InterlockedExchange(&Channel->WriteEnabled, FALSE);
-    return STATUS_SUCCESS;
-}
-
-NTSTATUS
-NTAPI
-ConMgrResetCurrentChannel(
-    _In_ BOOLEAN KeepChannel)
-{
-    NTSTATUS Status;
-    PSAC_CHANNEL Channel;
-
-    SacAssertMutexLockHeld();
-
-    Status = ChanMgrGetByHandle(SacChannel->ChannelId, &Channel);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-    SacChannel = Channel;
-    Status = ConMgrSetCurrentChannel(Channel);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-    return KeepChannel ? ConMgrDisplayCurrentChannel()
-                       : ConMgrDisplayFastChannelSwitchingInterface(CurrentChannel);
-}
-
-NTSTATUS
-NTAPI
-ConMgrChannelClose(
-    _In_ PSAC_CHANNEL Channel)
-{
-    NTSTATUS Status;
-
-    if (!ConMgrIsWriteEnabled(Channel))
-        return STATUS_SUCCESS;
-
-    Status = ConMgrResetCurrentChannel(FALSE);
-    ASSERT(NT_SUCCESS(Status));
-    return Status;
-}
-
-NTSTATUS
-NTAPI
-ConMgrShutdown(VOID)
-{
-    NTSTATUS Status;
-
-    if (SacChannel)
-    {
-        Status = ChannelClose(SacChannel);
-        if (!NT_SUCCESS(Status))
-        {
-            SAC_DBG(SAC_DBG_INIT, "SAC ConMgrShutdown: failed closing SAC channel.\n");
-        }
-
-        SacChannel = NULL;
-    }
-
-    if (CurrentChannel)
-    {
-        Status = ChanMgrReleaseChannel(CurrentChannel);
-        if (!NT_SUCCESS(Status))
-        {
-            SAC_DBG(SAC_DBG_INIT, "SAC ConMgrShutdown: failed releasing current channel\n");
-        }
-
-        CurrentChannel = NULL;
-    }
-
-    return STATUS_SUCCESS;
-}
-
-NTSTATUS
-NTAPI
-ConMgrAdvanceCurrentChannel(VOID)
-{
-    NTSTATUS Status;
-    PSAC_CHANNEL Channel;
-    ULONG Index;
-
-    SacAssertMutexLockHeld();
-
-    Status = ChanMgrGetNextActiveChannel(CurrentChannel, &Index, &Channel);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-    Status = ConMgrSetCurrentChannel(Channel);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-    return ConMgrDisplayFastChannelSwitchingInterface(Channel);
-}
-
-NTSTATUS
-NTAPI
-ConMgrChannelOWrite(
-    _In_ PSAC_CHANNEL Channel,
-    _In_ PVOID WriteBuffer)
-{
-    /* TODO: write the data that follows the channel handle and the size in the request */
-    ASSERT(FALSE);
-    return STATUS_NOT_IMPLEMENTED;
-}
-
-static
-BOOLEAN
-ConMgrIsPrefix(
-    _In_ PCSTR Prefix)
-{
-    return !strncmp(InputBuffer, Prefix, strlen(Prefix));
-}
-
-static
-BOOLEAN
-ConMgrIsWord(
-    _In_ PCSTR Word)
-{
-    SIZE_T Length = strlen(Word);
-
-    return ConMgrIsPrefix(Word) &&
-           ((InputBuffer[Length] == ' ') || (InputBuffer[Length] == ANSI_NULL));
-}
-
-VOID
-NTAPI
-ConMgrProcessInputLine(VOID)
-{
-    BOOLEAN EnablePaging;
-    NTSTATUS Status;
-
-    SAC_DBG(SAC_DBG_INIT, "SAC Input Test: %s\n", InputBuffer);
-
-    if (ConMgrIsPrefix("t"))
-    {
-        DoTlistCommand();
-    }
-    else if (ConMgrIsPrefix("?") || ConMgrIsPrefix("help"))
-    {
-        DoHelpCommand();
-    }
-    else if (ConMgrIsPrefix("f"))
-    {
-        DoFullInfoCommand();
-    }
-    else if (ConMgrIsPrefix("p"))
-    {
-        DoPagingCommand();
-    }
-    else if (ConMgrIsPrefix("id"))
-    {
-        DoMachineInformationCommand();
-    }
-    else if (ConMgrIsPrefix("crashdump"))
-    {
-        DoCrashCommand();
-    }
-    else if (ConMgrIsPrefix("lock"))
-    {
-        DoLockCommand();
-    }
-    else if (ConMgrIsPrefix("shutdown"))
-    {
-        ExecutePostConsumerCommand = Shutdown;
-    }
-    else if (ConMgrIsPrefix("restart"))
-    {
-        ExecutePostConsumerCommand = Restart;
-    }
-    else if (ConMgrIsPrefix("d"))
-    {
-        EnablePaging = GlobalPagingNeeded;
-        Status = HeadlessDispatch(HeadlessCmdDisplayLog, &EnablePaging, sizeof(EnablePaging), NULL, NULL);
-        if (!NT_SUCCESS(Status))
-        {
-            SAC_DBG(SAC_DBG_INIT, "SAC Display Log failed.\n");
-        }
-    }
-    else if (ConMgrIsPrefix("cmd"))
-    {
-        if (CommandConsoleLaunchingEnabled)
-            DoCmdCommand(InputBuffer);
-        else
-            SacPutSimpleMessage(SACDRV_148);
-    }
-    else if (ConMgrIsWord("ch"))
-    {
-        DoChannelCommand(InputBuffer);
-    }
-    else if (ConMgrIsWord("k"))
-    {
-        DoKillCommand(InputBuffer);
-    }
-    else if (ConMgrIsWord("l"))
-    {
-        DoLowerPriorityCommand(InputBuffer);
-    }
-    else if (ConMgrIsWord("r"))
-    {
-        DoRaisePriorityCommand(InputBuffer);
-    }
-    else if (ConMgrIsWord("m"))
-    {
-        DoLimitMemoryCommand(InputBuffer);
-    }
-    else if (ConMgrIsWord("s"))
-    {
-        DoSetTimeCommand(InputBuffer);
-    }
-    else if (ConMgrIsWord("i"))
-    {
-        DoSetIpAddressCommand(InputBuffer);
-    }
-    else if ((InputBuffer[0] != '\n') && (InputBuffer[0] != ANSI_NULL))
-    {
-        SacPutSimpleMessage(SAC_UNKNOWN_COMMAND);
-    }
-}
-
-static
-VOID
-ConMgrReadInputLine(VOID)
-{
-    CHAR End = ANSI_NULL;
-    WCHAR LastChar;
-    CHAR ReadBuffer[sizeof(WCHAR)] = { ANSI_NULL };
-    ULONG ReadSize, i;
-
-    do
-    {
-        LastChar = ChannelIReadLast(CurrentChannel);
-    } while (((LastChar == UNICODE_NULL) || (LastChar == L' ') || (LastChar == L'\t')) &&
-             ChannelIBufferLength(CurrentChannel));
-
-    ReadBuffer[0] = (CHAR)LastChar;
-    ChannelIWrite(CurrentChannel, ReadBuffer, sizeof(CHAR));
-    ChannelIWrite(CurrentChannel, &End, sizeof(End));
-
-    do
-    {
-        ChannelIRead(CurrentChannel, ReadBuffer, sizeof(ReadBuffer), &ReadSize);
-    } while (ReadSize && ((ReadBuffer[0] == ' ') || (ReadBuffer[0] == '\t')));
-
-    InputBuffer[0] = ReadBuffer[0];
-    i = 1;
-    do
-    {
-        ChannelIRead(CurrentChannel, ReadBuffer, sizeof(ReadBuffer), &ReadSize);
-        ASSERT(i < RTL_NUMBER_OF(InputBuffer));
-        InputBuffer[i++] = ReadBuffer[0];
-    } while (ReadSize);
-
-    for (i = 0; InputBuffer[i]; i++)
-    {
-        ASSERT(i < RTL_NUMBER_OF(InputBuffer));
-        if ((InputBuffer[i] >= 'A') && (InputBuffer[i] <= 'Z'))
-            InputBuffer[i] += 'a' - 'A';
-    }
-}
-
-VOID
-NTAPI
-ConMgrSerialPortConsumer(VOID)
-{
-    NTSTATUS Status;
-    CHAR Char, Escape = '\x1B';
-    WCHAR Echo[3];
-
-    SAC_DBG(SAC_DBG_MACHINE, "SAC ConMgrSerialPortConsumer: Entering.\n");
-
-    SacAcquireMutexLock();
-    ASSERT(CurrentChannel);
-
-    while (NT_SUCCESS(SerialBufferGetChar(&Char)))
-    {
-        if ((Char == Escape) && !InputInEscape)
-        {
-            InputInEscTab = FALSE;
-            InputInEscape = TRUE;
-            continue;
-        }
-
-        if ((Char == '\t') && InputInEscape)
-        {
-            ASSERT(InputInEscTab == FALSE);
-
-            InputInEscape = FALSE;
-            Status = ConMgrAdvanceCurrentChannel();
-            if (!NT_SUCCESS(Status))
-                break;
-
-            InputInEscTab = TRUE;
-            continue;
-        }
-
-        if ((Char == '0') && InputInEscTab)
-        {
-            ASSERT(InputInEscape == FALSE);
-
-            InputInEscTab = FALSE;
-            if (!CurrentChannel->WriteEnabled)
-            {
-                Status = ConMgrResetCurrentChannel(FALSE);
-                if (!NT_SUCCESS(Status))
-                    break;
-            }
-
-            continue;
-        }
-
-        InputInEscTab = FALSE;
-        if (!CurrentChannel->WriteEnabled)
-        {
-            InputInEscape = FALSE;
-            Status = ConMgrDisplayCurrentChannel();
-            if (!NT_SUCCESS(Status))
-                break;
-
-            continue;
-        }
-
-        if (InputInEscape && (CurrentChannel != SacChannel))
-            ChannelIWrite(CurrentChannel, &Escape, sizeof(Escape));
-
-        if (Char != Escape)
-            InputInEscape = FALSE;
-
-        ChannelIWrite(CurrentChannel, &Char, sizeof(Char));
-
-        if (CurrentChannel != SacChannel)
-            continue;
-
-        if (ConMgrLastCharWasCR && (Char == '\n'))
-        {
-            ChannelIReadLast(CurrentChannel);
-            ConMgrLastCharWasCR = FALSE;
-            continue;
-        }
-
-        ConMgrLastCharWasCR = (Char == '\r');
-
-        if ((Char == '\r') || (Char == '\n') || (Char == '\x03'))
-        {
-            if (Char != '\x03')
-                SacPutString(L"\r\n");
-
-            ChannelIReadLast(CurrentChannel);
-            ConMgrReadInputLine();
-
-            ASSERT(ExecutePostConsumerCommand == Nothing);
-            ConMgrProcessInputLine();
-            SacPutSimpleMessage(SAC_PROMPT);
-
-            if (ExecutePostConsumerCommand != Nothing)
-                break;
-
-            continue;
-        }
-
-        if ((Char == '\b') || (Char == '\x7F'))
-        {
-            if (ChannelIBufferLength(CurrentChannel))
-                ChannelIReadLast(CurrentChannel);
-
-            if (ChannelIBufferLength(CurrentChannel))
-            {
-                SacPutString(L"\b \b");
-                ChannelIReadLast(CurrentChannel);
-            }
-
-            continue;
-        }
-
-        if (Char == '\t')
-        {
-            ChannelIReadLast(CurrentChannel);
-            SacPutString(L"\a");
-            continue;
-        }
-
-        if (ChannelIBufferLength(CurrentChannel) == (SAC_VTUTF8_COL_WIDTH - 2))
-        {
-            _swprintf(Echo, L"\b%c", Char);
-            SacPutString(Echo);
-
-            ChannelIReadLast(CurrentChannel);
-            ChannelIReadLast(CurrentChannel);
-            ChannelIWrite(CurrentChannel, &Char, sizeof(Char));
-            continue;
-        }
-
-        _swprintf(Echo, L"%c", Char);
-        SacPutString(Echo);
-    }
-
-    SacReleaseMutexLock();
-    SAC_DBG(SAC_DBG_MACHINE, "SAC ConMgrSerialPortConsumer: Exiting.\n");
-}
-
-VOID
-NTAPI
-ConMgrWorkerProcessEvents(
-    _In_ PSAC_DEVICE_EXTENSION DeviceExtension)
-{
-    SAC_DBG(SAC_DBG_ENTRY_EXIT, "SAC WorkerProcessEvents: Entering.\n");
-
-    while (TRUE)
-    {
-        KeWaitForSingleObject(&DeviceExtension->Event, Executive, KernelMode, FALSE, NULL);
-        if (DeviceExtension->RundownInProgress)
-            break;
-
-        ConMgrSerialPortConsumer();
-        switch (ExecutePostConsumerCommand)
-        {
-            case Restart:
-                DoRebootCommand(TRUE);
-                break;
-
-            case Close:
-                ChanMgrCloseChannel(ExecutePostConsumerCommandData);
-                ChanMgrReleaseChannel(ExecutePostConsumerCommandData);
-                break;
-
-            case Shutdown:
-                DoRebootCommand(FALSE);
-                break;
-        }
-
-        ExecutePostConsumerCommand = Nothing;
-        ExecutePostConsumerCommandData = NULL;
-    }
-}
-
-NTSTATUS
-NTAPI
-ConMgrGetChannelCloseMessage(
-    _In_ PSAC_CHANNEL Channel,
-    _In_ NTSTATUS CloseStatus,
-    _Out_ PWCHAR OutputBuffer)
-{
-    /* TODO: format the message that says how the channel was closed */
-    ASSERT(FALSE);
-    return STATUS_NOT_IMPLEMENTED;
+    return ChannelIsEqual(ShownChannel, &Channel->ChannelId);
 }
 
 NTSTATUS
@@ -699,6 +143,383 @@ ConMgrHandleEvent(
     _Out_ PVOID Data)
 {
     /* TODO: report created and closed channels, channel output, command service changes and system shutdown */
-    ASSERT(FALSE);
     return STATUS_NOT_IMPLEMENTED;
+}
+
+static
+NTSTATUS
+ShowChannel(VOID)
+{
+    InterlockedExchange(&ShownChannel->WriteEnabled, TRUE);
+
+    if (ShownChannel->Flags & SAC_CHANNEL_FLAG_REDRAW_EVENT)
+        ChannelSetRedrawEvent(ShownChannel);
+
+    return ChannelOFlush(ShownChannel);
+}
+
+/* Takes over the reference of the caller. The channel stays hidden until the next key is typed */
+static
+NTSTATUS
+SwitchToChannel(
+    _In_ PSAC_CHANNEL Channel)
+{
+    PSAC_CHANNEL Previous = ShownChannel;
+
+    if (Previous->Flags & SAC_CHANNEL_FLAG_REDRAW_EVENT)
+        ChannelClearRedrawEvent(Previous);
+
+    InterlockedExchange(&Previous->WriteEnabled, FALSE);
+    InterlockedExchange(&Channel->WriteEnabled, FALSE);
+    ShownChannel = Channel;
+
+    /* TODO: show the name, description and type of the channel and how to switch to it */
+    return ChanMgrReleaseChannel(Previous);
+}
+
+static
+NTSTATUS
+SwitchToConsole(VOID)
+{
+    PSAC_CHANNEL Channel;
+    NTSTATUS Status;
+
+    Status = ChanMgrGetByHandle(ConsoleChannel->ChannelId, &Channel);
+    return NT_SUCCESS(Status) ? SwitchToChannel(Channel) : Status;
+}
+
+static
+NTSTATUS
+SwitchToNextChannel(VOID)
+{
+    PSAC_CHANNEL Next = NULL;
+    NTSTATUS Status;
+    ULONG Index;
+
+    Status = ChanMgrGetNextActiveChannel(ShownChannel, &Index, &Next);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    /* FIXME: the channel manager succeeds without a channel, it never looks for the next one */
+    return Next ? SwitchToChannel(Next) : SwitchToConsole();
+}
+
+static
+VOID
+NTAPI
+ShowLog(VOID)
+{
+    BOOLEAN InPages = GlobalPagingNeeded;
+
+    HeadlessDispatch(HeadlessCmdDisplayLog, &InPages, sizeof(InPages), NULL, NULL);
+}
+
+static
+VOID
+NTAPI
+StartCommandConsole(VOID)
+{
+    if (CommandConsoleLaunchingEnabled)
+        DoCmdCommand(CommandLine);
+    else
+        SacPutSimpleMessage(SACDRV_148);
+}
+
+/* TODO: livedump and procdump, and the ProhibitedCommands policy in the parameters of the service */
+static const CONSOLE_COMMAND ConsoleCommands[] =
+{
+    { "?", .Run = DoHelpCommand },
+    { "ch", .RunWithArguments = DoChannelCommand },
+    { "cmd", .Run = StartCommandConsole },
+    { "crashdump", .Run = DoCrashCommand },
+    { "d", .Run = ShowLog },
+    { "f", .Run = DoFullInfoCommand },
+    { "help", .Run = DoHelpCommand },
+    { "i", .RunWithArguments = DoSetIpAddressCommand },
+    { "id", .Run = DoMachineInformationCommand },
+    { "k", .RunWithArguments = DoKillCommand },
+    { "l", .RunWithArguments = DoLowerPriorityCommand },
+    { "lock", .Run = DoLockCommand },
+    { "m", .RunWithArguments = DoLimitMemoryCommand },
+    { "p", .Run = DoPagingCommand },
+    { "r", .RunWithArguments = DoRaisePriorityCommand },
+    { "restart", .RunLater = Restart },
+    { "s", .RunWithArguments = DoSetTimeCommand },
+    { "shutdown", .RunLater = Shutdown },
+    { "t", .Run = DoTlistCommand },
+};
+
+static
+const CONSOLE_COMMAND *
+FindCommand(VOID)
+{
+    const CONSOLE_COMMAND *Command;
+    SIZE_T Length;
+
+    for (Command = ConsoleCommands; Command < ConsoleCommands + RTL_NUMBER_OF(ConsoleCommands); Command++)
+    {
+        Length = strlen(Command->Name);
+        if (strncmp(CommandLine, Command->Name, Length) != 0)
+            continue;
+
+        if (CommandLine[Length] == ANSI_NULL || (CommandLine[Length] == ' ' && Command->RunWithArguments))
+            return Command;
+    }
+
+    return NULL;
+}
+
+static
+VOID
+RunCommandLine(VOID)
+{
+    const CONSOLE_COMMAND *Command = FindCommand();
+
+    if (!Command)
+        SacPutSimpleMessage(SAC_UNKNOWN_COMMAND);
+    else if (Command->Run)
+        Command->Run();
+    else if (Command->RunWithArguments)
+        Command->RunWithArguments(CommandLine);
+    else
+        PendingCommand = Command->RunLater;
+}
+
+/* Moves what was typed from the channel to the command line, in small letters and without the blanks around it */
+static
+VOID
+TakeCommandLine(VOID)
+{
+    ULONG Length = 0, End = 0, Size;
+    WCHAR Character;
+
+    while (NT_SUCCESS(ChannelIRead(ConsoleChannel, (PCHAR)&Character, sizeof(Character), &Size)) && Size != 0)
+    {
+        if ((Character == L' ' && Length == 0) || Length == MAX_LINE_LENGTH)
+            continue;
+
+        if (Character >= L'A' && Character <= L'Z')
+            Character |= L' ';
+
+        CommandLine[Length++] = (CHAR)Character;
+        if (Character != L' ')
+            End = Length;
+    }
+
+    CommandLine[End] = ANSI_NULL;
+}
+
+static
+VOID
+TypeOnConsole(
+    _In_ CHAR Character)
+{
+    WCHAR Echo[] = { (UCHAR)Character, UNICODE_NULL };
+    BOOLEAN EndsReturn = AfterReturn && Character == '\n';
+
+    AfterReturn = (Character == '\r');
+    if (EndsReturn)
+        return;
+
+    switch (Character)
+    {
+        case '\r':
+        case '\n':
+        case CONTROL_C:
+            if (Character != CONTROL_C)
+                SacPutString(L"\r\n");
+
+            TakeCommandLine();
+            if (CommandLine[0] != ANSI_NULL)
+                RunCommandLine();
+
+            SacPutSimpleMessage(SAC_PROMPT);
+            break;
+
+        case '\b':
+        case DELETE_KEY:
+            if (ChannelIBufferLength(ConsoleChannel) != 0)
+            {
+                ChannelIReadLast(ConsoleChannel);
+                SacPutString(L"\b \b");
+            }
+            break;
+
+        case '\t':
+            SacPutString(L"\a");
+            break;
+
+        default:
+            /* The commands need nothing outside ASCII */
+            if ((UCHAR)Character > DELETE_KEY)
+                break;
+
+            if (ChannelIBufferLength(ConsoleChannel) >= MAX_LINE_LENGTH)
+            {
+                ChannelIReadLast(ConsoleChannel);
+                SacPutString(L"\b");
+            }
+
+            ChannelIWrite(ConsoleChannel, &Character, sizeof(Character));
+            SacPutString(Echo);
+            break;
+    }
+}
+
+static
+NTSTATUS
+TypeCharacter(
+    _In_ CHAR Character)
+{
+    static CHAR Escape = ESCAPE;
+    KEY_SEQUENCE Sequence = KeySequence;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    KeySequence = NoSequence;
+
+    if (Character == ESCAPE && Sequence != EscapeTyped)
+    {
+        KeySequence = EscapeTyped;
+    }
+    else if (Character == '\t' && Sequence == EscapeTyped)
+    {
+        Status = SwitchToNextChannel();
+        if (NT_SUCCESS(Status))
+            KeySequence = ChannelSwitched;
+    }
+    else if (Character == '0' && Sequence == ChannelSwitched)
+    {
+        if (!ShownChannel->WriteEnabled)
+            Status = SwitchToConsole();
+    }
+    else if (!ShownChannel->WriteEnabled)
+    {
+        Status = ShowChannel();
+    }
+    else
+    {
+        if (Character == ESCAPE)
+            KeySequence = EscapeTyped;
+
+        if (ShownChannel == ConsoleChannel)
+        {
+            TypeOnConsole(Character);
+        }
+        else
+        {
+            if (Sequence == EscapeTyped)
+                ChannelIWrite(ShownChannel, &Escape, sizeof(Escape));
+
+            ChannelIWrite(ShownChannel, &Character, sizeof(Character));
+        }
+    }
+
+    return Status;
+}
+
+static
+VOID
+ReadTerminal(VOID)
+{
+    CHAR Character;
+
+    SacAcquireMutexLock();
+
+    while (PendingCommand == Nothing && NT_SUCCESS(SerialBufferGetChar(&Character)))
+    {
+        if (!NT_SUCCESS(TypeCharacter(Character)))
+            break;
+    }
+
+    SacReleaseMutexLock();
+}
+
+VOID
+NTAPI
+ConMgrWorkerProcessEvents(
+    _In_ PSAC_DEVICE_EXTENSION DeviceExtension)
+{
+    for (;;)
+    {
+        KeWaitForSingleObject(&DeviceExtension->Event, Executive, KernelMode, FALSE, NULL);
+        if (DeviceExtension->RundownInProgress)
+            return;
+
+        ReadTerminal();
+
+        if (PendingCommand != Nothing)
+        {
+            DoRebootCommand(PendingCommand == Restart);
+            PendingCommand = Nothing;
+        }
+    }
+}
+
+static
+NTSTATUS
+StartConsoleChannel(VOID)
+{
+    static const UCHAR Greeting[] = { SAC_NEWLINE, SAC_INIT_STATUS, SAC_NEWLINE, SAC_PROMPT };
+    PCWSTR Name = GetMessage(SAC_CHANNEL_NAME);
+    PCWSTR Description = GetMessage(SAC_CHANNEL_DESCRIPTION);
+    SAC_CHANNEL_ATTRIBUTES Attributes = { VtUtf8 };
+    NTSTATUS Status;
+    ULONG i;
+
+    if (!Name || !Description)
+        return STATUS_NO_MEMORY;
+
+    Attributes.ChannelId = ConsoleChannelType;
+    Attributes.Flag = SAC_CHANNEL_FLAG_INTERNAL | SAC_CHANNEL_FLAG_APPLICATION;
+    RtlStringCbCopyW(Attributes.NameBuffer, sizeof(Attributes.NameBuffer), Name);
+    RtlStringCbCopyW(Attributes.DescriptionBuffer, sizeof(Attributes.DescriptionBuffer), Description);
+
+    Status = ChanMgrCreateChannel(&ConsoleChannel, &Attributes);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = ChanMgrGetByHandle(ConsoleChannel->ChannelId, &ShownChannel);
+    if (!NT_SUCCESS(Status))
+    {
+        ShownChannel = NULL;
+        return Status;
+    }
+
+    HeadlessDispatch(HeadlessCmdClearDisplay, NULL, 0, NULL, NULL);
+
+    for (i = 0; i < RTL_NUMBER_OF(Greeting); i++)
+        SacPutSimpleMessage(Greeting[i]);
+
+    return ShowChannel();
+}
+
+NTSTATUS
+NTAPI
+ConMgrInitialize(VOID)
+{
+    NTSTATUS Status;
+
+    SacInitializeMutexLock();
+    SacAcquireMutexLock();
+    Status = StartConsoleChannel();
+    SacReleaseMutexLock();
+    return Status;
+}
+
+NTSTATUS
+NTAPI
+ConMgrShutdown(VOID)
+{
+    PSAC_CHANNEL Console = ConsoleChannel;
+    PSAC_CHANNEL Shown = ShownChannel;
+
+    ConsoleChannel = ShownChannel = NULL;
+
+    if (Console)
+        ChannelClose(Console);
+
+    if (Shown)
+        ChanMgrReleaseChannel(Shown);
+
+    return STATUS_SUCCESS;
 }

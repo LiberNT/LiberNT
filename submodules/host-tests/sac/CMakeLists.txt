@@ -5,6 +5,7 @@
 
 set(SAC_ADDRESS_CHECKS OPTIONS -fsanitize=address -fno-omit-frame-pointer LIBS -fsanitize=address)
 
+host_c_test(NAME sac.channel_keys SOURCE t_channel_keys.c INCLUDES ${LIBERNT_HOST_SOURCE_ROOT} ${SAC_ADDRESS_CHECKS})
 host_c_test(NAME sac.commands SOURCE t_commands.c INCLUDES ${LIBERNT_HOST_SOURCE_ROOT} ${SAC_ADDRESS_CHECKS})
 host_c_test(NAME sac.console_input SOURCE t_console_input.c INCLUDES ${LIBERNT_HOST_SOURCE_ROOT} ${SAC_ADDRESS_CHECKS})
 host_c_test(NAME sac.dispatch SOURCE t_dispatch.c INCLUDES ${LIBERNT_HOST_SOURCE_ROOT})

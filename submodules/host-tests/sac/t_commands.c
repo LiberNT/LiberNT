@@ -245,7 +245,7 @@ static VOID Run(const CHAR *Text)
     Shutdowns = Queries = 0;
     Woken = FALSE;
     ConMgrWorkerProcessEvents(&Extension);
-    HOST_CHECK(!CurrentChannelRefCount && ExecutePostConsumerCommand == Nothing);
+    HOST_CHECK(!CurrentChannelRefCount && PendingCommand == Nothing);
 }
 
 static VOID CheckAnswer(const CHAR *Text, const CHAR *Expected)
@@ -367,7 +367,7 @@ static VOID TestTaskList(VOID)
 int main(void)
 {
     SacInitializeMutexLock();
-    SacChannel = CurrentChannel = &Console;
+    ConsoleChannel = ShownChannel = &Console;
     Console.WriteEnabled = 1;
     RUN_CASE(TestThreads);
     RUN_CASE(TestPaging);

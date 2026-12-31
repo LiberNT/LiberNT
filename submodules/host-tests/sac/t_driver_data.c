@@ -13,13 +13,6 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-static int FormatCharacter(PWCHAR Buffer, const WCHAR *Format, ...)
-{
-    Buffer[0] = UNICODE_NULL;
-    return 0;
-}
-
-#define _swprintf FormatCharacter
 #include "drivers/sac/driver/conmgr.c"
 #include "drivers/sac/driver/data.c"
 #include "drivers/sac/driver/device.c"
@@ -655,7 +648,7 @@ static VOID TestStart(VOID)
     HOST_CHECK(Links == 1 && Tables == 1 && Handles == 2 && Channels == 1 && Notifications == 1 && MemoryLists == 1);
     HOST_CHECK(TerminalEnabled && TimerRunning && WorkerRunning && MachineInformationExists);
     HOST_CHECK_MSG(Sent == 2, "%u parts of the machine information", Sent);
-    HOST_CHECK(SerialPortBuffer && Utf8ConversionBuffer && CurrentChannel == &Console);
+    HOST_CHECK(SerialPortBuffer && Utf8ConversionBuffer && ShownChannel == &Console);
 }
 
 /* A second start or stop changes nothing */

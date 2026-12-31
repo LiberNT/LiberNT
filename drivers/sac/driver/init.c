@@ -24,59 +24,54 @@ IsConsoleAvailable(VOID)
     return (Information.PortType != HeadlessSerialPort) || Information.Serial.TerminalAttached;
 }
 
+static
+PDRIVER_DISPATCH
+RoutineOfRequest(
+    _In_ ULONG MajorFunction)
+{
+    switch (MajorFunction)
+    {
+        case IRP_MJ_SHUTDOWN:
+            return DispatchShutdownControl;
+
+        case IRP_MJ_DEVICE_CONTROL:
+            return DispatchDeviceControl;
+
+        default:
+            return Dispatch;
+    }
+}
+
 NTSTATUS
 NTAPI
 DriverEntry(
     _In_ PDRIVER_OBJECT DriverObject,
     _In_ PUNICODE_STRING RegistryPath)
 {
-    UNICODE_STRING DeviceName = RTL_CONSTANT_STRING(L"\\Device\\SAC");
-    PSAC_DEVICE_EXTENSION DeviceExtension;
-    PDEVICE_OBJECT DeviceObject;
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Device\\SAC");
+    PDEVICE_OBJECT Console;
+    ULONG MajorFunction;
     NTSTATUS Status;
-    ULONG i;
-
-    PAGED_CODE();
-    SAC_DBG(SAC_DBG_ENTRY_EXIT, "Entering.\n");
 
     if (!IsConsoleAvailable())
         return STATUS_PLUGPLAY_NO_DEVICE;
 
-    Status = IoCreateDevice(DriverObject,
-                            sizeof(SAC_DEVICE_EXTENSION),
-                            &DeviceName,
-                            FILE_DEVICE_UNKNOWN,
-                            FILE_DEVICE_SECURE_OPEN,
-                            FALSE,
-                            &DeviceObject);
-    if (NT_SUCCESS(Status))
+    Status = IoCreateDevice(DriverObject, sizeof(SAC_DEVICE_EXTENSION), &Name, FILE_DEVICE_UNKNOWN,
+                            FILE_DEVICE_SECURE_OPEN, FALSE, &Console);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    DriverObject->DriverUnload = UnloadHandler;
+    for (MajorFunction = 0; MajorFunction <= IRP_MJ_MAXIMUM_FUNCTION; MajorFunction++)
+        DriverObject->MajorFunction[MajorFunction] = RoutineOfRequest(MajorFunction);
+
+    if (!InitializeGlobalData(RegistryPath, DriverObject) || !InitializeDeviceData(Console))
     {
-        DeviceExtension = DeviceObject->DeviceExtension;
-        DeviceExtension->Initialized = FALSE;
-
-        for (i = 0; i < RTL_NUMBER_OF(DriverObject->MajorFunction); i++)
-            DriverObject->MajorFunction[i] = Dispatch;
-
-        DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = DispatchDeviceControl;
-        DriverObject->MajorFunction[IRP_MJ_SHUTDOWN] = DispatchShutdownControl;
-        DriverObject->FastIoDispatch = NULL;
-        DriverObject->DriverUnload = UnloadHandler;
-
-        if (InitializeGlobalData(RegistryPath, DriverObject) && InitializeDeviceData(DeviceObject))
-        {
-            IoRegisterShutdownNotification(DeviceObject);
-            return Status;
-        }
-
         FreeGlobalData();
-        IoDeleteDevice(DeviceObject);
-        Status = STATUS_INSUFFICIENT_RESOURCES;
-    }
-    else
-    {
-        SAC_DBG(SAC_DBG_INIT, "unable to create device object: %X\n", Status);
+        IoDeleteDevice(Console);
+        return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    SAC_DBG(SAC_DBG_ENTRY_EXIT, "Exiting with status 0x%x\n", Status);
-    return Status;
+    IoRegisterShutdownNotification(Console);
+    return STATUS_SUCCESS;
 }
