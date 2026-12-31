@@ -20,6 +20,12 @@ typedef struct _FRAME_LINK
 
 C_ASSERT(sizeof(FRAME_LINK) == 2 * sizeof(PVOID));
 
+#ifdef _MSC_VER
+#define CURRENT_FRAME_LINK() ((PFRAME_LINK)((PVOID *)_AddressOfReturnAddress() - 1))
+#else
+#define CURRENT_FRAME_LINK() ((PFRAME_LINK)__builtin_frame_address(0))
+#endif
+
 DECLSPEC_NOINLINE
 ULONG
 NTAPI
@@ -37,7 +43,7 @@ RtlWalkFrameChain(
     if (Callers == NULL || (Flags & ~WALK_SKIP_MASK) || Skip > 0xFE)
         return 0;
 
-    for (Frame = __builtin_frame_address(0); Walked < Count; Frame = Frame->Next)
+    for (Frame = CURRENT_FRAME_LINK(); Walked < Count; Frame = Frame->Next)
     {
         if ((ULONG_PTR)Frame < StackLow ||
             (ULONG_PTR)Frame > StackHigh - sizeof(*Frame) ||

@@ -55,7 +55,6 @@ list(APPEND SOURCE
     bitset.c
     bitmaprun.c
     bootstatus.c
-    byteorder.c
     calendar.c
     resourcelength.c
     compress.c

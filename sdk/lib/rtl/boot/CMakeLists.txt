@@ -37,7 +37,6 @@ list(APPEND SOURCE
     ${NTOS_RTL_SOURCE_DIR}/rtl.h)
 
 list(APPEND SOURCE
-    ${NTOS_RTL_SOURCE_DIR}/byteorder.c
     ${NTOS_RTL_SOURCE_DIR}/memory.c)
 if(ARCH STREQUAL "arm64")
     list(APPEND SOURCE ${NTOS_RTL_SOURCE_DIR}/arm64/wordmatch.c)

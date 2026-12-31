@@ -11,9 +11,11 @@
 #include <stdlib.h>
 
 #define NTAPI
+#define FASTCALL
 #define ASSERT(Expression) do { if (!(Expression)) abort(); } while (0)
 
 typedef int8_t CCHAR;
+typedef uint16_t USHORT;
 typedef int32_t LONG;
 typedef uint32_t ULONG, *PULONG;
 typedef int64_t LONGLONG;
