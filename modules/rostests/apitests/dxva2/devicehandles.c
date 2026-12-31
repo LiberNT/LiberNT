@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Check which numbers the Direct3D 9 device manager gives its handles
+ * PURPOSE:     Check the handles of the Direct3D 9 device manager: their numbers, and which of them lock the device
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -54,6 +54,24 @@ static void Test(IDirect3DDeviceManager9 *Manager, ULONG Handle, HRESULT Expecte
     ok(hr == Expected, "TestDevice of %lu returned %#lx\n", Handle, hr);
 }
 
+static void Lock(IDirect3DDeviceManager9 *Manager, ULONG Handle, HRESULT Expected)
+{
+    IDirect3DDevice9 *Device = NULL;
+    HRESULT hr = IDirect3DDeviceManager9_LockDevice(Manager, ULongToHandle(Handle), &Device, FALSE);
+
+    ok(hr == Expected, "LockDevice of %lu returned %#lx\n", Handle, hr);
+    ok(!Device == FAILED(hr), "LockDevice of %lu gave the device %p\n", Handle, Device);
+    if (Device)
+        IDirect3DDevice9_Release(Device);
+}
+
+static void Unlock(IDirect3DDeviceManager9 *Manager, ULONG Handle)
+{
+    HRESULT hr = IDirect3DDeviceManager9_UnlockDevice(Manager, ULongToHandle(Handle), FALSE);
+
+    ok(hr == S_OK, "UnlockDevice of %lu returned %#lx\n", Handle, hr);
+}
+
 static void TestHandles(IDirect3DDevice9 *Device)
 {
     IDirect3DDeviceManager9 *Manager;
@@ -81,13 +99,25 @@ static void TestHandles(IDirect3DDevice9 *Device)
     ok(Handle == 4, "the next handle is %lu\n", Handle);
     Close(Manager, 1, S_OK);
     Test(Manager, 1, E_HANDLE);
+    Lock(Manager, 1, E_HANDLE);
+
+    /* While the device is locked, nobody looks at the handle */
+    Lock(Manager, 2, S_OK);
+    Lock(Manager, 3, DXVA2_E_VIDEO_DEVICE_LOCKED);
+    Lock(Manager, 1, DXVA2_E_VIDEO_DEVICE_LOCKED);
+    Lock(Manager, 9, DXVA2_E_VIDEO_DEVICE_LOCKED);
+    Unlock(Manager, 2);
 
     hr = IDirect3DDeviceManager9_ResetDevice(Manager, Device, Token);
     ok(hr == S_OK, "ResetDevice returned %#lx\n", hr);
     Test(Manager, 2, DXVA2_E_NEW_VIDEO_DEVICE);
+    Lock(Manager, 2, DXVA2_E_NEW_VIDEO_DEVICE);
+    Lock(Manager, 1, E_HANDLE);
     Handle = Open(Manager);
     ok(Handle == 1, "the free number was not used after a new device: %lu\n", Handle);
     Test(Manager, Handle, S_OK);
+    Lock(Manager, Handle, S_OK);
+    Unlock(Manager, Handle);
     IDirect3DDeviceManager9_Release(Manager);
 }
 
