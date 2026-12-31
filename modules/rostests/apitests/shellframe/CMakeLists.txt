@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    DarkFrame.cpp
     GlassContent.cpp
     GlassText.cpp
     GlassTone.cpp

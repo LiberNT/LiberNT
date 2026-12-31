@@ -42,6 +42,15 @@ typedef enum _SDBUS_HOST_TYPE {
 } SDBUS_HOST_TYPE;
 
 /**
+ * @brief What becomes of a request while the controller changes its power.
+ */
+typedef enum _SDBUS_POWER_GATE {
+    SdBusPowerGateOpen = 0,     /* Requests run */
+    SdBusPowerGateHeld,         /* Queued requests wait for the controller */
+    SdBusPowerGateFailed        /* The controller did not come back: requests fail */
+} SDBUS_POWER_GATE;
+
+/**
  * @brief Common device extension shared prefix for FDO and PDO.
  */
 typedef struct _SDBUS_COMMON_EXTENSION {
@@ -171,6 +180,9 @@ typedef struct _FDO_EXTENSION {
     volatile LONG OutstandingRequestCount;
     volatile LONG WorkerShutdown;
     volatile LONG RequestsBlocked;
+    volatile LONG PowerGate;                    /* SDBUS_POWER_GATE */
+    PIRP SystemPowerIrp;                        /* Under RequestQueueLock: missed transition awaiting the worker */
+    PIRP DevicePowerIrp;                        /* Under RequestQueueLock: the worker carries it out between two requests */
     BOOLEAN WorkerStarted;
     BOOLEAN CsqInitialized;
 
@@ -365,6 +377,24 @@ VOID
 SdBusReIdentifyChildren(
     _In_ PFDO_EXTENSION FdoExtension);
 
+VOID
+SdBusProcessMissedPower(
+    _In_ PFDO_EXTENSION FdoExtension);
+
+PIRP
+SdBusTakeDevicePowerIrp(
+    _In_ PFDO_EXTENSION FdoExtension);
+
+VOID
+SdBusExecuteDevicePowerIrp(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _Inout_ PIRP Irp);
+
+NTSTATUS
+SdBusForwardFdoPowerIrp(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _Inout_ PIRP Irp);
+
 /**
  * @brief Handle internal device control IRPs for a child PDO.
  *
@@ -410,7 +440,8 @@ SdBusEnumerateCard(
 NTSTATUS
 SdBusSetTransferClock(
     _In_ PFDO_EXTENSION FdoExtension,
-    _In_ PPDO_EXTENSION PdoExtension);
+    _In_ PPDO_EXTENSION PdoExtension,
+    _In_ BOOLEAN AfterHs200);
 
 VOID
 SdBusHardwareSetPllClock(
@@ -599,6 +630,11 @@ SdBusWaitForInterrupt(
     _In_ ULONG ErrorBits,
     _In_ ULONG TimeoutMs,
     _Out_ PULONG ResultBits);
+
+ULONG
+SdBusCaptureInterruptStatus(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _In_ ULONG Mask);
 
 NTSTATUS
 SdBusInterruptErrorToStatus(
@@ -922,6 +958,11 @@ SdBusUpdateInterruptSignalEnableSynchronized(
     _In_ PVOID Context)
 {
     PSDBUS_SIGNAL_ENABLE_UPDATE Update = (PSDBUS_SIGNAL_ENABLE_UPDATE)Context;
+
+    if (Update->FdoExtension->Common.DevicePowerState != PowerDeviceD0)
+    {
+        return TRUE;
+    }
 
     {
         ULONG StatusEnable;

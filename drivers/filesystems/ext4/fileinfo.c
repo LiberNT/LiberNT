@@ -305,12 +305,19 @@ Ext4DispatchQueryInformation(
     return Ext4CompleteRequest(Irp, Status, Information);
 }
 
+static BOOLEAN
+Ext4IsReadOnly(PEXT4_FCB Fcb, PEXT4_CCB Ccb)
+{
+    return BooleanFlagOn(Ext4FileAttributes(&Fcb->Attr, Ccb->Name, Ccb->NameLength, NULL), FILE_ATTRIBUTE_READONLY);
+}
+
 NTSTATUS
 Ext4MarkDeletePending(
     _In_ PEXT4_FCB Fcb,
     _In_ PEXT4_CCB Ccb,
     _In_ PFILE_OBJECT FileObject,
-    _In_ BOOLEAN Delete)
+    _In_ BOOLEAN Delete,
+    _In_ BOOLEAN IgnoreReadOnly)
 {
     PEXT4_VCB Vcb = Fcb->Vcb;
 
@@ -326,6 +333,10 @@ Ext4MarkDeletePending(
     if (!Vcb->Writable) return STATUS_MEDIA_WRITE_PROTECTED;
     if (Fcb->Orphaned) return STATUS_FILE_DELETED;
     if (Ccb->ParentInode == 0 || Ccb->NameLength == 0) return STATUS_CANNOT_DELETE;
+
+    /* The read-only attribute is the attribute that says the object stays, as the NTFS driver enforces */
+    if (!IgnoreReadOnly && Ext4IsReadOnly(Fcb, Ccb))
+        return STATUS_CANNOT_DELETE;
 
     if (Fcb->Directory)
     {
@@ -374,6 +385,7 @@ Ext4PosixDelete(
     Ccb->ParentInode = 0;
     Ccb->NameLength = 0;
     Ccb->DeleteOnClose = FALSE;
+    Ccb->IgnoreReadOnlyOnClose = FALSE;
     return STATUS_SUCCESS;
 }
 
@@ -412,20 +424,29 @@ Ext4SetBasicInformation(
         Ext4TimeFromNt(Info->ChangeTime, &Attr.Change);
         Mask |= E4_SET_CHANGE;
     }
-    if (Info->FileAttributes != 0 && (Attr.Mode & E4_S_IFMT) == E4_S_IFREG)
+    if (Info->FileAttributes != 0)
     {
-        BOOLEAN ReadOnly = BooleanFlagOn(Info->FileAttributes, FILE_ATTRIBUTE_READONLY);
-        BOOLEAN IsReadOnly = (Attr.Mode & 0222) == 0;
+        /* The NTFS-persisted bits are recorded in the xattr for files and directories alike; an explicit
+           set overrides the derived bits, an explicit all-clear suppresses them */
+        Attr.NtAttrs = Info->FileAttributes & EXT4_NTFS_ATTRIBUTES;
+        if (!Fcb->Attr.HasNtAttrs || Attr.NtAttrs != Fcb->Attr.NtAttrs)
+            Mask |= E4_SET_NTATTR;
 
-        Attr.ArchiveCleared = !(Info->FileAttributes & FILE_ATTRIBUTE_ARCHIVE);
-        if (Fcb->ArchiveDirty || Attr.ArchiveCleared != Fcb->Attr.ArchiveCleared)
-            Mask |= E4_SET_ARCHIVE;
-
-        /* The read-only attribute stands for a file nobody may write; clearing it lets the owner write again */
-        if (ReadOnly != IsReadOnly)
+        if ((Attr.Mode & E4_S_IFMT) == E4_S_IFREG)
         {
-            Attr.Mode = ReadOnly ? (Attr.Mode & ~0222U) : (Attr.Mode | 0200);
-            Mask |= E4_SET_MODE;
+            BOOLEAN ReadOnly = BooleanFlagOn(Info->FileAttributes, FILE_ATTRIBUTE_READONLY);
+            BOOLEAN IsReadOnly = (Attr.Mode & 0222) == 0;
+
+            Attr.ArchiveCleared = !(Info->FileAttributes & FILE_ATTRIBUTE_ARCHIVE);
+            if (Fcb->ArchiveDirty || Attr.ArchiveCleared != Fcb->Attr.ArchiveCleared)
+                Mask |= E4_SET_ARCHIVE;
+
+            /* The read-only attribute stands for a file nobody may write; clearing it lets the owner write again */
+            if (ReadOnly != IsReadOnly)
+            {
+                Attr.Mode = ReadOnly ? (Attr.Mode & ~0222U) : (Attr.Mode | 0200);
+                Mask |= E4_SET_MODE;
+            }
         }
     }
     if (Mask == 0) return STATUS_SUCCESS;
@@ -437,6 +458,11 @@ Ext4SetBasicInformation(
 
     if (Mask & E4_SET_MODIFY) Fcb->TimesDirty = FALSE;
     if (Mask & E4_SET_ARCHIVE) Fcb->ArchiveDirty = FALSE;
+    if (Mask & E4_SET_NTATTR)
+    {
+        Fcb->Attr.HasNtAttrs = TRUE;
+        Fcb->Attr.NtAttrs = Attr.NtAttrs;
+    }
     Ext4MarkCoreDirty(Vcb);
     Status = Ext4RefreshFcb(Fcb);
     Ext4NotifyChange(Vcb, &Ccb->FullName, FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_ACTION_MODIFIED);
@@ -481,20 +507,56 @@ NTSTATUS
 Ext4BuildName(
     _In_ PCUNICODE_STRING Directory,
     _In_ PCUNICODE_STRING Name,
-    _Out_ PUNICODE_STRING FullName)
+    _Out_ PUNICODE_STRING FullName,
+    _Out_ PEXT4_RENAME_NAME *Storage)
 {
     BOOLEAN Separator = Directory->Length == 0 || Directory->Buffer[Directory->Length / sizeof(WCHAR) - 1] != L'\\';
     ULONG Length = Directory->Length + (Separator ? sizeof(WCHAR) : 0) + Name->Length;
 
     if (Length + sizeof(WCHAR) > MAXUSHORT) return STATUS_NAME_TOO_LONG;
-    FullName->Buffer = ExAllocatePoolUninitialized(PagedPool, Length + sizeof(WCHAR), TAG_EXT4);
-    if (FullName->Buffer == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+    *Storage = ExAllocatePoolUninitialized(PagedPool, sizeof(EXT4_RENAME_NAME) + Length, TAG_EXT4);
+    if (*Storage == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+    (*Storage)->References = 1;
+    FullName->Buffer = (*Storage)->Buffer;
     FullName->Length = 0;
     FullName->MaximumLength = (USHORT)(Length + sizeof(WCHAR));
     RtlAppendUnicodeStringToString(FullName, Directory);
     if (Separator) RtlAppendUnicodeToString(FullName, L"\\");
     RtlAppendUnicodeStringToString(FullName, Name);
     return STATUS_SUCCESS;
+}
+
+/* The volume and FCB resources exclude open, cleanup and name changes.
+ * Share the preallocated path only with handles of the renamed directory entry. */
+static VOID
+Ext4RenamePeers(
+    PEXT4_FCB Fcb,
+    PEXT4_CCB Source,
+    ULONG Parent,
+    const CHAR *Name,
+    ULONG Length,
+    PCUNICODE_STRING FullName,
+    PEXT4_RENAME_NAME Storage)
+{
+    PLIST_ENTRY Entry;
+
+    for (Entry = Fcb->OpenFiles.Flink; Entry != &Fcb->OpenFiles; Entry = Entry->Flink)
+    {
+        PEXT4_CCB Peer = CONTAINING_RECORD(Entry, EXT4_CCB, OpenEntry);
+
+        if (Peer == Source || Peer->ParentInode != Source->ParentInode ||
+            Peer->NameLength != Source->NameLength ||
+            RtlCompareMemory(Peer->Name, Source->Name, Source->NameLength) != Source->NameLength)
+            continue;
+
+        InterlockedIncrement(&Storage->References);
+        Ext4ReleaseRenameName(Peer->AllocatedName);
+        Peer->AllocatedName = Storage;
+        Peer->FullName = *FullName;
+        Peer->ParentInode = Parent;
+        Peer->NameLength = Length;
+        RtlCopyMemory(Peer->Name, Name, Length);
+    }
 }
 
 /* What became of a file whose name a rename or a link took over */
@@ -543,6 +605,7 @@ Ext4RenameOrLink(
     PFILE_OBJECT Target = Stack->Parameters.SetFile.FileObject;
     BOOLEAN Extended = (Class == FileRenameInformationEx || Class == FileLinkInformationEx);
     UNICODE_STRING NewName, DirectoryName, FullName = { 0 };
+    PEXT4_RENAME_NAME Storage;
     CHAR NewDiskName[EXT4_NAME_BYTES], ExistingName[EXT4_NAME_BYTES];
     ULONG NewDiskLength, ExistingLength = 0, ExistingInode = 0, NewParent, Victim = 0;
     BOOLEAN Replace, Posix, Exists, SameInode, SameEntry;
@@ -653,7 +716,7 @@ Ext4RenameOrLink(
         Victim = ExistingInode;
     }
 
-    Status = Ext4BuildName(&DirectoryName, &NewName, &FullName);
+    Status = Ext4BuildName(&DirectoryName, &NewName, &FullName, &Storage);
     if (!NT_SUCCESS(Status)) return Status;
 
     Ext4LockCore(Vcb);
@@ -696,7 +759,7 @@ Ext4RenameOrLink(
 
     if (!NT_SUCCESS(Status))
     {
-        ExFreePoolWithTag(FullName.Buffer, TAG_EXT4);
+        Ext4ReleaseRenameName(Storage);
         return Status;
     }
 
@@ -710,7 +773,7 @@ Ext4RenameOrLink(
     if (Link)
     {
         Ext4NotifyChange(Vcb, &FullName, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_ACTION_ADDED);
-        ExFreePoolWithTag(FullName.Buffer, TAG_EXT4);
+        Ext4ReleaseRenameName(Storage);
         return STATUS_SUCCESS;
     }
 
@@ -719,9 +782,9 @@ Ext4RenameOrLink(
     Ext4NotifyChange(Vcb, &FullName, Fcb->Directory ? FILE_NOTIFY_CHANGE_DIR_NAME : FILE_NOTIFY_CHANGE_FILE_NAME,
                      FILE_ACTION_RENAMED_NEW_NAME);
 
-    /* TODO: other handles of the file keep the old name; a delete through one of them finds no such name */
-    if (Ccb->AllocatedName != NULL) ExFreePoolWithTag(Ccb->AllocatedName, TAG_EXT4);
-    Ccb->AllocatedName = FullName.Buffer;
+    Ext4RenamePeers(Fcb, Ccb, NewParent, NewDiskName, NewDiskLength, &FullName, Storage);
+    Ext4ReleaseRenameName(Ccb->AllocatedName);
+    Ccb->AllocatedName = Storage;
     Ccb->FullName = FullName;
     Ccb->ParentInode = NewParent;
     Ccb->NameLength = NewDiskLength;
@@ -783,7 +846,7 @@ Ext4SetInformationWorker(
 
         case FileDispositionInformation:
             if (Length < sizeof(FILE_DISPOSITION_INFORMATION)) return STATUS_INFO_LENGTH_MISMATCH;
-            return Ext4MarkDeletePending(Fcb, Ccb, FileObject, ((PFILE_DISPOSITION_INFORMATION)Buffer)->DeleteFile);
+            return Ext4MarkDeletePending(Fcb, Ccb, FileObject, ((PFILE_DISPOSITION_INFORMATION)Buffer)->DeleteFile, FALSE);
 
         case FileDispositionInformationEx:
         {
@@ -794,11 +857,18 @@ Ext4SetInformationWorker(
             if (Flags & FILE_DISPOSITION_ON_CLOSE)
             {
                 Ccb->DeleteOnClose = BooleanFlagOn(Flags, FILE_DISPOSITION_DELETE);
+                Ccb->IgnoreReadOnlyOnClose = Ccb->DeleteOnClose &&
+                    BooleanFlagOn(Flags, FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE);
                 return STATUS_SUCCESS;
             }
             if ((Flags & FILE_DISPOSITION_DELETE) && (Flags & FILE_DISPOSITION_POSIX_SEMANTICS))
+            {
+                if (!(Flags & FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE) && Ext4IsReadOnly(Fcb, Ccb))
+                    return STATUS_CANNOT_DELETE;
                 return Ext4PosixDelete(Fcb, Ccb);
-            return Ext4MarkDeletePending(Fcb, Ccb, FileObject, BooleanFlagOn(Flags, FILE_DISPOSITION_DELETE));
+            }
+            return Ext4MarkDeletePending(Fcb, Ccb, FileObject, BooleanFlagOn(Flags, FILE_DISPOSITION_DELETE),
+                                         BooleanFlagOn(Flags, FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE));
         }
 
         case FileRenameInformation:

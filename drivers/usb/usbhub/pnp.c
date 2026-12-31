@@ -634,7 +634,7 @@ USBH_FdoCleanup(IN PUSBHUB_FDO_EXTENSION HubExtension)
     {
         IoCancelIrp(HubExtension->ResetPortIrp);
 
-        KeWaitForSingleObject(&HubExtension->IdleEvent,
+        KeWaitForSingleObject(&HubExtension->ResetEvent,
                               Suspended,
                               KernelMode,
                               FALSE,

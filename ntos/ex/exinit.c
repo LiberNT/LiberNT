@@ -53,7 +53,6 @@ BOOLEAN ExCmosClockIsSane = TRUE;
 
 PVOID ExpNlsTableBase = NULL;
 ULONG ExpNlsTableSize = 0;
-NLSTABLEINFO ExpNlsTableInfo;
 PVOID ExpNlsSectionPointer = NULL;
 ULONG ExpAnsiCodePageDataOffset = 0;
 ULONG ExpOemCodePageDataOffset = 0;
@@ -94,6 +93,8 @@ CODE_SEG("INIT")
 VOID
 NTAPI
 ExpInitializeSystemInformation(VOID);
+
+VOID NTAPI RtlpSetNlsTables(_In_ PUSHORT AnsiTableBase, _In_ PUSHORT OemTableBase, _In_ PUSHORT CaseTableBase);
 
 /* PRIVATE FUNCTIONS **********************************************************/
 
@@ -184,6 +185,8 @@ ExpReadLoadOptions(
            not acted on, because that is the memory manager's to honour. */
         DPRINT1("EXECUTE requested\n");
     }
+
+    MmInitializeCodeIntegrity(ExpFindLoadOption(Options, "DISABLE_INTEGRITY_CHECKS") != NULL);
 
     if (ExpFindLoadOption(Options, "SAFEBOOT") != NULL)
     {
@@ -531,12 +534,7 @@ ExpInitNls(
         (ULONG)((ULONG_PTR)Nls->UnicodeCodePageData -
                 (ULONG_PTR)Nls->AnsiCodePageData);
 
-    RtlInitNlsTables(Nls->AnsiCodePageData,
-                     Nls->OemCodePageData,
-                     Nls->UnicodeCodePageData,
-                     &ExpNlsTableInfo);
-
-    RtlResetRtlTranslations(&ExpNlsTableInfo);
+    RtlpSetNlsTables(Nls->AnsiCodePageData, Nls->OemCodePageData, Nls->UnicodeCodePageData);
 
     return TRUE;
 }
@@ -566,11 +564,9 @@ ExpInitNlsSection(VOID)
     RtlCopyMemory(Tables, ExpNlsTableBase, ExpNlsTableSize);
     ExpNlsTableBase = Tables;
 
-    RtlInitNlsTables((PUSHORT)(Tables + ExpAnsiCodePageDataOffset),
+    RtlpSetNlsTables((PUSHORT)(Tables + ExpAnsiCodePageDataOffset),
                      (PUSHORT)(Tables + ExpOemCodePageDataOffset),
-                     (PUSHORT)(Tables + ExpUnicodeCaseTableDataOffset),
-                     &ExpNlsTableInfo);
-    RtlResetRtlTranslations(&ExpNlsTableInfo);
+                     (PUSHORT)(Tables + ExpUnicodeCaseTableDataOffset));
 
     SectionSize.QuadPart = ExpNlsTableSize;
 

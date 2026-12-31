@@ -79,6 +79,7 @@ KMT_TESTFUNC Test_IoAffinityPolicyXhci;
 KMT_TESTFUNC Test_IoRemoveChildren;
 KMT_TESTFUNC Test_IoReadWrite;
 KMT_TESTFUNC Test_IoPowerData;
+KMT_TESTFUNC Test_IoCancelOpen;
 KMT_TESTFUNC Test_IoSecureOpen;
 KMT_TESTFUNC Test_ExCpuSetInformation;
 KMT_TESTFUNC Test_ExHandleInformation;
@@ -94,6 +95,7 @@ KMT_TESTFUNC Test_KeNonCanonicalReturn;
 KMT_TESTFUNC Test_KeSystemCallInt2E;
 KMT_TESTFUNC Test_IoRemoveChild;
 KMT_TESTFUNC Test_IoClassRemove;
+KMT_TESTFUNC Test_IoDisableVeto;
 KMT_TESTFUNC Test_IoRemoveUnload;
 KMT_TESTFUNC Test_IoSwDeviceInUse;
 KMT_TESTFUNC Test_IoSwDeviceRemoveInUse;
@@ -142,9 +144,15 @@ KMT_TESTFUNC Test_RtlSehUnwind;
 KMT_TESTFUNC Test_RtlSplayTree;
 KMT_TESTFUNC Test_RtlStack;
 KMT_TESTFUNC Test_RtlStrSafe;
+KMT_TESTFUNC Test_RtlTokenMembership;
+KMT_TESTFUNC Test_SeLinkedPair;
+KMT_TESTFUNC Test_SeTokenLayout;
 KMT_TESTFUNC Test_RtlUnicodeString;
 KMT_TESTFUNC Test_TcpIpIoctl;
 KMT_TESTFUNC Test_TcpIpTdi;
+KMT_TESTFUNC Test_TcpIpEcmp;
+KMT_TESTFUNC Test_TcpIpOptions;
+KMT_TESTFUNC Test_TcpIpMptcp;
 KMT_TESTFUNC Test_TcpIpConnect;
 KMT_TESTFUNC Test_TcpIpCancelReceive;
 KMT_TESTFUNC Test_WfpListen;
@@ -231,6 +239,7 @@ const KMT_TEST TestList[] =
     { "-IoRemoveChildren",            Test_IoRemoveChildren },
     { "IoReadWrite",                  Test_IoReadWrite },
     { "IoPowerData",                  Test_IoPowerData },
+    { "IoCancelOpen",                 Test_IoCancelOpen },
     { "IoSecureOpen",                 Test_IoSecureOpen },
     { "ExCpuSetInformation",          Test_ExCpuSetInformation },
     { "ExHandleInformation",          Test_ExHandleInformation },
@@ -243,6 +252,7 @@ const KMT_TEST TestList[] =
     { "KsBusNotify",                  Test_KsBusNotify },
     { "IoRemoveChild",                Test_IoRemoveChild },
     { "IoClassRemove",                Test_IoClassRemove },
+    { "-IoDisableVeto",               Test_IoDisableVeto },
     { "IoRemoveUnload",               Test_IoRemoveUnload },
     { "IoSwDeviceInUse",              Test_IoSwDeviceInUse },
     { "IoSwDeviceRemoveInUse",        Test_IoSwDeviceRemoveInUse },
@@ -290,8 +300,14 @@ const KMT_TEST TestList[] =
     { "RtlSplayTree",                 Test_RtlSplayTree },
     { "RtlStack",                     Test_RtlStack },
     { "RtlStrSafe",                   Test_RtlStrSafe },
+    { "RtlTokenMembership",           Test_RtlTokenMembership },
+    { "SeLinkedPair",                 Test_SeLinkedPair },
+    { "SeTokenLayout",                Test_SeTokenLayout },
     { "RtlUnicodeString",             Test_RtlUnicodeString },
     { "TcpIpTdi",                     Test_TcpIpTdi },
+    { "TcpIpEcmp",                    Test_TcpIpEcmp },
+    { "TcpIpOptions",                 Test_TcpIpOptions },
+    { "TcpIpMptcp",                   Test_TcpIpMptcp },
     { "TcpIpConnect",                 Test_TcpIpConnect },
     { "TcpIpCancelReceive",           Test_TcpIpCancelReceive },
     { "WfpListen",                    Test_WfpListen },

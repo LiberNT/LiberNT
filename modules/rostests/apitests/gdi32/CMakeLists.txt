@@ -1,5 +1,5 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/subsystems/win/win32k ../gditools)
+include_directories(${LIBERNT_SOURCE_DIR}/subsystems/win/win32k ../gditools)
 
 list(APPEND SOURCE
     AddFontMemResourceEx.c
@@ -33,6 +33,7 @@ list(APPEND SOURCE
     EnumFontFamilies.c
     FontFolder.c
     FontLinkBaseline.c
+    FontSmoothingType.c
     ExcludeClipRect.c
     ExtCreatePen.c
     ExtCreateRegion.c
@@ -69,6 +70,7 @@ list(APPEND SOURCE
     GetTextExtentExPoint.c
     GetTextFace.c
     GetTextMetrics.c
+    ItemizeOverride.c
     ItemizeSpaces.c
     LongFamilyName.c
     LPtoDP.c
@@ -97,12 +99,14 @@ list(APPEND SOURCE
     SetPixel.c
     SetSysColors.c
     SetWindowExtEx.c
+    SoftHyphen.c
     SetWorldTransform.c
     TextReadingOrder.c
     LayoutTextAlign.c
     StretchBlt.c
     StretchDIBitsLimits.c
     StretchDIBitsRle.c
+    TextAdvance.c
     TextOutRows.c
     SymbolFont.c
     TextTransform.c
@@ -117,6 +121,7 @@ list(APPEND PCH_SKIP_SOURCE
     ScriptGetLogicalWidths.c
     ScriptIsComplex.c
     ScriptShapeCache.c
+    ScriptStringTabs.c
     testlist.c)
 
 add_executable(gdi32_apitest

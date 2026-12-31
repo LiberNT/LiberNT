@@ -229,7 +229,8 @@ BtrfsLookupName(
     _In_ PCUNICODE_STRING Name,
     _In_ BOOLEAN IgnoreCase,
     _Out_ PBTRFS_KEY Location,
-    _Out_ PUCHAR Type)
+    _Out_ PUCHAR Type,
+    _Inout_updates_bytes_opt_(Name->Length) PWCHAR OpenComponent)
 {
     CHAR Utf8[BTRFS_NAME_LENGTH * 4];
     BTRFS_DIR_ENTRY Entry;
@@ -252,6 +253,10 @@ BtrfsLookupName(
         Cursor = Entry.Index + 1;
         if (RtlEqualUnicodeString(&Entry.Name, Name, TRUE))
         {
+            /* A folded lookup may have found another spelling. Remember the
+             * exact leaf for later comparisons between hard links. */
+            if (OpenComponent != NULL && Entry.Name.Length == Name->Length)
+                RtlCopyMemory(OpenComponent, Entry.Name.Buffer, Name->Length);
             *Location = Entry.Location;
             *Type = Entry.Type;
             BtrfsFreeDirEntry(&Entry);
@@ -482,7 +487,7 @@ BtrfsGetFcb(
     New->Directory = ((New->InodeItem.Mode & BTRFS_S_IFMT) == BTRFS_S_IFDIR);
     New->Attributes = BtrfsInodeAttributes(&New->InodeItem, Name, &New->ReparseTag);
 
-    Status = BtrfsReadArchive(Vcb, Root, Inode, &New->Attributes);
+    Status = BtrfsReadDosAttributes(Vcb, Root, Inode, &New->Attributes);
     if (!NT_SUCCESS(Status))
     {
         New->References = 0;

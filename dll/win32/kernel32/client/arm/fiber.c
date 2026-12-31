@@ -63,3 +63,23 @@ SwitchToFiber(_In_ LPVOID Fiber)
 
     RtlRestoreContext(&NewFiber->FiberContext, NULL);
 }
+
+VOID
+WINAPI
+BasepInitializeFiberContext(
+    _Inout_ PFIBER Fiber,
+    _In_ LPFIBER_START_ROUTINE Start,
+    _In_opt_ PVOID Parameter)
+{
+    PCONTEXT Context = &Fiber->FiberContext;
+
+    ASSERT(((ULONG_PTR)Fiber->StackBase & 7) == 0);
+
+    Context->Sp = (ULONG_PTR)Fiber->StackBase;
+    Context->Pc = (ULONG_PTR)BaseFiberStartup;
+    Context->R0 = (ULONG_PTR)Start;
+    Context->R1 = (ULONG_PTR)Parameter;
+    /* User code runs in Thumb state */
+    Context->Cpsr = 0x20;
+    Context->ContextFlags = CONTEXT_FULL;
+}

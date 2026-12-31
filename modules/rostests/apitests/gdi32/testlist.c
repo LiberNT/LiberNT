@@ -36,6 +36,7 @@ extern void func_FontFolder(void);
 extern void func_FontLinkBaseline(void);
 extern void func_FontFallback(void);
 extern void func_FontFallbackModes(void);
+extern void func_FontSmoothingType(void);
 extern void func_FontLinkCjk(void);
 extern void func_ExcludeClipRect(void);
 extern void func_ExtCreatePen(void);
@@ -73,6 +74,7 @@ extern void func_GetStockObject(void);
 extern void func_GetTextExtentExPoint(void);
 extern void func_GetTextFace(void);
 extern void func_GetTextMetrics(void);
+extern void func_ItemizeOverride(void);
 extern void func_ItemizeSpaces(void);
 extern void func_LPtoDP(void);
 extern void func_LongFamilyName(void);
@@ -94,6 +96,7 @@ extern void func_ScriptGetFontTags(void);
 extern void func_ScriptGetLogicalWidths(void);
 extern void func_ScriptShapeCache(void);
 extern void func_ScriptIsComplex(void);
+extern void func_ScriptStringTabs(void);
 extern void func_SelectObject(void);
 extern void func_SetBoundsRect(void);
 extern void func_SetBrushOrgEx(void);
@@ -106,10 +109,12 @@ extern void func_SetPixel(void);
 extern void func_SetSysColors(void);
 extern void func_SetWindowExtEx(void);
 extern void func_SetWorldTransform(void);
+extern void func_TextAdvance(void);
 extern void func_TextReadingOrder(void);
 extern void func_StretchBlt(void);
 extern void func_StretchDIBitsLimits(void);
 extern void func_StretchDIBitsRle(void);
+extern void func_SoftHyphen(void);
 extern void func_TextOutRows(void);
 extern void func_SymbolFont(void);
 extern void func_TextTransform(void);
@@ -151,6 +156,7 @@ const struct test winetest_testlist[] =
     { "FontLinkBaseline", func_FontLinkBaseline },
     { "FontFallback", func_FontFallback },
     { "FontFallbackModes", func_FontFallbackModes },
+    { "FontSmoothingType", func_FontSmoothingType },
     { "FontLinkCjk", func_FontLinkCjk },
     { "ExcludeClipRect", func_ExcludeClipRect },
     { "ExtCreatePen", func_ExtCreatePen },
@@ -188,6 +194,7 @@ const struct test winetest_testlist[] =
     { "GetTextExtentExPoint", func_GetTextExtentExPoint },
     { "GetTextMetrics", func_GetTextMetrics },
     { "GetTextFace", func_GetTextFace },
+    { "ItemizeOverride", func_ItemizeOverride },
     { "ItemizeSpaces", func_ItemizeSpaces },
     { "LPtoDP", func_LPtoDP },
     { "LongFamilyName", func_LongFamilyName },
@@ -209,6 +216,7 @@ const struct test winetest_testlist[] =
     { "ScriptGetLogicalWidths", func_ScriptGetLogicalWidths },
     { "ScriptShapeCache", func_ScriptShapeCache },
     { "ScriptIsComplex", func_ScriptIsComplex },
+    { "ScriptStringTabs", func_ScriptStringTabs },
     { "SelectObject", func_SelectObject },
     { "SetBoundsRect", func_SetBoundsRect },
     { "SetBrushOrgEx", func_SetBrushOrgEx },
@@ -221,10 +229,12 @@ const struct test winetest_testlist[] =
     { "SetSysColors", func_SetSysColors },
     { "SetWindowExtEx", func_SetWindowExtEx },
     { "SetWorldTransform", func_SetWorldTransform },
+    { "TextAdvance", func_TextAdvance },
     { "TextReadingOrder", func_TextReadingOrder },
     { "StretchBlt", func_StretchBlt },
     { "StretchDIBitsLimits", func_StretchDIBitsLimits },
     { "StretchDIBitsRle", func_StretchDIBitsRle },
+    { "SoftHyphen",  func_SoftHyphen },
     { "TextOutRows", func_TextOutRows },
     { "SymbolFont", func_SymbolFont },
     { "TextTransform", func_TextTransform },

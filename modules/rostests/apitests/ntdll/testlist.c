@@ -60,6 +60,7 @@ extern void func_LdrBaseAddressIndex(void);
 extern void func_LdrBoundImports(void);
 extern void func_LdrEnumResources(void);
 extern void func_LdrFindResource_U(void);
+extern void func_LdrResources(void);
 extern void func_LdrForwarderPath(void);
 extern void func_LdrInitOrder(void);
 extern void func_LdrGetProcedureAddress(void);
@@ -68,6 +69,7 @@ extern void func_LdrImageFileOptions(void);
 extern void func_LdrLoadDll(void);
 extern void func_LdrLoadILonlyEntryPoint(void);
 extern void func_LdrLoadILonlyLegacyStamp(void);
+extern void func_LdrModuleLockFileOpen(void);
 extern void func_LdrModuleEntry(void);
 extern void func_LdrQueryProcessModuleInformation(void);
 extern void func_load_notifications(void);
@@ -78,6 +80,7 @@ extern void func_memmove(void);
 extern void func_memset(void);
 extern void func_Breakpoint(void);
 extern void func_BusyProcessorInterrupts(void);
+extern void func_DriverLoadSignature(void);
 extern void func_ExceptionLoaderList(void);
 extern void func_ExceptionTrapFlag(void);
 extern void func_FastFail(void);
@@ -90,6 +93,7 @@ extern void func_MemoryAccounting(void);
 extern void func_NtAcceptConnectPort(void);
 extern void func_NtAccessCheck(void);
 extern void func_NtAccessCheckByType(void);
+extern void func_AccessCheckAuditByHandle(void);
 extern void func_NtAccessCheckByTypeResultList(void);
 extern void func_NtAdjustGroupsToken(void);
 extern void func_NtAdjustPrivilegesToken(void);
@@ -104,6 +108,7 @@ extern void func_NtContinue(void);
 extern void func_NtConvertAuxiliaryCounter(void);
 extern void func_NtCopyFileChunk(void);
 #ifdef _M_AMD64
+extern void func_ExceptionXState(void);
 extern void func_LdrScp(void);
 extern void func_NullGsSelector(void);
 extern void func_RtlAceHelpers(void);
@@ -111,6 +116,7 @@ extern void func_RtlRestoreContextConsolidate(void);
 extern void func_RtlLookupFunctionEntryIndirect(void);
 extern void func_RtlVirtualUnwindFragment(void);
 extern void func_RtlVirtualUnwindTailJump(void);
+extern void func_SyscallDirectCall(void);
 extern void func_SyscallStub(void);
 extern void func_x87Exception(void);
 #endif
@@ -121,6 +127,7 @@ extern void func_RtlVirtualUnwindEcContext(void);
 #ifdef _M_RISCV64
 extern void func_InstructionCacheMigration(void);
 #endif
+extern void func_KernelDebuggerSwitch(void);
 extern void func_NtCreateFile(void);
 extern void func_NtDeleteReadOnly(void);
 extern void func_NtCreateTrailingSlash(void);
@@ -128,6 +135,7 @@ extern void func_NtDeleteFile(void);
 extern void func_NtCreateKey(void);
 extern void func_NtCreateKeyCached(void);
 extern void func_NtCreateNamedPipeFile(void);
+extern void func_NtCreateProcessEx(void);
 extern void func_NtCreateProfile(void);
 extern void func_NtCreateSection(void);
 extern void func_NtCreateSection_CachedRead(void);
@@ -139,6 +147,7 @@ extern void func_NtDeleteKey(void);
 extern void func_NtDuplicateObject(void);
 extern void func_NtDuplicateToken(void);
 extern void func_NtFilterToken(void);
+extern void func_NtFilterTokenLua(void);
 extern void func_NtFlushInstructionCache(void);
 extern void func_NtFreeVirtualMemory(void);
 extern void func_NtGetContextThread(void);
@@ -169,6 +178,7 @@ extern void func_NtQueryAttributesFile(void);
 extern void func_NtQueryInformationFile(void);
 extern void func_NtQueryDirectoryFile(void);
 extern void func_NtQueryInformationProcess(void);
+extern void func_NtRaiseHardErrorMode(void);
 extern void func_NtQueryInformationThread(void);
 extern void func_QueryInformationBufferProtect(void);
 extern void func_NtQueryInformationToken(void);
@@ -214,6 +224,15 @@ extern void func_NtSetInformationFile_Rename(void);
 extern void func_NtSetInformationProcess(void);
 extern void func_NtSetInformationThread(void);
 extern void func_NtSetInformationToken(void);
+extern void func_NtSetInformationTokenTcb(void);
+extern void func_LinkedToken(void);
+extern void func_BnoIsolation(void);
+extern void func_LowBoxCapabilities(void);
+extern void func_LowBoxHandles(void);
+extern void func_TokenDynamicSpace(void);
+extern void func_TokenLongSids(void);
+extern void func_TokenPrivileges(void);
+extern void func_TokenSidHash(void);
 extern void func_NtSetTimerEx(void);
 extern void func_NtSetValueKey(void);
 extern void func_NtSetVolumeInformationFile(void);
@@ -225,13 +244,16 @@ extern void func_NtUnloadDriver(void);
 extern void func_NtWnfState(void);
 extern void func_NtWriteFile(void);
 extern void func_NtWriteFileNonCached(void);
+extern void func_NtWriteFileNonCachedLarge(void);
 extern void func_NtWriteVirtualMemory(void);
 extern void func_NtdllDefWindowProc(void);
 extern void func_RtlAllocateHeap(void);
 extern void func_RtlCreateTagHeap(void);
+extern void func_RtlAvlTable(void);
 extern void func_RtlBitmapApi(void);
 extern void func_RtlBarrier(void);
 extern void func_RtlSList(void);
+extern void func_RtlSListHeader(void);
 extern void func_RtlCaptureContext(void);
 extern void func_RtlComputePrivatizedDllName_U(void);
 extern void func_RtlConditionVariable(void);
@@ -253,6 +275,7 @@ extern void func_RtlDosPathNameToNtPathName_U_PebLock(void);
 extern void func_RtlTimeToSecondsSince1970(void);
 extern void func_RtlDosSearchPath_U(void);
 extern void func_RtlDosSearchPath_Ustr(void);
+extern void func_RtlExecutableHeap(void);
 extern void func_RtlExitUserProcess(void);
 extern void func_RtlFirstFreeAce(void);
 extern void func_RtlGenerate8dot3Name(void);
@@ -292,19 +315,33 @@ extern void func_RtlImageDirectoryEntryToData(void);
 extern void func_RtlImageRvaToVa(void);
 extern void func_RtlGuidStringRoundTrip(void);
 extern void func_RtlIntSafe(void);
+extern void func_RtlIntegerMath(void);
 extern void func_RtlIsNameInExpression(void);
 extern void func_RtlIsNameLegalDOS8Dot3(void);
 extern void func_RtlLocale(void);
+extern void func_RtlLocaleNames(void);
 extern void func_RtlLocateExtendedFeature(void);
 extern void func_RtlMemoryStream(void);
+extern void func_RtlCopyMappedMemoryError(void);
 extern void func_PfxPrefixTable(void);
+extern void func_RtlSetTimeZoneInformation(void);
+extern void func_RtlApplicationVerifierStop(void);
+extern void func_RtlRunEncodeUnicodeString(void);
+extern void func_RtlLuid(void);
+extern void func_RtlAccessMask(void);
 extern void func_RtlAddressInSectionTable(void);
 extern void func_RtlAddMandatoryAce(void);
+extern void func_RtlAtomNames(void);
 extern void func_RtlCompareAltitudes(void);
+extern void func_RtlCountedText(void);
 extern void func_CountedUnicodeCompare(void);
 extern void func_RtlHashUnicodeString(void);
 extern void func_RtlCopyMemoryNonTemporal(void);
+extern void func_RtlMemoryOperations(void);
 extern void func_RtlEnumerateGenericTableLikeADirectory(void);
+extern void func_RtlSplayLinks(void);
+extern void func_RtlOrderedTable(void);
+extern void func_RtlUtfConversion(void);
 extern void func_RtlMemIoResource(void);
 extern void func_RtlMultipleAllocateHeap(void);
 extern void func_RtlNtPathNameToDosPathName(void);
@@ -312,6 +349,7 @@ extern void func_RtlPortableOperatingSystem(void);
 extern void func_PortableWorkspaceHibernate(void);
 extern void func_RtlpApplyLengthFunction(void);
 extern void func_RtlpEnsureBufferSize(void);
+extern void func_RtlEnvironmentBlock(void);
 extern void func_RtlQueryEnvironmentVariable(void);
 extern void func_RtlQueryEnvironmentVariable_U(void);
 extern void func_RtlQueryRegistryValues(void);
@@ -354,6 +392,7 @@ extern void func_SystemProcessProtection(void);
 extern void func_ThreadStackRelease(void);
 extern void func_ScanfSecure(void);
 extern void func_StackProbe(void);
+extern void func_UserStackGuard(void);
 extern void func_SystemProcessExtension(void);
 extern void func_SystemProcessNames(void);
 extern void func_SystemTimeAtBoot(void);
@@ -362,9 +401,12 @@ extern void func_TimerResolution(void);
 extern void func_SectionCommitRelease(void);
 extern void func_SectionReserveCommit(void);
 extern void func_SehHandlerLocals(void);
+extern void func_ThreadStackReserve(void);
+extern void func_UserAddressLayout(void);
 extern void func_UserHiveLinks(void);
 extern void func_UserProcessImageAccess(void);
 extern void func_WorkingSetWatch(void);
+extern void func_WorkingSetWatchRecords(void);
 extern void func_ViewCommitCharge(void);
 extern void func_Wow64ProcessParameters(void);
 #if defined(_M_IX86) || defined(_M_AMD64)
@@ -373,6 +415,7 @@ extern void func_UserModeException(void);
 
 extern void func_ProcessPoolQuota(void);
 extern void func_ProcessUserModeIopl(void);
+extern void func_ProcessVirtualSize(void);
 extern void func_LinkReparseLimit(void);
 extern void func_ObjectQuotaLimit(void);
 extern void func_ObHandleRace(void);
@@ -382,6 +425,45 @@ extern void func_WinSqmSession(void);
 extern void func_RtlCheckPortableOperatingSystem(void);
 
 extern void func_RtlEncodableLength(void);
+extern void func_RtlIpv6StringToAddressEx(void);
+extern void func_RtlIpv4StringToAddressEx(void);
+extern void func_RtlEthernetAddress(void);
+extern void func_RtlRunOnce(void);
+extern void func_RtlRandom(void);
+extern void func_RtlResource(void);
+extern void func_RtlStatusErrors(void);
+extern void func_RtlChecksum(void);
+extern void func_RtlCompression(void);
+extern void func_TpActivationContext(void);
+extern void func_RtlSecurityObjects(void);
+extern void func_RtlSystemVolumeFolder(void);
+extern void func_RtlRXact(void);
+extern void func_RtlPathNames(void);
+extern void func_RtlPrivileges(void);
+extern void func_RtlSecurityDescriptor(void);
+extern void func_RtlAcl(void);
+extern void func_RtlSid(void);
+extern void func_RtlImportTableHash(void);
+extern void func_RtlFileIsolation(void);
+extern void func_RtlValidateHeap(void);
+extern void func_RtlWalkHeap(void);
+extern void func_RtlCreateHeap(void);
+extern void func_RtlCodePageTables(void);
+extern void func_RtlBootStatus(void);
+extern void func_RtlFormatMessage(void);
+extern void func_RtlCreateUserProcess(void);
+extern void func_RtlEncodePointer(void);
+extern void func_RtlProcessParameters(void);
+extern void func_RtlImageHeaders(void);
+extern void func_LdrVerifyImageMatchesChecksum(void);
+extern void func_RtlFunctionTables(void);
+extern void func_RtlRaiseException(void);
+extern void func_RtlVectoredHandlers(void);
+extern void func_RtlCriticalSectionState(void);
+extern void func_RtlWorkItems(void);
+extern void func_RtlUnloadEvents(void);
+extern void func_RtlTraceDatabase(void);
+extern void func_RtlRegistryKeys(void);
 extern void func_RtlUserHeapBoundary(void);
 const struct test winetest_testlist[] =
 {
@@ -441,6 +523,7 @@ const struct test winetest_testlist[] =
     { "LdrBoundImports",                func_LdrBoundImports },
     { "LdrEnumResources",               func_LdrEnumResources },
     { "LdrFindResource_U",              func_LdrFindResource_U },
+    { "LdrResources",                   func_LdrResources },
     { "LdrForwarderPath",               func_LdrForwarderPath },
     { "LdrInitOrder",                   func_LdrInitOrder },
     { "LdrGetProcedureAddress",         func_LdrGetProcedureAddress },
@@ -449,6 +532,7 @@ const struct test winetest_testlist[] =
     { "LdrLoadDll",                     func_LdrLoadDll },
     { "LdrLoadILonlyEntryPoint",         func_LdrLoadILonlyEntryPoint },
     { "LdrLoadILonlyLegacyStamp",        func_LdrLoadILonlyLegacyStamp },
+    { "LdrModuleLockFileOpen",          func_LdrModuleLockFileOpen },
     { "LdrModuleEntry",                 func_LdrModuleEntry },
     { "LdrQueryProcessModuleInformation", func_LdrQueryProcessModuleInformation },
     { "load_notifications",             func_load_notifications },
@@ -460,6 +544,7 @@ const struct test winetest_testlist[] =
     { "ApiSetMap",                      func_ApiSetMap },
     { "Breakpoint",                     func_Breakpoint },
     { "BusyProcessorInterrupts",        func_BusyProcessorInterrupts },
+    { "DriverLoadSignature",            func_DriverLoadSignature },
     { "ExceptionLoaderList",            func_ExceptionLoaderList },
     { "ExceptionTrapFlag",              func_ExceptionTrapFlag },
     { "FastFail",                       func_FastFail },
@@ -472,6 +557,7 @@ const struct test winetest_testlist[] =
     { "NtAcceptConnectPort",            func_NtAcceptConnectPort },
     { "NtAccessCheck",                  func_NtAccessCheck },
     { "NtAccessCheckByType",            func_NtAccessCheckByType },
+    { "AccessCheckAuditByHandle",       func_AccessCheckAuditByHandle },
     { "NtAccessCheckByTypeResultList",  func_NtAccessCheckByTypeResultList },
     { "NtAdjustGroupsToken",            func_NtAdjustGroupsToken },
     { "NtAdjustPrivilegesToken",        func_NtAdjustPrivilegesToken },
@@ -486,6 +572,7 @@ const struct test winetest_testlist[] =
     { "NtConvertAuxiliaryCounter",      func_NtConvertAuxiliaryCounter },
     { "NtCopyFileChunk",                func_NtCopyFileChunk },
 #ifdef _M_AMD64
+    { "ExceptionXState",                func_ExceptionXState },
     { "LdrScp",                         func_LdrScp },
     { "NullGsSelector",                 func_NullGsSelector },
     { "RtlAceHelpers", func_RtlAceHelpers },
@@ -493,6 +580,7 @@ const struct test winetest_testlist[] =
     { "RtlLookupFunctionEntryIndirect", func_RtlLookupFunctionEntryIndirect },
     { "RtlVirtualUnwindFragment",       func_RtlVirtualUnwindFragment },
     { "RtlVirtualUnwindTailJump",       func_RtlVirtualUnwindTailJump },
+    { "SyscallDirectCall",              func_SyscallDirectCall },
     { "SyscallStub",                    func_SyscallStub },
     { "x87Exception",                   func_x87Exception },
 #endif
@@ -503,6 +591,7 @@ const struct test winetest_testlist[] =
 #ifdef _M_RISCV64
     { "InstructionCacheMigration",      func_InstructionCacheMigration },
 #endif
+    { "KernelDebuggerSwitch",           func_KernelDebuggerSwitch },
     { "NtCreateFile",                   func_NtCreateFile },
     { "NtDeleteReadOnly",               func_NtDeleteReadOnly },
     { "NtCreateTrailingSlash",          func_NtCreateTrailingSlash },
@@ -510,6 +599,7 @@ const struct test winetest_testlist[] =
     { "NtCreateKey",                    func_NtCreateKey },
     { "NtCreateKeyCached",              func_NtCreateKeyCached },
     { "NtCreateNamedPipeFile",          func_NtCreateNamedPipeFile },
+    { "NtCreateProcessEx",              func_NtCreateProcessEx },
     { "NtCreateProfile",                func_NtCreateProfile },
     { "NtCreateSection",                func_NtCreateSection },
     { "NtCreateSection_CachedRead", func_NtCreateSection_CachedRead },
@@ -521,6 +611,7 @@ const struct test winetest_testlist[] =
     { "NtDuplicateObject",              func_NtDuplicateObject },
     { "NtDuplicateToken",               func_NtDuplicateToken },
     { "NtFilterToken",                  func_NtFilterToken },
+    { "NtFilterTokenLua",                  func_NtFilterTokenLua },
     { "NtFlushInstructionCache",        func_NtFlushInstructionCache },
     { "NtFreeVirtualMemory",            func_NtFreeVirtualMemory },
     { "NtGetContextThread",             func_NtGetContextThread },
@@ -551,6 +642,7 @@ const struct test winetest_testlist[] =
     { "NtQueryInformationFile",         func_NtQueryInformationFile },
     { "NtQueryDirectoryFile",           func_NtQueryDirectoryFile },
     { "NtQueryInformationProcess",      func_NtQueryInformationProcess },
+    { "NtRaiseHardErrorMode",           func_NtRaiseHardErrorMode },
     { "NtQueryInformationThread",       func_NtQueryInformationThread },
     { "QueryInformationBufferProtect",  func_QueryInformationBufferProtect },
     { "NtQueryInformationToken",        func_NtQueryInformationToken },
@@ -595,6 +687,15 @@ const struct test winetest_testlist[] =
     { "NtSetInformationProcess",        func_NtSetInformationProcess },
     { "NtSetInformationThread",         func_NtSetInformationThread },
     { "NtSetInformationToken",          func_NtSetInformationToken },
+    { "NtSetInformationTokenTcb",          func_NtSetInformationTokenTcb },
+    { "LinkedToken",                       func_LinkedToken },
+    { "BnoIsolation", func_BnoIsolation },
+    { "LowBoxCapabilities", func_LowBoxCapabilities },
+    { "LowBoxHandles", func_LowBoxHandles },
+    { "TokenDynamicSpace",                 func_TokenDynamicSpace },
+    { "TokenLongSids",                     func_TokenLongSids },
+    { "TokenPrivileges",                   func_TokenPrivileges },
+    { "TokenSidHash",                      func_TokenSidHash },
     { "NtSetTimerEx",                   func_NtSetTimerEx },
     { "NtSetValueKey",                  func_NtSetValueKey},
     { "NtSetVolumeInformationFile",     func_NtSetVolumeInformationFile },
@@ -607,13 +708,16 @@ const struct test winetest_testlist[] =
     { "NtWnfState",                     func_NtWnfState },
     { "NtWriteFile",                    func_NtWriteFile },
     { "NtWriteFileNonCached",           func_NtWriteFileNonCached },
+    { "NtWriteFileNonCachedLarge",      func_NtWriteFileNonCachedLarge },
     { "NtWriteVirtualMemory",           func_NtWriteVirtualMemory },
     { "NtdllDefWindowProc",             func_NtdllDefWindowProc },
     { "RtlAllocateHeap",                func_RtlAllocateHeap },
     { "RtlCreateTagHeap", func_RtlCreateTagHeap },
+    { "RtlAvlTable",                    func_RtlAvlTable },
     { "RtlBitmapApi",                   func_RtlBitmapApi },
     { "RtlBarrier",                     func_RtlBarrier },
     { "RtlSList",                       func_RtlSList },
+    { "RtlSListHeader",                 func_RtlSListHeader },
     { "RtlComputePrivatizedDllName_U",  func_RtlComputePrivatizedDllName_U },
     { "RtlConditionVariable",           func_RtlConditionVariable },
     { "RtlCopyMappedMemory",            func_RtlCopyMappedMemory },
@@ -636,6 +740,7 @@ const struct test winetest_testlist[] =
     { "RtlTimeToSecondsSince1970", func_RtlTimeToSecondsSince1970 },
     { "RtlDosSearchPath_U",             func_RtlDosSearchPath_U },
     { "RtlDosSearchPath_Ustr",          func_RtlDosSearchPath_Ustr },
+    { "RtlExecutableHeap",              func_RtlExecutableHeap },
     { "RtlExitUserProcess",             func_RtlExitUserProcess },
     { "RtlFirstFreeAce",                func_RtlFirstFreeAce },
     { "RtlGenerate8dot3Name",           func_RtlGenerate8dot3Name },
@@ -675,19 +780,33 @@ const struct test winetest_testlist[] =
     { "RtlImageRvaToVa",                func_RtlImageRvaToVa },
     { "RtlGuidStringRoundTrip", func_RtlGuidStringRoundTrip },
     { "RtlIntSafe",                     func_RtlIntSafe },
+    { "RtlIntegerMath",                 func_RtlIntegerMath },
     { "RtlIsNameInExpression",          func_RtlIsNameInExpression},
     { "RtlIsNameLegalDOS8Dot3",         func_RtlIsNameLegalDOS8Dot3 },
     { "RtlLocale",                      func_RtlLocale },
+    { "RtlLocaleNames",                 func_RtlLocaleNames },
     { "RtlLocateExtendedFeature",       func_RtlLocateExtendedFeature },
     { "RtlMemoryStream",                func_RtlMemoryStream },
+    { "RtlCopyMappedMemoryError", func_RtlCopyMappedMemoryError },
     { "PfxPrefixTable", func_PfxPrefixTable },
+    { "RtlSetTimeZoneInformation", func_RtlSetTimeZoneInformation },
+    { "RtlApplicationVerifierStop", func_RtlApplicationVerifierStop },
+    { "RtlRunEncodeUnicodeString", func_RtlRunEncodeUnicodeString },
+    { "RtlLuid", func_RtlLuid },
+    { "RtlAccessMask", func_RtlAccessMask },
     { "RtlAddressInSectionTable", func_RtlAddressInSectionTable },
     { "RtlAddMandatoryAce", func_RtlAddMandatoryAce },
+    { "RtlAtomNames",                 func_RtlAtomNames },
     { "RtlCompareAltitudes", func_RtlCompareAltitudes },
+    { "RtlCountedText", func_RtlCountedText },
     { "CountedUnicodeCompare", func_CountedUnicodeCompare },
     { "RtlHashUnicodeString", func_RtlHashUnicodeString },
     { "RtlCopyMemoryNonTemporal", func_RtlCopyMemoryNonTemporal },
+    { "RtlMemoryOperations", func_RtlMemoryOperations },
     { "RtlEnumerateGenericTableLikeADirectory", func_RtlEnumerateGenericTableLikeADirectory },
+    { "RtlSplayLinks", func_RtlSplayLinks },
+    { "RtlOrderedTable", func_RtlOrderedTable },
+    { "RtlUtfConversion", func_RtlUtfConversion },
     { "RtlMemIoResource", func_RtlMemIoResource },
     { "RtlMultipleAllocateHeap",        func_RtlMultipleAllocateHeap },
     { "RtlNtPathNameToDosPathName",     func_RtlNtPathNameToDosPathName },
@@ -695,6 +814,7 @@ const struct test winetest_testlist[] =
     { "PortableWorkspaceHibernate",     func_PortableWorkspaceHibernate },
     { "RtlpApplyLengthFunction",        func_RtlpApplyLengthFunction },
     { "RtlpEnsureBufferSize",           func_RtlpEnsureBufferSize },
+    { "RtlEnvironmentBlock",          func_RtlEnvironmentBlock },
     { "RtlQueryEnvironmentVariable",    func_RtlQueryEnvironmentVariable },
     { "RtlQueryEnvironmentVariable_U",  func_RtlQueryEnvironmentVariable_U },
     { "RtlQueryRegistryValues",         func_RtlQueryRegistryValues },
@@ -733,6 +853,7 @@ const struct test winetest_testlist[] =
     { "SystemProcessProtection",        func_SystemProcessProtection },
     { "ScanfSecure",                    func_ScanfSecure },
     { "StackProbe",                     func_StackProbe },
+    { "UserStackGuard", func_UserStackGuard },
     { "SystemProcessExtension",         func_SystemProcessExtension },
     { "SystemProcessNames",             func_SystemProcessNames },
     { "SystemTimeAtBoot",               func_SystemTimeAtBoot },
@@ -741,9 +862,12 @@ const struct test winetest_testlist[] =
     { "SectionCommitRelease",           func_SectionCommitRelease },
     { "SectionReserveCommit",           func_SectionReserveCommit },
     { "SehHandlerLocals",               func_SehHandlerLocals },
+    { "ThreadStackReserve",             func_ThreadStackReserve },
+    { "UserAddressLayout",              func_UserAddressLayout },
     { "UserHiveLinks",                  func_UserHiveLinks },
     { "UserProcessImageAccess",         func_UserProcessImageAccess },
     { "WorkingSetWatch",                func_WorkingSetWatch },
+    { "WorkingSetWatchRecords",         func_WorkingSetWatchRecords },
     { "ViewCommitCharge",               func_ViewCommitCharge },
     { "Wow64ProcessParameters",         func_Wow64ProcessParameters },
 #if defined(_M_IX86) || defined(_M_AMD64)
@@ -760,6 +884,7 @@ const struct test winetest_testlist[] =
 
     { "ProcessPoolQuota",               func_ProcessPoolQuota },
     { "ProcessUserModeIopl",            func_ProcessUserModeIopl },
+    { "ProcessVirtualSize",             func_ProcessVirtualSize },
     { "LinkReparseLimit",               func_LinkReparseLimit },
     { "ObjectQuotaLimit",               func_ObjectQuotaLimit },
     { "ObHandleRace",                   func_ObHandleRace },
@@ -768,6 +893,45 @@ const struct test winetest_testlist[] =
     { "WinSqmSession", func_WinSqmSession },
     { "RtlCheckPortableOperatingSystem", func_RtlCheckPortableOperatingSystem },
     { "RtlEncodableLength", func_RtlEncodableLength },
+    { "RtlIpv6StringToAddressEx",       func_RtlIpv6StringToAddressEx },
+    { "RtlIpv4StringToAddressEx", func_RtlIpv4StringToAddressEx },
+    { "RtlEthernetAddress", func_RtlEthernetAddress },
+    { "RtlRunOnce", func_RtlRunOnce },
+    { "RtlRandom", func_RtlRandom },
+    { "RtlResource", func_RtlResource },
+    { "RtlStatusErrors", func_RtlStatusErrors },
+    { "RtlChecksum", func_RtlChecksum },
+    { "RtlCompression", func_RtlCompression },
+    { "TpActivationContext", func_TpActivationContext },
+    { "RtlSecurityObjects", func_RtlSecurityObjects },
+    { "RtlSystemVolumeFolder", func_RtlSystemVolumeFolder },
+    { "RtlRXact", func_RtlRXact },
+    { "RtlPathNames",                                  func_RtlPathNames },
+    { "RtlPrivileges", func_RtlPrivileges },
+    { "RtlSecurityDescriptor", func_RtlSecurityDescriptor },
+    { "RtlAcl", func_RtlAcl },
+    { "RtlSid", func_RtlSid },
+    { "RtlImportTableHash", func_RtlImportTableHash },
+    { "RtlFileIsolation", func_RtlFileIsolation },
+    { "RtlValidateHeap", func_RtlValidateHeap },
+    { "RtlWalkHeap", func_RtlWalkHeap },
+    { "RtlCreateHeap", func_RtlCreateHeap },
+    { "RtlCodePageTables", func_RtlCodePageTables },
+    { "RtlBootStatus", func_RtlBootStatus },
+    { "RtlFormatMessage", func_RtlFormatMessage },
+    { "RtlCreateUserProcess", func_RtlCreateUserProcess },
+    { "RtlEncodePointer", func_RtlEncodePointer },
+    { "RtlProcessParameters", func_RtlProcessParameters },
+    { "RtlImageHeaders", func_RtlImageHeaders },
+    { "LdrVerifyImageMatchesChecksum", func_LdrVerifyImageMatchesChecksum },
+    { "RtlFunctionTables", func_RtlFunctionTables },
+    { "RtlRaiseException", func_RtlRaiseException },
+    { "RtlVectoredHandlers", func_RtlVectoredHandlers },
+    { "RtlCriticalSectionState", func_RtlCriticalSectionState },
+    { "RtlWorkItems", func_RtlWorkItems },
+    { "RtlUnloadEvents", func_RtlUnloadEvents },
+    { "RtlTraceDatabase", func_RtlTraceDatabase },
+    { "RtlRegistryKeys", func_RtlRegistryKeys },
     { "RtlUserHeapBoundary",            func_RtlUserHeapBoundary },
     { 0, 0 }
 };

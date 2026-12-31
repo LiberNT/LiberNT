@@ -9,6 +9,7 @@
 
 #include <mm/nt/mint.h>
 #include <internal/etw.h>
+#include "../../kdbg/kdbbreak.h"
 
 #ifndef MM_USER_STACK_GUARD_PAGES
 #define MM_USER_STACK_GUARD_PAGES 1
@@ -75,7 +76,7 @@ MiCheckForUserStackOverflow(
                 StackLimit = Wow64Teb->NtTib.StackLimit;
                 DeallocationStack = Wow64Teb->DeallocationStack;
                 Guaranteed = Wow64Teb->GuaranteedStackBytes;
-                GuardSize = PAGE_SIZE;
+                GuardSize = MM_WOW64_STACK_GUARD_PAGES * PAGE_SIZE;
             }
             else
             {
@@ -182,7 +183,7 @@ MmAccessFaultEx(
     BOOLEAN ExecuteData = FALSE;
     ETWP_KERNEL_TIMING Timing;
     MI_FAULT_TRACE Trace;
-    BOOLEAN Tracing;
+    BOOLEAN Tracing, Watched, KeepGuard;
 
     UNREFERENCED_PARAMETER(AddressSpaceLocked);
 
@@ -237,10 +238,16 @@ MmAccessFaultEx(
     }
 
     Tracing = ReadAcquire(&EtwpKernelLoggerId) && EtwpBeginKernelEvent(&Timing);
+    Watched = Process != NULL && TrapInformation != NULL && ReadPointerAcquire((PVOID *)&Process->WorkingSetWatch) != NULL;
+    KeepGuard = Access == MiFaultRead && KiArchIsEntryPopFault((PKTRAP_FRAME)TrapInformation);
     for (;;)
     {
-        Status = MiTraceFault(Space, (ULONG64)(ULONG_PTR)Address, Access, Mode != KernelMode,
-                              AllowExecutableWrite, Tracing ? &Trace : NULL);
+        if (KeepGuard)
+            Status = MiFaultForCopy(Space, (ULONG64)(ULONG_PTR)Address, Mode != KernelMode, FALSE,
+                                    (Tracing || Watched) ? &Trace : NULL);
+        else
+            Status = MiTraceFault(Space, (ULONG64)(ULONG_PTR)Address, Access, Mode != KernelMode,
+                                  AllowExecutableWrite, (Tracing || Watched) ? &Trace : NULL);
         if (Status != STATUS_NO_MEMORY)
             break;
 
@@ -285,8 +292,11 @@ MmAccessFaultEx(
             Process->Vm.Instance.PeakWorkingSetSize = Process->Vm.Instance.WorkingSetSize;
     }
 
-    if (NT_SUCCESS(Status) && Process != NULL && TrapInformation != NULL)
-        PsWatchWorkingSet(Process, (PVOID)KeGetTrapFramePc((PKTRAP_FRAME)TrapInformation), Address);
+    if (NT_SUCCESS(Status) && Watched)
+        PsWatchWorkingSet(Process, (PVOID)KeGetTrapFramePc((PKTRAP_FRAME)TrapInformation), Address, Trace.Bytes == 0);
+
+    if (Status == STATUS_GUARD_PAGE_VIOLATION && KeepGuard)
+        Status = STATUS_ACCESS_VIOLATION;
 
     if (Status == STATUS_GUARD_PAGE_VIOLATION && Process != NULL)
         Status = MiCheckForUserStackOverflow(Space, Address);
@@ -427,6 +437,60 @@ MiDbgCopyPhysicalUncached(
     MiArchTlbInvalidate(MiDbgVa, 1, FALSE);
     return Status;
 }
+
+#ifdef KDBG
+BOOLEAN
+MmDbgTranslateUserAddress(
+    _In_ PEPROCESS Process,
+    _In_ ULONG_PTR Address,
+    _Out_ PULONG64 Physical,
+    _In_ BOOLEAN Pin)
+{
+    PMI_PFN_DATABASE Db = &MiSystem.Pfn;
+    PMI_PFN Entry;
+    ULONG64 Root, Frame;
+    MI_PTE Leaf;
+    BOOLEAN Taken = FALSE;
+
+    ASSERT(Physical != NULL);
+    if (!Process || Address > (ULONG_PTR)MmHighestUserAddress || !MI_PROCESS_OF(Process))
+        return FALSE;
+
+    Root = MiSpaceOfProcess(Process)->RootFrame;
+    if (!Root || !MiPtTranslateRoot(MiArchDescribe(), Root, Address, Physical, &Leaf))
+        return FALSE;
+    if (!Pin)
+        return TRUE;
+
+    Frame = *Physical >> PAGE_SHIFT;
+    if (!MiPfnTracked(Db, Frame) || (MiArchPteLeafFlags(Leaf) & MI_LEAF_CACHE_MASK))
+        return FALSE;
+
+    Entry = &Db->Pfn[Frame];
+    /* A stopped processor may hold the PFN lock. */
+    if (MI_ATOMIC_OR8(&Entry->Flags, MI_PFN_FLAG_LOCK) & MI_PFN_FLAG_LOCK)
+        return FALSE;
+
+    if (Entry->State == MiPageActive && Entry->ShareCount > 0 &&
+        Entry->ReferenceCount && Entry->ReferenceCount < MAXUSHORT - 1 &&
+        !(MI_PFN_FLAGS(Entry) & (MI_PFN_FLAG_PAGE_TABLE | MI_PFN_FLAG_DELETED)))
+    {
+        MiPfnReferenceLocked(Db, (ULONG)Frame);
+        Taken = TRUE;
+    }
+    MiPfnUnlockAtDispatch(Db, (ULONG)Frame);
+    return Taken;
+}
+
+VOID
+MmDbgReleasePage(
+    _In_ ULONG Frame)
+{
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(MiPfnTracked(&MiSystem.Pfn, Frame));
+    MiPfnDereference(&MiSystem.Pfn, Frame);
+}
+#endif
 
 /* A user address of another process is translated through that process's own tables and read through the alias */
 NTSTATUS

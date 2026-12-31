@@ -15,6 +15,7 @@
 
 static DXGKRNL_PROCESS Processes[PROCESS_COUNT];
 static BOOLEAN Maps[PROCESS_COUNT];
+static NTSTATUS FlushStatus[PROCESS_COUNT];
 static ULONG Refreshed[PROCESS_COUNT], Flushed[PROCESS_COUNT];
 static LONG PinnedAtRefresh[PROCESS_COUNT];
 static PDXGKVMM_ALLOCATION ExpectedAllocation;
@@ -47,7 +48,7 @@ DxgkGpuVaFlushPageTableUpdates(PDXGKRNL_PROCESS Process)
 
     HOST_CHECK_MSG(Refreshed[Index] == Flushed[Index] + 1, "process %lu is flushed right after its own rewrite", Index);
     Flushed[Index]++;
-    return STATUS_SUCCESS;
+    return FlushStatus[Index];
 }
 
 PETHREAD NTAPI
@@ -78,6 +79,7 @@ Setup(VOID)
     RtlZeroMemory(Processes, sizeof(Processes));
     RtlZeroMemory(Refreshed, sizeof(Refreshed));
     RtlZeroMemory(Flushed, sizeof(Flushed));
+    RtlZeroMemory(FlushStatus, sizeof(FlushStatus));
     RtlZeroMemory(PinnedAtRefresh, sizeof(PinnedAtRefresh));
     RtlZeroMemory(&Allocation, sizeof(Allocation));
     ExInitializeFastMutex(&DxgkProcessListLock);
@@ -107,7 +109,7 @@ static VOID
 EveryProcessOfTheAdapter(VOID)
 {
     Setup();
-    DxgkRefreshAllocationMappings(&Adapter, &Allocation, TRUE);
+    HOST_CHECK_MSG(DxgkRefreshAllocationMappings(&Adapter, &Allocation, TRUE), "every process: all flushes are reported as done");
     HOST_CHECK_MSG(Refreshed[0] == 1 && Refreshed[4] == 1, "the mappings of both ready processes of the adapter were rewritten once (%lu, %lu)", Refreshed[0], Refreshed[4]);
     HOST_CHECK_MSG(Refreshed[1] == 0, "a process of another adapter is left alone");
     HOST_CHECK_MSG(Refreshed[2] == 0, "the paging process is left alone");
@@ -139,10 +141,21 @@ NoFlushRequested(VOID)
     CheckPinsReleased("no flush");
 }
 
+static VOID
+FailedFlush(VOID)
+{
+    Setup();
+    FlushStatus[0] = STATUS_NO_MEMORY;
+    HOST_CHECK_MSG(!DxgkRefreshAllocationMappings(&Adapter, &Allocation, TRUE), "failed flush: the failure is reported");
+    HOST_CHECK_MSG(Refreshed[4] == 1 && Flushed[4] == 1, "failed flush: the next process is still rewritten and flushed");
+    CheckPinsReleased("failed flush");
+}
+
 int main(void)
 {
     EveryProcessOfTheAdapter();
     OnlyProcessesThatMapIt();
     NoFlushRequested();
+    FailedFlush();
     return HOST_CHECK_DONE();
 }

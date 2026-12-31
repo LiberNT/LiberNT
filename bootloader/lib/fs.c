@@ -6,10 +6,10 @@
  */
 
 #include <bl.h>
-#include "ntfs.h"
+#include "ntfsread.h"
 
 static DK_DEVICE FsMountedDevice;
-static PNTFS_VOLUME_INFO FsMountedVolume;
+static PNR_VOLUME FsMountedVolume;
 static BOOLEAN FsMountedExFat;
 static BOOLEAN FsMountedCdfs;
 
@@ -25,7 +25,10 @@ FsMount(
         FsMountedDevice.Firmware != Device->Firmware ||
         FsMountedDevice.Offset != Device->Offset)
     {
-        FsMountedVolume = NtfsMount(Device);
+        if (FsMountedVolume)
+            NrReleaseVolume(FsMountedVolume);
+
+        FsMountedVolume = NrMountVolume(Device);
         FsMountedExFat = !FsMountedVolume && ExFatMount(Device);
         FsMountedCdfs = !FsMountedVolume && !FsMountedExFat && CdfsMount(Device);
         if (!FsMountedVolume && !FsMountedExFat && !FsMountedCdfs)
@@ -52,7 +55,7 @@ FsReadFileA(
         return NULL;
 
     if (FsMountedVolume)
-        return NtfsReadFile(FsMountedVolume, Path, Size);
+        return NrLoadPath(FsMountedVolume, Path, Size);
 
     return FsMountedExFat ? ExFatReadFile(Path, Size) : CdfsReadFile(Path, Size);
 }
@@ -68,7 +71,7 @@ FsOpenFileA(
     if ((Device->Memory && FsMemoryReader) || !FsMount(Device) || !FsMountedVolume)
         return NULL;
 
-    return NtfsOpenFile(FsMountedVolume, Path, Size);
+    return NrOpenPath(FsMountedVolume, Path, Size);
 }
 
 BOOLEAN
@@ -78,14 +81,14 @@ FsReadFileAt(
     _Out_writes_bytes_(Length) PVOID Buffer,
     _In_ ULONG Length)
 {
-    return NtfsReadFileAt(File, Offset, Buffer, Length);
+    return NrReadStream(File, Offset, Buffer, Length);
 }
 
 VOID
 FsCloseFile(
     _In_ PVOID File)
 {
-    NtfsCloseFile(File);
+    NrCloseStream(File);
 }
 
 static

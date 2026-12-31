@@ -852,15 +852,24 @@ static HRESULT get_moniker_for_progid_display_name(LPBC pbc,
     if (SUCCEEDED(hr))
     {
         IParseDisplayName *pdn;
+#ifdef __LIBERNT__
+        /* The class context of the bind options is for the object the name stands for, not for the parser */
+        hr = CoGetClassObject(&clsid, CLSCTX_ALL, NULL, &IID_IParseDisplayName, (void **)&pdn);
+#else
         hr = IMoniker_BindToObject(class_moniker, pbc, NULL,
                                    &IID_IParseDisplayName, (void **)&pdn);
+#endif
         /* fallback to using IClassFactory to get IParseDisplayName -
          * adsldp.dll depends on this */
         if (FAILED(hr))
         {
             IClassFactory *pcf;
+#ifdef __LIBERNT__
+            hr = CoGetClassObject(&clsid, CLSCTX_ALL, NULL, &IID_IClassFactory, (void **)&pcf);
+#else
             hr = IMoniker_BindToObject(class_moniker, pbc, NULL,
                                        &IID_IClassFactory, (void **)&pcf);
+#endif
             if (SUCCEEDED(hr))
             {
                 hr = IClassFactory_CreateInstance(pcf, NULL,
@@ -905,6 +914,11 @@ HRESULT WINAPI MkParseDisplayName(LPBC pbc, LPCOLESTR szDisplayName,
     *pchEaten = 0;
     *ppmk = NULL;
 
+#ifdef __LIBERNT__
+    if (!wcsnicmp(szDisplayName, ELEVATION_PREFIX, ELEVATION_PREFIX_LENGTH))
+        return ElevationMoniker_Parse(pbc, szDisplayName, pchEaten, ppmk);
+
+#endif
     if (!wcsnicmp(szDisplayName, L"clsid:", 6))
     {
         hr = ClassMoniker_CreateFromDisplayName(pbc, szDisplayName, &chEaten, &moniker);

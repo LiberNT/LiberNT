@@ -3,13 +3,13 @@
 # PURPOSE:     Build host C tests that include real LiberNT sources, against the real SDK, DDK and NDK headers
 # COPYRIGHT:   Copyright 2026 LiberNT
 #
-# The headers come from the source tree and from the target build (REACTOS_BINARY_DIR), which generates wdm.h,
+# The headers come from the source tree and from the target build (LIBERNT_BINARY_DIR), which generates wdm.h,
 # ntddk.h, ntifs.h, ntdef.h and the message headers. The headers that use the C type long are mirrored with long
 # made 32-bit, as Windows has it (lp64mirror.cmake); include/hostprelude.h gives the compiler what MinGW predefines,
 # include/intrin.h the Microsoft intrinsics, and hostrt.c a weak default for every kernel routine.
 
 set(HOSTWDK_DIR ${CMAKE_CURRENT_LIST_DIR})
-set(REACTOS_BINARY_DIR "" CACHE PATH "Target build directory, for the headers it generates")
+set(LIBERNT_BINARY_DIR "" CACHE PATH "Target build directory, for the headers it generates")
 set(HOSTWDK_TARGET_NTDDI "0x0A000010" CACHE STRING "NTDDI_VERSION of the target build")
 include(${HOSTWDK_DIR}/components.cmake)
 foreach(Component IN LISTS HOSTWDK_COMPONENTS)
@@ -32,15 +32,15 @@ function(host_extract OUTPUT)
         VERBATIM)
 endfunction()
 
-if(NOT EXISTS "${REACTOS_BINARY_DIR}/sdk/include/ddk/wdm.h")
-    message(STATUS "hostwdk: no target build headers in '${REACTOS_BINARY_DIR}', the C host tests are not built")
+if(NOT EXISTS "${LIBERNT_BINARY_DIR}/sdk/include/ddk/wdm.h")
+    message(STATUS "hostwdk: no target build headers in '${LIBERNT_BINARY_DIR}', the C host tests are not built")
     function(host_c_test)
     endfunction()
     return()
 endif()
 
-set(Root ${REACTOS_HOST_SOURCE_ROOT})
-set(Build ${REACTOS_BINARY_DIR})
+set(Root ${LIBERNT_HOST_SOURCE_ROOT})
+set(Build ${LIBERNT_BINARY_DIR})
 # The include order of the target build, without its C library
 set(HOSTWDK_HEADER_DIRS
     ${Build}/sdk/include/psdk ${Build}/sdk/include/ddk ${Build}/sdk/include/xdk ${Build}/sdk/include/libernt

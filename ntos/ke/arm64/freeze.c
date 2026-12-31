@@ -20,6 +20,20 @@ HalRequestDebugWakeIpi(
 static PKPRCB KiFreezeOwner;
 static KAFFINITY KiFreezeTargetSet;
 
+/* The debugger lets the machine go through its owner. After a switch this word is no longer ours: the debugger may be back already */
+static VOID
+KiEndKdProcessorTurn(
+    _In_ PKPRCB CurrentPrcb,
+    _In_ KCONTINUE_STATUS ContinueStatus)
+{
+    if (ContinueStatus != ContinueSuccess && ContinueStatus != ContinueError)
+        return;
+
+    InterlockedExchange((PLONG)&CurrentPrcb->IpiFrozen, IPI_FROZEN_STATE_FROZEN);
+    if (KiFreezeOwner != NULL)
+        InterlockedExchange((PLONG)&KiFreezeOwner->IpiFrozen, IPI_FROZEN_STATE_THAW);
+}
+
 BOOLEAN
 KiProcessorFreezeHandler(
     _In_ PKTRAP_FRAME TrapFrame,
@@ -73,12 +87,7 @@ KiProcessorFreezeHandler(
                 KCONTINUE_STATUS ContinueStatus;
 
                 ContinueStatus = KdReportProcessorChange();
-                CurrentPrcb->IpiFrozen = IPI_FROZEN_STATE_FROZEN;
-
-                if ((ContinueStatus == ContinueSuccess) && (KiFreezeOwner != NULL))
-                {
-                    KiFreezeOwner->IpiFrozen = IPI_FROZEN_STATE_THAW;
-                }
+                KiEndKdProcessorTurn(CurrentPrcb, ContinueStatus);
             }
 
             if (++Spins > 2000)
@@ -260,21 +269,18 @@ KxSwitchKdProcessor(
     PKPRCB CurrentPrcb = KeGetCurrentPrcb();
     PKPRCB TargetPrcb;
 
-    if ((ProcessorIndex >= KeNumberProcessors) ||
-        (CurrentPrcb == NULL))
-    {
-        return ContinueProcessorReselected;
-    }
+    TargetPrcb = (ProcessorIndex < KeNumberProcessors) ? KiProcessorBlock[ProcessorIndex] : NULL;
 
-    TargetPrcb = KiProcessorBlock[ProcessorIndex];
-    if ((TargetPrcb == NULL) || (TargetPrcb == CurrentPrcb))
+    /* Only a processor that the freeze holds can take over */
+    if (TargetPrcb == NULL || TargetPrcb == CurrentPrcb ||
+        (TargetPrcb->IpiFrozen != IPI_FROZEN_STATE_FROZEN && TargetPrcb->IpiFrozen != IPI_FROZEN_STATE_OWNER))
     {
         return ContinueProcessorReselected;
     }
 
     ASSERT(CurrentPrcb->IpiFrozen & IPI_FROZEN_FLAG_ACTIVE);
-    CurrentPrcb->IpiFrozen &= ~IPI_FROZEN_FLAG_ACTIVE;
-    TargetPrcb->IpiFrozen |= IPI_FROZEN_FLAG_ACTIVE;
+    InterlockedAnd((PLONG)&CurrentPrcb->IpiFrozen, ~IPI_FROZEN_FLAG_ACTIVE);
+    InterlockedOr((PLONG)&TargetPrcb->IpiFrozen, IPI_FROZEN_FLAG_ACTIVE);
     KeMemoryBarrier();
     ARM64_DSB(SY);
     ARM64_SEV();
@@ -350,12 +356,7 @@ KxFreezeExecution(
                         KCONTINUE_STATUS ContinueStatus;
 
                         ContinueStatus = KdReportProcessorChange();
-                        CurrentPrcb->IpiFrozen = IPI_FROZEN_STATE_FROZEN;
-                        if ((ContinueStatus == ContinueSuccess) &&
-                            (KiFreezeOwner != NULL))
-                        {
-                            KiFreezeOwner->IpiFrozen = IPI_FROZEN_STATE_THAW;
-                        }
+                        KiEndKdProcessorTurn(CurrentPrcb, ContinueStatus);
                     }
 
                     YieldProcessor();

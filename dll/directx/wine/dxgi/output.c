@@ -19,7 +19,7 @@
 #include "dxgi_private.h"
 #include "d3d11.h"
 
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
 
 static inline struct dxgi_output *impl_from_IDXGIOutput6(IDXGIOutput6 *iface)
 {
@@ -891,7 +891,7 @@ HRESULT dxgi_output_create_wddm(struct dxgi_adapter *adapter, const WCHAR *devic
 
 #else
 
-/* Legacy non-WDDM output path omitted when REACTOS_DXGI_D3DKMT_ADAPTER_ORDER is active. */
-#error "REACTOS_DXGI_D3DKMT_ADAPTER_ORDER is required for LiberNT WDDM builds"
+/* Legacy non-WDDM output path omitted when LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER is active. */
+#error "LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER is required for LiberNT WDDM builds"
 
 #endif

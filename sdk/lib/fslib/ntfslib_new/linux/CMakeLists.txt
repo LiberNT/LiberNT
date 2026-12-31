@@ -82,6 +82,7 @@ target_compile_definitions(ntfslib_format_host PUBLIC
 )
 target_compile_options(ntfslib_format_host PUBLIC
     -fshort-wchar
+    -fno-builtin-wcslen
     -Wall
     -Wextra
     -Wno-multichar
@@ -103,6 +104,7 @@ endif()
 
 target_compile_options(ntfslib_linux PUBLIC
     -fshort-wchar
+    -fno-builtin-wcslen
     -Wall
     -Wextra
     -Wno-multichar
@@ -132,7 +134,7 @@ if(BUILD_TESTING)
         add_executable(ntfs_fastio_test "${NTFS_DRIVER_DIR}/tests/fastio.cpp")
         target_compile_features(ntfs_fastio_test PRIVATE cxx_std_17)
         target_compile_definitions(ntfs_fastio_test PRIVATE NTFSLIB_PORTABLE=1 _FILE_OFFSET_BITS=64)
-        target_compile_options(ntfs_fastio_test PRIVATE -fshort-wchar -Wall -Wextra -Wno-multichar)
+        target_compile_options(ntfs_fastio_test PRIVATE -fshort-wchar -fno-builtin-wcslen -Wall -Wextra -Wno-multichar)
         target_include_directories(ntfs_fastio_test PRIVATE
             "${NTFSLIB_ROOT}/include/public"
             "${NTFSLIB_ROOT}/env/linux")
@@ -143,7 +145,7 @@ if(BUILD_TESTING)
         add_executable(ntfs_read_test "${NTFS_DRIVER_DIR}/tests/read.cpp")
         target_compile_features(ntfs_read_test PRIVATE cxx_std_17)
         target_compile_definitions(ntfs_read_test PRIVATE NTFSLIB_PORTABLE=1 _FILE_OFFSET_BITS=64)
-        target_compile_options(ntfs_read_test PRIVATE -fshort-wchar -Wall -Wextra -Wno-multichar)
+        target_compile_options(ntfs_read_test PRIVATE -fshort-wchar -fno-builtin-wcslen -Wall -Wextra -Wno-multichar)
         target_include_directories(ntfs_read_test PRIVATE
             "${NTFSLIB_ROOT}/include/public"
             "${NTFSLIB_ROOT}/env/linux")
@@ -156,7 +158,7 @@ if(BUILD_TESTING)
         target_compile_features(ntfs_fileinfo_host INTERFACE cxx_std_17)
         target_compile_definitions(ntfs_fileinfo_host INTERFACE NTFSLIB_PORTABLE=1 _FILE_OFFSET_BITS=64)
         target_compile_options(ntfs_fileinfo_host INTERFACE
-            -fshort-wchar -fpermissive -w -ffunction-sections -fdata-sections)
+            -fshort-wchar -fno-builtin-wcslen -fpermissive -w -ffunction-sections -fdata-sections)
         target_link_options(ntfs_fileinfo_host INTERFACE -Wl,--gc-sections)
         target_include_directories(ntfs_fileinfo_host INTERFACE
             "${NTFS_DRIVER_DIR}/tests/hostinc"
@@ -338,12 +340,41 @@ if(BUILD_TESTING AND NTFSLIB_BUILD_FUSE)
         add_test(NAME ntfslib_linux_delete_child COMMAND /bin/sh
             "${CMAKE_CURRENT_LIST_DIR}/tests/fresh_volume_test.sh" "$<TARGET_FILE:ntfslib_fuse>"
             "$<TARGET_FILE:ntfslib_delete_child_test>" "${MKNTFS_EXECUTABLE}")
+        add_executable(ntfslib_split_compensation_test tests/split_compensation.cpp)
+        target_compile_features(ntfslib_split_compensation_test PRIVATE cxx_std_17)
+        target_include_directories(ntfslib_split_compensation_test PRIVATE
+            "${NTFSLIB_ROOT}/include/internal")
+        target_link_libraries(ntfslib_split_compensation_test PRIVATE ntfslib_linux)
+        target_link_options(ntfslib_split_compensation_test PRIVATE
+            -Wl,--wrap=NtfsWriteVolumeContext
+            -Wl,--wrap=NtfsAllocatePoolWithTag)
+        add_test(NAME ntfslib_linux_split_compensation COMMAND /bin/sh
+            "${CMAKE_CURRENT_LIST_DIR}/tests/split_compensation.sh" "$<TARGET_FILE:ntfslib_fuse>"
+            "$<TARGET_FILE:ntfslib_split_compensation_test>" "${MKNTFS_EXECUTABLE}")
         add_executable(ntfslib_many_streams_test tests/many_streams.cpp)
         target_compile_features(ntfslib_many_streams_test PRIVATE cxx_std_17)
         target_link_libraries(ntfslib_many_streams_test PRIVATE ntfslib_linux)
         add_test(NAME ntfslib_linux_many_streams COMMAND /bin/sh
             "${CMAKE_CURRENT_LIST_DIR}/tests/fresh_volume_test.sh" "$<TARGET_FILE:ntfslib_fuse>"
             "$<TARGET_FILE:ntfslib_many_streams_test>" "${MKNTFS_EXECUTABLE}")
+        add_executable(ntfslib_extent_teardown_test tests/extent_teardown.cpp)
+        target_compile_features(ntfslib_extent_teardown_test PRIVATE cxx_std_17)
+        target_include_directories(ntfslib_extent_teardown_test PRIVATE
+            "${NTFSLIB_ROOT}/include/internal")
+        target_link_libraries(ntfslib_extent_teardown_test PRIVATE ntfslib_linux)
+        target_link_options(ntfslib_extent_teardown_test PRIVATE -Wl,--wrap=NtfsAllocatePoolWithTag)
+        add_test(NAME ntfslib_linux_extent_teardown COMMAND /bin/sh
+            "${CMAKE_CURRENT_LIST_DIR}/tests/fresh_volume_test.sh" "$<TARGET_FILE:ntfslib_fuse>"
+            "$<TARGET_FILE:ntfslib_extent_teardown_test>" "${MKNTFS_EXECUTABLE}")
+        add_executable(ntfslib_rename_rollback_test tests/rename_rollback.cpp)
+        target_compile_features(ntfslib_rename_rollback_test PRIVATE cxx_std_17)
+        target_include_directories(ntfslib_rename_rollback_test PRIVATE
+            "${NTFSLIB_ROOT}/include/internal")
+        target_link_libraries(ntfslib_rename_rollback_test PRIVATE ntfslib_linux)
+        target_link_options(ntfslib_rename_rollback_test PRIVATE -Wl,--wrap=NtfsWriteVolumeContext -Wl,--wrap=NtfsAllocatePoolWithTag)
+        add_test(NAME ntfslib_linux_rename_rollback COMMAND /bin/sh
+            "${CMAKE_CURRENT_LIST_DIR}/tests/fresh_volume_test.sh" "$<TARGET_FILE:ntfslib_fuse>"
+            "$<TARGET_FILE:ntfslib_rename_rollback_test>" "${MKNTFS_EXECUTABLE}")
         add_executable(ntfslib_stream_resize_test tests/stream_resize.cpp)
         target_compile_features(ntfslib_stream_resize_test PRIVATE cxx_std_17)
         target_link_libraries(ntfslib_stream_resize_test PRIVATE ntfslib_linux)

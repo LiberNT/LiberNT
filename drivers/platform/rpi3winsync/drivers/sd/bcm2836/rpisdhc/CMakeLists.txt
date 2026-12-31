@@ -13,6 +13,6 @@ target_include_directories(rpisdhc BEFORE PRIVATE
 target_compile_options(rpisdhc PRIVATE -Wno-unknown-pragmas -Wno-missing-braces -Wno-unused-variable -Wno-unused-but-set-variable -Wno-reorder-ctor)
 target_link_libraries(rpisdhc libcntpr ${PSEH_LIB})
 add_importlibs(rpisdhc sdport ntoskrnl hal)
-add_cd_file(TARGET rpisdhc DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET rpisdhc DESTINATION libernt/system32/drivers FOR all)
 add_driver_inf(rpisdhc ${_rpi3winsync_root}/reactos-compat/sd/rpisdhc.inf)
 set_target_properties(rpisdhc PROPERTIES FOLDER "Drivers/Platform/Raspberry Pi 3")

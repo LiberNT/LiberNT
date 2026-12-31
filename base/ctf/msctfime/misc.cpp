@@ -132,6 +132,13 @@ BOOL IsVKDBEKey(_In_ UINT uVirtKey)
     }
 }
 
+BOOL IsAltVKDBEKey(_In_ UINT uVirtKey, _In_ LPARAM lParam)
+{
+    return (lParam & (KF_ALTDOWN << 16)) &&
+           LOWORD(::GetKeyboardLayout(0)) == MAKELANGID(LANG_JAPANESE, SUBLANG_DEFAULT) &&
+           IsVKDBEKey(uVirtKey);
+}
+
 /// @implemented
 ITfCategoryMgr *GetUIMCat(PCIC_LIBTHREAD pLibThread)
 {

@@ -547,7 +547,7 @@ Notes:
                 (ClassGetVpb(FdoExtension->DeviceObject)->Flags & VPB_MOUNTED)
                 ) {
 
-                SET_FLAG(FdoExtension->DeviceObject->Flags, DO_VERIFY_VOLUME);
+                InterlockedOr((PLONG)&FdoExtension->DeviceObject->Flags, DO_VERIFY_VOLUME);
             }
 
             //
@@ -685,7 +685,7 @@ Notes:
                 (ClassGetVpb(FdoExtension->DeviceObject)->Flags & VPB_MOUNTED)
                 ) {
 
-                SET_FLAG(FdoExtension->DeviceObject->Flags, DO_VERIFY_VOLUME);
+                InterlockedOr((PLONG)&FdoExtension->DeviceObject->Flags, DO_VERIFY_VOLUME);
 
             }
             InterlockedIncrement((volatile LONG *)&FdoExtension->MediaChangeCount);

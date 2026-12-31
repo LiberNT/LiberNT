@@ -1,4 +1,5 @@
 
+add_subdirectory(appxsvc)
 add_subdirectory(audio)
 add_subdirectory(bfe)
 add_subdirectory(cryptsvc)

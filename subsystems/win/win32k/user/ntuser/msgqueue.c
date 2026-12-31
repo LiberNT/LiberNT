@@ -22,10 +22,8 @@ static PPAGED_LOOKASIDE_LIST pgSendMsgLookasideList;
 INT PostMsgCount = 0;
 INT SendMsgCount = 0;
 PUSER_MESSAGE_QUEUE gpqCursor;
-ULONG_PTR gdwMouseMoveExtraInfo = 0;
+static PTHREADINFO gptiMouseMove;
 INPUT_MESSAGE_SOURCE gMouseInputSource = { IMDT_UNAVAILABLE, IMO_SYSTEM };
-static INPUT_MESSAGE_SOURCE gMouseMoveSource = { IMDT_UNAVAILABLE, IMO_SYSTEM };
-DWORD gdwMouseMoveTimeStamp = 0;
 LIST_ENTRY usmList;
 
 /* FUNCTIONS *****************************************************************/
@@ -477,7 +475,7 @@ IntMsqSetWakeMask(DWORD WakeMask)
       KeClearEvent(Win32Thread->pEventQueueServer);
    }
 
-   IdlePing();
+   IdlePing(TRUE);
 
    return MessageEventHandle;
 }
@@ -493,7 +491,6 @@ IntMsqClearWakeMask(VOID)
 
    if (Win32Thread->pcti)
       Win32Thread->pcti->fsWakeMask = 0;
-   IdlePong();
 
    return TRUE;
 }
@@ -721,18 +718,32 @@ MsqPostMouseMove(PTHREADINFO pti, MSG* Msg, LONG_PTR ExtraInfo)
        }
 
        // If the mouse move message is existing on the list,
-       if (Message->Msg.message == WM_MOUSEMOVE)
+       if (Message->Msg.message == WM_MOUSEMOVE &&
+           (Message->Source.originId == IMO_SYSTEM) == (MessageQueue->MouseMoveSource.originId == IMO_SYSTEM))
        {
           // Overwrite the message with updated data!
           Message->Msg = *Msg;
-          Message->Source = gMouseMoveSource;
+          Message->ExtraInfo = ExtraInfo;
+          Message->Source = MessageQueue->MouseMoveSource;
+          Message->pti = pti;
 
           MsqWakeQueue(pti, QS_MOUSEMOVE, TRUE);
           return;
        }
     }
 
-    MsqPostMessageEx(pti, Msg, TRUE, QS_MOUSEMOVE, 0, ExtraInfo, &gMouseMoveSource);
+    MsqPostMessageEx(pti, Msg, TRUE, QS_MOUSEMOVE, 0, ExtraInfo, &MessageQueue->MouseMoveSource);
+}
+
+VOID FASTCALL
+MsqCancelMouseMove(_Inout_ PUSER_MESSAGE_QUEUE MessageQueue)
+{
+    ASSERT(UserIsEnteredExclusive());
+    if (!(MessageQueue->QF_flags & QF_MOUSEMOVED))
+        return;
+    ASSERT(gptiMouseMove && gptiMouseMove->MessageQueue == MessageQueue);
+    MessageQueue->QF_flags &= ~QF_MOUSEMOVED;
+    gptiMouseMove = NULL;
 }
 
 /*
@@ -742,30 +753,50 @@ MsqPostMouseMove(PTHREADINFO pti, MSG* Msg, LONG_PTR ExtraInfo)
 VOID FASTCALL
 IntCoalesceMouseMove(PTHREADINFO pti)
 {
+    PUSER_MESSAGE_QUEUE MessageQueue = pti->MessageQueue;
     MSG Msg;
 
-    // Force time stamp to update, keeping message time in sync.
-    if (gdwMouseMoveTimeStamp == 0)
-    {
-        gdwMouseMoveTimeStamp = EngGetTickCount32();
-    }
+    ASSERT(MessageQueue->QF_flags & QF_MOUSEMOVED);
+    ASSERT(gptiMouseMove && gptiMouseMove->MessageQueue == MessageQueue);
 
     // Build mouse move message.
     Msg.hwnd    = NULL;
     Msg.message = WM_MOUSEMOVE;
     Msg.wParam  = 0;
-    Msg.lParam  = MAKELONG(gpsi->ptCursor.x, gpsi->ptCursor.y);
-    Msg.time    = gdwMouseMoveTimeStamp;
-    Msg.pt      = gpsi->ptCursor;
+    Msg.lParam  = MAKELONG(MessageQueue->ptMouseMove.x, MessageQueue->ptMouseMove.y);
+    Msg.time    = MessageQueue->MouseMoveTime ? MessageQueue->MouseMoveTime : EngGetTickCount32();
+    Msg.pt      = MessageQueue->ptMouseMove;
 
     // Post the move.
-    MsqPostMouseMove(pti, &Msg, gdwMouseMoveExtraInfo);
-
-    // Zero the time stamp.
-    gdwMouseMoveTimeStamp = 0;
+    MsqPostMouseMove(gptiMouseMove, &Msg, MessageQueue->MouseMoveExtraInfo);
 
     // Clear flag since the move was posted.
-    pti->MessageQueue->QF_flags &= ~QF_MOUSEMOVED;
+    MsqCancelMouseMove(MessageQueue);
+}
+
+VOID FASTCALL
+MsqMoveMouseMessages(
+    _Inout_ PUSER_MESSAGE_QUEUE OldQueue,
+    _Inout_ PUSER_MESSAGE_QUEUE NewQueue,
+    _In_ PTHREADINFO pti)
+{
+    PLIST_ENTRY Entry, Next;
+    PUSER_MESSAGE Message;
+    BOOLEAN Domain;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(OldQueue != NewQueue);
+    Domain = UserDomainLockExclusive(DLT_POST);
+    for (Entry = OldQueue->HardwareMessagesListHead.Flink; Entry != &OldQueue->HardwareMessagesListHead; Entry = Next)
+    {
+        Next = Entry->Flink;
+        Message = CONTAINING_RECORD(Entry, USER_MESSAGE, ListEntry);
+        if (Message->pti != pti || !IS_MOUSE_MESSAGE(Message->Msg.message))
+            continue;
+        RemoveEntryList(Entry);
+        InsertTailList(&NewQueue->HardwareMessagesListHead, Entry);
+    }
+    UserDomainUnlockExclusive(DLT_POST, Domain);
 }
 
 static VOID FASTCALL
@@ -874,6 +905,12 @@ co_MsqInsertMouseMessage(MSG* Msg, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Hook
            Msg->hwnd = NULL;
    }
 
+   if (Msg->message == WM_MOUSEMOVE && gptiMouseMove &&
+       (!pwnd || pwnd->head.pti->MessageQueue != gptiMouseMove->MessageQueue))
+   {
+       MsqCancelMouseMove(gptiMouseMove->MessageQueue);
+   }
+
    hdcScreen = IntGetScreenDC();
    CurInfo = IntGetSysCursorInfo();
 
@@ -924,10 +961,17 @@ co_MsqInsertMouseMessage(MSG* Msg, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Hook
            /* Mouse move is a special case */
            if (!ToSink && !RawInputIsNoLegacy(pti->ppi, RIM_TYPEMOUSE))
            {
+               if ((MessageQueue->QF_flags & QF_MOUSEMOVED) &&
+                   (MessageQueue->MouseMoveSource.originId == IMO_SYSTEM) != (gMouseInputSource.originId == IMO_SYSTEM))
+               {
+                   IntCoalesceMouseMove(pti);
+               }
                MessageQueue->QF_flags |= QF_MOUSEMOVED;
-               gdwMouseMoveExtraInfo = dwExtraInfo;
-               gMouseMoveSource = gMouseInputSource;
-               gdwMouseMoveTimeStamp = Msg->time;
+               MessageQueue->ptMouseMove = Msg->pt;
+               MessageQueue->MouseMoveExtraInfo = dwExtraInfo;
+               MessageQueue->MouseMoveSource = gMouseInputSource;
+               MessageQueue->MouseMoveTime = Msg->time;
+               gptiMouseMove = pti;
                MsqWakeQueue(pti, QS_MOUSEMOVE, TRUE);
            }
        }
@@ -943,7 +987,7 @@ co_MsqInsertMouseMessage(MSG* Msg, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Hook
            if (Msg->message == WM_LBUTTONDOWN || Msg->message == WM_RBUTTONDOWN || Msg->message == WM_MBUTTONDOWN ||
                Msg->message == WM_XBUTTONDOWN || Msg->message == WM_NCLBUTTONDOWN || Msg->message == WM_NCRBUTTONDOWN ||
                Msg->message == WM_NCMBUTTONDOWN || Msg->message == WM_NCXBUTTONDOWN)
-               gppiLastInput = pti->ppi;
+               IntSetLastInputProcess(pti->ppi);
 
            // Post mouse move before posting mouse buttons, keep it in sync.
            if (pti->MessageQueue->QF_flags & QF_MOUSEMOVED)
@@ -1274,7 +1318,7 @@ co_MsqDispatchOneSentMessage(
    /* Notify the sender. */
    if (Message->pkCompletionEvent != NULL)
    {
-      KeSetEvent(Message->pkCompletionEvent, EVENT_INCREMENT, FALSE);
+      KeSetEvent(Message->pkCompletionEvent, MESSAGE_QUEUE_INCREMENT, FALSE);
    }
 
    /* free the message */
@@ -2149,6 +2193,23 @@ BOOL co_IntProcessMouseMessage(MSG* msg, BOOL* RemoveMessages, BOOL* NotForUs, L
         (msg->message == WM_MBUTTONDOWN) ||
         (msg->message == WM_XBUTTONDOWN))
     {
+        PWND pwndActive = MessageQueue->spwndActive;
+
+        if (MessageQueue != gpqForeground && pwndActive && IntGetNonChildAncestor(pwndMsg) == pwndActive)
+        {
+            USER_REFERENCE_ENTRY Ref;
+
+            UserRefObjectCo(pwndActive, &Ref);
+            co_IntMouseActivateWindow(pwndActive);
+            UserDerefObjectCo(pwndActive);
+            pwndMsg = ValidateHwndNoErr(msg->hwnd);
+            if (pti->MessageQueue != MessageQueue || !pwndMsg || pwndMsg->head.pti->MessageQueue != MessageQueue)
+            {
+                *RemoveMessages = TRUE;
+                return FALSE;
+            }
+        }
+
         /* Send the WM_PARENTNOTIFY,
          * note that even for double/nonclient clicks
          * notification message is still WM_L/M/RBUTTONDOWN.
@@ -2508,6 +2569,8 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
          MessageId = CurrentMessage->Id;
 
          UpdateKeyStateFromMsg(MessageQueue, &msg);
+         if (dwQEvent == POSTEVENT_MODEENDS)
+            SET_KEY_LOCKED(MessageQueue->afKeyState, msg.wParam & 0xFF, FALSE);
          AcceptMessage = co_IntProcessHardwareMessage(&msg, &RemoveMsg, &NotForUs, ExtraInfo, MsgFilterLow, MsgFilterHigh, Window, &ptiTransfer);
 
          if (pti->MessageQueue != MessageQueue)
@@ -2562,19 +2625,13 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
             pti->timeLast = msg.time;
             pti->ptLast   = msg.pt;
             MessageQueue->ExtraInfo = ExtraInfo;
-            if (pti->pClientInfo)
+            if (!(msg.message >= WM_KEYFIRST && msg.message <= WM_KEYLAST) &&
+                !(msg.message >= WM_MOUSEFIRST && msg.message <= WM_MOUSELAST))
             {
-               if ((msg.message >= WM_KEYFIRST && msg.message <= WM_KEYLAST) ||
-                   (msg.message >= WM_MOUSEFIRST && msg.message <= WM_MOUSELAST))
-               {
-                  pti->pClientInfo->MsgSource = Source;
-               }
-               else
-               {
-                  pti->pClientInfo->MsgSource.deviceType = IMDT_UNAVAILABLE;
-                  pti->pClientInfo->MsgSource.originId = IMO_UNAVAILABLE;
-               }
+               Source.deviceType = IMDT_UNAVAILABLE;
+               Source.originId = IMO_UNAVAILABLE;
             }
+            UserSetMessageSource(pti, Source);
             Ret = TRUE;
             break;
          }
@@ -2704,7 +2761,7 @@ co_MsqWaitForNewMessages(PTHREADINFO pti, PWND WndFilter,
    }
 
    /* A thread that is about to block in GetMessage is input-idle. */
-   IdlePing();
+   IdlePing(TRUE);
 
    if (pti->pcti)
       pti->pcti->fsWakeMask = (WORD)GetWakeMask(MsgFilterMin, MsgFilterMax);
@@ -2722,6 +2779,8 @@ co_MsqWaitForNewMessages(PTHREADINFO pti, PWND WndFilter,
                                    NULL,
                                    NULL );
    UserEnterCo();
+   /* FIXME: on Windows 11 the process stays idle when a timer ends GetMessage */
+   IdlePong();
    if (pti->pcti)
       pti->pcti->fsWakeMask = 0;
    if ( ret == STATUS_USER_APC )
@@ -3030,6 +3089,10 @@ MsqCleanupMessageQueue(PTHREADINFO pti)
    {
       IntSetFocusMessageQueue(NULL);
    }
+   if (gpqForegroundLast == MessageQueue)
+   {
+      gpqForegroundLast = NULL;
+   }
    if (gpqForegroundPrev == MessageQueue)
    {
       gpqForegroundPrev = NULL;
@@ -3037,6 +3100,10 @@ MsqCleanupMessageQueue(PTHREADINFO pti)
    if (gpqCursor == MessageQueue)
    {
       gpqCursor = NULL;
+   }
+   if (gptiMouseMove == pti)
+   {
+      MsqCancelMouseMove(MessageQueue);
    }
 }
 
@@ -3171,7 +3238,7 @@ co_MsqReplyMessage( LRESULT lResult )
          UserDomainUnlockExclusive(DLT_QUEUE, bDom14);
       }
       if (Message->pkCompletionEvent != NULL)
-         KeSetEvent(Message->pkCompletionEvent, EVENT_INCREMENT, FALSE);
+         KeSetEvent(Message->pkCompletionEvent, MESSAGE_QUEUE_INCREMENT, FALSE);
    // See co_MsqDispatchOneSentMessage, change bits already accounted for and cleared and this msg is going away..
    }
    return TRUE;

@@ -17,51 +17,13 @@
 
 #include <pseh/pseh2.h>
 
+#include "handles.h"
+#include "startrules.h"
+
 #define NDEBUG
 #include <debug.h>
 
 /* GLOBALS *****************************************************************/
-
-#define MANAGER_TAG 0x72674D68  /* 'hMgr' */
-#define SERVICE_TAG 0x63765368  /* 'hSvc' */
-#define NOTIFY_TAG  0x7966744E
-#define INVALID_TAG 0xAABBCCDD
-
-typedef struct _SCMGR_HANDLE
-{
-    DWORD Tag;
-    DWORD DesiredAccess;
-} SCMGR_HANDLE;
-
-
-typedef struct _NOTIFY_HANDLE
-{
-    SCMGR_HANDLE Handle;
-    LONG RefCount;
-    HANDLE hEvent;
-    DWORD dwNotifyMask;
-    PSC_RPC_NOTIFY_PARAMS_LIST pParamsList;
-} NOTIFY_HANDLE, *PNOTIFY_HANDLE;
-
-
-typedef struct _MANAGER_HANDLE
-{
-    SCMGR_HANDLE Handle;
-    LIST_ENTRY ManagerListEntry;
-    PNOTIFY_HANDLE pNotify;
-    WCHAR DatabaseName[1];
-} MANAGER_HANDLE, *PMANAGER_HANDLE;
-
-
-typedef struct _SERVICE_HANDLE
-{
-    SCMGR_HANDLE Handle;
-    PSERVICE ServiceEntry;
-    LIST_ENTRY HandleListEntry;
-    BOOL bStatusNotified;
-    PNOTIFY_HANDLE pNotify;
-} SERVICE_HANDLE, *PSERVICE_HANDLE;
-
 
 #define SC_MANAGER_READ \
   (STANDARD_RIGHTS_READ | \
@@ -103,13 +65,13 @@ typedef struct _SERVICE_HANDLE
 
 /* VARIABLES ***************************************************************/
 
-static GENERIC_MAPPING
+GENERIC_MAPPING
 ScmManagerMapping = {SC_MANAGER_READ,
                      SC_MANAGER_WRITE,
                      SC_MANAGER_EXECUTE,
                      SC_MANAGER_ALL_ACCESS};
 
-static GENERIC_MAPPING
+GENERIC_MAPPING
 ScmServiceMapping = {SERVICE_READ,
                      SERVICE_WRITE,
                      SERVICE_EXECUTE,
@@ -550,8 +512,16 @@ ScmCheckAccess(SC_HANDLE Handle,
     hMgr = (PMANAGER_HANDLE)Handle;
     if (hMgr->Handle.Tag == MANAGER_TAG)
     {
-        pSecurityDescriptor = ScmGetManagerSD();
-        pGenericMapping = &ScmManagerMapping;
+        dwError = ScmCopyManagerDescriptor(&pSecurityDescriptor);
+        if (dwError == ERROR_SUCCESS)
+        {
+            dwError = ScmCheckClientAccess(pSecurityDescriptor, &ScmManagerMapping,
+                                           dwDesiredAccess, &dwGrantedAccess);
+            RtlFreeHeap(RtlGetProcessHeap(), 0, pSecurityDescriptor);
+        }
+        if (dwError == ERROR_SUCCESS)
+            hMgr->Handle.DesiredAccess = dwGrantedAccess;
+        return dwError;
     }
     else if (hMgr->Handle.Tag == SERVICE_TAG)
     {
@@ -1499,224 +1469,6 @@ RLockServiceDatabase(
 }
 
 
-/* Function 4 */
-DWORD
-WINAPI
-RQueryServiceObjectSecurity(
-    SC_RPC_HANDLE hService,
-    SECURITY_INFORMATION dwSecurityInformation,
-    LPBYTE lpSecurityDescriptor,
-    DWORD cbBufSize,
-    LPBOUNDED_DWORD_256K pcbBytesNeeded)
-{
-    PSERVICE_HANDLE hSvc;
-    PSERVICE lpService;
-    ULONG DesiredAccess = 0;
-    NTSTATUS Status;
-    DWORD dwBytesNeeded;
-    DWORD dwError;
-
-    DPRINT("RQueryServiceObjectSecurity() called\n");
-
-    hSvc = ScmGetServiceFromHandle(hService);
-    if (hSvc == NULL)
-    {
-        DPRINT1("Invalid service handle\n");
-        return ERROR_INVALID_HANDLE;
-    }
-
-    if (dwSecurityInformation & (DACL_SECURITY_INFORMATION |
-                                 GROUP_SECURITY_INFORMATION |
-                                 OWNER_SECURITY_INFORMATION))
-        DesiredAccess |= READ_CONTROL;
-
-    if (dwSecurityInformation & SACL_SECURITY_INFORMATION)
-        DesiredAccess |= ACCESS_SYSTEM_SECURITY;
-
-    if (!RtlAreAllAccessesGranted(hSvc->Handle.DesiredAccess,
-                                  DesiredAccess))
-    {
-        DPRINT("Insufficient access rights! 0x%lx\n", hSvc->Handle.DesiredAccess);
-        return ERROR_ACCESS_DENIED;
-    }
-
-    lpService = hSvc->ServiceEntry;
-    if (lpService == NULL)
-    {
-        DPRINT("lpService == NULL\n");
-        return ERROR_INVALID_HANDLE;
-    }
-
-    /* Lock the service database */
-    ScmLockDatabaseShared();
-
-    /* Retrieve the security descriptor */
-    Status = RtlQuerySecurityObject(lpService->pSecurityDescriptor,
-                                    dwSecurityInformation,
-                                    (PSECURITY_DESCRIPTOR)lpSecurityDescriptor,
-                                    cbBufSize,
-                                    &dwBytesNeeded);
-
-    /* Unlock the service database */
-    ScmUnlockDatabase();
-
-    if (NT_SUCCESS(Status))
-    {
-        *pcbBytesNeeded = dwBytesNeeded;
-        dwError = STATUS_SUCCESS;
-    }
-    else if (Status == STATUS_BUFFER_TOO_SMALL)
-    {
-        *pcbBytesNeeded = dwBytesNeeded;
-        dwError = ERROR_INSUFFICIENT_BUFFER;
-    }
-    else if (Status == STATUS_BAD_DESCRIPTOR_FORMAT)
-    {
-        dwError = ERROR_GEN_FAILURE;
-    }
-    else
-    {
-        dwError = RtlNtStatusToDosError(Status);
-    }
-
-    return dwError;
-}
-
-
-/* Function 5 */
-DWORD
-WINAPI
-RSetServiceObjectSecurity(
-    SC_RPC_HANDLE hService,
-    DWORD dwSecurityInformation,
-    LPBYTE lpSecurityDescriptor,
-    DWORD dwSecurityDescriptorSize)
-{
-    PSERVICE_HANDLE hSvc;
-    PSERVICE lpService;
-    ACCESS_MASK DesiredAccess = 0;
-    HANDLE hToken = NULL;
-    HKEY hServiceKey = NULL;
-    BOOL bDatabaseLocked = FALSE;
-    NTSTATUS Status;
-    DWORD dwError;
-
-    DPRINT("RSetServiceObjectSecurity() called\n");
-
-    hSvc = ScmGetServiceFromHandle(hService);
-    if (hSvc == NULL)
-    {
-        DPRINT1("Invalid service handle\n");
-        return ERROR_INVALID_HANDLE;
-    }
-
-    if (dwSecurityInformation == 0 ||
-        dwSecurityInformation & ~(OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION
-        | DACL_SECURITY_INFORMATION | SACL_SECURITY_INFORMATION))
-    {
-        return ERROR_INVALID_PARAMETER;
-    }
-
-    if (!RtlValidSecurityDescriptor((PSECURITY_DESCRIPTOR)lpSecurityDescriptor))
-        return ERROR_INVALID_PARAMETER;
-
-    if (dwSecurityInformation & SACL_SECURITY_INFORMATION)
-        DesiredAccess |= ACCESS_SYSTEM_SECURITY;
-
-    if (dwSecurityInformation & DACL_SECURITY_INFORMATION)
-        DesiredAccess |= WRITE_DAC;
-
-    if (dwSecurityInformation & (OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION))
-        DesiredAccess |= WRITE_OWNER;
-
-    if ((dwSecurityInformation & OWNER_SECURITY_INFORMATION) &&
-        (((PISECURITY_DESCRIPTOR)lpSecurityDescriptor)->Owner == NULL))
-    {
-        return ERROR_INVALID_PARAMETER;
-    }
-
-    if ((dwSecurityInformation & GROUP_SECURITY_INFORMATION) &&
-        (((PISECURITY_DESCRIPTOR)lpSecurityDescriptor)->Group == NULL))
-    {
-        return ERROR_INVALID_PARAMETER;
-    }
-
-    if (!RtlAreAllAccessesGranted(hSvc->Handle.DesiredAccess,
-                                  DesiredAccess))
-    {
-        DPRINT1("Insufficient access rights! 0x%lx\n", hSvc->Handle.DesiredAccess);
-        return ERROR_ACCESS_DENIED;
-    }
-
-    lpService = hSvc->ServiceEntry;
-    if (lpService == NULL)
-    {
-        DPRINT1("lpService == NULL\n");
-        return ERROR_INVALID_HANDLE;
-    }
-
-    if (lpService->bDeleted)
-        return ERROR_SERVICE_MARKED_FOR_DELETE;
-
-#if 0
-    RpcImpersonateClient(NULL);
-
-    Status = NtOpenThreadToken(NtCurrentThread(),
-                               8,
-                               TRUE,
-                               &hToken);
-    if (!NT_SUCCESS(Status))
-        return RtlNtStatusToDosError(Status);
-
-    RpcRevertToSelf();
-#endif
-
-    /* Build the new security descriptor */
-    Status = RtlSetSecurityObject(dwSecurityInformation,
-                                  (PSECURITY_DESCRIPTOR)lpSecurityDescriptor,
-                                  &lpService->pSecurityDescriptor,
-                                  &ScmServiceMapping,
-                                  hToken);
-    if (!NT_SUCCESS(Status))
-    {
-        dwError = RtlNtStatusToDosError(Status);
-        goto Done;
-    }
-
-    /* Lock the service database exclusive */
-    ScmLockDatabaseExclusive();
-    bDatabaseLocked = TRUE;
-
-    /* Open the service key */
-    dwError = ScmOpenServiceKey(lpService->lpServiceName,
-                                READ_CONTROL | KEY_CREATE_SUB_KEY | KEY_SET_VALUE,
-                                &hServiceKey);
-    if (dwError != ERROR_SUCCESS)
-        goto Done;
-
-    /* Store the new security descriptor */
-    dwError = ScmWriteSecurityDescriptor(hServiceKey,
-                                         lpService->pSecurityDescriptor);
-
-    RegFlushKey(hServiceKey);
-
-Done:
-    if (hServiceKey != NULL)
-        RegCloseKey(hServiceKey);
-
-    /* Unlock service database */
-    if (bDatabaseLocked == TRUE)
-        ScmUnlockDatabase();
-
-    if (hToken != NULL)
-        NtClose(hToken);
-
-    DPRINT("RSetServiceObjectSecurity() done (Error %lu)\n", dwError);
-
-    return dwError;
-}
-
-
 /* Function 6 */
 DWORD
 WINAPI
@@ -2244,15 +1996,6 @@ RChangeServiceConfigW(
         return ERROR_INVALID_PARAMETER;
     }
 
-    /* Only drivers can be boot start or system start services */
-    if ((dwStartType == SERVICE_BOOT_START) ||
-        (dwStartType == SERVICE_SYSTEM_START))
-    {
-        if ((dwServiceType != SERVICE_KERNEL_DRIVER) &&
-            (dwServiceType != SERVICE_FILE_SYSTEM_DRIVER))
-            return ERROR_INVALID_PARAMETER;
-    }
-
     /* Check for invalid error control value */
     if ((dwErrorControl != SERVICE_NO_CHANGE) &&
         (dwErrorControl != SERVICE_ERROR_IGNORE) &&
@@ -2277,6 +2020,12 @@ RChangeServiceConfigW(
 
     /* Lock the service database exclusively */
     ScmLockDatabaseExclusive();
+
+    if (!ScmIsValidStartChange(lpService, dwServiceType, dwStartType))
+    {
+        ScmUnlockDatabase();
+        return ERROR_INVALID_PARAMETER;
+    }
 
     if (lpService->bDeleted)
     {
@@ -2894,8 +2643,9 @@ RCreateServiceW(
     if (dwError != ERROR_SUCCESS)
         goto done;
 
-    dwError = ScmCheckAccess(hServiceHandle,
-                             dwDesiredAccess);
+    ASSERT(((PSERVICE_HANDLE)hServiceHandle)->Handle.DesiredAccess == 0);
+    if (dwDesiredAccess != 0)
+        dwError = ScmCheckAccess(hServiceHandle, dwDesiredAccess);
     if (dwError != ERROR_SUCCESS)
         goto done;
 

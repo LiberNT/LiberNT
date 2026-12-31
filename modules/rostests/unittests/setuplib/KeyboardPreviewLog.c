@@ -33,17 +33,25 @@ LoadPreviewLayout(PCWSTR Id, UINT Flags)
 {
     ++LoadCount;
     StringCchCopyW(LoadedId, ARRAYSIZE(LoadedId), Id);
-    ok(Flags == (KLF_ACTIVATE | KLF_SETFORPROCESS), "Unexpected layout flags %#x\n", Flags);
+    ok(Flags == (KLF_ACTIVATE | KLF_SETFORPROCESS | KLF_REORDER), "Unexpected layout flags %#x\n", Flags);
     if (LoadSucceeds)
         return (HKL)(ULONG_PTR)0x04090409;
     SetLastError(ERROR_INVALID_PARAMETER);
     return NULL;
 }
 
+static FARPROC WINAPI
+SkipOptionalProc(HMODULE Module, PCSTR Name)
+{
+    return NULL;
+}
+
 #define DbgPrintEx CaptureDebugPrint
+#define GetProcAddress SkipOptionalProc
 #define LoadKeyboardLayoutW LoadPreviewLayout
 #include "../../../../base/setup/libernt/langpage.c"
 #undef LoadKeyboardLayoutW
+#undef GetProcAddress
 #undef DbgPrintEx
 
 VOID LoadLanguageChoices(PSETUPDATA Data)
@@ -51,7 +59,7 @@ VOID LoadLanguageChoices(PSETUPDATA Data)
     ok(FALSE, "Unexpected language-catalog initialization\n");
 }
 
-VOID ApplyLanguageChoice(PSETUPDATA Data, PCWSTR LocaleId, PCWSTR LayoutId)
+VOID ApplyLanguageChoice(PSETUPDATA Data, PCWSTR LocaleId, PCWSTR LayoutId, PCWSTR SecondLayoutId)
 {
     ok(FALSE, "Preview committed the install language\n");
 }

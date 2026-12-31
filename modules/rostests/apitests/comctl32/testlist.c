@@ -2,6 +2,7 @@
 #include <apitest.h>
 
 extern void func_EditMirroring(void);
+extern void func_AnimateFrameSize(void);
 extern void func_buttonv6(void);
 extern void func_DllGetVersion(void);
 extern void func_DSA_DeleteItem(void);
@@ -14,6 +15,7 @@ extern void func_EditCreateNotify(void);
 extern void func_ButtonImeContext(void);
 extern void func_EditImeContext(void);
 extern void func_ImageListApi(void);
+extern void func_ImageListOverlay(void);
 extern void func_ImageListResize(void);
 extern void func_ImageListResizeEdges(void);
 extern void func_ImageListStatistics(void);
@@ -23,7 +25,9 @@ extern void func_ListViewArrangeScroll(void);
 extern void func_ListViewFirstPaint(void);
 extern void func_ListViewFocusCues(void);
 extern void func_StatusBarHeight(void);
+extern void func_ListViewGroupCells(void);
 extern void func_ListViewGroups(void);
+extern void func_ListViewGroupOrder(void);
 extern void func_ListViewHeaderSync(void);
 extern void func_ListViewHover(void);
 extern void func_ListViewIconLabel(void);
@@ -55,7 +59,9 @@ extern void func_SysLinkIdealSize(void);
 extern void func_ButtonIdealFont(void);
 extern void func_DialogButtonHeight(void);
 extern void func_TaskDialogFont(void);
+extern void func_TaskDialogLink(void);
 extern void func_TaskDialogTitle(void);
+extern void func_TrackbarRangeThumb(void);
 extern void func_TreeViewItemOffset(void);
 extern void func_TreeViewItemRect(void);
 extern void func_TreeViewLabelEdit(void);
@@ -70,6 +76,7 @@ extern void func_tooltipv6(void);
 
 const struct test winetest_testlist[] =
 {
+    { "AnimateFrameSize", func_AnimateFrameSize },
     { "EditMirroring", func_EditMirroring },
     { "buttonv6", func_buttonv6 },
     { "DllGetVersion", func_DllGetVersion },
@@ -83,6 +90,7 @@ const struct test winetest_testlist[] =
     { "ButtonImeContext", func_ButtonImeContext },
     { "EditImeContext", func_EditImeContext },
     { "ImageListApi", func_ImageListApi },
+    { "ImageListOverlay", func_ImageListOverlay },
     { "ImageListResize", func_ImageListResize },
     { "ImageListResizeEdges", func_ImageListResizeEdges },
     { "ImageListStatistics", func_ImageListStatistics },
@@ -92,7 +100,9 @@ const struct test winetest_testlist[] =
     { "ListViewFirstPaint", func_ListViewFirstPaint },
     { "ListViewFocusCues", func_ListViewFocusCues },
     { "StatusBarHeight", func_StatusBarHeight },
+    { "ListViewGroupCells", func_ListViewGroupCells },
     { "ListViewGroups", func_ListViewGroups },
+    { "ListViewGroupOrder", func_ListViewGroupOrder },
     { "ListViewHeaderSync", func_ListViewHeaderSync },
     { "ListViewHover", func_ListViewHover },
     { "ListViewIconLabel", func_ListViewIconLabel },
@@ -124,7 +134,9 @@ const struct test winetest_testlist[] =
     { "ButtonIdealFont", func_ButtonIdealFont },
     { "DialogButtonHeight", func_DialogButtonHeight },
     { "TaskDialogFont", func_TaskDialogFont },
+    { "TaskDialogLink", func_TaskDialogLink },
     { "TaskDialogTitle", func_TaskDialogTitle },
+    { "TrackbarRangeThumb", func_TrackbarRangeThumb },
     { "TreeViewItemOffset", func_TreeViewItemOffset },
     { "TreeViewItemRect", func_TreeViewItemRect },
     { "TreeViewLabelEdit", func_TreeViewLabelEdit },

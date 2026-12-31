@@ -28,7 +28,6 @@ UNICODE_STRING Wow64OptionsString = RTL_CONSTANT_STRING(L"");
 UNICODE_STRING NtDllString = RTL_CONSTANT_STRING(L"ntdll.dll");
 UNICODE_STRING Kernel32String = RTL_CONSTANT_STRING(L"kernel32.dll");
 UNICODE_STRING MscoreeString = RTL_CONSTANT_STRING(L"mscoree.dll");
-const UNICODE_STRING LdrpDotLocal = RTL_CONSTANT_STRING(L".Local");
 
 BOOLEAN LdrpInLdrInit;
 LONG LdrpProcessInitialized;
@@ -123,10 +122,8 @@ ULONG LdrpActiveUnloadCount;
 
 //extern LIST_ENTRY RtlCriticalSectionList;
 
-VOID NTAPI RtlpInitializeVectoredExceptionHandling(VOID);
-VOID NTAPI RtlpInitDeferredCriticalSection(VOID);
 VOID NTAPI RtlInitializeHeapManager(VOID);
-NTSTATUS NTAPI RtlpInitializeLocaleTable(VOID);
+VOID NTAPI RtlpSetNlsTables(_In_ PUSHORT AnsiTableBase, _In_ PUSHORT OemTableBase, _In_ PUSHORT CaseTableBase);
 
 extern ULONG RtlpDisableHeapLookaside;
 ULONG RtlpShutdownProcessFlags; // TODO: Use it
@@ -1019,25 +1016,23 @@ LdrpInitializePendingImport(
     return LdrpInitializeEntry(Import, Import->ProcessStaticImport ? LdrpProcessInitContext : NULL);
 }
 
-/* An outer load scheduled these imports; Windows runs their process attach before the importer's. */
 static
 NTSTATUS
-LdrpInitializePendingImports(
-    _In_ PLDR_DATA_TABLE_ENTRY LdrEntry,
-    _In_reads_(Count) PLDR_DATA_TABLE_ENTRY *Scheduled,
-    _In_ ULONG Count)
+LdrpCollectImports(
+    _In_ PLDR_DDAG_NODE Owner,
+    _Outptr_result_buffer_maybenull_(*ImportCount) PLDR_DATA_TABLE_ENTRY **Imports,
+    _Out_ PULONG ImportCount)
 {
-    PLDR_DATA_TABLE_ENTRY *Imports = NULL;
     PSINGLE_LIST_ENTRY Tail, Link;
-    PLDRP_PENDING_IMPORT Pending;
     PLDR_DDAG_NODE Node;
     PLIST_ENTRY Module;
-    ULONG ImportCount = 0, Total = 0, i;
-    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG Total = 0;
 
     ASSERT(LdrpInLdrInit || LdrpOwnsLoaderLock());
+    *Imports = NULL;
+    *ImportCount = 0;
     RtlAcquireSRWLockShared(&LdrpModuleDatatableLock);
-    Tail = LdrEntry->DdagNode->Dependencies.Tail;
+    Tail = Owner->Dependencies.Tail;
     if (Tail)
     {
         Link = Tail;
@@ -1051,8 +1046,8 @@ LdrpInitializePendingImports(
     }
     if (Total)
     {
-        Imports = RtlAllocateHeap(LdrpHeap, 0, Total * sizeof(*Imports));
-        if (!Imports)
+        *Imports = RtlAllocateHeap(LdrpHeap, 0, Total * sizeof(**Imports));
+        if (!*Imports)
         {
             RtlReleaseSRWLockShared(&LdrpModuleDatatableLock);
             return STATUS_NO_MEMORY;
@@ -1064,14 +1059,30 @@ LdrpInitializePendingImports(
             Node = CONTAINING_RECORD(Link, LDR_DEPENDENCY_RECORD, DependencyLink)->DependencyNode;
             for (Module = Node->Modules.Flink; Module != &Node->Modules; Module = Module->Flink)
             {
-                ASSERT(ImportCount < Total);
-                Imports[ImportCount++] = CONTAINING_RECORD(Module, LDR_DATA_TABLE_ENTRY, NodeModuleLink);
+                ASSERT(*ImportCount < Total);
+                (*Imports)[(*ImportCount)++] = CONTAINING_RECORD(Module, LDR_DATA_TABLE_ENTRY, NodeModuleLink);
             }
         } while (Link != Tail);
     }
     RtlReleaseSRWLockShared(&LdrpModuleDatatableLock);
-    ASSERT(ImportCount == Total);
+    ASSERT(*ImportCount == Total);
+    return STATUS_SUCCESS;
+}
 
+/* An outer load scheduled these imports; Windows runs their process attach before the importer's. */
+static
+NTSTATUS
+LdrpInitializePendingImports(
+    _In_ PLDR_DATA_TABLE_ENTRY LdrEntry,
+    _In_reads_(Count) PLDR_DATA_TABLE_ENTRY *Scheduled,
+    _In_ ULONG Count)
+{
+    PLDR_DATA_TABLE_ENTRY *Imports;
+    PLDRP_PENDING_IMPORT Pending;
+    ULONG ImportCount, i;
+    NTSTATUS Status;
+
+    Status = LdrpCollectImports(LdrEntry->DdagNode, &Imports, &ImportCount);
     for (i = 0; i < ImportCount && NT_SUCCESS(Status); i++)
         Status = LdrpInitializePendingImport(Imports[i], Scheduled, Count);
     for (Pending = *LdrpPendingImports(LdrEntry); Pending && NT_SUCCESS(Status); Pending = Pending->Next)
@@ -1079,6 +1090,75 @@ LdrpInitializePendingImports(
     if (Imports)
         RtlFreeHeap(LdrpHeap, 0, Imports);
     return Status;
+}
+
+/* A module that depends on one whose process attach is running stays pending, as on Windows. */
+static
+NTSTATUS
+LdrpInitializePendingNode(
+    _In_ PLDR_DATA_TABLE_ENTRY LdrEntry,
+    _Inout_ PBOOLEAN Blocked)
+{
+    PLDR_DDAG_NODE Node = LdrEntry->DdagNode;
+    PLIST_ENTRY ListHead = &NtCurrentPeb()->Ldr->InInitializationOrderModuleList, NextEntry;
+    PLDR_DATA_TABLE_ENTRY *Imports, Module;
+    PLDRP_PENDING_IMPORT Pending;
+    BOOLEAN NodeBlocked = FALSE;
+    ULONG ImportCount, i;
+    LDR_DDAG_STATE State;
+    NTSTATUS Status;
+
+    if (LdrEntry->Flags & LDRP_PROCESS_ATTACH_FAILED)
+        return STATUS_DLL_INIT_FAILED;
+    if (!LdrpIsInitializationPending(LdrEntry))
+    {
+        if (Node->State == LdrModulesInitializing)
+            *Blocked = TRUE;
+        return STATUS_SUCCESS;
+    }
+
+    State = Node->State;
+    WriteRelease((volatile LONG *)&Node->State, LdrModulesInitializing);
+    Status = LdrpCollectImports(Node, &Imports, &ImportCount);
+    for (i = 0; i < ImportCount && NT_SUCCESS(Status); i++)
+        Status = LdrpInitializePendingNode(Imports[i], &NodeBlocked);
+    if (Imports)
+        RtlFreeHeap(LdrpHeap, 0, Imports);
+    for (NextEntry = Node->Modules.Flink; NextEntry != &Node->Modules && NT_SUCCESS(Status); NextEntry = NextEntry->Flink)
+    {
+        Module = CONTAINING_RECORD(NextEntry, LDR_DATA_TABLE_ENTRY, NodeModuleLink);
+        for (Pending = *LdrpPendingImports(Module); Pending && NT_SUCCESS(Status); Pending = Pending->Next)
+            Status = LdrpInitializePendingNode(Pending->Target, &NodeBlocked);
+    }
+    ASSERT(Node->State == LdrModulesInitializing);
+    if (!NT_SUCCESS(Status) || NodeBlocked)
+    {
+        WriteRelease((volatile LONG *)&Node->State, State);
+        if (NodeBlocked)
+            *Blocked = TRUE;
+        return Status;
+    }
+
+    for (NextEntry = ListHead->Flink; NextEntry != ListHead && NT_SUCCESS(Status); NextEntry = NextEntry->Flink)
+    {
+        Module = CONTAINING_RECORD(NextEntry, LDR_DATA_TABLE_ENTRY, InInitializationOrderLinks);
+        if (Module->DdagNode == Node && (Module->Flags & LDRP_IMAGE_DLL) &&
+            !(Module->Flags & (LDRP_PROCESS_ATTACH_CALLED | LDRP_PROCESS_ATTACH_FAILED)))
+        {
+            Status = LdrpInitializeEntry(Module, Module->ProcessStaticImport ? LdrpProcessInitContext : NULL);
+        }
+    }
+    return Status;
+}
+
+NTSTATUS
+LdrpInitializePendingModule(
+    _In_ PLDR_DATA_TABLE_ENTRY LdrEntry)
+{
+    BOOLEAN Blocked = FALSE;
+
+    ASSERT(LdrpInLdrInit || LdrpOwnsLoaderLock());
+    return LdrpIsInitializationPending(LdrEntry) ? LdrpInitializePendingNode(LdrEntry, &Blocked) : STATUS_SUCCESS;
 }
 
 NTSTATUS
@@ -1437,14 +1517,6 @@ LdrShutdownProcess(VOID)
 
     /* FIXME: Do Heap detection and Etw final shutdown */
 
-#if defined(_M_ARM64)
-    /* CHPE: notify the emulator that this process is terminating */
-    if (ChpeIsChpeProcess())
-    {
-        ChpeCleanupProcess(NtCurrentProcess(), 0);
-    }
-#endif
-
     /* Release the lock */
     RtlLeaveCriticalSection(&LdrpLoaderLock);
     DPRINT("LdrpShutdownProcess() done\n");
@@ -1621,14 +1693,6 @@ LdrShutdownThread(VOID)
 
     /* Free the activation context stack */
     RtlFreeThreadActivationContextStack();
-
-#if defined(_M_ARM64)
-    /* CHPE: notify the emulator that this thread is terminating */
-    if (ChpeIsChpeProcess())
-    {
-        ChpeCleanupThread(NtCurrentThread(), 0);
-    }
-#endif
 
     LdrpArchDetachThread();
 
@@ -2408,7 +2472,7 @@ LdrpInitializeProcessCompat(PVOID pProcessActctx, PVOID* pOldShimData)
 
     ContextCompatInfo = (ACTIVATION_CONTEXT_COMPATIBILITY_INFORMATION*)Buffer;
     /* No Compatibility elements present, bail out */
-    if (ContextCompatInfo->ElementCount == 0)
+    if (SizeRequired == 0 || ContextCompatInfo->ElementCount == 0)
         return;
 
     /* Search for known GUIDs from newest to oldest, like Windows does, but never
@@ -2469,67 +2533,6 @@ LdrpInitializeProcessCompat(PVOID pProcessActctx, PVOID* pOldShimData)
         }
     }
 }
-
-VOID
-NTAPI
-LdrpInitializeDotLocalSupport(PRTL_USER_PROCESS_PARAMETERS ProcessParameters)
-{
-    UNICODE_STRING ImagePathName = ProcessParameters->ImagePathName;
-    WCHAR LocalBuffer[MAX_PATH];
-    UNICODE_STRING DotLocal;
-    NTSTATUS Status;
-    ULONG RequiredSize;
-
-    RequiredSize = ImagePathName.Length + LdrpDotLocal.Length + sizeof(UNICODE_NULL);
-    if (RequiredSize <= sizeof(LocalBuffer))
-    {
-        RtlInitEmptyUnicodeString(&DotLocal, LocalBuffer, sizeof(LocalBuffer));
-    }
-    else if (RequiredSize <= UNICODE_STRING_MAX_BYTES)
-    {
-        DotLocal.Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, RequiredSize);
-        DotLocal.Length = 0;
-        DotLocal.MaximumLength = RequiredSize;
-        if (!DotLocal.Buffer)
-            DPRINT1("LDR: Failed to allocate memory for .local check\n");
-    }
-    else
-    {
-        DotLocal.Buffer = NULL;
-        DotLocal.Length = 0;
-        DotLocal.MaximumLength = 0;
-        DPRINT1("LDR: String too big for .local check\n");
-    }
-
-    if (DotLocal.Buffer)
-    {
-        Status = RtlAppendUnicodeStringToString(&DotLocal, &ImagePathName);
-        ASSERT(NT_SUCCESS(Status));
-        if (NT_SUCCESS(Status))
-        {
-            Status = RtlAppendUnicodeStringToString(&DotLocal, &LdrpDotLocal);
-            ASSERT(NT_SUCCESS(Status));
-        }
-
-        if (NT_SUCCESS(Status))
-        {
-            if (RtlDoesFileExists_UStr(&DotLocal))
-            {
-                ProcessParameters->Flags |= RTL_USER_PROCESS_PARAMETERS_PRIVATE_DLL_PATH;
-            }
-        }
-        else
-        {
-            DPRINT1("LDR: Failed to append: 0x%lx\n", Status);
-        }
-
-        if (DotLocal.Buffer != LocalBuffer)
-        {
-            RtlFreeHeap(RtlGetProcessHeap(), 0, DotLocal.Buffer);
-        }
-    }
-}
-
 
 static
 VOID
@@ -2768,13 +2771,12 @@ LdrpInitializeProcess(IN PCONTEXT Context,
     PIMAGE_NT_HEADERS NtHeader;
     LPWSTR NtDllName = NULL;
     NTSTATUS Status, ImportStatus;
-    NLSTABLEINFO NlsTable;
     PIMAGE_LOAD_CONFIG_DIRECTORY LoadConfig;
     PTEB Teb = NtCurrentTeb();
     PLIST_ENTRY ListHead;
     PLIST_ENTRY NextEntry;
     ULONG i;
-    PWSTR ImagePath;
+    PWSTR ImagePath, DefaultPath, ReservedPath;
     ULONG DebugProcessHeapOnly = 0;
     PLDR_DATA_TABLE_ENTRY NtLdrEntry;
     PWCHAR Current;
@@ -2898,13 +2900,7 @@ LdrpInitializeProcess(IN PCONTEXT Context,
     }
 
     /* Initialize NLS data */
-    RtlInitNlsTables(Peb->AnsiCodePageData,
-                     Peb->OemCodePageData,
-                     Peb->UnicodeCaseTableData,
-                     &NlsTable);
-
-    /* Reset NLS Translations */
-    RtlResetRtlTranslations(&NlsTable);
+    RtlpSetNlsTables(Peb->AnsiCodePageData, Peb->OemCodePageData, Peb->UnicodeCaseTableData);
 
     /* Get the Image Config Directory */
     if (IsWow64)
@@ -2984,12 +2980,6 @@ LdrpInitializeProcess(IN PCONTEXT Context,
     if (RtlpTimeout.QuadPart < Int32x32To64(3600, -10000000))
         RtlpTimeoutDisable = TRUE;
 
-    /* Initialize Critical Section Data */
-    RtlpInitDeferredCriticalSection();
-
-    /* Initialize VEH Call lists */
-    RtlpInitializeVectoredExceptionHandling();
-
     /* Set TLS/FLS Bitmap data */
     Peb->TlsBitmap = &TlsBitMap;
     Peb->TlsExpansionBitmap = &TlsExpansionBitMap;
@@ -3061,26 +3051,11 @@ LdrpInitializeProcess(IN PCONTEXT Context,
         CommandLine = ProcessParameters->CommandLine;
     }
 
-    Status = RtlpInitializeLocaleTable();
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("Failed to initialize locale table\n");
-        return Status;
-    }
-
     /* Allocate an Activation Context Stack */
     Status = RtlAllocateActivationContextStack(&Teb->ActivationContextStackPointer);
     if (!NT_SUCCESS(Status)) return Status;
 
-    RtlZeroMemory(&HeapParameters, sizeof(HeapParameters));
-    HeapFlags = HEAP_GROWABLE | HEAP_CLASS_1;
-    HeapParameters.Length = sizeof(HeapParameters);
-    LdrpHeap = RtlCreateHeap(HeapFlags, 0, 0x10000, 0x6000, 0, &HeapParameters);
-    if (!LdrpHeap)
-    {
-        DPRINT1("Failed to create loader private heap\n");
-        return STATUS_NO_MEMORY;
-    }
+    LdrpHeap = Peb->ProcessHeap;
 
     /* Check for Debug Heap */
     if (OptionsKey)
@@ -3177,9 +3152,10 @@ LdrpInitializeProcess(IN PCONTEXT Context,
         }
         else
         {
-            /* We need a valid path */
-            DPRINT1("No valid DllPath was given!\n");
-            LdrpInitFailure(STATUS_INVALID_PARAMETER);
+            Status = LdrGetDllPath(NULL, 0, &DefaultPath, &ReservedPath);
+            if (!NT_SUCCESS(Status)) return Status;
+
+            RtlInitUnicodeString(&LdrpDefaultPath, DefaultPath);
         }
 
         /* Set the current directory */
@@ -3359,12 +3335,6 @@ LdrpInitializeProcess(IN PCONTEXT Context,
     if (!NT_SUCCESS(Status))
         DPRINT1("LDR: Current directory %wZ is not opened (0x%08lx)\n", &CurrentDirectory, Status);
     if (FreeCurDir) RtlFreeUnicodeString(&CurrentDirectory);
-
-    /* Check if we should look for a .local file */
-    if (ProcessParameters && !(ProcessParameters->Flags & RTL_USER_PROCESS_PARAMETERS_LOCAL_DLL_PATH))
-    {
-        LdrpInitializeDotLocalSupport(ProcessParameters);
-    }
 
 #ifdef _WIN64
     if (IsWow64)
@@ -3828,6 +3798,9 @@ LdrpInit(PCONTEXT Context,
 
         /* Let other code know we're initializing */
         LdrpInLdrInit = TRUE;
+
+        Teb->InitialThread = TRUE;
+        Teb->RanProcessInit = TRUE;
 
         /* Protect with SEH */
         _SEH2_TRY

@@ -1321,6 +1321,9 @@ static BOOL CRYPT_AsnDecodeOidIgnoreTag(const BYTE *pbEncoded, DWORD cbEncoded,
         BYTE lenBytes = GET_LEN_BYTES(pbEncoded[1]);
         DWORD bytesNeeded = sizeof(LPSTR);
 
+#ifdef __LIBERNT__
+        bytesNeeded += CRYPT_FormatOid(pbEncoded + 1 + lenBytes, dataLen, NULL) + 1;
+#else
         if (dataLen)
         {
             const BYTE *ptr;
@@ -1358,6 +1361,7 @@ static BOOL CRYPT_AsnDecodeOidIgnoreTag(const BYTE *pbEncoded, DWORD cbEncoded,
                 }
             }
         }
+#endif
         if (pcbDecoded)
             *pcbDecoded = 1 + lenBytes + dataLen;
         if (!pvStructInfo)
@@ -1370,6 +1374,9 @@ static BOOL CRYPT_AsnDecodeOidIgnoreTag(const BYTE *pbEncoded, DWORD cbEncoded,
         }
         else
         {
+#ifdef __LIBERNT__
+            CRYPT_FormatOid(pbEncoded + 1 + lenBytes, dataLen, *(LPSTR *)pvStructInfo);
+#else
             if (dataLen)
             {
                 const BYTE *ptr;
@@ -1400,6 +1407,7 @@ static BOOL CRYPT_AsnDecodeOidIgnoreTag(const BYTE *pbEncoded, DWORD cbEncoded,
             }
             else
                 *(LPSTR *)pvStructInfo = NULL;
+#endif
             *pcbStructInfo = bytesNeeded;
         }
     }

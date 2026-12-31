@@ -135,20 +135,29 @@ PspCaptureBnoIsolation(
                                       &Parameters);
     if (!NT_SUCCESS(Status)) return Status;
 
-    /* TODO: the token does not keep the objects behind the parameters' handles alive */
-    if (Parameters.IsolationEnabled &&
-        (Parameters.IsolationPrefix.Buffer == NULL ||
-         Parameters.IsolationPrefix.Length == 0 ||
-         (Parameters.IsolationPrefix.Length % sizeof(WCHAR)) != 0 ||
-         Parameters.IsolationPrefix.Length > Parameters.IsolationPrefix.MaximumLength ||
-         Parameters.IsolationPrefix.Length >= PSP_BNO_PREFIX_CHARS * sizeof(WCHAR)))
+    if (!Parameters.IsolationEnabled || Parameters.HandleCount == 0 || Parameters.IsolationPrefix.Length == 0)
+        return STATUS_INVALID_PARAMETER_MIX;
+
+    if (Parameters.IsolationPrefix.Buffer == NULL ||
+        (Parameters.IsolationPrefix.Length % sizeof(WCHAR)) != 0 ||
+        Parameters.IsolationPrefix.Length > Parameters.IsolationPrefix.MaximumLength ||
+        Parameters.Handles == NULL ||
+        Parameters.HandleCount > PSP_MAX_BNO_HANDLES)
     {
         return STATUS_INVALID_PARAMETER;
     }
 
+    if (Parameters.IsolationPrefix.Length >= PSP_BNO_PREFIX_CHARS * sizeof(WCHAR)) return STATUS_NAME_TOO_LONG;
+
+    Status = PspCaptureAttributeValue(Parameters.Handles,
+                                      Parameters.HandleCount * sizeof(HANDLE),
+                                      PreviousMode,
+                                      Attributes->BnoHandles);
+    if (!NT_SUCCESS(Status)) return Status;
+
     Attributes->BnoPrefix = Parameters.IsolationPrefix;
+    Attributes->BnoHandleCount = Parameters.HandleCount;
     Attributes->HasBnoIsolation = TRUE;
-    Attributes->BnoIsolationEnabled = Parameters.IsolationEnabled;
     return STATUS_SUCCESS;
 }
 
@@ -167,6 +176,7 @@ PspCaptureAttributes(
     _Out_ PPSP_CREATE_ATTRIBUTES Attributes)
 {
     PS_ATTRIBUTE Safe[PSP_MAX_ATTRIBUTES];
+    PS_STD_HANDLE_INFO StandardHandles;
     SIZE_T TotalLength;
     NTSTATUS Status;
     ULONG Count;
@@ -267,6 +277,14 @@ PspCaptureAttributes(
                 break;
 
             case PsAttributeImageName:
+                if (Attributes->ImageName != NULL ||
+                    Safe[Index].Size == 0 ||
+                    Safe[Index].Size > MAXUSHORT ||
+                    (Safe[Index].Size % sizeof(WCHAR)) != 0)
+                {
+                    return STATUS_INVALID_PARAMETER;
+                }
+
                 Status = PspProbeAttributeBuffer(Safe[Index].ValuePtr, (USHORT)Safe[Index].Size, FALSE, PreviousMode);
                 if (!NT_SUCCESS(Status)) return Status;
                 Attributes->CapturedImageName.Buffer = Safe[Index].ValuePtr;
@@ -353,6 +371,8 @@ PspCaptureAttributes(
                 break;
 
             case PsAttributePreferredNode:
+                if (Safe[Index].Value > KeQueryHighestNodeNumber())
+                    return STATUS_INVALID_PARAMETER;
                 Attributes->PreferredNode = (USHORT)Safe[Index].Value;
                 Attributes->HasPreferredNode = TRUE;
                 break;
@@ -471,13 +491,31 @@ PspCaptureAttributes(
                 break;
 
             case PsAttributeStdHandleInfo:
+                if (Safe[Index].Size != sizeof(PS_STD_HANDLE_INFO))
+                    return STATUS_INVALID_PARAMETER;
+
+                Status = PspCaptureAttributeValue(Safe[Index].ValuePtr,
+                                                  sizeof(PS_STD_HANDLE_INFO),
+                                                  PreviousMode,
+                                                  &StandardHandles);
+                if (!NT_SUCCESS(Status)) return Status;
+
+                if (StandardHandles.Flags & PS_STD_HANDLE_PSEUDO_MASK)
+                    return STATUS_NOT_SUPPORTED;
+                if ((StandardHandles.Flags & PS_STD_HANDLE_STATE_MASK) == PsMaxStdHandleStates)
+                    return STATUS_INVALID_PARAMETER;
+
+                /* TODO: give the new process console handles for PsRequestDuplicate */
+                Attributes->DuplicateStandardHandles =
+                    (StandardHandles.Flags & PS_STD_HANDLE_STATE_MASK) == PsAlwaysDuplicate;
+                break;
+
             case PsAttributeSafeOpenPromptOriginClaim:
                 /*
-                 * These two describe how the new process reaches things
-                 * outside the kernel: its standard handles and where a
-                 * prompt about an untrusted file came from. Nothing in the
-                 * kernel acts on them, and the subsystem that does reads
-                 * them for itself, so they are accepted and passed over here.
+                 * This one describes where a prompt about an untrusted file
+                 * came from. Nothing in the kernel acts on it, and the
+                 * subsystem that does reads it for itself, so it is accepted
+                 * and passed over here.
                  */
                 break;
 
@@ -598,57 +636,73 @@ PspSetTokenBnoIsolation(
     _In_ PPSP_CREATE_ATTRIBUTES Attributes,
     _In_ KPROCESSOR_MODE PreviousMode)
 {
+    WCHAR Buffer[PSP_BNO_PREFIX_CHARS];
     UNICODE_STRING Prefix;
-    PWCHAR OldBuffer;
     PTOKEN Token;
-    NTSTATUS Status = STATUS_SUCCESS;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Attributes->BnoPrefix.Length < sizeof(Buffer));
+
+    Status = PspCaptureAttributeValue(Attributes->BnoPrefix.Buffer, Attributes->BnoPrefix.Length, PreviousMode, Buffer);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    Prefix.Buffer = Buffer;
+    Prefix.Length = Attributes->BnoPrefix.Length;
+    Prefix.MaximumLength = sizeof(Buffer);
+
+    Token = PsReferencePrimaryToken(Process);
+    if (Token == NULL) return STATUS_NO_TOKEN;
+
+    Status = SepSetTokenBnoIsolation(Token, &Prefix, Attributes->BnoHandleCount, Attributes->BnoHandles, PreviousMode);
+    PsDereferencePrimaryToken(Token);
+    return Status;
+}
+
+static
+NTSTATUS
+PspCheckChildProcessPolicy(
+    _In_ const PSP_CREATE_ATTRIBUTES *Attributes,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    PEPROCESS Parent;
+    PACCESS_TOKEN Token;
+    NTSTATUS Status;
+    ULONG Flags;
 
     PAGED_CODE();
 
-    if (!Attributes->BnoIsolationEnabled) return STATUS_SUCCESS;
-
-    Prefix.Length = Attributes->BnoPrefix.Length;
-    Prefix.MaximumLength = Prefix.Length + sizeof(UNICODE_NULL);
-    Prefix.Buffer = ExAllocatePoolWithTag(PagedPool, Prefix.MaximumLength, TAG_SE_BNO);
-    if (Prefix.Buffer == NULL) return STATUS_INSUFFICIENT_RESOURCES;
-
-    _SEH2_TRY
+    if (Attributes->Token != NULL)
     {
-        if (PreviousMode != KernelMode)
-            ProbeForRead(Attributes->BnoPrefix.Buffer, Prefix.Length, sizeof(WCHAR));
-        RtlCopyMemory(Prefix.Buffer, Attributes->BnoPrefix.Buffer, Prefix.Length);
+        Status = ObReferenceObjectByHandle(Attributes->Token,
+                                           TOKEN_ASSIGN_PRIMARY,
+                                           SeTokenObjectType,
+                                           PreviousMode,
+                                           (PVOID *)&Token,
+                                           NULL);
+        if (!NT_SUCCESS(Status)) return Status;
+
+        Flags = SepQueryTokenFlags(Token);
+        ObDereferenceObject(Token);
     }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    else
     {
-        Status = _SEH2_GetExceptionCode();
-    }
-    _SEH2_END;
+        Status = ObReferenceObjectByHandle(Attributes->ParentProcess != NULL ? Attributes->ParentProcess
+                                                                             : NtCurrentProcess(),
+                                           PROCESS_CREATE_PROCESS,
+                                           PsProcessType,
+                                           PreviousMode,
+                                           (PVOID *)&Parent,
+                                           NULL);
+        if (!NT_SUCCESS(Status)) return Status;
 
-    if (!NT_SUCCESS(Status))
-    {
-        ExFreePoolWithTag(Prefix.Buffer, TAG_SE_BNO);
-        return Status;
-    }
-
-    Prefix.Buffer[Prefix.Length / sizeof(WCHAR)] = UNICODE_NULL;
-
-    Token = PsReferencePrimaryToken(Process);
-    if (Token == NULL)
-    {
-        ExFreePoolWithTag(Prefix.Buffer, TAG_SE_BNO);
-        return STATUS_NO_TOKEN;
+        Token = PsReferencePrimaryToken(Parent);
+        Flags = SepQueryTokenFlags(Token);
+        PsDereferencePrimaryToken(Token);
+        ObDereferenceObject(Parent);
     }
 
-    SepAcquireTokenLockExclusive(Token);
-    OldBuffer = Token->BnoIsolationPrefix.Buffer;
-    Token->BnoIsolationPrefix = Prefix;
-    ExAllocateLocallyUniqueId(&Token->ModifiedId);
-    SepReleaseTokenLock(Token);
-
-    PsDereferencePrimaryToken(Token);
-
-    if (OldBuffer != NULL) ExFreePoolWithTag(OldBuffer, TAG_SE_BNO);
-    return STATUS_SUCCESS;
+    return (Flags & TOKEN_NO_CHILD_PROCESS) ? STATUS_CHILD_PROCESS_BLOCKED : STATUS_SUCCESS;
 }
 
 /*
@@ -751,8 +805,7 @@ PspApplyCreateAttributes(
         NOTHING;
     }
 
-    /* TODO: PSP_CHILD_PROCESS_OVERRIDE does not lift a restriction the new process would otherwise get */
-    if (Attributes->ChildProcessPolicy & (PSP_CHILD_PROCESS_RESTRICTED | PSP_CHILD_PROCESS_RESTRICTED_UNLESS_SECURE))
+    if (Attributes->ChildProcessPolicy & PSP_CHILD_PROCESS_RESTRICTED)
     {
         PspLockMitigationPolicy();
         PspStoreMitigationPolicy(Process,
@@ -765,8 +818,9 @@ PspApplyCreateAttributes(
     {
         PACCESS_TOKEN Token = PsReferencePrimaryToken(Process);
 
-        SepMarkLessPrivilegedAppContainer(Token);
+        Status = SepMarkLessPrivilegedAppContainer(Token);
         PsDereferencePrimaryToken(Token);
+        if (!NT_SUCCESS(Status)) return Status;
     }
 
     if (Attributes->DesktopAppPolicy != 0)
@@ -1283,6 +1337,36 @@ PspCreateWow64CpuArea(
 }
 #endif
 
+static
+NTSTATUS
+PspDuplicateStandardHandle(
+    _In_ PEPROCESS Process,
+    _Inout_ PHANDLE Handle,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    HANDLE Duplicate = NULL;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (*Handle == NULL) return STATUS_SUCCESS;
+    if ((LONG_PTR)*Handle < 0) return STATUS_INVALID_HANDLE;
+
+    Status = ObDuplicateObject(PsGetCurrentProcess(),
+                               *Handle,
+                               Process,
+                               &Duplicate,
+                               0,
+                               0,
+                               DUPLICATE_SAME_ACCESS | DUPLICATE_SAME_ATTRIBUTES,
+                               PreviousMode);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    ASSERT(Duplicate != NULL);
+    *Handle = Duplicate;
+    return STATUS_SUCCESS;
+}
+
 /*
  * Writes the process parameters into the new process, so that the loader
  * finds its command line and environment where the block says they are. The
@@ -1296,6 +1380,7 @@ NTSTATUS
 PspWriteProcessParameters(
     _In_ PEPROCESS Process,
     _In_ PRTL_USER_PROCESS_PARAMETERS Parameters,
+    _In_ BOOLEAN DuplicateStandardHandles,
     _In_ KPROCESSOR_MODE PreviousMode,
     _Out_ PVOID *Remote,
     _Out_ PULONG Remote32,
@@ -1397,6 +1482,16 @@ PspWriteProcessParameters(
         }
 
         Captured->Flags &= ~RTL_USER_PROCESS_PARAMETERS_NORMALIZED;
+    }
+
+    if (DuplicateStandardHandles)
+    {
+        if (NT_SUCCESS(Status))
+            Status = PspDuplicateStandardHandle(Process, &Captured->StandardInput, PreviousMode);
+        if (NT_SUCCESS(Status))
+            Status = PspDuplicateStandardHandle(Process, &Captured->StandardOutput, PreviousMode);
+        if (NT_SUCCESS(Status))
+            Status = PspDuplicateStandardHandle(Process, &Captured->StandardError, PreviousMode);
     }
 
 #ifdef _WIN64
@@ -1574,6 +1669,7 @@ NtCreateUserProcess(
     HANDLE FileHandle = NULL;
     HANDLE SectionHandle = NULL;
     PVOID Section = NULL;
+    PFILE_OBJECT ImageFile;
     PVOID RemoteParameters = NULL;
     PHANDLE CapturedHandleList = NULL;
     ULONG RemoteParameters32 = 0;
@@ -1722,18 +1818,35 @@ NtCreateUserProcess(
         }
     }
 
-    Status = PspCreateImageProcess(&NewProcess,
-                                   ProcessDesiredAccess,
-                                   ProcessObjectAttributes,
-                                   (Attributes.ParentProcess != NULL)
-                                       ? Attributes.ParentProcess
-                                       : NtCurrentProcess(),
-                                   ProcessFlags & ~PROCESS_CREATE_FLAGS_PROTECTED_PROCESS,
-                                   Section,
-                                   Attributes.DebugPort,
-                                   CapturedHandleList,
-                                   Attributes.HandleCount,
-                                   Attributes.MitigationOptions[0]);
+    Status = PspCheckChildProcessPolicy(&Attributes, PreviousMode);
+    if (!NT_SUCCESS(Status))
+    {
+        if (CapturedHandleList != NULL)
+            ExFreePoolWithTag(CapturedHandleList, TAG_PS_HANDLE_LIST);
+        PspFreeImageName(NameBuffer);
+        ObDereferenceObject(Section);
+        ZwClose(FileHandle);
+        return Status;
+    }
+
+    Status = ObReferenceObjectByHandle(FileHandle, 0, IoFileObjectType, KernelMode, (PVOID *)&ImageFile, NULL);
+    if (NT_SUCCESS(Status))
+    {
+        Status = PspCreateImageProcess(&NewProcess,
+                                       ProcessDesiredAccess,
+                                       ProcessObjectAttributes,
+                                       (Attributes.ParentProcess != NULL)
+                                           ? Attributes.ParentProcess
+                                           : NtCurrentProcess(),
+                                       ProcessFlags & ~PROCESS_CREATE_FLAGS_PROTECTED_PROCESS,
+                                       Section,
+                                       ImageFile,
+                                       Attributes.DebugPort,
+                                       CapturedHandleList,
+                                       Attributes.HandleCount,
+                                       Attributes.MitigationOptions[0]);
+        ObDereferenceObject(ImageFile);
+    }
     if (CapturedHandleList != NULL)
         ExFreePoolWithTag(CapturedHandleList, TAG_PS_HANDLE_LIST);
     if (!NT_SUCCESS(Status))
@@ -1784,6 +1897,7 @@ NtCreateUserProcess(
         {
             Status = PspWriteProcessParameters(Process,
                                                ProcessParameters,
+                                               Attributes.DuplicateStandardHandles,
                                                PreviousMode,
                                                &RemoteParameters,
                                                &RemoteParameters32,
@@ -1800,9 +1914,7 @@ NtCreateUserProcess(
         Status = PspAllocateUserStack(
                      NewProcess,
                      0,
-                     (ImageInformation.MaximumStackSize != 0)
-                         ? ImageInformation.MaximumStackSize
-                         : PSP_DEFAULT_STACK_RESERVE,
+                     max(ImageInformation.MaximumStackSize, PSP_MINIMUM_INITIAL_STACK_RESERVE),
                      ImageInformation.CommittedStackSize,
                      0,
                      &InitialTeb);
@@ -1818,11 +1930,9 @@ NtCreateUserProcess(
         {
             Status = PspAllocateUserStack(NewProcess,
                                           MAXLONG,
-                                          (ImageInformation.MaximumStackSize != 0)
-                                              ? ImageInformation.MaximumStackSize
-                                              : PSP_DEFAULT_STACK_RESERVE,
+                                          max(ImageInformation.MaximumStackSize, PSP_MINIMUM_INITIAL_STACK_RESERVE),
                                           ImageInformation.CommittedStackSize,
-                                          0,
+                                          MM_WOW64_STACK_GUARD_PAGES * PAGE_SIZE,
                                           &Wow64InitialTeb);
         }
         if (NT_SUCCESS(Status))

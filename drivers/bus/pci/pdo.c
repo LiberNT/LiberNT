@@ -2365,10 +2365,10 @@ PdoMergePlatformWake(
 
     DeviceCapabilities->SystemWake = (SYSTEM_POWER_STATE)Information.SystemWake;
     DeviceCapabilities->DeviceWake = DeviceWake;
-    DeviceCapabilities->WakeFromD0 = TRUE;
-    DeviceCapabilities->WakeFromD1 = DeviceCapabilities->DeviceD1 && DeviceWake >= PowerDeviceD1;
-    DeviceCapabilities->WakeFromD2 = DeviceCapabilities->DeviceD2 && DeviceWake >= PowerDeviceD2;
-    DeviceCapabilities->WakeFromD3 = DeviceWake >= PowerDeviceD3;
+    DeviceCapabilities->WakeFromD0 = DeviceWake == PowerDeviceD0;
+    DeviceCapabilities->WakeFromD1 = DeviceWake == PowerDeviceD1;
+    DeviceCapabilities->WakeFromD2 = DeviceWake == PowerDeviceD2;
+    DeviceCapabilities->WakeFromD3 = DeviceWake == PowerDeviceD3;
     DeviceExtension->SystemWake = DeviceCapabilities->SystemWake;
 }
 
@@ -2520,6 +2520,20 @@ PdoIsOnDebugPath(
     return FALSE;
 }
 
+/* The boot screen is drawn from any processor until a display driver starts. It may belong to a function that is not
+   enumerated yet, so a bridge counts as well. */
+static
+BOOLEAN
+PdoMayDecodeBootDisplay(
+    _In_ PPCI_DEVICE PciDevice)
+{
+    PPCI_COMMON_CONFIG Config = &PciDevice->PciConfig;
+
+    return Config->BaseClass == PCI_CLASS_DISPLAY_CTLR ||
+           (Config->BaseClass == PCI_CLASS_PRE_20 && Config->SubClass == PCI_SUBCLASS_PRE_20_VGA) ||
+           PCI_CONFIGURATION_TYPE(Config) == PCI_BRIDGE_TYPE;
+}
+
 /* With decoding on, the function would claim the all-ones address until the original value is back */
 static
 NTSTATUS
@@ -2619,8 +2633,9 @@ PdoReadPciBar(PPDO_DEVICE_EXTENSION DeviceExtension,
     Probe.OriginalValue = OriginalValue;
     Probe.NewValue = NewValue;
 
-    /* The debugger reaches its device from any processor, so every processor waits while it stops decoding */
-    if (PdoIsOnDebugPath(PciDevice))
+    /* The debugger and the boot screen reach their device from any processor, so every processor waits while it stops
+       decoding */
+    if (PdoIsOnDebugPath(PciDevice) || PdoMayDecodeBootDisplay(PciDevice))
         Status = PciExecuteIpiConfig(PdoProbePciBar, &Probe, NULL);
     else
         Status = PdoProbePciBar(&Probe, NULL);

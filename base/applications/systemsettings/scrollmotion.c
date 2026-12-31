@@ -15,6 +15,36 @@
 #define STEPS_PER_SECOND 64
 #define LEFT_PER_STEP (2.0 / 3)
 
+int
+SettingsScrollGoal(const SCROLL_MOTION *Motion, int Position)
+{
+    return Motion->Running && Position == Motion->Shown ? Motion->Target : Position;
+}
+
+int
+SettingsWheelNotch(int ThreeLines, int View)
+{
+    UINT Lines = 3;
+
+    SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &Lines, 0);
+    if (Lines == WHEEL_PAGESCROLL || Lines >= (UINT)View)
+        return View;
+    return min(MulDiv(ThreeLines, (int)Lines, 3), View);
+}
+
+int
+SettingsWheelDistance(SCROLL_MOTION *Motion, int Delta, int Notch)
+{
+    int Distance;
+
+    if ((Motion->Turned < 0) != (Delta < 0))
+        Motion->Turned = 0;
+    Motion->Turned += Delta * Notch;
+    Distance = Motion->Turned / WHEEL_DELTA;
+    Motion->Turned -= Distance * WHEEL_DELTA;
+    return -Distance;
+}
+
 BOOL
 SettingsScrollBy(SCROLL_MOTION *Motion, int Position, int Distance, int Maximum)
 {

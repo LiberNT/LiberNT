@@ -55,6 +55,7 @@ ATOM AtomDwmCaptionMinimize;
 ATOM AtomDwmCaptionRow;
 ATOM AtomDwmCaptionState;
 ATOM AtomDwmSheetOfGlass;
+ATOM AtomDwmDirectPresent;
 ATOM AtomDwmCornerRadius;
 ATOM AtomDwmBackdropGlass;
 ATOM AtomDwmCornerPreference;
@@ -202,6 +203,7 @@ static const PCWSTR PrivatePropertyNames[] =
     DWM_PROP_CLOSE_TRANSITION_PROGRESS,
     DWM_PROP_BACKGROUND_EFFECT,
     DWM_PROP_GPU_OUTPUT,
+    DWM_PROP_DIRECT_PRESENT,
 };
 
 static ATOM PrivatePropertyAtoms[RTL_NUMBER_OF(PrivatePropertyNames)];
@@ -289,6 +291,7 @@ InitUserAtoms(VOID)
     AtomDwmCaptionRow = IntAddUserPropertyAtom(DWM_PROP_CAPTION_ROW);
     AtomDwmCaptionState = IntAddUserPropertyAtom(DWM_PROP_CAPTION_STATE);
     AtomDwmSheetOfGlass = IntAddUserPropertyAtom(DWM_PROP_SHEET_OF_GLASS);
+    AtomDwmDirectPresent = IntAddUserPropertyAtom(DWM_PROP_DIRECT_PRESENT);
     AtomDwmCornerRadius = IntAddUserPropertyAtom(DWM_PROP_CORNER_RADIUS);
     AtomDwmBackdropGlass = IntAddUserPropertyAtom(DWM_PROP_BACKDROP_GLASS);
     AtomDwmCornerPreference = IntAddUserPropertyAtom(DWM_PROP_WINDOW_CORNER_PREFERENCE);
@@ -379,6 +382,11 @@ InitUserImpl(VOID)
         DWORD dwValue = 0;
         RegReadDWORD(hKey, L"DisplayVersion", &dwValue);
         g_AlwaysDisplayVersion = !!dwValue;
+        if (RegReadDWORD(hKey, L"USERProcessHandleQuota", &dwValue) &&
+            dwValue >= USER_PROCESS_HANDLE_QUOTA_MIN && dwValue <= USER_PROCESS_HANDLE_QUOTA_MAX)
+        {
+            gUserProcessHandleQuota = dwValue;
+        }
         ZwClose(hKey);
     }
 

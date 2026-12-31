@@ -27,9 +27,11 @@ typedef struct _IOP_REQUEST
     UCHAR MajorFunction;
     BOOLEAN SynchIo;
     BOOLEAN Locked;
+    BOOLEAN PreservePosition;
+    LARGE_INTEGER OriginalPosition;
 } IOP_REQUEST, *PIOP_REQUEST;
 
-/* TODO: FileIdGlobalTxDirectoryInformation and the FileIdExtd classes are refused until a file system answers them */
+/* TODO: FileIdGlobalTxDirectoryInformation is refused; no file system answers the FileIdExtd classes yet */
 static const UCHAR IopQueryDirectoryLength[FileMaximumInformation] =
 {
     [FileDirectoryInformation] = sizeof(FILE_DIRECTORY_INFORMATION),
@@ -40,7 +42,9 @@ static const UCHAR IopQueryDirectoryLength[FileMaximumInformation] =
     [FileQuotaInformation] = sizeof(FILE_QUOTA_INFORMATION),
     [FileReparsePointInformation] = sizeof(FILE_REPARSE_POINT_INFORMATION),
     [FileIdBothDirectoryInformation] = sizeof(FILE_ID_BOTH_DIR_INFORMATION),
-    [FileIdFullDirectoryInformation] = sizeof(FILE_ID_FULL_DIR_INFORMATION)
+    [FileIdFullDirectoryInformation] = sizeof(FILE_ID_FULL_DIR_INFORMATION),
+    [FileIdExtdDirectoryInformation] = sizeof(FILE_ID_EXTD_DIR_INFORMATION),
+    [FileIdExtdBothDirectoryInformation] = sizeof(FILE_ID_EXTD_BOTH_DIR_INFORMATION)
 };
 
 /* PRIVATE FUNCTIONS **********************************************************/
@@ -176,6 +180,17 @@ IopStartRequest(
 
 static
 VOID
+IopReleaseRequestLock(
+    _In_ PIOP_REQUEST Request)
+{
+    if (!Request->Locked) return;
+    if (Request->PreservePosition)
+        Request->FileObject->CurrentByteOffset = Request->OriginalPosition;
+    IopUnlockFileObject(Request->FileObject);
+}
+
+static
+VOID
 IopAbortRequest(
     _In_ PIOP_REQUEST Request)
 {
@@ -185,7 +200,7 @@ IopAbortRequest(
         Request->Irp = NULL;
     }
 
-    if (Request->Locked) IopUnlockFileObject(Request->FileObject);
+    IopReleaseRequestLock(Request);
     if (Request->EventObject != NULL)
     {
         ObDereferenceObject(Request->EventObject);
@@ -452,7 +467,7 @@ IopIssueRequest(
         Status = Request->FileObject->FinalStatus;
     }
 
-    if (Request->Locked) IopUnlockFileObject(Request->FileObject);
+    IopReleaseRequestLock(Request);
 
     return Status;
 }
@@ -616,9 +631,9 @@ IopTryFastLock(
 
 /* PUBLIC FUNCTIONS ***********************************************************/
 
+static
 NTSTATUS
-NTAPI
-NtReadFile(
+IopReadFile(
     _In_ HANDLE FileHandle,
     _In_opt_ HANDLE Event,
     _In_opt_ PIO_APC_ROUTINE ApcRoutine,
@@ -627,7 +642,8 @@ NtReadFile(
     _Out_writes_bytes_(Length) PVOID Buffer,
     _In_ ULONG Length,
     _In_opt_ PLARGE_INTEGER ByteOffset,
-    _In_opt_ PULONG Key)
+    _In_opt_ PULONG Key,
+    _In_ BOOLEAN PreservePosition)
 {
     LARGE_INTEGER CapturedOffset;
     IO_STATUS_BLOCK FastIoStatus;
@@ -738,6 +754,12 @@ NtReadFile(
         return STATUS_INVALID_PARAMETER;
     }
 
+    if (PreservePosition && Request.Locked)
+    {
+        Request.OriginalPosition = Request.FileObject->CurrentByteOffset;
+        Request.PreservePosition = TRUE;
+    }
+
     if (IopTryFastIo(&Request,
                      FALSE,
                      &CapturedOffset,
@@ -831,6 +853,39 @@ NtReadFile(
     }
 
     return IopIssueRequest(&Request, IopReadTransfer);
+}
+
+NTSTATUS
+NTAPI
+NtReadFile(
+    _In_ HANDLE FileHandle,
+    _In_opt_ HANDLE Event,
+    _In_opt_ PIO_APC_ROUTINE ApcRoutine,
+    _In_opt_ PVOID ApcContext,
+    _Out_ PIO_STATUS_BLOCK IoStatusBlock,
+    _Out_writes_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Length,
+    _In_opt_ PLARGE_INTEGER ByteOffset,
+    _In_opt_ PULONG Key)
+{
+    return IopReadFile(FileHandle, Event, ApcRoutine, ApcContext, IoStatusBlock,
+                       Buffer, Length, ByteOffset, Key, FALSE);
+}
+
+NTSTATUS
+NTAPI
+LntReadFileAt(
+    _In_ HANDLE FileHandle,
+    _In_opt_ HANDLE Event,
+    _Out_ PIO_STATUS_BLOCK IoStatusBlock,
+    _Out_writes_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Length,
+    _In_ PLARGE_INTEGER ByteOffset)
+{
+    if (ExGetPreviousMode() != KernelMode) return STATUS_ACCESS_DENIED;
+    if (!ByteOffset || ByteOffset->QuadPart < 0) return STATUS_INVALID_PARAMETER;
+    return IopReadFile(FileHandle, Event, NULL, NULL, IoStatusBlock,
+                       Buffer, Length, ByteOffset, NULL, TRUE);
 }
 
 NTSTATUS

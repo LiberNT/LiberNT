@@ -8,4 +8,4 @@ add_library(tabsvc MODULE
 
 set_module_type(tabsvc win32dll UNICODE)
 add_importlibs(tabsvc advapi32 userenv wtsapi32 msvcrt kernel32 ntdll)
-add_cd_file(TARGET tabsvc DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET tabsvc DESTINATION libernt/system32 FOR all)

@@ -14,7 +14,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(user32);
 
 #define DPI_CONTEXT_FLAG_PROCESS 0x80000000UL
 
-#ifdef __i386__
+#if defined(__i386__) || (defined(_M_AMD64) && !defined(_M_ARM64EC))
 /* For bad applications which provide bad (non stdcall) WndProc */
 extern
 LRESULT

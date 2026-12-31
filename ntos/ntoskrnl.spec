@@ -621,7 +621,7 @@
 @ stdcall KeBugCheck(long)
 @ stdcall KeBugCheckEx(long ptr ptr ptr ptr)
 @ stdcall KeCancelTimer(ptr)
-@ stdcall KeCapturePersistentThreadState(ptr long long long long long ptr)
+@ stdcall KeCapturePersistentThreadState(ptr ptr long ptr ptr ptr ptr ptr)
 @ stdcall KeClearEvent(ptr)
 @ stdcall KeConnectInterrupt(ptr)
 @ stdcall KeDelayExecutionThread(long long ptr)
@@ -828,7 +828,7 @@
 @ stdcall LdrFindResourceDirectory_U(ptr ptr long ptr)
 @ stdcall LdrFindResource_U(ptr ptr long ptr)
 @ stdcall LdrResFindResource(ptr long long long ptr ptr ptr ptr long)
-@ stdcall LdrResFindResourceDirectory(ptr long long ptr ptr ptr long ptr)
+@ stdcall LdrResFindResourceDirectory(ptr long long ptr ptr ptr long)
 @ extern LpcPortObjectType
 @ stdcall LpcReplyWaitReplyPort(ptr long ptr)
 @ stdcall LpcRequestPort(ptr ptr)
@@ -1857,7 +1857,7 @@
 @ stdcall -arch=arm64 MmUnloadSystemImage()
 @ stdcall -arch=win64 NtEnumerateSystemEnvironmentValuesEx()
 @ stdcall -arch=win64 NtReadFileScatter()
-@ stdcall -arch=win64 NtSetInformationToken()
+@ stdcall NtSetInformationToken(ptr long ptr long)
 @ stdcall -arch=win64 NtWriteFileGather()
 @ stdcall ObDereferenceObjectDeferDelete(ptr)
 @ stdcall -arch=win64 ObDuplicateObject()
@@ -1927,7 +1927,7 @@
 @ stdcall -arch=win64 ZwResetWriteWatch()
 @ stdcall -arch=win64 ZwResumeThread()
 @ stdcall -arch=win64 ZwSetInformationKey()
-@ stdcall -arch=win64 ZwSetInformationToken()
+@ stdcall ZwSetInformationToken(ptr long ptr long)
 @ stdcall -arch=arm64 ZwSetIntervalProfile()
 @ stdcall -arch=win64 ZwSetIoCompletion()
 @ stdcall ZwSetQuotaInformationFile(ptr ptr ptr long)
@@ -2950,10 +2950,10 @@
 @ stdcall RtlCapabilityCheck(ptr ptr ptr)
 @ stdcall RtlCapabilityCheckForSingleSessionSku(ptr ptr ptr)
 @ stdcall RtlCheckPortableOperatingSystem(ptr)
-@ stub -arch=win64 RtlCheckSystemBootStatusIntegrity
+@ stdcall -arch=win64 RtlCheckSystemBootStatusIntegrity(ptr)
 @ stdcall -arch=win64 RtlCheckTokenCapability(ptr ptr ptr)
 @ stdcall RtlCheckTokenMembership(ptr ptr ptr)
-@ stub -arch=win64 RtlCheckTokenMembershipEx
+@ stdcall RtlCheckTokenMembershipEx(ptr ptr long ptr)
 @ stdcall -arch=win64 RtlClearAllBitsEx(ptr) RtlClearAllBits64
 @ stdcall -arch=win64 RtlClearBitEx(ptr int64) RtlClearBit64
 @ stub -arch=win64 RtlClearBitsEx
@@ -3118,7 +3118,7 @@
 @ stub -arch=win64 RtlRemovePointerMapping
 @ stub -arch=win64 RtlRemovePropertyStore
 @ stdcall RtlReplaceSidInSd(ptr ptr ptr ptr)
-@ stub -arch=win64 RtlRestoreSystemBootStatusDefaults
+@ stdcall -arch=win64 RtlRestoreSystemBootStatusDefaults()
 @ stdcall RtlRunOnceBeginInitialize(ptr long ptr)
 @ stdcall RtlRunOnceComplete(ptr long ptr)
 @ stdcall RtlRunOnceExecuteOnce(ptr ptr ptr ptr)
@@ -3128,7 +3128,7 @@
 @ stdcall -arch=win64 RtlSetBitEx(ptr int64) RtlSetBit64
 @ stub -arch=win64 RtlSetBitsEx
 @ stdcall RtlSetConsoleSessionForegroundProcessId(int64)
-@ stub -arch=win64 RtlSetDynamicTimeZoneInformation
+@ stdcall RtlSetDynamicTimeZoneInformation(ptr)
 @ stdcall RtlSetPortableOperatingSystem(long)
 @ stdcall RtlSetProcessPlaceholderCompatibilityMode(long)
 @ stdcall -arch=win64 RtlSetSystemBootStatus(long ptr long ptr)
@@ -3699,3 +3699,4 @@
 @ stdcall -arch=arm,arm64 HalWheaHandleSea(ptr)
 @ stdcall -arch=arm,arm64 HalWheaHandleSei(ptr)
 @ stdcall -arch=arm,arm64 HalWheaUpdateCmciPolicy(ptr)
+@ stdcall LntReadFileAt(ptr ptr ptr ptr long ptr)

@@ -43,13 +43,13 @@ function(add_xaudio2_module module)
 
     set_module_type(${module} win32dll)
     target_include_directories(${module} PRIVATE
-        ${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/faudio/include
+        ${LIBERNT_SOURCE_DIR}/sdk/lib/3rdparty/faudio/include
         ${XAUDIO2_SOURCE_DIR}
         ${CMAKE_CURRENT_BINARY_DIR})
     target_compile_definitions(${module} PRIVATE __WINESRC__)
     target_link_libraries(${module} faudio mfuuid uuid wine)
     add_importlibs(${module} mfplat mfreadwrite propsys ${_xa_IMPORTS} msvcrt kernel32 ntdll)
-    add_cd_file(TARGET ${module} DESTINATION reactos/system32 FOR all)
+    add_cd_file(TARGET ${module} DESTINATION libernt/system32 FOR all)
     set_wine_module(${module})
 
     if(CMAKE_C_COMPILER_ID STREQUAL "Clang")

@@ -2769,12 +2769,9 @@ LRESULT CDefView::OnIconsLoaded(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &b
         iItem = image >= 0 ? (INT)m_ListView.SendMessageW(LVM_FINDITEMW, -1, (LPARAM)&find) : -1;
         /* the address may belong to a newer item by now */
         if (iItem >= 0 && ILGetSize(_PidlByItem(iItem)) == ILGetSize(pidl) &&
-            !memcmp(_PidlByItem(iItem), pidl, ILGetSize(pidl)) && PeekItemImage(iItem) != image)
+            !memcmp(_PidlByItem(iItem), pidl, ILGetSize(pidl)))
         {
-            LVITEMW lvItem = { LVIF_IMAGE, iItem };
-
-            lvItem.iImage = image;
-            m_ListView.SetItem(&lvItem);
+            ApplyLoadedIcon(m_ListView, iItem, PeekItemImage(iItem), image);
         }
         ILFree(pidl);
     }
@@ -4803,7 +4800,9 @@ LRESULT CDefView::OnNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandl
             m_HostGridHot = 0;
             return FALSE;
         case LVN_INSERTITEM:
-            TRACE("-- LVN_INSERTITEM (STUB)%p\n", this);
+            TRACE("-- LVN_INSERTITEM %p\n", this);
+            if (m_ListView.GetItemCount() == 1)
+                m_ListView.InvalidateRect(NULL, TRUE);
             break;
         case LVN_ITEMACTIVATE:
             TRACE("-- LVN_ITEMACTIVATE %p\n", this);

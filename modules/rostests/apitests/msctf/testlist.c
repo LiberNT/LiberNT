@@ -13,6 +13,9 @@ extern void func_keyroute(void);
 extern void func_langbar(void);
 extern void func_langbarmgr(void);
 extern void func_layouttip(void);
+extern void func_liberpy(void);
+extern void func_liberpy_mode(void);
+extern void func_liberpy_reg(void);
 extern void func_mtaproxy(void);
 extern void func_notify(void);
 extern void func_owner(void);
@@ -20,6 +23,8 @@ extern void func_profilemgr(void);
 extern void func_profiles(void);
 extern void func_property(void);
 extern void func_range(void);
+extern void func_selection(void);
+extern void func_sinkthreads(void);
 extern void func_textedit(void);
 extern void func_threadfocus(void);
 extern void func_threadmgr(void);
@@ -40,6 +45,9 @@ const struct test winetest_testlist[] =
     { "langbar", func_langbar },
     { "langbarmgr", func_langbarmgr },
     { "layouttip", func_layouttip },
+    { "liberpy", func_liberpy },
+    { "liberpy_mode", func_liberpy_mode },
+    { "liberpy_reg", func_liberpy_reg },
     { "mtaproxy", func_mtaproxy },
     { "notify", func_notify },
     { "owner", func_owner },
@@ -47,6 +55,8 @@ const struct test winetest_testlist[] =
     { "profiles", func_profiles },
     { "property", func_property },
     { "range", func_range },
+    { "selection", func_selection },
+    { "sinkthreads", func_sinkthreads },
     { "textedit", func_textedit },
     { "threadfocus", func_threadfocus },
     { "threadmgr", func_threadmgr },

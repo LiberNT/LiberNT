@@ -564,6 +564,7 @@ extern PCONTEXT KiProcessorContext[MAXIMUM_PROCESSORS];
 #define KI_PRCB_CPU_TYPE_OFFSET 0
 #define KI_PRCB_VENDOR_STRING_OFFSET 0
 #define KI_PRCB_CONTEXT_OFFSET 0
+#define KI_DEBUGGER_DATA_FIELDS .PaeEnabled = FALSE
 #define KiQueryProcessorCycles() KiRiscvQueryProcessorCycles()
 #define KiClockTickSuspended(Prcb) ((Prcb)->Sleeping != FALSE)
 #define KiClockTimerInserted(DueTime) ((VOID)(DueTime))

@@ -72,6 +72,12 @@ START_TEST(RtlPortableOperatingSystem)
     BOOLEAN HadValue;
     NTSTATUS Status;
 
+    if (NT_SUCCESS(RtlCheckRegistryKey(RTL_REGISTRY_CONTROL, L"MiniNT")))
+    {
+        skip("A setup system never answers from the registry value\n");
+        return;
+    }
+
     HadValue = NT_SUCCESS(ReadRawValue(&OriginalType, &OriginalData));
     if (!HadValue)
     {

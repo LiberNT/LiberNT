@@ -5,11 +5,8 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <debug.h>
-#include <lwip/tcpip.h>
-#include <lwip/priv/tcp_priv.h>
-
-#include "lwip_glue.h"
+#include "precomp.h"
+#include "../stream/stream.h"
 #include "wfpsend.h"
 
 /* Returns TRUE when the FIN has to wait: a filter keeps it, or data that a filter has put into the stream goes out first */
@@ -77,6 +74,6 @@ LibTCPRetrySend(PTCP_PCB pcb)
 {
     ASSERT(LibTCPCoreHeld());
 
-    if (pcb->unsent == NULL && pcb->unacked == NULL)
+    if (pcb->poll == NULL && pcb->unsent == NULL && pcb->unacked == NULL)
         tcp_poll(pcb, LibTCPPollSend, 1);
 }

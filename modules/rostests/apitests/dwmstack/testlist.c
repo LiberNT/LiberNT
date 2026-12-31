@@ -22,6 +22,7 @@ extern void func_partial_redraw(void);
 extern void func_repair_set(void);
 extern void func_web_page(void);
 extern void func_present_cost(void);
+extern void func_present_damage(void);
 extern void func_resize_frames(void);
 extern void func_layered_flush(void);
 extern void func_background_effect(void);
@@ -49,6 +50,7 @@ extern void func_close_transition_wallpaper(void);
 extern void func_composition_hold(void);
 extern void func_minimized_buffer(void);
 extern void func_publish_flags(void);
+extern void func_independent_flip(void);
 extern void func_replaced_buffer(void);
 extern void func_desktop_erase(void);
 extern void func_event_poll(void);
@@ -67,6 +69,8 @@ extern void func_flush_tree(void);
 extern void func_flush_desktop(void);
 extern void func_frame_content(void);
 extern void func_frame_opaque_paint(void);
+extern void func_extended_caption_buttons(void);
+extern void func_extended_frame_fill(void);
 extern void func_frame_buttons(void);
 extern void func_frame_outline(void);
 extern void func_canvas(void);
@@ -114,6 +118,7 @@ const struct test winetest_testlist[] =
     { "repair_set", func_repair_set },
     { "web_page", func_web_page },
     { "present_cost", func_present_cost },
+    { "present_damage", func_present_damage },
     { "resize_frames", func_resize_frames },
     { "layered_flush", func_layered_flush },
     { "background_effect", func_background_effect },
@@ -138,6 +143,7 @@ const struct test winetest_testlist[] =
     { "composition_hold", func_composition_hold },
     { "minimized_buffer", func_minimized_buffer },
     { "publish_flags", func_publish_flags },
+    { "independent_flip", func_independent_flip },
     { "replaced_buffer", func_replaced_buffer },
     { "desktop_erase", func_desktop_erase },
     { "event_poll", func_event_poll },
@@ -156,6 +162,8 @@ const struct test winetest_testlist[] =
     { "flush_desktop", func_flush_desktop },
     { "frame_content", func_frame_content },
     { "frame_opaque_paint", func_frame_opaque_paint },
+    { "extended_caption_buttons", func_extended_caption_buttons },
+    { "extended_frame_fill", func_extended_frame_fill },
     { "frame_buttons", func_frame_buttons },
     { "frame_outline", func_frame_outline },
     { "canvas", func_canvas },
