@@ -521,7 +521,7 @@ USBPORT_InitializeParameters(
 
     if (Transfer->TransferBufferMDL && Parameters->TransferBufferLength && !(Transfer->Flags & TRANSFER_FLAG_ISO))
     {
-        KeFlushIoBuffers(Transfer->TransferBufferMDL, IsRead, TRUE);
+        KeFlushIoBuffers(USBPORT_GetDmaMdl(Transfer), IsRead, TRUE);
     }
 
     if (Endpoint->EndpointProperties.TransferType == USBPORT_TRANSFER_TYPE_CONTROL)

@@ -18,7 +18,6 @@ VOID NTAPI USBPORT_FreeBandwidth(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_EN
 
 /* complete.c */
 NTSTATUS NTAPI USBPORT_USBDStatusToNtStatus(_Inout_opt_ PURB Urb, _In_ USBD_STATUS USBDStatus);
-VOID NTAPI USBPORT_FreeReusableTransfer(_In_ PUSBPORT_ENDPOINT Endpoint);
 VOID NTAPI USBPORT_CompleteTransfer(_In_ PUSBPORT_TRANSFER Transfer, _In_ USBD_STATUS TransferStatus);
 
 /* debug.c */
@@ -102,7 +101,7 @@ BOOLEAN NTAPI USBPORT_EndpointHasQueuedTransfers(
     _In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_ENDPOINT Endpoint, _Out_opt_ PULONG TransferCount);
 
 /* epworker.c */
-BOOLEAN NTAPI USBPORT_EndpointWorker(_In_ PUSBPORT_ENDPOINT Endpoint, _In_ BOOLEAN IsLocked);
+VOID NTAPI USBPORT_EndpointWorker(_In_ PUSBPORT_ENDPOINT Endpoint, _In_ BOOLEAN IsLocked);
 
 /* idle.c */
 VOID USBPORT_QueueIdleNotification(_In_ PDEVICE_OBJECT FdoDevice);
@@ -261,16 +260,39 @@ PDEVICE_RELATIONS NTAPI USBPORT_FindCompanionControllers(
 VOID USBPORT_StartRootHub(_In_ PDEVICE_OBJECT FdoDevice);
 VOID NTAPI USBPORT_SynchronizeControllersStart(_In_ PDEVICE_OBJECT FdoDevice);
 
-/* usbport.c */
-NTSTATUS NTAPI USBPORT_Wait(_In_ PVOID MiniPortExtension, _In_ ULONG Milliseconds);
-VOID NTAPI USBPORT_MapTransferDpc(
-    _In_ PRKDPC Dpc, _In_opt_ PVOID DeferredContext, _In_opt_ PVOID SystemArgument1, _In_opt_ PVOID SystemArgument2);
+/* buffer.c */
 PUSBPORT_COMMON_BUFFER_HEADER NTAPI USBPORT_AllocateCommonBuffer(_In_ PDEVICE_OBJECT FdoDevice, _In_ SIZE_T BufferLength);
 VOID NTAPI USBPORT_FreeCommonBuffer(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_COMMON_BUFFER_HEADER HeaderBuffer);
+VOID USBPORT_InitializeKeptBuffers(_Out_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
+PUSBPORT_COMMON_BUFFER_HEADER USBPORT_TakeKeptBuffer(_Inout_ PUSBPORT_DEVICE_EXTENSION FdoExtension, _In_ SIZE_T BufferLength);
+VOID USBPORT_KeepCommonBuffer(_In_ PDEVICE_OBJECT FdoDevice, _Inout_ PUSBPORT_COMMON_BUFFER_HEADER HeaderBuffer);
+VOID USBPORT_FreeKeptBuffers(_In_ PDEVICE_OBJECT FdoDevice, _In_ BOOLEAN IsAll);
+PVOID NTAPI USBPORT_GetMappedVirtualAddress(
+    _In_ ULONG PhysicalAddress, _In_ PVOID MiniPortExtension, _In_opt_ PVOID MiniPortEndpoint);
+
+/* bounce.c */
+BOOLEAN USBPORT_SetUpBounceBuffer(_Inout_ PUSBPORT_TRANSFER Transfer);
+VOID USBPORT_ReleaseBounceBuffer(_Inout_ PUSBPORT_TRANSFER Transfer, _In_ ULONG ReadLength);
+
+/* transfer.c */
 USBD_STATUS NTAPI USBPORT_AllocateTransfer(
-    _In_ PDEVICE_OBJECT FdoDevice, _In_ PURB Urb, _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _In_opt_ PIRP Irp,
+    _In_ PDEVICE_OBJECT FdoDevice, _In_ PURB Urb, _In_opt_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _In_opt_ PIRP Irp,
     _In_opt_ PRKEVENT Event);
-NTSTATUS NTAPI USBPORT_FlushMapTransfers(_In_ PDEVICE_OBJECT FdoDevice);
+VOID USBPORT_ReleaseUrb(_Inout_ PURB Urb);
+VOID USBPORT_DiscardTransfer(_Inout_ PURB Urb);
+BOOLEAN USBPORT_KeepTransfer(_In_ PUSBPORT_TRANSFER Transfer);
+VOID NTAPI USBPORT_FreeReusableTransfer(_In_ PUSBPORT_ENDPOINT Endpoint);
+
+/* map.c */
+VOID NTAPI USBPORT_FlushMapTransfers(_In_ PDEVICE_OBJECT FdoDevice);
+VOID NTAPI USBPORT_MapTransferDpc(
+    _In_ PRKDPC Dpc, _In_opt_ PVOID DeferredContext, _In_opt_ PVOID SystemArgument1, _In_opt_ PVOID SystemArgument2);
+VOID USBPORT_UnmapTransfer(_Inout_ PUSBPORT_TRANSFER Transfer, _In_ ULONG FlushLength);
+ULONG NTAPI USBPORT_NotifyDoubleBuffer(
+    _In_ PVOID MiniPortExtension, _In_ PVOID TransferParameters, _In_ PVOID Buffer, _In_ SIZE_T Length);
+
+/* usbport.c */
+NTSTATUS NTAPI USBPORT_Wait(_In_ PVOID MiniPortExtension, _In_ ULONG Milliseconds);
 NTSTATUS USBPORT_StartAsyncCallbacks(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
 VOID USBPORT_DrainAsyncCallbacks(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
 VOID USBPORT_AllowAsyncCallbacks(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
@@ -281,7 +303,6 @@ NTSTATUS NTAPI USBPORT_SetRegistryKeyValue(
 NTSTATUS NTAPI USBPORT_GetRegistryKeyValueFullInfo(
     _In_ PDEVICE_OBJECT FdoDevice, _In_ PDEVICE_OBJECT PdoDevice, _In_ BOOL UseDriverKey, _In_ PCWSTR SourceString,
     _In_ ULONG LengthStr, _Out_writes_bytes_(NumberOfBytes) PVOID Buffer, _In_ ULONG NumberOfBytes);
-NTSTATUS USBPORT_SetupTransferBounceBuffer(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_TRANSFER Transfer, _In_ PURB Urb);
 VOID NTAPI USBPORT_ResetEndpointIdle(_In_ PUSBPORT_ENDPOINT Endpoint);
 
 /* worker.c */

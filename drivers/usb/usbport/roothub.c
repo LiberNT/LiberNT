@@ -654,30 +654,7 @@ USBPORT_RootHubEndpoint0(IN PUSBPORT_TRANSFER Transfer)
 
     if (RHStatus == RH_STATUS_SUCCESS)
     {
-        SIZE_T BytesToCopy;
-
         Transfer->CompletedTransferLen = TransferLength;
-
-        if ((Transfer->Flags & TRANSFER_FLAG_BOUNCE) &&
-            Transfer->BounceBuffer &&
-            Transfer->BounceOriginalVa &&
-            TransferLength)
-        {
-            BytesToCopy = TransferLength;
-
-            if (BytesToCopy > Transfer->BounceBufferLength)
-                BytesToCopy = Transfer->BounceBufferLength;
-
-            if (BytesToCopy)
-            {
-                RtlCopyMemory(Transfer->BounceOriginalVa,
-                              (PVOID)Transfer->BounceBuffer->VirtualAddress,
-                              BytesToCopy);
-                USBPORT_RH_TRACE("USBPORT_RootHubEndpoint0: copied %Iu bytes from bounce buffer to %p\n",
-                                 BytesToCopy,
-                                 Transfer->BounceOriginalVa);
-            }
-        }
     }
 
     return RHStatus;

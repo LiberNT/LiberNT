@@ -67,6 +67,7 @@ USBPORT_WorkerThreadHandler(
     }
 
     USBPORT_FlushClosedEndpointList(FdoDevice);
+    USBPORT_FreeKeptBuffers(FdoDevice, FALSE);
 }
 
 static

@@ -154,6 +154,7 @@ static VOID NTAPI FreeRegisters(PDMA_ADAPTER DmaAdapter, PVOID MapRegisterBase, 
 
 static VOID NTAPI FreeBounce(PDMA_ADAPTER DmaAdapter, ULONG Length, PHYSICAL_ADDRESS LogicalAddress, PVOID VirtualAddress, BOOLEAN Cached)
 {
+    HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL);
     Buffers--;
     free(VirtualAddress);
     Record("unbounce ");
@@ -237,7 +238,7 @@ static PUSBPORT_TRANSFER Send(ULONG Number, ULONG Function, ULONG Length, ULONG 
                                  Flags & WithEvent ? &Request->Event : NULL) != USBD_STATUS_SUCCESS)
         HostFail("no transfer");
     Transfer = Request->Urb.UrbControlTransfer.hca.Reserved8[0];
-    HOST_CHECK(!(Transfer->Flags & TRANSFER_FLAG_BOUNCE) == !(Flags & HighMemory && Length));
+    HOST_CHECK(!Transfer->BounceBuffer == !(Flags & HighMemory && Length));
     InterlockedIncrement(&Device.DeviceHandleLock);
     USBPORT_QueueTransferUrb(&Request->Urb);
     return Transfer;
@@ -331,14 +332,16 @@ static VOID TestEnds(VOID)
         if (Flags & WithIrp)
             HOST_CHECK_MSG(End.IrpStatus == Codes[k].Nt, "%s: the IRP has 0x%x", Name, (unsigned)End.IrpStatus);
         HOST_CHECK_MSG(End.UsbdFlags == 0x100, "%s: UsbdFlags 0x%x", Name, End.UsbdFlags);
-        sprintf(Expected, "%s%send0 %s", HasBuffer ? (Bounced ? "flush free0 " : "flush free2 ") : "", Bounced ? "unbounce " : "", "");
+        /* A common buffer cannot be freed at DISPATCH_LEVEL */
+        sprintf(Expected, "%send0 ", HasBuffer ? (Bounced ? "flush free0 " : "flush free2 ") : "");
         CHECK_CALLS(Expected, Name);
         if (HasBuffer)
         {
             HOST_CHECK_MSG(FlushLength == Touched && FlushWrite == !Read, "%s: %u bytes are flushed, direction %u", Name, FlushLength, FlushWrite);
             HOST_CHECK(Bounced ? FlushMdl == OwnedMdl : FlushMdl == &Requests[0]->Mdl);
             HOST_CHECK(Bounced || FlushVa == Buffer);
-            HOST_CHECK_MSG(End.Buffer == Buffer && End.Mdl == &Requests[0]->Mdl, "%s: the client does not get its buffer back", Name);
+            HOST_CHECK_MSG(End.Buffer == Buffer && End.Mdl == (Flags & OwnMdl ? NULL : &Requests[0]->Mdl),
+                           "%s: the client does not get its buffer back, or an MDL that is freed", Name);
         }
         Mdls = (Bounced ? 1 : 0) + (Flags & OwnMdl ? 0x100 : 0);
         HOST_CHECK_MSG(FreedMdls == Mdls && End.FreedMdls == Mdls, "%s: MDLs freed %x, at the end %x", Name, FreedMdls, End.FreedMdls);
@@ -356,6 +359,9 @@ static VOID TestEnds(VOID)
             HOST_CHECK(!Endpoint->ReusableTransfer && PoolBlocks == BaseBlocks);
         }
         HOST_CHECK(!Endpoint->TimeoutPin && !Device.DeviceHandleLock);
+        Calls[0] = 0;
+        USBPORT_FreeKeptBuffers(&Fdo, TRUE);
+        CHECK_CALLS(Bounced ? "unbounce " : "", Name);
         munmap(Requests[0], PAGE_SIZE * 2);
         BlockCount = 0;
     }
@@ -383,7 +389,7 @@ static VOID TestPolling(VOID)
         HOST_CHECK(End.Length == 4 && End.Status == USBD_STATUS_SUCCESS);
         HOST_CHECK_MSG(PoolBlocks <= BaseBlocks + 2, "poll %u: %u transfers", i, PoolBlocks - BaseBlocks);
     }
-    HOST_CHECK(End.Count == 21 && Endpoint->ReusableTransfer && !Endpoint->ReusableTransferInFlight);
+    HOST_CHECK(End.Count == 21 && Endpoint->ReusableTransfer);
     /* An endpoint that is being stopped does not keep it */
     for (i = 0; i < 3; i++)
     {

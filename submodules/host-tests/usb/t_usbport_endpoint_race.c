@@ -178,7 +178,8 @@ static VOID TestTurnedAway(VOID)
     Start();
     InterlockedOr((PLONG)&Endpoint->Flags, ENDPOINT_FLAG_NUKE);
     SetStateOf(Endpoint, USBPORT_ENDPOINT_REMOVE);
-    HOST_CHECK(!Work(Endpoint) && Extension->EndpointClosedList.Flink == &Endpoint->CloseLink);
+    Work(Endpoint);
+    HOST_CHECK(Extension->EndpointClosedList.Flink == &Endpoint->CloseLink);
     RemoveEntryList(&Endpoint->WorkerLink);
     Endpoint->WorkerLink.Flink = Endpoint->WorkerLink.Blink = NULL;
     AcquireHook = RunCallWhileLocked;

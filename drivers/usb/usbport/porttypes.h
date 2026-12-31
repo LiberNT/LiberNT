@@ -25,13 +25,29 @@ extern LIST_ENTRY USBPORT_MiniPortDrivers;
 
 typedef struct _USBPORT_COMMON_BUFFER_HEADER
 {
-    ULONG Length;
-    ULONG_PTR BaseVA;
+    ULONG Length; /* of the whole block, the header is at its end */
+    LIST_ENTRY KeptLink;
     PHYSICAL_ADDRESS LogicalAddress;
     SIZE_T BufferLength;
     ULONG_PTR VirtualAddress;
     ULONGLONG PhysicalAddress;
 } USBPORT_COMMON_BUFFER_HEADER, *PUSBPORT_COMMON_BUFFER_HEADER;
+
+/* Common buffers without a user, the shortest one first */
+typedef struct _USBPORT_KEPT_BUFFERS
+{
+    LIST_ENTRY List;
+    ULONG Count;
+} USBPORT_KEPT_BUFFERS, *PUSBPORT_KEPT_BUFFERS;
+
+/* What a miniport has written to a client's buffer */
+typedef struct _USBPORT_DOUBLE_BUFFER
+{
+    LIST_ENTRY Link;
+    PVOID Buffer;
+    SIZE_T Length;
+    UCHAR Data[ANYSIZE_ARRAY];
+} USBPORT_DOUBLE_BUFFER, *PUSBPORT_DOUBLE_BUFFER;
 
 struct _USBPORT_PIPE_HANDLE
 {
@@ -135,8 +151,7 @@ struct _USBPORT_ENDPOINT
     LIST_ENTRY TransferList;
     LIST_ENTRY CancelList;
     LIST_ENTRY AbortList;
-    PUSBPORT_TRANSFER ReusableTransfer;
-    LONG ReusableTransferInFlight;
+    PUSBPORT_TRANSFER ReusableTransfer; /* guarded by EndpointSpinLock */
 
     LIST_ENTRY EndpointLink;
     LIST_ENTRY WorkerLink;
@@ -163,13 +178,10 @@ struct _USBPORT_TRANSFER
     PUSBPORT_ENDPOINT Endpoint;
     PDEVICE_OBJECT FdoDevice;
     USBPORT_TRANSFER_PARAMETERS TransferParameters;
-    PMDL TransferBufferMDL;
-    PUSBPORT_COMMON_BUFFER_HEADER BounceBuffer;
-    PVOID BounceOriginalVa;
-    SIZE_T BounceBufferLength;
+    PMDL TransferBufferMDL; /* the client's buffer */
+    PUSBPORT_COMMON_BUFFER_HEADER BounceBuffer; /* what the controller gets in place of it, or NULL */
     PMDL BounceMdl;
-    PMDL BounceOriginalMdl;
-    PVOID BounceOriginalBuffer;
+    LIST_ENTRY DoubleBufferList;
     ULONG Direction;
     LIST_ENTRY TransferLink;
     USBD_STATUS USBDStatus;
@@ -316,6 +328,8 @@ typedef struct _USBPORT_DEVICE_EXTENSION
 
     PDMA_ADAPTER DmaAdapter;
     ULONG NumberMapRegs;
+    USBPORT_KEPT_BUFFERS KeptBuffers[2];
+    KSPIN_LOCK KeptBufferSpinLock;
 
     PKINTERRUPT InterruptObject;
     PIO_INTERRUPT_MESSAGE_INFO InterruptMessageInfo;
@@ -341,6 +355,7 @@ typedef struct _USBPORT_DEVICE_EXTENSION
     KSPIN_LOCK EndpointClosedSpinLock;
     LIST_ENTRY WorkerList; /* guarded by EndpointListSpinLock */
 
+    LONG TransferCounter; /* the number of the last transfer */
     LIST_ENTRY MapTransferList;
     KSPIN_LOCK MapTransferSpinLock;
     volatile LONG MapTransferBusy;
@@ -524,4 +539,12 @@ USBPORT_InitializeMiniportTransfer(
 
     Header->Transfer = Transfer;
     Transfer->MiniportTransfer = Header + 1;
+}
+
+FORCEINLINE
+PMDL
+USBPORT_GetDmaMdl(
+    _In_ PUSBPORT_TRANSFER Transfer)
+{
+    return Transfer->BounceMdl ? Transfer->BounceMdl : Transfer->TransferBufferMDL;
 }

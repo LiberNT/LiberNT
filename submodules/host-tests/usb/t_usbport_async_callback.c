@@ -7,6 +7,10 @@
 
 #include "drivers/usb/usbport/usbport.h"
 #include "drivers/usb/usbport/usbport.c"
+#include "drivers/usb/usbport/buffer.c"
+#include "drivers/usb/usbport/bounce.c"
+#include "drivers/usb/usbport/transfer.c"
+#include "drivers/usb/usbport/map.c"
 #include "drivers/usb/usbport/timer.c"
 #include "drivers/usb/usbport/ttclear.c"
 #include "drivers/usb/usbport/idle.c"
@@ -31,7 +35,7 @@ static struct
 } Controller;
 static PKTIMER Armed[8];
 static PKDPC ArmedDpc[8];
-static int ArmedCount, Callbacks, LateCallbacks, ZeroedCallbacks;
+static int ArmedCount, Callbacks, LateCallbacks, ZeroedCallbacks, CommonBuffers;
 static BOOLEAN Stopped;
 static ULONG Hardware;
 
@@ -95,11 +99,28 @@ static VOID NTAPI PortDone(PVOID MiniPortExtension, PVOID CallBackContext)
 
 static VOID NTAPI PutDmaAdapter(PDMA_ADAPTER DmaAdapter)
 {
+    HOST_CHECK_MSG(!CommonBuffers, "%d kept common buffers are lost with the DMA adapter", CommonBuffers);
+}
+
+static PVOID NTAPI AllocateCommon(PDMA_ADAPTER DmaAdapter, ULONG Length, PPHYSICAL_ADDRESS LogicalAddress, BOOLEAN CacheEnabled)
+{
+    static UCHAR Block[2 * PAGE_SIZE] __attribute__((aligned(PAGE_SIZE)));
+
+    HOST_CHECK(Length <= sizeof(Block) && !CommonBuffers);
+    CommonBuffers++;
+    LogicalAddress->QuadPart = 0x100000;
+    return Block;
+}
+
+static VOID NTAPI FreeCommon(PDMA_ADAPTER DmaAdapter, ULONG Length, PHYSICAL_ADDRESS LogicalAddress, PVOID VirtualAddress, BOOLEAN Cached)
+{
+    CommonBuffers--;
 }
 
 static VOID Start(PDEVICE_OBJECT Fdo)
 {
-    static DMA_OPERATIONS Operations = { .Size = sizeof(Operations), .PutDmaAdapter = PutDmaAdapter };
+    static DMA_OPERATIONS Operations = { .Size = sizeof(Operations), .PutDmaAdapter = PutDmaAdapter,
+                                         .AllocateCommonBuffer = AllocateCommon, .FreeCommonBuffer = FreeCommon };
     static DMA_ADAPTER Adapter = { .Version = 1, .Size = sizeof(Adapter), .DmaOperations = &Operations };
     static USBPORT_MINIPORT_INTERFACE Interface;
     static UCHAR Resources[64];
@@ -124,6 +145,7 @@ static VOID Start(PDEVICE_OBJECT Fdo)
     Interface.Packet.MiniPortExtensionSize = sizeof(MINIPORT);
     Interface.Packet.MiniPortResourcesSize = sizeof(Resources);
     Controller.MiniPort.Registers = &Hardware;
+    USBPORT_InitializeKeptBuffers(&Controller.Extension);
     USBPORT_StartAsyncCallbacks(&Controller.Extension);
     Callbacks = LateCallbacks = ZeroedCallbacks = 0;
     Stopped = FALSE;
@@ -138,6 +160,8 @@ int main(void)
     USBPORT_RequestAsyncCallback(&Controller.MiniPort, 50, &Port, sizeof(Port), PortDone);
     USBPORT_RequestAsyncCallback(&Controller.MiniPort, 10, &Port, sizeof(Port), PortDone);
     HOST_CHECK_MSG(ArmedCount == 2, "the requests armed %d timers", ArmedCount);
+    USBPORT_KeepCommonBuffer(&Fdo, USBPORT_AllocateCommonBuffer(&Fdo, 100));
+    HOST_CHECK(CommonBuffers == 1);
     USBPORT_StopDevice(&Fdo);
     FireTimers();
     HOST_CHECK_MSG(Callbacks == 2, "%d of 2 requested callbacks ran", Callbacks);

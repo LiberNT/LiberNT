@@ -23,6 +23,10 @@
 #include "drivers/usb/usbport/idle.c"
 #include "drivers/usb/usbport/iso.c"
 #include "drivers/usb/usbport/split.c"
+#include "drivers/usb/usbport/buffer.c"
+#include "drivers/usb/usbport/bounce.c"
+#include "drivers/usb/usbport/transfer.c"
+#include "drivers/usb/usbport/map.c"
 #include <hostrt.h>
 #include <pthread.h>
 #include <sched.h>
@@ -115,6 +119,7 @@ static const char *LockName(ULONG Place)
     NAME(USBPORT_DEVICE_EXTENSION, 0, DoneTransferSpinLock);
     NAME(USBPORT_DEVICE_EXTENSION, 0, FlushTransferSpinLock);
     NAME(USBPORT_DEVICE_EXTENSION, 0, FlushPendingTransferSpinLock);
+    NAME(USBPORT_DEVICE_EXTENSION, 0, MapTransferSpinLock);
     NAME(USBPORT_DEVICE_EXTENSION, 0, WorkerThreadEventSpinLock);
     NAME(USBPORT_DEVICE_EXTENSION, 0, TtSpinLock);
     NAME(USBPORT_ENDPOINT, 0x10000, EndpointSpinLock);
@@ -499,6 +504,7 @@ static VOID StartController(ULONG MiniportFlags, ULONG BusBandwidth)
     AdapterOperations.FreeCommonBuffer = FreeBuffer;
     Adapter.DmaOperations = &AdapterOperations;
     Extension->DmaAdapter = &Adapter;
+    USBPORT_InitializeKeptBuffers(Extension);
 
     Packet->MiniPortFlags = MiniportFlags;
     Packet->MiniPortBusBandwidth = BusBandwidth;
@@ -592,15 +598,13 @@ static ULONG StateOf(PUSBPORT_ENDPOINT Endpoint)
     return State;
 }
 
-static BOOLEAN Work(PUSBPORT_ENDPOINT Endpoint)
+static VOID Work(PUSBPORT_ENDPOINT Endpoint)
 {
-    BOOLEAN Again;
     KIRQL OldIrql;
 
     KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
-    Again = USBPORT_EndpointWorker(Endpoint, FALSE);
+    USBPORT_EndpointWorker(Endpoint, FALSE);
     KeLowerIrql(OldIrql);
-    return Again;
 }
 
 static ULONG CountList(PLIST_ENTRY List)

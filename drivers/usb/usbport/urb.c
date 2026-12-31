@@ -1381,15 +1381,7 @@ USBPORT_HandleSubmitURB(IN PDEVICE_OBJECT PdoDevice,
         return Status;
     }
 
-    if (Urb->UrbHeader.UsbdFlags & USBD_FLAG_ALLOCATED_TRANSFER)
-    {
-        PUSBPORT_TRANSFER Transfer;
-
-        Transfer = Urb->UrbControlTransfer.hca.Reserved8[0];
-        Urb->UrbControlTransfer.hca.Reserved8[0] = NULL;
-        Urb->UrbHeader.UsbdFlags &= ~USBD_FLAG_ALLOCATED_TRANSFER;
-        ExFreePoolWithTag(Transfer, USB_PORT_TAG);
-    }
+    USBPORT_DiscardTransfer(Urb);
 
     InterlockedDecrement(&DeviceHandle->DeviceHandleLock);
 

@@ -987,6 +987,7 @@ USBPORT_StopDevice(IN PDEVICE_OBJECT FdoDevice)
 
     if (FdoExtension->DmaAdapter)
     {
+        USBPORT_FreeKeptBuffers(FdoDevice, TRUE);
         FdoExtension->DmaAdapter->DmaOperations->PutDmaAdapter(FdoExtension->DmaAdapter);
         FdoExtension->DmaAdapter = NULL;
         FdoExtension->NumberMapRegs = 0;
@@ -1264,6 +1265,8 @@ USBPORT_StartDevice(IN PDEVICE_OBJECT FdoDevice,
         Status = STATUS_INSUFFICIENT_RESOURCES;
         goto ExitWithError;
     }
+
+    USBPORT_InitializeKeptBuffers(FdoExtension);
 
     UsbPortResources->Reserved &= ~USBPORT_RES_DMA_NONCOHERENT;
     if (DmaAdapter->DmaOperations->GetDmaAlignment &&
