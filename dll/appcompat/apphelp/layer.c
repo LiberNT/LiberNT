@@ -82,7 +82,7 @@ static BOOL SdbpIsPathOnRemovableMedia(_In_ PCWSTR Path)
 static BOOL SdbpGetMediaSignature(_Inout_ PWSTR Path, _Out_ PDWORD Signature)
 {
     PWSTR Separator = wcsrchr(Path, L'\\');
-    WIN32_FIND_DATAW FindData;
+    WIN32_FIND_DATAW Item;
     HANDLE Search;
     ULONG Files = 0;
 
@@ -90,17 +90,17 @@ static BOOL SdbpGetMediaSignature(_Inout_ PWSTR Path, _Out_ PDWORD Signature)
     if (!Separator || FAILED(StringCchCopyW(Separator + 1, MAX_PATH - (Separator + 1 - Path), L"*")))
         return FALSE;
 
-    Search = FindFirstFileW(Path, &FindData);
+    Search = FindFirstFileW(Path, &Item);
     if (Search == INVALID_HANDLE_VALUE)
         return FALSE;
     do
     {
-        if (!(FindData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && FindData.nFileSizeLow)
+        if (!(Item.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && Item.nFileSizeLow)
         {
-            *Signature = _rotl(*Signature, 1) ^ FindData.nFileSizeLow;
+            *Signature = _rotl(*Signature, 1) ^ Item.nFileSizeLow;
             ++Files;
         }
-    } while (Files < MAX_MEDIA_FILES && FindNextFileW(Search, &FindData));
+    } while (Files < MAX_MEDIA_FILES && FindNextFileW(Search, &Item));
     FindClose(Search);
     return TRUE;
 }
@@ -274,7 +274,10 @@ BOOL SdbDeletePermLayerKeys(PCWSTR wszPath, BOOL bMachine)
     return SdbpGetProgramName(wszPath, &Program) && SdbpDeleteLayers(&Program, bMachine);
 }
 
-BOOL WINAPI AllowPermLayer(PCWSTR Path)
+BOOL
+WINAPI
+AllowPermLayer(
+    _In_opt_ PCWSTR Path)
 {
     if (!Path || wcslen(Path) <= 2 || Path[1] != L':')
     {
@@ -289,26 +292,32 @@ BOOL WINAPI AllowPermLayer(PCWSTR Path)
     return TRUE;
 }
 
-BOOL WINAPI SdbGetPermLayerKeys(PCWSTR wszPath, PWSTR pwszLayers, PDWORD pdwBytes, DWORD dwFlags)
+BOOL
+WINAPI
+SdbGetPermLayerKeys(
+    _In_ PCWSTR Path,
+    _Out_writes_bytes_opt_(*Size) PWSTR Layers,
+    _Inout_ PDWORD Size,
+    _In_ DWORD Flags)
 {
     PROGRAM_NAME Program;
     DWORD Room, UserSize, Total = 0;
-    PWSTR UserLayers = pwszLayers;
+    PWSTR UserLayers = Layers;
 
-    if (!wszPath || !pdwBytes)
+    if (!Path || !Size)
     {
         SHIM_ERR("The path or the size is missing\n");
         return FALSE;
     }
-    if (!SdbpGetProgramName(wszPath, &Program))
+    if (!SdbpGetProgramName(Path, &Program))
         return FALSE;
 
-    Room = *pdwBytes;
-    if (pwszLayers)
-        ZeroMemory(pwszLayers, Room);
-    if (dwFlags & GPLK_MACHINE)
-        Total = SdbpReadLayers(&Program, TRUE, pwszLayers, Room);
-    if (dwFlags & GPLK_USER)
+    Room = *Size;
+    if (Layers)
+        ZeroMemory(Layers, Room);
+    if (Flags & GPLK_MACHINE)
+        Total = SdbpReadLayers(&Program, TRUE, Layers, Room);
+    if (Flags & GPLK_USER)
     {
         if (Total > Room)
             UserLayers = NULL;
@@ -321,25 +330,30 @@ BOOL WINAPI SdbGetPermLayerKeys(PCWSTR wszPath, PWSTR pwszLayers, PDWORD pdwByte
         Total += UserSize;
     }
 
-    *pdwBytes = Total;
-    return Total != 0 && (!pwszLayers || Total <= Room);
+    *Size = Total;
+    return Total != 0 && (!Layers || Total <= Room);
 }
 
-BOOL WINAPI SdbSetPermLayerKeys(PCWSTR wszPath, PCWSTR wszLayers, BOOL bMachine)
+BOOL
+WINAPI
+SdbSetPermLayerKeys(
+    _In_ PCWSTR Path,
+    _In_opt_ PCWSTR Layers,
+    _In_ BOOL IsMachine)
 {
     PROGRAM_NAME Program;
     HANDLE Key;
     NTSTATUS Status;
 
-    if (!SdbpGetProgramName(wszPath, &Program))
+    if (!SdbpGetProgramName(Path, &Program))
         return FALSE;
-    if (!wszLayers || !*wszLayers)
-        return SdbpDeleteLayers(&Program, bMachine);
+    if (!Layers || !*Layers)
+        return SdbpDeleteLayers(&Program, IsMachine);
 
-    Status = SdbpCreateLayersKey(bMachine, &Key);
+    Status = SdbpCreateLayersKey(IsMachine, &Key);
     if (!NT_SUCCESS(Status))
         return FALSE;
-    Status = NtSetValueKey(Key, &Program.String, 0, REG_SZ, (PVOID)wszLayers, SdbpStrsize(wszLayers));
+    Status = NtSetValueKey(Key, &Program.String, 0, REG_SZ, (PVOID)Layers, SdbpStrsize(Layers));
     if (!NT_SUCCESS(Status))
         SHIM_ERR("Failed to write the layers of \"%wZ\": 0x%lx\n", &Program.String, Status);
     NtClose(Key);

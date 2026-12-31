@@ -8,11 +8,11 @@
 
 #define WIN32_NO_STATUS
 #include <ntndk.h>
-#define IN_APPHELP
+#define IN_APPHELP 1
+#define APPHELP_NOSDBPAPI 1
 #include "shimlib.h"
 #include <stdlib.h>
 #include <strsafe.h>
-#define APPHELP_NOSDBPAPI
 #include "apphelp.h"
 #include "layer.h"
 #include "shimeng.h"
@@ -24,11 +24,11 @@
 
 typedef FARPROC (WINAPI *GETPROCADDRESSPROC)(HINSTANCE, LPCSTR);
 
-FARPROC WINAPI StubGetProcAddress(HINSTANCE hModule, LPCSTR lpProcName);
-BOOL WINAPI SE_IsShimDll(PVOID BaseAddress);
-BOOLEAN NTAPI LdrInitShimEngineDynamic(IN PVOID BaseAddress);
+BOOLEAN NTAPI LdrInitShimEngineDynamic(_In_ PVOID LibraryBase);
+BOOL WINAPI SE_IsShimDll(_In_ PVOID LibraryBase);
+FARPROC WINAPI StubGetProcAddress(_In_ HINSTANCE Library, _In_ LPCSTR Name);
 
-extern HMODULE g_hInstance;
+extern HMODULE ApphelpLibrary;
 
 ULONG g_ShimEngDebugLevel = DEBUG_LEVEL_UNKNOWN;
 
@@ -70,15 +70,18 @@ static struct
 
 static VOID SeiArrayInit(_Out_ PARRAY Array, _In_ DWORD ItemSize)
 {
-    RtlZeroMemory(Array, sizeof(*Array));
-    Array->ItemSize__ = ItemSize;
+    const ARRAY Empty = { .ItemSize__ = ItemSize };
+
+    *Array = Empty;
 }
 
 static VOID SeiArrayFree(_Inout_ PARRAY Array)
 {
-    if (Array->Data__)
-        SeiFree(Array->Data__);
+    PVOID Items = Array->Data__;
+
     SeiArrayInit(Array, Array->ItemSize__);
+    if (Items)
+        SeiFree(Items);
 }
 
 static PVOID SeiArrayAt(_In_ const ARRAY *Array, _In_ DWORD Index)
@@ -90,6 +93,7 @@ static PVOID SeiArrayAt(_In_ const ARRAY *Array, _In_ DWORD Index)
 static BOOL SeiArrayReserve(_Inout_ PARRAY Array, _In_ DWORD Count)
 {
     DWORD NewSize = Array->Size__ + Count;
+    PVOID OldData = Array->Data__;
     PVOID NewData;
 
     if (NewSize <= Array->MaxSize__)
@@ -102,13 +106,12 @@ static BOOL SeiArrayReserve(_Inout_ PARRAY Array, _In_ DWORD Count)
         return FALSE;
     }
 
-    if (Array->Data__)
-    {
-        RtlCopyMemory(NewData, Array->Data__, (SIZE_T)Array->Size__ * Array->ItemSize__);
-        SeiFree(Array->Data__);
-    }
-    Array->Data__ = NewData;
+    if (OldData)
+        RtlCopyMemory(NewData, OldData, (SIZE_T)Array->Size__ * Array->ItemSize__);
     Array->MaxSize__ = NewSize;
+    Array->Data__ = NewData;
+    if (OldData)
+        SeiFree(OldData);
     return TRUE;
 }
 
@@ -119,20 +122,27 @@ static PVOID SeiArrayAppend(_Inout_ PARRAY Array)
     return SeiArrayAt(Array, Array->Size__++);
 }
 
-static VOID SeiInitDebugSupport(VOID)
+static ULONG SeiReadDebugLevel(VOID)
 {
     static const UNICODE_STRING Name = RTL_CONSTANT_STRING(L"SHIMENG_DEBUG_LEVEL");
     UNICODE_STRING Value;
-    WCHAR Buffer[40];
+    WCHAR Digits[40];
     ULONG Level = SEI_MSG;
 
-    RtlInitEmptyUnicodeString(&Value, Buffer, sizeof(Buffer));
+    RtlInitEmptyUnicodeString(&Value, Digits, sizeof(Digits));
     if (NT_SUCCESS(RtlQueryEnvironmentVariable_U(NULL, &Name, &Value)) &&
         !NT_SUCCESS(RtlUnicodeStringToInteger(&Value, 10, &Level)))
     {
         Level = 0;
     }
-    g_ShimEngDebugLevel = Level;
+    return Level;
+}
+
+static BOOL SeiShowsLevel(_In_ ULONG Level)
+{
+    if (g_ShimEngDebugLevel == DEBUG_LEVEL_UNKNOWN)
+        g_ShimEngDebugLevel = SeiReadDebugLevel();
+    return Level <= g_ShimEngDebugLevel;
 }
 
 static PCSTR SeiGetLevelName(_In_ ULONG Level)
@@ -145,18 +155,22 @@ static PCSTR SeiGetLevelName(_In_ ULONG Level)
     return Names[Level < _countof(Names) ? Level : 0];
 }
 
-BOOL WINAPIV SeiDbgPrint(SEI_LOG_LEVEL Level, PCSTR Function, PCSTR Format, ...)
+BOOL
+WINAPIV
+SeiDbgPrint(
+    _In_ SEI_LOG_LEVEL Level,
+    _In_opt_ PCSTR Function,
+    _In_ PCSTR Format,
+    ...)
 {
     PCSTR LevelName = SeiGetLevelName(Level);
-    CHAR Buffer[512];
-    PSTR End = Buffer;
-    size_t Left = sizeof(Buffer);
+    CHAR Text[512];
+    PSTR End = Text;
+    size_t Left = sizeof(Text);
     va_list Arguments;
     HRESULT Result;
 
-    if (g_ShimEngDebugLevel == DEBUG_LEVEL_UNKNOWN)
-        SeiInitDebugSupport();
-    if (Level > g_ShimEngDebugLevel)
+    if (!SeiShowsLevel(Level))
         return FALSE;
 
     if (Function)
@@ -172,7 +186,7 @@ BOOL WINAPIV SeiDbgPrint(SEI_LOG_LEVEL Level, PCSTR Function, PCSTR Format, ...)
     if (FAILED(Result))
         return FALSE;
 
-    DbgPrint("%s", Buffer);
+    DbgPrint("%s", Text);
     return TRUE;
 }
 
@@ -264,16 +278,16 @@ static VOID SeiNotifyShims(_In_ DWORD Reason, _In_opt_ PVOID Argument)
 
 static PSHIMMODULE SeiCreateShimModule(_In_ PCWSTR DllName, _In_ PVOID BaseAddress)
 {
-    static const ANSI_STRING GetHookAPIs = RTL_CONSTANT_STRING("GetHookAPIs");
-    static const ANSI_STRING NotifyShims = RTL_CONSTANT_STRING("NotifyShims");
-    PVOID GetHookAPIsAddress, NotifyShimsAddress;
+    static const ANSI_STRING HooksName = RTL_CONSTANT_STRING("GetHookAPIs");
+    static const ANSI_STRING NotifyName = RTL_CONSTANT_STRING("NotifyShims");
+    PVOID Hooks, Notify;
     PSHIMMODULE Module;
     PSHIMMODULE *Entry;
 
-    if (!NT_SUCCESS(LdrGetProcedureAddress(BaseAddress, (PANSI_STRING)&GetHookAPIs, 0, &GetHookAPIsAddress)) ||
-        !NT_SUCCESS(LdrGetProcedureAddress(BaseAddress, (PANSI_STRING)&NotifyShims, 0, &NotifyShimsAddress)))
+    if (!NT_SUCCESS(LdrGetProcedureAddress(BaseAddress, (PANSI_STRING)&HooksName, 0, &Hooks)) ||
+        !NT_SUCCESS(LdrGetProcedureAddress(BaseAddress, (PANSI_STRING)&NotifyName, 0, &Notify)))
     {
-        SHIMENG_WARN("Failed to resolve entry points for %S\n", DllName);
+        SHIMENG_WARN("%S lacks a function that every shim library has\n", DllName);
         return NULL;
     }
 
@@ -295,8 +309,8 @@ static PSHIMMODULE SeiCreateShimModule(_In_ PCWSTR DllName, _In_ PVOID BaseAddre
     }
 
     Module->BaseAddress = BaseAddress;
-    Module->pGetHookAPIs = GetHookAPIsAddress;
-    Module->pNotifyShims = NotifyShimsAddress;
+    Module->pGetHookAPIs = Hooks;
+    Module->pNotifyShims = Notify;
     SeiArrayInit(&Module->EnabledShims, sizeof(PSHIMINFO));
     *Entry = Module;
     return Module;
@@ -489,10 +503,14 @@ static BOOL SeiAddAllHooks(VOID)
     return TRUE;
 }
 
-FARPROC WINAPI StubGetProcAddress(HINSTANCE hModule, LPCSTR lpProcName)
+FARPROC
+WINAPI
+StubGetProcAddress(
+    _In_ HINSTANCE Library,
+    _In_ LPCSTR Name)
 {
     PVOID ReturnAddress = _ReturnAddress();
-    FARPROC Function = ((GETPROCADDRESSPROC)g_IntHookEx[0].OriginalFunction)(hModule, lpProcName);
+    FARPROC Function = ((GETPROCADDRESSPROC)g_IntHookEx[0].OriginalFunction)(Library, Name);
     CHAR Ordinal[MAX_ORDINAL_NAME];
     PHOOKMODULEINFO Hooked;
     PVOID Caller = NULL;
@@ -501,11 +519,11 @@ FARPROC WINAPI StubGetProcAddress(HINSTANCE hModule, LPCSTR lpProcName)
     RtlPcToFileHeader(ReturnAddress, &Caller);
     if (SE_IsShimDll(Caller))
     {
-        SHIMENG_MSG("Not touching GetProcAddress for shim dll (%p!%s)\n", hModule, SeiFunctionName(lpProcName, Ordinal));
+        SHIMENG_MSG("Not touching GetProcAddress for shim dll (%p!%s)\n", Library, SeiFunctionName(Name, Ordinal));
         return Function;
     }
 
-    Hooked = SeiFindHookedByAddress(hModule ? (PVOID)hModule : NtCurrentPeb()->ImageBaseAddress);
+    Hooked = SeiFindHookedByAddress(Library ? (PVOID)Library : NtCurrentPeb()->ImageBaseAddress);
     if (!Hooked)
         return Function;
 
@@ -513,7 +531,7 @@ FARPROC WINAPI StubGetProcAddress(HINSTANCE hModule, LPCSTR lpProcName)
     {
         PHOOKAPIEX Hook = SeiGetHook(Hooked, Index);
 
-        if (SeiIsSameFunction(lpProcName, Hook->FunctionName))
+        if (SeiIsSameFunction(Name, Hook->FunctionName))
         {
             SHIMENG_MSG("Redirecting %p to %p\n", Function, Hook->ReplacementFunction);
             return Hook->ReplacementFunction;
@@ -728,39 +746,43 @@ static VOID SeiPatchImportsByAddress(_Inout_ PIMAGE_THUNK_DATA Address, _In_ PHO
     }
 }
 
-static VOID SeiHookImports(_Inout_ PLDR_DATA_TABLE_ENTRY LdrEntry)
+/* A shim library calls the real functions, and one that was served has its hooks */
+static BOOL SeiIsLeftAlone(_In_ const LDR_DATA_TABLE_ENTRY *Library)
+{
+    return (Library->Flags & LDRP_COMPAT_DATABASE_PROCESSED) || Library->DllBase == ApphelpLibrary ||
+           SE_IsShimDll(Library->DllBase) || RtlEqualUnicodeString(&Engine.LoadingName, &Library->BaseDllName, TRUE);
+}
+
+static VOID SeiHookImports(_Inout_ PLDR_DATA_TABLE_ENTRY Library)
 {
     PIMAGE_IMPORT_DESCRIPTOR Import;
-    PBYTE DllBase = LdrEntry->DllBase;
+    PBYTE Base = Library->DllBase;
     WCHAR Buffer[MAX_LIBRARY_NAME];
     BOOL HasNames;
     ULONG Size;
 
-    if (SE_IsShimDll(DllBase) ||
-        (PVOID)g_hInstance == LdrEntry->DllBase ||
-        RtlEqualUnicodeString(&Engine.LoadingName, &LdrEntry->BaseDllName, TRUE) ||
-        (LdrEntry->Flags & LDRP_COMPAT_DATABASE_PROCESSED))
+    if (SeiIsLeftAlone(Library))
     {
-        SHIMENG_INFO("Skipping module 0x%p \"%wZ\"\n", LdrEntry->DllBase, &LdrEntry->BaseDllName);
+        SHIMENG_INFO("Leaving 0x%p \"%wZ\" alone\n", Library->DllBase, &Library->BaseDllName);
         return;
     }
 
-    Import = RtlImageDirectoryEntryToData(DllBase, TRUE, IMAGE_DIRECTORY_ENTRY_IMPORT, &Size);
+    Import = RtlImageDirectoryEntryToData(Base, TRUE, IMAGE_DIRECTORY_ENTRY_IMPORT, &Size);
     if (!Import)
         return;
 
-    SHIMENG_INFO("Hooking module 0x%p \"%wZ\"\n", LdrEntry->DllBase, &LdrEntry->BaseDllName);
+    SHIMENG_INFO("Serving the imports of 0x%p \"%wZ\"\n", Library->DllBase, &Library->BaseDllName);
     HasNames = Import->OriginalFirstThunk != 0;
 
     for (; Import->Name && (HasNames ? Import->OriginalFirstThunk : Import->FirstThunk); ++Import)
     {
-        PIMAGE_THUNK_DATA Addresses = (PIMAGE_THUNK_DATA)(DllBase + Import->FirstThunk);
+        PIMAGE_THUNK_DATA Addresses = (PIMAGE_THUNK_DATA)(Base + Import->FirstThunk);
         PHOOKMODULEINFO Hooked;
         UNICODE_STRING Name;
         PVOID BaseAddress;
         DWORD Index;
 
-        if (!SeiGetLibraryName((PCSTR)(DllBase + Import->Name), Buffer, &Name) ||
+        if (!SeiGetLibraryName((PCSTR)(Base + Import->Name), Buffer, &Name) ||
             !NT_SUCCESS(LdrGetDllHandle(NULL, NULL, &Name, &BaseAddress)))
         {
             continue;
@@ -773,16 +795,16 @@ static VOID SeiHookImports(_Inout_ PLDR_DATA_TABLE_ENTRY LdrEntry)
         {
             PHOOKAPIEX Hook = SeiGetHook(Hooked, Index);
 
-            if (SeiIsExcluded(LdrEntry, Hook))
+            if (SeiIsExcluded(Library, Hook))
                 continue;
             if (HasNames)
-                SeiPatchImportsByName(DllBase, (PIMAGE_THUNK_DATA)(DllBase + Import->OriginalFirstThunk), Addresses, Hook);
+                SeiPatchImportsByName(Base, (PIMAGE_THUNK_DATA)(Base + Import->OriginalFirstThunk), Addresses, Hook);
             else
                 SeiPatchImportsByAddress(Addresses, Hook);
         }
     }
 
-    LdrEntry->Flags |= LDRP_COMPAT_DATABASE_PROCESSED;
+    Library->Flags |= LDRP_COMPAT_DATABASE_PROCESSED;
 }
 
 static VOID SeiHookLoadedModules(VOID)
@@ -859,7 +881,7 @@ static VOID SeiRestoreSuppressedModules(VOID)
     {
         PLDR_DATA_TABLE_ENTRY LdrEntry = *(PLDR_DATA_TABLE_ENTRY *)SeiArrayAt(&Engine.WaitingEntries, Index);
 
-        if (!SE_IsShimDll(LdrEntry->DllBase) && (PVOID)g_hInstance != LdrEntry->DllBase)
+        if (!SE_IsShimDll(LdrEntry->DllBase) && LdrEntry->DllBase != ApphelpLibrary)
             LdrEntry->Flags &= ~LDRP_ENTRY_PROCESSED;
     }
     SeiArrayFree(&Engine.WaitingEntries);
@@ -885,7 +907,7 @@ static VOID SeiCollectFlags(_In_ PDB Database, _In_ TAGID Parent, _Inout_ PFLAGI
 
 static VOID SeiApplyFlags(_In_ const FLAGINFO *Flags)
 {
-    PPEB Peb = NtCurrentPeb();
+    PPEB Peb = NtCurrentTeb()->ProcessEnvironmentBlock;
 
     if (Flags->AppCompatFlags.QuadPart)
     {
@@ -1035,7 +1057,7 @@ static BOOL SeiLoadShim(_In_ PDB Database, _In_ TAGID Reference)
     PCWSTR Name = SeiGetString(Database, Reference, TAG_NAME);
     PCWSTR CommandLine = SeiGetString(Database, Reference, TAG_COMMAND_LINE);
     TAGID ShimTag = SeiGetDword(Database, Reference, TAG_SHIM_TAGID);
-    ANSI_STRING AnsiCommandLine;
+    ANSI_STRING AnsiText;
     UNICODE_STRING Text;
     PSHIMMODULE Module;
     PCWSTR DllName;
@@ -1064,10 +1086,10 @@ static BOOL SeiLoadShim(_In_ PDB Database, _In_ TAGID Reference)
         return SeiEnableShim(Module, Name, "", Database, ShimTag);
 
     RtlInitUnicodeString(&Text, CommandLine);
-    if (!NT_SUCCESS(RtlUnicodeStringToAnsiString(&AnsiCommandLine, &Text, TRUE)))
+    if (!NT_SUCCESS(RtlUnicodeStringToAnsiString(&AnsiText, &Text, TRUE)))
         return FALSE;
-    Enabled = SeiEnableShim(Module, Name, AnsiCommandLine.Buffer, Database, ShimTag);
-    RtlFreeAnsiString(&AnsiCommandLine);
+    Enabled = SeiEnableShim(Module, Name, AnsiText.Buffer, Database, ShimTag);
+    RtlFreeAnsiString(&AnsiText);
     return Enabled;
 }
 
@@ -1158,7 +1180,11 @@ static BOOL SeiInit(_In_ LPCWSTR ProcessImage,
     return TRUE;
 }
 
-VOID NTAPI SE_InstallBeforeInit(PUNICODE_STRING ProcessImage, PVOID pShimData)
+VOID
+NTAPI
+SE_InstallBeforeInit(
+    _In_ PUNICODE_STRING ProcessImage,
+    _In_ PVOID ShimData)
 {
     SDBQUERYRESULT Query = { { 0 } };
     HSDB Databases;
@@ -1171,61 +1197,83 @@ VOID NTAPI SE_InstallBeforeInit(PUNICODE_STRING ProcessImage, PVOID pShimData)
         return;
     }
 
-    if (SdbUnpackAppCompatData(Databases, ProcessImage->Buffer, pShimData, &Query))
+    if (SdbUnpackAppCompatData(Databases, ProcessImage->Buffer, ShimData, &Query))
         SeiInit(ProcessImage->Buffer, Databases, &Query, TRUE);
     else
         SHIMENG_FAIL("Failed to get shim data\n");
     SdbReleaseDatabase(Databases);
 }
 
-VOID NTAPI SE_InstallAfterInit(PUNICODE_STRING ProcessImage, PVOID pShimData)
+VOID
+NTAPI
+SE_InstallAfterInit(
+    _In_ PUNICODE_STRING ProcessImage,
+    _In_ PVOID ShimData)
 {
     SeiNotifyShims(SHIM_NOTIFY_ATTACH, NULL);
 }
 
-VOID NTAPI SE_ProcessDying(VOID)
+VOID
+NTAPI
+SE_ProcessDying(VOID)
 {
-    SHIMENG_MSG("()\n");
+    SHIMENG_MSG("The process ends\n");
     SeiNotifyShims(SHIM_NOTIFY_DETACH, NULL);
 }
 
-VOID WINAPI SE_DllLoaded(PLDR_DATA_TABLE_ENTRY LdrEntry)
+VOID
+WINAPI
+SE_DllLoaded(
+    _In_ PLDR_DATA_TABLE_ENTRY Library)
 {
-    PHOOKMODULEINFO Hooked = SeiFindHookedByName(&LdrEntry->BaseDllName);
+    PHOOKMODULEINFO Hooked = SeiFindHookedByName(&Library->BaseDllName);
 
-    SHIMENG_INFO("loading DLL \"%wZ\"\n", &LdrEntry->BaseDllName);
+    SHIMENG_INFO("loading DLL \"%wZ\"\n", &Library->BaseDllName);
 
     /* TODO: hook the calls into a second library of the same name */
     if (Hooked && !Hooked->BaseAddress)
     {
-        Hooked->BaseAddress = LdrEntry->DllBase;
+        Hooked->BaseAddress = Library->DllBase;
         SeiResolveHooks(Hooked);
     }
 
-    SeiHookImports(LdrEntry);
-    SeiNotifyShims(SHIM_REASON_DLL_LOAD, LdrEntry);
+    SeiHookImports(Library);
+    SeiNotifyShims(SHIM_REASON_DLL_LOAD, Library);
 }
 
-VOID WINAPI SE_DllUnloaded(PLDR_DATA_TABLE_ENTRY LdrEntry)
+VOID
+WINAPI
+SE_DllUnloaded(
+    _In_ PLDR_DATA_TABLE_ENTRY Library)
 {
-    PHOOKMODULEINFO Hooked = SeiFindHookedByAddress(LdrEntry->DllBase);
+    PHOOKMODULEINFO Hooked = SeiFindHookedByAddress(Library->DllBase);
 
-    SHIMENG_INFO("(%p)\n", LdrEntry);
+    SHIMENG_INFO("unloading DLL \"%wZ\"\n", &Library->BaseDllName);
 
     if (Hooked)
         Hooked->BaseAddress = NULL;
-    SeiNotifyShims(SHIM_REASON_DLL_UNLOAD, LdrEntry);
+    SeiNotifyShims(SHIM_REASON_DLL_UNLOAD, Library);
 }
 
-BOOL WINAPI SE_IsShimDll(PVOID BaseAddress)
+BOOL
+WINAPI
+SE_IsShimDll(
+    _In_ PVOID LibraryBase)
 {
-    return SeiFindShimModule(BaseAddress) != NULL;
+    return SeiFindShimModule(LibraryBase) != NULL;
 }
 
-BOOL WINAPI SE_DynamicShim(LPCWSTR ProcessImage, HSDB hsdb, PVOID pQueryResult, LPCSTR Module, LPDWORD lpdwDynamicToken)
+BOOL
+WINAPI
+SE_DynamicShim(
+    _In_ LPCWSTR ProcessImage,
+    _In_ HSDB Databases,
+    _In_ PVOID Query,
+    _In_opt_ LPCSTR ModuleName,
+    _Out_opt_ LPDWORD Token)
 {
     /* TODO: an engine lock, and the module that the request is for */
-    if (!SeiInit(ProcessImage, hsdb, pQueryResult, FALSE) || !LdrInitShimEngineDynamic(g_hInstance))
+    if (!SeiInit(ProcessImage, Databases, Query, FALSE) || !LdrInitShimEngineDynamic(ApphelpLibrary))
         return FALSE;
     SeiNotifyShims(SHIM_NOTIFY_ATTACH, (PVOID)(ULONG_PTR)TRUE);
     return TRUE;

@@ -376,15 +376,15 @@ static BOOL SdbpAddLayerList(
 
 static BOOL SdbpAddEnvironmentLayers(_In_ HSDB Handle, _In_opt_ PWSTR Environment, _Inout_ PSDBQUERYRESULT Result)
 {
-    WCHAR Buffer[MAX_LAYER_LENGTH];
+    WCHAR Layers[MAX_LAYER_LENGTH];
     UNICODE_STRING Value;
 
-    RtlInitEmptyUnicodeString(&Value, Buffer, sizeof(Buffer));
+    RtlInitEmptyUnicodeString(&Value, Layers, sizeof(Layers));
     if (!NT_SUCCESS(RtlQueryEnvironmentVariable_U(Environment, &CompatLayerVariable, &Value)))
         return FALSE;
 
     Result->dwFlags |= SHIMREG_DISABLE_LAYER;
-    if (!SdbpAddLayerList(Handle, Buffer, Value.Length, Result))
+    if (!SdbpAddLayerList(Handle, Layers, Value.Length, Result))
         return FALSE;
 
     Result->dwFlags |= SHIMREG_HAS_ENVIRONMENT;
@@ -552,118 +552,140 @@ HSDB WINAPI SdbInitDatabase(DWORD flags, LPCWSTR path)
     return Handle;
 }
 
-void WINAPI SdbReleaseDatabase(HSDB hsdb)
+void
+WINAPI
+SdbReleaseDatabase(
+    _In_opt_ HSDB Handle)
 {
-    if (hsdb)
-    {
-        SdbCloseDatabase(hsdb->pdb);
-        SdbFree(hsdb);
-    }
+    if (!Handle)
+        return;
+
+    SdbCloseDatabase(Handle->pdb);
+    SdbFree(Handle);
 }
 
-BOOL WINAPI SdbGetMatchingExe(
-    HSDB hsdb,
-    LPCWSTR path,
-    LPCWSTR module_name,
-    LPCWSTR env,
-    DWORD flags,
-    PSDBQUERYRESULT result)
+BOOL
+WINAPI
+SdbGetMatchingExe(
+    _In_opt_ HSDB Handle,
+    _In_ LPCWSTR Path,
+    _In_opt_ LPCWSTR ModuleName,
+    _In_opt_ LPCWSTR Environment,
+    _In_ DWORD Flags,
+    _Out_ PSDBQUERYRESULT Result)
 {
     RTL_UNICODE_STRING_BUFFER DosPath = { { 0 } };
     WCHAR StaticPath[MAX_PATH];
     ULONG PathType = 0;
     BOOL Matched = FALSE;
 
-    ZeroMemory(result, sizeof(*result));
+    ZeroMemory(Result, sizeof(*Result));
 
-    if (!path || !NT_SUCCESS(RtlInitUnicodeStringEx(&DosPath.String, path)))
+    if (!Path || !NT_SUCCESS(RtlInitUnicodeStringEx(&DosPath.String, Path)))
         return FALSE;
 
-    if (!hsdb)
+    if (!Handle)
     {
-        hsdb = SdbInitDatabase(HID_DOS_PATHS | SDB_DATABASE_MAIN_SHIM, NULL);
-        if (!hsdb)
+        Handle = SdbInitDatabase(HID_DOS_PATHS | SDB_DATABASE_MAIN_SHIM, NULL);
+        if (!Handle)
             return FALSE;
-        hsdb->auto_loaded = TRUE;
+        Handle->auto_loaded = TRUE;
     }
 
     RtlInitBuffer(&DosPath.ByteBuffer, (PUCHAR)StaticPath, sizeof(StaticPath));
     if (NT_SUCCESS(RtlEnsureBufferSize(RTL_SKIP_BUFFER_COPY, &DosPath.ByteBuffer, DosPath.String.MaximumLength)))
     {
-        RtlCopyMemory(DosPath.ByteBuffer.Buffer, path, DosPath.String.MaximumLength);
+        RtlCopyMemory(DosPath.ByteBuffer.Buffer, Path, DosPath.String.MaximumLength);
         DosPath.String.Buffer = (PWSTR)DosPath.ByteBuffer.Buffer;
 
         if (NT_SUCCESS(RtlNtPathNameToDosPathName(0, &DosPath, &PathType, NULL)))
-            Matched = SdbpMatchApplication(hsdb, DosPath.String.Buffer, (PWSTR)env, flags, result);
+            Matched = SdbpMatchApplication(Handle, DosPath.String.Buffer, (PWSTR)Environment, Flags, Result);
         else
-            SHIM_ERR("Failed to convert %S to DOS Path.\n", path);
+            SHIM_ERR("%S has no DOS form\n", Path);
     }
     else
     {
-        SHIM_ERR("Failed to allocate the path buffer.\n");
+        SHIM_ERR("No memory for the path\n");
     }
 
     RtlFreeBuffer(&DosPath.ByteBuffer);
-    if (hsdb->auto_loaded)
-        SdbReleaseDatabase(hsdb);
+    if (Handle->auto_loaded)
+        SdbReleaseDatabase(Handle);
     return Matched;
 }
 
-HRESULT WINAPI SdbGetAppPatchDir(HSDB hsdb, LPWSTR path, DWORD size)
+HRESULT
+WINAPI
+SdbGetAppPatchDir(
+    _In_opt_ HSDB Handle,
+    _Out_writes_opt_z_(Length) LPWSTR Path,
+    _In_ DWORD Length)
 {
     PCWSTR Directory;
     HRESULT Result;
 
-    if (!path)
+    if (!Path)
         return S_OK;
-    if (!size)
+    if (!Length)
         return S_FALSE;
 
-    *path = UNICODE_NULL;
+    *Path = UNICODE_NULL;
 
     Directory = SdbpGetDefaultAppPatchDir();
     if (!Directory)
     {
-        SHIM_ERR("Unable to obtain default AppPatch directory\n");
+        SHIM_ERR("The system directory is not known\n");
         return E_FAIL;
     }
 
     /* TODO: the directory of an open database */
-    if (hsdb)
+    if (Handle)
     {
-        SHIM_ERR("Unimplemented for hsdb != NULL\n");
+        SHIM_ERR("The directory of an open database is not looked up\n");
         return E_NOTIMPL;
     }
 
-    Result = StringCchCopyW(path, size, Directory);
+    Result = StringCchCopyW(Path, Length, Directory);
     return Result == STRSAFE_E_INSUFFICIENT_BUFFER ? S_OK : Result;
 }
 
-BOOL WINAPI SdbTagRefToTagID(HSDB hsdb, TAGREF trWhich, PDB* ppdb, TAGID* ptiWhich)
+BOOL
+WINAPI
+SdbTagRefToTagID(
+    _In_ HSDB Handle,
+    _In_ TAGREF Reference,
+    _Out_opt_ PDB *Database,
+    _Out_opt_ TAGID *Entry)
 {
     /* TODO: references into a second database */
-    BOOL Known = !(trWhich & TAGREF_DATABASE_MASK);
+    BOOL Known = !(Reference & TAGREF_DATABASE_MASK);
 
     if (!Known)
-        SHIM_ERR("Reference 0x%x leads into a further database\n", trWhich);
+        SHIM_ERR("Reference 0x%x leads into a further database\n", Reference);
 
-    if (ppdb)
-        *ppdb = Known ? hsdb->pdb : NULL;
-    if (ptiWhich)
-        *ptiWhich = Known ? trWhich : TAGID_NULL;
+    if (Database)
+        *Database = Known ? Handle->pdb : NULL;
+    if (Entry)
+        *Entry = Known ? Reference : TAGID_NULL;
     return Known;
 }
 
-BOOL WINAPI SdbTagIDToTagRef(HSDB hsdb, PDB pdb, TAGID tiWhich, TAGREF* ptrWhich)
+BOOL
+WINAPI
+SdbTagIDToTagRef(
+    _In_ HSDB Handle,
+    _In_ PDB Database,
+    _In_ TAGID Entry,
+    _Out_opt_ TAGREF *Reference)
 {
     /* TODO: references into a second database */
-    BOOL Known = pdb == hsdb->pdb;
+    BOOL Known = Database == Handle->pdb;
 
     if (!Known)
-        SHIM_ERR("Entry 0x%x lies in a further database\n", tiWhich);
+        SHIM_ERR("Entry 0x%x lies in a further database\n", Entry);
 
-    if (ptrWhich)
-        *ptrWhich = Known ? tiWhich & ~TAGREF_DATABASE_MASK : TAGREF_NULL;
+    if (Reference)
+        *Reference = Known ? Entry & ~TAGREF_DATABASE_MASK : TAGREF_NULL;
     return Known;
 }
 
@@ -699,14 +721,20 @@ static VOID SdbpReadLayerVariable(_Out_writes_(MAX_LAYER_LENGTH) PWSTR Layers)
         *Layers = UNICODE_NULL;
 }
 
-BOOL WINAPI SdbPackAppCompatData(HSDB hsdb, PSDBQUERYRESULT pQueryResult, PVOID* ppData, DWORD *pdwSize)
+BOOL
+WINAPI
+SdbPackAppCompatData(
+    _In_opt_ HSDB Handle,
+    _In_ PSDBQUERYRESULT Query,
+    _Outptr_result_bytebuffer_(*Size) PVOID *ShimData,
+    _Out_ DWORD *Size)
 {
-    HSDB Databases = hsdb;
+    HSDB Databases = Handle;
     ReactOS_ShimData *Data;
 
-    if (!pQueryResult || !ppData || !pdwSize)
+    if (!Query || !ShimData || !Size)
     {
-        SHIM_WARN("The query result %p has no place to go\n", pQueryResult);
+        SHIM_WARN("The query result %p has no place to go\n", Query);
         return FALSE;
     }
 
@@ -719,71 +747,84 @@ BOOL WINAPI SdbPackAppCompatData(HSDB hsdb, PSDBQUERYRESULT pQueryResult, PVOID*
     }
     Data->dwMagic = REACTOS_SHIMDATA_MAGIC;
     Data->dwSize = sizeof(*Data);
-    RtlCopyMemory((PBYTE)Data + SHIM_DATA_QUERY, pQueryResult, sizeof(*pQueryResult));
+    RtlCopyMemory((PBYTE)Data + SHIM_DATA_QUERY, Query, sizeof(*Query));
     SdbpReadLayerVariable((PWSTR)((PBYTE)Data + SHIM_DATA_LAYER_VARIABLE));
 
     if (!Databases)
         Databases = SdbInitDatabase(HID_DOS_PATHS | SDB_DATABASE_MAIN_SHIM, NULL);
     if (Databases)
-        Data->dwRosProcessCompatVersion = SdbpGetCompatVersion(Databases, pQueryResult);
-    if (Databases != hsdb)
+        Data->dwRosProcessCompatVersion = SdbpGetCompatVersion(Databases, Query);
+    if (Databases != Handle)
         SdbReleaseDatabase(Databases);
 
     SHIM_INFO("%u programs and %u layers, flags 0x%x, version 0x%x\n",
-              Data->dwExeCount, Data->dwLayerCount, pQueryResult->dwFlags, Data->dwRosProcessCompatVersion);
-    *pdwSize = sizeof(*Data);
-    *ppData = Data;
+              Data->dwExeCount, Data->dwLayerCount, Query->dwFlags, Data->dwRosProcessCompatVersion);
+    *Size = sizeof(*Data);
+    *ShimData = Data;
     return TRUE;
 }
 
-DWORD WINAPI SdbGetAppCompatDataSize(PVOID pData)
+DWORD
+WINAPI
+SdbGetAppCompatDataSize(
+    _In_opt_ PVOID ShimData)
 {
-    const ReactOS_ShimData *Data = pData;
+    const ReactOS_ShimData *Data = ShimData;
 
     return Data && Data->dwMagic == REACTOS_SHIMDATA_MAGIC ? Data->dwSize : 0;
 }
 
-BOOL WINAPI SdbUnpackAppCompatData(HSDB hsdb, LPCWSTR pszImageName, PVOID pData, PSDBQUERYRESULT pQueryResult)
+BOOL
+WINAPI
+SdbUnpackAppCompatData(
+    _In_opt_ HSDB Handle,
+    _In_opt_ LPCWSTR ImageName,
+    _In_ PVOID ShimData,
+    _Out_ PSDBQUERYRESULT Query)
 {
-    if (!pQueryResult || SdbGetAppCompatDataSize(pData) < sizeof(ReactOS_ShimData))
+    if (!Query || SdbGetAppCompatDataSize(ShimData) < sizeof(ReactOS_ShimData))
         return FALSE;
 
-    RtlCopyMemory(pQueryResult, (PBYTE)pData + SHIM_DATA_QUERY, sizeof(*pQueryResult));
+    RtlCopyMemory(Query, (PBYTE)ShimData + SHIM_DATA_QUERY, sizeof(*Query));
     return TRUE;
 }
 
-DWORD WINAPI SdbQueryDataEx(
-    HSDB hsdb,
-    TAGREF trWhich,
-    LPCWSTR lpszDataName,
-    LPDWORD lpdwDataType,
-    LPVOID lpBuffer,
-    LPDWORD lpcbBufferSize,
-    TAGREF *ptrData)
+DWORD
+WINAPI
+SdbQueryDataEx(
+    _In_ HSDB Handle,
+    _In_ TAGREF Program,
+    _In_ LPCWSTR Name,
+    _Out_opt_ LPDWORD Type,
+    _Out_writes_bytes_opt_(*Size) LPVOID Buffer,
+    _Inout_opt_ LPDWORD Size,
+    _Out_opt_ TAGREF *Reference)
 {
     TAGID Parent, Data;
     DWORD Result;
     PDB Database;
 
-    if (!SdbTagRefToTagID(hsdb, trWhich, &Database, &Parent))
+    if (!SdbTagRefToTagID(Handle, Program, &Database, &Parent))
     {
-        SHIM_WARN("Unable to translate trWhich=0x%x\n", trWhich);
+        SHIM_WARN("Reference 0x%x leads nowhere\n", Program);
         return ERROR_INVALID_PARAMETER;
     }
 
-    Result = SdbQueryDataExTagID(Database, Parent, lpszDataName, lpdwDataType, lpBuffer, lpcbBufferSize, &Data);
-    if (Result == ERROR_SUCCESS && ptrData)
-        SdbTagIDToTagRef(hsdb, Database, Data, ptrData);
+    Result = SdbQueryDataExTagID(Database, Parent, Name, Type, Buffer, Size, &Data);
+    if (Result == ERROR_SUCCESS && Reference)
+        SdbTagIDToTagRef(Handle, Database, Data, Reference);
     return Result;
 }
 
-DWORD WINAPI SdbQueryData(
-    HSDB hsdb,
-    TAGREF trWhich,
-    LPCWSTR lpszDataName,
-    LPDWORD lpdwDataType,
-    LPVOID lpBuffer,
-    LPDWORD lpcbBufferSize)
+DWORD
+WINAPI
+SdbQueryData(
+    _In_ HSDB Handle,
+    _In_ TAGREF Program,
+    _In_ LPCWSTR Name,
+    _Out_opt_ LPDWORD Type,
+    _Out_writes_bytes_opt_(*Size) LPVOID Buffer,
+    _Inout_opt_ LPDWORD Size)
 {
-    return SdbQueryDataEx(hsdb, trWhich, lpszDataName, lpdwDataType, lpBuffer, lpcbBufferSize, NULL);
+    return SdbQueryDataEx(Handle, Program, Name, Type, Buffer, Size, NULL);
 }

@@ -712,7 +712,7 @@ static void TestWrite(void)
 
 int main(void)
 {
-    SdbpHeapInit();
+    SdbpCreateHeap();
     TestDuplicate();
     TestOpen();
     TestMap();
@@ -723,6 +723,6 @@ int main(void)
     TestCutValues();
     TestNames();
     TestWrite();
-    SdbpHeapDeinit();
+    SdbpDeleteHeap();
     return HOST_CHECK_DONE();
 }

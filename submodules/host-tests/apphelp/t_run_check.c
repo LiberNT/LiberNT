@@ -68,8 +68,8 @@ LOGICAL NTAPI RtlFreeHeap(PVOID Heap, ULONG Flags, PVOID Block)
 }
 
 DWORD SdbpStrsize(PCWSTR string) { return (DWORD)(wcslen(string) + 1) * sizeof(WCHAR); }
-void SdbpHeapInit(void) { ++Heaps; }
-void SdbpHeapDeinit(void) { --Heaps; }
+void SdbpCreateHeap(void) { ++Heaps; }
+void SdbpDeleteHeap(void) { --Heaps; }
 BOOL WINAPI DisableThreadLibraryCalls(HMODULE Module) { ThreadCallsOff += Module == (HMODULE)&Heaps; return TRUE; }
 
 ULONG __cdecl DbgPrint(PCSTR Format, ...)
@@ -381,7 +381,7 @@ static void TestEntryPoint(void)
 {
     HINSTANCE Instance = (HINSTANCE)&Heaps;
 
-    HOST_CHECK(DllMain(Instance, DLL_PROCESS_ATTACH, NULL) && Heaps == 1 && ThreadCallsOff == 1 && g_hInstance == Instance);
+    HOST_CHECK(DllMain(Instance, DLL_PROCESS_ATTACH, NULL) && Heaps == 1 && ThreadCallsOff == 1 && ApphelpLibrary == Instance);
     HOST_CHECK(DllMain(Instance, DLL_THREAD_ATTACH, NULL) && DllMain(Instance, DLL_THREAD_DETACH, NULL) && Heaps == 1);
     HOST_CHECK(DllMain(Instance, DLL_PROCESS_DETACH, NULL) && Heaps == 0 && ThreadCallsOff == 1);
 }

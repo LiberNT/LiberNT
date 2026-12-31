@@ -12,12 +12,18 @@
 #define SDB_UNKNOWN_SIZE        0xffffffff
 #define SDB_UNALIGNED_VERSION   1
 
-BOOL WINAPI SdbpReadData(PDB pdb, PVOID dest, DWORD offset, DWORD num)
+BOOL
+WINAPI
+SdbpReadData(
+    _In_ PDB Database,
+    _Out_writes_bytes_(Size) PVOID Target,
+    _In_ DWORD Offset,
+    _In_ DWORD Size)
 {
-    if (offset > pdb->size || num > pdb->size - offset)
+    if (Offset > Database->size || Size > Database->size - Offset)
         return FALSE;
 
-    memcpy(dest, pdb->data + offset, num);
+    memcpy(Target, Database->data + Offset, Size);
     return TRUE;
 }
 
@@ -116,29 +122,38 @@ static TAGID SdbpGetNextTagID(_In_ PDB Database, _In_ TAGID Tag)
     return Tag + SdbpGetHeadSize(Type) + Size;
 }
 
-TAGID WINAPI SdbGetFirstChild(PDB pdb, TAGID parent)
+TAGID
+WINAPI
+SdbGetFirstChild(
+    _In_ PDB Database,
+    _In_ TAGID Parent)
 {
-    if (parent == TAGID_ROOT)
-        return _TAGID_ROOT < pdb->size ? _TAGID_ROOT : TAGID_NULL;
+    if (Parent == TAGID_ROOT)
+        return _TAGID_ROOT < Database->size ? _TAGID_ROOT : TAGID_NULL;
 
-    if (SdbpGetTagType(pdb, parent) != TAG_TYPE_LIST || SdbpGetNextTagID(pdb, parent) - parent <= SDB_HEAD_SIZE)
+    if (SdbpGetTagType(Database, Parent) != TAG_TYPE_LIST || SdbpGetNextTagID(Database, Parent) - Parent <= SDB_HEAD_SIZE)
         return TAGID_NULL;
-    return parent + SDB_HEAD_SIZE;
+    return Parent + SDB_HEAD_SIZE;
 }
 
-TAGID WINAPI SdbGetNextChild(PDB pdb, TAGID parent, TAGID prev_child)
+TAGID
+WINAPI
+SdbGetNextChild(
+    _In_ PDB Database,
+    _In_ TAGID Parent,
+    _In_ TAGID Previous)
 {
-    TAGID End = pdb->size;
+    TAGID End = Database->size;
     TAGID Next;
 
-    if (parent != TAGID_ROOT)
+    if (Parent != TAGID_ROOT)
     {
-        if (SdbpGetTagType(pdb, parent) != TAG_TYPE_LIST)
+        if (SdbpGetTagType(Database, Parent) != TAG_TYPE_LIST)
             return TAGID_NULL;
-        End = min(End, SdbpGetNextTagID(pdb, parent));
+        End = min(End, SdbpGetNextTagID(Database, Parent));
     }
 
-    Next = SdbpGetNextTagID(pdb, prev_child);
+    Next = SdbpGetNextTagID(Database, Previous);
     return Next < End ? Next : TAGID_NULL;
 }
 
@@ -149,9 +164,14 @@ static TAGID SdbpFindTag(_In_ PDB Database, _In_ TAGID Parent, _In_ TAGID Child,
     return Child;
 }
 
-TAGID WINAPI SdbFindFirstTag(PDB pdb, TAGID parent, TAG tag)
+TAGID
+WINAPI
+SdbFindFirstTag(
+    _In_ PDB Database,
+    _In_ TAGID Parent,
+    _In_ TAG Wanted)
 {
-    return SdbpFindTag(pdb, parent, SdbGetFirstChild(pdb, parent), tag);
+    return SdbpFindTag(Database, Parent, SdbGetFirstChild(Database, Parent), Wanted);
 }
 
 TAGID WINAPI SdbFindNextTag(PDB pdb, TAGID parent, TAGID prev_child)
@@ -202,35 +222,60 @@ BOOL WINAPI SdbReadStringTag(PDB pdb, TAGID tagid, LPWSTR buffer, DWORD size)
     return String != TAGID_NULL && SdbpReadTagData(pdb, String, TAG_TYPE_STRING, buffer, size * sizeof(WCHAR));
 }
 
-WORD WINAPI SdbReadWORDTag(PDB pdb, TAGID tagid, WORD ret)
+WORD
+WINAPI
+SdbReadWORDTag(
+    _In_ PDB Database,
+    _In_ TAGID Entry,
+    _In_ WORD Default)
 {
     WORD Value;
 
-    return SdbpReadTagData(pdb, tagid, TAG_TYPE_WORD, &Value, sizeof(Value)) ? Value : ret;
+    return SdbpReadTagData(Database, Entry, TAG_TYPE_WORD, &Value, sizeof(Value)) ? Value : Default;
 }
 
-DWORD WINAPI SdbReadDWORDTag(PDB pdb, TAGID tagid, DWORD ret)
+DWORD
+WINAPI
+SdbReadDWORDTag(
+    _In_ PDB Database,
+    _In_ TAGID Entry,
+    _In_ DWORD Default)
 {
     DWORD Value;
 
-    return SdbpReadTagData(pdb, tagid, TAG_TYPE_DWORD, &Value, sizeof(Value)) ? Value : ret;
+    return SdbpReadTagData(Database, Entry, TAG_TYPE_DWORD, &Value, sizeof(Value)) ? Value : Default;
 }
 
-QWORD WINAPI SdbReadQWORDTag(PDB pdb, TAGID tagid, QWORD ret)
+QWORD
+WINAPI
+SdbReadQWORDTag(
+    _In_ PDB Database,
+    _In_ TAGID Entry,
+    _In_ QWORD Default)
 {
     QWORD Value;
 
-    return SdbpReadTagData(pdb, tagid, TAG_TYPE_QWORD, &Value, sizeof(Value)) ? Value : ret;
+    return SdbpReadTagData(Database, Entry, TAG_TYPE_QWORD, &Value, sizeof(Value)) ? Value : Default;
 }
 
-BOOL WINAPI SdbReadBinaryTag(PDB pdb, TAGID tagid, PBYTE buffer, DWORD size)
+BOOL
+WINAPI
+SdbReadBinaryTag(
+    _In_ PDB Database,
+    _In_ TAGID Entry,
+    _Out_writes_bytes_(Size) PBYTE Target,
+    _In_ DWORD Size)
 {
-    return SdbpReadTagData(pdb, tagid, TAG_TYPE_BINARY, buffer, size);
+    return SdbpReadTagData(Database, Entry, TAG_TYPE_BINARY, Target, Size);
 }
 
-PVOID WINAPI SdbGetBinaryTagData(PDB pdb, TAGID tagid)
+PVOID
+WINAPI
+SdbGetBinaryTagData(
+    _In_ PDB Database,
+    _In_ TAGID Entry)
 {
-    return SdbpCheckTagIDType(pdb, tagid, TAG_TYPE_BINARY) ? SdbpGetTagData(pdb, tagid) : NULL;
+    return SdbpCheckTagIDType(Database, Entry, TAG_TYPE_BINARY) ? SdbpGetTagData(Database, Entry) : NULL;
 }
 
 static BOOL SdbpReadDatabaseID(_Inout_ PDB Database)
@@ -241,14 +286,14 @@ static BOOL SdbpReadDatabaseID(_Inout_ PDB Database)
 
     if (Root == TAGID_NULL)
     {
-        SHIM_ERR("Failed to get root tag\n");
+        SHIM_ERR("The database has no root entry\n");
         return FALSE;
     }
 
     Id = SdbFindFirstTag(Database, Root, TAG_DATABASE_ID);
     if (Id == TAGID_NULL)
     {
-        SHIM_ERR("Failed to get the database id\n");
+        SHIM_ERR("The database has no identifier\n");
         return FALSE;
     }
 
@@ -258,11 +303,15 @@ static BOOL SdbpReadDatabaseID(_Inout_ PDB Database)
     return !SdbIsNullGUID(&Value);
 }
 
-BOOL WINAPI SdbGetDatabaseID(PDB pdb, GUID *Guid)
+BOOL
+WINAPI
+SdbGetDatabaseID(
+    _In_ PDB Database,
+    _Out_ GUID *Id)
 {
-    if (SdbIsNullGUID(&pdb->database_id) && !SdbpReadDatabaseID(pdb))
+    if (SdbIsNullGUID(&Database->database_id) && !SdbpReadDatabaseID(Database))
         return FALSE;
 
-    *Guid = pdb->database_id;
+    *Id = Database->database_id;
     return TRUE;
 }

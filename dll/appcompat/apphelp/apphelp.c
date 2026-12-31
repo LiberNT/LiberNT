@@ -14,6 +14,7 @@
 #include <strsafe.h>
 #include "apphelp.h"
 #include "layer.h"
+#include "sdbheap.h"
 
 #define GUID_STRING_LENGTH      39
 #define DEBUG_LEVEL_UNKNOWN     0xffffffff
@@ -23,16 +24,16 @@ BOOL WINAPI BaseDumpAppcompatCache(VOID);
 BOOL WINAPI BaseFlushAppcompatCache(VOID);
 
 ULONG g_ShimDebugLevel = DEBUG_LEVEL_UNKNOWN;
-HMODULE g_hInstance;
+HMODULE ApphelpLibrary;
 
 static VOID SdbpInitDebugLevel(VOID)
 {
     static const UNICODE_STRING Name = RTL_CONSTANT_STRING(L"SHIM_DEBUG_LEVEL");
     UNICODE_STRING Value;
-    WCHAR Buffer[40];
+    WCHAR Digits[40];
     ULONG Level = SHIM_ERR;
 
-    RtlInitEmptyUnicodeString(&Value, Buffer, sizeof(Buffer));
+    RtlInitEmptyUnicodeString(&Value, Digits, sizeof(Digits));
     if (NT_SUCCESS(RtlQueryEnvironmentVariable_U(NULL, &Name, &Value)) &&
         !NT_SUCCESS(RtlUnicodeStringToInteger(&Value, 10, &Level)))
     {
@@ -48,11 +49,17 @@ static PCSTR SdbpGetLevelName(_In_ ULONG Level)
     return Names[Level < _countof(Names) ? Level : 0];
 }
 
-BOOL WINAPIV ShimDbgPrint(SHIM_LOG_LEVEL Level, PCSTR FunctionName, PCSTR Format, ...)
+BOOL
+WINAPIV
+ShimDbgPrint(
+    _In_ SHIM_LOG_LEVEL Level,
+    _In_ PCSTR FunctionName,
+    _In_ PCSTR Format,
+    ...)
 {
-    CHAR Buffer[512];
-    PSTR End = Buffer;
-    size_t Left = sizeof(Buffer);
+    CHAR Text[512];
+    PSTR End = Text;
+    size_t Left = sizeof(Text);
     va_list Arguments;
 
     if (g_ShimDebugLevel == DEBUG_LEVEL_UNKNOWN)
@@ -64,43 +71,64 @@ BOOL WINAPIV ShimDbgPrint(SHIM_LOG_LEVEL Level, PCSTR FunctionName, PCSTR Format
     va_start(Arguments, Format);
     StringCchVPrintfExA(End, Left, NULL, NULL, STRSAFE_NULL_ON_FAILURE, Format, Arguments);
     va_end(Arguments);
-    DbgPrint("%s", Buffer);
+    DbgPrint("%s", Text);
     return TRUE;
 }
 
-BOOL WINAPI DllMain(HINSTANCE Instance, DWORD Reason, LPVOID Reserved)
+BOOL
+WINAPI
+DllMain(
+    _In_ HINSTANCE Instance,
+    _In_ DWORD Reason,
+    _In_opt_ LPVOID Reserved)
 {
     UNREFERENCED_PARAMETER(Reserved);
 
-    if (Reason == DLL_PROCESS_DETACH)
-        SdbpHeapDeinit();
-    if (Reason != DLL_PROCESS_ATTACH)
-        return TRUE;
+    switch (Reason)
+    {
+        case DLL_PROCESS_ATTACH:
+            ApphelpLibrary = Instance;
+            SdbpCreateHeap();
+            DisableThreadLibraryCalls(Instance);
+            break;
 
-    g_hInstance = Instance;
-    DisableThreadLibraryCalls(Instance);
-    SdbpHeapInit();
+        case DLL_PROCESS_DETACH:
+            SdbpDeleteHeap();
+            break;
+
+        default:
+            break;
+    }
     return TRUE;
 }
 
-BOOL WINAPI ApphelpCheckInstallShieldPackage(void *ptr, LPCWSTR path)
+BOOL
+WINAPI
+ApphelpCheckInstallShieldPackage(
+    _In_opt_ void *Unknown,
+    _In_ LPCWSTR Package)
 {
     /* TODO: look the package up in the database */
-    SHIM_WARN("The package of %S is not looked up\n", path);
+    SHIM_WARN("The package of %S is not looked up\n", Package);
     return TRUE;
 }
 
-BOOL WINAPI ApphelpCheckShellObject(REFCLSID ObjectCLSID, BOOL bShimIfNecessary, ULONGLONG *pullFlags)
+BOOL
+WINAPI
+ApphelpCheckShellObject(
+    _In_ REFCLSID ClassId,
+    _In_ BOOL LoadShims,
+    _Out_opt_ ULONGLONG *Flags)
 {
     WCHAR Guid[GUID_STRING_LENGTH];
 
-    if (!ObjectCLSID || !SdbGUIDToString(ObjectCLSID, Guid, _countof(Guid)))
+    if (!ClassId || !SdbGUIDToString(ClassId, Guid, _countof(Guid)))
         Guid[0] = UNICODE_NULL;
 
     /* TODO: look the object up in the database */
     SHIM_WARN("The shell object %S is not looked up\n", Guid);
-    if (pullFlags)
-        *pullFlags = 0;
+    if (Flags)
+        *Flags = 0;
     return TRUE;
 }
 
@@ -282,12 +310,19 @@ BOOL WINAPI SdbRegisterDatabaseEx(
     return Registered;
 }
 
-BOOL WINAPI SdbRegisterDatabase(_In_ LPCWSTR pszDatabasePath, _In_ DWORD dwDatabaseType)
+BOOL
+WINAPI
+SdbRegisterDatabase(
+    _In_ LPCWSTR Path,
+    _In_ DWORD DatabaseType)
 {
-    return SdbRegisterDatabaseEx(pszDatabasePath, dwDatabaseType, NULL);
+    return SdbRegisterDatabaseEx(Path, DatabaseType, NULL);
 }
 
-BOOL WINAPI SdbUnregisterDatabase(_In_ const GUID *pguidDB)
+BOOL
+WINAPI
+SdbUnregisterDatabase(
+    _In_ const GUID *Id)
 {
     UNICODE_STRING Name;
     OBJECT_ATTRIBUTES Attributes = RTL_CONSTANT_OBJECT_ATTRIBUTES(&Name, OBJ_CASE_INSENSITIVE);
@@ -296,7 +331,7 @@ BOOL WINAPI SdbUnregisterDatabase(_In_ const GUID *pguidDB)
     HANDLE Key;
 
     RtlInitEmptyUnicodeString(&Name, Buffer, sizeof(Buffer));
-    if (!SdbpGetDatabaseKeyName(pguidDB, &Name))
+    if (!SdbpGetDatabaseKeyName(Id, &Name))
         return FALSE;
 
     Status = NtOpenKey(&Key, DELETE | Wow64QueryFlag(), &Attributes);
@@ -313,12 +348,24 @@ BOOL WINAPI SdbUnregisterDatabase(_In_ const GUID *pguidDB)
     return NT_SUCCESS(Status);
 }
 
-BOOL WINAPI ShimDumpCache(HWND hwnd, HINSTANCE hInstance, LPCSTR lpszCmdLine, int nCmdShow)
+BOOL
+WINAPI
+ShimDumpCache(
+    _In_opt_ HWND Owner,
+    _In_opt_ HINSTANCE Instance,
+    _In_opt_ LPCSTR CommandLine,
+    _In_ int ShowCommand)
 {
-    return BaseDumpAppcompatCache();
+    return BaseDumpAppcompatCache() ? TRUE : FALSE;
 }
 
-BOOL WINAPI ShimFlushCache(HWND hwnd, HINSTANCE hInstance, LPCSTR lpszCmdLine, int nCmdShow)
+BOOL
+WINAPI
+ShimFlushCache(
+    _In_opt_ HWND Owner,
+    _In_opt_ HINSTANCE Instance,
+    _In_opt_ LPCSTR CommandLine,
+    _In_ int ShowCommand)
 {
-    return BaseFlushAppcompatCache();
+    return BaseFlushAppcompatCache() ? TRUE : FALSE;
 }

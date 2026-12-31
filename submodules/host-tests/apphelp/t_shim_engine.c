@@ -41,7 +41,7 @@ enum { APP, NTDLL, KERNEL32, TARGET, OTHER, INCLUDED, SYSTEM_DLL, SHIM_DLL, LATE
 
 VOID HostUseProcessorBlock(PVOID Pcr);
 
-HMODULE g_hInstance = (HMODULE)(ULONG_PTR)0x1000;
+HMODULE ApphelpLibrary = (HMODULE)(ULONG_PTR)0x1000;
 
 static const PCWSTR ModulePaths[MODULES] =
 {
