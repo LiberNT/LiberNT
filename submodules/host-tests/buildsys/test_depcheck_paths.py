@@ -192,6 +192,20 @@ class DepcheckPathTests(unittest.TestCase):
             graph = DEPCHECK.Graph(directory)
             self.assertIn(str(build / "generated" / "file.h"), graph.producer)
 
+            (build / "build.ninja").write_text(
+                "prefix = build$ \n"
+                "cmake_ninja_workdir = ${prefix}dir/\n"
+                "build ${cmake_ninja_workdir}f: phony\n"
+                "build consumer: phony | build$ dir/f\n"
+                "default consumer\n",
+                encoding="utf-8",
+            )
+            graph = DEPCHECK.Graph(directory)
+            generated = str(build / "build dir" / "f")
+            self.assertIn(generated, graph.producer)
+            self.assertIn(generated, graph.default_nodes)
+            self.assertTrue(graph.built_by_default(graph.producer[generated]))
+
     def test_default_reaches_generated_dependency(self):
         with tempfile.TemporaryDirectory() as directory:
             build = pathlib.Path(directory)
