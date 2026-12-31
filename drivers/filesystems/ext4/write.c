@@ -579,8 +579,9 @@ Ext4CachedWrite(
 
     if (!NT_SUCCESS(Status) && *Extended)
     {
-        if (Fcb->Attr.Size > OldSize) (VOID)Ext4StoreSize(Fcb, OldSize);
+        /* No paging write may map blocks while the blocks past the old end are released */
         ExAcquireResourceExclusiveLite(&Fcb->PagingIoResource, TRUE);
+        if (Fcb->Attr.Size > OldSize) (VOID)Ext4StoreSize(Fcb, OldSize);
         Ext4SetHeaderSizes(Fcb, OldSize);
         ExReleaseResourceLite(&Fcb->PagingIoResource);
         if (FileObject->PrivateCacheMap != NULL) CcSetFileSizes(FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize);
