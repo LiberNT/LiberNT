@@ -3084,6 +3084,13 @@ LdrpInitializeProcess(IN PCONTEXT Context,
     //InsertTailList(&RtlCriticalSectionList, &LdrpLoaderLock.DebugInfo->ProcessLocksList);
     //LdrpLoaderLock.DebugInfo->CriticalSection = &LdrpLoaderLock;
     RtlInitializeCriticalSection(&LdrpLoaderLock);
+    Status = NtCreateEvent(&LdrpLoaderLock.LockSemaphore,
+                           EVENT_ALL_ACCESS,
+                           NULL,
+                           SynchronizationEvent,
+                           FALSE);
+    if (!NT_SUCCESS(Status))
+        return Status;
     LdrpLoaderLockInit = TRUE;
 
     /* Check if User Stack Trace Database support was requested */

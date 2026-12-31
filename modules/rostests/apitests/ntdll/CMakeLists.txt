@@ -106,6 +106,7 @@ list(APPEND SOURCE
     LdrModuleLockFileOpen.c
     LdrQueryProcessModuleInformation.c
     LdrTlsVector.c
+    LoaderLockTerminatedThread.c
     ResourceFile.c
     Breakpoint.c
     BusyProcessorInterrupts.c
