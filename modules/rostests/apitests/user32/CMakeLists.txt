@@ -303,6 +303,7 @@ list(APPEND SOURCE
     RegisterDeviceNotification.c
     RegisterHotKey.c
     ScrollBarRedraw.c
+    ScrollBarInfoState.c
     ScrollBarWndExtra.c
     ScrollWidthChildren.c
     ScrollDC.c
@@ -327,6 +328,7 @@ list(APPEND SOURCE
     SetParent.c
     SetProp.c
     SetScrollInfo.c
+    SetScrollInfoError.c
     SetScrollRange.c
     SetWorkAreaBuffer.c
     ShowMoved.c
