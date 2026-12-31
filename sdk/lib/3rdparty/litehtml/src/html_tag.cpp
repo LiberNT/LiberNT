@@ -2294,6 +2294,17 @@ namespace litehtml
                            });
     }
 
+    bool litehtml::html_tag::has_rules_in(const litehtml::css& stylesheet)
+    {
+        assert(stylesheet.lookup().built());
+        selector_lookup::index_vector candidates;
+
+        stylesheet.lookup().candidates(m_tag, m_id, m_classes, m_attrs, candidates);
+        return std::any_of(candidates.begin(), candidates.end(), [&](std::uint32_t index) {
+            return select(*stylesheet.selectors()[index], false) != select_no_match;
+        });
+    }
+
     void litehtml::html_tag::refresh_styles(bool recursive)
     {
         for(auto& el : m_children)

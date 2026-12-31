@@ -1484,6 +1484,152 @@ TestLiveDocument(void)
     CHECK(Live > 700 && Kept > 600);
 }
 
+class SheetPicture : public LivePicture
+{
+public:
+    std::vector<std::string> &Loaded;
+
+    SheetPicture(SheetStore &Shared, std::vector<std::string> &Names) : LivePicture(Shared), Loaded(Names) {}
+    void import_css(std::string &Text, const std::string &Name, std::string &) override
+    {
+        static const std::map<std::string, std::string> Sheets =
+        {
+            { "nothing", ".unused{color:testcolor}" },
+            { "red", "p{color:red;margin:1px}.a{padding:2px}" },
+            { "blue", "p{color:blue}.a{padding:5px}#n3{height:9px}" },
+            { "near", ".a+p{height:30px}.b>.c{width:70px}p:first-child{border:1px solid red}" },
+            { "has", "div:has(.c){border:3px solid green}" },
+            { "media", "@media (min-width:500px){.b{height:33px}}@media (max-width:500px){.b{height:44px}}" },
+            { "before", ".c::before{content:'z'}.b::after{content:'q'}" },
+            { "variable", ".a{--w:60px}.c{width:var(--w,20px)}" },
+            { "root", "html{color:green}" },
+            { "layer", "@layer one{p{color:green!important}}" },
+            { "import", "@import 'red';.a{color:green}" },
+            { "selection", ".b::selection{color:red}" },
+            { "face", ".unused{color:red}@FONT-face{font-family:Test;src:url(x.woff2)}" },
+        };
+        auto Found = Sheets.find(Name);
+
+        Loaded.push_back(Name);
+        Text = Found == Sheets.end() ? "" : Found->second;
+    }
+    std::string resolve_color(const std::string &Name) const override
+    {
+        Store.Colors += Name == "testcolor";
+        return Name == "testcolor" ? "#123456" : "";
+    }
+};
+
+/* Style sheets that come and go in a changed document */
+static void
+TestLiveSheets(void)
+{
+    static const char *const Names[] = { "nothing", "red", "blue", "near", "has", "media", "before", "variable", "root", "layer", "import", "selection", "missing" };
+    static const char *const Parts[] = { "<p>1</p>", "<p class=a>2</p>", "<div class=b><i class=c>3</i><p>4</p></div>", "<div><p id=n3>5</p></div>", "<p class='a b'>6</p>", "<x-box class=a>7<y-box>8</y-box></x-box>" };
+    static const char Start[] = "<!DOCTYPE html><html><head><style>@layer x{p{margin:7px}}body{margin:0}p{height:12px}</style>";
+    std::vector<std::string> Loaded;
+    unsigned Seed = 5, Live = 0, Grown = 0;
+    auto Random = [&Seed](size_t Limit) { return (Seed = Seed * 1103515245 + 12345) / 65536 % Limit; };
+
+    {
+        SheetStore Store;
+        std::unique_ptr<SheetPicture> First(new SheetPicture(Store, Loaded)), Second(new SheetPicture(Store, Loaded));
+        const std::string Base = std::string(Start) + "<style>i{color:testcolor}</style>", Body = "</head><body><div><p class=a>1</p></div><i>2</i><link rel=stylesheet href=blue>";
+        litehtml::document::ptr Document = Load(*First, Base + Body), Other = Load(*Second, Base + Body);
+        litehtml::element::ptr Kept = Document->root()->select_one("i"), Paragraph = Document->root()->select_one("p");
+        int Colors = Store.Colors;
+
+        CHECK(Document->update_from_string(Base + "<link rel=stylesheet href=nothing data-loading=1>" + Body));
+        CHECK(Document->root()->select_one("i") == Kept);
+        CHECK(Document->root()->select_one("p") == Paragraph);
+        CHECK(Store.Colors == Colors + 1);
+        CHECK(Document->update_from_string(Base + "<link rel=stylesheet href=nothing>" + Body));
+        CHECK(Document->root()->select_one("i") == Kept);
+        CHECK(Other->update_from_string(Base + "<link rel=stylesheet href=nothing>" + Body));
+        CHECK(Store.Colors == Colors + 1);
+        CHECK(Document->update_from_string(Base + "<link rel=stylesheet href=nothing><link rel=stylesheet href=red>" + Body));
+        CHECK(Document->root()->select_one("i") == Kept);
+        CHECK(Document->root()->select_one("p") != Paragraph);
+        CHECK(Document->root()->select_one("p")->css().get_color() == litehtml::web_color(0, 0, 255));
+        CHECK(Store.Colors == Colors + 1);
+        Kept = Document->root()->select_one("i");
+        CHECK(Document->update_from_string(Base + "<link rel=stylesheet href=nothing><link rel=stylesheet href=red><style></style><style>.no{color:red}</style>" + Body));
+        CHECK(Document->root()->select_one("i") == Kept);
+    }
+    for (const char *Name : { "nothing", "red" })
+    {
+        SheetStore Store;
+        SheetPicture Changed(Store, Loaded), Fresh(Store, Loaded);
+        const std::string After = std::string(Start) + "<link rel=stylesheet href=" + Name + "></head><body><p>1</p><x-box class=a>2</x-box>";
+        litehtml::document::ptr Document = Load(Changed, std::string(Start) + "</head><body><p>1</p>"), Expected = Load(Fresh, After);
+
+        CHECK(Document->update_from_string(After));
+        CHECK(Describe(Changed, Document) == Describe(Fresh, Expected));
+    }
+    for (const char *Sheet : { "<link rel=stylesheet href=face>", "<style>@font-face{font-family:Test;src:url(x.woff2)}</style>" })
+    {
+        SheetStore Store;
+        SheetPicture First(Store, Loaded), Second(Store, Loaded), Third(Store, Loaded);
+        const std::string Body = "</head><body><p>1</p>";
+        litehtml::document::ptr Document = Load(First, Start + Body), Other = Load(Second, Start + Body);
+
+        CHECK(!Document->update_from_string(std::string(Start) + Sheet + Body));
+        Document = Load(Third, std::string(Start) + Sheet + Body);
+        CHECK(!Other->update_from_string(std::string(Start) + Sheet + Body));
+    }
+    for (int Round = 0; Round < 60; Round++)
+    {
+        SheetStore Store, Apart;
+        std::vector<std::string> Head, Body = { Parts[0], Parts[1], Parts[2] };
+        std::unique_ptr<SheetPicture> Container(new SheetPicture(Store, Loaded));
+        litehtml::document::ptr Document;
+
+        for (int Step = 0; Step < 20; Step++)
+        {
+            std::string Html = Start;
+
+            for (const std::string &Part : Head)
+                Html += Part;
+            Html += "</head><body>";
+            for (const std::string &Part : Body)
+                Html += Part;
+            SheetPicture Fresh(Round % 2 ? Store : Apart, Loaded);
+            litehtml::document::ptr Expected = Load(Fresh, Html);
+            if (Document && Document->update_from_string(Html))
+            {
+                Live++;
+                Document->render(1000);
+            }
+            else
+            {
+                Document.reset();
+                Container.reset(new SheetPicture(Store, Loaded));
+                Document = Load(*Container, Html);
+            }
+            std::string New = Describe(*Container, Document), Right = Describe(Fresh, Expected);
+            if (New != Right || Container->Layers[0] != Fresh.Layers[0])
+            {
+                printf("round %d step %d: %s\n", Round, Step, Html.c_str());
+                Fail(__LINE__, "the document with other style sheets is not the new one");
+                return;
+            }
+            std::vector<std::string> &Place = Random(3) ? Head : Body;
+            std::string Link = std::string("<link rel=stylesheet href=") + Names[Random(Random(3) ? 8 : 13)] + (Random(4) ? "" : " media='(max-width:500px)'") + ">";
+            if (!Random(4))
+                Link = std::string("<style>") + (Random(3) ? "p{color:green}.b{padding:1px}" : "") + "</style>";
+            switch (Random(6))
+            {
+                case 0: Body.insert(Body.begin() + Random(Body.size() + 1), Parts[Random(6)]); break;
+                case 1: if (!Place.empty()) Place.erase(Place.begin() + Random(Place.size())); break;
+                case 2: if (!Place.empty() && Place.back()[1] == 'l') Place.back().insert(5, " data-x=" + std::to_string(Random(3))); break;
+                default: Grown++; Place.insert(Place.begin() + Random(Place.size() + 1), Link); break;
+            }
+        }
+    }
+    printf("%u of 1140 documents were changed in place, %u got a style sheet\n", Live, Grown);
+    CHECK(Live > 600);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1531,6 +1677,7 @@ main(int argc, char **argv)
     TestColumnsAgain();
     TestNestedLayouts();
     TestLiveDocument();
+    TestLiveSheets();
     TestMatchesOnce();
     TestSameStyles();
     printf("lntweb.layout: %d failures\n", Failures);

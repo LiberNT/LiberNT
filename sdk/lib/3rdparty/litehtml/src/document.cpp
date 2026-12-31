@@ -48,29 +48,32 @@ namespace litehtml
 
     namespace
     {
+        // The word has to be in lower case.
+        bool contains_word(const std::string& css, const char* word)
+        {
+            const size_t length = strlen(word);
+            for(size_t i = 0; i + length <= css.size(); i++)
+            {
+                size_t j = 0;
+                while(j < length && lowcase(static_cast<unsigned char>(css[i + j])) == word[j])
+                {
+                    j++;
+                }
+                if(j == length)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         // https://drafts.csswg.org/css-cascade-5/#layer-ordering
         // Cascade layers are ordered by their first declaration, so an earlier copy of a repeated linked stylesheet
         // still contributes to the layer order. @import can bring layer declarations from another stylesheet, so it
         // counts as well. This is a best-effort check for standard @layer/@import syntax.
         bool may_declare_layers(const std::string& css)
         {
-            const auto contains = [&css](const char* keyword) {
-                const size_t length = strlen(keyword);
-                for(size_t i = 0; i + length <= css.size(); i++)
-                {
-                    size_t j = 0;
-                    while(j < length && lowcase(static_cast<unsigned char>(css[i + j])) == keyword[j])
-                    {
-                        j++;
-                    }
-                    if(j == length)
-                    {
-                        return true;
-                    }
-                }
-                return false;
-            };
-            return contains("@layer") || contains("@import");
+            return contains_word(css, "@layer") || contains_word(css, "@import");
         }
 
         // Marks linked stylesheets that are loaded again later from the same URL, base URL and media. Every rule of
@@ -105,6 +108,10 @@ namespace litehtml
             }
             return skip;
         }
+
+        // Between the orders of the first rules of two stylesheets. A sheet that is added later starts halfway.
+        constexpr std::int64_t sheet_distance = std::int64_t(1) << 40;
+        constexpr std::int64_t most_rules     = std::int64_t(1) << 24;
 
         // Focus navigation order: positive tabindex values first in ascending order, then the elements
         // with tabindex 0 or without an explicit tabindex in document order.
@@ -248,6 +255,12 @@ namespace litehtml
                 add_node_text(text, static_cast<const GumboNode*>(el.children.data[i]), true);
             }
             text += ';';
+        }
+
+        bool is_sheet_link(const element& el)
+        {
+            const char* rel = el.tag() == _link_ ? el.get_attr("rel") : nullptr;
+            return rel && t_strcasecmp(rel, "stylesheet") == 0;
         }
 
         bool has_sibling_rules(const css& sheet)
@@ -442,19 +455,8 @@ namespace litehtml
             }
 
             // parse style sheets linked in document
-            auto parsed               = std::make_shared<parsed_stylesheets>();
-            parsed->mode              = m_mode;
-            parsed->default_font_size = m_container->get_default_font_size();
-            parsed->point             = m_container->pt_to_px(1);
-            auto skip                 = find_overridden_duplicates(m_css);
-            for(size_t i = 0; i < m_css.size(); i++)
-            {
-                if(!skip[i])
-                {
-                    parsed->sheets.push_back(m_css[i]);
-                }
-            }
-            auto       kept  = m_container->get_parsed_stylesheets();
+            auto       parsed = collect_sheets();
+            auto       kept   = m_container->get_parsed_stylesheets();
             const bool reuse = kept && kept->same_input(*parsed);
             if(!reuse)
             {
@@ -463,22 +465,15 @@ namespace litehtml
             }
             const std::shared_ptr<const litehtml::css> rules = reuse ? kept->rules : parsed->rules;
             m_rules                                          = rules;
+            m_parsed = reuse ? kept : std::shared_ptr<const parsed_stylesheets>(parsed);
             // The media lists of the shared rules are templates; share() returns those of this document.
             const size_t own_media_lists = m_media_lists.size();
             for(size_t i = 0; !reuse && i < parsed->sheets.size(); i++)
             {
-                const auto&                css = parsed->sheets[i];
-                media_query_list_list::ptr media;
-                if(css.media != "")
-                {
-                    auto mq_list = parse_media_query_list(css.media, shared_from_this());
-                    media        = std::make_shared<media_query_list_list>();
-                    media->add(mq_list);
-                }
-                {
-                    LITEHTML_PERF_SCOPE("parse: parse_linked_styles");
-                    parsed->rules->parse_css_stylesheet(css.text, css.baseurl, shared_from_this(), media);
-                }
+                LITEHTML_PERF_SCOPE("parse: parse_linked_styles");
+                parsed->orders.push_back(static_cast<std::int64_t>(i + 1) * sheet_distance);
+                parsed->rules->set_next_order(parsed->orders.back());
+                parse_sheet(*parsed->rules, parsed->sheets[i]);
             }
             // Sort css selectors using CSS rules.
             {
@@ -717,10 +712,9 @@ namespace litehtml
         {
             if(node->v.element.original_tag.data && node->v.element.original_tag.length)
             {
-                std::string str;
-                gumbo_tag_from_original_text(&node->v.element.original_tag);
-                str.append(node->v.element.original_tag.data, node->v.element.original_tag.length);
-                ret = create_element(str.c_str(), attrs);
+                GumboStringPiece name = node->v.element.original_tag;
+                gumbo_tag_from_original_text(&name);
+                ret = create_element(std::string(name.data, name.length).c_str(), attrs);
             }
         }
         if(!strcmp(tag, "script"))
@@ -1334,11 +1328,13 @@ namespace litehtml
         return m_size.height;
     }
 
-    void document::add_stylesheet(const char* str, const char* baseurl, const char* media, const char* url)
+    void document::add_stylesheet(const char* str, const char* baseurl, const char* media, const char* url,
+                                  const std::shared_ptr<element>& owner)
     {
         if(str && str[0])
         {
             m_css.emplace_back(str, baseurl, media, url);
+            m_css.back().owner = owner;
         }
     }
 
@@ -3907,18 +3903,221 @@ namespace litehtml
     }
 
     // Style sheets and counters have an effect on other elements.
-    bool document::can_replace(const element& el)
+    bool document::can_replace(const element& el, bool with_sheets)
     {
-        return !el.m_uses_counters && !is_one_of(el.tag(), _style_, _base_) &&
-               (el.tag() != _link_ || !el.get_attr("rel") || t_strcasecmp(el.get_attr("rel"), "stylesheet") != 0) &&
+        return !el.m_uses_counters && el.tag() != _base_ &&
+               (with_sheets || (el.tag() != _style_ && !is_sheet_link(el))) &&
                std::all_of(el.m_children.begin(), el.m_children.end(),
-                           [](const element::ptr& child) { return can_replace(*child); });
+                           [&](const element::ptr& child) { return can_replace(*child, with_sheets); });
     }
 
-    bool document::can_drop(const source_node& node) const
+    bool document::can_drop(const source_node& node, bool with_sheets)
     {
         return std::all_of(node.elements.begin(), node.elements.end(),
-                           [](const element::ptr& el) { return can_replace(*el); });
+                           [&](const element::ptr& el) { return can_replace(*el, with_sheets); });
+    }
+
+    // The stylesheets to parse and everything else their rules depend on.
+    std::shared_ptr<parsed_stylesheets> document::collect_sheets() const
+    {
+        auto       parsed         = std::make_shared<parsed_stylesheets>();
+        const auto skip           = find_overridden_duplicates(m_css);
+        parsed->mode              = m_mode;
+        parsed->default_font_size = m_container->get_default_font_size();
+        parsed->point             = m_container->pt_to_px(1);
+        for(std::size_t i = 0; i < m_css.size(); i++)
+        {
+            if(!skip[i])
+            {
+                parsed->sheets.push_back(m_css[i]);
+            }
+        }
+        return parsed;
+    }
+
+    void document::parse_sheet(litehtml::css& rules, const css_text& sheet)
+    {
+        media_query_list_list::ptr media;
+        if(!sheet.media.empty())
+        {
+            media = std::make_shared<media_query_list_list>();
+            media->add(parse_media_query_list(sheet.media, shared_from_this()));
+        }
+        rules.parse_css_stylesheet(sheet.text, sheet.baseurl, shared_from_this(), media);
+    }
+
+    // Puts the stylesheets in the order of their elements and forgets those without one. Fails when a new sheet could
+    // not be loaded.
+    bool document::order_sheets(const elements_list& fresh)
+    {
+        std::unordered_map<const element*, std::size_t> places;
+        css_text::vector                                ordered;
+
+        for(std::size_t i = 0; i < m_css.size(); i++)
+        {
+            if(const auto owner = m_css[i].owner.lock())
+            {
+                places[owner.get()] = i;
+            }
+        }
+        const auto loaded = [&](const auto& self, const element& el) -> bool {
+            return (!is_sheet_link(el) || places.count(&el)) &&
+                   std::all_of(el.m_children.begin(), el.m_children.end(),
+                               [&](const element::ptr& child) { return self(self, *child); });
+        };
+        if(!std::all_of(fresh.begin(), fresh.end(), [&](const element::ptr& el) { return loaded(loaded, *el); }))
+        {
+            return false;
+        }
+        const auto collect = [&](const auto& self, const element& el) -> void {
+            const auto place = is_one_of(el.tag(), _style_, _link_) ? places.find(&el) : places.end();
+            if(place != places.end())
+            {
+                ordered.push_back(std::move(m_css[place->second]));
+            }
+            for(const auto& child : el.m_children)
+            {
+                self(self, *child);
+            }
+        };
+        collect(collect, *m_root);
+        m_css.swap(ordered);
+        return true;
+    }
+
+    // Takes over the rules of new stylesheets. All others have to be the same as before.
+    bool document::add_sheets(litehtml::css& added)
+    {
+        auto                          parsed = collect_sheets();
+        const auto                    kept   = m_container->get_parsed_stylesheets();
+        media_query_list_list::vector lists;
+
+        if(parsed->same_input(*m_parsed))
+        {
+            return true;
+        }
+
+        const auto&              old = m_parsed->sheets;
+        std::vector<std::size_t> places;
+        std::size_t              next = 0;
+        for(std::size_t i = 0; i < parsed->sheets.size(); i++)
+        {
+            const bool same = next < old.size() && old[next] == parsed->sheets[i];
+            parsed->orders.push_back(same ? m_parsed->orders[next++] : 0);
+            if(!same)
+            {
+                // Elements that are kept have chosen their fonts already.
+                if(contains_word(parsed->sheets[i].text, "@font-face"))
+                {
+                    return false;
+                }
+                places.push_back(i);
+            }
+        }
+        if(next < old.size())
+        {
+            return false;
+        }
+
+        if(kept && kept->same_input(*parsed) && m_styles.share_more(kept->rules, added, lists))
+        {
+            m_parsed = kept;
+        } else
+        {
+            const std::size_t own_media_lists = m_media_lists.size();
+            litehtml::css     rules;
+
+            for(const std::size_t place : places)
+            {
+                const auto after = std::find_if(parsed->orders.begin() + static_cast<std::ptrdiff_t>(place),
+                                                parsed->orders.end(), [](std::int64_t order) { return order != 0; });
+                const std::int64_t low      = place ? parsed->orders[place - 1] : 0;
+                const std::int64_t distance = after != parsed->orders.end() ? (*after - low) / 2 : sheet_distance;
+                if(distance < most_rules)
+                {
+                    return false;
+                }
+                parsed->orders[place] = low + distance;
+                rules.set_next_order(low + distance);
+                parse_sheet(rules, parsed->sheets[place]);
+            }
+            m_media_lists.resize(own_media_lists);
+            if(rules.has_layers() || rules.has_import())
+            {
+                return false;
+            }
+            parsed->rules = litehtml::css::join(m_rules, rules);
+            if(!m_styles.share_more(parsed->rules, added, lists))
+            {
+                return false;
+            }
+            m_container->keep_parsed_stylesheets(parsed);
+            m_parsed = parsed;
+        }
+        m_rules = m_parsed->rules;
+        for(const auto& list : lists)
+        {
+            add_media_list(list);
+        }
+        update_media_lists(m_media);
+        return std::none_of(added.selectors().begin(), added.selectors().end(), [](const css_selector::ptr& selector) {
+            return has_selection_pseudo_element(selector->m_right);
+        });
+    }
+
+    // Marks the elements that new rules match.
+    bool document::find_restyled(source_node& parent, const litehtml::css& added)
+    {
+        const auto matched = [&](const auto& self, element& el, bool contents) -> bool {
+            auto* tag = dynamic_cast<html_tag*>(&el);
+            return tag && !is_one_of(el.tag(), __tag_before_, __tag_after_) &&
+                   (tag->has_rules_in(added) ||
+                    (contents && std::any_of(el.m_children.begin(), el.m_children.end(),
+                                             [&](const element::ptr& child) { return self(self, *child, true); })));
+        };
+        for(auto& child : parent.children)
+        {
+            if(child->elements.empty())
+            {
+                continue;
+            }
+            if(matched(matched, *child->elements.front(), child->whole))
+            {
+                if(!can_drop(*child, false))
+                {
+                    return false;
+                }
+                child->stale = true;
+            } else if(!find_restyled(*child, added))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool document::style_fresh(const elements_list& fresh, const std::shared_ptr<selector_matches>& matches,
+                               bool with_sheets)
+    {
+        matches->begin();
+        for(const auto& el : fresh)
+        {
+            el->apply_stylesheet(*m_master_css);
+            if(m_mode == quirks_mode)
+            {
+                el->apply_stylesheet(pre_parsed_quirks_css());
+            }
+            el->parse_attributes();
+            m_styles.set_matches(matches);
+            el->apply_stylesheet(m_styles);
+            m_styles.set_matches(nullptr);
+            el->compute_styles();
+            if(!can_replace(*el, with_sheets))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     bool document::styles_hold(element& el, bool siblings, bool contents, selector_matches& matches) const
@@ -3976,7 +4175,7 @@ namespace litehtml
                 for(; next < found; next++)
                 {
                     parent.changed = true;
-                    if(!can_drop(*old[next]))
+                    if(!can_drop(*old[next], true))
                     {
                         return false;
                     }
@@ -3994,7 +4193,7 @@ namespace litehtml
         for(; next < old.size(); next++)
         {
             parent.changed = true;
-            if(!can_drop(*old[next]))
+            if(!can_drop(*old[next], true))
             {
                 return false;
             }
@@ -4057,7 +4256,7 @@ namespace litehtml
             const bool look = siblings || child->changed;
             if((look || inside) && !styles_hold(*child->elements.front(), look, child->whole, matches))
             {
-                if(!can_drop(*child))
+                if(!can_drop(*child, true))
                 {
                     return false;
                 }
@@ -4159,35 +4358,40 @@ namespace litehtml
         }
 
         elements_list     fresh;
-        const std::size_t sheets = m_css.size();
-        const std::size_t media  = m_media_lists.size();
+        const std::size_t media = m_media_lists.size();
         {
             LITEHTML_PERF_SCOPE("update: new elements");
             collect_fresh(*m_source, text, fresh);
-            matches->begin();
-            for(const auto& el : fresh)
+            if(!style_fresh(fresh, matches, true) || m_media_lists.size() != media || !order_sheets(fresh))
             {
-                el->apply_stylesheet(*m_master_css);
-                if(m_mode == quirks_mode)
+                return false;
+            }
+        }
+        {
+            LITEHTML_PERF_SCOPE("update: new rules");
+            litehtml::css added;
+            if(!add_sheets(added))
+            {
+                return false;
+            }
+            if(!added.selectors().empty())
+            {
+                m_source->node = output->root;
+                if(dynamic_cast<html_tag&>(*m_root).has_rules_in(added) || !update_children(*m_source) ||
+                   !find_restyled(*m_source, added))
                 {
-                    el->apply_stylesheet(pre_parsed_quirks_css());
+                    return false;
                 }
-                el->parse_attributes();
-                m_styles.set_matches(matches);
-                el->apply_stylesheet(m_styles);
-                m_styles.set_matches(nullptr);
-                el->compute_styles();
-                if(!can_replace(*el))
+                fresh.clear();
+                collect_fresh(*m_source, text, fresh);
+                matches = std::make_shared<selector_matches>(m_rules);
+                if(!style_fresh(fresh, matches, false))
                 {
                     return false;
                 }
             }
         }
         m_container->exchange_selector_matches(matches);
-        if(m_css.size() != sheets || m_media_lists.size() != media)
-        {
-            return false;
-        }
 
         LITEHTML_PERF_SCOPE("update: render tree");
         resolve_generated_quotes();

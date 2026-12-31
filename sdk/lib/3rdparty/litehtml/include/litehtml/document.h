@@ -25,6 +25,7 @@ namespace litehtml
         std::string baseurl;
         std::string media;
         std::string url; // source URL of a linked stylesheet; empty for inline styles
+        std::weak_ptr<element> owner;
 
         css_text() = default;
 
@@ -51,6 +52,7 @@ namespace litehtml
         pixel_t              default_font_size = 0;
         pixel_t              point             = 0;
         std::shared_ptr<css> rules;
+        std::vector<std::int64_t> orders; // of the first rule of each sheet
 
         bool same_input(const parsed_stylesheets& other) const
         {
@@ -99,6 +101,7 @@ namespace litehtml
         };
         std::unique_ptr<source_node>         m_source;
         std::shared_ptr<const litehtml::css> m_rules;
+        std::shared_ptr<const parsed_stylesheets> m_parsed;
         fonts_map                     m_fonts;
         css_text::vector              m_css;
         litehtml::css                 m_styles;
@@ -246,7 +249,8 @@ namespace litehtml
         pixel_t height() const;
         pixel_t content_width() const;
         pixel_t content_height() const;
-        void    add_stylesheet(const char* str, const char* baseurl, const char* media, const char* url = nullptr);
+        void    add_stylesheet(const char* str, const char* baseurl, const char* media, const char* url = nullptr,
+                               const std::shared_ptr<element>& owner = nullptr);
         bool    on_mouse_over(pixel_t x, pixel_t y, pixel_t client_x, pixel_t client_y, mouse_modifiers modifiers,
                               const std::function<void(const position&)>& redraw_box);
         // Compatibility overload: no keyboard modifiers are pressed.
@@ -393,8 +397,16 @@ namespace litehtml
         bool         update_children(source_node& parent);
         bool         find_stale(source_node& parent, bool siblings, bool inside, selector_matches& matches);
         void         set_children(source_node& parent, const std::string& source);
-        static bool  can_replace(const element& el);
-        bool         can_drop(const source_node& node) const;
+        // Style sheets may come and go only while the sheets of the document are compared afterwards.
+        static bool  can_replace(const element& el, bool with_sheets);
+        static bool  can_drop(const source_node& node, bool with_sheets);
+        std::shared_ptr<parsed_stylesheets> collect_sheets() const;
+        void         parse_sheet(litehtml::css& rules, const css_text& sheet);
+        bool         order_sheets(const elements_list& fresh);
+        bool         add_sheets(litehtml::css& added);
+        bool         find_restyled(source_node& parent, const litehtml::css& added);
+        bool         style_fresh(const elements_list& fresh, const std::shared_ptr<selector_matches>& matches,
+                                 bool with_sheets);
         bool         styles_hold(element& el, bool siblings, bool contents, selector_matches& matches) const;
         void         collect_fresh(source_node& parent, const std::string& source, elements_list& fresh);
         bool         update_media_lists(const media_features& features);

@@ -6,6 +6,7 @@
 #include "document_container.h"
 
 #include <algorithm>
+#include <iterator>
 
 namespace litehtml
 {
@@ -516,19 +517,15 @@ namespace litehtml
         return true;
     }
 
-    media_query_list_list::vector css::share(const std::shared_ptr<const css>& origin)
+    namespace
     {
-        assert(origin && origin->m_lookup.built() && !origin->m_origin && m_selectors.empty());
-        std::unordered_map<const media_query_list_list*, media_query_list_list::ptr> copies;
-        media_query_list_list::vector                                                lists;
+        using media_copies = std::unordered_map<const media_query_list_list*, media_query_list_list::ptr>;
 
-        m_origin    = origin;
-        m_selectors = origin->m_selectors;
-        for(auto& selector : m_selectors)
+        void own_media(css_selector::ptr& selector, media_copies& copies, media_query_list_list::vector& lists)
         {
             if(!selector->m_media_query)
             {
-                continue;
+                return;
             }
             auto& copy = copies[selector->m_media_query.get()];
             if(!copy)
@@ -539,15 +536,93 @@ namespace litehtml
             selector                = std::make_shared<css_selector>(*selector);
             selector->m_media_query = copy;
         }
+    } // namespace
+
+    media_query_list_list::vector css::share(const std::shared_ptr<const css>& origin)
+    {
+        assert(origin && origin->m_lookup.built() && !origin->m_origin && m_selectors.empty());
+        media_copies                  copies;
+        media_query_list_list::vector lists;
+
+        m_origin    = origin;
+        m_selectors = origin->m_selectors;
+        for(auto& selector : m_selectors)
+        {
+            own_media(selector, copies, lists);
+        }
         return lists;
     }
 
-    void css::sort_selectors()
+    bool css::share_more(const std::shared_ptr<const css>& rules, css& added, media_query_list_list::vector& lists)
+    {
+        assert(m_origin && rules && rules->m_lookup.built() && !rules->m_origin && added.m_selectors.empty());
+        media_copies         copies;
+        css_selector::vector all;
+        const auto&          old  = m_origin->m_selectors;
+        std::size_t          next = 0;
+
+        all.reserve(rules->m_selectors.size());
+        for(const auto& selector : rules->m_selectors)
+        {
+            if(next < old.size() && old[next] == selector)
+            {
+                all.push_back(m_selectors[next++]);
+            } else
+            {
+                added.m_selectors.push_back(selector);
+                all.push_back(selector);
+                own_media(all.back(), copies, lists);
+            }
+        }
+        if(next < old.size())
+        {
+            added.m_selectors.clear();
+            lists.clear();
+            return false;
+        }
+        added.m_lookup.build(added.m_selectors);
+        m_selectors.swap(all);
+        m_origin = rules;
+        return true;
+    }
+
+    std::shared_ptr<css> css::join(const std::shared_ptr<const css>& origin, css& added)
+    {
+        assert(origin && origin->m_lookup.built() && !origin->m_origin && !added.m_origin && !added.has_layers());
+        auto joined = std::make_shared<css>();
+
+        joined->m_cascade_scope     = origin->m_cascade_scope;
+        joined->m_has_import        = origin->m_has_import || added.m_has_import;
+        joined->m_layers            = origin->m_layers ? origin->m_layers : origin;
+        joined->m_outer_layer.order = origin->m_outer_layer.order;
+        added.m_cascade_scope       = origin->m_cascade_scope;
+        added.sort_selectors(origin->m_outer_layer.order);
+        for(const auto& selector : added.m_selectors)
+        {
+            selector->m_layer = nullptr;
+        }
+        joined->m_selectors.reserve(origin->m_selectors.size() + added.m_selectors.size());
+        std::merge(origin->m_selectors.begin(), origin->m_selectors.end(), added.m_selectors.begin(),
+                   added.m_selectors.end(), std::back_inserter(joined->m_selectors),
+                   [&](const css_selector::ptr& v1, const css_selector::ptr& v2) { return joined->is_before(*v1, *v2); });
+        joined->m_lookup.build(joined->m_selectors);
+        return joined;
+    }
+
+    // Cascade layers take precedence over specificity, so the layer order is compared first.
+    bool css::is_before(const css_selector& v1, const css_selector& v2) const
+    {
+        const auto order1 = (v1.m_layer ? v1.m_layer : &m_outer_layer)->order;
+        const auto order2 = (v2.m_layer ? v2.m_layer : &m_outer_layer)->order;
+        return order1 != order2 ? order1 < order2 : v1 < v2;
+    }
+
+    void css::sort_selectors(std::uint32_t first_layer)
     {
         assert(!m_origin);
         // Flatten the cascade layer tree once all rules are parsed. Rules directly in a layer are sorted after the
         // rules of its nested layers, and unlayered rules are sorted last (see flatten_layers).
-        std::uint32_t order = 0;
+        std::uint32_t order = first_layer;
         flatten_layers(m_outer_layer, order);
 
         const auto layer_order = [this](const css_selector& selector) {
@@ -563,17 +638,8 @@ namespace litehtml
             }
         }
 
-        // Cascade layers take precedence over specificity, so the layer order is compared first.
         std::sort(m_selectors.begin(), m_selectors.end(),
-                  [&](const css_selector::ptr& v1, const css_selector::ptr& v2) {
-                      const auto order1 = layer_order(*v1);
-                      const auto order2 = layer_order(*v2);
-                      if(order1 != order2)
-                      {
-                          return order1 < order2;
-                      }
-                      return (*v1) < (*v2);
-                  });
+                  [this](const css_selector::ptr& v1, const css_selector::ptr& v2) { return is_before(*v1, *v2); });
 
         // The lookup depends on the selector order, which the sort above just established.
         m_lookup.build(m_selectors);

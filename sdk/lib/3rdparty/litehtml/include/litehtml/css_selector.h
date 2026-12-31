@@ -199,7 +199,7 @@ namespace litehtml
         using vector = std::vector<css_selector::ptr>;
 
         selector_specificity       m_specificity;
-        int                        m_order = 0;
+        std::int64_t               m_order = 0;
         css_selector::ptr          m_left;
         css_element_selector       m_right;
         css_combinator             m_combinator = combinator_descendant;

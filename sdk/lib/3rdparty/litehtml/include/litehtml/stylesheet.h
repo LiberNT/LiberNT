@@ -220,6 +220,9 @@ namespace litehtml
         selector_lookup m_lookup;
         // Set when the rules were taken over from another stylesheet, which then owns the layers and the lookup.
         std::shared_ptr<const css> m_origin;
+        // Owns the layers of the rules that were joined with others.
+        std::shared_ptr<const css> m_layers;
+        std::int64_t               m_next_order = 0;
         bool                       m_has_import = false;
         std::shared_ptr<selector_matches> m_matches;
 
@@ -254,6 +257,24 @@ namespace litehtml
         // state of one document, so the rules with a media query are copied and use the lists returned here.
         media_query_list_list::vector share(const std::shared_ptr<const css>& origin);
 
+        // The same when these rules are shared already and all of them are in rules too. The others are returned in
+        // added, which can only be used to look them up. Nothing changes when this fails.
+        bool share_more(const std::shared_ptr<const css>& rules, css& added, media_query_list_list::vector& lists);
+
+        // Sorts the rules of added, which must not have layers, into those of origin.
+        static std::shared_ptr<css> join(const std::shared_ptr<const css>& origin, css& added);
+
+        // Rules that are parsed from now on come after all rules with a lower order.
+        void set_next_order(std::int64_t order)
+        {
+            m_next_order = order;
+        }
+
+        bool has_layers() const
+        {
+            return !m_outer_layer.children.empty();
+        }
+
         void set_cascade_scope(std::uint32_t scope)
         {
             m_cascade_scope = scope;
@@ -264,7 +285,8 @@ namespace litehtml
                                   const media_query_list_list::ptr& media = nullptr, bool top_level = true,
                                   css_layer* layer = nullptr);
 
-        void sort_selectors();
+        // The layers are counted from first_layer.
+        void sort_selectors(std::uint32_t first_layer = 0);
 
       private:
         void parse_raw_rules(const raw_rule::vector& rules, const std::string& baseurl,
@@ -283,6 +305,7 @@ namespace litehtml
                                      css_layer* parent, bool& import_allowed);
         css_layer* find_or_create_layer(css_layer* parent, const std::vector<std::string>& name);
         css_layer* create_anonymous_layer(css_layer* parent);
+        bool       is_before(const css_selector& v1, const css_selector& v2) const;
         void       flatten_layers(css_layer& layer, std::uint32_t& order);
         void       add_selector(const css_selector::ptr& selector);
     };
@@ -290,7 +313,7 @@ namespace litehtml
     inline void css::add_selector(const css_selector::ptr& selector)
     {
         assert(!m_origin);
-        selector->m_order = static_cast<int>(m_selectors.size());
+        selector->m_order = m_next_order++;
         m_selectors.push_back(selector);
         m_lookup.invalidate();
     }

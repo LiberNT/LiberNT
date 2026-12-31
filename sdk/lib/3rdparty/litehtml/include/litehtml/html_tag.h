@@ -78,6 +78,8 @@ namespace litehtml
         // Whether the same rules as before match after the contents changed, or also the siblings. The ancestors,
         // the attributes and the style sheets have to be the same.
         bool        styles_hold(const litehtml::css& stylesheet, bool siblings, selector_matches& matches);
+        // Whether a rule of the stylesheet matches, now or in another state of the element.
+        bool        has_rules_in(const litehtml::css& stylesheet);
 
         bool is_white_space() const override;
         bool is_body() const override;

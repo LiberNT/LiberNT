@@ -15,7 +15,7 @@ void litehtml::el_style::parse_attributes()
     {
         el->get_text(text);
     }
-    get_document()->add_stylesheet(text.c_str(), nullptr, m_media.c_str());
+    get_document()->add_stylesheet(text.c_str(), nullptr, m_media.c_str(), nullptr, shared_from_this());
 }
 
 void litehtml::el_style::set_attr(const char* name, const char* val)
