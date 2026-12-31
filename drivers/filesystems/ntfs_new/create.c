@@ -2323,6 +2323,7 @@ NtfsRecheckOverwrittenFile(_In_ PVolumeContextBlock VolCB,
 {
     NtfsFileBasicInformation Basic;
     PNtfsFileRecord FreshRecord = NULL;
+    LARGE_INTEGER ZeroSize = {{0, 0}};
     ULONGLONG FileReference;
     NTSTATUS Status;
 
@@ -2345,6 +2346,9 @@ NtfsRecheckOverwrittenFile(_In_ PVolumeContextBlock VolCB,
     {
         Status = STATUS_ACCESS_DENIED;
     }
+    /* TODO: a named stream that is still mapped does not stop the overwrite of the file */
+    if (NT_SUCCESS(Status) && !MmCanFileBeTruncated(&FileCB->StreamCB->SectionObjectPointers, &ZeroSize))
+        Status = STATUS_USER_MAPPED_FILE;
     if (NT_SUCCESS(Status))
         Status = NtfsFileRecordRefresh(FileCB->FileRec, FreshRecord);
     if (FreshRecord)

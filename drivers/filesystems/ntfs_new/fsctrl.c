@@ -399,9 +399,9 @@ NtfsDeleteExternalBacking(
     NtfsReleaseMetadata(VolCB);
     if (NT_SUCCESS(Status))
     {
-        NtfsRefreshFileSizes(VolCB,
-                             FileCB,
-                             FileObject);
+        Status = NtfsRefreshFileSizes(VolCB,
+                                      FileCB,
+                                      FileObject);
         InterlockedOr((volatile LONG *)&FileObject->Flags, FO_FILE_MODIFIED | FO_FILE_SIZE_CHANGED);
     }
     ExReleaseResourceLite(NtfsGetMainResource(FileCB));

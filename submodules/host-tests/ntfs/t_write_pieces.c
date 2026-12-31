@@ -99,11 +99,12 @@ NTSTATUS NtfsFileRecordWriteFileData(NtfsFileRecord *FileRecord, AttributeType T
     return STATUS_SUCCESS;
 }
 
-VOID NtfsRefreshFileSizes(PVolumeContextBlock VolCB, PFileContextBlock FileCB, PFILE_OBJECT FileObject)
+NTSTATUS NtfsRefreshFileSizes(PVolumeContextBlock VolCB, PFileContextBlock FileCB, PFILE_OBJECT FileObject)
 {
     HOST_CHECK(ExIsResourceAcquiredExclusiveLite(NtfsGetMainResource(FileCB)));
     HOST_CHECK(!ExIsResourceAcquiredSharedLite(&VolCB->MetadataResource));
     Refreshes++;
+    return STATUS_SUCCESS;
 }
 
 BOOLEAN NtfsPurgeStreamCache(PFileContextBlock FileCB, PFILE_OBJECT FileObject, PLARGE_INTEGER Offset, ULONG Length)

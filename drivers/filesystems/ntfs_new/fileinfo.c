@@ -1134,7 +1134,28 @@ GetFileBothDirectoryInformation(_In_    PVolumeContextBlock VolCB,
     return Status;
  }
 
-VOID
+NTSTATUS
+NtfsSetCacheSizes(_In_ PFILE_OBJECT FileObject,
+                  _In_ PFSRTL_ADVANCED_FCB_HEADER Header)
+{
+    NTSTATUS Status;
+
+    _SEH2_TRY
+    {
+        Status = CcSetFileSizesEx(FileObject, (PCC_FILE_SIZES)&Header->AllocationSize);
+    }
+    _SEH2_EXCEPT(FsRtlIsNtstatusExpected(_SEH2_GetExceptionCode()) ?
+                 EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    /* FIXME: pages behind the new end that are still in use stay in the cache until the next change of the size */
+    return Status == STATUS_PURGE_FAILED ? STATUS_SUCCESS : Status;
+}
+
+NTSTATUS
 NtfsRefreshFileSizes(_In_ PVolumeContextBlock VolCB,
                      _In_ PFileContextBlock FileCB,
                      _In_opt_ PFILE_OBJECT FileObject)
@@ -1144,9 +1165,10 @@ NtfsRefreshFileSizes(_In_ PVolumeContextBlock VolCB,
     BOOLEAN SizePending;
     LONGLONG FileSize;
     LONGLONG ValidDataLength;
+    NTSTATUS Status = STATUS_SUCCESS;
 
     if (!FileCB || !FileCB->FileRec)
-        return;
+        return STATUS_SUCCESS;
     ASSERT(ExIsResourceAcquiredExclusiveLite(NtfsGetMainResource(FileCB)));
     Header = NtfsGetCommonFcbHeader(FileCB);
     SizePending = FileCB->StreamCB && FileCB->StreamCB->SizePending;
@@ -1198,14 +1220,14 @@ NtfsRefreshFileSizes(_In_ PVolumeContextBlock VolCB,
 
     if (FileObject && CcIsFileCached(FileObject))
     {
-        CcSetFileSizes(FileObject, (PCC_FILE_SIZES)&Header->AllocationSize);
+        Status = NtfsSetCacheSizes(FileObject, Header);
     }
     /* Cc dereferences its map assuming allocation covers the data. */
     if (Header->AllocationSize.QuadPart < Header->FileSize.QuadPart)
     {
         Header->AllocationSize.QuadPart = Header->FileSize.QuadPart;
     }
-
+    return Status;
 }
 
 /*
@@ -3764,9 +3786,19 @@ NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             (NtfsFileRecordGetHeader(FileCB->FileRec)->Flags & FR_IS_DIRECTORY))
             InterlockedIncrement(&VolCB->DirGeneration);
 
-        NtfsRefreshFileSizes(VolCB,
-                             FileCB,
-                             FileObject);
+        Status = NtfsRefreshFileSizes(VolCB,
+                                      FileCB,
+                                      FileObject);
+        if (AllocationRequest)
+        {
+            Status = STATUS_SUCCESS;
+        }
+        else if (!NT_SUCCESS(Status) &&
+                 NT_SUCCESS(NtfsFileRecordSetFileDataSize(FileCB->FileRec, FileCB->RequestedType,
+                                                          FileCB->RequestedStream, UsnOldSize)))
+        {
+            (VOID)NtfsRefreshFileSizes(VolCB, FileCB, FileObject);
+        }
         if (AllocationRequest && FileCB->StreamCB && FileCB->RequestedType == TypeData)
         {
             InterlockedExchange(&FileCB->StreamCB->TrimOnClose,

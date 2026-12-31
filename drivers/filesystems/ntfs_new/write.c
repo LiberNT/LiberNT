@@ -174,6 +174,13 @@ NtfsWritePagingRuns(_In_ PVolumeContextBlock VolCB, _In_ PFileContextBlock FileC
 }
 
 static
+VOID
+NtfsUndoCachedGrowth(_In_ PVolumeContextBlock VolCB,
+                     _In_ PFileContextBlock FileCB,
+                     _In_ PFILE_OBJECT FileObj,
+                     _In_ PNTFS_CACHED_GROWTH Growth);
+
+static
 BOOLEAN
 NtfsGrowForCachedWrite(_In_ PVolumeContextBlock VolCB,
                        _In_ PFileContextBlock FileCB,
@@ -255,8 +262,11 @@ NtfsGrowForCachedWrite(_In_ PVolumeContextBlock VolCB,
     WriteBooleanRelease(&FileCB->StreamCB->SizePending, !SizePersisted);
     ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB));
 
-    if (FileObj->PrivateCacheMap != NULL)
-        CcSetFileSizes(FileObj, (PCC_FILE_SIZES)&Header->AllocationSize);
+    if (FileObj->PrivateCacheMap != NULL && !NT_SUCCESS(NtfsSetCacheSizes(FileObj, Header)))
+    {
+        NtfsUndoCachedGrowth(VolCB, FileCB, FileObj, Growth);
+        return FALSE;
+    }
     InterlockedOr((volatile LONG *)&FileObj->Flags, FO_FILE_SIZE_CHANGED);
     FileCB->NotifyFilter |= FILE_NOTIFY_CHANGE_SIZE;
     return TRUE;
@@ -294,7 +304,7 @@ NtfsUndoCachedGrowth(_In_ PVolumeContextBlock VolCB,
     ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB));
 
     if (FileObj->PrivateCacheMap != NULL)
-        CcSetFileSizes(FileObj, (PCC_FILE_SIZES)&Header->AllocationSize);
+        (VOID)NtfsSetCacheSizes(FileObj, Header);
 }
 
 NTSTATUS
@@ -1453,7 +1463,7 @@ WriteDone:
     if (NT_SUCCESS(Status))
     {
         if (!PagingIo && !ThroughRuns)
-            NtfsRefreshFileSizes(VolCB, FileCB, FileObj);
+            CacheStatus = NtfsRefreshFileSizes(VolCB, FileCB, FileObj);
         if (!PagingIo && Length != 0 && RequestedType == TypeData &&
             !NtfsPurgeStreamCache(FileCB, FileObj, &ByteOffset, Length) &&
             WriteThrough &&
@@ -1462,7 +1472,7 @@ WriteDone:
         {
             if (Buffer)
                 NtfsUpdateStreamCache(FileCB, FileObj, &ByteOffset, Buffer, Length);
-            else
+            else if (NT_SUCCESS(CacheStatus))
                 CacheStatus = NtfsUpdateStreamCacheInPieces(FileCB, FileObj, ByteOffset.QuadPart, Irp->MdlAddress,
                                                             Length);
         }
