@@ -1,48 +1,48 @@
 /*
  * PROJECT:     LiberNT KernelBase
- * LICENSE:     See COPYING in the top level directory
- * PURPOSE:     Loading and freeing libraries
- * COPYRIGHT:   Aleksey Bragin <aleksey@reactos.org>
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Loading, finding and freeing modules
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#define WIN32_NO_STATUS
-#include <stdarg.h>
-#include <windef.h>
-#include <winbase.h>
-#define NTOS_MODE_USER
-#include <ndk/cmfuncs.h>
-#include <ndk/exfuncs.h>
-#include <ndk/iofuncs.h>
-#include <ndk/kefuncs.h>
-#include <ndk/ldrfuncs.h>
-#include <ndk/mmfuncs.h>
-#include <ndk/obfuncs.h>
-#include <ndk/psfuncs.h>
-#include <ndk/rtlfuncs.h>
-#include <ndk/umfuncs.h>
-#include <pseh/pseh2.h>
+#include "loader.h"
 
 #define NDEBUG
 #include <debug.h>
 
-DWORD WINAPI BaseSetLastNTError(IN NTSTATUS Status);
+#define BASEP_LOAD_AS_RESOURCE (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE | LOAD_LIBRARY_AS_IMAGE_RESOURCE)
+#define BASEP_LOAD_SEARCH_FLAGS (LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_APPLICATION_DIR | \
+                                 LOAD_LIBRARY_SEARCH_USER_DIRS | LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)
+#define BASEP_LOAD_VALID_FLAGS 0x0000FFFF
 
-static PLDR_DATA_TABLE_ENTRY BasepExeLdrEntry;
+#define BASEP_LOAD_PACKAGED_LIBRARY 0x00000004
 
-static
-VOID
-NTAPI
-BasepLocateExeLdrEntry(IN PLDR_DATA_TABLE_ENTRY Entry,
-                       IN PVOID Context,
-                       OUT BOOLEAN *StopEnumeration)
+#define BASEP_MODULE_EXCLUSIVE_FLAGS (GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT)
+
+static BOOL
+BasepModuleResult(
+    _In_ NTSTATUS Status)
 {
-    ASSERT(Entry);
-    ASSERT(Context);
-    ASSERT(StopEnumeration);
+    if (!NT_SUCCESS(Status))
+        BaseSetLastNTError(Status);
+    return NT_SUCCESS(Status);
+}
 
-    if (!BasepExeLdrEntry && Entry->DllBase == Context)
-        BasepExeLdrEntry = Entry;
-    *StopEnumeration = BasepExeLdrEntry != NULL;
+/* The name functions follow the code page SetFileApisToOEM chose */
+static NTSTATUS
+BasepModuleNameToUnicode(
+    _In_ PCSTR Name,
+    _Out_ PUNICODE_STRING Wide)
+{
+    ANSI_STRING String;
+    NTSTATUS Status;
+
+    Status = RtlInitAnsiStringEx(&String, Name);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (AreFileApisANSI())
+        return RtlAnsiStringToUnicodeString(Wide, &String, TRUE);
+    return RtlOemStringToUnicodeString(Wide, &String, TRUE);
 }
 
 typedef struct _BASEP_EXCLUSIVE_DATAFILE
@@ -54,9 +54,8 @@ typedef struct _BASEP_EXCLUSIVE_DATAFILE
 
 static LIST_ENTRY BasepExclusiveDatafileList = { &BasepExclusiveDatafileList, &BasepExclusiveDatafileList };
 
-static
-VOID
-BasepCloseExclusiveDatafile(HMODULE Module)
+static VOID
+BasepCloseExclusiveDatafile(_In_ HMODULE Module)
 {
     PLIST_ENTRY Entry;
     PBASEP_EXCLUSIVE_DATAFILE Datafile = NULL;
@@ -82,148 +81,105 @@ BasepCloseExclusiveDatafile(HMODULE Module)
     }
 }
 
-static
-NTSTATUS
-BasepLoadLibraryAsDatafile(PWSTR Path, LPCWSTR Name, DWORD Flags, HMODULE *hModule)
+/* Maps a file for its resources only; the low bits of the handle tell how it was mapped */
+static NTSTATUS
+BasepMapDatafile(
+    _In_ PCWSTR FileName,
+    _In_ ULONG Flags,
+    _Out_ HMODULE *Module)
 {
-    WCHAR FilenameW[MAX_PATH];
-    HANDLE hFile = INVALID_HANDLE_VALUE;
-    HANDLE hMapping;
-    NTSTATUS Status;
-    PVOID lpBaseAddress = NULL;
+    BOOLEAN ImageMapping = (Flags & LOAD_LIBRARY_AS_IMAGE_RESOURCE) != 0;
+    BOOLEAN Exclusive = !ImageMapping && (Flags & LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE);
+    PBASEP_EXCLUSIVE_DATAFILE Datafile = NULL;
+    PVOID Base = NULL, Previous;
+    HANDLE File, Section;
     SIZE_T ViewSize = 0;
-    DWORD Protect = PAGE_READONLY;
-    PVOID ArbitraryUserPointer;
-    //PUNICODE_STRING OriginalName;
-    //UNICODE_STRING dotDLL = RTL_CONSTANT_STRING(L".DLL");
+    NTSTATUS Status;
 
-    /* Zero out handle value */
-    *hModule = 0;
-
-    DPRINT("BasepLoadLibraryAsDatafile(%S %S %p)\n", Path, Name, hModule);
-
-    /*Status = RtlDosApplyFileIsolationRedirection_Ustr(TRUE,
-                                                      Name,
-                                                      &dotDLL,
-                                                      RedirName,
-                                                      RedirName2,
-                                                      &OriginalName2,
-                                                      NULL,
-                                                      NULL,
-                                                      NULL);*/
-
-    /* Try to search for it */
-    if (!SearchPathW(Path,
-                     Name,
-                     L".DLL",
-                     sizeof(FilenameW) / sizeof(FilenameW[0]),
-                     FilenameW,
-                     NULL))
-    {
-        /* Return last status value directly */
+    *Module = NULL;
+    File = CreateFileW(FileName, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (File == INVALID_HANDLE_VALUE)
         return NtCurrentTeb()->LastStatusValue;
-    }
 
-    /* Open this file we found */
-    hFile = CreateFileW(FilenameW,
-                        GENERIC_READ,
-                        FILE_SHARE_READ | FILE_SHARE_DELETE,
-                        NULL,
-                        OPEN_EXISTING,
-                        0,
-                        0);
-
-    /* If opening failed - return last status value */
-    if (hFile == INVALID_HANDLE_VALUE) return NtCurrentTeb()->LastStatusValue;
-
-    if (Flags & LOAD_LIBRARY_AS_IMAGE_RESOURCE)
-        Protect |= SEC_IMAGE_NO_EXECUTE;
-
-    /* Create file mapping */
-    hMapping = CreateFileMappingW(hFile, NULL, Protect, 0, 0, NULL);
-
-    if (!(Flags & LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE) || (Flags & LOAD_LIBRARY_AS_IMAGE_RESOURCE))
+    Section = CreateFileMappingW(File, NULL, ImageMapping ? PAGE_READONLY | SEC_IMAGE_NO_EXECUTE : PAGE_READONLY, 0, 0, NULL);
+    if (Section)
     {
-        CloseHandle(hFile);
-        hFile = INVALID_HANDLE_VALUE;
+        /* A debugger reads the name of the file from here while the view is mapped */
+        Previous = NtCurrentTeb()->NtTib.ArbitraryUserPointer;
+        NtCurrentTeb()->NtTib.ArbitraryUserPointer = (PVOID)FileName;
+        Status = NtMapViewOfSection(Section, NtCurrentProcess(), &Base, 0, 0, NULL, &ViewSize, ViewShare, 0, PAGE_READONLY);
+        NtCurrentTeb()->NtTib.ArbitraryUserPointer = Previous;
+        NtClose(Section);
     }
-
-    /* If creating file mapping failed - return last status value */
-    if (!hMapping)
+    else
     {
-        if (hFile != INVALID_HANDLE_VALUE) CloseHandle(hFile);
-        return NtCurrentTeb()->LastStatusValue;
+        Status = NtCurrentTeb()->LastStatusValue;
     }
 
-    /* Map view of section */
-    ArbitraryUserPointer = NtCurrentTeb()->NtTib.ArbitraryUserPointer;
-    NtCurrentTeb()->NtTib.ArbitraryUserPointer = FilenameW;
-    Status = NtMapViewOfSection(hMapping,
-                                NtCurrentProcess(),
-                                &lpBaseAddress,
-                                0,
-                                0,
-                                0,
-                                &ViewSize,
-                                ViewShare,
-                                0,
-                                PAGE_READONLY);
-    NtCurrentTeb()->NtTib.ArbitraryUserPointer = ArbitraryUserPointer;
-
-    /* Close handle to the section */
-    CloseHandle(hMapping);
-
-    /* If mapping view of section failed - return last status value */
+    if (NT_SUCCESS(Status) && !RtlImageNtHeader(Base))
+        Status = STATUS_INVALID_IMAGE_FORMAT;
+    if (NT_SUCCESS(Status) && Exclusive)
+    {
+        Datafile = RtlAllocateHeap(RtlGetProcessHeap(), 0, sizeof(*Datafile));
+        if (!Datafile)
+            Status = STATUS_NO_MEMORY;
+    }
     if (!NT_SUCCESS(Status))
     {
-        if (hFile != INVALID_HANDLE_VALUE) CloseHandle(hFile);
+        if (Base)
+            NtUnmapViewOfSection(NtCurrentProcess(), Base);
+        NtClose(File);
         return Status;
     }
 
-    /* Make sure it's a valid PE file */
-    if (!RtlImageNtHeader(lpBaseAddress))
+    ASSERT(((ULONG_PTR)Base & 3) == 0);
+    *Module = (HMODULE)((ULONG_PTR)Base | (ImageMapping ? 2 : 1));
+    if (!Exclusive)
     {
-        /* Unmap the view and return failure status */
-        UnmapViewOfFile(lpBaseAddress);
-        if (hFile != INVALID_HANDLE_VALUE) CloseHandle(hFile);
-        return STATUS_INVALID_IMAGE_FORMAT;
+        NtClose(File);
+        return STATUS_SUCCESS;
     }
 
-    /* Tag the handle according to the resource mapping type. */
-    if (Flags & LOAD_LIBRARY_AS_IMAGE_RESOURCE)
-        *hModule = (HMODULE)((ULONG_PTR)lpBaseAddress | 2);
-    else
-        *hModule = (HMODULE)((ULONG_PTR)lpBaseAddress | 1);
-
-    if (hFile != INVALID_HANDLE_VALUE)
-    {
-        PBASEP_EXCLUSIVE_DATAFILE Datafile = RtlAllocateHeap(RtlGetProcessHeap(), 0, sizeof(*Datafile));
-
-        if (!Datafile)
-        {
-            UnmapViewOfFile(lpBaseAddress);
-            CloseHandle(hFile);
-            *hModule = 0;
-            return STATUS_NO_MEMORY;
-        }
-
-        Datafile->Module = *hModule;
-        Datafile->File = hFile;
-        RtlAcquirePebLock();
-        InsertHeadList(&BasepExclusiveDatafileList, &Datafile->Entry);
-        RtlReleasePebLock();
-    }
-
-    /* Load alternate resource module */
-    //LdrLoadAlternateResourceModule(*hModule, FilenameW);
-
+    /* The open file keeps writers out until the module is freed */
+    Datafile->Module = *Module;
+    Datafile->File = File;
+    RtlAcquirePebLock();
+    InsertHeadList(&BasepExclusiveDatafileList, &Datafile->Entry);
+    RtlReleasePebLock();
     return STATUS_SUCCESS;
 }
 
-static
-BOOLEAN
-BasepIsMissingPrivateDll(IN LPCWSTR lpLibFileName,
-                         IN NTSTATUS Status)
+static NTSTATUS
+BasepLoadLibraryAsDatafile(
+    _In_ PCWSTR Path,
+    _In_ PCWSTR Name,
+    _In_ ULONG Flags,
+    _Out_ HMODULE *Module)
+{
+    PWSTR FileName;
+    DWORD Length, Copied;
+    NTSTATUS Status;
+
+    *Module = NULL;
+    Length = SearchPathW(Path, Name, L".DLL", 0, NULL, NULL);
+    if (!Length)
+        return NtCurrentTeb()->LastStatusValue;
+    FileName = RtlAllocateHeap(RtlGetProcessHeap(), 0, Length * sizeof(WCHAR));
+    if (!FileName)
+        return STATUS_NO_MEMORY;
+
+    Copied = SearchPathW(Path, Name, L".DLL", Length, FileName, NULL);
+    if (Copied && Copied < Length)
+        Status = BasepMapDatafile(FileName, Flags, Module);
+    else
+        Status = STATUS_OBJECT_NAME_NOT_FOUND;
+    RtlFreeHeap(RtlGetProcessHeap(), 0, FileName);
+    return Status;
+}
+
+static BOOLEAN
+BasepIsMissingPrivateDll(_In_ PCWSTR Name,
+                         _In_ NTSTATUS Status)
 {
     static const PCWSTR SystemDirectories[] = { L"\\System32\\", L"\\SysWOW64\\" };
     UNICODE_STRING FileName, Prefix;
@@ -231,17 +187,17 @@ BasepIsMissingPrivateDll(IN LPCWSTR lpLibFileName,
     RTL_PATH_TYPE PathType;
     ULONG Index;
 
-    if (Status != STATUS_DLL_NOT_FOUND || !lpLibFileName)
+    if (Status != STATUS_DLL_NOT_FOUND)
         return FALSE;
 
-    PathType = RtlDetermineDosPathNameType_U(lpLibFileName);
+    PathType = RtlDetermineDosPathNameType_U(Name);
     if (PathType != RtlPathTypeDriveAbsolute && PathType != RtlPathTypeUncAbsolute)
         return FALSE;
 
-    if (RtlDoesFileExists_U(lpLibFileName))
+    if (RtlDoesFileExists_U(Name))
         return FALSE;
 
-    RtlInitUnicodeString(&FileName, lpLibFileName);
+    RtlInitUnicodeString(&FileName, Name);
     RtlInitEmptyUnicodeString(&Prefix, Buffer, sizeof(Buffer));
     if (NT_SUCCESS(RtlAppendUnicodeToString(&Prefix, SharedUserData->NtSystemRoot)) &&
         NT_SUCCESS(RtlAppendUnicodeToString(&Prefix, L"\\System32\\DriverStore\\")) &&
@@ -264,9 +220,8 @@ BasepIsMissingPrivateDll(IN LPCWSTR lpLibFileName,
     return TRUE;
 }
 
-static
-BOOLEAN
-BasepIsKnownDll(IN PUNICODE_STRING DllName)
+static BOOLEAN
+BasepIsKnownDll(_In_ PUNICODE_STRING DllName)
 {
     UNICODE_STRING SectionName;
     OBJECT_ATTRIBUTES ObjectAttributes;
@@ -303,11 +258,10 @@ BasepIsKnownDll(IN PUNICODE_STRING DllName)
     return TRUE;
 }
 
-static
-NTSTATUS
-BasepLoadDllWithoutSearch(IN PULONG DllCharacteristics,
-                          IN PUNICODE_STRING DllName,
-                          OUT PVOID *BaseAddress)
+static NTSTATUS
+BasepLoadDllWithoutSearch(_In_ PULONG DllCharacteristics,
+                          _In_ PUNICODE_STRING DllName,
+                          _Out_ PVOID *BaseAddress)
 {
     NTSTATUS Status;
 
@@ -326,223 +280,416 @@ BasepLoadDllWithoutSearch(IN PULONG DllCharacteristics,
     return LdrLoadDll(NULL, DllCharacteristics, DllName, BaseAddress);
 }
 
-/*
- * @implemented
- */
-HINSTANCE
-WINAPI
-DECLSPEC_HOTPATCH
-LoadLibraryExW(LPCWSTR lpLibFileName,
-               HANDLE hFile,
-               DWORD dwFlags)
+static VOID
+BasepLogFailedLoad(
+    _In_ PCWSTR Name,
+    _In_ ULONG Flags,
+    _In_ NTSTATUS Status)
 {
-    UNICODE_STRING DllName;
-    HINSTANCE hInst;
-    NTSTATUS Status = STATUS_UNSUCCESSFUL;
-    PWSTR SearchPath;
-    ULONG DllCharacteristics = 0;
-    PWSTR UnknownPath;
-    BOOL FreeString = FALSE;
-    ULONG SearchFlags = dwFlags & (LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
-                                   LOAD_LIBRARY_SEARCH_APPLICATION_DIR |
-                                   LOAD_LIBRARY_SEARCH_USER_DIRS |
-                                   LOAD_LIBRARY_SEARCH_SYSTEM32 |
-                                   LOAD_LIBRARY_SEARCH_DEFAULT_DIRS |
-                                   LOAD_WITH_ALTERED_SEARCH_PATH);
+    PVOID Callers[4] = { NULL };
+    ULONG Count, i;
 
-    /* Windows 11 reads the altered search path as the DLL load directory once a search flag is given */
-    if ((SearchFlags & LOAD_WITH_ALTERED_SEARCH_PATH) && (SearchFlags & ~LOAD_WITH_ALTERED_SEARCH_PATH))
+    if (BasepIsMissingPrivateDll(Name, Status))
+        DPRINT("LoadLibraryExW(%ls, 0x%lx) failing with status %lx\n", Name, Flags, Status);
+    else
+        DPRINT1("LoadLibraryExW(%ls, 0x%lx) failing with status %lx\n", Name, Flags, Status);
+
+    Count = RtlWalkFrameChain(Callers, RTL_NUMBER_OF(Callers), 0);
+    for (i = 0; i < Count; i++)
+    {
+        PLDR_DATA_TABLE_ENTRY Entry;
+
+        if (NT_SUCCESS(LdrFindEntryForAddress(Callers[i], &Entry)))
+            DPRINT("    frame %lu: %p ('%wZ' + 0x%Ix)\n", i, Callers[i], &Entry->BaseDllName, (ULONG_PTR)Callers[i] - (ULONG_PTR)Entry->DllBase);
+        else
+            DPRINT("    frame %lu: %p\n", i, Callers[i]);
+    }
+}
+
+static NTSTATUS
+BasepLoadLibrary(
+    _In_ PUNICODE_STRING Name,
+    _In_ ULONG Flags,
+    _Out_ HMODULE *Module)
+{
+    ULONG SearchFlags = Flags & (BASEP_LOAD_SEARCH_FLAGS | LOAD_WITH_ALTERED_SEARCH_PATH);
+    ULONG Characteristics = (Flags & DONT_RESOLVE_DLL_REFERENCES) ? IMAGE_FILE_EXECUTABLE_IMAGE : 0;
+    BOOLEAN AsResource = (Flags & BASEP_LOAD_AS_RESOURCE) != 0;
+    PWSTR Path, Unused;
+    NTSTATUS Status;
+
+    *Module = NULL;
+
+    /* With a search flag the altered search path means the directory of the DLL */
+    if ((SearchFlags & LOAD_WITH_ALTERED_SEARCH_PATH) && (SearchFlags & BASEP_LOAD_SEARCH_FLAGS))
         SearchFlags = (SearchFlags & ~LOAD_WITH_ALTERED_SEARCH_PATH) | LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR;
 
-    /* Check for any flags LdrLoadDll might be interested in */
-    if (dwFlags & DONT_RESOLVE_DLL_REFERENCES)
-    {
-        /* Tell LDR to treat it as an EXE */
-        DllCharacteristics = IMAGE_FILE_EXECUTABLE_IMAGE;
-    }
-
-    /* Build up a unicode dll name from null-terminated string */
-    if (!lpLibFileName || !*lpLibFileName)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return NULL;
-    }
-
-    RtlInitUnicodeString(&DllName, (LPWSTR)lpLibFileName);
-
-    /* Lazy-initialize BasepExeLdrEntry */
-    if (!BasepExeLdrEntry)
-        LdrEnumerateLoadedModules(0, BasepLocateExeLdrEntry, NtCurrentPeb()->ImageBaseAddress);
-
-    /* Check if that module is our exe*/
-    if (BasepExeLdrEntry && !(dwFlags & (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE | LOAD_LIBRARY_AS_IMAGE_RESOURCE)) &&
-        DllName.Length == BasepExeLdrEntry->FullDllName.Length)
-    {
-        /* Lengths match and it's not a datafile, so perform name comparison */
-        if (RtlEqualUnicodeString(&DllName, &BasepExeLdrEntry->FullDllName, TRUE))
-        {
-            /* That's us! */
-            return BasepExeLdrEntry->DllBase;
-        }
-    }
-
-    /* Check for trailing spaces and remove them if necessary */
-    if (DllName.Buffer[DllName.Length/sizeof(WCHAR) - 1] == L' ')
-    {
-        RtlCreateUnicodeString(&DllName, (LPWSTR)lpLibFileName);
-        while (DllName.Length > sizeof(WCHAR) &&
-            DllName.Buffer[DllName.Length/sizeof(WCHAR) - 1] == L' ')
-        {
-            DllName.Length -= sizeof(WCHAR);
-        }
-        DllName.Buffer[DllName.Length/sizeof(WCHAR)] = UNICODE_NULL;
-        FreeString = TRUE;
-    }
-
-    Status = LdrGetDllPath(DllName.Buffer, SearchFlags, &SearchPath, &UnknownPath);
+    Status = LdrGetDllPath(Name->Buffer, SearchFlags, &Path, &Unused);
     if (Status == STATUS_INVALID_PARAMETER)
     {
-        /* Windows still returns a loaded module or a KnownDLL for a bare name */
-        if (RtlDetermineDosPathNameType_U(DllName.Buffer) == RtlPathTypeRelative &&
-            !wcschr(DllName.Buffer, L'\\') && !wcschr(DllName.Buffer, L'/') &&
-            !(dwFlags & (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE | LOAD_LIBRARY_AS_IMAGE_RESOURCE)))
+        /* A bare name still finds a loaded module or a known DLL */
+        if (!AsResource && !wcspbrk(Name->Buffer, L"\\/") &&
+            RtlDetermineDosPathNameType_U(Name->Buffer) == RtlPathTypeRelative)
         {
-            Status = BasepLoadDllWithoutSearch(&DllCharacteristics, &DllName, (PVOID*)&hInst);
+            Status = BasepLoadDllWithoutSearch(&Characteristics, Name, (PVOID *)Module);
         }
-
-        if (FreeString) RtlFreeUnicodeString(&DllName);
-        if (!NT_SUCCESS(Status))
-        {
-            BaseSetLastNTError(Status);
-            return NULL;
-        }
-        return hInst;
+        return Status;
     }
     if (!NT_SUCCESS(Status))
-        SearchPath = NULL;
-    if (!SearchPath)
-    {
-        /* Getting DLL path failed, so set last error, free mem and return */
-        BaseSetLastNTError(STATUS_NO_MEMORY);
-        if (FreeString) RtlFreeUnicodeString(&DllName);
-        return NULL;
-    }
+        return Status;
+    ASSERT(Path != NULL);
 
-    if (dwFlags & (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE | LOAD_LIBRARY_AS_IMAGE_RESOURCE))
+    if (AsResource)
     {
         _SEH2_TRY
         {
-            /* If the image is loaded as a datafile, try to get its handle */
-            Status = LdrGetDllHandleEx(0, SearchPath, NULL, &DllName, (PVOID*)&hInst);
+            Status = LdrGetDllHandleEx(0, Path, NULL, Name, (PVOID *)Module);
             if (!NT_SUCCESS(Status))
-            {
-                /* It's not loaded yet - so load it up */
-                Status = BasepLoadLibraryAsDatafile(SearchPath, DllName.Buffer, dwFlags, &hInst);
-            }
+                Status = BasepLoadLibraryAsDatafile(Path, Name->Buffer, Flags, Module);
         }
         _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
         {
             Status = _SEH2_GetExceptionCode();
-        } _SEH2_END;
-        goto done;
-    }
-
-    /* Call the API Properly */
-    Status = LdrLoadDll(SearchPath,
-                        &DllCharacteristics,
-                        &DllName,
-                        (PVOID*)&hInst);
-
-
-done:
-    /* Free SearchPath buffer */
-    RtlFreeHeap(RtlGetProcessHeap(), 0, SearchPath);
-
-    /* Free DllName string if it was dynamically allocated */
-    if (FreeString) RtlFreeUnicodeString(&DllName);
-
-    /* Set last error in failure case */
-    if (!NT_SUCCESS(Status))
-    {
-        PVOID Callers[4] = { NULL };
-        ULONG CallerCount, Frame;
-
-        if (BasepIsMissingPrivateDll(lpLibFileName, Status))
-            DPRINT("LoadLibraryExW(%ls, dwFlags 0x%lx) failing with status %lx\n",
-                   lpLibFileName, dwFlags, Status);
-        else
-            DPRINT1("LoadLibraryExW(%ls, dwFlags 0x%lx) failing with status %lx\n",
-                    lpLibFileName, dwFlags, Status);
-
-        /* Log the caller chain, so the log identifies who issued the load */
-        CallerCount = RtlWalkFrameChain(Callers, RTL_NUMBER_OF(Callers), 0);
-        for (Frame = 0; Frame < CallerCount; Frame++)
-        {
-            PLDR_DATA_TABLE_ENTRY LdrEntry;
-            UNICODE_STRING ModuleName = RTL_CONSTANT_STRING(L"<unknown>");
-            ULONG_PTR Offset = 0;
-
-            if (NT_SUCCESS(LdrFindEntryForAddress(Callers[Frame], &LdrEntry)))
-            {
-                ModuleName = LdrEntry->BaseDllName;
-                Offset = (ULONG_PTR)Callers[Frame] - (ULONG_PTR)LdrEntry->DllBase;
-            }
-            DPRINT("    frame %lu: %p ('%wZ' + 0x%Ix)\n",
-                   Frame, Callers[Frame], &ModuleName, Offset);
         }
-
-        BaseSetLastNTError(Status);
-        return NULL;
-    }
-
-    /* Return loaded module handle */
-    return hInst;
-}
-
-/*
- * @implemented
- */
-BOOL
-WINAPI
-DECLSPEC_HOTPATCH
-FreeLibrary(HINSTANCE hLibModule)
-{
-    NTSTATUS Status;
-    PIMAGE_NT_HEADERS NtHeaders;
-
-    if (LDR_IS_RESOURCE(hLibModule))
-    {
-        /* This is a datafile or image-resource module, check if it's valid. */
-        NtHeaders = RtlImageNtHeader((PVOID)((ULONG_PTR)hLibModule & ~(ULONG_PTR)3));
-
-        if (NtHeaders)
-        {
-            /* Unmap view */
-            Status = NtUnmapViewOfSection(NtCurrentProcess(), (PVOID)((ULONG_PTR)hLibModule & ~(ULONG_PTR)3));
-            BasepCloseExclusiveDatafile(hLibModule);
-
-            /* Unload alternate resource module */
-            LdrUnloadAlternateResourceModule(hLibModule);
-        }
-        else
-            Status = STATUS_INVALID_IMAGE_FORMAT;
+        _SEH2_END;
     }
     else
     {
-        /* Just unload it */
-        Status = LdrUnloadDll((PVOID)hLibModule);
+        Status = LdrLoadDll(Path, &Characteristics, Name, (PVOID *)Module);
+    }
+    RtlReleasePath(Path);
+
+    if (!NT_SUCCESS(Status))
+        BasepLogFailedLoad(Name->Buffer, Flags, Status);
+    return Status;
+}
+
+HMODULE
+WINAPI
+DECLSPEC_HOTPATCH
+LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, DWORD dwFlags)
+{
+    UNICODE_STRING Name, Trimmed = { 0 };
+    HMODULE Module = NULL;
+    NTSTATUS Status;
+    ULONG Length;
+
+    Status = RtlInitUnicodeStringEx(&Name, lpLibFileName);
+    if (NT_SUCCESS(Status))
+    {
+        for (Length = Name.Length / sizeof(WCHAR); Length && Name.Buffer[Length - 1] == L' '; Length--);
+        if (!Length || hFile || (dwFlags & ~BASEP_LOAD_VALID_FLAGS) ||
+            (dwFlags & (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE)) ==
+             (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE))
+        {
+            Status = STATUS_INVALID_PARAMETER;
+        }
+        else if (Length != Name.Length / sizeof(WCHAR))
+        {
+            Name.Length = (USHORT)(Length * sizeof(WCHAR));
+            Status = RtlDuplicateUnicodeString(RTL_DUPLICATE_UNICODE_STRING_NULL_TERMINATE, &Name, &Trimmed);
+            Name = Trimmed;
+        }
+    }
+    /* TODO: search the package graph for LOAD_PACKAGED_LIBRARY; every process counts as unpackaged here */
+    if (NT_SUCCESS(Status) && (dwFlags & BASEP_LOAD_PACKAGED_LIBRARY))
+    {
+        SetLastError(APPMODEL_ERROR_NO_PACKAGE);
+        RtlFreeUnicodeString(&Trimmed);
+        return NULL;
+    }
+    if (NT_SUCCESS(Status))
+        Status = BasepLoadLibrary(&Name, dwFlags, &Module);
+    RtlFreeUnicodeString(&Trimmed);
+    return BasepModuleResult(Status) ? Module : NULL;
+}
+
+HMODULE
+WINAPI
+DECLSPEC_HOTPATCH
+LoadLibraryExA(LPCSTR lpLibFileName, HANDLE hFile, DWORD dwFlags)
+{
+    UNICODE_STRING Name;
+    HMODULE Module;
+
+    if (!lpLibFileName)
+        return LoadLibraryExW(NULL, hFile, dwFlags);
+    if (!BasepModuleResult(BasepModuleNameToUnicode(lpLibFileName, &Name)))
+        return NULL;
+    Module = LoadLibraryExW(Name.Buffer, hFile, dwFlags);
+    RtlFreeUnicodeString(&Name);
+    return Module;
+}
+
+HMODULE
+WINAPI
+DECLSPEC_HOTPATCH
+LoadLibraryW(LPCWSTR lpLibFileName)
+{
+    return LoadLibraryExW(lpLibFileName, NULL, 0);
+}
+
+HMODULE
+WINAPI
+DECLSPEC_HOTPATCH
+LoadLibraryA(LPCSTR lpLibFileName)
+{
+    return LoadLibraryExA(lpLibFileName, NULL, 0);
+}
+
+BOOL
+WINAPI
+DECLSPEC_HOTPATCH
+FreeLibrary(HMODULE hLibModule)
+{
+    PVOID Base = (PVOID)((ULONG_PTR)hLibModule & ~(ULONG_PTR)3);
+    NTSTATUS Status;
+
+    if (!LDR_IS_RESOURCE(hLibModule))
+        return BasepModuleResult(LdrUnloadDll(hLibModule));
+
+    if (!RtlImageNtHeader(Base))
+        return BasepModuleResult(STATUS_INVALID_IMAGE_FORMAT);
+    Status = NtUnmapViewOfSection(NtCurrentProcess(), Base);
+    BasepCloseExclusiveDatafile(hLibModule);
+    LdrUnloadAlternateResourceModule(hLibModule);
+    return BasepModuleResult(Status);
+}
+
+BOOL
+WINAPI
+DECLSPEC_HOTPATCH
+DisableThreadLibraryCalls(HMODULE hLibModule)
+{
+    return BasepModuleResult(LdrDisableThreadCalloutsForDll(hLibModule));
+}
+
+FARPROC
+WINAPI
+DECLSPEC_HOTPATCH
+GetProcAddress(HMODULE hModule, LPCSTR lpProcName)
+{
+    ANSI_STRING Name, *NamePointer = NULL;
+    PVOID Address = NULL;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    if (!hModule)
+        hModule = NtCurrentPeb()->ImageBaseAddress;
+    if (!IS_INTRESOURCE(lpProcName))
+    {
+        Status = RtlInitAnsiStringEx(&Name, lpProcName);
+        NamePointer = &Name;
+    }
+    if (NT_SUCCESS(Status))
+        Status = LdrGetProcedureAddress(hModule, NamePointer, NamePointer ? 0 : LOWORD(lpProcName), &Address);
+    /* An ordinal without an export gives the address of the module */
+    if (NT_SUCCESS(Status) && Address == (PVOID)hModule)
+        Status = STATUS_ORDINAL_NOT_FOUND;
+    return BasepModuleResult(Status) ? Address : NULL;
+}
+
+static
+DWORD
+BasepGetModuleFileName(
+    _In_opt_ HMODULE hModule,
+    _Out_writes_(nSize) LPWSTR lpFilename,
+    _In_ DWORD nSize)
+{
+    UNICODE_STRING Name;
+    NTSTATUS Status;
+
+    if (!hModule)
+        hModule = NtCurrentPeb()->ImageBaseAddress;
+    if (LDR_IS_RESOURCE(hModule))
+    {
+        SetLastError(ERROR_MOD_NOT_FOUND);
+        return 0;
     }
 
-    /* Check what kind of status we got */
+    Name.Buffer = lpFilename;
+    Name.Length = 0;
+    Name.MaximumLength = (USHORT)(min(nSize, UNICODE_STRING_MAX_CHARS) * sizeof(WCHAR));
+    Status = LdrGetDllFullName(hModule, &Name);
+    if (Status == STATUS_BUFFER_TOO_SMALL)
+        Name.Length = Name.MaximumLength;
+    else if (!NT_SUCCESS(Status))
+        Name.Length = 0;
+
+    if (Status != STATUS_SUCCESS && nSize)
+        lpFilename[Name.Length ? Name.Length / sizeof(WCHAR) - 1 : 0] = UNICODE_NULL;
+    SetLastError(RtlNtStatusToDosError(Status));
+    return Name.Length / sizeof(WCHAR);
+}
+
+DWORD
+WINAPI
+DECLSPEC_HOTPATCH
+GetModuleFileNameW(HMODULE hModule, LPWSTR lpFilename, DWORD nSize)
+{
+    return BasepGetModuleFileName(hModule, lpFilename, nSize);
+}
+
+DWORD
+WINAPI
+DECLSPEC_HOTPATCH
+GetModuleFileNameA(HMODULE hModule, LPSTR lpFilename, DWORD nSize)
+{
+    ULONG Size = min(nSize, UNICODE_STRING_MAX_CHARS), Length, Bytes = 0;
+    NTSTATUS Status;
+    PWSTR Name;
+
+    Name = RtlAllocateHeap(RtlGetProcessHeap(), 0, max(Size, 1) * sizeof(WCHAR));
+    if (!Name)
+    {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return 0;
+    }
+
+    Length = BasepGetModuleFileName(hModule, Name, Size);
+    if (Length)
+    {
+        /* A truncated name fills the buffer with its NUL in the last place */
+        if (AreFileApisANSI())
+            Status = RtlUnicodeToMultiByteN(lpFilename, nSize, &Bytes, Name, Length * sizeof(WCHAR));
+        else
+            Status = RtlUnicodeToOemN(lpFilename, nSize, &Bytes, Name, Length * sizeof(WCHAR));
+        if (Status != STATUS_SUCCESS || Bytes >= nSize)
+        {
+            Bytes = nSize;
+            lpFilename[nSize - 1] = ANSI_NULL;
+            SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        }
+        else
+        {
+            lpFilename[Bytes] = ANSI_NULL;
+        }
+    }
+    RtlFreeHeap(RtlGetProcessHeap(), 0, Name);
+    return Bytes;
+}
+
+static NTSTATUS
+BasepFindModule(
+    _In_ ULONG Flags,
+    _In_opt_ PCWSTR Name,
+    _In_ PVOID Caller,
+    _Out_ HMODULE *Module)
+{
+    BOOLEAN Pin = (Flags & GET_MODULE_HANDLE_EX_FLAG_PIN) != 0;
+    BOOLEAN Unchanged = (Flags & GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT) != 0;
+    UNICODE_STRING String;
+    NTSTATUS Status;
+    PVOID Base = NULL;
+
+    ASSERT(!Pin || !Unchanged);
+    *Module = NULL;
+
+    if (Name && !(Flags & GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS))
+    {
+        Status = RtlInitUnicodeStringEx(&String, BasepResolveModuleAlias(Name, Caller));
+        if (NT_SUCCESS(Status))
+        {
+            Status = LdrGetDllHandleEx((Pin ? LDR_GET_DLL_HANDLE_EX_PIN : 0) | (Unchanged ? LDR_GET_DLL_HANDLE_EX_UNCHANGED_REFCOUNT : 0),
+                                       NULL, NULL, &String, &Base);
+        }
+        if (NT_SUCCESS(Status))
+            *Module = Base;
+        return Status;
+    }
+
+    if (Name)
+        RtlPcToFileHeader((PVOID)Name, &Base);
+    else
+        Base = NtCurrentPeb()->ImageBaseAddress;
+    if (!Base)
+        return STATUS_DLL_NOT_FOUND;
+
+    Status = Unchanged ? STATUS_SUCCESS : LdrAddRefDll(Pin ? LDR_ADDREF_DLL_PIN : 0, Base);
+    if (NT_SUCCESS(Status))
+        *Module = Base;
+    return Status;
+}
+
+static BOOL
+BasepGetModuleHandleEx(
+    _In_ ULONG Flags,
+    _In_opt_ PCWSTR Name,
+    _In_ PVOID Caller,
+    _Out_opt_ HMODULE *Module)
+{
+    if (Module)
+        *Module = NULL;
+    if (!Module ||
+        (Flags & ~(BASEP_MODULE_EXCLUSIVE_FLAGS | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS)) ||
+        (Flags & BASEP_MODULE_EXCLUSIVE_FLAGS) == BASEP_MODULE_EXCLUSIVE_FLAGS ||
+        ((Flags & GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS) && !Name))
+    {
+        return BasepModuleResult(STATUS_INVALID_PARAMETER);
+    }
+    return BasepModuleResult(BasepFindModule(Flags, Name, Caller, Module));
+}
+
+static BOOL
+BasepGetModuleHandleExFromAnsi(
+    _In_ ULONG Flags,
+    _In_opt_ PCSTR Name,
+    _In_ PVOID Caller,
+    _Out_opt_ HMODULE *Module)
+{
+    UNICODE_STRING Wide;
+    NTSTATUS Status;
+    BOOL Result;
+
+    if (!Module || !Name || (Flags & GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS))
+        return BasepGetModuleHandleEx(Flags, (PCWSTR)Name, Caller, Module);
+
+    Status = BasepModuleNameToUnicode(Name, &Wide);
     if (!NT_SUCCESS(Status))
     {
-        /* Set last error */
-        BaseSetLastNTError(Status);
-
-        /* Return failure */
-        return FALSE;
+        *Module = NULL;
+        return BasepModuleResult(Status);
     }
-
-    /* Return success */
-    return TRUE;
+    Result = BasepGetModuleHandleEx(Flags, Wide.Buffer, Caller, Module);
+    RtlFreeUnicodeString(&Wide);
+    return Result;
 }
+
+BOOL
+WINAPI
+DECLSPEC_HOTPATCH
+GetModuleHandleExW(DWORD dwFlags, LPCWSTR lpModuleName, HMODULE *phModule)
+{
+    return BasepGetModuleHandleEx(dwFlags, lpModuleName, _ReturnAddress(), phModule);
+}
+
+BOOL
+WINAPI
+DECLSPEC_HOTPATCH
+GetModuleHandleExA(DWORD dwFlags, LPCSTR lpModuleName, HMODULE *phModule)
+{
+    return BasepGetModuleHandleExFromAnsi(dwFlags, lpModuleName, _ReturnAddress(), phModule);
+}
+
+HMODULE
+WINAPI
+DECLSPEC_HOTPATCH
+GetModuleHandleW(LPCWSTR lpModuleName)
+{
+    HMODULE Module;
+
+    BasepGetModuleHandleEx(GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, lpModuleName, _ReturnAddress(), &Module);
+    return Module;
+}
+
+HMODULE
+WINAPI
+DECLSPEC_HOTPATCH
+GetModuleHandleA(LPCSTR lpModuleName)
+{
+    HMODULE Module;
+
+    BasepGetModuleHandleExFromAnsi(GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, lpModuleName, _ReturnAddress(), &Module);
+    return Module;
+}
+
+/* EOF */

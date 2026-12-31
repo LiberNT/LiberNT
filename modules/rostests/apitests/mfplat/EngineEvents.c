@@ -174,7 +174,8 @@ static void CheckError(HRESULT Status)
     ok(i < Log.Count, "No error event\n");
     if (i == Log.Count)
         return;
-    ok(Log.Events[i].Param1 == MF_MEDIA_ENGINE_ERR_SRC_NOT_SUPPORTED, "Unexpected error %#Ix\n", Log.Events[i].Param1);
+    ok(Log.Events[i].Param1 == MF_MEDIA_ENGINE_ERR_SRC_NOT_SUPPORTED, "Unexpected error %#Ix\n",
+       (size_t)Log.Events[i].Param1);
     ok_hr(Log.Events[i].Param2, Status);
     ok_int(Log.Events[i].Network, MF_MEDIA_ENGINE_NETWORK_NO_SOURCE);
     ok_int(Log.Events[i].Ready, MF_MEDIA_ENGINE_READY_HAVE_NOTHING);

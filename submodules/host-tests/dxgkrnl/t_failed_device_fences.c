@@ -121,7 +121,7 @@ AddFence(_Inout_ TEST_DEVICE *Test, _Inout_ PDXGKRNL_SYNC_OBJECT SyncObj, _Inout
     SyncObj->MonitoredValueKernelVa = Word;
     SyncObj->FenceValue = 5;
     KeInitializeEvent(&SyncObj->CpuEvent, NotificationEvent, FALSE);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     ExInitializeRundownProtection(&SyncObj->MonitoredInterruptRundown);
 #endif
     InsertTailList(&Test->Device.SyncObjListHead, &SyncObj->DeviceSyncObjListEntry);

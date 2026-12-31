@@ -26,7 +26,9 @@ list(APPEND SOURCE
     DocumentHandlers.c
     DocumentIndirectEval.c
     DocumentMembers.c
+    DocumentModeLiteral.c
     DocumentOle.c
+    DocumentPartialLoad.c
     DocumentPersist.c
     DocumentScriptState.c
     DocumentSite.c
@@ -34,6 +36,8 @@ list(APPEND SOURCE
     DocumentXmlMime.c
     ElementSinks.c
     Embed.cpp
+    FieldCover.c
+    HostCallDownload.c
     HTMLAttributeCollection.c
     HTMLTableElement.c
     HTMLDocument.c
@@ -46,5 +50,5 @@ list(APPEND SOURCE
 add_executable(mshtml_apitest ${SOURCE} PageScript.rc)
 set_module_type(mshtml_apitest win32cui)
 target_link_libraries(mshtml_apitest ${PSEH_LIB} uuid)
-add_importlibs(mshtml_apitest hlink shlwapi urlmon wininet oleaut32 ole32 user32 gdi32 msvcrt kernel32)
+add_importlibs(mshtml_apitest hlink shlwapi urlmon wininet ws2_32 oleaut32 ole32 user32 gdi32 msvcrt kernel32 ntdll)
 add_rostests_file(TARGET mshtml_apitest)

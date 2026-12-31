@@ -3,9 +3,9 @@
 # PURPOSE:     Build the AMD64 guest runtime of the AMD64 emulator in a nested tree
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 
-include("${REACTOS_SOURCE_DIR}/sdk/cmake/emu_amd64_targets.cmake")
+include("${LIBERNT_SOURCE_DIR}/sdk/cmake/emu_amd64_targets.cmake")
 
-set(EMU_AMD64_BINARY_DIR "${REACTOS_BINARY_DIR}/_emu_amd64")
+set(EMU_AMD64_BINARY_DIR "${LIBERNT_BINARY_DIR}/_emu_amd64")
 set(EMU_AMD64_TARGETS ${EMU_AMD64_MODULES} ${EMU_AMD64_AUXILIARY_MODULES} ${EMU_AMD64_EXECUTABLES})
 
 set_property(GLOBAL PROPERTY EMU_AMD64_VISITED_TARGETS)
@@ -101,7 +101,7 @@ function(_emu_amd64_get_target_file _target _output)
         endif()
     endif()
 
-    file(RELATIVE_PATH _relative_dir "${REACTOS_BINARY_DIR}" "${_binary_dir}")
+    file(RELATIVE_PATH _relative_dir "${LIBERNT_BINARY_DIR}" "${_binary_dir}")
     set(${_output} "${EMU_AMD64_BINARY_DIR}/${_relative_dir}/${_prefix}${_output_name}${_suffix}" PARENT_SCOPE)
 endfunction()
 
@@ -137,13 +137,13 @@ foreach(_alias IN LISTS EMU_AMD64_ALIASES)
     endif()
     _emu_amd64_get_target_file("${_alias_target}" _alias_source)
     list(APPEND EMU_AMD64_ALIAS_SOURCES "${_alias_source}")
-    list(APPEND EMU_AMD64_ALIAS_FILES "${REACTOS_BINARY_DIR}/CMakeFiles/emu-amd64-aliases/${_alias_name}")
+    list(APPEND EMU_AMD64_ALIAS_FILES "${LIBERNT_BINARY_DIR}/CMakeFiles/emu-amd64-aliases/${_alias_name}")
     if(_alias_target IN_LIST EMU_AMD64_ARCH_COMMAND_TARGETS)
-        list(APPEND EMU_AMD64_ARCH_COMMAND_FILES "${REACTOS_BINARY_DIR}/CMakeFiles/emu-amd64-aliases/${_alias_name}")
+        list(APPEND EMU_AMD64_ARCH_COMMAND_FILES "${LIBERNT_BINARY_DIR}/CMakeFiles/emu-amd64-aliases/${_alias_name}")
     endif()
 endforeach()
 
-get_filename_component(_emu_amd64_toolchain "${CMAKE_TOOLCHAIN_FILE}" ABSOLUTE BASE_DIR "${REACTOS_SOURCE_DIR}")
+get_filename_component(_emu_amd64_toolchain "${CMAKE_TOOLCHAIN_FILE}" ABSOLUTE BASE_DIR "${LIBERNT_SOURCE_DIR}")
 set(_emu_amd64_cmake_args
     -DARCH:STRING=amd64
     -DCMAKE_BUILD_TYPE:STRING=${CMAKE_BUILD_TYPE}
@@ -156,9 +156,9 @@ set(_emu_amd64_cmake_args
     -DKD_DEBUGGER:STRING=NONE
     -DOPTIMIZE:STRING=${OPTIMIZE}
     -DPCH:BOOL=${PCH}
-    -DREACTOS_CLANG_LLVM_MINGW_ROOT:PATH=${REACTOS_CLANG_LLVM_MINGW_ROOT}
-    -DREACTOS_TARGET_NT:STRING=${REACTOS_TARGET_NT}
-    -DREACTOS_WDDM_LEVEL:STRING=${REACTOS_WDDM_LEVEL}
+    -DLIBERNT_CLANG_LLVM_MINGW_ROOT:PATH=${LIBERNT_CLANG_LLVM_MINGW_ROOT}
+    -DLIBERNT_TARGET_NT:STRING=${LIBERNT_TARGET_NT}
+    -DLIBERNT_WDDM_LEVEL:STRING=${LIBERNT_WDDM_LEVEL}
     -DLNTCONFIG_PROFILE:STRING=generic
     -DLNTCONFIG_SKIP_OVERRIDES:BOOL=ON
     -DSEPARATE_DBG:BOOL=${SEPARATE_DBG}
@@ -167,16 +167,16 @@ set(_emu_amd64_cmake_args
 list(APPEND _emu_amd64_cmake_args -DMESA_GALLIUM_FROM_SOURCE:BOOL=OFF)
 
 string(JOIN "\n" _emu_amd64_configure_signature ${_emu_amd64_cmake_args})
-set(_emu_amd64_signature_file "${REACTOS_BINARY_DIR}/CMakeFiles/emu-amd64-configure.txt")
-set(_emu_amd64_configure_stamp "${REACTOS_BINARY_DIR}/CMakeFiles/emu-amd64-configure.stamp")
+set(_emu_amd64_signature_file "${LIBERNT_BINARY_DIR}/CMakeFiles/emu-amd64-configure.txt")
+set(_emu_amd64_configure_stamp "${LIBERNT_BINARY_DIR}/CMakeFiles/emu-amd64-configure.stamp")
 file(GENERATE OUTPUT "${_emu_amd64_signature_file}" CONTENT "${_emu_amd64_configure_signature}\n")
 
 find_program(NESTED_BUILD_PYTHON_EXECUTABLE NAMES python3 python REQUIRED)
 add_custom_command(
     OUTPUT "${_emu_amd64_configure_stamp}"
-    COMMAND ${CMAKE_COMMAND} -S "${REACTOS_SOURCE_DIR}" -B "${EMU_AMD64_BINARY_DIR}" -G "${CMAKE_GENERATOR}" ${_emu_amd64_cmake_args}
+    COMMAND ${CMAKE_COMMAND} -S "${LIBERNT_SOURCE_DIR}" -B "${EMU_AMD64_BINARY_DIR}" -G "${CMAKE_GENERATOR}" ${_emu_amd64_cmake_args}
     COMMAND "${NESTED_BUILD_PYTHON_EXECUTABLE}"
-        "${REACTOS_SOURCE_DIR}/sdk/tools/cxx-runtime/build-cxx-runtime.py" --reactos-build "${EMU_AMD64_BINARY_DIR}"
+        "${LIBERNT_SOURCE_DIR}/sdk/tools/cxx-runtime/build-cxx-runtime.py" --reactos-build "${EMU_AMD64_BINARY_DIR}"
     COMMAND ${CMAKE_COMMAND} -E touch "${_emu_amd64_configure_stamp}"
     BYPRODUCTS "${EMU_AMD64_BINARY_DIR}/build.ninja"
     DEPENDS "${_emu_amd64_signature_file}"
@@ -192,21 +192,21 @@ else()
     set(_emu_amd64_heal)
 endif()
 
-include("${REACTOS_SOURCE_DIR}/sdk/cmake/nested-build.cmake")
+include("${LIBERNT_SOURCE_DIR}/sdk/cmake/nested-build.cmake")
 
 list(LENGTH EMU_AMD64_TARGETS _emu_amd64_target_count)
 add_custom_target(emu_amd64 ALL
     ${_emu_amd64_heal}
-    COMMAND ${REACTOS_NESTED_BUILD} "${EMU_AMD64_BINARY_DIR}" --target ${EMU_AMD64_TARGETS}
+    COMMAND ${LIBERNT_NESTED_BUILD} "${EMU_AMD64_BINARY_DIR}" --target ${EMU_AMD64_TARGETS}
     BYPRODUCTS ${EMU_AMD64_BUILT_FILES}
     COMMENT "Building ${_emu_amd64_target_count} AMD64 guest runtime targets"
     USES_TERMINAL
     VERBATIM)
 add_dependencies(emu_amd64 emu_amd64_configure)
 
-add_cd_file(TARGET emu_amd64 FILE ${EMU_AMD64_FILES} DESTINATION reactos/SystemAMD64 FOR all)
+add_cd_file(TARGET emu_amd64 FILE ${EMU_AMD64_FILES} DESTINATION libernt/SystemAMD64 FOR all)
 if(EMU_AMD64_ICD_FILE)
-    add_cd_file(TARGET emu_amd64 FILE ${EMU_AMD64_ICD_FILE} DESTINATION reactos/SystemAMD64 NAME_ON_CD mesa_gallium.dll FOR all)
+    add_cd_file(TARGET emu_amd64 FILE ${EMU_AMD64_ICD_FILE} DESTINATION libernt/SystemAMD64 NAME_ON_CD mesa_gallium.dll FOR all)
 endif()
 
 _emu_amd64_get_target_file(wbemprox _emu_amd64_wbemprox_file)
@@ -215,7 +215,7 @@ _emu_amd64_get_target_file(wmiutils _emu_amd64_wmiutils_file)
 _emu_amd64_get_target_file(mofd _emu_amd64_mofd_file)
 add_cd_file(TARGET emu_amd64 FILE ${_emu_amd64_wbemprox_file} ${_emu_amd64_wbemdisp_file} ${_emu_amd64_wmiutils_file}
     ${_emu_amd64_mofd_file}
-    DESTINATION reactos/SystemAMD64/wbem FOR all)
+    DESTINATION libernt/SystemAMD64/wbem FOR all)
 
 _emu_amd64_get_target_file(comctl32 _emu_amd64_comctl32_file)
 _emu_amd64_get_target_file(comctl32_v6 _emu_amd64_comctl32_v6_file)
@@ -226,20 +226,20 @@ _emu_amd64_get_target_file(msvcr80 _emu_amd64_msvcr80_file)
 _emu_amd64_get_target_file(msvcm90 _emu_amd64_msvcm90_file)
 _emu_amd64_get_target_file(msvcp90 _emu_amd64_msvcp90_file)
 _emu_amd64_get_target_file(msvcr90 _emu_amd64_msvcr90_file)
-add_cd_file(TARGET emu_amd64 FILE ${_emu_amd64_comctl32_file} DESTINATION reactos/winsxs/amd64_microsoft.windows.common-controls_6595b64144ccf1df_5.82.2600.2982_none_deadbeef FOR all)
-add_cd_file(TARGET emu_amd64 FILE ${_emu_amd64_comctl32_v6_file} DESTINATION reactos/winsxs/amd64_microsoft.windows.common-controls_6595b64144ccf1df_6.0.2600.2982_none_deadbeef FOR all)
-add_cd_file(TARGET emu_amd64 FILE ${_emu_amd64_gdiplus_file} DESTINATION reactos/winsxs/amd64_microsoft.windows.gdiplus_6595b64144ccf1df_1.1.7601.23038_none_deadbeef FOR all)
-add_cd_file(TARGET emu_amd64 FILE ${_emu_amd64_gdiplus_file} DESTINATION reactos/winsxs/amd64_microsoft.windows.gdiplus_6595b64144ccf1df_1.0.14393.0_none_deadbeef FOR all)
-add_cd_file(TARGET emu_amd64 FILE ${_emu_amd64_msvcr80_file} ${_emu_amd64_msvcp80_file} ${_emu_amd64_msvcm80_file} DESTINATION reactos/winsxs/amd64_microsoft.vc80.crt_1fc8b3b9a1e18e3b_8.0.50727.9680_none_deadbeef FOR all)
-add_cd_file(TARGET emu_amd64 FILE ${_emu_amd64_msvcr90_file} ${_emu_amd64_msvcp90_file} ${_emu_amd64_msvcm90_file} DESTINATION reactos/winsxs/amd64_microsoft.vc90.crt_1fc8b3b9a1e18e3b_9.0.30729.6161_none_deadbeef FOR all)
+add_cd_file(TARGET emu_amd64 FILE ${_emu_amd64_comctl32_file} DESTINATION libernt/winsxs/amd64_microsoft.windows.common-controls_6595b64144ccf1df_5.82.2600.2982_none_deadbeef FOR all)
+add_cd_file(TARGET emu_amd64 FILE ${_emu_amd64_comctl32_v6_file} DESTINATION libernt/winsxs/amd64_microsoft.windows.common-controls_6595b64144ccf1df_6.0.2600.2982_none_deadbeef FOR all)
+add_cd_file(TARGET emu_amd64 FILE ${_emu_amd64_gdiplus_file} DESTINATION libernt/winsxs/amd64_microsoft.windows.gdiplus_6595b64144ccf1df_1.1.7601.23038_none_deadbeef FOR all)
+add_cd_file(TARGET emu_amd64 FILE ${_emu_amd64_gdiplus_file} DESTINATION libernt/winsxs/amd64_microsoft.windows.gdiplus_6595b64144ccf1df_1.0.14393.0_none_deadbeef FOR all)
+add_cd_file(TARGET emu_amd64 FILE ${_emu_amd64_msvcr80_file} ${_emu_amd64_msvcp80_file} ${_emu_amd64_msvcm80_file} DESTINATION libernt/winsxs/amd64_microsoft.vc80.crt_1fc8b3b9a1e18e3b_8.0.50727.9680_none_deadbeef FOR all)
+add_cd_file(TARGET emu_amd64 FILE ${_emu_amd64_msvcr90_file} ${_emu_amd64_msvcp90_file} ${_emu_amd64_msvcm90_file} DESTINATION libernt/winsxs/amd64_microsoft.vc90.crt_1fc8b3b9a1e18e3b_9.0.30729.6161_none_deadbeef FOR all)
 add_cd_file(FILE
-    ${REACTOS_SOURCE_DIR}/dll/win32/comctl32/amd64_microsoft.windows.common-controls_6595b64144ccf1df_5.82.2600.2982_none_deadbeef.manifest
-    ${REACTOS_SOURCE_DIR}/dll/win32/comctl32/amd64_microsoft.windows.common-controls_6595b64144ccf1df_6.0.2600.2982_none_deadbeef.manifest
-    ${REACTOS_SOURCE_DIR}/dll/win32/gdiplus/amd64_microsoft.windows.gdiplus_6595b64144ccf1df_1.1.7601.23038_none_deadbeef.manifest
-    ${REACTOS_SOURCE_DIR}/dll/win32/gdiplus/amd64_microsoft.windows.gdiplus_6595b64144ccf1df_1.0.14393.0_none_deadbeef.manifest
-    ${REACTOS_SOURCE_DIR}/dll/win32/msvcr80/amd64_microsoft.vc80.crt_1fc8b3b9a1e18e3b_8.0.50727.9680_none_deadbeef.manifest
-    ${REACTOS_SOURCE_DIR}/dll/win32/msvcr90/amd64_microsoft.vc90.crt_1fc8b3b9a1e18e3b_9.0.30729.6161_none_deadbeef.manifest
-    DESTINATION reactos/winsxs/manifests FOR all)
+    ${LIBERNT_SOURCE_DIR}/dll/win32/comctl32/amd64_microsoft.windows.common-controls_6595b64144ccf1df_5.82.2600.2982_none_deadbeef.manifest
+    ${LIBERNT_SOURCE_DIR}/dll/win32/comctl32/amd64_microsoft.windows.common-controls_6595b64144ccf1df_6.0.2600.2982_none_deadbeef.manifest
+    ${LIBERNT_SOURCE_DIR}/dll/win32/gdiplus/amd64_microsoft.windows.gdiplus_6595b64144ccf1df_1.1.7601.23038_none_deadbeef.manifest
+    ${LIBERNT_SOURCE_DIR}/dll/win32/gdiplus/amd64_microsoft.windows.gdiplus_6595b64144ccf1df_1.0.14393.0_none_deadbeef.manifest
+    ${LIBERNT_SOURCE_DIR}/dll/win32/msvcr80/amd64_microsoft.vc80.crt_1fc8b3b9a1e18e3b_8.0.50727.9680_none_deadbeef.manifest
+    ${LIBERNT_SOURCE_DIR}/dll/win32/msvcr90/amd64_microsoft.vc90.crt_1fc8b3b9a1e18e3b_9.0.30729.6161_none_deadbeef.manifest
+    DESTINATION libernt/winsxs/manifests FOR all)
 
 if(EMU_AMD64_ALIAS_FILES)
     list(LENGTH EMU_AMD64_ALIAS_FILES _emu_amd64_alias_count)
@@ -249,15 +249,15 @@ if(EMU_AMD64_ALIAS_FILES)
         list(GET EMU_AMD64_ALIAS_FILES ${_alias_index} _alias_file)
         add_custom_command(
             OUTPUT "${_alias_file}"
-            COMMAND ${CMAKE_COMMAND} -E make_directory "${REACTOS_BINARY_DIR}/CMakeFiles/emu-amd64-aliases"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${LIBERNT_BINARY_DIR}/CMakeFiles/emu-amd64-aliases"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_alias_source}" "${_alias_file}"
             DEPENDS emu_amd64 "${_alias_source}"
             COMMENT "Creating AMD64 guest alias ${_alias_file}"
             VERBATIM)
     endforeach()
     add_custom_target(emu_amd64_aliases DEPENDS ${EMU_AMD64_ALIAS_FILES})
-    add_cd_file(TARGET emu_amd64_aliases FILE ${EMU_AMD64_ALIAS_FILES} DESTINATION reactos/SystemAMD64 FOR all)
-    add_cd_file(TARGET emu_amd64_aliases FILE ${EMU_AMD64_ARCH_COMMAND_FILES} DESTINATION reactos/system32 FOR all)
+    add_cd_file(TARGET emu_amd64_aliases FILE ${EMU_AMD64_ALIAS_FILES} DESTINATION libernt/SystemAMD64 FOR all)
+    add_cd_file(TARGET emu_amd64_aliases FILE ${EMU_AMD64_ARCH_COMMAND_FILES} DESTINATION libernt/system32 FOR all)
 endif()
 
 message(STATUS "AMD64 emulation: building ${_emu_amd64_target_count} AMD64 guest targets into SystemAMD64")

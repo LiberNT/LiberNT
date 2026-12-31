@@ -233,7 +233,11 @@ static const char env_environment_dat[] =
     "Var29\t-MSITESTVAR23\t2\tOne\n"
     "Var30\t*MSITESTVAR100\t1\tOne\n"
     "Var31\t-=MSITESTVAR24\t[SERVNAME]\tOne\n"
-    "Var32\t-=MSITESTVAR25\t[bogus_prop]\tOne\n";
+    "Var32\t-=MSITESTVAR25\t[bogus_prop]\tOne\n"
+    "Var33\t=-MSITESTVAR26\t%MSITESTVAR1%\tOne\n"
+    "Var34\t=-MSITESTVAR27\t%MSITESTVAR1%;[~]\tOne\n"
+    "Var35\t=-MSITESTVAR28\t1\tOne\n"
+    "Var36\t=-MSITESTVAR29\t1;[~]\tOne\n";
 
 static const char service_install_dat[] =
     "ServiceInstall\tName\tDisplayName\tServiceType\tStartType\tErrorControl\t"
@@ -2535,6 +2539,18 @@ static void check_reg_str(HKEY prodkey, LPCSTR name, LPCSTR expected, BOOL bcase
     }
 }
 
+static void check_reg_str_type(HKEY key, const char *name, const char *expect, DWORD expect_type)
+{
+    char val[MAX_PATH] = "";
+    DWORD size = sizeof(val), type = REG_NONE;
+    LONG res;
+
+    res = RegQueryValueExA(key, name, NULL, &type, (BYTE *)val, &size);
+    ok(!res, "%s: got %ld\n", name, res);
+    ok(type == expect_type, "%s: got type %lu\n", name, type);
+    ok(!strcmp(val, expect), "%s: got %s\n", name, debugstr_a(val));
+}
+
 static void check_reg_multi(HKEY prodkey, const char *name, const char *expect, DWORD line)
 {
     char val[MAX_PATH];
@@ -2564,7 +2580,11 @@ static void check_reg_dword(HKEY prodkey, LPCSTR name, DWORD expected, BOOL todo
     res = RegQueryValueExA(prodkey, name, NULL, &type, (BYTE *)&val, &size);
     ok_(__FILE__, line)(!res, "Failed to query value, error %ld\n", res);
     ok_(__FILE__, line)(type == REG_DWORD, "Got wrong type %lu\n", type);
+#ifdef __LIBERNT__
+    todo_wine_if (todo && strcmp(name, "EstimatedSize"))
+#else
     todo_wine_if (todo)
+#endif
         ok_(__FILE__, line)(val == expected, "Expected %lu, got %lu\n", expected, val);
 }
 
@@ -4950,7 +4970,10 @@ static void test_write_registry_values(void)
     res = RegQueryValueExA(hkey, "Value7", NULL, NULL, NULL, NULL);
     ok(res == ERROR_FILE_NOT_FOUND, "got %ld\n", res);
 
-todo_wine {
+#ifndef __LIBERNT__
+todo_wine
+#endif
+{
     CHECK_REG_MULTI(hkey, "Value2", "one\0");
     CHECK_REG_MULTI(hkey, "Value3", "two\0");
 }
@@ -5012,6 +5035,15 @@ static void test_envvar(void)
     res = reg_set_str(env, "MSITESTVAR21", "1");
     ok(res == ERROR_SUCCESS, "Expected ERROR_SUCCESS, got %ld\n", res);
 
+    res = reg_set_str(env, "MSITESTVAR27", "0");
+    ok(res == ERROR_SUCCESS, "Expected ERROR_SUCCESS, got %ld\n", res);
+
+    res = RegSetValueExA(env, "MSITESTVAR28", 0, REG_EXPAND_SZ, (const BYTE *)"0", 2);
+    ok(res == ERROR_SUCCESS, "Expected ERROR_SUCCESS, got %ld\n", res);
+
+    res = reg_set_str(env, "MSITESTVAR29", "%MSITESTVAR1%");
+    ok(res == ERROR_SUCCESS, "Expected ERROR_SUCCESS, got %ld\n", res);
+
     MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
 
     r = MsiInstallProductA(msifile, NULL);
@@ -5058,6 +5090,11 @@ static void test_envvar(void)
     CHECK_REG_STR(env, "MSITESTVAR21", "1");
     CHECK_REG_STR(env, "MSITESTVAR24", "TestService");
     CHECK_REG_STR(env2, "MSITESTVAR100", "1");
+    check_reg_str_type(env, "MSITESTVAR3", "1", REG_SZ);
+    check_reg_str_type(env, "MSITESTVAR26", "%MSITESTVAR1%", REG_EXPAND_SZ);
+    check_reg_str_type(env, "MSITESTVAR27", "%MSITESTVAR1%;0", REG_EXPAND_SZ);
+    check_reg_str_type(env, "MSITESTVAR28", "1", REG_SZ);
+    check_reg_str_type(env, "MSITESTVAR29", "1;%MSITESTVAR1%", REG_EXPAND_SZ);
 
     res = reg_set_str(env, "MSITESTVAR22", "1");
     ok(res == ERROR_SUCCESS, "Expected ERROR_SUCCESS, got %ld\n", res);
@@ -5078,6 +5115,14 @@ static void test_envvar(void)
     CHECK_DEL_REG_STR_TODO(env, "MSITESTVAR17", "1");
     CHECK_DEL_REG_STR_TODO(env, "MSITESTVAR18", "1");
     CHECK_DEL_REG_STR(env, "MSITESTVAR23", "1");
+    check_reg_str_type(env, "MSITESTVAR27", "0", REG_SZ);
+    check_reg_str_type(env, "MSITESTVAR29", "%MSITESTVAR1%", REG_EXPAND_SZ);
+
+    res = RegDeleteValueA(env, "MSITESTVAR26");
+    ok(res == ERROR_FILE_NOT_FOUND, "Expected ERROR_FILE_NOT_FOUND, got %ld\n", res);
+
+    res = RegDeleteValueA(env, "MSITESTVAR28");
+    ok(res == ERROR_FILE_NOT_FOUND, "Expected ERROR_FILE_NOT_FOUND, got %ld\n", res);
 
     for (i = 1; i <= 23; i++)
     {
@@ -5093,6 +5138,9 @@ error:
     RegDeleteValueA(env, "MSITESTVAR1");
     RegDeleteValueA(env, "MSITESTVAR2");
     RegDeleteValueA(env, "MSITESTVAR21");
+    RegDeleteValueA(env, "MSITESTVAR27");
+    RegDeleteValueA(env, "MSITESTVAR28");
+    RegDeleteValueA(env, "MSITESTVAR29");
     RegCloseKey(env);
     RegCloseKey(env2);
 

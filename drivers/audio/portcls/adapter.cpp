@@ -213,16 +213,21 @@ PcAddAdapterDevice(
     Extension->PhysicalDevice = PhysicalDeviceObject;
     Extension->StartDevice = StartDevice;
     Device->DeviceObject = DeviceObject;
-    Device->LowerDevice = IoAttachDeviceToDeviceStack(DeviceObject, PhysicalDeviceObject);
+    Device->WakeWork = IoAllocateWorkItem(DeviceObject);
+    if (Device->WakeWork != NULL)
+        Device->LowerDevice = IoAttachDeviceToDeviceStack(DeviceObject, PhysicalDeviceObject);
     if (Device->LowerDevice == NULL)
     {
+        Status = Device->WakeWork ? STATUS_DEVICE_REMOVED : STATUS_INSUFFICIENT_RESOURCES;
+        if (Device->WakeWork)
+            IoFreeWorkItem(Device->WakeWork);
         IoDeleteDevice(DeviceObject);
         KsFreeDeviceHeader(Device->Header);
         ExFreePoolWithTag(Device, PCP_TAG);
-        return STATUS_DEVICE_REMOVED;
+        return Status;
     }
     KsSetDevicePnpAndBaseObject(Device->Header, Device->LowerDevice, DeviceObject);
-    DeviceObject->Flags |= DO_DIRECT_IO | DO_POWER_PAGABLE;
+    DeviceObject->Flags |= DO_DIRECT_IO | (Device->LowerDevice->Flags & DO_POWER_PAGABLE);
     DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
     return STATUS_SUCCESS;
 }
@@ -899,7 +904,7 @@ PcpStartDevice(
     ASSERT(Status != STATUS_PENDING);
     if (!NT_SUCCESS(Status))
         return Status;
-    Device->Started = TRUE;
+    WriteBooleanRelease(&Device->Started, TRUE);
     PcpEnableInterfaces(Device, TRUE);
     return STATUS_SUCCESS;
 }
@@ -954,7 +959,7 @@ PcpStopDevice(
     if (!Device->Started)
         return;
     PcpEnableInterfaces(Device, FALSE);
-    Device->Started = FALSE;
+    WriteBooleanRelease(&Device->Started, FALSE);
     PcpStopSubdevices(Device);
 }
 
@@ -985,6 +990,7 @@ PcpRemoveDevice(
 
     PcpStopDevice(Device);
     IoReleaseRemoveLockAndWait(&Device->RemoveLock, Irp);
+    IoFreeWorkItem(Device->WakeWork);
     PcpCleanDevice(Device);
     Irp->IoStatus.Status = STATUS_SUCCESS;
     IoSkipCurrentIrpStackLocation(Irp);
@@ -1082,6 +1088,9 @@ PcpDispatchPowerIrp(
     Status = IoAcquireRemoveLock(&Device->RemoveLock, Irp);
     if (!NT_SUCCESS(Status))
     {
+        PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+        if (Stack->MinorFunction == IRP_MN_SET_POWER && Stack->Parameters.Power.Type == SystemPowerState)
+            Status = STATUS_SUCCESS;
         PoStartNextPowerIrp(Irp);
         return PcpCompleteIrp(Irp, Status);
     }

@@ -6394,6 +6394,16 @@ public:
         return 0;
     }
 
+    LRESULT OnCaptureChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+    {
+        if ((HWND)lParam != m_hWnd && m_iDragRow != -2)
+        {
+            m_iDragRow = -2;
+            InvalidateRect(NULL, FALSE);
+        }
+        return 0;
+    }
+
     LRESULT OnLButtonUp(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
         POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
@@ -6502,6 +6512,7 @@ public:
     virtual void OnFinalMessage(HWND hWnd) override;
 
     BEGIN_MSG_MAP(CTrayVolumeWnd)
+        MESSAGE_HANDLER(WM_CAPTURECHANGED, OnCaptureChanged)
         MESSAGE_HANDLER(TFY_WM_VOLUMECHANGED, OnVolumeChanged)
         MESSAGE_HANDLER(WM_PAINT, OnPaint)
         MESSAGE_HANDLER(WM_ERASEBKGND, OnEraseBkgnd)
@@ -7270,6 +7281,16 @@ public:
         return 0;
     }
 
+    LRESULT OnCaptureChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+    {
+        if ((HWND)lParam != m_hWnd && m_iDragCol >= -1)
+        {
+            m_iDragCol = -2;
+            InvalidateRect(NULL, FALSE);
+        }
+        return 0;
+    }
+
     LRESULT OnLButtonUp(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
         if (m_iDragCol >= -1)
@@ -7530,6 +7551,7 @@ public:
     virtual void OnFinalMessage(HWND hWnd) override;
 
     BEGIN_MSG_MAP(CVolumeMixerWnd)
+        MESSAGE_HANDLER(WM_CAPTURECHANGED, OnCaptureChanged)
         MESSAGE_HANDLER(TFY_WM_VOLUMECHANGED, OnVolumeChanged)
         MESSAGE_HANDLER(WM_PAINT, OnPaint)
         MESSAGE_HANDLER(WM_ERASEBKGND, OnEraseBkgnd)
@@ -10806,6 +10828,23 @@ TfySendIconEvent(HWND hwndPager, const TRAYICONITEM *pItem, UINT uMsg)
 #define TFY_OVF_CELL 32
 #define TFY_OVF_PAD  8
 
+static LONG g_yOverflowClosed = 0;
+
+static int
+TfyOverflowColumns(UINT cItems)
+{
+    return (int)ceil(sqrt((double)max(1u, cItems)));
+}
+
+static RECT
+TfyOverflowCell(int i, int cCols)
+{
+    int nCell = ShellScaleForDpi(TFY_OVF_CELL), nPad = ShellScaleForDpi(TFY_OVF_PAD);
+    int x = nPad + (i % cCols) * nCell, y = nPad + (i / cCols) * nCell;
+    RECT rc = { x, y, x + nCell, y + nCell };
+    return rc;
+}
+
 class CTrayOverflowWnd :
     public CWindowImpl<CTrayOverflowWnd, CWindow, CTrayFlyoutTraits>,
     public CTrayFlyoutAnimation
@@ -10840,14 +10879,7 @@ public:
 
     int Sc(int v) const { return ShellScaleForDpi(v); }
 
-    RECT CellRect(int i) const
-    {
-        RECT rc;
-        int x = Sc(TFY_OVF_PAD) + (i % m_cCols) * Sc(TFY_OVF_CELL);
-        int y = Sc(TFY_OVF_PAD) + (i / m_cCols) * Sc(TFY_OVF_CELL);
-        SetRect(&rc, x, y, x + Sc(TFY_OVF_CELL), y + Sc(TFY_OVF_CELL));
-        return rc;
-    }
+    RECT CellRect(int i) const { return TfyOverflowCell(i, m_cCols); }
 
     int HitTest(POINT pt) const
     {
@@ -10868,7 +10900,7 @@ public:
         if (m_hwndPager)
             ::SendMessageW(m_hwndPager, TNWM_GETTRAYICONS, 0, (LPARAM)&m_List);
         n = max(1u, m_List.cItems);
-        m_cCols = (int)ceil(sqrt((double)n));
+        m_cCols = TfyOverflowColumns(n);
         m_cRows = (int)((n + m_cCols - 1) / m_cCols);
         m_size.cx = Sc(TFY_OVF_PAD) * 2 + m_cCols * Sc(TFY_OVF_CELL);
         m_size.cy = Sc(TFY_OVF_PAD) * 2 + m_cRows * Sc(TFY_OVF_CELL);
@@ -11111,8 +11143,12 @@ public:
 
     LRESULT OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
+        MONITORINFO mi = { sizeof(mi) };
+
         KillTimer(TFY_TIMER_ANIM);
         m_Tip.Detach();
+        if (GetMonitorInfoW(MonitorFromRect(&m_rcAnchor, MONITOR_DEFAULTTONEAREST), &mi))
+            g_yOverflowClosed = max(mi.rcWork.bottom + m_size.cy, mi.rcMonitor.bottom);
         if (::IsWindow(m_hwndOwner))
             ::InvalidateRect(m_hwndOwner, NULL, TRUE);
         return 0;
@@ -11187,6 +11223,30 @@ BOOL TrayOverflow_IsOpen(VOID)
 {
     return g_pTrayOverflow && g_pTrayOverflow->IsWindow() &&
            g_pTrayOverflow->IsWindowVisible() && g_pTrayOverflow->m_AnimPhase != TFY_CLOSE;
+}
+
+BOOL TrayOverflow_GetIconRect(IN const struct _TRAYICONLIST *pList, IN HWND hWnd, IN UINT uID, OUT RECT *prcIcon)
+{
+    BOOL bShown = g_pTrayOverflow && g_pTrayOverflow->IsWindowVisible();
+
+    if (bShown)
+        pList = &g_pTrayOverflow->m_List;
+    else if (!g_yOverflowClosed)
+        return FALSE;
+
+    for (UINT i = 0; i < pList->cItems; i++)
+    {
+        if (pList->Items[i].hWnd != hWnd || pList->Items[i].uID != uID)
+            continue;
+
+        *prcIcon = TfyOverflowCell(i, TfyOverflowColumns(pList->cItems));
+        if (bShown)
+            g_pTrayOverflow->MapWindowPoints(NULL, prcIcon);
+        else
+            OffsetRect(prcIcon, 0, g_yOverflowClosed); /* Like Windows 11, below the screen once it was opened */
+        return TRUE;
+    }
+    return FALSE;
 }
 
 VOID TrayOverflow_Refresh(VOID)

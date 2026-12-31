@@ -106,15 +106,19 @@ CheckDebuggerData(
 {
     PDUMP_HEADER64 Header = (PDUMP_HEADER64)Dump;
     KDDEBUGGER_DATA64 *Data = (KDDEBUGGER_DATA64 *)(Dump + Triage->DebuggerDataOffset);
+#ifdef _WIN64
     PVOID KernelBase = NULL;
+#endif
 
     ok_eq_ulong(Triage->DebuggerDataOffset, 0x2080UL);
     ok(Triage->DebuggerDataSize >= sizeof(*Data), "Only %lx bytes\n", Triage->DebuggerDataSize);
     ok_eq_ulong(Data->Header.OwnerTag, 'GBDK');
     ok_eq_ulong(Data->Header.Size, Triage->DebuggerDataSize);
+#ifdef _WIN64
     RtlPcToFileHeader((PVOID)(ULONG_PTR)Header->PsLoadedModuleList, &KernelBase);
     ok(KernelBase != NULL, "The module list is in no module\n");
     ok_eq_ulonglong(Data->KernBase, (ULONG64)(ULONG_PTR)KernelBase);
+#endif
     ok(RtlEqualMemory(&Data->PsLoadedModuleList, &Header->PsLoadedModuleList, sizeof(ULONG64)), "Another module list\n");
     ok(RtlEqualMemory(&Data->PsActiveProcessHead, &Header->PsActiveProcessHead, sizeof(ULONG64)), "Another process list\n");
     ok_eq_ulonglong(Data->MmPageSize, (ULONG64)PAGE_SIZE);

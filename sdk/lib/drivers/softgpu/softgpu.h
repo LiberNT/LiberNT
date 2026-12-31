@@ -52,8 +52,8 @@
  * through this driver's CMake target.  The target overrides this with the
  * selected menuconfig level.
  */
-#ifndef REACTOS_WDDM_TARGET_LEVEL
-#define REACTOS_WDDM_TARGET_LEVEL 2000
+#ifndef LIBERNT_WDDM_TARGET_LEVEL
+#define LIBERNT_WDDM_TARGET_LEVEL 2000
 #endif
 
 /* ---- Kernel / WDM headers ---------------------------------------------- */
@@ -427,10 +427,10 @@ typedef struct _SOFTGPU_DEVICE
      * to DxgkDdiStartDevice (full WDDM2 dispmprt.h layout).
      */
     DXGK_INTERFACE      DxgkInterface;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3000)
     BOOLEAN             KmdSignalCpuEventEnabled;
 #endif
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3200)
     /*
      * A successful feature-interface query owns one reference until the
      * consumer calls InterfaceDereference. StopDevice closes the admission
@@ -824,7 +824,7 @@ SoftGpuPlatformDestroyDevice(
     _Inout_ PSOFTGPU_KMD_DEVICE KmdDevice);
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3000)
 #define SOFTGPU_CPU_EVENT_MAGIC 0x45434753UL /* 'SGCE' */
 
 typedef struct _SOFTGPU_CPU_EVENT
@@ -905,7 +905,7 @@ APIENTRY
 SoftGpuDdiDestroyDevice(
     _In_ PVOID MiniportDeviceContext);
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3000)
 NTSTATUS
 APIENTRY
 SoftGpuDdiCreateCpuEvent(
@@ -919,7 +919,7 @@ SoftGpuDdiDestroyCpuEvent(
     _In_ HANDLE KmdCpuEvent);
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3000) || \
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3000) || \
     defined(SOFTGPU_PLATFORM_PRIVATE_ESCAPE)
 NTSTATUS
 APIENTRY
@@ -1027,7 +1027,7 @@ SoftGpuDdiControlInterrupt(
     _In_ CONST DXGK_INTERRUPT_TYPE InterruptType,
     _In_ BOOLEAN                   EnableInterrupt);
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1300)
 NTSTATUS
 APIENTRY
 SoftGpuDdiControlInterrupt2(
@@ -1035,7 +1035,7 @@ SoftGpuDdiControlInterrupt2(
     _In_ CONST DXGKARG_CONTROLINTERRUPT2 InterruptControl);
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2600)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2600)
 NTSTATUS
 APIENTRY
 SoftGpuDdiCollectDiagnosticInfo(
@@ -1043,7 +1043,7 @@ SoftGpuDdiCollectDiagnosticInfo(
     INOUT_PDXGKARG_COLLECTDIAGNOSTICINFO CollectDiagnosticInfo);
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2700)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2700)
 NTSTATUS
 APIENTRY
 SoftGpuDdiControlInterrupt3(
@@ -1208,7 +1208,7 @@ APIENTRY
 SoftGpuDdiDestroyContext(
     _In_ PVOID MiniportDeviceContext);
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2100)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2100)
 NTSTATUS
 APIENTRY
 SoftGpuDdiValidateUpdateAllocationProperty(
@@ -1258,7 +1258,7 @@ SoftGpuDdiCommitVidPn(
     _In_ PVOID                      MiniportDeviceContext,
     _In_ CONST DXGKARG_COMMITVIDPN *CommitVidPn);
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2300)
 NTSTATUS
 APIENTRY
 SoftGpuDdiSetTimingsFromVidPn(

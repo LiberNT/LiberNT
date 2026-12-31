@@ -1,11 +1,11 @@
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl
-    ${REACTOS_SOURCE_DIR}/sdk/include/wine)
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl
+    ${LIBERNT_SOURCE_DIR}/sdk/include/wine)
 
 add_definitions(-D__WINESRC__)
 spec2def(samlib.dll samlib.spec ADD_IMPORTLIB)
-add_rpc_files(client ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/sam.idl)
+add_rpc_files(client ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/sam.idl)
 
 list(APPEND SOURCE
     dllmain.c
@@ -23,4 +23,4 @@ set_module_type(samlib win32dll UNICODE)
 target_link_libraries(samlib wine ${PSEH_LIB})
 add_importlibs(samlib rpcrt4 advapi32 msvcrt kernel32 ntdll)
 add_pch(samlib precomp.h SOURCE)
-add_cd_file(TARGET samlib DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET samlib DESTINATION libernt/system32 FOR all)

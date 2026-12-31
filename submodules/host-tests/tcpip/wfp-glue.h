@@ -80,7 +80,7 @@ typedef struct _CONNECTION_ENDPOINT
     ULONG64 WfpEndpointId;
     BOOLEAN SendShutdown;
     BOOLEAN ReceiveShutdown;
-    NTSTATUS ReceiveShutdownStatus;
+    NTSTATUS ReceiveShutdownStatus, ResetStatus;
     BOOLEAN Closing;
     BOOLEAN WfpSendFinHeld;
     BOOLEAN WfpSendFinQueued;

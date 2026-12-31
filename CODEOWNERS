@@ -10,10 +10,11 @@
 /dll/                                     @ahmedarif193 @lpi
 /sdk/                                     @ahmedarif193 @lpi
 
-/ntos/mm/                                 @ahmedarif193 @enginelesscc
-/ntos/ke/                                 @ahmedarif193 @enginelesscc
-/ntos/ex/                                 @ahmedarif193 @enginelesscc
-/ntos/include/internal/                   @ahmedarif193 @enginelesscc
+/ntos/                                    @ahmedarif193 @MMagueta
+/ntos/mm/                                 @ahmedarif193 @enginelesscc @MMagueta
+/ntos/ke/                                 @ahmedarif193 @enginelesscc @MMagueta
+/ntos/ex/                                 @ahmedarif193 @enginelesscc @MMagueta
+/ntos/include/internal/                   @ahmedarif193 @enginelesscc @MMagueta
 /dll/win32/kernel32/                      @ahmedarif193 @lpi @enginelesscc
 /submodules/host-tests/                   @ahmedarif193 @enginelesscc
 
@@ -22,6 +23,7 @@
 /dll/win32/msvcrt/                        @ahmedarif193 @lpi
 /dll/win32/ucrtbase/                      @ahmedarif193 @lpi
 /sdk/lib/crt/                             @ahmedarif193 @lpi
+/sdk/lib/fslib/ntfslib_new/               @ahmedarif193 @lpi @MMagueta
 /modules/rostests/apitests/ucrtbase/      @ahmedarif193 @lpi
 /modules/rostests/apitests/msvcrt/        @ahmedarif193 @lpi
 /modules/rostests/apitests/crt/           @ahmedarif193 @lpi @enginelesscc

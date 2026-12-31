@@ -367,7 +367,6 @@ int main(int argc, char **argv)
     Peb.OSMajorVersion = 10;
     RtlpTimeoutDisable = TRUE;
     NtCurrentTeb();
-    RtlpInitDeferredCriticalSection();
 
     setvbuf(stdout, NULL, _IONBF, 0);
     printf("critical section host test (%u CPUs, %.2f s per mix)\n", Peb.NumberOfProcessors, Seconds);

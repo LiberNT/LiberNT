@@ -1,5 +1,5 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/winsock)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/winsock)
 spec2def(ws2help.dll ws2help.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
@@ -20,4 +20,4 @@ add_library(ws2help MODULE
 set_module_type(ws2help win32dll)
 add_importlibs(ws2help advapi32 ws2_32 msvcrt kernel32 ntdll)
 add_pch(ws2help precomp.h SOURCE)
-add_cd_file(TARGET ws2help DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET ws2help DESTINATION libernt/system32 FOR all)

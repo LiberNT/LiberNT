@@ -47,7 +47,8 @@ CheckHelp(VOID)
     static const PCSTR Switches[] =
     {
         "/A", "/M", "/D", "/EXCLUDE", "/P", "/S", "/E", "/W", "/C", "/I",
-        "/Q", "/F", "/L", "/H", "/R", "/T", "/U", "/K", "/N", "/Y", "/-Y"
+        "/Q", "/F", "/L", "/H", "/R", "/T", "/U", "/K", "/N", "/Y", "/-Y",
+        "/Z"
     };
     BOOL Found[ARRAYSIZE(Switches)] = { FALSE };
     PSTR Line;
@@ -176,6 +177,14 @@ START_TEST(xcopy)
         { L"src\\x.txt p13\\ /q /-q", NULL, 4, "", "Invalid switch - /-q\r\n" },
         { L"src\\x.txt p16\\ /q -q", NULL, 4, "", "Invalid number of parameters\r\n" },
         { L"src\\x.txt p17\\ /q /excludex:a", NULL, 4, "", "Invalid parameter - /excludex:a\r\n" },
+        { L"src\\x.txt z1\\ /z", NULL, 0, "src\\x.txt\r\n1 File(s) copied\r\n", "" },
+        { L"src z2 /y /e /h /c /i /k /r /z", NULL, 0, "src\\x.txt\r\nsrc\\sub\\y.txt\r\n2 File(s) copied\r\n", "" },
+        { L"src\\x.txt z3\\ /zq", NULL, 0, "1 File(s) copied\r\n", "" },
+        { L"src z4 /e /i /z /l", NULL, 0, "src\\x.txt\r\nsrc\\sub\\y.txt\r\n2 File(s)\r\n", "" },
+        { L"src\\x.txt z5\\ /q /z:", NULL, 4, "", "Invalid switch - /z:\r\n" },
+        { L"src\\x.txt z6\\ /q /z1", NULL, 4, "", "Invalid switch - /z1\r\n" },
+        { L"src\\x.txt ro\\ /q /y /z", NULL, 4, "", "Access denied\r\n" },
+        { L"missing.txt z7\\ /q /z", NULL, 4, "0 File(s) copied\r\n", "File not found - missing.txt\r\n" },
     };
     WCHAR Folder[MAX_PATH];
     ULONG Index;
@@ -219,6 +228,10 @@ START_TEST(xcopy)
     ok(!Exists(L"m3\\sub"), "m3\\sub was created\n");
     ok(Exists(L"m3\\x.txt"), "m3\\x.txt is missing\n");
     ok(!Exists(L"m7") && !Exists(L"m8") && !Exists(L"d13"), "a destination of a missing source was created\n");
+
+    ok(Exists(L"z1\\x.txt"), "z1\\x.txt is missing\n");
+    ok(Exists(L"z2\\x.txt") && Exists(L"z2\\sub\\y.txt") && Exists(L"z2\\empty"), "z2 is incomplete\n");
+    ok(!Exists(L"z4") && !Exists(L"z5") && !Exists(L"z6") && !Exists(L"z7"), "a destination that receives no file was created\n");
 
     CheckHelp();
     CheckFullNames(Folder);

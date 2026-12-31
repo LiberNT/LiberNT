@@ -3477,6 +3477,9 @@ LxWriteKeySysctl(
 
 static const LX_TABLE_ENTRY LxProcSysTable[] =
 {
+    { "fs/binfmt_misc/register", 0200, "", NULL, LxFormatWrite },
+    { "fs/binfmt_misc/status", 0644, "", NULL, LxFormatWrite },
+    { "fs/binfmt_misc/WSLInterop", 0644, "", NULL, LxFormatWrite },
     { "fs/file-max", 0644, "9223372036854775807\n", NULL, LxWriteAccept },
     { "fs/file-nr", 0444, "1024\t0\t9223372036854775807\n", NULL, NULL },
     { "fs/inotify/max_queued_events", 0644, "16384\n", NULL, LxWriteAccept },
@@ -4756,6 +4759,8 @@ LxResolveProc(
         RtlStringCbCopyA(Synth->Prefix, sizeof(Synth->Prefix), Path);
         Synth->Index = Index;
         Synth->Type = Type;
+        if (!strcmp(Path, "fs/binfmt_misc/WSLInterop") && !LxFormatSnapshot(Self->Instance).Registered)
+            return -LX_ENOENT;
         Synth->Id = (Type == LX_S_IFDIR) ? LxProcSysDir : LxProcSysFile;
         Synth->Mode = (Type == LX_S_IFDIR) ? 0555 : (LxProcSysTable[Index].Mode & 07777);
         return 0;
@@ -5684,7 +5689,10 @@ LxListProc(
         case LxProcSysDir:
             LxDirAdd(List, LX_DT_DIR, ".");
             LxDirAdd(List, LX_DT_DIR, "..");
-            LxTableList(LxProcSysTable, RTL_NUMBER_OF(LxProcSysTable), Synth->Prefix, List);
+            if (!strcmp(Synth->Prefix, "fs/binfmt_misc") && !LxFormatSnapshot(Self->Instance).Registered)
+                LxTableList(LxProcSysTable, LxFormatEntry, Synth->Prefix, List);
+            else
+                LxTableList(LxProcSysTable, RTL_NUMBER_OF(LxProcSysTable), Synth->Prefix, List);
             break;
 
         case LxProcPidDir:
@@ -6610,7 +6618,16 @@ LxSynthOpen(
                 break;
 
             case LxProcSysFile:
-                if (LxProcSysTable[Synth.Index].Generator != NULL)
+                if (LxProcSysTable[Synth.Index].Writer == LxFormatWrite)
+                {
+                    LX_FORMAT Format = LxFormatSnapshot(Process->Instance);
+
+                    if (Synth.Index == LxFormatStatus)
+                        LxTextPrintf(&Text, "%s\n", Format.Stopped ? "disabled" : "enabled");
+                    if (Synth.Index == LxFormatEntry)
+                        LxTextPrintf(&Text, "%s\ninterpreter /init\nflags: P\noffset 0\nmagic 4d5a\n", Format.Disabled ? "disabled" : "enabled");
+                }
+                else if (LxProcSysTable[Synth.Index].Generator != NULL)
                     LxProcSysTable[Synth.Index].Generator(Process, &Synth, &Text);
                 else
                     LxTextAppend(&Text, LxProcSysTable[Synth.Index].Text, (ULONG)strlen(LxProcSysTable[Synth.Index].Text));

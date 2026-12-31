@@ -5,10 +5,10 @@
 
 enable_language(CXX)
 
-set(NTFSLIB_ROOT ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/fslib/ntfslib_new)
-set(LIBWIM_DIR ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/libwim)
-set(LIBWIM_INCLUDE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/libs/libwim)
-set(EXPAND_DIR ${REACTOS_HOST_SOURCE_ROOT}/base/applications/cmdutils/lntexpandstorage)
+set(NTFSLIB_ROOT ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/fslib/ntfslib_new)
+set(LIBWIM_DIR ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/libwim)
+set(LIBWIM_INCLUDE ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/libernt/libs/libwim)
+set(EXPAND_DIR ${LIBERNT_HOST_SOURCE_ROOT}/base/applications/cmdutils/lntexpandstorage)
 
 file(GLOB_RECURSE NTFSWIM_LIBRARY ${NTFSLIB_ROOT}/src/*.cpp)
 list(REMOVE_ITEM NTFSWIM_LIBRARY ${NTFSLIB_ROOT}/src/btree/directory/dbg.cpp)
@@ -38,7 +38,7 @@ target_include_directories(ntfswim_ntfsimg PRIVATE
     ${EXPAND_DIR})
 
 add_executable(ntfswim_wimage
-    ${REACTOS_HOST_SOURCE_ROOT}/sdk/tools/wimage/wimage.c
+    ${LIBERNT_HOST_SOURCE_ROOT}/sdk/tools/wimage/wimage.c
     ${LIBWIM_DIR}/lzx.c
     ${LIBWIM_DIR}/sha1.c
     ${LIBWIM_DIR}/wimcore.c
@@ -50,7 +50,7 @@ add_executable(ntfswim_wimage
 target_compile_features(ntfswim_wimage PRIVATE c_std_11)
 target_compile_definitions(ntfswim_wimage PRIVATE
     WIMAGE_VERSION_STRING="1.0-test" _POSIX_C_SOURCE=200809L _DEFAULT_SOURCE _DARWIN_C_SOURCE)
-target_include_directories(ntfswim_wimage PRIVATE ${LIBWIM_INCLUDE} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/host)
+target_include_directories(ntfswim_wimage PRIVATE ${LIBWIM_INCLUDE} ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/host)
 find_package(Threads)
 if(Threads_FOUND)
     target_link_libraries(ntfswim_wimage PRIVATE Threads::Threads)

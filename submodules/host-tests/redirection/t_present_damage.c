@@ -9,6 +9,7 @@
 #include "subsystems/win/win32k/user/ntuser/composition.c"
 #include "subsystems/win/win32k/gdi/ntgdi/rect.c"
 #include <hostrt.h>
+#include "drivers/directx/dxgkrnl/fliprequest.h"
 
 #define SIDE 32
 #define STEPS 200000
@@ -16,7 +17,11 @@
 static WND Window, DesktopWindow;
 static THREADINFO Thread;
 static PROCESSINFO Process;
-static KEVENT ReadyEvent;
+static KEVENT ReadyEvent, Buffers[3];
+static ULONG Releases[3];
+static USER_MESSAGE_QUEUE Foreground;
+PUSER_MESSAGE_QUEUE gpqForeground = &Foreground;
+static BOOL Entered = TRUE;
 static ULONG Client[SIDE][SIDE], Screen[SIDE][SIDE], Color, Seed = 1;
 static ULONGLONG LastId, ShownId;
 
@@ -29,20 +34,47 @@ POBJECT_TYPE *ExEventObjectType = &EventType;
 
 PVOID NTAPI PsGetCurrentProcessWin32Process(VOID) { return &Process; }
 PVOID NTAPI PsGetCurrentThreadWin32Thread(VOID) { return &Thread; }
-BOOL FASTCALL UserIsEntered(VOID) { return TRUE; }
-BOOL FASTCALL UserIsEnteredExclusive(VOID) { return TRUE; }
+BOOL FASTCALL UserIsEntered(VOID) { return Entered; }
+BOOL FASTCALL UserIsEnteredExclusive(VOID) { return Entered; }
+VOID FASTCALL UserEnterExclusive(VOID) { HOST_CHECK(!Entered); Entered = TRUE; }
+VOID FASTCALL UserLeave(VOID) { HOST_CHECK(Entered); Entered = FALSE; }
 BOOL UserDpiIsVirtualWindow(PWND Wnd) { return FALSE; }
 PWND FASTCALL UserGetWindowObject(HWND hWnd) { return hWnd == (HWND)&Window ? &Window : NULL; }
 PWND FASTCALL co_GetDesktopWindow(PWND pWnd) { return &DesktopWindow; }
 NTSTATUS NTAPI WddmBridgeValidateSharedResourceOwner(const LUID *Luid, ULONG Share) { return STATUS_SUCCESS; }
-LONG NTAPI KeSetEvent(PRKEVENT Event, KPRIORITY Increment, BOOLEAN Wait) { return 0; }
+
+NTSTATUS
+WddmBridgeSendIoctl(ULONG Code, PVOID Input, ULONG Size, PVOID Output, ULONG Capacity)
+{
+    RXGK_FLIP_REQUEST *Request = Input;
+    D3DKMT_PRESENT Present = {0};
+
+    HOST_CHECK(Code == IOCTL_RXGK_FLIPGRANT && Size == sizeof(*Request));
+    if (Request->Action == RXGK_FLIP_WITHDRAW)
+    {
+        HOST_CHECK(Entered);
+        return STATUS_SUCCESS;
+    }
+    HOST_CHECK(!Entered && Request->Action == RXGK_FLIP_SUBMIT);
+    HOST_CHECK(DxgkpBuildIndependentPresent(Request, &Present) == STATUS_SUCCESS);
+    return STATUS_GRAPHICS_PRESENT_OCCLUDED;
+}
+
+LONG NTAPI KeSetEvent(PRKEVENT Event, KPRIORITY Increment, BOOLEAN Wait)
+{
+    for (ULONG i = 0; i < ARRAYSIZE(Buffers); ++i)
+        if (Event == &Buffers[i])
+            ++Releases[i];
+    return 0;
+}
+
 VOID NTAPI KeClearEvent(PRKEVENT Event) { }
 
 NTSTATUS NTAPI
 ObReferenceObjectByHandle(HANDLE Handle, ACCESS_MASK Access, POBJECT_TYPE Type, KPROCESSOR_MODE Mode, PVOID *Object,
                           POBJECT_HANDLE_INFORMATION Information)
 {
-    *Object = &ReadyEvent;
+    *Object = Handle;
     return STATUS_SUCCESS;
 }
 
@@ -64,7 +96,7 @@ Publish(const DWM_DX_DIRTY *Dirty, ULONGLONG Previous)
     Request.Action = DWM_DX_SURFACE_PUBLISH;
     Request.Window = (ULONG_PTR)&Window;
     Request.GlobalShare = 5 + Random(3);
-    Request.ReadyEvent = 1;
+    Request.ReadyEvent = (ULONG_PTR)&ReadyEvent;
     Request.Flags = DWM_DX_PUBLISH_RETAINED;
     Request.Info.Magic = DWM_DX_SURFACE_INFO_MAGIC;
     Request.Info.Version = DWM_DX_SURFACE_INFO_VERSION_GPU;
@@ -142,6 +174,66 @@ Tell(ULONG Action, const DWM_WIN *Reported)
     Request.Generation = Reported->DxGeneration;
     Request.UpdateId = Reported->DxUpdateId;
     return IntCompositionDwmDxSurface(&Request);
+}
+
+static VOID
+TestReplacement(VOID)
+{
+    DWM_PRIMARY_PUBLICATION Packet = {0};
+    DWM_DX_SURFACE_EXCHANGE *Request = &Packet.Exchange;
+    RXGK_PRIMARY_FRAME *Primary = &Packet.Frame;
+    ULONG Expected[3] = {0};
+    DWM_WIN Latest = {0};
+
+    Request->StructSize = sizeof(*Request);
+    Request->Window = (ULONG_PTR)&Window;
+    Request->Flags = DWM_DX_PUBLISH_RETAINED | DWM_DX_PUBLISH_FLIP;
+    Request->Info.Magic = DWM_DX_SURFACE_INFO_MAGIC;
+    Request->Info.Version = DWM_DX_SURFACE_INFO_VERSION_GPU;
+    Request->Info.Width = Request->Info.Height = SIDE;
+    Request->Info.Format = DWM_DX_FORMAT_B8G8R8A8_UNORM;
+    Request->UpdateRect.right = Request->UpdateRect.bottom = SIDE;
+    Primary->Interval = 0;
+    Primary->Set.Device = 7;
+    Primary->Set.Count = ARRAYSIZE(Buffers);
+    for (ULONG i = 0; i < ARRAYSIZE(Buffers); ++i)
+    {
+        Buffers[i].Header.Type = NotificationEvent;
+        Primary->Set.Shares[i] = 5 + i;
+        Primary->Set.Allocations[i] = 10 + i;
+    }
+    Foreground.spwndActive = &Window;
+    g_Flip.Phase = FlipIndependent;
+    g_Flip.Stats.Nominations = g_Flip.Stats.Grants = 1;
+    g_Flip.Stats.Window = g_Flip.Window = g_Flip.Grant.Window = Request->Window;
+    g_Flip.Stats.Scanout = TRUE;
+    g_Flip.Grant.Frame.Set = Primary->Set;
+    for (ULONG i = 0; i < 9; ++i)
+    {
+        ULONG Slot = i % ARRAYSIZE(Buffers);
+        Request->Action = DWM_DX_SURFACE_PRIMARY;
+        Request->GlobalShare = Primary->Set.Shares[Slot];
+        Request->ReadyEvent = (ULONG_PTR)&Buffers[Slot];
+        Primary->Slot = Slot;
+        Primary->Released = 20 + Slot;
+        HOST_CHECK(IntCompositionDwmDxSurface(&Packet) == STATUS_SUCCESS);
+        if (i && i < 8)
+            ++Expected[(i - 1) % ARRAYSIZE(Buffers)];
+        HOST_CHECK(RtlEqualMemory(Expected, Releases, sizeof(Expected)));
+        HOST_CHECK(!g_Flip.Stats.Scanout && !g_Flip.Stats.Latches && g_Flip.Stats.Fallbacks == 1);
+        if (i == 7)
+        {
+            Latest = Frame();
+            HOST_CHECK(Latest.DxUpdateId == Request->UpdateId && Latest.DxGeneration == Request->Generation);
+            HOST_CHECK(Tell(DWM_DX_SURFACE_CONSUMED, &Latest) == STATUS_SUCCESS);
+        }
+    }
+    Request->Action = DWM_DX_SURFACE_UNREGISTER;
+    HOST_CHECK(IntCompositionDwmDxSurface(&Packet) == STATUS_SUCCESS);
+    HOST_CHECK(Releases[0] == 3 && Releases[1] == 2 && Releases[2] == 3);
+    HOST_CHECK(Tell(DWM_DX_SURFACE_RELEASE, &Latest) == STATUS_SUCCESS);
+    HOST_CHECK(Tell(DWM_DX_SURFACE_RELEASE, &Latest) == STATUS_NOT_FOUND);
+    HOST_CHECK(Releases[0] == 3 && Releases[1] == 3 && Releases[2] == 3);
 }
 
 static VOID
@@ -293,6 +385,7 @@ int main(void)
     Entry->Wnd = g_RedirectWnds[0] = &Window;
     g_RedirectHighWater = 1;
 
+    TestReplacement();
     TestBadRects();
     TestExactRects();
     TestHiddenFrame();

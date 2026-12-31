@@ -390,21 +390,9 @@ MmVerifyImageIsOkForMpUse(
 static
 NTSTATUS
 MiValidateMappedSystemImage(
-    _In_ HANDLE FileHandle,
-    _In_ PVOID View,
-    _In_ SIZE_T ViewSize)
+    _In_ PVOID View)
 {
-    FILE_STANDARD_INFORMATION Standard;
-    IO_STATUS_BLOCK IoStatus;
     PIMAGE_NT_HEADERS Headers;
-    NTSTATUS Status;
-
-    Status = ZwQueryInformationFile(FileHandle, &IoStatus, &Standard, sizeof(Standard), FileStandardInformation);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-    if (!LdrVerifyMappedImageMatchesChecksum(View, ViewSize, Standard.EndOfFile.LowPart))
-        return STATUS_IMAGE_CHECKSUM_MISMATCH;
 
     Headers = RtlImageNtHeader(View);
     if (Headers == NULL)
@@ -443,7 +431,7 @@ MmCheckSystemImage(
     Status = ZwMapViewOfSection(SectionHandle, NtCurrentProcess(), &View, 0, 0, NULL, &ViewSize, ViewShare, 0, PAGE_EXECUTE);
     if (NT_SUCCESS(Status))
     {
-        Status = MiValidateMappedSystemImage(ImageHandle, View, ViewSize);
+        Status = MiValidateMappedSystemImage(View);
         ZwUnmapViewOfSection(NtCurrentProcess(), View);
     }
 

@@ -1,0 +1,29 @@
+/*
+ * PROJECT:     LiberNT KernelBase
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Names of language groups, sk-SK
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_SLOVAK, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    1 "Západná Európa a Spojené štáty"
+    2 "Stredoeurópske jazyky"
+    3 "Pobaltské jazyky"
+    4 "Gréčtina"
+    5 "Cyrilika"
+    6 "Turecké jazyky"
+    7 "Japončina"
+    8 "Kórejčina"
+    9 "Čínština (tradičná)"
+    10 "Čínština (zjednodušená)"
+    11 "Thajčina"
+    12 "Hebrejčina"
+    13 "Arabské jazyky"
+    14 "Vietnamčina"
+    15 "Indické jazyky"
+    16 "Gruzínčina"
+    17 "Arménčina"
+END

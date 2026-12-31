@@ -7,6 +7,7 @@
  */
 
 #include "ntfspch.h"
+#include "include/openindex.h"
 #include "include/pathname.h"
 
 /* GLOBALS *****************************************************************/
@@ -1715,6 +1716,7 @@ NtfsRegisterOpenLink(
     PNTFS_NATIVE_LCB Lcb = NULL;
     PNTFS_LCB_ENTRY LinkEntry;
     PNTFS_LCB_ENTRY SpareLink = NULL;
+    PNTFS_OPEN_PARENT OpenParent = NULL;
     PNTFS_NATIVE_CCB Ccb = &FileCB->NativeCcb;
     UNICODE_STRING LeafName;
     UNICODE_STRING LinkName;
@@ -1736,6 +1738,12 @@ NtfsRegisterOpenLink(
                                                &LeafName, &LinkName);
         if (!NT_SUCCESS(Status))
             goto Failure;
+        Status = NtfsReferenceOpenParent(VolCB, ParentStream->FileReference, &OpenParent);
+        if (!NT_SUCCESS(Status))
+        {
+            NtfsDereferenceStreamContext(VolCB, ParentStream);
+            return Status;
+        }
         SpareLink = NtfsAllocateLinkEntry(&LinkName);
         LinksLocked = NtfsLockOpenLinks(VolCB);
         Lcb = NtfsLookupChildLink(VolCB, ParentStream, FileCB->StreamCB->FileReference, &LinkName);
@@ -1772,7 +1780,10 @@ NtfsRegisterOpenLink(
             ParentStream = NULL;
         }
         InsertTailList(&Lcb->CcbList, &Ccb->LcbEntry);
-        Lcb->CleanupCount++;
+        if (Lcb->CleanupCount++ == 0)
+            NtfsSetOpenParent(Lcb, OpenParent);
+        else
+            NtfsReleaseOpenParent(OpenParent);
     }
     else
     {
@@ -1783,7 +1794,7 @@ NtfsRegisterOpenLink(
     Ccb->FileObject = FileObject;
     InsertTailList(&FileCB->StreamCB->NativeScb.CcbList, &Ccb->StreamEntry);
     if (!Lcb)
-        InterlockedIncrement(&VolCB->LinklessOpenCount);
+        NtfsIndexIdOpen(VolCB, FileCB, TRUE);
     NtfsUnlockOpenLinks(VolCB, LinksLocked);
     if (SpareLink)
         NtfsFreeLinkEntry(SpareLink);
@@ -1792,6 +1803,7 @@ NtfsRegisterOpenLink(
     return STATUS_SUCCESS;
 
 Failure:
+    NtfsReleaseOpenParent(OpenParent);
     NtfsUnlockOpenLinks(VolCB, LinksLocked);
     if (SpareLink)
         NtfsFreeLinkEntry(SpareLink);
@@ -1842,19 +1854,11 @@ NtfsRemoveOpenLink(_In_ PVolumeContextBlock VolCB,
         Ccb->StreamEntry.Flink = Ccb->StreamEntry.Blink = NULL;
         Lcb = Ccb->Lcb;
         if (!Lcb)
-        {
-            LONG Linkless = InterlockedDecrement(&VolCB->LinklessOpenCount);
-
-            ASSERT(Linkless >= 0);
-            UNREFERENCED_PARAMETER(Linkless);
-        }
-        if (Lcb)
+            NtfsIndexIdOpen(VolCB, FileCB, FALSE);
+        else
         {
             if (!FileCB->CleanupComplete)
-            {
-                ASSERT(Lcb->CleanupCount != 0);
-                Lcb->CleanupCount--;
-            }
+                NtfsCleanupOpenLink(VolCB, Lcb);
             RemoveEntryList(&Ccb->LcbEntry);
             if (IsListEmpty(&Lcb->CcbList))
             {
@@ -1882,76 +1886,6 @@ NtfsRemoveOpenLink(_In_ PVolumeContextBlock VolCB,
     if (Acquired)
         NtfsReleaseMetadataShared(VolCB);
     KeLeaveCriticalRegion();
-}
-
-NTSTATUS
-NtfsCheckDirectoryOpenChildren(_In_ PVolumeContextBlock VolCB,
-                               _In_ ULONGLONG DirectoryReference)
-{
-    PLIST_ENTRY Entry;
-    ULONG Bucket;
-    ULONGLONG* Parents;
-    SIZE_T Count = 0;
-    SIZE_T Index = 0;
-    NTSTATUS Status = STATUS_SUCCESS;
-
-    NtfsLockAllStreamBuckets(VolCB);
-    for (Bucket = 0; Bucket < NTFS_STREAM_HASH_BUCKETS; Bucket++)
-    {
-        for (Entry = VolCB->StreamHash[Bucket].Flink; Entry != &VolCB->StreamHash[Bucket]; Entry = Entry->Flink)
-            Count++;
-    }
-    NtfsUnlockAllStreamBuckets(VolCB);
-    if (Count == 0)
-        return STATUS_SUCCESS;
-    if (Count > MAXULONG_PTR / sizeof(*Parents))
-        return STATUS_INSUFFICIENT_RESOURCES;
-    Parents = ExAllocatePoolWithTag(PagedPool, Count * sizeof(*Parents), TAG_NTFS);
-    if (!Parents)
-        return STATUS_INSUFFICIENT_RESOURCES;
-    NtfsLockAllStreamBuckets(VolCB);
-    for (Bucket = 0; Bucket < NTFS_STREAM_HASH_BUCKETS && Index < Count; Bucket++)
-    {
-        for (Entry = VolCB->StreamHash[Bucket].Flink;
-             Entry != &VolCB->StreamHash[Bucket] && Index < Count;
-             Entry = Entry->Flink)
-        {
-            PStreamContextBlock Stream = CONTAINING_RECORD(Entry, StreamContextBlock, HashEntry);
-            PLIST_ENTRY Child;
-
-            for (Child = Stream->NativeScb.ChildLcbList.Flink;
-                 Child != &Stream->NativeScb.ChildLcbList;
-                 Child = Child->Flink)
-            {
-                PNTFS_NATIVE_LCB Lcb = CONTAINING_RECORD(Child, NTFS_NATIVE_LCB, ParentEntry);
-
-                if (Lcb->CleanupCount != 0)
-                {
-                    Parents[Index++] = Stream->FileReference;
-                    break;
-                }
-            }
-        }
-    }
-    NtfsUnlockAllStreamBuckets(VolCB);
-    Count = Index;
-    for (Index = 0; Index < Count; Index++)
-    {
-        BOOLEAN Descendant;
-
-        Status = NtfsMasterFileTableIsDescendantDirectory(NtfsVolumeGetMft(VolCB->DiskVolume),
-                                                        Parents[Index], DirectoryReference,
-                                                        &Descendant);
-        if (!NT_SUCCESS(Status))
-            break;
-        if (Descendant)
-        {
-            Status = STATUS_ACCESS_DENIED;
-            break;
-        }
-    }
-    ExFreePoolWithTag(Parents, TAG_NTFS);
-    return Status;
 }
 
 static

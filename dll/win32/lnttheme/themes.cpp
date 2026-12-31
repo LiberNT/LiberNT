@@ -1954,7 +1954,7 @@ LntThemeApplySystemTheme(PCWSTR Id)
                 if (GetWindowsDirectoryW(Windows, _countof(Windows)))
                 {
                     std::wstring Aero = std::wstring(Windows) + L"\\Resources\\Themes\\Aero\\aero.msstyles";
-                    Hr = pSetVisualStyle(Aero.c_str(), L"Normal Color", L"Normal Size", UXTAPPLYFLAG_NOBROADCAST);
+                    Hr = pSetVisualStyle(Aero.c_str(), L"NormalColor", L"NormalSize", UXTAPPLYFLAG_NOBROADCAST);
                 }
             }
             CompositionHold::Renew();

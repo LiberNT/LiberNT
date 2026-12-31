@@ -13,6 +13,7 @@ list(APPEND SOURCE
     DeviceDescription.c
     DeviceDisableScope.c
     DeviceExtension.c
+    DeviceIdChange.c
     DeviceInterfaceAlias.c
     DeviceSecurityAlias.c
     DisabledService.c
@@ -44,6 +45,7 @@ list(APPEND SOURCE
     InboxClasses.c
     InboxAudioIncludes.c
     InboxDriverDate.c
+    InboxHdAudioControllers.c
     InboxIdeControllers.c
     InboxNetworkAdapters.c
     InboxNullDrivers.c

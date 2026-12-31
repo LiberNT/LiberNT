@@ -1,4 +1,4 @@
-set(MSVCRT_DIR ${REACTOS_SOURCE_DIR}/dll/win32/msvcrt)
+set(MSVCRT_DIR ${LIBERNT_SOURCE_DIR}/dll/win32/msvcrt)
 
 remove_definitions(-D_CRT_NON_CONFORMING_SWPRINTFS)
 
@@ -7,10 +7,10 @@ if(MSVC AND LTCG)
 endif()
 
 get_property(INCLUDE_DIRS DIRECTORY . PROPERTY INCLUDE_DIRECTORIES)
-list(REMOVE_ITEM INCLUDE_DIRS "${REACTOS_SOURCE_DIR}/sdk/include/crt")
+list(REMOVE_ITEM INCLUDE_DIRS "${LIBERNT_SOURCE_DIR}/sdk/include/crt")
 set_property(DIRECTORY . PROPERTY INCLUDE_DIRECTORIES ${INCLUDE_DIRS})
 include_directories(${MSVCRT_DIR}/include ${MSVCRT_DIR})
-include_directories(BEFORE ${REACTOS_SOURCE_DIR}/sdk/include/wine)
+include_directories(BEFORE ${LIBERNT_SOURCE_DIR}/sdk/include/wine)
 
 add_definitions(
     -D_CRTIMP=
@@ -87,17 +87,17 @@ if(MSVC)
     add_compile_options(/wd4090 /wd4146 /wd4164 /wd4267 /wd4723)
     if(ARCH STREQUAL "i386")
         list(APPEND ASM_SOURCE
-            ${REACTOS_SOURCE_DIR}/dll/win32/msvcr90/i386/cpp_vtables.s
+            ${LIBERNT_SOURCE_DIR}/dll/win32/msvcr90/i386/cpp_vtables.s
             ${MSVCRT_DIR}/i386/except_i386_asm.s
             ${MSVCRT_DIR}/i386/exception_ptr.s)
     elseif(ARCH STREQUAL "amd64")
         add_compile_options(/wd4334)
         list(APPEND ASM_SOURCE
-            ${REACTOS_SOURCE_DIR}/dll/win32/msvcr90/amd64/cpp_vtables.s
+            ${LIBERNT_SOURCE_DIR}/dll/win32/msvcr90/amd64/cpp_vtables.s
             ${MSVCRT_DIR}/amd64/except_x86_64.s)
     elseif(ARCH STREQUAL "arm64")
         list(APPEND ASM_SOURCE
-            ${REACTOS_SOURCE_DIR}/dll/win32/msvcr90/arm64/cpp_vtables.s
+            ${LIBERNT_SOURCE_DIR}/dll/win32/msvcr90/arm64/cpp_vtables.s
             ${MSVCRT_DIR}/arm64/except_arm64.s)
     endif()
 endif()
@@ -132,7 +132,7 @@ target_link_libraries(msvcr120 crtmath dbgrpt vcruntime wine chkstk ${PSEH_LIB})
 add_importlibs(msvcr120 ucrtbase kernel32 ntdll)
 add_delay_importlibs(msvcr120 user32 advapi32)
 add_dependencies(msvcr120 psdk asm)
-add_cd_file(TARGET msvcr120 DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET msvcr120 DESTINATION libernt/system32 FOR all)
 
 add_library(msvcr120_implib EXCLUDE_FROM_ALL
     ${MSVCRT_DIR}/iob.c

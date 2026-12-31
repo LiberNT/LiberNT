@@ -15,6 +15,10 @@
  */
 #define PSP_DEFAULT_STACK_RESERVE 0x100000
 
+#define PSP_DEFAULT_STACK_COMMIT 0x4000
+
+#define PSP_MINIMUM_INITIAL_STACK_RESERVE 0x40000
+
 /* How many attributes one creation may carry */
 #define PSP_MAX_ATTRIBUTES 32
 
@@ -30,6 +34,9 @@
 
 /* The longest isolation prefix the Win32 BNO isolation attribute can carry */
 #define PSP_BNO_PREFIX_CHARS 0x88
+
+/* How many handles may keep the objects of an isolation prefix alive */
+#define PSP_MAX_BNO_HANDLES 10
 
 #define PSP_CHILD_PROCESS_RESTRICTED                0x01
 #define PSP_CHILD_PROCESS_OVERRIDE                  0x02
@@ -72,9 +79,11 @@ typedef struct _PSP_CREATE_ATTRIBUTES
     BOOLEAN HasIdealProcessor;
     BOOLEAN HasPreferredNode;
     BOOLEAN Chpe;
+    BOOLEAN DuplicateStandardHandles;
     BOOLEAN HasBnoIsolation;
-    BOOLEAN BnoIsolationEnabled;
     UNICODE_STRING BnoPrefix;
+    ULONG BnoHandleCount;
+    HANDLE BnoHandles[PSP_MAX_BNO_HANDLES];
     UNICODE_STRING CapturedImageName;
 } PSP_CREATE_ATTRIBUTES, *PPSP_CREATE_ATTRIBUTES;
 
@@ -87,6 +96,7 @@ PspCreateImageProcess(
     _In_ HANDLE ParentProcess,
     _In_ ULONG Flags,
     _In_ PVOID Section,
+    _In_ PFILE_OBJECT ImageFile,
     _In_opt_ HANDLE DebugPort,
     _In_opt_ const HANDLE *HandleList,
     _In_ SIZE_T HandleCount,
@@ -229,6 +239,7 @@ PspAllocateProcess(
     _In_ KPROCESSOR_MODE PreviousMode,
     _In_opt_ PEPROCESS Parent,
     _In_opt_ PVOID Section,
+    _In_opt_ PFILE_OBJECT ImageFile,
     _In_opt_ PACCESS_TOKEN Token,
     _In_ ULONG Flags,
     _In_ ULONGLONG MitigationOptions,

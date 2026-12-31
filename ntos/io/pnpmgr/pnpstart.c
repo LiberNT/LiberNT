@@ -206,7 +206,7 @@ PiInitPhase0(VOID)
 
     PiSetDevNodeState(IopRootDeviceNode, DeviceNodeStarted);
 
-    RootDevice->Flags &= ~DO_DEVICE_INITIALIZING;
+    InterlockedAnd((PLONG)&RootDevice->Flags, ~DO_DEVICE_INITIALIZING);
 }
 
 CODE_SEG("INIT")

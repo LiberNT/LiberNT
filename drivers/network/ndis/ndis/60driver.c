@@ -1962,10 +1962,25 @@ Ndis6IndicateNetPnPEvent(
 }
 
 static VOID
+Ndis6QueueSystemPower(
+    _In_ PIRP Irp,
+    _In_ PWORKER_THREAD_ROUTINE Routine)
+{
+    PWORK_QUEUE_ITEM Item = (PWORK_QUEUE_ITEM)Irp->Tail.Overlay.DriverContext;
+
+    C_ASSERT(sizeof(*Item) <= sizeof(Irp->Tail.Overlay.DriverContext));
+    ASSERT(IoGetCurrentIrpStackLocation(Irp)->Control & SL_PENDING_RETURNED);
+    ASSERT(IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.Type == SystemPowerState);
+    ExInitializeWorkItem(Item, Routine, Irp);
+    ExQueueWorkItem(Item, CriticalWorkQueue);
+}
+
+static VOID
 Ndis6ForwardSystemPower(
     _In_ PLOGICAL_ADAPTER Adapter,
     _In_ PIRP Irp)
 {
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL || !(Adapter->NdisMiniportBlock.NextDeviceObject->Flags & DO_POWER_PAGABLE));
     PoStartNextPowerIrp(Irp);
     IoCopyCurrentIrpStackLocationToNext(Irp);
     (VOID)PoCallDriver(Adapter->NdisMiniportBlock.NextDeviceObject, Irp);
@@ -1987,6 +2002,17 @@ Ndis6CompleteSystemPower(
 }
 
 static VOID NTAPI
+Ndis6ForwardSystemWorker(
+    _In_ PVOID Context)
+{
+    PIRP Irp = Context;
+    PDEVICE_OBJECT Fdo = IoGetCurrentIrpStackLocation(Irp)->DeviceObject;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    Ndis6ForwardSystemPower(Fdo->DeviceExtension, Irp);
+}
+
+static VOID NTAPI
 Ndis6DeviceSleepDone(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_ UCHAR MinorFunction,
@@ -1995,6 +2021,7 @@ Ndis6DeviceSleepDone(
     _In_ PIO_STATUS_BLOCK IoStatus)
 {
     PIRP Irp = Context;
+    PLOGICAL_ADAPTER Adapter;
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
@@ -2002,7 +2029,11 @@ Ndis6DeviceSleepDone(
     ASSERT(MinorFunction == IRP_MN_SET_POWER);
     if (!NT_SUCCESS(IoStatus->Status))
         DbgPrint("NDIS6: the device did not go to D%u: 0x%08lx\n", (ULONG)PowerState.DeviceState - (ULONG)PowerDeviceD0, (ULONG)IoStatus->Status);
-    Ndis6ForwardSystemPower((PLOGICAL_ADAPTER)IoGetCurrentIrpStackLocation(Irp)->DeviceObject->DeviceExtension, Irp);
+    Adapter = IoGetCurrentIrpStackLocation(Irp)->DeviceObject->DeviceExtension;
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL && (Adapter->NdisMiniportBlock.NextDeviceObject->Flags & DO_POWER_PAGABLE))
+        Ndis6QueueSystemPower(Irp, Ndis6ForwardSystemWorker);
+    else
+        Ndis6ForwardSystemPower(Adapter, Irp);
 }
 
 static VOID NTAPI
@@ -2137,6 +2168,24 @@ Ndis6FollowSystemPower(
     return STATUS_PENDING;
 }
 
+static VOID NTAPI
+Ndis6SystemPowerWorker(
+    _In_ PVOID Context)
+{
+    PIRP Irp = Context;
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    PLOGICAL_ADAPTER Adapter = Stack->DeviceObject->DeviceExtension;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (Stack->Parameters.Power.State.SystemState == PowerSystemShutdown)
+    {
+        Ndis6CallMiniportShutdownEx(Adapter, NdisShutdownPowerOff);
+        Ndis6ForwardSystemPower(Adapter, Irp);
+    }
+    else
+        (VOID)Ndis6FollowSystemPower(Adapter, Irp);
+}
+
 static NTSTATUS NTAPI
 Ndis6DispatchPower(
     _In_ PDEVICE_OBJECT DeviceObject,
@@ -2167,8 +2216,14 @@ Ndis6DispatchPower(
         Stack->Parameters.Power.Type == SystemPowerState &&
         Stack->Parameters.Power.State.SystemState == PowerSystemShutdown)
     {
-        ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
-        Ndis6CallMiniportShutdownEx(Adapter, NdisShutdownPowerOff);
+        if (KeGetCurrentIrql() == PASSIVE_LEVEL)
+            Ndis6CallMiniportShutdownEx(Adapter, NdisShutdownPowerOff);
+        else if (Ndis6ReferenceAdapterLifecycle(Adapter))
+        {
+            IoMarkIrpPending(Irp);
+            Ndis6QueueSystemPower(Irp, Ndis6SystemPowerWorker);
+            return STATUS_PENDING;
+        }
     }
 
     if (Ext != NULL && Stack->MinorFunction == IRP_MN_WAIT_WAKE)
@@ -2182,7 +2237,12 @@ Ndis6DispatchPower(
         Stack->Parameters.Power.State.SystemState <= PowerSystemHibernate &&
         Ndis6ReferenceAdapterLifecycle(Adapter))
     {
-        return Ndis6FollowSystemPower(Adapter, Irp);
+        if (KeGetCurrentIrql() == PASSIVE_LEVEL)
+            return Ndis6FollowSystemPower(Adapter, Irp);
+
+        IoMarkIrpPending(Irp);
+        Ndis6QueueSystemPower(Irp, Ndis6SystemPowerWorker);
+        return STATUS_PENDING;
     }
 
     /* NDIS power sequencing has two separate contracts: Pause/Restart gates

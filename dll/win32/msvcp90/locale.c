@@ -12992,6 +12992,23 @@ size_t __cdecl mbsrtowcs(wchar_t *dst, const char **pstr, size_t n, mbstate_t *s
     src = *pstr;
     if (!state) state = &local_state;
 
+#ifdef __LIBERNT__
+    while (!dst || n > ret)
+    {
+        int len = *src ? _Mbrtowc( &wc, src, 2, state, NULL ) : 0;
+        if (len <= 0)
+        {
+            if (dst) dst[ret] = 0;
+            if (len < 0) ret = (size_t)-1;
+            else src = NULL;
+            break;
+        }
+        if (dst) dst[ret] = wc;
+        ret++;
+        src += len;
+    }
+    if (dst) *pstr = src;
+#else
     while (!dst || n > ret)
     {
         int len = _Mbrtowc( &wc, src, 2, state, NULL );
@@ -13002,6 +13019,7 @@ size_t __cdecl mbsrtowcs(wchar_t *dst, const char **pstr, size_t n, mbstate_t *s
         if (!wc) break;
         src += len;
     }
+#endif
     return ret;
 }
 

@@ -290,7 +290,6 @@ NtUserCallOneParam(
         case ONEPARAM_ROUTINE_GETCURSORPOS:
         case ONEPARAM_ROUTINE_GETPROCDEFLAYOUT:
         case ONEPARAM_ROUTINE_DWMISENABLED:
-        case ONEPARAM_ROUTINE_GETINPUTEVENT:
         case ONEPARAM_ROUTINE_GETQUEUESTATUS:
             UserEnterShared();
             break;
@@ -352,7 +351,7 @@ NtUserCallOneParam(
 
             psmwp = (PSMWP)UserCreateObject(gHandleTable,
                                             NULL,
-                                            NULL,
+                                            PsGetCurrentThreadWin32Thread(),
                                             (PHANDLE)&hDwp,
                                             TYPE_SETWINDOWPOS,
                                             sizeof(SMWP));
@@ -365,7 +364,7 @@ NtUserCallOneParam(
             psmwp->acvr = ExAllocatePoolWithTag(PagedPool, count * sizeof(CVR), USERTAG_SWP);
             if (!psmwp->acvr)
             {
-                UserDeleteObject(hDwp, TYPE_SETWINDOWPOS);
+                UserDestroySetWindowPos(psmwp);
                 Result = 0;
                 break;
             }
@@ -510,11 +509,7 @@ NtUserCallOneParam(
 
         case ONEPARAM_ROUTINE_CREATEEMPTYCUROBJECT:
         {
-            if (!(Result = (DWORD_PTR)IntCreateCurIconHandle((DWORD)Param)))
-            {
-                EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
-                Result = 0;
-            }
+            Result = (DWORD_PTR)IntCreateCurIconHandle((DWORD)Param);
             break;
         }
 
@@ -1162,9 +1157,6 @@ NtUserCallHwndLock(
             break;
 
         case HWNDLOCK_ROUTINE_SETFOREGROUNDWINDOW:
-        {
-            PUSER_MESSAGE_QUEUE ForegroundBefore = IntGetFocusMessageQueue();
-
             TRACE("co_IntSetForegroundWindow 1 0x%p\n", hWnd);
             if (Window->head.rpdesk != gpdeskInputDesktop)
             {
@@ -1172,11 +1164,8 @@ NtUserCallHwndLock(
                 break;
             }
             Ret = co_IntSetForegroundWindow(Window);
-            if (Ret && IntGetFocusMessageQueue() != ForegroundBefore && IntGetFocusMessageQueue() != NULL)
-                IntGetSysCursorInfo()->bClipped = FALSE;
             TRACE("co_IntSetForegroundWindow 2 0x%p\n", hWnd);
             break;
-        }
 
         case HWNDLOCK_ROUTINE_SETFOREGROUNDWINDOWMOUSE:
             TRACE("co_IntSetForegroundWindow M 1 0x%p\n", hWnd);

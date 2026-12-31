@@ -9,7 +9,9 @@ list(APPEND SOURCE
     DefaultProperties.cpp
     ILLoadFromStreamEx.cpp
     ItemPropertyStores.cpp
+    KnownFolderThreading.cpp
     KnownFolderName.cpp
+    KnownFolderX64.cpp
     LocalizedName.cpp
     AssocUserChoice.cpp
     SHAssocEnumHandlers.cpp
@@ -49,12 +51,14 @@ list(APPEND SOURCE
     Int64ToString.cpp
     FolderViewClosing.cpp
     FolderViewDuplicateItems.cpp
+    FolderViewEmptyMessage.cpp
     FolderViewIconLoading.cpp
     FolderViewResize.cpp
     FolderViewSelectItem.cpp
     NamespaceTreeNotify.cpp
     IShellFolderViewCB.cpp
     ItemIDList.cpp
+    ItemIDListLongName.cpp
     #OpenAs_RunDLL.cpp # Test hangs on Win 2003
     PathIsEqualOrSubFolder.cpp
     PathIsSlow.cpp
@@ -124,7 +128,6 @@ list(APPEND SOURCE
 list(APPEND PCH_SKIP_SOURCE
     LargeFileSize.c
     DeleteLongPath.c
-    LegacyPrograms.c
     ProgressDialog.c
     ModernShell.c
     StartMenuPin.c

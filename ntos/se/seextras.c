@@ -134,9 +134,7 @@ SepAccessStateFilter(
     PTOKEN Token = SepAccessStateToken(AccessState);
 
     ASSERT(Token != NULL);
-    SepAcquireTokenLockShared(Token);
     SepCheckAccessFilter(SecurityDescriptor, Token, AllowedAccess, TrustProtected);
-    SepReleaseTokenLock(Token);
 }
 
 static
