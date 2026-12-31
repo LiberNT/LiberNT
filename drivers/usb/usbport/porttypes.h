@@ -147,7 +147,6 @@ struct _USBPORT_ENDPOINT
     LIST_ENTRY FlushLink;
     LIST_ENTRY FlushControllerLink;
     LIST_ENTRY TtLink;
-    LIST_ENTRY RebalanceLink;
     LIST_ENTRY TimeoutLink;
     LIST_ENTRY TtClearLink;
     PUSBPORT_DEVICE_HANDLE TtClearHub; /* held while TtClearLink is on the list */

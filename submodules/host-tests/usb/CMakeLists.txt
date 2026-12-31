@@ -63,6 +63,7 @@ host_c_test(NAME usb.usbport_root_hub SOURCE t_usbport_root_hub.c COMPONENT usbp
 host_c_test(NAME usb.usbport_urb SOURCE t_usbport_urb.c COMPONENT usbport LIBS pthread)
 host_c_test(NAME usb.usbport_iso SOURCE t_usbport_iso.c COMPONENT usbport LIBS pthread)
 host_c_test(NAME usb.usbport_tt SOURCE t_usbport_tt.c COMPONENT usbport LIBS pthread)
+host_c_test(NAME usb.usbport_schedule SOURCE t_usbport_schedule.c COMPONENT usbport LIBS pthread)
 host_c_test(NAME usb.usbport_config SOURCE t_usbport_config.c COMPONENT usbport LIBS pthread)
 host_c_test(NAME usb.usbport_new_device SOURCE t_usbport_new_device.c COMPONENT usbport LIBS pthread)
 host_c_test(NAME usb.usbehci_transfer SOURCE t_usbehci_transfer.c)

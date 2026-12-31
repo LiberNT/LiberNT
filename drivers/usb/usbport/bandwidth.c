@@ -11,35 +11,38 @@
 #define NDEBUG
 #include <debug.h>
 
+/* USB 2.0, 5.6.3 to 5.7.4: what a transaction takes besides its data, in bytes. The low speed preamble is not in it. */
+ULONG
+USBPORT_GetOverhead(
+    _In_ PUSBPORT_ENDPOINT_PROPERTIES Properties)
+{
+    BOOLEAN IsIsochronous = Properties->TransferType == USBPORT_TRANSFER_TYPE_ISOCHRONOUS;
+    BOOLEAN IsOut = Properties->Direction == USBPORT_TRANSFER_DIRECTION_OUT;
+
+    if (Properties->DeviceSpeed != UsbHighSpeed)
+        return IsIsochronous ? 9 : 13;
+
+    if (IsIsochronous)
+        return IsOut ? 38 : 18;
+
+    return IsOut ? 45 : 25;
+}
+
 /* USB 2.0, 5.11.3 and 7.1.9: a stuffed bit can follow every 6 bits */
 static
 ULONG
 USBPORT_GetBusTime(
     _In_ PUSBPORT_ENDPOINT_PROPERTIES Properties)
 {
-    BOOLEAN IsOut = Properties->Direction == USBPORT_TRANSFER_DIRECTION_OUT;
-    BOOLEAN IsHighSpeed = Properties->DeviceSpeed == UsbHighSpeed;
-    ULONG Overhead;
     ULONG BusTime;
 
-    if (Properties->TransferType == USBPORT_TRANSFER_TYPE_ISOCHRONOUS)
-    {
-        Overhead = USB2_FS_ISOCHRONOUS_OVERHEAD;
-        if (IsHighSpeed)
-            Overhead = IsOut ? USB2_HS_ISOCHRONOUS_OUT_OVERHEAD : USB2_HS_ISOCHRONOUS_IN_OVERHEAD;
-    }
-    else if (Properties->TransferType == USBPORT_TRANSFER_TYPE_INTERRUPT)
-    {
-        Overhead = USB2_FS_INTERRUPT_OVERHEAD;
-        if (IsHighSpeed)
-            Overhead = IsOut ? USB2_HS_INTERRUPT_OUT_OVERHEAD : USB2_HS_INTERRUPT_IN_OVERHEAD;
-    }
-    else
+    if (Properties->TransferType != USBPORT_TRANSFER_TYPE_ISOCHRONOUS &&
+        Properties->TransferType != USBPORT_TRANSFER_TYPE_INTERRUPT)
     {
         return 0;
     }
 
-    BusTime = (Properties->TotalMaxPacketSize + Overhead) * 8 * 7 / 6;
+    BusTime = (Properties->TotalMaxPacketSize + USBPORT_GetOverhead(Properties)) * 8 * 7 / 6;
     return Properties->DeviceSpeed == UsbLowSpeed ? BusTime * 8 : BusTime;
 }
 
