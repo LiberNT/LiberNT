@@ -244,7 +244,10 @@ public:
     HRESULT Initialize(SEARCHSPEC *pSpec, SHCONTF grfFlags)
     {
         for (INT i = 0; i < pSpec->Scopes.GetSize(); ++i)
-            AddScope(pSpec, pSpec->Scopes[i], grfFlags);
+        {
+            if (pSpec->Scopes.Find(pSpec->Scopes[i]) == i)
+                AddScope(pSpec, pSpec->Scopes[i], grfFlags);
+        }
         return S_OK;
     }
 
@@ -268,10 +271,13 @@ public:
             {
                 if (!wcscmp(FindData.cFileName, L".") || !wcscmp(FindData.cFileName, L".."))
                     continue;
-                if ((FindData.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) &&
-                    !(grfFlags & SHCONTF_INCLUDEHIDDEN))
+                if (FindData.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN)
                 {
-                    continue;
+                    if (!(grfFlags & SHCONTF_INCLUDEHIDDEN))
+                        continue;
+                    if ((FindData.dwFileAttributes & FILE_ATTRIBUTE_SYSTEM) &&
+                        !(grfFlags & SHCONTF_INCLUDESUPERHIDDEN))
+                        continue;
                 }
 
                 WCHAR szPath[MAX_PATH];
@@ -279,7 +285,9 @@ public:
                     continue;
 
                 BOOL bFolder = (FindData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-                if (bFolder && !(FindData.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+                /* An explicit nested scope gets its own walk, in either scope order. */
+                if (bFolder && !(FindData.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+                    (pSpec->Scopes.GetSize() == 1 || pSpec->Scopes.Find(szPath) < 0))
                     Pending.AddTail(szPath);
                 if (!(grfFlags & (bFolder ? SHCONTF_FOLDERS : SHCONTF_NONFOLDERS)))
                     continue;

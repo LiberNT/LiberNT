@@ -25,6 +25,10 @@
 #define KiArchSetInitialServiceTable(Thread) ((VOID)(Thread))
 #endif
 
+#ifndef KiArchPrepareServiceTable
+#define KiArchPrepareServiceTable(Table, ArgumentBytes, Limit) ((VOID)0)
+#endif
+
 #ifndef KiArchInitializeProcess
 #define KiArchInitializeProcess(Process) ((VOID)(Process))
 #endif
@@ -44,6 +48,10 @@
 #ifndef KiArchSystemDllSListMarkersPresent
 #define KiArchSystemDllSListMarkersPresent(End, Fault, Resume) \
     ((End) != NULL && (Fault) != NULL && (Resume) != NULL)
+#endif
+
+#ifndef KiArchIsEntryPopFault
+#define KiArchIsEntryPopFault(TrapFrame) ((VOID)(TrapFrame), FALSE)
 #endif
 
 #ifndef KiArchExceptionContextFlags
@@ -476,6 +484,11 @@ extern VOID __cdecl KiInterruptTemplate(VOID);
 #define TIMER_WAIT_BLOCK 0x3L
 
 #define KTHREAD_ALERTED_BY_THREAD_ID_BIT 4
+#define KTHREAD_ENABLE_STACK_SWAP_BIT 6
+#define KTHREAD_GUI_THREAD_BIT 7
+#define KTHREAD_DISABLE_QUANTUM_BIT 8
+#define KTHREAD_DEFER_PREEMPTION_BIT 10
+#define KTHREAD_QUEUE_DEFER_PREEMPTION_BIT 11
 
 /*
  * Where one processor's balance passes stand in another processor's ready
@@ -495,10 +508,39 @@ typedef struct DECLSPEC_CACHEALIGN _KI_READY_MARKS
 {
     PLIST_ENTRY Chosen[MAXIMUM_PRIORITY];
     KAFFINITY Placed[KE_MAXIMUM_GROUPS];
+
+    /* First unexamined entry, or the list head at the end of a pass. Protected by the PRCB lock. */
+    PLIST_ENTRY ScanNext;
+    PLIST_ENTRY ScanLast;
+    KPRIORITY ScanPriority;
+
     KI_READY_PLACE Place;
 } KI_READY_MARKS, *PKI_READY_MARKS;
 
 extern KI_READY_MARKS KiReadyMarks[KE_MAXIMUM_PROCESSORS];
+
+#define KTHREAD_READY_TRANSITION_BIT 1
+#define KTHREAD_WAIT_NEXT_BIT 2
+#define KTHREAD_SYSTEM_AFFINITY_ACTIVE_BIT 3
+#define KTHREAD_ALERTABLE_BIT 4
+#define KTHREAD_TIMER_ACTIVE_BIT 9
+#define KTHREAD_APC_QUEUEABLE_BIT 14
+
+#define KiSetThreadMiscFlag(Thread, Bit) InterlockedBitTestAndSet((PLONG)&(Thread)->MiscFlags, (Bit))
+#define KiClearThreadMiscFlag(Thread, Bit) InterlockedBitTestAndReset((PLONG)&(Thread)->MiscFlags, (Bit))
+
+/* Only for a bit that the thread alone writes: it is compared first, so a wait that keeps it costs no interlocked operation */
+#define KiAssignThreadMiscFlag(Thread, Bit, Value)                          \
+    do                                                                      \
+    {                                                                       \
+        if (!(Value) != !((Thread)->MiscFlags & (1L << (Bit))))             \
+        {                                                                   \
+            if (Value)                                                      \
+                KiSetThreadMiscFlag(Thread, Bit);                           \
+            else                                                            \
+                KiClearThreadMiscFlag(Thread, Bit);                         \
+        }                                                                   \
+    } while (0)
 
 typedef enum _KI_BALANCE_REASON
 {
@@ -687,6 +729,10 @@ KiDispatchException(
     PKTRAP_FRAME Tf,
     KPROCESSOR_MODE PreviousMode,
     BOOLEAN SearchFrames);
+
+VOID
+KiReportProcessFault(
+    _In_ const EXCEPTION_RECORD *ExceptionRecord);
 
 BOOLEAN
 KiDispatchExceptionToUser(
@@ -1382,13 +1428,20 @@ KiTimerExpiration(
 
 VOID
 FASTCALL
-KiAcquireFastMutex(
-    _In_ PFAST_MUTEX FastMutex);
+KiWaitForMutex(
+    _Inout_ PVOID Mutex,
+    _In_ BOOLEAN Guarded);
 
 VOID
 FASTCALL
-KiAcquireGuardedMutex(
-    _Inout_ PKGUARDED_MUTEX GuardedMutex);
+KiInheritMutexPriority(
+    _In_ PVOID Mutex);
+
+VOID
+FASTCALL
+KiReleaseContendedMutex(
+    _Inout_ PVOID Mutex,
+    _In_ BOOLEAN Guarded);
 
 BOOLEAN
 KiConnectPassiveInterrupt(

@@ -411,7 +411,7 @@ Notes:
 
             if (IsVolumeMounted(DeviceExtension->DeviceObject))
             {
-                SET_FLAG(DeviceExtension->DeviceObject->Flags, DO_VERIFY_VOLUME);
+                InterlockedOr((PLONG)&DeviceExtension->DeviceObject->Flags, DO_VERIFY_VOLUME);
             }
 
             // Call error handler with
@@ -501,7 +501,7 @@ Notes:
 
             if (IsVolumeMounted(DeviceExtension->DeviceObject))
             {
-                SET_FLAG(DeviceExtension->DeviceObject->Flags, DO_VERIFY_VOLUME);
+                InterlockedOr((PLONG)&DeviceExtension->DeviceObject->Flags, DO_VERIFY_VOLUME);
             }
             DeviceSetMediaChangeStateEx(DeviceExtension,
                                         MediaPresent,

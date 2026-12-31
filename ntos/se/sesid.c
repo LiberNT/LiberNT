@@ -273,12 +273,13 @@ SepSidInTokenEx(
     _In_ BOOLEAN Deny,
     _In_ ULONG SidSet)
 {
+    PSID_AND_ATTRIBUTES_HASH Hash;
     PSID_AND_ATTRIBUTES Entries;
+    PSID_AND_ATTRIBUTES Found;
     PTOKEN Token = (PTOKEN)_Token;
-    PSEP_LOWBOX_INFO LowBox;
+    BOOLEAN AllPackages;
     PSID Wanted = _Sid;
     ULONG Count;
-    ULONG Index;
 
     PAGED_CODE();
 
@@ -293,54 +294,61 @@ SepSidInTokenEx(
     switch (SidSet)
     {
         case SEP_SID_SET_RESTRICTED:
+            Hash = &Token->RestrictedSidHash;
             Entries = Token->RestrictedSids;
             Count = Token->RestrictedSidCount;
             break;
 
         case SEP_SID_SET_CAPABILITIES:
-            LowBox = Token->LowBoxInfo;
-            if (LowBox == NULL) return FALSE;
+            if (Token->Package == NULL) return FALSE;
 
             /* A package also answers to its own name and to every package, or only every restricted one */
-            if (RtlEqualSid(Wanted, LowBox->PackageSid) ||
-                RtlEqualSid(Wanted, SeAllRestrictedAppPackagesSid) ||
-                (!(LowBox->Flags & SEP_LOWBOX_LPAC) && RtlEqualSid(Wanted, SeAllAppPackagesSid)))
+            if (RtlEqualSid(Wanted, Token->Package) ||
+                RtlEqualSid(Wanted, SeAllRestrictedAppPackagesSid))
             {
                 return TRUE;
             }
 
-            Entries = LowBox->Capabilities;
-            Count = LowBox->CapabilityCount;
+            if (RtlEqualSid(Wanted, SeAllAppPackagesSid))
+            {
+                ASSERT(!ExIsResourceAcquiredSharedLite(Token->TokenLock));
+                SepAcquireTokenLockShared(Token);
+                AllPackages = SepAnswersToAllPackages(Token);
+                SepReleaseTokenLock(Token);
+                if (AllPackages) return TRUE;
+            }
+
+            Hash = &Token->CapabilitiesHash;
+            Entries = Token->Capabilities;
+            Count = Token->CapabilityCount;
             break;
 
         default:
+            Hash = &Token->SidHash;
             Entries = Token->UserAndGroups;
             Count = Token->UserAndGroupCount;
             break;
     }
 
-    if (Entries == NULL) return FALSE;
+    ASSERT(Hash->SidCount == Count);
+    ASSERT(Hash->SidAttr == Entries);
 
-    for (Index = 0; Index < Count; Index++)
-    {
-        if (!RtlEqualSid(Entries[Index].Sid, Wanted)) continue;
+    Found = RtlSidHashLookup(Hash, Wanted);
+    if (Found == NULL) return FALSE;
 
-        /*
-         * The first entry of the groups is the token's own user, which it
-         * always carries; the others answer for how they are set.
-         */
-        if (SidSet == SEP_SID_SET_GROUPS && Index == 0)
-            return Deny || !(Entries[Index].Attributes & SE_GROUP_USE_FOR_DENY_ONLY);
+    ASSERT(Found >= Entries);
+    ASSERT(Found < Entries + Count);
 
-        if (Entries[Index].Attributes & SE_GROUP_ENABLED) return TRUE;
+    /*
+     * The first entry of the groups is the token's own user, which it
+     * always carries; the others answer for how they are set.
+     */
+    if (SidSet == SEP_SID_SET_GROUPS && Found == Entries)
+        return Deny || !(Found->Attributes & SE_GROUP_USE_FOR_DENY_ONLY);
 
-        if (Deny && (Entries[Index].Attributes & SE_GROUP_USE_FOR_DENY_ONLY))
-            return TRUE;
+    if (Found->Attributes & SE_GROUP_ENABLED) return TRUE;
 
-        return FALSE;
-    }
-
-    return FALSE;
+    return Deny && (Found->Attributes & SE_GROUP_USE_FOR_DENY_ONLY);
 }
 
 BOOLEAN

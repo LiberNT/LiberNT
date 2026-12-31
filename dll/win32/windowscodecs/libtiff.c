@@ -172,8 +172,25 @@ static inline struct tiff_decoder *impl_from_decoder(struct decoder* iface)
     return CONTAINING_RECORD(iface, struct tiff_decoder, decoder);
 }
 
+#ifdef __LIBERNT__
+static HRESULT tiff_set_tile_size(tiff_decode_info *info, UINT samples)
+{
+    ULONGLONG stride = ((ULONGLONG)info->frame.bpp * info->tile_width + 7) / 8;
+
+    if (!stride || !info->tile_height || stride > UINT_MAX / info->tile_height ||
+            stride * info->tile_height > UINT_MAX / samples)
+        return WINCODEC_ERR_BADIMAGE;
+    info->tile_stride = stride;
+    info->tile_size = info->tile_height * info->tile_stride;
+    return S_OK;
+}
+
+#endif
 static HRESULT tiff_get_decode_info(TIFF *tiff, tiff_decode_info *decode_info)
 {
+#ifdef __LIBERNT__
+    HRESULT hr;
+#endif
     uint16_t photometric, bps, samples, planar;
     uint16_t extra_sample_count, extra_sample, *extra_samples;
     uint16_t *red, *green, *blue;
@@ -480,8 +497,12 @@ static HRESULT tiff_get_decode_info(TIFF *tiff, tiff_decode_info *decode_info)
             return E_FAIL;
         }
 
+#ifdef __LIBERNT__
+        if (FAILED(hr = tiff_set_tile_size(decode_info, samples))) return hr;
+#else
         decode_info->tile_stride = ((decode_info->frame.bpp * decode_info->tile_width + 7)/8);
         decode_info->tile_size = decode_info->tile_height * decode_info->tile_stride;
+#endif
         decode_info->tiles_across = (decode_info->frame.width + decode_info->tile_width - 1) / decode_info->tile_width;
         decode_info->tiles_along = (decode_info->frame.height + decode_info->tile_height - 1) / decode_info->tile_height;
     }
@@ -490,16 +511,24 @@ static HRESULT tiff_get_decode_info(TIFF *tiff, tiff_decode_info *decode_info)
         if (decode_info->tile_height > decode_info->frame.height)
             decode_info->tile_height = decode_info->frame.height;
         decode_info->tile_width = decode_info->frame.width;
+#ifdef __LIBERNT__
+        if (FAILED(hr = tiff_set_tile_size(decode_info, samples))) return hr;
+#else
         decode_info->tile_stride = ((decode_info->frame.bpp * decode_info->tile_width + 7)/8);
         decode_info->tile_size = decode_info->tile_height * decode_info->tile_stride;
+#endif
     }
     else
     {
         /* Some broken TIFF files have a single strip and lack the RowsPerStrip tag */
         decode_info->tile_height = decode_info->frame.height;
         decode_info->tile_width = decode_info->frame.width;
+#ifdef __LIBERNT__
+        if (FAILED(hr = tiff_set_tile_size(decode_info, samples))) return hr;
+#else
         decode_info->tile_stride = ((decode_info->frame.bpp * decode_info->tile_width + 7)/8);
         decode_info->tile_size = decode_info->tile_height * decode_info->tile_stride;
+#endif
     }
 
     resolution_unit = 0;

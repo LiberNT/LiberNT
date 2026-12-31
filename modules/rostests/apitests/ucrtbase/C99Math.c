@@ -118,6 +118,16 @@ static void CheckDomainErrors(HMODULE Module)
     }
 }
 
+#ifdef _M_IX86
+#define EXPM1_SUBNORMAL_REPORTS 1
+#define EXPM1_HANDLED_UNDERFLOW 41.0
+#define EXPM1_HANDLED_OVERFLOW 41.0
+#else
+#define EXPM1_SUBNORMAL_REPORTS 0
+#define EXPM1_HANDLED_UNDERFLOW -1.0
+#define EXPM1_HANDLED_OVERFLOW HUGE_VAL
+#endif
+
 static void CheckExpm1Matherr(HMODULE Module)
 {
     PSET_USER_MATHERR SetUserMatherr = (PSET_USER_MATHERR)(PVOID)RequireExport(Module, "__setusermatherr");
@@ -146,7 +156,7 @@ static void CheckExpm1Matherr(HMODULE Module)
     MatherrResult = 42.0;
     errno = -1;
     Result = Expm1(1000.0);
-    ok(Result > DBL_MAX, "expm1(1000) returned %.17g after a handled overflow\n", Result);
+    ok(Result == EXPM1_HANDLED_OVERFLOW, "expm1(1000) returned %.17g after a handled overflow\n", Result);
     ok_long(errno, -1);
     ok_long(MatherrCalls, 1);
 
@@ -167,7 +177,7 @@ static void CheckExpm1Matherr(HMODULE Module)
     MatherrReturn = 1;
     errno = -1;
     Result = Expm1(-1000.0);
-    ok(Result == -1.0, "expm1(-1000) returned %.17g after a handled underflow\n", Result);
+    ok(Result == EXPM1_HANDLED_UNDERFLOW, "expm1(-1000) returned %.17g after a handled underflow\n", Result);
     ok_long(MatherrCalls, 1);
 
     MatherrCalls = 0;
@@ -176,8 +186,28 @@ static void CheckExpm1Matherr(HMODULE Module)
     Result = Expm1(-745.0);
     ok(Result == -1.0, "expm1(-745) returned %.17g\n", Result);
     ok_long(errno, -1);
+    ok_long(MatherrCalls, EXPM1_SUBNORMAL_REPORTS);
+
+#ifdef _M_IX86
+    ok_long(LastException.type, _UNDERFLOW);
+    ok(LastException.retval == 0x1p-1074, "exp(-745) reported %.17g\n", LastException.retval);
+
+    MatherrCalls = 0;
+    MatherrReturn = 1;
+    Result = Expm1(-708.39641853226408);
+    ok(Result == -1.0, "expm1 at the normal limit returned %.17g\n", Result);
     ok_long(MatherrCalls, 0);
 
+    MatherrCalls = 0;
+    Result = Expm1(-708.39641853226419);
+    ok(Result == EXPM1_HANDLED_UNDERFLOW, "expm1 below the normal limit returned %.17g\n", Result);
+    ok_long(MatherrCalls, 1);
+    ok(LastException.retval > 0.0 && LastException.retval < DBL_MIN,
+       "exp reported %.17g below the normal limit\n", LastException.retval);
+    MatherrReturn = 0;
+#endif
+
+    MatherrCalls = 0;
     errno = -1;
     Result = Expm1(709.78);
     ok(Result > 1.79e308 && Result <= DBL_MAX, "expm1(709.78) returned %.17g\n", Result);

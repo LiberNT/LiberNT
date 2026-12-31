@@ -28,6 +28,9 @@
 #define WIN32_NO_STATUS
 #include "windef.h"
 #include "winbase.h"
+#ifdef __LIBERNT__
+#include "winnls.h"
+#endif
 #include "winreg.h"
 #include "winternl.h"
 #include "in6addr.h"
@@ -1251,6 +1254,16 @@ static void test_RtlIpv4StringToAddressEx(void)
         { "-1.1.1.1:1",     STATUS_INVALID_PARAMETER,   { -1 },         0xdead },
         { "0.0.0.0:0",      STATUS_INVALID_PARAMETER,   { 0, 0, 0, 0 }, 0xdead },
         { "0.0.0.0:1",      STATUS_SUCCESS,             { 0, 0, 0, 0 }, 0x100 },
+#ifdef __LIBERNT__
+        { "1.2.3.4:0",      STATUS_INVALID_PARAMETER,   { 1, 2, 3, 4 }, 0xdead },
+        { "1.2.3.4:00",     STATUS_SUCCESS,             { 1, 2, 3, 4 }, 0 },
+        { "1.2.3.4:000",    STATUS_SUCCESS,             { 1, 2, 3, 4 }, 0 },
+        { "1.2.3.4:0x0",    STATUS_SUCCESS,             { 1, 2, 3, 4 }, 0 },
+        { "1.2.3.4:0X00",   STATUS_SUCCESS,             { 1, 2, 3, 4 }, 0 },
+        { "1.2.3.4:0x",     STATUS_INVALID_PARAMETER,   { 1, 2, 3, 4 }, 0xdead },
+        { "1.2.3.4:08",     STATUS_INVALID_PARAMETER,   { 1, 2, 3, 4 }, 0xdead },
+        { "1.2.3.4:00x",    STATUS_INVALID_PARAMETER,   { 1, 2, 3, 4 }, 0xdead },
+#endif
         { "1.2.3.4:65535",  STATUS_SUCCESS,             { 1, 2, 3, 4 }, 65535 },
         { "1.2.3.4:65536",  STATUS_INVALID_PARAMETER,   { 1, 2, 3, 4 }, 0xdead },
         { "1.2.3.4:0xffff", STATUS_SUCCESS,             { 1, 2, 3, 4 }, 65535 },
@@ -1334,6 +1347,15 @@ static void test_RtlIpv4StringToAddressEx(void)
 
     for (i = 0; i < ARRAY_SIZE(ipv4_ex_tests); i++)
     {
+#ifdef __LIBERNT__
+        WCHAR address[64];
+
+        if (!MultiByteToWideChar(CP_ACP, 0, ipv4_ex_tests[i].address, -1, address, ARRAY_SIZE(address)))
+        {
+            ok(0, "Failed to convert %s\n", ipv4_ex_tests[i].address);
+            continue;
+        }
+#endif
         /* Strict is only relevant for the ip address, so make sure that it does not influence the port */
         for (strict = 0; strict < 2; strict++)
         {
@@ -1348,6 +1370,17 @@ static void test_RtlIpv4StringToAddressEx(void)
                ipv4_ex_tests[i].address, ip.S_un.S_addr, expected_ip.S_un.S_addr);
             ok(port == ipv4_ex_tests[i].port, "[%s] port = %u, expected %u\n",
                ipv4_ex_tests[i].address, port, ipv4_ex_tests[i].port);
+#ifdef __LIBERNT__
+            ip.S_un.S_addr = 0xabababab;
+            port = 0xdead;
+            res = RtlIpv4StringToAddressExW(address, strict, &ip, &port);
+            ok(res == ipv4_ex_tests[i].res, "[W:%s] res = 0x%08lx, expected 0x%08lx\n",
+               ipv4_ex_tests[i].address, res, ipv4_ex_tests[i].res);
+            ok(ip.S_un.S_addr == expected_ip.S_un.S_addr, "[W:%s] ip = %08lx, expected %08lx\n",
+               ipv4_ex_tests[i].address, ip.S_un.S_addr, expected_ip.S_un.S_addr);
+            ok(port == ipv4_ex_tests[i].port, "[W:%s] port = %u, expected %u\n",
+               ipv4_ex_tests[i].address, port, ipv4_ex_tests[i].port);
+#endif
         }
     }
 }
@@ -1720,6 +1753,43 @@ static void init_ip6(IN6_ADDR* addr, const int src[8])
             addr->s6_words[j] = src[j];
     }
 }
+
+#ifdef __LIBERNT__
+static void test_RtlIpv6AddressToStringW(void)
+{
+    static const struct
+    {
+        const WCHAR *address;
+        int ip[8];
+    } tests[] =
+    {
+        { L"1111:0:0:2222::3333",        { 0x1111, 0, 0, 0x2222, 0, 0, 0, 0x3333 } },
+        { L"1111:0:0:2222:3333::",       { 0x1111, 0, 0, 0x2222, 0x3333, 0, 0, 0 } },
+        { L"0:0:1111::2222:3333",        { 0, 0, 0x1111, 0, 0, 0, 0x2222, 0x3333 } },
+        { L"1111::2222:0:0:3333:4444",   { 0x1111, 0, 0, 0x2222, 0, 0, 0x3333, 0x4444 } },
+        { L"::1111:2222:3333:4444:0:0",  { 0, 0, 0x1111, 0x2222, 0x3333, 0x4444, 0, 0 } },
+        { L"1111::2222:0:0:3333",        { 0x1111, 0, 0, 0, 0x2222, 0, 0, 0x3333 } },
+        { L"1111:0:2222:0:3333:0:4444:0", { 0x1111, 0, 0x2222, 0, 0x3333, 0, 0x4444, 0 } },
+        { L"::",                         { 0 } }
+    };
+    WCHAR buffer[46], *end;
+    IN6_ADDR ip;
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(tests); ++i)
+    {
+        size_t length = wcslen(tests[i].address);
+
+        init_ip6(&ip, tests[i].ip);
+        memset(buffer, '#', sizeof(buffer));
+        end = RtlIpv6AddressToStringW(&ip, buffer);
+        ok(!memcmp(buffer, tests[i].address, (length + 1) * sizeof(*buffer)),
+           "case %u: got %s, expected %s\n", i, wine_dbgstr_wn(buffer, ARRAY_SIZE(buffer)),
+           wine_dbgstr_w(tests[i].address));
+        ok(end == buffer + length, "case %u: got end %p, expected %p\n", i, end, buffer + length);
+    }
+}
+#endif
 
 static void test_RtlIpv6AddressToString(void)
 {
@@ -2179,6 +2249,12 @@ static void test_RtlIpv6StringToAddressEx(void)
             { 0x1ff, 0, 0, 0, 0x800, 8, 0xc20, 0x7a41 } },
         { "[ff01::8:800:200C:417A%1000000]:8080",           STATUS_SUCCESS,             1000000,    0x901f,
             { 0x1ff, 0, 0, 0, 0x800, 8, 0xc20, 0x7a41 } },
+        { "[::1%010]:010",                                  STATUS_SUCCESS,             10,         0x0800,
+            { 0, 0, 0, 0, 0, 0, 0, 0x0100 } },
+        { "[::1%08]:0x50",                                  STATUS_SUCCESS,             8,          0x5000,
+            { 0, 0, 0, 0, 0, 0, 0, 0x0100 } },
+        { "::1%5000000000",                                STATUS_INVALID_PARAMETER,   0xbadf00d,  0xbeef,
+            { 0, 0, 0, 0, 0, 0, 0, 0x0100 } },
         { "[ff01::8:800:200C:417A%4294967295]:8080",        STATUS_SUCCESS,             0xffffffff, 0x901f,
             { 0x1ff, 0, 0, 0, 0x800, 8, 0xc20, 0x7a41 } },
         { "[ff01::8:800:200C:417A%4294967296]:8080",        STATUS_INVALID_PARAMETER,   0xbadf00d,  0xbeef,
@@ -4414,6 +4490,9 @@ START_TEST(rtl)
     test_RtlIpv4StringToAddress();
     test_RtlIpv4StringToAddressEx();
     test_RtlIpv6AddressToString();
+#ifdef __LIBERNT__
+    test_RtlIpv6AddressToStringW();
+#endif
     test_RtlIpv6AddressToStringEx();
     test_RtlIpv6StringToAddress();
     test_RtlIpv6StringToAddressEx();

@@ -8,6 +8,18 @@
 #include <windows.h>
 #include "fghide.h"
 
+static HANDLE Focus, Click;
+
+static LRESULT CALLBACK
+WindowProc(HWND hWnd, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    if (Message == WM_SETFOCUS && Focus)
+        SetEvent(Focus);
+    if (Message == WM_LBUTTONUP && Click)
+        SetEvent(Click);
+    return DefWindowProcW(hWnd, Message, wParam, lParam);
+}
+
 static LRESULT CALLBACK
 ControlProc(HWND hWnd, UINT Message, WPARAM wParam, LPARAM lParam)
 {
@@ -42,7 +54,9 @@ wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLine, int nSh
     HANDLE Ready;
     MSG Message;
 
-    Class.lpfnWndProc = DefWindowProcW;
+    Focus = OpenEventW(EVENT_MODIFY_STATE, FALSE, FGHIDE_FOCUS_EVENT);
+    Click = OpenEventW(EVENT_MODIFY_STATE, FALSE, FGHIDE_CLICK_EVENT);
+    Class.lpfnWndProc = WindowProc;
     Class.hInstance = hInstance;
     Class.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
     Class.lpszClassName = FGHIDE_WINDOW_CLASS;

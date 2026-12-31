@@ -44,6 +44,9 @@ struct command
     Parameters       Parameters_iface;
     LONG             ref;
     CommandTypeEnum  type;
+    LONG             timeout;
+    VARIANT_BOOL     prepared;
+    VARIANT_BOOL     named_parameters;
     BSTR             text;
     _Connection     *connection;
 
@@ -437,26 +440,39 @@ static HRESULT WINAPI command_put_CommandText( _Command *iface, BSTR text )
 
 static HRESULT WINAPI command_get_CommandTimeout( _Command *iface, LONG *timeout )
 {
-    FIXME( "%p, %p\n", iface, timeout );
-    return E_NOTIMPL;
+    struct command *command = impl_from_Command( iface );
+    TRACE( "%p, %p\n", iface, timeout );
+
+    *timeout = command->timeout;
+    return S_OK;
 }
 
 static HRESULT WINAPI command_put_CommandTimeout( _Command *iface, LONG timeout )
 {
-    FIXME( "%p, %ld\n", iface, timeout );
-    return E_NOTIMPL;
+    struct command *command = impl_from_Command( iface );
+    TRACE( "%p, %ld\n", iface, timeout );
+
+    if (timeout < 0) return MAKE_ADO_HRESULT( adErrInvalidArgument );
+    command->timeout = timeout;
+    return S_OK;
 }
 
 static HRESULT WINAPI command_get_Prepared( _Command *iface, VARIANT_BOOL *prepared )
 {
-    FIXME( "%p, %p\n", iface, prepared );
-    return E_NOTIMPL;
+    struct command *command = impl_from_Command( iface );
+    TRACE( "%p, %p\n", iface, prepared );
+
+    *prepared = command->prepared;
+    return S_OK;
 }
 
 static HRESULT WINAPI command_put_Prepared( _Command *iface, VARIANT_BOOL prepared )
 {
-    FIXME( "%p, %d\n", iface, prepared );
-    return E_NOTIMPL;
+    struct command *command = impl_from_Command( iface );
+    TRACE( "%p, %d\n", iface, prepared );
+
+    command->prepared = prepared ? VARIANT_TRUE : VARIANT_FALSE;
+    return S_OK;
 }
 
 static HRESULT WINAPI command_Execute( _Command *iface, VARIANT *affected, VARIANT *parameters,
@@ -816,14 +832,17 @@ static HRESULT WINAPI command_put_Name( _Command *iface, BSTR name )
 
 static HRESULT WINAPI command_get_State( _Command *iface, LONG *state )
 {
-    FIXME( "%p, %p\n", iface, state );
-    return E_NOTIMPL;
+    TRACE( "%p, %p\n", iface, state );
+
+    *state = adStateClosed;
+    return S_OK;
 }
 
 static HRESULT WINAPI command_Cancel( _Command *iface )
 {
-    FIXME( "%p\n", iface );
-    return E_NOTIMPL;
+    TRACE( "%p\n", iface );
+
+    return S_OK;
 }
 
 static HRESULT WINAPI command_putref_CommandStream( _Command *iface, IUnknown *stream )
@@ -852,14 +871,20 @@ static HRESULT WINAPI command_get_Dialect( _Command *iface, BSTR *dialect )
 
 static HRESULT WINAPI command_put_NamedParameters( _Command *iface, VARIANT_BOOL parameters )
 {
-    FIXME( "%p, %d\n", iface, parameters );
-    return E_NOTIMPL;
+    struct command *command = impl_from_Command( iface );
+    TRACE( "%p, %d\n", iface, parameters );
+
+    command->named_parameters = parameters ? VARIANT_TRUE : VARIANT_FALSE;
+    return S_OK;
 }
 
 static HRESULT WINAPI command_get_NamedParameters( _Command *iface, VARIANT_BOOL *parameters )
 {
-    FIXME( "%p, %p\n", iface, parameters );
-    return E_NOTIMPL;
+    struct command *command = impl_from_Command( iface );
+    TRACE( "%p, %p\n", iface, parameters );
+
+    *parameters = command->named_parameters;
+    return S_OK;
 }
 
 static const struct _CommandVtbl command_vtbl =
@@ -961,6 +986,9 @@ HRESULT Command_create( void **obj )
     command->ADOCommandConstruction_iface.lpVtbl = &construct_vtbl;
     command->Parameters_iface.lpVtbl = &parameters_vtbl;
     command->type = adCmdUnknown;
+    command->timeout = 30;
+    command->prepared = VARIANT_FALSE;
+    command->named_parameters = VARIANT_FALSE;
     command->text = NULL;
     command->connection = NULL;
     list_init(&command->parameters);

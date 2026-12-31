@@ -76,7 +76,7 @@ IopAllocateFileObjectExtension(
         return STATUS_SUCCESS;
     }
 
-    FileObject->Flags |= FO_FILE_OBJECT_HAS_EXTENSION;
+    InterlockedOr((PLONG)&FileObject->Flags, FO_FILE_OBJECT_HAS_EXTENSION);
 
     return STATUS_SUCCESS;
 }
@@ -92,7 +92,7 @@ IopCloseLocalFileObject(
     /* Nothing may keep a reference to an object that lives on its opener's stack */
     ASSERT(((POBJECT_HEADER)LocalFileObject)->PointerCount == 1);
 
-    FileObject->Flags &= ~FO_HANDLE_CREATED;
+    InterlockedAnd((PLONG)&FileObject->Flags, ~FO_HANDLE_CREATED);
     IopDeleteFile(FileObject);
 }
 
@@ -161,7 +161,7 @@ IopDeleteFile(
         PFILE_OBJECT_EXTENSION Extension = FileObject->FileObjectExtension;
 
         FileObject->FileObjectExtension = NULL;
-        FileObject->Flags &= ~FO_FILE_OBJECT_HAS_EXTENSION;
+        InterlockedAnd((PLONG)&FileObject->Flags, ~FO_FILE_OBJECT_HAS_EXTENSION);
 
         if (Extension != NULL && Extension->IoStatusBlockRange != NULL)
         {
@@ -361,6 +361,13 @@ IopQueryNameInternal(
         Status = IopQueryFileSystemName(FileObject, &FileSystemName);
 
         if (FileObject->Flags & FO_SYNCHRONOUS_IO) IopUnlockFileObject(FileObject);
+
+        if (NT_SUCCESS(Status) && FileSystemName->FileNameLength == 0)
+        {
+            ExFreePoolWithTag(FileSystemName, TAG_IO_NAME);
+            FileSystemName = NULL;
+            Status = STATUS_OBJECT_PATH_INVALID;
+        }
 
         if (NT_SUCCESS(Status) &&
             DeviceLength + FileSystemName->FileNameLength + sizeof(WCHAR) > MAXUSHORT)
@@ -599,7 +606,7 @@ IopGetSetSecurityObject(
                 IoGetDevObjExtension((PDEVICE_OBJECT)ObjectBody);
 
             ExAcquireResourceExclusiveLite(&IopSecurityResource, TRUE);
-            Extension->ExtensionFlags &= ~DOE_DEFAULT_SD_PRESENT;
+            InterlockedAnd((PLONG)&Extension->ExtensionFlags, ~DOE_DEFAULT_SD_PRESENT);
             ((PDEVICE_OBJECT)ObjectBody)->SecurityDescriptor =
                 SecurityDescriptor;
             ExReleaseResourceLite(&IopSecurityResource);
@@ -764,7 +771,7 @@ IopSetDeviceSecurityDescriptor(
     if (NT_SUCCESS(Status))
     {
         DeviceObject->SecurityDescriptor = Descriptor;
-        Extension->ExtensionFlags &= ~DOE_DEFAULT_SD_PRESENT;
+        InterlockedAnd((PLONG)&Extension->ExtensionFlags, ~DOE_DEFAULT_SD_PRESENT);
         SeDeassignSecurity(&Held);
     }
 
@@ -902,7 +909,7 @@ IopCreateStreamFileObject(
         if (FileObjectHandle != NULL) *FileObjectHandle = Handle;
     }
 
-    CreatedFileObject->Flags |= FO_HANDLE_CREATED;
+    InterlockedOr((PLONG)&CreatedFileObject->Flags, FO_HANDLE_CREATED);
 
     return CreatedFileObject;
 }
@@ -956,11 +963,11 @@ IoSetFileOrigin(
 
     if (Remote)
     {
-        FileObject->Flags |= FO_REMOTE_ORIGIN;
+        InterlockedOr((PLONG)&FileObject->Flags, FO_REMOTE_ORIGIN);
     }
     else
     {
-        FileObject->Flags &= ~FO_REMOTE_ORIGIN;
+        InterlockedAnd((PLONG)&FileObject->Flags, ~FO_REMOTE_ORIGIN);
     }
 
     return STATUS_SUCCESS;

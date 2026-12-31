@@ -146,13 +146,12 @@ AtaReqLbaFromTaskFile(
     {
         ULONG Cylinder, Head, Sector;
 
-        /* Legacy CHS translation */
-        Cylinder = TaskFile->LowLba;
+        /* Legacy CHS translation: the sector is in the low byte, the cylinder in the middle and high bytes */
+        Cylinder = ((ULONG)TaskFile->HighLba << 8) | TaskFile->MidLba;
         Head = TaskFile->DriveSelect & 0x0F;
-        Sector = ((ULONG64)TaskFile->HighLba << 8) | TaskFile->MidLba;
+        Sector = TaskFile->LowLba;
 
-        // TODO: Use 64bit math?
-        Lba = (((Cylinder * Device->Heads) + Head) * Device->SectorsPerTrack) + (Sector - 1);
+        Lba = ((((ULONG64)Cylinder * Device->Heads) + Head) * Device->SectorsPerTrack) + (Sector - 1);
     }
 
     return Lba;
@@ -870,7 +869,7 @@ AtaReqControlModePage(
 
     PageData->PageCode = MODE_PAGE_CONTROL;
     PageData->PageLength =
-        sizeof(PageData) - RTL_SIZEOF_THROUGH_FIELD(MODE_CONTROL_PAGE, PageLength);
+        sizeof(*PageData) - RTL_SIZEOF_THROUGH_FIELD(MODE_CONTROL_PAGE, PageLength);
 
     PageData->QERR = 0;
     PageData->QueueAlgorithmModifier = 1;
@@ -878,7 +877,7 @@ AtaReqControlModePage(
     PageData->BusyTimeoutPeriod[1] = 0xFF;
     PageData->D_SENSE = !!(DevExt->Device.DeviceFlags & DEVICE_DESCRIPTOR_SENSE);
 
-    return sizeof(PageData);
+    return sizeof(*PageData);
 }
 
 static
@@ -890,12 +889,12 @@ AtaReqControlExtensionModePage(
     PMODE_CONTROL_EXTENSION_PAGE PageData = Buffer;
 
     PageData->SubPageFormat = 1;
-    PageData->SubPageCode = 0x00;
+    PageData->SubPageCode = 0x01;
     PageData->PageCode = MODE_PAGE_CONTROL;
     PageData->PageLength[1] =
-        sizeof(PageData) - RTL_SIZEOF_THROUGH_FIELD(MODE_CONTROL_EXTENSION_PAGE, PageLength);
+        sizeof(*PageData) - RTL_SIZEOF_THROUGH_FIELD(MODE_CONTROL_EXTENSION_PAGE, PageLength);
 
-    return sizeof(PageData);
+    return sizeof(*PageData);
 }
 
 static
@@ -908,11 +907,11 @@ AtaReqRwErrorRecoveryModePage(
 
     PageData->PageCode = MODE_PAGE_ERROR_RECOVERY;
     PageData->PageLength =
-        sizeof(PageData) - RTL_SIZEOF_THROUGH_FIELD(MODE_READ_WRITE_RECOVERY_PAGE, PageLength);
+        sizeof(*PageData) - RTL_SIZEOF_THROUGH_FIELD(MODE_READ_WRITE_RECOVERY_PAGE, PageLength);
 
     PageData->AWRE = 1;
 
-    return sizeof(PageData);
+    return sizeof(*PageData);
 }
 
 static
@@ -925,15 +924,15 @@ AtaReqCachingModePage(
 
     PageData->PageCode = MODE_PAGE_CACHING;
     PageData->PageLength =
-        sizeof(PageData) - RTL_SIZEOF_THROUGH_FIELD(MODE_CACHING_PAGE_SPC5, PageLength);
+        sizeof(*PageData) - RTL_SIZEOF_THROUGH_FIELD(MODE_CACHING_PAGE_SPC5, PageLength);
 
     if (AtaDevIsVolatileWriteCacheEnabled(&DevExt->IdentifyDeviceData))
         PageData->WriteCacheEnable = 1;
 
-    if (AtaDevIsReadLookAHeadEnabled(&DevExt->IdentifyDeviceData))
+    if (!AtaDevIsReadLookAHeadEnabled(&DevExt->IdentifyDeviceData))
         PageData->DisableReadAHead = 1;
 
-    return sizeof(PageData);
+    return sizeof(*PageData);
 }
 
 static
@@ -946,12 +945,12 @@ AtaReqInformationalExceptionsControlModePage(
 
     PageData->PageCode = MODE_PAGE_FAULT_REPORTING;
     PageData->PageLength =
-        sizeof(PageData) - RTL_SIZEOF_THROUGH_FIELD(MODE_INFO_EXCEPTIONS, PageLength);
+        sizeof(*PageData) - RTL_SIZEOF_THROUGH_FIELD(MODE_INFO_EXCEPTIONS, PageLength);
 
     /* Only report informational exception condition on request */
     PageData->ReportMethod = 6;
 
-    return sizeof(PageData);
+    return sizeof(*PageData);
 }
 
 static
@@ -1083,13 +1082,13 @@ AtaReqCompleteModeSense(
 
     if (Is6ByteCommand)
     {
-        ModeDataLength -= RTL_SIZEOF_THROUGH_FIELD(MODE_PARAMETER_HEADER, MediumType);
+        ModeDataLength -= RTL_SIZEOF_THROUGH_FIELD(MODE_PARAMETER_HEADER, ModeDataLength);
 
         ModeHeader.Header6->ModeDataLength = ModeDataLength;
     }
     else
     {
-        ModeDataLength -= RTL_SIZEOF_THROUGH_FIELD(MODE_PARAMETER_HEADER10, MediumType);
+        ModeDataLength -= RTL_SIZEOF_THROUGH_FIELD(MODE_PARAMETER_HEADER10, ModeDataLength);
 
         ModeHeader.Header10->ModeDataLength[0] = (UCHAR)(ModeDataLength >> 8);
         ModeHeader.Header10->ModeDataLength[1] = (UCHAR)ModeDataLength;
@@ -1743,7 +1742,7 @@ AtaReqSetAtaStatusSenseData(
         Descriptor->Extend = 1;
         Descriptor->SectorCount15_8 = TaskFile->SectorCountEx;
         Descriptor->LbaLow15_8 = TaskFile->LowLbaEx;
-        Descriptor->LbaMid15_8 = TaskFile->MidLba;
+        Descriptor->LbaMid15_8 = TaskFile->MidLbaEx;
         Descriptor->LbaHigh15_8 = TaskFile->HighLbaEx;
     }
 

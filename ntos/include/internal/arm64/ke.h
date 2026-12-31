@@ -217,6 +217,11 @@ KiArm64LastChanceKernelDebugger(
     _Inout_ PCONTEXT Context);
 #define KiArchLastChanceKernelDebugger(ExceptionRecord, Context) KiArm64LastChanceKernelDebugger(ExceptionRecord, Context)
 
+BOOLEAN
+KiArm64IsEntryPopFault(
+    _In_opt_ PKTRAP_FRAME TrapFrame);
+#define KiArchIsEntryPopFault(TrapFrame) KiArm64IsEntryPopFault(TrapFrame)
+
 VOID
 KiArm64PrepareUserBreakpoint(
     _Inout_ PEXCEPTION_RECORD ExceptionRecord,
@@ -1384,6 +1389,7 @@ KiClearDpcThreadState(
 #define KI_PRCB_CPU_TYPE_OFFSET 0
 #define KI_PRCB_VENDOR_STRING_OFFSET 0
 #define KI_PRCB_CONTEXT_OFFSET FIELD_OFFSET(KPRCB, Context)
+#define KI_DEBUGGER_DATA_FIELDS .PaeEnabled = FALSE
 #define KiQueryProcessorCycles() KiArm64QueryProcessorCycles()
 #define KiClockTickSuspended(Prcb) (!KiArm64ClockTimerState(Prcb)->ClockActive)
 #define KiClockTimerInserted(DueTime) KiArm64ClockTimerInserted(DueTime)

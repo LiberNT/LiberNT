@@ -46,6 +46,7 @@ typedef struct _PSP_CREATE_OPERANDS
 {
     PEPROCESS Parent;
     PVOID Section;
+    PFILE_OBJECT ImageFile;
     ULONGLONG MitigationOptions;
     PVOID DebugObject;
     PVOID ExceptionPort;
@@ -135,6 +136,7 @@ PspAllocateProcess(
     _In_ KPROCESSOR_MODE PreviousMode,
     _In_opt_ PEPROCESS Parent,
     _In_opt_ PVOID Section,
+    _In_opt_ PFILE_OBJECT ImageFile,
     _In_opt_ PACCESS_TOKEN Token,
     _In_ ULONG Flags,
     _In_ ULONGLONG MitigationOptions,
@@ -182,8 +184,8 @@ PspAllocateProcess(
         (ULONGLONG)InterlockedIncrement64(&PspProcessSequenceNumber);
     Process->ExitStatus = STATUS_PENDING;
     Process->Machine = IMAGE_FILE_MACHINE_NATIVE;
-    Process->DefaultPagePriority = PSP_PAGE_PRIORITY_NORMAL;
-    Process->DefaultIoPriority = IoPriorityNormal;
+    PspSetProcessPriorityField(&Process->Flags2, PSF2_DEFAULT_PAGE_PRIORITY_BIT, PSP_PAGE_PRIORITY_NORMAL);
+    PspSetProcessPriorityField(&Process->Flags, PSF_DEFAULT_IO_PRIORITY_BIT, IoPriorityNormal);
 
     if (Parent != NULL)
     {
@@ -197,7 +199,7 @@ PspAllocateProcess(
             Process->PriorityClass = PROCESS_PRIORITY_CLASS_HIGH;
 
         if ((Flags & PROCESS_CREATE_FLAGS_NO_DEBUG_INHERIT) != 0)
-            Process->NoDebugInherit = TRUE;
+            PspSetProcessFlag(Process, PSF_NO_DEBUG_INHERIT_BIT);
     }
     else
     {
@@ -238,13 +240,14 @@ PspAllocateProcess(
         }
     }
 
-    Process->Minimal = (Flags & PSP_PROCESS_CREATE_PICO_MASK) != 0;
+    if ((Flags & PSP_PROCESS_CREATE_PICO_MASK) != 0) PspSetProcessFlag3(Process, PSF3_MINIMAL_BIT);
 
     if (!MmCreateProcessAddressSpace(0, Process, DirectoryTableBase))
     {
         ObDereferenceObject(Process);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
+    PspSetProcessFlag(Process, PSF_HAS_ADDRESS_SPACE_BIT);
 
     if (Parent != NULL)
         KiAndProcessorSets(Affinity, KiProcessAffinity(&Parent->Pcb), KeActiveProcessors.Bitmap);
@@ -262,7 +265,7 @@ PspAllocateProcess(
     KeSetQuantumProcess(&Process->Pcb, Quantum);
 
     if ((Flags & PROCESS_CREATE_FLAGS_OVERRIDE_ADDRESS_SPACE) != 0)
-        Process->OverrideAddressSpace = TRUE;
+        PspSetProcessFlag(Process, PSF_OVERRIDE_ADDRESS_SPACE_BIT);
 
     /*
      * With an image, the address space is laid out from it. With no image the
@@ -272,12 +275,38 @@ PspAllocateProcess(
      */
     if ((Flags & PSP_PROCESS_CREATE_PICO_MASK) != 0)
     {
-        Process->PicoCreated = TRUE;
+        PspSetProcessFlag2(Process, PSF2_PICO_CREATED_BIT);
         if ((Flags & PSP_PROCESS_CREATE_PICO_CLONE) != 0) Clone = Parent;
     }
     else if (Section == NULL && Parent != NULL && Parent != PsInitialSystemProcess)
     {
         Clone = Parent;
+    }
+
+    /* The section can belong to another file object, one that names the same image differently */
+    if (Section != NULL && ImageFile == NULL)
+    {
+        ImageFile = MmGetFileObjectForSection(Section);
+        if (ImageFile == NULL)
+        {
+            ObDereferenceObject(Process);
+            return STATUS_SECTION_NOT_IMAGE;
+        }
+    }
+    if (ImageFile != NULL)
+    {
+        ObReferenceObject(ImageFile);
+        Process->ImageFilePointer = ImageFile;
+    }
+    else if (Clone != NULL && ExAcquireRundownProtection(&Clone->RundownProtect))
+    {
+        /* The section goes away when the last thread of the process ends, which waits for this protection */
+        if (Clone->SectionObject != NULL)
+        {
+            Process->ImageFilePointer = MmGetFileObjectForSection(Clone->SectionObject);
+            ObReferenceObject(Process->ImageFilePointer);
+        }
+        ExReleaseRundownProtection(&Clone->RundownProtect);
     }
 
     if (Section != NULL)
@@ -301,7 +330,6 @@ PspAllocateProcess(
     }
 
     Process->SeAuditProcessCreationInfo.ImageFileName = AuditName;
-    Process->HasAddressSpace = TRUE;
 #ifdef _M_AMD64
     if (Clone != NULL)
         PspStoreMitigationPolicy(Process, PSP_CONTROL_FLOW_GUARD_POLICY,
@@ -369,6 +397,12 @@ PspReleaseCreateOperands(
     {
         ObDereferenceObject(Operands->DebugObject);
         Operands->DebugObject = NULL;
+    }
+
+    if (Operands->ImageFile != NULL)
+    {
+        ObDereferenceObject(Operands->ImageFile);
+        Operands->ImageFile = NULL;
     }
 
     if (Operands->Section != NULL)
@@ -480,19 +514,11 @@ PspAttachCreateOperands(
 
     PAGED_CODE();
 
-    /* TODO: a cloned process takes neither the section nor the image file of its parent */
+    /* TODO: a cloned process does not take the section of its parent */
     if (Operands->Section != NULL)
     {
-        PFILE_OBJECT ImageFile = MmGetFileObjectForSection(Operands->Section);
-
         ObReferenceObject(Operands->Section);
         Process->SectionObject = Operands->Section;
-
-        if (ImageFile != NULL)
-        {
-            ObReferenceObject(ImageFile);
-            Process->ImageFilePointer = ImageFile;
-        }
     }
 
     if (Operands->DebugObject != NULL)
@@ -644,10 +670,73 @@ PsSetProcessPriorityByClass(
     MmSetProcessForegroundMemory(Process, (BOOLEAN)(Type == PsProcessPriorityForeground));
 }
 
+NTSTATUS
+PspReserveUserStack(
+    _In_ PEPROCESS Process,
+    _In_ HANDLE ProcessHandle,
+    _In_ ULONG_PTR ZeroBits,
+    _Inout_ PVOID *Base,
+    _Inout_ PSIZE_T Size)
+{
+    MEM_ADDRESS_REQUIREMENTS Requirements = { 0 };
+    MEM_EXTENDED_PARAMETER Parameter = { 0 };
+    ULONG64 Lowest, Highest;
+    SIZE_T Reserve = *Size;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(*Base == NULL);
+    ASSERT(Reserve != 0);
+
+    if (ZeroBits == 0 && MmGetUserStackRange(Process, &Lowest, &Highest))
+    {
+        Requirements.LowestStartingAddress = (PVOID)(ULONG_PTR)Lowest;
+        Requirements.HighestEndingAddress = (PVOID)(ULONG_PTR)Highest;
+        Parameter.Type = MemExtendedParameterAddressRequirements;
+        Parameter.Pointer = &Requirements;
+        Status = ZwAllocateVirtualMemoryEx(ProcessHandle, Base, Size, MEM_RESERVE, PAGE_READWRITE, &Parameter, 1);
+        if (NT_SUCCESS(Status)) return Status;
+        *Base = NULL;
+        *Size = Reserve;
+    }
+
+    return ZwAllocateVirtualMemory(ProcessHandle, Base, ZeroBits, Size, MEM_RESERVE, PAGE_READWRITE);
+}
+
+/* A size left at zero is the one the image of the process asks for */
+static
+VOID
+PspQueryDefaultStackSizes(
+    _In_ PEPROCESS Process,
+    _Inout_ PSIZE_T Reserve,
+    _Inout_ PSIZE_T Commit)
+{
+    SECTION_IMAGE_INFORMATION ImageInformation = { 0 };
+
+    PAGED_CODE();
+
+    if (*Reserve != 0 && *Commit != 0) return;
+
+    if (ExAcquireRundownProtection(&Process->RundownProtect))
+    {
+        if (Process->SectionObject != NULL &&
+            !NT_SUCCESS(MmGetSectionImageInformation(Process->SectionObject, &ImageInformation)))
+        {
+            RtlZeroMemory(&ImageInformation, sizeof(ImageInformation));
+        }
+        ExReleaseRundownProtection(&Process->RundownProtect);
+    }
+
+    if (*Reserve == 0) *Reserve = ImageInformation.MaximumStackSize;
+    if (*Reserve == 0) *Reserve = PSP_DEFAULT_STACK_RESERVE;
+    if (*Commit == 0) *Commit = ImageInformation.CommittedStackSize;
+    if (*Commit == 0) *Commit = PSP_DEFAULT_STACK_COMMIT;
+}
+
 /*
- * Reserves a user stack in another process. The guard page sits inside the
+ * Reserves a user stack in another process. The guard region sits inside the
  * reservation, below what is committed, so a stack that still has room grows
- * instead of overflowing.
+ * instead of overflowing. A stack without that room gets no guard.
  */
 NTSTATUS
 PspAllocateUserStack(
@@ -664,26 +753,36 @@ PspAllocateUserStack(
     SIZE_T Reserve;
     SIZE_T Commit;
     SIZE_T Guard;
+    PEPROCESS Process;
     NTSTATUS Status;
 
     PAGED_CODE();
 
     RtlZeroMemory(InitialTeb, sizeof(*InitialTeb));
 
-    Guard = (GuardSize != 0) ? ROUND_TO_PAGES(GuardSize) : PAGE_SIZE;
-    Reserve = ROUND_TO_PAGES(StackReserve);
-    Commit = ROUND_TO_PAGES(StackCommit);
+    Status = ObReferenceObjectByHandle(ProcessHandle, PROCESS_VM_OPERATION, PsProcessType, KernelMode,
+                                       (PVOID *)&Process, NULL);
+    if (!NT_SUCCESS(Status)) return Status;
 
-    if (Reserve == 0) return STATUS_INVALID_PARAMETER;
-    if (Commit == 0) Commit = PAGE_SIZE;
-    if (Commit + Guard > Reserve) Reserve = ROUND_TO_PAGES(Commit + Guard);
+    Reserve = StackReserve;
+    Commit = StackCommit;
+    PspQueryDefaultStackSizes(Process, &Reserve, &Commit);
 
-    Status = ZwAllocateVirtualMemory(ProcessHandle,
-                                     &Base,
-                                     ZeroBits,
-                                     &Reserve,
-                                     MEM_RESERVE,
-                                     PAGE_READWRITE);
+    if (Commit >= Reserve) Reserve = ROUND_UP(Commit, PSP_DEFAULT_STACK_RESERVE);
+    Reserve = ROUND_UP(Reserve, MM_ALLOCATION_GRANULARITY);
+    Commit = ROUND_TO_PAGES(Commit);
+    if (Reserve == 0 || Commit == 0)
+    {
+        ObDereferenceObject(Process);
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    ASSERT(Commit <= Reserve);
+    Guard = (GuardSize != 0) ? ROUND_TO_PAGES(GuardSize) : MM_USER_STACK_GUARD_PAGES * PAGE_SIZE;
+    if (Reserve - Commit < Guard) Guard = 0;
+
+    Status = PspReserveUserStack(Process, ProcessHandle, ZeroBits, &Base, &Reserve);
+    ObDereferenceObject(Process);
     if (!NT_SUCCESS(Status)) return Status;
 
     InitialTeb->AllocatedStackBase = Base;
@@ -703,6 +802,8 @@ PspAllocateUserStack(
         RtlZeroMemory(InitialTeb, sizeof(*InitialTeb));
         return Status;
     }
+
+    if (Guard == 0) return STATUS_SUCCESS;
 
     GuardBase = (PVOID)((ULONG_PTR)InitialTeb->StackLimit - Guard);
     GuardLength = Guard;
@@ -793,6 +894,7 @@ PspCreateProcessFromOperands(
                                 PreviousMode,
                                 Operands->Parent,
                                 Operands->Section,
+                                Operands->ImageFile,
                                 NULL,
                                 Flags,
                                 Operands->MitigationOptions,
@@ -946,6 +1048,7 @@ PspCreateImageProcess(
     _In_ HANDLE ParentProcess,
     _In_ ULONG Flags,
     _In_ PVOID Section,
+    _In_ PFILE_OBJECT ImageFile,
     _In_opt_ HANDLE DebugPort,
     _In_opt_ const HANDLE *HandleList,
     _In_ SIZE_T HandleCount,
@@ -970,6 +1073,8 @@ PspCreateImageProcess(
 
     ObReferenceObject(Section);
     Operands.Section = Section;
+    ObReferenceObject(ImageFile);
+    Operands.ImageFile = ImageFile;
     Operands.MitigationOptions = MitigationOptions;
 
     return PspCreateProcessFromOperands(ProcessHandle,

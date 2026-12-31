@@ -230,6 +230,9 @@ struct debugger_context
 {
     DWORD pid;
     DEBUG_EVENT ev;
+#ifdef __LIBERNT__
+    DWORD wait_error;
+#endif
     unsigned process_cnt;
     unsigned dll_cnt;
     void *image_base;
@@ -331,6 +334,9 @@ static void set_thread_context_(unsigned line, struct debugger_context *ctx, str
 
 #define WAIT_EVENT_TIMEOUT 20000
 #define POLL_EVENT_TIMEOUT 50
+#ifdef __LIBERNT__
+#define DEBUGGEE_TIMEOUT 120000
+#endif
 
 #define next_event(a,b) next_event_(__LINE__,a,b)
 static void next_event_(unsigned line, struct debugger_context *ctx, unsigned timeout)
@@ -350,8 +356,14 @@ static void next_event_(unsigned line, struct debugger_context *ctx, unsigned ti
         ret = WaitForDebugEvent(&ctx->ev, timeout);
         if (!ret)
         {
+#ifdef __LIBERNT__
+            ctx->wait_error = GetLastError();
+            ok_(__FILE__,line)(ctx->wait_error == ERROR_SEM_TIMEOUT,
+                               "WaitForDebugEvent failed, last error %ld.\n", ctx->wait_error);
+#else
             ok_(__FILE__,line)(GetLastError() == ERROR_SEM_TIMEOUT,
                                "WaitForDebugEvent failed, last error %ld.\n", GetLastError());
+#endif
             ctx->ev.dwDebugEventCode = -1;
             return;
         }
@@ -435,6 +447,9 @@ static LONG _check_thread_suspend_count(HANDLE h)
 
 static void process_attach_events(struct debugger_context *ctx, BOOL pass_exception)
 {
+#ifdef __LIBERNT__
+    DWORD attach_tid = 0;
+#endif
     DEBUG_EVENT ev;
     BOOL ret;
     HANDLE prev_thread;
@@ -502,6 +517,9 @@ static void process_attach_events(struct debugger_context *ctx, BOOL pass_except
         ok(ctx->ev.u.Exception.ExceptionRecord.ExceptionCode == EXCEPTION_BREAKPOINT, "ExceptionCode = %lx\n",
            ctx->ev.u.Exception.ExceptionRecord.ExceptionCode);
         ok(ctx->ev.u.Exception.ExceptionRecord.ExceptionAddress == pDbgBreakPoint, "ExceptionAddress != DbgBreakPoint\n");
+#ifdef __LIBERNT__
+        attach_tid = ctx->ev.dwThreadId;
+#endif
 
         if (pass_exception)
         {
@@ -511,12 +529,52 @@ static void process_attach_events(struct debugger_context *ctx, BOOL pass_except
         }
     }
 
+#ifdef __LIBERNT__
+    /* flush debug events, up to the exit of the thread that hit the breakpoint */
+    do
+    {
+        next_event(ctx, attach_tid ? WAIT_EVENT_TIMEOUT : POLL_EVENT_TIMEOUT);
+        if (ctx->ev.dwDebugEventCode == EXIT_THREAD_DEBUG_EVENT && ctx->ev.dwThreadId == attach_tid) attach_tid = 0;
+    } while (ctx->ev.dwDebugEventCode == LOAD_DLL_DEBUG_EVENT || ctx->ev.dwDebugEventCode == UNLOAD_DLL_DEBUG_EVENT
+           || ctx->ev.dwDebugEventCode == CREATE_THREAD_DEBUG_EVENT || ctx->ev.dwDebugEventCode == EXIT_THREAD_DEBUG_EVENT);
+    ok(!attach_tid, "attach thread %04lx did not exit\n", attach_tid);
+#else
     /* flush debug events */
     do next_event(ctx, POLL_EVENT_TIMEOUT);
     while (ctx->ev.dwDebugEventCode == LOAD_DLL_DEBUG_EVENT || ctx->ev.dwDebugEventCode == UNLOAD_DLL_DEBUG_EVENT
            || ctx->ev.dwDebugEventCode == CREATE_THREAD_DEBUG_EVENT || ctx->ev.dwDebugEventCode == EXIT_THREAD_DEBUG_EVENT);
+#endif
     ok(ctx->ev.dwDebugEventCode == -1, "dwDebugEventCode = %ld\n", ctx->ev.dwDebugEventCode);
 }
+#ifdef __LIBERNT__
+
+/* handles debug events until the debuggee has set the event, or can no longer do so */
+static BOOL wait_for_debuggee(struct debugger_context *ctx, HANDLE process, HANDLE ready)
+{
+    HANDLE handles[2] = { ready, process };
+    DWORD wait, start = GetTickCount();
+
+    do
+    {
+        do next_event(ctx, POLL_EVENT_TIMEOUT);
+        while (ctx->ev.dwDebugEventCode != -1 && ctx->ev.dwDebugEventCode != EXIT_PROCESS_DEBUG_EVENT
+               && GetTickCount() - start < DEBUGGEE_TIMEOUT);
+
+        if (ctx->ev.dwDebugEventCode == EXIT_PROCESS_DEBUG_EVENT)
+        {
+            ok(0, "debuggee exited before it was ready\n");
+            return FALSE;
+        }
+        if (ctx->ev.dwDebugEventCode == -1 && ctx->wait_error != ERROR_SEM_TIMEOUT) return FALSE;
+
+        wait = WaitForMultipleObjects(2, handles, FALSE, 0);
+        if (wait == WAIT_OBJECT_0 && ctx->ev.dwDebugEventCode == -1) return TRUE;
+    } while ((wait == WAIT_OBJECT_0 || wait == WAIT_TIMEOUT) && GetTickCount() - start < DEBUGGEE_TIMEOUT);
+
+    ok(0, "debuggee is not ready, wait %lx, last error %lu\n", wait, GetLastError());
+    return FALSE;
+}
+#endif
 
 static void doDebugger(int argc, char** argv)
 {
@@ -1165,7 +1223,12 @@ static void test_debug_loop_wow64(void)
     PROCESS_INFORMATION pi;
     STARTUPINFOW si;
     BOOL ret;
+#ifdef __LIBERNT__
+    unsigned order = 0, bp_order = 0, bpwx_order = 0, num_ntdll = 0, num_wow64 = 0, num_start = 0, i;
+    void *start_dlls[64];
+#else
     unsigned order = 0, bp_order = 0, bpwx_order = 0, num_ntdll = 0, num_wow64 = 0;
+#endif
     DWORD last_event;
 
     /* checking conditions for running this test */
@@ -1205,7 +1268,20 @@ static void test_debug_loop_wow64(void)
         {
         case CREATE_PROCESS_DEBUG_EVENT:
             break;
+#ifdef __LIBERNT__
+        case UNLOAD_DLL_DEBUG_EVENT:
+            for (i = 0; i < num_start; i++)
+                if (start_dlls[i] == ev.u.UnloadDll.lpBaseOfDll) start_dlls[i--] = start_dlls[--num_start];
+            break;
         case LOAD_DLL_DEBUG_EVENT:
+            if (bpwx_order == 0)
+            {
+                ok(num_start < ARRAY_SIZE(start_dlls), "too many dlls at the start\n");
+                if (num_start < ARRAY_SIZE(start_dlls)) start_dlls[num_start++] = ev.u.LoadDll.lpBaseOfDll;
+            }
+#else
+        case LOAD_DLL_DEBUG_EVENT:
+#endif
             if (!pGetMappedFileNameW( pi.hProcess, ev.u.LoadDll.lpBaseOfDll, buffer, ARRAY_SIZE(buffer) )) buffer[0] = L'\0';
             if ((p = wcsrchr( buffer, '\\' ))) p++;
             else p = buffer;
@@ -1240,7 +1316,11 @@ static void test_debug_loop_wow64(void)
     {
         DEBUG_EVENT ev;
 
+#ifdef __LIBERNT__
+        ret = WaitForDebugEvent( &ev, DEBUGGEE_TIMEOUT );
+#else
         ret = WaitForDebugEvent( &ev, 2000 );
+#endif
         if (!ret || ev.dwDebugEventCode == EXIT_PROCESS_DEBUG_EVENT) break;
         switch (ev.dwDebugEventCode)
         {
@@ -1248,14 +1328,25 @@ static void test_debug_loop_wow64(void)
             ok(0, "Unexpected event: %lu\n", ev.dwDebugEventCode);
             /* fall through */
 #ifdef __LIBERNT__
+        case OUTPUT_DEBUG_STRING_EVENT:
         /* The debuggee may still be loading when its window shows */
         case LOAD_DLL_DEBUG_EVENT:
             if (ev.dwDebugEventCode == LOAD_DLL_DEBUG_EVENT && ev.u.LoadDll.hFile) CloseHandle( ev.u.LoadDll.hFile );
             /* fall through */
+        /* It may free dlls that it loaded itself, but process termination would unload those of its start too */
+        case UNLOAD_DLL_DEBUG_EVENT:
+            for (i = 0; ev.dwDebugEventCode == UNLOAD_DLL_DEBUG_EVENT && i < num_start; i++)
+                ok(start_dlls[i] != ev.u.UnloadDll.lpBaseOfDll, "Unexpected unload of %p\n", start_dlls[i]);
+            /* fall through */
         case CREATE_THREAD_DEBUG_EVENT:
 #endif
         case EXIT_THREAD_DEBUG_EVENT:
+#ifdef __LIBERNT__
+            ret = ContinueDebugEvent( ev.dwProcessId, ev.dwThreadId,
+                                      ev.dwDebugEventCode == EXCEPTION_DEBUG_EVENT ? DBG_EXCEPTION_NOT_HANDLED : DBG_CONTINUE );
+#else
             ret = ContinueDebugEvent( ev.dwProcessId, ev.dwThreadId, DBG_CONTINUE );
+#endif
             ok(ret, "ContinueDebugEvent failed, last error %#lx.\n", GetLastError());
             break;
         }
@@ -1663,7 +1754,11 @@ static void test_debugger(const char *argv0)
     PROCESS_INFORMATION pi;
     STARTUPINFOA si;
     NTSTATUS status;
+#ifdef __LIBERNT__
+    HANDLE event, ready, thread;
+#else
     HANDLE event, thread;
+#endif
     BYTE *mem, buf[4096], *proc_code, *thread_proc, byte;
     unsigned int i, worker_cnt, exception_cnt, skip_reply_later;
     struct debuggee_thread *debuggee_thread;
@@ -1673,6 +1768,31 @@ static void test_debugger(const char *argv0)
     event = CreateEventW(&sa, FALSE, FALSE, NULL);
     ok(event != NULL, "CreateEvent failed: %lu\n", GetLastError());
 
+#ifdef __LIBERNT__
+    ready = CreateEventW(&sa, TRUE, FALSE, NULL);
+    ok(ready != NULL, "CreateEvent failed: %lu\n", GetLastError());
+    if (!event || !ready)
+    {
+        if (event) CloseHandle(event);
+        if (ready) CloseHandle(ready);
+        return;
+    }
+
+    cmd = heap_alloc(strlen(argv0) + strlen(arguments) + 32);
+    sprintf(cmd, "%s%s%lx %u %lx\n", argv0, arguments, (DWORD)(DWORD_PTR)event, OP_BP ? 3 : 1, (DWORD)(DWORD_PTR)ready);
+
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    ret = CreateProcessA(NULL, cmd, NULL, NULL, TRUE, DEBUG_PROCESS, NULL, NULL, &si, &pi);
+    ok(ret, "CreateProcess failed, last error %#lx.\n", GetLastError());
+    heap_free(cmd);
+    if (!ret)
+    {
+        CloseHandle(event);
+        CloseHandle(ready);
+        return;
+    }
+#else
     cmd = heap_alloc(strlen(argv0) + strlen(arguments) + 16);
     sprintf(cmd, "%s%s%lx %u\n", argv0, arguments, (DWORD)(DWORD_PTR)event, OP_BP ? 3 : 1);
 
@@ -1681,6 +1801,7 @@ static void test_debugger(const char *argv0)
     ret = CreateProcessA(NULL, cmd, NULL, NULL, TRUE, DEBUG_PROCESS, NULL, NULL, &si, &pi);
     ok(ret, "CreateProcess failed, last error %#lx.\n", GetLastError());
     heap_free(cmd);
+#endif
 
     next_event(&ctx, WAIT_EVENT_TIMEOUT);
     ok(ctx.ev.dwDebugEventCode == CREATE_PROCESS_DEBUG_EVENT, "dwDebugEventCode = %ld\n", ctx.ev.dwDebugEventCode);
@@ -1740,9 +1861,25 @@ static void test_debugger(const char *argv0)
            "dwThreadId differs: %lx (was %lx)\n", ctx.ev.dwThreadId, de.dwThreadId);
     }
 
+#ifdef __LIBERNT__
+    /* the debuggee may still load dlls until it says that it is waiting */
+    wait_for_breakpoint(&ctx);
+    ret = wait_for_debuggee(&ctx, pi.hProcess, ready);
+    CloseHandle(ready);
+    if (!ret)
+    {
+        TerminateProcess(pi.hProcess, 0);
+        DebugActiveProcessStop(pi.dwProcessId);
+        CloseHandle(event);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        return;
+    }
+#else
     wait_for_breakpoint(&ctx);
     do next_event(&ctx, POLL_EVENT_TIMEOUT);
     while(ctx.ev.dwDebugEventCode != -1);
+#endif
 
     mem = VirtualAllocEx(pi.hProcess, NULL, sizeof(buf), MEM_COMMIT, PAGE_EXECUTE_READWRITE);
     ok(mem != NULL, "VirtualAllocEx failed: %lu\n", GetLastError());
@@ -2171,7 +2308,11 @@ static void test_debugger(const char *argv0)
         SetEvent(event);
         ResumeThread(ctx.main_thread->handle);
 
+#ifdef __LIBERNT__
+        next_event_filter(&ctx, WAIT_EVENT_TIMEOUT, event_mask(CREATE_THREAD_DEBUG_EVENT));
+#else
         next_event_filter(&ctx, 2000, event_mask(CREATE_THREAD_DEBUG_EVENT));
+#endif
         ok(ctx.ev.dwDebugEventCode == EXCEPTION_DEBUG_EVENT, "dwDebugEventCode = %ld\n", ctx.ev.dwDebugEventCode);
         ok(ctx.ev.u.Exception.ExceptionRecord.ExceptionCode == EXCEPTION_BREAKPOINT, "ExceptionCode = %lx\n",
            ctx.ev.u.Exception.ExceptionRecord.ExceptionCode);
@@ -2266,7 +2407,12 @@ static void test_debugger(const char *argv0)
     {
         next_event(&ctx, WAIT_EVENT_TIMEOUT);
         ok (ctx.ev.dwDebugEventCode != EXCEPTION_DEBUG_EVENT, "got exception\n");
+#ifdef __LIBERNT__
+        ok (ctx.ev.dwDebugEventCode != -1, "debuggee did not exit\n");
+        if (ctx.ev.dwDebugEventCode == EXCEPTION_DEBUG_EVENT || ctx.ev.dwDebugEventCode == -1) break;
+#else
         if (ctx.ev.dwDebugEventCode == EXCEPTION_DEBUG_EVENT) break;
+#endif
     }
     while (ctx.ev.dwDebugEventCode != EXIT_PROCESS_DEBUG_EVENT);
     if (ctx.ev.dwDebugEventCode != EXIT_PROCESS_DEBUG_EVENT) TerminateProcess(pi.hProcess, 0);
@@ -2282,6 +2428,369 @@ static void test_debugger(const char *argv0)
     ok(ret, "CloseHandle failed, last error %ld.\n", GetLastError());
 }
 
+#ifdef __LIBERNT__
+/* the debuggee may have ended already */
+static void end_debuggee( PROCESS_INFORMATION *pi )
+{
+    TerminateProcess( pi->hProcess, 0 );
+    CloseHandle( pi->hProcess );
+    CloseHandle( pi->hThread );
+}
+
+static DWORD wait_debuggee_exit( PROCESS_INFORMATION *pi )
+{
+    DWORD wait, exit_code = ~0u;
+    BOOL ret;
+
+    wait = WaitForSingleObject( pi->hProcess, DEBUGGEE_TIMEOUT );
+    ok( !wait, "debuggee did not exit, wait %lx\n", wait );
+    if (!wait)
+    {
+        ret = GetExitCodeProcess( pi->hProcess, &exit_code );
+        ok( ret, "GetExitCodeProcess failed err=%ld\n", GetLastError());
+    }
+    end_debuggee( pi );
+    return exit_code;
+}
+
+static DWORD run_child_wait( char *cmd, HANDLE event )
+{
+    PROCESS_INFORMATION pi;
+    STARTUPINFOA si = { sizeof(si) };
+    DWORD wait = 0;
+    BOOL ret, closed;
+
+    ret = CreateProcessA(NULL, cmd, NULL, NULL, TRUE, DEBUG_PROCESS, NULL, NULL, &si, &pi);
+    ok(ret, "CreateProcess failed, last error %#lx.\n", GetLastError());
+    if (ret) wait = WaitForSingleObject( pDbgUiGetThreadDebugObject(), DEBUGGEE_TIMEOUT );
+    ok( !wait, "no debug event, wait %lx\n", wait );
+    closed = CloseHandle( pDbgUiGetThreadDebugObject() );
+    ok( closed, "CloseHandle failed, last error %ld.\n", GetLastError() );
+    pDbgUiSetThreadDebugObject( 0 );
+    if (!ret) return ~0u;
+    if (wait)
+    {
+        end_debuggee( &pi );
+        return ~0u;
+    }
+    SetEvent( event );
+    return wait_debuggee_exit( &pi );
+}
+
+static BOOL set_kill_on_exit( HANDLE debug, ULONG val )
+{
+    NTSTATUS status = pNtSetInformationDebugObject( debug, DebugObjectKillProcessOnExitInformation,
+                                                    &val, sizeof(val), NULL );
+    ok( !status, "NtSetInformationDebugObject failed %lx\n", status );
+    return !status;
+}
+
+static HANDLE new_debug_port( ULONG flags )
+{
+    OBJECT_ATTRIBUTES attr = { sizeof(attr) };
+    HANDLE debug = 0;
+    NTSTATUS status = pNtCreateDebugObject( &debug, DEBUG_ALL_ACCESS, &attr, flags );
+
+    ok( !status, "NtCreateDebugObject failed %lx\n", status );
+    return status ? 0 : debug;
+}
+
+/* all that the debugger thread uses; it stays as it is while that thread may still run */
+static struct
+{
+    HANDLE debug;
+    HANDLE ready;
+    HANDLE stop;
+    DWORD wait;
+} debug_thread;
+
+/* only holds the debug port, so that nothing but its end closes it; it may be terminated at any time, so it must not print */
+static DWORD WINAPI debug_port_thread(void *arg)
+{
+    pDbgUiSetThreadDebugObject( debug_thread.debug );
+    SetEvent( debug_thread.ready );
+    debug_thread.wait = WaitForSingleObject( debug_thread.stop, INFINITE );
+    if (debug_thread.wait) Sleep( INFINITE );
+    ExitThread(0);
+}
+
+static BOOL end_debug_thread( HANDLE thread, BOOL forced )
+{
+    DWORD wait;
+
+    if (forced) TerminateThread( thread, 0 );
+    else SetEvent( debug_thread.stop );
+    wait = WaitForSingleObject( thread, DEBUGGEE_TIMEOUT );
+    ok( !debug_thread.wait, "debugger thread was not stopped, wait %lx\n", debug_thread.wait );
+    ok( !wait, "debugger thread does not end, wait %lx\n", wait );
+    CloseHandle( thread );
+    if (wait) return FALSE;
+    CloseHandle( debug_thread.ready );
+    CloseHandle( debug_thread.stop );
+    return TRUE;
+}
+
+/* once the port is closed, another object may get the value of its handle */
+static BOOL is_port_open( NTSTATUS status )
+{
+    return status != STATUS_INVALID_HANDLE && status != STATUS_OBJECT_TYPE_MISMATCH;
+}
+
+/* only for a port that a debugger thread held: the end of that thread may have closed it already */
+static NTSTATUS close_debug_port( HANDLE debug )
+{
+    ULONG val = DEBUG_KILL_ON_CLOSE;
+    NTSTATUS status = pNtSetInformationDebugObject( debug, DebugObjectKillProcessOnExitInformation,
+                                                    &val, sizeof(val), NULL );
+
+    if (is_port_open( status )) CloseHandle( debug );
+    return status;
+}
+
+/* returns a thread that holds the debug port, or closes the port */
+static HANDLE start_debug_thread( HANDLE debug )
+{
+    HANDLE handles[2];
+    DWORD wait, tid;
+
+    debug_thread.debug = debug;
+    debug_thread.wait = 0;
+    debug_thread.ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+    debug_thread.stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok( debug_thread.ready && debug_thread.stop, "CreateEvent failed: %lu\n", GetLastError() );
+    handles[0] = debug_thread.ready;
+    handles[1] = NULL;
+    if (debug_thread.ready && debug_thread.stop)
+    {
+        handles[1] = CreateThread(NULL, 0, debug_port_thread, NULL, 0, &tid);
+        ok( handles[1] != NULL, "CreateThread failed: %lu\n", GetLastError() );
+    }
+    if (!handles[1])
+    {
+        if (debug_thread.ready) CloseHandle( debug_thread.ready );
+        if (debug_thread.stop) CloseHandle( debug_thread.stop );
+        CloseHandle( debug );
+        return NULL;
+    }
+
+    wait = WaitForMultipleObjects( 2, handles, FALSE, DEBUGGEE_TIMEOUT );
+    ok( wait == WAIT_OBJECT_0, "debugger thread is not ready, wait %lx\n", wait );
+    if (wait == WAIT_OBJECT_0) return handles[1];
+    if (end_debug_thread( handles[1], FALSE )) close_debug_port( debug );
+    return NULL;
+}
+
+/* returns the debug port of the new process, which this thread no longer holds */
+static HANDLE create_debuggee( char *cmd, HANDLE debug, PROCESS_INFORMATION *pi )
+{
+    STARTUPINFOA si = { sizeof(si) };
+    BOOL ret;
+
+    pDbgUiSetThreadDebugObject( debug );
+    ret = CreateProcessA(NULL, cmd, NULL, NULL, TRUE, DEBUG_PROCESS, NULL, NULL, &si, pi);
+    ok(ret, "CreateProcess failed, last error %#lx.\n", GetLastError());
+    debug = pDbgUiGetThreadDebugObject();
+    pDbgUiSetThreadDebugObject( 0 );
+    if (!ret)
+    {
+        if (debug) CloseHandle( debug );
+        return NULL;
+    }
+    ok( debug != 0, "no debug port\n" );
+    if (!debug)
+    {
+        end_debuggee( pi );
+        return NULL;
+    }
+    if (!set_kill_on_exit( debug, 0 ))
+    {
+        end_debuggee( pi );
+        CloseHandle( debug );
+        return NULL;
+    }
+    return debug;
+}
+
+/* test that threads close the debug port on exit */
+static BOOL test_debug_port_exit( char *cmd, HANDLE event )
+{
+    PROCESS_INFORMATION pi;
+    NTSTATUS status;
+    HANDLE debug, thread;
+    DWORD exit_code, wait;
+    ULONG val;
+
+    if (!(debug = create_debuggee( cmd, 0, &pi ))) return FALSE;
+    wait = WaitForSingleObject( debug, DEBUGGEE_TIMEOUT );
+    ok( !wait, "no debug event, wait %lx\n", wait );
+    if (wait)
+    {
+        end_debuggee( &pi );
+        CloseHandle( debug );
+        return FALSE;
+    }
+    thread = start_debug_thread( debug );
+    if (!thread || !end_debug_thread( thread, FALSE ))
+    {
+        end_debuggee( &pi );
+        return FALSE;
+    }
+    val = 0;
+    status = pNtSetInformationDebugObject( debug, DebugObjectKillProcessOnExitInformation,
+                                           &val, sizeof(val), NULL );
+    ok( status == STATUS_INVALID_HANDLE || broken(status == STATUS_SUCCESS),  /* wow64 */
+        "NtSetInformationDebugObject failed %lx\n", status );
+    SetEvent( event );
+    if (is_port_open( status ))
+    {
+        wait = WaitForSingleObject( pi.hProcess, 100 );
+        ok( wait == WAIT_TIMEOUT, "debuggee is not active, wait %lx\n", wait );
+        CloseHandle( debug );
+    }
+    exit_code = wait_debuggee_exit( &pi );
+    ok( exit_code == 0, "exit code = %08lx\n", exit_code);
+    return TRUE;
+}
+
+/* checking on forced exit */
+static BOOL test_debug_port_forced_exit( char *cmd )
+{
+    PROCESS_INFORMATION pi;
+    NTSTATUS status;
+    HANDLE debug, thread;
+    DWORD wait, exit_code = ~0u;
+    BOOL ret;
+
+    if (!(debug = new_debug_port( DEBUG_KILL_ON_CLOSE ))) return FALSE;
+    if (!(debug = create_debuggee( cmd, debug, &pi ))) return FALSE;
+    if (!(thread = start_debug_thread( debug )))
+    {
+        end_debuggee( &pi );
+        return FALSE;
+    }
+    if (!set_kill_on_exit( debug, DEBUG_KILL_ON_CLOSE ))
+    {
+        end_debuggee( &pi );
+        if (end_debug_thread( thread, FALSE )) close_debug_port( debug );
+        return FALSE;
+    }
+    if (!end_debug_thread( thread, TRUE ))
+    {
+        end_debuggee( &pi );
+        return FALSE;
+    }
+
+    /* 32bit Windows leaves the debuggee running, and the timeout is what shows it */
+    wait = WaitForSingleObject( pi.hProcess, sizeof(void*) == sizeof(int) ? 1500 : DEBUGGEE_TIMEOUT );
+    if (wait)
+    {
+        todo_wine /* Wine doesn't handle debug port of TerminateThread */
+        ok(broken(wait == WAIT_TIMEOUT && sizeof(void*) == sizeof(int)), /* happens consistently on 32bit on Win7, 10 & 11 */
+           "Terminating thread should terminate debuggee, wait %lx\n", wait);
+
+        ret = TerminateProcess( pi.hProcess, 0 );
+        ok(ret, "TerminateProcess failed: %lu\n", GetLastError());
+        close_debug_port( debug );
+    }
+    else
+    {
+        ret = GetExitCodeProcess( pi.hProcess, &exit_code );
+        ok(ret, "No exit code: %lu\n", GetLastError());
+        todo_wine
+        ok( exit_code == STATUS_DEBUGGER_INACTIVE || broken(exit_code == STILL_ACTIVE), /* wow64 */
+            "exit code = %08lx\n", exit_code);
+        status = close_debug_port( debug );
+        todo_wine
+        ok( status == STATUS_INVALID_HANDLE, "NtSetInformationDebugObject failed %lx\n", status );
+    }
+
+    CloseHandle( pi.hProcess );
+    CloseHandle( pi.hThread );
+    return TRUE;
+}
+
+static void test_debug_port_without_debuggee(void)
+{
+    NTSTATUS status;
+    HANDLE debug, thread;
+
+    status = pDbgUiConnectToDbg();
+    ok( !status, "DbgUiConnectToDbg failed %lx\n", status );
+    if (status) return;
+    debug = pDbgUiGetThreadDebugObject();
+    pDbgUiSetThreadDebugObject( 0 );
+    ok( debug != 0, "no debug port\n" );
+    if (!debug || !(thread = start_debug_thread( debug ))) return;
+    if (!set_kill_on_exit( debug, 0 ))
+    {
+        if (end_debug_thread( thread, FALSE )) close_debug_port( debug );
+        return;
+    }
+    if (!end_debug_thread( thread, TRUE )) return;
+    status = close_debug_port( debug );
+    todo_wine
+    ok( status == STATUS_INVALID_HANDLE  || broken( status == STATUS_SUCCESS ),
+        "NtSetInformationDebugObject failed %lx\n", status );
+}
+
+/* the kill on exit flag is only set on its own when kill is not negative */
+static void test_debug_port_close( char *cmd, HANDLE event, ULONG flags, int kill, DWORD expected )
+{
+    HANDLE debug = new_debug_port( flags );
+    DWORD exit_code;
+
+    if (!debug) return;
+    if (kill >= 0 && !set_kill_on_exit( debug, kill ))
+    {
+        CloseHandle( debug );
+        return;
+    }
+    pDbgUiSetThreadDebugObject( debug );
+    exit_code = run_child_wait( cmd, event );
+    ok( exit_code == expected, "flags %lx, kill %d: exit code = %08lx\n", flags, kill, exit_code );
+}
+
+static void test_kill_on_exit(const char *argv0)
+{
+    static const char arguments[] = " debugger wait ";
+    SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
+    OBJECT_ATTRIBUTES attr = { sizeof(attr) };
+    NTSTATUS status;
+    HANDLE event, debug;
+    char *cmd;
+    DWORD exit_code;
+
+    event = CreateEventW(&sa, FALSE, FALSE, NULL);
+    ok(event != NULL, "CreateEvent failed: %lu\n", GetLastError());
+    if (!event) return;
+
+    cmd = heap_alloc(strlen(argv0) + strlen(arguments) + 16);
+    sprintf(cmd, "%s%s%lx\n", argv0, arguments, (DWORD)(DWORD_PTR)event);
+
+    test_debug_port_close( cmd, event, 0, -1, 0 );
+    test_debug_port_close( cmd, event, DEBUG_KILL_ON_CLOSE, -1, STATUS_DEBUGGER_INACTIVE );
+
+    status = pNtCreateDebugObject( &debug, DEBUG_ALL_ACCESS, &attr, 0xfffe );
+    ok( status == STATUS_INVALID_PARAMETER, "NtCreateDebugObject failed %lx\n", status );
+    if (!status) CloseHandle( debug );
+
+    test_debug_port_close( cmd, event, 0, DEBUG_KILL_ON_CLOSE, STATUS_DEBUGGER_INACTIVE );
+    test_debug_port_close( cmd, event, DEBUG_KILL_ON_CLOSE, 0, 0 );
+
+    status = pDbgUiConnectToDbg();
+    ok( !status, "DbgUiConnectToDbg failed %lx\n", status );
+    if (!status)
+    {
+        exit_code = run_child_wait( cmd, event );
+        ok( exit_code == STATUS_DEBUGGER_INACTIVE, "exit code = %08lx\n", exit_code);
+    }
+
+    if (test_debug_port_exit( cmd, event ) && test_debug_port_forced_exit( cmd )) test_debug_port_without_debuggee();
+
+    CloseHandle( event );
+    heap_free(cmd);
+}
+#else
 static DWORD run_child_wait( char *cmd, HANDLE event )
 {
     PROCESS_INFORMATION pi;
@@ -2502,6 +3011,7 @@ static void test_kill_on_exit(const char *argv0)
     CloseHandle( event );
     heap_free(cmd);
 }
+#endif
 
 START_TEST(debugger)
 {
@@ -2552,6 +3062,14 @@ START_TEST(debugger)
         DWORD event, cnt = 1;
         sscanf(myARGV[3], "%lx", &event);
         if (myARGC >= 5) cnt = atoi(myARGV[4]);
+#ifdef __LIBERNT__
+        if (myARGC >= 6)
+        {
+            DWORD ready;
+            sscanf(myARGV[5], "%lx", &ready);
+            SetEvent((HANDLE)(DWORD_PTR)ready);
+        }
+#endif
         wait_debugger((HANDLE)(DWORD_PTR)event, cnt);
     }
     else

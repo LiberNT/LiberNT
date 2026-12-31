@@ -5,109 +5,94 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <algorithm>
-#include <cstdint>
-#include <cstring>
+#include "traywndhost.h"
+#include "base/shell/explorer/taskswnd.cpp"
 #include <hostcheck.h>
 
-unsigned int HostChecks, HostCheckFailures;
-
-using std::max;
-using std::min;
-using INT = int;
-using DWORD = uint32_t;
-using VOID = void;
-using HBITMAP = void *;
-using HGDIOBJ = void *;
-struct POINT { int x, y; };
-struct RECT { int left, top, right, bottom; };
-struct BITMAPINFO
-{
-    struct { int biSize, biWidth, biHeight, biPlanes, biBitCount, biCompression; } bmiHeader;
-};
-struct DC { POINT Origin; RECT *Clip; };
-using HDC = DC *;
-using HRGN = RECT *;
-enum { BI_RGB, DIB_RGB_COLORS, RGN_AND, SRCCOPY };
-#define ZeroMemory(p, n) memset(p, 0, n)
-#define ARRAYSIZE(a) (sizeof(a) / sizeof((a)[0]))
-
-static DC Memory;
-static int Writes;
+static const HDC Display = (HDC)(ULONG_PTR)1;
+static const HDC Memory = (HDC)(ULONG_PTR)2;
+static POINT Origin;
 static RECT Region;
+static RECT *Clip;
+static int Writes;
 static DWORD Pixels[40 * 20];
-static HDC CreateCompatibleDC(HDC) { return &Memory; }
-static HGDIOBJ SelectObject(HDC, HGDIOBJ) { return NULL; }
-static void DeleteObject(HGDIOBJ) {}
-static void DeleteDC(HDC) {}
-static void GdiFlush() {}
-static int SaveDC(HDC) { return 1; }
-static void RestoreDC(HDC Dc, int) { Dc->Clip = NULL; }
 
-static HBITMAP CreateDIBSection(HDC, const BITMAPINFO *, int, void **Bits, void *, int)
+extern "C"
+{
+HDC WINAPI CreateCompatibleDC(HDC) { return Memory; }
+HGDIOBJ WINAPI SelectObject(HDC, HGDIOBJ) { return NULL; }
+BOOL WINAPI DeleteObject(HGDIOBJ) { return TRUE; }
+BOOL WINAPI DeleteDC(HDC) { return TRUE; }
+BOOL WINAPI GdiFlush() { return TRUE; }
+int WINAPI SaveDC(HDC) { return 1; }
+BOOL WINAPI RestoreDC(HDC, int) { Clip = NULL; return TRUE; }
+
+HBITMAP WINAPI CreateDIBSection(HDC, const BITMAPINFO *, UINT, void **Bits, HANDLE, DWORD)
 {
     *Bits = Pixels;
-    return Pixels;
+    return (HBITMAP)Pixels;
 }
 
-inline bool LPtoDP(HDC Dc, POINT *Points, int Count)
+BOOL WINAPI LPtoDP(HDC Dc, POINT *Points, int Count)
 {
+    if (Dc != Display)
+        return FALSE;
     for (int i = 0; i < Count; ++i)
     {
-        Points[i].x += Dc->Origin.x;
-        Points[i].y += Dc->Origin.y;
+        Points[i].x += Origin.x;
+        Points[i].y += Origin.y;
     }
-    return true;
+    return TRUE;
 }
 
-static HRGN CreateRoundRectRgn(int Left, int Top, int Right, int Bottom, int, int)
+HRGN WINAPI CreateRoundRectRgn(int Left, int Top, int Right, int Bottom, int, int)
 {
     Region = {Left, Top, Right, Bottom};
-    return &Region;
+    return (HRGN)&Region;
 }
 
-static void ExtSelectClipRgn(HDC Dc, HRGN Clip, int Mode)
+int WINAPI ExtSelectClipRgn(HDC Dc, HRGN Rgn, int Mode)
 {
-    HOST_CHECK(Mode == RGN_AND);
-    Dc->Clip = Clip;
+    HOST_CHECK(Dc == Display && Mode == RGN_AND);
+    Clip = (RECT *)Rgn;
+    return SIMPLEREGION;
 }
 
-static bool BitBlt(HDC Dst, int X, int Y, int Width, int Height, HDC Src, int SrcX, int SrcY, int)
+BOOL WINAPI BitBlt(HDC Dst, int X, int Y, int Width, int Height, HDC Src, int SrcX, int SrcY, DWORD)
 {
-    if (Dst == &Memory)
+    if (Dst == Memory)
     {
-        HOST_CHECK(Src != &Memory && SrcX == 90 && SrcY == 6);
+        HOST_CHECK(Src == Display && SrcX == 90 && SrcY == 6);
         ZeroMemory(Pixels, sizeof(Pixels));
-        return true;
+        return TRUE;
     }
 
     ++Writes;
-    HOST_CHECK(Src == &Memory && X == 90 && Y == 6);
+    HOST_CHECK(Dst == Display && Src == Memory && X == 90 && Y == 6);
     HOST_CHECK(Width == 40 && Height == 20 && Pixels[0] == 0x0e0e0e);
-    HOST_CHECK(Dst->Clip != NULL);
-    if (Dst->Clip)
+    HOST_CHECK(Clip != NULL);
+    if (Clip)
     {
-        int Left = X + Dst->Origin.x;
-        int Top = Y + Dst->Origin.y;
-        HOST_CHECK(Dst->Clip->left == Left && Dst->Clip->top == Top);
-        HOST_CHECK(Dst->Clip->right == Left + Width + 1 && Dst->Clip->bottom == Top + Height + 1);
+        int Left = X + Origin.x;
+        int Top = Y + Origin.y;
+        HOST_CHECK(Clip->left == Left && Clip->top == Top);
+        HOST_CHECK(Clip->right == Left + Width + 1 && Clip->bottom == Top + Height + 1);
     }
-    return true;
+    return TRUE;
 }
-
-#include "taskbar_tint.inc"
+}
 
 int main()
 {
     const RECT Well = {90, 6, 130, 26};
     const POINT Origins[] = {{0, 0}, {-90, -6}, {-8, -2}, {-98, -8}};
-    for (POINT Origin : Origins)
+    for (POINT Offset : Origins)
     {
-        DC Dc = {Origin, NULL};
+        Origin = Offset;
         Writes = 0;
-        TintWell(&Dc, &Well, 8, 14);
+        CTaskSwitchWnd::TintWell(Display, &Well, 8, 14);
         HOST_CHECK(Writes == 1);
-        HOST_CHECK(Dc.Clip == NULL);
+        HOST_CHECK(Clip == NULL);
     }
     return HOST_CHECK_DONE();
 }

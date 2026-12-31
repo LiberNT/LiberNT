@@ -133,7 +133,7 @@ endif()
 
 add_importlibs(glu32 opengl32 gdi32 msvcrt kernel32 ntdll)
 add_pch(glu32 precomp.h "${PCH_SKIP_SOURCE}")
-add_cd_file(TARGET glu32 DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET glu32 DESTINATION libernt/system32 FOR all)
 
 if(CMAKE_C_COMPILER_ID STREQUAL "Clang")
     set_property(SOURCE src/libnurbs/internals/backend.cc APPEND PROPERTY COMPILE_OPTIONS -Wno-unused-private-field)

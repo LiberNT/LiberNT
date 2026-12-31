@@ -10,6 +10,7 @@
 typedef struct _DISPLAY_SETTING_WATCH
 {
     KEVENT Matched;
+    KEVENT Called;
     volatile LONG Count;
     volatile LONG Value;
     volatile LONG Expected;
@@ -29,6 +30,7 @@ C_ASSERT(FIELD_OFFSET(ULONG_SETTING_BUFFER, Value) == FIELD_OFFSET(SET_POWER_SET
 static DISPLAY_SETTING_WATCH DisplayWatch;
 static DISPLAY_SETTING_WATCH MonitorWatch;
 static DISPLAY_SETTING_WATCH TimeoutWatch;
+static DISPLAY_SETTING_WATCH LaterWatch;
 
 static
 NTSTATUS
@@ -48,6 +50,7 @@ SettingCallback(
 
     InterlockedExchange(&Watch->Value, *(PLONG)Value);
     InterlockedIncrement(&Watch->Count);
+    KeSetEvent(&Watch->Called, IO_NO_INCREMENT, FALSE);
     if (*(PLONG)Value == InterlockedCompareExchange(&Watch->Expected, 0, 0))
         KeSetEvent(&Watch->Matched, IO_NO_INCREMENT, FALSE);
 
@@ -56,7 +59,7 @@ SettingCallback(
 
 static
 PVOID
-Watch(
+Register(
     _In_ LPCGUID Setting,
     _Out_ PDISPLAY_SETTING_WATCH Context)
 {
@@ -64,6 +67,7 @@ Watch(
     NTSTATUS Status;
 
     KeInitializeEvent(&Context->Matched, NotificationEvent, FALSE);
+    KeInitializeEvent(&Context->Called, NotificationEvent, FALSE);
     Context->Count = 0;
     Context->Value = -1;
     Context->Expected = -1;
@@ -71,6 +75,20 @@ Watch(
     Status = PoRegisterPowerSettingCallback(NULL, Setting, SettingCallback, Context, &Handle);
     ok_eq_hex(Status, STATUS_SUCCESS);
     return NT_SUCCESS(Status) ? Handle : NULL;
+}
+
+/* Only for a setting that has a value: without one there is no first call */
+static
+PVOID
+Watch(
+    _In_ LPCGUID Setting,
+    _Out_ PDISPLAY_SETTING_WATCH Context)
+{
+    PVOID Handle = Register(Setting, Context);
+
+    if (Handle != NULL)
+        KeWaitForSingleObject(&Context->Called, Executive, KernelMode, FALSE, NULL);
+    return Handle;
 }
 
 static
@@ -234,7 +252,9 @@ START_TEST(PoDisplayStateOff)
 
     TestDisplayStateRequests();
 
-    TimeoutHandle = Watch(&GUID_VIDEO_POWERDOWN_TIMEOUT, &TimeoutWatch);
+    /* The calls come one after another, so the timeout was told first if it has a value */
+    TimeoutHandle = Register(&GUID_VIDEO_POWERDOWN_TIMEOUT, &TimeoutWatch);
+    Unwatch(Watch(&GUID_CONSOLE_DISPLAY_STATE, &LaterWatch));
     Original = (TimeoutWatch.Count != 0) ? (ULONG)TimeoutWatch.Value : 0;
     Unwatch(TimeoutHandle);
 

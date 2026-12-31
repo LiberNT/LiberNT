@@ -107,6 +107,9 @@ struct tlsdata
     DWORD             spies_lock;
     DWORD             cancelcount;
     CO_MTA_USAGE_COOKIE implicit_mta_cookie; /* mta referenced by roapi from sta thread */
+#ifdef __LIBERNT__
+    BOOL              in_activation_filter;
+#endif
 };
 
 extern HRESULT WINAPI InternalTlsAllocData(struct tlsdata **data);
@@ -293,6 +296,12 @@ struct stub_manager
 HRESULT WINAPI ComCat_CreateInstance(IClassFactory *iface, IUnknown *pUnk, REFIID riid, void **ppv);
 LSTATUS create_classes_key(HKEY hkey, const WCHAR *name, REGSAM access, HKEY *retkey);
 LSTATUS open_classes_key(HKEY hkey, const WCHAR *name, REGSAM access, HKEY *retkey);
+#endif
+
+#ifdef __LIBERNT__
+void surrogate_class_ready(void);
+void surrogate_object_exported(void);
+void surrogate_object_removed(void);
 #endif
 
 ULONG stub_manager_int_release(struct stub_manager *stub_manager);

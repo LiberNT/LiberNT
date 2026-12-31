@@ -444,3 +444,33 @@ START_TEST(sort)
     LeaveTestFolder();
     DeleteTestFolder(Folder);
 }
+
+START_TEST(sort_file_output)
+{
+    enum { Records = 8193, Size = Records * 8 };
+    static CHAR Data[Size + 2], Expected[Size + 1];
+    WCHAR Folder[MAX_PATH];
+    DWORD Result, Read;
+    size_t Offset;
+    unsigned Index;
+
+    if (!CreateTestFolder(Folder))
+        return;
+    EnterTestFolder(Folder);
+    for (Index = 0; Index < Records; ++Index)
+    {
+        Offset = (size_t)Index * 8;
+        sprintf(Data + Offset, "%06u\r\n", Records - Index);
+        sprintf(Expected + Offset, "%06u\r\n", Index + 1);
+    }
+    WriteBytes(L"input.txt", Data, Size);
+    Result = RunTool(L"sort", L"/L C input.txt /O output.txt", NULL);
+    ok(!Result, "sort returned %lu\n", Result);
+    ok(!OutputLength, "sort wrote %lu bytes to stdout\n", OutputLength);
+    ok(!Errors[0], "sort reported '%s'\n", Errors);
+    Read = ReadBytes(L"output.txt", Data, sizeof(Data));
+    ok(Read == Size, "sort wrote %lu bytes, expected %u\n", Read, Size);
+    ok(Read == Size && !memcmp(Data, Expected, Size), "Output differs across the 64 KiB boundary\n");
+    LeaveTestFolder();
+    DeleteTestFolder(Folder);
+}

@@ -126,7 +126,8 @@ static BOOL ReadSector(PCWSTR Device, ULONG64 Lba, PUCHAR Buffer)
 
 static DWORD WriteSector(PCWSTR Device, ULONG64 Lba, const UCHAR *Buffer)
 {
-    LARGE_INTEGER Offset;
+    LARGE_INTEGER Offset, Position, Zero = {{0}};
+    OVERLAPPED Overlapped = {0};
     HANDLE Handle;
     DWORD Written = 0, Error = ERROR_SUCCESS;
 
@@ -139,6 +140,16 @@ static DWORD WriteSector(PCWSTR Device, ULONG64 Lba, const UCHAR *Buffer)
         Error = GetLastError();
     else if (Written != VHD_SECTOR)
         Error = ERROR_WRITE_FAULT;
+    else
+    {
+        ok(SetFilePointerEx(Handle, Zero, &Position, FILE_CURRENT) && Position.QuadPart == Offset.QuadPart + VHD_SECTOR,
+           "%ls: a write at %I64d left the position at %I64d\n", Device, Offset.QuadPart, Position.QuadPart);
+        Overlapped.Offset = Offset.LowPart;
+        Overlapped.OffsetHigh = Offset.HighPart;
+        ok(WriteFile(Handle, Buffer, VHD_SECTOR, &Written, &Overlapped) && Written == VHD_SECTOR, "%ls: error %lu\n", Device, GetLastError());
+        ok(SetFilePointerEx(Handle, Zero, &Position, FILE_CURRENT) && Position.QuadPart == Offset.QuadPart + 2 * VHD_SECTOR,
+           "%ls: a write with its own offset %I64d left the position at %I64d\n", Device, Offset.QuadPart, Position.QuadPart);
+    }
     CloseHandle(Handle);
     return Error;
 }

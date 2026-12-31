@@ -9,7 +9,7 @@ set_module_type(vcos_win32_kern kerneldll ENTRYPOINT DriverEntry)
 target_include_directories(vcos_win32_kern PRIVATE
     ${_vchiq_userland_root}
     ${CMAKE_CURRENT_SOURCE_DIR}
-    ${REACTOS_SOURCE_DIR}/sdk/include/wdf/kmdf/1.17)
+    ${LIBERNT_SOURCE_DIR}/sdk/include/wdf/kmdf/1.17)
 target_compile_definitions(vcos_win32_kern PRIVATE
     UNICODE
     _UNICODE
@@ -25,5 +25,5 @@ target_link_libraries(vcos_win32_kern
     ${PSEH_LIB})
 add_importlibs(vcos_win32_kern ntoskrnl hal)
 
-add_cd_file(TARGET vcos_win32_kern DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET vcos_win32_kern DESTINATION libernt/system32/drivers FOR all)
 set_target_properties(vcos_win32_kern PROPERTIES FOLDER "Drivers/Platform/Raspberry Pi 3")

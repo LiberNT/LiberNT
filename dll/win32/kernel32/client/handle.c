@@ -4,211 +4,135 @@
  * FILE:            dll/win32/kernel32/client/handle.c
  * PURPOSE:         Object Handle Functions
  * PROGRAMMERS:     Ariadne ( ariadne@xs4all.nl)
+ * COPYRIGHT:       Copyright 2026 LiberNT
  */
-
-/* INCLUDES *******************************************************************/
 
 #include <k32.h>
 
 #define NDEBUG
 #include <debug.h>
 
-/* PRIVATE FUNCTIONS **********************************************************/
-
 HANDLE
-TranslateStdHandle(IN HANDLE hHandle)
+TranslateStdHandle(HANDLE hHandle)
 {
-    PRTL_USER_PROCESS_PARAMETERS Ppb = NtCurrentPeb()->ProcessParameters;
+    PRTL_USER_PROCESS_PARAMETERS Parameters = NtCurrentPeb()->ProcessParameters;
 
-    switch ((ULONG_PTR)hHandle)
+    ASSERT(Parameters != NULL);
+
+    switch (HandleToUlong(hHandle))
     {
-        case STD_INPUT_HANDLE:  return Ppb->StandardInput;
-        case STD_OUTPUT_HANDLE: return Ppb->StandardOutput;
-        case STD_ERROR_HANDLE:  return Ppb->StandardError;
-    }
+        case STD_INPUT_HANDLE:
+            return Parameters->StandardInput;
 
-    return hHandle;
+        case STD_OUTPUT_HANDLE:
+            return Parameters->StandardOutput;
+
+        case STD_ERROR_HANDLE:
+            return Parameters->StandardError;
+
+        default:
+            return hHandle;
+    }
 }
 
-/* PUBLIC FUNCTIONS ***********************************************************/
-
-/*
- * @implemented
- */
-BOOL
-WINAPI
-GetHandleInformation(IN HANDLE hObject,
-                     OUT LPDWORD lpdwFlags)
+static BOOL
+BasepHandleResult(
+    _In_ NTSTATUS Status)
 {
-    OBJECT_HANDLE_ATTRIBUTE_INFORMATION HandleInfo;
-    ULONG BytesWritten;
-    NTSTATUS Status;
-    DWORD Flags;
-
-    hObject = TranslateStdHandle(hObject);
-
-
-    Status = NtQueryObject(hObject,
-                           ObjectHandleFlagInformation,
-                           &HandleInfo,
-                           sizeof(OBJECT_HANDLE_ATTRIBUTE_INFORMATION),
-                           &BytesWritten);
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
-
-    Flags = 0;
-    if (HandleInfo.Inherit) Flags |= HANDLE_FLAG_INHERIT;
-    if (HandleInfo.ProtectFromClose) Flags |= HANDLE_FLAG_PROTECT_FROM_CLOSE;
-    *lpdwFlags = Flags;
-    return TRUE;
-}
-
-/*
- * @implemented
- */
-BOOL
-WINAPI
-SetHandleInformation(IN HANDLE hObject,
-                     IN DWORD dwMask,
-                     IN DWORD dwFlags)
-{
-    OBJECT_HANDLE_ATTRIBUTE_INFORMATION HandleInfo;
-    ULONG BytesWritten;
-    NTSTATUS Status;
-
-    hObject = TranslateStdHandle(hObject);
-
-
-    Status = NtQueryObject(hObject,
-                           ObjectHandleFlagInformation,
-                           &HandleInfo,
-                           sizeof(OBJECT_HANDLE_ATTRIBUTE_INFORMATION),
-                           &BytesWritten);
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
-
-    if (dwMask & HANDLE_FLAG_INHERIT)
-    {
-        HandleInfo.Inherit = (dwFlags & HANDLE_FLAG_INHERIT) != 0;
-    }
-
-    if (dwMask & HANDLE_FLAG_PROTECT_FROM_CLOSE)
-    {
-        HandleInfo.ProtectFromClose = (dwFlags & HANDLE_FLAG_PROTECT_FROM_CLOSE) != 0;
-    }
-
-    Status = NtSetInformationObject(hObject,
-                                    ObjectHandleFlagInformation,
-                                    &HandleInfo,
-                                    sizeof(HandleInfo));
-    if (NT_SUCCESS(Status)) return TRUE;
-
+    if (NT_SUCCESS(Status))
+        return TRUE;
     BaseSetLastNTError(Status);
     return FALSE;
 }
 
-/*
- * @implemented
- */
 BOOL
 WINAPI
-CloseHandle(IN HANDLE hObject)
+DECLSPEC_HOTPATCH
+CloseHandle(HANDLE hObject)
 {
-    NTSTATUS Status;
-
-    hObject = TranslateStdHandle(hObject);
-
-    Status = NtClose(hObject);
-    if (NT_SUCCESS(Status)) return TRUE;
-
-    BaseSetLastNTError(Status);
-    return FALSE;
+    return BasepHandleResult(NtClose(TranslateStdHandle(hObject)));
 }
 
-/*
- * @implemented
- */
 BOOL
 WINAPI
-DuplicateHandle(IN HANDLE hSourceProcessHandle,
-                IN HANDLE hSourceHandle,
-                IN HANDLE hTargetProcessHandle,
-                OUT LPHANDLE lpTargetHandle,
-                IN DWORD dwDesiredAccess,
-                IN BOOL bInheritHandle,
-                IN DWORD dwOptions)
+DECLSPEC_HOTPATCH
+DuplicateHandle(HANDLE hSourceProcessHandle, HANDLE hSourceHandle, HANDLE hTargetProcessHandle, LPHANDLE lpTargetHandle,
+                DWORD dwDesiredAccess, BOOL bInheritHandle, DWORD dwOptions)
 {
-    NTSTATUS Status;
-
-    hSourceHandle = TranslateStdHandle(hSourceHandle);
-
-    Status = NtDuplicateObject(hSourceProcessHandle,
-                               hSourceHandle,
-                               hTargetProcessHandle,
-                               lpTargetHandle,
-                               dwDesiredAccess,
-                               bInheritHandle ? OBJ_INHERIT : 0,
-                               dwOptions);
-    if (NT_SUCCESS(Status)) return TRUE;
-
-    BaseSetLastNTError(Status);
-    return FALSE;
+    return BasepHandleResult(NtDuplicateObject(hSourceProcessHandle, TranslateStdHandle(hSourceHandle), hTargetProcessHandle,
+                                               lpTargetHandle, dwDesiredAccess, bInheritHandle ? OBJ_INHERIT : 0, dwOptions));
 }
 
-/*
- * @implemented
- */
+BOOL
+WINAPI
+DECLSPEC_HOTPATCH
+GetHandleInformation(HANDLE hObject, LPDWORD lpdwFlags)
+{
+    OBJECT_HANDLE_ATTRIBUTE_INFORMATION Information;
+    NTSTATUS Status;
+
+    Status = NtQueryObject(TranslateStdHandle(hObject), ObjectHandleFlagInformation, &Information, sizeof(Information), NULL);
+    if (NT_SUCCESS(Status))
+    {
+        *lpdwFlags = (Information.Inherit ? HANDLE_FLAG_INHERIT : 0) |
+                     (Information.ProtectFromClose ? HANDLE_FLAG_PROTECT_FROM_CLOSE : 0);
+    }
+    return BasepHandleResult(Status);
+}
+
+BOOL
+WINAPI
+DECLSPEC_HOTPATCH
+SetHandleInformation(HANDLE hObject, DWORD dwMask, DWORD dwFlags)
+{
+    OBJECT_HANDLE_ATTRIBUTE_INFORMATION Information;
+    HANDLE Handle = TranslateStdHandle(hObject);
+    NTSTATUS Status;
+
+    Status = NtQueryObject(Handle, ObjectHandleFlagInformation, &Information, sizeof(Information), NULL);
+    if (NT_SUCCESS(Status) && (dwMask & (HANDLE_FLAG_INHERIT | HANDLE_FLAG_PROTECT_FROM_CLOSE)))
+    {
+        if (dwMask & HANDLE_FLAG_INHERIT)
+            Information.Inherit = (dwFlags & HANDLE_FLAG_INHERIT) != 0;
+        if (dwMask & HANDLE_FLAG_PROTECT_FROM_CLOSE)
+            Information.ProtectFromClose = (dwFlags & HANDLE_FLAG_PROTECT_FROM_CLOSE) != 0;
+        Status = NtSetInformationObject(Handle, ObjectHandleFlagInformation, &Information, sizeof(Information));
+    }
+    return BasepHandleResult(Status);
+}
+
 UINT
 WINAPI
-SetHandleCount(IN UINT nCount)
+SetHandleCount(UINT nCount)
 {
     return nCount;
 }
 
-/*
- * @implemented
- */
 DWORD
 WINAPI
-GetHandleContext(IN HANDLE Handle)
+GetHandleContext(HANDLE hObject)
 {
-    /* This is Windows behavior, not a ReactOS Stub */
-    DbgPrintEx(0, 0, "Unsupported API - kernel32!GetHandleContext() called\n");
+    UNREFERENCED_PARAMETER(hObject);
+    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+    return 0;
+}
+
+BOOL
+WINAPI
+SetHandleContext(HANDLE hObject, DWORD dwContext)
+{
+    UNREFERENCED_PARAMETER(hObject);
+    UNREFERENCED_PARAMETER(dwContext);
     SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
     return FALSE;
 }
 
-/*
- * @implemented
- */
 HANDLE
 WINAPI
 CreateSocketHandle(VOID)
 {
-    /* This is Windows behavior, not a ReactOS Stub */
-    DbgPrintEx(0, 0, "Unsupported API - kernel32!CreateSocketHandle() called\n");
     SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return FALSE;
-}
-
-/*
- * @implemented
- */
-BOOL
-WINAPI
-SetHandleContext(IN HANDLE Handle,
-                 IN DWORD Context)
-{
-    /* This is Windows behavior, not a ReactOS Stub */
-    DbgPrintEx(0, 0, "Unsupported API - kernel32!SetHandleContext() called\n");
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return FALSE;
+    return INVALID_HANDLE_VALUE;
 }
 
 /* EOF */

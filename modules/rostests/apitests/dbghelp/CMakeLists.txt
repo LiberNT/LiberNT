@@ -2,7 +2,7 @@
 add_definitions(-DWINETEST_USE_DBGSTR_LONGLONG)
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/zlib
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/zlib
 )
 
 list(APPEND SOURCE
@@ -12,13 +12,14 @@ list(APPEND SOURCE
     MiniDumpSnapshot.c
     MiniDumpThreads.c
     pdb.c
+    SymGetSymbolFile.c
     TypeFromName.c
     data.c
     testlist.c)
 
 add_executable(dbghelp_apitest ${SOURCE} resource.rc)
 set_module_type(dbghelp_apitest win32cui)
-target_link_libraries(dbghelp_apitest zlib)
+target_link_libraries(dbghelp_apitest zlib ${PSEH_LIB})
 add_delay_importlibs(dbghelp_apitest dbghelp)
 add_importlibs(dbghelp_apitest version msvcrt kernel32 ntdll)
 add_rostests_file(TARGET dbghelp_apitest)

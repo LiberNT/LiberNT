@@ -14,6 +14,14 @@
  * instead, where its contract can be stated once for everyone.
  */
 
+VOID
+FASTCALL
+KiUnwaitThreadWithAdjustment(
+    _Inout_ PKTHREAD Thread,
+    _In_ LONG_PTR WaitStatus,
+    _In_ KPRIORITY Increment,
+    _In_ ADJUST_REASON Reason);
+
 /* schedule.c: puts a ready thread on a named processor's queues, which may be
    a processor other than the caller's. Entered with that processor's PRCB lock
    held and released before return. */

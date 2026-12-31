@@ -208,7 +208,11 @@ private:
     NSTCSTYLE m_Style;
     NSTCSTYLE2 m_Style2;
     LONG m_SuppressSelection;
+    ULONG m_ChangeNotify;
     BOOL m_Destroying;
+    BOOL m_ReleaseAtEnd;
+
+    enum { WM_TREE_CHANGED = WM_APP + 1 };
 
     DWORD GetTreeStyle() const
     {
@@ -734,11 +738,125 @@ private:
         if (SUCCEEDED(SHGetImageList(SHIL_SMALL, IID_PPV_ARG(IImageList, &m_ImageList))))
             TreeView_SetImageList(m_Tree, reinterpret_cast<HIMAGELIST>(m_ImageList.p), TVSIL_NORMAL);
 
+        ITEMIDLIST Desktop = {};
+        SHChangeNotifyEntry Entry = { &Desktop, TRUE };
+        m_ChangeNotify = SHChangeNotifyRegister(m_hWnd, SHCNRF_ShellLevel | SHCNRF_NewDelivery,
+                                                SHCNE_MKDIR | SHCNE_RMDIR | SHCNE_RENAMEFOLDER | SHCNE_UPDATEDIR |
+                                                SHCNE_DRIVEADD | SHCNE_DRIVEREMOVED,
+                                                WM_TREE_CHANGED, 1, &Entry);
+        return 0;
+    }
+
+    /* TODO: add and remove the children of an item that lists some */
+    void CollectChildlessItems(HTREEITEM TreeItem, PCIDLIST_ABSOLUTE Folder, LONG Event,
+                               CAtlArray<CComPtr<IShellItem> >& Items) const
+    {
+        for (; TreeItem; TreeItem = TreeView_GetNextSibling(m_Tree, TreeItem))
+        {
+            TreeItemData *Data = GetTreeItemData(TreeItem);
+            HTREEITEM Child = TreeView_GetChild(m_Tree, TreeItem);
+
+            if (!Data || !ILIsParent(Data->Pidl, Folder, FALSE))
+                continue;
+            if (Child)
+                CollectChildlessItems(Child, Folder, Event, Items);
+            else if (ILIsEqual(Data->Pidl, Folder) && CanChangeButton(TreeItem, Data, Event))
+                Items.Add(Data->Item);
+        }
+    }
+
+    BOOL CanChangeButton(HTREEITEM TreeItem, const TreeItemData *Data, LONG Event) const
+    {
+        if (HasExpandButton(TreeItem))
+            return !Data->Enumerated && (Event & ~(SHCNE_MKDIR | SHCNE_DRIVEADD));
+        return (Event & ~(SHCNE_RMDIR | SHCNE_DRIVEREMOVED)) != 0;
+    }
+
+    BOOL HasExpandButton(HTREEITEM TreeItem) const
+    {
+        TVITEMW Item = {0};
+
+        Item.mask = TVIF_CHILDREN;
+        Item.hItem = TreeItem;
+        return TreeView_GetItem(m_Tree, &Item) && Item.cChildren;
+    }
+
+    void RefreshChildlessItems(PCIDLIST_ABSOLUTE Folder, LONG Event)
+    {
+        CAtlArray<CComPtr<IShellItem> > Items;
+
+        CollectChildlessItems(TreeView_GetRoot(m_Tree), Folder, Event, Items);
+        for (size_t i = 0; i < Items.GetCount(); ++i)
+        {
+            SFGAOF Attributes = SFGAO_FOLDER | SFGAO_HASSUBFOLDER | SFGAO_STREAM;
+
+            /* The item can remove items of this tree or destroy its window */
+            if (FAILED(Items[i]->GetAttributes(Attributes, &Attributes)))
+                continue;
+
+            for (HTREEITEM TreeItem = m_Tree ? TreeView_GetRoot(m_Tree) : NULL; TreeItem; TreeItem = GetNextDepthFirst(TreeItem))
+            {
+                TreeItemData *Data = GetTreeItemData(TreeItem);
+
+                if (!Data || Data->Item != Items[i] || TreeView_GetChild(m_Tree, TreeItem))
+                    continue;
+
+                TVITEMW Item = {0};
+                Item.mask = TVIF_CHILDREN;
+                Item.hItem = TreeItem;
+                Item.cChildren = (Attributes & SFGAO_HASSUBFOLDER) && !(Attributes & SFGAO_STREAM) &&
+                                 !(Data->IsRoot && !(Data->Root->EnumFlags & (SHCONTF_FOLDERS | SHCONTF_NONFOLDERS)));
+                Data->Enumerated = FALSE;
+                TreeView_SetItem(m_Tree, &Item);
+            }
+        }
+    }
+
+    LRESULT OnTreeChanged(UINT, WPARAM wParam, LPARAM lParam, BOOL&)
+    {
+        PIDLIST_ABSOLUTE *Pidls = NULL;
+        LONG Event = 0;
+        HANDLE Lock = SHChangeNotification_Lock((HANDLE)wParam, (DWORD)lParam, &Pidls, &Event);
+        CComHeapPtr<ITEMIDLIST> Folders[2];
+        INameSpaceTreeControl2 *Self = this;
+
+        if (!Lock)
+            return 0;
+        for (UINT i = 0; Pidls && i < _countof(Folders); ++i)
+        {
+            if (Pidls[i])
+                Folders[i].Attach(ILClone(Pidls[i]));
+        }
+        SHChangeNotification_Unlock(Lock);
+        Self->AddRef();
+        for (UINT i = 0; i < _countof(Folders); ++i)
+        {
+            if (!Folders[i] || !m_Tree)
+                continue;
+            if (!(Event & SHCNE_UPDATEDIR))
+                ILRemoveLastID(Folders[i]);
+            RefreshChildlessItems(Folders[i], Event);
+        }
+
+        /* The last reference must not go before the window procedure is done with this object */
+        BOOL IsLast = Self->AddRef() == 2;
+        Self->Release();
+        if (!IsLast)
+        {
+            Self->Release();
+            return 0;
+        }
+        m_ReleaseAtEnd = TRUE;
+        if (m_hWnd && ::IsWindow(m_hWnd))
+            DestroyWindow();
         return 0;
     }
 
     LRESULT OnDestroy(UINT, WPARAM, LPARAM, BOOL&)
     {
+        if (m_ChangeNotify)
+            SHChangeNotifyDeregister(m_ChangeNotify);
+        m_ChangeNotify = 0;
         m_Destroying = TRUE;
         DeleteAllRoots();
         if (m_Tree)
@@ -1079,7 +1197,9 @@ public:
         m_Style((NSTCSTYLE)0),
         m_Style2(NSTCS2_DEFAULT),
         m_SuppressSelection(0),
-        m_Destroying(FALSE)
+        m_ChangeNotify(0),
+        m_Destroying(FALSE),
+        m_ReleaseAtEnd(FALSE)
     {
     }
 
@@ -1088,6 +1208,14 @@ public:
         if (m_hWnd && ::IsWindow(m_hWnd))
             DestroyWindow();
         DeleteAllRoots();
+    }
+
+    void OnFinalMessage(HWND) override
+    {
+        INameSpaceTreeControl2 *Self = this;
+
+        if (m_ReleaseAtEnd)
+            Self->Release();
     }
 
     DECLARE_WND_CLASS_EX(NAMESPACE_TREE_CLASS, CS_DBLCLKS, COLOR_WINDOW)
@@ -1103,6 +1231,7 @@ public:
     BEGIN_MSG_MAP(CNamespaceTreeControl)
         MESSAGE_HANDLER(WM_CREATE, OnCreate)
         MESSAGE_HANDLER(WM_DESTROY, OnDestroy)
+        MESSAGE_HANDLER(WM_TREE_CHANGED, OnTreeChanged)
         MESSAGE_HANDLER(WM_SIZE, OnSize)
         MESSAGE_HANDLER(WM_NOTIFY, OnNotify)
     END_MSG_MAP()

@@ -18,7 +18,7 @@ add_library(rpimbox MODULE
 set_module_type(rpimbox kernelmodedriver ENTRYPOINT 0)
 target_link_libraries(rpimbox libcntpr)
 add_importlibs(rpimbox ntoskrnl hal)
-add_cd_file(TARGET rpimbox DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET rpimbox DESTINATION libernt/system32/drivers FOR all)
 
 add_library(rpiq MODULE ${RPIQ_SOURCE})
 set_module_type(rpiq kmdfdriver)
@@ -42,7 +42,7 @@ endif()
 target_link_libraries(rpiq fdtdrv libcntpr ${PSEH_LIB})
 add_importlibs(rpiq rpimbox ntoskrnl hal)
 
-add_cd_file(TARGET rpiq DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET rpiq DESTINATION libernt/system32/drivers FOR all)
 
 # StampInf normally expands the architecture token in the synchronized INF.
 # Generate the equivalent ReactOS ARM install metadata in the output tree.
@@ -100,7 +100,7 @@ add_custom_target(rpiq_inf_files DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/rpiq.inf")
 add_cd_file(
     FILE "${CMAKE_CURRENT_BINARY_DIR}/rpiq.inf"
     TARGET rpiq_inf_files
-    DESTINATION reactos/inf
+    DESTINATION libernt/inf
     FOR all)
 
 set_target_properties(rpiq PROPERTIES FOLDER "Drivers/Platform/Raspberry Pi 3")
