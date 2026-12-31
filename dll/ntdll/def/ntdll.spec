@@ -193,7 +193,7 @@
 @ stdcall -version=0x602+ LdrResolveDelayLoadedAPI(ptr ptr ptr ptr ptr long)
 @ stdcall -version=0x602+ LdrResolveDelayLoadsFromDll(ptr str long)
 @ stdcall -version=0x600+ LdrResFindResource(ptr long long long ptr ptr ptr ptr long)
-@ stdcall -version=0x600+ LdrResFindResourceDirectory(ptr long long ptr ptr ptr long ptr)
+@ stdcall -version=0x600+ LdrResFindResourceDirectory(ptr long long ptr ptr ptr long)
 @ stdcall -stub -version=0x600+ LdrResRelease(ptr ptr long long)
 @ stdcall -stub -version=0x600+ LdrResSearchResource(wstr wstr long long long ptr long long)
 @ stdcall LdrSetAppCompatDllRedirectionCallback(long ptr ptr)
