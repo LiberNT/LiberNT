@@ -244,8 +244,13 @@ ULONG NTAPI RtlGetFullPathName_U(PCWSTR Path, ULONG Size, PWSTR Buffer, PWSTR *F
     static WCHAR Text[0x20000];
     RTL_PATH_TYPE Type = RtlDetermineDosPathNameType_U(Path);
     ULONG Root, Length = 0, Part;
+    PCWSTR End = Path;
+    BOOLEAN Blank;
 
-    if (!*Path)
+    for (; *End; End++);
+    Blank = End != Path && End[-1] == L' ';
+    for (; End != Path && End[-1] == L' '; End--);
+    if (End == Path)
         return 0;
     if (Type == RtlPathTypeRelative)
         for (; World.CurrentDirectory[Length]; Length++) Text[Length] = World.CurrentDirectory[Length];
@@ -255,10 +260,10 @@ ULONG NTAPI RtlGetFullPathName_U(PCWSTR Path, ULONG Size, PWSTR Buffer, PWSTR *F
         for (; Length < (Type == RtlPathTypeLocalDevice ? 4 : 2); Length++, Path++) Text[Length] = IsSlash(*Path) ? L'\\' : *Path;
     Root = Type == RtlPathTypeUncAbsolute || Type == RtlPathTypeLocalDevice ? 4 : 3;
 
-    while (*Path)
+    while (Path < End)
     {
         for (; IsSlash(*Path); Path++);
-        for (Part = 0; Path[Part] && !IsSlash(Path[Part]); Part++);
+        for (Part = 0; Path + Part < End && !IsSlash(Path[Part]); Part++);
         if (Part == 2 && Path[0] == L'.' && Path[1] == L'.')
         {
             for (; Length > Root && Text[Length - 1] != L'\\'; Length--);
@@ -280,6 +285,10 @@ ULONG NTAPI RtlGetFullPathName_U(PCWSTR Path, ULONG Size, PWSTR Buffer, PWSTR *F
         return 0;
     if ((Length + 1) * sizeof(WCHAR) > Size)
         return (Length + 1) * sizeof(WCHAR);
+
+    /* The real one takes the first blank at the end along instead of a null, and then looks for the end of the text */
+    if (Blank && (Length + 1) * sizeof(WCHAR) == Size)
+        HOST_CHECK_MSG(Buffer[Length + 1] == 0, "a path of %u characters is read on behind its buffer", Length);
     memcpy(Buffer, Text, (Length + 1) * sizeof(WCHAR));
     return Length * sizeof(WCHAR);
 }

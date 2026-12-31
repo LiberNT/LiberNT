@@ -310,6 +310,35 @@ static void TestNativeName(void)
     }
 }
 
+/* Blanks at the end of a path do not count, also when the path fits exactly and other text is behind it */
+static void TestBlanks(void)
+{
+    LDRP_NAME_BUFFER Buffer;
+    ULONG Length, i;
+    PVOID Base;
+
+    Reset();
+    for (Length = 20; Length < 600; Length++)
+    {
+        MakePath(Path, L"C:\\", Length, L"blank.dll");
+        memcpy(Name, Path, Length * sizeof(WCHAR));
+        memcpy(Name + Length, L" ", 2 * sizeof(WCHAR));
+        LdrpInitializeNameBuffer(&Buffer);
+        for (i = 0; i < _countof(Buffer.Inline); i++)
+            Buffer.Inline[i] = L'x';
+        HOST_CHECK(LdrpGetFullDllPath(Name, &Buffer) == STATUS_SUCCESS);
+        HOST_CHECK_MSG(IsText(&Buffer.Name, Path) && Buffer.Name.Buffer[Length] == 0, "length %u: wrong path", Length);
+        LdrpFreeNameBuffer(&Buffer);
+    }
+
+    AddFile(MakePath(Path, L"C:\\", 126, L"blank.dll"));
+    memcpy(Name, Path, 126 * sizeof(WCHAR));
+    memcpy(Name + 126, L" ", 2 * sizeof(WCHAR));
+    HOST_CHECK(Load(NULL, Name, &Base) == STATUS_SUCCESS);
+    CheckLoaded(Base, Path, L"blank.dll", 1, 126);
+    Unload(Base, 1);
+}
+
 /* One file under two names is one module */
 static void TestTwoNames(void)
 {
@@ -388,6 +417,7 @@ int main(void)
     RUN(TestSpelling);
     RUN(TestExtension);
     RUN(TestNativeName);
+    RUN(TestBlanks);
     RUN(TestTwoNames);
     RUN(TestSearch);
     return HOST_CHECK_DONE();
