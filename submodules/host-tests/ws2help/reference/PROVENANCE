@@ -1,0 +1,6 @@
+context_pulse.c is an unmodified copy of dll/win32/ws2help/context.c from the
+merge-base of master and the PR branch (the pre-PR pulse protocol), kept here
+only as the comparison baseline for the deterministic wakeup tests. It is not
+built into any production artifact; the ws2help_pulsewake binary compiles it
+through the same harness to demonstrate what the pulse protocol does in the
+identical interleavings. Update it if the merge-base moves.
