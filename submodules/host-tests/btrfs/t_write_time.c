@@ -84,6 +84,17 @@ static VOID Check(const char *What, LONGLONG Write, LONGLONG Change)
     HOST_CHECK(Query(&Second).LastWriteTime.QuadPart == Write);
 }
 
+/* The packet and the list of the reserved ranges still get their memory, the data does not */
+static VOID FailedWrite(ULONG Offset)
+{
+    const LONGLONG Size = File.Header.FileSize.QuadPart;
+
+    HostPoolFailAfter = File.ReservedCount ? 2 : 1;
+    HOST_CHECK(Write(&First, IRP_NOCACHE, Offset, SECTOR) == STATUS_INSUFFICIENT_RESOURCES);
+    HOST_CHECK(HostPoolFailAfter == -1 && File.Header.FileSize.QuadPart == Size);
+    HostPoolFailAfter = -1;
+}
+
 int main(void)
 {
     FILE_DISPOSITION_INFORMATION Disposition = { TRUE };
@@ -120,6 +131,28 @@ int main(void)
     HOST_CHECK(Write(&First, 0, 0, SECTOR) == STATUS_MEDIA_WRITE_PROTECTED);
     Vcb.Writable = TRUE;
     Check("refused write", Before, Before);
+
+    /* Nor does a write that fails before any data is on the disk */
+    Later();
+    FailedWrite(0);
+    Check("failed write", Before, Before);
+    Later();
+    FailedWrite(2 * SECTOR);
+    Check("failed write at the end", Before, Before);
+    Now = Later();
+    HOST_CHECK(Write(&First, 0, 0, SECTOR) == STATUS_SUCCESS);
+    Later();
+    FailedWrite(SECTOR);
+    Check("failed write after a cached one", Now, Now);
+    Now = Later();
+    HOST_CHECK(Write(&First, IRP_NOCACHE, SECTOR, SECTOR) == STATUS_SUCCESS);
+    Check("uncached write after a failed one", Now, Now);
+    Before = Later();
+    HOST_CHECK(Write(&First, 0, 0, SECTOR) == STATUS_SUCCESS);
+    FailedWrite(SECTOR);
+    Now = Later();
+    Set(&First, 0, 0, FILE_ATTRIBUTE_NORMAL);
+    Check("attributes after a failed write", Before, Now);
 
     /* A copy writes the data and gives the new file the time of the old one before the data is on the disk */
     Start();
