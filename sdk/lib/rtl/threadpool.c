@@ -44,6 +44,10 @@ typedef VOID (CALLBACK *PRTL_OVERLAPPED_COMPLETION_ROUTINE)(DWORD,DWORD,LPVOID);
 typedef void (CALLBACK *PTP_IO_CALLBACK)(PTP_CALLBACK_INSTANCE,void*,void*,IO_STATUS_BLOCK*,PTP_IO);
 typedef void (CALLBACK *PTP_ALPC_CALLBACK)(PTP_CALLBACK_INSTANCE,void*,PTP_ALPC);
 NTSYSAPI NTSTATUS  WINAPI TpSimpleTryPost(PTP_SIMPLE_CALLBACK,PVOID,TP_CALLBACK_ENVIRON *);
+NTSYSAPI NTSTATUS  WINAPI TpAllocPool(TP_POOL **,PVOID);
+NTSYSAPI void      WINAPI TpReleasePool(TP_POOL *);
+NTSYSAPI void      WINAPI TpSetPoolMaxThreads(TP_POOL *,DWORD);
+NTSYSAPI BOOL      WINAPI TpSetPoolMinThreads(TP_POOL *,DWORD);
 #if defined(_M_ARM64)
 NTSYSAPI BOOLEAN NTAPI RtlIsEcCode(ULONG_PTR CodeAddress);
 #endif
@@ -78,6 +82,11 @@ struct rtl_work_item
 {
     PRTL_WORK_ITEM_ROUTINE function;
     PVOID context;
+#ifdef __LIBERNT__
+    BOOL native;                /* function is one of this file */
+    BOOL owns_token;
+    HANDLE token;               /* token the function runs with */
+#endif
 };
 
 enum threadpool_callback_type
@@ -87,7 +96,8 @@ enum threadpool_callback_type
     THREADPOOL_CALLBACK_TIMER,
     THREADPOOL_CALLBACK_WAIT,
     THREADPOOL_CALLBACK_IO,
-    THREADPOOL_CALLBACK_ALPC
+    THREADPOOL_CALLBACK_ALPC,
+    THREADPOOL_CALLBACK_COMPLETION
 };
 
 static PRTLP_THREADPOOL_CALLBACK_DISPATCHER volatile threadpool_callback_dispatcher;
@@ -164,6 +174,9 @@ threadpool_call_callback(enum threadpool_callback_type type, void *callback, ULO
         case THREADPOOL_CALLBACK_ALPC:
             ((PTP_ALPC_CALLBACK)callback)((TP_CALLBACK_INSTANCE *)argument0, (void *)argument1, (TP_ALPC *)argument2);
             break;
+        case THREADPOOL_CALLBACK_COMPLETION:
+            ((PRTL_OVERLAPPED_COMPLETION_ROUTINE)callback)((DWORD)argument0, (DWORD)argument1, (void *)argument2);
+            break;
     }
 }
 
@@ -211,6 +224,9 @@ struct queue_timer
     ULONGLONG expire;
     BOOL destroy;               /* timer should be deleted; once set, never unset */
     HANDLE event;               /* removal event */
+#ifdef __LIBERNT__
+    HANDLE token;               /* token the callback runs with */
+#endif
 };
 
 struct timer_queue
@@ -221,6 +237,9 @@ struct timer_queue
     BOOL quit;                  /* queue should be deleted; once set, never unset */
     HANDLE event;
     HANDLE thread;
+#ifdef __LIBERNT__
+    HANDLE completion_event;
+#endif
 };
 
 /*
@@ -239,7 +258,11 @@ struct threadpool
     CRITICAL_SECTION        cs;
     /* Pools of work items, locked via .cs, order matches TP_CALLBACK_PRIORITY - high, normal, low. */
     struct list             pools[3];
+#ifdef __LIBERNT__
+    struct list             idle_workers;
+#else
     RTL_CONDITION_VARIABLE  update_event;
+#endif
     /* information about worker threads, locked via .cs */
     int                     max_workers;
     int                     min_workers;
@@ -562,6 +585,9 @@ static void tp_object_execute( struct threadpool_object *object, BOOL wait_threa
 static void tp_object_prepare_shutdown( struct threadpool_object *object );
 static BOOL tp_object_release( struct threadpool_object *object );
 static struct threadpool *default_threadpool = NULL;
+#ifdef __LIBERNT__
+static struct threadpool *persistent_threadpool = NULL;
+#endif
 
 static BOOL array_reserve(void **elements, unsigned int *capacity, unsigned int count, unsigned int size)
 {
@@ -600,16 +626,100 @@ static void set_thread_name(const WCHAR *name)
 #endif
 }
 
-#ifndef __LIBERNT__
 static void CALLBACK process_rtl_work_item( TP_CALLBACK_INSTANCE *instance, void *userdata )
 {
     struct rtl_work_item *item = userdata;
 
     TRACE("executing %p(%p)\n", item->function, item->context);
+#ifdef __LIBERNT__
+    if (item->token)
+        NtSetInformationThread( GetCurrentThread(), ThreadImpersonationToken, &item->token, sizeof(item->token) );
+
+    if (item->native)
+        item->function( item->context );
+    else
+        RtlpCallWorkItemCallback( item->function, item->context );
+
+    if (item->token)
+    {
+        HANDLE token = NULL;
+
+        NtSetInformationThread( GetCurrentThread(), ThreadImpersonationToken, &token, sizeof(token) );
+        if (item->owns_token) NtClose( item->token );
+    }
+#else
     item->function( item->context );
+#endif
 
     RtlFreeHeap( GetProcessHeap(), 0, item );
 }
+
+#ifdef __LIBERNT__
+static NTSTATUS get_transferred_token( ULONG flags, HANDLE *token )
+{
+    NTSTATUS status;
+
+    *token = NULL;
+    if (!(flags & WT_TRANSFER_IMPERSONATION)) return STATUS_SUCCESS;
+
+    status = NtOpenThreadToken( GetCurrentThread(), TOKEN_IMPERSONATE, TRUE, token );
+    if (status != STATUS_NO_TOKEN) return status;
+    *token = NULL;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS get_persistent_pool( TP_POOL **out )
+{
+    TP_POOL *pool;
+    NTSTATUS status;
+
+    *out = ReadPointerAcquire( (void **)&persistent_threadpool );
+    if (*out) return STATUS_SUCCESS;
+
+    if ((status = TpAllocPool( &pool, NULL ))) return status;
+    TpSetPoolMaxThreads( pool, 1 );
+    if (!TpSetPoolMinThreads( pool, 1 ))
+    {
+        TpReleasePool( pool );
+        return STATUS_NO_MEMORY;
+    }
+
+    *out = InterlockedCompareExchangePointer( (void **)&persistent_threadpool, pool, NULL );
+    if (*out)
+        TpReleasePool( pool );
+    else
+        *out = pool;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS queue_work_item( PRTL_WORK_ITEM_ROUTINE function, void *context, ULONG flags,
+                                 BOOL native, HANDLE token, BOOL owns_token )
+{
+    TP_CALLBACK_ENVIRON environment;
+    struct rtl_work_item *item;
+    NTSTATUS status;
+
+    memset( &environment, 0, sizeof(environment) );
+    environment.Version = 1;
+    environment.u.s.LongFunction = (flags & WT_EXECUTELONGFUNCTION) != 0;
+    if (flags & WT_EXECUTEINPERSISTENTTHREAD)
+    {
+        environment.u.s.Persistent = 1;
+        if ((status = get_persistent_pool( &environment.Pool ))) return status;
+    }
+
+    if (!(item = RtlAllocateHeap( GetProcessHeap(), 0, sizeof(*item) ))) return STATUS_NO_MEMORY;
+    item->function   = function;
+    item->context    = context;
+    item->native     = native;
+    item->token      = token;
+    item->owns_token = owns_token;
+
+    status = TpSimpleTryPost( process_rtl_work_item, item, &environment );
+    if (status) RtlFreeHeap( GetProcessHeap(), 0, item );
+    return status;
+}
+#endif
 
 /***********************************************************************
  *              RtlQueueWorkItem   (NTDLL.@)
@@ -635,6 +745,17 @@ static void CALLBACK process_rtl_work_item( TP_CALLBACK_INSTANCE *instance, void
  */
 NTSTATUS WINAPI RtlQueueWorkItem( PRTL_WORK_ITEM_ROUTINE function, PVOID context, ULONG flags )
 {
+#ifdef __LIBERNT__
+    HANDLE token;
+    NTSTATUS status;
+
+    TRACE( "%p %p %lu\n", function, context, flags );
+
+    if ((status = get_transferred_token( flags, &token ))) return status;
+    status = queue_work_item( function, context, flags, FALSE, token, TRUE );
+    if (status && token) NtClose( token );
+    return status;
+#else
     TP_CALLBACK_ENVIRON environment;
     struct rtl_work_item *item;
     NTSTATUS status;
@@ -656,12 +777,35 @@ NTSTATUS WINAPI RtlQueueWorkItem( PRTL_WORK_ITEM_ROUTINE function, PVOID context
     status = TpSimpleTryPost( process_rtl_work_item, item, &environment );
     if (status) RtlFreeHeap( GetProcessHeap(), 0, item );
     return status;
+#endif
 }
+
+#ifdef __LIBERNT__
+struct rtl_completion
+{
+    PRTL_OVERLAPPED_COMPLETION_ROUTINE callback;
+    void *overlapped;
+    IO_STATUS_BLOCK iosb;
+};
+
+static void CALLBACK completion_wrapper( void *arg )
+{
+    struct rtl_completion completion = *(struct rtl_completion *)arg;
+
+    RtlFreeHeap( GetProcessHeap(), 0, arg );
+    threadpool_call_callback( THREADPOOL_CALLBACK_COMPLETION, completion.callback, (ULONG)completion.iosb.Status,
+                              (ULONG)completion.iosb.Information, (ULONG_PTR)completion.overlapped, 0, 0 );
+}
+#endif
 
 /***********************************************************************
  * iocp_poller - get completion events and run callbacks
  */
+#ifdef __LIBERNT__
+static ULONG NTAPI iocp_poller(LPVOID Arg)
+#else
 static DWORD CALLBACK iocp_poller(LPVOID Arg)
+#endif
 {
     HANDLE cport = Arg;
 
@@ -679,6 +823,25 @@ static DWORD CALLBACK iocp_poller(LPVOID Arg)
         {
             ERR("NtRemoveIoCompletion failed: 0x%lx\n", res);
         }
+#ifdef __LIBERNT__
+        else
+        {
+            struct rtl_completion *completion;
+
+            while (!(completion = RtlAllocateHeap( GetProcessHeap(), 0, sizeof(*completion) )))
+            {
+                LARGE_INTEGER delay;
+
+                delay.QuadPart = -10 * 10000;
+                NtDelayExecution( FALSE, &delay );
+            }
+            completion->callback   = callback;
+            completion->overlapped = overlapped;
+            completion->iosb       = iosb;
+            if (queue_work_item( completion_wrapper, completion, WT_EXECUTEDEFAULT, TRUE, NULL, FALSE ))
+                completion_wrapper( completion );
+        }
+#else
         else
         {
             DWORD transferred = 0;
@@ -691,6 +854,7 @@ static DWORD CALLBACK iocp_poller(LPVOID Arg)
 
             callback( err, transferred, overlapped );
         }
+#endif
     }
     return 0;
 }
@@ -711,12 +875,20 @@ static DWORD CALLBACK iocp_poller(LPVOID Arg)
  *  Failure: Any NTSTATUS code.
  *
  */
+#ifdef __LIBERNT__
+NTSTATUS WINAPI RtlSetIoCompletionCallback(HANDLE FileHandle, PIO_APC_ROUTINE Function, ULONG Flags)
+#else
 NTSTATUS WINAPI RtlSetIoCompletionCallback(HANDLE FileHandle, PRTL_OVERLAPPED_COMPLETION_ROUTINE Function, ULONG Flags)
+#endif
 {
     IO_STATUS_BLOCK iosb;
     FILE_COMPLETION_INFORMATION info;
 
+#ifdef __LIBERNT__
+    if (Flags) return STATUS_INVALID_PARAMETER;
+#else
     if (Flags) FIXME("Unknown value Flags=0x%lx\n", Flags);
+#endif
 
     if (!old_threadpool.compl_port)
     {
@@ -730,8 +902,16 @@ NTSTATUS WINAPI RtlSetIoCompletionCallback(HANDLE FileHandle, PRTL_OVERLAPPED_CO
             res = NtCreateIoCompletion( &cport, IO_COMPLETION_ALL_ACCESS, NULL, 0 );
             if (!res)
             {
+#ifdef __LIBERNT__
+                HANDLE thread;
+
+                res = RtlCreateUserThread( GetCurrentProcess(), NULL, FALSE, 0, 0, 0,
+                                           iocp_poller, cport, &thread, NULL );
+                if (!res) NtClose( thread );
+#else
                 /* FIXME native can start additional threads in case of e.g. hung callback function. */
                 res = RtlQueueWorkItem( iocp_poller, cport, WT_EXECUTEDEFAULT );
+#endif
                 if (!res)
                     old_threadpool.compl_port = cport;
                 else
@@ -742,12 +922,16 @@ NTSTATUS WINAPI RtlSetIoCompletionCallback(HANDLE FileHandle, PRTL_OVERLAPPED_CO
         if (res) return res;
     }
 
+#ifdef __LIBERNT__
+    info.Port = old_threadpool.compl_port;
+    info.Key  = Function;
+#else
     info.CompletionPort = old_threadpool.compl_port;
     info.CompletionKey = (ULONG_PTR)Function;
+#endif
 
     return NtSetInformationFile( FileHandle, &iosb, &info, sizeof(info), FileCompletionInformation );
 }
-#endif
 
 static inline PLARGE_INTEGER get_nt_timeout( PLARGE_INTEGER pTime, ULONG timeout )
 {
@@ -771,6 +955,10 @@ static void queue_remove_timer(struct queue_timer *t)
     list_remove(&t->entry);
     if (t->event)
         NtSetEvent(t->event, NULL);
+#ifdef __LIBERNT__
+    if (t->token)
+        NtClose(t->token);
+#endif
     RtlFreeHeap(GetProcessHeap(), 0, t);
 
     if (q->quit && list_empty(&q->timers))
@@ -798,7 +986,11 @@ static DWORD WINAPI timer_callback_wrapper(LPVOID p)
 #endif
 {
     struct queue_timer *t = p;
+#ifdef __LIBERNT__
+    RtlpCallWaitOrTimerCallback(t->callback, t->param, TRUE);
+#else
     t->callback(t->param, TRUE);
+#endif
     timer_cleanup_callback(t);
 #ifndef __LIBERNT__
     return 0;
@@ -846,6 +1038,18 @@ static inline void queue_move_timer(struct queue_timer *t, ULONGLONG time,
     queue_add_timer(t, time, set_event);
 }
 
+#ifdef __LIBERNT__
+static void queue_timer_fire(struct queue_timer *t)
+{
+    ULONG flags = t->flags & (WT_EXECUTEINPERSISTENTTHREAD | WT_EXECUTELONGFUNCTION);
+
+    if (t->flags & WT_EXECUTEINTIMERTHREAD)
+        flags |= WT_EXECUTEINPERSISTENTTHREAD;
+    if (queue_work_item(timer_callback_wrapper, t, flags, TRUE, t->token, FALSE) != STATUS_SUCCESS)
+        timer_cleanup_callback(t);
+}
+#endif
+
 static void queue_timer_expire(struct timer_queue *q)
 {
     struct queue_timer *t = NULL;
@@ -860,10 +1064,14 @@ static void queue_timer_expire(struct timer_queue *q)
             ++t->runcount;
             if (t->period)
             {
+#ifdef __LIBERNT__
+                next = now + t->period;
+#else
                 next = t->expire + t->period;
                 /* avoid trigger cascade if overloaded / hibernated */
                 if (next < now)
                     next = now + t->period;
+#endif
             }
             else
                 next = EXPIRE_NEVER;
@@ -875,6 +1083,9 @@ static void queue_timer_expire(struct timer_queue *q)
     RtlLeaveCriticalSection(&q->cs);
 
     if (t)
+#ifdef __LIBERNT__
+        queue_timer_fire(t);
+#else
     {
         if (t->flags & WT_EXECUTEINTIMERTHREAD)
             timer_callback_wrapper(t);
@@ -889,6 +1100,7 @@ static void queue_timer_expire(struct timer_queue *q)
                 timer_cleanup_callback(t);
         }
     }
+#endif
 }
 
 static ULONG queue_get_timeout(struct timer_queue *q)
@@ -905,7 +1117,7 @@ static ULONG queue_get_timeout(struct timer_queue *q)
         if (t->expire != EXPIRE_NEVER)
         {
             ULONGLONG time = queue_current_time();
-            timeout = t->expire < time ? 0 : t->expire - time;
+            timeout = t->expire < time ? 0 : (ULONG)(t->expire - time);
         }
     }
     RtlLeaveCriticalSection(&q->cs);
@@ -921,7 +1133,13 @@ static void WINAPI timer_queue_thread_proc(LPVOID p)
 {
     struct timer_queue *q = p;
     ULONG timeout_ms;
+#ifdef __LIBERNT__
+    HANDLE completion_event;
+#endif
 
+#ifdef __LIBERNT__
+    NtCurrentTeb()->ThreadPoolData = (ULONG_PTR)q;
+#endif
     set_thread_name(L"wine_threadpool_timer_queue");
     timeout_ms = INFINITE;
     for (;;)
@@ -953,17 +1171,22 @@ static void WINAPI timer_queue_thread_proc(LPVOID p)
         timeout_ms = queue_get_timeout(q);
     }
 
+#ifdef __LIBERNT__
+    completion_event = q->completion_event;
+#endif
     NtClose(q->event);
     RtlDeleteCriticalSection(&q->cs);
     q->magic = 0;
     RtlFreeHeap(GetProcessHeap(), 0, q);
+#ifdef __LIBERNT__
+    if (completion_event) NtSetEvent(completion_event, NULL);
+    NtCurrentTeb()->ThreadPoolData = 0;
+#endif
     RtlExitUserThread( 0 );
 #ifdef __LIBERNT__
     return STATUS_SUCCESS;
 #endif
 }
-
-#ifndef __LIBERNT__
 
 static void queue_destroy_timer(struct queue_timer *t)
 {
@@ -1003,6 +1226,9 @@ NTSTATUS WINAPI RtlCreateTimerQueue(PHANDLE NewTimerQueue)
     list_init(&q->timers);
     q->quit = FALSE;
     q->magic = TIMER_QUEUE_MAGIC;
+#ifdef __LIBERNT__
+    q->completion_event = NULL;
+#endif
     status = NtCreateEvent(&q->event, EVENT_ALL_ACCESS, NULL, SynchronizationEvent, FALSE);
     if (status != STATUS_SUCCESS)
     {
@@ -1044,6 +1270,9 @@ NTSTATUS WINAPI RtlDeleteTimerQueueEx(HANDLE TimerQueue, HANDLE CompletionEvent)
     struct queue_timer *t, *temp;
     HANDLE thread;
     NTSTATUS status;
+#ifdef __LIBERNT__
+    BOOL pending = FALSE;
+#endif
 
     if (!q || q->magic != TIMER_QUEUE_MAGIC)
         return STATUS_INVALID_HANDLE;
@@ -1052,6 +1281,12 @@ NTSTATUS WINAPI RtlDeleteTimerQueueEx(HANDLE TimerQueue, HANDLE CompletionEvent)
 
     RtlEnterCriticalSection(&q->cs);
     q->quit = TRUE;
+#ifdef __LIBERNT__
+    if (CompletionEvent != INVALID_HANDLE_VALUE)
+        q->completion_event = CompletionEvent;
+    LIST_FOR_EACH_ENTRY(t, &q->timers, struct queue_timer, entry)
+        if (t->runcount && !t->destroy) pending = TRUE;
+#endif
     if (list_head(&q->timers))
         /* When the last timer is removed, it will signal the timer thread to
            exit...  */
@@ -1069,6 +1304,9 @@ NTSTATUS WINAPI RtlDeleteTimerQueueEx(HANDLE TimerQueue, HANDLE CompletionEvent)
     }
     else
     {
+#ifdef __LIBERNT__
+        status = pending ? STATUS_PENDING : STATUS_SUCCESS;
+#else
         if (CompletionEvent)
         {
             FIXME("asynchronous return on completion event unimplemented\n");
@@ -1076,6 +1314,7 @@ NTSTATUS WINAPI RtlDeleteTimerQueueEx(HANDLE TimerQueue, HANDLE CompletionEvent)
             NtSetEvent(CompletionEvent, NULL);
         }
         status = STATUS_PENDING;
+#endif
     }
 
     NtClose(thread);
@@ -1139,6 +1378,9 @@ NTSTATUS WINAPI RtlCreateTimer(HANDLE TimerQueue, HANDLE *NewTimer,
     NTSTATUS status;
     struct queue_timer *t;
     struct timer_queue *q = get_timer_queue(TimerQueue);
+#ifdef __LIBERNT__
+    BOOL fire = FALSE;
+#endif
 
     if (!q) return STATUS_NO_MEMORY;
     if (q->magic != TIMER_QUEUE_MAGIC) return STATUS_INVALID_HANDLE;
@@ -1156,10 +1398,25 @@ NTSTATUS WINAPI RtlCreateTimer(HANDLE TimerQueue, HANDLE *NewTimer,
     t->destroy = FALSE;
     t->event = NULL;
 
+#ifdef __LIBERNT__
+    if ((status = get_transferred_token(Flags, &t->token)))
+    {
+        RtlFreeHeap(GetProcessHeap(), 0, t);
+        return status;
+    }
+#endif
     status = STATUS_SUCCESS;
     RtlEnterCriticalSection(&q->cs);
     if (q->quit)
         status = STATUS_INVALID_HANDLE;
+#ifdef __LIBERNT__
+    else if (!DueTime)
+    {
+        fire = TRUE;
+        ++t->runcount;
+        queue_add_timer(t, Period ? queue_current_time() + Period : EXPIRE_NEVER, TRUE);
+    }
+#endif
     else
         queue_add_timer(t, queue_current_time() + DueTime, TRUE);
     RtlLeaveCriticalSection(&q->cs);
@@ -1167,8 +1424,16 @@ NTSTATUS WINAPI RtlCreateTimer(HANDLE TimerQueue, HANDLE *NewTimer,
     if (status == STATUS_SUCCESS)
         *NewTimer = t;
     else
+    {
+#ifdef __LIBERNT__
+        if (t->token) NtClose(t->token);
+#endif
         RtlFreeHeap(GetProcessHeap(), 0, t);
+    }
 
+#ifdef __LIBERNT__
+    if (fire) queue_timer_fire(t);
+#endif
     return status;
 }
 
@@ -1248,7 +1513,11 @@ NTSTATUS WINAPI RtlDeleteTimer(HANDLE TimerQueue, HANDLE Timer,
 
     RtlEnterCriticalSection(&q->cs);
     t->event = event;
+#ifdef __LIBERNT__
+    if (t->runcount == 0)
+#else
     if (t->runcount == 0 && event)
+#endif
         status = STATUS_SUCCESS;
     queue_destroy_timer(t);
     RtlLeaveCriticalSection(&q->cs);
@@ -1265,7 +1534,25 @@ NTSTATUS WINAPI RtlDeleteTimer(HANDLE TimerQueue, HANDLE Timer,
 
     return status;
 }
+
+#ifdef __LIBERNT__
+NTSTATUS WINAPI RtlSetTimer(HANDLE TimerQueue, HANDLE *NewTimer, RTL_WAITORTIMERCALLBACKFUNC Callback,
+                            PVOID Parameter, DWORD DueTime, DWORD Period, ULONG Flags)
+{
+    return RtlCreateTimer(TimerQueue, NewTimer, Callback, Parameter, DueTime, Period, Flags);
+}
+
+NTSTATUS WINAPI RtlCancelTimer(HANDLE TimerQueue, HANDLE Timer)
+{
+    return RtlDeleteTimer(TimerQueue, Timer, NULL);
+}
+
+NTSTATUS WINAPI RtlDeleteTimerQueue(HANDLE TimerQueue)
+{
+    return RtlDeleteTimerQueueEx(TimerQueue, INVALID_HANDLE_VALUE);
+}
 #endif
+
 /***********************************************************************
  *           submit_expired_timers     (internal)
  *
@@ -1432,6 +1719,9 @@ static void CALLBACK timerqueue_thread_proc( void *param )
 {
     LARGE_INTEGER abs_now, rel_now;
 
+#ifdef __LIBERNT__
+    NtCurrentTeb()->ThreadPoolData = (ULONG_PTR)&timerqueue;
+#endif
     TRACE( "starting timer queue thread\n" );
     set_thread_name(L"wine_threadpool_timerqueue");
 
@@ -1461,6 +1751,9 @@ static void CALLBACK timerqueue_thread_proc( void *param )
     RtlLeaveCriticalSection( &timerqueue.cs );
 
     TRACE( "terminating timer queue thread\n" );
+#ifdef __LIBERNT__
+    NtCurrentTeb()->ThreadPoolData = 0;
+#endif
     RtlExitUserThread( 0 );
 #ifdef __LIBERNT__
     return STATUS_SUCCESS;
@@ -1629,6 +1922,9 @@ static void CALLBACK waitqueue_thread_proc( void *param )
     DWORD i;
 #endif
 
+#ifdef __LIBERNT__
+    NtCurrentTeb()->ThreadPoolData = (ULONG_PTR)bucket;
+#endif
     TRACE( "starting wait queue thread\n" );
     set_thread_name(L"wine_threadpool_waitqueue");
 
@@ -1826,6 +2122,9 @@ static void CALLBACK waitqueue_thread_proc( void *param )
     NtClose( bucket->update_event );
 
     RtlFreeHeap( GetProcessHeap(), 0, bucket );
+#ifdef __LIBERNT__
+    NtCurrentTeb()->ThreadPoolData = 0;
+#endif
     RtlExitUserThread( 0 );
 }
 
@@ -1947,6 +2246,9 @@ static void CALLBACK ioqueue_thread_proc( void *param )
     BOOL destroy, skip;
     NTSTATUS status;
 
+#ifdef __LIBERNT__
+    NtCurrentTeb()->ThreadPoolData = (ULONG_PTR)&ioqueue;
+#endif
     TRACE( "starting I/O completion thread\n" );
     set_thread_name(L"wine_threadpool_ioqueue");
 
@@ -2053,6 +2355,9 @@ check_idle:
 
     TRACE( "terminating I/O completion thread\n" );
 
+#ifdef __LIBERNT__
+    NtCurrentTeb()->ThreadPoolData = 0;
+#endif
     RtlExitUserThread( 0 );
 
 #ifdef __LIBERNT__
@@ -2165,6 +2470,63 @@ static NTSTATUS tp_alpcqueue_lock( struct threadpool_object *alpc )
  *
  * Allocates a new threadpool object.
  */
+#ifdef __LIBERNT__
+struct threadpool_worker
+{
+    struct list entry;
+    BOOL        idle;
+    HANDLE      event;
+};
+
+static void tp_threadpool_wake_worker( struct threadpool *pool )
+{
+    struct list *ptr = list_head( &pool->idle_workers );
+    struct threadpool_worker *worker;
+
+    if (!ptr) return;
+    worker = LIST_ENTRY( ptr, struct threadpool_worker, entry );
+    assert( worker->idle );
+    list_remove( &worker->entry );
+    worker->idle = FALSE;
+    NtSetEvent( worker->event, NULL );
+}
+
+static NTSTATUS tp_threadpool_wait_for_work( struct threadpool *pool, struct threadpool_worker *worker,
+                                             const LARGE_INTEGER *timeout )
+{
+    NTSTATUS status;
+
+    assert( !worker->idle );
+    list_add_head( &pool->idle_workers, &worker->entry );
+    worker->idle = TRUE;
+
+    RtlLeaveCriticalSection( &pool->cs );
+    status = NtWaitForSingleObject( worker->event, TRUE, (LARGE_INTEGER *)timeout );
+    RtlEnterCriticalSection( &pool->cs );
+
+    if (worker->idle)
+    {
+        assert( status != STATUS_WAIT_0 );
+        list_remove( &worker->entry );
+        worker->idle = FALSE;
+    }
+    else if (status != STATUS_WAIT_0)
+    {
+        NtClearEvent( worker->event );
+        status = STATUS_WAIT_0;
+    }
+    return status;
+}
+
+static BOOL thread_has_pending_io( void )
+{
+    ULONG pending = FALSE;
+
+    return NT_SUCCESS(NtQueryInformationThread( GetCurrentThread(), ThreadIsIoPending,
+                                                &pending, sizeof(pending), NULL )) && pending;
+}
+#endif
+
 static NTSTATUS tp_threadpool_alloc( struct threadpool **out )
 {
 #ifdef __LIBERNT__
@@ -2193,7 +2555,11 @@ static NTSTATUS tp_threadpool_alloc( struct threadpool **out )
 
     for (i = 0; i < ARRAY_SIZE(pool->pools); ++i)
         list_init( &pool->pools[i] );
+#ifdef __LIBERNT__
+    list_init( &pool->idle_workers );
+#else
     RtlInitializeConditionVariable( &pool->update_event );
+#endif
 
     pool->max_workers             = 500;
     pool->min_workers             = 0;
@@ -2219,8 +2585,15 @@ static void tp_threadpool_shutdown( struct threadpool *pool )
 {
     assert( pool != default_threadpool );
 
+#ifdef __LIBERNT__
+    RtlEnterCriticalSection( &pool->cs );
+    pool->shutdown = TRUE;
+    while (!list_empty( &pool->idle_workers )) tp_threadpool_wake_worker( pool );
+    RtlLeaveCriticalSection( &pool->cs );
+#else
     pool->shutdown = TRUE;
     RtlWakeAllConditionVariable( &pool->update_event );
+#endif
 }
 
 /***********************************************************************
@@ -2527,7 +2900,11 @@ static void tp_object_submit( struct threadpool_object *object, BOOL signaled )
     if (status != STATUS_SUCCESS)
     {
         assert( pool->num_workers > 0 );
+#ifdef __LIBERNT__
+        tp_threadpool_wake_worker( pool );
+#else
         RtlWakeConditionVariable( &pool->update_event );
+#endif
     }
 
     RtlLeaveCriticalSection( &pool->cs );
@@ -2882,6 +3259,10 @@ skip_cleanup:
         instance.cleanup.alpc_message = NULL;
     }
 
+#ifdef __LIBERNT__
+    if (!wait_thread) NtTestAlert();
+#endif
+
     if (wait_thread) RtlEnterCriticalSection( &waitqueue.cs );
     RtlEnterCriticalSection( &pool->cs );
 
@@ -2916,9 +3297,23 @@ static void CALLBACK threadpool_worker_proc( void *param )
     struct threadpool *pool = param;
     LARGE_INTEGER timeout;
     struct list *ptr;
+#ifdef __LIBERNT__
+    struct threadpool_worker worker = { { 0 } };
+    NTSTATUS status;
+#endif
 
+#ifdef __LIBERNT__
+    NtCurrentTeb()->ThreadPoolData = (ULONG_PTR)&worker;
+#endif
     TRACE( "starting worker thread for pool %p\n", pool );
     set_thread_name(L"wine_threadpool_worker");
+#ifdef __LIBERNT__
+    while (NtCreateEvent( &worker.event, EVENT_ALL_ACCESS, NULL, SynchronizationEvent, FALSE ))
+    {
+        timeout.QuadPart = -10 * 10000;
+        NtDelayExecution( FALSE, &timeout );
+    }
+#endif
 
     RtlEnterCriticalSection( &pool->cs );
     for (;;)
@@ -2952,7 +3347,13 @@ static void CALLBACK threadpool_worker_proc( void *param )
          * min_workers == 0, then objcount is used to detect if the last thread
          * can be terminated. */
         timeout.QuadPart = (ULONGLONG)THREADPOOL_WORKER_TIMEOUT * -10000;
+#ifdef __LIBERNT__
+        do status = tp_threadpool_wait_for_work( pool, &worker, &timeout );
+        while (status == STATUS_USER_APC || status == STATUS_ALERTED);
+        if (status == STATUS_TIMEOUT && !thread_has_pending_io() &&
+#else
         if (RtlSleepConditionVariableCS( &pool->update_event, &pool->cs, &timeout ) == STATUS_TIMEOUT &&
+#endif
             !threadpool_get_next_item( pool ) && (pool->num_workers > max( pool->min_workers, 1 ) ||
             (!pool->min_workers && !pool->objcount)))
         {
@@ -2961,9 +3362,16 @@ static void CALLBACK threadpool_worker_proc( void *param )
     }
     pool->num_workers--;
     RtlLeaveCriticalSection( &pool->cs );
+#ifdef __LIBERNT__
+    assert( !worker.idle );
+    NtClose( worker.event );
+#endif
 
     TRACE( "terminating worker thread for pool %p\n", pool );
     tp_threadpool_release( pool );
+#ifdef __LIBERNT__
+    NtCurrentTeb()->ThreadPoolData = 0;
+#endif
     RtlExitUserThread( 0 );
 #ifdef __LIBERNT__
     return STATUS_SUCCESS;
@@ -4223,6 +4631,11 @@ NTSTATUS WINAPI RtlDeregisterWait(HANDLE WaitHandle)
 }
 
 #ifdef __LIBERNT__
+NTSTATUS NTAPI RtlSetThreadPoolStartFunc( PRTL_START_POOL_THREAD start, PRTL_EXIT_POOL_THREAD exit )
+{
+    return STATUS_SUCCESS;
+}
+
 VOID
 NTAPI
 RtlpInitializeThreadPooling(

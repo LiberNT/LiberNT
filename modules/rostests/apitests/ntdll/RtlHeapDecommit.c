@@ -72,9 +72,108 @@ TestFirstDecommit(SIZE_T ReserveSize, SIZE_T BlockSize, BOOLEAN UseCommitted)
     ok(RtlDestroyHeap(Heap) == NULL, "Failed to destroy heap\n");
 }
 
+static VOID
+TestMergedBlock(VOID)
+{
+    const SIZE_T LargestBlock = (0x10000 - 0x1000 / (2 * sizeof(PVOID))) * 2 * sizeof(PVOID);
+    const SIZE_T Overhead = sizeof(PVOID) * 2;
+    PVOID Guard, First, Second;
+    SIZE_T Uncommitted, Free, PreviousUncommitted, Total;
+    ULONG Case;
+    PVOID Heap;
+
+    for (Case = 0; Case < 2; ++Case)
+    {
+        Heap = RtlCreateHeap(0, NULL, 4 * 1024 * 1024, 0, NULL, NULL);
+        ok(Heap != NULL, "Case %lu: no heap\n", Case);
+        if (!Heap)
+            return;
+        Total = LargestBlock + Case * Overhead;
+        Guard = RtlAllocateHeap(Heap, 0, 0x2000);
+        First = RtlAllocateHeap(Heap, 0, LargestBlock / 2 - Overhead);
+        Second = RtlAllocateHeap(Heap, 0, Total - LargestBlock / 2 - Overhead);
+        ok(Guard && First && Second && RtlAllocateHeap(Heap, 0, 0x2000), "Case %lu: allocation failed\n", Case);
+        RtlFreeHeap(Heap, 0, First);
+        GetHeapState(Heap, &PreviousUncommitted, &Free);
+        RtlFreeHeap(Heap, 0, Second);
+        GetHeapState(Heap, &Uncommitted, &Free);
+        ok((Uncommitted > PreviousUncommitted) == (Case == 1), "Case %lu: a range of 0x%Ix bytes, decommitted 0x%Ix\n",
+           Case, Total, Uncommitted - PreviousUncommitted);
+        ok(RtlDestroyHeap(Heap) == NULL, "Failed to destroy heap\n");
+    }
+}
+
+static VOID
+TestSeparateBlocks(VOID)
+{
+    PVOID Blocks[128];
+    SIZE_T Uncommitted, Free, PreviousUncommitted;
+    ULONG Count, Index;
+    PVOID Heap;
+
+    Heap = RtlCreateHeap(0, NULL, 16 * 1024 * 1024, 0, NULL, NULL);
+    ok(Heap != NULL, "No heap\n");
+    if (!Heap)
+        return;
+    for (Count = 0; Count < RTL_NUMBER_OF(Blocks); ++Count)
+    {
+        Blocks[Count] = RtlAllocateHeap(Heap, 0, 128 * 1024);
+        if (!Blocks[Count])
+            break;
+    }
+    ok(Count > 64, "Only %lu blocks\n", Count);
+    GetHeapState(Heap, &PreviousUncommitted, &Free);
+    for (Index = 1; Index < Count; Index += 2)
+        RtlFreeHeap(Heap, 0, Blocks[Index]);
+    GetHeapState(Heap, &Uncommitted, &Free);
+    ok(Free >= 32 * 128 * 1024, "Only 0x%Ix bytes are free\n", Free);
+    ok(Uncommitted == PreviousUncommitted, "Separate blocks: decommitted 0x%Ix bytes\n",
+       Uncommitted - PreviousUncommitted);
+    ok(RtlDestroyHeap(Heap) == NULL, "Failed to destroy heap\n");
+}
+
+#ifdef _WIN64
+static VOID
+TestNearlyFullHeap(VOID)
+{
+    static const struct
+    {
+        SIZE_T Reserve;
+        SIZE_T Size;
+        ULONG Count;
+    } Heaps[] =
+    {
+        { 0x100000, 0x5000, 50 },
+        { 0x100000, 0x10000, 14 },
+        { 0x100000, 0x18000, 10 },
+        { 0x200000, 0x18000, 20 },
+        { 0x400000, 0x23450, 28 },
+        { 0x400000, 0x40000, 15 },
+    };
+    ULONG Index, Count;
+    PVOID Heap;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Heaps); ++Index)
+    {
+        Heap = RtlCreateHeap(0, NULL, Heaps[Index].Reserve, 0, NULL, NULL);
+        ok(Heap != NULL, "Heap %lu: not created\n", Index);
+        if (!Heap)
+            continue;
+        for (Count = 0; RtlAllocateHeap(Heap, 0, Heaps[Index].Size); ++Count);
+        ok(Count == Heaps[Index].Count, "Heap %lu: holds %lu blocks, expected %lu\n", Index, Count, Heaps[Index].Count);
+        ok(RtlDestroyHeap(Heap) == NULL, "Failed to destroy heap\n");
+    }
+}
+#endif
+
 START_TEST(RtlHeapDecommit)
 {
+#ifdef _WIN64
+    TestNearlyFullHeap();
+#endif
     TestFirstDecommit(4 * 1024 * 1024, 32 * 1024, FALSE);
     TestFirstDecommit(4 * 1024 * 1024, 64 * 1024, FALSE);
     TestFirstDecommit(64 * 1024 * 1024, 256 * 1024, TRUE);
+    TestMergedBlock();
+    TestSeparateBlocks();
 }

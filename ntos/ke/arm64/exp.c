@@ -389,7 +389,7 @@ KiArm64FinishExceptionContext(
     _In_ PKTRAP_FRAME TrapFrame,
     _Inout_ PCONTEXT Context)
 {
-    if (TrapFrame->ContextFromKFramesUnwound)
+    if (TrapFrame->ContextFromKFramesUnwound && TrapFrame->PreviousMode == KernelMode)
         Context->ContextFlags |= CONTEXT_UNWOUND_TO_CALL;
 }
 

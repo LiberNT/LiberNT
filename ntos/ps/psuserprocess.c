@@ -176,6 +176,7 @@ PspCaptureAttributes(
     _Out_ PPSP_CREATE_ATTRIBUTES Attributes)
 {
     PS_ATTRIBUTE Safe[PSP_MAX_ATTRIBUTES];
+    PS_STD_HANDLE_INFO StandardHandles;
     SIZE_T TotalLength;
     NTSTATUS Status;
     ULONG Count;
@@ -276,6 +277,14 @@ PspCaptureAttributes(
                 break;
 
             case PsAttributeImageName:
+                if (Attributes->ImageName != NULL ||
+                    Safe[Index].Size == 0 ||
+                    Safe[Index].Size > MAXUSHORT ||
+                    (Safe[Index].Size % sizeof(WCHAR)) != 0)
+                {
+                    return STATUS_INVALID_PARAMETER;
+                }
+
                 Status = PspProbeAttributeBuffer(Safe[Index].ValuePtr, (USHORT)Safe[Index].Size, FALSE, PreviousMode);
                 if (!NT_SUCCESS(Status)) return Status;
                 Attributes->CapturedImageName.Buffer = Safe[Index].ValuePtr;
@@ -362,6 +371,8 @@ PspCaptureAttributes(
                 break;
 
             case PsAttributePreferredNode:
+                if (Safe[Index].Value > KeQueryHighestNodeNumber())
+                    return STATUS_INVALID_PARAMETER;
                 Attributes->PreferredNode = (USHORT)Safe[Index].Value;
                 Attributes->HasPreferredNode = TRUE;
                 break;
@@ -480,13 +491,31 @@ PspCaptureAttributes(
                 break;
 
             case PsAttributeStdHandleInfo:
+                if (Safe[Index].Size != sizeof(PS_STD_HANDLE_INFO))
+                    return STATUS_INVALID_PARAMETER;
+
+                Status = PspCaptureAttributeValue(Safe[Index].ValuePtr,
+                                                  sizeof(PS_STD_HANDLE_INFO),
+                                                  PreviousMode,
+                                                  &StandardHandles);
+                if (!NT_SUCCESS(Status)) return Status;
+
+                if (StandardHandles.Flags & PS_STD_HANDLE_PSEUDO_MASK)
+                    return STATUS_NOT_SUPPORTED;
+                if ((StandardHandles.Flags & PS_STD_HANDLE_STATE_MASK) == PsMaxStdHandleStates)
+                    return STATUS_INVALID_PARAMETER;
+
+                /* TODO: give the new process console handles for PsRequestDuplicate */
+                Attributes->DuplicateStandardHandles =
+                    (StandardHandles.Flags & PS_STD_HANDLE_STATE_MASK) == PsAlwaysDuplicate;
+                break;
+
             case PsAttributeSafeOpenPromptOriginClaim:
                 /*
-                 * These two describe how the new process reaches things
-                 * outside the kernel: its standard handles and where a
-                 * prompt about an untrusted file came from. Nothing in the
-                 * kernel acts on them, and the subsystem that does reads
-                 * them for itself, so they are accepted and passed over here.
+                 * This one describes where a prompt about an untrusted file
+                 * came from. Nothing in the kernel acts on it, and the
+                 * subsystem that does reads it for itself, so it is accepted
+                 * and passed over here.
                  */
                 break;
 
@@ -1308,6 +1337,36 @@ PspCreateWow64CpuArea(
 }
 #endif
 
+static
+NTSTATUS
+PspDuplicateStandardHandle(
+    _In_ PEPROCESS Process,
+    _Inout_ PHANDLE Handle,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    HANDLE Duplicate = NULL;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (*Handle == NULL) return STATUS_SUCCESS;
+    if ((LONG_PTR)*Handle < 0) return STATUS_INVALID_HANDLE;
+
+    Status = ObDuplicateObject(PsGetCurrentProcess(),
+                               *Handle,
+                               Process,
+                               &Duplicate,
+                               0,
+                               0,
+                               DUPLICATE_SAME_ACCESS | DUPLICATE_SAME_ATTRIBUTES,
+                               PreviousMode);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    ASSERT(Duplicate != NULL);
+    *Handle = Duplicate;
+    return STATUS_SUCCESS;
+}
+
 /*
  * Writes the process parameters into the new process, so that the loader
  * finds its command line and environment where the block says they are. The
@@ -1321,6 +1380,7 @@ NTSTATUS
 PspWriteProcessParameters(
     _In_ PEPROCESS Process,
     _In_ PRTL_USER_PROCESS_PARAMETERS Parameters,
+    _In_ BOOLEAN DuplicateStandardHandles,
     _In_ KPROCESSOR_MODE PreviousMode,
     _Out_ PVOID *Remote,
     _Out_ PULONG Remote32,
@@ -1422,6 +1482,16 @@ PspWriteProcessParameters(
         }
 
         Captured->Flags &= ~RTL_USER_PROCESS_PARAMETERS_NORMALIZED;
+    }
+
+    if (DuplicateStandardHandles)
+    {
+        if (NT_SUCCESS(Status))
+            Status = PspDuplicateStandardHandle(Process, &Captured->StandardInput, PreviousMode);
+        if (NT_SUCCESS(Status))
+            Status = PspDuplicateStandardHandle(Process, &Captured->StandardOutput, PreviousMode);
+        if (NT_SUCCESS(Status))
+            Status = PspDuplicateStandardHandle(Process, &Captured->StandardError, PreviousMode);
     }
 
 #ifdef _WIN64
@@ -1820,6 +1890,7 @@ NtCreateUserProcess(
         {
             Status = PspWriteProcessParameters(Process,
                                                ProcessParameters,
+                                               Attributes.DuplicateStandardHandles,
                                                PreviousMode,
                                                &RemoteParameters,
                                                &RemoteParameters32,
@@ -1836,9 +1907,7 @@ NtCreateUserProcess(
         Status = PspAllocateUserStack(
                      NewProcess,
                      0,
-                     (ImageInformation.MaximumStackSize != 0)
-                         ? max(ImageInformation.MaximumStackSize, PSP_MINIMUM_INITIAL_STACK_RESERVE)
-                         : PSP_DEFAULT_STACK_RESERVE,
+                     max(ImageInformation.MaximumStackSize, PSP_MINIMUM_INITIAL_STACK_RESERVE),
                      ImageInformation.CommittedStackSize,
                      0,
                      &InitialTeb);
@@ -1854,9 +1923,7 @@ NtCreateUserProcess(
         {
             Status = PspAllocateUserStack(NewProcess,
                                           MAXLONG,
-                                          (ImageInformation.MaximumStackSize != 0)
-                                              ? max(ImageInformation.MaximumStackSize, PSP_MINIMUM_INITIAL_STACK_RESERVE)
-                                              : PSP_DEFAULT_STACK_RESERVE,
+                                          max(ImageInformation.MaximumStackSize, PSP_MINIMUM_INITIAL_STACK_RESERVE),
                                           ImageInformation.CommittedStackSize,
                                           MM_WOW64_STACK_GUARD_PAGES * PAGE_SIZE,
                                           &Wow64InitialTeb);
