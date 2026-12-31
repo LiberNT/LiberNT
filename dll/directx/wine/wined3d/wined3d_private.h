@@ -2615,7 +2615,7 @@ struct wined3d_adapter
     struct wined3d_output *outputs;
     SIZE_T output_count, outputs_size;
     D3DKMT_HANDLE kmt_adapter;
-#if defined(__LIBERNT__) && defined(REACTOS_WINE_WDDM)
+#if defined(__LIBERNT__) && defined(LIBERNT_WINE_WDDM)
     struct wined3d_adapter_identifier wddm_identifier;
     char wddm_driver[512];
     char wddm_description[512];
@@ -5166,7 +5166,7 @@ static inline bool wined3d_map_persistent(void)
 
 extern CRITICAL_SECTION wined3d_command_cs;
 
-#if defined(__LIBERNT__) && defined(REACTOS_WINE_WDDM)
+#if defined(__LIBERNT__) && defined(LIBERNT_WINE_WDDM)
 BOOL wined3d_get_first_wddm_adapter_luid(LUID *luid);
 void wined3d_get_wddm_adapter_identifier(D3DKMT_HANDLE kmt_adapter,
         struct wined3d_adapter_identifier *identifier);

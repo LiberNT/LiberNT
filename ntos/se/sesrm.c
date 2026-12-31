@@ -875,7 +875,7 @@ SeMarkLogonSessionForTerminationNotification(
     if (Session == NULL)
         Status = STATUS_NOT_FOUND;
     else
-        Session->Flags |= SEP_LOGON_SESSION_NOTIFY_TERMINATION;
+        InterlockedOr((PLONG)&Session->Flags, SEP_LOGON_SESSION_NOTIFY_TERMINATION);
 
     KeReleaseGuardedMutex(&SepLogonSessionLock);
 

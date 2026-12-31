@@ -57,7 +57,7 @@ NTSTATUS DxgkDeviceWorkCreate(_In_ PDXGKRNL_DEVICE CallDevice, _In_ BOOLEAN Memo
 BOOLEAN NTAPI PsIsThreadTerminating(_In_ PETHREAD Thread) { (void)Thread; return FALSE; }
 VOID DxgkDeviceWorkDestroy(_Inout_opt_ PDXGKRNL_DEVICE_WORK Work) { (void)Work; }
 NTSTATUS DxgkDeviceWorkActivate(_Inout_ PDXGKRNL_DEVICE_WORK Work) { (void)Work; return STATUS_SUCCESS; }
-NTSTATUS AdmitToContextOrder(VOID) __asm__("DxgkContextOrderAdmitPacket");
+NTSTATUS AdmitToContextOrder(VOID) HOST_SYMBOL("DxgkContextOrderAdmitPacket");
 NTSTATUS AdmitToContextOrder(VOID) { return STATUS_SUCCESS; }
 VOID DxgkContextOrderKickContext(_In_ PDXGKRNL_CONTEXT CallContext) { (void)CallContext; }
 ULONG NTAPI DxgkAllocateSubmissionFenceId(_In_ PDXGKRNL_ADAPTER CallAdapter) { (void)CallAdapter; return 41; }

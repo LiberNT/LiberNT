@@ -94,9 +94,33 @@ ACPI_STATUS AcpiOsSignalSemaphore(ACPI_SEMAPHORE Handle, UINT32 Units)
     pthread_mutex_unlock(&Sem->Mutex);
     return AE_OK;
 }
+#if (ACPI_MUTEX_TYPE != ACPI_BINARY_SEMAPHORE)
+ACPI_STATUS AcpiOsCreateMutex(ACPI_MUTEX *Handle) { return AcpiOsCreateSemaphore(1, 1, (ACPI_SEMAPHORE *)Handle); }
+void AcpiOsDeleteMutex(ACPI_MUTEX Handle) { AcpiOsDeleteSemaphore((ACPI_SEMAPHORE)Handle); }
+ACPI_STATUS AcpiOsAcquireMutex(ACPI_MUTEX Handle, UINT16 Timeout) { return AcpiOsWaitSemaphore((ACPI_SEMAPHORE)Handle, 1, Timeout); }
+void AcpiOsReleaseMutex(ACPI_MUTEX Handle) { AcpiOsSignalSemaphore((ACPI_SEMAPHORE)Handle, 1); }
+#endif
+
+#ifndef ACPI_USE_LOCAL_CACHE
+ACPI_STATUS AcpiOsCreateCache(char *Name, UINT16 ObjectSize, UINT16 MaxDepth, ACPI_CACHE_T **Cache)
+{
+    UINT16 *Size = malloc(sizeof(*Size));
+    if (!Size)
+        return AE_NO_MEMORY;
+    *Size = ObjectSize;
+    *Cache = (ACPI_CACHE_T *)Size;
+    return AE_OK;
+}
+ACPI_STATUS AcpiOsDeleteCache(ACPI_CACHE_T *Cache) { free(Cache); return AE_OK; }
+ACPI_STATUS AcpiOsPurgeCache(ACPI_CACHE_T *Cache) { return AE_OK; }
+void *AcpiOsAcquireObject(ACPI_CACHE_T *Cache) { return calloc(1, *(UINT16 *)Cache); }
+ACPI_STATUS AcpiOsReleaseObject(ACPI_CACHE_T *Cache, void *Object) { free(Object); return AE_OK; }
+#endif
+
 void *AcpiOsAllocate(ACPI_SIZE Size) { return malloc(Size); }
 void AcpiOsFree(void *Memory) { free(Memory); }
 void *AcpiOsMapMemory(ACPI_PHYSICAL_ADDRESS Where, ACPI_SIZE Length) { return (void *)(uintptr_t)Where; }
+void *AcpiOsMapOperationRegion(ACPI_PHYSICAL_ADDRESS Where, ACPI_SIZE Length) { return (void *)(uintptr_t)Where; }
 void AcpiOsUnmapMemory(void *LogicalAddress, ACPI_SIZE Size) { }
 ACPI_STATUS AcpiOsGetPhysicalAddress(void *LogicalAddress, ACPI_PHYSICAL_ADDRESS *PhysicalAddress)
 {

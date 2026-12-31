@@ -5,41 +5,20 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdint.h>
-#include <stdlib.h>
-#include <string.h>
-#include "mptcp.h"
-#include <lwip/priv/tcp_priv.h>
-#include <lwip/inet_chksum.h>
-#include "../hostwdk/include/hostcheck.h"
+#include "tcp-core.h"
 
-unsigned int HostChecks, HostCheckFailures;
+/* A connection of the test carries 28 bytes of path options; every other one asks the driver */
+static u8_t TestOptionLength(const struct tcp_pcb *Pcb, u8_t Length);
+static u32_t *TestOptions(struct pbuf *Packet, const struct tcp_hdr *Header, const struct tcp_pcb *Pcb, u32_t *Options);
+#undef LWIP_HOOK_TCP_OUT_TCPOPT_LENGTH
+#undef LWIP_HOOK_TCP_OUT_ADD_TCPOPTS
+#define LWIP_HOOK_TCP_OUT_TCPOPT_LENGTH TestOptionLength
+#define LWIP_HOOK_TCP_OUT_ADD_TCPOPTS TestOptions
+#include "drivers/network/tcpip/lwip/src/core/tcp_out.c"
 
-struct ip_globals ip_data;
-const ip_addr_t ip_addr_any = {0};
-static struct netif Link;
 static unsigned Responses;
 static struct tcp_hdr Response;
 static unsigned char Wire[40];
-
-struct netif *ip4_route(const ip4_addr_t *Address)
-{
-    return &Link;
-}
-
-struct netif *netif_get_by_index(u8_t Index)
-{
-    return &Link;
-}
-
-u8_t ip4_addr_isbroadcast_u32(u32_t Address, const struct netif *Netif)
-{
-    return 0;
-}
-
-void tcp_timer_needed(void)
-{
-}
 
 err_t ip4_output_if(struct pbuf *Packet, const ip4_addr_t *Source, const ip4_addr_t *Destination,
                     u8_t Ttl, u8_t Tos, u8_t Protocol, struct netif *Netif)
@@ -79,7 +58,7 @@ static void Deliver(const unsigned char *Options, u16_t Size, u16_t Split, u16_t
         memcpy(Tail->payload, Options + Split, Size - Split);
         pbuf_cat(Packet, Tail);
     }
-    Header->chksum = inet_chksum_pseudo(Packet, IP_PROTO_TCP, Packet->tot_len, ip_current_src_addr(), ip_current_dest_addr());
+    Header->chksum = ip_chksum_pseudo(Packet, IP_PROTO_TCP, Packet->tot_len, ip_current_src_addr(), ip_current_dest_addr());
     Responses = 0;
     tcp_input(Packet, &Link);
     HOST_CHECK(Responses == 1);
@@ -107,17 +86,17 @@ static void CheckJoin(u16_t Port)
 
 static const struct tcp_pcb *Mapped;
 
-u8_t TestOptionLength(const struct tcp_pcb *Pcb, u8_t Length)
+static u8_t TestOptionLength(const struct tcp_pcb *Pcb, u8_t Length)
 {
-    return Mapped && Pcb == Mapped ? Length + 28 : Length;
+    return Mapped && Pcb == Mapped ? Length + 28 : MpTcpLength(Pcb, Length);
 }
 
-u32_t *TestOptions(const struct tcp_pcb *Pcb, u32_t *Options)
+static u32_t *TestOptions(struct pbuf *Packet, const struct tcp_hdr *Header, const struct tcp_pcb *Pcb, u32_t *Options)
 {
-    u8_t Size = TestOptionLength(Pcb, 0);
-
-    memset(Options, 1, Size);
-    return Options + Size / 4;
+    if (!Mapped || Pcb != Mapped)
+        return MpTcpOptions(Packet, Header, Pcb, Options);
+    memset(Options, 1, 28);
+    return Options + 7;
 }
 
 static void CheckProbe(u16_t Mss)
@@ -294,6 +273,9 @@ int main(void)
     HOST_CHECK(!MpFindOption(Truncated, 4, NULL, 8, 1, &Option));
     HOST_CHECK(!MpFindOption(Truncated, 4, Truncated, 41, 1, &Option));
     HOST_CHECK(!Option.Size);
+    const unsigned char Ended[] = {0, 4, 1, 1, 30, 4, 0x10, 1};
+
+    HOST_CHECK(!MpFindOption(Ended, 8, NULL, 8, 1, &Option) && MpFindOption(Ended + 4, 4, NULL, 4, 1, &Option));
     CheckProbe(28);
     CheckProbe(512);
     CheckSplit();

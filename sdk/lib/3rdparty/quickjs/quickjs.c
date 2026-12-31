@@ -579,6 +579,7 @@ struct JSContext {
     uint8_t jscript_functions : 1;
     uint8_t typeof_unknown : 1;
     uint8_t legacy_arguments : 1;
+    uint8_t plain_proto_literals : 1;
 
     JSShape *array_shape;   /* initial shape for Array objects */
     JSShape *arguments_shape;  /* shape for arguments objects */
@@ -8545,31 +8546,21 @@ JS_ThrowError(JSContext *ctx, JSErrorEnum error_num,
     X(Type, TYPE)           \
 
 #define X(lc, uc)   \
-    JSValue JS_PRINTF_FORMAT_ATTR(2, 3)                                 \
-    JS_New##lc##Error(JSContext *ctx,                                   \
-                      JS_PRINTF_FORMAT const char *fmt, ...)            \
+    JSValue JS_New##lc##ErrorV(JSContext *ctx, const char *fmt, va_list ap) \
     {                                                                   \
         JSValue val;                                                    \
-        va_list ap;                                                     \
                                                                         \
-        va_start(ap, fmt);                                              \
         val = JS_MakeError(ctx, JS_##uc##_ERROR,                        \
                            /*add_backtrace*/true, fmt, ap);             \
-        va_end(ap);                                                     \
         if (JS_##uc##_ERROR == JS_INTERNAL_ERROR)                       \
             js_set_uncatchable_error(val, true);                        \
         return val;                                                     \
     }                                                                   \
-    JSValue JS_PRINTF_FORMAT_ATTR(2, 3)                                 \
-    JS_Throw##lc##Error(JSContext *ctx,                                 \
-                        JS_PRINTF_FORMAT const char *fmt, ...)          \
+    JSValue JS_Throw##lc##ErrorV(JSContext *ctx, const char *fmt, va_list ap) \
     {                                                                   \
         JSValue val;                                                    \
-        va_list ap;                                                     \
                                                                         \
-        va_start(ap, fmt);                                              \
         val = JS_ThrowError(ctx, JS_##uc##_ERROR, fmt, ap);             \
-        va_end(ap);                                                     \
         if (JS_##uc##_ERROR == JS_INTERNAL_ERROR)                       \
             js_set_uncatchable_error(ctx->rt->current_exception, true); \
         return val;                                                     \
@@ -12505,6 +12496,11 @@ static void js_closure_define_arguments(JSContext *ctx, JSValueConst func_obj)
 void JS_SetLegacyArguments(JSContext *ctx, bool enabled)
 {
     ctx->legacy_arguments = enabled;
+}
+
+void JS_SetPlainProtoLiterals(JSContext *ctx, bool enabled)
+{
+    ctx->plain_proto_literals = enabled;
 }
 
 static void js_closure_define_caller(JSContext *ctx, JSValueConst func_obj)
@@ -25875,7 +25871,7 @@ static __exception int js_parse_object_literal(JSParseState *s)
                 set_object_name_computed(s);
                 emit_op(s, OP_define_array_el);
                 emit_op(s, OP_drop);
-            } else if (name == JS_ATOM___proto__) {
+            } else if (name == JS_ATOM___proto__ && !s->ctx->plain_proto_literals) {
                 if (has_proto) {
                     js_parse_error(s, "duplicate __proto__ property name");
                     goto fail;
@@ -64718,17 +64714,14 @@ static const JSClassShortDef js_domexception_class_def[] = {
     { JS_ATOM_DOMException, js_domexception_finalizer, js_domexception_mark }, /* JS_CLASS_DOM_EXCEPTION */
 };
 
-JSValue JS_PRINTF_FORMAT_ATTR(3, 4) JS_ThrowDOMException(JSContext *ctx, const char *name, JS_PRINTF_FORMAT const char *fmt, ...)
+JSValue JS_ThrowDOMExceptionV(JSContext *ctx, const char *name, const char *fmt, va_list ap)
 {
     JSValue obj, js_name, js_message;
     JSValueConst argv[2];
-    va_list ap;
     char buf[256];
 
     assert(JS_IsRegisteredClass(ctx->rt, JS_CLASS_DOM_EXCEPTION));
-    va_start(ap, fmt);
     vsnprintf(buf, sizeof(buf), fmt, ap);
-    va_end(ap);
     js_name = JS_NewString(ctx, name);
     if (JS_IsException(js_name))
         return JS_EXCEPTION;

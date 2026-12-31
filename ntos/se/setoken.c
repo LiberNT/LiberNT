@@ -154,11 +154,12 @@ SepNoteTokenPrivilegeFlags(
     if (Enabled & SEP_PRIVILEGE_BIT(SE_RESTORE_PRIVILEGE)) Flags |= TOKEN_HAS_RESTORE_PRIVILEGE;
     if (Enabled & SEP_PRIVILEGE_BIT(SE_IMPERSONATE_PRIVILEGE)) Flags |= TOKEN_HAS_IMPERSONATE_PRIVILEGE;
 
-    Token->TokenFlags &= ~(TOKEN_HAS_TRAVERSE_PRIVILEGE |
-                           TOKEN_HAS_BACKUP_PRIVILEGE |
-                           TOKEN_HAS_RESTORE_PRIVILEGE |
-                           TOKEN_HAS_IMPERSONATE_PRIVILEGE);
-    Token->TokenFlags |= Flags;
+    InterlockedAnd((PLONG)&Token->TokenFlags,
+                   ~(TOKEN_HAS_TRAVERSE_PRIVILEGE |
+                     TOKEN_HAS_BACKUP_PRIVILEGE |
+                     TOKEN_HAS_RESTORE_PRIVILEGE |
+                     TOKEN_HAS_IMPERSONATE_PRIVILEGE));
+    InterlockedOr((PLONG)&Token->TokenFlags, Flags);
 }
 
 /* Access checks look a SID up without the token lock, so no other group may be missing from the hash meanwhile */
@@ -1219,7 +1220,7 @@ SepSetTokenFlags(
     _In_ ULONG Flags)
 {
     SepAcquireTokenLockExclusive((PTOKEN)Token);
-    ((PTOKEN)Token)->TokenFlags |= Flags;
+    InterlockedOr((PLONG)&((PTOKEN)Token)->TokenFlags, Flags);
     SepReleaseTokenLock((PTOKEN)Token);
 }
 
@@ -1642,6 +1643,12 @@ NtDuplicateToken(
     if (!NT_SUCCESS(Status)) return Status;
 
     if (QosPresent && Qos != NULL) Level = Qos->ImpersonationLevel;
+
+    if (Level < SecurityAnonymous || Level > SecurityDelegation)
+    {
+        SepReleaseSecurityQualityOfService(Qos, PreviousMode, FALSE);
+        return STATUS_BAD_IMPERSONATION_LEVEL;
+    }
 
     Status = ObReferenceObjectByHandle(ExistingTokenHandle,
                                        TOKEN_DUPLICATE,

@@ -55,6 +55,16 @@ typedef struct _PARTMGR_COUNTERS
     ULONG WriteCount;
 } PARTMGR_COUNTERS, *PPARTMGR_COUNTERS;
 
+typedef struct _PARTMGR_USAGE
+{
+    KEVENT Event;
+    LONG Paging;
+    LONG Hibernation;
+    LONG Dump;
+    BOOLEAN Pageable;
+    BOOLEAN Started;
+} PARTMGR_USAGE, *PPARTMGR_USAGE;
+
 typedef struct _FDO_EXTENSION
 {
     BOOLEAN IsFDO;
@@ -62,6 +72,7 @@ typedef struct _FDO_EXTENSION
     PDEVICE_OBJECT LowerDevice;
     IO_REMOVE_LOCK RemoveLock;
     volatile LONG Removed;
+    PARTMGR_USAGE Usage;
     PDEVICE_OBJECT PhysicalDiskDO;
     KEVENT SyncEvent;
 
@@ -102,6 +113,7 @@ typedef struct _PARTITION_EXTENSION
     PDEVICE_OBJECT LowerDevice;
     IO_REMOVE_LOCK RemoveLock;
     volatile LONG Removed;
+    PARTMGR_USAGE Usage;
     PDEVICE_OBJECT Part0Device;
 
     UINT64 StartingOffset;
@@ -150,6 +162,25 @@ typedef struct _PARTITION_EXTENSION
 C_ASSERT(FIELD_OFFSET(FDO_EXTENSION, LowerDevice) == FIELD_OFFSET(PARTITION_EXTENSION, LowerDevice));
 C_ASSERT(FIELD_OFFSET(FDO_EXTENSION, RemoveLock) == FIELD_OFFSET(PARTITION_EXTENSION, RemoveLock));
 C_ASSERT(FIELD_OFFSET(FDO_EXTENSION, Removed) == FIELD_OFFSET(PARTITION_EXTENSION, Removed));
+C_ASSERT(FIELD_OFFSET(FDO_EXTENSION, Usage) == FIELD_OFFSET(PARTITION_EXTENSION, Usage));
+
+VOID
+PartMgrInitializeUsage(
+    _Inout_ PDEVICE_OBJECT Device);
+
+VOID
+PartMgrSetStarted(
+    _Inout_ PPARTMGR_USAGE Usage,
+    _In_ BOOLEAN Started);
+
+BOOLEAN
+PartMgrInUse(
+    _Inout_ PPARTMGR_USAGE Usage);
+
+NTSTATUS
+PartMgrNotifyUsage(
+    _In_ PDEVICE_OBJECT Device,
+    _Inout_ PIRP Irp);
 
 FORCEINLINE
 NTSTATUS

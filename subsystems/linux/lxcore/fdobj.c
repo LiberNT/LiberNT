@@ -1329,8 +1329,6 @@ LX_SYSCALL(LxSysPidfdGetfd)
 LX_SYSCALL(LxSysMemfdCreate)
 {
     PLX_CRED Cred = LxProcessCred(Call->Process);
-    OBJECT_ATTRIBUTES ObjectAttributes;
-    IO_STATUS_BLOCK Iosb;
     UNICODE_STRING NtPath;
     WCHAR Suffix[32];
     ULONG Flags = (ULONG)Call->Args[1];
@@ -1393,10 +1391,9 @@ LX_SYSCALL(LxSysMemfdCreate)
     RtlAppendUnicodeStringToString(&NtPath, &Instance->TmpNt);
     RtlAppendUnicodeToString(&NtPath, Suffix);
 
-    InitializeObjectAttributes(&ObjectAttributes, &NtPath, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-    Status = ZwCreateFile(&Handle, FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE, &ObjectAttributes, &Iosb, NULL,
-                          FILE_ATTRIBUTE_TEMPORARY, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_CREATE,
-                          FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_DELETE_ON_CLOSE, NULL, 0);
+    Status = LxNtCreate(LxCurrentClient(), NULL, &NtPath, FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE, FILE_CREATE,
+                        FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_DELETE_ON_CLOSE,
+                        FILE_ATTRIBUTE_TEMPORARY, LX_NT_SHARE, &Handle);
     LxFreePaged(NtPath.Buffer);
     if (!NT_SUCCESS(Status))
     {

@@ -5,23 +5,11 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include "ntos/config/cmbigdata.c"
+#include <hostrt.h>
+#include "cmhive.h"
 #include <sys/wait.h>
 #include <unistd.h>
-#include <cmlib.h>
-
-#define _In_reads_bytes_(Size)
-#define _In_reads_bytes_opt_(Size)
-#define PagedPool TRUE
-#define ExAllocatePoolZero(Type, Size, Tag) calloc(1, Size)
-#define ExFreePool(Buffer) free(Buffer)
-#ifndef STATUS_UNSUCCESSFUL
-#define STATUS_UNSUCCESSFUL ((NTSTATUS)0xC0000001)
-#endif
-
-#include "cmbigdata.inc"
 
 #define CHECK(x) Check(!!(x), __LINE__, #x)
 #define LARGE 40000
@@ -330,6 +318,35 @@ Whole(ULONG Minor)
     CHECK(CountCells(&Hive.Hive, Stable) == Cells - (Minor >= HSYS_WHISTLER_BETA1 ? 3 + SEGMENTS : 2));
 }
 
+/* The largest value of one cell, and one byte more */
+static VOID
+Write(ULONG Size)
+{
+    IMAGE Image;
+    CMHIVE Hive;
+    PCM_KEY_VALUE Value;
+    HCELL_INDEX ToRelease;
+    PUCHAR Bytes = malloc(Size);
+    BOOLEAN Allocated;
+    PVOID Buffer;
+    ULONG Length, i;
+
+    for (i = 0; i < Size; i++)
+        Bytes[i] = Pattern(i);
+    BuildImage(&Image, HSYS_WHISTLER);
+    LoadImage(&Image, &Hive);
+    CHECK(CmpWriteValueData(&Hive.Hive, Stable, Image.Value, REG_BINARY, Bytes, Size, 0) == STATUS_SUCCESS);
+    Value = (PCM_KEY_VALUE)HvGetCell(&Hive.Hive, Image.Value);
+    CHECK(Value->DataLength == Size);
+    if (!CHECK(CmpReadValueData(&Hive.Hive, Value, &Length, &Buffer, &Allocated, &ToRelease)))
+        return;
+    CHECK(Length == Size && Allocated == (Size > CM_KEY_VALUE_BIG));
+    CHECK(IsPattern(Buffer, Size));
+    if (Allocated)
+        ExFreePool(Buffer);
+    free(Bytes);
+}
+
 static VOID
 Dirty(ULONG Unused)
 {
@@ -478,6 +495,7 @@ LoadDamaged(ULONG Kind)
     BuildImage(&Image, HSYS_WHISTLER);
     Damage(&Image, Kind);
     LoadImage(&Image, &Hive);
+    CmpSelfHeal = FALSE;
     CHECK(CmCheckRegistry(&Hive, CHECK_FLAGS) != CM_CHECK_REGISTRY_GOOD);
     CHECK(CmCheckRegistry(&Hive, CHECK_FLAGS | CM_CHECK_REGISTRY_FIX_HIVE) == CM_CHECK_REGISTRY_GOOD);
     CHECK(RootValues(&Hive.Hive)->Count == 0);
@@ -597,6 +615,8 @@ main(void)
 
     Failed += Run("one cell", "", Whole, HSYS_MINOR);
     Failed += Run("segments", "", Whole, HSYS_WHISTLER);
+    Failed += Run("write", "one full cell", Write, CM_KEY_VALUE_BIG);
+    Failed += Run("write", "one byte over a cell", Write, CM_KEY_VALUE_BIG + 1);
     Failed += Run("mark dirty", "", Dirty, 0);
     Failed += Run("copy", "segments to segments", CopyBetween, HSYS_WHISTLER << 8 | HSYS_WHISTLER);
     Failed += Run("copy", "segments to one cell", CopyBetween, HSYS_WHISTLER << 8 | HSYS_MINOR);

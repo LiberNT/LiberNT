@@ -5,46 +5,12 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "precomp.h"
-#include <stddef.h>
-#include "../../hostwdk/include/hostcheck.h"
+#include "routes.h"
+#include <icmp.h>
 
-unsigned int HostChecks, HostCheckFailures;
-
-#define ARRAYSIZE RTL_NUMBER_OF
-#define FIELD_OFFSET(t, f) offsetof(t, f)
-#define STATUS_BUFFER_OVERFLOW (-11)
-#define IGMPIsJoined(i, a) FALSE
-#define LibTCPPathMtuExceeded(...) abort()
-#define BuildRawIpPacket(...) STATUS_INVALID_PARAMETER
-#define IPSendDatagram(...) abort()
-#undef IPv4Checksum
-#define IPv4Checksum(...) 0
-#define ICMP_CODE_DU_FRAG_DF_SET 4
-#define ICMP_TYPE_DEST_UNREACH 3
-#define ICMP_TYPE_TIME_EXCEEDED 11
-#define ICMP_CODE_TE_TTL 0
-typedef struct { UCHAR Type, Code; USHORT Checksum; } *PICMP_HEADER;
-typedef struct { UCHAR Protocol, TTL; } ADDRESS_FILE;
-
-typedef struct
-{
-    ULONG Index;
-    UCHAR Source[16], Destination[16], NextHop[16];
-    ULONG PathMtu, LastReachable;
-    BOOLEAN IsReachable;
-    UCHAR Reserved[3];
-    ULONGLONG LinkSpeed;
-} IP_PATH_ROW, *PIP_PATH_ROW;
-
-typedef struct
-{
-    ULONG NumEntries, Reserved;
-    IP_PATH_ROW Rows[1];
-} IP_PATH_TABLE, *PIP_PATH_TABLE;
+BOOLEAN IGMPIsJoined(ULONG Interface, IPv4_RAW_ADDRESS Address) { return FALSE; }
 
 static BOOLEAN Removing;
-VOID PmtuFlushInterface(PIP_INTERFACE Interface);
 
 static VOID ReleaseOwner(PIP_INTERFACE Interface)
 {
@@ -58,7 +24,7 @@ static VOID ReleaseOwner(PIP_INTERFACE Interface)
 
 static VOID (*BeforeLock)(VOID);
 
-static VOID AcquirePathLock(PKSPIN_LOCK Lock, KIRQL *Previous)
+static VOID AcquirePathLock(PKSPIN_LOCK Lock, PKIRQL Previous)
 {
     VOID (*Callback)(VOID) = BeforeLock;
 
@@ -73,7 +39,7 @@ static VOID AcquirePathLock(PKSPIN_LOCK Lock, KIRQL *Previous)
 #undef TcpipAcquireSpinLock
 #define TcpipAcquireSpinLock AcquirePathLock
 #define IPDereferenceInterface ReleaseOwner
-#include "pmtu.c"
+#include "drivers/network/tcpip/ip/network/pmtu.c"
 #undef IPDereferenceInterface
 
 static IP_INTERFACE TimedLink = {.Registered = TRUE, .MTU = 1500, .PathMtuDiscoveryTimeout = 600000};
@@ -83,7 +49,7 @@ static NEIGHBOR_CACHE_ENTRY TimedHop = {.Interface = &TimedLink};
 
 static VOID LowerBeforeLock(VOID)
 {
-    TestClock++;
+    HostSetInterruptTime(HostGetInterruptTime() + 1);
     BOOLEAN Changed = PmtuLower(&TimedHop, DH2N(0xcb007109), 1120, TimedId);
 
     HOST_CHECK(Changed);
@@ -91,7 +57,7 @@ static VOID LowerBeforeLock(VOID)
 
 static VOID ConfirmBeforeLock(VOID)
 {
-    TestClock++;
+    HostSetInterruptTime(HostGetInterruptTime() + 1);
     PathConfirmV4(DH2N(0xcb007109), TimedId);
 }
 
@@ -106,12 +72,60 @@ static void CheckClock(void)
     BeforeLock = LowerBeforeLock;
     Mtu = PmtuQuery(&TimedHop, DH2N(0xcb007109));
     HOST_CHECK(!BeforeLock && Mtu == 1120);
+    TimedLink.MTU = 1100;
+    HOST_CHECK(!PmtuLower(&TimedHop, DH2N(0xcb007109), 1110, TimedId));
+    TimedLink.MTU = 1500;
     BeforeLock = ConfirmBeforeLock;
     Status = PathQuery(&Table, sizeof(Table), &Length);
     HOST_CHECK(!BeforeLock && NT_SUCCESS(Status) && Table.NumEntries == 1);
     HOST_CHECK(Table.Rows[0].LastReachable == 0);
     PathFlush();
     HOST_CHECK(!Allocations);
+}
+
+static void CheckIdle(void)
+{
+    IP_PATH_TABLE Table;
+    ULONG Length, Hop = TimedHop.Address.Address.IPv4Address;
+    ULONGLONG Start = HostGetInterruptTime();
+
+    PathTouch(&TimedLink, DH2N(0xc000020b), DH2N(0xcb007109), Hop);
+    HostSetInterruptTime(Start + 10000);
+    PathTouch(&TimedLink, DH2N(0xc000020b), DH2N(0xcb00710a), Hop);
+    HostSetInterruptTime(Start + PATH_IDLE_TIMEOUT * 10000ULL);
+    PathTimeout();
+    HOST_CHECK(Allocations == 2);
+    HostSetInterruptTime(Start + PATH_IDLE_TIMEOUT * 10000ULL + 1);
+    PathTimeout();
+    HOST_CHECK(NT_SUCCESS(PathQuery(&Table, sizeof(Table), &Length)) && Table.NumEntries == 1);
+    HOST_CHECK(!memcmp(Table.Rows[0].Destination, &(ULONG){DH2N(0xcb00710a)}, sizeof(ULONG)));
+    PathFlush();
+    HOST_CHECK(!Allocations);
+    HostSetInterruptTime(0);
+}
+
+/* A router reports a next hop of NextHop bytes for a TCP segment of Total bytes */
+static VOID Report(PIP_INTERFACE Interface, ULONG Remote, USHORT Port, USHORT Total, USHORT NextHop)
+{
+    UCHAR Data[sizeof(ICMP_HEADER) + sizeof(IPv4_HEADER) + 8] = {0};
+    PIPv4_HEADER Quoted = (PIPv4_HEADER)(Data + sizeof(ICMP_HEADER));
+    PUCHAR Transport = (PUCHAR)(Quoted + 1);
+    IP_PACKET Packet = {.Data = Data, .HeaderSize = sizeof(IPv4_HEADER), .TotalSize = sizeof(IPv4_HEADER) + sizeof(Data)};
+
+    Data[6] = (UCHAR)(NextHop >> 8);
+    Data[7] = (UCHAR)NextHop;
+    Quoted->VerIHL = 0x45;
+    Quoted->TotalLength = WH2N(Total);
+    Quoted->FlagsFragOfs = WH2N(IPv4_DF_MASK);
+    Quoted->Protocol = IPPROTO_TCP;
+    Quoted->SrcAddr = Interface->Unicast.Address.IPv4Address;
+    Quoted->DstAddr = Remote;
+    Transport[0] = (UCHAR)(Port >> 8);
+    Transport[1] = (UCHAR)Port;
+    Transport[2] = 443 >> 8;
+    Transport[3] = (UCHAR)443;
+    Transport[7] = 10;
+    PmtuReceive(Interface, &Packet);
 }
 
 static void CheckRundown(void)
@@ -133,10 +147,10 @@ static void CheckRundown(void)
     Nte.DadState = IpDadStatePreferred;
     InitializeListHead(&NetTableListHead);
     InsertTailList(&NetTableListHead, &Nte.ListEntry);
-    Fail = TRUE;
+    HostPoolFailAfter = 0;
     PathTouch(Loopback, Address, Address, Address);
     HOST_CHECK(!References && !Allocations);
-    Fail = FALSE;
+    HostPoolFailAfter = -1;
     PathTouch(Loopback, Address, Address, Address);
     PathTouch(Loopback, Address, Address, Address);
     Status = PathQuery(&Table, sizeof(Table), &Length);
@@ -156,19 +170,17 @@ static void CheckRundown(void)
     InitializeListHead(&NetTableListHead);
 }
 
+#include "drivers/network/tcpip/ip/stream/path-mtu.c"
 
-#include <lwip/priv/tcp_priv.h>
-typedef struct tcp_pcb *PTCP_PCB;
 struct tcp_pcb *tcp_active_pcbs;
 static unsigned Retransmits;
-#define tcp_rexmit_rto_prepare(p) ((void)0)
 static u16_t SplitSize;
-#define tcp_split_unsent_seg(p, n) (SplitSize = (n), ERR_MEM)
-#define tcp_output(p) (++Retransmits)
-#define tcpip_callback_wait(f, m) (f(m), 0)
-#define LibTCPCoreHeld() 1
-#undef LibTCPPathMtuExceeded
-#include "path-mtu.c"
+
+BOOLEAN LibTCPCoreHeld(void) { return TRUE; }
+err_t tcp_rexmit_rto_prepare(struct tcp_pcb *Pcb) { return ERR_OK; }
+err_t tcp_split_unsent_seg(struct tcp_pcb *Pcb, u16_t Size) { SplitSize = Size; return ERR_MEM; }
+err_t tcp_output(struct tcp_pcb *Pcb) { ++Retransmits; return ERR_OK; }
+err_t tcpip_callback_wait(tcpip_callback_fn Function, void *Context) { Function(Context); return ERR_OK; }
 
 static void CheckFlows(void)
 {
@@ -220,7 +232,7 @@ static void CheckFlows(void)
     ULONGLONG Paths[2];
     for (UINT i = 0; i < 2; i++)
         Paths[i] = PathTouch(&Links[i], Links[i].Unicast.Address.IPv4Address, Remote, Hops[i].Address.Address.IPv4Address);
-    TestClock = 10000000;
+    HostSetInterruptTime(10000000);
     struct pbuf Packet = {.path_id = Paths[0]};
     LibTCPConfirmV4(&Sockets[0], &Packet);
     Status = PathQuery(&Result.Table, sizeof(Result), &Length);
@@ -231,7 +243,7 @@ static void CheckFlows(void)
         HOST_CHECK((Rows[i].Index == 1 && !Rows[i].LastReachable) || (Rows[i].Index == 2 && Rows[i].LastReachable == 1000));
     PmtuFlushInterface(&Links[0]);
     ULONGLONG Replacement = PathTouch(&Links[0], Links[0].Unicast.Address.IPv4Address, Remote, Hops[0].Address.Address.IPv4Address);
-    TestClock += 10000000;
+    HostSetInterruptTime(HostGetInterruptTime() + 10000000);
     LibTCPConfirmV4(&Sockets[0], &Packet);
     Status = PathQuery(&Result.Table, sizeof(Result), &Length);
     HOST_CHECK(Status == STATUS_SUCCESS && Result.Table.NumEntries == 2);
@@ -256,6 +268,9 @@ static void CheckFlows(void)
     Segment.len = 1070;
     TCPH_HDRLEN_SET(&Header, 15);
     Sockets[0].unsent = &Segment;
+    LibTCPPathMtuExceeded(&Links[0], Links[0].Unicast.Address.IPv4Address, Remote, 49152, 443, 500, 800);
+    LibTCPPathMtuExceeded(&Links[1], Links[0].Unicast.Address.IPv4Address, Remote, 49152, 443, 10, 800);
+    HOST_CHECK(Retransmits == 0 && Sockets[0].mss == 1240);
     LibTCPPathMtuExceeded(&Links[0], Links[0].Unicast.Address.IPv4Address, Remote, 49152, 443, 10, 1120);
     HOST_CHECK(Retransmits == 1);
     HOST_CHECK(SplitSize == 1040);
@@ -264,6 +279,15 @@ static void CheckFlows(void)
     HOST_CHECK(Sockets[1].mss == 1460);
     StreamSyncMtu(&Sockets[0]);
     HOST_CHECK(Sockets[0].mss == 1080);
+    Report(&Links[0], Remote, 49152, 600, 900);
+    HOST_CHECK(Sockets[0].mss == 1080 && Retransmits == 1);
+    Report(&Links[0], Remote, 49152, 1100, 0);
+    HOST_CHECK(Sockets[0].mss == 966 && Retransmits == 2);
+    /* No room for data next to 28 bytes of options */
+    TCPH_HDRLEN_SET(&Header, 12);
+    SplitSize = 1234;
+    LibTCPPathMtuExceeded(&Links[0], Links[0].Unicast.Address.IPv4Address, Remote, 49152, 443, 10, 68);
+    HOST_CHECK(Sockets[0].mss == 28 && Retransmits == 3 && SplitSize == 1234);
     Links[0].WeakHostSend = TRUE;
     RemoveEntryList(&Addresses[0].ListEntry);
     HOST_CHECK(!StreamRoute(&Sockets[0]));
@@ -398,8 +422,10 @@ static void CheckGateways(void)
 
 int main(void)
 {
+    HostSetInterruptTime(0);
     PmtuStartup();
     CheckClock();
+    CheckIdle();
     CheckRundown();
     CheckFlows();
     CheckGateways();

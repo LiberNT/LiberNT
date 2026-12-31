@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Runtime Library
  * LICENSE:     See COPYING in the top-level directory
- * PURPOSE:     Counted string, integer parsing, bitmap, hash table, AVL table, decompression and security descriptor routines
+ * PURPOSE:     Counted string, integer parsing, bitmap, hash table, AVL table and security descriptor routines
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -17,7 +17,6 @@ VOID NTAPI RtlDeleteHashTable(_In_ PRTL_DYNAMIC_HASH_TABLE HashTable);
 BOOLEAN NTAPI RtlInitEnumerationHashTable(_In_ PRTL_DYNAMIC_HASH_TABLE HashTable, _Out_ PRTL_DYNAMIC_HASH_TABLE_ENUMERATOR Enumerator);
 PRTL_DYNAMIC_HASH_TABLE_ENTRY NTAPI RtlEnumerateEntryHashTable(_In_ PRTL_DYNAMIC_HASH_TABLE HashTable, _Inout_ PRTL_DYNAMIC_HASH_TABLE_ENUMERATOR Enumerator);
 VOID NTAPI RtlEndEnumerationHashTable(_In_ PRTL_DYNAMIC_HASH_TABLE HashTable, _Inout_ PRTL_DYNAMIC_HASH_TABLE_ENUMERATOR Enumerator);
-NTSTATUS NTAPI RtlDecompressFragment(_In_ USHORT Format, _Out_ PUCHAR Uncompressed, _In_ ULONG UncompressedSize, _In_ PUCHAR Compressed, _In_ ULONG CompressedSize, _In_ ULONG Offset, _Out_ PULONG FinalSize, _In_ PVOID WorkSpace);
 
 NTSTATUS
 NTAPI
@@ -300,70 +299,6 @@ RtlDeleteElementGenericTableAvlEx(
     Deleted = RtlDeleteElementGenericTableAvl(Table, Buffer);
     ASSERT(Deleted);
     UNREFERENCED_PARAMETER(Deleted);
-}
-
-NTSTATUS
-NTAPI
-RtlDecompressBufferEx(
-    _In_ USHORT CompressionFormat,
-    _Out_writes_bytes_to_(UncompressedBufferSize, *FinalUncompressedSize) PUCHAR UncompressedBuffer,
-    _In_ ULONG UncompressedBufferSize,
-    _In_reads_bytes_(CompressedBufferSize) PUCHAR CompressedBuffer,
-    _In_ ULONG CompressedBufferSize,
-    _Out_ PULONG FinalUncompressedSize,
-    _In_opt_ PVOID WorkSpace)
-{
-    UNREFERENCED_PARAMETER(WorkSpace);
-    if (LOBYTE(CompressionFormat) < COMPRESSION_FORMAT_LZNT1)
-        return STATUS_INVALID_PARAMETER;
-    if (LOBYTE(CompressionFormat) > 8)
-        return STATUS_UNSUPPORTED_COMPRESSION;
-    return RtlDecompressBuffer(CompressionFormat, UncompressedBuffer, UncompressedBufferSize, CompressedBuffer,
-                               CompressedBufferSize, FinalUncompressedSize);
-}
-
-NTSTATUS
-NTAPI
-RtlDecompressBufferEx2(
-    _In_ USHORT CompressionFormat,
-    _Out_writes_bytes_to_(UncompressedBufferSize, *FinalUncompressedSize) PUCHAR UncompressedBuffer,
-    _In_ ULONG UncompressedBufferSize,
-    _In_reads_bytes_(CompressedBufferSize) PUCHAR CompressedBuffer,
-    _In_ ULONG CompressedBufferSize,
-    _In_ ULONG UncompressedChunkSize,
-    _Out_ PULONG FinalUncompressedSize,
-    _In_opt_ PVOID WorkSpace)
-{
-    UNREFERENCED_PARAMETER(UncompressedChunkSize);
-    if (LOBYTE(CompressionFormat) < COMPRESSION_FORMAT_LZNT1)
-        return STATUS_INVALID_PARAMETER;
-    if (LOBYTE(CompressionFormat) > 8)
-        return STATUS_UNSUPPORTED_COMPRESSION;
-    /* TODO: chunk sizes other than the 4096 bytes the decoders assume are not honored */
-    return RtlDecompressBufferEx(CompressionFormat, UncompressedBuffer, UncompressedBufferSize, CompressedBuffer,
-                                 CompressedBufferSize, FinalUncompressedSize, WorkSpace);
-}
-
-NTSTATUS
-NTAPI
-RtlDecompressFragmentEx(
-    _In_ USHORT CompressionFormat,
-    _Out_writes_bytes_to_(UncompressedFragmentSize, *FinalUncompressedSize) PUCHAR UncompressedFragment,
-    _In_ ULONG UncompressedFragmentSize,
-    _In_reads_bytes_(CompressedBufferSize) PUCHAR CompressedBuffer,
-    _In_ ULONG CompressedBufferSize,
-    _In_ ULONG FragmentOffset,
-    _In_ ULONG UncompressedChunkSize,
-    _Out_ PULONG FinalUncompressedSize,
-    _In_ PVOID WorkSpace)
-{
-    UNREFERENCED_PARAMETER(UncompressedChunkSize);
-    if (LOBYTE(CompressionFormat) < COMPRESSION_FORMAT_LZNT1)
-        return STATUS_INVALID_PARAMETER;
-    if (LOBYTE(CompressionFormat) > 8)
-        return STATUS_UNSUPPORTED_COMPRESSION;
-    return RtlDecompressFragment(CompressionFormat, UncompressedFragment, UncompressedFragmentSize, CompressedBuffer,
-                                 CompressedBufferSize, FragmentOffset, FinalUncompressedSize, WorkSpace);
 }
 
 BOOLEAN

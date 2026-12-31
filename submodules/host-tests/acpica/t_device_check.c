@@ -5,114 +5,22 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <acpi.h>
-#include <accommon.h>
+#include "drivers/bus/acpi/devcheck.c"
+#include <hostrt.h>
 #include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <stddef.h>
 #include "device_check_aml.h"
 #include "wdsa_aml.h"
 #include "hostosl.h"
 
-static unsigned Checks, Failures;
 static const char *Scenario;
-#define CHECK(e, ...) do { Checks++; if (!(e)) { Failures++; printf("%s:%d: [%s] check failed: %s: ", __FILE__, __LINE__, Scenario, #e); printf(__VA_ARGS__); putchar('\n'); } } while (0)
+#define CHECK(e, Format, ...) HOST_CHECK_MSG(e, "[%s] " Format, Scenario, ##__VA_ARGS__)
 
-#define NTAPI
-#define VOID void
-#define _In_
-#define _In_opt_
-#define UNREFERENCED_PARAMETER(x) (void)(x)
-#undef ASSERT
-#define ASSERT(x) do { if (!(x)) { printf("[%s] ASSERT %s failed\n", Scenario, #x); exit(1); } } while (0)
-#define DPRINT1(...) do { } while (0)
-#define NT_SUCCESS(s) ((NTSTATUS)(s) >= 0)
-#define STATUS_SUCCESS ((NTSTATUS)0)
-#define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xC000009A)
-#define PASSIVE_LEVEL 0
-#define Executive 0
-#define KernelMode 0
-#define DelayedWorkQueue 1
-#define ReadPointerAcquire(P) __atomic_load_n((P), __ATOMIC_ACQUIRE)
-#define WritePointerRelease(P, V) __atomic_store_n((P), (V), __ATOMIC_RELEASE)
-#define CONTAINING_RECORD(a, t, f) ((t *)((char *)(a) - offsetof(t, f)))
-typedef int32_t NTSTATUS;
-typedef uint8_t KIRQL;
-typedef void *PVOID;
-typedef struct _LIST_ENTRY { struct _LIST_ENTRY *Flink, *Blink; } LIST_ENTRY, *PLIST_ENTRY;
-typedef struct { void *OwnerThread; int Initialized; } KMUTEX;
-typedef struct { void *Owner; int Initialized; } FAST_MUTEX;
-typedef struct { int Held; } KSPIN_LOCK;
-typedef void (*PWORKER_THREAD_ROUTINE)(PVOID);
-typedef struct { PWORKER_THREAD_ROUTINE WorkerRoutine; PVOID Parameter; int Queued; } WORK_QUEUE_ITEM;
-static int CurrentThread;
-#define KeGetCurrentThread() ((void *)&CurrentThread)
-typedef struct { PVOID DeviceExtension; } DEVICE_OBJECT, *PDEVICE_OBJECT;
-typedef struct { PDEVICE_OBJECT Self; } COMMON_DEVICE_DATA;
-typedef struct { COMMON_DEVICE_DATA Common; LIST_ENTRY Link; ACPI_HANDLE AcpiHandle; BOOLEAN Missing; BOOLEAN PciRoot; } PDO_DEVICE_DATA, *PPDO_DEVICE_DATA;
-typedef struct { LIST_ENTRY ListOfPDOs; FAST_MUTEX Mutex; } FDO_DEVICE_DATA, *PFDO_DEVICE_DATA;
-
-static void InitializeListHead(PLIST_ENTRY Head) { Head->Flink = Head->Blink = Head; }
-static BOOLEAN IsListEmpty(PLIST_ENTRY Head) { return Head->Flink == Head; }
-static void InsertTailList(PLIST_ENTRY Head, PLIST_ENTRY Entry)
-{
-    Entry->Flink = Head;
-    Entry->Blink = Head->Blink;
-    Head->Blink->Flink = Entry;
-    Head->Blink = Entry;
-}
-static PLIST_ENTRY RemoveHeadList(PLIST_ENTRY Head)
-{
-    PLIST_ENTRY Entry = Head->Flink;
-
-    Head->Flink = Entry->Flink;
-    Entry->Flink->Blink = Head;
-    return Entry;
-}
-
-enum { ACPI_BUS_TYPE_DEVICE = 0 };
-struct acpi_device_status { UINT32 present:1; UINT32 enabled:1; UINT32 show_in_ui:1; UINT32 functional:1; UINT32 reserved:28; };
-struct acpi_device_flags { UINT32 hardware_id:1; };
-struct acpi_device
-{
-    ACPI_HANDLE handle;
-    PDEVICE_OBJECT pdo;
-    struct acpi_device *parent;
-    LIST_ENTRY departed;
-    struct acpi_device_status status;
-    struct acpi_device_flags flags;
-    int detached;
-};
-
-static KIRQL KeGetCurrentIrql(void) { return PASSIVE_LEVEL; }
-static void KeInitializeMutex(KMUTEX *Mutex, int Level) { Mutex->OwnerThread = NULL; Mutex->Initialized = 1; }
-static NTSTATUS KeWaitForSingleObject(KMUTEX *Mutex, int Reason, int Mode, int Alertable, void *Timeout)
-{
-    ASSERT(Mutex->Initialized && Mutex->OwnerThread == NULL);
-    Mutex->OwnerThread = KeGetCurrentThread();
-    return STATUS_SUCCESS;
-}
-static void KeReleaseMutex(KMUTEX *Mutex, int Wait) { ASSERT(Mutex->OwnerThread == KeGetCurrentThread()); Mutex->OwnerThread = NULL; }
-static void ExInitializeFastMutex(FAST_MUTEX *Mutex) { Mutex->Owner = NULL; Mutex->Initialized = 1; }
-static void ExAcquireFastMutex(FAST_MUTEX *Mutex)
-{
-    ASSERT(Mutex->Initialized && Mutex->Owner == NULL);
-    Mutex->Owner = KeGetCurrentThread();
-}
-static void ExReleaseFastMutex(FAST_MUTEX *Mutex) { ASSERT(Mutex->Owner == KeGetCurrentThread()); Mutex->Owner = NULL; }
-static void KeInitializeSpinLock(KSPIN_LOCK *Lock) { Lock->Held = 0; }
-static void KeAcquireSpinLock(KSPIN_LOCK *Lock, KIRQL *OldIrql) { ASSERT(!Lock->Held); Lock->Held = 1; *OldIrql = 0; }
-static void KeReleaseSpinLock(KSPIN_LOCK *Lock, KIRQL OldIrql) { ASSERT(Lock->Held); Lock->Held = 0; }
-
-static WORK_QUEUE_ITEM *QueuedWork;
+static PWORK_QUEUE_ITEM QueuedWork;
 static int WorkQueued;
-#define ExInitializeWorkItem(Item, Routine, Context) ((Item)->WorkerRoutine = (Routine), (Item)->Parameter = (Context), (Item)->Queued = 0)
-static void ExQueueWorkItem(WORK_QUEUE_ITEM *Item, int Queue)
+
+VOID NTAPI ExQueueWorkItem(PWORK_QUEUE_ITEM Item, WORK_QUEUE_TYPE Queue)
 {
-    ASSERT(Queue == DelayedWorkQueue);
-    ASSERT(!Item->Queued);
-    Item->Queued = 1;
+    HOST_CHECK(Queue == DelayedWorkQueue && QueuedWork == NULL);
     QueuedWork = Item;
     WorkQueued++;
 }
@@ -120,6 +28,8 @@ static void ExQueueWorkItem(WORK_QUEUE_ITEM *Item, int Queue)
 /* busmgr: the tree of struct acpi_device that acpi_bus_scan builds at boot, and the PDOs made from it */
 #define MAX_DEVICES 32
 static struct acpi_device Devices[MAX_DEVICES];
+static BOOLEAN DeviceDetached[MAX_DEVICES];
+#define DETACHED(Device) DeviceDetached[(Device) - Devices]
 static DEVICE_OBJECT PdoObjects[MAX_DEVICES];
 static PDO_DEVICE_DATA PdoData[MAX_DEVICES];
 static int DeviceCount, PdoCount, Adds, PlugIns, Invalidations, Forwarded, FailAdd, Detaches;
@@ -129,19 +39,17 @@ static PFDO_DEVICE_DATA PluggedFdo;
 static KMUTEX *HeldLock;
 static FDO_DEVICE_DATA Fdo;
 
-void acpi_bus_data_handler(ACPI_HANDLE handle, void *context);
-
-static int acpi_bus_get_device(ACPI_HANDLE handle, struct acpi_device **device)
+int acpi_bus_get_device(ACPI_HANDLE handle, struct acpi_device **device)
 {
     ACPI_STATUS Status = AcpiGetData(handle, acpi_bus_data_handler, (void **)device);
 
     if (ACPI_FAILURE(Status) || *device == NULL)
         return AE_NOT_FOUND;
-    ASSERT(!(*device)->detached);
+    HOST_CHECK(!DETACHED(*device));
     return 0;
 }
 
-static int acpi_bus_get_status(struct acpi_device *device)
+int acpi_bus_get_status(struct acpi_device *device)
 {
     UINT64 Sta = ACPI_STA_DEVICE_PRESENT | ACPI_STA_DEVICE_ENABLED | ACPI_STA_DEVICE_UI | ACPI_STA_DEVICE_FUNCTIONING;
     ACPI_OBJECT Result;
@@ -164,7 +72,7 @@ static struct acpi_device *AddDevice(struct acpi_device *parent, ACPI_HANDLE han
     struct acpi_device *Device;
     ACPI_DEVICE_INFO *Info;
 
-    ASSERT(DeviceCount < MAX_DEVICES);
+    HOST_CHECK(DeviceCount < MAX_DEVICES);
     Device = &Devices[DeviceCount++];
     memset(Device, 0, sizeof(*Device));
     Device->handle = handle;
@@ -176,23 +84,23 @@ static struct acpi_device *AddDevice(struct acpi_device *parent, ACPI_HANDLE han
         ACPI_FREE(Info);
     }
     if (handle != ACPI_ROOT_OBJECT)
-        ASSERT(AcpiAttachData(handle, acpi_bus_data_handler, Device) == AE_OK);
+        HOST_CHECK(AcpiAttachData(handle, acpi_bus_data_handler, Device) == AE_OK);
     return Device;
 }
 
 /* The Device Check walk holds the namespace reader lock, so a table unload cannot free the nodes under it */
 static void ExpectWalkLocked(void)
 {
-    ASSERT(HeldLock != NULL && HeldLock->OwnerThread == KeGetCurrentThread());
+    HOST_CHECK(HeldLock != NULL && HeldLock->OwnerThread == KeGetCurrentThread());
     CHECK(AcpiGbl_NamespaceRwLock.NumReaders != 0, "Device Check works on the namespace without the reader lock");
 }
 
-static int acpi_bus_add(struct acpi_device **child, struct acpi_device *parent, ACPI_HANDLE handle, int type)
+int acpi_bus_add(struct acpi_device **child, struct acpi_device *parent, ACPI_HANDLE handle, int type)
 {
     struct acpi_device *Existing;
 
-    ASSERT(type == ACPI_BUS_TYPE_DEVICE);
-    ASSERT(parent != NULL);
+    HOST_CHECK(type == ACPI_BUS_TYPE_DEVICE);
+    HOST_CHECK(parent != NULL);
     ExpectWalkLocked();
     CHECK(acpi_bus_get_device(handle, &Existing) != 0, "acpi_bus_add for a node that already has a device");
     Adds++;
@@ -207,7 +115,7 @@ static PDEVICE_OBJECT NewPdo(struct acpi_device *Device)
     PDEVICE_OBJECT Pdo;
     PPDO_DEVICE_DATA Data;
 
-    ASSERT(PdoCount < MAX_DEVICES);
+    HOST_CHECK(PdoCount < MAX_DEVICES);
     Pdo = &PdoObjects[PdoCount];
     Data = &PdoData[PdoCount++];
     memset(Data, 0, sizeof(*Data));
@@ -221,10 +129,10 @@ static PDEVICE_OBJECT NewPdo(struct acpi_device *Device)
     return Pdo;
 }
 
-static NTSTATUS Bus_PlugInDevice(struct acpi_device *Device, PFDO_DEVICE_DATA FdoData)
+NTSTATUS Bus_PlugInDevice(struct acpi_device *Device, PFDO_DEVICE_DATA FdoData)
 {
     ExpectWalkLocked();
-    ASSERT(Device->pdo == NULL);
+    HOST_CHECK(Device->pdo == NULL);
     PlugIns++;
     PluggedFdo = FdoData;
     NewPdo(Device);
@@ -233,25 +141,26 @@ static NTSTATUS Bus_PlugInDevice(struct acpi_device *Device, PFDO_DEVICE_DATA Fd
 
 /* acpienum.c: the link devices, the debugger's device and inactive processor slots get no PDO */
 static ACPI_HANDLE Unexposed;
-static BOOLEAN Bus_ShouldPlugInDevice(struct acpi_device *Device)
+BOOLEAN Bus_ShouldPlugInDevice(struct acpi_device *Device)
 {
     ExpectWalkLocked();
     return Device->status.present && Device->status.enabled && Device->flags.hardware_id && Device->handle != Unexposed;
 }
 
-static BOOLEAN BuspIsPciRootDevice(PPDO_DEVICE_DATA DeviceData)
+static PPDO_DEVICE_DATA PciRoot;
+BOOLEAN BuspIsPciRootDevice(PPDO_DEVICE_DATA DeviceData)
 {
-    return DeviceData->PciRoot;
+    return DeviceData == PciRoot;
 }
 
 /* wake.c: the wait-wake IRP of a device whose PDO goes missing is completed */
 #define MAX_WAKE_CANCELS 8
 static ACPI_HANDLE WakeCancels[MAX_WAKE_CANCELS];
 static int WakeCancelCount;
-static void AcpiWakeCancelDevice(ACPI_HANDLE Handle)
+void AcpiWakeCancelDevice(ACPI_HANDLE Handle)
 {
     ExpectWalkLocked();
-    ASSERT(WakeCancelCount < MAX_WAKE_CANCELS);
+    HOST_CHECK(WakeCancelCount < MAX_WAKE_CANCELS);
     WakeCancels[WakeCancelCount++] = Handle;
 }
 
@@ -265,13 +174,13 @@ static BOOLEAN WakeCancelled(ACPI_HANDLE Handle)
     return FALSE;
 }
 
-static void Bus_InvalidateUnreportedRelations(PFDO_DEVICE_DATA FdoData)
+void Bus_InvalidateUnreportedRelations(PFDO_DEVICE_DATA FdoData)
 {
-    ASSERT(FdoData == &Fdo);
+    HOST_CHECK(FdoData == &Fdo);
     Invalidations++;
 }
 
-static void acpi_bus_notify(ACPI_HANDLE handle, UINT32 type, void *data)
+void acpi_bus_notify(ACPI_HANDLE handle, UINT32 type, void *data)
 {
     Forwarded++;
     ForwardedType = type;
@@ -279,17 +188,15 @@ static void acpi_bus_notify(ACPI_HANDLE handle, UINT32 type, void *data)
 }
 
 /* bus.c: frees a device whose namespace node is gone, outside the ACPICA locks */
-static void acpi_bus_detach(struct acpi_device *device)
+void acpi_bus_detach(struct acpi_device *device)
 {
-    ASSERT(HeldLock != NULL && HeldLock->OwnerThread == KeGetCurrentThread());
-    ASSERT(AcpiGbl_MutexInfo[ACPI_MTX_NAMESPACE].ThreadId == ACPI_MUTEX_NOT_ACQUIRED);
-    ASSERT(!device->detached);
+    HOST_CHECK(HeldLock != NULL && HeldLock->OwnerThread == KeGetCurrentThread());
+    HOST_CHECK(AcpiGbl_MutexInfo[ACPI_MTX_NAMESPACE].ThreadId == ACPI_MUTEX_NOT_ACQUIRED);
+    HOST_CHECK(!DETACHED(device));
     CHECK(device->pdo == NULL, "device detached with a PDO");
     Detaches++;
-    device->detached = 1;
+    DETACHED(device) = TRUE;
 }
-
-#include "device_check_code.h"
 
 static ACPI_HANDLE Handle(const char *Path)
 {
@@ -332,12 +239,11 @@ static PPDO_DEVICE_DATA PdoOf(struct acpi_device *Device)
 
 static void RunDeparture(void)
 {
-    WORK_QUEUE_ITEM *Item = QueuedWork;
+    PWORK_QUEUE_ITEM Item = QueuedWork;
 
-    CHECK(Item != NULL && Item->Queued, "no departure work queued");
-    if (Item == NULL || !Item->Queued)
+    CHECK(Item != NULL, "no departure work queued");
+    if (Item == NULL)
         return;
-    Item->Queued = 0;
     QueuedWork = NULL;
     Item->WorkerRoutine(Item->Parameter);
     CHECK(AcpiDeviceCheckLock.OwnerThread == NULL, "lock left held");
@@ -371,8 +277,8 @@ int main(void)
     CHECK(AcpiInitializeObjects(ACPI_FULL_INITIALIZATION) == AE_OK, "objects");
     CHECK(AcpiInstallNotifyHandler(ACPI_ROOT_OBJECT, ACPI_SYSTEM_NOTIFY, AcpiSystemNotify, NULL) == AE_OK, "notify handler");
     CHECK(ACPI_FAILURE(AcpiGetHandle(NULL, "\\_SB.I2C1.ACMU", &Node)), "ACMU exists before LoadTable");
-    if (Failures != 0)
-        return 1;
+    if (HostCheckFailures != 0)
+        return HOST_CHECK_DONE();
 
     InitializeListHead(&Fdo.ListOfPDOs);
     ExInitializeFastMutex(&Fdo.Mutex);
@@ -390,7 +296,7 @@ int main(void)
     Tchb = AddDevice(Tchp, Handle("\\_SB.I2C2.TCHP.TCHB"));
     Pci0 = AddDevice(Sb, Handle("\\_SB.PCI0"));
     Pci0Pdo = NewPdo(Pci0)->DeviceExtension;
-    Pci0Pdo->PciRoot = TRUE;
+    PciRoot = Pci0Pdo;
     Gpu0 = AddDevice(Pci0, Handle("\\_SB.PCI0.GPU0"));
     Gpu0Pdo = NewPdo(Gpu0)->DeviceExtension;
     I2c3 = AddDevice(Sb, Handle("\\_SB.I2C3"));
@@ -431,7 +337,7 @@ int main(void)
           "another scope was touched");
     CHECK(AcpiDeviceCheckLock.OwnerThread == NULL, "lock left held");
     if (Acmu == NULL || Acm2 == NULL)
-        return 1;
+        return HOST_CHECK_DONE();
 
     Scenario = "second Device Check";
     Reset();
@@ -456,9 +362,9 @@ int main(void)
           "work done inside the unload: %d adds, %d PDOs, %d detaches, %d invalidations", Adds, PlugIns, Detaches, Invalidations);
     CHECK(WorkQueued == 1, "%d departure work items queued, expected 1", WorkQueued);
     RunDeparture();
-    CHECK(Detaches == 2 && Acmu->detached && Acm2->detached, "%d devices detached, expected ACMU and ACM2", Detaches);
+    CHECK(Detaches == 2 && DETACHED(Acmu) && DETACHED(Acm2), "%d devices detached, expected ACMU and ACM2", Detaches);
     CHECK(Invalidations == 1, "%d bus relation invalidations, expected 1", Invalidations);
-    CHECK(!I2c1->detached && !Tchp->detached, "a device of another table detached");
+    CHECK(!DETACHED(I2c1) && !DETACHED(Tchp), "a device of another table detached");
 
     Scenario = "LoadTable again after the Unload";
     Reset();
@@ -472,7 +378,7 @@ int main(void)
     CHECK(OldAcmuPdo->Missing && OldAcmuPdo->AcpiHandle == AcpiDepartedHandle, "old ACMU PDO revived");
     CHECK(Invalidations == 1 && WorkQueued == 0, "%d invalidations, %d work items", Invalidations, WorkQueued);
     if (Acmu == NULL || Acm2 == NULL || AcmuPdo == NULL)
-        return 1;
+        return HOST_CHECK_DONE();
 
     Scenario = "Device Check finds ACMU gone (_STA)";
     Reset();
@@ -564,6 +470,5 @@ int main(void)
     CHECK(AcpiTerminate() == AE_OK, "terminate");
     CHECK(WorkQueued == 0, "termination taken for a departure: %d work items", WorkQueued);
     CHECK(!I2c1Pdo->Missing, "termination marked a PDO missing");
-    printf("%u checks, %u failures\n", Checks, Failures);
-    return Failures != 0;
+    return HOST_CHECK_DONE();
 }

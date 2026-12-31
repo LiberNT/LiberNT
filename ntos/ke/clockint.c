@@ -112,8 +112,7 @@ static BOOLEAN KiInterruptTimeFrozen;
 static volatile LONG KiClockStopCount;
 static LONG KiClockStopSeen[KE_MAXIMUM_PROCESSORS];
 
-/* The bucket of the timer table the clock has checked up to. */
-static ULONG KiTimerScanHand;
+static ULONGLONG KiTimerScanHand;
 
 static KSPIN_LOCK KiClockStepLock;
 static LIST_ENTRY KiHighResolutionDeadlines = { &KiHighResolutionDeadlines, &KiHighResolutionDeadlines };
@@ -924,7 +923,8 @@ VOID
 KiTickClockOwner(
     _In_ ULONGLONG InterruptTime)
 {
-    ULONG Hand, Span, Index, Bucket;
+    ULONGLONG Hand, Elapsed;
+    ULONG Start, Span, Index, Bucket;
     BOOLEAN Due = FALSE;
 
     ASSERT(KiClockOwnerPrcb == KeGetCurrentPrcb());
@@ -943,12 +943,14 @@ KiTickClockOwner(
      * One bucket of the timer table covers one default-length period, so the
      * clock only has to look at the buckets it has moved past since last time.
      */
-    Hand = KiComputeTimerTableIndex(InterruptTime);
-    Span = (Hand - KiTimerScanHand) & (TIMER_TABLE_SIZE - 1);
+    Hand = InterruptTime / KeMaximumIncrement;
+    Elapsed = Hand - KiTimerScanHand;
+    Start = (ULONG)KiTimerScanHand & (TIMER_TABLE_SIZE - 1);
+    Span = (ULONG)min(Elapsed, TIMER_TABLE_SIZE - 1);
 
     for (Index = 0; Index <= Span; Index++)
     {
-        Bucket = (KiTimerScanHand + Index) & (TIMER_TABLE_SIZE - 1);
+        Bucket = (Start + Index) & (TIMER_TABLE_SIZE - 1);
         if ((ULONGLONG)KiTimerTableListHead[Bucket].Time.QuadPart <=
             InterruptTime)
         {
@@ -975,7 +977,7 @@ KiTickClockOwner(
      * left where it is so that the same buckets are offered again.
      */
     if (KeInsertQueueDpc(&KiTimerExpireDpc,
-                         UlongToPtr(KiTimerScanHand),
+                         UlongToPtr(Start),
                          UlongToPtr(Span)))
     {
         KiTimerScanHand = Hand;

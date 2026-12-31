@@ -19,6 +19,7 @@ static const GUID WirelessPowerSavingModes[] =
 
 typedef struct _DEFINED_SETTING_CONTEXT
 {
+    KEVENT Called;
     volatile LONG Calls;
     ULONG Length;
     GUID Value;
@@ -44,6 +45,7 @@ DefinedSettingCallback(
     if (Value != NULL && ValueLength == sizeof(GUID))
         RtlCopyMemory(&Setting->Value, Value, sizeof(GUID));
     InterlockedIncrement(&Setting->Calls);
+    KeSetEvent(&Setting->Called, IO_NO_INCREMENT, FALSE);
     return STATUS_SUCCESS;
 }
 
@@ -72,12 +74,15 @@ START_TEST(PoDefinedPowerSetting)
     }
 
     RtlZeroMemory(&Context, sizeof(Context));
+    KeInitializeEvent(&Context.Called, NotificationEvent, FALSE);
     Status = PoRegisterPowerSettingCallback(NULL, &WirelessPowerSavingMode, DefinedSettingCallback, &Context, &Handle);
     ok_eq_hex(Status, STATUS_SUCCESS);
     if (!NT_SUCCESS(Status))
         return;
     ok(Handle != NULL, "no registration handle\n");
 
+    if (Defined)
+        KeWaitForSingleObject(&Context.Called, Executive, KernelMode, FALSE, NULL);
     ok_eq_long(Context.Calls, Defined ? 1 : 0);
     if (!skip(Defined, "Wireless Power Saving Mode is not defined, no initial value to check\n"))
     {

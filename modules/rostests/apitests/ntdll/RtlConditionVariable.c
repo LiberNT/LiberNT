@@ -18,6 +18,8 @@ typedef VOID (NTAPI *PFN_RTL_INITIALIZE_SRW_LOCK)(PRTL_SRWLOCK);
 typedef VOID (NTAPI *PFN_RTL_ACQUIRE_SRW_LOCK_EXCLUSIVE)(PRTL_SRWLOCK);
 typedef VOID (NTAPI *PFN_RTL_RELEASE_SRW_LOCK_EXCLUSIVE)(PRTL_SRWLOCK);
 
+static PFN_RTL_INITIALIZE_CONDITION_VARIABLE pRtlInitializeConditionVariable;
+static PFN_RTL_INITIALIZE_SRW_LOCK pRtlInitializeSRWLock;
 static PFN_RTL_WAKE_ALL_CONDITION_VARIABLE pRtlWakeAllConditionVariable;
 static PFN_RTL_SLEEP_CONDITION_VARIABLE_SRW pRtlSleepConditionVariableSRW;
 static PFN_RTL_ACQUIRE_SRW_LOCK_EXCLUSIVE pRtlAcquireSRWLockExclusive;
@@ -88,10 +90,45 @@ HandoffWaiter(
     return 0;
 }
 
+static
+VOID
+TestSleepFlags(VOID)
+{
+    static const ULONG Flags[] = {2, 4, 0x80000000, MAXULONG - 1};
+    RTL_CONDITION_VARIABLE Condition;
+    LARGE_INTEGER Timeout;
+    RTL_SRWLOCK Lock;
+    NTSTATUS Status;
+    ULONG Index;
+
+    Timeout.QuadPart = 0;
+    pRtlInitializeConditionVariable(&Condition);
+    pRtlInitializeSRWLock(&Lock);
+
+    pRtlAcquireSRWLockExclusive(&Lock);
+    for (Index = 0; Index < RTL_NUMBER_OF(Flags); ++Index)
+    {
+        Status = pRtlSleepConditionVariableSRW(&Condition, &Lock, &Timeout, Flags[Index]);
+        ok(Status == STATUS_INVALID_PARAMETER_2, "Flags 0x%lx returned 0x%lx\n", Flags[Index], Status);
+        ok(!RtlTryAcquireSRWLockShared(&Lock), "Flags 0x%lx released the lock\n", Flags[Index]);
+    }
+
+    Status = pRtlSleepConditionVariableSRW(&Condition, &Lock, &Timeout, 0);
+    ok_ntstatus(Status, STATUS_TIMEOUT);
+    ok(!RtlTryAcquireSRWLockShared(&Lock), "The lock is not held exclusively after the wait\n");
+    pRtlReleaseSRWLockExclusive(&Lock);
+
+    RtlAcquireSRWLockShared(&Lock);
+    Status = pRtlSleepConditionVariableSRW(&Condition, &Lock, &Timeout, RTL_CONDITION_VARIABLE_LOCKMODE_SHARED);
+    ok_ntstatus(Status, STATUS_TIMEOUT);
+    ok(!RtlTryAcquireSRWLockExclusive(&Lock), "The lock is not held after the wait\n");
+    ok(RtlTryAcquireSRWLockShared(&Lock), "The lock is not held shared after the wait\n");
+    RtlReleaseSRWLockShared(&Lock);
+    RtlReleaseSRWLockShared(&Lock);
+}
+
 START_TEST(RtlConditionVariable)
 {
-    PFN_RTL_INITIALIZE_CONDITION_VARIABLE pRtlInitializeConditionVariable;
-    PFN_RTL_INITIALIZE_SRW_LOCK pRtlInitializeSRWLock;
     HMODULE Ntdll;
     HANDLE Thread;
     DWORD WaitStatus;
@@ -113,6 +150,8 @@ START_TEST(RtlConditionVariable)
         skip("Condition-variable or SRW-lock exports are unavailable\n");
         return;
     }
+
+    TestSleepFlags();
 
     pRtlInitializeConditionVariable(&HandoffCondition);
     pRtlInitializeSRWLock(&HandoffLock);

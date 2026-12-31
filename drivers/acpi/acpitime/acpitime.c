@@ -579,7 +579,12 @@ AcpiTimeWorker(
 
     KeWaitForSingleObject(&DeviceExtension->MethodMutex, Executive, KernelMode, FALSE, NULL);
     if (DeviceExtension->Started && !DeviceExtension->Removing)
-        AcpiTimeRefresh(DeviceExtension);
+    {
+        if (DeviceExtension->Sleeping)
+            DeviceExtension->RefreshPending = TRUE;
+        else
+            AcpiTimeRefresh(DeviceExtension);
+    }
     KeReleaseMutex(&DeviceExtension->MethodMutex, FALSE);
     if (InterlockedDecrement(&DeviceExtension->WorkCount) == 0)
         KeSetEvent(&DeviceExtension->WorkIdleEvent, IO_NO_INCREMENT, FALSE);
@@ -613,6 +618,26 @@ AcpiTimeNotification(
         KeClearEvent(&DeviceExtension->WorkIdleEvent);
     DPRINT1("ACPITIME: ACPI notification 0x%02lx; refreshing alarm state\n", NotifyCode);
     ExQueueWorkItem(&WorkContext->WorkItem, DelayedWorkQueue);
+}
+
+static VOID NTAPI
+AcpiTimeSystemState(PVOID Context, PVOID Action, PVOID Working)
+{
+    PACPITIME_DEVICE_EXTENSION Extension = Context;
+
+    if (Action != (PVOID)PO_CB_SYSTEM_STATE_LOCK)
+        return;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    KeWaitForSingleObject(&Extension->MethodMutex, Executive, KernelMode, FALSE, NULL);
+    Extension->Sleeping = Working == NULL;
+    if (!Extension->Sleeping && Extension->RefreshPending)
+    {
+        Extension->RefreshPending = FALSE;
+        if (Extension->Started && !Extension->Removing)
+            AcpiTimeRefresh(Extension);
+    }
+    KeReleaseMutex(&Extension->MethodMutex, FALSE);
 }
 
 static
@@ -1050,6 +1075,7 @@ AcpiTimePnp(
             AcpiTimeUnregisterPlatformClock(DeviceExtension);
             AcpiTimeSetDeviceInterface(DeviceExtension, FALSE);
             AcpiTimeReleaseInterface(DeviceExtension);
+            ExUnregisterCallback(DeviceExtension->PowerRegistration);
             IoReleaseRemoveLockAndWait(&DeviceExtension->RemoveLock, Irp);
             Status = AcpiTimeForwardSynchronously(DeviceExtension, Irp);
             IoDetachDevice(DeviceExtension->LowerDevice);
@@ -1090,6 +1116,9 @@ AcpiTimeAddDevice(
 {
     PACPITIME_DEVICE_EXTENSION DeviceExtension;
     PDEVICE_OBJECT DeviceObject;
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Callback\\PowerState");
+    OBJECT_ATTRIBUTES Attributes;
+    PCALLBACK_OBJECT Callback;
     NTSTATUS Status;
 
     Status = IoCreateDevice(DriverObject, sizeof(*DeviceExtension), NULL, FILE_DEVICE_UNKNOWN, FILE_DEVICE_SECURE_OPEN, FALSE, &DeviceObject);
@@ -1110,6 +1139,22 @@ AcpiTimeAddDevice(
     Status = IoRegisterDeviceInterface(PhysicalDeviceObject, &GUID_DEVINTERFACE_REACTOS_ACPITIME, NULL, &DeviceExtension->InterfaceName);
     if (!NT_SUCCESS(Status))
     {
+        IoDetachDevice(DeviceExtension->LowerDevice);
+        IoDeleteDevice(DeviceObject);
+        return Status;
+    }
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ExCreateCallback(&Callback, &Attributes, FALSE, TRUE);
+    if (NT_SUCCESS(Status))
+    {
+        DeviceExtension->PowerRegistration = ExRegisterCallback(Callback, AcpiTimeSystemState, DeviceExtension);
+        ObDereferenceObject(Callback);
+        if (!DeviceExtension->PowerRegistration)
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        RtlFreeUnicodeString(&DeviceExtension->InterfaceName);
         IoDetachDevice(DeviceExtension->LowerDevice);
         IoDeleteDevice(DeviceObject);
         return Status;

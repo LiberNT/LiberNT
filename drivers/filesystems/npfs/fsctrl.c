@@ -815,13 +815,11 @@ NpWaitForNamedPipe(IN PDEVICE_OBJECT DeviceObject,
     NODE_TYPE_CODE NodeTypeCode;
     PLIST_ENTRY NextEntry;
     PNP_FCB Fcb;
-    PWCHAR OriginalBuffer;
+    PWCHAR OriginalBuffer = NULL;
     PAGED_CODE();
 
     IoStack = IoGetCurrentIrpStackLocation(Irp);
     InLength = IoStack->Parameters.FileSystemControl.InputBufferLength;
-
-    SourceString.Buffer = NULL;
 
     if (NpDecodeFileObject(IoStack->FileObject,
                            NULL,
@@ -847,6 +845,12 @@ NpWaitForNamedPipe(IN PDEVICE_OBJECT DeviceObject,
         goto Quickie;
     }
 
+    if (NameLength % sizeof(WCHAR))
+    {
+        Status = STATUS_OBJECT_NAME_NOT_FOUND;
+        goto Quickie;
+    }
+
     SourceString.Length = (USHORT)NameLength + sizeof(OBJ_NAME_PATH_SEPARATOR);
     SourceString.Buffer = ExAllocatePoolWithTag(PagedPool,
                                                 SourceString.Length,
@@ -860,16 +864,15 @@ NpWaitForNamedPipe(IN PDEVICE_OBJECT DeviceObject,
     SourceString.Buffer[0] = OBJ_NAME_PATH_SEPARATOR;
     RtlCopyMemory(&SourceString.Buffer[1], Buffer->Name, Buffer->NameLength);
 
-    Status = STATUS_SUCCESS;
     OriginalBuffer = SourceString.Buffer;
-    //Status = NpTranslateAlias(&SourceString);
+    Status = NpTranslateAlias(&SourceString);
     if (!NT_SUCCESS(Status)) goto Quickie;
 
     Fcb = NpFindPrefix(&SourceString, 1, &Prefix);
     Fcb = (PNP_FCB)((ULONG_PTR)Fcb & ~1);
 
     NodeTypeCode = Fcb ? Fcb->NodeType : 0;
-    if (NodeTypeCode != NPFS_NTC_FCB || !Fcb->ServerOpenCount)
+    if (NodeTypeCode != NPFS_NTC_FCB || Prefix.Length || !Fcb->ServerOpenCount)
     {
         Status = STATUS_OBJECT_NAME_NOT_FOUND;
         goto Quickie;
@@ -897,7 +900,7 @@ NpWaitForNamedPipe(IN PDEVICE_OBJECT DeviceObject,
     }
 
 Quickie:
-    if (SourceString.Buffer) ExFreePool(SourceString.Buffer);
+    if (OriginalBuffer) ExFreePool(OriginalBuffer);
     return Status;
 }
 

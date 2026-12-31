@@ -1,12 +1,12 @@
 # The Raspberry Pi 5 VC4 OpenGL ICD. It talks to the rpi5vc4 kernel driver
 # through the RPI5VC4_ESCAPE_* DC escapes.
 
-set(RPI5VC4_MESA_V3D_ICD "$ENV{REACTOS_MESA_V3D_ICD}" CACHE FILEPATH
+set(RPI5VC4_MESA_V3D_ICD "$ENV{LIBERNT_MESA_V3D_ICD}" CACHE FILEPATH
     "Optional modern Mesa V3D WGL ICD to deploy for the Raspberry Pi 5")
 
 include_directories(BEFORE
-    ${REACTOS_SOURCE_DIR}/dll/opengl/mesa
-    ${REACTOS_SOURCE_DIR}/dll/opengl/opengl32)
+    ${LIBERNT_SOURCE_DIR}/dll/opengl/mesa
+    ${LIBERNT_SOURCE_DIR}/dll/opengl/opengl32)
 
 spec2def(rpi5vc4ogl.dll rpi5vc4ogl.spec)
 add_library(rpi5vc4ogl MODULE
@@ -59,7 +59,7 @@ if(RPI5VC4_MESA_V3D_ICD)
     add_cd_file(
         FILE "${RPI5VC4_MESA_ICD_STAGE}"
         TARGET rpi5vc4_mesa_icd_stage
-        DESTINATION reactos/system32
+        DESTINATION libernt/system32
         FOR all)
 endif()
 
@@ -83,8 +83,8 @@ if(RPI5VC4_MESA_V3D_ICD OR TARGET mesa_gallium)
     add_cd_file(
         FILE "${RPI5VC4_LEGACY_ICD_STAGE}"
         TARGET rpi5vc4_legacy_icd_stage
-        DESTINATION reactos/system32
+        DESTINATION libernt/system32
         FOR all)
 else()
-    add_cd_file(TARGET rpi5vc4ogl DESTINATION reactos/system32 FOR all)
+    add_cd_file(TARGET rpi5vc4ogl DESTINATION libernt/system32 FOR all)
 endif()

@@ -50,6 +50,7 @@ extern void func_LookupAccountName(void);
 extern void func_ServiceAccountName(void);
 extern void func_LookupAccountSid(void);
 extern void func_MachineGuid(void);
+extern void func_MsdtcKey(void);
 extern void func_MaximumAllowedServiceAccess(void);
 extern void func_NotifyBootConfigStatus(void);
 extern void func_WindowsVersionValues(void);
@@ -102,6 +103,7 @@ extern void func_ServiceDependents(void);
 extern void func_ServiceDriverStart(void);
 extern void func_ServiceDriverStatus(void);
 extern void func_ServiceInitialStatus(void);
+extern void func_ServiceLongArgs(void);
 extern void func_ServiceDelayedStart(void);
 extern void func_ServiceDisplay(void);
 extern void func_LsaAccountRights(void);
@@ -191,6 +193,7 @@ const struct test winetest_testlist[] =
     { "ServiceAccountName", func_ServiceAccountName },
     { "LookupAccountSid", func_LookupAccountSid },
     { "MachineGuid", func_MachineGuid },
+    { "MsdtcKey", func_MsdtcKey },
     { "MaximumAllowedServiceAccess", func_MaximumAllowedServiceAccess },
     { "NotifyBootConfigStatus", func_NotifyBootConfigStatus },
     { "WindowsVersionValues", func_WindowsVersionValues },
@@ -243,6 +246,7 @@ const struct test winetest_testlist[] =
     { "ServiceDriverStart", func_ServiceDriverStart },
     { "ServiceDriverStatus", func_ServiceDriverStatus },
     { "ServiceInitialStatus", func_ServiceInitialStatus },
+    { "ServiceLongArgs", func_ServiceLongArgs },
     { "ServiceDelayedStart", func_ServiceDelayedStart },
     { "ServiceDisplay", func_ServiceDisplay },
     { "LsaAccountRights", func_LsaAccountRights },

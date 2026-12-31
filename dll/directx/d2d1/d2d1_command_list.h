@@ -37,6 +37,8 @@ struct d2d_command_list
     ID2D1Factory *factory;
     enum d2d_command_list_state state;
     unsigned int flags;
+    BOOL isolated;
+    struct d2d_device_context *context;
 
     size_t size;
     size_t capacity;

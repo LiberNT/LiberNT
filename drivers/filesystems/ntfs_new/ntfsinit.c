@@ -7,6 +7,7 @@
  */
 
 #include "ntfspch.h"
+#include "include/openindex.h"
 
 /* GLOBALS *****************************************************************/
 
@@ -559,6 +560,7 @@ NtfsDetachDeletedLink(_In_ PNTFS_NATIVE_LCB Lcb)
 {
     PNTFS_LCB_ENTRY LinkEntry = CONTAINING_RECORD(Lcb, NTFS_LCB_ENTRY, Lcb);
 
+    NtfsSetOpenParent(Lcb, NULL);
     RemoveEntryList(&Lcb->ParentEntry);
     InitializeListHead(&Lcb->ParentEntry);
     RemoveEntryList(&LinkEntry->HashEntry);
@@ -1067,8 +1069,7 @@ NtfsCleanupFailedCreate(_In_ PVolumeContextBlock VolCB,
     }
     if (FileCB->NativeCcb.Lcb)
     {
-        ASSERT(FileCB->NativeCcb.Lcb->CleanupCount != 0);
-        FileCB->NativeCcb.Lcb->CleanupCount--;
+        NtfsCleanupOpenLink(VolCB, FileCB->NativeCcb.Lcb);
         DeleteLink = FileCB->DeletePending && FileCB->NativeCcb.Lcb->CleanupCount == 0;
     }
     DeleteRequested = DeleteLink ||
@@ -1317,8 +1318,7 @@ NtfsFsdCleanup(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             }
             if (FileCB->NativeCcb.Lcb)
             {
-                ASSERT(FileCB->NativeCcb.Lcb->CleanupCount != 0);
-                FileCB->NativeCcb.Lcb->CleanupCount--;
+                NtfsCleanupOpenLink(VolCB, FileCB->NativeCcb.Lcb);
                 DeleteLink = FileCB->DeletePending &&
                              !NtfsIsLinkDetached(FileCB->NativeCcb.Lcb) &&
                              (FileCB->NativeCcb.Lcb->CleanupCount == 0 || FileCB->PosixDelete);
