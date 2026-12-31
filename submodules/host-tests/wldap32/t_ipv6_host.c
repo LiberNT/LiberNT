@@ -5,13 +5,26 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+/* The library brings the socket names of Windows, those of the host would collide with them */
+#define fd_set host_fd_set
+#define select host_select
+#define timeval host_timeval
+#define u_long host_u_long
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#undef fd_set
+#undef select
+#undef timeval
+#undef u_long
+#undef FD_ZERO
+#undef FD_SET
+#undef FD_CLR
+#undef FD_ISSET
+#undef FD_SETSIZE
 
-/* The library brings the socket functions of Windows, those of the host would collide with them */
 #define _UNISTD_H
 #include "sdk/lib/3rdparty/ldap/libldap/os-ip.c"
 #include <hostcheck.h>

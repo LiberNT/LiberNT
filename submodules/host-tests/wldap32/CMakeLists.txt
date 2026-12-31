@@ -12,8 +12,8 @@ foreach(name host_option port_number secure_option)
                 OPTIONS -fsanitize=address -fno-omit-frame-pointer LIBS -fsanitize=address)
 endforeach()
 
-# The library uses the real socket headers, those of the host stay out
+# The library uses the real socket headers
 host_c_test(NAME wldap32.ipv6_host SOURCE t_ipv6_host.c
             INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/crt ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/ldap/include
                      ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/wine
-            DEFINES _DLL WINVER=0xA00 _WIN32_WINNT=0xA00 __u_char_defined _SYS_SELECT_H __timeval_defined)
+            DEFINES _DLL WINVER=0xA00 _WIN32_WINNT=0xA00)
