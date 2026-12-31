@@ -529,6 +529,20 @@ static void apartment_destroy(struct apartment *apt)
      * can access it at this point */
 
     apartment_disconnectproxies(apt);
+#ifdef __LIBERNT__
+    {
+        BOOL last;
+
+        /* A new apartment must not lose the proxies that it unmarshals from now on */
+        EnterCriticalSection(&apt_cs);
+        last = list_empty(&apts);
+        if (last)
+            retire_free_threaded_proxies();
+        LeaveCriticalSection(&apt_cs);
+        if (last)
+            disconnect_free_threaded_proxies();
+    }
+#endif
 
     if (apt->win) DestroyWindow(apt->win);
     if (apt->host_apt_tid) PostThreadMessageW(apt->host_apt_tid, WM_QUIT, 0, 0);

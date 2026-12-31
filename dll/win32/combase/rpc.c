@@ -1586,6 +1586,10 @@ static inline HRESULT ClientRpcChannelBuffer_IsCorrectApartment(ClientRpcChannel
 {
     if (!apt)
         return S_FALSE;
+#ifdef __LIBERNT__
+    if (!This->oxid)
+        return S_OK;
+#endif
     if (This->oxid != apartment_getoxid(apt))
         return S_FALSE;
     return S_OK;
@@ -1961,7 +1965,11 @@ HRESULT rpc_create_clientchannel(const OXID *oxid, const IPID *ipid,
     This->imp_level = RPC_C_IMP_LEVEL_DEFAULT;
     memset(This->bindings, 0, sizeof(This->bindings));
 #endif
+#ifdef __LIBERNT__
+    This->oxid = apt ? apartment_getoxid(apt) : 0;
+#else
     This->oxid = apartment_getoxid(apt);
+#endif
     This->server_pid = oxid_info->dwPid;
     This->event = NULL;
     This->iid = *iid;

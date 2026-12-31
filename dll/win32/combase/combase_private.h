@@ -134,6 +134,11 @@ void apartment_freeunusedlibraries(struct apartment *apt, DWORD unload_delay);
 void apartment_global_cleanup(void);
 OXID apartment_getoxid(const struct apartment *apt);
 HRESULT apartment_disconnectproxies(struct apartment *apt);
+#ifdef __LIBERNT__
+BOOL object_is_free_threaded(IUnknown *object);
+void retire_free_threaded_proxies(void);
+void disconnect_free_threaded_proxies(void);
+#endif
 
 /* RpcSs interface */
 HRESULT rpcss_get_next_seqid(DWORD *id);
@@ -290,6 +295,9 @@ struct stub_manager
 
     ULONG             norm_refs;  /* refcount of normal marshals (CS lock) */
     BOOL              disconnected; /* CoDisconnectObject has been called (CS lock) */
+#ifdef __LIBERNT__
+    BOOL              free_threaded; /* the object aggregates the free-threaded marshaler (RO) */
+#endif
 };
 
 #ifdef __LIBERNT__

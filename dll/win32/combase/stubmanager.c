@@ -249,6 +249,9 @@ static struct stub_manager *new_stub_manager(struct apartment *apt, IUnknown *ob
     hres = IUnknown_QueryInterface(object, &IID_IExternalConnection, (void**)&sm->extern_conn);
     if(FAILED(hres))
         sm->extern_conn = NULL;
+#ifdef __LIBERNT__
+    sm->free_threaded = object_is_free_threaded(object);
+#endif
 
     EnterCriticalSection(&apt->cs);
     sm->oid = apt->oidc++;

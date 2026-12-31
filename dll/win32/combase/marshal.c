@@ -42,6 +42,13 @@ HRESULT WINAPI RPC_CreateClientChannel(const OXID *oxid, const IPID *ipid,
 /* private flag indicating that the object was marshaled as table-weak */
 #define SORFP_TABLEWEAK SORF_OXRES1
 
+#ifdef __LIBERNT__
+/* Windows 11 lets any apartment use a proxy whose STDOBJREF has SORF_OXRES6,
+ * and sets both bits for an object with the free-threaded marshaler */
+#define SORFP_ANY_APARTMENT SORF_OXRES6
+#define SORFP_FREE_THREADED (SORF_OXRES4 | SORF_OXRES6)
+#endif
+
 /* imported interface proxy */
 struct ifproxy
 {
@@ -80,8 +87,38 @@ struct proxy_manager
     ICallFactory ICallFactory_iface;
     IForegroundTransfer IForegroundTransfer_iface;
     ULONG_PTR rpc_timeout;
+    BOOL any_apartment;       /* on the process-wide list, parent is NULL (RO) */
+    OXID owner_oxid;          /* the apartment allowed to use it, 0 for any (RO) */
+    BOOL retired;             /* its last apartment has ended (CS any_apartment_cs) */
+    BOOL disconnected;        /* (CS cs) */
 #endif
 };
+
+#ifdef __LIBERNT__
+static struct list any_apartment_proxies = LIST_INIT(any_apartment_proxies);
+
+static CRITICAL_SECTION any_apartment_cs;
+static CRITICAL_SECTION_DEBUG any_apartment_cs_debug =
+{
+    0, 0, &any_apartment_cs,
+    { &any_apartment_cs_debug.ProcessLocksList, &any_apartment_cs_debug.ProcessLocksList },
+    0, 0, { (DWORD_PTR)(__FILE__ ": any_apartment_cs") }
+};
+static CRITICAL_SECTION any_apartment_cs = { &any_apartment_cs_debug, -1, 0, 0, 0, 0 };
+
+BOOL object_is_free_threaded(IUnknown *object)
+{
+    IMarshal *marshal;
+    CLSID clsid;
+    HRESULT hr;
+
+    if (FAILED(IUnknown_QueryInterface(object, &IID_IMarshal, (void **)&marshal)))
+        return FALSE;
+    hr = IMarshal_GetUnmarshalClass(marshal, &IID_IUnknown, object, MSHCTX_INPROC, NULL, MSHLFLAGS_NORMAL, &clsid);
+    IMarshal_Release(marshal);
+    return hr == S_OK && IsEqualCLSID(&clsid, &CLSID_InProcFreeMarshaler);
+}
+#endif
 
 static inline struct proxy_manager *impl_from_IMultiQI(IMultiQI *iface)
 {
@@ -1077,6 +1114,10 @@ HRESULT marshal_object(struct apartment *apt, STDOBJREF *stdobjref, REFIID riid,
         stdobjref->flags |= SORFP_TABLEWEAK;
     if (mshlflags & MSHLFLAGS_NOPING)
         stdobjref->flags |= SORF_NOPING;
+#ifdef __LIBERNT__
+    if (manager->free_threaded)
+        stdobjref->flags |= SORFP_FREE_THREADED;
+#endif
     stdobjref->oid = manager->oid;
 
     tablemarshal = ((mshlflags & MSHLFLAGS_TABLESTRONG) || (mshlflags & MSHLFLAGS_TABLEWEAK));
@@ -1214,23 +1255,30 @@ static HRESULT WINAPI ClientIdentity_QueryMultipleInterfaces(IMultiQI *iface, UL
     ULONG *mapping = malloc(cMQIs * sizeof(*mapping));
 #ifdef __LIBERNT__
     struct apartment *apt;
+    HRESULT refused;
 #endif
 
     TRACE("cMQIs: %ld\n", cMQIs);
 
 #ifdef __LIBERNT__
-    apt = apartment_get_current_or_mta();
-    if (apt) apartment_release(apt);
-    if (This->parent && apt != This->parent)
+    refused = This->disconnected ? CO_E_OBJNOTCONNECTED : S_OK;
+    if (!This->any_apartment)
+    {
+        apt = apartment_get_current_or_mta();
+        if (!apt || apartment_getoxid(apt) != This->owner_oxid)
+            refused = RPC_E_WRONG_THREAD;
+        if (apt) apartment_release(apt);
+    }
+    if (refused != S_OK)
     {
         for (i = 0; i < cMQIs; i++)
         {
             pMQIs[i].pItf = NULL;
-            pMQIs[i].hr = RPC_E_WRONG_THREAD;
+            pMQIs[i].hr = refused;
         }
         free(iids);
         free(mapping);
-        return RPC_E_WRONG_THREAD;
+        return refused;
     }
 #endif
 
@@ -1288,6 +1336,10 @@ static HRESULT WINAPI ClientIdentity_QueryMultipleInterfaces(IMultiQI *iface, UL
             {
                 ULONG index = mapping[i];
                 HRESULT hrobj = qiresults[i].hResult;
+#ifdef __LIBERNT__
+                if (This->any_apartment)
+                    qiresults[i].std.flags |= SORFP_ANY_APARTMENT;
+#endif
                 if (hrobj == S_OK)
                     hrobj = unmarshal_object(&qiresults[i].std, apt,
                                              This->dest_context,
@@ -1739,6 +1791,8 @@ static HRESULT WINAPI ProxyCliSec_CopyProxy(IClientSecurity *iface,
     }
     if (!pProxy || !(source = proxy_manager_find_ifproxy_by_iface(This, pProxy)))
         return E_NOINTERFACE;
+    if (!This->parent && !This->any_apartment)
+        return RPC_E_DISCONNECTED;
 
     hr = rpc_create_clientchannel(&source->stdobjref.oxid, &source->stdobjref.ipid, &This->oxid_info,
                                   &source->iid, This->dest_context, This->dest_context_data, &chan, This->parent);
@@ -2096,6 +2150,12 @@ static HRESULT proxy_manager_construct(
 
     /* the apartment the object was unmarshaled into */
     This->parent = apt;
+#ifdef __LIBERNT__
+    This->any_apartment = !apt;
+    This->owner_oxid = apt ? apartment_getoxid(apt) : 0;
+    This->retired = FALSE;
+    This->disconnected = FALSE;
+#endif
 
     /* the source apartment and id of the object */
     This->oxid = oxid;
@@ -2119,14 +2179,23 @@ static HRESULT proxy_manager_construct(
     This->imp_level = RPC_C_IMP_LEVEL_DEFAULT;
 #endif
 
+#ifdef __LIBERNT__
+    EnterCriticalSection(apt ? &apt->cs : &any_apartment_cs);
+#else
     EnterCriticalSection(&apt->cs);
+#endif
     /* FIXME: we are dependent on the ordering in here to make sure a proxy's
      * IRemUnknown proxy doesn't get destroyed before the regular proxy does
      * because we need the IRemUnknown proxy during the destruction of the
      * regular proxy. Ideally, we should maintain a separate list for the
      * IRemUnknown proxies that need late destruction */
+#ifdef __LIBERNT__
+    list_add_tail(apt ? &apt->proxies : &any_apartment_proxies, &This->entry);
+    LeaveCriticalSection(apt ? &apt->cs : &any_apartment_cs);
+#else
     list_add_tail(&apt->proxies, &This->entry);
     LeaveCriticalSection(&apt->cs);
+#endif
 
     TRACE("%p created for OXID %s, OID %s\n", This,
         wine_dbgstr_longlong(oxid), wine_dbgstr_longlong(oid));
@@ -2224,6 +2293,12 @@ static HRESULT proxy_manager_query_local_interface(struct proxy_manager * This, 
     {
         *ppv = &This->IMarshal_iface;
         IMarshal_AddRef(&This->IMarshal_iface);
+        return S_OK;
+    }
+    if (This->any_apartment && IsEqualIID(riid, &IID_IAgileObject))
+    {
+        *ppv = &This->IMultiQI_iface;
+        IMultiQI_AddRef(&This->IMultiQI_iface);
         return S_OK;
     }
     if (IsEqualIID(riid, &IID_IRpcOptions))
@@ -2367,6 +2442,9 @@ static void proxy_manager_disconnect(struct proxy_manager * This)
 
     /* apartment is being destroyed so don't keep a pointer around to it */
     This->parent = NULL;
+#ifdef __LIBERNT__
+    This->disconnected = TRUE;
+#endif
 
     LeaveCriticalSection(&This->cs);
 }
@@ -2386,6 +2464,10 @@ static HRESULT proxy_manager_get_remunknown(struct proxy_manager * This, IRemUnk
         return CO_E_NOTINITIALIZED;
 
     called_in_original_apt = This->parent && (This->parent->oxid == apt->oxid);
+#ifdef __LIBERNT__
+    if (This->any_apartment)
+        called_in_original_apt = TRUE;
+#endif
 
     EnterCriticalSection(&This->cs);
     /* only return the cached object if called from the original apartment.
@@ -2397,7 +2479,11 @@ static HRESULT proxy_manager_get_remunknown(struct proxy_manager * This, IRemUnk
         *remunk = This->remunk;
         IRemUnknown_AddRef(*remunk);
     }
+#ifdef __LIBERNT__
+    else if (This->any_apartment ? This->disconnected : !This->parent)
+#else
     else if (!This->parent)
+#endif
     {
         /* disconnected - we can't create IRemUnknown */
         *remunk = NULL;
@@ -2409,6 +2495,10 @@ static HRESULT proxy_manager_get_remunknown(struct proxy_manager * This, IRemUnk
         /* Don't want IRemUnknown lifetime management as this is IRemUnknown!
          * We also don't care about whether or not the stub is still alive */
         stdobjref.flags = SORFP_NOLIFETIMEMGMT | SORF_NOPING;
+#ifdef __LIBERNT__
+        if (This->any_apartment)
+            stdobjref.flags |= SORFP_ANY_APARTMENT;
+#endif
         stdobjref.cPublicRefs = 1;
         /* oxid of destination object */
         stdobjref.oxid = This->oxid;
@@ -2471,6 +2561,14 @@ static void proxy_manager_destroy(struct proxy_manager * This)
     TRACE("oxid = %s, oid = %s\n", wine_dbgstr_longlong(This->oxid),
         wine_dbgstr_longlong(This->oid));
 
+#ifdef __LIBERNT__
+    if (This->any_apartment)
+    {
+        EnterCriticalSection(&any_apartment_cs);
+        list_remove(&This->entry);
+        LeaveCriticalSection(&any_apartment_cs);
+    }
+#endif
     if (This->parent)
     {
         EnterCriticalSection(&This->parent->cs);
@@ -2513,12 +2611,23 @@ static BOOL find_proxy_manager(struct apartment * apt, OXID oxid, OID oid, struc
 {
     struct proxy_manager *proxy;
     BOOL found = FALSE;
+#ifdef __LIBERNT__
+    CRITICAL_SECTION *cs = apt ? &apt->cs : &any_apartment_cs;
+
+    EnterCriticalSection(cs);
+    LIST_FOR_EACH_ENTRY(proxy, apt ? &apt->proxies : &any_apartment_proxies, struct proxy_manager, entry)
+#else
 
     EnterCriticalSection(&apt->cs);
     LIST_FOR_EACH_ENTRY(proxy, &apt->proxies, struct proxy_manager, entry)
+#endif
     {
         if ((oxid == proxy->oxid) && (oid == proxy->oid))
         {
+#ifdef __LIBERNT__
+            if (proxy->any_apartment && proxy->retired)
+                continue;
+#endif
             /* be careful of a race with ClientIdentity_Release, which would
              * cause us to return a proxy which is in the process of being
              * destroyed */
@@ -2530,7 +2639,11 @@ static BOOL find_proxy_manager(struct apartment * apt, OXID oxid, OID oid, struc
             }
         }
     }
+#ifdef __LIBERNT__
+    LeaveCriticalSection(cs);
+#else
     LeaveCriticalSection(&apt->cs);
+#endif
     return found;
 }
 
@@ -2555,6 +2668,46 @@ struct stdmarshal
     DWORD dest_context;
     void *dest_context_data;
 };
+
+#ifdef __LIBERNT__
+void retire_free_threaded_proxies(void)
+{
+    struct proxy_manager *proxy;
+
+    EnterCriticalSection(&any_apartment_cs);
+    LIST_FOR_EACH_ENTRY(proxy, &any_apartment_proxies, struct proxy_manager, entry)
+        proxy->retired = TRUE;
+    LeaveCriticalSection(&any_apartment_cs);
+}
+
+/* The proxies of the process-wide list outlive their apartment, so they are only
+ * disconnected when the last one ends. The IRemUnknown proxies are still needed then. */
+void disconnect_free_threaded_proxies(void)
+{
+    struct proxy_manager *proxy, *found;
+
+    do
+    {
+        found = NULL;
+        EnterCriticalSection(&any_apartment_cs);
+        LIST_FOR_EACH_ENTRY(proxy, &any_apartment_proxies, struct proxy_manager, entry)
+        {
+            assert(proxy->any_apartment && !proxy->parent);
+            if (proxy->retired && !proxy->disconnected && !(proxy->sorflags & SORFP_NOLIFETIMEMGMT) && proxy_manager_addref_if_alive(proxy))
+            {
+                found = proxy;
+                break;
+            }
+        }
+        LeaveCriticalSection(&any_apartment_cs);
+        if (found)
+        {
+            proxy_manager_disconnect(found);
+            IMultiQI_Release(&found->IMultiQI_iface);
+        }
+    } while (found);
+}
+#endif
 
 static inline struct stdmarshal *impl_from_StdMarshal(IMarshal *iface)
 {
@@ -2688,6 +2841,10 @@ HRESULT unmarshal_object(const STDOBJREF *stdobjref, struct apartment *apt, MSHC
     HRESULT hr = S_OK;
 
     assert(apt);
+#ifdef __LIBERNT__
+    if (stdobjref->flags & SORFP_ANY_APARTMENT)
+        apt = NULL;
+#endif
 
     TRACE("stdobjref: flags = %#lx cPublicRefs = %ld oxid = %s oid = %s ipid = %s\n",
         stdobjref->flags, stdobjref->cPublicRefs,
