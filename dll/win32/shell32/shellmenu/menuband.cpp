@@ -373,6 +373,12 @@ STDMETHODIMP CMenuBand::CloseDW(DWORD Reserved)
     return S_OK;
 }
 
+/* The headers of the C++ library take the macro max away */
+static LONG Larger(LONG First, LONG Second)
+{
+    return First > Second ? First : Second;
+}
+
 STDMETHODIMP CMenuBand::GetBandInfo(DWORD Id, DWORD Mode, DESKBANDINFO *Info)
 {
     SIZE Entries = {}, Items = {}, Entry = {}, Item = {};
@@ -387,18 +393,18 @@ STDMETHODIMP CMenuBand::GetBandInfo(DWORD Id, DWORD Mode, DESKBANDINFO *Info)
     /* FIXME: the least size is that of the first entry, but the windows around the menu take the full size from here */
     if (IsVertical())
     {
-        Info->ptMinSize.x = max(Entries.cx, Items.cx) + 20;
+        Info->ptMinSize.x = Larger(Entries.cx, Items.cx) + 20;
         Info->ptMinSize.y = Entries.cy + Items.cy;
         Info->dwModeFlags = DBIMF_VARIABLEHEIGHT;
     }
     else
     {
         Info->ptMinSize.x = Entries.cx + Items.cx;
-        Info->ptMinSize.y = max(Entries.cy, Items.cy);
+        Info->ptMinSize.y = Larger(Entries.cy, Items.cy);
     }
     Info->ptMaxSize = Info->ptActual = Info->ptMinSize;
-    Info->ptIntegral.x = max(Entry.cx, Item.cx);
-    Info->ptIntegral.y = max(Entry.cy, Item.cy);
+    Info->ptIntegral.x = Larger(Entry.cx, Item.cx);
+    Info->ptIntegral.y = Larger(Entry.cy, Item.cy);
     Info->dwMask &= ~DBIM_TITLE;
     return S_OK;
 }
@@ -407,13 +413,14 @@ STDMETHODIMP CMenuBand::GetBandInfo(DWORD Id, DWORD Mode, DESKBANDINFO *Info)
 STDMETHODIMP CMenuBand::OnPosRectChangeDB(RECT *Room)
 {
     const LONG Width = Room->right - Room->left;
-    const LONG Height = max(Room->bottom - Room->top, 0);
+    const LONG Height = Larger(Room->bottom - Room->top, 0);
     const BOOL ItemsOnTop = m_Items && GetBar(TRUE) == m_Items;
     SIZE Entries = {};
 
     if (m_Entries)
         m_Entries->GetSizes(NULL, &Entries, NULL);
-    Entries.cy = min(Entries.cy, Height);
+    if (Entries.cy > Height)
+        Entries.cy = Height;
     if (m_Entries)
         m_Entries->SetPosSize(Room->left, m_Entries->IsOnTop() ? Room->top : Room->top + Height - Entries.cy, Width, Entries.cy);
     if (m_Items)
