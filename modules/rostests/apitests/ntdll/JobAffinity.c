@@ -149,6 +149,46 @@ static void TestProcess(void)
     NtClose(Job);
 }
 
+/* The mask in the process environment block follows the processors of the process from its creation on */
+static KAFFINITY PebMask(void)
+{
+    PROCESS_BASIC_INFORMATION Basic = { 0 };
+    KAFFINITY Mask = 0;
+
+    ok_hex(NtQueryInformationProcess(Child, ProcessBasicInformation, &Basic, sizeof(Basic), NULL), STATUS_SUCCESS);
+    ok_hex(NtReadVirtualMemory(Child, (PUCHAR)Basic.PebBaseAddress + FIELD_OFFSET(PEB, ActiveProcessAffinityMask),
+                               &Mask, sizeof(Mask), NULL), STATUS_SUCCESS);
+    return Mask;
+}
+
+static void TestPeb(void)
+{
+    HANDLE Job = CreateJob();
+    KAFFINITY All;
+
+    if (!StartChild())
+        return;
+    All = ProcessMask();
+    ok_size_t(NtCurrentTeb()->ProcessEnvironmentBlock->ActiveProcessAffinityMask, All);
+    ok_size_t(PebMask(), All);
+    ok_hex(SetProcessMask(2), STATUS_SUCCESS);
+    ok_size_t(PebMask(), 2);
+    ok_hex(SetProcessGroupMask(3), STATUS_SUCCESS);
+    ok_size_t(PebMask(), 3);
+    ok_hex(SetThreadMask(1), STATUS_SUCCESS);
+    ok_size_t(PebMask(), 3);
+    ok_hex(NtAssignProcessToJobObject(Job, Child), STATUS_SUCCESS);
+    ok_size_t(PebMask(), 3);
+    ok_hex(Limit(Job, AFFINITY, 1, 0), STATUS_SUCCESS);
+    ok_size_t(PebMask(), 1);
+    ok_hex(SetProcessMask(2), STATUS_SUCCESS);
+    ok_size_t(PebMask(), 1);
+    ok_hex(Limit(Job, SUBSET, 3, 0), STATUS_SUCCESS);
+    ok_size_t(PebMask(), 3);
+    EndChild();
+    NtClose(Job);
+}
+
 static void TestThread(void)
 {
     HANDLE Job = CreateJob();
@@ -428,6 +468,7 @@ START_TEST(JobAffinity)
         return;
     }
     TestProcess();
+    TestPeb();
     TestThread();
     TestNewThread();
     TestNested();

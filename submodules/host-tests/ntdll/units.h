@@ -27,6 +27,9 @@
 #include "dll/ntdll/ldr/ldrquery.c"
 #include "dll/ntdll/ldr/ldrrelease.c"
 #include "dll/ntdll/ldr/ldrshim.c"
+#ifdef HOST_REAL_START
+#include "submodules/host-tests/ntdll/startunits.h"
+#endif
 #ifdef HOST_REAL_IMPORTS
 #include "dll/ntdll/ldr/ldrpe.c"
 #endif

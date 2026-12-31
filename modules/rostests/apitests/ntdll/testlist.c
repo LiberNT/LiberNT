@@ -81,7 +81,9 @@ extern void func_LdrLoadedModules(void);
 extern void func_LdrLongNames(void);
 extern void func_LdrModuleLockFileOpen(void);
 extern void func_LdrModuleEntry(void);
+extern void func_LdrOptionValues(void);
 extern void func_LdrQueryProcessModuleInformation(void);
+extern void func_LdrTlsSlots(void);
 extern void func_load_notifications(void);
 extern void func_LegacyDisplayDrivers(void);
 extern void func_LoadAppHive(void);
@@ -558,7 +560,9 @@ const struct test winetest_testlist[] =
     { "LdrLongNames",                   func_LdrLongNames },
     { "LdrModuleLockFileOpen",          func_LdrModuleLockFileOpen },
     { "LdrModuleEntry",                 func_LdrModuleEntry },
+    { "LdrOptionValues",                func_LdrOptionValues },
     { "LdrQueryProcessModuleInformation", func_LdrQueryProcessModuleInformation },
+    { "LdrTlsSlots",                    func_LdrTlsSlots },
     { "load_notifications",             func_load_notifications },
     { "LegacyDisplayDrivers",           func_LegacyDisplayDrivers },
     { "LoadAppHive",                    func_LoadAppHive },

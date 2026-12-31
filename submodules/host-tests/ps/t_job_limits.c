@@ -41,6 +41,7 @@ LONG_PTR FASTCALL ObfDereferenceObject(PVOID Object) { return --References; }
 BOOLEAN ExAcquireResourceExclusiveLite(PERESOURCE Resource, BOOLEAN Wait) { Locked++; return TRUE; }
 BOOLEAN ExAcquireResourceSharedLite(PERESOURCE Resource, BOOLEAN Wait) { Locked++; return TRUE; }
 VOID ExReleaseResourceLite(PERESOURCE Resource) { Locked--; }
+VOID NTAPI PspUpdatePebAffinity(PEPROCESS Process) { HOST_CHECK(FALSE); }
 KAFFINITY NTAPI KeQueryGroupAffinity(USHORT Group) { return Group == 0 ? 0xF : 0; }
 
 BOOLEAN NTAPI
