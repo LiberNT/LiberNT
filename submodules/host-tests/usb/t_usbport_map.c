@@ -486,6 +486,52 @@ static VOID TestCancelled(VOID)
     CheckIdle(0, "cancelled by its client");
 }
 
+static void *CloseThePipe(void *Argument)
+{
+    ULONG i;
+
+    Flush();
+    HOST_CHECK(Requests[0].Ended == 1 && Requests[0].Urb.UrbHeader.Status == USBD_STATUS_CANCELED);
+    SetStateOf(Endpoint, USBPORT_ENDPOINT_REMOVE);
+    for (i = 0; i < 5; i++)
+    {
+        USBPORT_WorkerThreadHandler(&Fdo);
+        NextFrame();
+    }
+    return NULL;
+}
+
+static VOID CloseOnRelease(PKSPIN_LOCK Lock)
+{
+    pthread_t Thread;
+
+    if (Lock != &Endpoint->EndpointSpinLock)
+        return;
+    ReleaseHook = NULL;
+    if (pthread_create(&Thread, NULL, CloseThePipe, NULL) || pthread_join(Thread, NULL))
+        HostFail("no thread");
+}
+
+/* The request ends and its pipe is closed on another processor, while the adapter still calls the driver */
+static VOID TestClosedPipe(VOID)
+{
+    ULONG i;
+
+    Start(USB_MINIPORT_VERSION_EHCI, USB_ENDPOINT_TYPE_BULK, 64, 512);
+    Answer = Later;
+    Queue(0, 0, 1500, TRUE, FALSE);
+    InterlockedOr((PLONG)&Requests[0].Transfer->Flags, TRANSFER_FLAG_CANCELED);
+    ReleaseHook = CloseOnRelease;
+    HOST_CHECK(RunChannel());
+    HOST_CHECK(!ReleaseHook);
+    for (i = 0; i < 3; i++)
+        USBPORT_WorkerThreadHandler(&Fdo);
+    USBPORT_FreeKeptBuffers(&Fdo, TRUE);
+    HOST_CHECK_MSG(IsListEmpty(&Extension->EndpointList) && !PoolBlocks && !Device.DeviceHandleLock, "%d blocks are left", (int)PoolBlocks);
+    Endpoint = NULL;
+    BlockCount = 0;
+}
+
 /* What the adapter does not give */
 static VOID TestFailures(VOID)
 {
@@ -662,6 +708,7 @@ int main(void)
     TestFailures();
     TestCancelled();
     TestAborted();
+    TestClosedPipe();
     TestDoubleBuffers();
     CheckLockOrder();
     Stop();

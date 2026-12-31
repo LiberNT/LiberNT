@@ -96,30 +96,14 @@ USBPORT_ReleaseUrb(
 {
     if (Urb->UrbHeader.UsbdFlags & USBD_FLAG_ALLOCATED_MDL)
     {
+        if (Urb->UrbHeader.UsbdFlags & USBD_FLAG_LOCKED_MDL)
+            MmUnlockPages(Urb->UrbControlTransfer.TransferBufferMDL);
+
         IoFreeMdl(Urb->UrbControlTransfer.TransferBufferMDL);
         Urb->UrbControlTransfer.TransferBufferMDL = NULL;
     }
 
-    Urb->UrbHeader.UsbdFlags &= ~(USBD_FLAG_ALLOCATED_MDL | USBD_FLAG_ALLOCATED_TRANSFER);
-}
-
-/* For a request that is not queued */
-VOID
-USBPORT_DiscardTransfer(
-    _Inout_ PURB Urb)
-{
-    PUSBPORT_TRANSFER Transfer;
-
-    if (Urb->UrbHeader.UsbdFlags & USBD_FLAG_ALLOCATED_TRANSFER)
-    {
-        Transfer = Urb->UrbControlTransfer.hca.Reserved8[0];
-        Urb->UrbControlTransfer.hca.Reserved8[0] = NULL;
-
-        USBPORT_ReleaseBounceBuffer(Transfer, 0);
-        ExFreePoolWithTag(Transfer, USB_PORT_TAG);
-    }
-
-    USBPORT_ReleaseUrb(Urb);
+    Urb->UrbHeader.UsbdFlags &= ~(USBD_FLAG_ALLOCATED_MDL | USBD_FLAG_LOCKED_MDL | USBD_FLAG_ALLOCATED_TRANSFER);
 }
 
 /*
@@ -196,7 +180,9 @@ USBPORT_AllocateTransfer(
     if (Properties->TransferType == USBPORT_TRANSFER_TYPE_BULK && Properties->DeviceSpeed == UsbSuperSpeed)
         Transfer->TransferParameters.Reserved2 = PipeHandle->StreamId;
 
-    if ((Request->TransferFlags & USBD_DEFAULT_PIPE_TRANSFER) || Urb->UrbHeader.Function == URB_FUNCTION_CONTROL_TRANSFER)
+    if (Urb->UrbHeader.Function == URB_FUNCTION_CONTROL_TRANSFER_EX)
+        Transfer->TimeOut = Urb->UrbControlTransferEx.Timeout;
+    else if (Properties->TransferType == USBPORT_TRANSFER_TYPE_CONTROL)
         Transfer->TimeOut = USBPORT_CONTROL_TRANSFER_TIMEOUT;
 
     if (IsIso)
@@ -204,6 +190,7 @@ USBPORT_AllocateTransfer(
         Transfer->Flags = TRANSFER_FLAG_ISO;
         Transfer->Period = Properties->Period;
         Transfer->IsoBlockPtr = (PVOID)((PUCHAR)Transfer + IsoOffset);
+        USBPORT_InitializeIsoBlock(Transfer);
     }
 
     if (!USBPORT_SetUpBounceBuffer(Transfer))

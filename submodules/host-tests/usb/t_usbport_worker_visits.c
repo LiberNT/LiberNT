@@ -51,6 +51,7 @@ static VOID Add(ULONG Flags)
     if (Flags & TRANSFER_FLAG_ISO)
     {
         memset(&IsoBlocks[Number], 0, sizeof(IsoBlocks[Number]));
+        IsoBlocks[Number].StartFrame = Frame + 4;
         IsoBlocks[Number].NumberOfPackets = 1;
         Transfer->IsoBlockPtr = &IsoBlocks[Number];
         Urbs[Number].UrbHeader.Function = URB_FUNCTION_ISOCH_TRANSFER;
@@ -159,14 +160,13 @@ static VOID EndIsoFrames(VOID)
     Frame += 10;
 }
 
+/* A miniport for USB 3 stops the endpoint, for the others the frames of the transfer have to be over */
 static VOID TestIso(ULONG MiniportFlags, const char *Name)
 {
     ULONG i;
 
     Start(MiniportFlags, USB_ENDPOINT_TYPE_ISOCHRONOUS);
     Add(TRANSFER_FLAG_ISO);
-    Urbs[0].UrbIsochronousTransfer.StartFrame = Frame + 2;
-    Urbs[0].UrbIsochronousTransfer.NumberOfPackets = 3;
     Work(Endpoint);
     Abort(0);
     Work(Endpoint);
@@ -177,10 +177,15 @@ static VOID TestIso(ULONG MiniportFlags, const char *Name)
     RunWorkerThread(Name);
     if (Rounds >= MAX_VISITS)
         return;
+    if (MiniportFlags & USB_MINIPORT_FLAGS_USB3)
+    {
+        HOST_CHECK_MSG(IsListEmpty(&Endpoint->TransferList) && strstr(Calls, "poll abort0 activate "), "%s: \"%s\"", Name, Calls);
+        return;
+    }
     CHECK_CALLS("poll sof ", Name);
     HOST_CHECK(StateOf(Endpoint) == USBPORT_ENDPOINT_PAUSED && CountList(&Endpoint->TransferList) == 1);
 
-    for (i = 0; i < 10 && CountList(&Extension->DoneTransferList) == 0; i++)
+    for (i = 0; i < 10 && !IsListEmpty(&Endpoint->TransferList); i++)
     {
         Signals = 0;
         NextFrame();

@@ -7,6 +7,13 @@
 
 #pragma once
 
+/*
+ * A request of a client whose device is held. STATUS_PENDING says that it has been queued, or is even over: its owner
+ * has released the device then, and completes the IRP.
+ */
+typedef NTSTATUS (NTAPI USBPORT_URB_HANDLER)(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp, _Inout_ PURB Urb);
+typedef USBPORT_URB_HANDLER *PUSBPORT_URB_HANDLER;
+
 /* abort.c */
 VOID NTAPI USBPORT_FlushAbortList(_In_ PUSBPORT_ENDPOINT Endpoint);
 VOID NTAPI USBPORT_FlushCancelList(_In_ PUSBPORT_ENDPOINT Endpoint);
@@ -67,8 +74,8 @@ VOID USBPORT_ReadLinkPolicy(_In_ PDEVICE_OBJECT FdoDevice, _Inout_ PUSBPORT_DEVI
 PUSB_COMMON_DESCRIPTOR USBPORT_NextDescriptor(_In_ PVOID Descriptor, _In_ PVOID End);
 VOID USBPORT_SelectConfigurationAgain(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle);
 VOID NTAPI USBPORT_CloseConfiguration(_In_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _In_ PDEVICE_OBJECT FdoDevice);
-NTSTATUS NTAPI USBPORT_HandleSelectConfiguration(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp, _In_ PURB Urb);
-NTSTATUS NTAPI USBPORT_HandleSelectInterface(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp, _In_ PURB Urb);
+USBPORT_URB_HANDLER USBPORT_HandleSelectConfiguration;
+USBPORT_URB_HANDLER USBPORT_HandleSelectInterface;
 
 /* devhandle.c */
 VOID NTAPI USBPORT_AddDeviceHandle(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle);
@@ -89,8 +96,7 @@ DRIVER_DISPATCH USBPORT_Dispatch;
 
 /* done.c */
 VOID USBPORT_InsertDoneTransfer(_In_ PUSBPORT_TRANSFER Transfer, _In_ USBD_STATUS USBDStatus);
-BOOLEAN NTAPI USBPORT_QueueDoneTransfer(
-    _In_ PUSBPORT_TRANSFER Transfer, _In_ USBD_STATUS USBDStatus, _In_ BOOLEAN CallerHoldsEndpointLock);
+VOID USBPORT_QueueDoneTransfer(_In_ PUSBPORT_TRANSFER Transfer, _In_ USBD_STATUS USBDStatus);
 VOID NTAPI USBPORT_MiniportCompleteTransfer(
     _In_ PVOID MiniPortExtension, _In_ PVOID MiniPortEndpoint, _In_ PVOID TransferParameters, _In_ USBD_STATUS USBDStatus,
     _In_ ULONG TransferLength);
@@ -165,13 +171,6 @@ PIRP NTAPI USBPORT_PeekNextIdleIrp(_In_ PIO_CSQ Csq, _In_opt_ PIRP Irp, _In_opt_
 VOID NTAPI USBPORT_AcquireIdleLock(_In_ PIO_CSQ Csq, _Out_ PKIRQL Irql);
 VOID NTAPI USBPORT_ReleaseIdleLock(_In_ PIO_CSQ Csq, _In_ KIRQL Irql);
 VOID NTAPI USBPORT_CompleteCanceledIdleIrp(_In_ PIO_CSQ Csq, _In_ PIRP Irp);
-VOID NTAPI USBPORT_InsertBadRequest(_In_ PIO_CSQ Csq, _In_ PIRP Irp);
-VOID NTAPI USBPORT_RemoveBadRequest(_In_ PIO_CSQ Csq, _In_ PIRP Irp);
-PIRP NTAPI USBPORT_PeekNextBadRequest(_In_ PIO_CSQ Csq, _In_opt_ PIRP Irp, _In_opt_ PVOID PeekContext);
-VOID NTAPI USBPORT_AcquireBadRequestLock(_In_ PIO_CSQ Csq, _Out_ PKIRQL Irql);
-VOID NTAPI USBPORT_ReleaseBadRequestLock(_In_ PIO_CSQ Csq, _In_ KIRQL Irql);
-VOID NTAPI USBPORT_CompleteCanceledBadRequest(_In_ PIO_CSQ Csq, _In_ PIRP Irp);
-VOID NTAPI USBPORT_BadRequestFlush(_In_ PDEVICE_OBJECT FdoDevice);
 VOID NTAPI USBPORT_InsertIrpInTable(_In_ PUSBPORT_IRP_TABLE IrpTable, _In_ PIRP Irp);
 PIRP NTAPI USBPORT_RemovePendingTransferIrp(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp);
 PIRP NTAPI USBPORT_RemoveActiveTransferIrp(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp);
@@ -179,12 +178,14 @@ BOOLEAN USBPORT_IsTransferIrpActive(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp
 VOID NTAPI USBPORT_FindUrbInIrpTable(_In_ PUSBPORT_IRP_TABLE IrpTable, _In_ PURB Urb, _In_ PIRP Irp);
 
 /* iso.c */
-USBD_STATUS NTAPI USBPORT_InitializeIsoTransfer(
-    _In_ PDEVICE_OBJECT FdoDevice, _Inout_ struct _URB_ISOCH_TRANSFER *Urb, _In_ PUSBPORT_TRANSFER Transfer);
-VOID NTAPI USBPORT_FlushIsoTransfer(_In_ PUSBPORT_TRANSFER Transfer);
-VOID NTAPI USBPORT_FailIsoTransfer(
-    _In_ PUSBPORT_TRANSFER Transfer, _In_ USBD_STATUS Status, _In_ BOOLEAN CallerHoldsEndpointLock);
-VOID NTAPI USBPORT_ErrorCompleteIsoTransfer(_In_ PUSBPORT_TRANSFER Transfer);
+BOOLEAN USBPORT_GetCurrentFrame(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension, _Out_ PULONG CurrentFrame);
+USBD_STATUS USBPORT_CheckIsoTransfer(_In_ PUSBPORT_ENDPOINT Endpoint, _In_ const struct _URB_ISOCH_TRANSFER *Request);
+USBD_STATUS USBPORT_ScheduleIsoTransfer(_In_ PDEVICE_OBJECT FdoDevice, _Inout_ struct _URB_ISOCH_TRANSFER *Request);
+VOID USBPORT_InitializeIsoBlock(_Inout_ PUSBPORT_TRANSFER Transfer);
+BOOLEAN USBPORT_FitsFrameList(_In_ PUSBPORT_TRANSFER Transfer);
+MPSTATUS USBPORT_SubmitIsoTransfer(_Inout_ PUSBPORT_TRANSFER Transfer);
+ULONG USBPORT_GetIsoEndFrame(_In_ PUSBPORT_TRANSFER Transfer);
+USBD_STATUS USBPORT_EndIsoTransfer(_Inout_ PUSBPORT_TRANSFER Transfer, _In_ USBD_STATUS Status);
 ULONG NTAPI USBPORT_CompleteIsoTransfer(
     _In_ PVOID MiniPortExtension, _In_ PVOID MiniPortEndpoint, _In_ PVOID TransferParameters, _In_ ULONG TransferLength);
 
@@ -204,6 +205,15 @@ PUSBPORT_ENDPOINT USBPORT_PinEndpoint(_In_ PUSBPORT_DEVICE_HANDLE DeviceHandle, 
 VOID USBPORT_MovePipes(
     _In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE OldDeviceHandle, _In_ PUSBPORT_DEVICE_HANDLE NewDeviceHandle);
 BOOLEAN NTAPI USBPORT_ValidatePipeHandle(_In_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _In_opt_ PUSBPORT_PIPE_HANDLE PipeHandle);
+
+/* piperequest.c */
+USBPORT_URB_HANDLER USBPORT_HandleAbortPipe;
+USBPORT_URB_HANDLER USBPORT_HandleResetPipe;
+USBPORT_URB_HANDLER USBPORT_HandleClearStall;
+USBPORT_URB_HANDLER USBPORT_HandleResetPipeAndClearStall;
+USBPORT_URB_HANDLER USBPORT_HandleGetCurrentFrame;
+USBD_STATUS USBPORT_ResetPipeAndClearStall(
+    _In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _In_ PUSBPORT_PIPE_HANDLE PipeHandle);
 
 /* pnp.c */
 NTSTATUS NTAPI USBPORT_FdoPnP(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp);
@@ -258,9 +268,8 @@ ULONG NTAPI USBPORT_InvalidateEndpoint(_In_ PVOID MiniPortExtension, _In_opt_ PV
 /* streams.c */
 VOID NTAPI USBPORT_ClosePipe(
     _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_PIPE_HANDLE PipeHandle);
-VOID NTAPI USBPORT_CloseStaticStreamsInternal(
-    _In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _In_ PUSBPORT_PIPE_HANDLE PipeHandle,
-    _In_ BOOLEAN ReconfigureMiniport);
+USBPORT_URB_HANDLER USBPORT_HandleOpenStreams;
+USBPORT_URB_HANDLER USBPORT_HandleCloseStreams;
 
 /* split.c */
 VOID NTAPI USBPORT_SplitTransfer(
@@ -298,8 +307,7 @@ BOOLEAN USBPORT_HasTtBuffer(_In_ PUSBPORT_ENDPOINT Endpoint);
 VOID USBPORT_ClearTtOfEndpoint(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_ENDPOINT Endpoint);
 
 /* urb.c */
-NTSTATUS NTAPI USBPORT_HandleSubmitURB(_In_ PDEVICE_OBJECT PdoDevice, _In_ PIRP Irp, _In_ PURB Urb);
-NTSTATUS NTAPI USBPORT_SyncResetPipeAndClearStall(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp, _In_ PURB Urb);
+NTSTATUS NTAPI USBPORT_HandleSubmitURB(_In_ PDEVICE_OBJECT PdoDevice, _In_ PIRP Irp, _Inout_ PURB Urb);
 
 /* usb2.c */
 BOOLEAN NTAPI USBPORT_AllocateBandwidthUSB2(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_ENDPOINT Endpoint);
@@ -339,7 +347,6 @@ USBD_STATUS NTAPI USBPORT_AllocateTransfer(
     _In_ PDEVICE_OBJECT FdoDevice, _In_ PURB Urb, _In_opt_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _In_opt_ PIRP Irp,
     _In_opt_ PRKEVENT Event);
 VOID USBPORT_ReleaseUrb(_Inout_ PURB Urb);
-VOID USBPORT_DiscardTransfer(_Inout_ PURB Urb);
 BOOLEAN USBPORT_KeepTransfer(_In_ PUSBPORT_TRANSFER Transfer);
 VOID NTAPI USBPORT_FreeReusableTransfer(_In_ PUSBPORT_ENDPOINT Endpoint);
 

@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT USB Port Driver
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Tables of the requests that have a transfer, and the cancel-safe queues of idle and refused requests
+ * PURPOSE:     Tables of the requests that have a transfer, and the cancel-safe queue of idle requests
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -97,88 +97,6 @@ USBPORT_CompleteCanceledIdleIrp(
 
     InterlockedDecrement(&FdoExtension->IdleLockCounter);
     USBPORT_CompleteIrp(Irp, STATUS_CANCELLED);
-}
-
-VOID
-NTAPI
-USBPORT_InsertBadRequest(
-    _In_ PIO_CSQ Csq,
-    _In_ PIRP Irp)
-{
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = CONTAINING_RECORD(Csq, USBPORT_DEVICE_EXTENSION, BadRequestIoCsq);
-
-    InsertTailList(&FdoExtension->BadRequestList, &Irp->Tail.Overlay.ListEntry);
-}
-
-VOID
-NTAPI
-USBPORT_RemoveBadRequest(
-    _In_ PIO_CSQ Csq,
-    _In_ PIRP Irp)
-{
-    UNREFERENCED_PARAMETER(Csq);
-
-    RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
-}
-
-PIRP
-NTAPI
-USBPORT_PeekNextBadRequest(
-    _In_ PIO_CSQ Csq,
-    _In_opt_ PIRP Irp,
-    _In_opt_ PVOID PeekContext)
-{
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = CONTAINING_RECORD(Csq, USBPORT_DEVICE_EXTENSION, BadRequestIoCsq);
-
-    UNREFERENCED_PARAMETER(PeekContext);
-
-    return USBPORT_GetNextIrp(&FdoExtension->BadRequestList, Irp);
-}
-
-VOID
-NTAPI
-USBPORT_AcquireBadRequestLock(
-    _In_ PIO_CSQ Csq,
-    _Out_ PKIRQL Irql)
-{
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = CONTAINING_RECORD(Csq, USBPORT_DEVICE_EXTENSION, BadRequestIoCsq);
-
-    KeAcquireSpinLock(&FdoExtension->BadRequestIoCsqSpinLock, Irql);
-}
-
-VOID
-NTAPI
-USBPORT_ReleaseBadRequestLock(
-    _In_ PIO_CSQ Csq,
-    _In_ KIRQL Irql)
-{
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = CONTAINING_RECORD(Csq, USBPORT_DEVICE_EXTENSION, BadRequestIoCsq);
-
-    KeReleaseSpinLock(&FdoExtension->BadRequestIoCsqSpinLock, Irql);
-}
-
-VOID
-NTAPI
-USBPORT_CompleteCanceledBadRequest(
-    _In_ PIO_CSQ Csq,
-    _In_ PIRP Irp)
-{
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = CONTAINING_RECORD(Csq, USBPORT_DEVICE_EXTENSION, BadRequestIoCsq);
-
-    InterlockedDecrement(&FdoExtension->BadRequestLockCounter);
-    USBPORT_CompleteIrp(Irp, STATUS_CANCELLED);
-}
-
-VOID
-NTAPI
-USBPORT_BadRequestFlush(
-    _In_ PDEVICE_OBJECT FdoDevice)
-{
-    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
-    PIRP Irp;
-
-    while ((Irp = IoCsqRemoveNextIrp(&FdoExtension->BadRequestIoCsq, NULL)) != NULL)
-        USBPORT_CompleteIrp(Irp, STATUS_DEVICE_NOT_CONNECTED);
 }
 
 /* Looks for a free place when Irp is NULL */

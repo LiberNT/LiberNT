@@ -97,15 +97,14 @@ static VOID InitExtension(VOID)
     memset(&Extension, 0, sizeof(Extension));
     Fdo.DeviceExtension = &Extension;
     InitializeListHead(&Extension.IdleIrpList);
-    InitializeListHead(&Extension.BadRequestList);
     IoCsqInitialize(&Extension.IdleIoCsq, USBPORT_InsertIdleIrp, USBPORT_RemoveIdleIrp, USBPORT_PeekNextIdleIrp, USBPORT_AcquireIdleLock,
                     USBPORT_ReleaseIdleLock, USBPORT_CompleteCanceledIdleIrp);
-    IoCsqInitialize(&Extension.BadRequestIoCsq, USBPORT_InsertBadRequest, USBPORT_RemoveBadRequest, USBPORT_PeekNextBadRequest,
-                    USBPORT_AcquireBadRequestLock, USBPORT_ReleaseBadRequestLock, USBPORT_CompleteCanceledBadRequest);
 }
 
-static VOID TestQueue(PIO_CSQ Csq, volatile LONG *Counter, volatile LONG *OtherCounter, PKSPIN_LOCK Lock, const char *Name)
+static VOID TestIdleQueue(VOID)
 {
+    volatile LONG *Counter = (volatile LONG *)&Extension.IdleLockCounter;
+    PIO_CSQ Csq = &Extension.IdleIoCsq;
     ULONG i;
 
     InitRequests();
@@ -117,13 +116,11 @@ static VOID TestQueue(PIO_CSQ Csq, volatile LONG *Counter, volatile LONG *OtherC
         HOST_CHECK(Requests[i].Stack[0].Control & SL_PENDING_RETURNED);
     }
     *Counter = RTL_NUMBER_OF(Requests);
-    *OtherCounter = 9;
 
     HOST_CHECK(IoCsqRemoveNextIrp(Csq, NULL) == &Requests[0].Irp);
     HOST_CHECK(IoCancelIrp(&Requests[2].Irp));
-    CheckCompletions("2=c0000120 ", Name);
-    HOST_CHECK_MSG(*Counter == RTL_NUMBER_OF(Requests) - 1 && *OtherCounter == 9, "%s: a cancel left the counters at %d and %d", Name,
-                   (int)*Counter, (int)*OtherCounter);
+    CheckCompletions("2=c0000120 ", "a request that is cancelled");
+    HOST_CHECK_MSG(*Counter == RTL_NUMBER_OF(Requests) - 1, "a cancel left the counter at %d", (int)*Counter);
     HOST_CHECK(IoCsqRemoveNextIrp(Csq, NULL) == &Requests[1].Irp && IoCsqRemoveNextIrp(Csq, NULL) == &Requests[3].Irp);
     HOST_CHECK(!IoCsqRemoveNextIrp(Csq, NULL) && !IoCancelIrp(&Requests[3].Irp));
 
@@ -131,22 +128,9 @@ static VOID TestQueue(PIO_CSQ Csq, volatile LONG *Counter, volatile LONG *OtherC
     InitRequests();
     Requests[0].Irp.Cancel = TRUE;
     IoCsqInsertIrp(Csq, &Requests[0].Irp, NULL);
-    CheckCompletions("0=c0000120 ", Name);
+    CheckCompletions("0=c0000120 ", "a request that was cancelled before");
     HOST_CHECK(!IoCsqRemoveNextIrp(Csq, NULL) && *Counter == RTL_NUMBER_OF(Requests) - 2);
-    HOST_CHECK(!*Lock && KeGetCurrentIrql() == PASSIVE_LEVEL);
-}
-
-static VOID TestFlush(VOID)
-{
-    InitRequests();
-    USBPORT_BadRequestFlush(&Fdo);
-    CheckCompletions("", "nothing to flush");
-    IoCsqInsertIrp(&Extension.BadRequestIoCsq, &Requests[1].Irp, NULL);
-    IoCsqInsertIrp(&Extension.BadRequestIoCsq, &Requests[0].Irp, NULL);
-    IoCsqInsertIrp(&Extension.IdleIoCsq, &Requests[2].Irp, NULL);
-    USBPORT_BadRequestFlush(&Fdo);
-    CheckCompletions("1=c000009d 0=c000009d ", "refused requests");
-    HOST_CHECK(!IoCsqRemoveNextIrp(&Extension.BadRequestIoCsq, NULL) && IoCsqRemoveNextIrp(&Extension.IdleIoCsq, NULL) == &Requests[2].Irp);
+    HOST_CHECK(!Extension.IdleIoCsqSpinLock && KeGetCurrentIrql() == PASSIVE_LEVEL);
 }
 
 static PIRP FakeIrp(ULONG Number)
@@ -233,11 +217,7 @@ static VOID TestDoubleSubmit(VOID)
 int main(void)
 {
     InitExtension();
-    TestQueue(&Extension.IdleIoCsq, (volatile LONG *)&Extension.IdleLockCounter, (volatile LONG *)&Extension.BadRequestLockCounter,
-              &Extension.IdleIoCsqSpinLock, "idle requests");
-    TestQueue(&Extension.BadRequestIoCsq, (volatile LONG *)&Extension.BadRequestLockCounter, (volatile LONG *)&Extension.IdleLockCounter,
-              &Extension.BadRequestIoCsqSpinLock, "refused requests");
-    TestFlush();
+    TestIdleQueue();
     TestTable(&Extension.PendingIrpTable, USBPORT_RemovePendingTransferIrp, "pending requests");
     TestTable(&Extension.ActiveIrpTable, USBPORT_RemoveActiveTransferIrp, "active requests");
     TestBugChecks();

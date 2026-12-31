@@ -16,8 +16,6 @@ static USBPORT_DEVICE_HANDLE Device;
 static USBPORT_PIPE_HANDLE Pipe;
 static PUSBPORT_ENDPOINT Endpoint;
 static USBPORT_ROOT_HUB_CALLBACK_DATA CallbackData;
-static IRP BadRequest;
-static ULONG BadRequests, Completions, LockedCompletions;
 
 static VOID NTAPI HubCallback(PVOID Context)
 {
@@ -40,21 +38,6 @@ static VOID NTAPI CountPoll(PVOID MiniPortExtension)
 static VOID SignalEvent(PRKEVENT Event)
 {
     __atomic_store_n(&Event->Header.SignalState, 1, __ATOMIC_SEQ_CST);
-}
-
-static PIRP TakeBadRequest(PIO_CSQ Csq)
-{
-    if (Csq != &Extension->BadRequestIoCsq || !BadRequests)
-        return NULL;
-    BadRequests--;
-    return &BadRequest;
-}
-
-VOID FASTCALL IofCompleteRequest(PIRP Irp, CCHAR PriorityBoost)
-{
-    HOST_CHECK(Irp == &BadRequest && Irp->IoStatus.Status == STATUS_DEVICE_NOT_CONNECTED);
-    Completions++;
-    LockedCompletions += HeldCount != 0;
 }
 
 static VOID Start(VOID)
@@ -159,9 +142,6 @@ static VOID TestPowerStates(VOID)
         Frame += 2;
         Extension->RootHubCallbackData = &CallbackData;
         CallbackData.Callback = HubCallback;
-        BadRequests = 2;
-        Completions = LockedCompletions = 0;
-        CsqHook = TakeBadRequest;
         for (i = 0; i < 4; i++)
         {
             Flags |= State & (1 << i) ? Bits[i] : 0;
@@ -191,8 +171,6 @@ static VOID TestPowerStates(VOID)
 
         CHECK_CALLS(Expected, Name);
         HOST_CHECK_MSG(HostTimerSet(&Extension->TimerObject), "%s: the timer does not go on", Name);
-        HOST_CHECK_MSG(Completions == (IsStopped ? 0 : 2), "%s: %u refused requests were completed", Name, (unsigned)Completions);
-        HOST_CHECK_MSG(!LockedCompletions, "%s: a request is completed with a spin lock held", Name);
         HOST_CHECK_MSG(((Extension->Flags & USBPORT_FLAG_RH_INIT_CALLBACK) != 0) != IsStopped, "%s: the start of the root hub", Name);
         HOST_CHECK_MSG((Endpoint->StateLast == USBPORT_ENDPOINT_PAUSED) == (!IsStopped && !IsSuspended), "%s: the state change of the endpoint", Name);
         HOST_CHECK_MSG(!(Transfer->Flags & TRANSFER_FLAG_TIMED_OUT) == (IsStopped || IsSuspended), "%s: the transfer without time", Name);

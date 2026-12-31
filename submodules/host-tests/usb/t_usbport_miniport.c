@@ -296,7 +296,7 @@ static VOID TestDevice(PDRIVER Driver)
     PUSBPORT_DEVICE_EXTENSION Extension = AddDevice(Driver, STATUS_SUCCESS);
     PLIST_ENTRY Lists[] = { &Extension->EndpointList, &Extension->DoneTransferList, &Extension->WorkerList,
                             &Extension->EpStateChangeList, &Extension->MapTransferList, &Extension->DeviceHandleList,
-                            &Extension->IdleIrpList, &Extension->BadRequestList, &Extension->EndpointClosedList,
+                            &Extension->IdleIrpList, &Extension->EndpointClosedList,
                             &Extension->Aux.TransportRegistrationList, &Extension->Aux.TimeSyncTrackingList };
     ULONG i;
 

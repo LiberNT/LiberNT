@@ -29,6 +29,7 @@ list(APPEND SOURCE
     miniport.c
     newdevice.c
     pipe.c
+    piperequest.c
     pnp.c
     power.c
     queue.c

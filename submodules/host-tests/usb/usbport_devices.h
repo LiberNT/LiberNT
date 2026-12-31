@@ -340,6 +340,7 @@ typedef struct _PIPE
     UCHAR Type;
     UCHAR Address;
     USHORT MaxPacketSize;
+    UCHAR Interval; /* 0 stands for 8 */
 } PIPE;
 
 static PUSBPORT_INTERFACE_HANDLE AddInterface(PUSBPORT_DEVICE_HANDLE Device, UCHAR Number, UCHAR Setting, const PIPE *Pipes, ULONG Count)
@@ -365,7 +366,7 @@ static PUSBPORT_INTERFACE_HANDLE AddInterface(PUSBPORT_DEVICE_HANDLE Device, UCH
     Handle->InterfaceDescriptor.bNumEndpoints = (UCHAR)Count;
     for (i = 0; i < Count; i++)
     {
-        InitPipe(&Handle->PipeHandle[i], Pipes[i].Type, Pipes[i].Address, Pipes[i].MaxPacketSize, 8);
+        InitPipe(&Handle->PipeHandle[i], Pipes[i].Type, Pipes[i].Address, Pipes[i].MaxPacketSize, Pipes[i].Interval ? Pipes[i].Interval : 8);
         if (Pipes[i].MaxPacketSize)
             OpenEndpointOf(Device, &Handle->PipeHandle[i]);
         else

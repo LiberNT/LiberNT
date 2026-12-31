@@ -1301,15 +1301,7 @@ USB_BUSIFFN
 USBHI_FlushTransfers(IN PVOID BusContext,
                      OUT PUSB_DEVICE_HANDLE UsbdDeviceHandle)
 {
-    PDEVICE_OBJECT PdoDevice;
-    PUSBPORT_RHDEVICE_EXTENSION PdoExtension;
-
     DPRINT("USBHI_FlushTransfers: ...\n");
-
-    PdoDevice = BusContext;
-    PdoExtension = PdoDevice->DeviceExtension;
-
-    USBPORT_BadRequestFlush(PdoExtension->FdoDevice);
 }
 
 VOID

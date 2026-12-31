@@ -651,7 +651,11 @@ USBPORT_ReplaceInMiniport(
     KIRQL OldIrql;
 
     MiniportCloseEndpoint(FdoDevice, Endpoint);
-    InterlockedAnd((PLONG)&Endpoint->Flags, ~ENDPOINT_FLAG_NUKE);
+
+    /* The frames of a controller that was started anew are counted from the beginning */
+    if (InterlockedAnd((PLONG)&Endpoint->Flags, ~ENDPOINT_FLAG_NUKE) & ENDPOINT_FLAG_NUKE)
+        InterlockedOr((PLONG)&Endpoint->Flags, ENDPOINT_FLAG_QUEUENE_EMPTY);
+
     RtlZeroMemory(Endpoint + 1, Packet->MiniPortEndpointSize);
 
     if (Endpoint->HeaderBuffer)

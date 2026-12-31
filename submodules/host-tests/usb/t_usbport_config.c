@@ -74,15 +74,11 @@ static USBD_STATUS Answer(PUSBPORT_ENDPOINT Endpoint, PUSB_DEFAULT_PIPE_SETUP_PA
     return USBD_STATUS_SUCCESS;
 }
 
-NTSTATUS NTAPI USBPORT_SyncResetPipeAndClearStall(PDEVICE_OBJECT FdoDevice, PIRP Irp, PURB Urb)
+USBD_STATUS USBPORT_ResetPipeAndClearStall(PDEVICE_OBJECT FdoDevice, PUSBPORT_DEVICE_HANDLE DeviceHandle, PUSBPORT_PIPE_HANDLE Pipe)
 {
-    PUSBPORT_PIPE_HANDLE Pipe = Urb->UrbPipeRequest.PipeHandle;
-
-    HOST_CHECK(FdoDevice == &Fdo && Urb->UrbHeader.Function == URB_FUNCTION_SYNC_RESET_PIPE_AND_CLEAR_STALL &&
-               Urb->UrbHeader.Length == sizeof(struct _URB_PIPE_REQUEST) && Urb->UrbHeader.UsbdDeviceHandle == Device && !Urb->UrbHeader.UsbdFlags);
-    HOST_CHECK(USBPORT_ValidatePipeHandle(Device, Pipe) && !(Pipe->Flags & PIPE_HANDLE_FLAG_CLOSED));
+    HOST_CHECK(FdoDevice == &Fdo && DeviceHandle == Device && USBPORT_ValidatePipeHandle(Device, Pipe) && !(Pipe->Flags & PIPE_HANDLE_FLAG_CLOSED));
     Record("reset%02x ", Pipe->EndpointDescriptor.bEndpointAddress);
-    return USBPORT_USBDStatusToNtStatus(Urb, ResetStatus);
+    return ResetStatus;
 }
 
 static VOID Start(ULONG MiniportFlags, ULONG Speed)

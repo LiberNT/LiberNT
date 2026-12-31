@@ -184,8 +184,6 @@ USBPORT_TimerDpc(
             /* TODO: endpoints without transfers stay in the schedule of the controller */
             USBPORT_QueueIdleNotification(FdoDevice);
         }
-
-        USBPORT_BadRequestFlush(FdoDevice);
     }
 
     KeAcquireSpinLockAtDpcLevel(&FdoExtension->TimerFlagsSpinLock);

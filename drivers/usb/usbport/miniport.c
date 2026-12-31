@@ -112,7 +112,6 @@ USBPORT_InitializeControllerExtension(
     InitializeListHead(&FdoExtension->MapTransferList);
     InitializeListHead(&FdoExtension->DeviceHandleList);
     InitializeListHead(&FdoExtension->IdleIrpList);
-    InitializeListHead(&FdoExtension->BadRequestList);
     InitializeListHead(&FdoExtension->EndpointClosedList);
     InitializeListHead(&FdoExtension->Aux.TransportRegistrationList);
     InitializeListHead(&FdoExtension->Aux.TimeSyncTrackingList);
