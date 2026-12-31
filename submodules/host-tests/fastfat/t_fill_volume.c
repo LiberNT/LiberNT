@@ -23,6 +23,7 @@ typedef struct _FILE_MAP
 } FILE_MAP, *PFILE_MAP;
 
 FAT_DATA FatData;
+BOOLEAN FatTestRaisedStatus;
 LARGE_INTEGER FatMaxLarge = {.QuadPart = MAXLONGLONG};
 static VCB Vcb;
 static IRP_CONTEXT Context;
