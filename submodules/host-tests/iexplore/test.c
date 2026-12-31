@@ -493,6 +493,9 @@ TestBookmarks(void)
               !strcmp(Text, "[InternetShortcut]\r\nURL=https://example.com/%C3%A9%0D%0AURL=x\r\n"),
           "wrote %s", Text);
     CHECK(!BrowserShortcutText("https://example.com/", Text, 30), "too long for the buffer");
+    CHECK(BrowserShortcutText("https://name:p@ss@example.com:8080/a@b?c@d", Text, sizeof(Text)) &&
+              !strcmp(Text, "[InternetShortcut]\r\nURL=https://example.com:8080/a@b?c@d\r\n"),
+          "the login was kept: %s", Text);
     CHECK(BrowserShortcutText("https://example.com/", Text, sizeof(Text)) &&
               BrowserShortcutUrl(Text, strlen(Text), Url, sizeof(Url)) && !strcmp(Url, "https://example.com/"),
           "read back %s", Url);

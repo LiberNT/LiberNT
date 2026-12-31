@@ -34,6 +34,7 @@ void BrowserSuggestedName(const char *Suggested, const char *Url, char *Name, si
 void BrowserFileName(const char *Disposition, const char *Url, char *Name, size_t Size);
 int BrowserNumberedName(const char *Name, unsigned Number, char *Result, size_t Size);
 int BrowserBookmarkFile(const char *Title, const char *Url, char *Name, size_t Size);
+int BrowserWithoutLogin(const char *Url, char *Result, size_t Size);
 int BrowserShortcutText(const char *Url, char *Text, size_t Size);
 int BrowserShortcutUrl(const char *Text, size_t Length, char *Url, size_t Size);
 int BrowserDownloadPercent(unsigned long long Received, unsigned long long Total);

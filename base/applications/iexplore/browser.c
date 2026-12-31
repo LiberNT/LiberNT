@@ -992,16 +992,11 @@ BrowserBookmarkFile(const char *Title, const char *Url, char *Name, size_t Size)
     Stem[Length] = 0;
     if (!CleanFileName(Stem, Length))
     {
-        const char *Host = strstr(Url, "://"), *User;
+        char Clean[4096];
+        const char *Host = BrowserWithoutLogin(Url, Clean, sizeof(Clean)) ? strstr(Clean, "://") : NULL;
 
         Host = Host ? Host + 3 : "";
         Length = strcspn(Host, "/?#");
-        User = memchr(Host, '@', Length);
-        if (User)
-        {
-            Length -= (size_t)(User + 1 - Host);
-            Host = User + 1;
-        }
         if (Host[0] != '[' && memchr(Host, ':', Length))
             Length = strcspn(Host, ":");
         if (!Length || !Copy(Stem, sizeof(Stem), Host, Length) || !CleanFileName(Stem, Length))
@@ -1012,15 +1007,34 @@ BrowserBookmarkFile(const char *Title, const char *Url, char *Name, size_t Size)
 }
 
 int
+BrowserWithoutLogin(const char *Url, char *Result, size_t Size)
+{
+    const char *Host = strstr(Url, "://"), *End, *Start;
+    size_t Head;
+
+    Host = Host ? Host + 3 : Url;
+    End = Host + strcspn(Host, "/?#");
+    for (Start = End; Host != Url && Start > Host && Start[-1] != '@'; Start--)
+        ;
+    Head = (size_t)(Host - Url);
+    if (Head + strlen(Start) >= Size)
+        return 0;
+    memcpy(Result, Url, Head);
+    memcpy(Result + Head, Start, strlen(Start) + 1);
+    return 1;
+}
+
+int
 BrowserShortcutText(const char *Url, char *Text, size_t Size)
 {
     static const char Head[] = "[InternetShortcut]\r\nURL=", Digits[] = "0123456789ABCDEF";
     size_t Out = sizeof(Head) - 1;
+    char Clean[4096];
 
-    if (Size < sizeof(Head))
+    if (Size < sizeof(Head) || !BrowserWithoutLogin(Url, Clean, sizeof(Clean)))
         return 0;
     memcpy(Text, Head, Out);
-    for (; *Url; Url++)
+    for (Url = Clean; *Url; Url++)
     {
         unsigned char Character = (unsigned char)*Url;
 

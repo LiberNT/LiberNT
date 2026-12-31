@@ -43,6 +43,15 @@ TestList(void)
     Listed("https://duckduckgo.com/", 1);
     Listed("https://duckduckgo.com/?q=private", 0);
     Listed("https://duckduckgo.com/?t=h_&q=private", 0);
+    Listed("https://images.google.com/search?q=private", 0);
+    Listed("https://www.google.co.uk/search?q=private", 0);
+    Listed("https://www.bing.com/search?q=private&form=x", 0);
+    Listed("https://www.bing.com/images/search?view=x&q=private", 0);
+    Listed("https://www.youtube.com/results?search_query=private", 0);
+    Listed("https://search.example/?query=private", 0);
+    Listed("https://a.example/#q=private", 0);
+    Listed("https://a.example/research?page=2&seq=1", 1);
+    Listed("https://a.example/search", 1);
     Listed("file:///C:/secret.html", 0);
     Listed("about:blank", 0);
     Listed("https:///", 0);
@@ -71,6 +80,9 @@ TestList(void)
     CHECK(List && !strncmp(List, "https://s10.example/\t", 21) && strstr(List, "//s3.") && !strstr(List, "//s2."), "the last eight: %s", List);
     free(List);
     CHECK(!StartAdd("", "https://www.google.com/search?q=x", "x"), "a search was added");
+    List = StartAdd("", "https://name:secret@a.example/one?at=x@y", "A");
+    CHECK(List && !strcmp(List, "https://a.example/one?at=x@y\tA\n"), "a login was kept: %s", List);
+    free(List);
 
     memset(Long, 'a', sizeof(Long) - 1);
     Long[sizeof(Long) - 1] = 0;

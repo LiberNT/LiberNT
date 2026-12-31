@@ -203,9 +203,24 @@ BookmarksLoad(void)
 static int
 FindUrl(PCWSTR Url)
 {
+    char Utf8[BM_URL_LENGTH], Clean[BM_URL_LENGTH];
+    PWSTR Wide = NULL;
+    int Index = 0;
+
+    if (ToUtf8(Url, Utf8, sizeof(Utf8)) && BrowserWithoutLogin(Utf8, Clean, sizeof(Clean)))
+        Wide = ToWide(Clean);
+    while (Index < Count && wcscmp(Items[Index].Url, Url) && (!Wide || wcscmp(Items[Index].Url, Wide)))
+        Index++;
+    free(Wide);
+    return Index < Count ? Index : BM_NONE;
+}
+
+static int
+FindPath(PCWSTR Path)
+{
     for (int Index = 0; Index < Count; Index++)
     {
-        if (!wcscmp(Items[Index].Url, Url))
+        if (!_wcsicmp(Items[Index].Path, Path))
             return Index;
     }
     return BM_NONE;
@@ -344,11 +359,12 @@ ItemMenu(int Index, int X, int Y, BOOL Open)
     static const UINT Commands[] = { IDM_OPEN_BOOKMARK, IDS_OPEN_BOOKMARK, IDM_RENAME_BOOKMARK, IDS_RENAME_BOOKMARK,
                                      IDM_REMOVE_BOOKMARK, IDS_REMOVE_BOOKMARK };
     HMENU Menu = CreatePopupMenu();
-    WCHAR Text[128];
+    WCHAR Text[128], Path[MAX_PATH];
     UINT Command;
 
     if (!Menu)
         return;
+    StringCchCopyW(Path, ARRAYSIZE(Path), Items[Index].Path);
     for (size_t Item = Open ? 0 : 2; Item < ARRAYSIZE(Commands); Item += 2)
     {
         if (LoadStringW(Instance, Commands[Item + 1], Text, ARRAYSIZE(Text)))
@@ -356,7 +372,8 @@ ItemMenu(int Index, int X, int Y, BOOL Open)
     }
     Command = TrackPopupMenuEx(Menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, X, Y, MainWindow, NULL);
     DestroyMenu(Menu);
-    if (Index >= Count)
+    Index = FindPath(Path);
+    if (Index == BM_NONE)
         return;
     if (Command == IDM_OPEN_BOOKMARK)
         Callbacks.Open(Items[Index].Url);

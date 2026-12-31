@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "browser.h"
 #include "startpage.h"
 
 typedef struct _TEXT
@@ -165,7 +166,37 @@ StartSite(const char *Url, char *Site, size_t Size)
     return 1;
 }
 
-/* Searches are left out of the list */
+static int
+HasParameter(const char *Path, const char *Name)
+{
+    size_t Length = strlen(Name);
+
+    for (Path = strpbrk(Path, "?&#"); Path; Path = strpbrk(Path + 1, "?&#"))
+    {
+        if (SameStart(Path + 1, Name) && Path[1 + Length] == '=')
+            return 1;
+    }
+    return 0;
+}
+
+static int
+IsSearch(const char *Path)
+{
+    static const char *const Names[] = { "q", "query", "search_query", "wd" };
+    size_t Length = strcspn(Path, "?#");
+
+    for (size_t Index = 0; Index < sizeof(Names) / sizeof(Names[0]); Index++)
+    {
+        if (HasParameter(Path, Names[Index]))
+            return 1;
+    }
+    if (Path[Length] != '?')
+        return 0;
+    if (Length && Path[Length - 1] == '/')
+        Length--;
+    return Length >= 7 && SameStart(Path + Length - 7, "/search");
+}
+
 int
 StartListed(const char *Url)
 {
@@ -176,21 +207,20 @@ StartListed(const char *Url)
         return 0;
     Path = strstr(Url, "://") + 3;
     Path += strcspn(Path, "/?#");
-    if (!strncmp(Site, "google.", 7))
-        return !SameStart(Path, "/search") && !SameStart(Path, "/sorry");
-    if (!strcmp(Site, "html.duckduckgo.com"))
+    if (!strncmp(Site, "google.", 7) && SameStart(Path, "/sorry"))
         return 0;
-    return strcmp(Site, "duckduckgo.com") || (!strstr(Path, "?q=") && !strstr(Path, "&q="));
+    return strcmp(Site, "html.duckduckgo.com") && !IsSearch(Path);
 }
 
 static char *
 Change(const char *List, const char *Url, const char *Title, int Add)
 {
     char Site[START_TITLE_LENGTH], Other[START_TITLE_LENGTH], OldUrl[START_URL_LENGTH], OldTitle[START_TITLE_LENGTH];
+    char Clean[START_URL_LENGTH];
     TEXT Text = { 0 };
     int Count = 0;
 
-    if (!StartSite(Url, Site, sizeof(Site)))
+    if (!StartSite(Url, Site, sizeof(Site)) || !BrowserWithoutLogin(Url, Clean, sizeof(Clean)))
         return NULL;
     AppendText(&Text, "");
     if (Add)
@@ -203,7 +233,7 @@ Change(const char *List, const char *Url, const char *Title, int Add)
             while (Length && ((unsigned char)Title[Length] & 0xC0) == 0x80)
                 Length--;
         }
-        AppendText(&Text, Url);
+        AppendText(&Text, Clean);
         AppendText(&Text, "\t");
         for (size_t Index = 0; Index < Length; Index++)
             Append(&Text, (unsigned char)Title[Index] < 0x20 ? " " : Title + Index, 1);

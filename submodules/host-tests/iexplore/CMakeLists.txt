@@ -19,6 +19,7 @@ add_test(NAME iexplore.html COMMAND iexplore_html)
 
 add_executable(iexplore_start
     start-test.c
+    ${REACTOS_HOST_SOURCE_ROOT}/base/applications/iexplore/browser.c
     ${REACTOS_HOST_SOURCE_ROOT}/base/applications/iexplore/startpage.c)
 target_include_directories(iexplore_start PRIVATE ${REACTOS_HOST_SOURCE_ROOT}/base/applications/iexplore)
 target_compile_options(iexplore_start PRIVATE -Wall -Wextra)
