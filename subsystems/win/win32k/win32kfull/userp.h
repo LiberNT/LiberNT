@@ -189,6 +189,8 @@ struct _W32K_WINDOW
     RECT WindowRect;
     RECT ClientRect;
     RECT NormalRect;
+    /* Where an arranged window was when it was minimized */
+    RECT ArrangedRect;
     POINT MinPosition;
     POINT MaxPosition;
     UNICODE_STRING Text;
@@ -201,6 +203,8 @@ struct _W32K_WINDOW
     HICON SmallIcon;
     HICON SystemSmallIcon;
     PW32K_RGN WindowRegion;
+    /* W32K_ARRANGE_*, 0 for a window that is not arranged; a minimized window keeps it */
+    UCHAR Arrangement;
     /* WindowRegion, or its absence, comes from the monitor of a maximized window and not from the application */
     BOOLEAN MonitorRegion;
     COLORREF LayeredKey;
@@ -384,6 +388,8 @@ typedef struct _W32K_INPUT_MESSAGE
     BOOLEAN WithoutFocus;
     /* Posted to the window of an input sink: no hit test, activation or cursor message goes with it */
     BOOLEAN ToSink;
+    /* Mouse input while a button is held: its window is the one with the capture or below the pointer when it is read */
+    BOOLEAN Held;
     W32K_DELEGATED_STATE Delegated;
     /* What the window said of a translated mouse message, and the message before the translation */
     LONG HitTest;
@@ -602,7 +608,8 @@ typedef enum _W32K_QUEUE_EVENT_TYPE
     W32kQueueEventDestroyImeWindow,
     W32kQueueEventActivateShown,
     W32kQueueEventSetWindowPos,
-    W32kQueueEventUpdateFrame
+    W32kQueueEventUpdateFrame,
+    W32kQueueEventArrange
 } W32K_QUEUE_EVENT_TYPE;
 
 /* How much the caption, the menu bar and the sizing border grew when their metrics changed */
@@ -620,6 +627,7 @@ typedef struct _W32K_QUEUE_EVENT
     HWND Window;
     DWORD OtherThreadId;
     INT ShowCommand;
+    UINT ArrangeKey;
     WINDOWPOS Position;
     W32K_FRAME_CHANGE Frame;
 } W32K_QUEUE_EVENT, *PW32K_QUEUE_EVENT;
@@ -900,6 +908,7 @@ BOOLEAN W32kSameDpiAwareness(_In_ PW32K_WINDOW Window, _In_ PW32K_WINDOW Other);
 NTSTATUS W32kInitializeWindows(VOID);
 VOID W32kInitializeWindowPositions(VOID);
 BOOLEAN NTAPI W32kGetDcEnumClip(_In_ HDC Handle, _Out_ PPOINT Origin, _Out_ PRECT Clip);
+NTSTATUS NTAPI W32kDcPdev(_In_ HDC Handle, _Outptr_ PVOID *Pdev);
 PW32K_WINDOW W32kValidateWindow(_In_opt_ HWND Handle);
 NTSTATUS W32kCreateDesktopWindows(_Inout_ PW32K_DESKTOP Desktop);
 VOID W32kDestroyDesktopWindows(_Inout_ PW32K_DESKTOP Desktop);
@@ -920,6 +929,9 @@ VOID W32kLinkWindowAbove(_Inout_ PW32K_WINDOW Window, _In_ PW32K_WINDOW Sibling)
 PW32K_WINDOW W32kGetDesktopWindow(_In_ PW32K_DESKTOP Desktop);
 HWND NTAPI W32kTopLevelWindow(_In_ HWND Handle);
 BOOLEAN NTAPI W32kWindowScreenRect(_In_ HWND Handle, _Out_ PRECT Rect);
+NTSTATUS NTAPI W32kWindowPresentState(_In_ HWND Handle);
+VOID NTAPI W32kRefreshCompositionFrame(VOID);
+BOOLEAN NTAPI W32kGpuOutputPresent(_Inout_ HWND *Window, _In_ const RECT *Source, _In_ const RECT *Destination, _Out_ PULONG VidPnSourceId);
 BOOLEAN W32kIsChildOf(_In_ PW32K_WINDOW Window, _In_ PW32K_WINDOW Parent);
 LRESULT NTAPI W32kDesktopServerProc(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN KernelLParam);
 LRESULT NTAPI W32kMessageServerProc(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN KernelLParam);
@@ -1047,10 +1059,19 @@ VOID W32kDestroyWindowPalmZones(_In_ PW32K_WINDOW Window);
 INT W32kDwmEscape(_In_ INT InputSize, _In_reads_bytes_opt_(InputSize) const char *Input);
 VOID W32kComposeProcessExit(_In_ PEPROCESS Process);
 VOID W32kCompositionDesktopChanged(VOID);
-VOID W32kCompositionPlacementChanged(_In_ PW32K_WINDOW Window);
+VOID W32kCompositionPlacementChanged(_In_ PW32K_WINDOW Window, _In_ const RECT *OldWindow, _In_ const RECT *OldClient, _In_ BOOLEAN WasShown);
 VOID W32kCompositionWindowHiding(_In_ PW32K_WINDOW Window);
 
+/* motion.c */
+VOID W32kQueryMinimizeRect(_Inout_ PW32K_WINDOW Window);
+VOID W32kAnimateWindowMove(_Inout_ PW32K_WINDOW Window, _In_ const RECT *From);
+
+/* redirect.c */
+VOID W32kCompositionPaintOpened(_In_ PW32K_WINDOW Window);
+VOID W32kCompositionPaintClosed(_In_ PW32K_WINDOW Window);
+
 /* paint.c */
+BOOLEAN W32kTreeAwaitsPaint(_In_ PW32K_WINDOW Window);
 VOID W32kRedrawWindow(_Inout_ PW32K_WINDOW Window, _In_opt_ const W32K_RGN *Region, _In_ ULONG Flags);
 VOID NTAPI W32kSysColorsSet(_In_ PW32K_DESKTOP Desktop);
 VOID NTAPI W32kSettingChanged(_In_ PW32K_DESKTOP Desktop, _In_ UINT Action, _In_ PCWSTR Area);
@@ -1212,6 +1233,7 @@ VOID W32kShellWindowGone(_In_ PW32K_WINDOW Window);
 VOID W32kShellThreadWindowGone(_In_ PW32K_WINDOW Window);
 BOOLEAN W32kIsTaskWindow(_In_ PW32K_WINDOW Window);
 BOOLEAN W32kIsFullScreenWindow(_In_ PW32K_WINDOW Window);
+BOOLEAN W32kAskShellMinimizeRect(_In_ PW32K_WINDOW Window, _In_ UINT Timeout, _Out_ PRECT Rect);
 VOID W32kShellNotifyActivated(_In_ PW32K_WINDOW Window);
 VOID W32kShellNotify(_In_ PW32K_WINDOW Window, _In_ INT Code, _In_ WPARAM HookWParam, _In_ LPARAM HookLParam,
                      _In_ LPARAM WindowLParam, _In_ BOOLEAN HighBit);
@@ -1374,6 +1396,9 @@ VOID W32kPack(_Out_writes_bytes_(Size) PUCHAR Buffer, _In_ SIZE_T Size, _In_ UIN
 NTSTATUS W32kCaptureMessage(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN Ansi, _Outptr_result_maybenull_ PVOID *Copy, _Out_ PSIZE_T CopySize);
 LRESULT W32kReturnMessage(_In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN Ansi, _In_ BOOLEAN InCharacters, _In_reads_bytes_(CopySize) PVOID Copy, _In_ SIZE_T CopySize, _In_ LRESULT Result);
 VOID W32kFreeCapturedMessage(_In_opt_ PVOID Copy);
+BOOLEAN W32kIsMessageDataReadable(_In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN Ansi);
+VOID W32kCheckReturnedNumber(_In_ UINT Message, _In_ LPARAM LParam);
+BOOLEAN W32kIsLateMessageDataReadable(_In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam);
 NTSTATUS W32kPlaceCopyData(_Inout_ COPYDATASTRUCT *Packed, _In_ const COPYDATASTRUCT *Data, _Outptr_result_maybenull_ PVOID *Placed, _Out_ PW32K_POOL_LOCK Lock);
 VOID W32kFreePlacedData(_In_opt_ PVOID Placed, _Inout_ PW32K_POOL_LOCK Lock);
 /* Drawing with kernel buffers for the window manager (gdi/kgdi.c, gdi/shapes.c) */

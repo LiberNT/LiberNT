@@ -266,6 +266,7 @@ NTSTATUS NTAPI W32kResolveDxShare(HANDLE Handle, PULONG GlobalShare)
     return STATUS_SUCCESS;
 }
 
+BOOLEAN W32kIsMinimizing(const W32K_REDIRECTION *Redirection) { (VOID)Redirection; return FALSE; }
 PW32K_THREAD NTAPI W32kGetCurrentThread(VOID) { return CurrentThread; }
 
 BOOLEAN W32kIsLowerIntegrity(PW32K_THREAD W32Thread, PW32K_THREAD Other)
@@ -601,7 +602,7 @@ static VOID TestRetained(VOID)
     HOST_CHECK_MSG(References(&EventA) == 2, "the ready event is held by %ld references", (long)References(&EventA));
     HOST_CHECK(State.PublicationCount == 1 && RChild.Dx.Publication != NULL);
     HOST_CHECK(RChild.Dx.IssuedUpdateId == 1 && RChild.Dx.PublishedUpdateId == 1 && RChild.Dx.ConsumedUpdateId == 0);
-    HOST_CHECK_MSG(Wakes == 1 && RChild.WholeDamaged, "a publication does not wake the compositor");
+    HOST_CHECK_MSG(Wakes == 1 && RChild.LayerDamaged && !RChild.WholeDamaged, "a publication does not wake the compositor");
 
     FillChild(&Out);
     HOST_CHECK(Out.DxGlobalShare == SHARE && Out.DxGeneration == Generation && Out.DxUpdateId == 1);

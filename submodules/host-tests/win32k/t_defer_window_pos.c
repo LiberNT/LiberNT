@@ -37,7 +37,10 @@ VOID NTAPI W32kLeaveUser(VOID)
     LockDepth--;
 }
 BOOLEAN NTAPI W32kIsUserLockedExclusive(VOID) { return LockDepth > 0; }
-VOID W32kCompositionPlacementChanged(PW32K_WINDOW Window) { (VOID)Window; }
+VOID W32kCompositionPlacementChanged(PW32K_WINDOW Window, const RECT *OldWindow, const RECT *OldClient, BOOLEAN WasShown)
+{
+    (VOID)Window; (VOID)OldWindow; (VOID)OldClient; (VOID)WasShown;
+}
 VOID W32kCompositionWindowHiding(PW32K_WINDOW Window) { (VOID)Window; }
 VOID W32kReleaseBootDisplayToWindow(PW32K_WINDOW Window) { (VOID)Window; }
 VOID W32kShowWindowCaret(PW32K_WINDOW Window) { (VOID)Window; }

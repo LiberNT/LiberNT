@@ -1216,9 +1216,12 @@ BOOL WINAPI IsWindowVisible( HWND hwnd )
  */
 BOOL WINAPI IsWindowArranged( HWND hwnd )
 {
-    if (!IsWindow( hwnd )) SetLastError( ERROR_INVALID_PARAMETER );
-    /* TODO: a window snapped to a side or a corner of its monitor is arranged */
-    return FALSE;
+    if (!IsWindow( hwnd ))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    return NtUserCallHwnd( hwnd, NtUserCallHwnd_IsWindowArranged );
 }
 
 

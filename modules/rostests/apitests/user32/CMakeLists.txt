@@ -129,6 +129,7 @@ list(APPEND SOURCE
     ForegroundConsoleMessageBox.c
     ForegroundHideLaunch.c
     ForegroundLaunch.c
+    ForegroundPending.c
     ForegroundRetake.c
     ForegroundRight.c
     ForegroundStartup.c
@@ -144,6 +145,7 @@ list(APPEND SOURCE
     GetKeyboardLayoutName.c
     GetKeyState.c
     MouseCapture.c
+    MovePendingPress.c
     MouseLLNoMotion.c
     MouseMoveExtraInfo.c
     MouseMoveOnWindowChange.c
@@ -282,11 +284,13 @@ list(APPEND SOURCE
     UnhookWinEvent.c
     SendMessageTimeout.c
     SendMessageTimeoutBuffer.c
+    SendMessageBadPointer.c
     SendMessageInvalidNestedPointer.c
     SendMessageNoStructure.c
     ServiceAccountDesktop.c
     ServiceNotification.c
     SendMessageTimeoutHung.c
+    SentWhilePeeking.c
     SetActiveWindow.c
     SetCursorDestroy.c
     SetCursorNoForeground.c
@@ -297,6 +301,8 @@ list(APPEND SOURCE
     SetScrollInfo.c
     SetScrollRange.c
     SetWorkAreaBuffer.c
+    ShowMoved.c
+    SnapArranged.c
     SnapOtherDisplay.c
     StructPadding.c
     SetWindowPlacement.c

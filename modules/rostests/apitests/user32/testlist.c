@@ -130,6 +130,7 @@ extern void func_FontSmoothingSettings(void);
 extern void func_ForegroundConsoleMessageBox(void);
 extern void func_ForegroundHideLaunch(void);
 extern void func_ForegroundLaunch(void);
+extern void func_ForegroundPending(void);
 extern void func_ForegroundRetake(void);
 extern void func_ForegroundRight(void);
 extern void func_ForegroundStartup(void);
@@ -146,6 +147,7 @@ extern void func_GetIconInfo(void);
 extern void func_GetKeyboardLayoutName(void);
 extern void func_GetKeyState(void);
 extern void func_MouseCapture(void);
+extern void func_MovePendingPress(void);
 extern void func_MouseLLNoMotion(void);
 extern void func_MouseMoveExtraInfo(void);
 extern void func_MouseMoveOnWindowChange(void);
@@ -290,11 +292,13 @@ extern void func_ScrollWindowEx(void);
 extern void func_UnhookWinEvent(void);
 extern void func_SendMessageTimeout(void);
 extern void func_SendMessageTimeoutBuffer(void);
+extern void func_SendMessageBadPointer(void);
 extern void func_SendMessageInvalidNestedPointer(void);
 extern void func_SendMessageNoStructure(void);
 extern void func_SendMessageTimeoutHung(void);
 extern void func_ServiceAccountDesktop(void);
 extern void func_ServiceNotification(void);
+extern void func_SentWhilePeeking(void);
 extern void func_SetActiveWindow(void);
 extern void func_SetCursorDestroy(void);
 extern void func_SetCursorNoForeground(void);
@@ -302,6 +306,8 @@ extern void func_SetCursorPos(void);
 extern void func_SetFocus(void);
 extern void func_SetParent(void);
 extern void func_SetProp(void);
+extern void func_ShowMoved(void);
+extern void func_SnapArranged(void);
 extern void func_SnapOtherDisplay(void);
 extern void func_StructPadding(void);
 extern void func_SetScrollInfo(void);
@@ -497,6 +503,7 @@ const struct test winetest_testlist[] =
     { "ForegroundConsoleMessageBox", func_ForegroundConsoleMessageBox },
     { "ForegroundHideLaunch", func_ForegroundHideLaunch },
     { "ForegroundLaunch", func_ForegroundLaunch },
+    { "ForegroundPending", func_ForegroundPending },
     { "ForegroundRetake", func_ForegroundRetake },
     { "ForegroundRight", func_ForegroundRight },
     { "ForegroundStartup", func_ForegroundStartup },
@@ -513,6 +520,7 @@ const struct test winetest_testlist[] =
     { "GetKeyboardLayoutName", func_GetKeyboardLayoutName },
     { "GetKeyState", func_GetKeyState },
     { "MouseCapture", func_MouseCapture },
+    { "MovePendingPress", func_MovePendingPress },
     { "MouseLLNoMotion", func_MouseLLNoMotion },
     { "MouseMoveExtraInfo", func_MouseMoveExtraInfo },
     { "MouseMoveOnWindowChange", func_MouseMoveOnWindowChange },
@@ -657,11 +665,13 @@ const struct test winetest_testlist[] =
     { "UnhookWinEvent", func_UnhookWinEvent },
     { "SendMessageTimeout", func_SendMessageTimeout },
     { "SendMessageTimeoutBuffer", func_SendMessageTimeoutBuffer },
+    { "SendMessageBadPointer", func_SendMessageBadPointer },
     { "SendMessageInvalidNestedPointer", func_SendMessageInvalidNestedPointer },
     { "SendMessageNoStructure", func_SendMessageNoStructure },
     { "SendMessageTimeoutHung", func_SendMessageTimeoutHung },
     { "ServiceAccountDesktop", func_ServiceAccountDesktop },
     { "ServiceNotification", func_ServiceNotification },
+    { "SentWhilePeeking", func_SentWhilePeeking },
     { "SetActiveWindow", func_SetActiveWindow },
     { "SetCursorDestroy", func_SetCursorDestroy },
     { "SetCursorNoForeground", func_SetCursorNoForeground },
@@ -669,6 +679,8 @@ const struct test winetest_testlist[] =
     { "SetFocus", func_SetFocus },
     { "SetParent", func_SetParent },
     { "SetProp", func_SetProp },
+    { "ShowMoved", func_ShowMoved },
+    { "SnapArranged", func_SnapArranged },
     { "SnapOtherDisplay", func_SnapOtherDisplay },
     { "StructPadding", func_StructPadding },
     { "SetScrollInfo", func_SetScrollInfo },

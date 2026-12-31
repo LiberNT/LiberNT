@@ -21,6 +21,7 @@
 #include "userp.h"
 
 #define W32K_TAG_SHELL_HOOK 'hS3W'
+#define W32K_SHELL_HOOKS_ASKED 8
 
 typedef struct _W32K_SHELL_HOOK_WINDOW
 {
@@ -163,6 +164,45 @@ W32kShellNotify(
     W32kThreadLock(Window, &Lock);
     W32kCallHooks(WH_SHELL, Code, HookWParam, HookLParam, NULL, 0, NULL, 0);
     W32kThreadUnlock(&Lock);
+}
+
+/* The first shell window that knows the button of the window answers */
+BOOLEAN
+W32kAskShellMinimizeRect(
+    _In_ PW32K_WINDOW Window,
+    _In_ UINT Timeout,
+    _Out_ PRECT Rect)
+{
+    HWND Asked[W32K_SHELL_HOOKS_ASKED];
+    HWND Handle = W32kWindowHandle(Window);
+    PW32K_SHELL_HOOK_WINDOW Hook;
+    PLIST_ENTRY Entry;
+    BOOLEAN Success;
+    ULONG Count = 0;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    for (Entry = W32kShellHookWindows.Flink; Entry != &W32kShellHookWindows && Count < ARRAYSIZE(Asked);
+         Entry = Entry->Flink)
+    {
+        Hook = CONTAINING_RECORD(Entry, W32K_SHELL_HOOK_WINDOW, Link);
+        ASSERT(Hook->Window != NULL);
+        if (Hook->Window->Desktop == Window->Desktop && Hook->Window != Window)
+            Asked[Count++] = W32kWindowHandle(Hook->Window);
+    }
+    for (Index = 0; Index < Count; Index++)
+    {
+        RtlZeroMemory(Rect, sizeof(*Rect));
+        if (W32kSendMessageTimeout(Asked[Index], W32K_WM_KLUDGEMINRECT, (WPARAM)Handle, (LPARAM)Rect, SMTO_ABORTIFHUNG,
+                                   Timeout, &Success) != 0 && Success)
+        {
+            return TRUE;
+        }
+    }
+    RtlZeroMemory(Rect, sizeof(*Rect));
+    return FALSE;
 }
 
 /* The focus window of the input queue hears of the change, whichever attached thread selected the layout */

@@ -67,6 +67,7 @@ W32kWindowFromScreenPoint(
 typedef struct _W32K_MOUSE_BUTTON_SESSION
 {
     PW32K_THREAD W32kMouseButtonThread;
+    HWND PressedWindow;
     HWND TrackedWindow;
 } W32K_MOUSE_BUTTON_SESSION;
 
@@ -116,6 +117,32 @@ W32kMouseTarget(
     Window = W32kWindowFromScreenPoint(Desktop, Point);
     if (Window == NULL || Window->Thread == NULL || (Window->Flags & W32K_WINDOW_DESKTOP))
         return NULL;
+    return Window;
+}
+
+/* From a press until every button is up the mouse belongs to the thread that got the press, whatever is below the pointer */
+static
+PW32K_WINDOW
+W32kButtonTarget(
+    _In_opt_ PW32K_DESKTOP Desktop,
+    _In_ POINT Point,
+    _Out_ PBOOLEAN Held)
+{
+    PW32K_THREAD Owner = W32kMouseButtonThread;
+    PW32K_WINDOW Window = W32kMouseTarget(Desktop, Point);
+    PW32K_WINDOW Pressed;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    *Held = Owner != NULL;
+    if (Owner == NULL || W32kGetMouseCapture() != NULL)
+        return Window;
+    if (Window != NULL && W32kWindowInput(Window) == W32kThreadInput(Owner))
+        return Window;
+    Pressed = W32kValidateWindow(W32K_FULL_SESSION(W32kMouseButtonSession, W32K_MOUSE_BUTTON_SESSION)->PressedWindow);
+    if (W32kWindowAlive(Pressed) && Pressed->Thread == Owner && W32kWindowInput(Pressed) != NULL)
+        return Pressed;
+    *Held = FALSE;
     return Window;
 }
 
@@ -219,13 +246,15 @@ W32kQueueMouseMove(
     PW32K_INPUT_MESSAGE Last;
     PW32K_INPUT_QUEUE Previous;
     PW32K_INPUT_QUEUE Input;
+    PW32K_INPUT_MESSAGE Entry;
     BOOLEAN ToSink;
+    BOOLEAN Held;
 
     ASSERT(W32kIsUserLockedExclusive());
 
     if (!(W32kMouseKeyFlags() & W32K_MOUSE_BUTTON_FLAGS))
         W32kMouseButtonThread = NULL;
-    Target = W32kMouseTarget(Desktop, Point);
+    Target = W32kButtonTarget(Desktop, Point, &Held);
     W32kEndTrackingElsewhere(Target != NULL ? Target->Thread : NULL);
     ToSink = W32kMouseToSink(Target, W32kGetMouseCapture() != NULL, WM_MOUSEMOVE, W32kMouseKeyFlags(), Point, Time,
                              (LPARAM)ExtraInfo, Source);
@@ -261,10 +290,13 @@ W32kQueueMouseMove(
             Last->Message.pt = Point;
             Last->ExtraInfo = (LPARAM)ExtraInfo;
             Last->Source = *Source;
+            Last->Held = Held;
             return;
         }
     }
-    W32kPostInputMessage(Target, WM_MOUSEMOVE, W32kMouseKeyFlags(), 0, Time, Point, ExtraInfo, 0, QS_MOUSEMOVE, Source);
+    Entry = W32kPostInputMessage(Target, WM_MOUSEMOVE, W32kMouseKeyFlags(), 0, Time, Point, ExtraInfo, 0, QS_MOUSEMOVE, Source);
+    if (Entry != NULL)
+        Entry->Held = Held;
 }
 
 static
@@ -312,7 +344,9 @@ W32kMouseButton(
     _In_ ULONG_PTR ExtraInfo,
     _In_ const INPUT_MESSAGE_SOURCE *Source)
 {
+    PW32K_INPUT_MESSAGE Entry;
     PW32K_WINDOW Target;
+    BOOLEAN Held;
     WORD Buttons;
     POINT Point;
 
@@ -329,18 +363,27 @@ W32kMouseButton(
         return;
     }
     W32kGetCursorPosition(&Point);
-    Target = W32kMouseTarget(Desktop, Point);
+    Target = W32kButtonTarget(Desktop, Point, &Held);
     if (Buttons == 0)
+    {
         W32kMouseButtonThread = NULL;
+    }
     else if (Down && W32kMouseButtonThread == NULL && Target != NULL)
+    {
         W32kMouseButtonThread = Target->Thread;
+        W32K_FULL_SESSION(W32kMouseButtonSession, W32K_MOUSE_BUTTON_SESSION)->PressedWindow = W32kWindowHandle(Target);
+    }
     if (W32kMouseToSink(Target, W32kGetMouseCapture() != NULL, Message, MAKEWPARAM(W32kMouseKeyFlags(), XButton), Point, Time,
                         (LPARAM)ExtraInfo, Source))
         return;
     if (Target != NULL && !W32kDelegateMouse(Target, Message, MAKEWPARAM(W32kMouseKeyFlags(), XButton), Time, Point,
                                              (LPARAM)ExtraInfo, Source))
-        W32kPostInputMessage(Target, Message, MAKEWPARAM(W32kMouseKeyFlags(), XButton), 0, Time, Point, ExtraInfo, 0,
-                             QS_MOUSEBUTTON, Source);
+    {
+        Entry = W32kPostInputMessage(Target, Message, MAKEWPARAM(W32kMouseKeyFlags(), XButton), 0, Time, Point, ExtraInfo, 0,
+                                     QS_MOUSEBUTTON, Source);
+        if (Entry != NULL)
+            Entry->Held = Held;
+    }
 }
 
 static
@@ -727,7 +770,10 @@ W32kReplayMenuMouse(
         {
             Queue->LastClick.message = 0;
             if (W32kMouseButtonThread == Queue->Thread)
+            {
                 W32kMouseButtonThread = Target->Thread;
+                W32K_FULL_SESSION(W32kMouseButtonSession, W32K_MOUSE_BUTTON_SESSION)->PressedWindow = W32kWindowHandle(Target);
+            }
         }
         Entry->Message.hwnd = W32kWindowHandle(Target);
         if (TargetQueue == Queue)
@@ -905,8 +951,16 @@ W32kTranslateInputLocked(
     ASSERT(!Entry->Busy);
     ASSERT(!Entry->Dead);
 
+    Window = W32kValidateWindow(Entry->Message.hwnd);
+    if (Entry->Held && W32kWindowAlive(Window))
+    {
+        if (Input->Capture == NULL)
+            Window = W32kWindowFromScreenPoint(Window->Desktop, Entry->Message.pt);
+        else if (((PW32K_WINDOW)Input->Capture)->Thread == Queue->Thread)
+            Window = (PW32K_WINDOW)Input->Capture;
+        Entry->Message.hwnd = W32kWindowHandle(Window);
+    }
     Raw = Entry->Message;
-    Window = W32kValidateWindow(Raw.hwnd);
     if (Window == NULL || Window->Thread != Queue->Thread)
     {
         W32kFreeInputMessage(Entry);

@@ -334,6 +334,25 @@ W32kCaptureCalcSize(
     return STATUS_SUCCESS;
 }
 
+/* Raises when a byte of the range cannot be read */
+static
+VOID
+W32kTouchUserData(
+    _In_ LPARAM Address,
+    _In_ SIZE_T Size)
+{
+    const volatile UCHAR *Bytes = (const volatile UCHAR *)Address;
+    SIZE_T Offset;
+
+    PAGED_CODE();
+    ASSERT(Size != 0);
+
+    ProbeForRead((PVOID)Address, Size, 1);
+    (VOID)Bytes[0];
+    for (Offset = PAGE_SIZE - BYTE_OFFSET(Address); Offset < Size; Offset += PAGE_SIZE)
+        (VOID)Bytes[Offset];
+}
+
 static
 NTSTATUS
 W32kCaptureCopyData(
@@ -350,6 +369,9 @@ W32kCaptureCopyData(
     {
         ProbeForRead((PVOID)LParam, sizeof(Data), 1);
         Data = *(const COPYDATASTRUCT *)LParam;
+        /* A size that is not there fails before anything is allocated for it */
+        if (Data.lpData != NULL && Data.cbData != 0)
+            W32kTouchUserData((LPARAM)Data.lpData, Data.cbData);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -361,7 +383,7 @@ W32kCaptureCopyData(
     if (Data.lpData == NULL)
         Data.cbData = 0;
     if ((SIZE_T)Data.cbData > MAXSIZE_T - sizeof(Data))
-        return STATUS_INVALID_PARAMETER;
+        return STATUS_ACCESS_VIOLATION;
 
     Status = W32kAllocateCopy(sizeof(Data) + Data.cbData, Copy);
     if (!NT_SUCCESS(Status))
@@ -576,6 +598,7 @@ W32kFixedMessageSize(
             return sizeof(MDINEXTMENU);
         case WM_SIZING:
         case WM_MOVING:
+        case W32K_WM_KLUDGEMINRECT:
         case EM_SETRECT:
         case EM_SETRECTNP:
             return sizeof(RECT);
@@ -599,6 +622,140 @@ W32kFixedMessageSize(
         default:
             return 0;
     }
+}
+
+/* Tells whether the data of a message can be read; a message whose data cannot be is not delivered to any window */
+BOOLEAN
+W32kIsMessageDataReadable(
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam,
+    _In_ BOOLEAN Ansi)
+{
+    BOOLEAN Readable = TRUE;
+    SIZE_T Size;
+
+    PAGED_CODE();
+
+    if (LParam == 0)
+        return TRUE;
+    switch (Message)
+    {
+        case WM_SETTEXT:
+        case WM_WININICHANGE:
+        case WM_DEVMODECHANGE:
+        case EM_REPLACESEL:
+        case CB_DIR:
+        case LB_DIR:
+        case LB_ADDFILE:
+            Size = sizeof(UCHAR);
+            break;
+        case WM_GETTEXT:
+        case WM_ASKCBFORMATNAME:
+            Size = min((SIZE_T)WParam, MAXLONG) * (Ansi ? sizeof(CHAR) : sizeof(WCHAR));
+            break;
+        case EM_GETLINE:
+            Size = sizeof(WORD);
+            break;
+        case LB_GETSELITEMS:
+            Size = min((SIZE_T)WParam, MAXLONG / sizeof(UINT)) * sizeof(UINT);
+            break;
+        case WM_DEVICECHANGE:
+            Size = sizeof(DEV_BROADCAST_HDR);
+            break;
+        case WM_MDICREATE:
+            Size = sizeof(MDICREATESTRUCTW);
+            break;
+        case LB_GETITEMRECT:
+            Size = sizeof(RECT);
+            break;
+        case WM_NCCALCSIZE:
+            Size = WParam != 0 ? sizeof(NCCALCSIZE_PARAMS) : sizeof(RECT);
+            break;
+        case WM_NCCREATE:
+        case WM_CREATE:
+            Size = sizeof(CREATESTRUCTW);
+            break;
+        case WM_COPYDATA:
+            Size = sizeof(COPYDATASTRUCT);
+            break;
+        default:
+            Size = W32kFixedMessageSize(Message);
+            break;
+    }
+    if (Size == 0)
+        return TRUE;
+    _SEH2_TRY
+    {
+        W32kTouchUserData(LParam, Size);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Readable = FALSE;
+    }
+    _SEH2_END;
+    return Readable;
+}
+
+/* The numbers a window of the calling thread returned through a pointer that takes none are lost with an error */
+VOID
+W32kCheckReturnedNumber(
+    _In_ UINT Message,
+    _In_ LPARAM LParam)
+{
+    BOOLEAN Writable = TRUE;
+
+    PAGED_CODE();
+
+    if (LParam == 0 ||
+        (Message != WM_MDIGETACTIVE && Message != EM_GETSEL && Message != SBM_GETRANGE && Message != CB_GETEDITSEL))
+        return;
+    _SEH2_TRY
+    {
+        W32kTouchUserData(LParam, sizeof(DWORD));
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Writable = FALSE;
+    }
+    _SEH2_END;
+    if (!Writable)
+        W32kSetLastError(ERROR_NOACCESS);
+}
+
+/* The data that is read only once the window is called: a send to a window of its own thread succeeds without it */
+BOOLEAN
+W32kIsLateMessageDataReadable(
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam)
+{
+    COPYDATASTRUCT Data;
+    BOOLEAN Readable = TRUE;
+
+    PAGED_CODE();
+
+    if (LParam == 0 || (Message != WM_COPYDATA && Message != EM_SETTABSTOPS && Message != LB_SETTABSTOPS))
+        return TRUE;
+    _SEH2_TRY
+    {
+        if (Message != WM_COPYDATA)
+        {
+            if (WParam != 0)
+                W32kTouchUserData(LParam, min((SIZE_T)WParam, MAXLONG / sizeof(UINT)) * sizeof(UINT));
+            _SEH2_LEAVE;
+        }
+        ProbeForRead((PVOID)LParam, sizeof(Data), 1);
+        Data = *(const COPYDATASTRUCT *)LParam;
+        if (Data.lpData != NULL && Data.cbData != 0)
+            W32kTouchUserData((LPARAM)Data.lpData, Data.cbData);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Readable = FALSE;
+    }
+    _SEH2_END;
+    return Readable;
 }
 
 /*
@@ -625,7 +782,7 @@ W32kCaptureMessage(
 
     /* Only the thread of the window can send it a creation without data */
     if (LParam == 0 && Message == WM_CREATE)
-        return STATUS_INVALID_PARAMETER;
+        return STATUS_ACCESS_DENIED;
     if (LParam == 0 && Message != EM_GETSEL && Message != SBM_GETRANGE && Message != CB_GETEDITSEL)
         return STATUS_SUCCESS;
 
@@ -934,6 +1091,7 @@ W32kReturnMessage(
             case CB_GETDROPPEDCONTROLRECT:
             case WM_SIZING:
             case WM_MOVING:
+            case W32K_WM_KLUDGEMINRECT:
                 W32kWriteUser(LParam, Copy, sizeof(RECT));
                 break;
             case WM_MDIGETACTIVE:
@@ -972,7 +1130,7 @@ W32kReturnMessage(
         Status = _SEH2_GetExceptionCode();
     }
     _SEH2_END;
-    if (!NT_SUCCESS(Status))
+    if (!NT_SUCCESS(Status) && Message != EM_GETRECT && Message != CB_GETDROPPEDCONTROLRECT)
         W32kSetLastNtError(Status);
     return Returned;
 }

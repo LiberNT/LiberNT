@@ -53,6 +53,8 @@ PW32K_DESKTOP NTAPI W32kGetInputDesktop(VOID) { return (PW32K_DESKTOP)&DesktopOb
 PW32K_WINDOW W32kGetDesktopWindow(PW32K_DESKTOP Object) { HOST_CHECK(Object == (PW32K_DESKTOP)&DesktopObject); return &Desktop; }
 BOOLEAN W32kWindowAlive(PW32K_WINDOW Window) { return Window != NULL && Window != Dead; }
 BOOLEAN W32kIsFrameWindow(PW32K_COMPOSE_SESSION Session, PW32K_WINDOW Window) { return Session == &State && (Window->Style & WS_VISIBLE) != 0; }
+BOOLEAN W32kIsMinimizing(const W32K_REDIRECTION *Redirection) { (VOID)Redirection; return FALSE; }
+BOOLEAN W32kIsMoving(const W32K_REDIRECTION *Redirection) { (VOID)Redirection; return FALSE; }
 BOOLEAN W32kIsPointerComposed(VOID) { return PointerComposed; }
 VOID NTAPI W32kGetCursorPosition(PPOINT Position) { *Position = PointerPosition; }
 ULONG NTAPI W32kDCompositionQueryWindowTargets(HWND Window) { return Target != NULL && Window == W32kWindowHandle(Target); }

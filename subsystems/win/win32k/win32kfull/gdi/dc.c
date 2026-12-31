@@ -2948,6 +2948,26 @@ W32kGetDcEnumClip(
     return TRUE;
 }
 
+NTSTATUS
+NTAPI
+W32kDcPdev(
+    _In_ HDC Handle,
+    _Outptr_ PVOID *Pdev)
+{
+    PW32K_DC Dc = W32kReferenceDc(Handle);
+    W32K_DC_KIND Kind;
+
+    PAGED_CODE();
+
+    *Pdev = NULL;
+    if (Dc == NULL)
+        return STATUS_INVALID_PARAMETER;
+    Kind = Dc->Kind;
+    *Pdev = Dc->Pdev;
+    W32kDereferenceGdiObject(Dc);
+    return Kind == W32kDcDisplay && *Pdev != NULL ? STATUS_SUCCESS : STATUS_INVALID_HANDLE;
+}
+
 INT
 APIENTRY
 NtGdiGetRandomRgn(

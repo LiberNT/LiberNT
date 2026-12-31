@@ -7,6 +7,7 @@
 
 #include "userp.h"
 #include "composep.h"
+#include "arrange.h"
 #include "placement.h"
 #include <libernt/dwmframe.h>
 
@@ -143,6 +144,28 @@ W32kWindowScreenRect(
     return TRUE;
 }
 
+NTSTATUS
+NTAPI
+W32kWindowPresentState(
+    _In_ HWND Handle)
+{
+    PW32K_WINDOW Window;
+
+    ASSERT(W32kIsUserLocked());
+
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+        return STATUS_INVALID_HANDLE;
+    if (Window->ClientRect.left >= Window->ClientRect.right || Window->ClientRect.top >= Window->ClientRect.bottom)
+        return STATUS_GRAPHICS_PRESENT_OCCLUDED;
+    for (; Window != NULL; Window = Window->Parent)
+    {
+        if (!(Window->Style & WS_VISIBLE) || (Window->Style & WS_MINIMIZE))
+            return STATUS_GRAPHICS_PRESENT_OCCLUDED;
+    }
+    return STATUS_SUCCESS;
+}
+
 static
 HWND
 W32kViewHandle(
@@ -183,6 +206,8 @@ W32kUpdateWindowView(
                                    W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE);
     if (Window->Flags & W32K_WINDOW_NCACTIVATED)
         View->Flags |= W32K_WINDOW_VIEW_NCACTIVE;
+    if (W32kIsWindowArranged(Window))
+        View->Flags |= W32K_WINDOW_VIEW_ARRANGED;
     View->Instance = Window->Instance;
     View->WindowProc = Window->WindowProc;
     View->ProcIndex = Window->ProcIndex;

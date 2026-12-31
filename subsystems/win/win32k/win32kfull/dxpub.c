@@ -14,23 +14,6 @@
 #define W32K_DX_UPDATE_FLAGS (DWM_DX_PUBLISH_PREMULTIPLIED | DWM_DX_UPDATE_PREMULTIPLIED)
 
 static
-BOOLEAN
-W32kIntersectRectl(
-    _Out_ PRECTL Out,
-    _In_ const RECTL *First,
-    _In_ const RECTL *Second)
-{
-    Out->left = max(First->left, Second->left);
-    Out->top = max(First->top, Second->top);
-    Out->right = min(First->right, Second->right);
-    Out->bottom = min(First->bottom, Second->bottom);
-    if (Out->left < Out->right && Out->top < Out->bottom)
-        return TRUE;
-    RtlZeroMemory(Out, sizeof(*Out));
-    return FALSE;
-}
-
-static
 ULONGLONG
 W32kNextDxUpdateId(
     _Inout_ PW32K_COMPOSE_SESSION State)
@@ -191,6 +174,21 @@ W32kWakeDxSurface(
     W32kUnlockDamage(State);
 }
 
+/* A new frame changes the pixels of the client area, and nothing of the window around them */
+static
+VOID
+W32kWakeDxLayer(
+    _Inout_ PW32K_COMPOSE_SESSION State,
+    _Inout_ PW32K_REDIRECTION Redirection)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Redirection->LayerDamaged = TRUE;
+    W32kLockDamage(State);
+    W32kAddDamageLocked(State, NULL, FALSE);
+    W32kUnlockDamage(State);
+}
+
 static
 VOID
 W32kCompleteDxPublication(
@@ -215,6 +213,8 @@ W32kCompleteDxPublication(
         if (Publication->UpdateId > Redirection->Dx.ConsumedUpdateId)
             Redirection->Dx.ConsumedUpdateId = Publication->UpdateId;
     }
+    if (Redirection != NULL && Redirection->Motion.Frame.Publication == Publication)
+        Redirection->Motion.Frame.Publication = NULL;
     KeSetEvent(Publication->ReadyEvent, IO_NO_INCREMENT, FALSE);
     ObDereferenceObject(Publication->ReadyEvent);
     RemoveEntryList(&Publication->Link);
@@ -263,7 +263,7 @@ W32kReplaceDxSurface(
     {
         ASSERT(Publication->Retained);
         Dx->Publication = NULL;
-        if (!Publication->Delivered || Publication->Idle)
+        if (Publication != Redirection->Motion.Frame.Publication && (!Publication->Delivered || Publication->Idle))
             W32kCompleteDxPublication(State, Publication);
     }
     if (Dx->ReadyEvent != NULL)
@@ -275,6 +275,43 @@ W32kReplaceDxSurface(
     RtlZeroMemory(Dx, sizeof(*Dx));
     if (Shown && Wake)
         W32kWakeDxSurface(State, Redirection);
+}
+
+/* The animation of a minimized window shows the frame it started with, whatever the program publishes meanwhile */
+VOID
+W32kKeepMotionFrame(
+    _Inout_ PW32K_REDIRECTION Redirection)
+{
+    PW32K_DX_SURFACE Frame = &Redirection->Motion.Frame;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(W32kIsMinimizing(Redirection));
+    ASSERT(Frame->GlobalShare == 0);
+    ASSERT(Frame->Publication == NULL);
+
+    if (!W32kHasDxContent(Redirection) || W32kIsFrameMerged(&Redirection->Dx))
+        return;
+    *Frame = Redirection->Dx;
+    Frame->ReadyEvent = NULL;
+    Frame->DirectWriter = NULL;
+}
+
+VOID
+W32kReleaseMotionFrame(
+    _Inout_ PW32K_COMPOSE_SESSION State,
+    _Inout_ PW32K_REDIRECTION Redirection)
+{
+    PW32K_DX_PUBLICATION Publication = Redirection->Motion.Frame.Publication;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    RtlZeroMemory(&Redirection->Motion.Frame, sizeof(Redirection->Motion.Frame));
+    if (Publication == NULL || Publication == Redirection->Dx.Publication)
+        return;
+    ASSERT(!Publication->Retired);
+    if (!Publication->Delivered || Publication->Idle)
+        W32kCompleteDxPublication(State, Publication);
 }
 
 VOID
@@ -295,6 +332,7 @@ W32kFreeDxSurface(
         W32kFlipEvent(State);
     if (Redirection->Dx.DirectPresents != 0)
         W32kSetDirectPresents(Redirection, 0);
+    W32kReleaseMotionFrame(State, Redirection);
     Redirection->Dx.Publication = NULL;
     for (Entry = State->Publications.Flink; Entry != &State->Publications; Entry = Next)
     {
@@ -461,6 +499,97 @@ W32kDxDrawnArea(
     Area->bottom = Area->top + (Native ? (LONG)Dx->Info.Height : Source->ClientRect.bottom - Source->ClientRect.top);
 }
 
+static
+VOID
+W32kExportDxSurface(
+    _Inout_ PW32K_DX_SURFACE Dx,
+    _In_ BOOLEAN Merged,
+    _Inout_ PDWM_WIN Out)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Out->DxGlobalShare = Dx->GlobalShare;
+    Out->DxGeneration = Dx->Generation;
+    Out->DxAdapterLuid = Dx->AdapterLuid;
+    Out->DxUpdateId = Merged ? 0 : Dx->PublishedUpdateId;
+    Out->DxWidth = Dx->Info.Width;
+    Out->DxHeight = Dx->Info.Height;
+    Out->DxPitch = Dx->Info.Pitch;
+    Out->DxFormat = Dx->Info.Format;
+    Out->DxSourceX = Dx->SourceX;
+    Out->DxSourceY = Dx->SourceY;
+    Out->DxSourceWidth = Dx->SourceWidth;
+    Out->DxSourceHeight = Dx->SourceHeight;
+    Out->DxRotation = Dx->Rotation;
+    Out->DxColorSpace = Dx->ColorSpace;
+    if (Dx->Flags & DWM_DX_PUBLISH_PREMULTIPLIED)
+        Out->LayerFlags |= DWM_WINDOW_DX_PREMULTIPLIED_ALPHA;
+    if (Dx->Flags & DWM_DX_PUBLISH_RETAINED)
+        Out->LayerFlags |= DWM_WINDOW_DX_RETAINED;
+    if (Dx->Flags & DWM_DX_PUBLISH_SCANOUT)
+        Out->LayerFlags |= DWM_WINDOW_DX_SCANOUT;
+    if (Dx->Flags & DWM_DX_PUBLISH_FLIP)
+        Out->LayerFlags |= DWM_WINDOW_DX_FLIP;
+    if (Dx->Flags & DWM_DX_PUBLISH_UNSCALED)
+        Out->LayerFlags |= DWM_WINDOW_DX_UNSCALED;
+    if (Dx->Publication != NULL && !Merged)
+    {
+        ASSERT(Dx->Publication->UpdateId == Dx->PublishedUpdateId);
+        Dx->Publication->Delivered = TRUE;
+        Dx->Publication->Idle = FALSE;
+    }
+}
+
+static
+VOID
+W32kFillMotionFrameDx(
+    _Inout_ PW32K_REDIRECTION Redirection,
+    _Inout_ PDWM_WIN Out)
+{
+    PW32K_MOTION Motion = &Redirection->Motion;
+    PW32K_DX_SURFACE Dx = &Motion->Frame;
+    RECTL Backing;
+    RECTL Client;
+    RECTL Layer;
+    RECTL Clip;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(W32kIsMinimizing(Redirection));
+
+    if (Dx->GlobalShare == 0)
+        return;
+    Client.left = Motion->ClientRect.left - Motion->WindowRect.left;
+    Client.top = Motion->ClientRect.top - Motion->WindowRect.top;
+    Client.right = Motion->ClientRect.right - Motion->WindowRect.left;
+    Client.bottom = Motion->ClientRect.bottom - Motion->WindowRect.top;
+    Backing.left = 0;
+    Backing.top = 0;
+    Backing.right = Out->cx;
+    Backing.bottom = Out->cy;
+    (VOID)W32kIntersectRectl(&Clip, &Client, &Backing);
+    Out->DxClip = Clip;
+    Out->DxClientX = Client.left;
+    Out->DxClientY = Client.top;
+    Out->DxDrawWidth = (ULONG)(Client.right - Client.left);
+    Out->DxDrawHeight = (ULONG)(Client.bottom - Client.top);
+    if (Dx->Flags & DWM_DX_PUBLISH_LAYER)
+    {
+        Out->DxClientX += Dx->LayerX;
+        Out->DxClientY += Dx->LayerY;
+        Layer.left = Dx->LayerClip.left + Client.left;
+        Layer.top = Dx->LayerClip.top + Client.top;
+        Layer.right = Dx->LayerClip.right + Client.left;
+        Layer.bottom = Dx->LayerClip.bottom + Client.top;
+        (VOID)W32kIntersectRectl(&Out->DxClip, &Clip, &Layer);
+    }
+    if ((Dx->Flags & DWM_DX_PUBLISH_LAYER) || Dx->Info.Version == DWM_DX_SURFACE_INFO_VERSION)
+    {
+        Out->DxDrawWidth = Dx->Info.Width;
+        Out->DxDrawHeight = Dx->Info.Height;
+    }
+    W32kExportDxSurface(Dx, FALSE, Out);
+}
+
 VOID
 W32kFillFrameDx(
     _Inout_ PW32K_COMPOSE_SESSION State,
@@ -480,6 +609,11 @@ W32kFillFrameDx(
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
 
+    if (W32kIsMinimizing(Redirection))
+    {
+        W32kFillMotionFrameDx(Redirection, Out);
+        return;
+    }
     if (!W32kHasDxContent(Redirection))
         return;
     ASSERT(TopLevel != NULL);
@@ -522,38 +656,9 @@ W32kFillFrameDx(
         (VOID)W32kIntersectRectl(&Out->DxClip, &Backing, &Clip);
     }
 
-    Out->DxGlobalShare = Dx->GlobalShare;
-    Out->DxGeneration = Dx->Generation;
-    Out->DxAdapterLuid = Dx->AdapterLuid;
-    Out->DxUpdateId = Merged ? 0 : Dx->PublishedUpdateId;
-    Out->DxWidth = Dx->Info.Width;
-    Out->DxHeight = Dx->Info.Height;
-    Out->DxPitch = Dx->Info.Pitch;
-    Out->DxFormat = Dx->Info.Format;
-    Out->DxSourceX = Dx->SourceX;
-    Out->DxSourceY = Dx->SourceY;
-    Out->DxSourceWidth = Dx->SourceWidth;
-    Out->DxSourceHeight = Dx->SourceHeight;
-    Out->DxRotation = Dx->Rotation;
-    Out->DxColorSpace = Dx->ColorSpace;
+    W32kExportDxSurface(Dx, Merged, Out);
     if (!Merged)
         W32kFillFrameDxDirty(Dx, Out);
-    if (Dx->Flags & DWM_DX_PUBLISH_PREMULTIPLIED)
-        Out->LayerFlags |= DWM_WINDOW_DX_PREMULTIPLIED_ALPHA;
-    if (Dx->Flags & DWM_DX_PUBLISH_RETAINED)
-        Out->LayerFlags |= DWM_WINDOW_DX_RETAINED;
-    if (Dx->Flags & DWM_DX_PUBLISH_SCANOUT)
-        Out->LayerFlags |= DWM_WINDOW_DX_SCANOUT;
-    if (Dx->Flags & DWM_DX_PUBLISH_FLIP)
-        Out->LayerFlags |= DWM_WINDOW_DX_FLIP;
-    if (Dx->Flags & DWM_DX_PUBLISH_UNSCALED)
-        Out->LayerFlags |= DWM_WINDOW_DX_UNSCALED;
-    if (Dx->Publication != NULL && !Merged)
-    {
-        ASSERT(Dx->Publication->UpdateId == Dx->PublishedUpdateId);
-        Dx->Publication->Delivered = TRUE;
-        Dx->Publication->Idle = FALSE;
-    }
 }
 
 static
@@ -961,7 +1066,7 @@ W32kDxPublish(
     if (!(Request->Flags & DWM_DX_PUBLISH_FLIP))
         InterlockedExchange(&State->FrameSeen, TRUE);
     if (!W32kFlipPublish(State, Source, Redirection, Request, Primary, &Status))
-        W32kWakeDxSurface(State, Redirection);
+        W32kWakeDxLayer(State, Redirection);
     return Status;
 }
 
@@ -1051,7 +1156,7 @@ W32kDxUpdate(
     W32kForgetDxDirty(Dx);
     Dx->PublishedUpdateId = Request->UpdateId;
     InterlockedExchange(&State->FrameSeen, TRUE);
-    W32kWakeDxSurface(State, Redirection);
+    W32kWakeDxLayer(State, Redirection);
     return STATUS_SUCCESS;
 }
 
@@ -1204,7 +1309,8 @@ W32kDxCompositorAction(
         {
             if (!Publication->Retained || !Publication->Delivered)
                 return STATUS_INVALID_PARAMETER;
-            if (Redirection != NULL && Redirection->Dx.Publication == Publication)
+            if (Redirection != NULL && (Redirection->Dx.Publication == Publication ||
+                                        Redirection->Motion.Frame.Publication == Publication))
                 Publication->Idle = TRUE;
             else
                 W32kCompleteDxPublication(State, Publication);

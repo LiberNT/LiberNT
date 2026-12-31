@@ -6,6 +6,7 @@
  */
 
 #include "userp.h"
+#include "arrange.h"
 
 #define W32K_ACTIVATE_MINIMIZED 0x20
 #define W32K_TAG_FOREGROUND_GRANT 'fC3W'
@@ -967,6 +968,16 @@ W32kProcessQueueEvents(
                 W32kThreadUnlock(&Lock);
             }
         }
+        else if (Event->Type == W32kQueueEventArrange)
+        {
+            Window = W32kValidateWindow(Event->Window);
+            if (W32kWindowAlive(Window) && Window->Thread == Queue->Thread)
+            {
+                W32kThreadLock(Window, &Lock);
+                W32kArrangeByKey(Window, Event->ArrangeKey);
+                W32kThreadUnlock(&Lock);
+            }
+        }
         else if (Event->Type == W32kQueueEventActivateShown)
         {
             Window = W32kValidateWindow(Event->Window);
@@ -1369,6 +1380,7 @@ W32kActivateOtherWindow(
     PW32K_INPUT_QUEUE Input = W32kThreadInput(W32Thread);
     PW32K_WINDOW Foreground;
     PW32K_WINDOW Other;
+    BOOLEAN Free;
 
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
@@ -1376,6 +1388,9 @@ W32kActivateOtherWindow(
     if (Input == NULL || (PW32K_WINDOW)Input->Active != Window)
         return;
     Foreground = W32kGetForegroundWindow();
+    /* A queue that was given the foreground keeps it until its thread activates the window, except from a minimized one */
+    Free = W32kGetForegroundInputQueue() == NULL || ((Window->Style & WS_MINIMIZE) && Foreground == NULL);
+    ASSERT(!Free || Foreground == NULL);
     Other = W32kActivatableOwner(Window);
     if (Other == NULL && Foreground == Window)
     {
@@ -1389,16 +1404,16 @@ W32kActivateOtherWindow(
     if (Other != NULL && W32kWindowInput(Other) != Input)
     {
         /* The foreground the window held passes to the other queue; otherwise only this queue goes inactive */
-        if (Foreground == NULL || Foreground == Window)
+        if (Free || Foreground == Window)
         {
             W32kSetForegroundOtherQueue(Other);
-            if (Foreground == NULL && (PW32K_WINDOW)Input->Active == Window)
+            if (Free && (PW32K_WINDOW)Input->Active == Window)
                 W32kActivateLocked(Input, NULL, FALSE, TRUE, 0, NULL);
             return;
         }
         Other = NULL;
     }
-    if (Foreground == NULL || Foreground == Window)
+    if (Free || Foreground == Window)
         W32kSetForegroundLocked(W32Thread, Other, FALSE);
     else
         W32kActivateLocked(Input, Other, FALSE, TRUE, 0, NULL);
@@ -1480,6 +1495,32 @@ W32kPostShowWindowEvent(
     Event->Type = W32kQueueEventShowWindow;
     Event->Window = W32kWindowHandle(Window);
     Event->ShowCommand = Command;
+    InsertTailList(&Queue->Events, &Event->Link);
+    W32kWakeQueue(Queue, W32K_QS_EVENT);
+    return TRUE;
+}
+
+BOOLEAN
+W32kPostArrangeEvent(
+    _In_ PW32K_WINDOW Window,
+    _In_ UINT Vk)
+{
+    PW32K_QUEUE Queue;
+    PW32K_QUEUE_EVENT Event;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (!W32kWindowAlive(Window) || Window->Thread == NULL)
+        return FALSE;
+    Queue = W32kThreadQueue(Window->Thread);
+    if (Queue == NULL || Queue->Exiting)
+        return FALSE;
+    Event = ExAllocatePoolZero(PagedPool, sizeof(*Event), W32K_TAG_QUEUE_EVENT);
+    if (Event == NULL)
+        return FALSE;
+    Event->Type = W32kQueueEventArrange;
+    Event->Window = W32kWindowHandle(Window);
+    Event->ArrangeKey = Vk;
     InsertTailList(&Queue->Events, &Event->Link);
     W32kWakeQueue(Queue, W32K_QS_EVENT);
     return TRUE;

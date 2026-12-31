@@ -147,7 +147,7 @@ static void Test_Scenario(int Scenario, const char *What)
     DWORD Code = 0xdeadbeef;
 
     GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
-    wsprintfW(CommandLine, L"\"%s\" scenario %d", Path, Scenario);
+    wsprintfW(CommandLine, L"\"%s\" ProcessExitThreads scenario %d", Path, Scenario);
     if (!CreateProcessW(Path, CommandLine, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Process))
     {
         ok(0, "%s: CreateProcess failed: %lu\n", What, GetLastError());

@@ -391,6 +391,8 @@ W32kClientCallHwnd(
         return (View->Flags & W32K_WINDOW_UNICODE) != 0;
     case NtUserCallHwnd_IsWindowVisible:
         return W32kClientIsVisible(Window);
+    case NtUserCallHwnd_IsWindowArranged:
+        return (View->Flags & W32K_WINDOW_VIEW_ARRANGED) != 0;
     case NtUserCallHwnd_GetWindowTextLength:
         return View->TextLength;
     case NtUserCallHwnd_GetDpiForWindow:

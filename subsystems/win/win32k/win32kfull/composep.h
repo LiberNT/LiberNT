@@ -16,6 +16,8 @@
 #define W32K_DX_LAYER_DIMENSION_LIMIT 16384
 #define W32K_DX_MAX_PUBLICATIONS (2 * DWM_MAX_SURFACES)
 #define W32K_HOLD_RETRY_MS 4
+/* How long the screen waits for a window that has not finished painting */
+#define W32K_HELD_PICTURE_TIME 10000000LL
 #define W32K_FIRST_DRAW_MS 100
 #define W32K_MAX_CHILD_FRAMES (DWM_MAX_WINDOWS - DWM_MAX_TOP_LEVEL_WINDOWS)
 
@@ -83,6 +85,56 @@ typedef struct _W32K_DWM_BLUR
     RECT Bounds;
 } W32K_DWM_BLUR, *PW32K_DWM_BLUR;
 
+/* How a window goes from one place or opacity to another on the screen, while its own place is already the new one */
+typedef struct _W32K_MOTION
+{
+    /* DWM_ANIM_*, or 0 */
+    ULONG Kind;
+    ULONG Curve;
+    ULONGLONG Start;
+    LONGLONG Duration;
+    RECTL From;
+    RECTL To;
+    RECTL Damage;
+    RECTL MinimizeRect;
+    /* Where a window that is being minimized was, and the frame its client area showed */
+    RECT WindowRect;
+    RECT ClientRect;
+    W32K_DX_SURFACE Frame;
+    /* The number of the last fade a program asked for */
+    ULONG Request;
+    ULONG FromAlpha;
+    ULONG ToAlpha;
+    ULONG FadeCurve;
+    ULONGLONG FadeStart;
+    LONGLONG FadeDuration;
+    LONG OffsetX;
+    LONG OffsetY;
+    RECTL FadeDamage;
+    BOOLEAN Fading;
+    /* The window has been on the screen since it was shown */
+    BOOLEAN Opened;
+    BOOLEAN Minimized;
+    BOOLEAN Maximized;
+} W32K_MOTION, *PW32K_MOTION;
+
+/* The last picture of a window that got another size: the screen keeps it until the window has painted the new one */
+typedef struct _W32K_HELD_PICTURE
+{
+    PVOID Section;
+    ULONG Generation;
+    ULONG Stride;
+    LONG Width;
+    LONG Height;
+    ULONGLONG UpdateId;
+    ULONGLONG PreviousUpdateId;
+    RECTL Dirty;
+    RECTL PublishedDirty;
+    RECT WindowRect;
+    RECT ClientRect;
+    ULONGLONG Since;
+} W32K_HELD_PICTURE, *PW32K_HELD_PICTURE;
+
 struct _W32K_REDIRECTION
 {
     LIST_ENTRY Link;
@@ -99,8 +151,6 @@ struct _W32K_REDIRECTION
     PW32K_SURFACE PrintSurface;
     HSURF PrintHandle;
     PVOID PrintSection;
-    PVOID RetiredSection;
-    ULONG RetiredGeneration;
     RECTL Dirty;
     ULONGLONG UpdateId;
     ULONGLONG PreviousUpdateId;
@@ -111,11 +161,22 @@ struct _W32K_REDIRECTION
     BOOLEAN Revealed;
     ULONGLONG UndrawnSince;
     RECT ShownRect;
+    RECT ShownClient;
+    W32K_HELD_PICTURE Held;
+    /* BeginPaint calls without their EndPaint, in the whole tree of the window */
+    ULONG OpenPaints;
+    ULONGLONG PaintSince;
     W32K_DX_SURFACE Dx;
+    W32K_MOTION Motion;
     W32K_DWM_BLUR Blur;
     /* What the windows above the frame hide of it, 0 when they hide nothing */
     ULONGLONG ShownStamp;
+    /* Where the last frame showed the layer of the client area */
+    RECTL ShownLayer;
+    RECTL ShownClip;
     BOOLEAN WholeDamaged;
+    /* Only the pixels of that layer changed */
+    BOOLEAN LayerDamaged;
     /* The entry holds the frame of a child window and never a bitmap */
     BOOLEAN Child;
 };
@@ -250,6 +311,8 @@ typedef struct _W32K_COMPOSE_SESSION
     ULONG FrameCount;
     ULONG FrameSurfaces[DWM_MAX_WINDOWS];
     ULONG FrameGenerations[DWM_MAX_WINDOWS];
+    /* The bitmaps of the last frame stay until the next one: the compositor maps them after a window may be gone */
+    PVOID FrameSections[DWM_MAX_WINDOWS];
     ULONG_PTR OutputLock;
     PKTHREAD OutputLockOwner;
     W32K_GPU_OUTPUT Outputs[DWM_MAX_GPU_OUTPUTS];
@@ -328,6 +391,8 @@ BOOLEAN W32kHasDxContent(_In_ PW32K_REDIRECTION Redirection);
 BOOLEAN W32kIsFrameMerged(_In_ const W32K_DX_SURFACE *Dx);
 VOID W32kSetDirectPresents(_Inout_ PW32K_REDIRECTION Redirection, _In_ LONG Presents);
 VOID W32kForgetMergedFrames(_Inout_ PW32K_COMPOSE_SESSION State, _In_ PW32K_WINDOW Window);
+VOID W32kKeepMotionFrame(_Inout_ PW32K_REDIRECTION Redirection);
+VOID W32kReleaseMotionFrame(_Inout_ PW32K_COMPOSE_SESSION State, _Inout_ PW32K_REDIRECTION Redirection);
 VOID W32kFillFrameDx(_Inout_ PW32K_COMPOSE_SESSION State, _Inout_ PW32K_REDIRECTION Redirection, _Inout_ PDWM_WIN Out);
 NTSTATUS W32kDwmDxSurfaceRequest(_In_ PVOID User);
 VOID W32kFreeDwmAttributes(_Inout_ PW32K_REDIRECTION Redirection);
@@ -359,6 +424,23 @@ BOOLEAN W32kHasFrameContent(_In_ PW32K_REDIRECTION Redirection);
 BOOLEAN W32kIsFrameWindow(_In_ PW32K_COMPOSE_SESSION State, _In_ PW32K_WINDOW Window);
 BOOLEAN W32kIsDxClientPlaced(_In_ PW32K_WINDOW Source, _In_ const W32K_DX_SURFACE *Dx);
 
+/* redirect.c */
+PW32K_REDIRECTION W32kEnsureRedirectionBitmap(_Inout_ PW32K_WINDOW TopLevel);
+BOOLEAN W32kAwaitsPaint(_In_ const W32K_REDIRECTION *Redirection);
+VOID W32kReleaseHeldPicture(_Inout_ PW32K_REDIRECTION Redirection);
+BOOLEAN W32kRefreshHeldPicture(_Inout_ PW32K_REDIRECTION Redirection, _In_ ULONGLONG Now);
+
+/* motion.c */
+BOOLEAN W32kIsMinimizing(_In_ const W32K_REDIRECTION *Redirection);
+BOOLEAN W32kIsMoving(_In_ const W32K_REDIRECTION *Redirection);
+VOID W32kMotionPlace(_In_ const W32K_REDIRECTION *Redirection, _Out_ PRECT WindowRect, _Out_ PRECT ClientRect);
+VOID W32kEndMotion(_Inout_ PW32K_COMPOSE_SESSION State, _Inout_ PW32K_REDIRECTION Redirection);
+VOID W32kEndPassedMinimize(_Inout_ PW32K_COMPOSE_SESSION State, _Inout_ PW32K_REDIRECTION Redirection, _In_ ULONGLONG Now);
+VOID W32kMotionPlacementChanged(_Inout_ PW32K_COMPOSE_SESSION State, _Inout_ PW32K_REDIRECTION Redirection, _In_ const RECT *OldWindow, _In_ const RECT *OldClient, _In_ BOOLEAN WasShown);
+BOOLEAN W32kFillFrameMotion(_Inout_ PW32K_COMPOSE_SESSION State, _Inout_ PW32K_REDIRECTION Redirection, _In_ ULONGLONG Now, _Inout_ PDWM_WIN Out, _Inout_ PRECTL Damage);
+ULONG W32kMotionCurve(_In_ ULONG Progress, _In_ ULONG Curve);
+LONG W32kMotionBetween(_In_ LONG From, _In_ LONG To, _In_ ULONG Part);
+
 /* directflip.c */
 VOID W32kFlipEvent(_Inout_ PW32K_COMPOSE_SESSION State);
 VOID W32kFlipLookChanged(_Inout_ PW32K_COMPOSE_SESSION State, _In_ PW32K_WINDOW Window);
@@ -382,6 +464,23 @@ W32kBgrxColorKey(
     _In_ COLORREF Key)
 {
     return ((ULONG)GetRValue(Key) << 16) | ((ULONG)GetGValue(Key) << 8) | (ULONG)GetBValue(Key);
+}
+
+FORCEINLINE
+BOOLEAN
+W32kIntersectRectl(
+    _Out_ PRECTL Out,
+    _In_ const RECTL *First,
+    _In_ const RECTL *Second)
+{
+    Out->left = max(First->left, Second->left);
+    Out->top = max(First->top, Second->top);
+    Out->right = min(First->right, Second->right);
+    Out->bottom = min(First->bottom, Second->bottom);
+    if (Out->left < Out->right && Out->top < Out->bottom)
+        return TRUE;
+    RtlZeroMemory(Out, sizeof(*Out));
+    return FALSE;
 }
 
 FORCEINLINE

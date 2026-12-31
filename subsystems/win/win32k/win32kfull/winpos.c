@@ -6,6 +6,7 @@
  */
 
 #include "userp.h"
+#include "arrange.h"
 #include "placement.h"
 
 #define W32K_SWP_AGG_NOGEOMETRYCHANGE (SWP_NOSIZE | SWP_NOMOVE | W32K_SWP_NOCLIENTSIZE | W32K_SWP_NOCLIENTMOVE)
@@ -863,6 +864,7 @@ W32kApplyPlacement(
     W32K_RGN OldVisible;
     RECT OldScreenWindow;
     RECT OldScreenClient;
+    BOOLEAN WasShown = (Window->Style & WS_VISIBLE) != 0;
     LONG Dx;
     LONG Dy;
 
@@ -926,7 +928,7 @@ W32kApplyPlacement(
     }
     W32kUpdateWindowView(Window);
     if ((Pos->flags & W32K_SWP_AGG_STATUSFLAGS) != W32K_SWP_AGG_NOPOSCHANGE)
-        W32kCompositionPlacementChanged(Window);
+        W32kCompositionPlacementChanged(Window, &OldScreenWindow, &OldScreenClient, WasShown);
     W32kInvalidateDces();
     W32kExposeWindowPos(Window, &OldScreenWindow, &OldScreenClient, &OldVisible, Pos->flags,
                         Item->KeepsBits ? Item->Valid : NULL);
@@ -1889,12 +1891,20 @@ W32kMinMaximize(
         Flags |= SWP_NOCOPYBITS;
     }
 
+    if (Minimize || (Window->Style & WS_MINIMIZE))
+    {
+        W32kQueryMinimizeRect(Window);
+        if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+            return SWP_NOSIZE | SWP_NOMOVE;
+    }
     if (Minimize)
     {
         if (Window->Style & WS_MAXIMIZE)
             Window->Flags |= W32K_WINDOW_RESTORE_MAX;
         else
             Window->Flags &= ~W32K_WINDOW_RESTORE_MAX;
+        if (W32kIsWindowArranged(Window))
+            Window->ArrangedRect = Window->WindowRect;
         Input = W32kWindowInput(Window);
         if (Input != NULL && Input == W32kThreadInput(W32kGetCurrentThread()) && (PW32K_WINDOW)Input->Focus == Window)
         {
@@ -1925,6 +1935,7 @@ W32kMinMaximize(
             if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
                 return SWP_NOSIZE | SWP_NOMOVE;
             OldStyle = Window->Style;
+            Window->Arrangement = 0;
             W32kSetWindowStateStyle(Window, WS_MAXIMIZE, WS_MINIMIZE);
             if (OldStyle & WS_MINIMIZE)
                 Window->Flags |= W32K_WINDOW_RESTORE_MAX;
@@ -1951,8 +1962,14 @@ W32kMinMaximize(
                 return Flags | W32K_SWP_STATECHANGED;
             }
             if (!(OldStyle & (WS_MINIMIZE | WS_MAXIMIZE)))
+            {
+                if (Window->Arrangement == 0)
+                    return Flags;
+                W32kForgetArrangement(Window);
+                *Rect = Placement.rcNormalPosition;
                 return Flags;
-            *Rect = Placement.rcNormalPosition;
+            }
+            *Rect = (Window->Arrangement != 0) ? Window->ArrangedRect : Placement.rcNormalPosition;
             return Flags | W32K_SWP_STATECHANGED;
 
         default:
@@ -1960,7 +1977,7 @@ W32kMinMaximize(
     }
 }
 
-/* A maximized window dragged by its caption gets its normal size back, with the pointer at the same part of the caption */
+/* A maximized or arranged window dragged by its caption gets its normal size back, with the pointer at the same part of the caption */
 BOOLEAN
 W32kRestoreDraggedWindow(
     _Inout_ PW32K_WINDOW Window,
@@ -1968,6 +1985,7 @@ W32kRestoreDraggedWindow(
     _In_ POINT Point)
 {
     WINDOWPLACEMENT Placement;
+    UINT Flags = SWP_NOZORDER | SWP_FRAMECHANGED;
     RECT Rect = Window->WindowRect;
     LONG Width;
     LONG Height;
@@ -1975,7 +1993,7 @@ W32kRestoreDraggedWindow(
 
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
-    ASSERT(Window->Style & WS_MAXIMIZE);
+    ASSERT((Window->Style & WS_MAXIMIZE) || W32kIsWindowArranged(Window));
     ASSERT(W32kIsTopLevelPlacement(Window));
 
     W32kGetWindowPlacementLocked(Window, &Placement);
@@ -1984,9 +2002,11 @@ W32kRestoreDraggedWindow(
     Left = Grip.x - Rect.left;
     if (Rect.right > Rect.left)
         Left = (LONG)((LONGLONG)Left * Width / (Rect.right - Rect.left));
+    if (Window->Style & WS_MAXIMIZE)
+        Flags |= W32K_SWP_STATECHANGED;
+    Window->Arrangement = 0;
     W32kSetWindowStateStyle(Window, 0, WS_MINIMIZE | WS_MAXIMIZE);
-    return W32kSetWindowPos(Window, HWND_TOP, Point.x - Left, Point.y - (Grip.y - Rect.top), Width, Height,
-                            SWP_NOZORDER | SWP_FRAMECHANGED | W32K_SWP_STATECHANGED);
+    return W32kSetWindowPos(Window, HWND_TOP, Point.x - Left, Point.y - (Grip.y - Rect.top), Width, Height, Flags);
 }
 
 VOID
@@ -2020,7 +2040,7 @@ W32kGetWindowPlacementLocked(
         Window->MaxPosition.x = Rect.left;
         Window->MaxPosition.y = Rect.top;
     }
-    else
+    else if (Window->Arrangement == 0)
     {
         Window->NormalRect = Rect;
     }
@@ -2153,6 +2173,7 @@ W32kSetWindowPlacementLocked(
     }
     if (Place & W32K_PLACE_RECT)
     {
+        Window->Arrangement = 0;
         Window->NormalRect = Placement.rcNormalPosition;
         W32kUpdateWindowView(Window);
     }
@@ -2284,7 +2305,7 @@ W32kShowWindow(
                 Flags |= SWP_NOACTIVATE | ((Style & WS_MINIMIZE) ? 0 : SWP_NOZORDER);
             if (!WasVisible)
                 Flags |= SWP_SHOWWINDOW;
-            if (Style & (WS_MINIMIZE | WS_MAXIMIZE))
+            if ((Style & (WS_MINIMIZE | WS_MAXIMIZE)) || Window->Arrangement != 0)
             {
                 Flags |= SWP_FRAMECHANGED;
                 Flags |= W32kMinMaximize(Window, Command, &NewPos);

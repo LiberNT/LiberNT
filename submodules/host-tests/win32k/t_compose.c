@@ -52,6 +52,8 @@ static ULONG EventCount;
 static ULONG ClosedHandles;
 static HANDLE LastClosed;
 
+static BOOLEAN AwaitsPaint;
+static ULONG BitmapCalls;
 static LONG LockDepth;
 static BOOLEAN Exclusive;
 static LONG CriticalDepth;
@@ -1214,6 +1216,41 @@ VOID W32kDiscardScreenCopy(PW32K_COMPOSE_SESSION State)
     State->MirrorCurrent = FALSE;
 }
 
+BOOLEAN W32kIsMinimizing(const W32K_REDIRECTION *Redirection) { (VOID)Redirection; return FALSE; }
+VOID W32kEndPassedMinimize(PW32K_COMPOSE_SESSION State, PW32K_REDIRECTION Redirection, ULONGLONG Now) { (VOID)State; (VOID)Redirection; (VOID)Now; }
+BOOLEAN W32kFillFrameMotion(PW32K_COMPOSE_SESSION State, PW32K_REDIRECTION Redirection, ULONGLONG Now, PDWM_WIN Out, PRECTL Damage)
+{
+    (VOID)State; (VOID)Redirection; (VOID)Now; (VOID)Out; (VOID)Damage;
+    return FALSE;
+}
+VOID W32kMotionPlacementChanged(PW32K_COMPOSE_SESSION State, PW32K_REDIRECTION Redirection, const RECT *OldWindow,
+                                const RECT *OldClient, BOOLEAN WasShown)
+{
+    (VOID)State; (VOID)Redirection; (VOID)OldWindow; (VOID)OldClient; (VOID)WasShown;
+}
+VOID W32kMotionPlace(const W32K_REDIRECTION *Redirection, PRECT WindowRect, PRECT ClientRect)
+{
+    *WindowRect = Redirection->Window->WindowRect;
+    *ClientRect = Redirection->Window->ClientRect;
+}
+static PW32K_THREAD FlushThread;
+PW32K_THREAD NTAPI W32kGetCurrentThread(VOID) { return FlushThread; }
+BOOLEAN W32kIsComposableTopLevel(PW32K_WINDOW TopLevel) { return TopLevel != NULL; }
+BOOLEAN W32kAwaitsPaint(const W32K_REDIRECTION *Redirection)
+{
+    HOST_CHECK(W32kIsUserLockedExclusive() && Redirection != NULL);
+    return AwaitsPaint;
+}
+BOOLEAN W32kRefreshHeldPicture(PW32K_REDIRECTION Redirection, ULONGLONG Now) { (VOID)Now; return Redirection->Held.Section != NULL; }
+PW32K_REDIRECTION W32kEnsureRedirectionBitmap(PW32K_WINDOW TopLevel)
+{
+    HOST_CHECK(W32kIsUserLockedExclusive());
+    BitmapCalls++;
+    TopLevel->Redirection->Width = TopLevel->WindowRect.right - TopLevel->WindowRect.left;
+    TopLevel->Redirection->Height = TopLevel->WindowRect.bottom - TopLevel->WindowRect.top;
+    return TopLevel->Redirection;
+}
+
 BOOLEAN W32kHasComposedFrame(PW32K_WINDOW Window)
 {
     HOST_CHECK(W32kIsUserLocked() && Window != NULL);
@@ -1276,6 +1313,102 @@ PW32K_WINDOW W32kValidateWindow(HWND Handle)
 }
 
 /* What a program draws through DirectComposition changes the screen without damage to a window */
+/* A window whose child windows have not painted, one between BeginPaint and EndPaint, and one without its new bitmap */
+static VOID TestUnfinished(VOID)
+{
+    ULONGLONG Shown;
+
+    AddRedirection(&RB, &B, 5, 9, &SectionB);
+    RB.Surface = &UndrawnSurface;
+    RB.UpdateId = 0;
+    RB.UndrawnSince = 0;
+    RB.Revealed = FALSE;
+
+    AwaitsPaint = TRUE;
+    SetDirty(&RB, 0, 0, 10, 10);
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.Count == 1 && Frame.Header.IdleRetryMs == W32K_HOLD_RETRY_MS,
+                   "a window comes to the screen before its child windows have painted");
+    AwaitsPaint = FALSE;
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.Count == 2 && Win(1)->BaseDirtyRect.right == 10, "a painted window does not appear");
+
+    AwaitsPaint = TRUE;
+    RB.UpdateId = 0;
+    RB.UndrawnSince = 0;
+    SetDirty(&RB, 0, 0, 10, 10);
+    HOST_CHECK(Pull() == STATUS_SUCCESS && Frame.Header.Count == 1);
+    Clock += W32K_HELD_PICTURE_TIME - 1;
+    HOST_CHECK(Pull() == STATUS_SUCCESS && Frame.Header.Count == 1);
+    Clock++;
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.Count == 2, "a window whose child never paints stays away from the screen");
+
+    RB.UpdateId = 0;
+    RB.UndrawnSince = 0;
+    RB.Revealed = TRUE;
+    SetDirty(&RB, 0, 0, 10, 10);
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.Count == 2, "a window a program reads is waited for");
+    RB.Revealed = FALSE;
+    AwaitsPaint = FALSE;
+
+    /* Only the thread that waits for the screen has its drawn windows shown early */
+    AwaitsPaint = TRUE;
+    RB.UpdateId = 0;
+    RB.UndrawnSince = 0;
+    SetDirty(&RB, 0, 0, 10, 10);
+    FlushThread = &DwmThread;
+    W32kRevealThreadWindows();
+    HOST_CHECK_MSG(!RB.Revealed, "a flush shows a window of another thread");
+    FlushThread = &AppThread;
+    W32kRevealThreadWindows();
+    HOST_CHECK(RB.Revealed && Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Frame.Header.Count == 2, "a program that waits for the screen does not see what it drew");
+    RB.Revealed = FALSE;
+    RB.UpdateId = 0;
+    RtlZeroMemory(&RB.Dirty, sizeof(RB.Dirty));
+    W32kRevealThreadWindows();
+    HOST_CHECK_MSG(!RB.Revealed, "a flush shows a window nothing was drawn in");
+    SetDirty(&RB, 0, 0, 10, 10);
+    AwaitsPaint = FALSE;
+    HOST_CHECK(Pull() == STATUS_SUCCESS && Frame.Header.Count == 2);
+    FlushThread = NULL;
+
+    Shown = RB.UpdateId;
+    RB.OpenPaints = 1;
+    RB.PaintSince = Clock;
+    SetDirty(&RB, 0, 0, 20, 20);
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Win(1)->BaseUpdateId == Shown && RB.Dirty.right == 20 && Frame.Header.IdleRetryMs == W32K_HOLD_RETRY_MS,
+                   "half of a WM_PAINT comes to the screen");
+    RB.OpenPaints = 0;
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Win(1)->BaseUpdateId > Shown && Win(1)->BaseDirtyRect.right == 20, "a finished WM_PAINT does not come to the screen");
+    Shown = RB.UpdateId;
+    RB.OpenPaints = 1;
+    RB.PaintSince = Clock;
+    SetDirty(&RB, 0, 0, 20, 20);
+    Clock += W32K_HELD_PICTURE_TIME;
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Win(1)->BaseUpdateId > Shown, "a WM_PAINT that never ends stops the window");
+    RB.OpenPaints = 0;
+
+    BitmapCalls = 0;
+    HOST_CHECK(Pull() == STATUS_SUCCESS && BitmapCalls == 0);
+    B.WindowRect.right += 40;
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(BitmapCalls == 1 && Win(1)->cx == (LONG)Win(1)->BaseWidth,
+                   "a frame has a window of %ld pixels with a bitmap of %lu", (long)Win(1)->cx, (unsigned long)Win(1)->BaseWidth);
+    B.WindowRect.right -= 40;
+    HOST_CHECK(Pull() == STATUS_SUCCESS && BitmapCalls == 2);
+
+    RemoveEntryList(&RB.Link);
+    W32kComposeState()->Surfaces[5] = NULL;
+    B.Redirection = NULL;
+    HOST_CHECK(Pull() == STATUS_SUCCESS && Frame.Header.Count == 1);
+}
+
 static VOID TestCompositionContent(VOID)
 {
     HOST_CHECK(Pull() == STATUS_SUCCESS && !Frame.Header.Dirty);
@@ -1303,8 +1436,13 @@ static VOID TestOpenSurface(VOID)
     DWM_OPEN_SURFACE Request;
 
     AddRedirection(&RB, &B, 5, 9, &SectionB);
-    RB.RetiredSection = &RetiredB;
-    RB.RetiredGeneration = 8;
+    W32kEnterUserExclusive();
+    W32kReleaseFrameSections(W32kComposeState());
+    W32kLeaveUser();
+    W32kComposeState()->FrameCount = 1;
+    W32kComposeState()->FrameSurfaces[0] = 5;
+    W32kComposeState()->FrameGenerations[0] = 8;
+    W32kComposeState()->FrameSections[0] = &RetiredB;
     FindRef(&SectionA)->References = 1;
     FindRef(&SectionB)->References = 1;
     FindRef(&RetiredB)->References = 1;
@@ -1323,7 +1461,7 @@ static VOID TestOpenSurface(VOID)
     Request.Generation = 8;
     Request.hSection = NULL;
     HOST_CHECK_MSG(DwmEscape(W32kDwmOpenSurface, (ULONG_PTR)&Request) == STATUS_SUCCESS && Request.hSection == (HANDLE)&RetiredB,
-                   "the bitmap of the previous size cannot be opened");
+                   "the bitmap of the last frame cannot be opened");
     Request.Generation = 9;
     HOST_CHECK(DwmEscape(W32kDwmOpenSurface, (ULONG_PTR)&Request) == STATUS_SUCCESS && Request.hSection == (HANDLE)&SectionB);
     Request.Generation = 6;
@@ -1712,6 +1850,7 @@ int main(void)
     TestAttach();
     TestFrames();
     TestUndrawn();
+    TestUnfinished();
     TestCompositionContent();
     TestOpenSurface();
     TestClosed();

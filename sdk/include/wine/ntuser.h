@@ -2067,6 +2067,9 @@ enum
     NtUserGetFullWindowHandle,
     NtUserIsCurrentProcessWindow,
     NtUserIsCurrentThreadWindow,
+#ifdef __LIBERNT__
+    NtUserCallHwnd_IsWindowArranged,
+#endif
 };
 
 static inline void NtUserActivateOtherWindow( HWND hwnd )

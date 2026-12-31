@@ -221,6 +221,7 @@ W32kPackedSize(
             break;
         case WM_SIZING:
         case WM_MOVING:
+        case W32K_WM_KLUDGEMINRECT:
         case WM_DPICHANGED:
         case EM_GETRECT:
         case EM_SETRECT:
@@ -455,6 +456,7 @@ W32kCopyPackedResult(
             break;
         case WM_SIZING:
         case WM_MOVING:
+        case W32K_WM_KLUDGEMINRECT:
         case EM_GETRECT:
         case LB_GETITEMRECT:
         case CB_GETDROPPEDCONTROLRECT:
@@ -711,6 +713,7 @@ W32kKernelLParamSize(
             return sizeof(STYLESTRUCT);
         case WM_SIZING:
         case WM_MOVING:
+        case W32K_WM_KLUDGEMINRECT:
         case WM_DPICHANGED:
             return sizeof(RECT);
         case WM_GETDPISCALEDSIZE:

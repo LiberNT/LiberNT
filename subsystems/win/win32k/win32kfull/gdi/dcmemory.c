@@ -193,7 +193,7 @@ NtGdiDdDDIDestroyDCFromMemory(
     if (W32K_GDI_HANDLE_TYPE(Desc.hDc) != W32kGdiTypeMemoryDc ||
         W32K_GDI_HANDLE_TYPE(Desc.hBitmap) != W32kGdiTypeBitmap)
         return STATUS_INVALID_PARAMETER;
-    NtGdiDeleteObjectApp(Desc.hBitmap);
-    NtGdiDeleteObjectApp(Desc.hDc);
-    return STATUS_SUCCESS;
+    if (!NtGdiDeleteObjectApp(Desc.hBitmap))
+        return STATUS_INVALID_PARAMETER;
+    return NtGdiDeleteObjectApp(Desc.hDc) ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
 }

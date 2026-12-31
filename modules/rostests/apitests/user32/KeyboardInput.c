@@ -104,10 +104,12 @@ static void Test_Validation(void)
 
 static void Test_Keys(HWND Window)
 {
+    static BYTE Keys[256];
     MSG Message;
     USHORT Scroll;
 
     FlushKeys();
+    ok(SetKeyboardState(Keys), "SetKeyboardState failed\n");
     ok(SendKeyTime('A', 0x1e, 0, 0x1234, 0) == 1, "SendInput failed\n");
     CheckAsync('A', 0x8001);
     CheckAsync('A', 0x8000);
@@ -263,6 +265,7 @@ static void Test_Queue(HWND Window)
 {
     MSG Message;
     BOOL KeyFirst = FALSE, PostedFirst = FALSE;
+    DWORD Status;
 
     FlushKeys();
     SendKey('J', 0x24, 0);
@@ -277,9 +280,12 @@ static void Test_Queue(HWND Window)
     }
     ok(PostedFirst && !KeyFirst, "the posted message did not come before the key\n");
     SendKey('J', 0x24, KEYEVENTF_KEYUP);
-    ok(GetQueueStatus(QS_ALLINPUT) == MAKELONG(QS_KEY, QS_KEY), "queue status %#lx\n", GetQueueStatus(QS_ALLINPUT));
+    /* Other programs can send or post a message to the thread at any time */
+    Status = GetQueueStatus(QS_ALLINPUT & ~(QS_SENDMESSAGE | QS_POSTMESSAGE));
+    ok(Status == MAKELONG(QS_KEY, QS_KEY), "queue status %#lx\n", Status);
     CheckKey(WM_KEYUP, Window, 'J', 0xc0240001);
-    ok(GetQueueStatus(QS_ALLINPUT) == 0, "queue status %#lx\n", GetQueueStatus(QS_ALLINPUT));
+    Status = GetQueueStatus(QS_ALLINPUT & ~(QS_SENDMESSAGE | QS_POSTMESSAGE));
+    ok(Status == 0, "queue status %#lx\n", Status);
 }
 
 static void Test_KeyboardState(void)

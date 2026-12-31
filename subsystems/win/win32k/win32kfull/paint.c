@@ -1172,6 +1172,44 @@ W32kShowPaintCaret(
     W32kShowWindowCaret(Window);
 }
 
+/* A visible window of the tree has pixels its program has not painted yet */
+BOOLEAN
+W32kTreeAwaitsPaint(
+    _In_ PW32K_WINDOW Window)
+{
+    PW32K_WINDOW Current = Window;
+    PLIST_ENTRY Next;
+
+    ASSERT(W32kIsUserLocked());
+
+    for (;;)
+    {
+        ASSERT(Current != NULL);
+        if (Current->Style & WS_VISIBLE)
+        {
+            if (W32kHasUpdate(Current))
+                return TRUE;
+            if (!IsListEmpty(&Current->Children))
+            {
+                Current = CONTAINING_RECORD(Current->Children.Flink, W32K_WINDOW, SiblingLink);
+                continue;
+            }
+        }
+        while (Current != Window)
+        {
+            Next = Current->SiblingLink.Flink;
+            if (Next != &Current->Parent->Children)
+            {
+                Current = CONTAINING_RECORD(Next, W32K_WINDOW, SiblingLink);
+                break;
+            }
+            Current = Current->Parent;
+        }
+        if (Current == Window)
+            return FALSE;
+    }
+}
+
 HDC
 W32kBeginPaint(
     _Inout_ PW32K_WINDOW Window,
@@ -1203,6 +1241,8 @@ W32kBeginPaint(
     }
     Paint->fErase = W32kSendErase(Window, Flags, &Client, &Paint->rcPaint, &Dc);
     Paint->hdc = Dc;
+    if (Dc != NULL && !(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
+        W32kCompositionPaintOpened(Window);
     return Dc;
 }
 
@@ -1217,6 +1257,7 @@ W32kEndPaint(
 
     if (Dc != NULL)
         W32kReleaseDc(Dc, TRUE);
+    W32kCompositionPaintClosed(Window);
     W32kShowPaintCaret(Window);
 }
 
@@ -1436,7 +1477,7 @@ W32kExposeWindowPos(
     RectChanged = (SwpFlags & SWP_FRAMECHANGED) || !RtlEqualMemory(OldWindow, &Window->WindowRect, sizeof(RECT)) ||
                   !RtlEqualMemory(OldClient, &Window->ClientRect, sizeof(RECT));
     Composed = Parent != NULL && W32kIsDesktopWindow(Parent) && W32kIsComposedTopLevel(Window);
-    Moved = Composed && !(SwpFlags & SWP_FRAMECHANGED) &&
+    Moved = Composed && !(SwpFlags & (SWP_FRAMECHANGED | SWP_SHOWWINDOW)) &&
             OldWindow->right - OldWindow->left == Window->WindowRect.right - Window->WindowRect.left &&
             OldWindow->bottom - OldWindow->top == Window->WindowRect.bottom - Window->WindowRect.top &&
             OldClient->left - OldWindow->left == Window->ClientRect.left - Window->WindowRect.left &&

@@ -33,7 +33,7 @@ static W32K_WINDOW DesktopWindow, Top;
 static W32K_BITMAP BootBitmap;
 static ULONG BootPixels[BOOT_WIDTH * BOOT_HEIGHT];
 static BOOLEAN BootOwns, BootPicture, BitmapFails, CopyFails;
-static ULONG Releases, Discards, Redraws, PointerRefreshes, Deleted, LiveBitmaps, Loads;
+static ULONG Releases, Discards, Redraws, PointerRefreshes, Deleted, LiveBitmaps, Loads, DesktopChanges;
 static LONG BitmapReferences;
 static HBITMAP LoadingBitmap;
 static BOOLEAN LoadFails, HaveBounds;
@@ -50,6 +50,9 @@ VOID NTAPI W32kSetLastNtError(NTSTATUS Status) { (VOID)Status; }
 PW32K_COMPOSE_SESSION W32kComposeState(VOID) { return &Compose; }
 PW32K_DESKTOP NTAPI W32kGetInputDesktop(VOID) { return Input; }
 PW32K_WINDOW W32kGetDesktopWindow(PW32K_DESKTOP Desktop) { return Desktop == &InputDesktop ? &DesktopWindow : NULL; }
+
+VOID W32kCompositionDesktopChanged(VOID) { DesktopChanges++; }
+HANDLE W32kGetPropertyByName(PW32K_WINDOW Window, PCWSTR Name) { HOST_CHECK(Window == &DesktopWindow && Name != NULL); return NULL; }
 
 BOOLEAN NTAPI InbvCheckDisplayOwnership(VOID) { return BootOwns; }
 
@@ -246,12 +249,16 @@ static VOID Reset(VOID)
 
 static VOID SetWallpaper(PCWSTR Path, BOOLEAN Load)
 {
+    PW32K_WALLPAPER_SESSION Wallpaper = W32kWallpaperOf();
+    ULONG Sequence = Wallpaper->Sequence;
     W32K_WALLPAPER_SETTINGS Settings;
 
     RtlZeroMemory(&Settings, sizeof(Settings));
     for (ULONG Index = 0; Path[Index] != UNICODE_NULL; Index++)
         Settings.Path[Index] = Path[Index];
+    DesktopChanges = 0;
     W32kWallpaperChanged(&Settings, Load, 0);
+    HOST_CHECK_MSG(DesktopChanges == (Wallpaper->Sequence != Sequence), "the compositor hears %lu times of a changed wallpaper", (unsigned long)DesktopChanges);
 }
 
 static VOID TestFirstWindow(VOID)

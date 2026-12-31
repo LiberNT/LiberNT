@@ -13,12 +13,14 @@ static HWND ZWindows[ZORDER_WINDOWS];
 static UINT ZMinimizeFlags;
 static HWND ZTrackedWindow;
 static HWND ZOtherWindow;
-static HANDLE ZOtherDone;
+static HANDLE ZOtherDone, ZOtherActivated;
 
 static LRESULT CALLBACK ZOrderProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
 {
     if (Message == WM_WINDOWPOSCHANGED && Window == ZTrackedWindow)
         ZMinimizeFlags = ((WINDOWPOS *)lParam)->flags;
+    if (Message == WM_ACTIVATE && LOWORD(wParam) != WA_INACTIVE && Window == ZOtherWindow)
+        SetEvent(ZOtherActivated);
     return DefWindowProcW(Window, Message, wParam, lParam);
 }
 
@@ -74,8 +76,18 @@ static void ZReset(void)
 
 static void ZShow(const char *Step, int Index, int Command, const char *ExpectedOrder, char ExpectedForeground)
 {
+    if (ExpectedForeground == 'O')
+        ResetEvent(ZOtherActivated);
     ShowWindow(ZWindows[Index], Command);
     ZPump();
+    if (ExpectedForeground == 'O')
+    {
+        /* The other thread activates its window itself, and answers once it is done */
+        while (MsgWaitForMultipleObjects(1, &ZOtherActivated, FALSE, INFINITE, QS_ALLINPUT) != WAIT_OBJECT_0)
+            ZPump();
+        SendMessageW(ZOtherWindow, WM_NULL, 0, 0);
+        ZPump();
+    }
     ZCheck(Step, ExpectedOrder, ExpectedForeground);
 }
 
@@ -153,9 +165,10 @@ static void ZTestSuccessors(void)
     HANDLE Thread;
 
     ZOtherDone = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ZOtherActivated = CreateEventW(NULL, FALSE, FALSE, NULL);
     Thread = CreateThread(NULL, 0, ZOtherThread, NULL, 0, NULL);
-    ok(ZOtherDone != NULL && Thread != NULL, "no other thread: %lu\n", GetLastError());
-    if (ZOtherDone == NULL || Thread == NULL)
+    ok(ZOtherDone != NULL && ZOtherActivated != NULL && Thread != NULL, "no other thread: %lu\n", GetLastError());
+    if (ZOtherDone == NULL || ZOtherActivated == NULL || Thread == NULL)
         return;
     WaitForSingleObject(ZOtherDone, INFINITE);
     for (int i = 0; i < ARRAYSIZE(Commands); i++)
@@ -174,8 +187,9 @@ static void ZTestSuccessors(void)
     PostThreadMessageW(GetThreadId(Thread), WM_QUIT, 0, 0);
     WaitForSingleObject(Thread, INFINITE);
     CloseHandle(Thread);
-    CloseHandle(ZOtherDone);
     ZOtherWindow = NULL;
+    CloseHandle(ZOtherActivated);
+    CloseHandle(ZOtherDone);
 }
 
 START_TEST(MinimizeZOrder)

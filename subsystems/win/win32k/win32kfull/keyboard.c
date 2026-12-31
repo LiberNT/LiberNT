@@ -6,6 +6,7 @@
  */
 
 #include "userp.h"
+#include "arrange.h"
 #include <kbd.h>
 #include <ime.h>
 
@@ -396,6 +397,8 @@ W32kSendKey(
     W32kUpdateLastInputTime(FALSE);
     /* TODO: RIDEV_NOHOTKEYS of the foreground application's raw input registration */
     if (!Unicode && !Up && W32kDispatchHotKeyLocked(Vk, W32kHotKeyModifiers(), Previous))
+        return;
+    if (!Unicode && !Up && W32kArrangeKey(Vk, W32kHotKeyModifiers()))
         return;
     if (!Unicode && !Up && Vk == VK_SNAPSHOT)
     {

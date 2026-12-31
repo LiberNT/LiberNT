@@ -7,6 +7,7 @@
 
 #include "userp.h"
 #include "gdi/gdip.h"
+#include "arrange.h"
 
 #define W32K_MAX_TEXT_CHARS 0x7FFF
 
@@ -649,6 +650,32 @@ W32kDefSetSizeMovePos(
 
 static
 VOID
+W32kDefDropInZone(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ ULONG Zone,
+    _In_ const RECT *Area,
+    _In_ const MINMAXINFO *MinMax,
+    _In_ const RECT *Normal)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Zone != 0);
+
+    if (Zone != W32K_ARRANGE_TOP)
+    {
+        W32kArrangeWindow(Window, Zone, Area, &MinMax->ptMinTrackSize, Normal);
+        return;
+    }
+    W32kForgetArrangement(Window);
+    W32kShowWindow(Window, SW_MAXIMIZE);
+    if (W32kWindowAlive(Window) && (Window->Style & WS_MAXIMIZE))
+    {
+        Window->NormalRect = *Normal;
+        W32kUpdateWindowView(Window);
+    }
+}
+
+static
+VOID
 W32kDefSizeMove(
     _Inout_ PW32K_WINDOW Window,
     _In_ WPARAM WParam)
@@ -671,6 +698,14 @@ W32kDefSizeMove(
     RECT Rect;
     RECT Monitor;
     RECT Work;
+    RECT Normal;
+    RECT Area;
+    ULONG Zone = 0;
+    BOOLEAN Arranges = FALSE;
+    ULONG Held;
+    BOOLEAN Loosened;
+    LONG Pull;
+    POINT Start;
     POINT Capture;
     POINT Point;
     MINMAXINFO MinMax;
@@ -736,6 +771,10 @@ W32kDefSizeMove(
         return;
     }
     W32kGetWindowParentRect(Window, &Original);
+    Normal = ((Style & WS_MAXIMIZE) || W32kIsWindowArranged(Window)) ? Window->NormalRect : Original;
+    Held = W32kIsWindowArranged(Window) ? Window->Arrangement : 0;
+    Arranges = Command == SC_MOVE && HitTest == HTCAPTION && !(Style & WS_MINIMIZE) &&
+               W32kMayArrange(Window, SPI_GETDOCKMOVING);
     Sizing = Window->WindowRect;
     if ((Style & WS_CHILD) && Window->Parent != NULL)
     {
@@ -750,6 +789,7 @@ W32kDefSizeMove(
         W32kGetVirtualScreenLocked(&Mouse);
     }
     W32kDefClampSizeMove(HitTest, &MinMax, &Sizing, Capture, &Mouse);
+    Start = Capture;
 
     if (!DragFull)
         Dc = W32kGetDcEx(Parent, NULL, DCX_CACHE);
@@ -768,7 +808,14 @@ W32kDefSizeMove(
 
         /* A button release, Return or Escape ends the loop */
         if (Message.message == WM_LBUTTONUP)
+        {
+            if (Arranges && Moved)
+                Zone = W32kArrangeZoneAt(Message.pt, &Area);
+            else if (Moved && Command == SC_SIZE && W32kDefOnTopBorder(HitTest) && W32kMayArrange(Window, SPI_GETSNAPSIZING) &&
+                     (W32kArrangeZoneAt(Message.pt, &Area) & W32K_ARRANGE_TOP) && Message.pt.y < Area.top + W32K_ARRANGE_TOP_ZONE)
+                Zone = W32K_ARRANGE_TALL;
             break;
+        }
         if (Message.message == WM_KEYDOWN && (Message.wParam == VK_RETURN || Message.wParam == VK_ESCAPE))
         {
             Escaped = Message.wParam == VK_ESCAPE;
@@ -829,17 +876,28 @@ W32kDefSizeMove(
         Dy = Point.y - Capture.y;
         if (Dx == 0 && Dy == 0)
             continue;
-        if (Window->Style & WS_MAXIMIZE)
+        Pull = Point.y - Start.y;
+        if ((Window->Style & WS_MAXIMIZE) ||
+            (Command == SC_MOVE && Message.message == WM_MOUSEMOVE && W32kIsWindowArranged(Window) &&
+             max(Pull, -Pull) >= W32K_ARRANGE_PULL * (LONG)W32kGetMonitorDpiLocked(NULL) / USER_DEFAULT_SCREEN_DPI))
         {
             if (Message.message == WM_KEYDOWN ||
                 (max(Dx, -Dx) < W32kGetSystemMetric(SM_CXDRAG) && max(Dy, -Dy) < W32kGetSystemMetric(SM_CYDRAG)))
                 continue;
+            Loosened = !(Window->Style & WS_MAXIMIZE);
             W32kRestoreDraggedWindow(Window, Capture, Point);
             if (!W32kWindowAlive(Window))
                 break;
             Sizing = Window->WindowRect;
             Capture = Point;
             Moved = TRUE;
+            /* FIXME: whether a maximized window gets WM_MOVING here as well is not measured */
+            if (!Loosened)
+                continue;
+            W32kSendMessage(Window, WM_MOVING, 0, (LPARAM)&Sizing, TRUE);
+            if (!W32kWindowAlive(Window))
+                break;
+            W32kDefSetSizeMovePos(Window, &Sizing, HitTest);
             continue;
         }
         if (!Moved)
@@ -856,6 +914,8 @@ W32kDefSizeMove(
 
         if (Dc != NULL)
             W32kDefDrawMovingFrame(Dc, Window, &Sizing, ThickFrame);
+        if (Command == SC_MOVE && W32kIsWindowArranged(Window))
+            Dy = 0;
         if (HitTest == HTCAPTION || HitTest == HTBORDER)
             W32kOffsetRect(&Sizing, Dx, Dy);
         if (W32kDefOnLeftBorder(HitTest))
@@ -905,6 +965,8 @@ W32kDefSizeMove(
         W32kCallHooks(WH_CBT, HCBT_MOVESIZE, (WPARAM)W32kWindowHandle(Window), (LPARAM)&Rect, &Rect, sizeof(Rect),
                       NULL, 0) != 0)
         Moved = FALSE;
+    if (Zone != 0 && Moved && W32kWindowAlive(Window) && !(Window->Style & (WS_MINIMIZE | WS_MAXIMIZE)))
+        W32kDefDropInZone(Window, Zone, &Area, &MinMax, &Normal);
     if (W32kWindowAlive(Window))
         W32kSendMessage(Window, WM_EXITSIZEMOVE, 0, 0, FALSE);
     if (W32kWindowAlive(Window))
@@ -921,6 +983,14 @@ W32kDefSizeMove(
         else if (Style & WS_MAXIMIZE)
         {
             W32kShowWindow(Window, SW_MAXIMIZE);
+        }
+        else if (DragFull && Held != 0 && Window->Arrangement == 0 && !(Window->Style & (WS_MINIMIZE | WS_MAXIMIZE)))
+        {
+            Window->NormalRect = Normal;
+            Window->Arrangement = (UCHAR)Held;
+            W32kUpdateWindowView(Window);
+            W32kSetWindowPos(Window, HWND_TOP, Original.left, Original.top, Original.right - Original.left,
+                             Original.bottom - Original.top, 0);
         }
         else if (DragFull)
         {
@@ -1098,6 +1168,11 @@ W32kDefNcButtonDblClick(
             if (Window->Style & WS_MAXIMIZEBOX)
                 W32kSendMessage(Window, WM_SYSCOMMAND, (Window->Style & WS_MAXIMIZE) ? SC_RESTORE : SC_MAXIMIZE,
                                 LParam, FALSE);
+            break;
+
+        case HTTOP:
+        case HTBOTTOM:
+            W32kToggleTallWindow(Window);
             break;
 
         case HTSYSMENU:

@@ -284,6 +284,9 @@ W32kCreateCompositionEntry(
     Redirection->Window = Window;
     Redirection->SurfaceId = SurfaceId;
     Redirection->Child = Child;
+    Redirection->Motion.ToAlpha = 255;
+    Redirection->Motion.Minimized = (Window->Style & WS_MINIMIZE) != 0;
+    Redirection->Motion.Maximized = (Window->Style & WS_MAXIMIZE) != 0;
     InsertTailList(&State->Redirections, &Redirection->Link);
     State->Surfaces[SurfaceId] = Redirection;
     Window->Redirection = Redirection;
@@ -481,6 +484,137 @@ W32kEndWindowPrint(
     W32kChangeRedirectionParentInDces(TopLevel);
 }
 
+VOID
+W32kReleaseHeldPicture(
+    _Inout_ PW32K_REDIRECTION Redirection)
+{
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Redirection->Held.Section == NULL)
+        return;
+    ObDereferenceObject(Redirection->Held.Section);
+    RtlZeroMemory(&Redirection->Held, sizeof(Redirection->Held));
+    Redirection->WholeDamaged = TRUE;
+}
+
+BOOLEAN
+W32kAwaitsPaint(
+    _In_ const W32K_REDIRECTION *Redirection)
+{
+    return Redirection->OpenPaints != 0 || W32kTreeAwaitsPaint(Redirection->Window);
+}
+
+/* Returns whether the frame still shows the picture from before the window got its size */
+BOOLEAN
+W32kRefreshHeldPicture(
+    _Inout_ PW32K_REDIRECTION Redirection,
+    _In_ ULONGLONG Now)
+{
+    PW32K_HELD_PICTURE Held = &Redirection->Held;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Held->Section == NULL)
+        return FALSE;
+    ASSERT(!Redirection->Child);
+    /* A window can get its bitmap after the frame took its time */
+    if ((LONGLONG)(Now - Held->Since) < W32K_HELD_PICTURE_TIME && (Redirection->Window->Style & WS_VISIBLE) &&
+        !(Redirection->Window->Style & WS_MINIMIZE) && !W32kHasDxContent(Redirection) && W32kAwaitsPaint(Redirection))
+    {
+        return TRUE;
+    }
+    W32kReleaseHeldPicture(Redirection);
+    return FALSE;
+}
+
+/* TRUE when the caller's old bitmap stays as the held picture of the window */
+static
+BOOLEAN
+W32kHoldPicture(
+    _Inout_ PW32K_REDIRECTION Redirection)
+{
+    PW32K_HELD_PICTURE Held = &Redirection->Held;
+    PW32K_WINDOW Window = Redirection->Window;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Redirection->Section != NULL);
+
+    if (Held->Section != NULL)
+    {
+        if (W32kAwaitsPaint(Redirection))
+            return FALSE;
+        W32kReleaseHeldPicture(Redirection);
+        return FALSE;
+    }
+    if (!W32kIsCompositorAttached() || Redirection->Child || !Redirection->Shown || Redirection->UpdateId == 0 ||
+        !(Window->Style & WS_VISIBLE) || (Window->Style & WS_MINIMIZE) || (Window->ExStyle & WS_EX_LAYERED) ||
+        (Window->Flags & W32K_WINDOW_CLOAKED) || W32kHasDxContent(Redirection) ||
+        W32kNextChildFrame(Window, NULL) != NULL || W32kIsMinimizing(Redirection))
+    {
+        return FALSE;
+    }
+    if (Redirection->ShownRect.right - Redirection->ShownRect.left != Redirection->Width ||
+        Redirection->ShownRect.bottom - Redirection->ShownRect.top != Redirection->Height)
+    {
+        return FALSE;
+    }
+    Held->Section = Redirection->Section;
+    Held->Generation = Redirection->Generation;
+    Held->Stride = Redirection->Stride;
+    Held->Width = Redirection->Width;
+    Held->Height = Redirection->Height;
+    Held->UpdateId = Redirection->UpdateId;
+    Held->PreviousUpdateId = Redirection->PreviousUpdateId;
+    Held->PublishedDirty = Redirection->PublishedDirty;
+    Held->Dirty = Redirection->Dirty;
+    Held->WindowRect = Redirection->ShownRect;
+    Held->ClientRect = Redirection->ShownClient;
+    Held->Since = KeQueryInterruptTime();
+    return TRUE;
+}
+
+static
+PW32K_REDIRECTION
+W32kPaintedRedirection(
+    _In_ PW32K_WINDOW Window)
+{
+    PW32K_WINDOW TopLevel = W32kRedirectionTopLevel(Window);
+
+    ASSERT(W32kIsUserLockedExclusive());
+    return TopLevel != NULL ? TopLevel->Redirection : NULL;
+}
+
+VOID
+W32kCompositionPaintOpened(
+    _In_ PW32K_WINDOW Window)
+{
+    PW32K_REDIRECTION Redirection = W32kPaintedRedirection(Window);
+
+    if (Redirection == NULL || Redirection->OpenPaints == MAXULONG)
+        return;
+    if (Redirection->OpenPaints++ == 0)
+        Redirection->PaintSince = KeQueryInterruptTime();
+}
+
+VOID
+W32kCompositionPaintClosed(
+    _In_ PW32K_WINDOW Window)
+{
+    PW32K_REDIRECTION Redirection = W32kPaintedRedirection(Window);
+    PW32K_COMPOSE_SESSION State = W32kComposeState();
+
+    /* A program can call EndPaint without BeginPaint, or after the window changed its parent */
+    if (Redirection == NULL || Redirection->OpenPaints == 0)
+        return;
+    if (--Redirection->OpenPaints != 0)
+        return;
+    W32kLockDamage(State);
+    W32kAddDamageLocked(State, NULL, FALSE);
+    W32kUnlockDamage(State);
+}
+
 static
 BOOLEAN
 W32kDropRedirectionBitmap(
@@ -493,23 +627,19 @@ W32kDropRedirectionBitmap(
     ASSERT(W32kIsUserLockedExclusive());
 
     W32kDropPrintSurface(State, Redirection);
+    W32kReleaseHeldPicture(Redirection);
     if (Surface == NULL)
     {
         ASSERT(Redirection->Section == NULL);
-        ASSERT(Redirection->RetiredSection == NULL);
         return FALSE;
     }
     W32kForgetMergedFrames(State, Redirection->Window);
     W32kReleaseRedirectedDces(Surface);
     W32kDestroyRedirectionSurface(State, Surface, Redirection->Handle);
     ObDereferenceObject(Redirection->Section);
-    if (Redirection->RetiredSection != NULL)
-        ObDereferenceObject(Redirection->RetiredSection);
     Redirection->Surface = NULL;
     Redirection->Handle = NULL;
     Redirection->Section = NULL;
-    Redirection->RetiredSection = NULL;
-    Redirection->RetiredGeneration = 0;
     Redirection->Width = 0;
     Redirection->Height = 0;
     Redirection->Stride = 0;
@@ -521,7 +651,6 @@ W32kDropRedirectionBitmap(
     return TRUE;
 }
 
-static
 PW32K_REDIRECTION
 W32kEnsureRedirectionBitmap(
     _Inout_ PW32K_WINDOW TopLevel)
@@ -531,6 +660,7 @@ W32kEnsureRedirectionBitmap(
     PW32K_SURFACE OldSurface;
     HSURF OldHandle;
     PW32K_SURFACE Surface;
+    PVOID OldSection;
     PVOID Section;
     HSURF Handle;
     ULONG Stride;
@@ -572,13 +702,13 @@ W32kEnsureRedirectionBitmap(
 
     OldSurface = Redirection->Surface;
     OldHandle = Redirection->Handle;
+    OldSection = Redirection->Section;
+    ASSERT((OldSurface == NULL) == (OldSection == NULL));
     if (OldSurface != NULL)
     {
         W32kCopyRedirectionBits(OldSurface, Surface);
-        if (Redirection->RetiredSection != NULL)
-            ObDereferenceObject(Redirection->RetiredSection);
-        Redirection->RetiredSection = Redirection->Section;
-        Redirection->RetiredGeneration = Redirection->Generation;
+        if (W32kHoldPicture(Redirection))
+            OldSection = NULL;
     }
     ASSERT(State->Surfaces[Redirection->SurfaceId] == Redirection);
 
@@ -607,6 +737,8 @@ W32kEnsureRedirectionBitmap(
         W32kChangeRedirectionParentInDces(TopLevel);
         W32kReleaseRedirectedDces(OldSurface);
         W32kDestroyRedirectionSurface(State, OldSurface, OldHandle);
+        if (OldSection != NULL)
+            ObDereferenceObject(OldSection);
     }
     return Redirection;
 }
@@ -616,8 +748,19 @@ PW32K_REDIRECTION
 W32kCreateOrGetRedirectionBitmap(
     _Inout_ PW32K_WINDOW TopLevel)
 {
+    PW32K_REDIRECTION Redirection = TopLevel->Redirection;
+
     ASSERT(W32kIsUserLockedExclusive());
-    return W32kIsCompositorAttached() ? W32kEnsureRedirectionBitmap(TopLevel) : NULL;
+
+    if (!W32kIsCompositorAttached())
+        return NULL;
+    /* A minimized window keeps the picture it had, for its animation and for its return */
+    if ((TopLevel->Style & WS_MINIMIZE) && Redirection != NULL && !Redirection->Child && Redirection->Surface != NULL &&
+        W32kIsComposableTopLevel(TopLevel))
+    {
+        return Redirection;
+    }
+    return W32kEnsureRedirectionBitmap(TopLevel);
 }
 
 PW32K_SURFACE
@@ -708,6 +851,7 @@ W32kDeleteRedirection(
     ASSERT(State->Surfaces[Redirection->SurfaceId] == Redirection);
 
     W32kDropPicture(State, Window);
+    W32kEndMotion(State, Redirection);
     W32kFreeDxSurface(State, Redirection);
     W32kFreeDwmAttributes(Redirection);
     (VOID)W32kDropRedirectionBitmap(State, Redirection);
@@ -733,6 +877,8 @@ W32kParkRedirection(
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(State->Surfaces[Redirection->SurfaceId] == Redirection);
 
+    W32kEndMotion(State, Redirection);
+    Redirection->Motion.Fading = FALSE;
     if (!W32kParkDxSurface(State, Redirection) && !Picture)
     {
         W32kDeleteRedirection(State, Redirection);
@@ -747,11 +893,8 @@ W32kParkRedirection(
     else
     {
         W32kDropPrintSurface(State, Redirection);
+        W32kReleaseHeldPicture(Redirection);
         W32kReleaseRedirectedDces(Redirection->Surface);
-        if (Redirection->RetiredSection != NULL)
-            ObDereferenceObject(Redirection->RetiredSection);
-        Redirection->RetiredSection = NULL;
-        Redirection->RetiredGeneration = 0;
         Redirection->Generation = W32kNextRedirectionGeneration(State);
         Redirection->UpdateId = 0;
         Redirection->PreviousUpdateId = 0;
@@ -815,6 +958,8 @@ W32kUpdateRedirectionParent(
     }
     if (Redirection->Child == (TopLevel != Window))
         return;
+    W32kEndMotion(State, Redirection);
+    Redirection->Motion.Fading = FALSE;
     if (Redirection->Child)
     {
         Redirection->Child = FALSE;

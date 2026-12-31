@@ -239,3 +239,45 @@ W32kDwmSetGpuOutputRequest(
     W32kUnlockGpuOutputs(State);
     return Status;
 }
+
+BOOLEAN
+NTAPI
+W32kGpuOutputPresent(
+    _Inout_ HWND *Window,
+    _In_ const RECT *Source,
+    _In_ const RECT *Destination,
+    _Out_ PULONG VidPnSourceId)
+{
+    PW32K_COMPOSE_SESSION State = W32kComposeState();
+    const W32K_GPU_OUTPUT *Output;
+    PW32K_WINDOW Target;
+    ULONG Index;
+
+    ASSERT(W32kIsUserLocked());
+
+    *VidPnSourceId = 0;
+    if (State->Compositor != PsGetCurrentProcess())
+        return FALSE;
+    for (Index = 0; Index < DWM_MAX_GPU_OUTPUTS; Index++)
+    {
+        Output = &State->Flip.Outputs[Index];
+        if (*Window == NULL || Output->Window == (ULONG_PTR)*Window)
+            break;
+    }
+    if (Index == DWM_MAX_GPU_OUTPUTS || Output->Window == 0)
+        return FALSE;
+    Target = W32kValidateWindow((HWND)Output->Window);
+    if (Target == NULL)
+        return FALSE;
+    ASSERT(Output->Width != 0);
+    ASSERT(Output->Height != 0);
+    if (Source->left != 0 || Source->top != 0 || Source->right != (LONG)Output->Width || Source->bottom != (LONG)Output->Height ||
+        Destination->left != Target->WindowRect.left || Destination->top != Target->WindowRect.top ||
+        Destination->right - Destination->left != (LONG)Output->Width || Destination->bottom - Destination->top != (LONG)Output->Height)
+    {
+        return FALSE;
+    }
+    *Window = (HWND)Output->Window;
+    *VidPnSourceId = Output->Owner.VidPnSourceId;
+    return TRUE;
+}

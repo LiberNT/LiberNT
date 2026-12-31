@@ -212,6 +212,7 @@ W32kFlipWindowFits(
 
     if (Window == NULL || Window->Thread == NULL || Window->Redirection == NULL ||
         (ULONG_PTR)W32kWindowHandle(Window) != State->Flip.Window || !W32kWindowAlive(Window) ||
+        W32kIsMoving(Window->Redirection) ||
         Window != W32kGetForegroundWindow())
     {
         return FALSE;
@@ -424,7 +425,7 @@ W32kFlipStays(
     if (!Flip->Stats.Scanout)
         return NULL;
     Top = W32kFlipTop(Stack, Count, &Flip->Monitor);
-    if (Top == NULL || !W32kFlipWindowFits(State, Top) || W32kDCompositionQueryWindowTargets(W32kWindowHandle(Top)) != 0 ||
+    if (Top == NULL || W32kIsMinimizing(Stack[0]->Redirection) || !W32kFlipWindowFits(State, Top) || W32kDCompositionQueryWindowTargets(W32kWindowHandle(Top)) != 0 ||
         Frame->ClosedCount != 0 || (Frame->PointerHandle != 0 && W32kFlipPointerOver(&Flip->Monitor)))
     {
         W32kFlipEvent(State);
@@ -454,6 +455,8 @@ W32kFlipChoose(
     ASSERT(Frame->FlipDirect == 0);
     ASSERT(Frame->FlipWindow == 0);
 
+    if (Count == 0 || W32kIsMinimizing(Stack[0]->Redirection))
+        return;
     for (Output = 0; Output < DWM_MAX_GPU_OUTPUTS; Output++)
     {
         if (!W32kFlipMonitor(&State->Flip, Output, &Monitor))

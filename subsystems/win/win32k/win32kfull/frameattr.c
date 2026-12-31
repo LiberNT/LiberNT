@@ -125,9 +125,8 @@ W32kFrameCornerRadius(
 
     if (Radius != 0 && Radius <= DWM_CORNER_RADIUS_MAX)
         return (ULONG)Radius;
-    if ((Window->Style & (WS_MINIMIZE | WS_MAXIMIZE)) || Window->WindowRegion != NULL)
+    if ((Window->Style & (WS_MINIMIZE | WS_MAXIMIZE)) || Window->Arrangement != 0 || Window->WindowRegion != NULL)
         return 0;
-    /* TODO: square corners for a window snapped to a monitor edge */
     if (Out->LayerFlags & DWM_WINDOW_PREMULTIPLIED_ALPHA)
         return 0;
 
