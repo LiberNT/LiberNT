@@ -1,7 +1,10 @@
 /*
- * PROJECT:     LiberNT SCSI Port Driver
+ * PROJECT:     ReactOS Storage Stack / SCSIPORT storage port library
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Start, removal and PnP requests of an adapter
+ * PURPOSE:     Adapter device object (FDO) support routines
+ * COPYRIGHT:   Eric Kohl (eric.kohl@reactos.org)
+ *              Aleksey Bragin (aleksey@reactos.org)
+ *              2020 Victor Perevertkin (victor.perevertkin@reactos.org)
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
