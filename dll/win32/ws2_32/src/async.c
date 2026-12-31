@@ -1,7 +1,9 @@
 /*
- * PROJECT:     LiberNT Windows Sockets 2 Library
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The thread that does the lookups of WSAAsyncGetXbyY and posts their results
+ * COPYRIGHT:   See COPYING in the top level directory
+ * PROJECT:     ReactOS WinSock 2 API
+ * FILE:        dll/win32/ws2_32/src/async.c
+ * PURPOSE:     Async Block Object and Async Thread Management
+ * PROGRAMMER:  Alex Ionescu (alex@relsoft.net)
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 

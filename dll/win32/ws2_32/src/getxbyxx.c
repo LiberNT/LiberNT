@@ -1,7 +1,9 @@
 /*
- * PROJECT:     LiberNT Windows Sockets 2 library
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Looks up hosts and services by name, address and port, at once or with a message as the answer
+ * COPYRIGHT:   See COPYING in the top level directory
+ * PROJECT:     ReactOS WinSock 2 API
+ * FILE:        dll/win32/ws2_32/src/getxbyxx.c
+ * PURPOSE:     Get X by Y Functions for Name Resolution.
+ * PROGRAMMER:  Alex Ionescu (alex@relsoft.net)
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 

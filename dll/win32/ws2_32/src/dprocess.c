@@ -1,7 +1,9 @@
 /*
- * PROJECT:     LiberNT Windows Sockets 2 Library
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The state between the first WSAStartup and the last WSACleanup of the process
+ * COPYRIGHT:   See COPYING in the top level directory
+ * PROJECT:     ReactOS WinSock 2 API
+ * FILE:        dll/win32/ws2_32/src/dprocess.c
+ * PURPOSE:     Process Object
+ * PROGRAMMER:  Alex Ionescu (alex@relsoft.net)
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
