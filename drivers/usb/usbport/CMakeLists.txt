@@ -50,6 +50,7 @@ list(APPEND SOURCE
     urb.c
     usb2.c
     userreq.c
+    waitwake.c
     worker.c)
 
 list(APPEND PCH_SKIP_SOURCE
