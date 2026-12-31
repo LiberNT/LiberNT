@@ -3087,6 +3087,59 @@
             const bounds = owner.getBoundingClientRect;
             owner.getBoundingClientRect = ({ getBoundingClientRect() { return g.DOMRect.fromRect(bounds.call(this)); } }).getBoundingClientRect;
         };
+        const installDocumentMembers = define => {
+            const collection = select => {
+                const list = document.querySelectorAll(select);
+                const named = name => list.find(el => el.id === name || el.getAttribute("name") === name) || null;
+                for (const el of list)
+                    for (const name of [el.id, el.getAttribute("name")])
+                        if (name && !(name in list))
+                            Object.defineProperty(list, name, { configurable: true, value: named(name) });
+                Object.defineProperty(list, "item", { configurable: true, value: index => list[index >>> 0] || null });
+                Object.defineProperty(list, "namedItem", { configurable: true, value: name => name === "" ? null : named(String(name)) });
+                return list;
+            };
+            const read = (name, get, set) => Object.defineProperty(document, name, { configurable: true, enumerable: true, get, set });
+            const call = (name, value) => Object.defineProperty(document, name, { configurable: true, writable: true, enumerable: true, value });
+            for (const [name, select] of [["scripts", "script"], ["images", "img"], ["links", "a[href],area[href]"], ["anchors", "a[name]"],
+                                          ["embeds", "embed"], ["plugins", "embed"], ["forms", "form"]])
+                read(name, () => collection(select));
+            for (const name of ["characterSet", "charset", "inputEncoding"])
+                read(name, () => "UTF-8");
+            read("contentType", () => "text/html");
+            read("documentURI", () => pageUrl.href);
+            read("domain", () => pageUrl.hostname, () => {});
+            read("referrer", () => String(loadInfo.referrer || ""));
+            read("lastModified", lastModified);
+            read("scrollingElement", () => document.compatMode === "CSS1Compat" ? document.documentElement : document.body);
+            read("dir", () => document.documentElement?.getAttribute("dir") ?? "", value => document.documentElement?.setAttribute("dir", value));
+            read("fullscreenElement", () => null);
+            read("fullscreenEnabled", () => false);
+            call("getElementsByName", name => document.querySelectorAll("[name]").filter(el => el.getAttribute("name") === String(name)));
+            call("hasFocus", () => !pageHidden);
+            call("elementFromPoint", (x, y) => elementAt(+x || 0, +y || 0));
+            call("adoptNode", node => {
+                if (!node || !node.nodeType)
+                    throw new TypeError("The value is not a node");
+                if (node.nodeType === 9)
+                    throw new g.DOMException("A document cannot be adopted.", "NotSupportedError");
+                node.parentNode?.removeChild(node);
+                for (const inside of [node, ...(node.querySelectorAll ? node.querySelectorAll("*") : [])])
+                    for (const part of [inside, ...inside.childNodes || []])
+                        part.ownerDocument = document;
+                return node;
+            });
+            const create = document.createElement;
+            call("createElement", ({ createElement(name, ...rest) {
+                return create.call(document, String(name).replace(/[A-Z]+/g, part => part.toLowerCase()), ...rest);
+            } }).createElement);
+            const Kind = Object.getPrototypeOf(document).constructor;
+            define("HTMLDocument", Kind === g.Document ? class HTMLDocument extends Kind {
+                static [Symbol.hasInstance](o) { return o instanceof Kind; } } : Kind);
+            define("origin", pageUrl.origin);
+            define("isSecureContext", pageUrl.protocol === "https:" || /^(localhost|127(\.\d+){3}|\[::1\])$/.test(pageUrl.hostname));
+            define("crossOriginIsolated", false);
+        };
         const installBrowserObjects = () => {
             const define = (name, value) => Object.defineProperty(g, name, { configurable: true, writable: true, enumerable: false, value });
             const NAMES = { IndexSizeError: 1, HierarchyRequestError: 3, WrongDocumentError: 4, InvalidCharacterError: 5, NotFoundError: 8,
@@ -3107,6 +3160,7 @@
             installAnimations(define, PageException);
             installWalkers(define);
             installInterfaces(define);
+            installDocumentMembers(define);
             const parser = g.DOMParser.prototype, parseText = parser.parseFromString;
             Object.defineProperty(parser, "parseFromString", { configurable: true, writable: true, enumerable: true, value: ({ parseFromString(text, type) {
                 let made = parseText.call(this, text, type);
@@ -3122,11 +3176,22 @@
                 delete g[name];
             for (const [name, tag] of [["HTMLIFrameElement", "iframe"], ["HTMLCanvasElement", "canvas"], ["HTMLOptionElement", "option"],
                                        ["HTMLLabelElement", "label"], ["HTMLStyleElement", "style"], ["HTMLLinkElement", "link"],
-                                       ["HTMLVideoElement", "video"], ["HTMLAudioElement", "audio"], ["HTMLBodyElement", "body"]])
+                                       ["HTMLVideoElement", "video"], ["HTMLAudioElement", "audio"], ["HTMLBodyElement", "body"],
+                                       ["HTMLHtmlElement", "html"], ["HTMLHeadElement", "head"], ["HTMLMetaElement", "meta"], ["HTMLTitleElement", "title"],
+                                       ["HTMLBaseElement", "base"], ["HTMLParagraphElement", "p"], ["HTMLHeadingElement", "h1 h2 h3 h4 h5 h6"],
+                                       ["HTMLUListElement", "ul"], ["HTMLOListElement", "ol"], ["HTMLLIElement", "li"], ["HTMLDListElement", "dl"],
+                                       ["HTMLTableElement", "table"], ["HTMLTableSectionElement", "thead tbody tfoot"], ["HTMLTableRowElement", "tr"],
+                                       ["HTMLTableCellElement", "td th"], ["HTMLTableCaptionElement", "caption"], ["HTMLPictureElement", "picture"],
+                                       ["HTMLSourceElement", "source"], ["HTMLTrackElement", "track"], ["HTMLOutputElement", "output"],
+                                       ["HTMLProgressElement", "progress"], ["HTMLMeterElement", "meter"], ["HTMLFieldSetElement", "fieldset"],
+                                       ["HTMLLegendElement", "legend"], ["HTMLDataListElement", "datalist"], ["HTMLOptGroupElement", "optgroup"],
+                                       ["HTMLObjectElement", "object"], ["HTMLEmbedElement", "embed"], ["HTMLHRElement", "hr"], ["HTMLBRElement", "br"],
+                                       ["HTMLPreElement", "pre"], ["HTMLQuoteElement", "blockquote q"], ["HTMLTimeElement", "time"], ["HTMLMapElement", "map"],
+                                       ["HTMLAreaElement", "area"], ["HTMLDialogElement", "dialog"], ["HTMLDetailsElement", "details"]])
                 if (g[name] === undefined) {
                     const known = engineClass(name) || window[name];
-                    define(name, typeof known === "function" ? known : { [name]: class extends g.HTMLElement {
-                        static [Symbol.hasInstance](o) { return !!o && o.nodeType === 1 && o.localName === tag; } } }[name]);
+                    define(name, typeof known === "function" && document.createElement(tag.split(" ")[0]) instanceof known ? known : { [name]: class extends g.HTMLElement {
+                        static [Symbol.hasInstance](o) { return !!o && o.nodeType === 1 && tag.split(" ").includes(o.localName); } } }[name]);
                 }
             let owner = document.createElement("div");
             while (owner && !Object.prototype.hasOwnProperty.call(owner, "setAttribute"))
@@ -3191,6 +3256,17 @@
             eventClass("KeyboardEvent", Base, { key: "", code: "", location: 0, repeat: false, isComposing: false, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false });
             eventClass("FocusEvent", Base, { relatedTarget: null, composed: false });
             eventClass("PointerEvent", Mouse, { pointerId: 0, pointerType: "", isPrimary: false, width: 1, height: 1, pressure: 0 });
+            eventClass("WheelEvent", Mouse, { deltaX: 0, deltaY: 0, deltaZ: 0, deltaMode: 0 });
+            eventClass("DragEvent", Mouse, { dataTransfer: null });
+            eventClass("CompositionEvent", Base, { data: "" });
+            eventClass("ClipboardEvent", g.Event, { clipboardData: null });
+            eventClass("ProgressEvent", g.Event, { lengthComputable: false, loaded: 0, total: 0 });
+            eventClass("SubmitEvent", g.Event, { submitter: null });
+            eventClass("PopStateEvent", g.Event, { state: null });
+            eventClass("HashChangeEvent", g.Event, { oldURL: "", newURL: "" });
+            eventClass("CloseEvent", g.Event, { wasClean: false, code: 0, reason: "" });
+            eventClass("AnimationEvent", g.Event, { animationName: "", elapsedTime: 0, pseudoElement: "" });
+            eventClass("TransitionEvent", g.Event, { propertyName: "", elapsedTime: 0, pseudoElement: "" });
             eventClass("ErrorEvent", g.Event, { message: "", filename: "", lineno: 0, colno: 0, error: null });
             eventClass("PromiseRejectionEvent", g.Event, { promise: null, reason: undefined });
 

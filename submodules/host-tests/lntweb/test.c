@@ -1930,6 +1930,54 @@ TestInterfaceNames(const char *Library, size_t LibraryLength, const char *Bootst
 }
 
 static void
+TestDocumentMembers(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] =
+        "<!DOCTYPE html><html dir=rtl><head><script>var early = document.scripts.length;</script></head><body><form id=f name=login></form>"
+        "<img id=i name=logo src=a.png><a id=l href=/x>1</a><a id=n name=top>2</a><embed id=e><map><area id=r href=/y></map>"
+        "<input id=c name=pick><input id=d name=pick><p id=pick>3</p><script>1</script></body></html>";
+    static const struct { const char *Code, *Expected; } Cases[] = {
+        { "early + ' ' + document.scripts.length + ' ' + (document.scripts[1] instanceof HTMLScriptElement)", "1 2 true" },
+        { "ids(document.images) + '|' + ids(document.links) + '|' + ids(document.anchors) + '|' + ids(document.embeds) + '|' + ids(document.plugins)", "i|l r|n|e|e" },
+        { "[document.forms.login === f, document.forms['f'] === f, document.images.namedItem('logo') === i, document.links.item(1) === r,"
+          " document.links.item(9), document.images.namedItem('none')].join()", "true,true,true,true,," },
+        { "Object.keys(document.forms).join() + '|' + (document.images instanceof HTMLCollection)", "0|true" },
+        { "document.body.appendChild(document.createElement('img')); document.images.length", "2" },
+        { "ids(document.getElementsByName('pick'))", "c d" },
+        { "[document.characterSet, document.charset, document.inputEncoding, document.contentType].join()", "UTF-8,UTF-8,UTF-8,text/html" },
+        { "[document.documentURI, document.domain, document.referrer].join()", "http://test/,test," },
+        { "document.scrollingElement === document.documentElement", "true" },
+        { "[document.dir, (document.dir = 'ltr', document.documentElement.getAttribute('dir'))].join()", "rtl,ltr" },
+        { "document.hasFocus() + ' ' + /^\\d\\d\\/\\d\\d\\/\\d{4} \\d\\d:\\d\\d:\\d\\d$/.test(document.lastModified)", "true true" },
+        { "document.fullscreenEnabled + ' ' + document.fullscreenElement + ' ' + typeof document.elementFromPoint", "false null function" },
+        { "(() => { const other = new DOMParser().parseFromString('<p id=z>4</p>', 'text/html'), z = other.getElementById('z');"
+          " return document.adoptNode(z) === z && z.ownerDocument === document && z.parentNode === null && other.getElementById('z') === null; })()", "true" },
+        { "document instanceof HTMLDocument && document instanceof Document && document.body instanceof HTMLDocument === false", "true" },
+        { "(e => [e.localName, e.tagName, e.outerHTML, e instanceof HTMLScriptElement].join())(document.createElement('SCRIPT'))", "script,SCRIPT,<script></script>,true" },
+        { "(() => { const s = document.createElement('SCRIPT'); s.textContent = 'window.capital = 1'; document.head.appendChild(s); return window.capital; })()", "1" },
+        { "[window.origin, window.isSecureContext, window.crossOriginIsolated].join()", "http://test,false,false" },
+        { "['HTMLParagraphElement', 'HTMLHeadElement', 'HTMLTableCellElement', 'HTMLHeadingElement'].map(n => [pick, document.head,"
+          " document.createElement('th'), document.createElement('h3')].map(e => +(e instanceof window[n])).join('')).join()", "1000,0100,0010,0001" },
+        { "(e => [e instanceof UIEvent, e.deltaY, e.deltaMode].join())(new WheelEvent('wheel', { deltaY: 5 }))", "true,5,0" },
+        { "(e => [e instanceof Event, e.loaded, e.total, e.lengthComputable].join())(new ProgressEvent('progress', { loaded: 2, total: 3 }))", "true,2,3,false" },
+    };
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Value;
+    size_t Index;
+
+    LoadPage(Runtime, Context, Page, "http://test/", true);
+    Run(Context, "var ids = list => [...list].map(e => e.id).join(' ');");
+    for (Index = 0; Index < sizeof(Cases) / sizeof(Cases[0]); Index++)
+    {
+        Value = Query(Context, Cases[Index].Code);
+        CHECK(strcmp(Value, Cases[Index].Expected) == 0, "%s gave %s", Cases[Index].Code, Value);
+        free(Value);
+    }
+    Close(Runtime, Context);
+}
+
+static void
 TestScriptError(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char LongPage[] =
@@ -2140,6 +2188,7 @@ main(int argc, char **argv)
     TestComputedRules(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestInsertedScripts(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestInterfaceNames(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestDocumentMembers(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestScriptError(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestStyleChange(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestReplacedFunctions(Library, LibraryLength, Bootstrap, BootstrapLength);
