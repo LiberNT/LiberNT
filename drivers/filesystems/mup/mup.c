@@ -1884,7 +1884,9 @@ BroadcastOpen(PIRP Irp)
                     Locked = FALSE;
                     CcbInitialized = TRUE;
 
+                    ExAcquireResourceExclusiveLite(&MupCcbListLock, TRUE);
                     InsertTailList(&Fcb->CcbList, &Ccb->CcbListEntry);
+                    ExReleaseResourceLite(&MupCcbListLock);
                 }
             }
 
