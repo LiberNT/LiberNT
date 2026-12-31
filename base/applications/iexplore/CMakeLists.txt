@@ -13,6 +13,8 @@ add_executable(iexplore
     html.c
     glyph.cpp
     plainview.c
+    recent.c
+    startpage.c
     iexplore.rc)
 set_module_type(iexplore win32gui UNICODE)
 target_link_libraries(iexplore shellframe cpprt)

@@ -29,7 +29,9 @@
 #include "downloads.h"
 #include "glyph.h"
 #include "plainview.h"
+#include "recent.h"
 #include "resource.h"
+#include "startpage.h"
 
 #define WB_CLASS_NAME L"LiberNTWebBrowser"
 #define WB_PROGRESS_CLASS_NAME L"LiberNTWebBrowserProgress"
@@ -904,6 +906,8 @@ ShowResponse(WB_RESPONSE *Response)
                 BrowserTitle(Text, TextLength, Title, sizeof(Title));
                 Utf8Url = WideToUtf8(Response->Url);
                 Page = BrowserSearchPage(Text, TextLength, Utf8Url, &PageLength);
+                if (Utf8Url && Response->Status < 400)
+                    RecentAdd(Utf8Url, Title, Text, TextLength);
                 free(Utf8Url);
                 if (Page)
                     ShowPage(Page, PageLength, Response->Url);
@@ -960,6 +964,61 @@ ShowResponse(WB_RESPONSE *Response)
         free(Utf8);
     }
     SetStatus(IDS_DONE, NULL);
+}
+
+static char *
+LoadString8(UINT Id, PCWSTR Argument)
+{
+    WCHAR Format[WB_TEXT_LENGTH], Text[WB_TEXT_LENGTH];
+
+    LoadText(Id, Format, ARRAYSIZE(Format));
+    StringCchPrintfW(Text, ARRAYSIZE(Text), Format, Argument);
+    return WideToUtf8(Text);
+}
+
+static char *
+LogoUrl(UINT Id)
+{
+    HRSRC Resource = FindResourceW(Instance, MAKEINTRESOURCEW(Id), (PCWSTR)RT_RCDATA);
+    HGLOBAL Loaded = Resource ? LoadResource(Instance, Resource) : NULL;
+    const BYTE *Data = Loaded ? LockResource(Loaded) : NULL;
+    size_t Length = 0;
+    unsigned char *Icon = Data ? StartIcon(Data, SizeofResource(Instance, Resource), &Length) : NULL;
+    char *Url = Icon ? StartDataUrl(Icon, Length) : NULL;
+
+    free(Icon);
+    return Url;
+}
+
+static BOOL
+OnStartPage(void)
+{
+    return !_wcsicmp(CurrentUrl, L"about:blank");
+}
+
+static void
+ShowStart(void)
+{
+    BOOL DuckDuckGo = SearchEngine == BrowserSearchDuckDuckGo;
+    char *Logo = LogoUrl(DuckDuckGo ? IDR_DUCKDUCKGO : IDR_GOOGLE), *Hint, *Heading, *Clear, *Page = NULL;
+    WCHAR Engine[WB_TEXT_LENGTH];
+    SIZE_T Length = 0;
+
+    LoadText(DuckDuckGo ? IDS_DUCKDUCKGO : IDS_GOOGLE, Engine, ARRAYSIZE(Engine));
+    Hint = LoadString8(IDS_START_HINT, Engine);
+    Heading = LoadString8(IDS_START_HEADING, NULL);
+    Clear = LoadString8(IDS_START_CLEAR, NULL);
+    if (Hint && Heading && Clear)
+        Page = RecentPage(Logo, Hint, Heading, Clear, &Length);
+    if (Page)
+        ShowPage(Page, Length, L"about:blank");
+    else
+        ShowPage("<!DOCTYPE html><html><body></body></html>", 41, L"about:blank");
+    free(Page);
+    free(Clear);
+    free(Heading);
+    free(Hint);
+    free(Logo);
 }
 
 static BOOL
@@ -1020,7 +1079,7 @@ Navigate(PCWSTR Url, const char *Body, SIZE_T BodyLength, PCWSTR ContentType, BO
         AbortActive();
         SetLoading(FALSE);
         SetSecurity(L"");
-        ShowPage("<!DOCTYPE html><html><body></body></html>", 41, L"about:blank");
+        ShowStart();
         StringCchCopyW(CurrentUrl, ARRAYSIZE(CurrentUrl), L"about:blank");
         SetWindowTextW(AddressBox, L"");
         if (Push)
@@ -1086,25 +1145,37 @@ NavigateUtf8(const char *Url, BOOL Push)
 }
 
 static void
-GoToAddress(void)
+GoTo(const char *Input)
 {
-    int Length = GetWindowTextLengthW(AddressBox);
-    PWSTR Text = malloc(((size_t)Length + 1) * sizeof(WCHAR));
-    char *Utf8, Url[WB_URL_LENGTH];
+    char Url[WB_URL_LENGTH];
 
-    if (!Text)
-        return;
-    GetWindowTextW(AddressBox, Text, Length + 1);
-    Utf8 = WideToUtf8(Text);
-    if (Utf8 && (BrowserSearchUrl(SearchEngine, Utf8, Url, sizeof(Url)) || BrowserNormalizeUrl(Utf8, Url, sizeof(Url))))
+    if (BrowserSearchUrl(SearchEngine, Input, Url, sizeof(Url)) || BrowserNormalizeUrl(Input, Url, sizeof(Url)))
     {
         NavigateUtf8(Url, TRUE);
         SetFocus(WebWindow);
     }
     else
     {
-        ShowMessage(IDS_UNSUPPORTED, Text, L"about:blank");
+        PWSTR Text = Utf8ToWide(Input);
+
+        ShowMessage(IDS_UNSUPPORTED, Text ? Text : L"", L"about:blank");
+        free(Text);
     }
+}
+
+static void
+GoToAddress(void)
+{
+    int Length = GetWindowTextLengthW(AddressBox);
+    PWSTR Text = malloc(((size_t)Length + 1) * sizeof(WCHAR));
+    char *Utf8;
+
+    if (!Text)
+        return;
+    GetWindowTextW(AddressBox, Text, Length + 1);
+    Utf8 = WideToUtf8(Text);
+    if (Utf8)
+        GoTo(Utf8);
     free(Utf8);
     free(Text);
 }
@@ -1126,6 +1197,23 @@ Reload(void)
 {
     if (CurrentUrl[0])
         Navigate(CurrentUrl, NULL, 0, NULL, FALSE);
+}
+
+static BOOL
+FetchSiteIcon(PCWSTR Url, PSTR *Data, SIZE_T *Length)
+{
+    WB_RESPONSE *Response = calloc(1, sizeof(*Response));
+    BOOL Fetched = FALSE;
+
+    if (Response && HttpFetch(Url, L"GET", NULL, 0, NULL, FALSE, 0, Response) == NO_ERROR && Response->Status == 200 && Response->Body)
+    {
+        *Data = Response->Body;
+        *Length = Response->Length;
+        Response->Body = NULL;
+        Fetched = TRUE;
+    }
+    FreeResponse(Response);
+    return Fetched;
 }
 
 static void
@@ -1237,9 +1325,23 @@ HostNavigate(PVOID Context, PCSTR Url, PCSTR Body, SIZE_T BodyLength, PCSTR Cont
 {
     PWSTR WideUrl = Utf8ToWide(Url), WideType = ContentType ? Utf8ToWide(ContentType) : NULL;
 
+    char Query[WB_URL_LENGTH];
+
     UNREFERENCED_PARAMETER(Context);
 
-    if (WideUrl)
+    if (OnStartPage() && !strncmp(Url, START_ADDRESS, sizeof(START_ADDRESS) - 1))
+    {
+        if (!strcmp(Url, START_CLEAR))
+        {
+            RecentClear();
+            ShowStart();
+        }
+        else if (StartQuery(Url, Query, sizeof(Query)))
+        {
+            GoTo(Query);
+        }
+    }
+    else if (WideUrl)
         Navigate(WideUrl, Body, BodyLength, WideType, TRUE);
     free(WideUrl);
     free(WideType);
@@ -1248,7 +1350,7 @@ HostNavigate(PVOID Context, PCSTR Url, PCSTR Body, SIZE_T BodyLength, PCSTR Cont
 static VOID CALLBACK
 HostHover(PVOID Context, PCSTR Url)
 {
-    PWSTR Wide = Url ? Utf8ToWide(Url) : NULL;
+    PWSTR Wide = Url && strncmp(Url, START_ADDRESS, sizeof(START_ADDRESS) - 1) ? Utf8ToWide(Url) : NULL;
 
     UNREFERENCED_PARAMETER(Context);
 
@@ -1287,6 +1389,11 @@ HostMenu(PVOID Context, PCSTR Link, PCSTR Image)
             LoadText(IDS_SAVE_LINK, Text, ARRAYSIZE(Text));
             AppendMenuW(Menu, MF_STRING, IDM_SAVE_LINK, Text);
         }
+        if (WideLink && OnStartPage() && strncmp(Link, START_ADDRESS, sizeof(START_ADDRESS) - 1))
+        {
+            LoadText(IDS_REMOVE_RECENT, Text, ARRAYSIZE(Text));
+            AppendMenuW(Menu, MF_STRING, IDM_REMOVE_RECENT, Text);
+        }
         if (WideImage)
         {
             LoadText(IDS_SAVE_PICTURE, Text, ARRAYSIZE(Text));
@@ -1298,7 +1405,12 @@ HostMenu(PVOID Context, PCSTR Link, PCSTR Image)
     }
     if (Menu)
         DestroyMenu(Menu);
-    if (Command)
+    if (Command == IDM_REMOVE_RECENT)
+    {
+        RecentRemove(Link);
+        ShowStart();
+    }
+    else if (Command)
         SaveTarget(Command == IDM_SAVE_LINK ? WideLink : WideImage, NULL);
     free(WideLink);
     free(WideImage);
@@ -1619,6 +1731,8 @@ ChooseEngine(void)
     Value = SearchEngine;
     SHSetValueW(HKEY_CURRENT_USER, WB_SETTINGS_KEY, WB_ENGINE_VALUE, REG_DWORD, &Value, sizeof(Value));
     ShowEngine();
+    if (OnStartPage())
+        ShowStart();
 }
 
 static void
@@ -1979,6 +2093,7 @@ MainProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             {
                 return -1;
             }
+            RecentStartup(FetchSiteIcon);
             InstallBar();
             LoadEngine();
             Layout();
