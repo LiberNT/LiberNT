@@ -7,6 +7,7 @@
 
 #include "lntwebp.h"
 #include "messagegate.h"
+#include "pagetimers.h"
 #include "renderpace.h"
 #include "resource.h"
 #include "scriptscope.h"
@@ -115,7 +116,7 @@ public:
 
     JSRuntime *Runtime = nullptr;
     JSContext *Context = nullptr;
-    std::map<int32_t, ULONGLONG> Timers;
+    PageTimers Timers;
     ScriptLimit Task;
     ULONGLONG TimeLimit = LNTWEB_SCRIPT_TIME_LIMIT;
     ULONGLONG StepLimit = LNTWEB_SCRIPT_STEPS;
@@ -135,6 +136,11 @@ public:
 
     void Measure();
     void StartPictures();
+
+    bool Stopped() const { return Stopping != 0; }
+    bool PostTimer(int32_t Id) { return PostMessageW(View, WM_LNTWEB_TIMER, (WPARAM)Sequence, (LPARAM)Id) != FALSE; }
+    void MessageSent() { Gate.Sent(this); }
+    void RunTimer(int32_t Id);
 
 private:
     bool Install();
@@ -2234,35 +2240,21 @@ Script::Evaluate(EvalRequest &Request)
 }
 
 void
+Script::RunTimer(int32_t Id)
+{
+    JSValue Argument = JS_NewInt32(Context, Id);
+
+    JS_FreeValue(Context, CallGlobal("__lntFire", 1, &Argument));
+    DrainJobs();
+    Dirty = true;
+}
+
+void
 Script::FireTimers()
 {
-    ULONGLONG Now = GetTickCount64();
-    std::vector<std::pair<ULONGLONG, int32_t>> Due;
     bool Held = Gate.Holds(this, Wake), Turn = Gate.Turn(this, Wake);
 
-    for (const auto &Timer : Timers)
-    {
-        if (Timer.second <= Now && (Timer.second ? !Held : Turn))
-            Due.emplace_back(Timer.second, Timer.first);
-    }
-    std::sort(Due.begin(), Due.end());
-    for (const auto &Entry : Due)
-    {
-        auto Timer = Timers.find(Entry.second);
-        if (Stopping || Timer == Timers.end() || Timer->second != Entry.first)
-            continue;
-        Timers.erase(Timer);
-        bool Sent = PostMessageW(View, WM_LNTWEB_TIMER, (WPARAM)Sequence, (LPARAM)Entry.second);
-
-        if (!Entry.first)
-            Gate.Sent(this);
-        if (Sent)
-            continue;
-        JSValue Id = JS_NewInt32(Context, Entry.second);
-        JS_FreeValue(Context, CallGlobal("__lntFire", 1, &Id));
-        DrainJobs();
-        Dirty = true;
-    }
+    FireDueTimers(*this, Timers, GetTickCount64(), Turn, !Held, Info.Browser);
 }
 
 void
