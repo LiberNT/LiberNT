@@ -15,7 +15,12 @@
     delete g.__lntIeLayout;
     let windowEvents = null, windowAttach = null, windowDetach = null;
     const windowTargets = new WeakSet();
+    let shieldOff = 0;
     const evt = target => target === g && windowEvents ? windowEvents : target;
+    const listenerMethod = (target, name) => {
+        shieldOff++;
+        try { return evt(target)[name]; } finally { shieldOff--; }
+    };
     const hasInstanceKey = Symbol.hasInstance, toPrimitiveKey = Symbol.toPrimitive;
     /* the page has no JSON below document mode 8; the set-up keeps its own */
     const JSON = g.JSON;
@@ -479,7 +484,7 @@
     const quirks = () => !g.document || documentMode(g.document) < 9;
     const bodyForwards = type => BODY_TO_WINDOW.has(type) && (type !== "scroll" || quirks());
     const isEventNode = o => o === g || (o !== null && typeof o === "object" && typeof o.nodeType === "number" &&
-                                         pageFunction(o.addEventListener));
+                                         pageFunction(listenerMethod(o, "addEventListener")));
     const eventOwner = (target, type) => target !== g && target.nodeType === 1 && bodyForwards(type) &&
                                          /^(body|frameset)$/.test(target.localName) ? g : target;
     const hubs = new WeakMap();
@@ -516,7 +521,7 @@
     const sinkTargets = new WeakSet();
     g.__lntSinkListen = id => {
         const target = id ? refs.get(id) : g.document;
-        if (!target || !pageFunction(evt(target).addEventListener) || sinkTargets.has(target))
+        if (!target || !pageFunction(listenerMethod(target, "addEventListener")) || sinkTargets.has(target))
             return;
         sinkTargets.add(target);
         for (const type of Object.keys(EVENTS)) {
@@ -530,7 +535,7 @@
                 finally { g.event = previous; }
             };
             internalListeners.add(listener);
-            evt(target).addEventListener(type, listener);
+            listenerMethod(target, "addEventListener").call(evt(target), type, listener);
         }
     };
     const settle = (event, result) => {
@@ -702,7 +707,7 @@
         let hub = byType && byType.get(type);
         if (hub || !create)
             return hub || null;
-        if (!pageFunction(evt(target).addEventListener))
+        if (!pageFunction(listenerMethod(target, "addEventListener")))
             return null;
         if (!byType) { byType = new Map(); hubs.set(target, byType); }
         hub = { target, handler: null, attached: [] };
@@ -805,7 +810,7 @@
         return event;
     };
     const dispatchIE = (target, event, view) => {
-        if (!target || !pageFunction(evt(target).dispatchEvent))
+        if (!target || !pageFunction(listenerMethod(target, "dispatchEvent")))
             return true;
         if (!sources.has(event))
             sources.set(event, target !== g && target.nodeType ? target : null);
@@ -813,7 +818,7 @@
         g.event = view || event;
         if (view)
             eventViews.set(event, view);
-        try { return evt(target).dispatchEvent(event); }
+        try { return listenerMethod(target, "dispatchEvent").call(evt(target), event); }
         finally {
             g.event = previous;
             if (documentMode(g.document) < 9)
@@ -4245,7 +4250,7 @@
             if (mode < 9) {
                 shieldModeProps(textProto, { compareDocumentPosition: 9, isEqualNode: 9 });
                 shieldModeProps(fragProto, { textContent: 9, prefix: 9, addEventListener: 9, removeEventListener: 9, dispatchEvent: 9,
-                                             compareDocumentPosition: 9 });
+                                             compareDocumentPosition: 9 }, LISTENER_METHODS);
                 bridgeProp(fragProto, "createStyleSheet", "IHTMLDocument2.createStyleSheet", true);
                 bridgeProp(fragProto, "fileSize", "IHTMLDocument2.fileSize", false);
                 bridgeProp(fragProto, "selection", "IHTMLDocument2.selection", false);
@@ -4924,7 +4929,7 @@
                 const dom9 = ["textContent", "prefix", "addEventListener", "removeEventListener", "dispatchEvent"];
                 shieldModeProps(htmlProto, Object.assign(from(8, ["querySelectorAll", "hasAttribute"]),
                     from(9, dom9.concat(["firstElementChild", "onsubmit", "getElementsByClassName", "removeAttributeNS"])),
-                    from(10, ["msSetPointerCapture", "spellcheck", "classList"])));
+                    from(10, ["msSetPointerCapture", "spellcheck", "classList"])), LISTENER_METHODS);
                 shieldModeProps(styleProto, from(9, ["sheet"]));
                 const attrBase = Object.getPrototypeOf(document.createAttribute("x"));
                 for (const k of ["ownerElement", "localName"])
@@ -4937,7 +4942,7 @@
                 shieldModeProps(Object.getPrototypeOf(document.createAttribute("x")), Object.assign(from(8, ["ownerElement"]),
                     from(9, ["compareDocumentPosition", "isDefaultNamespace", "isEqualNode", "isSameNode", "isSupported", "localName",
                              "lookupNamespaceURI", "lookupPrefix", "namespaceURI", "prefix", "textContent"])));
-                shieldModeProps(document.constructor && document.constructor.prototype, from(9, dom9.concat(["defaultView", "head", "createEvent"])), ["createEvent"]);
+                shieldModeProps(document.constructor && document.constructor.prototype, from(9, dom9.concat(["defaultView", "head", "createEvent"])), LISTENER_METHODS.concat("createEvent"));
             }
             if (mode >= 9 && document.defaultView !== g) {
                 let viewOwner = document;
@@ -7255,8 +7260,8 @@
         }
         return false;
     };
-    let shieldOff = 0;
     const shielded = new WeakSet();
+    const LISTENER_METHODS = ["addEventListener", "removeEventListener", "dispatchEvent"];
     const reachable = (o, name) => {
         shieldOff++;
         try { return name in Object(o); } finally { shieldOff--; }
@@ -9152,8 +9157,8 @@
         "IHTMLElement3.canHaveHTML": constant(true),
         "IHTMLElement3.mergeAttributes": method(function (source) { for (const a of [...realAttributes(source)]) this.setAttribute(a.name, a.value); }),
         "IHTMLElement3.fireEvent": method(function (type, event) { return fireIE.call(this, type, event); }),
-        "IEventTarget.addEventListener": method(function (type, fn, capture) { this.addEventListener(String(type), hostFunction(fn, true), !!capture); }),
-        "IEventTarget.removeEventListener": method(function (type, fn, capture) { this.removeEventListener(String(type), hostFunction(fn, true), !!capture); }),
+        "IEventTarget.addEventListener": method(function (type, fn, capture) { listenerMethod(this, "addEventListener").call(evt(this), String(type), hostFunction(fn, true), !!capture); }),
+        "IEventTarget.removeEventListener": method(function (type, fn, capture) { listenerMethod(this, "removeEventListener").call(evt(this), String(type), hostFunction(fn, true), !!capture); }),
         "IHTMLElement3.dragDrop": method(() => false),
         "IHTMLElement3.setActive": method(() => {}),
         "IHTMLElement4.normalize": method(function () { this.normalize && this.normalize(); }),
@@ -9470,7 +9475,7 @@
         "IEventTarget.dispatchEvent": method(function (event) {
             if (event === null || event === undefined)
                 failWith(0x80070057);
-            return this.dispatchEvent(event);
+            return listenerMethod(this, "dispatchEvent").call(evt(this), event);
         }),
         "IDOMMessageEvent.data": value(function () { return this.data !== undefined ? this.data : documentMode(g.document) < 10 ? "" : undefined; }),
         "IDOMMessageEvent.origin": value(function () { return this.origin === undefined ? null : this.origin; }),

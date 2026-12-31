@@ -21,6 +21,7 @@ extern void func_FrameOriginVBScript(void);
 extern void func_FrameScriptAddress(void);
 extern void func_FrameWindowReads(void);
 extern void func_NestedScriptTurn(void);
+extern void func_ListenerMethods(void);
 extern void func_PageResources(void);
 extern void func_ScriptTimeLimit(void);
 extern void func_WindowMembers(void);
@@ -119,6 +120,7 @@ const struct test winetest_testlist[] =
     { "FrameScriptAddress", func_FrameScriptAddress },
     { "FrameWindowReads", func_FrameWindowReads },
     { "NestedScriptTurn", func_NestedScriptTurn },
+    { "ListenerMethods", func_ListenerMethods },
     { "PageResources", func_PageResources },
     { "ScriptTimeLimit", func_ScriptTimeLimit },
     { "WindowMembers", func_WindowMembers },
