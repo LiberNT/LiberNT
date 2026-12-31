@@ -1958,6 +1958,46 @@ TestInsertedScripts(const char *Library, size_t LibraryLength, const char *Boots
 }
 
 static void
+TestObservers(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    /* The expected values are those of Chromium 159 */
+    static const struct { const char *Code, *Expected; } Cases[] = {
+        { "(() => { const root = document.createElement('div'); root.innerHTML = '<p><b>x</b></p>'; document.body.append(root); const b = root.querySelector('b'), out = []; for (con"
+          "st how of [{ attributes: true, subtree: true }, { attributes: true }, { childList: true, subtree: true }, { childList: true }, { attributeFilter: ['id'], subtree: true },"
+          " { attributes: true, childList: true, subtree: true }]) { const o = new MutationObserver(() => {}); o.observe(root, how); b.setAttribute('id', 'q'); b.setAttribute('foo',"
+          " '1'); root.setAttribute('bar', '1'); root.firstChild.append('t'); root.append('u'); out.push(o.takeRecords().map(r => r.attributeName || r.type).join('+')); o.disconnect"
+          "(); } return out.join('|'); })()",
+          "id+foo+bar|bar|childList+childList|childList|id|id+foo+bar+childList+childList" },
+        { "(() => { const root = document.createElement('div'); root.innerHTML = '<p>text</p>'; document.body.append(root); const p = root.firstChild, name = n => n.nodeName.toLower"
+          "Case(), out = []; for (const how of [{ childList: true, subtree: true }, { characterData: true, subtree: true }, { characterDataOldValue: true, subtree: true }, { attribu"
+          "teOldValue: true, subtree: true }]) { const o = new MutationObserver(() => {}); o.observe(root, how); p.firstChild.data = 'one' + out.length; p.setAttribute('id', 'i' + o"
+          "ut.length); const i = p.appendChild(document.createElement('i')); i.remove(); out.push(o.takeRecords().map(r => [r.type, name(r.target), [...r.addedNodes].map(name), [..."
+          "r.removedNodes].map(name), r.oldValue].join()).join('+')); o.disconnect(); } return out.join('|'); })()",
+          "childList,p,i,,+childList,p,,i,|characterData,#text,,,|characterData,#text,,,one1|attributes,p,,,i2" },
+    };
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Value;
+    size_t Index;
+
+    LoadPage(Runtime, Context, "<!DOCTYPE html><html><body></body></html>", "http://test/", true);
+    for (Index = 0; Index < sizeof(Cases) / sizeof(Cases[0]); Index++)
+    {
+        Value = Query(Context, Cases[Index].Code);
+        CHECK(strcmp(Value, Cases[Index].Expected) == 0, "the records of observers are %s", Value);
+        free(Value);
+    }
+    Run(Context, "var records = 0, self, empty = 0; var first = new MutationObserver(function (r, o) { records += r.length; self = this === o; });"
+                 "first.observe(document.body, { attributes: true }); var second = new MutationObserver(() => { empty++; });"
+                 "second.observe(document.body, { attributes: true }); document.body.id = 'a'; document.body.id = 'b'; second.takeRecords();");
+    Drain(Runtime);
+    Value = Query(Context, "[records, self, empty].join()");
+    CHECK(strcmp(Value, "2,true,0") == 0, "the calls of observers are %s", Value);
+    free(Value);
+    Close(Runtime, Context);
+}
+
+static void
 TestTagProperties(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char Page[] = "<!DOCTYPE html><html><head></head><body><ul type=disc><li value=4>a</ul><ol start=3 compact></ol><div align=center>x</div><hr>"
@@ -2695,6 +2735,7 @@ main(int argc, char **argv)
     TestImportMaps(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestDataScripts(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestScriptEvents(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestObservers(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestTagProperties(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestPageSelectors(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestInterfaceNames(Library, LibraryLength, Bootstrap, BootstrapLength);
