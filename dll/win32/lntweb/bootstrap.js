@@ -2632,6 +2632,15 @@
                     addListener(this, "error", refuse, false, true);
                 });
             } });
+            let styleOwner = document.createElement("style");
+            while (styleOwner && !Object.prototype.hasOwnProperty.call(styleOwner, "sheet"))
+                styleOwner = Object.getPrototypeOf(styleOwner);
+            const sheetGet = Object.getOwnPropertyDescriptor(styleOwner, "sheet").get;
+            Object.defineProperty(styleOwner, "sheet", { configurable: true, enumerable: true, get() { return followRules(this, sheetGet.call(this)); } });
+            Object.defineProperty(document, "styleSheets", { configurable: true, enumerable: true, get() {
+                const sheets = [...document.querySelectorAll("style,link")].map(el => el.sheet).filter(sheet => sheet);
+                return Object.assign(sheets, { item: i => sheets[i] || null });
+            } });
             const VIEW = ["detail", "view"], KEYS = [...VIEW, ...Object.keys(MODIFIERS)];
             for (const [name, fields] of [["UIEvent", VIEW], ["KeyboardEvent", [...KEYS, "key", "code", "location", "repeat", "isComposing"]],
                                           ["MouseEvent", [...KEYS, "button", "buttons", "clientX", "clientY", "screenX", "screenY", "relatedTarget"]]]) {
@@ -13704,12 +13713,41 @@
 
     let nextId = 1;
     const renderWatches = new WeakMap();
+    /* the rules of a sheet that a script has changed: they are drawn, but are not in the text of the element */
+    const changedRules = new WeakMap(), followedSheets = new WeakSet();
+    const followRules = (el, sheet) => {
+        if (!sheet || followedSheets.has(sheet))
+            return sheet;
+        followedSheets.add(sheet);
+        const follow = (name, change) => {
+            const run = sheet[name];
+            Object.defineProperty(sheet, name, { configurable: true, writable: true, value: function (...args) {
+                const known = changedRules.get(el), rules = known && known.sheet === sheet ? known.rules : [...sheet.cssRules].map(rule => rule.cssText);
+                const result = run.apply(sheet, args);
+                change(rules, ...args);
+                changedRules.set(el, { sheet, rules });
+                renderWatch(el.ownerDocument).version++;
+                return result;
+            } });
+        };
+        follow("insertRule", (rules, text, at = 0) => rules.splice(at, 0, String(text)));
+        follow("deleteRule", (rules, at) => rules.splice(at, 1));
+        return sheet;
+    };
+    const drawnRules = (el, html) => {
+        const changed = changedRules.get(el);
+        if (!changed || changed.sheet !== el.sheet)
+            return html;
+        const start = html.indexOf("data-lntid=\"" + lntIds.get(el) + "\""), tag = /^(?:[^>"]|"[^"]*")*>/.exec(html.slice(start));
+        const from = start + tag[0].length;
+        return html.slice(0, from) + changed.rules.join("\n").replace(/<\/style/gi, "<\\/style") + html.slice(html.indexOf("</style>", from));
+    };
     const noteRecords = (watch, records) => {
         watch.version += records.length;
         for (const record of records) {
             if (record.type === "childList")
                 watch.fields = watch.sheets = null;
-            else if (/^(link|style)$/.test(record.target.localName))
+            else if (/^(link|style)$/.test((record.target.nodeType === 3 ? record.target.parentNode || {} : record.target).localName))
                 watch.sheets = null;
         }
     };
@@ -13789,13 +13827,11 @@
                     stateAttr(el, "value", String(el.value));
             }
         }
-        const html = "<!DOCTYPE html>" + document.documentElement.outerHTML.replace(
-            /<(script|style)\b[^]*?<\/\1>|(<noscript\b[^>]*>)[^]*?(<\/noscript>)/gi, (all, raw, begin, end) => {
-                if (!raw)
-                    return begin + end;
-                const open = /^<style\b[^>]*\bdata-lntid="(\d+)"[^>]*>/i.exec(all), el = open && rendered.get(open[1]);
-                return el && sheetEditCount(el) ? open[0] + styleText(el).replace(/<\/(?=style)/gi, "<\\/") + "</style>" : all;
-            });
+        let html = "<!DOCTYPE html>" + document.documentElement.outerHTML;
+        if (browserPage)
+            for (const el of elements)
+                if (el.localName === "style")
+                    html = drawnRules(el, html);
         for (const el of elements)
             rawRemove(el, "data-lntid");
         for (const [el, name, old] of restore.reverse()) {

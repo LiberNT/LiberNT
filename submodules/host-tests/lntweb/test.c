@@ -1346,6 +1346,35 @@ TestImages(const char *Library, size_t LibraryLength, const char *Bootstrap, siz
 }
 
 static void
+TestStyleRules(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Steps[] =
+        "var log = [], s = document.getElementById('s'), t = document.createElement('style'); document.head.appendChild(t); __lntRenderCheck();"
+        "log.push(document.styleSheets.length, document.styleSheets[0] === s.sheet, s.sheet.cssRules.length);"
+        "log.push(t.sheet.insertRule('p > a[title=\"</b>$1\"] { color: red }', 0), t.sheet.insertRule('q { color: blue }', 1), t.sheet.insertRule('i { top: 0 }'));"
+        "log.push(__lntRenderCheck(), __lntRenderCheck());"
+        "t.sheet.deleteRule(1); s.sheet.insertRule('u { top: 1px }', 1);"
+        "log.push(t.sheet.cssRules.length, JSON.stringify(t.textContent), s.textContent, __lntRenderCheck(), __lntRenderCheck());"
+        "var drawn = __lntSerialize().replace(/ data-lntid=\"\\d+\"/g, '').match(/<style[^]*<\\/style>/)[0];"
+        "s.textContent = 'em { top: 2px }'; log.push(__lntRenderCheck(), / id=.s.>em \\{ top: 2px \\}<.style>/.test(__lntSerialize()));";
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Value;
+
+    LoadPage(Runtime, Context, "<html><head><style id=s>b { top: 0 }</style></head><body></body></html>", "http://test/", true);
+    Run(Context, Steps);
+    Value = Query(Context, "log.join(' ')");
+    CHECK(strcmp(Value, "2 true 1 0 1 0 true false 2 \"\" b { top: 0 } true false true true") == 0, "style sheets and their rules: %s", Value);
+    free(Value);
+    Value = Query(Context, "drawn");
+    CHECK(strcmp(Value, "<style id=\"s\">b { top: 0; }\nu { top: 1px }</style><style>i { top: 0 }\nq { color: blue }</style>") == 0,
+          "the rules that are drawn: %s", Value);
+    free(Value);
+    CHECK(Reports == 0, "%d script errors with style rules", Reports);
+    Close(Runtime, Context);
+}
+
+static void
 TestScriptError(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char LongPage[] =
@@ -1543,6 +1572,7 @@ main(int argc, char **argv)
     TestRects(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestInlineHandlers(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestImages(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestStyleRules(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestScriptError(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestStyleChange(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestReplacedFunctions(Library, LibraryLength, Bootstrap, BootstrapLength);
