@@ -1463,12 +1463,85 @@ static UINT ACTION_CostInitialize(MSIPACKAGE *package)
     return ERROR_SUCCESS;
 }
 
+#ifdef __LIBERNT__
+struct registry_progress
+{
+    MSIPACKAGE *package;
+    BOOL        remove;
+    DWORD       count;
+};
+
+static UINT ITERATE_CountRegistryValues( MSIRECORD *row, LPVOID param )
+{
+    struct registry_progress *progress = param;
+    MSICOMPONENT *comp = msi_get_loaded_component( progress->package, MSI_RecordGetString( row, 6 ) );
+    INSTALLSTATE action;
+
+    if (!comp) return ERROR_SUCCESS;
+    action = msi_get_component_action( progress->package, comp );
+    if (progress->remove ? action == INSTALLSTATE_ABSENT
+                         : action == INSTALLSTATE_LOCAL || action == INSTALLSTATE_SOURCE)
+        progress->count++;
+    return ERROR_SUCCESS;
+}
+
+static DWORD get_registry_progress( MSIPACKAGE *package, BOOL remove )
+{
+    struct registry_progress progress = { package, remove, 0 };
+    MSIQUERY *view;
+
+    if (MSI_DatabaseOpenViewW( package->db, L"SELECT * FROM `Registry`", &view ) == ERROR_SUCCESS)
+    {
+        MSI_IterateRecords( view, NULL, ITERATE_CountRegistryValues, &progress );
+        msiobj_release( &view->hdr );
+    }
+    return progress.count * REG_PROGRESS_VALUE;
+}
+
+static void start_script_progress( MSIPACKAGE *package )
+{
+    MSICOMPONENT *comp;
+    MSIFILE *file;
+    DWORD total = 0;
+    int i;
+
+    for (i = 0; i < package->script_actions_count[SCRIPT_INSTALL]; i++)
+    {
+        const WCHAR *action = package->script_actions[SCRIPT_INSTALL][i];
+
+        if (!wcscmp( action, L"ProcessComponents" ))
+        {
+            LIST_FOR_EACH_ENTRY( comp, &package->components, MSICOMPONENT, entry )
+                total += COMPONENT_PROGRESS_VALUE;
+        }
+        else if (!wcscmp( action, L"WriteRegistryValues" ))
+            total += get_registry_progress( package, FALSE );
+        else if (!wcscmp( action, L"RemoveRegistryValues" ))
+            total += get_registry_progress( package, TRUE );
+        else if (!wcscmp( action, L"InstallFiles" ))
+        {
+            LIST_FOR_EACH_ENTRY( file, &package->files, MSIFILE, entry )
+                if (msi_get_component_action( package, file->Component ) == INSTALLSTATE_LOCAL) total += file->FileSize;
+        }
+        else if (!wcscmp( action, L"RemoveFiles" ))
+        {
+            LIST_FOR_EACH_ENTRY( file, &package->files, MSIFILE, entry )
+                if (msi_component_files_removed( package, file->Component )) total += REMOVE_FILE_PROGRESS_VALUE;
+        }
+    }
+    if (total) msi_ui_progress( package, 0, total, 0, 0 );
+}
+#endif
+
 static UINT execute_script( MSIPACKAGE *package, UINT script )
 {
     UINT i, rc = ERROR_SUCCESS;
 
     TRACE("executing script %u\n", script);
 
+#ifdef __LIBERNT__
+    if (script == SCRIPT_INSTALL) start_script_progress( package );
+#endif
     package->script = script;
 
     if (script == SCRIPT_ROLLBACK)
@@ -2851,7 +2924,9 @@ static UINT ITERATE_WriteRegistryValues(MSIRECORD *row, LPVOID param)
     BOOL check_first = FALSE;
     int len;
 
+#ifndef __LIBERNT__
     msi_ui_progress( package, 2, REG_PROGRESS_VALUE, 0, 0 );
+#endif
 
     component = MSI_RecordGetString(row, 6);
     comp = msi_get_loaded_component(package,component);
@@ -2864,6 +2939,9 @@ static UINT ITERATE_WriteRegistryValues(MSIRECORD *row, LPVOID param)
         TRACE("component not scheduled for installation %s\n", debugstr_w(component));
         return ERROR_SUCCESS;
     }
+#ifdef __LIBERNT__
+    msi_ui_progress( package, 2, REG_PROGRESS_VALUE, 0, 0 );
+#endif
 
     name = MSI_RecordGetString(row, 4);
     if( MSI_RecordIsNull(row,5) && name )
@@ -3128,7 +3206,9 @@ static UINT ITERATE_RemoveRegistryValuesOnUninstall( MSIRECORD *row, LPVOID para
     UINT size;
     INT root;
 
+#ifndef __LIBERNT__
     msi_ui_progress( package, 2, REG_PROGRESS_VALUE, 0, 0 );
+#endif
 
     component = MSI_RecordGetString( row, 6 );
     comp = msi_get_loaded_component( package, component );
@@ -3141,6 +3221,9 @@ static UINT ITERATE_RemoveRegistryValuesOnUninstall( MSIRECORD *row, LPVOID para
         TRACE("component not scheduled for removal %s\n", debugstr_w(component));
         return ERROR_SUCCESS;
     }
+#ifdef __LIBERNT__
+    msi_ui_progress( package, 2, REG_PROGRESS_VALUE, 0, 0 );
+#endif
 
     name = MSI_RecordGetString( row, 4 );
     if (MSI_RecordIsNull( row, 5 ) && name )
@@ -3323,7 +3406,6 @@ static UINT ACTION_InstallValidate(MSIPACKAGE *package)
         total += file->FileSize;
 
 #ifdef __LIBERNT__
-    /* FIXME: Windows sends a second reset with the total of the script when it starts running it */
     msi_ui_progress( package, 0, total, 0, 1 );
 #else
     msi_ui_progress( package, 0, total, 0, 0 );
