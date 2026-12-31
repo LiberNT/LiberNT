@@ -33,6 +33,7 @@ public:
     explicit CMockCompartment(REFGUID rguid)
         : m_cRefs(1)
         , m_guid(rguid)
+        , m_bFailGet(FALSE)
         , m_bFailSet(FALSE)
         , m_cSetCalls(0)
         , m_cSinks(0)
@@ -99,6 +100,8 @@ public:
         if (!pvarValue)
             return E_INVALIDARG;
         VariantInit(pvarValue);
+        if (m_bFailGet)
+            return E_FAIL;
         if (m_var.vt == VT_EMPTY)
             return S_FALSE;
         return VariantCopy(pvarValue, &m_var);
@@ -153,6 +156,17 @@ public:
         m_var.lVal = val;
     }
 
+    BOOL PresetBstr(LPCWSTR psz)
+    {
+        BSTR bstr = SysAllocString(psz);
+        if (!bstr)
+            return FALSE;
+        VariantClear(&m_var);
+        m_var.vt = VT_BSTR;
+        m_var.bstrVal = bstr;
+        return TRUE;
+    }
+
     void ClearPreset()
     {
         VariantClear(&m_var);
@@ -182,11 +196,14 @@ public:
 
     BOOL HasValue() const { return m_var.vt == VT_I4; }
     LONG ValueI4() const { return (m_var.vt == VT_I4) ? m_var.lVal : -1; }
+    VARTYPE ValueType() const { return m_var.vt; }
+    LPCWSTR ValueBstr() const { return (m_var.vt == VT_BSTR) ? m_var.bstrVal : NULL; }
     ULONG ActiveSinkCount() const { return m_cSinks; }
 
     LONG m_cRefs;
     GUID m_guid;
     VARIANT m_var;
+    BOOL m_bFailGet;
     BOOL m_bFailSet;
     ULONG m_cSetCalls;
     ITfCompartmentEventSink *m_sinks[8];
@@ -767,10 +784,14 @@ RunMockModeAndCompartmentTests(
             ok(pMgr->m_pCompOpen->HasValue() && pMgr->m_pCompOpen->ValueI4() == 1,
                "1: OPENCLOSE not initialized to 1 (vt_has=%d val=%ld)\n",
                pMgr->m_pCompOpen->HasValue(), pMgr->m_pCompOpen->ValueI4());
+            ok(pMgr->m_pCompOpen->m_cSetCalls == 1,
+               "1: OPENCLOSE write count=%lu expected 1\n", pMgr->m_pCompOpen->m_cSetCalls);
             ok(pMgr->m_pCompConv->HasValue() &&
                (pMgr->m_pCompConv->ValueI4() & TF_CONVERSIONMODE_NATIVE) != 0,
                "1: CONVERSION missing NATIVE (vt_has=%d val=0x%lx)\n",
                pMgr->m_pCompConv->HasValue(), (unsigned long)pMgr->m_pCompConv->ValueI4());
+            ok(pMgr->m_pCompConv->m_cSetCalls == 1,
+               "1: CONVERSION write count=%lu expected 1\n", pMgr->m_pCompConv->m_cSetCalls);
             ok(pMgr->m_pCompOpen->ActiveSinkCount() == 1,
                "1: OPENCLOSE sink count=%lu\n", pMgr->m_pCompOpen->ActiveSinkCount());
             ok(pMgr->m_pCompConv->ActiveSinkCount() == 1,
@@ -856,6 +877,85 @@ RunMockModeAndCompartmentTests(
                 pTip->Release();
             }
             pMgr->Release();
+        }
+    }
+
+    /* 2b. A failed read or an unexpected type must not initialize that setting. */
+    {
+        enum ReadState { Unset, ReadError, WrongType };
+        static const struct {
+            ReadState open;
+            ReadState conversion;
+            LPCSTR label;
+        } cases[] = {
+            { ReadError, ReadError, "2b-failread(both)" },
+            { ReadError, Unset,     "2b-failread(open)" },
+            { Unset,     ReadError, "2b-failread(conv)" },
+            { WrongType, WrongType, "2c-bstr(both)" },
+            { WrongType, Unset,     "2c-bstr(open)" },
+            { Unset,     WrongType, "2c-bstr(conv)" },
+        };
+        static const LONG defaults[] = { 1, TF_CONVERSIONMODE_NATIVE | TF_CONVERSIONMODE_SYMBOL };
+        static const LONG presets[] = { 0, 8 };
+        static const LPCSTR names[] = { "OPEN", "CONV" };
+        static const LPCWSTR strings[] = { L"keep-open", L"keep-conv" };
+
+        for (size_t i = 0; i < _countof(cases); ++i)
+        {
+            CMockThreadMgr *pMgr = new CMockThreadMgr();
+            ITfTextInputProcessor *pTip = NULL;
+            CMockCompartment *comps[] = { pMgr->m_pCompOpen, pMgr->m_pCompConv };
+            const ReadState states[] = { cases[i].open, cases[i].conversion };
+
+            for (size_t j = 0; j < _countof(comps); ++j)
+            {
+                if (states[j] == ReadError)
+                {
+                    comps[j]->PresetI4(presets[j]);
+                    comps[j]->m_bFailGet = TRUE;
+                }
+                else if (states[j] == WrongType)
+                {
+                    ok(comps[j]->PresetBstr(strings[j]), "%s: %s preset failed\n", cases[i].label, names[j]);
+                }
+            }
+
+            ok(CreateTipFromModule(hMod, rclsid, &pTip), "%s: CreateTip failed\n", cases[i].label);
+            if (pTip)
+            {
+                ok_hr(pTip->Activate(pMgr, testTid), S_OK);
+                for (size_t j = 0; j < _countof(comps); ++j)
+                {
+                    CMockCompartment *comp = comps[j];
+                    const ULONG writes = states[j] == Unset ? 1 : 0;
+                    ok(comp->m_cSetCalls == writes, "%s: %s writes %lu, expected %lu\n",
+                       cases[i].label, names[j], comp->m_cSetCalls, writes);
+                    if (states[j] == WrongType)
+                    {
+                        ok(comp->ValueType() == VT_BSTR && comp->ValueBstr() &&
+                           wcscmp(comp->ValueBstr(), strings[j]) == 0,
+                           "%s: %s VT_BSTR changed\n", cases[i].label, names[j]);
+                    }
+                    else
+                    {
+                        const LONG expected = states[j] == Unset ? defaults[j] : presets[j];
+                        ok(comp->ValueI4() == expected, "%s: %s value %ld, expected %ld\n",
+                           cases[i].label, names[j], comp->ValueI4(), expected);
+                    }
+                }
+
+                pMgr->m_pCompOpen->FireChange();
+                pMgr->m_pCompConv->FireChange();
+                for (size_t j = 0; j < _countof(comps); ++j)
+                    ok(comps[j]->m_cSetCalls == (states[j] == Unset ? 1UL : 0UL),
+                       "%s: OnChange %s writes %lu\n", cases[i].label, names[j], comps[j]->m_cSetCalls);
+
+                ok_hr(pTip->Deactivate(), S_OK);
+                pTip->Release();
+            }
+            pMgr->Release();
+            if (pfnCanUnload)
+                ok_hr(pfnCanUnload(), S_OK);
         }
     }
 
