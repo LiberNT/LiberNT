@@ -17,6 +17,7 @@
 #include <plutovg.h>
 #include "effects.h"
 #include "picturequeue.h"
+#include "textwidths.h"
 #include <deque>
 #include <limits>
 #include <map>
@@ -52,6 +53,9 @@ public:
     bool NextPicture(std::string &Url);
     bool FinishPicture();
     bool LoadFont(const std::string &Url, std::wstring &Face);
+    size_t WidthFont(const LOGFONTW &Font);
+    bool FindWidth(size_t Font, const std::string &Text, int &Width, unsigned &Generation);
+    void AddWidth(size_t Font, const std::string &Text, int Width, unsigned Generation);
 
 private:
     LNTWEB_HOST m_Host;
@@ -66,6 +70,7 @@ private:
     HANDLE m_Wake = nullptr;
     std::map<std::string, std::wstring> m_Fonts;
     std::vector<HANDLE> m_FontHandles;
+    TextWidths m_Widths;
 };
 
 struct TextRun
@@ -185,6 +190,7 @@ private:
     std::map<std::string, std::vector<FontFace>> m_FontFaces;
     bool m_InDefaultElement = false;
     std::map<litehtml::uint_ptr, int> m_Descents;
+    std::map<litehtml::uint_ptr, size_t> m_WidthFonts;
     std::vector<float> m_Opacities;
     std::map<std::pair<HFONT, size_t>, HFONT> m_FallbackFonts;
     std::map<std::pair<HFONT, wchar_t>, HFONT> m_FallbackChoice;

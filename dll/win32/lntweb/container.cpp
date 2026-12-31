@@ -328,9 +328,42 @@ Resources::LoadFont(const std::string &Url, std::wstring &Face)
     AcquireSRWLockExclusive(&m_Lock);
     m_Fonts[Url] = Face;
     if (Font)
+    {
         m_FontHandles.push_back(Font);
+        m_Widths.FontsChanged();
+    }
     ReleaseSRWLockExclusive(&m_Lock);
     return !Face.empty();
+}
+
+size_t
+Resources::WidthFont(const LOGFONTW &Font)
+{
+    std::wstring Key = std::to_wstring(Font.lfHeight) + L' ' + std::to_wstring(Font.lfWeight) +
+                       (Font.lfItalic ? L" italic " : L" ") + Font.lfFaceName;
+
+    AcquireSRWLockExclusive(&m_Lock);
+    size_t Result = m_Widths.Font(Key);
+    ReleaseSRWLockExclusive(&m_Lock);
+    return Result;
+}
+
+bool
+Resources::FindWidth(size_t Font, const std::string &Text, int &Width, unsigned &Generation)
+{
+    AcquireSRWLockShared(&m_Lock);
+    bool Found = m_Widths.Find(Font, Text, Width);
+    Generation = m_Widths.Generation();
+    ReleaseSRWLockShared(&m_Lock);
+    return Found;
+}
+
+void
+Resources::AddWidth(size_t Font, const std::string &Text, int Width, unsigned Generation)
+{
+    AcquireSRWLockExclusive(&m_Lock);
+    m_Widths.Add(Font, Text, Width, Generation);
+    ReleaseSRWLockExclusive(&m_Lock);
 }
 
 bool
@@ -685,6 +718,7 @@ Container::create_font(const litehtml::font_description &Description, const lite
         Metrics->super_shift = Description.size / 3;
     }
     m_Descents[(litehtml::uint_ptr)Handle] = Text.tmDescent;
+    m_WidthFonts[(litehtml::uint_ptr)Handle] = m_Cache->WidthFont(Font);
     return (litehtml::uint_ptr)Handle;
 }
 
@@ -707,6 +741,7 @@ Container::delete_font(litehtml::uint_ptr Font)
     for (auto Entry = m_FallbackChoice.begin(); Entry != m_FallbackChoice.end();)
         Entry = Entry->first.first == Primary ? m_FallbackChoice.erase(Entry) : std::next(Entry);
     m_Descents.erase(Font);
+    m_WidthFonts.erase(Font);
     DeleteObject(Primary);
 }
 
@@ -804,6 +839,13 @@ Container::SplitRuns(HDC Dc, HFONT Font, const std::wstring &Text, std::vector<T
 litehtml::pixel_t
 Container::text_width(const char *Text, litehtml::uint_ptr Font)
 {
+    auto Key = m_WidthFonts.find(Font);
+    unsigned Generation = 0;
+    int Known;
+
+    if (Key != m_WidthFonts.end() && m_Cache->FindWidth(Key->second, Text, Known, Generation))
+        return Known;
+
     std::wstring Wide = Utf8ToWide(Text);
     std::vector<TextRun> Runs;
     LONG Width = 0;
@@ -817,6 +859,8 @@ Container::text_width(const char *Text, litehtml::uint_ptr Font)
         SelectObject(m_MeasureDc, Old);
         Width += Size.cx;
     }
+    if (Key != m_WidthFonts.end())
+        m_Cache->AddWidth(Key->second, Text, (int)Width, Generation);
     return (int)Width;
 }
 
