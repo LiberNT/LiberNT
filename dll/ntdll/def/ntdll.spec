@@ -2197,3 +2197,5 @@
 @ varargs RtlInitializeSidEx(ptr ptr long)
 @ stdcall RtlIsPackageSid(ptr)
 @ stdcall RtlLengthSidAsUnicodeString(ptr ptr)
+@ stdcall RtlCrc32(ptr long long)
+@ stdcall RtlCrc64(ptr long int64)

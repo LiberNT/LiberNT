@@ -41,6 +41,17 @@ RtlpGetMode(VOID)
     return KernelMode;
 }
 
+/* A value that is never zero and differs between processes and starts of the system */
+ULONG
+NTAPI
+RtlpGetRandomSeed(VOID)
+{
+    LARGE_INTEGER Time;
+
+    KeQuerySystemTime(&Time);
+    return (Time.LowPart ^ KeQueryPerformanceCounter(NULL).LowPart) | 1;
+}
+
 NTSTATUS
 NTAPI
 RtlpAllocateExecutableMemory(

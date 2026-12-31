@@ -182,6 +182,10 @@ RtlpGetMode(VOID);
 
 ULONG
 NTAPI
+RtlpGetRandomSeed(VOID);
+
+ULONG
+NTAPI
 RtlpTraceTableOffset(VOID);
 
 ULONG

@@ -58,7 +58,7 @@ list(APPEND SOURCE
     calendar.c
     resourcelength.c
     compress.c
-    crc32.c
+    checksum.c
     criticalsection.c
     dbgbuffer.c
     activeframe.c
@@ -93,7 +93,7 @@ list(APPEND SOURCE
     prefixtable.c
     priv.c
     processorinfo.c
-    random.c
+    randomnumber.c
     rangeset.c
     rbtree.c
     regquery.c
