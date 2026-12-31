@@ -2599,6 +2599,176 @@
         g.__lntInteractive = () => { if (stream !== null && document.readyState === "loading") setReadyState("interactive"); };
         for (const [name, fn] of [["open", open], ["write", write], ["writeln", (...parts) => write(...parts, "\n")], ["close", close]])
             Object.defineProperty(document, name, { configurable: true, writable: true, value: fn });
+        const installPerformance = PageException => {
+            const timeline = g.performance, entries = [], timeOrigin = timeline.timing.navigationStart;
+            const add = (name, entryType, startTime, duration, detail) => {
+                const entry = { name: String(name), entryType, startTime, duration, detail: detail ?? null };
+                Object.defineProperty(entry, "toJSON", { value: () => Object.assign({}, entry) });
+                entries.push(entry);
+                return entry;
+            };
+            const moment = (at, missing) => {
+                if (at === undefined)
+                    return missing;
+                if (typeof at === "number")
+                    return at;
+                const mark = entries.findLast(entry => entry.entryType === "mark" && entry.name === String(at));
+                if (mark)
+                    return mark.startTime;
+                if (typeof timeline.timing[at] === "number")
+                    return timeline.timing[at] - timeOrigin;
+                throw new PageException("The mark '" + at + "' does not exist.", "SyntaxError");
+            };
+            const list = keep => entries.filter(keep).sort((a, b) => a.startTime - b.startTime);
+            const clear = (type, name) => {
+                for (let i = entries.length - 1; i >= 0; i--)
+                    if (entries[i].entryType === type && (name === undefined || entries[i].name === String(name)))
+                        entries.splice(i, 1);
+            };
+            Object.assign(timeline, {
+                timeOrigin,
+                mark: (name, how = {}) => add(name, "mark", how.startTime ?? timeline.now(), 0, how.detail),
+                measure: (name, from, to) => {
+                    const how = from !== null && typeof from === "object" ? from : { start: from, end: to };
+                    const length = how.duration, end = how.end === undefined && length !== undefined ? moment(how.start, 0) + length : moment(how.end, timeline.now());
+                    const start = how.start === undefined && length !== undefined ? end - length : moment(how.start, 0);
+                    return add(name, "measure", start, end - start, how.detail);
+                },
+                clearMarks: name => clear("mark", name), clearMeasures: name => clear("measure", name),
+                getEntries: () => list(() => true), getEntriesByType: type => list(entry => entry.entryType === type),
+                getEntriesByName: (name, type) => list(entry => entry.name === name && (type === undefined || entry.entryType === type)),
+                toJSON: () => ({ timeOrigin, timing: timeline.timing, navigation: timeline.navigation }),
+            });
+        };
+        /* FIXME: an animation shows its last keyframe when it ends, but not the frames before it */
+        const installAnimations = (define, PageException) => {
+            const running = new WeakMap(), hidden = new Set(["offset", "easing", "composite"]);
+            const lastFrame = frames => {
+                const last = Array.isArray(frames) ? frames[frames.length - 1] : frames, style = {};
+                for (const name of Object.keys(last || {}))
+                    if (!hidden.has(name)) {
+                        const value = Array.isArray(last[name]) ? last[name][last[name].length - 1] : last[name];
+                        style[name.startsWith("--") ? name : name === "cssFloat" ? "float" : name.replace(/[A-Z]/g, c => "-" + c.toLowerCase())] = String(value);
+                    }
+                return style;
+            };
+            class Animation extends g.EventTarget {
+                #timer = 0; #started = null; #held = null; #saved = null; #settle; #element; #style; #end; #keeps; #state = "idle"; #rate = 1;
+                constructor(element, frames, how) {
+                    super();
+                    const options = typeof how === "number" ? { duration: how } : how || {}, count = options.iterations ?? 1;
+                    this.#element = element;
+                    this.#style = options.pseudoElement ? {} : lastFrame(frames);
+                    this.#end = (+options.delay || 0) + ((+options.duration || 0) * count || 0) + (+options.endDelay || 0);
+                    this.#keeps = options.fill === "both" || options.fill === "forwards";
+                    this.id = String(options.id ?? "");
+                    this.onfinish = this.oncancel = this.onremove = null;
+                    this.effect = { target: element, getTiming: () => Object.assign({}, options), getComputedTiming: () => Object.assign({ endTime: this.#end }, options),
+                                    getKeyframes: () => Array.isArray(frames) ? [...frames] : [] };
+                    this.#promise();
+                }
+                #promise() {
+                    this.finished = new Promise((done, fail) => { this.#settle = { done, fail }; });
+                    this.finished.catch(() => {});
+                }
+                #fire(type) {
+                    const event = new g.Event(type);
+                    event.currentTime = this.currentTime;
+                    setTimeout(() => {
+                        this.dispatchEvent(event);
+                        if (typeof this["on" + type] === "function")
+                            this["on" + type].call(this, event);
+                    }, 0);
+                }
+                #restore() {
+                    for (const [name, value] of this.#saved || [])
+                        if (value) this.#element.style.setProperty(name, value); else this.#element.style.removeProperty(name);
+                    if (this.#saved && !this.#element.getAttribute("style"))
+                        this.#element.removeAttribute("style");
+                    this.#saved = null;
+                }
+                #stop() { clearTimeout(this.#timer); this.#timer = 0; }
+                get playState() { return this.#state; }
+                get pending() { return false; }
+                get replaceState() { return "active"; }
+                get ready() { return Promise.resolve(this); }
+                get playbackRate() { return this.#rate; }
+                set playbackRate(rate) { const at = this.currentTime; this.#rate = +rate; if (at !== null) this.currentTime = at; }
+                updatePlaybackRate(rate) { this.playbackRate = rate; }
+                get currentTime() {
+                    return this.#started === null ? this.#held : Math.min((g.performance.now() - this.#started) * this.#rate, this.#end);
+                }
+                set currentTime(time) {
+                    const moving = this.#started !== null;
+                    this.#started = null;
+                    this.#held = +time;
+                    if (moving && this.#held >= this.#end)
+                        this.finish();
+                    else if (moving || this.#state === "finished")
+                        this.play();
+                }
+                play() {
+                    if (this.#state === "finished") {
+                        this.#promise();
+                        this.#restore();
+                    }
+                    const at = this.currentTime;
+                    this.#stop();
+                    this.#held = at === null || at >= this.#end ? 0 : at;
+                    this.#state = "running";
+                    this.#started = g.performance.now() - this.#held / (this.#rate || 1);
+                    if (this.#end !== Infinity && this.#rate > 0)
+                        this.#timer = setTimeout(() => this.finish(), (this.#end - this.#held) / this.#rate);
+                }
+                pause() { this.#held = this.currentTime ?? 0; this.#started = null; this.#stop(); this.#state = "paused"; }
+                reverse() { this.#keeps = false; this.finish(); }
+                finish() {
+                    if (this.#end === Infinity || !this.#rate)
+                        throw new PageException("An animation without an end cannot be finished.", "InvalidStateError");
+                    if (this.#state === "finished")
+                        return;
+                    this.#stop();
+                    this.#started = null;
+                    this.#held = this.#end;
+                    this.#state = "finished";
+                    if (this.#keeps) {
+                        this.#saved = Object.keys(this.#style).map(name => [name, this.#element.style.getPropertyValue(name)]);
+                        for (const [name] of this.#saved)
+                            this.#element.style.setProperty(name, this.#style[name]);
+                    }
+                    this.#settle.done(this);
+                    this.#fire("finish");
+                }
+                cancel() {
+                    if (this.#state === "idle")
+                        return;
+                    const ended = this.#state === "finished";
+                    this.#stop();
+                    this.#restore();
+                    this.#started = this.#held = null;
+                    this.#state = "idle";
+                    if (!ended)
+                        this.#settle.fail(new PageException("The animation was cancelled.", "AbortError"));
+                    this.#promise();
+                    this.#fire("cancel");
+                }
+                commitStyles() { this.#saved = null; }
+                persist() {}
+            }
+            define("Animation", Animation);
+            let owner = document.createElement("div");
+            while (!Object.prototype.hasOwnProperty.call(owner, "setAttribute"))
+                owner = Object.getPrototypeOf(owner);
+            Object.assign(owner, {
+                animate(frames, how) {
+                    const animation = new Animation(this, frames, how), list = running.get(this) || [];
+                    running.set(this, [...list.filter(a => a.playState === "running" || a.playState === "paused"), animation]);
+                    animation.play();
+                    return animation;
+                },
+                getAnimations() { return (running.get(this) || []).filter(a => a.playState !== "idle" && a.playState !== "finished"); },
+            });
+        };
         const installBrowserObjects = () => {
             const define = (name, value) => Object.defineProperty(g, name, { configurable: true, writable: true, enumerable: false, value });
             const NAMES = { IndexSizeError: 1, HierarchyRequestError: 3, WrongDocumentError: 4, InvalidCharacterError: 5, NotFoundError: 8,
@@ -2613,6 +2783,18 @@
             };
             define("DOMException", PageException);
             installPageEvents();
+            installPerformance(PageException);
+            installAnimations(define, PageException);
+            const parser = g.DOMParser.prototype, parseText = parser.parseFromString;
+            Object.defineProperty(parser, "parseFromString", { configurable: true, writable: true, enumerable: true, value: ({ parseFromString(text, type) {
+                let made = parseText.call(this, text, type);
+                if (type === "text/html") {
+                    if (!made.documentElement)
+                        made = parseText.call(this, "<html><head></head><body>" + text + "</body></html>", type);
+                    impliedTags(made);
+                }
+                return made;
+            } }).parseFromString });
             delete g.ActiveXObject;
             for (const name of ["attachEvent", "detachEvent", "execScript", "XDomainRequest"])
                 delete g[name];

@@ -1026,6 +1026,51 @@ TestSvgContent(const char *Library, size_t LibraryLength, const char *Bootstrap,
     Close(Runtime, Context);
 }
 
+static const char WebApiPage[] =
+    "<!DOCTYPE html><html><body><p id=p>x</p><p id=o>y</p><script>"
+    "const put = (name, value) => document.body.setAttribute('data-' + name, String(value)), p = document.getElementById('p'), o = document.getElementById('o');"
+    "const parse = text => new DOMParser().parseFromString(text, 'text/html');"
+    "const shape = d => [d.documentElement.localName, d.head.innerHTML, d.body.innerHTML, d.documentElement.textContent].join('/');"
+    "put('parsed', ['a &amp; b', '', '<title>t</title><p>c</p>', '<html><body><i>d</i></body></html>'].map(t => shape(parse(t))).join(';'));"
+    "const mark = performance.mark('one', { startTime: 5, detail: { a: 1 } }); performance.mark('one'); performance.mark('two');"
+    "const span = performance.measure('span', { start: 5, end: 25 }), named = performance.measure('named', 'one', 'two');"
+    "let bad = ''; try { performance.measure('x', 'none'); } catch (e) { bad = e.name; }"
+    "const seen = [mark.name + mark.entryType + mark.startTime + mark.duration + mark.detail.a, span.startTime + '+' + span.duration, named.duration >= 0,"
+    "              bad, performance.getEntriesByName('one').length, performance.getEntriesByName('one', 'measure').length, performance.getEntriesByType('measure').length];"
+    "performance.clearMarks('one'); seen.push(performance.getEntriesByType('mark').length); performance.clearMarks(); performance.clearMeasures();"
+    "seen.push(performance.getEntriesByType('mark').length + performance.getEntriesByType('measure').length, performance.timeOrigin > 1e12);"
+    "put('performance', seen.join('|'));"
+    "const run = p.animate([{ opacity: 0 }, { opacity: 0.5 }], { duration: 20, fill: 'both' }), first = run.playState;"
+    "const now = a => [a.playState, a.currentTime, getComputedStyle(p).opacity].join('|');"
+    "run.finished.then(a => put('done', (a === run) + '|' + now(a)));"
+    "run.onfinish = e => { put('finish', [e.type, e.target === run, now(run)].join('|')); run.cancel(); put('cancel', now(run)); };"
+    "const still = o.animate({ opacity: [0, 1] }, { duration: 1000, iterations: Infinity }); still.pause();"
+    "let endless = ''; try { still.finish(); } catch (e) { endless = e.name; }"
+    "const quick = o.animate(null, 500); quick.finish();"
+    "const gone = o.animate([], 500); gone.finished.catch(e => put('gone', e.name + gone.playState)); gone.cancel();"
+    "const jump = o.animate([], 90000); jump.currentTime = 45000; const half = jump.currentTime >= 45000 && jump.playState; jump.currentTime = 90000;"
+    "put('animate', [half, jump.playState, first, still.playState, endless, quick.playState, quick.currentTime, typeof quick.addEventListener, p.getAttribute('style')].join('|'));"
+    "</script></body></html>";
+
+static void
+TestWebApi(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+
+    LoadPage(Runtime, Context, WebApiPage, "https://portal.example/start", true);
+    FireTimers(Runtime, Context);
+    CHECK(Reports == 0, "%d script errors on the interfaces page", Reports);
+    CheckAttribute(Context, "data-parsed", "html//a &amp; b/a & b;html///;html/<title>t</title>/<p>c</p>/tc;html//<i>d</i>/d");
+    CheckAttribute(Context, "data-performance", "onemark501|5+20|true|SyntaxError|2|0|2|1|0|true");
+    CheckAttribute(Context, "data-animate", "running|finished|running|paused|InvalidStateError|finished|500|function|");
+    CheckAttribute(Context, "data-gone", "AbortErroridle");
+    CheckAttribute(Context, "data-done", "true|finished|20|0.5");
+    CheckAttribute(Context, "data-finish", "finish|true|finished|20|0.5");
+    CheckAttribute(Context, "data-cancel", "idle||1");
+    Close(Runtime, Context);
+}
+
 /* The markup parser of the view moves text out of a noscript in the head, where the style that hides it no longer applies */
 static void
 TestNoScript(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
@@ -1804,6 +1849,7 @@ main(int argc, char **argv)
     TestApi(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestHash(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestSvgContent(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestWebApi(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestNoScript(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestTokens(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestBrowserPage(Library, LibraryLength, Bootstrap, BootstrapLength);
