@@ -90,7 +90,20 @@ void Test_AddFontResourceA()
     ok(result == 1, "AddFontResourceA(\"%s|%s\") failed, result=%d\n",
                     szFileNameFont1, szFileNameFont2, result);
     ok(GetLastError() == ERROR_SUCCESS, "GetLastError()=%ld\n", GetLastError());
-    RemoveFontResourceA(szFileName);
+
+    /* The pair is one resource with a count, and neither file is one by itself */
+    result = AddFontResourceA(szFileName);
+    ok(result == 1, "AddFontResourceA of the same pair, result=%d\n", result);
+    SetLastError(0xdeadbeef);
+    ok(!RemoveFontResourceA(szFileNameFont1), "The .pfm file was removed by itself\n");
+    ok(!RemoveFontResourceA(szFileNameFont2), "The .pfb file was removed by itself\n");
+    ok(RemoveFontResourceA(szFileName), "The first removal of the pair failed\n");
+    ok(RemoveFontResourceA(szFileName), "The second removal of the pair failed\n");
+    ok(!RemoveFontResourceA(szFileName), "The pair was removed three times\n");
+    ok(GetLastError() == 0xdeadbeef, "GetLastError()=%ld\n", GetLastError());
+    ok(AddFontResourceA(szFileNameFont1) == 0, "The .pfm file was added by itself\n");
+    ok(AddFontResourceA(szFileNameFont2) == 0, "The .pfb file was added by itself\n");
+    ok(GetLastError() == 0xdeadbeef, "GetLastError()=%ld\n", GetLastError());
 
     sprintf(szFileName,"%s | %s", szFileNameFont1, szFileNameFont2);
     result = AddFontResourceA(szFileName);

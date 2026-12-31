@@ -2614,33 +2614,90 @@ static int add_font_resource( const WCHAR *str, DWORD flags, void *dv )
     return add_font_file( path, flags, dv );
 }
 
-/* Several files, split by '|', are one font only as the metrics and the outlines of a Type 1 font */
-static int add_font_files( const WCHAR *str )
-{
-    WCHAR path[MAX_PATH];
-    const WCHAR *end;
-    size_t len;
+enum type1_file { type1_none, type1_metrics, type1_outlines };
 
-    for (;; str = end + 1)
+static enum type1_file get_type1_file( const WCHAR *path )
+{
+    static const char ps_font[] = "%!PS-AdobeFont", type1_font[] = "%!FontType1";
+    enum type1_file ret = type1_none;
+    BYTE data[117];  /* the size of the header of a .pfm file */
+    DWORD size, length;
+    HANDLE file;
+
+    file = CreateFileW( path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, 0 );
+    if (file == INVALID_HANDLE_VALUE) return type1_none;
+    length = GetFileSize( file, NULL );
+    if (ReadFile( file, data, sizeof(data), &size, NULL ) && size == sizeof(data))
+    {
+        if (data[0] == 0x80 && data[1] == 1 &&
+            (!memcmp( data + 6, ps_font, sizeof(ps_font) - 1 ) || !memcmp( data + 6, type1_font, sizeof(type1_font) - 1 )))
+            ret = type1_outlines;
+        else if (data[0] == 0 && data[1] == 1 && (data[2] | data[3] << 8 | data[4] << 16 | (DWORD)data[5] << 24) == length)
+            ret = type1_metrics;
+    }
+    CloseHandle( file );
+    return ret;
+}
+
+/* Several files, split by '|', are one font only as the metrics and the outlines of a Type 1 font.
+ * The last error changes only when a file is missing. */
+static int change_font_files( const WCHAR *str, DWORD flags, void *dv, BOOL add )
+{
+    static const enum type1_file kinds[] = { type1_metrics, type1_outlines };
+    UNICODE_STRING names[ARRAY_SIZE(kinds)] = { { 0 } };
+    DWORD error = GetLastError();
+    WCHAR path[MAX_PATH], *list;
+    const WCHAR *end;
+    BOOL valid = TRUE;
+    UINT count = 0, i, size;
+    size_t len;
+    int ret = 0;
+
+    for (;; str = end + 1, count++)
     {
         end = wcschr( str, '|' );
         len = end ? end - str : wcslen( str );
-        if (len >= ARRAY_SIZE(path))
+        if (len < ARRAY_SIZE(path))
         {
-            SetLastError( ERROR_FILE_NOT_FOUND );
-            return 0;
+            memcpy( path, str, len * sizeof(WCHAR) );
+            path[len] = 0;
         }
-        memcpy( path, str, len * sizeof(WCHAR) );
-        path[len] = 0;
-        if (GetFileAttributesW( path ) == INVALID_FILE_ATTRIBUTES)
+        if (len >= ARRAY_SIZE(path) || GetFileAttributesW( path ) == INVALID_FILE_ATTRIBUTES)
         {
-            SetLastError( ERROR_FILE_NOT_FOUND );
-            return 0;
+            error = ERROR_FILE_NOT_FOUND;
+            goto done;
         }
+        if (count >= ARRAY_SIZE(kinds) || get_type1_file( path ) != kinds[count] ||
+            !RtlDosPathNameToNtPathName_U( path, &names[count], NULL, NULL ))
+            valid = FALSE;
         if (!end) break;
     }
-    /* TODO: Type 1 fonts, a .pfm file and a .pfb file; no font is added */
-    return 0;
+    if (!valid || count + 1 != ARRAY_SIZE(kinds)) goto done;
+
+    size = names[0].Length / sizeof(WCHAR) + names[1].Length / sizeof(WCHAR) + 2;
+    if (!(list = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, size * sizeof(WCHAR) ))) goto done;
+    memcpy( list, names[0].Buffer, names[0].Length );
+    memcpy( list + names[0].Length / sizeof(WCHAR) + 1, names[1].Buffer, names[1].Length );
+    ret = add ? NtGdiAddFontResourceW( list, size, ARRAY_SIZE(kinds), flags, 0, dv )
+              : NtGdiRemoveFontResourceW( list, size, ARRAY_SIZE(kinds), flags, 0, dv );
+    HeapFree( GetProcessHeap(), 0, list );
+
+done:
+    for (i = 0; i < ARRAY_SIZE(names); i++) RtlFreeUnicodeString( &names[i] );
+    SetLastError( error );
+    return ret;
+}
+
+/* The last error of a font that was not added or removed changes only when there is no such file */
+static void set_font_file_error( const WCHAR *str, DWORD error )
+{
+    WCHAR path[MAX_PATH];
+
+    if (GetFileAttributesW( str ) == INVALID_FILE_ATTRIBUTES &&
+        (wcschr( str, '\\' ) || !get_system_dir_font_path( path, ARRAY_SIZE(path), str ) ||
+         GetFileAttributesW( path ) == INVALID_FILE_ATTRIBUTES))
+        error = ERROR_FILE_NOT_FOUND;
+    SetLastError( error );
 }
 
 /***********************************************************************
@@ -2648,6 +2705,7 @@ static int add_font_files( const WCHAR *str )
  */
 INT WINAPI AddFontResourceExW( const WCHAR *str, DWORD flags, void *dv )
 {
+    DWORD error = GetLastError();
     WCHAR *filename = NULL;
     BOOL hidden;
     INT ret;
@@ -2657,7 +2715,7 @@ INT WINAPI AddFontResourceExW( const WCHAR *str, DWORD flags, void *dv )
         SetLastError( ERROR_INVALID_PARAMETER );
         return 0;
     }
-    if (wcschr( str, '|' )) return add_font_files( str );
+    if (wcschr( str, '|' )) return change_font_files( str, flags, dv, TRUE );
     if ((ret = add_font_resource( str, flags, dv )))
     {
         uniscribe_fonts_changed();
@@ -2666,7 +2724,7 @@ INT WINAPI AddFontResourceExW( const WCHAR *str, DWORD flags, void *dv )
 
     if (!(filename = get_scalable_filename( str, &hidden )))
     {
-        SetLastError( ERROR_FILE_NOT_FOUND );
+        set_font_file_error( str, error );
         return 0;
     }
     if (hidden) flags |= FR_PRIVATE | FR_NOT_ENUM;
@@ -2705,17 +2763,23 @@ static int remove_font_resource( const WCHAR *str, DWORD flags, void *dv )
  */
 BOOL WINAPI RemoveFontResourceExW( const WCHAR *str, DWORD flags, void *dv )
 {
+    DWORD error = GetLastError();
     WCHAR *filename = NULL;
     BOOL hidden;
     INT ret;
 
+    if (wcschr( str, '|' )) return change_font_files( str, flags, dv, FALSE );
     if ((ret = remove_font_resource( str, flags, dv )))
     {
         uniscribe_fonts_changed();
         return ret;
     }
 
-    if (!(filename = get_scalable_filename( str, &hidden ))) return 0;
+    if (!(filename = get_scalable_filename( str, &hidden )))
+    {
+        set_font_file_error( str, error );
+        return 0;
+    }
     if (hidden) flags |= FR_PRIVATE | FR_NOT_ENUM;
     ret = remove_font_resource( filename, flags, dv );
     if (ret) uniscribe_fonts_changed();

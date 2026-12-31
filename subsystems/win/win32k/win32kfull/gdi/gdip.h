@@ -271,6 +271,7 @@ void GreRemoveProcessMemoryFonts(HANDLE process_id);
 BOOL GreExtTextOutW(HDC hdc, INT x, INT y, UINT flags, const RECT *lprect, const WCHAR *str, UINT count,
                     const INT *lpDx, DWORD cp);
 BOOL GreGetTextExtentExW(HDC hdc, const WCHAR *str, INT count, INT max_ext, INT *nfit, INT *dxs, SIZE *size,
+VOID W32kRemoveProcessType1Fonts(_In_ HANDLE ProcessId);
                          UINT flags);
 BOOL GreGetTextMetricsW(HDC hdc, TEXTMETRICW *metrics, ULONG flags);
 LONG W32kXformViewportHeight(_In_ const W32K_DC_ATTR *Attr);

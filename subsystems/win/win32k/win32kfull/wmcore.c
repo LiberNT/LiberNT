@@ -679,6 +679,7 @@ W32K_DECLARE_SESSION_PART(W32kFontLinkSession);
 W32K_DECLARE_SESSION_PART(W32kFontHandleSession);
 W32K_DECLARE_SESSION_PART(W32kFontCacheSession);
 W32K_DECLARE_SESSION_PART(W32kFontCookieSession);
+W32K_DECLARE_SESSION_PART(W32kType1Session);
 W32K_DECLARE_SESSION_PART(W32kRotationSession);
 W32K_DECLARE_SESSION_PART(W32kComposeSession);
 W32K_DECLARE_SESSION_PART(W32kSystemIconSession);
@@ -740,6 +741,7 @@ static const PCW32K_SESSION_PART W32kFullSessionParts[] =
     &W32kFontCacheSessionPart,
     &W32kFontCookieSessionPart,
     &W32kRotationSessionPart,
+    &W32kType1SessionPart,
     &W32kComposeSessionPart,
     &W32kSystemIconSessionPart,
     &W32kLntSettingsSessionPart,

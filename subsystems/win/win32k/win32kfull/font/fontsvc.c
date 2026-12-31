@@ -691,6 +691,14 @@ NtGdiAddFontResourceW(
     Captured = W32kFontCapturePaths(Paths, Size);
     if (Captured == NULL)
         return 0;
+    if (Files == 2)
+    {
+        Result = W32kAddType1Font(Captured, Size, Flags);
+        if (Result != 0 && !(Flags & FR_PRIVATE))
+            GrePublicFontsChanged();
+        W32kFontFree(Captured);
+        return Result;
+    }
     W32kFontEnsureLoaded();
     /* TODO: the DESIGNVECTOR of multiple master fonts */
     Result = GreAddFontResourceW(Captured, Size, Files, Flags, ThreadId, NULL);
@@ -715,6 +723,14 @@ NtGdiRemoveFontResourceW(
     Captured = W32kFontCapturePaths(Paths, Size);
     if (Captured == NULL)
         return FALSE;
+    if (Files == 2)
+    {
+        Result = W32kRemoveType1Font(Captured, Size, Flags);
+        if (Result && !(Flags & FR_PRIVATE))
+            GrePublicFontsChanged();
+        W32kFontFree(Captured);
+        return Result;
+    }
     W32kFontEnsureLoaded();
     Result = GreRemoveFontResourceW(Captured, Size, Files, Flags, ThreadId, NULL);
     W32kFontFree(Captured);

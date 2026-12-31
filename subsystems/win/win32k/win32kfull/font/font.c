@@ -5437,6 +5437,11 @@ INT GreAddFontResourceW( const WCHAR *str, ULONG size, ULONG files, DWORD flags,
     return ret;
 }
 
+void GrePublicFontsChanged(void)
+{
+    InterlockedIncrement( &public_font_cookie );
+}
+
 UINT GreGetPublicFontTableChangeCookie(void)
 {
     return (UINT)ReadAcquire( &public_font_cookie );

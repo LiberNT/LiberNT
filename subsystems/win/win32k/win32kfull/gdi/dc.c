@@ -170,6 +170,7 @@ W32kGdiProcessExit(
         return;
     ASSERT(!GdiProcess->Exited);
     GreRemoveProcessMemoryFonts(PsGetProcessId(W32Process->Process));
+    W32kRemoveProcessType1Fonts(PsGetProcessId(W32Process->Process));
     GdiProcess->Exited = TRUE;
     W32kReleaseGdiProcess(GdiProcess);
 }

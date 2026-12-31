@@ -345,6 +345,9 @@ VOID W32kFontHostRegistered(VOID);
 
 UINT GreGetTextCharsetInfo(HDC hdc, FONTSIGNATURE *fs, DWORD flags);
 UINT GreGetPublicFontTableChangeCookie(void);
+void GrePublicFontsChanged(void);
+BOOLEAN W32kAddType1Font(_In_reads_(Size) const WCHAR *Paths, _In_ ULONG Size, _In_ DWORD Flags);
+BOOLEAN W32kRemoveType1Font(_In_reads_(Size) const WCHAR *Paths, _In_ ULONG Size, _In_ DWORD Flags);
 BOOL GreAnyLinkedFonts(void);
 HGDIOBJ GreSelectFont(HDC hdc, HGDIOBJ handle);
 BOOL GreEnumFonts(HDC hdc, ULONG type, ULONG win32_compat, ULONG face_name_len, const WCHAR *face_name,
