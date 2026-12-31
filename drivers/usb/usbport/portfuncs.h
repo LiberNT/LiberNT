@@ -45,19 +45,26 @@ VOID NTAPI USBPORT_DumpingIDs(_In_ PVOID Buffer);
 VOID NTAPI USBPORT_DumpingEndpointProperties(_In_ PUSBPORT_ENDPOINT_PROPERTIES EndpointProperties);
 VOID NTAPI USBPORT_DumpingTtEndpoint(_In_ PUSB2_TT_ENDPOINT TtEndpoint);
 
-/* device.c */
-NTSTATUS NTAPI USBPORT_CreateDevice(
-    _Out_ PUSB_DEVICE_HANDLE *pUsbdDeviceHandle, _In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE HubDeviceHandle,
-    _In_ USHORT PortStatus, _In_ USHORT Port);
-NTSTATUS NTAPI USBPORT_InitializeDevice(_In_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _In_ PDEVICE_OBJECT FdoDevice);
-NTSTATUS NTAPI USBPORT_GetUsbDescriptor(
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _In_ PDEVICE_OBJECT FdoDevice, _In_ UCHAR Type,
-    _Out_writes_bytes_(*ConfigDescSize) PUCHAR ConfigDesc, _Inout_ PULONG ConfigDescSize);
+/* setup.c */
 NTSTATUS NTAPI USBPORT_SendSetupPacket(
     _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _In_ PDEVICE_OBJECT FdoDevice, _In_ PUSB_DEFAULT_PIPE_SETUP_PACKET SetupPacket,
-    _Inout_opt_ PVOID Buffer, _In_ ULONG Length, _Out_opt_ PULONG TransferedLen, _Out_opt_ PUSBD_STATUS pUSBDStatus);
+    _Inout_updates_bytes_opt_(Length) PVOID Buffer, _In_ ULONG Length, _Out_opt_ PULONG TransferredLength,
+    _Out_opt_ PUSBD_STATUS UsbdStatus);
+NTSTATUS NTAPI USBPORT_GetUsbDescriptor(
+    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _In_ PDEVICE_OBJECT FdoDevice, _In_ UCHAR Type,
+    _Out_writes_bytes_(*Length) PVOID Buffer, _Inout_ PULONG Length);
+
+/* newdevice.c */
+NTSTATUS NTAPI USBPORT_CreateDevice(
+    _Out_ PUSB_DEVICE_HANDLE *UsbdDeviceHandle, _In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE HubDeviceHandle,
+    _In_ USHORT PortStatus, _In_ USHORT Port);
+NTSTATUS NTAPI USBPORT_InitializeDevice(_In_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _In_ PDEVICE_OBJECT FdoDevice);
+
+/* bos.c */
+VOID USBPORT_ReadLinkPolicy(_In_ PDEVICE_OBJECT FdoDevice, _Inout_ PUSBPORT_DEVICE_HANDLE DeviceHandle);
 
 /* config.c */
+PUSB_COMMON_DESCRIPTOR USBPORT_NextDescriptor(_In_ PVOID Descriptor, _In_ PVOID End);
 VOID USBPORT_SelectConfigurationAgain(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle);
 VOID NTAPI USBPORT_CloseConfiguration(_In_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _In_ PDEVICE_OBJECT FdoDevice);
 NTSTATUS NTAPI USBPORT_HandleSelectConfiguration(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp, _In_ PURB Urb);
@@ -285,6 +292,7 @@ NTSTATUS NTAPI USBPORT_Initialize20Hub(
 NTSTATUS USBPORT_StartTtClear(_In_ PDEVICE_OBJECT FdoDevice);
 VOID USBPORT_StopTtClear(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
 BOOLEAN NTAPI USBPORT_QueueTtClear(_In_ PUSBPORT_ENDPOINT Endpoint);
+VOID USBPORT_ClearTtOfEndpoint(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_ENDPOINT Endpoint);
 
 /* urb.c */
 NTSTATUS NTAPI USBPORT_HandleSubmitURB(_In_ PDEVICE_OBJECT PdoDevice, _In_ PIRP Irp, _In_ PURB Urb);

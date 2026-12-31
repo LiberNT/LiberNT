@@ -15,7 +15,9 @@
 #include "drivers/usb/usbport/restore.c"
 #include "drivers/usb/usbport/tt.c"
 #include "drivers/usb/usbport/config.c"
-#include "drivers/usb/usbport/device.c"
+#include "drivers/usb/usbport/setup.c"
+#include "drivers/usb/usbport/bos.c"
+#include "drivers/usb/usbport/newdevice.c"
 #include "drivers/usb/usbport/usb2.c"
 #undef ExAllocatePoolWithTag
 #undef ExFreePoolWithTag

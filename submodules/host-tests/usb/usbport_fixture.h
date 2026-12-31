@@ -61,6 +61,7 @@ static BOOLEAN StateNeverChanges;
 /* What happened */
 static char Calls[4096];
 static ULONG Signals, Waits, Buffers, PoolBlocks;
+static LONGLONG WaitedTime, LastWait;
 static LONG FailBuffers;
 static VOID (*WaitHook)(VOID);
 static VOID (*EventHook)(PRKEVENT Event);
@@ -97,7 +98,7 @@ typedef struct _GUARDED_BLOCK
     SIZE_T Length;
 } GUARDED_BLOCK;
 
-#define MAX_BLOCKS 4096
+#define MAX_BLOCKS 16384
 #define MAX_CLASSES 48
 static GUARDED_BLOCK Blocks[MAX_BLOCKS];
 static ULONG BlockCount;
@@ -334,6 +335,8 @@ NTSTATUS NTAPI KeDelayExecutionThread(KPROCESSOR_MODE WaitMode, BOOLEAN Alertabl
     HOST_CHECK_MSG(KeGetCurrentIrql() == PASSIVE_LEVEL && !HeldCount, "a wait at IRQL %u with %u spin locks held",
                    KeGetCurrentIrql(), (unsigned)HeldCount);
     Waits++;
+    LastWait = -Interval->QuadPart;
+    WaitedTime += LastWait;
     if (WaitHook)
         WaitHook();
     else
