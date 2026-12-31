@@ -908,6 +908,11 @@ RxCheckVNetRootCredentials(
 {
     PAGED_CODE();
 
+    if (VNetRoot->Condition == Condition_Bad)
+    {
+        return STATUS_MORE_PROCESSING_REQUIRED;
+    }
+
     /* If that's a UNC name, there's nothing to process */
     if (BooleanFlagOn(RxContext->Flags, RX_CONTEXT_CREATE_FLAG_UNC_NAME) &&
         (BooleanFlagOn(VNetRoot->Flags, VNETROOT_FLAG_CSCAGENT_INSTANCE) ||
@@ -1225,7 +1230,10 @@ RxConstructNetRoot(
     *LockHoldingState = LHS_ExclusiveLockHeld;
 
     /* Do the transition to the condition got from mini-rdr */
-    RxTransitionNetRoot(NetRoot, RootCondition);
+    if (!StableCondition(NetRoot->Condition))
+    {
+        RxTransitionNetRoot(NetRoot, RootCondition);
+    }
     RxTransitionVNetRoot(VirtualNetRoot, VRootCondition);
 
     /* Context is not longer needed */
@@ -1370,6 +1378,11 @@ RxConstructVirtualNetRoot(
     Status = RxFindOrCreateConnections(RxContext, Irp, CanonicalName, NetRootType, TreeConnect,
                                        &LocalNetRootName, &FilePathName,
                                        LockHoldingState, RxConnectionId);
+    if (Status == STATUS_CONNECTION_ACTIVE && RxContext->Create.pVNetRoot == NULL)
+    {
+        Status = STATUS_BAD_NETWORK_PATH;
+    }
+
     /* Found and active */
     if (Status == STATUS_CONNECTION_ACTIVE)
     {
@@ -1382,7 +1395,7 @@ RxConstructVirtualNetRoot(
         }
 
         /* Dereference previous VNetRoot */
-        RxDereferenceVNetRoot(RxContext->Create.pVNetRoot->pNetRoot, *LockHoldingState);
+        RxDereferenceVNetRoot(RxContext->Create.pVNetRoot, *LockHoldingState);
         /* Reset and start construct (new structures will replace old ones) */
         RxContext->Create.pSrvCall = NULL;
         RxContext->Create.pNetRoot = NULL;
@@ -3557,11 +3570,12 @@ RxFindOrConstructVirtualNetRoot(
                 /* Reference VNetRoot we'll keep, and dereference current */
                 else if (SavedVNetRoot != VNetRoot)
                 {
-                    RxDereferenceVNetRoot(VNetRoot, LockHoldingState);
                     if (SavedVNetRoot != NULL)
                     {
                         RxReferenceVNetRoot(SavedVNetRoot);
                     }
+                    RxDereferenceVNetRoot(VNetRoot, LockHoldingState);
+                    VNetRoot = SavedVNetRoot;
                 }
             }
 
@@ -3633,6 +3647,7 @@ RxFindOrConstructVirtualNetRoot(
     }
 
     /* Otherwise, wait until the VNetRoot is stable */
+    ASSERT(NodeType(VNetRoot) == RDBSS_NTC_V_NETROOT);
     DPRINT("Waiting for stable condition for: %p\n", VNetRoot);
     RxWaitForStableVNetRoot(VNetRoot, RxContext);
     /* It's all good, update the RX_CONTEXT with all our structs */
