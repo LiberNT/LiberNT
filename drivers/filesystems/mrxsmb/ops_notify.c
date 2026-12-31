@@ -17,6 +17,17 @@
 #include "mrxsmb.h"
 #include "mrxsmb_write.h"
 
+/* A folder that is closed ends its watch in another way than the caller's cancel. The IRP can be looked at only by
+ * whoever is about to complete it */
+static NTSTATUS
+MrxsmbNotifyStatus(PRX_CONTEXT RxContext, NTSTATUS Status)
+{
+    if (Status != STATUS_CANCELLED || !BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_CANCELLED) ||
+        RxContext->CurrentIrp->Cancel)
+        return Status;
+    return STATUS_NOTIFY_CLEANUP;
+}
+
 static VOID
 MrxsmbNotifyComplete(PVOID Context, NTSTATUS Status, ULONG Information, const VOID *Data, ULONG DataLength)
 {
@@ -28,26 +39,9 @@ MrxsmbNotifyComplete(PVOID Context, NTSTATUS Status, ULONG Information, const VO
     if (Status != STATUS_SUCCESS)
         DataLength = 0;
     RtlCopyMemory(LowIo->ParamsFor.NotifyChangeDirectory.pNotificationBuffer, Data, DataLength);
-    RxContext->IoStatusBlock.Status = Status;
+    RxContext->IoStatusBlock.Status = MrxsmbNotifyStatus(RxContext, Status);
     RxContext->IoStatusBlock.Information = DataLength;
     RxLowIoCompletion(RxContext);
-}
-
-/* the caller cancelled the request, or closes the folder; RDBSS marks the context first */
-static NTSTATUS
-MrxsmbNotifyCancelStatus(PRX_CONTEXT RxContext)
-{
-    return RxContext->CurrentIrp->Cancel ? STATUS_CANCELLED : STATUS_NOTIFY_CLEANUP;
-}
-
-static NTSTATUS NTAPI
-MrxsmbNotifyCancelRoutine(PRX_CONTEXT RxContext)
-{
-    MrxsmbGetDeviceExtension(RxContext, DevExt);
-
-    ASSERT(BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_CANCELLED));
-    Smb2ChannelCancelOwner(&DevExt->Channel, RxContext, MrxsmbNotifyCancelStatus(RxContext));
-    return STATUS_SUCCESS;
 }
 
 NTSTATUS NTAPI
@@ -72,25 +66,19 @@ MrxsmbNotifyChangeDirectory(PRX_CONTEXT RxContext)
         return STATUS_CONNECTION_DISCONNECTED;
     Request.DataCapacity = min(Length, SMB2_RDR_MAX_DATA);
     Request.TimeoutMs = SMB2_RDR_NO_TIMEOUT;
-    Request.Owner = RxContext;
-    Request.OwnerFlags = &RxContext->Flags;
-    Request.OwnerCancelled = RX_CONTEXT_FLAG_CANCELLED;
-    RxContext->MRxCancelRoutine = MrxsmbNotifyCancelRoutine;
-    KeMemoryBarrier();
+    MrxsmbCancelWithCaller(&Request, RxContext);
     if (BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_ASYNC_OPERATION))
     {
         KeInitializeEvent(&Started, NotificationEvent, FALSE);
         Request.Started = &Started;
         status = Smb2ChannelSend(&DevExt->Channel, &Request, MrxsmbNotifyComplete, RxContext);
-        if (status == STATUS_CANCELLED)
-            return MrxsmbNotifyCancelStatus(RxContext);
         if (status != STATUS_SUCCESS)
-            return status;
+            return MrxsmbNotifyStatus(RxContext, status);
         KeWaitForSingleObject(&Started, Executive, KernelMode, FALSE, NULL);
         return STATUS_PENDING;
     }
     status = Smb2ChannelUpcall(&DevExt->Channel, &Request, Buffer, Length, &Returned);
     if (status == STATUS_SUCCESS)
         RxContext->IoStatusBlock.Information = Returned;
-    return status;
+    return MrxsmbNotifyStatus(RxContext, status);
 }

@@ -488,6 +488,27 @@ static VOID CheckPrivilege(VOID)
     HOST_CHECK(TokenReferences == 0);
 }
 
+/* RDBSS found the watch while it waited, and calls its routine when the change has ended it already */
+static VOID CheckLateCancel(VOID)
+{
+    PSMB2_CHANNEL Of = &Device.Extension.Channel;
+    static WATCH Watch;
+    ULONGLONG Xid;
+
+    Reset(FALSE, FALSE, FALSE, FALSE);
+    Smb2ChannelInitialize(Of);
+    Completed = 0;
+    HOST_CHECK(StartWatch(&Watch, RX_CONTEXT_FLAG_ASYNC_OPERATION) == STATUS_PENDING);
+    HOST_CHECK(FetchFrom(Of, &Xid) == SMB2_OP_NOTIFY);
+    SetFlag(Watch.Context.Flags, RX_CONTEXT_FLAG_CANCELLED);
+    HOST_CHECK(Smb2ChannelComplete(Of, Xid, STATUS_SUCCESS, 4, "four", 4) == STATUS_SUCCESS);
+    WATCH_ENDS(Watch, 1, STATUS_SUCCESS, 4);
+    Watch.Context.CurrentIrp = NULL;
+    HOST_CHECK(Watch.Context.MRxCancelRoutine(&Watch.Context) == STATUS_SUCCESS);
+    WATCH_ENDS(Watch, 1, STATUS_SUCCESS, 4);
+    HOST_CHECK(IsListEmpty(&Of->Queue) && IsListEmpty(&Of->InFlight) && !Asserts);
+}
+
 static struct { IRP Irp; IO_STACK_LOCATION Stack; } Reader;
 static RX_CONTEXT ReaderContext;
 static UCHAR ReaderRecord[4096];
@@ -635,6 +656,7 @@ int main(void)
     CheckStart();
     CheckWatches();
     CheckCancelledLocks();
+    CheckLateCancel();
     CheckPrivilege();
     CheckReader();
     CheckRecordSize();
