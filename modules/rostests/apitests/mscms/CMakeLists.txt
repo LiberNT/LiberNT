@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     DisplayProfile.c
     InstallProfileName.c
+    PerUserProfiles.c
     ProfileSize.c
     WcsEnumProfiles.c
     testlist.c)
