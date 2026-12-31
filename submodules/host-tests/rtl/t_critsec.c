@@ -5,7 +5,7 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
-#include "sdk/lib/rtl/rtl.h"
+#include "sdk/lib/rtl/rtl_native.h"
 #include <hosttsan.h>
 
 static __thread TEB ThreadTeb;
@@ -14,7 +14,8 @@ static PTEB HostCurrentTeb(VOID);
 #undef NtCurrentTeb
 #define NtCurrentTeb() HostCurrentTeb()
 
-#include "sdk/lib/rtl/critical.c"
+#include "sdk/lib/rtl/srw.c"
+#include "sdk/lib/rtl/criticalsection.c"
 #include <hostcheck.h>
 #include <pthread.h>
 #include <sched.h>
@@ -23,6 +24,7 @@ static PTEB HostCurrentTeb(VOID);
 
 #define CS_MAX_THREADS 16
 #define CS_KEYS 8
+#define CS_MAX_THREAD_IDS 64
 
 BOOLEAN LdrpShutdownInProgress;
 HANDLE LdrpShutdownThreadId;
@@ -56,6 +58,50 @@ static PTEB HostCurrentTeb(VOID)
     }
     return &ThreadTeb;
 }
+
+/* The lock around the debug information waits for alerts */
+static struct { pthread_mutex_t Mutex; pthread_cond_t Cond; int Alerted; } Alerts[CS_MAX_THREAD_IDS];
+
+static ULONG AlertIndex(HANDLE ThreadId)
+{
+    ULONG_PTR Index = (ULONG_PTR)ThreadId / 4;
+
+    if (Index >= CS_MAX_THREAD_IDS)
+        abort();
+    return (ULONG)Index;
+}
+
+NTSTATUS NTAPI NtWaitForAlertByThreadId(PVOID Address, PLARGE_INTEGER Timeout)
+{
+    ULONG Index = AlertIndex(NtCurrentTeb()->ClientId.UniqueThread);
+
+    HOST_CHECK(Timeout == NULL);
+    pthread_mutex_lock(&Alerts[Index].Mutex);
+    while (!Alerts[Index].Alerted)
+        pthread_cond_wait(&Alerts[Index].Cond, &Alerts[Index].Mutex);
+    Alerts[Index].Alerted = 0;
+    pthread_mutex_unlock(&Alerts[Index].Mutex);
+    return STATUS_ALERTED;
+}
+
+NTSTATUS NTAPI NtAlertThreadByThreadId(HANDLE ThreadId)
+{
+    ULONG Index = AlertIndex(ThreadId);
+
+    pthread_mutex_lock(&Alerts[Index].Mutex);
+    Alerts[Index].Alerted = 1;
+    pthread_cond_signal(&Alerts[Index].Cond);
+    pthread_mutex_unlock(&Alerts[Index].Mutex);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI NtDelayExecution(BOOLEAN Alertable, PLARGE_INTEGER Interval)
+{
+    sched_yield();
+    return STATUS_SUCCESS;
+}
+
+BOOLEAN RtlpWaitCouldDeadlock(VOID) { return FALSE; }
 
 static KEYED_SLOT *KeyedSlot(PVOID Key)
 {
@@ -365,8 +411,12 @@ int main(int argc, char **argv)
     Peb.NumberOfProcessors = (ULONG)sysconf(_SC_NPROCESSORS_ONLN);
     Peb.OSMajorVersion = 10;
     RtlpTimeoutDisable = TRUE;
+    for (ULONG Index = 0; Index < CS_MAX_THREAD_IDS; Index++)
+    {
+        pthread_mutex_init(&Alerts[Index].Mutex, NULL);
+        pthread_cond_init(&Alerts[Index].Cond, NULL);
+    }
     NtCurrentTeb();
-    RtlpInitDeferredCriticalSection();
 
     setvbuf(stdout, NULL, _IONBF, 0);
     printf("critical section host test (%u CPUs, %.2f s per mix)\n", Peb.NumberOfProcessors, Seconds);

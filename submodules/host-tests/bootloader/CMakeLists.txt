@@ -76,7 +76,7 @@ host_c_test(NAME bootloader.ntfs_writer SOURCE t_ntfs_writer.c COMPONENT winload
             ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/libwim/wimcore.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/libwim/xpress_huff.c)
 host_c_test(NAME bootloader.bios_disk_chs SOURCE t_bios_disk_chs.c COMPONENT winload ARCH amd64 ${sanitize} TIMEOUT 30)
 host_c_test(NAME bootloader.disk_short_size SOURCE t_disk_short_size.c COMPONENT winload ${sanitize} TIMEOUT 30
-    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/crc32.c)
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/checksum.c)
 host_c_test(NAME bootloader.serial_writer SOURCE t_serial_writer.c COMPONENT winload ARCH amd64 ${sanitize} TIMEOUT 30
     DEFINES UEFI_DIRECT_COM1 CASES direct mixed silent dual-silent)
 host_c_test(NAME bootloader.serial_mirror SOURCE t_serial_writer.c COMPONENT winload ARCH amd64 ${sanitize} TIMEOUT 30

@@ -23,4 +23,9 @@ host_c_test(NAME rtl_fls_asan SOURCE t_fls.c COMPONENT rtl DEFINES DECLSPEC_HOTP
     -fno-omit-frame-pointer LIBS -fsanitize=address,undefined pthread)
 host_c_test(NAME rtl_fls_tsan SOURCE t_fls.c COMPONENT rtl DEFINES DECLSPEC_HOTPATCH= ${thread})
 
+host_c_test(NAME rtl_loadertext SOURCE t_loadertext.c COMPONENT blrtl
+    OPTIONS -O1 -fno-builtin -fsanitize=address,undefined -fno-omit-frame-pointer LIBS -fsanitize=address,undefined TIMEOUT 20)
+
 host_c_test(NAME rtl.unicode_string_printfex SOURCE t_unicode_string_printfex.c TIMEOUT 20)
+
+host_c_test(NAME rtl_integer SOURCE t_integer.c COMPONENT rtl OPTIONS -O2 TIMEOUT 20)

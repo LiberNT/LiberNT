@@ -43,12 +43,12 @@ host_c_test(NAME hal.acpi_ecam_offset SOURCE t_acpi_ecam_offset.c COMPONENT ntos
 host_c_test(NAME ke.arm64_cpacr_fp_simd SOURCE t_arm64_cpacr_fp_simd.c COMPONENT ntoskrnl ARCH arm64
     INCLUDES ${KE_ARM_HAL_INCLUDES} DEFINES _NTHAL_ _NTHALDLL_)
 host_c_test(NAME io.pnp_boot_setting_allocation SOURCE t_pnp_boot_setting_allocation.c COMPONENT ntoskrnl
-    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/cmresource.c)
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/resourcelength.c)
 
 host_c_test(NAME io.pnp_boot_setting_placement SOURCE t_pnp_boot_setting_placement.c COMPONENT ntoskrnl)
 
 host_c_test(NAME io.pnp_resdb_boot_setting SOURCE t_pnp_resdb_boot_setting.c COMPONENT ntoskrnl
-    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/cmresource.c)
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/resourcelength.c)
 
 host_c_test(NAME kd.break_in_keyboard SOURCE t_kd_break_in.c COMPONENT ntoskrnl)
 host_c_test(NAME kd.break_in_network SOURCE t_kd_net_break_in.c COMPONENT ntoskrnl)
@@ -66,6 +66,7 @@ host_c_test(NAME ke.kd_boot_log_system_partition SOURCE t_kd_boot_log_system_par
 host_c_test(NAME ke.kd_boot_log_ring SOURCE t_kd_boot_log_ring.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.user_name_capture.object_by_name SOURCE t_user_name_capture_object.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.user_name_capture.paging_file_name SOURCE t_user_name_capture_paging.c COMPONENT ntoskrnl)
+host_c_test(NAME mm.paging_file_old_dump SOURCE t_paging_file_old_dump.c COMPONENT ntoskrnl)
 host_c_test(NAME mm.mdl_chunks_no_trim SOURCE t_mdl_chunks_no_trim.c COMPONENT ntoskrnl)
 host_c_test(NAME mm.contiguous_irql SOURCE t_mm_contiguous_irql.c COMPONENT ntoskrnl)
 host_c_test(NAME kd.live_dump_copy SOURCE t_live_dump_copy.c COMPONENT ntoskrnl)

@@ -18,7 +18,7 @@ arm_hal_test(arm_parking)
 arm_hal_test(firmware_reset)
 arm_hal_test(efi_reset)
 arm_hal_test(real_time_clock SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ex/exrundown.c
-    ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/time.c)
+    ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/calendar.c)
 
 host_c_test(NAME halext.dma_map_registers SOURCE t_dma_map_registers.c COMPONENT lib_hal_generic
     CASES grow parked reserved_buffer adapter_gone free_once)
