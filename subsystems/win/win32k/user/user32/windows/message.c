@@ -122,6 +122,23 @@ static BOOL FASTCALL listbox_has_strings( HWND hwnd )
     return (!(style & (LBS_OWNERDRAWFIXED | LBS_OWNERDRAWVARIABLE)) || (style & LBS_HASSTRINGS));
 }
 
+static BOOL
+IsListTextMessage(HWND hwnd, UINT Msg)
+{
+    return (Msg == LB_GETTEXT && listbox_has_strings(hwnd)) || (Msg == CB_GETLBTEXT && combobox_has_strings(hwnd));
+}
+
+/* The characters of an item with their null, as the window procedure that is about to give them tells */
+static SIZE_T
+ListTextSize(WNDPROC Proc, const MSG *Msg)
+{
+    LRESULT Length = 0;
+
+    if (Proc)
+        Length = CALL_EXTERN_WNDPROC(Proc, Msg->hwnd, Msg->message == LB_GETTEXT ? LB_GETTEXTLEN : CB_GETLBTEXTLEN, Msg->wParam, 0);
+    return max(Length, 1023) + 1;
+}
+
 /* DDE message exchange
  *
  * - Session initialization
@@ -536,7 +553,7 @@ MsgiKMToUMReply(PMSG KMMsg, PMSG UMMsg, LRESULT *Result)
 //  Ansi to Unicode -> callout
 //
 static BOOL FASTCALL
-MsgiAnsiToUnicodeMessage(HWND hwnd, LPMSG UnicodeMsg, LPMSG AnsiMsg)
+MsgiAnsiToUnicodeMessage(HWND hwnd, LPMSG UnicodeMsg, LPMSG AnsiMsg, WNDPROC Proc)
 {
   UNICODE_STRING UnicodeString;
 
@@ -558,15 +575,9 @@ MsgiAnsiToUnicodeMessage(HWND hwnd, LPMSG UnicodeMsg, LPMSG AnsiMsg)
 
     case LB_GETTEXT:
       {
-        DWORD Size = 1024 * sizeof(WCHAR);
+        SIZE_T Size;
         if (!AnsiMsg->lParam || !listbox_has_strings( AnsiMsg->hwnd )) break;
-        /*Size = SendMessageW( AnsiMsg->hwnd, LB_GETTEXTLEN, AnsiMsg->wParam, 0 );
-        if (Size == LB_ERR)
-        {
-           ERR("LB_GETTEXT LB_ERR\n");
-           Size = sizeof(ULONG_PTR);
-        }
-        Size = (Size + 1) * sizeof(WCHAR);*/
+        Size = ListTextSize(Proc, AnsiMsg) * sizeof(WCHAR);
         UnicodeMsg->lParam = (LPARAM) RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, Size);
         if (!UnicodeMsg->lParam) return FALSE;
         break;
@@ -574,15 +585,9 @@ MsgiAnsiToUnicodeMessage(HWND hwnd, LPMSG UnicodeMsg, LPMSG AnsiMsg)
 
     case CB_GETLBTEXT:
       {
-        DWORD Size = 1024 * sizeof(WCHAR);
+        SIZE_T Size;
         if (!AnsiMsg->lParam || !combobox_has_strings( AnsiMsg->hwnd )) break;
-        /*Size = SendMessageW( AnsiMsg->hwnd, CB_GETLBTEXTLEN, AnsiMsg->wParam, 0 );
-        if (Size == LB_ERR)
-        {
-           ERR("CB_GETTEXT LB_ERR\n");
-           Size = sizeof(ULONG_PTR);
-        }
-        Size = (Size + 1) * sizeof(WCHAR);*/
+        Size = ListTextSize(Proc, AnsiMsg) * sizeof(WCHAR);
         UnicodeMsg->lParam = (LPARAM) RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, Size);
         if (!UnicodeMsg->lParam) return FALSE;
         break;
@@ -964,7 +969,7 @@ MsgiAnsiToUnicodeReply(LPMSG UnicodeMsg, LPMSG AnsiMsg, LRESULT *Result)
 //  Unicode to Ansi callout ->
 //
 static BOOL FASTCALL
-MsgiUnicodeToAnsiMessage(HWND hwnd, LPMSG AnsiMsg, LPMSG UnicodeMsg)
+MsgiUnicodeToAnsiMessage(HWND hwnd, LPMSG AnsiMsg, LPMSG UnicodeMsg, WNDPROC Proc)
 {
   ANSI_STRING AnsiString;
   UNICODE_STRING UnicodeString;
@@ -1081,15 +1086,9 @@ MsgiUnicodeToAnsiMessage(HWND hwnd, LPMSG AnsiMsg, LPMSG UnicodeMsg)
 
     case LB_GETTEXT:
       {
-        DWORD Size = 1024;
+        SIZE_T Size;
         if (!UnicodeMsg->lParam || !listbox_has_strings( UnicodeMsg->hwnd )) break;
-        /*Size = SendMessageA( UnicodeMsg->hwnd, LB_GETTEXTLEN, UnicodeMsg->wParam, 0 );
-        if (Size == LB_ERR)
-        {
-           ERR("LB_GETTEXT LB_ERR\n");
-           Size = sizeof(ULONG_PTR);
-        }
-        Size = (Size + 1) * sizeof(WCHAR);*/
+        Size = ListTextSize(Proc, UnicodeMsg) * 3;
         AnsiMsg->lParam = (LPARAM) RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, Size);
         if (!AnsiMsg->lParam) return FALSE;
         break;
@@ -1097,15 +1096,9 @@ MsgiUnicodeToAnsiMessage(HWND hwnd, LPMSG AnsiMsg, LPMSG UnicodeMsg)
 
     case CB_GETLBTEXT:
       {
-        DWORD Size = 1024;
+        SIZE_T Size;
         if (!UnicodeMsg->lParam || !combobox_has_strings( UnicodeMsg->hwnd )) break;
-        /*Size = SendMessageA( UnicodeMsg->hwnd, CB_GETLBTEXTLEN, UnicodeMsg->wParam, 0 );
-        if (Size == LB_ERR)
-        {
-           ERR("CB_GETTEXT LB_ERR\n");
-           Size = sizeof(ULONG_PTR);
-        }
-        Size = (Size + 1) * sizeof(WCHAR);*/
+        Size = ListTextSize(Proc, UnicodeMsg) * 3;
         AnsiMsg->lParam = (LPARAM) RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, Size);
         if (!AnsiMsg->lParam) return FALSE;
         break;
@@ -1490,7 +1483,7 @@ DesktopWndProcA( HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam )
   AnsiMsg.pt.y = 0;
 
   // Desktop is always Unicode so convert Ansi here.
-  if (!MsgiAnsiToUnicodeMessage(hwnd, &UcMsg, &AnsiMsg))
+  if (!MsgiAnsiToUnicodeMessage(hwnd, &UcMsg, &AnsiMsg, NULL))
   {
      return FALSE;
   }
@@ -1692,7 +1685,7 @@ IntCallWindowProcW(BOOL IsAnsiProc,
       UnicodeMsg.time = 0;
       UnicodeMsg.pt.x = 0;
       UnicodeMsg.pt.y = 0;
-       if (! MsgiUnicodeToAnsiMessage(hWnd, &AnsiMsg, &UnicodeMsg))
+       if (! MsgiUnicodeToAnsiMessage(hWnd, &AnsiMsg, &UnicodeMsg, WndProc))
       {
           goto Exit;
       }
@@ -1912,7 +1905,7 @@ IntCallWindowProcA(BOOL IsAnsiProc,
       AnsiMsg.time = 0;
       AnsiMsg.pt.x = 0;
       AnsiMsg.pt.y = 0;
-      if (! MsgiAnsiToUnicodeMessage(hWnd, &UnicodeMsg, &AnsiMsg))
+      if (! MsgiAnsiToUnicodeMessage(hWnd, &UnicodeMsg, &AnsiMsg, WndProc))
       {
           goto Exit;
       }
@@ -2263,7 +2256,7 @@ DispatchMessageA(CONST MSG *lpmsg)
     else if (lpmsg->hwnd != NULL)
     {
 #ifdef WOW64_I386_RUNTIME
-       if (!MsgiAnsiToUnicodeMessage(lpmsg->hwnd, &UnicodeMsg, (LPMSG)lpmsg)) return FALSE;
+       if (!MsgiAnsiToUnicodeMessage(lpmsg->hwnd, &UnicodeMsg, (LPMSG)lpmsg, NULL)) return FALSE;
        Ret = NtUserDispatchMessage(&UnicodeMsg);
        if (!MsgiAnsiToUnicodeReply(&UnicodeMsg, (LPMSG)lpmsg, &Ret)) return FALSE;
 #else
@@ -2278,7 +2271,7 @@ DispatchMessageA(CONST MSG *lpmsg)
        }
        else
        {
-          if (!MsgiAnsiToUnicodeMessage(lpmsg->hwnd, &UnicodeMsg, (LPMSG)lpmsg))
+          if (!MsgiAnsiToUnicodeMessage(lpmsg->hwnd, &UnicodeMsg, (LPMSG)lpmsg, NULL))
           {
              return FALSE;
           }
@@ -2766,7 +2759,6 @@ SendMessageA(HWND Wnd, UINT Msg, WPARAM wParam, LPARAM lParam)
 {
   MSG AnsiMsg, UcMsg, KMMsg;
   LRESULT Result;
-  BOOL IsListValue;
   PWND Window;
   PTHREADINFO ti = GetW32ThreadInfo();
 
@@ -2805,6 +2797,9 @@ SendMessageA(HWND Wnd, UINT Msg, WPARAM wParam, LPARAM lParam)
       }
   }
 
+  if (Msg == LB_GETTEXT || Msg == CB_GETLBTEXT)
+     return NtUserMessageCall(Wnd, Msg, wParam, lParam, (ULONG_PTR)&Result, FNID_SENDMESSAGE, TRUE);
+
   AnsiMsg.hwnd = Wnd;
   AnsiMsg.message = Msg;
   AnsiMsg.wParam = wParam;
@@ -2813,7 +2808,7 @@ SendMessageA(HWND Wnd, UINT Msg, WPARAM wParam, LPARAM lParam)
   AnsiMsg.pt.x = 0;
   AnsiMsg.pt.y = 0;
 
-  if (!MsgiAnsiToUnicodeMessage(Wnd, &UcMsg, &AnsiMsg))
+  if (!MsgiAnsiToUnicodeMessage(Wnd, &UcMsg, &AnsiMsg, NULL))
   {
      return FALSE;
   }
@@ -2824,9 +2819,7 @@ SendMessageA(HWND Wnd, UINT Msg, WPARAM wParam, LPARAM lParam)
       return FALSE;
   }
 
-  /* A list without strings gives the value of its item, which was not converted above */
-  IsListValue = (Msg == LB_GETTEXT || Msg == CB_GETLBTEXT) && UcMsg.lParam == lParam;
-  Result = NtUserMessageCall(Wnd, KMMsg.message, KMMsg.wParam, KMMsg.lParam, (ULONG_PTR)&Result, FNID_SENDMESSAGE, IsListValue);
+  Result = NtUserMessageCall(Wnd, KMMsg.message, KMMsg.wParam, KMMsg.lParam, (ULONG_PTR)&Result, FNID_SENDMESSAGE, FALSE);
 
   MsgiUMToKMCleanup(&UcMsg, &KMMsg);
   MsgiAnsiToUnicodeReply(&UcMsg, &AnsiMsg, &Result);
@@ -2868,7 +2861,7 @@ SendMessageCallbackA(
   AnsiMsg.pt.x = 0;
   AnsiMsg.pt.y = 0;
 
-  if (!MsgiAnsiToUnicodeMessage(hWnd, &UcMsg, &AnsiMsg))
+  if (!MsgiAnsiToUnicodeMessage(hWnd, &UcMsg, &AnsiMsg, NULL))
   {
       return FALSE;
   }
@@ -2951,6 +2944,12 @@ SendMessageTimeoutA(
   dsm.uTimeout = uTimeout;
   dsm.Result = 0;
 
+  if (Msg == LB_GETTEXT || Msg == CB_GETLBTEXT)
+  {
+      Result = NtUserMessageCall(hWnd, Msg, wParam, lParam, (ULONG_PTR)&dsm, FNID_SENDMESSAGEWTOOPTION, TRUE);
+      goto Exit;
+  }
+
   AnsiMsg.hwnd = hWnd;
   AnsiMsg.message = Msg;
   AnsiMsg.wParam = wParam;
@@ -2959,7 +2958,7 @@ SendMessageTimeoutA(
   AnsiMsg.pt.x = 0;
   AnsiMsg.pt.y = 0;
 
-  if (! MsgiAnsiToUnicodeMessage(hWnd, &UcMsg, &AnsiMsg))
+  if (! MsgiAnsiToUnicodeMessage(hWnd, &UcMsg, &AnsiMsg, NULL))
   {
       return FALSE;
   }
@@ -2981,6 +2980,7 @@ SendMessageTimeoutA(
   MsgiUMToKMCleanup(&UcMsg, &KMMsg);
   MsgiAnsiToUnicodeReply(&UcMsg, &AnsiMsg, &Result);
 
+Exit:
   if (lpdwResult) *lpdwResult = Result;
 
   SPY_ExitMessage(SPY_RESULT_OK, hWnd, Msg, Result, wParam, lParam);
@@ -3077,7 +3077,7 @@ SendNotifyMessageA(
   AnsiMsg.time = 0;
   AnsiMsg.pt.x = 0;
   AnsiMsg.pt.y = 0;
-  if (! MsgiAnsiToUnicodeMessage(hWnd, &UcMsg, &AnsiMsg))
+  if (! MsgiAnsiToUnicodeMessage(hWnd, &UcMsg, &AnsiMsg, NULL))
   {
      return FALSE;
   }
@@ -3254,6 +3254,7 @@ User32CallWindowProcFromKernel(PVOID Arguments, ULONG ArgumentLength)
   MSG KMMsg, UMMsg;
   PWND pWnd = NULL;
   BOOL IsTimerCallback;
+  PSTR AnsiText;
   DWORD CallbackWParamData = 0;
   PCLIENTINFO pci = GetWin32ClientInfo();
 
@@ -3357,6 +3358,32 @@ User32CallWindowProcFromKernel(PVOID Arguments, ULONG ArgumentLength)
           WARN("Exception in timer callback %p\n", CallbackArgs->Proc);
       }
       _SEH2_END;
+  }
+  else if (CallbackArgs->IsAnsiProc && CallbackArgs->lParamBufferSize > 0 && IsListTextMessage(UMMsg.hwnd, UMMsg.message))
+  {
+      /* The buffer has room for the characters that the window procedure told the kernel, a character takes up to 3 bytes */
+      AnsiText = RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, CallbackArgs->lParamBufferSize / sizeof(WCHAR) * 3);
+      CallbackArgs->Result = LB_ERRSPACE;
+      if (AnsiText)
+      {
+          CallbackArgs->Result = IntCallWindowProcA(TRUE,
+                                                    CallbackArgs->Proc,
+                                                    pWnd,
+                                                    UMMsg.hwnd,
+                                                    UMMsg.message,
+                                                    UMMsg.wParam,
+                                                    (LPARAM)AnsiText);
+          if (CallbackArgs->Result >= 0)
+          {
+              RtlMultiByteToUnicodeN((PWSTR)UMMsg.lParam,
+                                     CallbackArgs->lParamBufferSize - sizeof(WCHAR),
+                                     NULL,
+                                     AnsiText,
+                                     strlen(AnsiText));
+              CallbackArgs->Result = strlenW((PCWSTR)UMMsg.lParam);
+          }
+          RtlFreeHeap(GetProcessHeap(), 0, AnsiText);
+      }
   }
   else
   {

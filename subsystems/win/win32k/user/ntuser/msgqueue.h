@@ -325,7 +325,9 @@ UserSetCursor(PCURICON_OBJECT NewCursor,
 
 DWORD APIENTRY IntGetQueueStatus(DWORD);
 
+#define LIST_TEXT_CHARS 1024
 UINT lParamMemorySize(UINT Msg, WPARAM wParam, LPARAM lParam);
+VOID IntSetListTextSize(UINT Msg, LPARAM lParam, ULONG Size);
 BOOL IntMessageLacksData(UINT Msg, WPARAM wParam, LPARAM lParam);
 INT lParamMemoryFlags(UINT Msg);
 NTSTATUS IntCaptureSentLParam(UINT Msg, WPARAM wParam, LPARAM lParam, PVOID *ppCopy, SIZE_T *pSize);

@@ -43,6 +43,7 @@ BroadcastToWindow(
         return TRUE;
     }
 
+    IntSetListTextSize(Msg, lParam, LIST_TEXT_CHARS * sizeof(WCHAR));
     if (!co_IntSendMessageTimeout(Window, Msg, wParam, lParam, State->SendFlags, State->Timeout, &Reply))
     {
         if ((State->Parm.flags & BSF_QUERY) && !(State->Parm.flags & BSF_FORCEIFHUNG) &&

@@ -16,6 +16,7 @@ list(APPEND SOURCE
     AnimatedCursor.c
     AttachThreadInput.c
     AttachedInputLanguage.c
+    BroadcastPointer.c
     AttachedQueueMouseMove.c
     BoolReturnValues.c
     ../include/msgtrace.c
@@ -167,6 +168,7 @@ list(APPEND SOURCE
     LargeMessageBuffers.c
     keybd_event.c
     ListBoxSort.c
+    ListLongText.c
     ListTextReply.c
     LntMenuMetrics.c
     LntScrollMetrics.c
