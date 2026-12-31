@@ -368,6 +368,7 @@ int main(int argc, char **argv)
             Where += ", with an attribute list";
             Prepare(argv[1], Base, Case.OldLength, Case.Left, true);
             TestSpace(Base, Case.OldLength, Case.Left, Case.Status, Case.Kept);
+            TestDiskFaults(Base, Case.OldLength, Case.Left, NT_SUCCESS(Case.Status), Restored);
         }
     }
     Where = "all";
