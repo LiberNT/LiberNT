@@ -54,6 +54,7 @@ static BOOKMARK *Items;
 static int Count, Visible, Hot = BM_NONE, Pressed = BM_NONE;
 static RECT MoreRect;
 static BOOL BarShown = TRUE;
+static HANDLE Watch = INVALID_HANDLE_VALUE;
 
 static int
 Scale(int Value)
@@ -155,8 +156,8 @@ Place(void)
     InvalidateRect(Bar, NULL, FALSE);
 }
 
-void
-BookmarksLoad(void)
+static void
+Load(void)
 {
     WCHAR Pattern[MAX_PATH];
     WIN32_FIND_DATAW Data;
@@ -235,11 +236,22 @@ BookmarksContain(PCWSTR Url)
 static void
 Changed(void)
 {
-    BookmarksLoad();
+    Load();
     Callbacks.Changed();
 }
 
-/* The next free name in the folder: page.url, page (1).url, ... */
+void
+BookmarksRefresh(void)
+{
+    if (Watch != INVALID_HANDLE_VALUE)
+    {
+        if (WaitForSingleObject(Watch, 0) != WAIT_OBJECT_0)
+            return;
+        FindNextChangeNotification(Watch);
+    }
+    Changed();
+}
+
 static BOOL
 FreePath(const char *File, unsigned Number, PWSTR Path)
 {
@@ -657,8 +669,10 @@ BookmarksCreate(HINSTANCE Module, HWND Main, int Id, HFONT UiFont, int ScreenDpi
     PageIcon = GlyphCreate(L"document_16_regular", Scale(BM_ICON), BM_COLOR_TEXT);
     MoreIcon = GlyphCreate(L"chevron_down_12_regular", Scale(12), BM_COLOR_TEXT);
     Bar = CreateWindowExW(0, BM_CLASS_NAME, NULL, WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, Main, (HMENU)(INT_PTR)Id, Module, NULL);
+    if (Directory[0])
+        Watch = FindFirstChangeNotificationW(Directory, FALSE, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE);
     if (Bar)
-        BookmarksLoad();
+        Load();
     return Bar;
 }
 
@@ -666,6 +680,9 @@ void
 BookmarksDestroy(void)
 {
     Clear();
+    if (Watch != INVALID_HANDLE_VALUE)
+        FindCloseChangeNotification(Watch);
+    Watch = INVALID_HANDLE_VALUE;
     if (PageIcon)
         DestroyIcon(PageIcon);
     if (MoreIcon)

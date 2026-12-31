@@ -970,7 +970,6 @@ BrowserNumberedName(const char *Name, unsigned Number, char *Result, size_t Size
     return Written >= 0 && (size_t)Written < Size;
 }
 
-/* The file of a bookmark: its title, or the host when there is none */
 int
 BrowserBookmarkFile(const char *Title, const char *Url, char *Name, size_t Size)
 {

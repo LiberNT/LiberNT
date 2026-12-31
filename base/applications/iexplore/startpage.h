@@ -24,7 +24,6 @@ typedef struct _START_TEXTS
     const char *Remove;
 } START_TEXTS;
 
-/* A list has a line for each site, the newest first: address, tab, title */
 int StartNext(const char **List, char *Url, size_t UrlSize, char *Title, size_t TitleSize);
 int StartSite(const char *Url, char *Site, size_t Size);
 int StartListed(const char *Url);

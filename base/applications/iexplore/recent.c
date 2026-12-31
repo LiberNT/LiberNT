@@ -52,7 +52,6 @@ ReadWhole(PCWSTR Path, DWORD Limit, char **Data, DWORD *Length)
     return Done;
 }
 
-/* Another window can read the old file or the new one, but never half of it */
 static BOOL
 WriteWhole(PCWSTR Path, const void *Data, DWORD Length)
 {
@@ -98,7 +97,6 @@ IconName(const char *Url, PWSTR Name, size_t Size)
     return SUCCEEDED(StringCchPrintfW(Name, Size, L"%016I64x.icon", Hash));
 }
 
-/* Only the sites of the list keep their icons */
 static void
 RemoveIcons(const char *List)
 {

@@ -13,14 +13,24 @@
 #include <iterator>
 #include <vector>
 
+#define LNTWEB_FIELD_BORDER 767676
+#define LNTWEB_FIELD_BACK FFFFFF
+#define LNTWEB_BUTTON_BACK EFEFEF
+#define LNTWEB_BUTTON_HOT D0D0D7
+#define LNTWEB_CSS_TEXT(Digits) "#" #Digits
+#define LNTWEB_CSS_COLOR(Digits) LNTWEB_CSS_TEXT(Digits)
+#define LNTWEB_HEX_NUMBER(Digits) 0x##Digits
+#define LNTWEB_HEX_COLOR(Digits) lntweb::FromHex(LNTWEB_HEX_NUMBER(Digits))
+
 #define LNTWEB_PAGE_CSS \
     "noscript { display: none !important }\n" \
     "[hidden], input[type=hidden] { display: none }\n" \
-    "input, input[type=text], input[type=password], input[type=search], input[type=number], select, textarea { width: auto; height: auto; border: 1px solid #767676; border-radius: 0; padding: 1px 2px; background-color: white; }\n" \
+    "input, input[type=text], input[type=password], input[type=search], input[type=number], select, textarea { width: auto; height: auto; border: 1px solid " LNTWEB_CSS_COLOR(LNTWEB_FIELD_BORDER) "; border-radius: 0; padding: 1px 2px; background-color: " LNTWEB_CSS_COLOR(LNTWEB_FIELD_BACK) "; }\n" \
     "input[type=checkbox], input[type=radio], input[type=checkbox]:checked, input[type=radio]:checked { width: auto; height: auto; " \
     "border: none; padding: 0; margin: 3px 3px 3px 4px; background-color: transparent; }\n" \
-    "input[type=submit], input[type=button], input[type=reset], input[type=image], button { border: 1px solid #767676; " \
-    "border-radius: 0; padding: 1px 6px; background-color: #efefef; color: black; }\n" \
+    "input[type=submit], input[type=button], input[type=reset], input[type=image], button { border: 1px solid " LNTWEB_CSS_COLOR(LNTWEB_FIELD_BORDER) "; " \
+    "border-radius: 0; padding: 1px 6px; background-color: " LNTWEB_CSS_COLOR(LNTWEB_BUTTON_BACK) "; color: black; }\n" \
+    "input[type=submit]:hover, input[type=button]:hover, input[type=reset]:hover { background-color: " LNTWEB_CSS_COLOR(LNTWEB_BUTTON_HOT) "; }\n" \
     "input[disabled], select[disabled], textarea[disabled], button[disabled] { color: rgba(16, 16, 16, 0.3); " \
     "border-color: rgba(118, 118, 118, 0.3); }\n" \
     "input[type=submit][disabled], input[type=button][disabled], input[type=reset][disabled], button[disabled] { " \
@@ -54,12 +64,26 @@ LineBoxes(const litehtml::element::ptr &Element)
     return Boxes;
 }
 
+inline litehtml::web_color
+FromHex(unsigned Hex)
+{
+    return litehtml::web_color((litehtml::byte)(Hex >> 16), (litehtml::byte)(Hex >> 8), (litehtml::byte)Hex);
+}
+
+/* The colors of disabled fields only differ in their alpha */
+inline bool
+SameColor(const litehtml::web_color &Left, const litehtml::web_color &Right)
+{
+    return Left.red == Right.red && Left.green == Right.green && Left.blue == Right.blue;
+}
+
 /* Browsers round the corners of a field only while the page leaves its border and background alone */
 inline void
 RoundPlainField(litehtml::css_properties &Style)
 {
-    static const litehtml::web_color Plain[] = { { 0xFF, 0xFF, 0xFF }, { 0xEF, 0xEF, 0xEF }, { 0xD0, 0xD0, 0xD7 },
-                                                 { 0xEF, 0xEF, 0xEF, 0x4C } };
+    static const litehtml::web_color Plain[] = { LNTWEB_HEX_COLOR(LNTWEB_FIELD_BACK), LNTWEB_HEX_COLOR(LNTWEB_BUTTON_BACK),
+                                                 LNTWEB_HEX_COLOR(LNTWEB_BUTTON_HOT) };
+    const litehtml::web_color Line = LNTWEB_HEX_COLOR(LNTWEB_FIELD_BORDER);
     litehtml::css_borders Borders = Style.get_borders();
     litehtml::css_border_radius &Radius = Borders.radius;
     const litehtml::background &Back = Style.get_bg();
@@ -67,11 +91,13 @@ RoundPlainField(litehtml::css_properties &Style)
 
     for (const litehtml::css_border *Side : { &Borders.left, &Borders.top, &Borders.right, &Borders.bottom })
     {
-        Known = Known && Side->style == litehtml::border_style_solid && Side->width.val() == 1 && Side->color.red == 0x76 &&
-                Side->color.green == 0x76 && Side->color.blue == 0x76;
+        Known = Known && Side->style == litehtml::border_style_solid && Side->width.val() == 1 && SameColor(Side->color, Line);
     }
-    if (!Known || std::find(std::begin(Plain), std::end(Plain), Back.m_color) == std::end(Plain))
+    if (!Known || std::none_of(std::begin(Plain), std::end(Plain),
+                               [&Back](const litehtml::web_color &Color) { return Back.m_color.alpha && SameColor(Back.m_color, Color); }))
+    {
         return;
+    }
     for (litehtml::css_length *Corner : { &Radius.top_left_x, &Radius.top_left_y, &Radius.top_right_x, &Radius.top_right_y,
                                           &Radius.bottom_left_x, &Radius.bottom_left_y, &Radius.bottom_right_x, &Radius.bottom_right_y })
     {
@@ -81,7 +107,7 @@ RoundPlainField(litehtml::css_properties &Style)
     Style.set_borders(Borders);
 }
 
-/* The color behind the text of an element; images are not looked at */
+/* TODO: background images are not looked at */
 inline litehtml::web_color
 ColorBehind(litehtml::element::ptr Element)
 {

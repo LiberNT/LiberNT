@@ -9,7 +9,6 @@
 
 #include "startpage.h"
 
-/* Runs on a thread of its own; the caller frees the data */
 typedef BOOL (*RECENT_FETCH)(PCWSTR Url, PSTR *Data, SIZE_T *Length);
 
 void RecentStartup(RECENT_FETCH Fetch);

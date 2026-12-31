@@ -131,7 +131,6 @@ StartNext(const char **List, char *Url, size_t UrlSize, char *Title, size_t Titl
     return 0;
 }
 
-/* The host and port, without a leading www. */
 int
 StartSite(const char *Url, char *Site, size_t Size)
 {
@@ -297,14 +296,12 @@ Decode(const char *Url, const char *Prefix, char *Text, size_t Size)
     return Length != 0;
 }
 
-/* What was typed in the box of the start page */
 int
 StartQuery(const char *Url, char *Text, size_t Size)
 {
     return Decode(Url, START_ADDRESS "?q=", Text, Size);
 }
 
-/* The site whose delete button was clicked */
 int
 StartRemoval(const char *Url, char *Text, size_t Size)
 {
@@ -391,7 +388,6 @@ IconSize(const char *Rel, size_t RelLength, const char *Sizes, size_t SizesLengt
     return Size;
 }
 
-/* The smallest icon with at least 32 pixels, or else the largest */
 int
 StartIconLink(const char *Html, size_t Length, char *Href, size_t Size)
 {

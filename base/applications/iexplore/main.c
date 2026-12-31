@@ -120,6 +120,7 @@ static HWND DownloadsButton;
 static HWND ConsoleWindow;
 static HWND StarButton;
 static HWND BookmarksBar;
+static int BookmarksShown;
 static HWND EngineButton;
 static HWND Progress;
 static HWND StatusBar;
@@ -2036,7 +2037,8 @@ Layout(void)
     InvalidateRect(MainWindow, &Client, FALSE);
     GetClientRect(MainWindow, &Client);
     MoveWindow(Progress, 0, Bar - Scale(3), Client.right, Scale(3), TRUE);
-    Favorites = min(BookmarksHeight(), max(Client.bottom - Bar - Status, 0));
+    BookmarksShown = BookmarksHeight();
+    Favorites = min(BookmarksShown, max(Client.bottom - Bar - Status, 0));
     MoveWindow(BookmarksBar, 0, Bar, Client.right, Favorites, TRUE);
     Bar += Favorites;
     Console = min(ConsoleHeight(), max(Client.bottom - Bar - Status, 0));
@@ -2049,7 +2051,8 @@ static void
 BookmarksChanged(void)
 {
     UpdateStar();
-    Layout();
+    if (BookmarksShown != BookmarksHeight())
+        Layout();
 }
 
 static LRESULT CALLBACK
@@ -2106,12 +2109,8 @@ MainProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
         }
 
         case WM_ACTIVATE:
-            /* Another window of the browser may have changed them */
             if (LOWORD(WParam) != WA_INACTIVE && BookmarksBar)
-            {
-                BookmarksLoad();
-                BookmarksChanged();
-            }
+                BookmarksRefresh();
             break;
 
         case WM_SIZE:

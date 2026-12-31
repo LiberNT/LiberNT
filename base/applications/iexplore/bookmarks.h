@@ -16,7 +16,7 @@ typedef struct _BOOKMARKS_HOST
 
 HWND BookmarksCreate(HINSTANCE Module, HWND Main, int Id, HFONT Font, int Dpi, const BOOKMARKS_HOST *Host);
 void BookmarksDestroy(void);
-void BookmarksLoad(void);
+void BookmarksRefresh(void);
 BOOL BookmarksContain(PCWSTR Url);
 BOOL BookmarksAdd(PCWSTR Title, PCWSTR Url);
 void BookmarksEdit(PCWSTR Url, const RECT *Button);

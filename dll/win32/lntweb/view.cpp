@@ -2228,18 +2228,22 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
         case WM_CTLCOLORBTN:
         case WM_CTLCOLOREDIT:
         case WM_CTLCOLORLISTBOX:
-            for (const auto &Field : Self ? Self->Controls : decltype(Self->Controls)())
+        {
+            size_t Index = (size_t)GetDlgCtrlID((HWND)LParam) - LNTWEB_CONTROL_ID;
+
+            if (Self && Index < Self->Controls.size() && Self->Controls[Index]->Window == (HWND)LParam)
             {
-                if (Field->Window != (HWND)LParam)
-                    continue;
-                SetTextColor((HDC)WParam, Field->TextColor);
-                SetBkColor((HDC)WParam, Field->BackColor);
-                SetDCBrushColor((HDC)WParam, Field->BackColor);
+                const Control &Field = *Self->Controls[Index];
+
+                SetTextColor((HDC)WParam, Field.TextColor);
+                SetBkColor((HDC)WParam, Field.BackColor);
+                SetDCBrushColor((HDC)WParam, Field.BackColor);
                 return (LRESULT)GetStockObject(DC_BRUSH);
             }
             SetTextColor((HDC)WParam, RGB(0, 0, 0));
             SetBkColor((HDC)WParam, RGB(255, 255, 255));
             return (LRESULT)GetStockObject(WHITE_BRUSH);
+        }
     }
     return DefWindowProcW(Hwnd, Message, WParam, LParam);
 }
