@@ -989,6 +989,43 @@ TestTokens(const char *Library, size_t LibraryLength, const char *Bootstrap, siz
     Close(Runtime, Context);
 }
 
+static const char SvgPage[] =
+    "<!DOCTYPE html><html><body><div id=box></div><script>"
+    "const box = document.getElementById('box'), set = (name, value) => { document.body.dataset[name] = value; };"
+    "box.innerHTML = '<svg><foreignObject><div class=\"in\"></div><svg><g></g></svg><b></b></foreignObject><path d=\"M0 0\"/><title></title></svg><p>after</p>';"
+    "const kind = (el) => el.localName + ':' + el.namespaceURI.split('/').pop();"
+    "set('kinds', [...box.querySelectorAll('div,g,b,path,p')].map(kind).join(' '));"
+    "set('empty', box.querySelector('path').outerHTML + box.querySelector('.in').outerHTML + box.querySelector('g').outerHTML);"
+    "set('div', String(box.querySelector('.in') instanceof HTMLElement) + ' ' + box.querySelector('.in').className);"
+    "set('owner', String(box.querySelector('path').ownerSVGElement === box.firstChild) + ' ' + String(box.querySelector('g').ownerSVGElement === box.querySelector('foreignObject svg, foreignobject svg')));"
+    "set('after', box.lastChild.outerHTML + box.children.length);"
+    "const again = document.createElement('div');"
+    "again.innerHTML = box.innerHTML;"
+    "set('again', String(again.innerHTML === box.innerHTML) + ' ' + again.children.length);"
+    "const made = document.createElementNS('http://www.w3.org/2000/svg', 'g');"
+    "made.appendChild(document.createElement('div'));"
+    "made.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'path'));"
+    "set('made', made.outerHTML);"
+    "</script></body></html>";
+
+static void
+TestSvgContent(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+
+    LoadPage(Runtime, Context, SvgPage, "https://portal.example/start", true);
+    CHECK(Reports == 0, "%d script errors on the SVG page", Reports);
+    CheckAttribute(Context, "data-kinds", "div:xhtml g:svg b:xhtml path:svg p:xhtml");
+    CheckAttribute(Context, "data-empty", "<path d=\"M0 0\"></path><div class=\"in\"></div><g></g>");
+    CheckAttribute(Context, "data-div", "true in");
+    CheckAttribute(Context, "data-owner", "true true");
+    CheckAttribute(Context, "data-after", "<p>after</p>2");
+    CheckAttribute(Context, "data-again", "true 2");
+    CheckAttribute(Context, "data-made", "<g><div></div><path></path></g>");
+    Close(Runtime, Context);
+}
+
 static void
 TestBrowserPage(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
@@ -1746,6 +1783,7 @@ main(int argc, char **argv)
     TestHotel(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestApi(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestHash(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestSvgContent(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestTokens(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestBrowserPage(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestBrowserEvents(Library, LibraryLength, Bootstrap, BootstrapLength);
