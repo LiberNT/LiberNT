@@ -52,6 +52,35 @@ static int CALLBACK EnumProc(const LOGFONTW *plf, const TEXTMETRICW *ptm, DWORD 
     return FALSE;
 }
 
+static int CALLBACK AverageProc(const LOGFONTW *plf, const TEXTMETRICW *ptm, DWORD dwType, LPARAM lParam)
+{
+    *(LONG *)lParam = ((const NEWTEXTMETRICW *)ptm)->ntmAvgWidth;
+    return FALSE;
+}
+
+static void TestAverage(PCWSTR pszFace)
+{
+    HDC hdc = CreateCompatibleDC(NULL);
+    HFONT hFont = CreateFontW(16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                              CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH, pszFace);
+    HGDIOBJ hOld = SelectObject(hdc, hFont);
+    LOGFONTW lf = { 0 };
+    LONG lAverage = -1;
+    BYTE ab[2] = { 0 };
+
+    winetest_push_context("%ls", pszFace);
+    lf.lfCharSet = DEFAULT_CHARSET;
+    wcscpy(lf.lfFaceName, pszFace);
+    EnumFontFamiliesExW(hdc, &lf, AverageProc, (LPARAM)&lAverage, 0);
+    ok_long(GetFontData(hdc, '2/SO', 2, ab, sizeof(ab)), sizeof(ab));
+    ok_long(lAverage, MAKEWORD(ab[1], ab[0]));
+    winetest_pop_context();
+
+    SelectObject(hdc, hOld);
+    DeleteObject(hFont);
+    DeleteDC(hdc);
+}
+
 static ULONG TestEnum(PCWSTR pszFace)
 {
     HDC hdc = CreateCompatibleDC(NULL);
@@ -73,7 +102,7 @@ START_TEST(DbcsFixedPitch)
     static const LONG s_sizes[][2] =
     {
         { 12, 0 }, { 14, 0 }, { 16, 0 }, { 20, 0 }, { 24, 0 }, { 100, 0 }, { -16, 0 },
-        { 16, 8 }, { 16, 10 }, { 20, 10 }, { 32, 8 }, { 32, 32 },
+        { 16, 8 }, { 16, 9 }, { 16, 10 }, { 20, 10 }, { 32, 8 }, { 32, 32 },
     };
 
     for (UINT i = 0; i < _countof(s_faces); i++)
@@ -86,7 +115,9 @@ START_TEST(DbcsFixedPitch)
             continue;
         }
         ok_long(cFonts, 1);
+        TestAverage(s_faces[i]);
         for (UINT k = 0; k < _countof(s_sizes); k++)
             TestSize(s_faces[i], s_sizes[k][0], s_sizes[k][1]);
     }
+    TestAverage(L"Arial");
 }
