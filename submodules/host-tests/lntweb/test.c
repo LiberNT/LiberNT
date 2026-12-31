@@ -963,6 +963,32 @@ CheckAttribute(JSContext *Context, const char *Name, const char *Expected)
     free(Value);
 }
 
+/* core-js gives the class list of a page the iterator of arrays, which reads the numbered items */
+static const char TokensPage[] =
+    "<!DOCTYPE html><html><body><p id=p class='a b a'></p><p id=q></p><script>"
+    "var p = document.getElementById('p'), q = document.getElementById('q'), l = p.classList, r = [];"
+    "r.push(l[0] + l[1] + l[2] + l.length + l.item(1) + l.item(9));"
+    "l.constructor.prototype[Symbol.iterator] = Array.prototype[Symbol.iterator];"
+    "l.add('c', 'd'); l.remove('a'); l.toggle('e'); l.replace('b', 'f');"
+    "r.push(p.className, l[0] + l[3] + l[4], [...l].join());"
+    "q.className = 'x y'; r.push(q.className, q.getAttribute('class'), document.querySelectorAll('.x.y').length);"
+    "q.className = 'z'; r.push(q.className + q.classList[0] + q.classList[1]);"
+    "q.removeAttribute('class'); r.push(q.classList.length + '' + q.classList[0]);"
+    "document.body.setAttribute('data-tokens', r.join('|'));"
+    "</script></body></html>";
+
+static void
+TestTokens(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+
+    LoadPage(Runtime, Context, TokensPage, "https://portal.example/start", true);
+    CHECK(Reports == 0, "%d script errors on the class list page", Reports);
+    CheckAttribute(Context, "data-tokens", "abundefined2bnull|f c d e|feundefined|f,c,d,e|x y|x y|1|zzundefined|0undefined");
+    Close(Runtime, Context);
+}
+
 static void
 TestBrowserPage(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
@@ -1720,6 +1746,7 @@ main(int argc, char **argv)
     TestHotel(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestApi(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestHash(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestTokens(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestBrowserPage(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestBrowserEvents(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestSave(Library, LibraryLength, Bootstrap, BootstrapLength);
