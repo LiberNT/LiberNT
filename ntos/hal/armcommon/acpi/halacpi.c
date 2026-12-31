@@ -2355,16 +2355,19 @@ HalpAcpiMcfgFromDeviceTree(
             !FdtReadCells(Property, Length, Base + 3, ParentCells, &CpuAddress) ||
             !FdtReadCells(Property, Length, Base + 3 + ParentCells, 2, &WindowSize))
             break;
-        if (((Flags >> 24) & 3) == 0 || !WindowSize)
+        if (((Flags >> 24) & 3) == 0 || !WindowSize ||
+            WindowSize - 1 > (ULONG64)-1 - BusAddress ||
+            WindowSize - 1 > (ULONG64)-1 - CpuAddress)
             continue;
+        HalpArm64PciWindows[HalpArm64PciWindowCount].Segment = (USHORT)Segment;
         HalpArm64PciWindows[HalpArm64PciWindowCount].Io = (((Flags >> 24) & 3) == 1);
         HalpArm64PciWindows[HalpArm64PciWindowCount].FirstBus = FirstBus;
         HalpArm64PciWindows[HalpArm64PciWindowCount].LastBus = LastBus;
         HalpArm64PciWindows[HalpArm64PciWindowCount].BusBase = BusAddress;
         HalpArm64PciWindows[HalpArm64PciWindowCount].CpuBase = CpuAddress;
         HalpArm64PciWindows[HalpArm64PciWindowCount].Size = WindowSize;
-        HalpArm64PciWindowCount++;
-        DPRINT1("HAL: PCI buses %lu-%lu window 0x%I64x+0x%I64x at CPU 0x%I64x\n", FirstBus, LastBus, BusAddress,
+        WriteRelease((volatile LONG *)&HalpArm64PciWindowCount, (LONG)(HalpArm64PciWindowCount + 1));
+        DPRINT1("HAL: PCI seg %lu buses %lu-%lu window 0x%I64x+0x%I64x at CPU 0x%I64x\n", Segment, FirstBus, LastBus, BusAddress,
                 WindowSize, CpuAddress);
     }
 }
