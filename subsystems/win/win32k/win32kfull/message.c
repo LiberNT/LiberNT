@@ -13,7 +13,9 @@
 #define W32K_HWND_TOPMOST ((HWND)(LONG_PTR)-1)
 #define W32K_FIRST_THREAD_TIMER 0x7FFF
 #define W32K_LAST_THREAD_TIMER 0x0100
-#define W32K_QS_SMRESULT 0x8000
+#define W32K_QS_PUBLIC (QS_ALLINPUT | QS_ALLPOSTMESSAGE)
+#define W32K_QS_STATUS_ONLY 0x4000
+#define W32K_WAIT_FLAGS 0x1f
 /* The boost a thread gets that waited for the answer to its message */
 #define W32K_MESSAGE_INCREMENT 2
 #define W32K_ISMEX_SEND 0x00000001UL
@@ -2984,12 +2986,12 @@ NtUserMsgWaitForMultipleObjectsEx(
     PAGED_CODE();
 
     W32Thread = W32kGetCurrentThread();
-    if (W32Thread == NULL || Count >= MAXIMUM_WAIT_OBJECTS ||
-        (Mask & ~(QS_ALLINPUT | QS_ALLPOSTMESSAGE)) != 0)
+    if (W32Thread == NULL || Count >= MAXIMUM_WAIT_OBJECTS || (Flags & ~W32K_WAIT_FLAGS) != 0)
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return WAIT_FAILED;
     }
+    Mask &= W32K_QS_PUBLIC | W32K_QS_EVENT;
 
     if (Count != 0)
     {
@@ -3141,7 +3143,7 @@ NtUserGetQueueStatus(
 
     PAGED_CODE();
 
-    if (Flags & ~(QS_ALLINPUT | QS_ALLPOSTMESSAGE | W32K_QS_SMRESULT))
+    if (Flags & ~(W32K_QS_PUBLIC | W32K_QS_STATUS_ONLY))
     {
         W32kSetLastError(ERROR_INVALID_FLAGS);
         return 0;
@@ -4506,11 +4508,7 @@ NtUserGetQueueStatusReadonly(
 
     PAGED_CODE();
 
-    if (Flags & ~(QS_ALLINPUT | QS_ALLPOSTMESSAGE | W32K_QS_SMRESULT))
-    {
-        W32kSetLastError(ERROR_INVALID_FLAGS);
-        return 0;
-    }
+    Flags &= W32K_QS_PUBLIC;
     W32Thread = W32kGetCurrentThread();
     if (W32Thread == NULL)
         return 0;

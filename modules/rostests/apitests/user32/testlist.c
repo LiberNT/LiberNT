@@ -234,6 +234,7 @@ extern void func_MenuWindowBarInfo(void);
 extern void func_SystemMenuBarInfo(void);
 extern void func_MessageRange(void);
 extern void func_MessageWaitEnds(void);
+extern void func_MessageWaitMasks(void);
 extern void func_LithuanianUserMenus(void);
 extern void func_LithuanianUserLabels(void);
 extern void func_MessageStateAnalyzer(void);
@@ -618,6 +619,7 @@ const struct test winetest_testlist[] =
     { "SystemMenuBarInfo", func_SystemMenuBarInfo },
     { "MessageRange", func_MessageRange },
     { "MessageWaitEnds", func_MessageWaitEnds },
+    { "MessageWaitMasks", func_MessageWaitMasks },
     { "LithuanianUserMenus", func_LithuanianUserMenus },
     { "LithuanianUserLabels", func_LithuanianUserLabels },
     { "MessageStateAnalyzer", func_MessageStateAnalyzer },

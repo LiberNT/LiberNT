@@ -230,6 +230,7 @@ list(APPEND SOURCE
     SystemMenuBarInfo.c
     MessageRange.c
     MessageWaitEnds.c
+    MessageWaitMasks.c
     LithuanianUserMenus.c
     MessageStateAnalyzer.c
     MonitorArrange.c
