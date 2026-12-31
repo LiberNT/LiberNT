@@ -34,7 +34,7 @@ static char NavigateType[128];
 static int Navigations;
 static char RequestLine[2048];
 static int Requests;
-static int PendingRequest;
+static int PendingRequest, BinaryRequest;
 static char *Layout;
 static size_t LayoutLength;
 
@@ -211,6 +211,22 @@ NativeRequest(JSContext *Context, JSValueConst This, int Count, JSValueConst *Ar
     Requests++;
     if (strcmp(Url, "https://portal.example/slow") == 0)
         return JS_TRUE;
+    if (strcmp(Url, "https://portal.example/binary") == 0 && Count >= 5)
+    {
+        size_t Length = 0, Used;
+        const uint8_t *Bytes = JS_GetTypedArrayType(Arguments[3]) == JS_TYPED_ARRAY_UINT8 ? JS_GetUint8Array(Context, &Length, Arguments[3]) : NULL;
+
+        JS_ToInt32(Context, &BinaryRequest, Arguments[4]);
+        if (Bytes)
+        {
+            Used = (size_t)snprintf(RequestLine, sizeof(RequestLine), "%s|%s|bytes", Method, Headers);
+            for (size_t Index = 0; Index < Length && Used + 4 < sizeof(RequestLine); Index++)
+                Used += (size_t)snprintf(RequestLine + Used, sizeof(RequestLine) - Used, " %02x", Bytes[Index]);
+        }
+        else
+            snprintf(RequestLine, sizeof(RequestLine), "%s|%s|text %s", Method, Headers, Body);
+        return JS_TRUE;
+    }
     if (strcmp(Url, "https://portal.example/api/register") != 0)
         return JS_NULL;
     if (Count >= 5)
@@ -224,6 +240,48 @@ NativeRequest(JSContext *Context, JSValueConst This, int Count, JSValueConst *Ar
     JS_SetPropertyStr(Context, Result, "body",
                       JS_NewString(Context, "{\"redirect\":\"https://portal.example/welcome?id=7\"}"));
     return Result;
+}
+
+static JSValue
+NativeRandom(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    uint8_t Bytes[64];
+    uint32_t Length = 0;
+
+    (void)This;
+    if (Count < 1 || JS_ToUint32(Context, &Length, Arguments[0]) || Length > sizeof(Bytes))
+        return JS_EXCEPTION;
+    memset(Bytes, 0x5a, sizeof(Bytes));
+    return JS_NewArrayBufferCopy(Context, Bytes, Length);
+}
+
+static JSValue
+NativeEncodeText(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    size_t Length = 0;
+    const char *Text = Count > 0 ? JS_ToCStringLen(Context, &Length, Arguments[0]) : NULL;
+    JSValue Result;
+
+    (void)This;
+    if (!Text)
+        return JS_EXCEPTION;
+    Result = JS_NewArrayBufferCopy(Context, (const uint8_t *)Text, Length);
+    JS_FreeCString(Context, Text);
+    return Result;
+}
+
+static JSValue
+NativeDecodeText(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    size_t Length = 0;
+    const uint8_t *Bytes = Count > 1 ? JS_GetUint8Array(Context, &Length, Arguments[0]) : NULL;
+
+    (void)This;
+    if (!Bytes && Length)
+        return JS_EXCEPTION;
+    if (JS_ToBool(Context, Arguments[1]) > 0 && Length && memchr(Bytes, 0xff, Length))
+        return JS_NULL;
+    return JS_NewStringLen(Context, (const char *)Bytes, Length);
 }
 
 static JSValue
@@ -614,6 +672,9 @@ Open(JSRuntime **Runtime, const char *Library, size_t LibraryLength, const char 
     JS_SetPropertyStr(Context, Native, "save", JS_NewCFunction(Context, NativeSave, "save", 2));
     JS_SetPropertyStr(Context, Native, "menu", JS_NewCFunction(Context, NativeMenu, "menu", 2));
     JS_SetPropertyStr(Context, Native, "request", JS_NewCFunction(Context, NativeRequest, "request", 4));
+    JS_SetPropertyStr(Context, Native, "random", JS_NewCFunction(Context, NativeRandom, "random", 1));
+    JS_SetPropertyStr(Context, Native, "encodeText", JS_NewCFunction(Context, NativeEncodeText, "encodeText", 1));
+    JS_SetPropertyStr(Context, Native, "decodeText", JS_NewCFunction(Context, NativeDecodeText, "decodeText", 2));
     JS_SetPropertyStr(Context, Native, "fetch", JS_NewCFunction(Context, NativeFetch, "fetch", 1));
     JS_SetPropertyStr(Context, Native, "fetchAhead", JS_NewCFunction(Context, NativeNothing, "fetchAhead", 0));
     JS_SetPropertyStr(Context, Native, "evalScript", JS_NewCFunction(Context, NativeEvalScript, "evalScript", 2));
@@ -1978,6 +2039,87 @@ TestDocumentMembers(const char *Library, size_t LibraryLength, const char *Boots
 }
 
 static void
+TestBinaryBodies(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] = "<!DOCTYPE html><html><head><script>1</script></head><body></body></html>";
+    static const char Setup[] =
+        "var url = 'https://portal.example/binary', out = '', show = b => [...new Uint8Array(b)].join(' '), say = p => { out = ''; Promise.resolve(p).then(v => out = String(v), e => out = 'failed ' + e); };"
+        "var xhr = (type, body, header) => { const x = new XMLHttpRequest(); x.responseType = type; x.open('POST', url); if (header) x.setRequestHeader('Content-Type', header);"
+        " return new Promise(ok => { x.onload = () => ok(x); x.send(body); }); };";
+    static const struct { const char *Code, *Sent, *Expected; } Requests[] = {
+        { "fetch(url).then(r => r.arrayBuffer()).then(show)", "GET||text ", "0 255 254 65" },
+        { "fetch(url).then(r => r.bytes()).then(b => (b instanceof Uint8Array) + ' ' + show(b))", "GET||text ", "true 0 255 254 65" },
+        { "fetch(url).then(r => r.blob()).then(b => b.arrayBuffer().then(a => b.size + ' ' + b.type + ' ' + show(a)))", "GET||text ", "4 image/png 0 255 254 65" },
+        { "fetch(url).then(r => r.clone().text().then(t => t.length + ' ' + t.endsWith('A')))", "GET||text ", "4 true" },
+        { "fetch(url, { method: 'POST', body: new Uint8Array([0, 200, 13]) }).then(r => r.status)", "POST||bytes 00 c8 0d", "200" },
+        { "fetch(url, { method: 'POST', body: new Uint8Array([9, 0, 200, 9]).subarray(1, 3) }).then(r => r.status)", "POST||bytes 00 c8", "200" },
+        { "fetch(url, { method: 'POST', body: new Uint16Array([0x1ff]).buffer }).then(r => r.status)", "POST||bytes ff 01", "200" },
+        { "fetch(url, { method: 'POST', body: new Blob([new Uint8Array([255]), 'a'], { type: 'image/gif' }) }).then(r => r.status)", "POST|content-type: image/gif|bytes ff 61", "200" },
+        { "fetch(url, { method: 'POST', body: 'text' }).then(r => r.status)", "POST|content-type: text/plain;charset=UTF-8|text text", "200" },
+        { "xhr('arraybuffer').then(x => show(x.response) + ' ' + (x.response === x.response))", "POST||text ", "0 255 254 65 true" },
+        { "xhr('blob').then(x => x.response.arrayBuffer().then(a => x.response.type + ' ' + show(a)))", "POST||text ", "image/png 0 255 254 65" },
+        { "xhr('json').then(x => x.response)", "POST||text ", "null" },
+        { "xhr('', new Uint8Array([0, 200])).then(x => x.status)", "POST||bytes 00 c8", "200" },
+        { "xhr('', new Uint8Array([7]).buffer, 'a/b').then(x => x.status)", "POST|Content-Type: a/b|bytes 07", "200" },
+        { "xhr('', new URLSearchParams({ a: 'b c' })).then(x => x.status)", "POST|Content-Type: application/x-www-form-urlencoded;charset=UTF-8|text a=b+c", "200" },
+        { "xhr('', 'text').then(x => x.status)", "POST|Content-Type: text/plain;charset=UTF-8|text text", "200" },
+    };
+    static const struct { const char *Code, *Expected; } Cases[] = {
+        { "(d => d.decode(new Uint8Array([0xe2, 0x82]), { stream: true }) + '|' + d.decode(new Uint8Array([0xac, 0x41]), { stream: true }) + '|' + d.decode())(new TextDecoder())", "|\xe2\x82\xac" "A|" },
+        { "(d => d.decode(new Uint8Array([0xf0, 0x9f]), { stream: true }).length + ' ' + (d.decode().length > 0))(new TextDecoder())", "0 true" },
+        { "new TextDecoder().decode(new Uint8Array([0x41, 0xff, 0x42])) === 'A\\ufffdB'", "true" },
+        { "(() => { try { return new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array([0xff])); } catch (e) { return e.name; } })()", "TypeError" },
+        { "(() => { try { return new TextDecoder('none'); } catch (e) { return e.name; } })()", "RangeError" },
+        { "new TextDecoder().decode(new Uint8Array([0xef, 0xbb, 0xbf, 0x41])).length + ' ' + new TextDecoder('utf8', { ignoreBOM: true }).decode(new Uint8Array([0xef, 0xbb, 0xbf, 0x41])).length", "1 2" },
+        { "new TextDecoder().decode(new Uint8Array(300000).fill(65)).length", "300000" },
+        { "new TextDecoder().decode(new Uint8Array([9, 65, 66, 9]).subarray(1, 3)) + new TextDecoder().decode(new DataView(new Uint8Array([67]).buffer))", "ABC" },
+        { "new TextDecoder('utf-16le').decode(new Uint8Array([0x41, 0, 0x42, 0])) + new TextDecoder('latin1').decode(new Uint8Array([0x43])) + (new TextDecoder('ascii').decode(new Uint8Array([0x80])) === '\\u20ac')", "ABCtrue" },
+        { "[new TextDecoder().encoding, new TextDecoder('Latin1').encoding, new TextEncoder().encoding].join()", "utf-8,windows-1252,utf-8" },
+        { "show(new TextEncoder().encode('a\\u20ac\\ud800'))", "97 226 130 172 239 191 189" },
+        { "(b => JSON.stringify(new TextEncoder().encodeInto('a\\u20acb', b)) + ' ' + show(b))(new Uint8Array(4))", "{\"read\":2,\"written\":4} 97 226 130 172" },
+        { "(b => JSON.stringify(new TextEncoder().encodeInto('a\\u20acb', b)) + ' ' + show(b))(new Uint8Array(3))", "{\"read\":1,\"written\":1} 97 0 0" },
+        { "(f => [f instanceof Blob, f.name, f.size, f.type, f.lastModified].join())(new File(['abc'], 'a.txt', { type: 'text/plain', lastModified: 5 }))", "true,a.txt,3,text/plain,5" },
+        { "(d => { d.append('f', new Blob(['x']), 'n.bin'); d.append('t', 'v'); const f = d.get('f'); return [f instanceof File, f.name, d.get('t'), [...d.keys()].join('+')].join(); })(new FormData())", "true,n.bin,v,f+t" },
+        { "(() => { const x = new XMLHttpRequest(); x.responseType = 'json'; x.responseType = 'none'; return x.responseType + ' ' + x.response; })()", "json null" },
+    };
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char Code[1024], *Value;
+    size_t Index;
+
+    LoadPage(Runtime, Context, Page, "https://portal.example/", true);
+    Run(Context, Setup);
+    for (Index = 0; Index < sizeof(Requests) / sizeof(Requests[0]); Index++)
+    {
+        RequestLine[0] = '\0';
+        BinaryRequest = 0;
+        snprintf(Code, sizeof(Code), "say(%s);", Requests[Index].Code);
+        Run(Context, Code);
+        Drain(Runtime);
+        CHECK(BinaryRequest != 0, "%s sent nothing", Requests[Index].Code);
+        CHECK(strcmp(RequestLine, Requests[Index].Sent) == 0, "%s sent %s", Requests[Index].Code, RequestLine);
+        snprintf(Code, sizeof(Code), "__lntRequestDone(%d, { status: 200, headers: 'HTTP/1.1 200 OK\\r\\nContent-Type: image/png\\r\\n', body: '\\0\\ufffd\\ufffdA',"
+                                     " bytes: new Uint8Array([0, 255, 254, 65]).buffer })", BinaryRequest);
+        Run(Context, Code);
+        Drain(Runtime);
+        Value = Query(Context, "out");
+        CHECK(strcmp(Value, Requests[Index].Expected) == 0, "%s gave %s", Requests[Index].Code, Value);
+        free(Value);
+    }
+    for (Index = 0; Index < sizeof(Cases) / sizeof(Cases[0]); Index++)
+    {
+        Value = Query(Context, Cases[Index].Code);
+        CHECK(strcmp(Value, Cases[Index].Expected) == 0, "%s gave %s", Cases[Index].Code, Value);
+        free(Value);
+    }
+    Run(Context, "var form = new FormData(); form.append('t', 'v'); form.append('f', new Blob([new Uint8Array([255, 0])], { type: 'a/b' }), 'n.bin'); fetch(url, { method: 'POST', body: form });");
+    Drain(Runtime);
+    CHECK(strstr(RequestLine, "multipart/form-data; boundary=") != NULL && strstr(RequestLine, "|bytes 2d 2d") != NULL, "a form with a file sent %s", RequestLine);
+    CHECK(strstr(RequestLine, " 0d 0a 0d 0a ff 00 0d 0a 2d 2d") != NULL, "the bytes of the file are missing: %s", RequestLine);
+    Close(Runtime, Context);
+}
+
+static void
 TestScriptError(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char LongPage[] =
@@ -2189,6 +2331,7 @@ main(int argc, char **argv)
     TestInsertedScripts(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestInterfaceNames(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestDocumentMembers(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestBinaryBodies(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestScriptError(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestStyleChange(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestReplacedFunctions(Library, LibraryLength, Bootstrap, BootstrapLength);

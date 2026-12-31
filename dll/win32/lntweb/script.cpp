@@ -578,6 +578,13 @@ NativeMenu(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
     return PostSave(Context, Count, Arguments, true);
 }
 
+static bool
+IsUtf8(const char *Data, size_t Length)
+{
+    assert(Data || !Length);
+    return !Length || (Length <= INT_MAX && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, Data, (int)Length, nullptr, 0) > 0);
+}
+
 static JSValue
 RequestResult(Script *Self, JSContext *Context, ULONG Status, PSTR &Headers, PSTR &Data, SIZE_T Length)
 {
@@ -585,6 +592,8 @@ RequestResult(Script *Self, JSContext *Context, ULONG Status, PSTR &Headers, PST
     JS_SetPropertyStr(Context, Result, "status", JS_NewInt32(Context, (int32_t)Status));
     JS_SetPropertyStr(Context, Result, "headers", JS_NewString(Context, Headers ? Headers : ""));
     JS_SetPropertyStr(Context, Result, "body", JS_NewStringLen(Context, Data ? Data : "", Data ? Length : 0));
+    if (Data && !IsUtf8(Data, Length))
+        JS_SetPropertyStr(Context, Result, "bytes", JS_NewArrayBufferCopy(Context, (const uint8_t *)Data, Length));
     if (Self->Host.Free)
     {
         if (Headers)
@@ -757,7 +766,20 @@ NativeRequest(JSContext *Context, JSValueConst, int Count, JSValueConst *Argumen
     std::string Method = ToString(Context, Arguments[0]), Url = ToString(Context, Arguments[1]);
     std::string RequestHeaders = ToString(Context, Arguments[2]);
     bool HasBody = !JS_IsNull(Arguments[3]) && !JS_IsUndefined(Arguments[3]);
-    std::string Body = HasBody ? ToString(Context, Arguments[3]) : std::string();
+    std::string Body;
+    if (JS_GetTypedArrayType(Arguments[3]) == JS_TYPED_ARRAY_UINT8)
+    {
+        size_t BodyLength = 0;
+        const uint8_t *Bytes = JS_GetUint8Array(Context, &BodyLength, Arguments[3]);
+
+        if (!Bytes)
+            return JS_EXCEPTION;
+        Body.assign((const char *)Bytes, BodyLength);
+    }
+    else if (HasBody)
+    {
+        Body = ToString(Context, Arguments[3]);
+    }
 
     if (!IsWebUrl(Url))
         return JS_NULL;
@@ -819,6 +841,31 @@ NativeRequest(JSContext *Context, JSValueConst, int Count, JSValueConst *Argumen
     if (!Done)
         return JS_NULL;
     return RequestResult(Self, Context, Status, Headers, Data, Length);
+}
+
+static JSValue
+NativeEncodeText(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    if (Count < 1)
+        return JS_ThrowTypeError(Context, "no text");
+    std::string Text = ToString(Context, Arguments[0]);
+    return JS_NewArrayBufferCopy(Context, (const uint8_t *)Text.data(), Text.size());
+}
+
+static JSValue
+NativeDecodeText(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    const char *Data;
+    size_t Length = 0;
+
+    if (Count < 2)
+        return JS_ThrowTypeError(Context, "no bytes");
+    Data = (const char *)JS_GetUint8Array(Context, &Length, Arguments[0]);
+    if (!Data)
+        return JS_EXCEPTION;
+    if (JS_ToBool(Context, Arguments[1]) > 0 && !IsUtf8(Data, Length))
+        return JS_NULL;
+    return JS_NewStringLen(Context, Data, Length);
 }
 
 static JSValue
@@ -1982,6 +2029,8 @@ Script::Install()
         { "menu", NativeMenu, 2 },
         { "request", NativeRequest, 4 },
         { "syncSend", NativeSyncSend, 1 },
+        { "encodeText", NativeEncodeText, 1 },
+        { "decodeText", NativeDecodeText, 2 },
         { "storage", NativeStorage, 5 },
         { "fetch", NativeFetch, 1 },
         { "fetchAhead", NativeFetchAhead, 0 },

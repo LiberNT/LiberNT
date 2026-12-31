@@ -2266,7 +2266,7 @@
             try { g.XMLDocument = new window.DOMParser().parseFromString("<a/>", "text/xml").constructor; } catch (e) {}
         }
         let xhrSends = 0;
-        const xhrPending = new Map();
+        const xhrPending = new Map(), xhrBytes = new WeakMap();
         g.__lntRequestDone = (id, result) => {
             const done = xhrPending.get(id);
             if (!done) return;
@@ -2322,17 +2322,20 @@
                     const text = String(result.body);
                     this._body = text;
                     this.responseText = text;
+                    if (browserPage) xhrBytes.set(this, result.bytes);
                     if (xhrMode() < 10 || this.async) xhrInternal._state.call(this, 3);
                     if (!live()) return;
                     const type = this._mime !== null ? this._mime : this.getResponseHeader("Content-Type");
                     this.responseXML = xhrInternal._parseXml.call(this, text, type === null ? null : type.split(";")[0].trim());
                     this._send = 0;
                     xhrInternal._state.call(this, 4);
-                    xhrInternal._emit.call(this, "load", text.length, text.length); xhrInternal._emit.call(this, "loadend", text.length, text.length);
+                    const size = browserPage && result.bytes ? result.bytes.byteLength : text.length;
+                    xhrInternal._emit.call(this, "load", size, size); xhrInternal._emit.call(this, "loadend", size, size);
                 };
-                if (body != null && !this._headers.some(h => /^content-type:/i.test(h)))
+                const binary = browserPage && ArrayBuffer.isView(body);
+                if (body != null && !binary && !this._headers.some(h => /^content-type:/i.test(h)))
                     this._headers.push("Content-Type: text/plain;charset=UTF-8");
-                const headers = this._headers.join("\r\n"), data = body == null ? null : String(body);
+                const headers = this._headers.join("\r\n"), data = body == null ? null : binary ? body : String(body);
                 if (xhrMode() < 10) xhrInternal._state.call(this, 1);
                 xhrInternal._emit.call(this, "loadstart");
                 if (!live()) return;
@@ -3331,7 +3334,99 @@
                 abort(reason) { abortSignal(this.#signal, reason); }
             });
 
-            const encode = text => new g.TextEncoder().encode(text), decode = bytes => new g.TextDecoder().decode(bytes);
+            const encode = text => new Uint8Array(N.encodeText(String(text).toWellFormed()));
+            const viewOf = data => {
+                if (data instanceof ArrayBuffer)
+                    return new Uint8Array(data);
+                if (!ArrayBuffer.isView(data))
+                    throw new TypeError("The data is not an ArrayBuffer or a view of one");
+                return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+            };
+            const ENCODINGS = { "utf-8": "utf-8", "utf8": "utf-8", "unicode-1-1-utf-8": "utf-8", "utf-16": "utf-16le", "utf-16le": "utf-16le", "utf-16be": "utf-16be",
+                                "windows-1252": "windows-1252", "cp1252": "windows-1252", "latin1": "windows-1252", "iso-8859-1": "windows-1252",
+                                "iso8859-1": "windows-1252", "l1": "windows-1252", "ascii": "windows-1252", "us-ascii": "windows-1252" };
+            const WINDOWS_1252 = "\u20ac\x81\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152\x8d\u017d\x8f" +
+                "\x90\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153\x9d\u017e\u0178";
+            const textOfUnits = units => {
+                const parts = [];
+                for (let at = 0; at < units.length; at += 8192)
+                    parts.push(String.fromCharCode(...units.subarray(at, at + 8192)));
+                return parts.join("");
+            };
+            const unfinished = (bytes, encoding) => {
+                if (encoding !== "utf-8")
+                    return encoding === "windows-1252" ? 0 : bytes.length & 1;
+                for (let back = 1; back <= 3 && back <= bytes.length; back++) {
+                    const byte = bytes[bytes.length - back];
+                    if ((byte & 0xc0) !== 0x80)
+                        return (byte >= 0xf0 ? 4 : byte >= 0xe0 ? 3 : byte >= 0xc0 ? 2 : 1) > back ? back : 0;
+                }
+                return 0;
+            };
+            const decodeBytes = (bytes, encoding, fatal) => {
+                if (encoding === "utf-8")
+                    return N.decodeText(bytes, fatal);
+                if (encoding === "windows-1252")
+                    return textOfUnits(bytes).replace(/[\x80-\x9f]/g, c => WINDOWS_1252[c.charCodeAt(0) - 128]);
+                const units = new Uint16Array(bytes.length >> 1), high = encoding === "utf-16be" ? 0 : 1;
+                for (let i = 0; i < units.length; i++)
+                    units[i] = bytes[2 * i + high] << 8 | bytes[2 * i + 1 - high];
+                return fatal && bytes.length & 1 ? null : textOfUnits(units) + (bytes.length & 1 ? "\ufffd" : "");
+            };
+            const PageDecoder = class TextDecoder {
+                #encoding; #fatal; #ignoreBOM; #rest = new Uint8Array(0); #begun = false;
+                constructor(label = "utf-8", options) {
+                    const name = String(label).trim().toLowerCase();
+                    if (!Object.hasOwn(ENCODINGS, name))
+                        throw new RangeError("The encoding label provided ('" + label + "') is invalid.");
+                    this.#encoding = ENCODINGS[name];
+                    this.#fatal = !!options?.fatal;
+                    this.#ignoreBOM = !!options?.ignoreBOM;
+                }
+                get encoding() { return this.#encoding; }
+                get fatal() { return this.#fatal; }
+                get ignoreBOM() { return this.#ignoreBOM; }
+                decode(data, options) {
+                    const stream = !!options?.stream;
+                    let bytes = data === undefined ? new Uint8Array(0) : viewOf(data);
+                    if (this.#rest.length) {
+                        const joined = new Uint8Array(this.#rest.length + bytes.length);
+                        joined.set(this.#rest);
+                        joined.set(bytes, this.#rest.length);
+                        bytes = joined;
+                    }
+                    const end = bytes.length - (stream ? unfinished(bytes, this.#encoding) : 0);
+                    this.#rest = bytes.slice(end);
+                    let text = decodeBytes(bytes.subarray(0, end), this.#encoding, this.#fatal);
+                    if (text === null) {
+                        this.#rest = new Uint8Array(0);
+                        this.#begun = false;
+                        throw new TypeError("The encoded data was not valid.");
+                    }
+                    const first = !this.#begun && text !== "";
+                    this.#begun = stream && (this.#begun || first);
+                    return first && !this.#ignoreBOM && text[0] === "\ufeff" ? text.slice(1) : text;
+                }
+            };
+            define("TextDecoder", PageDecoder);
+            define("TextEncoder", class TextEncoder {
+                get encoding() { return "utf-8"; }
+                encode(text = "") { return encode(text); }
+                encodeInto(text, target) {
+                    let read = 0, written = 0;
+                    text = String(text);
+                    for (const character of text) {
+                        const code = character.codePointAt(0), size = code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+                        if (written + size > target.length)
+                            break;
+                        read += character.length;
+                        written += size;
+                    }
+                    target.set(encode(text.slice(0, read)));
+                    return { read, written };
+                }
+            });
+            const decode = bytes => new PageDecoder().decode(bytes);
             const blobs = new WeakMap();
             const bytesOf = part => part instanceof ArrayBuffer ? new Uint8Array(part.slice(0)) :
                 ArrayBuffer.isView(part) ? new Uint8Array(part.buffer.slice(part.byteOffset, part.byteOffset + part.byteLength)) :
@@ -3355,6 +3450,37 @@
                 async text() { return decode(blobs.get(this)); }
             };
             define("Blob", PageBlob);
+            const PageFile = class File extends PageBlob {
+                #name; #lastModified;
+                constructor(parts, name, options = {}) {
+                    super(parts, options);
+                    this.#name = String(name);
+                    this.#lastModified = options.lastModified === undefined ? Date.now() : Math.trunc(options.lastModified) || 0;
+                }
+                get name() { return this.#name; }
+                get lastModified() { return this.#lastModified; }
+                get webkitRelativePath() { return ""; }
+            };
+            define("File", PageFile);
+            const formValue = (value, name) => {
+                if (!blobs.has(value))
+                    return String(value);
+                if (value instanceof PageFile && name === undefined)
+                    return value;
+                return new PageFile([value], name ?? "blob", { type: value.type, lastModified: value.lastModified });
+            };
+            const formMembers = {
+                append(key, value, name) { this.entries_.push([String(key), formValue(value, name)]); },
+                set(key, value, name) {
+                    const at = this.entries_.findIndex(entry => entry[0] === String(key)), entry = [String(key), formValue(value, name)];
+                    this.delete(String(key));
+                    this.entries_.splice(at < 0 ? this.entries_.length : at, 0, entry);
+                },
+                keys() { return this.entries_.map(entry => entry[0])[Symbol.iterator](); },
+                values() { return this.entries_.map(entry => entry[1])[Symbol.iterator](); }
+            };
+            for (const name of Object.keys(formMembers))
+                Object.defineProperty(g.FormData.prototype, name, { configurable: true, writable: true, enumerable: true, value: formMembers[name] });
 
             const structured = (value, seen) => {
                 const refuse = () => { throw new PageException("The object could not be cloned.", "DataCloneError"); };
@@ -3505,10 +3631,13 @@
                 } else if (value instanceof g.FormData) {
                     const mark = "----LntWebFormBoundary" + Array.from(g.crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, "0")).join("");
                     const quote = name => name.replace(/\r\n|\r|\n/g, "%0D%0A").replace(/"/g, "%22");
-                    body = [...value].map(([name, text]) => "--" + mark + "\r\nContent-Disposition: form-data; name=\"" + quote(name) + "\"\r\n\r\n" + text + "\r\n").join("") + "--" + mark + "--\r\n";
+                    const parts = [...value].flatMap(([name, item]) => ["--" + mark + "\r\nContent-Disposition: form-data; name=\"" + quote(name) + "\"" +
+                        (blobs.has(item) ? "; filename=\"" + quote(item.name) + "\"\r\nContent-Type: " + (item.type || "application/octet-stream") : "") + "\r\n\r\n", item, "\r\n"]);
+                    parts.push("--" + mark + "--\r\n");
+                    body = parts.some(part => blobs.has(part)) ? bytesOf(new PageBlob(parts)) : parts.join("");
                     type = "multipart/form-data; boundary=" + mark;
                 } else
-                    body = String(value);
+                    body = String(value).toWellFormed();
                 if (type && !headers.has("content-type"))
                     headers.set("content-type", type);
                 return body;
@@ -3523,9 +3652,10 @@
                     state.used = state.body !== null;
                     return state.body === null ? "" : state.body;
                 }
-                async text() { const body = this.#take(); return typeof body === "string" ? body : decode(bytesOf(body)); }
+                async text() { const body = this.#take(); return typeof body === "string" ? body.replace(/^\ufeff/, "") : decode(bytesOf(body)); }
                 async json() { return JSON.parse(await this.text()); }
                 async arrayBuffer() { return bytesOf(this.#take()).slice().buffer; }
+                async bytes() { return bytesOf(this.#take()).slice(); }
                 async blob() { return new PageBlob([this.#take()], { type: this.headers.get("content-type") || "" }); }
             };
             const PageRequest = class Request extends PageBody {
@@ -3592,11 +3722,10 @@
             };
             define("Request", PageRequest);
             define("Response", PageResponse);
-            /* FIXME: the host passes bodies as text, so binary data in a request or a response is damaged */
             g.fetch = async (input, init) => {
                 const request = new PageRequest(input, init), signal = request.signal, body = bodies.get(request).body;
                 signal.throwIfAborted();
-                const data = body === null ? null : typeof body === "string" ? body : decode(bytesOf(body));
+                const data = body === null || typeof body === "string" ? body : bytesOf(body);
                 bodies.get(request).used = body !== null;
                 const result = await new Promise((ok, fail) => {
                     const id = ++xhrSends;
@@ -3617,11 +3746,54 @@
                 }
                 const empty = [204, 205, 304].includes(result.status);
                 const response = new PageResponse(null, { status: result.status, statusText: line ? line[1] : "", headers });
-                bodies.get(response).body = empty ? null : String(result.body ?? "");
+                bodies.get(response).body = empty ? null : result.bytes ? new Uint8Array(result.bytes) : String(result.body ?? "");
                 response.url = request.url;
                 response.type = "basic";
                 return response;
             };
+
+            const xhr = g.XMLHttpRequest.prototype, openXhr = xhr.open, sendXhr = xhr.send, answers = new WeakMap();
+            const answerOf = request => {
+                const type = request.responseType, text = request._body;
+                if (type === "json") {
+                    try { return JSON.parse(text.replace(/^\ufeff/, "")); } catch (e) { return null; }
+                }
+                if (type === "document")
+                    return request.responseXML;
+                const bytes = xhrBytes.get(request) ? new Uint8Array(xhrBytes.get(request)) : encode(text);
+                return type === "blob" ? new PageBlob([bytes], { type: request.getResponseHeader("Content-Type") || "" }) : bytes.slice().buffer;
+            };
+            const xhrMembers = {
+                open(...args) { answers.delete(this); xhrBytes.delete(this); return openXhr.apply(this, args); },
+                send(body = null) {
+                    if (/^(GET|HEAD)$/.test(this.method))
+                        body = null;
+                    const headers = { has: name => this._headers.some(h => h.toLowerCase().startsWith(name + ":")),
+                                      set: (name, value) => this._headers.push("Content-Type: " + value) };
+                    const data = this.readyState === 1 && !this._send ? bodyOf(body, headers) : null;
+                    return sendXhr.call(this, data === null || typeof data === "string" ? data : bytesOf(data));
+                }
+            };
+            for (const name of Object.keys(xhrMembers))
+                Object.defineProperty(xhr, name, { configurable: true, writable: true, enumerable: true, value: xhrMembers[name] });
+            Object.defineProperty(xhr, "responseType", { configurable: true, enumerable: true,
+                get() { return this._responseType; },
+                set(value) {
+                    if (this.readyState > 2)
+                        throw new PageException("The response type cannot be set if the object's state is LOADING or DONE.", "InvalidStateError");
+                    if (["", "arraybuffer", "blob", "document", "json", "text"].includes(String(value)))
+                        this._responseType = String(value);
+                } });
+            Object.defineProperty(xhr, "response", { configurable: true, enumerable: true,
+                get() {
+                    if (this._responseType === "" || this._responseType === "text")
+                        return this.readyState < 3 || this._body === null ? "" : this._body;
+                    if (this.readyState < 4 || this._body === null)
+                        return null;
+                    if (!answers.has(this))
+                        answers.set(this, answerOf(this));
+                    return answers.get(this);
+                } });
 
             Object.defineProperty(Object.getPrototypeOf(document.createDocumentFragment()), "textContent", { configurable: true, enumerable: true,
                 get() { return [...this.childNodes].filter(n => n.nodeType !== 8 && n.nodeType !== 7).map(n => n.textContent ?? "").join(""); },
