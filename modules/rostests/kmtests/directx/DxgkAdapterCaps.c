@@ -154,6 +154,10 @@ static VOID TestInterfaceSelectorNormalization(VOID)
         { 0xC004, DXGK_CAPS_CORE_LEVEL_WDDM_2_7 },
         { 0xD001, DXGK_CAPS_CORE_LEVEL_WDDM_2_8 },
         { 0xE003, DXGK_CAPS_CORE_LEVEL_WDDM_2_9 },
+        /* 0xF000 is published as D3D_UMD_INTERFACE_VERSION_WDDM3_0 and
+         * nvlddmkm declares it as DRIVER_INITIALIZATION_DATA.Version on
+         * Windows 11 (issue #3639); the KMD family base joins the table. */
+        { 0xF000, DXGK_CAPS_CORE_LEVEL_WDDM_3_0 },
         { 0xF003, DXGK_CAPS_CORE_LEVEL_WDDM_3_0 },
         { 0x10004, DXGK_CAPS_CORE_LEVEL_WDDM_3_1 },
         { 0x11007, DXGK_CAPS_CORE_LEVEL_WDDM_3_2 },
@@ -189,6 +193,9 @@ static VOID TestInterfaceSelectorNormalization(VOID)
     ok_bool_false(DxgkCapsCoreInterfaceVersionPermitted(
         0x7000, DXGK_CAPS_CORE_LEVEL_WDDM_3_2),
         "unknown selector inside a known family");
+    ok_bool_true(DxgkCapsCoreInterfaceVersionPermitted(
+        0xF000, DXGK_CAPS_CORE_LEVEL_WDDM_3_2),
+        "published family base within the Win11 profile");
     ok_bool_true(DxgkCapsCoreInterfaceVersionPermitted(
         0x11008, 0),
         "zero configured level does not clamp a known selector");

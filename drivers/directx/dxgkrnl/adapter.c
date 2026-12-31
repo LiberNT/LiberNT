@@ -20123,15 +20123,17 @@ DxgkpInitializeMiniport(
     VersionLevel = DxgkCapsCoreInterfaceVersionToLevel(Version);
     if (VersionLevel == 0)
     {
-        DXGKRNL_ERR("DxgkpInitializeMiniport: unknown DDI selector 0x%lX\n",
-                    Version);
+        DXGKRNL_ERR("DxgkpInitializeMiniport: unknown DDI selector 0x%lX (driver %wZ Size=%lu Layout=%s)\n",
+                    Version, &DriverObject->DriverName, DriverInitDataSize,
+                    UseDodLayout ? "DOD" : "full");
         return STATUS_REVISION_MISMATCH;
     }
     if (!DxgkCapsCoreInterfaceVersionPermitted(
             Version, LIBERNT_WDDM_TARGET_LEVEL))
     {
+        /* Lower bound mirrors DxgkCapsCoreInterfaceVersionPermitted's WDDM 1_2 floor, so DOD/BasicDisplay 1.x miniports stay admissible on NT10. */
         DXGKRNL_ERR("DxgkpInitializeMiniport: DDI selector 0x%lX level %lu is outside the Win11 miniport range %lu..%lu\n",
-                    Version, VersionLevel, (ULONG)DXGK_CAPS_CORE_LEVEL_WDDM_2_0, (ULONG)LIBERNT_WDDM_TARGET_LEVEL);
+                    Version, VersionLevel, (ULONG)DXGK_CAPS_CORE_LEVEL_WDDM_1_2, (ULONG)LIBERNT_WDDM_TARGET_LEVEL);
         return STATUS_REVISION_MISMATCH;
     }
 
