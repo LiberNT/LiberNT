@@ -890,33 +890,46 @@ AtaPortClose(
 /* THREAD *********************************************************************/
 
 DECLSPEC_NOINLINE_FROM_PAGED
+static
+VOID
+AtaPortChangeSignal(
+    _Inout_ PATA_WORKER_CONTEXT Worker,
+    _In_ BOOLEAN Signal)
+{
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&Worker->Lock, &OldIrql);
+    if (Signal)
+        KeSetEvent(&Worker->ThreadEvent, IO_NO_INCREMENT, FALSE);
+    else
+        KeClearEvent(&Worker->ThreadEvent);
+    KeReleaseSpinLock(&Worker->Lock, OldIrql);
+}
+
 VOID
 AtaPortSignalWorkerThread(
     _In_ PATAPORT_PORT_DATA PortData)
 {
-    KIRQL OldIrql;
-
-    KeAcquireSpinLock(&PortData->Worker.Lock, &OldIrql);
-    KeSetEvent(&PortData->Worker.ThreadEvent, IO_NO_INCREMENT, FALSE);
-    KeReleaseSpinLock(&PortData->Worker.Lock, OldIrql);
+    AtaPortChangeSignal(&PortData->Worker, TRUE);
 }
 
+/* Queued by the interrupt side, which may not signal an event itself */
+_Use_decl_annotations_
 VOID
 NTAPI
 AtaPortWorkerSignalDpc(
-    _In_ PKDPC Dpc,
-    _In_opt_ PVOID DeferredContext,
-    _In_opt_ PVOID SystemArgument1,
-    _In_opt_ PVOID SystemArgument2)
+    PKDPC Dpc,
+    PVOID Context,
+    PVOID Unused1,
+    PVOID Unused2)
 {
-    PATAPORT_PORT_DATA PortData = DeferredContext;
-
     UNREFERENCED_PARAMETER(Dpc);
-    UNREFERENCED_PARAMETER(SystemArgument1);
-    UNREFERENCED_PARAMETER(SystemArgument2);
+    UNREFERENCED_PARAMETER(Unused1);
+    UNREFERENCED_PARAMETER(Unused2);
+    ASSERT(Context != NULL);
 
-    AtaPortCheckIdle(PortData);
-    AtaPortSignalWorkerThread(PortData);
+    AtaPortCheckIdle(Context);
+    AtaPortSignalWorkerThread(Context);
 }
 
 /* The signal goes before the thread looks for work, so that nothing which comes later is missed */
@@ -928,9 +941,7 @@ AtaPortTakeSignal(
     BOOLEAN HasWork;
     KIRQL OldIrql;
 
-    KeAcquireSpinLock(&PortData->Worker.Lock, &OldIrql);
-    KeClearEvent(&PortData->Worker.ThreadEvent);
-    KeReleaseSpinLock(&PortData->Worker.Lock, OldIrql);
+    AtaPortChangeSignal(&PortData->Worker, FALSE);
 
     OldIrql = KeAcquireInterruptSpinLock(PortData->InterruptObject);
     HasWork = !(PortData->InterruptFlags & PORT_INT_FLAG_IS_IO_ACTIVE);
