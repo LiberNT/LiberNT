@@ -274,6 +274,7 @@ list(APPEND SOURCE
     RawInput.c
     RealGetWindowClass.c
     RedrawWindow.c
+    RedrawChildren.c
     RemoveSubMenu.c
     RemoveTwice.c
     RegisterClassEx.c

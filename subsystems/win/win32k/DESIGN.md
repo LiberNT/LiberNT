@@ -203,7 +203,9 @@ share: the USER handle table, object references and the thread lock chain.
   window of the thread needs painting. `BeginPaint` validates, sends
   `WM_NCPAINT` and `WM_ERASEBKGND` as the pending flags ask, and returns a DC
   clipped to the update region. The contract is the message sequences of the
-  Windows-run `user32/tests/msg.c`.
+  Windows-run `user32/tests/msg.c`. `RDW_UPDATENOW` paints every invalid child
+  as well unless `RDW_NOCHILDREN` is given, while `RDW_ERASENOW` alone goes only
+  below windows without `WS_CLIPCHILDREN` or takes `RDW_ALLCHILDREN`.
 - DC cache: window DCs come from a cache owned by the window manager. Each
   entry records the window and the thread that owns it, and is released when
   either goes away. The visible region comes from the window tree

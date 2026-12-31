@@ -900,10 +900,7 @@ W32kUpdateNow(
     while (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
     {
         Flags = W32K_UPDATE_PAINT | W32K_UPDATE_INTERNALPAINT | W32K_UPDATE_NOREGION;
-        if (RdwFlags & RDW_NOCHILDREN)
-            Flags |= W32K_UPDATE_NOCHILDREN;
-        else if (RdwFlags & RDW_ALLCHILDREN)
-            Flags |= W32K_UPDATE_ALLCHILDREN;
+        Flags |= (RdwFlags & RDW_NOCHILDREN) ? W32K_UPDATE_NOCHILDREN : W32K_UPDATE_ALLCHILDREN;
         if (!W32kGetUpdateRegion(Window, Child, &Flags, &Child, NULL) || Flags == 0)
             break;
         W32kThreadLock(Child, &ChildLock);

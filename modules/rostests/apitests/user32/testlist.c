@@ -281,6 +281,7 @@ extern void func_ProcessExitThreads(void);
 extern void func_RawInput(void);
 extern void func_RealGetWindowClass(void);
 extern void func_RedrawWindow(void);
+extern void func_RedrawChildren(void);
 extern void func_RemoveSubMenu(void);
 extern void func_RemoveTwice(void);
 extern void func_RegisterHotKey(void);
@@ -659,6 +660,7 @@ const struct test winetest_testlist[] =
     { "RawInput", func_RawInput },
     { "RealGetWindowClass", func_RealGetWindowClass },
     { "RedrawWindow", func_RedrawWindow },
+    { "RedrawChildren", func_RedrawChildren },
     { "RemoveSubMenu", func_RemoveSubMenu },
     { "RemoveTwice", func_RemoveTwice },
     { "RegisterHotKey", func_RegisterHotKey },
