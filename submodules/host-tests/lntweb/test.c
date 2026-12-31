@@ -2769,6 +2769,13 @@ TestPageSelectors(const char *Library, size_t LibraryLength, const char *Bootstr
         { "ids('b:dir(rtl)') + ids('b:dir(ltr)') + ids('form:dir(ltr)')", "yf" },
         { "ids(':modal') + ids(':popover-open') + ids(':fullscreen') + ids(':autofill') + ids(':-webkit-autofill') + ids(':user-invalid') + ids(':host') + ids(':state(x)')", "" },
         { "$('y').matches(':is(:target > b, :modal)') + '' + ($('y').closest(':target') === $('x'))", "truetrue" },
+        { "reads(() => { for (let i = 0; i < 3; i++) { $('q').matches('input:focus'); $('q').closest('input:focus'); ids('input:focus'); } })", "1" },
+        { "made(() => { for (let i = 0; i < 3; i++) $('q').matches('p, input'); }) <= 1", "true" },
+        { "[1, 2, 3].map(i => { $('x').className = i === 2 ? 'k' : ''; return $('y').matches('.k b') + '' + $('y').matches(':not(.k) > b') + $('y').matches(':has(b.k) b') + "
+          "$('y').matches('p:has(b):not(.k) b'); }).join()", "falsetruefalsetrue,truefalsefalsefalse,falsetruefalsetrue" },
+        { "[0, 1].map(i => { $('y').className = i ? 'k' : ''; return $('y').matches('p:has(.k) b') + ids('p:has(.k) b'); }).join()", "false,truey" },
+        { "[$('y'), $('x')].map(e => e.querySelectorAll(':scope > b').length).join()", "0,1" },
+        { "['p, b:nothing', 'p, b:nothing', 'b:nothing', 'b:nothing'].map(s => { try { $('y').matches(s); return 'none'; } catch (e) { return e.name; } }).join()", "SyntaxError,SyntaxError,SyntaxError,SyntaxError" },
         { "['a,,b', ':nothing', ':dir', ':focus(x)'].map(s => { try { ids(s); return 'none'; } catch (e) { return e.name; } }).join()", "SyntaxError,SyntaxError,SyntaxError,SyntaxError" },
     };
     JSRuntime *Runtime;
@@ -2777,7 +2784,13 @@ TestPageSelectors(const char *Library, size_t LibraryLength, const char *Bootstr
     size_t Index;
 
     LoadPage(Runtime, Context, Page, "http://test/#x", true);
-    Run(Context, "var $ = id => document.getElementById(id), ids = s => [...document.querySelectorAll(s)].map(e => e.id).join(' ');");
+    Run(Context, "var $ = id => document.getElementById(id), ids = s => [...document.querySelectorAll(s)].map(e => e.id).join(' ');"
+                 "var reads = run => { const real = __lntPseudos; let count = 0;"
+                 "__lntPseudos = new Proxy(real, { get(o, k) { if (k === 'focus') count++; return o[k]; } });"
+                 "try { run(); } finally { __lntPseudos = real; } return count; };"
+                 "var made = run => { const real = document.createElement; let count = 0;"
+                 "document.createElement = function (...a) { count++; return real.apply(this, a); };"
+                 "try { run(); } finally { document.createElement = real; } return count; };");
     for (Index = 0; Index < sizeof(Cases) / sizeof(Cases[0]); Index++)
     {
         Value = Query(Context, Cases[Index].Code);

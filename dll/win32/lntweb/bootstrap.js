@@ -13534,7 +13534,10 @@
         parts.push(text.slice(start));
         return parts;
     };
+    const checkedSelectors = new Set();
     g.__lntCheckSelector = (node, text) => {
+        if (checkedSelectors.has(text))
+            return;
         if (!invalidSelector(text)) {
             const parts = text.includes(",") ? selectorParts(text) : [];
             if (parts.length > 1) {
@@ -13544,6 +13547,9 @@
                     for (const part of parts)
                         elementMatches.call(probe, part);
             }
+            if (checkedSelectors.size >= 1024)
+                checkedSelectors.clear();
+            checkedSelectors.add(text);
             return;
         }
         if (documentMode(node.ownerDocument || node) >= 9)
