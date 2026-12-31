@@ -64,3 +64,20 @@ host_c_test(NAME ntfs.overwrite_break_fixture SOURCE t_overwrite_break.c INCLUDE
 host_c_test(NAME ntfs.read_position SOURCE t_read_position.c COMPONENT ntoskrnl)
 
 host_c_test(NAME ntfs.rename_opens SOURCE t_rename_opens.c COMPONENT ntfs LIBS pthread)
+
+set(ntfslib ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/fslib/ntfslib_new)
+file(GLOB_RECURSE volume_library ${ntfslib}/src/*.cpp)
+list(REMOVE_ITEM volume_library ${ntfslib}/src/btree/directory/dbg.cpp)
+add_library(ntfs_ram_volume OBJECT ram_volume.cpp ${volume_library})
+target_compile_features(ntfs_ram_volume PRIVATE cxx_std_17)
+target_compile_definitions(ntfs_ram_volume PRIVATE NTFSLIB_PORTABLE=1)
+target_compile_options(ntfs_ram_volume PRIVATE -fshort-wchar -fno-builtin-wcslen -Wno-multichar -g -O1)
+target_include_directories(ntfs_ram_volume PRIVATE
+    ${ntfslib}/include/public ${ntfslib}/include/internal ${ntfslib}/src/format)
+set(ntfs_volume_sources)
+foreach(source close create createaccess createhandle createlookup createname createnew fileinfo ntfsinit openindex
+               openlink overwrite pathname queryopen read security streamcontext streamopen tunnel vol volumelock volumeopen)
+    list(APPEND ntfs_volume_sources ${LIBERNT_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/${source}.c)
+endforeach()
+host_c_test(NAME ntfs.create_volume SOURCE t_create_volume.c COMPONENT ntfs
+    SOURCES ${ntfs_volume_sources} $<TARGET_OBJECTS:ntfs_ram_volume>)

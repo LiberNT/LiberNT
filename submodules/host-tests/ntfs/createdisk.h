@@ -8,6 +8,18 @@
 #pragma once
 
 #include "drivers/filesystems/ntfs_new/create.c"
+#include "drivers/filesystems/ntfs_new/createaccess.c"
+#include "drivers/filesystems/ntfs_new/createhandle.c"
+#include "drivers/filesystems/ntfs_new/createlookup.c"
+#include "drivers/filesystems/ntfs_new/createname.c"
+#include "drivers/filesystems/ntfs_new/createnew.c"
+#include "drivers/filesystems/ntfs_new/openlink.c"
+#include "drivers/filesystems/ntfs_new/overwrite.c"
+#include "drivers/filesystems/ntfs_new/queryopen.c"
+#include "drivers/filesystems/ntfs_new/streamcontext.c"
+#include "drivers/filesystems/ntfs_new/streamopen.c"
+#include "drivers/filesystems/ntfs_new/tunnel.c"
+#include "drivers/filesystems/ntfs_new/volumeopen.c"
 #include "drivers/filesystems/ntfs_new/openindex.c"
 #include "drivers/filesystems/ntfs_new/pathname.c"
 #include "drivers/filesystems/ntfs_new/fileinfo.c"

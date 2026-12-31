@@ -5,11 +5,20 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include <ntifs.h>
+
+static VOID ReleaseResource(PERESOURCE Resource);
+
+#define ExReleaseResourceLite ReleaseResource
 #include "drivers/filesystems/ntfs_new/read.c"
 #include "drivers/filesystems/ntfs_new/write.c"
-#include "drivers/filesystems/ntfs_new/create.c"
+#include "drivers/filesystems/ntfs_new/createaccess.c"
+#include "drivers/filesystems/ntfs_new/createlookup.c"
+#include "drivers/filesystems/ntfs_new/overwrite.c"
+#include "drivers/filesystems/ntfs_new/streamopen.c"
 #include "drivers/filesystems/ntfs_new/fileinfo.c"
 #include "drivers/filesystems/ntfs_new/fsctrl.c"
+#undef ExReleaseResourceLite
 #include <hostrt.h>
 
 #define FILE_BYTES 0x6000
@@ -110,6 +119,8 @@ NTSTATUS NtfsFileRecordWriteFileData(NtfsFileRecord *FileRecord, AttributeType T
     return STATUS_SUCCESS;
 }
 
+BOOLEAN NtfsPagingFileIo(PVolumeContextBlock VolCB, PFileContextBlock FileCB, PIRP Irp, BOOLEAN Write, PNTSTATUS Status) { return FALSE; }
+PIRP NTAPI IoGetTopLevelIrp(VOID) { return NULL; }
 BOOLEAN NTAPI MmFlushImageSection(PSECTION_OBJECT_POINTERS Pointers, MMFLUSH_TYPE Type) { return TRUE; }
 BOOLEAN NTAPI MmCanFileBeTruncated(PSECTION_OBJECT_POINTERS Pointers, PLARGE_INTEGER Size)
 {
@@ -281,10 +292,30 @@ static NTSTATUS Compress(VOID) { USHORT Format = COMPRESSION_FORMAT_LZNT1; retur
 static NTSTATUS Overwrite(VOID)
 {
     IO_SECURITY_CONTEXT Security = { 0 };
-    BOOLEAN Created, Overwritten;
+    NTFS_CREATE Create = {.VolCB = &Volume, .FileCB = &File, .FileObject = &Object, .Security = &Security,
+                          .Disposition = FILE_OVERWRITE, .Replaces = TRUE, .AccessMode = KernelMode};
 
     File.RequestedStream = L"s";
-    return NtfsOpenNamedDataStream(&Volume, &File, &Object, &Security, FILE_OVERWRITE, KernelMode, &Created, &Overwritten);
+    return NtfsOpenNamedDataStream(&Create);
+}
+
+/* A changed page of the file waits for its lock and is written as soon as the lock is free */
+static BOOLEAN PageWaits;
+
+static VOID ReleaseResource(PERESOURCE Resource)
+{
+    ExReleaseResourceLite(Resource);
+    if (PageWaits && Resource == &Stream.PagingIoResource)
+    {
+        PageWaits = FALSE;
+        HOST_CHECK(Transfer(TRUE, IRP_PAGING_IO | IRP_NOCACHE, 0) == STATUS_SUCCESS);
+    }
+}
+
+static NTSTATUS OverwriteChanged(VOID)
+{
+    PageWaits = TRUE;
+    return Overwrite();
 }
 
 static NTSTATUS Recheck(VOID)
@@ -346,6 +377,10 @@ int main(void)
         Cache.FileSize = Cache.SectionSize = 0x40000;
         Run(Busy[i].What, Busy[i].Request, Busy[i].Status, Busy[i].Size);
     }
+
+    Reset();
+    Run("an overwritten stream with a changed page", OverwriteChanged, STATUS_SUCCESS, 0);
+    HOST_CHECK(!PageWaits && !Writes);
 
     /* A failed append leaves the old size, with the data on the disk or not */
     Reset();

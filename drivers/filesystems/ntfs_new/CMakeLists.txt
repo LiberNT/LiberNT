@@ -1,6 +1,11 @@
 list(APPEND SOURCE
      close.c
      create.c
+     createaccess.c
+     createhandle.c
+     createlookup.c
+     createname.c
+     createnew.c
      dismount.c
      ea.c
      fastio.c
@@ -10,16 +15,23 @@ list(APPEND SOURCE
      ntblockio.c
      ntfsinit.c
      openindex.c
+     openlink.c
+     overwrite.c
      pagingfile.c
      pathname.c
      pnp.c
+     queryopen.c
      read.c
      settings.c
      security.c
+     streamcontext.c
+     streamopen.c
+     tunnel.c
      txf.c
      usn.c
      vol.c
      volumelock.c
+     volumeopen.c
      write.c
 )
 
