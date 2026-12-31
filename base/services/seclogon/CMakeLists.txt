@@ -1,6 +1,6 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl)
-add_rpc_files(server ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/seclogon.idl)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl)
+add_rpc_files(server ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/seclogon.idl)
 spec2def(seclogon.dll seclogon.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
@@ -19,4 +19,4 @@ set_module_type(seclogon win32dll UNICODE)
 target_link_libraries(seclogon wine ${PSEH_LIB})
 add_importlibs(seclogon userenv advapi32 rpcrt4 msvcrt kernel32 ntdll)
 add_pch(seclogon precomp.h SOURCE)
-add_cd_file(TARGET seclogon DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET seclogon DESTINATION libernt/system32 FOR all)

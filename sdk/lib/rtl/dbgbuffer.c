@@ -6,6 +6,7 @@
  */
 
 #include <rtl.h>
+#include <heap.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -370,25 +371,17 @@ RtlpQueryRemoteHeaps(
     _Inout_ PRTL_DEBUG_INFORMATION Buffer)
 {
     PRTL_PROCESS_HEAPS Heaps;
-    PVOID *TargetHeaps;
-    PPEB Peb;
+    RTLP_PROCESS_HEAP_TABLE Table;
     ULONG Count;
     ULONG Index;
     PVOID Heap;
     NTSTATUS Status;
 
-    Status = RtlpQueryTargetPeb(Process, &Peb);
+    /* This DLL is mapped at the same address in every process */
+    Status = RtlpReadTarget(Process, &RtlpProcessHeapTable, &Table, sizeof(Table));
     if (!NT_SUCCESS(Status))
         return Status;
-
-    Status = RtlpReadTarget(Process, &Peb->NumberOfHeaps, &Count, sizeof(Count));
-    if (!NT_SUCCESS(Status))
-        return Status;
-    Status = RtlpReadTarget(Process, &Peb->ProcessHeaps, &TargetHeaps, sizeof(TargetHeaps));
-    if (!NT_SUCCESS(Status))
-        return Status;
-    if (TargetHeaps == NULL)
-        Count = 0;
+    Count = Table.Heaps ? Table.Count : 0;
 
     Heaps = RtlpCommitHeapList(Buffer, Count);
     if (Heaps == NULL)
@@ -396,7 +389,7 @@ RtlpQueryRemoteHeaps(
 
     for (Index = 0; Index < Count; Index++)
     {
-        Status = RtlpReadTarget(Process, &TargetHeaps[Index], &Heap, sizeof(Heap));
+        Status = RtlpReadTarget(Process, &Table.Heaps[Index], &Heap, sizeof(Heap));
         if (!NT_SUCCESS(Status))
             return Status;
         Heaps->Heaps[Index].BaseAddress = Heap;

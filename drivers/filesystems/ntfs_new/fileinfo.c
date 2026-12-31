@@ -7,6 +7,7 @@
  */
 
 #include "ntfspch.h"
+#include "include/openindex.h"
 
  static
  NTSTATUS
@@ -1221,23 +1222,16 @@ NtfsPurgeStreamCache(_In_ PFileContextBlock FileCB,
                      _In_opt_ PLARGE_INTEGER Offset,
                      _In_ ULONG Length)
 {
-    LARGE_INTEGER PageOffset;
-    ULONG PageLength = 0;
     BOOLEAN Purged;
 
+    ASSERT(FileCB != NULL);
+    ASSERT(FileObject != NULL);
     if (!FileObject->SectionObjectPointer)
         return TRUE;
 
-    if (Offset)
-    {
-        PageOffset.QuadPart = Offset->QuadPart & ~((LONGLONG)PAGE_SIZE - 1);
-        if (Length != 0)
-            PageLength = (ULONG)ROUND_TO_PAGES(Offset->QuadPart - PageOffset.QuadPart + Length);
-    }
-
     KeEnterCriticalRegion();
     ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB), TRUE);
-    Purged = CcPurgeCacheSection(FileObject->SectionObjectPointer, Offset ? &PageOffset : NULL, PageLength, FALSE);
+    Purged = CcPurgeCacheSection(FileObject->SectionObjectPointer, Offset, Length, FALSE);
     ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB));
     KeLeaveCriticalRegion();
     return Purged;
@@ -1639,80 +1633,12 @@ NtfsFreeRenameNames(_In_opt_ PFileContextBlock* Files,
 }
 
 static
-BOOLEAN
-NtfsIsBelowRenamedName(_In_ PFileContextBlock Other,
-                       _In_ PCUNICODE_STRING OldName)
-{
-    UNICODE_STRING Head;
-    WCHAR Next;
-
-    if (!(Other->CreateOptions & FILE_OPEN_BY_FILE_ID) || Other->NativeCcb.Lcb ||
-        OldName->Length == 0 || Other->FileName.Length < OldName->Length)
-    {
-        return FALSE;
-    }
-    Head.Buffer = Other->FileName.Buffer;
-    Head.Length = Head.MaximumLength = OldName->Length;
-    if (!RtlEqualUnicodeString(&Head, OldName, TRUE))
-        return FALSE;
-    if (Other->FileName.Length == OldName->Length)
-        return TRUE;
-    Next = Other->FileName.Buffer[OldName->Length / sizeof(WCHAR)];
-    return Next == L'\\' || Next == L':';
-}
-
-static
-SIZE_T
-NtfsCollectOpenByIdBelow(_In_ PVolumeContextBlock VolCB,
-                         _In_ PFileContextBlock FileCB,
-                         _Out_writes_opt_(Capacity) PFileContextBlock* Files,
-                         _In_ SIZE_T Capacity)
-{
-    PLIST_ENTRY StreamEntry;
-    ULONG Bucket;
-    SIZE_T Found = 0;
-
-    ASSERT(ExIsResourceAcquiredExclusiveLite(&VolCB->MetadataResource));
-    /* Only opens without a link can be named below another file, and none come or go under the exclusive lock */
-    if (ReadAcquire(&VolCB->LinklessOpenCount) == 0)
-        return 0;
-    NtfsLockAllStreamBuckets(VolCB);
-    for (Bucket = 0; Bucket < NTFS_STREAM_HASH_BUCKETS; Bucket++)
-    {
-        for (StreamEntry = VolCB->StreamHash[Bucket].Flink;
-             StreamEntry != &VolCB->StreamHash[Bucket];
-             StreamEntry = StreamEntry->Flink)
-        {
-            PStreamContextBlock Stream = CONTAINING_RECORD(StreamEntry, StreamContextBlock, HashEntry);
-            PLIST_ENTRY CcbEntry;
-
-            for (CcbEntry = Stream->NativeScb.CcbList.Flink;
-                 CcbEntry != &Stream->NativeScb.CcbList;
-                 CcbEntry = CcbEntry->Flink)
-            {
-                PFileContextBlock Other =
-                    CONTAINING_RECORD(CONTAINING_RECORD(CcbEntry, NTFS_NATIVE_CCB, StreamEntry),
-                                      FileContextBlock,
-                                      NativeCcb);
-
-                if (Other == FileCB || !NtfsIsBelowRenamedName(Other, &FileCB->FileName))
-                    continue;
-                if (Files && Found < Capacity)
-                    Files[Found] = Other;
-                Found++;
-            }
-        }
-    }
-    NtfsUnlockAllStreamBuckets(VolCB);
-    return Files ? min(Found, Capacity) : Found;
-}
-
-static
 NTSTATUS
 NtfsPrepareRenameNames(_In_ PVolumeContextBlock VolCB,
                         _In_ PFileContextBlock FileCB,
                         _In_opt_ PNTFS_NATIVE_LCB Lcb,
                         _In_ PUNICODE_STRING NewName,
+                        _In_ PCUNICODE_STRING Prefix,
                         _Out_ PFileContextBlock** Files,
                         _Out_ PUNICODE_STRING* Names,
                         _Out_ PSIZE_T Count)
@@ -1735,7 +1661,7 @@ NtfsPrepareRenameNames(_In_ PVolumeContextBlock VolCB,
         }
     }
     LinkCount = *Count;
-    ById = NtfsCollectOpenByIdBelow(VolCB, FileCB, NULL, 0);
+    ById = NtfsCollectOpenByIdBelow(VolCB, FileCB, Prefix, NULL, 0);
     if (ById > MAXULONG_PTR / sizeof(**Files) - *Count)
         return STATUS_INSUFFICIENT_RESOURCES;
     *Count += ById;
@@ -1760,7 +1686,9 @@ NtfsPrepareRenameNames(_In_ PVolumeContextBlock VolCB,
                 (*Files)[Index++] = CONTAINING_RECORD(Ccb, FileContextBlock, NativeCcb);
         }
     }
-    *Count = LinkCount + NtfsCollectOpenByIdBelow(VolCB, FileCB, *Files + LinkCount, ById);
+    ASSERT(Index == LinkCount);
+    *Count = LinkCount + NtfsCollectOpenByIdBelow(VolCB, FileCB, Prefix, *Files + LinkCount, ById);
+    ASSERT(*Count == LinkCount + ById);
     for (Index = 0; Index < *Count; Index++)
     {
         PFileContextBlock Other = (*Files)[Index];
@@ -1770,7 +1698,10 @@ NtfsPrepareRenameNames(_In_ PVolumeContextBlock VolCB,
 
         if (Index >= LinkCount)
         {
-            Offset = FileCB->FileName.Length / sizeof(WCHAR);
+            Offset = NtfsIdPrefixLength(&Other->FileName, &FileCB->FileName);
+            if (!Offset)
+                Offset = Prefix->Length / sizeof(WCHAR);
+            ASSERT(Offset && Offset * sizeof(WCHAR) <= Other->FileName.Length);
         }
         else
         {
@@ -2390,6 +2321,7 @@ NtfsUnlinkReplacedTarget(_In_ PVolumeContextBlock VolCB,
         if (LinkEntry->Lcb.ParentScb == &Parent->NativeScb &&
             RtlEqualUnicodeString(&LinkEntry->Lcb.FileName, Leaf, TRUE))
         {
+            NtfsSetOpenParent(&LinkEntry->Lcb, NULL);
             RemoveEntryList(&LinkEntry->Lcb.ParentEntry);
             InitializeListHead(&LinkEntry->Lcb.ParentEntry);
             RemoveEntryList(&LinkEntry->HashEntry);
@@ -2419,6 +2351,8 @@ NtfsSetRenameInformation(_In_ PVolumeContextBlock VolCB,
     PWCHAR NameBuffer;
     PNTFS_NATIVE_LCB Lcb = NULL;
     PStreamContextBlock NewParent = NULL;
+    PNTFS_OPEN_PARENT OpenParent = NULL;
+    UNICODE_STRING IdPrefix;
     UNICODE_STRING NewLeaf;
     NTFS_TUNNEL_NAME OldTunnel;
     NTFS_TUNNEL_NAME NewTunnel;
@@ -2602,6 +2536,16 @@ NtfsSetRenameInformation(_In_ PVolumeContextBlock VolCB,
         goto Finish;
     if (Lcb)
     {
+        if (Lcb->CleanupCount && Lcb->ParentScb != &NewParent->NativeScb)
+        {
+            Status = NtfsReferenceOpenParent(VolCB, NewParent->FileReference, &OpenParent);
+            if (!NT_SUCCESS(Status))
+            {
+                NtfsDereferenceStreamContext(VolCB, NewParent);
+                ExFreePoolWithTag(NameBuffer, TAG_NTFS);
+                return Status;
+            }
+        }
         NewLeafBuffer = ExAllocatePoolWithTag(PagedPool, NewLeaf.Length, TAG_NTFS);
         if (!NewLeafBuffer)
         {
@@ -2610,8 +2554,11 @@ NtfsSetRenameInformation(_In_ PVolumeContextBlock VolCB,
         }
         RtlCopyMemory(NewLeafBuffer, NewLeaf.Buffer, NewLeaf.Length);
     }
-    Status = NtfsPrepareRenameNames(VolCB, FileCB, Lcb, &NewName,
-                                   &RenamedFiles, &RenamedNames, &RenamedCount);
+    Status = NtfsGetIdRenamePrefix(VolCB, FileCB, &IdPrefix);
+    if (NT_SUCCESS(Status))
+        Status = NtfsPrepareRenameNames(VolCB, FileCB, Lcb, &NewName, &IdPrefix, &RenamedFiles, &RenamedNames, &RenamedCount);
+    if (IdPrefix.Buffer)
+        ExFreePoolWithTag(IdPrefix.Buffer, TAG_NTFS);
     if (!NT_SUCCESS(Status))
         goto Finish;
 
@@ -2704,6 +2651,8 @@ NtfsSetRenameInformation(_In_ PVolumeContextBlock VolCB,
     RemainingNameLength = 0;
     NtfsCaptureTunnelName(VolCB, FileCB->FileRec, &FileCB->FileName, &OldTunnel);
     NtfsFindTunnelName(VolCB, NewParent->FileReference, &NewLeaf, IsDirectory, &NewTunnel);
+    if (IsDirectory)
+        NtfsForgetOpenParent(VolCB, FileCB->StreamCB->FileReference);
     Status = NtfsMasterFileTableRenameFileEx(NtfsVolumeGetMft(VolCB->DiskVolume), FileCB->FileName.Buffer, FileCB->FileName.Length / sizeof(WCHAR), NewName.Buffer, NewName.Length / sizeof(WCHAR),
                                              NewTunnel.Valid ? NewTunnel.ShortBuffer : NULL, NewTunnel.ShortName.Length / sizeof(WCHAR));
     if (!NT_SUCCESS(Status))
@@ -2747,6 +2696,11 @@ NtfsSetRenameInformation(_In_ PVolumeContextBlock VolCB,
 
         RemoveEntryList(&Lcb->ParentEntry);
         RemoveEntryList(&CONTAINING_RECORD(Lcb, NTFS_LCB_ENTRY, Lcb)->HashEntry);
+        if (!SameParent)
+        {
+            NtfsSetOpenParent(Lcb, OpenParent);
+            OpenParent = NULL;
+        }
         Lcb->ParentScb = &NewParent->NativeScb;
         InsertTailList(&NewParent->NativeScb.ChildLcbList, &Lcb->ParentEntry);
         ExFreePoolWithTag(Lcb->FileName.Buffer, TAG_NTFS);
@@ -2809,6 +2763,7 @@ NtfsSetRenameInformation(_In_ PVolumeContextBlock VolCB,
     Status = STATUS_SUCCESS;
 
 Finish:
+    NtfsReleaseOpenParent(OpenParent);
     NtfsFreeRenameNames(RenamedFiles, RenamedNames, RenamedCount);
     if (NewLeafBuffer)
         ExFreePoolWithTag(NewLeafBuffer, TAG_NTFS);

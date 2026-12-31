@@ -10,14 +10,14 @@ if(WMI_CAPTURE_PYTHON3)
     add_custom_command(
         OUTPUT ${WMI_CAPTURE_TEST_SOURCE}
         COMMAND ${WMI_CAPTURE_PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/make_capture_harness.py
-                ${REACTOS_HOST_SOURCE_ROOT}/ntos/wmi/etwenable.c
+                ${LIBERNT_HOST_SOURCE_ROOT}/ntos/wmi/etwenable.c
                 ${CMAKE_CURRENT_SOURCE_DIR}/capture_prelude.c
                 ${CMAKE_CURRENT_SOURCE_DIR}/capture_main.c
                 ${WMI_CAPTURE_TEST_SOURCE}
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/make_capture_harness.py
                 ${CMAKE_CURRENT_SOURCE_DIR}/capture_prelude.c
                 ${CMAKE_CURRENT_SOURCE_DIR}/capture_main.c
-                ${REACTOS_HOST_SOURCE_ROOT}/ntos/wmi/etwenable.c
+                ${LIBERNT_HOST_SOURCE_ROOT}/ntos/wmi/etwenable.c
         COMMENT "Extracting the periodic-capture lifetime functions verbatim from etwenable.c")
 
     add_executable(wmi_periodic_capture_lifetime ${WMI_CAPTURE_TEST_SOURCE})

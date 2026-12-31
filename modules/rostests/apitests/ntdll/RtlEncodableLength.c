@@ -17,7 +17,7 @@ CheckLength(PFINDLENGTH Find, ULONGLONG Source, NTSTATUS ExpectedStatus, ULONGLO
     NTSTATUS Status = Find(Source, &Target);
 
     ok(Status == ExpectedStatus, "%#I64x: status %#lx\n", Source, Status);
-    if (NT_SUCCESS(Status) && NT_SUCCESS(ExpectedStatus))
+    if (Status == ExpectedStatus)
         ok(Target == Expected, "%#I64x: target %#I64x, expected %#I64x\n", Source, Target, Expected);
 }
 

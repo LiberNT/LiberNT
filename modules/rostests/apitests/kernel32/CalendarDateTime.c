@@ -682,6 +682,11 @@ START_TEST(LocalFileTimeConversion)
            Index, Success, Result.dwHighDateTime, Result.dwLowDateTime,
            Local.dwHighDateTime, Local.dwLowDateTime);
 
+        Success = LocalFileTimeToFileTime(&Result, &Result);
+        ok(Success && Result.dwLowDateTime == Utc.dwLowDateTime && Result.dwHighDateTime == Utc.dwHighDateTime,
+           "Case %u: in-place round trip returned %d and %08lx%08lx\n",
+           Index, Success, Result.dwHighDateTime, Result.dwLowDateTime);
+
         Result.dwLowDateTime = 0;
         Result.dwHighDateTime = 0;
         Success = LocalFileTimeToFileTime(&Local, &Result);
@@ -701,6 +706,7 @@ START_TEST(FileTimeOrdering)
         FILETIME Later;
     } Cases[] =
     {
+        {{0xffffffff, 0x7fffffff}, {0, 0x80000000}},
         {{0x7fffffff, 0x01d00000}, {0x80000000, 0x01d00000}},
         {{0xffffffff, 0x01d00000}, {0x00000000, 0x01d00001}},
         {{0x12345678, 0x01d00000}, {0x12345678, 0x01d00001}},
@@ -980,6 +986,7 @@ START_TEST(GregorianUtcConversion)
     };
     static const SYSTEMTIME InvalidClock[] =
     {
+        {30828, 1, 0, 1, 0, 0, 0, 0},
         {2000, 2, 0, 29, 24, 0, 0, 0},
         {2000, 2, 0, 29, 0, 60, 0, 0},
         {2000, 2, 0, 29, 0, 0, 60, 0},
@@ -1028,9 +1035,20 @@ START_TEST(GregorianUtcConversion)
     ok(!SystemTimeToFileTime(&Invalid, &File), "2023-02-29 was accepted\n");
     for (i = 0; i < ARRAY_SIZE(InvalidClock); ++i)
     {
+        FillMemory(&File, sizeof(File), 0xa5);
+        SetLastError(0xdeadbeef);
         Ret = SystemTimeToFileTime(&InvalidClock[i], &File);
+        ok(GetLastError() == ERROR_INVALID_PARAMETER, "case %u: error %lu\n", i, GetLastError());
+        ok(File.dwLowDateTime == 0xa5a5a5a5 && File.dwHighDateTime == 0xa5a5a5a5,
+           "case %u: modified FILETIME on failure\n", i);
         ok(!Ret, "case %u: an out-of-range clock field was accepted\n", i);
     }
+    SetLastError(0xdeadbeef);
+    Ret = SetSystemTime(&Invalid);
+    ok(!Ret && GetLastError() == ERROR_INVALID_PARAMETER, "SetSystemTime returned %d, error %lu\n", Ret, GetLastError());
+    SetLastError(0xdeadbeef);
+    Ret = SetLocalTime(&Invalid);
+    ok(!Ret && GetLastError() == ERROR_INVALID_PARAMETER, "SetLocalTime returned %d, error %lu\n", Ret, GetLastError());
     ok(!FileTimeToSystemTime(&SignBit, &Output), "FILETIME 0x8000000000000000 was accepted\n");
 }
 
@@ -1219,7 +1237,9 @@ START_TEST(FatDateTimePrecision)
     for (UINT i = 0; i < _countof(Boundaries); ++i)
     {
         FILETIME Time;
-        if (!SystemTimeToFileTime(&Boundaries[i].Time, &Time))
+        Valid = SystemTimeToFileTime(&Boundaries[i].Time, &Time);
+        ok(Valid, "Cannot encode boundary %u, error %lu\n", i, GetLastError());
+        if (!Valid)
             continue;
         LARGE_INTEGER Adjusted;
         Adjusted.HighPart = Time.dwHighDateTime;
@@ -1227,10 +1247,15 @@ START_TEST(FatDateTimePrecision)
         Adjusted.QuadPart += Boundaries[i].Adjustment;
         Time.dwHighDateTime = Adjusted.HighPart;
         Time.dwLowDateTime = Adjusted.LowPart;
-        WORD Date = 0, PackedTime = 0;
+        WORD Date = 0xaaaa, PackedTime = 0xbbbb;
+        SetLastError(0xdeadbeef);
         Valid = FileTimeToDosDateTime(&Time, &Date, &PackedTime);
-        trace("Range edge %u: returned %d, packed %#x:%#x, error %lu\n",
-              i, Valid, Date, PackedTime, Valid ? 0 : GetLastError());
+        if (i == 0)
+            ok(Valid && Date == 0x21 && PackedTime == 0,
+               "Lower edge returned %d, packed %#x:%#x\n", Valid, Date, PackedTime);
+        else
+            ok(!Valid && GetLastError() == ERROR_INVALID_PARAMETER && Date == 0xaaaa && PackedTime == 0xbbbb,
+               "Upper edge returned %d, packed %#x:%#x, error %lu\n", Valid, Date, PackedTime, GetLastError());
     }
 
 }

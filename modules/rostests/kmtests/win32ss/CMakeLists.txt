@@ -1,11 +1,11 @@
 
 include_directories(
     ../include
-    ${REACTOS_SOURCE_DIR}/subsystems/win/win32k
-    ${REACTOS_SOURCE_DIR}/subsystems/win/win32k/include
-    ${REACTOS_SOURCE_DIR}/ntos/include
-    ${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/freetype/include
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/subsys)
+    ${LIBERNT_SOURCE_DIR}/subsystems/win/win32k
+    ${LIBERNT_SOURCE_DIR}/subsystems/win/win32k/include
+    ${LIBERNT_SOURCE_DIR}/ntos/include
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/3rdparty/freetype/include
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/subsys)
 
 add_library(kmtest_gdiobj GdiDcAttrEntry.c)
 target_compile_definitions(kmtest_gdiobj PRIVATE

@@ -1955,6 +1955,15 @@ NtfsDismountVolume(
         Status = ReadBooleanAcquire(&VolCB->DeviceRemoved)
                      ? STATUS_VOLUME_DISMOUNTED
                      : NtfsDiskFlushVolumeKm(VolCB->StorageDevice);
+        if (NT_SUCCESS(Status))
+        {
+            ASSERT(VolCB->StorageDevice != NULL);
+            Status = ReadBooleanAcquire(&VolCB->DeviceRemoved)
+                         ? STATUS_VOLUME_DISMOUNTED
+                         : NtfsDiskFlushMediaKm(VolCB->StorageDevice);
+            if (Status == STATUS_INVALID_DEVICE_REQUEST)
+                Status = STATUS_SUCCESS;
+        }
         if (!NT_SUCCESS(Status))
             ExReInitializeRundownProtection(&VolCB->PagingWrites);
     }

@@ -3,7 +3,7 @@
 # PURPOSE:     Drive the TCP handshake timer without a network or a system clock
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-set(tcpip "${REACTOS_HOST_SOURCE_ROOT}/drivers/network/tcpip")
+set(tcpip "${LIBERNT_HOST_SOURCE_ROOT}/drivers/network/tcpip")
 set(core "${tcpip}/lwip/src/core")
 set(options "${tcpip}/include/lwip/lwipopts.h")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${options}")
@@ -40,6 +40,17 @@ target_compile_definitions(tcpip_join_wire PRIVATE LWIP_HOOK_FILENAME="wire-hook
     MEM_LIBC_MALLOC=1 MEMP_MEM_MALLOC=1 LWIP_STATS=0 LWIP_DONT_PROVIDE_BYTEORDER_FUNCTIONS)
 target_compile_features(tcpip_join_wire PRIVATE c_std_11)
 add_test(NAME tcpip.join_wire COMMAND tcpip_join_wire)
+
+add_executable(tcpip_connect_refused connect-refused.c "${tcpip}/ip/stream/initial-rto.c"
+    "${core}/tcp.c" "${core}/tcp_out.c" "${core}/tcp_in.c"
+    "${core}/pbuf.c" "${core}/mem.c" "${core}/memp.c" "${core}/inet_chksum.c" "${core}/def.c")
+target_include_directories(tcpip_connect_refused PRIVATE stream
+    "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}" "${tcpip}/lwip/src/include")
+target_compile_definitions(tcpip_connect_refused PRIVATE __LIBERNT__ LWIP_HOOK_FILENAME="test-hooks.h"
+    NO_SYS=1 SYS_LIGHTWEIGHT_PROT=0 LWIP_TIMERS=0 LWIP_SOCKET=0 LWIP_NETCONN=0
+    MEM_LIBC_MALLOC=1 MEMP_MEM_MALLOC=1 LWIP_STATS=0 LWIP_DONT_PROVIDE_BYTEORDER_FUNCTIONS)
+target_compile_features(tcpip_connect_refused PRIVATE c_std_11)
+add_test(NAME tcpip.connect_refused COMMAND tcpip_connect_refused)
 
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ipv4/nldef.h" CONTENT "")
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ipv4/tcpip_undoc.h" CONTENT "")
@@ -142,7 +153,7 @@ target_include_directories(tcpip_control PRIVATE ipv4 "${CMAKE_CURRENT_BINARY_DI
 target_compile_features(tcpip_control PRIVATE c_std_11)
 add_test(NAME tcpip.control COMMAND tcpip_control)
 
-set(inet "${REACTOS_HOST_SOURCE_ROOT}/drivers/network/inet")
+set(inet "${LIBERNT_HOST_SOURCE_ROOT}/drivers/network/inet")
 foreach(header precomp.h ntifs.h ndk/exfuncs.h wdmsec.h)
     file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/driver/${header}" CONTENT "")
 endforeach()
@@ -168,7 +179,7 @@ if(OpenSSL_FOUND)
         "${tcpip}/ip/stream/initial-rto.c"
         "${core}/tcp.c" "${core}/tcp_out.c" "${core}/tcp_in.c"
         "${core}/pbuf.c" "${core}/mem.c" "${core}/memp.c" "${core}/inet_chksum.c" "${core}/def.c")
-    target_include_directories(tcpip_primary PRIVATE stream "${inet}" "${REACTOS_HOST_SOURCE_ROOT}/sdk/include"
+    target_include_directories(tcpip_primary PRIVATE stream "${inet}" "${LIBERNT_HOST_SOURCE_ROOT}/sdk/include"
         "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}" "${tcpip}/lwip/src/include")
     target_compile_definitions(tcpip_primary PRIVATE LWIP_HOOK_FILENAME="primary-hooks.h"
         LWIP_TCP_PCB_NUM_EXT_ARGS=1 LWIP_TCP_TIMESTAMPS=1 LWIP_TCP_SACK_OUT=1
@@ -225,3 +236,12 @@ target_include_directories(tcpip_octets PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME tcpip.octets COMMAND tcpip_octets)
 
 host_c_test(NAME tcpip.entity_list SOURCE t_entity_list.c COMPONENT tcpip DEFINES _POSIX_C_SOURCE=200809L)
+set(core_lock "${CMAKE_CURRENT_BINARY_DIR}/core-lock.h")
+host_extract("${core_lock}" SOURCE "${tcpip}/ip/lwip_glue/corelock.c"
+    FUNCTIONS LiftThread RestoreThread LibTCPInitCore LibTCPLockCore LibTCPUnlockCore LibTCPCoreHeld
+    BLOCKS "#define LIFTED_INCREMENT" "static BOOLEAN CoreLifted;")
+add_executable(tcpip_core_lock core-lock.c "${core_lock}")
+target_include_directories(tcpip_core_lock PRIVATE "${CMAKE_CURRENT_BINARY_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../hostwdk/include")
+target_compile_features(tcpip_core_lock PRIVATE c_std_11)
+add_test(NAME tcpip.core_lock COMMAND tcpip_core_lock)

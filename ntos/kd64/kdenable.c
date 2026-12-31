@@ -191,6 +191,7 @@ NTSTATUS
 NTAPI
 KdDisableDebugger(VOID)
 {
+    DPRINT1("Debugger turned off by the caller at %p\n", _ReturnAddress());
     return KdDisableDebuggerWithLock(TRUE);
 }
 

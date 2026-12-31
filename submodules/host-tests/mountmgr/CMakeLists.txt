@@ -1,7 +1,10 @@
-set(MOUNTMGR ${REACTOS_HOST_SOURCE_ROOT}/drivers/storage/mountmgr)
+set(MOUNTMGR ${LIBERNT_HOST_SOURCE_ROOT}/drivers/storage/mountmgr)
 
 
 host_c_test(NAME mountmgr.query_volume_name SOURCE t_query_volume_name.c COMPONENT mountmgr)
+
+host_c_test(NAME kernel32.find_first_volume SOURCE t_find_first_volume.c COMPONENT kernel32)
+
 host_c_test(NAME mountmgr.registry_type SOURCE t_registry_type.c COMPONENT mountmgr)
 host_c_test(NAME mountmgr.symlink_query_failure SOURCE t_symlink_query_failure.c COMPONENT mountmgr)
 host_c_test(NAME mountmgr.scrub_registry SOURCE t_scrub_registry.c COMPONENT mountmgr)

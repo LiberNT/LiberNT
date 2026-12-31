@@ -483,6 +483,7 @@ NTSTATUS PsLookupProcessByProcessId(HANDLE ProcessId, PEPROCESS *Process);
 LONG64 LxCopyFromUser(_Out_writes_bytes_(Length) PVOID Destination, _In_ ULONG64 Source, _In_ SIZE_T Length);
 BOOLEAN LxCapable(_In_ PLX_PROCESS Process, _In_ ULONG Capability);
 LONG64 LxZeroUser(_In_ ULONG64 Destination, _In_ SIZE_T Length);
+LONG LxNtCheckExecute(_In_ PLX_FILE File);
 PLX_THREAD LxCurrentThread(VOID);
 VOID LxFileReference(_In_ PLX_FILE File);
 VOID LxFileDereference(_In_ PLX_FILE File);

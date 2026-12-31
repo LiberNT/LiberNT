@@ -1,12 +1,12 @@
-option(REACTOS_D3DKMT_PRIVATE_DWM_TEST
-    "Build ReactOS-private DWM redirection ABI probes" OFF)
+option(LIBERNT_D3DKMT_PRIVATE_DWM_TEST
+    "Build LiberNT-private DWM redirection ABI probes" OFF)
 
 # Compile the tests against the same UMD callback layout as the runtime and
 # in-tree UMDs.  A lower private test selector changes D3DDDI_DEVICECALLBACKS
 # itself, so handing that shorter buffer to the current runtime corrupts the
 # caller rather than testing an older contract in isolation.
-set(REACTOS_EXPECTED_UMD_INTERFACE_VERSION
-    ${REACTOS_WDDM_EFFECTIVE_UMD_INTERFACE_VERSION})
+set(LIBERNT_EXPECTED_UMD_INTERFACE_VERSION
+    ${LIBERNT_WDDM_EFFECTIVE_UMD_INTERFACE_VERSION})
 
 list(APPEND SOURCE
     device_error.c
@@ -89,7 +89,7 @@ list(APPEND SOURCE
     display_test.c
     d3dkmt_soft_icd.c)
 
-if(REACTOS_D3DKMT_PRIVATE_DWM_TEST)
+if(LIBERNT_D3DKMT_PRIVATE_DWM_TEST)
     list(APPEND SOURCE dwmdx_test.c)
 endif()
 
@@ -104,14 +104,14 @@ add_executable(d3dkmt_apitest
     ${PCH_SKIP_SOURCE})
 
 target_compile_definitions(d3dkmt_apitest PRIVATE
-    REACTOS_EXPECTED_UMD_INTERFACE_VERSION=${REACTOS_EXPECTED_UMD_INTERFACE_VERSION})
-if(REACTOS_D3DKMT_PRIVATE_DWM_TEST)
+    LIBERNT_EXPECTED_UMD_INTERFACE_VERSION=${LIBERNT_EXPECTED_UMD_INTERFACE_VERSION})
+if(LIBERNT_D3DKMT_PRIVATE_DWM_TEST)
     target_compile_definitions(d3dkmt_apitest PRIVATE
-        REACTOS_D3DKMT_PRIVATE_DWM_TEST)
+        LIBERNT_D3DKMT_PRIVATE_DWM_TEST)
 endif()
 target_link_libraries(d3dkmt_apitest wine ${PSEH_LIB})
 target_link_libraries(d3dkmt_apitest vc4kmt)
-target_compile_definitions(d3dkmt_apitest PRIVATE REACTOS_D3DKMT_VC4KMT_TEST)
+target_compile_definitions(d3dkmt_apitest PRIVATE LIBERNT_D3DKMT_VC4KMT_TEST)
 set_module_type(d3dkmt_apitest win32cui)
 add_importlibs(d3dkmt_apitest user32 advapi32 msvcrt kernel32 ntdll)
 add_delay_importlibs(d3dkmt_apitest gdi32)

@@ -138,12 +138,21 @@ static NTSTATUS RegWriteDisplaySettings(HKEY Key, PDEVMODEW Mode)
     Registry = *Mode;
     return 0;
 }
+static int Moves;
+static BOOL UserSavedDisplayMode(PGRAPHICS_DEVICE Device, PDEVMODEW Mode) { *Mode = Registry; return TRUE; }
+static BOOL EngpIsSavedOffDesktop(PGRAPHICS_DEVICE Device) { return FALSE; }
+static VOID UserStoreAwayDisplaysApart(PGRAPHICS_DEVICE Device, const DEVMODEW *Mode, const DEVMODEW *Old)
+{
+    CHECK(Device == &Graphics && Mode->dmPelsWidth == Registry.dmPelsWidth);
+    CHECK(Old != NULL && Old->dmPelsWidth == 1024);
+    Moves++;
+}
 static VOID ZwClose(HKEY Key) { CHECK(Key == &Writes); Closes++; }
 static PVOID Cursor = &Cursor;
 static PVOID UserSetCursor(PVOID New, BOOL ForceChange) { PVOID Old = Cursor; Cursor = New; return Old; }
 static VOID IntRestorePointerShape(VOID) { }
 static VOID IntCompositionOnDisplayChangeBegin(VOID) { Begins++; }
-static VOID IntCompositionOnDisplayChangeEnd(VOID) { Ends++; }
+static VOID IntCompositionOnDisplayChangeEnd(BOOL Changed) { CHECK(Changed); Ends++; }
 static BOOL SwitchResult, RevertResult;
 static DWORD HardwareWidth;
 static BOOL PDEVOBJ_bSwitchMode(PPDEVOBJ ppdev, PDEVMODEW Mode)
@@ -177,7 +186,7 @@ static VOID Reset(const DEVMODEW *Active, const DEVMODEW *Mode, BOOL Switch)
         free(Listed);
     Listed = NewMode(Mode, 0, 0);
     Switches = Begins = Ends = Notifies = Fullscreens = Infos = Captures = Frees = Writes = Opens = Closes = 0;
-    Allocations = 0;
+    Allocations = Moves = 0;
     WrittenWidth = 0;
     KeyStatus = 0;
     WriteStatus = 0;
@@ -209,7 +218,7 @@ int main(void)
     Result = UserChangeDisplaySettings(NULL, &Other, CDS_UPDATEREGISTRY, NULL);
     CHECK(Result == DISP_CHANGE_FAILED);
     CHECK(Switches == 1);
-    CHECK(Writes == 0);
+    CHECK(Writes == 0 && Moves == 0);
     CHECK(Opens == Closes);
     CHECK(Pdev.pdmwDev == Before && Pdev.pdmwDev->dmPelsWidth == 1024);
     CHECK(Notifies == 1);
@@ -225,7 +234,7 @@ int main(void)
     Reset(&Active, &Other, TRUE);
     Result = UserChangeDisplaySettings(NULL, &Other, CDS_UPDATEREGISTRY, NULL);
     CHECK(Result == DISP_CHANGE_SUCCESSFUL);
-    CHECK(Writes == 1 && WrittenWidth == 1600);
+    CHECK(Writes == 1 && WrittenWidth == 1600 && Moves == 1);
     CHECK(Opens == 1 && Closes == 1);
     CHECK(Pdev.pdmwDev->dmPelsWidth == 1600);
 
@@ -258,20 +267,20 @@ int main(void)
     Result = UserChangeDisplaySettings(NULL, &Other, CDS_UPDATEREGISTRY | CDS_NORESET, NULL);
     CHECK(Result == DISP_CHANGE_SUCCESSFUL);
     CHECK(Switches == 0);
-    CHECK(Writes == 1 && WrittenWidth == 1600);
+    CHECK(Writes == 1 && WrittenWidth == 1600 && Moves == 1);
 
     /* The active mode is stored without a switch. */
     Reset(&Active, &Active, FALSE);
     Result = UserChangeDisplaySettings(NULL, &Active, CDS_UPDATEREGISTRY, NULL);
     CHECK(Result == DISP_CHANGE_SUCCESSFUL);
     CHECK(Switches == 0);
-    CHECK(Writes == 1 && WrittenWidth == 1024);
+    CHECK(Writes == 1 && WrittenWidth == 1024 && Moves == 1);
 
     Reset(&Active, &Other, TRUE);
     WriteStatus = -1;
     Result = UserChangeDisplaySettings(NULL, &Other, CDS_UPDATEREGISTRY | CDS_NORESET, NULL);
     CHECK(Result == DISP_CHANGE_NOTUPDATED);
-    CHECK(Switches == 0 && Writes == 1);
+    CHECK(Switches == 0 && Writes == 1 && Moves == 0);
     CHECK(Registry.dmPelsWidth == 1024);
     CHECK(Pdev.pdmwDev->dmPelsWidth == 1024 && HardwareWidth == 1024);
     CHECK(Opens == 1 && Closes == 1);
@@ -281,7 +290,7 @@ int main(void)
     WriteStatus = -1;
     Result = UserChangeDisplaySettings(NULL, &Other, CDS_UPDATEREGISTRY, NULL);
     CHECK(Result == DISP_CHANGE_NOTUPDATED);
-    CHECK(Switches == 2 && Writes == 1);
+    CHECK(Switches == 2 && Writes == 1 && Moves == 0);
     CHECK(Registry.dmPelsWidth == 1024);
     CHECK(HardwareWidth == 1024);
     CHECK(Pdev.pdmwDev == Before && Pdev.pdmwDev->dmPelsWidth == 1024);
@@ -304,7 +313,7 @@ int main(void)
     WriteStatus = -1;
     Result = UserChangeDisplaySettings(NULL, &Active, CDS_UPDATEREGISTRY, NULL);
     CHECK(Result == DISP_CHANGE_NOTUPDATED);
-    CHECK(Switches == 0 && Writes == 1);
+    CHECK(Switches == 0 && Writes == 1 && Moves == 0);
 
     Reset(&Active, &Active, TRUE);
     WriteStatus = -1;

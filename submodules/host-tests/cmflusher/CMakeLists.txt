@@ -3,7 +3,7 @@
 # PURPOSE:     Build the registry lazy flush fixtures
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-set(flusher "${REACTOS_HOST_SOURCE_ROOT}/ntos/config/cmflusher.c")
+set(flusher "${LIBERNT_HOST_SOURCE_ROOT}/ntos/config/cmflusher.c")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${flusher}")
 file(READ "${flusher}" source)
 string(FIND "${source}" "/* GLOBALS" start)
@@ -23,7 +23,7 @@ foreach(fixture IN LISTS fixtures)
     add_test(NAME cmflusher.${name} COMMAND cmflusher_${name})
 endforeach()
 
-set(selfheal "${REACTOS_HOST_SOURCE_ROOT}/ntos/config/cmselfheal.c")
+set(selfheal "${LIBERNT_HOST_SOURCE_ROOT}/ntos/config/cmselfheal.c")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${selfheal}")
 file(READ "${selfheal}" source)
 string(FIND "${source}" "VOID\nNTAPI\nCmpFlushSelfHealQueue(VOID)" start)

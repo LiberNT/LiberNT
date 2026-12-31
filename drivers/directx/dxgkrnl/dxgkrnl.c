@@ -530,6 +530,8 @@ DxgkTdrIsTestMode(VOID)
     return TestMode != 0;
 }
 
+ULONG DxgkDisableIndependentFlip;
+
 static VOID
 DxgkpLoadTdrConfig(VOID)
 {
@@ -548,6 +550,7 @@ DxgkpLoadTdrConfig(VOID)
         return;
     }
 
+    (VOID)DxgkpReadTdrDword(KeyHandle, L"DisableIndependentFlip", &DxgkDisableIndependentFlip);
     (VOID)DxgkpReadTdrDword(KeyHandle, L"TdrDelay", &g_TdrConfig.TdrDelay);
     (VOID)DxgkpReadTdrDword(KeyHandle, L"TdrDdiDelay", &g_TdrConfig.TdrDdiDelay);
     (VOID)DxgkpReadTdrDword(KeyHandle, L"TdrLevel", &g_TdrConfig.TdrLevel);
