@@ -2844,6 +2844,7 @@
             installPageEvents();
             installPerformance(PageException);
             installConsole();
+            installNamedElements();
             installAnimations(define, PageException);
             const parser = g.DOMParser.prototype, parseText = parser.parseFromString;
             Object.defineProperty(parser, "parseFromString", { configurable: true, writable: true, enumerable: true, value: ({ parseFromString(text, type) {
@@ -8667,8 +8668,43 @@
         Object.defineProperty(o, name, { configurable: true, enumerable: false, get: () => documentNamed(o, name) ?? undefined });
         return true;
     };
+    const noteNames = (names, node, deep) => {
+        for (const el of deep ? [node, ...allNodes(node)] : [node]) {
+            if (el.nodeType !== 1)
+                continue;
+            names.add(el.getAttribute("id"));
+            names.add(el.getAttribute("name"));
+        }
+    };
+    const mayBeNamed = (d, name) => {
+        const watch = renderWatch(d);
+        if (!watch.observer)
+            return true;
+        noteRecords(watch, watch.observer.takeRecords());
+        if (!watch.names)
+            noteNames(watch.names = new Set(), d, true);
+        return watch.names.has(name);
+    };
+    const pageNamed = name => {
+        const d = g.document;
+        if (typeof name !== "string" || name === "" || name.startsWith("__lnt") || !d || !mayBeNamed(d, name))
+            return null;
+        /* TODO: elements that share a name are an HTMLCollection in browsers */
+        const el = d.getElementById(name) ?? namedNodes(d).find(e => e.localName !== "applet" && e.getAttribute("name") === name);
+        return (el && el.localName === "iframe" && el.id !== name ? el.contentWindow : el) ?? null;
+    };
+    const installNamedElements = () => {
+        let name = g.name === undefined ? "" : String(g.name);
+        Object.defineProperty(g, "name", { configurable: true, enumerable: true, get: () => name, set: v => { name = String(v); } });
+        Object.setPrototypeOf(g, new Proxy(Object.create(Object.getPrototypeOf(g)), {
+            get: (t, k, r) => k in t ? Reflect.get(t, k, r) : pageNamed(k) ?? undefined,
+            has: (t, k) => k in t || pageNamed(k) !== null,
+        }));
+    };
     const namedGlobals = new Set();
     g.__lntNameElements = document => {
+        if (browserPage)
+            return;
         for (const el of document.querySelectorAll("[id]")) {
             const id = el.id;
             if (!id || /^(_|lnt)/.test(id) || (id in g && !namedGlobals.has(id)))
@@ -14056,6 +14092,10 @@
         return html.slice(0, from) + changed.rules.join("\n").replace(/<\/style/gi, "<\\/style") + html.slice(html.indexOf("</style>", from));
     };
     const noteRecords = (watch, records) => {
+        if (watch.names)
+            for (const record of records)
+                for (const node of record.type === "childList" ? record.addedNodes : [record.target])
+                    noteNames(watch.names, node, record.type === "childList");
         watch.version += records.length;
         for (const record of records) {
             if (record.type === "childList")
@@ -14067,7 +14107,7 @@
     const renderWatch = doc => {
         let watch = renderWatches.get(doc);
         if (!watch) {
-            watch = { observer: null, version: 0, seen: {}, fields: null, sheets: null };
+            watch = { observer: null, version: 0, seen: {}, fields: null, sheets: null, names: null };
             try {
                 watch.observer = new renderObserverClass(records => noteRecords(watch, records));
                 watch.observer.observe(doc, { attributes: true, childList: true, subtree: true, characterData: true });

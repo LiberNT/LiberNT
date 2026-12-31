@@ -1604,6 +1604,41 @@ TestInlineHandlers(const char *Library, size_t LibraryLength, const char *Bootst
 }
 
 static void
+TestNamedElements(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char *const Checks[][2] = {
+        { "a.onclick(), window.got", "b" },
+        { "typeof later", "undefined" },
+        { "(() => { const e = document.createElement('i'); e.id = 'later'; document.body.append(e); return later === e; })()", "true" },
+        { "(() => { const e = later; e.id = 'moved'; return typeof later + (moved === e); })()", "undefinedtrue" },
+        { "(() => { moved.remove(); return typeof moved + ('moved' in window); })()", "undefinedfalse" },
+        { "(() => { b = 5; return b + typeof window.b; })()", "5number" },
+        { "typeof name + typeof status", "stringstring" },
+        { "Object.keys(window).includes('a')", "false" },
+        { "(() => { const d = document.createElement('div'); d.innerHTML = '<p><b id=deep></b></p>'; const was = typeof deep;"
+          "document.body.append(d); d.firstChild.innerHTML = '<u id=inner></u>'; return was + typeof deep + inner.localName; })()",
+          "undefinedundefinedu" },
+        { "(() => { name = 5; return name === '5'; })()", "true" },
+        { "f.id + g.id + typeof h", "formimageundefined" },
+        { "(() => { try { return nothing; } catch (e) { return e.name; } })()", "ReferenceError" },
+        { "typeof hasOwnProperty + window.hasOwnProperty('a')", "functionfalse" },
+    };
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+
+    LoadPage(Runtime, Context, "<!DOCTYPE html><body><p id=a onclick='window.got = b.id'>a</p><p id=b>b</p><p id=name>n</p>"
+                               "<p id=status>s</p><form id=form name=f></form><img id=image name=g><p name=h></p></body>", "https://site.example/", true);
+    for (size_t Index = 0; Index < sizeof(Checks) / sizeof(Checks[0]); Index++)
+    {
+        char *Value = Query(Context, Checks[Index][0]);
+
+        CHECK(strcmp(Value, Checks[Index][1]) == 0, "named '%s': %s, expected %s", Checks[Index][0], Value, Checks[Index][1]);
+        free(Value);
+    }
+    Close(Runtime, Context);
+}
+
+static void
 TestImages(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char Page[] =
@@ -1907,6 +1942,7 @@ main(int argc, char **argv)
     TestBoxScroll(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestScrollKeys(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestInlineHandlers(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestNamedElements(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestImages(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestStyleRules(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestScriptError(Library, LibraryLength, Bootstrap, BootstrapLength);
