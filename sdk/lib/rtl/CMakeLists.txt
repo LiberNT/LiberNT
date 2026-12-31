@@ -6,6 +6,8 @@ add_definitions(
     -D_NTDLLBUILD_
     -DNTDDI_VERSION=${LIBERNT_TARGET_NTDDI})
 
+include_directories(${ARCH})
+
 if(WOW64_I386_RUNTIME)
     set_property(SOURCE processorinfo.c APPEND PROPERTY COMPILE_DEFINITIONS WOW64_I386_RUNTIME)
 endif()

@@ -1,25 +1,14 @@
 /*
- * PROJECT:     LiberNT Runtime Library
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Declarations that the files of the runtime library share
- * COPYRIGHT:   Copyright 2026 LiberNT
+ * COPYRIGHT:       See COPYING in the top level directory
+ * PROJECT:         ReactOS System Libraries
+ * FILE:            lib/rtl/rtlp.h
+ * PURPOSE:         Run-Time Libary Internal Header
+ * PROGRAMMER:      Alex Ionescu
  */
 
 #pragma once
 
-#if defined(_M_AMD64)
-#include "amd64/raise.h"
-#elif defined(_M_IX86)
-#include "i386/raise.h"
-#elif defined(_M_ARM64)
-#include "arm64/raise.h"
-#elif defined(_M_RISCV64)
-#include "riscv64/raise.h"
-#elif defined(_M_ARM)
-#include "arm/raise.h"
-#elif defined(_M_PPC)
-#include "ppc/raise.h"
-#endif
+#include "raise.h"
 
 #ifndef RTLP_RAISE_CONTEXT_FLAGS
 #define RTLP_RAISE_CONTEXT_FLAGS CONTEXT_FULL
