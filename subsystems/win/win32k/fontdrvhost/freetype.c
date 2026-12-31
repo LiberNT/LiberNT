@@ -31,6 +31,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <assert.h>
+#include <math.h>
 
 #ifdef __APPLE__
 #include <CoreText/CoreText.h>
@@ -3575,6 +3576,40 @@ static BOOL face_has_symbol_charmap(FT_Face ft_face)
 /*************************************************************
  * freetype_set_outline_text_metrics
  */
+/* The ascent and descent of text that does not run along the x axis of the device. They cover the box around all glyphs
+ * when the text is slanted and the ascent and descent of the font when it is upright, 1/64 em more on both sides. */
+static BOOL get_turned_extents( const struct gdi_font *font, FT_Face ft_face, INT win_ascent, INT win_descent,
+                                FT_Fixed em_scale, LONG *ascent, LONG *descent )
+{
+    static const double slack = 1.0 / 64;
+    const double angle = font->lf.lfOrientation * 3.14159265358979323846 / 1800;
+    const double up_x = -sin( angle ) * font->matrix.eM11 - cos( angle ) * font->matrix.eM21;
+    const double up_y = sin( angle ) * font->matrix.eM12 + cos( angle ) * font->matrix.eM22;
+    const double zoom = sqrt( up_x * up_x + up_y * up_y );
+    double scale, top, bottom, margin;
+
+    assert( font->scalable );
+    if (zoom == 0 || fabs( up_x ) < zoom / 10000) return FALSE;
+
+    scale = zoom * em_scale / 0x10000;
+    margin = ft_face->units_per_EM * scale / 64;
+    if (fabs( up_y ) < zoom / 10000)
+    {
+        top = win_ascent * scale;
+        bottom = win_descent * scale;
+    }
+    else
+    {
+        top = ft_face->bbox.yMax * scale;
+        bottom = -ft_face->bbox.yMin * scale;
+    }
+    top = ceil( top + margin - slack );
+    bottom = ceil( bottom + margin - slack );
+    *ascent = floor( top / zoom + 0.5 );
+    *descent = floor( (top + bottom) / zoom + 0.5 ) - *ascent;
+    return TRUE;
+}
+
 static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
 {
     FT_Face ft_face = get_ft_face( font );
@@ -3649,7 +3684,9 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
 #define SCALE_X(x) (pFT_MulFix(x, em_scale))
 #define SCALE_Y(y) (pFT_MulFix(y, em_scale))
 
-    if(font->yMax) {
+    if (get_turned_extents( font, ft_face, ascent, descent, em_scale, &TM.tmAscent, &TM.tmDescent ))
+        TM.tmInternalLeading = TM.tmAscent + TM.tmDescent - SCALE_Y(ft_face->units_per_EM);
+    else if(font->yMax) {
 	TM.tmAscent = font->yMax;
 	TM.tmDescent = -font->yMin;
 	TM.tmInternalLeading = (TM.tmAscent + TM.tmDescent) - ft_face->size->metrics.y_ppem;
