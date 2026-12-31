@@ -16,6 +16,7 @@ struct tcp_pcb *tcp_active_pcbs, *tcp_tw_pcbs;
 static struct tcp_pcb Connection;
 static uint64_t Clock, TickUnits, HandlerUnits;
 static unsigned Runs;
+static int TickInRun, TickAfterRead;
 
 BOOLEAN LibTCPCoreHeld(void) { return TRUE; }
 void sys_arch_protect(sys_prot_t *Level) { }
@@ -28,13 +29,19 @@ static uint64_t LastTick(void)
 
 u32_t sys_now(void)
 {
-    return (u32_t)(LastTick() / UNITS);
+    const u32_t Now = (u32_t)(LastTick() / UNITS);
+
+    if (TickAfterRead)
+        Clock += TickUnits;
+    TickAfterRead = 0;
+    return Now;
 }
 
 void tcp_tmr(void)
 {
     Runs++;
     Clock += HandlerUnits;
+    TickAfterRead = TickInRun;
 }
 
 /* A wait starts at the last tick and ends at the first one that is late enough */
@@ -140,6 +147,32 @@ static void TestStart(uint64_t Tick)
     }
 }
 
+/* A tick that comes right after a run has looked at the clock does not delay the runs after it */
+static void TestTickInRun(uint64_t Tick)
+{
+    u32_t Due;
+    unsigned i;
+
+    Start(Tick, 0);
+    Due = sys_now() + TCP_TMR_INTERVAL;
+    TickInRun = 1;
+    for (i = 1; i <= 100; i++)
+    {
+        s32_t Left;
+
+        while (sys_timeouts_sleeptime())
+            Clock += TickUnits;
+        sys_check_timeouts();
+        HOST_CHECK(Runs == i && !TickAfterRead);
+        Due += TCP_TMR_INTERVAL;
+        Left = (s32_t)(Due - sys_now());
+        HOST_CHECK_MSG(sys_timeouts_sleeptime() == (Left > 0 ? (u32_t)Left : 0), "tick %u, run %u: %u ms to the next run, not %d",
+                       (unsigned)Tick, i, (unsigned)sys_timeouts_sleeptime(), (int)Left);
+    }
+    TickInRun = 0;
+    Stop();
+}
+
 int main(void)
 {
     static const uint64_t Ticks[] = { 1, 5000, 10000, 100000, 156250 };
@@ -154,11 +187,16 @@ int main(void)
         TestRate(Ticks[i], 15 * UNITS);
         TestPause(Ticks[i]);
         TestStart(Ticks[i]);
+        if (Ticks[i] >= UNITS)
+            TestTickInRun(Ticks[i]);
     }
 
     /* The clock starts again at 0 */
     Clock = (0xFFFFFFFFULL - 30000) * UNITS;
     TestRate(156250, 0);
     HOST_CHECK(Clock / UNITS > 0xFFFFFFFFULL);
+    Clock = (0x1FFFFFFFFULL - 2000) * UNITS;
+    TestTickInRun(156250);
+    HOST_CHECK(Clock / UNITS > 0x1FFFFFFFFULL);
     return HOST_CHECK_DONE();
 }
