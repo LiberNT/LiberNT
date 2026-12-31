@@ -127,7 +127,7 @@ USBPORT_StopWorkerThread(
     NTSTATUS Status;
 
     /* The transfers that clear the buffers of transaction translators need the thread */
-    USBPORT_StopTtClearRundown(FdoExtension);
+    USBPORT_StopTtClear(FdoExtension);
 
     if (!FdoExtension->WorkerThreadHandle)
         return;

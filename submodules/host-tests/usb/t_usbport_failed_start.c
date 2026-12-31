@@ -7,6 +7,9 @@
 
 #include "drivers/usb/usbport/usbport.h"
 #include "drivers/usb/usbport/usbport.c"
+#include "drivers/usb/usbport/timer.c"
+#include "drivers/usb/usbport/ttclear.c"
+#include "drivers/usb/usbport/idle.c"
 #include "drivers/usb/usbport/companion.c"
 #include "drivers/usb/usbport/interrupt.c"
 #include "drivers/usb/usbport/worker.c"

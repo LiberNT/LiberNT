@@ -86,35 +86,6 @@ USBPORT_HcQueueWakeDpc(IN PDEVICE_OBJECT FdoDevice)
 
 VOID
 NTAPI
-USBPORT_CompletePendingIdleIrp(IN PDEVICE_OBJECT PdoDevice)
-{
-    PUSBPORT_RHDEVICE_EXTENSION PdoExtension;
-    PDEVICE_OBJECT FdoDevice;
-    PUSBPORT_DEVICE_EXTENSION FdoExtension;
-    PIRP Irp;
-
-    DPRINT("USBPORT_CompletePendingIdleIrp: ... \n");
-
-    PdoExtension = PdoDevice->DeviceExtension;
-    FdoDevice = PdoExtension->FdoDevice;
-    FdoExtension = FdoDevice->DeviceExtension;
-
-    Irp = IoCsqRemoveNextIrp(&FdoExtension->IdleIoCsq, 0);
-
-    if (Irp)
-    {
-        InterlockedDecrement(&FdoExtension->IdleLockCounter);
-
-        DPRINT("USBPORT_CompletePendingIdleIrp: Complete Irp - %p\n", Irp);
-
-        Irp->IoStatus.Status = STATUS_CANCELLED;
-        Irp->IoStatus.Information = 0;
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
-    }
-}
-
-VOID
-NTAPI
 USBPORT_SuspendController(IN PDEVICE_OBJECT FdoDevice)
 {
     PUSBPORT_DEVICE_EXTENSION  FdoExtension;
@@ -144,9 +115,7 @@ USBPORT_SuspendController(IN PDEVICE_OBJECT FdoDevice)
 
     USBPORT_FlushController(FdoDevice);
 
-    KeAcquireSpinLock(&FdoExtension->TimerFlagsSpinLock, &OldIrql);
-    FdoExtension->TimerFlags |= USBPORT_TMFLAG_HC_SUSPENDED;
-    KeReleaseSpinLock(&FdoExtension->TimerFlagsSpinLock, OldIrql);
+    USBPORT_SuspendTimer(FdoExtension, USBPORT_TMFLAG_HC_SUSPENDED);
 
     if (FdoExtension->MiniPortFlags & USBPORT_MPFLAG_INTERRUPTS_ENABLED)
     {
@@ -205,10 +174,7 @@ USBPORT_ResumeController(IN PDEVICE_OBJECT FdoDevice)
         return Status;
     }
 
-    KeAcquireSpinLock(&FdoExtension->TimerFlagsSpinLock, &OldIrql);
-    FdoExtension->TimerFlags |= (USBPORT_TMFLAG_HC_SUSPENDED |
-                                 USBPORT_TMFLAG_HC_RESUME);
-    KeReleaseSpinLock(&FdoExtension->TimerFlagsSpinLock, OldIrql);
+    USBPORT_SuspendTimer(FdoExtension, USBPORT_TMFLAG_HC_SUSPENDED | USBPORT_TMFLAG_HC_RESUME);
 
     USBPORT_MiniportInterrupts(FdoDevice, FALSE);
     USBPORT_StopIsrDpcRundown(FdoExtension);
@@ -290,7 +256,7 @@ USBPORT_PdoDevicePowerState(IN PDEVICE_OBJECT PdoDevice,
             PdoExtension->CommonExtension.DevicePowerState = PowerDeviceD0;
 
             USBPORT_CompletePdoWaitWake(FdoDevice);
-            USBPORT_CompletePendingIdleIrp(PdoDevice);
+            USBPORT_EndIdleNotification(FdoDevice);
         }
         else
         {
@@ -307,7 +273,7 @@ USBPORT_PdoDevicePowerState(IN PDEVICE_OBJECT PdoDevice,
                 FdoExtension->CommonExtension.DevicePowerState = PowerDeviceD0;
                 PdoExtension->CommonExtension.DevicePowerState = PowerDeviceD0;
                 USBPORT_CompletePdoWaitWake(FdoDevice);
-                USBPORT_CompletePendingIdleIrp(PdoDevice);
+                USBPORT_EndIdleNotification(FdoDevice);
             }
 
             InterlockedDecrement(&FdoExtension->SetPowerLockCounter);
@@ -676,7 +642,7 @@ USBPORT_DevicePowerState(IN PDEVICE_OBJECT FdoDevice,
                 if (FdoExtension->RootHubPdo)
                 {
                     USBPORT_CompletePdoWaitWake(FdoDevice);
-                    USBPORT_CompletePendingIdleIrp(FdoExtension->RootHubPdo);
+                    USBPORT_EndIdleNotification(FdoDevice);
                 }
             }
 
@@ -810,129 +776,6 @@ USBPORT_FdoPower(IN PDEVICE_OBJECT FdoDevice,
     IoCopyCurrentIrpStackLocationToNext(Irp);
     PoStartNextPowerIrp(Irp);
     return PoCallDriver(FdoExtension->CommonExtension.LowerDevice, Irp);
-}
-
-VOID
-NTAPI
-USBPORT_DoIdleNotificationCallback(IN PVOID Context)
-{
-    PIO_STACK_LOCATION IoStack;
-    PDEVICE_OBJECT FdoDevice;
-    PUSBPORT_DEVICE_EXTENSION FdoExtension;
-    PUSBPORT_RHDEVICE_EXTENSION PdoExtension;
-    PIRP NextIrp;
-    LARGE_INTEGER CurrentTime = {{0, 0}};
-    PTIMER_WORK_QUEUE_ITEM IdleQueueItem;
-    PDEVICE_OBJECT PdoDevice;
-    PUSB_IDLE_CALLBACK_INFO IdleCallbackInfo;
-    KIRQL OldIrql;
-
-    DPRINT("USBPORT_DoIdleNotificationCallback \n");
-
-    IdleQueueItem = Context;
-
-    FdoDevice = IdleQueueItem->FdoDevice;
-    FdoExtension = FdoDevice->DeviceExtension;
-    PdoDevice = FdoExtension->RootHubPdo;
-    PdoExtension = PdoDevice->DeviceExtension;
-
-    KeQuerySystemTime(&CurrentTime);
-
-    if ((FdoExtension->IdleTime.QuadPart == 0) ||
-        (((CurrentTime.QuadPart - FdoExtension->IdleTime.QuadPart) / 10000) >= 500))
-    {
-        if (PdoExtension->CommonExtension.DevicePowerState == PowerDeviceD0 &&
-            FdoExtension->CommonExtension.DevicePowerState == PowerDeviceD0)
-        {
-            NextIrp = IoCsqRemoveNextIrp(&FdoExtension->IdleIoCsq, NULL);
-
-            if (NextIrp)
-            {
-                IoStack = IoGetCurrentIrpStackLocation(NextIrp);
-                IdleCallbackInfo = IoStack->Parameters.DeviceIoControl.Type3InputBuffer;
-
-                if (IdleCallbackInfo && IdleCallbackInfo->IdleCallback)
-                {
-                    IdleCallbackInfo->IdleCallback(IdleCallbackInfo->IdleContext);
-                }
-
-                if (NextIrp->Cancel)
-                {
-                    InterlockedDecrement(&FdoExtension->IdleLockCounter);
-
-                    NextIrp->IoStatus.Status = STATUS_CANCELLED;
-                    NextIrp->IoStatus.Information = 0;
-                    IoCompleteRequest(NextIrp, IO_NO_INCREMENT);
-                }
-                else
-                {
-                    IoCsqInsertIrp(&FdoExtension->IdleIoCsq, NextIrp, NULL);
-                }
-            }
-        }
-    }
-
-    KeAcquireSpinLock(&FdoExtension->TimerFlagsSpinLock, &OldIrql);
-    FdoExtension->TimerFlags &= ~USBPORT_TMFLAG_IDLE_QUEUEITEM_ON;
-    KeReleaseSpinLock(&FdoExtension->TimerFlagsSpinLock, OldIrql);
-
-    ExFreePoolWithTag(IdleQueueItem, USB_PORT_TAG);
-}
-
-NTSTATUS
-NTAPI
-USBPORT_IdleNotification(IN PDEVICE_OBJECT PdoDevice,
-                         IN PIRP Irp)
-{
-    PUSBPORT_RHDEVICE_EXTENSION PdoExtension;
-    PDEVICE_OBJECT FdoDevice;
-    PUSBPORT_DEVICE_EXTENSION FdoExtension;
-    LONG LockCounter;
-    NTSTATUS Status = STATUS_PENDING;
-
-    DPRINT("USBPORT_IdleNotification: Irp - %p\n", Irp);
-
-    PdoExtension = PdoDevice->DeviceExtension;
-    FdoDevice = PdoExtension->FdoDevice;
-    FdoExtension = FdoDevice->DeviceExtension;
-
-    LockCounter = InterlockedIncrement(&FdoExtension->IdleLockCounter);
-
-    if (LockCounter != 0)
-    {
-        if (Status != STATUS_PENDING)
-        {
-            InterlockedDecrement(&FdoExtension->IdleLockCounter);
-
-            Irp->IoStatus.Status = Status;
-            Irp->IoStatus.Information = 0;
-            IoCompleteRequest(Irp, IO_NO_INCREMENT);
-
-            return Status;
-        }
-
-        Status = STATUS_DEVICE_BUSY;
-    }
-
-    if (Status != STATUS_PENDING)
-    {
-        InterlockedDecrement(&FdoExtension->IdleLockCounter);
-
-        Irp->IoStatus.Status = Status;
-        Irp->IoStatus.Information = 0;
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
-
-        return Status;
-    }
-
-    Irp->IoStatus.Status = STATUS_PENDING;
-    IoMarkIrpPending(Irp);
-
-    KeQuerySystemTime(&FdoExtension->IdleTime);
-
-    IoCsqInsertIrp(&FdoExtension->IdleIoCsq, Irp, 0);
-
-    return Status;
 }
 
 VOID

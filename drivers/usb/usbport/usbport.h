@@ -64,6 +64,7 @@
 
 /* USB 2.0, 9.2.6.4: a control request with a data stage ends within 5 seconds */
 #define USBPORT_CONTROL_TRANSFER_TIMEOUT    5000
+#define USBPORT_TIMER_PERIOD                500 /* in ms */
 #define USBPORT_COMPANION_WAIT_TIMEOUT      (30ULL * 1000 * 1000 * 10)
 #define USBPORT_DEFAULT_ISOCH_PATH_DELAY_MS 1
 #define USBPORT_DUMP_MAX_TRANSFER           0x100000
@@ -72,8 +73,7 @@
 #define USBPORT_INTEGRATED_TT_HUB_ADDRESS 0
 
 /* The high bit closes the gate, the low bits count who is inside */
-#define USBPORT_ISR_DPC_RUNDOWN_STOPPING  ((LONG)0x80000000)
-#define USBPORT_TT_CLEAR_RUNDOWN_STOPPING ((LONG)0x80000000)
+#define USBPORT_ISR_DPC_RUNDOWN_STOPPING ((LONG)0x80000000)
 
 /* USBPORT_DEVICE_EXTENSION.Flags */
 #define USBPORT_FLAG_INT_CONNECTED      0x00000001

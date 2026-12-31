@@ -882,8 +882,7 @@ USBPORT_StopDevice(IN PDEVICE_OBJECT FdoDevice)
              NULL;
     UsbPortResources = &FdoExtension->UsbPortResources;
 
-    if (FdoExtension->Aux.TtClearRundown)
-        USBPORT_StopTtClearRundown(FdoExtension);
+    USBPORT_StopTtClear(FdoExtension);
 
     if (FdoExtension->MiniPortFlags & USBPORT_MPFLAG_INTERRUPTS_ENABLED)
     {
@@ -906,12 +905,6 @@ USBPORT_StopDevice(IN PDEVICE_OBJECT FdoDevice)
     FdoExtension->TimerFlags = 0;
     USBPORT_StopIsrDpcRundown(FdoExtension);
     USBPORT_StopAsyncCallbacks(FdoExtension);
-
-    if (FdoExtension->Aux.TtClearRundown)
-    {
-        ExFreePoolWithTag(FdoExtension->Aux.TtClearRundown, USB_PORT_TAG);
-        FdoExtension->Aux.TtClearRundown = NULL;
-    }
 
     if (Packet && (FdoExtension->Flags & USBPORT_FLAG_HC_STARTED) &&
         Packet->StopController)
@@ -1162,7 +1155,6 @@ USBPORT_StartDevice(IN PDEVICE_OBJECT FdoDevice,
 {
     PUSBPORT_DEVICE_EXTENSION FdoExtension;
     PUSBPORT_REGISTRATION_PACKET Packet;
-    PUSBPORT_TT_CLEAR_RUNDOWN TtClearRundown;
     NTSTATUS Status;
     PCI_COMMON_CONFIG PciConfig;
     ULONG BytesRead;
@@ -1191,7 +1183,6 @@ USBPORT_StartDevice(IN PDEVICE_OBJECT FdoDevice,
     FdoExtension = FdoDevice->DeviceExtension;
     Packet = &FdoExtension->MiniPortInterface->Packet;
 
-    KeInitializeEvent(&FdoExtension->TimerDpcEvent, NotificationEvent, TRUE);
     KeInitializeEvent(&FdoExtension->IsrDpcRundownEvent, NotificationEvent, TRUE);
 
     Status = USBPORT_QueryPciBusInterface(FdoDevice);
@@ -1348,20 +1339,11 @@ USBPORT_StartDevice(IN PDEVICE_OBJECT FdoDevice,
     KeInitializeSpinLock(&FdoExtension->WorkerThreadEventSpinLock);
     KeInitializeSpinLock(&FdoExtension->MiniportSpinLock);
     KeInitializeSpinLock(&FdoExtension->TimerFlagsSpinLock);
-    ASSERT(FdoExtension->Aux.TtClearRundown == NULL);
-    TtClearRundown = ExAllocatePoolWithTag(NonPagedPool,
-                                           sizeof(*TtClearRundown),
-                                           USB_PORT_TAG);
-    if (!TtClearRundown)
-    {
-        Status = STATUS_INSUFFICIENT_RESOURCES;
+
+    Status = USBPORT_StartTtClear(FdoDevice);
+    if (!NT_SUCCESS(Status))
         goto ExitWithError;
-    }
-    RtlZeroMemory(TtClearRundown, sizeof(*TtClearRundown));
-    KeInitializeEvent(&TtClearRundown->Event, NotificationEvent, FALSE);
-    KeInitializeSpinLock(&TtClearRundown->QueueLock);
-    InitializeListHead(&TtClearRundown->Queue);
-    FdoExtension->Aux.TtClearRundown = TtClearRundown;
+
     Status = USBPORT_StartAsyncCallbacks(FdoExtension);
     if (!NT_SUCCESS(Status))
     {
@@ -1844,8 +1826,7 @@ USBPORT_StartDevice(IN PDEVICE_OBJECT FdoDevice,
             USBPORT_SetLineInterruptDisable(FdoExtension, FALSE);
     }
 
-    FdoExtension->TimerValue = 500;
-    USBPORT_StartTimer((PVOID)FdoDevice, 500);
+    USBPORT_StartTimer(FdoDevice, USBPORT_TIMER_PERIOD);
 
     Status = USBPORT_RegisterDeviceInterface(FdoExtension->CommonExtension.LowerPdoDevice,
                                              FdoDevice,

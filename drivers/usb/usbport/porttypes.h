@@ -147,6 +147,8 @@ struct _USBPORT_ENDPOINT
     LIST_ENTRY TtLink;
     LIST_ENTRY RebalanceLink;
     LIST_ENTRY TimeoutLink;
+    LIST_ENTRY TtClearLink;
+    PUSBPORT_DEVICE_HANDLE TtClearHub; /* held while TtClearLink is on the list */
 };
 
 struct _USBPORT_TRANSFER
@@ -214,14 +216,14 @@ typedef struct _USBPORT_TIMESYNC_CONTEXT
     ULONG GenerationID;
 } USBPORT_TIMESYNC_CONTEXT, *PUSBPORT_TIMESYNC_CONTEXT;
 
-typedef struct _USBPORT_TT_CLEAR_RUNDOWN
+/* The endpoint at the head of the list is the one that is being worked on */
+typedef struct _USBPORT_TT_CLEAR_QUEUE
 {
-    volatile LONG State;
-    KEVENT Event;
-    KSPIN_LOCK QueueLock;
-    LIST_ENTRY Queue;
-    BOOLEAN WorkerActive;
-} USBPORT_TT_CLEAR_RUNDOWN, *PUSBPORT_TT_CLEAR_RUNDOWN;
+    PIO_WORKITEM WorkItem;
+    EX_RUNDOWN_REF Rundown;
+    KSPIN_LOCK Lock;
+    LIST_ENTRY Endpoints;
+} USBPORT_TT_CLEAR_QUEUE, *PUSBPORT_TT_CLEAR_QUEUE;
 
 typedef struct _USBPORT_ASYNC_CALLBACK_RUNDOWN
 {
@@ -243,13 +245,6 @@ typedef struct _USBPORT_ASYNC_CALLBACK_DATA
 } USBPORT_ASYNC_CALLBACK_DATA, *PUSBPORT_ASYNC_CALLBACK_DATA;
 
 C_ASSERT(sizeof(USBPORT_ASYNC_CALLBACK_DATA) == 4 * sizeof(PVOID) + sizeof(KTIMER) + sizeof(KDPC));
-
-typedef struct _TIMER_WORK_QUEUE_ITEM
-{
-    WORK_QUEUE_ITEM WqItem;
-    PDEVICE_OBJECT FdoDevice;
-    ULONG Context;
-} TIMER_WORK_QUEUE_ITEM, *PTIMER_WORK_QUEUE_ITEM;
 
 typedef struct _USBPORT_ROOT_HUB_CALLBACK_DATA
 {
@@ -282,7 +277,6 @@ typedef struct _USBPORT_AUX_EXTENSION
     KSPIN_LOCK TimeSyncSpinLock;
     ULONG NextTimeSyncId;
     PVOID DumpContext;
-    PUSBPORT_TT_CLEAR_RUNDOWN TtClearRundown;
     PVOID KeyboardContext;
     PUSBPORT_ASYNC_CALLBACK_RUNDOWN AsyncCallbackRundown;
 } USBPORT_AUX_EXTENSION;
@@ -364,7 +358,6 @@ typedef struct _USBPORT_DEVICE_EXTENSION
     ULONG TimerFlags;
     KTIMER TimerObject;
     KDPC TimerDpc;
-    KEVENT TimerDpcEvent;
     KSPIN_LOCK TimerFlagsSpinLock;
 
     /* TODO: remove WorkerThread and WorkerThreadEventSpinLock together with the initialization in pnp.c */
@@ -384,7 +377,7 @@ typedef struct _USBPORT_DEVICE_EXTENSION
     ULONG PciFunctionNumber;
     ULONG TotalBusBandwidth;
 
-    LARGE_INTEGER IdleTime;
+    ULONGLONG IdleTime; /* the interrupt time of the idle request */
     IO_CSQ IdleIoCsq;
     KSPIN_LOCK IdleIoCsqSpinLock;
     LIST_ENTRY IdleIrpList;
@@ -411,6 +404,7 @@ typedef struct _USBPORT_DEVICE_EXTENSION
     PUSB2_HC_EXTENSION Usb2Extension;
     ULONG Bandwidth[32]; /* the free bus time of every frame, guarded by DeviceSemaphore */
     KSPIN_LOCK TtSpinLock;
+    USBPORT_TT_CLEAR_QUEUE TtClear;
 
     union
     {

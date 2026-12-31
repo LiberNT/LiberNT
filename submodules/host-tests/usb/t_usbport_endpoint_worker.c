@@ -596,7 +596,6 @@ static VOID TestLocked(VOID)
 /* USB 2.0, 11.17.5: the translator keeps an aborted transaction until its hub is asked to forget it */
 static VOID TestTranslator(VOID)
 {
-    static USBPORT_TT_CLEAR_RUNDOWN Rundown;
     static USB2_TT_EXTENSION Tt;
     static USBPORT_DEVICE_HANDLE Hub;
 
@@ -613,8 +612,7 @@ static VOID TestTranslator(VOID)
 
     InitDevice(&Hub, UsbHighSpeed, 9);
     Device.HubDeviceHandle = &Hub;
-    InitializeListHead(&Rundown.Queue);
-    Extension->Aux.TtClearRundown = &Rundown;
+    HOST_CHECK(USBPORT_StartTtClear(&Fdo) == STATUS_SUCCESS);
     MiniportStatus = USBPORT_ENDPOINT_TT_BUFFER_DIRTY;
     Add(0);
     HOST_CHECK(!Work(Endpoint));
