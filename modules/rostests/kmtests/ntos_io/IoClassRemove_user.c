@@ -11,6 +11,8 @@
 #include <setupapi.h>
 #include <newdev.h>
 #include <cfgmgr32.h>
+#include <initguid.h>
+#include <devpkey.h>
 #include <swdevice.h>
 #include <strsafe.h>
 #include "IoClassRemove.h"
@@ -199,24 +201,49 @@ static VOID WINAPI CreateCallback(HSWDEVICE Device, HRESULT CreateResult, PVOID 
     SetEvent(Context);
 }
 
-static VOID UninstallKeyboard(VOID)
+static BOOL FindKeyboard(PDEVINST DevInst)
 {
     WCHAR DeviceId[] = L"SWD\\" CLASS_REMOVE_KEYBOARD L"\\0";
+
+    return CM_Locate_DevNodeW(DevInst, DeviceId, CM_LOCATE_DEVNODE_PHANTOM) == CR_SUCCESS;
+}
+
+static VOID UninstallKeyboard(VOID)
+{
     DEVINST DevInst;
 
-    if (CM_Locate_DevNodeW(&DevInst, DeviceId, CM_LOCATE_DEVNODE_PHANTOM) == CR_SUCCESS)
+    if (FindKeyboard(&DevInst))
         CM_Uninstall_DevNode(DevInst, 0);
+}
+
+/* Without its package the next run has to install the driver again, like the first one */
+static VOID RemoveKeyboardPackage(VOID)
+{
+    WCHAR InfName[MAX_PATH];
+    ULONG Size = sizeof(InfName);
+    DEVPROPTYPE Type;
+    DEVINST DevInst;
+    CONFIGRET Result = CR_NO_SUCH_DEVNODE;
+    BOOL Success;
+
+    if (FindKeyboard(&DevInst))
+        Result = CM_Get_DevNode_PropertyW(DevInst, &DEVPKEY_Device_DriverInfPath, &Type, (PBYTE)InfName, &Size, 0);
+    ok(Result == CR_SUCCESS, "The name of the driver package is missing: %lu\n", Result);
+    UninstallKeyboard();
+    if (Result != CR_SUCCESS)
+        return;
+    Success = SetupUninstallOEMInfW(InfName, SUOI_FORCEDELETE, NULL);
+    ok(Success, "Removing the driver package %ls failed: %lu\n", InfName, GetLastError());
 }
 
 /* Windows 11 refuses DIF_REMOVE for a keyboard, so its bus takes the device away */
 START_TEST(IoKeyboardRemove)
 {
     SW_DEVICE_CREATE_INFO Info = { sizeof(Info) };
-    WCHAR InfPath[MAX_PATH], StoredInf[MAX_PATH];
-    PWSTR StoredName;
+    WCHAR InfPath[MAX_PATH];
     HSWDEVICE Device = NULL;
     FIXTURE Fixture;
-    BOOL Success, Opened;
+    BOOL Success, Reboot = FALSE, Opened;
     HANDLE Created;
     HRESULT Result;
     DWORD Wait;
@@ -232,12 +259,6 @@ START_TEST(IoKeyboardRemove)
         return;
     }
 
-    /* With the driver package in place the new device needs no other installation */
-    Success = SetupCopyOEMInfW(InfPath, NULL, SPOST_PATH, 0, StoredInf, RTL_NUMBER_OF(StoredInf), NULL, &StoredName);
-    ok(Success, "Adding the driver package failed: %lu\n", GetLastError());
-    if (!Success)
-        goto Cleanup;
-
     Info.pszInstanceId = L"0";
     Info.pszzHardwareIds = KeyboardIds;
     Info.CapabilityFlags = SWDeviceCapabilitiesSilentInstall | SWDeviceCapabilitiesDriverRequired;
@@ -248,16 +269,18 @@ START_TEST(IoKeyboardRemove)
     {
         Wait = WaitForSingleObject(Created, 60000);
         ok(Wait == WAIT_OBJECT_0, "No creation callback: %lu\n", Wait);
-        Opened = OpenFixture(CLASS_REMOVE_KEYBOARD, &Fixture);
+        Success = UpdateDriverForPlugAndPlayDevicesW(NULL, KeyboardIds, InfPath,
+                                                     INSTALLFLAG_FORCE | INSTALLFLAG_NONINTERACTIVE, &Reboot);
+        ok(Success, "Installing the fixture failed: %lu\n", GetLastError());
+        Opened = Success && OpenFixture(CLASS_REMOVE_KEYBOARD, &Fixture);
         SwDeviceClose(Device);
         if (Opened)
             CheckRemoval(&Fixture);
-        UninstallKeyboard();
+        if (Success)
+            RemoveKeyboardPackage();
+        else
+            UninstallKeyboard();
     }
-    Success = SetupUninstallOEMInfW(StoredName, SUOI_FORCEDELETE, NULL);
-    ok(Success, "Removing the driver package failed: %lu\n", GetLastError());
-
-Cleanup:
     CloseHandle(Created);
     CloseFixture(&Fixture);
 }
