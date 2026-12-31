@@ -702,6 +702,7 @@ static
 VOID
 TestVerifyChangedVolume(
     _In_ USHORT Flags,
+    _In_ ULONG References,
     _In_ NTSTATUS VerifyResult,
     _In_ NTSTATUS MountStatus,
     _In_ BOOLEAN Swapped)
@@ -709,6 +710,7 @@ TestVerifyChangedVolume(
     PDEVICE_OBJECT Devices[4];
     PDEVICE_OBJECT Disk, Volume;
     BOOLEAN Mounted = (Flags & VPB_MOUNTED) != 0;
+    BOOLEAN OldKept = Mounted || References != 0;
     BOOLEAN Mounts = !Mounted || VerifyResult == STATUS_WRONG_VOLUME;
     BOOLEAN NewMounted = Mounts && NT_SUCCESS(MountStatus);
     PVPB OldVpb, Spare;
@@ -754,7 +756,7 @@ TestVerifyChangedVolume(
 
     OldVpb = Disk->Vpb;
     IoAcquireVpbSpinLock(&OldIrql);
-    OldVpb->ReferenceCount = 2;
+    OldVpb->ReferenceCount = References;
     OldVpb->Flags |= Flags;
     OldVpb->DeviceObject = Mounted ? Volume : NULL;
     IoReleaseVpbSpinLock(OldIrql);
@@ -770,13 +772,17 @@ TestVerifyChangedVolume(
     ok_eq_hex(Status, Mounted ? VerifyResult : STATUS_SUCCESS);
     ok_eq_pointer(TestVerifyVpb, Mounted ? OldVpb : NULL);
     ok_eq_long(TestChangedMounts, Mounts ? 1L : 0L);
-    ok_eq_ulong(OldVpb->ReferenceCount, 2UL);
-    ok_eq_hex(OldVpb->Flags, Flags);
-    ok_eq_pointer(OldVpb->DeviceObject, Mounted ? Volume : NULL);
+    if (OldKept)
+    {
+        ok_eq_ulong(OldVpb->ReferenceCount, References);
+        ok_eq_hex(OldVpb->Flags, Flags);
+        ok_eq_pointer(OldVpb->DeviceObject, Mounted ? Volume : NULL);
+    }
     ok_eq_bool(Disk->Vpb == OldVpb, !Mounts);
     if (TestChangedMounts != 0)
     {
         ok_eq_pointer(TestChangedVpb, Disk->Vpb);
+        ok(TestChangedVpb != Spare, "The VPB of the file system was used\n");
         ok_eq_hex(TestChangedVpbCopy.Type, IO_TYPE_VPB);
         ok_eq_hex(TestChangedVpbCopy.Size, sizeof(VPB));
         ok_eq_hex(TestChangedVpbCopy.Flags, 0);
@@ -796,7 +802,7 @@ TestVerifyChangedVolume(
     Disk->Vpb->DeviceObject = NULL;
     Disk->Vpb->ReferenceCount = 0;
     IoReleaseVpbSpinLock(OldIrql);
-    if (Disk->Vpb != OldVpb)
+    if (Disk->Vpb != OldVpb && OldKept)
         ExFreePool(OldVpb);
     if (Disk->Vpb != Spare)
         ExFreePoolWithTag(Spare, TEST_VPB_TAG);
@@ -1010,15 +1016,22 @@ START_TEST(IoVpb)
     TestFileSystemRegistration();
     TestStreamFileClose();
     TestVerifyVolume();
-    TestVerifyChangedVolume(VPB_MOUNTED, STATUS_WRONG_VOLUME, STATUS_DISK_CORRUPT_ERROR, FALSE);
-    TestVerifyChangedVolume(VPB_MOUNTED, STATUS_NO_MEDIA_IN_DEVICE, STATUS_DISK_CORRUPT_ERROR, FALSE);
-    TestVerifyChangedVolume(VPB_MOUNTED, STATUS_IO_DEVICE_ERROR, STATUS_DISK_CORRUPT_ERROR, FALSE);
-    TestVerifyChangedVolume(VPB_MOUNTED, STATUS_SUCCESS, STATUS_DISK_CORRUPT_ERROR, FALSE);
-    TestVerifyChangedVolume(VPB_MOUNTED, STATUS_WRONG_VOLUME, STATUS_DISK_CORRUPT_ERROR, TRUE);
-    TestVerifyChangedVolume(VPB_MOUNTED, STATUS_WRONG_VOLUME, STATUS_SUCCESS, FALSE);
-    TestVerifyChangedVolume(VPB_MOUNTED, STATUS_WRONG_VOLUME, STATUS_SUCCESS, TRUE);
-    TestVerifyChangedVolume(0, STATUS_SUCCESS, STATUS_SUCCESS, FALSE);
-    TestVerifyChangedVolume(0, STATUS_SUCCESS, STATUS_DISK_CORRUPT_ERROR, FALSE);
+    TestVerifyChangedVolume(VPB_MOUNTED, 2, STATUS_WRONG_VOLUME, STATUS_DISK_CORRUPT_ERROR, FALSE);
+    TestVerifyChangedVolume(VPB_MOUNTED, 2, STATUS_NO_MEDIA_IN_DEVICE, STATUS_DISK_CORRUPT_ERROR, FALSE);
+    TestVerifyChangedVolume(VPB_MOUNTED, 2, STATUS_IO_DEVICE_ERROR, STATUS_DISK_CORRUPT_ERROR, FALSE);
+    TestVerifyChangedVolume(VPB_MOUNTED, 2, STATUS_SUCCESS, STATUS_DISK_CORRUPT_ERROR, FALSE);
+    TestVerifyChangedVolume(VPB_MOUNTED, 2, STATUS_WRONG_VOLUME, STATUS_DISK_CORRUPT_ERROR, TRUE);
+    TestVerifyChangedVolume(VPB_MOUNTED, 2, STATUS_WRONG_VOLUME, STATUS_SUCCESS, FALSE);
+    TestVerifyChangedVolume(VPB_MOUNTED, 2, STATUS_WRONG_VOLUME, STATUS_SUCCESS, TRUE);
+    TestVerifyChangedVolume(VPB_MOUNTED, 0, STATUS_WRONG_VOLUME, STATUS_DISK_CORRUPT_ERROR, FALSE);
+    TestVerifyChangedVolume(VPB_MOUNTED, 0, STATUS_WRONG_VOLUME, STATUS_SUCCESS, FALSE);
+    TestVerifyChangedVolume(VPB_MOUNTED | VPB_REMOVE_PENDING, 2, STATUS_WRONG_VOLUME, STATUS_DISK_CORRUPT_ERROR, FALSE);
+    TestVerifyChangedVolume(VPB_MOUNTED | VPB_REMOVE_PENDING, 2, STATUS_WRONG_VOLUME, STATUS_SUCCESS, FALSE);
+    TestVerifyChangedVolume(VPB_MOUNTED | VPB_REMOVE_PENDING, 2, STATUS_WRONG_VOLUME, STATUS_SUCCESS, TRUE);
+    TestVerifyChangedVolume(0, 2, STATUS_SUCCESS, STATUS_SUCCESS, FALSE);
+    TestVerifyChangedVolume(0, 2, STATUS_SUCCESS, STATUS_DISK_CORRUPT_ERROR, FALSE);
+    TestVerifyChangedVolume(0, 0, STATUS_SUCCESS, STATUS_SUCCESS, FALSE);
+    TestVerifyChangedVolume(0, 0, STATUS_SUCCESS, STATUS_DISK_CORRUPT_ERROR, FALSE);
     TestMountDeleteRace();
     TestSwappedVpb();
 }
