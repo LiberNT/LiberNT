@@ -581,6 +581,9 @@ AtaReqScsiReadWrite(
         case SCSIOP_WRITE6:
         {
             Lba = CdbGetLogicalBlockAddress6(Cdb);
+            SectorCount = Cdb->CDB6READWRITE.TransferBlocks;
+            if (SectorCount == 0)
+                SectorCount = 256;
             break;
         }
 
@@ -588,6 +591,7 @@ AtaReqScsiReadWrite(
         case SCSIOP_WRITE:
         {
             Lba = CdbGetLogicalBlockAddress10(Cdb);
+            SectorCount = CdbGetTransferLength10(Cdb);
 
             if (Cdb->CDB10.ForceUnitAccess)
                 Request->Flags |= REQUEST_FLAG_FUA;
@@ -598,6 +602,7 @@ AtaReqScsiReadWrite(
         case SCSIOP_WRITE12:
         {
             Lba = CdbGetLogicalBlockAddress12(Cdb);
+            SectorCount = CdbGetTransferLength12(Cdb);
 
             if (Cdb->CDB12.ForceUnitAccess)
                 Request->Flags |= REQUEST_FLAG_FUA;
@@ -608,6 +613,7 @@ AtaReqScsiReadWrite(
         case SCSIOP_WRITE16:
         {
             Lba = CdbGetLogicalBlockAddress16(Cdb);
+            SectorCount = CdbGetTransferLength16(Cdb);
 
             if (Cdb->CDB16.ForceUnitAccess)
                 Request->Flags |= REQUEST_FLAG_FUA;
@@ -619,6 +625,21 @@ AtaReqScsiReadWrite(
             UNREACHABLE;
     }
 
+    /* A zero-block READ/WRITE(10+) completes without an ATA command; an ATA count of zero requests a full transfer */
+    if (SectorCount == 0)
+    {
+        Request->DataTransferLength = 0;
+        Srb->DataTransferLength = 0;
+        return SRB_STATUS_SUCCESS;
+    }
+    if (SectorCount > ATA_MAX_SECTORS_PER_IO ||
+        (ULONG64)SectorCount * DevExt->Device.SectorSize != Request->DataTransferLength)
+    {
+        Request->DataTransferLength = 0;
+        Srb->DataTransferLength = 0;
+        return AtaReqTerminateInvalidField(Srb);
+    }
+
     /* Check for write operations */
     if (Cdb->AsByte[0] & 0x02)
         Request->Flags |= REQUEST_FLAG_DATA_OUT;
@@ -628,9 +649,6 @@ AtaReqScsiReadWrite(
     // FIXME: HACK Workaround for disk.sys which incorrectly enables FUA support
     if (!(DevExt->Device.DeviceFlags & DEVICE_NCQ))
         Request->Flags &= ~REQUEST_FLAG_FUA;
-
-    SectorCount = Request->DataTransferLength + (DevExt->Device.SectorSize - 1);
-    SectorCount /= DevExt->Device.SectorSize;
 
     if (DevExt->Device.DeviceFlags & DEVICE_NCQ)
     {
