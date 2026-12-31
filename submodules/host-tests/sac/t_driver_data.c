@@ -664,8 +664,8 @@ static VOID TestRepeated(VOID)
     HOST_CHECK(Sent == 2 && Policies == 1);
     FreeDeviceData(Device);
     FreeDeviceData(Device);
-    FreeGlobalData();
-    FreeGlobalData();
+    DeleteGlobalData();
+    DeleteGlobalData();
     IoDeleteDevice(Device);
     CheckNothingLeft("repeated");
 }

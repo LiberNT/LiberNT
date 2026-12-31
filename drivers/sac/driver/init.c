@@ -8,6 +8,7 @@
  */
 
 #include "sacdrv.h"
+#include "terminal.h"
 
 static
 BOOLEAN
@@ -45,7 +46,7 @@ RoutineOfRequest(
 NTSTATUS
 NTAPI
 DriverEntry(
-    _In_ PDRIVER_OBJECT DriverObject,
+    _In_ PDRIVER_OBJECT Driver,
     _In_ PUNICODE_STRING RegistryPath)
 {
     UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Device\\SAC");
@@ -56,18 +57,18 @@ DriverEntry(
     if (!IsConsoleAvailable())
         return STATUS_PLUGPLAY_NO_DEVICE;
 
-    Status = IoCreateDevice(DriverObject, sizeof(SAC_DEVICE_EXTENSION), &Name, FILE_DEVICE_UNKNOWN,
+    Status = IoCreateDevice(Driver, sizeof(SAC_DEVICE_EXTENSION), &Name, FILE_DEVICE_UNKNOWN,
                             FILE_DEVICE_SECURE_OPEN, FALSE, &Console);
     if (!NT_SUCCESS(Status))
         return Status;
 
-    DriverObject->DriverUnload = UnloadHandler;
+    Driver->DriverUnload = UnloadHandler;
     for (MajorFunction = 0; MajorFunction <= IRP_MJ_MAXIMUM_FUNCTION; MajorFunction++)
-        DriverObject->MajorFunction[MajorFunction] = RoutineOfRequest(MajorFunction);
+        Driver->MajorFunction[MajorFunction] = RoutineOfRequest(MajorFunction);
 
-    if (!InitializeGlobalData(RegistryPath, DriverObject) || !InitializeDeviceData(Console))
+    if (!InitializeGlobalData(RegistryPath, Driver) || !InitializeDeviceData(Console))
     {
-        FreeGlobalData();
+        DeleteGlobalData();
         IoDeleteDevice(Console);
         return STATUS_INSUFFICIENT_RESOURCES;
     }

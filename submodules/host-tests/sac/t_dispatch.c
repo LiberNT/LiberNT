@@ -59,7 +59,7 @@ VOID NTAPI FreeDeviceData(PDEVICE_OBJECT DeviceObject)
     FreedDevices++;
 }
 
-VOID NTAPI FreeGlobalData(VOID)
+VOID NTAPI DeleteGlobalData(VOID)
 {
     FreedDrivers++;
 }

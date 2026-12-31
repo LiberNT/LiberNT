@@ -22,10 +22,7 @@ FindMessage(
     PMESSAGE_RESOURCE_ENTRY Message;
     NTSTATUS Status;
 
-    Status = RtlFindMessage(ImageBase,
-                            RT_MESSAGETABLE,
-                            MAKELANGID(LANG_NEUTRAL, SUBLANG_NEUTRAL),
-                            MessageId,
+    Status = RtlFindMessage(ImageBase, RT_MESSAGETABLE, MAKELANGID(LANG_NEUTRAL, SUBLANG_NEUTRAL), MessageId,
                             &Message);
     if (!NT_SUCCESS(Status))
         return NULL;

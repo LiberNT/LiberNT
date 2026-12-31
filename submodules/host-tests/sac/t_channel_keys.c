@@ -262,9 +262,9 @@ static VOID TestEventMessage(VOID)
     Text = strstr(Terminal, "restarting");
     HOST_CHECK(Text && strstr(Text, "SAC>") && CurrentChannelRefCount == 0);
     Clear();
-    SacAcquireMutexLock();
+    LockTerminal();
     HOST_CHECK(ConMgrSimpleEventMessage(SAC_RESTART_PROMPT, TRUE) && CurrentChannelRefCount == 1);
-    SacReleaseMutexLock();
+    UnlockTerminal();
     HOST_CHECK(strstr(Terminal, "restarting") != NULL);
     Clear();
     HOST_CHECK(!ConMgrSimpleEventMessage(SACDRV_7, FALSE) && !SacPutSimpleMessage(SACDRV_7) && !Shown && CurrentChannelRefCount == 0);

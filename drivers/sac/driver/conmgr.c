@@ -8,6 +8,7 @@
  */
 
 #include "sacdrv.h"
+#include "terminal.h"
 #include <ntstrsafe.h>
 
 #define ESCAPE '\x1B'
@@ -86,14 +87,14 @@ ConMgrSimpleEventMessage(
         return FALSE;
 
     if (!LockHeld)
-        SacAcquireMutexLock();
+        LockTerminal();
 
     SacPutSimpleMessage(SAC_NEWLINE);
     SacPutSimpleMessage(MessageIndex);
     SacPutSimpleMessage(SAC_PROMPT);
 
     if (!LockHeld)
-        SacReleaseMutexLock();
+        UnlockTerminal();
 
     return TRUE;
 }
@@ -274,9 +275,10 @@ VOID
 RunCommandLine(VOID)
 {
     const CONSOLE_COMMAND *Command = FindCommand();
+    const ULONG Refusal = SAC_UNKNOWN_COMMAND;
 
     if (!Command)
-        SacPutSimpleMessage(SAC_UNKNOWN_COMMAND);
+        SacPutSimpleMessage(Refusal);
     else if (Command->Run)
         Command->Run();
     else if (Command->RunWithArguments)
@@ -423,7 +425,7 @@ ReadTerminal(VOID)
 {
     CHAR Character;
 
-    SacAcquireMutexLock();
+    LockTerminal();
 
     while (PendingCommand == Nothing && NT_SUCCESS(SerialBufferGetChar(&Character)))
     {
@@ -431,7 +433,7 @@ ReadTerminal(VOID)
             break;
     }
 
-    SacReleaseMutexLock();
+    UnlockTerminal();
 }
 
 VOID
@@ -500,9 +502,9 @@ ConMgrInitialize(VOID)
     NTSTATUS Status;
 
     SacInitializeMutexLock();
-    SacAcquireMutexLock();
+    LockTerminal();
     Status = StartConsoleChannel();
-    SacReleaseMutexLock();
+    UnlockTerminal();
     return Status;
 }
 

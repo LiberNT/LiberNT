@@ -19,28 +19,17 @@ VerifyEventWaitable(
     _Out_ PVOID *WaitObject,
     _Out_ PVOID *ActualWaitObject)
 {
+    KPROCESSOR_MODE Mode = ExGetPreviousMode();
     PVOID Event = NULL;
     NTSTATUS Status;
 
-    Status = ObReferenceObjectByHandle(Handle,
-                                       EVENT_ALL_ACCESS,
-                                       *ExEventObjectType,
-                                       ExGetPreviousMode(),
-                                       &Event,
-                                       NULL);
+    Status = ObReferenceObjectByHandle(Handle, EVENT_ALL_ACCESS, *ExEventObjectType, Mode, &Event, NULL);
     if (!NT_SUCCESS(Status))
         Event = NULL;
 
     *WaitObject = Event;
     *ActualWaitObject = Event;
     return Event != NULL;
-}
-
-VOID
-NTAPI
-InitializeCmdEventInfo(VOID)
-{
-    /* TODO: the events that the command prompt service registers */
 }
 
 NTSTATUS

@@ -8,6 +8,7 @@
  */
 
 #include "sacdrv.h"
+#include "terminal.h"
 
 ULONG SACDebug;
 BOOLEAN CommandConsoleLaunchingEnabled;
@@ -73,12 +74,12 @@ InitializeGlobalData(
         return FALSE;
     }
 
-    /* From here on the caller cleans up with FreeGlobalData */
+    /* From here on the caller cleans up with DeleteGlobalData */
     if (!NT_SUCCESS(PreloadGlobalMessageTable(DriverObject->DriverStart)) || !AllocateBuffers())
         return FALSE;
 
     ApplyCommandConsolePolicy();
-    InitializeCmdEventInfo();
+    /* TODO: the events that the command prompt service registers */
 
     if (!NT_SUCCESS(ChanMgrInitialize()) || !CreateConsoleEvent())
         return FALSE;
@@ -90,7 +91,7 @@ InitializeGlobalData(
 
 VOID
 NTAPI
-FreeGlobalData(VOID)
+DeleteGlobalData(VOID)
 {
     if (!HasGlobalData)
         return;

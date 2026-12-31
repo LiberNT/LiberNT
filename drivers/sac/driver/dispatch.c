@@ -8,6 +8,7 @@
  */
 
 #include "sacdrv.h"
+#include "terminal.h"
 
 static
 NTSTATUS
@@ -117,6 +118,6 @@ UnloadHandler(
     PDEVICE_OBJECT Console = DriverObject->DeviceObject;
 
     FreeDeviceData(Console);
-    FreeGlobalData();
+    DeleteGlobalData();
     IoDeleteDevice(Console);
 }
