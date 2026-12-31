@@ -35,7 +35,9 @@ int main(int argc, char **argv)
         { "jishiben",     { 0x8bb0, 0x4e8b, 0x672c } },
         { "nh",           { 0x4f60, 0x597d } },
         { "nihao",        { 0x4f60, 0x597d } },
+        { "shi",          { 0x662f } },
         { "srf",          { 0x8f93, 0x5165, 0x6cd5 } },
+        { "zheli",        { 0x8fd9, 0x91cc } },
         { "zhongwen",     { 0x4e2d, 0x6587 } }
     };
 

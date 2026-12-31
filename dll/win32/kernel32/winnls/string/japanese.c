@@ -1,290 +1,212 @@
 /*
- * PROJECT:     ReactOS system libraries
+ * PROJECT:     LiberNT Win32 Base API
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Japanese era support
- * COPYRIGHT:   Copyright 2019 Katayama Hirofumi MZ (katayama.hirofumi.mz@gmail.com)
+ * PURPOSE:     Eras of the Japanese calendar
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
+
 #include <k32.h>
+#include "japanese.h"
 
 #define NDEBUG
 #include <debug.h>
-#include "japanese.h"
 
-#define JAPANESE_ERA_MAX 16
+#define JAPANESE_ERA_MAX 32
 
-/* #define DONT_USE_REGISTRY */
+static RTL_RUN_ONCE EraOnce = RTL_RUN_ONCE_INIT;
+static JAPANESE_ERA EraTable[JAPANESE_ERA_MAX];
+static ULONG EraCount;
+static BOOL EraFirstYearIsNumber;
 
-static BOOL         s_bIsGannenCached = FALSE;
-static DWORD        s_JapaneseEraCount = 0;
-static JAPANESE_ERA s_JapaneseEraTable[JAPANESE_ERA_MAX]
-#ifdef DONT_USE_REGISTRY
-=
+static
+ULONG
+EraOrdinal(
+    _In_ ULONG Year,
+    _In_ ULONG Month,
+    _In_ ULONG Day)
 {
-    {1868, 1, 1, {0x660E, 0x6CBB}, {0x660E, 0}, L"Meiji", L"M"},
-    {1912, 7, 30, {0x5927, 0x6B63}, {0x5927, 0}, L"Taisho", L"T"},
-    {1926, 12, 25, {0x662D, 0x548C}, {0x662D, 0}, L"Showa", L"S"},
-    {1989, 1, 8, {0x5E73, 0x6210}, {0x5E73, 0}, L"Heisei", L"H"},
-    {2019, 5, 1, {0x4EE4, 0x548C}, {0x4EE4, 0}, L"Reiwa", L"R"},
-}
-#endif
-;
-
-HANDLE NLS_RegOpenKey(HANDLE hRootKey, LPCWSTR szKeyName);
-
-BOOL NLS_RegEnumValue(HANDLE hKey, UINT ulIndex,
-                      LPWSTR szValueName, ULONG valueNameSize,
-                      LPWSTR szValueData, ULONG valueDataSize);
-
-void JapaneseEra_ClearCache(void)
-{
-    s_bIsGannenCached = FALSE;
-    s_JapaneseEraCount = 0;
+    return (Year << 9) | (Month << 5) | Day;
 }
 
-static INT JapaneseEra_Compare(const void *e1, const void *e2)
+static
+BOOL
+EraTakeNumber(
+    _Inout_ PCWSTR *Text,
+    _Out_ PWORD Number)
 {
-    PCJAPANESE_ERA pEra1 = (PCJAPANESE_ERA)e1;
-    PCJAPANESE_ERA pEra2 = (PCJAPANESE_ERA)e2;
-    if (pEra1->wYear < pEra2->wYear)
-        return -1;
-    if (pEra1->wYear > pEra2->wYear)
-        return 1;
-    if (pEra1->wMonth < pEra2->wMonth)
-        return -1;
-    if (pEra1->wMonth > pEra2->wMonth)
-        return 1;
-    if (pEra1->wDay < pEra2->wDay)
-        return -1;
-    if (pEra1->wDay > pEra2->wDay)
-        return 1;
-    return 0;
-}
+    ULONG Value = 0;
+    PCWSTR p = *Text;
 
-BOOL JapaneseEra_IsFirstYearGannen(void)
-{
-#ifdef DONT_USE_REGISTRY
+    while (*p >= L'0' && *p <= L'9' && Value <= 9999)
+        Value = Value * 10 + (*p++ - L'0');
+    if (p == *Text || Value > 9999)
+        return FALSE;
+    while (*p == L' ')
+        p++;
+    *Text = p;
+    *Number = (WORD)Value;
     return TRUE;
-#else
-    HANDLE KeyHandle;
-    DWORD dwIndex;
-    WCHAR szName[32], szValue[32];
-    static BOOL s_bFirstIsGannen = TRUE;
+}
 
-    if (s_bIsGannenCached)
-        return s_bFirstIsGannen;
+static
+BOOL
+EraTakeText(
+    _Inout_ PCWSTR *Text,
+    _Out_writes_(Size) PWSTR Target,
+    _In_ ULONG Size)
+{
+    PCWSTR p = *Text;
+    ULONG Length = 0;
 
-    KeyHandle = NLS_RegOpenKey(NULL, L"\\Registry\\Machine\\System\\"
-        L"CurrentControlSet\\Control\\Nls\\Calendars\\Japanese");
-    if (!KeyHandle)
+    while (p[Length] && p[Length] != L'_')
+        Length++;
+    if (!Length || Length >= Size)
+        return FALSE;
+    RtlCopyMemory(Target, p, Length * sizeof(WCHAR));
+    Target[Length] = UNICODE_NULL;
+    *Text = p[Length] ? p + Length + 1 : p + Length;
+    return TRUE;
+}
+
+static
+BOOL
+EraParse(
+    _Out_ PJAPANESE_ERA Era,
+    _In_ PCWSTR Date,
+    _In_ PCWSTR Names)
+{
+    return EraTakeNumber(&Date, &Era->wYear) && EraTakeNumber(&Date, &Era->wMonth) && EraTakeNumber(&Date, &Era->wDay) &&
+           !*Date && Era->wMonth >= 1 && Era->wMonth <= 12 && Era->wDay >= 1 && Era->wDay <= 31 &&
+           EraTakeText(&Names, Era->szEraName, RTL_NUMBER_OF(Era->szEraName)) &&
+           EraTakeText(&Names, Era->szEraAbbrev, RTL_NUMBER_OF(Era->szEraAbbrev)) &&
+           EraTakeText(&Names, Era->szEnglishEraName, RTL_NUMBER_OF(Era->szEnglishEraName)) &&
+           EraTakeText(&Names, Era->szEnglishEraAbbrev, RTL_NUMBER_OF(Era->szEnglishEraAbbrev));
+}
+
+static
+VOID
+EraInsert(
+    _In_ PCJAPANESE_ERA Era)
+{
+    ULONG Ordinal = EraOrdinal(Era->wYear, Era->wMonth, Era->wDay), i = EraCount;
+
+    ASSERT(EraCount < JAPANESE_ERA_MAX);
+    while (i && EraOrdinal(EraTable[i - 1].wYear, EraTable[i - 1].wMonth, EraTable[i - 1].wDay) > Ordinal)
+    {
+        EraTable[i] = EraTable[i - 1];
+        i--;
+    }
+    EraTable[i] = *Era;
+    EraCount++;
+}
+
+static
+HANDLE
+EraOpenKey(
+    _In_opt_ HANDLE Parent,
+    _In_ PCWSTR Path)
+{
+    OBJECT_ATTRIBUTES Attributes;
+    UNICODE_STRING Name;
+    HANDLE Key;
+
+    RtlInitUnicodeString(&Name, Path);
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE, Parent, NULL);
+    return NT_SUCCESS(NtOpenKey(&Key, KEY_QUERY_VALUE, &Attributes)) ? Key : NULL;
+}
+
+static
+ULONG
+NTAPI
+EraLoad(
+    _Inout_ PRTL_RUN_ONCE Once,
+    _Inout_opt_ PVOID Parameter,
+    _Inout_opt_ PVOID *Context)
+{
+    static const UNICODE_STRING InitialYear = RTL_CONSTANT_STRING(L"InitialEraYear");
+    HANDLE Calendar = EraOpenKey(NULL, L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Nls\\Calendars\\Japanese"), Eras;
+    union
+    {
+        KEY_VALUE_FULL_INFORMATION Full;
+        KEY_VALUE_PARTIAL_INFORMATION Partial;
+        UCHAR Bytes[512];
+    } Value;
+    WCHAR Date[16], Names[128];
+    JAPANESE_ERA Era;
+    ULONG Index, Length;
+    NTSTATUS Status;
+
+    UNREFERENCED_PARAMETER(Once);
+    UNREFERENCED_PARAMETER(Parameter);
+    UNREFERENCED_PARAMETER(Context);
+
+    if (!Calendar)
         return TRUE;
 
-    s_bFirstIsGannen = TRUE;
-    for (dwIndex = 0; dwIndex < 16; ++dwIndex)
+    Status = NtQueryValueKey(Calendar, (PUNICODE_STRING)&InitialYear, KeyValuePartialInformation, &Value, sizeof(Value), &Length);
+    if (NT_SUCCESS(Status) && Value.Partial.Type == REG_SZ && Value.Partial.DataLength >= sizeof(WCHAR))
+        EraFirstYearIsNumber = *(PWCHAR)Value.Partial.Data == L'1';
+
+    Eras = EraOpenKey(Calendar, L"Eras");
+    for (Index = 0; Eras && EraCount < JAPANESE_ERA_MAX; Index++)
     {
-        if (!NLS_RegEnumValue(KeyHandle, dwIndex, szName, sizeof(szName),
-                              szValue, sizeof(szValue)))
-        {
+        Status = NtEnumerateValueKey(Eras, Index, KeyValueFullInformation, &Value, sizeof(Value), &Length);
+        if (Status == STATUS_BUFFER_OVERFLOW || Status == STATUS_BUFFER_TOO_SMALL)
+            continue;
+        if (!NT_SUCCESS(Status))
             break;
-        }
+        if (Value.Full.Type != REG_SZ || Value.Full.NameLength >= sizeof(Date) || Value.Full.DataLength >= sizeof(Names))
+            continue;
 
-        if (lstrcmpiW(szName, L"InitialEraYear") == 0)
-        {
-            s_bFirstIsGannen = (szValue[0] == 0x5143);
-            break;
-        }
+        RtlZeroMemory(Date, sizeof(Date));
+        RtlZeroMemory(Names, sizeof(Names));
+        RtlCopyMemory(Date, Value.Full.Name, Value.Full.NameLength);
+        RtlCopyMemory(Names, (PUCHAR)&Value + Value.Full.DataOffset, Value.Full.DataLength);
+        if (EraParse(&Era, Date, Names))
+            EraInsert(&Era);
     }
-
-    NtClose(KeyHandle);
-
-    s_bIsGannenCached = TRUE;
-
-    return s_bFirstIsGannen;
-#endif
-}
-
-/*
- * SEE ALSO:
- * https://en.wikipedia.org/wiki/Japanese_era_name
- * https://learn.microsoft.com/en-us/windows/win32/intl/era-handling-for-the-japanese-calendar
- */
-static PCJAPANESE_ERA JapaneseEra_Load(DWORD *pdwCount)
-{
-#ifndef DONT_USE_REGISTRY
-    HANDLE KeyHandle;
-    DWORD dwIndex;
-    WCHAR szName[128], szValue[128];
-    JAPANESE_ERA *pEntry;
-    LPWSTR pch1, pch2, pch3, pch4;
-#endif
-
-    ASSERT(pdwCount != NULL);
-
-    /* return cache if any */
-    if (s_JapaneseEraCount != 0)
-    {
-        *pdwCount = s_JapaneseEraCount;
-        return s_JapaneseEraTable;
-    }
-
-#ifdef DONT_USE_REGISTRY
-    s_JapaneseEraCount = ARRAYSIZE(s_JapaneseEraTable);
-#else
-    /* init */
-    *pdwCount = 0;
-    RtlZeroMemory(&s_JapaneseEraTable, sizeof(s_JapaneseEraTable));
-
-    /* open registry key */
-    KeyHandle = NLS_RegOpenKey(NULL, L"\\Registry\\Machine\\System\\"
-        L"CurrentControlSet\\Control\\Nls\\Calendars\\Japanese\\Eras");
-    if (!KeyHandle)
-        return NULL;
-
-    /* for all values */
-    for (dwIndex = 0; dwIndex < JAPANESE_ERA_MAX; ++dwIndex)
-    {
-        pEntry = &s_JapaneseEraTable[dwIndex];
-
-        /* get name and data */
-        if (!NLS_RegEnumValue(KeyHandle, dwIndex, szName, sizeof(szName),
-                              szValue, sizeof(szValue)))
-        {
-            break;
-        }
-
-        /* split fields */
-        pch1 = szName;
-        pch2 = wcschr(pch1, L' ');
-        if (pch2 == NULL)
-        {
-            break;
-        }
-        *pch2++ = UNICODE_NULL;
-
-        pch3 = wcschr(pch2, L' ');
-        if (pch3 == NULL)
-        {
-            break;
-        }
-        *pch3++ = UNICODE_NULL;
-
-        pEntry->wYear = _wtoi(pch1);
-        pEntry->wMonth = _wtoi(pch2);
-        pEntry->wDay = _wtoi(pch3);
-        if (pEntry->wYear == 0 || pEntry->wMonth == 0 || pEntry->wDay == 0)
-        {
-            break;
-        }
-
-        /* split fields */
-        pch1 = szValue;
-        pch2 = wcschr(pch1, L'_');
-        if (pch2 == NULL)
-        {
-            break;
-        }
-        *pch2++ = UNICODE_NULL;
-
-        pch3 = wcschr(pch2, L'_');
-        if (pch3 == NULL)
-        {
-            break;
-        }
-        *pch3++ = UNICODE_NULL;
-
-        pch4 = wcschr(pch3, L'_');
-        if (pch4 == NULL)
-        {
-            break;
-        }
-        *pch4++ = UNICODE_NULL;
-
-        /* store */
-        RtlStringCbCopyW(pEntry->szEraName, sizeof(pEntry->szEraName), pch1);
-        RtlStringCbCopyW(pEntry->szEraAbbrev, sizeof(pEntry->szEraAbbrev), pch2);
-        RtlStringCbCopyW(pEntry->szEnglishEraName, sizeof(pEntry->szEnglishEraName), pch3);
-        RtlStringCbCopyW(pEntry->szEnglishEraAbbrev, sizeof(pEntry->szEnglishEraAbbrev), pch4);
-    }
-
-    /* close key */
-    NtClose(KeyHandle);
-
-    /* sort */
-    qsort(s_JapaneseEraTable, s_JapaneseEraCount, sizeof(JAPANESE_ERA),
-          JapaneseEra_Compare);
-
-    /* make cache */
-    s_JapaneseEraCount = dwIndex;
-#endif
-
-    *pdwCount = s_JapaneseEraCount;
-
-    return s_JapaneseEraTable;
-}
-
-PCJAPANESE_ERA JapaneseEra_GetTable(DWORD *pdwCount)
-{
-    PCJAPANESE_ERA pTable = JapaneseEra_Load(pdwCount);
-
-    if (pTable == NULL || *pdwCount == 0 || *pdwCount > JAPANESE_ERA_MAX)
-    {
-        *pdwCount = 0;
-        return NULL;
-    }
-    return pTable;
-}
-
-static BOOL JapaneseEra_ToSystemTime(PCJAPANESE_ERA pEra, LPSYSTEMTIME pst)
-{
-    ASSERT(pEra != NULL);
-    ASSERT(pst != NULL);
-
-    ZeroMemory(pst, sizeof(*pst));
-    pst->wYear = pEra->wYear;
-    pst->wMonth = pEra->wMonth;
-    pst->wDay = pEra->wDay;
+    if (Eras)
+        NtClose(Eras);
+    NtClose(Calendar);
     return TRUE;
 }
 
-PCJAPANESE_ERA JapaneseEra_Find(const SYSTEMTIME *pst OPTIONAL)
+PCJAPANESE_ERA
+JapaneseEra_GetTable(
+    _Out_ PDWORD Count)
 {
-    DWORD dwIndex, dwCount = 0;
-    PCJAPANESE_ERA pTable, pEntry, pPrevEntry = NULL;
-    SYSTEMTIME st1, st2;
-    FILETIME ft1, ft2;
-    LONG nCompare;
+    RtlRunOnceExecuteOnce(&EraOnce, EraLoad, NULL, NULL);
+    *Count = EraCount;
+    return EraCount ? EraTable : NULL;
+}
 
-    /* pst --> ft1 */
-    if (pst == NULL)
+BOOL
+JapaneseEra_IsFirstYearGannen(VOID)
+{
+    RtlRunOnceExecuteOnce(&EraOnce, EraLoad, NULL, NULL);
+    return !EraFirstYearIsNumber;
+}
+
+PCJAPANESE_ERA
+JapaneseEra_Find(
+    _In_opt_ const SYSTEMTIME *Time)
+{
+    PCJAPANESE_ERA Table;
+    SYSTEMTIME Now;
+    ULONG Ordinal;
+    DWORD Count;
+
+    if (!Time)
     {
-        GetLocalTime(&st1);
-        pst = &st1;
+        GetLocalTime(&Now);
+        Time = &Now;
     }
-    SystemTimeToFileTime(pst, &ft1);
-
-    /* load era table */
-    pTable = JapaneseEra_Load(&dwCount);
-    if (pTable == NULL || dwCount == 0 || dwCount > JAPANESE_ERA_MAX)
+    Ordinal = EraOrdinal(Time->wYear, Time->wMonth, Time->wDay);
+    Table = JapaneseEra_GetTable(&Count);
+    while (Count--)
     {
-        return NULL;
+        if (EraOrdinal(Table[Count].wYear, Table[Count].wMonth, Table[Count].wDay) <= Ordinal)
+            return &Table[Count];
     }
-
-    /* for all eras */
-    for (dwIndex = 0; dwIndex < dwCount; dwIndex++)
-    {
-        pEntry = &pTable[dwIndex];
-
-        /* pEntry --> st2 --> ft2 */
-        JapaneseEra_ToSystemTime(pEntry, &st2);
-        SystemTimeToFileTime(&st2, &ft2);
-
-        /* ft1 <=> ft2 */
-        nCompare = CompareFileTime(&ft1, &ft2);
-        if (nCompare == 0)
-            return pEntry;
-        if (nCompare < 0)
-            return pPrevEntry;
-        pPrevEntry = pEntry;
-    }
-
-    return pPrevEntry;
+    return NULL;
 }

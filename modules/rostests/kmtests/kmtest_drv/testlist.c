@@ -563,6 +563,8 @@ KMT_TESTFUNC Test_RtlImageKM;
 KMT_TESTFUNC Test_CrtSecureKM;
 KMT_TESTFUNC Test_CrtSecureKMNarrow;
 KMT_TESTFUNC Test_RtlQueryRegistryKM;
+KMT_TESTFUNC Test_RtlChunksKM;
+KMT_TESTFUNC Test_RtlImageResourcesKM;
 KMT_TESTFUNC Test_RtlRandomKM;
 KMT_TESTFUNC Test_ZwSystemInfoKM;
 KMT_TESTFUNC Test_KePulseWaiter;
@@ -741,6 +743,7 @@ KMT_TESTFUNC Test_RtlCmResource;
 KMT_TESTFUNC Test_RtlCompareAltitudesKM;
 KMT_TESTFUNC Test_RtlDirectoryEnumKM;
 KMT_TESTFUNC Test_RtlPrefixTableKM;
+KMT_TESTFUNC Test_RtlGenerate8dot3NameKM;
 KMT_TESTFUNC Test_RtlUnicodePrefixKM;
 KMT_TESTFUNC Test_RtlHeapKM;
 KMT_TESTFUNC Test_RtlOemCharacterKM;
@@ -1446,6 +1449,8 @@ const KMT_TEST TestList[] =
     { "CrtSecureKM",                        Test_CrtSecureKM },
     { "CrtSecureKMNarrow",                  Test_CrtSecureKMNarrow },
     { "RtlQueryRegistryKM",                 Test_RtlQueryRegistryKM },
+    { "RtlChunksKM",                        Test_RtlChunksKM },
+    { "RtlImageResourcesKM",                Test_RtlImageResourcesKM },
     { "RtlRandomKM",                        Test_RtlRandomKM },
     { "ZwDuplicateKM",                      Test_ZwDuplicateKM },
     { "ZwFileKM",                           Test_ZwFileKM },
@@ -1463,6 +1468,7 @@ const KMT_TEST TestList[] =
     { "RtlCompareAltitudesKM",              Test_RtlCompareAltitudesKM },
     { "RtlDirectoryEnumKM",                 Test_RtlDirectoryEnumKM },
     { "RtlPrefixTableKM",                   Test_RtlPrefixTableKM },
+    { "RtlGenerate8dot3NameKM",             Test_RtlGenerate8dot3NameKM },
     { "RtlUnicodePrefixKM",                 Test_RtlUnicodePrefixKM },
     { "RtlHeapKM",                            Test_RtlHeapKM },
     { "RtlOemCharacterKM",                    Test_RtlOemCharacterKM },

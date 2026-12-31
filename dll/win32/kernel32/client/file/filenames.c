@@ -62,6 +62,11 @@ CheckNameLegalDOS8Dot3A(LPCSTR Name, LPSTR OemName, DWORD Capacity, PBOOL HasSpa
     UNICODE_STRING Input;
     BOOL Result;
 
+    if (!Name)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
     if (!Basep8BitStringToDynamicUnicodeString(&Input, Name))
         return FALSE;
     Result = CheckNameLegalDOS8Dot3W(Input.Buffer, OemName, Capacity, HasSpaces, Legal);
@@ -151,7 +156,7 @@ BasepTempCandidate(PCWSTR Path, BOOL Create, PSTR AnsiOutput)
     if (AnsiOutput)
     {
         RtlInitUnicodeString(&Name, Path);
-        Status = BasepUnicodeStringTo8BitString(&Converted, &Name, FALSE);
+        Status = RtlUnicodeStringToAnsiString(&Converted, &Name, FALSE);
         if (!NT_SUCCESS(Status))
         {
             BaseSetLastNTError(Status);
@@ -175,12 +180,19 @@ BasepTempCandidate(PCWSTR Path, BOOL Create, PSTR AnsiOutput)
     return TRUE;
 }
 
+static BOOL
+BasepIsNameFree(PCWSTR Path)
+{
+    return GetFileAttributesW(Path) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND;
+}
+
 static UINT
 BasepTempFileName(PCWSTR Directory, PCWSTR Prefix, UINT Unique, PWSTR Output, PSTR AnsiOutput)
 {
-    FILETIME Now;
+    static LONG UsedIds;
     USHORT Id = (USHORT)Unique;
     ULONG Length = 0, Index, Attributes, Attempt;
+    DWORD Error;
 
     /* Allow a separator, three prefix characters, four hex digits,
      * the extension and the terminating NUL. */
@@ -217,22 +229,32 @@ BasepTempFileName(PCWSTR Directory, PCWSTR Prefix, UINT Unique, PWSTR Output, PS
         return BasepTempCandidate(Output, FALSE, AnsiOutput) ? Id : 0;
     }
 
-    /* CREATE_NEW reserves the name. A collision advances only the suffix. */
-    GetSystemTimeAsFileTime(&Now);
-    Id = (USHORT)Now.dwLowDateTime;
-    for (Attempt = 0; Attempt < MAXUSHORT; ++Attempt)
+    for (Attempt = 0; Attempt <= MAXUSHORT; ++Attempt)
     {
-        DWORD Error;
-
+        Id = (USHORT)(GetTickCount() + InterlockedIncrement(&UsedIds) - 1);
         if (!Id)
-            Id = 1;
+            continue;
         BasepFormatTempId(Output + Length, Id);
         if (BasepTempCandidate(Output, TRUE, AnsiOutput))
             return Id;
         Error = GetLastError();
-        if (Error != ERROR_FILE_EXISTS && Error != ERROR_ALREADY_EXISTS)
+        if (Error == ERROR_ACCESS_DENIED && BasepIsNameFree(Output))
+        {
+            /* A file that was being deleted may have gone away since; otherwise no other name will do */
+            if (BasepTempCandidate(Output, TRUE, AnsiOutput))
+                return Id;
+            Error = GetLastError();
+            if (Error == ERROR_ACCESS_DENIED && BasepIsNameFree(Output))
+            {
+                SetLastError(Error);
+                return 0;
+            }
+        }
+        if (Error != ERROR_FILE_EXISTS && Error != ERROR_ALREADY_EXISTS && Error != ERROR_ACCESS_DENIED)
+        {
+            SetLastError(Error);
             return 0;
-        ++Id;
+        }
     }
     SetLastError(ERROR_FILE_EXISTS);
     return 0;

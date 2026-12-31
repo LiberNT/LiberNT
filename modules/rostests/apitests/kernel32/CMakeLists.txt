@@ -1,4 +1,5 @@
 
+add_subdirectory(appcertdll)
 add_subdirectory(appinitdll)
 add_subdirectory(actctxdep)
 add_subdirectory(consoleversion)
@@ -10,6 +11,36 @@ add_subdirectory(werhandler)
 add_message_headers(ANSI FormatMessage.mc)
 
 list(APPEND SOURCE
+    ActCtxInformation.c
+    AppCompatCache.c
+    CodePageInfo.c
+    ComputerNames.c
+    DateAltCalendar.c
+    DosDevices.c
+    ErrorModes.c
+    FileApisCodePage.c
+    FileIdentity.c
+    FileInformationClasses.c
+    FileOperations.c
+    FinalPathDevices.c
+    FormatLimits.c
+    MemoryAndTopology.c
+    FileMappingAccess.c
+    ModuleFunctions.c
+    NamedPipeParameters.c
+    HandleFunctions.c
+    InformationClasses.c
+    NameErrors.c
+    NlsEnumerations.c
+    ProcessCertification.c
+    ProcessFunctions.c
+    ProcessImageAlias.c
+    ProcessPrograms.c
+    RaiseExceptionRecord.c
+    RtlActCtxParameters.c
+    StartupFunctions.c
+    SyncObjectParameters.c
+    PathFunctions.c
     CheckForReadOnlyResource.c
     CommReadTimeout.c
     ConsoleUnicodeInput.c
@@ -35,13 +66,19 @@ list(APPEND SOURCE
     ActCtxDependencyVersions.c
     AlternateComputerNames.c
     ReplacePartitionUnit.c
+    SystemMessages.c
     TerminateProcessOnMemoryExhaustion.c
+    ThreadActCtx.c
+    ThreadDescriptionLength.c
+    TimeZones.c
     UncachedReadAfterGrowth.c
     UniversalThunks.c
     LoadAppInitDlls.c
     ComPlusPackageInstallStatus.c
     IntegratedDisplaySize.c
     Mailslot.c
+    ThreadStacks.c
+    ThreadFunctions.c
     GlobalMemoryStatusVirtual.c
     MessageWaitingIndicator.c
     TermsrvAppInstallMode.c
@@ -98,6 +135,7 @@ list(APPEND SOURCE
     UnstartedThreadExit.c
     VerifyPackageNames.c
     VerifyVersion.c
+    VolumeNames.c
     ZeroFillExtend.c
     OplockCreate.c
     OplockFilter.c

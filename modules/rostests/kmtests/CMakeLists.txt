@@ -574,10 +574,13 @@ list(APPEND KMTEST_DRV_SOURCE
     rtl/RtlIsValidOemCharacter.c
     rtl/RtlModern.c
     rtl/RtlTokenMembership.c
+    rtl/RtlChunksKM.c
+    rtl/RtlImageResourcesKM.c
     rtl/RtlRandomKM.c
     rtl/RtlRangeList.c
     rtl/RtlCmResource.c
     rtl/RtlNameTablesKM.c
+    rtl/RtlGenerate8dot3NameKM.c
     rtl/RtlUnicodePrefixKM.c
     rtl/RtlHeapKM.c
     rtl/RtlOemCharacterKM.c

@@ -5,27 +5,13 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "precomp.h"
+#include "routes.h"
 
 PIP_INTERFACE Loopback;
-ULONGLONG TestClock;
-ULONG Changes, Allocations;
-BOOLEAN Fail;
+ULONG Changes;
 NEIGHBOR_CACHE_ENTRY Hops[4];
 
-PVOID TestAllocate(UINT Size)
-{
-    if (Fail) return NULL;
-    Allocations++;
-    return calloc(1, Size);
-}
-
-VOID TestFree(PVOID Pointer)
-{
-    ASSERT(Allocations && Pointer);
-    Allocations--;
-    free(Pointer);
-}
+VOID TiSignalChange(VOID) { Changes++; }
 
 BOOLEAN AddrIsEqual(PIP_ADDRESS A, PIP_ADDRESS B)
 {
@@ -45,18 +31,18 @@ KSPIN_LOCK NetTableListLock;
 ULONG References;
 BOOLEAN IPReferenceInterface(PIP_INTERFACE If)
 {
-    ASSERT(If);
+    HOST_CHECK(If);
     References++;
     return TRUE;
 }
 
-VOID IPDereferenceInterface(PIP_INTERFACE If) { ASSERT(If && References); References--; }
+VOID IPDereferenceInterface(PIP_INTERFACE If) { HOST_CHECK(If && References); References--; }
 UINT AddrCountPrefixBits(PIP_ADDRESS Mask) { return 0; }
 BOOLEAN HasPrefix(PIP_ADDRESS Address, PIP_ADDRESS Prefix, UINT Bits) { return FALSE; }
 
 PIP_INTERFACE AddrLocateInterface(PIP_ADDRESS A) { return IPLocateUnicastInterface(A); }
-VOID NBReferenceNeighbor(PNEIGHBOR_CACHE_ENTRY N) { ASSERT(N->RefCount > 0); N->RefCount++; }
-VOID NBDereferenceNeighbor(PNEIGHBOR_CACHE_ENTRY N) { ASSERT(N->RefCount > 1); N->RefCount--; }
+VOID NBReferenceNeighbor(PNEIGHBOR_CACHE_ENTRY N) { HOST_CHECK(N->RefCount > 0); N->RefCount++; }
+VOID NBDereferenceNeighbor(PNEIGHBOR_CACHE_ENTRY N) { HOST_CHECK(N->RefCount > 1); N->RefCount--; }
 
 PNEIGHBOR_CACHE_ENTRY NBLocateNeighbor(PIP_ADDRESS Address, PIP_INTERFACE If)
 {

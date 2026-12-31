@@ -95,6 +95,7 @@ list(APPEND SOURCE
     LdrBoundImports.c
     LdrEnumResources.c
     LdrFindResource_U.c
+    LdrResources.c
     LdrForwarderPath.c
     LdrInitOrder.c
     LdrGetProcedureAddress.c
@@ -146,6 +147,7 @@ list(APPEND SOURCE
     NtCreateKey.c
     NtCreateKeyCached.c
     NtCreateNamedPipeFile.c
+    NtCreateProcessEx.c
     NtCreateProfile.c
     NtCreateSection.c
     NtCreateSection_CachedRead.c
@@ -351,9 +353,15 @@ list(APPEND SOURCE
     RtlIpv6StringToAddressEx.c
     RtlNetworkAddress.c
     RtlRunOnce.c
+    RtlRandom.c
+    RtlResource.c
+    RtlStatusErrors.c
+    RtlChecksum.c
+    RtlCompression.c
     RtlSecurityObjects.c
     RtlSystemVolumeFolder.c
     RtlRXact.c
+    RtlPathNames.c
     RtlPrivileges.c
     RtlSecurityDescriptor.c
     RtlAcl.c
@@ -370,6 +378,7 @@ list(APPEND SOURCE
     RtlProcessParameters.c
     RtlRemoteCall.c
     ThreadPoolExit.c
+    TpActivationContext.c
     UserStackLayout.c
     RtlImageHeaders.c
     LdrVerifyImageMatchesChecksum.c

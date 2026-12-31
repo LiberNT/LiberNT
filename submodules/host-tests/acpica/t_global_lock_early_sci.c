@@ -5,45 +5,16 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdio.h>
+#define DEFINE_ACPI_GLOBALS
+#include "drivers/bus/acpi/acpica/events/evglock.c"
+#include <hostrt.h>
 
-#define __LIBERNT__ 1
-#define TRUE 1
-#define FALSE 0
-#define AE_OK 0
-#define AE_ERROR 1
-#define AE_NO_MEMORY 4
-#define AE_TIME 0x11
-#define AE_NO_HARDWARE_RESPONSE 0x18
-#define ACPI_EVENT_GLOBAL 1
-#define ACPI_NUM_FIXED_EVENTS 5
-#define ACPI_INTERRUPT_HANDLED 1
-#define ACPI_FAILURE(Status) ((Status) != AE_OK)
-#define ACPI_FUNCTION_TRACE(Name)
-#define return_ACPI_STATUS(Status) return (Status)
-#define ACPI_ERROR(Arguments)
-
-typedef unsigned int UINT32;
-typedef UINT32 ACPI_STATUS;
-typedef unsigned char BOOLEAN;
-typedef void *ACPI_SPINLOCK;
-typedef UINT32 (*ACPI_EVENT_HANDLER)(void *Context);
-typedef struct
-{
-    ACPI_EVENT_HANDLER Handler;
-    void *Context;
-} ACPI_FIXED_EVENT_HANDLER;
-
-static BOOLEAN AcpiGbl_ReducedHardware, AcpiGbl_UseGlobalLock, AcpiGbl_GlobalLockPresent, AcpiGbl_GlobalLockPending;
-static ACPI_SPINLOCK AcpiGbl_GlobalLockPendingLock;
-static ACPI_FIXED_EVENT_HANDLER AcpiGbl_FixedEventHandlers[ACPI_NUM_FIXED_EVENTS];
 static int LockStorage, Created, Deleted, Events, EventsWithoutLock, EventPending, Installs, Removals, BadDeletes;
 static ACPI_STATUS InstallResult, CreateResult, MutexResult, DisableResult;
 static BOOLEAN NoGlobalLock, ReducedHardware;
 static const char *Case;
-static int Checks, Failures;
 
-static ACPI_STATUS AcpiOsCreateLock(ACPI_SPINLOCK *Lock)
+ACPI_STATUS AcpiOsCreateLock(ACPI_SPINLOCK *Lock)
 {
     if (CreateResult != AE_OK)
         return CreateResult;
@@ -52,7 +23,7 @@ static ACPI_STATUS AcpiOsCreateLock(ACPI_SPINLOCK *Lock)
     return AE_OK;
 }
 
-static void AcpiOsDeleteLock(ACPI_SPINLOCK Lock)
+void AcpiOsDeleteLock(ACPI_SPINLOCK Lock)
 {
     if (Lock == &LockStorage)
         Deleted++;
@@ -60,16 +31,22 @@ static void AcpiOsDeleteLock(ACPI_SPINLOCK Lock)
         BadDeletes++;
 }
 
-static UINT32 AcpiEvGlobalLockHandler(void *Context)
+/* The handler takes the lock first, each time the event reaches it */
+ACPI_CPU_FLAGS AcpiOsAcquireLock(ACPI_SPINLOCK Lock)
 {
-    (void)Context;
     Events++;
-    if (!AcpiGbl_GlobalLockPendingLock)
+    if (!Lock)
         EventsWithoutLock++;
-    return ACPI_INTERRUPT_HANDLED;
+    return 0;
 }
 
-static ACPI_STATUS AcpiInstallFixedEventHandler(UINT32 Event, ACPI_EVENT_HANDLER Handler, void *Context)
+void AcpiOsReleaseLock(ACPI_SPINLOCK Lock, ACPI_CPU_FLAGS Flags) { }
+ACPI_STATUS AcpiOsSignalSemaphore(ACPI_SEMAPHORE Handle, UINT32 Units) { return AE_OK; }
+
+void ACPI_INTERNAL_VAR_XFACE AcpiError(const char *Module, UINT32 Line, const char *Format, ...) { }
+void ACPI_INTERNAL_VAR_XFACE AcpiWarning(const char *Module, UINT32 Line, const char *Format, ...) { }
+
+ACPI_STATUS AcpiInstallFixedEventHandler(UINT32 Event, ACPI_EVENT_HANDLER Handler, void *Context)
 {
     Installs++;
     if (InstallResult != AE_OK)
@@ -81,7 +58,7 @@ static ACPI_STATUS AcpiInstallFixedEventHandler(UINT32 Event, ACPI_EVENT_HANDLER
     return AE_OK;
 }
 
-static ACPI_STATUS AcpiRemoveFixedEventHandler(UINT32 Event, ACPI_EVENT_HANDLER Handler)
+ACPI_STATUS AcpiRemoveFixedEventHandler(UINT32 Event, ACPI_EVENT_HANDLER Handler)
 {
     (void)Handler;
     Removals++;
@@ -92,18 +69,7 @@ static ACPI_STATUS AcpiRemoveFixedEventHandler(UINT32 Event, ACPI_EVENT_HANDLER 
     return DisableResult;
 }
 
-#include "global_lock_code.h"
-
-#define CHECK(x) Check((x), #x, __LINE__)
-
-static void Check(int Passed, const char *What, int Line)
-{
-    Checks++;
-    if (Passed)
-        return;
-    Failures++;
-    printf("FAIL %s: %d: %s\n", Case, Line, What);
-}
+#define CHECK(x) HOST_CHECK_MSG(x, "%s: %s", Case, #x)
 
 static void CheckRemoval(ACPI_STATUS Result)
 {
@@ -215,6 +181,5 @@ int main(void)
     CHECK(Created == 0);
     CheckRemoval(AE_OK);
 
-    printf("%d checks, %d failed\n", Checks, Failures);
-    return Failures != 0;
+    return HOST_CHECK_DONE();
 }

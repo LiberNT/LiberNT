@@ -57,8 +57,8 @@ list(APPEND SOURCE
     bootstatus.c
     calendar.c
     resourcelength.c
-    compress.c
-    crc32.c
+    compression.c
+    checksum.c
     criticalsection.c
     dbgbuffer.c
     activeframe.c
@@ -66,7 +66,7 @@ list(APPEND SOURCE
     debugservice.c
     runencode.c
     processenv.c
-    error.c
+    statuserror.c
     raiseexception.c
     unhandledfilter.c
     findmessage.c
@@ -93,13 +93,13 @@ list(APPEND SOURCE
     prefixtable.c
     priv.c
     processorinfo.c
-    random.c
+    randomnumber.c
     rangeset.c
     rbtree.c
     regquery.c
     registrykeys.c
-    res.c
-    resource.c
+    imageresource.c
+    resourcelock.c
     rxact.c
     sd.c
     sectoken.c
@@ -113,6 +113,7 @@ list(APPEND SOURCE
     splay.c
     sxsmanifest.c
     sysvol.c
+    xpress.c
     zoneinfo.c
     tracedatabase.c
     codepages.c

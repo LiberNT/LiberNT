@@ -114,6 +114,54 @@ CheckSegmentTransfer(BOOL Write, BOOL Reserved)
     VirtualFree(Ptr64ToPtr(Segments[0].Buffer), 0, MEM_RELEASE);
 }
 
+static VOID
+CheckPartialMessage(BOOL WithRequest)
+{
+    OVERLAPPED Request = {0};
+    DWORD Count, Mode = PIPE_READMODE_MESSAGE, Total;
+    HANDLE Server, Client;
+    CHAR Name[64], Data[8];
+    BOOL Result;
+
+    StringCbPrintfA(Name, sizeof(Name), "\\\\.\\pipe\\FileTransfer%lu", GetCurrentProcessId());
+    Server = CreateNamedPipeA(Name, PIPE_ACCESS_OUTBOUND, PIPE_TYPE_MESSAGE, 1, 64, 64, 0, NULL);
+    ok(Server != INVALID_HANDLE_VALUE, "Cannot create the pipe, error %lu\n", GetLastError());
+    if (Server == INVALID_HANDLE_VALUE)
+        return;
+    Client = CreateFileA(Name, GENERIC_READ | FILE_WRITE_ATTRIBUTES, 0, NULL, OPEN_EXISTING,
+                         WithRequest ? FILE_FLAG_OVERLAPPED : 0, NULL);
+    ok(Client != INVALID_HANDLE_VALUE, "Cannot open the pipe, error %lu\n", GetLastError());
+    if (Client != INVALID_HANDLE_VALUE)
+    {
+        ok(SetNamedPipeHandleState(Client, &Mode, NULL, NULL), "Cannot select messages, error %lu\n", GetLastError());
+        ok(WriteFile(Server, "message", 7, &Total, NULL), "Cannot write, error %lu\n", GetLastError());
+
+        Count = 77;
+        Request.InternalHigh = 0x2468;
+        SetLastError(0x5678);
+        Result = ReadFile(Client, Data, 3, &Count, WithRequest ? &Request : NULL);
+        ok_eq_ulong(GetLastError(), ERROR_MORE_DATA);
+        ok_eq_bool(Result, FALSE);
+        ok_eq_ulong(Count, WithRequest ? 0 : 3);
+        if (WithRequest)
+        {
+            ok_eq_ulong((ULONG)Request.Internal, STATUS_BUFFER_OVERFLOW);
+            ok_eq_ulongptr(Request.InternalHigh, 3);
+            Result = GetOverlappedResult(Client, &Request, &Total, FALSE);
+            ok_eq_ulong(GetLastError(), ERROR_MORE_DATA);
+            ok_eq_bool(Result, FALSE);
+            ok_eq_ulong(Total, 3);
+        }
+
+        Count = 77;
+        Result = ReadFile(Client, Data, sizeof(Data), &Count, WithRequest ? &Request : NULL);
+        ok_eq_bool(Result, TRUE);
+        ok_eq_ulong(Count, 4);
+        CloseHandle(Client);
+    }
+    CloseHandle(Server);
+}
+
 START_TEST(FileTransfer)
 {
     CHAR Path[MAX_PATH];
@@ -128,6 +176,8 @@ START_TEST(FileTransfer)
     CheckSegmentTransfer(TRUE, FALSE);
     CheckSegmentTransfer(FALSE, TRUE);
     CheckSegmentTransfer(TRUE, TRUE);
+    CheckPartialMessage(FALSE);
+    CheckPartialMessage(TRUE);
 
     if (!GetTempFileNameA(".", "xfr", 0, Path))
     {

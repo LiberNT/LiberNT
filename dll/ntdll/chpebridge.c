@@ -17,6 +17,7 @@
 #include <ndk/dbgkfuncs.h>
 #include <ndk/pofuncs.h>
 #include <libernt/subsys/csr/csr.h>
+#include <libernt/subsys/sm/smmsg.h>
 #include <delayloadhandler.h>
 #include <evntprov.h>
 #include <math.h>
@@ -3043,6 +3044,89 @@ NTSTATUS NTAPI
 ChpeRtlRunOnceExecuteOnce(PRTL_RUN_ONCE RunOnce, PRTL_RUN_ONCE_INIT_FN InitFn, PVOID Parameter, PVOID *Context)
 {
     return RtlRunOnceExecuteOnce(RunOnce, InitFn, Parameter, Context);
+}
+
+NTSTATUS CDECL
+ChpeRtlInitializeSidEx(PSID Sid, PSID_IDENTIFIER_AUTHORITY IdentifierAuthority, UCHAR SubAuthorityCount, ...)
+{
+    va_list Arguments;
+    NTSTATUS Status;
+    ULONG Index;
+
+    Status = RtlInitializeSid(Sid, IdentifierAuthority, SubAuthorityCount);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wvarargs"
+#endif
+    va_start(Arguments, SubAuthorityCount);
+#ifdef __clang__
+#pragma clang diagnostic pop
+#endif
+    for (Index = 0; Index < SubAuthorityCount; Index++)
+        *RtlSubAuthoritySid(Sid, Index) = va_arg(Arguments, ULONG);
+    va_end(Arguments);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI RtlConnectToSm(PUNICODE_STRING SbApiPortName, HANDLE SbApiPort, ULONG ImageType, PHANDLE SmApiPort);
+NTSTATUS NTAPI RtlSendMsgToSm(HANDLE SmApiPort, PSM_API_MSG SmApiMsg);
+
+NTSTATUS NTAPI
+ChpeRtlConnectToSm(PUNICODE_STRING SbApiPortName, HANDLE SbApiPort, ULONG ImageType, PHANDLE SmApiPort)
+{
+    return RtlConnectToSm(SbApiPortName, SbApiPort, ImageType, SmApiPort);
+}
+
+NTSTATUS NTAPI
+ChpeRtlSendMsgToSm(HANDLE SmApiPort, PSM_API_MSG SmApiMsg)
+{
+    return RtlSendMsgToSm(SmApiPort, SmApiMsg);
+}
+
+#define CHPE_USER_PFN_DEFWINDOWPROC 4
+#define CHPE_USER_PFN_DIALOGWNDPROC 10
+
+/* The procedures belong to ARM64EC user32, which native code cannot call through a checked pointer. */
+static LRESULT
+ChpepCallUserProcedure(BOOLEAN Unicode, ULONG Index, HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    const VOID *ClientA;
+    const VOID *ClientW;
+    const VOID *ClientWorker;
+    WNDPROC Procedure;
+
+    if (!NT_SUCCESS(RtlRetrieveNtUserPfn(&ClientA, &ClientW, &ClientWorker)))
+        return 0;
+
+    Procedure = (WNDPROC)(ULONG_PTR)((const ULONG64 *)(Unicode ? ClientW : ClientA))[Index];
+    return Procedure ? Procedure(Window, Message, wParam, lParam) : 0;
+}
+
+LRESULT NTAPI
+ChpeNtdllDefWindowProc_A(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    return ChpepCallUserProcedure(FALSE, CHPE_USER_PFN_DEFWINDOWPROC, Window, Message, wParam, lParam);
+}
+
+LRESULT NTAPI
+ChpeNtdllDefWindowProc_W(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    return ChpepCallUserProcedure(TRUE, CHPE_USER_PFN_DEFWINDOWPROC, Window, Message, wParam, lParam);
+}
+
+LRESULT NTAPI
+ChpeNtdllDialogWndProc_A(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    return ChpepCallUserProcedure(FALSE, CHPE_USER_PFN_DIALOGWNDPROC, Window, Message, wParam, lParam);
+}
+
+LRESULT NTAPI
+ChpeNtdllDialogWndProc_W(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    return ChpepCallUserProcedure(TRUE, CHPE_USER_PFN_DIALOGWNDPROC, Window, Message, wParam, lParam);
 }
 
 NTSTATUS NTAPI

@@ -1,8 +1,11 @@
 /*
- * PROJECT:     LiberNT Runtime Library
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Privileges and self impersonation
- * COPYRIGHT:   Copyright 2026 LiberNT
+ * COPYRIGHT:         See COPYING in the top level directory
+ * PROJECT:           ReactOS system libraries
+ * FILE:              lib/rtl/priv.c
+ * PURPOSE:           Security related functions and Security Objects
+ * PROGRAMMER:        Eric Kohl
+ *                    Pierre Schweitzer (pierre@reactos.org)
+ * COPYRIGHT:         Copyright 2026 LiberNT
  */
 
 #include <rtl.h>

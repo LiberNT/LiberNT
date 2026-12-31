@@ -5,153 +5,103 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <ctype.h>
-#include <stdarg.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include "base/applications/cmdutils/replace/replace.c"
+#include "sdk/lib/conutils/stream_private.h"
+#include <hostkernel32.h>
 
-typedef int BOOL, HANDLE, INT;
-typedef uint32_t DWORD;
-typedef unsigned char *LPBYTE;
-typedef char TCHAR;
-
-typedef struct
-{
-    DWORD dwLowDateTime, dwHighDateTime;
-} FILETIME;
-
-enum { FALSE, TRUE };
 enum { Source = 1, Destination = 2 };
-enum { GENERIC_READ, GENERIC_WRITE, FILE_SHARE_READ, OPEN_EXISTING, CREATE_ALWAYS };
-enum
+
+CON_STREAM StdStreams[3];
+BOOL bCtrlBreak;
+static unsigned ReadMask, OpenMask, Mutations;
+static unsigned FailingFile;
+static const WCHAR *ErrorPath;
+
+VOID GetPathCase(TCHAR *Path, TCHAR *OutPath) { lstrcpyW(OutPath, Path); }
+BOOL IsExistingFile(LPCTSTR Path) { return Path[0] == L'd'; }
+INT FilePromptYNA(UINT Id) { HOST_CHECK_MSG(FALSE, "asked a question"); return PROMPT_NO; }
+DWORD WINAPI GetFileAttributesW(LPCWSTR Path) { return FILE_ATTRIBUTE_NORMAL; }
+BOOL WINAPI SetFileAttributesW(LPCWSTR Path, DWORD Attributes) { ++Mutations; return TRUE; }
+BOOL WINAPI DeleteFileW(LPCWSTR Path) { ++Mutations; return TRUE; }
+
+HANDLE WINAPI
+CreateFileW(LPCWSTR Path, DWORD Access, DWORD Sharing, LPSECURITY_ATTRIBUTES Security, DWORD Disposition, DWORD Flags, HANDLE Template)
 {
-    STRING_COPY_ERROR1, STRING_REPLACE_ERROR7, STRING_ERROR_OUT_OF_MEMORY,
-    STRING_REPLACE_HELP5, STRING_REPLACE_HELP9, STRING_REPLACE_HELP10, STRING_REPLACE_HELP11
-};
+    unsigned File = Path[0] == L's' ? Source : Destination;
 
-#define MAX_PATH 260
-#define FILE_ATTRIBUTE_NORMAL 0
-#define INVALID_HANDLE_VALUE (-1)
-#define _totupper toupper
-#define _tcscmp strcmp
-
-static unsigned ReadMask, OpenMask, Mutations, Failures, Checks;
-static HANDLE FailingHandle;
-static const TCHAR *ErrorPath;
-static const char *Case;
-
-static void
-Check(int Passed, const char *Description)
-{
-    ++Checks;
-    if (!Passed)
-    {
-        fprintf(stderr, "%s: %s\n", Case, Description);
-        ++Failures;
-    }
-}
-
-static void
-GetPathCase(const TCHAR *Path, TCHAR *Output)
-{
-    strcpy(Output, Path);
-}
-
-static HANDLE
-CreateFile(const TCHAR *Path, DWORD Access, DWORD Sharing, const void *Security,
-           DWORD Disposition, DWORD Attributes, const void *Template)
-{
-    HANDLE File = Path[0] == 's' ? Source : Destination;
     if (Disposition == CREATE_ALWAYS)
     {
         ++Mutations;
         return INVALID_HANDLE_VALUE;
     }
-    if (Disposition != OPEN_EXISTING || Access != GENERIC_READ || (OpenMask & File))
-        abort();
+    HOST_CHECK(Disposition == OPEN_EXISTING && Access == GENERIC_READ && !(OpenMask & File));
     OpenMask |= File;
-    return File;
+    return (HANDLE)(ULONG_PTR)File;
 }
 
-static void
-CloseHandle(HANDLE File)
+BOOL WINAPI
+CloseHandle(HANDLE Handle)
 {
-    if (!(OpenMask & File))
-        abort();
-    OpenMask &= ~File;
+    HOST_CHECK(OpenMask & (ULONG_PTR)Handle);
+    OpenMask &= ~(unsigned)(ULONG_PTR)Handle;
+    return TRUE;
 }
 
-static BOOL
-GetFileTime(HANDLE File, FILETIME *Created, FILETIME *Accessed, FILETIME *Written)
+BOOL WINAPI
+GetFileTime(HANDLE Handle, LPFILETIME Created, LPFILETIME Accessed, LPFILETIME Written)
 {
+    unsigned File = (unsigned)(ULONG_PTR)Handle;
     FILETIME Time = { File == Source ? 2 : 1, 0 };
-    if (!(OpenMask & File) || (ReadMask & File))
-        abort();
+
+    HOST_CHECK((OpenMask & File) && !(ReadMask & File));
     ReadMask |= File;
     if (Created)
         *Created = Time;
     if (Accessed)
         *Accessed = Time;
     *Written = Time;
-    return File != FailingHandle;
+    return File != FailingFile;
 }
 
-static INT
+LONG WINAPI
 CompareFileTime(const FILETIME *First, const FILETIME *Second)
 {
-    uint64_t A = ((uint64_t)First->dwHighDateTime << 32) | First->dwLowDateTime;
-    uint64_t B = ((uint64_t)Second->dwHighDateTime << 32) | Second->dwLowDateTime;
-    return (A > B) - (A < B);
+    HOST_CHECK(!First->dwHighDateTime && !Second->dwHighDateTime);
+    return (LONG)First->dwLowDateTime - (LONG)Second->dwLowDateTime;
 }
 
-static void
-ConOutResPrintf(unsigned Message, ...)
+INT __cdecl
+ConResPrintf(PCON_STREAM Stream, UINT Id, ...)
 {
     va_list Arguments;
-    if (Message == STRING_COPY_ERROR1)
+
+    if (Id == STRING_COPY_ERROR1)
     {
-        va_start(Arguments, Message);
-        ErrorPath = va_arg(Arguments, TCHAR *);
+        va_start(Arguments, Id);
+        ErrorPath = va_arg(Arguments, const WCHAR *);
         va_end(Arguments);
     }
+    return 0;
 }
 
-#define IsExistingFile(Path) ((Path)[0] == 'd')
-#define GetFileAttributes(Path) ((void)(Path), FILE_ATTRIBUTE_NORMAL)
-#define SetFileAttributes(Path, Attributes) ((void)(Path), (void)(Attributes), ++Mutations)
-#define DeleteFile(Path) ((void)(Path), ++Mutations)
-#define FilePromptYNA(...) (abort(), FALSE)
-#define VirtualAlloc(...) (abort(), (LPBYTE)NULL)
-#define VirtualFree(...) abort()
-#define SetFileTime(...) abort()
-#define ReadFile(...) abort()
-#define WriteFile(...) abort()
-#define ConOutResPuts(...) abort()
-#define bCtrlBreak FALSE
-
-#include "replace_time.h"
-
 static void
-TestReadFailure(const char *Name, HANDLE File, DWORD Flags, unsigned ExpectedReads)
+TestReadFailure(const char *Name, unsigned File, DWORD Flags, unsigned ExpectedReads)
 {
-    TCHAR SourcePath[MAX_PATH] = "src";
-    TCHAR DestinationPath[MAX_PATH] = "dst";
+    WCHAR SourcePath[MAX_PATH] = L"src";
+    WCHAR DestinationPath[MAX_PATH] = L"dst";
     BOOL DoMore = TRUE;
     INT Copied;
 
-    Case = Name;
-    FailingHandle = File;
+    FailingFile = File;
     ReadMask = OpenMask = Mutations = 0;
     ErrorPath = NULL;
     Copied = replace(SourcePath, DestinationPath, Flags, &DoMore);
-    Check(Copied == 0, "reported a replacement");
-    Check(ReadMask == ExpectedReads, "unexpected timestamp reads");
-    Check(OpenMask == 0, "left a file open");
-    Check(Mutations == 0, "attempted to modify the destination after a failed timestamp read");
-    Check(DoMore, "prevented later files from being processed");
-    Check(ErrorPath == (File == Source ? SourcePath : DestinationPath), "reported the wrong file");
+    HOST_CHECK_MSG(Copied == 0, "%s: reported a replacement", Name);
+    HOST_CHECK_MSG(ReadMask == ExpectedReads, "%s: unexpected time reads", Name);
+    HOST_CHECK_MSG(OpenMask == 0, "%s: left a file open", Name);
+    HOST_CHECK_MSG(Mutations == 0, "%s: changed the destination", Name);
+    HOST_CHECK_MSG(DoMore, "%s: ended the remaining work", Name);
+    HOST_CHECK_MSG(ErrorPath == (File == Source ? SourcePath : DestinationPath), "%s: reported the wrong file", Name);
 }
 
 int
@@ -159,8 +109,6 @@ main(void)
 {
     TestReadFailure("source time in replace", Source, REPLACE_READ_ONLY, Source);
     TestReadFailure("source time in update", Source, REPLACE_UPDATE | REPLACE_READ_ONLY, Source);
-    TestReadFailure("destination time in update", Destination, REPLACE_UPDATE | REPLACE_READ_ONLY,
-                    Source | Destination);
-    printf("cmdutils.replace_time: %u checks, %u failures\n", Checks, Failures);
-    return Failures != 0;
+    TestReadFailure("destination time in update", Destination, REPLACE_UPDATE | REPLACE_READ_ONLY, Source | Destination);
+    return HOST_CHECK_DONE();
 }

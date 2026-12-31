@@ -93,7 +93,7 @@ static void Queue(ULONG Flags)
 static void Over(PCONNECTION_ENDPOINT Connection)
 {
     HOST_CHECK(Connection->SocketContext == NULL);
-    HOST_CHECK_MSG(Connection->References == 1, "%d references left", Connection->References);
+    HOST_CHECK_MSG(Connection->RefCount == 1, "%d references left", Connection->RefCount);
     HOST_CHECK(Ends == 1);
     HOST_CHECK(IsListEmpty(&Connection->WfpInjectQueue));
     HOST_CHECK(Entries == 0);
@@ -211,7 +211,7 @@ static void EndSendOnly(void)
     HOST_CHECK(Connection.SocketContext == Pcb);
     HOST_CHECK(!Connection.ReceiveShutdown);
     HOST_CHECK(Ends == 0);
-    HOST_CHECK(Connection.References == 1);
+    HOST_CHECK(Connection.RefCount == 1);
     ClosePcb(Pcb);
 }
 
@@ -380,7 +380,7 @@ static void RetrySend(void)
 
     Connection.ReceiveShutdown = TRUE;
     Close(&Connection);
-    HOST_CHECK(Connection.WfpLingering && Connection.References == 2);
+    HOST_CHECK(Connection.WfpLingering && Connection.RefCount == 2);
     RetryFin(&Connection, WFP_SHIM_STREAM_SEND, Flood, 100);
     Take(Pcb);
     HOST_CHECK(Sent == 100 && !Wrong && Fins == 1 && Pcb->state == LAST_ACK);
@@ -402,7 +402,7 @@ static void DropFin(int ShutdownFirst, int QueuedData)
     {
         HOST_CHECK(ShutdownSend(&Connection) == STATUS_ACCESS_DENIED);
         HOST_CHECK(Connection.ReceiveShutdown && Connection.ReceiveShutdownStatus == STATUS_CONNECTION_ABORTED);
-        HOST_CHECK(Ends == 1 && Connection.References == 1);
+        HOST_CHECK(Ends == 1 && Connection.RefCount == 1);
     }
     CloseStream(&Connection);
     HOST_CHECK(Classified == 1 && ClassifiedFlags == (WFP_SHIM_STREAM_SEND | WFP_SHIM_STREAM_DISCONNECT));
@@ -411,7 +411,7 @@ static void DropFin(int ShutdownFirst, int QueuedData)
     HOST_CHECK(!QueuedData || (Completed == 1 && CompletedStatus == STATUS_CONNECTION_ABORTED));
     Over(&Connection);
     CloseStream(&Connection);
-    HOST_CHECK(Ends == 1 && Connection.References == 1);
+    HOST_CHECK(Ends == 1 && Connection.RefCount == 1);
     if (Active(Pcb))
     {
         LibTCPWfpFlushInjections(&Connection, STATUS_CONNECTION_ABORTED);
@@ -452,7 +452,7 @@ static void DropWhileLingering(void)
     struct tcp_pcb *Pcb = Start(&Connection, ESTABLISHED, TRUE);
 
     Close(&Connection);
-    HOST_CHECK(Connection.References == 2 && Connection.WfpLingering);
+    HOST_CHECK(Connection.RefCount == 2 && Connection.WfpLingering);
     Pcb->state = CLOSE_WAIT;
     Answer = WfpShimStreamDrop;
     HOST_CHECK(StreamReceive(&Connection, Pcb, NULL, ERR_OK) == ERR_ABRT);

@@ -5,362 +5,668 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "drivers/filesystems/ntfs_new/ntfspch.h"
+#include "drivers/filesystems/ntfs_new/txf.c"
 #include <hostrt.h>
-#include "txf_types.h"
 
-typedef enum
+#define DEVICE L"\\Device\\Disk"
+#define STAGING NTFS_TXF_STAGING_ROOT
+#define LOG STAGING L"\\1.log"
+#define FAILURE STATUS_IO_DEVICE_ERROR
+
+/* One name of a file, or a directory */
+typedef struct
 {
-    NoFailure,
-    DeviceName,
-    OpenStaging,
-    Enumerate,
-    ReadLog,
-    QueryFirst,
-    DeleteFirst,
-    DeleteSecond,
-    Flush,
-    RemoveLog,
-    BadLog,
-    UnknownState,
-    NoStaging,
-    NoEntries,
-    StartTransaction,
-    FailSweep,
-    QueryTarget,
-    ApplyFailed
-} FAILURE;
+    BOOLEAN Used, Directory;
+    WCHAR Path[48];
+    ULONGLONG Id;
+    ULONG Size;
+    UCHAR Data[2048];
+} NODE;
 
-static const UNICODE_STRING Source = RTL_CONSTANT_STRING(L"\\a");
-static const UNICODE_STRING Target = RTL_CONSTANT_STRING(L"\\b");
-static const UNICODE_STRING Staged = RTL_CONSTANT_STRING(NTFS_TXF_STAGING_ROOT L"\\1.tmp");
+typedef struct
+{
+    NODE *Node;
+    ULONG Cursor;
+    BOOLEAN Delete;
+} OPEN;
+
+static NODE Nodes[16];
+static OPEN Opens[8];
 static VolumeContextBlock Volume;
-static DEVICE_OBJECT Device;
-static FAILURE Failure;
-static BOOLEAN LogPresent, Present[2], Locked, Prepared, Replaced;
-static ULONG Sweeps, Discards, Opens, Closes, Applied[2];
-static ULONG Moves, Links, Copies, Flushes;
+static int Disk;
+static VPB Vpb = { .RealDevice = (PVOID)&Disk };
+static DEVICE_OBJECT Device = { .Vpb = &Vpb };
+static SE_EXPORTS Exports;
+PSE_EXPORTS SeExports = &Exports;
+static ULONG Calls, FailCall;
+static BOOLEAN Locked, Unwritten, StartTransaction, PoolFailed;
+/* The changes the log has, and what is wrong with the names of one of them */
+static ULONG LoggedKinds = 0x3F;
+static PCWSTR WrongName, WrongSource;
+
+static BOOLEAN Fails(VOID)
+{
+    HOST_CHECK(Locked && Volume.TxfRecoveryThread == PsGetCurrentThread());
+    return ++Calls == FailCall;
+}
+
+static NODE *Find(PCUNICODE_STRING Path)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < ARRAYSIZE(Nodes); Index++)
+    {
+        UNICODE_STRING Name;
+
+        RtlInitUnicodeString(&Name, Nodes[Index].Path);
+        if (Nodes[Index].Used && RtlEqualUnicodeString(Path, &Name, TRUE))
+            return &Nodes[Index];
+    }
+    return NULL;
+}
+
+static NODE *Lookup(PCWSTR Path)
+{
+    UNICODE_STRING Name;
+
+    RtlInitUnicodeString(&Name, Path);
+    return Find(&Name);
+}
+
+static NODE *Add(PCUNICODE_STRING Path, ULONGLONG Id, BOOLEAN Directory)
+{
+    NODE *Node = Nodes;
+
+    while (Node->Used)
+        HOST_CHECK(++Node < Nodes + ARRAYSIZE(Nodes));
+    RtlZeroMemory(Node, sizeof(*Node));
+    HOST_CHECK(Path->Length < sizeof(Node->Path));
+    RtlCopyMemory(Node->Path, Path->Buffer, Path->Length);
+    Node->Used = TRUE;
+    Node->Directory = Directory;
+    Node->Id = Id;
+    return Node;
+}
+
+static NODE *AddFile(PCWSTR Path, ULONGLONG Id, UCHAR Data)
+{
+    UNICODE_STRING Name;
+    NODE *Node;
+
+    RtlInitUnicodeString(&Name, Path);
+    Node = Add(&Name, Id, Data == 0);
+    Node->Size = Data != 0;
+    Node->Data[0] = Data;
+    return Node;
+}
+
+static NTSTATUS OpenNode(NODE *Node, ULONG Options, PHANDLE Handle)
+{
+    OPEN *Open = Opens;
+
+    if (!Node)
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    if ((Options & FILE_DIRECTORY_FILE) && !Node->Directory)
+        return STATUS_NOT_A_DIRECTORY;
+    if ((Options & FILE_NON_DIRECTORY_FILE) && Node->Directory)
+        return STATUS_FILE_IS_A_DIRECTORY;
+    while (Open->Node)
+        HOST_CHECK(++Open < Opens + ARRAYSIZE(Opens));
+    RtlZeroMemory(Open, sizeof(*Open));
+    Open->Node = Node;
+    *Handle = Open;
+    return STATUS_SUCCESS;
+}
 
 VOID FASTCALL ExfAcquirePushLockExclusive(PEX_PUSH_LOCK Lock)
 {
+    if (Lock == &Volume.MetadataGate)
+        return;
     HOST_CHECK(Lock == &Volume.TxfStagingLock && !Locked);
     Locked = TRUE;
-    if (Failure == StartTransaction)
+    if (StartTransaction)
         Volume.TxfActiveCount = 1;
 }
 
 VOID FASTCALL ExfReleasePushLockExclusive(PEX_PUSH_LOCK Lock)
 {
+    if (Lock == &Volume.MetadataGate)
+        return;
     HOST_CHECK(Lock == &Volume.TxfStagingLock && Locked);
     Locked = FALSE;
 }
 
-static NTSTATUS NtfsTxfEnsureDeviceName(PVolumeContextBlock V, PDEVICE_OBJECT D)
+/* The driver writes and checks the log with the same routine, so any sum over all bytes does */
+ULONG NTAPI RtlComputeCrc32(ULONG Sum, const UCHAR *Data, ULONG Length)
 {
-    HOST_CHECK(Locked && V == &Volume && D == &Device);
-    return Failure == DeviceName ? STATUS_INSUFFICIENT_RESOURCES : STATUS_SUCCESS;
+    while (Length--)
+        Sum = Sum * 31 + *Data++;
+    return Sum;
 }
 
-static NTSTATUS NtfsTxfOpenStaging(PVolumeContextBlock V, BOOLEAN Create, PHANDLE Handle)
+BOOLEAN NtfsVolumeIsReadOnly(PNtfsVolume Vol) { return FALSE; }
+PNtfsMasterFileTable NtfsVolumeGetMft(PNtfsVolume Vol) { return NULL; }
+VOID NtfsFileRecordDestroy(PNtfsFileRecord Record) { }
+
+NTSTATUS NtfsMasterFileTableGetFileRecordFromQueryEx(PNtfsMasterFileTable Mft, PWCHAR Path, ULONG Length,
+                                                     BOOLEAN Reparse, PULONG Remaining, PNtfsFileRecord *Record)
 {
-    HOST_CHECK(Locked && !Create && Volume.TxfRecoveryThread == PsGetCurrentThread());
-    if (Failure == OpenStaging)
-        return STATUS_DEVICE_NOT_READY;
-    if (Failure == NoStaging)
-        return STATUS_OBJECT_NAME_NOT_FOUND;
-    *Handle = &Device;
-    Opens++;
+    UNICODE_STRING Name = { Length * sizeof(WCHAR), Length * sizeof(WCHAR), Path };
+
+    *Record = (PVOID)Find(&Name);
+    return *Record ? STATUS_SUCCESS : STATUS_OBJECT_NAME_NOT_FOUND;
+}
+
+NTSTATUS NtfsFlushVolume(PVolumeContextBlock VolCB, BOOLEAN Purge)
+{
+    HOST_CHECK(!Purge);
+    if (Fails())
+        return FAILURE;
+    Unwritten = FALSE;
     return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI ObQueryNameString(PVOID Object, POBJECT_NAME_INFORMATION Name, ULONG Length, PULONG ReturnLength)
+{
+    HOST_CHECK(Object == &Disk);
+    if (Fails())
+        return FAILURE;
+    RtlInitUnicodeString(&Name->Name, DEVICE);
+    return STATUS_SUCCESS;
+}
+
+ULONG NTAPI RtlLengthSid(PSID Sid) { return 12; }
+NTSTATUS NTAPI RtlCreateSecurityDescriptor(PSECURITY_DESCRIPTOR Descriptor, ULONG Revision) { return STATUS_SUCCESS; }
+NTSTATUS NTAPI RtlCreateAcl(PACL Acl, ULONG Length, ULONG Revision) { return STATUS_SUCCESS; }
+NTSTATUS NTAPI RtlAddAccessAllowedAceEx(PACL Acl, ULONG Revision, ULONG Flags, ACCESS_MASK Access, PSID Sid) { return STATUS_SUCCESS; }
+NTSTATUS NTAPI RtlSetDaclSecurityDescriptor(PSECURITY_DESCRIPTOR Descriptor, BOOLEAN Present, PACL Dacl, BOOLEAN Defaulted) { return STATUS_SUCCESS; }
+NTSTATUS NTAPI RtlSetOwnerSecurityDescriptor(PSECURITY_DESCRIPTOR Descriptor, PSID Owner, BOOLEAN Defaulted) { return STATUS_SUCCESS; }
+NTSTATUS NTAPI RtlSetControlSecurityDescriptor(PSECURITY_DESCRIPTOR Descriptor, SECURITY_DESCRIPTOR_CONTROL Mask, SECURITY_DESCRIPTOR_CONTROL Bits) { return STATUS_SUCCESS; }
+NTSTATUS NTAPI ZwSetSecurityObject(HANDLE Handle, SECURITY_INFORMATION Information, PSECURITY_DESCRIPTOR Descriptor) { return Fails() ? FAILURE : STATUS_SUCCESS; }
+
+NTSTATUS NTAPI IoCreateFile(PHANDLE Handle, ACCESS_MASK Access, POBJECT_ATTRIBUTES Object, PIO_STATUS_BLOCK Io,
+                            PLARGE_INTEGER Allocation, ULONG Attributes, ULONG Share, ULONG Disposition, ULONG Options,
+                            PVOID Ea, ULONG EaLength, CREATE_FILE_TYPE Type, PVOID Extra, ULONG IoOptions)
+{
+    static const UNICODE_STRING Prefix = RTL_CONSTANT_STRING(DEVICE);
+    UNICODE_STRING Path = *Object->ObjectName;
+
+    HOST_CHECK(RtlPrefixUnicodeString(&Prefix, &Path, TRUE) && Disposition == FILE_OPEN);
+    if (Fails())
+        return FAILURE;
+    /* The open comes back to the driver on this thread */
+    HOST_CHECK(NtfsTxfRecoverIfPending(&Volume, &Device) == STATUS_SUCCESS);
+    Path.Buffer += Prefix.Length / sizeof(WCHAR);
+    Path.Length -= Prefix.Length;
+    return OpenNode(Find(&Path), Options, Handle);
+}
+
+NTSTATUS NTAPI ZwCreateFile(PHANDLE Handle, ACCESS_MASK Access, POBJECT_ATTRIBUTES Object, PIO_STATUS_BLOCK Io,
+                            PLARGE_INTEGER Allocation, ULONG Attributes, ULONG Share, ULONG Disposition, ULONG Options,
+                            PVOID Ea, ULONG EaLength)
+{
+    ULONG Index;
+
+    HOST_CHECK((Options & FILE_OPEN_BY_FILE_ID) && Object->ObjectName->Length == sizeof(ULONGLONG));
+    if (Fails())
+        return FAILURE;
+    for (Index = 0; Index < ARRAYSIZE(Nodes); Index++)
+    {
+        if (Nodes[Index].Used && Nodes[Index].Id == *(PULONGLONG)Object->ObjectName->Buffer)
+            return OpenNode(&Nodes[Index], Options, Handle);
+    }
+    return STATUS_INVALID_PARAMETER;
 }
 
 NTSTATUS NTAPI ZwClose(HANDLE Handle)
 {
-    HOST_CHECK(Handle == &Device && Locked);
-    Closes++;
+    OPEN *Open = Handle;
+
+    HOST_CHECK(Open->Node && Open->Node->Used);
+    if (Open->Delete)
+        Open->Node->Used = FALSE;
+    Open->Node = NULL;
     return STATUS_SUCCESS;
 }
+
+NTSTATUS NTAPI ZwQueryInformationFile(HANDLE Handle, PIO_STATUS_BLOCK Io, PVOID Data, ULONG Length,
+                                      FILE_INFORMATION_CLASS Class)
+{
+    NODE *Node = ((OPEN *)Handle)->Node;
+
+    if (Fails())
+        return FAILURE;
+    RtlZeroMemory(Data, min(Length, sizeof(FILE_BASIC_INFORMATION)));
+    Io->Information = Length;
+    switch (Class)
+    {
+        case FileStandardInformation:
+            ((PFILE_STANDARD_INFORMATION)Data)->EndOfFile.QuadPart = Node->Size;
+            ((PFILE_STANDARD_INFORMATION)Data)->Directory = Node->Directory;
+            break;
+        case FileInternalInformation:
+            ((PFILE_INTERNAL_INFORMATION)Data)->IndexNumber.QuadPart = Node->Id;
+            break;
+        case FileBasicInformation:
+            break;
+        case FileStreamInformation:
+            Io->Information = 0;
+            break;
+        case FileNameInformation:
+            ((PFILE_NAME_INFORMATION)Data)->FileNameLength = wcslen(Node->Path) * sizeof(WCHAR);
+            RtlCopyMemory(((PFILE_NAME_INFORMATION)Data)->FileName, Node->Path, wcslen(Node->Path) * sizeof(WCHAR));
+            break;
+        default:
+            HostFail("queried class %u", Class);
+    }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS SetName(NODE *Node, PFILE_RENAME_INFORMATION Rename, BOOLEAN Link)
+{
+    PCWSTR Parent = ((OPEN *)Rename->RootDirectory)->Node->Path;
+    WCHAR Buffer[ARRAYSIZE(Node->Path)] = { 0 };
+    UNICODE_STRING Path = { 0, sizeof(Buffer), Buffer };
+    UNICODE_STRING Leaf = { (USHORT)Rename->FileNameLength, (USHORT)Rename->FileNameLength, Rename->FileName };
+
+    HOST_CHECK(!Rename->ReplaceIfExists);
+    RtlAppendUnicodeToString(&Path, Parent);
+    if (Parent[1])
+        RtlAppendUnicodeToString(&Path, L"\\");
+    RtlAppendUnicodeStringToString(&Path, &Leaf);
+    if (Find(&Path))
+        return STATUS_OBJECT_NAME_COLLISION;
+    if (Link)
+        Add(&Path, Node->Id, FALSE);
+    else
+        RtlCopyMemory(Node->Path, Buffer, sizeof(Buffer));
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI ZwSetInformationFile(HANDLE Handle, PIO_STATUS_BLOCK Io, PVOID Data, ULONG Length,
+                                    FILE_INFORMATION_CLASS Class)
+{
+    OPEN *Open = Handle;
+
+    if (Fails())
+        return FAILURE;
+    if (Class == FileDispositionInformation && Open->Node == Lookup(LOG))
+        HOST_CHECK_MSG(!Unwritten, "the log goes before the disk has what it describes");
+    Unwritten = TRUE;
+    switch (Class)
+    {
+        case FileDispositionInformation:
+            Open->Delete = ((PFILE_DISPOSITION_INFORMATION)Data)->DeleteFile;
+            return STATUS_SUCCESS;
+        case FileRenameInformation:
+        case FileLinkInformation:
+            return SetName(Open->Node, Data, Class == FileLinkInformation);
+        case FileEndOfFileInformation:
+            Open->Node->Size = ((PFILE_END_OF_FILE_INFORMATION)Data)->EndOfFile.LowPart;
+            return STATUS_SUCCESS;
+        case FileBasicInformation:
+            return STATUS_SUCCESS;
+        default:
+            HostFail("set class %u", Class);
+    }
+}
+
+NTSTATUS NTAPI ZwReadFile(HANDLE Handle, HANDLE Event, PIO_APC_ROUTINE Callback, PVOID Context, PIO_STATUS_BLOCK Io,
+                          PVOID Data, ULONG Length, PLARGE_INTEGER Offset, PULONG Key)
+{
+    NODE *Node = ((OPEN *)Handle)->Node;
+
+    if (Fails())
+        return FAILURE;
+    if (Offset->QuadPart >= Node->Size)
+        return STATUS_END_OF_FILE;
+    Io->Information = min(Length, Node->Size - Offset->LowPart);
+    RtlCopyMemory(Data, Node->Data + Offset->LowPart, Io->Information);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI ZwWriteFile(HANDLE Handle, HANDLE Event, PIO_APC_ROUTINE Callback, PVOID Context, PIO_STATUS_BLOCK Io,
+                           PVOID Data, ULONG Length, PLARGE_INTEGER Offset, PULONG Key)
+{
+    NODE *Node = ((OPEN *)Handle)->Node;
+
+    if (Fails())
+        return FAILURE;
+    HOST_CHECK(Offset->QuadPart + Length <= sizeof(Node->Data));
+    RtlCopyMemory(Node->Data + Offset->LowPart, Data, Length);
+    Node->Size = max(Node->Size, Offset->LowPart + Length);
+    Io->Information = Length;
+    Unwritten = TRUE;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI ZwFlushBuffersFile(HANDLE Handle, PIO_STATUS_BLOCK Io) { return Fails() ? FAILURE : STATUS_SUCCESS; }
 
 NTSTATUS NTAPI ZwQueryDirectoryFile(HANDLE Handle, HANDLE Event, PIO_APC_ROUTINE Callback, PVOID Context,
                                     PIO_STATUS_BLOCK Io, PVOID Data, ULONG Size, FILE_INFORMATION_CLASS Class,
                                     BOOLEAN Single, PUNICODE_STRING Pattern, BOOLEAN Restart)
 {
     PFILE_DIRECTORY_INFORMATION Entry = Data;
-    static const WCHAR Name[] = L"1.log";
+    OPEN *Open = Handle;
+    ULONG Parent = wcslen(Open->Node->Path);
+    PCWSTR Name = NULL;
 
-    HOST_CHECK(Locked && Handle == &Device && Single && Restart);
-    if (Failure == Enumerate)
-        return STATUS_IO_DEVICE_ERROR;
-    if (Failure == NoEntries)
+    HOST_CHECK(Class == FileDirectoryInformation && Single && !Pattern && Open->Node->Directory);
+    if (Fails())
+        return FAILURE;
+    if (Restart)
+        Open->Cursor = 0;
+    RtlZeroMemory(Entry, sizeof(*Entry));
+    while (!Name && Open->Cursor < ARRAYSIZE(Nodes) + 2)
+    {
+        NODE *Node = &Nodes[Open->Cursor - 2];
+
+        if (Open->Cursor < 2)
+            Name = Open->Cursor ? L".." : L".";
+        else if (Node->Used && !_wcsnicmp(Node->Path, Open->Node->Path, Parent) && Node->Path[Parent] == L'\\' &&
+                 !wcschr(Node->Path + Parent + 1, L'\\'))
+            Name = Node->Path + Parent + 1;
+        if (Name)
+            Entry->FileAttributes = Open->Cursor < 2 || Node->Directory ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
+        Open->Cursor++;
+    }
+    if (!Name)
         return STATUS_NO_MORE_FILES;
-    if (!LogPresent)
-        return STATUS_NO_SUCH_FILE;
-    Entry->FileAttributes = FILE_ATTRIBUTE_NORMAL;
-    Entry->FileNameLength = sizeof(Name) - sizeof(WCHAR);
+    Entry->FileNameLength = wcslen(Name) * sizeof(WCHAR);
     RtlCopyMemory(Entry->FileName, Name, Entry->FileNameLength);
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS NtfsTxfReadLog(PVolumeContextBlock V, PCUNICODE_STRING Path,
-                               PNTFS_TXF_LOG_HEADER *Log, PULONG Size)
+static VOID Change(PNTFS_TXF_TRANSACTION Txf, PNTFS_TXF_CHANGE Entry, NTFS_TXF_KIND Kind, ULONGLONG Id, PCWSTR Name,
+                   PCWSTR From, PCWSTR Physical)
 {
-    ULONG Step = NtfsTxfLogRecordSize(2 * sizeof(WCHAR), 0, 0);
+    if (!(LoggedKinds & (1u << Kind)))
+        return;
+    RtlZeroMemory(Entry, sizeof(*Entry));
+    Entry->Kind = Kind;
+    if (WrongName)
+        Name = WrongName;
+    if (WrongSource)
+        From = *WrongSource ? WrongSource : NULL;
+    Entry->Identity = Id;
+    RtlInitUnicodeString(&Entry->Name, Name);
+    RtlInitUnicodeString(&Entry->Source, From);
+    RtlInitUnicodeString(&Entry->Physical, Physical);
+    InsertTailList(&Txf->Changes, &Entry->Link);
+}
+
+/* The volume as a crash leaves it: a log of one change of each kind and the staged files it names */
+static PNTFS_TXF_LOG_HEADER Crash(ULONG State)
+{
+    NTFS_TXF_TRANSACTION Txf = { .VolCB = &Volume };
+    NTFS_TXF_CHANGE Changes[6];
+    NODE *Log;
+
+    RtlZeroMemory(Nodes, sizeof(Nodes));
+    AddFile(L"\\", 5, 0);
+    AddFile(STAGING, 6, 0);
+    AddFile(STAGING L"\\1.tmp", 11, 'c');
+    AddFile(STAGING L"\\2.tmp", 21, 'n');
+    AddFile(STAGING L"\\3.tmp", 31, 'x');
+    AddFile(L"\\shadow", 12, 'o');
+    AddFile(L"\\gone", 13, 'd');
+    AddFile(L"\\old", 14, 'r');
+    AddFile(L"\\file", 15, 'l');
+
+    NtfsTxfFreeString(&Volume.TxfDeviceName);
+    NtfsTxfInitializeVolume(&Volume);
+    HOST_CHECK(Volume.TxfRecoveryPending);
+    InitializeListHead(&Txf.Changes);
+    Change(&Txf, &Changes[0], NtfsTxfCreated, 0, L"\\new", NULL, STAGING L"\\1.tmp");
+    Change(&Txf, &Changes[1], NtfsTxfShadow, 12, L"\\shadow", NULL, STAGING L"\\2.tmp");
+    Change(&Txf, &Changes[2], NtfsTxfDeleted, 13, L"\\gone", NULL, NULL);
+    Change(&Txf, &Changes[3], NtfsTxfRenamed, 14, L"\\renamed", L"\\old", NULL);
+    Change(&Txf, &Changes[4], NtfsTxfLinked, 15, L"\\link", L"\\file", NULL);
+    Change(&Txf, &Changes[5], NtfsTxfLocked, 15, L"\\file", NULL, NULL);
+    HOST_CHECK(NtfsTxfBuildLog(&Txf) == STATUS_SUCCESS && Txf.Log->Count == (ULONG)__builtin_popcount(LoggedKinds & ~(1u << NtfsTxfLocked)));
+    Log = AddFile(LOG, 41, 'g');
+    HOST_CHECK(Txf.LogSize <= sizeof(Log->Data));
+    RtlCopyMemory(Log->Data, Txf.Log, Txf.LogSize);
+    Log->Size = Txf.LogSize;
+    ExFreePoolWithTag(Txf.Log, TAG_NTFS_TXF);
+    ((PNTFS_TXF_LOG_HEADER)Log->Data)->State = State;
+    FailCall = 0;
+    Unwritten = StartTransaction = FALSE;
+    return (PNTFS_TXF_LOG_HEADER)Log->Data;
+}
+
+static NTSTATUS Recover(VOID)
+{
+    LONG Allocated = HostPoolAllocations - HostPoolFrees - (Volume.TxfDeviceName.Buffer != NULL);
+    NTSTATUS Status;
     ULONG Index;
 
-    *Log = NULL;
-    HOST_CHECK(LogPresent && NtfsTxfUnder(&NtfsTxfStagingRoot, Path));
-    if (Failure == ReadLog)
-        return STATUS_IO_DEVICE_ERROR;
-    *Size = NTFS_TXF_LOG_HEADER_SIZE + 2 * Step;
-    *Log = ExAllocatePoolZero(PagedPool, *Size, TAG_NTFS_TXF);
-    if (!*Log)
-        return STATUS_INSUFFICIENT_RESOURCES;
-    (*Log)->Count = 2;
-    (*Log)->RecordBytes = 2 * Step;
-    (*Log)->State = Prepared ? NTFS_TXF_LOG_PREPARED : NTFS_TXF_LOG_COMMITTED;
-    if (Failure == UnknownState)
-        (*Log)->State = 0;
-    for (Index = 0; Index < 2; Index++)
-    {
-        PNTFS_TXF_LOG_RECORD Record = (PNTFS_TXF_LOG_RECORD)((PUCHAR)*Log + NTFS_TXF_LOG_HEADER_SIZE + Index * Step);
-        PWCHAR Name = (PWCHAR)(Record + 1);
-
-        Record->Kind = NtfsTxfDeleted;
-        Record->Identity = Index + 1;
-        Record->NameLength = 2 * sizeof(WCHAR);
-        Name[0] = L'\\';
-        Name[1] = (WCHAR)(L'a' + Index);
-    }
-    return STATUS_SUCCESS;
-}
-
-static BOOLEAN NtfsTxfValidLog(PNTFS_TXF_LOG_HEADER Log, ULONG Size)
-{
-    return Failure != BadLog && Log->Count == 2 && Size == NTFS_TXF_LOG_HEADER_SIZE + Log->RecordBytes;
-}
-
-static NTSTATUS NtfsTxfQuery(PVolumeContextBlock V, PCUNICODE_STRING Name, PNTFS_TXF_INFO Info)
-{
-    ULONG Index = NtfsTxfEqual(Name, &Staged) ? 0 : Name->Buffer[1] - L'a';
-
-    HOST_CHECK(Index < 2);
-    if (Failure == (Index ? QueryTarget : QueryFirst))
-        return STATUS_IO_DEVICE_ERROR;
-    if (Index >= 2 || !Present[Index])
-        return STATUS_OBJECT_NAME_NOT_FOUND;
-    Info->FileReference = !Index && Replaced ? 99 : Index + 1;
-    return STATUS_SUCCESS;
-}
-
-static NTSTATUS NtfsTxfDeleteOne(PVolumeContextBlock V, PCUNICODE_STRING Name)
-{
-    ULONG Index;
-
-    if (NtfsTxfUnder(&NtfsTxfStagingRoot, Name))
-    {
-        if (Failure == RemoveLog)
-            return STATUS_IO_DEVICE_ERROR;
-        LogPresent = FALSE;
-        return STATUS_SUCCESS;
-    }
-    Index = Name->Buffer[1] - L'a';
-    HOST_CHECK(Index < 2 && Present[Index]);
-    if (Index >= 2 || Failure == (Index ? DeleteSecond : DeleteFirst))
-        return STATUS_IO_DEVICE_ERROR;
-    Present[Index] = FALSE;
-    Applied[Index]++;
-    return STATUS_SUCCESS;
-}
-
-static NTSTATUS NtfsTxfSetName(PVolumeContextBlock V, PCUNICODE_STRING From, PCUNICODE_STRING To, BOOLEAN Link)
-{
-    HOST_CHECK(NtfsTxfEqual(From, &Source) || (!Link && NtfsTxfEqual(From, &Staged)));
-    HOST_CHECK(NtfsTxfEqual(To, &Target));
-    if (Link)
-        Links++;
-    else
-        Moves++;
-    return Failure == ApplyFailed ? STATUS_DISK_FULL : STATUS_SUCCESS;
-}
-
-static NTSTATUS NtfsTxfCopyData(PVolumeContextBlock V, PCUNICODE_STRING Path, PCUNICODE_STRING To,
-                                ULONGLONG Id, BOOLEAN Replace)
-{
-    HOST_CHECK(NtfsTxfEqual(Path, &Staged) && !To && Id == 1 && Replace);
-    Copies++;
-    return Failure == ApplyFailed ? STATUS_DISK_FULL : STATUS_SUCCESS;
-}
-
-NTSTATUS NtfsFlushVolume(PVolumeContextBlock V, BOOLEAN Purge)
-{
-    Flushes++;
-    return Failure == Flush ? STATUS_IO_DEVICE_ERROR : STATUS_SUCCESS;
-}
-
-static VOID NtfsTxfDiscardLogged(PVolumeContextBlock V, PNTFS_TXF_LOG_HEADER Log) { Discards++; }
-
-static NTSTATUS NtfsTxfDeleteTree(PVolumeContextBlock V, PCUNICODE_STRING Path, BOOLEAN ChildrenOnly)
-{
-    HOST_CHECK(ChildrenOnly && NtfsTxfEqual(Path, &NtfsTxfStagingRoot));
-    Sweeps++;
-    if (Failure == FailSweep)
-        return STATUS_DEVICE_NOT_READY;
-    LogPresent = FALSE;
-    return STATUS_SUCCESS;
-}
-
-#include "txf_recovery.h"
-
-static VOID Recover(VOID)
-{
-    ULONG Allocations = HostPoolAllocations, Frees = HostPoolFrees;
-
-    NtfsTxfRecoverIfPending(&Volume, &Device);
-    HOST_CHECK(!Locked && !Volume.TxfRecoveryThread);
-    HOST_CHECK(Closes == Opens);
-    HOST_CHECK(HostPoolAllocations - Allocations == HostPoolFrees - Frees);
-}
-
-static VOID Reset(VOID)
-{
-    Volume.TxfRecoveryPending = TRUE;
-    LogPresent = Present[0] = Present[1] = TRUE;
-    Sweeps = Discards = Opens = Closes = Applied[0] = Applied[1] = 0;
-    Moves = Links = Copies = Flushes = 0;
-    Prepared = Replaced = FALSE;
-    Failure = NoFailure;
-}
-
-static VOID CheckStep(NTFS_TXF_KIND Kind)
-{
-    NTSTATUS Status;
-
-    Reset();
-    Present[1] = FALSE;
-    Failure = QueryFirst;
-    Status = NtfsTxfApplyStep(&Volume, Kind, 1, &Target, &Source, &Staged);
-    HOST_CHECK(Status == STATUS_IO_DEVICE_ERROR && !Flushes && !Moves && !Links && !Copies);
-
-    Failure = NoFailure;
-    Present[0] = FALSE;
-    Status = NtfsTxfApplyStep(&Volume, Kind, 1, &Target, &Source, &Staged);
-    HOST_CHECK(Status == STATUS_SUCCESS && !Flushes && !Moves && !Links && !Copies);
-
-    Present[0] = TRUE;
-    Failure = ApplyFailed;
-    Status = NtfsTxfApplyStep(&Volume, Kind, 1, &Target, &Source, &Staged);
-    HOST_CHECK(Status == STATUS_DISK_FULL && !Flushes);
-    Failure = NoFailure;
-    Status = NtfsTxfApplyStep(&Volume, Kind, 1, &Target, &Source, &Staged);
-    HOST_CHECK(Status == STATUS_SUCCESS && Flushes == 1);
-    HOST_CHECK(Moves == ((Kind == NtfsTxfCreated || Kind == NtfsTxfRenamed) ? 2 : 0));
-    HOST_CHECK(Links == (Kind == NtfsTxfLinked ? 2 : 0));
-    HOST_CHECK(Copies == (Kind == NtfsTxfShadow ? 2 : 0));
-}
-
-static VOID CheckLink(VOID)
-{
-    NTSTATUS Status;
-
-    Reset();
-    Failure = QueryTarget;
-    Status = NtfsTxfApplyStep(&Volume, NtfsTxfLinked, 1, &Target, &Source, &Staged);
-    HOST_CHECK(Status == STATUS_IO_DEVICE_ERROR && !Links && !Flushes);
-    Reset();
-    Failure = QueryFirst;
-    Status = NtfsTxfApplyStep(&Volume, NtfsTxfLinked, 2, &Target, &Source, &Staged);
-    HOST_CHECK(Status == STATUS_SUCCESS && !Links && !Flushes);
-    Reset();
-    Replaced = TRUE;
-    Status = NtfsTxfApplyStep(&Volume, NtfsTxfLinked, 1, &Target, &Source, &Staged);
-    HOST_CHECK(Status == STATUS_SUCCESS && !Links && !Flushes);
-}
-
-static VOID CheckRetry(FAILURE Step, LONG FailPool)
-{
-    Reset();
-    Failure = Step;
-    HostPoolFailAfter = FailPool;
-    Recover();
+    Calls = 0;
+    Status = NtfsTxfRecoverIfPending(&Volume, &Device);
+    FailCall = 0;
+    PoolFailed = HostPoolFailAfter == -1;
     HostPoolFailAfter = -1;
-    HOST_CHECK(Volume.TxfRecoveryPending && LogPresent);
-    HOST_CHECK(!Sweeps);
-    HOST_CHECK(!Discards);
-    HOST_CHECK(!Applied[1] || Step == RemoveLog);
-    Failure = NoFailure;
-    Recover();
-    HOST_CHECK(!Volume.TxfRecoveryPending && !LogPresent);
-    HOST_CHECK(Applied[0] == 1 && Applied[1] == 1);
-    HOST_CHECK(Sweeps == 1);
-    Recover();
-    HOST_CHECK(Sweeps == 1);
+    HOST_CHECK(!Locked && !Volume.TxfRecoveryThread && !KeAreApcsDisabled());
+    HOST_CHECK(HostPoolAllocations - HostPoolFrees - (Volume.TxfDeviceName.Buffer != NULL) == Allocated);
+    for (Index = 0; Index < ARRAYSIZE(Opens); Index++)
+        HOST_CHECK(!Opens[Index].Node);
+    HOST_CHECK_MSG(!NT_SUCCESS(Status) || !Unwritten, "recovery succeeds before the disk has its result");
+    return Status;
+}
+
+static BOOLEAN Is(PCWSTR Path, ULONGLONG Id)
+{
+    NODE *Node = Lookup(Path);
+
+    return Id ? Node && Node->Id == Id : !Node;
+}
+
+static BOOLEAN Before(VOID)
+{
+    return Is(L"\\new", 0) && Lookup(L"\\shadow")->Data[0] == 'o' && Is(L"\\gone", 13) && Is(L"\\old", 14) &&
+           Is(L"\\renamed", 0) && Is(L"\\link", 0) && Is(L"\\file", 15);
+}
+
+static BOOLEAN After(VOID)
+{
+    return Is(L"\\new", 11) && Lookup(L"\\shadow")->Data[0] == 'n' && Is(L"\\shadow", 12) && Is(L"\\gone", 0) &&
+           Is(L"\\old", 0) && Is(L"\\renamed", 14) && Is(L"\\link", 15) && Is(L"\\file", 15) &&
+           Lookup(L"\\shadow")->Size == 1;
+}
+
+static BOOLEAN StagingIsEmpty(VOID)
+{
+    return Is(LOG, 0) && Is(STAGING L"\\1.tmp", 0) && Is(STAGING L"\\2.tmp", 0) && Is(STAGING L"\\3.tmp", 0) &&
+           Is(STAGING, 6);
+}
+
+/* Every call and every allocation fails once. Until the log is gone, the next try has to finish the work */
+static ULONG CheckFailures(BOOLEAN Pool)
+{
+    ULONG Step, Retries = 0;
+
+    for (Step = 0;; Step++)
+    {
+        NTSTATUS Status;
+        BOOLEAN Hit;
+
+        HOST_CHECK(Step < 200);
+        Crash(NTFS_TXF_LOG_COMMITTED);
+        if (Pool)
+            HostPoolFailAfter = Step;
+        else
+            FailCall = Step + 1;
+        Status = Recover();
+        Hit = Pool ? PoolFailed : Calls > Step;
+        HOST_CHECK_MSG(NT_SUCCESS(Status) == !Volume.TxfRecoveryPending, "step %u: 0x%08x", Step, Status);
+        if (Volume.TxfRecoveryPending)
+        {
+            Retries++;
+            HOST_CHECK_MSG(!Is(LOG, 0) || After(), "step %u: the log is gone too early", Step);
+            HOST_CHECK(Recover() == STATUS_SUCCESS && !Volume.TxfRecoveryPending);
+        }
+        HOST_CHECK_MSG(After() && Is(LOG, 0), "step %u: not everything was applied", Step);
+        if (!Hit)
+        {
+            HOST_CHECK(StagingIsEmpty() && Step > 10);
+            return Retries;
+        }
+    }
+}
+
+static VOID CheckCorrupt(PCSTR Name)
+{
+    HOST_CHECK_MSG(Recover() == STATUS_FILE_CORRUPT_ERROR, "%s", Name);
+    HOST_CHECK_MSG(Volume.TxfRecoveryPending && Before() && Is(LOG, 41) && Is(STAGING L"\\1.tmp", 11), "%s", Name);
+}
+
+/* A step whose flush failed is skipped by the next try, which still has to flush before it deletes the log */
+static VOID CheckOneKind(NTFS_TXF_KIND Kind)
+{
+    ULONG Step;
+    BOOLEAN Hit;
+
+    LoggedKinds = 1u << Kind;
+    for (Step = 1, Hit = TRUE; Hit; Step++)
+    {
+        Crash(NTFS_TXF_LOG_COMMITTED);
+        FailCall = Step;
+        Recover();
+        Hit = Calls >= Step;
+        HOST_CHECK_MSG(Recover() == STATUS_SUCCESS && !Volume.TxfRecoveryPending && Is(LOG, 0), "kind %u, step %u", Kind, Step);
+    }
+    LoggedKinds = 0x3F;
+}
+
+static VOID CheckWrongName(NTFS_TXF_KIND Kind, PCWSTR Name, PCWSTR Source)
+{
+    LoggedKinds = 1u << Kind;
+    WrongName = Name;
+    WrongSource = Source;
+    Crash(NTFS_TXF_LOG_COMMITTED);
+    WrongName = WrongSource = NULL;
+    CheckCorrupt("name");
+    LoggedKinds = 0x3F;
+}
+
+static VOID Checksum(PNTFS_TXF_LOG_HEADER Log)
+{
+    Log->Checksum = RtlComputeCrc32(0, (PUCHAR)Log + NTFS_TXF_LOG_HEADER_SIZE, Log->RecordBytes);
 }
 
 int main(void)
 {
-    FAILURE Step;
+    PNTFS_TXF_LOG_HEADER Log;
+    PNTFS_TXF_LOG_RECORD Record;
+    static NODE Second;
+    ULONG Kind;
 
-    ExInitializeFastMutex(&Volume.TxfMutex);
-    InitializeListHead(&Volume.TxfTransactions);
-    CheckStep(NtfsTxfCreated);
-    CheckStep(NtfsTxfShadow);
-    CheckStep(NtfsTxfRenamed);
-    CheckStep(NtfsTxfLinked);
-    CheckLink();
-    for (Step = DeviceName; Step <= UnknownState; Step++)
-        CheckRetry(Step, -1);
-    CheckRetry(NoFailure, 0);
-    CheckRetry(NoFailure, 1);
-    CheckRetry(NoFailure, 2);
+    ExInitializeResourceLite(&Volume.MetadataResource);
 
-    Reset();
-    Prepared = TRUE;
-    Recover();
-    HOST_CHECK(!Volume.TxfRecoveryPending && !LogPresent && Discards == 1);
-    HOST_CHECK(!Applied[0] && !Applied[1]);
-    Reset();
+    Crash(NTFS_TXF_LOG_COMMITTED);
+    HOST_CHECK(Recover() == STATUS_SUCCESS && !Volume.TxfRecoveryPending && After() && StagingIsEmpty());
+    HOST_CHECK(Calls != 0 && Recover() == STATUS_SUCCESS && Calls == 0);
+    HOST_CHECK(CheckFailures(FALSE) > 10 && CheckFailures(TRUE) > 5);
+
+    /* Nothing of a transaction that did not commit is applied */
+    Crash(NTFS_TXF_LOG_PREPARED);
+    HOST_CHECK(Recover() == STATUS_SUCCESS && !Volume.TxfRecoveryPending && Before() && StagingIsEmpty());
+
+    /* A file that took the name of one of the log later is another file */
+    Crash(NTFS_TXF_LOG_COMMITTED);
+    Lookup(L"\\gone")->Id = Lookup(L"\\old")->Id = Lookup(L"\\file")->Id = 99;
+    HOST_CHECK(Recover() == STATUS_SUCCESS && !Volume.TxfRecoveryPending && StagingIsEmpty());
+    HOST_CHECK(Is(L"\\gone", 99) && Is(L"\\old", 99) && Is(L"\\renamed", 0) && Is(L"\\link", 0) && Is(L"\\new", 11));
+
+    /* The files are gone altogether */
+    Crash(NTFS_TXF_LOG_COMMITTED);
+    Lookup(L"\\gone")->Used = Lookup(L"\\old")->Used = Lookup(L"\\file")->Used = Lookup(L"\\shadow")->Used = FALSE;
+    HOST_CHECK(Recover() == STATUS_SUCCESS && !Volume.TxfRecoveryPending && StagingIsEmpty() && Is(L"\\new", 11));
+
+    Log = Crash(NTFS_TXF_LOG_COMMITTED);
+    Log->Signature++;
+    CheckCorrupt("signature");
+    Log = Crash(NTFS_TXF_LOG_COMMITTED);
+    Log->Version++;
+    CheckCorrupt("version");
+    Crash(0);
+    CheckCorrupt("state");
+    Log = Crash(NTFS_TXF_LOG_COMMITTED);
+    Log->Checksum++;
+    CheckCorrupt("checksum");
+    Log = Crash(NTFS_TXF_LOG_COMMITTED);
+    Log->RecordBytes += 8;
+    CheckCorrupt("size of the records");
+    Crash(NTFS_TXF_LOG_COMMITTED);
+    Lookup(LOG)->Size = NTFS_TXF_LOG_HEADER_SIZE - 1;
+    CheckCorrupt("size of the file");
+    Log = Crash(NTFS_TXF_LOG_COMMITTED);
+    Record = (PNTFS_TXF_LOG_RECORD)((PUCHAR)Log + NTFS_TXF_LOG_HEADER_SIZE);
+    Record->NameLength++;
+    Checksum(Log);
+    CheckCorrupt("odd name");
+    Log = Crash(NTFS_TXF_LOG_COMMITTED);
+    Record = (PNTFS_TXF_LOG_RECORD)((PUCHAR)Log + NTFS_TXF_LOG_HEADER_SIZE);
+    Record->Kind = NtfsTxfLocked + 1;
+    Checksum(Log);
+    CheckCorrupt("kind");
+    Log = Crash(NTFS_TXF_LOG_COMMITTED);
+    Record = (PNTFS_TXF_LOG_RECORD)((PUCHAR)Log + NTFS_TXF_LOG_HEADER_SIZE);
+    /* The staged file of a create has to be in the staging directory */
+    ((PWCHAR)((PUCHAR)(Record + 1) + Record->NameLength + Record->SourceLength))[1] = L'#';
+    Checksum(Log);
+    CheckCorrupt("staged file elsewhere");
+
+    CheckWrongName(NtfsTxfCreated, L"new", NULL);
+    CheckWrongName(NtfsTxfCreated, STAGING L"\\9.tmp", NULL);
+    CheckWrongName(NtfsTxfRenamed, NULL, L"old");
+    CheckWrongName(NtfsTxfRenamed, NULL, STAGING L"\\3.tmp");
+    CheckWrongName(NtfsTxfRenamed, NULL, L"");
+    CheckWrongName(NtfsTxfLinked, NULL, L"");
+    LoggedKinds = 1u << NtfsTxfDeleted;
+    Log = Crash(NTFS_TXF_LOG_COMMITTED);
+    ((PNTFS_TXF_LOG_RECORD)((PUCHAR)Log + NTFS_TXF_LOG_HEADER_SIZE))->NameLength++;
+    Checksum(Log);
+    CheckCorrupt("odd name of the only change");
+    LoggedKinds = 0x3F;
+
+    for (Kind = NtfsTxfCreated; Kind < NtfsTxfLocked; Kind++)
+        CheckOneKind(Kind);
+
+    /* A record behind those the checksum covers is not one of the log */
+    LoggedKinds = 1u << NtfsTxfDeleted;
+    Log = Crash(NTFS_TXF_LOG_COMMITTED);
+    RtlCopyMemory((PUCHAR)Log + Lookup(LOG)->Size, (PUCHAR)Log + NTFS_TXF_LOG_HEADER_SIZE, Log->RecordBytes);
+    Lookup(LOG)->Size += Log->RecordBytes;
+    Log->Count++;
+    HOST_CHECK(Recover() == STATUS_FILE_CORRUPT_ERROR && Volume.TxfRecoveryPending && Is(LOG, 41));
+
+    /* Every committed log is applied, not only the first */
+    LoggedKinds = 1u << NtfsTxfDeleted;
+    Second = *Lookup((Crash(NTFS_TXF_LOG_COMMITTED), LOG));
+    LoggedKinds = 0x3F & ~(1u << NtfsTxfDeleted);
+    Crash(NTFS_TXF_LOG_COMMITTED);
+    *AddFile(STAGING L"\\2.log", 42, 'g') = Second;
+    wcscpy(Lookup(LOG)->Path, STAGING L"\\2.log");
+    HOST_CHECK(Recover() == STATUS_SUCCESS && !Volume.TxfRecoveryPending && After() && StagingIsEmpty());
+    LoggedKinds = 0x3F;
+
+    /* Recovery waits for running transactions, also for one that starts before it has the lock */
+    Crash(NTFS_TXF_LOG_COMMITTED);
     Volume.TxfActiveCount = 1;
-    Recover();
-    HOST_CHECK(Volume.TxfRecoveryPending && LogPresent && !Opens);
+    HOST_CHECK(Recover() == STATUS_SUCCESS && !Calls && Volume.TxfRecoveryPending && Before());
     Volume.TxfActiveCount = 0;
-    Recover();
-    HOST_CHECK(!Volume.TxfRecoveryPending && !LogPresent && Sweeps == 1);
-
-    Reset();
-    Failure = StartTransaction;
-    Recover();
-    HOST_CHECK(Volume.TxfRecoveryPending && LogPresent && !Opens);
+    StartTransaction = TRUE;
+    HOST_CHECK(Recover() == STATUS_SUCCESS && !Calls && Volume.TxfRecoveryPending && Before());
     Volume.TxfActiveCount = 0;
-    Failure = NoFailure;
-    Recover();
-    HOST_CHECK(!Volume.TxfRecoveryPending && !LogPresent && Sweeps == 1);
+    StartTransaction = FALSE;
+    HOST_CHECK(Recover() == STATUS_SUCCESS && !Volume.TxfRecoveryPending && After());
 
-    Reset();
-    Failure = DeleteSecond;
-    Recover();
-    HOST_CHECK(Volume.TxfRecoveryPending && LogPresent && !Present[0] && Present[1]);
-    Present[0] = Replaced = TRUE;
-    Failure = NoFailure;
-    Recover();
-    HOST_CHECK(!LogPresent && !Volume.TxfRecoveryPending);
-    HOST_CHECK(Present[0] && !Present[1] && Applied[0] == 1 && Applied[1] == 1);
-
-    Reset();
-    Failure = FailSweep;
-    Recover();
-    HOST_CHECK(Volume.TxfRecoveryPending && !LogPresent && Sweeps == 1);
-    Failure = NoFailure;
-    Recover();
-    HOST_CHECK(!Volume.TxfRecoveryPending && Sweeps == 2);
-    HOST_CHECK(Applied[0] == 1 && Applied[1] == 1);
-
-    Reset();
-    Failure = NoStaging;
-    Recover();
-    HOST_CHECK(!Volume.TxfRecoveryPending && !Sweeps && !Opens);
-    Reset();
-    Failure = NoEntries;
-    LogPresent = FALSE;
-    Recover();
-    HOST_CHECK(!Volume.TxfRecoveryPending && Sweeps == 1 && !Discards);
+    Crash(NTFS_TXF_LOG_COMMITTED);
+    Lookup(LOG)->Used = FALSE;
+    HOST_CHECK(Recover() == STATUS_SUCCESS && !Volume.TxfRecoveryPending && Before() && StagingIsEmpty());
+    Crash(NTFS_TXF_LOG_COMMITTED);
+    Lookup(STAGING)->Used = FALSE;
+    HOST_CHECK(Recover() == STATUS_SUCCESS && !Volume.TxfRecoveryPending && Before());
     return HOST_CHECK_DONE();
 }

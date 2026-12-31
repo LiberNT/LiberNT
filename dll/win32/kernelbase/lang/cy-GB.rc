@@ -1,0 +1,29 @@
+/*
+ * PROJECT:     LiberNT KernelBase
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Names of language groups, cy-GB
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_WELSH, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    1 "Unol Gorllewin Ewrop a Unedig"
+    2 "Canolog Ewrop"
+    3 "Baltig"
+    4 "Groeg"
+    5 "Cyrillic"
+    6 "Turkic"
+    7 "Siapaneaidd"
+    8 "Corea"
+    9 "Tseiniaidd Traddodiadol"
+    10 "Tseiniaidd Symleiddiedig"
+    11 "Thai"
+    12 "Hebraeg"
+    13 "Arabeg"
+    14 "Fietnameg"
+    15 "Indic"
+    16 "Georgian"
+    17 "Armenia"
+END

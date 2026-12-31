@@ -5,18 +5,9 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "precomp.h"
-#include <string.h>
-
-int HostTestFailures;
-
-#define CHECK(condition) \
-    do { \
-        if (!(condition)) { \
-            printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #condition); \
-            HostTestFailures++; \
-        } \
-    } while (0)
+#include "drivers/bus/acpi/compatid.c"
+#include "drivers/bus/acpi/vendorids.c"
+#include <hostrt.h>
 
 static
 int
@@ -39,7 +30,7 @@ MatchesMultiSz(
 }
 
 #define EXPECT_IDS(Buffer, Length, Literal) \
-    CHECK(MatchesMultiSz((Buffer), (Length), (Literal), sizeof(Literal) - 1))
+    HOST_CHECK(MatchesMultiSz((Buffer), (Length), (Literal), sizeof(Literal) - 1))
 
 static
 void
@@ -53,7 +44,7 @@ TestBusQualifiedCid(void)
     memset(Buffer, 0xCC, sizeof(Buffer));
     Length = AcpiFormatCompatibleId(Buffer, 64, "ACPI\\PNP0D20");
     EXPECT_IDS(Buffer, Length, "ACPI\\PNP0D20\0");
-    CHECK(Buffer[Length] == 0xCCCC);
+    HOST_CHECK(Buffer[Length] == 0xCCCC);
 }
 
 static
@@ -64,8 +55,8 @@ TestPlainCid(void)
     ULONG Length;
 
     Length = AcpiFormatCompatibleId(Buffer, 64, "PNP0D40");
-    CHECK(Length > sizeof("ACPI\\PNP0D40"));
-    CHECK(MatchesMultiSz(Buffer, sizeof("ACPI\\PNP0D40"), "ACPI\\PNP0D40", sizeof("ACPI\\PNP0D40")));
+    HOST_CHECK(Length > sizeof("ACPI\\PNP0D40"));
+    HOST_CHECK(MatchesMultiSz(Buffer, sizeof("ACPI\\PNP0D40"), "ACPI\\PNP0D40", sizeof("ACPI\\PNP0D40")));
 }
 
 static
@@ -75,13 +66,13 @@ TestLimits(void)
     WCHAR Buffer[64];
     ULONG Length;
 
-    CHECK(AcpiFormatCompatibleId(Buffer, 64, "") == 0);
+    HOST_CHECK(AcpiFormatCompatibleId(Buffer, 64, "") == 0);
 
     Length = AcpiFormatCompatibleId(Buffer, sizeof("ACPI\\PNP0D20"), "ACPI\\PNP0D20");
     EXPECT_IDS(Buffer, Length, "ACPI\\PNP0D20\0");
-    CHECK(AcpiFormatCompatibleId(Buffer, sizeof("ACPI\\PNP0D20") - 1, "ACPI\\PNP0D20") == 0);
-    CHECK(AcpiFormatCompatibleId(Buffer, sizeof("ACPI\\PNP0D40"), "PNP0D40") == 0);
-    CHECK(AcpiFormatCompatibleId(Buffer, 0, "PNP0D40") == 0);
+    HOST_CHECK(AcpiFormatCompatibleId(Buffer, sizeof("ACPI\\PNP0D20") - 1, "ACPI\\PNP0D20") == 0);
+    HOST_CHECK(AcpiFormatCompatibleId(Buffer, sizeof("ACPI\\PNP0D40"), "PNP0D40") == 0);
+    HOST_CHECK(AcpiFormatCompatibleId(Buffer, 0, "PNP0D40") == 0);
 }
 
 /* Hardware and compatible IDs Windows RT 8.1 reports for the Surface RT ACPI devices (PnP dump of that machine) */
@@ -95,7 +86,7 @@ TestVendorIds(void)
     /* MSHW0001: _HRV method returning 0x01010006, no _SUB */
     Length = AcpiFormatVendorHardwareIds(Buffer, 256, "MSHW0001", NULL, TRUE, 0x01010006);
     EXPECT_IDS(Buffer, Length, "ACPI\\VEN_MSHW&DEV_0001&REV_1010006\0ACPI\\VEN_MSHW&DEV_0001\0");
-    CHECK(AcpiFormatVendorCompatibleIds(Buffer, 256, "MSHW0001", NULL, TRUE, 0x01010006) == 0);
+    HOST_CHECK(AcpiFormatVendorCompatibleIds(Buffer, 256, "MSHW0001", NULL, TRUE, 0x01010006) == 0);
 
     /* NVDA0103 _HRV 2 and NVDAF241 _HRV 0: the revision has at least four digits */
     Length = AcpiFormatVendorHardwareIds(Buffer, 256, "NVDA0103", NULL, TRUE, 2);
@@ -116,14 +107,14 @@ TestVendorIds(void)
     EXPECT_IDS(Buffer, Length, "ACPI\\VEN_MSHW&DEV_0004&REV_207666A\0ACPI\\VEN_MSHW&DEV_0004\0");
 
     /* IDs that are not vendor/device IDs get no vendor-qualified forms */
-    CHECK(AcpiFormatVendorHardwareIds(Buffer, 256, "ACPI0007X", NULL, TRUE, 1) == 0);
-    CHECK(AcpiFormatVendorHardwareIds(Buffer, 256, "PNP", NULL, FALSE, 0) == 0);
+    HOST_CHECK(AcpiFormatVendorHardwareIds(Buffer, 256, "ACPI0007X", NULL, TRUE, 1) == 0);
+    HOST_CHECK(AcpiFormatVendorHardwareIds(Buffer, 256, "PNP", NULL, FALSE, 0) == 0);
     Length = AcpiFormatVendorHardwareIds(Buffer, 256, "PNP0C50", "TOOLONGSUB", FALSE, 0);
     EXPECT_IDS(Buffer, Length, "ACPI\\VEN_PNP&DEV_0C50\0");
 
     /* A buffer too small for the whole list yields nothing */
-    CHECK(AcpiFormatVendorHardwareIds(Buffer, sizeof("ACPI\\VEN_MSHW&DEV_0001&REV_1010006"), "MSHW0001", NULL, TRUE, 0x01010006) == 0);
-    CHECK(AcpiFormatVendorHardwareIds(Buffer, sizeof("ACPI\\VEN_NVDA&DEV_0101"), "NVDA0101", NULL, FALSE, 0) == sizeof("ACPI\\VEN_NVDA&DEV_0101"));
+    HOST_CHECK(AcpiFormatVendorHardwareIds(Buffer, sizeof("ACPI\\VEN_MSHW&DEV_0001&REV_1010006"), "MSHW0001", NULL, TRUE, 0x01010006) == 0);
+    HOST_CHECK(AcpiFormatVendorHardwareIds(Buffer, sizeof("ACPI\\VEN_NVDA&DEV_0101"), "NVDA0101", NULL, FALSE, 0) == sizeof("ACPI\\VEN_NVDA&DEV_0101"));
 }
 
 int
@@ -134,11 +125,5 @@ main(void)
     TestLimits();
     TestVendorIds();
 
-    if (HostTestFailures != 0)
-    {
-        printf("acpi.compatible_ids: %d failure(s)\n", HostTestFailures);
-        return 1;
-    }
-    printf("acpi.compatible_ids: passed\n");
-    return 0;
+    return HOST_CHECK_DONE();
 }

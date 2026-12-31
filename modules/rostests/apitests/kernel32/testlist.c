@@ -2,19 +2,55 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_ActCtxInformation(void);
+extern void func_AppCompatCache(void);
+extern void func_CodePageInfo(void);
+extern void func_ComputerNames(void);
+extern void func_DateAltCalendar(void);
+extern void func_DosDevices(void);
+extern void func_ErrorModes(void);
+extern void func_FileApisCodePage(void);
+extern void func_FileIdentity(void);
+extern void func_FileInformationClasses(void);
+extern void func_FileMappingAccess(void);
+extern void func_FileOperations(void);
+extern void func_FinalPathDevices(void);
+extern void func_FormatLimits(void);
 extern void func_LocaleDisplayName(void);
 extern void func_CommReadTimeout(void);
 extern void func_DelayLoadFailureHook(void);
+extern void func_HandleFunctions(void);
+extern void func_InformationClasses(void);
 extern void func_IsDeveloperModeEnabled(void);
 extern void func_MapViewOfFile3(void);
+extern void func_ModuleFunctions(void);
+extern void func_NameErrors(void);
+extern void func_NlsEnumerations(void);
 extern void func_OfferVirtualMemory(void);
+extern void func_MemoryAndTopology(void);
+extern void func_NamedPipeParameters(void);
+extern void func_ProcessCertification(void);
+extern void func_ProcessFunctions(void);
+extern void func_ProcessImageAlias(void);
+extern void func_ProcessPrograms(void);
+extern void func_RaiseExceptionRecord(void);
+extern void func_RtlActCtxParameters(void);
+extern void func_StartupFunctions(void);
+extern void func_SystemMessages(void);
 extern void func_TerminateProcessOnMemoryExhaustion(void);
+extern void func_PathFunctions(void);
+extern void func_SyncObjectParameters(void);
+extern void func_ThreadActCtx(void);
+extern void func_ThreadDescriptionLength(void);
+extern void func_TimeZones(void);
 extern void func_TokenExports(void);
 extern void func_HeapGrowInPlace(void);
 extern void func_ExportForwarders(void);
 extern void func_PackageInfo(void);
 extern void func_ApiSetHosts(void);
 extern void func_GlobalMemoryStatusVirtual(void);
+extern void func_ThreadStacks(void);
+extern void func_ThreadFunctions(void);
 extern void func_ActCtxWithXmlNamespaces(void);
 extern void func_ActCtxDependencyVersions(void);
 extern void func_AlternateComputerNames(void);
@@ -55,6 +91,8 @@ extern void func_SmartIoctl(void);
 extern void func_ExportStubs(void);
 extern void func_DirectoryEntryUpdates(void);
 extern void func_Mailslot(void);
+extern void func_VolumeNames(void);
+extern void func_VolumeNullNames(void);
 extern void func_WriteProcessMemoryAccess(void);
 extern void func_Arm64ThreadContext(void);
 extern void func_Arm64ThreadIdRegister(void);
@@ -391,27 +429,56 @@ extern void func_ReplacePartitionUnit(void);
 extern void func_LoadStringByReference(void);
 const struct test winetest_testlist[] =
 {
+    { "ActCtxInformation", func_ActCtxInformation },
+    { "AppCompatCache", func_AppCompatCache },
+    { "CodePageInfo", func_CodePageInfo },
+    { "DateAltCalendar", func_DateAltCalendar },
+    { "DosDevices", func_DosDevices },
+    { "ErrorModes", func_ErrorModes },
+    { "FileApisCodePage", func_FileApisCodePage },
+    { "FileIdentity", func_FileIdentity },
+    { "FileInformationClasses", func_FileInformationClasses },
+    { "FinalPathDevices", func_FinalPathDevices },
+    { "FormatLimits", func_FormatLimits },
     { "InitOnceFlags", func_InitOnceFlags },
     { "DosPathToSessionPath", func_DosPathToSessionPath },
     { "MemoryResourceNotification", func_MemoryResourceNotification },
     { "CommReadTimeout", func_CommReadTimeout },
     { "HeapGrowInPlace", func_HeapGrowInPlace },
     { "ExportForwarders", func_ExportForwarders },
+    { "ComputerNames", func_ComputerNames },
     { "DelayLoadFailureHook", func_DelayLoadFailureHook },
+    { "HandleFunctions", func_HandleFunctions },
     { "IsDeveloperModeEnabled", func_IsDeveloperModeEnabled },
+    { "InformationClasses", func_InformationClasses },
+    { "ModuleFunctions", func_ModuleFunctions },
+    { "NameErrors", func_NameErrors },
+    { "NlsEnumerations", func_NlsEnumerations },
     { "OfferVirtualMemory", func_OfferVirtualMemory },
     { "PackageInfo", func_PackageInfo },
+    { "MemoryAndTopology", func_MemoryAndTopology },
+    { "NamedPipeParameters", func_NamedPipeParameters },
     { "GlobalMemoryStatusVirtual", func_GlobalMemoryStatusVirtual },
     { "ApiSetHosts", func_ApiSetHosts },
     { "FileSecurityCache",                  func_FileSecurityCache },
+    { "ProcessCertification", func_ProcessCertification },
+    { "ProcessFunctions", func_ProcessFunctions },
+    { "ProcessImageAlias", func_ProcessImageAlias },
+    { "ProcessPrograms", func_ProcessPrograms },
+    { "RaiseExceptionRecord", func_RaiseExceptionRecord },
+    { "RtlActCtxParameters", func_RtlActCtxParameters },
     { "SetFileAllocationInfo", func_SetFileAllocationInfo },
     { "SetStdHandleEx",              func_SetStdHandleEx },
     { "SecureMemoryCache",           func_SecureMemoryCache },
+    { "PathFunctions", func_PathFunctions },
     { "ActCtxWithXmlNamespaces",     func_ActCtxWithXmlNamespaces },
     { "ActCtxDependencyVersions",    func_ActCtxDependencyVersions },
     { "AlternateComputerNames",      func_AlternateComputerNames },
+    { "StartupFunctions", func_StartupFunctions },
+    { "SystemMessages", func_SystemMessages },
     { "TerminateProcessOnMemoryExhaustion", func_TerminateProcessOnMemoryExhaustion },
     { "UncachedReadAfterGrowth",     func_UncachedReadAfterGrowth },
+    { "SyncObjectParameters", func_SyncObjectParameters },
     { "UniversalThunks",              func_UniversalThunks },
     { "LoadAppInitDlls",              func_LoadAppInitDlls },
     { "ComPlusPackageInstallStatus",  func_ComPlusPackageInstallStatus },
@@ -436,6 +503,9 @@ const struct test winetest_testlist[] =
     { "CdfsVolume", func_CdfsVolume },
     { "CreateSymbolicLink", func_CreateSymbolicLink },
     { "CreateSymbolicLinkDevMode", func_CreateSymbolicLinkDevMode },
+    { "ThreadActCtx", func_ThreadActCtx },
+    { "ThreadDescriptionLength", func_ThreadDescriptionLength },
+    { "TimeZones", func_TimeZones },
     { "UnstartedThreadExit",         func_UnstartedThreadExit },
     { "VerifyPackageNames", func_VerifyPackageNames },
     { "VerifyVersion", func_VerifyVersion },
@@ -452,8 +522,12 @@ const struct test winetest_testlist[] =
     { "ProcessActCtxDependency",     func_ProcessActCtxDependency },
     { "ProcessAddressSpaceIsolation", func_ProcessAddressSpaceIsolation },
     { "ConsoleAllocHandles", func_ConsoleAllocHandles },
+    { "ThreadStacks", func_ThreadStacks },
     { "ConsoleAttachAccess", func_ConsoleAttachAccess },
+    { "ThreadFunctions", func_ThreadFunctions },
     { "ConsoleAlias", func_ConsoleAlias },
+    { "VolumeNames", func_VolumeNames },
+    { "VolumeNullNames", func_VolumeNullNames },
     { "WriteProcessMemoryAccess", func_WriteProcessMemoryAccess },
     { "ConsoleCharInput",            func_ConsoleCharInput },
     { "ExportStubs", func_ExportStubs },
@@ -776,5 +850,7 @@ const struct test winetest_testlist[] =
     { "ReplacePartitionUnit", func_ReplacePartitionUnit },
     { "LoadStringByReference", func_LoadStringByReference },
     { "LocaleDisplayName", func_LocaleDisplayName },
+    { "FileOperations", func_FileOperations },
+    { "FileMappingAccess", func_FileMappingAccess },
     { 0, 0 }
 };

@@ -5,22 +5,11 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <ctype.h>
-#include <stdio.h>
-#include <string.h>
-#include <strings.h>
+#include "ftphost.h"
+#include "base/applications/network/ftp/cmds.c"
+#include <hostcheck.h>
 
-#define register
-#define MAXPATHLEN 255
-#define _strnicmp strncasecmp
-
-#define CHECK(condition) do { if (!(condition)) { failures++; \
-    fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #condition); } } while (0)
-
-static int failures;
 char mapin[MAXPATHLEN], mapout[MAXPATHLEN];
-
-#include "names.h"
 
 static void test_local_names(void)
 {
@@ -41,8 +30,7 @@ static void test_local_names(void)
         result = localname(names[i].name);
         if (names[i].expected ? !result || strcmp(result, names[i].expected) : result != NULL)
         {
-            fprintf(stderr, "%s gave %s\n", names[i].name, result ? result : "nothing");
-            failures++;
+            HOST_CHECK_MSG(FALSE, "%s gave %s", names[i].name, result ? result : "nothing");
         }
     }
 }
@@ -64,19 +52,19 @@ static void test_templates(void)
         {
             strcpy(mapout, templates[i]);
             result = domap(name);
-            CHECK(strlen(result) < MAXPATHLEN);
+            HOST_CHECK(strlen(result) < MAXPATHLEN);
         }
     }
     strcpy(mapin, "$1.$2");
     strcpy(mapout, "$2-$1");
-    CHECK(!strcmp(domap("one.two"), "two-one"));
+    HOST_CHECK(!strcmp(domap("one.two"), "two-one"));
     strcpy(mapout, "$0$0");
-    CHECK(!strcmp(domap("one.two"), "one.twoone.two"));
+    HOST_CHECK(!strcmp(domap("one.two"), "one.twoone.two"));
 }
 
 int main(void)
 {
     test_local_names();
     test_templates();
-    return failures != 0;
+    return HOST_CHECK_DONE();
 }

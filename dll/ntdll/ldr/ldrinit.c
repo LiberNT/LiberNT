@@ -2472,7 +2472,7 @@ LdrpInitializeProcessCompat(PVOID pProcessActctx, PVOID* pOldShimData)
 
     ContextCompatInfo = (ACTIVATION_CONTEXT_COMPATIBILITY_INFORMATION*)Buffer;
     /* No Compatibility elements present, bail out */
-    if (ContextCompatInfo->ElementCount == 0)
+    if (SizeRequired == 0 || ContextCompatInfo->ElementCount == 0)
         return;
 
     /* Search for known GUIDs from newest to oldest, like Windows does, but never

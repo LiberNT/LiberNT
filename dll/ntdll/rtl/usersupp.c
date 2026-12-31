@@ -3,6 +3,7 @@
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     User-mode services the runtime library is built on
  * COPYRIGHT:   Copyright 2026 LiberNT
+ * PROGRAMMERS: Alex Ionescu (alex@relsoft.net)
  */
 
 #include <ntdll.h>
@@ -30,6 +31,17 @@ NTAPI
 RtlpGetMode(VOID)
 {
     return UserMode;
+}
+
+/* A value that is never zero and differs between processes and starts of the system */
+ULONG
+NTAPI
+RtlpGetRandomSeed(VOID)
+{
+    LARGE_INTEGER Counter;
+
+    NtQueryPerformanceCounter(&Counter, NULL);
+    return (SharedUserData->Cookie ^ SharedUserData->SystemTime.LowPart ^ Counter.LowPart) | 1;
 }
 
 #if DBG

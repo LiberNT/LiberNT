@@ -5,125 +5,136 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdint.h>
-#include "../hostwdk/include/hostcheck.h"
+#include <hostcrt.h>
+#include "dll/win32/windows.storage/wine/pidl.c"
+#include <hostkernel32.h>
+#include <hostwine.h>
 
-unsigned int HostChecks, HostCheckFailures;
+static BOOL FailBind, FailAlloc, NoPath;
+static LONG Allocations, Lookups, Blocks, Binds, Folders;
 
-typedef int32_t HRESULT;
-typedef uint32_t DWORD, SIGDN;
-typedef uint16_t WCHAR, *PWSTR;
-typedef const void *PCIDLIST_ABSOLUTE, *LPCITEMIDLIST;
-typedef struct { DWORD uType; } STRRET;
-typedef struct { unsigned int Releases; } IShellFolder;
+#include <pshpack1.h>
+/* A folder of the desktop and an item in it */
+static const struct { USHORT FolderSize; BYTE FolderId; USHORT ItemSize; BYTE ItemId; USHORT End; } Item = { 3, 'F', 3, 'I', 0 };
+#include <poppack.h>
 
-#define WINAPI
-#define MAX_PATH 260
-#define S_OK ((HRESULT)0)
-#define E_OUTOFMEMORY ((HRESULT)0x8007000e)
-#define E_INVALIDARG ((HRESULT)0x80070057)
-#define E_NOTIMPL ((HRESULT)0x80004001)
-#define E_FAIL ((HRESULT)0x80004005)
-#define FAILED(hr) ((hr) < 0)
-#define SUCCEEDED(hr) ((hr) >= 0)
-#define SIGDN_NORMALDISPLAY 0
-#define SIGDN_PARENTRELATIVEPARSING 0x80018001u
-#define SIGDN_DESKTOPABSOLUTEPARSING 0x80028000u
-#define SIGDN_PARENTRELATIVEEDITING 0x80031001u
-#define SIGDN_DESKTOPABSOLUTEEDITING 0x8004c000u
-#define SIGDN_FILESYSPATH 0x80058000u
-#define SIGDN_URL 0x80068000u
-#define SIGDN_PARENTRELATIVEFORADDRESSBAR 0x8007c001u
-#define SIGDN_PARENTRELATIVE 0x80080001u
-#define STRRET_WSTR 0
-#define TRACE(...)
-#define FIXME(...)
-#define IShellFolder_GetDisplayNameOf(...) E_NOTIMPL
-#define StrRetToStrW(...) E_NOTIMPL
-#define UrlCreateFromPathW(...) E_NOTIMPL
-#define IShellFolder_Release(folder) (++(folder)->Releases)
-#define SHBindToParent(pidl, iid, obj, child) BindParent(pidl, obj, child)
-
-static IShellFolder Parent;
-static WCHAR Buffer[MAX_PATH];
-static unsigned int Allocations, Lookups, Frees;
-static int FailBind, FailAlloc, Live;
-
-static HRESULT BindParent(PCIDLIST_ABSOLUTE Pidl, void **Object, LPCITEMIDLIST *Child)
+static HRESULT STDMETHODCALLTYPE BindFolder(IShellFolder *Folder, PCUIDLIST_RELATIVE List, IBindCtx *Context, REFIID Interface, void **Object)
 {
+    HOST_CHECK(ILGetSize(List) == 5 && List->mkid.abID[0] == 'F');
+    ++Binds;
     if (FailBind)
         return E_FAIL;
-    *Object = &Parent;
-    *Child = Pidl;
+    ++Folders;
+    *Object = Folder;
     return S_OK;
 }
 
-static void *CoTaskMemAlloc(size_t Bytes)
+static HRESULT STDMETHODCALLTYPE GetAttributes(IShellFolder *Folder, UINT Count, PCUITEMID_CHILD_ARRAY Items, SFGAOF *Attributes)
+{
+    HOST_CHECK(Count == 1 && Items[0] == (PCUITEMID_CHILD)&Item.ItemSize);
+    ++Lookups;
+    *Attributes = NoPath ? 0 : SFGAO_FILESYSTEM;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE GetName(IShellFolder *Folder, PCUITEMID_CHILD Child, SHGDNF Flags, STRRET *Name)
+{
+    HOST_CHECK(Child == (PCUITEMID_CHILD)&Item.ItemSize);
+    Name->uType = STRRET_CSTR;
+    return S_OK;
+}
+
+static ULONG STDMETHODCALLTYPE ReleaseFolder(IShellFolder *Folder) { return --Folders; }
+
+static IShellFolderVtbl Table =
+{
+    .Release = ReleaseFolder, .BindToObject = BindFolder, .GetAttributesOf = GetAttributes, .GetDisplayNameOf = GetName
+};
+static IShellFolder Desktop = { &Table };
+
+HRESULT WINAPI SHGetDesktopFolder(IShellFolder **Folder)
+{
+    ++Folders;
+    *Folder = &Desktop;
+    return S_OK;
+}
+
+HRESULT WINAPI StrRetToBufW(LPSTRRET Name, LPCITEMIDLIST Child, LPWSTR Path, UINT Capacity)
+{
+    HOST_CHECK(Name->uType == STRRET_CSTR && Capacity == MAX_PATH);
+    lstrcpyW(Path, L"X");
+    return S_OK;
+}
+
+LPVOID WINAPI SHAlloc(SIZE_T Size) { ++Blocks; return malloc(Size); }
+void WINAPI SHFree(LPVOID Memory)
+{
+    if (Memory)
+        --Blocks;
+    free(Memory);
+}
+void pdump(LPCITEMIDLIST List) { }
+
+LPVOID WINAPI CoTaskMemAlloc(SIZE_T Size)
 {
     ++Allocations;
-    HOST_CHECK(Bytes == sizeof(Buffer));
-    HOST_CHECK(!Live);
-    Live = !FailAlloc;
-    return Live ? Buffer : NULL;
+    HOST_CHECK(Size >= MAX_PATH * sizeof(WCHAR));
+    if (FailAlloc)
+        return NULL;
+    ++Blocks;
+    return malloc(Size);
 }
 
-static void CoTaskMemFree(void *Pointer)
+void WINAPI CoTaskMemFree(LPVOID Memory)
 {
-    if (!Pointer)
-        return;
-    HOST_CHECK(Live);
-    HOST_CHECK(Pointer == Buffer);
-    ++Frees;
-    Live = 0;
+    if (Memory)
+        --Blocks;
+    free(Memory);
 }
 
-static int SHGetPathFromIDListW(PCIDLIST_ABSOLUTE Pidl, PWSTR Name)
+HRESULT WINAPI UrlCreateFromPathW(LPCWSTR Path, LPWSTR Url, LPDWORD Length, DWORD Reserved)
 {
-    ++Lookups;
-    if (!Name)
-        return 0;
-    HOST_CHECK(Pidl == &Parent);
-    HOST_CHECK(Name == Buffer && Live);
-    Name[0] = 'X';
-    Name[1] = 0;
-    return 1;
+    lstrcpyW(Url, Path);
+    return S_FALSE;
 }
 
-#include "pidl_oom.inc"
-
-static void CheckName(int BindError, int AllocError, HRESULT Expected)
+static void CheckName(SIGDN Kind, HRESULT Expected)
 {
-    WCHAR Sentinel = 0;
-    PWSTR Name = &Sentinel;
-    HRESULT Result;
+    BOOL PathFirst = Kind == SIGDN_URL;
+    PWSTR Name = (PWSTR)&Item;
 
-    FailBind = BindError;
-    FailAlloc = AllocError;
-    Parent.Releases = Allocations = Lookups = Frees = 0;
-    Result = SHGetNameFromIDList(&Parent, SIGDN_FILESYSPATH, &Name);
-    HOST_CHECK(Result == Expected);
-    HOST_CHECK(Parent.Releases == (BindError ? 0u : 1u));
-    HOST_CHECK(Allocations == (BindError ? 0u : 1u));
-    HOST_CHECK(Lookups == (BindError || AllocError ? 0u : 1u));
-    HOST_CHECK(Frees == 0);
+    Allocations = Lookups = Binds = 0;
+    HOST_CHECK(SHGetNameFromIDList((PCIDLIST_ABSOLUTE)&Item, Kind, &Name) == Expected);
+    HOST_CHECK(Folders == 0);
+    HOST_CHECK(Binds == 1 + Lookups);
+    HOST_CHECK(Allocations == (!FailBind && !(PathFirst && NoPath)));
+    HOST_CHECK(Lookups == (!FailBind && !(!PathFirst && FailAlloc)));
     if (SUCCEEDED(Expected))
     {
-        HOST_CHECK(Name == Buffer && Live);
-        HOST_CHECK(Buffer[0] == 'X' && Buffer[1] == 0);
+        HOST_CHECK(Blocks == 1 && Name && !lstrcmpW(Name, L"X"));
         CoTaskMemFree(Name);
-        HOST_CHECK(Frees == 1);
     }
     else
     {
         HOST_CHECK(Name == NULL);
     }
-    HOST_CHECK(!Live);
+    HOST_CHECK(Blocks == 0);
 }
 
 int main(void)
 {
-    CheckName(1, 0, E_FAIL);
-    CheckName(0, 1, E_OUTOFMEMORY);
-    CheckName(0, 0, S_OK);
+    CheckName(SIGDN_FILESYSPATH, S_OK);
+    CheckName(SIGDN_URL, S_OK);
+    FailAlloc = TRUE;
+    CheckName(SIGDN_FILESYSPATH, E_OUTOFMEMORY);
+    CheckName(SIGDN_URL, E_OUTOFMEMORY);
+    FailAlloc = FALSE;
+    NoPath = TRUE;
+    CheckName(SIGDN_FILESYSPATH, E_INVALIDARG);
+    CheckName(SIGDN_URL, E_NOTIMPL);
+    NoPath = FALSE;
+    FailBind = TRUE;
+    CheckName(SIGDN_FILESYSPATH, E_FAIL);
+    CheckName(SIGDN_URL, E_FAIL);
     return HOST_CHECK_DONE();
 }

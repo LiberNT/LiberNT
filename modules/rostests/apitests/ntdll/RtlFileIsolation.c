@@ -68,8 +68,8 @@ ExpectNotFound(
     ok(Result.Status == Expected, "%S: status %lx\n", Name, Result.Status);
     ok(Result.Used == NULL, "%S: used %p\n", Name, Result.Used);
     ok(Result.Flags == 0, "%S: flags %lx\n", Name, Result.Flags);
-    ok(Result.Offset == 0, "%S: offset %Ix\n", Name, Result.Offset);
-    ok(Result.Required == MAX_PATH * sizeof(WCHAR), "%S: required %Ix\n", Name, Result.Required);
+    ok(Result.Offset == 0, "%S: offset %Ix\n", Name, (size_t)Result.Offset);
+    ok(Result.Required == MAX_PATH * sizeof(WCHAR), "%S: required %Ix\n", Name, (size_t)Result.Required);
     ok(Result.Static.Length == 0 && Result.Buffer[0] == UNICODE_NULL, "%S: static string changed\n", Name);
     ok(Result.Dynamic.Buffer == NULL && Result.Dynamic.Length == 0 && Result.Dynamic.MaximumLength == 0,
        "%S: dynamic string %p\n", Name, Result.Dynamic.Buffer);
@@ -91,8 +91,8 @@ ExpectPath(
     ok(Result.Status == STATUS_SUCCESS, "%S: status %lx\n", Name, Result.Status);
     ok(Result.Used == &Result.Static, "%S: used %p\n", Name, Result.Used);
     ok(Result.Flags == ExpectedFlags, "%S: flags %lx\n", Name, Result.Flags);
-    ok(Result.Offset == Offset, "%S: offset %Ix, expected %Ix\n", Name, Result.Offset, Offset);
-    ok(Result.Required == MAX_PATH * sizeof(WCHAR), "%S: required %Ix\n", Name, Result.Required);
+    ok(Result.Offset == Offset, "%S: offset %Ix, expected %Ix\n", Name, (size_t)Result.Offset, (size_t)Offset);
+    ok(Result.Required == MAX_PATH * sizeof(WCHAR), "%S: required %Ix\n", Name, (size_t)Result.Required);
     ok(Result.Static.Length == Bytes, "%S: %u bytes\n", Name, Result.Static.Length);
     ok(!wcscmp(Result.Buffer, Expected), "%S: %S, expected %S\n", Name, Result.Buffer, Expected);
     ok(Result.Dynamic.Buffer == NULL, "%S: dynamic string %p\n", Name, Result.Dynamic.Buffer);
@@ -145,7 +145,7 @@ TestStrings(VOID)
     ok_ntstatus(Result.Status, STATUS_BUFFER_TOO_SMALL);
     ok(Result.Used == NULL, "Used %p\n", Result.Used);
     ok_hex(Result.Flags, 2);
-    ok(Result.Offset == 0, "Offset %Ix\n", Result.Offset);
+    ok(Result.Offset == 0, "Offset %Ix\n", (size_t)Result.Offset);
     ok(Result.Buffer[0] == UNICODE_NULL, "Static buffer %x\n", Result.Buffer[0]);
 
     Query(&Result, 1, L"private.dll", NULL, 1, FALSE);
@@ -165,7 +165,7 @@ TestStrings(VOID)
     ok_hex(Flags, 0);
     Status = RtlDosApplyFileIsolationRedirection_Ustr(1, &Name, NULL, NULL, NULL, NULL, NULL, &Size, NULL);
     ok_ntstatus(Status, STATUS_INVALID_PARAMETER);
-    ok(Size == 0, "Size %Ix\n", Size);
+    ok(Size == 0, "Size %Ix\n", (size_t)Size);
 
     memset(&Result, 0x55, sizeof(Result));
     RtlInitEmptyUnicodeString(&Result.Static, Result.Buffer, sizeof(Result.Buffer));
