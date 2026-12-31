@@ -75,6 +75,7 @@ extern void func_DocumentParserBody(void);
 extern void func_DocumentReadySource(void);
 extern void func_DocumentScriptError(void);
 extern void func_DocumentBodyColor(void);
+extern void func_DocumentLoadScroll(void);
 extern void func_DocumentScrollRender(void);
 extern void func_DocumentForeignObject(void);
 extern void func_DocumentFrameReentry(void);
@@ -174,6 +175,7 @@ const struct test winetest_testlist[] =
     { "DocumentReadySource", func_DocumentReadySource },
     { "DocumentScriptError", func_DocumentScriptError },
     { "DocumentBodyColor", func_DocumentBodyColor },
+    { "DocumentLoadScroll", func_DocumentLoadScroll },
     { "DocumentScrollRender", func_DocumentScrollRender },
     { "DocumentForeignObject", func_DocumentForeignObject },
     { "DocumentFrameReentry", func_DocumentFrameReentry },

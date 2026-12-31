@@ -1965,7 +1965,7 @@
                 }
                 return tagged(Object.assign({ length: rects.length, item }, rects), "IHTMLRectCollection");
             };
-            E.scrollIntoView = function (alignTop) { scrollToElement(this, alignTop); };
+            E.scrollIntoView = function (...how) { scrollToElement(this, how[0]); };
             let focused = null;
             E.focus = function () {
                 if (focused === this)
@@ -2063,23 +2063,41 @@
                                          ["offsetLeft", "left"], ["offsetParent", "parent"]])
                 Object.defineProperty(H, name, { configurable: true, get() { return layoutOf(this)[field]; } });
             const scroller = el => el.ownerDocument === document && el === (documentMode(document) > 5 ? document.documentElement : document.body);
-            for (const [name, field, view] of [["clientWidth", "width", "innerWidth"], ["clientHeight", "height", "innerHeight"]])
-                /* FIXME: the borders and the scroll bars of the element are not taken off */
-                Object.defineProperty(H, name, { configurable: true, get() { return scroller(this) ? g[view] : layoutOf(this)[field]; } });
-            for (const [name, field, view] of [["scrollWidth", "width", "innerWidth"], ["scrollHeight", "height", "innerHeight"]])
-                /* FIXME: content that overflows the element is not counted */
+            const measured = (el, index) => {
+                N.measure();
+                const box = boxOf(el);
+                return box ? Math.round(box[index]) : 0;
+            };
+            for (const [name, index] of [["clientLeft", 19], ["clientTop", 20]])
+                Object.defineProperty(H, name, { configurable: true, get() { return scroller(this) ? 0 : measured(this, index); } });
+            for (const [name, index, view] of [["clientWidth", 13, "innerWidth"], ["clientHeight", 14, "innerHeight"]])
+                Object.defineProperty(H, name, { configurable: true, get() { return scroller(this) ? g[view] : measured(this, index); } });
+            for (const [name, index, field, view] of [["scrollWidth", 15, "width", "innerWidth"], ["scrollHeight", 16, "height", "innerHeight"]])
                 Object.defineProperty(H, name, { configurable: true, get() {
-                    return scroller(this) ? Math.max(layoutOf(document.documentElement)[field], g[view]) : layoutOf(this)[field];
+                    return scroller(this) ? Math.max(layoutOf(document.documentElement)[field], g[view]) : measured(this, index);
                 } });
+            const scrolledTo = el => scroller(el) ? N.scroll() : [measured(el, 17), measured(el, 18)];
+            const scrollElement = (el, left, top) => {
+                if (scroller(el))
+                    N.scroll(left, top);
+                else if (lntIds.has(el))
+                    N.scroll(left, top, lntIds.get(el));
+            };
+            const whole = v => Number.isFinite(v = +v) ? Math.round(v) : 0;
             for (const [name, axis] of [["scrollLeft", 0], ["scrollTop", 1]])
-                /* FIXME: only the page scrolls, an element with overflow stays at 0 */
-                Object.defineProperty(H, name, { configurable: true, get() { return scroller(this) ? N.scroll()[axis] : 0; }, set(v) {
-                    if (!scroller(this))
-                        return;
-                    const at = N.scroll();
-                    at[axis] = Math.max(0, Math.trunc(+v) || 0);
-                    N.scroll(at[0], at[1]);
+                Object.defineProperty(H, name, { configurable: true, get() { return scrolledTo(this)[axis]; }, set(v) {
+                    const at = scrolledTo(this);
+                    at[axis] = whole(v);
+                    scrollElement(this, at[0], at[1]);
                 } });
+            E.scroll = E.scrollTo = function (...where) {
+                const [left, top] = scrollPair(...where), at = scrolledTo(this);
+                scrollElement(this, left === undefined ? at[0] : whole(left), top === undefined ? at[1] : whole(top));
+            };
+            E.scrollBy = function (...where) {
+                const [left, top] = scrollPair(...where), at = scrolledTo(this);
+                scrollElement(this, at[0] + whole(left), at[1] + whole(top));
+            };
         }
 
         const valid = el => {
@@ -6370,6 +6388,8 @@
     };
 
     const lntIds = new WeakMap();
+    /* the position that the last scroll event of a box reported */
+    const boxScrolls = new WeakMap();
     let rendered = new Map();
     const find = id => rendered.get(String(id)) || null;
     const sync = fields => {
@@ -6450,6 +6470,16 @@
         if (info.type === "resize") {
             g.innerWidth = g.outerWidth = info.x;
             g.innerHeight = g.outerHeight = info.y;
+        }
+        if (info.type === "scroll" && id) {
+            const el = find(id), box = el && boxOf(el), at = box && box[17] + "," + box[18];
+            if (!box || boxScrolls.get(el) === at)
+                return;
+            boxScrolls.set(el, at);
+            const event = new (engineClass("Event"))("scroll", { bubbles: false, cancelable: false });
+            eventState(event).trusted = true;
+            dispatchIE(el, event);
+            return;
         }
         fireWindow(info.type, {});
         if (info.type === "resize" && mediaResize)
@@ -8151,6 +8181,18 @@
             return { parent: null, left: 0, top: 0, width: 0, height: 0 };
         const parent = offsetParentOf(el, box), parentBox = parent && boxOf(parent);
         let left = box[0], top = box[1];
+        for (let inner = box, outer = el; !inner || !inner[7]; ) {
+            outer = outer.parentElement;
+            if (!outer)
+                break;
+            inner = boxOf(outer);
+            if (inner) {
+                left += inner[17];
+                top += inner[18];
+            }
+            if (outer === parent)
+                break;
+        }
         if (parentBox && !(parent.localName === "body" && !parentBox[6])) {
             left -= parentBox[0] + parentBox[4];
             top -= parentBox[1] + parentBox[5];
@@ -8159,11 +8201,38 @@
         const least = el.localName === "body" && el === doc().body && documentMode(doc()) === 5 ? g.innerHeight : 0;
         return { parent, left: Math.round(left), top: Math.round(top), width: Math.round(box[2]), height: Math.max(Math.round(box[3]), least) };
     };
-    const scrollToElement = (el, alignTop) => {
-        const scroll = N.measure(), box = boxOf(el);
+    /* how far a view from start with the given length moves to show an element (CSSOM View, scroll an element into view) */
+    const scrollDistance = (align, start, length, at, size) => {
+        const before = at - start, after = at + size - (start + length);
+        if (align === "nearest") {
+            if ((before >= 0 && after <= 0) || (before <= 0 && after >= 0))
+                return 0;
+            align = (before < 0) === (size <= length) ? "start" : "end";
+        }
+        return align === "end" ? after : align === "center" ? (before + after) / 2 : before;
+    };
+    const scrollToElement = (el, how) => {
+        const options = how !== null && typeof how === "object" ? how : {};
+        const block = how === false ? "end" : options.block || "start", inline = options.inline || "nearest";
+        const scroll = N.measure();
+        let box = boxOf(el);
         if (!box)
             return;
-        N.scroll(scroll[0], alignTop === false ? Math.max(0, Math.round(box[1] + box[3] - g.innerHeight)) : Math.round(box[1]));
+        for (let outer = el.parentElement; outer; outer = outer.parentElement) {
+            const port = boxOf(outer);
+            if (!port || (port[15] <= port[13] && port[16] <= port[14]))
+                continue;
+            const right = scrollDistance(inline, port[0] + port[4], port[13], box[0], box[2]);
+            const down = scrollDistance(block, port[1] + port[5], port[14], box[1], box[3]);
+            if (Math.round(right) || Math.round(down)) {
+                N.scroll(Math.round(port[17] + right), Math.round(port[18] + down), lntIds.get(outer));
+                N.measure();
+                box = boxOf(el);
+                if (!box)
+                    return;
+            }
+        }
+        N.scroll(scroll[0], Math.max(0, Math.round(scroll[1] + scrollDistance(block, scroll[1], g.innerHeight, box[1], box[3]))));
     };
     const paintOrder = rows => {
         const boxed = new Map(), order = [];

@@ -555,6 +555,92 @@ TestBodyScroll()
     CHECK((int)Document->height() == 600);
 }
 
+static std::string
+AreaOf(const litehtml::document::ptr &Document, const lntweb::ScrollAreas &Areas, const char *Selector)
+{
+    auto Found = Areas.find(Find(Document, Selector).get());
+    char Text[128];
+
+    if (Found == Areas.end())
+        return "none";
+    const lntweb::ScrollArea &Area = Found->second;
+    snprintf(Text, sizeof(Text), "%g,%g,%g,%g", Area.ClientWidth, Area.ClientHeight, Area.ScrollWidth, Area.ScrollHeight);
+    return Text;
+}
+
+/* Edge 159 on Windows 11 gives these sizes for the same boxes */
+static void
+TestScrollAreas()
+{
+    static const struct { const char *Selector, *Wanted; } Checks[] =
+    {
+        { "#wrap", "100,40,100,40" }, { "#nowrap", "50,20,180,20" }, { "#abs", "50,20,50,20" },
+        { "#rel", "50,20,310,205" }, { "#outer", "50,20,50,20" }, { "#neg", "50,20,50,20" },
+        { "#bord", "58,28,84,94" }, { "#inl", "none" }, { "#none", "none" }, { "#sc", "100,50,100,100" },
+        { "#mid", "100,60,100,210" }, { "#b", "220,120,620,520" }, { "#h", "100,50,100,200" },
+    };
+    TestContainer Container;
+    litehtml::document::ptr Document = Load(Container, PAGE(
+        "<div id=wrap style='width:100px'>some words that wrap</div>"
+        "<div id=nowrap style='width:50px;height:20px;line-height:20px;white-space:nowrap;overflow:hidden'>"
+        "<i style='display:inline-block;width:180px;height:10px'></i></div>"
+        "<div id=abs style='width:50px;height:20px'><div style='position:absolute;width:300px;height:300px'></div></div>"
+        "<div id=rel style='position:relative;width:50px;height:20px'>"
+        "<div style='position:absolute;left:10px;top:5px;width:300px;height:200px'></div></div>"
+        "<div id=outer style='width:50px;height:20px'><div style='width:40px;height:10px;overflow:hidden'>"
+        "<div style='width:300px;height:300px'></div></div></div>"
+        "<div id=neg style='width:50px;height:20px'>"
+        "<div style='margin-left:-30px;margin-top:-5px;width:20px;height:10px'></div></div>"
+        "<div id=bord style='width:50px;height:20px;border:3px solid;padding:4px'><div style='width:80px;height:90px'></div></div>"
+        "<span id=inl style='border:2px solid'>x</span><div id=none style='display:none'></div>"
+        "<div id=sc data-lntid=1 style='width:100px;height:50px;overflow:auto;position:relative'><div style='height:40px'></div>"
+        "<div id=mid data-lntid=2 style='height:60px;overflow:auto'><p style='margin:0;height:200px'>d</p>"
+        "<p style='margin:0;height:10px'></p></div></div>"
+        "<div id=b style='width:200px;height:100px;overflow:auto;border:5px solid;padding:10px'>"
+        "<div style='width:600px;height:500px'></div></div>"
+        "<div id=h style='width:100px;height:50px;overflow:hidden'><div style='height:200px'></div></div>"));
+
+    for (int Scrolled = 0; Scrolled < 2; Scrolled++)
+    {
+        lntweb::ScrollAreas Areas = lntweb::MeasureScrollAreas(Document);
+
+        for (const auto &Check : Checks)
+        {
+            std::string Area = AreaOf(Document, Areas, Check.Selector);
+            if (Area != Check.Wanted)
+            {
+                printf("%s is %s, not %s\n", Check.Selector, Area.c_str(), Check.Wanted);
+                Failures++;
+            }
+        }
+        const lntweb::ScrollArea &Outer = Areas[Find(Document, "#sc").get()], &Inner = Areas[Find(Document, "#mid").get()];
+        CHECK(Outer.Left == 0 && Outer.Top == (Scrolled ? 15 : 0));
+        CHECK(Inner.Left == 0 && Inner.Top == (Scrolled ? 20 : 0));
+        Find(Document, "#sc")->v_scroll(15);
+        Find(Document, "#mid")->v_scroll(20);
+    }
+}
+
+static void
+TestMovedBoxes()
+{
+    TestContainer Container;
+    litehtml::document::ptr Document = Load(Container, PAGE(LONG_BOX("a", "") LONG_BOX("b", "")));
+    lntweb::BoxPositions Places;
+
+    Places.Save(Document);
+    CHECK(Places.TakeMoved().empty());
+    Find(Document, "#b")->v_scroll(30);
+    Places.Save(Document);
+    CHECK(Places.TakeMoved() == std::vector<std::string>{ "b" });
+    CHECK(Places.TakeMoved().empty());
+    Places.Save(Document);
+    CHECK(Places.TakeMoved().empty());
+    Find(Document, "#b")->v_scroll(-30);
+    Places.Save(Document);
+    CHECK(Places.TakeMoved() == std::vector<std::string>{ "b" });
+}
+
 int
 main(int argc, char **argv)
 {
@@ -587,6 +673,8 @@ main(int argc, char **argv)
     TestBoxPositions();
     TestVisiblePart();
     TestBodyScroll();
+    TestScrollAreas();
+    TestMovedBoxes();
     printf("lntweb.layout: %d failures\n", Failures);
     return Failures ? 1 : 0;
 }

@@ -343,6 +343,9 @@ NativeTypeofUnknown(JSContext *Context, JSValueConst This, int Count, JSValueCon
 
 static char BoxId[2][16];
 
+/* A box with a border of 5 and a padding of 10 at 0,1000 and a target at 400,300 in it */
+static struct { bool On; int Left, Top, Page; } Box;
+
 static int ImageIds[16];
 static int Images;
 
@@ -359,10 +362,13 @@ NativeLoadImage(JSContext *Context, JSValueConst This, int Count, JSValueConst *
 static JSValue
 NativeMeasure(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
 {
+    char Text[32];
+
     (void)This;
     (void)Count;
     (void)Arguments;
-    return JS_ParseJSON(Context, "[0,25,16]", 9, "measure");
+    snprintf(Text, sizeof(Text), "[0,%d,16]", Box.On ? Box.Page : 25);
+    return JS_ParseJSON(Context, Text, strlen(Text), "measure");
 }
 
 static JSValue
@@ -370,13 +376,26 @@ NativeBox(JSContext *Context, JSValueConst This, int Count, JSValueConst *Argume
 {
     static const char *const Boxes[] =
     {
-        "[30,40,116,66,5,5,true,false,\"Arial\",16,\"#000000\",false,[30,40,80,20,30,60,116,46]]",
-        "[7,9,50,20,0,0,false,false,\"Arial\",16,\"#000000\",true,[7,9,50,20]]",
+        "[30,40,116,66,5,5,true,false,\"Arial\",16,\"#000000\",false,[30,40,80,20,30,60,116,46],106,56,106,56,0,0]",
+        "[7,9,50,20,0,0,false,false,\"Arial\",16,\"#000000\",true,[7,9,50,20],50,20,50,20,0,0]",
     };
     const char *Id = Count ? JS_ToCString(Context, Arguments[0]) : NULL;
     JSValue Result = JS_NULL;
 
     (void)This;
+    if (Box.On && Id)
+    {
+        char Text[160] = "null";
+
+        if (!strcmp(BoxId[0], Id))
+            snprintf(Text, sizeof(Text), "[0,1000,230,130,5,5,false,false,\"Arial\",16,\"#000000\",false,[],220,120,620,520,%d,%d,5,5]",
+                     Box.Left, Box.Top);
+        else if (!strcmp(BoxId[1], Id))
+            snprintf(Text, sizeof(Text), "[%d,%d,50,20,2,2,false,false,\"Arial\",16,\"#000000\",false,[],50,20,50,20,0,0,0,0]",
+                     415 - Box.Left, 1315 - Box.Top);
+        JS_FreeCString(Context, Id);
+        return JS_ParseJSON(Context, Text, strlen(Text), "box");
+    }
     for (size_t i = 0; Id && i < sizeof(Boxes) / sizeof(Boxes[0]); i++)
     {
         if (BoxId[i][0] && !strcmp(BoxId[i], Id))
@@ -508,12 +527,24 @@ static JSValue
 NativeScroll(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
 {
     JSValue Pair = JS_NewArray(Context);
+    int X = 0, Y = 0;
 
     (void)This;
-    (void)Count;
-    (void)Arguments;
+    if (Box.On && Count >= 2)
+    {
+        const char *Id = Count >= 3 ? JS_ToCString(Context, Arguments[2]) : NULL;
+
+        JS_ToInt32(Context, &X, Arguments[0]);
+        JS_ToInt32(Context, &Y, Arguments[1]);
+        X = X < 0 ? 0 : X > 400 ? 400 : X;
+        if (!Id)
+            Box.Page = Y < 0 ? 0 : Y;
+        else if (!strcmp(Id, BoxId[0]))
+            Box.Left = X, Box.Top = Y < 0 ? 0 : Y > 400 ? 400 : Y;
+        JS_FreeCString(Context, Id);
+    }
     JS_SetPropertyUint32(Context, Pair, 0, JS_NewInt32(Context, 0));
-    JS_SetPropertyUint32(Context, Pair, 1, JS_NewInt32(Context, 0));
+    JS_SetPropertyUint32(Context, Pair, 1, JS_NewInt32(Context, Box.On ? Box.Page : 0));
     return Pair;
 }
 
@@ -1236,6 +1267,88 @@ TestRects(const char *Library, size_t LibraryLength, const char *Bootstrap, size
 }
 
 static void
+TestBoxScroll(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    /* Edge 159 on Windows 11 gives these values for the same boxes in a window 608 high */
+    static const struct { const char *Code, *Wanted; } Checks[] =
+    {
+        { "", "0,0/0" },
+        { "b.scrollTop = 50; b.scrollLeft = 5", "5,50/0" },
+        { "b.scrollTop = 9999", "0,400/0" },
+        { "b.scrollTop = 50; b.scrollTop = -3", "0,0/0" },
+        { "b.scrollTop = 50; b.scrollTop = '70px'", "0,0/0" },
+        { "b.scrollTop = '70.6'", "0,71/0" },
+        { "b.scrollTop = 50; b.scrollTop = NaN", "0,0/0" },
+        { "b.scrollTo(10, 20)", "10,20/0" },
+        { "b.scrollTo(10, 20); b.scrollTo({ top: 30 })", "10,30/0" },
+        { "b.scrollTo(10, 30); b.scrollBy(5, 5)", "15,35/0" },
+        { "b.scrollTo(15, 35); b.scrollBy({ left: -3 })", "12,35/0" },
+        { "b.scroll({ left: 1, top: 2, behavior: 'instant' })", "1,2/0" },
+        { "t.scrollIntoView()", "240,310/1005" },
+        { "t.scrollIntoView(true)", "240,310/1005" },
+        { "t.scrollIntoView(false)", "240,210/517" },
+        { "t.scrollIntoView({ block: 'start' })", "240,310/1005" },
+        { "t.scrollIntoView({ block: 'end' })", "240,210/517" },
+        { "t.scrollIntoView({ block: 'center' })", "240,260/761" },
+        { "t.scrollIntoView({ block: 'nearest' })", "240,210/517" },
+        { "t.scrollIntoView({ inline: 'center' })", "325,310/1005" },
+        { "t.scrollIntoView({ inline: 'start' })", "400,310/1005" },
+        { "b.scrollTo(600, 500); scrollTo(0, 1000); t.scrollIntoView({ block: 'nearest' })", "400,310/1000" },
+        { "t.scrollTop = 5; document.createElement('div').scrollTop = 5", "0,0/0" },
+    };
+    static const char Sizes[] =
+        "[b.clientLeft, b.clientTop, b.clientWidth, b.clientHeight, b.scrollWidth, b.scrollHeight, b.offsetWidth, t.offsetLeft,"
+        " t.offsetTop, t.clientLeft, document.createElement('p').clientTop, document.createElement('p').scrollHeight].join()";
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char Code[512], *Value;
+
+    LoadPage(Runtime, Context, "<html><body><div id=b><p id=t>t</p></div></body></html>", "http://test/", true);
+    Run(Context, "var b = document.getElementById('b'), t = document.getElementById('t'), log = []; innerHeight = 608;"
+                 "b.addEventListener('scroll', e => log.push('b ' + e.eventPhase + ' ' + e.bubbles + ' ' + e.cancelable));"
+                 "document.addEventListener('scroll', e => log.push('doc'));"
+                 "document.addEventListener('scroll', e => log.push('cap ' + e.target.id), true); b.onscroll = () => log.push('on');");
+    for (int i = 0; i < 2; i++)
+    {
+        Value = ViewId(Context, i ? "t" : "b");
+        snprintf(BoxId[i], sizeof(BoxId[i]), "%s", Value);
+        free(Value);
+    }
+    Box.On = true;
+    for (size_t i = 0; i < sizeof(Checks) / sizeof(Checks[0]); i++)
+    {
+        Box.Left = Box.Top = Box.Page = 0;
+        Run(Context, Checks[i].Code);
+        snprintf(Code, sizeof(Code), "b.scrollLeft + ',' + b.scrollTop + '/' + pageYOffset");
+        Value = Query(Context, Code);
+        CHECK(strcmp(Value, Checks[i].Wanted) == 0, "%s scrolls to %s", Checks[i].Code, Value);
+        free(Value);
+    }
+    for (int i = 0; i < 2; i++)
+    {
+        Box.Left = Box.Top = i * 100;
+        Value = Query(Context, Sizes);
+        CHECK(strcmp(Value, "5,5,220,120,620,520,230,415,1315,0,0,0") == 0, "the sizes are %s", Value);
+        free(Value);
+    }
+    snprintf(Code, sizeof(Code), "__lntWindowEvent('%s', [], false, { type: 'scroll', x: 0, y: 0 })", BoxId[0]);
+    Run(Context, Code);
+    Run(Context, Code);
+    Value = Query(Context, "log.join()");
+    CHECK(strcmp(Value, "cap b,b 2 false false,on") == 0, "the scroll events are %s", Value);
+    free(Value);
+    Box.Top = 7;
+    Run(Context, Code);
+    Value = Query(Context, "log.length");
+    CHECK(strcmp(Value, "6") == 0, "%s calls after another scroll", Value);
+    free(Value);
+    CHECK(Reports == 0, "%d script errors while scrolling a box", Reports);
+    memset(&Box, 0, sizeof(Box));
+    memset(BoxId, 0, sizeof(BoxId));
+    Close(Runtime, Context);
+}
+
+static void
 TestInlineHandlers(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char Page[] =
@@ -1570,6 +1683,7 @@ main(int argc, char **argv)
     TestImpliedTags(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestEmptyPage(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestRects(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestBoxScroll(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestInlineHandlers(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestImages(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestStyleRules(Library, LibraryLength, Bootstrap, BootstrapLength);

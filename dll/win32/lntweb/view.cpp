@@ -173,7 +173,7 @@ ColorText(const litehtml::web_color &Color)
 }
 
 static void
-AddBoxes(const litehtml::element::ptr &Element, bool InFixed, std::vector<ElementBox> &Boxes)
+AddBoxes(const litehtml::element::ptr &Element, bool InFixed, const ScrollAreas &Areas, std::vector<ElementBox> &Boxes)
 {
     std::shared_ptr<litehtml::render_item> Item = Element->get_render_item();
     bool Fixed = InFixed;
@@ -216,6 +216,9 @@ AddBoxes(const litehtml::element::ptr &Element, bool InFixed, std::vector<Elemen
                 Box.Width = Right - Box.X;
                 Box.Height = Bottom - Box.Y;
             }
+            auto Area = Areas.find(Element.get());
+            if (Area != Areas.end())
+                Box.Area = Area->second;
             Box.Positioned = Element->css().get_position() != litehtml::element_position_static;
             Box.Fixed = Own;
             Box.InFixed = Fixed;
@@ -229,7 +232,7 @@ AddBoxes(const litehtml::element::ptr &Element, bool InFixed, std::vector<Elemen
         }
     }
     for (const auto &Child : Element->children())
-        AddBoxes(Child, Fixed, Boxes);
+        AddBoxes(Child, Fixed, Areas, Boxes);
 }
 
 static void
@@ -241,7 +244,7 @@ RecordLayout(LayoutSnapshot &Snapshot, const std::shared_ptr<litehtml::document>
     double DefaultFontSize = 0;
 
     if (Document && Document->root())
-        AddBoxes(Document->root(), false, Boxes);
+        AddBoxes(Document->root(), false, MeasureScrollAreas(Document), Boxes);
     if (Document && Document->container())
         DefaultFontSize = Document->container()->get_default_font_size();
     for (size_t Item = 0; Item < Boxes.size(); Item++)
@@ -721,6 +724,8 @@ PlaceLayout(View *Self)
     Self->Places.Save(Self->Document);
     if (Self->Snapshot)
         RecordLayout(*Self->Snapshot, Self->Document, Self->Html, Self->Places);
+    for (const std::string &Id : Self->Places.TakeMoved())
+        PostInput(Self, InputTask(Self, ScriptEvent::Window, "scroll", Id, 0, 0));
     Self->ContentHeight = (int)std::ceil(Self->Document->height().value());
     UpdateScroll(Self);
     PlaceFields(Self);
@@ -797,6 +802,20 @@ ScrollTo(View *Self, int Position)
     ScrollWindowEx(Self->Hwnd, 0, Old - Self->ScrollY, nullptr, nullptr, nullptr, nullptr,
                    SW_SCROLLCHILDREN | SW_INVALIDATE | SW_ERASE);
     UpdateScroll(Self);
+}
+
+static void
+ScrollBox(View *Self, const ScrollRequest &Request)
+{
+    litehtml::element::ptr Box = Self->Document ? FindElement(Self->Document->root(), Request.Box) : nullptr;
+    std::shared_ptr<litehtml::render_item> Item = Box ? Box->get_render_item() : nullptr;
+
+    if (!Item || !Item->uses_overflow_scroll_view())
+        return;
+    litehtml::pixel_t Right = Item->h_scroll((litehtml::pixel_t)Request.X - Item->get_scroll_left());
+    litehtml::pixel_t Down = Item->v_scroll((litehtml::pixel_t)Request.Y - Item->get_scroll_top());
+    if (Right.value() != 0 || Down.value() != 0)
+        BoxScrolled(Self);
 }
 
 static void
@@ -1626,6 +1645,7 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             if (Self && Result->Sequence == Self->Sequence && Result->Stamp >= Self->Stamp)
             {
                 Self->Stamp = Result->Stamp;
+                Result->Rerender = Result->Rerender || Self->Adopted == Result->Sequence;
                 Self->Adopted = Result->Sequence;
                 Adopt(Self, Result.get());
             }
@@ -1709,7 +1729,10 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
                 if (Request->Set)
                 {
                     Sync(Self);
-                    ScrollTo(Self, Request->Y);
+                    if (Request->Box.empty())
+                        ScrollTo(Self, Request->Y);
+                    else
+                        ScrollBox(Self, *Request);
                 }
                 Request->X = 0;
                 Request->Y = Self->ScrollY;

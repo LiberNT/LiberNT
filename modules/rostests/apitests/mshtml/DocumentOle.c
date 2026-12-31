@@ -1509,6 +1509,90 @@ Done:
     OleUninitialize();
 }
 
+static LONG BoxScrollTop(IHTMLDocument2 *Document, LPCWSTR Id)
+{
+    IHTMLDocument3 *Document3 = NULL;
+    IHTMLElement *Element = NULL;
+    IHTMLElement2 *Element2 = NULL;
+    BSTR Name = SysAllocString(Id);
+    LONG Top = -1;
+
+    IHTMLDocument2_QueryInterface(Document, &IID_IHTMLDocument3, (VOID **)&Document3);
+    if (Document3)
+    {
+        IHTMLDocument3_getElementById(Document3, Name, &Element);
+        IHTMLDocument3_Release(Document3);
+    }
+    SysFreeString(Name);
+    if (Element)
+    {
+        IHTMLElement_QueryInterface(Element, &IID_IHTMLElement2, (VOID **)&Element2);
+        IHTMLElement_Release(Element);
+    }
+    if (Element2)
+    {
+        IHTMLElement2_get_scrollTop(Element2, &Top);
+        IHTMLElement2_Release(Element2);
+    }
+    return Top;
+}
+
+START_TEST(DocumentLoadScroll)
+{
+#define SCROLL_PAGE \
+        "<!DOCTYPE html><html><head><meta http-equiv='X-UA-Compatible' content='IE=edge'><title>s</title></head>" \
+        "<body style='margin:0'><div id='b' style='height:100px;overflow:auto'><div style='height:500px'></div></div>" \
+        "<div style='height:3000px'></div>"
+    static const CHAR PlainPage[] = SCROLL_PAGE "</body></html>";
+    static const CHAR Page[] = SCROLL_PAGE "<script>document.getElementById('b').scrollTop = 60; window.scrollTo(0, 40);"
+        "</script></body></html>";
+    IHTMLDocument2 *Document;
+    IOleObject *Object = NULL;
+    RECT Rect = { 0, 0, 300, 300 };
+    LONG Top;
+    HRESULT hr;
+
+    OleInitialize(NULL);
+    InitHost();
+    Document = CreateDocument();
+    if (!Document)
+        goto Done;
+    IHTMLDocument2_QueryInterface(Document, &IID_IOleObject, (VOID **)&Object);
+    ok(Object != NULL, "no IOleObject\n");
+    if (!Object)
+        goto Release;
+    IOleObject_SetClientSite(Object, &g_Host.IOleClientSite);
+    ShowWindow(g_Host.Window, SW_SHOWNOACTIVATE);
+    hr = IOleObject_DoVerb(Object, OLEIVERB_INPLACEACTIVATE, NULL, &g_Host.IOleClientSite, 0, g_Host.Window, &Rect);
+    ok(hr == S_OK, "DoVerb returned %08lx\n", hr);
+    LoadText(Document, Page);
+    /* the view shows the loaded page only after the script engine has answered once more */
+    Exec(Document, L"document.title = 'loaded'");
+    Pump();
+    Top = BoxScrollTop(Document, L"b");
+    ok(Top == 60, "the box is scrolled to %ld\n", Top);
+    Top = ScrollTop(Document);
+    ok(Top == 40, "the page is scrolled to %ld\n", Top);
+    hr = Exec(Document, L"document.getElementById('b').scrollTop = 70");
+    ok(hr == S_OK, "scrollTop returned %08lx\n", hr);
+    Top = BoxScrollTop(Document, L"b");
+    ok(Top == 70, "the box is scrolled to %ld\n", Top);
+    LoadText(Document, PlainPage);
+    Exec(Document, L"document.title = 'loaded'");
+    Pump();
+    Top = BoxScrollTop(Document, L"b");
+    ok(Top == 0, "the box of another page is scrolled to %ld\n", Top);
+    Top = ScrollTop(Document);
+    ok(Top == 0, "another page is scrolled to %ld\n", Top);
+    IOleObject_Close(Object, OLECLOSE_NOSAVE);
+Release:
+    if (Object)
+        IOleObject_Release(Object);
+    IHTMLDocument2_Release(Document);
+Done:
+    OleUninitialize();
+}
+
 START_TEST(DocumentDispatchEx)
 {
     IHTMLDocument2 *Document;

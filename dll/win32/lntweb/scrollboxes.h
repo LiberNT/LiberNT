@@ -12,9 +12,13 @@
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <memory>
 #include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 #define LNTWEB_WHEEL_TIMEOUT 1500
 #define LNTWEB_WHEEL_MOVE_DELAY 100
@@ -135,12 +139,19 @@ public:
             Walk(Document->root(), false);
     }
 
-    void Clear() { m_Places.clear(); }
+    void Clear()
+    {
+        m_Places.clear();
+        m_Moved.clear();
+    }
+
+    /* The boxes whose position changed between the calls of Save() */
+    std::vector<std::string> TakeMoved() { return std::exchange(m_Moved, {}); }
 
 private:
     struct Place
     {
-        litehtml::pixel_t Left, Top;
+        litehtml::pixel_t Left = 0, Top = 0;
     };
 
     void Walk(const litehtml::element::ptr &Element, bool Saving)
@@ -158,13 +169,16 @@ private:
                 Item->h_scroll(Found->second.Left - Left);
                 Item->v_scroll(Found->second.Top - Top);
             }
-            else if (Saving && (Left.value() != 0 || Top.value() != 0))
+            else if (Saving)
             {
-                m_Places[Id] = { Left, Top };
-            }
-            else if (Saving && Found != m_Places.end())
-            {
-                m_Places.erase(Found);
+                const Place Old = Found != m_Places.end() ? Found->second : Place();
+
+                if (Old.Left != Left || Old.Top != Top)
+                    m_Moved.push_back(Id);
+                if (Left.value() != 0 || Top.value() != 0)
+                    m_Places[Id] = { Left, Top };
+                else if (Found != m_Places.end())
+                    m_Places.erase(Found);
             }
         }
         for (const auto &Child : Element->children())
@@ -172,7 +186,109 @@ private:
     }
 
     std::map<std::string, Place> m_Places;
+    std::vector<std::string> m_Moved;
 };
+
+/* The padding box of an element, the size of what it holds and how far that is scrolled */
+struct ScrollArea
+{
+    double ClientWidth = 0, ClientHeight = 0, ScrollWidth = 0, ScrollHeight = 0, Left = 0, Top = 0;
+    double ClientLeft = 0, ClientTop = 0;
+};
+
+using ScrollAreas = std::unordered_map<const litehtml::element *, ScrollArea>;
+
+class ScrollAreaWalk
+{
+public:
+    explicit ScrollAreaWalk(ScrollAreas &Areas) : m_Areas(Areas) {}
+
+    void Walk(const litehtml::element::ptr &Element)
+    {
+        Extent Flow, Absolute;
+        Visit(Element, Flow, Absolute);
+    }
+
+private:
+    struct Extent
+    {
+        double Right = -std::numeric_limits<double>::infinity(), Bottom = -std::numeric_limits<double>::infinity();
+
+        void Add(double NewRight, double NewBottom)
+        {
+            Right = std::max(Right, NewRight);
+            Bottom = std::max(Bottom, NewBottom);
+        }
+    };
+
+    /* Flow and Absolute take how far the element reaches for the boxes around it; an absolutely positioned
+       element counts for its containing block only */
+    void Visit(const litehtml::element::ptr &Element, Extent &Flow, Extent &Absolute)
+    {
+        std::shared_ptr<litehtml::render_item> Item = Element->get_render_item();
+        litehtml::style_display Display = Element->css().get_display();
+        litehtml::element_position Position = Element->css().get_position();
+        Extent Inside, InsideAbsolute;
+
+        if (Display == litehtml::display_none)
+            return;
+        for (const auto &Child : Element->children())
+            Visit(Child, Inside, InsideAbsolute);
+        if (Item && (Position != litehtml::element_position_static || Item->has_transform()))
+        {
+            Inside.Add(InsideAbsolute.Right, InsideAbsolute.Bottom);
+            InsideAbsolute = Extent();
+        }
+        Absolute.Add(InsideAbsolute.Right, InsideAbsolute.Bottom);
+        if (Item && (Display == litehtml::display_inline || Display == litehtml::display_inline_text))
+        {
+            Item->get_rendering_boxes([&Inside](const litehtml::position &Box)
+                                      { Inside.Add((double)Box.right(), (double)Box.bottom()); }, false);
+        }
+        else if (Item)
+        {
+            litehtml::position Box = Element->get_placement();
+
+            Box += Item->get_paddings();
+            ScrollArea &Area = m_Areas[Element.get()];
+            Area.ClientWidth = (double)Box.width;
+            Area.ClientHeight = (double)Box.height;
+            Area.ClientLeft = (double)Item->get_borders().left;
+            Area.ClientTop = (double)Item->get_borders().top;
+            if (Item->uses_overflow_scroll_view())
+            {
+                Area.ScrollWidth = Area.ClientWidth + (double)(Item->get_max_h_scroll() - Item->get_min_h_scroll());
+                Area.ScrollHeight = Area.ClientHeight + (double)Item->get_max_v_scroll();
+                Area.Left = (double)Item->get_scroll_left();
+                Area.Top = (double)Item->get_scroll_top();
+            }
+            else
+            {
+                Area.ScrollWidth = std::max(Area.ClientWidth, Inside.Right - (double)Box.left());
+                Area.ScrollHeight = std::max(Area.ClientHeight, Inside.Bottom - (double)Box.top());
+            }
+            Box += Item->get_borders();
+            Inside = { Item->clips_overflow_x() ? (double)Box.right() : std::max(Inside.Right, (double)Box.right()),
+                       Item->clips_overflow_y() ? (double)Box.bottom() : std::max(Inside.Bottom, (double)Box.bottom()) };
+        }
+        if (Position == litehtml::element_position_absolute)
+            Absolute.Add(Inside.Right, Inside.Bottom);
+        else if (Position != litehtml::element_position_fixed)
+            Flow.Add(Inside.Right, Inside.Bottom);
+    }
+
+    ScrollAreas &m_Areas;
+};
+
+inline ScrollAreas
+MeasureScrollAreas(const std::shared_ptr<litehtml::document> &Document)
+{
+    ScrollAreas Areas;
+
+    if (Document && Document->root())
+        ScrollAreaWalk(Areas).Walk(Document->root());
+    return Areas;
+}
 
 /* The part of a box that the boxes around it leave visible, in the coordinates of get_placement() */
 inline litehtml::position

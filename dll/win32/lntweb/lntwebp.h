@@ -271,6 +271,7 @@ struct ElementBox
     double BorderLeft = 0;
     double BorderTop = 0;
     std::vector<litehtml::position> Lines;
+    ScrollArea Area;
     bool Positioned = false;
     bool Fixed = false;
     bool InFixed = false;
@@ -398,6 +399,7 @@ struct EvalRequest
 struct ScrollRequest
 {
     bool Set = false;
+    std::string Box;
     int X = 0;
     int Y = 0;
 };
