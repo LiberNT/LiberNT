@@ -18,6 +18,8 @@ host_c_test(NAME win32k.display_settings_type SOURCE t_display_settings_type.c C
 host_c_test(NAME win32k.change_display_settings_partial SOURCE t_change_display_settings_partial.c COMPONENT win32k)
 host_c_test(NAME win32k.boot_display_window SOURCE t_boot_display_window.c COMPONENT win32k)
 host_c_test(NAME win32k.region_count SOURCE t_region_count.c COMPONENT win32k)
+host_c_test(NAME win32k.screen_dc_clip SOURCE t_screen_dc_clip.c COMPONENT win32k
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/dxsdk ${LIBERNT_BINARY_DIR}/sdk/include/dxsdk)
 host_c_test(NAME win32k.debug_channels SOURCE t_debug_channels.c COMPONENT win32k
     OPTIONS -fsanitize=pointer-overflow -fno-sanitize-recover=pointer-overflow
     LIBS -fsanitize=pointer-overflow)
