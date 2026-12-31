@@ -408,10 +408,8 @@ MrxsmbRead(PRX_CONTEXT RxContext)
         }
         if (status != STATUS_SUCCESS)
         {
-            /* what arrived before the failure is a short read, as a lost connection leaves it; the memory
-             * manager would take the rest of its pages for zeros */
-            if (Total != 0 && !Request.PagingIo)
-                status = STATUS_SUCCESS;
+            /* a short read would be the end of the file to a program */
+            Total = 0;
             break;
         }
         if (Returned > Length)

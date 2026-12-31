@@ -68,7 +68,7 @@ static VOID Read(BOOLEAN Paging, ULONG Length, ULONG Fail, ULONG End, NTSTATUS E
     FailAt = Fail;
     FileEnd = End;
     Status = MrxsmbRead(&Context);
-    HOST_CHECK_MSG(Status == Expected && (Status != STATUS_SUCCESS || Context.IoStatusBlock.Information == Bytes),
+    HOST_CHECK_MSG(Status == Expected && Context.IoStatusBlock.Information == Bytes,
                    "%s read of %u bytes, part %u fails, the file has %u: 0x%08X and %u bytes", Paging ? "a paging" : "a",
                    (unsigned)Length, (unsigned)Fail, (unsigned)End, (unsigned)Status,
                    (unsigned)Context.IoStatusBlock.Information);
@@ -90,8 +90,8 @@ int main(void)
         Read((BOOLEAN)i, MAX_READ, 0, 0, STATUS_END_OF_FILE, 0);
         Read((BOOLEAN)i, MAX_READ, 1, MAX_READ, STATUS_CONNECTION_DISCONNECTED, 0);
     }
-    /* a program is told how much arrived; the memory manager would take the rest of the pages for zeros */
-    Read(FALSE, MAX_READ, 2, MAX_READ, STATUS_SUCCESS, SMB2_RDR_MAX_DATA);
+    Read(FALSE, MAX_READ, 2, MAX_READ, STATUS_CONNECTION_DISCONNECTED, 0);
+    Read(FALSE, MAX_READ, 3, MAX_READ, STATUS_CONNECTION_DISCONNECTED, 0);
     Read(TRUE, MAX_READ, 2, MAX_READ, STATUS_CONNECTION_DISCONNECTED, 0);
     Read(TRUE, MAX_READ, 3, MAX_READ, STATUS_CONNECTION_DISCONNECTED, 0);
     HOST_CHECK(HostPoolAllocations == HostPoolFrees);
