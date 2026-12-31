@@ -7,6 +7,9 @@
 
 #include <battc.h>
 
+#define NDEBUG
+#include <debug.h>
+
 static IO_CSQ_INSERT_IRP BattcCsqInsertIrp;
 static IO_CSQ_REMOVE_IRP BattcCsqRemoveIrp;
 static IO_CSQ_PEEK_NEXT_IRP BattcCsqPeekNextIrp;
@@ -518,7 +521,11 @@ BattcRunWaitPass(
         {
             Device->NotifySet = FALSE;
             if (Device->MiniportInfo.DisableStatusNotify != NULL)
-                (VOID)Device->MiniportInfo.DisableStatusNotify(Device->MiniportInfo.Context);
+            {
+                Status = Device->MiniportInfo.DisableStatusNotify(Device->MiniportInfo.Context);
+                if (!NT_SUCCESS(Status))
+                    DPRINT1("DisableStatusNotify failed with 0x%08lx\n", Status);
+            }
         }
     }
 
@@ -1132,7 +1139,9 @@ BatteryClassInitializeDevice(
         ExFreePoolWithTag(Device, BATTC_TAG);
         return Status;
     }
-    (VOID)IoSetDeviceInterfaceState(&Device->InterfaceName, TRUE);
+    Status = IoSetDeviceInterfaceState(&Device->InterfaceName, TRUE);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("IoSetDeviceInterfaceState failed with 0x%08lx\n", Status);
 
     *ClassData = Device;
     return STATUS_SUCCESS;
@@ -1145,12 +1154,15 @@ BatteryClassUnload(
     _In_ PVOID ClassData)
 {
     PBATTC_DEVICE Device = ClassData;
+    NTSTATUS Status;
     KIRQL Irql;
 
     PAGED_CODE();
     ASSERT(Device != NULL);
 
-    (VOID)IoSetDeviceInterfaceState(&Device->InterfaceName, FALSE);
+    Status = IoSetDeviceInterfaceState(&Device->InterfaceName, FALSE);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("IoSetDeviceInterfaceState failed with 0x%08lx\n", Status);
 
     InterlockedExchange(&Device->Removing, TRUE);
     BattcQueueWaitPass(Device);
