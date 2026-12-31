@@ -436,6 +436,7 @@ share: the USER handle table, object references and the thread lock chain.
 - The counters `gdi32` exports for display settings and for adapters are in the
   shared GDI section. The adapter counter also has a system address, because
   the notifications that raise it come outside of any session.
+  A display scan or a request that leaves every display as it was does not count.
 - Animations (`win32kfull/motion.c`): opening, minimizing, restoring and
   maximizing run in the kernel. The window has its new state at once and only
   the place and alpha in the frames move. The minimize target comes from the

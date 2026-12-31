@@ -448,7 +448,8 @@ W32kApplyDisplayLayout(
         W32kLeavePdev(OldPdevs[Index]);
     }
     W32kFreeDisplayLayout(Old);
-    W32kCountDisplayChange();
+    if (Change->ModesSet || Change->Old != NULL)
+        W32kCountDisplayChange();
     return DISP_CHANGE_SUCCESSFUL;
 }
 
