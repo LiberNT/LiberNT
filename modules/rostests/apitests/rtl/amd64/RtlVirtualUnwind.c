@@ -457,7 +457,6 @@ START_TEST(RtlVirtualUnwindChainedHandler)
     ULONG_PTR Frame, Stack = (ULONG_PTR)g_StackBuffer;
     ULONG Depth, HandlerType;
 
-    RtlpInitialize();
     for (Depth = 1; Depth <= 2; ++Depth)
     for (HandlerType = UNW_FLAG_EHANDLER; HandlerType <= UNW_FLAG_UHANDLER; ++HandlerType)
     {
@@ -618,7 +617,6 @@ static VOID Test_TerminalStack(VOID)
 
 START_TEST(RtlVirtualUnwind)
 {
-    RtlpInitialize();
     Test_PushNonvol();
     Test_AllocSmall();
     Test_AllocLargeScaled();

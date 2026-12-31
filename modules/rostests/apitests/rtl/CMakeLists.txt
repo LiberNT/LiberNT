@@ -1,7 +1,6 @@
 
 
 list(APPEND SOURCE
-    rtlinit.c
     RtlIntSafe.c
 )
 
@@ -40,7 +39,6 @@ add_dependencies(rtl_test_lib asm)
 
 # RTL tests with static linkage (called unittest, so it won't run in rosautotest)
 add_executable(rtl_unittest
-    rtlinit.c
     testlist.c
     ldrstubs.c)
 if(ARCH STREQUAL "ppc")
