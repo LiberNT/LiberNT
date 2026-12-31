@@ -1059,9 +1059,10 @@
         g.setTimeout(() => fireWindow("hashchange", { oldURL: old, newURL: now }), 0);
     };
     let mediaHolds = () => true;
-    const mayGo = url => /^https?:/i.test(url) || /^about:blank$/i.test(url) || (/^file:/i.test(url) && /^(file|about):/i.test(pageUrl.href));
+    const mayGo = url => !/^(file|res|its|ms-its|mk|mhtml|local|javascript|vbscript):/i.test(url) || (/^file:/i.test(url) && /^(file|about):/i.test(pageUrl.href));
+    const ownAddress = href => /^[a-z][\w+.-]+:/i.test(href) && !/^(https?|ftp|file|about|res|javascript|vbscript):/i.test(href);
     const go = (href, method = "GET", body = null, type = null) => {
-        const target = resolve(href);
+        const target = ownAddress(String(href)) ? String(href).replace(/ /g, "%20") : resolve(href);
         if (!target || !mayGo(target))
             return;
         if (method === "GET" && target.includes("#") && sameDocument(target)) {
@@ -5891,8 +5892,10 @@
                 N.stylesheet(link.getAttribute("href"), base ? base.getAttribute("href") : "");
         }
         g.__lntLoadFrames(() => (g.__lntWhenScriptsLoaded || (fn => fn()))(() => {
+            N.state("loadfires");
             setReadyState("complete");
             try { fireWindow("load"); firePageTransition("pageshow"); } catch (e) { N.report("load: " + e); }
+            N.state("loadfired");
         }));
     };
 
@@ -8497,6 +8500,7 @@
     const frameElements = new Map();
     const frameStates = new WeakMap();
     const frameFired = new WeakMap();
+    const frameLoads = new WeakSet();
     const framing = new WeakSet();
     /* frames whose address was set while the host made or moved them: they move once it is done */
     const frameMoves = new WeakSet();
@@ -8509,19 +8513,23 @@
         const el = frameElements.get(id);
         if (!el)
             return;
-        frameStates.set(el, state);
-        if (state === "complete" && framesLoaded)
+        const loaded = state === "loaded";
+        if (loaded) {
+            frameLoads.delete(el);
+        } else {
+            frameStates.set(el, state);
+            frameLoads.add(el);
+        }
+        if (loaded && framesLoaded)
             addTimer(() => g.__lntFramesLoaded(), 0, [], false);
         if (framing.has(el) || frameFired.get(el) === state)
             return;
         frameFired.set(el, state);
-        fire(el, "readystatechange");
-        if (state === "complete")
-            fire(el, "load");
+        fire(el, loaded ? "load" : "readystatechange");
     };
     const frameReadyState = el => frameStates.get(el) || "complete";
     g.__lntFramesLoaded = () => {
-        if (!framesLoaded || imagesPending > 0 || frameList().some(el => frameWindows.has(el) && frameStates.has(el) && frameStates.get(el) !== "complete"))
+        if (!framesLoaded || imagesPending > 0 || frameList().some(el => frameWindows.has(el) && frameStates.has(el) && (frameStates.get(el) !== "complete" || frameLoads.has(el))))
             return;
         const done = framesLoaded;
         framesLoaded = null;
@@ -8550,7 +8558,7 @@
         frameStates.set(el, "loading");
         frameFired.delete(el);
         framing.add(el);
-        N.frame(lntIds.get(el), (src && resolve(src)) || "about:blank", true);
+        N.frame(lntIds.get(el), (src && resolve(src)) || "about:blank", true, el.getAttribute("name") || "");
         framing.delete(el);
         followFrame(el);
     };

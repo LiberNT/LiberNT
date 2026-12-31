@@ -1615,7 +1615,8 @@ public:
 
         return SUCCEEDED(get_parentWindow(&Window)) ? Window : nullptr;
     }
-    bool FrameNavigating(IUnknown *Frame, std::string &Url, bool First) override;
+    void FrameAddress(std::string &Url) override;
+    bool FrameNavigating(IUnknown *Frame, const std::string &Name, std::string &Url, bool First) override;
     void FrameNavigated(IUnknown *Frame) override;
     void FrameLoaded(IUnknown *Frame, const std::string &Url) override;
     void FrameState(const std::string &Id, const std::string &State) override
@@ -1775,6 +1776,7 @@ private:
                         bool Replace, bool FromHistory = false);
     void UpdateHistory();
     void NavigateTask();
+    void ReportUnknownProtocol(const std::string &Url);
     void ExecDocView37();
     void QueryPendingUrl();
     void QueueDownload(const std::wstring &Url, bool SetDownload);
@@ -1919,6 +1921,8 @@ private:
     std::string m_AddressUrl;
     std::string m_PendingAddress;
     IMoniker *m_PendingNavigate = nullptr;
+    bool m_Tentative = false;
+    DocumentInfo m_KeptInfo;
     bool m_PendingPost = false;
     std::string m_PendingBody;
     std::string m_PendingContentType;
