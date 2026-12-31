@@ -1,7 +1,13 @@
 /*
- * PROJECT:     LiberNT Winsock service provider
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Network events that set an event of the application, and what has happened since it last asked
+ * COPYRIGHT:   See COPYING in the top level directory
+ * PROJECT:     ReactOS Ancillary Function Driver DLL
+ * FILE:        dll/win32/msafd/misc/event.c
+ * PURPOSE:     Event handling
+ * PROGRAMMERS: Casper S. Hornstrup (chorns@users.sourceforge.net)
+ *              Alex Ionescu (alex@relsoft.net)
+ * REVISIONS:
+ *   CSH  15/06/2001 - Created
+ *   Alex 16/07/2004 - Complete Rewrite
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 

@@ -1,8 +1,12 @@
 /*
- * PROJECT:     LiberNT Ancillary Function Driver
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A listening socket, and the connections that wait there until they are accepted
- * COPYRIGHT:   Copyright 2026 LiberNT
+ * COPYRIGHT:        See COPYING in the top level directory
+ * PROJECT:          ReactOS kernel
+ * FILE:             drivers/net/afd/afd/listen.c
+ * PURPOSE:          Ancillary functions driver
+ * PROGRAMMER:       Art Yerkes (ayerkes@speakeasy.net)
+ * UPDATE HISTORY:
+ * 20040708 Created
+ * COPYRIGHT:        Copyright 2026 LiberNT
  */
 
 #include "afd.h"

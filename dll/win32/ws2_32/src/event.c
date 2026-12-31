@@ -1,7 +1,9 @@
 /*
- * PROJECT:     LiberNT Windows Sockets 2 API
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Event objects and the network events of a socket
+ * COPYRIGHT:   See COPYING in the top level directory
+ * PROJECT:     ReactOS WinSock 2 API
+ * FILE:        dll/win32/ws2_32/src/event.c
+ * PURPOSE:     Socket Events
+ * PROGRAMMER:  Alex Ionescu (alex@relsoft.net)
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
