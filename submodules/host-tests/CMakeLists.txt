@@ -14,6 +14,7 @@ include(hostwdk/hostwdk.cmake)
 set(REACTOS_HOST_SOURCE_ROOT ${LIBERNT_HOST_SOURCE_ROOT})
 set(REACTOS_BINARY_DIR ${LIBERNT_BINARY_DIR})
 host_c_test(NAME hostwdk.complete_twice SOURCE hostwdk/t_complete_twice.c)
+host_c_test(NAME hostwdk.format_fill SOURCE hostwdk/t_format_fill.c)
 
 if(BUILD_TESTING)
     add_subdirectory(aclui)
