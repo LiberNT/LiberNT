@@ -117,6 +117,7 @@ extern void func_WmiOpenBlock(void);
 extern void func_ServiceEnv(void);
 extern void func_ServiceRegistryState(void);
 extern void func_ServiceRemovalNotify(void);
+extern void func_ServiceRequiredPrivileges(void);
 extern void func_TriggerInfo(void);
 extern void func_WaitChain(void);
 extern void func_ServiceNetwork(void);
@@ -260,6 +261,7 @@ const struct test winetest_testlist[] =
     { "ServiceEnv", func_ServiceEnv },
     { "ServiceRegistryState", func_ServiceRegistryState },
     { "ServiceRemovalNotify", func_ServiceRemovalNotify },
+    { "ServiceRequiredPrivileges", func_ServiceRequiredPrivileges },
     { "TriggerInfo", func_TriggerInfo },
     { "WaitChain", func_WaitChain },
     { "ServiceNetwork", func_ServiceNetwork },
