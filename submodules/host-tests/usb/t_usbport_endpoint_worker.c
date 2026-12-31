@@ -52,6 +52,7 @@ static VOID Add(ULONG Flags)
     if (Flags & TRANSFER_FLAG_ISO)
     {
         memset(&IsoBlocks[Number], 0, sizeof(IsoBlocks[Number]));
+        IsoBlocks[Number].StartFrame = Frame + 5;
         IsoBlocks[Number].NumberOfPackets = 1;
         IsoBlocks[Number].Packets[0].Status = USBD_STATUS_ISO_NOT_ACCESSED_BY_HW;
         Transfer->IsoBlockPtr = &IsoBlocks[Number];
@@ -171,7 +172,7 @@ static VOID TestRefused(VOID)
     SubmitStatus = MP_STATUS_ERROR;
     Work(Endpoint);
     CheckDone(0, USBD_STATUS_REQUEST_FAILED, "a refused isochronous transfer");
-    HOST_CHECK(IsoBlocks[0].Packets[0].Status == USBD_STATUS_REQUEST_FAILED);
+    HOST_CHECK(IsoBlocks[0].Packets[0].Status == USBD_STATUS_ISO_NOT_ACCESSED_BY_HW);
 
     /* A miniport without room asks again once a transfer is through, if there is one */
     Start(USB3_FLAGS, USB_ENDPOINT_TYPE_BULK);
@@ -218,7 +219,7 @@ static VOID NTAPI AbortOrComplete(PVOID MiniPortExtension, PVOID MiniPortEndpoin
     AbortTransfer(MiniPortExtension, MiniPortEndpoint, MiniPortTransfer, CompletedLength);
     if (CompleteOnAbort)
     {
-        USBPORT_QueueDoneTransfer(USBPORT_GetMiniportTransferHeader(MiniPortTransfer)->Transfer, USBD_STATUS_SUCCESS, TRUE);
+        USBPORT_QueueDoneTransfer(USBPORT_GetMiniportTransferHeader(MiniPortTransfer)->Transfer, USBD_STATUS_SUCCESS);
         KeRemoveQueueDpc(&Extension->TransferFlushDpc);
     }
 }
@@ -291,8 +292,8 @@ static VOID TestAbortIso(ULONG FirstFrame, const char *Name)
 
     Start(0, USB_ENDPOINT_TYPE_ISOCHRONOUS);
     Add(TRANSFER_FLAG_ISO);
-    Urbs[0].UrbIsochronousTransfer.StartFrame = FirstFrame + 2;
-    Urbs[0].UrbIsochronousTransfer.NumberOfPackets = 3;
+    Frame = FirstFrame - 3;
+    IsoBlocks[0].StartFrame = FirstFrame + 4;
     Work(Endpoint);
     Mark(0, TRANSFER_FLAG_ABORTED);
     Work(Endpoint);
@@ -320,8 +321,9 @@ static VOID TestAbortIso(ULONG FirstFrame, const char *Name)
     Calls[0] = 0;
     Work(Endpoint);
     CHECK_CALLS("poll abort0 activate sof ", Name);
-    CheckDone(0, USBD_STATUS_CANCELED, Name);
-    HOST_CHECK(IsoBlocks[0].Packets[0].Status == USBD_STATUS_CANCELED);
+    CheckCanceled(0, USBD_STATUS_CANCELED, Name);
+    HOST_CHECK(Urbs[0].UrbIsochronousTransfer.IsoPacket[0].Status == USBD_STATUS_ISO_NOT_ACCESSED_BY_HW);
+    HOST_CHECK(Urbs[0].UrbIsochronousTransfer.ErrorCount == 1);
 }
 
 static VOID TestAbortSplit(VOID)

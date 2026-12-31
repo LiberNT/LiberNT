@@ -41,14 +41,17 @@ USBPORT_USBDStatusToNtStatus(
     }
 }
 
-/* A read that reports no data can have written some, so all of the buffer is flushed then */
+/* A read that reports no data can have written some, and between isochronous packets there are gaps */
 static
 ULONG
 USBPORT_GetFlushLength(
     _In_ PUSBPORT_TRANSFER Transfer)
 {
-    if (!Transfer->CompletedTransferLen && Transfer->Direction == USBPORT_DMA_DIRECTION_FROM_DEVICE)
+    if ((Transfer->Flags & TRANSFER_FLAG_ISO) ||
+        (!Transfer->CompletedTransferLen && Transfer->Direction == USBPORT_DMA_DIRECTION_FROM_DEVICE))
+    {
         return Transfer->TransferParameters.TransferBufferLength;
+    }
 
     return Transfer->CompletedTransferLen;
 }
@@ -75,6 +78,9 @@ USBPORT_CompleteTransfer(
 
     if (TransferStatus == USBD_STATUS_CANCELED && (Transfer->Flags & TRANSFER_FLAG_TIMED_OUT))
         TransferStatus = USBD_STATUS_TIMEOUT;
+
+    if (Transfer->Flags & TRANSFER_FLAG_ISO)
+        TransferStatus = USBPORT_EndIsoTransfer(Transfer, TransferStatus);
 
     FlushLength = USBPORT_GetFlushLength(Transfer);
     Transfer->USBDStatus = TransferStatus;

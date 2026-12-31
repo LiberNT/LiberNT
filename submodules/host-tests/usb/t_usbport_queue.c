@@ -153,7 +153,7 @@ static VOID Finish(ULONG Number, USBD_STATUS Status)
     KIRQL OldIrql;
 
     KeAcquireSpinLock(&Owner->EndpointSpinLock, &OldIrql);
-    USBPORT_QueueDoneTransfer(Requests[Number].Transfer, Status, TRUE);
+    USBPORT_QueueDoneTransfer(Requests[Number].Transfer, Status);
     KeReleaseSpinLock(&Owner->EndpointSpinLock, OldIrql);
     KeRemoveQueueDpc(&Extension->TransferFlushDpc);
     USBPORT_FlushDoneTransfers(&Fdo);

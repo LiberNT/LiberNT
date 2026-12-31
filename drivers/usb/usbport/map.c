@@ -76,12 +76,8 @@ USBPORT_EndMapping(
     _In_ USBD_STATUS USBDStatus)
 {
     PUSBPORT_DEVICE_HANDLE DeviceHandle = Transfer->Urb->UrbHeader.UsbdDeviceHandle;
-    BOOLEAN IsIso = (Transfer->Flags & TRANSFER_FLAG_ISO) != 0;
     PUSBPORT_ENDPOINT Endpoint = Transfer->Endpoint;
     LIST_ENTRY List;
-
-    if (IsIso && USBDStatus == USBD_STATUS_SUCCESS)
-        USBDStatus = USBPORT_InitializeIsoTransfer(FdoDevice, &Transfer->Urb->UrbIsochronousTransfer, Transfer);
 
     InitializeListHead(&List);
 
@@ -93,11 +89,9 @@ USBPORT_EndMapping(
     if (USBDStatus == USBD_STATUS_SUCCESS && (Transfer->Flags & TRANSFER_FLAG_CANCELED))
         USBDStatus = USBD_STATUS_CANCELED;
 
-    if (IsIso && USBDStatus == USBD_STATUS_CANCELED)
-        USBPORT_FlushIsoTransfer(Transfer);
-    else if (USBDStatus != USBD_STATUS_SUCCESS)
-        USBPORT_QueueDoneTransfer(Transfer, USBDStatus, TRUE);
-    else if (IsIso)
+    if (USBDStatus != USBD_STATUS_SUCCESS)
+        USBPORT_QueueDoneTransfer(Transfer, USBDStatus);
+    else if (Transfer->Flags & TRANSFER_FLAG_ISO)
         InsertTailList(&List, &Transfer->TransferLink);
     else
         USBPORT_SplitTransfer(FdoDevice, Endpoint, Transfer, &List);
@@ -105,9 +99,13 @@ USBPORT_EndMapping(
     while (!IsListEmpty(&List))
         InsertTailList(&Endpoint->TransferList, RemoveHeadList(&List));
 
+    /* Another processor can end the transfer and close the pipe as soon as the lock is free */
+    InterlockedIncrement(&Endpoint->TimeoutPin);
+
     KeReleaseSpinLockFromDpcLevel(&Endpoint->EndpointSpinLock);
 
     USBPORT_EndpointWorker(Endpoint, FALSE);
+    USBPORT_ReleaseEndpointPin(Endpoint);
 
     /* The removal of the device frees the endpoint once nothing holds the device */
     InterlockedDecrement(&DeviceHandle->DeviceHandleLock);

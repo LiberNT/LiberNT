@@ -14,7 +14,11 @@
 
 typedef struct _REQUEST
 {
-    URB Urb;
+    union
+    {
+        URB Urb;
+        UCHAR Room[GET_ISO_URB_SIZE(255)];
+    };
     IRP Irp;
     IO_STACK_LOCATION Stack[2];
     MDL Mdl;
@@ -188,6 +192,7 @@ static PURB Prepare(ULONG Number, USHORT Function, ULONG Offset, ULONG Length, U
     for (i = 0; i < MAX_PAGES; i++)
         Request->Pages[i] = (Flags & HighPages ? 0x100000 : 0x100) + i;
     Request->Urb.UrbHeader.Function = Function;
+    Request->Urb.UrbHeader.Length = sizeof(Request->Urb.UrbControlTransfer);
     Request->Urb.UrbHeader.Status = USBD_STATUS_PENDING;
     Request->Urb.UrbHeader.UsbdFlags = 0x100;
     Request->Urb.UrbHeader.UsbdDeviceHandle = &Device;
@@ -282,7 +287,13 @@ static VOID CheckMemory(PUSBPORT_TRANSFER Transfer, PURB Urb, const char *Name)
     if (!IsIso)
         return;
     for (i = 0; i < Urb->UrbIsochronousTransfer.NumberOfPackets; i++)
-        HOST_CHECK(!Transfer->IsoBlockPtr->Packets[i].Length && !Transfer->IsoBlockPtr->Packets[i].Status);
+    {
+        PUSBPORT_ISO_BLOCK_PACKET Packet = &Transfer->IsoBlockPtr->Packets[i];
+
+        /* All packets begin with the buffer, so only the last one has a length */
+        HOST_CHECK(Packet->Length == (i + 1 < Urb->UrbIsochronousTransfer.NumberOfPackets ? 0 : min(Length, 64)));
+        HOST_CHECK(!Packet->Offset && !Packet->ActualLength && !Packet->Status);
+    }
 }
 
 static VOID TestMemory(VOID)
@@ -751,19 +762,6 @@ static VOID TestNoEndpoint(VOID)
     HOST_CHECK(!USBPORT_GetMappedVirtualAddress(0x10000000, Controller.Miniport, NULL));
 }
 
-/* A request that is not queued leaves the buffer alone */
-static VOID TestDiscarded(VOID)
-{
-    PURB Urb;
-
-    Start(USB_MINIPORT_VERSION_EHCI, USB_ENDPOINT_TYPE_BULK, 64);
-    Urb = Prepare(0, URB_FUNCTION_BULK_OR_INTERRUPT_TRANSFER, 0, 100, Read | HighPages);
-    HOST_CHECK(Allocate(Urb)->BounceBuffer);
-    USBPORT_DiscardTransfer(Urb);
-    HOST_CHECK(Memory[0] == FILL && !Urb->UrbControlTransfer.hca.Reserved8[0] && !Mdls && PoolBlocks == 1);
-    HOST_CHECK(!(Urb->UrbHeader.UsbdFlags & (USBD_FLAG_ALLOCATED_TRANSFER | USBD_FLAG_ALLOCATED_MDL)));
-}
-
 int main(void)
 {
     TestMemory();
@@ -775,7 +773,6 @@ int main(void)
     TestKeptBuffers();
     TestCommonBuffers();
     TestNoEndpoint();
-    TestDiscarded();
     CheckLockOrder();
     FreeAllCommon();
     return HOST_CHECK_DONE();

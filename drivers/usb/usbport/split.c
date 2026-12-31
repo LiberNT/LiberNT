@@ -171,7 +171,7 @@ USBPORT_SplitTransfer(
     }
 
     if (!PartLength || !USBPORT_CreateParts(Transfer, PartLength, List))
-        USBPORT_QueueDoneTransfer(Transfer, USBD_STATUS_INSUFFICIENT_RESOURCES, TRUE);
+        USBPORT_QueueDoneTransfer(Transfer, USBD_STATUS_INSUFFICIENT_RESOURCES);
 }
 
 /*

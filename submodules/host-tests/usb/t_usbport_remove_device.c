@@ -264,14 +264,18 @@ static VOID TestHolderNeedsRequest(VOID)
 static VOID TestIsochronous(BOOLEAN IsStuck)
 {
     const char *Name = IsStuck ? "a controller that stands still" : "a controller that is still at it";
+    USBPORT_ISO_BLOCK Block = {0};
+    PUSBPORT_TRANSFER Transfer;
     REQUEST Request;
 
     Prepare();
     Send(&Request, Device, &Handle->PipeHandle[0]);
     HOST_CHECK(SubmittedCount == 1);
-    ((PUSBPORT_TRANSFER)Request.Urb.UrbControlTransfer.hca.Reserved8[0])->Flags |= TRANSFER_FLAG_ISO;
-    Request.Urb.UrbIsochronousTransfer.StartFrame = Frame + (IsStuck ? 1000000 : 4);
-    Request.Urb.UrbIsochronousTransfer.NumberOfPackets = 8;
+    Transfer = Request.Urb.UrbControlTransfer.hca.Reserved8[0];
+    Transfer->Flags |= TRANSFER_FLAG_ISO;
+    Transfer->IsoBlockPtr = &Block;
+    Block.StartFrame = Frame + (IsStuck ? 1000000 : 11);
+    Block.NumberOfPackets = Request.Urb.UrbIsochronousTransfer.NumberOfPackets = 1;
     HOST_CHECK(USBPORT_RemoveDevice(&Fdo, Device, 0) == STATUS_SUCCESS && Request.Event.Header.SignalState);
     if (IsStuck)
         HOST_CHECK_MSG(Waits >= 45 && Waits < 60 && SubmittedCount == 1, "%s: the request ends after %u waits", Name, (unsigned)Waits);

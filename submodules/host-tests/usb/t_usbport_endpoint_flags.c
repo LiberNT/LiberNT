@@ -12,7 +12,7 @@
 #include "drivers/usb/usbport/complete.c"
 #include "drivers/usb/usbport/irpqueue.c"
 #include "drivers/usb/usbport/queue.c"
-#include "drivers/usb/usbport/urb.c"
+#include "drivers/usb/usbport/piperequest.c"
 #include "drivers/usb/usbport/async.c"
 #include "drivers/usb/usbport/miniport.c"
 #include "drivers/usb/usbport/services.c"
@@ -88,7 +88,7 @@ int main(void)
 
     Reset.UrbHeader.UsbdDeviceHandle = &Device;
     Reset.UrbPipeRequest.PipeHandle = &Pipe;
-    USBPORT_ResetPipe(&Fdo, NULL, &Reset);
+    HOST_CHECK(USBPORT_HandleResetPipe(&Fdo, NULL, &Reset) == STATUS_SUCCESS);
     Check("resetting the pipe", ENDPOINT_FLAG_QUEUENE_EMPTY, 0);
 
     Transfer.Endpoint = &Endpoint;

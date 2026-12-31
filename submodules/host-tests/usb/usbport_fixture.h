@@ -66,7 +66,6 @@ static LONG FailBuffers;
 static VOID (*WaitHook)(VOID);
 static VOID (*EventHook)(PRKEVENT Event);
 static VOID (*SignalHook)(VOID);
-static PIRP (*CsqHook)(PIO_CSQ Csq);
 static VOID (*AcquireHook)(PKSPIN_LOCK Lock);
 static VOID (*ReleaseHook)(PKSPIN_LOCK Lock);
 
@@ -315,7 +314,7 @@ LONG NTAPI KeSetEvent(PRKEVENT Event, KPRIORITY Increment, BOOLEAN Wait)
 #ifndef USE_REAL_CSQ
 PIRP NTAPI IoCsqRemoveNextIrp(PIO_CSQ Csq, PVOID PeekContext)
 {
-    return CsqHook ? CsqHook(Csq) : NULL;
+    return NULL;
 }
 #endif
 
@@ -548,7 +547,6 @@ static VOID StartController(ULONG MiniportFlags, ULONG BusBandwidth)
     WaitHook = NULL;
     EventHook = NULL;
     SignalHook = NULL;
-    CsqHook = NULL;
     AcquireHook = ReleaseHook = NULL;
     Calls[0] = 0;
 }

@@ -9,7 +9,6 @@
 #include "usbport_endpoint.h"
 #include "drivers/usb/usbport/streams.c"
 #include "drivers/usb/usbport/ttclear.c"
-#include "drivers/usb/usbport/urb.c"
 #include <hostrt.h>
 #include <pseh/pseh2.h>
 #undef ExAllocatePoolWithTag
@@ -49,6 +48,11 @@ static VOID NTAPI SetState(PVOID MiniportExtension, PVOID MiniportEndpoint, ULON
 {
     HOST_CHECK(MiniportEndpoint == Endpoint + 1);
     RemovedState = State;
+}
+
+static MPSTATUS NTAPI Reopen(PVOID MiniportExtension, PUSBPORT_ENDPOINT_PROPERTIES Properties, PVOID MiniportEndpoint)
+{
+    return MP_STATUS_SUCCESS;
 }
 
 static ULONG NTAPI GetFrame(PVOID MiniportExtension) { return 1; }
@@ -116,7 +120,7 @@ static NTSTATUS Open(LONG Failing)
     Urb.UrbOpenStaticStreams.Streams = Streams;
     Signals = RemovedState = Waits = 0;
     HostPoolFailAfter = Failing;
-    Status = USBPORT_HandleOpenStaticStreams(&Fdo, &Urb);
+    Status = USBPORT_HandleOpenStreams(&Fdo, NULL, &Urb);
     HostPoolFailAfter = -1;
     return Status;
 }
@@ -194,6 +198,7 @@ int main(void)
     Fdo.DeviceExtension = &Extension;
     Extension.MiniPortInterface = &Miniport;
     Miniport.Packet.SetEndpointState = SetState;
+    Miniport.Packet.ReopenEndpoint = Reopen;
     Miniport.Packet.Get32BitFrameNumber = GetFrame;
     Miniport.Packet.InterruptNextSOF = InterruptNextFrame;
     InitializeListHead(&Extension.EndpointClosedList);

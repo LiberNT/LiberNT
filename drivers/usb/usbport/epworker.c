@@ -22,21 +22,17 @@ USBPORT_TakeTransferBack(
     PUSBPORT_REGISTRATION_PACKET Packet = &FdoExtension->MiniPortInterface->Packet;
     ULONG CompletedLength = 0;
     BOOLEAN IsAborted = FALSE;
-    ULONG FreeFrame;
 
     KeAcquireSpinLockAtDpcLevel(&FdoExtension->MiniportSpinLock);
 
     if ((Transfer->Flags & TRANSFER_FLAG_SUBMITED) && !USBPORT_IsEndpointLost(Endpoint))
     {
-        if (Transfer->Flags & TRANSFER_FLAG_ISO)
+        /* A pause does not take the packets off the frame list. The miniport for USB 3 stops the endpoint instead */
+        if ((Transfer->Flags & TRANSFER_FLAG_ISO) && !(Packet->MiniPortFlags & USB_MINIPORT_FLAGS_USB3) &&
+            (LONG)(USBPORT_GetIsoEndFrame(Transfer) - Packet->Get32BitFrameNumber(FdoExtension->MiniPortExt)) > 0)
         {
-            FreeFrame = Transfer->Urb->UrbIsochronousTransfer.StartFrame + Transfer->Urb->UrbIsochronousTransfer.NumberOfPackets + 1;
-
-            if ((LONG)(FreeFrame - Packet->Get32BitFrameNumber(FdoExtension->MiniPortExt)) > 0)
-            {
-                KeReleaseSpinLockFromDpcLevel(&FdoExtension->MiniportSpinLock);
-                return FALSE;
-            }
+            KeReleaseSpinLockFromDpcLevel(&FdoExtension->MiniportSpinLock);
+            return FALSE;
         }
 
         Packet->AbortTransfer(FdoExtension->MiniPortExt, Endpoint + 1, Transfer->MiniportTransfer, &CompletedLength);
@@ -50,12 +46,6 @@ USBPORT_TakeTransferBack(
         /* The miniport can complete a transfer that it is asked to abort */
         if (ReadAcquire((volatile LONG *)&Transfer->Flags) & TRANSFER_FLAG_COMPLETED)
             return TRUE;
-
-        if (Transfer->Flags & TRANSFER_FLAG_ISO)
-        {
-            USBPORT_FlushIsoTransfer(Transfer);
-            return TRUE;
-        }
 
         Transfer->CompletedTransferLen = CompletedLength;
 
@@ -123,11 +113,7 @@ USBPORT_SubmitTransfer(
 
         if (Transfer->Flags & TRANSFER_FLAG_ISO)
         {
-            *MpStatus = Packet->SubmitIsoTransfer(FdoExtension->MiniPortExt,
-                                                  Endpoint + 1,
-                                                  &Transfer->TransferParameters,
-                                                  Transfer->MiniportTransfer,
-                                                  Transfer->IsoBlockPtr);
+            *MpStatus = USBPORT_SubmitIsoTransfer(Transfer);
         }
         else
         {
@@ -159,10 +145,7 @@ USBPORT_FailTransfer(
     else if (MpStatus == MP_STATUS_NOT_SUPPORTED)
         Status = USBD_STATUS_NOT_SUPPORTED;
 
-    if (Transfer->Flags & TRANSFER_FLAG_ISO)
-        USBPORT_FailIsoTransfer(Transfer, Status, TRUE);
-    else
-        USBPORT_QueueDoneTransfer(Transfer, Status, TRUE);
+    USBPORT_QueueDoneTransfer(Transfer, Status);
 }
 
 /* Transfers of one stream keep their order, those of different streams do not wait. Waiting is in front of Transfer */
@@ -233,6 +216,12 @@ USBPORT_SendTransfers(
 
                 if (USBPORT_IsPartCompleted(Transfer))
                     continue;
+            }
+
+            if (!USBPORT_FitsFrameList(Transfer))
+            {
+                USBPORT_VisitAfterFrame(Endpoint);
+                break;
             }
 
             if (!USBPORT_SubmitTransfer(FdoExtension, Endpoint, Transfer, &MpStatus))

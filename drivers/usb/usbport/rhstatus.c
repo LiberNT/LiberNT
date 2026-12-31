@@ -170,7 +170,7 @@ USBPORT_RootHubEndpointWorker(
 
         /* A request that was given up meanwhile ends below */
         if (Status != USBD_STATUS_PENDING)
-            USBPORT_QueueDoneTransfer(Transfer, Status, TRUE);
+            USBPORT_QueueDoneTransfer(Transfer, Status);
         else
             USBPORT_FindRootHubTransfer(Endpoint);
 

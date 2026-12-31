@@ -88,11 +88,8 @@ static VOID Start(VOID)
     Extension->CommonExtension.DevicePowerState = PowerDeviceD0;
     Extension->IdleLockCounter = -1;
     InitializeListHead(&Extension->IdleIrpList);
-    InitializeListHead(&Extension->BadRequestList);
     IoCsqInitialize(&Extension->IdleIoCsq, USBPORT_InsertIdleIrp, USBPORT_RemoveIdleIrp, USBPORT_PeekNextIdleIrp,
                     USBPORT_AcquireIdleLock, USBPORT_ReleaseIdleLock, USBPORT_CompleteCanceledIdleIrp);
-    IoCsqInitialize(&Extension->BadRequestIoCsq, USBPORT_InsertBadRequest, USBPORT_RemoveBadRequest, USBPORT_PeekNextBadRequest,
-                    USBPORT_AcquireBadRequestLock, USBPORT_ReleaseBadRequestLock, USBPORT_CompleteCanceledBadRequest);
     EventHook = SignalEvent;
     CallbackHook = NULL;
     SystemTime = 0x1D0000000000000ULL;

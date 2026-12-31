@@ -118,6 +118,7 @@ struct _USBPORT_ENDPOINT
     USBPORT_ENDPOINT_PROPERTIES EndpointProperties;
     ULONG EndpointWorker;
     ULONG FrameNumber;
+    ULONG NextIsoFrame; /* behind the last isochronous transfer, guarded by EndpointSpinLock */
 
     KSPIN_LOCK EndpointSpinLock;
     KIRQL EndpointOldIrql;
@@ -182,6 +183,7 @@ struct _USBPORT_TRANSFER
     LIST_ENTRY SplitLink;
     ULONG Period;
     PUSBPORT_ISO_BLOCK IsoBlockPtr;
+    ULONG LatePackets; /* those at the start of the request that are not in the block any more */
     LIST_ENTRY MappingLink; /* MappingTransferList, guarded by EndpointSpinLock */
     LIST_ENTRY DoneLink; /* DoneTransferList, while TransferLink is still on TransferList */
     PVOID DumpContext;
@@ -384,11 +386,6 @@ typedef struct DECLSPEC_ALIGN(MEMORY_ALLOCATION_ALIGNMENT) _USBPORT_DEVICE_EXTEN
     KSPIN_LOCK IdleIoCsqSpinLock;
     LIST_ENTRY IdleIrpList;
     LONG IdleLockCounter;
-
-    IO_CSQ BadRequestIoCsq;
-    KSPIN_LOCK BadRequestIoCsqSpinLock;
-    LIST_ENTRY BadRequestList;
-    LONG BadRequestLockCounter;
 
     PUSBPORT_IRP_TABLE PendingIrpTable;
     PUSBPORT_IRP_TABLE ActiveIrpTable;

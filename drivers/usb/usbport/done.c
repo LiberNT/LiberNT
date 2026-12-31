@@ -26,18 +26,13 @@ USBPORT_InsertDoneTransfer(
 }
 
 /* CompletedTransferLen of a part is set before. The caller can hold EndpointSpinLock or MiniportSpinLock */
-/* TODO: no return value and no CallerHoldsEndpointLock, once iso.c and roothub.c do not pass it any more */
-BOOLEAN
-NTAPI
+VOID
 USBPORT_QueueDoneTransfer(
     _In_ PUSBPORT_TRANSFER Transfer,
-    _In_ USBD_STATUS USBDStatus,
-    _In_ BOOLEAN CallerHoldsEndpointLock)
+    _In_ USBD_STATUS USBDStatus)
 {
     PUSBPORT_DEVICE_EXTENSION FdoExtension = Transfer->FdoDevice->DeviceExtension;
     BOOLEAN IsFirst;
-
-    UNREFERENCED_PARAMETER(CallerHoldsEndpointLock);
 
     if (Transfer->Flags & TRANSFER_FLAG_SPLITED)
         IsFirst = USBPORT_CompletePart(Transfer);
@@ -48,12 +43,12 @@ USBPORT_QueueDoneTransfer(
     {
         DPRINT1("USBPORT: transfer %p of endpoint %p is completed twice, with %x and %x\n",
                 Transfer, Transfer->Endpoint, Transfer->USBDStatus, USBDStatus);
-        return FALSE;
+        return;
     }
 
     USBPORT_InsertDoneTransfer(Transfer, USBDStatus);
 
-    return KeInsertQueueDpc(&FdoExtension->TransferFlushDpc, NULL, NULL);
+    KeInsertQueueDpc(&FdoExtension->TransferFlushDpc, NULL, NULL);
 }
 
 /* While the system writes a crash dump no DPC and no thread runs any more. Returns TRUE when nothing else is to be done */
@@ -124,7 +119,7 @@ USBPORT_MiniportCompleteTransfer(
         return;
 
     Transfer->CompletedTransferLen = TransferLength;
-    USBPORT_QueueDoneTransfer(Transfer, USBDStatus, FALSE);
+    USBPORT_QueueDoneTransfer(Transfer, USBDStatus);
 }
 
 VOID

@@ -36,8 +36,6 @@
 #define PCI_INTERFACE_USB_ID_OHCI 0x10
 #define PCI_INTERFACE_USB_ID_EHCI 0x20
 
-#define URB_FUNCTION_MAX 0x38
-
 /* The first parameter of BUGCODE_USB_DRIVER */
 #define USBPORT_BUGCODE_INTERNAL_ERROR 1
 #define USBPORT_BUGCODE_DOUBLE_SUBMIT  2
@@ -71,7 +69,6 @@
 #define USBPORT_CONTROL_TRANSFER_TIMEOUT    5000
 #define USBPORT_TIMER_PERIOD                500 /* in ms */
 #define USBPORT_COMPANION_WAIT_TIMEOUT      (30ULL * 1000 * 1000 * 10)
-#define USBPORT_DEFAULT_ISOCH_PATH_DELAY_MS 1
 #define USBPORT_DUMP_MAX_TRANSFER           0x100000
 
 /* The hub address in the endpoint properties behind the translator of a root hub */
@@ -147,8 +144,8 @@
 
 /* The UsbdFlags of an URB */
 #define USBD_FLAG_ALLOCATED_MDL      0x00000002
-#define USBD_FLAG_NOT_ISO_TRANSFER   0x00000010
 #define USBD_FLAG_ALLOCATED_TRANSFER 0x00000020
+#define USBD_FLAG_LOCKED_MDL         0x00000080 /* the driver has locked the pages of its MDL */
 
 /* USBPORT_TRANSFER.Flags */
 #define TRANSFER_FLAG_CANCELED      0x00000001

@@ -360,26 +360,6 @@ USBPORT_InitializePipes(
     return Status;
 }
 
-static
-USBD_STATUS
-USBPORT_ResetPipeOfDevice(
-    _In_ PDEVICE_OBJECT FdoDevice,
-    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
-    _In_ PUSBPORT_PIPE_HANDLE PipeHandle)
-{
-    struct _URB_PIPE_REQUEST Urb;
-
-    RtlZeroMemory(&Urb, sizeof(Urb));
-    Urb.Hdr.Length = sizeof(Urb);
-    Urb.Hdr.Function = URB_FUNCTION_SYNC_RESET_PIPE_AND_CLEAR_STALL;
-    Urb.Hdr.UsbdDeviceHandle = DeviceHandle;
-    Urb.PipeHandle = PipeHandle;
-
-    USBPORT_SyncResetPipeAndClearStall(FdoDevice, NULL, (PURB)&Urb);
-
-    return Urb.Hdr.Status;
-}
-
 /* What the pipe really gets */
 static
 UCHAR
@@ -429,7 +409,7 @@ USBPORT_OpenPipes(
         USBPORT_OpenPipe(FdoDevice, DeviceHandle, PipeHandle, &Status);
 
         if (USBD_SUCCESS(Status) && ResetPipes)
-            Status = USBPORT_ResetPipeOfDevice(FdoDevice, DeviceHandle, PipeHandle);
+            Status = USBPORT_ResetPipeAndClearStall(FdoDevice, DeviceHandle, PipeHandle);
 
         if (!USBD_SUCCESS(Status))
             return Status;
