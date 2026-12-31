@@ -13,64 +13,158 @@
 #define FIRST 100
 #define LAST_FOLDER L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CopyMoveTo"
 
-/* What the user does in the dialog, and what the dialog looked like */
+/* No dialog may stay open longer than this */
+#define PATIENCE 20000
+
+/* What the user does in the dialog, and what the dialog looked like. The user looks at the first folder and takes the second one */
 struct USER
 {
-    PCWSTR Refused, Folder;
-    DWORD Thread;
-    BOOL Seen, RefusedEnabled, FolderEnabled;
+    PCWSTR Folders[2];
+    BOOL Expected[2], Enabled[2];
+    BOOL Seen, TooLate;
     WCHAR Caption[100], Button[100];
+    HWND Dialog;
+    UINT Step;
+    WPARAM Changes, Needed;
 };
 
 static WCHAR Root[MAX_PATH], From[MAX_PATH], To[MAX_PATH], Other[MAX_PATH];
+static USER *User;
+static UINT LookMessage;
 
-static BOOL CALLBACK FindDialog(HWND Window, LPARAM Found)
+static BOOL CALLBACK FindTree(HWND Window, LPARAM Found)
 {
-    WCHAR Class[20];
+    WCHAR Class[40];
 
-    if (!IsWindowVisible(Window) || !GetClassNameW(Window, Class, _countof(Class)) || wcscmp(Class, L"#32770") || !GetDlgItem(Window, IDOK))
+    if (!GetClassNameW(Window, Class, _countof(Class)) || _wcsicmp(Class, WC_TREEVIEWW))
         return TRUE;
     *(HWND *)Found = Window;
     return FALSE;
 }
 
-static BOOL WaitForButton(HWND Dialog, BOOL Enabled)
+static BOOL IsSelected(PCWSTR Folder)
 {
-    for (UINT i = 0; i < 50 && !IsWindowEnabled(GetDlgItem(Dialog, IDOK)) != !Enabled; i++)
-        Sleep(100);
-    /* A selection that is still on its way changes the button once more */
-    Sleep(500);
-    return IsWindowEnabled(GetDlgItem(Dialog, IDOK));
+    WCHAR Text[MAX_PATH] = L"";
+    TVITEMW Item = { TVIF_TEXT };
+    HWND Tree = NULL;
+
+    EnumChildWindows(User->Dialog, FindTree, (LPARAM)&Tree);
+    Item.hItem = Tree ? TreeView_GetSelection(Tree) : NULL;
+    Item.pszText = Text;
+    Item.cchTextMax = _countof(Text);
+    return Item.hItem && SendMessageW(Tree, TVM_GETITEMW, 0, (LPARAM)&Item) && !_wcsicmp(Text, PathFindFileNameW(Folder));
 }
 
-static DWORD WINAPI UserThread(void *Context)
+static void GoOn(void)
 {
-    USER *User = (USER *)Context;
-    HWND Dialog = NULL;
+    while (User->Step < _countof(User->Folders) && !User->Folders[User->Step])
+        User->Step++;
+    if (User->Step < _countof(User->Folders))
+    {
+        User->Needed = User->Changes + !IsSelected(User->Folders[User->Step]);
+        SendMessageW(User->Dialog, BFFM_SETSELECTIONW, TRUE, (LPARAM)User->Folders[User->Step]);
+        PostMessageW(User->Dialog, LookMessage, User->Changes, 1);
+        return;
+    }
+    PostMessageW(User->Dialog, WM_COMMAND, User->Folders[1] && User->Enabled[1] ? IDOK : IDCANCEL, 0);
+}
 
-    for (UINT i = 0; i < 100 && !Dialog; i++)
+/*
+ * The dialog posts the state of its button after another selection. What it had posted when the first look was asked for is there
+ * at the second one, so the state counts when nothing came in between. Another state is waited for until the time is over.
+ */
+static void Look(WPARAM Changes, LPARAM Round)
+{
+    if (!Round)
     {
-        Sleep(100);
-        EnumThreadWindows(User->Thread, FindDialog, (LPARAM)&Dialog);
+        User->Seen = TRUE;
+        GetWindowTextW(User->Dialog, User->Caption, _countof(User->Caption));
+        SendDlgItemMessageW(User->Dialog, IDOK, WM_GETTEXT, _countof(User->Button), (LPARAM)User->Button);
+        GoOn();
+        return;
     }
-    if (!Dialog)
+    if (User->Step >= _countof(User->Folders) || Changes != User->Changes || Changes < User->Needed ||
+        !IsSelected(User->Folders[User->Step]))
+        return;
+    if (Round == 1)
+    {
+        PostMessageW(User->Dialog, LookMessage, Changes, 2);
+        return;
+    }
+    User->Enabled[User->Step] = IsWindowEnabled(GetDlgItem(User->Dialog, IDOK));
+    if (User->Enabled[User->Step] == User->Expected[User->Step])
+    {
+        User->Step++;
+        GoOn();
+    }
+}
+
+static LRESULT CALLBACK UserProc(HWND Dialog, UINT Message, WPARAM Wide, LPARAM Long, UINT_PTR Id, DWORD_PTR Context)
+{
+    LRESULT Result;
+
+    if (Message == LookMessage)
+    {
+        Look(Wide, Long);
         return 0;
-    Sleep(500);
-    User->Seen = TRUE;
-    GetWindowTextW(Dialog, User->Caption, _countof(User->Caption));
-    SendDlgItemMessageW(Dialog, IDOK, WM_GETTEXT, _countof(User->Button), (LPARAM)User->Button);
-    if (User->Refused)
-    {
-        SendMessageW(Dialog, BFFM_SETSELECTIONW, TRUE, (LPARAM)User->Refused);
-        User->RefusedEnabled = WaitForButton(Dialog, FALSE);
     }
-    if (User->Folder)
+    Result = DefSubclassProc(Dialog, Message, Wide, Long);
+    if (Message == BFFM_ENABLEOK)
+        PostMessageW(Dialog, LookMessage, ++User->Changes, 1);
+    else if (Message == WM_NCDESTROY)
+        RemoveWindowSubclass(Dialog, UserProc, Id);
+    return Result;
+}
+
+static LRESULT CALLBACK OnActivate(int Code, WPARAM Wide, LPARAM Long)
+{
+    HWND Window = (HWND)Wide;
+    WCHAR Class[20];
+
+    if (Code == HCBT_ACTIVATE && !User->Dialog && GetClassNameW(Window, Class, _countof(Class)) && !wcscmp(Class, L"#32770") &&
+        GetDlgItem(Window, IDOK) && SetWindowSubclass(Window, UserProc, 1, 0))
     {
-        SendMessageW(Dialog, BFFM_SETSELECTIONW, TRUE, (LPARAM)User->Folder);
-        User->FolderEnabled = WaitForButton(Dialog, TRUE);
+        User->Dialog = Window;
+        PostMessageW(Window, LookMessage, 0, 0);
     }
-    PostMessageW(Dialog, WM_COMMAND, User->Folder && User->FolderEnabled ? IDOK : IDCANCEL, 0);
-    return 0;
+    return CallNextHookEx(NULL, Code, Wide, Long);
+}
+
+static BOOL CALLBACK CancelDialog(HWND Window, LPARAM Unused)
+{
+    WCHAR Class[20];
+
+    if (IsWindowVisible(Window) && GetClassNameW(Window, Class, _countof(Class)) && !wcscmp(Class, L"#32770"))
+        PostMessageW(Window, WM_COMMAND, IDCANCEL, 0);
+    return TRUE;
+}
+
+/* The loop of every dialog of this thread comes here, whatever the user above does */
+static void CALLBACK OnTooLate(HWND Window, UINT Message, UINT_PTR Id, DWORD Time)
+{
+    User->TooLate = TRUE;
+    EnumThreadWindows(GetCurrentThreadId(), CancelDialog, 0);
+}
+
+static HRESULT Invoke(IContextMenu *Menu, void *Info, USER *Acting)
+{
+    HRESULT hr = E_ABORT;
+    UINT_PTR Timer;
+    HHOOK Hook;
+
+    User = Acting;
+    LookMessage = RegisterWindowMessageW(L"CopyMoveToMenuLook");
+    Hook = SetWindowsHookExW(WH_CBT, OnActivate, NULL, GetCurrentThreadId());
+    Timer = SetTimer(NULL, 0, PATIENCE, OnTooLate);
+    ok(LookMessage && Hook && Timer, "message %u, hook %p, timer %Iu\n", LookMessage, Hook, (size_t)Timer);
+    if (LookMessage && Hook && Timer)
+        hr = Menu->InvokeCommand((LPCMINVOKECOMMANDINFO)Info);
+    if (Timer)
+        KillTimer(NULL, Timer);
+    if (Hook)
+        UnhookWindowsHookEx(Hook);
+    ok(!User->TooLate, "a dialog was closed because the time was over, step %u\n", User->Step);
+    return hr;
 }
 
 static void MakeFile(PCWSTR Folder, PCWSTR Name)
@@ -87,11 +181,18 @@ static void MakeFile(PCWSTR Folder, PCWSTR Name)
 /* A folder can do its work on a thread of its own */
 static BOOL HasFile(PCWSTR Folder, PCWSTR Name, BOOL Expected)
 {
+    HANDLE Change = FindFirstChangeNotificationW(Folder, FALSE, FILE_NOTIFY_CHANGE_FILE_NAME);
     WCHAR Path[MAX_PATH];
 
+    ok(Change != INVALID_HANDLE_VALUE, "%S: error %lu\n", Folder, GetLastError());
     PathCombineW(Path, Folder, Name);
-    for (UINT i = 0; i < 50 && !PathFileExistsW(Path) != !Expected; i++)
-        Sleep(100);
+    while (!PathFileExistsW(Path) != !Expected && Change != INVALID_HANDLE_VALUE)
+    {
+        if (WaitForSingleObject(Change, PATIENCE) != WAIT_OBJECT_0 || !FindNextChangeNotification(Change))
+            break;
+    }
+    if (Change != INVALID_HANDLE_VALUE)
+        FindCloseChangeNotification(Change);
     return PathFileExistsW(Path);
 }
 
@@ -285,7 +386,7 @@ static void TestFilter(UINT Command)
 }
 
 /* Only a verb of its own opens the dialog of an extension. The user cancels every dialog here */
-static void TestInvoke(UINT Command)
+static void TestInvoke(UINT Command, BOOL Dialogs)
 {
     static const PCWSTR Names[] = { L"a.txt" };
     static const struct { PCSTR Verb; PCWSTR Wide; DWORD Size, Mask; int Command; } Tests[] =
@@ -314,28 +415,22 @@ static void TestInvoke(UINT Command)
         CMINVOKECOMMANDINFOEX Info = {};
         UINT Case = i % _countof(Tests);
         BOOL Opens = i >= _countof(Tests) && Tests[Case].Command == (int)Command;
-        USER User = {};
-        HANDLE Thread;
+        USER Acting = {};
         HRESULT hr;
 
         /* There are no items in the first round */
         if (i == _countof(Tests))
             ok_hr(Init->Initialize(NULL, Files, NULL), S_OK);
+        if (Opens != Dialogs)
+            continue;
         Info.cbSize = Tests[Case].Size;
         Info.fMask = Tests[Case].Mask;
         Info.lpVerb = Tests[Case].Verb;
         Info.lpVerbW = Tests[Case].Wide;
         Info.nShow = SW_SHOW;
-        User.Thread = GetCurrentThreadId();
-        Thread = Opens ? CreateThread(NULL, 0, UserThread, &User, 0, NULL) : NULL;
-        hr = Menu->InvokeCommand((LPCMINVOKECOMMANDINFO)&Info);
-        if (Thread)
-        {
-            WaitForSingleObject(Thread, INFINITE);
-            CloseHandle(Thread);
-        }
+        hr = Invoke(Menu, &Info, &Acting);
         ok(hr == (Opens ? E_FAIL : E_INVALIDARG), "command %u, case %u: %lx\n", Command, i, hr);
-        ok(User.Seen == Opens, "command %u, case %u: dialog %d\n", Command, i, User.Seen);
+        ok(Acting.Seen == Opens, "command %u, case %u: dialog %d\n", Command, i, Acting.Seen);
         ok(HasFile(From, L"a.txt", TRUE), "command %u, case %u: no file\n", Command, i);
     }
 }
@@ -365,12 +460,12 @@ static void TestDialog(void)
     {
         PCWSTR Target = Command ? Other : To;
         CMINVOKECOMMANDINFO Info = { sizeof(Info) };
-        USER &User = Users[Command];
+        USER &Acting = Users[Command];
         CComPtr<IDataObject> Files;
         CComPtr<IShellExtInit> Init;
         CComPtr<IContextMenu> Menu;
         WCHAR Last[MAX_PATH];
-        HANDLE Thread;
+        HRESULT hr;
 
         if (FAILED(CreateMenuExtension(Command, &Menu)))
             return;
@@ -379,18 +474,18 @@ static void TestDialog(void)
         ok_hr(Init->Initialize(NULL, Files, NULL), S_OK);
         Info.lpVerb = MAKEINTRESOURCEA(Command);
         Info.nShow = SW_SHOW;
-        User.Thread = GetCurrentThreadId();
-        User.Refused = From;
-        User.Folder = Target;
-        Thread = CreateThread(NULL, 0, UserThread, &User, 0, NULL);
-        ok_hr(Menu->InvokeCommand(&Info), S_OK);
-        WaitForSingleObject(Thread, INFINITE);
-        CloseHandle(Thread);
-        ok(User.Seen && User.Caption[0] && User.Button[0], "command %u: dialog %d, \"%S\", \"%S\"\n", Command, User.Seen, User.Caption, User.Button);
-        /* The files of a folder can be copied to the same folder */
-        if (!Command)
-            ok(User.RefusedEnabled, "no button for the same folder\n");
-        ok(User.FolderEnabled, "command %u: no button\n", Command);
+        /* The files of a folder can be copied to the same folder, but not moved */
+        Acting.Folders[0] = From;
+        Acting.Expected[0] = !Command;
+        Acting.Folders[1] = Target;
+        Acting.Expected[1] = TRUE;
+        hr = Invoke(Menu, &Info, &Acting);
+        ok_hr(hr, S_OK);
+        ok(Acting.Seen && Acting.Caption[0] && Acting.Button[0], "command %u: dialog %d, \"%S\", \"%S\"\n", Command, Acting.Seen, Acting.Caption, Acting.Button);
+        ok(Acting.Enabled[0] == Acting.Expected[0], "command %u: button %d for the same folder\n", Command, Acting.Enabled[0]);
+        ok(Acting.Enabled[1], "command %u: no button\n", Command);
+        if (hr != S_OK)
+            continue;
         for (UINT i = 0; i < _countof(Names); i++)
         {
             ok(HasFile(Target, Names[i], TRUE), "command %u: %S did not arrive\n", Command, Names[i]);
@@ -407,36 +502,36 @@ static void TestDialog(void)
         SHDeleteValueW(HKEY_CURRENT_USER, LAST_FOLDER, L"LastFolder");
 }
 
-START_TEST(CopyMoveToMenu)
+static BOOL MakeFolders(void)
 {
-    static const PCWSTR Names[] = { L"a.txt", L"b.txt" };
     PWSTR const Folders[] = { From, To, Other };
     WCHAR Path[MAX_PATH];
+    BOOL Made;
 
-    ok_hr(OleInitialize(NULL), S_OK);
     /* The shell knows a folder of the profile by another name than its path */
     GetWindowsDirectoryW(Path, _countof(Path));
     PathStripToRootW(Path);
     StringCchPrintfW(Root, _countof(Root), L"%sCopyMoveToMenu%lx", Path, GetCurrentProcessId());
-    ok(CreateDirectoryW(Root, NULL), "%S: error %lu\n", Root, GetLastError());
+    Made = CreateDirectoryW(Root, NULL);
+    ok(Made, "%S: error %lu\n", Root, GetLastError());
     PathCombineW(From, Root, L"from");
     PathCombineW(To, Root, L"to");
     PathCombineW(Other, Root, L"other");
-    for (UINT i = 0; i < _countof(Folders); i++)
-        CreateDirectoryW(Folders[i], NULL);
-    MakeFile(From, L"a.txt");
-    MakeFile(From, L"b.txt");
-
-    for (UINT Command = 0; Command < 2; Command++)
+    for (UINT i = 0; i < _countof(Folders) && Made; i++)
+        Made = CreateDirectoryW(Folders[i], NULL);
+    if (Made)
     {
-        TestInterfaces(Command);
-        TestQuery(Command);
-        TestCommandString(Command);
-        TestInitialize(Command);
-        TestFilter(Command);
-        TestInvoke(Command);
+        MakeFile(From, L"a.txt");
+        MakeFile(From, L"b.txt");
     }
-    TestDialog();
+    return Made;
+}
+
+static void RemoveFolders(void)
+{
+    static const PCWSTR Names[] = { L"a.txt", L"b.txt" };
+    PWSTR const Folders[] = { From, To, Other };
+    WCHAR Path[MAX_PATH];
 
     for (UINT i = 0; i < _countof(Folders); i++)
     {
@@ -448,5 +543,40 @@ START_TEST(CopyMoveToMenu)
         RemoveDirectoryW(Folders[i]);
     }
     ok(RemoveDirectoryW(Root), "%S: error %lu\n", Root, GetLastError());
+}
+
+/* What the extensions do without a dialog */
+START_TEST(CopyMoveToMenu)
+{
+    ok_hr(OleInitialize(NULL), S_OK);
+    for (UINT Command = 0; Command < 2; Command++)
+    {
+        TestInterfaces(Command);
+        TestQuery(Command);
+        TestCommandString(Command);
+    }
+    if (MakeFolders())
+    {
+        for (UINT Command = 0; Command < 2; Command++)
+        {
+            TestInitialize(Command);
+            TestFilter(Command);
+            TestInvoke(Command, FALSE);
+        }
+        RemoveFolders();
+    }
+    OleUninitialize();
+}
+
+START_TEST(CopyMoveToDialog)
+{
+    ok_hr(OleInitialize(NULL), S_OK);
+    if (MakeFolders())
+    {
+        for (UINT Command = 0; Command < 2; Command++)
+            TestInvoke(Command, TRUE);
+        TestDialog();
+        RemoveFolders();
+    }
     OleUninitialize();
 }
