@@ -31,7 +31,7 @@ typedef enum _BATTC_TAG_STATE
 
 typedef struct _BATTC_DEVICE
 {
-    BATTERY_MINIPORT_INFO MiniportInfo;
+    BATTERY_MINIPORT_INFO Miniport;
     UNICODE_STRING InterfaceName;
 
     volatile LONG References;

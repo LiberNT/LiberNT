@@ -238,7 +238,7 @@ BattcReadStatus(
     }
 
     RtlZeroMemory(BatteryStatus, sizeof(*BatteryStatus));
-    Status = Device->MiniportInfo.QueryStatus(Device->MiniportInfo.Context, Tag, BatteryStatus);
+    Status = Device->Miniport.QueryStatus(Device->Miniport.Context, Tag, BatteryStatus);
     Device->StatusValid = NT_SUCCESS(Status);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -264,7 +264,7 @@ BattcDecideTagWait(
 
     if (Device->TagState != BattcTagNone)
     {
-        Status = Device->MiniportInfo.QueryTag(Device->MiniportInfo.Context, &Tag);
+        Status = Device->Miniport.QueryTag(Device->Miniport.Context, &Tag);
         if (NT_SUCCESS(Status) && Tag != BATTERY_TAG_INVALID)
         {
             Device->CachedTag = Tag;
@@ -387,8 +387,8 @@ BattcArmStatusNotify(
     Notify.LowCapacity = Wait->LowCapacity;
     Notify.HighCapacity = Wait->HighCapacity;
     Device->ArmedArrivals = Device->StatusArrivals;
-    if (Device->MiniportInfo.SetStatusNotify != NULL)
-        Status = Device->MiniportInfo.SetStatusNotify(Device->MiniportInfo.Context, Wait->BatteryTag, &Notify);
+    if (Device->Miniport.SetStatusNotify != NULL)
+        Status = Device->Miniport.SetStatusNotify(Device->Miniport.Context, Wait->BatteryTag, &Notify);
     Device->NotifySet = NT_SUCCESS(Status);
     Device->NotifyWait = *Wait;
 }
@@ -523,9 +523,9 @@ BattcRunWaitPass(
         if (StatusDone || Notified)
         {
             Device->NotifySet = FALSE;
-            if (Device->MiniportInfo.DisableStatusNotify != NULL)
+            if (Device->Miniport.DisableStatusNotify != NULL)
             {
-                Status = Device->MiniportInfo.DisableStatusNotify(Device->MiniportInfo.Context);
+                Status = Device->Miniport.DisableStatusNotify(Device->Miniport.Context);
                 if (!NT_SUCCESS(Status))
                     DPRINT1("DisableStatusNotify failed with 0x%08lx\n", Status);
             }
@@ -614,7 +614,7 @@ BattcQueryInformation(
 
     /* TODO: End the status waits when the miniport answers that the battery is gone */
     *ReturnedLength = 0;
-    return Device->MiniportInfo.QueryInformation(Device->MiniportInfo.Context, Tag, Level, AtRate,
+    return Device->Miniport.QueryInformation(Device->Miniport.Context, Tag, Level, AtRate,
                                                  Buffer, BufferLength, ReturnedLength);
 }
 
@@ -675,10 +675,10 @@ BattcSetInformation(
 
     if (Length < DataLength)
         return STATUS_INVALID_BUFFER_SIZE;
-    if (Device->MiniportInfo.SetInformation == NULL)
+    if (Device->Miniport.SetInformation == NULL)
         return STATUS_NOT_SUPPORTED;
 
-    return Device->MiniportInfo.SetInformation(Device->MiniportInfo.Context, Request->BatteryTag,
+    return Device->Miniport.SetInformation(Device->Miniport.Context, Request->BatteryTag,
                                                Request->InformationLevel, Request->Buffer);
 }
 
@@ -927,7 +927,7 @@ BattcQueryWmiStatus(
     NTSTATUS Status;
 
     RtlZeroMemory(WmiStatus, sizeof(*WmiStatus));
-    Status = Device->MiniportInfo.QueryStatus(Device->MiniportInfo.Context, Tag, &BatteryStatus);
+    Status = Device->Miniport.QueryStatus(Device->Miniport.Context, Tag, &BatteryStatus);
     if (!NT_SUCCESS(Status))
         return Status;
 
@@ -1079,7 +1079,7 @@ BatteryClassQueryWmiDataBlock(
         return STATUS_WMI_GUID_NOT_FOUND;
     }
 
-    Status = Device->MiniportInfo.QueryTag(Device->MiniportInfo.Context, &Tag);
+    Status = Device->Miniport.QueryTag(Device->Miniport.Context, &Tag);
     if (NT_SUCCESS(Status))
     {
         Status = BattcQueryWmiData(Device, Tag, BattcWmiGuids[GuidIndex - Device->WmiMiniportGuidCount], Buffer,
@@ -1096,7 +1096,7 @@ BCLASSAPI
 NTSTATUS
 NTAPI
 BatteryClassInitializeDevice(
-    _In_ PBATTERY_MINIPORT_INFO MiniportInfo,
+    _In_ PBATTERY_MINIPORT_INFO Miniport,
     _Out_ PVOID *ClassData)
 {
     PBATTC_DEVICE Device;
@@ -1104,9 +1104,9 @@ BatteryClassInitializeDevice(
 
     PAGED_CODE();
 
-    if (MiniportInfo->MajorVersion != BATTERY_CLASS_MAJOR_VERSION)
+    if (Miniport->MajorVersion != BATTERY_CLASS_MAJOR_VERSION)
         return STATUS_REVISION_MISMATCH;
-    if (MiniportInfo->Pdo == NULL)
+    if (Miniport->Pdo == NULL)
         return STATUS_INVALID_DEVICE_REQUEST;
 
     Device = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*Device), BATTC_TAG);
@@ -1114,7 +1114,7 @@ BatteryClassInitializeDevice(
         return STATUS_INSUFFICIENT_RESOURCES;
 
     RtlZeroMemory(Device, sizeof(*Device));
-    Device->MiniportInfo = *MiniportInfo;
+    Device->Miniport = *Miniport;
     Device->References = 1;
     KeInitializeEvent(&Device->Released, NotificationEvent, FALSE);
     ExInitializeFastMutex(&Device->WmiMutex);
@@ -1136,7 +1136,7 @@ BatteryClassInitializeDevice(
     KeInitializeTimer(&Device->WaitTimer);
     KeInitializeDpc(&Device->WaitDpc, BattcWaitTimerDpc, Device);
 
-    Status = IoRegisterDeviceInterface(MiniportInfo->Pdo, &GUID_DEVICE_BATTERY, NULL, &Device->InterfaceName);
+    Status = IoRegisterDeviceInterface(Miniport->Pdo, &GUID_DEVICE_BATTERY, NULL, &Device->InterfaceName);
     if (!NT_SUCCESS(Status))
     {
         ExFreePoolWithTag(Device, BATTC_TAG);
