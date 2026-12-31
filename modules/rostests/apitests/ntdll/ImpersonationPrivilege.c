@@ -141,7 +141,7 @@ static void TestClient(HANDLE Client, NTSTATUS Expected)
 
 static void TestLevel(SECURITY_IMPERSONATION_LEVEL Level)
 {
-    static SID World = { SID_REVISION, 1, SECURITY_WORLD_SID_AUTHORITY, { SECURITY_WORLD_RID } };
+    static SID World = { SID_REVISION, 1, { SECURITY_WORLD_SID_AUTHORITY }, { SECURITY_WORLD_RID } };
     const BOOLEAN Lends = Level >= SecurityImpersonation;
     const NTSTATUS Expected = Lends ? STATUS_SUCCESS : STATUS_PRIVILEGE_NOT_HELD;
     HANDLE Client = CreateClient(Level);
@@ -199,7 +199,7 @@ static void TestLevel(SECURITY_IMPERSONATION_LEVEL Level)
 /* The default list is the client's at every level, the default owner and group are the process' at identification level */
 static void TestDefaults(SECURITY_IMPERSONATION_LEVEL Level)
 {
-    static SID World = { SID_REVISION, 1, SECURITY_WORLD_SID_AUTHORITY, { SECURITY_WORLD_RID } };
+    static SID World = { SID_REVISION, 1, { SECURITY_WORLD_SID_AUTHORITY }, { SECURITY_WORLD_RID } };
     static const ULONG Admins[] = { 0x201, 0x05000000, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS };
     ULONG_PTR UserBuffer[16], OwnerBuffer[16], GroupBuffer[16], ListBuffer[8], Buffer[64];
     PTOKEN_USER User = (PTOKEN_USER)UserBuffer;
@@ -266,7 +266,7 @@ static void TestOwnership(void)
         { 0, 0 }, { SE_SECURITY_PRIVILEGE, 0 }
     };
     static const ULONG All[] = { SE_TAKE_OWNERSHIP_PRIVILEGE, SE_RELABEL_PRIVILEGE, SE_SECURITY_PRIVILEGE };
-    static SID World = { SID_REVISION, 1, SECURITY_WORLD_SID_AUTHORITY, { SECURITY_WORLD_RID } };
+    static SID World = { SID_REVISION, 1, { SECURITY_WORLD_SID_AUTHORITY }, { SECURITY_WORLD_RID } };
     GENERIC_MAPPING Mapping = { READ_CONTROL, WRITE_DAC, SYNCHRONIZE, STANDARD_RIGHTS_ALL };
     ULONG AclBuffer[16], Buffer[32], Length;
     PPRIVILEGE_SET Set = (PPRIVILEGE_SET)Buffer;
