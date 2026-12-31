@@ -8,3 +8,9 @@ host_c_test(NAME ws2_32.socket SOURCE socket.c COMPONENT ws2_32)
 host_c_test(NAME ws2_32.qos SOURCE qos.c COMPONENT ws2_32)
 host_c_test(NAME ws2_32.select SOURCE select.c COMPONENT ws2_32)
 host_c_test(NAME ws2_32.transfer SOURCE transfer.c COMPONENT ws2_32)
+host_c_test(NAME ws2_32.handle_table SOURCE handle_table.c COMPONENT ws2_32
+    DEFINES _POSIX_C_SOURCE=200809L
+    OPTIONS -fsanitize=address -fno-omit-frame-pointer LIBS -fsanitize=address pthread)
+host_c_test(NAME ws2_32.handle_table_threads SOURCE handle_table.c COMPONENT ws2_32
+    DEFINES _POSIX_C_SOURCE=200809L
+    OPTIONS -fsanitize=thread -fno-omit-frame-pointer LIBS -fsanitize=thread pthread)
