@@ -152,9 +152,10 @@ START_TEST(NtUserCreateWindowEx)
 
             /* Check what return GetClassLong */
             TEST(GetClassLong(hwnd, GCW_ATOM) == atom);
-            ok_long(NtUserSetClassLong(hwnd, GCW_ATOM, atom3, FALSE), atom);
+            /* The atom of a class cannot be changed */
+            ok_long(NtUserSetClassLong(hwnd, GCW_ATOM, atom3, FALSE), 0);
             NtUserGetClassName(hwnd, TRUE, &capture);
-            ok(wcscmp(capture.Buffer, another_cls.Buffer) == 0, "class name is '%ls'\n", capture.Buffer);
+            ok(wcscmp(capture.Buffer, cls.Buffer) == 0, "class name is '%ls'\n", capture.Buffer);
 
             /* Finally destroy it */
             DestroyWindow(hwnd);
@@ -220,17 +221,15 @@ START_TEST(NtUserCreateWindowEx)
     TEST(res.hIconSm == wclex2.hIconSm);
 
     {
-        /* Create a new window from our old class. Since we set a new class atom,
-         * it should be set to our new atom
-         */
+        /* The class still has its own atom and name */
         hwnd = NULL;
         hwnd = CreateWnd(hinst, &l_cls, &l_wndName);
         TEST(hwnd != NULL);
         if (hwnd)
         {
-            TEST(GetClassLong(hwnd, GCW_ATOM) == atom3);
+            TEST(GetClassLong(hwnd, GCW_ATOM) == atom);
             TEST(NtUserGetClassName(hwnd, TRUE, &capture) != 0);
-            TEST(wcscmp(capture.Buffer, another_cls.Buffer) == 0);
+            TEST(wcscmp(capture.Buffer, cls.Buffer) == 0);
             DestroyWindow(hwnd);
         }
     }

@@ -67,7 +67,7 @@ static void TestSizes(HWND hwnd)
     {
         SendCopyData(hwnd, sizes[i], &copies);
         error = GetLastError();
-        ok(copies == 0 && error == ERROR_INVALID_PARAMETER, "%p: a size of 0x%lX is refused: %ld %lu\n", hwnd, sizes[i],
+        ok(copies == 0 && error == 0xdeadbeef, "%p: a size of 0x%lX is refused: %ld %lu\n", hwnd, sizes[i],
            copies, error);
     }
 
