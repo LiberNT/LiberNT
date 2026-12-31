@@ -7,6 +7,7 @@
 
 #include "usrmgr.h"
 
+#include <stdlib.h>
 #include <strsafe.h>
 
 #define EDITABLE_FLAGS (UF_PASSWD_CANT_CHANGE | UF_DONT_EXPIRE_PASSWD | UF_ACCOUNTDISABLE | UF_LOCKOUT)

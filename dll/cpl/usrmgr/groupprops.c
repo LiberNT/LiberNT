@@ -8,6 +8,7 @@
 #include "usrmgr.h"
 
 #include <sddl.h>
+#include <stdlib.h>
 #include <strsafe.h>
 
 #define MAX_SID_TEXT            187
