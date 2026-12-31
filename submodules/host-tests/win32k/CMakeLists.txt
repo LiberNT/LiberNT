@@ -34,6 +34,14 @@ host_extract(${glyph_metrics}
         font_GetCharABCWidths font_GetCharABCWidthsI)
 host_c_test(NAME win32k.glyph_metrics SOURCE t_glyph_metrics.c INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
     SOURCES ${glyph_metrics})
+set(bezier_code ${CMAKE_CURRENT_BINARY_DIR}/bezier_code.h)
+host_extract(${bezier_code}
+    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/gdi/path.c
+    BLOCKS "#define W32K_BEZIER_SHIFT 4" "#define W32K_BEZIER_INITIAL 150"
+        "#define W32K_BEZIER_MIDDLE(Mid, P1, P2) \\" "} W32K_BEZIER_OUTPUT, *PW32K_BEZIER_OUTPUT"
+    FUNCTIONS W32kBezierCheck W32kBezierAppend W32kInternalBezier W32kBezierPoints)
+host_c_test(NAME win32k.bezier_points SOURCE t_bezier_points.c INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
+    SOURCES ${bezier_code} OPTIONS -fsanitize=shift -fsanitize-trap=shift)
 host_c_test(NAME win32k.palette_format SOURCE t_palette_format.c COMPONENT win32kbase)
 host_c_test(NAME win32k.dib_section SOURCE t_dib_section.c COMPONENT win32kfull SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/gdi/dibinfo.c)
 host_c_test(NAME win32k.select_bitmap SOURCE t_select_bitmap.c COMPONENT win32kfull SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/region.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/gdi/xform.c)
