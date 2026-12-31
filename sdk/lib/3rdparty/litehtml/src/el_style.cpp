@@ -1,5 +1,6 @@
 #include "el_style.h"
 #include "document.h"
+#include <cstring>
 
 litehtml::el_style::el_style(const std::shared_ptr<document>& doc) :
     element(doc)
@@ -14,7 +15,15 @@ void litehtml::el_style::parse_attributes()
     {
         el->get_text(text);
     }
-    get_document()->add_stylesheet(text.c_str(), nullptr, get_attr("media"));
+    get_document()->add_stylesheet(text.c_str(), nullptr, m_media.c_str());
+}
+
+void litehtml::el_style::set_attr(const char* name, const char* val)
+{
+    if(name && val && !strcmp(name, "media"))
+    {
+        m_media = val;
+    }
 }
 
 bool litehtml::el_style::appendChild(const ptr& el)

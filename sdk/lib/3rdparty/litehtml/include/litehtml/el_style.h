@@ -8,10 +8,12 @@ namespace litehtml
     class el_style : public element
     {
         elements_list m_children;
+        std::string   m_media;
 
       public:
         explicit el_style(const std::shared_ptr<document>& doc);
 
+        void        set_attr(const char* name, const char* val) override;
         void        parse_attributes() override;
         bool        appendChild(const ptr& el) override;
         void        compute_styles(bool recursive) override;

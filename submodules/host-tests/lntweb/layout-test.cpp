@@ -771,6 +771,23 @@ TestDialogs(void)
     EXPECT("#a", 20, 10, 100, 20);
 }
 
+static void
+TestStyleMedia(void)
+{
+    static const struct { const char *Media; int Height; } Cases[] = {
+        { "print", 30 }, { "screen", 60 }, { "'(max-width:500px)'", 30 }, { "'(min-width:500px)'", 60 }, { "''", 60 },
+    };
+    TestContainer Container;
+    litehtml::document::ptr Document;
+
+    for (const auto &Case : Cases)
+    {
+        Document = Load(Container, std::string("<!DOCTYPE html><style>body{margin:0}#a{height:30px}</style><style media=") + Case.Media +
+                                   ">#a{height:60px}</style><div id=a>a</div>");
+        EXPECT("#a", 0, 0, 1000, Case.Height);
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -810,6 +827,7 @@ main(int argc, char **argv)
     TestPlainFields();
     TestColorBehind();
     TestDialogs();
+    TestStyleMedia();
     printf("lntweb.layout: %d failures\n", Failures);
     return Failures ? 1 : 0;
 }
