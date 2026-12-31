@@ -2855,6 +2855,238 @@
                 timeEnd: (name = "default") => { if (times.has(name)) write(0, [elapsed(name)]); times.delete(name); },
             });
         };
+        const installWalkers = define => {
+            define("NodeFilter", { FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3, SHOW_ALL: 0xFFFFFFFF, SHOW_ELEMENT: 1, SHOW_ATTRIBUTE: 2,
+                                   SHOW_TEXT: 4, SHOW_CDATA_SECTION: 8, SHOW_PROCESSING_INSTRUCTION: 64, SHOW_COMMENT: 128, SHOW_DOCUMENT: 256,
+                                   SHOW_DOCUMENT_TYPE: 512, SHOW_DOCUMENT_FRAGMENT: 1024 });
+            const MAKE = {};
+            const Walker = class {
+                #root; #show; #filter;
+                constructor(key, root, show, filter) {
+                    if (key !== MAKE)
+                        throw new TypeError("Illegal constructor");
+                    if (!root || !root.nodeType)
+                        throw new TypeError("The root is not a node");
+                    this.#root = root;
+                    this.#show = show === undefined ? 0xFFFFFFFF : show >>> 0;
+                    this.#filter = filter ?? null;
+                }
+                get root() { return this.#root; }
+                get whatToShow() { return this.#show; }
+                get filter() { return this.#filter; }
+            };
+            const verdict = (walker, node) => {
+                if (!(walker.whatToShow >>> (node.nodeType - 1) & 1))
+                    return 3;
+                const filter = walker.filter;
+                return !filter ? 1 : Number(typeof filter === "function" ? filter(node) : filter.acceptNode(node));
+            };
+            const after = (node, root, inside) => {
+                if (inside && node.firstChild)
+                    return node.firstChild;
+                for (; node && node !== root; node = node.parentNode)
+                    if (node.nextSibling)
+                        return node.nextSibling;
+                return null;
+            };
+            const TreeWalker = class TreeWalker extends Walker {
+                #current;
+                constructor(key, root, show, filter) { super(key, root, show, filter); this.#current = root; }
+                get currentNode() { return this.#current; }
+                set currentNode(node) {
+                    if (!node || !node.nodeType)
+                        throw new TypeError("The current node is not a node");
+                    this.#current = node;
+                }
+                #child(first, next) {
+                    const start = this.#current;
+                    let node = start[first];
+                    while (node) {
+                        const result = verdict(this, node);
+                        if (result === 1)
+                            return this.#current = node;
+                        if (result === 3 && node[first]) {
+                            node = node[first];
+                            continue;
+                        }
+                        while (node && !node[next]) {
+                            node = node.parentNode;
+                            if (!node || node === this.root || node === start)
+                                return null;
+                        }
+                        node = node && node[next];
+                    }
+                    return null;
+                }
+                #sibling(first, next) {
+                    let node = this.#current;
+                    if (node === this.root)
+                        return null;
+                    for (;;) {
+                        let sibling = node[next];
+                        while (sibling) {
+                            node = sibling;
+                            const result = verdict(this, node);
+                            if (result === 1)
+                                return this.#current = node;
+                            sibling = result === 2 || !node[first] ? node[next] : node[first];
+                        }
+                        node = node.parentNode;
+                        if (!node || node === this.root || verdict(this, node) === 1)
+                            return null;
+                    }
+                }
+                parentNode() {
+                    for (let node = this.#current; node && node !== this.root;) {
+                        node = node.parentNode;
+                        if (node && verdict(this, node) === 1)
+                            return this.#current = node;
+                    }
+                    return null;
+                }
+                firstChild() { return this.#child("firstChild", "nextSibling"); }
+                lastChild() { return this.#child("lastChild", "previousSibling"); }
+                nextSibling() { return this.#sibling("firstChild", "nextSibling"); }
+                previousSibling() { return this.#sibling("lastChild", "previousSibling"); }
+                nextNode() {
+                    let result = 1;
+                    for (let node = after(this.#current, this.root, true); node; node = after(node, this.root, result !== 2)) {
+                        result = verdict(this, node);
+                        if (result === 1)
+                            return this.#current = node;
+                    }
+                    return null;
+                }
+                previousNode() {
+                    let node = this.#current;
+                    while (node && node !== this.root) {
+                        let sibling = node.previousSibling;
+                        while (sibling) {
+                            node = sibling;
+                            const result = verdict(this, node);
+                            if (result !== 2 && node.lastChild) {
+                                sibling = node.lastChild;
+                                continue;
+                            }
+                            if (result === 1)
+                                return this.#current = node;
+                            sibling = node.previousSibling;
+                        }
+                        node = node.parentNode;
+                        if (node && verdict(this, node) === 1)
+                            return this.#current = node;
+                    }
+                    return null;
+                }
+            };
+            /* FIXME: the position does not move when its node is removed from the document */
+            const NodeIterator = class NodeIterator extends Walker {
+                #reference; #before = true;
+                constructor(key, root, show, filter) { super(key, root, show, filter); this.#reference = root; }
+                get referenceNode() { return this.#reference; }
+                get pointerBeforeReferenceNode() { return this.#before; }
+                #step(forward) {
+                    let node = this.#reference, before = this.#before;
+                    for (;;) {
+                        if (before !== forward) {
+                            if (forward)
+                                node = after(node, this.root, true);
+                            else if (node === this.root)
+                                node = null;
+                            else if (node.previousSibling)
+                                for (node = node.previousSibling; node.lastChild;)
+                                    node = node.lastChild;
+                            else
+                                node = node.parentNode;
+                            if (!node)
+                                return null;
+                        }
+                        before = !forward;
+                        if (verdict(this, node) === 1) {
+                            this.#reference = node;
+                            this.#before = before;
+                            return node;
+                        }
+                    }
+                }
+                nextNode() { return this.#step(true); }
+                previousNode() { return this.#step(false); }
+                detach() {}
+            };
+            define("TreeWalker", TreeWalker);
+            define("NodeIterator", NodeIterator);
+            for (const [name, Kind] of [["createTreeWalker", TreeWalker], ["createNodeIterator", NodeIterator]])
+                Object.defineProperty(document, name, { configurable: true, writable: true, value: (...args) => new Kind(MAKE, ...args) });
+        };
+        const installInterfaces = define => {
+            const classOf = object => Object.getPrototypeOf(object).constructor;
+            const parentClass = Kind => Object.getPrototypeOf(Kind.prototype).constructor;
+            const expose = (name, Kind) => {
+                Object.defineProperty(Kind, "name", { configurable: true, value: name });
+                define(name, Kind);
+            };
+            const unmakeable = (name, Parent = Object) => ({ [name]: class extends Parent { constructor() { throw new TypeError("Illegal constructor"); } } })[name];
+            const box = __lntParseHTML("<!DOCTYPE html><html><head><style>a { top: 0 }</style></head><body class=a><slot></slot></body></html>").document;
+            const sheet = box.querySelector("style").sheet, body = box.body;
+            expose("CharacterData", parentClass(classOf(box.createTextNode(""))));
+            expose("Attr", classOf(body.getAttributeNode("class")));
+            expose("NamedNodeMap", classOf(body.attributes));
+            expose("DOMTokenList", classOf(body.classList));
+            expose("DocumentType", classOf(box.doctype));
+            expose("Range", classOf(box.createRange()));
+            expose("CSSStyleDeclaration", classOf(body.style));
+            expose("HTMLSlotElement", classOf(box.querySelector("slot")));
+            expose("CustomElementRegistry", classOf(g.customElements));
+            expose("CSSStyleSheet", classOf(sheet));
+            expose("StyleSheet", parentClass(g.CSSStyleSheet));
+            let Rule = classOf(sheet.cssRules[0]);
+            expose("CSSStyleRule", Rule);
+            while (parentClass(Rule) !== Object)
+                Rule = parentClass(Rule);
+            expose("CSSRule", Rule);
+            define("CDATASection", unmakeable("CDATASection", g.Text));
+            define("ProcessingInstruction", unmakeable("ProcessingInstruction", g.CharacterData));
+            /* FIXME: the DOM library has one class for both kinds of list */
+            define("HTMLCollection", class HTMLCollection { static [Symbol.hasInstance](o) { return o instanceof g.NodeList; } });
+            define("HTMLMediaElement", class HTMLMediaElement extends g.HTMLElement {
+                static [Symbol.hasInstance](o) { return !!o && o.nodeType === 1 && /^(audio|video)$/.test(o.localName); } });
+            const Selection = unmakeable("Selection");
+            define("Selection", Selection);
+            Object.setPrototypeOf(g.getSelection(), Selection.prototype);
+            const Window = function Window() { throw new TypeError("Illegal constructor"); };
+            Window.prototype = Object.create(Object.getPrototypeOf(g), { constructor: { configurable: true, writable: true, value: Window } });
+            for (const name of ["addEventListener", "removeEventListener", "dispatchEvent"])
+                Object.defineProperty(Window.prototype, name, { configurable: true, writable: true, enumerable: true, value: g[name] });
+            Object.setPrototypeOf(g, Window.prototype);
+            define("Window", Window);
+            const Plain = g.Event;
+            define("UIEvent", class UIEvent extends Plain {});
+            for (const name of ["MouseEvent", "KeyboardEvent", "FocusEvent", "InputEvent"])
+                if (typeof g[name] === "function" && Object.getPrototypeOf(g[name].prototype) === Plain.prototype)
+                    Object.setPrototypeOf(g[name].prototype, g.UIEvent.prototype);
+            const DOMRectReadOnly = class DOMRectReadOnly {
+                constructor(x = 0, y = 0, width = 0, height = 0) {
+                    for (const [name, value] of Object.entries({ x, y, width, height }))
+                        Object.defineProperty(this, name, { configurable: true, enumerable: true, writable: new.target !== DOMRectReadOnly, value: Number(value) });
+                }
+                get top() { return Math.min(this.y, this.y + this.height); }
+                get right() { return Math.max(this.x, this.x + this.width); }
+                get bottom() { return Math.max(this.y, this.y + this.height); }
+                get left() { return Math.min(this.x, this.x + this.width); }
+                toJSON() {
+                    const { x, y, width, height, top, right, bottom, left } = this;
+                    return { x, y, width, height, top, right, bottom, left };
+                }
+                static fromRect(from = {}) { return new this(from.x, from.y, from.width, from.height); }
+            };
+            define("DOMRectReadOnly", DOMRectReadOnly);
+            define("DOMRect", class DOMRect extends DOMRectReadOnly {});
+            let owner = document.createElement("div");
+            while (owner && !Object.hasOwn(owner, "getBoundingClientRect"))
+                owner = Object.getPrototypeOf(owner);
+            const bounds = owner.getBoundingClientRect;
+            owner.getBoundingClientRect = ({ getBoundingClientRect() { return g.DOMRect.fromRect(bounds.call(this)); } }).getBoundingClientRect;
+        };
         const installBrowserObjects = () => {
             const define = (name, value) => Object.defineProperty(g, name, { configurable: true, writable: true, enumerable: false, value });
             const NAMES = { IndexSizeError: 1, HierarchyRequestError: 3, WrongDocumentError: 4, InvalidCharacterError: 5, NotFoundError: 8,
@@ -2873,6 +3105,8 @@
             installConsole();
             installNamedElements();
             installAnimations(define, PageException);
+            installWalkers(define);
+            installInterfaces(define);
             const parser = g.DOMParser.prototype, parseText = parser.parseFromString;
             Object.defineProperty(parser, "parseFromString", { configurable: true, writable: true, enumerable: true, value: ({ parseFromString(text, type) {
                 let made = parseText.call(this, text, type);

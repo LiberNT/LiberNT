@@ -1873,6 +1873,63 @@ TestInsertedScripts(const char *Library, size_t LibraryLength, const char *Boots
 }
 
 static void
+TestInterfaceNames(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] = "<!DOCTYPE html><html><head><style>p { color: red }</style></head><body><p class=a style='top:0'>x<!--c--><b>y</b></p>"
+                               "<slot></slot><video></video></body></html>";
+    static const struct { const char *Code, *Expected; } Cases[] = {
+        { "document.createTextNode('') instanceof CharacterData && document.createComment('') instanceof CharacterData", "true" },
+        { "document.body instanceof CharacterData", "false" },
+        { "CDATASection.prototype instanceof Text && ProcessingInstruction.prototype instanceof CharacterData", "true" },
+        { "p.getAttributeNode('class') instanceof Attr && p.attributes instanceof NamedNodeMap", "true" },
+        { "p.classList instanceof DOMTokenList && document.doctype instanceof DocumentType", "true" },
+        { "p.style instanceof CSSStyleDeclaration && document.createRange() instanceof Range", "true" },
+        { "sheet instanceof CSSStyleSheet && sheet instanceof StyleSheet && sheet.cssRules[0] instanceof CSSRule", "true" },
+        { "document.body.children instanceof HTMLCollection && document.body instanceof HTMLCollection === false", "true" },
+        { "customElements instanceof CustomElementRegistry && document.querySelector('slot') instanceof HTMLSlotElement", "true" },
+        { "document.querySelector('video') instanceof HTMLMediaElement && p instanceof HTMLMediaElement === false", "true" },
+        { "getSelection() instanceof Selection && window instanceof Window && window instanceof Object", "true" },
+        { "Window.prototype.shared = 5, window.shared", "5" },
+        { "(() => { let n = 0; const count = () => n++, W = Window.prototype; W.addEventListener.call(window, 'x', count); W.dispatchEvent.call(window, new Event('x'));"
+          " W.removeEventListener.call(window, 'x', count); window.dispatchEvent(new Event('x')); return n; })()", "1" },
+        { "p.getBoundingClientRect() instanceof DOMRect && new DOMRect(1, 2, -3, 4) instanceof DOMRectReadOnly", "true" },
+        { "(r => [r.left, r.right, r.top, r.bottom, JSON.stringify(r)].join())(new DOMRect(1, 2, -3, 4))",
+          "-2,1,2,6,{\"x\":1,\"y\":2,\"width\":-3,\"height\":4,\"top\":2,\"right\":1,\"bottom\":6,\"left\":-2}" },
+        { "new MouseEvent('click') instanceof UIEvent && new KeyboardEvent('keydown') instanceof UIEvent && new UIEvent('x', { detail: 3 }).detail", "3" },
+        { "new Event('x') instanceof UIEvent", "false" },
+        { "[NodeFilter.SHOW_ALL, NodeFilter.SHOW_TEXT, NodeFilter.SHOW_COMMENT, NodeFilter.FILTER_REJECT].join()", "4294967295,4,128,2" },
+        { "['Attr', 'CharacterData', 'Range', 'DOMTokenList', 'CSSRule', 'Window'].map(n => window[n].name).join()", "Attr,CharacterData,Range,DOMTokenList,CSSRule,Window" },
+        { "['Selection', 'Window', 'CDATASection'].map(n => { try { new window[n](); return 'made'; } catch (e) { return e.name; } }).join()", "TypeError,TypeError,TypeError" },
+        { "['WebSocket', 'Worker', 'indexedDB', 'MediaSource', 'WebAssembly'].map(n => typeof window[n]).join()", "undefined,undefined,undefined,undefined,undefined" },
+        { "names(document.createTreeWalker(p, NodeFilter.SHOW_ALL), 'nextNode')", "#text #comment B #text" },
+        { "names(document.createTreeWalker(p, NodeFilter.SHOW_TEXT), 'nextNode')", "#text #text" },
+        { "names(document.createTreeWalker(p, NodeFilter.SHOW_ALL, n => n.nodeName === 'B' ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT), 'nextNode')", "#text #comment" },
+        { "names(document.createTreeWalker(p, NodeFilter.SHOW_ALL, { acceptNode: n => n.nodeName === 'B' ? 3 : 1 }), 'nextNode')", "#text #comment #text" },
+        { "(w => { w.currentNode = p.lastChild.firstChild; return names(w, 'previousNode'); })(document.createTreeWalker(p, NodeFilter.SHOW_ALL))", "B #comment #text P" },
+        { "(w => [w.firstChild().nodeName, w.nextSibling().nodeName, w.nextSibling().nodeName, w.nextSibling(), w.previousSibling().nodeName, w.parentNode().nodeName,"
+          " w.parentNode(), w.lastChild().nodeName, w.currentNode.nodeName].join())(document.createTreeWalker(p, NodeFilter.SHOW_ALL))", "#text,#comment,B,,#comment,P,,B,B" },
+        { "(w => [w.firstChild().data, w.nextSibling().data, w.nextSibling()].join())(document.createTreeWalker(p, NodeFilter.SHOW_TEXT))", "x,y," },
+        { "(i => names(i, 'nextNode') + '|' + names(i, 'previousNode'))(document.createNodeIterator(p, NodeFilter.SHOW_ALL))", "P #text #comment B #text|#text B #comment #text P" },
+        { "document.createTreeWalker(p) instanceof TreeWalker && document.createNodeIterator(p) instanceof NodeIterator", "true" },
+    };
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Value;
+    size_t Index;
+
+    LoadPage(Runtime, Context, Page, "http://test/", true);
+    Run(Context, "var p = document.querySelector('p'), sheet = document.querySelector('style').sheet;"
+                 "var names = (walker, step) => { var list = [], node; while ((node = walker[step]())) list.push(node.nodeName); return list.join(' '); };");
+    for (Index = 0; Index < sizeof(Cases) / sizeof(Cases[0]); Index++)
+    {
+        Value = Query(Context, Cases[Index].Code);
+        CHECK(strcmp(Value, Cases[Index].Expected) == 0, "%s gave %s", Cases[Index].Code, Value);
+        free(Value);
+    }
+    Close(Runtime, Context);
+}
+
+static void
 TestScriptError(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char LongPage[] =
@@ -2082,6 +2139,7 @@ main(int argc, char **argv)
     TestStyleRules(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestComputedRules(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestInsertedScripts(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestInterfaceNames(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestScriptError(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestStyleChange(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestReplacedFunctions(Library, LibraryLength, Bootstrap, BootstrapLength);
