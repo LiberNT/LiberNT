@@ -2090,7 +2090,7 @@ TestStyleRules(const char *Library, size_t LibraryLength, const char *Bootstrap,
     CHECK(strcmp(Value, "2 true 1 0 1 0 true false 2 \"\" b { top: 0 } true false true true") == 0, "style sheets and their rules: %s", Value);
     free(Value);
     Value = Query(Context, "drawn");
-    CHECK(strcmp(Value, "<style id=\"s\">b { top: 0; }\nu { top: 1px }</style><style>i { top: 0 }\nq { color: blue }</style>") == 0,
+    CHECK(strcmp(Value, "<style id=\"s\">b { top: 0; }\nu { top: 1px; }</style><style>i { top: 0; }\nq { color: blue; }</style>") == 0,
           "the rules that are drawn: %s", Value);
     free(Value);
     CHECK(Reports == 0, "%d script errors with style rules", Reports);
@@ -4073,7 +4073,7 @@ TestInsertedRules(const char *Library, size_t LibraryLength, const char *Bootstr
     CHECK(strcmp(Text, "3") == 0, "the sheet has %s rules", Text);
     free(Text);
     Text = Query(Context, "/<style data-lntid=\"\\d+\">([^<]*)<\\/style><\\/head>/.exec(__lntSerialize())[1].replace(/\\s/g, '')");
-    CHECK(strcmp(Text, "@keyframesslide{from{left:9px;}to{left:0px;}}.timed{animation-duration:0.25s;}.named{animation-name:slide;}") == 0,
+    CHECK(strcmp(Text, "@keyframesslide{0%{left:9px;}100%{left:0px;}}.timed{animation-duration:0.25s;}.named{animation-name:slide;}") == 0,
           "the rules the view gets: %s", Text);
     free(Text);
     Text = Query(Context, "/<style data-lntid=\"\\d+\">([^<]*)<\\/style>/.exec(__lntSerialize())[1]");

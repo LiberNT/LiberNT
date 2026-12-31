@@ -17258,13 +17258,12 @@
         if (!sheet || followedSheets.has(sheet))
             return sheet;
         followedSheets.add(sheet);
-        const follow = (name, change) => {
+        const follow = name => {
             const run = sheet[name];
             Object.defineProperty(sheet, name, { configurable: true, writable: true, value: function (...args) {
-                const known = changedRules.get(el), rules = known && known.sheet === sheet ? known.rules : [...sheet.cssRules].map(rule => rule.cssText);
                 const result = run.apply(sheet, args);
-                change(rules, ...args);
-                changedRules.set(el, { sheet, rules });
+                /* FIXME: the rule text keeps the authored values; Windows 11 writes unitless zero lengths as 0px */
+                changedRules.set(el, { sheet, rules: Array.from((rawSheetOf && rawSheetOf(el) || sheet).cssRules, rule => rule.cssText) });
                 const watch = renderWatch(el.ownerDocument);
                 forget(watch, el);
                 watch.styles = null;
@@ -17272,8 +17271,8 @@
                 return result;
             } });
         };
-        follow("insertRule", (rules, text, at = 0) => rules.splice(at, 0, String(text)));
-        follow("deleteRule", (rules, at) => rules.splice(at, 1));
+        follow("insertRule");
+        follow("deleteRule");
         return sheet;
     };
     const drawnRules = (el, html) => {
