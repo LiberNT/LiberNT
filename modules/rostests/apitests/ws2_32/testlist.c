@@ -7,6 +7,7 @@ extern void func_BufferedRecv(void);
 extern void func_EventSelectPending(void);
 extern void func_SocketHandleInherit(void);
 extern void func_OverlappedResultApc(void);
+extern void func_PeerEnds(void);
 extern void func_RefusedConnectClose(void);
 extern void func_RefusedConnectPoll(void);
 extern void func_ConnectPeerName(void);
@@ -95,6 +96,7 @@ const struct test winetest_testlist[] =
     { "EventSelectPending", func_EventSelectPending },
     { "SocketHandleInherit", func_SocketHandleInherit },
     { "OverlappedResultApc", func_OverlappedResultApc },
+    { "PeerEnds", func_PeerEnds },
     { "RefusedConnectClose", func_RefusedConnectClose },
     { "RefusedConnectPoll", func_RefusedConnectPoll },
     { "ConnectPeerName", func_ConnectPeerName },

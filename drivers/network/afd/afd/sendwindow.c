@@ -6,6 +6,7 @@
  */
 
 #include "afd.h"
+#include "window.h"
 
 /* Limit the two-window allocation to twice the largest connected stream
  * request verified by afd_apitest tcpbuffers on Windows 11. */
@@ -19,7 +20,11 @@ static volatile LONG AfdResidentWindowBytes;
 
 typedef union _AFD_WINDOW_HEADER
 {
-    LONG Charge;
+    struct
+    {
+        LONG Charge;
+        AFD_RECEIVE_STATE Receive;
+    };
     unsigned char Alignment[SYSTEM_CACHE_ALIGNMENT_SIZE];
 } AFD_WINDOW_HEADER, *PAFD_WINDOW_HEADER;
 
@@ -56,6 +61,7 @@ AfdAllocateWindow(ULONG Size)
             if (Header)
             {
                 Header->Charge = Charge;
+                Header->Receive = (AFD_RECEIVE_STATE){ 0 };
                 return (PCHAR)(Header + 1);
             }
             AfdReturnWindowCharge(Charge);
@@ -68,7 +74,15 @@ AfdAllocateWindow(ULONG Size)
     if (!Header)
         return NULL;
     Header->Charge = 0;
+    Header->Receive = (AFD_RECEIVE_STATE){ 0 };
     return (PCHAR)(Header + 1);
+}
+
+PAFD_RECEIVE_STATE
+AfdWindowReceiveState(PCHAR Window)
+{
+    ASSERT(Window != NULL);
+    return &((PAFD_WINDOW_HEADER)Window)[-1].Receive;
 }
 
 BOOLEAN

@@ -5,6 +5,7 @@ list(APPEND SOURCE
     EventSelectPending.c
     SocketHandleInherit.c
     OverlappedResultApc.c
+    PeerEnds.c
     RefusedConnectClose.c
     RefusedConnectPoll.c
     ConnectPeerName.c

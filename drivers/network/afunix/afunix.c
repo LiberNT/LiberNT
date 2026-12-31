@@ -437,24 +437,30 @@ AfunixRingWrite(PAFUNIX_PIPE Pipe, PUCHAR Source, ULONG Length)
 }
 
 static ULONG
-AfunixRingRead(PAFUNIX_PIPE Pipe, PUCHAR Target, ULONG Length)
+AfunixRingRead(PAFUNIX_PIPE Pipe, PUCHAR Target, ULONG Length, BOOLEAN Peek)
 {
     ULONG Chunk;
     ULONG Copied = 0;
+    ULONG Head = Pipe->Head;
 
     if (Length > Pipe->Count)
         Length = Pipe->Count;
 
     while (Copied < Length)
     {
-        Chunk = Pipe->Size - Pipe->Head;
+        Chunk = Pipe->Size - Head;
         if (Chunk > Length - Copied)
             Chunk = Length - Copied;
 
-        RtlCopyMemory(Target + Copied, Pipe->Buffer + Pipe->Head, Chunk);
-        Pipe->Head = (Pipe->Head + Chunk) % Pipe->Size;
-        Pipe->Count -= Chunk;
+        RtlCopyMemory(Target + Copied, Pipe->Buffer + Head, Chunk);
+        Head = (Head + Chunk) % Pipe->Size;
         Copied += Chunk;
+    }
+
+    if (!Peek)
+    {
+        Pipe->Head = Head;
+        Pipe->Count -= Copied;
     }
 
     return Copied;
@@ -589,7 +595,8 @@ AfunixPipeProcessLocked(PAFUNIX_PIPE Pipe, PLIST_ENTRY Completions)
             continue;
         }
 
-        Transferred = AfunixRingRead(Pipe, Buffer, ReceiveRequest->ReceiveLength);
+        Transferred = AfunixRingRead(Pipe, Buffer, ReceiveRequest->ReceiveLength,
+                                     (ReceiveRequest->ReceiveFlags & TDI_RECEIVE_PEEK) != 0);
         AfunixQueueCompletion(Completions, Irp, STATUS_SUCCESS, Transferred);
     }
 }
@@ -728,7 +735,8 @@ AfunixPipeReceive(PAFUNIX_PIPE Pipe, PIRP Irp)
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    Transferred = AfunixRingRead(Pipe, Buffer, ReceiveRequest->ReceiveLength);
+    Transferred = AfunixRingRead(Pipe, Buffer, ReceiveRequest->ReceiveLength,
+                                 (ReceiveRequest->ReceiveFlags & TDI_RECEIVE_PEEK) != 0);
     AfunixPipeProcessLocked(Pipe, &Completions);
 
     KeReleaseSpinLock(&Pipe->Lock, OldIrql);

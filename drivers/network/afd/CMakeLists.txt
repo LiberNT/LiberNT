@@ -12,7 +12,11 @@ list(APPEND SOURCE
     afd/listen.c
     afd/lock.c
     afd/main.c
-    afd/read.c
+    afd/rcvdgram.c
+    afd/rcvqueue.c
+    afd/rcvrequest.c
+    afd/rcvstream.c
+    afd/rcvurgent.c
     afd/select.c
     afd/sendwindow.c
     afd/transmit.c

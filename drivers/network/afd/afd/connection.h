@@ -43,7 +43,6 @@ AfdCompleteDisconnectLocally(PAFD_FCB FCB, PAFD_DISCONNECT_INFO Request, ULONG L
     if (FCB->TdiReceiveClosed && FCB->LastReceiveStatus == STATUS_CONNECTION_RESET &&
         FCB->Recv.Content == FCB->Recv.BytesUsed && !(Request->DisconnectType & AFD_DISCONNECT_ABORT))
     {
-        ASSERT(!FCB->ReceiveIrp.InFlightRequest);
         if (Request->DisconnectType & AFD_DISCONNECT_RECV)
             FCB->ReceiveShutdown = TRUE;
         *Status = STATUS_SUCCESS;
