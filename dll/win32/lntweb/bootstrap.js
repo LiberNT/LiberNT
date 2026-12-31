@@ -1175,9 +1175,15 @@
             g.name = loadInfo.windowName;
         documentModes = null;
         windowState = { opener: null, status: "", defaultStatus: "" };
+        __lntParseHTML.lowerNames = false;
         const dom = __lntParseHTML(html);
         const window = dom.window;
         const document = dom.document;
+        if (documentMode(document) >= 10) {
+            __lntParseHTML.lowerNames = true;
+            if (/<[a-z][^>]*?\s[\w:-]*[A-Z]/.test(html) || /<[A-Z]/.test(html))
+                lowerAttributes(document);
+        }
         conditionalComments(document);
         rawNoscript(document);
         colorDocument(document);
@@ -7339,6 +7345,20 @@
         return standards ? 7 : 5;
     };
     g.__lntDocumentMode = () => g.document ? documentMode(g.document) : 11;
+    const lowerAttributes = d => {
+        for (const el of d.querySelectorAll("*")) {
+            if ("ownerSVGElement" in el)
+                continue;
+            for (const { name, value } of [...el.attributes]) {
+                const lower = name.toLowerCase();
+                if (name === lower)
+                    continue;
+                el.removeAttribute(name);
+                if (!el.hasAttribute(lower))
+                    el.setAttribute(lower, value);
+            }
+        }
+    };
     const conditionalTrue = (expr, version) => {
         const m = /^\s*(!?)\s*(lte|lt|gte|gt)?\s*IE\s*(\d+(?:\.\d+)?)?\s*$/i.exec(expr);
         if (!m)
@@ -8360,7 +8380,9 @@
             attributeRemove = remove;
             legacyRemoveOwners.add(owner);
             owner.removeAttribute = function (name) {
-                const key = String(name);
+                let key = String(name);
+                if (documentMode(this.ownerDocument || g.document) === 8 && !Object.prototype.hasOwnProperty.call(this, key))
+                    key = Object.keys(this).find(k => k.length === key.length && k.toLowerCase() === key.toLowerCase()) || key;
                 const own = Object.prototype.hasOwnProperty.call(this, key);
                 const handlerName = key.toLowerCase(), docMode = documentMode(this.ownerDocument || g.document);
                 if (docMode < 9 && !own && /^on[a-z]+$/.test(handlerName) && handlerName in this) {

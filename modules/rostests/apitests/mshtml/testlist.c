@@ -10,6 +10,7 @@ extern void func_EmptyDocument(void);
 extern void func_ScriptMembers(void);
 extern void func_ComputedStyleInfo(void);
 extern void func_SvgTagName(void);
+extern void func_AttributeNameCase(void);
 extern void func_AttributeNode(void);
 extern void func_DocumentNodeIfaces(void);
 extern void func_IframeMessages(void);
@@ -108,6 +109,7 @@ const struct test winetest_testlist[] =
     { "ScriptMembers", func_ScriptMembers },
     { "ComputedStyleInfo", func_ComputedStyleInfo },
     { "SvgTagName", func_SvgTagName },
+    { "AttributeNameCase", func_AttributeNameCase },
     { "AttributeNode", func_AttributeNode },
     { "DocumentNodeIfaces", func_DocumentNodeIfaces },
     { "IframeMessages", func_IframeMessages },
