@@ -80,6 +80,9 @@
 #define NR_LAST_BLOCK_SHIFT   16
 
 #define NR_ROOT_DIRECTORY     5
+#define NR_UPCASE_RECORD      10
+#define NR_UPCASE_CHARS       0x10000
+#define NR_UPCASE_SIZE        (NR_UPCASE_CHARS * sizeof(WCHAR))
 #define NR_NUMBER(Reference)  ((Reference) & 0xFFFFFFFFFFFFULL)
 #define NR_SEQUENCE(Reference) ((ULONG)((Reference) >> 48))
 #define NR_HOLE               (~0ULL)
@@ -121,6 +124,8 @@ struct _NR_VOLUME
     ULONG RecordSize;
     ULONGLONG ClusterCount;
     NR_STREAM Mft;
+    PUCHAR UpCase;
+    BOOLEAN UpCaseFailed;
 };
 
 typedef struct _NR_RECORD
@@ -132,7 +137,7 @@ typedef struct _NR_RECORD
 
 typedef struct _NR_KEY
 {
-    PCSTR Name;
+    PCWSTR Name;
     ULONG Length;
 } NR_KEY, *PNR_KEY;
 
@@ -663,16 +668,33 @@ NrBuildStream(
 }
 
 static
+BOOLEAN
+NrLoadUpCase(
+    _Inout_ PNR_VOLUME Volume);
+
+static
 ULONG
 NrFoldChar(
+    _In_ PNR_VOLUME Volume,
     _In_ ULONG Char)
 {
-    return Char >= 'a' && Char <= 'z' ? Char - ('a' - 'A') : Char;
+    if (Char < 0x80)
+        return Char >= 'a' && Char <= 'z' ? Char - ('a' - 'A') : Char;
+
+    if (!Volume->UpCase && !Volume->UpCaseFailed && !NrLoadUpCase(Volume))
+        Volume->UpCaseFailed = TRUE;
+
+    if (!Volume->UpCase)
+        return Char;
+
+    return (ULONG)Volume->UpCase[Char * sizeof(WCHAR)] |
+           ((ULONG)Volume->UpCase[Char * sizeof(WCHAR) + 1] << 8);
 }
 
 static
 LONG
 NrCompareKey(
+    _In_ PNR_VOLUME Volume,
     _In_ const NR_KEY* Key,
     _In_ PNR_VIEW Name)
 {
@@ -681,8 +703,8 @@ NrCompareKey(
 
     for (i = 0; i < Key->Length && i < Chars; i++)
     {
-        Left = NrFoldChar((UCHAR)Key->Name[i]);
-        Right = NrFoldChar((ULONG)NrGet(Name, NR_KEY_NAME + i * 2, 2));
+        Left = NrFoldChar(Volume, Key->Name[i]);
+        Right = NrFoldChar(Volume, (ULONG)NrGet(Name, NR_KEY_NAME + i * 2, 2));
         if (Left != Right)
             return Left < Right ? -1 : 1;
     }
@@ -693,6 +715,7 @@ NrCompareKey(
 static
 NR_SEARCH
 NrSearchNode(
+    _In_ PNR_VOLUME Volume,
     _In_ PNR_VIEW Block,
     _In_ ULONG NodeOffset,
     _In_ const NR_KEY* Key,
@@ -720,8 +743,8 @@ NrSearchNode(
         {
             if (!NrSlice(&Entry, NR_ENTRY_KEY, (ULONG)NrGet(&Entry, NR_ENTRY_KEY_LENGTH, 2), &Name))
                 return NrSearchMissing;
-            Order = NrCompareKey(Key, &Name);
-            if (Name.Overrun)
+            Order = NrCompareKey(Volume, Key, &Name);
+            if (Name.Overrun || Volume->UpCaseFailed)
                 return NrSearchMissing;
         }
 
@@ -754,6 +777,7 @@ NrFindChild(
     ULONG BlockSize, Units, Unit, Shift, Depth;
 
     *Reference = 0;
+    Directory->Volume->UpCaseFailed = FALSE;
     if (!NrBuildStream(Directory, NR_TYPE_INDEX_ROOT, "$I30", &Root))
         return FALSE;
     if (!Root.Resident)
@@ -763,7 +787,7 @@ NrFindChild(
     View.Length = (ULONG)Root.Size;
     BlockSize = (ULONG)NrGet(&View, NR_ROOT_BLOCK_SIZE, 4);
     Units = (ULONG)NrGet(&View, NR_ROOT_BLOCK_UNITS, 1);
-    Search = NrSearchNode(&View, NR_ROOT_NODE, Key, Reference);
+    Search = NrSearchNode(Directory->Volume, &View, NR_ROOT_NODE, Key, Reference);
 
     if (Search != NrSearchDescend ||
         Units == 0 ||
@@ -789,7 +813,7 @@ NrFindChild(
             break;
         }
 
-        Search = NrSearchNode(&Block, NR_INDEX_NODE, Key, Reference);
+        Search = NrSearchNode(Directory->Volume, &Block, NR_INDEX_NODE, Key, Reference);
     }
 
 Cleanup:
@@ -803,7 +827,7 @@ static
 BOOLEAN
 NrWalkPath(
     _In_ PNR_VOLUME Volume,
-    _In_ PCSTR Path,
+    _In_ PCWSTR Path,
     _Out_ PNR_RECORD Record)
 {
     ULONGLONG Reference = NR_ROOT_DIRECTORY;
@@ -815,13 +839,13 @@ NrWalkPath(
         if (!NrLoadRecord(Volume, Reference, Record))
             return FALSE;
 
-        while (*Path == '\\' || *Path == '/')
+        while (*Path == L'\\' || *Path == L'/')
             Path++;
-        if (*Path == ANSI_NULL)
+        if (*Path == UNICODE_NULL)
             return TRUE;
 
         Key.Name = Path;
-        while (*Path != ANSI_NULL && *Path != '\\' && *Path != '/')
+        while (*Path != UNICODE_NULL && *Path != L'\\' && *Path != L'/')
             Path++;
         Key.Length = (ULONG)(Path - Key.Name);
 
@@ -833,9 +857,9 @@ NrWalkPath(
 }
 
 PNR_STREAM
-NrOpenPath(
+NrOpenPathW(
     _In_ PNR_VOLUME Volume,
-    _In_ PCSTR Path,
+    _In_ PCWSTR Path,
     _Out_ PULONGLONG Size)
 {
     PNR_STREAM Stream;
@@ -861,6 +885,28 @@ NrOpenPath(
     return Stream;
 }
 
+PNR_STREAM
+NrOpenPath(
+    _In_ PNR_VOLUME Volume,
+    _In_ PCSTR Path,
+    _Out_ PULONGLONG Size)
+{
+    WCHAR WidePath[BM_PATH_CHARS];
+    ULONG i;
+
+    for (i = 0; Path[i] != ANSI_NULL; i++)
+    {
+        if (i >= RTL_NUMBER_OF(WidePath) - 1)
+        {
+            *Size = 0;
+            return NULL;
+        }
+        WidePath[i] = (UCHAR)Path[i];
+    }
+    WidePath[i] = UNICODE_NULL;
+    return NrOpenPathW(Volume, WidePath, Size);
+}
+
 VOID
 NrCloseStream(
     _In_ PNR_STREAM Stream)
@@ -872,21 +918,16 @@ NrCloseStream(
     NrReleaseVolume(Volume);
 }
 
+static
 PVOID
-NrLoadPath(
-    _In_ PNR_VOLUME Volume,
-    _In_ PCSTR Path,
+NrLoadStream(
+    _In_ PNR_STREAM Stream,
     _Out_ PULONG Size)
 {
-    PNR_STREAM Stream;
-    ULONGLONG Length;
+    ULONGLONG Length = Stream->Size;
     PVOID Data = NULL;
 
     *Size = 0;
-    Stream = NrOpenPath(Volume, Path, &Length);
-    if (!Stream)
-        return NULL;
-
     if (Length != 0 && Length <= MAXULONG)
         Data = FwAllocatePages((SIZE_T)Length);
 
@@ -901,6 +942,34 @@ NrLoadPath(
 
     NrCloseStream(Stream);
     return Data;
+}
+
+PVOID
+NrLoadPath(
+    _In_ PNR_VOLUME Volume,
+    _In_ PCSTR Path,
+    _Out_ PULONG Size)
+{
+    ULONGLONG Length;
+    PNR_STREAM Stream;
+
+    *Size = 0;
+    Stream = NrOpenPath(Volume, Path, &Length);
+    return Stream ? NrLoadStream(Stream, Size) : NULL;
+}
+
+PVOID
+NrLoadPathW(
+    _In_ PNR_VOLUME Volume,
+    _In_ PCWSTR Path,
+    _Out_ PULONG Size)
+{
+    PNR_STREAM Stream;
+    ULONGLONG Length;
+
+    *Size = 0;
+    Stream = NrOpenPathW(Volume, Path, &Length);
+    return Stream ? NrLoadStream(Stream, Size) : NULL;
 }
 
 static
@@ -969,6 +1038,37 @@ NrLoadMft(
     return Success;
 }
 
+static
+BOOLEAN
+NrLoadUpCase(
+    _Inout_ PNR_VOLUME Volume)
+{
+    NR_RECORD Record = {0};
+    NR_STREAM Stream = {0};
+    BOOLEAN Success = FALSE;
+
+    if (!NrLoadRecord(Volume, NR_UPCASE_RECORD, &Record) ||
+        !NrBuildStream(&Record, NR_TYPE_DATA, "", &Stream) ||
+        Stream.Size != NR_UPCASE_SIZE ||
+        Stream.ValidSize != NR_UPCASE_SIZE)
+    {
+        goto Cleanup;
+    }
+
+    Volume->UpCase = FwAllocate(NR_UPCASE_SIZE);
+    Success = Volume->UpCase && NrReadStream(&Stream, 0, Volume->UpCase, NR_UPCASE_SIZE);
+
+Cleanup:
+    NrResetStream(&Stream);
+    NrFreeRecord(&Record);
+    if (!Success)
+    {
+        NrFree(Volume->UpCase);
+        Volume->UpCase = NULL;
+    }
+    return Success;
+}
+
 PNR_VOLUME
 NrMountVolume(
     _In_ PDK_DEVICE Device)
@@ -1008,5 +1108,6 @@ NrReleaseVolume(
         return;
 
     NrResetStream(&Volume->Mft);
+    NrFree(Volume->UpCase);
     NrFree(Volume);
 }

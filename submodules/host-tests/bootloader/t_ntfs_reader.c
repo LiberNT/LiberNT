@@ -17,9 +17,11 @@
 #define MIRROR_CLUSTER 60
 #define DATA_CLUSTER   70
 #define INDEX_CLUSTER  80
-#define RECORDS        10
+#define RECORDS        11
 #define FILE_RECORD    6
 #define EXTRA_RECORD   7
+#define UPCASE_RECORD  10
+#define UPCASE_SIZE    (0x10000 * sizeof(WCHAR))
 #define INDEX_SIZE     4096
 #define FIRST_ATTR     0x48
 #define END_OF_VOLUME  0x7FFFFF
@@ -34,22 +36,57 @@ static UCHAR Pristine[IMAGE_SIZE];
 static ULONG Cluster, RecordSize, Stride;
 static long Allocations;
 static int Checks, Failures;
+static BOOLEAN CdfsImageFileSeen;
+static ULONGLONG CdfsImageFileSize;
+static UCHAR CdfsImageFileData[16];
+static ULONGLONG FailReadOffset;
+static ULONG FailReadCount;
+static SIZE_T FailAllocationSize;
+static ULONG FailAllocationCount;
 
 #define CHECK(Condition, ...) \
     do { Checks++; if (!(Condition)) { printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); Failures++; } } while (0)
 
 BOOLEAN DkRead(PDK_DEVICE Device, ULONGLONG Offset, ULONG Length, PVOID Buffer)
 {
+    if (FailReadCount != 0 && Offset == FailReadOffset)
+    {
+        FailReadCount--;
+        return FALSE;
+    }
     if (Offset > Device->Length || Length > Device->Length - Offset)
         return FALSE;
     memcpy(Buffer, Device->Memory + Device->Offset + Offset, Length);
     return TRUE;
 }
 
-PVOID FwAllocate(SIZE_T Size) { Allocations++; return memset(malloc(Size ? Size : 1), 0xA5, Size ? Size : 1); }
+PVOID FwAllocate(SIZE_T Size)
+{
+    if (FailAllocationCount != 0 && Size == FailAllocationSize)
+    {
+        FailAllocationCount--;
+        return NULL;
+    }
+    Allocations++;
+    return memset(malloc(Size ? Size : 1), 0xA5, Size ? Size : 1);
+}
 VOID FwFree(PVOID Memory) { Allocations--; free(Memory); }
 PVOID FwAllocatePages(SIZE_T Size) { return FwAllocate(Size); }
 VOID FwFreePages(PVOID Memory, SIZE_T Size) { (void)Size; FwFree(Memory); }
+BOOLEAN ExFatMount(PDK_DEVICE Device) { (void)Device; return FALSE; }
+BOOLEAN CdfsMount(PDK_DEVICE Device) { (void)Device; return FALSE; }
+BOOLEAN CdfsMountFile(PVOID File, ULONGLONG Size)
+{
+    CdfsImageFileSeen = TRUE;
+    CdfsImageFileSize = Size;
+    if (Size <= sizeof(CdfsImageFileData))
+        (void)FsReadFileAt(File, 0, CdfsImageFileData, (ULONG)Size);
+    return FALSE;
+}
+BOOLEAN ExFatIsExFat(VOID) { return FALSE; }
+PVOID ExFatReadFile(PCSTR Path, PULONG Size) { (void)Path; *Size = 0; return NULL; }
+PVOID CdfsReadFile(PCSTR Path, PULONG Size) { (void)Path; *Size = 0; return NULL; }
+PVOID FwReadBootFile(PCWSTR Path, PULONG Size) { (void)Path; *Size = 0; return NULL; }
 
 static void Put(PUCHAR At, ULONGLONG Value, unsigned Width)
 {
@@ -193,6 +230,30 @@ static ULONG AddEntry(PUCHAR Out, const char* Name, unsigned Number, LONGLONG Ch
     return Length;
 }
 
+static ULONG AddWideEntry(PUCHAR Out, PCWSTR Name, unsigned Number, LONGLONG Child)
+{
+    ULONG Chars = 0, Key, Length, i;
+
+    if (Name)
+        while (Name[Chars] != UNICODE_NULL)
+            Chars++;
+    Key = Name ? 0x42 + Chars * 2 : 0;
+    Length = Round8(0x10 + Key) + (Child >= 0 ? 8 : 0);
+    memset(Out, 0, Length);
+    if (Name)
+        Put(Out, Number | ((ULONGLONG)(Number + 1) << 48), 8);
+    Put(Out + 8, Length, 2);
+    Put(Out + 10, Key, 2);
+    Put(Out + 12, (Child >= 0 ? 1 : 0) | (Name ? 0 : 2), 2);
+    for (i = 0; Name && Name[i] != UNICODE_NULL; i++)
+        Put(Out + 0x52 + i * 2, Name[i], 2);
+    if (Name)
+        Out[0x50] = (UCHAR)i;
+    if (Child >= 0)
+        Put(Out + Length - 8, (ULONGLONG)Child, 8);
+    return Length;
+}
+
 static ULONG IndexUnit(void) { return INDEX_SIZE < Cluster ? 512 : Cluster; }
 
 static void SetRoot(const UCHAR* Entries, ULONG Length)
@@ -231,11 +292,13 @@ static void SetBlock(ULONG Index, const UCHAR* Entries, ULONG Length)
 static void Begin(ULONG Sector, ULONG ClusterSize, ULONG RecordBytes, ULONG StrideBytes)
 {
     UCHAR Entries[256];
-    ULONG Length, i;
+    RUN UpCaseRuns[2];
+    ULONG Length, i, UpCaseCluster;
 
     Cluster = ClusterSize;
     RecordSize = RecordBytes;
     Stride = StrideBytes;
+    UpCaseCluster = (IMAGE_SIZE - UPCASE_SIZE) / Cluster;
     memset(Image, 0, sizeof(Image));
     memcpy(Image + 3, "NTFS    ", 8);
     Put(Image + 0x0B, Sector, 2);
@@ -248,6 +311,21 @@ static void Begin(ULONG Sector, ULONG ClusterSize, ULONG RecordBytes, ULONG Stri
 
     for (i = 0; i < RECORDS; i++)
         StartRecord(i, 0);
+    for (i = 0; i < 0x10000; i++)
+    {
+        ULONG Upper = i;
+
+        if (i >= 'a' && i <= 'z')
+            Upper = i - ('a' - 'A');
+        else if (i == 0x00E9)
+            Upper = 0x00C9;
+        Put(Image + IMAGE_SIZE - UPCASE_SIZE + i * 2, Upper, 2);
+    }
+    UpCaseRuns[0].Count = UPCASE_SIZE / Cluster;
+    UpCaseRuns[0].Lcn = (LONG)UpCaseCluster;
+    UpCaseRuns[1].Count = 0;
+    UpCaseRuns[1].Lcn = 0;
+    AddMapped(UPCASE_RECORD, TYPE_DATA, "", 0, UpCaseRuns, UPCASE_SIZE, UPCASE_SIZE, 0);
     Length = AddEntry(Entries, "x", FILE_RECORD, -1);
     Length += AddEntry(Entries + Length, NULL, 0, -1);
     SetRoot(Entries, Length);
@@ -287,6 +365,13 @@ static PVOID Load(PCSTR Path, PULONG Size)
     Data = NrLoadPath(Volume, Path, Size);
     NrReleaseVolume(Volume);
     return Data;
+}
+
+static PVOID LoadWide(PCWSTR Path, PULONG Size)
+{
+    DK_DEVICE Device = {Image, 0, IMAGE_SIZE, 512, NULL};
+
+    return FsReadFile(&Device, Path, Size);
 }
 
 static void Expect(PCSTR Path, const void* Wanted, ULONG WantedSize, PCSTR What)
@@ -410,6 +495,128 @@ static void ManyExtents(void)
     Expect("\\x", Wanted, sizeof(Wanted), "a stream in 40 pieces");
 }
 
+static void UnicodePath(void)
+{
+    UCHAR Entries[256];
+    ULONG Length, Size;
+    PVOID Data;
+    DK_DEVICE Reset = {NULL, 1, 0, 512, NULL};
+
+    Simple();
+    StartRecord(8, 0);
+    AddResident(8, TYPE_DATA, "", "unicode", 7);
+    StartRecord(9, 0);
+    AddResident(9, TYPE_DATA, "", "second", 6);
+    Length = AddWideEntry(Entries, L"Caf\u00E9", 8, -1);
+    Length += AddWideEntry(Entries + Length, L"Caf\u00D4", 9, -1);
+    Length += AddWideEntry(Entries + Length, NULL, 0, -1);
+    SetRoot(Entries, Length);
+    Seal();
+
+    Data = LoadWide(L"\\caf\u00E9", &Size);
+    CHECK(Data && Size == 7 && memcmp(Data, "unicode", 7) == 0,
+          "a UTF-16 NTFS path with a non-ASCII name was not read");
+    if (Data)
+        FwFreePages(Data, Size);
+    Data = LoadWide(L"\\Caf\u00D4", &Size);
+    CHECK(Data && Size == 6 && memcmp(Data, "second", 6) == 0,
+          "an exact later filename was missed after a Unicode collation key");
+    if (Data)
+        FwFreePages(Data, Size);
+    FsReadFile(&Reset, L"", &Size);
+    CHECK(Allocations == 0, "%ld allocations left after a Unicode path", Allocations);
+}
+
+static void UnicodeUpCaseRetry(void)
+{
+    UCHAR Entries[256];
+    ULONG Length, Size, Failure;
+    PVOID Data;
+    DK_DEVICE Reset = {NULL, 1, 0, 512, NULL};
+
+    for (Failure = 0; Failure < 2; Failure++)
+    {
+        Simple();
+        StartRecord(8, 0);
+        AddResident(8, TYPE_DATA, "", "ascii", 5);
+        StartRecord(9, 0);
+        AddResident(9, TYPE_DATA, "", "unicode", 7);
+        Length = AddWideEntry(Entries, L"ABC", 8, -1);
+        Length += AddWideEntry(Entries + Length, L"Caf\u00E9", 9, -1);
+        Length += AddWideEntry(Entries + Length, NULL, 0, -1);
+        SetRoot(Entries, Length);
+        Seal();
+
+        if (Failure == 0)
+        {
+            FailReadOffset = IMAGE_SIZE - UPCASE_SIZE;
+            FailReadCount = 1;
+        }
+        else
+        {
+            FailAllocationSize = UPCASE_SIZE;
+            FailAllocationCount = 1;
+        }
+
+        Data = LoadWide(L"\\ABC", &Size);
+        CHECK(Data && Size == 5 && memcmp(Data, "ascii", 5) == 0,
+              "an ASCII file failed before a one-time $UpCase failure");
+        if (Data)
+            FwFreePages(Data, Size);
+
+        Data = LoadWide(L"\\Caf\u00E9", &Size);
+        CHECK(!Data && Size == 0, "a one-time $UpCase failure was not reported");
+        if (Data)
+            FwFreePages(Data, Size);
+
+        Data = LoadWide(L"\\ABC", &Size);
+        CHECK(Data && Size == 5 && memcmp(Data, "ascii", 5) == 0,
+              "an ASCII lookup remained broken after a one-time $UpCase failure");
+        if (Data)
+            FwFreePages(Data, Size);
+
+        Data = LoadWide(L"\\Caf\u00E9", &Size);
+        CHECK(Data && Size == 7 && memcmp(Data, "unicode", 7) == 0,
+              "a later Unicode lookup did not retry loading $UpCase");
+        if (Data)
+            FwFreePages(Data, Size);
+
+        FsReadFile(&Reset, L"", &Size);
+        CHECK(Allocations == 0, "%ld allocations left after a $UpCase retry", Allocations);
+        FailReadCount = 0;
+        FailAllocationCount = 0;
+    }
+}
+
+static void UnicodeImagePath(void)
+{
+    static const UCHAR Expected[] = "unicode";
+    ULONG Size;
+    DK_DEVICE Device = {Image, 0, IMAGE_SIZE, 512, NULL};
+    DK_DEVICE Reset = {NULL, 1, 0, 512, NULL};
+
+    Simple();
+    StartRecord(8, 0);
+    AddResident(8, TYPE_DATA, "", Expected, sizeof(Expected) - 1);
+    {
+        UCHAR Entries[256];
+        ULONG Length = AddWideEntry(Entries, L"Caf\u00E9", 8, -1);
+        Length += AddWideEntry(Entries + Length, NULL, 0, -1);
+        SetRoot(Entries, Length);
+    }
+    Seal();
+
+    CdfsImageFileSeen = FALSE;
+    CdfsImageFileSize = 0;
+    memset(CdfsImageFileData, 0, sizeof(CdfsImageFileData));
+    (void)FsReadImageFile(&Device, L"\\caf\u00E9", L"\\x", &Size);
+    CHECK(CdfsImageFileSeen && CdfsImageFileSize == sizeof(Expected) - 1 &&
+          memcmp(CdfsImageFileData, Expected, sizeof(Expected) - 1) == 0,
+          "a non-ASCII outer image path did not pass its stream to CDFS");
+    FsReadFile(&Reset, L"", &Size);
+    CHECK(Allocations == 0, "%ld allocations left after a Unicode image path", Allocations);
+}
+
 static void SplitStream(ULONG SecondVcn, unsigned Base, unsigned ListedSequence)
 {
     static const RUN First[] = {{2, DATA_CLUSTER}, {0, 0}}, Second[] = {{2, DATA_CLUSTER + 5}, {0, 0}};
@@ -432,7 +639,7 @@ static void SplitStream(ULONG SecondVcn, unsigned Base, unsigned ListedSequence)
 static void Splits(void)
 {
     UCHAR Wanted[4 * 512], List[64];
-    RUN First[] = {{12, MFT_CLUSTER}, {0, 0}}, Second[] = {{8, DATA_CLUSTER}, {0, 0}};
+    RUN First[] = {{12, MFT_CLUSTER}, {0, 0}}, Second[] = {{10, DATA_CLUSTER}, {0, 0}};
     ULONG Length;
 
     SplitStream(2, FILE_RECORD, EXTRA_RECORD + 1);
@@ -665,6 +872,9 @@ int main(void)
     Geometry();
     Extents();
     ManyExtents();
+    UnicodePath();
+    UnicodeUpCaseRetry();
+    UnicodeImagePath();
     Splits();
     Mirror();
     Descent();

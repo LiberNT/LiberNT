@@ -17,7 +17,9 @@ if(NOT CMAKE_HOST_WIN32)
     add_test(NAME bootloader.nls_pages COMMAND bootloader_nls pages)
     add_test(NAME bootloader.nls_sizes COMMAND bootloader_nls sizes)
 
-    add_executable(bootloader_ntfs_reader t_ntfs_reader.c ${BOOTLOADER_TEST_ROOT}/bootloader/lib/ntfsread.c)
+    add_executable(bootloader_ntfs_reader t_ntfs_reader.c
+        ${BOOTLOADER_TEST_ROOT}/bootloader/lib/fs.c
+        ${BOOTLOADER_TEST_ROOT}/bootloader/lib/ntfsread.c)
     target_compile_features(bootloader_ntfs_reader PRIVATE c_std_11)
     target_compile_definitions(bootloader_ntfs_reader PRIVATE _DEFAULT_SOURCE)
     target_compile_options(bootloader_ntfs_reader PRIVATE -g -O1 -fshort-wchar -fsanitize=address,undefined -fno-omit-frame-pointer)

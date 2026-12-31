@@ -16,7 +16,7 @@
 
 typedef void VOID, *PVOID;
 typedef uint8_t UCHAR, *PUCHAR, BOOLEAN, *PBOOLEAN;
-typedef char CHAR, *PCHAR;
+typedef char CHAR, *PCHAR, *PSTR;
 typedef const char *PCSTR, *PCCH;
 typedef uint16_t USHORT, WCHAR, *PWCHAR;
 typedef const WCHAR *PCWSTR;
@@ -32,6 +32,8 @@ typedef size_t SIZE_T;
 #define FALSE 0
 #define MAXULONG 0xFFFFFFFFUL
 #define MAXLONGLONG INT64_MAX
+#define BM_PATH_CHARS 260
+#define RTL_NUMBER_OF(Array) (sizeof(Array) / sizeof((Array)[0]))
 #define ASSERT(Condition) assert(Condition)
 #define FIELD_OFFSET(Type, Field) ((LONG)offsetof(Type, Field))
 #define RtlCopyMemory(Destination, Source, Length) memcpy((Destination), (Source), (Length))
@@ -46,6 +48,7 @@ typedef size_t SIZE_T;
 #define _Out_
 #define _Inout_
 #define _Out_writes_bytes_(Size)
+#define _Out_writes_z_(Size)
 
 typedef struct _DK_DEVICE
 {
@@ -53,6 +56,7 @@ typedef struct _DK_DEVICE
     ULONGLONG Offset;
     ULONGLONG Length;
     ULONG BlockSize;
+    PVOID Firmware;
 } DK_DEVICE, *PDK_DEVICE;
 
 BOOLEAN DkRead(PDK_DEVICE Device, ULONGLONG Offset, ULONG Length, PVOID Buffer);
@@ -60,3 +64,13 @@ PVOID FwAllocate(SIZE_T Size);
 VOID FwFree(PVOID Memory);
 PVOID FwAllocatePages(SIZE_T Size);
 VOID FwFreePages(PVOID Memory, SIZE_T Size);
+PVOID FsReadFile(PDK_DEVICE Device, PCWSTR Path, PULONG Size);
+PVOID FsReadImageFile(PDK_DEVICE Parent, PCWSTR ImagePath, PCWSTR Path, PULONG Size);
+BOOLEAN FsReadFileAt(PVOID File, ULONGLONG Offset, PVOID Buffer, ULONG Length);
+BOOLEAN ExFatMount(PDK_DEVICE Device);
+BOOLEAN CdfsMount(PDK_DEVICE Device);
+BOOLEAN CdfsMountFile(PVOID File, ULONGLONG Size);
+BOOLEAN ExFatIsExFat(VOID);
+PVOID ExFatReadFile(PCSTR Path, PULONG Size);
+PVOID CdfsReadFile(PCSTR Path, PULONG Size);
+PVOID FwReadBootFile(PCWSTR Path, PULONG Size);
