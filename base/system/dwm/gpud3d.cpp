@@ -4486,6 +4486,27 @@ DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request, ULONG Content,
     if (Window && (Content != 0 || (Window->ChromeFlags & DWM_CHROME_DWM_CAPTION)) && State.Active && FinishGpuReads())
     {
         Texture *Client = NULL, *Child;
+/* A new window has no material to read before its opening animation has ended and one more frame is drawn. A window
+ * that is covered or whose animation is held gets none: its read goes on without. */
+static BOOL
+ReadWaitsForMaterial(const DWM_WIN *Window, ULONGLONG Request)
+{
+    static ULONGLONG Waited;
+    static LONG Place[5];
+    const LONG Now[5] = {Window->AnimX, Window->AnimY, Window->AnimCx, Window->AnimCy, (LONG)Window->Alpha};
+    DWM_BACKDROP_PLAN Plan;
+    DwmGpuBlurResult Shown;
+
+    DwmBackdropEvaluatePlan(Window, 0, &Plan);
+    if (Plan.Policy == DwmBackdropPolicyDisabled || Plan.Effect != DwmBackdropEffectGaussianAcrylic ||
+        DwmGpuInternalShownBackdrop(Window->SurfaceId, &Shown) ||
+        (Waited == Request && memcmp(Place, Now, sizeof(Place)) == 0))
+        return FALSE;
+    Waited = Request;
+    memcpy(Place, Now, sizeof(Place));
+    return TRUE;
+}
+
         ULONG Children = 0;
 
         if (ReadClient && !ImportForRead(Window, &Client))
@@ -4497,6 +4518,9 @@ DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request, ULONG Content,
                 ++Children;
                 if ((ReadVisuals || !(Window[Children].LayerFlags & DWM_WINDOW_DX_FLIP)) &&
                     !ImportForRead(&Window[Children], &Child))
+    if (Window && State.Active && (Window->ChromeFlags & DWM_CHROME_DWM_CAPTION) &&
+        ReadWaitsForMaterial(Window, Request))
+        return FALSE;
                 {
                     return FALSE;
                 }
