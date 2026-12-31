@@ -51,6 +51,7 @@ host_c_test(NAME usb.usbport_map SOURCE t_usbport_map.c COMPONENT usbport LIBS p
 host_c_test(NAME usb.usbport_irp_queue SOURCE t_usbport_irp_queue.c COMPONENT usbport
             SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/drivers/csq/csq.c)
 host_c_test(NAME usb.usbport_requests SOURCE t_usbport_requests.c COMPONENT usbport LIBS pthread)
+host_c_test(NAME usb.usbport_power SOURCE t_usbport_power.c COMPONENT usbport LIBS pthread)
 host_c_test(NAME usb.usbport_flags SOURCE t_usbport_flags.c COMPONENT usbport)
 host_c_test(NAME usb.usbport_interface SOURCE t_usbport_interface.c COMPONENT usbport LIBS pthread
             SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/drivers/usb/usbport/guid.c)

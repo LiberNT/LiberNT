@@ -210,12 +210,7 @@ VOID USBPORT_DescribeRootHubPorts(_In_ PDEVICE_OBJECT PdoDevice, _Out_ PUSB_EXTH
 NTSTATUS NTAPI USBPORT_PdoPower(_In_ PDEVICE_OBJECT PdoDevice, _In_ PIRP Irp);
 NTSTATUS NTAPI USBPORT_FdoPower(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp);
 VOID NTAPI USBPORT_AdjustDeviceCapabilities(_In_ PDEVICE_OBJECT FdoDevice, _In_ PDEVICE_OBJECT PdoDevice);
-VOID NTAPI USBPORT_CompletePdoWaitWake(_In_ PDEVICE_OBJECT FdoDevice);
-VOID NTAPI USBPORT_ArmHcWake(_In_ PDEVICE_OBJECT FdoDevice);
-VOID NTAPI USBPORT_DisarmHcWake(_In_ PDEVICE_OBJECT FdoDevice);
-VOID NTAPI USBPORT_HcWakeDpc(
-    _In_ PRKDPC Dpc, _In_opt_ PVOID DeferredContext, _In_opt_ PVOID SystemArgument1, _In_opt_ PVOID SystemArgument2);
-VOID NTAPI USBPORT_HcQueueWakeDpc(_In_ PDEVICE_OBJECT FdoDevice);
+VOID USBPORT_ResumeController(_In_ PDEVICE_OBJECT FdoDevice);
 
 /* queue.c */
 VOID NTAPI USBPORT_QueueTransferUrb(_In_ PURB Urb);
@@ -364,6 +359,16 @@ VOID NTAPI USBPORT_MapTransferDpc(
 VOID USBPORT_UnmapTransfer(_Inout_ PUSBPORT_TRANSFER Transfer, _In_ ULONG FlushLength);
 ULONG NTAPI USBPORT_NotifyDoubleBuffer(
     _In_ PVOID MiniPortExtension, _In_ PVOID TransferParameters, _In_ PVOID Buffer, _In_ SIZE_T Length);
+
+/* waitwake.c */
+NTSTATUS USBPORT_PdoWaitWake(_In_ PDEVICE_OBJECT PdoDevice, _In_ PIRP Irp);
+VOID USBPORT_EndPdoWaitWake(_In_ PDEVICE_OBJECT FdoDevice, _In_ NTSTATUS Status);
+VOID NTAPI USBPORT_CompletePdoWaitWake(_In_ PDEVICE_OBJECT FdoDevice);
+NTSTATUS USBPORT_HcWake(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp);
+VOID NTAPI USBPORT_DisarmHcWake(_In_ PDEVICE_OBJECT FdoDevice);
+VOID NTAPI USBPORT_HcWakeDpc(
+    _In_ PRKDPC Dpc, _In_opt_ PVOID DeferredContext, _In_opt_ PVOID SystemArgument1, _In_opt_ PVOID SystemArgument2);
+VOID NTAPI USBPORT_HcQueueWakeDpc(_In_ PDEVICE_OBJECT FdoDevice);
 
 /* worker.c */
 VOID NTAPI USBPORT_SignalWorkerThread(_In_ PDEVICE_OBJECT FdoDevice);

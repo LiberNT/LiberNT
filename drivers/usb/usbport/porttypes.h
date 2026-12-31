@@ -389,12 +389,13 @@ typedef struct DECLSPEC_ALIGN(MEMORY_ALLOCATION_ALIGNMENT) _USBPORT_DEVICE_EXTEN
     PUSBPORT_IRP_TABLE PendingIrpTable;
     PUSBPORT_IRP_TABLE ActiveIrpTable;
 
-    LONG SetPowerLockCounter;
+    NTSTATUS PowerUpStatus; /* of the last D0 request that failed, until one succeeds */
     LONG HibernationPathCount;
     KSPIN_LOCK PowerWakeSpinLock;
     volatile LONG HcWakeState;
     PIRP HcWakeIrp;
     KEVENT HcWakeDone;
+    BOOLEAN IsSystemWake; /* the request of the controller has ended because it woke up the system */
     KSPIN_LOCK SetPowerD0SpinLock;
     KDPC WorkerRequestDpc;
     KDPC HcWakeDpc;
