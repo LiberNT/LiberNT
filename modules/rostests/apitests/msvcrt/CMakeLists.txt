@@ -215,8 +215,12 @@ if(ARCH STREQUAL "i386")
         ../crt/__getmainargs.c # FIXME: Moved here because it doesn't work on x64
         libm_sse2_precise.c
     )
+    list(APPEND SOURCE_CRT_TESTS
+        fdivbug.c
+    )
     list(APPEND ASM_SOURCE_CRT_TESTS
         ../crt/i386/setjmp_helper.s
+        i386/fdivbug_helper.s
     )
 elseif(ARCH STREQUAL "amd64")
     list(APPEND SOURCE_CRT_TESTS

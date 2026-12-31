@@ -2533,6 +2533,231 @@ int MSVCRT__adjust_fdiv = 0;
 
 #ifndef __LIBERNT__
 /***********************************************************************
+ *		_adj_fdiv_m16i (MSVCRT.@)
+ *
+ * NOTE
+ *    I _think_ this function is intended to work around the Pentium
+ *    fdiv bug.
+ */
+void __stdcall _adj_fdiv_m16i( short arg )
+{
+  TRACE("(): stub\n");
+}
+
+/***********************************************************************
+ *		_adj_fdiv_m32 (MSVCRT.@)
+ *
+ * NOTE
+ *    I _think_ this function is intended to work around the Pentium
+ *    fdiv bug.
+ */
+void __stdcall _adj_fdiv_m32( unsigned int arg )
+{
+  TRACE("(): stub\n");
+}
+
+/***********************************************************************
+ *		_adj_fdiv_m32i (MSVCRT.@)
+ *
+ * NOTE
+ *    I _think_ this function is intended to work around the Pentium
+ *    fdiv bug.
+ */
+void __stdcall _adj_fdiv_m32i( int arg )
+{
+  TRACE("(): stub\n");
+}
+
+/***********************************************************************
+ *		_adj_fdiv_m64 (MSVCRT.@)
+ *
+ * NOTE
+ *    I _think_ this function is intended to work around the Pentium
+ *    fdiv bug.
+ */
+void __stdcall _adj_fdiv_m64( unsigned __int64 arg )
+{
+  TRACE("(): stub\n");
+}
+
+/***********************************************************************
+ *		_adj_fdiv_r (MSVCRT.@)
+ * FIXME
+ *    This function is likely to have the wrong number of arguments.
+ *
+ * NOTE
+ *    I _think_ this function is intended to work around the Pentium
+ *    fdiv bug.
+ */
+void _adj_fdiv_r(void)
+{
+  TRACE("(): stub\n");
+}
+
+/***********************************************************************
+ *		_adj_fdivr_m16i (MSVCRT.@)
+ *
+ * NOTE
+ *    I _think_ this function is intended to work around the Pentium
+ *    fdiv bug.
+ */
+void __stdcall _adj_fdivr_m16i( short arg )
+{
+  TRACE("(): stub\n");
+}
+
+/***********************************************************************
+ *		_adj_fdivr_m32 (MSVCRT.@)
+ *
+ * NOTE
+ *    I _think_ this function is intended to work around the Pentium
+ *    fdiv bug.
+ */
+void __stdcall _adj_fdivr_m32( unsigned int arg )
+{
+  TRACE("(): stub\n");
+}
+
+/***********************************************************************
+ *		_adj_fdivr_m32i (MSVCRT.@)
+ *
+ * NOTE
+ *    I _think_ this function is intended to work around the Pentium
+ *    fdiv bug.
+ */
+void __stdcall _adj_fdivr_m32i( int arg )
+{
+  TRACE("(): stub\n");
+}
+
+/***********************************************************************
+ *		_adj_fdivr_m64 (MSVCRT.@)
+ *
+ * NOTE
+ *    I _think_ this function is intended to work around the Pentium
+ *    fdiv bug.
+ */
+void __stdcall _adj_fdivr_m64( unsigned __int64 arg )
+{
+  TRACE("(): stub\n");
+}
+
+/***********************************************************************
+ *		_adj_fpatan (MSVCRT.@)
+ * FIXME
+ *    This function is likely to have the wrong number of arguments.
+ *
+ * NOTE
+ *    I _think_ this function is intended to work around the Pentium
+ *    fdiv bug.
+ */
+void _adj_fpatan(void)
+{
+  TRACE("(): stub\n");
+}
+
+/***********************************************************************
+ *		_adj_fprem (MSVCRT.@)
+ * FIXME
+ *    This function is likely to have the wrong number of arguments.
+ *
+ * NOTE
+ *    I _think_ this function is intended to work around the Pentium
+ *    fdiv bug.
+ */
+void _adj_fprem(void)
+{
+  TRACE("(): stub\n");
+}
+
+/***********************************************************************
+ *		_adj_fprem1 (MSVCRT.@)
+ * FIXME
+ *    This function is likely to have the wrong number of arguments.
+ *
+ * NOTE
+ *    I _think_ this function is intended to work around the Pentium
+ *    fdiv bug.
+ */
+void _adj_fprem1(void)
+{
+  TRACE("(): stub\n");
+}
+
+/***********************************************************************
+ *		_adj_fptan (MSVCRT.@)
+ * FIXME
+ *    This function is likely to have the wrong number of arguments.
+ *
+ * NOTE
+ *    I _think_ this function is intended to work around the Pentium
+ *    fdiv bug.
+ */
+void _adj_fptan(void)
+{
+  TRACE("(): stub\n");
+}
+
+/***********************************************************************
+ *		_safe_fdiv (MSVCRT.@)
+ * FIXME
+ *    This function is likely to have the wrong number of arguments.
+ *
+ * NOTE
+ *    I _think_ this function is intended to work around the Pentium
+ *    fdiv bug.
+ */
+void _safe_fdiv(void)
+{
+  TRACE("(): stub\n");
+}
+
+/***********************************************************************
+ *		_safe_fdivr (MSVCRT.@)
+ * FIXME
+ *    This function is likely to have the wrong number of arguments.
+ *
+ * NOTE
+ *    I _think_ this function is intended to work around the Pentium
+ *    fdiv bug.
+ */
+void _safe_fdivr(void)
+{
+  TRACE("(): stub\n");
+}
+
+/***********************************************************************
+ *		_safe_fprem (MSVCRT.@)
+ * FIXME
+ *    This function is likely to have the wrong number of arguments.
+ *
+ * NOTE
+ *    I _think_ this function is intended to work around the Pentium
+ *    fdiv bug.
+ */
+void _safe_fprem(void)
+{
+  TRACE("(): stub\n");
+}
+
+/***********************************************************************
+ *		_safe_fprem1 (MSVCRT.@)
+ *
+ * FIXME
+ *    This function is likely to have the wrong number of arguments.
+ *
+ * NOTE
+ *    I _think_ this function is intended to work around the Pentium
+ *    fdiv bug.
+ */
+void _safe_fprem1(void)
+{
+  TRACE("(): stub\n");
+}
+#endif
+
+#ifndef __LIBERNT__
+/***********************************************************************
  *		__libm_sse2_acos   (MSVCRT.@)
  */
 void __cdecl __libm_sse2_acos(void)

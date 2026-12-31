@@ -19,8 +19,8 @@ PUBLIC __adj_fdiv_m32
 __adj_fdiv_m32:
     push eax
     mov eax, dword ptr [esp + 8]
-    and eax, 0x7f800000
-    cmp eax, 0x7f800000
+    and eax, HEX(7f800000)
+    cmp eax, HEX(7f800000)
     je .fdiv_m32_raw
     fld dword ptr [esp + 8]
     fdivp st(1), st
@@ -41,8 +41,8 @@ PUBLIC __adj_fdiv_m64
 __adj_fdiv_m64:
     push eax
     mov eax, dword ptr [esp + 12]
-    and eax, 0x7ff00000
-    cmp eax, 0x7ff00000
+    and eax, HEX(7ff00000)
+    cmp eax, HEX(7ff00000)
     je .fdiv_m64_raw
     fld qword ptr [esp + 8]
     fdivp st(1), st
@@ -55,7 +55,7 @@ __adj_fdiv_m64:
 
 PUBLIC __adj_fdiv_r
 __adj_fdiv_r:
-    and eax, 0x3f
+    and eax, HEX(3f)
     cmp eax, 0
     je .fdiv_r_case_0
     cmp eax, 1
@@ -223,8 +223,7 @@ __adj_fdiv_r:
     ret
 
 .fdiv_r_case_7:
-    fxch st(0)
-    fdivp st(0), st
+    fdivrp st(0), st
     ret
 
 .fdiv_r_case_8:
@@ -248,11 +247,11 @@ __adj_fdiv_r:
     ret
 
 .fdiv_r_case_12:
-    sub esp, 4
-    fnstcw [esp]
+    sub esp, 16
     fdiv st(1), st
-    fldcw [esp]
-    add esp, 4
+    fstp tbyte ptr [esp + 4]
+    fld tbyte ptr [esp + 4]
+    add esp, 16
     ret
 
 .fdiv_r_case_13:
@@ -260,11 +259,11 @@ __adj_fdiv_r:
     ret
 
 .fdiv_r_case_14:
-    sub esp, 4
-    fnstcw [esp]
+    sub esp, 16
     fdivr st(1), st
-    fldcw [esp]
-    add esp, 4
+    fstp tbyte ptr [esp + 4]
+    fld tbyte ptr [esp + 4]
+    add esp, 16
     ret
 
 .fdiv_r_case_15:
@@ -293,11 +292,11 @@ __adj_fdiv_r:
     ret
 
 .fdiv_r_case_20:
-    sub esp, 4
-    fnstcw [esp]
+    sub esp, 16
     fdiv st(2), st
-    fldcw [esp]
-    add esp, 4
+    fstp tbyte ptr [esp + 4]
+    fld tbyte ptr [esp + 4]
+    add esp, 16
     ret
 
 .fdiv_r_case_21:
@@ -307,11 +306,11 @@ __adj_fdiv_r:
     ret
 
 .fdiv_r_case_22:
-    sub esp, 4
-    fnstcw [esp]
+    sub esp, 16
     fdivr st(2), st
-    fldcw [esp]
-    add esp, 4
+    fstp tbyte ptr [esp + 4]
+    fld tbyte ptr [esp + 4]
+    add esp, 16
     ret
 
 .fdiv_r_case_23:
@@ -342,11 +341,11 @@ __adj_fdiv_r:
     ret
 
 .fdiv_r_case_28:
-    sub esp, 4
-    fnstcw [esp]
+    sub esp, 16
     fdiv st(3), st
-    fldcw [esp]
-    add esp, 4
+    fstp tbyte ptr [esp + 4]
+    fld tbyte ptr [esp + 4]
+    add esp, 16
     ret
 
 .fdiv_r_case_29:
@@ -356,11 +355,11 @@ __adj_fdiv_r:
     ret
 
 .fdiv_r_case_30:
-    sub esp, 4
-    fnstcw [esp]
+    sub esp, 16
     fdivr st(3), st
-    fldcw [esp]
-    add esp, 4
+    fstp tbyte ptr [esp + 4]
+    fld tbyte ptr [esp + 4]
+    add esp, 16
     ret
 
 .fdiv_r_case_31:
@@ -391,11 +390,11 @@ __adj_fdiv_r:
     ret
 
 .fdiv_r_case_36:
-    sub esp, 4
-    fnstcw [esp]
+    sub esp, 16
     fdiv st(4), st
-    fldcw [esp]
-    add esp, 4
+    fstp tbyte ptr [esp + 4]
+    fld tbyte ptr [esp + 4]
+    add esp, 16
     ret
 
 .fdiv_r_case_37:
@@ -405,11 +404,11 @@ __adj_fdiv_r:
     ret
 
 .fdiv_r_case_38:
-    sub esp, 4
-    fnstcw [esp]
+    sub esp, 16
     fdivr st(4), st
-    fldcw [esp]
-    add esp, 4
+    fstp tbyte ptr [esp + 4]
+    fld tbyte ptr [esp + 4]
+    add esp, 16
     ret
 
 .fdiv_r_case_39:
@@ -440,11 +439,11 @@ __adj_fdiv_r:
     ret
 
 .fdiv_r_case_44:
-    sub esp, 4
-    fnstcw [esp]
+    sub esp, 16
     fdiv st(5), st
-    fldcw [esp]
-    add esp, 4
+    fstp tbyte ptr [esp + 4]
+    fld tbyte ptr [esp + 4]
+    add esp, 16
     ret
 
 .fdiv_r_case_45:
@@ -454,11 +453,11 @@ __adj_fdiv_r:
     ret
 
 .fdiv_r_case_46:
-    sub esp, 4
-    fnstcw [esp]
+    sub esp, 16
     fdivr st(5), st
-    fldcw [esp]
-    add esp, 4
+    fstp tbyte ptr [esp + 4]
+    fld tbyte ptr [esp + 4]
+    add esp, 16
     ret
 
 .fdiv_r_case_47:
@@ -489,11 +488,11 @@ __adj_fdiv_r:
     ret
 
 .fdiv_r_case_52:
-    sub esp, 4
-    fnstcw [esp]
+    sub esp, 16
     fdiv st(6), st
-    fldcw [esp]
-    add esp, 4
+    fstp tbyte ptr [esp + 4]
+    fld tbyte ptr [esp + 4]
+    add esp, 16
     ret
 
 .fdiv_r_case_53:
@@ -503,11 +502,11 @@ __adj_fdiv_r:
     ret
 
 .fdiv_r_case_54:
-    sub esp, 4
-    fnstcw [esp]
+    sub esp, 16
     fdivr st(6), st
-    fldcw [esp]
-    add esp, 4
+    fstp tbyte ptr [esp + 4]
+    fld tbyte ptr [esp + 4]
+    add esp, 16
     ret
 
 .fdiv_r_case_55:
@@ -538,11 +537,11 @@ __adj_fdiv_r:
     ret
 
 .fdiv_r_case_60:
-    sub esp, 4
-    fnstcw [esp]
+    sub esp, 16
     fdiv st(7), st
-    fldcw [esp]
-    add esp, 4
+    fstp tbyte ptr [esp + 4]
+    fld tbyte ptr [esp + 4]
+    add esp, 16
     ret
 
 .fdiv_r_case_61:
@@ -552,11 +551,11 @@ __adj_fdiv_r:
     ret
 
 .fdiv_r_case_62:
-    sub esp, 4
-    fnstcw [esp]
+    sub esp, 16
     fdivr st(7), st
-    fldcw [esp]
-    add esp, 4
+    fstp tbyte ptr [esp + 4]
+    fld tbyte ptr [esp + 4]
+    add esp, 16
     ret
 
 .fdiv_r_case_63:
@@ -616,7 +615,7 @@ __adj_fprem1:
     or eax, dword ptr [esp + 4]
     jne .adj_fprem1_nonzero
     movzx eax, word ptr [esp + 8]
-    and eax, 0x7fff
+    and eax, HEX(7fff)
     jne .adj_fprem1_nonzero
     add esp, 12
     fprem
@@ -661,7 +660,7 @@ __safe_fprem1:
     or eax, dword ptr [esp + 4]
     jne .safe_fprem1_nonzero
     movzx eax, word ptr [esp + 8]
-    and eax, 0x7fff
+    and eax, HEX(7fff)
     jne .safe_fprem1_nonzero
     add esp, 12
     fprem

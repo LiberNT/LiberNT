@@ -174,6 +174,9 @@ extern void func_cos(void);
 extern void func_crtdata(void);
 extern void func_exp(void);
 extern void func_fabs(void);
+#if defined(_M_IX86)
+extern void func_fdivbug(void);
+#endif
 extern void func_floor(void);
 extern void func_fmod(void);
 extern void func_fpcontrol(void);
@@ -393,6 +396,9 @@ const struct test winetest_testlist[] =
     { "crtdata", func_crtdata },
     { "exp", func_exp },
     { "fabs", func_fabs },
+#if defined(_M_IX86)
+    { "fdivbug", func_fdivbug },
+#endif
     { "floor", func_floor },
     { "fmod", func_fmod },
     { "frexp", func_frexp },
