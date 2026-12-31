@@ -7,6 +7,7 @@
 
 #include "lxcore.h"
 #include "../include/lxgpu.h"
+#include "../include/lxinterop.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -26,6 +27,7 @@ typedef struct _LX_NT_PTY
 } LX_NT_PTY, *PLX_NT_PTY;
 
 static PDEVICE_OBJECT LxDeviceObject;
+PDEVICE_OBJECT LxStreamDevice;
 
 static
 VOID
@@ -67,6 +69,8 @@ LxPicoSystemCall(
     Caller = Call.Thread;
     Result = LxSysCall(&Call);
     Call.Thread = LxThreadOf(PsGetCurrentThread());
+    if (Call.Thread->Relay != NULL)
+        LxInteropRun(Call.Thread);
     if (Call.Thread != Caller)
         LxPtraceVforkResumed(Call.Thread, TrapFrame, ExceptionFrame);
     Raw = Result;
@@ -237,6 +241,8 @@ LxPicoThreadStart(
         KeSetEvent(&Request->Done, IO_NO_INCREMENT, FALSE);
         if (!NT_SUCCESS(Status))
             LxProcessExitGroup(Thread->Process, Vfork ? LX_SIGSEGV : (127 << 8));
+        if (Thread->Relay != NULL)
+            LxInteropRun(Thread);
         LxPtraceExec(Thread, TrapFrame, ExceptionFrame);
         if (Thread->PtraceWork & LX_PTW_SYSCALL)
             LxPtraceSyscallExit(Thread, TrapFrame, ExceptionFrame, 0);
@@ -273,6 +279,7 @@ LxPicoThreadExit(
     if (Thread == NULL)
         return;
 
+    LxInteropCancel(Thread);
     LxPtraceThreadExit(Thread);
     LxVforkAbandon(Thread);
     LxFutexExitRobustList(Thread);
@@ -367,29 +374,54 @@ LxCaptureStringList(
     _In_ ULONG Count,
     _Out_ PSTR *Copy)
 {
-    ULONG Index, Strings = 0;
-
+    ASSERT(LxStringsValid((PCSTR)Data, Length, Count));
     *Copy = NULL;
-    if ((Length == 0) != (Count == 0))
-        return STATUS_INVALID_PARAMETER;
-    if (Length == 0)
+    if (!Length)
         return STATUS_SUCCESS;
-    if (Data[Length - 1] != '\0')
-        return STATUS_INVALID_PARAMETER;
-
-    for (Index = 0; Index < Length; Index++)
-    {
-        if (Data[Index] == '\0')
-            Strings++;
-    }
-    if (Strings != Count)
-        return STATUS_INVALID_PARAMETER;
 
     *Copy = LxAlloc(Length);
     if (*Copy == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
 
     RtlCopyMemory(*Copy, Data, Length);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+LxCaptureEnvironment(PLX_EXEC_REQUEST Request, PUCHAR Data, LX_BROKER_SESSION *Session)
+{
+    ULONG Offset, Length, Used = 0;
+
+    if (!Session->Id)
+        return LxCaptureStringList(Data, Request->EnvLength, Request->EnvCount, &Request->Env);
+    ASSERT(LxStringsValid((PCSTR)Data, Request->EnvLength, Request->EnvCount));
+    Length = (ULONG)strlen(Session->Name) + 1;
+    if (Request->EnvLength > LX_MAX_ARG_TOTAL - Length)
+        return STATUS_INVALID_PARAMETER;
+    Request->Env = LxAlloc(Request->EnvLength + Length);
+    if (!Request->Env)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    for (Offset = 0; Offset < Request->EnvLength; )
+    {
+        PCSTR Entry = (PCSTR)Data + Offset;
+        ULONG Size = (ULONG)strlen(Entry) + 1;
+
+        if (strncmp(Entry, "WSL_INTEROP=", sizeof("WSL_INTEROP=") - 1) != 0)
+        {
+            RtlCopyMemory(Request->Env + Used, Entry, Size);
+            Used += Size;
+        }
+        else
+        {
+            ASSERT(Request->EnvCount != 0);
+            Request->EnvCount--;
+        }
+        Offset += Size;
+    }
+    RtlCopyMemory(Request->Env + Used, Session->Name, Length);
+    Request->EnvLength = Used + Length;
+    Request->EnvCount++;
+    ASSERT(LxStringsValid(Request->Env, Request->EnvLength, Request->EnvCount));
     return STATUS_SUCCESS;
 }
 
@@ -611,11 +643,14 @@ LxIoctlCreateProcess(
     PLX_PROCESS Process = NULL;
     PLX_THREAD Thread = NULL;
     PLX_INSTANCE Instance = NULL;
+    PLX_CLIENT Client;
     UNICODE_STRING RootNt;
     HANDLE ProcessHandle = NULL, ThreadHandle = NULL, UserHandle = NULL;
     PEPROCESS EProcess = NULL;
     CONTEXT Context;
-    BOOLEAN Listed = FALSE;
+    LX_BROKER_SESSION Session = {0};
+    BOOLEAN Listed = FALSE, New;
+    ULONG Index;
     NTSTATUS Status;
     LONG Fd;
 
@@ -625,7 +660,17 @@ LxIoctlCreateProcess(
         return STATUS_INVALID_PARAMETER;
     }
 
-    Status = LxCaptureRange(Buffer, InLength, In->RootOffset, In->RootLength, 32767 * sizeof(WCHAR), &Root);
+    if (In->RootOffset != sizeof(*In) ||
+        !LxField(InLength, In->RootOffset, In->RootLength, In->CwdOffset) ||
+        !LxField(InLength, In->CwdOffset, In->CwdLength, In->FileOffset) ||
+        !LxField(InLength, In->FileOffset, In->FileLength, In->ArgOffset) ||
+        !LxField(InLength, In->ArgOffset, In->ArgLength, In->EnvOffset) ||
+        !LxField(InLength, In->EnvOffset, In->EnvLength, InLength) ||
+        (In->InteropFlags & ~(LX_ENABLE_INTEROP | LX_APPEND_NT_PATH)) ||
+        ((In->Broker != NULL) != (In->Ready != NULL)) || (In->Broker && !(In->InteropFlags & LX_ENABLE_INTEROP)))
+        return STATUS_INVALID_PARAMETER;
+
+    Status = LxCaptureRange(Buffer, InLength, In->RootOffset, In->RootLength, MAXUSHORT - sizeof(L".lxtmp") - 16 * sizeof(WCHAR), &Root);
     if (NT_SUCCESS(Status))
         Status = LxCaptureRange(Buffer, InLength, In->CwdOffset, In->CwdLength, LX_PATH_MAX - 1, &Cwd);
     if (NT_SUCCESS(Status))
@@ -642,6 +687,14 @@ LxIoctlCreateProcess(
     {
         return STATUS_INVALID_PARAMETER;
     }
+
+    if (memchr(Cwd, 0, In->CwdLength) || memchr(FileName, 0, In->FileLength) ||
+        !LxStringsValid((PCSTR)Args, In->ArgLength, In->ArgCount) ||
+        !LxStringsValid((PCSTR)Env, In->EnvLength, In->EnvCount))
+        return STATUS_INVALID_PARAMETER;
+    for (Index = 0; Index < In->RootLength / sizeof(WCHAR); Index++)
+        if (!((PWCHAR)Root)[Index])
+            return STATUS_INVALID_PARAMETER;
 
     if (In->Flags & ~(LX_CREATE_BOOT | LX_CREATE_NEW_INSTANCE | LX_CREATE_TRACE | LX_CREATE_TRACE_ALL | LX_CREATE_JOIN |
                       LX_CREATE_USER | LX_CREATE_SEARCH_PATH | LX_CREATE_RUNTIME_DIR))
@@ -673,14 +726,38 @@ LxIoctlCreateProcess(
         KeSetEvent(&LxInstanceCreateLock, IO_NO_INCREMENT, FALSE);
         return STATUS_NOT_FOUND;
     }
-    if (Instance == NULL)
-        Instance = LxInstanceCreate(&RootNt, (In->Flags & LX_CREATE_BOOT) != 0);
+    Status = LxClientCapture(&Client);
+    if (!NT_SUCCESS(Status))
+    {
+        KeSetEvent(&LxInstanceCreateLock, IO_NO_INCREMENT, FALSE);
+        if (Instance != NULL)
+            LxInstanceDereference(Instance);
+        return Status;
+    }
+    New = (Instance == NULL);
+    if (New)
+        Instance = LxInstanceCreate(&RootNt, (In->Flags & LX_CREATE_BOOT) != 0, Client);
+    if (Instance != NULL)
+    {
+        Status = LxInteropBind(Instance, In, New, &Session);
+        if (!NT_SUCCESS(Status))
+        {
+            LxClientRelease(Client);
+            LxInstanceDereference(Instance);
+            KeSetEvent(&LxInstanceCreateLock, IO_NO_INCREMENT, FALSE);
+            return Status;
+        }
+    }
     KeSetEvent(&LxInstanceCreateLock, IO_NO_INCREMENT, FALSE);
     if (Instance == NULL)
+    {
+        LxClientRelease(Client);
         return STATUS_INSUFFICIENT_RESOURCES;
+    }
 
     Request = LxAlloc(sizeof(*Request));
-    Process = LxProcessCreate(Instance);
+    Process = LxProcessCreate(Instance, Client);
+    LxClientRelease(Client);
     LxInstanceDereference(Instance);
     if (Process != NULL)
         Process->Trace = (In->Flags & LX_CREATE_TRACE_ALL) ? 2 : ((In->Flags & LX_CREATE_TRACE) ? 1 : 0);
@@ -691,6 +768,7 @@ LxIoctlCreateProcess(
     }
     KeInitializeEvent(&Request->Done, NotificationEvent, FALSE);
 
+    Process->Cred.BrokerId = Session.Id;
     Request->FileName = LxCaptureUtf8(FileName, In->FileLength);
     Request->User = (In->Flags & LX_CREATE_USER) != 0;
     Request->RuntimeDir = (In->Flags & LX_CREATE_RUNTIME_DIR) != 0;
@@ -705,7 +783,7 @@ LxIoctlCreateProcess(
     Request->EnvCount = In->EnvCount;
     Status = LxCaptureStringList(Args, In->ArgLength, In->ArgCount, &Request->Args);
     if (NT_SUCCESS(Status))
-        Status = LxCaptureStringList(Env, In->EnvLength, In->EnvCount, &Request->Env);
+        Status = LxCaptureEnvironment(Request, Env, &Session);
     if (NT_SUCCESS(Status) && (Request->FileName == NULL))
         Status = STATUS_INSUFFICIENT_RESOURCES;
     if (!NT_SUCCESS(Status))
@@ -908,7 +986,7 @@ LxUserModeHelper(
     Request->ArgCount = ArgCount;
     Request->Env = LxPackStrings(Envp, EnvCount, &Request->EnvLength);
     Request->EnvCount = EnvCount;
-    Process = LxProcessCreate(Instance);
+    Process = LxProcessCreate(Instance, LxCurrentClient());
     if (Process != NULL)
         Process->Cwd = LxStrDup("/");
     if ((Request->FileName == NULL) || (Request->Args == NULL) || (Request->Env == NULL) || (Process == NULL) ||
@@ -1028,6 +1106,10 @@ LxDispatchCreate(
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
+    if (LxInteropFile(FileObject))
+        return LxCompleteIrp(Irp, LxInteropOpen(FileObject), FILE_OPENED);
+    if (DeviceObject == LxStreamDevice)
+        return LxCompleteIrp(Irp, STATUS_OBJECT_NAME_NOT_FOUND, 0);
     if (FileObject->FileName.Length == 0)
         return LxCompleteIrp(Irp, STATUS_SUCCESS, 0);
     if (RtlEqualUnicodeString(&FileObject->FileName, &WindowName, TRUE))
@@ -1056,7 +1138,9 @@ LxDispatchCleanup(
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
-    if (LxIsGpuFile(IoGetCurrentIrpStackLocation(Irp)->FileObject))
+    if (LxInteropFile(IoGetCurrentIrpStackLocation(Irp)->FileObject))
+        LxInteropClose(IoGetCurrentIrpStackLocation(Irp)->FileObject, TRUE);
+    else if (LxIsGpuFile(IoGetCurrentIrpStackLocation(Irp)->FileObject))
         LxGpuHostCleanup(IoGetCurrentIrpStackLocation(Irp)->FileObject);
     else
         LxWinHostCleanup(IoGetCurrentIrpStackLocation(Irp)->FileObject);
@@ -1082,7 +1166,9 @@ LxDispatchClose(
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
-    if (LxIsGpuFile(FileObject))
+    if (LxInteropFile(FileObject))
+        LxInteropClose(FileObject, FALSE);
+    else if (LxIsGpuFile(FileObject))
         LxGpuHostClose(FileObject);
     else
         LxWinHostClose(FileObject);
@@ -1124,6 +1210,11 @@ LxDispatchReadWrite(
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
+    if (LxInteropFile(Stack->FileObject))
+    {
+        NTSTATUS Status = LxInteropStream(Irp, Stack);
+        return LxCompleteIrp(Irp, Status, Irp->IoStatus.Information);
+    }
     if (Tty == NULL)
         return LxCompleteIrp(Irp, STATUS_INVALID_DEVICE_REQUEST, 0);
 
@@ -1194,6 +1285,11 @@ LxDispatchDeviceControl(
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
+    if (LxInteropFile(Stack->FileObject))
+    {
+        Status = LxInteropIoctl(Irp, Stack);
+        return LxCompleteIrp(Irp, Status, Irp->IoStatus.Information);
+    }
     if (LxIsGpuFile(Stack->FileObject))
     {
         if (LxGpuHostIoctl(Stack->FileObject, Irp, Stack, &Status))
@@ -1213,6 +1309,10 @@ LxDispatchDeviceControl(
 
         case IOCTL_LX_PTY_RESIZE:
             Status = LxIoctlPtyResize(Irp, Stack);
+            break;
+
+        case IOCTL_LX_MOUNTS:
+            Status = LxInteropMounts(Irp, Stack);
             break;
 
         case IOCTL_LX_QUERY_INSTANCE:
@@ -1245,12 +1345,15 @@ DriverEntry(
         LxPicoProcessExit
     };
     UNICODE_STRING DeviceName = RTL_CONSTANT_STRING(LX_DEVICE_NAME);
+    UNICODE_STRING StreamName = RTL_CONSTANT_STRING(LX_STREAM_DEVICE_NAME);
+    UNICODE_STRING StreamDos = RTL_CONSTANT_STRING(LX_STREAM_DOS_NAME);
     UNICODE_STRING DosName = RTL_CONSTANT_STRING(LX_DOS_DEVICE_NAME);
     PDEVICE_OBJECT DeviceObject;
     NTSTATUS Status;
 
     UNREFERENCED_PARAMETER(RegistryPath);
 
+    LxInteropInit();
     LxProcessInitialize();
     LxHugeInitialize();
     LxTmpfsInitialize();
@@ -1286,10 +1389,27 @@ DriverEntry(
         return Status;
     }
 
+    Status = IoCreateDevice(DriverObject, 0, &StreamName, FILE_DEVICE_NAMED_PIPE, FILE_DEVICE_SECURE_OPEN, FALSE, &LxStreamDevice);
+    if (NT_SUCCESS(Status))
+    {
+        Status = LxStreamLabel();
+        if (NT_SUCCESS(Status))
+            Status = IoCreateSymbolicLink(&StreamDos, &StreamName);
+        if (!NT_SUCCESS(Status))
+            IoDeleteDevice(LxStreamDevice);
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        IoDeleteSymbolicLink(&DosName);
+        IoDeleteDevice(DeviceObject);
+        return Status;
+    }
     Status = PsPicoRegisterProvider(&Routines);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("The Linux subsystem could not register as the pico provider: 0x%08lx\n", Status);
+        IoDeleteSymbolicLink(&StreamDos);
+        IoDeleteDevice(LxStreamDevice);
         IoDeleteSymbolicLink(&DosName);
         IoDeleteDevice(DeviceObject);
         return Status;
@@ -1302,6 +1422,8 @@ DriverEntry(
     DriverObject->MajorFunction[IRP_MJ_READ] = LxDispatchReadWrite;
     DriverObject->MajorFunction[IRP_MJ_WRITE] = LxDispatchReadWrite;
     DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = LxDispatchDeviceControl;
+    LxStreamDevice->Flags |= DO_BUFFERED_IO;
+    LxStreamDevice->Flags &= ~DO_DEVICE_INITIALIZING;
     DeviceObject->Flags |= DO_BUFFERED_IO;
     DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
 

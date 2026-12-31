@@ -314,6 +314,7 @@ Dxgmms2VidMmCoreInitialize(
 
     RtlZeroMemory(Core, sizeof(*Core));
     InitializeListHead(&Core->FreeRangeList);
+    InitializeListHead(&Core->HeldRangeList);
     for (Index = 0; Index < DXGMMS2_VIDMM_OWNER_BUCKETS; ++Index)
         InitializeListHead(&Core->OwnerBuckets[Index]);
     Core->RangePool = RangePool;
@@ -552,6 +553,22 @@ Dxgmms2VidMmCoreReserveFixed(
     return STATUS_SUCCESS;
 }
 
+static VOID
+Dxgmms2VidMmFreeRange(
+    _Inout_ PDXGMMS2_VIDMM_CORE Core,
+    _Inout_ PDXGMMS2_VIDMM_SEGMENT Segment,
+    _Inout_ PDXGMMS2_VIDMM_RANGE Range)
+{
+    Dxgmms2VidMmUnlinkRange(Segment, Range);
+    ASSERT(Segment->UsedSize >= Range->AlignedSize);
+    ASSERT(Segment->RangeCount != 0);
+    ASSERT(Core->LiveRangeCount != 0);
+    Segment->UsedSize -= Range->AlignedSize;
+    Segment->RangeCount--;
+    Core->LiveRangeCount--;
+    Dxgmms2VidMmReleaseRange(Core, Range);
+}
+
 NTSTATUS
 Dxgmms2VidMmCoreRelease(
     _Inout_ PDXGMMS2_VIDMM_CORE Core,
@@ -567,13 +584,59 @@ Dxgmms2VidMmCoreRelease(
     Range = Dxgmms2VidMmFindOwner(Core, SegmentIndex, OwnerCookie);
     if (Range == NULL)
         return STATUS_NOT_FOUND;
-    Dxgmms2VidMmUnlinkRange(Segment, Range);
-    ASSERT(Segment->UsedSize >= Range->AlignedSize);
-    Segment->UsedSize -= Range->AlignedSize;
-    Segment->RangeCount--;
-    Core->LiveRangeCount--;
-    Dxgmms2VidMmReleaseRange(Core, Range);
+    Dxgmms2VidMmFreeRange(Core, Segment, Range);
     return STATUS_SUCCESS;
+}
+
+NTSTATUS
+Dxgmms2VidMmCoreHold(
+    _Inout_ PDXGMMS2_VIDMM_CORE Core,
+    _In_ ULONG SegmentIndex,
+    _In_ ULONGLONG OwnerCookie,
+    _In_ ULONG FenceId)
+{
+    PDXGMMS2_VIDMM_RANGE Range;
+
+    if (Dxgmms2VidMmSegment(Core, SegmentIndex) == NULL || OwnerCookie == 0 || FenceId == 0)
+        return STATUS_INVALID_PARAMETER;
+    Range = Dxgmms2VidMmFindOwner(Core, SegmentIndex, OwnerCookie);
+    if (Range == NULL)
+        return STATUS_NOT_FOUND;
+    ASSERT(Range->HeldFenceId == 0);
+    RemoveEntryList(&Range->OwnerEntry);
+    InsertTailList(&Core->HeldRangeList, &Range->OwnerEntry);
+    Range->OwnerCookie = 0;
+    Range->HeldFenceId = FenceId;
+    Range->Priority = 0;
+    Range->Flags = DXGMMS2_VIDMM_RANGE_PINNED;
+    return STATUS_SUCCESS;
+}
+
+ULONG
+Dxgmms2VidMmCoreReleaseHeld(
+    _Inout_ PDXGMMS2_VIDMM_CORE Core,
+    _In_ ULONG FinishedFenceId,
+    _In_ BOOLEAN All)
+{
+    PLIST_ENTRY Entry;
+    PLIST_ENTRY Next;
+    ULONG Count = 0;
+
+    if (!Core->Started)
+        return 0;
+    for (Entry = Core->HeldRangeList.Flink; Entry != &Core->HeldRangeList; Entry = Next)
+    {
+        PDXGMMS2_VIDMM_RANGE Range = CONTAINING_RECORD(Entry, DXGMMS2_VIDMM_RANGE, OwnerEntry);
+
+        Next = Entry->Flink;
+        ASSERT(Range->HeldFenceId != 0);
+        ASSERT(Range->OwnerCookie == 0);
+        if (!All && (FinishedFenceId == 0 || (LONG)(FinishedFenceId - Range->HeldFenceId) < 0))
+            continue;
+        Dxgmms2VidMmFreeRange(Core, &Core->Segments[Range->SegmentIndex], Range);
+        Count++;
+    }
+    return Count;
 }
 
 NTSTATUS
@@ -641,7 +704,7 @@ Dxgmms2VidMmCoreFindEvictionCandidate(
         BOOLEAN RangeOffered;
         BOOLEAN VictimOffered;
 
-        if ((Range->Flags & ExcludeFlags) != 0)
+        if (Range->HeldFenceId != 0 || (Range->Flags & ExcludeFlags) != 0)
             continue;
         RangeOffered = ((Range->Flags & DXGMMS2_VIDMM_RANGE_OFFERED) != 0);
         if (Victim == NULL)
@@ -847,13 +910,9 @@ Dxgmms2VidMmCoreReleaseAll(
         {
             PDXGMMS2_VIDMM_RANGE Range = CONTAINING_RECORD(Segment->RangeList.Flink, DXGMMS2_VIDMM_RANGE, Entry);
 
-            Dxgmms2VidMmUnlinkRange(Segment, Range);
-            OwnerCookies[Count++] = Range->OwnerCookie;
-            ASSERT(Segment->UsedSize >= Range->AlignedSize);
-            Segment->UsedSize -= Range->AlignedSize;
-            Segment->RangeCount--;
-            Core->LiveRangeCount--;
-            Dxgmms2VidMmReleaseRange(Core, Range);
+            if (Range->HeldFenceId == 0)
+                OwnerCookies[Count++] = Range->OwnerCookie;
+            Dxgmms2VidMmFreeRange(Core, Segment, Range);
         }
     }
     return Count;

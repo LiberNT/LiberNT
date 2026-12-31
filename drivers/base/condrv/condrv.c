@@ -4317,11 +4317,6 @@ CdDispatchCreate(
         Server->Process = Process;
     }
 
-    if (Access & GENERIC_READ)
-        Access |= FILE_READ_DATA;
-    if (Access & GENERIC_WRITE)
-        Access |= FILE_WRITE_DATA;
-
     if (Related && Related->Type == CdFileConsole && Kind == &CdNameRelConnection)
         Title = CdAllocateTitle(File->ConnectMessage, FileObject);
 
@@ -4463,15 +4458,22 @@ CdDispatchCreate(
             WinObjectType = CD_IO_OBJECT_NEW_OUTPUT;
         }
     }
-    else if (!Name->Length || Kind == &CdNameRoot || Kind == &CdNameConsole)
+    else if (!Name->Length || Kind == &CdNameRoot)
     {
-        BOOLEAN IsOutput = (Access & FILE_WRITE_DATA) != 0;
+        Status = STATUS_NOT_FOUND;
+    }
+    else if (Kind == &CdNameConsole)
+    {
+        /* CON selects a stream by its complete generic mode. Metadata
+         * queries select neither stream. CONIN$ and CONOUT$ name one directly. */
+        BOOLEAN IsInput = (Access & GENERIC_READ) || (Access & FILE_GENERIC_READ) == FILE_GENERIC_READ;
+        BOOLEAN IsOutput = (Access & GENERIC_WRITE) || (Access & FILE_GENERIC_WRITE) == FILE_GENERIC_WRITE;
 
         if (!Attached)
         {
             Status = STATUS_INVALID_HANDLE;
         }
-        else if (IsOutput && (Access & FILE_READ_DATA))
+        else if (IsInput == IsOutput)
         {
             Status = STATUS_INVALID_PARAMETER;
         }
@@ -4491,6 +4493,7 @@ CdDispatchCreate(
         }
         else
         {
+            ASSERT(IsInput);
             File->Type = CdFileConsole;
             File->Console = Attached->Console;
             File->Console->RefCount++;

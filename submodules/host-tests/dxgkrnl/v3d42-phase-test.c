@@ -4,117 +4,99 @@
  * PURPOSE:     Drive the Pi 4 worker/ISR/DPC through deterministic interleavings
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
-#include <assert.h>
-#include <string.h>
-#include "../../../drivers/directx/rpi4v3d/ct1_clear.h"
 
-#define VOID void
-#define NTAPI
-#define APIENTRY
-#define NT_ASSERT assert
-#define NT_SUCCESS(s) ((s) >= 0)
-#define UNREFERENCED_PARAMETER(x) (void)(x)
-#define MAXULONG UINT32_MAX
-#define FALSE 0
-#define TRUE 1
-#define IO_NO_INCREMENT 0
-#define Executive 0
-#define KernelMode 0
-#define min(a,b) ((a) < (b) ? (a) : (b))
-typedef void *PVOID;
-typedef int BOOLEAN, NTSTATUS, *PKDPC;
-typedef uint32_t ULONG, *PULONG;
-typedef uint64_t ULONGLONG;
-typedef int64_t LONGLONG;
-typedef struct { LONGLONG QuadPart; } LARGE_INTEGER;
-typedef BOOLEAN (*PKSYNCHRONIZE_ROUTINE)(PVOID);
-typedef struct {
-    void *DeviceHandle;
-    NTSTATUS (*DxgkCbSynchronizeExecution)(void *, PKSYNCHRONIZE_ROUTINE, void *, ULONG, BOOLEAN *);
-} DXGKRNL_INTERFACE;
-typedef struct {
-    DXGKRNL_INTERFACE Interface;
-    struct { PULONG Core; } Hardware;
-    int PhaseEvent, PhaseDpc;
-    ULONG ArmedSource;
-    BOOLEAN PhaseMaskFailed;
-} V3D42_ADAPTER;
-typedef struct {
-    V3D42_ADAPTER *Adapter;
-    ULONGLONG Deadline;
-    ULONG PhaseSource;
-} V3D42_EXECUTION;
+#include <ntifs.h>
+
+static ULONG ReadRegister(volatile ULONG *Register);
+static VOID WriteRegister(volatile ULONG *Register, ULONG Value);
+
+#undef READ_REGISTER_ULONG
+#undef WRITE_REGISTER_ULONG
+#define READ_REGISTER_ULONG ReadRegister
+#define WRITE_REGISTER_ULONG WriteRegister
+#include "drivers/directx/rpi4v3d/wddm.c"
+#include <hostrt.h>
+
 enum { BeforeSleep, InSleep, StaleDpc, LostIrq, Never, MaskFault, Disconnect };
 static V3D42_ADAPTER A;
-static ULONG Regs[0x140 / 4], Wanted, Counter;
-static unsigned Mode, Arms, Waits, Delays, Isrs, Clears;
-static ULONGLONG Now;
+static ULONG Regs[0x400 / 4], Wanted, Counter;
+static unsigned Mode, Arms, Waits, Delays, Isrs, Clears, Overflows;
+static uint32_t BinOwner;
 static V3D42_EXECUTION X = {&A, 5000000, 0};
 
-static void Write(ULONG *P, ULONG Value)
+static ULONG ReadRegister(volatile ULONG *Register)
 {
-    assert(Value == Wanted);
+    HOST_CHECK(Register >= Regs && Register < Regs + RTL_NUMBER_OF(Regs));
+    return *Register;
+}
+
+static VOID WriteRegister(volatile ULONG *P, ULONG Value)
+{
+    if (P == Regs + Ct1Bpoa / 4 || P == Regs + Ct1Bpos / 4)
+    {
+        *P = Value;
+        return;
+    }
+    if (P == Regs + Ct1IrqClear / 4 && Value == Ct1OutOfMemory)
+    {
+        HOST_CHECK(Regs[Ct1Bpoa / 4] == V3D42_OVERFLOW_VA && Regs[Ct1Bpos / 4] == V3D42_OVERFLOW_CHUNK);
+        ++Overflows;
+        Regs[Ct1IrqStatus / 4] &= ~Value;
+        return;
+    }
+    HOST_CHECK(Value == Wanted);
     if (P == Regs + Ct1IrqMaskClear / 4) { ++Arms; Regs[Ct1IrqMask / 4] &= ~Value; }
     else if (P == Regs + Ct1IrqMaskSet / 4)
     {
         if (Mode != MaskFault) Regs[Ct1IrqMask / 4] |= Value;
     }
-    else { assert(P == Regs + Ct1IrqClear / 4); Regs[Ct1IrqStatus / 4] &= ~Value; ++Clears; }
+    else { HOST_CHECK(P == Regs + Ct1IrqClear / 4); Regs[Ct1IrqStatus / 4] &= ~Value; ++Clears; }
 }
-#define READ_REGISTER_ULONG(p) (*(p))
-#define WRITE_REGISTER_ULONG Write
-static ULONG V3dRead(V3D42_EXECUTION *x, int core, unsigned reg)
-{ assert(x == &X && core); return Regs[reg / 4]; }
-static void V3dWrite(V3D42_EXECUTION *x, int core, unsigned reg, ULONG value)
-{ assert(x == &X && core); Write(Regs + reg / 4, value); }
-static ULONGLONG KeQueryInterruptTime(void) { return Now; }
-static void KeStallExecutionProcessor(unsigned Microseconds) { Now += Microseconds * 10; }
-#define KeClearEvent(p) (*(p) = 0)
-#define KeSetEvent(p,boost,wait) (*(p) = 1)
-#define KeInsertQueueDpc(p,a,b) (*(p) = 1)
-static void KeWaitForSingleObject(int *, int, int, int, LARGE_INTEGER *);
+
 static void CompleteCounter(void)
 {
     Regs[Counter / 4] = Counter == Ct1IrqStatus ? Wanted : 1;
 }
-static void KeDelayExecutionThread(int mode, int alert, LARGE_INTEGER *t)
+
+static void Advance(LONGLONG Interval)
 {
-    assert(!mode && !alert && t->QuadPart < 0);
-    Now -= t->QuadPart;
+    HostSetInterruptTime(HostGetInterruptTime() - Interval);
+}
+
+NTSTATUS NTAPI KeDelayExecutionThread(KPROCESSOR_MODE WaitMode, BOOLEAN Alertable, PLARGE_INTEGER t)
+{
+    HOST_CHECK(WaitMode == KernelMode && !Alertable && t->QuadPart < 0);
+    Advance(t->QuadPart);
     ++Delays;
     CompleteCounter();
+    return STATUS_SUCCESS;
 }
-static int OverflowResult;
-static unsigned Overflows;
-static int V3dOverflow(V3D42_EXECUTION *x)
+
+/* A binner that ran out of memory: the pool still has a chunk for it, or has none left */
+static void OutOfMemory(BOOLEAN ChunkLeft)
 {
-    assert(x == &X);
-    if (!(Regs[Ct1IrqStatus / 4] & Ct1OutOfMemory) || !OverflowResult) return 0;
-    ++Overflows;
-    if (OverflowResult > 0) Regs[Ct1IrqStatus / 4] &= ~Ct1OutOfMemory;
-    return OverflowResult;
+    Regs[Ct1IrqStatus / 4] = Ct1OutOfMemory;
+    A.Overflow = (CT1_OVERFLOW){V3D42_OVERFLOW_VA, V3D42_OVERFLOW_CHUNK, 1, ChunkLeft ? 0 : 1};
+    X.BinOwner = &BinOwner;
 }
-#include "../../../drivers/directx/rpi4v3d/phase_wait.h"
 
 static void Irq(void)
 {
-    assert(A.ArmedSource == Wanted && !(Regs[Ct1IrqMask / 4] & Wanted));
+    HOST_CHECK(A.ArmedSource == Wanted && !(Regs[Ct1IrqMask / 4] & Wanted));
     if (Counter != Ct1IrqStatus) Regs[Ct1IrqStatus / 4] |= 4;
-    assert(!V3dInterrupt(&A, 0));
+    HOST_CHECK(!V3dInterrupt(&A, 0));
     Regs[Ct1IrqStatus / 4] |= Wanted;
-    assert(!V3dInterrupt(&A, 1));
-    assert(V3dInterrupt(&A, 0));
+    HOST_CHECK(!V3dInterrupt(&A, 1));
+    HOST_CHECK(V3dInterrupt(&A, 0));
     ++Isrs;
 }
 static void Dispatch(void)
 {
-    assert(A.PhaseDpc);
-    A.PhaseDpc = 0;
-    V3dPhaseWake(NULL, &A, NULL, NULL);
+    HostRunDpc(&A.PhaseDpc);
 }
-static NTSTATUS Sync(void *device, PKSYNCHRONIZE_ROUTINE f, void *ctx, ULONG msg, BOOLEAN *result)
+static NTSTATUS APIENTRY Sync(HANDLE device, PKSYNCHRONIZE_ROUTINE f, PVOID ctx, ULONG msg, PBOOLEAN result)
 {
-    assert(!device && !msg && ctx == &X);
+    HOST_CHECK(!device && !msg && ctx == &X);
     if (f == V3dDisarmPhase && Mode == Disconnect) return -1;
     *result = f(ctx);
     if (*result && f == V3dArmPhase && Mode == BeforeSleep && A.ArmedSource)
@@ -124,15 +106,17 @@ static NTSTATUS Sync(void *device, PKSYNCHRONIZE_ROUTINE f, void *ctx, ULONG msg
     }
     return 0;
 }
-static void KeWaitForSingleObject(int *p, int reason, int mode, int alert, LARGE_INTEGER *t)
+NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON reason, KPROCESSOR_MODE mode, BOOLEAN alert, PLARGE_INTEGER t)
 {
-    assert(p == &A.PhaseEvent && !reason && !mode && !alert);
-    assert(t->QuadPart < 0 && (ULONGLONG)-t->QuadPart <= X.Deadline - Now);
+    LONG *p = &A.PhaseEvent.Header.SignalState;
+
+    HOST_CHECK(Object == &A.PhaseEvent && reason == Executive && mode == KernelMode && !alert);
+    HOST_CHECK(t->QuadPart < 0 && (ULONGLONG)-t->QuadPart <= X.Deadline - HostGetInterruptTime());
     ++Waits;
     if (Mode == StaleDpc && Waits == 1) Dispatch();
     else if (Mode == InSleep || Mode == MaskFault || (Mode == StaleDpc && Waits == 2))
     {
-        assert(!*p);
+        HOST_CHECK(!*p);
         Irq();
         Dispatch();
         CompleteCounter();
@@ -144,11 +128,13 @@ static void KeWaitForSingleObject(int *p, int reason, int mode, int alert, LARGE
     }
     else
     {
-        Now -= t->QuadPart;
+        Advance(t->QuadPart);
         if (Mode == LostIrq || Mode == Disconnect) CompleteCounter();
+        return STATUS_TIMEOUT;
     }
+    return STATUS_SUCCESS;
 }
-static void Init(unsigned mode, ULONG reg)
+static void Begin(unsigned mode, ULONG reg)
 {
     memset(&A, 0, sizeof(A));
     memset(Regs, 0, sizeof(Regs));
@@ -158,9 +144,13 @@ static void Init(unsigned mode, ULONG reg)
     Counter = reg;
     Wanted = reg == Ct1Bfc ? Ct1FlushDone : Ct1FrameDone;
     Mode = mode;
-    Now = Waits = Arms = Isrs = Clears = Delays = 0;
-    OverflowResult = 0;
-    Overflows = 0;
+    Waits = Arms = Isrs = Clears = Delays = Overflows = 0;
+    HostSetInterruptTime(0);
+    KeInitializeEvent(&A.PhaseEvent, SynchronizationEvent, FALSE);
+    KeInitializeDpc(&A.PhaseDpc, V3dPhaseWake, &A);
+    A.DrainThread = KeGetCurrentThread();
+    BinOwner = 0;
+    X.BinOwner = NULL;
 }
 static int Run(void)
 {
@@ -171,52 +161,50 @@ int main(void)
 {
     for (unsigned mode = BeforeSleep; mode <= Disconnect; ++mode)
     {
-        Init(mode, mode & 1 ? Ct1Bfc : Ct1Rfc);
-        A.PhaseEvent = 1;
-        A.PhaseDpc = mode == StaleDpc;
-        assert(Run() == (mode < Never));
-        assert(Arms == 1 && !Delays);
-        if (mode != Disconnect) assert(!A.ArmedSource);
-        if (mode != MaskFault) assert(Regs[Ct1IrqMask / 4] == 7 && !Clears);
-        else assert(Clears == 1 && A.PhaseMaskFailed && Regs[Ct1IrqStatus / 4] == 4);
-        if (mode <= StaleDpc) assert(Isrs == 1 && Waits == (mode == StaleDpc ? 2u : 1u));
-        if (mode == Never) assert(Now == 5000000 && Waits == 500 && !Isrs);
+        Begin(mode, mode & 1 ? Ct1Bfc : Ct1Rfc);
+        KeSetEvent(&A.PhaseEvent, IO_NO_INCREMENT, FALSE);
+        if (mode == StaleDpc) KeInsertQueueDpc(&A.PhaseDpc, NULL, NULL);
+        HOST_CHECK(Run() == (mode < Never));
+        HOST_CHECK(Arms == 1 && !Delays);
+        if (mode != Disconnect) HOST_CHECK(!A.ArmedSource);
+        if (mode != MaskFault) HOST_CHECK(Regs[Ct1IrqMask / 4] == 7 && !Clears);
+        else HOST_CHECK(Clears == 1 && A.PhaseMaskFailed && Regs[Ct1IrqStatus / 4] == 4);
+        if (mode <= StaleDpc) HOST_CHECK(Isrs == 1 && Waits == (mode == StaleDpc ? 2u : 1u));
+        if (mode == Never) HOST_CHECK(HostGetInterruptTime() == 5000000 && Waits == 500 && !Isrs);
     }
     for (ULONG source = Ct1FrameDone; source <= Ct1FlushDone; ++source)
         for (unsigned mode = BeforeSleep; mode <= Disconnect; ++mode)
         {
-            Init(mode, Ct1IrqStatus);
+            Begin(mode, Ct1IrqStatus);
             Wanted = source;
-            A.PhaseEvent = 1;
-            A.PhaseDpc = mode == StaleDpc;
-            assert(Run() == (mode < Never));
-            assert(Arms == 1 && !Delays);
-            if (mode != Disconnect) assert(!A.ArmedSource);
-            if (mode != MaskFault) assert(Regs[Ct1IrqMask / 4] == 7 && !Clears);
-            else assert(Clears == 1 && A.PhaseMaskFailed);
-            if (mode == Never) assert(Now == 5000000 && !Isrs);
+            KeSetEvent(&A.PhaseEvent, IO_NO_INCREMENT, FALSE);
+            if (mode == StaleDpc) KeInsertQueueDpc(&A.PhaseDpc, NULL, NULL);
+            HOST_CHECK(Run() == (mode < Never));
+            HOST_CHECK(Arms == 1 && !Delays);
+            if (mode != Disconnect) HOST_CHECK(!A.ArmedSource);
+            if (mode != MaskFault) HOST_CHECK(Regs[Ct1IrqMask / 4] == 7 && !Clears);
+            else HOST_CHECK(Clears == 1 && A.PhaseMaskFailed);
+            if (mode == Never) HOST_CHECK(HostGetInterruptTime() == 5000000 && !Isrs);
         }
-    Init(InSleep, Ct1IrqStatus);
+    Begin(InSleep, Ct1IrqStatus);
     Regs[Ct1IrqStatus / 4] = 4;
-    assert(!Run() && !Arms && !Waits && !Now);
-    Init(InSleep, Ct1Rfc);
+    HOST_CHECK(!Run() && !Arms && !Waits && !HostGetInterruptTime());
+    Begin(InSleep, Ct1Rfc);
     Regs[Ct1IrqStatus / 4] = 5;
-    assert(Run() && !Arms && !Waits && Delays == 1 && Regs[Ct1IrqStatus / 4] == 5);
-    Init(InSleep, Ct1Cs1Current);
-    assert(Run() && !Arms && !Waits && Delays == 1);
-    Init(InSleep, Ct1Cs1Current);
-    Regs[Ct1IrqStatus / 4] = Ct1OutOfMemory;
-    OverflowResult = 1;
-    assert(Run() && Overflows == 1 && !Regs[Ct1IrqStatus / 4] && Delays == 1);
-    Init(InSleep, Ct1Cs1Current);
-    Regs[Ct1IrqStatus / 4] = Ct1OutOfMemory;
-    OverflowResult = -1;
-    assert(!Run() && Overflows == 1 && !Delays && !Now);
-    Init(InSleep, Ct1IrqStatus);
+    HOST_CHECK(Run() && !Arms && !Waits && Delays == 1 && Regs[Ct1IrqStatus / 4] == 5);
+    Begin(InSleep, Ct1Cs1Current);
+    HOST_CHECK(Run() && !Arms && !Waits && Delays == 1);
+    Begin(InSleep, Ct1Cs1Current);
+    OutOfMemory(TRUE);
+    HOST_CHECK(Run() && Overflows == 1 && BinOwner == 1 && A.Overflow.Used == 1 && !Regs[Ct1IrqStatus / 4] && Delays == 1);
+    Begin(InSleep, Ct1Cs1Current);
+    OutOfMemory(FALSE);
+    HOST_CHECK(!Run() && !Overflows && !Delays && !HostGetInterruptTime());
+    Begin(InSleep, Ct1IrqStatus);
     Wanted = Ct1FlushDone;
-    Regs[Ct1IrqStatus / 4] = Ct1OutOfMemory;
-    OverflowResult = 1;
-    assert(Run() && Overflows == 1 && Arms == 1 && Isrs == 1);
+    OutOfMemory(TRUE);
+    HOST_CHECK(Run() && Overflows == 1 && BinOwner == 1 && A.Overflow.Used == 1 && Arms == 1 && Isrs == 1);
     A.Hardware.Core = NULL;
-    assert(!V3dInterrupt(&A, 0));
+    HOST_CHECK(!V3dInterrupt(&A, 0));
+    return HOST_CHECK_DONE();
 }

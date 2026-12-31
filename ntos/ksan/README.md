@@ -21,6 +21,8 @@ For a host check, run `python3 modules/rostests/tests/ksan/run.py` with Clang. I
 
 ## Repeating a scheduler stress run
 
+The two boot options and their reports are described in [SMP checks](../../docs/kernel/smp-checks.md).
+
 On a 64-bit checked kernel, add `/SMPDIAG /SMPJITTER=42` to the boot options.
 Use a decimal seed from 1 through 4294967295. Omitting the second option
 leaves the delays off. This works independently of the AMD64 KCSAN build

@@ -683,7 +683,7 @@ SoftGpuUpdateTargetModeSet(
         NewMode->VideoSignalInfo.HSyncFreq.Denominator = 1;
         NewMode->VideoSignalInfo.PixelRate = (SIZE_T)Width * Height * 60;
         NewMode->VideoSignalInfo.ScanLineOrdering = D3DDDI_VSSLO_PROGRESSIVE;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
         NewMode->WireFormatAndPreference.Value = 0;
         NewMode->WireFormatAndPreference.Preference = Preference;
         NewMode->WireFormatAndPreference.Rgb =
@@ -903,7 +903,7 @@ SoftGpuDdiEnumVidPnCofuncModality(
             UpdatedPath.ContentTransformation.RotationSupport.Identity = 1;
             UpdatedPath.ContentTransformation.RotationSupport.Rotate180 =
                 SoftGpuCanRotateScanout(Device) ? 1 : 0;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1300)
             UpdatedPath.ContentTransformation.RotationSupport.Offset0 = 1;
 #endif
         }
@@ -1238,7 +1238,7 @@ SoftGpuDdiCommitVidPn(
     return STATUS_SUCCESS;
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2300)
 /*
  * WDDM 2.3 timing transaction. The platform binding exposes a single fixed
  * firmware scanout, so this callback accepts only that pinned mode, SDR

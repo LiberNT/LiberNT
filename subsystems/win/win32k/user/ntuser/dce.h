@@ -66,4 +66,4 @@ VOID FASTCALL DceUpdateDesktopVisRgns(VOID);
 extern PWND gspwndLockUpdate;
 BOOL FASTCALL IntIsLockUpdateSuppressed(PWND Wnd, ULONG DcxFlags);
 VOID FASTCALL DceUnredirectAllDCs(VOID);
-VOID FASTCALL DceRedirectAllDCs(VOID);
+VOID FASTCALL DceRedirectDCs(_In_opt_ PWND Window);

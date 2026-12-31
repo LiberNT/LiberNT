@@ -305,6 +305,8 @@ IntCalcStartCursorHide(
     DWORD timeHide = 0;
     PPROCESSINFO ppiCur;
 
+    ASSERT(UserIsEnteredExclusive());
+
     if (ppi)
     {
         if (timeAdd)
@@ -640,10 +642,7 @@ IntCreateCurIconHandle(BOOLEAN Animated)
         Animated ? sizeof(ACON) : sizeof(CURICON_OBJECT));
 
     if (!CurIcon)
-    {
-        EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
-        return FALSE;
-    }
+        return NULL;
 
     if (Animated)
     {
@@ -944,26 +943,31 @@ NtUserGetIconInfo(
         }
         else
         {
+            BufLen = sizeof(awcModule);
+            Status = RtlQueryAtomInAtomTable(gAtomTable, CurIcon->atomModName, NULL, NULL, awcModule, &BufLen);
+            if (!NT_SUCCESS(Status))
+            {
+                SetLastNtError(Status);
+                goto leave;
+            }
 
-            RtlQueryAtomInAtomTable(gAtomTable, CurIcon->atomModName, NULL, NULL, NULL, &BufLen);
-            /* Get the module name from the atom table */
+            ASSERT(BufLen % sizeof(WCHAR) == 0);
+            ASSERT(BufLen < sizeof(awcModule));
+            ASSERT(awcModule[BufLen / sizeof(WCHAR)] == UNICODE_NULL);
             _SEH2_TRY
             {
                 ProbeForWrite(lpModule, sizeof(UNICODE_STRING), 1);
                 Captured = *lpModule;
-                BufLen += sizeof(WCHAR);
-                if (BufLen > Captured.MaximumLength)
+                if (BufLen + sizeof(WCHAR) > Captured.MaximumLength)
                 {
                     lpModule->Length = 0;
-                    lpModule->MaximumLength = BufLen;
+                    lpModule->MaximumLength = (USHORT)(BufLen + sizeof(WCHAR));
                 }
                 else
                 {
-                    ProbeForWrite(Captured.Buffer, Captured.MaximumLength, 1);
-                    BufLen = min(Captured.MaximumLength, sizeof(awcModule));
-                    if (NT_SUCCESS(RtlQueryAtomInAtomTable(gAtomTable, CurIcon->atomModName, NULL, NULL, awcModule, &BufLen)))
-                        RtlCopyMemory(Captured.Buffer, awcModule, BufLen + sizeof(WCHAR));
-                    lpModule->Length = BufLen;
+                    ProbeForWrite(Captured.Buffer, BufLen + sizeof(WCHAR), 1);
+                    RtlCopyMemory(Captured.Buffer, awcModule, BufLen + sizeof(WCHAR));
+                    lpModule->Length = (USHORT)BufLen;
                 }
             }
             _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)

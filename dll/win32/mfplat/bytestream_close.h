@@ -67,6 +67,38 @@ static HRESULT bytestream_file_length(struct bytestream *stream, QWORD *length)
     return hr;
 }
 
+static HRESULT bytestream_file_set_length(struct bytestream *stream, QWORD length)
+{
+    LARGE_INTEGER position;
+    HRESULT hr = S_OK;
+
+    if (!bytestream_lock_open(stream))
+        return E_UNEXPECTED;
+
+    assert(stream->hfile);
+    position.QuadPart = length;
+    if (SetFilePointerEx(stream->hfile, position, NULL, FILE_BEGIN) && SetEndOfFile(stream->hfile))
+        stream->position = min(stream->position, length);
+    else
+        hr = HRESULT_FROM_WIN32(GetLastError());
+    LeaveCriticalSection(&stream->cs);
+    return hr;
+}
+
+static HRESULT bytestream_file_flush(struct bytestream *stream)
+{
+    HRESULT hr = S_OK;
+
+    if (!bytestream_lock_open(stream))
+        return E_INVALIDARG;
+
+    assert(stream->hfile);
+    if (stream->capabilities & MFBYTESTREAM_IS_WRITABLE && !FlushFileBuffers(stream->hfile))
+        hr = HRESULT_FROM_WIN32(GetLastError());
+    LeaveCriticalSection(&stream->cs);
+    return hr;
+}
+
 static HRESULT bytestream_file_capabilities(struct bytestream *stream, DWORD *capabilities)
 {
     EnterCriticalSection(&stream->cs);

@@ -2119,6 +2119,42 @@ struct sec_attrs32
     ULONG Attributes;
 };
 
+struct sec_attr_fqbn64
+{
+    ULONG64 Version;
+    UNICODE_STRING Name;
+};
+
+struct sec_attr_fqbn32
+{
+    ULONG64 Version;
+    UNICODE_STRING32 Name;
+};
+
+struct sec_attr_octets64
+{
+    void *Data;
+    ULONG Length;
+};
+
+struct sec_attr_octets32
+{
+    ULONG Data;
+    ULONG Length;
+};
+
+struct sec_attrs_change64
+{
+    struct sec_attrs64 *Attributes;
+    ULONG *Operations;
+};
+
+struct sec_attrs_change32
+{
+    ULONG Attributes;
+    ULONG Operations;
+};
+
 static ULONG sec_attr_place( UCHAR *base, ULONG *pos, const void *data, ULONG size, ULONG align )
 {
     ULONG at = (*pos + align - 1) & ~(align - 1);
@@ -2174,9 +2210,45 @@ static NTSTATUS sec_attrs_64to32( const struct sec_attrs64 *in, UCHAR *base, ULO
             }
             break;
         }
+        case 4: /* TOKEN_SECURITY_ATTRIBUTE_TYPE_FQBN */
+        {
+            const struct sec_attr_fqbn64 *fqbn = a->Values;
+            struct sec_attr_fqbn32 *fqbn32;
+
+            a32.Values = sec_attr_place( base, &pos, NULL, 0, sizeof(ULONG64) );
+            fqbn32 = base ? (struct sec_attr_fqbn32 *)ULongToPtr( a32.Values ) : NULL;
+            pos += a->ValueCount * sizeof(*fqbn32);
+            for (j = 0; j < a->ValueCount; j++)
+            {
+                ULONG buffer = sec_attr_place( base, &pos, fqbn[j].Name.Buffer, fqbn[j].Name.Length, sizeof(WCHAR) );
+                if (!fqbn32) continue;
+                fqbn32[j].Version = fqbn[j].Version;
+                fqbn32[j].Name.Length = fqbn[j].Name.Length;
+                fqbn32[j].Name.MaximumLength = fqbn[j].Name.Length;
+                fqbn32[j].Name.Buffer = buffer;
+            }
+            break;
+        }
+        case 5: /* TOKEN_SECURITY_ATTRIBUTE_TYPE_SID */
+        case 16: /* TOKEN_SECURITY_ATTRIBUTE_TYPE_OCTET_STRING */
+        {
+            const struct sec_attr_octets64 *octets = a->Values;
+            struct sec_attr_octets32 *octets32;
+
+            a32.Values = sec_attr_place( base, &pos, NULL, 0, sizeof(ULONG) );
+            octets32 = base ? (struct sec_attr_octets32 *)ULongToPtr( a32.Values ) : NULL;
+            pos += a->ValueCount * sizeof(*octets32);
+            for (j = 0; j < a->ValueCount; j++)
+            {
+                ULONG data = sec_attr_place( base, &pos, octets[j].Data, octets[j].Length, 1 );
+                if (!octets32) continue;
+                octets32[j].Data = data;
+                octets32[j].Length = octets[j].Length;
+            }
+            break;
+        }
         default:
-            /* TODO: FQBN, SID and octet string values are not repacked for 32-bit callers */
-            return STATUS_NOT_IMPLEMENTED;
+            return STATUS_NOT_SUPPORTED;
         }
         if (attrs32) attrs32[i] = a32;
     }
@@ -2192,30 +2264,114 @@ static NTSTATUS sec_attrs_64to32( const struct sec_attrs64 *in, UCHAR *base, ULO
 }
 
 
-/**********************************************************************
- *           wow64_NtQuerySecurityAttributesToken
- */
-NTSTATUS WINAPI wow64_NtQuerySecurityAttributesToken( UINT *args )
+static NTSTATUS sec_attr_values_32to64( const struct sec_attr32 *in, struct sec_attr64 *out )
 {
-    HANDLE handle = get_handle( &args );
-    UNICODE_STRING32 *names32 = get_ptr( &args );
-    ULONG count = get_ulong( &args );
-    void *buffer = get_ptr( &args );
-    ULONG len = get_ulong( &args );
-    ULONG *retlen = get_ptr( &args );
-    UNICODE_STRING *names = NULL;
+    ULONG i;
+
+    out->Values = ULongToPtr( in->Values );
+    if (!in->ValueCount) return STATUS_SUCCESS;
+
+    switch (in->ValueType)
+    {
+    case 3: /* TOKEN_SECURITY_ATTRIBUTE_TYPE_STRING */
+    {
+        const UNICODE_STRING32 *str32 = ULongToPtr( in->Values );
+        UNICODE_STRING *str;
+
+        if (!(str = Wow64AllocateTemp( (SIZE_T)in->ValueCount * sizeof(*str) ))) return STATUS_NO_MEMORY;
+        for (i = 0; i < in->ValueCount; i++) unicode_str_32to64( &str[i], &str32[i] );
+        out->Values = str;
+        break;
+    }
+    case 4: /* TOKEN_SECURITY_ATTRIBUTE_TYPE_FQBN */
+    {
+        const struct sec_attr_fqbn32 *fqbn32 = ULongToPtr( in->Values );
+        struct sec_attr_fqbn64 *fqbn;
+
+        if (!(fqbn = Wow64AllocateTemp( (SIZE_T)in->ValueCount * sizeof(*fqbn) ))) return STATUS_NO_MEMORY;
+        for (i = 0; i < in->ValueCount; i++)
+        {
+            fqbn[i].Version = fqbn32[i].Version;
+            unicode_str_32to64( &fqbn[i].Name, &fqbn32[i].Name );
+        }
+        out->Values = fqbn;
+        break;
+    }
+    case 5: /* TOKEN_SECURITY_ATTRIBUTE_TYPE_SID */
+    case 16: /* TOKEN_SECURITY_ATTRIBUTE_TYPE_OCTET_STRING */
+    {
+        const struct sec_attr_octets32 *octets32 = ULongToPtr( in->Values );
+        struct sec_attr_octets64 *octets;
+
+        if (!(octets = Wow64AllocateTemp( (SIZE_T)in->ValueCount * sizeof(*octets) ))) return STATUS_NO_MEMORY;
+        for (i = 0; i < in->ValueCount; i++)
+        {
+            octets[i].Data = ULongToPtr( octets32[i].Data );
+            octets[i].Length = octets32[i].Length;
+        }
+        out->Values = octets;
+        break;
+    }
+    }
+    return STATUS_SUCCESS;
+}
+
+
+NTSTATUS set_token_security_attributes32( HANDLE handle, const void *ptr, ULONG len )
+{
+    const struct sec_attrs_change32 *change32 = ptr;
+    const struct sec_attrs32 *info32;
+    const struct sec_attr32 *attrs32;
+    struct sec_attrs_change64 change;
+    struct sec_attrs64 info;
+    NTSTATUS status;
+    ULONG i;
+
+    if (!ptr || len < sizeof(*change32)) return STATUS_INFO_LENGTH_MISMATCH;
+    if (!change32->Attributes || !change32->Operations) return STATUS_INFO_LENGTH_MISMATCH;
+
+    info32 = ULongToPtr( change32->Attributes );
+    info.Version = info32->Version;
+    info.Reserved = info32->Reserved;
+    info.AttributeCount = info32->AttributeCount;
+    info.Attributes = NULL;
+
+    if (info.AttributeCount)
+    {
+        if (!info32->Attributes) return STATUS_INFO_LENGTH_MISMATCH;
+
+        attrs32 = ULongToPtr( info32->Attributes );
+        info.Attributes = Wow64AllocateTemp( (SIZE_T)info.AttributeCount * sizeof(*info.Attributes) );
+        if (!info.Attributes) return STATUS_NO_MEMORY;
+
+        for (i = 0; i < info.AttributeCount; i++)
+        {
+            struct sec_attr32 a32 = attrs32[i];
+
+            unicode_str_32to64( &info.Attributes[i].Name, &a32.Name );
+            info.Attributes[i].ValueType = a32.ValueType;
+            info.Attributes[i].Reserved = a32.Reserved;
+            info.Attributes[i].Flags = a32.Flags;
+            info.Attributes[i].ValueCount = a32.ValueCount;
+            status = sec_attr_values_32to64( &a32, &info.Attributes[i] );
+            if (status) return status;
+        }
+    }
+
+    change.Attributes = &info;
+    change.Operations = ULongToPtr( change32->Operations );
+    return NtSetInformationToken( handle, TokenSecurityAttributes, &change, sizeof(change) );
+}
+
+
+NTSTATUS query_token_security_attributes32( HANDLE handle, UNICODE_STRING *names, ULONG count,
+                                            void *buffer, ULONG len, ULONG *retlen )
+{
     void *answer;
-    ULONG size = ~0u, size32 = 0, i;
+    ULONG size = ~0u, size32 = 0;
     NTSTATUS status;
 
-    if (count && !names32) return NtQuerySecurityAttributesToken( handle, NULL, count, NULL, 0, retlen );
     if (!retlen) return STATUS_ACCESS_VIOLATION;
-    if (count)
-    {
-        if (count > ~0u / sizeof(*names)) return STATUS_INVALID_PARAMETER;
-        if (!(names = Wow64AllocateTemp( count * sizeof(*names) ))) return STATUS_NO_MEMORY;
-        for (i = 0; i < count; i++) unicode_str_32to64( &names[i], &names32[i] );
-    }
 
     status = NtQuerySecurityAttributesToken( handle, names, count, NULL, 0, &size );
     if (status != STATUS_BUFFER_TOO_SMALL)
@@ -2232,6 +2388,33 @@ NTSTATUS WINAPI wow64_NtQuerySecurityAttributesToken( UINT *args )
     *retlen = size32;
     if (!buffer || len < size32) return STATUS_BUFFER_TOO_SMALL;
     return sec_attrs_64to32( answer, buffer, &size32 );
+}
+
+
+/**********************************************************************
+ *           wow64_NtQuerySecurityAttributesToken
+ */
+NTSTATUS WINAPI wow64_NtQuerySecurityAttributesToken( UINT *args )
+{
+    HANDLE handle = get_handle( &args );
+    UNICODE_STRING32 *names32 = get_ptr( &args );
+    ULONG count = get_ulong( &args );
+    void *buffer = get_ptr( &args );
+    ULONG len = get_ulong( &args );
+    ULONG *retlen = get_ptr( &args );
+    UNICODE_STRING *names = NULL;
+    ULONG i;
+
+    if (count && !names32) return NtQuerySecurityAttributesToken( handle, NULL, count, NULL, 0, retlen );
+    if (!retlen) return STATUS_ACCESS_VIOLATION;
+    if (count)
+    {
+        if (count > ~0u / sizeof(*names)) return STATUS_INVALID_PARAMETER;
+        if (!(names = Wow64AllocateTemp( count * sizeof(*names) ))) return STATUS_NO_MEMORY;
+        for (i = 0; i < count; i++) unicode_str_32to64( &names[i], &names32[i] );
+    }
+
+    return query_token_security_attributes32( handle, names, count, buffer, len, retlen );
 }
 
 

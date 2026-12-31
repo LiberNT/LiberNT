@@ -82,6 +82,8 @@ typedef struct
     WCHAR *proxy_list;
     WCHAR *proxy_bypass_list;
     BG_JOB_PRIORITY priority;
+    ULONG pending_events;
+    struct list notify_entry;
 #endif
 } BackgroundCopyJobImpl;
 
@@ -130,6 +132,14 @@ DWORD WINAPI fileTransfer(void *param);
 void processJob(BackgroundCopyJobImpl *job);
 BOOL processFile(BackgroundCopyFileImpl *file, BackgroundCopyJobImpl *job);
 BOOL transitionJobState(BackgroundCopyJobImpl *job, BG_JOB_STATE from, BG_JOB_STATE to);
+#ifdef __LIBERNT__
+extern HANDLE notify_event;
+void notify_job(BackgroundCopyJobImpl *job, ULONG event);
+void notify_job_state(BackgroundCopyJobImpl *job, BG_JOB_STATE state);
+void set_job_callback(BackgroundCopyJobImpl *job, IBackgroundCopyCallback2 *callback, BOOL callback2);
+BOOL deliver_job_events(void);
+DWORD WINAPI notify_thread(void *param);
+#endif
 
 /* Little helper functions */
 static inline WCHAR *co_strdupW(const WCHAR *src)

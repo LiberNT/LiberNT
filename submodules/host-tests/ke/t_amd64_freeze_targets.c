@@ -58,7 +58,7 @@ LARGE_INTEGER NTAPI KeQueryPerformanceCounter(PLARGE_INTEGER PerformanceFrequenc
 }
 
 /* An active processor answers the freeze NMI at once */
-VOID FASTCALL KiIpiSendProcessor(ULONG Number, ULONG IpiRequest)
+VOID FASTCALL (KiIpiSendProcessor)(ULONG Number, ULONG IpiRequest)
 {
     ULONG i;
 

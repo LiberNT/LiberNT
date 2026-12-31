@@ -5,120 +5,12 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <stdint.h>
-#include <stddef.h>
-#define NTAPI
-#define VOID void
-#define _In_
-#define _In_reads_bytes_(x)
-#define _Out_writes_bytes_(x)
-#define _Inout_
-#define _Out_
-#define UNREFERENCED_PARAMETER(x) (void)(x)
-#define ASSERT(x) do { if (!(x)) { printf("%s: ASSERT %s failed\n", Scenario, #x); exit(1); } } while (0)
-#define DPRINT1(...)
-#define NT_SUCCESS(s) ((NTSTATUS)(s) >= 0)
-#define STATUS_SUCCESS ((NTSTATUS)0)
-#define STATUS_INVALID_PARAMETER ((NTSTATUS)0xC000000D)
-#define STATUS_INVALID_DEVICE_REQUEST ((NTSTATUS)0xC0000010)
-#define STATUS_NOT_SUPPORTED ((NTSTATUS)0xC00000BB)
-#define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xC000009A)
-#define PASSIVE_LEVEL 0
-#define MAXUSHORT 0xFFFF
-#define ANYSIZE_ARRAY 1
-#define PagedPool 1
-#define WDFCX_TAG 0
-#define TRUE 1
-#define FALSE 0
-#define FIELD_OFFSET(t, f) offsetof(t, f)
-#define CONTAINING_RECORD(a, t, f) ((t *)((char *)(a) - offsetof(t, f)))
-#define RtlZeroMemory(d, n) memset((d), 0, (n))
-#define RtlCopyMemory(d, s, n) memcpy((d), (s), (n))
-#define RtlMoveMemory(d, s, n) memmove((d), (s), (n))
-#define RtlEqualMemory(a, b, n) (memcmp((a), (b), (n)) == 0)
-typedef unsigned char UCHAR, *PUCHAR, BOOLEAN;
-typedef unsigned short USHORT, PIN_NUMBER, *PPIN_NUMBER, BANK_ID;
-typedef unsigned int ULONG;
-typedef int32_t NTSTATUS;
-typedef unsigned long long ULONG64, *PULONG64;
-typedef union { long long QuadPart; } LARGE_INTEGER;
-typedef void *PVOID;
-typedef struct _LIST_ENTRY { struct _LIST_ENTRY *Flink, *Blink; } LIST_ENTRY, *PLIST_ENTRY;
-typedef struct { PVOID OwnerThread; } KMUTEX;
-typedef enum { ConnectModeInvalid, ConnectModeInput, ConnectModeOutput } GPIO_CONNECT_IO_PINS_MODE;
-typedef struct { BANK_ID BankId; PPIN_NUMBER PinNumberTable; USHORT PinCount; GPIO_CONNECT_IO_PINS_MODE ConnectMode;
-                 UCHAR PullConfiguration; USHORT DebounceTimeout; USHORT DriveStrength; } GPIO_CONNECT_IO_PINS_PARAMETERS;
-typedef struct { BANK_ID BankId; PPIN_NUMBER PinNumberTable; ULONG PinCount; GPIO_CONNECT_IO_PINS_MODE DisconnectMode;
-                 struct { ULONG PreserveConfiguration : 1; } DisconnectFlags; } GPIO_DISCONNECT_IO_PINS_PARAMETERS;
-typedef struct { BANK_ID BankId; PULONG64 PinValues; struct { ULONG WriteConfiguredPins : 1; } Flags; } GPIO_READ_PINS_MASK_PARAMETERS;
-typedef struct { BANK_ID BankId; ULONG64 SetMask; ULONG64 ClearMask; } GPIO_WRITE_PINS_MASK_PARAMETERS;
-typedef struct { BANK_ID BankId; PPIN_NUMBER PinNumberTable; ULONG PinCount; PVOID Buffer;
-                 struct { ULONG WriteConfiguredPins : 1; } Flags; } GPIO_READ_PINS_PARAMETERS;
-typedef struct { BANK_ID BankId; PPIN_NUMBER PinNumberTable; ULONG PinCount; PVOID Buffer; } GPIO_WRITE_PINS_PARAMETERS;
-typedef struct { ULONG PropertiesLength; UCHAR ConnectionProperties[1]; } RH_QUERY_CONNECTION_PROPERTIES_OUTPUT_BUFFER,
-    *PRH_QUERY_CONNECTION_PROPERTIES_OUTPUT_BUFFER;
-typedef NTSTATUS ACPI_GPIO_REGION_ACCESS(PVOID, BOOLEAN, const UCHAR *, ULONG, ULONG, ULONG, PULONG64);
-typedef struct { PVOID Context; NTSTATUS (*Connect)(PVOID, ACPI_GPIO_REGION_ACCESS *, PVOID); VOID (*Disconnect)(PVOID); }
-    ACPI_GPIO_REGION_INTERFACE;
-typedef struct
-{
-    NTSTATUS (*CLIENT_ConnectIoPins)(PVOID, GPIO_CONNECT_IO_PINS_PARAMETERS *);
-    NTSTATUS (*CLIENT_DisconnectIoPins)(PVOID, GPIO_DISCONNECT_IO_PINS_PARAMETERS *);
-    NTSTATUS (*CLIENT_ReadGpioPinsUsingMask)(PVOID, GPIO_READ_PINS_MASK_PARAMETERS *);
-    NTSTATUS (*CLIENT_WriteGpioPinsUsingMask)(PVOID, GPIO_WRITE_PINS_MASK_PARAMETERS *);
-    NTSTATUS (*CLIENT_ReadGpioPins)(PVOID, GPIO_READ_PINS_PARAMETERS *);
-    NTSTATUS (*CLIENT_WriteGpioPins)(PVOID, GPIO_WRITE_PINS_PARAMETERS *);
-} GPIO_CLIENT_REGISTRATION_PACKET;
+#include "sdk/lib/drivers/wdf/cx/gpioclx.c"
+#include <hostrt.h>
 
-#define GPIOCLX_MAX_CONNECTION_PINS 64
-#include "gpioclx_region_defines.h"
-#include "gpioclx_region_file.h"
-#pragma pack(push, 1)
-#include "gpioclx_region_descriptor.h"
-#pragma pack(pop)
-
-typedef struct
-{
-    GPIO_CLIENT_REGISTRATION_PACKET *Packet;
-    struct { PVOID Context; } *Controller;
-    struct { USHORT TotalPins; USHORT NumberOfPinsPerBank;
-             struct { ULONG FormatIoRequestsAsMasks : 1; ULONG IndependentIoHwSupported : 1; } Flags; } Info;
-    BOOLEAN Prepared;
-    BOOLEAN Started;
-    ACPI_GPIO_REGION_INTERFACE RegionInterface;
-    BOOLEAN RegionConnected;
-    KMUTEX RegionLock;
-    LIST_ENTRY RegionConnections;
-} GPIOCLX_DEVICE_CONTEXT, *PGPIOCLX_DEVICE_CONTEXT;
-
-#include "gpioclx_region_connection.h"
+#define Check(Condition, What) HOST_CHECK_MSG(Condition, "%s: %s", Scenario, What)
 
 static const char *Scenario;
-static int Thread = 1;
-static int Allocations;
-
-static int KeGetCurrentIrql(void) { return PASSIVE_LEVEL; }
-static PVOID KeGetCurrentThread(void) { return &Thread; }
-static void KeWaitForSingleObject(KMUTEX *M, int a, int b, int c, PVOID d)
-{
-    (void)a; (void)b; (void)c; (void)d;
-    ASSERT(M->OwnerThread == NULL);
-    M->OwnerThread = &Thread;
-}
-static void KeReleaseMutex(KMUTEX *M, int Wait) { (void)Wait; ASSERT(M->OwnerThread == &Thread); M->OwnerThread = NULL; }
-#define Executive 0
-#define KernelMode 0
-static PVOID ExAllocatePoolZero(int Type, size_t Size, ULONG Tag) { (void)Type; (void)Tag; Allocations++; return calloc(1, Size); }
-static void ExFreePoolWithTag(PVOID P, ULONG Tag) { (void)Tag; Allocations--; free(P); }
-static void InitializeListHead(PLIST_ENTRY H) { H->Flink = H->Blink = H; }
-static int IsListEmpty(PLIST_ENTRY H) { return H->Flink == H; }
-static void InsertTailList(PLIST_ENTRY H, PLIST_ENTRY E) { E->Flink = H; E->Blink = H->Blink; H->Blink->Flink = E; H->Blink = E; }
-static PLIST_ENTRY RemoveHeadList(PLIST_ENTRY H) { PLIST_ENTRY E = H->Flink; H->Flink = E->Flink; E->Flink->Blink = H; return E; }
-static void GpioCxAcquireBankLock(PGPIOCLX_DEVICE_CONTEXT Device, BANK_ID Bank) { (void)Device; (void)Bank; }
-static void GpioCxReleaseBankLock(PGPIOCLX_DEVICE_CONTEXT Device, BANK_ID Bank) { (void)Device; (void)Bank; }
 
 static int Connects, Disconnects, Reads, Writes, InterfaceDisconnects;
 static GPIO_CONNECT_IO_PINS_MODE LastConnectMode;
@@ -127,26 +19,36 @@ static PIN_NUMBER LastConnectPin;
 static int LastPreserve;
 static ULONG64 LastSet, LastClear, PinState;
 
-static NTSTATUS ConnectIoPins(PVOID C, GPIO_CONNECT_IO_PINS_PARAMETERS *P)
+static NTSTATUS
+ConnectIoPins(PVOID C, GPIO_CONNECT_IO_PINS_PARAMETERS *P)
 {
-    (void)C;
     Connects++;
     LastConnectMode = P->ConnectMode;
     LastBank = P->BankId;
     LastConnectPin = P->PinNumberTable[0];
     return STATUS_SUCCESS;
 }
-static NTSTATUS DisconnectIoPins(PVOID C, GPIO_DISCONNECT_IO_PINS_PARAMETERS *P)
+
+static NTSTATUS
+DisconnectIoPins(PVOID C, GPIO_DISCONNECT_IO_PINS_PARAMETERS *P)
 {
-    (void)C;
     Disconnects++;
     LastPreserve = P->DisconnectFlags.PreserveConfiguration;
     return STATUS_SUCCESS;
 }
-static NTSTATUS ReadPins(PVOID C, GPIO_READ_PINS_MASK_PARAMETERS *P) { (void)C; Reads++; LastBank = P->BankId; *P->PinValues = PinState; return STATUS_SUCCESS; }
-static NTSTATUS WritePins(PVOID C, GPIO_WRITE_PINS_MASK_PARAMETERS *P)
+
+static NTSTATUS
+ReadPins(PVOID C, GPIO_READ_PINS_MASK_PARAMETERS *P)
 {
-    (void)C;
+    Reads++;
+    LastBank = P->BankId;
+    *P->PinValues = PinState;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+WritePins(PVOID C, GPIO_WRITE_PINS_MASK_PARAMETERS *P)
+{
     Writes++;
     LastBank = P->BankId;
     LastSet = P->SetMask;
@@ -157,52 +59,44 @@ static NTSTATUS WritePins(PVOID C, GPIO_WRITE_PINS_MASK_PARAMETERS *P)
 static int TableReads, TableWrites;
 static UCHAR TablePins;
 
-static NTSTATUS ReadPinTable(PVOID C, GPIO_READ_PINS_PARAMETERS *P)
+static NTSTATUS
+ReadPinTable(PVOID C, GPIO_READ_PINS_PARAMETERS *P)
 {
-    (void)C;
     TableReads++;
     LastBank = P->BankId;
     LastConnectPin = P->PinNumberTable[0];
-    ASSERT(P->PinCount == 1 && P->Flags.WriteConfiguredPins);
+    HOST_CHECK(P->PinCount == 1 && P->Flags.WriteConfiguredPins);
     *(UCHAR *)P->Buffer = TablePins;
     return STATUS_SUCCESS;
 }
-static NTSTATUS WritePinTable(PVOID C, GPIO_WRITE_PINS_PARAMETERS *P)
+
+static NTSTATUS
+WritePinTable(PVOID C, GPIO_WRITE_PINS_PARAMETERS *P)
 {
-    (void)C;
     TableWrites++;
     LastBank = P->BankId;
     LastConnectPin = P->PinNumberTable[0];
-    ASSERT(P->PinCount == 1);
+    HOST_CHECK(P->PinCount == 1);
     TablePins = *(UCHAR *)P->Buffer;
     return STATUS_SUCCESS;
 }
 
-#include "gpioclx_region_code.h"
-
 static ACPI_GPIO_REGION_ACCESS *ConnectedAccess;
 static PVOID ConnectedContext;
-static NTSTATUS RegionConnect(PVOID Context, ACPI_GPIO_REGION_ACCESS *Access, PVOID AccessContext)
+
+static NTSTATUS NTAPI
+RegionConnect(PVOID Context, PACPI_GPIO_REGION_ACCESS Access, PVOID AccessContext)
 {
-    (void)Context;
     ConnectedAccess = Access;
     ConnectedContext = AccessContext;
     return STATUS_SUCCESS;
 }
-static VOID RegionDisconnect(PVOID Context)
-{
-    (void)Context;
-    InterfaceDisconnects++;
-    ASSERT(Disconnects == 0);
-}
 
-static void Check(int Condition, const char *What)
+static VOID NTAPI
+RegionDisconnect(PVOID Context)
 {
-    if (!Condition)
-    {
-        printf("FAIL %s: %s\n", Scenario, What);
-        exit(1);
-    }
+    InterfaceDisconnects++;
+    HOST_CHECK(Disconnects == 0);
 }
 
 /* An ACPI GpioIo descriptor (ACPI 6.5, 6.4.3.8.1) consuming pins of \\_SB.GPIO */
@@ -238,21 +132,24 @@ static ULONG GpioIo(UCHAR *Out, const USHORT *Pins, ULONG Count, USHORT Restrict
     return (ULONG)(p - Out);
 }
 
-int main(void)
+int
+main(void)
 {
     static const USHORT PrmuPins[] = { 0x68 }, Prs1Pins[] = { 0x1E, 0x1F }, InputPins[] = { 0x20 };
     UCHAR Prmu[64], Prs1[64], Input[64];
     const ULONG PrmuLength = GpioIo(Prmu, PrmuPins, 1, 0);
     const ULONG Prs1Length = GpioIo(Prs1, Prs1Pins, 2, 0);
     const ULONG InputLength = GpioIo(Input, InputPins, 1, 1);
-    static GPIO_CLIENT_REGISTRATION_PACKET Packet = { ConnectIoPins, DisconnectIoPins, ReadPins, WritePins, ReadPinTable, WritePinTable };
-    static struct { PVOID Context; } Controller;
-    GPIOCLX_DEVICE_CONTEXT Device;
+    static GPIO_CLIENT_REGISTRATION_PACKET Packet = {
+        .CLIENT_ConnectIoPins = ConnectIoPins, .CLIENT_DisconnectIoPins = DisconnectIoPins,
+        .CLIENT_ReadGpioPinsUsingMask = ReadPins, .CLIENT_WriteGpioPinsUsingMask = WritePins };
+    static GPIOCLX_CONTROLLER Controller;
+    static GPIOCLX_DEVICE_CONTEXT Device;
+    unsigned Before = HostPoolAllocations - HostPoolFrees;
     ULONG64 Value;
 
-    memset(&Device, 0, sizeof(Device));
     Device.Packet = &Packet;
-    Device.Controller = (void *)&Controller;
+    Device.Controller = &Controller;
     Device.Info.TotalPins = 256;
     Device.Info.NumberOfPinsPerBank = 32;
     Device.Info.Flags.FormatIoRequestsAsMasks = 1;
@@ -262,6 +159,7 @@ int main(void)
     Device.RegionInterface.Connect = RegionConnect;
     Device.RegionInterface.Disconnect = RegionDisconnect;
     InitializeListHead(&Device.RegionConnections);
+    KeInitializeMutex(&Device.RegionLock, 0);
 
     Scenario = "controller start";
     GpioCxConnectRegion(&Device);
@@ -310,6 +208,8 @@ int main(void)
 
     Scenario = "controller that takes pin tables";
     Device.Info.Flags.FormatIoRequestsAsMasks = 0;
+    Packet.CLIENT_ReadGpioPins = ReadPinTable;
+    Packet.CLIENT_WriteGpioPins = WritePinTable;
     Value = 1;
     Check(ConnectedAccess(ConnectedContext, TRUE, Prmu, PrmuLength, 0, 1, &Value) == STATUS_SUCCESS, "write failed");
     Check(TableWrites == 1 && TablePins == 1 && LastBank == 3 && LastConnectPin == 8, "pin table not written");
@@ -317,16 +217,14 @@ int main(void)
     Check(ConnectedAccess(ConnectedContext, FALSE, Prmu, PrmuLength, 0, 1, &Value) == STATUS_SUCCESS, "read failed");
     Check(TableReads == 1 && Value == 1, "pin table not read back");
     Check(Reads == 2 && Writes == 2, "pin masks used");
-    Device.Info.Flags.FormatIoRequestsAsMasks = 1;
 
     Scenario = "controller stop";
     GpioCxDisconnectRegion(&Device);
     Check(InterfaceDisconnects == 1 && !Device.RegionConnected, "handler not removed first");
     Check(Disconnects == 2 && LastPreserve, "connections not released with their configuration kept");
-    Check(IsListEmpty(&Device.RegionConnections) && Allocations == 0, "connections leaked");
+    Check(IsListEmpty(&Device.RegionConnections) && HostPoolAllocations - HostPoolFrees == Before, "connections leaked");
     GpioCxDisconnectRegion(&Device);
     Check(InterfaceDisconnects == 1, "disconnected twice");
 
-    printf("PASS\n");
-    return 0;
+    return HOST_CHECK_DONE();
 }

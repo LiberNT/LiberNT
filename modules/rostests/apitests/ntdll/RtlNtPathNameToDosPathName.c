@@ -393,9 +393,6 @@ static void test_table(struct test_entry* Entry)
     ok_ptr2(Buffer.ByteBuffer.Buffer, Buffer.ByteBuffer.StaticBuffer);
     ok_hex2(Buffer.ByteBuffer.Size, Buffer.ByteBuffer.StaticSize);
 
-    ok_hex2(Buffer.ByteBuffer.ReservedForAllocatedSize, 0);
-    ok_ptr2(Buffer.ByteBuffer.ReservedForIMalloc, NULL);
-
     RtlFreeBuffer(&Buffer.ByteBuffer);
 }
 

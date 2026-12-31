@@ -1,4 +1,5 @@
 
+add_subdirectory(appcertdll)
 add_subdirectory(appinitdll)
 add_subdirectory(actctxdep)
 add_subdirectory(consoleversion)
@@ -10,9 +11,42 @@ add_subdirectory(werhandler)
 add_message_headers(ANSI FormatMessage.mc)
 
 list(APPEND SOURCE
+    ActCtxInformation.c
+    AppCompatCache.c
+    CodePageInfo.c
+    ComputerNames.c
+    DateAltCalendar.c
+    DosDevices.c
+    ErrorModes.c
+    FileApisCodePage.c
+    FileIdentity.c
+    FileInformationClasses.c
+    FileOperations.c
+    FinalPathDevices.c
+    FormatLimits.c
+    MemoryAndTopology.c
+    FileMappingAccess.c
+    ModuleFunctions.c
+    NamedPipeParameters.c
+    HandleFunctions.c
+    InformationClasses.c
+    NameErrors.c
+    NlsEnumerations.c
+    ProcessCertification.c
+    ProcessFunctions.c
+    ProcessImageAlias.c
+    ProcessPrograms.c
+    RaiseExceptionRecord.c
+    RtlActCtxParameters.c
+    StartupFunctions.c
+    SyncObjectParameters.c
+    PathFunctions.c
     CheckForReadOnlyResource.c
     CommReadTimeout.c
+    ConsoleUnicodeInput.c
+    ConsoleWindowClass.c
     DelayLoadFailureHook.c
+    GetCurrentThreadStackLimits.c
     HeapGrowInPlace.c
     IsDeveloperModeEnabled.c
     IsEnclaveTypeSupported.c
@@ -33,13 +67,19 @@ list(APPEND SOURCE
     ActCtxDependencyVersions.c
     AlternateComputerNames.c
     ReplacePartitionUnit.c
+    SystemMessages.c
     TerminateProcessOnMemoryExhaustion.c
+    ThreadActCtx.c
+    ThreadDescriptionLength.c
+    TimeZones.c
     UncachedReadAfterGrowth.c
     UniversalThunks.c
     LoadAppInitDlls.c
     ComPlusPackageInstallStatus.c
     IntegratedDisplaySize.c
     Mailslot.c
+    ThreadStacks.c
+    ThreadFunctions.c
     GlobalMemoryStatusVirtual.c
     MessageWaitingIndicator.c
     TermsrvAppInstallMode.c
@@ -50,6 +90,8 @@ list(APPEND SOURCE
     ApiSetCoreSynch.c
     ApplicationRecovery.c
     ApplicationRestart.c
+    AtomNames.c
+    SmallObjects.c
     AuditAlarmApis.c
     BaseSetLastNTError.c
     BaseThreadInitThunk.c
@@ -75,6 +117,7 @@ list(APPEND SOURCE
     ConsoleHostStart.c
     ConsoleInputSignal.c
     ConsoleManifestVersion.c
+    CompletionResults.c
     ConsoleNotConsoleHandle.c
     ConsoleRepaintRate.c
     ConsoleRequestStress.c
@@ -90,12 +133,16 @@ list(APPEND SOURCE
     ConsoleVirtualTerminal.c
     CopyContext.c
     CopyFile.c
+    UnstartedThreadExit.c
     VerifyPackageNames.c
+    VerifyVersion.c
+    VolumeNames.c
     ZeroFillExtend.c
     OplockCreate.c
     OplockFilter.c
     OplockLevel2Break.c
     CopyFileProgress.c
+    CopyFileRestart.c
     CopyFileSharing.c
     CpuSetsApi.c
     CreateAfterMissingName.c
@@ -109,8 +156,10 @@ list(APPEND SOURCE
     BatchShellPath.c
     JobCloseAssign.c
     ProcessIdToSessionId.c
+    ProcessInitModuleName.c
     ProcessImageRename.c
     PipeRelisten.c
+    PipeTransactMoreData.c
     PipeZeroLengthRead.c
     WaitNamedPipeName.c
     DefaultActCtx.c
@@ -119,6 +168,7 @@ list(APPEND SOURCE
     DeviceIoControl.c
     DiskAttributes.c
     DiskDumpRequests.c
+    RawDiskPosition.c
     DiskSignatureCollision.c
     EmulatedProcess.c
     DispatcherStress.c
@@ -134,11 +184,16 @@ list(APPEND SOURCE
     EnumDateTimeFormats.c
     EnumSystemCodePages.c
     EventLogMessages.c
+    EnvironmentBlock.c
+    ExpandEnvironmentStrings.c
     FindActCtxSectionStringW.c
     FileStorageInfo.c
     FileIoOverlappedRange.c
+    FileNames.c
+    FileTransfer.c
     FindFileNames.c
     FileInfoByHandleEx.c
+    FileMetadata.c
     FileObjectId.c
     FiberFloatSwitch.c
     FindFiles.c
@@ -177,11 +232,14 @@ list(APPEND SOURCE
     HeapLowFragmentation.c
     HighResolutionTimerClock.c
     HeapSummary.c
+    HardLinks.c
+    Hfile.c
     IdleClockAccounting.c
     InitOnce.c
     interlck.c
     IoCompletion.c
     CancelIoEx.c
+    CancelWaitingOpen.c
     CreateProcessParameters.c
     IsDBCSLeadByteEx.c
     JapaneseCalendar.c
@@ -201,8 +259,10 @@ list(APPEND SOURCE
     OpenFileModes.c
     LoaderLock.c
     PagingFileOpen.c
+    ChildProcessPolicy.c
     ProcessMitigationPolicy.c
     PriorityBoost.c
+    WakePriority.c
     QuantumRoundRobin.c
     RegisterWaitPeriodic.c
     VirtualUnlock.c
@@ -233,6 +293,7 @@ list(APPEND SOURCE
     LocaleNameToLCID.c
     lstrcpynW.c
     lstrlen.c
+    StringApi.c
     MaximumProcessorCount.c
     MulDiv.c
     MuiResources.c
@@ -317,6 +378,7 @@ list(APPEND SOURCE
     SleepZeroPriority.c
     SwitchToThreadPriority.c
     QueryInterruptTimePrecise.c
+    QueryPerformanceCounter.c
     ProcessAffinityQueued.c
     SwitchToThreadRoundRobin.c
     YieldStealSwitch.c
@@ -324,6 +386,7 @@ list(APPEND SOURCE
     ThreadPreferredUILanguages.c
     LocaleDisplayName.c
     ProcessPowerThrottling.c
+    TimerPeriodRequests.c
     TimerResolutionSleep.c
     ThreadContextInCallback.c
     TransactedFileApis.c
@@ -336,6 +399,7 @@ list(APPEND SOURCE
     WaitForMultipleObjects.c
     WakeIdleProcessor.c
     WorkItemException.c
+    WorkItemLoaderLock.c
     WerRegisterFile.c
     WerRegistration.c
     WerReporting.c
@@ -357,6 +421,7 @@ list(APPEND PCH_SKIP_SOURCE
     ../advapi32/svchlp.c
     FileSecurityCache.c
     MapViewOfFile3.c
+    SmartIoctl.c
     TokenExports.c
     testlist.c)
 

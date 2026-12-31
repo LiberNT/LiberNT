@@ -57,7 +57,7 @@ AddDeviceInternal(IN PDRIVER_OBJECT DriverObject,
     DeviceExtension->Common.IsFDO = TRUE;
     DeviceExtension->Common.PnpState = dsStopped;
 
-    DeviceExtension->PortNumber = IoGetConfigurationInformation()->ParallelCount++;
+    DeviceExtension->PortNumber = InterlockedIncrement((PLONG)&IoGetConfigurationInformation()->ParallelCount) - 1;
     DeviceExtension->Pdo = Pdo;
 
     Status = IoAttachDeviceToDeviceStackSafe(Fdo,

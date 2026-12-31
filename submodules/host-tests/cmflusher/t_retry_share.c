@@ -5,20 +5,21 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "fixture.h"
+#include "flusher.h"
 
 int main(void)
 {
-    int i, Pass;
+    ULONG i, Pass;
+
     Scenario = "a recovered hive progresses under steady healthy writes";
     ResetWorld();
     for (i = 0; i < 7; i++)
     {
-        AddHive(i, 5, 0);
-        WriteOutcome[i] = 0;
+        AddHive(i, 5, FALSE);
+        WriteFails[i] = FALSE;
     }
-    AddHive(7, 5, 1);
-    WriteOutcome[7] = 0;
+    AddHive(7, 5, TRUE);
+    WriteFails[7] = FALSE;
     Hives[7].DiskFileBad = 1;
     for (Pass = 0; Pass < 8; Pass++)
     {
@@ -32,11 +33,11 @@ int main(void)
     Scenario = "a recovered second retry advances under continuous healthy writes";
     ResetWorld();
     for (i = 0; i < 7; ++i)
-        AddHive(i, 5, 0);
-    AddHive(7, 5, 1);
-    AddHive(8, 5, 1);
-    WriteOutcome[7] = 1;
-    WriteOutcome[8] = 0;
+        AddHive(i, 5, FALSE);
+    AddHive(7, 5, TRUE);
+    AddHive(8, 5, TRUE);
+    WriteFails[7] = TRUE;
+    WriteFails[8] = FALSE;
     for (Pass = 0; Pass < 12; ++Pass)
     {
         for (i = 0; i < 7; ++i)
@@ -50,15 +51,15 @@ int main(void)
     ResetWorld();
     for (i = 0; i < 7; i++)
     {
-        AddHive(i, 5, 0);
-        WriteOutcome[i] = 0;
+        AddHive(i, 5, FALSE);
+        WriteFails[i] = FALSE;
     }
-    AddHive(7, 5, 1);
-    WriteOutcome[7] = 0;
+    AddHive(7, 5, TRUE);
+    WriteFails[7] = FALSE;
     for (i = 8; i < 15; i++)
     {
-        AddHive(i, 5, 0);
-        WriteOutcome[i] = 0;
+        AddHive(i, 5, FALSE);
+        WriteFails[i] = FALSE;
     }
     for (Pass = 0; Pass < 16; Pass++)
     {
@@ -75,10 +76,10 @@ int main(void)
 
     Scenario = "a persistent retry cannot restart the healthy scan each pass";
     ResetWorld();
-    AddHive(0, 1, 1);
-    WriteOutcome[0] = 1;
+    AddHive(0, 1, TRUE);
+    WriteFails[0] = TRUE;
     for (i = 1; i <= CMP_LAZY_FLUSH_HIVES; i++)
-        AddHive(i, 1, 0);
+        AddHive(i, 1, FALSE);
     for (Pass = 0; Pass < 2; Pass++)
     {
         for (i = 1; i < CMP_LAZY_FLUSH_HIVES; i++)
@@ -87,5 +88,5 @@ int main(void)
     }
     CHECK(LazyAttempts[0] == 2);
     CHECK(Hives[CMP_LAZY_FLUSH_HIVES].Hive.DirtyCount == 0);
-    return 0;
+    return HOST_CHECK_DONE();
 }

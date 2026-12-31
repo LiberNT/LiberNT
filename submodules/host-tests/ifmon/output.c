@@ -5,58 +5,25 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdarg.h>
-#include <stdint.h>
-#include <string.h>
-#include <wchar.h>
-#include "../hostwdk/include/hostcheck.h"
-#include "interfaceres.h"
+#include <windef.h>
+#include <winbase.h>
+#include <initguid.h>
+#include "dll/win32/ifmon/interface.c"
+#define HOST_OWN_HEAP
+#include <hostkernel32.h>
 
-typedef int BOOL;
-typedef uint32_t DWORD, *PDWORD, UINT;
-typedef wchar_t WCHAR, *LPWSTR, *PWSTR;
-typedef const wchar_t *LPCWSTR, *PCWSTR;
-typedef const void *LPCVOID;
-typedef void *HDEVINFO;
-typedef struct { DWORD cbSize; } SP_DEVINFO_DATA;
-#define VOID void
-#define WINAPI
-#define _In_
-#define _Inout_
-#define _Out_
-#define FALSE 0
-#define TRUE 1
-#define UNICODE_NULL L'\0'
-#define ERROR_SUCCESS 0
-#define ERROR_NOT_ENOUGH_MEMORY 8
-#define ERROR_WRITE_FAULT 29
-#define ERROR_RESOURCE_NAME_NOT_FOUND 1814
-#define INVALID_HANDLE_VALUE ((void *)-1)
-#define hDllInstance NULL
-#define CopyMemory memcpy
-#define PreprocessCommand(...) ERROR_SUCCESS
-#define SetupDiGetClassDevsW(...) (&DeviceSets)
-#define SetupDiDestroyDeviceInfoList(Set) (++Destroyed)
-#define SetupDiEnumDeviceInfo(Set, Index, Device) ((Index) < 1)
-#define GetLastError() ERROR_WRITE_FAULT
-#define PrintMessage(...) (FailedPrint != NewLine)
-#define HeapAlloc(Heap, Flags, Size) Allocate(Size)
-#define HeapFree(Heap, Flags, Pointer) (Outstanding--, free(Pointer))
-#ifndef _WIN32
-#define _wcsicmp wcscasecmp
-#endif
-#include "tag-types.h"
+#define DEVICES ((HDEVINFO)(ULONG_PTR)7)
+#define CLASS_KEY ((HKEY)(ULONG_PTR)8)
 
-unsigned int HostChecks, HostCheckFailures;
+HINSTANCE hDllInstance;
 static UINT Missing, FailedPrint, FailAt, Allocations, Outstanding, Destroyed, Rows, Diagnostics;
-static const UINT NewLine = UINT32_MAX;
-static int DeviceSets;
+static BOOL KeyOpen;
+static const UINT NewLine = MAXDWORD;
 
-struct _LAN_INTERFACE;
-static BOOL ReadLanInterface(HDEVINFO Set, SP_DEVINFO_DATA *Device, struct _LAN_INTERFACE *Row);
+HANDLE WINAPI GetProcessHeap(void) { return NULL; }
 
-static void *
-Allocate(size_t Size)
+LPVOID WINAPI
+HeapAlloc(HANDLE Heap, DWORD Flags, SIZE_T Size)
 {
     if (++Allocations == FailAt)
         return NULL;
@@ -64,50 +31,137 @@ Allocate(size_t Size)
     return malloc(Size);
 }
 
-static int
-LoadStringW(void *Module, UINT Id, PWSTR Buffer, int Size)
+BOOL WINAPI
+HeapFree(HANDLE Heap, DWORD Flags, LPVOID Memory)
 {
-    static const WCHAR Word[] = {L'x', L'y'};
+    Outstanding--;
+    free(Memory);
+    return TRUE;
+}
 
+DWORD WINAPI GetLastError(void) { return ERROR_WRITE_FAULT; }
+
+HDEVINFO WINAPI
+SetupDiGetClassDevsW(const GUID *Class, PCWSTR Enumerator, HWND Window, DWORD Flags)
+{
+    HOST_CHECK(!memcmp(Class, &GUID_DEVCLASS_NET, sizeof(*Class)) && Flags == DIGCF_PRESENT);
+    return DEVICES;
+}
+
+BOOL WINAPI
+SetupDiEnumDeviceInfo(HDEVINFO Set, DWORD Index, PSP_DEVINFO_DATA Device)
+{
+    HOST_CHECK(Set == DEVICES && Device->cbSize == sizeof(*Device));
+    return Index < 1;
+}
+
+BOOL WINAPI
+SetupDiDestroyDeviceInfoList(HDEVINFO Set)
+{
+    HOST_CHECK(Set == DEVICES);
+    Destroyed++;
+    return TRUE;
+}
+
+HKEY WINAPI
+SetupDiOpenDevRegKey(HDEVINFO Set, PSP_DEVINFO_DATA Device, DWORD Scope, DWORD Profile, DWORD Type, REGSAM Access)
+{
+    HOST_CHECK(Set == DEVICES && Scope == DICS_FLAG_GLOBAL && Type == DIREG_DRV && !KeyOpen);
+    KeyOpen = TRUE;
+    return CLASS_KEY;
+}
+
+LSTATUS WINAPI
+RegQueryValueExW(HKEY Key, LPCWSTR Name, LPDWORD Reserved, LPDWORD Type, LPBYTE Data, LPDWORD Size)
+{
+    static const WCHAR Instance[] = L"{00112233-4455-6677-8899-AABBCCDDEEFF}";
+
+    HOST_CHECK(Key == CLASS_KEY && KeyOpen);
+    if (wcscmp(Name, L"NetCfgInstanceId"))
+        return ERROR_FILE_NOT_FOUND;
+    HOST_CHECK(*Size >= sizeof(Instance));
+    memcpy(Data, Instance, sizeof(Instance));
+    *Size = sizeof(Instance);
+    *Type = REG_SZ;
+    return ERROR_SUCCESS;
+}
+
+LSTATUS WINAPI
+RegCloseKey(HKEY Key)
+{
+    HOST_CHECK(Key == CLASS_KEY && KeyOpen);
+    KeyOpen = FALSE;
+    return ERROR_SUCCESS;
+}
+
+HRESULT WINAPI
+CLSIDFromString(LPCOLESTR Text, LPCLSID Guid)
+{
+    HOST_CHECK(Text[0] == L'{' && lstrlenW(Text) == 38);
+    memset(Guid, 0x11, sizeof(*Guid));
+    return NOERROR;
+}
+
+DWORD WINAPI
+NhGetInterfaceNameFromGuid(const GUID *Guid, PWCHAR Name, PULONG Size, DWORD Index, DWORD Friendly)
+{
+    lstrcpyW(Name, L"Ethernet");
+    return ERROR_SUCCESS;
+}
+
+NETIO_STATUS WINAPI ConvertInterfaceGuidToLuid(const GUID *Guid, PNET_LUID Luid) { return NO_ERROR; }
+
+NETIO_STATUS WINAPI
+GetIfEntry2(PMIB_IF_ROW2 Row)
+{
+    Row->AdminStatus = NET_IF_ADMIN_STATUS_UP;
+    Row->MediaConnectState = MediaConnectStateConnected;
+    return NO_ERROR;
+}
+
+DWORD WINAPI
+PreprocessCommand(HANDLE Module, LPWSTR *Arguments, DWORD Current, DWORD Count, TAG_TYPE *Tags, DWORD TagCount, DWORD Required,
+                  DWORD MaximumTags, DWORD *Types)
+{
+    return ERROR_SUCCESS;
+}
+
+INT WINAPI
+LoadStringW(HINSTANCE Module, UINT Id, LPWSTR Buffer, INT Size)
+{
+    static const WCHAR Word[] = { L'x', L'y' };
+
+    HOST_CHECK(!Size);
     *(PCWSTR *)Buffer = Word;
     return Id == Missing ? 0 : 2;
 }
 
-static DWORD
-PrintMessageFromModule(void *Module, DWORD Id, ...)
+DWORD CDECL
+PrintMessage(LPCWSTR Message, ...)
+{
+    return FailedPrint != NewLine;
+}
+
+DWORD CDECL
+PrintMessageFromModule(HANDLE Module, DWORD Id, ...)
 {
     if (Id == FailedPrint)
         return 0;
     if (Id == IDS_IFCTX_DETAILS || Id == IDS_IFCTX_ROW)
     {
-        va_list Args;
+        va_list Arguments;
         UINT Index;
 
-        va_start(Args, Id);
+        va_start(Arguments, Id);
         for (Index = 0; Index < 3; Index++)
-        {
-            PWSTR Text = va_arg(Args, PWSTR);
-            HOST_CHECK(wcscmp(Text, L"xy") == 0);
-        }
-        PWSTR Name = va_arg(Args, PWSTR);
-        HOST_CHECK(wcscmp(Name, L"Ethernet") == 0);
-        va_end(Args);
+            HOST_CHECK(!wcscmp(va_arg(Arguments, PWSTR), L"xy"));
+        HOST_CHECK(!wcscmp(va_arg(Arguments, PWSTR), L"Ethernet"));
+        va_end(Arguments);
         Rows++;
     }
     if (Id == IDS_IFCTX_NOT_REGISTERED)
         Diagnostics++;
     return 1;
-}
-
-#include "show-interface.h"
-
-static BOOL
-ReadLanInterface(HDEVINFO Set, SP_DEVINFO_DATA *Device, PLAN_INTERFACE Row)
-{
-    wcscpy(Row->Name, L"Ethernet");
-    Row->AdminState = IDS_IFCTX_ENABLED;
-    Row->ConnectState = IDS_IFCTX_CONNECTED;
-    return TRUE;
 }
 
 static void
@@ -126,11 +180,12 @@ TestOutput(BOOL Named, UINT MissingId, UINT FailAllocation, UINT FailMessage, DW
                    Named, Missing, FailAt, FailedPrint, Error);
     HOST_CHECK(Rows == (Expected == ERROR_SUCCESS || FailMessage == NewLine));
     HOST_CHECK(Diagnostics == 0);
-    HOST_CHECK(Outstanding == 0);
+    HOST_CHECK(Outstanding == 0 && !KeyOpen);
     HOST_CHECK(Destroyed == (FailAt != 1));
 }
 
-int main(void)
+int
+main(void)
 {
     BOOL Named;
     UINT Index;

@@ -652,6 +652,10 @@ typedef NTSTATUS (NTAPI *PDXGMMS2_VIDMM_RESERVE)(_In_ DXGMMS2_VIDMM_HANDLE VidMm
  * than overlap an existing placement. */
 typedef NTSTATUS (NTAPI *PDXGMMS2_VIDMM_RESERVE_FIXED)(_In_ DXGMMS2_VIDMM_HANDLE VidMm, _In_ ULONG SegmentIndex, _In_ ULONGLONG Offset, _In_ const DXGMMS2_VIDMM_RESERVE_INFO_V1 *Info);
 typedef NTSTATUS (NTAPI *PDXGMMS2_VIDMM_RELEASE)(_In_ DXGMMS2_VIDMM_HANDLE VidMm, _In_ ULONG SegmentIndex, _In_ ULONGLONG OwnerCookie);
+/* Takes a placement from its owner and keeps the space out of use until
+ * ReleaseHeldPlacements reports the fence, because the GPU may still write it. */
+typedef NTSTATUS (NTAPI *PDXGMMS2_VIDMM_HOLD)(_In_ DXGMMS2_VIDMM_HANDLE VidMm, _In_ ULONG SegmentIndex, _In_ ULONGLONG OwnerCookie, _In_ ULONG FenceId);
+typedef ULONG    (NTAPI *PDXGMMS2_VIDMM_RELEASE_HELD)(_In_ DXGMMS2_VIDMM_HANDLE VidMm, _In_ ULONG FinishedFenceId, _In_ BOOLEAN All);
 typedef NTSTATUS (NTAPI *PDXGMMS2_VIDMM_SET_RANGE_STATE)(_In_ DXGMMS2_VIDMM_HANDLE VidMm, _In_ ULONG SegmentIndex, _In_ ULONGLONG OwnerCookie, _In_ LONG Priority, _In_ ULONG Flags);
 typedef NTSTATUS (NTAPI *PDXGMMS2_VIDMM_QUERY_SEGMENT)(_In_ DXGMMS2_VIDMM_HANDLE VidMm, _In_ ULONG SegmentIndex, _Inout_ DXGMMS2_VIDMM_SEGMENT_STATUS_V1 *Status);
 typedef BOOLEAN  (NTAPI *PDXGMMS2_VIDMM_FIND_VICTIM)(_In_ DXGMMS2_VIDMM_HANDLE VidMm, _In_ ULONG SegmentIndex, _In_ ULONG ExcludeFlags, _Out_ PULONGLONG OutOwnerCookie);
@@ -676,6 +680,8 @@ typedef struct _DXGMMS2_VIDMM_INTERFACE_V1
     PDXGMMS2_VIDMM_RESERVE_FIXED ReserveFixedPlacement;
     PDXGMMS2_VIDMM_FIND_MOVABLE_REGION FindMovableRegion;
     PDXGMMS2_VIDMM_RELOCATE RelocatePlacement;
+    PDXGMMS2_VIDMM_HOLD HoldPlacement;
+    PDXGMMS2_VIDMM_RELEASE_HELD ReleaseHeldPlacements;
 } DXGMMS2_VIDMM_INTERFACE_V1, *PDXGMMS2_VIDMM_INTERFACE_V1;
 
 typedef NTSTATUS (NTAPI *PDXGMMS2_QUERY_VIDMM_INTERFACE)(_In_ DXGMMS2_ADAPTER_HANDLE Adapter, _Inout_ DXGMMS2_VIDMM_INTERFACE_V1 *VidMmInterface);

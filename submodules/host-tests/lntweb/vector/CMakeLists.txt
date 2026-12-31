@@ -3,7 +3,7 @@
 # PURPOSE:     plutovg under the address sanitizer
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-set(PLUTOVG_DIR ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/plutovg)
+set(PLUTOVG_DIR ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/plutovg)
 file(GLOB PLUTOVG_SOURCES CONFIGURE_DEPENDS ${PLUTOVG_DIR}/source/*.c)
 add_executable(lntweb_vector vector-test.c ${PLUTOVG_SOURCES})
 target_include_directories(lntweb_vector PRIVATE ${PLUTOVG_DIR}/include)

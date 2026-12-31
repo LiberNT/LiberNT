@@ -1,5 +1,5 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/ntos/include)
+include_directories(${LIBERNT_SOURCE_DIR}/ntos/include)
 add_definitions(-D_VIDEOPORT_)
 spec2def(videoprt.sys videoprt.spec ADD_IMPORTLIB)
 
@@ -45,4 +45,4 @@ set_module_type(videoprt kernelmodedriver)
 target_link_libraries(videoprt ${PSEH_LIB})
 add_importlibs(videoprt ntoskrnl hal wmilib)
 add_pch(videoprt videoprt.h "${PCH_SKIP_SOURCE}")
-add_cd_file(TARGET videoprt DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET videoprt DESTINATION libernt/system32/drivers FOR all)

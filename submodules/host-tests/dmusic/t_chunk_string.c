@@ -5,74 +5,50 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "dll/directx/wine/dmusic/dmobject.c"
+#include <hostwine.h>
 
-typedef int HRESULT;
-typedef unsigned int ULONG, DWORD;
-typedef unsigned short WCHAR;
-typedef struct { ULONG Left; } IStream;
+static ULONG Left;
 
-struct chunk_entry
+static HRESULT WINAPI Read(IStream *Stream, void *Buffer, ULONG Size, ULONG *Done)
 {
-    DWORD size;
-};
-
-#define S_OK 0
-#define S_FALSE 1
-#define E_FAIL ((HRESULT)0x80004005)
-#define FAILED(Result) ((Result) < 0)
-#define min(a, b) ((a) < (b) ? (a) : (b))
-
-static int Failures;
-
-#define CHECK(Condition)                                                                                               \
-    do                                                                                                                 \
-    {                                                                                                                  \
-        if (!(Condition))                                                                                              \
-        {                                                                                                              \
-            fprintf(stderr, "%s:%d: %s, text %u, buffer %u\n", __FILE__, __LINE__, #Condition, Text, Size);            \
-            Failures++;                                                                                                \
-        }                                                                                                              \
-    } while (0)
-
-static HRESULT IStream_Read(IStream *Stream, void *Buffer, ULONG Size, ULONG *Read)
-{
-    *Read = min(Size, Stream->Left);
-    memset(Buffer, 'a', *Read);
-    Stream->Left -= *Read;
+    *Done = min(Size, Left);
+    memset(Buffer, 'a', *Done);
+    Left -= *Done;
     return S_OK;
 }
 
-#include "dmusic_chunk_code.h"
-
 int main(void)
 {
+    static IStreamVtbl Functions = {.Read = Read};
+    IStream Stream = {&Functions};
     ULONG Text, Size, Length;
 
     for (Size = 0; Size <= 40; Size++)
     {
         for (Text = 0; Text <= 44; Text++)
         {
-            struct chunk_entry Chunk = {Text};
-            IStream Stream = {Text};
+            struct chunk_entry Chunk = {.size = Text};
             WCHAR *Buffer = malloc(Size);
-            HRESULT Result = stream_chunk_get_wstr(&Stream, &Chunk, Buffer, Size);
+            HRESULT Result;
 
+            Left = Text;
+            Result = stream_chunk_get_wstr(&Stream, &Chunk, Buffer, Size);
             if (Size < sizeof(WCHAR))
             {
-                CHECK(FAILED(Result));
+                HOST_CHECK_MSG(FAILED(Result), "text %u, buffer %u", (unsigned)Text, (unsigned)Size);
             }
             else
             {
-                CHECK(Result == (Text <= Size ? S_OK : S_FALSE));
+                HOST_CHECK_MSG(Result == (Text <= Size ? S_OK : S_FALSE), "text %u, buffer %u", (unsigned)Text, (unsigned)Size);
                 for (Length = 0; Length < Size / sizeof(WCHAR) && Buffer[Length]; Length++)
                     ;
-                CHECK(Length == min(Text, Size - sizeof(WCHAR)) / sizeof(WCHAR));
+                HOST_CHECK_MSG(Length == min(Text, Size - sizeof(WCHAR)) / sizeof(WCHAR), "text %u, buffer %u", (unsigned)Text, (unsigned)Size);
             }
             free(Buffer);
         }
     }
-    return Failures != 0;
+    return HOST_CHECK_DONE();
 }
