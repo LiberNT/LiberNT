@@ -20,6 +20,10 @@ W32K_FULL_CALLBACKS W32kFullCallbacks;
 static LONG LockDepth;
 static BOOLEAN SystemThread;
 static W32K_PDEV Pdevs[3];
+static LONG FileReferences;
+
+LONG_PTR FASTCALL ObfReferenceObject(PVOID Object) { (VOID)Object; return ++FileReferences; }
+LONG_PTR FASTCALL ObfDereferenceObject(PVOID Object) { (VOID)Object; return --FileReferences; }
 static ULONG CreatedObjects;
 static HANDLE CreatedHandles[W32K_MAX_MONITORS];
 static W32K_ENUM_MONITOR_PARAMS Calls[MAX_CALLS];
@@ -31,6 +35,11 @@ static W32K_USER_SYSTEM_INFO Shared;
 static POINT DcOrigin;
 static RECT DcClip;
 static BOOLEAN DcValid;
+static LONG TopologyDepth;
+static LONG PdevReferences;
+static ULONG DestroyedObjects;
+static PW32K_PDEV Primary = &Pdevs[0];
+static FILE_OBJECT DeviceFile;
 
 VOID NTAPI W32kEnterUserExclusive(VOID) { LockDepth++; }
 VOID NTAPI W32kEnterUserShared(VOID) { LockDepth++; }
@@ -42,6 +51,44 @@ VOID NTAPI W32kLeaveUser(VOID)
 BOOLEAN NTAPI W32kIsUserLockedExclusive(VOID) { return LockDepth > 0; }
 BOOLEAN NTAPI W32kIsUserLocked(VOID) { return LockDepth > 0; }
 VOID NTAPI W32kSetLastNtError(NTSTATUS Status) { LastNtError = Status; }
+VOID W32kLockTopology(VOID)
+{
+    HOST_CHECK_MSG(LockDepth == 0 && TopologyDepth == 0, "the topology lock is taken out of order");
+    TopologyDepth++;
+}
+VOID W32kUnlockTopology(VOID)
+{
+    HOST_CHECK(TopologyDepth == 1);
+    TopologyDepth--;
+}
+BOOLEAN W32kIsTopologyLocked(VOID) { return TopologyDepth > 0; }
+VOID NTAPI W32kReferencePdev(PW32K_PDEV Pdev)
+{
+    (VOID)Pdev;
+    PdevReferences++;
+}
+VOID NTAPI W32kDereferencePdev(PW32K_PDEV Pdev)
+{
+    (VOID)Pdev;
+    HOST_CHECK(PdevReferences > 0);
+    PdevReferences--;
+}
+PW32K_PDEV NTAPI W32kGetPrimaryPdev(VOID)
+{
+    HOST_CHECK(LockDepth > 0);
+    return Primary;
+}
+VOID W32kSetPrimaryPdevLocked(PW32K_PDEV Pdev)
+{
+    HOST_CHECK(LockDepth > 0);
+    Primary = Pdev;
+}
+VOID NTAPI W32kDestroyUserObject(PVOID Object)
+{
+    HOST_CHECK(LockDepth > 0);
+    DestroyedObjects++;
+    free(Object);
+}
 BOOLEAN PsIsSystemThread(PETHREAD Thread)
 {
     (VOID)Thread;
@@ -132,6 +179,7 @@ static BOOLEAN RectIs(const RECT *Rect, LONG Left, LONG Top, LONG Right, LONG Bo
 
 static VOID SetupPdevs(VOID)
 {
+    Pdevs[0].DeviceFile = Pdevs[1].DeviceFile = Pdevs[2].DeviceFile = &DeviceFile;
     Pdevs[0].DeviceNumber = 0;
     Pdevs[0].GdiInfo.ulHorzRes = 1440;
     Pdevs[0].GdiInfo.ulVertRes = 900;
@@ -225,6 +273,46 @@ static VOID TestWorkArea(VOID)
         HOST_CHECK(Shared.Monitors[Index].Handle == 0 && Shared.Monitors[Index].Flags == 0);
 }
 
+/* The caller of a change learns what the monitors were, and only when they changed */
+static VOID TestReplace(VOID)
+{
+    static const RECTL Same[] = { { 0, 0, 1440, 900 }, { -1024, 0, 0, 768 }, { 1440, 0, 2240, 600 } };
+    static const RECTL Left[] = { { 0, 0, 1024, 768 }, { 1024, 0, 1824, 600 } };
+    PW32K_PDEV All[] = { &Pdevs[0], &Pdevs[1], &Pdevs[2] };
+    PW32K_PDEV Others[] = { &Pdevs[1], &Pdevs[2] };
+    W32K_MONITOR_VIEW Views[3];
+    PW32K_OLD_MONITORS Old = (PW32K_OLD_MONITORS)&Views;
+    ULONG Handle;
+    RECT Rect;
+
+    memcpy(Views, W32kMonitorViews, sizeof(Views));
+    Handle = W32kMonitorViews[1].Handle;
+    W32kLockTopology();
+    HOST_CHECK(NT_SUCCESS(W32kReplaceMonitors(All, Same, 3, &Old)));
+    HOST_CHECK_MSG(Old == NULL, "the same monitors are reported as a change");
+    HOST_CHECK(DestroyedObjects == 0 && Primary == &Pdevs[0]);
+
+    HOST_CHECK(NT_SUCCESS(W32kReplaceMonitors(Others, Left, 2, &Old)));
+    HOST_CHECK_MSG(Old != NULL, "a display that left is not reported");
+    if (Old != NULL)
+    {
+        HOST_CHECK(Old->Count == 3 && Old->Unplugged == 0);
+        HOST_CHECK_MSG(memcmp(Old->Views, Views, sizeof(Views)) == 0, "the old monitors are not the ones before the change");
+        ExFreePoolWithTag(Old, W32K_TAG_DISPLAY_CHANGE);
+    }
+    HOST_CHECK(W32kMonitorCount == 2 && DestroyedObjects == 1 && Primary == &Pdevs[1]);
+    HOST_CHECK_MSG(W32kMonitorViews[0].Handle == Handle, "a display that stays gets another monitor");
+    HOST_CHECK(W32kMonitorViews[0].Flags == W32K_MONITOR_PRIMARY && W32kMonitorViews[1].Flags == 0);
+    HOST_CHECK_MSG(RectIs(&W32kMonitorViews[0].Work, 0, 0, 1024, 700), "the work area does not move with its monitor");
+    W32kUnlockTopology();
+
+    W32kEnterUserShared();
+    HOST_CHECK(W32kFindDisplayRectLocked(L"\\\\.\\DISPLAY2", &Rect) && RectIs(&Rect, 0, 0, 1024, 768));
+    HOST_CHECK(W32kFindDisplayRectLocked(L"\\\\.\\DISPLAY3", &Rect) && RectIs(&Rect, 1024, 0, 1824, 600));
+    HOST_CHECK_MSG(!W32kFindDisplayRectLocked(L"\\\\.\\DISPLAY1", &Rect), "a display that left still has a rectangle");
+    W32kLeaveUser();
+}
+
 static BOOL Enumerate(HDC Dc, const RECT *Rect)
 {
     BOOL Result;
@@ -285,7 +373,10 @@ static VOID TestEnumerate(VOID)
     SystemThread = TRUE;
     HOST_CHECK(!Enumerate(NULL, NULL) && CallCount == 0);
     SystemThread = FALSE;
+}
 
+static VOID TestNoMonitors(VOID)
+{
     W32kMonitorCount = 0;
     HOST_CHECK_MSG(!Enumerate(NULL, NULL) && CallCount == 0, "an enumeration with no monitor succeeds");
 }
@@ -301,5 +392,9 @@ int main(void)
     TestPick();
     TestWorkArea();
     TestEnumerate();
+    TestReplace();
+    TestNoMonitors();
+    HOST_CHECK_MSG(PdevReferences == 0, "%ld references to a display are left", (long)PdevReferences);
+    HOST_CHECK(FileReferences == 0);
     return HOST_CHECK_DONE();
 }

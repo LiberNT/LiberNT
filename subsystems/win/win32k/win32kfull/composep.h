@@ -352,7 +352,7 @@ typedef struct _W32K_COMPOSE_SESSION
     ULONG ClockPresents;
     W32K_CLOCK_FRAME ClockFrames[W32K_CLOCK_FRAMES];
     PKEVENT ClockTick;
-    PVOID ClockTargetPdev;
+    ULONG ClockTargetDisplay;
     LUID ClockAdapterLuid;
     ULONG ClockSourceId;
     BOOLEAN ClockTargetKnown;

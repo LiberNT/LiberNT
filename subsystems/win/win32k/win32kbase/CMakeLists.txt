@@ -14,6 +14,7 @@ list(APPEND SOURCE
     sysparams.c
     monitor.c
     dispdev.c
+    displayout.c
     power.c
     dispconfig.c
     usrhandle.c

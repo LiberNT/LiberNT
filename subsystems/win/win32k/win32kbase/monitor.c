@@ -26,11 +26,25 @@ typedef struct _W32K_MONITOR
     LONG ScaleStep;
 } W32K_MONITOR, *PW32K_MONITOR;
 
+/* What a display that left the desktop had, for its return in the same session */
+typedef struct _W32K_DISPLAY_MEMORY
+{
+    BOOLEAN Known;
+    LONG ScaleStep;
+    ULONG Width;
+    ULONG Height;
+    ULONG BitsPerPixel;
+    ULONG Frequency;
+    ULONG Orientation;
+} W32K_DISPLAY_MEMORY, *PW32K_DISPLAY_MEMORY;
+
 typedef struct _W32K_MONITOR_SESSION
 {
     PW32K_MONITOR W32kMonitors[W32K_MAX_MONITORS];
     W32K_MONITOR_VIEW W32kMonitorViews[W32K_MAX_MONITORS];
     ULONG W32kMonitorCount;
+    BOOLEAN W32kScalesOfDefaultUser;
+    W32K_DISPLAY_MEMORY W32kDisplayMemory[W32K_MAX_DEVICE_NUMBER + 1];
 } W32K_MONITOR_SESSION;
 
 W32K_DEFINE_SESSION_PART(W32kMonitorSession, W32K_MONITOR_SESSION, NULL);
@@ -39,6 +53,8 @@ W32K_DEFINE_SESSION_PART(W32kMonitorSession, W32K_MONITOR_SESSION, NULL);
 #define W32kMonitors (W32kMonitorSessionOf()->W32kMonitors)
 #define W32kMonitorViews (W32kMonitorSessionOf()->W32kMonitorViews)
 #define W32kMonitorCount (W32kMonitorSessionOf()->W32kMonitorCount)
+#define W32kScalesOfDefaultUser (W32kMonitorSessionOf()->W32kScalesOfDefaultUser)
+#define W32kDisplayMemory (W32kMonitorSessionOf()->W32kDisplayMemory)
 
 static
 BOOLEAN
@@ -57,7 +73,6 @@ W32kIntersectRect(
     return FALSE;
 }
 
-static
 VOID
 W32kPdevSize(
     _In_ PW32K_PDEV Pdev,
@@ -227,37 +242,29 @@ VOID
 W32kLoadMonitorScales(
     _In_ BOOLEAN DefaultUser)
 {
-    WCHAR Device[CCHDEVICENAME];
     WCHAR Name[W32K_SCALE_NAME_CHARS];
-    PW32K_PDEV Pdev = NULL;
+    W32K_DISPLAY_SNAPSHOT Snapshot;
+    UNICODE_STRING Empty = { 0 };
     ULONG Index;
     LONG Step;
 
     PAGED_CODE();
-    C_ASSERT(sizeof(Device) == sizeof(((PW32K_MONITOR_VIEW)NULL)->Device));
 
-    for (Index = 0; Index < W32K_MAX_MONITORS; Index++)
+    W32kLockTopology();
+    W32kScalesOfDefaultUser = DefaultUser;
+    for (Index = 0; W32kSnapshotDisplay(&Empty, Index, &Snapshot); Index++)
     {
-        W32kEnterUserShared();
-        Device[0] = UNICODE_NULL;
-        if (Index < W32kMonitorCount)
-        {
-            RtlCopyMemory(Device, W32kMonitorViews[Index].Device, sizeof(Device));
-            Pdev = W32kMonitors[Index]->Pdev;
-        }
-        W32kLeaveUser();
-        if (Device[0] == UNICODE_NULL)
-            break;
-        W32kMonitorScaleName(Pdev, Device, Name, RTL_NUMBER_OF(Name));
+        W32kMonitorScaleName(Snapshot.Pdev, Snapshot.Device, Name, RTL_NUMBER_OF(Name));
         Step = W32kLoadMonitorScale(DefaultUser, Name);
         W32kEnterUserExclusive();
-        if (Index < W32kMonitorCount && wcscmp(W32kMonitorViews[Index].Device, Device) == 0)
-        {
-            W32kMonitors[Index]->ScaleStep = Step;
-            W32kUpdateMonitorDpiLocked(Index);
-        }
+        ASSERT(Index < W32kMonitorCount);
+        ASSERT(W32kMonitors[Index]->Pdev == Snapshot.Pdev);
+        W32kMonitors[Index]->ScaleStep = Step;
+        W32kUpdateMonitorDpiLocked(Index);
         W32kLeaveUser();
+        W32kCloseDisplaySnapshot(&Snapshot);
     }
+    W32kUnlockTopology();
 }
 
 BOOLEAN
@@ -357,19 +364,242 @@ W32kCreateMonitors(VOID)
     return Status;
 }
 
+typedef struct _W32K_NEW_MONITORS
+{
+    PW32K_MONITOR Monitors[W32K_MAX_MONITORS];
+    W32K_MONITOR_VIEW Views[W32K_MAX_MONITORS];
+    LONG Steps[W32K_MAX_MONITORS];
+    BOOLEAN Created[W32K_MAX_MONITORS];
+} W32K_NEW_MONITORS, *PW32K_NEW_MONITORS;
+
+static
+ULONG
+W32kFindMonitorOfPdev(
+    _In_ PW32K_PDEV Pdev)
+{
+    ULONG Index;
+
+    ASSERT(W32kIsTopologyLocked() || W32kIsUserLocked());
+
+    for (Index = 0; Index < W32kMonitorCount; Index++)
+    {
+        if (W32kMonitors[Index]->Pdev == Pdev)
+            return Index;
+    }
+    return W32K_NO_MONITOR;
+}
+
+/* FIXME: the scale kept for a display that returns is not compared with the monitor that is on it now */
+static
+LONG
+W32kJoinedMonitorScale(
+    _In_ PW32K_PDEV Pdev)
+{
+    WCHAR Name[W32K_SCALE_NAME_CHARS];
+    WCHAR Device[CCHDEVICENAME];
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Pdev->DeviceNumber <= W32K_MAX_DEVICE_NUMBER);
+
+    if (W32kDisplayMemory[Pdev->DeviceNumber].Known)
+        return W32kDisplayMemory[Pdev->DeviceNumber].ScaleStep;
+    Status = RtlStringCbPrintfW(Device, sizeof(Device), L"\\\\.\\DISPLAY%lu", Pdev->DeviceNumber + 1);
+    ASSERT(NT_SUCCESS(Status));
+    W32kMonitorScaleName(Pdev, Device, Name, RTL_NUMBER_OF(Name));
+    return W32kLoadMonitorScale(W32kScalesOfDefaultUser, Name);
+}
+
+static
+VOID
+W32kRememberMonitorLocked(
+    _In_ PW32K_MONITOR Monitor)
+{
+    PW32K_PDEV Pdev = Monitor->Pdev;
+    PW32K_DISPLAY_MEMORY Memory = &W32kDisplayMemory[Pdev->DeviceNumber];
+    LONG Width;
+    LONG Height;
+
+    ASSERT(W32kIsTopologyLocked());
+    ASSERT(Pdev->DeviceNumber <= W32K_MAX_DEVICE_NUMBER);
+
+    W32kPdevSize(Pdev, &Width, &Height);
+    Memory->Known = TRUE;
+    Memory->ScaleStep = Monitor->ScaleStep;
+    Memory->Width = (ULONG)Width;
+    Memory->Height = (ULONG)Height;
+    Memory->BitsPerPixel = Pdev->GdiInfo.cBitsPixel * Pdev->GdiInfo.cPlanes;
+    Memory->Frequency = Pdev->GdiInfo.ulVRefresh;
+    Memory->Orientation = (Pdev->DevMode.dmFields & DM_DISPLAYORIENTATION) ? Pdev->DevMode.dmDisplayOrientation : DMDO_DEFAULT;
+}
+
+/* The monitor keeps the insets of its work area until the shell sets the area again */
+static
+VOID
+W32kPlaceMonitorView(
+    _Inout_ PW32K_MONITOR_VIEW View,
+    _In_ const RECTL *Rect)
+{
+    RECT Old = View->Monitor;
+
+    View->Monitor.left = Rect->left;
+    View->Monitor.top = Rect->top;
+    View->Monitor.right = Rect->right;
+    View->Monitor.bottom = Rect->bottom;
+    View->Work.left += View->Monitor.left - Old.left;
+    View->Work.top += View->Monitor.top - Old.top;
+    View->Work.right += View->Monitor.right - Old.right;
+    View->Work.bottom += View->Monitor.bottom - Old.bottom;
+    if (!W32kIntersectRect(&View->Work, &View->Work, &View->Monitor))
+        View->Work = View->Monitor;
+}
+
+/* The desktop gets these monitors, the first one the main one; displays that stay keep their HMONITOR. Nothing changes on a failure. */
+NTSTATUS
+W32kReplaceMonitors(
+    _In_reads_(Count) PW32K_PDEV *Pdevs,
+    _In_reads_(Count) const RECTL *Rects,
+    _In_ ULONG Count,
+    _Outptr_result_maybenull_ PW32K_OLD_MONITORS *OldMonitors)
+{
+    PW32K_OLD_MONITORS Before;
+    PW32K_NEW_MONITORS New;
+    PW32K_MONITOR_VIEW View;
+    BOOLEAN Changed;
+    HANDLE Handle;
+    ULONG Index;
+    ULONG Old;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+    ASSERT(W32kIsTopologyLocked());
+    ASSERT(!W32kIsUserLocked());
+    ASSERT(Count != 0);
+    ASSERT(Count <= W32K_MAX_MONITORS);
+    ASSERT(Rects[0].left == 0);
+    ASSERT(Rects[0].top == 0);
+
+    *OldMonitors = NULL;
+    Before = ExAllocatePoolZero(PagedPool, sizeof(*Before), W32K_TAG_DISPLAY_CHANGE);
+    if (Before == NULL)
+        return STATUS_NO_MEMORY;
+    New = ExAllocatePoolZero(PagedPool, sizeof(*New), W32K_TAG_DISPLAY_CHANGE);
+    if (New == NULL)
+    {
+        ExFreePoolWithTag(Before, W32K_TAG_DISPLAY_CHANGE);
+        return STATUS_NO_MEMORY;
+    }
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (W32kFindMonitorOfPdev(Pdevs[Index]) == W32K_NO_MONITOR)
+            New->Steps[Index] = W32kJoinedMonitorScale(Pdevs[Index]);
+    }
+
+    W32kEnterUserExclusive();
+    Changed = Count != W32kMonitorCount;
+    Before->Count = W32kMonitorCount;
+    C_ASSERT(sizeof(Before->Views) == sizeof(W32kMonitorViews));
+    RtlCopyMemory(Before->Views, W32kMonitorViews, sizeof(Before->Views));
+    for (Index = 0; Index < Count; Index++)
+    {
+        View = &New->Views[Index];
+        Old = W32kFindMonitorOfPdev(Pdevs[Index]);
+        if (Old != W32K_NO_MONITOR)
+        {
+            New->Monitors[Index] = W32kMonitors[Old];
+            *View = W32kMonitorViews[Old];
+            W32kPlaceMonitorView(View, &Rects[Index]);
+            if (Old != Index || !RtlEqualMemory(&View->Monitor, &W32kMonitorViews[Old].Monitor, sizeof(View->Monitor)))
+                Changed = TRUE;
+        }
+        else
+        {
+            New->Monitors[Index] = W32kCreateUserObject(W32kUserMonitor, sizeof(W32K_MONITOR), NULL, &Handle);
+            if (New->Monitors[Index] == NULL)
+            {
+                Status = STATUS_NO_MEMORY;
+                break;
+            }
+            ASSERT(W32kIsHandleValue(Handle));
+            New->Created[Index] = TRUE;
+            New->Monitors[Index]->Pdev = Pdevs[Index];
+            New->Monitors[Index]->ScaleStep = New->Steps[Index];
+            View->Handle = HandleToULong(Handle);
+            RtlCopyMemory(&View->Monitor, &Rects[Index], sizeof(View->Monitor));
+            View->Work = View->Monitor;
+            Status = RtlStringCbPrintfW(View->Device, sizeof(View->Device), L"\\\\.\\DISPLAY%lu",
+                                       Pdevs[Index]->DeviceNumber + 1);
+            ASSERT(NT_SUCCESS(Status));
+            Changed = TRUE;
+        }
+        View->Flags = (View->Flags & ~W32K_MONITOR_PRIMARY) | (Index == 0 ? W32K_MONITOR_PRIMARY : 0);
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        for (Index = 0; Index < Count; Index++)
+        {
+            if (New->Created[Index])
+                W32kDestroyUserObject(New->Monitors[Index]);
+        }
+        Changed = FALSE;
+    }
+    else
+    {
+        for (Old = 0; Old < W32kMonitorCount; Old++)
+        {
+            for (Index = 0; Index < Count && New->Monitors[Index] != W32kMonitors[Old]; Index++)
+                ;
+            if (Index < Count)
+                continue;
+            W32kRememberMonitorLocked(W32kMonitors[Old]);
+            W32kDestroyUserObject(W32kMonitors[Old]);
+        }
+        C_ASSERT(sizeof(New->Monitors) == sizeof(W32kMonitors));
+        C_ASSERT(sizeof(New->Views) == sizeof(W32kMonitorViews));
+        RtlCopyMemory(W32kMonitors, New->Monitors, sizeof(New->Monitors));
+        RtlCopyMemory(W32kMonitorViews, New->Views, sizeof(New->Views));
+        W32kMonitorCount = Count;
+        for (Index = 0; Index < Count; Index++)
+            W32kUpdateMonitorDpiLocked(Index);
+        if (W32kGetPrimaryPdev() != Pdevs[0])
+            W32kSetPrimaryPdevLocked(Pdevs[0]);
+        ASSERT(W32kMonitors[0]->Pdev == W32kGetPrimaryPdev());
+    }
+    W32kLeaveUser();
+    ExFreePoolWithTag(New, W32K_TAG_DISPLAY_CHANGE);
+    if (Changed)
+        *OldMonitors = Before;
+    else
+        ExFreePoolWithTag(Before, W32K_TAG_DISPLAY_CHANGE);
+    return Status;
+}
+
+/* No name, or "DISPLAY", is the main display, whichever that is; the caller dereferences the PDEV */
 PW32K_PDEV
 NTAPI
-W32kGetDisplayPdev(
-    _In_opt_ PCUNICODE_STRING Name)
+W32kReferenceDisplayPdev(
+    _In_opt_ PCUNICODE_STRING Name,
+    _Out_opt_ PBOOLEAN FollowsPrimary)
 {
     UNICODE_STRING Device;
     UNICODE_STRING Display = RTL_CONSTANT_STRING(L"DISPLAY");
     PW32K_PDEV Pdev = NULL;
+    BOOLEAN Primary = Name == NULL || RtlEqualUnicodeString(Name, &Display, TRUE);
     ULONG Index;
 
     PAGED_CODE();
-    if (Name == NULL || RtlEqualUnicodeString(Name, &Display, TRUE))
-        return W32kGetPrimaryPdev();
+
+    if (FollowsPrimary != NULL)
+        *FollowsPrimary = Primary;
+    if (Primary)
+    {
+        W32kAcquireDynamicModeChangeLockShared();
+        Pdev = W32kGetPrimaryPdev();
+        if (Pdev != NULL)
+            W32kReferencePdev(Pdev);
+        W32kReleaseDynamicModeChangeLockShared();
+        return Pdev;
+    }
     W32kEnterUserShared();
     for (Index = 0; Index < W32kMonitorCount; Index++)
     {
@@ -378,6 +608,7 @@ W32kGetDisplayPdev(
         if (RtlEqualUnicodeString(&Device, Name, TRUE))
         {
             Pdev = W32kMonitors[Index]->Pdev;
+            W32kReferencePdev(Pdev);
             break;
         }
     }
@@ -462,6 +693,7 @@ W32kGetDcDisplayName(
         }
     }
     W32kLeaveUser();
+    W32kDereferencePdev(Pdev);
     return Status;
 }
 
@@ -568,6 +800,28 @@ W32kGetMonitorRectsLocked(
     *Monitor = W32kMonitorViews[Index].Monitor;
     *Work = W32kMonitorViews[Index].Work;
     return TRUE;
+}
+
+/* The rectangle of a display's monitor while the display is on the desktop */
+BOOLEAN
+NTAPI
+W32kFindDisplayRectLocked(
+    _In_ PCWSTR Device,
+    _Out_ PRECT Monitor)
+{
+    ULONG Index;
+
+    ASSERT(W32kIsUserLocked());
+
+    for (Index = 0; Index < W32kMonitorCount; Index++)
+    {
+        if (wcscmp(W32kMonitorViews[Index].Device, Device) != 0)
+            continue;
+        *Monitor = W32kMonitorViews[Index].Monitor;
+        return TRUE;
+    }
+    RtlZeroMemory(Monitor, sizeof(*Monitor));
+    return FALSE;
 }
 
 ULONG
@@ -918,15 +1172,6 @@ NtUserEnumDisplayMonitors(
 #define W32K_DISPLAY_SETTINGS_FIELDS (DM_DISPLAYORIENTATION | DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | \
                                       DM_DISPLAYFLAGS | DM_DISPLAYFREQUENCY | DM_POSITION)
 
-typedef struct _W32K_DISPLAY_SNAPSHOT
-{
-    PW32K_PDEV Pdev;
-    RECT Monitor;
-    ULONG Flags;
-    BOOLEAN Detached;
-    WCHAR Device[32];
-} W32K_DISPLAY_SNAPSHOT, *PW32K_DISPLAY_SNAPSHOT;
-
 C_ASSERT(RTL_FIELD_SIZE(W32K_DISPLAY_PATH, Device) == RTL_FIELD_SIZE(W32K_DISPLAY_SNAPSHOT, Device));
 
 static
@@ -967,8 +1212,7 @@ W32kCaptureDisplayName(
     return Status;
 }
 
-/* The display named by a "\\.\DISPLAYn" name, or by index when the name is empty */
-static
+/* The display named by a "\\.\DISPLAYn" name, or by index when the name is empty; closed with W32kCloseDisplaySnapshot */
 BOOLEAN
 W32kSnapshotDisplay(
     _In_ PCUNICODE_STRING Name,
@@ -1005,6 +1249,10 @@ W32kSnapshotDisplay(
         ASSERT(Slot < W32kMonitorCount);
         ASSERT(W32kMonitors[Slot] != NULL);
         Snapshot->Pdev = W32kMonitors[Slot]->Pdev;
+        W32kReferencePdev(Snapshot->Pdev);
+        Snapshot->DeviceFile = Snapshot->Pdev->DeviceFile;
+        ASSERT(Snapshot->DeviceFile != NULL);
+        ObReferenceObject(Snapshot->DeviceFile);
         Snapshot->Monitor = W32kMonitorViews[Slot].Monitor;
         Snapshot->Flags = W32kMonitorViews[Slot].Flags;
         RtlCopyMemory(Snapshot->Device, W32kMonitorViews[Slot].Device, sizeof(Snapshot->Device));
@@ -1081,7 +1329,6 @@ W32kOpenDisplaySnapshot(
     return Snapshot->Detached;
 }
 
-static
 VOID
 W32kCloseDisplaySnapshot(
     _Inout_ PW32K_DISPLAY_SNAPSHOT Snapshot)
@@ -1089,7 +1336,17 @@ W32kCloseDisplaySnapshot(
     PAGED_CODE();
     ASSERT(Snapshot->Pdev != NULL);
     if (Snapshot->Detached)
+    {
+        ASSERT(Snapshot->DeviceFile == NULL);
         W32kCloseDetachedPdev(Snapshot->Pdev);
+    }
+    else
+    {
+        ASSERT(Snapshot->DeviceFile != NULL);
+        ObDereferenceObject(Snapshot->DeviceFile);
+        W32kDereferencePdev(Snapshot->Pdev);
+    }
+    Snapshot->DeviceFile = NULL;
     Snapshot->Pdev = NULL;
 }
 
@@ -1409,6 +1666,7 @@ NtUserEnumDisplayDevices(
         if (W32kSnapshotDisplay(&Name, Index, &Snapshot))
         {
             Number = Snapshot.Pdev->DeviceNumber;
+            W32kCloseDisplaySnapshot(&Snapshot);
         }
         else
         {
@@ -1481,7 +1739,6 @@ NtUserEnumDisplayDevices(
     return NT_SUCCESS(Status) ? STATUS_SUCCESS : Status;
 }
 
-static
 VOID
 W32kInitDisplayMode(
     _In_ PW32K_PDEV Pdev,
@@ -1506,7 +1763,6 @@ W32kCurrentOrientation(
     return (Pdev->DevMode.dmFields & DM_DISPLAYORIENTATION) ? Pdev->DevMode.dmDisplayOrientation : DMDO_DEFAULT;
 }
 
-static
 VOID
 W32kCurrentDisplaySettings(
     _In_ PW32K_DISPLAY_SNAPSHOT Snapshot,
@@ -1532,7 +1788,7 @@ W32kCurrentDisplaySettings(
 static
 BOOLEAN
 W32kRegistryDisplaySettings(
-    _In_ PW32K_DISPLAY_SNAPSHOT Snapshot,
+    _In_ PW32K_PDEV Pdev,
     _Inout_ PDEVMODEW Mode)
 {
     WCHAR Path[160];
@@ -1540,7 +1796,7 @@ W32kRegistryDisplaySettings(
 
     PAGED_CODE();
 
-    if (!NT_SUCCESS(W32kOpenDisplayKey(Snapshot->Pdev->DeviceNumber, Path, RTL_NUMBER_OF(Path), KEY_READ, &Key)))
+    if (!NT_SUCCESS(W32kOpenDisplayKey(Pdev->DeviceNumber, Path, RTL_NUMBER_OF(Path), KEY_READ, &Key)))
         return FALSE;
     Mode->dmFields = W32K_DISPLAY_SETTINGS_FIELDS;
     Mode->dmPelsWidth = W32kReadKeyDword(Key, L"DefaultSettings.XResolution");
@@ -1676,7 +1932,7 @@ NtUserEnumDisplaySettings(
     }
     else if (Index == ENUM_REGISTRY_SETTINGS)
     {
-        Result = W32kRegistryDisplaySettings(&Snapshot, &Mode);
+        Result = W32kRegistryDisplaySettings(Snapshot.Pdev, &Mode);
     }
     else
     {
@@ -1709,7 +1965,6 @@ W32kIsDetachedMode(
            Mode->dmPelsWidth == 0 && Mode->dmPelsHeight == 0;
 }
 
-static
 BOOLEAN
 W32kMatchDisplayMode(
     _In_ PW32K_PDEV Pdev,
@@ -1756,6 +2011,36 @@ W32kMatchDisplayMode(
     return Found;
 }
 
+/* The mode a display had when it left the desktop, else the one the registry holds for it; FALSE when it does not list that */
+BOOLEAN
+W32kStoredDisplayMode(
+    _In_ PW32K_PDEV Pdev,
+    _Out_ PDEVMODEW Mode)
+{
+    const W32K_DISPLAY_MEMORY *Memory;
+
+    PAGED_CODE();
+    ASSERT(W32kIsTopologyLocked());
+    ASSERT(Pdev->DeviceNumber <= W32K_MAX_DEVICE_NUMBER);
+
+    Memory = &W32kDisplayMemory[Pdev->DeviceNumber];
+    if (Memory->Known)
+    {
+        W32kInitDisplayMode(Pdev, Mode);
+        Mode->dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY | DM_DISPLAYORIENTATION;
+        Mode->dmPelsWidth = Memory->Width;
+        Mode->dmPelsHeight = Memory->Height;
+        Mode->dmBitsPerPel = Memory->BitsPerPixel;
+        Mode->dmDisplayFrequency = Memory->Frequency;
+        Mode->dmDisplayOrientation = Memory->Orientation;
+        if (W32kMatchDisplayMode(Pdev, Mode))
+            return TRUE;
+    }
+    W32kInitDisplayMode(Pdev, Mode);
+    return W32kRegistryDisplaySettings(Pdev, Mode) && Mode->dmPelsWidth != 0 && Mode->dmPelsHeight != 0 &&
+           W32kMatchDisplayMode(Pdev, Mode);
+}
+
 /* A flagged size, depth or frequency of zero names no mode */
 static
 BOOLEAN
@@ -1768,17 +2053,13 @@ W32kFlagsZeroSetting(
            ((Mode->dmFields & DM_DISPLAYFREQUENCY) && Mode->dmDisplayFrequency == 0);
 }
 
-/* A requested DEVMODE changes the current mode in the fields it flags */
+/* A requested DEVMODE changes a mode in the fields it flags */
 static
 VOID
 W32kMergeDisplayMode(
-    _In_ PW32K_DISPLAY_SNAPSHOT Snapshot,
     _In_ const DEVMODEW *Requested,
     _Inout_ PDEVMODEW Full)
 {
-    PAGED_CODE();
-
-    W32kCurrentDisplaySettings(Snapshot, Full);
     if (Requested->dmFields & DM_PELSWIDTH)
         Full->dmPelsWidth = Requested->dmPelsWidth;
     if (Requested->dmFields & DM_PELSHEIGHT)
@@ -1798,7 +2079,7 @@ W32kMergeDisplayMode(
         Full->dmDisplayFixedOutput = Requested->dmDisplayFixedOutput;
         Full->dmFields |= DM_DISPLAYFIXEDOUTPUT;
     }
-    ASSERT((Full->dmFields & W32K_DISPLAY_SETTINGS_FIELDS) == W32K_DISPLAY_SETTINGS_FIELDS);
+    Full->dmFields |= Requested->dmFields & W32K_DISPLAY_SETTINGS_FIELDS;
 }
 
 /* The mode a request stands for: the registry mode without a DEVMODE, else the current mode with the fields the DEVMODE flags */
@@ -1816,25 +2097,20 @@ W32kFullDisplayMode(
     W32kInitDisplayMode(Snapshot->Pdev, Full);
     if (Requested != NULL)
     {
-        if (W32kIsDetachedMode(Requested))
-        {
-            /* TODO: detaching a display */
-            return FALSE;
-        }
+        ASSERT(!W32kIsDetachedMode(Requested));
         if (W32kFlagsZeroSetting(Requested))
             return FALSE;
-        W32kMergeDisplayMode(Snapshot, Requested, Full);
+        W32kCurrentDisplaySettings(Snapshot, Full);
+        W32kMergeDisplayMode(Requested, Full);
+        ASSERT((Full->dmFields & W32K_DISPLAY_SETTINGS_FIELDS) == W32K_DISPLAY_SETTINGS_FIELDS);
         return W32kMatchDisplayMode(Snapshot->Pdev, Full);
     }
-    if (!W32kRegistryDisplaySettings(Snapshot, Full))
+    if (!W32kRegistryDisplaySettings(Snapshot->Pdev, Full))
         return FALSE;
     if ((Full->dmFields & (DM_PELSWIDTH | DM_PELSHEIGHT)) != (DM_PELSWIDTH | DM_PELSHEIGHT))
         return FALSE;
     if (W32kIsDetachedMode(Full))
-    {
-        /* TODO: detaching a display */
         return FALSE;
-    }
     if (Full->dmPelsWidth == 0 || Full->dmPelsHeight == 0 || !(Full->dmFields & DM_POSITION))
     {
         W32kInitDisplayMode(Snapshot->Pdev, &Current);
@@ -1887,10 +2163,36 @@ W32kWriteRegistryDisplaySettings(
               W32kWriteKeyDword(Key, L"DefaultSettings.Flags", Mode->dmDisplayFlags) &&
               W32kWriteKeyDword(Key, L"DefaultSettings.Orientation", Mode->dmDisplayOrientation) &&
               W32kWriteKeyDword(Key, L"DefaultSettings.FixedOutput", Mode->dmDisplayFixedOutput) &&
+              W32kWriteKeyDword(Key, L"Attach.ToDesktop", TRUE) &&
               W32kWriteKeyDword(Key, L"Attach.RelativeX", (ULONG)Mode->dmPosition.x) &&
               W32kWriteKeyDword(Key, L"Attach.RelativeY", (ULONG)Mode->dmPosition.y);
     ZwClose(Key);
     return Written;
+}
+
+/* Whether the registry has the display on the desktop; FALSE when it does not tell */
+BOOLEAN
+W32kStoredDisplayAttach(
+    _In_ ULONG Number,
+    _Out_ PBOOLEAN Attached)
+{
+    WCHAR Path[160];
+    ULONG Value = 0;
+    ULONG Length = 0;
+    HANDLE Key;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    *Attached = FALSE;
+    if (!NT_SUCCESS(W32kOpenDisplayKey(Number, Path, RTL_NUMBER_OF(Path), KEY_READ, &Key)))
+        return FALSE;
+    Status = W32kQueryKeyValue(Key, L"Attach.ToDesktop", REG_DWORD, &Value, sizeof(Value), &Length);
+    ZwClose(Key);
+    if (!NT_SUCCESS(Status) || Length != sizeof(Value))
+        return FALSE;
+    *Attached = Value != 0;
+    return TRUE;
 }
 
 /*
@@ -1963,61 +2265,48 @@ W32kReleaseDisplayDesktops(
         ExFreePoolWithTag(Desktops, W32K_TAG_DISPLAY_CHANGE);
 }
 
-/* The monitor of a display takes the size of its new mode; the session's metrics and windows follow */
-static
+/* The monitors were replaced: the metrics and the windows of the session follow, once for the whole change */
 VOID
-W32kDisplayModeChanged(
-    _In_ PW32K_PDEV Pdev,
-    _In_ ULONG OldDepth)
+W32kFinishLayoutChange(
+    _Inout_ PW32K_LAYOUT_CHANGE Change)
 {
     PW32K_DESKTOP *Desktops = NULL;
     PW32K_DESKTOP Fallback = NULL;
+    PW32K_PDEV Primary;
     ULONG BitsPerPixel;
     LONG Width;
     LONG Height;
     ULONG Count;
     ULONG Index;
-    RECT Old;
 
     PAGED_CODE();
+    ASSERT(!W32kIsTopologyLocked());
+    ASSERT(!W32kIsUserLocked());
 
-    W32kAcquireDynamicModeChangeLockShared();
-    W32kPdevSize(Pdev, &Width, &Height);
-    BitsPerPixel = Pdev->GdiInfo.cBitsPixel * Pdev->GdiInfo.cPlanes;
-    W32kReleaseDynamicModeChangeLockShared();
-
-    W32kEnterUserExclusive();
-    for (Index = 0; Index < W32kMonitorCount; Index++)
-    {
-        ASSERT(W32kMonitors[Index] != NULL);
-        if (W32kMonitors[Index]->Pdev != Pdev)
-            continue;
-        /* FIXME: a new position of the display in the desktop is not applied; the monitor keeps its origin */
-        Old = W32kMonitorViews[Index].Monitor;
-        W32kMonitorViews[Index].Monitor.right = Old.left + Width;
-        W32kMonitorViews[Index].Monitor.bottom = Old.top + Height;
-        /* FIXME: the work area keeps its insets from the edges of the monitor until the shell sets it again */
-        W32kMonitorViews[Index].Work.right += W32kMonitorViews[Index].Monitor.right - Old.right;
-        W32kMonitorViews[Index].Work.bottom += W32kMonitorViews[Index].Monitor.bottom - Old.bottom;
-        if (!W32kIntersectRect(&W32kMonitorViews[Index].Work, &W32kMonitorViews[Index].Work,
-                               &W32kMonitorViews[Index].Monitor))
-            W32kMonitorViews[Index].Work = W32kMonitorViews[Index].Monitor;
-        W32kUpdateMonitorDpiLocked(Index);
-    }
-    W32kLeaveUser();
-
+    if (!Change->ModesSet && Change->Old == NULL)
+        return;
     W32kPublishSystemInfo();
     W32kEnterUserExclusive();
+    Primary = W32kGetPrimaryPdev();
+    ASSERT(Primary != NULL);
+    W32kAcquireDynamicModeChangeLockShared();
+    W32kPdevSize(Primary, &Width, &Height);
+    BitsPerPixel = Primary->GdiInfo.cBitsPixel * Primary->GdiInfo.cPlanes;
+    W32kReleaseDynamicModeChangeLockShared();
     W32kFitCursorToScreen();
     Count = 0;
     if (W32kFullCallbacks.DisplayModeChanged != NULL)
     {
         Count = W32kSnapshotDisplayDesktopsLocked(&Desktops, &Fallback);
         for (Index = 0; Index < Count; Index++)
-            W32kFullCallbacks.DisplayModeChanged(Desktops[Index], BitsPerPixel, BitsPerPixel != OldDepth, (ULONG)Width, (ULONG)Height);
+            W32kFullCallbacks.DisplayModeChanged(Desktops[Index], BitsPerPixel, BitsPerPixel != Change->OldDepth, (ULONG)Width,
+                                                (ULONG)Height, Change->Old);
     }
     W32kLeaveUser();
     W32kReleaseDisplayDesktops(Desktops, Count, &Fallback);
+    if (Change->Old != NULL)
+        ExFreePoolWithTag(Change->Old, W32K_TAG_DISPLAY_CHANGE);
+    Change->Old = NULL;
 }
 
 /* The new scale holds when the call returns; the windows are told when their threads read their queues */
@@ -2073,36 +2362,8 @@ W32kSetDisplayScale(
 
 static
 LONG
-W32kApplyDisplayMode(
-    _In_ PW32K_DISPLAY_SNAPSHOT Snapshot,
-    _In_ const DEVMODEW *Mode,
-    _In_ BOOLEAN Force)
-{
-    DEVMODEW Current;
-    LONG Result;
-
-    PAGED_CODE();
-
-    W32kInitDisplayMode(Snapshot->Pdev, &Current);
-    W32kCurrentDisplaySettings(Snapshot, &Current);
-    if (!Force && Mode->dmPelsWidth == Current.dmPelsWidth && Mode->dmPelsHeight == Current.dmPelsHeight &&
-        Mode->dmBitsPerPel == Current.dmBitsPerPel && Mode->dmDisplayOrientation == Current.dmDisplayOrientation &&
-        Mode->dmPosition.x == Current.dmPosition.x && Mode->dmPosition.y == Current.dmPosition.y &&
-        (Mode->dmDisplayFrequency == Current.dmDisplayFrequency || Mode->dmDisplayFrequency <= 1 ||
-         Current.dmDisplayFrequency == 0))
-        return DISP_CHANGE_SUCCESSFUL;
-    Result = W32kEngChangePdevMode(Snapshot->Pdev, Mode);
-    if (Result == DISP_CHANGE_SUCCESSFUL)
-        W32kDisplayModeChanged(Snapshot->Pdev, Current.dmBitsPerPel);
-    return Result;
-}
-
-static
-LONG
-W32kChangeDetachedDisplay(
-    _In_ ULONG DeviceNumber,
-    _In_opt_ const DEVMODEW *Requested,
-    _In_ DWORD Flags)
+W32kStoreDisplayDetached(
+    _In_ ULONG Number)
 {
     WCHAR Path[160];
     BOOLEAN Written;
@@ -2110,18 +2371,156 @@ W32kChangeDetachedDisplay(
 
     PAGED_CODE();
 
-    if (Requested == NULL || !W32kIsDetachedMode(Requested))
-    {
-        /* TODO: attaching a display to the desktop */
-        return DISP_CHANGE_FAILED;
-    }
-    if (!(Flags & CDS_UPDATEREGISTRY))
-        return DISP_CHANGE_SUCCESSFUL;
-    if (!NT_SUCCESS(W32kOpenDisplayKey(DeviceNumber, Path, RTL_NUMBER_OF(Path), KEY_SET_VALUE, &Key)))
+    if (!NT_SUCCESS(W32kOpenDisplayKey(Number, Path, RTL_NUMBER_OF(Path), KEY_SET_VALUE, &Key)))
         return DISP_CHANGE_NOTUPDATED;
     Written = W32kWriteKeyDword(Key, L"Attach.ToDesktop", FALSE);
     ZwClose(Key);
     return Written ? DISP_CHANGE_SUCCESSFUL : DISP_CHANGE_NOTUPDATED;
+}
+
+/* The place a new mode asks for is relative to the main display, which is always at the origin */
+static
+VOID
+W32kMakeLayoutPrimary(
+    _Inout_ PW32K_DISPLAY_LAYOUT Layout,
+    _In_ ULONG Index)
+{
+    W32K_LAYOUT_DISPLAY Display;
+
+    ASSERT(Index < Layout->Count);
+
+    Display = Layout->Displays[Index];
+    RtlMoveMemory(&Layout->Displays[1], &Layout->Displays[0], Index * sizeof(Display));
+    Layout->Displays[0] = Display;
+}
+
+static
+LONG
+W32kEditDesktopDisplay(
+    _Inout_ PW32K_DISPLAY_LAYOUT Layout,
+    _In_ PW32K_DISPLAY_SNAPSHOT Snapshot,
+    _In_opt_ const DEVMODEW *Requested,
+    _In_ DWORD Flags)
+{
+    ULONG Number = Snapshot->Pdev->DeviceNumber;
+    ULONG Index = W32kFindLayoutDisplay(Layout, Number);
+    DEVMODEW Full;
+
+    PAGED_CODE();
+    ASSERT(Index < Layout->Count);
+
+    if (Requested != NULL && W32kIsDetachedMode(Requested))
+    {
+        if (Layout->Count == 1 || ((Flags & CDS_NORESET) && !(Flags & CDS_UPDATEREGISTRY)))
+            return DISP_CHANGE_BADPARAM;
+        W32kRemoveLayoutDisplay(Layout, Index);
+        return (Flags & CDS_UPDATEREGISTRY) ? W32kStoreDisplayDetached(Number) : DISP_CHANGE_SUCCESSFUL;
+    }
+    if (!W32kFullDisplayMode(Snapshot, Requested, &Full))
+        return DISP_CHANGE_BADMODE;
+    if ((Flags & CDS_UPDATEREGISTRY) && !W32kWriteRegistryDisplaySettings(Snapshot, &Full))
+        return DISP_CHANGE_NOTUPDATED;
+    Layout->Displays[Index].Mode = Full;
+    Layout->Displays[Index].Force = (Flags & CDS_RESET) != 0;
+    if ((Flags & CDS_SET_PRIMARY) && Index != 0)
+        W32kMakeLayoutPrimary(Layout, Index);
+    return DISP_CHANGE_SUCCESSFUL;
+}
+
+/* A display that is off the desktop joins it in the mode it had, with the fields the request flags */
+static
+LONG
+W32kEditDetachedDisplay(
+    _Inout_ PW32K_DISPLAY_LAYOUT Layout,
+    _In_ PW32K_DISPLAY_SNAPSHOT Snapshot,
+    _In_opt_ const DEVMODEW *Requested,
+    _In_ DWORD Flags)
+{
+    PW32K_LAYOUT_DISPLAY Display;
+    DEVMODEW Full;
+
+    PAGED_CODE();
+    ASSERT(Snapshot->Detached);
+
+    if (Requested != NULL && W32kIsDetachedMode(Requested))
+        return (Flags & CDS_UPDATEREGISTRY) ? W32kStoreDisplayDetached(Snapshot->Pdev->DeviceNumber) : DISP_CHANGE_SUCCESSFUL;
+    if (Layout->Count == RTL_NUMBER_OF(Layout->Displays) || !W32kSourceHasMonitor(Snapshot->Pdev))
+        return DISP_CHANGE_FAILED;
+    if (Requested != NULL && W32kFlagsZeroSetting(Requested))
+        return DISP_CHANGE_BADMODE;
+    if (!W32kStoredDisplayMode(Snapshot->Pdev, &Full))
+        W32kInitDisplayMode(Snapshot->Pdev, &Full);
+    if (Requested != NULL)
+        W32kMergeDisplayMode(Requested, &Full);
+    if (!W32kMatchDisplayMode(Snapshot->Pdev, &Full))
+        return DISP_CHANGE_BADMODE;
+    if ((Flags & CDS_UPDATEREGISTRY) && !W32kWriteRegistryDisplaySettings(Snapshot, &Full))
+        return DISP_CHANGE_NOTUPDATED;
+    Display = &Layout->Displays[Layout->Count++];
+    RtlZeroMemory(Display, sizeof(*Display));
+    Display->Number = Snapshot->Pdev->DeviceNumber;
+    Display->Mode = Full;
+    Display->Place = Requested != NULL && (Requested->dmFields & DM_POSITION);
+    if (Flags & CDS_SET_PRIMARY)
+        W32kMakeLayoutPrimary(Layout, Layout->Count - 1);
+    return DISP_CHANGE_SUCCESSFUL;
+}
+
+/* Every display goes back to what the registry holds for it, on the desktop or off it */
+static
+LONG
+W32kLoadStoredLayout(
+    _Inout_ PW32K_DISPLAY_LAYOUT Layout,
+    _In_ DWORD Flags)
+{
+    ULONG Numbers[W32K_MAX_MONITORS];
+    W32K_DISPLAY_SNAPSHOT Snapshot;
+    UNICODE_STRING Empty = { 0 };
+    PW32K_LAYOUT_DISPLAY Display;
+    BOOLEAN Attached;
+    BOOLEAN Valid;
+    DEVMODEW Full;
+    ULONG Count;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(Layout->Count != 0);
+
+    Count = W32kQueryConnectedDisplays(Layout, Numbers, RTL_NUMBER_OF(Numbers));
+    for (Index = 0; Index < Layout->Count; Index++)
+    {
+        if (!W32kSnapshotDisplay(&Empty, Index, &Snapshot))
+            return DISP_CHANGE_FAILED;
+        Display = &Layout->Displays[Index];
+        ASSERT(Snapshot.Pdev->DeviceNumber == Display->Number);
+        Valid = W32kFullDisplayMode(&Snapshot, NULL, &Full);
+        W32kCloseDisplaySnapshot(&Snapshot);
+        if (!Valid)
+            return DISP_CHANGE_BADMODE;
+        /* FIXME: a display stored at the origin next to the main one was never placed; it keeps its place */
+        if (Index != 0 && Full.dmPosition.x == 0 && Full.dmPosition.y == 0)
+            Full.dmPosition = Display->Mode.dmPosition;
+        Display->Mode = Full;
+        Display->Force = (Flags & CDS_RESET) != 0;
+    }
+    for (Index = Layout->Count - 1; Index != 0; Index--)
+    {
+        if (W32kStoredDisplayAttach(Layout->Displays[Index].Number, &Attached) && !Attached)
+            W32kRemoveLayoutDisplay(Layout, Index);
+    }
+    for (Index = 0; Index < Count && Layout->Count < RTL_NUMBER_OF(Layout->Displays); Index++)
+    {
+        if (W32kFindLayoutDisplay(Layout, Numbers[Index]) < Layout->Count ||
+            !W32kStoredDisplayAttach(Numbers[Index], &Attached) || !Attached)
+        {
+            continue;
+        }
+        Display = &Layout->Displays[Layout->Count++];
+        RtlZeroMemory(Display, sizeof(*Display));
+        Display->Number = Numbers[Index];
+        Display->Default = TRUE;
+    }
+    return DISP_CHANGE_SUCCESSFUL;
 }
 
 /* A display named by its GDI name, or every display back to its registry mode when the name is empty and no mode is given */
@@ -2132,42 +2531,126 @@ W32kChangeDisplayMode(
     _In_ DWORD Flags)
 {
     W32K_DISPLAY_SNAPSHOT Snapshot;
-    DEVMODEW Full;
-    LONG Result = DISP_CHANGE_SUCCESSFUL;
-    ULONG Index;
+    PW32K_DISPLAY_LAYOUT Layout;
+    W32K_LAYOUT_CHANGE Change;
+    LONG Result;
 
     PAGED_CODE();
     ASSERT(Requested == NULL || Requested->dmSize >= FIELD_OFFSET(DEVMODEW, dmICMMethod));
 
+    RtlZeroMemory(&Change, sizeof(Change));
+    W32kLockTopology();
+    Layout = W32kCaptureDisplayLayout();
+    if (Layout == NULL)
+    {
+        W32kUnlockTopology();
+        return DISP_CHANGE_FAILED;
+    }
     if (Name->Length == 0 && Requested == NULL)
     {
-        for (Index = 0; W32kSnapshotDisplay(Name, Index, &Snapshot); Index++)
-        {
-            if (!W32kFullDisplayMode(&Snapshot, NULL, &Full))
-                return DISP_CHANGE_BADMODE;
-            Result = W32kApplyDisplayMode(&Snapshot, &Full, (Flags & CDS_RESET) != 0);
-            if (Result != DISP_CHANGE_SUCCESSFUL)
-                break;
-        }
-        return Result;
+        Result = W32kLoadStoredLayout(Layout, Flags);
     }
-
-    if (!W32kSnapshotDisplay(Name, 0, &Snapshot))
+    else if (Name->Length == 0 ? W32kSnapshotDisplay(Name, 0, &Snapshot) : W32kOpenDisplaySnapshot(Name, &Snapshot))
     {
-        if (Name->Length == 0 ||
-            !W32kFindDetachedDisplay(Name, 0, &Index, Snapshot.Device, RTL_NUMBER_OF(Snapshot.Device)))
-        {
-            return DISP_CHANGE_BADPARAM;
-        }
-        return W32kChangeDetachedDisplay(Index, Requested, Flags);
+        if (Snapshot.Detached)
+            Result = W32kEditDetachedDisplay(Layout, &Snapshot, Requested, Flags);
+        else
+            Result = W32kEditDesktopDisplay(Layout, &Snapshot, Requested, Flags);
+        W32kCloseDisplaySnapshot(&Snapshot);
     }
-    if (!W32kFullDisplayMode(&Snapshot, Requested, &Full))
-        return DISP_CHANGE_BADMODE;
-    if ((Flags & CDS_UPDATEREGISTRY) && !W32kWriteRegistryDisplaySettings(&Snapshot, &Full))
-        return DISP_CHANGE_NOTUPDATED;
-    if (Flags & (CDS_TEST | CDS_NORESET))
-        return DISP_CHANGE_SUCCESSFUL;
-    return W32kApplyDisplayMode(&Snapshot, &Full, (Flags & CDS_RESET) != 0);
+    else
+    {
+        Result = DISP_CHANGE_BADPARAM;
+    }
+    if (Result == DISP_CHANGE_SUCCESSFUL && !(Flags & (CDS_TEST | CDS_NORESET)))
+    {
+        Result = W32kApplyDisplayLayout(Layout, &Change);
+        if (Result == DISP_CHANGE_SUCCESSFUL)
+            W32kForgetConnectedLayout();
+    }
+    W32kFreeDisplayLayout(Layout);
+    W32kUnlockTopology();
+    W32kFinishLayoutChange(&Change);
+    return Result;
+}
+
+/* The desktop is to be on these displays and on no other one. The display at the origin is the main one. */
+LONG
+W32kChangeDisplaySet(
+    _In_reads_(Count) const W32K_DISPLAY_CHOICE *Choices,
+    _In_ ULONG Count,
+    _In_ DWORD Flags)
+{
+    W32K_DISPLAY_SNAPSHOT Snapshot;
+    PW32K_DISPLAY_LAYOUT Layout;
+    W32K_LAYOUT_CHANGE Change;
+    UNICODE_STRING Name;
+    ULONG64 Chosen = 0;
+    LONG Result = DISP_CHANGE_SUCCESSFUL;
+    ULONG Number;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(Count != 0);
+    ASSERT(Count <= W32K_MAX_MONITORS);
+
+    RtlZeroMemory(&Change, sizeof(Change));
+    W32kLockTopology();
+    Layout = W32kCaptureDisplayLayout();
+    if (Layout == NULL)
+    {
+        W32kUnlockTopology();
+        return DISP_CHANGE_FAILED;
+    }
+    for (Index = 0; Index < Count && Result == DISP_CHANGE_SUCCESSFUL; Index++)
+    {
+        RtlInitUnicodeString(&Name, Choices[Index].Device);
+        if (!W32kOpenDisplaySnapshot(&Name, &Snapshot))
+        {
+            Result = DISP_CHANGE_BADPARAM;
+            break;
+        }
+        ASSERT(Choices[Index].Mode == NULL || !W32kIsDetachedMode(Choices[Index].Mode));
+        Chosen |= 1ULL << Snapshot.Pdev->DeviceNumber;
+        if (Snapshot.Detached)
+            Result = W32kEditDetachedDisplay(Layout, &Snapshot, Choices[Index].Mode, Flags);
+        else
+            Result = W32kEditDesktopDisplay(Layout, &Snapshot, Choices[Index].Mode, Flags);
+        W32kCloseDisplaySnapshot(&Snapshot);
+    }
+    for (Index = Layout->Count; Result == DISP_CHANGE_SUCCESSFUL && Index-- != 0;)
+    {
+        Number = Layout->Displays[Index].Number;
+        if (Chosen & (1ULL << Number))
+            continue;
+        W32kRemoveLayoutDisplay(Layout, Index);
+        if (Flags & CDS_UPDATEREGISTRY)
+            Result = W32kStoreDisplayDetached(Number);
+    }
+    if (Result == DISP_CHANGE_SUCCESSFUL)
+    {
+        ASSERT(Layout->Count == Count);
+        for (Index = 0; Index < Layout->Count; Index++)
+        {
+            if (Layout->Displays[Index].Place && Layout->Displays[Index].Mode.dmPosition.x == 0 &&
+                Layout->Displays[Index].Mode.dmPosition.y == 0)
+            {
+                break;
+            }
+        }
+        if (Index != 0 && Index < Layout->Count)
+            W32kMakeLayoutPrimary(Layout, Index);
+        if (!(Flags & (CDS_TEST | CDS_NORESET)))
+        {
+            Result = W32kApplyDisplayLayout(Layout, &Change);
+            if (Result == DISP_CHANGE_SUCCESSFUL)
+                W32kForgetConnectedLayout();
+        }
+    }
+    W32kFreeDisplayLayout(Layout);
+    W32kUnlockTopology();
+    W32kFinishLayoutChange(&Change);
+    return Result;
 }
 
 LONG
@@ -2187,7 +2670,7 @@ NtUserChangeDisplaySettings(
 
     PAGED_CODE();
     UNREFERENCED_PARAMETER(Parameter);
-    /* TODO: CDS_VIDEOPARAMETERS, CDS_GLOBAL and CDS_SET_PRIMARY */
+    /* TODO: CDS_VIDEOPARAMETERS and CDS_GLOBAL */
 
     /* FIXME: the result of a call the job restricts stands in until measured */
     if (W32kIsJobRestricted(JOB_OBJECT_UILIMIT_DISPLAYSETTINGS))
@@ -2224,12 +2707,15 @@ NtUserChangeDisplaySettings(
 
 ULONG
 W32kQueryDisplayPaths(
+    _In_ BOOLEAN All,
     _Out_writes_to_(Count, return) PW32K_DISPLAY_PATH Paths,
     _In_ ULONG Count)
 {
     W32K_DISPLAY_SNAPSHOT Snapshot;
     UNICODE_STRING Empty = { 0 };
+    ULONG Number;
     ULONG Index;
+    ULONG Slot;
 
     PAGED_CODE();
 
@@ -2237,12 +2723,56 @@ W32kQueryDisplayPaths(
     {
         RtlZeroMemory(&Paths[Index], sizeof(Paths[Index]));
         Paths[Index].Pdev = Snapshot.Pdev;
+        Paths[Index].DeviceFile = Snapshot.DeviceFile;
         Paths[Index].Flags = Snapshot.Flags;
         W32kInitDisplayMode(Snapshot.Pdev, &Paths[Index].Mode);
         W32kCurrentDisplaySettings(&Snapshot, &Paths[Index].Mode);
         RtlCopyMemory(Paths[Index].Device, Snapshot.Device, sizeof(Paths[Index].Device));
     }
+    for (Slot = Index; All && Index < Count && W32kFindDetachedDisplay(&Empty, Slot, &Number, Snapshot.Device, RTL_NUMBER_OF(Snapshot.Device)); Slot++)
+    {
+        Snapshot.Pdev = W32kOpenDetachedPdev(Number);
+        if (Snapshot.Pdev == NULL)
+            continue;
+        if (!W32kSourceHasMonitor(Snapshot.Pdev))
+        {
+            W32kCloseDetachedPdev(Snapshot.Pdev);
+            continue;
+        }
+        RtlZeroMemory(&Paths[Index], sizeof(Paths[Index]));
+        Paths[Index].Pdev = Snapshot.Pdev;
+        Paths[Index].Detached = TRUE;
+        RtlCopyMemory(Paths[Index].Device, Snapshot.Device, sizeof(Paths[Index].Device));
+        Index++;
+    }
     return Index;
+}
+
+VOID
+W32kReleaseDisplayPaths(
+    _Inout_updates_(Count) PW32K_DISPLAY_PATH Paths,
+    _In_ ULONG Count)
+{
+    ULONG Index;
+
+    PAGED_CODE();
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        ASSERT(Paths[Index].Pdev != NULL);
+        ASSERT(Paths[Index].Detached == (Paths[Index].DeviceFile == NULL));
+        if (Paths[Index].Detached)
+        {
+            W32kCloseDetachedPdev(Paths[Index].Pdev);
+        }
+        else
+        {
+            ObDereferenceObject(Paths[Index].DeviceFile);
+            W32kDereferencePdev(Paths[Index].Pdev);
+        }
+        Paths[Index].DeviceFile = NULL;
+        Paths[Index].Pdev = NULL;
+    }
 }
 
 /* The largest mode of the display, at its highest refresh rate */
@@ -2364,6 +2894,7 @@ NtGdiGetNumberOfPhysicalMonitors(
         return Status;
     if (Name.Length == 0 || !W32kSnapshotDisplay(&Name, 0, &Snapshot))
         return STATUS_GRAPHICS_MONITOR_NO_LONGER_EXISTS;
+    W32kCloseDisplaySnapshot(&Snapshot);
     _SEH2_TRY
     {
         ProbeForWrite(UserCount, sizeof(*UserCount), sizeof(ULONG));
@@ -2401,6 +2932,7 @@ NtGdiGetPhysicalMonitors(
         return Status;
     if (Name.Length == 0 || !W32kSnapshotDisplay(&Name, 0, &Snapshot))
         return STATUS_GRAPHICS_MONITOR_NO_LONGER_EXISTS;
+    W32kCloseDisplaySnapshot(&Snapshot);
     W32kEnterUserExclusive();
     for (Index = 0; Index < W32K_MAX_PHYSICAL_MONITORS; Index++)
     {

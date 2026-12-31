@@ -974,6 +974,7 @@ W32kDefSizeMove(
 
     if (Moved && W32kWindowAlive(Window))
     {
+        W32kForgetDepartedWindow(Window);
         /* Escape puts a window dragged in full back where it was */
         if (!Escaped)
         {

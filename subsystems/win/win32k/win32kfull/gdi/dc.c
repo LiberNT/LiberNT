@@ -418,6 +418,11 @@ W32kCleanupDc(
     W32kRgnFree(&Dc->Meta);
     W32kRgnFree(&Dc->Rao);
 
+    if (Dc->Pdev != NULL)
+    {
+        W32kDereferencePdev(Dc->Pdev);
+        Dc->Pdev = NULL;
+    }
     if (Dc->AttrOwner != NULL)
     {
         if (!Dc->AttrOwner->Exited)
@@ -471,13 +476,15 @@ W32kDcFollowDesktop(
     W32kDcResetVisible(Dc);
 }
 
-/* A DC of a display whose mode changed draws on the new primary, its visible region cut to it */
+/* A DC of a display whose mode changed, or of the main display when that is another one, draws on the new primary surface,
+   its visible region cut to it; the DC of a display that left the desktop draws nowhere */
 static
 VOID
 W32kDcFollowMode(
     _Inout_ PW32K_DC Dc)
 {
     PW32K_PDEV Pdev = Dc->Pdev;
+    PW32K_PDEV Previous = NULL;
     W32K_RGN Cut;
     SURFOBJ *Surface;
     RECT Bounds;
@@ -485,13 +492,28 @@ W32kDcFollowMode(
     ASSERT(Pdev != NULL);
     ASSERT(Dc->Flags & W32K_DC_MODE_LOCKED);
 
-    if (Dc->ModeGeneration == Pdev->ModeGeneration)
+    if ((Dc->Flags & W32K_DC_FOLLOWS_PRIMARY) && Pdev != W32kGetPrimaryPdev())
+    {
+        Previous = Pdev;
+        Pdev = W32kGetPrimaryPdev();
+        ASSERT(Pdev != NULL);
+        W32kReferencePdev(Pdev);
+        Dc->Pdev = Pdev;
+        W32kDereferencePdev(Previous);
+    }
+    if (Previous == NULL && Dc->ModeGeneration == Pdev->ModeGeneration)
         return;
     Dc->ModeGeneration = Pdev->ModeGeneration;
     if (Dc->Kind != W32kDcDisplay || Dc->Redirection != NULL)
         return;
-    ASSERT(Pdev->PrimarySurface != NULL);
+    ASSERT(Pdev->Enabled == (Pdev->PrimarySurface != NULL));
     Dc->Surface = Pdev->PrimarySurface;
+    if (Dc->Surface == NULL)
+    {
+        W32kRgnSetRect(&Dc->Vis, 0, 0, 0, 0);
+        Dc->RaoDirty = TRUE;
+        return;
+    }
     Surface = &Dc->Surface->SurfObj;
     Bounds.left = 0;
     Bounds.top = 0;
@@ -526,6 +548,7 @@ W32kCreateDcOfType(
     _In_ W32K_DC_KIND Kind,
     _In_ W32K_GDI_TYPE Type,
     _In_opt_ PW32K_PDEV Pdev,
+    _In_ ULONG Flags,
     _In_ BOOLEAN Public,
     _Out_ HDC *Handle)
 {
@@ -536,6 +559,7 @@ W32kCreateDcOfType(
     HANDLE Object;
 
     PAGED_CODE();
+    ASSERT((Flags & ~W32K_DC_FOLLOWS_PRIMARY) == 0);
 
     *Handle = NULL;
     if (!Public)
@@ -561,6 +585,9 @@ W32kCreateDcOfType(
 
     Dc->Lock = 0;
     Dc->Kind = Kind;
+    Dc->Flags = Flags;
+    if (Pdev != NULL)
+        W32kReferencePdev(Pdev);
     Dc->Pdev = Pdev;
     InitializeListHead(&Dc->Saves);
     W32kResetDcBounds(&Dc->Bounds);
@@ -621,10 +648,28 @@ PW32K_DC
 W32kCreateDc(
     _In_ W32K_DC_KIND Kind,
     _In_opt_ PW32K_PDEV Pdev,
+    _In_ ULONG Flags,
     _In_ BOOLEAN Public,
     _Out_ HDC *Handle)
 {
-    return W32kCreateDcOfType(Kind, Kind == W32kDcMemory ? W32kGdiTypeMemoryDc : W32kGdiTypeDc, Pdev, Public, Handle);
+    return W32kCreateDcOfType(Kind, Kind == W32kDcMemory ? W32kGdiTypeMemoryDc : W32kGdiTypeDc, Pdev, Flags, Public, Handle);
+}
+
+PW32K_DC
+W32kCreatePrimaryDc(
+    _In_ W32K_DC_KIND Kind,
+    _In_ BOOLEAN Public,
+    _Out_ HDC *Handle)
+{
+    PW32K_PDEV Pdev = W32kReferenceDisplayPdev(NULL, NULL);
+    PW32K_DC Dc;
+
+    PAGED_CODE();
+
+    Dc = W32kCreateDc(Kind, Pdev, W32K_DC_FOLLOWS_PRIMARY, Public, Handle);
+    if (Pdev != NULL)
+        W32kDereferencePdev(Pdev);
+    return Dc;
 }
 
 PW32K_DC
@@ -1260,6 +1305,7 @@ NtGdiCreateCompatibleDC(
     PW32K_PDEV Pdev = NULL;
     PW32K_DC Source, Dc;
     W32K_DC_ATTR Attr;
+    ULONG Follows = 0;
     DWORD Layout = 0;
     HDC Result;
 
@@ -1269,16 +1315,20 @@ NtGdiCreateCompatibleDC(
         if (Source == NULL)
             return NULL;
         Pdev = Source->Pdev;
+        if (Pdev != NULL)
+            W32kReferencePdev(Pdev);
+        Follows = Source->Flags & W32K_DC_FOLLOWS_PRIMARY;
         W32kDcReadAttr(Source, &Attr);
         Layout = Attr.Layout;
         W32kUnlockDc(Source);
+        Dc = W32kCreateDc(W32kDcMemory, Pdev, Follows, FALSE, &Result);
+        if (Pdev != NULL)
+            W32kDereferencePdev(Pdev);
     }
     else
     {
-        Pdev = W32kGetPrimaryPdev();
+        Dc = W32kCreatePrimaryDc(W32kDcMemory, FALSE, &Result);
     }
-
-    Dc = W32kCreateDc(W32kDcMemory, Pdev, FALSE, &Result);
     if (Dc == NULL)
     {
         W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
@@ -1306,6 +1356,7 @@ NtGdiOpenDCW(
     WCHAR Buffer[CCHDEVICENAME];
     UNICODE_STRING Local, Name;
     W32K_DC_KIND Kind;
+    BOOLEAN Follows;
     PW32K_PDEV Pdev;
     PW32K_DC Dc;
     HDC Result;
@@ -1351,7 +1402,7 @@ NtGdiOpenDCW(
     }
 
     /* FIXME: the DISPLAY DC covers the primary display, not the whole virtual screen */
-    Pdev = W32kGetDisplayPdev(Device != NULL ? &Name : NULL);
+    Pdev = W32kReferenceDisplayPdev(Device != NULL ? &Name : NULL, &Follows);
     if (Pdev == NULL)
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
@@ -1363,7 +1414,8 @@ NtGdiOpenDCW(
         Kind = W32kDcMemory;
     else
         Kind = W32kDcInfo;
-    Dc = W32kCreateDc(Kind, Pdev, FALSE, &Result);
+    Dc = W32kCreateDc(Kind, Pdev, Follows ? W32K_DC_FOLLOWS_PRIMARY : 0, FALSE, &Result);
+    W32kDereferencePdev(Pdev);
     if (Dc == NULL)
     {
         W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
@@ -1382,6 +1434,7 @@ NtGdiCreateMetafileDC(
 {
     W32K_RGN Visible;
     PW32K_PDEV Pdev;
+    BOOLEAN Follows = TRUE;
     RECT Device;
     PW32K_DC Dc;
     HDC Result;
@@ -1393,20 +1446,24 @@ NtGdiCreateMetafileDC(
             return NULL;
         /* FIXME: the device capabilities come from the device of the reference DC, not from its selected bitmap */
         Pdev = Dc->Pdev;
+        if (Pdev != NULL)
+            W32kReferencePdev(Pdev);
+        Follows = (Dc->Flags & W32K_DC_FOLLOWS_PRIMARY) != 0;
         W32kUnlockDc(Dc);
     }
     else
     {
-        Pdev = W32kGetDisplayPdev(NULL);
+        Pdev = W32kReferenceDisplayPdev(NULL, NULL);
     }
     if (Pdev == NULL)
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
-    Dc = W32kCreateDcOfType(W32kDcInfo, W32kGdiTypeEnhMetaDc, Pdev, FALSE, &Result);
+    Dc = W32kCreateDcOfType(W32kDcInfo, W32kGdiTypeEnhMetaDc, Pdev, Follows ? W32K_DC_FOLLOWS_PRIMARY : 0, FALSE, &Result);
     if (Dc == NULL)
     {
+        W32kDereferencePdev(Pdev);
         W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
@@ -1414,6 +1471,7 @@ NtGdiCreateMetafileDC(
     Device.top = 0;
     Device.right = (LONG)min(Pdev->GdiInfo.ulHorzRes, (ULONG)MAXLONG);
     Device.bottom = (LONG)min(Pdev->GdiInfo.ulVertRes, (ULONG)MAXLONG);
+    W32kDereferencePdev(Pdev);
     W32kRgnInitialize(&Visible);
     W32kRgnSetRect(&Visible, Device.left, Device.top, Device.right, Device.bottom);
     W32kSetDcVisibleRegion(Dc, &Visible, &Device);
@@ -2949,6 +3007,7 @@ W32kGetDcEnumClip(
     return TRUE;
 }
 
+/* The caller dereferences the PDEV of a success */
 NTSTATUS
 NTAPI
 W32kDcPdev(
@@ -2964,9 +3023,18 @@ W32kDcPdev(
     if (Dc == NULL)
         return STATUS_INVALID_PARAMETER;
     Kind = Dc->Kind;
-    *Pdev = Dc->Pdev;
+    if (Kind == W32kDcDisplay)
+    {
+        KeEnterCriticalRegion();
+        ExAcquirePushLockExclusiveEx(&Dc->Lock, 0);
+        if (Dc->Pdev != NULL)
+            W32kReferencePdev(Dc->Pdev);
+        *Pdev = Dc->Pdev;
+        ExReleasePushLockExclusiveEx(&Dc->Lock, 0);
+        KeLeaveCriticalRegion();
+    }
     W32kDereferenceGdiObject(Dc);
-    return Kind == W32kDcDisplay && *Pdev != NULL ? STATUS_SUCCESS : STATUS_INVALID_HANDLE;
+    return *Pdev != NULL ? STATUS_SUCCESS : STATUS_INVALID_HANDLE;
 }
 
 INT

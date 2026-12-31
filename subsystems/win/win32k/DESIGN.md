@@ -358,7 +358,28 @@ share: the USER handle table, object references and the thread lock chain.
   has seen every arrival, so there is never more than one. The graphics kernel
   therefore registers the display devices of an adapter before it enables the
   interface. A device leaves the list when its removal is complete.
-  Gap: a display that arrived is listed but cannot join the desktop yet.
+- Displays join and leave the desktop (`win32kbase/displayout.c`). A change
+  first captures the whole layout, edits it and then applies it as one:
+  `ChangeDisplaySettingsEx`, `SetDisplayConfig` and a monitor that was plugged
+  or unplugged all end in `W32kApplyDisplayLayout`. The main display is the
+  first of the layout and lies at the origin; the others are placed beside it
+  without gaps or overlaps. Lock order: topology lock, user lock, mode-change
+  lock, `Pdev->Lock`. The first display is only valid under the user lock or
+  the mode-change lock; anything that keeps a display longer holds a reference.
+- The graphics kernel reports monitors with its own locks held, so the callout
+  only sets signals and the raw input thread of the session does the work
+  (`W32kProcessDisplayChanges`). An unplugged display waits a moment before it
+  leaves, because a monitor that changes its size goes away and comes back.
+  The desktop never loses its last display.
+- The layout of a set of connected displays is remembered when a monitor of it
+  is unplugged, and comes back when the same set is connected again. A choice
+  a program or the user makes replaces what was remembered. A display that a
+  request detached stays off, one that left with its monitor does not.
+- Windows follow their displays (`win32kfull/departed.c`): a window moves by
+  the distance its display moved. A window of an unplugged display goes to one
+  that remains, by its own thread, and returns with the monitor.
+  Gap: a new display does not extend the desktop by itself, and displays that
+  show the same picture are not supported.
 - Animations (`win32kfull/motion.c`): opening, minimizing, restoring and
   maximizing run in the kernel. The window has its new state at once and only
   the place and alpha in the frames move. The minimize target comes from the

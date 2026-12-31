@@ -38,6 +38,7 @@ static const PCW32K_SESSION_PART HostFullParts[] = { &W32kScreenPointerSessionPa
 static LONG LockDepth;
 static LONG ModeLocks;
 static LONG PdevLocks;
+static LONG PdevReferences;
 static LONG DamageLocks;
 static ULONG Wakes;
 static W32K_COMPOSE_SESSION Compose;
@@ -137,6 +138,18 @@ BOOLEAN W32kGetCursorImage(PVOID Cursor, UINT Step, PW32K_CURSOR_FRAME Image, PU
 
 VOID NTAPI W32kGetCursorPosition(PPOINT Point) { *Point = Position; }
 PW32K_PDEV NTAPI W32kGetPrimaryPdev(VOID) { return &Pdev; }
+
+VOID NTAPI W32kReferencePdev(PW32K_PDEV Used)
+{
+    HOST_CHECK(Used == &Pdev);
+    PdevReferences++;
+}
+
+VOID NTAPI W32kDereferencePdev(PW32K_PDEV Used)
+{
+    HOST_CHECK(Used == &Pdev && PdevReferences > 0);
+    PdevReferences--;
+}
 
 VOID NTAPI W32kAcquireDynamicModeChangeLockShared(VOID)
 {

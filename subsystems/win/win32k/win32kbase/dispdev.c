@@ -12,7 +12,7 @@
 #include <ntstrsafe.h>
 
 #define W32K_TAG_DISPLAY_DEVICE 'yK3W'
-#define W32K_MAX_DEVICE_NUMBER 63
+#define W32K_REMOVAL_WAIT_SECONDS 10
 
 typedef struct _W32K_DISPLAY_DEVICE
 {
@@ -20,12 +20,18 @@ typedef struct _W32K_DISPLAY_DEVICE
     ULONG Number;
     PDEVICE_OBJECT Adapter;
     PVOID Notification;
+    KEVENT Unused;
+    LONG Uses;
+    BOOLEAN Leaving;
     WCHAR HardwareId[128];
 } W32K_DISPLAY_DEVICE, *PW32K_DISPLAY_DEVICE;
 
 /* One list for all sessions, sorted by number; the notifications come on threads outside of any session */
 static LIST_ENTRY W32kDisplayDevices = { &W32kDisplayDevices, &W32kDisplayDevices };
+static LIST_ENTRY W32kDisplaySessions = { &W32kDisplaySessions, &W32kDisplaySessions };
 static ERESOURCE W32kDisplayDevicesLock;
+/* Held while a device is added, before the list lock */
+static ERESOURCE W32kDisplayScanLock;
 static PDRIVER_OBJECT W32kDisplayDriverObject;
 static WORK_QUEUE_ITEM W32kDisplayScanItem;
 static LONG W32kDisplayArrivals;
@@ -73,7 +79,50 @@ W32kFindDisplayDeviceLocked(
     return NULL;
 }
 
-/* A refused or cancelled removal leaves the device where it is: nothing here holds it open */
+static
+VOID
+W32kSignalDisplaySessionsLocked(VOID)
+{
+    PLIST_ENTRY Entry;
+
+    ASSERT(ExIsResourceAcquiredSharedLite(&W32kDisplayDevicesLock) != 0);
+
+    for (Entry = W32kDisplaySessions.Flink; Entry != &W32kDisplaySessions; Entry = Entry->Flink)
+        W32kSignalDisplayScan(CONTAINING_RECORD(Entry, W32K_DISPLAY_SIGNALS, Link));
+}
+
+/* A device that shows a desktop is open, which refuses its removal: the desktop leaves it first */
+static
+NTSTATUS
+W32kPrepareDisplayRemoval(
+    _Inout_ PW32K_DISPLAY_DEVICE Device)
+{
+    LARGE_INTEGER Limit;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+
+    W32kLockDisplayDevices(TRUE);
+    ASSERT(Device->Uses >= 0);
+    Device->Leaving = TRUE;
+    if (Device->Uses != 0)
+        W32kSignalDisplaySessionsLocked();
+    W32kUnlockDisplayDevices();
+
+    Limit.QuadPart = -10000000LL * W32K_REMOVAL_WAIT_SECONDS;
+    if (KeWaitForSingleObject(&Device->Unused, Executive, KernelMode, FALSE, &Limit) == STATUS_TIMEOUT)
+    {
+        W32kLockDisplayDevices(TRUE);
+        if (Device->Uses != 0)
+        {
+            Device->Leaving = FALSE;
+            Status = STATUS_UNSUCCESSFUL;
+        }
+        W32kUnlockDisplayDevices();
+    }
+    return Status;
+}
+
 static
 NTSTATUS
 NTAPI
@@ -86,12 +135,25 @@ W32kDisplayDeviceChanged(
 
     PAGED_CODE();
 
+    if (IsEqualGUID(&Change->Event, &GUID_TARGET_DEVICE_QUERY_REMOVE))
+        return W32kPrepareDisplayRemoval(Device);
+    if (IsEqualGUID(&Change->Event, &GUID_TARGET_DEVICE_REMOVE_CANCELLED))
+    {
+        W32kLockDisplayDevices(TRUE);
+        Device->Leaving = FALSE;
+        W32kSignalDisplaySessionsLocked();
+        W32kUnlockDisplayDevices();
+        return STATUS_SUCCESS;
+    }
     if (!IsEqualGUID(&Change->Event, &GUID_TARGET_DEVICE_REMOVE_COMPLETE))
         return STATUS_SUCCESS;
     W32kLockDisplayDevices(TRUE);
     ASSERT(Device->Notification != NULL);
     ASSERT(W32kFindDisplayDeviceLocked(Device->Number) == Device);
     RemoveEntryList(&Device->Link);
+    /* A device that was pulled out without a question can still show a desktop */
+    if (Device->Uses != 0)
+        W32kSignalDisplaySessionsLocked();
     W32kUnlockDisplayDevices();
     IoUnregisterPlugPlayNotification(Device->Notification);
     ObDereferenceObject(Device->Adapter);
@@ -161,7 +223,7 @@ W32kInsertDisplayDeviceLocked(
 
 static
 VOID
-W32kAddDisplayDevice(
+W32kAddDisplayDeviceLocked(
     _In_ ULONG Number)
 {
     WCHAR NameBuffer[24];
@@ -174,6 +236,7 @@ W32kAddDisplayDevice(
     BOOLEAN Listed;
 
     PAGED_CODE();
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&W32kDisplayScanLock));
 
     W32kLockDisplayDevices(FALSE);
     Listed = W32kFindDisplayDeviceLocked(Number) != NULL;
@@ -186,13 +249,14 @@ W32kAddDisplayDevice(
     ASSERT(NT_SUCCESS(Status));
     if (!NT_SUCCESS(IoGetDeviceObjectPointer(&Name, FILE_READ_DATA | FILE_WRITE_DATA, &File, &Display)))
         return;
-    Device = ExAllocatePoolZero(PagedPool, sizeof(*Device), W32K_TAG_DISPLAY_DEVICE);
+    Device = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*Device), W32K_TAG_DISPLAY_DEVICE);
     if (Device == NULL)
     {
         ObDereferenceObject(File);
         return;
     }
     Device->Number = Number;
+    KeInitializeEvent(&Device->Unused, NotificationEvent, TRUE);
     Status = W32kReferenceDisplayAdapter(Display, &Device->Adapter);
     if (!NT_SUCCESS(Status))
     {
@@ -229,6 +293,79 @@ W32kAddDisplayDevice(
 
 static
 VOID
+W32kAddDisplayDevice(
+    _In_ ULONG Number)
+{
+    PAGED_CODE();
+
+    KeEnterCriticalRegion();
+    ExAcquireResourceExclusiveLite(&W32kDisplayScanLock, TRUE);
+    W32kAddDisplayDeviceLocked(Number);
+    ExReleaseResourceLite(&W32kDisplayScanLock);
+    KeLeaveCriticalRegion();
+}
+
+/* A desktop is on the device; FALSE when nothing tells of its removal */
+BOOLEAN
+W32kUseDisplayDevice(
+    _In_ ULONG Number)
+{
+    PW32K_DISPLAY_DEVICE Device;
+
+    PAGED_CODE();
+
+    /* A removal that waits for this desktop can hold up the scan, so a listed device does without it */
+    W32kLockDisplayDevices(FALSE);
+    Device = W32kFindDisplayDeviceLocked(Number);
+    W32kUnlockDisplayDevices();
+    if (Device == NULL)
+        W32kAddDisplayDevice(Number);
+    W32kLockDisplayDevices(TRUE);
+    Device = W32kFindDisplayDeviceLocked(Number);
+    if (Device != NULL)
+    {
+        ASSERT(Device->Uses >= 0);
+        if (Device->Uses++ == 0)
+            KeClearEvent(&Device->Unused);
+    }
+    W32kUnlockDisplayDevices();
+    return Device != NULL;
+}
+
+VOID
+W32kReleaseDisplayDevice(
+    _In_ ULONG Number)
+{
+    PW32K_DISPLAY_DEVICE Device;
+
+    PAGED_CODE();
+
+    /* The device can be gone by now */
+    W32kLockDisplayDevices(TRUE);
+    Device = W32kFindDisplayDeviceLocked(Number);
+    if (Device != NULL && Device->Uses != 0 && --Device->Uses == 0)
+        KeSetEvent(&Device->Unused, IO_NO_INCREMENT, FALSE);
+    W32kUnlockDisplayDevices();
+}
+
+BOOLEAN
+W32kIsDisplayDevicePresent(
+    _In_ ULONG Number)
+{
+    PW32K_DISPLAY_DEVICE Device;
+    BOOLEAN Present;
+
+    PAGED_CODE();
+
+    W32kLockDisplayDevices(FALSE);
+    Device = W32kFindDisplayDeviceLocked(Number);
+    Present = Device != NULL && !Device->Leaving;
+    W32kUnlockDisplayDevices();
+    return Present;
+}
+
+static
+VOID
 NTAPI
 W32kScanDisplayDevices(
     _In_ PVOID Context)
@@ -252,6 +389,9 @@ W32kScanDisplayDevices(
         Left = InterlockedExchangeAdd(&W32kDisplayArrivals, -Arrivals) - Arrivals;
         ASSERT(Left >= 0);
     } while (Left != 0);
+    W32kLockDisplayDevices(FALSE);
+    W32kSignalDisplaySessionsLocked();
+    W32kUnlockDisplayDevices();
 }
 
 static
@@ -290,6 +430,12 @@ W32kInitializeDisplayDevices(
     Status = ExInitializeResourceLite(&W32kDisplayDevicesLock);
     if (!NT_SUCCESS(Status))
         return Status;
+    Status = ExInitializeResourceLite(&W32kDisplayScanLock);
+    if (!NT_SUCCESS(Status))
+    {
+        ExDeleteResourceLite(&W32kDisplayDevicesLock);
+        return Status;
+    }
     ExInitializeWorkItem(&W32kDisplayScanItem, W32kScanDisplayDevices, NULL);
     W32kDisplayDriverObject = DriverObject;
     return STATUS_SUCCESS;
@@ -297,7 +443,8 @@ W32kInitializeDisplayDevices(
 
 /* The first session with a display starts it, for all of them */
 VOID
-W32kWatchDisplayDevices(VOID)
+W32kWatchDisplayDevices(
+    _Inout_ PW32K_DISPLAY_SIGNALS Signals)
 {
     PVOID Entry;
     NTSTATUS Status;
@@ -305,6 +452,10 @@ W32kWatchDisplayDevices(VOID)
     PAGED_CODE();
     ASSERT(W32kDisplayDriverObject != NULL);
 
+    /* FIXME: the entry of a session stays in the list after its end */
+    W32kLockDisplayDevices(TRUE);
+    InsertTailList(&W32kDisplaySessions, &Signals->Link);
+    W32kUnlockDisplayDevices();
     if (InterlockedExchange(&W32kDisplayWatched, TRUE))
         return;
     Status = IoRegisterPlugPlayNotification(EventCategoryDeviceInterfaceChange,
@@ -337,7 +488,7 @@ W32kQueryOtherDisplayDevice(
         Device = CONTAINING_RECORD(Entry, W32K_DISPLAY_DEVICE, Link);
         for (Scan = 0; Scan < Count && Known[Scan] != Device->Number; Scan++)
             NOTHING;
-        if (Scan < Count || Index-- != 0)
+        if (Scan < Count || Device->Leaving || Index-- != 0)
             continue;
         *Number = Device->Number;
         Found = TRUE;

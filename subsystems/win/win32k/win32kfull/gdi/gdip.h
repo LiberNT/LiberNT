@@ -189,6 +189,8 @@ typedef struct _W32K_DC
 
 #define W32K_DC_DISABLED 0x00000001UL
 #define W32K_DC_MODE_LOCKED 0x00000002UL
+/* The DC is of the main display, whichever that is, not of one display */
+#define W32K_DC_FOLLOWS_PRIMARY 0x00000004UL
 
 #define W32K_DEFAULT_BITMAP (STOCK_LAST + 2)
 C_ASSERT(STOCK_LAST + 6 == W32K_GDI_STOCK_COUNT);
@@ -220,7 +222,8 @@ VOID W32kFreeDibBits(_Inout_ PW32K_BITMAP Bitmap);
 PW32K_BITMAP W32kCreateBitmapObject(_In_ LONG Width, _In_ LONG Height, _In_ ULONG BitsPerPixel, _In_ ULONG CreateFlags, _Out_ HBITMAP *Handle);
 
 PW32K_DC W32kReferenceDc(_In_opt_ HDC Handle);
-PW32K_DC W32kCreateDc(_In_ W32K_DC_KIND Kind, _In_opt_ PW32K_PDEV Pdev, _In_ BOOLEAN Public, _Out_ HDC *Handle);
+PW32K_DC W32kCreatePrimaryDc(_In_ W32K_DC_KIND Kind, _In_ BOOLEAN Public, _Out_ HDC *Handle);
+PW32K_DC W32kCreateDc(_In_ W32K_DC_KIND Kind, _In_opt_ PW32K_PDEV Pdev, _In_ ULONG Flags, _In_ BOOLEAN Public, _Out_ HDC *Handle);
 VOID W32kSetDcVisibleRegion(_Inout_ PW32K_DC Dc, _In_opt_ const W32K_RGN *Vis, _In_ const RECT *Device);
 BOOLEAN W32kSetDcOwner(_Inout_ PW32K_DC Dc, _In_ BOOLEAN Current);
 VOID W32kResetDc(_Inout_ PW32K_DC Dc);
@@ -268,10 +271,10 @@ PW32K_PALETTE W32kReferenceDcPalette(_In_opt_ HDC Handle);
 const RGBQUAD *W32kDefaultColorTable(_In_ UINT BitCount);
 HGDIOBJ GreSelectFont(HDC hdc, HGDIOBJ handle);
 void GreRemoveProcessMemoryFonts(HANDLE process_id);
+VOID W32kRemoveProcessType1Fonts(_In_ HANDLE ProcessId);
 BOOL GreExtTextOutW(HDC hdc, INT x, INT y, UINT flags, const RECT *lprect, const WCHAR *str, UINT count,
                     const INT *lpDx, DWORD cp);
 BOOL GreGetTextExtentExW(HDC hdc, const WCHAR *str, INT count, INT max_ext, INT *nfit, INT *dxs, SIZE *size,
-VOID W32kRemoveProcessType1Fonts(_In_ HANDLE ProcessId);
                          UINT flags);
 BOOL GreGetTextMetricsW(HDC hdc, TEXTMETRICW *metrics, ULONG flags);
 LONG W32kXformViewportHeight(_In_ const W32K_DC_ATTR *Attr);
@@ -287,3 +290,4 @@ LONGLONG W32kXformMirrorOrigin(_In_ const W32K_DC_ATTR *Attr);
 VOID W32kXformPageToDevice(_In_ const W32K_DC_ATTR *Attr, _Out_ XFORM *Xform);
 VOID W32kXformPoints(_In_ const XFORM *Xform, _Inout_updates_(Count) PPOINT Points, _In_ ULONG Count);
 VOID W32kXformPointsFix(_In_ const XFORM *Xform, _Inout_updates_(Count) PPOINT Points, _In_ ULONG Count);
+INT W32kCallDriverEscape(_In_ PW32K_PDEV Pdev, _In_opt_ PEPROCESS Compositor, _In_ ULONG Escape, _In_ ULONG InputSize, _In_reads_bytes_opt_(InputSize) PVOID Input, _In_ ULONG OutputSize, _Out_writes_bytes_opt_(OutputSize) PVOID Output);

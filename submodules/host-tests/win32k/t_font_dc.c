@@ -176,7 +176,7 @@ static PW32K_DC CreateDisplayDc(HDC *Handle)
     PW32K_DC Dc;
 
     FakeObject = NULL;
-    Dc = W32kCreateDc(W32kDcDisplay, NULL, TRUE, Handle);
+    Dc = W32kCreateDc(W32kDcDisplay, NULL, 0, TRUE, Handle);
     HOST_CHECK(Dc != NULL);
     return Dc;
 }

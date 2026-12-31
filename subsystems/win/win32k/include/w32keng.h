@@ -206,6 +206,9 @@ typedef struct _W32K_PDEV
     W32K_POINTER Pointer;
     ULONG ModeGeneration;
     BOOLEAN Enabled;
+    BOOLEAN Watched;
+    /* A display that joined without a monitor has none to lose */
+    BOOLEAN HadMonitor;
 } W32K_PDEV;
 
 #define W32K_PDEV_FUNCTION(Pdev, Index) ((Pdev)->Driver->Functions[(Index)])
@@ -244,10 +247,13 @@ W32KBASEAPI VOID NTAPI W32kEngInitXlate(_Out_ PW32K_XLATE Xlate, _In_opt_ PW32K_
 W32KBASEAPI PW32K_PALETTE NTAPI W32kEngReferencePalette(_In_opt_ HPALETTE Palette);
 W32KBASEAPI ULONG NTAPI W32kEngBrushColor(_In_opt_ BRUSHOBJ *Brush, _In_opt_ const POINTL *Origin, _In_ LONG X, _In_ LONG Y);
 W32KBASEAPI BOOLEAN NTAPI W32kEngBrushTransparent(_In_opt_ BRUSHOBJ *Brush, _In_opt_ const POINTL *Origin, _In_ LONG X, _In_ LONG Y);
+/* Valid while the user lock or the mode change lock is held; whoever keeps it longer takes a reference */
 W32KBASEAPI PW32K_PDEV NTAPI W32kGetPrimaryPdev(VOID);
+W32KBASEAPI VOID NTAPI W32kReferencePdev(_Inout_ PW32K_PDEV Pdev);
+W32KBASEAPI VOID NTAPI W32kDereferencePdev(_Inout_ PW32K_PDEV Pdev);
 W32KBASEAPI VOID NTAPI W32kAcquireDynamicModeChangeLockShared(VOID);
 W32KBASEAPI VOID NTAPI W32kReleaseDynamicModeChangeLockShared(VOID);
-W32KBASEAPI PW32K_PDEV NTAPI W32kGetDisplayPdev(_In_opt_ PCUNICODE_STRING Name);
+W32KBASEAPI PW32K_PDEV NTAPI W32kReferenceDisplayPdev(_In_opt_ PCUNICODE_STRING Name, _Out_opt_ PBOOLEAN FollowsPrimary);
 W32KBASEAPI VOID NTAPI W32kEngFlushSurface(_In_ SURFOBJ *Surface, _In_opt_ RECTL *Bounds);
 W32KBASEAPI BOOL NTAPI W32kEngSurfaceBitBlt(_Inout_ SURFOBJ *Target, _In_opt_ SURFOBJ *Source, _In_opt_ SURFOBJ *Mask, _In_opt_ CLIPOBJ *Clip, _In_opt_ XLATEOBJ *Xlate, _In_ RECTL *TargetRect, _In_opt_ POINTL *SourcePoint, _In_opt_ POINTL *MaskPoint, _In_opt_ BRUSHOBJ *Brush, _In_opt_ POINTL *BrushOrigin, _In_ ROP4 Rop4);
 W32KBASEAPI ULONG NTAPI W32kEngRop2ToRop3(_In_ ULONG Rop2);

@@ -127,6 +127,11 @@ USHORT NTAPI W32kGetKeyboardIndicators(VOID) { return 0; }
 static KTIMER PointerTimer;
 PKTIMER W32kScreenPointerTimer(VOID) { return &PointerTimer; }
 
+static KEVENT DisplayChange;
+
+PKEVENT NTAPI W32kDisplayChangeEvent(VOID) { return &DisplayChange; }
+VOID NTAPI W32kProcessDisplayChanges(VOID) { HOST_CHECK_MSG(FALSE, "a raw input change is taken for one of a display"); }
+
 int main(void)
 {
     PW32K_RAW_SIGNALS Signals;

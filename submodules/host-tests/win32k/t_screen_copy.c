@@ -24,12 +24,25 @@ static W32K_PDEV Display;
 static RCDD_PDEV Cdd;
 static ULONG ScreenPixels[PIXELS], CapturePixels[PIXELS], ReadPixels[PIXELS];
 static SURFOBJ Capture, Reader;
-static LONG DeviceHeld, CaptureHeld;
+static LONG DeviceHeld, CaptureHeld, DisplayReferences;
 static ULONG DriverCalls, LastError;
 static VOID (*BeforeDeviceLock)(VOID);
 
 PW32K_COMPOSE_SESSION W32kComposeState(VOID) { return &Compose; }
 PW32K_PDEV NTAPI W32kGetPrimaryPdev(VOID) { return &Display; }
+
+PW32K_PDEV NTAPI W32kReferenceDisplayPdev(PCUNICODE_STRING Name, PBOOLEAN FollowsPrimary)
+{
+    HOST_CHECK(Name == NULL && FollowsPrimary == NULL);
+    DisplayReferences++;
+    return &Display;
+}
+
+VOID NTAPI W32kDereferencePdev(PW32K_PDEV Pdev)
+{
+    HOST_CHECK(Pdev == &Display && DisplayReferences > 0);
+    DisplayReferences--;
+}
 VOID NTAPI W32kSetLastError(ULONG Error) { LastError = Error; }
 VOID NTAPI W32kEnterUserShared(VOID) { }
 VOID NTAPI W32kLeaveUser(VOID) { }
@@ -180,5 +193,6 @@ int main(void)
     BeforeDeviceLock = EndDwm;
     HOST_CHECK(SendCopy(DWM_PICTURE) == 0);
     Read("the compositor ended while it sent a copy", GDI_PICTURE + 1);
+    HOST_CHECK(DisplayReferences == 0);
     return HOST_CHECK_DONE();
 }

@@ -421,7 +421,7 @@ W32kAllocateDce(
     Dce = ExAllocatePoolZero(PagedPool, sizeof(*Dce), W32K_TAG_DCE);
     if (Dce == NULL)
         return NULL;
-    Dce->Dc = W32kCreateDc(W32kDcDisplay, W32kGetPrimaryPdev(), TRUE, &Dce->Handle);
+    Dce->Dc = W32kCreatePrimaryDc(W32kDcDisplay, TRUE, &Dce->Handle);
     if (Dce->Dc == NULL)
     {
         ExFreePoolWithTag(Dce, W32K_TAG_DCE);

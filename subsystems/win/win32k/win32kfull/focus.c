@@ -981,6 +981,17 @@ W32kProcessQueueEvents(
         else if (Event->Type == W32kQueueEventActivateShown)
         {
             Window = W32kValidateWindow(Event->Window);
+        else if (Event->Type == W32kQueueEventFollowDisplay || Event->Type == W32kQueueEventReturnToDisplay)
+        {
+            Window = W32kValidateWindow(Event->Window);
+            if (W32kWindowAlive(Window) && Window->Thread == Queue->Thread && W32kIsTopLevelPlacement(Window))
+            {
+                if (Event->Type == W32kQueueEventReturnToDisplay)
+                    W32kReturnToDisplay(Window);
+                else
+                    W32kFollowDisplay(Window, Event->Distance);
+            }
+        }
             if (W32kWindowAlive(Window) && Window->Thread == Queue->Thread && (Window->Style & WS_VISIBLE) &&
                 (Window->Style & (WS_POPUP | WS_CHILD)) != WS_CHILD)
             {
@@ -1530,6 +1541,33 @@ BOOLEAN
 W32kPostWindowPosEvent(
     _In_ PW32K_WINDOW Window,
     _In_ const WINDOWPOS *Position)
+W32kPostDisplayEvent(
+    _In_ PW32K_WINDOW Window,
+    _In_ BOOLEAN Return,
+    _In_ POINT Distance)
+{
+    PW32K_QUEUE Queue;
+    PW32K_QUEUE_EVENT Event;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (!W32kWindowAlive(Window) || Window->Thread == NULL)
+        return FALSE;
+    Queue = W32kThreadQueue(Window->Thread);
+    if (Queue == NULL || Queue->Exiting)
+        return FALSE;
+    Event = ExAllocatePoolZero(PagedPool, sizeof(*Event), W32K_TAG_QUEUE_EVENT);
+    if (Event == NULL)
+        return FALSE;
+    Event->Type = Return ? W32kQueueEventReturnToDisplay : W32kQueueEventFollowDisplay;
+    Event->Window = W32kWindowHandle(Window);
+    Event->Distance = Distance;
+    InsertTailList(&Queue->Events, &Event->Link);
+    W32kWakeQueue(Queue, W32K_QS_EVENT);
+    return TRUE;
+}
+
+BOOLEAN
 {
     PW32K_QUEUE Queue;
     PW32K_QUEUE_EVENT Event;

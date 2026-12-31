@@ -237,7 +237,7 @@ W32kPublishDialogBaseUnits(VOID)
 
     PAGED_CODE();
 
-    Dc = W32kCreateDc(W32kDcMemory, W32kGetPrimaryPdev(), TRUE, &Handle);
+    Dc = W32kCreatePrimaryDc(W32kDcMemory, TRUE, &Handle);
     if (Dc == NULL)
         return;
     W32kDereferenceGdiObject(Dc);
@@ -255,7 +255,6 @@ W32kMeasureFont(
     _Out_ PLONG Height,
     _Out_ PLONG AverageWidth)
 {
-    PW32K_PDEV Pdev = W32kGetPrimaryPdev();
     PW32K_DC Dc;
     HFONT Created, Previous;
     HDC Handle;
@@ -263,7 +262,7 @@ W32kMeasureFont(
     PAGED_CODE();
 
     *Height = *AverageWidth = 0;
-    Dc = W32kCreateDc(W32kDcMemory, Pdev, TRUE, &Handle);
+    Dc = W32kCreatePrimaryDc(W32kDcMemory, TRUE, &Handle);
     if (Dc == NULL)
         return FALSE;
     W32kDereferenceGdiObject(Dc);

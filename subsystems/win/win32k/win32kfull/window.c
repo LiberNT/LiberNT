@@ -567,6 +567,7 @@ W32kFreeWindowObject(
     W32kFreeWindowMenus(Window);
     W32kFreeWindowIcons(Window);
     W32kShellWindowGone(Window);
+    W32kForgetDepartedWindow(Window);
     W32kImeWindowGone(Window);
 
     if (Parent != NULL)

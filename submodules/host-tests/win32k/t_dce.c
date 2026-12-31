@@ -149,14 +149,13 @@ static PFAKE_DC FakeDcOf(HDC Handle)
     return Object != NULL ? CONTAINING_RECORD(Object, FAKE_DC, Dc.Header) : NULL;
 }
 
-PW32K_DC W32kCreateDc(W32K_DC_KIND Kind, PW32K_PDEV Pdev, BOOLEAN Public, HDC *Handle)
+PW32K_DC W32kCreatePrimaryDc(W32K_DC_KIND Kind, BOOLEAN Public, HDC *Handle)
 {
     PFAKE_DC Fake = calloc(1, sizeof(*Fake));
     ULONG Index = ObjectCount++;
 
     HOST_CHECK(Kind == W32kDcDisplay);
     HOST_CHECK_MSG(Public, "a cached window DC is created owned by a process");
-    (VOID)Pdev;
     HOST_CHECK(Index < MAX_OBJECTS);
     Fake->Dc.Header.Handle = (HANDLE)W32K_MAKE_GDI_HANDLE(Index, W32kGdiTypeDc, 1);
     Fake->Dc.Header.References = 2;
@@ -474,7 +473,7 @@ static VOID TestDeleteAndTeardown(VOID)
     Class = NtUserGetDC(W32kWindowHandle(&ClassWindow1));
     HOST_CHECK(W32kDeleteDce(Class) && FakeDcOf(Class)->Live);
 
-    W32kCreateDc(W32kDcDisplay, NULL, TRUE, &Plain);
+    W32kCreatePrimaryDc(W32kDcDisplay, TRUE, &Plain);
     W32kDereferenceGdiObject(&FakeDcOf(Plain)->Dc);
     HOST_CHECK(W32kDeleteDce(Plain) && !FakeDcOf(Plain)->Live);
 

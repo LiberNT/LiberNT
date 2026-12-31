@@ -1000,7 +1000,8 @@ W32kDesktopDisplayChanged(
     _In_ ULONG BitsPerPixel,
     _In_ BOOLEAN DepthChanged,
     _In_ ULONG Width,
-    _In_ ULONG Height)
+    _In_ ULONG Height,
+    _In_opt_ const W32K_OLD_MONITORS *Old)
 {
     PW32K_WINDOW DesktopWindow;
     PW32K_WINDOW Window;
@@ -1026,7 +1027,7 @@ W32kDesktopDisplayChanged(
     DesktopWindow->ClientRect = Screen;
     W32kUpdateWindowView(DesktopWindow);
     W32kInvalidateDces();
-    W32kRefitMaximizedWindows(Desktop);
+    W32kMoveWindowsWithDisplays(Desktop, Old);
     Count = W32kSnapshotTopLevel(Desktop, &Handles, &HandlesLock);
     for (Index = 0; Index < Count; Index++)
     {

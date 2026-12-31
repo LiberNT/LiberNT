@@ -609,7 +609,9 @@ typedef enum _W32K_QUEUE_EVENT_TYPE
     W32kQueueEventActivateShown,
     W32kQueueEventSetWindowPos,
     W32kQueueEventUpdateFrame,
-    W32kQueueEventArrange
+    W32kQueueEventArrange,
+    W32kQueueEventFollowDisplay,
+    W32kQueueEventReturnToDisplay
 } W32K_QUEUE_EVENT_TYPE;
 
 /* How much the caption, the menu bar and the sizing border grew when their metrics changed */
@@ -628,6 +630,7 @@ typedef struct _W32K_QUEUE_EVENT
     DWORD OtherThreadId;
     INT ShowCommand;
     UINT ArrangeKey;
+    POINT Distance;
     WINDOWPOS Position;
     W32K_FRAME_CHANGE Frame;
 } W32K_QUEUE_EVENT, *PW32K_QUEUE_EVENT;
@@ -893,6 +896,14 @@ HICON W32kSystemWindowIcon(VOID);
 VOID NTAPI W32kCursorSchemeChanged(_In_ BOOLEAN DefaultUser);
 VOID NTAPI W32kImeHotKeysChanged(_In_ BOOLEAN DefaultUser);
 
+/* departed.c */
+VOID W32kForgetDepartedWindow(_In_ PW32K_WINDOW Window);
+BOOLEAN W32kGetDepartedRect(_In_ PW32K_WINDOW Window, _Out_ PRECT Rect);
+VOID W32kPlaceDepartedWindow(_In_ PW32K_WINDOW Window, _Inout_ PRECT Rect);
+VOID W32kFollowDisplay(_Inout_ PW32K_WINDOW Window, _In_ POINT Distance);
+VOID W32kReturnToDisplay(_Inout_ PW32K_WINDOW Window);
+VOID W32kMoveWindowsWithDisplays(_In_ PW32K_DESKTOP Desktop, _In_opt_ const W32K_OLD_MONITORS *Old);
+
 /* dpi.c */
 ULONG W32kThreadDpiContext(_In_ PW32K_THREAD W32Thread);
 ULONG W32kThreadDpiHosting(VOID);
@@ -919,7 +930,7 @@ VOID NTAPI W32kInputDesktopSwitched(_In_ PW32K_DESKTOP Desktop);
 VOID NTAPI W32kCompositionTargetChanged(_In_opt_ HWND TopLevel);
 VOID NTAPI W32kCompositionContentTaken(VOID);
 VOID NTAPI W32kDesktopScaleChanged(_In_ PW32K_DESKTOP Desktop, _In_ ULONG BitsPerPixel);
-VOID NTAPI W32kDesktopDisplayChanged(_In_ PW32K_DESKTOP Desktop, _In_ ULONG BitsPerPixel, _In_ BOOLEAN DepthChanged, _In_ ULONG Width, _In_ ULONG Height);
+VOID NTAPI W32kDesktopDisplayChanged(_In_ PW32K_DESKTOP Desktop, _In_ ULONG BitsPerPixel, _In_ BOOLEAN DepthChanged, _In_ ULONG Width, _In_ ULONG Height, _In_opt_ const W32K_OLD_MONITORS *Old);
 VOID W32kCompositionDisplayChanged(VOID);
 BOOLEAN W32kDestroyWindow(_Inout_ PW32K_WINDOW Window);
 BOOLEAN W32kDestroyWindowUnlessHooked(_Inout_ PW32K_WINDOW Window);
@@ -956,7 +967,8 @@ MINMAXINFO W32kGetMinMaxInfo(_Inout_ PW32K_WINDOW Window);
 BOOLEAN W32kRestoreDraggedWindow(_Inout_ PW32K_WINDOW Window, _In_ POINT Grip, _In_ POINT Point);
 UINT W32kMinMaximize(_Inout_ PW32K_WINDOW Window, _In_ UINT Command, _Out_ PRECT Rect);
 VOID W32kRefitMaximizedWindow(_Inout_ PW32K_WINDOW Window, _In_ UINT Flags);
-VOID W32kRefitMaximizedWindows(_In_ PW32K_DESKTOP Desktop);
+BOOLEAN W32kPostDisplayEvent(_In_ PW32K_WINDOW Window, _In_ BOOLEAN Return, _In_ POINT Distance);
+BOOLEAN W32kIsTopLevelPlacement(_In_ PW32K_WINDOW Window);
 VOID W32kGetWindowPlacementLocked(_Inout_ PW32K_WINDOW Window, _Out_ PWINDOWPLACEMENT Placement);
 VOID W32kGetWindowParentRect(_In_ PW32K_WINDOW Window, _Out_ PRECT Rect);
 BOOLEAN W32kIsWindowShown(_In_ PW32K_WINDOW Window);

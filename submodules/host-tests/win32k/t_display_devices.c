@@ -23,12 +23,20 @@ typedef struct _HOST_DISPLAY
 
 static HOST_DISPLAY Displays[MAX_NUMBER];
 static PDRIVER_NOTIFICATION_CALLBACK_ROUTINE ArrivalCallback;
-static LONG LockDepth, Regions, QueuedScans, Scans, LiveDevices;
+static LONG LockDepth, ScanLockDepth, Regions, QueuedScans, Scans, LiveDevices;
 static BOOLEAN LockExclusive;
 static ULONG LastNumber;
 static ULONG ArriveAt = MAXULONG, Arriving;
 static BOOLEAN AdapterFails, WatchFails, PoolFails, IdFails;
 static int Driver;
+static W32K_DISPLAY_SIGNALS Signals[2];
+static ULONG Signalled[2];
+
+VOID W32kSignalDisplayScan(PW32K_DISPLAY_SIGNALS Session)
+{
+    HOST_CHECK(Session == &Signals[0] || Session == &Signals[1]);
+    Signalled[Session - Signals]++;
+}
 
 static VOID Arrive(ULONG Number)
 {
@@ -63,7 +71,14 @@ NTSTATUS NTAPI ExInitializeResourceLite(PERESOURCE Resource) { (VOID)Resource; r
 
 BOOLEAN NTAPI ExAcquireResourceExclusiveLite(PERESOURCE Resource, BOOLEAN Wait)
 {
-    HOST_CHECK(Resource == &W32kDisplayDevicesLock && Wait && Regions > 0 && LockDepth == 0);
+    HOST_CHECK(Wait && Regions > 0 && LockDepth == 0);
+    if (Resource == &W32kDisplayScanLock)
+    {
+        HOST_CHECK(ScanLockDepth == 0);
+        ScanLockDepth++;
+        return TRUE;
+    }
+    HOST_CHECK(Resource == &W32kDisplayDevicesLock);
     LockDepth++;
     LockExclusive = TRUE;
     return TRUE;
@@ -78,13 +93,22 @@ BOOLEAN NTAPI ExAcquireResourceSharedLite(PERESOURCE Resource, BOOLEAN Wait)
 
 VOID FASTCALL ExReleaseResourceLite(PERESOURCE Resource)
 {
-    (VOID)Resource;
+    if (Resource == &W32kDisplayScanLock)
+    {
+        HOST_CHECK_MSG(ScanLockDepth == 1 && LockDepth == 0, "the locks are released out of order");
+        ScanLockDepth--;
+        return;
+    }
+    HOST_CHECK(Resource == &W32kDisplayDevicesLock);
     HOST_CHECK_MSG(LockDepth == 1, "the list lock is released while not held");
     LockDepth--;
     LockExclusive = FALSE;
 }
 
-BOOLEAN NTAPI ExIsResourceAcquiredExclusiveLite(PERESOURCE Resource) { (VOID)Resource; return LockDepth > 0 && LockExclusive; }
+BOOLEAN NTAPI ExIsResourceAcquiredExclusiveLite(PERESOURCE Resource)
+{
+    return Resource == &W32kDisplayScanLock ? ScanLockDepth > 0 : LockDepth > 0 && LockExclusive;
+}
 ULONG NTAPI ExIsResourceAcquiredSharedLite(PERESOURCE Resource) { (VOID)Resource; return LockDepth; }
 
 VOID NTAPI ExQueueWorkItem(PWORK_QUEUE_ITEM Item, WORK_QUEUE_TYPE Queue)
@@ -153,7 +177,21 @@ VOID NTAPI KeInitializeEvent(PRKEVENT Event, EVENT_TYPE Type, BOOLEAN State) { (
 
 NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
 {
-    (VOID)Object; (VOID)Reason; (VOID)Mode; (VOID)Alertable; (VOID)Timeout;
+    PLIST_ENTRY Entry;
+
+    (VOID)Reason; (VOID)Mode; (VOID)Alertable;
+    HOST_CHECK_MSG(LockDepth == 0, "a removal waits with the list locked");
+    for (Entry = W32kDisplayDevices.Flink; Entry != &W32kDisplayDevices; Entry = Entry->Flink)
+    {
+        PW32K_DISPLAY_DEVICE Device = CONTAINING_RECORD(Entry, W32K_DISPLAY_DEVICE, Link);
+
+        if (Object == &Device->Unused)
+        {
+            HOST_CHECK_MSG(Timeout != NULL, "a removal waits without a limit");
+            HOST_CHECK(Device->Leaving);
+            return Device->Uses == 0 ? STATUS_SUCCESS : STATUS_TIMEOUT;
+        }
+    }
     HOST_CHECK_MSG(FALSE, "a request that completed at once is waited for");
     return STATUS_SUCCESS;
 }
@@ -401,8 +439,8 @@ int main(void)
 {
     HOST_CHECK(NT_SUCCESS(W32kInitializeDisplayDevices((PDRIVER_OBJECT)&Driver)));
     HOST_CHECK(NT_SUCCESS(W32kInitializeDisplayDevices((PDRIVER_OBJECT)&Driver)));
-    W32kWatchDisplayDevices();
-    W32kWatchDisplayDevices();
+    W32kWatchDisplayDevices(&Signals[0]);
+    W32kWatchDisplayDevices(&Signals[1]);
     HOST_CHECK(ArrivalCallback != NULL);
 
     TestArrivals();

@@ -74,6 +74,7 @@ add_library(win32kfull MODULE
     wallpaper.c
     window.c
     dce.c
+    departed.c
     redirect.c
     compclock.c
     compose.c
@@ -136,8 +137,8 @@ add_library(win32kfull MODULE
     font/fontsvc.c
     font/fonttext.c
     font/glyphcache.c
-    font/umfd.c
     font/type1.c
+    font/umfd.c
     font/vertical.c
     ${CMAKE_CURRENT_BINARY_DIR}/win32kfull.def)
 

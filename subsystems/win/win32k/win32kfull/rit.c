@@ -1052,7 +1052,9 @@ W32kRawInputThread(
         Waiting[0] = NULL;
         Objects[1] = W32kScreenPointerTimer();
         Waiting[1] = NULL;
-        Count = 2;
+        Objects[2] = W32kDisplayChangeEvent();
+        Waiting[2] = NULL;
+        Count = 3;
         for (Link = Readers.Flink; Link != &Readers && Count < MAXIMUM_WAIT_OBJECTS; Link = Link->Flink)
         {
             Reader = CONTAINING_RECORD(Link, W32K_RAW_READER, Link);
@@ -1075,7 +1077,12 @@ W32kRawInputThread(
             W32kLeaveUser();
             continue;
         }
-        if (Status > STATUS_WAIT_1 && Status < STATUS_WAIT_0 + Count)
+        if (Status == STATUS_WAIT_2)
+        {
+            W32kProcessDisplayChanges();
+            continue;
+        }
+        if (Status > STATUS_WAIT_2 && Status < STATUS_WAIT_0 + Count)
         {
             Reader = Waiting[Status - STATUS_WAIT_0];
             ASSERT(Reader != NULL);

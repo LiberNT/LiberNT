@@ -1266,7 +1266,6 @@ W32kReframeWindow(
 #define W32K_PLACE_RECT 0x0004
 #define W32K_MINIMIZED_PARK (-32000)
 
-static
 BOOLEAN
 W32kIsTopLevelPlacement(
     _In_ PW32K_WINDOW Window)
@@ -1801,35 +1800,6 @@ W32kRefitMaximizedWindow(
     W32kThreadUnlock(&Lock);
 }
 
-VOID
-W32kRefitMaximizedWindows(
-    _In_ PW32K_DESKTOP Desktop)
-{
-    PW32K_WINDOW Window;
-    W32K_POOL_LOCK HandlesLock;
-    HWND *Handles;
-    ULONG Count;
-    ULONG Index;
-
-    PAGED_CODE();
-    ASSERT(W32kIsUserLockedExclusive());
-
-    if (Desktop->FullState == NULL)
-        return;
-    /* FIXME: the windows are refitted at once, not by a recalc that waits for the display to settle; a window of a monitor that went away is not minimized */
-    Count = W32kSnapshotTopLevel(Desktop, &Handles, &HandlesLock);
-    for (Index = 0; Index < Count; Index++)
-    {
-        Window = W32kValidateWindow(Handles[Index]);
-        if (Window == NULL || Window->Thread == NULL || (Window->Style & (WS_MAXIMIZE | WS_MINIMIZE)) != WS_MAXIMIZE ||
-            !W32kIsTopLevelPlacement(Window))
-            continue;
-        W32kRefitMaximizedWindow(Window, SWP_NOOWNERZORDER);
-    }
-    if (Handles != NULL)
-        W32kFreeSnapshot(Handles, &HandlesLock);
-}
-
 static
 VOID
 W32kIconRect(
@@ -1848,6 +1818,7 @@ W32kMinMaximize(
     _In_ UINT Command,
     _Out_ PRECT Rect)
 {
+    RECT Departed;
     W32K_THREAD_LOCK Lock;
     PW32K_INPUT_QUEUE Input;
     PW32K_WINDOW Parent;
@@ -1882,6 +1853,11 @@ W32kMinMaximize(
         {
             W32kThreadUnlock(&Lock);
             return SWP_NOSIZE | SWP_NOMOVE;
+        }
+        if (W32kGetDepartedRect(Window, &Departed))
+        {
+            W32kForgetDepartedWindow(Window);
+            Window->NormalRect = Departed;
         }
         W32kFollowRestoredDpi(Window);
         W32kThreadUnlock(&Lock);
@@ -2162,7 +2138,10 @@ W32kSetWindowPlacementLocked(
     if (Place & W32K_PLACE_MAX)
         W32kMakePointOnScreen(&Placement.ptMaxPosition);
     if (Place & W32K_PLACE_RECT)
+    {
+        W32kPlaceDepartedWindow(Window, &Placement.rcNormalPosition);
         W32kMakeRectOnScreen(&Placement.rcNormalPosition);
+    }
 
     if (Place & W32K_PLACE_MIN)
         Window->MinPosition = Placement.ptMinPosition;
@@ -2174,6 +2153,8 @@ W32kSetWindowPlacementLocked(
     if (Place & W32K_PLACE_RECT)
     {
         Window->Arrangement = 0;
+        if (Window->Style & WS_MINIMIZE)
+            W32kForgetDepartedWindow(Window);
         Window->NormalRect = Placement.rcNormalPosition;
         W32kUpdateWindowView(Window);
     }

@@ -116,6 +116,19 @@ W32kPointerShapeFlags(
     return Flags;
 }
 
+static
+BOOLEAN
+W32kDisplayDrawsPointer(VOID)
+{
+    PW32K_PDEV Pdev = W32kGetPrimaryPdev();
+    LONG Draws = 0;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    return Pdev != NULL && W32kCallDriverEscape(Pdev, NULL, CDD_ESCAPE_HW_POINTER, 0, NULL, sizeof(Draws), &Draws) > 0 &&
+           Draws != 0;
+}
+
 /* The driver draws the shape when it accepts it; a declined shape is drawn by the engine */
 static
 BOOLEAN
@@ -134,6 +147,7 @@ W32kGiveDeviceShape(
     W32K_XLATE Xlate;
     POINT Position;
     RECTL Exclude;
+    PW32K_PDEV Previous = NULL;
     BOOLEAN Alpha;
     BOOLEAN Current;
     ULONG Result = SPS_ERROR;
@@ -195,7 +209,12 @@ W32kGiveDeviceShape(
                 EngMovePointer(Screen, -1, -1, NULL);
             State->EngineDraws = FALSE;
         }
-        State->Pdev = Pdev;
+        if (State->Pdev != Pdev)
+        {
+            W32kReferencePdev(Pdev);
+            Previous = State->Pdev;
+            State->Pdev = Pdev;
+        }
         State->ModeGeneration = Pdev->ModeGeneration;
         State->DeviceShape = (Result != SPS_ERROR);
         if (TargetPalette != NULL)
@@ -206,6 +225,8 @@ W32kGiveDeviceShape(
     EngReleaseSemaphore(Pdev->Lock);
     W32kReleaseDynamicModeChangeLockShared();
 
+    if (Previous != NULL)
+        W32kDereferencePdev(Previous);
     if (Color != NULL)
         W32kDereferenceGdiObject(Color);
     W32kDereferenceGdiObject(Mask);
@@ -300,6 +321,9 @@ W32kScreenPointerMoved(
 
     if (DisplayChanged)
     {
+        /* The compositor drew the pointer for the display before this one: it says so again if it still has to */
+        if (State->Composed && !State->Software && W32kDisplayDrawsPointer())
+            State->Composed = FALSE;
         W32kRefreshScreenPointer(TRUE);
         return;
     }

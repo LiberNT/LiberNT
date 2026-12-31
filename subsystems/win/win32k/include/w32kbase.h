@@ -180,6 +180,15 @@ typedef struct _W32K_POWER_REQUEST
 
 struct tagLOGFONTW;
 
+/* The monitors before a change; Unplugged has a bit for each one whose display lost its monitor or its device */
+typedef struct _W32K_OLD_MONITORS
+{
+    ULONG Count;
+    ULONG Unplugged;
+    W32K_MONITOR_VIEW Views[W32K_MAX_MONITORS];
+} W32K_OLD_MONITORS, *PW32K_OLD_MONITORS;
+C_ASSERT(W32K_MAX_MONITORS <= RTL_BITS_OF(ULONG));
+
 typedef struct _W32K_FULL_CALLBACKS
 {
     VOID (NTAPI *ThreadExit)(_Inout_ PW32K_THREAD W32Thread);
@@ -204,7 +213,7 @@ typedef struct _W32K_FULL_CALLBACKS
     BOOLEAN (NTAPI *ThreadHoldsDesktop)(_In_ PW32K_THREAD W32Thread);
     VOID (NTAPI *ThreadDesktopChanged)(_In_ PW32K_THREAD W32Thread);
     VOID (NTAPI *InputDesktopSwitched)(_In_ PW32K_DESKTOP Desktop);
-    VOID (NTAPI *DisplayModeChanged)(_In_ PW32K_DESKTOP Desktop, _In_ ULONG BitsPerPixel, _In_ BOOLEAN DepthChanged, _In_ ULONG Width, _In_ ULONG Height);
+    VOID (NTAPI *DisplayModeChanged)(_In_ PW32K_DESKTOP Desktop, _In_ ULONG BitsPerPixel, _In_ BOOLEAN DepthChanged, _In_ ULONG Width, _In_ ULONG Height, _In_opt_ const W32K_OLD_MONITORS *Old);
     BOOLEAN (NTAPI *WindowScreenRect)(_In_ HWND Window, _Out_ PRECT Rect);
     BOOLEAN (NTAPI *PrivateSystemParameter)(_In_ UINT Action, _Inout_updates_bytes_(Size) PVOID Buffer, _In_ ULONG Size);
     VOID (NTAPI *PointerMoved)(_In_ BOOLEAN DisplayChanged);
@@ -436,6 +445,7 @@ typedef struct _W32K_IME_HOTKEY_SETTING
 W32KBASEAPI ULONG NTAPI W32kQueryImeHotKeys(_In_ BOOLEAN DefaultUser, _In_ ULONG Count, _Out_writes_to_(Count, return) PW32K_IME_HOTKEY_SETTING Settings);
 W32KBASEAPI VOID NTAPI W32kQueryCursorScheme(_In_ BOOLEAN DefaultUser, _In_ ULONG Count, _In_reads_(Count) const PCWSTR *Names, _Out_writes_(Count * MAX_PATH) PWCHAR Paths);
 W32KBASEAPI BOOLEAN NTAPI W32kGetMonitorRectsLocked(_In_ const RECT *Rect, _In_ ULONG Flags, _Out_ PRECT Monitor, _Out_ PRECT Work);
+W32KBASEAPI BOOLEAN NTAPI W32kFindDisplayRectLocked(_In_ PCWSTR Device, _Out_ PRECT Monitor);
 W32KBASEAPI ULONG NTAPI W32kQueryMonitorAreas(_Out_writes_(Max) PRECT Monitors, _Out_writes_(Max) PRECT Work, _In_ ULONG Max);
 W32KBASEAPI LONG NTAPI W32kNextCascadeOffset(_In_ const RECT *Rect, _In_ ULONG Flags, _In_ LONG Step);
 W32KBASEAPI ULONG NTAPI W32kGetMonitorDpiLocked(_In_opt_ HMONITOR Monitor);
@@ -498,3 +508,5 @@ W32KBASEAPI BOOLEAN NTAPI W32kRgnRectIn(_In_ const W32K_RGN *Rgn, _In_ LPCRECT R
 W32KBASEAPI BOOLEAN NTAPI W32kRgnEqual(_In_ const W32K_RGN *A, _In_ const W32K_RGN *B);
 W32KBASEAPI PW32K_REGION NTAPI W32kCreateRegion(_Out_ HRGN *Handle);
 W32KBASEAPI PW32K_REGION NTAPI W32kReferenceRegion(_In_opt_ HRGN Handle);
+W32KBASEAPI PKEVENT NTAPI W32kDisplayChangeEvent(VOID);
+W32KBASEAPI VOID NTAPI W32kProcessDisplayChanges(VOID);

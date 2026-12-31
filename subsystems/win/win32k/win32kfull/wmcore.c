@@ -695,6 +695,7 @@ W32K_DECLARE_SESSION_PART(W32kVisualIdSession);
 W32K_DECLARE_SESSION_PART(W32kPalmSession);
 W32K_DECLARE_SESSION_PART(W32kInputServiceSession);
 W32K_DECLARE_SESSION_PART(W32kSystemServiceSession);
+W32K_DECLARE_SESSION_PART(W32kDepartedSession);
 
 static const PCW32K_SESSION_PART W32kFullSessionParts[] =
 {
@@ -740,8 +741,8 @@ static const PCW32K_SESSION_PART W32kFullSessionParts[] =
     &W32kFontHandleSessionPart,
     &W32kFontCacheSessionPart,
     &W32kFontCookieSessionPart,
-    &W32kRotationSessionPart,
     &W32kType1SessionPart,
+    &W32kRotationSessionPart,
     &W32kComposeSessionPart,
     &W32kSystemIconSessionPart,
     &W32kLntSettingsSessionPart,
@@ -757,6 +758,7 @@ static const PCW32K_SESSION_PART W32kFullSessionParts[] =
     &W32kPalmSessionPart,
     &W32kInputServiceSessionPart,
     &W32kSystemServiceSessionPart,
+    &W32kDepartedSessionPart,
 };
 
 static ULONG W32kFullSessionSize;

@@ -145,7 +145,7 @@ static HDC CreateDisplayDc(VOID)
 
     FakeObject = NULL;
     FakeDeleted = FALSE;
-    Dc = W32kCreateDc(W32kDcDisplay, NULL, TRUE, &Handle);
+    Dc = W32kCreateDc(W32kDcDisplay, NULL, 0, TRUE, &Handle);
     HOST_CHECK(Dc != NULL);
     W32kRgnSetRect(&Vis, 100, 50, 300, 250);
     W32kSetDcVisibleRegion(Dc, &Vis, &Device);

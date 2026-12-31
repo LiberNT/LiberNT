@@ -27,6 +27,7 @@ W32K_DECLARE_SESSION_PART(W32kPdevSession);
 W32K_DECLARE_SESSION_PART(W32kDriverSession);
 W32K_DECLARE_SESSION_PART(W32kJobSession);
 W32K_DECLARE_SESSION_PART(W32kMonitorSession);
+W32K_DECLARE_SESSION_PART(W32kDisplayLayoutSession);
 W32K_DECLARE_SESSION_PART(W32kPhysicalMonitorSession);
 W32K_DECLARE_SESSION_PART(W32kDesktopIdSession);
 W32K_DECLARE_SESSION_PART(W32kLayoutSession);
@@ -43,6 +44,7 @@ static const PCW32K_SESSION_PART W32kBaseSessionParts[] =
     &W32kDriverSessionPart,
     &W32kJobSessionPart,
     &W32kMonitorSessionPart,
+    &W32kDisplayLayoutSessionPart,
     &W32kPhysicalMonitorSessionPart,
     &W32kDesktopIdSessionPart,
     &W32kLayoutSessionPart,

@@ -82,6 +82,7 @@ VOID
 W32kFreeDisplayConfig(
     _In_ _Frees_ptr_ PW32K_DISPLAY_CONFIG Config)
 {
+    W32kReleaseDisplayPaths(Config->Paths, Config->Count);
     ExFreePoolWithTag(Config, W32K_TAG_DISPLAY_CONFIG);
 }
 
@@ -89,6 +90,7 @@ W32kFreeDisplayConfig(
 static
 LONG
 W32kCaptureDisplayConfig(
+    _In_ BOOLEAN All,
     _Outptr_result_maybenull_ PW32K_DISPLAY_CONFIG *Result)
 {
     PW32K_DISPLAY_CONFIG Config;
@@ -110,7 +112,7 @@ W32kCaptureDisplayConfig(
     Config = ExAllocatePoolWithTag(PagedPool, sizeof(*Config), W32K_TAG_DISPLAY_CONFIG);
     if (Config == NULL)
         return ERROR_GEN_FAILURE;
-    Config->Count = W32kQueryDisplayPaths(Config->Paths, RTL_NUMBER_OF(Config->Paths));
+    Config->Count = W32kQueryDisplayPaths(All, Config->Paths, RTL_NUMBER_OF(Config->Paths));
     ASSERT(Config->Count <= RTL_NUMBER_OF(Config->Paths));
     for (Index = 0; Index < Config->Count; Index++)
     {
@@ -395,7 +397,7 @@ NtUserGetDisplayConfigBufferSizes(
     if (!W32kValidQueryFlags(Flags))
         return ERROR_INVALID_PARAMETER;
 
-    Error = W32kCaptureDisplayConfig(&Config);
+    Error = W32kCaptureDisplayConfig(FALSE, &Config);
     if (Error != ERROR_SUCCESS)
         return Error;
     /* FIXME: QDC_ALL_PATHS and QDC_DATABASE_CURRENT size the active paths only */
@@ -462,7 +464,7 @@ NtUserQueryDisplayConfig(
     if ((Retrieve == QDC_DATABASE_CURRENT) != (UserTopology != NULL))
         return ERROR_INVALID_PARAMETER;
 
-    Error = W32kCaptureDisplayConfig(&Config);
+    Error = W32kCaptureDisplayConfig(FALSE, &Config);
     if (Error != ERROR_SUCCESS)
         return Error;
     Query = ExAllocatePoolWithTag(PagedPool, sizeof(*Query), W32K_TAG_DISPLAY_CONFIG);
@@ -839,7 +841,7 @@ NtUserDisplayConfigGetDeviceInfo(
     if (!NT_SUCCESS(Status))
         return Status;
     ASSERT(Size >= sizeof(Packet.Header));
-    Error = W32kCaptureDisplayConfig(&Config);
+    Error = W32kCaptureDisplayConfig(FALSE, &Config);
     if (Error != ERROR_SUCCESS)
         return (Error == ERROR_ACCESS_DENIED) ? STATUS_ACCESS_DENIED : STATUS_NOT_SUPPORTED;
     RtlZeroMemory((PUCHAR)&Packet + sizeof(Packet.Header), sizeof(Packet) - sizeof(Packet.Header));
@@ -880,7 +882,7 @@ NtUserDisplayConfigSetDeviceInfo(
     if (!NT_SUCCESS(Status))
         return Status;
     ASSERT(Size >= sizeof(Packet.Header));
-    Error = W32kCaptureDisplayConfig(&Config);
+    Error = W32kCaptureDisplayConfig(FALSE, &Config);
     if (Error != ERROR_SUCCESS)
         return (Error == ERROR_ACCESS_DENIED) ? STATUS_ACCESS_DENIED : STATUS_NOT_SUPPORTED;
     if ((LONG)Packet.Header.type == DISPLAYCONFIG_DEVICE_INFO_SET_SOURCE_DPI_SCALE)
@@ -988,7 +990,9 @@ W32kCaptureSuppliedPath(
     Path = W32kFindDisplaySource(Config, &Info->sourceInfo.adapterId, Info->sourceInfo.id);
     if (Path == NULL)
         return ERROR_INVALID_PARAMETER;
-    if (!W32kEqualLuid(&Info->targetInfo.adapterId, &Path->AdapterLuid) || Info->targetInfo.id != Path->TargetId)
+    /* The driver chooses the target of a display that is off */
+    if (!W32kEqualLuid(&Info->targetInfo.adapterId, &Path->AdapterLuid) ||
+        (Info->targetInfo.id != Path->TargetId && !Path->Detached))
     {
         /* FIXME: only the source-to-target path of each display is set; clone paths and other targets are refused */
         return ERROR_BAD_CONFIGURATION;
@@ -1038,7 +1042,7 @@ W32kCaptureSuppliedPath(
         !W32kEqualLuid(&Source.adapterId, &Path->AdapterLuid))
         return ERROR_INVALID_PARAMETER;
     if (TargetIndex != DISPLAYCONFIG_PATH_MODE_IDX_INVALID &&
-        (Target.infoType != DISPLAYCONFIG_MODE_INFO_TYPE_TARGET || Target.id != Path->TargetId ||
+        (Target.infoType != DISPLAYCONFIG_MODE_INFO_TYPE_TARGET || (Target.id != Path->TargetId && !Path->Detached) ||
          !W32kEqualLuid(&Target.adapterId, &Path->AdapterLuid)))
         return ERROR_INVALID_PARAMETER;
 
@@ -1085,6 +1089,7 @@ W32kCaptureSuppliedConfig(
 {
     DISPLAYCONFIG_PATH_INFO Info;
     NTSTATUS Status = STATUS_SUCCESS;
+    ULONG Active = 0;
     LONG Error;
     ULONG Index;
 
@@ -1129,11 +1134,10 @@ W32kCaptureSuppliedConfig(
             return Error;
     }
     for (Index = 0; Index < Config->Count; Index++)
-    {
-        /* FIXME: a display left out of the active paths is not detached */
-        if (!Request->Active[Index])
-            return ERROR_BAD_CONFIGURATION;
-    }
+        Active += Request->Active[Index] ? 1 : 0;
+    /* FIXME: a topology of some of the displays is not looked up in the database */
+    if (Active == 0 || ((Flags & SDC_TOPOLOGY_SUPPLIED) && Active != Config->Count))
+        return ERROR_BAD_CONFIGURATION;
     return ERROR_SUCCESS;
 }
 
@@ -1144,23 +1148,24 @@ W32kSetSuppliedConfig(
     _In_ PW32K_DISPLAY_REQUEST Request,
     _In_ DWORD ChangeFlags)
 {
-    UNICODE_STRING Name;
-    LONG Error;
+    W32K_DISPLAY_CHOICE Choices[W32K_MAX_MONITORS];
+    ULONG Count = 0;
     ULONG Index;
 
     PAGED_CODE();
 
     for (Index = 0; Index < Config->Count; Index++)
     {
-        ASSERT(Request->Active[Index]);
-        RtlInitUnicodeString(&Name, Config->Paths[Index].Device);
-        Error = W32kDisplayChangeError(W32kChangeDisplayMode(&Name,
-                                                             Request->Given[Index] ? &Request->Modes[Index] : &Config->Paths[Index].Mode,
-                                                             ChangeFlags));
-        if (Error != ERROR_SUCCESS)
-            return Error;
+        if (!Request->Active[Index])
+            continue;
+        Choices[Count].Device = Config->Paths[Index].Device;
+        if (Request->Given[Index])
+            Choices[Count].Mode = &Request->Modes[Index];
+        else
+            Choices[Count].Mode = Config->Paths[Index].Detached ? NULL : &Config->Paths[Index].Mode;
+        Count++;
     }
-    return ERROR_SUCCESS;
+    return W32kDisplayChangeError(W32kChangeDisplaySet(Choices, Count, ChangeFlags));
 }
 
 LONG
@@ -1175,6 +1180,7 @@ NtUserSetDisplayConfig(
     PW32K_DISPLAY_CONFIG Config;
     PW32K_DISPLAY_REQUEST Request;
     UNICODE_STRING Empty = { 0 };
+    BOOLEAN Stored = TRUE;
     UINT32 Topology;
     LONG Error;
 
@@ -1190,7 +1196,7 @@ NtUserSetDisplayConfig(
     if ((Topology & SDC_TOPOLOGY_SUPPLIED) && (PathCount == 0 || UserPaths == NULL || ModeCount != 0 || UserModes != NULL))
         return ERROR_INVALID_PARAMETER;
 
-    Error = W32kCaptureDisplayConfig(&Config);
+    Error = W32kCaptureDisplayConfig((Flags & SDC_USE_SUPPLIED_DISPLAY_CONFIG) != 0, &Config);
     if (Error != ERROR_SUCCESS)
         return Error;
     Request = ExAllocatePoolWithTag(PagedPool, sizeof(*Request), W32K_TAG_DISPLAY_CONFIG);
@@ -1217,18 +1223,14 @@ NtUserSetDisplayConfig(
         {
             Error = W32kCaptureSuppliedConfig(Config, PathCount, UserPaths, 0, NULL, Flags, Request);
         }
-        else if (Config->Count == 1 && !(Topology & SDC_TOPOLOGY_INTERNAL))
+        else if (Topology != 0 && (Topology & (Topology - 1)) == 0)
         {
-            /* One display has nothing to be duplicated on, extended to or switched to */
-            Error = ERROR_GEN_FAILURE;
+            /* TODO: SDC_SAVE_TO_DATABASE */
+            Error = W32kSetDisplayTopology(Topology, (Flags & SDC_APPLY) != 0, (Flags & SDC_NO_OPTIMIZATION) != 0);
+            Stored = FALSE;
         }
-        else if (Config->Count > 1 && !(Topology & SDC_TOPOLOGY_EXTEND))
-        {
-            /* FIXME: the clone, internal and external topologies of several displays are not set */
-            Error = ERROR_BAD_CONFIGURATION;
-        }
-        /* FIXME: the database of a topology is the registry mode of each display */
-        if (Error == ERROR_SUCCESS && (Flags & SDC_APPLY))
+        /* FIXME: of several topologies the one the database holds is taken to be the current one */
+        if (Error == ERROR_SUCCESS && (Flags & SDC_APPLY) && Stored)
             Error = W32kDisplayChangeError(W32kChangeDisplayMode(&Empty, NULL, (Flags & SDC_NO_OPTIMIZATION) ? CDS_RESET : 0));
     }
 

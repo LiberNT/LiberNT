@@ -134,8 +134,8 @@ TestStockBitmapIsCountedPerDc(VOID)
     HBITMAP BitmapHandle;
     HGDIOBJ Previous;
 
-    First = W32kCreateDc(W32kDcMemory, NULL, TRUE, &FirstHandle);
-    Second = W32kCreateDc(W32kDcMemory, NULL, TRUE, &SecondHandle);
+    First = W32kCreateDc(W32kDcMemory, NULL, 0, TRUE, &FirstHandle);
+    Second = W32kCreateDc(W32kDcMemory, NULL, 0, TRUE, &SecondHandle);
     HOST_CHECK(First != NULL && Second != NULL);
     HOST_CHECK(StockBitmap.Surface.Header.Selections == 2);
     Bitmap = NewBitmap(&BitmapHandle);
@@ -167,7 +167,7 @@ TestStockBitmapFromNoOtherDc(VOID)
     HBITMAP BitmapHandle;
     HGDIOBJ Previous;
 
-    Dc = W32kCreateDc(W32kDcMemory, NULL, TRUE, &Handle);
+    Dc = W32kCreateDc(W32kDcMemory, NULL, 0, TRUE, &Handle);
     HOST_CHECK(StockBitmap.Surface.Header.Selections == 1);
     NewBitmap(&BitmapHandle);
     Previous = NtGdiSelectBitmap(Handle, BitmapHandle);

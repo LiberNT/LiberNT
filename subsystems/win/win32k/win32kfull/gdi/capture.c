@@ -10,7 +10,6 @@
 
 #define W32K_ESCAPE_FAILED (-1)
 
-static
 INT
 W32kCallDriverEscape(
     _In_ PW32K_PDEV Pdev,
@@ -88,11 +87,13 @@ W32kDisplayEscape(
         if (Dc == NULL)
             return W32K_ESCAPE_FAILED;
         Pdev = Dc->Pdev;
+        if (Pdev != NULL)
+            W32kReferencePdev(Pdev);
         W32kUnlockDc(Dc);
     }
     else
     {
-        Pdev = W32kGetPrimaryPdev();
+        Pdev = W32kReferenceDisplayPdev(NULL, NULL);
     }
     if (Pdev == NULL)
         return 0;
@@ -160,6 +161,7 @@ Exit:
         ExFreePoolWithTag(SafeOutput, W32K_TAG_GDIFULL);
     if (SafeInput != NULL)
         ExFreePoolWithTag(SafeInput, W32K_TAG_GDIFULL);
+    W32kDereferencePdev(Pdev);
     return Result;
 }
 
@@ -312,7 +314,6 @@ W32kCopyScreenPicture(
 {
     SIZE_T Width = (SIZE_T)max(0, (LONGLONG)Area->right - Area->left);
     SIZE_T Height = (SIZE_T)max(0, (LONGLONG)Area->bottom - Area->top);
-    PW32K_PDEV Pdev = W32kGetPrimaryPdev();
     PW32K_BITMAP Bitmap = NULL;
     BITMAP *Picture = NULL;
     W32K_CAPTURE Capture;
@@ -330,13 +331,13 @@ W32kCopyScreenPicture(
     ASSERT(!W32kIsUserLocked());
 
     *Size = 0;
-    if (Pdev == NULL || Width == 0 || Height == 0 || Width > MAXSHORT || Height > MAXSHORT)
+    if (Width == 0 || Height == 0 || Width > MAXSHORT || Height > MAXSHORT)
         return NULL;
     RtlZeroMemory(&Capture, sizeof(Capture));
     W32kRgnInitialize(&Capture.Covered);
     W32kPrepareScreenPicture(&Capture.Hidden);
 
-    Dc = W32kCreateDc(W32kDcDisplay, Pdev, FALSE, &Handle);
+    Dc = W32kCreatePrimaryDc(W32kDcDisplay, FALSE, &Handle);
     if (Dc != NULL)
         W32kDereferenceGdiObject(Dc);
     Copy = Dc != NULL ? NtGdiCreateBitmap((INT)Width, (INT)Height, 1, 32, NULL) : NULL;
