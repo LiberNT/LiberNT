@@ -16,7 +16,7 @@
 
 static UINT GetPalette(IWICImagingFactory *Factory, UINT Size, BYTE Blue, BYTE Green, BYTE Red, WICColor *Colors)
 {
-    UINT Stride = Size * 3, Count = 0, x, y;
+    UINT Stride = 0, Count = 0, x, y;
     WICPixelFormatGUID Format = GUID_WICPixelFormat24bppBGR;
     WICRect Rect = { 0, 0, Size, Size };
     IWICBitmapLock *Lock = NULL;
@@ -24,6 +24,7 @@ static UINT GetPalette(IWICImagingFactory *Factory, UINT Size, BYTE Blue, BYTE G
     IWICBitmap *Bitmap = NULL;
     BYTE *Data = NULL;
     UINT DataSize = 0;
+    BOOL Filled = FALSE;
     HRESULT Result;
 
     Result = IWICImagingFactory_CreateBitmap(Factory, Size, Size, &Format, WICBitmapCacheOnLoad, &Bitmap);
@@ -35,9 +36,12 @@ static UINT GetPalette(IWICImagingFactory *Factory, UINT Size, BYTE Blue, BYTE G
     ok(Result == S_OK, "Size %u: Lock gave 0x%lx\n", Size, Result);
     if (Result == S_OK)
     {
-        IWICBitmapLock_GetStride(Lock, &Stride);
-        IWICBitmapLock_GetDataPointer(Lock, &DataSize, &Data);
-        for (y = 0; y < Size; y++)
+        Result = IWICBitmapLock_GetStride(Lock, &Stride);
+        ok(Result == S_OK && Stride >= Size * 3, "Size %u: GetStride gave 0x%lx, %u bytes\n", Size, Result, Stride);
+        Result = IWICBitmapLock_GetDataPointer(Lock, &DataSize, &Data);
+        Filled = Result == S_OK && Data && Stride >= Size * 3 && DataSize >= (Size - 1) * Stride + Size * 3;
+        ok(Filled, "Size %u: GetDataPointer gave 0x%lx, %p, %u bytes\n", Size, Result, Data, DataSize);
+        for (y = 0; Filled && y < Size; y++)
         {
             for (x = 0; x < Size; x++)
             {
@@ -47,6 +51,11 @@ static UINT GetPalette(IWICImagingFactory *Factory, UINT Size, BYTE Blue, BYTE G
             }
         }
         IWICBitmapLock_Release(Lock);
+    }
+    if (!Filled)
+    {
+        IWICBitmap_Release(Bitmap);
+        return 0;
     }
 
     Result = IWICImagingFactory_CreatePalette(Factory, &Palette);

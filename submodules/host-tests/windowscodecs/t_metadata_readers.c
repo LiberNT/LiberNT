@@ -76,10 +76,9 @@ static void *HostCalloc(size_t Count, size_t Size)
     if (Racing)
     {
         Racing = FALSE;
-        Asked = TRUE;
-        HOST_CHECK(pthread_create(&Thread, NULL, Ask, NULL) == 0);
+        Asked = pthread_create(&Thread, NULL, Ask, NULL) == 0;
         pthread_mutex_lock(&State);
-        while (!Done && !Blocked)
+        while (Asked && !Done && !Blocked)
             pthread_cond_wait(&Changed, &State);
         pthread_mutex_unlock(&State);
     }
@@ -108,8 +107,9 @@ int main(void)
         Racing = TRUE;
         Asked = FALSE;
         HOST_CHECK(metadata_block_reader_initialize_metadata(&Reader) == S_OK);
-        HOST_CHECK(Asked);
-        pthread_join(Thread, NULL);
+        HOST_CHECK_MSG(Asked, "the second thread did not start");
+        if (Asked)
+            pthread_join(Thread, NULL);
         HOST_CHECK(Queries == 1 && !Owned);
         HOST_CHECK(Reader.metadata_count == Counts[i] && Reader.metadata_initialized);
         metadata_block_reader_cleanup(&Reader);
