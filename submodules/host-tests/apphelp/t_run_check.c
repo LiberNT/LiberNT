@@ -39,6 +39,8 @@ static ULONG ValueCount;
 static LONG OpenKeys;
 static LONG Allocations;
 static LONG OpenDatabases;
+static LONG Heaps;
+static ULONG ThreadCallsOff;
 static BOOL NoMemory;
 static BOOL NoDatabase;
 static BOOL Matching;
@@ -63,9 +65,9 @@ LOGICAL NTAPI RtlFreeHeap(PVOID Heap, ULONG Flags, PVOID Block)
 }
 
 DWORD SdbpStrsize(PCWSTR string) { return (DWORD)(wcslen(string) + 1) * sizeof(WCHAR); }
-void SdbpHeapInit(void) { }
-void SdbpHeapDeinit(void) { }
-BOOL WINAPI DisableThreadLibraryCalls(HMODULE Module) { return TRUE; }
+void SdbpHeapInit(void) { ++Heaps; }
+void SdbpHeapDeinit(void) { --Heaps; }
+BOOL WINAPI DisableThreadLibraryCalls(HMODULE Module) { ThreadCallsOff += Module == (HMODULE)&Heaps; return TRUE; }
 ULONG __cdecl DbgPrint(PCSTR Format, ...) { return 0; }
 NTSTATUS NTAPI RtlQueryEnvironmentVariable_U(PWSTR Environment, PCUNICODE_STRING Name, PUNICODE_STRING Value) { return STATUS_VARIABLE_NOT_FOUND; }
 ACCESS_MASK Wow64QueryFlag(void) { return 0; }
@@ -309,6 +311,15 @@ static void TestRegister(void)
     HOST_CHECK(ValueCount == 0 && !Keys[1].Exists && OpenKeys == 0 && OpenDatabases == 0);
 }
 
+static void TestEntryPoint(void)
+{
+    HINSTANCE Instance = (HINSTANCE)&Heaps;
+
+    HOST_CHECK(DllMain(Instance, DLL_PROCESS_ATTACH, NULL) && Heaps == 1 && ThreadCallsOff == 1 && g_hInstance == Instance);
+    HOST_CHECK(DllMain(Instance, DLL_THREAD_ATTACH, NULL) && DllMain(Instance, DLL_THREAD_DETACH, NULL) && Heaps == 1);
+    HOST_CHECK(DllMain(Instance, DLL_PROCESS_DETACH, NULL) && Heaps == 0 && ThreadCallsOff == 1);
+}
+
 int main(void)
 {
     static PEB Peb;
@@ -319,5 +330,6 @@ int main(void)
     HostUseProcessorBlock(&Teb);
     TestRunCheck();
     TestRegister();
+    TestEntryPoint();
     return HOST_CHECK_DONE();
 }

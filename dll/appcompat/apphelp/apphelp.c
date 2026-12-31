@@ -75,19 +75,18 @@ BOOL WINAPIV ShimDbgPrint(SHIM_LOG_LEVEL Level, PCSTR FunctionName, PCSTR Format
     return TRUE;
 }
 
-BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved)
+BOOL WINAPI DllMain(HINSTANCE Instance, DWORD Reason, LPVOID Reserved)
 {
-    switch (reason)
-    {
-        case DLL_PROCESS_ATTACH:
-            g_hInstance = hinst;
-            DisableThreadLibraryCalls(hinst);
-            SdbpHeapInit();
-            break;
-        case DLL_PROCESS_DETACH:
-            SdbpHeapDeinit();
-            break;
-    }
+    UNREFERENCED_PARAMETER(Reserved);
+
+    if (Reason == DLL_PROCESS_DETACH)
+        SdbpHeapDeinit();
+    if (Reason != DLL_PROCESS_ATTACH)
+        return TRUE;
+
+    g_hInstance = Instance;
+    DisableThreadLibraryCalls(Instance);
+    SdbpHeapInit();
     return TRUE;
 }
 
@@ -112,6 +111,12 @@ BOOL WINAPI ApphelpCheckShellObject(REFCLSID ObjectCLSID, BOOL bShimIfNecessary,
     return TRUE;
 }
 
+static VOID SdbpClearResult(_Out_writes_bytes_opt_(Size) PVOID Result, _In_ SIZE_T Size)
+{
+    if (Result)
+        RtlZeroMemory(Result, Size);
+}
+
 BOOL WINAPI ApphelpCheckRunAppEx(
     _In_ HANDLE FileHandle,
     _In_opt_ PVOID Unk1,
@@ -134,16 +139,11 @@ BOOL WINAPI ApphelpCheckRunAppEx(
     HSDB Databases;
 
     /* TODO: the side by side data, the fusion flags and the reason */
-    if (SxsData)
-        *SxsData = NULL;
-    if (SxsDataSize)
-        *SxsDataSize = 0;
-    if (FusionFlags)
-        *FusionFlags = 0;
-    if (SomeFlag1)
-        *SomeFlag1 = 0;
-    if (SomeFlag2)
-        *SomeFlag2 = 0;
+    SdbpClearResult((PVOID)SxsData, sizeof(*SxsData));
+    SdbpClearResult(SxsDataSize, sizeof(*SxsDataSize));
+    SdbpClearResult(FusionFlags, sizeof(*FusionFlags));
+    SdbpClearResult(SomeFlag1, sizeof(*SomeFlag1));
+    SdbpClearResult(SomeFlag2, sizeof(*SomeFlag2));
 
     if (SdbQueryAppCompatData && SdbQueryAppCompatDataSize)
     {
