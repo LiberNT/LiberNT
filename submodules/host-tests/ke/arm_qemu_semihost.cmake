@@ -11,7 +11,7 @@ endif()
 set(Failed 0)
 set(Case 1)
 while(DEFINED IMAGE_${Case})
-    execute_process(COMMAND ${QEMU} -M ${MACHINE} -m 128M -nographic -semihosting -kernel ${IMAGE_${Case}}
+    execute_process(COMMAND ${QEMU} -M ${MACHINE} -m 128M -nographic -nic none -semihosting -kernel ${IMAGE_${Case}}
         TIMEOUT 20 RESULT_VARIABLE Result OUTPUT_VARIABLE Output ERROR_VARIABLE Error)
     set(Output "${Output}${Error}")
     if(Result STREQUAL "0" AND Output MATCHES "PASS")

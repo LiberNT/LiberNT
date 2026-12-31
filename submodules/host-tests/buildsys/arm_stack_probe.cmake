@@ -36,7 +36,7 @@ foreach(Target i386:i686 arm:arm arm64:aarch64)
     endif()
 endforeach()
 
-execute_process(COMMAND ${QEMU} -M virt -cpu cortex-a15 -m 256M -nographic -semihosting -kernel ${IMAGE}
+execute_process(COMMAND ${QEMU} -M virt -cpu cortex-a15 -m 256M -nographic -nic none -semihosting -kernel ${IMAGE}
     TIMEOUT 20 RESULT_VARIABLE Result OUTPUT_VARIABLE Output ERROR_VARIABLE Error)
 set(Output "${Output}${Error}")
 if(Result STREQUAL "0" AND Output MATCHES "PASS")

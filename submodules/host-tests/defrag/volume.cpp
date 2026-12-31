@@ -74,6 +74,17 @@ NtWriteFile(HANDLE File, HANDLE Event, PIO_APC_ROUTINE Apc, PVOID ApcContext, PI
 NTSTATUS NTAPI NtFlushBuffersFile(HANDLE File, PIO_STATUS_BLOCK IoStatus) { return IoStatus->Status = STATUS_SUCCESS; }
 }
 
+/* The library replaces operator delete for the whole program, the containers below included */
+void *
+operator new(size_t Size)
+{
+    void *Block = RtlAllocateHeap(RtlGetProcessHeap(), 0, Size ? Size : 1);
+
+    if (!Block)
+        abort();
+    return Block;
+}
+
 static PNtfsVolume Volume;
 
 struct OpenStream
