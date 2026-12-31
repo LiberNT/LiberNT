@@ -3321,7 +3321,7 @@ RxCommonQueryInformation(
 
             if (Status == STATUS_LOCK_NOT_GRANTED)
             {
-                Status = STATUS_PENDING;
+                Status = RxFsdPostRequest(Context);
                 _SEH2_LEAVE;
             }
             else if (!NT_SUCCESS(Status))
@@ -4193,7 +4193,7 @@ RxCommonSetInformation(
             if (!RxAcquireFcbTableLockExclusive(&NetRoot->FcbTable, CanWait))
             {
                 Context->PostRequest = TRUE;
-                _SEH2_TRY_RETURN(Status = STATUS_PENDING);
+                _SEH2_TRY_RETURN(Status = STATUS_SUCCESS);
             }
 
             FcbTableAcquired = TRUE;
@@ -6847,7 +6847,6 @@ RxFsdCommonDispatch(
 
             case IRP_MJ_READ:
             case IRP_MJ_WRITE:
-            case IRP_MJ_QUERY_INFORMATION:
             case IRP_MJ_SET_INFORMATION:
             case IRP_MJ_QUERY_EA:
             case IRP_MJ_SET_EA:
@@ -6860,6 +6859,11 @@ RxFsdCommonDispatch(
             case IRP_MJ_QUERY_SECURITY:
             case IRP_MJ_SET_SECURITY:
                 CanWait = IoIsOperationSynchronous(Irp);
+                break;
+
+            /* NtQueryInformationFile has no event: a late answer would reach a caller that has gone on */
+            case IRP_MJ_QUERY_INFORMATION:
+                CanWait = TRUE;
                 break;
 
             case IRP_MJ_CLOSE:
@@ -8964,7 +8968,7 @@ RxQueryDirectory(
             /* Post if mini-rdr asks to */
             if (RxContext->PostRequest)
             {
-                RxFsdPostRequest(RxContext);
+                Status = RxFsdPostRequest(RxContext);
             }
             else
             {
