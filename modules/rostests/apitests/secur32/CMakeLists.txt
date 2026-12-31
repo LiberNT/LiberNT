@@ -10,6 +10,7 @@ list(APPEND SOURCE
     LogonRights.c
     LogonTypes.c
     LsaConnection.c
+    MessageStream.c
     Negotiate.c
     S4ULogon.c
     SchannelAlgs.c

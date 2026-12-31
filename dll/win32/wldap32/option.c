@@ -95,9 +95,11 @@ ULONG CDECL ldap_get_optionA( LDAP *ld, int option, void *value )
     case WLDAP32_LDAP_OPT_AUTO_RECONNECT:
     case WLDAP32_LDAP_OPT_DEREF:
     case WLDAP32_LDAP_OPT_DESC:
+    case WLDAP32_LDAP_OPT_ENCRYPT:
     case WLDAP32_LDAP_OPT_ERROR_NUMBER:
     case WLDAP32_LDAP_OPT_PROTOCOL_VERSION:
     case WLDAP32_LDAP_OPT_REFERRALS:
+    case WLDAP32_LDAP_OPT_SIGN:
     case WLDAP32_LDAP_OPT_SIZELIMIT:
     case WLDAP32_LDAP_OPT_TIMELIMIT:
         return ldap_get_optionW( ld, option, value );
@@ -143,7 +145,6 @@ ULONG CDECL ldap_get_optionA( LDAP *ld, int option, void *value )
     case WLDAP32_LDAP_OPT_AREC_EXCLUSIVE:
     case WLDAP32_LDAP_OPT_CLIENT_CERTIFICATE:
     case WLDAP32_LDAP_OPT_DNSDOMAIN_NAME:
-    case WLDAP32_LDAP_OPT_ENCRYPT:
     case WLDAP32_LDAP_OPT_ERROR_STRING:
     case WLDAP32_LDAP_OPT_FAST_CONCURRENT_BIND:
     case WLDAP32_LDAP_OPT_GETDSNAME_FLAGS:
@@ -162,7 +163,6 @@ ULONG CDECL ldap_get_optionA( LDAP *ld, int option, void *value )
     case WLDAP32_LDAP_OPT_SERVER_CONTROLS:
     case WLDAP32_LDAP_OPT_SERVER_ERROR:
     case WLDAP32_LDAP_OPT_SERVER_EXT_ERROR:
-    case WLDAP32_LDAP_OPT_SIGN:
     case WLDAP32_LDAP_OPT_SSL:
     case WLDAP32_LDAP_OPT_SSL_INFO:
     case WLDAP32_LDAP_OPT_SSPI_FLAGS:
@@ -308,6 +308,14 @@ ULONG CDECL ldap_get_optionW( LDAP *ld, int option, void *value )
         return WLDAP32_LDAP_SUCCESS;
     }
 
+    case WLDAP32_LDAP_OPT_ENCRYPT:
+        *(ULONG *)value = ENCRYPT(ld);
+        return WLDAP32_LDAP_SUCCESS;
+
+    case WLDAP32_LDAP_OPT_SIGN:
+        *(ULONG *)value = SIGN(ld);
+        return WLDAP32_LDAP_SUCCESS;
+
     case WLDAP32_LDAP_OPT_CACHE_ENABLE:
     case WLDAP32_LDAP_OPT_CACHE_FN_PTRS:
     case WLDAP32_LDAP_OPT_CACHE_STRATEGY:
@@ -321,7 +329,6 @@ ULONG CDECL ldap_get_optionW( LDAP *ld, int option, void *value )
     case WLDAP32_LDAP_OPT_AREC_EXCLUSIVE:
     case WLDAP32_LDAP_OPT_CLIENT_CERTIFICATE:
     case WLDAP32_LDAP_OPT_DNSDOMAIN_NAME:
-    case WLDAP32_LDAP_OPT_ENCRYPT:
     case WLDAP32_LDAP_OPT_ERROR_STRING:
     case WLDAP32_LDAP_OPT_FAST_CONCURRENT_BIND:
     case WLDAP32_LDAP_OPT_HOST_REACHABLE:
@@ -339,7 +346,6 @@ ULONG CDECL ldap_get_optionW( LDAP *ld, int option, void *value )
     case WLDAP32_LDAP_OPT_SERVER_CONTROLS:
     case WLDAP32_LDAP_OPT_SERVER_ERROR:
     case WLDAP32_LDAP_OPT_SERVER_EXT_ERROR:
-    case WLDAP32_LDAP_OPT_SIGN:
     case WLDAP32_LDAP_OPT_SSL:
     case WLDAP32_LDAP_OPT_SSL_INFO:
     case WLDAP32_LDAP_OPT_SSPI_FLAGS:
@@ -729,8 +735,26 @@ ULONG CDECL ldap_set_optionW( LDAP *ld, int option, void *value )
         return WLDAP32_LDAP_UNWILLING_TO_PERFORM;
 
     case WLDAP32_LDAP_OPT_ENCRYPT:
-    case WLDAP32_LDAP_OPT_ROOTDSE_CACHE:
     case WLDAP32_LDAP_OPT_SIGN:
+    {
+        ULONG on;
+
+        if (value == WLDAP32_LDAP_OPT_ON)
+            on = 1;
+        else if (value == WLDAP32_LDAP_OPT_OFF)
+            on = 0;
+        else
+            on = *(ULONG *)value;
+        if (on > 1) return WLDAP32_LDAP_PARAM_ERROR;
+
+        if (option == WLDAP32_LDAP_OPT_SIGN)
+            SIGN(ld) = on;
+        else
+            ENCRYPT(ld) = on;
+        return WLDAP32_LDAP_SUCCESS;
+    }
+
+    case WLDAP32_LDAP_OPT_ROOTDSE_CACHE:
         if (value == WLDAP32_LDAP_OPT_OFF || (value != WLDAP32_LDAP_OPT_ON && *(ULONG *)value == 0))
             return WLDAP32_LDAP_SUCCESS;
         /* fall through */
