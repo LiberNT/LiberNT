@@ -1157,25 +1157,6 @@ DwmComposeLoop(HANDLE hStopEvent)
     if (!SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL))
         DwmLog("DWM: could not raise drawing thread priority\n");
 
-    primW = GetSystemMetrics(SM_CXSCREEN);
-    primH = GetSystemMetrics(SM_CYSCREEN);
-    vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
-    vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
-    g_originX = GetSystemMetrics(SM_XVIRTUALSCREEN);
-    g_originY = GetSystemMetrics(SM_YVIRTUALSCREEN);
-    if (vw <= 0 || vh <= 0)
-    {
-        vw = (primW > 0) ? primW : 800;
-        vh = (primH > 0) ? primH : 600;
-        g_originX = g_originY = 0;
-    }
-
-    if (!DwmCreateSurfaces(hdcScreen, vw, vh))
-    {
-        DwmLog("DWM: surface creation failed\n");
-        ReleaseDC(NULL, hdcScreen);
-        return;
-    }
     DwmShadowInit(hdcScreen);
 
     {
@@ -1235,6 +1216,26 @@ DwmComposeLoop(HANDLE hStopEvent)
     }
 
     DwmCreateSessionShutdownEvent();
+
+    /* The desktop can change its size while the device is prepared, and an attach can wait for such a change. */
+    primW = GetSystemMetrics(SM_CXSCREEN);
+    primH = GetSystemMetrics(SM_CYSCREEN);
+    vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    g_originX = GetSystemMetrics(SM_XVIRTUALSCREEN);
+    g_originY = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    if (vw <= 0 || vh <= 0)
+    {
+        vw = (primW > 0) ? primW : 800;
+        vh = (primH > 0) ? primH : 600;
+        g_originX = g_originY = 0;
+    }
+
+    if (!DwmCreateSurfaces(hdcScreen, vw, vh))
+    {
+        DwmLog("DWM: surface creation failed\n");
+        goto Cleanup;
+    }
 
     InitializeResult = DwmGpuComposeInitialize(g_W, g_H);
     if (!DwmGpuStartContinues(&gpuStart, InitializeResult, GetTickCount()))
