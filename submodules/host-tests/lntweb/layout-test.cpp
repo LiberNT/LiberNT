@@ -1630,6 +1630,55 @@ TestLiveSheets(void)
     CHECK(Live > 600);
 }
 
+/* Attributes of the root element that no rule looks at do not need a new document */
+static void
+TestLiveRoot(void)
+{
+    static const struct { const char *Before, *After; bool Live; } Cases[] =
+    {
+        { "", " data-loaded aria-describedby=tip", true },
+        { " data-loaded aria-describedby=tip lang=en", " lang=en aria-label=x", true },
+        { " data-loaded=1", " data-loaded=2", true },
+        { "", " data-named", false },
+        { "", " data-inside", false },
+        { " data-parent=1", " data-parent=2", false },
+        { "", " data-has", false },
+        { "", " aria-busy=true", false },
+        { "", " class=a", false },
+        { "", " style='color:red'", false },
+        { " lang=en", " lang=de", false },
+        { " data-loaded", " data-loaded id=n", false },
+    };
+    static const char Rest[] = "><head><style>[data-named]{color:red}:not(:is(p,[data-inside])) b{color:blue}[data-parent='2']>body p{color:green}"
+                               "div:has([data-has]){color:red}html[aria-busy] p{color:red}.a p{color:red}</style></head><body><p>1</p><b>2</b>";
+
+    for (const auto &Case : Cases)
+    {
+        SheetStore Store;
+        LivePicture Changed(Store), Fresh(Store);
+        std::string Before = std::string("<!DOCTYPE html><html") + Case.Before + Rest, After = std::string("<!DOCTYPE html><html") + Case.After + Rest;
+        litehtml::document::ptr Document = Load(Changed, Before), Expected = Load(Fresh, After);
+        litehtml::element::ptr Kept = Document->root()->select_one("p");
+
+        if (Document->update_from_string(After) != Case.Live)
+        {
+            printf("'%s' to '%s'\n", Case.Before, Case.After);
+            Fail(__LINE__, "a changed root element was not treated as expected");
+        }
+        if (!Case.Live)
+            continue;
+        Document->render(1000);
+        CHECK(Document->root()->select_one("p") == Kept);
+        CHECK(Describe(Changed, Document) == Describe(Fresh, Expected));
+        for (const char *Name : { "data-loaded", "aria-describedby", "aria-label", "lang" })
+        {
+            const char *Old = Document->root()->get_attr(Name, "-"), *New = Expected->root()->get_attr(Name, "-");
+            CHECK(!strcmp(Old, New));
+        }
+        CHECK(Document->update_from_string(After + "<p>3</p>"));
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1678,6 +1727,7 @@ main(int argc, char **argv)
     TestNestedLayouts();
     TestLiveDocument();
     TestLiveSheets();
+    TestLiveRoot();
     TestMatchesOnce();
     TestSameStyles();
     printf("lntweb.layout: %d failures\n", Failures);

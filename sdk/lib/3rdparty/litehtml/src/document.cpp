@@ -257,6 +257,23 @@ namespace litehtml
             text += ';';
         }
 
+        bool looks_at_attribute(const css_selector& selector, string_id name)
+        {
+            for(const css_selector* part = &selector; part; part = part->m_left.get())
+            {
+                for(const auto& attr : part->m_right.m_attrs)
+                {
+                    if((attr.type == select_attr && attr.name == name) ||
+                       std::any_of(attr.selector_list.begin(), attr.selector_list.end(),
+                                   [name](const css_selector::ptr& nested) { return looks_at_attribute(*nested, name); }))
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
         bool is_sheet_link(const element& el)
         {
             const char* rel = el.tag() == _link_ ? el.get_attr("rel") : nullptr;
@@ -4133,6 +4150,58 @@ namespace litehtml
                }));
     }
 
+    // Takes over the attributes of the root element, unless they may have an effect on the styles.
+    bool document::update_root(const void* node)
+    {
+        const GumboElement& now  = static_cast<const GumboNode*>(node)->v.element;
+        auto*               root = dynamic_cast<html_tag*>(m_root.get());
+        string_map          added;
+        string_vector       removed;
+
+        for(unsigned int i = 0; i < now.attributes.length; i++)
+        {
+            const auto* attr                = static_cast<const GumboAttribute*>(now.attributes.data[i]);
+            added[lowcase(attr->name)] = attr->value;
+        }
+        if(!root || strcmp(gumbo_normalized_tagname(now.tag), root->get_tagName()) != 0)
+        {
+            return false;
+        }
+        for(const auto& attr : root->attributes())
+        {
+            const auto same = added.find(attr.first);
+            if(same == added.end())
+            {
+                removed.push_back(attr.first);
+            } else if(same->second == attr.second)
+            {
+                added.erase(same);
+            }
+        }
+        const auto unused = [this](const std::string& name) {
+            const string_id id = _id(name);
+            return (name.compare(0, 5, "data-") == 0 || name.compare(0, 5, "aria-") == 0) &&
+                   std::none_of(m_rules->selectors().begin(), m_rules->selectors().end(),
+                                [id](const css_selector::ptr& rule) { return looks_at_attribute(*rule, id); }) &&
+                   std::none_of(m_master_css->selectors().begin(), m_master_css->selectors().end(),
+                                [id](const css_selector::ptr& rule) { return looks_at_attribute(*rule, id); });
+        };
+        if(!std::all_of(removed.begin(), removed.end(), unused) ||
+           !std::all_of(added.begin(), added.end(), [&](const auto& attr) { return unused(attr.first); }))
+        {
+            return false;
+        }
+        for(const auto& name : removed)
+        {
+            root->remove_attr(name.c_str());
+        }
+        for(const auto& attr : added)
+        {
+            root->set_attr(attr.first.c_str(), attr.second.c_str());
+        }
+        return true;
+    }
+
     // Finds the nodes of the new text among the old ones. New nodes have no elements yet.
     bool document::update_children(source_node& parent)
     {
@@ -4311,11 +4380,12 @@ namespace litehtml
         if(m_mode != (quirks == GUMBO_DOCTYPE_QUIRKS           ? quirks_mode
                       : quirks == GUMBO_DOCTYPE_LIMITED_QUIRKS ? limited_quirks_mode
                                                                : no_quirks_mode) ||
-           root_text != m_source->text)
+           (root_text != m_source->text && !update_root(output->root)))
         {
             return false;
         }
 
+        m_source->text = root_text;
         m_source->node = output->root;
         {
             LITEHTML_PERF_SCOPE("update: compare");

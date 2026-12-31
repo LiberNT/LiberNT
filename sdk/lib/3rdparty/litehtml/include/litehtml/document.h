@@ -394,6 +394,7 @@ namespace litehtml
         std::shared_ptr<element> create_gumbo_element(void* gnode, bool& parseTextNode, const std::string* source);
         void         append_node_to_parent(void* gnode, element& parent, bool parseTextNode, const std::string* source,
                                            source_node* kept = nullptr);
+        bool         update_root(const void* node);
         bool         update_children(source_node& parent);
         bool         find_stale(source_node& parent, bool siblings, bool inside, selector_matches& matches);
         void         set_children(source_node& parent, const std::string& source);
