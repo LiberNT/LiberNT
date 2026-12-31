@@ -1998,6 +1998,48 @@ TestObservers(const char *Library, size_t LibraryLength, const char *Bootstrap, 
 }
 
 static void
+TestScriptLanguage(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    /* The expected values are those of Chromium 159 */
+    static const struct { const char *Code, *Expected; } Cases[] = {
+        { "Object.freeze(5) + Object.freeze('a') + Object.freeze(null) + Object.freeze(undefined)",
+          "5anullundefined" },
+        { "[Object.isFrozen('a'), Object.isSealed(1), Object.isExtensible(1), Object.seal(1), Object.preventExtensions('b')].join()",
+          "true,true,false,1,b" },
+        { "Object.keys('ab').join() + Object.keys(5).length",
+          "0,10" },
+        { "Object.getPrototypeOf('a') === String.prototype",
+          "true" },
+        { "(() => { try { return Object.keys(null); } catch (e) { return e.name + (e.message !== ''); } })()",
+          "TypeErrortrue" },
+        { "'a,b'.split(undefined, 0).length + 'a,b'.split().length + 'abc'.split('').length + 'a1b'.split(/(\\d)/).join()",
+          "4a,1,b" },
+        { "'number' in new Error('a')",
+          "false" },
+        { "[typeof ActiveXObject, typeof Enumerator, typeof VBArray, typeof ScriptEngine, typeof CollectGarbage, typeof execScript, typeof event].join()",
+          "undefined,undefined,undefined,undefined,undefined,undefined,undefined" },
+        { "[Object.prototype.toString.call(null), Object.prototype.toString.call(undefined), Object.prototype.toString.call([]), Object.prototype.toString.call(window), Object.proto"
+          "type.toString.call(document)].join()",
+          "[object Null],[object Undefined],[object Array],[object Window],[object HTMLDocument]" },
+        { "[typeof window.attachEvent, typeof document.attachEvent, typeof document.detachEvent, typeof document.body.attachEvent].join()",
+          "undefined,undefined,undefined,undefined" },
+    };
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Value;
+    size_t Index;
+
+    LoadPage(Runtime, Context, "<!DOCTYPE html><html><body></body></html>", "http://test/", true);
+    for (Index = 0; Index < sizeof(Cases) / sizeof(Cases[0]); Index++)
+    {
+        Value = Query(Context, Cases[Index].Code);
+        CHECK(strcmp(Value, Cases[Index].Expected) == 0, "%s gave %s", Cases[Index].Code, Value);
+        free(Value);
+    }
+    Close(Runtime, Context);
+}
+
+static void
 TestTagProperties(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char Page[] = "<!DOCTYPE html><html><head></head><body><ul type=disc><li value=4>a</ul><ol start=3 compact></ol><div align=center>x</div><hr>"
@@ -2937,6 +2979,7 @@ main(int argc, char **argv)
     TestDataScripts(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestScriptEvents(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestObservers(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestScriptLanguage(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestTagProperties(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestPageSelectors(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestElementProperties(Library, LibraryLength, Bootstrap, BootstrapLength);

@@ -289,14 +289,14 @@
             if (typeof plain !== "function")
                 continue;
             Object.defineProperty(ObjectCtor, name, { configurable: true, writable: true, enumerable: false, value: { [name](o) {
-                if ((o === null || (typeof o !== "object" && typeof o !== "function")))
+                if ((o === null || (typeof o !== "object" && typeof o !== "function")) && !browserPage)
                     throw scriptError(g.TypeError, scriptMode() < 9 ? 0x1b6 : 0x138f);
                 return plain.call(this, o);
             } }[name] });
         }
         const stringSplit = g.String.prototype.split;
         Object.defineProperty(g.String.prototype, "split", { configurable: true, writable: true, enumerable: false, value: { split(separator, limit) {
-            if (separator === undefined && this !== null && this !== undefined)
+            if (separator === undefined && this !== null && this !== undefined && !browserPage)
                 return [String(this)];
             return stringSplit.call(this, separator, limit);
         } }.split });
@@ -4337,7 +4337,17 @@
                 return made;
             } }).parseFromString });
             delete g.ActiveXObject;
-            for (const name of ["attachEvent", "detachEvent", "execScript", "XDomainRequest"])
+            for (let owner = document; owner && owner !== Object.prototype; owner = Object.getPrototypeOf(owner))
+                for (const name of ["attachEvent", "detachEvent"])
+                    delete owner[name];
+            for (let owner = document.createElement("div"); owner && owner !== Object.prototype; owner = Object.getPrototypeOf(owner))
+                for (const name of ["attachEvent", "detachEvent"])
+                    delete owner[name];
+            delete BaseError.prototype.number;
+            Object.defineProperty(g, Symbol.toStringTag, { configurable: true, value: "Window" });
+            Object.defineProperty(document, Symbol.toStringTag, { configurable: true, value: "HTMLDocument" });
+            for (const name of ["attachEvent", "detachEvent", "execScript", "XDomainRequest", "Enumerator", "VBArray", "CollectGarbage", "ScriptEngine",
+                                "ScriptEngineMajorVersion", "ScriptEngineMinorVersion", "ScriptEngineBuildVersion"])
                 delete g[name];
             for (const [name, tag] of [["HTMLIFrameElement", "iframe"], ["HTMLCanvasElement", "canvas"], ["HTMLOptionElement", "option"],
                                        ["HTMLLabelElement", "label"], ["HTMLStyleElement", "style"], ["HTMLLinkElement", "link"],
