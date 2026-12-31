@@ -105,20 +105,19 @@ AfdConnectBytes(PIRP Irp, PIO_STACK_LOCATION IrpSp)
     const AFD_BYTES *Bytes;
     NTSTATUS Status;
 
-    if (!SocketAcquireStateLock(FCB))
-        return LostSocket(Irp);
+    AfdLock(FCB);
     if (Request / AFD_BYTES_KINDS == AFD_BYTES_SET)
-        return UnlockAndMaybeComplete(FCB, AfdSetBytes(FCB, Kind, Irp, IrpSp), Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, AfdSetBytes(FCB, Kind, Irp, IrpSp), 0);
     if (Request / AFD_BYTES_KINDS == AFD_BYTES_SIZE)
-        return UnlockAndMaybeComplete(FCB, AfdSetSize(FCB, Kind, Irp, IrpSp), Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, AfdSetSize(FCB, Kind, Irp, IrpSp), 0);
 
     Bytes = &FCB->ReceivedBytes[Kind];
     if (!Bytes->Length)
-        return UnlockAndMaybeComplete(FCB, STATUS_SUCCESS, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, STATUS_SUCCESS, 0);
     if (IrpSp->Parameters.DeviceIoControl.OutputBufferLength < Bytes->Length)
-        return UnlockAndMaybeComplete(FCB, STATUS_BUFFER_TOO_SMALL, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, STATUS_BUFFER_TOO_SMALL, 0);
     Status = AfdWriteOutput(Irp, Bytes->Data, Bytes->Length);
-    return UnlockAndMaybeComplete(FCB, Status, Irp, NT_SUCCESS(Status) ? Bytes->Length : 0);
+    return AfdUnlockAndComplete(FCB, Irp, Status, NT_SUCCESS(Status) ? Bytes->Length : 0);
 }
 
 VOID

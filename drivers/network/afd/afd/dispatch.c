@@ -24,30 +24,18 @@ OskitDumpBuffer(PCHAR Buffer, UINT Len)
 }
 
 static NTSTATUS
-AfdRefuse(PIRP Irp, NTSTATUS Status)
-{
-    Irp->IoStatus.Status = Status;
-    Irp->IoStatus.Information = 0;
-    IoCompleteRequest(Irp, IO_NO_INCREMENT);
-    return Status;
-}
-
-static NTSTATUS
 AfdQueryVolume(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
     PFILE_FS_DEVICE_INFORMATION Device = Irp->AssociatedIrp.SystemBuffer;
 
     if (IrpSp->Parameters.QueryVolume.FsInformationClass != FileFsDeviceInformation)
-        return AfdRefuse(Irp, STATUS_INVALID_INFO_CLASS);
+        return AfdComplete(Irp, STATUS_INVALID_INFO_CLASS, 0);
     if (IrpSp->Parameters.QueryVolume.Length < sizeof(*Device))
-        return AfdRefuse(Irp, STATUS_INFO_LENGTH_MISMATCH);
+        return AfdComplete(Irp, STATUS_INFO_LENGTH_MISMATCH, 0);
 
     Device->DeviceType = FILE_DEVICE_NAMED_PIPE;
     Device->Characteristics = 0;
-    Irp->IoStatus.Status = STATUS_SUCCESS;
-    Irp->IoStatus.Information = sizeof(*Device);
-    IoCompleteRequest(Irp, IO_NO_INCREMENT);
-    return STATUS_SUCCESS;
+    return AfdComplete(Irp, STATUS_SUCCESS, sizeof(*Device));
 }
 
 static NTSTATUS
@@ -131,26 +119,18 @@ AfdControl(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
         /* TODO: the data of a connection that waits to be accepted, and socket groups */
         case IOCTL_AFD_GET_PENDING_CONNECT_DATA:
         case IOCTL_AFD_VALIDATE_GROUP:
-            return AfdRefuse(Irp, STATUS_NOT_IMPLEMENTED);
+            return AfdComplete(Irp, STATUS_NOT_IMPLEMENTED, 0);
     }
-    return AfdRefuse(Irp, STATUS_INVALID_DEVICE_REQUEST);
+    return AfdComplete(Irp, STATUS_INVALID_DEVICE_REQUEST, 0);
 }
 
-static DRIVER_DISPATCH AfdDispatch;
-static NTSTATUS NTAPI
-AfdDispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp)
+static NTSTATUS
+AfdRequest(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
-    PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
-
-    Irp->IoStatus.Information = 0;
     switch (IrpSp->MajorFunction)
     {
-        case IRP_MJ_CREATE:
-            return AfdCreateSocket(DeviceObject, Irp, IrpSp);
         case IRP_MJ_CLEANUP:
             return AfdCleanupSocket(Irp, IrpSp);
-        case IRP_MJ_CLOSE:
-            return AfdCloseSocket(Irp, IrpSp);
         case IRP_MJ_READ:
             return AfdConnectedSocketReadData(DeviceObject, Irp, IrpSp, TRUE);
         case IRP_MJ_WRITE:
@@ -164,7 +144,28 @@ AfdDispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp)
                 return AfdSetQosDscp(DeviceObject, Irp, IrpSp);
             break;
     }
-    return AfdRefuse(Irp, STATUS_INVALID_DEVICE_REQUEST);
+    return AfdComplete(Irp, STATUS_INVALID_DEVICE_REQUEST, 0);
+}
+
+/* A request can end while its socket is still locked, and it may have the last reference to it if the handle was closed meanwhile */
+static DRIVER_DISPATCH AfdDispatch;
+static NTSTATUS NTAPI
+AfdDispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp)
+{
+    PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
+    PFILE_OBJECT FileObject = IrpSp->FileObject;
+    NTSTATUS Status;
+
+    Irp->IoStatus.Information = 0;
+    if (IrpSp->MajorFunction == IRP_MJ_CREATE)
+        return AfdCreateSocket(DeviceObject, Irp, IrpSp);
+    if (IrpSp->MajorFunction == IRP_MJ_CLOSE)
+        return AfdCloseSocket(Irp, IrpSp);
+
+    ObReferenceObject(FileObject);
+    Status = AfdRequest(DeviceObject, Irp, IrpSp);
+    ObDereferenceObject(FileObject);
+    return Status;
 }
 
 /* A send without a request packet cannot be given back when it would have to wait, only a caller that waits may use it */

@@ -10,6 +10,22 @@
 #include "receive.h"
 #include "send.h"
 
+NTSTATUS
+AfdComplete(PIRP Irp, NTSTATUS Status, ULONG_PTR Information)
+{
+    Irp->IoStatus.Status = Status;
+    Irp->IoStatus.Information = Information;
+    IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
+    return Status;
+}
+
+NTSTATUS
+AfdUnlockAndComplete(PAFD_FCB FCB, PIRP Irp, NTSTATUS Status, ULONG_PTR Information)
+{
+    AfdUnlock(FCB);
+    return AfdComplete(Irp, Status, Information);
+}
+
 static BOOLEAN
 AfdIsControl(PIO_STACK_LOCATION IrpSp, ULONG Code)
 {
@@ -36,9 +52,7 @@ AfdEndRequest(PIRP Irp, NTSTATUS Status)
     }
     if (AfdIsControl(IrpSp, IOCTL_AFD_SUPER_ACCEPT))
         AfdSuperAcceptRelease(Irp);
-    Irp->IoStatus.Status = Status;
-    Irp->IoStatus.Information = 0;
-    IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
+    (void)AfdComplete(Irp, Status, 0);
 }
 
 VOID
@@ -104,8 +118,9 @@ AfdCancelRequest(PAFD_FCB FCB, PIRP Irp, UINT Function)
         AfdEndRequest(Irp, STATUS_CANCELLED);
 }
 
-VOID NTAPI
-AfdCancelHandler(PDEVICE_OBJECT DeviceObject, PIRP Irp)
+static DRIVER_CANCEL AfdCancelWaitingRequest;
+static VOID NTAPI
+AfdCancelWaitingRequest(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
     PFILE_OBJECT FileObject = IoGetCurrentIrpStackLocation(Irp)->FileObject;
     PAFD_FCB FCB = FileObject->FsContext;
@@ -116,12 +131,25 @@ AfdCancelHandler(PDEVICE_OBJECT DeviceObject, PIRP Irp)
     ObReferenceObject(FileObject);
     IoReleaseCancelSpinLock(Irp->CancelIrql);
 
-    if (SocketAcquireStateLock(FCB))
-    {
-        Function = AfdWaitsFor(FCB, Irp);
-        if (Function != MAX_FUNCTIONS)
-            AfdCancelRequest(FCB, Irp, Function);
-        SocketStateUnlock(FCB);
-    }
+    AfdLock(FCB);
+    Function = AfdWaitsFor(FCB, Irp);
+    if (Function != MAX_FUNCTIONS)
+        AfdCancelRequest(FCB, Irp, Function);
+    AfdUnlock(FCB);
     ObDereferenceObject(FileObject);
+}
+
+/* The request has ended already unless this returns STATUS_PENDING */
+NTSTATUS
+AfdWaitInList(PAFD_FCB FCB, PIRP Irp, UINT Function)
+{
+    InsertTailList(&FCB->PendingIrpList[Function], &Irp->Tail.Overlay.ListEntry);
+    (void)IoSetCancelRoutine(Irp, AfdCancelWaitingRequest);
+    if (Irp->Cancel && IoSetCancelRoutine(Irp, NULL))
+    {
+        AfdCancelRequest(FCB, Irp, Function);
+        return STATUS_CANCELLED;
+    }
+    IoMarkIrpPending(Irp);
+    return STATUS_PENDING;
 }

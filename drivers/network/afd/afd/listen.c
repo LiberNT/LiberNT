@@ -111,8 +111,7 @@ ListenComplete(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
-    if (!SocketAcquireStateLock(FCB))
-        return STATUS_FILE_CLOSED;
+    AfdLock(FCB);
 
     ASSERT(FCB->ListenIrp.InFlightRequest == Irp);
     FCB->ListenIrp.InFlightRequest = NULL;
@@ -125,8 +124,8 @@ ListenComplete(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
         (void)AfdAwaitPeer(FCB);
         AfdReportConnections(FCB);
     }
-    AfdSignalTdiRundown(FCB);
-    SocketStateUnlock(FCB);
+    AfdTransportAnswered(FCB);
+    AfdUnlock(FCB);
     return STATUS_SUCCESS;
 }
 
@@ -164,14 +163,13 @@ AfdListenSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
-    if (!SocketAcquireStateLock(FCB))
-        return LostSocket(Irp);
+    AfdLock(FCB);
 
     Status = AfdReadRequest(Irp, IrpSp, &Request, sizeof(Request));
     if (NT_SUCCESS(Status) && FCB->SharedData.State != SOCKET_STATE_BOUND)
         Status = STATUS_INVALID_PARAMETER;
     if (!NT_SUCCESS(Status))
-        return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, Status, 0);
 
     /* TODO: the backlog of the request does not limit the queue */
     FCB->DelayedAccept = Request.UseDelayedAcceptance;
@@ -187,7 +185,7 @@ AfdListenSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
         if (!NT_SUCCESS(Status))
             FCB->SharedData.State = SOCKET_STATE_BOUND;
     }
-    return UnlockAndMaybeComplete(FCB, NT_SUCCESS(Status) ? STATUS_SUCCESS : Status, Irp, 0);
+    return AfdUnlockAndComplete(FCB, Irp, NT_SUCCESS(Status) ? STATUS_SUCCESS : Status, 0);
 }
 
 /* What the program answers to a connection it was told of: it is refused, or stays for the next accept */
@@ -201,8 +199,7 @@ AfdDeferAccept(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
-    if (!SocketAcquireStateLock(FCB))
-        return LostSocket(Irp);
+    AfdLock(FCB);
 
     Status = AfdReadRequest(Irp, IrpSp, &Request, sizeof(Request));
     if (NT_SUCCESS(Status))
@@ -216,5 +213,5 @@ AfdDeferAccept(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
             AfdReportConnections(FCB);
         }
     }
-    return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+    return AfdUnlockAndComplete(FCB, Irp, Status, 0);
 }

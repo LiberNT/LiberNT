@@ -57,8 +57,7 @@ AfdEventSelect(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
-    if (!SocketAcquireStateLock(FCB))
-        return LostSocket(Irp);
+    AfdLock(FCB);
     Status = AfdReadSelection(Irp, IrpSp, &Request);
     if (NT_SUCCESS(Status) && !Request.EventObject && Request.Events)
         Status = STATUS_INVALID_PARAMETER;
@@ -73,7 +72,7 @@ AfdEventSelect(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
             ObDereferenceObject(OldEvent);
         AfdSignalSelectedEvents(FCB);
     }
-    return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+    return AfdUnlockAndComplete(FCB, Irp, Status, 0);
 }
 
 /* The answer goes behind the handle in the request, where it begins with the events and has the same form for every program */
@@ -120,13 +119,12 @@ AfdEnumEvents(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
-    if (!SocketAcquireStateLock(FCB))
-        return LostSocket(Irp);
+    AfdLock(FCB);
     Status = AfdReadEnumeration(Irp, IrpSp, &Handle, &Answer);
     if (NT_SUCCESS(Status))
         Status = AfdReferenceEvent(Handle, Irp->RequestorMode, &Event);
     if (!NT_SUCCESS(Status))
-        return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, Status, 0);
 
     /* Only a connect that failed has a reason to tell. A connection that was reset or given up is known by its event */
     Report.Events = AfdSelectedEvents(FCB);
@@ -141,7 +139,7 @@ AfdEnumEvents(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
     }
     if (Event)
         ObDereferenceObject(Event);
-    return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+    return AfdUnlockAndComplete(FCB, Irp, Status, 0);
 }
 
 /* The socket is locked and something has been added to its PollState */

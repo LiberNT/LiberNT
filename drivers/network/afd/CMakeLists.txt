@@ -17,7 +17,6 @@ list(APPEND SOURCE
     afd/events.c
     afd/info.c
     afd/listen.c
-    afd/lock.c
     afd/owedsends.c
     afd/poll.c
     afd/rcvbuffers.c

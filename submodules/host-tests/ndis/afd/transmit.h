@@ -6,7 +6,7 @@
  */
 
 #include "drivers/network/afd/afd/transmit.c"
-#include "drivers/network/afd/afd/lock.c"
+#include "drivers/network/afd/afd/requests.c"
 #include <hostrt.h>
 
 DWORD DebugTraceLevel = MIN_TRACE;

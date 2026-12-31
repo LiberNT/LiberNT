@@ -900,6 +900,37 @@ End(PTEST_SOCKET Socket, NTSTATUS Status)
     GiveToWaiting(Socket);
 }
 
+static LIST_ENTRY OpenSockets = { &OpenSockets, &OpenSockets };
+
+static VOID
+CountReference(PVOID Object, LONG Change)
+{
+    PTEST_SOCKET Socket;
+    PLIST_ENTRY Entry;
+
+    __atomic_add_fetch(&HostObjectReferences, Change, __ATOMIC_SEQ_CST);
+    for (Entry = OpenSockets.Flink; Entry != &OpenSockets; Entry = Entry->Flink)
+    {
+        Socket = CONTAINING_RECORD(Entry, TEST_SOCKET, Open);
+        if (Object == &Socket->File)
+            Socket->FileReferences += Change;
+    }
+}
+
+LONG_PTR
+ObfReferenceObject(PVOID Object)
+{
+    CountReference(Object, 1);
+    return HostObjectReferences;
+}
+
+LONG_PTR
+ObfDereferenceObject(PVOID Object)
+{
+    CountReference(Object, -1);
+    return HostObjectReferences;
+}
+
 /* The program */
 static PIO_STACK_LOCATION
 Prepare(PCALL Call, PTEST_SOCKET Socket, UCHAR Major)
@@ -919,6 +950,54 @@ Prepare(PCALL Call, PTEST_SOCKET Socket, UCHAR Major)
     return Stack;
 }
 
+/* If the program has closed its handle, the last reference to the socket goes with the request, and it may do that while the driver
+   begins with the request. A driver that still has the socket locked needs a reference of its own then */
+static NTSTATUS NTAPI
+EndCall(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
+{
+    PCALL Call = Context;
+    PTEST_SOCKET Socket = Call->Socket;
+
+    if ((Call->Submitting || Socket->CleanedUp) && Socket->Fcb && Socket->Fcb->Mutex.Header.SignalState != 1)
+        HOST_CHECK_MSG(Socket->FileReferences > 0, "major %u, control %x: completed on a locked socket without a reference",
+                       ((PIO_STACK_LOCATION)(Irp + 1))->MajorFunction,
+                       ((PIO_STACK_LOCATION)(Irp + 1))->Parameters.DeviceIoControl.IoControlCode);
+    return Call->OnCompletion ? Call->OnCompletion(DeviceObject, Irp, Socket) : STATUS_CONTINUE_COMPLETION;
+}
+
+/* A socket goes away with the last reference, which another request can have */
+static VOID
+Close(PTEST_SOCKET Socket)
+{
+    CALL Call;
+
+    RemoveEntryList(&Socket->Open);
+    Socket->Fcb = NULL;
+    Submit(&Call, Socket, IRP_MJ_CLOSE, 0, 0);
+    HOST_CHECK(Call.Io.Status == STATUS_SUCCESS);
+    IoFreeIrp(Call.Irp);
+    HOST_CHECK(!Socket->Waiting && !Socket->Send && !Socket->Disconnecting);
+    HOST_CHECK(!HostQueuedWorkItems());
+    free(Socket->Sent);
+    free(Socket->Queue);
+    free(Socket);
+}
+
+static VOID
+CloseUnused(VOID)
+{
+    PLIST_ENTRY Entry, Next;
+    PTEST_SOCKET Socket;
+
+    for (Entry = OpenSockets.Flink; Entry != &OpenSockets; Entry = Next)
+    {
+        Next = Entry->Flink;
+        Socket = CONTAINING_RECORD(Entry, TEST_SOCKET, Open);
+        if (Socket->Closing && !Socket->FileReferences)
+            Close(Socket);
+    }
+}
+
 /* A packet is marked as pending exactly if the call says so; everything else is complete when the call returns */
 static VOID
 Issue(PCALL Call)
@@ -927,10 +1006,12 @@ Issue(PCALL Call)
     const LONG Before = Socket->Fcb ? Socket->Fcb->Mutex.Header.SignalState : 0;
     PIO_STACK_LOCATION Stack;
 
-    if (OnCompletion)
-        IoSetCompletionRoutine(Call->Irp, OnCompletion, Socket, TRUE, TRUE, TRUE);
+    IoSetCompletionRoutine(Call->Irp, EndCall, Call, TRUE, TRUE, TRUE);
+    Call->OnCompletion = OnCompletion;
     OnCompletion = NULL;
+    Call->Submitting = TRUE;
     Call->Returned = IoCallDriver(Afd, Call->Irp);
+    Call->Submitting = FALSE;
 
     Stack = (PIO_STACK_LOCATION)(Call->Irp + 1);
     if (Call->Returned == STATUS_PENDING)
@@ -1019,6 +1100,7 @@ Done(PCALL Call)
     HOST_CHECK(!Call->Irp->MdlAddress);
     IoFreeIrp(Call->Irp);
     Call->Irp = NULL;
+    CloseUnused();
     return Call->Io.Status;
 }
 
@@ -1203,6 +1285,7 @@ NewSocket(ULONG Flags)
     PIO_STACK_LOCATION Stack;
     PIRP Irp;
 
+    InsertTailList(&OpenSockets, &Socket->Open);
     Socket->Queue = malloc(QUEUE_SIZE);
     Socket->File.DeviceObject = Afd;
     Socket->Transport.DeviceObject = TransportDevice;
@@ -1347,19 +1430,11 @@ CleanUp(PTEST_SOCKET Socket)
 VOID
 CloseSocket(PTEST_SOCKET Socket)
 {
-    CALL Call;
-
     if (!Socket->CleanedUp)
         CleanUp(Socket);
     HOST_CHECK(!Socket->Fcb->BackgroundDisconnect);
-    Socket->Fcb = NULL;
-    Submit(&Call, Socket, IRP_MJ_CLOSE, 0, 0);
-    HOST_CHECK(Done(&Call) == STATUS_SUCCESS);
-    HOST_CHECK(!Socket->Waiting && !Socket->Send && !Socket->Disconnecting);
-    HOST_CHECK(!HostQueuedWorkItems());
-    free(Socket->Sent);
-    free(Socket->Queue);
-    free(Socket);
+    Socket->Closing = TRUE;
+    CloseUnused();
 }
 
 int

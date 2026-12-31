@@ -8,7 +8,7 @@ set(TdiHelpers ${LIBERNT_HOST_SOURCE_ROOT}/drivers/network/tdihelpers)
 
 # The complete driver on a transport that the test plays
 set(AfdDriver ${Afd}/accept.c ${Afd}/addresslist.c ${Afd}/bind.c ${Afd}/connect.c ${Afd}/connectdata.c ${Afd}/context.c ${Afd}/disconnect.c
-              ${Afd}/dispatch.c ${Afd}/endpoint.c ${Afd}/events.c ${Afd}/info.c ${Afd}/listen.c ${Afd}/lock.c ${Afd}/owedsends.c
+              ${Afd}/dispatch.c ${Afd}/endpoint.c ${Afd}/events.c ${Afd}/info.c ${Afd}/listen.c ${Afd}/owedsends.c
               ${Afd}/poll.c ${Afd}/rcvbuffers.c ${Afd}/rcvdgram.c ${Afd}/rcvqueue.c ${Afd}/rcvrequest.c ${Afd}/rcvstream.c
               ${Afd}/rcvurgent.c ${Afd}/requests.c
               ${Afd}/sendcontrol.c ${Afd}/senddgram.c ${Afd}/sendrequest.c ${Afd}/sendstream.c ${Afd}/sendwindow.c ${Afd}/superaccept.c

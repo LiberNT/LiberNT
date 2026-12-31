@@ -248,15 +248,14 @@ AfdConnectDone(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
-    if (!SocketAcquireStateLock(FCB))
-        return STATUS_FILE_CLOSED;
+    AfdLock(FCB);
 
     ASSERT(FCB->ConnectIrp.InFlightRequest == Irp);
     ObReferenceObject(FileObject);
     FCB->ConnectIrp.InFlightRequest = NULL;
     AfdEndConnect(FCB, Irp->IoStatus.Status);
-    AfdSignalTdiRundown(FCB);
-    SocketStateUnlock(FCB);
+    AfdTransportAnswered(FCB);
+    AfdUnlock(FCB);
     ObDereferenceObjectDeferDelete(FileObject);
     return STATUS_SUCCESS;
 }
@@ -276,7 +275,7 @@ AfdStopConnecting(PAFD_FCB FCB)
 static NTSTATUS
 AfdStartConnect(PAFD_FCB FCB, PIRP Irp)
 {
-    NTSTATUS Status = QueueUserModeIrp(FCB, Irp, FUNCTION_CONNECT);
+    NTSTATUS Status = AfdWaitInList(FCB, Irp, FUNCTION_CONNECT);
 
     if (Status != STATUS_PENDING)
     {
@@ -345,21 +344,19 @@ AfdReadAddress(PIRP Irp, PIO_STACK_LOCATION IrpSp, PVOID *Request, PTRANSPORT_AD
 NTSTATUS
 AfdConnect(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
-    PFILE_OBJECT FileObject = IrpSp->FileObject;
-    PAFD_FCB FCB = FileObject->FsContext;
+    PAFD_FCB FCB = IrpSp->FileObject->FsContext;
     const BOOLEAN WithData = AfdBringsData(IrpSp);
     PTRANSPORT_ADDRESS Address;
     BOOLEAN Datagrams;
     NTSTATUS Status;
     PVOID Request;
 
-    if (!SocketAcquireStateLock(FCB))
-        return LostSocket(Irp);
+    AfdLock(FCB);
 
     Datagrams = (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) != 0;
     Status = AfdReadAddress(Irp, IrpSp, &Request, &Address);
     if (!NT_SUCCESS(Status))
-        return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, Status, 0);
 
     /* The library binds a socket before it connects it, a driver need not */
     if (!WithData && Irp->RequestorMode == KernelMode && FCB->SharedData.State == SOCKET_STATE_CREATED && !FCB->SuperAcceptIrp)
@@ -370,11 +367,9 @@ AfdConnect(PIRP Irp, PIO_STACK_LOCATION IrpSp)
         Status = WithData ? STATUS_INVALID_PARAMETER : AfdNamePeer(FCB, Address);
     ExFreePoolWithTag(Request, TAG_AFD_TRANSPORT_ADDRESS);
     if (!NT_SUCCESS(Status) || Datagrams)
-        return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, Status, 0);
 
-    ObReferenceObject(FileObject);
     Status = AfdStartConnect(FCB, Irp);
-    SocketStateUnlock(FCB);
-    ObDereferenceObject(FileObject);
+    AfdUnlock(FCB);
     return Status;
 }

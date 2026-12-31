@@ -15,15 +15,6 @@
 ULONG AfdReceiveWindowSize = 0x40000;
 ULONG AfdReportedReceiveWindowSize = 0x10000;
 
-static NTSTATUS
-AfdComplete(PIRP Irp, NTSTATUS Status)
-{
-    Irp->IoStatus.Status = Status;
-    Irp->IoStatus.Information = 0;
-    IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
-    return Status;
-}
-
 /* The name of the transport is a counted string, and its terminator is part of the attribute */
 static NTSTATUS
 AfdFindCreatePacket(PFILE_FULL_EA_INFORMATION Attribute, PAFD_CREATE_PACKET *Found)
@@ -151,19 +142,19 @@ AfdCreateSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
     FileObject->Flags |= FO_NAMED_PIPE;
     Status = AfdFindCreatePacket(Irp->AssociatedIrp.SystemBuffer, &Packet);
     if (!NT_SUCCESS(Status))
-        return AfdComplete(Irp, Status);
+        return AfdComplete(Irp, Status, 0);
 
     FCB = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*FCB), TAG_AFD_FCB);
     if (!FCB)
-        return AfdComplete(Irp, STATUS_NO_MEMORY);
+        return AfdComplete(Irp, STATUS_NO_MEMORY, 0);
     AfdInitializeSocket(FCB, DeviceObject, FileObject, Packet);
     if (!AfdAllocateParts(FCB, DeviceObject, Packet))
     {
         AfdFreeSocket(FCB);
-        return AfdComplete(Irp, STATUS_NO_MEMORY);
+        return AfdComplete(Irp, STATUS_NO_MEMORY, 0);
     }
     FileObject->FsContext = FCB;
-    return AfdComplete(Irp, STATUS_SUCCESS);
+    return AfdComplete(Irp, STATUS_SUCCESS, 0);
 }
 
 static VOID
@@ -198,51 +189,68 @@ AfdCloseConnection(PAFD_TDI_OBJECT Connection)
     AfdCloseTransportFile(Connection);
 }
 
-/* Ends every request that the transport has, and closes its files. The socket is not locked */
-static VOID
-AfdRundownTransport(PAFD_FCB FCB)
+static BOOLEAN
+AfdTransportBusy(PAFD_FCB FCB)
 {
-    PAFD_IN_FLIGHT_REQUEST Requests[IN_FLIGHT_REQUESTS] = { &FCB->ListenIrp, &FCB->ReceiveIrp, &FCB->SendIrp, &FCB->ConnectIrp,
-                                                            &FCB->DisconnectIrp };
-    BOOLEAN Wait = FALSE;
-    KEVENT Done;
-    ULONG Index;
+    return FCB->ConnectIrp.InFlightRequest || FCB->ListenIrp.InFlightRequest || FCB->ReceiveIrp.InFlightRequest ||
+           FCB->SendIrp.InFlightRequest || FCB->DisconnectIrp.InFlightRequest;
+}
 
-    if (!SocketAcquireStateLock(FCB))
-        return;
-    if (FCB->SharedData.State == SOCKET_STATE_CLOSED)
-    {
-        SocketStateUnlock(FCB);
-        return;
-    }
-    FCB->SharedData.State = SOCKET_STATE_CLOSED;
-    KeInitializeEvent(&Done, NotificationEvent, FALSE);
-    FCB->TdiRundownEvent = &Done;
+/* The transport has given a request back. A socket that closes may wait for the last one */
+VOID
+AfdTransportAnswered(PAFD_FCB FCB)
+{
+    if (FCB->TdiRundownEvent && !AfdTransportBusy(FCB))
+        KeSetEvent(FCB->TdiRundownEvent, IO_NO_INCREMENT, FALSE);
+}
+
+static VOID
+AfdStopTransport(PAFD_FCB FCB)
+{
+    PAFD_IN_FLIGHT_REQUEST Requests[] = { &FCB->ListenIrp, &FCB->ReceiveIrp, &FCB->SendIrp, &FCB->ConnectIrp, &FCB->DisconnectIrp };
+    ULONG Index;
 
     for (Index = 0; Index < RTL_NUMBER_OF(Requests); Index++)
     {
         if (Requests[Index]->InFlightRequest)
-        {
-            Wait = TRUE;
             IoCancelIrp(Requests[Index]->InFlightRequest);
-        }
     }
     (void)AfdStopConnecting(FCB);
+}
+
+/* Ends every request that the transport has, and closes its files. The socket is not locked */
+static VOID
+AfdRundownTransport(PAFD_FCB FCB)
+{
+    BOOLEAN Wait;
+    KEVENT Done;
+
+    KeInitializeEvent(&Done, NotificationEvent, FALSE);
+    AfdLock(FCB);
+    if (FCB->SharedData.State == SOCKET_STATE_CLOSED)
+    {
+        AfdUnlock(FCB);
+        return;
+    }
+    FCB->SharedData.State = SOCKET_STATE_CLOSED;
+    AfdStopTransport(FCB);
     AfdAnswerPolls(FCB);
 
     /* A listening address does not close as long as it has connections */
     while (!IsListEmpty(&FCB->PendingConnections))
         AfdFreeQueuedConnection(CONTAINING_RECORD(RemoveHeadList(&FCB->PendingConnections), AFD_TDI_OBJECT_QELT, ListEntry), TRUE);
-    SocketStateUnlock(FCB);
+    Wait = AfdTransportBusy(FCB);
+    if (Wait)
+        FCB->TdiRundownEvent = &Done;
+    AfdUnlock(FCB);
 
     if (Wait)
         KeWaitForSingleObject(&Done, Executive, KernelMode, FALSE, NULL);
 
-    if (!SocketAcquireStateLock(FCB))
-        return;
+    AfdLock(FCB);
     FCB->TdiRundownEvent = NULL;
     AfdFreeQueues(FCB);
-    SocketStateUnlock(FCB);
+    AfdUnlock(FCB);
 
     AfdCloseConnection(&FCB->Connection);
     AfdCloseTransportFile(&FCB->AddressFile);
@@ -256,8 +264,7 @@ AfdCleanupSocket(PIRP Irp, PIO_STACK_LOCATION IrpSp)
     BOOLEAN Connected;
     UINT Function;
 
-    if (!SocketAcquireStateLock(FCB))
-        return LostSocket(Irp);
+    AfdLock(FCB);
 
     FCB->CleanedUp = TRUE;
     Connected = AfdStreamConnected(FCB);
@@ -266,12 +273,12 @@ AfdCleanupSocket(PIRP Irp, PIO_STACK_LOCATION IrpSp)
     for (Function = 0; Function < MAX_FUNCTIONS; Function++)
         AfdCancelWaiting(FCB, Function);
     AfdAnswerPolls(FCB);
-    SocketStateUnlock(FCB);
+    AfdUnlock(FCB);
 
     AfdCancelSuperAcceptFor(IrpSp->FileObject);
     if (!Connected)
         AfdRundownTransport(FCB);
-    return AfdComplete(Irp, STATUS_SUCCESS);
+    return AfdComplete(Irp, STATUS_SUCCESS, 0);
 }
 
 NTSTATUS
@@ -287,7 +294,7 @@ AfdCloseSocket(PIRP Irp, PIO_STACK_LOCATION IrpSp)
         IrpSp->FileObject->FsContext = NULL;
         AfdFreeSocket(FCB);
     }
-    return AfdComplete(Irp, STATUS_SUCCESS);
+    return AfdComplete(Irp, STATUS_SUCCESS, 0);
 }
 
 static NTSTATUS
@@ -320,16 +327,15 @@ AfdGetTdiHandles(PIRP Irp, PIO_STACK_LOCATION IrpSp)
     NTSTATUS Status;
     ULONG Which;
 
-    if (!SocketAcquireStateLock(FCB))
-        return LostSocket(Irp);
+    AfdLock(FCB);
     if (IrpSp->Parameters.DeviceIoControl.InputBufferLength < sizeof(ULONG) ||
         IrpSp->Parameters.DeviceIoControl.OutputBufferLength < Size)
-        return UnlockAndMaybeComplete(FCB, STATUS_BUFFER_TOO_SMALL, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, STATUS_BUFFER_TOO_SMALL, 0);
     Status = AfdReadRequest(Irp, IrpSp, &Which, sizeof(Which));
     if (!NT_SUCCESS(Status))
-        return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, Status, 0);
     if (!Which || (Which & ~(AFD_ADDRESS_HANDLE | AFD_CONNECTION_HANDLE)))
-        return UnlockAndMaybeComplete(FCB, STATUS_INVALID_PARAMETER, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, STATUS_INVALID_PARAMETER, 0);
 
     ASSERT(IoGetRequestorProcess(Irp) == PsGetCurrentProcess());
     if (Which & AFD_ADDRESS_HANDLE)
@@ -344,9 +350,9 @@ AfdGetTdiHandles(PIRP Irp, PIO_STACK_LOCATION IrpSp)
             ZwClose(Address);
         if (Connection)
             ZwClose(Connection);
-        return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, Status, 0);
     }
-    return UnlockAndMaybeComplete(FCB, STATUS_SUCCESS, Irp, Size);
+    return AfdUnlockAndComplete(FCB, Irp, STATUS_SUCCESS, Size);
 }
 
 /* Only a hint. Both settings use the ordinary path, so that filters see the traffic of the machine with itself */
@@ -356,8 +362,7 @@ AfdSetLoopbackFastPath(PIRP Irp, PIO_STACK_LOCATION IrpSp)
     PAFD_FCB FCB = IrpSp->FileObject->FsContext;
     NTSTATUS Status = STATUS_SUCCESS;
 
-    if (!SocketAcquireStateLock(FCB))
-        return LostSocket(Irp);
+    AfdLock(FCB);
 
     if (FCB->CleanedUp || FCB->SharedData.State == SOCKET_STATE_CLOSED)
         Status = STATUS_FILE_CLOSED;
@@ -365,5 +370,5 @@ AfdSetLoopbackFastPath(PIRP Irp, PIO_STACK_LOCATION IrpSp)
         Status = STATUS_NOT_IMPLEMENTED;
     else if (!IrpSp->Parameters.DeviceIoControl.InputBufferLength || !Irp->AssociatedIrp.SystemBuffer)
         Status = STATUS_INVALID_PARAMETER;
-    return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+    return AfdUnlockAndComplete(FCB, Irp, Status, 0);
 }

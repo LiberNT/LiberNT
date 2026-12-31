@@ -20,15 +20,6 @@
 C_ASSERT(AFD_INFO_LENGTH == 16);
 
 static NTSTATUS
-AfdFinish(PIRP Irp, NTSTATUS Status)
-{
-    Irp->IoStatus.Status = Status;
-    Irp->IoStatus.Information = 0;
-    IoCompleteRequest(Irp, IO_NO_INCREMENT);
-    return Status;
-}
-
-static NTSTATUS
 AfdReadInfo(PIRP Irp, PIO_STACK_LOCATION IrpSp, PAFD_INFO Info)
 {
     PVOID Source = IrpSp->Parameters.DeviceIoControl.Type3InputBuffer;
@@ -185,13 +176,12 @@ AfdGetInfo(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
     UNREFERENCED_PARAMETER(DeviceObject);
 
     if (IrpSp->Parameters.DeviceIoControl.OutputBufferLength < AFD_INFO_LENGTH)
-        return AfdFinish(Irp, STATUS_BUFFER_TOO_SMALL);
+        return AfdComplete(Irp, STATUS_BUFFER_TOO_SMALL, 0);
     Status = AfdReadInfo(Irp, IrpSp, &Info);
     if (!NT_SUCCESS(Status))
-        return AfdFinish(Irp, Status);
+        return AfdComplete(Irp, Status, 0);
 
-    if (!SocketAcquireStateLock(FCB))
-        return LostSocket(Irp);
+    AfdLock(FCB);
 
     switch (Info.InformationClass)
     {
@@ -217,7 +207,7 @@ AfdGetInfo(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
     }
     if (NT_SUCCESS(Status))
         Status = AfdWriteOutput(Irp, &Info, AFD_INFO_LENGTH);
-    return UnlockAndMaybeComplete(FCB, Status, Irp, NT_SUCCESS(Status) ? AFD_INFO_LENGTH : 0);
+    return AfdUnlockAndComplete(FCB, Irp, Status, NT_SUCCESS(Status) ? AFD_INFO_LENGTH : 0);
 }
 
 NTSTATUS NTAPI
@@ -231,10 +221,9 @@ AfdSetInfo(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
 
     Status = AfdReadInfo(Irp, IrpSp, &Info);
     if (!NT_SUCCESS(Status))
-        return AfdFinish(Irp, Status);
+        return AfdComplete(Irp, Status, 0);
 
-    if (!SocketAcquireStateLock(FCB))
-        return LostSocket(Irp);
+    AfdLock(FCB);
 
     switch (Info.InformationClass)
     {
@@ -257,7 +246,7 @@ AfdSetInfo(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
             Status = STATUS_INVALID_PARAMETER;
             break;
     }
-    return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+    return AfdUnlockAndComplete(FCB, Irp, Status, 0);
 }
 
 /* A datagram socket that is bound to any address tells the one its datagrams to the peer leave from */
@@ -341,8 +330,7 @@ AfdGetSockName(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
     UNREFERENCED_PARAMETER(DeviceObject);
     ASSERT(!Irp->MdlAddress);
 
-    if (!SocketAcquireStateLock(FCB))
-        return LostSocket(Irp);
+    AfdLock(FCB);
 
     Connection = FCB->Connection.Object;
     Address = FCB->AddressFile.Object;
@@ -354,7 +342,7 @@ AfdGetSockName(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
     if (NT_SUCCESS(Status) && (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) && FCB->RemoteAddress &&
         (FCB->ConnectedSourceAddress || FCB->ConnectedSource6[0] || FCB->ConnectedSource6[7]))
         AfdTellConnectedSource(FCB, Irp, Length);
-    return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+    return AfdUnlockAndComplete(FCB, Irp, Status, 0);
 }
 
 NTSTATUS NTAPI
@@ -366,17 +354,16 @@ AfdGetPeerName(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
-    if (!SocketAcquireStateLock(FCB))
-        return LostSocket(Irp);
+    AfdLock(FCB);
     if (!FCB->RemoteAddress)
-        return UnlockAndMaybeComplete(FCB, STATUS_INVALID_PARAMETER, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, STATUS_INVALID_PARAMETER, 0);
 
     Length = TaLengthOfTransportAddress(FCB->RemoteAddress);
     if (IrpSp->Parameters.DeviceIoControl.OutputBufferLength < Length)
         Status = STATUS_BUFFER_TOO_SMALL;
     else
         Status = AfdWriteOutput(Irp, FCB->RemoteAddress, Length);
-    return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+    return AfdUnlockAndComplete(FCB, Irp, Status, 0);
 }
 
 NTSTATUS
@@ -412,14 +399,13 @@ AfdSetQosDscp(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
     ASSERT(IrpSp->MajorFunction == IRP_MJ_INTERNAL_DEVICE_CONTROL);
 
     if (!FCB || IrpSp->Parameters.DeviceIoControl.InputBufferLength != sizeof(Dscp))
-        return AfdFinish(Irp, STATUS_INVALID_PARAMETER);
+        return AfdComplete(Irp, STATUS_INVALID_PARAMETER, 0);
     Dscp = *(PULONG)Irp->AssociatedIrp.SystemBuffer;
     if (Dscp != QOS_MARK_UNMARKED && Dscp > QOS_MARK_DSCP_LAST)
-        return AfdFinish(Irp, STATUS_INVALID_PARAMETER);
+        return AfdComplete(Irp, STATUS_INVALID_PARAMETER, 0);
 
-    if (!SocketAcquireStateLock(FCB))
-        return LostSocket(Irp);
+    AfdLock(FCB);
     FCB->QosDscp = Dscp;
     Status = AfdApplyQosMarking(FCB);
-    return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+    return AfdUnlockAndComplete(FCB, Irp, Status, 0);
 }

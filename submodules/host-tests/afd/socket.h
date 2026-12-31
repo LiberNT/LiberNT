@@ -63,6 +63,11 @@ typedef struct _TEST_SOCKET
     PTDI_CONNECTION_INFORMATION Caller;
     USHORT AddressType;
     BOOLEAN Associated, Connected, Closed;
+
+    /* References to the file apart from those of the program and its requests */
+    LIST_ENTRY Open;
+    LONG FileReferences;
+    BOOLEAN Closing;
 } TEST_SOCKET, *PTEST_SOCKET;
 
 /* One request of a program; Io.Status is STATUS_PENDING until it is completed */
@@ -72,6 +77,8 @@ typedef struct _CALL
     PIRP Irp;
     NTSTATUS Returned;
     IO_STATUS_BLOCK Io;
+    PIO_COMPLETION_ROUTINE OnCompletion;
+    BOOLEAN Submitting;
     AFD_WSABUF Buffers[MOST_BUFFERS];
     union
     {

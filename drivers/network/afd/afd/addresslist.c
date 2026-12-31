@@ -41,10 +41,9 @@ AfdAddressChanged(PTA_ADDRESS Address, PUNICODE_STRING DeviceName, PTDI_PNP_CONT
     {
         Next = Entry->Flink;
         FCB = CONTAINING_RECORD(Entry, AFD_FCB, AddressListChangeEntry);
-        if (!SocketAcquireStateLock(FCB))
-            continue;
+        AfdLock(FCB);
         AfdTellSocket(FCB, Address->AddressType);
-        SocketStateUnlock(FCB);
+        AfdUnlock(FCB);
     }
     ExReleaseFastMutex(&AfdAddressListLock);
 }
@@ -86,21 +85,17 @@ AfdWaitForAddressListChange(PIRP Irp, PIO_STACK_LOCATION IrpSp)
         Flags = *(PULONG)Irp->AssociatedIrp.SystemBuffer;
 
     ExAcquireFastMutex(&AfdAddressListLock);
-    if (!SocketAcquireStateLock(FCB))
-    {
-        ExReleaseFastMutex(&AfdAddressListLock);
-        return LostSocket(Irp);
-    }
-
+    AfdLock(FCB);
     if (IsListEmpty(&FCB->AddressListChangeEntry))
         InsertTailList(&AfdAddressListSockets, &FCB->AddressListChangeEntry);
     FCB->PollState &= ~AFD_EVENT_ADDRESS_LIST_CHANGE;
     FCB->EventSelectDisabled &= ~AFD_EVENT_ADDRESS_LIST_CHANGE;
 
     if (Flags & AFD_IMMEDIATE)
-        Status = UnlockAndMaybeComplete(FCB, STATUS_CANT_WAIT, Irp, 0);
+        Status = AfdComplete(Irp, STATUS_CANT_WAIT, 0);
     else
-        Status = LeaveIrpUntilLater(FCB, Irp, FUNCTION_ADDRESS_LIST_CHANGE);
+        Status = AfdWaitInList(FCB, Irp, FUNCTION_ADDRESS_LIST_CHANGE);
+    AfdUnlock(FCB);
     ExReleaseFastMutex(&AfdAddressListLock);
     return Status;
 }

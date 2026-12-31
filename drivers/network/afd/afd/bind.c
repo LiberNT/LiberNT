@@ -123,12 +123,11 @@ AfdBindSocket(PIRP Irp, PIO_STACK_LOCATION IrpSp)
     HANDLE Handle = NULL;
     NTSTATUS Status;
 
-    if (!SocketAcquireStateLock(FCB))
-        return LostSocket(Irp);
+    AfdLock(FCB);
 
     Status = AfdReadInput(Irp, IrpSp, TAG_AFD_TRANSPORT_ADDRESS, (PVOID *)&Request);
     if (!NT_SUCCESS(Status))
-        return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, Status, 0);
 
     if (!AfdIsBindRequest(Request, IrpSp->Parameters.DeviceIoControl.InputBufferLength) || FCB->SuperAcceptIrp)
         Status = STATUS_INVALID_PARAMETER;
@@ -137,5 +136,5 @@ AfdBindSocket(PIRP Irp, PIO_STACK_LOCATION IrpSp)
     else
         Status = AfdBindTo(FCB, &Request->Address, Request->ShareType, Irp->RequestorMode == KernelMode ? NULL : &Handle);
     ExFreePoolWithTag(Request, TAG_AFD_TRANSPORT_ADDRESS);
-    return UnlockAndMaybeComplete(FCB, Status, Irp, (UINT)(ULONG_PTR)Handle);
+    return AfdUnlockAndComplete(FCB, Irp, Status, (ULONG_PTR)Handle);
 }

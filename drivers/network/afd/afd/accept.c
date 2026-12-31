@@ -21,11 +21,12 @@ AfdIsNewSocket(PAFD_FCB New)
 BOOLEAN
 AfdLockNewSocket(PAFD_FCB New)
 {
-    if (!AfdIsNewSocket(New) || !SocketAcquireStateLock(New))
+    if (!AfdIsNewSocket(New))
         return FALSE;
+    AfdLock(New);
     if (AfdIsNewSocket(New))
         return TRUE;
-    SocketStateUnlock(New);
+    AfdUnlock(New);
     return FALSE;
 }
 
@@ -59,10 +60,7 @@ AfdTellConnection(PAFD_FCB FCB, PIRP Irp)
         RtlCopyMemory(&Answer->Address, Peer, AddressLength);
         Status = STATUS_SUCCESS;
     }
-    Irp->IoStatus.Status = Status;
-    Irp->IoStatus.Information = NT_SUCCESS(Status) ? Length : 0;
-    IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
-    return Status;
+    return AfdComplete(Irp, Status, NT_SUCCESS(Status) ? Length : 0);
 }
 
 /* The oldest request first. A connection that an accept was told of is still in the queue, so nobody else may be served then */
@@ -89,19 +87,17 @@ AfdWaitForListen(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
-    if (!SocketAcquireStateLock(FCB))
-        return LostSocket(Irp);
+    AfdLock(FCB);
     if (FCB->SharedData.State != SOCKET_STATE_LISTENING || FCB->CleanedUp)
-        return UnlockAndMaybeComplete(FCB, STATUS_INVALID_PARAMETER, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, STATUS_INVALID_PARAMETER, 0);
     if (AfdFirstConnection(FCB))
-    {
         Status = AfdTellConnection(FCB, Irp);
-        SocketStateUnlock(FCB);
-        return Status;
-    }
-    if (FCB->NonBlocking)
-        return UnlockAndMaybeComplete(FCB, STATUS_CANT_WAIT, Irp, 0);
-    return LeaveIrpUntilLater(FCB, Irp, FUNCTION_PREACCEPT);
+    else if (FCB->NonBlocking)
+        Status = AfdComplete(Irp, STATUS_CANT_WAIT, 0);
+    else
+        Status = AfdWaitInList(FCB, Irp, FUNCTION_PREACCEPT);
+    AfdUnlock(FCB);
+    return Status;
 }
 
 static NTSTATUS
@@ -116,7 +112,7 @@ AfdAcceptInto(PAFD_FCB FCB, PAFD_TDI_OBJECT_QELT Connection, PFILE_OBJECT File, 
     if (!AfdLockNewSocket(New))
         return STATUS_INVALID_PARAMETER;
     Status = AfdTakeConnection(New, Connection);
-    SocketStateUnlock(New);
+    AfdUnlock(New);
     AfdReportConnections(FCB);
     return Status;
 }
@@ -132,10 +128,9 @@ AfdAccept(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
     PFILE_OBJECT File = NULL;
     NTSTATUS Status = STATUS_UNSUCCESSFUL;
 
-    if (!SocketAcquireStateLock(FCB))
-        return LostSocket(Irp);
+    AfdLock(FCB);
     if (IrpSp->Parameters.DeviceIoControl.InputBufferLength < (Is32Bit ? sizeof(*Request32) : sizeof(*Request)))
-        return UnlockAndMaybeComplete(FCB, STATUS_INVALID_PARAMETER, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, STATUS_INVALID_PARAMETER, 0);
 
     FCB->EventSelectDisabled &= ~AFD_EVENT_ACCEPT;
     Connection = AfdFindConnection(FCB, Is32Bit ? Request32->SequenceNumber : Request->SequenceNumber);
@@ -144,7 +139,7 @@ AfdAccept(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
                                            Irp->RequestorMode, (PVOID *)&File, NULL);
     if (File)
         Status = AfdAcceptInto(FCB, Connection, File, DeviceObject);
-    Status = UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+    Status = AfdUnlockAndComplete(FCB, Irp, Status, 0);
 
     /* This may close the socket, which has to wait for its transport */
     if (File)

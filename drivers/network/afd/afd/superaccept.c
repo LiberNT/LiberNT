@@ -48,16 +48,14 @@ AfdSuperAcceptRelease(PIRP Irp)
     if (Wanted->File)
     {
         New = Wanted->File->FsContext;
-        if (SocketAcquireStateLock(New))
+        AfdLock(New);
+        if (New->SuperAcceptIrp == Irp)
         {
-            if (New->SuperAcceptIrp == Irp)
-            {
-                Listener = New->SuperAcceptListener;
-                New->SuperAcceptIrp = NULL;
-                New->SuperAcceptListener = NULL;
-            }
-            SocketStateUnlock(New);
+            Listener = New->SuperAcceptListener;
+            New->SuperAcceptIrp = NULL;
+            New->SuperAcceptListener = NULL;
         }
+        AfdUnlock(New);
         if (Listener)
             ObDereferenceObjectDeferDelete(Listener);
         ObDereferenceObjectDeferDelete(Wanted->File);
@@ -71,9 +69,7 @@ VOID
 AfdCompleteAcceptData(PIRP Irp, NTSTATUS Status, ULONG_PTR Information)
 {
     AfdSuperAcceptRelease(Irp);
-    Irp->IoStatus.Status = Status;
-    Irp->IoStatus.Information = Information;
-    IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
+    (void)AfdComplete(Irp, Status, Information);
 }
 
 /* The data comes before the addresses in the buffer. Tells how much of it the request has taken */
@@ -92,18 +88,15 @@ static VOID NTAPI
 AfdCancelAcceptData(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
     PAFD_FCB New = AfdWantedOf(Irp)->File->FsContext;
-    NTSTATUS Status = STATUS_CANCELLED;
+    NTSTATUS Status;
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
     IoReleaseCancelSpinLock(Irp->CancelIrql);
-    if (SocketAcquireStateLock(New))
-    {
-        RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
-        if (New->CleanedUp)
-            Status = STATUS_CONNECTION_ABORTED;
-        SocketStateUnlock(New);
-    }
+    AfdLock(New);
+    RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
+    Status = New->CleanedUp ? STATUS_CONNECTION_ABORTED : STATUS_CANCELLED;
+    AfdUnlock(New);
     AfdCompleteAcceptData(Irp, Status, 0);
 }
 
@@ -186,19 +179,15 @@ AfdServeSuperAccept(PAFD_FCB FCB, PIRP Irp)
         return;
     }
 
-    if (!SocketAcquireStateLock(New))
-    {
-        AfdCompleteAcceptData(Irp, STATUS_FILE_CLOSED, 0);
-        return;
-    }
+    AfdLock(New);
     Status = New->CleanedUp ? STATUS_CANCELLED : AfdTakeConnection(New, Connection);
     if (NT_SUCCESS(Status) && Wanted->DataLength)
     {
         AfdAwaitFirstData(New, Irp);
-        SocketStateUnlock(New);
+        AfdUnlock(New);
         return;
     }
-    SocketStateUnlock(New);
+    AfdUnlock(New);
     AfdCompleteAcceptData(Irp, Status, 0);
 }
 
@@ -259,7 +248,7 @@ AfdReserveSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp, PFILE_OBJECT Listener, H
     ObReferenceObject(Listener);
     New->SuperAcceptListener = Listener;
     New->SuperAcceptIrp = Irp;
-    SocketStateUnlock(New);
+    AfdUnlock(New);
     return STATUS_SUCCESS;
 }
 
@@ -294,8 +283,7 @@ AfdSuperAccept(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
     AFD_SUPER_ACCEPT_INFO Request;
     NTSTATUS Status;
 
-    if (!SocketAcquireStateLock(FCB))
-        return LostSocket(Irp);
+    AfdLock(FCB);
 
     Status = AfdReadSuperAccept(Irp, IrpSp, &Request);
     if (NT_SUCCESS(Status) && (FCB->SharedData.State != SOCKET_STATE_LISTENING || FCB->CleanedUp))
@@ -305,15 +293,21 @@ AfdSuperAccept(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
     if (NT_SUCCESS(Status))
         Status = AfdCaptureSuperAccept(DeviceObject, Irp, IrpSp, &Request);
     if (!NT_SUCCESS(Status))
-        return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, Status, 0);
 
-    if (!AfdFirstConnection(FCB))
-        return LeaveIrpUntilLater(FCB, Irp, FUNCTION_PREACCEPT);
-    IoMarkIrpPending(Irp);
-    AfdServeSuperAccept(FCB, Irp);
-    AfdReportConnections(FCB);
-    SocketStateUnlock(FCB);
-    return STATUS_PENDING;
+    if (AfdFirstConnection(FCB))
+    {
+        IoMarkIrpPending(Irp);
+        AfdServeSuperAccept(FCB, Irp);
+        AfdReportConnections(FCB);
+        Status = STATUS_PENDING;
+    }
+    else
+    {
+        Status = AfdWaitInList(FCB, Irp, FUNCTION_PREACCEPT);
+    }
+    AfdUnlock(FCB);
+    return Status;
 }
 
 /* The socket goes away before a connection came. Its request waits in the list of the listener */
@@ -325,29 +319,26 @@ AfdCancelSuperAcceptFor(PFILE_OBJECT File)
     PLIST_ENTRY List, Entry;
     PIRP Irp;
 
-    if (!SocketAcquireStateLock(New))
-        return;
+    AfdLock(New);
     Listener = New->SuperAcceptListener;
     if (Listener)
         ObReferenceObject(Listener);
-    SocketStateUnlock(New);
+    AfdUnlock(New);
     if (!Listener)
         return;
 
     FCB = Listener->FsContext;
-    if (SocketAcquireStateLock(FCB))
+    AfdLock(FCB);
+    List = &FCB->PendingIrpList[FUNCTION_PREACCEPT];
+    for (Entry = List->Flink; Entry != List; Entry = Entry->Flink)
     {
-        List = &FCB->PendingIrpList[FUNCTION_PREACCEPT];
-        for (Entry = List->Flink; Entry != List; Entry = Entry->Flink)
+        Irp = CONTAINING_RECORD(Entry, IRP, Tail.Overlay.ListEntry);
+        if (AfdIsSuperAccept(Irp) && AfdWantedOf(Irp)->File == File)
         {
-            Irp = CONTAINING_RECORD(Entry, IRP, Tail.Overlay.ListEntry);
-            if (AfdIsSuperAccept(Irp) && AfdWantedOf(Irp)->File == File)
-            {
-                IoCancelIrp(Irp);
-                break;
-            }
+            IoCancelIrp(Irp);
+            break;
         }
-        SocketStateUnlock(FCB);
     }
+    AfdUnlock(FCB);
     ObDereferenceObject(Listener);
 }

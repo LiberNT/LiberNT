@@ -125,15 +125,14 @@ AfdEndSent(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
-    if (!SocketAcquireStateLock(FCB))
-        return STATUS_FILE_CLOSED;
+    AfdLock(FCB);
 
     ASSERT(FCB->DisconnectIrp.InFlightRequest == Irp);
     FCB->DisconnectIrp.InFlightRequest = NULL;
 
     if (FCB->SharedData.State == SOCKET_STATE_CLOSED)
     {
-        AfdSignalTdiRundown(FCB);
+        AfdTransportAnswered(FCB);
     }
     else if (AfdHasAborted(FCB))
     {
@@ -145,7 +144,7 @@ AfdEndSent(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
             AfdTakeBytes(FCB, TRUE);
         AfdFinishEnd(FCB, Irp->IoStatus.Status);
     }
-    SocketStateUnlock(FCB);
+    AfdUnlock(FCB);
     return STATUS_SUCCESS;
 }
 
@@ -156,13 +155,12 @@ AfdAbortSent(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
-    if (!SocketAcquireStateLock(FCB))
-        return STATUS_FILE_CLOSED;
+    AfdLock(FCB);
 
     ASSERT(FCB->DisconnectIrp.InFlightRequest == Irp);
     FCB->DisconnectIrp.InFlightRequest = NULL;
-    AfdSignalTdiRundown(FCB);
-    SocketStateUnlock(FCB);
+    AfdTransportAnswered(FCB);
+    AfdUnlock(FCB);
     return STATUS_SUCCESS;
 }
 
@@ -252,18 +250,17 @@ AfdDrainTimeoutWorker(PDEVICE_OBJECT DeviceObject, PVOID Context)
     UNREFERENCED_PARAMETER(DeviceObject);
 
     InterlockedExchange(&FCB->DisconnectWorkerActive, 0);
-    if (SocketAcquireStateLock(FCB))
+    AfdLock(FCB);
+
+    /* The timer may have been set anew since */
+    if (FCB->DisconnectPending && KeReadStateTimer(&FCB->DisconnectTimer))
     {
-        /* The timer may have been set anew since */
-        if (FCB->DisconnectPending && KeReadStateTimer(&FCB->DisconnectTimer))
-        {
-            if (FCB->CleanedUp)
-                AfdAbortConnection(FCB, TRUE);
-            else
-                AfdEndWaiting(FCB, FUNCTION_DISCONNECT, STATUS_SUCCESS);
-        }
-        SocketStateUnlock(FCB);
+        if (FCB->CleanedUp)
+            AfdAbortConnection(FCB, TRUE);
+        else
+            AfdEndWaiting(FCB, FUNCTION_DISCONNECT, STATUS_SUCCESS);
     }
+    AfdUnlock(FCB);
     ObDereferenceObjectDeferDelete(FileObject);
 }
 
@@ -319,7 +316,7 @@ AfdStopSending(PAFD_FCB FCB, PIRP Irp, LARGE_INTEGER Timeout, PNTSTATUS Status)
     {
         if (IsListEmpty(&FCB->PendingIrpList[FUNCTION_DISCONNECT]))
             AfdSetDeadline(FCB, Timeout);
-        *Status = QueueUserModeIrp(FCB, Irp, FUNCTION_DISCONNECT);
+        *Status = AfdWaitInList(FCB, Irp, FUNCTION_DISCONNECT);
     }
     if (First && !AfdSendsLeft(FCB))
         EndStatus = AfdSendEnd(FCB);
@@ -352,13 +349,12 @@ AfdDisconnect(PIRP Irp, PIO_STACK_LOCATION IrpSp)
     AFD_DISCONNECT_INFO Request;
     NTSTATUS Status;
 
-    if (!SocketAcquireStateLock(FCB))
-        return LostSocket(Irp);
+    AfdLock(FCB);
     if (FCB->CleanedUp)
-        return UnlockAndMaybeComplete(FCB, STATUS_FILE_CLOSED, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, STATUS_FILE_CLOSED, 0);
     Status = AfdReadRequest(Irp, IrpSp, &Request, sizeof(Request));
     if (!NT_SUCCESS(Status))
-        return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, Status, 0);
 
     if (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS)
     {
@@ -380,11 +376,11 @@ AfdDisconnect(PIRP Irp, PIO_STACK_LOCATION IrpSp)
         if ((Request.DisconnectType & AFD_DISCONNECT_SEND) &&
             AfdStopSending(FCB, Request.Timeout.QuadPart ? Irp : NULL, Request.Timeout, &Status))
         {
-            SocketStateUnlock(FCB);
+            AfdUnlock(FCB);
             return Status;
         }
     }
-    return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+    return AfdUnlockAndComplete(FCB, Irp, Status, 0);
 }
 
 /* The last handle is gone. A program that leaves nothing behind gets a graceful end for its peer even if it has not asked for one */

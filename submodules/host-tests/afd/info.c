@@ -397,12 +397,6 @@ Buffers(VOID)
     }
     free(Space);
 
-    /* The socket is gone */
-    Socket->File.FsContext = NULL;
-    HOST_CHECK(Ask(Socket, IRP_MJ_DEVICE_CONTROL, IOCTL_AFD_GET_INFO, &Input, INFO_LENGTH, &Output, INFO_LENGTH, NULL) == STATUS_FILE_CLOSED);
-    HOST_CHECK(Ask(Socket, IRP_MJ_DEVICE_CONTROL, IOCTL_AFD_SET_INFO, &Input, INFO_LENGTH, NULL, 0, NULL) == STATUS_FILE_CLOSED);
-    Socket->File.FsContext = Socket->Fcb;
-
     /* Each buffer ends where its memory ends */
     for (Length = 0; Length < INFO_LENGTH; Length++)
     {
@@ -567,9 +561,6 @@ Marking(VOID)
     HOST_CHECK(Ask(Socket, IRP_MJ_INTERNAL_DEVICE_CONTROL, IOCTL_AFD_SET_QOS_DSCP, &Dscp, sizeof(Dscp), NULL, 0, NULL) == STATUS_ACCESS_DENIED);
     HOST_CHECK(OptionCount == 3 && Options[2].Value == QOS_MARK_UNMARKED && Socket->Fcb->QosDscp == QOS_MARK_UNMARKED);
     OptionStatus = STATUS_SUCCESS;
-    Socket->File.FsContext = NULL;
-    HOST_CHECK(Ask(Socket, IRP_MJ_INTERNAL_DEVICE_CONTROL, IOCTL_AFD_SET_QOS_DSCP, &Dscp, sizeof(Dscp), NULL, 0, NULL) == STATUS_INVALID_PARAMETER);
-    Socket->File.FsContext = Socket->Fcb;
     Socket->Fcb->AddressFile.Object = NULL;
     CloseSocket(Socket);
     CloseSocket(Other);

@@ -264,7 +264,7 @@ AfdWindowSent(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
     UNREFERENCED_PARAMETER(DeviceObject);
 
     InitializeListHead(&Finished);
-    NT_VERIFY(SocketAcquireStateLock(FCB));
+    AfdLock(FCB);
     ASSERT(FCB->SendIrp.InFlightRequest == Irp);
     FCB->SendIrp.InFlightRequest = NULL;
     if (Irp->MdlAddress->MdlFlags & MDL_PAGES_LOCKED)
@@ -289,9 +289,8 @@ AfdWindowSent(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
     }
 
     AfdEndBehindSends(FCB);
-    if (FCB->TdiRundownEvent)
-        AfdSignalTdiRundown(FCB);
-    SocketStateUnlock(FCB);
+    AfdTransportAnswered(FCB);
+    AfdUnlock(FCB);
 
     /* The socket may be gone with the last of them */
     while (!IsListEmpty(&Finished))
@@ -374,7 +373,7 @@ AfdSendWithConnect(PAFD_FCB FCB, PIRP Irp)
         AfdTakeSend(FCB, Send);
         if (Send->Taken < Length)
         {
-            (void)QueueUserModeIrp(FCB, Irp, FUNCTION_SEND);
+            (void)AfdWaitInList(FCB, Irp, FUNCTION_SEND);
             AfdReportRoom(FCB);
             (void)AfdStartAfterSend(FCB, FCB->Send.BytesUsed);
             return;
@@ -388,8 +387,7 @@ AfdSendWithConnect(PAFD_FCB FCB, PIRP Irp)
 NTSTATUS NTAPI
 AfdConnectedSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp, BOOLEAN Short)
 {
-    PFILE_OBJECT FileObject = IrpSp->FileObject;
-    PAFD_FCB FCB = FileObject->FsContext;
+    PAFD_FCB FCB = IrpSp->FileObject->FsContext;
     BOOLEAN Immediate;
     PAFD_OUTGOING Send;
     NTSTATUS Status;
@@ -398,18 +396,17 @@ AfdConnectedSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOC
     UNREFERENCED_PARAMETER(DeviceObject);
     UNREFERENCED_PARAMETER(Short);
 
-    if (!SocketAcquireStateLock(FCB))
-        return LostSocket(Irp);
+    AfdLock(FCB);
     if (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS)
         return AfdSendToPeer(FCB, Irp, IrpSp);
 
     Status = AfdCaptureStreamSend(FCB, Irp, IrpSp, &Send);
     if (!NT_SUCCESS(Status))
-        return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, Status, 0);
     if (!Send->Length)
     {
         AfdReleaseSend(Irp);
-        return UnlockAndMaybeComplete(FCB, STATUS_SUCCESS, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, STATUS_SUCCESS, 0);
     }
 
     /* A send does not overtake those that wait */
@@ -430,16 +427,13 @@ AfdConnectedSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOC
     {
         AfdReleaseSend(Irp);
         Status = Length ? AfdStartAfterSend(FCB, Length) : STATUS_CANT_WAIT;
-        return UnlockAndMaybeComplete(FCB, Status, Irp, NT_SUCCESS(Status) ? Length : 0);
+        return AfdUnlockAndComplete(FCB, Irp, Status, NT_SUCCESS(Status) ? Length : 0);
     }
 
-    /* The request may end before the socket is unlocked, and the last reference to the socket with it */
-    ObReferenceObject(FileObject);
-    Status = QueueUserModeIrp(FCB, Irp, FUNCTION_SEND);
+    Status = AfdWaitInList(FCB, Irp, FUNCTION_SEND);
     if (Length)
         (void)AfdStartAfterSend(FCB, Length);
-    SocketStateUnlock(FCB);
-    ObDereferenceObject(FileObject);
+    AfdUnlock(FCB);
     return Status;
 }
 
@@ -457,15 +451,14 @@ AfdFastConnectedSocketWriteData(PFILE_OBJECT FileObject, PVOID InputBuffer, ULON
 
     if (!NT_SUCCESS(AfdReadStreamRequest(InputBuffer, InputBufferLength, Mode, Is32Bit, &Request)) ||
         (Request.AfdFlags & ~AFD_IMMEDIATE) || Request.TdiFlags || !Request.BufferArray || Request.BufferCount != 1 ||
-        !NT_SUCCESS(AfdReadBuffers(Request.BufferArray, 0, 1, Mode, Is32Bit, &Buffer)) || !Buffer.len || !Buffer.buf ||
-        !SocketAcquireStateLock(FCB))
-    {
+        !NT_SUCCESS(AfdReadBuffers(Request.BufferArray, 0, 1, Mode, Is32Bit, &Buffer)) || !Buffer.len || !Buffer.buf)
         return FALSE;
-    }
+
+    AfdLock(FCB);
     if ((FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) || !NT_SUCCESS(AfdCheckBeforeBuffers(FCB)) || AfdStreamBroken(FCB) ||
         !IsListEmpty(&FCB->PendingIrpList[FUNCTION_SEND]) || Buffer.len > FCB->Send.Size || !AfdSendRoom(FCB, Buffer.len))
     {
-        SocketStateUnlock(FCB);
+        AfdUnlock(FCB);
         return FALSE;
     }
 
@@ -483,7 +476,7 @@ AfdFastConnectedSocketWriteData(PFILE_OBJECT FileObject, PVOID InputBuffer, ULON
     _SEH2_END;
     if (!Copied)
     {
-        SocketStateUnlock(FCB);
+        AfdUnlock(FCB);
         return FALSE;
     }
 
@@ -492,6 +485,6 @@ AfdFastConnectedSocketWriteData(PFILE_OBJECT FileObject, PVOID InputBuffer, ULON
     Status = AfdStartAfterSend(FCB, Buffer.len);
     IoStatus->Status = Status;
     IoStatus->Information = NT_SUCCESS(Status) ? Buffer.len : 0;
-    SocketStateUnlock(FCB);
+    AfdUnlock(FCB);
     return TRUE;
 }

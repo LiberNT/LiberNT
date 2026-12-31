@@ -22,6 +22,7 @@ NTSTATUS AfdGetTdiHandles(PIRP Irp, PIO_STACK_LOCATION IrpSp);
 NTSTATUS AfdSetLoopbackFastPath(PIRP Irp, PIO_STACK_LOCATION IrpSp);
 VOID AfdCloseTransportFile(PAFD_TDI_OBJECT File);
 VOID AfdCloseConnection(PAFD_TDI_OBJECT Connection);
+VOID AfdTransportAnswered(PAFD_FCB FCB);
 
 /* bind.c: only the request locks the socket itself */
 NTSTATUS AfdBindSocket(PIRP Irp, PIO_STACK_LOCATION IrpSp);
@@ -61,11 +62,6 @@ VOID AfdForgetAddressList(PAFD_FCB FCB);
 
 /* poll.c */
 VOID AfdAnswerPolls(PAFD_FCB FCB);
-
-/* requests.c: requests that wait in the lists of a socket */
-VOID AfdCancelWaiting(PAFD_FCB FCB, UINT Function);
-VOID AfdEndWaiting(PAFD_FCB FCB, UINT Function, NTSTATUS Status);
-VOID AfdEndRequest(PIRP Irp, NTSTATUS Status);
 
 /* owedsends.c */
 BOOLEAN AfdKeepWaitingSends(PAFD_FCB FCB);

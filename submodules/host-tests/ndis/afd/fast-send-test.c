@@ -11,7 +11,6 @@
 #include "drivers/network/afd/afd/requests.c"
 #include "drivers/network/afd/afd/rcvqueue.c"
 #include "drivers/network/afd/afd/disconnect.c"
-#include "drivers/network/afd/afd/lock.c"
 #include "drivers/network/afd/afd/sendwindow.c"
 #include "drivers/network/afd/afd/userbuffers.c"
 #include "drivers/network/afd/afd/usermemory.c"
@@ -26,6 +25,7 @@ static BOOLEAN Fail;
 
 KPROCESSOR_MODE NTAPI (ExGetPreviousMode)(VOID) { return UserMode; }
 VOID NTAPI ProbeForRead(const VOID *Address, SIZE_T Length, ULONG Alignment) { }
+VOID AfdTransportAnswered(PAFD_FCB FCB) { }
 BOOLEAN NTAPI IoIs32bitProcess(PIRP Irp) { return FALSE; }
 PDEVICE_OBJECT NTAPI IoGetRelatedDeviceObject(PFILE_OBJECT FileObject) { return &Device; }
 VOID PollReeval(PAFD_DEVICE_EXTENSION DeviceExt, PFILE_OBJECT FileObject) { Polls++; }

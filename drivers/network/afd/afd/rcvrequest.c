@@ -68,24 +68,23 @@ AfdConnectedSocketReadData(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCA
     UNREFERENCED_PARAMETER(DeviceObject);
     UNREFERENCED_PARAMETER(Short);
 
-    if (!SocketAcquireStateLock(FCB))
-        return LostSocket(Irp);
+    AfdLock(FCB);
 
     if (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS)
         return AfdReceiveConnectedDatagram(FCB, Irp, IrpSp);
 
     if (FCB->SharedData.State != SOCKET_STATE_CONNECTED && FCB->SharedData.State != SOCKET_STATE_CONNECTING)
-        return UnlockAndMaybeComplete(FCB, STATUS_INVALID_CONNECTION, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, STATUS_INVALID_CONNECTION, 0);
     AfdLookForReset(FCB);
 
     Status = AfdCaptureReceive(Irp, IrpSp, &Receive);
     if (!NT_SUCCESS(Status))
-        return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, Status, 0);
     Status = AfdCheckUrgent(FCB, Receive);
     if (!NT_SUCCESS(Status))
     {
         AfdReleaseReceive(Irp);
-        return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, Status, 0);
     }
     Function = (Receive->TdiFlags & TDI_RECEIVE_EXPEDITED) ? FUNCTION_RECV_OOB : FUNCTION_RECV;
     FCB->EventSelectDisabled &= ~(Function == FUNCTION_RECV ? AFD_EVENT_RECEIVE : AFD_EVENT_OOB_RECEIVE);
@@ -107,7 +106,7 @@ AfdConnectedSocketReadData(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCA
             {
                 AfdQueueReceive(FCB, Irp, Function);
                 AfdRetryStream(FCB);
-                SocketStateUnlock(FCB);
+                AfdUnlock(FCB);
                 return STATUS_PENDING;
             }
             AfdRetryStream(FCB);
@@ -118,7 +117,7 @@ AfdConnectedSocketReadData(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCA
     }
 
     AfdReleaseReceive(Irp);
-    return UnlockAndMaybeComplete(FCB, Status, Irp, (UINT)Irp->IoStatus.Information);
+    return AfdUnlockAndComplete(FCB, Irp, Status, Irp->IoStatus.Information);
 }
 
 /* TRUE if data was there and all of it could be done without a request packet */
@@ -150,16 +149,17 @@ AfdFastConnectedSocketReadData(PFILE_OBJECT FileObject, PVOID InputBuffer, ULONG
     }
     _SEH2_END;
 
-    if (Failed || !SocketAcquireStateLock(FCB))
+    if (Failed)
         return FALSE;
 
+    AfdLock(FCB);
     AfdLookForReset(FCB);
     Available = FCB->Recv.Content - FCB->Recv.BytesUsed;
     if ((FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) || FCB->SharedData.State != SOCKET_STATE_CONNECTED || !Available ||
         (FCB->PollState & AFD_EVENT_ABORT) || !IsListEmpty(&FCB->PendingIrpList[FUNCTION_RECV]) ||
         !IsListEmpty(&FCB->PendingIrpList[FUNCTION_RECV_OOB]) || !IsListEmpty(&FCB->PendingIrpList[FUNCTION_ACCEPT]))
     {
-        SocketStateUnlock(FCB);
+        AfdUnlock(FCB);
         return FALSE;
     }
 
@@ -180,14 +180,14 @@ AfdFastConnectedSocketReadData(PFILE_OBJECT FileObject, PVOID InputBuffer, ULONG
 
     if (Failed || !Copied)
     {
-        SocketStateUnlock(FCB);
+        AfdUnlock(FCB);
         return FALSE;
     }
 
     FCB->EventSelectDisabled &= ~AFD_EVENT_RECEIVE;
     FCB->Recv.BytesUsed += Copied;
     AfdRetryStream(FCB);
-    SocketStateUnlock(FCB);
+    AfdUnlock(FCB);
 
     IoStatus->Status = STATUS_SUCCESS;
     IoStatus->Information = Copied;

@@ -280,8 +280,7 @@ ReceiveComplete(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
-    if (!SocketAcquireStateLock(FCB))
-        return STATUS_FILE_CLOSED;
+    AfdLock(FCB);
 
     ASSERT(FCB->ReceiveIrp.InFlightRequest == Irp);
     FCB->ReceiveIrp.InFlightRequest = NULL;
@@ -297,8 +296,7 @@ ReceiveComplete(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
         AfdAdvanceStream(FCB);
     }
 
-    if (FCB->TdiRundownEvent)
-        AfdSignalTdiRundown(FCB);
-    SocketStateUnlock(FCB);
+    AfdTransportAnswered(FCB);
+    AfdUnlock(FCB);
     return STATUS_SUCCESS;
 }

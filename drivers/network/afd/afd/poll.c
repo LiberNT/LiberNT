@@ -60,8 +60,7 @@ AfdFinishPoll(PAFD_POLL Poll, NTSTATUS Status)
 
     AfdReleaseSockets(Poll);
     AfdDropPoll(Poll);
-    Irp->IoStatus.Status = Status;
-    IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
+    (void)AfdComplete(Irp, Status, Irp->IoStatus.Information);
 }
 
 static VOID
@@ -318,12 +317,7 @@ AfdSelect(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
     if (NT_SUCCESS(Status))
         Status = AfdCapturePoll(Irp, DeviceObject, &Poll);
     if (!NT_SUCCESS(Status))
-    {
-        Irp->IoStatus.Status = Status;
-        Irp->IoStatus.Information = 0;
-        IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
-        return Status;
-    }
+        return AfdComplete(Irp, Status, 0);
 
     Timeout = ((PAFD_POLL_INFO)Irp->AssociatedIrp.SystemBuffer)->Timeout;
     InitializeListHead(&Taken);

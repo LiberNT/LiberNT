@@ -362,23 +362,10 @@ NTSTATUS AfdAccept( PDEVICE_OBJECT DeviceObject, PIRP Irp,
 NTSTATUS AfdDeferAccept( PDEVICE_OBJECT DeviceObject, PIRP Irp,
                          PIO_STACK_LOCATION IrpSp );
 
-/* lock.c */
-
-BOOLEAN SocketAcquireStateLock( PAFD_FCB FCB );
-NTSTATUS NTAPI UnlockAndMaybeComplete
-( PAFD_FCB FCB, NTSTATUS Status, PIRP Irp,
-  UINT Information );
-VOID SocketStateUnlock( PAFD_FCB FCB );
-VOID AfdSignalTdiRundown(PAFD_FCB FCB);
-NTSTATUS LostSocket( PIRP Irp );
-NTSTATUS LeaveIrpUntilLater( PAFD_FCB FCB, PIRP Irp, UINT Function );
-NTSTATUS QueueUserModeIrp(PAFD_FCB FCB, PIRP Irp, UINT Function);
-
 /* main.c */
 
 VOID OskitDumpBuffer( PCHAR Buffer, UINT Len );
 VOID DestroySocket( PAFD_FCB FCB );
-DRIVER_CANCEL AfdCancelHandler;
 VOID RetryDisconnectCompletion(PAFD_FCB FCB);
 VOID CleanupPendingIrp(PAFD_FCB FCB, PIRP Irp, PIO_STACK_LOCATION IrpSp, PAFD_ACTIVE_POLL Poll);
 
@@ -441,5 +428,7 @@ AfdConnectedSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
 NTSTATUS NTAPI
 AfdPacketSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
 			 PIO_STACK_LOCATION IrpSp);
+
+#include "requests.h"
 
 #endif /* _AFD_H */

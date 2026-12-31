@@ -31,16 +31,15 @@ AfdDatagramSent(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
 
     /* The buffer belongs to the request */
     Irp->MdlAddress = NULL;
-    NT_VERIFY(SocketAcquireStateLock(FCB));
+    AfdLock(FCB);
     ASSERT(FCB->SendIrp.InFlightRequest == Irp);
     FCB->SendIrp.InFlightRequest = NULL;
     IoFreeIrp(Irp);
 
     AfdApplySendWindow(FCB);
     AfdReportDatagramRoom(FCB);
-    if (FCB->TdiRundownEvent)
-        AfdSignalTdiRundown(FCB);
-    SocketStateUnlock(FCB);
+    AfdTransportAnswered(FCB);
+    AfdUnlock(FCB);
 
     /* The socket may be gone with the request */
     AfdFinishSend(Request, Result.Status, Result.Information);
@@ -93,17 +92,6 @@ AfdSendDatagram(PAFD_FCB FCB, PIRP Irp, PTRANSPORT_ADDRESS Address, PVOID Contro
     return Status;
 }
 
-/* The request may end before the socket is unlocked, and the last reference to the socket with it */
-static NTSTATUS
-AfdUnlockAfterSend(PAFD_FCB FCB, NTSTATUS Status)
-{
-    PFILE_OBJECT FileObject = FCB->FileObject;
-
-    SocketStateUnlock(FCB);
-    ObDereferenceObject(FileObject);
-    return Status;
-}
-
 NTSTATUS
 AfdSendToPeer(PAFD_FCB FCB, PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
@@ -113,20 +101,21 @@ AfdSendToPeer(PAFD_FCB FCB, PIRP Irp, PIO_STACK_LOCATION IrpSp)
 
     FCB->EventSelectDisabled &= ~AFD_EVENT_SEND;
     if (FCB->SendClosed)
-        return UnlockAndMaybeComplete(FCB, STATUS_END_OF_FILE, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, STATUS_END_OF_FILE, 0);
     if (!FCB->RemoteAddress)
-        return UnlockAndMaybeComplete(FCB, STATUS_INVALID_CONNECTION, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, STATUS_INVALID_CONNECTION, 0);
     if (FCB->SharedData.State != SOCKET_STATE_BOUND)
-        return UnlockAndMaybeComplete(FCB, STATUS_INVALID_PARAMETER, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, STATUS_INVALID_PARAMETER, 0);
 
     Status = AfdReadSendParameters(Irp, IrpSp, &Parameters);
     if (NT_SUCCESS(Status))
         Status = AfdCaptureSend(Irp, &Parameters, &Send);
     if (!NT_SUCCESS(Status))
-        return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, Status, 0);
 
-    ObReferenceObject(FCB->FileObject);
-    return AfdUnlockAfterSend(FCB, AfdSendDatagram(FCB, Irp, FCB->RemoteAddress, NULL, 0));
+    Status = AfdSendDatagram(FCB, Irp, FCB->RemoteAddress, NULL, 0);
+    AfdUnlock(FCB);
+    return Status;
 }
 
 /* Everything is captured already; the request is finished on return, or the transport has it */
@@ -175,13 +164,12 @@ AfdPacketSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATI
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
-    if (!SocketAcquireStateLock(FCB))
-        return LostSocket(Irp);
+    AfdLock(FCB);
     FCB->EventSelectDisabled &= ~AFD_EVENT_SEND;
     if (FCB->SharedData.State != SOCKET_STATE_BOUND && FCB->SharedData.State != SOCKET_STATE_CREATED)
-        return UnlockAndMaybeComplete(FCB, STATUS_INVALID_PARAMETER, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, STATUS_INVALID_PARAMETER, 0);
     if (FCB->SendClosed)
-        return UnlockAndMaybeComplete(FCB, STATUS_END_OF_FILE, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, STATUS_END_OF_FILE, 0);
 
     Status = AfdReadSendParameters(Irp, IrpSp, &Parameters);
     if (NT_SUCCESS(Status))
@@ -189,14 +177,10 @@ AfdPacketSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATI
     if (NT_SUCCESS(Status))
         Status = AfdCaptureSend(Irp, &Parameters, &Send);
     if (NT_SUCCESS(Status))
-    {
-        ObReferenceObject(FCB->FileObject);
-        Status = AfdUnlockAfterSend(FCB, AfdSendTo(FCB, Irp, &Parameters, Receiver));
-    }
+        Status = AfdSendTo(FCB, Irp, &Parameters, Receiver);
     else
-    {
-        (void)UnlockAndMaybeComplete(FCB, Status, Irp, 0);
-    }
+        (void)AfdComplete(Irp, Status, 0);
+    AfdUnlock(FCB);
     if (Receiver)
         ExFreePoolWithTag(Receiver, TAG_AFD_TRANSPORT_ADDRESS);
     return Status;

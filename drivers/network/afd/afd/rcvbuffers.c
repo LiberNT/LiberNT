@@ -229,7 +229,5 @@ VOID
 AfdFinishReceive(PIRP Irp, NTSTATUS Status, ULONG_PTR Information)
 {
     AfdReleaseReceive(Irp);
-    Irp->IoStatus.Status = Status;
-    Irp->IoStatus.Information = Information;
-    IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
+    (void)AfdComplete(Irp, Status, Information);
 }

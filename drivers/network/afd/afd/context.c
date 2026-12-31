@@ -20,8 +20,7 @@ AfdSetContext(PIRP Irp, PIO_STACK_LOCATION IrpSp)
     PVOID Context;
     NTSTATUS Status;
 
-    if (!SocketAcquireStateLock(FCB))
-        return LostSocket(Irp);
+    AfdLock(FCB);
 
     Status = AfdReadInput(Irp, IrpSp, TAG_AFD_SOCKET_CONTEXT, &Context);
     if (NT_SUCCESS(Status))
@@ -31,7 +30,7 @@ AfdSetContext(PIRP Irp, PIO_STACK_LOCATION IrpSp)
         FCB->Context = Context;
         FCB->ContextSize = IrpSp->Parameters.DeviceIoControl.InputBufferLength;
     }
-    return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+    return AfdUnlockAndComplete(FCB, Irp, Status, 0);
 }
 
 /* The library asks for the first part of its context alone when it wants to know the state of the socket, which the driver knows better */
@@ -44,8 +43,7 @@ AfdGetContext(PIRP Irp, PIO_STACK_LOCATION IrpSp)
     NTSTATUS Status;
     ULONG Length;
 
-    if (!SocketAcquireStateLock(FCB))
-        return LostSocket(Irp);
+    AfdLock(FCB);
 
     Source = Room == sizeof(FCB->SharedData) ? &FCB->SharedData : FCB->Context;
     Length = Room == sizeof(FCB->SharedData) ? Room : FCB->ContextSize;
@@ -54,7 +52,7 @@ AfdGetContext(PIRP Irp, PIO_STACK_LOCATION IrpSp)
         Length = 0;
     else if (Room < Length)
         Status = STATUS_BUFFER_OVERFLOW;
-    return UnlockAndMaybeComplete(FCB, Status, Irp, Length);
+    return AfdUnlockAndComplete(FCB, Irp, Status, Length);
 }
 
 NTSTATUS
@@ -63,10 +61,9 @@ AfdGetContextSize(PIRP Irp, PIO_STACK_LOCATION IrpSp)
     PAFD_FCB FCB = IrpSp->FileObject->FsContext;
     NTSTATUS Status = STATUS_BUFFER_TOO_SMALL;
 
-    if (!SocketAcquireStateLock(FCB))
-        return LostSocket(Irp);
+    AfdLock(FCB);
 
     if (IrpSp->Parameters.DeviceIoControl.OutputBufferLength >= sizeof(FCB->ContextSize))
         Status = AfdWriteOutput(Irp, &FCB->ContextSize, sizeof(FCB->ContextSize));
-    return UnlockAndMaybeComplete(FCB, Status, Irp, NT_SUCCESS(Status) ? sizeof(FCB->ContextSize) : 0);
+    return AfdUnlockAndComplete(FCB, Irp, Status, NT_SUCCESS(Status) ? sizeof(FCB->ContextSize) : 0);
 }

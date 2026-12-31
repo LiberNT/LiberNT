@@ -6,6 +6,7 @@
  */
 
 #include "afd.h"
+#include "endpoint.h"
 #include "receive.h"
 
 #define CMSG32_SPACE(Length) (AFD_CMSG32_HEADER_LENGTH + ALIGN_UP_BY(Length, sizeof(ULONG)))
@@ -257,9 +258,8 @@ AfdDatagramArrived(PAFD_FCB FCB, PIRP TransportIrp)
             AfdFailWaiting(FCB, FUNCTION_RECV, Status);
     }
 
-    if (FCB->TdiRundownEvent)
-        AfdSignalTdiRundown(FCB);
-    SocketStateUnlock(FCB);
+    AfdTransportAnswered(FCB);
+    AfdUnlock(FCB);
 }
 
 static IO_WORKITEM_ROUTINE AfdDatagramArrivedLater;
@@ -271,9 +271,7 @@ AfdDatagramArrivedLater(PDEVICE_OBJECT DeviceObject, PVOID Context)
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
-    if (!SocketAcquireStateLock(FCB))
-        return;
-
+    AfdLock(FCB);
     Irp = FCB->ReceiveIrp.InFlightRequest;
     AfdDatagramArrived(FCB, Irp);
     IoFreeIrp(Irp);
@@ -309,7 +307,7 @@ AfdReceiveDatagram(PAFD_FCB FCB, PIRP Irp, PIO_STACK_LOCATION IrpSp)
 
     Status = AfdCaptureReceive(Irp, IrpSp, &Receive);
     if (!NT_SUCCESS(Status))
-        return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, Status, 0);
 
     Irp->IoStatus.Information = 0;
     Status = AfdCheckUrgent(FCB, Receive);
@@ -329,7 +327,7 @@ AfdReceiveDatagram(PAFD_FCB FCB, PIRP Irp, PIO_STACK_LOCATION IrpSp)
         {
             AfdReportDatagrams(FCB);
             AfdQueueReceive(FCB, Irp, FUNCTION_RECV);
-            SocketStateUnlock(FCB);
+            AfdUnlock(FCB);
             return STATUS_PENDING;
         }
         else
@@ -340,7 +338,7 @@ AfdReceiveDatagram(PAFD_FCB FCB, PIRP Irp, PIO_STACK_LOCATION IrpSp)
     }
 
     AfdReleaseReceive(Irp);
-    return UnlockAndMaybeComplete(FCB, Status, Irp, (UINT)Irp->IoStatus.Information);
+    return AfdUnlockAndComplete(FCB, Irp, Status, Irp->IoStatus.Information);
 }
 
 /* recv, without a place for the address. Called with the socket locked, and unlocks it */
@@ -359,13 +357,12 @@ AfdPacketSocketReadData(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATIO
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
-    if (!SocketAcquireStateLock(FCB))
-        return LostSocket(Irp);
+    AfdLock(FCB);
 
     FCB->EventSelectDisabled &= ~AFD_EVENT_RECEIVE;
     if (FCB->SharedData.State != SOCKET_STATE_BOUND)
-        return UnlockAndMaybeComplete(FCB, STATUS_INVALID_PARAMETER, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, STATUS_INVALID_PARAMETER, 0);
     if (FCB->ReceiveShutdown)
-        return UnlockAndMaybeComplete(FCB, STATUS_END_OF_FILE, Irp, 0);
+        return AfdUnlockAndComplete(FCB, Irp, STATUS_END_OF_FILE, 0);
     return AfdReceiveDatagram(FCB, Irp, IrpSp);
 }

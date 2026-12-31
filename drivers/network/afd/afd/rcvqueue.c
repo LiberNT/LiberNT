@@ -57,16 +57,15 @@ AfdCancelReceive(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 
     ObReferenceObject(FileObject);
     IoReleaseCancelSpinLock(Irp->CancelIrql);
-    if (SocketAcquireStateLock(FCB))
+    AfdLock(FCB);
+
+    /* The cleanup of the socket may have completed the request meanwhile, only one that still waits exists */
+    if (AfdIsWaiting(FCB, Irp, FUNCTION_RECV) || AfdIsWaiting(FCB, Irp, FUNCTION_RECV_OOB))
     {
-        /* The cleanup of the socket may have completed the request meanwhile, only one that still waits exists */
-        if (AfdIsWaiting(FCB, Irp, FUNCTION_RECV) || AfdIsWaiting(FCB, Irp, FUNCTION_RECV_OOB))
-        {
-            RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
-            AfdEndCancelled(Irp);
-        }
-        SocketStateUnlock(FCB);
+        RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
+        AfdEndCancelled(Irp);
     }
+    AfdUnlock(FCB);
     ObDereferenceObject(FileObject);
 }
 
