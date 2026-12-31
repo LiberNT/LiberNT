@@ -4,6 +4,8 @@ spec2def(usbport.sys usbport.spec ADD_IMPORTLIB)
 list(APPEND SOURCE
     abort.c
     bandwidth.c
+    bounce.c
+    buffer.c
     companion.c
     complete.c
     debug.c
@@ -20,6 +22,7 @@ list(APPEND SOURCE
     irpqueue.c
     iso.c
     fdostart.c
+    map.c
     pipe.c
     pnp.c
     power.c
@@ -28,6 +31,7 @@ list(APPEND SOURCE
     split.c
     streams.c
     timer.c
+    transfer.c
     ttclear.c
     urb.c
     usb2.c

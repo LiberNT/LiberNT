@@ -7,6 +7,10 @@
 
 #include "drivers/usb/usbport/usbport.h"
 #include "drivers/usb/usbport/usbport.c"
+#include "drivers/usb/usbport/buffer.c"
+#include "drivers/usb/usbport/bounce.c"
+#include "drivers/usb/usbport/transfer.c"
+#include "drivers/usb/usbport/map.c"
 #include "drivers/usb/usbport/timer.c"
 #include "drivers/usb/usbport/ttclear.c"
 #include "drivers/usb/usbport/idle.c"
@@ -67,6 +71,9 @@ NTSTATUS NTAPI PsCreateSystemThread(PHANDLE ThreadHandle, ULONG DesiredAccess, P
 
 static VOID NTAPI PutDmaAdapter(PDMA_ADAPTER DmaAdapter)
 {
+    PUSBPORT_KEPT_BUFFERS Kept = Controller.Extension.KeptBuffers;
+
+    HOST_CHECK_MSG(Kept[0].List.Flink == &Kept[0].List && Kept[1].List.Flink == &Kept[1].List, "the lists of buffers are not set up");
     Puts++;
 }
 

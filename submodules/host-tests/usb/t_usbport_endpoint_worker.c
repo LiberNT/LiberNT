@@ -111,21 +111,22 @@ static VOID TestSend(VOID)
     for (i = 0; i < RTL_NUMBER_OF(Cases); i++)
     {
         Start(Cases[i].MiniportFlags, Cases[i].Type);
-        HOST_CHECK(!Work(Endpoint));
+        Work(Endpoint);
         CHECK_CALLS("poll ", Cases[i].Name);
 
         Iso = Cases[i].Type == USB_ENDPOINT_TYPE_ISOCHRONOUS ? TRANSFER_FLAG_ISO : 0;
         Add(Iso);
         Add(Iso);
         Add(Iso);
-        HOST_CHECK(!Work(Endpoint) && Endpoint->LockCounter == -1);
+        Work(Endpoint);
+        HOST_CHECK(Endpoint->LockCounter == -1);
         CHECK_CALLS(!Cases[i].AllAtOnce ? "poll submit0 " : Iso ? "poll iso0 iso1 iso2 " : "poll submit0 submit1 submit2 ", Cases[i].Name);
         HOST_CHECK(IsSent(0) && IsSent(1) == Cases[i].AllAtOnce && IsSent(2) == Cases[i].AllAtOnce);
-        HOST_CHECK(!Work(Endpoint));
+        Work(Endpoint);
         CHECK_CALLS("poll ", Cases[i].Name);
 
         Mark(0, TRANSFER_FLAG_COMPLETED);
-        HOST_CHECK(!Work(Endpoint));
+        Work(Endpoint);
         CHECK_CALLS(Cases[i].AllAtOnce ? "poll " : "poll submit1 ", Cases[i].Name);
         HOST_CHECK(StateOf(Endpoint) == USBPORT_ENDPOINT_ACTIVE && !Signals && IsListEmpty(&Extension->WorkerList));
     }
@@ -155,31 +156,33 @@ static VOID TestRefused(VOID)
         Add(0);
         Add(0);
         SubmitStatus = Cases[i].Answer;
-        HOST_CHECK(!Work(Endpoint));
+        Work(Endpoint);
         CHECK_CALLS("poll submit0 ", "a refused transfer");
         CheckDone(0, Cases[i].Status, "a refused transfer");
         HOST_CHECK(!(Transfers[0]->Flags & TRANSFER_FLAG_SUBMITED) && !Transfers[1]->Flags);
         SubmitStatus = MP_STATUS_SUCCESS;
-        HOST_CHECK(!Work(Endpoint) && IsSent(1));
+        Work(Endpoint);
+        HOST_CHECK(IsSent(1));
         CHECK_CALLS("poll submit1 ", "the transfer after a refused one");
     }
 
     Start(0, USB_ENDPOINT_TYPE_ISOCHRONOUS);
     Add(TRANSFER_FLAG_ISO);
     SubmitStatus = MP_STATUS_ERROR;
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     CheckDone(0, USBD_STATUS_REQUEST_FAILED, "a refused isochronous transfer");
     HOST_CHECK(IsoBlocks[0].Packets[0].Status == USBD_STATUS_REQUEST_FAILED);
 
     /* A miniport without room asks again once a transfer is through, if there is one */
     Start(USB3_FLAGS, USB_ENDPOINT_TYPE_BULK);
     Add(0);
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     Add(0);
     SubmitStatus = MP_STATUS_NO_RESOURCES;
-    HOST_CHECK(!Work(Endpoint) && !Transfers[1]->Flags && IsListEmpty(&Extension->DoneTransferList));
+    Work(Endpoint);
+    HOST_CHECK(!Transfers[1]->Flags && IsListEmpty(&Extension->DoneTransferList));
     Mark(0, TRANSFER_FLAG_COMPLETED);
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     CheckDone(1, USBD_STATUS_INSUFFICIENT_RESOURCES, "no room and nothing under way");
 }
 
@@ -194,14 +197,15 @@ static VOID TestBusy(VOID)
     HostSetInterruptTime(5000000);
     Now = KeQueryInterruptTime();
     SubmitStatus = MP_STATUS_BUSY;
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     CHECK_CALLS("poll submit0 ", "a busy miniport");
     HOST_CHECK(!Transfers[0]->Flags && !Transfers[1]->Flags && IsListEmpty(&Extension->DoneTransferList));
     HOST_CHECK(StateOf(Endpoint) == USBPORT_ENDPOINT_ACTIVE && Transfers[0]->Time.QuadPart == Now + 20 * 10000 && !Transfers[1]->Time.QuadPart);
 
     HostSetInterruptTime(Now + 100000);
     SubmitStatus = MP_STATUS_SUCCESS;
-    HOST_CHECK(!Work(Endpoint) && IsSent(0) && IsSent(1));
+    Work(Endpoint);
+    HOST_CHECK(IsSent(0) && IsSent(1));
     CHECK_CALLS("poll submit0 submit1 ", "a miniport that is free again");
     HOST_CHECK_MSG(Transfers[0]->Time.QuadPart == Now + 20 * 10000, "the time for the transfer started again");
 }
@@ -228,7 +232,7 @@ static VOID TestAbort(VOID)
     Add(0);
     Add(0);
     Add(0);
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     Add(0);
     Add(0);
     Calls[0] = 0;
@@ -238,17 +242,18 @@ static VOID TestAbort(VOID)
     Mark(3, TRANSFER_FLAG_CANCELED | TRANSFER_FLAG_TIMED_OUT);
     AbortedLength = 17;
 
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     CHECK_CALLS("poll pause sof ", "a transfer to abort");
     Signals = 0;
-    HOST_CHECK_MSG(!Work(Endpoint) && !Signals && !Endpoint->WorkerLink.Flink, "a worker comes again before the endpoint is paused");
+    Work(Endpoint);
+    HOST_CHECK_MSG(!Signals && !Endpoint->WorkerLink.Flink, "a worker comes again before the endpoint is paused");
     CHECK_CALLS("poll ", "an endpoint that is not paused yet");
     HOST_CHECK(CountList(&Endpoint->TransferList) == 5);
 
     NextFrame();
     HOST_CHECK_MSG(Signals && Endpoint->WorkerLink.Flink, "nobody comes when the endpoint is paused");
     Signals = 0;
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     CHECK_CALLS("poll abort0 abort2 activate sof ", "a paused endpoint");
     CheckCanceled(0, USBD_STATUS_CANCELED, "aborted");
     CheckCanceled(1, PENDING_STATUS, "finished before");
@@ -260,18 +265,19 @@ static VOID TestAbort(VOID)
     HOST_CHECK(CountList(&Endpoint->TransferList) == 2 && IsListEmpty(&Endpoint->CancelList) && PoolBlocks == Blocks + 2);
 
     NextFrame();
-    HOST_CHECK(!Work(Endpoint) && IsSent(4));
+    Work(Endpoint);
+    HOST_CHECK(IsSent(4));
     CHECK_CALLS("poll submit4 ", "the endpoint is active again");
 
     Start(0, USB_ENDPOINT_TYPE_BULK);
     Interface.Packet.AbortTransfer = AbortOrComplete;
     CompleteOnAbort = TRUE;
     Add(0);
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     Mark(0, TRANSFER_FLAG_ABORTED);
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     NextFrame();
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     CHECK_CALLS("poll submit0 poll pause sof poll abort0 activate sof ", "a transfer that finishes meanwhile");
     CheckCanceled(0, PENDING_STATUS, "a transfer that finishes meanwhile");
     HOST_CHECK(CountList(&Endpoint->TransferList) == 1 && CountList(&Extension->DoneTransferList) == 1);
@@ -287,9 +293,9 @@ static VOID TestAbortIso(ULONG FirstFrame, const char *Name)
     Add(TRANSFER_FLAG_ISO);
     Urbs[0].UrbIsochronousTransfer.StartFrame = FirstFrame + 2;
     Urbs[0].UrbIsochronousTransfer.NumberOfPackets = 3;
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     Mark(0, TRANSFER_FLAG_ABORTED);
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     Frame = FirstFrame - 1;
     Endpoint->FrameNumber = Frame - 1;
     NextFrame();
@@ -301,7 +307,7 @@ static VOID TestAbortIso(ULONG FirstFrame, const char *Name)
         Endpoint->WorkerLink.Flink = Endpoint->WorkerLink.Blink = NULL;
         Calls[0] = 0;
         Signals = 0;
-        HOST_CHECK(!Work(Endpoint));
+        Work(Endpoint);
         HOST_CHECK_MSG(!strcmp(Calls, "poll sof "), "%s: frame %u of the transfer: the miniport saw \"%s\"", Name, i, Calls);
         HOST_CHECK(StateOf(Endpoint) == USBPORT_ENDPOINT_PAUSED && !Signals && !Endpoint->WorkerLink.Flink);
         NextFrame();
@@ -312,7 +318,7 @@ static VOID TestAbortIso(ULONG FirstFrame, const char *Name)
         i += !Frame || Frame == 1;
     }
     Calls[0] = 0;
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     CHECK_CALLS("poll abort0 activate sof ", Name);
     CheckDone(0, USBD_STATUS_CANCELED, Name);
     HOST_CHECK(IsoBlocks[0].Packets[0].Status == USBD_STATUS_CANCELED);
@@ -333,14 +339,15 @@ static VOID TestAbortSplit(VOID)
     InsertTailList(&Parent->SplitTransfersList, &Transfers[1]->SplitLink);
     InsertTailList(&Parent->SplitTransfersList, &Transfers[2]->SplitLink);
     /* The second part waits for the end of the first one */
-    HOST_CHECK(!Work(Endpoint) && IsSent(1) && !IsSent(2));
+    Work(Endpoint);
+    HOST_CHECK(IsSent(1) && !IsSent(2));
     Mark(1, TRANSFER_FLAG_ABORTED);
     Mark(2, TRANSFER_FLAG_ABORTED);
     AbortedLength = 10;
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     NextFrame();
     Calls[0] = 0;
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     CHECK_CALLS("poll abort1 activate sof ", "the parts of a transfer");
     CheckCanceled(0, USBD_STATUS_CANCELED, "the parts of a transfer");
     HOST_CHECK(Urbs[0].UrbBulkOrInterruptTransfer.TransferBufferLength == 10 && PoolBlocks == 1);
@@ -396,7 +403,7 @@ static VOID TestStreams(VOID)
     Transfers[4]->TransferParameters.Reserved2 = 2;
     Add(0);
     Transfers[5]->TransferParameters.Reserved2 = 1;
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     CheckSent("1-1010", "three streams");
 
     /* The device ends the part first, and nobody else asks for a visit while the other streams go on */
@@ -418,35 +425,35 @@ static VOID TestStreams(VOID)
     AddParts(2, 2);
     Add(0);
     Transfers[6]->TransferParameters.Reserved2 = 1;
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     CheckSent("-10-100", "two streams wait");
     Start(USB3_FLAGS, USB_ENDPOINT_TYPE_BULK);
     AddParts(1, 2);
     Add(0);
     Add(0);
     Transfers[3]->TransferParameters.Reserved2 = Transfers[4]->TransferParameters.Reserved2 = 2;
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     CheckSent("-1011", "several requests of one stream");
 
     /* A refused request does not hold up the next one of its stream */
     Start(USB3_FLAGS, USB_ENDPOINT_TYPE_BULK);
     AddParts(1, 2);
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     Add(0);
     Add(0);
     Transfers[3]->TransferParameters.Reserved2 = Transfers[4]->TransferParameters.Reserved2 = 2;
     SubmitStatus = MP_STATUS_FAILURE;
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     CheckSent("-1000", "a refused request of another stream");
     SubmitStatus = MP_STATUS_SUCCESS;
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     CheckSent("-1001", "behind a refused request of another stream");
 
     /* Only the end of a part, or of the last transfer at the controller, asks for a visit */
     Start(USB3_FLAGS, USB_ENDPOINT_TYPE_BULK);
     Add(0);
     Add(0);
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     KeRemoveQueueDpc(&Extension->WorkerRequestDpc);
     End(0);
     HOST_CHECK(!KeRemoveQueueDpc(&Extension->WorkerRequestDpc));
@@ -456,7 +463,7 @@ static VOID TestStreams(VOID)
     Add(0);
     AddParts(0, 2);
     Add(0);
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     CheckSent("1-100", "no streams");
     End(0);
     End(2);
@@ -473,7 +480,7 @@ static VOID TestGivenUp(VOID)
     Start(USB3_FLAGS, USB_ENDPOINT_TYPE_BULK);
     Add(0);
     Add(0);
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     Add(0);
     SetStateOf(Endpoint, USBPORT_ENDPOINT_PAUSED);
     Calls[0] = 0;
@@ -481,7 +488,7 @@ static VOID TestGivenUp(VOID)
     Mark(1, TRANSFER_FLAG_ABORTED);
     Mark(2, TRANSFER_FLAG_ABORTED);
     USBPORT_NukeAllEndpoints(&Fdo);
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     CHECK_CALLS("", "a nuked endpoint");
     CheckCanceled(0, USBD_STATUS_DEVICE_GONE, "a nuked endpoint");
     CheckCanceled(1, USBD_STATUS_DEVICE_GONE, "a nuked endpoint");
@@ -491,12 +498,12 @@ static VOID TestGivenUp(VOID)
     /* No frame comes any more: the state change is forced, and the transfers are taken back */
     Start(USB3_FLAGS, USB_ENDPOINT_TYPE_BULK);
     Add(0);
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     SetStateOf(Endpoint, USBPORT_ENDPOINT_PAUSED);
     Calls[0] = 0;
     Mark(0, TRANSFER_FLAG_ABORTED);
     InterlockedOr((PLONG)&Endpoint->Flags, ENDPOINT_FLAG_ABORTING);
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     CHECK_CALLS("poll abort0 ", "an endpoint of a removed device");
     CheckCanceled(0, USBD_STATUS_CANCELED, "an endpoint of a removed device");
     HOST_CHECK(StateOf(Endpoint) == USBPORT_ENDPOINT_PAUSED && !Signals && !Endpoint->WorkerLink.Flink);
@@ -504,12 +511,12 @@ static VOID TestGivenUp(VOID)
     /* A controller that reports its states finishes the change itself */
     Start(USB_MINIPORT_FLAGS_ASYNC_ENDPOINT_STATE, USB_ENDPOINT_TYPE_BULK);
     Add(0);
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     SetStateOf(Endpoint, USBPORT_ENDPOINT_PAUSED);
     Calls[0] = 0;
     Mark(0, TRANSFER_FLAG_ABORTED);
     InterlockedOr((PLONG)&Endpoint->Flags, ENDPOINT_FLAG_ABORTING);
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     CHECK_CALLS("poll ", "an endpoint that still leaves the schedule");
     CheckCanceled(0, PENDING_STATUS, "an endpoint that still leaves the schedule");
     NextFrame();
@@ -534,26 +541,29 @@ static VOID TestNukedBeforeCall(VOID)
     Start(0, USB_ENDPOINT_TYPE_BULK);
     NukeAt = 0;
     AcquireHook = NukeOnAcquire;
-    HOST_CHECK(!Work(Endpoint) && !AcquireHook);
+    Work(Endpoint);
+    HOST_CHECK(!AcquireHook);
     CHECK_CALLS("", "a reset before the poll");
 
     Start(0, USB_ENDPOINT_TYPE_BULK);
     Add(0);
     NukeAt = 1;
     AcquireHook = NukeOnAcquire;
-    HOST_CHECK(!Work(Endpoint) && !AcquireHook);
+    Work(Endpoint);
+    HOST_CHECK(!AcquireHook);
     CHECK_CALLS("", "a reset before the transfer is sent");
     HOST_CHECK(!Transfers[0]->Flags && StateOf(Endpoint) == USBPORT_ENDPOINT_ACTIVE);
 
     Start(0, USB_ENDPOINT_TYPE_BULK);
     Add(0);
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     Mark(0, TRANSFER_FLAG_ABORTED);
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     NextFrame();
     NukeAt = 1;
     AcquireHook = NukeOnAcquire;
-    HOST_CHECK(!Work(Endpoint) && !AcquireHook);
+    Work(Endpoint);
+    HOST_CHECK(!AcquireHook);
     CHECK_CALLS("", "a reset before the transfer is aborted");
     CheckCanceled(0, USBD_STATUS_DEVICE_GONE, "a reset before the transfer is aborted");
 }
@@ -563,14 +573,16 @@ static VOID TestClose(ULONG MiniportFlags, const char *Name)
     Start(MiniportFlags, USB_ENDPOINT_TYPE_INTERRUPT);
     USBPORT_RemovePipeHandle(&Device, &Pipe);
     SetStateOf(Endpoint, USBPORT_ENDPOINT_REMOVE);
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     CHECK_CALLS("remove sof poll ", Name);
     HOST_CHECK(IsListEmpty(&Extension->EndpointClosedList));
     NextFrame();
     HOST_CHECK(StateOf(Endpoint) == USBPORT_ENDPOINT_REMOVE);
-    HOST_CHECK(!Work(Endpoint) && StateOf(Endpoint) == USBPORT_ENDPOINT_CLOSED && Endpoint->LockCounter == -1);
+    Work(Endpoint);
+    HOST_CHECK(StateOf(Endpoint) == USBPORT_ENDPOINT_CLOSED && Endpoint->LockCounter == -1);
     HOST_CHECK(Extension->EndpointClosedList.Flink == &Endpoint->CloseLink && Extension->EndpointClosedList.Blink == &Endpoint->CloseLink);
-    HOST_CHECK(!Work(Endpoint) && CountList(&Extension->EndpointClosedList) == 1);
+    Work(Endpoint);
+    HOST_CHECK(CountList(&Extension->EndpointClosedList) == 1);
     CHECK_CALLS("poll ", Name);
     USBPORT_WorkerThreadHandler(&Fdo);
     CHECK_CALLS("close-last ", Name);
@@ -582,12 +594,14 @@ static VOID TestLocked(VOID)
     Start(0, USB_ENDPOINT_TYPE_BULK);
     Add(0);
     HOST_CHECK(InterlockedIncrement(&Endpoint->LockCounter) == 0);
-    HOST_CHECK_MSG(!Work(Endpoint) && Endpoint->LockCounter == 0 && (Endpoint->Flags & ENDPOINT_FLAG_VISIT),
+    Work(Endpoint);
+    HOST_CHECK_MSG(Endpoint->LockCounter == 0 && (Endpoint->Flags & ENDPOINT_FLAG_VISIT),
                    "an endpoint in use is visited, or its visit is forgotten");
     CHECK_CALLS("", "an endpoint in use");
     KfRaiseIrql(DISPATCH_LEVEL);
     Signals = 0;
-    HOST_CHECK(!USBPORT_EndpointWorker(Endpoint, TRUE) && Endpoint->LockCounter == -1);
+    USBPORT_EndpointWorker(Endpoint, TRUE);
+    HOST_CHECK(Endpoint->LockCounter == -1);
     HOST_CHECK_MSG(!Signals && !(Endpoint->Flags & ENDPOINT_FLAG_VISIT), "the visit of the holder does not count");
     KeLowerIrql(PASSIVE_LEVEL);
     CHECK_CALLS("poll submit0 ", "an endpoint its visitor has locked");
@@ -601,12 +615,13 @@ static VOID TestTranslator(VOID)
 
     Start(0, USB_ENDPOINT_TYPE_BULK);
     MiniportStatus = USBPORT_ENDPOINT_TT_BUFFER_DIRTY;
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     CHECK_CALLS("poll ", "an endpoint without a translator");
 
     Tt.DeviceAddress = 9;
     Endpoint->TtExtension = &Tt;
-    HOST_CHECK(!Work(Endpoint) && Endpoint->LockCounter == -1);
+    Work(Endpoint);
+    HOST_CHECK(Endpoint->LockCounter == -1);
     CHECK_CALLS("poll status0 ", "a translator nobody can clear");
     HOST_CHECK(MiniportStatus == USBPORT_ENDPOINT_RUN);
 
@@ -615,7 +630,7 @@ static VOID TestTranslator(VOID)
     HOST_CHECK(USBPORT_StartTtClear(&Fdo) == STATUS_SUCCESS);
     MiniportStatus = USBPORT_ENDPOINT_TT_BUFFER_DIRTY;
     Add(0);
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     CHECK_CALLS("poll ", "a translator that is cleared");
     HOST_CHECK_MSG(Endpoint->LockCounter == 0 && HostQueuedWorkItems() == 1 && Hub.DeviceHandleLock == 1 && !Transfers[0]->Flags,
                    "the endpoint is not kept for the clearing: lock %d, %u work items", (int)Endpoint->LockCounter,
@@ -638,13 +653,16 @@ static VOID TestRootHub(VOID)
     InitPipe(&Pipe, USB_ENDPOINT_TYPE_INTERRUPT, 0x81, 1, 255);
     Endpoint = OpenEndpointOf(&Device, &Pipe);
     TransferCount = 0;
-    HOST_CHECK(!Work(Endpoint) && !RootHubVisits);
+    Work(Endpoint);
+    HOST_CHECK(!RootHubVisits);
     Add(0);
-    HOST_CHECK(!Work(Endpoint) && RootHubVisits == 1 && Endpoint->LockCounter == -1);
+    Work(Endpoint);
+    HOST_CHECK(RootHubVisits == 1 && Endpoint->LockCounter == -1);
     CHECK_CALLS("", "a root hub");
     InitializeListHead(&Endpoint->TransferList);
     SetStateOf(Endpoint, USBPORT_ENDPOINT_REMOVE);
-    HOST_CHECK(!Work(Endpoint) && StateOf(Endpoint) == USBPORT_ENDPOINT_CLOSED);
+    Work(Endpoint);
+    HOST_CHECK(StateOf(Endpoint) == USBPORT_ENDPOINT_CLOSED);
 }
 
 int main(void)

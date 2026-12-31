@@ -138,9 +138,10 @@ static VOID TestSettling(VOID)
 {
     Start(0, USB_ENDPOINT_TYPE_BULK);
     Add(0);
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     Abort(0);
-    HOST_CHECK(!Work(Endpoint) && StateOf(Endpoint) == USBPORT_ENDPOINT_UNKNOWN);
+    Work(Endpoint);
+    HOST_CHECK(StateOf(Endpoint) == USBPORT_ENDPOINT_UNKNOWN);
     Calls[0] = 0;
     Release = NextFrame;
     RunWorkerThread("an endpoint that waits for a frame");
@@ -166,9 +167,9 @@ static VOID TestIso(ULONG MiniportFlags, const char *Name)
     Add(TRANSFER_FLAG_ISO);
     Urbs[0].UrbIsochronousTransfer.StartFrame = Frame + 2;
     Urbs[0].UrbIsochronousTransfer.NumberOfPackets = 3;
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     Abort(0);
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     NextFrame();
     HOST_CHECK(StateOf(Endpoint) == USBPORT_ENDPOINT_PAUSED);
     Calls[0] = 0;
@@ -200,9 +201,9 @@ static VOID TestLost(VOID)
     Start(0, USB_ENDPOINT_TYPE_BULK);
     Add(0);
     Add(0);
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     Abort(0);
-    HOST_CHECK(!Work(Endpoint));
+    Work(Endpoint);
     NextFrame();
     USBPORT_NukeAllEndpoints(&Fdo);
     Calls[0] = 0;

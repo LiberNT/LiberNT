@@ -7,6 +7,10 @@
 
 #include "drivers/usb/usbport/usbport.h"
 #include "drivers/usb/usbport/usbport.c"
+#include "drivers/usb/usbport/buffer.c"
+#include "drivers/usb/usbport/bounce.c"
+#include "drivers/usb/usbport/transfer.c"
+#include "drivers/usb/usbport/map.c"
 #include "drivers/usb/usbport/timer.c"
 #include "drivers/usb/usbport/ttclear.c"
 #include "drivers/usb/usbport/idle.c"

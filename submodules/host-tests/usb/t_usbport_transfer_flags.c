@@ -8,6 +8,10 @@
 #include "drivers/usb/usbport/usbport.h"
 #include <hostatomic.h>
 #include "drivers/usb/usbport/usbport.c"
+#include "drivers/usb/usbport/buffer.c"
+#include "drivers/usb/usbport/bounce.c"
+#include "drivers/usb/usbport/transfer.c"
+#include "drivers/usb/usbport/map.c"
 #include "drivers/usb/usbport/timer.c"
 #include "drivers/usb/usbport/ttclear.c"
 #include "drivers/usb/usbport/idle.c"
@@ -75,10 +79,10 @@ int main(void)
     Transfer->SgList.SgElementCount = 1;
     Transfer->SgList.SgElement[0].SgTransferLength = 128;
 
-    Start(TRANSFER_FLAG_HIGH_SPEED);
+    Start(TRANSFER_FLAG_DMA_MAPPED);
     USBPORT_SplitTransfer(&Fdo, &Endpoint, Transfer, &Parts);
     HOST_CHECK(!IsListEmpty(&Parts));
-    Check("splitting a transfer", TRANSFER_FLAG_HIGH_SPEED | TRANSFER_FLAG_PARENT);
+    Check("splitting a transfer", TRANSFER_FLAG_DMA_MAPPED | TRANSFER_FLAG_PARENT);
     HOST_CHECK(CONTAINING_RECORD(Parts.Flink, USBPORT_TRANSFER, TransferLink)->Flags & TRANSFER_FLAG_SPLITED);
 
     Transfer->TransferParameters.TransferBufferLength = 8;
@@ -92,11 +96,11 @@ int main(void)
     Start(TRANSFER_FLAG_COMPLETED | TRANSFER_FLAG_SUBMITED);
     USBPORT_CompleteTransfer(Transfer, USBD_STATUS_SUCCESS);
     HOST_CHECK(Endpoint.ReusableTransfer == Transfer);
-    Check("keeping a completed transfer for reuse", TRANSFER_FLAG_REUSABLE | TRANSFER_FLAG_SUBMITED);
+    Check("keeping a completed transfer for reuse", TRANSFER_FLAG_COMPLETED | TRANSFER_FLAG_SUBMITED);
 
-    Urb.UrbHeader.UsbdFlags = USBD_FLAG_ALLOCATED_MDL;
+    /* Nobody else has it, so its memory is written as a whole */
     USBPORT_AllocateTransfer(&Fdo, &Urb, NULL, NULL, NULL);
     HOST_CHECK(Urb.UrbControlTransfer.hca.Reserved8[0] == Transfer && !Endpoint.ReusableTransfer);
-    Check("reusing a transfer", TRANSFER_FLAG_REUSABLE | TRANSFER_FLAG_ALLOCATED_MDL);
+    HOST_CHECK_MSG(!Transfer->Flags, "a reused transfer has flags 0x%X", (unsigned)Transfer->Flags);
     return HOST_CHECK_DONE();
 }

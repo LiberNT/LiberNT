@@ -363,11 +363,10 @@ USBPORT_SettleState(
 }
 
 /*
- * Returns FALSE, the caller does not have to come again: whoever holds the endpoint asks for a visit when it is released,
+ * The caller does not have to come again: whoever holds the endpoint asks for a visit when it is released,
  * and USBPORT_IsrDpcHandler asks for one when a state change is through.
  */
-/* TODO: no return value, once usbport.c does not look at it any more */
-BOOLEAN
+VOID
 NTAPI
 USBPORT_EndpointWorker(
     _In_ PUSBPORT_ENDPOINT Endpoint,
@@ -384,7 +383,7 @@ USBPORT_EndpointWorker(
     {
         InterlockedOr((PLONG)&Endpoint->Flags, ENDPOINT_FLAG_VISIT);
         USBPORT_ReleaseEndpointLock(Endpoint);
-        return FALSE;
+        return;
     }
 
     InterlockedAnd((PLONG)&Endpoint->Flags, ~ENDPOINT_FLAG_VISIT);
@@ -396,7 +395,7 @@ USBPORT_EndpointWorker(
     if (State != USBPORT_ENDPOINT_CLOSED && !USBPORT_PollEndpoint(FdoExtension, Endpoint))
     {
         KeReleaseSpinLockFromDpcLevel(&Endpoint->EndpointSpinLock);
-        return FALSE;
+        return;
     }
 
     if (State == USBPORT_ENDPOINT_REMOVE)
@@ -423,7 +422,7 @@ USBPORT_EndpointWorker(
         }
 
         USBPORT_ReleaseEndpointLock(Endpoint);
-        return FALSE;
+        return;
     }
 
     IsSettled = !HasTransfers || USBPORT_SettleState(FdoExtension, Endpoint);
@@ -440,5 +439,4 @@ USBPORT_EndpointWorker(
         USBPORT_FlushAbortList(Endpoint);
 
     USBPORT_ReleaseEndpointLock(Endpoint);
-    return FALSE;
 }
