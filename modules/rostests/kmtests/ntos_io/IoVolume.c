@@ -90,7 +90,77 @@ TestIoVolumeDeviceToDosName(void)
     ok(VolumeNumber > 1, "No volumes found\n");
 }
 
+static
+void
+CheckDosName(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PCSTR Which,
+    _In_ NTSTATUS ExpectedStatus)
+{
+    UNICODE_STRING DriveLetter = RTL_CONSTANT_STRING(L"C:");
+    UNICODE_STRING DosName;
+    NTSTATUS Status;
+
+    RtlInitEmptyUnicodeString(&DosName, NULL, 0);
+    Status = IoVolumeDeviceToDosName(DeviceObject, &DosName);
+    ok(Status == ExpectedStatus, "%s: IoVolumeDeviceToDosName returned 0x%lx\n", Which, Status);
+    if (!NT_SUCCESS(Status)) return;
+
+    ok(RtlEqualUnicodeString(&DosName, &DriveLetter, FALSE), "%s: DOS name is '%wZ'\n", Which, &DosName);
+    RtlFreeUnicodeString(&DosName);
+}
+
+static
+void
+TestOpenedDevice(
+    _In_ PCWSTR Name,
+    _In_ ACCESS_MASK Access,
+    _In_ BOOLEAN DirectOpen,
+    _In_ DEVICE_TYPE TopType,
+    _In_ NTSTATUS StorageStatus,
+    _In_ NTSTATUS TopStatus)
+{
+    UNICODE_STRING DeviceName;
+    PFILE_OBJECT FileObject;
+    PDEVICE_OBJECT DeviceObject;
+    NTSTATUS Status;
+
+    trace("%ls, access 0x%lx\n", Name, Access);
+    RtlInitUnicodeString(&DeviceName, Name);
+    Status = IoGetDeviceObjectPointer(&DeviceName, Access, &FileObject, &DeviceObject);
+    ok(Status == STATUS_SUCCESS, "IoGetDeviceObjectPointer returned 0x%lx\n", Status);
+    if (skip(NT_SUCCESS(Status), "%ls does not open\n", Name)) return;
+
+    ok(!!(FileObject->Flags & FO_DIRECT_DEVICE_OPEN) == DirectOpen, "File object flags 0x%lx\n", FileObject->Flags);
+    ok(DeviceObject->DeviceType == TopType, "Device type 0x%lx\n", DeviceObject->DeviceType);
+    CheckDosName(FileObject->DeviceObject, "Opened device", StorageStatus);
+    CheckDosName(DeviceObject, "Related device", TopStatus);
+
+    ObDereferenceObject(FileObject);
+}
+
 START_TEST(IoVolume)
 {
     TestIoVolumeDeviceToDosName();
+
+    TestOpenedDevice(L"\\DosDevices\\C:", FILE_READ_ATTRIBUTES, TRUE, FILE_DEVICE_DISK, STATUS_SUCCESS, STATUS_SUCCESS);
+    TestOpenedDevice(L"\\DosDevices\\C:", READ_CONTROL, TRUE, FILE_DEVICE_DISK, STATUS_SUCCESS, STATUS_SUCCESS);
+    TestOpenedDevice(L"\\DosDevices\\C:",
+                     FILE_READ_DATA,
+                     FALSE,
+                     FILE_DEVICE_DISK_FILE_SYSTEM,
+                     STATUS_SUCCESS,
+                     STATUS_INVALID_PARAMETER);
+    TestOpenedDevice(L"\\Device\\Null",
+                     FILE_READ_ATTRIBUTES,
+                     TRUE,
+                     FILE_DEVICE_NULL,
+                     STATUS_INVALID_PARAMETER,
+                     STATUS_INVALID_PARAMETER);
+    TestOpenedDevice(L"\\Device\\NamedPipe",
+                     FILE_READ_ATTRIBUTES,
+                     TRUE,
+                     FILE_DEVICE_NAMED_PIPE,
+                     STATUS_INVALID_PARAMETER,
+                     STATUS_INVALID_PARAMETER);
 }

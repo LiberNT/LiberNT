@@ -1249,7 +1249,7 @@ IopDetachLocalFileObjectExtension(
 
 /* PARSE METHODS **************************************************************/
 
-#define IOP_DIRECT_DEVICE_OPEN_ACCESS (SYNCHRONIZE | FILE_READ_ATTRIBUTES)
+#define IOP_DIRECT_DEVICE_OPEN_ACCESS (SYNCHRONIZE | FILE_READ_ATTRIBUTES | READ_CONTROL)
 
 NTSTATUS
 NTAPI

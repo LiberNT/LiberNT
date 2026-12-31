@@ -928,113 +928,172 @@ IoSetSystemPartition(
     return STATUS_SUCCESS;
 }
 
+static
+NTSTATUS
+IopReferenceVolumeStorageDevice(
+    _In_ PDEVICE_OBJECT VolumeDeviceObject,
+    _Outptr_ PDEVICE_OBJECT *StorageDevice)
+{
+    PDEVICE_OBJECT BaseDevice = IoGetDeviceAttachmentBaseRef(VolumeDeviceObject);
+    BOOLEAN IsStorage;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&IopVpbSpinLock, &OldIrql);
+    IsStorage = BaseDevice->Vpb != NULL && BaseDevice->Vpb->RealDevice == BaseDevice;
+    KeReleaseSpinLock(&IopVpbSpinLock, OldIrql);
+
+    if (IsStorage) *StorageDevice = IoGetAttachedDeviceReference(BaseDevice);
+    ObDereferenceObject(BaseDevice);
+
+    return IsStorage ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
+}
+
+static
+NTSTATUS
+IopQueryVolumeDeviceName(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Outptr_ PMOUNTDEV_NAME *DeviceName)
+{
+    PMOUNTDEV_NAME Name;
+    ULONG Size = FIELD_OFFSET(MOUNTDEV_NAME, Name) + MAXIMUM_FILENAME_LENGTH * sizeof(WCHAR);
+    ULONG Attempt;
+    NTSTATUS Status = STATUS_BUFFER_OVERFLOW;
+
+    for (Attempt = 0; Attempt < 2 && Status == STATUS_BUFFER_OVERFLOW; Attempt++)
+    {
+        Name = ExAllocatePoolZero(PagedPool, Size, TAG_IO_NAME);
+        if (Name == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+        Status = FsRtlIssueDeviceIoControl(DeviceObject,
+                                           IOCTL_MOUNTDEV_QUERY_DEVICE_NAME,
+                                           0,
+                                           NULL,
+                                           0,
+                                           Name,
+                                           Size,
+                                           NULL);
+        if (Status == STATUS_SUCCESS)
+        {
+            *DeviceName = Name;
+            return STATUS_SUCCESS;
+        }
+
+        Size = FIELD_OFFSET(MOUNTDEV_NAME, Name) + Name->NameLength;
+        if (Size < sizeof(MOUNTDEV_NAME)) Size = sizeof(MOUNTDEV_NAME);
+        ExFreePoolWithTag(Name, TAG_IO_NAME);
+    }
+
+    return NT_SUCCESS(Status) ? STATUS_UNSUCCESSFUL : Status;
+}
+
+static
+NTSTATUS
+IopQueryDosVolumePath(
+    _In_ PMOUNTDEV_NAME DeviceName,
+    _Outptr_ PMOUNTMGR_VOLUME_PATHS *VolumePath)
+{
+    UNICODE_STRING MountManagerName = RTL_CONSTANT_STRING(MOUNTMGR_DEVICE_NAME);
+    PMOUNTMGR_VOLUME_PATHS Path;
+    PFILE_OBJECT FileObject;
+    PDEVICE_OBJECT MountManager;
+    ULONG NameSize = FIELD_OFFSET(MOUNTDEV_NAME, Name) + DeviceName->NameLength;
+    ULONG Size = FIELD_OFFSET(MOUNTMGR_VOLUME_PATHS, MultiSz) + MAXIMUM_FILENAME_LENGTH * sizeof(WCHAR);
+    ULONG Attempt;
+    NTSTATUS Status;
+
+    if (NameSize < sizeof(MOUNTDEV_NAME)) NameSize = sizeof(MOUNTDEV_NAME);
+
+    Status = IoGetDeviceObjectPointer(&MountManagerName, FILE_READ_ATTRIBUTES, &FileObject, &MountManager);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    Status = STATUS_BUFFER_OVERFLOW;
+
+    for (Attempt = 0; Attempt < 2 && Status == STATUS_BUFFER_OVERFLOW; Attempt++)
+    {
+        Path = ExAllocatePoolZero(PagedPool, Size, TAG_IO_NAME);
+        if (Path == NULL)
+        {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+            break;
+        }
+
+        Status = FsRtlIssueDeviceIoControl(MountManager,
+                                           IOCTL_MOUNTMGR_QUERY_DOS_VOLUME_PATH,
+                                           0,
+                                           DeviceName,
+                                           NameSize,
+                                           Path,
+                                           Size,
+                                           NULL);
+        if (Status == STATUS_SUCCESS)
+        {
+            *VolumePath = Path;
+            break;
+        }
+
+        Size = FIELD_OFFSET(MOUNTMGR_VOLUME_PATHS, MultiSz) + Path->MultiSzLength;
+        ExFreePoolWithTag(Path, TAG_IO_NAME);
+    }
+
+    ObDereferenceObject(FileObject);
+
+    return Status;
+}
+
 NTSTATUS
 NTAPI
 IoVolumeDeviceToDosName(
     _In_ PVOID VolumeDeviceObject,
     _Out_ PUNICODE_STRING DosName)
 {
-    PDEVICE_OBJECT DeviceObject = VolumeDeviceObject;
-    OBJECT_NAME_INFORMATION *NameInfo = NULL;
-    UNICODE_STRING LinkTarget;
-    UNICODE_STRING LinkName;
-    OBJECT_ATTRIBUTES ObjectAttributes;
-    WCHAR DriveName[] = L"\\??\\A:";
-    NTSTATUS Status;
-    ULONG Length = 0;
+    PMOUNTMGR_VOLUME_PATHS VolumePath = NULL;
+    PMOUNTDEV_NAME DeviceName;
+    PDEVICE_OBJECT StorageDevice;
     PWCHAR Buffer;
-    WCHAR Letter;
-    HANDLE Handle;
+    ULONG Length;
+    NTSTATUS Status;
 
     PAGED_CODE();
 
-    Status = ObQueryNameString(DeviceObject, NULL, 0, &Length);
-    if (Status != STATUS_INFO_LENGTH_MISMATCH &&
-        Status != STATUS_BUFFER_OVERFLOW &&
-        Status != STATUS_BUFFER_TOO_SMALL)
+    Status = IopReferenceVolumeStorageDevice(VolumeDeviceObject, &StorageDevice);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    Status = IopQueryVolumeDeviceName(StorageDevice, &DeviceName);
+    ObDereferenceObject(StorageDevice);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    Status = IopQueryDosVolumePath(DeviceName, &VolumePath);
+    ExFreePoolWithTag(DeviceName, TAG_IO_NAME);
+    if (Status != STATUS_SUCCESS) return NT_SUCCESS(Status) ? STATUS_UNSUCCESSFUL : Status;
+
+    Length = 0;
+    while (Length + sizeof(WCHAR) <= VolumePath->MultiSzLength &&
+           VolumePath->MultiSz[Length / sizeof(WCHAR)] != UNICODE_NULL)
     {
-        return NT_SUCCESS(Status) ? STATUS_UNSUCCESSFUL : Status;
+        Length += sizeof(WCHAR);
     }
 
-    NameInfo = ExAllocatePoolZero(PagedPool, Length, TAG_IO_NAME);
-    if (NameInfo == NULL) return STATUS_INSUFFICIENT_RESOURCES;
-
-    Status = ObQueryNameString(DeviceObject, NameInfo, Length, &Length);
-    if (!NT_SUCCESS(Status))
+    if (Length == 0 || Length > UNICODE_STRING_MAX_BYTES - sizeof(WCHAR))
     {
-        ExFreePoolWithTag(NameInfo, TAG_IO_NAME);
-        return Status;
+        ExFreePoolWithTag(VolumePath, TAG_IO_NAME);
+        return STATUS_OBJECT_NAME_NOT_FOUND;
     }
 
-    LinkTarget.Buffer = ExAllocatePoolZero(PagedPool,
-                                           MAXIMUM_FILENAME_LENGTH *
-                                               sizeof(WCHAR),
-                                           TAG_IO_NAME);
-    if (LinkTarget.Buffer == NULL)
+    Buffer = ExAllocatePoolZero(PagedPool, Length + sizeof(WCHAR), TAG_DEV2DOS);
+    if (Buffer == NULL)
     {
-        ExFreePoolWithTag(NameInfo, TAG_IO_NAME);
+        ExFreePoolWithTag(VolumePath, TAG_IO_NAME);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    LinkTarget.Length = 0;
-    LinkTarget.MaximumLength = MAXIMUM_FILENAME_LENGTH * sizeof(WCHAR);
+    RtlCopyMemory(Buffer, VolumePath->MultiSz, Length);
+    ExFreePoolWithTag(VolumePath, TAG_IO_NAME);
 
-    for (Letter = L'A'; Letter <= L'Z'; Letter++)
-    {
-        DriveName[4] = Letter;
-        RtlInitUnicodeString(&LinkName, DriveName);
+    DosName->Buffer = Buffer;
+    DosName->Length = (USHORT)Length;
+    DosName->MaximumLength = (USHORT)(Length + sizeof(WCHAR));
 
-        InitializeObjectAttributes(&ObjectAttributes,
-                                   &LinkName,
-                                   OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
-                                   NULL,
-                                   NULL);
-
-        Status = ZwOpenSymbolicLinkObject(&Handle,
-                                          SYMBOLIC_LINK_QUERY,
-                                          &ObjectAttributes);
-        if (!NT_SUCCESS(Status)) continue;
-
-        LinkTarget.Length = 0;
-
-        Status = ZwQuerySymbolicLinkObject(Handle, &LinkTarget, NULL);
-        ZwClose(Handle);
-
-        if (!NT_SUCCESS(Status)) continue;
-
-        if (!RtlEqualUnicodeString(&LinkTarget, &NameInfo->Name, TRUE))
-        {
-            continue;
-        }
-
-        Buffer = ExAllocatePoolZero(PagedPool,
-                                    3 * sizeof(WCHAR),
-                                    TAG_DEV2DOS);
-        if (Buffer == NULL)
-        {
-            ExFreePoolWithTag(LinkTarget.Buffer, TAG_IO_NAME);
-            ExFreePoolWithTag(NameInfo, TAG_IO_NAME);
-            return STATUS_INSUFFICIENT_RESOURCES;
-        }
-
-        Buffer[0] = Letter;
-        Buffer[1] = L':';
-        Buffer[2] = UNICODE_NULL;
-
-        DosName->Buffer = Buffer;
-        DosName->Length = 2 * sizeof(WCHAR);
-        DosName->MaximumLength = 3 * sizeof(WCHAR);
-
-        ExFreePoolWithTag(LinkTarget.Buffer, TAG_IO_NAME);
-        ExFreePoolWithTag(NameInfo, TAG_IO_NAME);
-
-        return STATUS_SUCCESS;
-    }
-
-    ExFreePoolWithTag(LinkTarget.Buffer, TAG_IO_NAME);
-    ExFreePoolWithTag(NameInfo, TAG_IO_NAME);
-
-    return STATUS_OBJECT_NAME_NOT_FOUND;
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS
