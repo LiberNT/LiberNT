@@ -389,7 +389,7 @@ NtUserGetPointerInputTransform(
     PAGED_CODE();
 
     /* TODO: the transforms of the moves that were merged into the message */
-    if (HistoryCount != 1 || UserTransforms == NULL)
+    if (HistoryCount == 0 || UserTransforms == NULL)
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -397,6 +397,8 @@ NtUserGetPointerInputTransform(
     W32kEnterUserShared();
     Error = W32kQueryPointerTransform(PointerId, &Transform);
     W32kLeaveUser();
+    if (Error == ERROR_SUCCESS && HistoryCount != 1)
+        Error = ERROR_INVALID_PARAMETER;
     if (Error == ERROR_SUCCESS)
     {
         _SEH2_TRY
