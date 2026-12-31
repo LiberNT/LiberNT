@@ -503,6 +503,7 @@ dll/ntdll/rtl/resourcesearch.c      # Based on Wine-11.14 (dlls/ntdll/resource.c
 sdk/lib/rtl/actctx.c                # Synced to Wine-11.14
 sdk/lib/rtl/findmessage.c           # Based on Wine-11.14 (dlls/ntdll/resource.c)
 sdk/lib/rtl/formatmessage.c         # Based on Wine-11.14 (dlls/ntdll/rtlstr.c)
+sdk/lib/rtl/imageresource.c         # Based on Wine-11.14 (dlls/ntdll/resource.c)
 sdk/lib/rtl/netaddr.c               # Synced to Wine-11.14 (dlls/ntdll/rtlstr.c)
 sdk/lib/rtl/threadpool.c            # Synced to Wine-11.14
 

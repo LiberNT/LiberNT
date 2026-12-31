@@ -60,6 +60,7 @@ extern void func_LdrBaseAddressIndex(void);
 extern void func_LdrBoundImports(void);
 extern void func_LdrEnumResources(void);
 extern void func_LdrFindResource_U(void);
+extern void func_LdrResources(void);
 extern void func_LdrForwarderPath(void);
 extern void func_LdrInitOrder(void);
 extern void func_LdrGetProcedureAddress(void);
@@ -518,6 +519,7 @@ const struct test winetest_testlist[] =
     { "LdrBoundImports",                func_LdrBoundImports },
     { "LdrEnumResources",               func_LdrEnumResources },
     { "LdrFindResource_U",              func_LdrFindResource_U },
+    { "LdrResources",                   func_LdrResources },
     { "LdrForwarderPath",               func_LdrForwarderPath },
     { "LdrInitOrder",                   func_LdrInitOrder },
     { "LdrGetProcedureAddress",         func_LdrGetProcedureAddress },

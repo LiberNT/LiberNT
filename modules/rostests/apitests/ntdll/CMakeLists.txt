@@ -95,6 +95,7 @@ list(APPEND SOURCE
     LdrBoundImports.c
     LdrEnumResources.c
     LdrFindResource_U.c
+    LdrResources.c
     LdrForwarderPath.c
     LdrInitOrder.c
     LdrGetProcedureAddress.c

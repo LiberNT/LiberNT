@@ -98,7 +98,7 @@ list(APPEND SOURCE
     rbtree.c
     regquery.c
     registrykeys.c
-    res.c
+    imageresource.c
     resourcelock.c
     rxact.c
     sd.c
