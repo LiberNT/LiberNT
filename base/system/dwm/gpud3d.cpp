@@ -4472,20 +4472,6 @@ ImportForRead(const DWM_WIN *Window, Texture **Client)
     return !Late;
 }
 
-BOOL
-DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request, ULONG Content, LONG OriginX, LONG OriginY)
-{
-    const BOOL ReadClient = (Content & DWM_READ_CLIENT) != 0, ReadVisuals = (Content & DWM_READ_VISUALS) != 0;
-    DWM_CHROME_COPY Copy = {};
-    D3D11_TEXTURE2D_DESC Desc;
-    D3D11_MAPPED_SUBRESOURCE Mapped = {};
-    ID3D11Texture2D *Staging = NULL;
-    Texture Image = {};
-
-    Copy.Request = Request;
-    if (Window && (Content != 0 || (Window->ChromeFlags & DWM_CHROME_DWM_CAPTION)) && State.Active && FinishGpuReads())
-    {
-        Texture *Client = NULL, *Child;
 /* A new window has no material to read before its opening animation has ended and one more frame is drawn. A window
  * that is covered or whose animation is held gets none: its read goes on without. */
 static BOOL
@@ -4507,6 +4493,23 @@ ReadWaitsForMaterial(const DWM_WIN *Window, ULONGLONG Request)
     return TRUE;
 }
 
+BOOL
+DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request, ULONG Content, LONG OriginX, LONG OriginY)
+{
+    const BOOL ReadClient = (Content & DWM_READ_CLIENT) != 0, ReadVisuals = (Content & DWM_READ_VISUALS) != 0;
+    DWM_CHROME_COPY Copy = {};
+    D3D11_TEXTURE2D_DESC Desc;
+    D3D11_MAPPED_SUBRESOURCE Mapped = {};
+    ID3D11Texture2D *Staging = NULL;
+    Texture Image = {};
+
+    Copy.Request = Request;
+    if (Window && State.Active && (Window->ChromeFlags & DWM_CHROME_DWM_CAPTION) &&
+        ReadWaitsForMaterial(Window, Request))
+        return FALSE;
+    if (Window && (Content != 0 || (Window->ChromeFlags & DWM_CHROME_DWM_CAPTION)) && State.Active && FinishGpuReads())
+    {
+        Texture *Client = NULL, *Child;
         ULONG Children = 0;
 
         if (ReadClient && !ImportForRead(Window, &Client))
@@ -4518,9 +4521,6 @@ ReadWaitsForMaterial(const DWM_WIN *Window, ULONGLONG Request)
                 ++Children;
                 if ((ReadVisuals || !(Window[Children].LayerFlags & DWM_WINDOW_DX_FLIP)) &&
                     !ImportForRead(&Window[Children], &Child))
-    if (Window && State.Active && (Window->ChromeFlags & DWM_CHROME_DWM_CAPTION) &&
-        ReadWaitsForMaterial(Window, Request))
-        return FALSE;
                 {
                     return FALSE;
                 }
@@ -5954,6 +5954,46 @@ DwmD3dDirectOutput(const RECT *Output)
         SetRectEmpty(&DirectOutput);
 }
 
+/* What the next frame shows at another place than the frame before, in canvas coordinates */
+static RECT MovedRect;
+static POINT MovedOffset;
+
+void
+DwmD3dMoved(const RECT *Moved, POINT Offset)
+{
+    if (Moved)
+        MovedRect = *Moved;
+    else
+        SetRectEmpty(&MovedRect);
+    MovedOffset = Offset;
+}
+
+/* The part of the move inside one output, for a monitor that is not next to its picture memory, as a remote one */
+static void OutputMove(const RECT &Output, ULONG PresentedBuffers, DXGI_PRESENT_PARAMETERS &Present, RECT &Scroll)
+{
+    RECT Source = Output;
+
+    OffsetRect(&Source, MovedOffset.x, MovedOffset.y);
+    if (PresentedBuffers == 0 || Present.DirtyRectsCount == 0 || !IntersectRect(&Scroll, &MovedRect, &Output) ||
+        !IntersectRect(&Scroll, &Scroll, &Source))
+        return;
+    OffsetRect(&Scroll, -Output.left, -Output.top);
+    Present.pScrollRect = &Scroll;
+    Present.pScrollOffset = &MovedOffset;
+}
+
+/* An output that does not take the hint shows the frame without it */
+static HRESULT PresentMoved(IDXGISwapChain1 *SwapChain, DXGI_PRESENT_PARAMETERS &Present)
+{
+    HRESULT Status = SwapChain->Present1(1, 0, &Present);
+
+    if (Status != E_NOTIMPL || !Present.pScrollRect)
+        return Status;
+    Present.pScrollRect = NULL;
+    Present.pScrollOffset = NULL;
+    return SwapChain->Present1(1, 0, &Present);
+}
+
 static BOOL ShownDirectly(const RECT &Output)
 {
     return !IsRectEmpty(&DirectOutput) && EqualRect(&Output, &DirectOutput);
@@ -5995,46 +6035,6 @@ static BOOL PresentExtraOutputs()
         if (Status == DXGI_ERROR_DEVICE_REMOVED || Status == DXGI_ERROR_DEVICE_RESET)
             return Result(Status, "Present1(output)");
         Output.PresentedBuffers = Status == S_OK ? DwmOutputCount(Output.PresentedBuffers) : 0;
-/* What the next frame shows at another place than the frame before, in canvas coordinates */
-static RECT MovedRect;
-static POINT MovedOffset;
-
-void
-DwmD3dMoved(const RECT *Moved, POINT Offset)
-{
-    if (Moved)
-        MovedRect = *Moved;
-    else
-        SetRectEmpty(&MovedRect);
-    MovedOffset = Offset;
-}
-
-/* The part of the move inside one output, for a monitor that is not next to its picture memory, as a remote one */
-static void OutputMove(const RECT &Output, ULONG PresentedBuffers, DXGI_PRESENT_PARAMETERS &Present, RECT &Scroll)
-{
-    RECT Source = Output;
-
-    OffsetRect(&Source, MovedOffset.x, MovedOffset.y);
-    if (PresentedBuffers == 0 || Present.DirtyRectsCount == 0 || !IntersectRect(&Scroll, &MovedRect, &Output) ||
-        !IntersectRect(&Scroll, &Scroll, &Source))
-        return;
-    OffsetRect(&Scroll, -Output.left, -Output.top);
-    Present.pScrollRect = &Scroll;
-    Present.pScrollOffset = &MovedOffset;
-}
-
-/* An output that does not take the hint shows the frame without it */
-static HRESULT PresentMoved(IDXGISwapChain1 *SwapChain, DXGI_PRESENT_PARAMETERS &Present)
-{
-    HRESULT Status = SwapChain->Present1(1, 0, &Present);
-
-    if (Status != E_NOTIMPL || !Present.pScrollRect)
-        return Status;
-    Present.pScrollRect = NULL;
-    Present.pScrollOffset = NULL;
-    return SwapChain->Present1(1, 0, &Present);
-}
-
         DwmOutputPresented(&Output.History, &State.Repair);
     }
     return TRUE;
