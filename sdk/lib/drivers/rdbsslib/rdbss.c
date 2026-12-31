@@ -1151,7 +1151,7 @@ RxCancelOperationInOverflowQueue(
             }
 
             /* Clear the flag */
-            ClearFlag(RxContext->Flags, ~(RX_CONTEXT_FLAG_FSP_DELAYED_OVERFLOW_QUEUE | RX_CONTEXT_FLAG_FSP_CRITICAL_OVERFLOW_QUEUE));
+            ClearFlag(RxContext->Flags, (RX_CONTEXT_FLAG_FSP_DELAYED_OVERFLOW_QUEUE | RX_CONTEXT_FLAG_FSP_CRITICAL_OVERFLOW_QUEUE));
 
             /* Time to cancel! */
             OperationToCancel = TRUE;

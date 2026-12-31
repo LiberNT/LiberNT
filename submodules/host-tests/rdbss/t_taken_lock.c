@@ -276,6 +276,24 @@ static VOID Refused(PCSTR Name, BOOLEAN Queue, NTSTATUS Expected)
     Lists = 0;
 }
 
+/* A request is cancelled before a worker had room for it */
+static VOID Overflowed(WORK_QUEUE_TYPE Queue, ULONG QueueFlag)
+{
+    LONG Before = Contexts;
+    PRX_CONTEXT Waiting;
+
+    Prepare(IRP_MJ_FLUSH_BUFFERS, 0, NULL, FALSE);
+    Waiting = RxCreateRxContext(&Irp, &Device, 0);
+    SetFlag(Waiting->Flags, QueueFlag);
+    InsertTailList(&Device.OverflowQueue[Queue], &Waiting->OverflowListEntry);
+    Device.OverflowQueueCount[Queue] = 1;
+    HOST_CHECK(RxCancelOperationInOverflowQueue(Waiting));
+    HOST_CHECK(Completed == 1 && Answer == STATUS_CANCELLED);
+    HOST_CHECK(IsListEmpty(&Device.OverflowQueue[Queue]) && Device.OverflowQueueCount[Queue] == 0);
+    HOST_CHECK_MSG(Contexts == Before, "queue %d kept %d contexts", (int)Queue, (int)(Contexts - Before));
+    Contexts = Before;
+}
+
 static VOID BadBuffer(NTSTATUS Fault, NTSTATUS Expected)
 {
     static const UCHAR Majors[] = { IRP_MJ_READ, IRP_MJ_WRITE, IRP_MJ_DIRECTORY_CONTROL, IRP_MJ_DIRECTORY_CONTROL };
@@ -337,6 +355,8 @@ int main(void)
     RxContextLookasideList.L.Size = sizeof(RX_CONTEXT);
     InitializeListHead(&RxActiveContexts);
     InitializeListHead(&Device.OverflowQueue[CriticalWorkQueue]);
+    InitializeListHead(&Device.OverflowQueue[DelayedWorkQueue]);
+    ExInitializeFastMutex(&RxContextPerFileSerializationMutex);
     RxFileSystemDeviceObject = &Device;
     Device.StartStopContext.State = RDBSS_STARTED;
 
@@ -384,6 +404,9 @@ int main(void)
     Prepare(IRP_MJ_FLUSH_BUFFERS, 0, &FcbLock, FALSE);
     Refused("a queued flush of a deleted file", TRUE, STATUS_FILE_DELETED);
     ClearFlag(SrvOpen.Flags, SRVOPEN_FLAG_FILE_DELETED);
+
+    Overflowed(CriticalWorkQueue, RX_CONTEXT_FLAG_FSP_CRITICAL_OVERFLOW_QUEUE);
+    Overflowed(DelayedWorkQueue, RX_CONTEXT_FLAG_FSP_DELAYED_OVERFLOW_QUEUE);
 
     MayWait(IRP_MJ_QUERY_INFORMATION, 0, 0, TRUE);
     MayWait(IRP_MJ_QUERY_INFORMATION, IRP_SYNCHRONOUS_API, 0, TRUE);
