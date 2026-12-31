@@ -4,6 +4,8 @@
 @ stdcall -thunk FwpmCalloutAdd0(ptr ptr ptr ptr) netio.FwpmCalloutAdd0
 @ stdcall -thunk FwpmCalloutDeleteById0(ptr long) netio.FwpmCalloutDeleteById0
 @ stdcall -thunk FwpmCalloutDeleteByKey0(ptr ptr) netio.FwpmCalloutDeleteByKey0
+@ stdcall -thunk FwpmCalloutGetById0(ptr long ptr) netio.FwpmCalloutGetById0
+@ stdcall -thunk FwpmCalloutGetByKey0(ptr ptr ptr) netio.FwpmCalloutGetByKey0
 @ stdcall -thunk FwpmEngineClose0(ptr) netio.FwpmEngineClose0
 @ stdcall -thunk FwpmEngineOpen0(ptr long ptr ptr ptr) netio.FwpmEngineOpen0
 @ stdcall -thunk FwpmFilterAdd0(ptr ptr ptr ptr) netio.FwpmFilterAdd0
@@ -71,8 +73,6 @@
 @ stdcall -thunk FwpmCalloutCreateEnumHandle0(ptr ptr ptr) netio.FwpmCalloutCreateEnumHandle0
 @ stdcall -thunk FwpmCalloutDestroyEnumHandle0(ptr ptr) netio.FwpmCalloutDestroyEnumHandle0
 @ stdcall -thunk FwpmCalloutEnum0(ptr ptr long ptr ptr) netio.FwpmCalloutEnum0
-@ stub FwpmCalloutGetById0
-@ stub FwpmCalloutGetByKey0
 @ stub FwpmCalloutGetSecurityInfoByKey0
 @ stub FwpmCalloutSetSecurityInfoByKey0
 @ stub FwpmConnectionCreateEnumHandle0
