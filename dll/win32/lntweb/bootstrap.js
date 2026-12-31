@@ -16390,6 +16390,8 @@
         const decls = s => {
             const out = [];
             let cur = "", q = "";
+            if (!/["']/.test(s))
+                return String(s).split(";");
             for (const c of String(s)) {
                 if (q) { if (c === q) q = ""; }
                 else if (c === '"' || c === "'") q = c;
@@ -16766,22 +16768,29 @@
             const rules = [];
             let at = 0;
             const block = () => {
-                let depth = 1, quote = "", start = at;
-                for (; at < text.length && depth; at++) {
-                    const c = text[at];
-                    if (quote) { if (c === quote) quote = ""; }
-                    else if (c === '"' || c === "'") quote = c;
-                    else if (c === "{") depth++;
-                    else if (c === "}") depth--;
+                const start = at, marks = /[{}"']/g;
+                for (let depth = 1, mark; marks.lastIndex = at, mark = marks.exec(text);) {
+                    const c = mark[0];
+                    at = mark.index + 1;
+                    if (c === "{")
+                        depth++;
+                    else if (c === "}") {
+                        if (!--depth)
+                            return text.slice(start, at - 1);
+                    } else if (!(at = text.indexOf(c, at) + 1))
+                        break;
                 }
-                return text.slice(start, depth ? at : at - 1);
+                at = text.length;
+                return text.slice(start);
             };
+            const ends = /[;{]/g;
             while (at < text.length) {
-                const next = text.slice(at).search(/[;{]/);
-                if (next < 0)
+                ends.lastIndex = at;
+                const end = ends.exec(text);
+                if (!end)
                     break;
-                const head = text.slice(at, at + next).trim(), open = text[at + next] === "{";
-                at += next + 1;
+                const head = text.slice(at, end.index).trim(), open = end[0] === "{";
+                at = end.index + 1;
                 if (!open)
                     continue;
                 const body = block(), media = /^@media\b(.*)$/is.exec(head);
@@ -16816,18 +16825,60 @@
                 parsedSheets.set(text, { rules: parseRules(text.replace(/\/\*[^]*?\*\/|<!--|-->/g, "")), byName: new Map() });
             return parsedSheets.get(text);
         };
-        const rulesFor = (sheet, k) => {
-            let list = sheet.byName.get(k);
-            if (!list) {
-                list = [];
-                for (const rule of sheet.rules) {
-                    const own = declarations(rule.body), which = own.important.getPropertyValue(k) ? "important" : "plain", v = own[which].getPropertyValue(k);
-                    if (v)
-                        list.push({ rule, which, v });
-                }
-                sheet.byName.set(k, list);
+        /* the empty key stands for a selector that any element may match */
+        const selectorKeys = selector => {
+            const plain = /^(?:[^"'\\[\]():|]*[\s>+~])?([a-z][\w-]*)?(\.[\w-]+)?[.\w-]*$/i.exec(selector);
+            if (plain && (plain[1] || plain[2]))
+                return [(plain[2] || plain[1]).toLowerCase()];
+            const bare = selector.trim().replace(/\[\s*([\w-]+)\s*(?:[~|^$*]?=[^\]]*)?\]/g, "[$1]");
+            if (/["'\\]|\[(?![\w-]+\])/.test(bare))
+                return [""];
+            let depth = 0, last = "", inner = "", lists = [];
+            for (const c of bare) {
+                if (c === ")" && !--depth && /:(is|where)$/i.test(last))
+                    lists.push(inner);
+                if (depth)
+                    inner += c;
+                else if (/[\s>+~|]/.test(c)) {
+                    last = "";
+                    lists = [];
+                } else if (c !== "(" && c !== ")")
+                    last += c;
+                if (c === "(" && !depth++)
+                    inner = "";
             }
-            return list;
+            const named = /#[^.#:[\]]+/.exec(last) || /\.[^.#:[\]]+/.exec(last) || /\[(?!(?:class|id|style)\])[\w-]+\]/i.exec(last);
+            if (depth || named)
+                return [depth ? "" : named[0].toLowerCase()];
+            for (const list of lists) {
+                const keys = list.includes("(") ? [""] : list.split(",").flatMap(selectorKeys);
+                if (!keys.includes(""))
+                    return [...new Set(keys)];
+            }
+            return [(/^[a-z][\w-]*/i.exec(last) || [""])[0].toLowerCase()];
+        };
+        const rulesFor = (sheet, k) => {
+            let index = sheet.byName.get(k);
+            if (!index) {
+                index = new Map();
+                sheet.rules.forEach((rule, order) => {
+                    const own = declarations(rule.body), which = own.important.getPropertyValue(k) ? "important" : "plain", v = own[which].getPropertyValue(k);
+                    if (!v)
+                        return;
+                    for (const key of rule.keys ??= selectorKeys(rule.selector)) {
+                        if (!index.has(key))
+                            index.set(key, []);
+                        index.get(key).push({ rule, which, v, order });
+                    }
+                });
+                sheet.byName.set(k, index);
+            }
+            return index;
+        };
+        const ruleKeys = el => {
+            const id = el.getAttribute("id"), names = (el.getAttribute("class") || "").toLowerCase().split(/[\t\n\f\r ]+/).filter(Boolean);
+            return new Set(["", tag(el), ...(id ? ["#" + id.toLowerCase()] : []), ...names.map(name => "." + name),
+                            ...el.getAttributeNames().map(name => "[" + name.toLowerCase() + "]")]);
         };
         /* what the tree alone decides, until the tree or the address of the page changes */
         const treeStyles = new WeakMap();
@@ -16837,10 +16888,11 @@
                 noteRecords(watch, watch.observer.takeRecords());
             let style = treeStyles.get(d);
             if (!style || !watch.observer || style.version !== watch.version || style.url !== pageUrl.href) {
-                const owners = [...d.querySelectorAll("style,link")].filter(owner =>
-                    tag(owner) !== "link" || /(^|\s)stylesheet(\s|$)/i.test(rawAttribute(owner, "rel") || ""));
-                style = { version: watch.version, url: pageUrl.href, matches: new WeakMap(),
-                          sheets: owners.map(owner => ({ owner, media: rawAttribute(owner, "media"), sheet: null })) };
+                if (!watch.styles || !watch.observer || !style || style.url !== pageUrl.href)
+                    watch.styles = [...d.querySelectorAll("style,link")]
+                        .filter(owner => tag(owner) !== "link" || /(^|\s)stylesheet(\s|$)/i.test(rawAttribute(owner, "rel") || ""))
+                        .map(owner => ({ owner, media: rawAttribute(owner, "media"), sheet: null }));
+                style = { version: watch.version, url: pageUrl.href, elements: new WeakMap(), sheets: watch.styles };
                 treeStyles.set(d, style);
             }
             return style;
@@ -16877,32 +16929,39 @@
             }
             return foundFontRules;
         };
-        const ruleMatches = (style, el, selector) => {
-            const test = () => { try { return el.matches(selector); } catch (e) { return false; } };
-            if (selector.includes(":"))
+        const treePseudos = /:(?:is|where|not|has|root|empty|(?:first|last|only)-(?:child|of-type)|nth-(?:last-)?(?:child|of-type))(?![\w-])/gi;
+        const ruleMatches = (known, el, rule) => {
+            const { selector } = rule, test = () => { try { return el.matches(selector); } catch (e) { return false; } };
+            if (!(rule.lasting ??= !selector.replace(treePseudos, "").includes(":")))
                 return test();
-            let known = style.matches.get(el);
-            if (!known)
-                style.matches.set(el, known = new Map());
             if (!known.has(selector))
                 known.set(selector, test());
             return known.get(selector);
         };
         const ruled = (el, k) => {
-            const d = el.ownerDocument, found = { plain: "", important: "" }, at = { plain: -1, important: -1 };
+            const d = el.ownerDocument, found = { plain: "", important: "" }, at = { plain: -1, important: -1 }, last = { plain: 0, important: 0 };
             if (!d || !d.querySelectorAll || !el.isConnected)
                 return found;
             const style = treeStyle(d);
+            let known = style.elements.get(el);
+            if (!known)
+                style.elements.set(el, known = { keys: ruleKeys(el), matches: new Map() });
             for (const entry of style.sheets) {
                 if (entry.owner.disabled === true || entry.media && !mediaHolds(entry.media))
                     continue;
                 entry.sheet ??= parsedSheet(sheetSource(entry.owner));
-                for (const { rule, which, v } of rulesFor(entry.sheet, k)) {
-                    if (rule.media && !rule.media.every(mediaHolds))
-                        continue;
-                    if (ruleMatches(style, el, rule.selector) && (rule.weight ??= weight(rule.selector)) >= at[which]) {
-                        at[which] = rule.weight;
-                        found[which] = v;
+                const index = rulesFor(entry.sheet, k);
+                last.plain = last.important = -1;
+                for (const key of known.keys) {
+                    for (const { rule, which, v, order } of index.get(key) || []) {
+                        const own = rule.weight ??= weight(rule.selector);
+                        if (own < at[which] || own === at[which] && order < last[which] || rule.media && !rule.media.every(mediaHolds))
+                            continue;
+                        if (ruleMatches(known.matches, el, rule)) {
+                            at[which] = own;
+                            last[which] = order;
+                            found[which] = v;
+                        }
                     }
                 }
             }
@@ -17218,10 +17277,14 @@
                 for (const node of record.type === "childList" ? record.addedNodes : [record.target])
                     noteNames(watch.names, node, record.type === "childList");
         watch.version += records.length;
+        const styles = /^(base|link|style)$/, holdsStyle = node => styles.test(node.localName) || !!node.firstElementChild && !!node.querySelector("base,link,style");
         const holdsBase = node => node.localName === "base" || !!node.firstElementChild && !!node.querySelector("base");
         for (const record of records) {
             if (watch.base !== undefined && (record.target.localName === "base" || [...record.addedNodes, ...record.removedNodes].some(holdsBase)))
                 watch.base = undefined;
+            if (watch.styles && (styles.test((record.target.nodeType === 3 ? record.target.parentNode || {} : record.target).localName) ||
+                                 [...record.addedNodes, ...record.removedNodes].some(holdsStyle)))
+                watch.styles = null;
             if (record.type === "childList")
                 watch.fields = watch.sheets = null;
             else if (/^(link|style)$/.test((record.target.nodeType === 3 ? record.target.parentNode || {} : record.target).localName))
@@ -17231,7 +17294,7 @@
     const renderWatch = doc => {
         let watch = renderWatches.get(doc);
         if (!watch) {
-            watch = { observer: null, version: 0, seen: {}, fields: null, sheets: null, base: undefined, names: null, parts: null, gone: [], states: new WeakMap(), target: null, images: false };
+            watch = { observer: null, version: 0, seen: {}, fields: null, sheets: null, styles: null, base: undefined, names: null, parts: null, gone: [], states: new WeakMap(), target: null, images: false };
             try {
                 watch.observer = new renderObserverClass(records => noteRecords(watch, records));
                 watch.observer.observe(doc, { attributes: true, childList: true, subtree: true, characterData: true });

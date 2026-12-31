@@ -2084,9 +2084,50 @@ TestComputedRules(const char *Library, size_t LibraryLength, const char *Bootstr
     free(Value);
     Run(Context, Counts);
     Value = Query(Context, "[scans, none, first].join(' ')");
-    CHECK(strcmp(Value, "1 0 4") == 0, "sheet lookups, matches for a value without a rule, matches for ten reads: %s", Value);
+    CHECK(strcmp(Value, "0 0 4") == 0, "sheet lookups, matches for a value without a rule, matches for ten reads: %s", Value);
     free(Value);
     CHECK(Reports == 0, "%d script errors with computed rules", Reports);
+    Close(Runtime, Context);
+}
+
+static void
+TestRuleLookup(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] =
+        "<!DOCTYPE html><html><head><style>#i { top: 1px } .Kk { top: 2px } [data-x] { top: 3px } :is(.m, #n) { top: 4px }"
+        " [title=\"a]b\"] { top: 5px } .we\\:ird { top: 6px } :not(.zz) > q { top: 7px } em > :is(.no, div em.c1 > b) { top: 8px }"
+        " s:not(#i, .Kk):nth-child(2) { top: 9px } [lang|='de' i] { top: 10px } .p1 .p2 + u { top: 11px } i.a.b { top: 12px }"
+        " .s2 { left: 1px } .s1 { left: 2px } [data-s] { left: 3px } span { left: 4px } * { left: 5px }"
+        " .t1 { left: 6px !important } .t2 { left: 7px } .q::before { top: 13px } .w { content: '}'; top: 14px }"
+        " @media print { .y { top: 15px } } @media screen { .y { top: 16px } }</style><style id=many></style></head>"
+        "<body><p id=i></p><p class='x Kk'></p><p data-x=''></p><p id=n></p><p class=m></p><p title='a]b'></p><p class='we:ird'></p>"
+        "<p><q></q><s></s></p><div><em class=c1><b></b></em></div><p lang=DE-at></p><div class=p1><p class=p2></p><u></u></div>"
+        "<i class='b a'></i><p class=q></p><p class=w></p><p class=y></p>"
+        "<span id=o1 class='s1 s2'></span><span id=o2 data-s class=s2></span><span id=o3></span><span id=o4 class='t2 t1'></span></body></html>";
+    static const char Values[] =
+        "[...document.querySelectorAll('p,q,s,b,u,i')].map(e => parseInt(getComputedStyle(e).top) || 0).join(' ') + ' / ' +"
+        "['o1', 'o2', 'o3', 'o4', 'i'].map(n => parseInt(getComputedStyle(document.getElementById(n)).left)).join(' ')";
+    static const char Counts[] =
+        "var text = '', tests = 0, scans = 0, texts = 0, el = document.getElementById('o1'), proto = el, all = document.querySelectorAll;"
+        "for (var i = 0; i < 300; i++) text += '.u' + i + ' { right: 1px } #v' + i + ' i { right: 1px } :is(.w' + i + ', .x' + i + ') { right: 1px } ';"
+        "document.getElementById('many').textContent = text + '.s1 { right: 2px } span:first-of-type { right: 3px }'; getComputedStyle(el).right;"
+        "while (!Object.prototype.hasOwnProperty.call(proto, 'matches')) proto = Object.getPrototypeOf(proto);"
+        "var matches = proto.matches; proto.matches = function (s) { tests++; return matches.call(this, s); };"
+        "document.querySelectorAll = function (s) { scans++; return all.call(this, s); };"
+        "el.setAttribute('data-n', '1'); var read = [getComputedStyle(el).right, getComputedStyle(el).right].join();";
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Value;
+
+    LoadPage(Runtime, Context, Page, "http://test/", true);
+    Value = Query(Context, Values);
+    CHECK(strcmp(Value, "1 2 3 4 4 5 6 0 7 9 8 10 0 11 12 0 14 16 / 2 3 4 6 5") == 0, "the rules found for each element: %s", Value);
+    free(Value);
+    Run(Context, Counts);
+    Value = Query(Context, "[read, tests, scans].join(' ')");
+    CHECK(strcmp(Value, "3px,3px 1 0") == 0, "two reads after a change, their selector tests and sheet lookups: %s", Value);
+    free(Value);
+    CHECK(Reports == 0, "%d script errors with the lookup of rules", Reports);
     Close(Runtime, Context);
 }
 
@@ -3906,6 +3947,7 @@ main(int argc, char **argv)
     TestImages(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestStyleRules(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestComputedRules(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestRuleLookup(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestInsertedScripts(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestImportMaps(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestDataScripts(Library, LibraryLength, Bootstrap, BootstrapLength);
