@@ -3,6 +3,7 @@
  * LICENSE:     GPL-2.0+ (https://spdx.org/licenses/GPL-2.0+)
  * PURPOSE:     USBEHCI root hub functions
  * COPYRIGHT:   Copyright 2017-2018 Vadim Galyant <vgal@rambler.ru>
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "usbehci.h"
@@ -10,42 +11,68 @@
 #define NDEBUG
 #include <debug.h>
 
-#define NDEBUG_EHCI_ROOT_HUB
-#include "dbg_ehci.h"
+/* USB 2.0, 7.1.7.5 and 11.5.1.10, in milliseconds */
+#define EHCI_PORT_RESET_TIME  50
+#define EHCI_PORT_CHIRP_TIME  10
+#define EHCI_PORT_RESUME_TIME 50
+
+/* EHCI 2.3.9: the controller ends a reset within 2 ms */
+#define EHCI_RESET_END_TRIES  10
+#define EHCI_RESET_END_STALLS 25
+
+#define EHCI_PORT_POWER_ON_TIME 200
+
+static
+BOOLEAN
+EHCI_CallLater(
+    _In_ PEHCI_EXTENSION Extension,
+    _In_ USHORT Port,
+    _In_ ULONG Milliseconds,
+    _In_ ASYNC_TIMER_CALLBACK *Routine)
+{
+    return !EHCI_Port.UsbPortRequestAsyncCallback(Extension, Milliseconds, &Port, sizeof(Port), Routine);
+}
+
+/* The low-speed device pulls D- up, so the idle bus is in the K state. Only right while the port is not enabled */
+static
+BOOLEAN
+EHCI_IsLowSpeedPort(
+    _In_ PEHCI_EXTENSION Extension,
+    _In_ ULONG Value)
+{
+    return !Extension->HasIntegratedTt && (Value & EHCI_PORT_LINE_STATUS) == EHCI_PORT_LINE_K &&
+           (Value & (EHCI_PORT_CONNECTED | EHCI_PORT_ENABLED | EHCI_PORT_SUSPENDED | EHCI_PORT_COMPANION)) ==
+           EHCI_PORT_CONNECTED;
+}
 
 static
 ULONG
-EHCI_RH_TdiPortSpeed(IN PEHCI_EXTENSION EhciExtension,
-                     IN USHORT Port,
-                     IN EHCI_PORT_STATUS_CONTROL PortSC)
+EHCI_GetTtPortSpeed(
+    _In_ PEHCI_EXTENSION Extension,
+    _In_ USHORT Port,
+    _In_ ULONG Value)
 {
-    BOOLEAN HasHostPc = (EhciExtension->Flags & EHCI_FLAGS_TDI_HOSTPC) != 0;
     ULONG HostPc = 0;
 
-    ASSERT(EhciExtension->Flags & EHCI_FLAGS_INTEGRATED_TT);
-    ASSERT(Port != 0);
-    ASSERT(Port <= EhciExtension->NumberOfPorts);
-
-    if (HasHostPc)
+    if (Extension->HasHostPc)
     {
-        HostPc = READ_REGISTER_ULONG((PULONG)((ULONG_PTR)EhciExtension->OperationalRegs +
-                                              EHCI_TDI_LPM_HOSTPC +
-                                              (Port - 1) * sizeof(ULONG)));
+        HostPc = READ_REGISTER_ULONG((PULONG)((PUCHAR)Extension->Registers + EHCI_TDI_LPM_HOSTPC) + Port - 1);
     }
 
-    return EHCI_TdiPortSpeed(HasHostPc, PortSC.AsULONG, HostPc);
+    return EHCI_TdiPortSpeed(Extension->HasHostPc, Value, HostPc);
 }
 
 static
 PCSTR
-EHCI_RH_PortSpeedName(IN PEHCI_EXTENSION EhciExtension,
-                      IN USHORT Port,
-                      IN EHCI_PORT_STATUS_CONTROL PortSC)
+EHCI_GetPortSpeedName(
+    _In_ PEHCI_EXTENSION Extension,
+    _In_ USHORT Port,
+    _In_ ULONG Value)
 {
-    if (!(EhciExtension->Flags & EHCI_FLAGS_INTEGRATED_TT))
+    if (!Extension->HasIntegratedTt)
         return "high";
 
-    switch (EHCI_RH_TdiPortSpeed(EhciExtension, Port, PortSC))
+    switch (EHCI_GetTtPortSpeed(Extension, Port, Value))
     {
         case EHCI_TDI_PORT_SPEED_LOW:
             return "low";
@@ -61,841 +88,609 @@ EHCI_RH_PortSpeedName(IN PEHCI_EXTENSION EhciExtension,
     }
 }
 
+static
+VOID
+EHCI_GivePortToCompanion(
+    _In_ PEHCI_EXTENSION Extension,
+    _In_ USHORT Port)
+{
+    EHCI_ChangePort(Extension, Port, 0, EHCI_PORT_COMPANION);
+    DPRINT1("USBEHCI %I64x: port %u handed to the companion controller\n", Extension->RegisterBase.QuadPart, Port);
+}
+
+/* The hub driver waits for the change, whatever has become of the reset */
+static
+VOID
+EHCI_ReportReset(
+    _Inout_ PEHCI_EXTENSION Extension,
+    _In_ USHORT Port)
+{
+    InterlockedAnd(&Extension->PortsInReset, ~EHCI_PORT_BIT(Port));
+    InterlockedOr(&Extension->ResetChanges, EHCI_PORT_BIT(Port));
+    EHCI_Port.UsbPortInvalidateRootHub(Extension);
+}
+
+static
+VOID
+EHCI_BeginPortReset(
+    _In_ PEHCI_EXTENSION Extension,
+    _In_ USHORT Port)
+{
+    EHCI_ChangePort(Extension, Port, EHCI_PORT_ENABLED, EHCI_PORT_RESET);
+}
+
+/* Returns the port register, with the reset bit when the reset does not end */
+static
+ULONG
+EHCI_EndPortReset(
+    _In_ PEHCI_EXTENSION Extension,
+    _In_ USHORT Port)
+{
+    ULONG Value = 0;
+    ULONG Tries;
+    ULONG Stalls;
+
+    for (Tries = 0; Tries < EHCI_RESET_END_TRIES; Tries++)
+    {
+        EHCI_ChangePort(Extension, Port, EHCI_PORT_RESET, 0);
+
+        for (Stalls = 0; Stalls < EHCI_RESET_END_STALLS; Stalls++)
+        {
+            KeStallExecutionProcessor(20);
+            Value = READ_REGISTER_ULONG(EHCI_GetPortRegister(Extension, Port));
+            if (!(Value & EHCI_PORT_RESET))
+                return Value;
+        }
+    }
+
+    DPRINT1("USBEHCI %I64x: the reset of port %u does not end, PORTSC %08lx\n",
+            Extension->RegisterBase.QuadPart, Port, Value);
+    return Value;
+}
+
+/* A device that is not enabled by now has not answered the chirp, EHCI 4.2.2 */
+static
+VOID
+NTAPI
+EHCI_FinishPortReset(
+    _In_ PVOID MiniportExtension,
+    _In_ PVOID Context)
+{
+    PEHCI_EXTENSION Extension = MiniportExtension;
+    USHORT Port = *(PUSHORT)Context;
+    ULONG Value = READ_REGISTER_ULONG(EHCI_GetPortRegister(Extension, Port));
+
+    /* Nobody asks for the port of a controller that is gone */
+    if (Value == MAXULONG)
+        return;
+
+    if (Value & EHCI_PORT_ENABLED)
+    {
+        DPRINT1("USBEHCI %I64x: port %u enabled, %s speed\n",
+                Extension->RegisterBase.QuadPart, Port, EHCI_GetPortSpeedName(Extension, Port, Value));
+    }
+    else if (Value & EHCI_PORT_CONNECTED)
+    {
+        if ((Value & EHCI_PORT_CONNECT_CHANGE) || Extension->HasIntegratedTt)
+        {
+            DPRINT1("USBEHCI %I64x: port %u not enabled after reset, PORTSC %08lx\n",
+                    Extension->RegisterBase.QuadPart, Port, Value);
+        }
+        else
+        {
+            EHCI_GivePortToCompanion(Extension, Port);
+        }
+    }
+
+    EHCI_ReportReset(Extension, Port);
+}
+
+static
+VOID
+NTAPI
+EHCI_EndTimedPortReset(
+    _In_ PVOID MiniportExtension,
+    _In_ PVOID Context)
+{
+    PEHCI_EXTENSION Extension = MiniportExtension;
+    USHORT Port = *(PUSHORT)Context;
+
+    if (EHCI_EndPortReset(Extension, Port) == MAXULONG)
+        return;
+
+    /* The device has some time to recover */
+    if (!EHCI_CallLater(Extension, Port, EHCI_PORT_RESET_TIME, EHCI_FinishPortReset))
+        EHCI_ReportReset(Extension, Port);
+}
+
+static
 MPSTATUS
 NTAPI
-EHCI_RH_ChirpRootPort(IN PVOID ehciExtension,
-                      IN USHORT Port)
+EHCI_RH_SetFeaturePortReset(
+    _In_ PVOID MiniportExtension,
+    _In_ USHORT Port)
 {
-    PEHCI_EXTENSION EhciExtension = ehciExtension;
-    PULONG PortStatusReg;
-    EHCI_PORT_STATUS_CONTROL PortSC;
-    ULONG PortBit;
-    ULONG ix;
-    ULONG ResetLoopCount;
+    PEHCI_EXTENSION Extension = MiniportExtension;
+    ULONG Value = READ_REGISTER_ULONG(EHCI_GetPortRegister(Extension, Port));
 
-    DPRINT_RH("EHCI_RH_ChirpRootPort: Port - %x\n", Port);
-    ASSERT(Port != 0);
+    if (Value == MAXULONG)
+        return MP_STATUS_HW_ERROR;
 
-    if (Port == 0 || Port > EhciExtension->NumberOfPorts)
-    {
-        DPRINT_RH("EHCI_RH_ChirpRootPort: invalid port - %x\n", Port);
-        return MP_STATUS_FAILURE;
-    }
-
-    if (EhciExtension->Flags & EHCI_FLAGS_INTEGRATED_TT)
+    /* The end of the reset that is on its way counts for this request as well */
+    if (InterlockedOr(&Extension->PortsInReset, EHCI_PORT_BIT(Port)) & EHCI_PORT_BIT(Port))
         return MP_STATUS_SUCCESS;
 
-    PortBit = 1 << (Port - 1);
-
-    /* If a reset is already in progress, don't touch this port again */
-    if (PortBit & EhciExtension->ResetPortBits)
+    if (EHCI_IsLowSpeedPort(Extension, Value) && !(Value & EHCI_PORT_CONNECT_CHANGE))
     {
-        DPRINT_RH("EHCI_RH_ChirpRootPort: Skip port - %x (reset in progress)\n", Port);
+        EHCI_GivePortToCompanion(Extension, Port);
+        EHCI_ReportReset(Extension, Port);
         return MP_STATUS_SUCCESS;
     }
 
-    PortStatusReg = &EhciExtension->OperationalRegs->PortControl[Port - 1].AsULONG;
-    PortSC.AsULONG = READ_REGISTER_ULONG(PortStatusReg);
-    DPRINT_RH("EHCI_RH_ChirpRootPort: PortSC - %X\n", PortSC.AsULONG);
-
-    if (!PortSC.PortPower)
+    if ((Value & (EHCI_PORT_CONNECTED | EHCI_PORT_COMPANION)) != EHCI_PORT_CONNECTED)
     {
-        DPRINT_RH("EHCI_RH_ChirpRootPort: Skip port - %x (power off)\n", Port);
+        EHCI_ReportReset(Extension, Port);
         return MP_STATUS_SUCCESS;
     }
 
-    if (!PortSC.CurrentConnectStatus ||
-        PortSC.PortEnabledDisabled ||
-        PortSC.PortOwner == EHCI_PORT_OWNER_COMPANION_CONTROLLER)
+    InterlockedAnd(&Extension->PortsChirped, ~EHCI_PORT_BIT(Port));
+    EHCI_BeginPortReset(Extension, Port);
+
+    if (!EHCI_CallLater(Extension, Port, EHCI_PORT_RESET_TIME, EHCI_EndTimedPortReset))
     {
-        DPRINT_RH("EHCI_RH_ChirpRootPort: No HS device on port - %x\n", Port);
-        return MP_STATUS_SUCCESS;
-    }
-
-    if (PortSC.LineStatus == EHCI_LINE_STATUS_K_STATE_LOW_SPEED &&
-        PortSC.Suspend == 0 &&
-        PortSC.CurrentConnectStatus == 1)
-    {
-        /* Attached device is not a high-speed device.
-           Release ownership of the port to a selected HC.
-           Companion HC owns and controls the port. Section 4.2 */
-        PortSC.PortOwner = EHCI_PORT_OWNER_COMPANION_CONTROLLER;
-        WRITE_REGISTER_ULONG(PortStatusReg, PortSC.AsULONG);
-
-        DPRINT_RH("EHCI_RH_ChirpRootPort: Companion HC port - %x\n", Port);
-        return MP_STATUS_SUCCESS;
-    }
-
-    DPRINT("EHCI_RH_ChirpRootPort: EhciExtension - %p, Port - %x\n",
-           EhciExtension,
-           Port);
-
-    PortSC.ConnectStatusChange = 0;
-    PortSC.PortEnableDisableChange = 0;
-    PortSC.OverCurrentChange = 0;
-    PortSC.PortEnabledDisabled = 0;
-    PortSC.PortReset = 1;
-    WRITE_REGISTER_ULONG(PortStatusReg, PortSC.AsULONG);
-
-    /* Probe high-speed negotiation; the hub performs the full 50 ms reset. */
-    RegPacket.UsbPortWait(EhciExtension, 10);
-
-    ResetLoopCount = 0;
-
-    do
-    {
-        PortSC.AsULONG = READ_REGISTER_ULONG(PortStatusReg);
-
-        PortSC.ConnectStatusChange = 0;
-        PortSC.PortEnableDisableChange = 0;
-        PortSC.OverCurrentChange = 0;
-        PortSC.PortReset = 0;
-
-        WRITE_REGISTER_ULONG(PortStatusReg, PortSC.AsULONG);
-
-        for (ix = 0; ix <= 500; ix += 20)
-        {
-             KeStallExecutionProcessor(20);
-             PortSC.AsULONG = READ_REGISTER_ULONG(PortStatusReg);
-
-             DPRINT_RH("EHCI_RH_ChirpRootPort: Reset port - %x\n", Port);
-
-             if (PortSC.PortReset == 0 || PortSC.AsULONG == (ULONG)-1)
-                 break;
-        }
-
-        ResetLoopCount++;
-        if (ResetLoopCount >= 100)
-        {
-            DPRINT1("EHCI_RH_ChirpRootPort: Port reset timeout on port %x, PortSC=0x%08lx\n",
-                    Port,
-                    PortSC.AsULONG);
-            return MP_STATUS_FAILURE;
-        }
-    }
-    while (PortSC.PortReset == 1 && PortSC.AsULONG != (ULONG)-1);
-
-    PortSC.AsULONG = READ_REGISTER_ULONG(PortStatusReg);
-
-    if (PortSC.AsULONG == (ULONG)-1 || !PortSC.CurrentConnectStatus)
-        return MP_STATUS_FAILURE;
-
-    if (PortSC.PortEnabledDisabled == 1)
-    {
-        PortSC.ConnectStatusChange = 0;
-        PortSC.PortEnabledDisabled = 0;
-        PortSC.PortEnableDisableChange = 0;
-        PortSC.OverCurrentChange = 0;
-
-        RegPacket.UsbPortWait(EhciExtension, 10);
-
-        EhciExtension->ResetPortBits |= PortBit;
-
-        WRITE_REGISTER_ULONG(PortStatusReg, PortSC.AsULONG);
-        DPRINT_RH("EHCI_RH_ChirpRootPort: Disable port - %x\n", Port);
-    }
-    else
-    {
-        PortSC.PortOwner = EHCI_PORT_OWNER_COMPANION_CONTROLLER;
-        WRITE_REGISTER_ULONG(PortStatusReg, PortSC.AsULONG);
-        DPRINT_RH("EHCI_RH_ChirpRootPort: Companion HC port - %x\n", Port);
+        EHCI_EndPortReset(Extension, Port);
+        InterlockedAnd(&Extension->PortsInReset, ~EHCI_PORT_BIT(Port));
+        return MP_STATUS_NO_RESOURCES;
     }
 
     return MP_STATUS_SUCCESS;
 }
 
-VOID
-NTAPI
-EHCI_RH_GetRootHubData(IN PVOID ehciExtension,
-                       IN PVOID rootHubData)
-{
-    PEHCI_EXTENSION EhciExtension = ehciExtension;
-    PUSBPORT_ROOT_HUB_DATA RootHubData;
-    USBPORT_HUB_20_CHARACTERISTICS HubCharacteristics;
-
-    DPRINT_RH("EHCI_RH_GetRootHubData: EhciExtension - %p, rootHubData - %p\n",
-              EhciExtension,
-              rootHubData);
-
-    RootHubData = rootHubData;
-
-    RootHubData->NumberOfPorts = EhciExtension->NumberOfPorts;
-
-    HubCharacteristics.AsUSHORT = 0;
-
-    /* Logical Power Switching Mode */
-    if (EhciExtension->PortPowerControl == 1)
-    {
-        /* Individual port power switching */
-        HubCharacteristics.PowerControlMode = 1;
-    }
-    else
-    {
-        /* Ganged power switching (all ports' power at once) */
-        HubCharacteristics.PowerControlMode = 0;
-    }
-
-    HubCharacteristics.NoPowerSwitching = 0;
-
-    /* EHCI RH is not part of a compound device */
-    HubCharacteristics.PartOfCompoundDevice = 0;
-
-    /* Global Over-current Protection */
-    HubCharacteristics.OverCurrentProtectionMode = 0;
-
-    RootHubData->HubCharacteristics.Usb20HubCharacteristics = HubCharacteristics;
-
-    RootHubData->PowerOnToPowerGood = 2; // Time (in 2 ms intervals)
-    RootHubData->HubControlCurrent = 0;
-}
-
+/*
+ * A short reset tells a high-speed device from the others, which go to their companion controller. The port is disabled
+ * again, and stays so until the hub driver resets it.
+ */
+static
 MPSTATUS
 NTAPI
-EHCI_RH_GetStatus(IN PVOID ehciExtension,
-                  IN PUSHORT Status)
+EHCI_RH_ChirpRootPort(
+    _In_ PVOID MiniportExtension,
+    _In_ USHORT Port)
 {
-    DPRINT_RH("EHCI_RH_GetStatus: ... \n");
+    const ULONG Needed = EHCI_PORT_CONNECTED | EHCI_PORT_POWER;
+    PEHCI_EXTENSION Extension = MiniportExtension;
+    ULONG Value;
+
+    if (!Port || Port > Extension->NumberOfPorts)
+        return MP_STATUS_FAILURE;
+
+    if (Extension->HasIntegratedTt || ((Extension->PortsInReset | Extension->PortsChirped) & EHCI_PORT_BIT(Port)))
+        return MP_STATUS_SUCCESS;
+
+    Value = READ_REGISTER_ULONG(EHCI_GetPortRegister(Extension, Port));
+    if (Value == MAXULONG)
+        return MP_STATUS_HW_ERROR;
+
+    if ((Value & (Needed | EHCI_PORT_ENABLED | EHCI_PORT_COMPANION)) != Needed)
+        return MP_STATUS_SUCCESS;
+
+    if (EHCI_IsLowSpeedPort(Extension, Value))
+    {
+        EHCI_GivePortToCompanion(Extension, Port);
+        return MP_STATUS_SUCCESS;
+    }
+
+    EHCI_BeginPortReset(Extension, Port);
+    EHCI_Port.UsbPortWait(Extension, EHCI_PORT_CHIRP_TIME);
+
+    Value = EHCI_EndPortReset(Extension, Port);
+    if ((Value & EHCI_PORT_RESET) || !(Value & EHCI_PORT_CONNECTED))
+        return MP_STATUS_FAILURE;
+
+    if (!(Value & EHCI_PORT_ENABLED))
+    {
+        EHCI_GivePortToCompanion(Extension, Port);
+        return MP_STATUS_SUCCESS;
+    }
+
+    EHCI_Port.UsbPortWait(Extension, EHCI_PORT_CHIRP_TIME);
+    InterlockedOr(&Extension->PortsChirped, EHCI_PORT_BIT(Port));
+    EHCI_ChangePort(Extension, Port, EHCI_PORT_ENABLED, 0);
+
+    return MP_STATUS_SUCCESS;
+}
+
+static
+MPSTATUS
+NTAPI
+EHCI_RH_SetFeaturePortPower(
+    _In_ PVOID MiniportExtension,
+    _In_ USHORT Port)
+{
+    EHCI_ChangePort(MiniportExtension, Port, 0, EHCI_PORT_POWER);
+    return MP_STATUS_SUCCESS;
+}
+
+VOID
+EHCI_RH_ChirpAllPorts(
+    _Inout_ PEHCI_EXTENSION Extension)
+{
+    USHORT Port;
+
+    for (Port = 1; Port <= Extension->NumberOfPorts; Port++)
+        EHCI_RH_SetFeaturePortPower(Extension, Port);
+
+    EHCI_Port.UsbPortWait(Extension, EHCI_PORT_POWER_ON_TIME);
+
+    for (Port = 1; Port <= Extension->NumberOfPorts; Port++)
+        EHCI_RH_ChirpRootPort(Extension, Port);
+}
+
+static
+MPSTATUS
+NTAPI
+EHCI_RH_ClearFeaturePortPower(
+    _In_ PVOID MiniportExtension,
+    _In_ USHORT Port)
+{
+    EHCI_ChangePort(MiniportExtension, Port, EHCI_PORT_POWER, 0);
+    return MP_STATUS_SUCCESS;
+}
+
+/* USB 2.0, 11.24.2.13: no hub enables a port on request, only a reset does */
+static
+MPSTATUS
+NTAPI
+EHCI_RH_SetFeaturePortEnable(
+    _In_ PVOID MiniportExtension,
+    _In_ USHORT Port)
+{
+    UNREFERENCED_PARAMETER(MiniportExtension);
+    UNREFERENCED_PARAMETER(Port);
+
+    return MP_STATUS_SUCCESS;
+}
+
+static
+MPSTATUS
+NTAPI
+EHCI_RH_ClearFeaturePortEnable(
+    _In_ PVOID MiniportExtension,
+    _In_ USHORT Port)
+{
+    EHCI_ChangePort(MiniportExtension, Port, EHCI_PORT_ENABLED, 0);
+    return MP_STATUS_SUCCESS;
+}
+
+/* The port is suspended at the end of the current microframe */
+static
+MPSTATUS
+NTAPI
+EHCI_RH_SetFeaturePortSuspend(
+    _In_ PVOID MiniportExtension,
+    _In_ USHORT Port)
+{
+    PEHCI_EXTENSION Extension = MiniportExtension;
+
+    EHCI_ChangePort(Extension, Port, 0, EHCI_PORT_SUSPENDED);
+    KeStallExecutionProcessor(125);
+    InterlockedOr(&Extension->PortsSuspended, EHCI_PORT_BIT(Port));
+
+    return MP_STATUS_SUCCESS;
+}
+
+static
+VOID
+NTAPI
+EHCI_FinishPortResume(
+    _In_ PVOID MiniportExtension,
+    _In_ PVOID Context)
+{
+    PEHCI_EXTENSION Extension = MiniportExtension;
+    USHORT Port = *(PUSHORT)Context;
+
+    EHCI_ChangePort(Extension, Port, EHCI_PORT_RESUME | EHCI_PORT_SUSPENDED, 0);
+
+    InterlockedAnd(&Extension->PortsInResume, ~EHCI_PORT_BIT(Port));
+    InterlockedAnd(&Extension->PortsSuspended, ~EHCI_PORT_BIT(Port));
+    InterlockedOr(&Extension->SuspendChanges, EHCI_PORT_BIT(Port));
+    EHCI_Port.UsbPortInvalidateRootHub(Extension);
+}
+
+/* The resume signal is on the port already, this is for its end */
+static
+BOOLEAN
+EHCI_TimePortResume(
+    _Inout_ PEHCI_EXTENSION Extension,
+    _In_ USHORT Port)
+{
+    if (InterlockedOr(&Extension->PortsInResume, EHCI_PORT_BIT(Port)) & EHCI_PORT_BIT(Port))
+        return TRUE;
+
+    if (EHCI_CallLater(Extension, Port, EHCI_PORT_RESUME_TIME, EHCI_FinishPortResume))
+        return TRUE;
+
+    InterlockedAnd(&Extension->PortsInResume, ~EHCI_PORT_BIT(Port));
+    return FALSE;
+}
+
+static
+MPSTATUS
+NTAPI
+EHCI_RH_ClearFeaturePortSuspend(
+    _In_ PVOID MiniportExtension,
+    _In_ USHORT Port)
+{
+    PEHCI_EXTENSION Extension = MiniportExtension;
+    ULONG Value = READ_REGISTER_ULONG(EHCI_GetPortRegister(Extension, Port));
+
+    if (Value == MAXULONG)
+        return MP_STATUS_HW_ERROR;
+
+    /* EHCI 2.3.9: the effect on a port that is not suspended is undefined */
+    if (!(Value & EHCI_PORT_SUSPENDED))
+        return MP_STATUS_SUCCESS;
+
+    EHCI_ChangePort(Extension, Port, 0, EHCI_PORT_RESUME);
+    if (EHCI_TimePortResume(Extension, Port))
+        return MP_STATUS_SUCCESS;
+
+    EHCI_ChangePort(Extension, Port, EHCI_PORT_RESUME, 0);
+    return MP_STATUS_NO_RESOURCES;
+}
+
+VOID
+EHCI_RH_NoticeResume(
+    _Inout_ PEHCI_EXTENSION Extension)
+{
+    ULONG Value;
+    USHORT Port;
+
+    /* EHCI_ResumeController looks after them */
+    if (Extension->IsSuspended)
+        return;
+
+    for (Port = 1; Port <= Extension->NumberOfPorts; Port++)
+    {
+        Value = READ_REGISTER_ULONG(EHCI_GetPortRegister(Extension, Port));
+        if (Value != MAXULONG && (Value & EHCI_PORT_RESUME))
+            EHCI_TimePortResume(Extension, Port);
+    }
+}
+
+static
+MPSTATUS
+NTAPI
+EHCI_RH_ClearFeaturePortEnableChange(
+    _In_ PVOID MiniportExtension,
+    _In_ USHORT Port)
+{
+    EHCI_ChangePort(MiniportExtension, Port, 0, EHCI_PORT_ENABLE_CHANGE);
+    return MP_STATUS_SUCCESS;
+}
+
+static
+MPSTATUS
+NTAPI
+EHCI_RH_ClearFeaturePortConnectChange(
+    _In_ PVOID MiniportExtension,
+    _In_ USHORT Port)
+{
+    PEHCI_EXTENSION Extension = MiniportExtension;
+
+    EHCI_ChangePort(Extension, Port, 0, EHCI_PORT_CONNECT_CHANGE);
+    InterlockedAnd(&Extension->ConnectChanges, ~EHCI_PORT_BIT(Port));
+    return MP_STATUS_SUCCESS;
+}
+
+static
+MPSTATUS
+NTAPI
+EHCI_RH_ClearFeaturePortResetChange(
+    _In_ PVOID MiniportExtension,
+    _In_ USHORT Port)
+{
+    PEHCI_EXTENSION Extension = MiniportExtension;
+
+    InterlockedAnd(&Extension->ResetChanges, ~EHCI_PORT_BIT(Port));
+    return MP_STATUS_SUCCESS;
+}
+
+static
+MPSTATUS
+NTAPI
+EHCI_RH_ClearFeaturePortSuspendChange(
+    _In_ PVOID MiniportExtension,
+    _In_ USHORT Port)
+{
+    PEHCI_EXTENSION Extension = MiniportExtension;
+
+    InterlockedAnd(&Extension->SuspendChanges, ~EHCI_PORT_BIT(Port));
+    return MP_STATUS_SUCCESS;
+}
+
+static
+MPSTATUS
+NTAPI
+EHCI_RH_ClearFeaturePortOvercurrentChange(
+    _In_ PVOID MiniportExtension,
+    _In_ USHORT Port)
+{
+    EHCI_ChangePort(MiniportExtension, Port, 0, EHCI_PORT_OVERCURRENT_CHANGE);
+    return MP_STATUS_SUCCESS;
+}
+
+static
+VOID
+NTAPI
+EHCI_RH_GetRootHubData(
+    _In_ PVOID MiniportExtension,
+    _Out_ PVOID RootHubData)
+{
+    PEHCI_EXTENSION Extension = MiniportExtension;
+    PUSBPORT_ROOT_HUB_DATA Data = RootHubData;
+
+    RtlZeroMemory(&Data->HubCharacteristics, sizeof(Data->HubCharacteristics));
+    Data->HubCharacteristics.Usb20HubCharacteristics.PowerControlMode =
+        (Extension->Structure & EHCI_HCS_PORT_POWER_CONTROL) != 0;
+    Data->NumberOfPorts = Extension->NumberOfPorts;
+    Data->PowerOnToPowerGood = 2;
+    Data->HubControlCurrent = 0;
+}
+
+static
+MPSTATUS
+NTAPI
+EHCI_RH_GetStatus(
+    _In_ PVOID MiniportExtension,
+    _Out_ PUSHORT Status)
+{
+    UNREFERENCED_PARAMETER(MiniportExtension);
+
     *Status = USB_GETSTATUS_SELF_POWERED;
     return MP_STATUS_SUCCESS;
 }
 
+static
 MPSTATUS
 NTAPI
-EHCI_RH_GetPortStatus(IN PVOID ehciExtension,
-                      IN USHORT Port,
-                      IN PUSB_PORT_STATUS_AND_CHANGE PortStatus)
+EHCI_RH_GetHubStatus(
+    _In_ PVOID MiniportExtension,
+    _Out_ PUSB_HUB_STATUS_AND_CHANGE HubStatus)
 {
-    PEHCI_EXTENSION EhciExtension = ehciExtension;
-    PULONG PortStatusReg;
-    EHCI_PORT_STATUS_CONTROL PortSC;
-    USB_PORT_STATUS_AND_CHANGE status;
-    ULONG PortMaskBits;
-    BOOLEAN ConnectedNow;
-    BOOLEAN ConnectedBefore;
+    UNREFERENCED_PARAMETER(MiniportExtension);
 
-    ASSERT(Port != 0);
-
-    PortStatusReg = &EhciExtension->OperationalRegs->PortControl[Port - 1].AsULONG;
-    PortSC.AsULONG = READ_REGISTER_ULONG(PortStatusReg);
-
-    if (PortSC.CurrentConnectStatus)
-    {
-        /* Example: PortSC=0x1003 => CCS=1, CSC=1, POWER=1 on HS port */
-        // DPRINT_RH("EHCI_RH_GetPortStatus: Port - %x, PortSC.AsULONG - %X\n",
-        //           Port,
-        //           PortSC.AsULONG);
-    }
-
-    PortStatus->AsUlong32 = 0;
-
-    PortMaskBits = 1 << (Port - 1);
-    ConnectedNow = (PortSC.CurrentConnectStatus != 0);
-    ConnectedBefore = ((EhciExtension->LastConnectStatusBits & PortMaskBits) != 0);
-
-    if (!(EhciExtension->Flags & EHCI_FLAGS_INTEGRATED_TT) &&
-        PortSC.LineStatus == EHCI_LINE_STATUS_K_STATE_LOW_SPEED &&
-        PortSC.PortOwner != EHCI_PORT_OWNER_COMPANION_CONTROLLER &&
-        (PortSC.PortEnabledDisabled | PortSC.Suspend) && // Enable or Suspend
-        PortSC.CurrentConnectStatus == 1) // Device is present
-    {
-        DPRINT("EHCI_RH_GetPortStatus: LowSpeed device detected\n");
-        PortSC.PortOwner = EHCI_PORT_OWNER_COMPANION_CONTROLLER; // release ownership
-        WRITE_REGISTER_ULONG(PortStatusReg, PortSC.AsULONG);
-        return MP_STATUS_SUCCESS;
-    }
-
-    status.AsUlong32 = 0;
-
-    status.PortStatus.Usb20PortStatus.CurrentConnectStatus = PortSC.CurrentConnectStatus;
-    status.PortStatus.Usb20PortStatus.PortEnabledDisabled = PortSC.PortEnabledDisabled;
-    status.PortStatus.Usb20PortStatus.Suspend = PortSC.Suspend;
-    status.PortStatus.Usb20PortStatus.OverCurrent = PortSC.OverCurrentActive;
-    status.PortStatus.Usb20PortStatus.Reset = PortSC.PortReset;
-    status.PortStatus.Usb20PortStatus.PortPower = PortSC.PortPower;
-    if (PortSC.PortOwner == EHCI_PORT_OWNER_COMPANION_CONTROLLER)
-        status.PortStatus.Usb20PortStatus.Reserved1 = USB20_PORT_STATUS_RESERVED1_OWNED_BY_COMPANION;
-
-    status.PortChange.Usb20PortChange.PortEnableDisableChange = PortSC.PortEnableDisableChange;
-    status.PortChange.Usb20PortChange.OverCurrentIndicatorChange = PortSC.OverCurrentChange;
-
-    if (EhciExtension->Flags & EHCI_FLAGS_INTEGRATED_TT)
-    {
-        ULONG Speed;
-
-        ASSERT(PortSC.PortOwner != EHCI_PORT_OWNER_COMPANION_CONTROLLER);
-
-        Speed = EHCI_RH_TdiPortSpeed(EhciExtension, Port, PortSC);
-
-        status.PortStatus.Usb20PortStatus.LowSpeedDeviceAttached =
-            PortSC.CurrentConnectStatus && Speed == EHCI_TDI_PORT_SPEED_LOW;
-
-        status.PortStatus.Usb20PortStatus.HighSpeedDeviceAttached =
-            PortSC.CurrentConnectStatus && Speed == EHCI_TDI_PORT_SPEED_HIGH;
-    }
-    else
-    {
-        if (status.PortStatus.Usb20PortStatus.CurrentConnectStatus)
-            status.PortStatus.Usb20PortStatus.LowSpeedDeviceAttached = 0;
-
-        /* EHCI enables a port only after a successful high-speed reset. */
-        status.PortStatus.Usb20PortStatus.HighSpeedDeviceAttached =
-            PortSC.CurrentConnectStatus && PortSC.PortEnabledDisabled &&
-            PortSC.PortOwner != EHCI_PORT_OWNER_COMPANION_CONTROLLER;
-    }
-
-    /* Latch connect-change either from HW bit or from cached state difference */
-    if (PortSC.ConnectStatusChange || (ConnectedNow != ConnectedBefore))
-        EhciExtension->ConnectPortBits |= PortMaskBits;
-
-    if (EhciExtension->FinishResetPortBits & PortMaskBits)
-        status.PortChange.Usb20PortChange.ResetChange = 1;
-
-    if (EhciExtension->ConnectPortBits & PortMaskBits)
-        status.PortChange.Usb20PortChange.ConnectStatusChange = 1;
-
-    if (EhciExtension->SuspendPortBits & PortMaskBits)
-        status.PortChange.Usb20PortChange.SuspendChange = 1;
-
-    if (ConnectedNow != ConnectedBefore)
-        DPRINT1("USBEHCI %I64x: port %u device %s\n", EhciExtension->RegisterBase.QuadPart, Port, ConnectedNow ? "arrived" : "removed");
-
-    /* Update cached connect state after computing change bits */
-    if (ConnectedNow)
-        EhciExtension->LastConnectStatusBits |= PortMaskBits;
-    else
-        EhciExtension->LastConnectStatusBits &= ~PortMaskBits;
-
-    *PortStatus = status;
-
-    if (status.PortStatus.Usb20PortStatus.CurrentConnectStatus)
-    {
-        /* Example: status=0x10501 => PortStatus=0x0501 (CONNECT|POWER|HIGH_SPEED), PortChange=0x0001 (ConnectStatusChange) */
-        // DPRINT_RH("EHCI_RH_GetPortStatus: Port - %x, status.AsULONG - %X\n",
-        //           Port,
-        //           status.AsUlong32);
-    }
-
-    return MP_STATUS_SUCCESS;
-}
-
-MPSTATUS
-NTAPI
-EHCI_RH_GetHubStatus(IN PVOID ehciExtension,
-                     IN PUSB_HUB_STATUS_AND_CHANGE HubStatus)
-{
-    /* HubStatus is always zero for EHCI root hubs; changes are per-port only */
-    // DPRINT_RH("EHCI_RH_GetHubStatus: ... \n");
     HubStatus->AsUlong32 = 0;
     return MP_STATUS_SUCCESS;
 }
 
+static
+MPSTATUS
+NTAPI
+EHCI_RH_GetPortStatus(
+    _In_ PVOID MiniportExtension,
+    _In_ USHORT Port,
+    _Out_ PUSB_PORT_STATUS_AND_CHANGE PortStatus)
+{
+    PEHCI_EXTENSION Extension = MiniportExtension;
+    ULONG Value = READ_REGISTER_ULONG(EHCI_GetPortRegister(Extension, Port));
+    BOOLEAN IsConnected = (Value & EHCI_PORT_CONNECTED) != 0;
+    LONG Bit = EHCI_PORT_BIT(Port);
+    USB_20_PORT_STATUS Status;
+    USB_20_PORT_CHANGE Change;
+    LONG WasConnected;
+    ULONG Speed;
+
+    if (Value == MAXULONG)
+        return MP_STATUS_HW_ERROR;
+
+    Status.AsUshort16 = 0;
+    Status.CurrentConnectStatus = IsConnected;
+    Status.PortEnabledDisabled = (Value & EHCI_PORT_ENABLED) != 0;
+    Status.Suspend = (Value & EHCI_PORT_SUSPENDED) != 0;
+    Status.OverCurrent = (Value & EHCI_PORT_OVERCURRENT) != 0;
+    Status.Reset = (Value & EHCI_PORT_RESET) != 0;
+    Status.PortPower = (Value & EHCI_PORT_POWER) != 0;
+    if (Value & EHCI_PORT_COMPANION)
+        Status.Reserved1 = USB20_PORT_STATUS_RESERVED1_OWNED_BY_COMPANION;
+
+    /* Without a translator only a high-speed device gets its port enabled */
+    if (Extension->HasIntegratedTt)
+    {
+        Speed = EHCI_GetTtPortSpeed(Extension, Port, Value);
+        Status.LowSpeedDeviceAttached = IsConnected && Speed == EHCI_TDI_PORT_SPEED_LOW;
+        Status.HighSpeedDeviceAttached = IsConnected && Speed == EHCI_TDI_PORT_SPEED_HIGH;
+    }
+    else
+    {
+        Status.HighSpeedDeviceAttached = IsConnected && (Value & EHCI_PORT_ENABLED);
+    }
+
+    /* A device that came or went while nobody looked shows as well */
+    WasConnected = IsConnected ? InterlockedOr(&Extension->LastConnected, Bit) :
+                                 InterlockedAnd(&Extension->LastConnected, ~Bit);
+    if ((Value & EHCI_PORT_CONNECT_CHANGE) || IsConnected != !!(WasConnected & Bit))
+        InterlockedOr(&Extension->ConnectChanges, Bit);
+    if (IsConnected != !!(WasConnected & Bit))
+    {
+        DPRINT1("USBEHCI %I64x: port %u device %s\n",
+                Extension->RegisterBase.QuadPart, Port, IsConnected ? "arrived" : "removed");
+    }
+
+    /* The port has left the suspended state without a request, for example because the device is gone */
+    if (!(Value & (EHCI_PORT_SUSPENDED | EHCI_PORT_RESUME)) && (InterlockedAnd(&Extension->PortsSuspended, ~Bit) & Bit))
+        InterlockedOr(&Extension->SuspendChanges, Bit);
+
+    Change.AsUshort16 = 0;
+    Change.ConnectStatusChange = (Extension->ConnectChanges & Bit) != 0;
+    Change.PortEnableDisableChange = (Value & EHCI_PORT_ENABLE_CHANGE) != 0;
+    Change.SuspendChange = (Extension->SuspendChanges & Bit) != 0;
+    Change.OverCurrentIndicatorChange = (Value & EHCI_PORT_OVERCURRENT_CHANGE) != 0;
+    Change.ResetChange = (Extension->ResetChanges & Bit) != 0;
+
+    PortStatus->PortStatus.Usb20PortStatus = Status;
+    PortStatus->PortChange.Usb20PortChange = Change;
+    return MP_STATUS_SUCCESS;
+}
+
+/* The mask counts from the next time that the port driver enables the interrupts, or at once when they are enabled */
+static
+VOID
+EHCI_ApplyPortInterrupt(
+    _In_ PEHCI_EXTENSION Extension)
+{
+    PULONG Register = &Extension->Registers->InterruptEnable;
+    ULONG Enabled = READ_REGISTER_ULONG(Register);
+
+    if (Enabled & EHCI_STS_INTERRUPT)
+        WRITE_REGISTER_ULONG(Register, Extension->InterruptMask);
+}
+
+static
 VOID
 NTAPI
-EHCI_RH_FinishReset(IN PVOID ehciExtension,
-                    IN PVOID Context)
+EHCI_RH_DisableIrq(
+    _In_ PVOID MiniportExtension)
 {
-    PEHCI_EXTENSION EhciExtension = ehciExtension;
-    PULONG PortStatusReg;
-    EHCI_PORT_STATUS_CONTROL PortSC;
-    PUSHORT Port = Context;
+    PEHCI_EXTENSION Extension = MiniportExtension;
 
-    DPRINT("EHCI_RH_FinishReset: *Port - %x\n", *Port);
-
-    PortStatusReg = &EhciExtension->OperationalRegs->PortControl[*Port - 1].AsULONG;
-    PortSC.AsULONG = READ_REGISTER_ULONG(PortStatusReg);
-
-    if (PortSC.AsULONG != -1)
-    {
-        if (!PortSC.CurrentConnectStatus)
-            DPRINT("EHCI_RH_FinishReset: PortSC.AsULONG - %X\n", PortSC.AsULONG);
-
-        if (PortSC.PortEnabledDisabled ||
-            !PortSC.CurrentConnectStatus ||
-            PortSC.ConnectStatusChange ||
-            (EhciExtension->Flags & EHCI_FLAGS_INTEGRATED_TT))
-        {
-            if (PortSC.PortEnabledDisabled)
-            {
-                DPRINT1("USBEHCI %I64x: port %u enabled, %s speed\n",
-                        EhciExtension->RegisterBase.QuadPart,
-                        *Port,
-                        EHCI_RH_PortSpeedName(EhciExtension, *Port, PortSC));
-            }
-            else if (PortSC.CurrentConnectStatus)
-            {
-                DPRINT1("USBEHCI %I64x: port %u not enabled after reset, PORTSC %08lx\n",
-                        EhciExtension->RegisterBase.QuadPart, *Port, PortSC.AsULONG);
-            }
-
-            EhciExtension->FinishResetPortBits |= (1 << (*Port - 1));
-            RegPacket.UsbPortInvalidateRootHub(EhciExtension);
-        }
-        else
-        {
-            PortSC.AsULONG = READ_REGISTER_ULONG(PortStatusReg);
-            PortSC.PortOwner = EHCI_PORT_OWNER_COMPANION_CONTROLLER;
-            WRITE_REGISTER_ULONG(PortStatusReg, PortSC.AsULONG);
-            DPRINT1("USBEHCI %I64x: port %u handed to the companion controller\n",
-                    EhciExtension->RegisterBase.QuadPart, *Port);
-            EhciExtension->FinishResetPortBits |= (1 << (*Port - 1));
-        }
-
-        EhciExtension->ResetPortBits &= ~(1 << (*Port - 1));
-    }
+    Extension->InterruptMask &= ~EHCI_STS_PORT_CHANGE;
+    EHCI_ApplyPortInterrupt(Extension);
 }
 
+static
 VOID
 NTAPI
-EHCI_RH_PortResetComplete(IN PVOID ehciExtension,
-                          IN PVOID Context)
+EHCI_RH_EnableIrq(
+    _In_ PVOID MiniportExtension)
 {
-    PEHCI_EXTENSION EhciExtension = ehciExtension;
-    PULONG PortStatusReg;
-    EHCI_PORT_STATUS_CONTROL PortSC;
-    ULONG ix;
-    ULONG ResetLoopCount;
-    PUSHORT Port = Context;
+    PEHCI_EXTENSION Extension = MiniportExtension;
 
-    DPRINT("EHCI_RH_PortResetComplete: *Port - %x\n", *Port);
-
-    PortStatusReg = &EhciExtension->OperationalRegs->PortControl[*Port - 1].AsULONG;
-
-    ResetLoopCount = 0;
-
-    do
-    {
-        PortSC.AsULONG = READ_REGISTER_ULONG(PortStatusReg);
-
-        PortSC.ConnectStatusChange = 0;
-        PortSC.PortEnableDisableChange = 0;
-        PortSC.OverCurrentChange = 0;
-        PortSC.PortReset = 0;
-
-        WRITE_REGISTER_ULONG(PortStatusReg, PortSC.AsULONG);
-
-        for (ix = 0; ix <= 500; ix += 20)
-        {
-             KeStallExecutionProcessor(20);
-             PortSC.AsULONG = READ_REGISTER_ULONG(PortStatusReg);
-
-             DPRINT("EHCI_RH_PortResetComplete: Reset port - %x\n", Port);
-
-             if (PortSC.PortReset == 0 || PortSC.AsULONG == (ULONG)-1)
-                 break;
-        }
-
-        ResetLoopCount++;
-        if (ResetLoopCount >= 100)
-        {
-            DPRINT1("EHCI_RH_PortResetComplete: Port reset timeout on port %x, PortSC=0x%08lx\n",
-                    *Port,
-                    PortSC.AsULONG);
-            break;
-        }
-    }
-    while (PortSC.PortReset == 1 && PortSC.AsULONG != (ULONG)-1);
-
-    RegPacket.UsbPortRequestAsyncCallback(EhciExtension,
-                                          50, // TimerValue
-                                          Port,
-                                          sizeof(*Port),
-                                          EHCI_RH_FinishReset);
-}
-
-MPSTATUS
-NTAPI
-EHCI_RH_SetFeaturePortReset(IN PVOID ehciExtension,
-                            IN USHORT Port)
-{
-    PEHCI_EXTENSION EhciExtension = ehciExtension;
-    PULONG PortStatusReg;
-    EHCI_PORT_STATUS_CONTROL PortSC;
-
-    DPRINT("EHCI_RH_SetFeaturePortReset: Port - %x\n", Port);
-    ASSERT(Port != 0);
-
-    PortStatusReg = &EhciExtension->OperationalRegs->PortControl[Port - 1].AsULONG;
-
-    EhciExtension->ResetPortBits |= 1 << (Port - 1);
-
-    PortSC.AsULONG = READ_REGISTER_ULONG(PortStatusReg);
-
-    PortSC.ConnectStatusChange = 0;
-    PortSC.PortEnabledDisabled = 0;
-    PortSC.PortEnableDisableChange = 0;
-    PortSC.OverCurrentChange = 0;
-    PortSC.PortReset = 1;
-
-    WRITE_REGISTER_ULONG(PortStatusReg, PortSC.AsULONG);
-
-    RegPacket.UsbPortRequestAsyncCallback(EhciExtension,
-                                          50, // TimerValue
-                                          &Port,
-                                          sizeof(Port),
-                                          EHCI_RH_PortResetComplete);
-
-    return MP_STATUS_SUCCESS;
-}
-
-MPSTATUS
-NTAPI
-EHCI_RH_SetFeaturePortPower(IN PVOID ehciExtension,
-                            IN USHORT Port)
-{
-    PEHCI_EXTENSION EhciExtension = ehciExtension;
-    PULONG PortStatusReg;
-    EHCI_PORT_STATUS_CONTROL PortSC;
-
-    DPRINT_RH("EHCI_RH_SetFeaturePortPower: Port - %x\n", Port);
-    ASSERT(Port != 0);
-
-    PortStatusReg = &EhciExtension->OperationalRegs->PortControl[Port - 1].AsULONG;
-
-    PortSC.AsULONG = READ_REGISTER_ULONG(PortStatusReg);
-
-    PortSC.ConnectStatusChange = 0;
-    PortSC.PortEnableDisableChange = 0;
-    PortSC.OverCurrentChange = 0;
-    PortSC.PortPower = 1;
-
-    WRITE_REGISTER_ULONG(PortStatusReg, PortSC.AsULONG);
-
-    return MP_STATUS_SUCCESS;
-}
-
-
-MPSTATUS
-NTAPI
-EHCI_RH_SetFeaturePortEnable(IN PVOID ehciExtension,
-                             IN USHORT Port)
-{
-    PEHCI_EXTENSION EhciExtension = ehciExtension;
-    PULONG PortStatusReg;
-    EHCI_PORT_STATUS_CONTROL PortSC;
-
-    DPRINT_RH("EHCI_RH_SetFeaturePortEnable: Port - %x\n", Port);
-    ASSERT(Port != 0);
-
-    /* Runtime validation in addition to ASSERT */
-    if (Port == 0 || Port > EhciExtension->NumberOfPorts)
-    {
-        DPRINT_RH("EHCI_RH_SetFeaturePortEnable: invalid port %x\n", Port);
-        return MP_STATUS_FAILURE;
-    }
-
-    PortStatusReg = &EhciExtension->OperationalRegs->PortControl[Port - 1].AsULONG;
-
-    PortSC.AsULONG = READ_REGISTER_ULONG(PortStatusReg);
-
-    /* Clear change bits only */
-    PortSC.ConnectStatusChange = 0;
-    PortSC.PortEnableDisableChange = 0;
-    PortSC.OverCurrentChange = 0;
-
-    /* If port is not powered, nothing to do */
-    if (!PortSC.PortPower)
-    {
-        WRITE_REGISTER_ULONG(PortStatusReg, PortSC.AsULONG);
-        return MP_STATUS_SUCCESS;
-    }
-
-    /* If the port is already enabled or owned by a companion HC, just ack */
-    if (PortSC.PortEnabledDisabled == 1 ||
-        PortSC.PortOwner == EHCI_PORT_OWNER_COMPANION_CONTROLLER)
-    {
-        WRITE_REGISTER_ULONG(PortStatusReg, PortSC.AsULONG);
-        return MP_STATUS_SUCCESS;
-    }
-
-    /*
-     * EHCI does not allow software to directly set PortEnabledDisabled = 1.
-     * The defined way to enable a port is via a port reset while a device
-     * is connected.  Treat SET_FEATURE(PORT_ENABLE) as a request to
-     * reset-and-enable when a device is present.
-     */
-    if (PortSC.CurrentConnectStatus == 1)
-    {
-        return EHCI_RH_SetFeaturePortReset(ehciExtension, Port);
-    }
-
-    /* No device attached – just commit cleared change bits and return */
-    WRITE_REGISTER_ULONG(PortStatusReg, PortSC.AsULONG);
-
-    return MP_STATUS_SUCCESS;
-}
-
-
-MPSTATUS
-NTAPI
-EHCI_RH_SetFeaturePortSuspend(IN PVOID ehciExtension,
-                              IN USHORT Port)
-{
-    PEHCI_EXTENSION EhciExtension = ehciExtension;
-    PULONG PortStatusReg;
-    EHCI_PORT_STATUS_CONTROL PortSC;
-
-    DPRINT("EHCI_RH_SetFeaturePortSuspend: Port - %x\n", Port);
-    ASSERT(Port != 0);
-
-    PortStatusReg = &EhciExtension->OperationalRegs->PortControl[Port - 1].AsULONG;
-
-    PortSC.AsULONG = READ_REGISTER_ULONG(PortStatusReg);
-
-    PortSC.ConnectStatusChange = 0;
-    PortSC.PortEnableDisableChange = 0;
-    PortSC.OverCurrentChange = 0;
-    PortSC.Suspend = 1;
-
-    WRITE_REGISTER_ULONG(PortStatusReg, PortSC.AsULONG);
-    KeStallExecutionProcessor(125);
-
-    return MP_STATUS_SUCCESS;
-}
-
-MPSTATUS
-NTAPI
-EHCI_RH_ClearFeaturePortEnable(IN PVOID ehciExtension,
-                               IN USHORT Port)
-{
-    PEHCI_EXTENSION EhciExtension = ehciExtension;
-    PULONG PortStatusReg;
-    EHCI_PORT_STATUS_CONTROL PortSC;
-
-    DPRINT("EHCI_RH_ClearFeaturePortEnable: Port - %x\n", Port);
-    ASSERT(Port != 0);
-
-    PortStatusReg = &EhciExtension->OperationalRegs->PortControl[Port - 1].AsULONG;
-
-    PortSC.AsULONG = READ_REGISTER_ULONG(PortStatusReg);
-
-    PortSC.ConnectStatusChange = 0;
-    PortSC.PortEnabledDisabled = 0;
-    PortSC.PortEnableDisableChange = 0;
-    PortSC.OverCurrentChange = 0;
-
-    WRITE_REGISTER_ULONG(PortStatusReg, PortSC.AsULONG);
-
-    return MP_STATUS_SUCCESS;
-}
-
-MPSTATUS
-NTAPI
-EHCI_RH_ClearFeaturePortPower(IN PVOID ehciExtension,
-                              IN USHORT Port)
-{
-    PEHCI_EXTENSION EhciExtension = ehciExtension;
-    PULONG PortStatusReg;
-    EHCI_PORT_STATUS_CONTROL PortSC;
-
-    DPRINT("EHCI_RH_ClearFeaturePortPower: Port - %x\n", Port);
-    ASSERT(Port != 0);
-
-    PortStatusReg = &EhciExtension->OperationalRegs->PortControl[Port - 1].AsULONG;
-
-    PortSC.AsULONG = READ_REGISTER_ULONG(PortStatusReg);
-    PortSC.PortPower = 0;
-    WRITE_REGISTER_ULONG(PortStatusReg, PortSC.AsULONG);
-
-    return MP_STATUS_SUCCESS;
+    Extension->InterruptMask |= EHCI_STS_PORT_CHANGE;
+    EHCI_ApplyPortInterrupt(Extension);
 }
 
 VOID
-NTAPI
-EHCI_RH_PortResumeComplete(IN PVOID ehciExtension,
-                           IN PVOID Context)
+EHCI_RegisterRootHub(
+    _Out_ PUSBPORT_REGISTRATION_PACKET Packet)
 {
-    PEHCI_EXTENSION EhciExtension = ehciExtension;
-    PULONG PortStatusReg;
-    EHCI_PORT_STATUS_CONTROL PortSC;
-    PUSHORT Port = Context;
-
-    DPRINT("EHCI_RH_PortResumeComplete: *Port - %x\n", *Port);
-    ASSERT(Port != 0);
-
-    PortStatusReg = &EhciExtension->OperationalRegs->PortControl[*Port - 1].AsULONG;
-
-    PortSC.AsULONG = READ_REGISTER_ULONG(PortStatusReg);
-
-    PortSC.ConnectStatusChange = 0;
-    PortSC.PortEnableDisableChange = 0;
-    PortSC.OverCurrentChange = 0;
-    PortSC.ForcePortResume = 0;
-    PortSC.Suspend = 0;
-
-    WRITE_REGISTER_ULONG(PortStatusReg, PortSC.AsULONG);
-    READ_REGISTER_ULONG(PortStatusReg);
-
-    EhciExtension->SuspendPortBits |= 1 << (*Port - 1);
-}
-
-MPSTATUS
-NTAPI
-EHCI_RH_ClearFeaturePortSuspend(IN PVOID ehciExtension,
-                                IN USHORT Port)
-{
-    PEHCI_EXTENSION EhciExtension = ehciExtension;
-    PULONG PortStatusReg;
-    EHCI_PORT_STATUS_CONTROL PortSC;
-
-    DPRINT("EHCI_RH_ClearFeaturePortSuspend: Port - %x\n", Port);
-    ASSERT(Port != 0);
-
-    PortStatusReg = &EhciExtension->OperationalRegs->PortControl[Port - 1].AsULONG;
-    EhciExtension->ResetPortBits |= 1 << (Port - 1);
-
-    PortSC.AsULONG = READ_REGISTER_ULONG(PortStatusReg);
-    PortSC.ForcePortResume = 1;
-    WRITE_REGISTER_ULONG(PortStatusReg, PortSC.AsULONG);
-
-    RegPacket.UsbPortRequestAsyncCallback(EhciExtension,
-                                          50, // TimerValue
-                                          &Port,
-                                          sizeof(Port),
-                                          EHCI_RH_PortResumeComplete);
-
-    return MP_STATUS_SUCCESS;
-}
-
-MPSTATUS
-NTAPI
-EHCI_RH_ClearFeaturePortEnableChange(IN PVOID ehciExtension,
-                                     IN USHORT Port)
-{
-    PEHCI_EXTENSION EhciExtension = ehciExtension;
-    PULONG PortStatusReg;
-    EHCI_PORT_STATUS_CONTROL PortSC;
-
-    DPRINT("EHCI_RH_ClearFeaturePortEnableChange: Port - %p\n", Port);
-    ASSERT(Port != 0);
-
-    PortStatusReg = &EhciExtension->OperationalRegs->PortControl[Port - 1].AsULONG;
-
-    PortSC.AsULONG = READ_REGISTER_ULONG(PortStatusReg);
-
-    PortSC.ConnectStatusChange = 0;
-    PortSC.OverCurrentChange = 0;
-    PortSC.PortEnableDisableChange = 1;
-
-    WRITE_REGISTER_ULONG(PortStatusReg, PortSC.AsULONG);
-
-    return MP_STATUS_SUCCESS;
-}
-
-MPSTATUS
-NTAPI
-EHCI_RH_ClearFeaturePortConnectChange(IN PVOID ehciExtension,
-                                      IN USHORT Port)
-{
-    PEHCI_EXTENSION EhciExtension = ehciExtension;
-    PULONG PortStatusReg;
-    EHCI_PORT_STATUS_CONTROL PortSC;
-
-    DPRINT_RH("EHCI_RH_ClearFeaturePortConnectChange: Port - %x\n", Port);
-    ASSERT(Port != 0);
-
-    PortStatusReg = &EhciExtension->OperationalRegs->PortControl[Port - 1].AsULONG;
-
-    PortSC.AsULONG = READ_REGISTER_ULONG(PortStatusReg);
-
-    if (PortSC.ConnectStatusChange)
-    {
-        PortSC.ConnectStatusChange = 1;
-        PortSC.PortEnableDisableChange = 0;
-        PortSC.OverCurrentChange = 0;
-
-        WRITE_REGISTER_ULONG(PortStatusReg, PortSC.AsULONG);
-    }
-
-    EhciExtension->ConnectPortBits &= ~(1 << (Port - 1));
-
-    return MP_STATUS_SUCCESS;
-}
-
-MPSTATUS
-NTAPI
-EHCI_RH_ClearFeaturePortResetChange(IN PVOID ehciExtension,
-                                    IN USHORT Port)
-{
-    PEHCI_EXTENSION EhciExtension = ehciExtension;
-
-    DPRINT("EHCI_RH_ClearFeaturePortConnectChange: Port - %x\n", Port);
-    ASSERT(Port != 0);
-
-    EhciExtension->FinishResetPortBits &= ~(1 << (Port - 1));
-    return MP_STATUS_SUCCESS;
-}
-
-MPSTATUS
-NTAPI
-EHCI_RH_ClearFeaturePortSuspendChange(IN PVOID ehciExtension,
-                                      IN USHORT Port)
-{
-    PEHCI_EXTENSION EhciExtension = ehciExtension;
-
-    DPRINT("EHCI_RH_ClearFeaturePortSuspendChange: Port - %x\n", Port);
-    ASSERT(Port != 0);
-
-    EhciExtension->SuspendPortBits &= ~(1 << (Port - 1));
-    return MP_STATUS_SUCCESS;
-}
-
-MPSTATUS
-NTAPI
-EHCI_RH_ClearFeaturePortOvercurrentChange(IN PVOID ehciExtension,
-                                          IN USHORT Port)
-{
-    PEHCI_EXTENSION EhciExtension = ehciExtension;
-    PULONG PortStatusReg;
-    EHCI_PORT_STATUS_CONTROL PortSC;
-
-    DPRINT_RH("EHCI_RH_ClearFeaturePortOvercurrentChange: Port - %x\n", Port);
-    ASSERT(Port != 0);
-
-    PortStatusReg = &EhciExtension->OperationalRegs->PortControl[Port - 1].AsULONG;
-
-    PortSC.AsULONG = READ_REGISTER_ULONG(PortStatusReg);
-
-    PortSC.ConnectStatusChange = 0;
-    PortSC.PortEnableDisableChange = 0;
-    PortSC.OverCurrentChange = 1;
-
-    WRITE_REGISTER_ULONG(PortStatusReg, PortSC.AsULONG);
-
-    return MP_STATUS_SUCCESS;
-}
-
-VOID
-NTAPI
-EHCI_RH_DisableIrq(IN PVOID ehciExtension)
-{
-    PEHCI_EXTENSION EhciExtension = ehciExtension;
-    PULONG IntrStsReg;
-    EHCI_INTERRUPT_ENABLE IntrSts;
-
-    IntrStsReg = &EhciExtension->OperationalRegs->HcInterruptEnable.AsULONG;
-    IntrSts.AsULONG = READ_REGISTER_ULONG(IntrStsReg);
-
-    EhciExtension->InterruptMask.PortChangeInterrupt = 0;
-    IntrSts.PortChangeInterrupt = 0;
-
-    if (IntrSts.Interrupt)
-        WRITE_REGISTER_ULONG(IntrStsReg, IntrSts.AsULONG);
-}
-
-VOID
-NTAPI
-EHCI_RH_EnableIrq(IN PVOID ehciExtension)
-{
-    PEHCI_EXTENSION EhciExtension = ehciExtension;
-    PULONG IntrStsReg;
-    EHCI_INTERRUPT_ENABLE IntrSts;
-
-    IntrStsReg = &EhciExtension->OperationalRegs->HcInterruptEnable.AsULONG;
-    IntrSts.AsULONG = READ_REGISTER_ULONG(IntrStsReg);
-
-    EhciExtension->InterruptMask.PortChangeInterrupt = 1;
-    IntrSts.PortChangeInterrupt = 1;
-
-    if (IntrSts.Interrupt)
-        WRITE_REGISTER_ULONG(IntrStsReg, IntrSts.AsULONG);
+    Packet->RH_GetRootHubData = EHCI_RH_GetRootHubData;
+    Packet->RH_GetStatus = EHCI_RH_GetStatus;
+    Packet->RH_GetPortStatus = EHCI_RH_GetPortStatus;
+    Packet->RH_GetHubStatus = EHCI_RH_GetHubStatus;
+    Packet->RH_SetFeaturePortReset = EHCI_RH_SetFeaturePortReset;
+    Packet->RH_SetFeaturePortPower = EHCI_RH_SetFeaturePortPower;
+    Packet->RH_SetFeaturePortEnable = EHCI_RH_SetFeaturePortEnable;
+    Packet->RH_SetFeaturePortSuspend = EHCI_RH_SetFeaturePortSuspend;
+    Packet->RH_ClearFeaturePortEnable = EHCI_RH_ClearFeaturePortEnable;
+    Packet->RH_ClearFeaturePortPower = EHCI_RH_ClearFeaturePortPower;
+    Packet->RH_ClearFeaturePortSuspend = EHCI_RH_ClearFeaturePortSuspend;
+    Packet->RH_ClearFeaturePortEnableChange = EHCI_RH_ClearFeaturePortEnableChange;
+    Packet->RH_ClearFeaturePortConnectChange = EHCI_RH_ClearFeaturePortConnectChange;
+    Packet->RH_ClearFeaturePortResetChange = EHCI_RH_ClearFeaturePortResetChange;
+    Packet->RH_ClearFeaturePortSuspendChange = EHCI_RH_ClearFeaturePortSuspendChange;
+    Packet->RH_ClearFeaturePortOvercurrentChange = EHCI_RH_ClearFeaturePortOvercurrentChange;
+    Packet->RH_DisableIrq = EHCI_RH_DisableIrq;
+    Packet->RH_EnableIrq = EHCI_RH_EnableIrq;
+    Packet->RH_ChirpRootPort = EHCI_RH_ChirpRootPort;
 }
