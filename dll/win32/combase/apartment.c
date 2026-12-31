@@ -775,7 +775,16 @@ void apartment_leave(struct apartment *apt, BOOL wait)
 #ifdef __LIBERNT__
     /* The proxies are released with this apartment still usable */
     if (!hosting)
+    {
+        struct tlsdata *data = NtCurrentTeb()->ReservedForOle;
+        BOOL attached;
+
+        /* Releasing them needs an apartment, and a thread that only kept the MTA alive has none of its own */
+        attached = apt->multi_threaded && (data || SUCCEEDED(com_get_tlsdata(&data))) && apartment_attach_call_thread(data, apt);
         apartment_remove_user(wait);
+        if (attached)
+            apartment_detach_call_thread(data);
+    }
 #endif
     apartment_release(apt);
 }

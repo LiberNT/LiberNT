@@ -32,6 +32,9 @@ typedef enum _SLOT
     FactorySlot,
     FactoryHeldSlot,
     FactoryReleasedSlot,
+    FactoryWinRtSlot,
+    FactoryThreadExitSlot,
+    FactoryMtaUsageSlot,
     SlotCount
 } SLOT;
 
@@ -174,6 +177,9 @@ static void RunServer(void)
     MarshalToSlot(FactorySlot, &PlainObject, &IID_IClassFactory);
     MarshalToSlot(FactoryHeldSlot, &PlainObject, &IID_IClassFactory);
     MarshalToSlot(FactoryReleasedSlot, &PlainObject, &IID_IClassFactory);
+    MarshalToSlot(FactoryWinRtSlot, &PlainObject, &IID_IClassFactory);
+    MarshalToSlot(FactoryThreadExitSlot, &PlainObject, &IID_IClassFactory);
+    MarshalToSlot(FactoryMtaUsageSlot, &PlainObject, &IID_IClassFactory);
     SetEvent(Ready);
     WaitForSingleObject(Quit, INFINITE);
 }
@@ -458,6 +464,72 @@ static void TestLastUninitialize(void)
         ok_long(IPersist_Release(Second), 0);
 }
 
+/* The thread keeps the MTA alive besides its own apartment from here on */
+static void UseWinRt(void)
+{
+    HRESULT (WINAPI *pWindowsCreateString)(PCWSTR, UINT32, HANDLE *);
+    HRESULT (WINAPI *pWindowsDeleteString)(HANDLE);
+    HRESULT (WINAPI *pRoGetActivationFactory)(HANDLE, REFIID, void **);
+    HMODULE Combase = GetModuleHandleW(L"combase");
+    IUnknown *Factory = NULL;
+    HANDLE Name = NULL;
+
+    pWindowsCreateString = (void *)GetProcAddress(Combase, "WindowsCreateString");
+    pWindowsDeleteString = (void *)GetProcAddress(Combase, "WindowsDeleteString");
+    pRoGetActivationFactory = (void *)GetProcAddress(Combase, "RoGetActivationFactory");
+    if (!pWindowsCreateString || !pWindowsDeleteString || !pRoGetActivationFactory)
+    {
+        skip("No Windows Runtime functions\n");
+        return;
+    }
+    ok_hex(pWindowsCreateString(L"LiberNT.No.Such.Class", 21, &Name), S_OK);
+    ok(FAILED(pRoGetActivationFactory(Name, &IID_IUnknown, (void **)&Factory)), "The class exists\n");
+    ok_hex(pWindowsDeleteString(Name), S_OK);
+}
+
+static DWORD WINAPI LastUserThread(PVOID Parameter)
+{
+    SLOT Slot = *(SLOT *)Parameter;
+    CO_MTA_USAGE_COOKIE Cookie = NULL;
+    IClassFactory *Factory = NULL;
+    IPersist *Object = NULL;
+
+    if (Slot == FactoryMtaUsageSlot)
+    {
+        ok_hex(CoIncrementMTAUsage(&Cookie), S_OK);
+    }
+    else
+    {
+        ok_hex(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED), S_OK);
+        UseWinRt();
+    }
+    ok_hex(UnmarshalSlot(Slot, KEEP_FLAGS, &IID_IClassFactory, (void **)&Factory), S_OK);
+    if (Factory)
+    {
+        ok_hex(IClassFactory_CreateInstance(Factory, NULL, &IID_IPersist, (void **)&Object), S_OK);
+        ok(Object != NULL, "No object\n");
+        IClassFactory_Release(Factory);
+    }
+    /* The object stays referenced on purpose */
+    if (Slot == FactoryWinRtSlot)
+        CoUninitialize();
+    else if (Slot == FactoryMtaUsageSlot)
+        ok_hex(CoDecrementMTAUsage(Cookie), S_OK);
+    return 0;
+}
+
+/* The last use of COM in the process is one of the MTA, by a thread that is not in it */
+static void TestLastUser(SLOT Slot)
+{
+    HANDLE Thread;
+
+    ResetEvent(Released);
+    Thread = CreateThread(NULL, 0, LastUserThread, &Slot, 0, NULL);
+    ok_long(WaitForSingleObject(Thread, GUARD_MS), WAIT_OBJECT_0);
+    CloseHandle(Thread);
+    ok(WaitForSingleObject(Released, 5000) == WAIT_OBJECT_0, "Slot %d: the server object is still referenced\n", Slot);
+}
+
 START_TEST(FreeThreadedProxy)
 {
     WCHAR Name[64], Path[MAX_PATH], Command[MAX_PATH + 64];
@@ -502,6 +574,9 @@ START_TEST(FreeThreadedProxy)
     {
         RunClient();
         TestLastUninitialize();
+        TestLastUser(FactoryWinRtSlot);
+        TestLastUser(FactoryThreadExitSlot);
+        TestLastUser(FactoryMtaUsageSlot);
     }
     SetEvent(Quit);
     winetest_wait_child_process(Process.hProcess);

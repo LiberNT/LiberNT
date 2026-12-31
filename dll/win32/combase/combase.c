@@ -4273,7 +4273,10 @@ static void com_cleanup_tlsdata(void)
 
     if (tlsdata->apt)
 #ifdef __LIBERNT__
+    {
         apartment_leave(tlsdata->apt, FALSE, tlsdata->hosting);
+        tlsdata->apt = NULL;
+    }
 #else
         apartment_leave(tlsdata->apt, FALSE);
 #endif
