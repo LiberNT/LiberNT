@@ -1,7 +1,12 @@
 /*
- * PROJECT:     LiberNT Winsock helper for TCP/IP
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     What the socket provider asks about TCP, UDP and raw IP sockets: addresses, options and control codes
+ * COPYRIGHT:   See COPYING in the top level directory
+ * PROJECT:     ReactOS WinSock Helper DLL for TCP/IP
+ * FILE:        wshtcpip.c
+ * PURPOSE:     DLL entry
+ * PROGRAMMERS: Casper S. Hornstrup (chorns@users.sourceforge.net)
+ *              Ahmed ARIF (arif.ing@outlook.com)
+ * REVISIONS:
+ *   CSH 01/09-2000 Created
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
