@@ -435,9 +435,11 @@ GetWindowsDirectoryA(LPSTR lpBuffer, UINT uSize)
 static BOOLEAN
 BasepHasWow64Directory(VOID)
 {
-    BOOL Wow64 = FALSE;
+    BOOL Wow64 = sizeof(PVOID) > sizeof(ULONG);
 
-    if (sizeof(PVOID) > sizeof(ULONG) || (IsWow64Process(NtCurrentProcess(), &Wow64) && Wow64))
+    if (!Wow64 && !IsWow64Process(NtCurrentProcess(), &Wow64))
+        Wow64 = FALSE;
+    if (Wow64)
         return TRUE;
     SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
     return FALSE;
