@@ -38,7 +38,7 @@ def unescape(token, variables=None):
     i = 0
     while i < len(token):
         if token[i] == '$' and i + 1 < len(token):
-            match = VAR_RE.match(token, i) if variables else None
+            match = VAR_RE.match(token, i) if variables is not None else None
             name = (match.group(1) or match.group(2)) if match else None
             if match and name in variables:
                 out.append(variables[name])
@@ -139,11 +139,7 @@ class Graph:
         return any(out in self.default_nodes for out in edge.outs)
 
     def path(self, token):
-        workdir = self.globals.get('cmake_ninja_workdir')
-        if workdir is None:
-            workdir = self.build_dir + '/'
-        else:
-            workdir = unescape(workdir, self.globals)
+        workdir = self.globals.get('cmake_ninja_workdir', self.build_dir + '/')
         token = unescape(token, {'cmake_ninja_workdir': workdir})
         if not os.path.isabs(token):
             token = os.path.join(self.build_dir, token)
@@ -162,7 +158,8 @@ class Graph:
                 raise DepcheckError('cannot read %s: %s' % (filename, error.strerror))
             self.warnings.append('cannot read included %s: %s' % (filename, error.strerror))
             return
-        text = re.sub(r'\$\r?\n[ \t]*', '', text).replace('\r\n', '\n')
+        text = re.sub(r'(?m)^[ \t]*#[^\n]*|(?<!\$)((?:\$\$)*)\$\r?\n[ \t]*(#?)',
+                      lambda match: (match.group(1) or '') + (match.group(2) or ''), text).replace('\r\n', '\n')
         current = None
         for number, line in enumerate(text.split('\n'), 1):
             if not line or line.startswith('#'):
@@ -513,9 +510,9 @@ def compiler_reads(graph, edge, tmpdir, index, timeout):
 
 def target_of(obj, build_dir):
     rel = os.path.relpath(obj, build_dir)
-    match = re.search(r'(.*?)/?CMakeFiles/([^/]+)\.dir/', rel)
+    match = re.search(r'(.*?)/?CMakeFiles/([^/]+)\.dir/', rel.replace(os.sep, '/'))
     if match:
-        return match.group(2), match.group(1) or '.'
+        return match.group(2), match.group(1).replace('/', os.sep) or '.'
     return rel, os.path.dirname(rel)
 
 
@@ -525,7 +522,7 @@ def owners_of(graph):
         if edge.rule != 'phony':
             continue
         for out in edge.outs:
-            match = re.search(r'(?:^|/)CMakeFiles/([^/]+)$', os.path.relpath(out, graph.build_dir))
+            match = re.search(r'(?:^|/)CMakeFiles/([^/]+)$', os.path.relpath(out, graph.build_dir).replace(os.sep, '/'))
             if match:
                 for dep in edge.ins + edge.implicit_ins:
                     owner[dep].add(match.group(1))
@@ -796,11 +793,12 @@ def self_test():
                          'build gen/gen.h: gen\n'
                          'build gen/CMakeFiles/genhdr: phony gen/gen.h\n'
                          'build genhdr: phony gen/CMakeFiles/genhdr\n'
-                         'build lib/CMakeFiles/a.dir/a.c.obj: C_COMPILER__x %s/lib/a.c\n  INCLUDES = -I%s/gen\n'
-                         'build lib/CMakeFiles/b.dir/b.c.obj: C_COMPILER__x %s/lib/b.c || gen/CMakeFiles/genhdr\n  INCLUDES = -I%s/gen\n'
+                         'build lib/CMakeFiles/a.dir/a.c.obj: C_COMPILER__x %s/lib/a.c\n  INCLUDES = -I%s\n'
+                         'build lib/CMakeFiles/b.dir/b.c.obj: C_COMPILER__x %s/lib/b.c || gen/CMakeFiles/genhdr\n  INCLUDES = -I%s\n'
                          'build lib/CMakeFiles/r.dir/r.rc.res: RC_COMPILER__x %s/lib/r.rc\n'
                          'build broken line without separator\n'
-                         % (source, build, source, build, source))
+                         % (source, shlex.quote(build.replace(os.sep, '/') + '/gen'),
+                            source, shlex.quote(build.replace(os.sep, '/') + '/gen'), source))
         result = analyze(build, source, 'static', 1, False, 10)
         gaps = {key[0]: set(files) for key, files in result['gaps'].items()}
         depfile_result = analyze(build, source, 'depfiles', 1, False, 10) if shutil.which('ninja') else None
@@ -885,4 +883,3 @@ def main():
 
 if __name__ == '__main__':
     sys.exit(main())
-
