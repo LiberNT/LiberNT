@@ -1395,7 +1395,6 @@ USBPORT_StartDevice(IN PDEVICE_OBJECT FdoDevice,
     FdoExtension->IsrDpcRundownState = USBPORT_ISR_DPC_RUNDOWN_STOPPING;
     FdoExtension->IdleLockCounter = -1;
     FdoExtension->BadRequestLockCounter = -1;
-    FdoExtension->ChirpRootPortLock = -1;
 
     FdoExtension->UsbAddressBitMap[0] = 1;
     FdoExtension->UsbAddressBitMap[1] = 0;

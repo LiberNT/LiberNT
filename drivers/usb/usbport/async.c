@@ -71,7 +71,6 @@ USBPORT_AsyncCallbackDpc(
     UNREFERENCED_PARAMETER(SystemArgument1);
     UNREFERENCED_PARAMETER(SystemArgument2);
 
-    /* TODO: roothub.c does not hold this lock yet when it calls the miniport */
     KeAcquireSpinLockAtDpcLevel(&FdoExtension->RootHubSpinLock);
     Request->CallbackFunction(FdoExtension->MiniPortExt, &Request->CallbackContext);
     KeReleaseSpinLockFromDpcLevel(&FdoExtension->RootHubSpinLock);
