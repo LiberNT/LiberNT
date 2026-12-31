@@ -60,6 +60,7 @@ public:
     size_t WantAhead(const std::vector<std::string> &Urls);
     bool FetchNextAhead();
     void DropAhead();
+    bool Waiting(const std::string &Url);
     bool FindImage(const std::string &Url, Image &Found);
     void AddImage(const std::string &Url, const Image &Decoded);
     Image LoadImageData(const std::string &Url);

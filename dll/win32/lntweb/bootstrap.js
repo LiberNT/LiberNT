@@ -6195,6 +6195,20 @@
             if (names.length > 1)
                 N.fetchAhead(...names);
         };
+        /* TODO: an async script of a browser page also runs in its turn, not as soon as it is there */
+        const runsLater = script => isModule(script) || script.hasAttribute("src") &&
+                                    (script.hasAttribute("async") ? browserPage : script.hasAttribute("defer"));
+        /* Shows what there is of the page while its scripts are still loading or running */
+        const showPage = () => {
+            if (!browserPage || !document.body || ![...document.body.children].some(el => !/^(?:script|style|link|noscript|template)$/.test(el.localName)))
+                return false;
+            N.show();
+            return true;
+        };
+        const waitsForFile = script => {
+            const src = browserPage && !runsLater(script) && script.getAttribute("src"), name = src && resolve(src);
+            return !!name && /^https?:/i.test(name) && N.waiting(name);
+        };
         const runScriptBody = (script, afterParse) => {
             ranScripts.add(script);
             if (script.hasAttribute("for") && script.hasAttribute("event")) {
@@ -6231,13 +6245,17 @@
                 return;
             const src = script.getAttribute("src");
             const name = src ? resolve(src) : pageUrl.href;
+            if (browserPage && afterParse && runsLater(script)) {
+                afterParse.push({ script, code: src ? undefined : script.textContent, name });
+                return true;
+            }
             const code = src ? (name ? scriptText(name) : null) : script.textContent;
             if (code == null) {
                 N.report("script not loaded: " + src);
                 scriptEvent(script, "error");
                 return;
             }
-            if (afterParse && (module || src && script.hasAttribute("defer") && !script.hasAttribute("async"))) {
+            if (afterParse && runsLater(script)) {
                 scriptStates.set(script, "loaded");
                 afterParse.push({ script, code, name });
                 return true;
@@ -9306,6 +9324,7 @@
                 installDocumentMode();
             N.limitScripts();
             const parserList = [...document.querySelectorAll("script")], afterParse = [];
+            let shown = false;
             for (const script of parserList)
                 parserScripts.add(script);
             if (browserPage)
@@ -9322,8 +9341,11 @@
                         node.parentNode.removeChild(next);
                     hidden.push([node.parentNode, rest]);
                 }
-                try { runScript(script, afterParse); }
-                finally {
+                try {
+                    if (!shown && waitsForFile(script))
+                        shown = showPage();
+                    runScript(script, afterParse);
+                } finally {
                     for (const [parent, rest] of hidden)
                         for (const next of rest)
                             parent.appendChild(next);
@@ -9337,8 +9359,16 @@
             current = null;
             parsing = false;
             scriptsStarted = true;
-            for (const { script, code, name } of afterParse) {
+            showPage();
+            for (const { script, code: known, name } of afterParse) {
+                const code = known !== undefined ? known : name ? scriptText(name) : null;
                 scriptStates.set(script, "interactive");
+                if (code === null) {
+                    N.report("script not loaded: " + script.getAttribute("src"));
+                    scriptEvent(script, "error");
+                    completeScript(script, false);
+                    continue;
+                }
                 try { executeText(script, code, name); }
                 finally { completeScript(script, false); }
             }

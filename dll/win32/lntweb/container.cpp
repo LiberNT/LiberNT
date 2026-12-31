@@ -514,6 +514,15 @@ Resources::Fetch(const std::string &Url, std::string &Data)
 }
 
 /* The number of files that were not asked for before */
+bool
+Resources::Waiting(const std::string &Url)
+{
+    AcquireSRWLockShared(&m_Lock);
+    bool Result = !m_Data.count(Url) && !m_Failed.count(Url);
+    ReleaseSRWLockShared(&m_Lock);
+    return Result;
+}
+
 size_t
 Resources::WantAhead(const std::vector<std::string> &Urls)
 {

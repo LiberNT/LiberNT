@@ -791,6 +791,21 @@ Run(JSContext *Context, const char *Code)
     Eval(Context, Code, strlen(Code), "test");
 }
 
+/* Notes what the page looks like when it is shown */
+static JSValue
+NativeShow(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    Run(Context, "(globalThis.shows = globalThis.shows || []).push([...document.body.children].map(e => e.id).filter(i => i).join('')"
+                 " + ':' + (globalThis.ran || []).join(''))");
+    return JS_UNDEFINED;
+}
+
+static JSValue
+NativeWaiting(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    return JS_NewBool(Context, true);
+}
+
 static JSContext *
 Open(JSRuntime **Runtime, const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
@@ -837,6 +852,8 @@ Open(JSRuntime **Runtime, const char *Library, size_t LibraryLength, const char 
     JS_SetPropertyStr(Context, Native, "font", JS_NewCFunction(Context, NativeFont, "font", 3));
     JS_SetPropertyStr(Context, Native, "fontBytes", JS_NewCFunction(Context, NativeFontBytes, "fontBytes", 1));
     JS_SetPropertyStr(Context, Native, "fontsLoading", JS_NewCFunction(Context, NativeFontsLoading, "fontsLoading", 0));
+    JS_SetPropertyStr(Context, Native, "show", JS_NewCFunction(Context, NativeShow, "show", 0));
+    JS_SetPropertyStr(Context, Native, "waiting", JS_NewCFunction(Context, NativeWaiting, "waiting", 1));
     JS_SetPropertyStr(Context, Native, "measure", JS_NewCFunction(Context, NativeMeasure, "measure", 0));
     JS_SetPropertyStr(Context, Native, "layout", JS_NewCFunction(Context, NativeLayout, "layout", 0));
     JS_SetPropertyStr(Context, Native, "box", JS_NewCFunction(Context, NativeBox, "box", 1));
@@ -2736,6 +2753,38 @@ TestTagProperties(const char *Library, size_t LibraryLength, const char *Bootstr
     Close(Runtime, Context);
 }
 
+/* A page is shown while a script file that holds it up is loading, and before the scripts that run after it */
+static void
+TestShownEarly(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+#define FILE_SCRIPT(Kind, Query) "<script " Kind " src='https://portal.example/js/run.js?" Query "'></script>"
+    static const struct { const char *Page, *Expected; bool Browser; } Pages[] =
+    {
+        { "<script>var ran = []</script>" FILE_SCRIPT("", "0") "</head><body><p id=a>a</p>" FILE_SCRIPT("", "1") "<p id=b>b</p>"
+          FILE_SCRIPT("defer", "2") FILE_SCRIPT("async", "3") FILE_SCRIPT("", "4") "<p id=c>c</p><script>ran.push('i')</script></body>",
+          "a:1|abc:123i -> 123i56", true },
+        { "<script>var ran = []</script></head><body><script type=module>ran.push('m')</script><p id=a>a</p></body>", "a: -> m", true },
+        { "<script>var ran = []</script></head><body><script>document.write('<p id=w>w</p>')</script></body>", "w: -> ", true },
+        { "<script>var ran = []</script></head><body><script>ran.push('s')</script></body>", " -> s", true },
+        { "<script>var ran = []</script></head><body><p id=a>a</p>" FILE_SCRIPT("", "1") "</body>", " -> 1", false },
+    };
+
+    for (size_t Index = 0; Index < sizeof(Pages) / sizeof(Pages[0]); Index++)
+    {
+        JSRuntime *Runtime;
+        JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+        char Html[2048], *Value;
+
+        snprintf(Html, sizeof(Html), "<!DOCTYPE html><html><head>%s</html>", Pages[Index].Page);
+        LoadPage(Runtime, Context, Html, "https://portal.example/", Pages[Index].Browser);
+        Value = Query(Context, "(globalThis.shows || []).join('|') + ' -> ' + ran.join('')");
+        CHECK(strcmp(Value, Pages[Index].Expected) == 0, "page %d was shown at %s", (int)Index, Value);
+        free(Value);
+        Close(Runtime, Context);
+    }
+#undef FILE_SCRIPT
+}
+
 /* A page that is written in parts is the same as one that is written as a whole, whatever has changed. The page
    with the namespace of a picture is written as a whole. */
 static void
@@ -3735,6 +3784,7 @@ main(int argc, char **argv)
     TestMediaQueries(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestFrames(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestTagProperties(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestShownEarly(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestPageParts(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestPageSelectors(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestElementProperties(Library, LibraryLength, Bootstrap, BootstrapLength);

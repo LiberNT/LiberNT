@@ -165,6 +165,7 @@ public:
     std::string MeasuredHtml;
     bool MeasuredLast = false;
     bool NewPictures = false;
+    bool Shown = false;
     unsigned FontChanges = 0;
     size_t MeasuredFonts = 0;
     MeasuredPage<LoadResult> Measured;
@@ -172,6 +173,7 @@ public:
     DocumentInfo Info;
 
     void Measure();
+    void Draw();
     void StartPictures();
 
     bool Stopped() const { return Stopping != 0; }
@@ -1678,6 +1680,23 @@ NativeMeasure(JSContext *Context, JSValueConst, int, JSValueConst *)
     return Pair;
 }
 
+static JSValue
+NativeShow(JSContext *Context, JSValueConst, int, JSValueConst *)
+{
+    Script *Self = Owner(Context);
+
+    if (!Self->Stopped())
+        Self->Draw();
+    Restart(Self);
+    return JS_UNDEFINED;
+}
+
+static JSValue
+NativeWaiting(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    return JS_NewBool(Context, Count > 0 && Owner(Context)->Cache->Waiting(ToString(Context, Arguments[0])));
+}
+
 /* The scroll position of the last layout and whether a script asked for it, null while a newer one is on its way */
 static JSValue
 NativeLayout(JSContext *Context, JSValueConst, int, JSValueConst *)
@@ -2239,6 +2258,8 @@ Script::Install()
         { "fontBytes", NativeFontBytes, 1 },
         { "fontsLoading", NativeFontsLoading, 0 },
         { "measure", NativeMeasure, 0 },
+        { "show", NativeShow, 0 },
+        { "waiting", NativeWaiting, 1 },
         { "imageSize", NativeImageSize, 1 },
         { "loadImage", NativeLoadImage, 2 },
         { "layout", NativeLayout, 0 },
@@ -2708,16 +2729,19 @@ Script::Render(bool First)
 }
 
 void
+Script::Draw()
+{
+    ULONGLONG Start = GetTickCount64();
+
+    Render(!Shown);
+    Shown = true;
+    Pace.Finish(Start, GetTickCount64());
+}
+
+void
 Script::Run()
 {
     bool Loaded = false;
-    auto Draw = [this](bool First)
-    {
-        ULONGLONG Start = GetTickCount64();
-
-        Render(First);
-        Pace.Finish(Start, GetTickCount64());
-    };
 
     Runtime = JS_NewRuntime();
     if (Runtime)
@@ -2791,7 +2815,7 @@ Script::Run()
         DrainJobs();
         Task.Stop();
         if (!Stopping)
-            Draw(true);
+            Draw();
     }
 
     while (Loaded && !Stopping)
@@ -2852,7 +2876,7 @@ Script::Run()
         Task.Stop();
         InTask = false;
         if (!Stopping && Dirty && GetTickCount64() >= Pace.Due())
-            Draw(false);
+            Draw();
     }
 
     AcquireSRWLockExclusive(&Requests->Lock);
