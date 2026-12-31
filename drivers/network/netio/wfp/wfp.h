@@ -141,6 +141,10 @@ typedef struct _WFP_FLOW
     BOOLEAN Loopback;
     BOOLEAN SendEnded;
     BOOLEAN ReceiveEnded;
+    BOOLEAN Ipv6;
+    UCHAR LocalAddressV6[16];
+    UCHAR RemoteAddressV6[16];
+    ULONG Generation;
     LIST_ENTRY Contexts;
 } WFP_FLOW, *PWFP_FLOW;
 
@@ -181,6 +185,7 @@ extern const ULONG WfpLayerCount;
 extern KSPIN_LOCK WfpLock;
 extern LIST_ENTRY WfpCallouts;
 extern LONG WfpLayerFilters[WFP_MAX_LAYERS];
+extern LONG WfpPolicyGeneration;
 extern NDIS_HANDLE WfpNblPool;
 
 VOID
@@ -214,6 +219,28 @@ WfpClassify(
     _In_opt_ PWFP_LAYER_DATA_ROUTINE LayerDataRoutine,
     _In_opt_ PVOID LayerDataContext,
     _Out_ FWPS_CLASSIFY_OUT0 *ClassifyOut);
+
+VOID
+WfpCollectAllowed(
+    _In_ BOOLEAN Collect);
+
+VOID
+WfpRecordEvent(
+    _In_ BOOLEAN Allowed,
+    _In_ UINT16 LayerId,
+    _In_reads_(ValueCount) const FWPS_INCOMING_VALUE0 *Values,
+    _In_ ULONG ValueCount,
+    _In_opt_ const FWP_BYTE_BLOB *AppId,
+    _In_opt_ PSID UserId,
+    _In_opt_ HANDLE ProcessId,
+    _In_ UINT64 FilterId);
+
+NTSTATUS
+WfpReadNetEvents(
+    _In_ ULONG Kind,
+    _Out_writes_bytes_(Capacity) PWFP_IOCTL_NET_EVENTS Events,
+    _In_ ULONG Capacity,
+    _Out_ PULONG_PTR Information);
 
 VOID
 WfpClassifyInjected(

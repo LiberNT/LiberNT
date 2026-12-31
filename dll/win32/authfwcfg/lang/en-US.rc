@@ -1,0 +1,21 @@
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+STRINGTABLE
+BEGIN
+    IDS_HLP_SET "Sets firewall settings.\n"
+    IDS_HLP_SHOW "Displays firewall settings.\n"
+    IDS_HLP_ADD "Adds a firewall rule.\n"
+    IDS_HLP_DELETE "Deletes a firewall rule.\n"
+    IDS_HLP_PROFILE_SET "Sets the settings of a profile.\n"
+    IDS_HLP_PROFILE_SET_EX "Usage: set allprofiles|domainprofile|privateprofile|publicprofile|currentprofile\n           state on|off\n           firewallpolicy blockinbound|blockinboundalways|allowinbound,allowoutbound|blockoutbound\n           logging allowedconnections|droppedconnections enable|disable|notconfigured\n           logging filename <path>\n           logging maxfilesize 1-32767\n"
+    IDS_HLP_PROFILE_SHOW "Displays the settings of a profile.\n"
+    IDS_HLP_PROFILE_SHOW_EX "Usage: show allprofiles|domainprofile|privateprofile|publicprofile|currentprofile [logging]\n"
+    IDS_HLP_RESET "Restores the default profile settings and removes every rule.\n"
+    IDS_HLP_RESET_EX "Usage: reset\n"
+    IDS_HLP_RULE_ADD "Adds an inbound or outbound firewall rule.\n"
+    IDS_HLP_RULE_ADD_EX "Usage: add rule name=<name> dir=in|out action=allow|block\n           [program=<path>] [protocol=tcp|udp|any|<number>]\n           [localport=<ports>] [remoteport=<ports>]\n           [localip=<addresses>] [remoteip=<addresses>]\n           [profile=domain,private,public|any] [enable=yes|no]\n"
+    IDS_HLP_RULE_DELETE "Deletes the rules that have a name.\n"
+    IDS_HLP_RULE_DELETE_EX "Usage: delete rule name=<name>\n"
+    IDS_HLP_RULE_SHOW "Displays firewall rules.\n"
+    IDS_HLP_RULE_SHOW_EX "Usage: show rule name=<name>|all\n"
+END

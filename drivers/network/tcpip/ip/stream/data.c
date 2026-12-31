@@ -22,7 +22,15 @@ LibTCPWfpEstablish(PCONNECTION_ENDPOINT Connection, PTCP_PCB pcb, BOOLEAN Outbou
 {
     WFP_SHIM_FLOW Flow;
 
-    if (!WfpShimStreamActive())
+    if (Connection->AddressFile)
+        pcb->wfp_process = Connection->AddressFile->ProcessId;
+    pcb->wfp_endpoint = Connection->WfpEndpointId;
+    pcb->wfp_outbound = Outbound;
+    if (!Outbound)
+        pcb->wfp_generation = WfpShimPolicyGeneration();
+
+    /* TODO: the flow established and stream layers of IPv6 */
+    if (!WfpShimStreamActive() || IP_IS_V6(&pcb->remote_ip))
         return;
 
     RtlZeroMemory(&Flow, sizeof(Flow));
@@ -41,6 +49,47 @@ LibTCPWfpEstablish(PCONNECTION_ENDPOINT Connection, PTCP_PCB pcb, BOOLEAN Outbou
     WfpShimEstablishFlow(&Flow);
 }
 
+/* TODO: reauthorize the extra subflows of a multipath connection */
+int
+LibTCPWfpPermitted(const struct tcp_pcb *Pcb)
+{
+    PTCP_PCB pcb = (PTCP_PCB)Pcb;
+    PIP_INTERFACE Interface;
+    struct netif *netif;
+    WFP_SHIM_FLOW Flow;
+
+    if (!pcb || pcb->state < ESTABLISHED || !pcb->wfp_process)
+        return TRUE;
+
+    RtlZeroMemory(&Flow, sizeof(Flow));
+    Flow.Outbound = pcb->wfp_outbound;
+    Flow.Protocol = IPPROTO_TCP;
+    if (IP_IS_V6(&pcb->remote_ip))
+    {
+        Flow.Ipv6 = TRUE;
+        RtlCopyMemory(Flow.LocalAddressV6, ip_2_ip6(&pcb->local_ip)->addr, sizeof(Flow.LocalAddressV6));
+        RtlCopyMemory(Flow.RemoteAddressV6, ip_2_ip6(&pcb->remote_ip)->addr, sizeof(Flow.RemoteAddressV6));
+        Flow.Loopback = ip6_addr_isloopback(ip_2_ip6(&pcb->remote_ip)) ||
+                        RtlEqualMemory(Flow.LocalAddressV6, Flow.RemoteAddressV6, sizeof(Flow.LocalAddressV6));
+    }
+    else
+    {
+        Flow.LocalAddress = lwip_ntohl(ip4_addr_get_u32(ip_2_ip4(&pcb->local_ip)));
+        Flow.RemoteAddress = lwip_ntohl(ip4_addr_get_u32(ip_2_ip4(&pcb->remote_ip)));
+        Flow.Loopback = (Flow.RemoteAddress >> 24) == IP_LOOPBACKNET || Flow.RemoteAddress == Flow.LocalAddress;
+    }
+    Flow.LocalPort = pcb->local_port;
+    Flow.RemotePort = pcb->remote_port;
+    Flow.InterfaceType = Flow.Loopback ? IF_TYPE_SOFTWARE_LOOPBACK : IF_TYPE_ETHERNET_CSMACD;
+    Flow.ProcessId = pcb->wfp_process;
+    netif = ip_route(&pcb->local_ip, &pcb->remote_ip);
+    if (netif && (Interface = netif->state))
+        Flow.InterfaceIndex = Interface->Index;
+    Flow.EndpointId = pcb->wfp_endpoint;
+
+    return WfpShimReauthorizeConnection(&Flow, (PULONG)&pcb->wfp_generation);
+}
+
 err_t
 LibTCPWfpInPacket(PTCP_PCB pcb, struct tcp_hdr *hdr)
 {
@@ -49,18 +98,31 @@ LibTCPWfpInPacket(PTCP_PCB pcb, struct tcp_hdr *hdr)
     PIP_INTERFACE Interface;
     WFP_SHIM_FLOW Flow;
 
-    if (pcb->state != LISTEN || (TCPH_FLAGS(hdr) & (TCP_SYN | TCP_ACK)) != TCP_SYN ||
-        ip_current_is_v6() || !Connection)
+    if (pcb->state != LISTEN)
+        return LibTCPWfpPermitted(pcb) ? ERR_OK : ERR_ABRT;
+    if ((TCPH_FLAGS(hdr) & (TCP_SYN | TCP_ACK)) != TCP_SYN || !Connection)
         return ERR_OK;
 
     RtlZeroMemory(&Flow, sizeof(Flow));
     Flow.EndpointId = Connection->WfpEndpointId;
     Flow.Protocol = IPPROTO_TCP;
-    Flow.LocalAddress = lwip_ntohl(ip4_addr_get_u32(ip4_current_dest_addr()));
-    Flow.RemoteAddress = lwip_ntohl(ip4_addr_get_u32(ip4_current_src_addr()));
+    if (ip_current_is_v6())
+    {
+        C_ASSERT(sizeof(Flow.LocalAddressV6) == sizeof(ip6_current_dest_addr()->addr));
+        Flow.Ipv6 = TRUE;
+        RtlCopyMemory(Flow.LocalAddressV6, ip6_current_dest_addr()->addr, sizeof(Flow.LocalAddressV6));
+        RtlCopyMemory(Flow.RemoteAddressV6, ip6_current_src_addr()->addr, sizeof(Flow.RemoteAddressV6));
+        Flow.Loopback = ip6_addr_isloopback(ip6_current_src_addr()) ||
+                        RtlEqualMemory(Flow.LocalAddressV6, Flow.RemoteAddressV6, sizeof(Flow.LocalAddressV6));
+    }
+    else
+    {
+        Flow.LocalAddress = lwip_ntohl(ip4_addr_get_u32(ip4_current_dest_addr()));
+        Flow.RemoteAddress = lwip_ntohl(ip4_addr_get_u32(ip4_current_src_addr()));
+        Flow.Loopback = (Flow.RemoteAddress >> 24) == IP_LOOPBACKNET || Flow.RemoteAddress == Flow.LocalAddress;
+    }
     Flow.LocalPort = hdr->dest;
     Flow.RemotePort = hdr->src;
-    Flow.Loopback = (Flow.RemoteAddress >> 24) == IP_LOOPBACKNET || Flow.RemoteAddress == Flow.LocalAddress;
     Flow.InterfaceType = Flow.Loopback ? IF_TYPE_SOFTWARE_LOOPBACK : IF_TYPE_ETHERNET_CSMACD;
     if (netif && (Interface = netif->state))
         Flow.InterfaceIndex = Interface->Index;

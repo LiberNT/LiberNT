@@ -202,6 +202,26 @@ ValidateLocal(PIP_ADDRESS Local)
     return STATUS_SUCCESS;
 }
 
+static BOOLEAN
+AuthorizeBind(PADDRESS_FILE File, USHORT Requested)
+{
+    WFP_SHIM_ENDPOINT Endpoint = {0};
+
+    if (File->Address.Type != IP_ADDRESS_V4 && !File->DualStack)
+        return TRUE;
+    ASSERT(File->Raw || File->Port);
+    Endpoint.EndpointId = File->WfpEndpointId;
+    Endpoint.WildcardAddress = AddrIsUnspecified(&File->Address);
+    Endpoint.WildcardPort = !Requested;
+    Endpoint.Raw = File->Raw;
+    Endpoint.Protocol = (UCHAR)File->Protocol;
+    Endpoint.LocalAddress = DN2H(File->Address.Address.IPv4Address);
+    Endpoint.LocalPort = WN2H(File->Raw ? Requested : File->Port);
+    Endpoint.InterfaceType = (Endpoint.LocalAddress >> 24) == 127 ? IF_TYPE_SOFTWARE_LOOPBACK : IF_TYPE_ETHERNET_CSMACD;
+    Endpoint.ProcessId = File->ProcessId;
+    return WfpShimAuthorizeBind(&Endpoint);
+}
+
 static NTSTATUS
 BindTransport(PINET_BINDING Binding, USHORT Requested)
 {
@@ -213,6 +233,8 @@ BindTransport(PINET_BINDING Binding, USHORT Requested)
     {
         if (V6)
             return STATUS_NOT_SUPPORTED;
+        if (!AuthorizeBind(File, Requested))
+            return STATUS_ACCESS_DENIED;
         File->Send = File->Protocol == IPPROTO_ICMP ? ICMPSendDatagram : RawIPSendDatagram;
         File->HeaderIncl = File->Protocol == IPPROTO_RAW;
         return STATUS_SUCCESS;
@@ -220,6 +242,8 @@ BindTransport(PINET_BINDING Binding, USHORT Requested)
     Status = Reserve(Binding, Requested);
     if (!NT_SUCCESS(Status))
         return Status;
+    if (!AuthorizeBind(File, Requested))
+        return STATUS_ACCESS_DENIED;
     if (File->Protocol == IPPROTO_UDP)
     {
         File->Send = File->Family == TDI_ADDRESS_TYPE_IP6 ? LibUDPSendDatagram : UDPSendDatagram;
@@ -306,25 +330,6 @@ FileOpenAddress(PTDI_REQUEST Request, PTA_IP_ADDRESS List, USHORT Protocol, BOOL
     InitializeListHead(&File->DatagramQueue);
     InitializeListHead(&File->TransmitQueue);
     ExInitializeRundownProtection(&File->ReceiveDatagramRundown);
-    if (Local.Type == IP_ADDRESS_V4 || File->DualStack)
-    {
-        WFP_SHIM_ENDPOINT Endpoint = {0};
-
-        Endpoint.EndpointId = File->WfpEndpointId;
-        Endpoint.WildcardAddress = AddrIsUnspecified(&Local);
-        Endpoint.WildcardPort = !Port;
-        Endpoint.Raw = Raw;
-        Endpoint.Protocol = (UCHAR)Protocol;
-        Endpoint.LocalAddress = DN2H(Local.Address.IPv4Address);
-        Endpoint.LocalPort = WN2H(Port);
-        Endpoint.InterfaceType = (Endpoint.LocalAddress >> 24) == 127 ? IF_TYPE_SOFTWARE_LOOPBACK : IF_TYPE_ETHERNET_CSMACD;
-        Endpoint.ProcessId = File->ProcessId;
-        if (!WfpShimAuthorizeBind(&Endpoint))
-        {
-            DereferenceObject(File);
-            return STATUS_ACCESS_DENIED;
-        }
-    }
     Status = BindTransport(Binding, Port);
     if (!NT_SUCCESS(Status))
     {

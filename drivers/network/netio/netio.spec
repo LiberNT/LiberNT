@@ -82,6 +82,8 @@
 @ stdcall WfpShimEndpointClosed(int64)
 @ stdcall WfpShimStreamActive()
 @ stdcall WfpShimEstablishFlow(ptr)
+@ stdcall WfpShimPolicyGeneration()
+@ stdcall WfpShimReauthorizeConnection(ptr ptr)
 @ stdcall WfpShimClassifyStream(int64 long ptr long)
 @ stdcall WfpShimAuthorizeBind(ptr)
 @ stdcall WfpShimAuthorizeListen(ptr)

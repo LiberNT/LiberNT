@@ -1,0 +1,19 @@
+LANGUAGE LANG_ARABIC, SUBLANG_ARABIC_SAUDI_ARABIA
+
+IDD_PROMPT DIALOGEX 0, 0, 280, 156
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | DS_SETFOREGROUND | WS_POPUP | WS_CAPTION | WS_SYSMENU
+EXSTYLE WS_EX_TOPMOST | WS_EX_APPWINDOW
+CAPTION "أمان Windows"
+FONT 9, "MS Shell Dlg 2"
+BEGIN
+    CONTROL "", IDC_PROMPT_ICON, "Static", SS_ICON, 10, 10, 21, 20
+    LTEXT "حظر جدار الحماية بعض ميزات هذا البرنامج", -1, 40, 10, 230, 20
+    LTEXT "", IDC_PROMPT_NAME, 40, 34, 230, 9, SS_NOPREFIX
+    LTEXT "", IDC_PROMPT_PATH, 40, 45, 230, 9, SS_NOPREFIX | SS_PATHELLIPSIS
+    LTEXT "السماح بالوصول إلى هذا البرنامج على هذه الشبكات:", -1, 10, 64, 260, 9
+    AUTOCHECKBOX "شبكات المجال", IDC_PROMPT_DOMAIN, 16, 78, 254, 10
+    AUTOCHECKBOX "الشبكات الخاصة، مثل المنزل أو العمل", IDC_PROMPT_PRIVATE, 16, 92, 254, 10
+    AUTOCHECKBOX "الشبكات العامة، مثل المطارات والمقاهي", IDC_PROMPT_PUBLIC, 16, 106, 254, 10
+    DEFPUSHBUTTON "السماح بالوصول", IDOK, 140, 132, 70, 15
+    PUSHBUTTON "إلغاء", IDCANCEL, 214, 132, 56, 15
+END

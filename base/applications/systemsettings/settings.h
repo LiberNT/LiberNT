@@ -67,6 +67,9 @@ enum class PageId
     Vpn,
     Proxy,
     NetworkAdvanced,
+    Firewall,
+    FirewallApps,
+    FirewallRules,
     Personalization,
     Background,
     Taskbar,
@@ -470,6 +473,9 @@ void ApplyNetworkAssignment(SettingsHost *host, const std::wstring &name, bool d
                             const std::vector<std::wstring> &values, Settings::RowCallback<void> done);
 void BuildVpn(PageBuilder &page);
 void BuildProxy(PageBuilder &page);
+void BuildFirewall(PageBuilder &page);
+void BuildFirewallApps(PageBuilder &page);
+void BuildFirewallRules(PageBuilder &page);
 void BuildNetworkAdvanced(PageBuilder &page);
 void BuildPersonalization(PageBuilder &page);
 void BuildBackground(PageBuilder &page);

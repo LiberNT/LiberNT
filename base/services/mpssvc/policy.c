@@ -635,8 +635,5 @@ MpsParseFirewallRule(
     if (!Rule->HasProfile)
         Rule->ProfileMask = 7;
 
-    if (Rule->ProfileMask != 7)
-        Rule->Unsupported = TRUE;
-
     return ERROR_SUCCESS;
 }

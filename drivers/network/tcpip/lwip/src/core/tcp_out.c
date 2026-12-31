@@ -1646,7 +1646,13 @@ tcp_output_segment(struct tcp_seg *seg, struct tcp_pcb *pcb, struct netif *netif
   TCP_STATS_INC(tcp.xmit);
 
   NETIF_SET_HINTS(netif, &(pcb->netif_hints));
-  err = ip_output_if(seg->p, &pcb->local_ip, &pcb->remote_ip, pcb->ttl,
+#ifdef LWIP_HOOK_TCP_OUT_ALLOWED
+  /* A refused segment counts as lost, so the retransmissions end the connection */
+  err = !LWIP_HOOK_TCP_OUT_ALLOWED(pcb) ? ERR_OK :
+#else
+  err =
+#endif
+        ip_output_if(seg->p, &pcb->local_ip, &pcb->remote_ip, pcb->ttl,
                      pcb->tos, IP_PROTO_TCP, netif);
   NETIF_RESET_HINTS(netif);
 #ifdef LWIP_HOOK_TCP_SENT_SEGMENT
@@ -2015,7 +2021,12 @@ tcp_output_control_segment_netif(const struct tcp_pcb *pcb, struct pbuf *p,
 #ifdef __LIBERNT__
   MIB2_STATS_INC(mib2.tcpoutsegs);
 #endif
-  err = ip_output_if(p, src, dst, ttl, tos, IP_PROTO_TCP, netif);
+#ifdef LWIP_HOOK_TCP_OUT_ALLOWED
+  err = !LWIP_HOOK_TCP_OUT_ALLOWED(pcb) ? ERR_OK :
+#else
+  err =
+#endif
+        ip_output_if(p, src, dst, ttl, tos, IP_PROTO_TCP, netif);
   NETIF_RESET_HINTS(netif);
 #ifdef LWIP_HOOK_TCP_SENT_SEGMENT
   if (pcb != NULL && err == ERR_OK) {

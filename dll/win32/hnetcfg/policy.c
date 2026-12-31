@@ -662,10 +662,9 @@ static HRESULT WINAPI fwpolicy2_IsRuleGroupEnabled(INetFwPolicy2 *iface, LONG bi
 
 static HRESULT WINAPI fwpolicy2_RestoreLocalFirewallDefaults(INetFwPolicy2 *iface)
 {
-    fw_policy2 *This = impl_from_INetFwPolicy2( iface );
+    TRACE("%p\n", iface);
 
-    FIXME("%p\n", This);
-    return E_NOTIMPL;
+    return RestoreFirewallDefaults();
 }
 
 static HRESULT WINAPI fwpolicy2_get_DefaultInboundAction(INetFwPolicy2 *iface, NET_FW_PROFILE_TYPE2 profileType, NET_FW_ACTION *action)
@@ -676,8 +675,7 @@ static HRESULT WINAPI fwpolicy2_get_DefaultInboundAction(INetFwPolicy2 *iface, N
     TRACE("%p %d %p\n", iface, profileType, action);
 
     if (!action) return E_POINTER;
-    /* FIXME: the default is to block, the firewall service allows what no rule names */
-    hr = GetProfileSetting( profileType, L"DefaultInboundAction", FALSE, &value );
+    hr = GetProfileSetting( profileType, L"DefaultInboundAction", TRUE, &value );
     if (SUCCEEDED(hr)) *action = value ? NET_FW_ACTION_BLOCK : NET_FW_ACTION_ALLOW;
     return hr;
 }

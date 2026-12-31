@@ -1,0 +1,112 @@
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+IDM_MAIN MENU
+BEGIN
+    POPUP "&File"
+    BEGIN
+        MENUITEM "E&xit", ID_EXIT
+    END
+    POPUP "&Action"
+    BEGIN
+        MENUITEM "&New Rule...\tCtrl+N", ID_NEW
+        MENUITEM "&Properties\tEnter", ID_PROPERTIES
+        MENUITEM "&Enable Rule", ID_ENABLE
+        MENUITEM "&Disable Rule", ID_DISABLE
+        MENUITEM "De&lete\tDel", ID_DELETE
+        MENUITEM SEPARATOR
+        MENUITEM "&Firewall Properties...", ID_PROFILES
+        MENUITEM "&Refresh\tF5", ID_REFRESH
+    END
+END
+
+IDM_MAIN ACCELERATORS
+BEGIN
+    "N", ID_NEW, VIRTKEY, CONTROL
+    VK_RETURN, ID_PROPERTIES, VIRTKEY
+    VK_DELETE, ID_DELETE, VIRTKEY
+    VK_F5, ID_REFRESH, VIRTKEY
+END
+
+IDD_RULE DIALOGEX 0, 0, 280, 262
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Rule Properties"
+FONT 8, "MS Shell Dlg 2"
+BEGIN
+    LTEXT "&Name:", -1, 8, 10, 76, 9
+    EDITTEXT IDC_NAME, 90, 8, 182, 13, ES_AUTOHSCROLL
+    LTEXT "&Description:", -1, 8, 27, 76, 9
+    EDITTEXT IDC_DESCRIPTION, 90, 25, 182, 13, ES_AUTOHSCROLL
+    AUTOCHECKBOX "&Enabled", IDC_ENABLED, 90, 42, 80, 10
+    LTEXT "Action:", -1, 8, 57, 76, 9
+    AUTORADIOBUTTON "&Allow the connection", IDC_ALLOW, 90, 56, 90, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "&Block the connection", IDC_BLOCK, 182, 56, 90, 10
+    LTEXT "Pro&gram:", -1, 8, 74, 76, 9
+    EDITTEXT IDC_PROGRAM, 90, 72, 182, 13, ES_AUTOHSCROLL | WS_GROUP
+    LTEXT "Proto&col:", -1, 8, 91, 76, 9
+    COMBOBOX IDC_PROTOCOL, 90, 89, 80, 90, CBS_DROPDOWN | WS_TABSTOP | WS_VSCROLL
+    LTEXT "&Local ports:", -1, 8, 108, 76, 9
+    EDITTEXT IDC_LPORTS, 90, 106, 182, 13, ES_AUTOHSCROLL
+    LTEXT "Re&mote ports:", -1, 8, 125, 76, 9
+    EDITTEXT IDC_RPORTS, 90, 123, 182, 13, ES_AUTOHSCROLL
+    LTEXT "Local add&resses:", -1, 8, 142, 76, 9
+    EDITTEXT IDC_LADDRESSES, 90, 140, 182, 13, ES_AUTOHSCROLL
+    LTEXT "Remote addre&sses:", -1, 8, 159, 76, 9
+    EDITTEXT IDC_RADDRESSES, 90, 157, 182, 13, ES_AUTOHSCROLL
+    GROUPBOX "Profiles", -1, 8, 176, 264, 56
+    AUTOCHECKBOX "Dom&ain", IDC_DOMAIN, 18, 188, 100, 10
+    AUTOCHECKBOX "Pri&vate", IDC_PRIVATE, 18, 202, 100, 10
+    AUTOCHECKBOX "P&ublic", IDC_PUBLIC, 18, 216, 100, 10
+    DEFPUSHBUTTON "OK", IDOK, 168, 240, 50, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 222, 240, 50, 14
+END
+
+IDD_PROFILES DIALOGEX 0, 0, 260, 196
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Windows Defender Firewall Properties"
+FONT 8, "MS Shell Dlg 2"
+BEGIN
+    LTEXT "&Profile:", -1, 8, 10, 76, 9
+    COMBOBOX IDC_PROFILE, 90, 8, 100, 60, CBS_DROPDOWNLIST | WS_TABSTOP
+    AUTOCHECKBOX "&Firewall on", IDC_STATE, 8, 30, 240, 10
+    AUTOCHECKBOX "Block &inbound connections that no rule allows", IDC_INBOUND, 8, 45, 240, 10
+    AUTOCHECKBOX "Block &all inbound connections", IDC_BLOCKALL, 8, 60, 240, 10
+    AUTOCHECKBOX "Block &outbound connections that no rule allows", IDC_OUTBOUND, 8, 75, 240, 10
+    AUTOCHECKBOX "&Notify me when a program is blocked", IDC_NOTIFY, 8, 90, 240, 10
+    GROUPBOX "Logging", -1, 8, 106, 244, 62
+    AUTOCHECKBOX "Log &dropped packets", IDC_LOGDROPPED, 16, 118, 100, 10
+    AUTOCHECKBOX "Log s&uccessful connections", IDC_LOGALLOWED, 124, 118, 120, 10
+    LTEXT "Fi&le:", -1, 16, 135, 40, 9
+    EDITTEXT IDC_LOGPATH, 60, 133, 184, 13, ES_AUTOHSCROLL
+    LTEXT "Si&ze (KB):", -1, 16, 152, 40, 9
+    EDITTEXT IDC_LOGSIZE, 60, 150, 50, 13, ES_NUMBER
+    DEFPUSHBUTTON "OK", IDOK, 148, 176, 50, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 202, 176, 50, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_TITLE "Windows Defender Firewall with Advanced Security"
+    IDS_INBOUND "Inbound Rules"
+    IDS_OUTBOUND "Outbound Rules"
+    IDS_COL_NAME "Name"
+    IDS_COL_PROFILE "Profile"
+    IDS_COL_ENABLED "Enabled"
+    IDS_COL_ACTION "Action"
+    IDS_COL_PROGRAM "Program"
+    IDS_COL_PROTOCOL "Protocol"
+    IDS_COL_LPORT "Local Port"
+    IDS_COL_RPORT "Remote Port"
+    IDS_COL_RADDRESS "Remote Address"
+    IDS_YES "Yes"
+    IDS_NO "No"
+    IDS_ALLOW "Allow"
+    IDS_BLOCK "Block"
+    IDS_ALL "All"
+    IDS_ANY "Any"
+    IDS_DOMAIN "Domain"
+    IDS_PRIVATE "Private"
+    IDS_PUBLIC "Public"
+    IDS_CONFIRM "Delete the rule ""%s""?"
+    IDS_FAILED "The firewall refused the change (0x%08lx)."
+    IDS_NEEDNAME "Enter a name for the rule."
+END

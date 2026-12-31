@@ -8,6 +8,25 @@
 #include "precomp.h"
 #include <icmp.h>
 
+static BOOLEAN
+ICMPEchoAllowed(PIP_INTERFACE Interface, PIP_PACKET Packet, PICMP_HEADER Message)
+{
+    WFP_SHIM_FLOW Flow;
+
+    RtlZeroMemory(&Flow, sizeof(Flow));
+    Flow.Protocol = IPPROTO_ICMP;
+    Flow.LocalAddress = DN2H(Packet->DstAddr.Address.IPv4Address);
+    Flow.RemoteAddress = DN2H(Packet->SrcAddr.Address.IPv4Address);
+    Flow.Loopback = (Flow.RemoteAddress >> 24) == 127 || Flow.RemoteAddress == Flow.LocalAddress;
+    /* The filtering platform carries the ICMP type and code in the port fields */
+    Flow.LocalPort = Message->Type;
+    Flow.RemotePort = Message->Code;
+    Flow.InterfaceType = Flow.Loopback ? IF_TYPE_SOFTWARE_LOOPBACK : IF_TYPE_ETHERNET_CSMACD;
+    Flow.InterfaceIndex = Interface->Index;
+
+    return WfpShimAuthorizeConnection(&Flow);
+}
+
 NTSTATUS
 ICMPStartup(VOID)
 {
@@ -100,6 +119,8 @@ ICMPReceive(PIP_INTERFACE Interface, PIP_PACKET Packet)
     ASSERT(Packet->Type == IP_ADDRESS_V4);
     if (Packet->TotalSize < Packet->HeaderSize + sizeof(*Message) ||
         !IPv4CorrectChecksum(Message, Packet->TotalSize - Packet->HeaderSize))
+        return;
+    if (Message->Type == ICMP_TYPE_ECHO_REQUEST && !ICMPEchoAllowed(Interface, Packet, Message))
         return;
     RawIpReceive(Interface, Packet);
     switch (Message->Type)

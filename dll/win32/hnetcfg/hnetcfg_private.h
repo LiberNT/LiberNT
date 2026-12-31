@@ -55,5 +55,6 @@ HRESULT EnableRuleGroup(LONG, PCWSTR, VARIANT_BOOL);
 HRESULT QueryRuleGroup(LONG, PCWSTR, VARIANT_BOOL *);
 HRESULT GetProfileSetting(NET_FW_PROFILE_TYPE2, PCWSTR, DWORD, DWORD *);
 HRESULT PutProfileSetting(NET_FW_PROFILE_TYPE2, PCWSTR, DWORD);
+HRESULT RestoreFirewallDefaults(void);
 
 HRESULT IUPnPNAT_create(IUnknown *, void **);

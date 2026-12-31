@@ -177,6 +177,17 @@ typedef PVOID PIO_STACK_LOCATION, PTDI_CONNECTION_INFORMATION;
 typedef struct { USHORT Protocol; } *PADDRESS_FILE;
 #define NDIS_STATUS_SUCCESS STATUS_SUCCESS
 #include <icmp.h>
+typedef struct
+{
+    UCHAR Protocol;
+    BOOLEAN Loopback;
+    ULONG LocalAddress, RemoteAddress;
+    USHORT LocalPort, RemotePort;
+    ULONG InterfaceType, InterfaceIndex;
+} WFP_SHIM_FLOW;
+#define IF_TYPE_ETHERNET_CSMACD 6
+#define IF_TYPE_SOFTWARE_LOOPBACK 24
+BOOLEAN WfpShimAuthorizeConnection(const WFP_SHIM_FLOW *Flow);
 ULONG Random(VOID);
 BOOLEAN RawIpReceive(PIP_INTERFACE Interface, PIP_PACKET Packet);
 NTSTATUS RawIPSendDatagram(PADDRESS_FILE File, PTDI_CONNECTION_INFORMATION Info, PCHAR Data, ULONG Size, PULONG Sent);

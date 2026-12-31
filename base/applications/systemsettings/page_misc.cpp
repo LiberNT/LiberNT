@@ -819,6 +819,9 @@ BuildAccessibility(PageBuilder &page)
 void
 BuildPrivacy(PageBuilder &page)
 {
+    page.Group(Str(IDS_FIREWALL_SECURITY));
+    page.Navigate(Str(IDS_PAGE_FIREWALL), Str(IDS_FIREWALL_DESC), L"globe_shield_20_regular", PageId::Firewall);
+
     page.Group(Str(IDS_ACTIVITY));
     page.Toggle(Str(IDS_TRACK_DOCS), Str(IDS_TRACK_DOCS_DESC), L"history_20_regular",
                 ReadDword(HKEY_CURRENT_USER, ADVANCED_KEY, L"Start_TrackDocs", 1) != 0,

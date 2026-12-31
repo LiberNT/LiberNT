@@ -22,13 +22,39 @@ static BOOLEAN TCPAuthorizeConnect
     Flow.EndpointId = Connection->WfpEndpointId;
     Flow.Outbound = TRUE;
     Flow.Protocol = IPPROTO_TCP;
-    Flow.LocalAddress = DN2H(LocalAddress->Address.IPv4Address);
-    Flow.RemoteAddress = DN2H(RemoteAddress->Address.IPv4Address);
+    if (RemoteAddress->Type == IP_ADDRESS_V6)
+    {
+        static const UCHAR Loopback6[16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 };
+
+        C_ASSERT(sizeof(Flow.LocalAddressV6) == sizeof(LocalAddress->Address.IPv6Address));
+        Flow.Ipv6 = TRUE;
+        RtlCopyMemory(Flow.LocalAddressV6, LocalAddress->Address.IPv6Address, sizeof(Flow.LocalAddressV6));
+        RtlCopyMemory(Flow.RemoteAddressV6, RemoteAddress->Address.IPv6Address, sizeof(Flow.RemoteAddressV6));
+        Flow.Loopback = RtlEqualMemory(Flow.RemoteAddressV6, Loopback6, sizeof(Loopback6)) ||
+                        RtlEqualMemory(Flow.LocalAddressV6, Flow.RemoteAddressV6, sizeof(Flow.LocalAddressV6));
+    }
+    else
+    {
+        Flow.LocalAddress = DN2H(LocalAddress->Address.IPv4Address);
+        Flow.RemoteAddress = DN2H(RemoteAddress->Address.IPv4Address);
+        Flow.Loopback = (Flow.RemoteAddress >> 24) == 127 || Flow.RemoteAddress == Flow.LocalAddress;
+    }
     Flow.LocalPort = LocalPort;
     Flow.RemotePort = WN2H(RemotePort);
-    Flow.Loopback = (Flow.RemoteAddress >> 24) == 127 || Flow.RemoteAddress == Flow.LocalAddress;
     Flow.InterfaceType = Flow.Loopback ? IF_TYPE_SOFTWARE_LOOPBACK : IF_TYPE_ETHERNET_CSMACD;
     Flow.ProcessId = Connection->AddressFile->ProcessId;
+
+    /* TODO: the interface of an IPv6 connect */
+    if (!Flow.Loopback && !Flow.Ipv6)
+    {
+        PIP_INTERFACE Interface = AddrLocateInterface(LocalAddress);
+
+        if (Interface)
+        {
+            Flow.InterfaceIndex = Interface->Index;
+            IPDereferenceInterface(Interface);
+        }
+    }
 
     return WfpShimAuthorizeConnection(&Flow);
 }
@@ -59,7 +85,7 @@ MpTcpAllowPath(PTCP_PCB Owner, PTCP_PCB Child)
     LibIPAddressFromLwip(&Child->remote_ip, &Remote);
     LockObject(Connection);
     Allow = Connection->SocketContext == Owner && !Connection->Closing && Connection->AddressFile &&
-            (Local.Type == IP_ADDRESS_V6 || TCPAuthorizeConnect(Connection, &Local, &Remote, WH2N(Child->remote_port), Child->local_port));
+            TCPAuthorizeConnect(Connection, &Local, &Remote, WH2N(Child->remote_port), Child->local_port);
     UnlockObject(Connection);
     return Allow && TCPAllocatePortForAddress(&Local, WH2N(Child->local_port)) != (UINT)-1;
 }
@@ -175,7 +201,8 @@ StartConnect(PCONNECTION_ENDPOINT Connection, PIP_ADDRESS Remote, USHORT Port, P
     UnlockObject(File);
     if (!NT_SUCCESS(Status))
         return Status;
-    if (Remote->Type == IP_ADDRESS_V4 && !TCPAuthorizeConnect(Connection, &Local, Remote, Port, WN2H(File->Port)))
+    ((PTCP_PCB)Connection->SocketContext)->wfp_generation = WfpShimPolicyGeneration();
+    if (!TCPAuthorizeConnect(Connection, &Local, Remote, Port, WN2H(File->Port)))
         return STATUS_ACCESS_DENIED;
     LibIPAddressToLwip(Remote, &Destination);
     if (ReadBooleanAcquire(&Connection->Multipath))

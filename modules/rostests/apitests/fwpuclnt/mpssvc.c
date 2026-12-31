@@ -7,8 +7,10 @@
 
 #include <apitest.h>
 #include <winsock2.h>
+#include <ws2tcpip.h>
 #include <rpc.h>
 #include <fwpmu.h>
+#include <iphlpapi.h>
 #include <fwpmk.h>
 
 #include "mpssvc_policy.h"
@@ -104,6 +106,329 @@ ConnectLoopback(
             closesocket(Server);
     }
     return TRUE;
+}
+
+#define POLICY_TEST_KEY L"Software\\LiberNT_MpsSvc_Policy_Test"
+
+static const WCHAR *const PolicyProfileKeys[] = { L"DomainProfile", L"StandardProfile", L"PublicProfile" };
+
+static VOID
+SetProfileValue(
+    _In_ HKEY Key,
+    _In_ PCWSTR Profile,
+    _In_ PCWSTR Name,
+    _In_ DWORD Value)
+{
+    DWORD Error;
+
+    Error = RegSetKeyValueW(Key, Profile, Name, REG_DWORD, &Value, sizeof(Value));
+    ok(Error == ERROR_SUCCESS, "RegSetKeyValueW(%ls, %ls) returned %lu\n", Profile, Name, Error);
+}
+
+static BOOL
+ConnectUnderPolicy(
+    _In_ HKEY Key,
+    _In_ ULONG Profiles,
+    _In_ BOOL LoopbackPermit,
+    _In_ SOCKET Listener,
+    _In_ USHORT Port)
+{
+    HANDLE Engine;
+    DWORD Error;
+    BOOL Connected;
+    int WsaError;
+
+    FWPM_SESSION0 Session;
+
+    ZeroMemory(&Session, sizeof(Session));
+    Session.flags = FWPM_SESSION_FLAG_DYNAMIC;
+    Error = FwpmEngineOpen0(NULL, RPC_C_AUTHN_WINNT, NULL, &Session, &Engine);
+    if (Error != ERROR_SUCCESS)
+    {
+        ok(FALSE, "FwpmEngineOpen0 returned %lu\n", Error);
+        return FALSE;
+    }
+    if (LoopbackPermit)
+    {
+        Error = MpsAddLoopbackPermit(Engine, &TestSubLayer);
+        if (Error != ERROR_SUCCESS)
+            ok(FALSE, "MpsAddLoopbackPermit returned %lu\n", Error);
+    }
+    Error = MpsLoadFirewallPolicy(Engine, &TestSubLayer, Key, Profiles, NULL);
+    if (Error != ERROR_SUCCESS)
+        ok(FALSE, "MpsLoadFirewallPolicy returned %lu\n", Error);
+    Connected = ConnectLoopback(Listener, Port, &WsaError);
+    FwpmEngineClose0(Engine);
+    return Connected;
+}
+
+static VOID
+TestProfileSettings(
+    _In_ SOCKET Listener,
+    _In_ USHORT Port)
+{
+    static const PCWSTR Private = L"StandardProfile";
+    HKEY Key, Rules;
+    DWORD Error, Disposition;
+    UINT32 Index;
+
+    RegDeleteTreeW(HKEY_CURRENT_USER, POLICY_TEST_KEY);
+    Error = RegCreateKeyExW(HKEY_CURRENT_USER, POLICY_TEST_KEY, 0, NULL, REG_OPTION_VOLATILE,
+                            KEY_ALL_ACCESS, NULL, &Key, &Disposition);
+    ok(Error == ERROR_SUCCESS, "RegCreateKeyExW returned %lu\n", Error);
+    if (Error != ERROR_SUCCESS)
+        return;
+    for (Index = 0; Index < ARRAYSIZE(PolicyProfileKeys); Index++)
+    {
+        HKEY Profile;
+
+        Error = RegCreateKeyExW(Key, PolicyProfileKeys[Index], 0, NULL, REG_OPTION_VOLATILE,
+                                KEY_ALL_ACCESS, NULL, &Profile, &Disposition);
+        ok(Error == ERROR_SUCCESS, "RegCreateKeyExW returned %lu\n", Error);
+        if (Error == ERROR_SUCCESS)
+            RegCloseKey(Profile);
+    }
+    Error = RegCreateKeyExW(Key, L"FirewallRules", 0, NULL, REG_OPTION_VOLATILE,
+                            KEY_ALL_ACCESS, NULL, &Rules, &Disposition);
+    ok(Error == ERROR_SUCCESS, "RegCreateKeyExW returned %lu\n", Error);
+    if (Error != ERROR_SUCCESS)
+        goto Exit;
+
+    ok(!ConnectUnderPolicy(Key, MPS_PROFILE_PRIVATE, FALSE, Listener, Port), "Unset default let an unlisted inbound connect in\n");
+    ok(ConnectUnderPolicy(Key, MPS_PROFILE_PRIVATE, TRUE, Listener, Port), "Unset default blocked loopback\n");
+    for (Index = 0; Index < ARRAYSIZE(PolicyProfileKeys); Index++)
+        SetProfileValue(Key, PolicyProfileKeys[Index], L"DefaultInboundAction", 0);
+    ok(ConnectUnderPolicy(Key, MPS_PROFILE_PRIVATE, FALSE, Listener, Port), "Allowing default blocked\n");
+
+    SetPortRule(Rules, L"Private", L"v2.10|Action=Block|Active=TRUE|Dir=Out|Protocol=6|Profile=Private|RPort=%u|", Port);
+    ok(!ConnectUnderPolicy(Key, MPS_PROFILE_PRIVATE, FALSE, Listener, Port), "Rule of the active profile was not loaded\n");
+    ok(ConnectUnderPolicy(Key, MPS_PROFILE_PUBLIC, FALSE, Listener, Port), "Rule of another profile was loaded\n");
+    SetProfileValue(Key, Private, L"EnableFirewall", 0);
+    ok(ConnectUnderPolicy(Key, MPS_PROFILE_PRIVATE | MPS_PROFILE_PUBLIC, FALSE, Listener, Port),
+       "Rule of a disabled profile was loaded\n");
+    SetProfileValue(Key, Private, L"EnableFirewall", 1);
+    RegDeleteValueW(Rules, L"Private");
+
+    SetPortRule(Rules, L"Out", L"v2.10|Action=Block|Active=TRUE|Dir=Out|Protocol=6|RPort=%u|", Port);
+    ok(!ConnectUnderPolicy(Key, MPS_PROFILE_PRIVATE, FALSE, Listener, Port), "Block rule was not loaded\n");
+    SetProfileValue(Key, Private, L"EnableFirewall", 0);
+    ok(ConnectUnderPolicy(Key, MPS_PROFILE_PRIVATE, FALSE, Listener, Port), "Disabled firewall filtered\n");
+    ok(!ConnectUnderPolicy(Key, MPS_PROFILE_PUBLIC, FALSE, Listener, Port), "Enabled profile did not filter\n");
+    SetProfileValue(Key, Private, L"EnableFirewall", 1);
+    RegDeleteValueW(Rules, L"Out");
+
+    SetProfileValue(Key, Private, L"DefaultOutboundAction", 1);
+    ok(!ConnectUnderPolicy(Key, MPS_PROFILE_PRIVATE, FALSE, Listener, Port), "Outbound default did not block\n");
+    SetPortRule(Rules, L"Out", L"v2.10|Action=Allow|Active=TRUE|Dir=Out|Protocol=6|RPort=%u|", Port);
+    ok(ConnectUnderPolicy(Key, MPS_PROFILE_PRIVATE, FALSE, Listener, Port), "Outbound allow rule lost\n");
+    SetProfileValue(Key, Private, L"DefaultOutboundAction", 0);
+    RegDeleteValueW(Rules, L"Out");
+
+    SetProfileValue(Key, Private, L"DefaultInboundAction", 1);
+    ok(!ConnectUnderPolicy(Key, MPS_PROFILE_PRIVATE, FALSE, Listener, Port), "Inbound default did not block\n");
+    ok(ConnectUnderPolicy(Key, MPS_PROFILE_PRIVATE, TRUE, Listener, Port), "Inbound default blocked loopback\n");
+    ok(ConnectUnderPolicy(Key, MPS_PROFILE_PUBLIC, FALSE, Listener, Port), "Inactive profile blocked\n");
+    SetPortRule(Rules, L"In", L"v2.10|Action=Allow|Active=TRUE|Dir=In|Protocol=6|LPort=%u|", Port);
+    ok(ConnectUnderPolicy(Key, MPS_PROFILE_PRIVATE, FALSE, Listener, Port), "Inbound allow rule lost\n");
+    SetPortRule(Rules, L"InBlock", L"v2.10|Action=Block|Active=TRUE|Dir=In|Protocol=6|LPort=%u|", Port);
+    ok(!ConnectUnderPolicy(Key, MPS_PROFILE_PRIVATE, FALSE, Listener, Port), "Block rule lost to allow rule\n");
+    RegDeleteValueW(Rules, L"InBlock");
+
+    SetProfileValue(Key, Private, L"DoNotAllowExceptions", 1);
+    ok(!ConnectUnderPolicy(Key, MPS_PROFILE_PRIVATE, FALSE, Listener, Port), "Exception was allowed\n");
+    SetProfileValue(Key, Private, L"DefaultInboundAction", 0);
+    ok(!ConnectUnderPolicy(Key, MPS_PROFILE_PRIVATE, FALSE, Listener, Port), "Block all did not block\n");
+
+    RegCloseKey(Rules);
+Exit:
+    RegCloseKey(Key);
+    RegDeleteTreeW(HKEY_CURRENT_USER, POLICY_TEST_KEY);
+}
+
+static BOOL
+ConnectLoopback6(
+    _In_ SOCKET Listener,
+    _In_ const struct sockaddr_in6 *Remote)
+{
+    SOCKET Client, Server;
+    BOOL Connected;
+
+    Client = socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP);
+    Connected = connect(Client, (const struct sockaddr *)Remote, sizeof(*Remote)) == 0;
+    closesocket(Client);
+    if (Connected)
+    {
+        Server = accept(Listener, NULL, NULL);
+        if (Server != INVALID_SOCKET)
+            closesocket(Server);
+    }
+    return Connected;
+}
+
+static VOID
+TestIpv6(VOID)
+{
+    struct sockaddr_in6 Local, Datagram;
+    SOCKET Listener, Receiver, Sender;
+    int Length = sizeof(Local);
+    DWORD Timeout = 5000;
+    char Buffer[16];
+    WCHAR Text[256];
+    HANDLE Engine;
+    int Received;
+    DWORD Error;
+
+    ZeroMemory(&Local, sizeof(Local));
+    Local.sin6_family = AF_INET6;
+    Local.sin6_addr.s6_addr[15] = 1;
+    Datagram = Local;
+
+    Listener = socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP);
+    ok(bind(Listener, (struct sockaddr *)&Local, sizeof(Local)) == 0, "bind failed: %d\n", WSAGetLastError());
+    ok(listen(Listener, 4) == 0, "listen failed: %d\n", WSAGetLastError());
+    ok(getsockname(Listener, (struct sockaddr *)&Local, &Length) == 0, "getsockname failed: %d\n", WSAGetLastError());
+    ok(ConnectLoopback6(Listener, &Local), "Unfiltered IPv6 connect failed: %d\n", WSAGetLastError());
+
+    Engine = OpenEngine(FWPM_SESSION_FLAG_DYNAMIC);
+    if (Engine != NULL)
+    {
+        _snwprintf(Text, ARRAYSIZE(Text), L"v2.10|Action=Block|Active=TRUE|Dir=Out|Protocol=6|RPort=%u|",
+                   ntohs(Local.sin6_port));
+        ok(ApplyRule(Engine, Text) == ERROR_SUCCESS, "Failed to apply block rule\n");
+        ok(!ConnectLoopback6(Listener, &Local), "Outbound rule did not block IPv6\n");
+        FwpmEngineClose0(Engine);
+    }
+
+    Engine = OpenEngine(FWPM_SESSION_FLAG_DYNAMIC);
+    if (Engine != NULL)
+    {
+        _snwprintf(Text, ARRAYSIZE(Text), L"v2.10|Action=Block|Active=TRUE|Dir=In|Protocol=6|LPort=%u|",
+                   ntohs(Local.sin6_port));
+        ok(ApplyRule(Engine, Text) == ERROR_SUCCESS, "Failed to apply block rule\n");
+        ok(!ConnectLoopback6(Listener, &Local), "Inbound rule did not block IPv6\n");
+        Error = MpsAddLoopbackPermit(Engine, &TestSubLayer);
+        ok(Error == ERROR_SUCCESS, "MpsAddLoopbackPermit returned %lu\n", Error);
+        ok(ConnectLoopback6(Listener, &Local), "A block rule overrode the IPv6 loopback permit\n");
+        FwpmEngineClose0(Engine);
+    }
+
+    Receiver = socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP);
+    Sender = socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP);
+    Length = sizeof(Datagram);
+    ok(bind(Receiver, (struct sockaddr *)&Datagram, sizeof(Datagram)) == 0, "bind failed: %d\n", WSAGetLastError());
+    ok(getsockname(Receiver, (struct sockaddr *)&Datagram, &Length) == 0, "getsockname failed: %d\n", WSAGetLastError());
+    setsockopt(Receiver, SOL_SOCKET, SO_RCVTIMEO, (const char *)&Timeout, sizeof(Timeout));
+
+    Engine = OpenEngine(FWPM_SESSION_FLAG_DYNAMIC);
+    if (Engine != NULL)
+    {
+        _snwprintf(Text, ARRAYSIZE(Text), L"v2.10|Action=Block|Active=TRUE|Dir=Out|Protocol=17|RPort=%u|",
+                   ntohs(Datagram.sin6_port));
+        ok(ApplyRule(Engine, Text) == ERROR_SUCCESS, "Failed to apply block rule\n");
+        sendto(Sender, "blocked", 8, 0, (struct sockaddr *)&Datagram, sizeof(Datagram));
+        FwpmEngineClose0(Engine);
+    }
+    ok(sendto(Sender, "marker", 7, 0, (struct sockaddr *)&Datagram, sizeof(Datagram)) == 7,
+       "sendto failed: %d\n", WSAGetLastError());
+    ZeroMemory(Buffer, sizeof(Buffer));
+    Received = recv(Receiver, Buffer, sizeof(Buffer) - 1, 0);
+    ok(Received == 7 && !strcmp(Buffer, "marker"), "Received %d bytes: %s\n", Received, Buffer);
+
+    closesocket(Sender);
+    closesocket(Receiver);
+    closesocket(Listener);
+}
+
+static BOOL
+ConnectOnInterfaces(
+    _In_ HKEY Key,
+    _In_ ULONG LoopbackProfile,
+    _In_ ULONG LoopbackIndex,
+    _In_ SOCKET Listener,
+    _In_ USHORT Port)
+{
+    MPS_INTERFACES Interfaces;
+    FWPM_SESSION0 Session;
+    HANDLE Engine;
+    DWORD Error;
+    BOOL Connected;
+    int WsaError;
+
+    Interfaces.Count = 2;
+    Interfaces.Entries[0].Profile = LoopbackProfile;
+    Interfaces.Entries[0].Index = LoopbackIndex;
+    Interfaces.Entries[1].Profile = (MPS_PROFILE_PRIVATE | MPS_PROFILE_PUBLIC) & ~LoopbackProfile;
+    Interfaces.Entries[1].Index = LoopbackIndex + 1000;
+
+    ZeroMemory(&Session, sizeof(Session));
+    Session.flags = FWPM_SESSION_FLAG_DYNAMIC;
+    Error = FwpmEngineOpen0(NULL, RPC_C_AUTHN_WINNT, NULL, &Session, &Engine);
+    ok(Error == ERROR_SUCCESS, "FwpmEngineOpen0 returned %lu\n", Error);
+    if (Error != ERROR_SUCCESS)
+        return FALSE;
+    Error = MpsLoadFirewallPolicy(Engine, &TestSubLayer, Key, MPS_PROFILE_PRIVATE | MPS_PROFILE_PUBLIC, &Interfaces);
+    ok(Error == ERROR_SUCCESS, "MpsLoadFirewallPolicy returned %lu\n", Error);
+    Connected = ConnectLoopback(Listener, Port, &WsaError);
+    FwpmEngineClose0(Engine);
+    return Connected;
+}
+
+static VOID
+TestPerInterface(
+    _In_ SOCKET Listener,
+    _In_ USHORT Port)
+{
+    WCHAR Rule[256];
+    DWORD Index = 0, Error, i;
+    HKEY Key;
+
+    Error = GetBestInterface(htonl(INADDR_LOOPBACK), &Index);
+    ok(Error == NO_ERROR && Index != 0, "GetBestInterface returned %lu, index %lu\n", Error, Index);
+
+    RegDeleteTreeW(HKEY_CURRENT_USER, POLICY_TEST_KEY);
+    Error = RegCreateKeyExW(HKEY_CURRENT_USER, POLICY_TEST_KEY, 0, NULL, REG_OPTION_VOLATILE, KEY_ALL_ACCESS,
+                            NULL, &Key, NULL);
+    ok(Error == ERROR_SUCCESS, "RegCreateKeyExW returned %lu\n", Error);
+    if (Error != ERROR_SUCCESS)
+        return;
+
+    for (i = 0; i <= ARRAYSIZE(PolicyProfileKeys); i++)
+    {
+        HKEY Child;
+
+        Error = RegCreateKeyExW(Key, i < ARRAYSIZE(PolicyProfileKeys) ? PolicyProfileKeys[i] : L"FirewallRules", 0,
+                                NULL, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, NULL, &Child, NULL);
+        ok(Error == ERROR_SUCCESS, "RegCreateKeyExW returned %lu\n", Error);
+        if (Error == ERROR_SUCCESS)
+            RegCloseKey(Child);
+    }
+
+    for (i = 1; i < ARRAYSIZE(PolicyProfileKeys); i++)
+        SetProfileValue(Key, PolicyProfileKeys[i], L"DefaultInboundAction", i == 2);
+    ok(ConnectOnInterfaces(Key, MPS_PROFILE_PRIVATE, Index, Listener, Port),
+       "The public default blocked a private interface\n");
+    ok(!ConnectOnInterfaces(Key, MPS_PROFILE_PUBLIC, Index, Listener, Port),
+       "The private default opened a public interface\n");
+
+    SetProfileValue(Key, PolicyProfileKeys[1], L"DefaultInboundAction", 1);
+    _snwprintf(Rule, ARRAYSIZE(Rule), L"v2.10|Action=Allow|Active=TRUE|Dir=In|Protocol=6|Profile=Private|LPort=%u|", Port);
+    Error = RegSetKeyValueW(Key, L"FirewallRules", L"private", REG_SZ, Rule, (wcslen(Rule) + 1) * sizeof(WCHAR));
+    ok(Error == ERROR_SUCCESS, "RegSetKeyValueW returned %lu\n", Error);
+    ok(ConnectOnInterfaces(Key, MPS_PROFILE_PRIVATE, Index, Listener, Port),
+       "The private rule did not open the private interface\n");
+    ok(!ConnectOnInterfaces(Key, MPS_PROFILE_PUBLIC, Index, Listener, Port),
+       "The private rule opened a public interface\n");
+
+    SetProfileValue(Key, PolicyProfileKeys[1], L"DoNotAllowExceptions", 1);
+    ok(!ConnectOnInterfaces(Key, MPS_PROFILE_PRIVATE, Index, Listener, Port),
+       "A rule applied to a profile that allows no exceptions\n");
+    SetProfileValue(Key, PolicyProfileKeys[2], L"DoNotAllowExceptions", 1);
+    SetProfileValue(Key, PolicyProfileKeys[1], L"DoNotAllowExceptions", 0);
+    ok(ConnectOnInterfaces(Key, MPS_PROFILE_PRIVATE, Index, Listener, Port),
+       "The public profile's block-all closed the private interface\n");
+
+    RegCloseKey(Key);
+    RegDeleteTreeW(HKEY_CURRENT_USER, POLICY_TEST_KEY);
 }
 
 START_TEST(mpssvc)
@@ -216,7 +541,8 @@ START_TEST(mpssvc)
     ok(!Rule.Inbound, "Outbound rule was not recognized\n");
 
     ok(ParseRule(PartialProfile, &Rule) == ERROR_SUCCESS, "Failed to parse profile rule\n");
-    ok(Rule.Unsupported, "Profile-specific rule was not marked unsupported\n");
+    ok(!Rule.Unsupported, "Profile-specific rule was marked unsupported\n");
+    ok(Rule.ProfileMask == MPS_PROFILE_PUBLIC, "Unexpected profile mask %u\n", Rule.ProfileMask);
 
     ok(ParseRule(DocumentedExample, &Rule) == ERROR_SUCCESS,
        "Failed to parse the MS-GPFAS example rule\n");
@@ -363,7 +689,7 @@ START_TEST(mpssvc)
     if (Engine != NULL)
     {
         ok(ApplyRule(Engine, Inactive) == ERROR_SUCCESS, "Inactive rule was not skipped\n");
-        ok(ApplyRule(Engine, PartialProfile) == ERROR_NOT_SUPPORTED,
+        ok(ApplyRule(Engine, L"v2.10|Action=Block|Active=TRUE|Dir=In|Svc=dnscache|") == ERROR_NOT_SUPPORTED,
            "Unsupported active rule did not return ERROR_NOT_SUPPORTED\n");
         ok(ApplyRule(Engine, ExactAddressRule) == ERROR_SUCCESS, "Failed to apply exact address rule\n");
         ok(ApplyRule(Engine, CidrAddressRule) == ERROR_SUCCESS, "Failed to apply CIDR address rule\n");
@@ -494,6 +820,10 @@ START_TEST(mpssvc)
         FwpmEngineClose0(Second);
     if (First != NULL)
         FwpmEngineClose0(First);
+    TestProfileSettings(Listener, Port);
+    TestPerInterface(Listener, Port);
+    TestIpv6();
+
     Error = FwpmSubLayerDeleteByKey0(Owner, &TestSubLayer);
     ok(Error == ERROR_SUCCESS, "FwpmSubLayerDeleteByKey0 returned %lu\n", Error);
     FwpmEngineClose0(Owner);

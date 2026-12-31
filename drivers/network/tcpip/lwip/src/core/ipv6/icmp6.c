@@ -70,6 +70,8 @@ static void icmp6_send_response_with_addrs_and_netif(struct pbuf *p, u8_t code, 
     u8_t type, const ip6_addr_t *src_addr, const ip6_addr_t *dest_addr, struct netif *netif);
 
 
+int LibICMPv6EchoAllowed(u8_t type, u8_t code, struct netif *inp);
+
 /**
  * Process an input ICMPv6 message. Called by ip6_input.
  *
@@ -142,6 +144,11 @@ icmp6_input(struct pbuf *p, struct netif *inp)
       return;
     }
 #endif /* LWIP_MULTICAST_PING */
+    if (!LibICMPv6EchoAllowed(icmp6hdr->type, icmp6hdr->code, inp)) {
+      pbuf_free(p);
+      ICMP6_STATS_INC(icmp6.drop);
+      return;
+    }
 
     /* Allocate reply. */
     r = pbuf_alloc(PBUF_IP, p->tot_len, PBUF_RAM);

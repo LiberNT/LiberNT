@@ -1,0 +1,19 @@
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+IDD_PROMPT DIALOGEX 0, 0, 280, 156
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | DS_SETFOREGROUND | WS_POPUP | WS_CAPTION | WS_SYSMENU
+EXSTYLE WS_EX_TOPMOST | WS_EX_APPWINDOW
+CAPTION "Windows Security"
+FONT 9, "MS Shell Dlg 2"
+BEGIN
+    CONTROL "", IDC_PROMPT_ICON, "Static", SS_ICON, 10, 10, 21, 20
+    LTEXT "The firewall has blocked some features of this program", -1, 40, 10, 230, 20
+    LTEXT "", IDC_PROMPT_NAME, 40, 34, 230, 9, SS_NOPREFIX
+    LTEXT "", IDC_PROMPT_PATH, 40, 45, 230, 9, SS_NOPREFIX | SS_PATHELLIPSIS
+    LTEXT "Allow this program to be reached on these networks:", -1, 10, 64, 260, 9
+    AUTOCHECKBOX "Domain networks", IDC_PROMPT_DOMAIN, 16, 78, 254, 10
+    AUTOCHECKBOX "Private networks, such as home or work", IDC_PROMPT_PRIVATE, 16, 92, 254, 10
+    AUTOCHECKBOX "Public networks, such as airports and coffee shops", IDC_PROMPT_PUBLIC, 16, 106, 254, 10
+    DEFPUSHBUTTON "Allow access", IDOK, 140, 132, 70, 15
+    PUSHBUTTON "Cancel", IDCANCEL, 214, 132, 56, 15
+END

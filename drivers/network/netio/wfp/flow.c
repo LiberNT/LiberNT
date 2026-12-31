@@ -294,6 +294,8 @@ WfpFindFlowLocked(
     {
         Flow = CONTAINING_RECORD(Entry, WFP_FLOW, Link);
         if (Flow->EndpointId == Datagram->EndpointId &&
+            Flow->Ipv6 == Datagram->Ipv6 &&
+            RtlEqualMemory(Flow->RemoteAddressV6, Datagram->RemoteAddressV6, sizeof(Flow->RemoteAddressV6)) &&
             Flow->RemoteAddress == Datagram->RemoteAddress &&
             Flow->RemotePort == Datagram->RemotePort &&
             Flow->LocalAddress == Datagram->LocalAddress &&
@@ -308,16 +310,44 @@ WfpFindFlowLocked(
 
 static
 BOOLEAN
-WfpFlowExists(
-    _In_ const WFP_SHIM_FLOW *Datagram)
+WfpFindFlowPolicy(
+    _In_ const WFP_SHIM_FLOW *Datagram,
+    _Out_ PBOOLEAN Outbound,
+    _Out_ PULONG Generation)
+{
+    PWFP_FLOW Flow = NULL;
+    UINT64 FlowId;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    FlowId = WfpFindFlowLocked(Datagram);
+    if (FlowId != 0)
+    {
+        Flow = WfpFindFlowByIdLocked(FlowId);
+        ASSERT(Flow != NULL);
+        *Outbound = Flow->Outbound;
+        *Generation = Flow->Generation;
+    }
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+    return FlowId != 0;
+}
+
+static
+VOID
+WfpSetFlowGeneration(
+    _In_ const WFP_SHIM_FLOW *Datagram,
+    _In_ ULONG Generation)
 {
     UINT64 FlowId;
     KIRQL OldIrql;
 
     KeAcquireSpinLock(&WfpLock, &OldIrql);
     FlowId = WfpFindFlowLocked(Datagram);
+    if (FlowId != 0)
+    {
+        WfpFindFlowByIdLocked(FlowId)->Generation = Generation;
+    }
     KeReleaseSpinLock(&WfpLock, OldIrql);
-    return FlowId != 0;
 }
 
 static
@@ -346,8 +376,12 @@ WfpGetFlow(
         New->LocalPort = Datagram->LocalPort;
         New->RemotePort = Datagram->RemotePort;
         New->Protocol = Datagram->Protocol;
+        New->Ipv6 = Datagram->Ipv6;
+        RtlCopyMemory(New->LocalAddressV6, Datagram->LocalAddressV6, sizeof(New->LocalAddressV6));
+        RtlCopyMemory(New->RemoteAddressV6, Datagram->RemoteAddressV6, sizeof(New->RemoteAddressV6));
         New->Outbound = Datagram->Outbound;
         New->Loopback = Datagram->Loopback;
+        New->Generation = WfpPolicyGeneration;
         InitializeListHead(&New->Contexts);
         InsertTailList(&WfpFlows, &New->Link);
         New = NULL;
@@ -548,6 +582,34 @@ WfpClassifyFlowEstablished(
 
 static
 BOOLEAN
+WfpGetProcessUser(
+    _In_opt_ HANDLE ProcessId,
+    _Out_writes_bytes_(SECURITY_MAX_SID_SIZE) PSID User)
+{
+    PTOKEN_USER Information = NULL;
+    PACCESS_TOKEN Token;
+    PEPROCESS Process;
+    BOOLEAN Found = FALSE;
+
+    if (ProcessId == NULL || KeGetCurrentIrql() != PASSIVE_LEVEL ||
+        !NT_SUCCESS(PsLookupProcessByProcessId(ProcessId, &Process)))
+    {
+        return FALSE;
+    }
+
+    Token = PsReferencePrimaryToken(Process);
+    if (NT_SUCCESS(SeQueryInformationToken(Token, TokenUser, (PVOID*)&Information)))
+    {
+        Found = NT_SUCCESS(RtlCopySid(SECURITY_MAX_SID_SIZE, User, Information->User.Sid));
+        ExFreePool(Information);
+    }
+    PsDereferencePrimaryToken(Token);
+    ObDereferenceObject(Process);
+    return Found;
+}
+
+static
+BOOLEAN
 WfpAuthorize(
     _In_ UINT16 LayerId,
     _Inout_updates_(ValueCount) FWPS_INCOMING_VALUE0 *Values,
@@ -559,6 +621,7 @@ WfpAuthorize(
     FWPS_INCOMING_METADATA_VALUES0 Metadata;
     FWPS_CLASSIFY_OUT0 ClassifyOut;
     FWP_BYTE_BLOB ProcessPath;
+    UCHAR User[SECURITY_MAX_SID_SIZE];
 
     RtlZeroMemory(&Metadata, sizeof(Metadata));
     Metadata.currentMetadataValues = FWPS_METADATA_FIELD_COMPARTMENT_ID |
@@ -579,6 +642,9 @@ WfpAuthorize(
     }
 
     WfpClassify(LayerId, Values, ValueCount, &Metadata, 0, NULL, NULL, &ClassifyOut);
+    WfpRecordEvent(ClassifyOut.actionType != FWP_ACTION_BLOCK, LayerId, Values, ValueCount, &ProcessPath,
+                   ClassifyOut.actionType == FWP_ACTION_BLOCK && WfpGetProcessUser(ProcessId, User) ? (PSID)User : NULL,
+                   ProcessId, ClassifyOut.filterId);
     if (ProcessPath.data != NULL)
     {
         ExFreePoolWithTag(ProcessPath.data, WFP_TAG);
@@ -672,6 +738,15 @@ WfpShimAuthorizeListen(
 }
 
 static
+UINT32
+WfpAuthorizeFlags(
+    _In_ const WFP_SHIM_FLOW *Flow)
+{
+    return (Flow->Loopback ? FWP_CONDITION_FLAG_IS_LOOPBACK : 0) |
+           (Flow->Reauthorize ? FWP_CONDITION_FLAG_IS_REAUTHORIZE : 0);
+}
+
+static
 BOOLEAN
 WfpAuthorizeConnect(
     _In_ const WFP_SHIM_FLOW *Flow)
@@ -689,7 +764,7 @@ WfpAuthorizeConnect(
     WfpSetValue8(&Values[FWPS_FIELD_ALE_AUTH_CONNECT_V4_IP_DESTINATION_ADDRESS_TYPE], WFP_ADDRESS_TYPE_UNICAST);
     Values[FWPS_FIELD_ALE_AUTH_CONNECT_V4_IP_LOCAL_INTERFACE].value.type = FWP_UINT64;
     Values[FWPS_FIELD_ALE_AUTH_CONNECT_V4_IP_LOCAL_INTERFACE].value.uint64 = &Interface;
-    WfpSetValue32(&Values[FWPS_FIELD_ALE_AUTH_CONNECT_V4_FLAGS], Flow->Loopback ? FWP_CONDITION_FLAG_IS_LOOPBACK : 0);
+    WfpSetValue32(&Values[FWPS_FIELD_ALE_AUTH_CONNECT_V4_FLAGS], WfpAuthorizeFlags(Flow));
     WfpSetValue32(&Values[FWPS_FIELD_ALE_AUTH_CONNECT_V4_INTERFACE_TYPE], Flow->InterfaceType);
     WfpSetValue32(&Values[FWPS_FIELD_ALE_AUTH_CONNECT_V4_TUNNEL_TYPE], 0);
     WfpSetValue32(&Values[FWPS_FIELD_ALE_AUTH_CONNECT_V4_INTERFACE_INDEX], Flow->InterfaceIndex);
@@ -721,7 +796,7 @@ WfpAuthorizeRecvAccept(
     WfpSetValue16(&Values[FWPS_FIELD_ALE_AUTH_RECV_ACCEPT_V4_IP_REMOTE_PORT], Flow->RemotePort);
     Values[FWPS_FIELD_ALE_AUTH_RECV_ACCEPT_V4_IP_LOCAL_INTERFACE].value.type = FWP_UINT64;
     Values[FWPS_FIELD_ALE_AUTH_RECV_ACCEPT_V4_IP_LOCAL_INTERFACE].value.uint64 = &Interface;
-    WfpSetValue32(&Values[FWPS_FIELD_ALE_AUTH_RECV_ACCEPT_V4_FLAGS], Flow->Loopback ? FWP_CONDITION_FLAG_IS_LOOPBACK : 0);
+    WfpSetValue32(&Values[FWPS_FIELD_ALE_AUTH_RECV_ACCEPT_V4_FLAGS], WfpAuthorizeFlags(Flow));
     WfpSetValue32(&Values[FWPS_FIELD_ALE_AUTH_RECV_ACCEPT_V4_INTERFACE_TYPE], Flow->InterfaceType);
     WfpSetValue32(&Values[FWPS_FIELD_ALE_AUTH_RECV_ACCEPT_V4_TUNNEL_TYPE], 0);
     WfpSetValue32(&Values[FWPS_FIELD_ALE_AUTH_RECV_ACCEPT_V4_INTERFACE_INDEX], Flow->InterfaceIndex);
@@ -744,11 +819,200 @@ WfpAuthorizeActive(
     return WfpLayerFilters[Outbound ? FWPS_LAYER_ALE_AUTH_CONNECT_V4 : FWPS_LAYER_ALE_AUTH_RECV_ACCEPT_V4] != 0;
 }
 
+static
+BOOLEAN
+WfpAuthorizeActiveV6(
+    _In_ BOOLEAN Outbound)
+{
+    return WfpLayerFilters[Outbound ? FWPS_LAYER_ALE_AUTH_CONNECT_V6 : FWPS_LAYER_ALE_AUTH_RECV_ACCEPT_V6] != 0;
+}
+
+static
+VOID
+WfpSetAddressV6(
+    _Out_ FWPS_INCOMING_VALUE0 *Value,
+    _In_ FWP_BYTE_ARRAY16 *Address)
+{
+    Value->value.type = FWP_BYTE_ARRAY16_TYPE;
+    Value->value.byteArray16 = Address;
+}
+
+#define WFP_SET_AUTH_V6(Values, Layer, Flow, Local, Remote, Interface) \
+    do \
+    { \
+        WfpSetAddressV6(&(Values)[FWPS_FIELD_ALE_AUTH_##Layer##_V6_IP_LOCAL_ADDRESS], (Local)); \
+        WfpSetValue8(&(Values)[FWPS_FIELD_ALE_AUTH_##Layer##_V6_IP_LOCAL_ADDRESS_TYPE], WFP_ADDRESS_TYPE_UNICAST); \
+        WfpSetValue16(&(Values)[FWPS_FIELD_ALE_AUTH_##Layer##_V6_IP_LOCAL_PORT], (Flow)->LocalPort); \
+        WfpSetValue8(&(Values)[FWPS_FIELD_ALE_AUTH_##Layer##_V6_IP_PROTOCOL], (Flow)->Protocol); \
+        WfpSetAddressV6(&(Values)[FWPS_FIELD_ALE_AUTH_##Layer##_V6_IP_REMOTE_ADDRESS], (Remote)); \
+        WfpSetValue16(&(Values)[FWPS_FIELD_ALE_AUTH_##Layer##_V6_IP_REMOTE_PORT], (Flow)->RemotePort); \
+        (Values)[FWPS_FIELD_ALE_AUTH_##Layer##_V6_IP_LOCAL_INTERFACE].value.type = FWP_UINT64; \
+        (Values)[FWPS_FIELD_ALE_AUTH_##Layer##_V6_IP_LOCAL_INTERFACE].value.uint64 = (Interface); \
+        WfpSetValue32(&(Values)[FWPS_FIELD_ALE_AUTH_##Layer##_V6_FLAGS], WfpAuthorizeFlags(Flow)); \
+        WfpSetValue32(&(Values)[FWPS_FIELD_ALE_AUTH_##Layer##_V6_INTERFACE_TYPE], (Flow)->InterfaceType); \
+        WfpSetValue32(&(Values)[FWPS_FIELD_ALE_AUTH_##Layer##_V6_TUNNEL_TYPE], 0); \
+        WfpSetValue32(&(Values)[FWPS_FIELD_ALE_AUTH_##Layer##_V6_INTERFACE_INDEX], (Flow)->InterfaceIndex); \
+        WfpSetValue32(&(Values)[FWPS_FIELD_ALE_AUTH_##Layer##_V6_SUB_INTERFACE_INDEX], 0); \
+        WfpSetValue32(&(Values)[FWPS_FIELD_ALE_AUTH_##Layer##_V6_COMPARTMENT_ID], WFP_COMPARTMENT_ID); \
+    } while (0)
+
+static
+BOOLEAN
+WfpAuthorizeConnectV6(
+    _In_ const WFP_SHIM_FLOW *Flow)
+{
+    FWPS_INCOMING_VALUE0 Values[FWPS_FIELD_ALE_AUTH_CONNECT_V6_MAX];
+    UINT64 Interface = (UINT64)Flow->InterfaceType << 48;
+    FWP_BYTE_ARRAY16 Local, Remote;
+
+    RtlCopyMemory(Local.byteArray16, Flow->LocalAddressV6, sizeof(Local.byteArray16));
+    RtlCopyMemory(Remote.byteArray16, Flow->RemoteAddressV6, sizeof(Remote.byteArray16));
+    RtlZeroMemory(Values, sizeof(Values));
+    WFP_SET_AUTH_V6(Values, CONNECT, Flow, &Local, &Remote, &Interface);
+    WfpSetValue8(&Values[FWPS_FIELD_ALE_AUTH_CONNECT_V6_IP_DESTINATION_ADDRESS_TYPE], WFP_ADDRESS_TYPE_UNICAST);
+
+    return WfpAuthorize(FWPS_LAYER_ALE_AUTH_CONNECT_V6,
+                        Values,
+                        FWPS_FIELD_ALE_AUTH_CONNECT_V6_MAX,
+                        FWPS_FIELD_ALE_AUTH_CONNECT_V6_ALE_APP_ID,
+                        Flow->EndpointId,
+                        Flow->ProcessId);
+}
+
+static
+BOOLEAN
+WfpAuthorizeRecvAcceptV6(
+    _In_ const WFP_SHIM_FLOW *Flow)
+{
+    FWPS_INCOMING_VALUE0 Values[FWPS_FIELD_ALE_AUTH_RECV_ACCEPT_V6_MAX];
+    UINT64 Interface = (UINT64)Flow->InterfaceType << 48;
+    FWP_BYTE_ARRAY16 Local, Remote;
+
+    RtlCopyMemory(Local.byteArray16, Flow->LocalAddressV6, sizeof(Local.byteArray16));
+    RtlCopyMemory(Remote.byteArray16, Flow->RemoteAddressV6, sizeof(Remote.byteArray16));
+    RtlZeroMemory(Values, sizeof(Values));
+    WFP_SET_AUTH_V6(Values, RECV_ACCEPT, Flow, &Local, &Remote, &Interface);
+
+    return WfpAuthorize(FWPS_LAYER_ALE_AUTH_RECV_ACCEPT_V6,
+                        Values,
+                        FWPS_FIELD_ALE_AUTH_RECV_ACCEPT_V6_MAX,
+                        FWPS_FIELD_ALE_AUTH_RECV_ACCEPT_V6_ALE_APP_ID,
+                        Flow->EndpointId,
+                        Flow->ProcessId);
+}
+
+BOOLEAN
+NTAPI
+WfpShimReauthorizeConnection(
+    _In_ const WFP_SHIM_FLOW *Flow,
+    _Inout_ PULONG Generation)
+{
+    WFP_SHIM_FLOW Again;
+    ULONG Current = ReadAcquire(&WfpPolicyGeneration);
+    BOOLEAN Permitted = TRUE;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+
+    if (*Generation == Current)
+    {
+        return TRUE;
+    }
+
+    Again = *Flow;
+    Again.Reauthorize = TRUE;
+    if (Again.Ipv6)
+    {
+        if (WfpAuthorizeActiveV6(Again.Outbound))
+        {
+            Permitted = Again.Outbound ? WfpAuthorizeConnectV6(&Again) : WfpAuthorizeRecvAcceptV6(&Again);
+        }
+    }
+    else if (WfpAuthorizeActive(Again.Outbound))
+    {
+        Permitted = Again.Outbound ? WfpAuthorizeConnect(&Again) : WfpAuthorizeRecvAccept(&Again);
+    }
+    if (Permitted)
+    {
+        *Generation = Current;
+    }
+    return Permitted;
+}
+
+ULONG
+NTAPI
+WfpShimPolicyGeneration(VOID)
+{
+    return ReadAcquire(&WfpPolicyGeneration);
+}
+
+/* A datagram of an open flow is authorized again at the layer the flow was opened at */
+static
+BOOLEAN
+WfpReauthorizeDatagram(
+    _In_ const WFP_SHIM_FLOW *Datagram,
+    _In_ BOOLEAN Outbound,
+    _In_ ULONG Generation)
+{
+    WFP_SHIM_FLOW Flow = *Datagram;
+    ULONG Current = Generation;
+
+    Flow.Outbound = Outbound;
+    if (!WfpShimReauthorizeConnection(&Flow, &Current))
+    {
+        return FALSE;
+    }
+    if (Current != Generation)
+    {
+        WfpSetFlowGeneration(Datagram, Current);
+    }
+    return TRUE;
+}
+
+/* A datagram flow is recorded here, so the replies of an allowed one are not authorized again */
+static
+BOOLEAN
+WfpAuthorizeV6(
+    _In_ const WFP_SHIM_FLOW *Flow)
+{
+    BOOLEAN Created, Outbound;
+    ULONG Generation;
+
+    ASSERT(Flow->Ipv6);
+    ASSERT(Flow->Protocol == IPPROTO_TCP || Flow->Protocol == IPPROTO_UDP || Flow->Protocol == IPPROTO_ICMPV6);
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+
+    if (Flow->Protocol == IPPROTO_UDP)
+    {
+        if (WfpFindFlowPolicy(Flow, &Outbound, &Generation))
+        {
+            return WfpReauthorizeDatagram(Flow, Outbound, Generation);
+        }
+        if (!WfpAuthorizeActiveV6(TRUE) && !WfpAuthorizeActiveV6(FALSE))
+        {
+            return TRUE;
+        }
+    }
+    if (WfpAuthorizeActiveV6(Flow->Outbound) &&
+        !(Flow->Outbound ? WfpAuthorizeConnectV6(Flow) : WfpAuthorizeRecvAcceptV6(Flow)))
+    {
+        return FALSE;
+    }
+    if (Flow->Protocol == IPPROTO_UDP)
+    {
+        WfpGetFlow(Flow, &Created);
+    }
+    return TRUE;
+}
+
 BOOLEAN
 NTAPI
 WfpShimAuthorizeConnection(
     _In_ const WFP_SHIM_FLOW *Flow)
 {
+    if (Flow->Ipv6)
+    {
+        return WfpAuthorizeV6(Flow);
+    }
     if (!WfpAuthorizeActive(Flow->Outbound))
     {
         return TRUE;
@@ -772,6 +1036,7 @@ WfpShimEstablishFlow(
     BOOLEAN Created;
     UINT64 FlowId;
 
+    ASSERT(!Flow->Ipv6);
     if (!WfpShimStreamActive())
     {
         return TRUE;
@@ -1024,7 +1289,8 @@ WfpShimClassifyDatagram(
     WFP_SHIM_FLOW Flow;
     UINT64 Interface, FlowId;
     UINT32 Direction, Flags;
-    BOOLEAN Created;
+    BOOLEAN Created, Outbound;
+    ULONG Generation;
 
     if (!WfpShimDatagramActive())
     {
@@ -1044,8 +1310,14 @@ WfpShimClassifyDatagram(
     Flow.ProcessId = Datagram->ProcessId;
     Flow.InterfaceIndex = Datagram->InterfaceIndex;
 
-    if (WfpAuthorizeActive(Datagram->Outbound) && !WfpFlowExists(&Flow) &&
-        !WfpShimAuthorizeConnection(&Flow))
+    if (WfpFindFlowPolicy(&Flow, &Outbound, &Generation))
+    {
+        if (!WfpReauthorizeDatagram(&Flow, Outbound, Generation))
+        {
+            return FALSE;
+        }
+    }
+    else if (WfpAuthorizeActive(Datagram->Outbound) && !WfpShimAuthorizeConnection(&Flow))
     {
         return FALSE;
     }

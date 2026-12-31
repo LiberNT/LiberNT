@@ -46,9 +46,9 @@
 @ stub FwpmLayerGetByKey0
 @ stub FwpmLayerGetSecurityInfoByKey0
 @ stub FwpmLayerSetSecurityInfoByKey0
-@ stub FwpmNetEventCreateEnumHandle0
-@ stub FwpmNetEventDestroyEnumHandle0
-@ stub FwpmNetEventEnum0
+@ stdcall FwpmNetEventCreateEnumHandle0(ptr ptr ptr)
+@ stdcall FwpmNetEventDestroyEnumHandle0(ptr ptr)
+@ stdcall FwpmNetEventEnum0(ptr ptr long ptr ptr)
 @ stub FwpmNetEventsGetSecurityInfo0
 @ stub FwpmNetEventsSetSecurityInfo0
 @ stdcall FwpmProviderAdd0(ptr ptr ptr)
@@ -146,3 +146,6 @@
 @ stub wfpdiagW
 @ stdcall FwpmProviderContextAdd2(ptr ptr ptr ptr)
 @ stdcall FwpmProviderContextGetByKey2(ptr ptr ptr)
+@ stdcall FwpmLiberNtNetEventCollectAllowed0(ptr long)
+@ stdcall FwpmLiberNtNetEventCreateAllowedEnumHandle0(ptr ptr)
+@ stdcall FwpmLiberNtNetEventGetProcessId0(ptr)

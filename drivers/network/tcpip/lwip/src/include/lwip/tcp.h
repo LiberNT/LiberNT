@@ -284,6 +284,10 @@ struct tcp_pcb {
   u8_t urg_in_data;
   u32_t urg_seq;
   u32_t urg_offset;
+  void *wfp_process;
+  u64_t wfp_endpoint;
+  u32_t wfp_generation;
+  u8_t wfp_outbound;
 #endif
 
   /* receiver variables */

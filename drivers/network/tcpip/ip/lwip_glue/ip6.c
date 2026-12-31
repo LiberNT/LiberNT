@@ -198,6 +198,59 @@ LibUDPReferenceAddressFile(PADDRESS_FILE AddrFile)
     return FALSE;
 }
 
+int
+LibICMPv6EchoAllowed(u8_t Type, u8_t Code, struct netif *Netif)
+{
+    PIP_INTERFACE Interface = Netif ? Netif->state : NULL;
+    WFP_SHIM_FLOW Flow;
+
+    RtlZeroMemory(&Flow, sizeof(Flow));
+    Flow.Ipv6 = TRUE;
+    Flow.Protocol = IP6_NEXTH_ICMP6;
+    C_ASSERT(sizeof(Flow.LocalAddressV6) == sizeof(ip6_current_dest_addr()->addr));
+    RtlCopyMemory(Flow.LocalAddressV6, ip6_current_dest_addr()->addr, sizeof(Flow.LocalAddressV6));
+    RtlCopyMemory(Flow.RemoteAddressV6, ip6_current_src_addr()->addr, sizeof(Flow.RemoteAddressV6));
+    Flow.Loopback = ip6_addr_isloopback(ip6_current_src_addr()) ||
+                    RtlEqualMemory(Flow.LocalAddressV6, Flow.RemoteAddressV6, sizeof(Flow.LocalAddressV6));
+    Flow.LocalPort = Type;
+    Flow.RemotePort = Code;
+    Flow.InterfaceType = Flow.Loopback ? IF_TYPE_SOFTWARE_LOOPBACK : IF_TYPE_ETHERNET_CSMACD;
+    if (Interface)
+        Flow.InterfaceIndex = Interface->Index;
+
+    return WfpShimAuthorizeConnection(&Flow);
+}
+
+static
+BOOLEAN
+LibUDPAuthorize(PADDRESS_FILE AddrFile, BOOLEAN Outbound, const IP_ADDRESS *LocalAddress,
+                const IP_ADDRESS *RemoteAddress, USHORT RemotePort, ULONG InterfaceIndex)
+{
+    static const UCHAR Loopback6[16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 };
+    WFP_SHIM_FLOW Flow;
+
+    ASSERT(RemoteAddress->Type == IP_ADDRESS_V6);
+
+    RtlZeroMemory(&Flow, sizeof(Flow));
+    Flow.Ipv6 = TRUE;
+    Flow.EndpointId = AddrFile->WfpEndpointId;
+    Flow.Outbound = Outbound;
+    Flow.Protocol = IPPROTO_UDP;
+    /* The local address stays out of the flow: a send does not know which source it gets */
+    C_ASSERT(sizeof(Flow.RemoteAddressV6) == sizeof(RemoteAddress->Address.IPv6Address));
+    RtlCopyMemory(Flow.RemoteAddressV6, RemoteAddress->Address.IPv6Address, sizeof(Flow.RemoteAddressV6));
+    Flow.Loopback = RtlEqualMemory(Flow.RemoteAddressV6, Loopback6, sizeof(Loopback6)) ||
+                    (LocalAddress && RtlEqualMemory(LocalAddress->Address.IPv6Address, Flow.RemoteAddressV6,
+                                                    sizeof(Flow.RemoteAddressV6)));
+    Flow.LocalPort = WN2H(AddrFile->Port);
+    Flow.RemotePort = WN2H(RemotePort);
+    Flow.InterfaceType = Flow.Loopback ? IF_TYPE_SOFTWARE_LOOPBACK : IF_TYPE_ETHERNET_CSMACD;
+    Flow.InterfaceIndex = InterfaceIndex;
+    Flow.ProcessId = AddrFile->ProcessId;
+
+    return WfpShimAuthorizeConnection(&Flow);
+}
+
 static
 VOID
 LibUDPDeliverWorker(PVOID Context)
@@ -214,8 +267,12 @@ LibUDPDeliverWorker(PVOID Context)
     Packet.SrcAddr = Delivery->SrcAddress;
     Packet.DstAddr = Delivery->DstAddress;
 
-    DGDeliverData(Delivery->AddrFile, &Delivery->SrcAddress, &Delivery->DstAddress, Delivery->SrcPort,
-                  Delivery->AddrFile->Port, &Packet, Delivery->Size, Delivery->InterfaceIndex);
+    if (LibUDPAuthorize(Delivery->AddrFile, FALSE, &Delivery->DstAddress, &Delivery->SrcAddress,
+                        Delivery->SrcPort, Delivery->InterfaceIndex))
+    {
+        DGDeliverData(Delivery->AddrFile, &Delivery->SrcAddress, &Delivery->DstAddress, Delivery->SrcPort,
+                      Delivery->AddrFile->Port, &Packet, Delivery->Size, Delivery->InterfaceIndex);
+    }
 
     DereferenceObject(Delivery->AddrFile);
     ExFreePoolWithTag(Delivery, LWIP_TAG);
@@ -494,6 +551,12 @@ LibUDPSendDatagram(PADDRESS_FILE AddrFile, PTDI_CONNECTION_INFORMATION ConnInfo,
     SendMsgSize = Control.SendMsgSizeSet ? Control.SendMsgSize : ReadULongAcquire(&AddrFile->SendMsgSize);
     if (SendMsgSize == 0 || SendMsgSize >= DataSize)
         SendMsgSize = DataSize;
+
+    if (!LibUDPAuthorize(AddrFile, TRUE, NULL, &RemoteAddress, RemotePort, 0))
+    {
+        *DataUsed = DataSize;
+        return STATUS_SUCCESS;
+    }
 
     LibIPAddressToLwip(&RemoteAddress, &Destination);
     Offset = 0;

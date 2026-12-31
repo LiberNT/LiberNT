@@ -912,6 +912,223 @@ FwpmFilterEnum0(
     return Error;
 }
 
+typedef struct _WFP_NET_EVENT_ENUM
+{
+    ULONG Next;
+    ULONG Kind;
+    PWFP_IOCTL_NET_EVENTS Events;
+} WFP_NET_EVENT_ENUM;
+
+typedef struct _WFP_NET_EVENT_ENTRY
+{
+    FWPM_NET_EVENT0 Event;
+    FWPM_NET_EVENT_CLASSIFY_DROP0 Drop;
+    UINT8 UserId[SECURITY_MAX_SID_SIZE];
+    UINT32 ProcessId;
+} WFP_NET_EVENT_ENTRY;
+
+static
+DWORD
+WfpCreateNetEventEnum(
+    _In_ HANDLE Engine,
+    _In_ ULONG Kind,
+    _Out_ HANDLE *Handle)
+{
+    ULONG Size = FIELD_OFFSET(WFP_IOCTL_NET_EVENTS, Events[WFP_NET_EVENT_COUNT]);
+    WFP_NET_EVENT_ENUM *Enum;
+    DWORD Error;
+
+    Enum = HeapAlloc(GetProcessHeap(), 0, sizeof(*Enum));
+    if (!Enum)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    Enum->Next = 0;
+    Enum->Kind = Kind;
+    for (;;)
+    {
+        Enum->Events = HeapAlloc(GetProcessHeap(), 0, Size);
+        Error = Enum->Events ? WfpControl(Engine, IOCTL_WFP_NET_EVENT_READ, &Enum->Kind, sizeof(Enum->Kind), Enum->Events, Size)
+                             : ERROR_NOT_ENOUGH_MEMORY;
+        if (Error != ERROR_INSUFFICIENT_BUFFER || Size > MAXLONG / 2)
+            break;
+        HeapFree(GetProcessHeap(), 0, Enum->Events);
+        Size *= 2;
+    }
+    if (Error)
+    {
+        if (Enum->Events)
+            HeapFree(GetProcessHeap(), 0, Enum->Events);
+        HeapFree(GetProcessHeap(), 0, Enum);
+        return Error;
+    }
+    *Handle = Enum;
+    return ERROR_SUCCESS;
+}
+
+DWORD
+WINAPI
+FwpmNetEventCreateEnumHandle0(
+    _In_ HANDLE engineHandle,
+    _In_opt_ const FWPM_NET_EVENT_ENUM_TEMPLATE0 *enumTemplate,
+    _Out_ HANDLE *enumHandle)
+{
+    if (!enumHandle)
+        return ERROR_INVALID_PARAMETER;
+    *enumHandle = NULL;
+    /* TODO: enumeration templates */
+    if (enumTemplate)
+        return ERROR_NOT_SUPPORTED;
+
+    return WfpCreateNetEventEnum(engineHandle, WFP_NET_EVENT_DROPPED, enumHandle);
+}
+
+DWORD
+WINAPI
+FwpmLiberNtNetEventCreateAllowedEnumHandle0(
+    _In_ HANDLE engineHandle,
+    _Out_ HANDLE *enumHandle)
+{
+    if (!enumHandle)
+        return ERROR_INVALID_PARAMETER;
+    *enumHandle = NULL;
+    return WfpCreateNetEventEnum(engineHandle, WFP_NET_EVENT_ALLOWED, enumHandle);
+}
+
+DWORD
+WINAPI
+FwpmLiberNtNetEventCollectAllowed0(
+    _In_ HANDLE engineHandle,
+    _In_ BOOL collect)
+{
+    ULONG Value = collect != FALSE;
+
+    return WfpControl(engineHandle, IOCTL_WFP_NET_EVENT_COLLECT, &Value, sizeof(Value), NULL, 0);
+}
+
+UINT32
+WINAPI
+FwpmLiberNtNetEventGetProcessId0(
+    _In_ const FWPM_NET_EVENT0 *event)
+{
+    return CONTAINING_RECORD(event, WFP_NET_EVENT_ENTRY, Event)->ProcessId;
+}
+
+static
+VOID
+WfpExpandNetEvent(
+    _In_ const WFP_IOCTL_NET_EVENT *Source,
+    _In_opt_ PUINT8 AppId,
+    _In_ ULONG Kind,
+    _Out_ WFP_NET_EVENT_ENTRY *Entry)
+{
+    FWPM_NET_EVENT_HEADER0 *Header = &Entry->Event.header;
+
+    ZeroMemory(Entry, sizeof(*Entry));
+    Header->timeStamp.dwLowDateTime = Source->TimeStamp.LowPart;
+    Header->timeStamp.dwHighDateTime = Source->TimeStamp.HighPart;
+    Header->flags = FWPM_NET_EVENT_FLAG_IP_PROTOCOL_SET | FWPM_NET_EVENT_FLAG_LOCAL_ADDR_SET |
+                    FWPM_NET_EVENT_FLAG_REMOTE_ADDR_SET | FWPM_NET_EVENT_FLAG_LOCAL_PORT_SET |
+                    FWPM_NET_EVENT_FLAG_REMOTE_PORT_SET | FWPM_NET_EVENT_FLAG_IP_VERSION_SET;
+    Header->ipVersion = (FWP_IP_VERSION)Source->IpVersion;
+    Header->ipProtocol = Source->Protocol;
+    if (Source->IpVersion == FWP_IP_VERSION_V4)
+    {
+        CopyMemory(&Header->localAddrV4, Source->LocalAddress, sizeof(UINT32));
+        CopyMemory(&Header->remoteAddrV4, Source->RemoteAddress, sizeof(UINT32));
+    }
+    else
+    {
+        CopyMemory(&Header->localAddrV6, Source->LocalAddress, sizeof(Source->LocalAddress));
+        CopyMemory(&Header->remoteAddrV6, Source->RemoteAddress, sizeof(Source->RemoteAddress));
+    }
+    Header->localPort = Source->LocalPort;
+    Header->remotePort = Source->RemotePort;
+    if (AppId != NULL)
+    {
+        Header->appId.size = Source->AppIdSize;
+        Header->appId.data = AppId;
+        Header->flags |= FWPM_NET_EVENT_FLAG_APP_ID_SET;
+    }
+    if (Source->UserIdSize && Source->UserIdSize <= sizeof(Entry->UserId))
+    {
+        CopyMemory(Entry->UserId, Source->UserId, Source->UserIdSize);
+        Header->userId = (SID *)Entry->UserId;
+        Header->flags |= FWPM_NET_EVENT_FLAG_USER_ID_SET;
+    }
+    Entry->Drop.filterId = Source->FilterId;
+    Entry->Drop.layerId = Source->LayerId;
+    Entry->ProcessId = Source->ProcessId;
+    Entry->Event.type = Kind == WFP_NET_EVENT_ALLOWED ? FWPM_NET_EVENT_TYPE_CLASSIFY_ALLOW
+                                                      : FWPM_NET_EVENT_TYPE_CLASSIFY_DROP;
+    Entry->Event.classifyDrop = &Entry->Drop;
+}
+
+DWORD
+WINAPI
+FwpmNetEventEnum0(
+    _In_ HANDLE engineHandle,
+    _In_ HANDLE enumHandle,
+    _In_ UINT32 numEntriesRequested,
+    _Outptr_ FWPM_NET_EVENT0 ***entries,
+    _Out_ UINT32 *numEntriesReturned)
+{
+    WFP_NET_EVENT_ENUM *Enum = enumHandle;
+    WFP_NET_EVENT_ENTRY *Entry;
+    FWPM_NET_EVENT0 **Array;
+    ULONG Count, Start, Index;
+    SIZE_T Bytes = 0;
+    PUINT8 AppId;
+
+    UNREFERENCED_PARAMETER(engineHandle);
+    if (!entries || !numEntriesReturned)
+        return ERROR_INVALID_PARAMETER;
+    *entries = NULL;
+    *numEntriesReturned = 0;
+    if (!Enum)
+        return ERROR_INVALID_HANDLE;
+
+    Count = min(numEntriesRequested, Enum->Events->Count - Enum->Next);
+    if (!Count)
+        return ERROR_SUCCESS;
+    Start = (Count * sizeof(*Array) + sizeof(UINT64) - 1) & ~(sizeof(UINT64) - 1);
+    for (Index = 0; Index < Count; Index++)
+        Bytes += (Enum->Events->Events[Enum->Next + Index].AppIdSize + sizeof(UINT64) - 1) & ~(sizeof(UINT64) - 1);
+    Array = HeapAlloc(GetProcessHeap(), 0, Start + Count * sizeof(*Entry) + Bytes);
+    if (!Array)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    Entry = (WFP_NET_EVENT_ENTRY *)((PUCHAR)Array + Start);
+    AppId = (PUINT8)&Entry[Count];
+    for (Index = 0; Index < Count; Index++)
+    {
+        const WFP_IOCTL_NET_EVENT *Source = &Enum->Events->Events[Enum->Next + Index];
+
+        if (Source->AppIdSize)
+            CopyMemory(AppId, (PUINT8)Enum->Events + Source->AppIdOffset, Source->AppIdSize);
+        WfpExpandNetEvent(Source, Source->AppIdSize ? AppId : NULL, Enum->Kind, &Entry[Index]);
+        AppId += (Source->AppIdSize + sizeof(UINT64) - 1) & ~(sizeof(UINT64) - 1);
+        Array[Index] = &Entry[Index].Event;
+    }
+    Enum->Next += Count;
+    *entries = Array;
+    *numEntriesReturned = Count;
+    return ERROR_SUCCESS;
+}
+
+DWORD
+WINAPI
+FwpmNetEventDestroyEnumHandle0(
+    _In_ HANDLE engineHandle,
+    _Inout_ HANDLE enumHandle)
+{
+    WFP_NET_EVENT_ENUM *Enum = enumHandle;
+
+    UNREFERENCED_PARAMETER(engineHandle);
+    if (!Enum)
+        return ERROR_INVALID_HANDLE;
+    HeapFree(GetProcessHeap(), 0, Enum->Events);
+    HeapFree(GetProcessHeap(), 0, Enum);
+    return ERROR_SUCCESS;
+}
+
 DWORD
 WINAPI
 FwpmGetAppIdFromFileName0(
