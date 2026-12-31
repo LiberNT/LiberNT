@@ -17,6 +17,9 @@ struct PROCESS_STAMP
     FILETIME Created;
 };
 
+#define TEST_CLASS L"LiberNT.ShellExecuteLink"
+#define TEST_CLASS_KEY L"Software\\Classes\\" TEST_CLASS
+
 static UINT GetImageProcesses(PCWSTR Image, PROCESS_STAMP *Stamps, UINT Max)
 {
     PROCESSENTRY32W Entry = { sizeof(Entry) };
@@ -744,6 +747,60 @@ static void TestTargets(PCWSTR Folder)
     DeleteFileW(Link);
 }
 
+static void TestClass(PCWSTR Folder)
+{
+    static const ULONG Masks[] = { SEE_MASK_CLASSNAME, SEE_MASK_CLASSKEY };
+    WCHAR Module[MAX_PATH], Link[MAX_PATH], Text[MAX_PATH * 2];
+    HANDLE Events[2];
+    HKEY Key = NULL;
+    HRESULT hr;
+    UINT i;
+
+    GetModuleFileNameW(NULL, Module, ARRAYSIZE(Module));
+    StringCchPrintfW(Link, ARRAYSIZE(Link), L"%sselink-class.lnk", Folder);
+    StringCchPrintfW(Text, ARRAYSIZE(Text), L"ShellExecuteLink child LiberNT-selink-%lu-link", GetCurrentProcessId());
+    hr = CreateLink(Link, Module, Text);
+    ok_hex(hr, S_OK);
+    StringCchPrintfW(Text, ARRAYSIZE(Text), L"\"%s\" ShellExecuteLink child LiberNT-selink-%lu-class \"%%1\"", Module,
+                     GetCurrentProcessId());
+    ok_long(SHSetValueW(HKEY_CURRENT_USER, TEST_CLASS_KEY L"\\shell\\open\\command", NULL, REG_SZ, Text,
+                        (lstrlenW(Text) + 1) * sizeof(WCHAR)), ERROR_SUCCESS);
+    ok_long(RegOpenKeyExW(HKEY_CURRENT_USER, TEST_CLASS_KEY, 0, KEY_READ, &Key), ERROR_SUCCESS);
+
+    StringCchPrintfW(Text, ARRAYSIZE(Text), L"LiberNT-selink-%lu-class", GetCurrentProcessId());
+    Events[0] = CreateEventW(NULL, TRUE, FALSE, Text);
+    StringCchPrintfW(Text, ARRAYSIZE(Text), L"LiberNT-selink-%lu-link", GetCurrentProcessId());
+    Events[1] = CreateEventW(NULL, TRUE, FALSE, Text);
+    ok(Events[0] != NULL && Events[1] != NULL, "CreateEventW failed with %lu\n", GetLastError());
+
+    for (i = 0; i < 2 * ARRAYSIZE(Masks); i++)
+    {
+        SHELLEXECUTEINFOW Info = { sizeof(Info) };
+
+        ResetEvent(Events[0]);
+        ResetEvent(Events[1]);
+        Info.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI | Masks[i / 2] | (i & 1 ? SEE_MASK_NOCLOSEPROCESS : 0);
+        Info.lpFile = Link;
+        Info.lpClass = TEST_CLASS;
+        Info.hkeyClass = Key;
+        Info.nShow = SW_SHOWMINNOACTIVE;
+        ok(ShellExecuteExW(&Info), "mask 0x%lx: ShellExecuteExW failed with %lu\n", Info.fMask, GetLastError());
+        ok(WaitForMultipleObjects(2, Events, FALSE, 10000) == WAIT_OBJECT_0,
+           "mask 0x%lx: the command of the class did not run\n", Info.fMask);
+        if (Info.hProcess)
+        {
+            WaitForSingleObject(Info.hProcess, 10000);
+            CloseHandle(Info.hProcess);
+        }
+    }
+
+    CloseHandle(Events[0]);
+    CloseHandle(Events[1]);
+    RegCloseKey(Key);
+    SHDeleteKeyW(HKEY_CURRENT_USER, TEST_CLASS_KEY);
+    DeleteFileW(Link);
+}
+
 START_TEST(ShellExecuteLink)
 {
     WCHAR Folder[MAX_PATH];
@@ -769,5 +826,15 @@ START_TEST(ShellExecuteLink)
     TestVerb(Folder, L"OPEN", L"upper", TRUE);
     TestVerb(Folder, L"nosuchverb", L"unknown", FALSE);
     TestTargets(Folder);
+    CoUninitialize();
+}
+
+START_TEST(ShellExecuteLinkClass)
+{
+    WCHAR Folder[MAX_PATH];
+
+    CoInitialize(NULL);
+    GetTempPathW(ARRAYSIZE(Folder), Folder);
+    TestClass(Folder);
     CoUninitialize();
 }
