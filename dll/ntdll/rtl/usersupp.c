@@ -32,6 +32,17 @@ RtlpGetMode(VOID)
     return UserMode;
 }
 
+/* A value that is never zero and differs between processes and starts of the system */
+ULONG
+NTAPI
+RtlpGetRandomSeed(VOID)
+{
+    LARGE_INTEGER Counter;
+
+    NtQueryPerformanceCounter(&Counter, NULL);
+    return (SharedUserData->Cookie ^ SharedUserData->SystemTime.LowPart ^ Counter.LowPart) | 1;
+}
+
 #if DBG
 VOID
 FASTCALL

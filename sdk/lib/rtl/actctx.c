@@ -3495,12 +3495,19 @@ static NTSTATUS get_manifest_in_module( struct actctx_loader* acl, struct assemb
 }
 
 #ifdef __LIBERNT__
-IMAGE_RESOURCE_DIRECTORY *find_entry_by_name( IMAGE_RESOURCE_DIRECTORY *dir,
-                                             LPCWSTR name, void *root,
-                                             int want_dir );
+static IMAGE_RESOURCE_DIRECTORY *find_first_entry( IMAGE_RESOURCE_DIRECTORY *dir,
+                                            void *root, int want_dir )
+{
+    const IMAGE_RESOURCE_DIRECTORY_ENTRY *entry = (const IMAGE_RESOURCE_DIRECTORY_ENTRY *)(dir + 1);
+    int pos;
 
-IMAGE_RESOURCE_DIRECTORY *find_first_entry( IMAGE_RESOURCE_DIRECTORY *dir,
-                                            void *root, int want_dir );
+    for (pos = 0; pos < dir->NumberOfNamedEntries + dir->NumberOfIdEntries; pos++)
+    {
+        if (!entry[pos].DataIsDirectory == !want_dir)
+            return (IMAGE_RESOURCE_DIRECTORY *)((char *)root + entry[pos].OffsetToDirectory);
+    }
+    return NULL;
+}
 
 
 static IMAGE_RESOURCE_DIRECTORY *find_first_id_entry( IMAGE_RESOURCE_DIRECTORY *dir,
@@ -3526,17 +3533,17 @@ static NTSTATUS search_manifest_in_module( struct actctx_loader* acl, struct ass
     PVOID root, ptr;
     IMAGE_RESOURCE_DIRECTORY *resdirptr;
     IMAGE_RESOURCE_DATA_ENTRY *entry;
+    LDR_RESOURCE_INFO info;
     NTSTATUS status;
 
     root = RtlImageDirectoryEntryToData(hModule, TRUE, IMAGE_DIRECTORY_ENTRY_RESOURCE, &size);
     if (!root) return STATUS_RESOURCE_DATA_NOT_FOUND;
     if (size < sizeof(*resdirptr)) return STATUS_RESOURCE_DATA_NOT_FOUND;
-    resdirptr = root;
 
-    if (!(ptr = find_entry_by_name(resdirptr, (LPCWSTR)RT_MANIFEST, root, 1)))
-        return STATUS_RESOURCE_TYPE_NOT_FOUND;
+    info.Type = (ULONG_PTR)RT_MANIFEST;
+    status = LdrFindResourceDirectory_U(hModule, &info, 1, &resdirptr);
+    if (status != STATUS_SUCCESS) return status;
 
-    resdirptr = ptr;
     if (!(ptr = find_first_id_entry(resdirptr, root, 1)))
         return STATUS_RESOURCE_TYPE_NOT_FOUND;
 
