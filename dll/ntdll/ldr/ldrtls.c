@@ -106,13 +106,13 @@ NTSTATUS
 NTAPI
 LdrpAllocateTls(VOID)
 {
-    PTEB Teb = NtCurrentTeb();
+    PTEB Thread = NtCurrentTeb();
     PLDRP_TLS_VECTOR Vector;
     PLDRP_TLS_MODULE Module;
     PLIST_ENTRY Link;
 
     /* The first module gives every thread a vector, and later ones keep it complete */
-    if (LdrpTlsVectorLength == 0 || Teb->ThreadLocalStoragePointer != NULL)
+    if (LdrpTlsVectorLength == 0 || Thread->ThreadLocalStoragePointer != NULL)
         return STATUS_SUCCESS;
 
     Vector = LdrpAllocateTlsVector();
@@ -129,7 +129,7 @@ LdrpAllocateTls(VOID)
         }
     }
 
-    Teb->ThreadLocalStoragePointer = (PVOID)Vector->Blocks;
+    Thread->ThreadLocalStoragePointer = (PVOID)Vector->Blocks;
     return STATUS_SUCCESS;
 }
 

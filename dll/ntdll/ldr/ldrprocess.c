@@ -34,9 +34,10 @@ typedef struct _LDRP_PROCESS_START
     BOOLEAN IsILOnly;
 } LDRP_PROCESS_START, *PLDRP_PROCESS_START;
 
+/* The parts of the run-time library that start with the process */
 VOID NTAPI RtlInitializeHeapManager(VOID);
 VOID NTAPI RtlpSetNlsTables(_In_ PUSHORT AnsiTableBase, _In_ PUSHORT OemTableBase, _In_ PUSHORT CaseTableBase);
-NTSTATUS NTAPI RtlpInitializeActCtx(PVOID *pOldShimData);
+NTSTATUS NTAPI RtlpInitializeActCtx(_Out_ PVOID *ShimData);
 
 extern LARGE_INTEGER RtlpTimeout;
 extern BOOLEAN RtlpTimeoutDisable;

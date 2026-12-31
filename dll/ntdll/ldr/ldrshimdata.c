@@ -83,15 +83,15 @@ LdrpFindSupportedVersion(
 {
     static const struct
     {
-        const GUID *Id;
         ULONG Version;
+        const GUID *Id;
     } Systems[] =
     {
-        { &COMPAT_GUID_WIN10, _WIN32_WINNT_WIN10 },
-        { &COMPAT_GUID_WIN81, _WIN32_WINNT_WINBLUE },
-        { &COMPAT_GUID_WIN8, _WIN32_WINNT_WIN8 },
-        { &COMPAT_GUID_WIN7, _WIN32_WINNT_WIN7 },
-        { &COMPAT_GUID_VISTA, _WIN32_WINNT_VISTA },
+        { _WIN32_WINNT_WIN10, &COMPAT_GUID_WIN10 },
+        { _WIN32_WINNT_WINBLUE, &COMPAT_GUID_WIN81 },
+        { _WIN32_WINNT_WIN8, &COMPAT_GUID_WIN8 },
+        { _WIN32_WINNT_WIN7, &COMPAT_GUID_WIN7 },
+        { _WIN32_WINNT_VISTA, &COMPAT_GUID_VISTA },
     };
     const ULONG SystemVersion = (VER_PRODUCTMAJORVERSION << 8) | VER_PRODUCTMINORVERSION;
     ULONG System, i;
