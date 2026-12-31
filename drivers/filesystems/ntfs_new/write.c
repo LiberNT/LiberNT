@@ -1,7 +1,9 @@
 /*
- * PROJECT:     LiberNT NTFS File System Driver
+ * PROJECT:     ReactOS Kernel
  * LICENSE:     MIT (https://spdx.org/licenses/MIT)
- * PURPOSE:     Write to a stream through the cache, straight to the device or through the NTFS library
+ * PURPOSE:     Source file for the ntfs_new write APIs
+ * COPYRIGHT:   Copyright 2024 Carl Bialorucki <carl.bialorucki@reactos.org>
+ *              Copyright 2024 Justin Miller <justin.miller@reactos.org>
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
