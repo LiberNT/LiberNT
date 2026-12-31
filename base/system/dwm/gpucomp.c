@@ -319,6 +319,12 @@ DwmGpuComposeEnd(void)
     return Result;
 }
 
+DWM_WINDOW_FAILURE
+DwmGpuComposeWindowFailure(void)
+{
+    return DwmGpuWindowFailure(DwmD3dPixelsPending(), DwmD3dDeviceLost());
+}
+
 DWM_GPU_RESULT
 DwmGpuComposeAbort(void)
 {

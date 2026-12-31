@@ -6099,6 +6099,12 @@ DwmD3dPixelsPending(void)
     return State.Active && State.PixelsPending;
 }
 
+BOOL
+DwmD3dDeviceLost(void)
+{
+    return !State.Active || FAILED(State.Device->GetDeviceRemovedReason());
+}
+
 DWM_GPU_RESULT
 DwmD3dRetry(void)
 {

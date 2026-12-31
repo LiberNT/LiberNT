@@ -23,6 +23,7 @@ extern void func_repair_set(void);
 extern void func_web_page(void);
 extern void func_present_cost(void);
 extern void func_present_damage(void);
+extern void func_resize_between(void);
 extern void func_resize_frames(void);
 extern void func_layered_flush(void);
 extern void func_background_effect(void);
@@ -116,6 +117,7 @@ const struct test winetest_testlist[] =
     { "web_page", func_web_page },
     { "present_cost", func_present_cost },
     { "present_damage", func_present_damage },
+    { "resize_between", func_resize_between },
     { "resize_frames", func_resize_frames },
     { "layered_flush", func_layered_flush },
     { "background_effect", func_background_effect },

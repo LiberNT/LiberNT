@@ -107,6 +107,7 @@ DWM_GPU_RESULT DwmGpuComposeEnd(void);
 
 /* Discards an unpresented frame. A stale GDI FRONT import may be retried
  * because a window can disappear between GETFRAME and OpenResource. */
+DWM_WINDOW_FAILURE DwmGpuComposeWindowFailure(void);
 DWM_GPU_RESULT DwmGpuComposeAbort(void);
 DWM_GPU_RESULT DwmGpuComposeRetry(void);
 

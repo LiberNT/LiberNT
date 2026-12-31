@@ -58,6 +58,7 @@ BOOL DwmD3dMirrorCanvas(HDC Screen, ULONG ReadRequest, ULONG CaptureStamp);
 void DwmD3dDirectOutput(const RECT *Output);
 DWM_GPU_RESULT DwmD3dEnd(void);
 BOOL DwmD3dPixelsPending(void);
+BOOL DwmD3dDeviceLost(void);
 DWM_GPU_RESULT DwmD3dRetry(void);
 DWM_GPU_RESULT DwmD3dCheckOutput(void);
 BOOL DwmD3dOutputMoved(void);
