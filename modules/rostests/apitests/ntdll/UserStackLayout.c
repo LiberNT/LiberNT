@@ -24,11 +24,6 @@ typedef struct
     SIZE_T Reserved;
 } STACK_CASE;
 
-static DWORD WINAPI EmptyThread(PVOID Parameter)
-{
-    return 0;
-}
-
 static SIZE_T GuardSize(PVOID StackLimit, PVOID AllocationBase)
 {
     MEMORY_BASIC_INFORMATION Info;
@@ -107,6 +102,12 @@ static void TestRtlStacks(SIZE_T ImageReserve, SIZE_T ImageCommit)
     RtlFreeUserStack(Stack.AllocatedStackBase);
 }
 
+#ifdef _WIN64
+static DWORD WINAPI EmptyThread(PVOID Parameter)
+{
+    return 0;
+}
+
 static void TestThreadStacks(SIZE_T ImageReserve, SIZE_T ImageCommit)
 {
     static const struct
@@ -159,6 +160,7 @@ static void TestThreadStacks(SIZE_T ImageReserve, SIZE_T ImageCommit)
         CloseHandle(Thread);
     }
 }
+#endif
 
 START_TEST(UserStackLayout)
 {

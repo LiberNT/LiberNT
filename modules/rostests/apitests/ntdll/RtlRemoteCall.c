@@ -43,7 +43,7 @@ static LONG SuspendCount(HANDLE Thread)
 
 static void TestCall(ULONG Count, BOOLEAN PassContext)
 {
-    CONTEXT Before, After, Saved;
+    CONTEXT Before, After;
     HANDLE Thread;
     NTSTATUS Status;
 
@@ -64,6 +64,7 @@ static void TestCall(ULONG Count, BOOLEAN PassContext)
 #ifdef _M_ARM64
         ULONG First = PassContext ? 20 : 19;
         ULONG Index;
+        CONTEXT Saved;
 
         ok_ptr((PVOID)After.Pc, CallSite);
         ok_ptr((PVOID)After.Lr, (PVOID)Before.Pc);

@@ -183,11 +183,11 @@ CheckBoundImport(
 
     if (Relocated)
     {
-        ok((ULONG_PTR)Exporter != ExporterBase, "%hs stayed at its preferred base %p\n", ExporterName, Exporter);
+        ok((ULONG_PTR)Exporter != ExporterBase, "%s stayed at its preferred base %p\n", ExporterName, Exporter);
     }
     else if ((ULONG_PTR)Exporter != ExporterBase)
     {
-        skip("%hs was not mapped at its preferred base %p\n", ExporterName, (PVOID)ExporterBase);
+        skip("%s was not mapped at its preferred base %p\n", ExporterName, (PVOID)ExporterBase);
         FreeLibrary(Exporter);
         return;
     }

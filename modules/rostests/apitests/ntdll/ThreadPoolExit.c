@@ -14,28 +14,34 @@ static NTSTATUS ExitStatus;
 
 static NTSTATUS CheckWorker(HANDLE Thread)
 {
-    __try
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    _SEH2_TRY
     {
         TpCheckTerminateWorker(Thread);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
-        return GetExceptionCode();
+        Status = _SEH2_GetExceptionCode();
     }
-    return STATUS_SUCCESS;
+    _SEH2_END;
+    return Status;
 }
 
 static NTSTATUS CheckExit(void)
 {
-    __try
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    _SEH2_TRY
     {
         RtlExitUserThread(1);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
-        return GetExceptionCode();
+        Status = _SEH2_GetExceptionCode();
     }
-    return STATUS_SUCCESS;
+    _SEH2_END;
+    return Status;
 }
 
 static void RunOnWorker(void)

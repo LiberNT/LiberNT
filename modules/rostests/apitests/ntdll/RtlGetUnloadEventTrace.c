@@ -8,8 +8,8 @@
 #include "precomp.h"
 
 #ifndef _WIN64
-C_ASSERT(sizeof(RTL_UNLOAD_EVENT_TRACE) == 84);
-C_ASSERT(sizeof(RTL_UNLOAD_EVENT_TRACE) * RTL_UNLOAD_EVENT_TRACE_NUMBER == 0x1500);
+C_ASSERT(sizeof(RTL_UNLOAD_EVENT_TRACE) == 92);
+C_ASSERT(sizeof(RTL_UNLOAD_EVENT_TRACE) * RTL_UNLOAD_EVENT_TRACE_NUMBER == 0x1700);
 #endif
 
 static void Test_Dump()
