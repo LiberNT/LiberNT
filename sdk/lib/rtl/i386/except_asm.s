@@ -14,6 +14,7 @@
 
 EXTERN _RtlpCheckForActiveDebugger@0:PROC
 EXTERN _RtlDispatchException@8:PROC
+EXTERN _RtlRaiseStatus@4:PROC
 EXTERN _ZwContinue@8:PROC
 EXTERN _ZwRaiseException@12:PROC
 
