@@ -700,17 +700,18 @@ DwmPointerLoadImage(HDC hdcScreen, HCURSOR Cursor, ULONG Step)
 }
 
 static BOOL
-DwmPrimaryOutputChanged(WCHAR *LastDevice, int *LastDisplays, int Displays)
+DwmPrimaryOutputChanged(WCHAR *LastDevice, int *LastDisplays, int Displays, ULONG *LastTurns, ULONG Turns)
 {
     MONITORINFOEXW Info;
 
     ZeroMemory(&Info, sizeof(Info));
     Info.cbSize = sizeof(Info);
     if (!GetMonitorInfoW(MonitorFromPoint((POINT){ 0, 0 }, MONITOR_DEFAULTTOPRIMARY), (MONITORINFO *)&Info) ||
-        !DwmOutputsChanged(LastDevice, Info.szDevice, *LastDisplays, Displays))
+        !DwmOutputsChanged(LastDevice, Info.szDevice, *LastDisplays, Displays, *LastTurns, Turns))
         return FALSE;
     lstrcpynW(LastDevice, Info.szDevice, CCHDEVICENAME);
     *LastDisplays = Displays;
+    *LastTurns = Turns;
     return TRUE;
 }
 
@@ -1144,6 +1145,7 @@ DwmComposeLoop(HANDLE hStopEvent)
     DWM_GPU_START gpuStart = {FALSE, FALSE, FALSE, GetTickCount(), 0};
     WCHAR primaryOutput[CCHDEVICENAME] = L"";
     int outputDisplays = 0;
+    ULONG outputTurns = 0;
     LONG vw, vh, primW, primH;
     ULONG ViewIndex;
 
@@ -1536,7 +1538,7 @@ DwmComposeLoop(HANDLE hStopEvent)
             continue;
         }
 
-        if (DwmPrimaryOutputChanged(primaryOutput, &outputDisplays, (int)hdr->Displays))
+        if (DwmPrimaryOutputChanged(primaryOutput, &outputDisplays, (int)hdr->Displays, &outputTurns, hdr->Turns))
         {
             if (DwmGpuComposeOutputMoved())
             {
