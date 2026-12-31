@@ -82,3 +82,5 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/finish_package.h SOURCE ${LIBERNT_HOST_
 host_c_test(NAME setup.driver_finish SOURCE t_driver_finish.c COMPONENT setupapi INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/finish_classes.h ${CMAKE_CURRENT_BINARY_DIR}/finish_inbox.h
             ${CMAKE_CURRENT_BINARY_DIR}/finish_package.h)
+host_c_test(NAME setup.mini_setup_live SOURCE t_mini_setup_live.c COMPONENT winlogon)
+host_c_test(NAME setup.setup_done_live SOURCE t_setup_done_live.c COMPONENT winlogon)
