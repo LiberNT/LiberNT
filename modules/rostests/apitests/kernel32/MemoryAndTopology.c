@@ -44,7 +44,7 @@ TestVirtual(void)
     EXPECT(VirtualProtect((PCHAR)Block + 0x1000, 0x1000, PAGE_READONLY, &Old), TRUE, 0xdeadbeef);
     ok(Old == PAGE_READWRITE, "old protection %lx\n", Old);
     ok(VirtualQuery((PCHAR)Block + 0x1000, &Info, sizeof(Info)) == sizeof(Info), "error %lu\n", GetLastError());
-    ok(Info.RegionSize == 0x1000 && Info.Protect == PAGE_READONLY, "size %Ix, protection %lx\n", Info.RegionSize, Info.Protect);
+    ok(Info.RegionSize == 0x1000 && Info.Protect == PAGE_READONLY, "size %Ix, protection %lx\n", (size_t)Info.RegionSize, Info.Protect);
     EXPECT(VirtualFree(Block, 0, MEM_RELEASE), TRUE, 0xdeadbeef);
 }
 
@@ -231,7 +231,7 @@ TestNodes(void)
     EXPECT(GetNumaNodeProcessorMask(0, &Mask), TRUE, 0xdeadbeef);
     ok(Mask != 0, "node 0 has no processor\n");
     EXPECT(GetNumaNodeProcessorMaskEx(0, &Affinity), TRUE, 0xdeadbeef);
-    ok(Affinity.Mask == Mask && Affinity.Group == 0, "mask %Ix, group %u\n", Affinity.Mask, Affinity.Group);
+    ok(Affinity.Mask == Mask && Affinity.Group == 0, "mask %Ix, group %u\n", (size_t)Affinity.Mask, Affinity.Group);
     EXPECT(GetNumaNodeProcessorMask((UCHAR)(Highest + 1), &Mask), FALSE, ERROR_INVALID_PARAMETER);
     EXPECT(GetNumaNodeProcessorMask(255, &Mask), FALSE, ERROR_INVALID_PARAMETER);
     EXPECT(GetNumaNodeProcessorMaskEx(0xffff, &Affinity), FALSE, ERROR_INVALID_PARAMETER);

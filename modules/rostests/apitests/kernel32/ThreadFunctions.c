@@ -14,7 +14,7 @@
 
 #define EXPECT(Call, Result, Error) \
     do { ULONG_PTR Got; DWORD Last; SetLastError(0xdeadbeef); Got = (ULONG_PTR)(Call); Last = GetLastError(); \
-         ok(Got == (ULONG_PTR)(Result), "%s: result %Ix, expected %Ix\n", #Call, Got, (ULONG_PTR)(Result)); \
+         ok(Got == (ULONG_PTR)(Result), "%s: result %Ix, expected %Ix\n", #Call, (size_t)Got, (size_t)(ULONG_PTR)(Result)); \
          ok(Last == (DWORD)(Error), "%s: error %lu, expected %lu\n", #Call, Last, (DWORD)(Error)); } while (0)
 
 #define KEPT 0xdeadbeef
@@ -89,14 +89,14 @@ TestCreate(void)
         Teb = Basic.TebBaseAddress;
         Stack = Teb->DeallocationStack;
         Bits = (ULONG_PTR)Teb->NtTib.StackBase - (ULONG_PTR)Stack;
-        ok(Bits == Case[Size].Reserve, "%Iu: reserve %Ix\n", Size, Bits);
-        ok(VirtualQuery(Stack, &Memory, sizeof(Memory)) && Memory.AllocationBase == Stack, "%Iu: no stack\n", Size);
+        ok(Bits == Case[Size].Reserve, "%Iu: reserve %Ix\n", (size_t)Size, (size_t)Bits);
+        ok(VirtualQuery(Stack, &Memory, sizeof(Memory)) && Memory.AllocationBase == Stack, "%Iu: no stack\n", (size_t)Size);
         EXPECT(ResumeThread(Thread), 1, KEPT);
         SetEvent(Go);
         WaitForSingleObject(Thread, INFINITE);
         CloseHandle(Thread);
         ResetEvent(Go);
-        ok(VirtualQuery(Stack, &Memory, sizeof(Memory)) && Memory.State == MEM_FREE, "%Iu: state %lx\n", Size, Memory.State);
+        ok(VirtualQuery(Stack, &Memory, sizeof(Memory)) && Memory.State == MEM_FREE, "%Iu: state %lx\n", (size_t)Size, Memory.State);
     }
 
     EXPECT(CreateRemoteThread(NULL, NULL, 0, WaitThread, NULL, 0, NULL), NULL, ERROR_INVALID_HANDLE);
@@ -135,7 +135,7 @@ TestAttributes(void)
     ok(UpdateProcThreadAttribute(List, 0, PROC_THREAD_ATTRIBUTE_IDEAL_PROCESSOR, &Processor, sizeof(Processor), NULL, NULL), "error %lu\n", GetLastError());
     Thread = CreateRemoteThreadEx(GetCurrentProcess(), NULL, 0, WaitThread, NULL, 0, List, &Id);
     ok(Thread != NULL && Id != 0, "thread %p, id %lu, error %lu\n", Thread, Id, GetLastError());
-    ok(GetThreadGroupAffinity(Thread, &GotAffinity) && GotAffinity.Mask == 1, "mask %Ix\n", GotAffinity.Mask);
+    ok(GetThreadGroupAffinity(Thread, &GotAffinity) && GotAffinity.Mask == 1, "mask %Ix\n", (size_t)GotAffinity.Mask);
     ok(GetThreadIdealProcessorEx(Thread, &Got) && Got.Number == 0, "processor %u\n", Got.Number);
     SetEvent(Go);
     WaitForSingleObject(Thread, INFINITE);
@@ -148,7 +148,7 @@ TestAttributes(void)
     Thread = CreateRemoteThreadEx(GetCurrentProcess(), NULL, 0, WaitThread, NULL, CREATE_SUSPENDED, List, &Id);
     ok(Thread != NULL && GetLastError() == KEPT, "thread %p, error %lu\n", Thread, GetLastError());
     ok(GetProcessAffinityMask(GetCurrentProcess(), &Mask, &System), "error %lu\n", GetLastError());
-    ok(GetThreadGroupAffinity(Thread, &GotAffinity) && GotAffinity.Mask == Mask, "mask %Ix, expected %Ix\n", GotAffinity.Mask, Mask);
+    ok(GetThreadGroupAffinity(Thread, &GotAffinity) && GotAffinity.Mask == Mask, "mask %Ix, expected %Ix\n", (size_t)GotAffinity.Mask, (size_t)Mask);
     ResumeThread(Thread);
     WaitForSingleObject(Thread, INFINITE);
     CloseHandle(Thread);
@@ -500,7 +500,7 @@ TestApcAndWork(void)
 
     EXPECT(QueueUserAPC(ApcProc, GetCurrentThread(), 0x55), TRUE, KEPT);
     EXPECT(SleepEx(0, TRUE), WAIT_IO_COMPLETION, KEPT);
-    ok(ApcCount == 1 && ApcData == 0x55, "count %lu, data %Ix\n", ApcCount, ApcData);
+    ok(ApcCount == 1 && ApcData == 0x55, "count %lu, data %Ix\n", ApcCount, (size_t)ApcData);
     EXPECT(QueueUserAPC(ApcProc, (HANDLE)0x1234568, 0), 0, ERROR_INVALID_HANDLE);
     Thread = CreateThread(NULL, 0, AlertableThread, NULL, 0, NULL);
     SetEvent(Go);

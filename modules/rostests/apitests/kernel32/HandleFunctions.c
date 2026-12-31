@@ -9,7 +9,7 @@
 
 #define EXPECT(Call, Result, Error) \
     do { ULONG_PTR Got; DWORD Last; SetLastError(0xdeadbeef); Got = (ULONG_PTR)(Call); Last = GetLastError(); \
-         ok(Got == (ULONG_PTR)(Result), "%s: result %Ix, expected %Ix\n", #Call, Got, (ULONG_PTR)(Result)); \
+         ok(Got == (ULONG_PTR)(Result), "%s: result %Ix, expected %Ix\n", #Call, (size_t)Got, (size_t)(ULONG_PTR)(Result)); \
          ok(Last == (DWORD)(Error), "%s: error %lu, expected %lu\n", #Call, Last, (DWORD)(Error)); } while (0)
 
 #define KEPT 0xdeadbeef
@@ -147,14 +147,14 @@ CountOutput(PEXCEPTION_POINTERS Pointers)
     if (Record->ExceptionCode == (DWORD)DBG_PRINTEXCEPTION_WIDE_C)
     {
         ok(Order == 0 && Record->NumberParameters == 4, "order %lu, %lu parameters\n", Order, Record->NumberParameters);
-        ok(Record->ExceptionInformation[0] == 3 && !wcscmp((PWSTR)Record->ExceptionInformation[1], L"ab"), "length %Iu\n", Record->ExceptionInformation[0]);
-        ok(Record->ExceptionInformation[2] == 3 && !strcmp((PSTR)Record->ExceptionInformation[3], "ab"), "length %Iu\n", Record->ExceptionInformation[2]);
+        ok(Record->ExceptionInformation[0] == 3 && !wcscmp((PWSTR)Record->ExceptionInformation[1], L"ab"), "length %Iu\n", (size_t)Record->ExceptionInformation[0]);
+        ok(Record->ExceptionInformation[2] == 3 && !strcmp((PSTR)Record->ExceptionInformation[3], "ab"), "length %Iu\n", (size_t)Record->ExceptionInformation[2]);
         Order = 1;
     }
     else if (Record->ExceptionCode == (DWORD)DBG_PRINTEXCEPTION_C)
     {
         ok(Record->NumberParameters == 2 && Record->ExceptionInformation[0] == 3 &&
-           !strcmp((PSTR)Record->ExceptionInformation[1], Order == 1 ? "ab" : "cd"), "order %lu, length %Iu\n", Order, Record->ExceptionInformation[0]);
+           !strcmp((PSTR)Record->ExceptionInformation[1], Order == 1 ? "ab" : "cd"), "order %lu, length %Iu\n", Order, (size_t)Record->ExceptionInformation[0]);
         Order++;
     }
     return EXCEPTION_CONTINUE_SEARCH;
