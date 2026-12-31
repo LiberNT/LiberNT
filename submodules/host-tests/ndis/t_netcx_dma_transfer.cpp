@@ -6,6 +6,17 @@
  */
 
 #include "drivers/network/netadaptercx/inc/netcx_prelude.h"
+
+/* RtlSizeTMult stores an unsigned long long, and size_t is an unsigned long where long has 64 bits */
+static NTSTATUS RtlULongLongMult(ULONGLONG Multiplicand, ULONGLONG Multiplier, size_t *Result)
+{
+    ULONGLONG Product;
+    NTSTATUS Status = RtlULongLongMult(Multiplicand, Multiplier, &Product);
+
+    *Result = Product;
+    return Status;
+}
+
 #include "drivers/network/netadaptercx/netcx/translator/nxringcontext.cpp"
 #include "drivers/network/netadaptercx/netcx/translator/nxdma.cpp"
 #include <hostrt.h>
