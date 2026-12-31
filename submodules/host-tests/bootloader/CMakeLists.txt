@@ -76,6 +76,7 @@ host_c_test(NAME bootloader.ntfs_writer SOURCE t_ntfs_writer.c COMPONENT winload
             ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/libwim/wimcore.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/libwim/xpress_huff.c)
 host_c_test(NAME bootloader.bios_disk_chs SOURCE t_bios_disk_chs.c COMPONENT winload ARCH amd64 ${sanitize} TIMEOUT 30)
 host_c_test(NAME bootloader.disk_short_size SOURCE t_disk_short_size.c COMPONENT winload ${sanitize} TIMEOUT 30
+    DEFINES LIBERNT_STANDARD_SIGNATURE=0x21658107
     INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/checksum.c)
 host_c_test(NAME bootloader.serial_writer SOURCE t_serial_writer.c COMPONENT winload ARCH amd64 ${sanitize} TIMEOUT 30
     DEFINES UEFI_DIRECT_COM1 CASES direct mixed silent dual-silent)
@@ -93,3 +94,7 @@ host_c_test(NAME bootloader.arm_par_access SOURCE t_arm_par_access.c COMPONENT w
 file(GLOB BOOTLOADER_CMLIB_SOURCES CONFIGURE_DEPENDS ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/cmlib/*.c)
 host_c_test(NAME bootloader.boot_flags_promote SOURCE t_boot_flags_promote.c COMPONENT ntoskrnl
     INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/cmlib SOURCES ${BOOTLOADER_CMLIB_SOURCES})
+host_c_test(NAME bootloader.disk_signature SOURCE t_disk_signature.c COMPONENT bootmgfw ${sanitize} TIMEOUT 120
+    DEFINES LIBERNT_STANDARD_SIGNATURE=0x21658107 INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/fatfs
+    SOURCES ${BOOTLOADER_CMLIB_SOURCES} ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/fatfs/ff.c
+            ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/fatfs/ffunicode.c)

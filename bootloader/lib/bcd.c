@@ -686,6 +686,103 @@ BcdDeleteElement(
     return TRUE;
 }
 
+static
+PUCHAR
+BcdFindMbrPartition(
+    _In_reads_bytes_(Length) PUCHAR Data,
+    _In_ ULONG Length)
+{
+    ULONG Size;
+    const ULONG Parent = BCD_DISK_FILE_OFFSET + BCD_FILE_DEVICE_OFFSET;
+
+    if (Length < BCD_DEVICE_HEADER_LENGTH)
+        return NULL;
+
+    Size = LeUlong(Data + BCD_DEVICE_SIZE_OFFSET);
+    if (Size < BCD_DEVICE_HEADER_LENGTH || Size > Length)
+        return NULL;
+
+    if (LeUlong(Data) == BCD_DEVICE_DISK)
+    {
+        if (Size < Parent ||
+            LeUlong(Data + BCD_DISK_TYPE_OFFSET) != BCD_DISK_RAMDISK ||
+            LeUlong(Data + BCD_DISK_FILE_OFFSET) != BCD_FILE_VERSION ||
+            LeUlong(Data + BCD_DISK_FILE_OFFSET + BCD_FILE_TYPE_OFFSET) != BCD_FILE_PATH)
+        {
+            return NULL;
+        }
+        Data += Parent;
+        Length = Size - Parent;
+        if (Length < BCD_DEVICE_HEADER_LENGTH)
+            return NULL;
+        Size = LeUlong(Data + BCD_DEVICE_SIZE_OFFSET);
+    }
+
+    if (LeUlong(Data) != BCD_DEVICE_PARTITION ||
+        Size < BCD_DEVICE_PARTITION_LENGTH ||
+        Size > Length ||
+        LeUlong(Data + BCD_DEVICE_LOCAL_OFFSET) != 0 ||
+        LeUlong(Data + BCD_DEVICE_STYLE_OFFSET) != BCD_PARTITION_MBR)
+    {
+        return NULL;
+    }
+
+    return Data;
+}
+
+static
+HCELL_INDEX
+BcdSubKeyAt(
+    _In_ HCELL_INDEX Key,
+    _In_ ULONG Index)
+{
+    if (Key == HCELL_NIL)
+        return HCELL_NIL;
+
+    return CmpFindSubKeyByNumber(&BcdHive.Hive, (PCM_KEY_NODE)HvGetCell(&BcdHive.Hive, Key), Index);
+}
+
+ULONG
+BcdReplaceSignature(
+    _In_ ULONG OldSignature,
+    _In_ ULONG NewSignature)
+{
+    HCELL_INDEX Object, Elements, Element;
+    ULONG ObjectIndex, ElementIndex, Type, Length, Count = 0, i;
+    PUCHAR Data;
+
+    ASSERT(BcdHive.Hive.Flat);
+    for (ObjectIndex = 0; (Object = BcdSubKeyAt(BcdObjects, ObjectIndex)) != HCELL_NIL; ObjectIndex++)
+    {
+        Elements = BcdSubKey(Object, L"Elements");
+        for (ElementIndex = 0; (Element = BcdSubKeyAt(Elements, ElementIndex)) != HCELL_NIL; ElementIndex++)
+        {
+            Data = BcdValueData(Element, L"Element", &Type, &Length);
+            if (!Data ||
+                Type != REG_BINARY ||
+                Length < BCD_ELEMENT_DEVICE_OFFSET ||
+                CmpIsKeyValueBig(&BcdHive.Hive, Length))
+            {
+                continue;
+            }
+
+            Data = BcdFindMbrPartition(Data + BCD_ELEMENT_DEVICE_OFFSET, Length - BCD_ELEMENT_DEVICE_OFFSET);
+            if (!Data ||
+                LeUlong(Data + BCD_DEVICE_SIGNATURE_OFFSET) != OldSignature ||
+                !DkIsBootDiskPartition(LeUlonglong(Data + BCD_DEVICE_PARTITION_OFFSET)))
+            {
+                continue;
+            }
+
+            for (i = 0; i < sizeof(NewSignature); i++)
+                Data[BCD_DEVICE_SIGNATURE_OFFSET + i] = (UCHAR)(NewSignature >> (i * 8));
+            Count++;
+        }
+    }
+
+    return Count;
+}
+
 PVOID
 BcdGetStoreImage(
     _Out_ PULONG Size)

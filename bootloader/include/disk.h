@@ -45,6 +45,22 @@ DkOpenPartition(
     _Out_ PDK_DEVICE Partition);
 
 BOOLEAN
+DkGetBootDiskSignature(
+    _Out_ PULONG Signature);
+
+BOOLEAN
+DkSetBootDiskSignature(
+    _In_ ULONG Signature);
+
+BOOLEAN
+DkIsSignatureInUse(
+    _In_ ULONG Signature);
+
+BOOLEAN
+DkIsBootDiskPartition(
+    _In_ ULONGLONG Offset);
+
+BOOLEAN
 DkOpenBcdDevice(
     _In_ PBCD_DEVICE BcdDevice,
     _Out_ PDK_DEVICE Device);
@@ -67,6 +83,13 @@ FsReadFileA(
     _In_ PDK_DEVICE Device,
     _In_ PCSTR Path,
     _Out_ PULONG Size);
+
+BOOLEAN
+FsRewriteFile(
+    _In_ PDK_DEVICE Device,
+    _In_ PCWSTR Path,
+    _In_reads_bytes_(Size) const VOID* Data,
+    _In_ ULONG Size);
 
 PVOID
 FsOpenFileA(
@@ -126,6 +149,9 @@ BOOLEAN
 ExFatMount(
     _In_ PDK_DEVICE Device);
 
+VOID
+ExFatUnmount(VOID);
+
 BOOLEAN
 ExFatIsExFat(VOID);
 
@@ -133,3 +159,9 @@ PVOID
 ExFatReadFile(
     _In_ PCSTR Path,
     _Out_ PULONG Size);
+
+BOOLEAN
+ExFatRewriteFile(
+    _In_ PCSTR Path,
+    _In_reads_bytes_(Size) const VOID* Data,
+    _In_ ULONG Size);

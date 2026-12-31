@@ -17,6 +17,7 @@
 #define DK_MBR_TYPE_OFFSET      4
 #define DK_MBR_START_OFFSET     8
 #define DK_MBR_LENGTH_OFFSET    12
+#define DK_MBR_TYPE_GPT         0xEE
 #define DK_CACHE_LINE           0x1000
 #define DK_CACHE_WAYS           4
 #define DK_CACHE_SETS           64
@@ -328,6 +329,99 @@ DkFindMbrPartition(
 
 static
 BOOLEAN
+DkReadSignature(
+    _In_ PDK_DEVICE Disk,
+    _Out_ PULONG Signature)
+{
+    UCHAR Sector[512];
+    ULONG i;
+
+    if (!DkRead(Disk, 0, sizeof(Sector), Sector) ||
+        Sector[DK_MBR_MAGIC_OFFSET] != 0x55 ||
+        Sector[DK_MBR_MAGIC_OFFSET + 1] != 0xAA)
+    {
+        return FALSE;
+    }
+
+    for (i = 0; i < DK_MBR_PARTITIONS; i++)
+    {
+        if (Sector[DK_MBR_TABLE_OFFSET + i * DK_MBR_ENTRY_SIZE + DK_MBR_TYPE_OFFSET] == DK_MBR_TYPE_GPT)
+            return FALSE;
+    }
+
+    *Signature = LeUlong(Sector + DK_MBR_SIGNATURE_OFFSET);
+    return TRUE;
+}
+
+static
+BOOLEAN
+DkOpenBootDisk(
+    _Out_ PDK_DEVICE Disk)
+{
+    ULONG Index;
+
+    return FwGetBootDiskIndex(&Index) && FwGetDisk(Index, Disk);
+}
+
+BOOLEAN
+DkGetBootDiskSignature(
+    _Out_ PULONG Signature)
+{
+    DK_DEVICE Disk;
+
+    return DkOpenBootDisk(&Disk) && DkReadSignature(&Disk, Signature);
+}
+
+BOOLEAN
+DkSetBootDiskSignature(
+    _In_ ULONG Signature)
+{
+    UCHAR Data[sizeof(ULONG)];
+    DK_DEVICE Disk;
+    ULONG Current, i;
+
+    if (!DkOpenBootDisk(&Disk) || !DkReadSignature(&Disk, &Current))
+        return FALSE;
+
+    for (i = 0; i < sizeof(Data); i++)
+        Data[i] = (UCHAR)(Signature >> (i * 8));
+    if (DkWrite(&Disk, DK_MBR_SIGNATURE_OFFSET, sizeof(Data), Data))
+        DkFlush(&Disk);
+
+    /* A write that reports an error can still have reached the disk */
+    return DkReadSignature(&Disk, &Current) && Current == Signature;
+}
+
+BOOLEAN
+DkIsSignatureInUse(
+    _In_ ULONG Signature)
+{
+    DK_DEVICE Disk;
+    ULONG Index, Current;
+
+    for (Index = 0; FwGetDisk(Index, &Disk); Index++)
+    {
+        if (DkReadSignature(&Disk, &Current) && Current == Signature)
+            return TRUE;
+    }
+
+    return FALSE;
+}
+
+BOOLEAN
+DkIsBootDiskPartition(
+    _In_ ULONGLONG Offset)
+{
+    DK_DEVICE Disk, Partition;
+    ULONG Signature;
+
+    return DkOpenBootDisk(&Disk) &&
+           DkReadSignature(&Disk, &Signature) &&
+           DkFindMbrPartition(&Disk, Signature, Offset, &Partition);
+}
+
+static
+BOOLEAN
 DkMatchBcdPartition(
     _In_ PBCD_DEVICE BcdDevice,
     _In_ ULONG Index,
@@ -403,7 +497,9 @@ DkLocateBootPartition(
                 return TRUE;
         }
         else if (DkRead(&Disk, 0, sizeof(Sector), Sector) &&
-                 RtlEqualMemory(Sector + DK_MBR_SIGNATURE_OFFSET, Signature, sizeof(ULONG)) &&
+                 /* The UEFI device path keeps the signature the disk had before DkSetBootDiskSignature */
+                 (RtlEqualMemory(Sector + DK_MBR_SIGNATURE_OFFSET, Signature, sizeof(ULONG)) ||
+                  (HaveBootIndex && LeUlong(Signature) == LIBERNT_STANDARD_SIGNATURE)) &&
                  FwGetBootDevice(Partition))
         {
             Partition->DiskIndex = Index;

@@ -124,6 +124,28 @@ FsReadFile(
     return FsReadFileA(Device, AnsiPath, Size);
 }
 
+BOOLEAN
+FsRewriteFile(
+    _In_ PDK_DEVICE Device,
+    _In_ PCWSTR Path,
+    _In_reads_bytes_(Size) const VOID* Data,
+    _In_ ULONG Size)
+{
+    CHAR AnsiPath[BM_PATH_CHARS];
+
+    /* TODO: rewrite files on NTFS volumes */
+    if (Device->Memory || !FsNarrowPath(Path, AnsiPath) || !FsMount(Device) || !FsMountedExFat)
+        return FALSE;
+
+    if (ExFatRewriteFile(AnsiPath, Data, Size))
+        return TRUE;
+
+    /* After a failed write FatFs can still hold the old contents of a sector that reached the disk */
+    ExFatUnmount();
+    FsMountedExFat = FALSE;
+    return FALSE;
+}
+
 PVOID
 FsReadImageFile(
     _In_opt_ PDK_DEVICE Parent,

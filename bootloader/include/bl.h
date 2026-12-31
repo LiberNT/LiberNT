@@ -211,6 +211,9 @@ BmEnumerateToolEntries(
     _In_ ULONG MaxEntries,
     _Out_ PULONG DefaultEntry);
 
+VOID
+BmMakeBootDiskUnique(VOID);
+
 BOOLEAN
 BmStartApplication(
     _In_ PBM_ENTRY Entry,
