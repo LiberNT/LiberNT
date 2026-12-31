@@ -1,8 +1,14 @@
 /*
- * PROJECT:     LiberNT Runtime Library
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     DOS path names, NT path names and the current directory
- * COPYRIGHT:   Copyright 2026 LiberNT
+ * COPYRIGHT:       See COPYING in the top level directory
+ * PROJECT:         ReactOS system libraries
+ * FILE:            lib/rtl/path.c
+ * PURPOSE:         Path and current directory functions
+ * PROGRAMMERS:     Wine team
+ *                  Thomas Weidenmueller
+ *                  Gunnar Dalsnes
+ *                  Alex Ionescu (alex.ionescu@reactos.org)
+ *                  Pierre Schweitzer (pierre@reactos.org)
+ * COPYRIGHT:       Copyright 2026 LiberNT
  */
 
 #include <rtl.h>
@@ -511,6 +517,13 @@ RtlpGetFullPathNameString(
     }
     if (Needed + sizeof(UNICODE_NULL) > Size)
     {
+        /* A short rooted path keeps the colon after the initial null. */
+        if (*PathType == RtlPathTypeRooted && PrefixLength == 2 &&
+            Prefix[1] == L':' && Size >= 2 * sizeof(WCHAR))
+        {
+            ASSERT(Locked);
+            Buffer[1] = Prefix[1];
+        }
         Length = Needed + sizeof(UNICODE_NULL);
         goto Exit;
     }

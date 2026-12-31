@@ -1,8 +1,10 @@
 /*
- * PROJECT:     LiberNT Win32 Base API
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Volume names and volume mount points
- * COPYRIGHT:   Copyright 2026 LiberNT
+ * COPYRIGHT:       See COPYING in the top level directory
+ * PROJECT:         ReactOS system libraries
+ * FILE:            dll/win32/kernel32/client/file/mntpoint.c
+ * PURPOSE:         File volume mount point functions
+ * PROGRAMMER:      Pierre Schweitzer (pierre@reactos.org)
+ * COPYRIGHT:       Copyright 2026 LiberNT
  */
 
 #include <k32.h>

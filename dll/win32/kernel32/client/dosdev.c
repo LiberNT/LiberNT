@@ -1,8 +1,13 @@
 /*
- * PROJECT:     LiberNT Win32 Base API
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     DOS device names
- * COPYRIGHT:   Copyright 2026 LiberNT
+ * COPYRIGHT:       See COPYING in the top level directory
+ * PROJECT:         ReactOS system libraries
+ * FILE:            dll/win32/kernel32/client/dosdev.c
+ * PURPOSE:         Dos device functions
+ * PROGRAMMER:      Ariadne (ariadne@xs4all.nl)
+ *                  Pierre Schweitzer
+ * UPDATE HISTORY:
+ *                  Created 01/11/98
+ * COPYRIGHT:       Copyright 2026 LiberNT
  */
 
 #include <k32.h>

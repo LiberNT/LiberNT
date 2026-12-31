@@ -92,7 +92,7 @@ NTSTATUS NTAPI IoGetDeviceObjectPointer(PUNICODE_STRING ObjectName, ACCESS_MASK 
     return STATUS_OBJECT_NAME_NOT_FOUND;
 }
 
-NTSTATUS NTAPI IoCreateSymbolicLink(PUNICODE_STRING SymbolicLinkName, PUNICODE_STRING DeviceName)
+NTSTATUS NTAPI IoCreateSymbolicLink2(PUNICODE_STRING SymbolicLinkName, PIO_SYMBOLIC_LINK_PARAMETERS Parameters)
 {
     CreateCalls++;
     if (CreateMode == CREATE_ALWAYS)

@@ -1,8 +1,10 @@
 /*
- * PROJECT:     LiberNT Runtime Library
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     List of the heaps of a process
- * COPYRIGHT:   Copyright 2026 LiberNT
+ * COPYRIGHT:       See COPYING in the top level directory
+ * PROJECT:         ReactOS system libraries
+ * FILE:            lib/rtl/heapuser.c
+ * PURPOSE:         RTL Heap backend allocator (user mode only functions)
+ * PROGRAMMERS:     Copyright 2010 Aleksey Bragin
+ * COPYRIGHT:       Copyright 2026 LiberNT
  */
 
 #include <rtl.h>

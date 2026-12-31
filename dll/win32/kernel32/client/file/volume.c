@@ -1,8 +1,16 @@
 /*
- * PROJECT:     LiberNT Win32 Base API
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Volume information, labels, enumeration and path roots
- * COPYRIGHT:   Copyright 2026 LiberNT
+ * COPYRIGHT:       See COPYING in the top level directory
+ * PROJECT:         ReactOS system libraries
+ * FILE:            dll/win32/kernel32/client/file/volume.c
+ * PURPOSE:         File volume functions
+ * PROGRAMMER:      Ariadne ( ariadne@xs4all.nl)
+ *                  Erik Bos, Alexandre Julliard :
+ *                      GetLogicalDriveStringsA,
+ *                      GetLogicalDriveStringsW, GetLogicalDrives
+ *                  Pierre Schweitzer (pierre@reactos.org)
+ * UPDATE HISTORY:
+ *                  Created 01/11/98
+ * COPYRIGHT:       Copyright 2026 LiberNT
  */
 
 #include <k32.h>

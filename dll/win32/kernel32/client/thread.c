@@ -1,8 +1,11 @@
 /*
- * PROJECT:     LiberNT Win32 Base API
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Starting and ending threads, their priority, processor, stack and language
- * COPYRIGHT:   Copyright 2026 LiberNT
+ * COPYRIGHT:       See COPYING in the top level directory
+ * PROJECT:         ReactOS system libraries
+ * FILE:            dll/win32/kernel32/client/thread.c
+ * PURPOSE:         Thread functions
+ * PROGRAMMERS:     Alex Ionescu (alex.ionescu@reactos.org)
+ *                  Ariadne (ariadne@xs4all.nl)
+ * COPYRIGHT:       Copyright 2026 LiberNT
  */
 
 #include <k32.h>

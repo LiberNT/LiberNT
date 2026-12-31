@@ -3,6 +3,7 @@
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     User-mode services the runtime library is built on
  * COPYRIGHT:   Copyright 2026 LiberNT
+ * PROGRAMMERS: Alex Ionescu (alex@relsoft.net)
  */
 
 #include <ntdll.h>

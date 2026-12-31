@@ -1,8 +1,11 @@
 /*
- * PROJECT:     LiberNT Win32 Base API
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Start and end of the DLL
- * COPYRIGHT:   Copyright 2026 LiberNT
+ * COPYRIGHT:       See COPYING in the top level directory
+ * PROJECT:         ReactOS system libraries
+ * FILE:            dll/win32/kernel32/client/dllmain.c
+ * PURPOSE:         Initialization
+ * PROGRAMMERS:     Ariadne (ariadne@xs4all.nl)
+ *                  Aleksey Bragin (aleksey@reactos.org)
+ * COPYRIGHT:       Copyright 2026 LiberNT
  */
 
 #include <k32.h>

@@ -1,8 +1,10 @@
 /*
- * PROJECT:     LiberNT Win32 Base API
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Closing, duplicating and marking object handles
- * COPYRIGHT:   Copyright 2026 LiberNT
+ * PROJECT:         ReactOS Win32 Base API
+ * LICENSE:         See COPYING in the top level directory
+ * FILE:            dll/win32/kernel32/client/handle.c
+ * PURPOSE:         Object Handle Functions
+ * PROGRAMMERS:     Ariadne ( ariadne@xs4all.nl)
+ * COPYRIGHT:       Copyright 2026 LiberNT
  */
 
 #include <k32.h>

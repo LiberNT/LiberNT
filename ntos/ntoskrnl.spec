@@ -2390,7 +2390,7 @@
 @ stdcall -arch=win64 IoCreateDriverProxyExtension(ptr long ptr)
 @ stdcall IoCreateFileEx(ptr long ptr ptr ptr long long long long ptr long long ptr long ptr)
 @ stdcall IoCreateStreamFileObjectEx2(ptr ptr ptr ptr ptr)
-@ stdcall -arch=win64 IoCreateSymbolicLink2(ptr ptr)
+@ stdcall IoCreateSymbolicLink2(ptr ptr)
 @ stdcall IoCreateSystemThread(ptr ptr long ptr ptr ptr ptr ptr)
 @ stdcall -arch=win64 IoDecrementKeepAliveCount(ptr ptr)
 @ stdcall -arch=win64 IoDriverProxyCreateHotSwappableWorkerThread(ptr ptr long ptr ptr ptr ptr)

@@ -7,3 +7,4 @@ How the scheduler, the waits and the debugger of the LiberNT kernel work togethe
 - [Shared flag words](flag-words.md)
 - [SMP checks](smp-checks.md)
 - [Processors in the debugger](debugger-processors.md)
+- [Display rotation](display-rotation.md)
