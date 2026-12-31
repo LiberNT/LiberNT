@@ -81,6 +81,7 @@ host_c_test(NAME usb.usbport_closed_endpoint SOURCE t_usbport_closed_endpoint.c 
 host_c_test(NAME usb.usbport_stream_close SOURCE t_usbport_stream_close.c COMPONENT usbport)
 host_c_test(NAME usb.usbport_select_interface SOURCE t_usbport_select_interface.c COMPONENT usbport)
 host_c_test(NAME usb.winusb_power SOURCE t_hidusb_select_config.c DEFINES TEST_WINUSB_POWER)
+host_c_test(NAME usb.usbaudio_late_transfer SOURCE t_usbaudio_late_transfer.c COMPONENT usbaudio)
 host_c_test(NAME usb.usbaudio_volume SOURCE t_usbaudio_volume.c COMPONENT usbaudio)
 host_c_test(NAME usb.usbstor_csw_residue SOURCE t_usbstor_csw_residue.c COMPONENT usbstor)
 
