@@ -58,3 +58,5 @@ IUnknown *Provider_Get(void);
 const WCHAR *Provider_Log(void);
 void Provider_SetClass(const CLSID *Clsid);
 void Provider_Limit(BOOL Limit);
+void Provider_AllowSessions(BOOL Allow);
+void Provider_SetServices(IUnknown *Services);

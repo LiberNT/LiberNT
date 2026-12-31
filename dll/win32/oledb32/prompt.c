@@ -46,6 +46,18 @@ typedef struct
 
 typedef struct
 {
+    IPropertyPage *Page;
+    IPersistPropertyBag *Persist;
+    HWND Window;
+    SIZE Size;
+    BOOL Active;
+    BOOL Failed;
+} CUSTOM_PAGE;
+
+typedef struct PAGE_HOST PAGE_HOST;
+
+typedef struct
+{
     HWND Parent;
     DWORD Options;
     const DBSOURCETYPE *Types;
@@ -71,8 +83,18 @@ typedef struct
     LINK_PROPERTY *Properties;
     ULONG PropertyCount;
     BOOL BlankPassword;
+    CUSTOM_PAGE Pages[2];
+    PAGE_HOST *Host;
     BOOL Updating;
 } DATA_LINK;
+
+struct PAGE_HOST
+{
+    IPropertyPageSite IPropertyPageSite_iface;
+    IPropertyBag IPropertyBag_iface;
+    LONG References;
+    DATA_LINK *Link;
+};
 
 typedef struct
 {
@@ -81,6 +103,9 @@ typedef struct
 } CATALOG_ROW;
 
 static const GUID SchemaCatalogs = { 0xc8b52211, 0x5cf3, 0x11ce, { 0xad, 0xe5, 0x00, 0xaa, 0x00, 0x44, 0x77, 0x3d } };
+
+static const GUID ServicePropertyPages =
+    { 0x51740c02, 0x7e8e, 0x11d2, { 0xa0, 0x2d, 0x00, 0xc0, 0x4f, 0xa3, 0x73, 0x48 } };
 
 static const LONG AccessModes[] =
 {
@@ -215,10 +240,14 @@ static HRESULT LoadProviders(DATA_LINK *Link)
     return Status;
 }
 
+static void ReleaseCustomPages(DATA_LINK *Link);
+static void LoadCustomPages(DATA_LINK *Link, IUnknown *Source);
+
 static void UnloadProperties(DATA_LINK *Link)
 {
     ULONG i;
 
+    ReleaseCustomPages(Link);
     for (i = 0; i < Link->PropertyCount; i++)
     {
         VariantClear(&Link->Properties[i].Value);
@@ -288,6 +317,8 @@ static HRESULT LoadProperties(DATA_LINK *Link, REFCLSID Clsid)
         }
     }
     free_property_sets(Count, Sets);
+    if (SUCCEEDED(Status))
+        LoadCustomPages(Link, (IUnknown *)Properties);
     IDBProperties_Release(Properties);
     if (FAILED(Status))
     {
@@ -309,6 +340,340 @@ static LINK_PROPERTY *FindProperty(const DATA_LINK *Link, DBPROPID Id)
             return &Link->Properties[i];
     }
     return NULL;
+}
+
+static LINK_PROPERTY *FindDescription(const DATA_LINK *Link, const WCHAR *Name)
+{
+    ULONG i;
+
+    for (i = 0; i < Link->PropertyCount; i++)
+    {
+        if (!_wcsicmp(Link->Properties[i].Info->pwszDescription, Name))
+            return &Link->Properties[i];
+    }
+    return NULL;
+}
+
+static PAGE_HOST *HostFromSite(IPropertyPageSite *iface)
+{
+    return CONTAINING_RECORD(iface, PAGE_HOST, IPropertyPageSite_iface);
+}
+
+static PAGE_HOST *HostFromBag(IPropertyBag *iface)
+{
+    return CONTAINING_RECORD(iface, PAGE_HOST, IPropertyBag_iface);
+}
+
+static ULONG AddRefHost(PAGE_HOST *Host)
+{
+    return InterlockedIncrement(&Host->References);
+}
+
+static ULONG ReleaseHost(PAGE_HOST *Host)
+{
+    ULONG Count = InterlockedDecrement(&Host->References);
+
+    if (!Count)
+        free(Host);
+    return Count;
+}
+
+static HRESULT WINAPI Site_QueryInterface(IPropertyPageSite *iface, REFIID riid, void **obj)
+{
+    if (!IsEqualIID(riid, &IID_IUnknown) && !IsEqualIID(riid, &IID_IPropertyPageSite))
+    {
+        *obj = NULL;
+        return E_NOINTERFACE;
+    }
+    IPropertyPageSite_AddRef(iface);
+    *obj = iface;
+    return S_OK;
+}
+
+static ULONG WINAPI Site_AddRef(IPropertyPageSite *iface)
+{
+    return AddRefHost(HostFromSite(iface));
+}
+
+static ULONG WINAPI Site_Release(IPropertyPageSite *iface)
+{
+    return ReleaseHost(HostFromSite(iface));
+}
+
+static HRESULT WINAPI Site_OnStatusChange(IPropertyPageSite *iface, DWORD flags)
+{
+    return E_FAIL;
+}
+
+static HRESULT WINAPI Site_GetLocaleID(IPropertyPageSite *iface, LCID *lcid)
+{
+    if (!lcid)
+        return E_INVALIDARG;
+    *lcid = GetUserDefaultLCID();
+    return S_OK;
+}
+
+static HRESULT WINAPI Site_GetPageContainer(IPropertyPageSite *iface, IUnknown **container)
+{
+    if (container)
+        *container = NULL;
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI Site_TranslateAccelerator(IPropertyPageSite *iface, MSG *message)
+{
+    return E_NOTIMPL;
+}
+
+static const IPropertyPageSiteVtbl SiteVtbl =
+{
+    Site_QueryInterface,
+    Site_AddRef,
+    Site_Release,
+    Site_OnStatusChange,
+    Site_GetLocaleID,
+    Site_GetPageContainer,
+    Site_TranslateAccelerator
+};
+
+static HRESULT WINAPI Bag_QueryInterface(IPropertyBag *iface, REFIID riid, void **obj)
+{
+    if (!IsEqualIID(riid, &IID_IUnknown) && !IsEqualIID(riid, &IID_IPropertyBag))
+    {
+        *obj = NULL;
+        return E_NOINTERFACE;
+    }
+    IPropertyBag_AddRef(iface);
+    *obj = iface;
+    return S_OK;
+}
+
+static ULONG WINAPI Bag_AddRef(IPropertyBag *iface)
+{
+    return AddRefHost(HostFromBag(iface));
+}
+
+static ULONG WINAPI Bag_Release(IPropertyBag *iface)
+{
+    return ReleaseHost(HostFromBag(iface));
+}
+
+static HRESULT WINAPI Bag_Read(IPropertyBag *iface, const WCHAR *name, VARIANT *value, IErrorLog *log)
+{
+    const DATA_LINK *Link = HostFromBag(iface)->Link;
+    LINK_PROPERTY *Property;
+    VARIANT Converted;
+    HRESULT Status;
+
+    if (!name || !value)
+        return E_INVALIDARG;
+    if (!Link)
+        return E_UNEXPECTED;
+    Property = FindDescription(Link, name);
+    if (!Property)
+        return E_INVALIDARG;
+    VariantInit(&Converted);
+    if (V_VT(value) == VT_EMPTY)
+        Status = VariantCopy(&Converted, &Property->Value);
+    else
+        Status = VariantChangeType(&Converted, &Property->Value, 0, V_VT(value));
+    if (SUCCEEDED(Status))
+        *value = Converted;
+    return Status;
+}
+
+static HRESULT WINAPI Bag_Write(IPropertyBag *iface, const WCHAR *name, VARIANT *value)
+{
+    const DATA_LINK *Link = HostFromBag(iface)->Link;
+    LINK_PROPERTY *Property;
+    VARIANT Converted;
+    HRESULT Status;
+
+    if (!name || !value)
+        return E_INVALIDARG;
+    if (!Link)
+        return E_UNEXPECTED;
+    Property = FindDescription(Link, name);
+    if (!Property)
+        return E_INVALIDARG;
+    VariantInit(&Converted);
+    Status = VariantChangeType(&Converted, value, 0, Property->Info->vtType);
+    if (FAILED(Status))
+        return Status;
+    VariantClear(&Property->Value);
+    Property->Value = Converted;
+    return S_OK;
+}
+
+static const IPropertyBagVtbl BagVtbl =
+{
+    Bag_QueryInterface,
+    Bag_AddRef,
+    Bag_Release,
+    Bag_Read,
+    Bag_Write
+};
+
+static void LeaveCustomPage(CUSTOM_PAGE *Custom)
+{
+    if (Custom->Active)
+        IPropertyPage_Deactivate(Custom->Page);
+    Custom->Active = FALSE;
+}
+
+static void ReleaseCustomPages(DATA_LINK *Link)
+{
+    ULONG i;
+
+    for (i = ARRAY_SIZE(Link->Pages); i-- > 0;)
+    {
+        CUSTOM_PAGE *Custom = &Link->Pages[i];
+
+        if (Custom->Page)
+        {
+            LeaveCustomPage(Custom);
+            IPropertyPage_SetPageSite(Custom->Page, NULL);
+        }
+        if (Custom->Persist)
+            IPersistPropertyBag_Release(Custom->Persist);
+        if (Custom->Page)
+            IPropertyPage_Release(Custom->Page);
+    }
+    memset(Link->Pages, 0, sizeof(Link->Pages));
+    if (Link->Host)
+    {
+        Link->Host->Link = NULL;
+        ReleaseHost(Link->Host);
+        Link->Host = NULL;
+    }
+}
+
+static HRESULT CreateCustomPage(DATA_LINK *Link, REFCLSID Clsid, CUSTOM_PAGE *Custom)
+{
+    PROPPAGEINFO Info;
+    HRESULT Status;
+
+    Status = CoCreateInstance(Clsid, NULL, CLSCTX_INPROC_SERVER, &IID_IPropertyPage, (void **)&Custom->Page);
+    if (FAILED(Status))
+        return Status;
+    Status = IPropertyPage_QueryInterface(Custom->Page, &IID_IPersistPropertyBag, (void **)&Custom->Persist);
+    if (FAILED(Status))
+        return Status;
+    Status = IPropertyPage_SetPageSite(Custom->Page, &Link->Host->IPropertyPageSite_iface);
+    if (FAILED(Status))
+        return Status;
+    memset(&Info, 0, sizeof(Info));
+    Info.cb = sizeof(Info);
+    if (SUCCEEDED(IPropertyPage_GetPageInfo(Custom->Page, &Info)))
+    {
+        Custom->Size = Info.size;
+        CoTaskMemFree(Info.pszTitle);
+        CoTaskMemFree(Info.pszDocString);
+        CoTaskMemFree(Info.pszHelpFile);
+    }
+    return S_OK;
+}
+
+static void LoadCustomPages(DATA_LINK *Link, IUnknown *Source)
+{
+    ISpecifyPropertyPages *Specify = NULL;
+    IServiceProvider *Services;
+    CAUUID Classes = { 0, NULL };
+    HRESULT Status;
+    ULONG i;
+
+    if (FAILED(IUnknown_QueryInterface(Source, &IID_IServiceProvider, (void **)&Services)))
+        return;
+    Status = IServiceProvider_QueryService(Services, &ServicePropertyPages, &IID_ISpecifyPropertyPages,
+                                           (void **)&Specify);
+    IServiceProvider_Release(Services);
+    if (FAILED(Status) || !Specify)
+        return;
+    Status = ISpecifyPropertyPages_GetPages(Specify, &Classes);
+    ISpecifyPropertyPages_Release(Specify);
+    if (FAILED(Status))
+        return;
+    if (Classes.cElems == ARRAY_SIZE(Link->Pages))
+    {
+        Link->Host = calloc(1, sizeof(*Link->Host));
+        if (Link->Host)
+        {
+            Link->Host->IPropertyPageSite_iface.lpVtbl = &SiteVtbl;
+            Link->Host->IPropertyBag_iface.lpVtbl = &BagVtbl;
+            Link->Host->References = 1;
+            Link->Host->Link = Link;
+        }
+        else
+        {
+            Status = E_OUTOFMEMORY;
+        }
+        for (i = 0; SUCCEEDED(Status) && i < ARRAY_SIZE(Link->Pages); i++)
+        {
+            if (!IsEqualGUID(&Classes.pElems[i], &GUID_NULL))
+                Status = CreateCustomPage(Link, &Classes.pElems[i], &Link->Pages[i]);
+        }
+        if (FAILED(Status))
+        {
+            WARN("cannot create the pages of the provider, hr %#lx\n", Status);
+            ReleaseCustomPages(Link);
+        }
+    }
+    CoTaskMemFree(Classes.pElems);
+}
+
+static void ShowControls(HWND Page, INT Command)
+{
+    HWND Control;
+
+    for (Control = GetWindow(Page, GW_CHILD); Control; Control = GetWindow(Control, GW_HWNDNEXT))
+        ShowWindow(Control, Command);
+}
+
+static BOOL ShowCustomPage(DATA_LINK *Link, HWND Page, CUSTOM_PAGE *Custom)
+{
+    HRESULT Status;
+    RECT Area;
+
+    if (Custom->Active)
+        return TRUE;
+    if (Custom->Page && !Custom->Failed)
+    {
+        Custom->Window = Page;
+        ShowControls(Page, SW_HIDE);
+        GetClientRect(Page, &Area);
+        Status = IPropertyPage_Activate(Custom->Page, Page, &Area, FALSE);
+        if (SUCCEEDED(Status))
+        {
+            Custom->Active = TRUE;
+            Status = IPersistPropertyBag_Load(Custom->Persist, &Link->Host->IPropertyBag_iface, NULL);
+        }
+        if (SUCCEEDED(Status))
+        {
+            IPropertyPage_Show(Custom->Page, SW_SHOW);
+            return TRUE;
+        }
+        WARN("cannot show the page of the provider, hr %#lx\n", Status);
+        LeaveCustomPage(Custom);
+        Custom->Failed = TRUE;
+    }
+    ShowControls(Page, SW_SHOWNA);
+    return FALSE;
+}
+
+static BOOL ReadCustomPage(DATA_LINK *Link, CUSTOM_PAGE *Custom)
+{
+    HRESULT Status;
+
+    if (!Custom->Page || Custom->Failed)
+        return FALSE;
+    if (Custom->Active && IPropertyPage_IsPageDirty(Custom->Page) == S_OK)
+    {
+        Status = IPersistPropertyBag_Save(Custom->Persist, &Link->Host->IPropertyBag_iface, FALSE, FALSE);
+        if (FAILED(Status))
+            WARN("the page of the provider was not saved, hr %#lx\n", Status);
+    }
+    LeaveCustomPage(Custom);
+    return TRUE;
 }
 
 static BOOL IsInitProperty(const LINK_PROPERTY *Property, DBPROPID Id)
@@ -510,9 +875,17 @@ static BOOL ApplyLink(DATA_LINK *Link, HWND Window)
 {
     IUnknown *Created = NULL;
     HRESULT Status;
+    ULONG i;
 
     if (Link->Applied)
         return TRUE;
+    for (i = 0; i < ARRAY_SIZE(Link->Pages); i++)
+    {
+        const CUSTOM_PAGE *Custom = &Link->Pages[i];
+
+        if (Custom->Window && !Custom->Failed && FAILED(IPropertyPage_Apply(Custom->Page)))
+            return FALSE;
+    }
     if (Link->Existing && IsEqualCLSID(&Link->Clsid, &Link->ExistingClsid))
     {
         Status = StoreProperties(Link, Link->Existing, Window, FALSE, FALSE);
@@ -536,10 +909,26 @@ static BOOL ApplyLink(DATA_LINK *Link, HWND Window)
     return TRUE;
 }
 
+static void ShowConnection(HWND Page);
+static void ShowAdvanced(HWND Page);
+
 static INT_PTR ApplyPage(HWND Page)
 {
-    BOOL Applied = ApplyLink(GetLink(Page), GetParent(Page));
+    DATA_LINK *Link = GetLink(Page);
+    BOOL Applied = ApplyLink(Link, GetParent(Page));
+    ULONG i;
 
+    for (i = 0; !Applied && i < ARRAY_SIZE(Link->Pages); i++)
+    {
+        HWND Window = Link->Pages[i].Window;
+
+        if (!Window || !IsWindowVisible(Window) || ShowCustomPage(Link, Window, &Link->Pages[i]))
+            continue;
+        if (i)
+            ShowAdvanced(Window);
+        else
+            ShowConnection(Window);
+    }
     SetWindowLongPtrW(Page, DWLP_MSGRESULT, Applied ? PSNRET_NOERROR : PSNRET_INVALID_NOCHANGEPAGE);
     return TRUE;
 }
@@ -756,24 +1145,47 @@ static void ReadConnection(HWND Page)
     SetPersist(Link, IsDlgButtonChecked(Page, IDC_LINK_SAVE) == BST_CHECKED);
 }
 
+static HRESULT CheckSession(IDBInitialize *Source)
+{
+    IDBCreateSession *Create;
+    IUnknown *Session = NULL;
+    HRESULT Status;
+
+    Status = IDBInitialize_QueryInterface(Source, &IID_IDBCreateSession, (void **)&Create);
+    if (FAILED(Status))
+        return Status;
+    Status = IDBCreateSession_CreateSession(Create, NULL, &IID_IUnknown, &Session);
+    if (SUCCEEDED(Status) && Session)
+        IUnknown_Release(Session);
+    IDBCreateSession_Release(Create);
+    return Status;
+}
+
 static void TestConnection(HWND Page)
 {
     HWND Window = GetParent(Page);
     IDBInitialize *Source = NULL;
+    IErrorInfo *Error = NULL;
     HRESULT Status;
 
     ReadConnection(Page);
     Status = ConnectLink(GetLink(Page), Window, &Source);
     if (Status == DB_E_CANCELED)
         return;
-    if (FAILED(Status))
+    if (SUCCEEDED(Status))
     {
-        ShowMessage(Window, IDS_LINK_TEST_FAILED, Status, MB_OK | MB_ICONEXCLAMATION);
-        return;
+        Status = CheckSession(Source);
+        GetErrorInfo(0, &Error);
+        IDBInitialize_Uninitialize(Source);
+        IDBInitialize_Release(Source);
+        SetErrorInfo(0, Error);
+        if (Error)
+            IErrorInfo_Release(Error);
     }
-    IDBInitialize_Uninitialize(Source);
-    IDBInitialize_Release(Source);
-    ShowMessage(Window, IDS_LINK_TEST_SUCCEEDED, S_OK, MB_OK | MB_ICONINFORMATION);
+    if (FAILED(Status))
+        ShowMessage(Window, IDS_LINK_TEST_FAILED, Status, MB_OK | MB_ICONEXCLAMATION);
+    else
+        ShowMessage(Window, IDS_LINK_TEST_SUCCEEDED, S_OK, MB_OK | MB_ICONINFORMATION);
 }
 
 static HRESULT AddCatalogs(HWND Combo, IRowset *Rowset)
@@ -850,9 +1262,15 @@ static void FillCatalogs(HWND Page)
     Status = ConnectLink(GetLink(Page), GetParent(Page), &Source);
     if (SUCCEEDED(Status))
     {
+        IErrorInfo *Error = NULL;
+
         Status = ListCatalogs(Combo, Source);
+        GetErrorInfo(0, &Error);
         IDBInitialize_Uninitialize(Source);
         IDBInitialize_Release(Source);
+        SetErrorInfo(0, Error);
+        if (Error)
+            IErrorInfo_Release(Error);
     }
     SetWindowTextW(Combo, Current ? Current : L"");
     SetText(GetLink(Page), DBPROP_INIT_CATALOG, Current, FALSE);
@@ -870,6 +1288,11 @@ static INT_PTR CALLBACK ConnectionPageProc(HWND Page, UINT Message, WPARAM WPara
             SendDlgItemMessageW(Page, IDC_LINK_CATALOG, CB_SETEXTENDEDUI, TRUE, 0);
             ShowConnection(Page);
             return TRUE;
+
+        case WM_DESTROY:
+            if (GetLink(Page))
+                LeaveCustomPage(&GetLink(Page)->Pages[0]);
+            break;
 
         case WM_COMMAND:
             if (!GetLink(Page) || GetLink(Page)->Updating)
@@ -896,12 +1319,14 @@ static INT_PTR CALLBACK ConnectionPageProc(HWND Page, UINT Message, WPARAM WPara
             switch (((const NMHDR *)LParam)->code)
             {
                 case PSN_SETACTIVE:
-                    ShowConnection(Page);
+                    if (!ShowCustomPage(GetLink(Page), Page, &GetLink(Page)->Pages[0]))
+                        ShowConnection(Page);
                     break;
                 case PSN_APPLY:
                     return ApplyPage(Page);
                 case PSN_KILLACTIVE:
-                    ReadConnection(Page);
+                    if (!ReadCustomPage(GetLink(Page), &GetLink(Page)->Pages[0]))
+                        ReadConnection(Page);
                     SetWindowLongPtrW(Page, DWLP_MSGRESULT, FALSE);
                     return TRUE;
             }
@@ -1067,16 +1492,23 @@ static INT_PTR CALLBACK AdvancedPageProc(HWND Page, UINT Message, WPARAM WParam,
             ShowAdvanced(Page);
             return TRUE;
 
+        case WM_DESTROY:
+            if (GetLink(Page))
+                LeaveCustomPage(&GetLink(Page)->Pages[1]);
+            break;
+
         case WM_NOTIFY:
             switch (((const NMHDR *)LParam)->code)
             {
                 case PSN_SETACTIVE:
-                    ShowAdvanced(Page);
+                    if (!ShowCustomPage(GetLink(Page), Page, &GetLink(Page)->Pages[1]))
+                        ShowAdvanced(Page);
                     break;
                 case PSN_APPLY:
                     return ApplyPage(Page);
                 case PSN_KILLACTIVE:
-                    ReadAdvanced(Page);
+                    if (!ReadCustomPage(GetLink(Page), &GetLink(Page)->Pages[1]))
+                        ReadAdvanced(Page);
                     SetWindowLongPtrW(Page, DWLP_MSGRESULT, FALSE);
                     return TRUE;
             }
@@ -1340,6 +1772,35 @@ static INT_PTR CALLBACK AllPageProc(HWND Page, UINT Message, WPARAM WParam, LPAR
     return FALSE;
 }
 
+static DLGTEMPLATE *EnlargeTemplate(const DATA_LINK *Link, UINT Id)
+{
+    HRSRC Resource = FindResourceW(instance, MAKEINTRESOURCEW(Id), (LPCWSTR)RT_DIALOG);
+    const void *Source = Resource ? LockResource(LoadResource(instance, Resource)) : NULL;
+    DLGTEMPLATE *Template;
+    RECT Units = { 0, 0, 1000, 1000 };
+    HWND Dialog;
+    ULONG i;
+
+    if (!Source || !(Template = malloc(SizeofResource(instance, Resource))))
+        return NULL;
+    memcpy(Template, Source, SizeofResource(instance, Resource));
+    Dialog = CreateDialogParamW(instance, MAKEINTRESOURCEW(IDD_LINK_VALUE_TEXT), NULL, NULL, 0);
+    if (Dialog)
+    {
+        MapDialogRect(Dialog, &Units);
+        DestroyWindow(Dialog);
+        for (i = 0; i < ARRAY_SIZE(Link->Pages); i++)
+        {
+            INT Width = MulDiv(Link->Pages[i].Size.cx, 1000, Units.right) + 1;
+            INT Height = MulDiv(Link->Pages[i].Size.cy, 1000, Units.bottom) + 1;
+
+            Template->cx = max(Template->cx, min(Width, MAXSHORT));
+            Template->cy = max(Template->cy, min(Height, MAXSHORT));
+        }
+    }
+    return Template;
+}
+
 static HRESULT ShowLink(DATA_LINK *Link)
 {
     static const struct
@@ -1355,8 +1816,10 @@ static HRESULT ShowLink(DATA_LINK *Link)
     };
     PROPSHEETPAGEW Pages[ARRAY_SIZE(Definitions)];
     PROPSHEETHEADERW Header;
+    DLGTEMPLATE *Template = NULL;
     BOOL SkipProvider;
     INT_PTR Result;
+    DWORD Error;
     ULONG i;
 
     SkipProvider = Link->Loaded && (Link->Options & DBPROMPTOPTIONS_DISABLE_PROVIDER_SELECTION);
@@ -1369,6 +1832,13 @@ static HRESULT ShowLink(DATA_LINK *Link)
         Pages[i].pfnDlgProc = Definitions[i].Procedure;
         Pages[i].lParam = (LPARAM)Link;
     }
+    if (Link->Pages[0].Page || Link->Pages[1].Page)
+        Template = EnlargeTemplate(Link, IDD_LINK_CONNECTION);
+    if (Template)
+    {
+        Pages[1].dwFlags |= PSP_DLGINDIRECT;
+        Pages[1].pResource = Template;
+    }
     memset(&Header, 0, sizeof(Header));
     Header.dwSize = sizeof(Header);
     Header.dwFlags = PSH_NOAPPLYNOW | PSH_PROPSHEETPAGE | PSH_NOCONTEXTHELP;
@@ -1380,8 +1850,10 @@ static HRESULT ShowLink(DATA_LINK *Link)
     Header.ppsp = SkipProvider ? Pages + 1 : Pages;
     SetLastError(ERROR_SUCCESS);
     Result = PropertySheetW(&Header);
+    Error = GetLastError();
+    free(Template);
     if (Result < 0)
-        return GetLastError() ? HRESULT_FROM_WIN32(GetLastError()) : E_FAIL;
+        return Error ? HRESULT_FROM_WIN32(Error) : E_FAIL;
     return Result ? S_OK : DB_E_CANCELED;
 }
 

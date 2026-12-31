@@ -46,6 +46,8 @@ static PROVIDER_PROPERTY Properties[] =
 
 static WCHAR Log[4096];
 static BOOL Limited;
+static BOOL SessionsAllowed;
+static IUnknown *ServiceProvider;
 static DWORD Cookie, OtherCookie, ServicesCookie;
 static const CLSID ClsidOther = {0x7c1f3a54, 0x90be, 0x4d0a, {0x9d, 0x41, 0x2e, 0x6b, 0x15, 0xc8, 0x70, 0xf3}};
 static const CLSID ClsidServices = {0x7c1f3a56, 0x90be, 0x4d0a, {0x9d, 0x41, 0x2e, 0x6b, 0x15, 0xc8, 0x70, 0xf3}};
@@ -56,6 +58,7 @@ typedef struct
     IDBInitialize Init;
     IDBProperties Props;
     IPersist Persist;
+    IDBCreateSession Create;
     IUnknown Inner;
     IUnknown *Outer;
     LONG References;
@@ -80,6 +83,10 @@ static HRESULT FindInterface(PROVIDER *Provider, REFIID Iid, void **Out)
         *Out = &Provider->Props;
     else if (IsEqualIID(Iid, &IID_IPersist))
         *Out = &Provider->Persist;
+    else if (SessionsAllowed && IsEqualIID(Iid, &IID_IDBCreateSession))
+        *Out = &Provider->Create;
+    else if (ServiceProvider && IsEqualIID(Iid, &IID_IServiceProvider))
+        *Out = ServiceProvider;
     else
     {
         *Out = NULL;
@@ -109,6 +116,7 @@ static ULONG WINAPI name##_Release(type *iface) \
 PROVIDER_IUNKNOWN(Init, IDBInitialize)
 PROVIDER_IUNKNOWN(Props, IDBProperties)
 PROVIDER_IUNKNOWN(Persist, IPersist)
+PROVIDER_IUNKNOWN(Create, IDBCreateSession)
 
 static HRESULT WINAPI Init_Initialize(IDBInitialize *iface)
 {
@@ -306,13 +314,21 @@ static HRESULT WINAPI Persist_GetClassID(IPersist *iface, CLSID *Clsid)
     return S_OK;
 }
 
+static HRESULT WINAPI Create_CreateSession(IDBCreateSession *iface, IUnknown *Outer, REFIID Iid, IUnknown **Out)
+{
+    LogText(L"session;");
+    return IDBCreateSession_QueryInterface(iface, &IID_IUnknown, (void **)Out);
+}
+
 static const IDBInitializeVtbl InitVtbl =
     { Init_QueryInterface, Init_AddRef, Init_Release, Init_Initialize, Init_Uninitialize };
 static const IDBPropertiesVtbl PropsVtbl =
     { Props_QueryInterface, Props_AddRef, Props_Release, Props_GetProperties, Props_GetPropertyInfo, Props_SetProperties };
 static const IPersistVtbl PersistVtbl =
     { Persist_QueryInterface, Persist_AddRef, Persist_Release, Persist_GetClassID };
-static PROVIDER Standalone = { { &InitVtbl }, { &PropsVtbl }, { &PersistVtbl } };
+static const IDBCreateSessionVtbl CreateVtbl =
+    { Create_QueryInterface, Create_AddRef, Create_Release, Create_CreateSession };
+static PROVIDER Standalone = { { &InitVtbl }, { &PropsVtbl }, { &PersistVtbl }, { &CreateVtbl } };
 
 static HRESULT WINAPI Factory_QueryInterface(IClassFactory *iface, REFIID Iid, void **Out)
 {
@@ -500,4 +516,14 @@ void Provider_SetClass(const CLSID *Clsid)
 void Provider_Limit(BOOL Limit)
 {
     Limited = Limit;
+}
+
+void Provider_AllowSessions(BOOL Allow)
+{
+    SessionsAllowed = Allow;
+}
+
+void Provider_SetServices(IUnknown *Services)
+{
+    ServiceProvider = Services;
 }
