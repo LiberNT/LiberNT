@@ -1,8 +1,12 @@
 /*
- * PROJECT:     LiberNT Keyboard Layouts
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Swiss French keyboard layout
- * COPYRIGHT:   Copyright 2026 LiberNT
+ * ReactOS French (Switzerland) ASCII Keyboard layout
+ * Copyright (C) 2020 ReactOS
+ * Author: David Abelenda <abelendadavid@msn.com>
+ * License: LGPL, see: LGPL.txt
+ *
+ * Thanks to: http://www.win.tue.nl/~aeb/linux/kbd/scancodes-1.html
+ * and http://www.unicode.org/charts/
+ * Copyright 2026 LiberNT
  */
 
 #define WIN32_NO_STATUS

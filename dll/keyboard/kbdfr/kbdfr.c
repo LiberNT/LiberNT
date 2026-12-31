@@ -1,8 +1,11 @@
 /*
- * PROJECT:     LiberNT Keyboard Layouts
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     French keyboard layout
- * COPYRIGHT:   Copyright 2026 LiberNT
+ * ReactOS French keyboard layout
+ * Copyright (C) 2003 ReactOS
+ * License: LGPL, see: LGPL.txt
+ * Autors: Jean-Michel Gay, 2003
+ *         Pierre Schweitzer, 2007
+ *
+ * Copyright 2026 LiberNT
  */
 
 #define WIN32_NO_STATUS
