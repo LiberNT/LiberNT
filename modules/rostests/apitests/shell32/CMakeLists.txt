@@ -117,6 +117,7 @@ list(APPEND SOURCE
     SHGetUserDisplayName.cpp
     SHLimitInputEdit.cpp
     SHFileOperationRename.cpp
+    SHFileOperationSelfCopy.cpp
     SHOpenFolderAndSelectItems.cpp
     SHSetUnreadMailCountW.cpp
     StrRStr.cpp

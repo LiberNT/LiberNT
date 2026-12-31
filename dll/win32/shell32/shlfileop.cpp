@@ -1673,7 +1673,7 @@ static DWORD copy_move_item(FILE_OPERATION *op, const FILE_ENTRY *feFrom, const 
         }
     }
 
-    if (PathIsPrefixW(feFrom->szFullPath, feTo->szFullPath))
+    if (PathIsPrefixW(feFrom->szFullPath, szTarget))
         return DE_DESTSUBTREE;
 
     if (szTargetDir && !PathFileExistsW(szTargetDir))
