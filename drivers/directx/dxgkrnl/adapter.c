@@ -15156,8 +15156,6 @@ DxgkpRollbackAdapterStart(
         if (!NT_SUCCESS(VsyncStatus) && VsyncStatus != STATUS_NOT_SUPPORTED)
             DXGKRNL_WARN("DxgkAdapterStart: rollback could not disable vsync 0x%08lX\n", VsyncStatus);
     }
-    if (Progress->DisplayRegistered)
-        DxgkDisplayUnregister(Adapter);
     if (Progress->InterfaceEnabled && Adapter->DeviceInterfaceEnabled)
     {
         InterfaceStatus = IoSetDeviceInterfaceState(&Adapter->DeviceInterfaceName, FALSE);
@@ -15171,6 +15169,8 @@ DxgkpRollbackAdapterStart(
     {
         Adapter->DisplayAdapterInterfaceEnabled = FALSE;
     }
+    if (Progress->DisplayRegistered)
+        DxgkDisplayUnregister(Adapter);
     if (Progress->Mms2Started)
         BeginStatus = DxgkpMms2BeginStop(Adapter, Dxgmms2StopReasonStartRollback);
     VidSchPrepareForStop(Adapter);
@@ -16578,38 +16578,6 @@ DxgkAdapterStart(
             Progress.VsyncEnabled = TRUE;
     }
 
-    /* Enable the GUID_DISPLAY_DEVICE_ARRIVAL device interface.
-     * User-mode components (DXGI, OpenGL ICD loader) and kernel PnP
-     * notification consumers listen for this interface to discover adapters. */
-    if (Adapter->DeviceInterfaceName.Buffer == NULL)
-    {
-        Status = STATUS_INVALID_DEVICE_STATE;
-        DXGKRNL_ERR("DxgkAdapterStart: adapter discovery interface was not registered\n");
-        goto StartRollback;
-    }
-    else
-    {
-        Status = IoSetDeviceInterfaceState(&Adapter->DeviceInterfaceName, TRUE);
-        if (NT_SUCCESS(Status))
-        {
-            Adapter->DeviceInterfaceEnabled = TRUE;
-            Progress.InterfaceEnabled = TRUE;
-            DXGKRNL_TRACE("DxgkAdapterStart: enabled device interface %wZ\n",
-                          &Adapter->DeviceInterfaceName);
-        }
-        else
-        {
-            DXGKRNL_ERR("DxgkAdapterStart: mandatory IoSetDeviceInterfaceState(TRUE) failed 0x%08lX\n", Status);
-            goto StartRollback;
-        }
-    }
-
-    if (Adapter->DisplayAdapterInterfaceName.Buffer != NULL &&
-        NT_SUCCESS(IoSetDeviceInterfaceState(&Adapter->DisplayAdapterInterfaceName, TRUE)))
-    {
-        Adapter->DisplayAdapterInterfaceEnabled = TRUE;
-    }
-
     /* Create \DosDevices\DISPLAY symlink pointing to \Device\DxgKrnl.
      * This is created once (first adapter to start).  If the symlink
      * already exists we silently ignore the collision. */
@@ -16675,6 +16643,39 @@ DxgkAdapterStart(
             Progress.DisplayRegistered = TRUE;
         }
         DisplayUs = DxgkpTraceElapsedUs(StepStart100ns);
+    }
+
+    /* Enable the GUID_DISPLAY_DEVICE_ARRIVAL device interface.
+     * User-mode components (DXGI, OpenGL ICD loader) and kernel PnP
+     * notification consumers listen for this interface to discover adapters,
+     * so the display devices of the adapter exist before it. */
+    if (Adapter->DeviceInterfaceName.Buffer == NULL)
+    {
+        Status = STATUS_INVALID_DEVICE_STATE;
+        DXGKRNL_ERR("DxgkAdapterStart: adapter discovery interface was not registered\n");
+        goto StartRollback;
+    }
+    else
+    {
+        Status = IoSetDeviceInterfaceState(&Adapter->DeviceInterfaceName, TRUE);
+        if (NT_SUCCESS(Status))
+        {
+            Adapter->DeviceInterfaceEnabled = TRUE;
+            Progress.InterfaceEnabled = TRUE;
+            DXGKRNL_TRACE("DxgkAdapterStart: enabled device interface %wZ\n",
+                          &Adapter->DeviceInterfaceName);
+        }
+        else
+        {
+            DXGKRNL_ERR("DxgkAdapterStart: mandatory IoSetDeviceInterfaceState(TRUE) failed 0x%08lX\n", Status);
+            goto StartRollback;
+        }
+    }
+
+    if (Adapter->DisplayAdapterInterfaceName.Buffer != NULL &&
+        NT_SUCCESS(IoSetDeviceInterfaceState(&Adapter->DisplayAdapterInterfaceName, TRUE)))
+    {
+        Adapter->DisplayAdapterInterfaceEnabled = TRUE;
     }
 
     DXGKRNL_TRACE("DxgkAdapterStart: summary connect=%I64u us miniport=%I64u us vidmm=%I64u us vidpn=%I64u us present=%I64u us display=%I64u us total=%I64u us irq=%ld queue=%ld dpc=%ld\n",
