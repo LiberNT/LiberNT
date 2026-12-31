@@ -248,6 +248,9 @@ typedef struct
    WNDPROC origproc;
    int is_unicode;
    int running;
+#ifdef __LIBERNT__
+   BOOL destroyed;
+#endif
 } SUBCLASS_INFO, *LPSUBCLASS_INFO;
 
 /* WM_NOTIFY unicode to ansi conversion and forwarding stuff */

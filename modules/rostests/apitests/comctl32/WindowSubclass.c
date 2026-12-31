@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Tests the window procedure that is left when a window subclass is removed
- * COPYRIGHT:   Copyright 2027 Takayoshi Kawamorita
+ * COPYRIGHT:   Copyright 2027 LiberNT
  */
 
 #include <apitest.h>
@@ -23,7 +23,6 @@ static LRESULT CALLBACK WindowProc(HWND Window, UINT Message, WPARAM wParam, LPA
     return DefWindowProcW(Window, Message, wParam, lParam);
 }
 
-/* Set on the window before the subclass */
 static LRESULT CALLBACK LowerProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
 {
     if (Message == WM_COUNT)
@@ -33,7 +32,6 @@ static LRESULT CALLBACK LowerProc(HWND Window, UINT Message, WPARAM wParam, LPAR
 
 static WNDPROC BelowUpper;
 
-/* Set on the window after the subclass */
 static LRESULT CALLBACK UpperProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
 {
     static UINT Depth;
@@ -41,7 +39,6 @@ static LRESULT CALLBACK UpperProc(HWND Window, UINT Message, WPARAM wParam, LPAR
 
     if (Message == WM_COUNT)
         Counted[2]++;
-    /* The subclass must not call back up */
     if (Depth > 0)
         return 0;
     Depth++;
@@ -127,7 +124,6 @@ static void TestSecondSubclass(BOOL Upper)
 
     ZeroMemory(Counted, sizeof(Counted));
     SendMessageW(Window, WM_COUNT, 0, 0);
-    /* Without the upper procedure, the window procedure was replaced and nothing calls the subclass */
     ok(Seen == (Upper ? 1 : 0), "upper %d: the second subclass got the message %u times\n", Upper, Seen);
     ok(Counted[0] == 1, "upper %d: the window got the message %u times\n", Upper, Counted[0]);
     ok(Counted[2] == (Upper ? 1 : 0), "upper %d: the upper procedure got the message %u times\n", Upper, Counted[2]);
@@ -140,6 +136,67 @@ static void TestSecondSubclass(BOOL Upper)
         ok((WNDPROC)GetWindowLongPtrW(Window, GWLP_WNDPROC) == LowerProc, "the lower procedure is not back after the upper one is gone\n");
     }
     DestroyWindow(Window);
+}
+
+static UINT CountHeapBlocks(void)
+{
+    PROCESS_HEAP_ENTRY Entry = { 0 };
+    HANDLE Heap = GetProcessHeap();
+    UINT Count = 0;
+
+    HeapLock(Heap);
+    while (HeapWalk(Heap, &Entry))
+    {
+        if (Entry.wFlags & PROCESS_HEAP_ENTRY_BUSY)
+            Count++;
+    }
+    HeapUnlock(Heap);
+    return Count;
+}
+
+typedef enum _REMOVE_TIME
+{
+    RemoveBefore,
+    RemoveInSubclass,
+    RemoveInUpper
+} REMOVE_TIME;
+
+static LRESULT CALLBACK DestroySubclassProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam, UINT_PTR Id, DWORD_PTR Data)
+{
+    if (Message == WM_NCDESTROY && Data == RemoveInSubclass)
+        RemoveWindowSubclass(Window, DestroySubclassProc, Id);
+    return DefSubclassProc(Window, Message, wParam, lParam);
+}
+
+static LRESULT CALLBACK RemovingUpperProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    LRESULT Result = CallWindowProcW(BelowUpper, Window, Message, wParam, lParam);
+
+    if (Message == WM_NCDESTROY)
+        RemoveWindowSubclass(Window, DestroySubclassProc, 1);
+    return Result;
+}
+
+static void TestDestroy(REMOVE_TIME Time)
+{
+    UINT Before = 0, After, i;
+    HWND Window;
+
+    for (i = 0; i < 600; i++)
+    {
+        if (i == 100)
+            Before = CountHeapBlocks();
+        Window = CreateWindowExW(0, L"WindowSubclassTest", NULL, 0, 0, 0, 10, 10, HWND_MESSAGE, NULL, GetModuleHandleW(NULL), NULL);
+        if (!Window || !SetWindowSubclass(Window, DestroySubclassProc, 1, Time))
+            break;
+        BelowUpper = (WNDPROC)SetWindowLongPtrW(Window, GWLP_WNDPROC, (LONG_PTR)(Time == RemoveInUpper ? RemovingUpperProc : UpperProc));
+        if (Time == RemoveBefore)
+            RemoveWindowSubclass(Window, DestroySubclassProc, 1);
+        DestroyWindow(Window);
+    }
+    After = CountHeapBlocks();
+    ok(i == 600, "time %d: stopped after %u windows\n", Time, i);
+    ok(After < Before + 100, "time %d: %u heap blocks before and %u after 500 windows\n", Time, Before, After);
 }
 
 START_TEST(WindowSubclass)
@@ -159,6 +216,9 @@ START_TEST(WindowSubclass)
     TestRemoval(TRUE, FALSE, TRUE);
     TestSecondSubclass(FALSE);
     TestSecondSubclass(TRUE);
+    TestDestroy(RemoveBefore);
+    TestDestroy(RemoveInSubclass);
+    TestDestroy(RemoveInUpper);
 
     UnregisterClassW(Class.lpszClassName, Class.hInstance);
 }
