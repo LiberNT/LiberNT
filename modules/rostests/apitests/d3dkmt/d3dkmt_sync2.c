@@ -1306,7 +1306,20 @@ static void Test_MonitoredFence_AccessFlags(void)
     Create.Info.PeriodicMonitoredFence.hAdapter = hAdapter;
     Create.Info.PeriodicMonitoredFence.VidPnTargetId = 0;
     Status = pCreate(&Create);
-    ok_eq_hex(Status, STATUS_NOT_SUPPORTED);
+    /*
+     * A periodic monitored fence carrying a flag the adapter cannot drive is
+     * refused as a bad parameter, not as an unsupported operation: measured
+     * on the Windows 11 baseline machine on 2026-12-29, where this create
+     * returned STATUS_INVALID_PARAMETER (the 0xC000000D reported at
+     * d3dkmt_sync2.c:1309 in .vm/hw/t005-win11/win11-s4.txt, run with the
+     * frozen d3dkmt_apitest.exe md5 0bd8eaded425387407858b3ed93fde25).
+     * drivers/directx/dxgkrnl/sync.c:1913 documents the same rule ("Windows
+     * 11 reports a periodic monitored fence the adapter cannot drive as a
+     * bad parameter rather than an unsupported operation").  AGENTS.md: when
+     * Windows 11 fails a check too, the expectation is the bug; the kernel
+     * already matches and needs no change.
+     */
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
 
     memset(&Create, 0, sizeof(Create));
     Create.hDevice = hDevice;
@@ -1315,7 +1328,14 @@ static void Test_MonitoredFence_AccessFlags(void)
     Create.Info.PeriodicMonitoredFence.hAdapter = hAdapter;
     Create.Info.PeriodicMonitoredFence.VidPnTargetId = 0;
     Status = pCreate(&Create);
-    ok_eq_hex(Status, STATUS_NOT_SUPPORTED);
+    /*
+     * A shared periodic fence without NtSecuritySharing is refused with
+     * STATUS_INVALID_PARAMETER: sync.c:1889 on LiberNT and the same
+     * 0xC000000D reported at d3dkmt_sync2.c:1318 in the 2026-12-29 Windows
+     * 11 run .vm/hw/t005-win11/win11-s4.txt.  See the TopOfPipeline note
+     * above for why the old STATUS_NOT_SUPPORTED expectation was the bug.
+     */
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
 
     /* A periodic monitored fence advances on its own vertical-blank cadence. */
     memset(&Create, 0, sizeof(Create));
@@ -1324,14 +1344,18 @@ static void Test_MonitoredFence_AccessFlags(void)
     Create.Info.PeriodicMonitoredFence.hAdapter = hAdapter;
     Create.Info.PeriodicMonitoredFence.VidPnTargetId = 0;
     Status = pCreate(&Create);
-    if (Status == STATUS_NOT_SUPPORTED)
-    {
-        skip("KMD has no WDDM 2.2 periodic-notification callback pair\n");
-    }
-    else
-    {
-        ok_succeeded(Status, "Periodic monitored fence create failed 0x%08lX\n", (long)Status);
-    }
+    /*
+     * The Windows 11 baseline refuses a plain periodic monitored fence the
+     * adapter cannot drive with STATUS_INVALID_PARAMETER (the 0xC000000D
+     * reported at d3dkmt_sync2.c:1333 in .vm/hw/t005-win11/win11-s4.txt),
+     * not STATUS_NOT_SUPPORTED, so the old skip-on-NOT_SUPPORTED /
+     * expect-success branch contradicted the measurement; sync.c:1916 is the
+     * matching documented kernel refusal.  An adapter that does drive the
+     * periodic-notification callback pair returns success and the advance
+     * checks below run.
+     */
+    ok(Status == STATUS_INVALID_PARAMETER || NT_SUCCESS(Status),
+       "Periodic monitored fence create returned unexpected status 0x%08lX\n", (long)Status);
     if (NT_SUCCESS(Status))
     {
         volatile UINT64 *Value = (volatile UINT64 *)Create.Info.PeriodicMonitoredFence.FenceValueCPUVirtualAddress;

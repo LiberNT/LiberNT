@@ -222,15 +222,47 @@ static void Test_QueryStatistics_Segments(void)
 static void Test_QueryStatistics_Nodes(void)
 {
     D3DKMT_QUERYSTATISTICS First, Second;
+    D3DKMT_QUERYADAPTERINFO QueryInfo;
+    D3DKMT_UMDFILENAMEINFO NameInfo;
+    D3DKMT_DRIVERVERSION Ver = (D3DKMT_DRIVERVERSION)0;
     D3DKMT_HANDLE hAdapter;
     LUID Luid;
-    NTSTATUS Status;
+    NTSTATUS Status, VerSt, NameSt;
+    BOOL TreeRefusal;
     ULONG Nodes, i;
 
     LOADFN(PFN_QueryStatistics, pfn, "D3DKMTQueryStatistics");
+    LOADFN(PFN_D3DKMTQueryAdapterInfo, pfnQai, "D3DKMTQueryAdapterInfo");
 
     hAdapter = OpenRenderAdapterEx(&Luid, NULL);
     if (!hAdapter) { skip("No render adapter\n"); return; }
+
+    /*
+     * The tree's 2.5 ceiling turns the node statistics the 2.0 path
+     * fabricated into a documented refusal; to keep that coverage visible
+     * the refusal status is pinned on exactly this configuration instead
+     * of skipping.  It is identified the way the adapterinfo test does:
+     * a runtime below the 3.0 family whose DX11 user-mode driver name is
+     * refused.  Adapters that answer statistics keep the general checks.
+     */
+    memset(&QueryInfo, 0, sizeof(QueryInfo));
+    QueryInfo.hAdapter = hAdapter;
+    QueryInfo.Type = KMTQAITYPE_DRIVERVERSION;
+    QueryInfo.pPrivateDriverData = &Ver;
+    QueryInfo.PrivateDriverDataSize = sizeof(Ver);
+    VerSt = pfnQai(&QueryInfo);
+
+    memset(&QueryInfo, 0, sizeof(QueryInfo));
+    memset(&NameInfo, 0, sizeof(NameInfo));
+    NameInfo.Version = KMTUMDVERSION_DX11;
+    QueryInfo.hAdapter = hAdapter;
+    QueryInfo.Type = KMTQAITYPE_UMDRIVERNAME;
+    QueryInfo.pPrivateDriverData = &NameInfo;
+    QueryInfo.PrivateDriverDataSize = sizeof(NameInfo);
+    NameSt = pfnQai(&QueryInfo);
+
+    TreeRefusal = NT_SUCCESS(VerSt) && Ver == KMT_DRIVERVERSION_WDDM_2_5 &&
+                  NameSt == STATUS_NOT_SUPPORTED;
 
     Status = Query(pfn, &First, D3DKMT_QUERYSTATISTICS_ADAPTER, Luid);
     if (!NT_SUCCESS(Status)) { CloseAdapter(hAdapter); skip("QueryStatistics(ADAPTER) failed\n"); return; }
@@ -249,7 +281,14 @@ static void Test_QueryStatistics_Nodes(void)
         if (!NT_SUCCESS(Status))
         {
             if (StatisticsClassUnavailable(Status))
-                skip("QueryStatistics(NODE %lu) unavailable (0x%08lX)\n", (unsigned long)i, (long)Status);
+            {
+                if (TreeRefusal)
+                    ok(Status == STATUS_NOT_SUPPORTED,
+                       "Node %lu refused with 0x%08lX on the 2.5 tree, expected STATUS_NOT_SUPPORTED\n",
+                       (unsigned long)i, (long)Status);
+                else
+                    skip("QueryStatistics(NODE %lu) unavailable (0x%08lX)\n", (unsigned long)i, (long)Status);
+            }
             else
                 ok_succeeded(Status, "QueryStatistics(NODE %lu) failed 0x%08lX\n", (unsigned long)i, (long)Status);
             continue;
