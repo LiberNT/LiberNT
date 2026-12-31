@@ -58,7 +58,7 @@ CheckStack(HANDLE Thread, SIZE_T Reserve, SIZE_T Commit, const char *What, SIZE_
     GetSystemInfo(&Info);
     PageSize = Info.dwPageSize;
     Status = NtQueryInformationThread(Thread, ThreadBasicInformation, &Basic, sizeof(Basic), NULL);
-    ok(NT_SUCCESS(Status), "%s %Ix/%Ix: status %lx\n", What, First, Second, Status);
+    ok(NT_SUCCESS(Status), "%s %Ix/%Ix: status %lx\n", What, (size_t)First, (size_t)Second, Status);
     if (!NT_SUCCESS(Status))
         return NULL;
     Teb = Basic.TebBaseAddress;
@@ -66,9 +66,9 @@ CheckStack(HANDLE Thread, SIZE_T Reserve, SIZE_T Commit, const char *What, SIZE_
     Base = Teb->NtTib.StackBase;
 
     ok((SIZE_T)(Base - (PUCHAR)Allocation) == Reserve, "%s %Ix/%Ix: reserve %Ix, expected %Ix\n",
-       What, First, Second, (SIZE_T)(Base - (PUCHAR)Allocation), Reserve);
+       What, (size_t)First, (size_t)Second, (size_t)(Base - (PUCHAR)Allocation), (size_t)Reserve);
     ok((SIZE_T)(Base - (PUCHAR)Teb->NtTib.StackLimit) == Commit, "%s %Ix/%Ix: commit %Ix, expected %Ix\n",
-       What, First, Second, (SIZE_T)(Base - (PUCHAR)Teb->NtTib.StackLimit), Commit);
+       What, (size_t)First, (size_t)Second, (size_t)(Base - (PUCHAR)Teb->NtTib.StackLimit), (size_t)Commit);
 
     for (Address = Allocation; Address < Base; Address = (PUCHAR)Memory.BaseAddress + Memory.RegionSize)
     {
@@ -86,15 +86,17 @@ CheckStack(HANDLE Thread, SIZE_T Reserve, SIZE_T Commit, const char *What, SIZE_
             Committed += Memory.RegionSize;
         }
     }
-    ok(Committed == Commit, "%s %Ix/%Ix: %Ix committed, expected %Ix\n", What, First, Second, Committed, Commit);
+    ok(Committed == Commit, "%s %Ix/%Ix: %Ix committed, expected %Ix\n",
+       What, (size_t)First, (size_t)Second, (size_t)Committed, (size_t)Commit);
 
     /* The guard is there only where the whole of it fits below the committed part */
     GuardSize = 3 * PageSize;
     if (Reserve - Commit < GuardSize)
         GuardSize = 0;
-    ok(Guarded == GuardSize, "%s %Ix/%Ix: guard %Ix, expected %Ix\n", What, First, Second, Guarded, GuardSize);
+    ok(Guarded == GuardSize, "%s %Ix/%Ix: guard %Ix, expected %Ix\n",
+       What, (size_t)First, (size_t)Second, (size_t)Guarded, (size_t)GuardSize);
     ok(!GuardSize || Guard + GuardSize == (PUCHAR)Teb->NtTib.StackLimit, "%s %Ix/%Ix: guard at %p\n",
-       What, First, Second, Guard);
+       What, (size_t)First, (size_t)Second, Guard);
     return Allocation;
 }
 
@@ -134,7 +136,7 @@ START_TEST(ThreadStacks)
         Thread = NULL;
         Status = NtCreateThreadEx(&Thread, THREAD_ALL_ACCESS, NULL, NtCurrentProcess(), NothingThread, NULL,
                                   THREAD_CREATE_FLAGS_CREATE_SUSPENDED, 0, Sizes[i].Commit, Sizes[i].Reserve, NULL);
-        ok(NT_SUCCESS(Status), "%Ix/%Ix: status %lx\n", Sizes[i].Commit, Sizes[i].Reserve, Status);
+        ok(NT_SUCCESS(Status), "%Ix/%Ix: status %lx\n", (size_t)Sizes[i].Commit, (size_t)Sizes[i].Reserve, Status);
         if (!NT_SUCCESS(Status))
             continue;
         CheckStack(Thread, Reserve, Up(Commit, 0x1000), "NtCreateThreadEx", Sizes[i].Commit, Sizes[i].Reserve);
