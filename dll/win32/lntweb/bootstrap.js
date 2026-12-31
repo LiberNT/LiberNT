@@ -1160,6 +1160,140 @@
         }
         return result + text(source.slice(last));
     };
+    const HEAD_CONTENT = new Set(["base", "basefont", "bgsound", "link", "meta", "noscript", "script", "style", "title"]);
+    const closePrefixed = html => html.replace(
+        /<!--[\s\S]*?-->|<(script|style|textarea|xmp)\b[\s\S]*?<\/\1\s*>|<([a-z][\w.-]*:[\w.-]+)((?:[^<>"']|"[^"]*"|'[^']*')*)\/>/gi,
+        (all, raw, name, rest) => name ? "<" + name + rest + "></" + name + ">" : all);
+    const foldPage = (document, mode) => {
+        const blank = node => node.nodeType === 3 && !node.data.trim();
+        const named = (node, name) => node.nodeType === 1 && node.localName === name;
+        const top = [...document.childNodes].filter(node => node.nodeType !== 10);
+        if (!top.some(node => node.nodeType === 1 || (node.nodeType === 3 && !blank(node))))
+            return;
+        let root = top.find(node => named(node, "html")) || null;
+        const wellFormed = () => {
+            if (!root || top.some(node => node !== root && node.nodeType !== 8 && !blank(node)))
+                return false;
+            const parts = [...root.children];
+            if (parts.length !== 2 || !named(parts[0], "head") || !(named(parts[1], "body") || named(parts[1], "frameset")))
+                return false;
+            for (const node of root.childNodes)
+                if (node.nodeType !== 1 && !blank(node) && (node.nodeType !== 8 || mode < 10))
+                    return false;
+            for (const node of parts[0].childNodes)
+                if (node.nodeType === 1 ? !HEAD_CONTENT.has(node.localName) : node.nodeType === 3 && !blank(node))
+                    return false;
+            return !root.querySelector("html html, head head, body body, body html, body head");
+        };
+        if (wellFormed())
+            return;
+        const merge = (to, from) => {
+            for (const a of [...realAttributes(from)])
+                if (!to.hasAttribute(a.name))
+                    to.setAttribute(a.name, a.value);
+        };
+        const inHead = [], inBody = [], between = [], after = [];
+        let head = null, main = null, headDone = false, started = false, sawRoot = false, bodyDone = false;
+        const takeRoot = node => {
+            if (!root)
+                root = document.createElement("html");
+            if (node !== root && (mode >= 10 || (!sawRoot && (mode < 9 || !started))))
+                merge(root, node);
+            else if (node === root && mode === 9 && started)
+                for (const a of [...realAttributes(node)])
+                    node.removeAttribute(a.name);
+            sawRoot = true;
+        };
+        const takeBody = node => {
+            if (!main)
+                main = node;
+            else if (main !== node)
+                merge(main, node);
+            started = true;
+        };
+        const place = (node, parent) => {
+            if (named(node, "html") || named(node, "head") || named(node, "body")) {
+                const children = [...node.childNodes];
+                if (node.localName === "html")
+                    takeRoot(node);
+                else if (node.localName === "body")
+                    takeBody(node);
+                else if (!head)
+                    head = node;
+                for (const child of children)
+                    place(child, node.localName);
+                if (node.localName === "head")
+                    headDone = true;
+                else if (node.localName === "body")
+                    bodyDone = true;
+            } else if (named(node, "frameset") && !started) {
+                main = node;
+                started = true;
+                inBody.push(...node.childNodes);
+            } else if (main && main.localName === "frameset") {
+                after.push(node);
+            } else if (node.nodeType === 8) {
+                if (parent === "" && (mode >= 10 ? bodyDone : !sawRoot && !started && !inHead.length))
+                    return;
+                (mode >= 10 && bodyDone ? after : started ? inBody : mode >= 10 && headDone ? between : inHead).push(node);
+            } else if (started) {
+                inBody.push(node);
+            } else if (blank(node)) {
+                if (parent === "head")
+                    inHead.push(node);
+            } else if (node.nodeType === 1 && (HEAD_CONTENT.has(node.localName) ||
+                       (mode < 10 && node.localName === "input" && /^hidden$/i.test(node.getAttribute("type") || "")) ||
+                       (mode < 9 && node.localName.includes(":")))) {
+                inHead.push(node);
+            } else {
+                started = true;
+                inBody.push(node);
+            }
+        };
+        for (const node of top)
+            place(node, "");
+        if (!root)
+            root = document.createElement("html");
+        if (!head)
+            head = document.createElement("head");
+        if (!main)
+            main = document.createElement("body");
+        const fill = (parent, nodes) => {
+            const old = parent.childNodes;
+            if (old.length === nodes.length && nodes.every((node, i) => old[i] === node))
+                return;
+            for (const node of [...old])
+                parent.removeChild(node);
+            for (const node of nodes)
+                parent.appendChild(node);
+        };
+        for (const node of top)
+            if (node !== root && node.nodeType !== 8 && node.parentNode === document)
+                document.removeChild(node);
+        if (root.parentNode !== document)
+            document.appendChild(root);
+        fill(root, [head, ...between, main, ...after]);
+        fill(head, inHead);
+        fill(main, inBody);
+        for (const node of [...root.querySelectorAll("html, head, body")]) {
+            if (node === head || node === main)
+                continue;
+            if (node.localName === "html")
+                takeRoot(node);
+            else if (node.localName === "body" && main.localName === "body")
+                takeBody(node);
+            while (node.firstChild)
+                node.parentNode.insertBefore(node.firstChild, node);
+            node.remove();
+        }
+        if (mode < 9)
+            for (const title of [...main.querySelectorAll("title")]) {
+                if (head.querySelector("title"))
+                    title.remove();
+                else
+                    head.appendChild(title);
+            }
+    };
     g.__lntLoad = (html, url, info) => {
         if (!URL) {
             URL = g.URL;
@@ -1175,13 +1309,16 @@
             g.name = loadInfo.windowName;
         documentModes = null;
         windowState = { opener: null, status: "", defaultStatus: "" };
-        const dom = __lntParseHTML(html);
+        let dom = __lntParseHTML(html);
+        if (documentMode(dom.document) < 9 && closePrefixed(html) !== html)
+            dom = __lntParseHTML(closePrefixed(html));
         const window = dom.window;
         const document = dom.document;
         conditionalComments(document);
         rawNoscript(document);
         colorDocument(document);
         blankPage = !html;
+        foldPage(document, documentMode(document));
         for (const tag of ["head", "body"]) {
             const parts = document.documentElement ? [...document.documentElement.children].filter(e => e.localName === tag) : [];
             for (const extra of parts.slice(1)) {
@@ -2414,6 +2551,7 @@
         const fill = markup => {
             const full = /<(html|head|body)[\s>]/i.test(markup) ? markup : "<html><head></head><body>" + markup + "</body></html>";
             const parsed = __lntParseHTML(full).document;
+            foldPage(parsed, documentMode(document));
             let root = document.documentElement;
             if (!root)
                 root = document.appendChild(document.createElement("html"));
