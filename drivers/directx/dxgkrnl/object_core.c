@@ -155,6 +155,14 @@ DxgkCapsCoreInterfaceVersionToLevel(
      * revision and may imply a different append-only table prefix. List every
      * selector for which we have WDK evidence, including both Windows 10
      * 10240's 0x5022 and later kits' 0x5023 WDDM 2.0 revisions.
+     *
+     * A family base joins that list only when the kit publishes that exact
+     * value and a shipping miniport has been observed declaring it. 0xF000 is
+     * published as D3D_UMD_INTERFACE_VERSION_WDDM3_0 in the sibling interface
+     * table (shared/d3dukmdt.h of WDK 10.0.26100.0 and 10.0.28000.0) and
+     * nvlddmkm writes it into DRIVER_INITIALIZATION_DATA.Version while running
+     * on Windows 11 (issue #3639). 0x7000 stays unknown: no published table
+     * gives a WDDM 2.2 base.
      */
     switch (InterfaceVersion)
     {
@@ -193,6 +201,7 @@ DxgkCapsCoreInterfaceVersionToLevel(
             return DXGK_CAPS_CORE_LEVEL_WDDM_2_8;
         case 0xE003:
             return DXGK_CAPS_CORE_LEVEL_WDDM_2_9;
+        case 0xF000:
         case 0xF003:
             return DXGK_CAPS_CORE_LEVEL_WDDM_3_0;
         case 0x10004:
