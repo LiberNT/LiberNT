@@ -13,7 +13,17 @@ NTSTATUS AfdCleanupSocket(PIRP Irp, PIO_STACK_LOCATION IrpSp);
 NTSTATUS AfdCloseSocket(PIRP Irp, PIO_STACK_LOCATION IrpSp);
 NTSTATUS AfdGetTdiHandles(PIRP Irp, PIO_STACK_LOCATION IrpSp);
 NTSTATUS AfdSetLoopbackFastPath(PIRP Irp, PIO_STACK_LOCATION IrpSp);
+VOID AfdCloseTransportFile(PAFD_TDI_OBJECT File);
 VOID AfdCloseConnection(PAFD_TDI_OBJECT Connection);
+
+/* bind.c: only the request locks the socket itself */
+NTSTATUS AfdBindSocket(PIRP Irp, PIO_STACK_LOCATION IrpSp);
+NTSTATUS AfdBindToAny(PAFD_FCB FCB, USHORT AddressType);
+
+/* context.c: these lock the socket themselves */
+NTSTATUS AfdSetContext(PIRP Irp, PIO_STACK_LOCATION IrpSp);
+NTSTATUS AfdGetContext(PIRP Irp, PIO_STACK_LOCATION IrpSp);
+NTSTATUS AfdGetContextSize(PIRP Irp, PIO_STACK_LOCATION IrpSp);
 
 /* disconnect.c */
 NTSTATUS AfdDisconnect(PIRP Irp, PIO_STACK_LOCATION IrpSp);

@@ -33,6 +33,7 @@ list(APPEND SOURCE
     afd/sendwindow.c
     afd/superaccept.c
     afd/transmit.c
+    afd/usermemory.c
     ../tdihelpers/tdi.c
     ../tdihelpers/tdiconn.c
     include/afd.h)

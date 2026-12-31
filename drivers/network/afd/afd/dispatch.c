@@ -56,7 +56,7 @@ AfdControl(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
     switch (IrpSp->Parameters.DeviceIoControl.IoControlCode)
     {
         case IOCTL_AFD_BIND:
-            return AfdBindSocket(DeviceObject, Irp, IrpSp);
+            return AfdBindSocket(Irp, IrpSp);
         case IOCTL_AFD_CONNECT:
             return AfdStreamSocketConnect(DeviceObject, Irp, IrpSp);
         case IOCTL_AFD_SUPER_CONNECT:
@@ -101,11 +101,11 @@ AfdControl(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
         case IOCTL_AFD_SET_INFO:
             return AfdSetInfo(DeviceObject, Irp, IrpSp);
         case IOCTL_AFD_GET_CONTEXT_SIZE:
-            return AfdGetContextSize(DeviceObject, Irp, IrpSp);
+            return AfdGetContextSize(Irp, IrpSp);
         case IOCTL_AFD_GET_CONTEXT:
-            return AfdGetContext(DeviceObject, Irp, IrpSp);
+            return AfdGetContext(Irp, IrpSp);
         case IOCTL_AFD_SET_CONTEXT:
-            return AfdSetContext(DeviceObject, Irp, IrpSp);
+            return AfdSetContext(Irp, IrpSp);
         case IOCTL_AFD_GET_SOCK_NAME:
             return AfdGetSockName(DeviceObject, Irp, IrpSp);
         case IOCTL_AFD_GET_PEER_NAME:

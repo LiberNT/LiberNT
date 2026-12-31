@@ -21,6 +21,11 @@ PVOID BadPage;
 BOOLEAN MovePages;
 VOID (*OnProbe)(const VOID *Address, SIZE_T Length);
 PTEST_SOCKET Binding;
+NTSTATUS BindStatus, HandleStatus;
+UCHAR OpenedName[64];
+ULONG OpenedLength, OpenedShare;
+LONG OpenAddresses;
+UCHAR KernelBytes[64];
 NTSTATUS OpenStatus, AssociateStatus, ListenStatus, AddressStatus;
 ULONG AddressQuestions, OpenConnections;
 USHORT WrongAddressLength;
@@ -151,6 +156,15 @@ ZwCreateFile(PHANDLE Handle, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes, 
         return OpenConnection(Handle);
     if (!Binding)
         HostFail("no file can be opened now");
+    if (BindStatus)
+        return BindStatus;
+    if (!strcmp(Attribute->EaName, TdiTransportAddress))
+    {
+        OpenedLength = min(Attribute->EaValueLength, sizeof(OpenedName));
+        RtlCopyMemory(OpenedName, Attribute->EaName + Attribute->EaNameLength + 1, OpenedLength);
+        OpenedShare = Share;
+    }
+    OpenAddresses++;
     *Handle = &Binding->Transport;
     Io->Status = STATUS_SUCCESS;
     return STATUS_SUCCESS;
@@ -163,6 +177,8 @@ ZwClose(HANDLE Handle)
     PLIST_ENTRY Entry;
 
     HandlesClosed++;
+    if (Binding && Handle == &Binding->Transport)
+        OpenAddresses--;
     for (Entry = Connections.Flink; Entry != &Connections; Entry = Entry->Flink)
     {
         Connection = CONTAINING_RECORD(Entry, TEST_SOCKET, Link);
@@ -182,6 +198,10 @@ ObOpenObjectByPointer(PVOID Object, ULONG Attributes, PACCESS_STATE State, ACCES
 {
     HOST_CHECK(Access == (GENERIC_READ | GENERIC_WRITE));
     HandleAttributes = Attributes;
+    if (HandleStatus)
+        return HandleStatus;
+    if (Binding && Object == &Binding->Transport)
+        OpenAddresses++;
     *Handle = Object;
     return STATUS_SUCCESS;
 }
@@ -232,6 +252,13 @@ ProbeForRead(const VOID *Address, SIZE_T Length, ULONG Alignment)
     if (Length && ((ULONG_PTR)Address & (Alignment - 1)))
         ExRaiseDatatypeMisalignment();
     if (Length && (ULONG_PTR)Address + Length < (ULONG_PTR)Address)
+        ExRaiseAccessViolation();
+}
+
+VOID
+ProbeSystem(const VOID *Address, SIZE_T Length)
+{
+    if ((const UCHAR *)Address >= KernelBytes && (const UCHAR *)Address < KernelBytes + sizeof(KernelBytes))
         ExRaiseAccessViolation();
 }
 

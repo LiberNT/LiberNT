@@ -8,6 +8,7 @@
 #include "afd.h"
 #include "connection.h"
 #include "endpoint.h"
+#include "usermemory.h"
 
 #define AFD_SEND_WINDOW 0x10000
 
@@ -189,7 +190,7 @@ AfdFreeQueues(PAFD_FCB FCB)
     }
 }
 
-static VOID
+VOID
 AfdCloseTransportFile(PAFD_TDI_OBJECT File)
 {
     if (File->Object)
@@ -315,8 +316,8 @@ AfdReturnHandles(PIRP Irp, HANDLE Address, HANDLE Connection)
     AFD_TDI_HANDLE_DATA Handles = { Address, Connection };
 
     if (AfdIs32bitIoctl(Irp))
-        return AfdCopyToUserBuffer(Irp, &Handles32, sizeof(Handles32));
-    return AfdCopyToUserBuffer(Irp, &Handles, sizeof(Handles));
+        return AfdWriteOutput(Irp, &Handles32, sizeof(Handles32));
+    return AfdWriteOutput(Irp, &Handles, sizeof(Handles));
 }
 
 /* The handles that the driver keeps are its own. The caller gets new ones, which it closes itself */

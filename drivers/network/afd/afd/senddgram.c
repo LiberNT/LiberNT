@@ -7,6 +7,7 @@
 
 #include "afd.h"
 #include <tdikrnl.h>
+#include "endpoint.h"
 #include "send.h"
 
 static VOID
@@ -126,22 +127,6 @@ AfdSendToPeer(PAFD_FCB FCB, PIRP Irp, PIO_STACK_LOCATION IrpSp)
 
     ObReferenceObject(FCB->FileObject);
     return AfdUnlockAfterSend(FCB, AfdSendDatagram(FCB, Irp, FCB->RemoteAddress, NULL, 0));
-}
-
-static NTSTATUS
-AfdBindToAny(PAFD_FCB FCB, USHORT AddressType)
-{
-    NTSTATUS Status;
-
-    if (FCB->LocalAddress)
-        ExFreePoolWithTag(FCB->LocalAddress, TAG_AFD_TRANSPORT_ADDRESS);
-    FCB->LocalAddress = TaBuildNullTransportAddress(AddressType);
-    if (!FCB->LocalAddress)
-        return STATUS_NO_MEMORY;
-    Status = WarmSocketForBind(FCB, AFD_SHARE_WILDCARD);
-    if (NT_SUCCESS(Status))
-        FCB->SharedData.State = SOCKET_STATE_BOUND;
-    return Status;
 }
 
 /* Everything is captured already; the request is finished on return, or the transport has it */

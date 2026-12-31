@@ -9,6 +9,8 @@
  */
 
 #include "afd.h"
+#include "endpoint.h"
+#include "usermemory.h"
 #include "connection.h"
 #include <ws2ipdef.h>
 #define IPHLPAPI_DLL_LINKAGE
@@ -38,7 +40,7 @@ AfdGetConnectOptions(PDEVICE_OBJECT DeviceObject, PIRP Irp,
 
     if (FCB->FilledConnectOptions < BufferSize) BufferSize = FCB->FilledConnectOptions;
 
-    Status = AfdCopyToUserBuffer(Irp, FCB->ConnectOptions, BufferSize);
+    Status = AfdWriteOutput(Irp, FCB->ConnectOptions, BufferSize);
 
     return UnlockAndMaybeComplete(FCB, Status, Irp, NT_SUCCESS(Status) ? BufferSize : 0);
 }
@@ -149,7 +151,7 @@ AfdGetConnectData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
 
     if (FCB->FilledConnectData < BufferSize) BufferSize = FCB->FilledConnectData;
 
-    Status = AfdCopyToUserBuffer(Irp, FCB->ConnectData, BufferSize);
+    Status = AfdWriteOutput(Irp, FCB->ConnectData, BufferSize);
 
     return UnlockAndMaybeComplete(FCB, Status, Irp, NT_SUCCESS(Status) ? BufferSize : 0);
 }
@@ -734,24 +736,9 @@ AfdStreamSocketConnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         break;
 
     case SOCKET_STATE_CREATED:
-        if (FCB->LocalAddress)
-        {
-            ExFreePoolWithTag(FCB->LocalAddress, TAG_AFD_TRANSPORT_ADDRESS);
-        }
-
-        FCB->LocalAddress =
-            TaBuildNullTransportAddress( ConnectReq->RemoteAddress.Address[0].AddressType );
-
-        if( FCB->LocalAddress ) {
-            Status = WarmSocketForBind( FCB, AFD_SHARE_WILDCARD );
-
-            if( NT_SUCCESS(Status) )
-                FCB->SharedData.State = SOCKET_STATE_BOUND;
-            else
-                return UnlockAndMaybeComplete( FCB, Status, Irp, 0 );
-        } else
-            return UnlockAndMaybeComplete
-                ( FCB, STATUS_NO_MEMORY, Irp, 0 );
+        Status = AfdBindToAny(FCB, ConnectReq->RemoteAddress.Address[0].AddressType);
+        if (!NT_SUCCESS(Status))
+            return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
 
     /* Drop through to SOCKET_STATE_BOUND */
 

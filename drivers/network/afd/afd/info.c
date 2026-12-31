@@ -10,6 +10,7 @@
  */
 
 #include "afd.h"
+#include "usermemory.h"
 #include <tdiinfo.h>
 
 #define AFD_DEFAULT_SEND_WINDOW 0x10000
@@ -49,26 +50,6 @@ AfdReadInfo(PIRP Irp, PIO_STACK_LOCATION IrpSp, PAFD_INFO Info)
     _SEH2_END;
 
     return Status == STATUS_DATATYPE_MISALIGNMENT ? STATUS_DATATYPE_MISALIGNMENT_ERROR : Status;
-}
-
-static NTSTATUS
-AfdWriteOutput(PIRP Irp, const VOID *Source, ULONG Length)
-{
-    NTSTATUS Status = STATUS_SUCCESS;
-
-    _SEH2_TRY
-    {
-        if (Irp->RequestorMode != KernelMode)
-            ProbeForWrite(Irp->UserBuffer, Length, sizeof(UCHAR));
-        RtlCopyMemory(Irp->UserBuffer, Source, Length);
-    }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-    {
-        Status = _SEH2_GetExceptionCode();
-    }
-    _SEH2_END;
-
-    return Status;
 }
 
 /* A transport without the option keeps its own limit */

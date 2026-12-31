@@ -101,8 +101,14 @@ extern BOOLEAN MovePages;
 /* Runs before the driver checks an address of the program */
 extern VOID (*OnProbe)(const VOID *Address, SIZE_T Length);
 
-/* The socket whose address may be opened now */
+/* The socket whose address may be opened now, and what the transport and the handle table answer then */
 extern PTEST_SOCKET Binding;
+extern NTSTATUS BindStatus, HandleStatus;
+
+/* The address that was opened last with its share access, and how many handles of addresses are open */
+extern UCHAR OpenedName[64];
+extern ULONG OpenedLength, OpenedShare;
+extern LONG OpenAddresses;
 
 /* What the transport answers when a listener opens a connection, associates it, listens on it or asks for its address */
 extern NTSTATUS OpenStatus, AssociateStatus, ListenStatus, AddressStatus;
@@ -195,7 +201,14 @@ ULONG Events(PTEST_SOCKET Socket);
 VOID SelectEvents(PTEST_SOCKET Socket, PKEVENT Event, ULONG Events);
 ULONG Enumerate(PTEST_SOCKET Socket, PKEVENT Event, PNTSTATUS CloseStatus);
 
+/* An address where a program has no memory, and memory that a program may not name in a request once OnProbe is ProbeSystem */
+#define NOWHERE ((PVOID)0x1000)
+extern UCHAR KernelBytes[64];
+VOID ProbeSystem(const VOID *Address, SIZE_T Length);
+
 /* The parts of the test */
+VOID TestBinding(VOID);
+VOID TestContext(VOID);
 VOID TestStream(VOID);
 VOID TestPolling(VOID);
 VOID TestEnding(VOID);

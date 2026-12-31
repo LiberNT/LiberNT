@@ -14,9 +14,6 @@
 /* The length of a request on Windows */
 #define INFO_LENGTH 16
 
-/* An address where a program has no memory */
-#define NOWHERE ((PVOID)PAGE)
-
 /* The transport's answers to what socket.c leaves open: addresses and options */
 static DRIVER_OBJECT AnswerDriver;
 static PDEVICE_OBJECT AnswerDevice;

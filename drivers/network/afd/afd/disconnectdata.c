@@ -7,6 +7,7 @@
 
 #include "afd.h"
 #include "endpoint.h"
+#include "usermemory.h"
 
 typedef struct _AFD_DISCONNECT_BYTES
 {
@@ -97,7 +98,7 @@ AfdGetDisconnectBytes(PIRP Irp, PIO_STACK_LOCATION IrpSp, BOOLEAN Options)
     if (!*Bytes.Size)
         return UnlockAndMaybeComplete(FCB, STATUS_INVALID_PARAMETER, Irp, 0);
     Length = min(*Bytes.Filled, IrpSp->Parameters.DeviceIoControl.OutputBufferLength);
-    Status = AfdCopyToUserBuffer(Irp, *Bytes.Buffer, Length);
+    Status = AfdWriteOutput(Irp, *Bytes.Buffer, Length);
     return UnlockAndMaybeComplete(FCB, Status, Irp, NT_SUCCESS(Status) ? Length : 0);
 }
 

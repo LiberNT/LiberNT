@@ -5,6 +5,7 @@ include_directories(
 list(APPEND SOURCE
     accepthandle.c
     AfdHelpers.c
+    bind.c
     gracefulclose.c
     udpdelivery.c
     poll.c
