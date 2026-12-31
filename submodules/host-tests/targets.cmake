@@ -74,6 +74,10 @@ if(TARGET bugcodes)
     add_dependencies(host_tests_build bugcodes)
 endif()
 
+if(TARGET sacmsg)
+    add_dependencies(host_tests_build sacmsg)
+endif()
+
 if(TARGET services_svcctl_s_header)
     add_dependencies(host_tests_build services_svcctl_s_header)
 endif()
