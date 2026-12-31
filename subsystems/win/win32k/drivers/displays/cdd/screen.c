@@ -356,7 +356,9 @@ RcddInitScreenInfo(
       }
    }
 
-   RcddInitHardwarePointer(ppdev);
+   /* A turned display refuses the shape for the hardware pointer, so the compositor or GDI has to draw it */
+   if (ppdev->Orientation == DMDO_DEFAULT)
+      RcddInitHardwarePointer(ppdev);
    if (ppdev->HwPointerSupported)
       pDevInfo->flGraphicsCaps |= GCAPS_ASYNCMOVE;
 

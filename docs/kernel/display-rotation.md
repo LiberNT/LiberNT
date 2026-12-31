@@ -23,7 +23,7 @@ The orientation is a `DMDO_` value in GDI and win32k. `D3DDDI_ROTATION`, `D3DKMD
 
 ## What a rotated display does not use
 
-- The hardware pointer: it is hidden, and DWM or GDI draws the pointer. Who has to turn its shape and position is not known.
+- The hardware pointer: who has to turn its shape and position is not known, so dxgkrnl hides it and takes no shape. cdd offers no hardware pointer in a rotated mode, although the graphics card has one in every mode. One rotated display is enough: DWM then draws the pointer on all displays (`CDD_ESCAPE_HW_POINTER`), and GDI does without DWM.
 - Independent flip and exclusive scanout of an application's own surface: DWM composes the window instead.
 
 ## Which modes exist
