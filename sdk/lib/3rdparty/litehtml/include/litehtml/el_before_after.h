@@ -10,44 +10,20 @@ namespace litehtml
       public:
         el_before_after_base(const std::shared_ptr<document>& doc, bool before);
 
-        void add_style(const style& style) override;
         void compute_styles(bool recursive = true) override;
 
-        // Regenerates the content resolving the quote keywords against the document-wide quote nesting level.
-        // `quote_depth` is updated with the nesting level after this element's content. Returns true when the
-        // content was regenerated.
-        bool resolve_quotes(int& quote_depth) override;
+        bool generate_content(int& quote_depth) override;
 
       private:
-        enum class quote_action
-        {
-            open,
-            close,
-            no_open,
-            no_close
-        };
-
-        // Children generated for one quote keyword, so resolve_quotes() can replace that text without
-        // regenerating the rest of the content (counters and attr() must not be evaluated again).
-        struct quote_span
-        {
-            std::size_t  index;
-            std::size_t  count;
-            quote_action action;
-        };
+        using piece = std::pair<bool, std::string>; // whether it is the address of an image, or text
 
         void               add_text(const std::string& txt);
-        void               append_text(elements_list& children, const std::string& txt);
-        void               add_function(const std::string& fnc, const std::string& params);
-        void               parse_content(const std::string& content, int& quote_depth, const css_quotes& quotes);
-        static void        advance_quote_depth(quote_action action, int& depth);
+        void               add_image(const std::string& url);
+        void               add_function(const std::string& fnc, const std::string& params, std::vector<piece>& pieces);
+        void               parse_content(const std::string& content, int& quote_depth, std::vector<piece>& pieces);
         static std::string convert_escape(const char* txt);
 
-        std::vector<quote_span> m_quote_spans;
-
-        bool       m_quotes_resolved = false;
-        int        m_resolved_depth  = 0;
-        css_quotes m_resolved_quotes;
+        std::vector<piece> m_pieces;
     };
 
     class el_before : public el_before_after_base

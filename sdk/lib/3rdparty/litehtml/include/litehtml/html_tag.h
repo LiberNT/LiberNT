@@ -198,7 +198,7 @@ namespace litehtml
         virtual void apply_placeholder_style(const style& style);
 
       private:
-        void handle_counter_properties();
+        void handle_counter_properties() override;
     };
 
     /************************************************************************/

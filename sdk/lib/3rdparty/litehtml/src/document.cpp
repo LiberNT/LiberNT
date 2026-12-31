@@ -596,8 +596,8 @@ namespace litehtml
             }
 
             {
-                LITEHTML_PERF_SCOPE("parse: resolve_generated_quotes");
-                resolve_generated_quotes();
+                LITEHTML_PERF_SCOPE("parse: resolve_generated_content");
+                resolve_generated_content();
             }
 
             {
@@ -3021,36 +3021,30 @@ namespace litehtml
         m_fixed_boxes.push_back(pos);
     }
 
-    bool document::resolve_generated_quotes()
+    bool document::resolve_generated_content()
     {
         bool regenerated = false;
         int  quote_depth = 0;
         if(m_root)
         {
-            resolve_generated_quotes_in(m_root.get(), quote_depth, regenerated);
+            resolve_generated_content_in(m_root.get(), quote_depth, regenerated);
         }
         return regenerated;
     }
 
-    void document::resolve_generated_quotes_in(element* el, int& quote_depth, bool& regenerated)
+    void document::resolve_generated_content_in(element* el, int& quote_depth, bool& regenerated)
     {
+        el->m_counter_values.clear();
         if(el->css().get_display() == display_none)
         {
-            // Content that is not rendered does not generate quote marks and does not change the nesting level.
+            // Content that is not rendered does not generate quote marks and does not change counters.
             return;
         }
-        if(el->tag() == __tag_before_ || el->tag() == __tag_after_)
-        {
-            if(el->resolve_quotes(quote_depth))
-            {
-                // The regenerated text nodes need their computed styles before the render tree is built.
-                el->compute_styles();
-                regenerated = true;
-            }
-        }
+        el->handle_counter_properties();
+        regenerated = el->generate_content(quote_depth) || regenerated;
         for(const auto& child : el->children())
         {
-            resolve_generated_quotes_in(child.get(), quote_depth, regenerated);
+            resolve_generated_content_in(child.get(), quote_depth, regenerated);
         }
     }
 
@@ -3109,9 +3103,9 @@ namespace litehtml
     {
         styles_update update;
         const bool    changed = m_root->find_styles_changes(redraw_box, update);
-        if(changed && resolve_generated_quotes())
+        if(changed && resolve_generated_content())
         {
-            // The quote text of the generated content changed, so the render tree has to be rebuilt.
+            // The generated content changed, so the render tree has to be rebuilt.
             update.render_tree_changed = true;
         }
         if(update.render_tree_changed || update.layout_changed)
@@ -3328,7 +3322,7 @@ namespace litehtml
             rebuild_selection_style();
             m_root->refresh_styles();
             m_root->compute_styles();
-            resolve_generated_quotes();
+            resolve_generated_content();
             rebuild_render_tree();
             return true;
         }
@@ -3350,7 +3344,7 @@ namespace litehtml
             }
             m_root->refresh_styles();
             m_root->compute_styles();
-            resolve_generated_quotes();
+            resolve_generated_content();
             rebuild_render_tree();
             return true;
         }
@@ -3947,14 +3941,14 @@ namespace litehtml
             // Initialize m_css
             child->compute_styles();
         }
-        resolve_generated_quotes();
+        resolve_generated_content();
         rebuild_render_tree();
     }
 
-    // Style sheets and counters have an effect on other elements.
+    // Style sheets have an effect on other elements.
     bool document::can_replace(const element& el, bool with_sheets)
     {
-        return !el.m_uses_counters && el.tag() != _base_ &&
+        return el.tag() != _base_ &&
                (with_sheets || (el.tag() != _style_ && !is_sheet_link(el))) &&
                std::all_of(el.m_children.begin(), el.m_children.end(),
                            [&](const element::ptr& child) { return can_replace(*child, with_sheets); });
@@ -4523,7 +4517,7 @@ namespace litehtml
         m_container->exchange_selector_matches(matches);
 
         LITEHTML_PERF_SCOPE("update: render tree");
-        resolve_generated_quotes();
+        resolve_generated_content();
         m_root_render.reset();
         rebuild_render_tree();
         return true;

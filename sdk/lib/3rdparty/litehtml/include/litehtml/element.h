@@ -54,8 +54,6 @@ namespace litehtml
 
       private:
         std::map<string_id, int> m_counter_values;
-        // Set when the element reads or changes a counter, which may belong to another element.
-        bool                     m_uses_counters = false;
 
       public:
         explicit element(const std::shared_ptr<document>& doc);
@@ -276,11 +274,12 @@ namespace litehtml
         {
             return {};
         }
-        // Resolves generated quote content and updates the nesting depth; returns true if content changed.
-        virtual bool resolve_quotes(int& /*quote_depth*/)
+        // Generates the content from the final styles and updates the quote depth; returns true if it changed.
+        virtual bool generate_content(int& /*quote_depth*/)
         {
             return false;
         }
+        virtual void handle_counter_properties() {}
 
         virtual std::string                                       dump_get_name();
         virtual std::vector<std::tuple<std::string, std::string>> dump_get_attrs();

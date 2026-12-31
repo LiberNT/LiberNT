@@ -934,6 +934,56 @@ TestGeneratedOnce(void)
         }
 }
 
+/* The texts are those of Edge 159 on Windows 11, at both widths */
+static void
+TestGeneratedContent(void)
+{
+    static const struct { const char *Rules, *Style, *Text; } Cases[] =
+    {
+        { "p{counter-increment:n}p{color:red}p::before{content:counter(n)}", "", "1-2-3-" },
+        { "p{counter-increment:n}p{color:red}p::before{content:counter(n)}", "counter-increment:n 3", "1-4-5-" },
+        { "p::before{counter-increment:n;content:counter(n)}p::before{color:red}", "", "1-2-3-" },
+        { "p::before{counter-increment:n;content:counter(n)}p::before{color:red}", "counter-increment:n 3", "1-5-6-" },
+        { "p{counter-increment:n}@media(max-width:500px){p{color:red}}p::before{content:counter(n)}", "", "1-2-3-" },
+        { "p{counter-increment:n 2}#q{counter-increment:n 5}p::before{content:counter(n)}", "", "2-7-9-" },
+        { "#q{display:none}p{counter-increment:n}p::before{content:counter(n)}", "", "1-2-" },
+        { "p{counter-reset:m 4;counter-increment:n m}p::before{content:counter(n)'/'counter(m)}", "", "1/5-2/5-3/5-" },
+        { "p{counter-increment:n!important}p{counter-increment:n 4}p::before{content:counter(n)}", "counter-increment:n 3", "1-2-3-" },
+        { "p::before{content:counter(n)}#q{counter-increment:n 3}", "", "0-3-3-" },
+        { "p::before{content:'x'!important}p::before{content:'yyy'}", "", "x-x-x-" },
+        { "body{--c:'xx'}p::before{content:var(--c)}", "", "xx-xx-xx-" },
+        { "p::before{--c:'z';content:var(--c)}#q::before{--c:'w'}", "", "z-w-z-" },
+        { "body{--n:none}p::before{content:'x'}#q::before{content:var(--n)}", "", "x--x-" },
+        { "p::before{content:var(--u)}", "", "---" },
+        { "p::before{content:var(--u,'xx')}", "", "xx-xx-xx-" },
+        { "p::before{content:open-quote attr(id)}p::after{content:close-quote}p{quotes:'<' '>' '[' ']'}", "", "<-><q-><->" },
+    };
+
+    for (const auto &Case : Cases)
+    {
+        SheetStore Store;
+        StoreContainer Container(Store, 1000);
+        litehtml::document::ptr Document = Load(Container, std::string("<!DOCTYPE html><style>body{counter-reset:n}") + Case.Rules +
+                                                               "</style><p>-</p><p id=q style='" + Case.Style + "'>-</p><p>-</p>");
+
+        for (int Width : { 1000, 400 })
+        {
+            std::string Text;
+
+            Container.Width = Width;
+            Document->media_changed();
+            for (const auto &Element : Document->root()->select_all("p"))
+                if (Element->css().get_display() != litehtml::display_none)
+                    Element->get_text(Text);
+            if (Text != Case.Text)
+            {
+                printf("%d wide: %s instead of %s with %s\n", Width, Text.c_str(), Case.Text, Case.Rules);
+                Failures++;
+            }
+        }
+    }
+}
+
 static size_t
 Looks(const SheetStore &Store)
 {
@@ -1846,6 +1896,7 @@ main(int argc, char **argv)
     TestStyleMedia();
     TestSharedSheets();
     TestGeneratedOnce();
+    TestGeneratedContent();
     TestLaidOutOnce();
     TestDrawnAgain();
     TestColumnsAgain();

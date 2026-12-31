@@ -2216,7 +2216,6 @@ namespace litehtml
         {
             auto reset_function = [&](const string_id& name_id, const int value) { reset_counter(name_id, value); };
             parse_counter_tokens(reset_property.get<string_vector>(), 0, reset_function);
-            return;
         }
 
         const auto& inc_property = m_style.get_property(_counter_increment_);
@@ -2224,14 +2223,12 @@ namespace litehtml
         {
             auto inc_function = [&](const string_id& name_id, const int value) { increment_counter(name_id, value); };
             parse_counter_tokens(inc_property.get<string_vector>(), 1, inc_function);
-            return;
         }
     }
 
     void litehtml::html_tag::add_style(const style& style)
     {
         m_style.combine(style);
-        handle_counter_properties();
     }
 
     bool litehtml::html_tag::apply_selection_rule(const css_selector& selector)
