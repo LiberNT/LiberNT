@@ -575,6 +575,7 @@ namespace litehtml
                 {
                     // Initialize a temporary list initially filled with the current input token.
                     css_token_vector temp;
+                    temp.reserve(8);
                     temp.push_back(take(token));
                     // As long as the next input token is anything other than a <semicolon-token> or <EOF-token>,
                     // consume a component value and append it to the temporary list.
