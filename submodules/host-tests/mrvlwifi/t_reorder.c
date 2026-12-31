@@ -4,19 +4,9 @@
  * PURPOSE:     Marvell block ack receive reordering and block ack command bodies
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
-#include <stdarg.h>
-#include <stdint.h>
-#include "t_pre.h"
 
-#define NT_SUCCESS(s) ((NTSTATUS)(s) >= 0)
-#define STATUS_UNSUCCESSFUL ((NTSTATUS)0xC0000001)
-#define STATUS_IO_TIMEOUT ((NTSTATUS)0xC00000B5)
-#define RtlEqualMemory(a, b, n) (memcmp((a), (b), (n)) == 0)
-#define MAXULONG 0xFFFFFFFFU
-#define min(a, b) ((a) < (b) ? (a) : (b))
-
-#include "reorder.h"
-#include "mrvlwifi_reorder_code.h"
+#include "drivers/network/dd/mrvlwifi/reorder.c"
+#include <hostrt.h>
 
 #define MS (10000ULL)
 #define PKT(tid, seq) ((PVOID)(uintptr_t)(0x100000 + (tid) * 0x10000 + (seq)))
@@ -27,14 +17,14 @@ static MRVL_REORDER R;
 
 static VOID Deliver(PVOID Context, PVOID Packet)
 {
-    CHECK(Context == &R);
+    HOST_CHECK(Context == &R);
     if (DeliveredCount < 256) Delivered[DeliveredCount] = (ULONG)((uintptr_t)Packet & 0xFFFF);
     DeliveredCount++;
 }
 
 static VOID Discard(PVOID Context, PVOID Packet)
 {
-    CHECK(Context == &R);
+    HOST_CHECK(Context == &R);
     if (DiscardedCount < 256) Discarded[DiscardedCount] = (ULONG)((uintptr_t)Packet & 0xFFFF);
     DiscardedCount++;
 }
@@ -74,7 +64,7 @@ static ULONG SumBuffered(void)
     {
         Slots = 0;
         for (j = 0; j < MRVL_BA_WIN_MAX; j++) Slots += R.Stream[i].Slot[j] != NULL;
-        CHECK(Slots == R.Stream[i].Buffered);
+        HOST_CHECK(Slots == R.Stream[i].Buffered);
         Sum += Slots;
     }
     return Sum;
@@ -92,11 +82,11 @@ static void TestNoStream(void)
     MrvlReorderRx(&R, 0, 5, PKT(0, 5), 0);
     MrvlReorderRx(&R, 0, 3, PKT(0, 3), 0);
     MrvlReorderRx(&R, 9, 7, PKT(9, 7), 0);
-    CHECK(Got(3, 5, 3, 7));
-    CHECK(DiscardedCount == 0 && SumBuffered() == 0 && R.Buffered == 0);
+    HOST_CHECK(Got(3, 5, 3, 7));
+    HOST_CHECK(DiscardedCount == 0 && SumBuffered() == 0 && R.Buffered == 0);
     MrvlReorderBar(&R, 0, 100);
     MrvlReorderExpire(&R, 1000 * MS);
-    CHECK(DeliveredCount == 3 && DiscardedCount == 0);
+    HOST_CHECK(DeliveredCount == 3 && DiscardedCount == 0);
 }
 
 static void TestInOrderAndHoles(void)
@@ -106,16 +96,16 @@ static void TestInOrderAndHoles(void)
     MrvlReorderRx(&R, 0, 100, PKT(0, 100), 0);
     MrvlReorderRx(&R, 0, 101, PKT(0, 101), 0);
     MrvlReorderRx(&R, 0, 102, PKT(0, 102), 0);
-    CHECK(Got(3, 100, 101, 102));
-    CHECK(R.Stream[0].WinStart == 103 && R.Buffered == 0);
+    HOST_CHECK(Got(3, 100, 101, 102));
+    HOST_CHECK(R.Stream[0].WinStart == 103 && R.Buffered == 0);
 
     Clear();
     MrvlReorderRx(&R, 0, 105, PKT(0, 105), 0);
     MrvlReorderRx(&R, 0, 104, PKT(0, 104), 0);
-    CHECK(DeliveredCount == 0 && R.Buffered == 2 && SumBuffered() == 2);
+    HOST_CHECK(DeliveredCount == 0 && R.Buffered == 2 && SumBuffered() == 2);
     MrvlReorderRx(&R, 0, 103, PKT(0, 103), 0);
-    CHECK(Got(3, 103, 104, 105));
-    CHECK(R.Stream[0].WinStart == 106 && R.Buffered == 0 && SumBuffered() == 0);
+    HOST_CHECK(Got(3, 103, 104, 105));
+    HOST_CHECK(R.Stream[0].WinStart == 106 && R.Buffered == 0 && SumBuffered() == 0);
 
     /* A duplicate of a buffered frame and frames behind the window are dropped. */
     Clear();
@@ -123,14 +113,14 @@ static void TestInOrderAndHoles(void)
     MrvlReorderRx(&R, 0, 108, PKT(0, 108), 0);
     MrvlReorderRx(&R, 0, 105, PKT(0, 105), 0);
     MrvlReorderRx(&R, 0, (USHORT)(106 + 2048), PKT(0, 2154), 0);
-    CHECK(DeliveredCount == 0 && DiscardedCount == 3);
-    CHECK(Discarded[0] == 108 && Discarded[1] == 105 && Discarded[2] == 2154);
-    CHECK(R.Buffered == 1 && SumBuffered() == 1 && R.Stream[0].WinStart == 106);
+    HOST_CHECK(DeliveredCount == 0 && DiscardedCount == 3);
+    HOST_CHECK(Discarded[0] == 108 && Discarded[1] == 105 && Discarded[2] == 2154);
+    HOST_CHECK(R.Buffered == 1 && SumBuffered() == 1 && R.Stream[0].WinStart == 106);
 
     /* Another TID is its own stream; without an agreement it is not reordered. */
     Clear();
     MrvlReorderRx(&R, 3, 1, PKT(3, 1), 0);
-    CHECK(Got(1, 1));
+    HOST_CHECK(Got(1, 1));
 }
 
 static void TestWindowMove(void)
@@ -139,24 +129,24 @@ static void TestWindowMove(void)
     MrvlReorderStart(&R, 0, 106, 8);
     MrvlReorderRx(&R, 0, 107, PKT(0, 107), 0);
     MrvlReorderRx(&R, 0, 110, PKT(0, 110), 0);
-    CHECK(DeliveredCount == 0);
+    HOST_CHECK(DeliveredCount == 0);
 
     /* 116 is past WinEnd 113: WinEnd becomes 116, WinStart 109, and what is before 109 goes up. */
     MrvlReorderRx(&R, 0, 116, PKT(0, 116), 0);
-    CHECK(Got(1, 107));
-    CHECK(R.Stream[0].WinStart == 109 && R.Buffered == 2 && SumBuffered() == 2);
+    HOST_CHECK(Got(1, 107));
+    HOST_CHECK(R.Stream[0].WinStart == 109 && R.Buffered == 2 && SumBuffered() == 2);
     MrvlReorderRx(&R, 0, 109, PKT(0, 109), 0);
-    CHECK(Got(3, 107, 109, 110));
-    CHECK(R.Stream[0].WinStart == 111);
+    HOST_CHECK(Got(3, 107, 109, 110));
+    HOST_CHECK(R.Stream[0].WinStart == 111);
 
     /* A jump of more than a window releases everything buffered, in order. */
     Clear();
     MrvlReorderRx(&R, 0, 112, PKT(0, 112), 0);
     MrvlReorderRx(&R, 0, 113, PKT(0, 113), 0);
     MrvlReorderRx(&R, 0, 111 + 2047, PKT(0, 2158), 0);
-    CHECK(Got(3, 112, 113, 116));
-    CHECK(R.Stream[0].WinStart == ((111 + 2047 - 8 + 1) & 0xFFF) && R.Buffered == 1 && SumBuffered() == 1);
-    CHECK(DiscardedCount == 0);
+    HOST_CHECK(Got(3, 112, 113, 116));
+    HOST_CHECK(R.Stream[0].WinStart == ((111 + 2047 - 8 + 1) & 0xFFF) && R.Buffered == 1 && SumBuffered() == 1);
+    HOST_CHECK(DiscardedCount == 0);
 }
 
 static void TestWrap(void)
@@ -165,17 +155,17 @@ static void TestWrap(void)
     MrvlReorderStart(&R, 5, 4094, 4);
     MrvlReorderRx(&R, 5, 4095, PKT(5, 4095), 0);
     MrvlReorderRx(&R, 5, 0, PKT(5, 0), 0);
-    CHECK(DeliveredCount == 0);
+    HOST_CHECK(DeliveredCount == 0);
     MrvlReorderRx(&R, 5, 4094, PKT(5, 4094), 0);
-    CHECK(Got(3, 4094, 4095, 0));
+    HOST_CHECK(Got(3, 4094, 4095, 0));
     MrvlReorderRx(&R, 5, 2, PKT(5, 2), 0);
     MrvlReorderRx(&R, 5, 1, PKT(5, 1), 0);
-    CHECK(Got(5, 4094, 4095, 0, 1, 2));
-    CHECK(R.Stream[5].WinStart == 3);
+    HOST_CHECK(Got(5, 4094, 4095, 0, 1, 2));
+    HOST_CHECK(R.Stream[5].WinStart == 3);
 
     /* 4095 is now behind the window. */
     MrvlReorderRx(&R, 5, 4095, PKT(5, 4095), 0);
-    CHECK(DiscardedCount == 1 && Discarded[0] == 4095);
+    HOST_CHECK(DiscardedCount == 1 && Discarded[0] == 4095);
 
     /* A window size that does not divide 4096 still wraps. */
     Fresh();
@@ -184,14 +174,14 @@ static void TestWrap(void)
     MrvlReorderRx(&R, 1, 4095, PKT(1, 4095), 0);
     MrvlReorderRx(&R, 1, 0, PKT(1, 0), 0);
     MrvlReorderRx(&R, 1, 4094, PKT(1, 4094), 0);
-    CHECK(DeliveredCount == 0 && R.Buffered == 4);
+    HOST_CHECK(DeliveredCount == 0 && R.Buffered == 4);
     MrvlReorderRx(&R, 1, 4093, PKT(1, 4093), 0);
-    CHECK(Got(5, 4093, 4094, 4095, 0, 1));
+    HOST_CHECK(Got(5, 4093, 4094, 4095, 0, 1));
     MrvlReorderRx(&R, 1, 6, PKT(1, 6), 0);
     MrvlReorderRx(&R, 1, 3, PKT(1, 3), 0);
     MrvlReorderRx(&R, 1, 7, PKT(1, 7), 0);
-    CHECK(Got(6, 4093, 4094, 4095, 0, 1, 3));
-    CHECK(R.Stream[1].WinStart == 4 && R.Buffered == 2 && SumBuffered() == 2);
+    HOST_CHECK(Got(6, 4093, 4094, 4095, 0, 1, 3));
+    HOST_CHECK(R.Stream[1].WinStart == 4 && R.Buffered == 2 && SumBuffered() == 2);
 }
 
 static void TestBar(void)
@@ -205,20 +195,20 @@ static void TestBar(void)
     /* An old BAR and a BAR at WinStart change nothing. */
     MrvlReorderBar(&R, 2, 5);
     MrvlReorderBar(&R, 2, 10);
-    CHECK(DeliveredCount == 0 && R.Stream[2].WinStart == 10);
+    HOST_CHECK(DeliveredCount == 0 && R.Stream[2].WinStart == 10);
 
     /* BAR 14: everything before 14 goes up, then 14 and 15 are in order. */
     MrvlReorderBar(&R, 2, 14);
-    CHECK(Got(3, 12, 14, 15));
-    CHECK(R.Stream[2].WinStart == 16 && R.Buffered == 0);
-    CHECK(DiscardedCount == 0);
+    HOST_CHECK(Got(3, 12, 14, 15));
+    HOST_CHECK(R.Stream[2].WinStart == 16 && R.Buffered == 0);
+    HOST_CHECK(DiscardedCount == 0);
 
     /* A BAR far ahead moves the window there. */
     Clear();
     MrvlReorderRx(&R, 2, 17, PKT(2, 17), 0);
     MrvlReorderBar(&R, 2, 300);
-    CHECK(Got(1, 17));
-    CHECK(R.Stream[2].WinStart == 300 && R.Buffered == 0);
+    HOST_CHECK(Got(1, 17));
+    HOST_CHECK(R.Stream[2].WinStart == 300 && R.Buffered == 0);
 }
 
 static void TestExpire(void)
@@ -229,22 +219,22 @@ static void TestExpire(void)
     MrvlReorderRx(&R, 0, 3, PKT(0, 3), 50 * MS);
     MrvlReorderRx(&R, 0, 4, PKT(0, 4), 60 * MS);
     MrvlReorderExpire(&R, 99 * MS);
-    CHECK(DeliveredCount == 0);
+    HOST_CHECK(DeliveredCount == 0);
 
     /* Frame 1 waited 100 ms: the hole at 0 is given up. 3 has not waited long enough. */
     MrvlReorderExpire(&R, 100 * MS);
-    CHECK(Got(1, 1));
-    CHECK(R.Stream[0].WinStart == 2 && R.Buffered == 2);
+    HOST_CHECK(Got(1, 1));
+    HOST_CHECK(R.Stream[0].WinStart == 2 && R.Buffered == 2);
 
     /* Then 3 and 4 behind the hole at 2. */
     MrvlReorderExpire(&R, 160 * MS);
-    CHECK(Got(3, 1, 3, 4));
-    CHECK(R.Stream[0].WinStart == 5 && R.Buffered == 0 && SumBuffered() == 0);
+    HOST_CHECK(Got(3, 1, 3, 4));
+    HOST_CHECK(R.Stream[0].WinStart == 5 && R.Buffered == 0 && SumBuffered() == 0);
 
     /* The given-up frames are behind the window now. */
     MrvlReorderRx(&R, 0, 2, PKT(0, 2), 200 * MS);
     MrvlReorderRx(&R, 0, 0, PKT(0, 0), 200 * MS);
-    CHECK(DiscardedCount == 2);
+    HOST_CHECK(DiscardedCount == 2);
 
     /* Only the expired frame and those before it go up, with later fresh frames kept. */
     Fresh();
@@ -253,8 +243,8 @@ static void TestExpire(void)
     MrvlReorderRx(&R, 0, 4, PKT(0, 4), 0);
     MrvlReorderRx(&R, 0, 6, PKT(0, 6), 90 * MS);
     MrvlReorderExpire(&R, 100 * MS);
-    CHECK(Got(2, 2, 4));
-    CHECK(R.Stream[0].WinStart == 5 && R.Buffered == 1);
+    HOST_CHECK(Got(2, 2, 4));
+    HOST_CHECK(R.Stream[0].WinStart == 5 && R.Buffered == 1);
 }
 
 static void TestStopResetRestart(void)
@@ -265,22 +255,22 @@ static void TestStopResetRestart(void)
     MrvlReorderRx(&R, 0, 2, PKT(0, 2), 0);
     MrvlReorderRx(&R, 0, 1, PKT(0, 1), 0);
     MrvlReorderRx(&R, 6, 52, PKT(6, 52), 0);
-    CHECK(R.Buffered == 3 && SumBuffered() == 3);
+    HOST_CHECK(R.Buffered == 3 && SumBuffered() == 3);
 
     /* DELBA: the buffered frames go up in order and the TID is no longer reordered. */
     MrvlReorderStop(&R, 0);
-    CHECK(Got(2, 1, 2));
-    CHECK(!R.Stream[0].Active && R.Buffered == 1);
+    HOST_CHECK(Got(2, 1, 2));
+    HOST_CHECK(!R.Stream[0].Active && R.Buffered == 1);
     MrvlReorderRx(&R, 0, 9, PKT(0, 9), 0);
-    CHECK(Got(3, 1, 2, 9));
+    HOST_CHECK(Got(3, 1, 2, 9));
     MrvlReorderStop(&R, 0);
-    CHECK(DeliveredCount == 3);
+    HOST_CHECK(DeliveredCount == 3);
 
     /* A new ADDBA on an active TID releases what it held and starts at the new SSN. */
     Clear();
     MrvlReorderStart(&R, 6, 60, 4);
-    CHECK(Got(1, 52));
-    CHECK(R.Stream[6].Active && R.Stream[6].WinStart == 60 && R.Stream[6].WinSize == 4 && R.Buffered == 0);
+    HOST_CHECK(Got(1, 52));
+    HOST_CHECK(R.Stream[6].Active && R.Stream[6].WinStart == 60 && R.Stream[6].WinSize == 4 && R.Buffered == 0);
 
     /* Disconnect and pause drop what is held and end every agreement. */
     Clear();
@@ -288,11 +278,11 @@ static void TestStopResetRestart(void)
     MrvlReorderStart(&R, 7, 0, 8);
     MrvlReorderRx(&R, 7, 3, PKT(7, 3), 0);
     MrvlReorderReset(&R);
-    CHECK(DeliveredCount == 0 && DiscardedCount == 2);
-    CHECK(R.Buffered == 0 && SumBuffered() == 0);
-    CHECK(!R.Stream[6].Active && !R.Stream[7].Active);
+    HOST_CHECK(DeliveredCount == 0 && DiscardedCount == 2);
+    HOST_CHECK(R.Buffered == 0 && SumBuffered() == 0);
+    HOST_CHECK(!R.Stream[6].Active && !R.Stream[7].Active);
     MrvlReorderRx(&R, 6, 99, PKT(6, 99), 0);
-    CHECK(Got(1, 99));
+    HOST_CHECK(Got(1, 99));
 }
 
 static void TestBaBodies(void)
@@ -307,67 +297,67 @@ static void TestBaBodies(void)
     BOOLEAN Flag;
 
     /* Param 0x080F: A-MSDU, immediate policy, TID 3, buffer 32. */
-    CHECK(MrvlBaParseAddba(Addba, sizeof(Addba), &Req) == STATUS_SUCCESS);
-    CHECK(memcmp(Req.Peer, "\x24\x79\xef\x42\x77\x02", 6) == 0);
-    CHECK(Req.DialogToken == 5 && Req.Param == 0x080F && Req.Timeout == 0 && Req.Ssn == 0x123);
-    CHECK(MrvlBaParseAddba(Addba, sizeof(Addba) - 1, &Req) == STATUS_DEVICE_PROTOCOL_ERROR);
+    HOST_CHECK(MrvlBaParseAddba(Addba, sizeof(Addba), &Req) == STATUS_SUCCESS);
+    HOST_CHECK(memcmp(Req.Peer, "\x24\x79\xef\x42\x77\x02", 6) == 0);
+    HOST_CHECK(Req.DialogToken == 5 && Req.Param == 0x080F && Req.Timeout == 0 && Req.Ssn == 0x123);
+    HOST_CHECK(MrvlBaParseAddba(Addba, sizeof(Addba) - 1, &Req) == STATUS_DEVICE_PROTOCOL_ERROR);
 
-    CHECK(MrvlBaParseAddba(Addba, sizeof(Addba), &Req) == STATUS_SUCCESS);
+    HOST_CHECK(MrvlBaParseAddba(Addba, sizeof(Addba), &Req) == STATUS_SUCCESS);
     memset(Rsp, 0xCC, sizeof(Rsp));
-    CHECK(MrvlBaBuildAddbaRsp(&Req, Rsp, &Win) == MRVL_BA_STATUS_SUCCESS);
-    CHECK(Win == 32);
-    CHECK(Rsp[0] == 0 && memcmp(Rsp + 1, Req.Peer, 6) == 0 && Rsp[7] == 5);
-    CHECK(Rsp[8] == 0 && Rsp[9] == 0);
-    CHECK((Rsp[10] | (Rsp[11] << 8)) == ((32 << 6) | (3 << 2) | 0x2));
-    CHECK(Rsp[12] == 0 && Rsp[13] == 0 && Rsp[14] == 0x23 && Rsp[15] == 0x01);
+    HOST_CHECK(MrvlBaBuildAddbaRsp(&Req, Rsp, &Win) == MRVL_BA_STATUS_SUCCESS);
+    HOST_CHECK(Win == 32);
+    HOST_CHECK(Rsp[0] == 0 && memcmp(Rsp + 1, Req.Peer, 6) == 0 && Rsp[7] == 5);
+    HOST_CHECK(Rsp[8] == 0 && Rsp[9] == 0);
+    HOST_CHECK((Rsp[10] | (Rsp[11] << 8)) == ((32 << 6) | (3 << 2) | 0x2));
+    HOST_CHECK(Rsp[12] == 0 && Rsp[13] == 0 && Rsp[14] == 0x23 && Rsp[15] == 0x01);
 
     /* No buffer size, or more than 64: our 64. */
     Req.Param = (USHORT)((3 << 2) | 0x2);
-    CHECK(MrvlBaBuildAddbaRsp(&Req, Rsp, &Win) == MRVL_BA_STATUS_SUCCESS && Win == 64);
-    CHECK((Rsp[10] | (Rsp[11] << 8)) == ((64 << 6) | (3 << 2) | 0x2));
+    HOST_CHECK(MrvlBaBuildAddbaRsp(&Req, Rsp, &Win) == MRVL_BA_STATUS_SUCCESS && Win == 64);
+    HOST_CHECK((Rsp[10] | (Rsp[11] << 8)) == ((64 << 6) | (3 << 2) | 0x2));
     Req.Param = (USHORT)((1023 << 6) | (3 << 2) | 0x2);
-    CHECK(MrvlBaBuildAddbaRsp(&Req, Rsp, &Win) == MRVL_BA_STATUS_SUCCESS && Win == 64);
+    HOST_CHECK(MrvlBaBuildAddbaRsp(&Req, Rsp, &Win) == MRVL_BA_STATUS_SUCCESS && Win == 64);
 
     /* TSPEC TIDs 8-15 are declined. */
     Req.Param = (USHORT)((32 << 6) | (9 << 2) | 0x2);
-    CHECK(MrvlBaBuildAddbaRsp(&Req, Rsp, &Win) == MRVL_BA_STATUS_DECLINED && Win == 0);
-    CHECK((Rsp[8] | (Rsp[9] << 8)) == MRVL_BA_STATUS_DECLINED);
+    HOST_CHECK(MrvlBaBuildAddbaRsp(&Req, Rsp, &Win) == MRVL_BA_STATUS_DECLINED && Win == 0);
+    HOST_CHECK((Rsp[8] | (Rsp[9] << 8)) == MRVL_BA_STATUS_DECLINED);
 
     /* ADDBA_RSP command response: result byte and status code both 0. */
-    CHECK(MrvlBaBuildAddbaRsp(&Req, Rsp, &Win) == MRVL_BA_STATUS_DECLINED);
+    HOST_CHECK(MrvlBaBuildAddbaRsp(&Req, Rsp, &Win) == MRVL_BA_STATUS_DECLINED);
     Rsp[8] = Rsp[9] = 0;
-    CHECK(MrvlBaParseAddbaRsp(Rsp, sizeof(Rsp)) == STATUS_SUCCESS);
+    HOST_CHECK(MrvlBaParseAddbaRsp(Rsp, sizeof(Rsp)) == STATUS_SUCCESS);
     Rsp[0] = 2;
-    CHECK(MrvlBaParseAddbaRsp(Rsp, sizeof(Rsp)) == STATUS_UNSUCCESSFUL);
+    HOST_CHECK(MrvlBaParseAddbaRsp(Rsp, sizeof(Rsp)) == STATUS_UNSUCCESSFUL);
     Rsp[0] = 0; Rsp[8] = 37;
-    CHECK(MrvlBaParseAddbaRsp(Rsp, sizeof(Rsp)) == STATUS_UNSUCCESSFUL);
-    CHECK(MrvlBaParseAddbaRsp(Rsp, sizeof(Rsp) - 1) == STATUS_DEVICE_PROTOCOL_ERROR);
+    HOST_CHECK(MrvlBaParseAddbaRsp(Rsp, sizeof(Rsp)) == STATUS_UNSUCCESSFUL);
+    HOST_CHECK(MrvlBaParseAddbaRsp(Rsp, sizeof(Rsp) - 1) == STATUS_DEVICE_PROTOCOL_ERROR);
 
     /* DELBA event: TID in bits 12-15, initiator bit 11. */
     memset(Del, 0, sizeof(Del));
     Del[7] = 0x00; Del[8] = 0x58;
-    CHECK(MrvlBaParseDelba(Del, sizeof(Del), &Tid, &Flag) == STATUS_SUCCESS && Tid == 5 && Flag);
+    HOST_CHECK(MrvlBaParseDelba(Del, sizeof(Del), &Tid, &Flag) == STATUS_SUCCESS && Tid == 5 && Flag);
     Del[8] = 0x50;
-    CHECK(MrvlBaParseDelba(Del, sizeof(Del), &Tid, &Flag) == STATUS_SUCCESS && Tid == 5 && !Flag);
-    CHECK(MrvlBaParseDelba(Del, 8, &Tid, &Flag) == STATUS_DEVICE_PROTOCOL_ERROR);
+    HOST_CHECK(MrvlBaParseDelba(Del, sizeof(Del), &Tid, &Flag) == STATUS_SUCCESS && Tid == 5 && !Flag);
+    HOST_CHECK(MrvlBaParseDelba(Del, 8, &Tid, &Flag) == STATUS_DEVICE_PROTOCOL_ERROR);
 
     /* BA stream timeout event: TID, peer, originator. */
     {
         static const UCHAR Ev[MRVL_BA_TIMEOUT_EVENT_LENGTH] = { 6, 1, 2, 3, 4, 5, 6, 0 };
 
-        CHECK(MrvlBaParseTimeout(Ev, sizeof(Ev), &Tid, Peer, &Flag) == STATUS_SUCCESS);
-        CHECK(Tid == 6 && memcmp(Peer, Ev + 1, 6) == 0 && !Flag);
-        CHECK(MrvlBaParseTimeout(Ev, sizeof(Ev) - 1, &Tid, Peer, &Flag) == STATUS_DEVICE_PROTOCOL_ERROR);
+        HOST_CHECK(MrvlBaParseTimeout(Ev, sizeof(Ev), &Tid, Peer, &Flag) == STATUS_SUCCESS);
+        HOST_CHECK(Tid == 6 && memcmp(Peer, Ev + 1, 6) == 0 && !Flag);
+        HOST_CHECK(MrvlBaParseTimeout(Ev, sizeof(Ev) - 1, &Tid, Peer, &Flag) == STATUS_DEVICE_PROTOCOL_ERROR);
     }
 
     /* DELBA command for a receive stream that timed out: we are the recipient. */
     memset(Del, 0xCC, sizeof(Del));
     MrvlBaBuildDelba(6, Peer, FALSE, MRVL_BA_REASON_TIMEOUT, Del);
-    CHECK(Del[0] == 0 && memcmp(Del + 1, Peer, 6) == 0);
-    CHECK((Del[7] | (Del[8] << 8)) == (6 << 12));
-    CHECK((Del[9] | (Del[10] << 8)) == 39 && Del[11] == 0);
+    HOST_CHECK(Del[0] == 0 && memcmp(Del + 1, Peer, 6) == 0);
+    HOST_CHECK((Del[7] | (Del[8] << 8)) == (6 << 12));
+    HOST_CHECK((Del[9] | (Del[10] << 8)) == 39 && Del[11] == 0);
     MrvlBaBuildDelba(6, Peer, TRUE, MRVL_BA_REASON_TIMEOUT, Del);
-    CHECK((Del[7] | (Del[8] << 8)) == ((6 << 12) | 0x0800));
+    HOST_CHECK((Del[7] | (Del[8] << 8)) == ((6 << 12) | 0x0800));
 }
 
 static void TxBaRsp(UCHAR *Rsp, UCHAR Result, USHORT Status, ULONG Tid)
@@ -402,84 +392,84 @@ static void TestTxBa(void)
 
     memset(&T, 0xCC, sizeof(T));
     MrvlTxBaReset(&T, FALSE);
-    CHECK(TxBaCountTo(&T, 0, 100) == 0);
-    for (i = 0; i < MRVL_BA_MAX_TID; i++) CHECK(T.State[i] == MrvlTxBaIdle);
-    CHECK(!MrvlTxBaNextRequest(&T, Peer, &Tid, Body));
+    HOST_CHECK(TxBaCountTo(&T, 0, 100) == 0);
+    for (i = 0; i < MRVL_BA_MAX_TID; i++) HOST_CHECK(T.State[i] == MrvlTxBaIdle);
+    HOST_CHECK(!MrvlTxBaNextRequest(&T, Peer, &Tid, Body));
 
     MrvlTxBaReset(&T, TRUE);
-    CHECK(TxBaCountTo(&T, 0, 15) == 0 && T.State[0] == MrvlTxBaIdle);
-    CHECK(MrvlTxBaCount(&T, 0) && T.State[0] == MrvlTxBaWanted);
-    CHECK(TxBaCountTo(&T, 0, 50) == 0 && T.State[0] == MrvlTxBaWanted);
-    CHECK(TxBaCountTo(&T, 6, 100) == 0 && T.State[6] == MrvlTxBaIdle);
-    CHECK(TxBaCountTo(&T, 8, 100) == 0);
+    HOST_CHECK(TxBaCountTo(&T, 0, 15) == 0 && T.State[0] == MrvlTxBaIdle);
+    HOST_CHECK(MrvlTxBaCount(&T, 0) && T.State[0] == MrvlTxBaWanted);
+    HOST_CHECK(TxBaCountTo(&T, 0, 50) == 0 && T.State[0] == MrvlTxBaWanted);
+    HOST_CHECK(TxBaCountTo(&T, 6, 100) == 0 && T.State[6] == MrvlTxBaIdle);
+    HOST_CHECK(TxBaCountTo(&T, 8, 100) == 0);
 
     memset(Body, 0xCC, sizeof(Body));
-    CHECK(MrvlTxBaNextRequest(&T, Peer, &Tid, Body) && Tid == 0 && T.State[0] == MrvlTxBaRequested);
-    CHECK(Body[0] == 0 && memcmp(Body + 1, Peer, 6) == 0 && Body[7] != 0);
-    CHECK((Body[8] | (Body[9] << 8)) == ((64 << 6) | (0 << 2) | 0x2));
-    CHECK(Body[10] == 0xFF && Body[11] == 0xFF && Body[12] == 0 && Body[13] == 0);
-    CHECK(!MrvlTxBaNextRequest(&T, Peer, &Tid, Body));
+    HOST_CHECK(MrvlTxBaNextRequest(&T, Peer, &Tid, Body) && Tid == 0 && T.State[0] == MrvlTxBaRequested);
+    HOST_CHECK(Body[0] == 0 && memcmp(Body + 1, Peer, 6) == 0 && Body[7] != 0);
+    HOST_CHECK((Body[8] | (Body[9] << 8)) == ((64 << 6) | (0 << 2) | 0x2));
+    HOST_CHECK(Body[10] == 0xFF && Body[11] == 0xFF && Body[12] == 0 && Body[13] == 0);
+    HOST_CHECK(!MrvlTxBaNextRequest(&T, Peer, &Tid, Body));
 
     /* A reply for another TID, or a short one, is a refusal; a stale reply after the state moved on changes nothing. */
     TxBaRsp(Rsp, 0, 0, 0);
     MrvlTxBaRequestDone(&T, 0, STATUS_SUCCESS, Rsp, sizeof(Rsp));
-    CHECK(T.State[0] == MrvlTxBaActive);
+    HOST_CHECK(T.State[0] == MrvlTxBaActive);
     MrvlTxBaRequestDone(&T, 0, STATUS_IO_TIMEOUT, NULL, 0);
-    CHECK(T.State[0] == MrvlTxBaActive);
-    CHECK(TxBaCountTo(&T, 0, 100) == 0);
+    HOST_CHECK(T.State[0] == MrvlTxBaActive);
+    HOST_CHECK(TxBaCountTo(&T, 0, 100) == 0);
 
     /* Second stream on TID 5; a third (TID 3) waits for a free slot. */
-    CHECK(TxBaCountTo(&T, 5, 16) == 1);
-    CHECK(MrvlTxBaNextRequest(&T, Peer, &Tid, Body) && Tid == 5);
-    CHECK((Body[8] | (Body[9] << 8)) == ((64 << 6) | (5 << 2) | 0x2));
+    HOST_CHECK(TxBaCountTo(&T, 5, 16) == 1);
+    HOST_CHECK(MrvlTxBaNextRequest(&T, Peer, &Tid, Body) && Tid == 5);
+    HOST_CHECK((Body[8] | (Body[9] << 8)) == ((64 << 6) | (5 << 2) | 0x2));
     TxBaRsp(Rsp, 0, 0, 5);
     MrvlTxBaRequestDone(&T, 5, STATUS_SUCCESS, Rsp, sizeof(Rsp));
-    CHECK(T.State[5] == MrvlTxBaActive);
-    CHECK(TxBaCountTo(&T, 3, 40) == 0 && T.State[3] == MrvlTxBaIdle);
+    HOST_CHECK(T.State[5] == MrvlTxBaActive);
+    HOST_CHECK(TxBaCountTo(&T, 3, 40) == 0 && T.State[3] == MrvlTxBaIdle);
 
     /* The recipient ends TID 5: the slot frees and TID 3 gets it on its next frame. */
     MrvlTxBaStop(&T, 5);
-    CHECK(T.State[5] == MrvlTxBaIdle);
-    CHECK(MrvlTxBaCount(&T, 3) && T.State[3] == MrvlTxBaWanted);
+    HOST_CHECK(T.State[5] == MrvlTxBaIdle);
+    HOST_CHECK(MrvlTxBaCount(&T, 3) && T.State[3] == MrvlTxBaWanted);
 
     /* Timeout reply (result 2), or no reply at all: back to idle, asked again after 16 more frames. */
-    CHECK(MrvlTxBaNextRequest(&T, Peer, &Tid, Body) && Tid == 3);
+    HOST_CHECK(MrvlTxBaNextRequest(&T, Peer, &Tid, Body) && Tid == 3);
     TxBaRsp(Rsp, 2, 0, 3);
     MrvlTxBaRequestDone(&T, 3, STATUS_SUCCESS, Rsp, sizeof(Rsp));
-    CHECK(T.State[3] == MrvlTxBaIdle);
-    CHECK(TxBaCountTo(&T, 3, 15) == 0 && MrvlTxBaCount(&T, 3));
-    CHECK(MrvlTxBaNextRequest(&T, Peer, &Tid, Body) && Tid == 3);
+    HOST_CHECK(T.State[3] == MrvlTxBaIdle);
+    HOST_CHECK(TxBaCountTo(&T, 3, 15) == 0 && MrvlTxBaCount(&T, 3));
+    HOST_CHECK(MrvlTxBaNextRequest(&T, Peer, &Tid, Body) && Tid == 3);
     MrvlTxBaRequestDone(&T, 3, STATUS_IO_TIMEOUT, NULL, 0);
-    CHECK(T.State[3] == MrvlTxBaIdle);
+    HOST_CHECK(T.State[3] == MrvlTxBaIdle);
 
     /* The peer declines (status 37), the firmware fails the command, or the reply is malformed: no retry. */
-    CHECK(TxBaCountTo(&T, 3, 16) == 1 && MrvlTxBaNextRequest(&T, Peer, &Tid, Body));
+    HOST_CHECK(TxBaCountTo(&T, 3, 16) == 1 && MrvlTxBaNextRequest(&T, Peer, &Tid, Body));
     TxBaRsp(Rsp, 0, 37, 3);
     MrvlTxBaRequestDone(&T, 3, STATUS_SUCCESS, Rsp, sizeof(Rsp));
-    CHECK(T.State[3] == MrvlTxBaRefused && TxBaCountTo(&T, 3, 100) == 0);
+    HOST_CHECK(T.State[3] == MrvlTxBaRefused && TxBaCountTo(&T, 3, 100) == 0);
     MrvlTxBaStop(&T, 3);
-    CHECK(T.State[3] == MrvlTxBaRefused);
-    CHECK(TxBaCountTo(&T, 1, 16) == 1 && MrvlTxBaNextRequest(&T, Peer, &Tid, Body) && Tid == 1);
+    HOST_CHECK(T.State[3] == MrvlTxBaRefused);
+    HOST_CHECK(TxBaCountTo(&T, 1, 16) == 1 && MrvlTxBaNextRequest(&T, Peer, &Tid, Body) && Tid == 1);
     MrvlTxBaRequestDone(&T, 1, STATUS_UNSUCCESSFUL, NULL, 0);
-    CHECK(T.State[1] == MrvlTxBaRefused);
-    CHECK(TxBaCountTo(&T, 2, 16) == 1 && MrvlTxBaNextRequest(&T, Peer, &Tid, Body) && Tid == 2);
+    HOST_CHECK(T.State[1] == MrvlTxBaRefused);
+    HOST_CHECK(TxBaCountTo(&T, 2, 16) == 1 && MrvlTxBaNextRequest(&T, Peer, &Tid, Body) && Tid == 2);
     TxBaRsp(Rsp, 0, 0, 4);
     MrvlTxBaRequestDone(&T, 2, STATUS_SUCCESS, Rsp, sizeof(Rsp));
-    CHECK(T.State[2] == MrvlTxBaRefused);
-    CHECK(TxBaCountTo(&T, 4, 16) == 1 && MrvlTxBaNextRequest(&T, Peer, &Tid, Body) && Tid == 4);
+    HOST_CHECK(T.State[2] == MrvlTxBaRefused);
+    HOST_CHECK(TxBaCountTo(&T, 4, 16) == 1 && MrvlTxBaNextRequest(&T, Peer, &Tid, Body) && Tid == 4);
     TxBaRsp(Rsp, 0, 0, 4);
     MrvlTxBaRequestDone(&T, 4, STATUS_SUCCESS, Rsp, sizeof(Rsp) - 1);
-    CHECK(T.State[4] == MrvlTxBaRefused);
+    HOST_CHECK(T.State[4] == MrvlTxBaRefused);
 
     /* Our stream timed out: only an active stream is torn down, once, then counts from zero again. */
-    CHECK(!MrvlTxBaTimeout(&T, 5));
-    CHECK(!MrvlTxBaTimeout(&T, 9));
-    CHECK(MrvlTxBaTimeout(&T, 0) && T.State[0] == MrvlTxBaTeardown);
-    CHECK(!MrvlTxBaTimeout(&T, 0));
-    CHECK(TxBaCountTo(&T, 0, 100) == 0);
-    CHECK(MrvlTxBaNextTeardown(&T, &Tid) && Tid == 0 && T.State[0] == MrvlTxBaIdle);
-    CHECK(!MrvlTxBaNextTeardown(&T, &Tid));
-    CHECK(TxBaCountTo(&T, 0, 15) == 0 && MrvlTxBaCount(&T, 0));
+    HOST_CHECK(!MrvlTxBaTimeout(&T, 5));
+    HOST_CHECK(!MrvlTxBaTimeout(&T, 9));
+    HOST_CHECK(MrvlTxBaTimeout(&T, 0) && T.State[0] == MrvlTxBaTeardown);
+    HOST_CHECK(!MrvlTxBaTimeout(&T, 0));
+    HOST_CHECK(TxBaCountTo(&T, 0, 100) == 0);
+    HOST_CHECK(MrvlTxBaNextTeardown(&T, &Tid) && Tid == 0 && T.State[0] == MrvlTxBaIdle);
+    HOST_CHECK(!MrvlTxBaNextTeardown(&T, &Tid));
+    HOST_CHECK(TxBaCountTo(&T, 0, 15) == 0 && MrvlTxBaCount(&T, 0));
 
     /* Dialog tokens differ per request and skip 0 when they wrap. */
     {
@@ -487,20 +477,20 @@ static void TestTxBa(void)
 
         MrvlTxBaReset(&T, TRUE);
         T.DialogToken = 0xFF;
-        CHECK(TxBaCountTo(&T, 0, 16) == 1 && MrvlTxBaNextRequest(&T, Peer, &Tid, Body));
-        CHECK(Body[7] == 1);
+        HOST_CHECK(TxBaCountTo(&T, 0, 16) == 1 && MrvlTxBaNextRequest(&T, Peer, &Tid, Body));
+        HOST_CHECK(Body[7] == 1);
         Last = Body[7];
         MrvlTxBaRequestDone(&T, 0, STATUS_IO_TIMEOUT, NULL, 0);
-        CHECK(TxBaCountTo(&T, 0, 16) == 1 && MrvlTxBaNextRequest(&T, Peer, &Tid, Body));
-        CHECK(Body[7] == Last + 1);
+        HOST_CHECK(TxBaCountTo(&T, 0, 16) == 1 && MrvlTxBaNextRequest(&T, Peer, &Tid, Body));
+        HOST_CHECK(Body[7] == Last + 1);
     }
 
     /* A new association clears every TID, refusals included, and keeps the token running. */
     T.State[3] = MrvlTxBaRefused;
     i = T.DialogToken;
     MrvlTxBaReset(&T, TRUE);
-    CHECK(T.DialogToken == i);
-    for (i = 0; i < MRVL_BA_MAX_TID; i++) CHECK(T.State[i] == MrvlTxBaIdle && T.Packets[i] == 0);
+    HOST_CHECK(T.DialogToken == i);
+    for (i = 0; i < MRVL_BA_MAX_TID; i++) HOST_CHECK(T.State[i] == MrvlTxBaIdle && T.Packets[i] == 0);
 }
 
 int main(void)
@@ -514,6 +504,5 @@ int main(void)
     TestStopResetRestart();
     TestBaBodies();
     TestTxBa();
-    printf("mrvlwifi reorder: %d checks, %d failures\n", Checks, Failures);
-    return Failures != 0;
+    return HOST_CHECK_DONE();
 }

@@ -36,6 +36,11 @@ static struct
 static PVOID Data;
 static SIZE_T Length;
 static DWORD Error;
+static BOOL MockWow64;
+static BOOL MockSysnativeOnly;
+static DWORD SysnativeError;
+static UINT MockWinDirOverflow;
+static UINT CreateFileCalls;
 static UINT Locks, Handles, Views;
 static LIBERPY_CANDIDATE Candidates[LIBERPY_MAX_CANDIDATES];
 static WCHAR Display[LIBERPY_MAX_DISPLAY + 1];
@@ -45,6 +50,14 @@ VOID WINAPI DeleteCriticalSection(LPCRITICAL_SECTION Lock) { CHECK(Locks == 0); 
 VOID WINAPI EnterCriticalSection(LPCRITICAL_SECTION Lock) { CHECK(!Locks); ++Locks; }
 VOID WINAPI LeaveCriticalSection(LPCRITICAL_SECTION Lock) { CHECK(Locks == 1); --Locks; }
 DWORD WINAPI GetLastError(VOID) { return Error; }
+HANDLE WINAPI GetCurrentProcess(VOID) { return (HANDLE)(ULONG_PTR)-1; }
+
+BOOL WINAPI IsWow64Process(HANDLE Process, PBOOL Wow64)
+{
+    CHECK(Process == (HANDLE)(ULONG_PTR)-1 && Wow64 != NULL);
+    *Wow64 = MockWow64;
+    return TRUE;
+}
 
 UINT WINAPI GetSystemDirectoryW(LPWSTR Path, UINT Size)
 {
@@ -53,13 +66,34 @@ UINT WINAPI GetSystemDirectoryW(LPWSTR Path, UINT Size)
     return 3;
 }
 
+UINT WINAPI GetSystemWindowsDirectoryW(LPWSTR Path, UINT Size)
+{
+    CHECK(Size >= 4);
+    if (MockWinDirOverflow)
+        return MockWinDirOverflow;
+    wcscpy(Path, L"win");
+    return 3;
+}
+
 HANDLE WINAPI CreateFileW(LPCWSTR Name, DWORD Access, DWORD Share, LPSECURITY_ATTRIBUTES Attr,
                           DWORD Mode, DWORD Flags, HANDLE Template)
 {
-    CHECK(Locks == 1 && !wcscmp(Name, L"sys\\liberpy.dat"));
+    CHECK(Locks == 1);
     CHECK(Mode == OPEN_EXISTING && Access == GENERIC_READ && Share == FILE_SHARE_READ);
+    ++CreateFileCalls;
+    if (!wcscmp(Name, L"sys\\liberpy.dat"))
+    {
+        if (!Data || MockSysnativeOnly)
+            return INVALID_HANDLE_VALUE;
+        ++Handles;
+        return &Length;
+    }
+    CHECK(MockWow64 && !wcscmp(Name, L"win\\Sysnative\\liberpy.dat"));
     if (!Data)
+    {
+        Error = SysnativeError;
         return INVALID_HANDLE_VALUE;
+    }
     ++Handles;
     return &Length;
 }
@@ -246,10 +280,80 @@ static VOID CheckMappedAndRefcount(VOID)
     CHECK(!Handles && !Views && !Locks);
 }
 
+static VOID CheckWow64SysnativeFallback(VOID)
+{
+    Data = &Sample;
+    Length = sizeof(Sample);
+    MockWow64 = TRUE;
+    MockSysnativeOnly = TRUE;
+    MockWinDirOverflow = 0;
+    Error = ERROR_FILE_NOT_FOUND;
+    SysnativeError = ERROR_FILE_NOT_FOUND;
+    CreateFileCalls = 0;
+
+    LiberPyDictInit();
+    CHECK(LiberPyDictAcquire());
+    CHECK(Query("ni", L"你", 2) == 2);
+    CHECK(!wcscmp(Candidates[1].szText, L"泥"));
+    CHECK(LiberPyDictGetLastStatus() == LIBERPY_DICT_STATUS_FILE);
+    CHECK(CreateFileCalls == 2);
+    CHECK(Handles == 2 && Views == 1 && !Locks);
+    LiberPyDictRelease();
+    CHECK(!Handles && !Views && !Locks);
+    LiberPyDictShutdown();
+    CHECK(!Handles && !Views && !Locks);
+
+    Data = NULL;
+    Length = 0;
+    MockSysnativeOnly = FALSE;
+    Error = ERROR_FILE_NOT_FOUND;
+    SysnativeError = ERROR_FILE_NOT_FOUND;
+    CreateFileCalls = 0;
+
+    LiberPyDictInit();
+    CHECK(LiberPyDictEnsureLoaded());
+    CHECK(LiberPyDictGetLastStatus() == LIBERPY_DICT_STATUS_BUILTIN);
+    CHECK(CreateFileCalls == 2);
+    Query("nihao", L"你好", 5);
+    LiberPyDictShutdown();
+    CHECK(!Handles && !Views && !Locks);
+
+    Error = ERROR_FILE_NOT_FOUND;
+    SysnativeError = ERROR_ACCESS_DENIED;
+    CreateFileCalls = 0;
+
+    LiberPyDictInit();
+    CHECK(!LiberPyDictEnsureLoaded());
+    CHECK(LiberPyDictGetLastStatus() == LIBERPY_DICT_STATUS_ACCESS_DENIED);
+    CHECK(CreateFileCalls == 2);
+    LiberPyDictShutdown();
+    CHECK(!Handles && !Views && !Locks);
+
+    Data = &Sample;
+    Length = sizeof(Sample);
+    MockSysnativeOnly = TRUE;
+    Error = ERROR_FILE_NOT_FOUND;
+    MockWinDirOverflow = MAX_PATH - 22;
+    CreateFileCalls = 0;
+
+    LiberPyDictInit();
+    CHECK(!LiberPyDictEnsureLoaded());
+    CHECK(LiberPyDictGetLastStatus() == LIBERPY_DICT_STATUS_IO_ERROR);
+    CHECK(CreateFileCalls == 1);
+    LiberPyDictShutdown();
+    CHECK(!Handles && !Views && !Locks);
+
+    MockWow64 = FALSE;
+    MockSysnativeOnly = FALSE;
+    MockWinDirOverflow = 0;
+    SysnativeError = 0;
+}
+
 int main(int argc, char **argv)
 {
     CheckBuiltin();
     CheckMappedAndRefcount();
+    CheckWow64SysnativeFallback();
     if (argc == 2)
     {
         long Size;
@@ -278,6 +382,8 @@ int main(int argc, char **argv)
         Query("nihao", L"你好", 5);
         Query("zhongwen", L"中文", 8);
         Query("caozuoxitong", L"操作系统", 12);
+        Query("zhelishi", L"这里是", 8);
+        CHECK(!wcscmp(Display, L"zhe'li'shi"));
         Query("nh", L"你好", 2);
         Query("xi'an", L"系", 2);
         CHECK(Candidates[1].uConsumed == 2 && !wcscmp(Candidates[1].szText, L"西"));
@@ -289,6 +395,22 @@ int main(int argc, char **argv)
         CHECK(!Handles && !Views && !Locks);
         LiberPyDictShutdown();
         CHECK(!Handles && !Views && !Locks);
+
+        MockWow64 = TRUE;
+        MockSysnativeOnly = TRUE;
+        Error = ERROR_FILE_NOT_FOUND;
+        CreateFileCalls = 0;
+        LiberPyDictInit();
+        CHECK(LiberPyDictAcquire());
+        Query("zhelishi", L"这里是", 8);
+        CHECK(LiberPyDictGetLastStatus() == LIBERPY_DICT_STATUS_FILE);
+        CHECK(CreateFileCalls == 2);
+        LiberPyDictRelease();
+        CHECK(!Handles && !Views && !Locks);
+        LiberPyDictShutdown();
+        CHECK(!Handles && !Views && !Locks);
+        MockWow64 = FALSE;
+        MockSysnativeOnly = FALSE;
         free(Data);
     }
     printf("%u checks, %u failures\n", Checks, Failures);

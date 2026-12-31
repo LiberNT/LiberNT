@@ -96,7 +96,7 @@ VOID NTAPI KiRestoreProcessorControlState(PKPROCESSOR_STATE ProcessorState)
 }
 
 /* The other processor answers the freeze NMI at once */
-VOID FASTCALL KiIpiSendProcessor(ULONG Number, ULONG IpiRequest)
+VOID FASTCALL (KiIpiSendProcessor)(ULONG Number, ULONG IpiRequest)
 {
     HOST_CHECK(IpiRequest == IPI_FREEZE);
     HOST_CHECK(Number == 1);

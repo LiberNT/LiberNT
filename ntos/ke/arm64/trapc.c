@@ -698,6 +698,10 @@ KiArm64RollAsidGenerationLocked(VOID)
     return TRUE;
 }
 
+extern const UCHAR ExpInterlockedPopEntrySListFault[];
+extern const UCHAR ExpInterlockedPopEntrySListResume[];
+extern PVOID KeUserPopEntrySListFault;
+extern PVOID KeUserPopEntrySListResume;
 extern const UINT64 KiArm64KvaVectorTable[];
 extern const UCHAR KiArm64KvaTrampolineEnd[];
 
@@ -2078,6 +2082,65 @@ KiArm64BugCheckSynchronousException(
 
 
 BOOLEAN
+KiArm64IsEntryPopFault(
+    _In_opt_ PKTRAP_FRAME TrapFrame)
+{
+    if (TrapFrame == NULL)
+        return FALSE;
+
+    if (TrapFrame->PreviousMode == KernelMode)
+        return TrapFrame->Pc == (ULONG_PTR)ExpInterlockedPopEntrySListFault;
+
+    return KeUserPopEntrySListFault != NULL && TrapFrame->Pc == (ULONG_PTR)KeUserPopEntrySListFault;
+}
+
+/* Another processor can take the entry that a pop is about to read */
+static
+BOOLEAN
+KiArm64RestartEntryPop(
+    _Inout_ PARM64_EARLY_SYNC_CONTEXT Context,
+    _Inout_ PKTRAP_FRAME TrapFrame,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    PSLIST_HEADER ListHead = (PSLIST_HEADER)(ULONG_PTR)TrapFrame->X0;
+    ULONG64 FirstEntry;
+
+    ASSERT(TrapFrame->PreviousMode == PreviousMode);
+    ASSERT(TrapFrame->Pc == Context->State.Elr);
+
+    if (!KiArm64IsEntryPopFault(TrapFrame))
+        return FALSE;
+
+    if (PreviousMode == KernelMode)
+    {
+        Context->State.Elr = (ULONG_PTR)ExpInterlockedPopEntrySListResume;
+        TrapFrame->Pc = Context->State.Elr;
+        return TRUE;
+    }
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(KeUserPopEntrySListResume != NULL);
+
+    _SEH2_TRY
+    {
+        ProbeForRead(ListHead, sizeof(*ListHead), __alignof(SLIST_HEADER));
+        FirstEntry = ReadULong64Acquire(&ListHead->Region);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+
+    if (FirstEntry == Context->State.FaultAddress)
+        return FALSE;
+
+    Context->State.Elr = (ULONG_PTR)KeUserPopEntrySListResume;
+    TrapFrame->Pc = Context->State.Elr;
+    return TRUE;
+}
+
+BOOLEAN
 KiArm64HandleSynchronousException(
     _Inout_ PARM64_EARLY_SYNC_CONTEXT Context)
 {
@@ -2335,7 +2398,6 @@ KiArm64HandleSynchronousException(
             {
                 EXCEPTION_RECORD ExceptionRecord;
                 KPROCESSOR_MODE Mode;
-                BOOLEAN IsWrite = (Iss & (1u << 6)) != 0;
 
                 Mode = KiArm64PreviousModeFromVector(Context->State.VectorId);
 
@@ -2344,9 +2406,7 @@ KiArm64HandleSynchronousException(
                 ExceptionRecord.ExceptionFlags = 0;
                 ExceptionRecord.ExceptionRecord = NULL;
                 ExceptionRecord.ExceptionAddress = (PVOID)(ULONG_PTR)Context->State.Elr;
-                ExceptionRecord.NumberParameters = 2;
-                ExceptionRecord.ExceptionInformation[0] = (ULONG_PTR)IsWrite;
-                ExceptionRecord.ExceptionInformation[1] = (ULONG_PTR)Context->State.FaultAddress;
+                ExceptionRecord.NumberParameters = 0;
 
                 KiDispatchException(&ExceptionRecord,
                                     Context->ExceptionFramePointer,
@@ -2511,6 +2571,9 @@ KiArm64HandleSynchronousException(
                     AbortIrql = KeGetCurrentIrql();
                     if (AbortIrql > APC_LEVEL)
                     {
+                        if (KiArm64RestartEntryPop(Context, TrapFrame, PreviousMode))
+                            goto HandledExit;
+
                         KeBugCheckEx(IRQL_NOT_LESS_OR_EQUAL,
                                      (ULONG_PTR)AddressArg,
                                      AbortIrql,
@@ -2545,6 +2608,9 @@ KiArm64HandleSynchronousException(
                    broadcast invalidation before returning success. */
                 goto HandledExit;
             }
+
+            if (KiArm64RestartEntryPop(Context, TrapFrame, PreviousMode))
+                goto HandledExit;
 
             /* Not resolved by Mm; dispatch the data abort as an exception. */
 
@@ -2858,6 +2924,20 @@ KiArm64HandleSynchronousException(
                     case BREAKPOINT_PROMPT:
                     {
                         USHORT ReturnLength;
+
+                        /* With the debugger off, a prompt is a breakpoint of the process */
+                        if (Mode == UserMode && !KdDebuggerEnabled)
+                        {
+                            EXCEPTION_RECORD ExceptionRecord;
+
+                            RtlZeroMemory(&ExceptionRecord, sizeof(ExceptionRecord));
+                            ExceptionRecord.ExceptionCode = STATUS_BREAKPOINT;
+                            ExceptionRecord.ExceptionAddress = (PVOID)(ULONG_PTR)Context->State.Elr;
+                            ExceptionRecord.NumberParameters = 1;
+                            ExceptionRecord.ExceptionInformation[0] = BREAKPOINT_PROMPT;
+                            KiDispatchException(&ExceptionRecord, Context->ExceptionFramePointer, TrapFrame, Mode, TRUE);
+                            goto HandledExit;
+                        }
 
                         if (!KdpPromptBuffersAccessible((PCHAR)Context->State.Registers.X[1],
                                                         (USHORT)Context->State.Registers.X[2],

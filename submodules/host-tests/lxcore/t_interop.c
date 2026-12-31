@@ -5,24 +5,12 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include "subsystems/linux/lxcore/interop.c"
+#include "subsystems/linux/lxcore/driver.c"
+#include "subsystems/linux/lxcore/vfs.c"
+#include <hostrt.h>
 #include <stdio.h>
-#include <string.h>
 #include <stdlib.h>
-#include <wchar.h>
-#include "subsystems/linux/lxcore/lxcore.h"
-#define RtlEqualSid(a, b) (!memcmp((a), (b), sizeof(((LX_OWNER *)0)->Sid)))
-static FAST_MUTEX LxBrokerLock;
-static SIZE_T LxMountTargetLength(PLX_MOUNT Mount);
-static BOOLEAN LxMountIsBelow(PLX_MOUNT Mount, PLX_MOUNT Ancestor);
-
-#undef ASSERT
-#define ASSERT(e) do { if (!(e)) abort(); } while (0)
-#undef KeGetCurrentThread
-#define KeGetCurrentThread() ((PKTHREAD)&LxBrokerLock)
-#include "interop_owner.h"
-#include "interop_mount.h"
-#include "interop_env.h"
-#include "../../../subsystems/linux/include/lxinterop.h"
 
 static unsigned Checks, Failures;
 #define Check(e) do { Checks++; if (!(e)) { printf("%d: %s\n", __LINE__, #e); Failures++; } } while (0)
@@ -229,12 +217,16 @@ Transactions(void)
         Check(!LxAllowed(i != 0, i != 1, i != 2, i != 3, i == 4, i == 5));
 }
 
-static BOOLEAN FailAllocation;
-
 PVOID
 LxAlloc(SIZE_T Size)
 {
-    return FailAllocation ? NULL : calloc(1, Size);
+    return ExAllocatePoolZero(NonPagedPoolNx, Size, LX_TAG);
+}
+
+BOOLEAN NTAPI
+RtlEqualSid(PSID First, PSID Second)
+{
+    return !memcmp(First, Second, sizeof(((LX_OWNER *)0)->Sid));
 }
 
 static void
@@ -247,20 +239,19 @@ Environment(void)
 
     Request.EnvLength = sizeof(Input);
     Request.EnvCount = 4;
-    FailAllocation = TRUE;
+    HostPoolFailAfter = 0;
     Check(LxCaptureEnvironment(&Request, Input, &Session) == STATUS_INSUFFICIENT_RESOURCES);
     Check(!Request.Env && Request.EnvCount == 4 && Request.EnvLength == sizeof(Input));
-    FailAllocation = FALSE;
     Check(LxCaptureEnvironment(&Request, Input, &Session) == STATUS_SUCCESS);
     Check(Request.EnvLength == sizeof(Expected) && Request.EnvCount == 3);
     Check(Request.Env && Request.EnvLength == sizeof(Expected) && !memcmp(Request.Env, Expected, sizeof(Expected)));
     Check(Request.Env && LxServerPath(Request.Env, Request.EnvLength, Session.Name));
     Check(Request.Env && !LxServerPath(Request.Env, Request.EnvLength, "WSL_INTEROP=/run/WSL/1_interop"));
-    free(Request.Env);
+    ExFreePoolWithTag(Request.Env, LX_TAG);
     memset(&Request, 0, sizeof(Request));
     Check(LxCaptureEnvironment(&Request, NULL, &Session) == STATUS_SUCCESS);
     Check(Request.Env && Request.EnvCount == 1 && !strcmp(Request.Env, Session.Name));
-    free(Request.Env);
+    ExFreePoolWithTag(Request.Env, LX_TAG);
 }
 
 static void

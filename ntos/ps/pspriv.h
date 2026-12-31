@@ -15,6 +15,8 @@
  */
 #define PSP_DEFAULT_STACK_RESERVE 0x100000
 
+#define PSP_DEFAULT_STACK_COMMIT 0x4000
+
 #define PSP_MINIMUM_INITIAL_STACK_RESERVE 0x40000
 
 /* How many attributes one creation may carry */
@@ -77,6 +79,7 @@ typedef struct _PSP_CREATE_ATTRIBUTES
     BOOLEAN HasIdealProcessor;
     BOOLEAN HasPreferredNode;
     BOOLEAN Chpe;
+    BOOLEAN DuplicateStandardHandles;
     BOOLEAN HasBnoIsolation;
     UNICODE_STRING BnoPrefix;
     ULONG BnoHandleCount;
@@ -93,6 +96,7 @@ PspCreateImageProcess(
     _In_ HANDLE ParentProcess,
     _In_ ULONG Flags,
     _In_ PVOID Section,
+    _In_ PFILE_OBJECT ImageFile,
     _In_opt_ HANDLE DebugPort,
     _In_opt_ const HANDLE *HandleList,
     _In_ SIZE_T HandleCount,
@@ -235,6 +239,7 @@ PspAllocateProcess(
     _In_ KPROCESSOR_MODE PreviousMode,
     _In_opt_ PEPROCESS Parent,
     _In_opt_ PVOID Section,
+    _In_opt_ PFILE_OBJECT ImageFile,
     _In_opt_ PACCESS_TOKEN Token,
     _In_ ULONG Flags,
     _In_ ULONGLONG MitigationOptions,

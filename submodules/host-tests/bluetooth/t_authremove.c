@@ -5,50 +5,48 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#include <cfgmgr32.h>
+#include "dll/win32/bluetoothapis/main.c"
 #include <hostcheck.h>
-
-struct radio_auth_request
-{
-    SRWLOCK lock;
-    HANDLE radio;
-    OVERLAPPED ovl;
-    BOOL pending;
-};
+#include <hostwine.h>
 
 static struct radio_auth_request Auth;
 static ULONG Cancels, Closes, Drains;
 static BOOL Held;
 
-static BOOL Cancel(HANDLE Handle, OVERLAPPED *Io)
+BOOL WINAPI CancelIoEx(HANDLE Handle, LPOVERLAPPED Io)
 {
     if (Held && Handle == Auth.radio && Io == &Auth.ovl)
         Cancels++;
     return TRUE;
 }
 
-static BOOL Close(HANDLE Handle)
+BOOL WINAPI CloseHandle(HANDLE Handle)
 {
     if (Held && Handle == (HANDLE)1)
         Closes++;
     return TRUE;
 }
 
-static DWORD Complete(HANDLE Event, DWORD Timeout)
+DWORD WINAPI WaitForSingleObject(HANDLE Event, DWORD Timeout)
 {
     if (!Held && Closes && Cancels && Event == Auth.ovl.hEvent && Timeout == INFINITE)
         Drains++;
     return WAIT_OBJECT_0;
 }
 
-#define AcquireSRWLockExclusive(lock) (Held = TRUE)
-#define ReleaseSRWLockExclusive(lock) (Held = FALSE)
-#define CancelIoEx Cancel
-#define CloseHandle Close
-#define WaitForSingleObject Complete
-#include "authremove.h"
+VOID WINAPI
+AcquireSRWLockExclusive(PSRWLOCK Lock)
+{
+    HOST_CHECK(Lock == &Auth.lock && !Held);
+    Held = TRUE;
+}
+
+VOID WINAPI
+ReleaseSRWLockExclusive(PSRWLOCK Lock)
+{
+    HOST_CHECK(Lock == &Auth.lock && Held);
+    Held = FALSE;
+}
 
 int main(void)
 {
