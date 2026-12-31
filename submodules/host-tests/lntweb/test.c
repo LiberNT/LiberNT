@@ -363,6 +363,11 @@ NativeFetch(JSContext *Context, JSValueConst This, int Count, JSValueConst *Argu
         return JS_NewString(Context, strcmp(Url + 33, "throw") == 0 ? "missing_name();" : "ran.push(ran.length + 1);");
     if (strcmp(Url, "https://portal.example/js/broken.js") == 0)
         return JS_NewString(Context, "import 'nowhere';");
+    if (strcmp(Url, "https://cdn.example/many.js") == 0)
+        return JS_NewString(Context, "import one, { find } from './one.js'; import * as two from 'two'; export * from './one.js'; export { default } from '/three.js';"
+                                     "import 'nowhere'; import './four.js';");
+    if (strcmp(Url, "https://cdn.example/lazy.js") == 0)
+        return JS_NewString(Context, "export default Promise.all([import('./a1.js'), import('two'), import('./a2.js')]).then(all => all.map(m => m.default).join());");
     if (strncmp(Url, "https://cdn.example/scoped/", 27) == 0)
         return JS_NewString(Context, "import a from 'a'; import b from 'b/two.js'; export default a + ' ' + b;");
     if (strncmp(Url, "https://cdn.example/", 20) == 0)
@@ -855,7 +860,7 @@ Open(JSRuntime **Runtime, const char *Library, size_t LibraryLength, const char 
     NavigateUrl[0] = NavigateMethod[0] = NavigateBody[0] = NavigateType[0] = RequestLine[0] = Loads[0] = 0;
     *Runtime = JS_NewRuntime();
     JS_SetMaxStackSize(*Runtime, 6 * 1024 * 1024);
-    JS_SetModuleLoaderFunc(*Runtime, LntWebModuleName, LntWebModuleLoad, NULL);
+    LntWebSetModuleLoader(*Runtime);
     Page = Context = JS_NewContext(*Runtime);
     Global = JS_GetGlobalObject(Context);
     Native = JS_NewObject(Context);
@@ -3469,6 +3474,47 @@ TestLoadsAhead(const char *Library, size_t LibraryLength, const char *Bootstrap,
     Close(Runtime, Context);
 }
 
+static void
+TestImportsAhead(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] =
+        "<!DOCTYPE html><html><head><script type='importmap'>{ \"imports\": { \"two\": \"https://cdn.example/two.js\" } }</script></head><body></body></html>";
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Value;
+
+    LoadPage(Runtime, Context, Page, "https://portal.example/start", true);
+    Loads[0] = 0;
+    Run(Context, "var out = ''; import('https://cdn.example/many.js').then(m => out = m.default, e => out = e.message);");
+    Drain(Runtime);
+    Value = Query(Context, "out");
+    CHECK(strcmp(Value, "Failed to resolve module specifier \"nowhere\"") == 0, "a module with an unknown import gave %s", Value);
+    free(Value);
+    CHECK(strcmp(Loads, "+https://cdn.example/many.js =https://cdn.example/many.js +https://cdn.example/one.js +https://cdn.example/two.js "
+                        "+https://cdn.example/three.js +https://cdn.example/four.js =https://cdn.example/one.js =https://cdn.example/two.js "
+                        "=https://cdn.example/three.js ") == 0, "the imports of a module loaded %s", Loads);
+    Loads[0] = 0;
+    Run(Context, "import('https://cdn.example/lazy.js').then(m => m.default).then(text => out = text, e => out = e.message);");
+    Drain(Runtime);
+    Value = Query(Context, "out");
+    CHECK(strcmp(Value, "/a1.js,/two.js,/a2.js") == 0, "three calls of import() gave %s", Value);
+    free(Value);
+    CHECK(strcmp(Loads, "+https://cdn.example/lazy.js =https://cdn.example/lazy.js +https://cdn.example/a1.js +https://cdn.example/two.js "
+                        "+https://cdn.example/a2.js =https://cdn.example/a1.js =https://cdn.example/a2.js ") == 0, "three calls of import() loaded %s", Loads);
+    Run(Context, "out = ''; import('nowhere').catch(e => { out = e.name; }); import('two').then(m => out += m.default);");
+    Drain(Runtime);
+    Value = Query(Context, "out");
+    CHECK(strcmp(Value, "TypeError/two.js") == 0, "an unknown and a known import() gave %s", Value);
+    free(Value);
+    Run(Context, "out = ''; addEventListener('unhandledrejection', e => { out += e.reason.name + '|'; });"
+                 "import('nowhere').catch(() => {}); import('nowhere');");
+    Drain(Runtime);
+    FireTimers(Runtime, Context);
+    Value = Query(Context, "out");
+    CHECK(strcmp(Value, "TypeError|") == 0, "two failed calls of import(), one of them with a handler, told the page %s", Value);
+    free(Value);
+    Close(Runtime, Context);
+}
 
 static void
 TestDataScripts(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
@@ -4059,6 +4105,7 @@ main(int argc, char **argv)
     TestImportMaps(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestSheetLinks(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestLoadsAhead(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestImportsAhead(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestDataScripts(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestScriptEvents(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestObservers(Library, LibraryLength, Bootstrap, BootstrapLength);

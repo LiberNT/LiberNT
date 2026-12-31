@@ -407,6 +407,7 @@ struct JSRuntime {
     void *module_loader_opaque;
     JSDynamicImportFunc *dynamic_import;
     void *dynamic_import_opaque;
+    JSModuleImportsFunc *module_imports;
     /* timestamp for internal use in module evaluation */
     int64_t module_async_evaluation_next_timestamp;
 
@@ -31900,6 +31901,8 @@ static int js_resolve_module(JSContext *ctx, JSModuleDef *m)
     }
 #endif
     m->resolved = true;
+    if (ctx->rt->module_imports && m->req_module_entries_count)
+        ctx->rt->module_imports(ctx, m);
     /* resolve each requested module */
     for(i = 0; i < m->req_module_entries_count; i++) {
         JSReqModuleEntry *rme = &m->req_module_entries[i];
@@ -32414,6 +32417,22 @@ bool JS_IsMethodRead(JSContext *ctx, int n_stack_levels)
 JSAtom JS_GetModuleName(JSContext *ctx, JSModuleDef *m)
 {
     return JS_DupAtom(ctx, m->module_name);
+}
+
+void JS_SetModuleImportsFunc(JSRuntime *rt, JSModuleImportsFunc *func)
+{
+    rt->module_imports = func;
+}
+
+int JS_GetModuleRequestCount(JSModuleDef *m)
+{
+    return m->req_module_entries_count;
+}
+
+JSAtom JS_GetModuleRequestName(JSContext *ctx, JSModuleDef *m, int index)
+{
+    assert(index >= 0 && index < m->req_module_entries_count);
+    return JS_DupAtom(ctx, m->req_module_entries[index].module_name);
 }
 
 JSValue JS_GetImportMeta(JSContext *ctx, JSModuleDef *m)

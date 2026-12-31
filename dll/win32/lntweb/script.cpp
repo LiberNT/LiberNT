@@ -2782,7 +2782,7 @@ Script::Run()
         JS_SetMaxStackSize(Runtime, LNTWEB_SCRIPT_STACK - 512 * 1024);
         JS_SetMemoryLimit(Runtime, LNTWEB_SCRIPT_MEMORY);
         JS_SetInterruptHandler(Runtime, Interrupt, this);
-        JS_SetModuleLoaderFunc(Runtime, LntWebModuleName, LntWebModuleLoad, nullptr);
+        LntWebSetModuleLoader(Runtime);
         if (Info.Browser)
             JS_SetHostPromiseRejectionTracker(Runtime, LntWebNoteRejection, &Rejections);
         Context = JS_NewContext(Runtime);

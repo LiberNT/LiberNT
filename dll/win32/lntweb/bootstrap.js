@@ -6181,6 +6181,9 @@
             if (browserPage && urls.length)
                 N.fetchAhead(...urls);
         };
+        g.__lntModulesAhead = (base, names) => loadAhead(names.map(name => {
+            try { return g.__lntModuleName(base, name); } catch (e) { return null; }
+        }));
         g.__lntModuleMeta = (meta, name) => {
             meta.url = name;
             meta.resolve = specifier => g.__lntModuleName(name, String(specifier));

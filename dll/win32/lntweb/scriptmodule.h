@@ -111,6 +111,76 @@ LntWebModuleLoad(JSContext *Context, const char *Name, void *Opaque)
     return Definition;
 }
 
+/* Tells the page which modules it is going to need, so that they load at the same time */
+static inline void
+LntWebModulesAhead(JSContext *Context, JSValue Base, JSValue Names)
+{
+    JSValue Arguments[2] = { Base, Names };
+    JSValue Result = LntWebCallPage(Context, "__lntModulesAhead", 2, Arguments);
+
+    if (JS_IsException(Result))
+        JS_FreeValue(Context, JS_GetException(Context));
+    JS_FreeValue(Context, Result);
+    JS_FreeValue(Context, Names);
+    JS_FreeValue(Context, Base);
+}
+
+static inline void
+LntWebModuleImports(JSContext *Context, JSModuleDef *Module)
+{
+    JSAtom Base = JS_GetModuleName(Context, Module);
+    JSValue Names = JS_NewArray(Context);
+
+    for (int Index = 0; Index < JS_GetModuleRequestCount(Module); Index++)
+    {
+        JSAtom Name = JS_GetModuleRequestName(Context, Module, Index);
+
+        JS_SetPropertyUint32(Context, Names, (uint32_t)Index, JS_AtomToString(Context, Name));
+        JS_FreeAtom(Context, Name);
+    }
+    LntWebModulesAhead(Context, JS_AtomToString(Context, Base), Names);
+    JS_FreeAtom(Context, Base);
+}
+
+static inline JSValue
+LntWebImportJob(JSContext *Context, int Count, JSValueConst *Arguments)
+{
+    const char *Base = JS_ToCString(Context, Arguments[0]), *Name = JS_ToCString(Context, Arguments[1]);
+    JSValue Promise = Base && Name ? JS_LoadModule(Context, Base, Name, Arguments[3]) : JS_EXCEPTION;
+
+    (void)Count;
+    JS_FinishDynamicImport(Context, JS_DupValue(Context, Arguments[2]), Promise,
+                           JS_IsException(Promise) ? JS_GetException(Context) : JS_UNDEFINED);
+    JS_FreeCString(Context, Name);
+    JS_FreeCString(Context, Base);
+    return JS_UNDEFINED;
+}
+
+/* Loading a module blocks: calls of import() that follow each other tell their files before the first one is loaded */
+static inline void
+LntWebDynamicImport(JSContext *Context, const char *Base, const char *Name, JSValue Token, JSValueConst Attributes, void *Opaque)
+{
+    JSValue Arguments[4] = { JS_NewString(Context, Base), JS_NewString(Context, Name), Token, Attributes };
+    JSValue Names = JS_NewArray(Context);
+
+    (void)Opaque;
+    JS_SetPropertyUint32(Context, Names, 0, JS_DupValue(Context, Arguments[1]));
+    LntWebModulesAhead(Context, JS_DupValue(Context, Arguments[0]), Names);
+    if (JS_EnqueueJob(Context, LntWebImportJob, 4, Arguments) < 0)
+        JS_FinishDynamicImport(Context, JS_DupValue(Context, Token), JS_EXCEPTION, JS_GetException(Context));
+    JS_FreeValue(Context, Arguments[0]);
+    JS_FreeValue(Context, Arguments[1]);
+    JS_FreeValue(Context, Token);
+}
+
+static inline void
+LntWebSetModuleLoader(JSRuntime *Runtime)
+{
+    JS_SetModuleLoaderFunc(Runtime, LntWebModuleName, LntWebModuleLoad, NULL);
+    JS_SetDynamicImportFunc(Runtime, LntWebDynamicImport, NULL);
+    JS_SetModuleImportsFunc(Runtime, LntWebModuleImports);
+}
+
 static inline JSValue
 LntWebEvalModule(JSContext *Context, const char *Code, size_t Length, const char *Name)
 {

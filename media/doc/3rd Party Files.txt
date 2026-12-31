@@ -485,7 +485,7 @@ Path: sdk/lib/3rdparty/quickjs
 Used Version: 0.18.0
 License: MIT (https://spdx.org/licenses/MIT.html)
 URL: https://github.com/quickjs-ng/quickjs
-Modifications: library sources only (no qjs, qjsc or quickjs-libc); quickjs_libernt.h is force-included through CMake for the Windows and C99 math declarations and for C99 snprintf results; quickjs.c and quickjs.h carry the switches and hooks lntweb needs for the document modes of Internet Explorer (host objects, JScript functions and arguments, typeof unknown, indirect eval, delete hook, caller, discarded results, method reads), for-in over the keys a Proxy adds, and the error texts of a missing method and of a property that is not writable
+Modifications: library sources only (no qjs, qjsc or quickjs-libc); quickjs_libernt.h is force-included through CMake for the Windows and C99 math declarations and for C99 snprintf results; quickjs.c and quickjs.h carry the switches and hooks lntweb needs for the document modes of Internet Explorer (host objects, JScript functions and arguments, typeof unknown, indirect eval, delete hook, caller, discarded results, method reads) and a hook that tells which modules a module is going to import, for-in over the keys a Proxy adds, and the error texts of a missing method and of a property that is not writable
 
 Title: Brotli (decoder only)
 Path: sdk/lib/3rdparty/brotli

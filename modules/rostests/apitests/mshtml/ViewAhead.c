@@ -70,6 +70,14 @@ START_TEST(ViewAhead)
           "<html><head><link rel=stylesheet href=one.css><link rel=stylesheet href=../two.css></head><body><p>Text</p><script>"
           "onload = () => console.log('end');</script></body></html>",
           { "http://test/dir/one.css ", "http://test/two.css " } },
+        { "imports of a module",
+          "<html><head></head><body><script type=module>import one from './one.js'; import two from '../two.js';"
+          "console.log(one + two === 2 ? 'end' : 'wrong');</script></body></html>",
+          { "http://test/dir/one.js ", "http://test/two.js " } },
+        { "calls of import()",
+          "<html><head></head><body><script>Promise.all([import('./one.js'), import('../two.js')])"
+          ".then(all => console.log(all.length === 2 ? 'end' : 'wrong'), e => console.log(String(e)));</script></body></html>",
+          { "http://test/dir/one.js ", "http://test/two.js " } },
     };
     LNTWEB_HOST Host = { sizeof(Host) };
     PFN_LNTWEB_CREATE Create;
