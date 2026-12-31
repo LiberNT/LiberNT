@@ -433,6 +433,7 @@ extern void func_RtlResource(void);
 extern void func_RtlStatusErrors(void);
 extern void func_RtlChecksum(void);
 extern void func_RtlCompression(void);
+extern void func_TpActivationContext(void);
 extern void func_RtlSecurityObjects(void);
 extern void func_RtlSystemVolumeFolder(void);
 extern void func_RtlRXact(void);
@@ -898,6 +899,7 @@ const struct test winetest_testlist[] =
     { "RtlStatusErrors", func_RtlStatusErrors },
     { "RtlChecksum", func_RtlChecksum },
     { "RtlCompression", func_RtlCompression },
+    { "TpActivationContext", func_TpActivationContext },
     { "RtlSecurityObjects", func_RtlSecurityObjects },
     { "RtlSystemVolumeFolder", func_RtlSystemVolumeFolder },
     { "RtlRXact", func_RtlRXact },

@@ -121,6 +121,17 @@ target_compile_definitions(windows_storage_pidl_oom PRIVATE __LIBERNT__)
 target_include_directories(windows_storage_pidl_oom PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME windows_storage.pidl_oom COMMAND windows_storage_pidl_oom)
 
+foreach(window CTrayVolumeWnd CVolumeMixerWnd)
+    host_extract(${window}.inc SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../../../base/shell/explorer/trayflyouts.cpp"
+        BLOCKS "class ${window} :" "}")
+    host_extract(${window}_drag.inc SOURCE "${CMAKE_CURRENT_BINARY_DIR}/${window}.inc"
+        BLOCKS "    LRESULT OnMouseMove(" "    LRESULT OnLButtonUp(" "    BEGIN_MSG_MAP(" "    END_MSG_MAP()")
+endforeach()
+add_executable(explorer_volume_capture t_volume_capture.cpp CTrayVolumeWnd_drag.inc CVolumeMixerWnd_drag.inc)
+target_compile_features(explorer_volume_capture PRIVATE cxx_std_11)
+target_include_directories(explorer_volume_capture PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME explorer.volume_capture COMMAND explorer_volume_capture)
+
 add_executable(systemsettings_network_rows t_network_rows.cpp)
 add_test(NAME systemsettings.network_rows COMMAND systemsettings_network_rows)
 

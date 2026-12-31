@@ -13,6 +13,7 @@ list(APPEND SOURCE
     langbarmgr.cpp
     layouttip.cpp
     liberpy.cpp
+    liberpy_mode.cpp
     mtaproxy.cpp
     notify.cpp
     owner.cpp
@@ -20,6 +21,7 @@ list(APPEND SOURCE
     profiles.cpp
     property.cpp
     range.cpp
+    selection.cpp
     sinkthreads.cpp
     textedit.cpp
     threadfocus.cpp
@@ -43,7 +45,7 @@ add_executable(msctf_apitest
 
 target_link_libraries(msctf_apitest wine uuid cpprt)
 set_module_type(msctf_apitest win32cui)
-add_importlibs(msctf_apitest imm32 ole32 oleaut32 advapi32 user32 msvcrt kernel32)
+add_importlibs(msctf_apitest imm32 ole32 oleaut32 advapi32 user32 gdi32 msvcrt kernel32)
 add_pch(msctf_apitest precomp.h "${PCH_SKIP_SOURCE}")
 add_rostests_file(TARGET msctf_apitest)
 
