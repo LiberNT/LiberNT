@@ -3218,8 +3218,7 @@ NtUserAlterWindowStyle(
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return 0;
     }
-    /* FIXME: WS_TABSTOP is in the mask only because the button control sets it through BM_SETCHECK */
-    Mask &= WS_TABSTOP | WS_VSCROLL | WS_HSCROLL | 0x23F;
+    Mask &= WS_VSCROLL | WS_HSCROLL | 0x23F;
     /* The control styles change silently, without WM_STYLECHANGING or WM_STYLECHANGED */
     Previous = Window->Style;
     Window->Style = (Previous & ~Mask) | (Style & Mask);

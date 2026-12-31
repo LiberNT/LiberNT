@@ -8,6 +8,7 @@ list(APPEND SOURCE
     cuascompwnd.cpp
     cuaspreservedkey.cpp
     ../msctf/testtip.cpp
+    CompositionMessages.c
     himc.c
     ImeProperty.c
     imcc.c

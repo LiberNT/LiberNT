@@ -9,6 +9,10 @@
 
 #include "userp.h"
 
+/* The style bits the window states of Windows 11 reach */
+#define W32K_WINDOW_STATE_STYLES 0x02B90A20UL
+#define W32K_WINDOW_STATE_EXSTYLES 0x00020300UL
+
 static
 PW32K_WINDOW
 W32kQueryWindowLocked(
@@ -410,22 +414,60 @@ NtUserSetWindowBand(
     return TRUE;
 }
 
+/* The high byte of a window state names a byte of the window, 8 to 11 of its extended style and 12 to 15 of its style, and
+ * the low byte the bits in it */
+static
+BOOL
+W32kChangeWindowState(
+    _In_ HWND Handle,
+    _In_ UINT State,
+    _In_ BOOLEAN Set)
+{
+    ULONG Byte = (State >> 8) & 0xFF;
+    ULONG StyleMask = 0;
+    ULONG ExStyleMask = 0;
+    PW32K_WINDOW Window;
+
+    PAGED_CODE();
+
+    if (Byte >= 8 && Byte < 12)
+        ExStyleMask = ((State & 0xFF) << ((Byte - 8) * 8)) & W32K_WINDOW_STATE_EXSTYLES;
+    else if (Byte >= 12 && Byte < 16)
+        StyleMask = ((State & 0xFF) << ((Byte - 12) * 8)) & W32K_WINDOW_STATE_STYLES;
+
+    W32kEnterUserExclusive();
+    Window = W32kQueryWindowLocked(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
+    if (!W32kWindowOfCurrentProcess(Window))
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    /* TODO: the states outside the two styles */
+    if (StyleMask != 0 || ExStyleMask != 0)
+    {
+        Window->Style = Set ? (Window->Style | StyleMask) : (Window->Style & ~StyleMask);
+        Window->ExStyle = Set ? (Window->ExStyle | ExStyleMask) : (Window->ExStyle & ~ExStyleMask);
+        W32kUpdateWindowView(Window);
+        if (StyleMask & (WS_VSCROLL | WS_HSCROLL | WS_CLIPCHILDREN))
+            W32kInvalidateDces();
+    }
+    W32kLeaveUser();
+    return TRUE;
+}
+
 BOOL
 APIENTRY
 NtUserSetWindowState(
     _In_ HWND Handle,
     _In_ UINT State)
 {
-    PW32K_WINDOW Window;
-
-    PAGED_CODE();
-
-    W32kEnterUserExclusive();
-    Window = W32kQueryWindowLocked(Handle);
-    if (Window != NULL)
-        Window->ClientState |= State;
-    W32kLeaveUser();
-    return Window != NULL;
+    return W32kChangeWindowState(Handle, State, TRUE);
 }
 
 BOOL
@@ -434,16 +476,7 @@ NtUserClearWindowState(
     _In_ HWND Handle,
     _In_ UINT State)
 {
-    PW32K_WINDOW Window;
-
-    PAGED_CODE();
-
-    W32kEnterUserExclusive();
-    Window = W32kQueryWindowLocked(Handle);
-    if (Window != NULL)
-        Window->ClientState &= ~State;
-    W32kLeaveUser();
-    return Window != NULL;
+    return W32kChangeWindowState(Handle, State, FALSE);
 }
 
 BOOL

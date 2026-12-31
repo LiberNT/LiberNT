@@ -1,6 +1,7 @@
 add_subdirectory(makeimg)
 
 list(APPEND SOURCE
+    ChildFramePaint.c
     CompositionInputSink.c
     DelegateInput.c
     FrameChangeUpdateRegion.c
@@ -349,6 +350,7 @@ list(APPEND SOURCE
     SystemParametersInfo.c
     SystemTimerDispatch.c
     SystemTimerExports.c
+    WindowStateStyle.c
     WorkAreaMaximized.c
     TrackMouseEvent.c
     TrackPopupMenuEx.c

@@ -23,6 +23,7 @@
 #define W32K_UPDATE_NOREGION 0x0040UL
 #define W32K_UPDATE_DELAYED_ERASE 0x0080UL
 #define W32K_UPDATE_CLIPCHILDREN 0x0100UL
+#define W32K_UPDATE_DISPATCHED 0x0200UL
 
 static
 BOOLEAN
@@ -593,7 +594,7 @@ W32kGetWindowUpdateFlags(
             break;
     }
 
-    if ((Flags & W32K_UPDATE_NONCLIENT) && !(Flags & (W32K_UPDATE_PAINT | W32K_UPDATE_INTERNALPAINT)))
+    if ((Flags & W32K_UPDATE_NONCLIENT) && !(Flags & (W32K_UPDATE_PAINT | W32K_UPDATE_INTERNALPAINT | W32K_UPDATE_DISPATCHED)))
     {
         for (Current = Window->Parent; Current != NULL; Current = Current->Parent)
         {
@@ -768,6 +769,7 @@ W32kSendNcPaint(
     PW32K_WINDOW Target;
     W32K_RGN Whole;
     RECT Box;
+    RECT Visible;
     HRGN Handle = NULL;
     WPARAM Wparam = 0;
     BOOLEAN NonClient = FALSE;
@@ -799,9 +801,10 @@ W32kSendNcPaint(
             return FALSE;
         }
         NonClient = TRUE;
-        /* The region of a window that shrank can reach past the window */
-        if (Type == SIMPLEREGION && Box.left <= Window->WindowRect.left && Box.top <= Window->WindowRect.top &&
-            Box.right >= Window->WindowRect.right && Box.bottom >= Window->WindowRect.bottom)
+        /* The region of a window that shrank can reach past the window, and the part outside the parents does not count */
+        Visible = Window->WindowRect;
+        if (Type == SIMPLEREGION && W32kClipToParents(Window, &Visible) && Box.left <= Visible.left &&
+            Box.top <= Visible.top && Box.right >= Visible.right && Box.bottom >= Visible.bottom)
             Wparam = 1;
     }
     else
@@ -1461,7 +1464,7 @@ VOID
 W32kPaintAfterDispatch(
     _Inout_ PW32K_WINDOW Window)
 {
-    ULONG Flags = W32K_UPDATE_NOCHILDREN | W32K_UPDATE_NONCLIENT | W32K_UPDATE_ERASE;
+    ULONG Flags = W32K_UPDATE_NOCHILDREN | W32K_UPDATE_NONCLIENT | W32K_UPDATE_ERASE | W32K_UPDATE_DISPATCHED;
     BOOLEAN Erase;
     W32K_RGN Client;
 

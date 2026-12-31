@@ -5210,7 +5210,10 @@ LRESULT EditWndProc_common( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, B
 	case WM_IME_COMPOSITION:
 		EDIT_EM_ReplaceSel(es, TRUE, NULL, 0, TRUE, TRUE);
 		if ((lParam & GCS_RESULTSTR) && (es->ime_status & EIMES_GETCOMPSTRATONCE))
+		{
 			EDIT_ImeComposition(hwnd, lParam, es);
+			return 0;
+		}
 		return DefWindowProcW(hwnd, msg, wParam, lParam);
 
 	case WM_IME_SELECT:

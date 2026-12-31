@@ -91,6 +91,7 @@ struct imc
 {
     CLIENTIMC client; /* what ImmLockClientImc returns, so it comes first */
     BOOL initialized;
+    BOOL activating; /* ImmActivateLayout runs, on the default input context */
 
         HIMC            handle;
         DWORD           dwLock;
@@ -785,6 +786,14 @@ static struct ime *imc_select_ime( struct imc *imc )
     return imc->ime;
 }
 
+/* An input method that leaves an input context may not lock it, that would select the next one */
+INPUTCONTEXT *ime_leaving_context( HIMC himc )
+{
+    struct imc *imc = query_imc_data( himc );
+
+    return imc ? &imc->IMC : NULL;
+}
+
 static BOOL CALLBACK enum_activate_layout( HIMC himc, LPARAM lparam )
 {
     if (ImmLockIMC( himc )) ImmUnlockIMC( himc );
@@ -799,11 +808,17 @@ static BOOL CALLBACK enum_deactivate_layout( HIMC himc, LPARAM lparam )
 
 BOOL WINAPI ImmActivateLayout( HKL hkl )
 {
+    struct imc *imc = query_imc_data( (HIMC)(UINT_PTR)NtUserGetThreadInfo()->default_imc );
+    BOOL ret;
+
     TRACE( "hkl %p\n", hkl );
 
     if (hkl == GetKeyboardLayout( 0 )) return TRUE;
     if (!ImmGetDefaultIMEWnd( 0 )) ImmEnumInputContext( 0, enum_deactivate_layout, 0 );
-    if (!ActivateKeyboardLayout( hkl, 0 )) return FALSE;
+    if (imc) imc->activating = TRUE;
+    ret = !!ActivateKeyboardLayout( hkl, 0 );
+    if (imc) imc->activating = FALSE;
+    if (!ret) return FALSE;
 
     ImmEnumInputContext( 0, enum_activate_layout, 0 );
 
@@ -3242,7 +3257,7 @@ DWORD WINAPI ImmGetIMCLockCount(HIMC hIMC)
 */
 HIMCC  WINAPI ImmCreateIMCC(DWORD size)
 {
-    return GlobalAlloc(GMEM_ZEROINIT | GMEM_MOVEABLE, max( size, sizeof(DWORD) ));
+    return LocalAlloc(LHND, max( size, sizeof(DWORD) ));
 }
 
 /***********************************************************************
@@ -3250,7 +3265,7 @@ HIMCC  WINAPI ImmCreateIMCC(DWORD size)
 */
 HIMCC WINAPI ImmDestroyIMCC(HIMCC block)
 {
-    return GlobalFree(block);
+    return LocalFree(block);
 }
 
 /***********************************************************************
@@ -3258,7 +3273,7 @@ HIMCC WINAPI ImmDestroyIMCC(HIMCC block)
 */
 LPVOID WINAPI ImmLockIMCC(HIMCC imcc)
 {
-    return GlobalLock(imcc);
+    return LocalLock(imcc);
 }
 
 /***********************************************************************
@@ -3266,7 +3281,7 @@ LPVOID WINAPI ImmLockIMCC(HIMCC imcc)
 */
 BOOL WINAPI ImmUnlockIMCC(HIMCC imcc)
 {
-    return GlobalUnlock(imcc);
+    return LocalUnlock(imcc);
 }
 
 /***********************************************************************
@@ -3274,7 +3289,7 @@ BOOL WINAPI ImmUnlockIMCC(HIMCC imcc)
 */
 DWORD WINAPI ImmGetIMCCLockCount(HIMCC imcc)
 {
-    return GlobalFlags(imcc) & GMEM_LOCKCOUNT;
+    return LocalFlags(imcc) & LMEM_LOCKCOUNT;
 }
 
 /***********************************************************************
@@ -3282,7 +3297,7 @@ DWORD WINAPI ImmGetIMCCLockCount(HIMCC imcc)
 */
 HIMCC  WINAPI ImmReSizeIMCC(HIMCC imcc, DWORD size)
 {
-    return GlobalReAlloc(imcc, size, GMEM_ZEROINIT | GMEM_MOVEABLE);
+    return LocalReAlloc(imcc, size, LHND);
 }
 
 /***********************************************************************
@@ -3290,7 +3305,7 @@ HIMCC  WINAPI ImmReSizeIMCC(HIMCC imcc, DWORD size)
 */
 DWORD WINAPI ImmGetIMCCSize(HIMCC imcc)
 {
-    return GlobalSize(imcc);
+    return LocalSize(imcc);
 }
 
 /***********************************************************************
@@ -3491,6 +3506,19 @@ static BOOL is_ime_ui_msg(UINT msg)
     }
 }
 
+/* ActivateKeyboardLayout tells the window with the focus of the state an input method starts with, but not of the
+ * built-in one's, and ImmActivateLayout does not */
+static void notify_selected_ime(void)
+{
+    struct imc *imc = default_input_context();
+    HWND hwnd;
+
+    if (!imc || imc->activating || !imc->ime || imc->ime->builtin || !(hwnd = imc->IMC.hWnd)) return;
+    SendMessageW( hwnd, WM_IME_NOTIFY, IMN_SETOPENSTATUS, 0 );
+    SendMessageW( hwnd, WM_IME_NOTIFY, IMN_SETCONVERSIONMODE, 0 );
+    SendMessageW( hwnd, WM_IME_NOTIFY, IMN_SETSENTENCEMODE, 0 );
+}
+
 static LRESULT ime_internal_msg( WPARAM wparam, LPARAM lparam)
 {
     COMPOSITIONFORM form;
@@ -3514,6 +3542,10 @@ static LRESULT ime_internal_msg( WPARAM wparam, LPARAM lparam)
         ImmEnumInputContext( 0, enum_activate_layout, 0 );
         if (!(hwnd = get_ime_ui_window())) break;
         SendMessageW( hwnd, WM_IME_SELECT, TRUE, lparam );
+        notify_selected_ime();
+        break;
+    case IME_INTERNAL_UPDATE_COMPOSITION:
+        ime_update_composition( (HIMC)lparam, FALSE );
         break;
    case IME_INTERNAL_HKL_DEACTIVATE:
         ImmEnumInputContext( 0, enum_deactivate_layout, 0 );

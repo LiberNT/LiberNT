@@ -26,6 +26,9 @@ WINE_DEFAULT_DEBUG_CHANNEL(imm);
 struct ime_private
 {
     BOOL in_composition;
+    BOOL update_pending;
+    WCHAR *update_str;
+    UINT update_len;
     HFONT hfont;
 };
 
@@ -191,6 +194,69 @@ static UINT ime_set_composition_status( HIMC himc, BOOL composition )
     ImmUnlockIMC( himc );
 
     return msg;
+}
+
+/* The string a program sets becomes the composition string with the next messages it reads, and the program hears only
+ * of the result when it completes the string before that */
+void ime_update_composition( HIMC himc, BOOL completed )
+{
+    UINT msg, flags = GCS_COMPSTR | GCS_COMPCLAUSE | GCS_COMPATTR | GCS_DELTASTART | GCS_CURSORPOS;
+    struct ime_private *priv;
+    BOOL pending = FALSE;
+    INPUTCONTEXT *ctx;
+    WCHAR *str = NULL;
+    UINT len = 0;
+
+    if (!(ctx = ImmLockIMC( himc ))) return;
+    if ((priv = ImmLockIMCC( ctx->hPrivate )))
+    {
+        pending = priv->update_pending;
+        str = priv->update_str;
+        len = priv->update_len;
+        priv->update_pending = FALSE;
+        priv->update_str = NULL;
+        priv->update_len = 0;
+        ImmUnlockIMCC( ctx->hPrivate );
+    }
+    if (pending)
+    {
+        input_context_set_comp_str( ctx, str, len );
+        if (len || !completed)
+        {
+            if ((msg = ime_set_composition_status( himc, !!len ))) ime_send_message( himc, msg, 0, 0 );
+            if (!completed) ime_send_message( himc, WM_IME_COMPOSITION, len ? str[0] : 0, flags );
+        }
+        free( str );
+    }
+    ImmUnlockIMC( himc );
+}
+
+static void ime_forget_update( INPUTCONTEXT *ctx )
+{
+    struct ime_private *priv;
+
+    if (!(priv = ImmLockIMCC( ctx->hPrivate ))) return;
+    free( priv->update_str );
+    priv->update_str = NULL;
+    priv->update_len = 0;
+    priv->update_pending = FALSE;
+    ImmUnlockIMCC( ctx->hPrivate );
+}
+
+static void ime_drop_composition( HIMC himc, INPUTCONTEXT *ctx )
+{
+    COMPOSITIONSTRING *string;
+    BOOL empty = FALSE;
+    UINT msg;
+
+    ime_forget_update( ctx );
+    if ((string = ImmLockIMCC( ctx->hCompStr )))
+    {
+        empty = !string->dwCompStrLen && !string->dwResultStrLen;
+        ImmUnlockIMCC( ctx->hCompStr );
+    }
+    if (!empty) input_context_set_comp_str( ctx, NULL, 0 );
+    if ((msg = ime_set_composition_status( himc, FALSE ))) ime_send_message( himc, msg, 0, 0 );
 }
 
 static void ime_ui_paint( HIMC himc, HWND hwnd )
@@ -491,7 +557,12 @@ BOOL WINAPI ImeSelect( HIMC himc, BOOL select )
 
     TRACE( "himc %p, select %u\n", himc, select );
 
-    if (!himc || !select) return TRUE;
+    if (!himc) return TRUE;
+    if (!select)
+    {
+        if ((ctx = ime_leaving_context( himc ))) ime_forget_update( ctx );
+        return TRUE;
+    }
     if (!(ctx = ImmLockIMC( himc ))) return FALSE;
 
     ImmSetOpenStatus( himc, FALSE );
@@ -508,18 +579,20 @@ BOOL WINAPI ImeSelect( HIMC himc, BOOL select )
 
 BOOL WINAPI ImeSetActiveContext( HIMC himc, BOOL flag )
 {
+    struct ime_private *priv;
     INPUTCONTEXT *ctx;
-    UINT msg;
+    BOOL active = FALSE;
 
     TRACE( "himc %p, flag %#x stub!\n", himc, flag );
-    if (!flag && (msg = ime_set_composition_status( himc, FALSE )))
+    if (!flag && (ctx = ImmLockIMC( himc )))
     {
-        if ((ctx = ImmLockIMC( himc )))
+        if ((priv = ImmLockIMCC( ctx->hPrivate )))
         {
-            input_context_set_comp_str( ctx, NULL, 0 );
-            ImmUnlockIMC( himc );
+            active = priv->in_composition || priv->update_pending;
+            ImmUnlockIMCC( ctx->hPrivate );
         }
-        ime_send_message( himc, msg, 0, 0 );
+        if (active) ime_drop_composition( himc, ctx );
+        ImmUnlockIMC( himc );
     }
     return TRUE;
 }
@@ -651,14 +724,31 @@ BOOL WINAPI ImeSetCompositionString( HIMC himc, DWORD index, const void *comp, D
         FIXME( "index %#lx not implemented\n", index );
     else
     {
-        UINT msg, flags = GCS_COMPSTR | GCS_COMPCLAUSE | GCS_COMPATTR | GCS_DELTASTART | GCS_CURSORPOS;
-        WCHAR wparam = comp && comp_len >= sizeof(WCHAR) ? *(WCHAR *)comp : 0;
-        DWORD len = comp_len / sizeof(WCHAR);
+        DWORD len = comp ? comp_len / sizeof(WCHAR) : 0;
+        WCHAR *str = NULL;
+        HWND ime_hwnd = ImmGetDefaultIMEWnd( 0 );
+        struct ime_private *priv;
+        BOOL pending = FALSE;
 
-        while (len && comp && !((WCHAR *)comp)[len - 1]) --len;
-        input_context_set_comp_str( ctx, comp, len );
-        if ((msg = ime_set_composition_status( himc, !!len ))) ime_send_message( himc, msg, 0, 0 );
-        ime_send_message( himc, WM_IME_COMPOSITION, wparam, flags );
+        while (len && !((WCHAR *)comp)[len - 1]) --len;
+        if (len && !(str = malloc( len * sizeof(WCHAR) )))
+        {
+            ImmUnlockIMC( himc );
+            return FALSE;
+        }
+        if (len) memcpy( str, comp, len * sizeof(WCHAR) );
+        if ((priv = ImmLockIMCC( ctx->hPrivate )))
+        {
+            pending = priv->update_pending;
+            free( priv->update_str );
+            priv->update_pending = TRUE;
+            priv->update_str = str;
+            priv->update_len = len;
+            ImmUnlockIMCC( ctx->hPrivate );
+        }
+        else free( str );
+        if (!ime_hwnd || (!pending && !PostMessageW( ime_hwnd, WM_IME_INTERNAL, IME_INTERNAL_UPDATE_COMPOSITION, (LPARAM)himc )))
+            ime_update_composition( himc, FALSE );
     }
 
     ImmUnlockIMC( himc );
@@ -670,7 +760,6 @@ BOOL WINAPI NotifyIME( HIMC himc, DWORD action, DWORD index, DWORD value )
 {
     struct ime_private *priv;
     INPUTCONTEXT *ctx;
-    UINT msg;
 
     TRACE( "himc %p, action %#lx, index %#lx, value %#lx stub!\n", himc, action, index, value );
 
@@ -703,6 +792,7 @@ BOOL WINAPI NotifyIME( HIMC himc, DWORD action, DWORD index, DWORD value )
         {
             COMPOSITIONSTRING *compstr;
 
+            ime_update_composition( himc, TRUE );
             if (!(compstr = ImmLockIMCC( ctx->hCompStr )))
                 WARN( "Failed to lock input context composition string\n" );
             else
@@ -727,9 +817,7 @@ BOOL WINAPI NotifyIME( HIMC himc, DWORD action, DWORD index, DWORD value )
             /* fallthrough */
         }
         case CPS_CANCEL:
-            input_context_set_comp_str( ctx, NULL, 0 );
-            if ((msg = ime_set_composition_status( himc, FALSE )))
-                ime_send_message( himc, msg, 0, 0 );
+            ime_drop_composition( himc, ctx );
             break;
         default:
             FIXME( "himc %p, action %#lx, index %#lx, value %#lx stub!\n", himc, action, index, value );

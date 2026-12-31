@@ -6,6 +6,7 @@ extern void func_clientimc(void);
 extern void func_coinit(void);
 extern void func_CompositionFollowsFocus(void);
 extern void func_CompositionKeepsAcrossLayouts(void);
+extern void func_CompositionMessages(void);
 extern void func_cuas(void);
 extern void func_cuascompwnd(void);
 extern void func_cuaspreservedkey(void);
@@ -29,6 +30,7 @@ const struct test winetest_testlist[] =
     { "coinit", func_coinit },
     { "CompositionFollowsFocus", func_CompositionFollowsFocus },
     { "CompositionKeepsAcrossLayouts", func_CompositionKeepsAcrossLayouts },
+    { "CompositionMessages", func_CompositionMessages },
     { "cuas", func_cuas },
     { "cuascompwnd", func_cuascompwnd },
     { "cuaspreservedkey", func_cuaspreservedkey },

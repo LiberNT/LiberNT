@@ -44,6 +44,9 @@
 #include "wine/debug.h"
 #include "ownwindow.h"
 
+/* The window state of NtUserSetWindowState that stands for WS_TABSTOP */
+#define W32K_WINDOW_STATE_TABSTOP 0x0E01
+
 WINE_DEFAULT_DEBUG_CHANNEL(button);
 
 /* What the window keeps for the control */
@@ -483,8 +486,8 @@ LRESULT ButtonWndProc_common(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam,
         state = get_button_state( hWnd );
         if ((btn_type == BS_RADIOBUTTON) || (btn_type == BS_AUTORADIOBUTTON))
         {
-            if (wParam) NtUserAlterWindowStyle( hWnd, WS_TABSTOP, WS_TABSTOP );
-            else NtUserAlterWindowStyle( hWnd, WS_TABSTOP, 0 );
+            if (wParam) NtUserSetWindowState( hWnd, W32K_WINDOW_STATE_TABSTOP );
+            else NtUserClearWindowState( hWnd, W32K_WINDOW_STATE_TABSTOP );
         }
         if ((state & 3) != wParam)
         {

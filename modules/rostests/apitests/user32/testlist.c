@@ -2,6 +2,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_ChildFramePaint(void);
 extern void func_MirroredScrollLook(void);
 extern void func_MirroredScrollBar(void);
 extern void func_EditMirroring(void);
@@ -354,6 +355,7 @@ extern void func_SystemCursorSize(void);
 extern void func_SystemParametersInfo(void);
 extern void func_SystemTimerDispatch(void);
 extern void func_SystemTimerExports(void);
+extern void func_WindowStateStyle(void);
 extern void func_WorkAreaMaximized(void);
 extern void func_TopmostBand(void);
 extern void func_SystemMenu(void);
@@ -396,6 +398,7 @@ extern void func_wsprintfApi(void);
 
 const struct test winetest_testlist[] =
 {
+    { "ChildFramePaint", func_ChildFramePaint },
     { "MirroredScrollLook", func_MirroredScrollLook },
     { "MirroredScrollBar", func_MirroredScrollBar },
     { "EditMirroring", func_EditMirroring },
@@ -749,6 +752,7 @@ const struct test winetest_testlist[] =
     { "SystemParametersInfo", func_SystemParametersInfo },
     { "SystemTimerDispatch", func_SystemTimerDispatch },
     { "SystemTimerExports", func_SystemTimerExports },
+    { "WindowStateStyle", func_WindowStateStyle },
     { "WorkAreaMaximized", func_WorkAreaMaximized },
     { "TopmostBand", func_TopmostBand },
     { "TrackMouseEvent", func_TrackMouseEvent },

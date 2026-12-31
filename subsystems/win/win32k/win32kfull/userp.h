@@ -260,7 +260,6 @@ struct _W32K_WINDOW
     UCHAR GestureFlags[W32K_GESTURE_COUNT];
     ULONG BehaviorFlags;
     ULONG Band;
-    ULONG ClientState;
     HWND InheritMonitor;
     PW32K_REDIRECTION Redirection;
     /* The composition attributes the window keeps itself: the accent policy and the dark mode colors */

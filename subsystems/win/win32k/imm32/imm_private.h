@@ -53,6 +53,9 @@ extern UINT WM_MSIME_RECONVERT;
 extern UINT WM_MSIME_QUERYPOSITION;
 extern UINT WM_MSIME_DOCUMENTFEED;
 
+void ime_update_composition( HIMC himc, BOOL completed );
+INPUTCONTEXT *ime_leaving_context( HIMC himc );
+
 static inline const char *debugstr_wm_ime( UINT msg )
 {
     switch (msg)

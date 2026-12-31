@@ -501,6 +501,16 @@ NtUserBuildHimcList(
     if (Count > MAXULONG / sizeof(HANDLE))
         return STATUS_INVALID_PARAMETER;
 
+    /* Every GUI thread has a default input context, a thread that has not used windows yet included */
+    if (W32kThreadQueue(W32Thread) == NULL)
+    {
+        W32kEnterUserExclusive();
+        Status = W32kEnsureThreadState(W32Thread);
+        W32kLeaveUser();
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+
     if (ThreadId == 0)
         ThreadId = HandleToULong(PsGetCurrentThreadId());
     if (Count != 0)
