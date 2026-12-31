@@ -543,7 +543,7 @@ static INT MessageError(INT Result) { return Result == SOCKET_ERROR ? (INT)Sim.L
 
 static VOID Messages(VOID)
 {
-    SOCKET Socket = BoundDatagram(), Stream = ConnectedSocket(), Unbound = Datagram();
+    SOCKET Socket = BoundDatagram(), Stream = ConnectedSocket(), Unbound = Datagram(), Fresh = Datagram();
     SOCKADDR_IN Name = Address4(0x0100007F, PEER_PORT);
     CHAR Control[32];
     WSAMSG Message = { (SOCKADDR *)&Name, sizeof(Name), Buffers, 2 };
@@ -567,7 +567,12 @@ static VOID Messages(VOID)
     Message.namelen = 0;
     HOST_CHECK(MessageError(WSPSendMsg(Socket, &Message, 0, &Bytes, NULL, NULL)) == WSAEFAULT);
     Message.name = NULL;
+    Answer(STATUS_ACCESS_VIOLATION, 0);
+    HOST_CHECK(MessageError(WSPSendMsg(Unbound, &Message, 0, &Bytes, NULL, NULL)) == WSAEFAULT);
+    HOST_CHECK(SharedOf(Unbound)->State == SocketBound);
+    Answer(STATUS_INVALID_PARAMETER, 0);
     HOST_CHECK(MessageError(WSPSendMsg(Socket, &Message, 0, &Bytes, NULL, NULL)) == WSAEINVAL);
+    Answer(STATUS_SUCCESS, 7);
     SharedOf(Socket)->State = SocketConnected;
     HOST_CHECK(MessageError(WSPSendMsg(Socket, &Message, 0, &Bytes, NULL, NULL)) == NO_ERROR);
     SharedOf(Socket)->State = SocketBound;
@@ -575,7 +580,7 @@ static VOID Messages(VOID)
     Message.name = (SOCKADDR *)&Name;
     Message.namelen = sizeof(Name);
     HOST_CHECK(MessageError(WSPRecvMsg(Stream, &Message, &Bytes, NULL, NULL)) == WSAEINVAL);
-    HOST_CHECK(MessageError(WSPRecvMsg(Unbound, &Message, &Bytes, NULL, NULL)) == WSAEINVAL);
+    HOST_CHECK(MessageError(WSPRecvMsg(Fresh, &Message, &Bytes, NULL, NULL)) == WSAEINVAL);
     HOST_CHECK(MessageError(WSPRecvMsg(Socket, &Message, &Bytes, NULL, NULL)) == NO_ERROR);
     Received = (PAFD_RECV_MSG_INFO)Find(IOCTL_AFD_RECV_DATAGRAM)->Input;
     HOST_CHECK(Received->Datagram.Address == &Name && Received->Datagram.AddressLength == &Message.namelen);
@@ -586,6 +591,7 @@ static VOID Messages(VOID)
     HOST_CHECK(TdiFlags(IOCTL_AFD_RECV_DATAGRAM) & TDI_RECEIVE_PEEK);
     Message.dwFlags = MSG_TRUNC;
     HOST_CHECK(MessageError(WSPRecvMsg(Socket, &Message, &Bytes, NULL, NULL)) == WSAEOPNOTSUPP);
+    Close(Fresh);
     Close(Unbound);
     Close(Stream);
     Close(Socket);

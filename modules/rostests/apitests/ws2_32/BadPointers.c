@@ -117,6 +117,12 @@ START_TEST(BadPointers)
     CHECK(WSAEFAULT, select(0, NULL, BAD, NULL, &Now) == SOCKET_ERROR);
     CHECK(WSAEFAULT, select(0, NULL, NULL, BAD, &Now) == SOCKET_ERROR);
 
+    Buffer.buf = NULL;
+    Buffer.len = 4;
+    CHECK(WSAEFAULT, sendto(Datagram, NULL, 4, 0, (struct sockaddr *)&Address, sizeof(Address)) < 0);
+    CHECK(WSAEFAULT, send(Stream, NULL, 4, 0) < 0);
+    CHECK(WSAEFAULT, WSASend(Stream, &Buffer, 1, &Bytes, 0, NULL, NULL));
+
     closesocket(Fresh);
     closesocket(Datagram);
     closesocket(Stream);

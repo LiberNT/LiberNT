@@ -8,69 +8,28 @@
 #include "afd.h"
 #include "endpoint.h"
 #include "receive.h"
+#include "send.h"
 
 /* What a closed socket may still owe its peer */
 #define AFD_MAX_OWED_DATA (8UL * 1024 * 1024)
 
-static PAFD_SEND_INFO
-AfdSendRequest(PIRP Irp)
-{
-    return GetLockedData(Irp, IoGetCurrentIrpStackLocation(Irp));
-}
-
-/* The part of a send that is not in the window yet */
-static ULONG64
-AfdSendRest(PIRP Irp)
-{
-    PAFD_SEND_INFO Request = AfdSendRequest(Irp);
-    PAFD_MAPBUF Map = (PAFD_MAPBUF)(Request->BufferArray + Request->BufferCount);
-    ULONG64 Length = 0;
-    UINT i;
-
-    for (i = 0; i < Request->BufferCount; i++)
-        Length += Map[i].Mdl ? Request->BufferArray[i].len : 0;
-    return Length > Irp->IoStatus.Information ? Length - Irp->IoStatus.Information : 0;
-}
-
-static VOID
-AfdAppendSend(PIRP Irp, PCHAR Window, PUINT Used)
-{
-    PAFD_SEND_INFO Request = AfdSendRequest(Irp);
-    PAFD_MAPBUF Map = (PAFD_MAPBUF)(Request->BufferArray + Request->BufferCount);
-    ULONG_PTR Skip = Irp->IoStatus.Information, Part;
-    UINT i;
-
-    for (i = 0; i < Request->BufferCount; i++)
-    {
-        if (!Map[i].Mdl)
-            continue;
-        Part = min(Skip, Request->BufferArray[i].len);
-        RtlCopyMemory(Window + *Used, (PUCHAR)Map[i].BufferAddress + Part, Request->BufferArray[i].len - Part);
-        *Used += (UINT)(Request->BufferArray[i].len - Part);
-        Skip -= Part;
-    }
-}
-
+/* The window that the transport still reads from, and behind it what the sends that wait have not put into it yet */
 static PCHAR
 AfdGatherSends(PAFD_FCB FCB, PLIST_ENTRY Sends, PUINT Used, PUINT UrgentEnd)
 {
     ULONG64 Length = FCB->Send.BytesUsed;
-    BOOLEAN Mapped = TRUE;
-    PAFD_SEND_INFO Request;
     PLIST_ENTRY Entry;
+    PAFD_OUTGOING Send;
     PCHAR Window;
-    PIRP Irp;
 
     for (Entry = Sends->Flink; Entry != Sends; Entry = Entry->Flink)
     {
-        Irp = CONTAINING_RECORD(Entry, IRP, Tail.Overlay.ListEntry);
-        Request = AfdSendRequest(Irp);
-        Length += AfdSendRest(Irp);
-        Mapped = Mapped && AfdMapBuffers((PAFD_MAPBUF)(Request->BufferArray + Request->BufferCount), Request->BufferCount);
+        Send = AfdSendOf(CONTAINING_RECORD(Entry, IRP, Tail.Overlay.ListEntry));
+        Length += Send->Length - Send->Taken;
     }
 
     /* FIXME: more than this is not sent any more, and the connection is aborted */
-    if (!Mapped || !Length || Length > AFD_MAX_OWED_DATA)
+    if (!Length || Length > AFD_MAX_OWED_DATA)
         return NULL;
     Window = AfdNewWindow((ULONG)Length);
     if (!Window)
@@ -81,9 +40,10 @@ AfdGatherSends(PAFD_FCB FCB, PLIST_ENTRY Sends, PUINT Used, PUINT UrgentEnd)
     RtlCopyMemory(Window, FCB->Send.Window, *Used);
     for (Entry = Sends->Flink; Entry != Sends; Entry = Entry->Flink)
     {
-        Irp = CONTAINING_RECORD(Entry, IRP, Tail.Overlay.ListEntry);
-        AfdAppendSend(Irp, Window, Used);
-        if (AfdSendRequest(Irp)->TdiFlags & TDI_SEND_EXPEDITED)
+        Send = AfdSendOf(CONTAINING_RECORD(Entry, IRP, Tail.Overlay.ListEntry));
+        AfdCopySend(Send, Send->Taken, Window + *Used, Send->Length - Send->Taken);
+        *Used += Send->Length - Send->Taken;
+        if (Send->TdiFlags & TDI_SEND_EXPEDITED)
             *UrgentEnd = *Used;
     }
     ASSERT(*Used == Length);

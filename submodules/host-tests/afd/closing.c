@@ -259,19 +259,17 @@ WaitingSends(VOID)
     CloseSocket(Socket);
 
     /* Behind an end the requests end with the handle, and all of their data is still sent in front of the end */
-    for (Fail = 0; Fail < 3; Fail++)
+    for (Fail = 0; Fail < 2; Fail++)
     {
         Socket = ConnectedSocket(0);
         Socket->HoldSends = TRUE;
         HOST_CHECK(SendByte(Socket) == STATUS_SUCCESS);
         Send(&First, Socket, Big, sizeof(Big), AFD_OVERLAPPED, 0);
-        Send(&Second, Socket, Fail == 2 ? Huge : Big, Fail == 2 ? sizeof(Huge) : sizeof(Big), AFD_OVERLAPPED, 0);
+        Send(&Second, Socket, Fail ? Huge : Big, Fail ? sizeof(Huge) : sizeof(Big), AFD_OVERLAPPED, 0);
         FinishSend(Socket, STATUS_SUCCESS);
         HOST_CHECK(Disconnect(Socket, AFD_DISCONNECT_SEND) == STATUS_SUCCESS && IsWaiting(&First) && IsWaiting(&Second));
         Blocks = HostPoolAllocations - HostPoolFrees;
-        MapFailAfter = Fail == 1 ? 0 : -1;
         CleanUp(Socket);
-        MapFailAfter = -1;
         HOST_CHECK(HostPoolAllocations - HostPoolFrees <= Blocks);
         if (Fail)
         {

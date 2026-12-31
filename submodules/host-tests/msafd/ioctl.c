@@ -277,7 +277,9 @@ static VOID SendMessageCode(VOID)
     Message.name = NULL;
     Message.namelen = 0;
     HOST_CHECK(Answered(Stream, &Request) == WSAEINVAL && !Count(IOCTL_AFD_SEND));
-    HOST_CHECK(Answered(Socket, &Request) == WSAEINVAL && Count(IOCTL_AFD_SEND_DATAGRAM) == 2);
+    HOST_CHECK(Answered(Socket, &Request) == NO_ERROR && Count(IOCTL_AFD_SEND_DATAGRAM) == 3);
+    Info = (PAFD_SEND_INFO_UDP)Find(IOCTL_AFD_SEND_DATAGRAM)->Input;
+    HOST_CHECK(!Info->TdiConnection.RemoteAddress);
     Close(Stream);
     Close(Socket);
     NothingLeft();

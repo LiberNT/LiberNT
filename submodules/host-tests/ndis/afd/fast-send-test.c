@@ -6,7 +6,8 @@
  */
 
 #include "drivers/network/afd/afd/dispatch.c"
-#include "drivers/network/afd/afd/write.c"
+#include "drivers/network/afd/afd/sendstream.c"
+#include "drivers/network/afd/afd/sendrequest.c"
 #include "drivers/network/afd/afd/requests.c"
 #include "drivers/network/afd/afd/rcvqueue.c"
 #include "drivers/network/afd/afd/disconnect.c"
@@ -119,8 +120,8 @@ int main(void)
     InsertTailList(&Fcb.PendingIrpList[FUNCTION_SEND], &Queued);
     HOST_CHECK(!Write(&Fcb, &Request, &Iosb));
     RemoveEntryList(&Queued);
+    Fcb.PollStatus[FD_CLOSE_BIT] = STATUS_CONNECTION_RESET;
     REJECT(Fcb.PollState, AFD_EVENT_ABORT);
-    REJECT(Fcb.PollState, AFD_EVENT_CLOSE);
     REJECT(Fcb.Flags, AFD_ENDPOINT_CONNECTIONLESS);
     REJECT(Request.TdiFlags, 0x20);
     REJECT(Request.AfdFlags, AFD_OVERLAPPED);

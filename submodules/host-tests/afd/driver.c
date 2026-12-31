@@ -399,12 +399,12 @@ Cancelling(VOID)
     HOST_CHECK(Socket->SentLength == sizeof(Big) + 1 && Socket->Sent[sizeof(Big)] == 'z');
 
     /* The transport is faster than the one who cancels */
-    Send(&First, Socket, Big, sizeof(Big), AFD_OVERLAPPED, 0);
+    Send(&First, Socket, "!", 1, AFD_OVERLAPPED, TDI_SEND_EXPEDITED);
     HOST_CHECK(IsWaiting(&First));
     Sender = Socket;
     OnLock = SendMeanwhile;
     Cancel(&First);
-    HOST_CHECK(!OnLock && Done(&First) == STATUS_SUCCESS);
+    HOST_CHECK(!OnLock && Done(&First) == STATUS_SUCCESS && First.Io.Information == 1);
     CloseSocket(Socket);
 }
 

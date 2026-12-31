@@ -39,6 +39,7 @@ extern void func_BindSharing(void);
 extern void func_ReuseDelivery(void);
 extern void func_SelectManySockets(void);
 extern void func_SendAfterReset(void);
+extern void func_SendBuffers(void);
 extern void func_addresslistsort(void);
 extern void func_afunix(void);
 extern void func_bind(void);
@@ -129,6 +130,7 @@ const struct test winetest_testlist[] =
     { "ReuseDelivery", func_ReuseDelivery },
     { "SelectManySockets", func_SelectManySockets },
     { "SendAfterReset", func_SendAfterReset },
+    { "SendBuffers", func_SendBuffers },
     { "addresslistsort", func_addresslistsort },
     { "afunix", func_afunix },
     { "bind", func_bind },

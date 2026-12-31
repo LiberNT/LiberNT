@@ -35,13 +35,18 @@ typedef struct _TEST_SOCKET
     /* Everything the transport was given to send. While the test holds them, a send and a disconnect wait */
     PUCHAR Sent;
     ULONG SentLength, UrgentSends;
-    BOOLEAN HoldSends, HoldDisconnects, KeepWhenCancelled, Aborted;
+    BOOLEAN HoldSends, HoldDisconnects, KeepWhenCancelled, Aborted, Sending;
     PIRP Send, Disconnecting;
 
     USHORT Disconnects, DisconnectFlags;
     LARGE_INTEGER DisconnectTimeout;
     BOOLEAN CleanedUp;
     LONG References;
+
+    /* The last datagram that was sent; its data is in Sent */
+    ULONG Datagrams, SentControlLength;
+    USHORT SentPort;
+    UCHAR SentControl[128];
 
     /* Bytes that come back with a disconnect */
     const CHAR *PeerBytes;
@@ -66,6 +71,7 @@ typedef struct _CALL
         AFD_INFO Info;
         AFD_POLL_INFO Poll;
         AFD_SEND_INFO Send;
+        AFD_SEND_INFO_UDP SendTo;
         UCHAR Raw[64];
     } Request;
 } CALL, *PCALL;
@@ -76,6 +82,15 @@ extern BOOLEAN CancelledBefore;
 extern PIO_COMPLETION_ROUTINE OnCompletion;
 extern LONG MapFailAfter;
 extern PVOID BadPage;
+
+/* A buffer of the program is somewhere else once it is locked, with other bytes in its place, as if the program had given it back */
+extern BOOLEAN MovePages;
+
+/* Runs before the driver checks an address of the program */
+extern VOID (*OnProbe)(const VOID *Address, SIZE_T Length);
+
+/* The socket whose address may be opened now */
+extern PTEST_SOCKET Binding;
 
 /* Runs when the driver waits for an event that is not set yet */
 extern VOID (*OnWait)(VOID);
@@ -120,6 +135,7 @@ VOID CompleteWaiting(PTEST_SOCKET Socket, NTSTATUS Status, ULONG_PTR Information
 VOID FinishSend(PTEST_SOCKET Socket, NTSTATUS Status);
 VOID FinishDisconnect(PTEST_SOCKET Socket, NTSTATUS Status);
 
+VOID SetAddress(PTA_IP_ADDRESS Address, USHORT Port);
 VOID ArriveDatagram(PTEST_SOCKET Socket, NTSTATUS Status, USHORT Port, const VOID *Data, ULONG Length, const VOID *Control, ULONG ControlLength);
 
 /* The program. A call that is done must be given back with Done, which tells its status */
@@ -153,5 +169,6 @@ VOID TestEnding(VOID);
 VOID TestUrgent(VOID);
 VOID TestDatagram(VOID);
 VOID TestShutdown(VOID);
+VOID TestSending(VOID);
 VOID TestClosing(VOID);
 VOID TestDriver(VOID);

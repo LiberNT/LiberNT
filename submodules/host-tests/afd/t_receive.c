@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The socket driver: streams, their end, urgent bytes, datagrams, shutdown, closing, polls and its other requests
+ * PURPOSE:     The socket driver: streams, their end, urgent bytes, datagrams, sends, shutdown, closing, polls and its other requests
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -18,6 +18,7 @@ main(void)
     TestUrgent();
     TestDatagram();
     TestShutdown();
+    TestSending();
     TestClosing();
     TestDriver();
     TestPolling();

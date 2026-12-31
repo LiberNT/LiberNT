@@ -8,11 +8,18 @@
 #include "afd.h"
 #include "endpoint.h"
 #include "receive.h"
+#include "send.h"
 
 static BOOLEAN
 AfdIsControl(PIO_STACK_LOCATION IrpSp, ULONG Code)
 {
     return IrpSp->MajorFunction == IRP_MJ_DEVICE_CONTROL && IrpSp->Parameters.DeviceIoControl.IoControlCode == Code;
+}
+
+static BOOLEAN
+AfdIsSend(PIO_STACK_LOCATION IrpSp)
+{
+    return IrpSp->MajorFunction == IRP_MJ_WRITE || AfdIsControl(IrpSp, IOCTL_AFD_SEND);
 }
 
 /* Only a receive with a place for the address has buffers behind those of the data */
@@ -27,17 +34,14 @@ VOID
 AfdEndRequest(PAFD_FCB FCB, PIRP Irp, NTSTATUS Status)
 {
     PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
-    PAFD_SEND_INFO Request;
 
-    if (IrpSp->MajorFunction == IRP_MJ_WRITE || AfdIsControl(IrpSp, IOCTL_AFD_SEND) || AfdIsControl(IrpSp, IOCTL_AFD_SEND_DATAGRAM))
+    if (AfdIsSend(IrpSp))
     {
-        Request = GetLockedData(Irp, IrpSp);
-        UnlockBuffers(Request->BufferArray, Request->BufferCount, FALSE);
+        AfdFinishSend(Irp, Status, 0);
+        return;
     }
-    else if (AfdIsControl(IrpSp, IOCTL_AFD_SUPER_ACCEPT))
-    {
+    if (AfdIsControl(IrpSp, IOCTL_AFD_SUPER_ACCEPT))
         AfdSuperAcceptRelease(Irp);
-    }
     if (Irp->MdlAddress)
         UnlockRequest(Irp, IrpSp);
     Irp->IoStatus.Status = Status;
@@ -111,7 +115,12 @@ AfdCancelHandler(PDEVICE_OBJECT DeviceObject, PIRP Irp)
     if (SocketAcquireStateLock(FCB))
     {
         if (AfdRemoveWaiting(FCB, Irp))
-            AfdEndRequest(FCB, Irp, STATUS_CANCELLED);
+        {
+            if (AfdIsSend(IoGetCurrentIrpStackLocation(Irp)))
+                AfdCancelSend(FCB, Irp);
+            else
+                AfdEndRequest(FCB, Irp, STATUS_CANCELLED);
+        }
         SocketStateUnlock(FCB);
     }
     ObDereferenceObject(FileObject);

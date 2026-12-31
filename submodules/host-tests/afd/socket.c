@@ -18,6 +18,9 @@ BOOLEAN MutexTaken, Caller32, CancelledBefore;
 PIO_COMPLETION_ROUTINE OnCompletion;
 LONG MapFailAfter = -1;
 PVOID BadPage;
+BOOLEAN MovePages;
+VOID (*OnProbe)(const VOID *Address, SIZE_T Length);
+PTEST_SOCKET Binding;
 VOID (*OnWait)(VOID);
 VOID (*OnLock)(VOID);
 ULONG HandleAttributes, HandlesClosed, MissingOutput;
@@ -117,8 +120,6 @@ KeSetTimer(PKTIMER Timer, LARGE_INTEGER DueTime, PKDPC Dpc)
 }
 
 /* The only file that the driver opens is the address of a socket that is being bound */
-static PTEST_SOCKET Binding;
-
 NTSTATUS NTAPI
 ZwCreateFile(PHANDLE Handle, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes, PIO_STATUS_BLOCK Io, PLARGE_INTEGER Size,
              ULONG FileAttributes, ULONG Share, ULONG Disposition, ULONG Options, PVOID Ea, ULONG EaLength)
@@ -177,11 +178,70 @@ TdiRegisterPnPHandlers(PTDI_CLIENT_INTERFACE_INFO Info, ULONG Size, HANDLE *Hand
 }
 
 VOID NTAPI
+ProbeForRead(const VOID *Address, SIZE_T Length, ULONG Alignment)
+{
+    if (OnProbe)
+        OnProbe(Address, Length);
+    if (Length && ((ULONG_PTR)Address & (Alignment - 1)))
+        ExRaiseDatatypeMisalignment();
+    if (Length && (ULONG_PTR)Address + Length < (ULONG_PTR)Address)
+        ExRaiseAccessViolation();
+}
+
+static struct
+{
+    PMDL Mdl;
+    PUCHAR Data;
+} Moved[32];
+
+static PUCHAR *
+PlaceOf(PMDL Mdl)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Moved); Index++)
+    {
+        if (Moved[Index].Mdl == Mdl)
+            return &Moved[Index].Data;
+    }
+    return NULL;
+}
+
+VOID NTAPI
 MmProbeAndLockPages(PMDL Mdl, KPROCESSOR_MODE Mode, LOCK_OPERATION Operation)
 {
-    if (BadPage && MmGetMdlVirtualAddress(Mdl) == BadPage)
+    PVOID Address = MmGetMdlVirtualAddress(Mdl);
+    PUCHAR *Place;
+
+    if (BadPage && Address == BadPage)
         ExRaiseStatus(STATUS_ACCESS_VIOLATION);
+    HOST_CHECK(!PlaceOf(Mdl));
+    if (MovePages && Mode == UserMode)
+    {
+        Place = PlaceOf(NULL);
+        if (!Place)
+            HostFail("more buffers are locked than the test can move");
+        *Place = malloc(MmGetMdlByteCount(Mdl));
+        RtlCopyMemory(*Place, Address, MmGetMdlByteCount(Mdl));
+        RtlFillMemory(Address, MmGetMdlByteCount(Mdl), 0xee);
+        CONTAINING_RECORD(Place, __typeof__(Moved[0]), Data)->Mdl = Mdl;
+    }
     Mdl->MdlFlags |= MDL_PAGES_LOCKED;
+}
+
+VOID NTAPI
+MmUnlockPages(PMDL Mdl)
+{
+    PUCHAR *Place = PlaceOf(Mdl);
+
+    HOST_CHECK(Mdl->MdlFlags & MDL_PAGES_LOCKED);
+    if (Place)
+    {
+        RtlFillMemory(*Place, MmGetMdlByteCount(Mdl), 0xdd);
+        free(*Place);
+        CONTAINING_RECORD(Place, __typeof__(Moved[0]), Data)->Mdl = NULL;
+    }
+    Mdl->MdlFlags &= ~(MDL_PAGES_LOCKED | MDL_MAPPED_TO_SYSTEM_VA);
 }
 
 PVOID NTAPI
@@ -194,7 +254,7 @@ MmMapLockedPagesSpecifyCache(PMDL Mdl, KPROCESSOR_MODE Mode, MEMORY_CACHING_TYPE
             HostFail("a mapping that must not fail failed");
         return NULL;
     }
-    Mdl->MappedSystemVa = MmGetMdlVirtualAddress(Mdl);
+    Mdl->MappedSystemVa = PlaceOf(Mdl) ? *PlaceOf(Mdl) : MmGetMdlVirtualAddress(Mdl);
     Mdl->MdlFlags |= MDL_MAPPED_TO_SYSTEM_VA;
     return Mdl->MappedSystemVa;
 }
@@ -386,7 +446,48 @@ SendTransport(PTEST_SOCKET Socket, PIRP Irp)
     Socket->SentLength += Length;
     if (((PTDI_REQUEST_KERNEL_SEND)&IoGetCurrentIrpStackLocation(Irp)->Parameters)->SendFlags & TDI_SEND_EXPEDITED)
         Socket->UrgentSends++;
-    return Socket->HoldSends ? Hold(&Socket->Send, Irp) : CompleteTransport(Irp, STATUS_SUCCESS, Length);
+    if (Socket->HoldSends)
+        return Hold(&Socket->Send, Irp);
+
+    /* However many sends follow each other, the stack does not grow with them */
+    HOST_CHECK(!Socket->Sending);
+    Socket->Sending = TRUE;
+    CompleteTransport(Irp, STATUS_SUCCESS, Length);
+    Socket->Sending = FALSE;
+    return STATUS_SUCCESS;
+}
+
+/* Its request is pending in any case, but it is done before the call returns */
+static NTSTATUS
+SendDatagramTransport(PTEST_SOCKET Socket, PIRP Irp)
+{
+    PTDI_REQUEST_KERNEL_SENDDG Request = (PTDI_REQUEST_KERNEL_SENDDG)&IoGetCurrentIrpStackLocation(Irp)->Parameters;
+    PTDI_CONNECTION_INFORMATION To = Request->SendDatagramInformation;
+    PTA_IP_ADDRESS Address = To->RemoteAddress;
+    ULONG Length = Request->SendLength;
+
+    HOST_CHECK(!(Socket->Fcb->PollState & AFD_EVENT_SEND));
+    HOST_CHECK(!Length || Length <= MmGetMdlByteCount(Irp->MdlAddress));
+    HOST_CHECK(To->RemoteAddressLength >= (LONG)sizeof(*Address) && Address->TAAddressCount == 1);
+    HOST_CHECK(Address->Address[0].AddressType == TDI_ADDRESS_TYPE_IP && Address->Address[0].AddressLength == TDI_ADDRESS_LENGTH_IP);
+    HOST_CHECK(To->OptionsLength >= 0 && To->OptionsLength <= (LONG)sizeof(Socket->SentControl));
+    IoMarkIrpPending(Irp);
+    if (Socket->SendStatus)
+    {
+        CompleteTransport(Irp, Socket->SendStatus, 0);
+        return STATUS_PENDING;
+    }
+    Socket->Datagrams++;
+    Socket->SentPort = Address->Address[0].Address[0].sin_port;
+    Socket->SentControlLength = To->OptionsLength;
+    if (To->OptionsLength)
+        RtlCopyMemory(Socket->SentControl, To->Options, To->OptionsLength);
+    Socket->Sent = realloc(Socket->Sent, Length + 1);
+    Socket->SentLength = Length;
+    if (Length)
+        RtlCopyMemory(Socket->Sent, MmGetSystemAddressForMdlSafe(Irp->MdlAddress, NormalPagePriority), Length);
+    CompleteTransport(Irp, STATUS_SUCCESS, Length);
+    return STATUS_PENDING;
 }
 
 static NTSTATUS NTAPI
@@ -402,6 +503,8 @@ DispatchTransport(PDEVICE_OBJECT Device, PIRP Irp)
         return DisconnectTransport(Socket, Irp);
     if (Stack->MinorFunction == TDI_SEND)
         return SendTransport(Socket, Irp);
+    if (Stack->MinorFunction == TDI_SEND_DATAGRAM)
+        return SendDatagramTransport(Socket, Irp);
     if (Stack->MinorFunction != TDI_RECEIVE && Stack->MinorFunction != TDI_RECEIVE_DATAGRAM)
         return CompleteTransport(Irp, STATUS_NOT_SUPPORTED, 0);
 
@@ -458,7 +561,7 @@ ArriveUrgent(PTEST_SOCKET Socket, CHAR Byte)
     Arrive(Socket, &Byte, 1);
 }
 
-static VOID
+VOID
 SetAddress(PTA_IP_ADDRESS Address, USHORT Port)
 {
     RtlZeroMemory(Address, sizeof(*Address));
@@ -522,6 +625,11 @@ Submit(PCALL Call, PTEST_SOCKET Socket, UCHAR Major, ULONG Code, ULONG Length)
         Stack->Parameters.DeviceIoControl.OutputBufferLength = Length - MissingOutput;
         Stack->Parameters.DeviceIoControl.Type3InputBuffer = &Call->Request;
         Call->Irp->AssociatedIrp.SystemBuffer = Call->Irp->UserBuffer = &Call->Request;
+    }
+    else if (Major == IRP_MJ_WRITE)
+    {
+        Stack->Parameters.Write.Length = Length;
+        Call->Irp->UserBuffer = Call->Buffers[0].buf;
     }
     else if (Major == IRP_MJ_READ)
     {

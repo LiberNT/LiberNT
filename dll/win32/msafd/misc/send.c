@@ -214,8 +214,6 @@ MsafdSendMessage(
         return WSAEFAULT;
     if (Flags & ~(MSG_OOB | MSG_DONTROUTE | MSG_PARTIAL))
         return WSAEOPNOTSUPP;
-    if (!Copy.name && Socket->SharedData->State != SocketConnected)
-        return WSAEINVAL;
     if (Copy.namelen > Socket->HelperData->MaxWSAddressLength)
         return WSAEFAULT;
     return SendDatagram(Socket, &Copy, Sent, Overlapped, Routine);

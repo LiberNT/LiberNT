@@ -25,11 +25,14 @@ list(APPEND SOURCE
     afd/rcvstream.c
     afd/rcvurgent.c
     afd/requests.c
+    afd/sendcontrol.c
+    afd/senddgram.c
+    afd/sendrequest.c
+    afd/sendstream.c
     afd/sendwindow.c
     afd/transmit.c
     ../tdihelpers/tdi.c
     ../tdihelpers/tdiconn.c
-    afd/write.c
     include/afd.h)
 
 add_library(afd MODULE ${SOURCE} afd.rc)
