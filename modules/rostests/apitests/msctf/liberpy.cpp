@@ -2630,6 +2630,78 @@ Cleanup:
     pThreadMgr->Release();
 }
 
+static void
+TestCandidateWindowClose(void)
+{
+    ITfThreadMgrEx *pThreadMgr = NULL;
+    ITfInputProcessorProfiles *pProfiles = NULL;
+    ITfKeystrokeMgr *pKeyMgr = NULL;
+    TfClientId tid = TF_CLIENTID_NULL;
+    BYTE origKeys[256], testKeys[256] = { 0 };
+    LIBERPY_DOC doc;
+    HWND hwndEdit, hwndCand;
+    CLSID clsidFg;
+    DWORD dwFlags;
+
+    ok_hr(CoCreateInstance(CLSID_TF_ThreadMgr, NULL, CLSCTX_INPROC_SERVER, IID_ITfThreadMgrEx, (void **)&pThreadMgr),
+          S_OK);
+    ok_hr(CoCreateInstance(CLSID_TF_InputProcessorProfiles, NULL, CLSCTX_INPROC_SERVER, IID_ITfInputProcessorProfiles,
+                           (void **)&pProfiles), S_OK);
+    if (!pThreadMgr || !pProfiles)
+        return;
+
+    ok_hr(pThreadMgr->QueryInterface(IID_ITfKeystrokeMgr, (void **)&pKeyMgr), S_OK);
+    ok_hr(pThreadMgr->Activate(&tid), S_OK);
+    hwndEdit = CreateWindowExW(0, L"EDIT", L"", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 200, 100, NULL, NULL,
+                               GetModuleHandleW(NULL), NULL);
+    SetForegroundWindow(hwndEdit);
+    SetFocus(hwndEdit);
+    PumpPendingMessages();
+    GetKeyboardState(origKeys);
+    SetKeyboardState(testKeys);
+
+    if (Doc_Init(pThreadMgr, tid, L"", &doc) && ActivateLiberPy(pProfiles))
+    {
+        ok_hr(pThreadMgr->SetFocus(doc.pDocMgr), S_OK);
+        TypeLetters(pKeyMgr, "NI");
+        hwndCand = FindThreadCandidateWindow();
+        ok(hwndCand && IsWindowVisible(hwndCand), "no candidate window\n");
+        ok(GetClassLongPtrW(hwndCand, GCL_STYLE) & CS_IME, "the candidate window is no IME window\n");
+
+        ok(DestroyWindow(hwndCand), "DestroyWindow failed: %lu\n", GetLastError());
+        PumpPendingMessages();
+        ok_hr(pThreadMgr->GetActiveFlags(&dwFlags), S_OK);
+        ok(!(dwFlags & TF_TMF_NOACTIVATETIP), "candidate window closed: flags 0x%lx\n", dwFlags);
+        ok_hr(pKeyMgr->GetForeground(&clsidFg), S_OK);
+        ok(IsEqualCLSID(clsidFg, s_ClsidLiberPy), "candidate window closed: LiberPy is not in the foreground\n");
+
+        TypeLetters(pKeyMgr, "H");
+        ok_wstr(doc.pStore->Text(), L"ni'h");
+        hwndCand = FindThreadCandidateWindow();
+        ok(hwndCand && IsWindowVisible(hwndCand), "no candidate window after the next key\n");
+
+        ok(DestroyWindow(hwndEdit), "DestroyWindow failed: %lu\n", GetLastError());
+        PumpPendingMessages();
+        ok_hr(pThreadMgr->GetActiveFlags(&dwFlags), S_OK);
+        ok(dwFlags & TF_TMF_NOACTIVATETIP, "editor closed: flags 0x%lx\n", dwFlags);
+        ok(!FindThreadCandidateWindow(), "editor closed: the candidate window is still there\n");
+    }
+    else
+    {
+        skip("Could not activate LiberPy\n");
+    }
+
+    SetKeyboardState(origKeys);
+    DeactivateLiberPy(pProfiles);
+    Doc_Done(&doc);
+    if (IsWindow(hwndEdit))
+        DestroyWindow(hwndEdit);
+    pKeyMgr->Release();
+    pProfiles->Release();
+    ok_hr(pThreadMgr->Deactivate(), S_OK);
+    pThreadMgr->Release();
+}
+
 START_TEST(liberpy)
 {
     WCHAR szPath[MAX_PATH];
@@ -2710,6 +2782,7 @@ START_TEST(liberpy)
         }
 
         RunTsfIntegration(pfnCanUnload);
+        TestCandidateWindowClose();
 
         if (hklOrig)
             ActivateKeyboardLayout(hklOrig, 0);
