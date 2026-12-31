@@ -586,12 +586,13 @@ MonitorPwmProbe(
 static
 BOOLEAN
 MonitorPwmApply(
+    _In_opt_ PMONITOR_BRIGHTNESS Owner,
     _In_ UCHAR Level)
 {
     PMONITOR_PWM_BACKLIGHT Pwm = &MonitorPwmBacklight;
     ULONG Duty, Ctl1, Ctl2, Period;
 
-    if (Pwm->Pch == NULL || !Pwm->Enable)
+    if (Pwm->Owner != Owner || Pwm->Pch == NULL || !Pwm->Enable)
         return FALSE;
 
     Ctl1 = MonitorPwmRead(Pwm->Pch, MONITOR_PWM_PCH_CTL1);
@@ -643,7 +644,7 @@ MonitorPwmStart(
     _In_ PMONITOR_BRIGHTNESS Brightness)
 {
     MonitorPwmProbe(Brightness);
-    MonitorPwmApply(Brightness->Current);
+    MonitorPwmApply(Brightness, Brightness->Current);
 }
 
 static
@@ -671,7 +672,7 @@ MonitorBrightnessApplyLocked(
         Status = MonitorAcpiSetLevel(DeviceExtension, Target);
     if (NT_SUCCESS(Status))
     {
-        MonitorPwmApply(Target);
+        MonitorPwmApply(Brightness, Target);
         Brightness->Current = Level;
         *Changed = TRUE;
     }

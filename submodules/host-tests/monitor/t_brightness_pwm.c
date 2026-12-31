@@ -189,15 +189,13 @@ static VOID CheckStartupUsesCurrentLevel(VOID)
 {
     MONITOR_BRIGHTNESS Brightness;
 
+    InitBrightness(&Brightness, 40);
     SetRegisters(0x00000000, 0x1D4C1D4C);
-    MapCount = 0;
-    ProbePwm(1);
+    ResetPwmState(1);
+    MonitorPwmStart(&Brightness);
+    HOST_CHECK(MonitorPwmBacklight.Owner == &Brightness);
     HOST_CHECK(MonitorPwmBacklight.Enable && MonitorPwmBacklight.Pch == FakePwm);
     HOST_CHECK(MonitorPwmBacklight.Period == 7500 && MapCount == 1);
-    HOST_CHECK(PwmWrites == 0);
-
-    InitBrightness(&Brightness, 40);
-    MonitorPwmStart(&Brightness);
     HOST_CHECK(PwmWrites == 4);
     HOST_CHECK(FakePwm[PWM_CTL1_INDEX] == 0x80000000UL);
     HOST_CHECK(FakePwm[PWM_CTL2_INDEX] == 0x1D4C0BB8UL);
@@ -206,7 +204,7 @@ static VOID CheckStartupUsesCurrentLevel(VOID)
 static VOID CheckEnabledPwmWritesDutyOnly(VOID)
 {
     SetRegisters(0x80000000UL, 0x1D4C1D4CUL);
-    MonitorPwmApply(40);
+    MonitorPwmApply(MonitorPwmBacklight.Owner, 40);
     HOST_CHECK(PwmWrites == 1);
     HOST_CHECK(FakePwm[PWM_CTL1_INDEX] == 0x80000000UL);
     HOST_CHECK(FakePwm[PWM_CTL2_INDEX] == 0x1D4C0BB8UL);
@@ -218,7 +216,7 @@ static VOID CheckEnabledPwmUsesLivePeriod(VOID)
     ProbePwm(1);
     HOST_CHECK(MonitorPwmBacklight.Period == 7500);
     SetRegisters(0x80000000UL, 6000UL << 16);
-    MonitorPwmApply(40);
+    MonitorPwmApply(MonitorPwmBacklight.Owner, 40);
     HOST_CHECK(PwmWrites == 1);
     HOST_CHECK(MonitorPwmBacklight.Period == 6000);
     HOST_CHECK(FakePwm[PWM_CTL1_INDEX] == 0x80000000UL);
@@ -301,6 +299,59 @@ static VOID CheckUnrelatedStopKeepsPwm(VOID)
     MonitorBrightnessStop(&Extension);
     HOST_CHECK(UnmapCalls == 1);
 }
+
+static VOID CheckSecondPanelDoesNotWritePwm(VOID)
+{
+    MONITOR_DEVICE_EXTENSION ExtensionA, ExtensionB;
+    PMONITOR_BRIGHTNESS First, Second;
+    BOOLEAN Changed;
+    NTSTATUS Status;
+
+    SetRegisters(0x00000000UL, 0x1D4C1D4CUL);
+    ResetPwmState(1);
+    First = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*First), MONITOR_TAG);
+    Second = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*Second), MONITOR_TAG);
+    HOST_CHECK(First != NULL && Second != NULL);
+
+    InitBrightness(First, 40);
+    MonitorPwmStart(First);
+    HOST_CHECK(MonitorPwmBacklight.Owner == First && PwmWrites == 4);
+    HOST_CHECK(FakePwm[PWM_CTL2_INDEX] == 0x1D4C0BB8UL);
+    PwmWrites = 0;
+    Status = Apply(First, 50, &Changed);
+    HOST_CHECK(NT_SUCCESS(Status) && Changed && PwmWrites == 1);
+    HOST_CHECK(FakePwm[PWM_CTL2_INDEX] == 0x1D4C0EA6UL);
+
+    InitBrightness(Second, 10);
+    PwmWrites = 0;
+    PwmReads = 0;
+    PciCalls = 0;
+    MapCount = 0;
+    UnmapCalls = 0;
+    MonitorPwmStart(Second);
+    HOST_CHECK(MonitorPwmBacklight.Owner == First && Second->Current == 10);
+    HOST_CHECK(PwmWrites == 0 && PwmReads == 0 && PciCalls == 0 && MapCount == 0 && UnmapCalls == 0);
+    HOST_CHECK(FakePwm[PWM_CTL2_INDEX] == 0x1D4C0EA6UL);
+
+    Status = Apply(Second, 100, &Changed);
+    HOST_CHECK(NT_SUCCESS(Status) && Changed && LastSet == 100 && Second->Current == 100);
+    HOST_CHECK(PwmWrites == 0 && PwmReads == 0 && UnmapCalls == 0);
+    HOST_CHECK(FakePwm[PWM_CTL2_INDEX] == 0x1D4C0EA6UL);
+
+    Status = Apply(First, 47, &Changed);
+    HOST_CHECK(NT_SUCCESS(Status) && Changed && LastSet == 50 && First->Current == 47);
+    HOST_CHECK(PwmWrites == 1 && UnmapCalls == 0);
+    HOST_CHECK(FakePwm[PWM_CTL2_INDEX] == 0x1D4C0EA6UL);
+
+    RtlZeroMemory(&ExtensionB, sizeof(ExtensionB));
+    ExtensionB.Brightness = Second;
+    MonitorBrightnessStop(&ExtensionB);
+    HOST_CHECK(UnmapCalls == 0 && MonitorPwmBacklight.Owner == First);
+    RtlZeroMemory(&ExtensionA, sizeof(ExtensionA));
+    ExtensionA.Brightness = First;
+    MonitorBrightnessStop(&ExtensionA);
+    HOST_CHECK(UnmapCalls == 1);
+}
 #endif
 
 static VOID CheckInBetweenLevelUsesNearestForBoth(VOID)
@@ -310,6 +361,9 @@ static VOID CheckInBetweenLevelUsesNearestForBoth(VOID)
     NTSTATUS Status;
 
     InitBrightness(&Brightness, 40);
+#ifdef MONITOR_PWM_PCH_CTL1
+    MonitorPwmBacklight.Owner = &Brightness;
+#endif
     SetRegisters(0x80000000UL, 0x1D4C1D4CUL);
     Status = Apply(&Brightness, 47, &Changed);
     HOST_CHECK(NT_SUCCESS(Status) && Changed);
@@ -328,6 +382,9 @@ static VOID CheckAcpiPathUsesNearestForPwm(VOID)
 
     InitBrightness(&Brightness, 40);
     Brightness.Source = MonitorBrightnessAcpi;
+#ifdef MONITOR_PWM_PCH_CTL1
+    MonitorPwmBacklight.Owner = &Brightness;
+#endif
     RtlZeroMemory(&Extension, sizeof(Extension));
     Extension.LowerDevice = LOWER_DEVICE;
     SetRegisters(0x80000000UL, 0x1D4C1D4CUL);
@@ -353,6 +410,9 @@ static VOID CheckFailedRequestLeavesPwmAndReadbackAlone(VOID)
     NTSTATUS Status;
 
     InitBrightness(&Brightness, 47);
+#ifdef MONITOR_PWM_PCH_CTL1
+    MonitorPwmBacklight.Owner = &Brightness;
+#endif
     SetRegisters(0x80000000UL, 0x1D4C0EA6UL);
     SetStatus = STATUS_ACCESS_DENIED;
     Changed = TRUE;
@@ -371,15 +431,11 @@ static VOID CheckExistingPathWithPwmDisabled(VOID)
     NTSTATUS Status;
 
     SetRegisters(0x00000000UL, 0x1D4C1D4CUL);
-#ifdef MONITOR_PWM_PCH_CTL1
-    ProbePwm(0);
-    HOST_CHECK(!MonitorPwmBacklight.Enable);
-    HOST_CHECK(PciCalls == 0 && MapCount == 0 && PwmReads == 0 && PwmWrites == 0);
-#endif
-
     InitBrightness(&Brightness, 40);
 #ifdef MONITOR_PWM_PCH_CTL1
+    ResetPwmState(0);
     MonitorPwmStart(&Brightness);
+    HOST_CHECK(!MonitorPwmBacklight.Enable);
     HOST_CHECK(PciCalls == 0 && MapCount == 0 && PwmReads == 0 && PwmWrites == 0);
 #endif
     Status = Apply(&Brightness, 47, &Changed);
@@ -406,6 +462,7 @@ int main(void)
 #ifdef MONITOR_PWM_PCH_CTL1
     CheckStopAndRestart();
     CheckUnrelatedStopKeepsPwm();
+    CheckSecondPanelDoesNotWritePwm();
 #endif
     CheckExistingPathWithPwmDisabled();
     return HOST_CHECK_DONE();
