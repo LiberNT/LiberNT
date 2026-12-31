@@ -31,6 +31,9 @@ IDR_MYDOCS REGISTRY "res/mydocs.rgs"
 #ifdef LANGUAGE_JA_JP
     #include "lang/ja-JP.rc"
 #endif
+#ifdef LANGUAGE_HY_AM
+    #include "lang/hy-AM.rc"
+#endif
 #ifdef LANGUAGE_PL_PL
     #include "lang/pl-PL.rc"
 #endif
