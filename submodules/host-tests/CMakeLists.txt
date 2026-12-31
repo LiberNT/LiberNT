@@ -17,6 +17,7 @@ if(BUILD_TESTING)
     add_subdirectory(tcpip)
 endif()
 
+option(HOST_TEST_IMAGELIST "Build native image-list teardown ordering tests" ON)
 option(HOST_TEST_MMCC "Build native memory-manager and cache-manager tests" ON)
 option(HOST_TEST_KE "Build native kernel executive tests" ON)
 option(HOST_TEST_NTDLL "Build native NT loader and runtime tests" ON)
@@ -98,6 +99,10 @@ option(HOST_TEST_SYSTEMSETTINGS "Build native Settings UI tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_DHCPCSVC)
     add_subdirectory(dhcpcsvc)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_IMAGELIST)
+    add_subdirectory(imagelist)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_NLASVC)
