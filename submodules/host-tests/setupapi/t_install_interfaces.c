@@ -287,6 +287,18 @@ int main(void)
     static const struct InfLine NoClass[] = { { OWN, L"AddInterface", { NULL } }, { 0 } };
     static const struct InfLine LongClass[] = { { OWN, L"AddInterface", { FIRST L"0" } }, { 0 } };
     static const struct InfLine Flagged[] = { { OWN, L"AddInterface", { FIRST, L"wave", L"Wave.Section", L"1" } }, { 0 } };
+    static const struct InfLine LateFlagged[] =
+    {
+        { OWN, L"AddInterface", { FIRST, L"wave" } },
+        { OWN, L"AddInterface", { SECOND, L"wave", L"Wave.Section", L"1" } },
+        { 0 }
+    };
+    static const struct InfLine NoFlags[] =
+    {
+        { OWN, L"AddInterface", { FIRST, L"wave", NULL, L"0" } },
+        { OWN, L"AddInterface", { SECOND, L"wave", NULL, L"0" } },
+        { 0 }
+    };
     static const struct InfLine Failing[] =
     {
         { OWN, L"AddInterface", { FIRST, L"wave", L"Failing" } },
@@ -334,6 +346,8 @@ int main(void)
     CheckLines("long class", LongClass, FALSE, ERROR_BAD_INTERFACE_INSTALLSECT, "");
     CheckLines("broken class after a good line", LateBroken, FALSE, ERROR_BAD_INTERFACE_INSTALLSECT, "");
     CheckLines("flags", Flagged, FALSE, ERROR_INVALID_FLAGS, "");
+    CheckLines("flags after a good line", LateFlagged, FALSE, ERROR_INVALID_FLAGS, "first:wave ");
+    CheckLines("no flags", NoFlags, TRUE, NO_ERROR, "first:wave second:wave ");
     CheckLines("failing section", Failing, FALSE, ERROR_BADKEY, "first:wave section:Failing ");
     return HOST_CHECK_DONE();
 }

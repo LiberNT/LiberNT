@@ -66,40 +66,44 @@ SETUP_IsSameLink(
 
 BOOL
 CreateDeviceInterface(
-    IN struct DeviceInfo *deviceInfo,
-    IN LPCWSTR SymbolicLink,
-    IN LPCGUID pInterfaceGuid,
-    OUT struct DeviceInterface **pDeviceInterface)
+    struct DeviceInfo *Device,
+    PCWSTR Link,
+    CONST GUID *InterfaceGuid,
+    struct DeviceInterface **Created)
 {
-    SIZE_T LinkSize = (wcslen(SymbolicLink) + 1) * sizeof(WCHAR);
+    SIZE_T LinkSize = (wcslen(Link) + 1) * sizeof(WCHAR);
     struct DeviceInterface *Interface;
 
     Interface = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY,
                           FIELD_OFFSET(struct DeviceInterface, SymbolicLink) + LinkSize);
-    *pDeviceInterface = Interface;
-    if (!Interface)
+    *Created = Interface;
+    if (Interface)
+    {
+        Interface->DeviceInfo = Device;
+        Interface->InterfaceClassGuid = *InterfaceGuid;
+        memcpy(Interface->SymbolicLink, Link, LinkSize);
+    }
+    else
     {
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-        return FALSE;
     }
-    Interface->DeviceInfo = deviceInfo;
-    Interface->InterfaceClassGuid = *pInterfaceGuid;
-    memcpy(Interface->SymbolicLink, SymbolicLink, LinkSize);
-    return TRUE;
+    return Interface != NULL;
 }
 
 BOOL
 DestroyDeviceInterface(
-    struct DeviceInterface *deviceInterface)
+    struct DeviceInterface *Interface)
 {
-    return HeapFree(GetProcessHeap(), 0, deviceInterface);
+    HANDLE Heap = GetProcessHeap();
+
+    return HeapFree(Heap, 0, Interface);
 }
 
 LPWSTR
 CreateSymbolicLink(
-    IN LPGUID InterfaceGuid,
-    IN LPCWSTR ReferenceString,
-    IN struct DeviceInfo *devInfo)
+    LPGUID InterfaceGuid,
+    PCWSTR ReferenceString,
+    struct DeviceInfo *Device)
 {
     WCHAR GuidString[MAX_GUID_STRING_LEN];
     BOOL HasReference = ReferenceString && *ReferenceString;
@@ -108,7 +112,7 @@ CreateSymbolicLink(
 
     if (pSetupStringFromGuid(InterfaceGuid, GuidString, ARRAYSIZE(GuidString)) != ERROR_SUCCESS)
         return NULL;
-    Length = LINK_PREFIX_LENGTH + wcslen(devInfo->instanceId) + 1 + wcslen(GuidString) + 1;
+    Length = LINK_PREFIX_LENGTH + wcslen(Device->instanceId) + 1 + wcslen(GuidString) + 1;
     if (HasReference)
         Length += 1 + wcslen(ReferenceString);
     Link = HeapAlloc(GetProcessHeap(), 0, Length * sizeof(WCHAR));
@@ -116,7 +120,7 @@ CreateSymbolicLink(
         return NULL;
 
     wcscpy(Link, L"\\\\?\\");
-    wcscat(Link, devInfo->instanceId);
+    wcscat(Link, Device->instanceId);
     for (Current = Link + LINK_PREFIX_LENGTH; *Current; Current++)
     {
         if (*Current == L'\\')
@@ -368,20 +372,20 @@ SETUP_AddDevice(
 
 LONG
 SETUP_CreateInterfaceList(
-    struct DeviceInfoSet *list,
-    PCWSTR MachineName,
+    struct DeviceInfoSet *Set,
+    PCWSTR Machine,
     CONST GUID *InterfaceGuid,
-    PCWSTR DeviceInstanceW,
-    BOOL OnlyPresentInterfaces)
+    PCWSTR WantedInstance,
+    BOOL OnlyPresent)
 {
-    PLIST_ENTRY Last = list->ListHead.Blink;
+    PLIST_ENTRY Last = Set->ListHead.Blink;
     WCHAR Name[MAX_PATH];
     DWORD Index, Length;
     HKEY InterfaceKey;
     PWSTR Present;
     LONG Error;
 
-    InterfaceKey = SetupDiOpenClassRegKeyExW(InterfaceGuid, KEY_ENUMERATE_SUB_KEYS, DIOCR_INTERFACE, MachineName, NULL);
+    InterfaceKey = SetupDiOpenClassRegKeyExW(InterfaceGuid, KEY_ENUMERATE_SUB_KEYS, DIOCR_INTERFACE, Machine, NULL);
     if (InterfaceKey == INVALID_HANDLE_VALUE)
         return ERROR_SUCCESS;
 
@@ -394,15 +398,15 @@ SETUP_CreateInterfaceList(
             break;
         if (Name[0] != L'#')
             continue;
-        Error = SETUP_AddDevice(list, InterfaceKey, Name, InterfaceGuid, DeviceInstanceW, Present, OnlyPresentInterfaces);
+        Error = SETUP_AddDevice(Set, InterfaceKey, Name, InterfaceGuid, WantedInstance, Present, OnlyPresent);
         if (Error != ERROR_SUCCESS)
             break;
     }
     if (Error == ERROR_NO_MORE_ITEMS)
     {
         Error = ERROR_SUCCESS;
-        if (OnlyPresentInterfaces && (!MachineName || !*MachineName))
-            SETUP_OrderPresentDevices(list, Last, InterfaceGuid, Present);
+        if (OnlyPresent && (!Machine || !*Machine))
+            SETUP_OrderPresentDevices(Set, Last, InterfaceGuid, Present);
     }
     HeapFree(GetProcessHeap(), 0, Present);
     RegCloseKey(InterfaceKey);
@@ -558,8 +562,8 @@ SETUP_AppendIncludedInfs(
 
 BOOL WINAPI
 SetupDiInstallDeviceInterfaces(
-    IN HDEVINFO DeviceInfoSet,
-    IN PSP_DEVINFO_DATA DeviceInfoData)
+    HDEVINFO DeviceInfoSet,
+    PSP_DEVINFO_DATA DeviceInfoData)
 {
     struct DeviceInfoSet *Set = DeviceInfoSet;
     SP_DEVINSTALL_PARAMS_W Params = { sizeof(Params) };
