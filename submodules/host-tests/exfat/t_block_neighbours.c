@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A single sector written to an exFAT volume leaves the other sectors of its block as they were written
+ * PURPOSE:     Sectors of an exFAT volume keep what was written next to a single sector, and a cut file loses its data
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -29,6 +29,9 @@ static ULONG Sizes[FILES];
 static ULONG Seed = 1;
 static ULONG Cluster;
 
+/* How many bytes of the file its section holds, written through a view and not cached */
+static ULONG InMemory;
+
 NTSTATUS IofCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
     PIO_STACK_LOCATION Stack;
@@ -55,6 +58,16 @@ NTSTATUS IofCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 BOOLEAN NTAPI MmCanFileBeTruncated(PSECTION_OBJECT_POINTERS SectionPointer, PLARGE_INTEGER NewFileSize)
 {
     return TRUE;
+}
+
+VOID NTAPI CcFlushCache(PSECTION_OBJECT_POINTERS SectionObjectPointer, PLARGE_INTEGER FileOffset, ULONG Length, PIO_STATUS_BLOCK IoStatus)
+{
+    IoStatus->Status = STATUS_SUCCESS;
+}
+
+VOID NTAPI CcSetFileSizes(PFILE_OBJECT FileObject, PCC_FILE_SIZES FileSizes)
+{
+    InMemory = (ULONG)min(InMemory, FileSizes->FileSize.QuadPart);
 }
 
 VOID NTAPI FsRtlInitializeFileLock(PFILE_LOCK FileLock, PCOMPLETE_LOCK_IRP_ROUTINE CompleteLockIrpRoutine, PUNLOCK_ROUTINE UnlockRoutine)
@@ -228,8 +241,13 @@ static VOID CutAndGrow(ULONG Kept)
 
     RtlFillMemory(Data, FILE_BYTES, 'D');
     Write(File, 0, FILE_BYTES);
+    File->SectionObjectPointers.DataSectionObject = File;
+    InMemory = FILE_BYTES;
     SetEnd(File, Kept);
     SetEnd(File, FILE_BYTES);
+    HOST_CHECK_MSG(InMemory == Kept, "clusters of %u, cut at 0x%X: 0x%X bytes are in memory", (unsigned)Cluster, (unsigned)Kept,
+                   (unsigned)InMemory);
+    File->SectionObjectPointers.DataSectionObject = NULL;
     RtlZeroMemory(&Data[Kept], FILE_BYTES - Kept);
     Check(File, Data, FILE_BYTES, 0x10000, "cut at", Kept);
     Remount(&File, 1);
