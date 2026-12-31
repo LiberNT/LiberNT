@@ -9,7 +9,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "dll/win32/kernel32/client/file/copy.c"
+#undef RtlGetProcessHeap
+#define RtlGetProcessHeap() NULL
+#include "dll/win32/kernel32/client/file/copyrestart.c"
+#include "dll/win32/kernel32/client/file/copying.c"
 #include <hostcheck.h>
 
 #define BLOCK 0x10000
@@ -118,13 +121,19 @@ BOOL WINAPI SetFileAttributesW(LPCWSTR Name, DWORD Attributes)
     return TRUE;
 }
 
-BOOL WINAPI DeleteFileW(LPCWSTR Name)
+PVOID NTAPI RtlAllocateHeap(PVOID Heap, ULONG Flags, SIZE_T Size) { return calloc(1, Size); }
+LOGICAL NTAPI RtlFreeHeap(PVOID Heap, ULONG Flags, PVOID Block) { free(Block); return TRUE; }
+NTSTATUS NTAPI NtWaitForSingleObject(HANDLE Handle, BOOLEAN Alertable, PLARGE_INTEGER Timeout) { return STATUS_SUCCESS; }
+NTSTATUS BasepReadReparsePoint(HANDLE Handle, PREPARSE_DATA_BUFFER *Data) { return STATUS_NOT_A_REPARSE_POINT; }
+NTSTATUS BasepWriteReparsePoint(HANDLE Handle, PREPARSE_DATA_BUFFER Data) { return STATUS_NOT_A_REPARSE_POINT; }
+
+NTSTATUS BasepDeleteByHandle(HANDLE Handle)
 {
-    HOST_CHECK(wcscmp(Name, L"target") == 0 && Target.Exists);
+    HOST_CHECK(((OPENED *)Handle)->Of == &Target && Target.Exists);
     EmptyTarget();
     Target.Exists = FALSE;
     Deletes++;
-    return TRUE;
+    return STATUS_SUCCESS;
 }
 
 HANDLE WINAPI CreateFileW(LPCWSTR Name, DWORD Access, DWORD Share, LPSECURITY_ATTRIBUTES Security, DWORD Disposition,
@@ -226,6 +235,8 @@ NTSTATUS NTAPI NtQueryVolumeInformationFile(HANDLE Handle, PIO_STATUS_BLOCK Iosb
         ((PFILE_FS_SIZE_INFORMATION)Buffer)->BytesPerSector = Sector;
         return STATUS_SUCCESS;
     }
+    if (Class == FileFsAttributeInformation)
+        return STATUS_SUCCESS;
     HOST_CHECK(Class == FileFsDeviceInformation);
     ((PFILE_FS_DEVICE_INFORMATION)Buffer)->DeviceType = FILE_DEVICE_DISK;
     ((PFILE_FS_DEVICE_INFORMATION)Buffer)->Characteristics = ((OPENED *)Handle)->Of->Remote ? FILE_REMOTE_DEVICE : 0;
@@ -572,6 +583,10 @@ static VOID TestExisting(VOID)
     CheckWhole("continued with FAIL_IF_EXISTS");
     HOST_CHECK(!Copy(R | COPY_FILE_FAIL_IF_EXISTS, NOTHING, 0) && LastError == ERROR_ALREADY_EXISTS);
     CheckWhole("finished with FAIL_IF_EXISTS");
+
+    Start(0x7ffff, FALSE, TRUE);
+    HOST_CHECK(Copy(R, NOTHING, 0));
+    HOST_CHECK(!Copy(R | COPY_FILE_FAIL_IF_EXISTS, NOTHING, 0) && LastError == ERROR_FILE_EXISTS);
 
     Start(SIZE, FALSE, TRUE);
     Source.Attributes |= FILE_ATTRIBUTE_READONLY;

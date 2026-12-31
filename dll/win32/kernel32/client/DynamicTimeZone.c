@@ -8,12 +8,7 @@
 #include "k32_api.h"
 #include <ndk/cmfuncs.h>
 #include <ntstrsafe.h>
-
-#ifndef REG_SZ
-#define REG_SZ     1
-#define REG_BINARY 3
-#define REG_DWORD  4
-#endif
+#include <winreg.h>
 
 typedef struct _K32_REG_TZI_FORMAT
 {
@@ -43,8 +38,10 @@ K32QueryValue(
     Status = NtQueryValueKey(Key, &ValueName, KeyValuePartialInformation, Information, sizeof(ValueBuffer), &ResultLength);
     if (!NT_SUCCESS(Status))
         return Status;
-    if (Information->Type != Type || Information->DataLength > Size)
+    if (Type != REG_NONE && Information->Type != Type)
         return STATUS_OBJECT_TYPE_MISMATCH;
+    if (Information->DataLength > Size)
+        return STATUS_BUFFER_OVERFLOW;
 
     RtlZeroMemory(Buffer, Size);
     RtlCopyMemory(Buffer, Information->Data, Information->DataLength);
@@ -132,6 +129,71 @@ GetDynamicTimeZoneInformation(
     return Result;
 }
 
+/* The names of a zone come from its resource strings, or are the values themselves when their file is missing */
+static
+LONG
+K32QueryZoneName(
+    _In_ HANDLE Key,
+    _In_ PCWSTR ValueName,
+    _Out_writes_z_(Length) PWSTR Name,
+    _In_ DWORD Length)
+{
+    WCHAR Value[MAX_PATH], SystemDirectory[MAX_PATH];
+    PCWSTR BaseDirectory = NULL;
+    DWORD Size = 0;
+    NTSTATUS Status;
+    LONG Error;
+
+    Status = K32QueryValue(Key, ValueName, REG_NONE, Value, sizeof(Value) - sizeof(WCHAR));
+    if (!NT_SUCCESS(Status))
+        return RtlNtStatusToDosError(Status);
+    Value[RTL_NUMBER_OF(Value) - 1] = UNICODE_NULL;
+
+    if (Value[0] == L'@')
+    {
+        if (!wcschr(Value, L'\\') && GetSystemDirectoryW(SystemDirectory, RTL_NUMBER_OF(SystemDirectory)))
+            BaseDirectory = SystemDirectory;
+        Error = RegLoadMUIStringW(Key, ValueName, Name, Length * sizeof(WCHAR), &Size, 0, BaseDirectory);
+        if (Error == ERROR_SUCCESS)
+            return ERROR_SUCCESS;
+        Name[0] = UNICODE_NULL;
+        SetLastError(Error);
+        if (Error == ERROR_RESOURCE_NAME_NOT_FOUND)
+            return ERROR_SUCCESS;
+    }
+    return NT_SUCCESS(RtlStringCchCopyW(Name, Length, Value)) ? ERROR_SUCCESS : ERROR_MORE_DATA;
+}
+
+/* A year outside the range of the yearly rules has the rules of the nearest one in it */
+static
+BOOL
+K32QueryRulesOfYear(
+    _In_ HANDLE Key,
+    _In_ USHORT Year,
+    _Out_ PK32_REG_TZI_FORMAT Data)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"Dynamic DST");
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    ULONG First, Last;
+    WCHAR YearName[16];
+    HANDLE DynamicKey;
+    NTSTATUS Status;
+
+    InitializeObjectAttributes(&ObjectAttributes, &Name, OBJ_CASE_INSENSITIVE, Key, NULL);
+    if (!NT_SUCCESS(NtOpenKey(&DynamicKey, KEY_QUERY_VALUE, &ObjectAttributes)))
+        return FALSE;
+
+    Status = K32QueryValue(DynamicKey, L"FirstEntry", REG_DWORD, &First, sizeof(First));
+    if (NT_SUCCESS(Status))
+        Status = K32QueryValue(DynamicKey, L"LastEntry", REG_DWORD, &Last, sizeof(Last));
+    if (NT_SUCCESS(Status))
+        Status = RtlStringCchPrintfW(YearName, RTL_NUMBER_OF(YearName), L"%lu", Year > Last ? Last : max(Year, First));
+    if (NT_SUCCESS(Status))
+        Status = K32QueryValue(DynamicKey, YearName, REG_NONE, Data, sizeof(*Data));
+    NtClose(DynamicKey);
+    return NT_SUCCESS(Status);
+}
+
 BOOL
 WINAPI
 GetTimeZoneInformationForYear(
@@ -139,26 +201,29 @@ GetTimeZoneInformationForYear(
     _In_opt_ PDYNAMIC_TIME_ZONE_INFORMATION pdtzi,
     _Out_ LPTIME_ZONE_INFORMATION ptzi)
 {
-    DYNAMIC_TIME_ZONE_INFORMATION DynamicTimeZoneInformation;
+    DYNAMIC_TIME_ZONE_INFORMATION Current;
+    TIME_ZONE_INFORMATION Zone;
     K32_REG_TZI_FORMAT Data;
-    WCHAR Year[16];
-    HANDLE Key;
-    HANDLE DynamicKey = NULL;
-    UNICODE_STRING DynamicName = RTL_CONSTANT_STRING(L"Dynamic DST");
-    OBJECT_ATTRIBUTES ObjectAttributes;
     NTSTATUS Status;
+    HANDLE Key;
+    LONG Error;
 
     if (!ptzi)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-
     if (!pdtzi)
     {
-        if (GetDynamicTimeZoneInformation(&DynamicTimeZoneInformation) == TIME_ZONE_ID_INVALID)
+        if (GetDynamicTimeZoneInformation(&Current) == TIME_ZONE_ID_INVALID)
             return FALSE;
-        pdtzi = &DynamicTimeZoneInformation;
+        pdtzi = &Current;
+    }
+    if (!pdtzi->TimeZoneKeyName[0] ||
+        wcsnlen(pdtzi->TimeZoneKeyName, RTL_NUMBER_OF(pdtzi->TimeZoneKeyName)) == RTL_NUMBER_OF(pdtzi->TimeZoneKeyName))
+    {
+        SetLastError(ERROR_FILE_NOT_FOUND);
+        return FALSE;
     }
 
     Status = K32OpenTimeZoneKey(pdtzi->TimeZoneKeyName, &Key);
@@ -168,38 +233,29 @@ GetTimeZoneInformationForYear(
         return FALSE;
     }
 
-    RtlZeroMemory(ptzi, sizeof(*ptzi));
-    if (!NT_SUCCESS(K32QueryValue(Key, L"Std", REG_SZ, ptzi->StandardName, sizeof(ptzi->StandardName))))
-        RtlCopyMemory(ptzi->StandardName, pdtzi->StandardName, sizeof(ptzi->StandardName));
-    if (!NT_SUCCESS(K32QueryValue(Key, L"Dlt", REG_SZ, ptzi->DaylightName, sizeof(ptzi->DaylightName))))
-        RtlCopyMemory(ptzi->DaylightName, pdtzi->DaylightName, sizeof(ptzi->DaylightName));
-
-    Status = STATUS_OBJECT_NAME_NOT_FOUND;
-    if (!pdtzi->DynamicDaylightTimeDisabled)
+    RtlZeroMemory(&Zone, sizeof(Zone));
+    Error = K32QueryZoneName(Key, L"MUI_Std", Zone.StandardName, RTL_NUMBER_OF(Zone.StandardName));
+    if (Error == ERROR_SUCCESS)
+        Error = K32QueryZoneName(Key, L"MUI_Dlt", Zone.DaylightName, RTL_NUMBER_OF(Zone.DaylightName));
+    if (Error == ERROR_SUCCESS && (pdtzi->DynamicDaylightTimeDisabled || !K32QueryRulesOfYear(Key, wYear, &Data)))
     {
-        InitializeObjectAttributes(&ObjectAttributes, &DynamicName, OBJ_CASE_INSENSITIVE, Key, NULL);
-        if (NT_SUCCESS(NtOpenKey(&DynamicKey, KEY_QUERY_VALUE, &ObjectAttributes)))
-        {
-            if (NT_SUCCESS(RtlStringCchPrintfW(Year, RTL_NUMBER_OF(Year), L"%u", wYear)))
-                Status = K32QueryValue(DynamicKey, Year, REG_BINARY, &Data, sizeof(Data));
-            NtClose(DynamicKey);
-        }
+        Status = K32QueryValue(Key, L"TZI", REG_NONE, &Data, sizeof(Data));
+        if (!NT_SUCCESS(Status))
+            Error = RtlNtStatusToDosError(Status);
     }
-
-    if (!NT_SUCCESS(Status))
-        Status = K32QueryValue(Key, L"TZI", REG_BINARY, &Data, sizeof(Data));
     NtClose(Key);
-    if (!NT_SUCCESS(Status))
+    if (Error != ERROR_SUCCESS)
     {
-        BaseSetLastNTError(Status);
+        SetLastError(Error);
         return FALSE;
     }
 
-    ptzi->Bias = Data.Bias;
-    ptzi->StandardBias = Data.StandardBias;
-    ptzi->DaylightBias = Data.DaylightBias;
-    ptzi->StandardDate = Data.StandardDate;
-    ptzi->DaylightDate = Data.DaylightDate;
+    Zone.Bias = Data.Bias;
+    Zone.StandardBias = Data.StandardBias;
+    Zone.DaylightBias = Data.DaylightBias;
+    Zone.StandardDate = Data.StandardDate;
+    Zone.DaylightDate = Data.DaylightDate;
+    *ptzi = Zone;
     return TRUE;
 }
 

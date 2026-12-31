@@ -1,985 +1,456 @@
 /*
- * PROJECT:         ReactOS Win32 Base API
- * LICENSE:         GPL - See COPYING in the top level directory
- * FILE:            dll/win32/kernel32/client/debugger.c
- * PURPOSE:         Wrappers for the NT Debug Implementation
- * PROGRAMMERS:     Alex Ionescu (alex.ionescu@reactos.org)
+ * PROJECT:     LiberNT Win32 Base API
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Debugging a process and sending text to a debugger
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-/* INCLUDES *****************************************************************/
-
 #include <k32.h>
-
 #include <ndk/dbgkfuncs.h>
 
 #define NDEBUG
 #include <debug.h>
 
-typedef struct _DBGSS_THREAD_DATA
+/* A debugger owns the handles its create events carry until it continues the matching exit event */
+typedef struct _BASEP_DEBUG_HANDLES
 {
-    struct _DBGSS_THREAD_DATA *Next;
-    HANDLE ThreadHandle;
-    HANDLE ProcessHandle;
-    DWORD ProcessId;
-    DWORD ThreadId;
-    BOOLEAN HandleMarked;
-} DBGSS_THREAD_DATA, *PDBGSS_THREAD_DATA;
-
-#define DbgSsSetThreadData(d) \
-    NtCurrentTeb()->DbgSsReserved[0] = d
-
-#define DbgSsGetThreadData() \
-    ((PDBGSS_THREAD_DATA)NtCurrentTeb()->DbgSsReserved[0])
-
-/* PRIVATE FUNCTIONS *********************************************************/
-
-static HANDLE
-K32CreateDBMonMutex(VOID)
-{
-    static SID_IDENTIFIER_AUTHORITY siaNTAuth = {SECURITY_NT_AUTHORITY};
-    static SID_IDENTIFIER_AUTHORITY siaWorldAuth = {SECURITY_WORLD_SID_AUTHORITY};
-    HANDLE hMutex;
-    NTSTATUS Status;
-
-    /* SIDs to be used in the DACL */
-    PSID psidSystem = NULL;
-    PSID psidAdministrators = NULL;
-    PSID psidEveryone = NULL;
-
-    /* Buffer for the DACL */
-    PVOID pDaclBuf = NULL;
-
-    /* Minimum size of the DACL: an ACL descriptor and three ACCESS_ALLOWED_ACE
-     * headers. We will add the size of SIDs when they are known. */
-    SIZE_T nDaclBufSize =
-        sizeof(ACL) + 3 * FIELD_OFFSET(ACCESS_ALLOWED_ACE, SidStart);
-
-    /* Security descriptor and attributes of the mutex */
-    SECURITY_DESCRIPTOR sdMutexSecurity;
-    SECURITY_ATTRIBUTES saMutexAttribs = {sizeof(saMutexAttribs),
-                                          &sdMutexSecurity,
-                                          TRUE};
-
-    /* Try to open the mutex */
-    hMutex = OpenMutexW(SYNCHRONIZE | READ_CONTROL | MUTANT_QUERY_STATE,
-                        TRUE,
-                        L"DBWinMutex");
-    if (hMutex != NULL)
-    {
-        /* Success */
-        return hMutex;
-    }
-    /* Error other than the mutex not being found */
-    else if (GetLastError() != ERROR_FILE_NOT_FOUND)
-    {
-        /* Failure */
-        return NULL;
-    }
-
-    /* If the mutex does not exist, set up its security, then create it */
-
-    /* Allocate the NT AUTHORITY\SYSTEM SID */
-    Status = RtlAllocateAndInitializeSid(&siaNTAuth,
-                                         1,
-                                         SECURITY_LOCAL_SYSTEM_RID,
-                                         0, 0, 0, 0, 0, 0, 0,
-                                         &psidSystem);
-    if (!NT_SUCCESS(Status))
-        goto Cleanup;
-
-    /* Allocate the BUILTIN\Administrators SID */
-    Status = RtlAllocateAndInitializeSid(&siaNTAuth,
-                                         2,
-                                         SECURITY_BUILTIN_DOMAIN_RID,
-                                         DOMAIN_ALIAS_RID_ADMINS,
-                                         0, 0, 0, 0, 0, 0,
-                                         &psidAdministrators);
-    if (!NT_SUCCESS(Status))
-        goto Cleanup;
-
-    /* Allocate the Everyone SID */
-    Status = RtlAllocateAndInitializeSid(&siaWorldAuth,
-                                         1,
-                                         SECURITY_WORLD_RID,
-                                         0, 0, 0, 0, 0, 0, 0,
-                                         &psidEveryone);
-    if (!NT_SUCCESS(Status))
-        goto Cleanup;
-
-    /* Allocate space for the SIDs too */
-    nDaclBufSize += RtlLengthSid(psidSystem);
-    nDaclBufSize += RtlLengthSid(psidAdministrators);
-    nDaclBufSize += RtlLengthSid(psidEveryone);
-
-    /* Allocate the buffer for the DACL */
-    pDaclBuf = GlobalAlloc(GMEM_FIXED, nDaclBufSize);
-    if (pDaclBuf == NULL)
-        goto Cleanup;
-
-    /* Create the DACL */
-    Status = RtlCreateAcl(pDaclBuf, nDaclBufSize, ACL_REVISION);
-    if (!NT_SUCCESS(Status))
-        goto Cleanup;
-
-    /* Grant the minimum required access to Everyone */
-    Status = RtlAddAccessAllowedAce(pDaclBuf,
-                                    ACL_REVISION,
-                                    SYNCHRONIZE |
-                                    READ_CONTROL |
-                                    MUTANT_QUERY_STATE,
-                                    psidEveryone);
-    if (!NT_SUCCESS(Status))
-        goto Cleanup;
-
-    /* Grant full access to BUILTIN\Administrators */
-    Status = RtlAddAccessAllowedAce(pDaclBuf,
-                                    ACL_REVISION,
-                                    MUTANT_ALL_ACCESS,
-                                    psidAdministrators);
-    if (!NT_SUCCESS(Status))
-        goto Cleanup;
-
-    /* Grant full access to NT AUTHORITY\SYSTEM */
-    Status = RtlAddAccessAllowedAce(pDaclBuf,
-                                    ACL_REVISION,
-                                    MUTANT_ALL_ACCESS,
-                                    psidSystem);
-    if (!NT_SUCCESS(Status))
-        goto Cleanup;
-
-    /* Create the security descriptor */
-    Status = RtlCreateSecurityDescriptor(&sdMutexSecurity,
-                                         SECURITY_DESCRIPTOR_REVISION);
-    if (!NT_SUCCESS(Status))
-        goto Cleanup;
-
-    /* Set the descriptor's DACL to the created ACL */
-    Status = RtlSetDaclSecurityDescriptor(&sdMutexSecurity,
-                                          TRUE,
-                                          pDaclBuf,
-                                          FALSE);
-    if (!NT_SUCCESS(Status))
-        goto Cleanup;
-
-    /* Create the mutex */
-    hMutex = CreateMutexW(&saMutexAttribs, FALSE, L"DBWinMutex");
-
-Cleanup:
-    /* Free the buffers */
-    if (pDaclBuf) GlobalFree(pDaclBuf);
-    if (psidEveryone) RtlFreeSid(psidEveryone);
-    if (psidAdministrators) RtlFreeSid(psidAdministrators);
-    if (psidSystem) RtlFreeSid(psidSystem);
-
-    return hMutex;
-}
-
-VOID
-WINAPI
-SaveThreadHandle(IN DWORD dwProcessId,
-                 IN DWORD dwThreadId,
-                 IN HANDLE hThread)
-{
-    PDBGSS_THREAD_DATA ThreadData;
-
-    /* Allocate a thread structure */
-    ThreadData = RtlAllocateHeap(RtlGetProcessHeap(),
-                                 0,
-                                 sizeof(DBGSS_THREAD_DATA));
-    if (!ThreadData) return;
-
-    /* Fill it out */
-    ThreadData->ThreadHandle = hThread;
-    ThreadData->ProcessId = dwProcessId;
-    ThreadData->ThreadId = dwThreadId;
-    ThreadData->ProcessHandle = NULL;
-    ThreadData->HandleMarked = FALSE;
-
-    /* Link it */
-    ThreadData->Next = DbgSsGetThreadData();
-    DbgSsSetThreadData(ThreadData);
-}
-
-VOID
-WINAPI
-SaveProcessHandle(IN DWORD dwProcessId,
-                  IN HANDLE hProcess)
-{
-    PDBGSS_THREAD_DATA ThreadData;
-
-    /* Allocate a thread structure */
-    ThreadData = RtlAllocateHeap(RtlGetProcessHeap(),
-                                 0,
-                                 sizeof(DBGSS_THREAD_DATA));
-    if (!ThreadData) return;
-
-    /* Fill it out */
-    ThreadData->ProcessHandle = hProcess;
-    ThreadData->ProcessId = dwProcessId;
-    ThreadData->ThreadId = 0;
-    ThreadData->ThreadHandle = NULL;
-    ThreadData->HandleMarked = FALSE;
-
-    /* Link it */
-    ThreadData->Next = DbgSsGetThreadData();
-    DbgSsSetThreadData(ThreadData);
-}
-
-VOID
-WINAPI
-MarkThreadHandle(IN DWORD dwThreadId)
-{
-    PDBGSS_THREAD_DATA ThreadData;
-
-    /* Loop all thread data events */
-    for (ThreadData = DbgSsGetThreadData(); ThreadData; ThreadData = ThreadData->Next)
-    {
-        /* Check if this one matches */
-        if (ThreadData->ThreadId == dwThreadId)
-        {
-            /* Mark the structure and break out */
-            ThreadData->HandleMarked = TRUE;
-            break;
-        }
-    }
-}
-
-VOID
-WINAPI
-MarkProcessHandle(IN DWORD dwProcessId)
-{
-    PDBGSS_THREAD_DATA ThreadData;
-
-    /* Loop all thread data events */
-    for (ThreadData = DbgSsGetThreadData(); ThreadData; ThreadData = ThreadData->Next)
-    {
-        /* Check if this one matches */
-        if ((ThreadData->ProcessId == dwProcessId) && !(ThreadData->ThreadId))
-        {
-            /* Mark the structure and break out */
-            ThreadData->HandleMarked = TRUE;
-            break;
-        }
-    }
-}
-
-VOID
-WINAPI
-RemoveHandles(IN DWORD dwProcessId,
-              IN DWORD dwThreadId)
-{
-    PDBGSS_THREAD_DATA *ThreadData;
-    PDBGSS_THREAD_DATA ThisData;
-
-    /* Loop all thread data events */
-    ThreadData = (PDBGSS_THREAD_DATA*)NtCurrentTeb()->DbgSsReserved;
-    ThisData = *ThreadData;
-    while(ThisData)
-    {
-        /* Check if this one matches */
-        if ((ThisData->HandleMarked) &&
-            ((ThisData->ProcessId == dwProcessId) || (ThisData->ThreadId == dwThreadId)))
-        {
-            /* Close open handles */
-            if (ThisData->ThreadHandle) CloseHandle(ThisData->ThreadHandle);
-            if (ThisData->ProcessHandle) CloseHandle(ThisData->ProcessHandle);
-
-            /* Unlink the thread data */
-            *ThreadData = ThisData->Next;
-
-            /* Free it*/
-            RtlFreeHeap(RtlGetProcessHeap(), 0, ThisData);
-        }
-        else
-        {
-            /* Move to the next one */
-            ThreadData = &ThisData->Next;
-        }
-        ThisData = *ThreadData;
-    }
-}
-
-VOID
-WINAPI
-CloseAllProcessHandles(IN DWORD dwProcessId)
-{
-    PDBGSS_THREAD_DATA *ThreadData;
-    PDBGSS_THREAD_DATA ThisData;
-
-    /* Loop all thread data events */
-    ThreadData = (PDBGSS_THREAD_DATA*)NtCurrentTeb()->DbgSsReserved;
-    ThisData = *ThreadData;
-    while(ThisData)
-    {
-        /* Check if this one matches */
-        if (ThisData->ProcessId == dwProcessId)
-        {
-            /* Close open handles */
-            if (ThisData->ThreadHandle) CloseHandle(ThisData->ThreadHandle);
-            if (ThisData->ProcessHandle) CloseHandle(ThisData->ProcessHandle);
-
-            /* Unlink the thread data */
-            *ThreadData = ThisData->Next;
-
-            /* Free it*/
-            RtlFreeHeap(RtlGetProcessHeap(), 0, ThisData);
-        }
-        else
-        {
-            /* Move to the next one */
-            ThreadData = &ThisData->Next;
-        }
-        ThisData = *ThreadData;
-    }
-}
-
-HANDLE
-WINAPI
-ProcessIdToHandle(IN DWORD dwProcessId)
-{
-    NTSTATUS Status;
-    OBJECT_ATTRIBUTES ObjectAttributes;
-    HANDLE Handle;
+    struct _BASEP_DEBUG_HANDLES *Next;
     CLIENT_ID ClientId;
+    HANDLE Process;
+    HANDLE Thread;
+    BOOLEAN Exited;
+} BASEP_DEBUG_HANDLES, *PBASEP_DEBUG_HANDLES;
 
-    /* If we don't have a PID, look it up */
-    if (dwProcessId == MAXDWORD) dwProcessId = (DWORD_PTR)CsrGetProcessId();
-
-    /* Open a handle to the process */
-    ClientId.UniqueThread = NULL;
-    ClientId.UniqueProcess = UlongToHandle(dwProcessId);
-    InitializeObjectAttributes(&ObjectAttributes, NULL, 0, NULL, NULL);
-    Status = NtOpenProcess(&Handle,
-                           PROCESS_CREATE_THREAD | PROCESS_VM_OPERATION |
-                           PROCESS_VM_WRITE | PROCESS_VM_READ |
-                           PROCESS_SUSPEND_RESUME | PROCESS_QUERY_INFORMATION,
-                           &ObjectAttributes,
-                           &ClientId);
-    if (!NT_SUCCESS(Status))
-    {
-        /* Fail */
-        BaseSetLastNTError(Status);
-        return 0;
-    }
-
-    /* Return the handle */
-    return Handle;
+static PBASEP_DEBUG_HANDLES *
+BasepDebugHandleList(VOID)
+{
+    return (PBASEP_DEBUG_HANDLES *)&NtCurrentTeb()->DbgSsReserved[0];
 }
 
-/* PUBLIC FUNCTIONS **********************************************************/
-
-/*
- * @implemented
- */
-BOOL
-WINAPI
-CheckRemoteDebuggerPresent(IN HANDLE hProcess,
-                           OUT PBOOL pbDebuggerPresent)
+static VOID
+BasepRememberDebugHandles(
+    _In_ PCLIENT_ID ClientId,
+    _In_opt_ HANDLE Process,
+    _In_ HANDLE Thread)
 {
-    HANDLE DebugPort;
-    NTSTATUS Status;
+    PBASEP_DEBUG_HANDLES *List = BasepDebugHandleList();
+    PBASEP_DEBUG_HANDLES Entry = RtlAllocateHeap(RtlGetProcessHeap(), 0, sizeof(*Entry));
 
-    /* Make sure we have an output and process*/
-    if (!(pbDebuggerPresent) || !(hProcess))
+    if (!Entry)
+        return;
+    Entry->ClientId = *ClientId;
+    Entry->Process = Process;
+    Entry->Thread = Thread;
+    Entry->Exited = FALSE;
+    Entry->Next = *List;
+    *List = Entry;
+}
+
+static VOID
+BasepMarkDebugHandles(
+    _In_ PCLIENT_ID ClientId,
+    _In_ BOOLEAN WholeProcess)
+{
+    PBASEP_DEBUG_HANDLES Entry;
+
+    for (Entry = *BasepDebugHandleList(); Entry; Entry = Entry->Next)
     {
-        /* Fail */
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
+        if (Entry->ClientId.UniqueProcess == ClientId->UniqueProcess &&
+            (WholeProcess || Entry->ClientId.UniqueThread == ClientId->UniqueThread))
+        {
+            Entry->Exited = TRUE;
+        }
     }
+}
 
-    /* Check if the process has a debug object/port */
-    Status = NtQueryInformationProcess(hProcess,
-                                       ProcessDebugPort,
-                                       &DebugPort,
-                                       sizeof(DebugPort),
-                                       NULL);
+static VOID
+BasepCloseDebugHandles(
+    _In_opt_ HANDLE UniqueProcess,
+    _In_ BOOLEAN ExitedOnly)
+{
+    PBASEP_DEBUG_HANDLES *Link = BasepDebugHandleList();
+
+    while (*Link)
+    {
+        PBASEP_DEBUG_HANDLES Entry = *Link;
+
+        if (Entry->ClientId.UniqueProcess != UniqueProcess || (ExitedOnly && !Entry->Exited))
+        {
+            Link = &Entry->Next;
+            continue;
+        }
+        *Link = Entry->Next;
+        if (Entry->Thread)
+            NtClose(Entry->Thread);
+        if (Entry->Process)
+            NtClose(Entry->Process);
+        RtlFreeHeap(RtlGetProcessHeap(), 0, Entry);
+    }
+}
+
+static BOOL
+BasepDebugResult(
+    _In_ NTSTATUS Status)
+{
     if (NT_SUCCESS(Status))
-    {
-        /* Return the current state */
-        *pbDebuggerPresent = DebugPort != NULL;
         return TRUE;
-    }
-
-    /* Otherwise, fail */
     BaseSetLastNTError(Status);
     return FALSE;
 }
 
-/*
- * @implemented
- */
-BOOL
-WINAPI
-ContinueDebugEvent(IN DWORD dwProcessId,
-                   IN DWORD dwThreadId,
-                   IN DWORD dwContinueStatus)
+static HANDLE
+BasepOpenDebuggee(
+    _In_ DWORD ProcessId)
 {
-    CLIENT_ID ClientId;
-    NTSTATUS Status;
-
-    /* Set the Client ID */
-    ClientId.UniqueProcess = UlongToHandle(dwProcessId);
-    ClientId.UniqueThread = UlongToHandle(dwThreadId);
-
-    /* Continue debugging */
-    Status = DbgUiContinue(&ClientId, dwContinueStatus);
-    if (!NT_SUCCESS(Status))
-    {
-        /* Fail */
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
-
-    /* Remove the process/thread handles */
-    RemoveHandles(dwProcessId, dwThreadId);
-
-    /* Success */
-    return TRUE;
+    return OpenProcess(PROCESS_CREATE_THREAD | PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE |
+                       PROCESS_QUERY_INFORMATION | PROCESS_SUSPEND_RESUME, FALSE, ProcessId);
 }
 
-/*
- * @implemented
- */
-BOOL
-WINAPI
-DebugActiveProcess(IN DWORD dwProcessId)
-{
-    NTSTATUS Status, Status1;
-    HANDLE Handle;
-
-    /* Connect to the debugger */
-    Status = DbgUiConnectToDbg();
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
-
-    /* Get the process handle */
-    Handle = ProcessIdToHandle(dwProcessId);
-    if (!Handle) return FALSE;
-
-    /* Now debug the process */
-    Status = DbgUiDebugActiveProcess(Handle);
-
-    /* Close the handle since we're done */
-    Status1 = NtClose(Handle);
-    ASSERT(NT_SUCCESS(Status1));
-
-    /* Check if debugging worked */
-    if (!NT_SUCCESS(Status))
-    {
-        /* Fail */
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
-
-    /* Success */
-    return TRUE;
-}
-
-/*
- * @implemented
- */
-BOOL
-WINAPI
-DebugActiveProcessStop(IN DWORD dwProcessId)
-{
-    NTSTATUS Status, Status1;
-    HANDLE Handle;
-
-    /* Get the process handle */
-    Handle = ProcessIdToHandle(dwProcessId);
-    if (!Handle) return FALSE;
-
-    /* Close all the process handles */
-    CloseAllProcessHandles(dwProcessId);
-
-    /* Now stop debugging the process */
-    Status = DbgUiStopDebugging(Handle);
-    Status1 = NtClose(Handle);
-    ASSERT(NT_SUCCESS(Status1));
-
-    /* Check for failure */
-    if (!NT_SUCCESS(Status))
-    {
-        /* Fail */
-        SetLastError(ERROR_ACCESS_DENIED);
-        return FALSE;
-    }
-
-    /* Success */
-    return TRUE;
-}
-
-/*
- * @implemented
- */
-BOOL
-WINAPI
-DebugBreakProcess(IN HANDLE Process)
-{
-    NTSTATUS Status;
-
-    /* Send the breakin request */
-    Status = DbgUiIssueRemoteBreakin(Process);
-    if (!NT_SUCCESS(Status))
-    {
-        /* Failure */
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
-
-    /* Success */
-    return TRUE;
-}
-
-/*
- * @implemented
- */
-BOOL
-WINAPI
-DebugSetProcessKillOnExit(IN BOOL KillOnExit)
-{
-    HANDLE Handle;
-    NTSTATUS Status;
-    ULONG State;
-
-    /* Get the debug object */
-    Handle = DbgUiGetThreadDebugObject();
-    if (!Handle)
-    {
-        /* Fail */
-        BaseSetLastNTError(STATUS_INVALID_HANDLE);
-        return FALSE;
-    }
-
-    /* Now set the kill-on-exit state */
-    State = KillOnExit != 0;
-    Status = NtSetInformationDebugObject(Handle,
-                                         DebugObjectKillProcessOnExitInformation,
-                                         &State,
-                                         sizeof(State),
-                                         NULL);
-    if (!NT_SUCCESS(Status))
-    {
-        /* Fail */
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
-
-    /* Success */
-    return TRUE;
-}
-
-/*
- * @implemented
- */
 BOOL
 WINAPI
 IsDebuggerPresent(VOID)
 {
-    return (BOOL)NtCurrentPeb()->BeingDebugged;
+    return NtCurrentPeb()->BeingDebugged != FALSE;
 }
 
-/*
- * @implemented
- */
-static
 BOOL
-BasepWaitForDebugEvent(IN LPDEBUG_EVENT lpDebugEvent,
-                       IN DWORD dwMilliseconds,
-                       IN BOOLEAN UnicodeStrings)
+WINAPI
+CheckRemoteDebuggerPresent(HANDLE hProcess, PBOOL pbDebuggerPresent)
 {
-    LARGE_INTEGER WaitTime;
-    PLARGE_INTEGER Timeout;
-    DBGUI_WAIT_STATE_CHANGE WaitStateChange;
+    HANDLE Port;
     NTSTATUS Status;
 
-    /* Convert to NT Timeout */
-    Timeout = BaseFormatTimeOut(&WaitTime, dwMilliseconds);
+    if (!hProcess || !pbDebuggerPresent)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    Status = NtQueryInformationProcess(hProcess, ProcessDebugPort, &Port, sizeof(Port), NULL);
+    if (NT_SUCCESS(Status))
+        *pbDebuggerPresent = Port != NULL;
+    return BasepDebugResult(Status);
+}
 
-    /* Loop while we keep getting interrupted */
+BOOL
+WINAPI
+DebugActiveProcess(DWORD dwProcessId)
+{
+    HANDLE Process;
+    NTSTATUS Status;
+
+    if (!BasepDebugResult(DbgUiConnectToDbg()))
+        return FALSE;
+    Process = BasepOpenDebuggee(dwProcessId);
+    if (!Process)
+        return FALSE;
+    Status = DbgUiDebugActiveProcess(Process);
+    NtClose(Process);
+    return BasepDebugResult(Status);
+}
+
+BOOL
+WINAPI
+DebugActiveProcessStop(DWORD dwProcessId)
+{
+    HANDLE Process = BasepOpenDebuggee(dwProcessId);
+    NTSTATUS Status;
+
+    if (!Process)
+        return FALSE;
+    BasepCloseDebugHandles(UlongToHandle(dwProcessId), FALSE);
+    Status = DbgUiStopDebugging(Process);
+    NtClose(Process);
+    if (NT_SUCCESS(Status))
+        return TRUE;
+    SetLastError(ERROR_ACCESS_DENIED);
+    return FALSE;
+}
+
+BOOL
+WINAPI
+DebugBreakProcess(HANDLE Process)
+{
+    return BasepDebugResult(DbgUiIssueRemoteBreakin(Process));
+}
+
+BOOL
+WINAPI
+DebugSetProcessKillOnExit(BOOL KillOnExit)
+{
+    HANDLE Object = DbgUiGetThreadDebugObject();
+    ULONG Flags = KillOnExit ? DBGK_KILL_PROCESS_ON_EXIT : 0;
+
+    if (!Object)
+        return BasepDebugResult(STATUS_INVALID_HANDLE);
+    return BasepDebugResult(NtSetInformationDebugObject(Object, DebugObjectKillProcessOnExitInformation, &Flags, sizeof(Flags), NULL));
+}
+
+BOOL
+WINAPI
+ContinueDebugEvent(DWORD dwProcessId, DWORD dwThreadId, DWORD dwContinueStatus)
+{
+    CLIENT_ID ClientId = { UlongToHandle(dwProcessId), UlongToHandle(dwThreadId) };
+    NTSTATUS Status = DbgUiContinue(&ClientId, dwContinueStatus);
+
+    if (NT_SUCCESS(Status))
+        BasepCloseDebugHandles(ClientId.UniqueProcess, TRUE);
+    return BasepDebugResult(Status);
+}
+
+static BOOLEAN
+BasepIsWideDebugText(
+    _In_ PDBGUI_WAIT_STATE_CHANGE Change)
+{
+    return Change->NewState == DbgExceptionStateChange &&
+           Change->StateInfo.Exception.ExceptionRecord.ExceptionCode == DBG_PRINTEXCEPTION_WIDE_C &&
+           Change->StateInfo.Exception.ExceptionRecord.NumberParameters >= 2;
+}
+
+static BOOL
+BasepWaitForDebugEvent(
+    _Out_ LPDEBUG_EVENT Event,
+    _In_ DWORD Milliseconds,
+    _In_ BOOLEAN WideText)
+{
+    DBGUI_WAIT_STATE_CHANGE Change;
+    LARGE_INTEGER Timeout;
+    PLARGE_INTEGER TimeoutPointer = BaseFormatTimeOut(&Timeout, Milliseconds);
+    NTSTATUS Status;
+
     for (;;)
     {
-        /* Call the native API */
-        Status = DbgUiWaitStateChange(&WaitStateChange, Timeout);
-        if ((Status == STATUS_ALERTED) || (Status == STATUS_USER_APC))
-            continue;
+        do
+            Status = DbgUiWaitStateChange(&Change, TimeoutPointer);
+        while (Status == STATUS_ALERTED || Status == STATUS_USER_APC);
 
-        if (!UnicodeStrings &&
-            (Status == STATUS_SUCCESS) &&
-            (WaitStateChange.NewState == DbgExceptionStateChange) &&
-            (WaitStateChange.StateInfo.Exception.ExceptionRecord.ExceptionCode == DBG_PRINTEXCEPTION_WIDE_C) &&
-            (WaitStateChange.StateInfo.Exception.ExceptionRecord.NumberParameters >= 2))
+        if (Status == STATUS_TIMEOUT)
         {
-            DbgUiContinue(&WaitStateChange.AppClientId, DBG_EXCEPTION_NOT_HANDLED);
-            continue;
-        }
-
-        break;
-    }
-
-    /* Check if the wait failed */
-    if (!(NT_SUCCESS(Status)) || (Status == DBG_UNABLE_TO_PROVIDE_HANDLE))
-    {
-        /* Set the error code and quit */
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
-
-    /* Check if we timed out */
-    if (Status == STATUS_TIMEOUT)
-    {
-        /* Fail with a timeout error */
-        SetLastError(ERROR_SEM_TIMEOUT);
-        return FALSE;
-    }
-
-    /* Convert the structure */
-    Status = DbgUiConvertStateChangeStructure(&WaitStateChange, lpDebugEvent);
-    if (!NT_SUCCESS(Status))
-    {
-        /* Set the error code and quit */
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
-
-    /* Check what kind of event this was */
-    switch (lpDebugEvent->dwDebugEventCode)
-    {
-        /* New thread was created */
-        case CREATE_THREAD_DEBUG_EVENT:
-
-            /* Setup the thread data */
-            SaveThreadHandle(lpDebugEvent->dwProcessId,
-                             lpDebugEvent->dwThreadId,
-                             lpDebugEvent->u.CreateThread.hThread);
-            break;
-
-        /* New process was created */
-        case CREATE_PROCESS_DEBUG_EVENT:
-
-            /* Setup the process data */
-            SaveProcessHandle(lpDebugEvent->dwProcessId,
-                              lpDebugEvent->u.CreateProcessInfo.hProcess);
-
-            /* Setup the thread data */
-            SaveThreadHandle(lpDebugEvent->dwProcessId,
-                             lpDebugEvent->dwThreadId,
-                             lpDebugEvent->u.CreateProcessInfo.hThread);
-            break;
-
-        /* Process was exited */
-        case EXIT_PROCESS_DEBUG_EVENT:
-
-            /* Mark the thread data as such and fall through */
-            MarkProcessHandle(lpDebugEvent->dwProcessId);
-
-        /* Thread was exited */
-        case EXIT_THREAD_DEBUG_EVENT:
-
-            /* Mark the thread data */
-            MarkThreadHandle(lpDebugEvent->dwThreadId);
-            break;
-
-        /* Nothing to do */
-        case EXCEPTION_DEBUG_EVENT:
-        case LOAD_DLL_DEBUG_EVENT:
-        case UNLOAD_DLL_DEBUG_EVENT:
-        case OUTPUT_DEBUG_STRING_EVENT:
-        case RIP_EVENT:
-            break;
-
-        /* Fail anything else */
-        default:
+            SetLastError(ERROR_SEM_TIMEOUT);
             return FALSE;
+        }
+        if (!NT_SUCCESS(Status) || Status == DBG_UNABLE_TO_PROVIDE_HANDLE)
+            return BasepDebugResult(Status);
+
+        /* Unhandled, the wide text comes again as the narrow text this caller understands */
+        if (WideText || !BasepIsWideDebugText(&Change))
+            break;
+        DbgUiContinue(&Change.AppClientId, DBG_EXCEPTION_NOT_HANDLED);
     }
 
-    /* Return success */
+    Status = DbgUiConvertStateChangeStructure(&Change, Event);
+    if (!NT_SUCCESS(Status))
+        return BasepDebugResult(Status);
+
+    switch (Change.NewState)
+    {
+        case DbgCreateThreadStateChange:
+            BasepRememberDebugHandles(&Change.AppClientId, NULL, Change.StateInfo.CreateThread.HandleToThread);
+            break;
+
+        case DbgCreateProcessStateChange:
+            BasepRememberDebugHandles(&Change.AppClientId, Change.StateInfo.CreateProcessInfo.HandleToProcess,
+                                      Change.StateInfo.CreateProcessInfo.HandleToThread);
+            break;
+
+        case DbgExitThreadStateChange:
+            BasepMarkDebugHandles(&Change.AppClientId, FALSE);
+            break;
+
+        case DbgExitProcessStateChange:
+            BasepMarkDebugHandles(&Change.AppClientId, TRUE);
+            break;
+
+        default:
+            break;
+    }
     return TRUE;
 }
 
 BOOL
 WINAPI
-WaitForDebugEvent(IN LPDEBUG_EVENT lpDebugEvent,
-                  IN DWORD dwMilliseconds)
+WaitForDebugEvent(LPDEBUG_EVENT lpDebugEvent, DWORD dwMilliseconds)
 {
     return BasepWaitForDebugEvent(lpDebugEvent, dwMilliseconds, FALSE);
 }
 
 BOOL
 WINAPI
-WaitForDebugEventEx(IN LPDEBUG_EVENT lpDebugEvent,
-                    IN DWORD dwMilliseconds)
+WaitForDebugEventEx(LPDEBUG_EVENT lpDebugEvent, DWORD dwMilliseconds)
 {
     return BasepWaitForDebugEvent(lpDebugEvent, dwMilliseconds, TRUE);
 }
 
-/*
- * @implemented
- */
+/* The monitor protocol: a mutex keeps the senders apart, two events hand the shared page over and back */
+#define BASEP_MONITOR_SIZE 4096
+
+typedef struct _BASEP_MONITOR_PAGE
+{
+    DWORD ProcessId;
+    CHAR Text[BASEP_MONITOR_SIZE - sizeof(DWORD)];
+} BASEP_MONITOR_PAGE, *PBASEP_MONITOR_PAGE;
+
+C_ASSERT(sizeof(BASEP_MONITOR_PAGE) == BASEP_MONITOR_SIZE);
+
+static HANDLE BasepMonitorMutex;
+
+static HANDLE
+BasepOpenMonitorMutex(VOID)
+{
+    static SID_IDENTIFIER_AUTHORITY NtAuthority = { SECURITY_NT_AUTHORITY };
+    static SID_IDENTIFIER_AUTHORITY WorldAuthority = { SECURITY_WORLD_SID_AUTHORITY };
+    static const struct { UCHAR Count; ULONG Rid[2]; BOOLEAN World; ACCESS_MASK Access; } Rule[] =
+    {
+        { 1, { SECURITY_LOCAL_SYSTEM_RID }, FALSE, MUTEX_ALL_ACCESS },
+        { 2, { SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS }, FALSE, MUTEX_ALL_ACCESS },
+        { 1, { SECURITY_WORLD_RID }, TRUE, READ_CONTROL | SYNCHRONIZE | MUTEX_MODIFY_STATE },
+    };
+    ULONG_PTR AclBuffer[(sizeof(ACL) + 3 * (sizeof(ACCESS_ALLOWED_ACE) + SECURITY_MAX_SID_SIZE)) / sizeof(ULONG_PTR)];
+    ULONG_PTR SidBuffer[SECURITY_MAX_SID_SIZE / sizeof(ULONG_PTR) + 1];
+    SECURITY_DESCRIPTOR Descriptor;
+    SECURITY_ATTRIBUTES Attributes = { sizeof(Attributes), &Descriptor, FALSE };
+    HANDLE Mutex = ReadPointerAcquire(&BasepMonitorMutex), Existing;
+    PACL Acl = (PACL)AclBuffer;
+    NTSTATUS Status;
+    ULONG i, j;
+
+    if (Mutex)
+        return Mutex;
+
+    Status = RtlCreateSecurityDescriptor(&Descriptor, SECURITY_DESCRIPTOR_REVISION);
+    if (NT_SUCCESS(Status))
+        Status = RtlCreateAcl(Acl, sizeof(AclBuffer), ACL_REVISION);
+    for (i = 0; NT_SUCCESS(Status) && i < RTL_NUMBER_OF(Rule); i++)
+    {
+        Status = RtlInitializeSid((PSID)SidBuffer, Rule[i].World ? &WorldAuthority : &NtAuthority, Rule[i].Count);
+        for (j = 0; NT_SUCCESS(Status) && j < Rule[i].Count; j++)
+            *RtlSubAuthoritySid((PSID)SidBuffer, j) = Rule[i].Rid[j];
+        if (NT_SUCCESS(Status))
+            Status = RtlAddAccessAllowedAce(Acl, ACL_REVISION, Rule[i].Access, (PSID)SidBuffer);
+    }
+    if (NT_SUCCESS(Status))
+        Status = RtlSetDaclSecurityDescriptor(&Descriptor, TRUE, Acl, FALSE);
+    if (!NT_SUCCESS(Status))
+        return NULL;
+
+    Mutex = OpenMutexW(SYNCHRONIZE, FALSE, L"DBWinMutex");
+    if (!Mutex)
+        Mutex = CreateMutexW(&Attributes, FALSE, L"DBWinMutex");
+    if (!Mutex)
+        return NULL;
+    Existing = InterlockedCompareExchangePointer(&BasepMonitorMutex, Mutex, NULL);
+    if (!Existing)
+        return Mutex;
+    NtClose(Mutex);
+    return Existing;
+}
+
+static VOID
+BasepSendToMonitor(
+    _In_ PCSTR Text)
+{
+    HANDLE Mutex = BasepOpenMonitorMutex(), Section = NULL, Free = NULL, Ready = NULL;
+    PBASEP_MONITOR_PAGE Page = NULL;
+    SIZE_T Left = strlen(Text);
+
+    if (Mutex)
+    {
+        WaitForSingleObject(Mutex, INFINITE);
+        Section = OpenFileMappingW(FILE_MAP_WRITE, FALSE, L"DBWIN_BUFFER");
+        if (Section)
+        {
+            Page = MapViewOfFile(Section, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, 0);
+            Free = OpenEventW(SYNCHRONIZE, FALSE, L"DBWIN_BUFFER_READY");
+            Ready = OpenEventW(EVENT_MODIFY_STATE, FALSE, L"DBWIN_DATA_READY");
+        }
+    }
+
+    if (Page && Free && Ready)
+    {
+        do
+        {
+            SIZE_T Length = min(Left, sizeof(Page->Text) - 1);
+
+            if (WaitForSingleObject(Free, 10000) != WAIT_OBJECT_0)
+                break;
+            Page->ProcessId = GetCurrentProcessId();
+            RtlCopyMemory(Page->Text, Text, Length);
+            Page->Text[Length] = ANSI_NULL;
+            SetEvent(Ready);
+            Text += Length;
+            Left -= Length;
+        } while (Left);
+    }
+    else
+    {
+        DbgPrint("%s", Text);
+    }
+
+    if (Page)
+        UnmapViewOfFile(Page);
+    if (Section)
+        NtClose(Section);
+    if (Free)
+        NtClose(Free);
+    if (Ready)
+        NtClose(Ready);
+    if (Mutex)
+        ReleaseMutex(Mutex);
+}
+
 VOID
 WINAPI
-OutputDebugStringA(IN LPCSTR _OutputString)
+OutputDebugStringA(LPCSTR lpOutputString)
 {
+    PCSTR Text = lpOutputString ? lpOutputString : "";
     DWORD LastError = GetLastError();
+    ULONG_PTR Arguments[2] = { strlen(Text) + 1, (ULONG_PTR)Text };
 
     _SEH2_TRY
     {
-        ULONG_PTR a_nArgs[2];
-
-        a_nArgs[0] = (ULONG_PTR)(strlen(_OutputString) + 1);
-        a_nArgs[1] = (ULONG_PTR)_OutputString;
-
-        /* send the string to the user-mode debugger */
-        RaiseException(DBG_PRINTEXCEPTION_C, 0, 2, a_nArgs);
+        RaiseException(DBG_PRINTEXCEPTION_C, 0, RTL_NUMBER_OF(Arguments), Arguments);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
-        /* no user-mode debugger: try the systemwide debug message monitor, or the
-           kernel debugger as a last resort */
-
-        /* mutex used to synchronize invocations of OutputDebugString */
-        static HANDLE s_hDBMonMutex = NULL;
-        /* true if we already attempted to open/create the mutex */
-        static BOOL s_bDBMonMutexTriedOpen = FALSE;
-
-        /* local copy of the mutex handle */
-        volatile HANDLE hDBMonMutex = s_hDBMonMutex;
-        /* handle to the Section of the shared buffer */
-        volatile HANDLE hDBMonBuffer = NULL;
-
-        /* pointer to the mapped view of the shared buffer. It consist of the current
-           process id followed by the message string */
-        struct { DWORD ProcessId; CHAR Buffer[1]; } * pDBMonBuffer = NULL;
-
-        /* event: signaled by the debug message monitor when OutputDebugString can write
-           to the shared buffer */
-        volatile HANDLE hDBMonBufferReady = NULL;
-
-        /* event: to be signaled by OutputDebugString when it's done writing to the
-           shared buffer */
-        volatile HANDLE hDBMonDataReady = NULL;
-
-        /* mutex not opened, and no previous attempts to open/create it */
-        if (hDBMonMutex == NULL && !s_bDBMonMutexTriedOpen)
-        {
-            /* open/create the mutex */
-            hDBMonMutex = K32CreateDBMonMutex();
-            /* store the handle */
-            s_hDBMonMutex = hDBMonMutex;
-        }
-
-        _SEH2_TRY
-        {
-            volatile PCHAR a_cBuffer = NULL;
-
-            /* opening the mutex failed */
-            if (hDBMonMutex == NULL)
-            {
-                /* remember next time */
-                s_bDBMonMutexTriedOpen = TRUE;
-            }
-            /* opening the mutex succeeded */
-            else
-            {
-                do
-                {
-                    /* synchronize with other invocations of OutputDebugString */
-                    WaitForSingleObject(hDBMonMutex, INFINITE);
-
-                    /* buffer of the system-wide debug message monitor */
-                    hDBMonBuffer = OpenFileMappingW(SECTION_MAP_WRITE, FALSE, L"DBWIN_BUFFER");
-
-                    /* couldn't open the buffer: send the string to the kernel debugger */
-                    if (hDBMonBuffer == NULL) break;
-
-                    /* map the buffer */
-                    pDBMonBuffer = MapViewOfFile(hDBMonBuffer,
-                                                 SECTION_MAP_READ | SECTION_MAP_WRITE,
-                                                 0,
-                                                 0,
-                                                 0);
-
-                    /* couldn't map the buffer: send the string to the kernel debugger */
-                    if (pDBMonBuffer == NULL) break;
-
-                    /* open the event signaling that the buffer can be accessed */
-                    hDBMonBufferReady = OpenEventW(SYNCHRONIZE, FALSE, L"DBWIN_BUFFER_READY");
-
-                    /* couldn't open the event: send the string to the kernel debugger */
-                    if (hDBMonBufferReady == NULL) break;
-
-                    /* open the event to be signaled when the buffer has been filled */
-                    hDBMonDataReady = OpenEventW(EVENT_MODIFY_STATE, FALSE, L"DBWIN_DATA_READY");
-                }
-                while(0);
-
-                /* we couldn't connect to the system-wide debug message monitor: send the
-                   string to the kernel debugger */
-                if (hDBMonDataReady == NULL) ReleaseMutex(hDBMonMutex);
-            }
-
-            _SEH2_TRY
-            {
-                /* size of the current output block */
-                volatile SIZE_T nRoundLen;
-
-                /* size of the remainder of the string */
-                volatile SIZE_T nOutputStringLen;
-
-                /* output the whole string */
-                nOutputStringLen = strlen(_OutputString);
-
-                do
-                {
-                    /* we're connected to the debug monitor:
-                       write the current block to the shared buffer */
-                    if (hDBMonDataReady)
-                    {
-                        /* wait a maximum of 10 seconds for the debug monitor
-                           to finish processing the shared buffer */
-                        if (WaitForSingleObject(hDBMonBufferReady, 10000) != WAIT_OBJECT_0)
-                        {
-                            /* timeout or failure: give up */
-                            break;
-                        }
-
-                        /* write the process id into the buffer */
-                        pDBMonBuffer->ProcessId = GetCurrentProcessId();
-
-                        /* write only as many bytes as they fit in the buffer */
-                        if (nOutputStringLen > (PAGE_SIZE - sizeof(DWORD) - 1))
-                            nRoundLen = PAGE_SIZE - sizeof(DWORD) - 1;
-                        else
-                            nRoundLen = nOutputStringLen;
-
-                        /* copy the current block into the buffer */
-                        memcpy(pDBMonBuffer->Buffer, _OutputString, nRoundLen);
-
-                        /* null-terminate the current block */
-                        pDBMonBuffer->Buffer[nRoundLen] = 0;
-
-                        /* signal that the data contains meaningful data and can be read */
-                        SetEvent(hDBMonDataReady);
-                    }
-                    /* else, send the current block to the kernel debugger */
-                    else
-                    {
-                        /* output in blocks of 512 characters */
-                        a_cBuffer = (CHAR*)HeapAlloc(GetProcessHeap(), 0, 512);
-
-                        if (!a_cBuffer)
-                        {
-                            DbgPrint("OutputDebugStringA: Failed\n");
-                            break;
-                        }
-
-                        /* write a maximum of 511 bytes */
-                        if (nOutputStringLen > 510)
-                            nRoundLen = 510;
-                        else
-                            nRoundLen = nOutputStringLen;
-
-                        /* copy the current block */
-                        memcpy(a_cBuffer, _OutputString, nRoundLen);
-
-                        /* null-terminate the current block */
-                        a_cBuffer[nRoundLen] = 0;
-
-                        /* send the current block to the kernel debugger */
-                        DbgPrint("%s", a_cBuffer);
-
-                        if (a_cBuffer)
-                        {
-                            HeapFree(GetProcessHeap(), 0, a_cBuffer);
-                            a_cBuffer = NULL;
-                        }
-                    }
-
-                    /* move to the next block */
-                    _OutputString += nRoundLen;
-                    nOutputStringLen -= nRoundLen;
-                }
-                /* repeat until the string has been fully output */
-                while (nOutputStringLen > 0);
-            }
-            /* ignore access violations and let other exceptions fall through */
-            _SEH2_EXCEPT((_SEH2_GetExceptionCode() == STATUS_ACCESS_VIOLATION) ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
-            {
-                if (a_cBuffer)
-                    HeapFree(GetProcessHeap(), 0, a_cBuffer);
-
-                /* string copied verbatim from Microsoft's kernel32.dll */
-                DbgPrint("\nOutputDebugString faulted during output\n");
-            }
-            _SEH2_END;
-        }
-        _SEH2_FINALLY
-        {
-            /* close all the still open resources */
-            if (hDBMonBufferReady) CloseHandle(hDBMonBufferReady);
-            if (pDBMonBuffer) UnmapViewOfFile(pDBMonBuffer);
-            if (hDBMonBuffer) CloseHandle(hDBMonBuffer);
-            if (hDBMonDataReady) CloseHandle(hDBMonDataReady);
-
-            /* leave the critical section */
-            if (hDBMonDataReady != NULL)
-                ReleaseMutex(hDBMonMutex);
-        }
-        _SEH2_END;
+        BasepSendToMonitor(Text);
     }
     _SEH2_END;
-
     SetLastError(LastError);
 }
 
-/*
- * @implemented
- */
 VOID
 WINAPI
-OutputDebugStringW(IN LPCWSTR OutputString)
+OutputDebugStringW(LPCWSTR lpOutputString)
 {
-    UNICODE_STRING UnicodeString;
-    ANSI_STRING AnsiString;
-    NTSTATUS Status;
-    volatile BOOLEAN Handled = FALSE;
+    PCWSTR Text = lpOutputString ? lpOutputString : L"";
+    volatile BOOLEAN Taken = FALSE;
+    DWORD LastError = GetLastError();
+    ULONG_PTR Arguments[4];
+    UNICODE_STRING Wide;
+    ANSI_STRING Narrow;
 
-    /* convert the string in ANSI */
-    RtlInitUnicodeString(&UnicodeString, OutputString);
-    Status = RtlUnicodeStringToAnsiString(&AnsiString, &UnicodeString, TRUE);
+    RtlInitUnicodeString(&Wide, Text);
+    if (!NT_SUCCESS(RtlUnicodeStringToAnsiString(&Narrow, &Wide, TRUE)))
+        return;
 
-    /* OutputDebugStringW always prints something, even if conversion fails */
-    if (!NT_SUCCESS(Status)) AnsiString.Buffer = "";
-
-    if (NT_SUCCESS(Status))
+    Arguments[0] = wcslen(Text) + 1;
+    Arguments[1] = (ULONG_PTR)Text;
+    Arguments[2] = strlen(Narrow.Buffer) + 1;
+    Arguments[3] = (ULONG_PTR)Narrow.Buffer;
+    _SEH2_TRY
     {
-        _SEH2_TRY
-        {
-            ULONG_PTR Arguments[4];
-
-            Arguments[0] = (ULONG_PTR)(wcslen(OutputString) + 1);
-            Arguments[1] = (ULONG_PTR)OutputString;
-            Arguments[2] = (ULONG_PTR)(strlen(AnsiString.Buffer) + 1);
-            Arguments[3] = (ULONG_PTR)AnsiString.Buffer;
-            RaiseException(DBG_PRINTEXCEPTION_WIDE_C, 0, 4, Arguments);
-            Handled = TRUE;
-        }
-        _SEH2_EXCEPT((_SEH2_GetExceptionCode() == DBG_PRINTEXCEPTION_WIDE_C) ?
-                     EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
-        {
-            Handled = FALSE;
-        }
-        _SEH2_END;
+        RaiseException(DBG_PRINTEXCEPTION_WIDE_C, 0, RTL_NUMBER_OF(Arguments), Arguments);
+        Taken = TRUE;
     }
+    _SEH2_EXCEPT(_SEH2_GetExceptionCode() == DBG_PRINTEXCEPTION_WIDE_C ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+        Taken = FALSE;
+    }
+    _SEH2_END;
 
-    /* Output the converted string */
-    if (!Handled) OutputDebugStringA(AnsiString.Buffer);
-
-    /* free the converted string */
-    if (NT_SUCCESS(Status)) RtlFreeAnsiString(&AnsiString);
+    if (!Taken)
+        OutputDebugStringA(Narrow.Buffer);
+    RtlFreeAnsiString(&Narrow);
+    SetLastError(LastError);
 }
 
 /* EOF */

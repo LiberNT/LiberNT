@@ -1,3 +1,10 @@
+/*
+ * PROJECT:     LiberNT KernelBase
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     VirtualAlloc2
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
 #include <windows.h>
 #include <winternl.h>
 

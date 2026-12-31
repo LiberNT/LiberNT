@@ -18,6 +18,7 @@ spec2def(kernelbase.dll ${KERNELBASE_SPEC} ADD_IMPORTLIB)
 
 add_library(kernelbase MODULE
     ApiSetQuery.c
+    AppCompat.c
     AppContainer.c
     AppInitDlls.c
     CancelSynchronousIo.c
@@ -25,6 +26,8 @@ add_library(kernelbase MODULE
     CpuSets.c
     DllMain.c
     AppModelToken.c
+    FileApis.c
+    FileInformation.c
     IntegratedDisplay.c
     MemoryApi.c
     NlsScripts.c
@@ -58,7 +61,15 @@ set_module_type(kernelbase win32dll ENTRYPOINT DllMain 12)
 wow64_guest_transition(kernelbase)
 target_link_libraries(kernelbase appxindex_kernelbase psapi_static kernelbase_static kernelbase_loader kernel32_shared win32_registry_hkcr wine chkstk uuid)
 add_importlibs(kernelbase kernel32 ntdll)
-add_dependencies(kernelbase psdk errcodes)
+add_dependencies(kernelbase psdk errcodes
+    errcodes_bg_message_resources
+    errcodes_de_message_resources
+    errcodes_ja_message_resources
+    errcodes_pl_message_resources
+    errcodes_ro_message_resources
+    errcodes_ru_message_resources
+    errcodes_zh_cn_message_resources
+    errcodes_zh_tw_message_resources)
 add_cd_file(TARGET kernelbase DESTINATION libernt/system32 FOR all)
 
 spec2def(kernelbase_ros.dll kernelbase_ros.spec ADD_IMPORTLIB)

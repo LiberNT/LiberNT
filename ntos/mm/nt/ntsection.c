@@ -1172,7 +1172,7 @@ MiBuildImageControlArea(
     Status = STATUS_INVALID_IMAGE_FORMAT;
     DosHeader = (PIMAGE_DOS_HEADER)Buffer;
 
-    if (HeaderBytes < sizeof(IMAGE_DOS_HEADER) || DosHeader->e_magic != IMAGE_DOS_SIGNATURE)
+    if (HeaderBytes < sizeof(DosHeader->e_magic) || DosHeader->e_magic != IMAGE_DOS_SIGNATURE)
     {
         Status = STATUS_INVALID_IMAGE_NOT_MZ;
         goto Done;
@@ -1846,8 +1846,11 @@ MiCreateSectionWithMode(
         return STATUS_INVALID_PARAMETER_6;
 
     /* SEC_IMAGE_NO_EXECUTE is SEC_IMAGE | SEC_NOCACHE */
-    if ((AllocationAttributes & SEC_IMAGE) && (AllocationAttributes & (SEC_COMMIT | SEC_RESERVE)))
+    if ((AllocationAttributes & SEC_IMAGE) &&
+        (AllocationAttributes & (SEC_COMMIT | SEC_RESERVE | SEC_WRITECOMBINE | SEC_NO_CHANGE | SEC_64K_PAGES | SEC_HUGE_PAGES)))
+    {
         return STATUS_INVALID_PARAMETER_6;
+    }
 
     if (AllocationAttributes & SEC_LARGE_PAGES)
     {

@@ -14,7 +14,6 @@
 #define EXP_SYSSET_TAG 'teSE'
 
 extern ULONG ExpRegistryQuotaAllowed;
-extern ULONG ExpRegistryQuotaUsed;
 
 extern EX_PUSH_LOCK ExpFileCacheLock;
 extern BOOLEAN ExpFileCacheLimitsSet;

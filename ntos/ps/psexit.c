@@ -206,7 +206,6 @@ PspReapRoutine(
     }
 }
 
-/* TODO: a thread made by NtCreateThreadEx and ended by another thread keeps the stack the kernel allocated for it */
 static
 VOID
 PspReleaseUserStack(
@@ -429,6 +428,9 @@ PspExitProcess(
     PspExitProcessFromJob(Process);
 
     ExReleaseProcessTimerResolution(Process);
+
+    /* Nothing of the process runs any more, so it takes no new thread and cannot be ended again */
+    PspSetProcessFlag(Process, PSF_PROCESS_DELETE_BIT);
 
     /* Waiters on the process wake once its handles and address space are gone */
     KeSetProcess(&Process->Pcb, 0, FALSE);
@@ -1047,12 +1049,7 @@ NtTerminateThread(
         return PspTerminateThreadByPointer(Thread, ExitStatus, TRUE);
     }
 
-    if (Thread->Terminated)
-    {
-        ObDereferenceObject(Thread);
-        return STATUS_THREAD_IS_TERMINATING;
-    }
-
+    /* Ending a thread that already ended succeeds and keeps its first exit status */
     Status = PspTerminateThreadByPointer(Thread, ExitStatus, FALSE);
     ObDereferenceObject(Thread);
     return Status;

@@ -379,6 +379,13 @@ TestLocal(
     CheckFinished(Destination, FILE_SIZE, FALSE);
     RunCopy(&Run, Source, Destination, COPY_FILE_RESTARTABLE | COPY_FILE_FAIL_IF_EXISTS, CopyAll, 0, 0, 0);
     ok(!Run.Copied && Run.Error == ERROR_ALREADY_EXISTS, "Local and existing: copied %d, error %lu\n", Run.Copied, Run.Error);
+
+    DeleteFileW(Destination);
+    ok(MakeSource(Source, 8 * CHUNK - 1), "Writing the source failed: %lu\n", GetLastError());
+    RunCopy(&Run, Source, Destination, COPY_FILE_RESTARTABLE, CopyAll, 0, 0, 0);
+    ok(Run.Copied, "Local and small: error %lu\n", Run.Error);
+    RunCopy(&Run, Source, Destination, COPY_FILE_RESTARTABLE | COPY_FILE_FAIL_IF_EXISTS, CopyAll, 0, 0, 0);
+    ok(!Run.Copied && Run.Error == ERROR_FILE_EXISTS, "Local, small and existing: copied %d, error %lu\n", Run.Copied, Run.Error);
 }
 
 START_TEST(CopyFileRestart)

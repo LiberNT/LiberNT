@@ -79,7 +79,8 @@ BasepTransfer(HANDLE File, PVOID Buffer, DWORD Size, PDWORD Count, LPOVERLAPPED 
             return TRUE;
     }
 
-    if (Count && Status != STATUS_PENDING && (NT_SUCCESS(Status) || Status == STATUS_BUFFER_OVERFLOW))
+    /* A part of a message counts only without a request; GetOverlappedResult tells it otherwise */
+    if (Count && Status != STATUS_PENDING && (NT_SUCCESS(Status) || (Status == STATUS_BUFFER_OVERFLOW && !Request)))
     {
         ASSERT(Result->Information <= Size);
         *Count = (DWORD)Result->Information;

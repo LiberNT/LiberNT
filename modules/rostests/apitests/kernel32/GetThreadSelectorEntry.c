@@ -29,4 +29,9 @@ START_TEST(GetThreadSelectorEntry)
     Ret = GetThreadSelectorEntry(GetCurrentThread(), 0, &Entry);
     ok(!Ret, "GetThreadSelectorEntry succeeded\n");
     ok_err(ERROR_NOT_SUPPORTED);
+
+    SetLastError(0xdeadbeef);
+    Ret = GetThreadSelectorEntry((HANDLE)0x1234568, 0x23, &Entry);
+    ok(!Ret, "GetThreadSelectorEntry succeeded\n");
+    ok_err(ERROR_NOT_SUPPORTED);
 }

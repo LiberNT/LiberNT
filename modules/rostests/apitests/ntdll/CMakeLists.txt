@@ -147,6 +147,7 @@ list(APPEND SOURCE
     NtCreateKey.c
     NtCreateKeyCached.c
     NtCreateNamedPipeFile.c
+    NtCreateProcessEx.c
     NtCreateProfile.c
     NtCreateSection.c
     NtCreateSection_CachedRead.c
@@ -376,6 +377,7 @@ list(APPEND SOURCE
     RtlProcessParameters.c
     RtlRemoteCall.c
     ThreadPoolExit.c
+    TpActivationContext.c
     UserStackLayout.c
     RtlImageHeaders.c
     LdrVerifyImageMatchesChecksum.c
