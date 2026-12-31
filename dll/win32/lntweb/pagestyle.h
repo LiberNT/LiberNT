@@ -35,7 +35,13 @@
     "border-color: rgba(118, 118, 118, 0.3); }\n" \
     "input[type=submit][disabled], input[type=button][disabled], input[type=reset][disabled], button[disabled] { " \
     "background-color: rgba(239, 239, 239, 0.3); }\n" \
-    "iframe { display: inline-block; border: 2px inset; }\n"
+    "iframe { display: inline-block; border: 2px inset; }\n" \
+    "[data-lnt-box=shut] { display: none !important }\n" \
+    "[data-lnt-box=closed] { display: none }\n" \
+    "[data-lnt-box=block] { display: block }\n" \
+    "[data-lnt-box=open], [data-lnt-box=modal] { display: block; position: absolute; left: 0; right: 0; width: fit-content; height: fit-content; " \
+    "margin: auto; border: 3px solid black; padding: 16px; background-color: white; color: black; }\n" \
+    "[data-lnt-box=modal] { position: fixed; top: 0; bottom: 0; z-index: 2147483647; }\n"
 
 namespace lntweb
 {

@@ -2079,6 +2079,207 @@ TestPageSelectors(const char *Library, size_t LibraryLength, const char *Bootstr
 }
 
 static void
+TestElementProperties(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] =
+        "<!DOCTYPE html><html><head></head><body><form id=f name=ff action=/go><input id=t name=q value=v required maxlength=5><input id=c type=checkbox><input id=n type=number va"
+        "lue=4 min=1 max=9 step=2><label id=lb for=t>L</label><label id=lc><b>x</b><input id=ic></label><select id=s name=s><option id=o1 value=1>One<optgroup id=og label=G disabl"
+        "ed><option id=o2 value=2 label=Two>zwei<option id=o3 selected> three  x </optgroup></select><select id=m multiple><option selected>a<option>b<option selected>c</select><t"
+        "extarea id=a name=a>tx</textarea><button id=b name=b value=go>B</button><fieldset id=fs name=fs><input id=fi name=fi></fieldset><output id=ou name=ou>5</output></form><in"
+        "put id=out form=f name=out><table id=tb><caption id=cp>c</caption><thead><tr id=r0><th>h</th></tr></thead><tbody><tr id=r1><td>1</td><td id=d2>2</td></tr></tbody><tbody i"
+        "d=tb2><tr id=r2><td>3</td></tr></tbody><tfoot><tr id=r3><td>f</td></tr></tfoot></table><a id=l href=\"https://u:p@Ex.com:81/p/q?x=1#h\" rel=\"noopener next\">link <b>t</b></a"
+        "><a id=l0>none</a><details id=dt><summary id=sm>s</summary><p>in</p></details><dialog id=dg><p>d</p></dialog><video id=v poster=/p.png controls></video><progress id=p val"
+        "ue=3 max=4></progress><meter id=me value=5 max=10></meter><datalist id=dl><option>k</datalist><ol id=ol reversed><li>1</ol><img id=im loading=lazy crossorigin></body></ht"
+        "ml>";
+    /* The expected values are those of Chromium 159 */
+    static const struct { const char *Code, *Expected; } Cases[] = {
+        { "['HTMLFormElement','HTMLTableElement','HTMLTableRowElement','HTMLTableCellElement','HTMLTableSectionElement','HTMLFieldSetElement','HTMLDialogElement','HTMLDetailsElement"
+          "','HTMLVideoElement','HTMLProgressElement','HTMLDataListElement','HTMLOutputElement','HTMLLegendElement'].filter((n, i) => !window[n].prototype.isPrototypeOf(document.cre"
+          "ateElement('form table tr td tbody fieldset dialog details video progress datalist output legend'.split(' ')[i]))).join()",
+          "" },
+        { "HTMLFormElement.prototype.mine = 5, [$('f').mine, document.createElement('form').mine, $('f').cloneNode().mine, document.body.mine].join()",
+          "5,5,5," },
+        { "$('v') instanceof HTMLMediaElement && HTMLVideoElement.prototype instanceof HTMLMediaElement && new Audio() instanceof HTMLMediaElement",
+          "true" },
+        { "['action', 'method', 'target', 'elements', 'rows', 'open', 'value', 'checked'].filter(n => n in document.createElement('section')).join()",
+          "" },
+        { "Object.prototype.toString.call($('tb')) + $('f').constructor.name",
+          "[object HTMLTableElement]HTMLFormElement" },
+        { "[$('s').value, $('s').selectedIndex, $('s').length, $('s').type, $('m').type, $('s').options.length, $('s').options.selectedIndex].join()",
+          "three x,2,3,select-one,select-multiple,3,2" },
+        { "$('s').value = '1', [$('s').selectedIndex, $('o1').selected, $('o3').selected, $('o3').defaultSelected, $('s').selectedOptions[0].id].join()",
+          "0,true,false,true,o1" },
+        { "$('s').value = 'nothing', [JSON.stringify($('s').value), $('s').selectedIndex, $('o1').selected].join()",
+          "\"\",-1,false" },
+        { "$('s').selectedIndex = 1, [$('s').value, $('o2').selected, ids('#s :checked')].join()",
+          "2,true,o2" },
+        { "$('o3').selected = true, [$('s').selectedIndex, $('o2').selected].join()",
+          "2,false" },
+        { "[$('o1').text, $('o1').label, $('o2').text, $('o2').label, $('o3').text, $('o3').value, $('o3').index, $('o1').form.id, $('o1').disabled].join('|')",
+          "One|One|zwei|Two|three x|three x|2|f|false" },
+        { "[...$('m').selectedOptions].map(o => o.value).join() + $('m').selectedIndex + $('m').value",
+          "a,c0a" },
+        { "$('m').options[1].selected = true, [...$('m').options].map(o => o.selected).join()",
+          "true,true,true" },
+        { "(() => { const s = document.createElement('select'); s.add(new Option('T', 'v')); s.add(new Option('U', 'u', true, true), s.options[0]); s.options.add(new Option('W')); c"
+          "onst r = [s.length, s.value, s.options[1].text, s.item(2).value]; s.remove(0); r.push(s.value, s.length); return r.join(); })()",
+          "3,u,T,W,v,2" },
+        { "[$('og').disabled, $('og').label, $('s').multiple, $('m').multiple, $('s').size, $('s').required].join()",
+          "true,G,false,true,0,false" },
+        { "$('f').reset(), [$('s').value, $('s').selectedIndex, [...$('m').options].map(o => o.selected)].join()",
+          "three x,2,true,false,true" },
+        { "[$('t').value, $('t').defaultValue, $('t').required, $('t').maxLength, $('t').minLength, $('t').min, $('t').pattern, $('t').multiple, $('t').accept].join('|')",
+          "v|v|true|5|-1|||false|" },
+        { "$('t').value = 'new', [$('t').value, $('t').getAttribute('value'), $('t').defaultValue].join()",
+          "new,v,v" },
+        { "$('t').setAttribute('value', 'attr'), [$('t').value, $('t').defaultValue].join()",
+          "new,attr" },
+        { "$('f').reset(), $('t').value",
+          "attr" },
+        { "(() => { const i = document.createElement('input'); i.setAttribute('value', 'x'); const a = i.value; i.value = null; const b = i.value; i.type = 'bogus'; return [a, JSON."
+          "stringify(b), i.type].join(); })()",
+          "x,\"\",text" },
+        { "(() => { const i = document.createElement('input'); i.type = 'hidden'; i.value = 'h'; const c = document.createElement('input'); c.type = 'checkbox'; return [i.getAttribu"
+          "te('value'), c.value].join(); })()",
+          "h,on" },
+        { "[$('n').valueAsNumber, ($('n').stepUp(), $('n').value), ($('n').valueAsNumber = 3, $('n').value), isNaN($('t').valueAsNumber)].join()",
+          "4,5,3,true" },
+        { "$('t').value = 'hello', $('t').setSelectionRange(1, 3), [$('t').selectionStart, $('t').selectionEnd, $('c').selectionStart].join()",
+          "1,3," },
+        { "$('t').setRangeText('XY'), [$('t').value, $('t').selectionStart, $('t').selectionEnd].join()",
+          "hXYlo,1,3" },
+        { "[$('c').indeterminate, $('t').files, $('t').list, $('t').form.id, $('out').form.id, $('fi').form.id].join()",
+          "false,,,f,f,f" },
+        { "[$('t').labels.length, $('t').labels[0].id, $('lb').control.id, $('lc').control.id, $('lb').form.id, $('lb').htmlFor].join()",
+          "1,lb,t,ic,f,t" },
+        { "[...$('f').elements].map(e => e.id).join()",
+          "t,c,n,ic,s,m,a,b,fs,fi,ou,out" },
+        { "[$('f').length, $('f').elements.q.id, $('f').elements.namedItem('a').id, $('f').elements[1].id, $('f').elements.item(99), $('fs').elements.length, $('fs').type, $('fs').d"
+          "isabled].join()",
+          "12,t,a,c,,1,fieldset,false" },
+        { "[$('f').noValidate, $('f').autocomplete, $('f').method, $('f').enctype, document.createElement('form').elements.length].join()",
+          "false,on,get,application/x-www-form-urlencoded,0" },
+        { "[$('a').value, $('a').defaultValue, $('a').rows, $('a').cols, $('a').textLength, $('a').readOnly, $('a').maxLength, $('a').type].join()",
+          "tx,tx,2,20,2,false,-1,textarea" },
+        { "[$('b').value, $('b').form.id, $('b').type, $('ou').value, $('ou').type].join()",
+          "go,f,submit,5,output" },
+        { "[...$('tb').rows].map(r => r.id).join() + '|' + $('tb').tBodies.length + $('tb').tHead.tagName + $('tb').tFoot.tagName + $('tb').caption.id",
+          "r0,r1,r2,r3|2THEADTFOOTcp" },
+        { "[$('r1').rowIndex, $('r1').sectionRowIndex, $('r2').rowIndex, $('r2').sectionRowIndex, $('r3').rowIndex, $('r1').cells.length, $('d2').cellIndex, $('tb2').rows.length].jo"
+          "in()",
+          "1,0,2,0,3,2,1,1" },
+        { "(() => { const t = document.createElement('table'), r = t.insertRow(); r.insertCell().textContent = 'b'; r.insertCell(0).textContent = 'a'; t.createTHead().insertRow(); t"
+          ".createCaption(); t.insertRow(1).id = 'z'; return t.outerHTML; })()",
+          "<table><caption></caption><thead><tr></tr></thead><tbody><tr id=\"z\"></tr><tr><td>a</td><td>b</td></tr></tbody></table>" },
+        { "(() => { const t = document.createElement('table'); t.insertRow(); t.insertRow(); t.deleteRow(0); t.rows[0].insertCell(); t.rows[0].deleteCell(-1); return t.rows.length +"
+          " t.innerHTML; })()",
+          "1<tbody><tr></tr></tbody>" },
+        { "[$('l').protocol, $('l').host, $('l').hostname, $('l').port, $('l').pathname, $('l').search, $('l').hash, $('l').origin, $('l').username].join(' ')",
+          "https: ex.com:81 ex.com 81 /p/q ?x=1 #h https://ex.com:81 u" },
+        { "$('l').hash = 'z', $('l').search = '', $('l').pathname = 'n', [$('l').href, $('l').text, String($('l')) === $('l').href].join()",
+          "https://u:p@ex.com:81/n#z,link t,true" },
+        { "[JSON.stringify($('l0').href), JSON.stringify(String($('l0'))), $('l0').protocol, JSON.stringify($('l0').hostname)].join()",
+          "\"\",\"\",:,\"\"" },
+        { "[$('l').relList.length, $('l').relList.contains('next'), $('l').relList[0], ($('l').relList.add('me'), $('l').rel)].join()",
+          "2,true,noopener,noopener next me" },
+        { "[document.createElement('link').relList.supports('stylesheet'), document.createElement('link').as, document.createElement('link').crossOrigin].join()",
+          "true,," },
+        { "[$('dt').open, ($('dt').open = true, $('dt').hasAttribute('open')), ($('dt').open = false, $('dt').hasAttribute('open'))].join()",
+          "false,true,false" },
+        { "$('sm').click(), $('dt').open",
+          "true" },
+        { "$('dg').showModal(), [$('dg').open, ids(':modal'), $('dg').matches(':modal')].join()",
+          "true,dg,true" },
+        { "(() => { try { $('dg').show(); return 'none'; } catch (e) { return e.name; } })()",
+          "InvalidStateError" },
+        { "$('dg').close('done'), [$('dg').open, $('dg').returnValue, ids(':modal')].join()",
+          "false,done," },
+        { "$('dg').show(), [$('dg').open, $('dg').matches(':modal'), ($('dg').close(), $('dg').returnValue)].join()",
+          "true,false,done" },
+        { "(() => { try { document.createElement('dialog').showModal(); return 'none'; } catch (e) { return e.name; } })()",
+          "InvalidStateError" },
+        { "(v => [v.paused, v.ended, v.currentTime, isNaN(v.duration), v.volume, v.muted, v.playbackRate, v.readyState, v.videoWidth, v.controls, v.loop, v.buffered.length, v.error,"
+          " new URL(v.poster).pathname, v.preload !== undefined].join())($('v'))",
+          "true,false,0,true,1,false,1,0,0,true,false,0,,/p.png,true" },
+        { "(v => { v.muted = true; v.volume = 0.5; v.loop = true; let r; try { v.volume = 2; } catch (e) { r = e.name; } return [v.muted, v.volume, v.hasAttribute('loop'), v.hasAttr"
+          "ibute('muted'), r, v.canPlayType('video/nothing') === '', typeof v.play, v.pause()].join(); })($('v'))",
+          "true,0.5,true,false,IndexSizeError,true,function," },
+        { "[$('p').value, $('p').max, $('p').position, $('me').value, $('me').max, $('me').min, document.createElement('progress').position].join()",
+          "3,4,0.75,5,10,0,-1" },
+        { "[$('dl').options.length, $('ol').reversed, $('im').loading, $('im').crossOrigin, document.createElement('img').loading, document.createElement('img').decoding].join()",
+          "1,true,lazy,anonymous,auto,auto" },
+        { "[document.createElement('script').noModule, 'noModule' in HTMLScriptElement.prototype, document.createElement('script').integrity === ''].join()",
+          "false,true,true" },
+        { "(d => [d.inputMode, d.ariaLabel, d.role, d.translate, d.enterKeyHint, (d.ariaExpanded = true, d.getAttribute('aria-expanded')), (d.ariaExpanded = null, d.hasAttribute('ar"
+          "ia-expanded'))].join())(document.createElement('div'))",
+          ",,,true,,true,false" },
+        { "[$('tb').checkVisibility(), document.createElement('div').checkVisibility()].join()",
+          "true,false" },
+        { "(() => { class E extends HTMLElement { constructor() { super(); this.i = this.attachInternals(); } } customElements.define('int-e', E); const e = document.createElement('"
+          "int-e'); e.i.states.add('on'); e.i.role = 'button'; let again; try { e.attachInternals(); } catch (x) { again = x.name; } return [e.matches(':state(on)'), e.matches(':sta"
+          "te(off)'), e.hasAttribute('role'), e.i instanceof ElementInternals, again].join(); })()",
+          "true,false,false,true,NotSupportedError" },
+        { "(() => { const d = document.createElement('div'); d.innerHTML = '<p><a href=\"/x\">t</a></p><a href=\"/y\">u</a>'; const a = d.lastChild; return [d.innerHTML, a.outerHTML, ne"
+          "w XMLSerializer().serializeToString(a).includes('<a'), a + '' === a.href].join('|'); })()",
+          "<p><a href=\"/x\">t</a></p><a href=\"/y\">u</a>|<a href=\"/y\">u</a>|true|true" },
+        { "(() => { const t = document.createElement('template'); t.innerHTML = '<a href=\"/x\">t</a>'; const h = document.createElement('div').attachShadow({ mode: 'open' }); h.inner"
+          "HTML = '<a href=\"/z\">s</a>'; return t.innerHTML + h.innerHTML; })()",
+          "<a href=\"/x\">t</a><a href=\"/z\">s</a>" },
+        { "(() => { const d = document.createElement('div'); d.innerHTML = '<svg width=\"1\"><path d=\"M0\"></path></svg><b id=\"q\">x</b>'; const x = new XMLSerializer(); return x.serial"
+          "izeToString(d.lastChild) + x.serializeToString(d.firstChild).slice(0, 45); })()",
+          "<b xmlns=\"http://www.w3.org/1999/xhtml\" id=\"q\">x</b><svg xmlns=\"http://www.w3.org/2000/svg\" width" },
+        { "['dt', 'sm', 'dg'].map(id => getComputedStyle($(id)).display).join()",
+          "block,list-item,none" },
+        { "$('dt').open = false, [$('dt').lastChild.checkVisibility(), $('sm').checkVisibility(), $('dg').checkVisibility(), ($('dt').open = true, $('dt').lastChild.checkVisibility("
+          ")), ($('dg').show(), $('dg').checkVisibility()), getComputedStyle($('dg')).display, $('dg').close()].join()",
+          "false,true,false,true,true,block," },
+        { "(() => { const d = document.createElement('div'); d.innerHTML = '<form name=pf><input name=user value=1><input type=radio name=r value=a><input type=radio name=r value=b "
+          "checked></form>'; document.body.append(d); const p = d.firstChild, out = [p.user.value, p[0].name, p.r.length, 'nothing' in p, p.nothing, p instanceof HTMLElement, p.elem"
+          "ents.r.value]; p.elements.r.value = 'a'; out.push(p.elements[1].checked, p.elements[2].checked, p.elements.namedItem('r').value); d.remove(); return out.join(); })()",
+          "1,user,2,false,,true,b,true,false,a" },
+        { "(() => { const f = document.createElement('form'); f.innerHTML = '<input name=x value=d><input type=checkbox name=c><input type=checkbox name=e checked>'; f.x.value = 'ty"
+          "ped'; f.c.checked = true; f.e.checked = false; const c = f.cloneNode(true), one = f.x.cloneNode(), out = [c.x.value, c.c.checked, c.e.checked, one.value]; f.reset(); out."
+          "push(f.x.value, f.c.checked, f.e.checked); f.x.setAttribute('value', 'later'); f.c.setAttribute('checked', ''); out.push(f.x.value, f.c.checked); return out.join(); })()",
+          "typed,true,false,typed,d,false,true,later,true" },
+    };
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Value;
+    size_t Index;
+
+    LoadPage(Runtime, Context, Page, "http://test/", true);
+    Run(Context, "var $ = id => document.getElementById(id), ids = s => [...document.querySelectorAll(s)].map(e => e.id).join(' ');");
+    for (Index = 0; Index < sizeof(Cases) / sizeof(Cases[0]); Index++)
+    {
+        Value = Query(Context, Cases[Index].Code);
+        CHECK(strcmp(Value, Cases[Index].Expected) == 0, "%s gave %s", Cases[Index].Code, Value);
+        free(Value);
+    }
+    Run(Context, "$('dt').open = false; $('dg').showModal()");
+    Value = Query(Context, "[...new DOMParser().parseFromString(__lntSerialize(), 'text/html').querySelectorAll('[data-lnt-box]')]"
+                           ".map(e => e.localName + ':' + e.getAttribute('data-lnt-box')).join() + document.querySelectorAll('[data-lnt-box]').length");
+    CHECK(strcmp(Value, "details:block,summary:block,p:shut,dialog:modal0") == 0, "the drawn page marks its dialogs and details: %s", Value);
+    free(Value);
+    Run(Context, "$('dt').open = true; $('dg').close(); $('dg').show()");
+    Value = Query(Context, "__lntSerialize().match(/data-lnt-box=.[a-z]+/g).map(t => t.slice(14)).join()");
+    CHECK(strcmp(Value, "block,block,open") == 0, "the marks follow the page: %s", Value);
+    free(Value);
+    Value = Query(Context, "(() => { const watcher = new MutationObserver(() => {}); watcher.observe(document, { attributes: true, childList: true, subtree: true });"
+                           " $('t').value = 'typed'; $('c').checked = true; const drawn = __lntSerialize();"
+                           " const names = watcher.takeRecords().map(r => r.attributeName).join(); $('t').title = 'x';"
+                           " return [drawn.includes('typed'), names, watcher.takeRecords().map(r => r.attributeName).join()].join('|'); })()");
+    CHECK(strcmp(Value, "true||title") == 0, "a page sees how it is drawn: %s", Value);
+    free(Value);
+    Value = Query(Context, "(() => { const link = document.createElement('link'), style = document.createElement('style'); link.rel = 'stylesheet';"
+                           " link.href = '/none.css'; let reads = 0; const get = Object.getOwnPropertyDescriptor(document, 'styleSheets').get;"
+                           " Object.defineProperty(document, 'styleSheets', { configurable: true, get() { reads++; return reads < 9 ? get.call(this) : []; } });"
+                           " document.head.append(link, style); const count = document.styleSheets.length; return [count, reads].join(); })()");
+    CHECK(strcmp(Value, "1,1") == 0, "the style sheets of a page with a link are read again and again: %s", Value);
+    free(Value);
+    Close(Runtime, Context);
+}
+
+static void
 TestImportMaps(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char Page[] =
@@ -2738,6 +2939,7 @@ main(int argc, char **argv)
     TestObservers(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestTagProperties(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestPageSelectors(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestElementProperties(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestInterfaceNames(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestDocumentMembers(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestBinaryBodies(Library, LibraryLength, Bootstrap, BootstrapLength);

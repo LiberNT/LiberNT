@@ -746,6 +746,31 @@ TestColorBehind()
     CHECK(lntweb::ColorBehind(Find(Document, "#d")) == litehtml::web_color(255, 255, 255));
 }
 
+static void
+TestDialogs(void)
+{
+    static const char Shut[] = "<p id=a>a</p><div data-lnt-box=shut style='display:block'>b</div><dialog data-lnt-box=closed>c</dialog><p id=d>d</p>";
+    TestContainer Container;
+    litehtml::document::ptr Document;
+
+    Document = Load(Container, std::string("<!DOCTYPE html><style>body,p{margin:0}</style>") + Shut);
+    EXPECT("#a", 0, 0, 1000, 20);
+    EXPECT("#d", 0, 20, 1000, 20);
+    Document = Load(Container, PAGE("<details data-lnt-box=block><summary id=a data-lnt-box=block>a</summary><div id=b>b</div></details>"));
+    EXPECT("#a", 0, 0, 1000, 20);
+    EXPECT("#b", 0, 20, 1000, 20);
+    Document = Load(Container, PAGE("<div>a</div><dialog id=a data-lnt-box=open><div>aaaaaaaaaa</div></dialog><div id=b>b</div>"));
+    EXPECT("#a", 450, 39, 100, 20);
+    EXPECT("#b", 0, 20, 1000, 20);
+    Document = Load(Container, PAGE("<dialog id=a data-lnt-box=modal><div>aaaaaaaaaa</div></dialog>"));
+    EXPECT("#a", 450, 290, 100, 20);
+    Document = Load(Container, PAGE("<style>#a{width:400px;height:200px}</style><dialog id=a data-lnt-box=modal>a</dialog>"));
+    EXPECT("#a", 300, 200, 400, 200);
+    Document = Load(Container, PAGE("<style>#a{margin:0;padding:0;border:0;top:10px;left:20px;right:auto;bottom:auto}</style>"
+                                    "<dialog id=a data-lnt-box=modal><div>aaaaaaaaaa</div></dialog>"));
+    EXPECT("#a", 20, 10, 100, 20);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -784,6 +809,7 @@ main(int argc, char **argv)
     TestButtonFrame();
     TestPlainFields();
     TestColorBehind();
+    TestDialogs();
     printf("lntweb.layout: %d failures\n", Failures);
     return Failures ? 1 : 0;
 }
