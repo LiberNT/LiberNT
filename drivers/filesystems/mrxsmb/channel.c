@@ -197,10 +197,13 @@ Smb2ChannelAnnounceCancel(PSMB2_CHANNEL Channel, ULONGLONG Xid)
  * Wait for the completion of a submitted entry. Returns the completion
  * status, or the mapped wait status when the wait ended otherwise: the
  * entry is then taken back from the engine. The caller frees the entry.
+ * A CLOSE is not taken back, or the file would stay open on the server: the
+ * channel frees it, and *Waiting is NULL.
  */
 static NTSTATUS
-Smb2ChannelWait(PSMB2_CHANNEL Channel, PSMB2_UPCALL_ENTRY Entry, ULONG TimeoutMs, BOOLEAN PagingIo)
+Smb2ChannelWait(PSMB2_CHANNEL Channel, PSMB2_UPCALL_ENTRY *Waiting, ULONG TimeoutMs, BOOLEAN PagingIo)
 {
+    PSMB2_UPCALL_ENTRY Entry = *Waiting;
     NTSTATUS status;
     LARGE_INTEGER Timeout;
     BOOLEAN Announce = FALSE;
@@ -217,6 +220,13 @@ Smb2ChannelWait(PSMB2_CHANNEL Channel, PSMB2_UPCALL_ENTRY Entry, ULONG TimeoutMs
         /* the engine won the race */
         ExReleaseFastMutex(&Channel->Lock);
         return Entry->Status;
+    }
+    if (Entry->Opcode == SMB2_OP_CLOSE)
+    {
+        Entry->WaiterPresent = FALSE;
+        *Waiting = NULL;
+        ExReleaseFastMutex(&Channel->Lock);
+        return Smb2MapWaitStatus(SMB2_OP_CLOSE, status);
     }
     Smb2ChannelRemove(Channel, Entry);
     if (Entry->State == Smb2EntryFetched)
@@ -526,7 +536,7 @@ Smb2ChannelEcho(PSMB2_CHANNEL Channel, PVOID SystemBuffer, ULONG InputLength,
     *Returned = 0;
     status = Smb2ChannelSubmit(Channel, Entry, NULL);
     if (status == STATUS_SUCCESS)
-        status = Smb2ChannelWait(Channel, Entry, TimeoutMs, FALSE);
+        status = Smb2ChannelWait(Channel, &Entry, TimeoutMs, FALSE);
     if (status != STATUS_SUCCESS)
     {
         Smb2FreeEntry(Entry);
@@ -651,7 +661,7 @@ Smb2ChannelUpcall(PSMB2_CHANNEL Channel, const SMB2_UPCALL_REQUEST *Request,
         return status;
     status = Smb2ChannelSubmit(Channel, Entry, Request);
     if (status == STATUS_SUCCESS)
-        status = Smb2ChannelWait(Channel, Entry, ((PSMB2_UPCALL_HEADER)Entry->Buffer)->TimeoutMs, Request->PagingIo);
+        status = Smb2ChannelWait(Channel, &Entry, ((PSMB2_UPCALL_HEADER)Entry->Buffer)->TimeoutMs, Request->PagingIo);
     if (!NT_ERROR(status))
     {
         Copied = min(Entry->DataLength, OutputSize);
@@ -659,7 +669,8 @@ Smb2ChannelUpcall(PSMB2_CHANNEL Channel, const SMB2_UPCALL_REQUEST *Request,
             RtlCopyMemory(Output, (PBYTE)Entry->Buffer + Entry->DataOffset, Copied);
         *OutputLength = Copied;
     }
-    Smb2FreeEntry(Entry);
+    if (Entry != NULL)
+        Smb2FreeEntry(Entry);
     return status;
 }
 

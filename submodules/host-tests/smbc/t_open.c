@@ -23,6 +23,7 @@ static BOOLEAN Fetched;
 /* two users of one server: RDBSS keeps one SRV_CALL for both and a V_NET_ROOT for each */
 static const LUID First = { 1, 0 }, Second = { 2, 0 };
 static ULONG Restarts, Asked;
+static BOOLEAN Opens;
 
 VOID NTAPI RtlAssert(PVOID FailedAssertion, PVOID FileName, ULONG LineNumber, PCHAR Message)
 {
@@ -40,6 +41,23 @@ NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPRO
 {
     ULONG Returned;
 
+    if (Opens)
+    {
+        SMB2_CREATE_RESULT Result = { .Session = 5, .Handle = 9 };
+
+        HOST_CHECK(Smb2ChannelRead(Channel, Record, sizeof(Record), &Returned) == STATUS_SUCCESS);
+        HOST_CHECK(Header->Opcode == (Asked == 0 ? SMB2_OP_CREATE : SMB2_OP_CLOSE));
+        if (Asked++ != 0)
+        {
+            HOST_CHECK(Header->Handle == 9 && Header->Session == 5 && RtlEqualLuid(&Header->LogonId, &Second));
+            HOST_CHECK_MSG(Header->Path.Length == 0, "the close has a name that was given back");
+            Smb2ChannelComplete(Channel, Header->Xid, STATUS_SUCCESS, 0, NULL, 0);
+            return STATUS_SUCCESS;
+        }
+        Smb2ChannelComplete(Channel, Header->Xid, STATUS_SUCCESS, sizeof(Result), &Result, sizeof(Result));
+        SetFlag(Context.Flags, RX_CONTEXT_FLAG_CANCELLED);
+        return STATUS_SUCCESS;
+    }
     if (Restarts != 0)
     {
         static const ULONG Opcodes[] = { SMB2_OP_CREATE, SMB2_OP_CONNECT, SMB2_OP_CREATE };
@@ -70,6 +88,8 @@ NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPRO
     return ((PRKEVENT)Object)->Header.SignalState ? STATUS_SUCCESS : STATUS_TIMEOUT;
 }
 
+PMRX_FOBX NTAPI RxCreateNetFobx(PRX_CONTEXT RxContext, PMRX_SRV_OPEN MrxSrvOpen) { return NULL; }
+BOOLEAN NTAPI ExIsResourceAcquiredExclusiveLite(PERESOURCE Resource) { return TRUE; }
 BOOLEAN MrxsmbIsPipe(PRX_CONTEXT RxContext) { return FALSE; }
 
 static VOID CheckCancel(PCSTR Name, ULONG Expected, NTSTATUS (NTAPI *Routine)(PRX_CONTEXT))
@@ -154,6 +174,25 @@ static VOID CheckCancel(PCSTR Name, ULONG Expected, NTSTATUS (NTAPI *Routine)(PR
         HOST_CHECK(Session.Session == 6 && RtlEqualLuid(&Server.LogonId, &First));
         Smb2ChannelDrain(Channel, STATUS_CONNECTION_DISCONNECTED);
         Session.Session = 5;
+    }
+
+    /* no memory for a file that the server has opened: it is closed there, also when the caller cancels */
+    if (Expected == SMB2_OP_CREATE)
+    {
+        RtlZeroMemory(&Context, sizeof(Context));
+        Smb2ChannelInitialize(Channel);
+        Context.CurrentIrp = &Irp;
+        Context.CurrentIrpSp = &Stack;
+        Context.RxDeviceObject = &Device.Rdbss;
+        Context.pRelevantSrvOpen = &SrvOpen;
+        Context.pFcb = &Fcb;
+        Asked = 0;
+        Opens = TRUE;
+        Status = Routine(&Context);
+        Opens = FALSE;
+        HOST_CHECK_MSG(Status == STATUS_INSUFFICIENT_RESOURCES && Asked == 2, "0x%08X after %u requests", (unsigned)Status,
+                       (unsigned)Asked);
+        Smb2ChannelDrain(Channel, STATUS_CONNECTION_DISCONNECTED);
     }
 
     /* the system must not page to a server */

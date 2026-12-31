@@ -19,6 +19,7 @@ static UCHAR Record[4096];
 static ULONG Starts;
 static VOID (*InStart)(PRKEVENT Started);
 static VOID (*InWait)(VOID);
+static VOID (*BeforeWait)(VOID);
 
 VOID NTAPI RtlAssert(PVOID FailedAssertion, PVOID FileName, ULONG LineNumber, PCHAR Message)
 {
@@ -79,6 +80,13 @@ NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPRO
         InWait = NULL;
         Now();
         return STATUS_SUCCESS;
+    }
+    if (BeforeWait != NULL)
+    {
+        VOID (*Now)(VOID) = BeforeWait;
+
+        BeforeWait = NULL;
+        Now();
     }
     if (EngineFetches)
         HOST_CHECK_MSG(Fetch(&Xid) == SMB2_OP_READ, "the engine did not get the read");
@@ -509,6 +517,55 @@ static VOID CheckLateCancel(VOID)
     HOST_CHECK(IsListEmpty(&Of->Queue) && IsListEmpty(&Of->InFlight) && !Asserts);
 }
 
+static NTSTATUS Close(VOID)
+{
+    static const LUID LogonId = { 1, 0 };
+    SMB2_UPCALL_REQUEST Request;
+    ULONG Returned;
+
+    RtlZeroMemory(&Request, sizeof(Request));
+    Request.Opcode = SMB2_OP_CLOSE;
+    Request.LogonId = &LogonId;
+    Request.Handle = 7;
+    return Smb2ChannelUpcall(&Channel, &Request, NULL, 0, &Returned);
+}
+
+static ULONGLONG CloseXid;
+
+static VOID EngineTakesClose(VOID)
+{
+    HOST_CHECK(Fetch(&CloseXid) == SMB2_OP_CLOSE);
+}
+
+/* a program that is ended while it closes a file: the server closes it all the same */
+static VOID CheckAbandonedClose(VOID)
+{
+    PSMB2_UPCALL_HEADER Header = (PSMB2_UPCALL_HEADER)Record;
+    ULONG Used;
+
+    Reset(FALSE, FALSE, FALSE, TRUE);
+    Used = HostPoolAllocations - HostPoolFrees;
+    HOST_CHECK(Close() == STATUS_CANCELLED);
+    HOST_CHECK_MSG(Channel.QueuedCount == 1, "the engine does not hear of the close");
+    if (Channel.QueuedCount == 1)
+        HOST_CHECK(Fetch(&CloseXid) == SMB2_OP_CLOSE && Header->Handle == 7);
+    HOST_CHECK(Smb2ChannelComplete(&Channel, CloseXid, STATUS_SUCCESS, 0, NULL, 0) == STATUS_NOT_FOUND);
+    HOST_CHECK(IsListEmpty(&Channel.Queue) && IsListEmpty(&Channel.InFlight) && Channel.QueuedCount == 0);
+
+    BeforeWait = EngineTakesClose;
+    HOST_CHECK(Close() == STATUS_CANCELLED);
+    HOST_CHECK_MSG(IsListEmpty(&Channel.Queue), "the engine calls the close off");
+    HOST_CHECK(Smb2ChannelComplete(&Channel, CloseXid, STATUS_SUCCESS, 0, NULL, 0) == STATUS_SUCCESS);
+    HOST_CHECK(IsListEmpty(&Channel.InFlight));
+
+    /* the engine leaves with it */
+    HOST_CHECK(Close() == STATUS_CANCELLED);
+    Smb2ChannelEngineGone(&Channel);
+    HOST_CHECK(IsListEmpty(&Channel.Queue) && Channel.QueuedCount == 0 && !Asserts);
+    HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == Used, "%u left in memory",
+                   (unsigned)(HostPoolAllocations - HostPoolFrees - Used));
+}
+
 static struct { IRP Irp; IO_STACK_LOCATION Stack; } Reader;
 static RX_CONTEXT ReaderContext;
 static UCHAR ReaderRecord[4096];
@@ -657,6 +714,7 @@ int main(void)
     CheckWatches();
     CheckCancelledLocks();
     CheckLateCancel();
+    CheckAbandonedClose();
     CheckPrivilege();
     CheckReader();
     CheckRecordSize();

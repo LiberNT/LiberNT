@@ -131,21 +131,23 @@ MrxsmbIsPipeName(PUNICODE_STRING Share)
            RtlEqualUnicodeString(Share, (PUNICODE_STRING)&IpcShare, TRUE);
 }
 
-/* the CLOSE upcall of a record whose session and handle are set */
+/* the CLOSE upcall of a record whose session and handle are set; its names may be gone, and its caller cannot cancel this */
 static NTSTATUS
 MrxsmbCloseUpcall(PSMB2_CHANNEL Channel, const SMB2_UPCALL_REQUEST *Open)
 {
-    SMB2_UPCALL_REQUEST Request = *Open;
+    SMB2_UPCALL_REQUEST Request;
     SMB2_CLOSE_PARAMS Params;
     ULONG Returned;
 
     RtlZeroMemory(&Params, sizeof(Params));
+    RtlZeroMemory(&Request, sizeof(Request));
     Request.Opcode = SMB2_OP_CLOSE;
+    Request.LogonId = Open->LogonId;
+    Request.Session = Open->Session;
+    Request.Handle = Open->Handle;
+    Request.Server = Open->Server;
     Request.Params = &Params;
     Request.ParamsLength = sizeof(Params);
-    Request.Data = NULL;
-    Request.DataLength = 0;
-    Request.DataCapacity = 0;
     return Smb2ChannelUpcall(Channel, &Request, NULL, 0, &Returned);
 }
 
