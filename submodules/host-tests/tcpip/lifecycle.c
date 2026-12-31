@@ -5,94 +5,48 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include "drivers/network/inet/driver.c"
+#include <hostrt.h>
 
-#undef NDEBUG
-#include <assert.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <wchar.h>
-
-#define ASSERT assert
-#define NTAPI
-#define VOID void
-#define TRUE 1
-#define FALSE 0
-#define NT_SUCCESS(s) ((s) >= 0)
-#define STATUS_SUCCESS 0
-#define STATUS_INSUFFICIENT_RESOURCES (-1)
-#define RTL_NUMBER_OF(a) (sizeof(a) / sizeof((a)[0]))
-#define RTL_CONSTANT_STRING(s) (s)
-#define UNREFERENCED_PARAMETER(p) ((void)(p))
-#define PAGED_CODE() ((void)0)
-#define RtlInitUnicodeString(s,n) (*(s) = (n))
-#define KeGetCurrentIrql() PASSIVE_LEVEL
-#define KeInitializeSpinLock(p) ((void)0)
-#define InitializeListHead(p) ((void)0)
-#define DD_TCP_DEVICE_NAME L"tcp"
-#define DD_UDP_DEVICE_NAME L"udp"
-#define DD_RAWIP_DEVICE_NAME L"raw"
-#define DD_IP_DEVICE_NAME L"ip"
-#define DD_IPV6_DEVICE_NAME L"ip6"
-#define DD_TCPV6_DEVICE_NAME L"tcp6"
-#define DD_UDPV6_DEVICE_NAME L"udp6"
-#define DD_RAWIPV6_DEVICE_NAME L"raw6"
-#define TCPIP_PROTOCOL_NAME L"tcpip"
-
-typedef int NTSTATUS, NDIS_STATUS, BOOLEAN, KSPIN_LOCK, LONG;
-typedef uint32_t ULONG, TDIEntityInfo, UDP_STATISTICS, PACKET_CONTEXT;
-typedef uint64_t ULONGLONG;
-typedef int64_t LONGLONG;
-typedef void *NDIS_HANDLE;
-typedef const wchar_t *PCWSTR, *UNICODE_STRING, **PUNICODE_STRING;
-typedef struct { int Flags; } DEVICE_OBJECT, *PDEVICE_OBJECT;
-typedef void DRIVER_DISPATCH(void);
-typedef struct _DRIVER_OBJECT
-{
-    DRIVER_DISPATCH *MajorFunction[5];
-    void (*DriverUnload)(struct _DRIVER_OBJECT *);
-} DRIVER_OBJECT, *PDRIVER_OBJECT;
-typedef NTSTATUS DRIVER_INITIALIZE(PDRIVER_OBJECT, PUNICODE_STRING);
-typedef struct { int Armed; } KTIMER;
-typedef void (*PKDEFERRED_ROUTINE)(void);
-typedef struct { PKDEFERRED_ROUTINE Routine; } KDPC;
-typedef struct { LONGLONG QuadPart; } LARGE_INTEGER;
-typedef struct { ULONG PageSize, NumberOfPhysicalPages; } SYSTEM_BASIC_INFORMATION;
-
-enum { IRP_MJ_CREATE, IRP_MJ_CLOSE, IRP_MJ_CLEANUP, IRP_MJ_DEVICE_CONTROL, IRP_MJ_INTERNAL_DEVICE_CONTROL };
-enum { PASSIVE_LEVEL, DO_DIRECT_IO = 1, DO_DEVICE_INITIALIZING = 2, MAX_TDI_ENTITIES = 8,
-       FILE_DEVICE_NETWORK, FILE_DEVICE_SECURE_OPEN, IP_TIMEOUT = 1000, NB_FAST_TIMEOUT = 100 };
+LIST_ENTRY AddressFileListHead, ConnectionEndpointListHead, InterfaceListHead;
+KSPIN_LOCK AddressFileListLock, ConnectionEndpointListLock, InterfaceListLock;
 
 static unsigned Step, Fail, Active, Links, Armed, Protocols;
-static int HasWorkers, HasIp, HasPackets, HasLoop, HasLan, NeedsFlush;
-static DEVICE_OBJECT Objects[5];
-static PCWSTR Names[4];
+static BOOLEAN HasWorkers, HasIp, HasPackets, HasLoop, HasLan, NeedsFlush;
+static DEVICE_OBJECT Objects[RTL_NUMBER_OF(Devices)];
+static PCWSTR Names[RTL_NUMBER_OF(Aliases)];
 static int PacketPool, BufferPool;
-static void *Table;
+static PVOID Table;
 
-static int Start(void) { return ++Step == Fail ? STATUS_INSUFFICIENT_RESOURCES : 0; }
-static void *Allocate(size_t Size)
+static NTSTATUS Start(void) { return ++Step == Fail ? STATUS_INSUFFICIENT_RESOURCES : STATUS_SUCCESS; }
+
+PVOID NTAPI ExAllocatePoolWithTag(POOL_TYPE Type, SIZE_T Size, ULONG Tag)
 {
-    assert(!Table);
-    if (Start()) return NULL;
-    return Table = calloc(1, Size);
+    HOST_CHECK(!Table && Tag == TDI_ENTITY_TAG);
+    return Start() ? NULL : (Table = calloc(1, Size));
 }
 
-#define ExAllocatePoolZero(type,size,tag) Allocate(size)
-#define ExFreePoolWithTag(p,tag) do { assert((p) == Table); free(Table); Table = NULL; } while (0)
-#define ZwQuerySystemInformation(type,p,len,out) ((p)->PageSize = 4096, (p)->NumberOfPhysicalPages = 1U << 21, 0)
-#define NdisAllocatePacketPool(s,h,n,r) AllocatePool(s,h,&PacketPool)
-#define NdisAllocateBufferPool(s,h,n) AllocatePool(s,h,&BufferPool)
-#define NdisFreePacketPool(h) FreePool(h,&PacketPool)
-#define NdisFreeBufferPool(h) FreePool(h,&BufferPool)
-#define IoCreateDevice(d,e,n,t,c,b,p) AddDevice(*(n),p)
-#define IoCreateDeviceSecure(d,e,n,t,c,b,s,g,p) AddDevice(*(n),p)
-#define KeInitializeTimer(t) assert(!(t)->Armed)
-#define KeInitializeDpc(d,r,c) ((d)->Routine = (r))
-
-static void AllocatePool(NDIS_STATUS *Status, NDIS_HANDLE *Handle, int *Pool)
+VOID NTAPI ExFreePoolWithTag(PVOID Block, ULONG Tag)
 {
-    assert(!*Pool);
+    HOST_CHECK(Block == Table && Tag == TDI_ENTITY_TAG);
+    free(Block);
+    Table = NULL;
+}
+
+NTSTATUS NTAPI ZwQuerySystemInformation(SYSTEM_INFORMATION_CLASS Class, PVOID Buffer, ULONG Length, PULONG Returned)
+{
+    PSYSTEM_BASIC_INFORMATION Basic = Buffer;
+
+    HOST_CHECK(Class == SystemBasicInformation && Length == sizeof(*Basic));
+    RtlZeroMemory(Basic, Length);
+    Basic->PageSize = 4096;
+    Basic->NumberOfPhysicalPages = 1U << 21;
+    return STATUS_SUCCESS;
+}
+
+static VOID AllocatePool(PNDIS_STATUS Status, PNDIS_HANDLE Handle, int *Pool)
+{
+    HOST_CHECK(!*Pool);
     *Status = Start();
     if (*Status)
         return;
@@ -100,84 +54,128 @@ static void AllocatePool(NDIS_STATUS *Status, NDIS_HANDLE *Handle, int *Pool)
     *Handle = Pool;
 }
 
-static void FreePool(NDIS_HANDLE Handle, int *Pool)
+static VOID FreePool(NDIS_HANDLE Handle, int *Pool)
 {
-    assert(Handle == Pool && *Pool && !HasWorkers && !HasIp && !HasPackets);
+    HOST_CHECK(Handle == Pool && *Pool && !HasWorkers && !HasIp && !HasPackets);
     *Pool = 0;
 }
 
-static int AddDevice(PCWSTR Name, PDEVICE_OBJECT *Device)
+VOID NTAPI NdisAllocatePacketPool(PNDIS_STATUS Status, PNDIS_HANDLE Handle, UINT Count, UINT Length)
 {
-    assert(Name && Table && Active < RTL_NUMBER_OF(Objects));
-    if (Start()) return -1;
-    *Device = &Objects[Active++];
-    (*Device)->Flags = DO_DEVICE_INITIALIZING;
-    return 0;
+    HOST_CHECK(Length == sizeof(PACKET_CONTEXT));
+    AllocatePool(Status, Handle, &PacketPool);
 }
 
-static void IoDeleteDevice(PDEVICE_OBJECT Device)
+VOID NTAPI NdisAllocateBufferPool(PNDIS_STATUS Status, PNDIS_HANDLE Handle, UINT Count) { AllocatePool(Status, Handle, &BufferPool); }
+VOID NTAPI NdisFreePacketPool(NDIS_HANDLE Handle) { FreePool(Handle, &PacketPool); }
+VOID NTAPI NdisFreeBufferPool(NDIS_HANDLE Handle) { FreePool(Handle, &BufferPool); }
+
+NTSTATUS NTAPI
+IoCreateDevice(PDRIVER_OBJECT Driver, ULONG Extension, PUNICODE_STRING Name, DEVICE_TYPE Type, ULONG Characteristics,
+               BOOLEAN Exclusive, PDEVICE_OBJECT *Device)
 {
-    assert(!HasWorkers && !HasLan && !HasLoop && !Links && !Armed && !NeedsFlush);
-    assert(Active && Device == &Objects[Active - 1]);
+    HOST_CHECK(Name->Length && Table && Active < RTL_NUMBER_OF(Objects));
+    HOST_CHECK(Type == FILE_DEVICE_NETWORK && Characteristics == FILE_DEVICE_SECURE_OPEN && !Exclusive);
+    if (Start())
+        return STATUS_INSUFFICIENT_RESOURCES;
+    *Device = &Objects[Active++];
+    (*Device)->Flags = DO_DEVICE_INITIALIZING;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI
+IoCreateDeviceSecure(PDRIVER_OBJECT Driver, ULONG Extension, PUNICODE_STRING Name, DEVICE_TYPE Type, ULONG Characteristics,
+                     BOOLEAN Exclusive, PCUNICODE_STRING Security, LPCGUID Class, PDEVICE_OBJECT *Device)
+{
+    HOST_CHECK(Security->Length);
+    return IoCreateDevice(Driver, Extension, Name, Type, Characteristics, Exclusive, Device);
+}
+
+VOID NTAPI IoDeleteDevice(PDEVICE_OBJECT Device)
+{
+    HOST_CHECK(!HasWorkers && !HasLan && !HasLoop && !Links && !Armed && !NeedsFlush);
+    HOST_CHECK(Active && Device == &Objects[Active - 1]);
     Active--;
 }
 
-static int IoCreateSymbolicLink(PUNICODE_STRING Name, PUNICODE_STRING Destination)
+NTSTATUS NTAPI IoCreateSymbolicLink(PUNICODE_STRING Name, PUNICODE_STRING Target)
 {
-    assert(HasLan && *Destination && Links < RTL_NUMBER_OF(Names));
+    HOST_CHECK(HasLan && Target->Length && Links < RTL_NUMBER_OF(Names));
     for (unsigned i = 0; i < Active; i++)
-        assert(Objects[i].Flags == (DO_DIRECT_IO | DO_DEVICE_INITIALIZING));
-    if (Start()) return -1;
-    Names[Links++] = *Name;
-    return 0;
-}
-
-static void IoDeleteSymbolicLink(PUNICODE_STRING Name)
-{
-    assert(Links && !wcscmp(*Name, Names[Links - 1]));
-    Links--;
-}
-
-static void KeSetTimerEx(KTIMER *Timer, LARGE_INTEGER Due, LONG Period, KDPC *Dpc)
-{
-    assert(Dpc->Routine && Due.QuadPart == -10000LL * Period && Period > 0);
-    assert(!Timer->Armed && HasLan && HasLoop && HasIp && HasWorkers && Links == 4);
-    Timer->Armed = 1;
-    Armed++;
-}
-
-static void KeCancelTimer(KTIMER *Timer)
-{
-    assert(Timer->Armed && Armed);
-    Timer->Armed = 0;
-    Armed--;
-    NeedsFlush = 1;
-}
-
-static void KeFlushQueuedDpcs(void) { assert(NeedsFlush && !Armed); NeedsFlush = 0; }
-static void IPTimeoutDpcFn(void) { }
-static void NeighborTimeoutDpcFn(void) { }
-static int ChewInit(PDEVICE_OBJECT Device)
-{
-    assert(Device == Objects && PacketPool && BufferPool);
+        HOST_CHECK(Objects[i].Flags == (DO_DIRECT_IO | DO_DEVICE_INITIALIZING));
     if (Start())
         return STATUS_INSUFFICIENT_RESOURCES;
-    HasWorkers = 1;
+    Names[Links++] = Name->Buffer;
     return STATUS_SUCCESS;
 }
-static void ChewShutdown(void) { assert(!HasLoop && !HasLan && HasWorkers); HasWorkers = 0; }
-static int IPStartup(PUNICODE_STRING Path) { if (Start()) return -1; HasIp = 1; return 0; }
-static void IPShutdown(void) { assert(!Protocols && HasIp); HasIp = 0; }
-static void PacketDataInitialize(void) { assert(HasIp); HasPackets = 1; }
-static void PacketDataShutdown(void) { assert(HasPackets); HasPackets = 0; }
-static int LoopRegisterAdapter(void *Name, void *Interface) { assert(Protocols == 5); if (Start()) return -1; HasLoop = 1; return 0; }
-static void LoopUnregisterAdapter(void *Interface) { assert(!HasLan && HasLoop && !Armed && !NeedsFlush); HasLoop = 0; }
-static int LANRegisterProtocol(PUNICODE_STRING Name) { assert(HasLoop); if (Start()) return -1; HasLan = 1; return 0; }
-static void LANUnregisterProtocol(void) { assert(HasLan && !Armed && !NeedsFlush); HasLan = 0; }
+
+NTSTATUS NTAPI IoDeleteSymbolicLink(PUNICODE_STRING Name)
+{
+    HOST_CHECK(Links && Name->Buffer == Names[Links - 1]);
+    Links--;
+    return STATUS_SUCCESS;
+}
+
+BOOLEAN NTAPI KeSetTimerEx(PKTIMER Timer, LARGE_INTEGER Due, LONG Period, PKDPC Dpc)
+{
+    HOST_CHECK(Dpc->DeferredRoutine && Due.QuadPart == -10000LL * Period && Period > 0);
+    HOST_CHECK(!Timer->Header.Inserted && HasLan && HasLoop && HasIp && HasWorkers && Links == RTL_NUMBER_OF(Aliases));
+    Timer->Header.Inserted = TRUE;
+    Armed++;
+    return FALSE;
+}
+
+BOOLEAN NTAPI KeCancelTimer(PKTIMER Timer)
+{
+    HOST_CHECK(Timer->Header.Inserted && Armed);
+    Timer->Header.Inserted = FALSE;
+    Armed--;
+    return NeedsFlush = TRUE;
+}
+
+VOID NTAPI KeFlushQueuedDpcs(VOID) { HOST_CHECK(NeedsFlush && !Armed); NeedsFlush = FALSE; }
+VOID NTAPI IPTimeoutDpcFn(PKDPC Dpc, PVOID Context, PVOID First, PVOID Second) { }
+VOID NTAPI NeighborTimeoutDpcFn(PKDPC Dpc, PVOID Context, PVOID First, PVOID Second) { }
+
+NTSTATUS ChewInit(PDEVICE_OBJECT Device)
+{
+    HOST_CHECK(Device == Objects && PacketPool && BufferPool);
+    if (Start())
+        return STATUS_INSUFFICIENT_RESOURCES;
+    HasWorkers = TRUE;
+    return STATUS_SUCCESS;
+}
+
+VOID ChewShutdown(VOID) { HOST_CHECK(!HasLoop && !HasLan && HasWorkers); HasWorkers = FALSE; }
+NTSTATUS IPStartup(PUNICODE_STRING Path) { return Start() ? STATUS_INSUFFICIENT_RESOURCES : (HasIp = TRUE, STATUS_SUCCESS); }
+NTSTATUS IPShutdown(VOID) { HOST_CHECK(!Protocols && HasIp); HasIp = FALSE; return STATUS_SUCCESS; }
+VOID PacketDataInitialize(VOID) { HOST_CHECK(HasIp); HasPackets = TRUE; }
+VOID PacketDataShutdown(VOID) { HOST_CHECK(HasPackets); HasPackets = FALSE; }
+
+NDIS_STATUS LoopRegisterAdapter(PNDIS_STRING Name, PLAN_ADAPTER *Adapter)
+{
+    HOST_CHECK(Protocols == RTL_NUMBER_OF(Transports));
+    return Start() ? STATUS_INSUFFICIENT_RESOURCES : (HasLoop = TRUE, STATUS_SUCCESS);
+}
+
+NDIS_STATUS LoopUnregisterAdapter(PLAN_ADAPTER Adapter)
+{
+    HOST_CHECK(!HasLan && HasLoop && !Armed && !NeedsFlush);
+    HasLoop = FALSE;
+    return NDIS_STATUS_SUCCESS;
+}
+
+NTSTATUS LANRegisterProtocol(PNDIS_STRING Name)
+{
+    HOST_CHECK(HasLoop && Name->Length);
+    return Start() ? STATUS_INSUFFICIENT_RESOURCES : (HasLan = TRUE, STATUS_SUCCESS);
+}
+
+VOID NTAPI LANUnregisterProtocol(VOID) { HOST_CHECK(HasLan && !Armed && !NeedsFlush); HasLan = FALSE; }
 
 #define TRANSPORT(Name, Id) \
-static int Name##Startup(void) { assert(HasPackets && Protocols == Id); if (Start()) return -1; Protocols++; return 0; } \
-static int Name##Shutdown(void) { assert(!HasLoop && HasIp && Protocols == Id + 1); Protocols--; return 0; }
+NTSTATUS Name##Startup(VOID) { HOST_CHECK(HasPackets && Protocols == Id); if (Start()) return STATUS_INSUFFICIENT_RESOURCES; Protocols++; return STATUS_SUCCESS; } \
+NTSTATUS Name##Shutdown(VOID) { HOST_CHECK(!HasLoop && HasIp && Protocols == Id + 1); Protocols--; return STATUS_SUCCESS; }
 
 TRANSPORT(RawIP, 0)
 TRANSPORT(TCP, 1)
@@ -185,15 +183,14 @@ TRANSPORT(UDP, 2)
 TRANSPORT(ICMP, 3)
 TRANSPORT(IGMP, 4)
 
-void InetInitializeControl(void) { }
-void InetFile(void) { }
-void InetInternal(void) { }
-void InetControl(void) { }
-
-#include <driver.c>
+VOID InetInitializeControl(VOID) { }
+NTSTATUS NTAPI InetFile(PDEVICE_OBJECT Device, PIRP Irp) { return STATUS_SUCCESS; }
+NTSTATUS NTAPI InetInternal(PDEVICE_OBJECT Device, PIRP Irp) { return STATUS_SUCCESS; }
+NTSTATUS NTAPI InetControl(PDEVICE_OBJECT Device, PIRP Irp) { return STATUS_SUCCESS; }
 
 static void Check(unsigned Failure)
 {
+    static const UCHAR Majors[] = { IRP_MJ_CREATE, IRP_MJ_CLOSE, IRP_MJ_CLEANUP, IRP_MJ_DEVICE_CONTROL, IRP_MJ_INTERNAL_DEVICE_CONTROL };
     DRIVER_OBJECT Driver = {0};
     NTSTATUS Status;
 
@@ -202,31 +199,31 @@ static void Check(unsigned Failure)
     Status = DriverEntry(&Driver, NULL);
     if (!Failure)
     {
-        assert(!Status && Armed == 2 && Links == 4 && Active == 5);
-        ULONGLONG Physical = TiPhysicalMemorySize();
-        assert(Physical == (1ULL << 33));
+        HOST_CHECK(!Status && Armed == RTL_NUMBER_OF(Timers) && Links == RTL_NUMBER_OF(Aliases) && Active == RTL_NUMBER_OF(Objects));
+        HOST_CHECK(TiPhysicalMemorySize() == 1ULL << 33);
         for (unsigned i = 0; i < Active; i++)
-            assert(Objects[i].Flags == DO_DIRECT_IO);
-        for (unsigned i = 0; i < RTL_NUMBER_OF(Driver.MajorFunction); i++)
-            assert(Driver.MajorFunction[i]);
+            HOST_CHECK(Objects[i].Flags == DO_DIRECT_IO);
+        for (unsigned i = 0; i < RTL_NUMBER_OF(Majors); i++)
+            HOST_CHECK(Driver.MajorFunction[Majors[i]]);
         Driver.DriverUnload(&Driver);
     }
     else
-        assert(Status == STATUS_INSUFFICIENT_RESOURCES && Step == Failure);
-    assert(!Table && !PacketPool && !BufferPool && !Active && !Links && !Armed && !NeedsFlush);
-    assert(!HasWorkers && !HasIp && !HasPackets && !Protocols && !HasLoop && !HasLan);
-    assert(!GlobalPacketPool && !GlobalBufferPool && !EntityList);
+        HOST_CHECK_MSG(Status == STATUS_INSUFFICIENT_RESOURCES && Step == Failure, "step %u: %08x after %u", Failure, Status, Step);
+    HOST_CHECK(!Table && !PacketPool && !BufferPool && !Active && !Links && !Armed && !NeedsFlush);
+    HOST_CHECK(!HasWorkers && !HasIp && !HasPackets && !Protocols && !HasLoop && !HasLan);
+    HOST_CHECK(!GlobalPacketPool && !GlobalBufferPool && !EntityList);
     for (unsigned i = 0; i < RTL_NUMBER_OF(Devices); i++)
-        assert(!*Devices[i].Device);
+        HOST_CHECK(!*Devices[i].Device);
 }
 
 int main(void)
 {
+    unsigned Steps;
+
     Check(0);
-    unsigned Steps = Step;
+    Steps = Step;
     for (unsigned i = 1; i <= Steps; i++)
         Check(i);
     Check(0);
-    printf("Driver startup, %u rollbacks and shutdown passed\n", Steps);
-    return 0;
+    return HOST_CHECK_DONE();
 }

@@ -4,149 +4,113 @@
  * PURPOSE:     Keep per-user locale changes out of the default profile and other hives
  */
 
-#undef NDEBUG
-#include <assert.h>
-#include <stdint.h>
-#include <stdlib.h>
-#include <string.h>
-#include <wchar.h>
-#define TRUE 1
-#define FALSE 0
-#define VOID void
-#define IN
-#define _In_
-#define _Inout_
-#define _Out_
-#define NT_SUCCESS(a) ((a) >= 0)
-#define ASSERT assert
-typedef unsigned int ULONG, DWORD, UINT, LCID, *PULONG;
-typedef unsigned short USHORT;
-typedef int NTSTATUS, BOOL, LONG, BOOLEAN;
-typedef wchar_t WCHAR, *LPWSTR;
-typedef const wchar_t *PCWSTR, *LPCWSTR;
-typedef void *HANDLE, **PHANDLE, *HKEY;
-typedef struct
-{
-    USHORT Length, MaximumLength;
-    WCHAR *Buffer;
-} UNICODE_STRING;
-#define ExAllocatePoolWithTag(tag, size, owner) malloc(size)
-#define ExFreePoolWithTag(p, tag) free(p)
+#include "ntos/ex/exlocale.c"
+#include <hostrt.h>
 
-typedef LCID *PLCID;
-typedef WCHAR *PWCHAR;
+/* The International key of the default user and of two users, and the Language key of the machine */
 typedef struct
 {
     PCWSTR Name;
-    HANDLE Root;
-} OBJECT_ATTRIBUTES;
-typedef struct
+    WCHAR Locale[EXP_LOCALE_DIGITS];
+} HIVE, *PHIVE;
+static HIVE Default = { L"\\Registry\\User\\.Default\\Control Panel\\International", L"00000409" };
+static HIVE A = { L"\\REGISTRY\\USER\\A", L"00004409" }, B = { L"\\REGISTRY\\USER\\B", L"00000409" };
+static HIVE Machine = { EXP_LOCALE_SYSTEM_KEY, L"0409" };
+static PHIVE const Hives[] = { &Default, &A, &B, &Machine };
+static PHIVE Current;
+static LONG Handles;
+
+static BOOLEAN Same(PCWSTR First, PCWSTR Second)
 {
-    ULONG Type, DataLength;
-    unsigned char Data[1];
-} KEY_VALUE_PARTIAL_INFORMATION, *PKEY_VALUE_PARTIAL_INFORMATION;
-typedef struct
-{
-    WCHAR Locale[9];
-} HIVE;
-static HIVE Default = {L"00000409"}, A = {L"00004409"}, B = {L"00000409"}, Machine = {L"0409"};
-static HIVE *Current;
-static LCID PsDefaultThreadLocaleId = 0x409, PsDefaultSystemLocaleId = 0x409;
-static int Handles, Paths;
-#define NTAPI
-#define REG_SZ 1
-#define REG_DWORD 4
-#define UNICODE_NULL 0
-#define PAGED_CODE()
-#define STATUS_PRIVILEGE_NOT_HELD -1
-#define STATUS_INSUFFICIENT_RESOURCES -2
-#define STATUS_SUCCESS 0
-#define SeSinglePrivilegeCheck(...) 1
-#define LANGIDFROMLCID(i) ((i) & 0xffff)
-#define ExGetPreviousMode() KernelMode
-#define KernelMode 0
-#define _SEH2_TRY if (1)
-#define _SEH2_EXCEPT(x) else
-#define _SEH2_GetExceptionCode() (-1)
-#define _SEH2_END
-#define ProbeForWriteUlong(p)
-#define KEY_READ 1
-#define KEY_WRITE 2
-#define KeyValuePartialInformation 1
-#define RtlUnicodeStringToInteger(u, b, r) (*(r) = wcstoul((u)->Buffer, NULL, b), 0)
-#define RtlInitUnicodeString(s, v) ((s)->Buffer = (WCHAR *)(v))
-#define InitializeObjectAttributes(o, k, a, r, s) (*(o) = (OBJECT_ATTRIBUTES){(k)->Buffer, (r)})
-#define ExAllocatePoolZero(t, n, k) calloc(1, n)
-#define ZwClose(k) (Handles--)
-#define RtlFreeUnicodeString(s) (Paths--)
-static NTSTATUS RtlFormatCurrentUserKeyPath(UNICODE_STRING *Name)
+    UNICODE_STRING Left, Right;
+
+    RtlInitUnicodeString(&Left, First);
+    RtlInitUnicodeString(&Right, Second);
+    return RtlEqualUnicodeString(&Left, &Right, FALSE);
+}
+
+const LUID SeTcbPrivilege = { SE_TCB_PRIVILEGE, 0 };
+BOOLEAN NTAPI SeSinglePrivilegeCheck(LUID Privilege, KPROCESSOR_MODE Mode) { return TRUE; }
+
+NTSTATUS NTAPI RtlFormatCurrentUserKeyPath(PUNICODE_STRING Path)
 {
     if (!Current)
-        return -1;
-    Paths++;
-    Name->Buffer = Current == &A ? L"\\REGISTRY\\USER\\A" : L"\\REGISTRY\\USER\\B";
-    return 0;
+        return STATUS_NO_TOKEN;
+    return RtlCreateUnicodeString(Path, Current->Name) ? STATUS_SUCCESS : STATUS_NO_MEMORY;
 }
 
-static NTSTATUS ZwOpenKey(HANDLE *Key, ULONG Access, OBJECT_ATTRIBUTES *Attributes)
+NTSTATUS NTAPI ZwOpenKey(PHANDLE Key, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes)
 {
-    PCWSTR Path = Attributes->Name;
-    if (Attributes->Root)
+    ULONG Index;
+
+    HOST_CHECK(Attributes->Attributes & OBJ_KERNEL_HANDLE);
+    if (Attributes->RootDirectory)
     {
-        assert(Attributes->Root == Current && !wcscmp(Path, L"Control Panel\\International"));
-        *Key = Attributes->Root;
+        HOST_CHECK(Attributes->RootDirectory == Current && Same(Attributes->ObjectName->Buffer, L"Control Panel\\International"));
+        *Key = Attributes->RootDirectory;
+        Handles++;
+        return STATUS_SUCCESS;
     }
-    else if (!wcscmp(Path, L"\\REGISTRY\\USER\\A"))
-        *Key = &A;
-    else if (!wcscmp(Path, L"\\REGISTRY\\USER\\B"))
-        *Key = &B;
-    else if (!wcscmp(Path, L"\\Registry\\User\\.Default\\Control Panel\\International"))
-        *Key = &Default;
-    else if (!wcscmp(Path, L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Nls\\Language"))
-        *Key = &Machine;
-    else
-        return -1;
-    Handles++;
-    return 0;
+    for (Index = 0; Index < RTL_NUMBER_OF(Hives); Index++)
+    {
+        if (Same(Attributes->ObjectName->Buffer, Hives[Index]->Name))
+        {
+            *Key = Hives[Index];
+            Handles++;
+            return STATUS_SUCCESS;
+        }
+    }
+    return STATUS_OBJECT_NAME_NOT_FOUND;
 }
 
-static NTSTATUS ZwSetValueKey(HANDLE Key, UNICODE_STRING *Name, int Zero, int Type, WCHAR *Text, ULONG Size)
+NTSTATUS NTAPI ZwClose(HANDLE Key) { Handles--; return STATUS_SUCCESS; }
+
+NTSTATUS NTAPI ZwSetValueKey(HANDLE Key, PUNICODE_STRING Name, ULONG TitleIndex, ULONG Type, PVOID Text, ULONG Size)
 {
-    assert(!wcscmp(Name->Buffer, Key == &Machine ? L"Default" : L"Locale") && Type == REG_SZ);
-    assert(Size <= sizeof(A.Locale));
-    memcpy(((HIVE *)Key)->Locale, Text, Size);
-    return 0;
+    PHIVE Hive = Key;
+
+    HOST_CHECK(Same(Name->Buffer, Hive == &Machine ? L"Default" : L"Locale") && Type == REG_SZ && Size <= sizeof(Hive->Locale));
+    RtlCopyMemory(Hive->Locale, Text, Size);
+    return STATUS_SUCCESS;
 }
 
-static NTSTATUS ZwQueryValueKey(HANDLE Key, UNICODE_STRING *Name, int Class,
-                                PKEY_VALUE_PARTIAL_INFORMATION Value, ULONG Size, ULONG *Returned)
+NTSTATUS NTAPI ZwQueryValueKey(HANDLE Key, PUNICODE_STRING Name, KEY_VALUE_INFORMATION_CLASS Class, PVOID Information,
+                               ULONG Size, PULONG Returned)
 {
+    PKEY_VALUE_PARTIAL_INFORMATION Value = Information;
+    PHIVE Hive = Key;
+
+    HOST_CHECK(Class == KeyValuePartialInformation && Size >= FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + sizeof(Hive->Locale));
     Value->Type = REG_SZ;
-    Value->DataLength = sizeof(A.Locale);
-    memcpy(Value->Data, ((HIVE *)Key)->Locale, sizeof(A.Locale));
-    return 0;
+    Value->DataLength = sizeof(Hive->Locale);
+    RtlCopyMemory(Value->Data, Hive->Locale, sizeof(Hive->Locale));
+    return STATUS_SUCCESS;
 }
-
-#include "ex_user_locale_code.h"
 
 int main(void)
 {
     LCID Locale;
+
+    PsDefaultThreadLocaleId = PsDefaultSystemLocaleId = 0x409;
+
+    /* Winlogon reapplies the signed-in user's existing value, and the template of new users keeps its own */
     Current = &A;
-    /* Winlogon reapplies the signed-in user's existing value. */
-    assert(NtSetDefaultLocale(TRUE, 0x4409) == 0);
-    HIVE NewUser = Default;
-    assert(!wcscmp(NewUser.Locale, L"00000409"));
-    assert(NtQueryDefaultLocale(TRUE, &Locale) == 0 && Locale == 0x4409);
+    HOST_CHECK(NtSetDefaultLocale(TRUE, 0x4409) == STATUS_SUCCESS);
+    HOST_CHECK(Same(Default.Locale, L"00000409"));
+    HOST_CHECK(NtQueryDefaultLocale(TRUE, &Locale) == STATUS_SUCCESS && Locale == 0x4409);
+
     Current = &B;
-    assert(NtQueryDefaultLocale(TRUE, &Locale) == 0 && Locale == 0x409);
-    assert(NtSetDefaultLocale(TRUE, 0x411) == 0 && !wcscmp(B.Locale, L"00000411"));
-    assert(!wcscmp(A.Locale, L"00004409"));
+    HOST_CHECK(NtQueryDefaultLocale(TRUE, &Locale) == STATUS_SUCCESS && Locale == 0x409);
+    HOST_CHECK(NtSetDefaultLocale(TRUE, 0x411) == STATUS_SUCCESS && Same(B.Locale, L"00000411"));
+    HOST_CHECK(Same(A.Locale, L"00004409"));
+
+    /* Without a user hive nothing is written, least of all to the template */
     Current = NULL;
-    assert(!NT_SUCCESS(NtSetDefaultLocale(TRUE, 0x410)));
-    assert(NtQueryDefaultLocale(TRUE, &Locale) == 0 && Locale == 0x409);
-    assert(!wcscmp(Default.Locale, L"00000409"));
-    assert(NtSetDefaultLocale(FALSE, 0x407) == 0 && !wcscmp(Machine.Locale, L"0407"));
-    assert(!Handles && !Paths);
-    return 0;
+    HOST_CHECK(!NT_SUCCESS(NtSetDefaultLocale(TRUE, 0x410)));
+    HOST_CHECK(NtQueryDefaultLocale(TRUE, &Locale) == STATUS_SUCCESS && Locale == 0x409);
+    HOST_CHECK(Same(Default.Locale, L"00000409"));
+
+    HOST_CHECK(NtSetDefaultLocale(FALSE, 0x407) == STATUS_SUCCESS && Same(Machine.Locale, L"0407"));
+    HOST_CHECK(Handles == 0);
+    return HOST_CHECK_DONE();
 }

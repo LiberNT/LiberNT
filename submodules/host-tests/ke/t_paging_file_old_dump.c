@@ -85,7 +85,7 @@ PVOID NTAPI ExAllocatePoolWithTag(POOL_TYPE Type, SIZE_T Bytes, ULONG Tag)
     return Block;
 }
 
-KPROCESSOR_MODE NTAPI ExGetPreviousMode(VOID) { return KernelMode; }
+KPROCESSOR_MODE NTAPI (ExGetPreviousMode)(VOID) { return KernelMode; }
 
 NTSTATUS NTAPI IoCreateFile(PHANDLE Handle, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes, PIO_STATUS_BLOCK Io,
                             PLARGE_INTEGER Size, ULONG FileAttributes, ULONG Share, ULONG Disposition, ULONG Options, PVOID Ea,

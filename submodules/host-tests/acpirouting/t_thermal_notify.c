@@ -293,49 +293,35 @@ int main(void)
 }
 
 #else
-#include <stdint.h>
-#include <stdio.h>
+#include "drivers/bus/acpi/thermal.c"
+#include <hostrt.h>
 
-typedef void VOID, *PVOID;
-typedef uint32_t ULONG;
-typedef struct
-{
-    volatile int32_t ThermalStamp;
-    unsigned Queries;
-} PDO_DEVICE_DATA, *PPDO_DEVICE_DATA;
-
-static unsigned Messages;
-
-#define NTAPI
-#define InterlockedIncrement(Stamp) (++*(Stamp))
-#define DPRINT1(...) ((void)++Messages)
-
-static void AcpiThermalQueueQueryWork(PPDO_DEVICE_DATA Zone)
-{
-    Zone->Queries++;
-}
-
-#include "thermal_notify.h"
+static ULONG Messages;
+ULONG DbgPrint(PCSTR Format, ...) { Messages++; return 0; }
 
 int main(void)
 {
-    PDO_DEVICE_DATA Zone = { 1, 0 };
-    unsigned i;
+    static DEVICE_OBJECT Pdo;
+    static PDO_DEVICE_DATA Zone;
+    LONG i;
+
+    Zone.Common.Self = &Pdo;
+    Zone.ThermalStamp = 1;
+    ExInitializeRundownProtection(&Zone.ThermalWorkRundown);
 
     AcpiThermalNotify(NULL, 0x80);
     AcpiThermalNotify(&Zone, 0x83);
-    if (Zone.ThermalStamp != 1 || Zone.Queries)
-        return 1;
+    HOST_CHECK(Zone.ThermalStamp == 1 && HostQueuedWorkItems() == 0);
 
     for (i = 0; i < 128; i++)
     {
         AcpiThermalNotify(&Zone, 0x80);
-        if (Zone.ThermalStamp != (int32_t)i + 2 || Zone.Queries != i + 1)
-            return 1;
+        HOST_CHECK(Zone.ThermalStamp == i + 2 && HostQueuedWorkItems() == (ULONG)i + 1);
     }
     AcpiThermalNotify(&Zone, 0x81);
     AcpiThermalNotify(&Zone, 0x82);
-    printf("%u queries, %u unconditional messages\n", Zone.Queries, Messages);
-    return Zone.ThermalStamp != 131 || Zone.Queries != 130 || Messages != 0;
+    HOST_CHECK(Zone.ThermalStamp == 131 && HostQueuedWorkItems() == 130);
+    HOST_CHECK_MSG(Messages == 0, "%u unconditional messages", (unsigned)Messages);
+    return HOST_CHECK_DONE();
 }
 #endif

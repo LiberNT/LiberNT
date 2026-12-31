@@ -53,6 +53,7 @@ set(IDL_FLAGS ${IDL_FLAGS} --prefix-server=s_)
 add_rpc_files(client winemsi.idl)
 add_rpc_files(server winemsi.idl)
 set(IDL_FLAGS ${OLD_IDL_FLAGS})
+add_custom_target(msi_winemsi_s_header DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/winemsi_s.h)
 
 list(APPEND PCH_SKIP_SOURCE
     custom.c    # Need custom defines for WIN32_NO_STATUS

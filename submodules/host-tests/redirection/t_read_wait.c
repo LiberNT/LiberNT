@@ -41,7 +41,7 @@ HDC hSystemBM;
 ATOM AtomDwmNcRenderingPolicy;
 
 PVOID NTAPI PsGetCurrentProcessWin32Process(VOID) { return NULL; }
-KPROCESSOR_MODE NTAPI ExGetPreviousMode(VOID) { return UserMode; }
+KPROCESSOR_MODE NTAPI (ExGetPreviousMode)(VOID) { return UserMode; }
 BOOL FASTCALL UserIsEntered(VOID) { return Entered; }
 BOOL FASTCALL UserIsEnteredExclusive(VOID) { return Entered; }
 BOOL FASTCALL UserIsEnteredShared(VOID) { return FALSE; }

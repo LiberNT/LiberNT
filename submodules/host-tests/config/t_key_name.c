@@ -5,42 +5,11 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <cmlib.h>
+#include "ntos/config/cmkeycache.c"
+#include <hostrt.h>
 
-#define _Out_writes_(Count)
-#define PagedPool TRUE
-#define OBJ_NAME_PATH_SEPARATOR L'\\'
-#define ExAllocatePoolZero(Type, Size, Tag) calloc(1, Size)
-#ifndef MAXUSHORT
-#define MAXUSHORT 0xFFFF
-#endif
-#ifndef MAXULONG
-#define MAXULONG 0xFFFFFFFF
-#endif
-#define CMP_KEY_PATH_MAX (MAXUSHORT - 1)
 #define LONGEST 65534
 #define COMPONENT 255
-
-typedef struct _CM_NAME_CONTROL_BLOCK
-{
-    BOOLEAN Compressed;
-    USHORT NameLength;
-    WCHAR Name[COMPONENT];
-} CM_NAME_CONTROL_BLOCK, *PCM_NAME_CONTROL_BLOCK;
-
-typedef struct _CM_KEY_CONTROL_BLOCK
-{
-    struct _CM_KEY_CONTROL_BLOCK *ParentKcb;
-    PCM_NAME_CONTROL_BLOCK NameBlock;
-} CM_KEY_CONTROL_BLOCK;
-
-static WCHAR RootName[] = L"\\REGISTRY";
-static UNICODE_STRING CmpRegistryRootName = { sizeof(RootName) - sizeof(WCHAR), sizeof(RootName), RootName };
-
-#include "cmkeyname.inc"
 
 static WCHAR
 Letter(ULONG Level, ULONG Index)
@@ -58,13 +27,13 @@ TryLength(ULONG Length, BOOLEAN Compressed)
     PWCHAR Next;
     int Failed = 0;
 
-    Kcbs[0].NameBlock = calloc(1, sizeof(*Block));
+    Kcbs[0].NameBlock = calloc(1, sizeof(*Block) + COMPONENT * sizeof(WCHAR));
     while (Total < Length)
     {
         Count = (Length - Total) / sizeof(WCHAR) - 1;
         if (Count > COMPONENT)
             Count = Count == COMPONENT + 1 ? COMPONENT - 1 : COMPONENT;
-        Block = calloc(1, sizeof(*Block));
+        Block = calloc(1, sizeof(*Block) + COMPONENT * sizeof(WCHAR));
         Block->Compressed = Compressed;
         Block->NameLength = Compressed ? Count : Count * sizeof(WCHAR);
         for (i = 0; i < Count; i++)
@@ -90,7 +59,7 @@ TryLength(ULONG Length, BOOLEAN Compressed)
     else if (Name != NULL)
     {
         Failed = Name->Length != Length || Name->MaximumLength < Length ||
-                 memcmp(Name->Buffer, RootName, CmpRegistryRootName.Length);
+                 memcmp(Name->Buffer, CmpRegistryRootName.Buffer, CmpRegistryRootName.Length);
         Next = Name->Buffer + CmpRegistryRootName.Length / sizeof(WCHAR);
         for (Level = 1; !Failed && Level < Levels; Level++)
         {
@@ -100,6 +69,11 @@ TryLength(ULONG Length, BOOLEAN Compressed)
                 Failed |= *Next++ != Letter(Level, i);
         }
     }
+    if (Name != NULL)
+        ExFreePoolWithTag(Name, TAG_CM);
+    while (Levels--)
+        free(Kcbs[Levels].NameBlock);
+    free(Kcbs);
     printf("%s: %u bytes, %s names\n", Failed ? "FAILED" : "ok", (unsigned)Length, Compressed ? "compressed" : "wide");
     return Failed;
 }

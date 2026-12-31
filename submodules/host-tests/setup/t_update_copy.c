@@ -5,112 +5,106 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdint.h>
-#include <stdio.h>
-#include <string.h>
-#include <wchar.h>
-#include <wctype.h>
+#include "updagent.h"
 
-typedef int BOOL, HRESULT;
-typedef uint32_t ULONG, DWORD;
-typedef uint64_t ULONGLONG;
-typedef wchar_t WCHAR, *PWSTR;
-typedef const wchar_t *PCWSTR;
-typedef void *HKEY;
-typedef union { ULONGLONG QuadPart; } ULARGE_INTEGER;
-typedef struct { DWORD nFileSizeHigh, nFileSizeLow; } WIN32_FILE_ATTRIBUTE_DATA;
-typedef enum { StageDownload, StageVerify, StageExtract, StagePrepare } STAGE_STEP;
-typedef struct { STAGE_STEP Step; } STAGE_CONTEXT, *PSTAGE_CONTEXT;
+#define PUBLISHED 0xaa
+#define DAMAGED 0xbb
 
-#define _In_
-#define _Inout_
-#define _Out_writes_(size)
-#define TRUE 1
-#define FALSE 0
-#define UNICODE_NULL 0
-#define MAX_PATH 260
-#define SHA256_CHARS 65
-#define UPDATE_ID_CHARS 39
-#define STAGE_SPACE_MARGIN 0
-#define STAGE_COPY_ATTEMPTS 3
-#define ERROR_SUCCESS 0
-#define ERROR_INVALID_DATA 13
-#define ERROR_CRC 23
-#define ERROR_READ_FAULT 30
-#define ERROR_DISK_FULL 112
-#define ERROR_CANCELLED 1223
-#define FILE_ATTRIBUTE_HIDDEN 2
-#define FILE_ATTRIBUTE_SYSTEM 4
-#define UPDATE_STAGE_IMAGE L"LiberNT.iso"
-#define UPDATE_STAGE_LOADER L"winload.efi"
-#define UPDATE_IMAGE_LOADER L"loader"
-#define UPDATE_DESCRIPTION L"LiberNT Setup"
-#define STAGE_LOADER_PATH L"loader"
-#define STAGE_IMAGE_PATH L"image"
-#define FAILED(hr) ((hr) < 0)
-#define HRESULT_CODE(hr) (hr)
-#define DPRINT1(...) ((void)0)
-#define _wcsicmp wcscasecmp
-#define PUBLISHED L"aa"
-#define DAMAGED L"bb"
-
-static struct { ULONGLONG Size; PCWSTR Url, Sha256; } Update = { 100, L"url", PUBLISHED };
-static int BadCopies, Copies, Handed, Checks, Failures;
+static int BadCopies, Copies, Handed, Requested;
 static BOOL PlainPackage;
 static WCHAR HandedHash[SHA256_CHARS];
 
-#define IsSha256(text) 1
-#define StagePath(name, path) ((void)(name), wcscpy(path, L"stage"))
-#define DiscardUntrustedStage(path) ERROR_SUCCESS
-#define RemoveStage() ERROR_SUCCESS
-#define CreateStageDirectory(path) ERROR_SUCCESS
-#define SetFileAttributesW(path, attributes) ((void)0)
-#define GetDiskFreeSpaceExW(path, free, total, all) ((free)->QuadPart = 1000, 1)
-#define DownloadFile(url, path, progress, context) 0
-#define StageProgress(context, done, total) ((void)0)
-#define GetFileAttributesExW(path, level, data) ((data)->nFileSizeHigh = 0, (data)->nFileSizeLow = 100, 1)
-#define HashMatches(path, hash) 1
-#define DeleteFileW(path) ((void)0)
-#define IsPlainImageFile(path) PlainPackage
-#define ExtractZipImage(zip, image, progress, context) (Copies++, ERROR_SUCCESS)
-#define HashFile(path, text) (wcscpy(text, Copies <= BadCopies ? DAMAGED : PUBLISHED), 1)
-#define ExtractImageFile(image, name, path) ERROR_SUCCESS
-#define WriteStagedRequest(hash, entry, previous) ERROR_SUCCESS
-#define OpenBcdStore(store) (*(store) = NULL, ERROR_SUCCESS)
-#define AddBcdUpgradeEntry(store, text, loader, image, hash, volume, entry, previous) \
-    (Handed++, wcscpy(HandedHash, hash), wcscpy(entry, L"id"), wcscpy(previous, L"old"), ERROR_SUCCESS)
-#define RegCloseKey(store) ((void)(store))
-#define SetCompletionCommand(enable) ((void)0)
+BOOL IsPlainImageFile(PCWSTR Path) { return PlainPackage; }
+DWORD DiscardUntrustedStage(PCWSTR Path) { return ERROR_SUCCESS; }
+DWORD CreateStageDirectory(PCWSTR Path) { return ERROR_SUCCESS; }
+DWORD ExtractImageFile(PCWSTR Image, PCWSTR Name, PCWSTR Path) { return ERROR_SUCCESS; }
+DWORD OpenBcdStore(PHKEY Store) { *Store = NULL; return ERROR_SUCCESS; }
 
-#include "update_copy.h"
+DWORD
+ExtractZipImage(PCWSTR Zip, PCWSTR Path, PUPDATE_PROGRESS Progress, PVOID Context)
+{
+    ImageContent = ++Copies <= BadCopies ? DAMAGED : PUBLISHED;
+    return ERROR_SUCCESS;
+}
+
+DWORD
+AddBcdUpgradeEntry(HKEY Store, PCWSTR Description, PCWSTR Loader, PCWSTR Image, PCWSTR Hash, PCWSTR Volume, PWSTR Entry, PWSTR Previous)
+{
+    ++Handed;
+    wcscpy(HandedHash, Hash);
+    wcscpy(Entry, L"id");
+    wcscpy(Previous, L"old");
+    return ERROR_SUCCESS;
+}
+
+BOOL WINAPI RemoveDirectoryW(LPCWSTR Path) { return TRUE; }
+BOOL WINAPI SetFileAttributesW(LPCWSTR Path, DWORD Attributes) { return TRUE; }
+
+BOOL WINAPI
+GetDiskFreeSpaceExW(LPCWSTR Path, PULARGE_INTEGER Free, PULARGE_INTEGER Total, PULARGE_INTEGER All)
+{
+    Free->QuadPart = MAXLONGLONG;
+    return TRUE;
+}
+
+BOOL WINAPI
+GetFileAttributesExW(LPCWSTR Path, GET_FILEEX_INFO_LEVELS Level, LPVOID Information)
+{
+    ZeroMemory(Information, sizeof(WIN32_FILE_ATTRIBUTE_DATA));
+    ((LPWIN32_FILE_ATTRIBUTE_DATA)Information)->nFileSizeLow = 100;
+    return TRUE;
+}
+
+BOOL WINAPI
+WritePrivateProfileStringW(LPCWSTR Section, LPCWSTR Key, LPCWSTR Value, LPCWSTR File)
+{
+    if (Value && !wcscmp(Key, L"ImageSha256"))
+        ++Requested;
+    return TRUE;
+}
+
+LPVOID WINAPI VirtualAlloc(LPVOID Address, SIZE_T Size, DWORD Type, DWORD Protect) { return calloc(1, Size); }
+BOOL WINAPI VirtualFree(LPVOID Address, SIZE_T Size, DWORD Type) { free(Address); return TRUE; }
+
+NTSTATUS WINAPI BCryptOpenAlgorithmProvider(BCRYPT_ALG_HANDLE *Algorithm, LPCWSTR Name, LPCWSTR Provider, DWORD Flags) { *Algorithm = (PVOID)1; return STATUS_SUCCESS; }
+NTSTATUS WINAPI BCryptCloseAlgorithmProvider(BCRYPT_ALG_HANDLE Algorithm, ULONG Flags) { return STATUS_SUCCESS; }
+NTSTATUS WINAPI BCryptCreateHash(BCRYPT_ALG_HANDLE Algorithm, BCRYPT_HASH_HANDLE *Hash, PUCHAR Object, ULONG Size, PUCHAR Secret, ULONG Length, ULONG Flags) { *Hash = (PVOID)1; return STATUS_SUCCESS; }
+NTSTATUS WINAPI BCryptHashData(BCRYPT_HASH_HANDLE Hash, PUCHAR Data, ULONG Size, ULONG Flags) { Hashed = *Data; return STATUS_SUCCESS; }
+NTSTATUS WINAPI BCryptFinishHash(BCRYPT_HASH_HANDLE Hash, PUCHAR Output, ULONG Size, ULONG Flags) { memset(Output, Hashed, Size); return STATUS_SUCCESS; }
+NTSTATUS WINAPI BCryptDestroyHash(BCRYPT_HASH_HANDLE Hash) { return STATUS_SUCCESS; }
 
 static void
-Check(const char* Name, BOOL Plain, int Bad, DWORD Expected, int ExpectedCopies)
+Check(const char *Name, BOOL Plain, int Bad, DWORD Expected, int ExpectedCopies)
 {
-    STAGE_CONTEXT Context = { StageDownload };
+    STAGE_CONTEXT Context = { NULL, StageDownload };
     DWORD Error;
 
     PlainPackage = Plain;
+    PackageHash = PUBLISHED;
     BadCopies = Bad;
-    Copies = Handed = 0;
+    Copies = Handed = Requested = 0;
     HandedHash[0] = 0;
     Error = StageUpdate(&Context);
-    Checks++;
-    if (Error != Expected || Copies != ExpectedCopies || Handed != (Expected == ERROR_SUCCESS) ||
-        (Plain && Handed && wcscmp(HandedHash, PUBLISHED) != 0))
-    {
-        printf("FAIL %s: error %u, %d copies, handed over %d times with %ls\n", Name, Error, Copies, Handed, HandedHash);
-        Failures++;
-    }
+    HOST_CHECK_MSG(Error == Expected, "%s: error %u", Name, (unsigned)Error);
+    HOST_CHECK_MSG(Copies == ExpectedCopies, "%s: %d copies", Name, Copies);
+    HOST_CHECK_MSG(Handed == (Expected == ERROR_SUCCESS), "%s: handed over %d times", Name, Handed);
+    HOST_CHECK_MSG(Requested == 2 * (Expected == ERROR_SUCCESS), "%s: request written %d times", Name, Requested);
+    if (Plain && Handed)
+        HOST_CHECK_MSG(!wcscmp(HandedHash, Update.Sha256), "%s: another hash was handed over", Name);
 }
 
 int main(void)
 {
+    ULONG Index;
+
+    Update.Size = 100;
+    wcscpy(Update.Url, L"url");
+    for (Index = 0; Index < SHA256_CHARS - 1; Index++)
+        Update.Sha256[Index] = L'a';
     Check("good copy", TRUE, 0, ERROR_SUCCESS, 1);
     Check("first copy bad", TRUE, 1, ERROR_SUCCESS, 2);
     Check("two copies bad", TRUE, 2, ERROR_SUCCESS, 3);
     Check("every copy bad", TRUE, 99, ERROR_CRC, 3);
     Check("zipped package", FALSE, 99, ERROR_SUCCESS, 1);
-    printf("%d checks, %d failures\n", Checks, Failures);
-    return Failures != 0;
+    return HOST_CHECK_DONE();
 }

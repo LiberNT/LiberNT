@@ -5,15 +5,8 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdio.h>
-#include <string.h>
-#include "rtl.h"
-
 #include "sdk/lib/rtl/boot/loadertext.c"
-
-static unsigned Checks, Failures;
-
-#define CHECK(c) do { Checks++; if (!(c)) { Failures++; fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #c); } } while (0)
+#include <hostcheck.h>
 
 static void TestCase(void)
 {
@@ -30,16 +23,16 @@ static void TestCase(void)
 
     for (Index = 0; Index < RTL_NUMBER_OF(Pairs); Index++)
     {
-        CHECK(RtlUpcaseUnicodeChar(Pairs[Index].Lower) == Pairs[Index].Upper);
-        CHECK(RtlDowncaseUnicodeChar(Pairs[Index].Upper) == Pairs[Index].Lower);
-        CHECK(RtlUpcaseUnicodeChar(Pairs[Index].Upper) == Pairs[Index].Upper);
-        CHECK(RtlDowncaseUnicodeChar(Pairs[Index].Lower) == Pairs[Index].Lower);
+        HOST_CHECK(RtlUpcaseUnicodeChar(Pairs[Index].Lower) == Pairs[Index].Upper);
+        HOST_CHECK(RtlDowncaseUnicodeChar(Pairs[Index].Upper) == Pairs[Index].Lower);
+        HOST_CHECK(RtlUpcaseUnicodeChar(Pairs[Index].Upper) == Pairs[Index].Upper);
+        HOST_CHECK(RtlDowncaseUnicodeChar(Pairs[Index].Lower) == Pairs[Index].Lower);
     }
 
     for (Index = 0; Index < RTL_NUMBER_OF(Alone); Index++)
     {
-        CHECK(RtlUpcaseUnicodeChar(Alone[Index]) == Alone[Index]);
-        CHECK(RtlDowncaseUnicodeChar(Alone[Index]) == Alone[Index]);
+        HOST_CHECK(RtlUpcaseUnicodeChar(Alone[Index]) == Alone[Index]);
+        HOST_CHECK(RtlDowncaseUnicodeChar(Alone[Index]) == Alone[Index]);
     }
 
     for (Index = 0; Index <= 0xFFFF; Index++)
@@ -47,11 +40,11 @@ static void TestCase(void)
         Upper += RtlUpcaseUnicodeChar((WCHAR)Index) != Index;
         Lower += RtlDowncaseUnicodeChar((WCHAR)Index) != Index;
     }
-    CHECK(Upper == 973);
-    CHECK(Lower == 973);
+    HOST_CHECK(Upper == 973);
+    HOST_CHECK(Lower == 973);
 
     for (Index = 0; Index < 256; Index++)
-        CHECK((UCHAR)RtlUpperChar((CHAR)Index) == (Index >= 'a' && Index <= 'z' ? Index - 32 : Index));
+        HOST_CHECK((UCHAR)RtlUpperChar((CHAR)Index) == (Index >= 'a' && Index <= 'z' ? Index - 32 : Index));
 }
 
 static void TestBytes(void)
@@ -62,30 +55,29 @@ static void TestBytes(void)
     ULONG Size;
 
     memset(Wide, 0xAA, sizeof(Wide));
-    CHECK(RtlMultiByteToUnicodeN(Wide, sizeof(Wide), &Size, "a\xE9z", 3) == STATUS_SUCCESS);
-    CHECK(Size == 6 && Wide[0] == 'a' && Wide[1] == 0xE9 && Wide[2] == 'z' && Wide[3] == 0xAAAA);
-    CHECK(RtlMultiByteToUnicodeN(Wide, 5, &Size, "xyz", 3) == STATUS_SUCCESS);
-    CHECK(Size == 4 && Wide[1] == 'y' && Wide[2] == 'z');
-    CHECK(RtlOemToUnicodeN(Wide, 4, &Size, "xyz", 3) == STATUS_BUFFER_OVERFLOW && Size == 4);
-    CHECK(RtlOemToUnicodeN(Wide, 6, NULL, "xyz", 3) == STATUS_SUCCESS);
+    HOST_CHECK(RtlMultiByteToUnicodeN(Wide, sizeof(Wide), &Size, "a\xE9z", 3) == STATUS_SUCCESS);
+    HOST_CHECK(Size == 6 && Wide[0] == 'a' && Wide[1] == 0xE9 && Wide[2] == 'z' && Wide[3] == 0xAAAA);
+    HOST_CHECK(RtlMultiByteToUnicodeN(Wide, 5, &Size, "xyz", 3) == STATUS_SUCCESS);
+    HOST_CHECK(Size == 4 && Wide[1] == 'y' && Wide[2] == 'z');
+    HOST_CHECK(RtlOemToUnicodeN(Wide, 4, &Size, "xyz", 3) == STATUS_BUFFER_OVERFLOW && Size == 4);
+    HOST_CHECK(RtlOemToUnicodeN(Wide, 6, NULL, "xyz", 3) == STATUS_SUCCESS);
 
     memset(Bytes, 0x55, sizeof(Bytes));
-    CHECK(RtlUnicodeToMultiByteN(Bytes, sizeof(Bytes), &Size, Text, sizeof(Text)) == STATUS_SUCCESS);
-    CHECK(Size == 4 && !memcmp(Bytes, "b\xE9?ZU", 5));
-    CHECK(RtlUnicodeToMultiByteN(Bytes, 2, &Size, Text, sizeof(Text)) == STATUS_SUCCESS && Size == 2);
-    CHECK(RtlUnicodeToOemN(Bytes, 2, &Size, Text, sizeof(Text)) == STATUS_BUFFER_OVERFLOW && Size == 2);
-    CHECK(RtlUpcaseUnicodeToOemN(Bytes, sizeof(Bytes), &Size, Text, sizeof(Text)) == STATUS_SUCCESS);
-    CHECK(Size == 4 && !memcmp(Bytes, "B\xC9?ZU", 5));
-    CHECK(RtlUpcaseUnicodeToMultiByteN(Bytes, 3, NULL, Text, sizeof(Text)) == STATUS_BUFFER_OVERFLOW);
+    HOST_CHECK(RtlUnicodeToMultiByteN(Bytes, sizeof(Bytes), &Size, Text, sizeof(Text)) == STATUS_SUCCESS);
+    HOST_CHECK(Size == 4 && !memcmp(Bytes, "b\xE9?ZU", 5));
+    HOST_CHECK(RtlUnicodeToMultiByteN(Bytes, 2, &Size, Text, sizeof(Text)) == STATUS_SUCCESS && Size == 2);
+    HOST_CHECK(RtlUnicodeToOemN(Bytes, 2, &Size, Text, sizeof(Text)) == STATUS_BUFFER_OVERFLOW && Size == 2);
+    HOST_CHECK(RtlUpcaseUnicodeToOemN(Bytes, sizeof(Bytes), &Size, Text, sizeof(Text)) == STATUS_SUCCESS);
+    HOST_CHECK(Size == 4 && !memcmp(Bytes, "B\xC9?ZU", 5));
+    HOST_CHECK(RtlUpcaseUnicodeToMultiByteN(Bytes, 3, NULL, Text, sizeof(Text)) == STATUS_BUFFER_OVERFLOW);
 
-    CHECK(RtlMultiByteToUnicodeSize(&Size, "abc", 3) == STATUS_SUCCESS && Size == 6);
-    CHECK(RtlUnicodeToMultiByteSize(&Size, Text, 7) == STATUS_SUCCESS && Size == 3);
+    HOST_CHECK(RtlMultiByteToUnicodeSize(&Size, "abc", 3) == STATUS_SUCCESS && Size == 6);
+    HOST_CHECK(RtlUnicodeToMultiByteSize(&Size, Text, 7) == STATUS_SUCCESS && Size == 3);
 }
 
 int main(void)
 {
     TestCase();
     TestBytes();
-    printf("loadertext: %u checks, %u failures\n", Checks, Failures);
-    return Failures != 0;
+    return HOST_CHECK_DONE();
 }

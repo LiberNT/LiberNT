@@ -5,21 +5,23 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
+#include "sdk/lib/rtl/rtl_native.h"
+#include <hosttsan.h>
+
+static __thread TEB ThreadTeb;
+static PEB Peb;
+static PTEB HostCurrentTeb(VOID);
+#undef NtCurrentTeb
+#define NtCurrentTeb() HostCurrentTeb()
+
+#include "sdk/lib/rtl/srw.c"
+#include <hostcheck.h>
 #include <pthread.h>
 #include <sched.h>
-#include <string.h>
 #include <time.h>
 #include <unistd.h>
-#include "srw/rtl_native.h"
-#include "../../../sdk/lib/rtl/srw.c"
 
 #define SRW_MAX_THREADS 96
-
-unsigned long SrwAsserts;
-const HOST_USER_SHARED_DATA HostUserSharedData = { 64 };
-static unsigned long Checks, Failures;
-
-#define CHECK(c) do { __atomic_fetch_add(&Checks, 1, __ATOMIC_RELAXED); if (!(c)) { __atomic_fetch_add(&Failures, 1, __ATOMIC_RELAXED); fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #c); } } while (0)
 
 typedef struct _HOST_ALERT
 {
@@ -29,13 +31,11 @@ typedef struct _HOST_ALERT
 } HOST_ALERT;
 
 static HOST_ALERT Alerts[SRW_MAX_THREADS + 1];
-static __thread HOST_TEB ThreadTeb;
-static HOST_PEB Peb;
 static volatile LONG NextThreadId;
 static BOOLEAN ShutdownInProgress;
 static HANDLE ShutdownThreadId;
 
-HOST_TEB *NtCurrentTeb(void)
+static PTEB HostCurrentTeb(VOID)
 {
     if (ThreadTeb.ClientId.UniqueThread == NULL)
     {
@@ -44,16 +44,12 @@ HOST_TEB *NtCurrentTeb(void)
         if (Id > SRW_MAX_THREADS)
             abort();
         ThreadTeb.ClientId.UniqueThread = (HANDLE)(ULONG_PTR)(Id * 4);
+        ThreadTeb.ProcessEnvironmentBlock = &Peb;
     }
     return &ThreadTeb;
 }
 
-HOST_PEB *NtCurrentPeb(void)
-{
-    return &Peb;
-}
-
-NTSTATUS NtDelayExecution(BOOLEAN Alertable, PLARGE_INTEGER Interval)
+NTSTATUS NTAPI NtDelayExecution(BOOLEAN Alertable, PLARGE_INTEGER Interval)
 {
     int64_t Hundreds = Interval->QuadPart < 0 ? -Interval->QuadPart : 0;
     struct timespec Sleep = { (time_t)(Hundreds / 10000000), (long)((Hundreds % 10000000) * 100) };
@@ -61,7 +57,7 @@ NTSTATUS NtDelayExecution(BOOLEAN Alertable, PLARGE_INTEGER Interval)
     (void)Alertable;
     if (RtlpWaitCouldDeadlock())
     {
-        CHECK(!"the shutdown waits for a bucket whose owner has ended");
+        HOST_CHECK(!"the shutdown waits for a bucket whose owner has ended");
         pthread_exit((void *)(intptr_t)STATUS_RESOURCE_NOT_OWNED);
     }
     nanosleep(&Sleep, NULL);
@@ -77,7 +73,7 @@ static HOST_ALERT *AlertFor(HANDLE ThreadId)
     return &Alerts[Id];
 }
 
-NTSTATUS NtWaitForAlertByThreadId(PVOID Address, PLARGE_INTEGER Timeout)
+NTSTATUS NTAPI NtWaitForAlertByThreadId(PVOID Address, PLARGE_INTEGER Timeout)
 {
     HOST_ALERT *Alert = AlertFor(NtCurrentTeb()->ClientId.UniqueThread);
 
@@ -91,7 +87,7 @@ NTSTATUS NtWaitForAlertByThreadId(PVOID Address, PLARGE_INTEGER Timeout)
     return 0;
 }
 
-NTSTATUS NtAlertThreadByThreadId(HANDLE ThreadId)
+NTSTATUS NTAPI NtAlertThreadByThreadId(HANDLE ThreadId)
 {
     HOST_ALERT *Alert = AlertFor(ThreadId);
 
@@ -102,7 +98,7 @@ NTSTATUS NtAlertThreadByThreadId(HANDLE ThreadId)
     return 0;
 }
 
-void RtlRaiseStatus(NTSTATUS Status)
+VOID NTAPI RtlRaiseStatus(NTSTATUS Status)
 {
     fprintf(stderr, "RtlRaiseStatus 0x%x\n", (unsigned)Status);
     abort();
@@ -113,7 +109,7 @@ BOOLEAN RtlpWaitCouldDeadlock(VOID)
     return ShutdownInProgress && ShutdownThreadId == NtCurrentTeb()->ClientId.UniqueThread;
 }
 
-NTSTATUS NtTerminateProcess(HANDLE Process, NTSTATUS ExitStatus)
+NTSTATUS NTAPI NtTerminateProcess(HANDLE Process, NTSTATUS ExitStatus)
 {
     if (Process != NtCurrentProcess())
         abort();
@@ -157,21 +153,21 @@ static void ShutdownCase(int HeldShared, int Shared, int Held, int BucketHeld)
     if (BucketHeld)
         RtlpSrwLockBucket(RtlpSrwBucket(&Lock));
     ShutdownInProgress = TRUE;
-    CHECK(pthread_create(&Thread, NULL, ShutdownAcquire, &Acquire) == 0);
-    CHECK(pthread_join(Thread, &Status) == 0);
+    HOST_CHECK(pthread_create(&Thread, NULL, ShutdownAcquire, &Acquire) == 0);
+    HOST_CHECK(pthread_join(Thread, &Status) == 0);
     ShutdownInProgress = FALSE;
     ShutdownThreadId = NULL;
     if (BucketHeld)
         RtlpSrwUnlockBucket(RtlpSrwBucket(&Lock));
     if (Held && !(HeldShared && Shared))
     {
-        CHECK((intptr_t)Status == STATUS_THREAD_IS_TERMINATING);
-        CHECK(Acquire.Acquired == 0);
+        HOST_CHECK((intptr_t)Status == STATUS_THREAD_IS_TERMINATING);
+        HOST_CHECK(Acquire.Acquired == 0);
     }
     else
     {
-        CHECK((intptr_t)Status == 0);
-        CHECK(Acquire.Acquired == 1);
+        HOST_CHECK((intptr_t)Status == 0);
+        HOST_CHECK(Acquire.Acquired == 1);
         if (Shared)
             RtlReleaseSRWLockShared(&Lock);
         else
@@ -181,10 +177,10 @@ static void ShutdownCase(int HeldShared, int Shared, int Held, int BucketHeld)
         RtlReleaseSRWLockShared(&Lock);
     else if (Held)
         RtlReleaseSRWLockExclusive(&Lock);
-    CHECK(Lock.Ptr == NULL);
-    CHECK(RtlTryAcquireSRWLockExclusive(&Lock));
+    HOST_CHECK(Lock.Ptr == NULL);
+    HOST_CHECK(RtlTryAcquireSRWLockExclusive(&Lock));
     RtlReleaseSRWLockExclusive(&Lock);
-    CHECK(Lock.Ptr == NULL);
+    HOST_CHECK(Lock.Ptr == NULL);
 }
 
 static void *ShutdownRelease(void *Argument)
@@ -218,14 +214,14 @@ static void ShutdownReleaseCase(int Shared, int BucketHeld)
     if (!BucketHeld)
         RtlpSrwUnlockBucket(Bucket);
     ShutdownInProgress = TRUE;
-    CHECK(pthread_create(&Thread, NULL, ShutdownRelease, &Release) == 0);
-    CHECK(pthread_join(Thread, &Status) == 0);
+    HOST_CHECK(pthread_create(&Thread, NULL, ShutdownRelease, &Release) == 0);
+    HOST_CHECK(pthread_join(Thread, &Status) == 0);
     ShutdownInProgress = FALSE;
     ShutdownThreadId = NULL;
-    CHECK((intptr_t)Status == 0);
-    CHECK(Lock.Ptr == NULL);
-    CHECK(Ended.Woken == 0);
-    CHECK(Bucket->Waiters.Flink == &Ended.Link);
+    HOST_CHECK((intptr_t)Status == 0);
+    HOST_CHECK(Lock.Ptr == NULL);
+    HOST_CHECK(Ended.Woken == 0);
+    HOST_CHECK(Bucket->Waiters.Flink == &Ended.Link);
     InitializeListHead(&Bucket->Waiters);
     if (BucketHeld)
         RtlpSrwUnlockBucket(Bucket);
@@ -284,17 +280,17 @@ static void ReaderSection(SRW_SHARED *Shared)
     uint64_t A, B;
 
     __atomic_fetch_add(&Shared->ReadersInside, 1, __ATOMIC_SEQ_CST);
-    CHECK(__atomic_load_n(&Shared->WritersInside, __ATOMIC_SEQ_CST) == 0);
+    HOST_CHECK(__atomic_load_n(&Shared->WritersInside, __ATOMIC_SEQ_CST) == 0);
     A = Shared->A;
     B = Shared->B;
-    CHECK(A == B);
+    HOST_CHECK(A == B);
     __atomic_fetch_sub(&Shared->ReadersInside, 1, __ATOMIC_SEQ_CST);
 }
 
 static void WriterSection(SRW_SHARED *Shared)
 {
-    CHECK(__atomic_fetch_add(&Shared->WritersInside, 1, __ATOMIC_SEQ_CST) == 0);
-    CHECK(__atomic_load_n(&Shared->ReadersInside, __ATOMIC_SEQ_CST) == 0);
+    HOST_CHECK(__atomic_fetch_add(&Shared->WritersInside, 1, __ATOMIC_SEQ_CST) == 0);
+    HOST_CHECK(__atomic_load_n(&Shared->ReadersInside, __ATOMIC_SEQ_CST) == 0);
     Shared->A = Shared->A + 1;
     Shared->B = Shared->B + 1;
     __atomic_fetch_sub(&Shared->WritersInside, 1, __ATOMIC_SEQ_CST);
@@ -386,14 +382,14 @@ static uint64_t RunMix(const char *Name, const int *Roles, int Count, double Sec
     {
         pthread_join(Threads[i], NULL);
         Total += Workers[i].Ops;
-        CHECK(Workers[i].Ops != 0 || Roles[i] == RoleTryWriter || Roles[i] == RoleTryReader);
+        HOST_CHECK(Workers[i].Ops != 0 || Roles[i] == RoleTryWriter || Roles[i] == RoleTryReader);
     }
 
-    CHECK(Shared.ReadersInside == 0 && Shared.WritersInside == 0);
-    CHECK(Shared.A == Shared.B);
-    CHECK(RtlTryAcquireSRWLockExclusive(&Shared.Lock));
+    HOST_CHECK(Shared.ReadersInside == 0 && Shared.WritersInside == 0);
+    HOST_CHECK(Shared.A == Shared.B);
+    HOST_CHECK(RtlTryAcquireSRWLockExclusive(&Shared.Lock));
     RtlReleaseSRWLockExclusive(&Shared.Lock);
-    CHECK(Shared.Lock.Ptr == NULL);
+    HOST_CHECK(Shared.Lock.Ptr == NULL);
     printf("  %-28s %10.1f Mops/s total (writes %llu)\n", Name, Total / Seconds / 1e6, (unsigned long long)Shared.A);
     return Total;
 }
@@ -423,6 +419,7 @@ int main(int argc, char **argv)
         pthread_cond_init(&Alerts[i].Cond, NULL);
     }
     NtCurrentTeb();
+    SharedUserData->CyclesPerYield = 64;
 
     setvbuf(stdout, NULL, _IONBF, 0);
     printf("srw host test (%u CPUs, %.2f s per mix)\n", Peb.NumberOfProcessors, Seconds);
@@ -441,7 +438,5 @@ int main(int argc, char **argv)
     RunMix("bench 4 writers", BenchWriters4, 4, Seconds);
     RunMix("bench 3 readers + writer", BenchMixed, 4, Seconds);
 
-    CHECK(SrwAsserts == 0);
-    printf("srw: %lu checks, %lu failures\n", Checks, Failures);
-    return Failures != 0;
+    return HOST_CHECK_DONE();
 }
