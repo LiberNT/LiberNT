@@ -9,6 +9,7 @@
 
 #include "precomp.h"
 
+#define OFFERS(Interface) COM_INTERFACE_ENTRY_IID(IID_##Interface, Interface)
 #define MAX_FORMATS 36
 /* A block of this size is not copied for every caller */
 #define SHARED_BLOCK_SIZE 0x400
@@ -158,9 +159,7 @@ public:
 };
 
 /* Data that the object and those who got it use together */
-class CSharedMedium :
-    public CComObjectRootEx<CComMultiThreadModelNoCS>,
-    public IUnknown
+class CSharedMedium : public CComObjectRootEx<CComMultiThreadModelNoCS>, public IUnknown
 {
     STGMEDIUM m_Medium = {};
 
@@ -177,15 +176,12 @@ public:
     }
 
     BEGIN_COM_MAP(CSharedMedium)
-        COM_INTERFACE_ENTRY_IID(IID_IUnknown, IUnknown)
+        OFFERS(IUnknown)
     END_COM_MAP()
 };
 
 /* TODO: IDataObjectWithSelection and IDataObjectWithSafeFlush */
-class CItemData :
-    public CComObjectRootEx<CComMultiThreadModelNoCS>,
-    public IDataObject,
-    public IAsyncOperation
+class CItemData : public CComObjectRootEx<CComMultiThreadModelNoCS>, public IDataObject, public IAsyncOperation
 {
     struct
     {
@@ -444,8 +440,8 @@ public:
     }
 
     BEGIN_COM_MAP(CItemData)
-        COM_INTERFACE_ENTRY_IID(IID_IDataObject, IDataObject)
-        COM_INTERFACE_ENTRY_IID(IID_IAsyncOperation, IAsyncOperation)
+        OFFERS(IDataObject)
+        OFFERS(IAsyncOperation)
     END_COM_MAP()
 };
 

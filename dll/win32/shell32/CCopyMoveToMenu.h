@@ -8,13 +8,11 @@
 
 #pragma once
 
+#define OFFERS(Interface) COM_INTERFACE_ENTRY_IID(IID_##Interface, Interface)
+
 /* The two extensions share their numbers: 0 copies and 1 moves, and each one answers to its own only */
-class CCopyMoveToMenu :
-    public CComObjectRootEx<CComMultiThreadModelNoCS>,
-    public IContextMenu,
-    public IShellExtInit,
-    public IObjectWithSite,
-    public IFolderFilter
+class CCopyMoveToMenu : public CComObjectRootEx<CComMultiThreadModelNoCS>, public IContextMenu, public IShellExtInit,
+    public IObjectWithSite, public IFolderFilter
 {
 public:
     static HRESULT DoCopyMoveToFolder(BOOL Copy, HWND Window, IUnknown *Site, IShellFolder *Folder, UINT Count, PCUITEMID_CHILD_ARRAY Items);
@@ -38,10 +36,10 @@ public:
     DECLARE_PROTECT_FINAL_CONSTRUCT()
 
     BEGIN_COM_MAP(CCopyMoveToMenu)
-        COM_INTERFACE_ENTRY_IID(IID_IContextMenu, IContextMenu)
-        COM_INTERFACE_ENTRY_IID(IID_IShellExtInit, IShellExtInit)
-        COM_INTERFACE_ENTRY_IID(IID_IObjectWithSite, IObjectWithSite)
-        COM_INTERFACE_ENTRY_IID(IID_IFolderFilter, IFolderFilter)
+        OFFERS(IContextMenu)
+        OFFERS(IShellExtInit)
+        OFFERS(IObjectWithSite)
+        OFFERS(IFolderFilter)
     END_COM_MAP()
 
 protected:
