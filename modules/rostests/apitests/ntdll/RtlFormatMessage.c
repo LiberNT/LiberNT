@@ -220,8 +220,8 @@ TestContinuation(
             break;
 
         ok((Context.Flags & CONTEXT_CONTINUE) != 0, "%lu %lu: Flags 0x%lx\n", Width, Size, Context.Flags);
-        ok(Context.OutputIndex <= Size / sizeof(WCHAR), "%lu %lu: OutputIndex %Iu\n", Width, Size, Context.OutputIndex);
-        ok(Context.SourceIndex <= wcslen(Message), "%lu %lu: SourceIndex %Iu\n", Width, Size, Context.SourceIndex);
+        ok(Context.OutputIndex <= Size / sizeof(WCHAR), "%lu %lu: OutputIndex %Iu\n", Width, Size, (size_t)Context.OutputIndex);
+        ok(Context.SourceIndex <= wcslen(Message), "%lu %lu: SourceIndex %Iu\n", Width, Size, (size_t)Context.SourceIndex);
         ok(Length == 0x1234, "%lu %lu: Length 0x%lx\n", Width, Size, Length);
     }
 
@@ -247,9 +247,9 @@ TestContext(VOID)
     ok(Status == STATUS_BUFFER_OVERFLOW, "Status 0x%lx\n", Status);
     ok(Context.Flags == CONTEXT_CONTINUE, "Flags 0x%lx\n", Context.Flags);
     ok(Context.Column == 9, "Column %lu\n", Context.Column);
-    ok(Context.SourceIndex == 13, "SourceIndex %Iu\n", Context.SourceIndex);
-    ok(Context.OutputIndex == 9, "OutputIndex %Iu\n", Context.OutputIndex);
-    ok(Context.SpaceIndex == 7, "SpaceIndex %Iu\n", Context.SpaceIndex);
+    ok(Context.SourceIndex == 13, "SourceIndex %Iu\n", (size_t)Context.SourceIndex);
+    ok(Context.OutputIndex == 9, "OutputIndex %Iu\n", (size_t)Context.OutputIndex);
+    ok(Context.SpaceIndex == 7, "SpaceIndex %Iu\n", (size_t)Context.SpaceIndex);
 
     /* The line break that did not fit is still to be done */
     RtlZeroMemory(&Context, sizeof(Context));
@@ -257,9 +257,9 @@ TestContext(VOID)
     ok(Status == STATUS_BUFFER_OVERFLOW, "Status 0x%lx\n", Status);
     ok(Context.Flags == (CONTEXT_CONTINUE | CONTEXT_NEW_LINE), "Flags 0x%lx\n", Context.Flags);
     ok(Context.Column == 3, "Column %lu\n", Context.Column);
-    ok(Context.SourceIndex == 3, "SourceIndex %Iu\n", Context.SourceIndex);
-    ok(Context.OutputIndex == 3, "OutputIndex %Iu\n", Context.OutputIndex);
-    ok(Context.SpaceIndex == NO_SPACE, "SpaceIndex %Iu\n", Context.SpaceIndex);
+    ok(Context.SourceIndex == 3, "SourceIndex %Iu\n", (size_t)Context.SourceIndex);
+    ok(Context.OutputIndex == 3, "OutputIndex %Iu\n", (size_t)Context.OutputIndex);
+    ok(Context.SpaceIndex == NO_SPACE, "SpaceIndex %Iu\n", (size_t)Context.SpaceIndex);
 
     /* Nothing is kept for a message that is wrong or complete */
     RtlZeroMemory(&Context, sizeof(Context));

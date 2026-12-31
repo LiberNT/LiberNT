@@ -14,7 +14,9 @@ static USHORT (NTAPI *pRtlCaptureStackBackTrace)(ULONG, ULONG, PVOID *, PULONG);
 static ULONG (NTAPI *pRtlWalkFrameChain)(PVOID *, ULONG, ULONG);
 static LONG (NTAPI *pRtlUnhandledExceptionFilter)(PEXCEPTION_POINTERS);
 static EXCEPTION_RECORD LastRecord;
+#ifdef _M_ARM64
 static CONTEXT LastContext;
+#endif
 static volatile LONG Depth;
 
 static LONG CALLBACK Catch(PEXCEPTION_POINTERS Pointers)
@@ -22,7 +24,9 @@ static LONG CALLBACK Catch(PEXCEPTION_POINTERS Pointers)
     if (Pointers->ExceptionRecord->ExceptionCode != TEST_CODE)
         return EXCEPTION_CONTINUE_SEARCH;
     LastRecord = *Pointers->ExceptionRecord;
+#ifdef _M_ARM64
     LastContext = *Pointers->ContextRecord;
+#endif
     if (LastRecord.ExceptionFlags & EXCEPTION_NONCONTINUABLE)
         ExitThread(0);
     return EXCEPTION_CONTINUE_EXECUTION;
