@@ -164,7 +164,6 @@ USBPORT_DropNewDevice(
             Descriptor->bLength,
             Descriptor->bMaxPacketSize0);
 
-    USBPORT_ClearTtOfEndpoint(FdoDevice, DeviceHandle->PipeHandle.Endpoint);
     USBPORT_RemoveDevice(FdoDevice, DeviceHandle, 0);
 }
 

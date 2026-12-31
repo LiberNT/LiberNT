@@ -637,6 +637,79 @@ static VOID TestTranslator(VOID)
                    (unsigned)HostQueuedWorkItems());
 }
 
+/* USB 2.0, 11.17: the same for a transfer that is taken back while the translator is at work on it */
+static VOID TestAbortBehindTranslator(VOID)
+{
+    static const struct
+    {
+        const char *Name;
+        UCHAR Type;
+        BOOLEAN IsSent, IsFinished, IsAlps, HasHub, IsCleared;
+    } Cases[] =
+    {
+        { "bulk", USB_ENDPOINT_TYPE_BULK, TRUE, FALSE, FALSE, TRUE, TRUE },
+        { "control", USB_ENDPOINT_TYPE_CONTROL, TRUE, FALSE, FALSE, TRUE, TRUE },
+        { "interrupt", USB_ENDPOINT_TYPE_INTERRUPT, TRUE, FALSE, FALSE, TRUE, FALSE },
+        { "not sent", USB_ENDPOINT_TYPE_BULK, FALSE, FALSE, FALSE, TRUE, FALSE },
+        { "finished meanwhile", USB_ENDPOINT_TYPE_BULK, TRUE, TRUE, FALSE, TRUE, FALSE },
+        { "a device whose translator is left alone", USB_ENDPOINT_TYPE_BULK, TRUE, FALSE, TRUE, TRUE, FALSE },
+        { "nobody can clear it", USB_ENDPOINT_TYPE_BULK, TRUE, FALSE, FALSE, FALSE, FALSE },
+    };
+    static USB2_TT_EXTENSION Tt;
+    static USBPORT_DEVICE_HANDLE Hub;
+    ULONG i, WorkItems;
+
+    for (i = 0; i < RTL_NUMBER_OF(Cases); i++)
+    {
+        WorkItems = HostQueuedWorkItems();
+        Start(0, Cases[i].Type);
+        InitDevice(&Hub, UsbHighSpeed, 9);
+        Tt.DeviceAddress = 9;
+        Endpoint->TtExtension = &Tt;
+        Device.HubDeviceHandle = Cases[i].HasHub ? &Hub : NULL;
+        if (Cases[i].IsAlps)
+        {
+            Device.DeviceDescriptor.idVendor = 0x044E;
+            Device.DeviceDescriptor.idProduct = 0x3010;
+        }
+        HOST_CHECK(USBPORT_StartTtClear(&Fdo) == STATUS_SUCCESS);
+        Interface.Packet.AbortTransfer = AbortOrComplete;
+        CompleteOnAbort = Cases[i].IsFinished;
+
+        Add(0);
+        if (Cases[i].IsSent)
+            Work(Endpoint);
+        Mark(0, TRANSFER_FLAG_ABORTED);
+        Add(0);
+        Work(Endpoint);
+        NextFrame();
+        HOST_CHECK(Endpoint->LockCounter == -1 && HostQueuedWorkItems() == WorkItems);
+        Calls[0] = 0;
+        Work(Endpoint);
+        CHECK_CALLS(Cases[i].IsSent ? "poll abort0 activate sof " : "poll activate sof ", Cases[i].Name);
+        CheckCanceled(0, Cases[i].IsFinished ? PENDING_STATUS : USBD_STATUS_CANCELED, Cases[i].Name);
+        HOST_CHECK_MSG((Endpoint->LockCounter == 0) == Cases[i].IsCleared && HostQueuedWorkItems() == WorkItems + Cases[i].IsCleared &&
+                       Hub.DeviceHandleLock == Cases[i].IsCleared, "%s: lock %d, %u work items", Cases[i].Name, (int)Endpoint->LockCounter,
+                       (unsigned)(HostQueuedWorkItems() - WorkItems));
+
+        /* The next transfer waits for the translator */
+        NextFrame();
+        Calls[0] = 0;
+        Work(Endpoint);
+        CHECK_CALLS(Cases[i].IsCleared ? "" : "poll submit1 ", Cases[i].Name);
+
+        /* It goes on afterwards, and the translator is not cleared again */
+        if (Cases[i].IsCleared && Endpoint->LockCounter == 0)
+        {
+            USBPORT_ReleaseEndpointLock(Endpoint);
+            Work(Endpoint);
+            CHECK_CALLS("poll submit1 ", Cases[i].Name);
+            HOST_CHECK_MSG(Endpoint->LockCounter == -1, "%s: the endpoint waits for the translator again", Cases[i].Name);
+        }
+        CompleteOnAbort = FALSE;
+    }
+}
+
 static ULONG RootHubVisits;
 
 VOID NTAPI USBPORT_RootHubEndpointWorker(PUSBPORT_ENDPOINT RootHubEndpoint)
@@ -681,6 +754,7 @@ int main(void)
     TestClose(USB3_FLAGS, "closing on USB 3");
     TestLocked();
     TestTranslator();
+    TestAbortBehindTranslator();
     TestRootHub();
     CheckLockOrder();
     return HOST_CHECK_DONE();

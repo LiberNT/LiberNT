@@ -6,6 +6,7 @@
  */
 
 #include "usbport_fixture.h"
+#include "drivers/usb/usbport/streams.c"
 
 #define HUB_ADDRESS 9
 #define MAX_REQUESTS 16
@@ -65,6 +66,8 @@ VOID NTAPI IoQueueWorkItem(PIO_WORKITEM IoWorkItem, PIO_WORKITEM_ROUTINE WorkerR
     Work->IsQueued = TRUE;
     Queued = Work;
 }
+
+VOID NTAPI USBPORT_DetachDumpEndpoint(PUSBPORT_DUMP_CONTEXT Context, PUSBPORT_ENDPOINT Endpoint) { }
 
 static ULONG RunWork(VOID)
 {
@@ -433,6 +436,101 @@ static VOID TestStop(VOID)
     Stop();
 }
 
+/* A pipe is closed: what the translator still has of its last transfer goes first */
+static ULONG StateAtRequest;
+
+static VOID NoteState(VOID)
+{
+    StateAtRequest = Endpoints[0]->StateNext;
+    HOST_CHECK(Endpoints[0]->TtExtension == &Tt && Endpoints[0]->DeviceHandle == &Device);
+}
+
+static VOID TestClose(VOID)
+{
+    static const struct { UCHAR Type, Address; ULONG Requests; const char *Name; } Cases[] =
+    {
+        { USB_ENDPOINT_TYPE_BULK, 0x81, 1, "bulk" }, { USB_ENDPOINT_TYPE_CONTROL, 0, 2, "control" },
+        { USB_ENDPOINT_TYPE_INTERRUPT, 0x81, 0, "interrupt" }, { USB_ENDPOINT_TYPE_BULK, 2, 0, "Alps" },
+        { USB_ENDPOINT_TYPE_BULK, 2, 0, "no translator" }, { USB_ENDPOINT_TYPE_BULK, 2, 0, "a removed hub" },
+    };
+    ULONG i;
+
+    for (i = 0; i < RTL_NUMBER_OF(Cases); i++)
+    {
+        Start(Cases[i].Type, Cases[i].Address, 2, 1);
+        MiniportStatus = USBPORT_ENDPOINT_RUN;
+        InitializeListHead(&Tt.EndpointList);
+        InsertTailList(&Tt.EndpointList, &Endpoints[0]->TtLink);
+        if (i == 3)
+        {
+            Device.DeviceDescriptor.idVendor = 0x044E;
+            Device.DeviceDescriptor.idProduct = 0x3010;
+        }
+        else if (i == 4)
+        {
+            Endpoints[0]->TtExtension = NULL;
+        }
+        else if (i == 5)
+        {
+            Hub.Flags = DEVICE_HANDLE_FLAG_REMOVED;
+        }
+        RequestHook = NoteState;
+        StateAtRequest = USBPORT_ENDPOINT_ACTIVE;
+        USBPORT_ClosePipe(&Device, &Fdo, &Pipes[0]);
+        HOST_CHECK_MSG(RequestCount == Cases[i].Requests, "%s: %u requests to the hub", Cases[i].Name, (unsigned)RequestCount);
+        HOST_CHECK_MSG(StateAtRequest == USBPORT_ENDPOINT_ACTIVE, "%s: the endpoint is removed first", Cases[i].Name);
+        HOST_CHECK(Endpoints[0]->StateNext == USBPORT_ENDPOINT_REMOVE && !Endpoints[0]->DeviceHandle && !Hub.DeviceHandleLock);
+        RequestHook = NULL;
+        Stop();
+    }
+}
+
+/* Whose transactions stay in a translator */
+static VOID TestHasBuffer(VOID)
+{
+    static const struct
+    {
+        UCHAR Type;
+        USHORT Vendor, Product;
+        BOOLEAN HasDevice, HasTranslator, HasBuffer;
+    } Cases[] =
+    {
+        { USB_ENDPOINT_TYPE_BULK, 0x1234, 0x5678, TRUE, TRUE, TRUE },
+        { USB_ENDPOINT_TYPE_CONTROL, 0x1234, 0x5678, TRUE, TRUE, TRUE },
+        { USB_ENDPOINT_TYPE_INTERRUPT, 0x1234, 0x5678, TRUE, TRUE, FALSE },
+        { USB_ENDPOINT_TYPE_BULK, 0x044E, 0x3010, TRUE, TRUE, FALSE },
+        { USB_ENDPOINT_TYPE_BULK, 0x044E, 0x3011, TRUE, TRUE, TRUE },
+        { USB_ENDPOINT_TYPE_BULK, 0x044F, 0x3010, TRUE, TRUE, TRUE },
+        { USB_ENDPOINT_TYPE_BULK, 0x1234, 0x5678, TRUE, FALSE, FALSE },
+        { USB_ENDPOINT_TYPE_BULK, 0x1234, 0x5678, FALSE, TRUE, FALSE },
+    };
+    ULONG i;
+
+    for (i = 0; i < RTL_NUMBER_OF(Cases); i++)
+    {
+        Start(Cases[i].Type, 0x81, 2, 1);
+        Device.DeviceDescriptor.idVendor = Cases[i].Vendor;
+        Device.DeviceDescriptor.idProduct = Cases[i].Product;
+        Endpoints[0]->TtExtension = Cases[i].HasTranslator ? &Tt : NULL;
+        Endpoints[0]->DeviceHandle = Cases[i].HasDevice ? &Device : NULL;
+        HOST_CHECK_MSG(USBPORT_HasTtBuffer(Endpoints[0]) == Cases[i].HasBuffer, "case %u: a buffer is %s", (unsigned)i,
+                       Cases[i].HasBuffer ? "forgotten" : "cleared for nothing");
+        Endpoints[0]->DeviceHandle = &Device;
+        Stop();
+    }
+}
+
+/* A miniport that does not tell how its endpoints are */
+static VOID TestNoStatus(VOID)
+{
+    Start(USB_ENDPOINT_TYPE_BULK, 0x81, 2, 1);
+    Interface.Packet.GetEndpointStatus = NULL;
+    HOST_CHECK(Queue(Endpoints[0]) && RunWork() == 1 && RequestCount == 1);
+    CHECK_CALLS("", "a miniport without a status");
+    CheckReleased(Endpoints[0], "a miniport without a status");
+    Stop();
+}
+
 int main(void)
 {
     TestRequests();
@@ -441,6 +539,9 @@ int main(void)
     TestMemory();
     TestQueue();
     TestStop();
+    TestClose();
+    TestNoStatus();
+    TestHasBuffer();
     Discard();
     CheckLockOrder();
     return HOST_CHECK_DONE();

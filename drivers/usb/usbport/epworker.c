@@ -58,6 +58,9 @@ USBPORT_TakeTransferBack(
         }
 
         Transfer->CompletedTransferLen = CompletedLength;
+
+        if (USBPORT_HasTtBuffer(Endpoint))
+            InterlockedOr((PLONG)&Endpoint->Flags, ENDPOINT_FLAG_TT_BUFFER);
     }
 
     if (Transfer->Flags & TRANSFER_FLAG_SPLITED)
@@ -437,6 +440,13 @@ USBPORT_EndpointWorker(
 
     if (IsSettled)
         USBPORT_FlushAbortList(Endpoint);
+
+    /* The next transfer waits until the translator is ready for it */
+    if ((InterlockedAnd((PLONG)&Endpoint->Flags, ~ENDPOINT_FLAG_TT_BUFFER) & ENDPOINT_FLAG_TT_BUFFER) &&
+        USBPORT_QueueTtClear(Endpoint))
+    {
+        return;
+    }
 
     USBPORT_ReleaseEndpointLock(Endpoint);
 }

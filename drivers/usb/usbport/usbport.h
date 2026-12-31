@@ -143,6 +143,7 @@
 #define ENDPOINT_FLAG_OPENED        0x00000200
 #define ENDPOINT_FLAG_CLOSED        0x00000400
 #define ENDPOINT_FLAG_VISIT         0x00000800 /* somebody found the endpoint locked and has to come again */
+#define ENDPOINT_FLAG_TT_BUFFER     0x00001000 /* the translator holds a transaction of a transfer that was taken back */
 
 /* The UsbdFlags of an URB */
 #define USBD_FLAG_ALLOCATED_MDL      0x00000002

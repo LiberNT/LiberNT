@@ -8,6 +8,7 @@
 #include "drivers/usb/usbport/usbport.h"
 #include "usbport_endpoint.h"
 #include "drivers/usb/usbport/streams.c"
+#include "drivers/usb/usbport/ttclear.c"
 #include "drivers/usb/usbport/urb.c"
 #include <hostrt.h>
 #include <pseh/pseh2.h>
