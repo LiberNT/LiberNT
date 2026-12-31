@@ -30,6 +30,7 @@ list(APPEND SOURCE
     StreamAfterChange.c
     StreamGrowth.c
     WriteLimit.c
+    FileControls.c
     testlist.c)
 
 add_executable(ntfs_apitest ${SOURCE})

@@ -1,4 +1,5 @@
 list(APPEND SOURCE
+     allocation.c
      close.c
      create.c
      createaccess.c
@@ -11,9 +12,11 @@ list(APPEND SOURCE
      fastio.c
      fileinfo.c
      flush.c
+     flushvolume.c
      fsctrl.c
      ntblockio.c
      ntfsinit.c
+     objectid.c
      openindex.c
      openlink.c
      overwrite.c
@@ -22,6 +25,8 @@ list(APPEND SOURCE
      pnp.c
      queryopen.c
      read.c
+     reparse.c
+     resize.c
      settings.c
      security.c
      streamcontext.c
@@ -30,6 +35,7 @@ list(APPEND SOURCE
      txf.c
      usn.c
      vol.c
+     volumedata.c
      volumelock.c
      volumeopen.c
      write.c

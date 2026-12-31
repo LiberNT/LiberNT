@@ -62,6 +62,7 @@ extern void func_UsnJournalMetadata(void);
 extern void func_StreamAfterChange(void);
 extern void func_StreamGrowth(void);
 extern void func_WriteLimit(void);
+extern void func_FileControls(void);
 
 const struct test winetest_testlist[] =
 {
@@ -119,5 +120,6 @@ const struct test winetest_testlist[] =
     { "StreamAfterChange", func_StreamAfterChange },
     { "StreamGrowth", func_StreamGrowth },
     { "WriteLimit", func_WriteLimit },
+    { "FileControls", func_FileControls },
     { 0, 0 }
 };

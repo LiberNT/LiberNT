@@ -14,7 +14,7 @@ static VolumeContextBlock Volume;
 static FileContextBlock File;
 static FILE_OBJECT Object;
 static DEVICE_OBJECT Device;
-static BOOLEAN OnEntry, InProgress, ReadOnly, OnObjectId, OnHeader;
+static BOOLEAN OnEntry, InProgress, ReadOnly, OnHeader;
 static ULONG Touches, Acquisitions;
 static int Disk, Record, Directory;
 static NTSTATUS RefreshResult = STATUS_IO_DEVICE_ERROR;
@@ -47,10 +47,9 @@ VOID FASTCALL ExfReleasePushLockShared(PEX_PUSH_LOCK Lock) { Acquisitions--; }
 PIRP NTAPI IoGetTopLevelIrp(VOID) { return (PIRP)FSRTL_CACHE_TOP_LEVEL_IRP; }
 BOOLEAN NtfsVolumeIsReadOnly(PNtfsVolume Vol) { return ReadOnly; }
 
+/* The header stays in memory as long as the handle, so a look at it needs no mounted volume */
 PFileRecordHeader NtfsFileRecordGetHeader(PNtfsFileRecord Rec)
 {
-    if (Volume.Dismounting || Volume.Dismounted)
-        Touches++;
     if (OnHeader)
     {
         OnHeader = FALSE;
@@ -65,9 +64,10 @@ NTSTATUS NtfsFileRecordGetCompression(PNtfsFileRecord Rec, PWSTR Stream, PBOOLEA
     return STATUS_IO_DEVICE_ERROR;
 }
 
+/* A dismount waits for a file change that began before it */
 NTSTATUS NtfsPersistPendingSize(PVolumeContextBlock VolCB, PFileContextBlock FileCB, BOOLEAN Last)
 {
-    if (Volume.Dismounting || Volume.Dismounted)
+    if ((Volume.Dismounting || Volume.Dismounted) && Volume.FileWrites.Count < EX_RUNDOWN_COUNT_INC)
         Touches++;
     return STATUS_SUCCESS;
 }
@@ -123,11 +123,7 @@ NTSTATUS NtfsVolumeCheckObjectIdSupport(PNtfsVolume Vol)
 {
     if (Volume.Dismounting || Volume.Dismounted)
         Touches++;
-    if (OnObjectId)
-    {
-        OnObjectId = FALSE;
-        OnEntry = TRUE;
-    }
+    HOST_CHECK(Acquisitions);
     return STATUS_SUCCESS;
 }
 
@@ -276,7 +272,7 @@ static VOID Check(UCHAR Major, FILE_INFORMATION_CLASS Class, BOOLEAN Late, BOOLE
                    "major %u class %u late %u shared %u returned %08x", Major, Class, Late, Shared, (unsigned)Status);
     HOST_CHECK(Irp->IoStatus.Information == (Position && Query ? sizeof(FILE_POSITION_INFORMATION) : 0));
     HOST_CHECK(Data[0] == (Position ? 512 : 0));
-    HOST_CHECK(!Touches && !OnEntry && !OnObjectId);
+    HOST_CHECK(!Touches && !OnEntry);
     HOST_CHECK(!Acquisitions && !ExIsResourceAcquiredSharedLite(&Volume.MetadataResource));
     HOST_CHECK(!ExIsResourceAcquiredSharedLite(&File.MainResource));
     HOST_CHECK(!ExIsResourceAcquiredSharedLite(&File.PagingIoResource));
@@ -294,7 +290,7 @@ static VOID CheckControlResult(ULONG Code, BOOLEAN Late, NTSTATUS Expected, ULON
     NTSTATUS Status;
 
     Volume.Dismounted = Volume.Dismounting = FALSE;
-    OnEntry = Late && !OnObjectId;
+    OnEntry = Late;
     Touches = 0;
     if (!Late && Expected == STATUS_VOLUME_DISMOUNTED)
         ChangeMountState();
@@ -329,7 +325,7 @@ static VOID CheckControlResult(ULONG Code, BOOLEAN Late, NTSTATUS Expected, ULON
     HOST_CHECK_MSG(Status == Expected && Irp->IoStatus.Status == Status,
                    "query %x late %u returned %08x", Code, Late, (unsigned)Status);
     HOST_CHECK(!Irp->IoStatus.Information && Output[0] == 123);
-    HOST_CHECK(Touches == ExpectedTouches && !OnEntry && !OnObjectId);
+    HOST_CHECK(Touches == ExpectedTouches && !OnEntry);
     HOST_CHECK(!Acquisitions && !ExIsResourceAcquiredSharedLite(&Volume.MetadataResource));
     HOST_CHECK(!ExIsResourceAcquiredSharedLite(&File.MainResource));
     HOST_CHECK(HostCompletedIrps == Completed + 1);
@@ -374,7 +370,7 @@ static VOID CheckChange(ULONG Code, BOOLEAN Late)
 
     Volume.Dismounted = Volume.Dismounting = FALSE;
     Volume.DirGeneration = 0;
-    OnEntry = Late && !OnObjectId && !OnHeader;
+    OnEntry = Late && !OnHeader;
     Touches = 0;
     File.EaIndex = 5;
     File.FileDir = NULL;
@@ -429,7 +425,7 @@ static VOID CheckChange(ULONG Code, BOOLEAN Late)
     }
     HOST_CHECK_MSG(Status == STATUS_VOLUME_DISMOUNTED && Irp->IoStatus.Status == Status,
                    "change %x late %u returned %08x", Code, Late, (unsigned)Status);
-    HOST_CHECK(!Irp->IoStatus.Information && !Touches && !OnEntry && !OnObjectId && !OnHeader);
+    HOST_CHECK_MSG(!Irp->IoStatus.Information && !Touches && !OnEntry && !OnHeader, "change %x late %u touched the volume", Code, Late);
     HOST_CHECK(Volume.FileWrites.Count == Writes);
     HOST_CHECK(!Volume.DirGeneration && File.EaIndex == 5 && !(Object.Flags & FO_FILE_MODIFIED));
     HOST_CHECK(!Acquisitions && !ExIsResourceAcquiredSharedLite(&Volume.MetadataResource));
@@ -497,14 +493,6 @@ int main(void)
     Check(IRP_MJ_QUERY_INFORMATION, FileInternalInformation, FALSE, FALSE);
     Check(IRP_MJ_SET_INFORMATION, FilePositionInformation, FALSE, FALSE);
     Check(IRP_MJ_QUERY_INFORMATION, FilePositionInformation, FALSE, FALSE);
-    OnObjectId = TRUE;
-    CheckControl(FSCTL_GET_OBJECT_ID, TRUE);
-    OnObjectId = TRUE;
-    CheckControl(FSCTL_CREATE_OR_GET_OBJECT_ID, TRUE);
-    OnObjectId = TRUE;
-    CheckChange(FSCTL_SET_OBJECT_ID_EXTENDED, TRUE);
-    OnObjectId = TRUE;
-    CheckChange(FSCTL_DELETE_OBJECT_ID, TRUE);
     OnHeader = TRUE;
     CheckChange(FSCTL_SET_SPARSE, TRUE);
     OnHeader = TRUE;

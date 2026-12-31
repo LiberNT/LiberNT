@@ -5,7 +5,8 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "drivers/filesystems/ntfs_new/fsctrl.c"
+#include "drivers/filesystems/ntfs_new/dismount.c"
+#include "drivers/filesystems/ntfs_new/flushvolume.c"
 #include <hostrt.h>
 
 static VolumeContextBlock Volume;
@@ -111,12 +112,11 @@ static VOID Reset(NTSTATUS Write, NTSTATUS Media)
 
 static VOID Dismount(NTSTATUS Expected, ULONG MediaFlushes)
 {
-    IO_STACK_LOCATION Stack = { .FileObject = &Object };
     LONG Allocated = HostPoolAllocations - HostPoolFrees;
     BOOLEAN Done = NT_SUCCESS(Expected);
 
     Dismounts = Failed = Closed = Flushes = CacheFlushes = Purges = 0;
-    HOST_CHECK(NtfsDismountVolume(&Device, &Stack) == Expected);
+    HOST_CHECK(NtfsDismountVolume(&Device, &Object) == Expected);
     HOST_CHECK(Dismounts == 1 && Failed == !Done && Closed == Done && Flushes == MediaFlushes);
     HOST_CHECK(CacheFlushes == 1 && Purges == (CacheStatus == STATUS_SUCCESS) && Stream.ReferenceCount == 1);
     HOST_CHECK(!Volume.Dismounting && Volume.Dismounted == (Done || Volume.DeviceRemoved));
@@ -129,10 +129,9 @@ static VOID Dismount(NTSTATUS Expected, ULONG MediaFlushes)
 
 static VOID Refuse(NTSTATUS Expected)
 {
-    IO_STACK_LOCATION Stack = { .FileObject = &Object };
 
     Dismounts = 0;
-    HOST_CHECK(NtfsDismountVolume(&Device, &Stack) == Expected);
+    HOST_CHECK(NtfsDismountVolume(&Device, &Object) == Expected);
     HOST_CHECK(Dismounts == 0 && !File.DismountedVolume && Volume.FileWrites.Count == 0 && !Volume.VolumeStateMutex.Owner);
 }
 
@@ -169,9 +168,6 @@ int main(void)
     Dismount(STATUS_DISK_FULL, 0);
     FlushStatus = STATUS_SUCCESS;
 
-    File.IsVolumeOpen = FALSE;
-    Refuse(STATUS_INVALID_PARAMETER);
-    File.IsVolumeOpen = TRUE;
     Volume.Dismounting = TRUE;
     Refuse(STATUS_DEVICE_BUSY);
     Volume.Dismounting = FALSE;

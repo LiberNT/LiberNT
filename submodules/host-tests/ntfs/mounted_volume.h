@@ -26,10 +26,11 @@ static PVolumeContextBlock Volume;
 /* What the kernel around the driver does and answers */
 static struct
 {
-    BOOLEAN ImageMapped, DataMapped, AppendFails, ReadAhead, Privileged;
+    BOOLEAN ImageMapped, DataMapped, CachePinned, AppendFails, ReadAhead, Privileged;
     NTSTATUS OplockStatus, FlushStatus, TxfPrepareStatus, TxfCheckStatus;
     PCWSTR TxfStagedName;
     PVOID Transaction;
+    LONGLONG PartitionBytes;
     VOID (*OnOplock)(VOID);
     VOID (*OnMetadataRelease)(VOID);
     VOID (*OnPagingRelease)(PStreamContextBlock Stream);
@@ -330,7 +331,7 @@ VOID NTAPI CcFlushCache(PSECTION_OBJECT_POINTERS Section, PLARGE_INTEGER Offset,
 BOOLEAN NTAPI CcPurgeCacheSection(PSECTION_OBJECT_POINTERS Section, PLARGE_INTEGER Offset, ULONG Length, ULONG Flags)
 {
     Note("cache purge");
-    return TRUE;
+    return !Kernel.CachePinned;
 }
 
 NTSTATUS NTAPI CcSetFileSizesEx(PFILE_OBJECT File, PCC_FILE_SIZES Sizes)
@@ -381,7 +382,7 @@ PVOID NtfsUsnCaptureClose(PVolumeContextBlock VolCB, PFileContextBlock File) { r
 VOID NtfsUsnFinishClose(PVolumeContextBlock VolCB, PFileContextBlock File, PVOID Captured) { }
 VOID NtfsUsnCleanupVolumeOpen(PVolumeContextBlock VolCB, PFILE_OBJECT File) { }
 VOID NtfsUsnNoteDelete(PVolumeContextBlock VolCB, ULONGLONG Reference, BOOLEAN Last) { }
-VOID NtfsCancelShrink(PVolumeContextBlock VolCB, PFILE_OBJECT File) { }
+__attribute__((weak)) VOID NtfsCancelShrink(PVolumeContextBlock VolCB, PFILE_OBJECT File) { }
 
 PTXN_PARAMETER_BLOCK NTAPI IoGetTransactionParameterBlock(PFILE_OBJECT File) { return Kernel.Transaction; }
 VOID NtfsTxfInitializeVolume(PVolumeContextBlock VolCB) { }
@@ -588,6 +589,11 @@ NTSTATUS DeviceIoControl(PDEVICE_OBJECT DeviceObject, ULONG Code, PVOID Input, U
                          PULONG OutputSize, BOOLEAN Override)
 {
     RtlZeroMemory(Output, *OutputSize);
+    if (Code == IOCTL_DISK_GET_LENGTH_INFO)
+    {
+        ((PGET_LENGTH_INFORMATION)Output)->Length.QuadPart = Kernel.PartitionBytes;
+        return Kernel.PartitionBytes ? STATUS_SUCCESS : STATUS_DEVICE_NOT_READY;
+    }
     ((PDISK_GEOMETRY)Output)->BytesPerSector = 512;
     return Code == IOCTL_DISK_GET_DRIVE_GEOMETRY ? STATUS_SUCCESS : STATUS_INVALID_DEVICE_REQUEST;
 }

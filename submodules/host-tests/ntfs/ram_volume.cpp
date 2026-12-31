@@ -66,6 +66,11 @@ extern "C" NTSTATUS RamVolumeFormat(void)
     return NtfsVolumeFormat(&Parameters);
 }
 
+extern "C" void RamVolumeSetReadOnly(PNtfsVolume DiskVolume, BOOLEAN ReadOnly)
+{
+    reinterpret_cast<PVolume>(DiskVolume)->IsReadOnly = ReadOnly;
+}
+
 extern "C" ULONGLONG RamVolumeHash(void)
 {
     ULONGLONG Hash = 14695981039346656037ULL, Word;

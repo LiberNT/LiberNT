@@ -106,6 +106,8 @@ NTSTATUS NtfsFileRecordSetFileValidDataLength(NtfsFileRecord *FileRecord, Attrib
 NTSTATUS NtfsFileRecordSetSparse(NtfsFileRecord *FileRecord, AttributeType Type, PWSTR Name, BOOLEAN Sparse) { Changes++; return STATUS_SUCCESS; }
 NTSTATUS NtfsFileRecordSetCompression(NtfsFileRecord *FileRecord, PWSTR Name, BOOLEAN Compressed) { Changes++; return STATUS_SUCCESS; }
 NTSTATUS NtfsFileRecordSetZeroData(NtfsFileRecord *FileRecord, AttributeType Type, PWSTR Name, ULONGLONG Start, ULONGLONG End) { Changes++; return STATUS_SUCCESS; }
+BOOLEAN NtfsFileRecordIsWofBacked(NtfsFileRecord *FileRecord) { return TRUE; }
+NTSTATUS NtfsFileRecordGetCompression(NtfsFileRecord *FileRecord, PWSTR Name, PBOOLEAN Compressed) { *Compressed = FALSE; return STATUS_SUCCESS; }
 NTSTATUS NtfsFileRecordDeleteExternalBacking(NtfsFileRecord *FileRecord) { Changes++; return STATUS_SUCCESS; }
 
 NTSTATUS NtfsFileRecordWriteFileData(NtfsFileRecord *FileRecord, AttributeType Type, PWSTR Name, PUCHAR Buffer, PULONG Length, PLARGE_INTEGER Offset)
@@ -121,6 +123,7 @@ NTSTATUS NtfsFileRecordWriteFileData(NtfsFileRecord *FileRecord, AttributeType T
 
 BOOLEAN NtfsPagingFileIo(PVolumeContextBlock VolCB, PFileContextBlock FileCB, PIRP Irp, BOOLEAN Write, PNTSTATUS Status) { return FALSE; }
 PIRP NTAPI IoGetTopLevelIrp(VOID) { return NULL; }
+VOID NTAPI IoSetTopLevelIrp(PIRP Irp) { }
 BOOLEAN NTAPI MmFlushImageSection(PSECTION_OBJECT_POINTERS Pointers, MMFLUSH_TYPE Type) { return TRUE; }
 BOOLEAN NTAPI MmCanFileBeTruncated(PSECTION_OBJECT_POINTERS Pointers, PLARGE_INTEGER Size)
 {
@@ -276,18 +279,19 @@ static NTSTATUS Append(VOID) { return Transfer(TRUE, 0, ALLOCATED); }
 static NTSTATUS DirectWrite(VOID) { return Transfer(TRUE, IRP_NOCACHE, 100); }
 static NTSTATUS DirectAppend(VOID) { return Transfer(TRUE, IRP_NOCACHE, ALLOCATED); }
 
-static NTSTATUS Control(NTSTATUS (*Routine)(PDEVICE_OBJECT, PIRP, PIO_STACK_LOCATION), PVOID Input, ULONG Length)
+static NTSTATUS Control(ULONG Code, PVOID Input, ULONG Length)
 {
-    IO_STACK_LOCATION Stack = { 0 };
+    IO_STACK_LOCATION Stack = { .MinorFunction = IRP_MN_USER_FS_REQUEST };
     IRP Irp;
 
+    Stack.Parameters.FileSystemControl.FsControlCode = Code;
     Stack.Parameters.FileSystemControl.InputBufferLength = Length;
-    return Routine(&Device, NewRequest(&Stack, &Irp, Input), &Stack);
+    return NtfsFsdFileSystemControl(&Device, NewRequest(&Stack, &Irp, Input));
 }
 
-static NTSTATUS DropBacking(VOID) { return Control(NtfsDeleteExternalBacking, NULL, 0); }
-static NTSTATUS MakeSparse(VOID) { return Control(NtfsSetSparse, NULL, 0); }
-static NTSTATUS Compress(VOID) { USHORT Format = COMPRESSION_FORMAT_LZNT1; return Control(NtfsSetCompression, &Format, sizeof(Format)); }
+static NTSTATUS DropBacking(VOID) { return Control(FSCTL_DELETE_EXTERNAL_BACKING, NULL, 0); }
+static NTSTATUS MakeSparse(VOID) { return Control(FSCTL_SET_SPARSE, NULL, 0); }
+static NTSTATUS Compress(VOID) { USHORT Format = COMPRESSION_FORMAT_LZNT1; return Control(FSCTL_SET_COMPRESSION, &Format, sizeof(Format)); }
 
 static NTSTATUS Overwrite(VOID)
 {

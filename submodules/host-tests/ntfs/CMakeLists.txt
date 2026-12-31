@@ -20,20 +20,23 @@ host_c_test(NAME ntfs.usn_lifetime SOURCE t_usn_lifetime.c COMPONENT ntfs
     SOURCES "${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/drivers/csq/csq.c")
 host_c_test(NAME ntfs.cleanup SOURCE t_cleanup.c COMPONENT ntfs SOURCES "${journal}"
     "${LIBERNT_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/pnp.c")
-host_c_test(NAME ntfs.dismount_vpb SOURCE t_dismount_vpb.c COMPONENT ntfs SOURCES
-    "${LIBERNT_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/ntfsinit.c"
-    "${LIBERNT_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/dismount.c"
-    "${LIBERNT_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new/pnp.c")
+set(ntfs_driver "${LIBERNT_HOST_SOURCE_ROOT}/drivers/filesystems/ntfs_new")
+set(ntfs_control_sources)
+foreach(source allocation objectid reparse resize volumedata)
+    list(APPEND ntfs_control_sources ${ntfs_driver}/${source}.c)
+endforeach()
+host_c_test(NAME ntfs.dismount_vpb SOURCE t_dismount_vpb.c COMPONENT ntfs SOURCES ${ntfs_control_sources}
+    ${ntfs_driver}/dismount.c ${ntfs_driver}/flushvolume.c ${ntfs_driver}/ntfsinit.c ${ntfs_driver}/pnp.c)
 
 host_c_test(NAME ntfs.dismount SOURCE t_dismount.c COMPONENT ntfs)
 
 host_c_test(NAME ntfs.volume_information SOURCE t_volume_information.c COMPONENT ntfs)
-host_c_test(NAME ntfs.dismount_information SOURCE t_dismount_information.c COMPONENT ntfs)
+host_c_test(NAME ntfs.dismount_information SOURCE t_dismount_information.c COMPONENT ntfs SOURCES ${ntfs_control_sources})
 host_c_test(NAME ntfs.write_flush SOURCE t_write_flush.c COMPONENT ntfs SOURCES "${journal}")
 host_c_test(NAME ntfs.write_pieces SOURCE t_write_pieces.c COMPONENT ntfs)
 host_c_test(NAME ntfs.write_request SOURCE t_write_request.c COMPONENT ntfs)
 host_c_test(NAME ntfs.write_through SOURCE t_write_through.c COMPONENT ntfs SOURCES "${journal}")
-host_c_test(NAME ntfs.cache_sizes SOURCE t_cache_sizes.c COMPONENT ntfs SOURCES "${journal}")
+host_c_test(NAME ntfs.cache_sizes SOURCE t_cache_sizes.c COMPONENT ntfs SOURCES "${journal}" ${ntfs_control_sources})
 host_c_test(NAME ntfs.pending_size SOURCE t_pending_size.c COMPONENT ntfs SOURCES "${journal}")
 host_c_test(NAME ntfs.system_volume_lock SOURCE t_system_volume_lock.c COMPONENT ntfs)
 host_c_test(NAME ntfs.volume_write_cache SOURCE t_volume_write_cache.c COMPONENT ntfs)
@@ -81,3 +84,7 @@ foreach(source close create createaccess createhandle createlookup createname cr
 endforeach()
 host_c_test(NAME ntfs.create_volume SOURCE t_create_volume.c COMPONENT ntfs
     SOURCES ${ntfs_volume_sources} $<TARGET_OBJECTS:ntfs_ram_volume>)
+set(expand_core ${LIBERNT_HOST_SOURCE_ROOT}/base/applications/cmdutils/lntexpandstorage)
+host_c_test(NAME ntfs.file_controls SOURCE t_file_controls.c COMPONENT ntfs INCLUDES ${expand_core} DEFINES EXPAND_VOLUME_ONLY
+    SOURCES ${ntfs_volume_sources} ${ntfs_control_sources} ${ntfs_driver}/dismount.c ${ntfs_driver}/flushvolume.c
+            ${ntfs_driver}/fsctrl.c ${expand_core}/expandcore.c $<TARGET_OBJECTS:ntfs_ram_volume>)
