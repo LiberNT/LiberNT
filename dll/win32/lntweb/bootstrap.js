@@ -4320,6 +4320,10 @@
                 throw new TypeError("Failed to fetch module " + name);
             return code;
         };
+        const scriptEvent = (script, type) => {
+            if (browserPage && script.hasAttribute("src"))
+                fire(script, type);
+        };
         const isModule = script => browserPage && (script.getAttribute("type") || "").trim().toLowerCase() === "module";
         const evaluate = (script, code, name) => {
             if (!isModule(script)) {
@@ -4329,6 +4333,17 @@
             const done = N.evalModule(code, name);
             if (done && typeof done.then === "function")
                 done.then(undefined, e => N.report("module " + name + ": " + e, e));
+        };
+        const runCode = (script, code, name) => {
+            let event = "error";
+            pageScripts++;
+            try {
+                evaluate(script, code, name);
+                event = "load";
+            } finally {
+                pageScripts--;
+                scriptEvent(script, event);
+            }
         };
 
         const ranScripts = new WeakSet();
@@ -4385,6 +4400,7 @@
             const code = src ? (name ? N.fetch(name) : null) : script.textContent;
             if (code == null) {
                 N.report("script not loaded: " + src);
+                scriptEvent(script, "error");
                 return;
             }
             if (afterParse && (module || src && script.hasAttribute("defer") && !script.hasAttribute("async"))) {
@@ -4393,9 +4409,7 @@
                 return true;
             }
             current = module ? null : script;
-            pageScripts++;
-            try { evaluate(script, code, name); }
-            finally { pageScripts--; }
+            runCode(script, code, name);
         };
         const completeScript = (script, later) => {
             if (!scriptStates.has(script))
@@ -4453,7 +4467,7 @@
         const scriptState = (script, state) => {
             scriptStates.set(script, state);
             const mode = documentMode(document);
-            if ((state !== "loaded" && mode >= 11) || state === "interactive" || scriptEventPending.has(script))
+            if (browserPage || (state !== "loaded" && mode >= 11) || state === "interactive" || scriptEventPending.has(script))
                 return;
             scriptEventPending.add(script);
             addTimer(() => {
@@ -4472,7 +4486,7 @@
             const type = (script.getAttribute("type") || "").trim().toLowerCase();
             const language = (script.getAttribute("language") || "").trim();
             if (type)
-                return /^(text|application)\/(x-)?(javascript|ecmascript)$/.test(type);
+                return SCRIPT_TYPE.test(type) || isModule(script);
             return !language || JS_LANGUAGE.test(language);
         };
         const executeText = (script, code, name) => {
@@ -4480,10 +4494,9 @@
             g.__lntNameElements(document);
             const previous = current;
             current = isModule(script) ? null : script;
-            pageScripts++;
-            try { evaluate(script, code, name); }
+            try { runCode(script, code, name); }
             catch (e) { N.report("script: " + e); }
-            finally { pageScripts--; current = previous; }
+            finally { current = previous; }
         };
         const loadExternal = script => {
             if (loadingScripts.has(script) || ranScripts.has(script) || loadedText.has(script) ||
@@ -4508,6 +4521,7 @@
                         loadedText.set(script, [result.body, name]);
                 } else {
                     N.report("script not loaded: " + name);
+                    scriptEvent(script, "error");
                 }
                 if (blocking && !--scriptLoadsPending && afterScriptLoads) {
                     const fn = afterScriptLoads;
@@ -4564,7 +4578,8 @@
                     state("loaded");
                 else
                     scriptStates.set(script, "complete");
-                fire(script, "load");
+                if (!browserPage)
+                    fire(script, "load");
             }, 0, [], false);
         } });
         Object.defineProperty(document, "__lntRunInserted", { configurable: true, value: scripts => {

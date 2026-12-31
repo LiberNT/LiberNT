@@ -34,7 +34,8 @@ static char NavigateType[128];
 static int Navigations;
 static char RequestLine[2048];
 static int Requests;
-static int PendingRequest, BinaryRequest, StoppedRequest;
+static int PendingRequest, BinaryRequest, StoppedRequest, ScriptRequest;
+static bool ScriptRequests;
 static char *Layout;
 static size_t LayoutLength;
 
@@ -211,6 +212,11 @@ NativeRequest(JSContext *Context, JSValueConst This, int Count, JSValueConst *Ar
     Requests++;
     if (strcmp(Url, "https://portal.example/slow") == 0)
         return JS_TRUE;
+    if (ScriptRequests && Count >= 5)
+    {
+        JS_ToInt32(Context, &ScriptRequest, Arguments[4]);
+        return JS_TRUE;
+    }
     if (strcmp(Url, "https://portal.example/binary") == 0 && Count >= 5)
     {
         size_t Length = 0, Used;
@@ -317,6 +323,10 @@ NativeFetch(JSContext *Context, JSValueConst This, int Count, JSValueConst *Argu
     if (strcmp(Url, "https://portal.example/js/late.js") == 0)
         return JS_NewString(Context, "document.body.setAttribute('data-late', 'late' + window.loads);"
                                      "document.body.setAttribute('data-await', await Promise.resolve('ok'));");
+    if (strncmp(Url, "https://portal.example/js/run.js?", 33) == 0)
+        return JS_NewString(Context, strcmp(Url + 33, "throw") == 0 ? "missing_name();" : "ran.push(ran.length + 1);");
+    if (strcmp(Url, "https://portal.example/js/broken.js") == 0)
+        return JS_NewString(Context, "import 'nowhere';");
     return JS_NULL;
 }
 
@@ -1974,6 +1984,55 @@ TestTagProperties(const char *Library, size_t LibraryLength, const char *Bootstr
 }
 
 static void
+TestScriptEvents(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] =
+        "<html><head><script>var seen = [], ran = []; window.addEventListener('load', () => seen.push('window'));</script>"
+        "<script src='https://portal.example/js/run.js?1' onload=\"seen.push('load' + ran)\"></script>"
+        "<script src='https://portal.example/none.js' onload=\"seen.push('wrong')\" onerror=\"seen.push('error')\"></script>"
+        "<script src='https://portal.example/js/run.js?throw' onload=\"seen.push('thrown')\"></script>"
+        "<script onload=\"seen.push('inline')\">seen.push('text')</script>"
+        "<script defer src='https://portal.example/js/run.js?2' onload=\"seen.push('defer' + ran)\"></script>"
+        "<script type=module src='https://portal.example/js/run.js?3' onload=\"seen.push('module' + ran)\"></script>"
+        "<script type=module src='https://portal.example/js/broken.js' onload=\"seen.push('wrong')\" onerror=\"seen.push('unresolved')\"></script>"
+        "</head><body><script>seen.push('body')</script></body></html>";
+    static const struct { const char *Type, *Result, *Expected; } Cases[] = {
+        { "", "{ status: 200, body: 'ran.push(5)' }", "after|load5" },
+        { "module", "{ status: 200, body: 'ran.push(6)' }", "after|load6" },
+        { "", "{ status: 404, body: 'ran.push(7)' }", "after|error" },
+        { "module", "null", "after|error" },
+        { "module", "{ status: 200, body: 'import \"nowhere\"' }", "after|error" },
+    };
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char Code[512], *Value;
+    size_t Index;
+
+    LoadPage(Runtime, Context, Page, "https://portal.example/start", true);
+    Value = Query(Context, "seen.join('|')");
+    CHECK(strcmp(Value, "load1|error|thrown|text|body|defer1,2|module1,2,3|unresolved|window") == 0, "events of the scripts of the page: %s", Value);
+    free(Value);
+    for (Index = 0; Index < sizeof(Cases) / sizeof(Cases[0]); Index++)
+    {
+        ScriptRequests = true;
+        ScriptRequest = 0;
+        snprintf(Code, sizeof(Code), "seen = []; ran = []; { const s = document.createElement('script'); s.type = '%s'; s.onload = () => seen.push('load' + ran);"
+                 "s.onerror = () => seen.push('error'); s.src = '/js/%u.js'; document.head.appendChild(s); seen.push('after'); }", Cases[Index].Type, (unsigned)Index);
+        Run(Context, Code);
+        ScriptRequests = false;
+        CHECK(ScriptRequest != 0, "the inserted script %u was not asked for in the background", (unsigned)Index);
+        snprintf(Code, sizeof(Code), "__lntRequestDone(%d, %s)", ScriptRequest, Cases[Index].Result);
+        Run(Context, Code);
+        FireTimers(Runtime, Context);
+        FireTimers(Runtime, Context);
+        Value = Query(Context, "seen.join('|')");
+        CHECK(strcmp(Value, Cases[Index].Expected) == 0, "events of an inserted script '%s' with %s: %s", Cases[Index].Type, Cases[Index].Result, Value);
+        free(Value);
+    }
+    Close(Runtime, Context);
+}
+
+static void
 TestInterfaceNames(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char Page[] = "<!DOCTYPE html><html><head><style>p { color: red }</style></head><body><p class=a style='top:0'>x<!--c--><b>y</b></p>"
@@ -2459,6 +2518,7 @@ main(int argc, char **argv)
     TestStyleRules(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestComputedRules(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestInsertedScripts(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestScriptEvents(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestTagProperties(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestInterfaceNames(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestDocumentMembers(Library, LibraryLength, Bootstrap, BootstrapLength);
