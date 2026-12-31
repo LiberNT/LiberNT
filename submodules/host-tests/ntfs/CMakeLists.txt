@@ -31,6 +31,7 @@ host_c_test(NAME ntfs.volume_information SOURCE t_volume_information.c COMPONENT
 host_c_test(NAME ntfs.dismount_information SOURCE t_dismount_information.c COMPONENT ntfs)
 host_c_test(NAME ntfs.write_flush SOURCE t_write_flush.c COMPONENT ntfs SOURCES "${journal}")
 host_c_test(NAME ntfs.write_pieces SOURCE t_write_pieces.c COMPONENT ntfs)
+host_c_test(NAME ntfs.write_request SOURCE t_write_request.c COMPONENT ntfs)
 host_c_test(NAME ntfs.write_through SOURCE t_write_through.c COMPONENT ntfs SOURCES "${journal}")
 host_c_test(NAME ntfs.cache_sizes SOURCE t_cache_sizes.c COMPONENT ntfs SOURCES "${journal}")
 host_c_test(NAME ntfs.pending_size SOURCE t_pending_size.c COMPONENT ntfs SOURCES "${journal}")

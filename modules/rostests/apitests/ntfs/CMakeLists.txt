@@ -28,6 +28,7 @@ list(APPEND SOURCE
     UsnJournal.c
     StreamAfterChange.c
     StreamGrowth.c
+    WriteLimit.c
     testlist.c)
 
 add_executable(ntfs_apitest ${SOURCE})

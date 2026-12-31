@@ -91,6 +91,7 @@ static NTSTATUS Resize(ULONGLONG Size, ULONGLONG Allocation)
 }
 
 NTSTATUS NtfsFileRecordSetFileDataSize(NtfsFileRecord *FileRecord, AttributeType Type, PWSTR Name, ULONGLONG Size) { return Resize(Size, ROUND_TO_PAGES(Size)); }
+NTSTATUS NtfsFileRecordSetWriteSize(NtfsFileRecord *FileRecord, AttributeType Type, PWSTR Name, ULONGLONG Size, ULONGLONG Allocation) { return Resize(Size, ROUND_TO_PAGES(max(Size, Allocation))); }
 NTSTATUS NtfsFileRecordSetFileAllocationSize(NtfsFileRecord *FileRecord, AttributeType Type, PWSTR Name, ULONGLONG Size) { return Resize(min(Data.Attribute.NonResident.DataSize, Size), ROUND_TO_PAGES(Size)); }
 NTSTATUS NtfsFileRecordSetFileValidDataLength(NtfsFileRecord *FileRecord, AttributeType Type, PWSTR Name, ULONGLONG Length) { Changes++; Data.Attribute.NonResident.InitalizedDataSize = Length; return STATUS_SUCCESS; }
 NTSTATUS NtfsFileRecordSetSparse(NtfsFileRecord *FileRecord, AttributeType Type, PWSTR Name, BOOLEAN Sparse) { Changes++; return STATUS_SUCCESS; }
@@ -346,7 +347,7 @@ int main(void)
         Run(Busy[i].What, Busy[i].Request, Busy[i].Status, Busy[i].Size);
     }
 
-    /* A failed append takes back its new size */
+    /* A failed append leaves the old size, with the data on the disk or not */
     Reset();
     Cache.Busy = TRUE;
     Cache.Copy = STATUS_DISK_FULL;
@@ -360,12 +361,22 @@ int main(void)
     Run("a growth of the allocation without memory", GrowAllocation, STATUS_SUCCESS, FILE_BYTES);
     Reset();
     Cache.Full = TRUE;
-    Run("an append without memory", Append, STATUS_INSUFFICIENT_RESOURCES, ALLOCATED + 100);
-    HOST_CHECK(Writes == 1);
+    Run("an append without memory", Append, STATUS_INSUFFICIENT_RESOURCES, FILE_BYTES);
+    HOST_CHECK(Writes == 0);
+    Cache.Full = FALSE;
+    Run("the append again", Append, STATUS_SUCCESS, ALLOCATED + 100);
     Reset();
     Cache.Full = TRUE;
-    Run("an uncached append without memory", DirectAppend, STATUS_INSUFFICIENT_RESOURCES, ALLOCATED + 100);
+    Run("an uncached append without memory", DirectAppend, STATUS_INSUFFICIENT_RESOURCES, FILE_BYTES);
     HOST_CHECK(Writes == 1);
+    HOST_CHECK(Data.Attribute.NonResident.AllocatedSize == ALLOCATED);
+    Cache.Full = FALSE;
+    Run("the uncached append again", DirectAppend, STATUS_SUCCESS, ALLOCATED + 100);
+    Reset();
+    Cache.Full = TRUE;
+    Stream.SizePending = TRUE;
+    Data.Attribute.NonResident.DataSize = Data.Attribute.NonResident.InitalizedDataSize = FILE_BYTES / 2;
+    Run("an uncached append without memory, the size not written yet", DirectAppend, STATUS_INSUFFICIENT_RESOURCES, FILE_BYTES);
 
     /* A view that came after the first check keeps the data */
     Reset();
