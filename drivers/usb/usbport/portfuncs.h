@@ -89,6 +89,15 @@ VOID NTAPI USBPORT_FlushDoneTransfers(_In_ PDEVICE_OBJECT FdoDevice);
 VOID NTAPI USBPORT_TransferFlushDpc(
     _In_ PRKDPC Dpc, _In_opt_ PVOID DeferredContext, _In_opt_ PVOID SystemArgument1, _In_opt_ PVOID SystemArgument2);
 
+/* dump.c */
+NTSTATUS USBPORT_GetDumpInterface(_Inout_ PROS_USB_DUMP_INTERFACE Interface);
+NTSTATUS USBPORT_GetKeyboardInterface(_Inout_ PROS_USB_KEYBOARD_INTERFACE Interface);
+VOID USBPORT_FreeDumpContext(_In_opt_ PUSBPORT_DUMP_CONTEXT DumpContext);
+VOID USBPORT_DetachDumpEndpoint(_Inout_opt_ PUSBPORT_DUMP_CONTEXT DumpContext, _In_ PUSBPORT_ENDPOINT Endpoint);
+VOID USBPORT_RetargetDumpContext(
+    _Inout_opt_ PUSBPORT_DUMP_CONTEXT DumpContext, _In_ PUSBPORT_DEVICE_HANDLE OldDeviceHandle,
+    _In_opt_ PUSBPORT_DEVICE_HANDLE NewDeviceHandle);
+
 /* eplife.c */
 MPSTATUS NTAPI MiniportOpenEndpoint(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_ENDPOINT Endpoint);
 VOID NTAPI MiniportCloseEndpoint(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_ENDPOINT Endpoint);
@@ -133,20 +142,11 @@ BOOLEAN NTAPI USBPORT_InterruptService(_In_ PKINTERRUPT Interrupt, _In_ PVOID Se
 BOOLEAN NTAPI USBPORT_MessageInterruptService(_In_ PKINTERRUPT Interrupt, _In_ PVOID ServiceContext, _In_ ULONG MessageId);
 
 /* ioctl.c */
-NTSTATUS NTAPI USBPORT_PdoDeviceControl(_In_ PDEVICE_OBJECT PdoDevice, _In_ PIRP Irp);
+NTSTATUS NTAPI USBPORT_GetSymbolicName(_In_ PDEVICE_OBJECT PdoDevice, _Out_ PUNICODE_STRING SymbolicName);
 NTSTATUS NTAPI USBPORT_FdoDeviceControl(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp);
 NTSTATUS NTAPI USBPORT_FdoInternalDeviceControl(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp);
-NTSTATUS NTAPI USBPORT_PdoInternalDeviceControl(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp);
-NTSTATUS NTAPI USBPORT_GetSymbolicName(_In_ PDEVICE_OBJECT RootHubPdo, _Out_ PUNICODE_STRING DestinationString);
-VOID NTAPI USBPORT_SignalTransportChange(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension, _In_ ULONG ChangeFlags);
-VOID NTAPI USBPORT_CompleteTransportNotificationIrp(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension, _In_ PIRP Irp, _In_ NTSTATUS Status, _In_ BOOLEAN UpdateData);
-VOID NTAPI USBPORT_InvalidateTimeSyncGeneration(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
-VOID USBPORT_FreeDumpContext(_In_opt_ PUSBPORT_DUMP_CONTEXT DumpContext);
-VOID USBPORT_DetachDumpEndpoint(_Inout_opt_ PUSBPORT_DUMP_CONTEXT DumpContext, _In_ PUSBPORT_ENDPOINT Endpoint);
-VOID USBPORT_RetargetDumpContext(
-    _Inout_opt_ PUSBPORT_DUMP_CONTEXT DumpContext, _In_ PUSBPORT_DEVICE_HANDLE OldDeviceHandle,
-    _In_opt_ PUSBPORT_DEVICE_HANDLE NewDeviceHandle);
+NTSTATUS NTAPI USBPORT_PdoDeviceControl(_In_ PDEVICE_OBJECT PdoDevice, _In_ PIRP Irp);
+NTSTATUS NTAPI USBPORT_PdoInternalDeviceControl(_In_ PDEVICE_OBJECT PdoDevice, _In_ PIRP Irp);
 
 /* irpqueue.c */
 VOID NTAPI USBPORT_InsertIdleIrp(_In_ PIO_CSQ Csq, _In_ PIRP Irp);
@@ -281,6 +281,13 @@ VOID USBPORT_StopControllerTimer(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
 VOID USBPORT_ClearTimerFlags(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
 VOID USBPORT_SuspendTimer(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension, _In_ ULONG TimerFlags);
 
+/* transport.c */
+VOID NTAPI USBPORT_SignalTransportChange(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension, _In_ ULONG ChangeFlags);
+VOID NTAPI USBPORT_CompleteTransportNotificationIrp(
+    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension, _In_ PIRP Irp, _In_ NTSTATUS Status, _In_ BOOLEAN UpdateData);
+VOID NTAPI USBPORT_InvalidateTimeSyncGeneration(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
+NTSTATUS USBPORT_TransportDeviceControl(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp, _Inout_ PULONG_PTR Information);
+
 /* tt.c */
 PUSB2_TT_EXTENSION NTAPI USBPORT_GetTt(
     _In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE HubDeviceHandle, _Inout_ PUSHORT Port,
@@ -304,6 +311,11 @@ VOID USBPORT_ClearTtOfEndpoint(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_ENDP
 
 /* urb.c */
 NTSTATUS NTAPI USBPORT_HandleSubmitURB(_In_ PDEVICE_OBJECT PdoDevice, _In_ PIRP Irp, _Inout_ PURB Urb);
+
+/* userreq.c */
+NTSTATUS USBPORT_HandleUserRequest(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp, _Out_ PULONG_PTR Information);
+NTSTATUS USBPORT_GetLegacyName(
+    _In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp, _In_ ULONG UserRequest, _Out_ PULONG_PTR Information);
 
 /* usb2.c */
 BOOLEAN NTAPI USBPORT_AllocateBandwidthUSB2(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_ENDPOINT Endpoint);
