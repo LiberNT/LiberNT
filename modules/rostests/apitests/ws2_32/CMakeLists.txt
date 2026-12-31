@@ -64,6 +64,7 @@ list(APPEND SOURCE
     udp_firstsend.c
     udp_queue.c
     udp_quic.c
+    udp_send_msg_size.c
     WSAAsync.c
     WSAIoctl.c
     WSARecv.c

@@ -65,6 +65,7 @@ extern void func_udp_connreset(void);
 extern void func_udp_firstsend(void);
 extern void func_udp_queue(void);
 extern void func_udp_quic(void);
+extern void func_udp_send_msg_size(void);
 extern void func_WSAAsync(void);
 extern void func_loopback_fast_path(void);
 extern void func_WSAIoctl(void);
@@ -137,6 +138,7 @@ const struct test winetest_testlist[] =
     { "udp_firstsend", func_udp_firstsend },
     { "udp_queue", func_udp_queue },
     { "udp_quic", func_udp_quic },
+    { "udp_send_msg_size", func_udp_send_msg_size },
     { "WSAAsync", func_WSAAsync },
     { "loopback_fast_path", func_loopback_fast_path },
     { "WSAIoctl", func_WSAIoctl },
