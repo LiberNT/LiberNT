@@ -2099,10 +2099,12 @@ TestRuleLookup(const char *Library, size_t LibraryLength, const char *Bootstrap,
         " s:not(#i, .Kk):nth-child(2) { top: 9px } [lang|='de' i] { top: 10px } .p1 .p2 + u { top: 11px } i.a.b { top: 12px }"
         " .s2 { left: 1px } .s1 { left: 2px } [data-s] { left: 3px } span { left: 4px } * { left: 5px }"
         " .t1 { left: 6px !important } .t2 { left: 7px } .q::before { top: 13px } .w { content: '}'; top: 14px }"
+        " :is(.z, [data-z]) { top: 17px } [title='a,b)'], .z2 { top: 18px } :not(.z3, [data-z3]) > u.z4 { top: 19px }"
         " @media print { .y { top: 15px } } @media screen { .y { top: 16px } }</style><style id=many></style></head>"
         "<body><p id=i></p><p class='x Kk'></p><p data-x=''></p><p id=n></p><p class=m></p><p title='a]b'></p><p class='we:ird'></p>"
         "<p><q></q><s></s></p><div><em class=c1><b></b></em></div><p lang=DE-at></p><div class=p1><p class=p2></p><u></u></div>"
         "<i class='b a'></i><p class=q></p><p class=w></p><p class=y></p>"
+        "<p data-z></p><p title='a,b)'></p><p class=z2></p><p data-z3><u class=z4></u></p><p><u class=z4></u></p>"
         "<span id=o1 class='s1 s2'></span><span id=o2 data-s class=s2></span><span id=o3></span><span id=o4 class='t2 t1'></span></body></html>";
     static const char Values[] =
         "[...document.querySelectorAll('p,q,s,b,u,i')].map(e => parseInt(getComputedStyle(e).top) || 0).join(' ') + ' / ' +"
@@ -2121,7 +2123,7 @@ TestRuleLookup(const char *Library, size_t LibraryLength, const char *Bootstrap,
 
     LoadPage(Runtime, Context, Page, "http://test/", true);
     Value = Query(Context, Values);
-    CHECK(strcmp(Value, "1 2 3 4 4 5 6 0 7 9 8 10 0 11 12 0 14 16 / 2 3 4 6 5") == 0, "the rules found for each element: %s", Value);
+    CHECK(strcmp(Value, "1 2 3 4 4 5 6 0 7 9 8 10 0 11 12 0 14 16 17 18 18 0 0 0 19 / 2 3 4 6 5") == 0, "the rules found for each element: %s", Value);
     free(Value);
     Run(Context, Counts);
     Value = Query(Context, "[read, tests, scans].join(' ')");
