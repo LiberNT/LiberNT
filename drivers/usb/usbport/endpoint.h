@@ -57,4 +57,5 @@ VOID USBPORT_PurgeEndpointStateChange(_In_ PUSBPORT_ENDPOINT Endpoint);
 KIRQL USBPORT_BlockStateChanges(_In_ PDEVICE_OBJECT FdoDevice);
 BOOLEAN USBPORT_UnblockStateChanges(_In_ PDEVICE_OBJECT FdoDevice, _In_ KIRQL OldIrql);
 VOID USBPORT_VisitAfterFrame(_In_ PUSBPORT_ENDPOINT Endpoint);
+BOOLEAN USBPORT_AddToWorkerList(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension, _In_ PUSBPORT_ENDPOINT Endpoint);
 BOOLEAN USBPORT_ListMissedVisits(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);

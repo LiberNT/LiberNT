@@ -228,7 +228,7 @@ USBPORT_EndpointHasQueuedTransfers(
     return IsQueued;
 }
 
-static
+/* The caller holds EndpointListSpinLock */
 BOOLEAN
 USBPORT_AddToWorkerList(
     _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,

@@ -230,10 +230,12 @@ NTSTATUS NTAPI USBPORT_RestoreDevice(
     _In_ PDEVICE_OBJECT FdoDevice, _Inout_ PUSBPORT_DEVICE_HANDLE OldDeviceHandle,
     _Inout_ PUSBPORT_DEVICE_HANDLE NewDeviceHandle);
 
-/* roothub.c */
+/* rhstatus.c */
 VOID NTAPI USBPORT_RootHubEndpointWorker(_In_ PUSBPORT_ENDPOINT Endpoint);
-NTSTATUS NTAPI USBPORT_RootHubCreateDevice(_In_ PDEVICE_OBJECT FdoDevice, _In_ PDEVICE_OBJECT PdoDevice);
 ULONG NTAPI USBPORT_InvalidateRootHub(_In_ PVOID MiniPortExtension);
+
+/* roothub.c */
+NTSTATUS NTAPI USBPORT_RootHubCreateDevice(_In_ PDEVICE_OBJECT FdoDevice, _In_ PDEVICE_OBJECT PdoDevice);
 VOID NTAPI USBPORT_RootHubPowerAndChirpAllCcPorts(_In_ PDEVICE_OBJECT FdoDevice);
 
 /* services.c */

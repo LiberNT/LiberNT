@@ -289,7 +289,6 @@ typedef struct DECLSPEC_ALIGN(MEMORY_ALLOCATION_ALIGNMENT) _USBPORT_DEVICE_EXTEN
     PUSBPORT_ROOT_HUB_CALLBACK_DATA RootHubCallbackData;
     KSPIN_LOCK RootHubCallbackSpinLock;
     KSPIN_LOCK RootHubSpinLock; /* held while the miniport works on the ports of the root hub */
-    LONG ChirpRootPortLock;
     ULONG FdoNameNumber;
     UNICODE_STRING DosDeviceSymbolicName;
     ULONG UsbBIOSx;

@@ -33,6 +33,8 @@ list(APPEND SOURCE
     power.c
     queue.c
     restore.c
+    rhrequest.c
+    rhstatus.c
     roothub.c
     services.c
     setup.c
