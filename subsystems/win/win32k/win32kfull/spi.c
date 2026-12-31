@@ -6,6 +6,7 @@
  */
 
 #include "userp.h"
+#include "dpivirt.h"
 
 BOOL
 APIENTRY
@@ -31,7 +32,7 @@ NtUserSystemParametersInfoForDpi(
     if (Dpi == 0)
     {
         W32kEnterUserShared();
-        Dpi = W32kGetMonitorDpiLocked(NULL);
+        Dpi = W32kCallerVirtualDpi() != 0 ? W32K_DEFAULT_DPI : W32kGetMonitorDpiLocked(NULL);
         W32kLeaveUser();
     }
     return W32kSystemParametersInfo(Action, Param, Buffer, Flags, Dpi);

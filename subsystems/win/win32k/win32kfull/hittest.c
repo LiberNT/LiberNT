@@ -6,6 +6,7 @@
  */
 
 #include "userp.h"
+#include "dpivirt.h"
 
 static
 BOOLEAN
@@ -232,9 +233,9 @@ W32kCurrentDesktopWindow(VOID)
     return W32kGetDesktopWindow(W32Thread->Desktop);
 }
 
+static
 HWND
-NTAPI
-NtUserWindowFromPoint(
+W32kWindowFromPointService(
     _In_ LONG X,
     _In_ LONG Y)
 {
@@ -242,6 +243,7 @@ NtUserWindowFromPoint(
     POINT Point;
     HWND Result = NULL;
     LONG HitTest;
+    ULONG Dpi;
 
     PAGED_CODE();
 
@@ -249,9 +251,11 @@ NtUserWindowFromPoint(
     Point.y = Y;
     W32kEnterUserExclusive();
     Desktop = W32kCurrentDesktopWindow();
-    /* TODO: map the point from the DPI awareness of the calling thread */
-    if (Desktop != NULL && X >= Desktop->WindowRect.left && X < Desktop->WindowRect.right &&
-        Y >= Desktop->WindowRect.top && Y < Desktop->WindowRect.bottom)
+    Dpi = W32kCallerVirtualDpi();
+    if (Dpi != 0)
+        W32kDpiPointToPhysical(&Point, Dpi);
+    if (Desktop != NULL && Point.x >= Desktop->WindowRect.left && Point.x < Desktop->WindowRect.right &&
+        Point.y >= Desktop->WindowRect.top && Point.y < Desktop->WindowRect.bottom)
     {
         Result = W32kWindowFromPointLocked(Desktop, Point, &HitTest, TRUE);
     }
@@ -261,12 +265,20 @@ NtUserWindowFromPoint(
 
 HWND
 NTAPI
+NtUserWindowFromPoint(
+    _In_ LONG X,
+    _In_ LONG Y)
+{
+    return W32kWindowFromPointService(X, Y);
+}
+
+HWND
+NTAPI
 NtUserWindowFromPhysicalPoint(
     _In_ LONG X,
     _In_ LONG Y)
 {
-    /* TODO: map the physical point into the calling thread's DPI awareness, as WindowFromPoint does not either */
-    return NtUserWindowFromPoint(X, Y);
+    return W32kWindowFromPointService(X, Y);
 }
 
 static
@@ -344,6 +356,7 @@ NtUserChildWindowFromPointEx(
     PW32K_WINDOW Parent;
     POINT Point;
     HWND Result = NULL;
+    ULONG Dpi;
 
     PAGED_CODE();
 
@@ -352,9 +365,16 @@ NtUserChildWindowFromPointEx(
     W32kEnterUserShared();
     Parent = W32kValidateWindow(ParentHandle);
     if (Parent == NULL)
+    {
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+    }
     else
+    {
+        Dpi = W32kCallerVirtualDpi();
+        if (Dpi != 0)
+            W32kDpiConvertClientPoint(Parent, &Point, Dpi, FALSE);
         Result = W32kChildWindowFromPointLocked(Parent, Point, Flags, FALSE);
+    }
     W32kLeaveUser();
     return Result;
 }
@@ -369,6 +389,7 @@ NtUserRealChildWindowFromPoint(
     PW32K_WINDOW Parent;
     POINT Point;
     HWND Result = NULL;
+    ULONG Dpi;
 
     PAGED_CODE();
 
@@ -377,9 +398,16 @@ NtUserRealChildWindowFromPoint(
     W32kEnterUserShared();
     Parent = W32kValidateWindow(ParentHandle);
     if (Parent == NULL)
+    {
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+    }
     else
+    {
+        Dpi = W32kCallerVirtualDpi();
+        if (Dpi != 0)
+            W32kDpiConvertClientPoint(Parent, &Point, Dpi, FALSE);
         Result = W32kChildWindowFromPointLocked(Parent, Point, CWP_SKIPINVISIBLE | CWP_SKIPTRANSPARENT, TRUE);
+    }
     W32kLeaveUser();
     return Result;
 }

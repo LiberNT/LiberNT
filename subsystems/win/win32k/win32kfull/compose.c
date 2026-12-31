@@ -7,6 +7,7 @@
 
 #include "userp.h"
 #include "composep.h"
+#include "dpivirt.h"
 #include <ndk/lpctypes.h>
 
 static
@@ -312,6 +313,7 @@ W32kDetachCompositor(
     W32kOpenPresentGate(Gate);
     W32kOpenPresentGate(PulledGate);
     W32kSetCompositor(NULL);
+    W32kSetDpiVirtualization(FALSE);
     W32kDropScreenCopy();
     W32kRedrawComposedDesktop();
     ObDereferenceObject(Wake);
@@ -411,6 +413,7 @@ W32kDwmAttachRequest(
             W32kAddDamageLocked(State, NULL, TRUE);
             W32kUnlockDamage(State);
             W32kSetCompositor(Process);
+            W32kSetDpiVirtualization(TRUE);
             W32kAdoptRedirections(State);
             W32kRedrawComposedDesktop();
             if (State->RedirectionStarted != NULL)
@@ -499,6 +502,8 @@ W32kFillFrameWindow(
     PW32K_WINDOW Window = Redirection->Window;
     RECT WindowRect;
     RECT ClientRect;
+    RECT Area;
+    SIZE Content;
 
     ASSERT(W32kIsUserLockedExclusive());
 
@@ -561,6 +566,15 @@ W32kFillFrameWindow(
     Out->ClientY = ClientRect.top - WindowRect.top;
     Out->ClientWidth = ClientRect.right - ClientRect.left;
     Out->ClientHeight = ClientRect.bottom - ClientRect.top;
+    if (W32kDpiContentArea(Window, &WindowRect, &ClientRect, &Area, &Content) != 0 && Content.cx > 0 && Content.cy > 0)
+    {
+        Out->ClientX = Area.left - WindowRect.left;
+        Out->ClientY = Area.top - WindowRect.top;
+        Out->ClientWidth = Area.right - Area.left;
+        Out->ClientHeight = Area.bottom - Area.top;
+        Out->BaseClientWidth = (ULONG)Content.cx;
+        Out->BaseClientHeight = (ULONG)Content.cy;
+    }
     Out->WindowHandle = (ULONGLONG)(ULONG_PTR)W32kWindowHandle(Window);
     Out->DCompTargetFlags = W32kDCompositionQueryWindowTargets(W32kWindowHandle(Window));
 }
@@ -1249,6 +1263,7 @@ W32kBuildFrame(
         else if (Damaged)
         {
             Rect = Redirection->PublishedDirty;
+            W32kDpiExpandDirty(Window, &Place, &Client, &Rect);
             Rect.left += Place.left;
             Rect.top += Place.top;
             Rect.right += Place.left;

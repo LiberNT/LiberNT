@@ -20,6 +20,7 @@
  */
 
 #include "userp.h"
+#include "dpivirt.h"
 #include "gdi/gdip.h"
 #include <stdlib.h>
 
@@ -378,6 +379,7 @@ W32kScrollFixCaret(
     RECT Mapped;
     RECT Moved;
     RECT Rect;
+    ULONG Dpi;
 
     *MoveCaret = FALSE;
     NewPosition->x = 0;
@@ -397,8 +399,14 @@ W32kScrollFixCaret(
     {
         if (!(Flags & SW_SCROLLCHILDREN) || !W32kIsChildOf(Caret, Window))
             return NULL;
+        Dpi = W32kWindowVirtualDpi(Caret);
+        if (Dpi != 0)
+            W32kDpiConvertClientRect(Caret, &Mapped, Dpi, FALSE);
         W32kClientToScreenRect(Caret, &Mapped);
         W32kScreenToClientRect(Window, &Mapped);
+        Dpi = W32kWindowVirtualDpi(Window);
+        if (Dpi != 0)
+            W32kDpiConvertClientRect(Window, &Mapped, Dpi, TRUE);
     }
 
     if (!W32kScrollIntersectRect(&Rect, Scroll, &Mapped))
@@ -419,7 +427,9 @@ W32kScrollChildren(
     _In_ INT Dy,
     _In_opt_ const RECT *Scroll)
 {
+    ULONG Dpi = W32kWindowVirtualDpi(Window);
     W32K_THREAD_LOCK Lock;
+    POINT Place;
     PW32K_WINDOW Child;
     W32K_POOL_LOCK ChildrenLock;
     HWND *Children;
@@ -436,10 +446,16 @@ W32kScrollChildren(
             continue;
         Rect = Child->WindowRect;
         W32kScreenToParentRect(Child, &Rect);
+        if (Dpi != 0)
+            W32kDpiConvertClientRect(Window, &Rect, Dpi, TRUE);
         if (Scroll != NULL && !W32kScrollIntersectRect(&Dummy, &Rect, Scroll))
             continue;
+        Place.x = Rect.left + Dx;
+        Place.y = Rect.top + Dy;
+        if (Dpi != 0)
+            W32kDpiConvertClientPoint(Window, &Place, Dpi, FALSE);
         W32kThreadLock(Child, &Lock);
-        W32kSetWindowPos(Child, NULL, Rect.left + Dx, Rect.top + Dy, 0, 0,
+        W32kSetWindowPos(Child, NULL, Place.x, Place.y, 0, 0,
                          SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_DEFERERASE);
         W32kThreadUnlock(&Lock);
         if (!W32kWindowAlive(Window))
@@ -447,6 +463,30 @@ W32kScrollChildren(
     }
     if (Children != NULL)
         W32kFreeSnapshot(Children, &ChildrenLock);
+}
+
+/* The scrolled region is in the pixels of the window, what is redrawn in those of the display */
+static
+VOID
+W32kScrollRedraw(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ PW32K_RGN Region,
+    _In_ ULONG Flags,
+    _In_ ULONG Dpi)
+{
+    W32K_RGN Physical;
+
+    if (Dpi == 0)
+    {
+        W32kRedrawWindow(Window, Region, Flags);
+        return;
+    }
+    W32kRgnInitialize(&Physical);
+    if (W32kRgnCopy(&Physical, Region) && W32kDpiConvertClientRegion(Window, &Physical, Dpi, FALSE))
+        W32kRedrawWindow(Window, &Physical, Flags);
+    else
+        W32kRedrawWindow(Window, NULL, Flags);
+    W32kRgnFree(&Physical);
 }
 
 static
@@ -461,6 +501,7 @@ W32kScrollWindowLocked(
     _Inout_opt_ PRECT UpdateRect,
     _In_ UINT Flags)
 {
+    ULONG Dpi = W32kWindowVirtualDpi(Window);
     BOOLEAN OwnRegion = (Update == NULL);
     W32K_THREAD_LOCK CaretLock;
     PW32K_WINDOW CaretWindow = NULL;
@@ -492,6 +533,8 @@ W32kScrollWindowLocked(
     {
         Client.right = Window->ClientRect.right - Window->ClientRect.left;
         Client.bottom = Window->ClientRect.bottom - Window->ClientRect.top;
+        if (Dpi != 0)
+            W32kDpiConvertClientRect(Window, &Client, Dpi, TRUE);
     }
     if (ClipRect != NULL)
         W32kScrollIntersectRect(&Clip, &Client, ClipRect);
@@ -534,6 +577,11 @@ W32kScrollWindowLocked(
         }
 
         Pending = W32kGetUpdateRgnLocked(Window, &Temp, FALSE);
+        if (Pending != NULLREGION && Pending != ERROR && Dpi != 0 &&
+            !W32kDpiConvertClientRegion(Window, &Temp, Dpi, TRUE))
+        {
+            Pending = ERROR;
+        }
         if (Pending != NULLREGION && Pending != ERROR)
         {
             if (!OwnRegion)
@@ -542,7 +590,7 @@ W32kScrollWindowLocked(
             W32kRgnCombineRect(&Temp, &Temp, &InternalClip, RGN_AND);
             if (HasSaved)
                 W32kRgnCombine(&Saved, &Saved, &Temp, RGN_OR);
-            W32kRedrawWindow(Window, &Temp, RedrawFlags);
+            W32kScrollRedraw(Window, &Temp, RedrawFlags, Dpi);
 
             /* A scroll larger than the window leaves a second update area where the old content would land */
             if (abs(Dx) > abs(Client.right - Client.left) || abs(Dy) > abs(Client.bottom - Client.top))
@@ -584,7 +632,7 @@ W32kScrollWindowLocked(
         W32kScrollChildren(Window, Dx, Dy, Scroll);
 
     if ((Flags & (SW_INVALIDATE | SW_ERASE)) && W32kWindowAlive(Window))
-        W32kRedrawWindow(Window, Region, RedrawFlags | ((Flags & SW_SCROLLCHILDREN) ? RDW_ALLCHILDREN : 0));
+        W32kScrollRedraw(Window, Region, RedrawFlags | ((Flags & SW_SCROLLCHILDREN) ? RDW_ALLCHILDREN : 0), Dpi);
 
     if (HasSaved)
         W32kRgnCombine(Update, Update, &Saved, RGN_OR);

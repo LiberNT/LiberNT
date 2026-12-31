@@ -7,6 +7,7 @@
 
 #include "userp.h"
 #include "composep.h"
+#include "dpivirt.h"
 
 #define W32K_ENCODED_OPACITY_MAX 256u
 #define W32K_ENCODED_COLOR_MAX 0x01000000u
@@ -150,7 +151,7 @@ LONG
 W32kCaptionBarHeight(
     _In_ PW32K_WINDOW Window)
 {
-    return W32kGetSystemMetric((Window->ExStyle & WS_EX_TOOLWINDOW) ? SM_CYSMCAPTION : SM_CYCAPTION);
+    return W32kWindowMetric(Window, (Window->ExStyle & WS_EX_TOOLWINDOW) ? SM_CYSMCAPTION : SM_CYCAPTION);
 }
 
 /* Whether the compositor draws the caption and the borders of a window */
@@ -283,8 +284,8 @@ W32kFillFrameResizeBorders(
     }
 
     ResizeOnly = W32kFrameProperty(Window, DWM_PROP_RESIZE_ONLY_FRAME) != 0;
-    EdgeX = ResizeOnly ? 0 : W32kGetSystemMetric(SM_CXBORDER);
-    EdgeY = ResizeOnly ? 0 : W32kGetSystemMetric(SM_CYBORDER);
+    EdgeX = ResizeOnly ? 0 : W32kWindowMetric(Window, SM_CXBORDER);
+    EdgeY = ResizeOnly ? 0 : W32kWindowMetric(Window, SM_CYBORDER);
     W32kNcInsideRect(Window, &Inside);
     if (!ResizeOnly &&
         (Out->ClientY > ((Style & WS_CAPTION) == WS_CAPTION ? Inside.top : 0) ||
@@ -477,7 +478,7 @@ W32kFillClassicCaptionButtons(
 
     W32kNcInsideRect(Window, &Inside);
     Top = max(0L, Inside.top);
-    Height = min(Out->CaptionHeight, Top + max(1L, W32kCaptionBarHeight(Window) - max(1L, W32kGetSystemMetric(SM_CYBORDER)))) - Top;
+    Height = min(Out->CaptionHeight, Top + max(1L, W32kCaptionBarHeight(Window) - max(1L, W32kWindowMetric(Window, SM_CYBORDER)))) - Top;
     Height = max(1L, Height);
     Margin = max(1L, (Height + 4) / 9);
     Size = max(4L, Height - 2 * Margin);

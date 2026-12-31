@@ -21,6 +21,7 @@
  */
 
 #include "userp.h"
+#include "dpivirt.h"
 
 #define W32K_TAG_NC 'cN3W'
 #define W32K_CAPTION_TEXT 256
@@ -283,9 +284,10 @@ W32kDrawRectEdge(
 
 static
 LONG
-W32kSizingBorderWidth(VOID)
+W32kSizingBorderWidth(
+    _In_ PW32K_WINDOW Window)
 {
-    return W32kGetSystemMetric(SM_CXFRAME) + W32kGetSystemMetric(SM_CXPADDEDBORDER);
+    return W32kWindowMetric(Window, SM_CXFRAME) + W32kWindowMetric(Window, SM_CXPADDEDBORDER);
 }
 
 static
@@ -311,18 +313,18 @@ W32kNcInsideRect(
     Rect->bottom = Window->WindowRect.bottom - Window->WindowRect.top;
 
     if (W32kHasThickFrame(Style, ExStyle) || W32kHasPaddedCaption(Style))
-        W32kInflate(Rect, -W32kSizingBorderWidth(), -W32kSizingBorderWidth());
+        W32kInflate(Rect, -W32kSizingBorderWidth(Window), -W32kSizingBorderWidth(Window));
     else if (W32kHasDialogFrame(Style, ExStyle))
-        W32kInflate(Rect, -W32kGetSystemMetric(SM_CXDLGFRAME), -W32kGetSystemMetric(SM_CYDLGFRAME));
+        W32kInflate(Rect, -W32kWindowMetric(Window, SM_CXDLGFRAME), -W32kWindowMetric(Window, SM_CYDLGFRAME));
     else if (W32kHasThinFrame(Style))
-        W32kInflate(Rect, -W32kGetSystemMetric(SM_CXBORDER), -W32kGetSystemMetric(SM_CYBORDER));
+        W32kInflate(Rect, -W32kWindowMetric(Window, SM_CXBORDER), -W32kWindowMetric(Window, SM_CYBORDER));
 
     if ((Style & WS_CHILD) && !(ExStyle & WS_EX_MDICHILD))
     {
         if (ExStyle & WS_EX_CLIENTEDGE)
-            W32kInflate(Rect, -W32kGetSystemMetric(SM_CXEDGE), -W32kGetSystemMetric(SM_CYEDGE));
+            W32kInflate(Rect, -W32kWindowMetric(Window, SM_CXEDGE), -W32kWindowMetric(Window, SM_CYEDGE));
         if (ExStyle & WS_EX_STATICEDGE)
-            W32kInflate(Rect, -W32kGetSystemMetric(SM_CXBORDER), -W32kGetSystemMetric(SM_CYBORDER));
+            W32kInflate(Rect, -W32kWindowMetric(Window, SM_CXBORDER), -W32kWindowMetric(Window, SM_CYBORDER));
     }
 }
 
@@ -338,14 +340,15 @@ W32kGetSysPopupPos(
         return;
     }
     W32kNcInsideRect(Window, Rect);
-    Rect->right = Rect->left + W32kGetSystemMetric(SM_CYCAPTION) - 1;
-    Rect->bottom = Rect->top + W32kGetSystemMetric(SM_CYCAPTION) - 1;
+    Rect->right = Rect->left + W32kWindowMetric(Window, SM_CYCAPTION) - 1;
+    Rect->bottom = Rect->top + W32kWindowMetric(Window, SM_CYCAPTION) - 1;
     W32kOffsetRect(Rect, Window->WindowRect.left, Window->WindowRect.top);
 }
 
 static
 VOID
 W32kDrawNcFrame(
+    _In_ PW32K_WINDOW Window,
     _In_ HDC Dc,
     _Inout_ PRECT Rect,
     _In_ BOOLEAN Active,
@@ -357,8 +360,8 @@ W32kDrawNcFrame(
 
     if ((Style & WS_THICKFRAME) || W32kHasPaddedCaption(Style))
     {
-        Width = W32kSizingBorderWidth() - W32kGetSystemMetric(SM_CXDLGFRAME);
-        Height = W32kSizingBorderWidth() - W32kGetSystemMetric(SM_CYDLGFRAME);
+        Width = W32kSizingBorderWidth(Window) - W32kWindowMetric(Window, SM_CXDLGFRAME);
+        Height = W32kSizingBorderWidth(Window) - W32kWindowMetric(Window, SM_CYDLGFRAME);
         NtGdiSelectBrush(Dc, W32kGetSysColorBrush(Active ? COLOR_ACTIVEBORDER : COLOR_INACTIVEBORDER));
         NtGdiPatBlt(Dc, Rect->left, Rect->top, Rect->right - Rect->left, Height, PATCOPY);
         NtGdiPatBlt(Dc, Rect->left, Rect->top, Width, Rect->bottom - Rect->top, PATCOPY);
@@ -369,8 +372,8 @@ W32kDrawNcFrame(
 
     if ((Style & (WS_BORDER | WS_DLGFRAME)) || (ExStyle & WS_EX_DLGMODALFRAME))
     {
-        Width = W32kGetSystemMetric(SM_CXDLGFRAME) - W32kGetSystemMetric(SM_CXEDGE);
-        Height = W32kGetSystemMetric(SM_CYDLGFRAME) - W32kGetSystemMetric(SM_CYEDGE);
+        Width = W32kWindowMetric(Window, SM_CXDLGFRAME) - W32kWindowMetric(Window, SM_CXEDGE);
+        Height = W32kWindowMetric(Window, SM_CYDLGFRAME) - W32kWindowMetric(Window, SM_CYEDGE);
         if (ExStyle & (WS_EX_DLGMODALFRAME | WS_EX_CLIENTEDGE))
             Color = COLOR_3DFACE;
         else if (ExStyle & WS_EX_STATICEDGE)
@@ -587,8 +590,8 @@ W32kDrawNcSysButton(
     if (Icon == NULL || !W32kWindowAlive(Window))
         return FALSE;
     W32kNcInsideRect(Window, &Rect);
-    W32kDrawIcon(Dc, Rect.left + 2, Rect.top + (W32kGetSystemMetric(SM_CYCAPTION) - W32kGetSystemMetric(SM_CYSMICON)) / 2,
-                 Icon, W32kGetSystemMetric(SM_CXSMICON), W32kGetSystemMetric(SM_CYSMICON), 0, NULL, DI_NORMAL);
+    W32kDrawIcon(Dc, Rect.left + 2, Rect.top + (W32kWindowMetric(Window, SM_CYCAPTION) - W32kWindowMetric(Window, SM_CYSMICON)) / 2,
+                 Icon, W32kWindowMetric(Window, SM_CXSMICON), W32kWindowMetric(Window, SM_CYSMICON), 0, NULL, DI_NORMAL);
     return TRUE;
 }
 
@@ -904,7 +907,7 @@ W32kDrawCloseButton(
     if (Window->ExStyle & WS_EX_TOOLWINDOW)
     {
         Bitmap = W32K_SMALL_CLOSE_SIZE;
-        Caption = W32kGetSystemMetric(SM_CYSMCAPTION);
+        Caption = W32kWindowMetric(Window, SM_CYSMCAPTION);
         Rect.top = Rect.top + (Caption - 1 - Bitmap) / 2;
         Rect.left = Rect.right - (Caption + 1 + Bitmap) / 2;
         Rect.bottom = Rect.top + Bitmap;
@@ -912,8 +915,8 @@ W32kDrawCloseButton(
     }
     else
     {
-        Rect.left = Rect.right - W32kGetSystemMetric(SM_CXSIZE);
-        Rect.bottom = Rect.top + W32kGetSystemMetric(SM_CYSIZE) - 2;
+        Rect.left = Rect.right - W32kWindowMetric(Window, SM_CXSIZE);
+        Rect.bottom = Rect.top + W32kWindowMetric(Window, SM_CYSIZE) - 2;
         Rect.top += 2;
         Rect.right -= 2;
     }
@@ -940,9 +943,9 @@ W32kDrawMaxButton(
     Flags = (Window->Style & WS_MAXIMIZE) ? DFCS_CAPTIONRESTORE : DFCS_CAPTIONMAX;
     W32kNcInsideRect(Window, &Rect);
     if (Window->Style & WS_SYSMENU)
-        Rect.right -= W32kGetSystemMetric(SM_CXSIZE);
-    Rect.left = Rect.right - W32kGetSystemMetric(SM_CXSIZE);
-    Rect.bottom = Rect.top + W32kGetSystemMetric(SM_CYSIZE) - 2;
+        Rect.right -= W32kWindowMetric(Window, SM_CXSIZE);
+    Rect.left = Rect.right - W32kWindowMetric(Window, SM_CXSIZE);
+    Rect.bottom = Rect.top + W32kWindowMetric(Window, SM_CYSIZE) - 2;
     Rect.top += 2;
     Rect.right -= 2;
     if (Down)
@@ -968,11 +971,11 @@ W32kDrawMinButton(
     Flags = (Window->Style & WS_MINIMIZE) ? DFCS_CAPTIONRESTORE : DFCS_CAPTIONMIN;
     W32kNcInsideRect(Window, &Rect);
     if (Window->Style & WS_SYSMENU)
-        Rect.right -= W32kGetSystemMetric(SM_CXSIZE);
+        Rect.right -= W32kWindowMetric(Window, SM_CXSIZE);
     if (Window->Style & (WS_MAXIMIZEBOX | WS_MINIMIZEBOX))
-        Rect.right -= W32kGetSystemMetric(SM_CXSIZE) - 2;
-    Rect.left = Rect.right - W32kGetSystemMetric(SM_CXSIZE);
-    Rect.bottom = Rect.top + W32kGetSystemMetric(SM_CYSIZE) - 2;
+        Rect.right -= W32kWindowMetric(Window, SM_CXSIZE) - 2;
+    Rect.left = Rect.right - W32kWindowMetric(Window, SM_CXSIZE);
+    Rect.bottom = Rect.top + W32kWindowMetric(Window, SM_CYSIZE) - 2;
     Rect.top += 2;
     Rect.right -= 2;
     if (Down)
@@ -1067,7 +1070,7 @@ W32kDrawNcCaption(
     if ((Style & WS_SYSMENU) && !(ExStyle & WS_EX_TOOLWINDOW))
     {
         if (W32kDrawNcSysButton(Window, Dc, FALSE))
-            Part.left += W32kGetSystemMetric(SM_CXSMICON) + 2;
+            Part.left += W32kWindowMetric(Window, SM_CXSMICON) + 2;
         if (!W32kWindowAlive(Window))
             return;
     }
@@ -1079,13 +1082,13 @@ W32kDrawNcCaption(
         if (!W32kWindowAlive(Window))
             return;
         W32kDrawCloseButton(Window, Dc, FALSE, (State & (MF_DISABLED | MF_GRAYED)) || State == 0xFFFFFFFF);
-        Part.right -= W32kGetSystemMetric(SM_CYCAPTION) - 1;
+        Part.right -= W32kWindowMetric(Window, SM_CYCAPTION) - 1;
         if (Style & (WS_MAXIMIZEBOX | WS_MINIMIZEBOX))
         {
             W32kDrawMaxButton(Window, Dc, FALSE, !(Style & WS_MAXIMIZEBOX));
-            Part.right -= W32kGetSystemMetric(SM_CXSIZE) + 1;
+            Part.right -= W32kWindowMetric(Window, SM_CXSIZE) + 1;
             W32kDrawMinButton(Window, Dc, FALSE, !(Style & WS_MINIMIZEBOX));
-            Part.right -= W32kGetSystemMetric(SM_CXSIZE) + 1;
+            Part.right -= W32kWindowMetric(Window, SM_CXSIZE) + 1;
         }
     }
 
@@ -1225,20 +1228,20 @@ W32kDrawWindowFrame(
         W32kDrawRectEdge(Dc, &Rect, BDR_SUNKENOUTER, BF_RECT | BF_ADJUST, 1);
     else if (W32kHasBigFrame(Style, ExStyle))
         W32kDrawRectEdge(Dc, &Rect, EDGE_RAISED, BF_RECT | BF_ADJUST, 1);
-    W32kDrawNcFrame(Dc, &Rect, Active, Style, ExStyle);
+    W32kDrawNcFrame(Window, Dc, &Rect, Active, Style, ExStyle);
 
     if ((Style & WS_CAPTION) == WS_CAPTION)
     {
         Part = Rect;
         if (ExStyle & WS_EX_TOOLWINDOW)
         {
-            Part.bottom = Rect.top + W32kGetSystemMetric(SM_CYSMCAPTION);
-            Rect.top += W32kGetSystemMetric(SM_CYSMCAPTION);
+            Part.bottom = Rect.top + W32kWindowMetric(Window, SM_CYSMCAPTION);
+            Rect.top += W32kWindowMetric(Window, SM_CYSMCAPTION);
         }
         else
         {
-            Part.bottom = Rect.top + W32kGetSystemMetric(SM_CYCAPTION);
-            Rect.top += W32kGetSystemMetric(SM_CYCAPTION);
+            Part.bottom = Rect.top + W32kWindowMetric(Window, SM_CYCAPTION);
+            Rect.top += W32kWindowMetric(Window, SM_CYCAPTION);
         }
         if (W32kIntersectRect(&Fuzz, &Part, &ClipRect))
             W32kDrawNcCaption(Dc, &Part, Window, Style, ExStyle, Active);
@@ -1247,10 +1250,10 @@ W32kDrawWindowFrame(
     if (W32kWindowAlive(Window) && W32kWindowHasMenu(Window))
     {
         Part = Rect;
-        Part.bottom = Rect.top + W32kGetSystemMetric(SM_CYMENU);
+        Part.bottom = Rect.top + W32kWindowMetric(Window, SM_CYMENU);
         Menu = W32kWindowMenuHandle(Window);
         if (!W32kIsValidMenu(Menu))
-            Rect.top += W32kGetSystemMetric(SM_CYMENU);
+            Rect.top += W32kWindowMetric(Window, SM_CYMENU);
         else
             Rect.top += W32kDrawMenuBarTemp(Window, Dc, &Part, Menu, NULL);
     }
@@ -1266,10 +1269,10 @@ W32kDrawWindowFrame(
         {
             Part = Rect;
             if (ExStyle & WS_EX_LEFTSCROLLBAR)
-                Part.right = Part.left + W32kGetSystemMetric(SM_CXVSCROLL) + 1;
+                Part.right = Part.left + W32kWindowMetric(Window, SM_CXVSCROLL) + 1;
             else
-                Part.left = Part.right - W32kGetSystemMetric(SM_CXVSCROLL) + 1;
-            Part.top = Part.bottom - W32kGetSystemMetric(SM_CYHSCROLL) + 1;
+                Part.left = Part.right - W32kWindowMetric(Window, SM_CXVSCROLL) + 1;
+            Part.top = Part.bottom - W32kWindowMetric(Window, SM_CYHSCROLL) + 1;
             W32kKFillRect(Dc, &Part, W32kGetSysColorBrush(COLOR_BTNFACE));
         }
     }
@@ -1386,9 +1389,9 @@ W32kNcCalcClientRect(
         return;
     }
 
-    W32kInflate(&Frame, W32kWindowBorderWidth(Style, ExStyle), W32kWindowBorderWidth(Style, ExStyle));
+    W32kInflate(&Frame, W32kWindowBorderWidth(Window, Style, ExStyle), W32kWindowBorderWidth(Window, Style, ExStyle));
     if ((Style & WS_CAPTION) == WS_CAPTION)
-        Frame.top -= W32kGetSystemMetric((ExStyle & WS_EX_TOOLWINDOW) ? SM_CYSMCAPTION : SM_CYCAPTION);
+        Frame.top -= W32kWindowMetric(Window, (ExStyle & WS_EX_TOOLWINDOW) ? SM_CYSMCAPTION : SM_CYCAPTION);
     WindowRect->left -= Frame.left;
     WindowRect->top -= Frame.top;
     WindowRect->right -= Frame.right;
@@ -1397,23 +1400,23 @@ W32kNcCalcClientRect(
     if ((Style & (WS_CHILD | WS_POPUP)) != WS_CHILD && W32kWindowMenuHandle(Window) != NULL)
         WindowRect->top += W32kMenuBarHeight(Window, WindowRect->right - WindowRect->left, -Frame.left, -Frame.top);
 
-    if ((ExStyle & WS_EX_CLIENTEDGE) && WindowRect->right - WindowRect->left > 2 * W32kGetSystemMetric(SM_CXEDGE) &&
-        WindowRect->bottom - WindowRect->top > 2 * W32kGetSystemMetric(SM_CYEDGE))
+    if ((ExStyle & WS_EX_CLIENTEDGE) && WindowRect->right - WindowRect->left > 2 * W32kWindowMetric(Window, SM_CXEDGE) &&
+        WindowRect->bottom - WindowRect->top > 2 * W32kWindowMetric(Window, SM_CYEDGE))
     {
-        W32kInflate(WindowRect, -W32kGetSystemMetric(SM_CXEDGE), -W32kGetSystemMetric(SM_CYEDGE));
+        W32kInflate(WindowRect, -W32kWindowMetric(Window, SM_CXEDGE), -W32kWindowMetric(Window, SM_CYEDGE));
     }
 
-    if ((Style & WS_VSCROLL) && WindowRect->right - WindowRect->left >= W32kGetSystemMetric(SM_CXVSCROLL))
+    if ((Style & WS_VSCROLL) && WindowRect->right - WindowRect->left >= W32kWindowMetric(Window, SM_CXVSCROLL))
     {
         if (ExStyle & WS_EX_LAYOUTRTL)
             ExStyle ^= WS_EX_LEFTSCROLLBAR;
         if (ExStyle & WS_EX_LEFTSCROLLBAR)
-            WindowRect->left += W32kGetSystemMetric(SM_CXVSCROLL);
+            WindowRect->left += W32kWindowMetric(Window, SM_CXVSCROLL);
         else
-            WindowRect->right -= W32kGetSystemMetric(SM_CXVSCROLL);
+            WindowRect->right -= W32kWindowMetric(Window, SM_CXVSCROLL);
     }
-    if ((Style & WS_HSCROLL) && WindowRect->bottom - WindowRect->top > W32kGetSystemMetric(SM_CYHSCROLL))
-        WindowRect->bottom -= W32kGetSystemMetric(SM_CYHSCROLL);
+    if ((Style & WS_HSCROLL) && WindowRect->bottom - WindowRect->top > W32kWindowMetric(Window, SM_CYHSCROLL))
+        WindowRect->bottom -= W32kWindowMetric(Window, SM_CYHSCROLL);
 
     if (WindowRect->top > WindowRect->bottom)
         WindowRect->bottom = WindowRect->top;
@@ -1427,7 +1430,7 @@ W32kSystemMenuButtonRect(
     _Inout_ PW32K_WINDOW Window,
     _Out_ PRECT Rect)
 {
-    LONG Size = W32kGetSystemMetric(SM_CYCAPTION) - 1;
+    LONG Size = W32kWindowMetric(Window, SM_CYCAPTION) - 1;
     ULONG ExStyle = Window->ExStyle;
     LONG Border;
 
@@ -1437,7 +1440,7 @@ W32kSystemMenuButtonRect(
     if ((ExStyle & WS_EX_TOOLWINDOW) || (W32kNcIcon(Window, FALSE) == NULL && (ExStyle & WS_EX_DLGMODALFRAME)))
         return;
 
-    Border = W32kWindowBorderWidth(Window->Style & ~WS_MINIMIZE, ExStyle);
+    Border = W32kWindowBorderWidth(Window, Window->Style & ~WS_MINIMIZE, ExStyle);
     *Rect = Window->WindowRect;
     W32kInflate(Rect, -Border, -Border);
     if (ExStyle & WS_EX_LAYOUTRTL)
@@ -1470,39 +1473,39 @@ W32kDefNcHitTest(
 
     if (W32kHasThickFrame(Style, ExStyle))
     {
-        W32kInflate(&Outer, -W32kSizingBorderWidth(), -W32kSizingBorderWidth());
+        W32kInflate(&Outer, -W32kSizingBorderWidth(Window), -W32kSizingBorderWidth(Window));
         if (!W32kPtInRect(&Outer, Point))
         {
             /* The padded border above a caption belongs to the caption */
-            if (Point.y < Outer.top - (((Style & WS_CAPTION) == WS_CAPTION) ? W32kGetSystemMetric(SM_CXPADDEDBORDER) : 0))
+            if (Point.y < Outer.top - (((Style & WS_CAPTION) == WS_CAPTION) ? W32kWindowMetric(Window, SM_CXPADDEDBORDER) : 0))
             {
-                if (Point.x < Outer.left + W32kGetSystemMetric(SM_CXSIZE))
+                if (Point.x < Outer.left + W32kWindowMetric(Window, SM_CXSIZE))
                     return HTTOPLEFT;
-                if (Point.x >= Outer.right - W32kGetSystemMetric(SM_CXSIZE))
+                if (Point.x >= Outer.right - W32kWindowMetric(Window, SM_CXSIZE))
                     return HTTOPRIGHT;
                 return HTTOP;
             }
             if (Point.y >= Outer.bottom)
             {
-                if (Point.x < Outer.left + W32kGetSystemMetric(SM_CXSIZE))
+                if (Point.x < Outer.left + W32kWindowMetric(Window, SM_CXSIZE))
                     return HTBOTTOMLEFT;
-                if (Point.x >= Outer.right - W32kGetSystemMetric(SM_CXSIZE))
+                if (Point.x >= Outer.right - W32kWindowMetric(Window, SM_CXSIZE))
                     return HTBOTTOMRIGHT;
                 return HTBOTTOM;
             }
             if (Point.x < Outer.left)
             {
-                if (Point.y < Outer.top + W32kGetSystemMetric(SM_CYSIZE))
+                if (Point.y < Outer.top + W32kWindowMetric(Window, SM_CYSIZE))
                     return HTTOPLEFT;
-                if (Point.y >= Outer.bottom - W32kGetSystemMetric(SM_CYSIZE))
+                if (Point.y >= Outer.bottom - W32kWindowMetric(Window, SM_CYSIZE))
                     return HTBOTTOMLEFT;
                 return HTLEFT;
             }
             if (Point.x >= Outer.right)
             {
-                if (Point.y < Outer.top + W32kGetSystemMetric(SM_CYSIZE))
+                if (Point.y < Outer.top + W32kWindowMetric(Window, SM_CYSIZE))
                     return HTTOPRIGHT;
-                if (Point.y >= Outer.bottom - W32kGetSystemMetric(SM_CYSIZE))
+                if (Point.y >= Outer.bottom - W32kWindowMetric(Window, SM_CYSIZE))
                     return HTBOTTOMRIGHT;
                 return HTRIGHT;
             }
@@ -1511,18 +1514,18 @@ W32kDefNcHitTest(
     else
     {
         if (W32kHasPaddedCaption(Style))
-            W32kInflate(&Outer, -W32kSizingBorderWidth(), -W32kSizingBorderWidth());
+            W32kInflate(&Outer, -W32kSizingBorderWidth(Window), -W32kSizingBorderWidth(Window));
         else if (W32kHasDialogFrame(Style, ExStyle))
-            W32kInflate(&Outer, -W32kGetSystemMetric(SM_CXDLGFRAME), -W32kGetSystemMetric(SM_CYDLGFRAME));
+            W32kInflate(&Outer, -W32kWindowMetric(Window, SM_CXDLGFRAME), -W32kWindowMetric(Window, SM_CYDLGFRAME));
         else if (W32kHasThinFrame(Style))
-            W32kInflate(&Outer, -W32kGetSystemMetric(SM_CXBORDER), -W32kGetSystemMetric(SM_CYBORDER));
+            W32kInflate(&Outer, -W32kWindowMetric(Window, SM_CXBORDER), -W32kWindowMetric(Window, SM_CYBORDER));
         if (!W32kPtInRect(&Outer, Point))
             return HTBORDER;
     }
 
     if ((Style & WS_CAPTION) == WS_CAPTION)
     {
-        Outer.top += W32kGetSystemMetric((ExStyle & WS_EX_TOOLWINDOW) ? SM_CYSMCAPTION : SM_CYCAPTION) - 1;
+        Outer.top += W32kWindowMetric(Window, (ExStyle & WS_EX_TOOLWINDOW) ? SM_CYSMCAPTION : SM_CYCAPTION) - 1;
         if (!W32kPtInRect(&Outer, Point))
         {
             Box = (Style & WS_SYSMENU) && (Style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX));
@@ -1532,22 +1535,22 @@ W32kDefNcHitTest(
             {
                 if ((Style & WS_SYSMENU) && !(ExStyle & WS_EX_TOOLWINDOW) && HasIcon)
                 {
-                    Outer.right -= W32kGetSystemMetric(SM_CYCAPTION) - 1;
+                    Outer.right -= W32kWindowMetric(Window, SM_CYCAPTION) - 1;
                     if (Point.x > Outer.right)
                         return HTSYSMENU;
                 }
                 if (Style & WS_SYSMENU)
                 {
-                    Outer.left += W32kGetSystemMetric(SM_CYCAPTION);
+                    Outer.left += W32kWindowMetric(Window, SM_CYCAPTION);
                     if (Point.x < Outer.left)
                         return HTCLOSE;
                 }
                 if (Box && !(ExStyle & WS_EX_TOOLWINDOW))
                 {
-                    Outer.left += W32kGetSystemMetric(SM_CXSIZE);
+                    Outer.left += W32kWindowMetric(Window, SM_CXSIZE);
                     if (Point.x < Outer.left)
                         return HTMAXBUTTON;
-                    Outer.left += W32kGetSystemMetric(SM_CXSIZE);
+                    Outer.left += W32kWindowMetric(Window, SM_CXSIZE);
                     if (Point.x < Outer.left)
                         return HTMINBUTTON;
                 }
@@ -1556,22 +1559,22 @@ W32kDefNcHitTest(
             {
                 if ((Style & WS_SYSMENU) && !(ExStyle & WS_EX_TOOLWINDOW) && HasIcon)
                 {
-                    Outer.left += W32kGetSystemMetric(SM_CYCAPTION) - 1;
+                    Outer.left += W32kWindowMetric(Window, SM_CYCAPTION) - 1;
                     if (Point.x < Outer.left)
                         return HTSYSMENU;
                 }
                 if (Style & WS_SYSMENU)
                 {
-                    Outer.right -= W32kGetSystemMetric(SM_CYCAPTION);
+                    Outer.right -= W32kWindowMetric(Window, SM_CYCAPTION);
                     if (Point.x > Outer.right)
                         return HTCLOSE;
                 }
                 if (Box && !(ExStyle & WS_EX_TOOLWINDOW))
                 {
-                    Outer.right -= W32kGetSystemMetric(SM_CXSIZE);
+                    Outer.right -= W32kWindowMetric(Window, SM_CXSIZE);
                     if (Point.x > Outer.right)
                         return HTMAXBUTTON;
-                    Outer.right -= W32kGetSystemMetric(SM_CXSIZE);
+                    Outer.right -= W32kWindowMetric(Window, SM_CXSIZE);
                     if (Point.x > Outer.right)
                         return HTMINBUTTON;
                 }
@@ -1591,20 +1594,20 @@ W32kDefNcHitTest(
     if (Style & WS_VSCROLL)
     {
         if (ExStyle & WS_EX_LEFTSCROLLBAR)
-            Client.left -= W32kGetSystemMetric(SM_CXVSCROLL);
+            Client.left -= W32kWindowMetric(Window, SM_CXVSCROLL);
         else
-            Client.right += W32kGetSystemMetric(SM_CXVSCROLL);
+            Client.right += W32kWindowMetric(Window, SM_CXVSCROLL);
         if (W32kPtInRect(&Client, Point))
             return HTVSCROLL;
     }
     if (Style & WS_HSCROLL)
     {
-        Client.bottom += W32kGetSystemMetric(SM_CYHSCROLL);
+        Client.bottom += W32kWindowMetric(Window, SM_CYHSCROLL);
         if (W32kPtInRect(&Client, Point))
         {
             if ((Style & WS_VSCROLL) &&
-                ((ExStyle & WS_EX_LEFTSCROLLBAR) ? (Point.x <= Client.left + W32kGetSystemMetric(SM_CXVSCROLL)) :
-                                                   (Point.x >= Client.right - W32kGetSystemMetric(SM_CXVSCROLL))))
+                ((ExStyle & WS_EX_LEFTSCROLLBAR) ? (Point.x <= Client.left + W32kWindowMetric(Window, SM_CXVSCROLL)) :
+                                                   (Point.x >= Client.right - W32kWindowMetric(Window, SM_CXVSCROLL))))
             {
                 return HTSIZE;
             }
@@ -1760,14 +1763,14 @@ W32kTitleBarButtonRect(
     _In_ LONG HitTest,
     _Out_ PRECT Rect)
 {
-    LONG Width = W32kGetSystemMetric(SM_CXSIZE);
+    LONG Width = W32kWindowMetric(Window, SM_CXSIZE);
     LONG Caption, Right;
 
     W32kNcInsideRect(Window, Rect);
     if (Window->ExStyle & WS_EX_TOOLWINDOW)
     {
         ASSERT(HitTest == HTCLOSE);
-        Caption = W32kGetSystemMetric(SM_CYSMCAPTION);
+        Caption = W32kWindowMetric(Window, SM_CYSMCAPTION);
         Rect->top += (Caption - 1 - W32K_SMALL_CLOSE_SIZE) / 2;
         Rect->left = Rect->right - (Caption + 1 + W32K_SMALL_CLOSE_SIZE) / 2;
         Rect->bottom = Rect->top + W32K_SMALL_CLOSE_SIZE;
@@ -1780,7 +1783,7 @@ W32kTitleBarButtonRect(
         if (HitTest == HTMINBUTTON)
             Rect->right -= Width - 2;
         Rect->left = Rect->right - Width;
-        Rect->bottom = Rect->top + W32kGetSystemMetric(SM_CYSIZE) - 2;
+        Rect->bottom = Rect->top + W32kWindowMetric(Window, SM_CYSIZE) - 2;
         Rect->top += 2;
         Rect->right -= 2;
     }
@@ -1809,10 +1812,10 @@ W32kGetTitleBarInfo(
     Info->cbSize = sizeof(*Info);
     W32kNcInsideRect(Window, &Info->rcTitleBar);
     Info->rcTitleBar.bottom = Info->rcTitleBar.top +
-                              W32kGetSystemMetric((ExStyle & WS_EX_TOOLWINDOW) ? SM_CYSMCAPTION : SM_CYCAPTION);
+                              W32kWindowMetric(Window, (ExStyle & WS_EX_TOOLWINDOW) ? SM_CYSMCAPTION : SM_CYCAPTION);
     /* The title bar starts behind the system menu */
     if ((Style & WS_SYSMENU) && !(ExStyle & WS_EX_TOOLWINDOW))
-        Menu = W32kGetSystemMetric(SM_CYSIZE);
+        Menu = W32kWindowMetric(Window, SM_CYSIZE);
     if (ExStyle & WS_EX_LAYOUTRTL)
         Info->rcTitleBar.right -= Menu;
     else
@@ -1861,6 +1864,7 @@ NtUserGetTitleBarInfo(
 {
     TITLEBARINFOEX Info;
     PW32K_WINDOW Window;
+    ULONG Dpi;
 
     PAGED_CODE();
 
@@ -1894,6 +1898,9 @@ NtUserGetTitleBarInfo(
         return FALSE;
     }
     W32kGetTitleBarInfo(Window, &Info);
+    Dpi = W32kCallerVirtualDpi();
+    if (Dpi != 0)
+        W32kDpiConvertTitleBar(&Info, Dpi);
     Info.cbSize = sizeof(*UserInfo);
     W32kLeaveUser();
 

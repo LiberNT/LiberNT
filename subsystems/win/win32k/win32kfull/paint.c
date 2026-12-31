@@ -6,6 +6,7 @@
  */
 
 #include "gdi/gdip.h"
+#include "dpivirt.h"
 
 #define W32K_PAINT_INTERNAL 0x0001UL
 #define W32K_PAINT_ERASE 0x0002UL
@@ -1670,6 +1671,7 @@ W32kRedrawWindowService(
     PW32K_WINDOW Window;
     W32K_RGN Region;
     BOOLEAN HasRegion = FALSE;
+    ULONG Dpi;
 
     PAGED_CODE();
 
@@ -1696,6 +1698,9 @@ W32kRedrawWindowService(
     }
     if (Handle != NULL && W32kIsDesktopWindow(Window))
         Flags &= ~RDW_ALLCHILDREN;
+    Dpi = W32kCallerVirtualDpi();
+    if (HasRegion && Dpi != 0 && !W32kDpiConvertClientRegion(Window, &Region, Dpi, FALSE))
+        HasRegion = FALSE;
     if (HasRegion)
         W32kMirrorClientRgn(Window, &Region);
     W32kThreadLock(Window, &WindowLock);
@@ -1839,6 +1844,7 @@ NtUserGetUpdateRgn(
     W32K_THREAD_LOCK WindowLock;
     PW32K_WINDOW Window;
     W32K_RGN Region;
+    ULONG Dpi;
     INT Result;
 
     PAGED_CODE();
@@ -1851,11 +1857,13 @@ NtUserGetUpdateRgn(
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return ERROR;
     }
-    /* TODO: map the region to the DPI awareness of the calling thread */
     W32kThreadLock(Window, &WindowLock);
     Result = W32kGetUpdateRgnLocked(Window, &Region, Erase);
     if (Result != ERROR)
         W32kMirrorClientRgn(Window, &Region);
+    Dpi = W32kCallerVirtualDpi();
+    if (Result != ERROR && Dpi != 0 && !W32kDpiConvertClientRegion(Window, &Region, Dpi, TRUE))
+        Result = ERROR;
     W32kThreadUnlock(&WindowLock);
     W32kLeaveUser();
     if (Result != ERROR && !W32kStoreRegion(RegionHandle, &Region))
@@ -1918,6 +1926,7 @@ NtUserGetUpdateRect(
     W32K_RGN Update;
     ULONG Flags = W32K_UPDATE_NOCHILDREN;
     BOOLEAN NeedErase;
+    ULONG Dpi;
     BOOL Result;
     RECT Rect;
 
@@ -1945,6 +1954,9 @@ NtUserGetUpdateRect(
     {
         W32kOffsetRect(&Rect, -Window->ClientRect.left, -Window->ClientRect.top);
         W32kMirrorClientRect(Window, &Rect);
+        Dpi = W32kCallerVirtualDpi();
+        if (Dpi != 0)
+            W32kDpiConvertClientRect(Window, &Rect, Dpi, TRUE);
         if (W32kGetWindowDce(Window, TRUE) != NULL)
             W32kUpdateRectToLogical(Window, &Rect);
     }
@@ -1974,7 +1986,9 @@ NtUserExcludeUpdateRgn(
     PW32K_WINDOW Window;
     W32K_RGN Region;
     POINT Origin;
+    RECT Client;
     RECT Clip;
+    ULONG Dpi;
     INT Result;
 
     PAGED_CODE();
@@ -1991,7 +2005,14 @@ NtUserExcludeUpdateRgn(
     Result = W32kGetUpdateRgnLocked(Window, &Region, FALSE);
     if (Result != ERROR && W32kGetDcEnumClip(Dc, &Origin, &Clip))
     {
-        W32kRgnOffset(&Region, Window->ClientRect.left - Origin.x, Window->ClientRect.top - Origin.y);
+        Client = Window->ClientRect;
+        Dpi = W32kWindowVirtualDpi(Window);
+        if (Dpi != 0)
+        {
+            W32kDpiConvertClientRegion(Window, &Region, Dpi, TRUE);
+            W32kDpiRectToLogical(&Client, Dpi);
+        }
+        W32kRgnOffset(&Region, Client.left - Origin.x, Client.top - Origin.y);
         Result = W32kSelectDcClipRegion(Dc, &Region, RGN_DIFF);
     }
     else
@@ -2095,11 +2116,20 @@ W32kPrintWindowContent(
     const RECT *Area = ClientOnly ? &Window->ClientRect : &Window->WindowRect;
     LONG Width = Area->right - Area->left;
     LONG Height = Area->bottom - Area->top;
+    ULONG Dpi = W32kWindowVirtualDpi(Window);
     PW32K_WINDOW Root;
+    RECT Logical;
     HDC WindowDc;
     BOOL Result;
 
     ASSERT(W32kIsUserLockedExclusive());
+    if (Dpi != 0)
+    {
+        Logical = *Area;
+        W32kDpiRectToLogical(&Logical, Dpi);
+        Width = Logical.right - Logical.left;
+        Height = Logical.bottom - Logical.top;
+    }
     ASSERT(Width >= 0);
     ASSERT(Height >= 0);
 

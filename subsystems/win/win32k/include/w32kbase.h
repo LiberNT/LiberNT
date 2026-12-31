@@ -225,6 +225,7 @@ typedef struct _W32K_FULL_CALLBACKS
     NTSTATUS (NTAPI *DcPdev)(_In_ HDC Dc, _Outptr_ PVOID *Pdev);
     NTSTATUS (NTAPI *WindowPresentState)(_In_ HWND Window);
     VOID (NTAPI *CompositionRefresh)(VOID);
+    ULONG (NTAPI *CallerVirtualDpi)(VOID);
     BOOLEAN (NTAPI *GpuOutputPresent)(_Inout_ HWND *Window, _In_ const RECT *Source, _In_ const RECT *Destination, _Out_ PULONG VidPnSourceId);
 } W32K_FULL_CALLBACKS, *PW32K_FULL_CALLBACKS;
 
@@ -272,6 +273,7 @@ W32KBASEAPI ULONG NTAPI W32kLeaveUserForCallout(VOID);
 W32KBASEAPI VOID NTAPI W32kEnterUserAfterCallout(_In_ ULONG Depth);
 W32KBASEAPI BOOLEAN NTAPI W32kIsUserLocked(VOID);
 W32KBASEAPI LONG NTAPI W32kGetSystemMetric(_In_ INT Index);
+W32KBASEAPI LONG NTAPI W32kGetLogicalSystemMetric(_In_ INT Index);
 W32KBASEAPI LONG NTAPI W32kGetSystemMetricForDpi(_In_ INT Index, _In_ ULONG Dpi);
 W32KBASEAPI ULONG NTAPI W32kSnapshotDisplayDesktopsLocked(_Outptr_result_maybenull_ PW32K_DESKTOP **Desktops, _Out_ PW32K_DESKTOP *Fallback);
 W32KBASEAPI VOID NTAPI W32kReleaseDisplayDesktops(_In_opt_ PW32K_DESKTOP *Desktops, _In_ ULONG Count, _In_ PW32K_DESKTOP *Fallback);
@@ -447,7 +449,7 @@ W32KBASEAPI VOID NTAPI W32kQueryCursorScheme(_In_ BOOLEAN DefaultUser, _In_ ULON
 W32KBASEAPI BOOLEAN NTAPI W32kGetMonitorRectsLocked(_In_ const RECT *Rect, _In_ ULONG Flags, _Out_ PRECT Monitor, _Out_ PRECT Work);
 W32KBASEAPI BOOLEAN NTAPI W32kFindDisplayRectLocked(_In_ PCWSTR Device, _Out_ PRECT Monitor);
 W32KBASEAPI ULONG NTAPI W32kQueryMonitorAreas(_Out_writes_(Max) PRECT Monitors, _Out_writes_(Max) PRECT Work, _In_ ULONG Max);
-W32KBASEAPI LONG NTAPI W32kNextCascadeOffset(_In_ const RECT *Rect, _In_ ULONG Flags, _In_ LONG Step);
+W32KBASEAPI LONG NTAPI W32kNextCascadeOffset(_In_ const RECT *Rect, _In_ ULONG Flags, _In_ LONG Step, _In_ ULONG VirtualDpi);
 W32KBASEAPI ULONG NTAPI W32kGetMonitorDpiLocked(_In_opt_ HMONITOR Monitor);
 W32KBASEAPI ULONG NTAPI W32kGetRectDpiLocked(_In_ const RECT *Rect);
 W32KBASEAPI BOOLEAN NTAPI W32kGetMonitorHandleRectsLocked(_In_ HMONITOR Monitor, _Out_ PRECT Rect, _Out_ PRECT Work);
@@ -457,6 +459,8 @@ W32KBASEAPI COLORREF NTAPI W32kGetSysColor(_In_ INT Index);
 W32KBASEAPI HBRUSH NTAPI W32kGetSysColorBrush(_In_ INT Index);
 W32KBASEAPI BOOLEAN NTAPI W32kUsesLightColor(_In_ ULONG Index);
 W32KBASEAPI BOOLEAN NTAPI W32kIsThemeActive(VOID);
+W32KBASEAPI VOID NTAPI W32kSetDpiVirtualization(_In_ BOOLEAN Enable);
+W32KBASEAPI ULONG NTAPI W32kGetVirtualDpi(VOID);
 W32KBASEAPI HPEN NTAPI W32kGetSysColorPen(_In_ INT Index);
 W32KBASEAPI VOID NTAPI W32kSetSystemColorObjects(_In_reads_(Count) const HBRUSH *Brushes, _In_reads_(Count) const HPEN *Pens, _In_reads_(Count) const HBRUSH *LightBrushes, _In_ ULONG Count);
 W32KBASEAPI VOID NTAPI W32kSetDialogBaseUnits(_In_ ULONG Units);

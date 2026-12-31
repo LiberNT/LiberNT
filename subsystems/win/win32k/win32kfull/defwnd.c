@@ -8,6 +8,7 @@
 #include "userp.h"
 #include "gdi/gdip.h"
 #include "arrange.h"
+#include "dpivirt.h"
 #include <w32kdefproc.h>
 
 #define W32K_MAX_TEXT_CHARS 0x7FFF
@@ -477,8 +478,8 @@ W32kDefDrawMovingFrame(
     W32kScreenToParentRect(Window, &Rect);
     if (ThickFrame)
     {
-        Width = W32kGetSystemMetric(SM_CXFRAME);
-        Height = W32kGetSystemMetric(SM_CYFRAME);
+        Width = W32kWindowMetric(Window, SM_CXFRAME);
+        Height = W32kWindowMetric(Window, SM_CYFRAME);
         Previous = NtGdiSelectBrush(Dc, (HBRUSH)W32kKStockObject(GRAY_BRUSH));
         NtGdiPatBlt(Dc, Rect.left, Rect.top, Rect.right - Rect.left - Width, Height, PATINVERT);
         NtGdiPatBlt(Dc, Rect.left, Rect.top + Height, Width, Rect.bottom - Rect.top - Height, PATINVERT);
@@ -516,15 +517,15 @@ W32kDefStartSizeMove(
     {
         /* The pointer goes to the middle of the caption */
         Rect = WindowRect;
-        Rect.top += W32kGetSystemMetric(SM_CYBORDER);
+        Rect.top += W32kWindowMetric(Window, SM_CYBORDER);
         if (Style & WS_SYSMENU)
-            Rect.left += W32kGetSystemMetric(SM_CXSIZE) + 1;
+            Rect.left += W32kWindowMetric(Window, SM_CXSIZE) + 1;
         if (Style & WS_MINIMIZEBOX)
-            Rect.right -= W32kGetSystemMetric(SM_CXSIZE) + 1;
+            Rect.right -= W32kWindowMetric(Window, SM_CXSIZE) + 1;
         if (Style & WS_MAXIMIZEBOX)
-            Rect.right -= W32kGetSystemMetric(SM_CXSIZE) + 1;
+            Rect.right -= W32kWindowMetric(Window, SM_CXSIZE) + 1;
         Point.x = (Rect.right + Rect.left) / 2;
-        Point.y = Rect.top + W32kGetSystemMetric(SM_CYSIZE) / 2;
+        Point.y = Rect.top + W32kWindowMetric(Window, SM_CYSIZE) / 2;
         HitTest = HTCAPTION;
     }
     else
@@ -556,21 +557,21 @@ W32kDefStartSizeMove(
                         case VK_UP:
                             HitTest = HTTOP;
                             Point.x = (WindowRect.left + WindowRect.right) / 2;
-                            Point.y = WindowRect.top + W32kGetSystemMetric(SM_CYFRAME) / 2;
+                            Point.y = WindowRect.top + W32kWindowMetric(Window, SM_CYFRAME) / 2;
                             break;
                         case VK_DOWN:
                             HitTest = HTBOTTOM;
                             Point.x = (WindowRect.left + WindowRect.right) / 2;
-                            Point.y = WindowRect.bottom - W32kGetSystemMetric(SM_CYFRAME) / 2;
+                            Point.y = WindowRect.bottom - W32kWindowMetric(Window, SM_CYFRAME) / 2;
                             break;
                         case VK_LEFT:
                             HitTest = HTLEFT;
-                            Point.x = WindowRect.left + W32kGetSystemMetric(SM_CXFRAME) / 2;
+                            Point.x = WindowRect.left + W32kWindowMetric(Window, SM_CXFRAME) / 2;
                             Point.y = (WindowRect.top + WindowRect.bottom) / 2;
                             break;
                         case VK_RIGHT:
                             HitTest = HTRIGHT;
-                            Point.x = WindowRect.right - W32kGetSystemMetric(SM_CXFRAME) / 2;
+                            Point.x = WindowRect.right - W32kWindowMetric(Window, SM_CXFRAME) / 2;
                             Point.y = (WindowRect.top + WindowRect.bottom) / 2;
                             break;
                         case VK_RETURN:
@@ -883,7 +884,7 @@ W32kDefSizeMove(
              max(Pull, -Pull) >= W32K_ARRANGE_PULL * (LONG)W32kGetMonitorDpiLocked(NULL) / USER_DEFAULT_SCREEN_DPI))
         {
             if (Message.message == WM_KEYDOWN ||
-                (max(Dx, -Dx) < W32kGetSystemMetric(SM_CXDRAG) && max(Dy, -Dy) < W32kGetSystemMetric(SM_CYDRAG)))
+                (max(Dx, -Dx) < W32kWindowMetric(Window, SM_CXDRAG) && max(Dy, -Dy) < W32kWindowMetric(Window, SM_CYDRAG)))
                 continue;
             Loosened = !(Window->Style & WS_MAXIMIZE);
             W32kRestoreDraggedWindow(Window, Capture, Point);

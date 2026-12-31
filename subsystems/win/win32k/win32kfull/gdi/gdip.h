@@ -154,6 +154,8 @@ typedef struct _W32K_DC
     PVOID Desktop;
     BOOLEAN OffScreen;
     POINT ScreenOffset;
+    /* The system DPI while a scaled program draws the frame of its window */
+    ULONG FrameDpi;
     ULONG ModeGeneration;
     PW32K_BITMAP Bitmap;
     PW32K_GDI_BRUSH Brush;
@@ -233,6 +235,8 @@ VOID W32kMergeFramesUnder(_In_ HDC Target, _In_opt_ const RECT *Bounds);
 VOID W32kMergeFramesUnderRect(_In_ HDC Target, _In_ INT X, _In_ INT Y, _In_ INT Width, _In_ INT Height);
 VOID W32kEnableDc(_Inout_ PW32K_DC Dc, _In_ BOOLEAN Enable);
 VOID W32kSetDcLayout(_Inout_ PW32K_DC Dc, _In_ DWORD Layout);
+BOOLEAN W32kScaleDc(_In_ HDC Handle, _In_ ULONG FromDpi, _In_ ULONG ToDpi);
+VOID W32kSetDcFrameDpi(_In_ HDC Handle, _In_ ULONG Dpi);
 VOID W32kRedirectDc(_Inout_ PW32K_DC Dc, _In_opt_ PW32K_SURFACE Surface, _In_opt_ const W32K_RGN *Vis, _In_ const RECT *Device, _In_ POINT ScreenOffset);
 BOOLEAN W32kIsDcRedirectedTo(_In_ PW32K_DC Dc, _In_ PW32K_SURFACE Surface);
 VOID W32kCompositionSurfaceDrawn(_In_ SURFOBJ *Surface, _In_ const RECTL *Drawn);

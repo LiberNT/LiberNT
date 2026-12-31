@@ -6,6 +6,7 @@
  */
 
 #include "userp.h"
+#include "dpivirt.h"
 #include "arrange.h"
 #include "placement.h"
 
@@ -29,12 +30,22 @@ typedef struct _W32K_DEFER_POS
 /* The border around the caption and the client area, without WS_EX_CLIENTEDGE */
 LONG
 W32kWindowBorderWidth(
+    _In_ PW32K_WINDOW Window,
     _In_ ULONG Style,
     _In_ ULONG ExStyle)
 {
+    ULONG Dpi = W32kWindowVirtualDpi(Window);
+    LONG Width;
+
     ASSERT(W32kIsUserLocked());
-    return W32kFrameBorderWidth(Style, ExStyle, W32kGetSystemMetric(SM_CXDLGFRAME), W32kGetSystemMetric(SM_CXFRAME),
-                                W32kGetSystemMetric(SM_CXPADDEDBORDER));
+    if (Dpi == 0)
+    {
+        return W32kFrameBorderWidth(Style, ExStyle, W32kGetSystemMetric(SM_CXDLGFRAME), W32kGetSystemMetric(SM_CXFRAME),
+                                    W32kGetSystemMetric(SM_CXPADDEDBORDER));
+    }
+    Width = W32kFrameBorderWidth(Style, ExStyle, W32kGetLogicalSystemMetric(SM_CXDLGFRAME),
+                                 W32kGetLogicalSystemMetric(SM_CXFRAME), W32kGetLogicalSystemMetric(SM_CXPADDEDBORDER));
+    return W32kDpiToPhysical(Width, Dpi);
 }
 
 static
@@ -42,8 +53,8 @@ LONG
 W32kMaximizedOverhang(
     _In_ PW32K_WINDOW Window)
 {
-    return W32kWindowBorderWidth(Window->Style, Window->ExStyle) +
-           ((Window->ExStyle & WS_EX_CLIENTEDGE) ? W32kGetSystemMetric(SM_CXEDGE) : 0);
+    return W32kWindowBorderWidth(Window, Window->Style, Window->ExStyle) +
+           ((Window->ExStyle & WS_EX_CLIENTEDGE) ? W32kWindowMetric(Window, SM_CXEDGE) : 0);
 }
 
 VOID
@@ -1410,16 +1421,16 @@ W32kGetMinMaxInfo(
     MinMax.ptMaxSize.y = Rect.bottom - Rect.top;
     if ((Style & (WS_DLGFRAME | WS_BORDER)) && !(Window->ExStyle & WS_EX_TOOLWINDOW))
     {
-        MinMax.ptMinTrackSize.x = W32kGetSystemMetric(SM_CXMINTRACK);
-        MinMax.ptMinTrackSize.y = W32kGetSystemMetric(SM_CYMINTRACK);
+        MinMax.ptMinTrackSize.x = W32kWindowMetric(Window, SM_CXMINTRACK);
+        MinMax.ptMinTrackSize.y = W32kWindowMetric(Window, SM_CYMINTRACK);
     }
     else
     {
         MinMax.ptMinTrackSize.x = 2 * Overhang;
         MinMax.ptMinTrackSize.y = 2 * Overhang;
     }
-    MinMax.ptMaxTrackSize.x = W32kGetSystemMetric(SM_CXMAXTRACK);
-    MinMax.ptMaxTrackSize.y = W32kGetSystemMetric(SM_CYMAXTRACK);
+    MinMax.ptMaxTrackSize.x = W32kWindowMetric(Window, SM_CXMAXTRACK);
+    MinMax.ptMaxTrackSize.y = W32kWindowMetric(Window, SM_CYMAXTRACK);
     MinMax.ptMaxPosition.x = -Overhang;
     MinMax.ptMaxPosition.y = -Overhang;
     if (!W32kIsEmptyPoint(Window->MaxPosition))
@@ -2465,6 +2476,7 @@ NtUserSetWindowPos(
 {
     PW32K_WINDOW Window;
     BOOLEAN Done;
+    ULONG Dpi;
 
     PAGED_CODE();
 
@@ -2489,6 +2501,9 @@ NtUserSetWindowPos(
         return FALSE;
     }
     Flags &= ~(W32K_SWP_NOCLIENTSIZE | W32K_SWP_NOCLIENTMOVE | W32K_SWP_STATECHANGED);
+    Dpi = W32kCallerVirtualDpi();
+    if (Dpi != 0)
+        W32kDpiWindowPosToPhysical(Window, (PLONG)&X, (PLONG)&Y, (PLONG)&Width, (PLONG)&Height, Flags, Dpi);
     if ((Flags & SWP_ASYNCWINDOWPOS) && W32kIsOtherQueueWindow(Window))
     {
         Done = W32kPostWindowPos(Window, InsertAfter, X, Y, Width, Height, Flags);
@@ -2795,6 +2810,7 @@ NtUserDeferWindowPosAndBand(
     PW32K_WINDOW Window;
     WINDOWPOS Pos;
     ULONG Index;
+    ULONG Dpi;
 
     PAGED_CODE();
 
@@ -2822,6 +2838,9 @@ NtUserDeferWindowPosAndBand(
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
+    Dpi = W32kCallerVirtualDpi();
+    if (Dpi != 0)
+        W32kDpiWindowPosToPhysical(Window, (PLONG)&X, (PLONG)&Y, (PLONG)&Width, (PLONG)&Height, Flags, Dpi);
 
     Pos.hwnd = (HWND)Window->Header.Handle;
     Pos.hwndInsertAfter = InsertAfter;
@@ -3042,6 +3061,7 @@ NtUserGetWindowPlacement(
     WINDOWPLACEMENT Placement;
     PW32K_WINDOW Window;
     POINT Origin;
+    ULONG Dpi;
     NTSTATUS Status = STATUS_SUCCESS;
 
     PAGED_CODE();
@@ -3063,6 +3083,9 @@ NtUserGetWindowPlacement(
             W32kPlacementPointMove(&Placement.ptMaxPosition, -Origin.x, -Origin.y);
         W32kOffsetRect(&Placement.rcNormalPosition, -Origin.x, -Origin.y);
     }
+    Dpi = W32kCallerVirtualDpi();
+    if (Dpi != 0)
+        W32kDpiConvertPlacement(Window, &Placement, Dpi, TRUE);
     W32kLeaveUser();
 
     _SEH2_TRY
@@ -3095,6 +3118,7 @@ W32kSetWindowPlacementService(
     PW32K_WINDOW Window;
     BOOLEAN Done;
     POINT Origin;
+    ULONG Dpi;
 
     W32kEnterUserExclusive();
     Window = W32kValidateWindow(Handle);
@@ -3104,6 +3128,9 @@ W32kSetWindowPlacementService(
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
+    Dpi = W32kCallerVirtualDpi();
+    if (Dpi != 0)
+        W32kDpiConvertPlacement(Window, Placement, Dpi, FALSE);
     if (WorkArea && W32kPlacementWorkOrigin(Window, &Placement->rcNormalPosition, &Origin))
     {
         W32kPlacementPointMove(&Placement->ptMinPosition, Origin.x, Origin.y);

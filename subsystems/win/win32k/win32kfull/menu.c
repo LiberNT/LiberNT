@@ -19,7 +19,8 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
-#include "userp.h"
+#include "gdi/gdip.h"
+#include "dpivirt.h"
 #include "menup.h"
 
 #define W32K_MAX_ACCELERATORS 0x7FFF
@@ -1564,10 +1565,43 @@ W32kSendMenuMessage(
     _In_ UINT Message,
     _Inout_ PVOID Data)
 {
+    MEASUREITEMSTRUCT *Measure;
+    DRAWITEMSTRUCT *Draw;
+    SIZE Measured;
+    SIZE Given;
+    ULONG Dpi;
+    INT Level;
+
     if (Owner == NULL || !W32kWindowAlive(Owner))
         return;
     ASSERT(Message == WM_MEASUREITEM || Message == WM_DRAWITEM);
+    Dpi = W32kWindowVirtualDpi(Owner);
+    if (Dpi == 0)
+    {
+        W32kSendMessage(Owner, Message, 0, (LPARAM)Data, TRUE);
+        return;
+    }
+    if (Message == WM_MEASUREITEM)
+    {
+        Measure = Data;
+        Measured.cx = (LONG)Measure->itemWidth;
+        Measured.cy = (LONG)Measure->itemHeight;
+        Given.cx = W32kDpiToLogical(Measured.cx, Dpi);
+        Given.cy = W32kDpiToLogical(Measured.cy, Dpi);
+        Measure->itemWidth = (UINT)Given.cx;
+        Measure->itemHeight = (UINT)Given.cy;
+        W32kSendMessage(Owner, Message, 0, (LPARAM)Data, TRUE);
+        Measure->itemWidth = Measure->itemWidth == (UINT)Given.cx ?
+                             (UINT)Measured.cx : (UINT)W32kDpiToPhysical((LONG)Measure->itemWidth, Dpi);
+        Measure->itemHeight = Measure->itemHeight == (UINT)Given.cy ?
+                              (UINT)Measured.cy : (UINT)W32kDpiToPhysical((LONG)Measure->itemHeight, Dpi);
+        return;
+    }
+    Draw = Data;
+    Level = W32kDpiBeginScale(Draw->hDC, W32K_DEFAULT_DPI, Dpi);
+    W32kDpiRectToLogical(&Draw->rcItem, Dpi);
     W32kSendMessage(Owner, Message, 0, (LPARAM)Data, TRUE);
+    W32kDpiEndScale(Draw->hDC, Level);
 }
 
 VOID
@@ -1603,7 +1637,7 @@ W32kGetBitmapItemSize(
         case (INT_PTR)HBMMENU_MBAR_MINIMIZE_D:
         case (INT_PTR)HBMMENU_MBAR_CLOSE:
         case (INT_PTR)HBMMENU_MBAR_CLOSE_D:
-            Size->cx = W32kGetSystemMetric(SM_CYMENU) - 4;
+            Size->cx = W32kWindowMetric(Owner, SM_CYMENU) - 4;
             Size->cy = Size->cx;
             return;
 
@@ -1664,7 +1698,7 @@ W32kCalcMenuItemSize(
         W32kSendMenuMessage(Owner, WM_MEASUREITEM, &Measure);
         Item->Rect.right += (LONG)Measure.itemWidth + 2 * W32kMenuCharSize.cx;
         if (MenuBar)
-            Item->Rect.bottom += W32kGetSystemMetric(SM_CYMENUSIZE);
+            Item->Rect.bottom += W32kWindowMetric(Owner, SM_CYMENUSIZE);
         else
             Item->Rect.bottom += (LONG)Measure.itemHeight;
         return;
@@ -1721,7 +1755,7 @@ W32kCalcMenuItemSize(
         {
             TextHeight = W32kKDrawText(Dc, Snapshot->Text, (INT)Snapshot->TextLength, &Text, DT_SINGLELINE | DT_CALCRECT);
             Item->Rect.right += Text.right - Text.left;
-            ItemHeight = max(max(ItemHeight, TextHeight), W32kGetSystemMetric(SM_CYMENU) - 1);
+            ItemHeight = max(max(ItemHeight, TextHeight), W32kWindowMetric(Owner, SM_CYMENU) - 1);
             Item->Rect.right += 2 * (W32kIsMenuThemed(Menu) ? W32kThemedMenuBarMargin() : W32kMenuCharSize.cx);
         }
         else
@@ -1754,7 +1788,7 @@ W32kCalcMenuItemSize(
     }
     else if (MenuBar)
     {
-        ItemHeight = max(ItemHeight, W32kGetSystemMetric(SM_CYMENU) - 1);
+        ItemHeight = max(ItemHeight, W32kWindowMetric(Owner, SM_CYMENU) - 1);
     }
     Item->Rect.bottom += ItemHeight;
 }
@@ -1907,7 +1941,7 @@ W32kMenuBarHeight(
     Bar.left = OriginX;
     Bar.top = OriginY;
     Bar.right = OriginX + Width;
-    Bar.bottom = OriginY + W32kGetSystemMetric(SM_CYMENU);
+    Bar.bottom = OriginY + W32kWindowMetric(Window, SM_CYMENU);
     W32kCalcMenuBarSize(Dc, &Bar, Menu, Window);
     Height = Menu->Height;
     W32kReleaseDc(Dc, FALSE);
@@ -5726,6 +5760,7 @@ NtUserGetMenuItemRect(
     PW32K_MENU Menu;
     BOOLEAN Found;
     RECT Rect;
+    ULONG Dpi;
     NTSTATUS Status = STATUS_SUCCESS;
 
     PAGED_CODE();
@@ -5738,6 +5773,9 @@ NtUserGetMenuItemRect(
     if (Menu != NULL)
         W32kUpdateInvalidMenuBarLayout(Menu);
     Found = W32kGetMenuItemRectLocked(Handle, MenuHandle, ItemPosition, &Rect);
+    Dpi = W32kCallerVirtualDpi();
+    if (Found && Dpi != 0)
+        W32kDpiRectToLogical(&Rect, Dpi);
     W32kLeaveUser();
     if (!Found)
         return FALSE;
@@ -6054,6 +6092,7 @@ NtUserMenuItemFromPoint(
     PW32K_MENU Menu;
     POINT Point;
     UINT Position;
+    ULONG Dpi;
 
     PAGED_CODE();
     UNREFERENCED_PARAMETER(Handle);
@@ -6072,6 +6111,9 @@ NtUserMenuItemFromPoint(
         W32kLeaveUser();
         return -1;
     }
+    Dpi = W32kCallerVirtualDpi();
+    if (Dpi != 0)
+        W32kDpiPointToPhysical(&Point, Dpi);
     if (W32kFindItemByCoords(Menu, Point, &Position) != W32kMenuHitItem)
         Position = ~0u;
     W32kLeaveUser();
@@ -6475,6 +6517,8 @@ NtUserTrackPopupMenuEx(
     _In_opt_ LPTPMPARAMS UserParams)
 {
     TPMPARAMS Params;
+    POINT Point;
+    ULONG Dpi;
     INT Result;
 
     PAGED_CODE();
@@ -6504,8 +6548,17 @@ NtUserTrackPopupMenuEx(
         }
     }
 
+    Point.x = X;
+    Point.y = Y;
     W32kEnterUserExclusive();
-    Result = W32kTrackPopupMenu(Handle, Flags, X, Y, OwnerHandle,
+    Dpi = W32kCallerVirtualDpi();
+    if (Dpi != 0)
+    {
+        W32kDpiPointToPhysical(&Point, Dpi);
+        if (UserParams != NULL)
+            W32kDpiRectToPhysical(&Params.rcExclude, Dpi);
+    }
+    Result = W32kTrackPopupMenu(Handle, Flags, Point.x, Point.y, OwnerHandle,
                                 UserParams != NULL ? &Params.rcExclude : NULL);
     W32kLeaveUser();
     return Result;
@@ -6584,6 +6637,7 @@ NtUserGetMenuBarInfo(
     MENUBARINFO Info;
     HMENU MenuHandle = NULL;
     RECT WindowRect;
+    ULONG Dpi;
     NTSTATUS Status = STATUS_SUCCESS;
     BOOLEAN Done = FALSE;
 
@@ -6687,6 +6741,9 @@ NtUserGetMenuBarInfo(
     {
         Info.fFocused = Info.fBarFocused;
     }
+    Dpi = W32kCallerVirtualDpi();
+    if (Dpi != 0)
+        W32kDpiRectToLogical(&Info.rcBar, Dpi);
     Done = TRUE;
     W32kLeaveUser();
 
@@ -6721,6 +6778,8 @@ NtUserCalcMenuBar(
     W32K_THREAD_LOCK Lock;
     PW32K_WINDOW Window;
     RECT Rect;
+    RECT Bar;
+    ULONG Dpi;
     DWORD Height;
 
     PAGED_CODE();
@@ -6734,7 +6793,16 @@ NtUserCalcMenuBar(
         return 0;
     }
     W32kThreadLock(Window, &Lock);
-    Height = W32kMenuBarHeight(Window, (LONG)Right - (LONG)Left, (LONG)Left, (LONG)Top);
+    Bar.left = (LONG)Left;
+    Bar.top = (LONG)Top;
+    Bar.right = (LONG)Right;
+    Bar.bottom = (LONG)Top;
+    Dpi = W32kCallerVirtualDpi();
+    if (Dpi != 0)
+        W32kDpiRectToPhysical(&Bar, Dpi);
+    Height = W32kMenuBarHeight(Window, Bar.right - Bar.left, Bar.left, Bar.top);
+    if (Dpi != 0)
+        Height = W32kDpiToLogical(Bar.top + (LONG)Height, Dpi) - W32kDpiToLogical(Bar.top, Dpi);
     W32kThreadUnlock(&Lock);
     W32kLeaveUser();
     if (UserRect == NULL)
@@ -6770,6 +6838,8 @@ NtUserPaintMenuBar(
     W32K_THREAD_LOCK Lock;
     PW32K_WINDOW Window;
     RECT Rect;
+    ULONG Dpi;
+    INT Level = 0;
     DWORD Height;
 
     PAGED_CODE();
@@ -6794,7 +6864,21 @@ NtUserPaintMenuBar(
     Rect.right = (LONG)Right;
     Rect.bottom = (LONG)Top;
     W32kThreadLock(Window, &Lock);
+    Dpi = W32kCallerVirtualDpi();
+    if (Dpi != 0)
+    {
+        W32kDpiRectToPhysical(&Rect, Dpi);
+        /* The window DC of the program has the scale already; the bar is drawn in the pixels of the display */
+        Level = NtGdiSaveDC(Dc);
+        if (Level <= 0 || !W32kResetDcSpace(Dc))
+            Level = max(Level, 0);
+    }
     Height = W32kDrawMenuBarTemp(Window, Dc, &Rect, NULL, NULL);
+    if (Dpi != 0)
+    {
+        Height = W32kDpiToLogical(Rect.top + (LONG)Height, Dpi) - W32kDpiToLogical(Rect.top, Dpi);
+        W32kDpiEndScale(Dc, Level);
+    }
     W32kThreadUnlock(&Lock);
     W32kLeaveUser();
     return Height;

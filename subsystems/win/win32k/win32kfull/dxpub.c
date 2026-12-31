@@ -7,6 +7,7 @@
 
 #include "userp.h"
 #include "composep.h"
+#include "dpivirt.h"
 
 #define W32K_DX_PUBLISH_FLAGS                                                                                  \
     (DWM_DX_PUBLISH_PREMULTIPLIED | DWM_DX_PUBLISH_RETAINED | DWM_DX_PUBLISH_SCANOUT | DWM_DX_PUBLISH_LAYER | \
@@ -474,6 +475,16 @@ W32kForgetMergedFrames(
     }
 }
 
+/* An unaware program renders and places its frames in logical pixels */
+static
+LONG
+W32kDxToDisplay(
+    _In_ LONG Value,
+    _In_ ULONG Dpi)
+{
+    return Dpi != 0 ? W32kDpiToPhysical(Value, Dpi) : Value;
+}
+
 /* Where the frame lies in its top-level window, before anything clips it */
 VOID
 W32kDxDrawnArea(
@@ -483,6 +494,7 @@ W32kDxDrawnArea(
 {
     const W32K_DX_SURFACE *Dx = &Redirection->Dx;
     PW32K_WINDOW Source = Redirection->Window;
+    ULONG Dpi = W32kWindowVirtualDpi(TopLevel);
     BOOLEAN Native = (Dx->Flags & DWM_DX_PUBLISH_LAYER) || Dx->Info.Version == DWM_DX_SURFACE_INFO_VERSION;
 
     ASSERT(W32kIsUserLocked());
@@ -492,11 +504,25 @@ W32kDxDrawnArea(
     Area->top = Source->ClientRect.top - TopLevel->WindowRect.top;
     if (Dx->Flags & DWM_DX_PUBLISH_LAYER)
     {
-        Area->left += Dx->LayerX;
-        Area->top += Dx->LayerY;
+        Area->left += W32kDxToDisplay(Dx->LayerX, Dpi);
+        Area->top += W32kDxToDisplay(Dx->LayerY, Dpi);
     }
-    Area->right = Area->left + (Native ? (LONG)Dx->Info.Width : Source->ClientRect.right - Source->ClientRect.left);
-    Area->bottom = Area->top + (Native ? (LONG)Dx->Info.Height : Source->ClientRect.bottom - Source->ClientRect.top);
+    if (Native)
+    {
+        Area->right = Area->left + W32kDxToDisplay((LONG)Dx->Info.Width, Dpi);
+        Area->bottom = Area->top + W32kDxToDisplay((LONG)Dx->Info.Height, Dpi);
+    }
+    else if (Dx->Flags & DWM_DX_PUBLISH_FLIP)
+    {
+        /* The frame of a flip chain follows its window until the next one */
+        Area->right = Area->left + (Source->ClientRect.right - Source->ClientRect.left);
+        Area->bottom = Area->top + (Source->ClientRect.bottom - Source->ClientRect.top);
+    }
+    else
+    {
+        Area->right = Area->left + Dx->DrawWidth;
+        Area->bottom = Area->top + Dx->DrawHeight;
+    }
 }
 
 static
@@ -552,12 +578,14 @@ W32kFillMotionFrameDx(
     RECTL Client;
     RECTL Layer;
     RECTL Clip;
+    ULONG Dpi;
 
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(W32kIsMinimizing(Redirection));
 
     if (Dx->GlobalShare == 0)
         return;
+    Dpi = W32kWindowVirtualDpi(W32kRedirectionTopLevel(Redirection->Window));
     Client.left = Motion->ClientRect.left - Motion->WindowRect.left;
     Client.top = Motion->ClientRect.top - Motion->WindowRect.top;
     Client.right = Motion->ClientRect.right - Motion->WindowRect.left;
@@ -574,18 +602,26 @@ W32kFillMotionFrameDx(
     Out->DxDrawHeight = (ULONG)(Client.bottom - Client.top);
     if (Dx->Flags & DWM_DX_PUBLISH_LAYER)
     {
-        Out->DxClientX += Dx->LayerX;
-        Out->DxClientY += Dx->LayerY;
-        Layer.left = Dx->LayerClip.left + Client.left;
-        Layer.top = Dx->LayerClip.top + Client.top;
-        Layer.right = Dx->LayerClip.right + Client.left;
-        Layer.bottom = Dx->LayerClip.bottom + Client.top;
+        Out->DxClientX += W32kDxToDisplay(Dx->LayerX, Dpi);
+        Out->DxClientY += W32kDxToDisplay(Dx->LayerY, Dpi);
+        Layer = Dx->LayerClip;
+        if (Dpi != 0)
+            W32kDpiRectToPhysical((PRECT)&Layer, Dpi);
+        Layer.left += Client.left;
+        Layer.top += Client.top;
+        Layer.right += Client.left;
+        Layer.bottom += Client.top;
         (VOID)W32kIntersectRectl(&Out->DxClip, &Clip, &Layer);
     }
     if ((Dx->Flags & DWM_DX_PUBLISH_LAYER) || Dx->Info.Version == DWM_DX_SURFACE_INFO_VERSION)
     {
-        Out->DxDrawWidth = Dx->Info.Width;
-        Out->DxDrawHeight = Dx->Info.Height;
+        Out->DxDrawWidth = (ULONG)W32kDxToDisplay((LONG)Dx->Info.Width, Dpi);
+        Out->DxDrawHeight = (ULONG)W32kDxToDisplay((LONG)Dx->Info.Height, Dpi);
+    }
+    else if (!(Dx->Flags & DWM_DX_PUBLISH_FLIP))
+    {
+        Out->DxDrawWidth = (ULONG)Dx->DrawWidth;
+        Out->DxDrawHeight = (ULONG)Dx->DrawHeight;
     }
     W32kExportDxSurface(Dx, FALSE, Out);
 }
@@ -601,6 +637,7 @@ W32kFillFrameDx(
     PW32K_DX_SURFACE Dx = &Redirection->Dx;
     BOOLEAN Merged = W32kIsFrameMerged(Dx);
     PW32K_WINDOW Window;
+    ULONG Dpi;
     RECTL Backing;
     RECTL Parent;
     RECTL Client;
@@ -617,6 +654,7 @@ W32kFillFrameDx(
     if (!W32kHasDxContent(Redirection))
         return;
     ASSERT(TopLevel != NULL);
+    Dpi = W32kWindowVirtualDpi(TopLevel);
     ASSERT(Redirection->Child == (Source != TopLevel));
     ASSERT((HWND)(ULONG_PTR)Dx->Window == W32kWindowHandle(Source));
 
@@ -648,6 +686,8 @@ W32kFillFrameDx(
     if (Dx->Flags & DWM_DX_PUBLISH_LAYER)
     {
         Clip = Dx->LayerClip;
+        if (Dpi != 0)
+            W32kDpiRectToPhysical((PRECT)&Clip, Dpi);
         Clip.left += Client.left;
         Clip.top += Client.top;
         Clip.right += Client.left;
@@ -659,6 +699,12 @@ W32kFillFrameDx(
     W32kExportDxSurface(Dx, Merged, Out);
     if (!Merged)
         W32kFillFrameDxDirty(Dx, Out);
+    /* TODO: the changed pixels of a frame that the compositor stretches; the whole frame counts as changed */
+    if (Dpi != 0)
+    {
+        Out->DxPreviousUpdateId = 0;
+        Out->DxDirty.Count = 0;
+    }
 }
 
 static
@@ -878,14 +924,31 @@ W32kDxProducerWindow(
     return STATUS_SUCCESS;
 }
 
+static
+VOID
+W32kDxClientSize(
+    _In_ PW32K_WINDOW Source,
+    _Out_ PLONG Width,
+    _Out_ PLONG Height)
+{
+    ULONG Dpi = W32kWindowVirtualDpi(Source);
+    RECT Client = Source->ClientRect;
+
+    if (Dpi != 0)
+        W32kDpiRectToLogical(&Client, Dpi);
+    *Width = Client.right - Client.left;
+    *Height = Client.bottom - Client.top;
+}
+
 BOOLEAN
 W32kIsDxClientPlaced(
     _In_ PW32K_WINDOW Source,
     _In_ const W32K_DX_SURFACE *Dx)
 {
-    LONG Width = Source->ClientRect.right - Source->ClientRect.left;
-    LONG Height = Source->ClientRect.bottom - Source->ClientRect.top;
+    LONG Width;
+    LONG Height;
 
+    W32kDxClientSize(Source, &Width, &Height);
     return Width > 0 && Height > 0 && (ULONG)Width == Dx->Info.Width && (ULONG)Height == Dx->Info.Height;
 }
 
@@ -910,11 +973,12 @@ W32kDxRegister(
     _Inout_ PKEVENT *ReadyEvent)
 {
     PW32K_DX_SURFACE Dx = &Redirection->Dx;
-    LONG Width = Source->ClientRect.right - Source->ClientRect.left;
-    LONG Height = Source->ClientRect.bottom - Source->ClientRect.top;
+    LONG Width;
+    LONG Height;
     NTSTATUS Status;
 
     PAGED_CODE();
+    W32kDxClientSize(Source, &Width, &Height);
     ASSERT(*ReadyEvent != NULL);
 
     if (Width <= 0 || Height <= 0 || Request->Info.Width != (ULONG)Width || Request->Info.Height != (ULONG)Height)
@@ -1019,6 +1083,8 @@ W32kDxPublish(
     Dx->Generation = Request->Generation;
     Dx->Flags = Request->Flags;
     Dx->Info = Request->Info;
+    Dx->DrawWidth = Source->ClientRect.right - Source->ClientRect.left;
+    Dx->DrawHeight = Source->ClientRect.bottom - Source->ClientRect.top;
     Dx->Rotation = Request->Rotation;
     Dx->ColorSpace = Request->ColorSpace;
     if (Request->Flags & DWM_DX_PUBLISH_SOURCE_REGION)

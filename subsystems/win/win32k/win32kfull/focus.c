@@ -6,6 +6,7 @@
  */
 
 #include "userp.h"
+#include "dpivirt.h"
 #include "arrange.h"
 
 #define W32K_ACTIVATE_MINIMIZED 0x20
@@ -2312,6 +2313,8 @@ NtUserGetGUIThreadInfo(
     PW32K_THREAD W32Thread;
     GUITHREADINFO Info;
     PETHREAD Thread = NULL;
+    ULONG CaretDpi;
+    ULONG CallerDpi;
     NTSTATUS Status;
     DWORD Size = 0;
 
@@ -2380,6 +2383,13 @@ NtUserGetGUIThreadInfo(
         {
             Info.hwndCaret = W32kWindowHandle((PW32K_WINDOW)Input->Caret.Window);
             Info.rcCaret = Input->Caret.Rect;
+            CaretDpi = W32kWindowVirtualDpi((PW32K_WINDOW)Input->Caret.Window);
+            CallerDpi = W32kCallerVirtualDpi();
+            /* The caret is kept in the pixels of its window */
+            if (CaretDpi != 0 && CallerDpi == 0)
+                W32kDpiConvertClientRect((PW32K_WINDOW)Input->Caret.Window, &Info.rcCaret, CaretDpi, FALSE);
+            else if (CaretDpi == 0 && CallerDpi != 0)
+                W32kDpiConvertClientRect((PW32K_WINDOW)Input->Caret.Window, &Info.rcCaret, CallerDpi, TRUE);
             if (Input->Caret.Hide == 0)
                 Info.flags |= GUI_CARETBLINKING;
         }

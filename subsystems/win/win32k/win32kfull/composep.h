@@ -58,6 +58,9 @@ typedef struct _W32K_DX_SURFACE
     ULONG SourceY;
     ULONG SourceWidth;
     ULONG SourceHeight;
+    /* The size of the window when the frame came, in the pixels of the display */
+    LONG DrawWidth;
+    LONG DrawHeight;
     ULONG Rotation;
     ULONG ColorSpace;
     /* What changed after the frame the compositor acknowledged, and after the frame it was given last; an id of 0: not known */

@@ -6,6 +6,7 @@
  */
 
 #include "userp.h"
+#include "dpivirt.h"
 
 #define W32K_POPUP_VALID_FLAGS 0x0001FDFF
 
@@ -196,6 +197,7 @@ NtUserCalculatePopupWindowPosition(
 {
     POINT Anchor;
     SIZE Size;
+    ULONG Dpi;
     RECT Exclude, Position;
 
     PAGED_CODE();
@@ -241,7 +243,18 @@ NtUserCalculatePopupWindowPosition(
         Flags ^= TPM_RIGHTALIGN;
 
     W32kEnterUserShared();
+    Dpi = W32kCallerVirtualDpi();
+    if (Dpi != 0)
+    {
+        W32kDpiPointToPhysical(&Anchor, Dpi);
+        Size.cx = W32kDpiToPhysical(Size.cx, Dpi);
+        Size.cy = W32kDpiToPhysical(Size.cy, Dpi);
+        if (UserExclude != NULL)
+            W32kDpiRectToPhysical(&Exclude, Dpi);
+    }
     W32kCalculatePopupPosition(&Anchor, &Size, Flags, UserExclude != NULL ? &Exclude : NULL, &Position);
+    if (Dpi != 0)
+        W32kDpiRectToLogical(&Position, Dpi);
     W32kLeaveUser();
 
     _SEH2_TRY

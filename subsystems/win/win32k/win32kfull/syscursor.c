@@ -7,6 +7,7 @@
 
 #define OEMRESOURCE
 #include "userp.h"
+#include "dpivirt.h"
 #include <ntstrsafe.h>
 
 static const USHORT W32kSystemCursorIds[] = {
@@ -430,13 +431,19 @@ W32kReadCursorState(
 {
     PW32K_THREAD W32Thread = W32kGetCurrentThread();
     BOOLEAN Result;
+    ULONG Dpi;
 
     if (W32Thread == NULL)
         return FALSE;
     W32kEnterUserShared();
     Result = W32kHasWindowStationAccess(WINSTA_READATTRIBUTES) && W32Thread->Desktop != NULL && W32Thread->Desktop == W32kGetInputDesktop();
     if (Result)
+    {
         W32kGetCursorState(Flags, Cursor, Position);
+        Dpi = W32kCallerVirtualDpi();
+        if (Dpi != 0)
+            W32kDpiPointToLogical(Position, Dpi);
+    }
     W32kLeaveUser();
     if (!Result)
         W32kSetLastError(ERROR_ACCESS_DENIED);

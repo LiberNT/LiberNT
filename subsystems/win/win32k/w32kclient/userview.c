@@ -628,6 +628,7 @@ W32kClientOrigin(
     PBOOL Mirrored)
 {
     const W32K_WINDOW_VIEW *View;
+    ULONG VirtualDpi = W32kClientVirtualDpi();
 
     Origin->x = 0;
     Origin->y = 0;
@@ -641,6 +642,8 @@ W32kClientOrigin(
     *Mirrored = (View->ExStyle & WS_EX_LAYOUTRTL) != 0;
     Origin->x = *Mirrored ? View->ScreenClientRect.right : View->ScreenClientRect.left;
     Origin->y = View->ScreenClientRect.top;
+    if (VirtualDpi != 0)
+        W32kDpiPointToLogical(Origin, VirtualDpi);
     return TRUE;
 }
 
@@ -726,6 +729,7 @@ W32kClientCallHwndParam(
     POINT Offset;
     BOOL MirroredFrom;
     BOOL MirroredTo;
+    ULONG VirtualDpi;
     LONG Swap;
     UINT Index;
 
@@ -778,18 +782,12 @@ W32kClientCallHwndParam(
         View = W32kClientValidView(Window);
         if (View == NULL || Rects == NULL || Rects->rect == NULL)
             return FALSE;
-        /* TODO: DPI scaling of the rectangles for Rects->dpi */
-        if (Code == NtUserCallHwndParam_GetWindowRect)
-        {
-            *Rects->rect = View->ScreenWindowRect;
-        }
-        else
-        {
-            Rects->rect->left = 0;
-            Rects->rect->top = 0;
-            Rects->rect->right = View->ScreenClientRect.right - View->ScreenClientRect.left;
-            Rects->rect->bottom = View->ScreenClientRect.bottom - View->ScreenClientRect.top;
-        }
+        *Rects->rect = Code == NtUserCallHwndParam_GetWindowRect ? View->ScreenWindowRect : View->ScreenClientRect;
+        VirtualDpi = W32kClientVirtualDpi();
+        if (VirtualDpi != 0)
+            W32kDpiRectToLogical(Rects->rect, VirtualDpi);
+        if (Code == NtUserCallHwndParam_GetClientRect)
+            OffsetRect(Rects->rect, -Rects->rect->left, -Rects->rect->top);
         return TRUE;
 
     case NtUserCallHwndParam_GetChildRect:
@@ -797,6 +795,9 @@ W32kClientCallHwndParam(
         if (View == NULL || Parameter == 0)
             return FALSE;
         *(RECT *)Parameter = View->WindowRect;
+        VirtualDpi = W32kClientVirtualDpi();
+        if (VirtualDpi != 0)
+            W32kDpiRectToLogical((RECT *)Parameter, VirtualDpi);
         return TRUE;
 
     case NtUserCallHwndParam_GetWindowThread:
@@ -871,11 +872,17 @@ W32kClientCallHwndParam(
         Class = W32kClientClassView(View);
         WindowInfo->rcWindow = View->ScreenWindowRect;
         WindowInfo->rcClient = View->ScreenClientRect;
+        VirtualDpi = W32kClientVirtualDpi();
+        if (VirtualDpi != 0)
+        {
+            W32kDpiRectToLogical(&WindowInfo->rcWindow, VirtualDpi);
+            W32kDpiRectToLogical(&WindowInfo->rcClient, VirtualDpi);
+        }
         WindowInfo->dwStyle = View->Style;
         WindowInfo->dwExStyle = View->ExStyle;
         WindowInfo->dwWindowStatus = (View->Flags & W32K_WINDOW_VIEW_NCACTIVE) ? WS_ACTIVECAPTION : 0;
-        WindowInfo->cxWindowBorders = View->ScreenClientRect.left - View->ScreenWindowRect.left;
-        WindowInfo->cyWindowBorders = View->ScreenWindowRect.bottom - View->ScreenClientRect.bottom;
+        WindowInfo->cxWindowBorders = WindowInfo->rcClient.left - WindowInfo->rcWindow.left;
+        WindowInfo->cyWindowBorders = WindowInfo->rcWindow.bottom - WindowInfo->rcClient.bottom;
         WindowInfo->atomWindowType = Class != NULL ? Class->Atom : 0;
         /* FIXME: the creator version is not recorded; 0x0400 is reported for every window */
         WindowInfo->wCreatorVersion = 0x0400;

@@ -795,10 +795,97 @@ typedef struct _W32K_USER_SYSTEM_INFO
     LONG ThemeActive;
     /* The WH_CALLWNDPROC and WH_CALLWNDPROCRET hooks of the session: user32 calls its own windows itself while there are none */
     LONG WindowProcHooks;
+    /* The system DPI while the windows of DPI unaware threads are scaled from 96 DPI to it, 0 while they are not */
+    ULONG VirtualDpi;
+    /* The metrics as a DPI unaware thread sees them while VirtualDpi is set */
+    LONG LogicalMetrics[W32K_SYSTEM_METRIC_COUNT];
     ULONG LightColors[W32K_SYSTEM_COLOR_COUNT];
     ULONG64 LightColorBrushes[W32K_SYSTEM_COLOR_COUNT];
     W32K_MONITOR_VIEW Monitors[W32K_MAX_MONITORS];
 } W32K_USER_SYSTEM_INFO, *PW32K_USER_SYSTEM_INFO;
+
+/* A DPI unaware thread sees the logical pixels of 96 DPI, everybody else the physical ones of the displays */
+/* The DPI at which a logical pixel is a pixel of the display */
+#define W32K_DEFAULT_DPI 96
+
+FORCEINLINE
+LONG
+W32kDpiMulDiv(
+    _In_ LONG Value,
+    _In_ LONG Numerator,
+    _In_ LONG Denominator)
+{
+    LONGLONG Product = (LONGLONG)Value * Numerator;
+    LONGLONG Result;
+
+    if (Product >= 0)
+        Result = (Product + Denominator / 2) / Denominator;
+    else
+        Result = -((-Product + Denominator / 2) / Denominator);
+    return (LONG)min(max(Result, (LONGLONG)-MAXLONG - 1), (LONGLONG)MAXLONG);
+}
+
+FORCEINLINE
+LONG
+W32kDpiToLogical(
+    _In_ LONG Value,
+    _In_ ULONG VirtualDpi)
+{
+    return W32kDpiMulDiv(Value, W32K_DEFAULT_DPI, (LONG)VirtualDpi);
+}
+
+FORCEINLINE
+LONG
+W32kDpiToPhysical(
+    _In_ LONG Value,
+    _In_ ULONG VirtualDpi)
+{
+    return W32kDpiMulDiv(Value, (LONG)VirtualDpi, W32K_DEFAULT_DPI);
+}
+
+FORCEINLINE
+VOID
+W32kDpiPointToLogical(
+    _Inout_ POINT *Point,
+    _In_ ULONG VirtualDpi)
+{
+    Point->x = W32kDpiToLogical(Point->x, VirtualDpi);
+    Point->y = W32kDpiToLogical(Point->y, VirtualDpi);
+}
+
+FORCEINLINE
+VOID
+W32kDpiPointToPhysical(
+    _Inout_ POINT *Point,
+    _In_ ULONG VirtualDpi)
+{
+    Point->x = W32kDpiToPhysical(Point->x, VirtualDpi);
+    Point->y = W32kDpiToPhysical(Point->y, VirtualDpi);
+}
+
+FORCEINLINE
+VOID
+W32kDpiRectToLogical(
+    _Inout_ RECT *Rect,
+    _In_ ULONG VirtualDpi)
+{
+    Rect->left = W32kDpiToLogical(Rect->left, VirtualDpi);
+    Rect->top = W32kDpiToLogical(Rect->top, VirtualDpi);
+    Rect->right = W32kDpiToLogical(Rect->right, VirtualDpi);
+    Rect->bottom = W32kDpiToLogical(Rect->bottom, VirtualDpi);
+}
+
+FORCEINLINE
+VOID
+W32kDpiRectToPhysical(
+    _Inout_ RECT *Rect,
+    _In_ ULONG VirtualDpi)
+{
+    Rect->left = W32kDpiToPhysical(Rect->left, VirtualDpi);
+    Rect->top = W32kDpiToPhysical(Rect->top, VirtualDpi);
+    Rect->right = W32kDpiToPhysical(Rect->right, VirtualDpi);
+    Rect->bottom = W32kDpiToPhysical(Rect->bottom, VirtualDpi);
+}
 
 typedef struct _W32K_USER_SHARED_MEMORY
 {

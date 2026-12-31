@@ -310,6 +310,8 @@ typedef struct _W32K_SYSPARAMS
     LONG Values[RTL_NUMBER_OF(W32kSpiValues)];
     UCHAR UserPreferences[8];
     LOGFONTW Fonts[W32kSpiFontCount];
+    /* The DPI each font height was set for */
+    ULONG FontDpi[W32kSpiFontCount];
     WCHAR Wallpaper[MAX_PATH];
     LONG WallpaperStyle;
     LONG TileWallpaper;
@@ -360,6 +362,7 @@ typedef struct _W32K_SYSPARAM_SESSION
     BOOLEAN W32kLightColorsSet;
     BOOLEAN W32kThemeActive;
     ULONG W32kSystemDpi;
+    ULONG W32kVirtualDpi;
 } W32K_SYSPARAM_SESSION, *PW32K_SYSPARAM_SESSION;
 
 W32K_DEFINE_SESSION_PART(W32kSysParamSession, W32K_SYSPARAM_SESSION, NULL);
@@ -383,6 +386,35 @@ W32kGetSystemDpi(VOID)
 
     ASSERT(Dpi == 0 || (Dpi >= W32K_DEFAULT_DPI && Dpi <= W32K_MAX_SYSTEM_DPI));
     return Dpi != 0 ? Dpi : W32K_DEFAULT_DPI;
+}
+
+/* The windows of DPI unaware threads are scaled by the compositor, so only while there is one */
+VOID
+NTAPI
+W32kSetDpiVirtualization(
+    _In_ BOOLEAN Enable)
+{
+    PW32K_USER_SYSTEM_INFO System = W32kGetSharedSystemInfo();
+    ULONG Dpi = W32kGetSystemDpi();
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (!Enable || Dpi == W32K_DEFAULT_DPI)
+        Dpi = 0;
+    W32kSysParamSessionOf()->W32kVirtualDpi = Dpi;
+    if (System != NULL)
+        WriteULongNoFence(&System->VirtualDpi, Dpi);
+}
+
+ULONG
+NTAPI
+W32kGetVirtualDpi(VOID)
+{
+    ULONG Dpi = ReadULongNoFence(&W32kSysParamSessionOf()->W32kVirtualDpi);
+
+    ASSERT(Dpi == 0 || (Dpi > W32K_DEFAULT_DPI && Dpi <= W32K_MAX_SYSTEM_DPI));
+    return Dpi;
 }
 
 UINT
@@ -437,20 +469,40 @@ W32kIsLegacyImage(VOID)
     return W32Thread != NULL && (ReadULongNoFence(&W32Thread->Process->Flags) & W32K_PROCESS_LEGACY_IMAGE);
 }
 
+static
 LONG
-NTAPI
-W32kGetSystemMetric(
-    _In_ INT Index)
+W32kReadSystemMetric(
+    _In_ INT Index,
+    _In_ BOOLEAN Logical)
 {
     PW32K_USER_SYSTEM_INFO System;
+    const LONG *Metrics;
 
     ASSERT(W32kIsUserLocked());
     System = W32kGetSharedSystemInfo();
     if (System == NULL || Index < 0 || Index >= W32K_SYSTEM_METRIC_COUNT)
         return 0;
+    Metrics = Logical ? System->LogicalMetrics : System->Metrics;
     if ((Index == SM_CXFRAME || Index == SM_CYFRAME || Index == SM_CXPADDEDBORDER) && W32kIsLegacyImage())
-        return (Index == SM_CXPADDEDBORDER) ? 0 : System->Metrics[Index] + System->Metrics[SM_CXPADDEDBORDER];
-    return System->Metrics[Index];
+        return (Index == SM_CXPADDEDBORDER) ? 0 : Metrics[Index] + Metrics[SM_CXPADDEDBORDER];
+    return Metrics[Index];
+}
+
+LONG
+NTAPI
+W32kGetSystemMetric(
+    _In_ INT Index)
+{
+    return W32kReadSystemMetric(Index, FALSE);
+}
+
+/* What a DPI unaware program sees */
+LONG
+NTAPI
+W32kGetLogicalSystemMetric(
+    _In_ INT Index)
+{
+    return W32kReadSystemMetric(Index, TRUE);
 }
 
 static
@@ -952,6 +1004,7 @@ W32kLoadFont(
 
     PAGED_CODE();
 
+    W32kSysParams.FontDpi[Font] = W32K_DEFAULT_DPI;
     Info = W32kQueryValue(Key, W32kSpiFontNames[Font], Buffer);
     if (Info == NULL || Info->Type != REG_BINARY || Info->DataLength != sizeof(LOGFONTW))
     {
@@ -1046,8 +1099,23 @@ W32kSpiPixels(
     _In_ W32K_SPI_INDEX Index,
     _In_ ULONG Dpi)
 {
+    LONG Raw = W32kSysParams.Values[Index];
+
     ASSERT(W32kSpiValues[Index].Kind == W32kSpiTwips);
-    return W32kTwipsToPixels(W32kSysParams.Values[Index], Dpi);
+    /* Only the system DPI gets the exact size, the others scale the whole pixels of 96 DPI */
+    if (Dpi == W32kGetSystemDpi())
+        return W32kTwipsToPixels(Raw, Dpi);
+    return W32kMapToDpi(W32kTwipsToPixels(Raw, W32K_DEFAULT_DPI), Dpi);
+}
+
+static
+LONG
+W32kFontHeight(
+    _In_ W32K_SPI_FONT Font,
+    _In_ ULONG Dpi)
+{
+    ASSERT(W32kSysParams.FontDpi[Font] != 0);
+    return W32kMulDiv(W32kSysParams.Fonts[Font].lfHeight, (LONG)Dpi, (LONG)W32kSysParams.FontDpi[Font]);
 }
 
 static
@@ -1121,7 +1189,7 @@ LONG
 W32kCaptionButtonWidth(
     _In_ LONG CaptionHeight)
 {
-    return max(W32kMulDiv(CaptionHeight, 23, 14), 8);
+    return max(W32kMulDiv(CaptionHeight, 28, 17), 8);
 }
 
 static
@@ -1137,7 +1205,7 @@ W32kGetNonClientMetrics(
 
     RtlZeroMemory(Metrics, sizeof(*Metrics));
     Metrics->cbSize = sizeof(*Metrics);
-    Metrics->iBorderWidth = W32kSpiPixels(W32kSpiBorder, Dpi);
+    Metrics->iBorderWidth = W32kMapToDpi(W32kSpiPixels(W32kSpiBorder, W32K_DEFAULT_DPI), Dpi);
     Metrics->iScrollWidth = W32kSpiPixels(W32kSpiScrollWidth, Dpi);
     Metrics->iScrollHeight = W32kSpiPixels(W32kSpiScrollHeight, Dpi);
     Metrics->iCaptionHeight = W32kSpiPixels(W32kSpiCaptionHeight, Dpi);
@@ -1158,7 +1226,7 @@ W32kGetNonClientMetrics(
                             Font == W32kSpiFontSmCaption ? &Metrics->lfSmCaptionFont :
                             Font == W32kSpiFontMenu ? &Metrics->lfMenuFont :
                             Font == W32kSpiFontStatus ? &Metrics->lfStatusFont : &Metrics->lfMessageFont;
-        LogFont->lfHeight = W32kMapToDpi(LogFont->lfHeight, Dpi);
+        LogFont->lfHeight = W32kFontHeight((W32K_SPI_FONT)Font, Dpi);
     }
 
     Metrics->iBorderWidth = max(Metrics->iBorderWidth, 1);
@@ -1327,7 +1395,9 @@ W32kGetSystemMetricForDpi(
         return W32kGetSystemMetric(Index);
     switch (Index)
     {
-        /* The same for every DPI */
+        /* The same for every DPI, as the caller sees them */
+        case SM_CXSCREEN:
+        case SM_CYSCREEN:
         case SM_CXFULLSCREEN:
         case SM_CYFULLSCREEN:
         case SM_CXMINIMIZED:
@@ -1336,8 +1406,14 @@ W32kGetSystemMetricForDpi(
         case SM_CYMINSPACING:
         case SM_CXMAXTRACK:
         case SM_CYMAXTRACK:
-            Dpi = USER_DEFAULT_SCREEN_DPI;
-            break;
+        case SM_CXMAXIMIZED:
+        case SM_CYMAXIMIZED:
+        case SM_XVIRTUALSCREEN:
+        case SM_YVIRTUALSCREEN:
+        case SM_CXVIRTUALSCREEN:
+        case SM_CYVIRTUALSCREEN:
+            return W32kReadSystemMetric(Index, W32kFullCallbacks.CallerVirtualDpi != NULL &&
+                                               W32kFullCallbacks.CallerVirtualDpi() != 0);
     }
     W32kGetPrimaryMonitorLocked(&Primary, &Work);
     W32kGetVirtualScreenLocked(&Virtual);
@@ -1352,6 +1428,7 @@ W32kPublishSystemInfoLocked(VOID)
     PW32K_USER_SYSTEM_INFO System = W32kGetSharedSystemInfo();
     LONG Metrics[W32K_SYSTEM_METRIC_COUNT];
     RECT Primary, Work, Virtual;
+    ULONG SystemDpi = W32kGetSystemDpi();
     ULONG Index;
 
     PAGED_CODE();
@@ -1363,10 +1440,24 @@ W32kPublishSystemInfoLocked(VOID)
 
     W32kGetPrimaryMonitorLocked(&Primary, &Work);
     W32kGetVirtualScreenLocked(&Virtual);
-    W32kComputeMetrics(Metrics, &Primary, &Work, &Virtual, W32kGetMonitorCountLocked(), W32kGetSystemDpi());
+    W32kComputeMetrics(Metrics, &Primary, &Work, &Virtual, W32kGetMonitorCountLocked(), SystemDpi);
 
     for (Index = 0; Index < W32K_SYSTEM_METRIC_COUNT; Index++)
         WriteNoFence(&System->Metrics[Index], Metrics[Index]);
+    if (SystemDpi != W32K_DEFAULT_DPI)
+    {
+        W32kDpiRectToLogical(&Primary, SystemDpi);
+        W32kDpiRectToLogical(&Work, SystemDpi);
+        W32kDpiRectToLogical(&Virtual, SystemDpi);
+        W32kComputeMetrics(Metrics, &Primary, &Work, &Virtual, W32kGetMonitorCountLocked(), W32K_DEFAULT_DPI);
+        /* Minimized windows are not scaled */
+        Metrics[SM_CXMINIMIZED] = System->Metrics[SM_CXMINIMIZED];
+        Metrics[SM_CYMINIMIZED] = System->Metrics[SM_CYMINIMIZED];
+        Metrics[SM_CXMINSPACING] = System->Metrics[SM_CXMINSPACING];
+        Metrics[SM_CYMINSPACING] = System->Metrics[SM_CYMINSPACING];
+    }
+    for (Index = 0; Index < W32K_SYSTEM_METRIC_COUNT; Index++)
+        WriteNoFence(&System->LogicalMetrics[Index], Metrics[Index]);
     for (Index = 0; Index < W32K_SYSTEM_COLOR_COUNT; Index++)
     {
         WriteULongNoFence(&System->Colors[Index], W32kSysParams.Colors[Index]);
@@ -1376,7 +1467,8 @@ W32kPublishSystemInfoLocked(VOID)
         WriteULong64NoFence(&System->LightColorBrushes[Index], (ULONG64)(ULONG_PTR)W32kLightColorBrushes[Index]);
     }
     WriteNoFence(&System->ThemeActive, W32kThemeActive);
-    WriteULongNoFence(&System->SystemDpi, W32kGetSystemDpi());
+    WriteULongNoFence(&System->SystemDpi, SystemDpi);
+    WriteULongNoFence(&System->VirtualDpi, W32kGetVirtualDpi());
     W32kPublishMonitorsLocked(System);
     WriteNoFence(&System->CaretBlinkingEnabled, 1);
     MemoryBarrier();
@@ -1836,7 +1928,10 @@ W32kLoadSystemParametersLocked(
         if (Buffer != NULL)
             W32kLoadFont((W32K_SPI_FONT)Index, Keys[W32kSpiKeyMetrics], Buffer);
         else
+        {
             W32kDefaultFont((W32K_SPI_FONT)Index, &W32kSysParams.Fonts[Index]);
+            W32kSysParams.FontDpi[Index] = W32K_DEFAULT_DPI;
+        }
     }
 
     W32kSysParams.Wallpaper[0] = UNICODE_NULL;
@@ -2054,11 +2149,30 @@ W32kSetValue(
     return TRUE;
 }
 
+/* A metric is kept in twips, so that every DPI gets it at its size */
+static
+BOOLEAN
+W32kSetPixels(
+    _In_ W32K_SPI_INDEX Index,
+    _In_ LONG Pixels,
+    _In_ ULONG Dpi,
+    _In_ UINT Flags)
+{
+    PAGED_CODE();
+    ASSERT(W32kSpiValues[Index].Kind == W32kSpiTwips);
+    ASSERT(Dpi != 0);
+
+    if (Pixels > 0)
+        Pixels = -W32kMulDiv(Pixels, 1440, (LONG)Dpi);
+    return W32kSetValue(Index, Pixels, Flags);
+}
+
 static
 BOOLEAN
 W32kSetFont(
     _In_ W32K_SPI_FONT Font,
     _In_ const LOGFONTW *LogFont,
+    _In_ ULONG Dpi,
     _In_ UINT Flags)
 {
     LOGFONTW Copy = *LogFont;
@@ -2070,12 +2184,16 @@ W32kSetFont(
         Length++;
     if (Length < LF_FACESIZE)
         RtlZeroMemory(&Copy.lfFaceName[Length], (LF_FACESIZE - Length) * sizeof(WCHAR));
-    if ((Flags & SPIF_UPDATEINIFILE) &&
-        !W32kSaveValue(W32kSpiKeyMetrics, W32kSpiFontNames[Font], REG_BINARY, &Copy, sizeof(Copy)))
+    if (Flags & SPIF_UPDATEINIFILE)
     {
-        return FALSE;
+        /* FIXME: the profile holds the height for the DPI in AppliedDPI */
+        Copy.lfHeight = W32kMulDiv(LogFont->lfHeight, W32K_DEFAULT_DPI, (LONG)Dpi);
+        if (!W32kSaveValue(W32kSpiKeyMetrics, W32kSpiFontNames[Font], REG_BINARY, &Copy, sizeof(Copy)))
+            return FALSE;
+        Copy.lfHeight = LogFont->lfHeight;
     }
     W32kSysParams.Fonts[Font] = Copy;
+    W32kSysParams.FontDpi[Font] = Dpi;
     return TRUE;
 }
 
@@ -2138,6 +2256,7 @@ static
 BOOLEAN
 W32kGetValueAsUlong(
     _In_ ULONG Index,
+    _In_ ULONG Dpi,
     _Out_ PULONG Value)
 {
     const W32K_SPI_VALUE *Entry = &W32kSpiValues[Index];
@@ -2145,7 +2264,7 @@ W32kGetValueAsUlong(
     if (Entry->Kind == W32kSpiPref)
         *Value = (W32kSysParams.UserPreferences[Entry->PrefOffset] & Entry->PrefMask) != 0;
     else if (Entry->Kind == W32kSpiTwips)
-        *Value = (ULONG)W32kSpiPixels((W32K_SPI_INDEX)Index, W32kGetSystemDpi());
+        *Value = (ULONG)W32kSpiPixels((W32K_SPI_INDEX)Index, Dpi);
     else
         *Value = (ULONG)W32kSysParams.Values[Index];
     return TRUE;
@@ -2190,6 +2309,15 @@ W32kSpiIsReserved(
            Action == 0x00A4;
 }
 
+/* The DPI the caller is scaled from, 0 for one that sees display pixels */
+static
+ULONG
+W32kSpiVirtualDpi(VOID)
+{
+    ASSERT(W32kIsUserLocked());
+    return W32kFullCallbacks.CallerVirtualDpi != NULL ? W32kFullCallbacks.CallerVirtualDpi() : 0;
+}
+
 static
 BOOLEAN
 W32kSystemParametersLocked(
@@ -2202,6 +2330,7 @@ W32kSystemParametersLocked(
     _In_ ULONG Dpi,
     _Out_ PULONG OutSize)
 {
+    ULONG VirtualDpi = W32kSpiVirtualDpi();
     ULONG Index;
     LONG Value;
 
@@ -2249,24 +2378,24 @@ W32kSystemParametersLocked(
                 return FALSE;
             }
             if (Nc->cbSize == sizeof(NONCLIENTMETRICSW) &&
-                !W32kSetValue(W32kSpiPaddedBorderWidth, Nc->iPaddedBorderWidth, Flags))
+                !W32kSetPixels(W32kSpiPaddedBorderWidth, Nc->iPaddedBorderWidth, Dpi, Flags))
             {
                 return FALSE;
             }
-            return W32kSetValue(W32kSpiBorder, Nc->iBorderWidth, Flags) &&
-                   W32kSetValue(W32kSpiScrollWidth, Nc->iScrollWidth, Flags) &&
-                   W32kSetValue(W32kSpiScrollHeight, Nc->iScrollHeight, Flags) &&
-                   W32kSetValue(W32kSpiCaptionWidth, Nc->iCaptionWidth, Flags) &&
-                   W32kSetValue(W32kSpiCaptionHeight, Nc->iCaptionHeight, Flags) &&
-                   W32kSetValue(W32kSpiSmCaptionWidth, Nc->iSmCaptionWidth, Flags) &&
-                   W32kSetValue(W32kSpiSmCaptionHeight, Nc->iSmCaptionHeight, Flags) &&
-                   W32kSetValue(W32kSpiMenuWidth, Nc->iMenuWidth, Flags) &&
-                   W32kSetValue(W32kSpiMenuHeight, Nc->iMenuHeight, Flags) &&
-                   W32kSetFont(W32kSpiFontMenu, &Nc->lfMenuFont, Flags) &&
-                   W32kSetFont(W32kSpiFontCaption, &Nc->lfCaptionFont, Flags) &&
-                   W32kSetFont(W32kSpiFontSmCaption, &Nc->lfSmCaptionFont, Flags) &&
-                   W32kSetFont(W32kSpiFontStatus, &Nc->lfStatusFont, Flags) &&
-                   W32kSetFont(W32kSpiFontMessage, &Nc->lfMessageFont, Flags);
+            return W32kSetPixels(W32kSpiBorder, Nc->iBorderWidth, Dpi, Flags) &&
+                   W32kSetPixels(W32kSpiScrollWidth, Nc->iScrollWidth, Dpi, Flags) &&
+                   W32kSetPixels(W32kSpiScrollHeight, Nc->iScrollHeight, Dpi, Flags) &&
+                   W32kSetPixels(W32kSpiCaptionWidth, Nc->iCaptionWidth, Dpi, Flags) &&
+                   W32kSetPixels(W32kSpiCaptionHeight, Nc->iCaptionHeight, Dpi, Flags) &&
+                   W32kSetPixels(W32kSpiSmCaptionWidth, Nc->iSmCaptionWidth, Dpi, Flags) &&
+                   W32kSetPixels(W32kSpiSmCaptionHeight, Nc->iSmCaptionHeight, Dpi, Flags) &&
+                   W32kSetPixels(W32kSpiMenuWidth, Nc->iMenuWidth, Dpi, Flags) &&
+                   W32kSetPixels(W32kSpiMenuHeight, Nc->iMenuHeight, Dpi, Flags) &&
+                   W32kSetFont(W32kSpiFontMenu, &Nc->lfMenuFont, Dpi, Flags) &&
+                   W32kSetFont(W32kSpiFontCaption, &Nc->lfCaptionFont, Dpi, Flags) &&
+                   W32kSetFont(W32kSpiFontSmCaption, &Nc->lfSmCaptionFont, Dpi, Flags) &&
+                   W32kSetFont(W32kSpiFontStatus, &Nc->lfStatusFont, Dpi, Flags) &&
+                   W32kSetFont(W32kSpiFontMessage, &Nc->lfMessageFont, Dpi, Flags);
         }
 
         case SPI_GETICONMETRICS:
@@ -2279,7 +2408,7 @@ W32kSystemParametersLocked(
             Buffer->Icon.iVertSpacing = W32kSpiPixels(W32kSpiIconVerticalSpacing, Dpi);
             Buffer->Icon.iTitleWrap = W32kSysParams.Values[W32kSpiIconTitleWrap];
             Buffer->Icon.lfFont = W32kSysParams.Fonts[W32kSpiFontIconTitle];
-            Buffer->Icon.lfFont.lfHeight = W32kMapToDpi(Buffer->Icon.lfFont.lfHeight, Dpi);
+            Buffer->Icon.lfFont.lfHeight = W32kFontHeight(W32kSpiFontIconTitle, Dpi);
             *OutSize = sizeof(ICONMETRICSW);
             return TRUE;
 
@@ -2289,10 +2418,10 @@ W32kSystemParametersLocked(
                 W32kSetLastError(ERROR_INVALID_PARAMETER);
                 return FALSE;
             }
-            return W32kSetValue(W32kSpiIconVerticalSpacing, max(32, Buffer->Icon.iVertSpacing), Flags) &&
-                   W32kSetValue(W32kSpiIconHorizontalSpacing, max(32, Buffer->Icon.iHorzSpacing), Flags) &&
+            return W32kSetPixels(W32kSpiIconVerticalSpacing, max(32, Buffer->Icon.iVertSpacing), Dpi, Flags) &&
+                   W32kSetPixels(W32kSpiIconHorizontalSpacing, max(32, Buffer->Icon.iHorzSpacing), Dpi, Flags) &&
                    W32kSetValue(W32kSpiIconTitleWrap, Buffer->Icon.iTitleWrap, Flags) &&
-                   W32kSetFont(W32kSpiFontIconTitle, &Buffer->Icon.lfFont, Flags);
+                   W32kSetFont(W32kSpiFontIconTitle, &Buffer->Icon.lfFont, Dpi, Flags);
 
         case W32K_SPI_GETCURSORSIZE:
             if (!HasBuffer)
@@ -2305,14 +2434,14 @@ W32kSystemParametersLocked(
             if (!HasBuffer)
                 return FALSE;
             Buffer->Font = W32kSysParams.Fonts[W32kSpiFontIconTitle];
-            Buffer->Font.lfHeight = W32kMapToDpi(Buffer->Font.lfHeight, Dpi);
+            Buffer->Font.lfHeight = W32kFontHeight(W32kSpiFontIconTitle, Dpi);
             *OutSize = sizeof(LOGFONTW);
             return TRUE;
 
         case SPI_SETICONTITLELOGFONT:
             if (!HasBuffer)
                 return FALSE;
-            return W32kSetFont(W32kSpiFontIconTitle, &Buffer->Font, Flags);
+            return W32kSetFont(W32kSpiFontIconTitle, &Buffer->Font, Dpi, Flags);
 
         case SPI_GETMINIMIZEDMETRICS:
             if (!HasBuffer || Buffer->Minimized.cbSize != sizeof(MINIMIZEDMETRICS))
@@ -2363,7 +2492,7 @@ W32kSystemParametersLocked(
                 *OutSize = sizeof(ULONG);
                 return TRUE;
             }
-            return W32kSetValue(Index, max((LONG)Param, 32), Flags);
+            return W32kSetPixels((W32K_SPI_INDEX)Index, max((LONG)Param, 32), Dpi, Flags);
 
         case SPI_GETWORKAREA:
         {
@@ -2372,6 +2501,8 @@ W32kSystemParametersLocked(
             if (!HasBuffer)
                 return FALSE;
             W32kGetPrimaryMonitorLocked(&Monitor, &Buffer->Rect);
+            if (VirtualDpi != 0)
+                W32kDpiRectToLogical(&Buffer->Rect, VirtualDpi);
             *OutSize = sizeof(RECT);
             return TRUE;
         }
@@ -2382,6 +2513,8 @@ W32kSystemParametersLocked(
                 W32kSetLastError(ERROR_NOACCESS);
                 return FALSE;
             }
+            if (VirtualDpi != 0)
+                W32kDpiRectToPhysical(&Buffer->Rect, VirtualDpi);
             return W32kSetMonitorWorkAreaLocked(&Buffer->Rect);
 
         case SPI_GETDESKWALLPAPER:
@@ -2621,7 +2754,7 @@ W32kSystemParametersLocked(
     {
         if (!HasBuffer)
             return FALSE;
-        W32kGetValueAsUlong(Index, &Buffer->Value);
+        W32kGetValueAsUlong(Index, Dpi, &Buffer->Value);
         *OutSize = sizeof(ULONG);
         return TRUE;
     }
@@ -2644,6 +2777,8 @@ W32kSystemParametersLocked(
         }
         if (Action == SPI_SETBORDER)
             Value = min(max(Value, W32K_MIN_BORDER), W32K_MAX_BORDER);
+        if (W32kSpiValues[Index].Kind == W32kSpiTwips)
+            return W32kSetPixels((W32K_SPI_INDEX)Index, Value, Dpi, Flags);
         return W32kSetValue(Index, Value, Flags);
     }
 
@@ -3269,8 +3404,14 @@ NtUserSystemParametersInfo(
     _Inout_opt_ PVOID Buffer,
     _In_ UINT Flags)
 {
+    ULONG Dpi;
+
     PAGED_CODE();
-    return W32kSystemParametersInfo(Action, Param, Buffer, Flags, W32kGetSystemDpi());
+
+    W32kEnterUserShared();
+    Dpi = W32kSpiVirtualDpi() != 0 ? W32K_DEFAULT_DPI : W32kGetSystemDpi();
+    W32kLeaveUser();
+    return W32kSystemParametersInfo(Action, Param, Buffer, Flags, Dpi);
 }
 
 VOID
@@ -3379,7 +3520,7 @@ W32kGetSystemParameterLocked(
     Index = W32kFindValue(Action, FALSE);
     if (Index == MAXULONG)
         return 0;
-    W32kGetValueAsUlong(Index, &Value);
+    W32kGetValueAsUlong(Index, W32kGetSystemDpi(), &Value);
     return Value;
 }
 

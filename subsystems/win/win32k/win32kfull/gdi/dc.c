@@ -1870,6 +1870,8 @@ NtGdiGetDCPoint(
         case 2:
             Value.x = Dc->Origin.x + Dc->ScreenOffset.x;
             Value.y = Dc->Origin.y + Dc->ScreenOffset.y;
+            if (Dc->FrameDpi != 0)
+                W32kDpiPointToLogical(&Value, Dc->FrameDpi);
             break;
         case 3:
             Value.x = Attr.ViewportExtent.cx;
@@ -3274,6 +3276,51 @@ W32kDcGetDeviceCaps(
     return Result;
 }
 
+VOID
+W32kSetDcFrameDpi(
+    _In_ HDC Handle,
+    _In_ ULONG Dpi)
+{
+    PW32K_DC Dc = W32kLockDc(Handle);
+
+    PAGED_CODE();
+
+    if (Dc == NULL)
+        return;
+    Dc->FrameDpi = Dpi;
+    W32kUnlockDc(Dc);
+}
+
+/* Adds a scale to a DC in the units of its surface */
+BOOLEAN
+W32kScaleDc(
+    _In_ HDC Handle,
+    _In_ ULONG FromDpi,
+    _In_ ULONG ToDpi)
+{
+    W32K_DC_ATTR Attr;
+    PW32K_DC Dc;
+    BOOLEAN Read;
+
+    PAGED_CODE();
+    ASSERT(FromDpi != 0 && FromDpi <= MAXLONG);
+    ASSERT(ToDpi != 0 && ToDpi <= MAXLONG);
+
+    Dc = W32kLockDc(Handle);
+    if (Dc == NULL)
+        return FALSE;
+    Read = W32kDcReadAttr(Dc, &Attr) && Attr.MapMode == MM_TEXT;
+    if (Read)
+    {
+        Attr.MapMode = MM_ANISOTROPIC;
+        Attr.WindowExtent.cx = Attr.WindowExtent.cy = (LONG)FromDpi;
+        Attr.ViewportExtent.cx = Attr.ViewportExtent.cy = (LONG)ToDpi;
+        W32kDcWriteAttr(Dc, &Attr);
+    }
+    W32kUnlockDc(Dc);
+    return Read;
+}
+
 INT
 APIENTRY
 NtGdiGetDeviceCaps(
@@ -3282,16 +3329,23 @@ NtGdiGetDeviceCaps(
 {
     PW32K_DC Dc;
     BOOLEAN Unaware = FALSE;
+    ULONG VirtualDpi;
     INT Result;
 
-    if (Index == LOGPIXELSX || Index == LOGPIXELSY)
+    if (Index == LOGPIXELSX || Index == LOGPIXELSY || Index == HORZRES || Index == VERTRES)
         Unaware = W32kCurrentThreadDpiUnaware();
     Dc = W32kLockDc(Handle);
     if (Dc == NULL)
         return 0;
     Result = W32kDcGetDeviceCaps(Dc, Index);
     if (Unaware && W32kDcGetDeviceCaps(Dc, TECHNOLOGY) == DT_RASDISPLAY)
-        Result = USER_DEFAULT_SCREEN_DPI;
+    {
+        /* DESKTOPHORZRES and DESKTOPVERTRES tell every program the pixels of the display */
+        if (Index == LOGPIXELSX || Index == LOGPIXELSY)
+            Result = USER_DEFAULT_SCREEN_DPI;
+        else if ((VirtualDpi = W32kGetVirtualDpi()) != 0)
+            Result = W32kDpiToLogical(Result, VirtualDpi);
+    }
     W32kUnlockDc(Dc);
     return Result;
 }

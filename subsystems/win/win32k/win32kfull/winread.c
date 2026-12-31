@@ -7,6 +7,7 @@
 
 #include "gdi/draw.h"
 #include "composep.h"
+#include "dpivirt.h"
 
 /* A program that goes on reading an opaque frame gets it from the kept picture while other things change */
 #define W32K_PICTURE_KEEP_TIME (1000 * 10000ULL)
@@ -235,6 +236,9 @@ W32kIsPictureReadable(
     if (TopLevel->Redirection == NULL || (TopLevel->Style & (WS_CHILD | WS_MINIMIZE)))
         return FALSE;
     if (!W32kIsComposedTopLevel(TopLevel) || !W32kIsWindowShown(TopLevel) || W32kCompositionHeld(TopLevel->Parent))
+        return FALSE;
+    /* TODO: what a program renders with the GPU into a window that the compositor stretches */
+    if (W32kWindowVirtualDpi(TopLevel) != 0)
         return FALSE;
     /* FIXME: a window excluded from capture is copied from its own bitmap */
     return TopLevel->DisplayAffinity == WDA_NONE;

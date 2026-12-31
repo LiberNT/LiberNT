@@ -6,6 +6,7 @@
  */
 
 #include "userp.h"
+#include "dpivirt.h"
 #include "composep.h"
 #include "arrange.h"
 #include "placement.h"
@@ -1010,17 +1011,19 @@ W32kIsButtonClass(
 /* The default place and size are chosen in the view of the calling thread */
 static
 VOID
-W32kFixCreateCoordinates(
+W32kChooseCreateCoordinates(
     _In_ PW32K_THREAD W32Thread,
     _In_opt_ PW32K_WINDOW Owner,
     _Inout_ CREATESTRUCTW *Create,
-    _Inout_ PINT ShowCommand)
+    _Inout_ PINT ShowCommand,
+    _In_ ULONG VirtualDpi)
 {
     static const RECT Origin = { 0, 0, 1, 1 };
     PW32K_FULL_PROCESS FullProcess;
     RECT Monitor;
     RECT Work;
     ULONG Startup;
+    LONG Step;
     BOOLEAN DefaultPlace;
     LONG Offset;
 
@@ -1042,6 +1045,14 @@ W32kFixCreateCoordinates(
         return;
 
     W32kGetMonitorRectsLocked(Owner != NULL ? &Owner->WindowRect : &Origin, MONITOR_DEFAULTTOPRIMARY, &Monitor, &Work);
+    Step = W32kGetSystemMetric(SM_CYSIZE) + W32kGetSystemMetric(SM_CYFRAME);
+    if (VirtualDpi != 0)
+    {
+        W32kDpiRectToLogical(&Monitor, VirtualDpi);
+        W32kDpiRectToLogical(&Work, VirtualDpi);
+        Step = W32kGetSystemMetricForDpi(SM_CYSIZE, W32K_DEFAULT_DPI) +
+               W32kGetSystemMetricForDpi(SM_CYFRAME, W32K_DEFAULT_DPI);
+    }
     FullProcess = W32kFullProcess(W32Thread->Process);
     Startup = 0;
     /* The startup position and size serve the first overlapped window that asks for the default */
@@ -1059,7 +1070,7 @@ W32kFixCreateCoordinates(
         else
         {
             Offset = W32kNextCascadeOffset(Owner != NULL ? &Owner->WindowRect : &Origin, MONITOR_DEFAULTTOPRIMARY,
-                                           W32kGetSystemMetric(SM_CYSIZE) + W32kGetSystemMetric(SM_CYFRAME));
+                                           Step, VirtualDpi);
             Create->x = Monitor.left + Offset;
             Create->y = Monitor.top + Offset;
         }
@@ -1094,6 +1105,22 @@ W32kFixCreateCoordinates(
 }
 
 static
+VOID
+W32kFixCreateCoordinates(
+    _In_ PW32K_THREAD W32Thread,
+    _In_ PW32K_WINDOW Parent,
+    _In_opt_ PW32K_WINDOW Owner,
+    _Inout_ CREATESTRUCTW *Create,
+    _Inout_ PINT ShowCommand)
+{
+    ULONG Dpi = W32kCallerVirtualDpi();
+
+    W32kChooseCreateCoordinates(W32Thread, Owner, Create, ShowCommand, Dpi);
+    if (Dpi != 0)
+        W32kDpiCreateToPhysical(Parent, Create, Dpi);
+}
+
+static
 NTSTATUS
 W32kClassNameForCreate(
     _In_ PW32K_CLASS Class,
@@ -1121,7 +1148,9 @@ W32kCbtCreateAllowed(
     _Inout_ PW32K_WINDOW Window,
     _Inout_ CREATESTRUCTW *Create)
 {
+    ULONG Dpi = W32kWindowVirtualDpi(Window);
     W32K_POOL_LOCK BufferLock;
+    CREATESTRUCTW Given;
     CREATESTRUCTW Reply;
     SIZE_T ReplySize;
     SIZE_T Packed;
@@ -1132,7 +1161,10 @@ W32kCbtCreateAllowed(
 
     if (!W32kIsHooked(WH_CBT))
         return TRUE;
-    Packed = W32kPackedSize(WM_CREATE, 0, (LPARAM)Create, &ReplySize);
+    Given = *Create;
+    if (Dpi != 0)
+        W32kDpiCreateToLogical(Window->Parent, &Given, Dpi);
+    Packed = W32kPackedSize(WM_CREATE, 0, (LPARAM)&Given, &ReplySize);
     ASSERT(Packed >= sizeof(*Create));
     Buffer = ExAllocatePoolZero(PagedPool, Packed, W32K_TAG_HOOK);
     if (Buffer == NULL)
@@ -1140,14 +1172,19 @@ W32kCbtCreateAllowed(
         W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return FALSE;
     }
-    W32kPack(Buffer, Packed, WM_CREATE, 0, (LPARAM)Create);
+    W32kPack(Buffer, Packed, WM_CREATE, 0, (LPARAM)&Given);
     W32kPushPoolLock(Buffer, W32K_TAG_HOOK, &BufferLock);
-    Reply = *Create;
+    Reply = Given;
     Result = W32kCallHooks(WH_CBT, HCBT_CREATEWND, (WPARAM)W32kWindowHandle(Window), 0, Buffer, (ULONG)Packed, &Reply,
                            sizeof(Reply));
     W32kPopAndFreePoolLock(&BufferLock);
     if (Result != 0 || (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
         return FALSE;
+    /* A place the hook left alone keeps its exact pixels */
+    if (Reply.x == Given.x && Reply.y == Given.y && Reply.cx == Given.cx && Reply.cy == Given.cy)
+        return TRUE;
+    if (Dpi != 0)
+        W32kDpiCreateToPhysical(Window->Parent, &Reply, Dpi);
     Create->x = Reply.x;
     Create->y = Reply.y;
     Create->cx = Reply.cx;
@@ -1396,7 +1433,7 @@ W32kCreateWindowLocked(
         return NULL;
     }
 
-    W32kFixCreateCoordinates(W32Thread, Owner, Create, &Context->ShowCommand);
+    W32kFixCreateCoordinates(W32Thread, Parent, Owner, Create, &Context->ShowCommand);
     Create->dwExStyle = W32kFixExStyle(Create->style, Create->dwExStyle);
 
     Window = W32kAllocateWindow(W32Thread, W32Thread->Desktop, Class, Ansi);

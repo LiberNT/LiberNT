@@ -67,6 +67,12 @@ W32kClientOwnWindowParams(
     View = W32kClientWindowView(Window);
     if (View == NULL || (View->Flags & (W32K_WINDOW_SERVER_PROC | W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE)))
         return FALSE;
+    /* The kernel converts the coordinates between a thread and a window of another scale */
+    if (ReadULongNoFence(&System->VirtualDpi) != 0 && (W32kClientVirtualDpi() != 0) !=
+        (NTUSER_DPI_CONTEXT_GET_AWARENESS(View->DpiContext) == DPI_AWARENESS_UNAWARE))
+    {
+        return FALSE;
+    }
     if (Mapping == WMCHAR_MAP_SENDMESSAGE &&
         (Message > W32K_WM_MAXIMUM || ReadAcquire(&System->WindowProcHooks) != 0))
     {

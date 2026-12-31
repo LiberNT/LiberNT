@@ -20,6 +20,7 @@
  */
 
 #include "userp.h"
+#include "dpivirt.h"
 #include "gdi/gdip.h"
 
 #define W32K_SCROLL_MIN_RECT 4
@@ -75,6 +76,10 @@ UINT
 W32kScrollDpi(
     _In_ PW32K_WINDOW Window)
 {
+    ULONG VirtualDpi = W32kWindowVirtualDpi(Window);
+
+    if (VirtualDpi != 0)
+        return VirtualDpi;
     if (Window->View != NULL && Window->View->Dpi != 0)
         return Window->View->Dpi;
     return USER_DEFAULT_SCREEN_DPI;
@@ -251,9 +256,10 @@ W32kShowScrollBarLocked(
 /* A theme without scroll arrows gives the whole bar to the track */
 static
 INT
-W32kScrollArrowSize(VOID)
+W32kScrollArrowSize(
+    _In_ PW32K_WINDOW Window)
 {
-    return W32kLntScrollMetrics()->bNoArrows ? 0 : W32kGetSystemMetric(SM_CXVSCROLL);
+    return W32kLntScrollMetrics()->bNoArrows ? 0 : W32kWindowMetric(Window, SM_CXVSCROLL);
 }
 
 /* The extent of a range wraps at 32 bits and counts the distance of its ends in either direction */
@@ -298,7 +304,7 @@ W32kScrollThumbSize(
     }
     else
     {
-        Size = W32kGetSystemMetric(SM_CXVSCROLL);
+        Size = W32kWindowMetric(Window, SM_CXVSCROLL);
     }
     return max(Size, MinThumb);
 }
@@ -334,7 +340,7 @@ W32kGetScrollBarRect(
 {
     PW32K_SCROLL_INFO Info;
     BOOLEAN Vertical;
-    INT Arrow = W32kScrollArrowSize();
+    INT Arrow = W32kScrollArrowSize(Window);
     INT Pixels;
     INT Max;
 
@@ -352,7 +358,7 @@ W32kGetScrollBarRect(
         case SB_HORZ:
             W32kClientInWindow(Window, Rect);
             Rect->top = Rect->bottom;
-            Rect->bottom += W32kGetSystemMetric(SM_CYHSCROLL);
+            Rect->bottom += W32kWindowMetric(Window, SM_CYHSCROLL);
             Vertical = FALSE;
             break;
 
@@ -361,12 +367,12 @@ W32kGetScrollBarRect(
             if (Window->ExStyle & WS_EX_LEFTSCROLLBAR)
             {
                 Rect->right = Rect->left;
-                Rect->left -= W32kGetSystemMetric(SM_CXVSCROLL);
+                Rect->left -= W32kWindowMetric(Window, SM_CXVSCROLL);
             }
             else
             {
                 Rect->left = Rect->right;
-                Rect->right += W32kGetSystemMetric(SM_CXVSCROLL);
+                Rect->right += W32kWindowMetric(Window, SM_CXVSCROLL);
             }
             Vertical = TRUE;
             break;
@@ -467,6 +473,8 @@ W32kDrawScrollBar(
     PW32K_SCROLL_TRACK Track;
     PW32K_SCROLL_INFO Info;
     RECT Clip;
+    ULONG Dpi;
+    INT Level = 0;
     INT MaxSize;
     INT Position;
 
@@ -517,7 +525,11 @@ W32kDrawScrollBar(
     Params.Tracking = Track->Info;
     Params.Arrows = Arrows;
     Params.Interior = Interior;
+    Dpi = Bar == SB_CTL ? W32kWindowVirtualDpi(Window) : 0;
+    if (Dpi != 0)
+        Level = W32kDpiBeginScale(Dc, Dpi, W32K_DEFAULT_DPI);
     W32kCallClient(W32kCallbackDrawScrollBar, &Params, sizeof(Params), NULL, NULL);
+    W32kDpiEndScale(Dc, Level);
 
     if ((Bar == SB_HORZ || Bar == SB_VERT) && W32kWindowAlive(Window) &&
         W32kGetAppClipBox(Dc, &Clip, NULL) != ERROR &&
@@ -655,7 +667,7 @@ W32kGetThumbValue(
     _In_ INT Position)
 {
     PW32K_SCROLL_INFO Info;
-    INT Arrow = W32kScrollArrowSize();
+    INT Arrow = W32kScrollArrowSize(Window);
     INT ThumbSize;
     INT Pixels;
     INT Range;
@@ -1523,8 +1535,8 @@ W32kCreateScrollBar(
     _In_ const CREATESTRUCTW *Create)
 {
     PW32K_SCROLL_BAR_DATA Data;
-    INT Width = W32kGetSystemMetric(SM_CXVSCROLL) + 1;
-    INT Height = W32kGetSystemMetric(SM_CYHSCROLL) + 1;
+    INT Width = W32kWindowMetric(Window, SM_CXVSCROLL) + 1;
+    INT Height = W32kWindowMetric(Window, SM_CYHSCROLL) + 1;
     UINT Flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW;
 
     if (Window->View == NULL ||
@@ -1614,11 +1626,21 @@ W32kScrollBarFocus(
     INT ThumbSize;
     INT ThumbPosition;
     BOOLEAN Vertical;
+    ULONG Dpi;
     RECT Rect;
 
     Vertical = W32kGetScrollBarRect(Window, SB_CTL, &Rect, &ArrowSize, &ThumbSize, &ThumbPosition);
+    Dpi = W32kWindowVirtualDpi(Window);
     if (Set)
     {
+        /* The caret is in the pixels of the window */
+        if (Dpi != 0)
+        {
+            Rect.right = W32kDpiToLogical(Rect.right, Dpi);
+            Rect.bottom = W32kDpiToLogical(Rect.bottom, Dpi);
+            ThumbSize = W32kDpiToLogical(ThumbSize, Dpi);
+            ThumbPosition = W32kDpiToLogical(ThumbPosition, Dpi);
+        }
         if (!Vertical)
         {
             NtUserCreateCaret(Handle, W32K_SCROLL_GRAY_CARET, ThumbSize - 2, Rect.bottom - Rect.top - 2);
@@ -2003,6 +2025,7 @@ NtUserGetScrollBarInfo(
     PW32K_WINDOW Window;
     SCROLLBARINFO Info;
     NTSTATUS Status;
+    ULONG Dpi;
     BOOL Result;
 
     PAGED_CODE();
@@ -2029,6 +2052,14 @@ NtUserGetScrollBarInfo(
     else
         Result = W32kGetScrollBarInfoLocked(Window, Id, &Info);
     W32kThreadUnlock(&Lock);
+    Dpi = W32kCallerVirtualDpi();
+    if (Result && Dpi != 0)
+    {
+        W32kDpiRectToLogical(&Info.rcScrollBar, Dpi);
+        Info.dxyLineButton = W32kDpiToLogical(Info.dxyLineButton, Dpi);
+        Info.xyThumbTop = W32kDpiToLogical(Info.xyThumbTop, Dpi);
+        Info.xyThumbBottom = W32kDpiToLogical(Info.xyThumbBottom, Dpi);
+    }
     W32kLeaveUser();
 
     if (!Result)

@@ -19,4 +19,7 @@ ULONG_PTR W32kClientGetControlData(HWND Window, ULONG Index);
 ULONG_PTR W32kClientSetControlData(HWND Window, ULONG Index, ULONG_PTR Value);
 ULONG_PTR W32kClientCallHwnd(HWND Window, DWORD Code, PBOOL Handled);
 ULONG_PTR W32kClientCallHwndParam(HWND Window, DWORD_PTR Parameter, DWORD Code, PBOOL Handled);
+ULONG W32kClientProcessDpiContext(VOID);
+VOID W32kClientProcessDpiChanged(VOID);
+ULONG W32kClientVirtualDpi(VOID);
 ULONG W32kClientMonitorFromRect(const RECT *Rect, DWORD Flags);

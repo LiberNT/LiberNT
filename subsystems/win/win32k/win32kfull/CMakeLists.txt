@@ -99,6 +99,7 @@ add_library(win32kfull MODULE
     winevent.c
     shellwnd.c
     dpi.c
+    dpivirt.c
     imc.c
     iam.c
     imehotkey.c

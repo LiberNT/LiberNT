@@ -21,6 +21,7 @@
  */
 
 #include "userp.h"
+#include "dpivirt.h"
 #include "placement.h"
 
 #define W32K_DPI_AWARENESS(Context) ((Context) & 0x0F)
@@ -721,11 +722,13 @@ static
 BOOL
 W32kMapDpiPoint(
     _In_ HWND Handle,
-    _Inout_ POINT *UserPoint)
+    _Inout_ POINT *UserPoint,
+    _In_ BOOLEAN ToLogical)
 {
     PW32K_WINDOW Window;
     POINT Point;
     RECT Rect;
+    ULONG Dpi;
 
     PAGED_CODE();
 
@@ -750,12 +753,19 @@ W32kMapDpiPoint(
         return FALSE;
     }
     Rect = Window->WindowRect;
+    Dpi = W32kWindowVirtualDpi(Window);
     W32kLeaveUser();
 
+    if (Dpi != 0 && !ToLogical)
+        W32kDpiRectToLogical(&Rect, Dpi);
     if (Point.x < Rect.left || Point.y < Rect.top || Point.x > Rect.right || Point.y > Rect.bottom)
         return FALSE;
 
-    /* TODO: scale between the DPI of the window and that of its monitor; every window runs at its monitor's DPI so far */
+    if (Dpi != 0 && ToLogical)
+        W32kDpiPointToLogical(&Point, Dpi);
+    else if (Dpi != 0)
+        W32kDpiPointToPhysical(&Point, Dpi);
+    /* TODO: a window of a system-aware thread on a monitor with another DPI is not scaled yet */
     _SEH2_TRY
     {
         ProbeForWrite(UserPoint, sizeof(*UserPoint), sizeof(LONG));
@@ -776,7 +786,7 @@ NtUserLogicalToPerMonitorDPIPhysicalPoint(
     _In_ HWND Window,
     _Inout_ POINT *Point)
 {
-    return W32kMapDpiPoint(Window, Point);
+    return W32kMapDpiPoint(Window, Point, FALSE);
 }
 
 BOOL
@@ -785,7 +795,7 @@ NtUserPerMonitorDPIPhysicalToLogicalPoint(
     _In_ HWND Window,
     _Inout_ POINT *Point)
 {
-    return W32kMapDpiPoint(Window, Point);
+    return W32kMapDpiPoint(Window, Point, TRUE);
 }
 
 /* FIXME: the arguments stand in until measured: the window and the point, as the per-monitor conversions take them */
@@ -795,7 +805,7 @@ NtUserLogicalToPhysicalDpiPointForWindow(
     _In_ HWND Window,
     _Inout_ POINT *Point)
 {
-    return W32kMapDpiPoint(Window, Point);
+    return W32kMapDpiPoint(Window, Point, FALSE);
 }
 
 /* FIXME: the arguments stand in until measured: the window and the point, as the per-monitor conversions take them */
@@ -805,7 +815,7 @@ NtUserPhysicalToLogicalDpiPointForWindow(
     _In_ HWND Window,
     _Inout_ POINT *Point)
 {
-    return W32kMapDpiPoint(Window, Point);
+    return W32kMapDpiPoint(Window, Point, TRUE);
 }
 
 /* Since Windows 8.1 the point keeps the caller's own coordinates; a window with no width or height still fails */
@@ -818,6 +828,7 @@ W32kCheckPointWindow(
     PW32K_WINDOW Window;
     POINT Point = {0, 0};
     RECT Rect;
+    ULONG Dpi;
 
     PAGED_CODE();
 
@@ -842,6 +853,9 @@ W32kCheckPointWindow(
         return FALSE;
     }
     Rect = Window->WindowRect;
+    Dpi = W32kCallerVirtualDpi();
+    if (Dpi != 0)
+        W32kDpiRectToLogical(&Rect, Dpi);
     W32kLeaveUser();
     return Point.x >= Rect.left && Point.x < Rect.right && Point.y >= Rect.top && Point.y < Rect.bottom;
 }

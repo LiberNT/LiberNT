@@ -6,6 +6,7 @@
  */
 
 #include "userp.h"
+#include "dpivirt.h"
 #include <stdlib.h>
 
 #define W32K_NC_MESSAGE_DELTA (WM_LBUTTONDOWN - WM_NCLBUTTONDOWN)
@@ -1153,6 +1154,9 @@ NtUserSetCursorPos(
     _In_ INT X,
     _In_ INT Y)
 {
+    POINT Point;
+    ULONG Dpi;
+
     PAGED_CODE();
 
     W32kEnterUserExclusive();
@@ -1169,7 +1173,12 @@ NtUserSetCursorPos(
         W32kSetLastError(ERROR_ACCESS_DENIED);
         return FALSE;
     }
-    W32kSetCursorPosLocked(X, Y);
+    Point.x = X;
+    Point.y = Y;
+    Dpi = W32kCallerVirtualDpi();
+    if (Dpi != 0)
+        W32kDpiPointToPhysical(&Point, Dpi);
+    W32kSetCursorPosLocked(Point.x, Point.y);
     W32kLeaveUser();
     return TRUE;
 }
@@ -1181,6 +1190,7 @@ NtUserGetMessagePos(VOID)
     PW32K_THREAD W32Thread;
     PW32K_QUEUE Queue;
     DWORD Position = 0;
+    ULONG Dpi;
 
     PAGED_CODE();
 
@@ -1189,6 +1199,9 @@ NtUserGetMessagePos(VOID)
     Queue = (W32Thread != NULL) ? W32kThreadQueue(W32Thread) : NULL;
     if (Queue != NULL)
         Position = Queue->MessagePos;
+    Dpi = W32kCallerVirtualDpi();
+    if (Dpi != 0)
+        Position = MAKELONG(W32kDpiToLogical((SHORT)LOWORD(Position), Dpi), W32kDpiToLogical((SHORT)HIWORD(Position), Dpi));
     W32kLeaveUser();
     return Position;
 }

@@ -6,6 +6,7 @@
  */
 
 #include "gdi/gdip.h"
+#include "dpivirt.h"
 
 #define W32K_TAG_DCE 'oK3W'
 
@@ -269,6 +270,68 @@ W32kDceRedirection(
     return Surface;
 }
 
+/* The system DPI when the DC draws into the part of the picture that is kept at 96 DPI: everything but the frame of the
+ * top-level window */
+static
+ULONG
+W32kFrameVirtualDpi(
+    _In_ PW32K_WINDOW Window)
+{
+    PW32K_WINDOW TopLevel = W32kRedirectionTopLevel(Window);
+
+    if (TopLevel == NULL || (Window == TopLevel && !(TopLevel->Flags & W32K_WINDOW_LAYERED_DRAWN)))
+        return 0;
+    return W32kWindowVirtualDpi(TopLevel);
+}
+
+static
+ULONG
+W32kDceVirtualDpi(
+    _In_ PW32K_DCE Dce)
+{
+    PW32K_WINDOW TopLevel = W32kRedirectionTopLevel(Dce->Window);
+
+    ASSERT(TopLevel != NULL);
+    return (Dce->Flags & DCX_WINDOW) ? W32kFrameVirtualDpi(Dce->Window) : W32kWindowVirtualDpi(TopLevel);
+}
+
+/* From screen pixels to the picture of the window; the offset gives the logical screen position back */
+static
+VOID
+W32kMapDceToContent(
+    _In_ PW32K_WINDOW TopLevel,
+    _In_ ULONG Dpi,
+    _Inout_ PW32K_RGN Region,
+    _Inout_ PRECT Device,
+    _Out_ PPOINT ScreenOffset)
+{
+    POINT Physical;
+    POINT Offset;
+    RECT Area;
+    SIZE Size;
+
+    W32kDpiContentArea(TopLevel, &TopLevel->WindowRect, &TopLevel->ClientRect, &Area, &Size);
+    Physical.x = Area.left;
+    Physical.y = Area.top;
+    Offset.x = Area.left - TopLevel->WindowRect.left;
+    Offset.y = Area.top - TopLevel->WindowRect.top;
+    ScreenOffset->x = W32kDpiToLogical(Area.left, Dpi) - Offset.x;
+    ScreenOffset->y = W32kDpiToLogical(Area.top, Dpi) - Offset.y;
+
+    W32kRgnOffset(Region, -Physical.x, -Physical.y);
+    if (!W32kDpiConvertRegion(Region, Physical, Dpi, TRUE))
+        W32kRgnSetRect(Region, 0, 0, 0, 0);
+    W32kRgnOffset(Region, Offset.x, Offset.y);
+    Area.left = Offset.x;
+    Area.top = Offset.y;
+    Area.right = Offset.x + max(Size.cx, 0);
+    Area.bottom = Offset.y + max(Size.cy, 0);
+    if (!W32kRgnCombineRect(Region, Region, &Area, RGN_AND))
+        W32kRgnSetRect(Region, 0, 0, 0, 0);
+    W32kDpiRectToLogical(Device, Dpi);
+    W32kOffsetRect(Device, -ScreenOffset->x, -ScreenOffset->y);
+}
+
 static
 VOID
 W32kUpdateDceVisibleRegion(
@@ -280,6 +343,7 @@ W32kUpdateDceVisibleRegion(
     RECT Device;
     POINT Origin;
     BOOLEAN Valid;
+    ULONG Dpi;
 
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
@@ -308,6 +372,10 @@ W32kUpdateDceVisibleRegion(
     {
         Origin.x = 0;
         Origin.y = 0;
+    }
+    else if ((Dpi = W32kDceVirtualDpi(Dce)) != 0)
+    {
+        W32kMapDceToContent(W32kRedirectionTopLevel(Dce->Window), Dpi, &Region, &Device, &Origin);
     }
     else
     {
@@ -655,8 +723,9 @@ W32kSetDceClip(
     return TRUE;
 }
 
+static
 HDC
-W32kGetDcEx(
+W32kOpenWindowDc(
     _In_ PW32K_WINDOW Window,
     _In_opt_ HRGN ClipRegion,
     _In_ ULONG Flags)
@@ -715,6 +784,21 @@ W32kGetDcEx(
     Dce->Flags = (Dce->Flags & ~W32K_DCX_USER_FLAGS) | (Flags & W32K_DCX_USER_FLAGS);
     W32kUpdateDceVisibleRegion(Dce);
     return Dce->Handle;
+}
+
+/* The window manager draws every frame in the pixels of the display, also where the picture is kept at 96 DPI */
+HDC
+W32kGetDcEx(
+    _In_ PW32K_WINDOW Window,
+    _In_opt_ HRGN ClipRegion,
+    _In_ ULONG Flags)
+{
+    HDC Handle = W32kOpenWindowDc(Window, ClipRegion, Flags);
+    ULONG Dpi;
+
+    if (Handle != NULL && (Flags & DCX_WINDOW) && (Dpi = W32kFrameVirtualDpi(Window)) != 0)
+        W32kScaleDc(Handle, Dpi, W32K_DEFAULT_DPI);
+    return Handle;
 }
 
 VOID
@@ -844,6 +928,33 @@ W32kDcWindow(
     return W32kGetDesktopWindow(W32Thread->Desktop);
 }
 
+/* The DC keeps the converted region in place of the one of the program */
+static
+HRGN
+W32kPhysicalClipRegion(
+    _In_ HRGN Handle,
+    _In_ ULONG Dpi)
+{
+    static const POINT Origin = { 0, 0 };
+    HRGN Result = NULL;
+    W32K_RGN Region;
+
+    if (!W32kCaptureRegion(Handle, &Region))
+        return Handle;
+    if (W32kDpiConvertRegion(&Region, Origin, Dpi, FALSE))
+        Result = NtGdiCreateRectRgn(0, 0, 0, 0);
+    if (Result != NULL && !W32kStoreRegion(Result, &Region))
+    {
+        NtGdiDeleteObjectApp(Result);
+        Result = NULL;
+    }
+    W32kRgnFree(&Region);
+    if (Result == NULL)
+        return Handle;
+    NtGdiDeleteObjectApp(Handle);
+    return Result;
+}
+
 HDC
 NTAPI
 NtUserGetDCEx(
@@ -852,7 +963,9 @@ NtUserGetDCEx(
     _In_ ULONG Flags)
 {
     PW32K_WINDOW Window;
+    HRGN Region = (HRGN)ClipRegion;
     HDC Result;
+    ULONG Dpi;
 
     PAGED_CODE();
 
@@ -864,7 +977,21 @@ NtUserGetDCEx(
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return NULL;
     }
-    Result = W32kGetDcEx(Window, (HRGN)ClipRegion, Flags);
+    Dpi = W32kCallerVirtualDpi();
+    if (Dpi != 0 && Region != NULL && (Flags & W32K_DCX_REGION_FLAGS))
+        Region = W32kPhysicalClipRegion(Region, Dpi);
+    Result = W32kOpenWindowDc(Window, Region, Flags);
+    /* The program draws the frame of its window in logical pixels too */
+    Dpi = W32kWindowVirtualDpi(Window);
+    if (!(Flags & DCX_WINDOW) || Window != W32kRedirectionTopLevel(Window) ||
+        (Window->Flags & W32K_WINDOW_LAYERED_DRAWN))
+    {
+        Dpi = 0;
+    }
+    if (Result != NULL)
+        W32kSetDcFrameDpi(Result, Dpi);
+    if (Result != NULL && Dpi != 0)
+        W32kScaleDc(Result, W32K_DEFAULT_DPI, Dpi);
     W32kLeaveUser();
     return Result;
 }

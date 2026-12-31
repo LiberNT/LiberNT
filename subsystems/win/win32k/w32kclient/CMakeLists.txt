@@ -1,6 +1,7 @@
 
 add_library(w32kclient STATIC
     d3dkmt.c
+    dpi.c
     userview.c
     w32kclient.c)
 

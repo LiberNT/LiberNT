@@ -6,6 +6,7 @@
  */
 
 #include "userp.h"
+#include "dpivirt.h"
 #include <dde.h>
 
 #define W32K_HWND_BROADCAST ((HWND)(ULONG_PTR)0xFFFF)
@@ -72,6 +73,8 @@ typedef struct _W32K_SEND_REQUEST
     BOOLEAN Ansi;
     BOOLEAN KernelLParam;
     BOOLEAN FollowDpi;
+    /* The message is one of the calling thread, whose coordinates are those of its own view of the screen */
+    BOOLEAN FromCaller;
     ULONG Flags;
     ULONG Timeout;
     ULONG Mapping;
@@ -200,13 +203,19 @@ W32kPublishMessageState(
     _In_ PW32K_QUEUE Queue)
 {
     PW32K_THREAD_INFO Info = W32kCurrentThreadInfo();
+    ULONG Position = Queue->MessagePos;
+    ULONG Dpi;
 
     if (Info == NULL)
         return;
+    Dpi = W32kCallerVirtualDpi();
+    if (Dpi != 0)
+        Position = MAKELONG((WORD)W32kDpiToLogical((SHORT)LOWORD(Position), Dpi),
+                            (WORD)W32kDpiToLogical((SHORT)HIWORD(Position), Dpi));
     _SEH2_TRY
     {
         Info->MessageTime = Queue->MessageTime;
-        Info->MessagePos = Queue->MessagePos;
+        Info->MessagePos = Position;
         Info->MessageExtra = (ULONGLONG)Queue->MessageExtra;
         Info->MessageSourceDeviceType = Queue->MessageSource.deviceType;
         Info->MessageSourceOriginId = Queue->MessageSource.originId;
@@ -228,17 +237,40 @@ W32kCallSentWindowProc(
     _In_ BOOLEAN Ansi,
     _In_ BOOLEAN KernelLParam,
     _In_ ULONG Mapping,
-    _In_ BOOLEAN OtherThread)
+    _In_ BOOLEAN OtherThread,
+    _In_ ULONG VirtualDpi)
 {
-    LRESULT Result;
+    PW32K_DPI_MESSAGE Convert = NULL;
+    W32K_POOL_LOCK ConvertLock;
+    LRESULT Result = 0;
 
     ASSERT(W32kIsUserLockedExclusive());
 
+    if (VirtualDpi != 0)
+    {
+        W32kDpiConvertMessageValue(Window, Message, &WParam, &LParam, VirtualDpi, TRUE);
+        if (KernelLParam && LParam != 0 && W32kDpiMessageHasRects(Message))
+        {
+            Convert = ExAllocatePoolWithTag(PagedPool, sizeof(*Convert), W32K_TAG_MESSAGE);
+            if (Convert == NULL)
+                return 0;
+            LParam = W32kDpiBeginMessage(Window, Message, WParam, (PVOID)LParam, Convert, VirtualDpi, TRUE);
+            W32kPushPoolLock(Convert, W32K_TAG_MESSAGE, &ConvertLock);
+        }
+    }
+
     W32kCallWndProcHooks(WH_CALLWNDPROC, Window, Message, WParam, LParam, KernelLParam, OtherThread, 0);
-    if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
-        return 0;
-    Result = W32kCallWindowProc(Window, Message, WParam, LParam, Ansi, KernelLParam, Mapping);
-    W32kCallWndProcHooks(WH_CALLWNDPROCRET, Window, Message, WParam, LParam, KernelLParam, OtherThread, Result);
+    if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
+    {
+        Result = W32kCallWindowProc(Window, Message, WParam, LParam, Ansi, KernelLParam, Mapping);
+        W32kCallWndProcHooks(WH_CALLWNDPROCRET, Window, Message, WParam, LParam, KernelLParam, OtherThread, Result);
+    }
+
+    if (Convert != NULL)
+    {
+        W32kDpiEndMessage(Convert);
+        W32kPopAndFreePoolLock(&ConvertLock);
+    }
     return Result;
 }
 
@@ -538,7 +570,7 @@ W32kDispatchOneSentMessage(
                 Result = W32kCallSentWindowProc(Window, Sent->Message, Sent->WParam,
                                                 Sent->Copy != NULL ? (LPARAM)Sent->Copy : Sent->LParam,
                                                 Sent->Copy != NULL ? FALSE : Sent->Ansi, Sent->Copy != NULL,
-                                                W32K_WMCHAR_MAP_RECVMESSAGE, TRUE);
+                                                W32K_WMCHAR_MAP_RECVMESSAGE, TRUE, W32kWindowVirtualDpi(Window));
             W32kThreadUnlock(&WindowLock);
         }
     }
@@ -829,6 +861,61 @@ W32kHasCalcSizePosition(
     return Readable;
 }
 
+/* The captured copy of a message in place: between the view of the calling thread and the pixels of the displays */
+static
+VOID
+W32kDpiConvertCopy(
+    _In_ PW32K_WINDOW Window,
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _Inout_ PVOID Copy,
+    _Out_ PW32K_DPI_MESSAGE Convert,
+    _In_ ULONG Dpi,
+    _In_ BOOLEAN ToLogical)
+{
+    NCCALCSIZE_PARAMS *Params = Copy;
+    WINDOWPOS *Position;
+
+    ASSERT(Copy != NULL);
+
+    W32kDpiBeginMessage(Window, Message, WParam, Copy, Convert, Dpi, ToLogical);
+    switch (Message)
+    {
+        case WM_WINDOWPOSCHANGING:
+        case WM_WINDOWPOSCHANGED:
+            *(WINDOWPOS *)Copy = Convert->Data.Position;
+            break;
+        case WM_GETMINMAXINFO:
+            *(MINMAXINFO *)Copy = Convert->Data.MinMax;
+            break;
+        case WM_SIZING:
+        case WM_MOVING:
+            *(RECT *)Copy = Convert->Data.Rect;
+            break;
+        case WM_NCCALCSIZE:
+            if (!WParam)
+            {
+                *(RECT *)Copy = Convert->Data.Rect;
+                break;
+            }
+            Position = Params->lppos;
+            *Params = Convert->Data.Calc.Params;
+            Params->lppos = Position;
+            *Position = Convert->Data.Calc.Position;
+            break;
+        case WM_NCCREATE:
+        case WM_CREATE:
+            *(CREATESTRUCTW *)Copy = Convert->Data.Create;
+            break;
+        case WM_GETTITLEBARINFOEX:
+            if (ToLogical)
+                W32kDpiConvertTitleBar(Copy, Dpi);
+            break;
+        default:
+            break;
+    }
+}
+
 static
 LRESULT
 W32kSendToOtherThread(
@@ -847,8 +934,13 @@ W32kSendToOtherThread(
     BOOLEAN Gone;
     LRESULT Result;
     NTSTATUS Status;
+    W32K_DPI_MESSAGE Convert;
+    ULONG CallerDpi = Request->FromCaller ? W32kCallerVirtualDpi() : 0;
 
     ASSERT(W32kIsUserLockedExclusive());
+
+    if (CallerDpi != 0)
+        W32kDpiConvertMessageValue(Window, Message, &WParam, &LParam, CallerDpi, FALSE);
 
     /* A thread may send before it has a queue of its own */
     if (Sender == NULL && W32kGetCurrentThread() != NULL && NT_SUCCESS(W32kEnsureThreadState(W32kGetCurrentThread())))
@@ -919,6 +1011,8 @@ W32kSendToOtherThread(
         ASSERT(!Request->KernelLParam);
         Sent->Copy = Copy;
         Sent->CopySize = CopySize;
+        if (CallerDpi != 0 && W32kDpiMessageHasRects(Message))
+            W32kDpiConvertCopy(Window, Message, WParam, Copy, &Convert, CallerDpi, FALSE);
     }
     else if (Request->KernelLParam && LParam != 0 && Message != WM_DISPLAYCHANGE)
     {
@@ -982,6 +1076,8 @@ W32kSendToOtherThread(
     if (Copy != NULL)
     {
         ASSERT(Sent->Copy == Copy);
+        if (CallerDpi != 0 && W32kDpiMessageHasRects(Message) && W32kWindowAlive(Window))
+            W32kDpiConvertCopy(Window, Message, WParam, Copy, &Convert, CallerDpi, TRUE);
         Result = W32kReturnMessage(Message, WParam, LParam, Request->Ansi,
                                    !Request->Ansi && Request->Mapping == W32K_WMCHAR_MAP_SENDMESSAGE, Sent->Copy,
                                    Sent->CopySize, Result);
@@ -1036,6 +1132,7 @@ W32kSendMessageRequest(
     PW32K_THREAD Current = W32kGetCurrentThread();
     LRESULT Result;
     W32K_SENT_MESSAGE Local;
+    ULONG VirtualDpi;
 
     ASSERT(W32kIsUserLockedExclusive());
 
@@ -1054,6 +1151,22 @@ W32kSendMessageRequest(
         return W32kSendToOtherThread(Window, Message, WParam, LParam, Request);
     }
 
+    /* FIXME: rectangles that a thread sends to a window of its own with the other scale arrive as they are */
+    VirtualDpi = W32kWindowVirtualDpi(Window);
+    if (Request->FromCaller && (W32kCallerVirtualDpi() != 0) == (VirtualDpi != 0))
+    {
+        VirtualDpi = 0;
+    }
+    else if (Request->FromCaller && VirtualDpi == 0)
+    {
+        W32kDpiConvertMessageValue(Window, Message, &WParam, &LParam, W32kCallerVirtualDpi(), FALSE);
+    }
+    else if (Request->FromCaller)
+    {
+        W32kDpiConvertMessageValue(Window, Message, &WParam, &LParam, VirtualDpi, TRUE);
+        VirtualDpi = 0;
+    }
+
     Request->Success = TRUE;
     if (Request->ClientParams != NULL && Window->ServerProc == NULL && Request->Kind == W32kSentSync &&
         !W32kIsHooked(WH_CALLWNDPROC) && !W32kIsHooked(WH_CALLWNDPROCRET))
@@ -1070,7 +1183,7 @@ W32kSendMessageRequest(
 
     W32kThreadLock(Window, &WindowLock);
     Result = W32kCallSentWindowProc(Window, Message, WParam, LParam, Request->KernelLParam ? FALSE : Request->Ansi,
-                                    Request->KernelLParam, Request->Mapping, FALSE);
+                                    Request->KernelLParam, Request->Mapping, FALSE, VirtualDpi);
     if (!Request->KernelLParam)
         W32kCheckReturnedNumber(Message, LParam);
     W32kThreadUnlock(&WindowLock);
@@ -2018,6 +2131,7 @@ W32kInputHookDiscards(
     PW32K_INPUT_QUEUE Input = Queue->Input;
     INT Code = (Flags & PM_REMOVE) ? HC_ACTION : HC_NOREMOVE;
     MOUSEHOOKSTRUCTEX Mouse;
+    ULONG Dpi;
     UINT Message = Entry->Message.message;
     LRESULT Result;
     LPARAM KeyParam;
@@ -2044,6 +2158,9 @@ W32kInputHookDiscards(
     {
         RtlZeroMemory(&Mouse, sizeof(Mouse));
         Mouse.pt = Entry->Message.pt;
+        Dpi = W32kCallerVirtualDpi();
+        if (Dpi != 0)
+            W32kDpiPointToLogical(&Mouse.pt, Dpi);
         Mouse.hwnd = Entry->Message.hwnd;
         Mouse.dwExtraInfo = (ULONG_PTR)Entry->ExtraInfo;
         if (Message >= WM_NCMOUSEMOVE && Message <= WM_NCXBUTTONDBLCLK)
@@ -2512,6 +2629,8 @@ W32kGetMessageLocked(
 {
     PW32K_QUEUE Queue;
     LARGE_INTEGER Timeout;
+    MSG Given;
+    MSG Seen;
     BOOLEAN Idle = FALSE;
     LONGLONG Delay;
     ULONG Arrivals;
@@ -2580,9 +2699,13 @@ W32kGetMessageLocked(
 
     if (W32kIsHooked(WH_GETMESSAGE))
     {
-        W32kCallHooks(WH_GETMESSAGE, HC_ACTION, Filter->Flags & PM_REMOVE, (LPARAM)Message, Message, sizeof(*Message),
-                      Message, sizeof(*Message));
+        Given = *Message;
+        W32kDpiConvertRetrievedMessage(&Given);
+        Seen = Given;
+        W32kCallHooks(WH_GETMESSAGE, HC_ACTION, Filter->Flags & PM_REMOVE, (LPARAM)&Seen, &Seen, sizeof(Seen), &Seen,
+                      sizeof(Seen));
         ASSERT(W32kThreadQueue(W32Thread) == Queue);
+        W32kDpiReturnRetrievedMessage(Message, &Given, &Seen);
     }
     W32kPublishMessageState(Queue);
     return 1;
@@ -2642,6 +2765,8 @@ NtUserPeekMessage(
     Filter.Flags = Flags;
     W32kEnterUserExclusive();
     Result = W32kGetMessageLocked(W32Thread, &Filter, FALSE, &Message);
+    if (Result > 0)
+        W32kDpiConvertRetrievedMessage(&Message);
     W32kLeaveUser();
     if (Result <= 0)
         return FALSE;
@@ -2684,6 +2809,8 @@ NtUserGetMessage(
     Filter.Flags = PM_REMOVE;
     W32kEnterUserExclusive();
     Result = W32kGetMessageLocked(W32Thread, &Filter, TRUE, &Message);
+    if (Result > 0)
+        W32kDpiConvertRetrievedMessage(&Message);
     W32kLeaveUser();
     if (Result < 0)
         return -1;
@@ -3055,6 +3182,7 @@ NtUserPostMessage(
     HWND *Handles;
     ULONG Count;
     ULONG Index;
+    ULONG Dpi;
     BOOLEAN Posted = FALSE;
 
     PAGED_CODE();
@@ -3107,6 +3235,9 @@ NtUserPostMessage(
             return FALSE;
         }
         Queue = W32kWindowQueue(Window);
+        Dpi = W32kCallerVirtualDpi();
+        if (Dpi != 0)
+            W32kDpiConvertMessageValue(Window, Message, &WParam, &LParam, Dpi, FALSE);
         if (Queue == NULL)
         {
             /* FIXME: posting to the desktop or message window drops the message */
@@ -3599,6 +3730,8 @@ W32kDispatchMessageLocked(
     W32K_THREAD_LOCK WindowLock;
     PW32K_WINDOW Window;
     LRESULT Result;
+    WPARAM WParam;
+    LPARAM LParam;
 
     ASSERT(W32kIsUserLockedExclusive());
 
@@ -3641,8 +3774,12 @@ W32kDispatchMessageLocked(
     }
     /* TODO: the menu scrolling system timer */
 
+    WParam = Message->wParam;
+    LParam = Message->lParam;
+    if (W32kWindowVirtualDpi(Window) != 0 && W32kCallerVirtualDpi() == 0)
+        W32kDpiConvertMessageValue(Window, Message->message, &WParam, &LParam, W32kWindowVirtualDpi(Window), TRUE);
     W32kThreadLock(Window, &WindowLock);
-    Result = W32kCallWindowProc(Window, Message->message, Message->wParam, Message->lParam, FALSE, FALSE,
+    Result = W32kCallWindowProc(Window, Message->message, WParam, LParam, FALSE, FALSE,
                                 W32K_WMCHAR_MAP_DISPATCHMESSAGE);
     if (Message->message == WM_PAINT)
         W32kPaintAfterDispatch(Window);
@@ -3769,6 +3906,111 @@ W32kGetDispatchParams(
 }
 
 static
+NTSTATUS
+W32kExchangeUserRects(
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam,
+    _Inout_ W32K_DPI_MESSAGE_DATA *Data,
+    _In_ BOOLEAN Write)
+{
+    NCCALCSIZE_PARAMS *Params = (NCCALCSIZE_PARAMS *)LParam;
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG Size = sizeof(RECT);
+
+    ASSERT(Message == WM_NCCALCSIZE || Message == WM_WINDOWPOSCHANGING || Message == WM_WINDOWPOSCHANGED);
+
+    if (Message != WM_NCCALCSIZE)
+        Size = sizeof(WINDOWPOS);
+    _SEH2_TRY
+    {
+        if (Message == WM_NCCALCSIZE && WParam)
+        {
+            ProbeForWrite(Params, sizeof(*Params), sizeof(ULONG));
+            if (Write)
+            {
+                RtlCopyMemory(Params->rgrc, Data->Calc.Params.rgrc, sizeof(Params->rgrc));
+            }
+            else
+            {
+                Data->Calc.Params = *Params;
+                ProbeForRead(Data->Calc.Params.lppos, sizeof(WINDOWPOS), sizeof(ULONG));
+                Data->Calc.Position = *Data->Calc.Params.lppos;
+                Data->Calc.Params.lppos = &Data->Calc.Position;
+            }
+        }
+        else
+        {
+            ProbeForWrite((PVOID)LParam, Size, sizeof(ULONG));
+            if (Write)
+                RtlCopyMemory((PVOID)LParam, Data, Size);
+            else
+                RtlCopyMemory(Data, (PVOID)LParam, Size);
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    return Status;
+}
+
+typedef struct _W32K_CALLER_RECTS
+{
+    W32K_DPI_MESSAGE Convert;
+    W32K_DPI_MESSAGE_DATA Data;
+} W32K_CALLER_RECTS, *PW32K_CALLER_RECTS;
+
+/* The default handling of a message whose coordinates are those of the calling thread */
+static
+LRESULT
+W32kCallerDefWindowProc(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam,
+    _In_ BOOLEAN Ansi)
+{
+    PW32K_CALLER_RECTS Rects;
+    W32K_POOL_LOCK RectsLock;
+    ULONG Dpi = W32kCallerVirtualDpi();
+    LRESULT Result;
+    LPARAM Converted;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Dpi == 0)
+        return W32kDefWindowProc(Window, Message, WParam, LParam, Ansi, FALSE);
+    if (LParam == 0 ||
+        (Message != WM_NCCALCSIZE && Message != WM_WINDOWPOSCHANGING && Message != WM_WINDOWPOSCHANGED))
+    {
+        W32kDpiConvertMessageValue(Window, Message, &WParam, &LParam, Dpi, FALSE);
+        Result = W32kDefWindowProc(Window, Message, WParam, LParam, Ansi, FALSE);
+        if (Message == WM_GETTITLEBARINFOEX && LParam != 0)
+            W32kDpiConvertUserTitleBar((TITLEBARINFOEX *)LParam, Dpi);
+        return Result;
+    }
+
+    Rects = ExAllocatePoolWithTag(PagedPool, sizeof(*Rects), W32K_TAG_MESSAGE);
+    if (Rects == NULL)
+        return 0;
+    if (!NT_SUCCESS(W32kExchangeUserRects(Message, WParam, LParam, &Rects->Data, FALSE)))
+    {
+        ExFreePoolWithTag(Rects, W32K_TAG_MESSAGE);
+        return 0;
+    }
+    Converted = W32kDpiBeginMessage(Window, Message, WParam, &Rects->Data, &Rects->Convert, Dpi, FALSE);
+    W32kPushPoolLock(Rects, W32K_TAG_MESSAGE, &RectsLock);
+    Result = W32kDefWindowProc(Window, Message, WParam, Converted, Ansi, TRUE);
+    W32kDpiEndMessage(&Rects->Convert);
+    if (Message != WM_WINDOWPOSCHANGED)
+        W32kExchangeUserRects(Message, WParam, LParam, &Rects->Data, TRUE);
+    W32kPopAndFreePoolLock(&RectsLock);
+    return Result;
+}
+
+static
 LRESULT
 W32kMessageCallLocked(
     _In_ HWND Handle,
@@ -3785,12 +4027,14 @@ W32kMessageCallLocked(
     W32K_SEND_REQUEST Request;
     PW32K_WINDOW Window;
     LRESULT Result;
+    ULONG Dpi;
     NTSTATUS Status = STATUS_SUCCESS;
 
     ASSERT(W32kIsUserLockedExclusive());
 
     RtlZeroMemory(&Request, sizeof(Request));
     Request.Ansi = Ansi;
+    Request.FromCaller = TRUE;
 
     switch (Type)
     {
@@ -3807,7 +4051,7 @@ W32kMessageCallLocked(
             W32kThreadLock(Window, &WindowLock);
             Result = (Type == W32K_MESSAGE_CALL_DESKTOP_PROC) ?
                          W32kDesktopServerProc(Window, Message, WParam, LParam, FALSE) :
-                         W32kDefWindowProc(Window, Message, WParam, LParam, Ansi, FALSE);
+                         W32kCallerDefWindowProc(Window, Message, WParam, LParam, Ansi);
             W32kThreadUnlock(&WindowLock);
             return Result;
 
@@ -3917,6 +4161,9 @@ W32kMessageCallLocked(
                 return 0;
             }
             W32kThreadLock(Window, &WindowLock);
+            Dpi = W32kCallerVirtualDpi();
+            if (Dpi != 0)
+                W32kDpiConvertMessageValue(Window, Message, &WParam, &LParam, Dpi, FALSE);
             Result = W32kScrollBarProc(Window, Message, WParam, LParam, Ansi);
             W32kThreadUnlock(&WindowLock);
             return Result;
@@ -3929,6 +4176,9 @@ W32kMessageCallLocked(
                 return 0;
             }
             W32kThreadLock(Window, &WindowLock);
+            Dpi = W32kCallerVirtualDpi();
+            if (Dpi != 0)
+                W32kDpiConvertMessageValue(Window, Message, &WParam, &LParam, Dpi, FALSE);
             Result = W32kPopupMenuProc(Window, Message, WParam, LParam, Ansi);
             W32kThreadUnlock(&WindowLock);
             return Result;

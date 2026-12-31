@@ -125,17 +125,19 @@ W32kClientSystemMetric(
     INT Index)
 {
     const W32K_USER_SYSTEM_INFO *System = W32kClientSystemInfo();
+    const LONG *Metrics;
 
     if (System == NULL)
         return 0;
+    Metrics = W32kClientVirtualDpi() != 0 ? System->LogicalMetrics : System->Metrics;
     if ((Index == SM_CXFRAME || Index == SM_CYFRAME || Index == SM_CXPADDEDBORDER) &&
         NtCurrentTeb()->Peb->ImageSubSystemMajorVersion < 6)
     {
-        return Index == SM_CXPADDEDBORDER ? 0 : ReadNoFence(&System->Metrics[Index]) +
-                                                    ReadNoFence(&System->Metrics[SM_CXPADDEDBORDER]);
+        return Index == SM_CXPADDEDBORDER ? 0 : ReadNoFence(&Metrics[Index]) +
+                                                    ReadNoFence(&Metrics[SM_CXPADDEDBORDER]);
     }
     if (Index >= 0 && Index < W32K_SYSTEM_METRIC_COUNT)
-        return *(volatile const LONG *)&System->Metrics[Index];
+        return ReadNoFence(&Metrics[Index]);
     switch (Index)
     {
     case SM_REMOTESESSION:
@@ -165,8 +167,13 @@ W32kClientSystemMetricForDpi(
     UINT SystemDpi = System != NULL && System->SystemDpi != 0 ? System->SystemDpi : USER_DEFAULT_SCREEN_DPI;
 
     /* The padded border of an old image is folded into its frame for the system DPI only */
-    if (Dpi == SystemDpi && Index >= 0 && Index < W32K_SYSTEM_METRIC_COUNT && System != NULL)
-        return *(volatile const LONG *)&System->Metrics[Index];
+    if (Index >= 0 && Index < W32K_SYSTEM_METRIC_COUNT && System != NULL)
+    {
+        if (W32kClientVirtualDpi() == 0 && Dpi == SystemDpi)
+            return ReadNoFence(&System->Metrics[Index]);
+        if (W32kClientVirtualDpi() != 0 && Dpi == USER_DEFAULT_SCREEN_DPI)
+            return ReadNoFence(&System->LogicalMetrics[Index]);
+    }
     return NtUserScaleSystemMetricForDPIWithoutCache(Index, Dpi);
 }
 
@@ -258,6 +265,7 @@ W32kClientScreenRect(
     BOOL Virtual)
 {
     const W32K_USER_SYSTEM_INFO *System = W32kClientSystemInfo();
+    ULONG VirtualDpi = W32kClientVirtualDpi();
 
     if (Rect == NULL)
         return FALSE;
@@ -266,8 +274,9 @@ W32kClientScreenRect(
         SetRectEmpty(Rect);
         return FALSE;
     }
-    /* FIXME: the rectangle in the coordinates of the thread's DPI awareness */
     *Rect = Virtual ? System->VirtualScreen : System->PrimaryMonitor;
+    if (VirtualDpi != 0)
+        W32kDpiRectToLogical(Rect, VirtualDpi);
     return TRUE;
 }
 
@@ -363,6 +372,7 @@ W32kClientMonitors(
     return Count;
 }
 
+/* The rectangle is one of the screen's own pixels */
 ULONG
 W32kClientMonitorFromRect(
     const RECT *Rect,
@@ -374,9 +384,24 @@ W32kClientMonitorFromRect(
 
     if (Rect == NULL)
         return 0;
-    /* FIXME: the rectangle in the coordinates of the thread's DPI awareness */
     Index = W32kPickMonitor(Views, Count, Rect, Flags);
     return Index == W32K_NO_MONITOR ? 0 : Views[Index].Handle;
+}
+
+static
+ULONG
+W32kClientMonitorFromThreadRect(
+    const RECT *Rect,
+    DWORD Flags)
+{
+    ULONG VirtualDpi = W32kClientVirtualDpi();
+    RECT Physical;
+
+    if (Rect == NULL || VirtualDpi == 0)
+        return W32kClientMonitorFromRect(Rect, Flags);
+    Physical = *Rect;
+    W32kDpiRectToPhysical(&Physical, VirtualDpi);
+    return W32kClientMonitorFromRect(&Physical, Flags);
 }
 
 static
@@ -387,6 +412,7 @@ W32kClientGetMonitorInfo(
 {
     W32K_MONITOR_VIEW Views[W32K_MAX_MONITORS];
     ULONG Count = W32kClientMonitors(Views);
+    ULONG VirtualDpi = W32kClientVirtualDpi();
     ULONG Index;
 
     if (Info == NULL || (Info->cbSize != sizeof(MONITORINFOEXW) && Info->cbSize != sizeof(MONITORINFO)))
@@ -395,10 +421,14 @@ W32kClientGetMonitorInfo(
     {
         if (Handle == 0 || Views[Index].Handle != Handle)
             continue;
-        /* FIXME: the rectangles in the coordinates of the thread's DPI awareness */
         Info->rcMonitor = Views[Index].Monitor;
         if (!IntersectRect(&Info->rcWork, &Views[Index].Work, &Views[Index].Monitor))
             SetRectEmpty(&Info->rcWork);
+        if (VirtualDpi != 0)
+        {
+            W32kDpiRectToLogical(&Info->rcMonitor, VirtualDpi);
+            W32kDpiRectToLogical(&Info->rcWork, VirtualDpi);
+        }
         Info->dwFlags = (Views[Index].Flags & W32K_MONITOR_PRIMARY) ? MONITORINFOF_PRIMARY : 0;
         if (Info->cbSize == sizeof(MONITORINFOEXW))
         {
@@ -427,7 +457,7 @@ NtUserCallTwoParam(
     case NtUserCallTwoParam_GetMonitorInfo:
         return W32kClientGetMonitorInfo((ULONG)Argument1, (MONITORINFO *)Argument2);
     case NtUserCallTwoParam_MonitorFromRect:
-        return W32kClientMonitorFromRect((const RECT *)Argument1, (DWORD)Argument2);
+        return W32kClientMonitorFromThreadRect((const RECT *)Argument1, (DWORD)Argument2);
     case NtUserCallTwoParam_GetDialogProc:
         if ((Argument1 >> 16) != W32K_WINPROC_HANDLE)
             return Argument1;

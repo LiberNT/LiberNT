@@ -844,16 +844,19 @@ W32kQueryMonitorAreas(
     return Count;
 }
 
-/* Each window at the default place stands one step further down and right, within a quarter of the work area */
+/* Each window at the default place stands one step further down and right, within a quarter of the work area. The two
+ * steps kept free to the right are those of the system DPI for a scaled program too. */
 LONG
 NTAPI
 W32kNextCascadeOffset(
     _In_ const RECT *Rect,
     _In_ ULONG Flags,
-    _In_ LONG Step)
+    _In_ LONG Step,
+    _In_ ULONG VirtualDpi)
 {
+    LONG Free = W32kGetSystemMetric(SM_CYSIZE) + W32kGetSystemMetric(SM_CYFRAME);
     PW32K_MONITOR Monitor;
-    const RECT *Work;
+    RECT Work;
     ULONG Index;
     LONG Offset;
 
@@ -866,10 +869,12 @@ W32kNextCascadeOffset(
     ASSERT(Index < W32kMonitorCount);
     Monitor = W32kMonitors[Index];
     ASSERT(Monitor != NULL);
-    Work = &W32kMonitorViews[Index].Work;
+    Work = W32kMonitorViews[Index].Work;
+    if (VirtualDpi != 0)
+        W32kDpiRectToLogical(&Work, VirtualDpi);
     Monitor->Cascaded++;
     Offset = (LONG)Monitor->Cascaded * Step;
-    if (Offset + 2 * Step > (Work->right - Work->left) / 4 || Offset > (Work->bottom - Work->top) / 4)
+    if (Offset + 2 * Free > (Work.right - Work.left) / 4 || Offset > (Work.bottom - Work.top) / 4)
     {
         Offset = Step;
         Monitor->Cascaded = 0;
@@ -1084,7 +1089,7 @@ NtUserEnumDisplayMonitors(
     RECT Limit = { MINLONG, MINLONG, MAXLONG, MAXLONG };
     RECT Rect;
     PVOID Output;
-    ULONG OutputLength, Count = 0, Index;
+    ULONG OutputLength, Count = 0, Index, Dpi;
     BOOL Result = TRUE;
     NTSTATUS Status;
 
@@ -1126,10 +1131,14 @@ NtUserEnumDisplayMonitors(
         W32kLeaveUser();
         return FALSE;
     }
+    /* The rectangle and the DC of an unaware caller are in logical pixels already */
+    Dpi = W32kFullCallbacks.CallerVirtualDpi != NULL ? W32kFullCallbacks.CallerVirtualDpi() : 0;
     for (Index = 0; Index < W32kMonitorCount; Index++)
     {
         ASSERT(HandleToULong(W32kMonitors[Index]->Header.Handle) == W32kMonitorViews[Index].Handle);
         Rect = W32kMonitorViews[Index].Monitor;
+        if (Dpi != 0)
+            W32kDpiRectToLogical(&Rect, Dpi);
         Rect.left -= Origin.x;
         Rect.top -= Origin.y;
         Rect.right -= Origin.x;

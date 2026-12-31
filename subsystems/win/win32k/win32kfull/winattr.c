@@ -6,6 +6,7 @@
  */
 
 #include "userp.h"
+#include "dpivirt.h"
 #include <libernt/dwmframe.h>
 
 typedef struct _W32K_UPDATE_LOCK_SESSION
@@ -75,11 +76,13 @@ NtUserSetWindowRgn(
     _In_opt_ HRGN RegionHandle,
     _In_ BOOL Redraw)
 {
+    static const POINT Origin = { 0, 0 };
     W32K_THREAD_LOCK Lock;
     PW32K_WINDOW Window;
     PW32K_RGN Region = NULL;
     W32K_RGN Captured;
     BOOLEAN Refresh;
+    ULONG Dpi;
     UINT Flags;
 
     PAGED_CODE();
@@ -97,6 +100,14 @@ NtUserSetWindowRgn(
         if (!W32kCaptureRegion(RegionHandle, &Captured))
         {
             W32kLeaveUser();
+            return 0;
+        }
+        Dpi = W32kCallerVirtualDpi();
+        if (Dpi != 0 && !W32kDpiConvertRegion(&Captured, Origin, Dpi, FALSE))
+        {
+            W32kRgnFree(&Captured);
+            W32kLeaveUser();
+            W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
             return 0;
         }
         Region = ExAllocatePoolZero(PagedPool, sizeof(*Region), W32K_TAG_WINDOW_REGION);
@@ -154,9 +165,11 @@ NtUserGetWindowRgnEx(
     _In_ HRGN RegionHandle,
     _In_ UINT Unknown)
 {
+    static const POINT Origin = { 0, 0 };
     PW32K_WINDOW Window;
     W32K_RGN Mirrored;
     INT Result = ERROR;
+    ULONG Dpi;
 
     PAGED_CODE();
     UNREFERENCED_PARAMETER(Unknown);
@@ -171,11 +184,15 @@ NtUserGetWindowRgnEx(
     }
     if (Window->WindowRegion != NULL && !Window->MonitorRegion)
     {
-        if (Window->ExStyle & WS_EX_LAYOUTRTL)
+        Dpi = W32kCallerVirtualDpi();
+        if ((Window->ExStyle & WS_EX_LAYOUTRTL) || Dpi != 0)
         {
             W32kRgnInitialize(&Mirrored);
-            if (W32kMirrorRegion(Window->WindowRect.right - Window->WindowRect.left, Window->WindowRegion,
-                                 &Mirrored) &&
+            if (((Window->ExStyle & WS_EX_LAYOUTRTL)
+                     ? W32kMirrorRegion(Window->WindowRect.right - Window->WindowRect.left, Window->WindowRegion,
+                                        &Mirrored)
+                     : W32kRgnCopy(&Mirrored, Window->WindowRegion)) &&
+                (Dpi == 0 || W32kDpiConvertRegion(&Mirrored, Origin, Dpi, TRUE)) &&
                 W32kStoreRegion(RegionHandle, &Mirrored))
                 Result = W32kRgnComplexity(&Mirrored);
             W32kRgnFree(&Mirrored);
@@ -1000,6 +1017,7 @@ NtUserDragDetect(
     POINT Point;
     MSG Message;
     LONG Status;
+    ULONG Dpi;
 
     PAGED_CODE();
 
@@ -1021,12 +1039,17 @@ NtUserDragDetect(
     }
 
     /* The point is in the client coordinates of the window */
+    Point.x = X;
+    Point.y = Y;
+    Dpi = W32kCallerVirtualDpi();
+    if (Dpi != 0)
+        W32kDpiConvertClientPoint(Window, &Point, Dpi, FALSE);
     Width = W32kGetSystemMetric(SM_CXDRAG);
     Height = W32kGetSystemMetric(SM_CYDRAG);
-    Rect.left = X - Width;
-    Rect.top = Y - Height;
-    Rect.right = X + Width;
-    Rect.bottom = Y + Height;
+    Rect.left = Point.x - Width;
+    Rect.top = Point.y - Height;
+    Rect.right = Point.x + Width;
+    Rect.bottom = Point.y + Height;
 
     W32kThreadLock(Window, &Lock);
     W32kSetCaptureLocked(Input, Window);
@@ -1108,6 +1131,8 @@ NtUserUpdateLayeredWindow(
     BOOLEAN HasDirty = FALSE, Moved, Composed, Protected;
     SIZE Size = { 0 };
     PVOID Surface = NULL;
+    RECT Place;
+    ULONG Dpi;
     HDC WindowDc;
     BOOL Result = TRUE;
 
@@ -1173,8 +1198,12 @@ NtUserUpdateLayeredWindow(
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
+    /* The picture and the place are in the pixels of the window, logical ones for an unaware window */
+    Dpi = W32kWindowVirtualDpi(Window);
     Rect = Window->WindowRect;
     W32kScreenToParentRect(Window, &Rect);
+    if (Dpi != 0)
+        W32kDpiRectToLogical(&Rect, Dpi);
     if (UserTarget != NULL)
     {
         W32kOffsetRect(&Rect, Target.x - Rect.left, Target.y - Rect.top);
@@ -1213,9 +1242,12 @@ NtUserUpdateLayeredWindow(
         W32kInvalidateDces();
     }
     Moved = (Swp & (SWP_NOMOVE | SWP_NOSIZE)) != (SWP_NOMOVE | SWP_NOSIZE);
+    Place = Rect;
+    if (Dpi != 0)
+        W32kDpiRectToPhysical(&Place, Dpi);
     if (Moved)
-        Result = W32kSetWindowPos(Window, NULL, Rect.left, Rect.top, Rect.right - Rect.left, Rect.bottom - Rect.top,
-                                  Swp);
+        Result = W32kSetWindowPos(Window, NULL, Place.left, Place.top, Place.right - Place.left,
+                                  Place.bottom - Place.top, Swp);
     Result = Result && W32kWindowAlive(Window);
     if (Result && SourceDc != NULL)
         Surface = W32kReferenceLayerSurface(Window);

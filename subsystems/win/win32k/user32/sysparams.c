@@ -22,6 +22,8 @@
 #define WIN32_NO_STATUS
 #include "user_private.h"
 #include "controls.h"
+#include <w32kshared.h>
+#include "../w32kclient/w32kclientp.h"
 #include "wine/asm.h"
 #include "wine/debug.h"
 
@@ -165,6 +167,7 @@ void SYSPARAMS_Init(void)
     DWORD option;
 
     system_dpi = NtUserGetSystemDpiForProcess( NULL );
+    W32kClientProcessDpiChanged();
 
     if (!LdrQueryImageFileExecutionOptions( &NtCurrentTeb()->Peb->ProcessParameters->ImagePathName,
                                             L"dpiAwareness", REG_DWORD, &option, sizeof(option), NULL ))
@@ -637,7 +640,7 @@ UINT set_thread_dpi_awareness_context( UINT context )
         return 0;
     }
 
-    if (!(prev = info->dpi_context)) prev = NtUserGetProcessDpiAwarenessContext( GetCurrentProcess() ) | NTUSER_DPI_CONTEXT_FLAG_PROCESS;
+    if (!(prev = info->dpi_context)) prev = W32kClientProcessDpiContext() | NTUSER_DPI_CONTEXT_FLAG_PROCESS;
     if (NTUSER_DPI_CONTEXT_GET_FLAGS( context ) & NTUSER_DPI_CONTEXT_FLAG_PROCESS) info->dpi_context = 0;
     else info->dpi_context = context;
 
@@ -650,7 +653,10 @@ UINT set_thread_dpi_awareness_context( UINT context )
 BOOL WINAPI SetProcessDpiAwarenessContext( DPI_AWARENESS_CONTEXT context )
 {
     UINT value = get_ntuser_dpi_context( context );
-    return NtUserSetProcessDpiAwarenessContext( value, 0 );
+    BOOL ret = NtUserSetProcessDpiAwarenessContext( value, 0 );
+
+    W32kClientProcessDpiChanged();
+    return ret;
 }
 
 /**********************************************************************
@@ -749,6 +755,7 @@ BOOL WINAPI SetProcessDPIAware(void)
 {
     TRACE("\n");
     NtUserSetProcessDpiAwarenessContext( NTUSER_DPI_SYSTEM_AWARE, 0 );
+    W32kClientProcessDpiChanged();
     return TRUE;
 }
 
@@ -777,7 +784,7 @@ DPI_AWARENESS_CONTEXT WINAPI GetThreadDpiAwarenessContext(void)
     struct ntuser_thread_info *info = NtUserGetThreadInfo();
 
     if (info->dpi_context) return ULongToHandle( info->dpi_context );
-    return ULongToHandle( NtUserGetProcessDpiAwarenessContext( GetCurrentProcess() ) );
+    return ULongToHandle( W32kClientProcessDpiContext() );
 }
 
 /**********************************************************************

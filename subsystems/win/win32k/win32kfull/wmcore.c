@@ -6,6 +6,7 @@
  */
 
 #include "userp.h"
+#include "dpivirt.h"
 
 typedef struct _W32K_ATOM_TABLE_SESSION
 {
@@ -631,6 +632,7 @@ static const W32K_FULL_CALLBACKS W32kCallbacks =
     W32kDcPdev,
     W32kWindowPresentState,
     W32kRefreshCompositionFrame,
+    W32kCallerVirtualDpi,
     W32kGpuOutputPresent
 };
 

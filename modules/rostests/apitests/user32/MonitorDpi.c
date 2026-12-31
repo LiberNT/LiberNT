@@ -751,6 +751,11 @@ START_TEST(MonitorDpi)
         skip("no monitor DPI query\n");
         return;
     }
+    if (MonitorDpiAs(Monitor, DPI_AWARENESS_CONTEXT_SYSTEM_AWARE) != USER_DEFAULT_SCREEN_DPI)
+    {
+        skip("The scales are changed from a desktop at 96 DPI\n");
+        return;
+    }
     ok(GetProcAddress(User32, "LiberSetDpiForMonitor") == NULL, "user32 exports a function Windows does not have\n");
     SystemDpi = pGetDpiForSystem();
     ok(MonitorDpiAs(Monitor, DPI_AWARENESS_CONTEXT_SYSTEM_AWARE) == SystemDpi, "a system-aware caller does not get the system DPI\n");

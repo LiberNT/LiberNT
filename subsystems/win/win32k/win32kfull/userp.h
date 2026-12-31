@@ -978,7 +978,7 @@ VOID W32kSetCursorObjectLocked(_Inout_ PW32K_INPUT_QUEUE Input, _In_opt_ PVOID C
 BOOL APIENTRY NtUserClipCursor(_In_opt_ const RECT *UserRect);
 VOID W32kOffsetWindowTree(_Inout_ PW32K_WINDOW Window, _In_ LONG Dx, _In_ LONG Dy);
 VOID W32kInflate(_Inout_ PRECT Rect, _In_ LONG X, _In_ LONG Y);
-LONG W32kWindowBorderWidth(_In_ ULONG Style, _In_ ULONG ExStyle);
+LONG W32kWindowBorderWidth(_In_ PW32K_WINDOW Window, _In_ ULONG Style, _In_ ULONG ExStyle);
 VOID W32kInitializeDces(VOID);
 VOID W32kInvalidateDces(VOID);
 VOID W32kGetTitleBarInfo(_In_ PW32K_WINDOW Window, _Out_ PTITLEBARINFOEX Info);

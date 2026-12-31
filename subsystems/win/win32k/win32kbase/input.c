@@ -662,6 +662,7 @@ NtUserClipCursor(
     POINT Position;
     RECT Screen;
     RECT Rect;
+    ULONG Dpi;
 
     PAGED_CODE();
 
@@ -693,6 +694,9 @@ NtUserClipCursor(
         W32kSetLastError(ERROR_ACCESS_DENIED);
         return FALSE;
     }
+    Dpi = W32kFullCallbacks.CallerVirtualDpi != NULL ? W32kFullCallbacks.CallerVirtualDpi() : 0;
+    if (UserRect != NULL && Dpi != 0)
+        W32kDpiRectToPhysical(&Rect, Dpi);
     W32kGetScreenBounds(&Screen);
     if (UserRect == NULL || !W32kIntersectRect(&Rect, &Rect, &Screen))
     {
@@ -715,6 +719,7 @@ NtUserGetClipCursor(
     _Out_ RECT *UserRect)
 {
     RECT Rect;
+    ULONG Dpi;
 
     PAGED_CODE();
 
@@ -729,6 +734,9 @@ NtUserGetClipCursor(
         return FALSE;
     }
     W32kGetCursorBounds(&Rect);
+    Dpi = W32kFullCallbacks.CallerVirtualDpi != NULL ? W32kFullCallbacks.CallerVirtualDpi() : 0;
+    if (Dpi != 0)
+        W32kDpiRectToLogical(&Rect, Dpi);
     W32kLeaveUser();
     _SEH2_TRY
     {

@@ -7,6 +7,7 @@
 
 #include "userp.h"
 #include "composep.h"
+#include "dpivirt.h"
 
 #define W32K_REDIRECTION_BPP 4
 
@@ -808,6 +809,7 @@ W32kIsLayerTransparentAt(
     PW32K_SURFACE Surface;
     const ULONG *Row;
     ULONG Pixel;
+    ULONG Dpi;
     LONG X;
     LONG Y;
 
@@ -826,6 +828,12 @@ W32kIsLayerTransparentAt(
     Surface = Window->Redirection->Surface;
     X = Point.x - Window->WindowRect.left;
     Y = Point.y - Window->WindowRect.top;
+    Dpi = W32kWindowVirtualDpi(Window);
+    if (Dpi != 0 && X >= 0 && Y >= 0)
+    {
+        X = W32kDpiMulDiv(X, W32K_DEFAULT_DPI, (LONG)Dpi);
+        Y = W32kDpiMulDiv(Y, W32K_DEFAULT_DPI, (LONG)Dpi);
+    }
     if (Surface == NULL || X < 0 || Y < 0 || X >= Surface->SurfObj.sizlBitmap.cx || Y >= Surface->SurfObj.sizlBitmap.cy)
         return FALSE;
     ASSERT(Surface->SurfObj.iBitmapFormat == BMF_32BPP);
