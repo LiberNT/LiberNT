@@ -99,19 +99,8 @@ struct _USBPORT_DEVICE_HANDLE
     PUSB2_TT_EXTENSION TtExtension;
     LIST_ENTRY TtList;
 
-    BOOLEAN HasBosDescriptor;
-    BOOLEAN HasUsb20Extension;
-    BOOLEAN Usb20LpmCapable;
-    BOOLEAN Usb20BeslSupported;
-    UCHAR Usb20BaselineBesl;
-    UCHAR Usb20DeepBesl;
-    BOOLEAN HasSsCapability;
-    USHORT SsSpeedsSupported;
-    UCHAR SsFunctionalitySupport;
     UCHAR SsU1ExitLatency;
     USHORT SsU2ExitLatency;
-    BOOLEAN HasContainerId;
-    UCHAR ContainerId[16];
     BOOLEAN LpmPolicyComputed;
     BOOLEAN LpmAllowU1;
     BOOLEAN LpmAllowU2;

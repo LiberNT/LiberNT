@@ -158,18 +158,16 @@ USBPORT_SelectConfigurationAgain(
 }
 
 /* Returns NULL at the end, and when the next descriptor is not complete */
-static
 PUSB_COMMON_DESCRIPTOR
 USBPORT_NextDescriptor(
-    _In_ PUSB_CONFIGURATION_DESCRIPTOR Configuration,
-    _In_ PVOID Descriptor)
+    _In_ PVOID Descriptor,
+    _In_ PVOID End)
 {
-    PUCHAR End = (PUCHAR)Configuration + Configuration->wTotalLength;
     PUSB_COMMON_DESCRIPTOR Next;
 
     Next = (PUSB_COMMON_DESCRIPTOR)((PUCHAR)Descriptor + ((PUSB_COMMON_DESCRIPTOR)Descriptor)->bLength);
 
-    if ((PUCHAR)(Next + 1) > End || Next->bLength < sizeof(*Next) || (PUCHAR)Next + Next->bLength > End)
+    if ((PVOID)(Next + 1) > End || Next->bLength < sizeof(*Next) || (PUCHAR)Next + Next->bLength > (PUCHAR)End)
         return NULL;
 
     return Next;
@@ -185,6 +183,7 @@ USBPORT_FindSetting(
     _Out_ PBOOLEAN HasAlternates)
 {
     PUSB_INTERFACE_DESCRIPTOR Interface, Found = NULL;
+    PUCHAR End = (PUCHAR)Configuration + Configuration->wTotalLength;
     ULONG Endpoints = 0, Settings = 0;
     PUSB_COMMON_DESCRIPTOR Descriptor;
 
@@ -196,9 +195,9 @@ USBPORT_FindSetting(
         return NULL;
     }
 
-    for (Descriptor = USBPORT_NextDescriptor(Configuration, Configuration);
+    for (Descriptor = USBPORT_NextDescriptor(Configuration, End);
          Descriptor;
-         Descriptor = USBPORT_NextDescriptor(Configuration, Descriptor))
+         Descriptor = USBPORT_NextDescriptor(Descriptor, End))
     {
         if (Descriptor->bDescriptorType == USB_INTERFACE_DESCRIPTOR_TYPE && Descriptor->bLength >= sizeof(*Interface))
         {
@@ -337,6 +336,7 @@ USBPORT_InitializePipes(
     _Inout_ PUSBD_INTERFACE_INFORMATION InterfaceInfo)
 {
     PUSB_COMMON_DESCRIPTOR Descriptor = (PUSB_COMMON_DESCRIPTOR)InterfaceDescriptor;
+    PUCHAR End = (PUCHAR)Configuration + Configuration->wTotalLength;
     USBD_STATUS Status = USBD_STATUS_SUCCESS;
     ULONG Index;
 
@@ -344,12 +344,12 @@ USBPORT_InitializePipes(
     {
         /* USBPORT_FindSetting has seen all of them */
         do
-            Descriptor = USBPORT_NextDescriptor(Configuration, Descriptor);
+            Descriptor = USBPORT_NextDescriptor(Descriptor, End);
         while (Descriptor->bDescriptorType != USB_ENDPOINT_DESCRIPTOR_TYPE);
 
         USBPORT_InitializePipe(DeviceHandle,
                                (PUSB_ENDPOINT_DESCRIPTOR)Descriptor,
-                               USBPORT_NextDescriptor(Configuration, Descriptor),
+                               USBPORT_NextDescriptor(Descriptor, End),
                                &InterfaceHandle->PipeHandle[Index],
                                &InterfaceInfo->Pipes[Index]);
 

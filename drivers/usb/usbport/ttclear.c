@@ -74,10 +74,10 @@ static
 VOID
 USBPORT_ClearTtBuffers(
     _In_ PDEVICE_OBJECT FdoDevice,
+    _In_ PUSBPORT_DEVICE_HANDLE HubDeviceHandle,
     _In_ PUSBPORT_ENDPOINT Endpoint)
 {
     PUSBPORT_ENDPOINT_PROPERTIES Properties = &Endpoint->EndpointProperties;
-    PUSBPORT_DEVICE_HANDLE HubDeviceHandle = Endpoint->TtClearHub;
     PUSB2_TT_EXTENSION TtExtension = Endpoint->TtExtension;
     USHORT Buffer;
 
@@ -151,7 +151,7 @@ USBPORT_TtClearWorker(
         Endpoint = CONTAINING_RECORD(Queue->Endpoints.Flink, USBPORT_ENDPOINT, TtClearLink);
         HubDeviceHandle = Endpoint->TtClearHub;
 
-        USBPORT_ClearTtBuffers(FdoDevice, Endpoint);
+        USBPORT_ClearTtBuffers(FdoDevice, HubDeviceHandle, Endpoint);
         USBPORT_ResumeEndpoint(FdoExtension, Endpoint);
         InterlockedDecrement(&HubDeviceHandle->DeviceHandleLock);
 
@@ -233,4 +233,24 @@ USBPORT_QueueTtClear(
         IoQueueWorkItem(Queue->WorkItem, USBPORT_TtClearWorker, DelayedWorkQueue, NULL);
 
     return TRUE;
+}
+
+/* For an endpoint that is about to be closed and has no transfer any more */
+VOID
+USBPORT_ClearTtOfEndpoint(
+    _In_ PDEVICE_OBJECT FdoDevice,
+    _In_ PUSBPORT_ENDPOINT Endpoint)
+{
+    PUSBPORT_DEVICE_HANDLE HubDeviceHandle;
+    KIRQL OldIrql;
+
+    KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+    HubDeviceHandle = USBPORT_HoldTtHub(FdoDevice->DeviceExtension, Endpoint);
+    KeLowerIrql(OldIrql);
+
+    if (!HubDeviceHandle)
+        return;
+
+    USBPORT_ClearTtBuffers(FdoDevice, HubDeviceHandle, Endpoint);
+    InterlockedDecrement(&HubDeviceHandle->DeviceHandleLock);
 }

@@ -5,6 +5,7 @@ list(APPEND SOURCE
     abort.c
     async.c
     bandwidth.c
+    bos.c
     bounce.c
     buffer.c
     companion.c
@@ -12,7 +13,6 @@ list(APPEND SOURCE
     config.c
     debug.c
     devhandle.c
-    device.c
     dispatch.c
     done.c
     eplife.c
@@ -27,6 +27,7 @@ list(APPEND SOURCE
     fdostart.c
     map.c
     miniport.c
+    newdevice.c
     pipe.c
     pnp.c
     power.c
@@ -34,6 +35,7 @@ list(APPEND SOURCE
     restore.c
     roothub.c
     services.c
+    setup.c
     split.c
     streams.c
     timer.c
