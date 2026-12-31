@@ -341,6 +341,7 @@ extern void func_StaticBackground(void);
 extern void func_SwitchDesktopActivate(void);
 extern void func_SwitchToThisWindow(void);
 extern void func_SwissCapsLock(void);
+extern void func_SystemCursorSize(void);
 extern void func_SystemParametersInfo(void);
 extern void func_SystemTimerDispatch(void);
 extern void func_SystemTimerExports(void);
@@ -725,6 +726,7 @@ const struct test winetest_testlist[] =
     { "ThreadHooks", func_ThreadHooks },
     { "SystemMenuDestroy", func_SystemMenuDestroy },
     { "SwissCapsLock", func_SwissCapsLock },
+    { "SystemCursorSize", func_SystemCursorSize },
     { "SystemParametersInfo", func_SystemParametersInfo },
     { "SystemTimerDispatch", func_SystemTimerDispatch },
     { "SystemTimerExports", func_SystemTimerExports },

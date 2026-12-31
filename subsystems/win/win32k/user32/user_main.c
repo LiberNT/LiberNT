@@ -96,8 +96,10 @@ static NTSTATUS WINAPI User32ImmTranslateMessage( void *args, ULONG size )
 static NTSTATUS WINAPI User32LoadImage( void *args, ULONG size )
 {
     const struct load_image_params *params = args;
+    DPI_AWARENESS_CONTEXT context = SetThreadDpiAwarenessContext( DPI_AWARENESS_CONTEXT_SYSTEM_AWARE );
     HANDLE ret = LoadImageW( params->hinst, params->name, params->type,
                              params->dx, params->dy, params->flags );
+    SetThreadDpiAwarenessContext( context );
     if (!ret) return STATUS_NO_MEMORY;
     return NtCallbackReturn( &ret, sizeof(ret), STATUS_SUCCESS );
 }
@@ -223,6 +225,7 @@ static NTSTATUS WINAPI User32LoadCursorFile( void *args, ULONG size )
 {
     const struct load_cursor_file_params *params = args;
     WCHAR path[MAX_PATH], source[MAX_PATH];
+    DPI_AWARENESS_CONTEXT context;
     HCURSOR ret = 0;
     DWORD len;
     int cursor_size;
@@ -230,6 +233,7 @@ static NTSTATUS WINAPI User32LoadCursorFile( void *args, ULONG size )
     if (size < sizeof(*params)) return STATUS_INVALID_PARAMETER;
     memcpy( source, params->path, sizeof(source) );
     source[MAX_PATH - 1] = 0;
+    context = SetThreadDpiAwarenessContext( DPI_AWARENESS_CONTEXT_SYSTEM_AWARE );
     cursor_size = get_cursor_base_size();
     if (source[0])
     {
@@ -238,6 +242,7 @@ static NTSTATUS WINAPI User32LoadCursorFile( void *args, ULONG size )
             ret = LoadImageW( 0, path, IMAGE_CURSOR, cursor_size, cursor_size, LR_LOADFROMFILE | LR_DEFAULTSIZE );
     }
     if (!ret) ret = LoadImageW( 0, MAKEINTRESOURCEW( params->id ), IMAGE_CURSOR, cursor_size, cursor_size, LR_DEFAULTSIZE );
+    SetThreadDpiAwarenessContext( context );
     if (!ret) return STATUS_NO_MEMORY;
     return NtCallbackReturn( &ret, sizeof(ret), STATUS_SUCCESS );
 }

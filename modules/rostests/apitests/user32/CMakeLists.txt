@@ -336,6 +336,7 @@ list(APPEND SOURCE
     ThreadHooks.c
     SystemMenuDestroy.c
     TopmostBand.c
+    SystemCursorSize.c
     SystemParametersInfo.c
     SystemTimerDispatch.c
     SystemTimerExports.c
