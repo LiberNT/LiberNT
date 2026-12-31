@@ -7,6 +7,7 @@
 
 #include "lntwebp.h"
 #include "pagestyle.h"
+#include "webaddress.h"
 
 #include <objbase.h>
 #include <shlwapi.h>
@@ -116,6 +117,9 @@ ResolveUrl(const std::string &Reference, const std::string &Base)
             return {};
         return WideToUtf8(Combined);
     }
+    std::string Address = WebAddress(Reference, Base);
+    if (!Address.empty())
+        return Address;
     litehtml::url BaseUrl(Base);
     litehtml::url Relative(Reference);
     return litehtml::resolve(BaseUrl, Relative).str();
@@ -661,14 +665,6 @@ FaceExists(const LOGFONTW *, const TEXTMETRICW *, DWORD, LPARAM Found)
 {
     *(BOOL *)Found = TRUE;
     return 0;
-}
-
-static std::string
-LowerCase(std::string Text)
-{
-    for (auto &Character : Text)
-        Character = (char)tolower((unsigned char)Character);
-    return Text;
 }
 
 static std::string

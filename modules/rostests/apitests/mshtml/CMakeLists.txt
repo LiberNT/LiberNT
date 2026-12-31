@@ -44,6 +44,7 @@ list(APPEND SOURCE
     HTMLStyleSheetImports.c
     StorageEvent.c
     TextareaInForm.c
+    ViewAhead.c
     ViewBinary.c
     ViewErrors.c
     ViewFontReady.c
