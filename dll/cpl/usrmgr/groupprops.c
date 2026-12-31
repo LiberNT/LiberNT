@@ -1,8 +1,11 @@
 /*
- * PROJECT:     LiberNT User Manager Control Panel
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Property sheet of a group
- * COPYRIGHT:   Copyright 2026 LiberNT
+ * COPYRIGHT:       See COPYING in the top level directory
+ * PROJECT:         ReactOS User Manager Control Panel
+ * FILE:            dll/cpl/usrmgr/groupprops.c
+ * PURPOSE:         Group property sheet
+ *
+ * PROGRAMMERS:     Eric Kohl
+ * COPYRIGHT:       Copyright 2026 LiberNT
  */
 
 #include "usrmgr.h"
