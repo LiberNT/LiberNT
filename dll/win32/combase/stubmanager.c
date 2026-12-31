@@ -576,11 +576,8 @@ ULONG stub_manager_ext_release_ex(struct stub_manager *m, struct ifstub *ifstub,
     *holder -= held;
     rc = (m->extrefs -= refs);
 
-    if (tableweak)
-    {
-        assert(m->weakrefs > 0);
+    if (tableweak && m->weakrefs)
         --m->weakrefs;
-    }
     if (!last_unlock_releases)
         rc += m->weakrefs;
 

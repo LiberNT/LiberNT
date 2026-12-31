@@ -24,6 +24,7 @@ extern void func_HStringMarshal(void);
 extern void func_NdrStubCall3(void);
 extern void func_ProxyExports(void);
 extern void func_ProxyThunks(void);
+extern void func_ReleaseMarshalData(void);
 extern void func_ServerEndpoint(void);
 extern void func_ServerLaunch(void);
 extern void func_ServerSecurity(void);
@@ -57,6 +58,7 @@ const struct test winetest_testlist[] =
     { "NdrStubCall3", func_NdrStubCall3 },
     { "ProxyExports", func_ProxyExports },
     { "ProxyThunks", func_ProxyThunks },
+    { "ReleaseMarshalData", func_ReleaseMarshalData },
     { "ServerEndpoint", func_ServerEndpoint },
     { "ServerLaunch", func_ServerLaunch },
     { "ServerSecurity", func_ServerSecurity },

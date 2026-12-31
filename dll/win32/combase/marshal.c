@@ -965,7 +965,7 @@ static HRESULT std_unmarshal_interface(MSHCTX dest_context, void *dest_context_d
                 wine_dbgstr_longlong(obj.std.oxid),
                 wine_dbgstr_longlong(obj.std.oid));
 #ifdef __LIBERNT__
-            if (apartment_getoxid(apt) == obj.std.oxid)
+            if (stub_apt->neutral || apartment_getoxid(apt) == obj.std.oxid)
                 hres = CO_E_OBJNOTCONNECTED;
             else if (!obj.std.cPublicRefs)
                 hres = CO_E_OBJNOTREG;
