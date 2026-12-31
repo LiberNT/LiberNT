@@ -126,6 +126,7 @@ list(APPEND SOURCE
     DeviceIoControl.c
     DiskAttributes.c
     DiskDumpRequests.c
+    RawDiskPosition.c
     DiskSignatureCollision.c
     EmulatedProcess.c
     DispatcherStress.c
