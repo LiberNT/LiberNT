@@ -475,9 +475,12 @@
                            "popstate", "beforeprint", "afterprint", "message"];
     const BODY_TO_WINDOW = new Set(["afterprint", "beforeprint", "beforeunload", "blur", "focus", "load", "resize", "scroll",
                                     "unload", "hashchange", "popstate"]);
+    let tellPageError = null, ErrorKind = null;
+    /* pages of the browser get an error event, the MSHTML document only a line in the console */
+    const scriptFailed = (text, error, ...more) => tellPageError ? tellPageError(error) : N.report(text, ...more);
     const eventName = type => String(type).replace(/^on/i, "").toLowerCase();
     const quirks = () => !g.document || documentMode(g.document) < 9;
-    const bodyForwards = type => BODY_TO_WINDOW.has(type) && (type !== "scroll" || quirks());
+    const bodyForwards = type => (BODY_TO_WINDOW.has(type) || (browserPage && type === "error")) && (type !== "scroll" || quirks());
     const isEventNode = o => o === g || (o !== null && typeof o === "object" && typeof o.nodeType === "number" &&
                                          pageFunction(o.addEventListener));
     const eventOwner = (target, type) => target !== g && target.nodeType === 1 && bodyForwards(type) &&
@@ -617,7 +620,8 @@
             if (hub) {
                 const fn = entry.fn || handlerOf(hub.target, hub, type);
                 if (state.phase !== 1 && typeof fn === "function" && (!entry.fn || state.trusted))
-                    calls.push({ fn, self: entry.fn ? g : hub.target, view: entry.fn ? ieView(event) : handlerEvent(event), settles: true });
+                    calls.push({ fn, self: entry.fn ? g : hub.target, view: entry.fn ? ieView(event) : handlerEvent(event), settles: true,
+                                 failure: hub.target === g && type === "error" && tellPageError && event instanceof ErrorKind });
             } else if (ieFired.has(event) && !internalListeners.has(entry.fn))
                 continue;
             else if (state.phase === 1 ? entry.capture : state.phase === 2 || !entry.capture)
@@ -631,11 +635,15 @@
             if (call.settles)
                 g.event = eventViews.get(event) || event;
             try {
-                const result = typeof call.fn === "function" ? call.fn.call(call.self, call.view) : call.fn.handleEvent(call.view);
-                if (call.settles)
+                const result = call.failure ? call.fn.call(g, event.message, event.filename, event.lineno, event.colno, event.error) :
+                    typeof call.fn === "function" ? call.fn.call(call.self, call.view) : call.fn.handleEvent(call.view);
+                if (call.failure) {
+                    if (result === true)
+                        event.preventDefault();
+                } else if (call.settles)
                     settle(event, result);
             } catch (e) {
-                N.report(type + ": " + e, e);
+                scriptFailed(type + ": " + e, e, e);
             } finally {
                 if (call.settles)
                     g.event = previous;
@@ -743,6 +751,7 @@
         const marks = attributeHandlers.get(eventOwner(target, type));
         return marks && marks.has(type) ? marks.get(type) : undefined;
     };
+    const handlerNames = (target, type) => type === "error" && eventOwner(target, type) === g ? ["event", "source", "lineno", "colno", "error"] : ["event"];
     const setHandler = (target, type, value, attribute = false) => {
         const self = eventOwner(target, type);
         let marks = attributeHandlers.get(self);
@@ -789,7 +798,7 @@
             for (const attr of [...(realAttributes(el) || [])]) {
                 const name = String(attr.name);
                 if (/^on[a-z]+$/.test(name) && name.toLowerCase() in el && getHandler(el, name.slice(2)) === null)
-                    setHandler(el, name.slice(2), g.__lntInlineHandler(attr.value), true);
+                    setHandler(el, name.slice(2), g.__lntInlineHandler(attr.value, handlerNames(el, name.slice(2))), true);
             }
         }
     };
@@ -943,7 +952,7 @@
         try {
             typeof timer.fn === "function" ? timer.fn(...timer.args) : (0, eval)(String(timer.fn));
         } catch (e) {
-            N.report("timer: " + e + "\n" + (e && e.stack || ""));
+            scriptFailed("timer: " + e + "\n" + (e && e.stack || ""), e);
         }
     };
 
@@ -2085,6 +2094,10 @@
         handlerAccessors(g, WINDOW_EVENTS, g);
         for (const type of WINDOW_EVENTS)
             hubFor(g, type, true);
+        if (browserPage) {
+            handlerAccessors(g, ["error"], g);
+            hubFor(g, "error", true);
+        }
         handlerAccessors(document, Object.keys(EVENTS), null);
         if (window.HTMLElement && window.HTMLElement.prototype)
             handlerAccessors(window.HTMLElement.prototype, Object.keys(EVENTS), null);
@@ -2306,8 +2319,8 @@
                 Object.defineProperty(event, Symbol.toStringTag, { value: "ProgressEvent" });
             } else
                 Object.defineProperty(event, Symbol.toStringTag, { value: "Event" });
-            try { if (typeof this["on" + type] === "function") this["on" + type](event); } catch (e) { N.report("xhr " + type + ": " + e); }
-            for (const fn of this._listeners[type] || []) { try { fn.call(this, event); } catch (e) { N.report("xhr " + type + ": " + e); } }
+            try { if (typeof this["on" + type] === "function") this["on" + type](event); } catch (e) { scriptFailed("xhr " + type + ": " + e, e); }
+            for (const fn of this._listeners[type] || []) { try { fn.call(this, event); } catch (e) { scriptFailed("xhr " + type + ": " + e, e); } }
         },
         _sendBody(body = null) {
                 const token = ++xhrSends;
@@ -2443,8 +2456,8 @@
                     throw newDomException(11);
                 if (state)
                     Object.assign(state, { open: false, running: true, phase: 2, target: this, current: this, prevented: false });
-                try { if (typeof this["on" + type] === "function") this["on" + type](event); } catch (e) { N.report("xhr " + type + ": " + e); }
-                for (const fn of this._listeners[type] || []) { try { fn.call(this, event); } catch (e) { N.report("xhr " + type + ": " + e); } }
+                try { if (typeof this["on" + type] === "function") this["on" + type](event); } catch (e) { scriptFailed("xhr " + type + ": " + e, e); }
+                for (const fn of this._listeners[type] || []) { try { fn.call(this, event); } catch (e) { scriptFailed("xhr " + type + ": " + e, e); } }
                 if (!state)
                     return true;
                 state.refused = state.prevented;
@@ -2552,23 +2565,23 @@
                     continue;
                 const code = attr.value;
                 let compiled = null;
-                setHandler(el, attr.name.slice(2), function (event) {
+                setHandler(el, attr.name.slice(2), function (event, ...failure) {
                     if (!compiled && defaultLanguage && !JS_LANGUAGE.test(defaultLanguage))
                         return runForeign(0, defaultLanguage, code, 0, true);
                     if (!compiled)
-                        compiled = new Function("event", code);
-                    return compiled.call(this, event === undefined ? g.event : event);
+                        compiled = new Function(...handlerNames(el, attr.name.slice(2)), code);
+                    return compiled.call(this, event === undefined ? g.event : event, ...failure);
                 }, true);
             }
         }
-        g.__lntInlineHandler = code => {
+        g.__lntInlineHandler = (code, names = ["event"]) => {
             let compiled = null;
-            return function (event) {
+            return function (event, ...failure) {
                 if (!compiled && defaultLanguage && !JS_LANGUAGE.test(defaultLanguage))
                     return runForeign(0, defaultLanguage, code, 0, true);
                 if (!compiled)
-                    compiled = new Function("event", code);
-                return compiled.call(this, event === undefined ? g.event : event);
+                    compiled = new Function(...names, code);
+                return compiled.call(this, event === undefined ? g.event : event, ...failure);
             };
         };
         let stream = null, parsing = false;
@@ -3484,11 +3497,7 @@
             for (const name of ["type", "media"])
                 Object.defineProperty(styleProto, name, { configurable: true, enumerable: true,
                     get() { return this.getAttribute(name) ?? ""; }, set(value) { this.setAttribute(name, String(value)); } });
-            define("reportError", error => {
-                const message = String(error?.message ?? error);
-                if (g.dispatchEvent(new g.ErrorEvent("error", { cancelable: true, message, error })))
-                    N.report("Uncaught " + error, error);
-            });
+            define("reportError", error => tellPageError(error));
             define("CDATASection", unmakeable("CDATASection", g.Text));
             define("ProcessingInstruction", unmakeable("ProcessingInstruction", g.CharacterData));
             /* FIXME: the DOM library has one class for both kinds of list */
@@ -4471,6 +4480,33 @@
             eventClass("AnimationEvent", g.Event, { animationName: "", elapsedTime: 0, pseudoElement: "" });
             eventClass("TransitionEvent", g.Event, { propertyName: "", elapsedTime: 0, pseudoElement: "" });
             eventClass("ErrorEvent", g.Event, { message: "", filename: "", lineno: 0, colno: 0, error: null });
+            ErrorKind = g.ErrorEvent;
+            const errorPlace = error => {
+                let stack = "";
+                try { stack = String(error.stack); } catch (e) {}
+                for (const line of stack.split("\n")) {
+                    const [, name, lineno, colno] = /^\s*at (?:.*? \()?(.+?):(\d+):(\d+)\)?$/.exec(line) || [];
+                    if (name && name !== "bootstrap.js" && name !== "linkedom.js")
+                        return { filename: name[0] === "<" ? pageUrl.href : name, lineno: Number(lineno), colno: Number(colno) };
+                }
+                /* FIXME: the place of a thrown value that is not an Error is not known */
+                return { filename: pageUrl.href, lineno: 0, colno: 0 };
+            };
+            let tellingError = false;
+            /* TODO: hide the details of errors in scripts from other sites */
+            tellPageError = error => {
+                let message = "Uncaught ", stack = "", shown = true;
+                try { message += String(error); } catch (e) { message += "exception"; }
+                try { stack = error?.stack ? "\n" + error.stack : ""; } catch (e) {}
+                if (!tellingError) {
+                    tellingError = true;
+                    try { shown = dispatchTo(windowTarget, new ErrorKind("error", { cancelable: true, message, error, ...errorPlace(error) })); }
+                    finally { tellingError = false; }
+                }
+                if (shown)
+                    N.report(message + stack);
+            };
+            g.__lntPageError = tellPageError;
             define("PromiseRejectionEvent", class PromiseRejectionEvent extends g.Event {
                 #promise; #reason;
                 constructor(type, init) {
@@ -6125,7 +6161,7 @@
             }
             const done = N.evalModule(code, name);
             if (done && typeof done.then === "function")
-                done.then(undefined, e => N.report("module " + name + ": " + e, e));
+                done.then(undefined, e => scriptFailed("module " + name + ": " + e, e, e));
         };
         const runCode = (script, code, name) => {
             let event = "error";
@@ -9457,7 +9493,7 @@
         }
         if (act.localName === "a") {
             const href = act.getAttribute("href") || "";
-            if (/^javascript:/i.test(href)) { try { (0, eval)(decodeURIComponent(href.slice(11))); } catch (e) { N.report("javascript: " + e); } }
+            if (/^javascript:/i.test(href)) { try { (0, eval)(decodeURIComponent(href.slice(11))); } catch (e) { scriptFailed("javascript: " + e, e); } }
             else if (href) {
                 const file = act.hasAttribute("download") ? webTarget(href) : "";
                 if (file && new URL(file).origin === pageUrl.origin)
@@ -11868,7 +11904,7 @@
                     const result = hostCall(set, this, [name, legacyModeOf(this) < 10 && v !== null && typeof v === "object" ? "" + v : v]);
                     const handlerName = String(name).toLowerCase();
                     if (legacyModeOf(this) >= 9 && /^on[a-z]+$/.test(handlerName) && handlerName in this && typeof g.__lntInlineHandler === "function")
-                        setHandler(this, handlerName.slice(2), g.__lntInlineHandler(String(v)), true);
+                        setHandler(this, handlerName.slice(2), g.__lntInlineHandler(String(v), handlerNames(this, handlerName.slice(2))), true);
                     return result;
                 }
                 const key = String(name);

@@ -21,6 +21,28 @@ LntWebCallPage(JSContext *Context, const char *Function, int Count, JSValueConst
     return Result;
 }
 
+/* False when the page has no function for its errors or that function threw */
+static inline bool
+LntWebTellError(JSContext *Context, JSValueConst Error)
+{
+    JSValue Global = JS_GetGlobalObject(Context);
+    JSValue Callee = JS_GetPropertyStr(Context, Global, "__lntPageError");
+    bool Told = false;
+
+    if (JS_IsFunction(Context, Callee))
+    {
+        JSValue Result = JS_Call(Context, Callee, Global, 1, &Error);
+
+        Told = !JS_IsException(Result);
+        if (!Told)
+            JS_FreeValue(Context, JS_GetException(Context));
+        JS_FreeValue(Context, Result);
+    }
+    JS_FreeValue(Context, Callee);
+    JS_FreeValue(Context, Global);
+    return Told;
+}
+
 static inline char *
 LntWebModuleName(JSContext *Context, const char *Base, const char *Name, void *Opaque)
 {

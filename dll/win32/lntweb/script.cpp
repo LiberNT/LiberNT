@@ -271,10 +271,27 @@ Report(const Script *Self, const std::string &Text, ULONG Level = LNTWEB_CONSOLE
 
 static void NotifyError(Script *Self, JSContext *Context, JSValueConst Error, const char *Where);
 
+static bool
+PageToldError(JSContext *Context, JSValueConst Error)
+{
+    Script *Self = Owner(Context);
+
+    if (!Self || Self->Stopping || !Self->Info.Browser || JS_IsUncatchableError(Error))
+        return false;
+    ScriptTurn Turn(Self);
+    return LntWebTellError(Context, Error);
+}
+
 static void
 ReportException(JSContext *Context, const char *Where)
 {
     JSValue Error = JS_GetException(Context);
+
+    if (PageToldError(Context, Error))
+    {
+        JS_FreeValue(Context, Error);
+        return;
+    }
     std::string Text = std::string("script error in ") + (Where ? Where : "page") + ": " + ToString(Context, Error);
 
     if (JS_IsObject(Error))

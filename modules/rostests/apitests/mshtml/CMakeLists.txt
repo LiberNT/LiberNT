@@ -45,6 +45,7 @@ list(APPEND SOURCE
     StorageEvent.c
     TextareaInForm.c
     ViewBinary.c
+    ViewErrors.c
     ViewFontReady.c
     ViewFonts.c
     ViewObservers.c

@@ -355,11 +355,16 @@ NativeEvalScript(JSContext *Context, JSValueConst This, int Count, JSValueConst 
         if (JS_IsException(Result))
         {
             JSValue Error = JS_GetException(Context);
-            const char *Text = JS_ToCString(Context, Error);
-            fprintf(stderr, "script error in %s: %s\n", Name, Text ? Text : "?");
-            Reports++;
-            if (Text)
-                JS_FreeCString(Context, Text);
+
+            if (!LntWebTellError(Context, Error))
+            {
+                const char *Text = JS_ToCString(Context, Error);
+
+                fprintf(stderr, "script error in %s: %s\n", Name, Text ? Text : "?");
+                Reports++;
+                if (Text)
+                    JS_FreeCString(Context, Text);
+            }
             JS_FreeValue(Context, Error);
         }
         JS_FreeValue(Context, Result);
@@ -664,9 +669,18 @@ static void
 Drain(JSRuntime *Runtime)
 {
     JSContext *Job;
+    int Status;
 
-    while (JS_ExecutePendingJob(Runtime, &Job) != 0)
-        ;
+    while ((Status = JS_ExecutePendingJob(Runtime, &Job)) != 0)
+    {
+        if (Status < 0)
+        {
+            JSValue Error = JS_GetException(Job);
+
+            LntWebTellError(Job, Error);
+            JS_FreeValue(Job, Error);
+        }
+    }
     CHECK(LntWebTellRejections(Page, &Rejections), "the page did not take its rejected promises");
 }
 
@@ -2222,6 +2236,108 @@ TestRejectedPromises(const char *Library, size_t LibraryLength, const char *Boot
 }
 
 static void
+TestPageErrors(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    /* The expected values are those of Chromium 159 */
+    static const char Page[] =
+        "<!DOCTYPE html><html><body onerror=\"log.push(['body', typeof event, typeof source, lineno > 0, String(error)].join()); return true\"><p id=p></p><b id=b onclick=\"throw new Error('inline')\"></b><script>\n"
+        "var log = [], from = (f, l, c, e) => e instanceof Error ? [f === location.href, l > 0, c > 0].join() : 'value';\n"
+        "var text = m => m.replace(/(SyntaxError: ).*/, '$1');\n"
+        "</script><script>dispatchEvent(new Event('error')); throw new Error('body');</script><script>\n"
+        "onerror = function (m, f, l, c, e) { log.push(['on', arguments.length, this === window, text(m), from(f, l, c, e)].join()); return m.indexOf('quiet') >= 0; };\n"
+        "addEventListener('error', e => log.push(['event', e instanceof ErrorEvent, e.bubbles, e.cancelable, e.defaultPrevented, e.target === window, text(String(e.message)), from(e.filename, e.lineno, e.colno, e.error), typeof e.error].join()));\n"
+        "</script><script>throw new Error('top');</script><script>var = 1;</script><script type=module>throw new Error('module');</script><script>\n"
+        "var steps = [\n"
+        "() => { throw new TypeError('timer'); },\n"
+        "() => { setTimeout(\"throw new Error('text')\", 0); },\n"
+        "() => {},\n"
+        "() => { throw 'string'; },\n"
+        "() => { throw null; },\n"
+        "() => { throw new Error('quiet'); },\n"
+        "() => { queueMicrotask(() => { throw new Error('micro'); }); },\n"
+        "() => { p.addEventListener('x', () => { throw new Error('listener'); }); p.addEventListener('x', () => log.push('next')); p.dispatchEvent(new Event('x')); log.push('after'); },\n"
+        "() => { b.click(); p.onclick = () => { throw new Error('handler'); }; p.click(); log.push('clicked'); },\n"
+        "() => { reportError(new Error('told')); reportError('plain'); },\n"
+        "() => { const x = new XMLHttpRequest(); x.addEventListener('x', () => { throw new Error('xhr'); }); x.dispatchEvent(new Event('x')); log.push('sent'); },\n"
+        "() => { onerror = () => { log.push('bad'); throw new Error('again'); }; reportError(new Error('one')); },\n"
+        "() => { onerror = 5; log.push(String(onerror)); reportError(new Error('two')); },\n"
+        "() => { onerror = function (a) { log.push(arguments.length + ',' + a.type); return true; }; const e = new Event('error', { cancelable: true }); dispatchEvent(e); log.push(e.defaultPrevented); onerror = null; },\n"
+        "() => { onerror = () => { log.push('stop'); event.stopImmediatePropagation(); }; const see = () => log.push('not stopped'); addEventListener('error', see); reportError(new Error('three')); removeEventListener('error', see); onerror = null; },\n"
+        "() => { console.log(log.join('|')); console.log('end'); }];\n"
+        "var step = () => { const now = steps.shift(); if (steps.length) setTimeout(step, 0); now(); };\n"
+        "addEventListener('load', () => setTimeout(step, 0));\n"
+        "</script></body></html>";
+    static const char Expected[] =
+        "body,object,undefined,false,undefined"
+        "|body,string,string,true,Error: body"
+        "|on,5,true,Uncaught Error: top,true,true,true"
+        "|event,true,false,true,false,true,Uncaught Error: top,true,true,true,object"
+        "|on,5,true,Uncaught SyntaxError: ,true,true,true"
+        "|event,true,false,true,false,true,Uncaught SyntaxError: ,true,true,true,object"
+        "|on,5,true,Uncaught Error: module,true,true,true"
+        "|event,true,false,true,false,true,Uncaught Error: module,true,true,true,object"
+        "|on,5,true,Uncaught TypeError: timer,true,true,true"
+        "|event,true,false,true,false,true,Uncaught TypeError: timer,true,true,true,object"
+        "|on,5,true,Uncaught Error: text,true,true,true"
+        "|event,true,false,true,false,true,Uncaught Error: text,true,true,true,object"
+        "|on,5,true,Uncaught string,value"
+        "|event,true,false,true,false,true,Uncaught string,value,string"
+        "|on,5,true,Uncaught null,value"
+        "|event,true,false,true,false,true,Uncaught null,value,object"
+        "|on,5,true,Uncaught Error: quiet,true,true,true"
+        "|event,true,false,true,true,true,Uncaught Error: quiet,true,true,true,object"
+        "|on,5,true,Uncaught Error: micro,true,true,true"
+        "|event,true,false,true,false,true,Uncaught Error: micro,true,true,true,object"
+        "|on,5,true,Uncaught Error: listener,true,true,true"
+        "|event,true,false,true,false,true,Uncaught Error: listener,true,true,true,object"
+        "|next"
+        "|after"
+        "|on,5,true,Uncaught Error: inline,true,true,true"
+        "|event,true,false,true,false,true,Uncaught Error: inline,true,true,true,object"
+        "|on,5,true,Uncaught Error: handler,true,true,true"
+        "|event,true,false,true,false,true,Uncaught Error: handler,true,true,true,object"
+        "|clicked"
+        "|on,5,true,Uncaught Error: told,true,true,true"
+        "|event,true,false,true,false,true,Uncaught Error: told,true,true,true,object"
+        "|on,5,true,Uncaught plain,value"
+        "|event,true,false,true,false,true,Uncaught plain,value,string"
+        "|on,5,true,Uncaught Error: xhr,true,true,true"
+        "|event,true,false,true,false,true,Uncaught Error: xhr,true,true,true,object"
+        "|sent"
+        "|bad"
+        "|event,true,false,true,false,true,Uncaught Error: one,true,true,true,object"
+        "|null"
+        "|event,true,false,true,false,true,Uncaught Error: two,true,true,true,object"
+        "|event,false,false,true,false,true,undefined,value,undefined"
+        "|1,error"
+        "|false"
+        "|event,true,false,true,false,true,Uncaught Error: three,true,true,true,object"
+        "|stop";
+    static const char DocumentPage[] =
+        "<!DOCTYPE html><html><body><script>var log = []; addEventListener('error', function () { log.push('event'); });"
+        "setTimeout(function () { throw new Error('timer'); }, 0);</script></body></html>";
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Value;
+
+    LoadPage(Runtime, Context, Page, "http://test/", true);
+    FireTimers(Runtime, Context);
+    Value = Query(Context, "log.join('|')");
+    CHECK(strcmp(Value, Expected) == 0, "the page saw %s", Value);
+    free(Value);
+    CHECK(Reports == 18, "%d errors reported", Reports);
+    Close(Runtime, Context);
+
+    Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    Load(Runtime, Context, DocumentPage, "http://test/");
+    Value = Query(Context, "log.length");
+    CHECK(strcmp(Value, "0") == 0, "the MSHTML document saw an error event");
+    CHECK(Reports == 1, "%d errors reported in the MSHTML document", Reports);
+    free(Value);
+    Close(Runtime, Context);
+}
+
+static void
 FinishFonts(JSRuntime *Runtime, JSContext *Context)
 {
     int Index;
@@ -2540,7 +2656,7 @@ TestFrames(const char *Library, size_t LibraryLength, const char *Bootstrap, siz
     static const struct { const char *Code, *Expected; } Cases[] = {
         { "var c; requestAnimationFrame(x => { log.push(typeof x, Math.abs(x - performance.now()) < 1000); globalThis.first = x; requestAnimationFrame(y => log.push(y >= x)); });"
           "requestAnimationFrame(x => { log.push(x === first); cancelAnimationFrame(c); throw new Error('one'); }); c = requestAnimationFrame(() => log.push('not cancelled')); take()", "none" },
-        { "take()", "number|true|true|error one|true" },
+        { "take()", "number|true|true|error Uncaught Error: one|true" },
         { "[t(() => requestAnimationFrame()), t(() => requestAnimationFrame(5)), t(() => cancelAnimationFrame(99999))].join()", "!TypeError,!TypeError,undefined" },
         { "['0', '10', '1em', '1px 2px 3px 4px 5px', '', ' 5px ', '10px 5%'].map(m => t(() => new IntersectionObserver(() => {}, { rootMargin: m }).rootMargin)).join()",
           "!SyntaxError,!SyntaxError,!SyntaxError,!SyntaxError,0px 0px 0px 0px,5px 5px 5px 5px,10px 5% 10px 5%" },
@@ -2556,11 +2672,11 @@ TestFrames(const char *Library, size_t LibraryLength, const char *Bootstrap, siz
           "meet.observe($('a')); meet.observe($('n')); size.observe($('a')); take()", "none" },
         { "take()", "none" },
         { "testLayout = [0, 0]; laidOut(); take()", "none" },
-        { "take()", "size,true,1,ResizeObserverEntry,DOMRectReadOnly,ResizeObserverSize,true,100,52|error two|meet,true,2,IntersectionObserverEntry,DOMRectReadOnly,number,true" },
+        { "take()", "size,true,1,ResizeObserverEntry,DOMRectReadOnly,ResizeObserverSize,true,100,52|error Uncaught Error: two|meet,true,2,IntersectionObserverEntry,DOMRectReadOnly,number,true" },
         { "laidOut(); size.observe($('a')); meet.observe($('a')); 1", "1" },
         { "take()", "none" },
         { "place('a', 0, 10, 122, 52); testLayout = [0, 2000]; __lntWindowEvent('', [], false, { type: 'scroll' }); 1", "1" },
-        { "take()", "size,true,1,ResizeObserverEntry,DOMRectReadOnly,ResizeObserverSize,true,120,52|error two|meet,true,1,IntersectionObserverEntry,DOMRectReadOnly,number,false" },
+        { "take()", "size,true,1,ResizeObserverEntry,DOMRectReadOnly,ResizeObserverSize,true,120,52|error Uncaught Error: two|meet,true,1,IntersectionObserverEntry,DOMRectReadOnly,number,false" },
         { "size.disconnect(); meet.unobserve($('a')); meet.unobserve($('n')); testLayout = [0, 0]; place('a', 0, 10, 52, 52); laidOut(); 1", "1" },
         { "take()", "none" },
         { "var fresh = document.createElement('p'); document.body.append(fresh); meet.observe(fresh); 1", "1" },
@@ -3047,7 +3163,7 @@ TestInterfaceNames(const char *Library, size_t LibraryLength, const char *Bootst
         { "p.getAttributeNode('class') instanceof Attr && p.attributes instanceof NamedNodeMap", "true" },
         { "p.classList instanceof DOMTokenList && document.doctype instanceof DocumentType", "true" },
         { "(() => { const seen = [], see = e => { seen.push(e.type, e.message, e.error.name); e.preventDefault(); }; addEventListener('error', see);"
-          " reportError(new RangeError('far')); removeEventListener('error', see); return seen.join(); })()", "error,far,RangeError" },
+          " reportError(new RangeError('far')); removeEventListener('error', see); return seen.join(); })()", "error,Uncaught RangeError: far,RangeError" },
         { "p.dataset instanceof DOMStringMap && (p.dataset.oneTwo = 3, p.getAttribute('data-one-two'))", "3" },
         { "(() => { 'use strict'; const seen = [], A = class extends HTMLElement { attributeChangedCallback(n) { seen.push(n); } }; A.observedAttributes = ['a'];"
           " customElements.define('own-a', A); const e = document.createElement('own-a'); e.setAttribute('a', 1); e.setAttribute('b', 1); return seen.join(); })()", "a" },
@@ -3532,6 +3648,7 @@ main(int argc, char **argv)
     TestObservers(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestScriptLanguage(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestRejectedPromises(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestPageErrors(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestFonts(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestNumberFormat(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestMediaQueries(Library, LibraryLength, Bootstrap, BootstrapLength);
