@@ -586,39 +586,49 @@ MonitorPwmApply(
     _In_ UCHAR Level)
 {
     PMONITOR_PWM_BACKLIGHT Pwm = &MonitorPwmBacklight;
-    ULONG Duty, Ctl1, Ctl2;
+    ULONG Duty, Ctl1, Ctl2, Period;
 
     if (Pwm->Pch == NULL || !Pwm->Enable)
         return FALSE;
 
-    if (Pwm->Period == 0)
-        Pwm->Period = MONITOR_PWM_DEFAULT_PERIOD;
-
-    Duty = (ULONG)(((ULONGLONG)Pwm->Period * min(Level, 100) + 50) / 100);
-    if (Duty > Pwm->Period)
-        Duty = Pwm->Period;
-
     Ctl1 = MonitorPwmRead(Pwm->Pch, MONITOR_PWM_PCH_CTL1);
     Ctl2 = MonitorPwmRead(Pwm->Pch, MONITOR_PWM_PCH_CTL2);
+    Period = (Ctl2 & MONITOR_PWM_PERIOD_MASK) >> MONITOR_PWM_PERIOD_SHIFT;
+    if (Period == 0)
+        Period = Pwm->Period != 0 ? Pwm->Period : MONITOR_PWM_DEFAULT_PERIOD;
+    Pwm->Period = Period;
+
+    Duty = (ULONG)(((ULONGLONG)Period * min(Level, 100) + 50) / 100);
+    if (Duty > Period)
+        Duty = Period;
 
     if ((Ctl1 & MONITOR_PWM_ENABLE_BIT) == 0)
     {
         /* Program the period with duty zero, then switch the PWM on. */
         MonitorPwmWrite(Pwm->Pch, MONITOR_PWM_PCH_CTL1, Ctl1 & ~MONITOR_PWM_ENABLE_BIT);
-        MonitorPwmWrite(Pwm->Pch, MONITOR_PWM_PCH_CTL2, Pwm->Period << MONITOR_PWM_PERIOD_SHIFT);
+        MonitorPwmWrite(Pwm->Pch, MONITOR_PWM_PCH_CTL2, Period << MONITOR_PWM_PERIOD_SHIFT);
         (VOID)MonitorPwmRead(Pwm->Pch, MONITOR_PWM_PCH_CTL1);
         MonitorPwmWrite(Pwm->Pch, MONITOR_PWM_PCH_CTL1, (Ctl1 & ~MONITOR_PWM_ENABLE_BIT) | MONITOR_PWM_ENABLE_BIT);
         DPRINT1("PWM backlight: enabled PWM, ctl1=0x%08lx\n",
                 MonitorPwmRead(Pwm->Pch, MONITOR_PWM_PCH_CTL1));
     }
 
-    Ctl2 = (Pwm->Period << MONITOR_PWM_PERIOD_SHIFT) | (Duty & MONITOR_PWM_DUTY_MASK);
+    Ctl2 = (Period << MONITOR_PWM_PERIOD_SHIFT) | (Duty & MONITOR_PWM_DUTY_MASK);
     MonitorPwmWrite(Pwm->Pch, MONITOR_PWM_PCH_CTL2, Ctl2);
     DPRINT1("PWM backlight: level %u%% -> PCH duty %lu/%lu ctl1=0x%08lx ctl2=0x%08lx\n",
-            (UINT)Level, Duty, Pwm->Period,
+            (UINT)Level, Duty, Period,
             MonitorPwmRead(Pwm->Pch, MONITOR_PWM_PCH_CTL1),
             MonitorPwmRead(Pwm->Pch, MONITOR_PWM_PCH_CTL2));
     return TRUE;
+}
+
+static
+VOID
+MonitorPwmStop(VOID)
+{
+    if (MonitorPwmBacklight.Pch != NULL)
+        MmUnmapIoSpace(MonitorPwmBacklight.Pch, MONITOR_PWM_PAGE_SIZE);
+    RtlZeroMemory(&MonitorPwmBacklight, sizeof(MonitorPwmBacklight));
 }
 
 static
@@ -1136,6 +1146,7 @@ MonitorBrightnessStop(
 
     PAGED_CODE();
 
+    MonitorPwmStop();
     MonitorAcpiHotkeysStop(DeviceExtension);
     if (!Brightness)
         return;
