@@ -66,6 +66,7 @@ add_sdk_compat_header_path(sdk/lib/pseh/include/pseh/framebased/internal.h pseh/
 add_sdk_compat_header_path(sdk/lib/pseh/include/pseh/pseh.h pseh/pseh.h)
 add_sdk_compat_header_path(sdk/lib/pseh/include/pseh/pseh2.h pseh/pseh2.h)
 add_sdk_compat_header_path(sdk/lib/pseh/include/pseh/pseh2_64.h pseh/pseh2_64.h)
+add_sdk_compat_header_path(sdk/lib/pseh/include/pseh/pseh2_loongarch64.h pseh/pseh2_loongarch64.h)
 add_sdk_compat_header_path(sdk/lib/pseh/include/pseh/pseh3.h pseh/pseh3.h)
 
 add_custom_target(sdk_compat_headers ALL DEPENDS ${SDK_COMPAT_HEADERS})

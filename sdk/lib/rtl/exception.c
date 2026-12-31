@@ -34,7 +34,7 @@ RtlRestoreContext(
     _In_opt_ PEXCEPTION_RECORD ExceptionRecord);
 #endif
 
-#if !defined(_M_IX86) && !defined(_M_AMD64)
+#if !defined(_M_IX86) && !defined(_M_AMD64) && !defined(RTLP_RAISE_EXCEPTION_ASM)
 
 /*
  * @implemented

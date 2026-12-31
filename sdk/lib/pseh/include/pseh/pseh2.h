@@ -46,6 +46,10 @@
 
 #include "pseh2_64.h"
 
+#elif defined(_USE_LA64_USER_PSEH)
+
+#include "pseh2_loongarch64.h"
+
 #elif defined(_USE_DUMMY_PSEH) || defined (__arm__) || defined(_M_AMD64)
 
 #ifdef __cplusplus
