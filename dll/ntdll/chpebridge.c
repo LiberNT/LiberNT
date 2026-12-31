@@ -827,6 +827,18 @@ ChpeSnwprintf_s(PWCHAR Buffer, SIZE_T BufferSize, SIZE_T Count, PCWSTR Format, .
     return Result;
 }
 
+INT CDECL
+ChpeSwprintf_s(PWCHAR Buffer, SIZE_T BufferSize, PCWSTR Format, ...)
+{
+    va_list Arguments;
+    INT Result;
+
+    va_start(Arguments, Format);
+    Result = _vsnwprintf_s(Buffer, BufferSize, BufferSize, Format, Arguments);
+    va_end(Arguments);
+    return Result;
+}
+
 static const UNICODE_STRING ChpeNativeNtdllName = RTL_CONSTANT_STRING(L"ntdll.dll");
 static const UNICODE_STRING ChpeBridgeNtdllName = RTL_CONSTANT_STRING(L"ntdll_chpe.dll");
 
