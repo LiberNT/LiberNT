@@ -1564,7 +1564,6 @@ BOOL WINAPI WcsGetUsePerUserProfiles( const WCHAR* name, DWORD class, BOOL* use_
         return FALSE;
     }
 
-    /* WcsSetUsePerUserProfiles is not implemented, so every device has the default setting */
     *use_per_user_profile = FALSE;
     return TRUE;
 }

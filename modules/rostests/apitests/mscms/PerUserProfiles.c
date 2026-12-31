@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Tests WcsGetUsePerUserProfiles for devices without a setting
- * COPYRIGHT:   Copyright 2027 Takayoshi Kawamorita
+ * COPYRIGHT:   Copyright 2027 LiberNT
  */
 
 #include <apitest.h>
