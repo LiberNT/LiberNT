@@ -144,8 +144,7 @@ endif()
 
 if(ARCH STREQUAL "i386")
     list(APPEND ASM_SOURCE
-        client/i386/fiber.S
-        client/i386/thread.S)
+        client/i386/fiber.S)
     list(APPEND SOURCE
         client/i386/emuwork.c
         client/i386/fiberinit.c

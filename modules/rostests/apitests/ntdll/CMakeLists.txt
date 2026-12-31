@@ -446,6 +446,7 @@ list(APPEND SOURCE
 if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
     list(APPEND SOURCE
         NtContinue.c
+        RtlInitializeContext.c
         UserModeException.c)
 endif()
 
@@ -456,7 +457,7 @@ if(ARCH STREQUAL "i386")
         i386/NtCreateThread.S
     )
 elseif(ARCH STREQUAL "amd64")
-    list(APPEND SOURCE ExceptionXState.c LdrScp.c NullGsSelector.c RtlLookupFunctionEntryIndirect.c RtlRestoreContextConsolidate.c RtlVirtualUnwindFragment.c RtlVirtualUnwindTailJump.c SyscallDirectCall.c SyscallStub.c x87Exception.c)
+    list(APPEND SOURCE ExceptionXState.c LdrScp.c NullGsSelector.c RtlLookupFunctionEntryIndirect.c RtlRestoreContextConsolidate.c RtlVirtualUnwindEpilog.c RtlVirtualUnwindFragment.c RtlVirtualUnwindTailJump.c SyscallDirectCall.c SyscallStub.c x87Exception.c)
     add_asm_files(ntdll_apitest_asm
         ../crt/amd64/setjmp_helper.s
         amd64/ExceptionXState.S
