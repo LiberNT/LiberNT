@@ -22,6 +22,7 @@ list(APPEND SOURCE
     ListViewArrangeScroll.c
     ListViewFirstPaint.c
     ListViewFocusCues.c
+    MonthCalGridInfo.c
     StatusBarHeight.c
     ListViewGroupCells.c
     ListViewGroups.c
