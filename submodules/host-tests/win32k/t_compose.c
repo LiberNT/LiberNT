@@ -11,6 +11,7 @@
 static unsigned long long Clock = 1;
 #include "subsystems/win/win32k/win32kfull/compose.c"
 #include <hostrt.h>
+#include "unscaled.h"
 #include "session.h"
 #include <stdlib.h>
 #include <string.h>

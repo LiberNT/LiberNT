@@ -7,6 +7,7 @@
 
 #include "subsystems/win/win32k/win32kfull/scroll.c"
 #include <hostrt.h>
+#include "unscaled.h"
 
 #define ARROW 17
 #define THUMB(Info) ((Info).xyThumbBottom - (Info).xyThumbTop)

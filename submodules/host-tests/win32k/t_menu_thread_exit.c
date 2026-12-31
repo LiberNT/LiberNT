@@ -7,6 +7,7 @@
 
 #include "subsystems/win/win32k/win32kfull/menu.c"
 #include <hostrt.h>
+#include "unscaled.h"
 #include "session.h"
 #include <setjmp.h>
 

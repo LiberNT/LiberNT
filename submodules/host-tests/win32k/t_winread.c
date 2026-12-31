@@ -17,6 +17,7 @@ static ULONGLONG Clock;
 #undef NtGdiDeleteObjectApp
 #include "subsystems/win/win32k/win32kfull/winread.c"
 #include <hostrt.h>
+#include "unscaled.h"
 #include <string.h>
 #include "flipcalls.h"
 

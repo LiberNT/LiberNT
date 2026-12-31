@@ -7,9 +7,16 @@
 
 #include "subsystems/win/win32k/win32kfull/dce.c"
 #include <hostrt.h>
+#include "unscaled.h"
 #include "session.h"
 #include <stdlib.h>
 #include <string.h>
+
+VOID W32kSetDcFrameDpi(HDC Dc, ULONG Dpi)
+{
+    (VOID)Dc;
+    HOST_CHECK(Dpi == 0);
+}
 
 static const PCW32K_SESSION_PART HostFullParts[] = { &W32kDceSessionPart };
 

@@ -7,6 +7,7 @@
 
 #include "subsystems/win/win32k/win32kfull/dxpub.c"
 #include <hostrt.h>
+#include "unscaled.h"
 #include <stdlib.h>
 #include <string.h>
 #include "flipcalls.h"

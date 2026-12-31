@@ -7,6 +7,7 @@
 
 #include "subsystems/win/win32k/win32kfull/frameattr.c"
 #include <hostrt.h>
+#include "unscaled.h"
 #include <string.h>
 
 #define FRAME_INSET 4
