@@ -41,6 +41,9 @@
 
 #include "unixlib.h"
 #include "unix_private.h"
+#ifdef __LIBERNT__
+#include "icdp.h"
+#endif
 
 #include "wine/debug.h"
 #include "wine/rbtree.h"
@@ -787,6 +790,9 @@ static GLubyte *filter_extensions( struct context *ctx, const char *extensions )
 
     for (extra = legacy_extensions; *extra; extra++)
     {
+#ifdef __LIBERNT__
+        if (!is_extension_supported( ctx, *extra )) continue;
+#endif
         size = strlen( *extra );
         memcpy( p, *extra, size );
         p += size;
@@ -1331,6 +1337,9 @@ static void make_context_current( TEB *teb, const struct opengl_funcs *funcs, HD
         count = j;
     }
 
+#ifdef __LIBERNT__
+    if (!icd_is_software( funcs ))
+#endif
     for (i = 0; legacy_extensions[i]; i++) extensions[count++] = legacy_extensions[i];
     qsort( extensions, count, sizeof(*extensions), string_array_cmp );
     ctx->extension_array = extensions;
@@ -1565,8 +1574,15 @@ BOOL wrap_wglSwapBuffers( TEB *teb, HDC hdc )
 
     if (!(ret = funcs->p_wglSwapBuffers( hdc )))
     {
+#ifdef __LIBERNT__
+        DWORD error = GetLastError();
+#endif
+
         /* default implementation: implicitly flush the context */
         flush_context( teb, funcs->p_glFlush );
+#ifdef __LIBERNT__
+        SetLastError( error );
+#endif
     }
 
     return ret;

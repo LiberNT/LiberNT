@@ -14,6 +14,7 @@
 #include <w32kshared.h>
 
 #include "icdp.h"
+#include "generic.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(opengl);
 
@@ -56,8 +57,32 @@ static const size_t icd_gl_offsets[] =
 
 C_ASSERT(ARRAY_SIZE(icd_gl_offsets) == OPENGL_VERSION_110_ENTRIES);
 
+static const struct opengl_funcs icd_funcs_template;
+
+static struct icd_driver icd_generic_driver =
+{
+    .name = L"(generic)",
+    .DrvCopyContext = generic_copy_context,
+    .DrvCreateContext = generic_create_context,
+    .DrvCreateLayerContext = generic_create_layer_context,
+    .DrvDeleteContext = generic_delete_context,
+    .DrvDescribeLayerPlane = generic_describe_layer_plane,
+    .DrvDescribePixelFormat = generic_describe_pixel_format,
+    .DrvGetLayerPaletteEntries = generic_get_layer_palette_entries,
+    .DrvGetProcAddress = generic_get_proc_address,
+    .DrvReleaseContext = generic_release_context,
+    .DrvRealizeLayerPalette = generic_realize_layer_palette,
+    .DrvSetContext = generic_set_context,
+    .DrvSetLayerPaletteEntries = generic_set_layer_palette_entries,
+    .DrvSetPixelFormat = generic_set_pixel_format,
+    .DrvShareLists = generic_share_lists,
+    .DrvSwapBuffers = generic_swap_buffers,
+    .DrvSwapLayerBuffers = generic_swap_layer_buffers,
+};
+
 static BOOL CALLBACK icd_init_tls_once( INIT_ONCE *once, void *param, void **context )
 {
+    icd_generic_driver.funcs = icd_funcs_template;
     icd_init_tls = TlsAlloc();
     icd_binding_tls = TlsAlloc();
     return TRUE;
@@ -312,7 +337,30 @@ static PROC icd_callbacks[] =
     (PROC)icd_submit_present_to_redirection_surface,
 };
 
-static const struct opengl_funcs icd_funcs_template;
+/* The generic formats follow those of the ICD */
+static BOOL icd_is_generic_format( const struct icd_dc *dc, int format )
+{
+    return !dc->driver || (UINT)format > dc->format_count;
+}
+
+static struct icd_driver *icd_format_driver( const struct icd_dc *dc, int format, int *driver_format )
+{
+    BOOL generic = icd_is_generic_format( dc, format );
+
+    *driver_format = generic && dc->driver ? format - dc->format_count : format;
+    return generic ? &icd_generic_driver : dc->driver;
+}
+
+struct icd_driver *icd_dc_driver( const struct icd_dc *dc )
+{
+    int format;
+    return icd_format_driver( dc, dc->format, &format );
+}
+
+BOOL icd_is_software( const struct opengl_funcs *funcs )
+{
+    return icd_driver_from_funcs( funcs ) == &icd_generic_driver;
+}
 
 static BOOL icd_bind_exports( struct icd_driver *driver )
 {
@@ -550,7 +598,9 @@ static BOOL icd_context_reset( struct wgl_context *base, HDC hdc, struct wgl_con
 {
     struct icd_context *ctx = base->driver_private, *share_ctx = share ? share->driver_private : NULL;
     struct icd_dc *dc;
+    struct icd_driver *driver;
     DHGLRC dhglrc;
+    int format;
 
     if (!hdc)
     {
@@ -571,34 +621,35 @@ static BOOL icd_context_reset( struct wgl_context *base, HDC hdc, struct wgl_con
         return ctx->driver->DrvShareLists( share_ctx->dhglrc, ctx->dhglrc );
     }
 
-    if (!(dc = icd_get_dc( hdc )) || !dc->driver)
+    if (!(dc = icd_get_dc( hdc )) || !dc->format)
     {
         SetLastError( ERROR_INVALID_PIXEL_FORMAT );
         return FALSE;
     }
-    if (share_ctx && share_ctx->driver != dc->driver)
+    driver = icd_format_driver( dc, dc->format, &format );
+    if (share_ctx && share_ctx->driver != driver)
     {
         SetLastError( ERROR_INVALID_OPERATION );
         return FALSE;
     }
 
-    if (attribs) dhglrc = icd_create_context_attribs( dc->driver, hdc, share, attribs );
-    else if ((dhglrc = dc->driver->DrvCreateContext( hdc )) && share_ctx &&
-             !dc->driver->DrvShareLists( share_ctx->dhglrc, dhglrc ))
+    if (attribs) dhglrc = icd_create_context_attribs( driver, hdc, share, attribs );
+    else if ((dhglrc = driver->DrvCreateContext( hdc )) && share_ctx &&
+             !driver->DrvShareLists( share_ctx->dhglrc, dhglrc ))
     {
-        dc->driver->DrvDeleteContext( dhglrc );
+        driver->DrvDeleteContext( dhglrc );
         dhglrc = 0;
     }
     if (!dhglrc) return FALSE;
 
     if (!(ctx = calloc( 1, sizeof(*ctx) )))
     {
-        dc->driver->DrvDeleteContext( dhglrc );
+        driver->DrvDeleteContext( dhglrc );
         return FALSE;
     }
-    ctx->driver = dc->driver;
+    ctx->driver = driver;
     ctx->dhglrc = dhglrc;
-    icd_init_drawable( ctx, hdc, dc->format );
+    icd_init_drawable( ctx, hdc, format );
 
     base->driver_private = ctx;
     base->format = dc->format;
@@ -682,14 +733,16 @@ static int icd_get_pixel_format( HDC hdc )
 static BOOL icd_set_pixel_format_dc( HDC hdc, int format, BOOL internal )
 {
     struct icd_dc *dc = icd_get_dc( hdc );
+    struct icd_driver *driver;
     BOOL software, ret;
+    int driver_format;
 
-    if (!dc || !dc->driver)
+    if (!dc)
     {
         SetLastError( ERROR_INVALID_HANDLE );
         return FALSE;
     }
-    if (format <= 0 || (UINT)format > dc->format_count)
+    if (format <= 0 || (UINT)format > dc->format_count + GENERIC_FORMAT_COUNT)
     {
         SetLastError( ERROR_INVALID_PIXEL_FORMAT );
         return FALSE;
@@ -698,7 +751,8 @@ static BOOL icd_set_pixel_format_dc( HDC hdc, int format, BOOL internal )
 
     software = icd_is_software_window( hdc );
     if (software) icd_begin_software();
-    ret = dc->driver->DrvSetPixelFormat( hdc, format );
+    driver = icd_format_driver( dc, format, &driver_format );
+    ret = driver->DrvSetPixelFormat( hdc, driver_format );
     if (software) icd_end_software();
     /* TODO: record the window's format in win32k through GdiSetPixelFormat once NtGdiSetPixelFormat is implemented */
     if (ret) dc->format = format;
@@ -720,12 +774,10 @@ static BOOL icd_swap_buffers( HDC hdc )
 {
     struct icd_dc *dc = icd_get_dc( hdc );
 
-    if (!dc || !dc->driver)
-    {
-        SetLastError( ERROR_INVALID_HANDLE );
-        return FALSE;
-    }
-    return dc->driver->DrvSwapBuffers( hdc );
+    if (dc && dc->format) return icd_dc_driver( dc )->DrvSwapBuffers( hdc );
+    if (GetObjectType( hdc ) == OBJ_MEMDC) return TRUE;
+    SetLastError( ERROR_INVALID_HANDLE );
+    return FALSE;
 }
 
 static PROC icd_get_proc_address( LPCSTR name )
@@ -854,7 +906,7 @@ static const struct opengl_funcs icd_funcs_template =
 const struct opengl_funcs *liberntgl_get_dc_funcs( HDC hdc )
 {
     struct icd_dc *dc = icd_get_dc( hdc );
-    return dc && dc->driver ? &dc->driver->funcs : NULL;
+    return dc ? &icd_dc_driver( dc )->funcs : NULL;
 }
 
 NTSTATUS liberntgl_get_pixel_formats( HDC hdc, struct wgl_pixel_format *formats, UINT max_formats,
@@ -864,10 +916,10 @@ NTSTATUS liberntgl_get_pixel_formats( HDC hdc, struct wgl_pixel_format *formats,
     BOOL software;
     UINT i;
 
-    if (!dc || !dc->driver) return STATUS_NOT_IMPLEMENTED;
+    if (!dc) return STATUS_NOT_IMPLEMENTED;
 
     /* FIXME: the ARB attributes come from the ICD on request, so every format is reported as an onscreen one */
-    *num_formats = *num_onscreen_formats = dc->format_count;
+    *num_formats = *num_onscreen_formats = dc->format_count + GENERIC_FORMAT_COUNT;
     if (!formats) return STATUS_SUCCESS;
 
     software = icd_is_software_window( hdc );
@@ -875,6 +927,8 @@ NTSTATUS liberntgl_get_pixel_formats( HDC hdc, struct wgl_pixel_format *formats,
     for (i = 0; i < min( max_formats, dc->format_count ); i++)
         dc->driver->DrvDescribePixelFormat( hdc, i + 1, sizeof(formats[i].pfd), &formats[i].pfd );
     if (software) icd_end_software();
+    for (; i < min( max_formats, dc->format_count + GENERIC_FORMAT_COUNT ); i++)
+        generic_describe_pixel_format( hdc, i - dc->format_count + 1, sizeof(formats[i].pfd), &formats[i].pfd );
     return STATUS_SUCCESS;
 }
 
@@ -950,10 +1004,4 @@ BOOL WINAPI RosOpenGLGetAdapterLuid( HDC hdc, LUID *luid )
     if (!(dc = icd_find_dc( hdc )) || !dc->driver || !dc->adapter_luid_valid) return FALSE;
     *luid = dc->adapter_luid;
     return TRUE;
-}
-
-/* TODO: swap each listed DC and plane; the call reports no swap done */
-DWORD WINAPI wglSwapMultipleBuffers( UINT count, const WGLSWAP *swaps )
-{
-    return 0;
 }
