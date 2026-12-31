@@ -452,8 +452,6 @@ RtlIpv4StringToAddressExW(
     if (*CurrentChar != L':')
         return STATUS_INVALID_PARAMETER;
     ++CurrentChar;
-    if (CurrentChar[0] == L'0' && !CurrentChar[1])
-        return STATUS_INVALID_PARAMETER;
 
     Status = RtlpStringToUlong(CurrentChar,
                                FALSE,
@@ -462,10 +460,9 @@ RtlIpv4StringToAddressExW(
     if (!NT_SUCCESS(Status))
         return Status;
 
-    if (*CurrentChar || ConvertedPort > 0xffff)
+    if (*CurrentChar || !ConvertedPort || ConvertedPort > 0xffff)
         return STATUS_INVALID_PARAMETER;
 
-    ASSERT(ConvertedPort <= 0xffff);
     *Port = WN2H(ConvertedPort);
     return STATUS_SUCCESS;
 }
