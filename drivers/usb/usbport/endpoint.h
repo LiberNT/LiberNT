@@ -50,6 +50,7 @@ USBPORT_IsFrameOver(
 }
 
 /* bandwidth.c */
+ULONG USBPORT_GetOverhead(_In_ PUSBPORT_ENDPOINT_PROPERTIES Properties);
 BOOLEAN USBPORT_AllocateBandwidth(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_ENDPOINT Endpoint);
 
 /* epstate.c */

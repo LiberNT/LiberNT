@@ -64,7 +64,6 @@ USBPORT_AddTt(
     _In_ USHORT DeviceAddress)
 {
     PUSB2_TT_EXTENSION TtExtension;
-    ULONG Frame;
 
     TtExtension = ExAllocatePoolWithTag(NonPagedPool, sizeof(*TtExtension), USB_PORT_TAG);
     if (!TtExtension)
@@ -74,38 +73,12 @@ USBPORT_AddTt(
     TtExtension->RootHubPdo = FdoExtension->RootHubPdo;
     TtExtension->DeviceAddress = DeviceAddress;
     TtExtension->TtNumber = TtNumber;
-    TtExtension->BusBandwidth = TOTAL_USB11_BUS_BANDWIDTH;
     InitializeListHead(&TtExtension->EndpointList);
-
-    /* USB 2.0, 5.7.4: periodic transfers get 90% of a full speed frame */
-    for (Frame = 0; Frame < USB2_FRAMES; Frame++)
-        TtExtension->Bandwidth[Frame] = TtExtension->BusBandwidth - TtExtension->BusBandwidth / 10;
-
-    USBPORT_UpdateAllocatedBwTt(TtExtension);
-    for (Frame = 0; Frame < USB2_FRAMES; Frame++)
-        FdoExtension->Bandwidth[Frame] -= TtExtension->MaxBandwidth;
-
     USB2_InitTT(FdoExtension->Usb2Extension, &TtExtension->Tt);
 
     InsertTailList(&HubDeviceHandle->TtList, &TtExtension->Link);
 
     return STATUS_SUCCESS;
-}
-
-/* The caller holds TtSpinLock */
-static
-VOID
-USBPORT_FreeTt(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
-    _In_ PUSB2_TT_EXTENSION TtExtension)
-{
-    ULONG Frame;
-
-    USBPORT_UpdateAllocatedBwTt(TtExtension);
-    for (Frame = 0; Frame < USB2_FRAMES; Frame++)
-        FdoExtension->Bandwidth[Frame] += TtExtension->MaxBandwidth;
-
-    ExFreePoolWithTag(TtExtension, USB_PORT_TAG);
 }
 
 /* A translator with endpoints of other devices is freed with the last one of them. The caller holds DeviceSemaphore. */
@@ -125,7 +98,7 @@ USBPORT_RemoveTts(
         TtExtension->Flags |= USB2_TT_EXTENSION_FLAG_DELETED;
 
         if (IsListEmpty(&TtExtension->EndpointList))
-            USBPORT_FreeTt(FdoExtension, TtExtension);
+            ExFreePoolWithTag(TtExtension, USB_PORT_TAG);
     }
 
     KeReleaseSpinLock(&FdoExtension->TtSpinLock, OldIrql);
@@ -173,7 +146,7 @@ USBPORT_ReleaseTt(
         Endpoint->TtLink.Blink = NULL;
 
         if ((TtExtension->Flags & USB2_TT_EXTENSION_FLAG_DELETED) && IsListEmpty(&TtExtension->EndpointList))
-            USBPORT_FreeTt(FdoExtension, TtExtension);
+            ExFreePoolWithTag(TtExtension, USB_PORT_TAG);
     }
 
     KeReleaseSpinLock(&FdoExtension->TtSpinLock, OldIrql);

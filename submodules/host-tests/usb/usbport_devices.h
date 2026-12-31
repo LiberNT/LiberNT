@@ -58,9 +58,6 @@ VOID USBPORT_RetargetDumpContext(PUSBPORT_DUMP_CONTEXT Context, PUSBPORT_DEVICE_
     Retargets++;
 }
 
-VOID NTAPI USBPORT_DumpingEndpointProperties(PUSBPORT_ENDPOINT_PROPERTIES Properties) {}
-VOID NTAPI USBPORT_DumpingTtEndpoint(PUSB2_TT_ENDPOINT TtEndpoint) {}
-
 /* These come with every frame, Calls has what is asked for the devices */
 static VOID NTAPI PollQuietly(PVOID MiniPortExtension, PVOID MiniPortEndpoint)
 {

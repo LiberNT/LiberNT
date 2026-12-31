@@ -18,7 +18,7 @@ static ULONG Usb2Reserved;
 BOOLEAN NTAPI USBPORT_AllocateBandwidthUSB2(PDEVICE_OBJECT FdoDevice, PUSBPORT_ENDPOINT Endpoint)
 {
     HOST_CHECK((PUCHAR)Endpoint->TtEndpoint == (PUCHAR)(Endpoint + 1) + MINIPORT_ENDPOINT_SIZE);
-    HOST_CHECK(Endpoint->TtEndpoint->Tt == NULL && Endpoint->TtEndpoint->StartMicroframe == 0);
+    HOST_CHECK(Endpoint->TtEndpoint->Tt == NULL && Endpoint->TtEndpoint->BusTime == 0);
     Usb2Reserved += GrantUsb2;
     return GrantUsb2;
 }

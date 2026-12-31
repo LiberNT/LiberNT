@@ -1,13 +1,11 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The transaction translators of a high speed bus: which device uses which one, the bus time they take, their end
+ * PURPOSE:     The transaction translators of a high speed bus: which device uses which one, their bus time, their end
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "usbport_devices.h"
-
-#define TT_TIME (TOTAL_USB11_BUS_BANDWIDTH / 10) /* the time of a frame that a translator without periodic pipes takes */
 
 static const PIPE Keyboard[] = { { USB_ENDPOINT_TYPE_INTERRUPT, 0x83, 8 } };
 
@@ -21,14 +19,14 @@ static VOID Prepare(VOID)
     Calls[0] = 0;
 }
 
-static VOID CheckTime(ULONG Translators, const char *Name)
+/* Without pipes a translator takes no time of the high speed bus */
+static VOID CheckTime(const char *Name)
 {
     ULONG i;
 
-    for (i = 0; i < 32 && Extension->Bandwidth[i] == FreeTime - Translators * TT_TIME; i++)
+    for (i = 0; i < 32 && Extension->Bandwidth[i] == FreeTime; i++)
         ;
-    HOST_CHECK_MSG(i == 32, "%s: frame %u has %u bit times free, not %u", Name, (unsigned)i, (unsigned)Extension->Bandwidth[i % 32],
-                   (unsigned)(FreeTime - Translators * TT_TIME));
+    HOST_CHECK_MSG(i == 32, "%s: frame %u has %u bit times free, not %u", Name, (unsigned)i, (unsigned)Extension->Bandwidth[i % 32], (unsigned)FreeTime);
 }
 
 static PUSB2_TT_EXTENSION TtOf(PUSBPORT_DEVICE_HANDLE Hub, ULONG Number)
@@ -78,17 +76,17 @@ static VOID TestChoice(VOID)
     CheckTt(Slower, 1, Multi, 5, 5, "behind two full speed hubs");
     CheckTt(None, 1, NULL, 0, 0, "a high speed device without translators");
     CheckTt(Root, 1, NULL, 0, 0, "a root hub with companion controllers");
-    CheckTime(8, "eight translators");
+    CheckTime("eight translators");
 
     USBPORT_RemoveDevice(&Fdo, Slow, 0);
     CheckTt(Slower, 1, NULL, 0, 0, "behind a hub that is gone");
     USBPORT_RemoveDevice(&Fdo, Slower, 0);
     USBPORT_RemoveDevice(&Fdo, Multi, 0);
-    CheckTime(1, "one hub is gone");
+    CheckTime("one hub is gone");
     USBPORT_RemoveDevice(&Fdo, None, 0);
     USBPORT_RemoveDevice(&Fdo, Single, 0);
     Settle();
-    CheckTime(0, "all hubs are gone");
+    CheckTime("all hubs are gone");
     HOST_CHECK_MSG(!PoolBlocks, "%d blocks of memory are left", (int)PoolBlocks);
 }
 
@@ -106,7 +104,7 @@ static VOID TestRootHub(VOID)
         HOST_CHECK(TtOf(Root, i)->RootHubPdo == &RootHubPdo);
         CheckTt(Root, i, Root, i, i, "a port of a root hub with translators");
     }
-    CheckTime(3, "the root hub");
+    CheckTime("the root hub");
 
     /* The hub driver starts every hub, these translators are not its business */
     HOST_CHECK(USBPORT_Initialize20Hub(&Fdo, Root, 1) == STATUS_SUCCESS && Root->TtCount == 3 && CountList(&Root->TtList) == 3);
@@ -114,7 +112,7 @@ static VOID TestRootHub(VOID)
     HOST_CHECK(Device->TtExtension == TtOf(Root, 2));
     USBPORT_RemoveDevice(&Fdo, Device, 0);
     Settle();
-    CheckTime(3, "the root hub");
+    CheckTime("the root hub");
 
     /* The memory ends before the last port */
     Prepare();
@@ -122,7 +120,7 @@ static VOID TestRootHub(VOID)
     HOST_CHECK(USBPORT_InitializeRootHubTts(&Fdo, Root, 4) == STATUS_INSUFFICIENT_RESOURCES);
     HostPoolFailAfter = -1;
     HOST_CHECK_MSG(CountList(&Root->TtList) == 2 && Root->TtCount == 2, "%u of %u translators", (unsigned)CountList(&Root->TtList), (unsigned)Root->TtCount);
-    CheckTime(2, "a part of the translators");
+    CheckTime("a part of the translators");
 }
 
 /* The hub driver stops and starts a hub without a reset */
@@ -138,15 +136,15 @@ static VOID TestSecondStart(VOID)
     UsesBefore = SemaphoreUses;
     HOST_CHECK(USBPORT_Initialize20Hub(&Fdo, Hub, 4) == STATUS_SUCCESS);
     HOST_CHECK_MSG(SemaphoreUses == UsesBefore + 1 && IsSemaphoreFree, "the bus time is changed without DeviceSemaphore");
-    CheckTime(4, "the first start");
+    CheckTime("the first start");
     for (i = 0; i < 3; i++)
     {
         HOST_CHECK(USBPORT_Initialize20Hub(&Fdo, Hub, 4) == STATUS_SUCCESS);
         HOST_CHECK_MSG(CountList(&Hub->TtList) == 4 && Hub->TtCount == 4, "start %u: the hub has %u translators", (unsigned)i + 2, (unsigned)CountList(&Hub->TtList));
-        CheckTime(4, "another start");
+        CheckTime("another start");
     }
     HOST_CHECK(USBPORT_Initialize20Hub(&Fdo, Hub, 1) == STATUS_SUCCESS && Hub->TtCount == 1 && CountList(&Hub->TtList) == 1);
-    CheckTime(1, "a start with one translator");
+    CheckTime("a start with one translator");
 
     /* A device behind the hub goes on with the translator that it has */
     Device = Attach(Hub, 3, UsbLowSpeed);
@@ -159,13 +157,13 @@ static VOID TestSecondStart(VOID)
     HOST_CHECK(Later->TtExtension == TtOf(Hub, 1));
     USBPORT_RemoveDevice(&Fdo, Device, 0);
     Settle();
-    CheckTime(1, "the last device of an old translator is gone");
+    CheckTime("the last device of an old translator is gone");
     USBPORT_RemoveDevice(&Fdo, Hub, 0);
     HOST_CHECK(CountList(&Later->TtExtension->EndpointList) == 1);
-    CheckTime(1, "the hub is gone before its device");
+    CheckTime("the hub is gone before its device");
     USBPORT_RemoveDevice(&Fdo, Later, 0);
     Settle();
-    CheckTime(0, "all are gone");
+    CheckTime("all are gone");
     HOST_CHECK_MSG(!PoolBlocks && CountAddresses() == 1, "%d blocks of memory are left", (int)PoolBlocks);
     CheckLockOrder();
 }
@@ -184,7 +182,7 @@ static VOID TestFailure(VOID)
     Status = USBPORT_Initialize20Hub(&Fdo, &Unknown, 2);
     HOST_CHECK_MSG(Status == STATUS_DEVICE_NOT_CONNECTED && IsListEmpty(&Unknown.TtList), "a hub that is not on the bus gets %u translators: 0x%x",
                    (unsigned)CountList(&Unknown.TtList), (unsigned)Status);
-    CheckTime(0, "a hub that is not on the bus");
+    CheckTime("a hub that is not on the bus");
 
     Prepare();
     Hub = Attach(Root, 1, UsbHighSpeed);
@@ -192,12 +190,12 @@ static VOID TestFailure(VOID)
     HOST_CHECK(USBPORT_Initialize20Hub(&Fdo, Hub, 4) == STATUS_INSUFFICIENT_RESOURCES);
     HostPoolFailAfter = -1;
     HOST_CHECK(CountList(&Hub->TtList) == 2 && Hub->TtCount == 4 && IsSemaphoreFree);
-    CheckTime(2, "a part of the translators");
+    CheckTime("a part of the translators");
     CheckTt(Hub, 2, Hub, 2, 2, "a port that has a translator");
     CheckTt(Hub, 3, NULL, 0, 0, "a port without a translator");
     USBPORT_RemoveDevice(&Fdo, Hub, 0);
     Settle();
-    CheckTime(0, "the hub is gone");
+    CheckTime("the hub is gone");
     HOST_CHECK(!PoolBlocks);
 }
 
