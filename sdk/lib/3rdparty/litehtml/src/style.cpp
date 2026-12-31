@@ -424,6 +424,10 @@ namespace litehtml
             // Note: decl.value is already componentized, see consume_qualified_rule and consume_style_block_contents.
             // Note: decl.value may be empty.
             std::string     name = decl.name.substr(0, 2) == "--" ? decl.name : lowcase(decl.name);
+            if(name.compare(0, 12, "-webkit-mask") == 0)
+            {
+                name.erase(0, 8);
+            }
             const string_id id   = _id(name);
             if(mode == quirks_mode && accepts_quirky_length(id))
             {

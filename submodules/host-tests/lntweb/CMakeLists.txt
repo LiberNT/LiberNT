@@ -67,3 +67,21 @@ target_include_directories(lntweb_page PRIVATE ${LITEHTML_DIR}/include ${LITEHTM
 target_compile_features(lntweb_page PRIVATE cxx_std_17)
 target_compile_options(lntweb_page PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-include$<SEMICOLON>cstdlib>)
 add_test(NAME lntweb.layout COMMAND lntweb_page)
+
+set(PLUTOVG_DIR ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/plutovg)
+set(LUNASVG_DIR ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/lunasvg)
+file(GLOB PLUTOVG_SOURCES CONFIGURE_DEPENDS ${PLUTOVG_DIR}/source/*.c)
+file(GLOB LUNASVG_SOURCES CONFIGURE_DEPENDS ${LUNASVG_DIR}/source/*.cpp)
+set_source_files_properties(${PLUTOVG_SOURCES} ${LUNASVG_SOURCES} PROPERTIES COMPILE_OPTIONS -w)
+add_executable(lntweb_drawing paint-test.cpp ${LNTWEB_DIR}/effects.cpp ${LITEHTML_SOURCES} ${PLUTOVG_SOURCES} ${LUNASVG_SOURCES})
+target_include_directories(lntweb_drawing PRIVATE ${LITEHTML_DIR}/include ${LITEHTML_DIR}/include/litehtml ${LITEHTML_DIR}/src
+    ${LITEHTML_DIR}/src/gumbo/src ${LNTWEB_DIR} ${PLUTOVG_DIR}/include ${PLUTOVG_DIR}/source ${LUNASVG_DIR}/include
+    ${LUNASVG_DIR}/source)
+target_compile_definitions(lntweb_drawing PRIVATE PLUTOVG_BUILD PLUTOVG_BUILD_STATIC LUNASVG_BUILD LUNASVG_BUILD_STATIC
+    PLUTOVG_DISABLE_FONT_FACE_CACHE_LOAD LUNASVG_DISABLE_LOAD_SYSTEM_FONTS)
+target_compile_features(lntweb_drawing PRIVATE cxx_std_17)
+target_compile_options(lntweb_drawing PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-include$<SEMICOLON>cstdlib>)
+if(MATH_LIBRARY)
+    target_link_libraries(lntweb_drawing PRIVATE ${MATH_LIBRARY})
+endif()
+add_test(NAME lntweb.paint COMMAND lntweb_drawing)

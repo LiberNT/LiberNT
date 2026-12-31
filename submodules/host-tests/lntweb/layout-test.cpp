@@ -21,7 +21,13 @@ class TestContainer : public litehtml::document_container
 public:
     std::string Fills;
     std::vector<float> Opacities;
+    std::string Masks;
 
+    void push_mask(litehtml::uint_ptr, const std::vector<litehtml::mask_layer> &Layers) override
+    {
+        for (const auto &Layer : Layers)
+            Masks += Layer.source.url + (Layer.repeat == litehtml::background_repeat_no_repeat ? " once;" : ";");
+    }
     litehtml::uint_ptr create_font(const litehtml::font_description &, const litehtml::document *,
                                    litehtml::font_metrics *Metrics) override
     {
@@ -296,6 +302,47 @@ TestOpacity(void)
 }
 
 static void
+TestPrefixedMask()
+{
+    static const char *const Styles[] =
+    {
+        "mask-image:url(a);mask-repeat:no-repeat", "-webkit-mask-image:url(a);-webkit-mask-repeat:no-repeat",
+        "-webkit-mask:url(a) no-repeat", "-WEBKIT-MASK:url(a) no-repeat",
+        "-webkit-mask:url(b);mask:url(a) no-repeat",
+    };
+
+    for (const char *Style : Styles)
+    {
+        TestContainer Container;
+        litehtml::document::ptr Document =
+            Load(Container, "<div style='width:10px;height:10px;" + std::string(Style) + "'></div>");
+        litehtml::position Clip(0, 0, 1000, 600);
+
+        Document->draw(0, 0, 0, &Clip);
+        if (Container.Masks != "a once;")
+        {
+            printf("mask \"%s\": \"%s\"\n", Style, Container.Masks.c_str());
+            Failures++;
+        }
+    }
+}
+
+static void
+TestClearFields()
+{
+    TestContainer Container;
+    litehtml::document::ptr Document =
+        Load(Container, "<style>#a{opacity:0}#b{opacity:.5}</style><i id=a><b id=c>x</b></i><i id=b>x</i>");
+    auto Clear = [&Document](const char *Selector) { return lntweb::IsClear(Document->root()->select_one(Selector)); };
+
+    if (!Clear("#a") || !Clear("#c") || Clear("#b"))
+    {
+        printf("clear fields: %d %d %d, expected 1 1 0\n", Clear("#a"), Clear("#c"), Clear("#b"));
+        Failures++;
+    }
+}
+
+static void
 Dump(const litehtml::element::ptr &Element, int Depth)
 {
     litehtml::position Box = Element->get_placement();
@@ -333,6 +380,8 @@ main(int argc, char **argv)
     TestInlineBlocks();
     TestNoScript();
     TestOpacity();
+    TestPrefixedMask();
+    TestClearFields();
     printf("lntweb.layout: %d failures\n", Failures);
     return Failures ? 1 : 0;
 }

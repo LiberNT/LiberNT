@@ -578,6 +578,7 @@ PlaceFields(View *Self)
         if (!Field->IsField())
             continue;
         litehtml::position Box = Field->get_placement();
+        bool Clear = IsClear(Self->Controls[Index]);
         bool Shown = Box.width.value() > 0 && Box.height.value() > 0 && Field->css().get_visibility() != litehtml::visibility_hidden;
 
         if (Shown && !Field->Window)
@@ -595,7 +596,8 @@ PlaceFields(View *Self)
         if (Positions)
         {
             Positions = DeferWindowPos(Positions, Field->Window, nullptr, (int)Box.x, Line.Top - Self->ScrollY,
-                                       (int)Box.width, Line.Height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                                       (int)Box.width, Line.Height,
+                                       SWP_NOZORDER | SWP_NOACTIVATE | (Clear ? SWP_HIDEWINDOW : SWP_SHOWWINDOW));
         }
     }
     if (Positions)
@@ -716,7 +718,9 @@ Render(View *Self, HDC Dc, const RECT &Area)
             plutovg_canvas_t *Canvas = Surface ? plutovg_canvas_create(Surface) : nullptr;
             if (Canvas)
             {
-                DrawContext Context = { Memory, Canvas };
+                Painter Page(Canvas, { (float)Area.left, (float)Area.top, (float)(Area.right - Area.left),
+                                       (float)(Area.bottom - Area.top) });
+                DrawContext Context = { Memory, Page };
                 litehtml::position Clip((int)Area.left, (int)Area.top,
                                         (int)(Area.right - Area.left),
                                         (int)(Area.bottom - Area.top));
@@ -1060,6 +1064,12 @@ ClickAt(View *Self, int X, int Y)
         const char *Tag = Element->get_tagName();
         auto Field = std::dynamic_pointer_cast<Control>(Element);
 
+        if (Field && Field->Window && (Field->Type() == "checkbox" || Field->Type() == "radio"))
+        {
+            /* TODO: :checked rules are not applied again on a page without scripts */
+            SendMessageW(Field->Window, BM_CLICK, 0, 0);
+            return;
+        }
         if (Field && Field->IsButton())
         {
             if (Field->Type() == "submit" || Field->Type() == "image")

@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include <litehtml.h>
+
 #define LNTWEB_PAGE_CSS \
     "noscript { display: none !important }\n" \
     "[hidden], input[type=hidden] { display: none }\n" \
@@ -20,3 +22,19 @@
     "input[type=submit][disabled], input[type=button][disabled], input[type=reset][disabled], button[disabled] { " \
     "background-color: rgba(239, 239, 239, 0.3); }\n" \
     "iframe { display: inline-block; border: 2px inset; }\n"
+
+namespace lntweb
+{
+
+inline bool
+IsClear(litehtml::element::ptr Element)
+{
+    for (; Element; Element = Element->parent())
+    {
+        if (Element->css().get_opacity() <= 0)
+            return true;
+    }
+    return false;
+}
+
+}

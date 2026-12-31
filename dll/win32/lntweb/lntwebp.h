@@ -15,6 +15,7 @@
 #include <unknwn.h>
 #include <litehtml.h>
 #include <plutovg.h>
+#include "effects.h"
 #include <deque>
 #include <limits>
 #include <map>
@@ -73,7 +74,7 @@ struct FontFace
 struct DrawContext
 {
     HDC Dc;
-    plutovg_canvas_t *Canvas;
+    Painter &Paint;
 };
 
 std::string ResolveUrl(const std::string &Reference, const std::string &Base);
@@ -102,6 +103,8 @@ public:
     void delete_font(litehtml::uint_ptr Font) override;
     litehtml::pixel_t text_width(const char *Text, litehtml::uint_ptr Font) override;
     void draw_text(litehtml::uint_ptr Hdc, const char *Text, const litehtml::draw_text_opt &Options) override;
+    void draw_text_shadow(litehtml::uint_ptr Hdc, const char *Text, const litehtml::text_shadow_paint &Shadow,
+                          const litehtml::draw_text_opt &Options) override;
     litehtml::pixel_t pt_to_px(float Points) const override;
     litehtml::pixel_t get_default_font_size() const override;
     const char *get_default_font_name() const override;
@@ -138,6 +141,17 @@ public:
     void import_css(std::string &Text, const std::string &Url, std::string &BaseUrl) override;
     void push_opacity(litehtml::uint_ptr Hdc, float Opacity) override;
     void pop_opacity(litehtml::uint_ptr Hdc) override;
+    void push_mask(litehtml::uint_ptr Hdc, const std::vector<litehtml::mask_layer> &Layers) override;
+    void pop_mask(litehtml::uint_ptr Hdc) override;
+    void push_transform(litehtml::uint_ptr Hdc, const litehtml::transform_matrix &Matrix) override;
+    void pop_transform(litehtml::uint_ptr Hdc) override;
+    void draw_box_shadow(litehtml::uint_ptr Hdc, const litehtml::position &Box, const litehtml::border_radiuses &Radius,
+                         const litehtml::shadow_paint &Shadow, const litehtml::clipping *Clip) override;
+    litehtml::uint_ptr svg_load(const char *Code) override;
+    litehtml::size svg_size(litehtml::uint_ptr Id) override;
+    void svg_draw(litehtml::uint_ptr Hdc, litehtml::uint_ptr Id, const litehtml::position &Position,
+                  const litehtml::web_color &Color, const litehtml::svg_paint &Fill,
+                  const litehtml::clipping *Clip) override;
     void get_viewport(litehtml::position &Viewport) const override;
     litehtml::element::ptr create_element(const char *TagName, const litehtml::string_map &Attributes,
                                           const std::shared_ptr<litehtml::document> &Document) override;
@@ -149,12 +163,14 @@ private:
     std::wstring PickFace(const std::string &Families, int &Weight, bool &Italic);
     HFONT FallbackFont(HDC Dc, HFONT Font, wchar_t Character);
     void SplitRuns(HDC Dc, HFONT Font, const std::wstring &Text, std::vector<TextRun> &Runs);
+    SurfacePtr DrawRuns(HDC Dc, const std::vector<TextRun> &Runs, const litehtml::web_color &Color, int Margin, SIZE &Origin);
 
     std::shared_ptr<Resources> m_Cache;
     std::string m_DocumentUrl;
     std::string m_BaseUrl;
     std::string m_DefaultFont;
     std::map<std::string, Image> m_Images;
+    std::vector<std::unique_ptr<SvgImage>> m_Drawings;
     std::map<std::string, std::wstring> m_Faces;
     std::map<std::string, std::vector<FontFace>> m_FontFaces;
     bool m_InDefaultElement = false;

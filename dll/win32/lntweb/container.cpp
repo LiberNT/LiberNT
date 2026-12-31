@@ -47,97 +47,27 @@ WideToUtf8(const std::wstring &Text)
     return Utf8;
 }
 
-static float
-Channel(litehtml::byte Value)
-{
-    return Value / 255.0f;
-}
-
 static void
-SetColor(plutovg_canvas_t *Canvas, const litehtml::web_color &Color)
+ClipDc(HDC Dc, const Painter &Paint, const litehtml::clipping *Clip)
 {
-    plutovg_canvas_set_rgba(Canvas, Channel(Color.red), Channel(Color.green), Channel(Color.blue), Channel(Color.alpha));
-}
-
-static void
-RoundedRect(plutovg_canvas_t *Canvas, const litehtml::position &Box, const litehtml::border_radiuses &Radius)
-{
-    const float k = 0.5522847498f;
-    float x = Box.x, y = Box.y, w = Box.width, h = Box.height;
-    float tlx = std::min<float>(Radius.top_left_x, w / 2), tly = std::min<float>(Radius.top_left_y, h / 2);
-    float trx = std::min<float>(Radius.top_right_x, w / 2), try_ = std::min<float>(Radius.top_right_y, h / 2);
-    float brx = std::min<float>(Radius.bottom_right_x, w / 2), bry = std::min<float>(Radius.bottom_right_y, h / 2);
-    float blx = std::min<float>(Radius.bottom_left_x, w / 2), bly = std::min<float>(Radius.bottom_left_y, h / 2);
-
-    if (tlx <= 0 && tly <= 0 && trx <= 0 && try_ <= 0 && brx <= 0 && bry <= 0 && blx <= 0 && bly <= 0)
-    {
-        plutovg_canvas_rect(Canvas, x, y, w, h);
-        return;
-    }
-    plutovg_canvas_move_to(Canvas, x + tlx, y);
-    plutovg_canvas_line_to(Canvas, x + w - trx, y);
-    if (trx > 0 || try_ > 0)
-        plutovg_canvas_cubic_to(Canvas, x + w - trx + trx * k, y, x + w, y + try_ - try_ * k, x + w, y + try_);
-    plutovg_canvas_line_to(Canvas, x + w, y + h - bry);
-    if (brx > 0 || bry > 0)
-        plutovg_canvas_cubic_to(Canvas, x + w, y + h - bry + bry * k, x + w - brx + brx * k, y + h, x + w - brx, y + h);
-    plutovg_canvas_line_to(Canvas, x + blx, y + h);
-    if (blx > 0 || bly > 0)
-        plutovg_canvas_cubic_to(Canvas, x + blx - blx * k, y + h, x, y + h - bly + bly * k, x, y + h - bly);
-    plutovg_canvas_line_to(Canvas, x, y + tly);
-    if (tlx > 0 || tly > 0)
-        plutovg_canvas_cubic_to(Canvas, x, y + tly - tly * k, x + tlx - tlx * k, y, x + tlx, y);
-    plutovg_canvas_close_path(Canvas);
-}
-
-static void
-ClipCanvas(plutovg_canvas_t *Canvas, const litehtml::clipping *Clip)
-{
-    litehtml::clipping::apply(Clip, [Canvas](const litehtml::clipping &Region)
-    {
-        litehtml::position Box = Region.pos();
-        plutovg_rect_t Now;
-
-        if (Region.clips_x() && Region.clips_y())
-        {
-            RoundedRect(Canvas, Box, Region.radius());
-            plutovg_canvas_clip(Canvas);
-            return;
-        }
-        plutovg_canvas_clip_extents(Canvas, &Now);
-        if (!Region.clips_x())
-        {
-            Box.x = Now.x;
-            Box.width = Now.w;
-        }
-        if (!Region.clips_y())
-        {
-            Box.y = Now.y;
-            Box.height = Now.h;
-        }
-        plutovg_canvas_clip_rect(Canvas, Box.x, Box.y, Box.width, Box.height);
-    });
-}
-
-static void
-ClipDc(HDC Dc, const litehtml::clipping *Clip)
-{
-    litehtml::clipping::apply(Clip, [Dc](const litehtml::clipping &Region)
+    litehtml::clipping::apply(Clip, [Dc, &Paint](const litehtml::clipping &Region)
     {
         const litehtml::position &Box = Region.pos();
+        int X = 0, Y = 0;
         RECT Now;
 
         if (GetClipBox(Dc, &Now) == ERROR)
             return;
+        Paint.Offset((size_t)std::max(Region.transform_depth(), 0), X, Y);
         if (Region.clips_x())
         {
-            Now.left = (int)std::floor(Box.x.value());
-            Now.right = (int)std::ceil(Box.right().value());
+            Now.left = X + (int)std::floor(Box.x.value());
+            Now.right = X + (int)std::ceil(Box.right().value());
         }
         if (Region.clips_y())
         {
-            Now.top = (int)std::floor(Box.y.value());
-            Now.bottom = (int)std::ceil(Box.bottom().value());
+            Now.top = Y + (int)std::floor(Box.y.value());
+            Now.bottom = Y + (int)std::ceil(Box.bottom().value());
         }
         IntersectClipRect(Dc, Now.left, Now.top, Now.right, Now.bottom);
     });
@@ -892,6 +822,71 @@ Container::text_width(const char *Text, litehtml::uint_ptr Font)
     return (int)Width;
 }
 
+SurfacePtr
+Container::DrawRuns(HDC Dc, const std::vector<TextRun> &Runs, const litehtml::web_color &Color, int Margin, SIZE &Origin)
+{
+    BITMAPINFO Info = {};
+    LONG Width = 0, Ascent = 0, Descent = 0;
+    void *Bits = nullptr;
+    SurfacePtr Surface;
+    HDC Memory = CreateCompatibleDC(Dc);
+
+    if (!Memory)
+        return nullptr;
+    HGDIOBJ OldFont = GetCurrentObject(Memory, OBJ_FONT);
+    for (const auto &Run : Runs)
+    {
+        SIZE Size = {};
+        TEXTMETRICW Metrics = {};
+        SelectObject(Memory, Run.Font);
+        GetTextExtentPoint32W(Memory, Run.Text.c_str(), (int)Run.Text.size(), &Size);
+        GetTextMetricsW(Memory, &Metrics);
+        Width += Size.cx;
+        Ascent = std::max(Ascent, Metrics.tmAscent);
+        Descent = std::max(Descent, Metrics.tmDescent);
+    }
+    Origin.cx = Margin + Ascent / 2;
+    Origin.cy = Margin + Ascent;
+    Info.bmiHeader.biSize = sizeof(Info.bmiHeader);
+    Info.bmiHeader.biWidth = std::min<LONG>(Width + 2 * Origin.cx, 16384);
+    Info.bmiHeader.biHeight = -(Origin.cy + Descent + Margin);
+    Info.bmiHeader.biPlanes = 1;
+    Info.bmiHeader.biBitCount = 32;
+    Info.bmiHeader.biCompression = BI_RGB;
+    HBITMAP Bitmap = Width > 0 && Ascent > 0 ? CreateDIBSection(Dc, &Info, DIB_RGB_COLORS, &Bits, nullptr, 0) : nullptr;
+    if (Bitmap)
+    {
+        int Columns = Info.bmiHeader.biWidth, Rows = -Info.bmiHeader.biHeight, X = Origin.cx;
+        HGDIOBJ OldBitmap = SelectObject(Memory, Bitmap);
+
+        memset(Bits, 0, (size_t)Columns * Rows * 4);
+        SetTextColor(Memory, RGB(255, 255, 255));
+        SetBkMode(Memory, TRANSPARENT);
+        SetTextAlign(Memory, TA_LEFT | TA_BASELINE | TA_NOUPDATECP);
+        for (const auto &Run : Runs)
+        {
+            SIZE Size = {};
+            SelectObject(Memory, Run.Font);
+            ExtTextOutW(Memory, X, Origin.cy, 0, nullptr, Run.Text.c_str(), (UINT)Run.Text.size(), nullptr);
+            GetTextExtentPoint32W(Memory, Run.Text.c_str(), (int)Run.Text.size(), &Size);
+            X += Size.cx;
+        }
+        GdiFlush();
+        Surface.reset(plutovg_surface_create(Columns, Rows));
+        for (int Row = 0; Surface && Row < Rows; Row++)
+        {
+            CoverageToColor((uint32_t *)(plutovg_surface_get_data(Surface.get()) +
+                                         (size_t)Row * plutovg_surface_get_stride(Surface.get())),
+                            (const uint32_t *)Bits + (size_t)Row * Columns, Columns, Color);
+        }
+        SelectObject(Memory, OldBitmap);
+        DeleteObject(Bitmap);
+    }
+    SelectObject(Memory, OldFont);
+    DeleteDC(Memory);
+    return Surface;
+}
+
 void
 Container::draw_text(litehtml::uint_ptr Hdc, const char *Text, const litehtml::draw_text_opt &Options)
 {
@@ -901,39 +896,28 @@ Container::draw_text(litehtml::uint_ptr Hdc, const char *Text, const litehtml::d
     DrawContext *Context = (DrawContext *)Hdc;
     std::wstring Wide = Utf8ToWide(Text);
     auto Descent = m_Descents.find(Font);
+    int OffsetX = 0, OffsetY = 0;
 
-    if (!m_Opacities.empty())
-        Color.alpha = (litehtml::byte)std::lround(Color.alpha * m_Opacities.back());
     if (Color.alpha == 0 || Wide.empty())
         return;
     std::vector<TextRun> Runs;
     SplitRuns(Context->Dc, (HFONT)Font, Wide, Runs);
-    SaveDC(Context->Dc);
-    ClipDc(Context->Dc, Options.clip);
     int X = (int)std::lround(Position.x.value());
     int Baseline = (int)std::lround(Position.bottom().value()) - (Descent != m_Descents.end() ? Descent->second : 0);
-    plutovg_surface_t *Surface = Color.alpha < 255 ? plutovg_canvas_get_surface(Context->Canvas) : nullptr;
-    unsigned char *Bits = Surface ? plutovg_surface_get_data(Surface) : nullptr;
-    std::vector<unsigned char> Saved;
-    RECT Box = {};
 
-    if (Bits)
+    if (Color.alpha < 255 || !Context->Paint.IsDirect(OffsetX, OffsetY))
     {
-        SIZE Extent = { (LONG)std::lround(text_width(Text, Font).value()), 0 };
-        Box.left = std::max(X - 2, 0);
-        Box.top = std::max((int)std::floor(Position.y.value()) - 2, 0);
-        Box.right = std::min<int>(X + Extent.cx + 4, plutovg_surface_get_width(Surface));
-        Box.bottom = std::min<int>((int)std::ceil(Position.bottom().value()) + 2, plutovg_surface_get_height(Surface));
-        if (Box.right > Box.left && Box.bottom > Box.top)
-        {
-            GdiFlush();
-            for (int Row = Box.top; Row < Box.bottom; Row++)
-            {
-                const unsigned char *Line = Bits + (size_t)Row * plutovg_surface_get_stride(Surface) + (size_t)Box.left * 4;
-                Saved.insert(Saved.end(), Line, Line + (size_t)(Box.right - Box.left) * 4);
-            }
-        }
+        SIZE Origin;
+        SurfacePtr Surface = DrawRuns(Context->Dc, Runs, Color, 0, Origin);
+        GdiFlush();
+        if (Surface)
+            Context->Paint.DrawSurface(Surface.get(), (float)(X - Origin.cx), (float)(Baseline - Origin.cy), Options.clip);
+        return;
     }
+    SaveDC(Context->Dc);
+    ClipDc(Context->Dc, Context->Paint, Options.clip);
+    X += OffsetX;
+    Baseline += OffsetY;
     SetTextColor(Context->Dc, RGB(Color.red, Color.green, Color.blue));
     SetBkMode(Context->Dc, TRANSPARENT);
     SetTextAlign(Context->Dc, TA_LEFT | TA_BASELINE | TA_NOUPDATECP);
@@ -946,17 +930,35 @@ Container::draw_text(litehtml::uint_ptr Hdc, const char *Text, const litehtml::d
         X += Size.cx;
     }
     RestoreDC(Context->Dc, -1);
-    if (!Saved.empty())
+}
+
+void
+Container::draw_text_shadow(litehtml::uint_ptr Hdc, const char *Text, const litehtml::text_shadow_paint &Shadow,
+                            const litehtml::draw_text_opt &Options)
+{
+    DrawContext *Context = (DrawContext *)Hdc;
+    std::wstring Wide = Utf8ToWide(Text);
+    auto Descent = m_Descents.find(Options.font);
+    float Deviation = std::min(Shadow.blur.value() / 2, MaximumBlur);
+    std::vector<TextRun> Runs;
+    SIZE Origin;
+
+    if (Shadow.color.alpha == 0 || Wide.empty())
+        return;
+    SplitRuns(Context->Dc, (HFONT)Options.font, Wide, Runs);
+    SurfacePtr Surface = DrawRuns(Context->Dc, Runs, Shadow.color, (int)std::ceil(Deviation * 3), Origin);
+    if (!Surface)
+        return;
+    if (Deviation > 0)
     {
-        size_t Index = 0;
-        GdiFlush();
-        for (int Row = Box.top; Row < Box.bottom; Row++)
-        {
-            unsigned char *Line = Bits + (size_t)Row * plutovg_surface_get_stride(Surface) + (size_t)Box.left * 4;
-            for (int Byte = 0; Byte < (Box.right - Box.left) * 4; Byte++, Index++)
-                Line[Byte] = (unsigned char)(Saved[Index] + ((int)Line[Byte] - (int)Saved[Index]) * Color.alpha / 255);
-        }
+        plutovg_surface_blur(Surface.get(), 0, 0, plutovg_surface_get_width(Surface.get()),
+                             plutovg_surface_get_height(Surface.get()), Deviation, Deviation);
     }
+    GdiFlush();
+    Context->Paint.DrawSurface(Surface.get(), (Options.pos.x + Shadow.x).value() - Origin.cx,
+                               (Options.pos.bottom() + Shadow.y).value() -
+                                   (Descent != m_Descents.end() ? Descent->second : 0) - Origin.cy,
+                               Options.clip);
 }
 
 litehtml::pixel_t
@@ -983,7 +985,8 @@ Container::draw_list_marker(litehtml::uint_ptr Hdc, const litehtml::list_marker 
 {
     GdiFlush();
     DrawContext *Context = (DrawContext *)Hdc;
-    plutovg_canvas_t *Canvas = Context->Canvas;
+    Painter &Paint = Context->Paint;
+    plutovg_canvas_t *Canvas = Paint.Canvas();
     const litehtml::position &Box = Marker.pos;
 
     if (Marker.image_id && ((const Image *)*Marker.image_id)->Surface)
@@ -996,7 +999,7 @@ Container::draw_list_marker(litehtml::uint_ptr Hdc, const litehtml::list_marker 
     }
 
     plutovg_canvas_save(Canvas);
-    ClipCanvas(Canvas, Clip);
+    Paint.Clip(Clip);
     SetColor(Canvas, Marker.color);
     switch (Marker.marker_type)
     {
@@ -1130,7 +1133,7 @@ Resources::LoadImageData(const std::string &Url)
 
     if (FindImage(Url, Result))
         return Result;
-    if (Url.compare(0, 5, "data:") != 0 && Fetch(Url, Data) && !Data.empty())
+    if ((IsDataUrl(Url) ? DecodeDataUrl(Url, Data) : Fetch(Url, Data)) && !Data.empty())
         Result = LooksLikeSvg(Data, Url) ? DecodeSvg(Data) : DecodeRaster(Data);
     AddImage(Url, Result);
     return Result;
@@ -1139,7 +1142,7 @@ Resources::LoadImageData(const std::string &Url)
 litehtml::uint_ptr
 Container::load_image(const std::string &Source, const std::string &BaseUrl, bool)
 {
-    std::string Url = Resolve(Source, BaseUrl);
+    std::string Url = IsDataUrl(Source) ? Source : Resolve(Source, BaseUrl);
     auto Entry = m_Images.find(Url);
 
     if (Entry == m_Images.end())
@@ -1162,7 +1165,8 @@ Container::draw_image(litehtml::uint_ptr Hdc, const litehtml::background_layer &
 {
     GdiFlush();
     DrawContext *Context = (DrawContext *)Hdc;
-    plutovg_canvas_t *Canvas = Context->Canvas;
+    Painter &Paint = Context->Paint;
+    plutovg_canvas_t *Canvas = Paint.Canvas();
     const Image *Found = (const Image *)Id;
     const litehtml::position &Origin = Layer.origin_box;
     plutovg_matrix_t Matrix;
@@ -1171,7 +1175,7 @@ Container::draw_image(litehtml::uint_ptr Hdc, const litehtml::background_layer &
         return;
 
     plutovg_canvas_save(Canvas);
-    ClipCanvas(Canvas, Clip);
+    Paint.Clip(Clip);
     plutovg_canvas_clip_rect(Canvas, Layer.clip_box.x, Layer.clip_box.y, Layer.clip_box.width, Layer.clip_box.height);
     RoundedRect(Canvas, Layer.border_box, Layer.border_radius);
     plutovg_canvas_clip(Canvas);
@@ -1207,35 +1211,18 @@ Container::draw_solid_fill(litehtml::uint_ptr Hdc, const litehtml::background_la
                            const litehtml::web_color &Color, const litehtml::clipping *Clip)
 {
     GdiFlush();
-    plutovg_canvas_t *Canvas = ((DrawContext *)Hdc)->Canvas;
+    Painter &Paint = ((DrawContext *)Hdc)->Paint;
+    plutovg_canvas_t *Canvas = Paint.Canvas();
 
     if (Color.alpha == 0)
         return;
     plutovg_canvas_save(Canvas);
-    ClipCanvas(Canvas, Clip);
+    Paint.Clip(Clip);
     plutovg_canvas_clip_rect(Canvas, Layer.clip_box.x, Layer.clip_box.y, Layer.clip_box.width, Layer.clip_box.height);
     SetColor(Canvas, Color);
     RoundedRect(Canvas, Layer.border_box, Layer.border_radius);
     plutovg_canvas_fill(Canvas);
     plutovg_canvas_restore(Canvas);
-}
-
-static std::vector<plutovg_gradient_stop_t>
-Stops(const litehtml::background_layer::gradient_base &Gradient)
-{
-    std::vector<plutovg_gradient_stop_t> Result;
-
-    for (const auto &Point : Gradient.color_points)
-    {
-        plutovg_gradient_stop_t Stop;
-        Stop.offset = Point.offset;
-        Stop.color.r = Channel(Point.color.red);
-        Stop.color.g = Channel(Point.color.green);
-        Stop.color.b = Channel(Point.color.blue);
-        Stop.color.a = Channel(Point.color.alpha);
-        Result.push_back(Stop);
-    }
-    return Result;
 }
 
 void
@@ -1244,21 +1231,7 @@ Container::draw_linear_gradient(litehtml::uint_ptr Hdc, const litehtml::backgrou
                                 const litehtml::clipping *Clip)
 {
     GdiFlush();
-    plutovg_canvas_t *Canvas = ((DrawContext *)Hdc)->Canvas;
-    std::vector<plutovg_gradient_stop_t> Points = Stops(Gradient);
-    const litehtml::position &Origin = Layer.origin_box;
-
-    if (Points.empty())
-        return;
-    plutovg_canvas_save(Canvas);
-    ClipCanvas(Canvas, Clip);
-    plutovg_canvas_clip_rect(Canvas, Layer.clip_box.x, Layer.clip_box.y, Layer.clip_box.width, Layer.clip_box.height);
-    plutovg_canvas_set_linear_gradient(Canvas, Origin.x + Gradient.start.x, Origin.y + Gradient.start.y,
-                                       Origin.x + Gradient.end.x, Origin.y + Gradient.end.y, PLUTOVG_SPREAD_METHOD_PAD,
-                                       Points.data(), (int)Points.size(), nullptr);
-    RoundedRect(Canvas, Layer.border_box, Layer.border_radius);
-    plutovg_canvas_fill(Canvas);
-    plutovg_canvas_restore(Canvas);
+    ((DrawContext *)Hdc)->Paint.DrawLinearGradient(Layer, Gradient, Clip);
 }
 
 void
@@ -1267,27 +1240,7 @@ Container::draw_radial_gradient(litehtml::uint_ptr Hdc, const litehtml::backgrou
                                 const litehtml::clipping *Clip)
 {
     GdiFlush();
-    plutovg_canvas_t *Canvas = ((DrawContext *)Hdc)->Canvas;
-    std::vector<plutovg_gradient_stop_t> Points = Stops(Gradient);
-    const litehtml::position &Origin = Layer.origin_box;
-    float Rx = Gradient.radius.x > 0 ? Gradient.radius.x : 1.0f;
-    float Ry = Gradient.radius.y > 0 ? Gradient.radius.y : Rx;
-    float Cx = Origin.x + Gradient.position.x, Cy = Origin.y + Gradient.position.y;
-    plutovg_matrix_t Matrix;
-
-    if (Points.empty())
-        return;
-    plutovg_matrix_init_translate(&Matrix, Cx, Cy);
-    plutovg_matrix_scale(&Matrix, 1.0f, Ry / Rx);
-    plutovg_matrix_translate(&Matrix, -Cx, -Cy);
-    plutovg_canvas_save(Canvas);
-    ClipCanvas(Canvas, Clip);
-    plutovg_canvas_clip_rect(Canvas, Layer.clip_box.x, Layer.clip_box.y, Layer.clip_box.width, Layer.clip_box.height);
-    plutovg_canvas_set_radial_gradient(Canvas, Cx, Cy, Rx, Cx, Cy, 0, PLUTOVG_SPREAD_METHOD_PAD, Points.data(),
-                                       (int)Points.size(), &Matrix);
-    RoundedRect(Canvas, Layer.border_box, Layer.border_radius);
-    plutovg_canvas_fill(Canvas);
-    plutovg_canvas_restore(Canvas);
+    ((DrawContext *)Hdc)->Paint.DrawRadialGradient(Layer, Gradient, Clip);
 }
 
 void
@@ -1295,8 +1248,41 @@ Container::draw_conic_gradient(litehtml::uint_ptr Hdc, const litehtml::backgroun
                                const litehtml::background_layer::conic_gradient &Gradient,
                                const litehtml::clipping *Clip)
 {
-    if (!Gradient.color_points.empty())
-        draw_solid_fill(Hdc, Layer, Gradient.color_points.front().color, Clip);
+    GdiFlush();
+    ((DrawContext *)Hdc)->Paint.DrawConicGradient(Layer, Gradient, Clip);
+}
+
+void
+Container::draw_box_shadow(litehtml::uint_ptr Hdc, const litehtml::position &Box, const litehtml::border_radiuses &Radius,
+                           const litehtml::shadow_paint &Shadow, const litehtml::clipping *Clip)
+{
+    GdiFlush();
+    ((DrawContext *)Hdc)->Paint.DrawBoxShadow(Box, Radius, Shadow, Clip);
+}
+
+litehtml::uint_ptr
+Container::svg_load(const char *Code)
+{
+    std::unique_ptr<SvgImage> Loaded = SvgImage::Load(Code);
+
+    if (!Loaded)
+        return 0;
+    m_Drawings.push_back(std::move(Loaded));
+    return (litehtml::uint_ptr)m_Drawings.back().get();
+}
+
+litehtml::size
+Container::svg_size(litehtml::uint_ptr Id)
+{
+    return ((SvgImage *)Id)->Size();
+}
+
+void
+Container::svg_draw(litehtml::uint_ptr Hdc, litehtml::uint_ptr Id, const litehtml::position &Position,
+                    const litehtml::web_color &Color, const litehtml::svg_paint &Fill, const litehtml::clipping *Clip)
+{
+    GdiFlush();
+    ((DrawContext *)Hdc)->Paint.DrawSvg(*(SvgImage *)Id, Position, Color, Fill, Clip);
 }
 
 static bool
@@ -1311,7 +1297,8 @@ Container::draw_borders(litehtml::uint_ptr Hdc, const litehtml::borders &Borders
                         bool, const litehtml::clipping *Clip)
 {
     GdiFlush();
-    plutovg_canvas_t *Canvas = ((DrawContext *)Hdc)->Canvas;
+    Painter &Paint = ((DrawContext *)Hdc)->Paint;
+    plutovg_canvas_t *Canvas = Paint.Canvas();
     const litehtml::border *Sides[4] = { &Borders.top, &Borders.right, &Borders.bottom, &Borders.left };
     float x = Position.x, y = Position.y, w = Position.width, h = Position.height;
     float lw = Borders.left.width, tw = Borders.top.width, rw = Borders.right.width, bw = Borders.bottom.width;
@@ -1327,7 +1314,7 @@ Container::draw_borders(litehtml::uint_ptr Hdc, const litehtml::borders &Borders
     }
 
     plutovg_canvas_save(Canvas);
-    ClipCanvas(Canvas, Clip);
+    Paint.Clip(Clip);
     if (Uniform && Visible(Borders.top))
     {
         litehtml::position Inner(x + lw, y + tw, w - lw - rw, h - tw - bw);
@@ -1445,19 +1432,53 @@ Container::import_css(std::string &Text, const std::string &Url, std::string &Ba
     }
 }
 
-/* FIXME: overlapping children of a partly transparent element blend with each other instead of as one group */
 void
 Container::push_opacity(litehtml::uint_ptr Hdc, float Opacity)
 {
-    m_Opacities.push_back(m_Opacities.empty() ? Opacity : m_Opacities.back() * Opacity);
-    plutovg_canvas_set_opacity(((DrawContext *)Hdc)->Canvas, m_Opacities.back());
+    const plutovg_rect_t Nothing = {};
+
+    GdiFlush();
+    m_Opacities.push_back(Opacity);
+    ((DrawContext *)Hdc)->Paint.PushGroup(Opacity > 0 ? nullptr : &Nothing);
 }
 
 void
 Container::pop_opacity(litehtml::uint_ptr Hdc)
 {
+    ((DrawContext *)Hdc)->Paint.PopGroup(m_Opacities.back());
     m_Opacities.pop_back();
-    plutovg_canvas_set_opacity(((DrawContext *)Hdc)->Canvas, m_Opacities.empty() ? 1.0f : m_Opacities.back());
+}
+
+void
+Container::push_mask(litehtml::uint_ptr Hdc, const std::vector<litehtml::mask_layer> &Layers)
+{
+    GdiFlush();
+    ((DrawContext *)Hdc)->Paint.PushMask(Layers);
+}
+
+void
+Container::pop_mask(litehtml::uint_ptr Hdc)
+{
+    DrawContext *Context = (DrawContext *)Hdc;
+
+    Context->Paint.PopMask([this, Context](Painter &Paint, const litehtml::background &Source,
+                                           const litehtml::background_layer &Layer)
+    {
+        DrawContext Inner = { Context->Dc, Paint };
+        Source.draw_layer((litehtml::uint_ptr)&Inner, 0, Layer, this, nullptr);
+    });
+}
+
+void
+Container::push_transform(litehtml::uint_ptr Hdc, const litehtml::transform_matrix &Matrix)
+{
+    ((DrawContext *)Hdc)->Paint.PushTransform(Matrix);
+}
+
+void
+Container::pop_transform(litehtml::uint_ptr Hdc)
+{
+    ((DrawContext *)Hdc)->Paint.PopTransform();
 }
 
 void
