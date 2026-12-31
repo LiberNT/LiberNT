@@ -3,6 +3,7 @@ add_subdirectory(makeimg)
 list(APPEND SOURCE
     CompositionInputSink.c
     DelegateInput.c
+    FrameChangeParent.c
     FrameChangeUpdateRegion.c
     FrameworkExports.c
     LayeredHitTest.c

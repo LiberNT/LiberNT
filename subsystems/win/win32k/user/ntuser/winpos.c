@@ -3159,7 +3159,9 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry, BOOL bAlone)
              }
              else if (RgnType != ERROR && RgnType == NULLREGION) // Must be the same. See CORE-7166 & CORE-15934, NC HACK fix.
              {
-                if (WinPos.flags & SWP_FRAMECHANGED && WinPos.flags & SWP_DEFERERASE)
+                if ((WinPos.flags & SWP_FRAMECHANGED) &&
+                    ((WinPos.flags & SWP_DEFERERASE) ||
+                     (!PosChanged && (Window->style & WS_CHILD) && !IntEqualRect(&OldClientRect, &Window->rcClient))))
                 {
                     PREGION ClientRgn = IntSysCreateRectpRgnIndirect(&Window->rcClient);
                     if (ClientRgn)
@@ -3175,16 +3177,7 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry, BOOL bAlone)
                      !(WinPos.flags & SWP_DEFERERASE) &&
                       (WinPos.flags & SWP_FRAMECHANGED) )
                 {
-                    PWND pwnd = Window;
-                    PWND Parent = Window->spwndParent;
-
-                    if ( pwnd->style & WS_CHILD ) // Fix ProgMan menu bar drawing.
-                    {
-                        TRACE("SWP_FRAMECHANGED win child %p Parent %p\n",pwnd,Parent);
-                        pwnd = Parent ? Parent : pwnd;
-                    }
-
-                    if ( !(pwnd->style & WS_CHILD) )
+                    if ( !(Window->style & WS_CHILD) )
                     {
                         /*
                          * Check if we have these specific windows style bits set/reset.
@@ -3193,16 +3186,25 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry, BOOL bAlone)
                          */
                         if ((Window->style & WS_CLIPSIBLINGS) && !(Window->style & (WS_POPUP | WS_CLIPCHILDREN | WS_SIZEBOX)))
                         {
-                            IntSendNCPaint(pwnd, HRGN_WINDOW); // Paint the whole frame.
+                            IntSendNCPaint(Window, HRGN_WINDOW); // Paint the whole frame.
                         }
                         else  // Use region handling
                         {
                             HRGN DcRgn = NtGdiCreateRectRgn(0, 0, 0, 0);
                             PREGION DcRgnObj = REGION_LockRgn(DcRgn);
-                            TRACE("SWP_FRAMECHANGED win %p hRgn %p\n",pwnd, DcRgn);
+                            PREGION ClientRgn = IntSysCreateRectpRgnIndirect(&Window->rcClient);
+                            TRACE("SWP_FRAMECHANGED win %p hRgn %p\n",Window, DcRgn);
                             IntGdiCombineRgn(DcRgnObj, VisBefore, NULL, RGN_COPY);
+                            REGION_bOffsetRgn(DcRgnObj, Window->rcWindow.left, Window->rcWindow.top);
+                            if (ClientRgn)
+                            {
+                                IntGdiCombineRgn(DcRgnObj, DcRgnObj, ClientRgn, RGN_DIFF);
+                                REGION_Delete(ClientRgn);
+                            }
+                            RgnType = REGION_Complexity(DcRgnObj);
                             REGION_UnlockRgn(DcRgnObj);
-                            ForceNCPaintErase(pwnd, DcRgn, DcRgnObj);
+                            if (RgnType != NULLREGION)
+                                ForceNCPaintErase(Window, DcRgn, DcRgnObj);
                             GreDeleteObject(DcRgn);
                         }
                     }
