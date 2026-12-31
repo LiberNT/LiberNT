@@ -36,6 +36,7 @@
 #define SMBC_WSD_SLICE_MS       100      /* a search that nobody wants any more ends within it */
 #define SMBC_WSD_CONNECT_MS     3000
 #define SMBC_WSD_HTTP_MS        4000
+#define SMBC_WSD_NEXT_MS        1000     /* for the first try of an address, when the device may have another one */
 #define SMBC_WSD_TARGETS_MAX    32
 #define SMBC_WSD_LINKS_MAX      64
 #define SMBC_WSD_PACKET_SIZE    8192     /* a SOAP-over-UDP datagram is at most 64 KB; a ProbeMatches is far smaller */
@@ -567,17 +568,31 @@ SmbcWsdReceive(SOCKET Sock, const SMBC_WSD_NETWORK *Network, PSMBC_WSD_PROBE Pro
 /* a device whose names were read; TRUE when no other one is wanted */
 typedef BOOL (*SMBC_WSD_FOUND)(const SMBC_WSD_DEVICE *Device, void *Context);
 
-/* asks the matches that were not asked yet; TRUE when Found has what it wants */
+/* asks the matches that were not asked yet, a device at one address after the other until its names are read; TRUE when
+ * Found has what it wants */
 static BOOL
 SmbcWsdResolve(PSMBC_WSD_PROBE Probe, ULONGLONG End, SMBC_WSD_FOUND Found, void *Context, int *FoundCount)
 {
-    const SMBC_WSD_MATCH *Match;
+    PSMBC_WSD_MATCH Match;
     SMBC_WSD_DEVICE Device;
+    ULONGLONG Until;
 
     while (SmbcWsdWanted(End) && SmbcWsdProbeNext(Probe, &Match))
     {
-        if (SmbcWsdGet(Match->XAddrs, Match->Sender, Match->Endpoint, End, &Device) != 0)
+        assert(Match->Asked && !Match->Named);
+        Until = End;
+        if (!Match->Later && (Probe->State == SMBC_WSD_PROBING || SmbcWsdProbeElsewhere(Probe, Match)))
+            Until = min(End, SmbcWsdNow() + SMBC_WSD_NEXT_MS);
+        if (SmbcWsdGet(Match->XAddrs, Match->Sender, Match->Endpoint, Until, &Device) != 0)
+        {
+            if (Until < End && SmbcWsdNow() >= Until)
+            {
+                Match->Later = 1;
+                Match->Asked = 0;
+            }
             continue;
+        }
+        Match->Named = 1;
         ++*FoundCount;
         if (Found(&Device, Context))
             return TRUE;
@@ -598,7 +613,7 @@ SmbcDiscoveryCycle(const SMBC_WSD_NETWORK *Network, ULONG WindowMs, ULONGLONG En
     char Packet[SMBC_WSD_PACKET_SIZE];
     char MessageId[SMBC_WSD_MESSAGE_ID_SIZE];
     unsigned char Uuid[16];
-    ULONGLONG WindowEnd;
+    ULONGLONG WindowEnd, Asked;
     ULONG Sent;
     SOCKET Sockets[SMBC_WSD_TARGETS_MAX];
     int FoundCount = 0;
@@ -651,7 +666,12 @@ SmbcDiscoveryCycle(const SMBC_WSD_NETWORK *Network, ULONG WindowMs, ULONGLONG En
             SmbcWsdAskAddresses(Sockets, Targets[i].Address.ss_family, Targets, Count, &Probe);
         }
         if (Early)
+        {
+            /* what a device took to be asked is no time for the answers of the others */
+            Asked = SmbcWsdNow();
             Over = SmbcWsdResolve(&Probe, End, Found, Context, &FoundCount);
+            WindowEnd = min(End, WindowEnd + (SmbcWsdNow() - Asked));
+        }
     }
     for (i = 0; i < Count; i++)
         SmbcWsdClose(Sockets[i]);

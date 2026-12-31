@@ -56,6 +56,8 @@ typedef struct _NETWORK_DEVICE {
 /* the network: what waits to be read, and a clock that only a wait moves */
 static ULONGLONG Clock;
 static int OpenSockets, Unreachable, Deaf;
+static PCSTR Dead;    /* no computer of this network can be connected to */
+static ULONGLONG AwakeAt;    /* nobody can be connected to before */
 static struct { char Text[4096], Sender[64]; int Family; ULONGLONG At; SOCKET To; } Datagram[96];
 /* the sockets of a search, each with the address it is bound to; the one that asks gets the answers */
 static struct { int Family; ULONG Bound, Interface; BOOL Open; } Probing[16];
@@ -226,7 +228,7 @@ INT WSAAPI getaddrinfo(PCSTR Name, PCSTR Service, const ADDRINFOA *Hints, PADDRI
     UNREFERENCED_PARAMETER(Hints);
     for (Unreachable = 0; Unreachable < (int)FirstDatagram && strcmp(Name, Datagram[Unreachable].Sender) != 0; Unreachable++)
         ;
-    Unreachable = Unreachable == (int)FirstDatagram;
+    Unreachable = Unreachable == (int)FirstDatagram || (Dead != NULL && strncmp(Name, Dead, strlen(Dead)) == 0);
     Info.ai_family = AF_INET;
     Info.ai_socktype = SOCK_STREAM;
     Info.ai_addr = (struct sockaddr *)&Address;
@@ -261,7 +263,7 @@ int WSAAPI select(int Count, fd_set *Read, fd_set *Write, fd_set *Except, const 
     UNREFERENCED_PARAMETER(Count);
     UNREFERENCED_PARAMETER(Except);
     if (Write != NULL)
-        Ready = !Unreachable && !Deaf;
+        Ready = !Unreachable && !Deaf && Clock >= AwakeAt;
     else if (Read->fd_array[0] != HTTP_SOCKET)
     {
         Ready = ReadySocket() != INVALID_SOCKET;
@@ -555,7 +557,7 @@ static void
 TestProbeRecord(void)
 {
     SMBC_WSD_PROBE Probe;
-    const SMBC_WSD_MATCH *Match;
+    SMBC_WSD_MATCH *Match;
     char Envelope[SMBC_WSD_ENVELOPE_SIZE], MessageId[SMBC_WSD_MESSAGE_ID_SIZE], Action[256];
     unsigned char Uuid[16];
     size_t Len = strlen(ExampleProbeMatches);
@@ -738,7 +740,7 @@ TestResolveAnswer(void)
     Length = strlen(Datagram[1].Text);
     for (i = 0; i <= Length; i++)
     {
-        const SMBC_WSD_MATCH *Match;
+        SMBC_WSD_MATCH *Match;
         int Fed;
 
         SmbcWsdProbeStart(&Probe, EXAMPLE_ID);
@@ -939,7 +941,7 @@ static void TestDevices(void)
         { "the address of somebody else", Elsewhere, 1, FALSE, "WSDD-21=192.0.2.21:5357;", 1, 2 },
         { "a secure address first", Secure, 1, FALSE, "WSDD-21=192.0.2.21:5357;", 1, 0 },
         { "no answer to a Resolve", Silent, 2, FALSE, "WSDD-21=192.0.2.21:5357;", 1, 2 },
-        { "several devices", Many, 4, FALSE, NULL, 3, 4 },
+        { "several devices", Many, 4, FALSE, NULL, 3, 5 },
         { "the address in a later answer", Later, 2, FALSE, "WSDD-21=192.0.2.21:5357;", 1, 2 },
         { "wrong answers and the right one", Wsdd, 1, TRUE, "WSDD-21=192.0.2.21:5357;", 1, 2 },
         { "wrong answers alone", Silent, 1, TRUE, "", 0, 2 },
@@ -1023,6 +1025,50 @@ static void TestNetworks(void)
     HOST_CHECK_MSG(Result == 2 && strstr(Found, "WSDD-21=192.0.2.21:5357;") != NULL, "%d devices: %s", Result, Found);
     NoBind = FALSE;
     Apart = FALSE;
+}
+
+/* devices that answer over IPv4 and IPv6, as wsdd does without an option, and one of the two leads nowhere */
+static void TestAddresses(void)
+{
+#define WSDD6(Number) { "urn:uuid:" UUID_OF(Number), "fe80::" Number "%4", AF_INET6, FALSE, NULL, "http://[fe80::" Number "]:5357/" UUID_OF(Number) }
+    static const NETWORK_DEVICE Both[] = { WSDD("21"), WSDD6("21"), WSDD("22"), WSDD6("22") };
+    static const struct { PCSTR Dead, First, Second; ULONG Connects; } Cases[] =
+    {
+        { NULL, "WSDD-21=192.0.2.21:5357;", "WSDD-22=192.0.2.22:5357;", 2 },
+        { "fe80:", "WSDD-21=192.0.2.21:5357;", "WSDD-22=192.0.2.22:5357;", 2 },
+        { "192.0.2.", "WSDD-21=[fe80::21%4]:5357;", "WSDD-22=[fe80::22%4]:5357;", 4 },
+    };
+    ULONG i;
+    int Result;
+
+    Apart = TRUE;
+    for (i = 0; i < ARRAYSIZE(Cases); i++)
+    {
+        Dead = Cases[i].Dead;
+        Result = CycleOf(Both, ARRAYSIZE(Both), FALSE);
+        HOST_CHECK_MSG(Result == 2 && Connects == Cases[i].Connects, "without %s: %d devices, %u connections: %s",
+                       Dead != NULL ? Dead : "nothing", Result, Connects, Found);
+        HOST_CHECK_MSG(strstr(Found, Cases[i].First) != NULL && strstr(Found, Cases[i].Second) != NULL, "without %s: %s",
+                       Dead != NULL ? Dead : "nothing", Found);
+        /* and who looks for one waits for it, not for the whole search */
+        Result = CycleOf(Both, 2, TRUE);
+        HOST_CHECK_MSG(Result == 1 && Clock - 1000 <= 1000, "without %s: %d devices after %u ms", Dead != NULL ? Dead : "nothing",
+                       Result, (ULONG)Clock - 1000);
+    }
+    Dead = "";
+    HOST_CHECK(CycleOf(Both, ARRAYSIZE(Both), FALSE) == 0 && Clock <= 8000);
+    Dead = NULL;
+    Apart = FALSE;
+}
+
+/* a device that needs longer than its first turn is found all the same */
+static void TestSlow(void)
+{
+    static const NETWORK_DEVICE Slow[] = { WSDD("21") };
+
+    AwakeAt = 1000 + 2500;
+    HOST_CHECK_MSG(CycleOf(Slow, 1, TRUE) == 1 && Clock <= 1000 + SMBC_WSD_FIND_MS, "nothing after %u ms", (ULONG)Clock - 1000);
+    AwakeAt = 0;
 }
 
 /* one address cannot take the places of all the others */
@@ -1245,6 +1291,8 @@ int main(void)
     TestSenders();
     TestCrowd();
     TestNetworks();
+    TestAddresses();
+    TestSlow();
     TestNetwork();
     TestRemember();
     TestSearch();

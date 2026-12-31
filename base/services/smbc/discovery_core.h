@@ -25,7 +25,7 @@
 #define SMBC_WSD_ENVELOPE_SIZE    1536                     /* the largest envelope this builds */
 #define SMBC_WSD_XADDRS_SIZE      512                      /* one XAddr (the first usable one of a list is kept) */
 #define SMBC_WSD_NAME_SIZE        256
-#define SMBC_WSD_MATCHES_MAX      16                       /* the devices one probe remembers */
+#define SMBC_WSD_MATCHES_MAX      32                       /* the answers one probe remembers: a device has one for each of its addresses */
 #define SMBC_WSD_SENDER_MAX       4                        /* and how many of them one address may announce */
 #define SMBC_WSD_HTTP_SIZE        16384                    /* the GetResponse read at most */
 #define SMBC_WSD_HOST_SIZE        256                      /* a host name, an XAddr path */
@@ -551,6 +551,8 @@ typedef struct _SMBC_WSD_MATCH {
     char Sender[SMBC_WSD_SENDER_SIZE];                   /* the address the answer came from */
     char ResolveId[SMBC_WSD_MESSAGE_ID_SIZE];            /* the MessageID of the Resolve for it, empty when none went out */
     int Asked;                                           /* its Get was handed out */
+    int Named;                                           /* and brought the names of the device */
+    int Later;                                           /* it took too long once: the others go first */
 } SMBC_WSD_MATCH, *PSMBC_WSD_MATCH;
 
 /* the device as its GetResponse describes it */
@@ -592,21 +594,52 @@ SmbcWsdProbeEnd(SMBC_WSD_PROBE *Probe)
     Probe->State = Probe->Count != 0 ? SMBC_WSD_RESOLVING : SMBC_WSD_DONE;
 }
 
-/* the next match to send the Get for; 1 with *Match, 0 when no address is left to ask */
+/* whether the names of the device of Match were read, at any of its addresses */
 static inline int
-SmbcWsdProbeNext(SMBC_WSD_PROBE *Probe, const SMBC_WSD_MATCH **Match)
+SmbcWsdProbeNamed(const SMBC_WSD_PROBE *Probe, const SMBC_WSD_MATCH *Match)
 {
     size_t i;
 
+    for (i = 0; i < Probe->Count; i++)
+        if (Probe->Matches[i].Named && strcmp(Probe->Matches[i].Endpoint, Match->Endpoint) == 0)
+            return 1;
+    return 0;
+}
+
+/* whether the device of Match said another address too, which was not asked yet */
+static inline int
+SmbcWsdProbeElsewhere(const SMBC_WSD_PROBE *Probe, const SMBC_WSD_MATCH *Match)
+{
+    size_t i;
+
+    for (i = 0; i < Probe->Count; i++)
+        if (!Probe->Matches[i].Asked && !Probe->Matches[i].Later && Probe->Matches[i].XAddrs[0] &&
+            strcmp(Probe->Matches[i].Endpoint, Match->Endpoint) == 0)
+            return 1;
+    return 0;
+}
+
+/* the next match to send the Get for; 1 with *Match, 0 when no address is left to ask */
+static inline int
+SmbcWsdProbeNext(SMBC_WSD_PROBE *Probe, SMBC_WSD_MATCH **Match)
+{
+    size_t i;
+    int Later, Last = Probe->State == SMBC_WSD_RESOLVING ? 1 : 0;
+
     if (Probe->State != SMBC_WSD_PROBING && Probe->State != SMBC_WSD_RESOLVING)
         return 0;
-    for (i = 0; i < Probe->Count; i++)
+    /* those that took too long get their second turn when no other answer can come */
+    for (Later = 0; Later <= Last; Later++)
     {
-        if (Probe->Matches[i].Asked || !Probe->Matches[i].XAddrs[0])
-            continue;
-        Probe->Matches[i].Asked = 1;
-        *Match = &Probe->Matches[i];
-        return 1;
+        for (i = 0; i < Probe->Count; i++)
+        {
+            if (Probe->Matches[i].Asked || Probe->Matches[i].Later != Later || !Probe->Matches[i].XAddrs[0] ||
+                SmbcWsdProbeNamed(Probe, &Probe->Matches[i]))
+                continue;
+            Probe->Matches[i].Asked = 1;
+            *Match = &Probe->Matches[i];
+            return 1;
+        }
     }
     if (Probe->State == SMBC_WSD_RESOLVING)
         Probe->State = SMBC_WSD_DONE;
@@ -748,7 +781,7 @@ SmbcWsdParseMatch(const char *Packet, size_t Start, size_t End, const char *Send
 }
 
 /* one datagram of the Probe's answers: the ProbeMatches whose RelatesTo is the probe's
- * MessageID join the matches (once per endpoint), and one that says where a known match is
+ * MessageID join the matches (once per endpoint and address), and one that says where a known match is
  * completes it; 1 when one joined or was completed, 0 when none was, -1 when the document is
  * malformed */
 static inline int
@@ -773,8 +806,14 @@ SmbcWsdProbeFeed(SMBC_WSD_PROBE *Probe, const char *Sender, const char *Packet, 
         Pos = End + 1;
         if (SmbcWsdParseMatch(Packet, Start, End, Sender, &Match))
             return -1;
-        for (i = Same = 0; i < Probe->Count && strcmp(Probe->Matches[i].Endpoint, Match.Endpoint) != 0; i++)
-            Same += strcmp(Probe->Matches[i].Sender, Sender) == 0;
+        for (i = Same = 0; i < Probe->Count; i++)
+        {
+            if (strcmp(Probe->Matches[i].Sender, Sender) != 0)
+                continue;
+            if (strcmp(Probe->Matches[i].Endpoint, Match.Endpoint) == 0)
+                break;
+            Same++;
+        }
         if (i == SMBC_WSD_MATCHES_MAX || (i == Probe->Count && Same == SMBC_WSD_SENDER_MAX) ||
             (i < Probe->Count && (Probe->Matches[i].XAddrs[0] || !Match.XAddrs[0])))
             continue;
