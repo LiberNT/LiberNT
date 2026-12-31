@@ -311,15 +311,23 @@ ThemeInitDrawContext(PDRAW_CONTEXT pcontext,
                      HWND hWnd,
                      HRGN hRgn)
 {
+    PWND_DATA pwndData;
     RECT ClientRect;
+    BOOL Dark;
 
     pcontext->wi.cbSize = sizeof(pcontext->wi);
     GetWindowInfo(hWnd, &pcontext->wi);
     pcontext->hWnd = hWnd;
     pcontext->Active = IsWindowActive(hWnd, pcontext->wi.dwExStyle);
     pcontext->theme = GetNCCaptionTheme(hWnd, pcontext->wi.dwStyle);
-    pcontext->DarkMode = GetPropW(hWnd, immersive_dark_mode_propW) != NULL &&
-                         ThemeCaptionIsLight(pcontext->theme);
+    Dark = GetPropW(hWnd, immersive_dark_mode_propW) != NULL;
+    pcontext->DarkMode = Dark && ThemeCaptionIsLight(pcontext->theme);
+    pwndData = pcontext->theme ? ThemeGetWndData(hWnd) : NULL;
+    if (pwndData && pwndData->DarkFrame != Dark)
+    {
+        pwndData->DarkFrame = Dark;
+        UXTHEME_UpdateFrameMaterial(hWnd);
+    }
     pcontext->scrolltheme = GetNCScrollbarTheme(hWnd, pcontext->wi.dwStyle);
 
     pcontext->CaptionHeight = pcontext->wi.cyWindowBorders;
@@ -894,6 +902,13 @@ ThemeGetButtonState(DWORD htCurrect, DWORD htHot, DWORD htDown, BOOL Active)
     return (Active ? BUTTON_NORMAL : BUTTON_INACTIVE);
 }
 
+/* A program that turned the compositor's frame off gets the frame its own process draws */
+static BOOL
+ThemeOwnsFrame(HWND hWnd)
+{
+    return (ULONG_PTR)GetPropW(hWnd, DWM_PROP_NC_RENDERING_POLICY) == DWM_NC_RENDERING_DISABLED;
+}
+
 BOOL
 ThemeDwmHasCaptionButtons(HWND hWnd, const WINDOWINFO *wi)
 {
@@ -910,7 +925,7 @@ ThemeDwmHasCaptionButtons(HWND hWnd, const WINDOWINFO *wi)
         return FALSE;
     if (!UseStyle && !OwnCaption)
         return FALSE;
-    if ((wi->dwStyle & WS_CHILD) ||
+    if ((wi->dwStyle & WS_CHILD) || ThemeOwnsFrame(hWnd) ||
         (wi->dwStyle & (WS_CAPTION | WS_SYSMENU)) != (WS_CAPTION | WS_SYSMENU))
         return FALSE;
     if (OwnCaption)
@@ -1541,7 +1556,7 @@ ThemePaintWindow(PDRAW_CONTEXT pcontext, RECT* prcCurrent, BOOL bDoDoubleBufferi
 
     if ((pcontext->wi.dwStyle & WS_CAPTION)==WS_CAPTION)
     {
-        if (!(pcontext->wi.dwStyle & WS_CHILD) &&
+        if (!(pcontext->wi.dwStyle & WS_CHILD) && !ThemeOwnsFrame(pcontext->hWnd) &&
             (ThemeDwmHasCaptionButtons(pcontext->hWnd, &pcontext->wi) ||
              GetPropW(pcontext->hWnd, DWM_PROP_THEMED_FRAME) != NULL) &&
             UXTHEME_IsDwmComposing())

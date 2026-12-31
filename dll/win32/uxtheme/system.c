@@ -996,6 +996,7 @@ static void UXTHEME_ApplyLiquidProperties(HWND hwnd, LPCWSTR classList,
     COLORREF color = 0, shellColor;
     COLORREF colorization;
     HRESULT colorizationResult;
+    DWORD frameScheme;
 
     if (!IsWindow(hwnd) || GetAncestor(hwnd, GA_ROOT) != hwnd)
         return;
@@ -1043,7 +1044,8 @@ static void UXTHEME_ApplyLiquidProperties(HWND hwnd, LPCWSTR classList,
         return;
 
     liquid = NULL;
-    if (bThemeActive && !shell && DwmSettingsReadColorScheme() == DWM_COLOR_SCHEME_LIGHT)
+    frameScheme = GetPropW(hwnd, DWM_PROP_IMMERSIVE_DARK_MODE) ? DWM_COLOR_SCHEME_DARK : DwmSettingsReadColorScheme();
+    if (bThemeActive && !shell && frameScheme == DWM_COLOR_SCHEME_LIGHT)
         liquid = MSSTYLES_OpenThemeClass(L"NonClientLight", L"Liquid", dpi);
     if (!liquid && bThemeActive)
         liquid = MSSTYLES_OpenThemeClass(role, L"Liquid", dpi);
@@ -1061,7 +1063,7 @@ static void UXTHEME_ApplyLiquidProperties(HWND hwnd, LPCWSTR classList,
 
     colorizationResult = GetThemeColor(liquid, 0, 0, TMT_COLORIZATIONCOLOR, &colorization);
     MSSTYLES_CloseThemeClass(liquid);
-    liquid = UXTHEME_OpenShellMaterial(shell ? scheme : DwmSettingsReadColorScheme(), dpi);
+    liquid = UXTHEME_OpenShellMaterial(shell ? scheme : frameScheme, dpi);
     if (liquid)
     {
         if (SUCCEEDED(GetThemeInt(liquid, 0, 0, TMT_OPACITY, &shellOpacity)) &&
@@ -1205,6 +1207,13 @@ UXTHEME_OpenNcThemeData(HWND hwnd, LPCWSTR pszClassList, DWORD flags)
         dpi = GetDpiForSystem();
 
     return open_theme_data_prop(hwnd, pszClassList, flags, dpi, FALSE);
+}
+
+void UXTHEME_UpdateFrameMaterial(HWND hwnd)
+{
+    UINT dpi = GetDpiForWindow(hwnd);
+
+    UXTHEME_ApplyLiquidProperties(hwnd, L"WINDOW", OTD_NONCLIENT, dpi ? dpi : GetDpiForSystem());
 }
 #endif
 
