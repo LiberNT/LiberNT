@@ -1170,36 +1170,40 @@ EHCI_GetOffsetEECP(IN PEHCI_EXTENSION EhciExtension,
     EHCI_LEGACY_EXTENDED_CAPABILITY LegacyCapability;
     EHCI_HC_CAPABILITY_PARAMS CapParameters;
     UCHAR OffsetEECP;
+    ULONGLONG Visited = 0;
 
     DPRINT("EHCI_GetOffsetEECP: CapabilityID - %x\n", CapabilityID);
 
-    CapParameters = EhciExtension->CapabilityRegisters->CapParameters;
-
+    CapParameters.AsULONG = READ_REGISTER_ULONG(&EhciExtension->CapabilityRegisters->CapParameters.AsULONG);
     OffsetEECP = CapParameters.ExtCapabilitiesPointer;
 
-    if (!OffsetEECP)
-        return 0;
-
-    while (TRUE)
+    while (OffsetEECP >= PCI_COMMON_HDR_LENGTH && !(OffsetEECP & 3))
     {
-        RegPacket.UsbPortReadWriteConfigSpace(EhciExtension,
-                                              TRUE,
-                                              &LegacyCapability.AsULONG,
-                                              OffsetEECP,
-                                              sizeof(LegacyCapability));
+        ULONGLONG Bit = 1ULL << (OffsetEECP / sizeof(ULONG));
+
+        if (Visited & Bit)
+            break;
+        Visited |= Bit;
+
+        if (RegPacket.UsbPortReadWriteConfigSpace(EhciExtension,
+                                                  TRUE,
+                                                  &LegacyCapability.AsULONG,
+                                                  OffsetEECP,
+                                                  sizeof(LegacyCapability)) != MP_STATUS_SUCCESS ||
+            LegacyCapability.AsULONG == MAXULONG || !LegacyCapability.CapabilityID)
+        {
+            break;
+        }
 
         DPRINT("EHCI_GetOffsetEECP: OffsetEECP - %x\n", OffsetEECP);
 
         if (LegacyCapability.CapabilityID == CapabilityID)
-            break;
+            return OffsetEECP;
 
         OffsetEECP = LegacyCapability.NextCapabilityPointer;
-
-        if (!OffsetEECP)
-            return 0;
     }
 
-    return OffsetEECP;
+    return 0;
 }
 
 MPSTATUS
