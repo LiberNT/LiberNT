@@ -14,3 +14,6 @@ host_c_test(NAME ws2_32.handle_table SOURCE handle_table.c COMPONENT ws2_32
 host_c_test(NAME ws2_32.handle_table_threads SOURCE handle_table.c COMPONENT ws2_32
     DEFINES _POSIX_C_SOURCE=200809L
     OPTIONS -fsanitize=thread -fno-omit-frame-pointer LIBS -fsanitize=thread pthread)
+host_c_test(NAME ws2_32.unload SOURCE unload.c COMPONENT ws2_32
+    DEFINES _POSIX_C_SOURCE=200809L
+    OPTIONS -fsanitize=address -fno-omit-frame-pointer LIBS -fsanitize=address)
