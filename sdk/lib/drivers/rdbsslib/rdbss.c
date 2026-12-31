@@ -3939,8 +3939,9 @@ RxCommonRead(
 
                 if (InFsp && ReadCachingDisabled)
                 {
+                    LowIoContext->ResourceThreadId = (ULONG_PTR)RxContext | 3;
                     ExSetResourceOwnerPointer((PagingIo ? Fcb->Header.PagingIoResource : Fcb->Header.Resource),
-                                              (PVOID)((ULONG_PTR)RxContext | 3));
+                                              (PVOID)LowIoContext->ResourceThreadId);
                     OwnerSet = TRUE;
                 }
 
@@ -4525,7 +4526,7 @@ RxCommonWrite(
     PRDBSS_DEVICE_OBJECT RxDeviceObject;
     ULONG WriteLength, CapturedRxContextSerialNumber = RxContext->SerialNumber;
     LONGLONG FileSize, ValidDataLength, InitialFileSize, InitialValidDataLength = 0;
-    BOOLEAN CanWait, PagingIo, NoCache, Sync, NormalFile, WriteToEof, IsPipe, NoPreposting, InFsp, RecursiveWriteThrough, CalledByLazyWriter, SwitchBackToAsync, ExtendingFile, ExtendingValidData, UnwindOutstandingAsync, ResourceOwnerSet, PostIrp, ContextReferenced;
+    BOOLEAN CanWait, PagingIo, NoCache, Sync, NormalFile, WriteToEof, IsPipe, InFsp, RecursiveWriteThrough, CalledByLazyWriter, SwitchBackToAsync, ExtendingFile, ExtendingValidData, UnwindOutstandingAsync, ResourceOwnerSet, PostIrp, ContextReferenced;
 
     PAGED_CODE();
 
@@ -4558,7 +4559,6 @@ RxCommonWrite(
 
     /* Get some parameters */
     ASSERT(Irp == RxContext->CurrentIrp);
-    NoPreposting = BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_NO_PREPOSTING_NEEDED);
     InFsp = BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_IN_FSP);
     CanWait = BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_WAIT);
     PagingIo = BooleanFlagOn(Irp->Flags, IRP_PAGING_IO);
@@ -4702,7 +4702,7 @@ RxCommonWrite(
         RxItsTheSameContext();
 
         /* Start locking stuff */
-        if (!PagingIo && !NoPreposting)
+        if (!PagingIo)
         {
             /* If it's already acquired, all fine */
             if (RxContext->FcbResourceAcquired)

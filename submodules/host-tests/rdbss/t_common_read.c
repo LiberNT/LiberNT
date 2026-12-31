@@ -11,7 +11,7 @@
 #include <hostrt.h>
 
 static int FcbHeld;
-static ULONG SharedOwners;
+static ULONG SharedOwners, PagingReleased, IrpFlags = IRP_NOCACHE;
 
 NTSTATUS __RxAcquireFcb(PFCB Fcb, PRX_CONTEXT RxContext, ULONG Mode, ULONG LineNumber, PCSTR FileName, ULONG SerialNumber)
 {
@@ -48,8 +48,30 @@ VOID RxGetFileSizeWithLock(PFCB Fcb, PLONGLONG FileSize)
     *FileSize = Fcb->Header.FileSize.QuadPart;
 }
 
+/* A lock that a worker took belongs to the request from then on, so that whoever ends it can give it back */
+static ERESOURCE_THREAD Owner;
+
+VOID NTAPI ExSetResourceOwnerPointer(PERESOURCE Lock, PVOID Pointer)
+{
+    Owner = (ERESOURCE_THREAD)Pointer;
+}
+
+VOID __RxReleaseFcbForThread(PRX_CONTEXT RxContext, PMRX_FCB MrxFcb, ERESOURCE_THREAD Thread, ULONG LineNumber, PCSTR FileName,
+                             ULONG SerialNumber)
+{
+    HOST_CHECK_MSG(Thread == Owner, "the FCB of a queued request is released for another owner");
+    FcbHeld--;
+}
+
+VOID NTAPI ExReleaseResourceForThreadLite(PERESOURCE Lock, ERESOURCE_THREAD Thread)
+{
+    HOST_CHECK_MSG(Thread == Owner, "the paging lock of a queued request is released for another owner");
+    PagingReleased++;
+}
+
 VOID NTAPI RxInitializeLowIoContext(PRX_CONTEXT RxContext, ULONG Operation, PLOWIO_CONTEXT LowIoContext)
 {
+    LowIoContext->ResourceThreadId = (ERESOURCE_THREAD)&FcbHeld;
 }
 
 VOID __RxItsTheSameContext(PRX_CONTEXT RxContext, ULONG CapturedRxContextSerialNumber, ULONG Line, PCSTR File)
@@ -116,7 +138,7 @@ static NTSTATUS Read(ULONG ContextFlags)
     Stack.FileObject = &FileObject;
     Stack.Parameters.Read.Length = 512;
     Stack.Parameters.Read.ByteOffset.QuadPart = Offset;
-    Irp.Flags = IRP_NOCACHE;
+    Irp.Flags = IrpFlags;
     Irp.Tail.Overlay.CurrentStackLocation = &Stack;
     KeInitializeSpinLock(&Device.OverflowQueueSpinLock);
     RxFileSystemDeviceObject = &Device;
@@ -192,5 +214,13 @@ int main(void)
     HOST_CHECK_MSG(Status == STATUS_LINK_FAILED && Flushed == 2 && Submitted == 1, "a read after a flush returned 0x%08X",
                    (unsigned)Status);
     HOST_CHECK_MSG(!FcbHeld, "a read after a flush kept the FCB %d times", FcbHeld);
+
+    /* A worker reads: the locks are given back for the owner that they got */
+    Status = Read(RX_CONTEXT_FLAG_WAIT | RX_CONTEXT_FLAG_IN_FSP | RX_CONTEXT_FLAG_NO_PREPOSTING_NEEDED);
+    HOST_CHECK(Status == STATUS_LINK_FAILED && Owner != 0 && !FcbHeld);
+    Owner = 0;
+    IrpFlags = IRP_NOCACHE | IRP_PAGING_IO;
+    Status = Read(RX_CONTEXT_FLAG_WAIT | RX_CONTEXT_FLAG_IN_FSP | RX_CONTEXT_FLAG_NO_PREPOSTING_NEEDED);
+    HOST_CHECK(Status == STATUS_LINK_FAILED && Owner != 0 && !FcbHeld && PagingReleased == 1);
     return HOST_CHECK_DONE();
 }

@@ -21,6 +21,7 @@ static ULONG KeptByPurge;
 static NTSTATUS FlushStatus;
 static BOOLEAN MayCut;
 static LONGLONG CutTo, PurgedAt;
+static ULONG MoreFlags;
 
 static VOID Step(char Letter)
 {
@@ -133,6 +134,28 @@ VOID RxSetFileSizeWithLock(PFCB Fcb, PLONGLONG FileSize)
     Fcb->Header.FileSize.QuadPart = *FileSize;
 }
 
+/* A lock that a worker took belongs to the request from then on, so that whoever ends it can give it back */
+static ERESOURCE_THREAD Owner;
+
+VOID NTAPI ExSetResourceOwnerPointer(PERESOURCE Lock, PVOID Pointer)
+{
+    Owner = (ERESOURCE_THREAD)Pointer;
+}
+
+VOID __RxReleaseFcbForThread(PRX_CONTEXT RxContext, PMRX_FCB MrxFcb, ERESOURCE_THREAD Thread, ULONG LineNumber, PCSTR FileName,
+                             ULONG SerialNumber)
+{
+    HOST_CHECK_MSG(Thread == Owner, "the FCB of a queued request is released for another owner");
+    FcbHeld--;
+}
+
+VOID NTAPI ExReleaseResourceForThreadLite(PERESOURCE Lock, ERESOURCE_THREAD Thread)
+{
+    HOST_CHECK(Lock == &PagingResource && PagingHeld == 1);
+    HOST_CHECK_MSG(Thread == Owner, "the paging lock of a queued request is released for another owner");
+    PagingHeld--;
+}
+
 VOID NTAPI RxInitializeLowIoContext(PRX_CONTEXT RxContext, ULONG Operation, PLOWIO_CONTEXT LowIoContext)
 {
 }
@@ -204,7 +227,7 @@ static VOID Prepare(BOOLEAN Mapped)
     RxFileSystemDeviceObject = &Device;
     Context.CurrentIrp = &Irp;
     Context.CurrentIrpSp = &Stack;
-    Context.Flags = RX_CONTEXT_FLAG_WAIT;
+    Context.Flags = RX_CONTEXT_FLAG_WAIT | MoreFlags;
     Context.RxDeviceObject = &Device;
     Context.pFcb = (PMRX_FCB)&Fcb;
     Context.pFobx = (PMRX_FOBX)&Fobx;
@@ -284,6 +307,14 @@ int main(void)
     Write(TRUE, 4096, 4096, STATUS_CONNECTION_DISCONNECTED, "f");
     Size(FALSE, 100, STATUS_CONNECTION_DISCONNECTED, "f", -1);
     FlushStatus = STATUS_SUCCESS;
+
+    /* A worker writes: it takes the file as the caller would have done */
+    MoreFlags = RX_CONTEXT_FLAG_IN_FSP | RX_CONTEXT_FLAG_NO_PREPOSTING_NEEDED;
+    Write(FALSE, 0, 512, STATUS_SUCCESS, "W");
+    Write(FALSE, 9800, 512, STATUS_SUCCESS, "W");
+    Write(TRUE, 0, 512, STATUS_SUCCESS, "fpw");
+    Write(TRUE, 20000, 512, STATUS_SUCCESS, "fpw");
+    MoreFlags = 0;
 
     Size(FALSE, 100, STATUS_USER_MAPPED_FILE, "ft", -1);
     Size(TRUE, 0, STATUS_USER_MAPPED_FILE, "ft", -1);
