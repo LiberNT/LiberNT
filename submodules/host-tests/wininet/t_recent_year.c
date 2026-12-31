@@ -7,7 +7,7 @@
 
 #define fd_set HostFdSet
 #define select HostSelect
-#define timeval HostTimeval
+#define timeval host_timeval
 #define u_long HostUlong
 #include <stdio.h>
 #include <stdlib.h>
