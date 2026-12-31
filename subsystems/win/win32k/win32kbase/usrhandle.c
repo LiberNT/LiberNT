@@ -136,7 +136,10 @@ W32kUserUniqueMatches(
     _In_ USHORT HandleUnique,
     _In_ USHORT EntryUnique)
 {
-    return HandleUnique == 0 || HandleUnique == 0xFFFF || HandleUnique == EntryUnique;
+    if (HandleUnique == EntryUnique || HandleUnique == 0xFFFF)
+        return TRUE;
+    /* Only a 32-bit program may leave the reuse count out */
+    return HandleUnique == 0 && (sizeof(PVOID) == sizeof(ULONG) || PsGetCurrentProcessWow64Process() != NULL);
 }
 
 static
@@ -443,9 +446,6 @@ W32kLookupUserEntry(
     ULONG Index;
 
     ASSERT(W32kIsUserLocked());
-
-    if (!W32kIsHandleValue(Handle))
-        return NULL;
 
     Index = W32K_USER_HANDLE_INDEX(Handle);
     if (Index == 0 || Index >= W32kUserUsed)

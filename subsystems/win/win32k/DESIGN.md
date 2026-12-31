@@ -151,7 +151,9 @@ documented calls.
   input and clipboard data, which belong to the system.
 - USER handles: low 16 bits index the session's handle table, high 16 bits
   are the entry's reuse count. A handle stays invalid once its object is
-  destroyed until the slot's count wraps.
+  destroyed until the slot's count wraps. The upper 32 bits of a 64-bit handle
+  are ignored. A count of `0xFFFF` stands for any count, and a count of 0 does
+  so for 32-bit programs only; `GetWindowThreadProcessId` takes neither.
 - GDI handles: low 16 bits index the table, bits 16 to 22 carry the object
   type, bit 23 marks a stock object, the high byte the reuse count. The type
   bits are what `GetObjectType` reads.

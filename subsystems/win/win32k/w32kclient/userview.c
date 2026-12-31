@@ -76,7 +76,7 @@ W32kClientHandleEntry(
     Entry = &Shared->Handles[Index];
     if (Entry->Type != Type || (Entry->Flags & W32K_USER_HANDLE_DESTROYED))
         return NULL;
-    if (Unique != 0 && Unique != 0xFFFF && Unique != Entry->Unique)
+    if (Unique != Entry->Unique && Unique != 0xFFFF && (Unique != 0 || sizeof(PVOID) != sizeof(ULONG)))
         return NULL;
     if (!W32kClientMayUseHandle(Handle))
         return NULL;
@@ -760,7 +760,7 @@ W32kClientCallHwndParam(
 
     case NtUserCallHwndParam_GetWindowThread:
         Entry = W32kClientWindowEntry(Window);
-        if (Entry == NULL)
+        if (Entry == NULL || W32K_USER_HANDLE_UNIQUE(Window) != Entry->Unique)
         {
             SetLastError(ERROR_INVALID_WINDOW_HANDLE);
             return 0;
