@@ -26,6 +26,7 @@
 #include "wine/asm.h"
 #include "wine/exception.h"
 #include "wine/debug.h"
+#include <w32kshared.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(win);
 
@@ -922,6 +923,11 @@ LONG WINAPI GetWindowLongW( HWND hwnd, INT offset )
  */
 LONG WINAPI DECLSPEC_HOTPATCH SetWindowLongA( HWND hwnd, INT offset, LONG newval )
 {
+    if (W32K_IS_CONTROL_DATA_OFFSET( offset ))
+    {
+        SetLastError( ERROR_INVALID_INDEX );
+        return 0;
+    }
     switch (offset)
     {
 #ifdef _WIN64
@@ -1014,6 +1020,11 @@ LONG WINAPI DECLSPEC_HOTPATCH SetWindowLongW(
     LONG newval /* [in] new value of location */
 )
 {
+    if (W32K_IS_CONTROL_DATA_OFFSET( offset ))
+    {
+        SetLastError( ERROR_INVALID_INDEX );
+        return 0;
+    }
     switch (offset)
     {
 #ifdef _WIN64
@@ -1549,6 +1560,11 @@ LONG_PTR WINAPI GetWindowLongPtrA( HWND hwnd, INT offset )
  */
 LONG_PTR WINAPI SetWindowLongPtrW( HWND hwnd, INT offset, LONG_PTR newval )
 {
+    if (W32K_IS_CONTROL_DATA_OFFSET( offset ))
+    {
+        SetLastError( ERROR_INVALID_INDEX );
+        return 0;
+    }
     if (offset == DWLP_DLGPROC && NtUserGetDialogInfo( hwnd ))
         return set_dialog_proc( hwnd, newval, FALSE );
 
@@ -1560,6 +1576,11 @@ LONG_PTR WINAPI SetWindowLongPtrW( HWND hwnd, INT offset, LONG_PTR newval )
  */
 LONG_PTR WINAPI SetWindowLongPtrA( HWND hwnd, INT offset, LONG_PTR newval )
 {
+    if (W32K_IS_CONTROL_DATA_OFFSET( offset ))
+    {
+        SetLastError( ERROR_INVALID_INDEX );
+        return 0;
+    }
     if (offset == DWLP_DLGPROC && NtUserGetDialogInfo( hwnd ))
         return set_dialog_proc( hwnd, newval, TRUE );
 

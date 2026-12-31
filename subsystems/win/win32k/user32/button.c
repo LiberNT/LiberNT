@@ -42,14 +42,14 @@
 #include "user_private.h"
 #include "controls.h"
 #include "wine/debug.h"
+#include "ownwindow.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(button);
 
-/* GetWindowLong offsets for window extra information */
-#define STATE_GWL_OFFSET  0
-#define HFONT_GWL_OFFSET  (sizeof(LONG))
-#define HIMAGE_GWL_OFFSET (HFONT_GWL_OFFSET+sizeof(HFONT))
-#define NB_EXTRA_BYTES    (HIMAGE_GWL_OFFSET+sizeof(HANDLE))
+/* What the window keeps for the control */
+#define STATE_DATA_INDEX  0
+#define HFONT_DATA_INDEX  1
+#define HIMAGE_DATA_INDEX 2
 
 /* undocumented flags */
 #define BUTTON_NSTATES         0x0F
@@ -112,22 +112,22 @@ static const pfPaint btnPaintFunc[MAX_BTN_TYPE] =
 
 static inline LONG get_button_state( HWND hwnd )
 {
-    return GetWindowLongW( hwnd, STATE_GWL_OFFSET );
+    return (LONG)W32kClientGetControlData( hwnd, STATE_DATA_INDEX );
 }
 
 static inline void set_button_state( HWND hwnd, LONG state )
 {
-    SetWindowLongW( hwnd, STATE_GWL_OFFSET, state );
+    W32kClientSetControlData( hwnd, STATE_DATA_INDEX, (ULONG)state );
 }
 
 static inline HFONT get_button_font( HWND hwnd )
 {
-    return (HFONT)GetWindowLongPtrW( hwnd, HFONT_GWL_OFFSET );
+    return (HFONT)W32kClientGetControlData( hwnd, HFONT_DATA_INDEX );
 }
 
 static inline void set_button_font( HWND hwnd, HFONT font )
 {
-    SetWindowLongPtrW( hwnd, HFONT_GWL_OFFSET, (LONG_PTR)font );
+    W32kClientSetControlData( hwnd, HFONT_DATA_INDEX, (LONG_PTR)font );
 }
 
 static inline UINT get_button_type( LONG window_style )
@@ -438,12 +438,12 @@ LRESULT ButtonWndProc_common(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam,
         default:
             return 0;
         }
-        oldHbitmap = (HBITMAP)SetWindowLongPtrW( hWnd, HIMAGE_GWL_OFFSET, lParam );
+        oldHbitmap = (HBITMAP)W32kClientSetControlData( hWnd, HIMAGE_DATA_INDEX, lParam );
 	NtUserInvalidateRect( hWnd, NULL, FALSE );
 	return (LRESULT)oldHbitmap;
 
     case BM_GETIMAGE:
-        return GetWindowLongPtrW( hWnd, HIMAGE_GWL_OFFSET );
+        return W32kClientGetControlData( hWnd, HIMAGE_DATA_INDEX );
 
     case BM_GETCHECK:
         return get_button_state( hWnd ) & 3;
@@ -582,7 +582,7 @@ static UINT BUTTON_CalcLabelRect(HWND hwnd, HDC hdc, RECT *rc)
       }
 
       case BS_ICON:
-         if (!GetIconInfo((HICON)GetWindowLongPtrW( hwnd, HIMAGE_GWL_OFFSET ), &iconInfo))
+         if (!GetIconInfo((HICON)W32kClientGetControlData( hwnd, HIMAGE_DATA_INDEX ), &iconInfo))
             goto empty_rect;
 
          GetObjectW (iconInfo.hbmColor, sizeof(BITMAP), &bm);
@@ -595,7 +595,7 @@ static UINT BUTTON_CalcLabelRect(HWND hwnd, HDC hdc, RECT *rc)
          break;
 
       case BS_BITMAP:
-         if (!GetObjectW( (HANDLE)GetWindowLongPtrW( hwnd, HIMAGE_GWL_OFFSET ), sizeof(BITMAP), &bm))
+         if (!GetObjectW( (HANDLE)W32kClientGetControlData( hwnd, HIMAGE_DATA_INDEX ), sizeof(BITMAP), &bm))
             goto empty_rect;
 
          r.right  = r.left + bm.bmWidth;
@@ -698,12 +698,12 @@ static void BUTTON_DrawLabel(HWND hwnd, HDC hdc, UINT dtFlags, const RECT *rc)
 
       case BS_ICON:
          flags |= DST_ICON;
-         lp = GetWindowLongPtrW( hwnd, HIMAGE_GWL_OFFSET );
+         lp = W32kClientGetControlData( hwnd, HIMAGE_DATA_INDEX );
          break;
 
       case BS_BITMAP:
          flags |= DST_BITMAP;
-         lp = GetWindowLongPtrW( hwnd, HIMAGE_GWL_OFFSET );
+         lp = W32kClientGetControlData( hwnd, HIMAGE_DATA_INDEX );
          break;
 
       default:

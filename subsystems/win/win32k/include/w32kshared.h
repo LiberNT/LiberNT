@@ -75,6 +75,9 @@ typedef enum _W32K_CLIENT_PROC
     W32kProcCount
 } W32K_CLIENT_PROC;
 
+/* The FNID user32 gives a window its builtin control procedure runs for: the procedure index with this bit */
+#define W32K_FNID_BUILTIN 0x8000
+
 #define W32K_CLIENT_WORKER_COUNT 11
 #define W32K_NO_CLIENT_PROC (-1)
 
@@ -867,7 +870,40 @@ typedef struct _W32K_WINDOW_VIEW
     ULONG DialogControlDpiBehavior;
     ULONG DpiHosting;
     RECT ScreenNormalRect;
+    ULONGLONG ControlData[3];
 } W32K_WINDOW_VIEW, *PW32K_WINDOW_VIEW;
+
+/* The offsets NtUserSetWindowLongPtr keeps the state of a builtin control at, in ControlData; user32 gives them to nobody else */
+#define W32K_GWLP_CONTROL_DATA (-0x43440000)
+#define W32K_IS_CONTROL_DATA_OFFSET(Offset) \
+    ((Offset) >= W32K_GWLP_CONTROL_DATA && \
+     (Offset) < W32K_GWLP_CONTROL_DATA + (INT)(RTL_FIELD_SIZE(W32K_WINDOW_VIEW, ControlData) / sizeof(ULONGLONG)))
+
+/* The first extra bytes of a builtin control are its own once its procedure has run; a class made from it uses the ones after them */
+FORCEINLINE
+LONG
+W32kControlExtraBytes(
+    _In_ ULONG Fnid)
+{
+    switch (Fnid)
+    {
+        case W32K_FNID_BUILTIN | W32kProcButton:
+        case W32K_FNID_BUILTIN | W32kProcCombo:
+        case W32K_FNID_BUILTIN | W32kProcComboLBox:
+        case W32K_FNID_BUILTIN | W32kProcEdit:
+        case W32K_FNID_BUILTIN | W32kProcListBox:
+        case W32K_FNID_BUILTIN | W32kProcStatic:
+            return sizeof(ULONGLONG);
+        case W32K_FNID_BUILTIN | W32kProcMDIClient:
+            return 2 * sizeof(ULONGLONG);
+        case W32K_FNID_BUILTIN | W32kProcMenu:
+            return 3 * sizeof(ULONGLONG);
+        case W32K_FNID_BUILTIN | W32kProcScrollBar:
+            return 10 * sizeof(ULONGLONG);
+        default:
+            return 0;
+    }
+}
 
 #define W32K_WINDOW_UNICODE 0x00000001UL
 #define W32K_WINDOW_DESTROYING 0x00000002UL

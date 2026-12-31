@@ -282,6 +282,49 @@ W32kClientReadExtra(
     return TRUE;
 }
 
+/* What a builtin control lets programs see of its own extra bytes */
+static
+ULONG_PTR
+W32kClientReadControlExtra(
+    const W32K_WINDOW_VIEW *View,
+    INT Offset,
+    SIZE_T Size)
+{
+    if (Offset == 0)
+    {
+        if (View->Fnid == (W32K_FNID_BUILTIN | W32kProcButton) && Size == sizeof(WORD))
+            return (WORD)View->ControlData[0];
+        if (View->Fnid == (W32K_FNID_BUILTIN | W32kProcEdit) && Size == sizeof(ULONG_PTR))
+            return (ULONG_PTR)View->ControlData[0];
+        if (View->Fnid == (W32K_FNID_BUILTIN | W32kProcEdit) && Size == sizeof(ULONG))
+            return (ULONG)View->ControlData[0];
+        if (View->Fnid == (W32K_FNID_BUILTIN | W32kProcMDIClient))
+            return 0;
+    }
+    SetLastError(ERROR_INVALID_INDEX);
+    return 0;
+}
+
+/* The state user32 keeps for a builtin control in one of its windows */
+ULONG_PTR
+W32kClientGetControlData(
+    HWND Window,
+    ULONG Index)
+{
+    const W32K_WINDOW_VIEW *View = W32kClientWindowView(Window);
+
+    return View != NULL ? (ULONG_PTR)View->ControlData[Index] : 0;
+}
+
+ULONG_PTR
+W32kClientSetControlData(
+    HWND Window,
+    ULONG Index,
+    ULONG_PTR Value)
+{
+    return NtUserSetWindowLongPtr(Window, W32K_GWLP_CONTROL_DATA + (INT)Index, Value, FALSE);
+}
+
 static
 ULONG_PTR
 W32kClientGetWindowLong(
@@ -297,7 +340,8 @@ W32kClientGetWindowLong(
         return 0;
     if (Offset >= 0)
     {
-        /* FIXME: the extra bytes a builtin control keeps its state in stay readable once its procedure has run; Windows refuses them with ERROR_INVALID_INDEX */
+        if (Offset < W32kControlExtraBytes(View->Fnid))
+            return W32kClientReadControlExtra(View, Offset, Size);
         W32kClientReadExtra(View + 1, View->WindowExtra, Offset, Size, &Value);
         return Value;
     }
@@ -329,7 +373,7 @@ W32kClientGetWindowLong(
     }
 }
 
-/* An MDI client keeps its state in its first extra bytes, marked by the handle in the next ones */
+/* An MDI client's state is marked by its handle, so that no other control's state is taken for it */
 #define W32K_CLIENT_MDI_MARK(Window) ((ULONG_PTR)0x4D444900 ^ HandleToUlong(Window))
 
 static
@@ -338,12 +382,9 @@ W32kClientMdiInfo(
     HWND Window,
     const W32K_WINDOW_VIEW *View)
 {
-    if (View->WindowExtra < (LONG)(2 * sizeof(ULONGLONG)) ||
-        W32kClientGetWindowLong(Window, sizeof(ULONGLONG), sizeof(ULONG_PTR), FALSE) != W32K_CLIENT_MDI_MARK(Window))
-    {
+    if ((ULONG_PTR)View->ControlData[1] != W32K_CLIENT_MDI_MARK(Window))
         return 0;
-    }
-    return W32kClientGetWindowLong(Window, 0, sizeof(ULONG_PTR), FALSE);
+    return (ULONG_PTR)View->ControlData[0];
 }
 
 ULONG_PTR
@@ -351,9 +392,9 @@ W32kClientSetMdiInfo(
     HWND Window,
     ULONG_PTR Info)
 {
-    NtUserSetWindowLongPtr(Window, 0, Info, FALSE);
-    NtUserSetWindowLongPtr(Window, sizeof(ULONGLONG), Info != 0 ? W32K_CLIENT_MDI_MARK(Window) : 0, FALSE);
-    return W32kClientGetWindowLong(Window, 0, sizeof(ULONG_PTR), FALSE) == Info;
+    W32kClientSetControlData(Window, 0, Info);
+    W32kClientSetControlData(Window, 1, Info != 0 ? W32K_CLIENT_MDI_MARK(Window) : 0);
+    return W32kClientGetControlData(Window, 0) == Info;
 }
 
 ULONG_PTR

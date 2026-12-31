@@ -512,6 +512,8 @@ W32kAllocateWindow(
     if (Class->Flags & W32K_CLASS_SERVER_PROC)
         Window->Flags |= W32K_WINDOW_SERVER_PROC;
 
+    if (W32kIsPopupMenuWindow(Window))
+        Window->Fnid = W32K_FNID_BUILTIN | W32kProcMenu;
     Window->View->ClassOffset = W32kDesktopHeapOffset(Desktop, ClassView);
     W32kSetUserObjectView(Window, Desktop, Window->View);
     W32kUpdateWindowView(Window);
@@ -1709,14 +1711,34 @@ W32kSetWindowLongLocked(
             W32kSetLastError(ERROR_INVALID_INDEX);
             return 0;
         }
-        if (Offset < (INT)sizeof(ULONG_PTR) && W32kIsPopupMenuWindow(Window))
+        if (Offset < W32kControlExtraBytes(Window->Fnid))
+        {
+            /* The state of a button can be read and set as a word */
+            if (Window->Fnid != (W32K_FNID_BUILTIN | W32kProcButton) || Offset != 0 || Size != sizeof(WORD))
+            {
+                W32kSetLastError(ERROR_INVALID_INDEX);
+                return 0;
+            }
+            Previous = (WORD)Window->View->ControlData[0];
+            Window->View->ControlData[0] = (WORD)Value;
+            return Previous;
+        }
+        RtlCopyMemory(&Previous, (PUCHAR)(Window->View + 1) + Offset, Size);
+        RtlCopyMemory((PUCHAR)(Window->View + 1) + Offset, &Value, Size);
+        return Previous;
+    }
+
+    if (W32K_IS_CONTROL_DATA_OFFSET(Offset))
+    {
+        if (Window->Thread == NULL || Window->Thread->Process != W32kGetCurrentProcess())
         {
             W32kSetLastError(ERROR_ACCESS_DENIED);
             return 0;
         }
-        /* FIXME: the extra bytes a builtin control keeps its state in stay writable once its procedure has run; Windows refuses them with ERROR_INVALID_INDEX */
-        RtlCopyMemory(&Previous, (PUCHAR)(Window->View + 1) + Offset, Size);
-        RtlCopyMemory((PUCHAR)(Window->View + 1) + Offset, &Value, Size);
+        ASSERT(Window->View != NULL);
+        ASSERT((ULONG)(Offset - W32K_GWLP_CONTROL_DATA) < RTL_NUMBER_OF(Window->View->ControlData));
+        Previous = (ULONG_PTR)Window->View->ControlData[Offset - W32K_GWLP_CONTROL_DATA];
+        Window->View->ControlData[Offset - W32K_GWLP_CONTROL_DATA] = Value;
         return Previous;
     }
 

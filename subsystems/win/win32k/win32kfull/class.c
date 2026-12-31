@@ -36,20 +36,21 @@ typedef struct _W32K_BUILTIN_CLASS
 /* The builtin control classes of every process that loads user32, as Wine's win32u registers them */
 static const W32K_BUILTIN_CLASS W32kBuiltinClasses[] =
 {
-    { L"Button", CS_DBLCLKS | CS_VREDRAW | CS_HREDRAW | CS_PARENTDC, W32kProcButton, sizeof(UINT) + 2 * sizeof(ULONGLONG), 0 },
+    { L"Button", CS_DBLCLKS | CS_VREDRAW | CS_HREDRAW | CS_PARENTDC, W32kProcButton, sizeof(ULONGLONG), 0 },
     { L"ComboBox", CS_PARENTDC | CS_DBLCLKS | CS_HREDRAW | CS_VREDRAW, W32kProcCombo, sizeof(ULONGLONG), 0 },
     { L"ComboLBox", CS_DBLCLKS | CS_SAVEBITS, W32kProcComboLBox, sizeof(ULONGLONG), 0 },
     { L"#32770", CS_SAVEBITS | CS_DBLCLKS, W32kProcDialog, DLGWINDOWEXTRA, 0 },
     { L"#32772", 0, W32kProcIconTitle, 0, 0 },
-    { L"IME", 0, W32kProcIme, 2 * sizeof(ULONGLONG), 0 },
+    { L"IME", 0, W32kProcIme, sizeof(ULONGLONG), 0 },
     { L"ListBox", CS_DBLCLKS, W32kProcListBox, sizeof(ULONGLONG), 0 },
-    { L"#32768", CS_DROPSHADOW | CS_SAVEBITS | CS_DBLCLKS, W32kProcMenu, sizeof(ULONGLONG), COLOR_MENU + 1 },
+    { L"#32768", CS_DROPSHADOW | CS_SAVEBITS | CS_DBLCLKS, W32kProcMenu, 3 * sizeof(ULONGLONG), COLOR_MENU + 1 },
     { L"MDIClient", 0, W32kProcMDIClient, 2 * sizeof(ULONGLONG), COLOR_APPWORKSPACE + 1 },
-    { L"ScrollBar", CS_DBLCLKS | CS_VREDRAW | CS_HREDRAW | CS_PARENTDC, W32kProcScrollBar, 7 * sizeof(ULONG), 0 },
-    { L"Static", CS_DBLCLKS | CS_PARENTDC, W32kProcStatic, 2 * sizeof(ULONGLONG), 0 },
+    { L"ScrollBar", CS_DBLCLKS | CS_VREDRAW | CS_HREDRAW | CS_PARENTDC, W32kProcScrollBar, 10 * sizeof(ULONGLONG), 0 },
+    { L"Static", CS_DBLCLKS | CS_PARENTDC, W32kProcStatic, sizeof(ULONGLONG), 0 },
     { L"Edit", CS_DBLCLKS | CS_PARENTDC, W32kProcEdit, sizeof(ULONGLONG), 0 },
     { L"Message", 0, W32kProcMessage, sizeof(ULONG), 0 },
 };
+C_ASSERT(sizeof(W32K_SCROLL_BAR_DATA) <= 10 * sizeof(ULONGLONG));
 
 PCWSTR
 W32kBuiltinClassName(

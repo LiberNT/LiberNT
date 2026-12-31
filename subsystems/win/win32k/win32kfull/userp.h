@@ -102,9 +102,8 @@ NTKERNELAPI PPEB NTAPI PsGetProcessPeb(_In_ PEPROCESS Process);
 
 #define W32K_FNID_DESKTOP 0x029D
 #define W32K_FNID_MESSAGE 0x02A7
-/* The FNID user32 gives a window its builtin control procedure runs for: the procedure index with this bit */
+/* The number Windows gives the first of the builtin window procedures */
 #define W32K_FNID_FIRST 0x029A
-#define W32K_FNID_BUILTIN 0x8000
 
 #define W32K_DPI_CONTEXT_UNAWARE 0x00006010UL
 #define W32K_DPI_CONTEXT_PER_MONITOR_AWARE 0x00000012UL

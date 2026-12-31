@@ -54,6 +54,7 @@ extern void func_CopyDataHook(void);
 extern void func_CopyImage(void);
 extern void func_CopyImage_Icon(void);
 extern void func_CopyImage_DataFile(void);
+extern void func_ControlExtraBytes(void);
 extern void func_CursorDisplayChange(void);
 extern void func_CursorFileFrames(void);
 extern void func_CursorPresentation(void);
@@ -431,6 +432,7 @@ const struct test winetest_testlist[] =
     { "CopyImage", func_CopyImage },
     { "CopyImage_Icon", func_CopyImage_Icon },
     { "CopyImage_DataFile", func_CopyImage_DataFile },
+    { "ControlExtraBytes", func_ControlExtraBytes },
     { "CursorDisplayChange", func_CursorDisplayChange },
     { "CursorFileFrames", func_CursorFileFrames },
     { "CursorPresentation", func_CursorPresentation },

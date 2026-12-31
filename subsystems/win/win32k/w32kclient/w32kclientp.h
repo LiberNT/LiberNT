@@ -15,6 +15,8 @@ HANDLE WINAPI NtUserCreateEmptyCursorObject(BOOL IsIcon);
 BOOL W32kClientUseLightColors(BOOL Light);
 HWND W32kClientDesktopWindow(ULONG Which);
 ULONG_PTR W32kClientSetMdiInfo(HWND Window, ULONG_PTR Info);
+ULONG_PTR W32kClientGetControlData(HWND Window, ULONG Index);
+ULONG_PTR W32kClientSetControlData(HWND Window, ULONG Index, ULONG_PTR Value);
 ULONG_PTR W32kClientCallHwnd(HWND Window, DWORD Code, PBOOL Handled);
 ULONG_PTR W32kClientCallHwndParam(HWND Window, DWORD_PTR Parameter, DWORD Code, PBOOL Handled);
 ULONG W32kClientMonitorFromRect(const RECT *Rect, DWORD Flags);

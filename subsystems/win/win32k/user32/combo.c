@@ -27,6 +27,7 @@
 #include "user_private.h"
 #include "controls.h"
 #include "wine/debug.h"
+#include "ownwindow.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(combo);
 
@@ -116,7 +117,7 @@ static LRESULT COMBO_NCCreate(HWND hwnd, LONG style)
     if( COMBO_Init() && (lphc = calloc( 1, sizeof(HEADCOMBO) )) )
     {
         lphc->self = hwnd;
-        SetWindowLongPtrW( hwnd, 0, (LONG_PTR)lphc );
+        W32kClientSetControlData( hwnd, 0, (LONG_PTR)lphc );
 
        /* some braindead apps do try to use scrollbar/border flags */
 
@@ -154,7 +155,7 @@ static LRESULT COMBO_NCDestroy( LPHEADCOMBO lphc )
        if( (CB_GETTYPE(lphc) != CBS_SIMPLE) && lphc->hWndLBox )
            NtUserDestroyWindow( lphc->hWndLBox );
 
-       SetWindowLongPtrW( lphc->self, 0, 0 );
+       W32kClientSetControlData( lphc->self, 0, 0 );
        free( lphc );
    }
    return 0;
@@ -1685,7 +1686,7 @@ static LRESULT COMBO_GetComboBoxInfo(const HEADCOMBO *lphc, COMBOBOXINFO *pcbi)
  */
 LRESULT ComboWndProc_common( HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, BOOL unicode )
 {
-      LPHEADCOMBO lphc = (LPHEADCOMBO)GetWindowLongPtrW( hwnd, 0 );
+      LPHEADCOMBO lphc = (LPHEADCOMBO)W32kClientGetControlData( hwnd, 0 );
 
       TRACE("[%p]: msg %s wp %08Ix lp %08Ix\n",
             hwnd, SPY_GetMsgName(message, hwnd), wParam, lParam );

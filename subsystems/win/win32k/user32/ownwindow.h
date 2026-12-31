@@ -13,3 +13,5 @@ BOOL W32kClientOwnWindowParams(HWND Window, UINT Message, WPARAM WParam, LPARAM 
                                struct win_proc_params *Params);
 BOOL W32kClientCallProcParams(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam, BOOL Ansi,
                               struct win_proc_params *Params);
+ULONG_PTR W32kClientGetControlData(HWND Window, ULONG Index);
+ULONG_PTR W32kClientSetControlData(HWND Window, ULONG Index, ULONG_PTR Value);
