@@ -21,7 +21,7 @@ WSARecv(
     _In_opt_ LPWSAOVERLAPPED_COMPLETION_ROUTINE lpCompletionRoutine)
 {
     INT Error, Result = SOCKET_ERROR;
-    LPWSATHREADID ThreadId;
+    WSATHREADID *ThreadId;
     PWSSOCKET Socket = WsSockBeginOverlappedCall(s, &ThreadId, &Error);
 
     if (Socket)
@@ -44,7 +44,7 @@ WSARecvFrom(
     _In_opt_ LPWSAOVERLAPPED_COMPLETION_ROUTINE lpCompletionRoutine)
 {
     INT Error, Result = SOCKET_ERROR;
-    LPWSATHREADID ThreadId;
+    WSATHREADID *ThreadId;
     PWSSOCKET Socket = WsSockBeginOverlappedCall(s, &ThreadId, &Error);
 
     if (Socket)
