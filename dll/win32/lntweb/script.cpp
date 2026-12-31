@@ -198,10 +198,33 @@ Owner(JSContext *Context)
     return (Script *)JS_GetContextOpaque(Context);
 }
 
+/* The page only sees the lines of its own scripts in a stack */
+static std::string
+PageStack(const std::string &Text)
+{
+    std::string Result;
+
+    for (size_t Start = 0; Start < Text.size();)
+    {
+        size_t End = std::min(Text.find('\n', Start), Text.size());
+        std::string Line = Text.substr(Start, End - Start);
+
+        if (Line.compare(0, 7, "    at ") != 0 || (Line.find("(bootstrap.js:") == std::string::npos &&
+                                                   Line != "    at evalScript (native)" && Line != "    at evalModule (native)"))
+        {
+            Result += (Result.empty() ? "" : "\n") + Line;
+        }
+        Start = End + 1;
+    }
+    return Result;
+}
+
 static void
-Report(const std::string &Text)
+Report(const Script *Self, const std::string &Text, ULONG Level = LNTWEB_CONSOLE_ERROR)
 {
     OutputDebugStringA(("lntweb: " + Text + "\n").c_str());
+    if (Self && Self->Host.Console)
+        Self->Host.Console(Self->Host.Context, Level, PageStack(Text).c_str());
 }
 
 static void NotifyError(Script *Self, JSContext *Context, JSValueConst Error, const char *Where);
@@ -219,7 +242,7 @@ ReportException(JSContext *Context, const char *Where)
             Text += "\n" + ToString(Context, Stack);
         JS_FreeValue(Context, Stack);
     }
-    Report(Text);
+    Report(Owner(Context), Text);
     NotifyError(Owner(Context), Context, Error, Where);
     JS_FreeValue(Context, Error);
 }
@@ -429,7 +452,7 @@ static JSValue
 NativeReport(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
 {
     if (Count >= 1)
-        Report(ToString(Context, Arguments[0]));
+        Report(Owner(Context), ToString(Context, Arguments[0]));
     if (Count >= 2)
         NotifyError(Owner(Context), Context, Arguments[1], "event");
     return JS_UNDEFINED;
@@ -510,7 +533,7 @@ NativeNavigate(JSContext *Context, JSValueConst, int Count, JSValueConst *Argume
     }
     if (!MayNavigate(Self, Request->Url) || !PostMessageW(Self->View, WM_LNTWEB_NAVIGATE, 0, (LPARAM)Request))
     {
-        Report("navigate dropped: " + Request->Url);
+        Report(nullptr, "navigate dropped: " + Request->Url);
         delete Request;
     }
     return JS_UNDEFINED;
@@ -1166,6 +1189,17 @@ NotifyError(Script *Self, JSContext *Context, JSValueConst Error, const char *Wh
     CallHost(Self, WM_LNTWEB_SCRIPT_ERROR, (LPARAM)&Pending->Error, Pending);
     ReleasePending(Pending);
     Restart(Self);
+}
+
+static JSValue
+NativeConsole(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    uint32_t Level = LNTWEB_CONSOLE_LOG;
+
+    if (Count < 2 || JS_ToUint32(Context, &Level, Arguments[0]))
+        return JS_EXCEPTION;
+    Report(Owner(Context), ToString(Context, Arguments[1]), Level);
+    return JS_UNDEFINED;
 }
 
 static JSValue
@@ -1882,6 +1916,7 @@ Script::Install()
         { "evalModule", NativeEvalModule, 2 },
         { "external", NativeExternal, 1 },
         { "state", NativeState, 1 },
+        { "console", NativeConsole, 2 },
         { "limitScripts", NativeLimitScripts, 0 },
         { "random", NativeRandom, 1 },
         { "discarded", NativeDiscarded, 0 },

@@ -55,4 +55,10 @@ BEGIN
     IDS_OPEN_DOWNLOAD "Open"
     IDS_MENU_DOWNLOADS "&Downloads\tCtrl+J"
     IDS_CLOSE_RUNNING "Files are still being downloaded. Close the browser and cancel them?"
+    IDS_CONSOLE "Console"
+    IDS_CLEAR_CONSOLE "Clear"
+    IDS_CLOSE_CONSOLE "Close"
+    IDS_MENU_CONSOLE "C&onsole\tF12"
+    IDS_NOT_LOADED "Failed to load %s (error %u)"
+    IDS_NOT_LOADED_STATUS "Failed to load %s (status %u)"
 END

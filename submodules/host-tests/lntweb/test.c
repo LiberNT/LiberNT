@@ -303,6 +303,23 @@ NativeEvalModule(JSContext *Context, JSValueConst This, int Count, JSValueConst 
     return Result;
 }
 
+static char ConsoleText[2048];
+
+static JSValue
+NativeConsole(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    size_t Length = strlen(ConsoleText);
+    char Text[512];
+    int32_t Level = 0;
+
+    (void)This;
+    if (Count < 2 || JS_ToInt32(Context, &Level, Arguments[0]))
+        return JS_EXCEPTION;
+    CopyString(Context, Arguments[1], Text, sizeof(Text));
+    snprintf(ConsoleText + Length, sizeof(ConsoleText) - Length, "%d %s;", Level, Text);
+    return JS_UNDEFINED;
+}
+
 static JSValue
 NativeNothing(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
 {
@@ -600,6 +617,7 @@ Open(JSRuntime **Runtime, const char *Library, size_t LibraryLength, const char 
     JS_SetPropertyStr(Context, Native, "fetch", JS_NewCFunction(Context, NativeFetch, "fetch", 1));
     JS_SetPropertyStr(Context, Native, "evalScript", JS_NewCFunction(Context, NativeEvalScript, "evalScript", 2));
     JS_SetPropertyStr(Context, Native, "evalModule", JS_NewCFunction(Context, NativeEvalModule, "evalModule", 2));
+    JS_SetPropertyStr(Context, Native, "console", JS_NewCFunction(Context, NativeConsole, "console", 2));
     JS_SetPropertyStr(Context, Native, "external", JS_NewCFunction(Context, NativeExternal, "external", 1));
     for (size_t i = 0; i < sizeof(Unused) / sizeof(Unused[0]); i++)
         JS_SetPropertyStr(Context, Native, Unused[i], JS_NewCFunction(Context, NativeNothing, Unused[i], 0));
@@ -1023,6 +1041,33 @@ TestSvgContent(const char *Library, size_t LibraryLength, const char *Bootstrap,
     CheckAttribute(Context, "data-after", "<p>after</p>2");
     CheckAttribute(Context, "data-again", "true 2");
     CheckAttribute(Context, "data-made", "<g><div></div><path></path></g>");
+    Close(Runtime, Context);
+}
+
+static void
+TestConsole(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] =
+        "<!DOCTYPE html><html><body><p id=p></p><script>"
+        "console.log('a', 1, null, undefined, [1, 'b'], { x: { y: 'z' } }); console.warn('%s is %d%%, %o', 'c', '7.5', ['d'], 'e');"
+        "console.log('50% off', '%s', '%s'); console.log('%cbold', 'font-weight:bold'); console.log(document.getElementById('p'), new Map([[1, 2]]));"
+        "const loop = { n: -0 }; loop.self = loop; console.info(loop); console.assert(1 === 1, 'no'); console.assert(false, 'yes');"
+        "console.group('g'); console.debug('in'); console.groupEnd(); console.count(); console.count(); console.log();"
+        "console.log({ get bad() { throw new Error('x'); } });"
+        "</script></body></html>";
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+
+    ConsoleText[0] = 0;
+    LoadPage(Runtime, Context, Page, "https://portal.example/start", true);
+    CHECK(Reports == 0, "%d script errors on the console page", Reports);
+    CHECK(strcmp(ConsoleText, "0 a 1 null undefined [1, \"b\"] {x: {y: \"z\"}};1 c is 7%, [\"d\"] e;0 50% off %s %s;0 bold;"
+                              "0 <p#p> Map {[1, 2]};0 {n: -0, self: {...}};2 Assertion failed: yes;0 g;0   in;0 default: 1;"
+                              "0 default: 2;0 ;0 [object];") == 0,
+          "console: %s", ConsoleText);
+    ConsoleText[0] = 0;
+    Run(Context, "try { null.x; } catch (e) { console.error('caught', e); }");
+    CHECK(strstr(ConsoleText, "2 caught TypeError: ") == ConsoleText && strstr(ConsoleText, "\n    at "), "console error: %s", ConsoleText);
     Close(Runtime, Context);
 }
 
@@ -1849,6 +1894,7 @@ main(int argc, char **argv)
     TestApi(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestHash(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestSvgContent(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestConsole(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestWebApi(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestNoScript(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestTokens(Library, LibraryLength, Bootstrap, BootstrapLength);

@@ -24,6 +24,7 @@
 #include <libernt/lntweb.h>
 
 #include "browser.h"
+#include "console.h"
 #include "downloads.h"
 #include "glyph.h"
 #include "plainview.h"
@@ -52,6 +53,7 @@
 #define WB_ID_PROGRESS 108
 #define WB_ID_ENGINE 109
 #define WB_ID_DOWNLOADS 110
+#define WB_ID_CONSOLE 111
 #define WB_SETTINGS_KEY L"Software\\LiberNT\\Web Browser"
 #define WB_ENGINE_VALUE L"SearchEngine"
 #define WB_BAR_HEIGHT 48
@@ -110,6 +112,7 @@ static HWND ForwardButton;
 static HWND ReloadButton;
 static HWND MenuButton;
 static HWND DownloadsButton;
+static HWND ConsoleWindow;
 static HWND EngineButton;
 static HWND Progress;
 static HWND StatusBar;
@@ -787,6 +790,7 @@ ShowPage(const char *Html, SIZE_T Length, PCWSTR Url)
 {
     char *Utf8Url = WideToUtf8(Url);
 
+    ConsoleClear();
     if (Utf8Url && WebLoad)
         WebLoad(WebWindow, Html, Length, Utf8Url);
     free(Utf8Url);
@@ -1099,17 +1103,56 @@ Reload(void)
         Navigate(CurrentUrl, NULL, 0, NULL, FALSE);
 }
 
+static void
+PostConsole(ULONG Level, PCWSTR Text)
+{
+    PWSTR Copy = _wcsdup(Text);
+
+    if (Copy && !PostMessageW(MainWindow, WM_WB_CONSOLE, Level, (LPARAM)Copy))
+        free(Copy);
+}
+
+static void
+ReportLoad(PCWSTR Url, DWORD Error, const WB_RESPONSE *Response)
+{
+    WCHAR Format[WB_TEXT_LENGTH], Text[WB_URL_LENGTH + WB_TEXT_LENGTH];
+
+    if (Error == NO_ERROR && Response->Status < 400)
+        return;
+    LoadText(Error == NO_ERROR ? IDS_NOT_LOADED_STATUS : IDS_NOT_LOADED, Format, ARRAYSIZE(Format));
+    StringCchPrintfW(Text, ARRAYSIZE(Text), Format, Url, Error == NO_ERROR ? Response->Status : Error);
+    PostConsole(LNTWEB_CONSOLE_ERROR, Text);
+}
+
+/* Runs on the thread of the scripts */
+static VOID CALLBACK
+HostConsole(PVOID Context, ULONG Level, PCSTR Text)
+{
+    PWSTR Wide = Utf8ToWide(Text);
+
+    UNREFERENCED_PARAMETER(Context);
+
+    if (Wide)
+        PostConsole(Level, Wide);
+    free(Wide);
+}
+
 static BOOL CALLBACK
 HostFetch(PVOID Context, PCSTR Url, PSTR *Data, SIZE_T *Length)
 {
     WB_RESPONSE *Response = calloc(1, sizeof(*Response));
     PWSTR Wide = Utf8ToWide(Url);
     BOOL Fetched = FALSE;
+    DWORD Error = ERROR_NOT_ENOUGH_MEMORY;
 
     UNREFERENCED_PARAMETER(Context);
 
-    if (Response && Wide && HttpFetch(Wide, L"GET", NULL, 0, NULL, FALSE, 0, Response) == NO_ERROR &&
-        Response->Status >= 200 && Response->Status < 300 && Response->Body)
+    if (Response && Wide)
+    {
+        Error = HttpFetch(Wide, L"GET", NULL, 0, NULL, FALSE, 0, Response);
+        ReportLoad(Wide, Error, Response);
+    }
+    if (Error == NO_ERROR && Response->Status >= 200 && Response->Status < 300 && Response->Body)
     {
         *Data = Response->Body;
         *Length = Response->Length;
@@ -1129,6 +1172,7 @@ HostRequest(PVOID Context, PCSTR Method, PCSTR Url, PCSTR Headers, PCSTR Body, S
     PWSTR WideUrl = Utf8ToWide(Url), WideMethod = Utf8ToWide(Method);
     PWSTR WideHeaders = Headers && Headers[0] ? Utf8ToWide(Headers) : NULL;
     BOOL Done = FALSE;
+    DWORD Error;
 
     UNREFERENCED_PARAMETER(Context);
 
@@ -1136,7 +1180,9 @@ HostRequest(PVOID Context, PCSTR Method, PCSTR Url, PCSTR Headers, PCSTR Body, S
         BodyLength <= WB_MAX_BODY)
     {
         Response->WantHeaders = TRUE;
-        if (HttpFetch(WideUrl, WideMethod, Body, (DWORD)BodyLength, WideHeaders, FALSE, 0, Response) == NO_ERROR)
+        Error = HttpFetch(WideUrl, WideMethod, Body, (DWORD)BodyLength, WideHeaders, FALSE, 0, Response);
+        ReportLoad(WideUrl, Error, Response);
+        if (Error == NO_ERROR)
         {
             *Status = Response->Status;
             *ResponseHeaders = Response->Headers;
@@ -1354,7 +1400,7 @@ static void
 ShowMenu(void)
 {
     static const UINT Items[] = { IDM_NEW_WINDOW, IDS_NEW_WINDOW, IDM_SAVE, IDS_SAVE_PAGE, IDM_SOURCE, IDS_VIEW_SOURCE,
-                                  IDM_COPY, IDS_COPY_ADDRESS, IDM_DOWNLOADS, IDS_MENU_DOWNLOADS, 0, 0, IDM_ABOUT, IDS_ABOUT };
+                                  IDM_COPY, IDS_COPY_ADDRESS, IDM_DOWNLOADS, IDS_MENU_DOWNLOADS, IDM_CONSOLE, IDS_MENU_CONSOLE, 0, 0, IDM_ABOUT, IDS_ABOUT };
     HMENU Menu = CreatePopupMenu();
     WCHAR Text[WB_TEXT_LENGTH];
     RECT Button;
@@ -1735,7 +1781,7 @@ Layout(void)
 {
     RECT Client;
     int Bar = Scale(WB_BAR_HEIGHT), Button = Scale(WB_BAR_ITEM), Gap = Scale(6), Status = Scale(22), X = Scale(8);
-    int Top = (Bar - Button) / 2, Line = Button / 2, Side = Button / 2, Icon = Scale(8 + WB_ENGINE_WIDTH + 4);
+    int Console, Top = (Bar - Button) / 2, Line = Button / 2, Side = Button / 2, Icon = Scale(8 + WB_ENGINE_WIDTH + 4);
     TEXTMETRICW Metrics;
     HDC Dc;
 
@@ -1774,8 +1820,10 @@ Layout(void)
     InvalidateRect(MainWindow, &Client, FALSE);
     GetClientRect(MainWindow, &Client);
     MoveWindow(Progress, 0, Bar - Scale(3), Client.right, Scale(3), TRUE);
+    Console = min(ConsoleHeight(), max(Client.bottom - Bar - Status, 0));
     if (WebWindow)
-        MoveWindow(WebWindow, 0, Bar, Client.right, max(Client.bottom - Bar - Status, 0), TRUE);
+        MoveWindow(WebWindow, 0, Bar, Client.right, max(Client.bottom - Bar - Status - Console, 0), TRUE);
+    MoveWindow(ConsoleWindow, 0, Client.bottom - Status - Console, Client.right, Console, TRUE);
 }
 
 static LRESULT CALLBACK
@@ -1787,7 +1835,7 @@ MainProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
         {
             static const LNTWEB_HOST Host = { sizeof(LNTWEB_HOST), NULL,        HostFetch,          HostFree,
                                               HostNavigate,        HostRequest, WB_USER_AGENT_TEXT, HostHover,
-                                              HostSave,            HostMenu };
+                                              HostSave,            HostMenu,            HostConsole };
             HMODULE Web = LoadLibraryW(L"lntweb.dll");
             PFN_LNTWEB_CREATE CreateView = Web ? (PFN_LNTWEB_CREATE)GetProcAddress(Web, "LntWebCreate") : NULL;
 
@@ -1802,6 +1850,7 @@ MainProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             DownloadsButton = CreateChild(WC_BUTTONW, IDS_DOWNLOADS, WS_TABSTOP | BS_OWNERDRAW, 0, WB_ID_DOWNLOADS);
             MenuButton = CreateChild(WC_BUTTONW, IDS_MENU, WS_TABSTOP | BS_OWNERDRAW, 0, WB_ID_MENU);
             Progress = CreateChild(WB_PROGRESS_CLASS_NAME, 0, 0, 0, WB_ID_PROGRESS);
+            ConsoleWindow = ConsoleCreate(Instance, Hwnd, WB_ID_CONSOLE, UiFont, Dpi);
             StatusBar = CreateChild(STATUSCLASSNAMEW, 0, SBARS_SIZEGRIP, 0, WB_ID_STATUS);
             if (Progress)
                 ShowWindow(Progress, SW_HIDE);
@@ -1814,7 +1863,7 @@ MainProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
                 WebWindow = PlainViewCreate(Hwnd, WB_ID_VIEW, &Host);
             }
             if (!WebWindow || !BackButton || !ForwardButton || !ReloadButton || !AddressBox || !MenuButton ||
-                !EngineButton || !DownloadsButton || !Progress || !StatusBar ||
+                !EngineButton || !DownloadsButton || !Progress || !StatusBar || !ConsoleWindow ||
                 !DownloadsStartup(Instance, Hwnd, DownloadsButton, UiFont, Dpi))
             {
                 return -1;
@@ -1857,6 +1906,11 @@ MainProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             DownloadStarted(Download);
             return 0;
         }
+
+        case WM_WB_CONSOLE:
+            ConsoleAdd((ULONG)WParam, (PCWSTR)LParam);
+            free((PWSTR)LParam);
+            return 0;
 
         case WM_WB_DOWNLOADED:
             DownloadArrived((DOWNLOAD *)LParam);
@@ -1916,6 +1970,7 @@ MainProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
                     return 0;
                 case WB_ID_MENU: ShowMenu(); return 0;
                 case WB_ID_DOWNLOADS: DownloadsToggle(FALSE); return 0;
+                case IDM_CONSOLE: ConsoleToggle(); return 0;
                 case IDM_DOWNLOADS: DownloadsToggle(TRUE); return 0;
                 case WB_ID_ENGINE: ChooseEngine(); return 0;
                 case IDM_NEW_WINDOW: NewWindow(); return 0;
@@ -1960,7 +2015,7 @@ HandleShortcut(const MSG *Message)
 {
     BOOL Control = GetKeyState(VK_CONTROL) < 0;
 
-    if (DownloadsFilter(Message))
+    if (ConsoleFilter(Message) || DownloadsFilter(Message))
         return TRUE;
     if (Message->message == WM_KEYDOWN && Control && Message->wParam == 'J')
     {

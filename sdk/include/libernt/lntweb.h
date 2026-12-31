@@ -22,6 +22,13 @@ typedef VOID (CALLBACK *LNTWEB_HOVER_ROUTINE)(PVOID Context, PCSTR Url);
 typedef VOID (CALLBACK *LNTWEB_SAVE_ROUTINE)(PVOID Context, PCSTR Url, PCSTR Name);
 typedef VOID (CALLBACK *LNTWEB_MENU_ROUTINE)(PVOID Context, PCSTR Link, PCSTR Image);
 
+#define LNTWEB_CONSOLE_LOG 0
+#define LNTWEB_CONSOLE_WARNING 1
+#define LNTWEB_CONSOLE_ERROR 2
+
+/* Called on the thread that runs the scripts */
+typedef VOID (CALLBACK *LNTWEB_CONSOLE_ROUTINE)(PVOID Context, ULONG Level, PCSTR Text);
+
 typedef struct _LNTWEB_HOST
 {
     ULONG Size;
@@ -34,6 +41,7 @@ typedef struct _LNTWEB_HOST
     LNTWEB_HOVER_ROUTINE Hover;
     LNTWEB_SAVE_ROUTINE Save;
     LNTWEB_MENU_ROUTINE Menu;
+    LNTWEB_CONSOLE_ROUTINE Console;
 } LNTWEB_HOST, *PLNTWEB_HOST;
 
 typedef HWND (WINAPI *PFN_LNTWEB_CREATE)(HWND Parent, INT Id, const LNTWEB_HOST *Host);

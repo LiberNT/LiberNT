@@ -53,6 +53,12 @@
 #define IDS_OPEN_DOWNLOAD   143
 #define IDS_MENU_DOWNLOADS  144
 #define IDS_CLOSE_RUNNING   145
+#define IDS_CONSOLE         146
+#define IDS_CLEAR_CONSOLE   147
+#define IDS_CLOSE_CONSOLE   148
+#define IDS_MENU_CONSOLE    149
+#define IDS_NOT_LOADED      150
+#define IDS_NOT_LOADED_STATUS 151
 
 #define IDM_NEW_WINDOW      201
 #define IDM_SAVE            202
@@ -64,6 +70,7 @@
 #define IDM_GOOGLE          208
 #define IDM_DUCKDUCKGO      209
 #define IDM_DOWNLOADS       210
+#define IDM_CONSOLE         211
 
 #define IDR_GOOGLE          301
 #define IDR_DUCKDUCKGO      302

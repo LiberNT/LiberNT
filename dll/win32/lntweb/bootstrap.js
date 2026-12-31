@@ -2769,6 +2769,65 @@
                 getAnimations() { return (running.get(this) || []).filter(a => a.playState !== "idle" && a.playState !== "finished"); },
             });
         };
+        const installConsole = () => {
+            const counts = new Map(), times = new Map();
+            let depth = 0;
+            const show = (value, inside, seen = []) => {
+                if (typeof value === "string")
+                    return inside ? JSON.stringify(value) : value;
+                if (typeof value === "function")
+                    return "function " + (value.name || "(anonymous)");
+                if (typeof value !== "object" || value === null)
+                    return typeof value === "bigint" ? value + "n" : Object.is(value, -0) ? "-0" : String(value);
+                if (value instanceof Error)
+                    return value + (value.stack ? "\n" + String(value.stack).trimEnd() : "");
+                if (value.nodeType === 1)
+                    return "<" + value.localName + (value.id ? "#" + value.id : "") + ">";
+                if (value.nodeType || value === g || value instanceof Date || value instanceof RegExp)
+                    return String(value);
+                if (seen.includes(value) || seen.length > 2)
+                    return Array.isArray(value) ? "[...]" : "{...}";
+                const next = [...seen, value], some = (items, open, close) =>
+                    open + items.slice(0, 50).join(", ") + (items.length > 50 ? ", ..." : "") + close;
+                if (Array.isArray(value))
+                    return some(value.slice(0, 51).map(item => show(item, true, next)), "[", "]");
+                const kind = value.constructor && value.constructor !== Object && value.constructor.name ? value.constructor.name + " " : "";
+                if (value instanceof Map || value instanceof Set)
+                    return kind + some([...value].map(item => show(item, true, next)), "{", "}");
+                return kind + some(Object.keys(value).slice(0, 51).map(key => key + ": " + show(value[key], true, next)), "{", "}");
+            };
+            const safely = (value, inside) => { try { return show(value, inside); } catch (e) { return "[object]"; } };
+            const write = (level, values) => {
+                let rest = values;
+                const parts = [];
+                if (typeof values[0] === "string" && /%[sdifoOc]/.test(values[0])) {
+                    let used = 1;
+                    parts.push(values[0].replace(/%([%sdifoOc])/g, (all, kind) => {
+                        if (kind === "%" || used >= values.length)
+                            return kind === "%" ? "%" : all;
+                        const value = values[used++];
+                        return kind === "c" ? "" : kind === "s" ? safely(value) : kind === "f" ? String(parseFloat(value))
+                            : kind === "d" || kind === "i" ? String(parseInt(value, 10)) : safely(value, true);
+                    }));
+                    rest = values.slice(used);
+                }
+                parts.push(...rest.map(value => safely(value)));
+                N.console(level, "  ".repeat(depth) + parts.join(" "));
+            };
+            const elapsed = name => name + ": " + (g.performance.now() - times.get(name)).toFixed(1) + " ms";
+            Object.assign(g.console, {
+                log: (...a) => write(0, a), info: (...a) => write(0, a), debug: (...a) => write(0, a), dir: a => write(0, [a]), dirxml: (...a) => write(0, a),
+                table: a => write(0, [a]), warn: (...a) => write(1, a), error: (...a) => write(2, a),
+                trace: (...a) => write(0, ["Trace:", ...a, "\n" + String(new Error().stack).split("\n").slice(1).join("\n").trimEnd()]),
+                assert: (ok, ...a) => { if (!ok) write(2, ["Assertion failed:", ...a]); },
+                group: (...a) => { write(0, a); depth++; }, groupCollapsed: (...a) => { write(0, a); depth++; }, groupEnd: () => { depth = Math.max(depth - 1, 0); },
+                count: (name = "default") => { counts.set(name, (counts.get(name) || 0) + 1); write(0, [name + ": " + counts.get(name)]); },
+                countReset: (name = "default") => { counts.delete(name); },
+                time: (name = "default") => { times.set(name, g.performance.now()); },
+                timeLog: (name = "default", ...a) => { if (times.has(name)) write(0, [elapsed(name), ...a]); },
+                timeEnd: (name = "default") => { if (times.has(name)) write(0, [elapsed(name)]); times.delete(name); },
+            });
+        };
         const installBrowserObjects = () => {
             const define = (name, value) => Object.defineProperty(g, name, { configurable: true, writable: true, enumerable: false, value });
             const NAMES = { IndexSizeError: 1, HierarchyRequestError: 3, WrongDocumentError: 4, InvalidCharacterError: 5, NotFoundError: 8,
@@ -2784,6 +2843,7 @@
             define("DOMException", PageException);
             installPageEvents();
             installPerformance(PageException);
+            installConsole();
             installAnimations(define, PageException);
             const parser = g.DOMParser.prototype, parseText = parser.parseFromString;
             Object.defineProperty(parser, "parseFromString", { configurable: true, writable: true, enumerable: true, value: ({ parseFromString(text, type) {

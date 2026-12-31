@@ -7,6 +7,7 @@ add_rc_deps(iexplore.rc
 add_executable(iexplore
     main.c
     browser.c
+    console.c
     downloads.c
     html.c
     glyph.cpp
