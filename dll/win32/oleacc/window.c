@@ -37,6 +37,7 @@ typedef struct {
     LONG ref;
 
     HWND hwnd;
+    ULONG enum_pos;
 } Window;
 
 static inline Window* impl_from_Window(IAccessible *iface)
@@ -129,123 +130,319 @@ static HRESULT WINAPI Window_Invoke(IAccessible *iface, DISPID dispIdMember,
     return E_NOTIMPL;
 }
 
+static LONG window_convert_child_id(VARIANT *variant)
+{
+    return convert_child_id(variant);
+}
+
+static BOOL window_is_combolbox_dropdown(HWND hwnd)
+{
+    WCHAR class_name[64];
+
+    if (!RealGetWindowClassW(hwnd, class_name, ARRAY_SIZE(class_name)) ||
+            wcsicmp(class_name, L"ComboLBox"))
+        return FALSE;
+    return GetAncestor(hwnd, GA_PARENT) == GetDesktopWindow();
+}
+
+static HRESULT window_get_part(HWND hwnd, LONG index, IAccessible **acc)
+{
+    if (index < 1 || index > 7)
+        return E_INVALIDARG;
+    if (-index == OBJID_CLIENT)
+        return AccessibleObjectFromWindow(hwnd, OBJID_CLIENT, &IID_IAccessible, (void **)acc);
+    return CreateStdAccessibleObject(hwnd, -index, &IID_IAccessible, (void **)acc);
+}
+
+static HRESULT window_get_part_variant(Window *This, LONG index, VARIANT *out)
+{
+    IAccessible *acc = NULL;
+    HRESULT hr;
+
+    V_VT(out) = VT_EMPTY;
+    hr = window_get_part(This->hwnd, index, &acc);
+    if (FAILED(hr) || !acc)
+        return FAILED(hr) ? hr : S_OK;
+
+    V_VT(out) = VT_DISPATCH;
+    V_DISPATCH(out) = (IDispatch *)acc;
+    return S_OK;
+}
+
 static HRESULT WINAPI Window_get_accParent(IAccessible *iface, IDispatch **ppdispParent)
 {
     Window *This = impl_from_Window(iface);
-    FIXME("(%p)->(%p)\n", This, ppdispParent);
-    return E_NOTIMPL;
+    HWND parent;
+
+    TRACE("(%p)->(%p)\n", This, ppdispParent);
+
+    if (!ppdispParent)
+        return E_INVALIDARG;
+    *ppdispParent = NULL;
+    parent = GetAncestor(This->hwnd, GA_PARENT);
+    if (!parent || parent == This->hwnd)
+        return S_OK;
+    return create_window_object(parent, &IID_IDispatch, (void **)ppdispParent);
 }
 
 static HRESULT WINAPI Window_get_accChildCount(IAccessible *iface, LONG *pcountChildren)
 {
     Window *This = impl_from_Window(iface);
-    FIXME("(%p)->(%p)\n", This, pcountChildren);
-    return E_NOTIMPL;
+
+    TRACE("(%p)->(%p)\n", This, pcountChildren);
+
+    if (!pcountChildren)
+        return E_INVALIDARG;
+    *pcountChildren = 7;
+    return S_OK;
 }
 
 static HRESULT WINAPI Window_get_accChild(IAccessible *iface,
         VARIANT varChildID, IDispatch **ppdispChild)
 {
     Window *This = impl_from_Window(iface);
-    FIXME("(%p)->(%s %p)\n", This, debugstr_variant(&varChildID), ppdispChild);
-    return E_NOTIMPL;
+    LONG child;
+
+    TRACE("(%p)->(%s %p)\n", This, debugstr_variant(&varChildID), ppdispChild);
+
+    if (!ppdispChild)
+        return E_INVALIDARG;
+    *ppdispChild = NULL;
+    child = window_convert_child_id(&varChildID);
+    if (child < 1 || child > 7)
+        return E_INVALIDARG;
+    if (-child == OBJID_CLIENT)
+        return AccessibleObjectFromWindow(This->hwnd, OBJID_CLIENT, &IID_IDispatch, (void **)ppdispChild);
+    return CreateStdAccessibleObject(This->hwnd, -child, &IID_IDispatch, (void **)ppdispChild);
 }
 
 static HRESULT WINAPI Window_get_accName(IAccessible *iface, VARIANT varID, BSTR *pszName)
 {
     Window *This = impl_from_Window(iface);
-    FIXME("(%p)->(%s %p)\n", This, debugstr_variant(&varID), pszName);
-    return E_NOTIMPL;
+    IAccessible *acc = NULL;
+    VARIANT self = { 0 };
+    LONG child;
+    HRESULT hr;
+
+    TRACE("(%p)->(%s %p)\n", This, debugstr_variant(&varID), pszName);
+
+    if (!pszName)
+        return E_INVALIDARG;
+    *pszName = NULL;
+    child = window_convert_child_id(&varID);
+    if (child == CHILDID_SELF)
+        child = 4;
+    if (child < 1 || child > 7)
+        return E_INVALIDARG;
+
+    hr = window_get_part(This->hwnd, child, &acc);
+    if (FAILED(hr) || !acc)
+        return FAILED(hr) ? hr : E_FAIL;
+    V_VT(&self) = VT_I4;
+    V_I4(&self) = CHILDID_SELF;
+    hr = IAccessible_get_accName(acc, self, pszName);
+    IAccessible_Release(acc);
+    return hr;
 }
 
 static HRESULT WINAPI Window_get_accValue(IAccessible *iface, VARIANT varID, BSTR *pszValue)
 {
     Window *This = impl_from_Window(iface);
-    FIXME("(%p)->(%s %p)\n", This, debugstr_variant(&varID), pszValue);
-    return E_NOTIMPL;
+    IAccessible *acc = NULL;
+    VARIANT self = { 0 };
+    LONG child;
+    HRESULT hr;
+
+    TRACE("(%p)->(%s %p)\n", This, debugstr_variant(&varID), pszValue);
+
+    if (!pszValue)
+        return E_INVALIDARG;
+    *pszValue = NULL;
+    child = window_convert_child_id(&varID);
+    if (child == CHILDID_SELF)
+        return S_OK;
+    if (child < 1 || child > 7)
+        return E_INVALIDARG;
+
+    hr = window_get_part(This->hwnd, child, &acc);
+    if (FAILED(hr) || !acc)
+        return FAILED(hr) ? hr : E_FAIL;
+    V_VT(&self) = VT_I4;
+    V_I4(&self) = CHILDID_SELF;
+    hr = IAccessible_get_accValue(acc, self, pszValue);
+    IAccessible_Release(acc);
+    return hr;
 }
 
 static HRESULT WINAPI Window_get_accDescription(IAccessible *iface,
         VARIANT varID, BSTR *pszDescription)
 {
-    Window *This = impl_from_Window(iface);
-    FIXME("(%p)->(%s %p)\n", This, debugstr_variant(&varID), pszDescription);
-    return E_NOTIMPL;
+    if (!pszDescription)
+        return E_INVALIDARG;
+    *pszDescription = NULL;
+    return S_OK;
 }
 
 static HRESULT WINAPI Window_get_accRole(IAccessible *iface, VARIANT varID, VARIANT *pvarRole)
 {
     Window *This = impl_from_Window(iface);
-#ifdef __LIBERNT__
+    IAccessible *acc = NULL;
+    VARIANT self = { 0 };
+    LONG child;
+    HRESULT hr;
+
     TRACE("(%p)->(%s %p)\n", This, debugstr_variant(&varID), pvarRole);
 
     if (!pvarRole)
         return E_INVALIDARG;
-    if (V_VT(&varID) == VT_I4 && V_I4(&varID) == CHILDID_SELF)
+    child = window_convert_child_id(&varID);
+    if (child == CHILDID_SELF)
     {
         V_VT(pvarRole) = VT_I4;
         V_I4(pvarRole) = ROLE_SYSTEM_WINDOW;
         return S_OK;
     }
-    /* TODO: the roles of the window's parts, addressed by child id */
-    V_VT(pvarRole) = VT_EMPTY;
-    return E_NOTIMPL;
-#else
-    FIXME("(%p)->(%s %p)\n", This, debugstr_variant(&varID), pvarRole);
-    return E_NOTIMPL;
-#endif
+    if (child < 1 || child > 7)
+    {
+        V_VT(pvarRole) = VT_EMPTY;
+        return E_INVALIDARG;
+    }
+
+    hr = window_get_part(This->hwnd, child, &acc);
+    if (FAILED(hr) || !acc)
+    {
+        V_VT(pvarRole) = VT_EMPTY;
+        return FAILED(hr) ? hr : E_FAIL;
+    }
+    V_VT(&self) = VT_I4;
+    V_I4(&self) = CHILDID_SELF;
+    hr = IAccessible_get_accRole(acc, self, pvarRole);
+    IAccessible_Release(acc);
+    return hr;
 }
 
 static HRESULT WINAPI Window_get_accState(IAccessible *iface, VARIANT varID, VARIANT *pvarState)
 {
     Window *This = impl_from_Window(iface);
-    FIXME("(%p)->(%s %p)\n", This, debugstr_variant(&varID), pvarState);
-    return E_NOTIMPL;
+    IAccessible *acc = NULL;
+    VARIANT self = { 0 };
+    LONG child;
+    HRESULT hr;
+    DWORD state;
+    LONG_PTR style;
+
+    TRACE("(%p)->(%s %p)\n", This, debugstr_variant(&varID), pvarState);
+
+    if (!pvarState)
+        return E_INVALIDARG;
+    child = window_convert_child_id(&varID);
+    if (child == CHILDID_SELF)
+    {
+        state = STATE_SYSTEM_FOCUSABLE;
+        style = GetWindowLongPtrW(This->hwnd, GWL_STYLE);
+        if (!IsWindowVisible(This->hwnd))
+            state |= STATE_SYSTEM_INVISIBLE;
+        if (!IsWindowEnabled(This->hwnd))
+            state |= STATE_SYSTEM_UNAVAILABLE;
+        if (style & WS_THICKFRAME)
+            state |= STATE_SYSTEM_SIZEABLE;
+        if ((style & WS_CAPTION) == WS_CAPTION)
+            state |= STATE_SYSTEM_MOVEABLE;
+        if (GetFocus() == This->hwnd)
+            state |= STATE_SYSTEM_FOCUSED;
+        if (window_is_combolbox_dropdown(This->hwnd))
+            state |= STATE_SYSTEM_FLOATING;
+        V_VT(pvarState) = VT_I4;
+        V_I4(pvarState) = state;
+        return S_OK;
+    }
+    if (child < 1 || child > 7)
+    {
+        V_VT(pvarState) = VT_EMPTY;
+        return E_INVALIDARG;
+    }
+
+    hr = window_get_part(This->hwnd, child, &acc);
+    if (FAILED(hr) || !acc)
+    {
+        V_VT(pvarState) = VT_EMPTY;
+        return FAILED(hr) ? hr : E_FAIL;
+    }
+    V_VT(&self) = VT_I4;
+    V_I4(&self) = CHILDID_SELF;
+    hr = IAccessible_get_accState(acc, self, pvarState);
+    IAccessible_Release(acc);
+    return hr;
 }
 
 static HRESULT WINAPI Window_get_accHelp(IAccessible *iface, VARIANT varID, BSTR *pszHelp)
 {
-    Window *This = impl_from_Window(iface);
-    FIXME("(%p)->(%s %p)\n", This, debugstr_variant(&varID), pszHelp);
-    return E_NOTIMPL;
+    if (!pszHelp)
+        return E_INVALIDARG;
+    *pszHelp = NULL;
+    return S_OK;
 }
 
 static HRESULT WINAPI Window_get_accHelpTopic(IAccessible *iface,
         BSTR *pszHelpFile, VARIANT varID, LONG *pidTopic)
 {
-    Window *This = impl_from_Window(iface);
-    FIXME("(%p)->(%p %s %p)\n", This, pszHelpFile, debugstr_variant(&varID), pidTopic);
-    return E_NOTIMPL;
+    if (!pszHelpFile || !pidTopic)
+        return E_INVALIDARG;
+    *pszHelpFile = NULL;
+    *pidTopic = 0;
+    return S_OK;
 }
 
 static HRESULT WINAPI Window_get_accKeyboardShortcut(IAccessible *iface,
         VARIANT varID, BSTR *pszKeyboardShortcut)
 {
-    Window *This = impl_from_Window(iface);
-    FIXME("(%p)->(%s %p)\n", This, debugstr_variant(&varID), pszKeyboardShortcut);
-    return E_NOTIMPL;
+    if (!pszKeyboardShortcut)
+        return E_INVALIDARG;
+    *pszKeyboardShortcut = NULL;
+    return S_OK;
 }
 
 static HRESULT WINAPI Window_get_accFocus(IAccessible *iface, VARIANT *pvarID)
 {
-    Window *This = impl_from_Window(iface);
-    FIXME("(%p)->(%p)\n", This, pvarID);
-    return E_NOTIMPL;
+    if (!pvarID)
+        return E_INVALIDARG;
+    V_VT(pvarID) = VT_EMPTY;
+    return S_OK;
 }
 
 static HRESULT WINAPI Window_get_accSelection(IAccessible *iface, VARIANT *pvarID)
 {
-    Window *This = impl_from_Window(iface);
-    FIXME("(%p)->(%p)\n", This, pvarID);
-    return E_NOTIMPL;
+    if (!pvarID)
+        return E_INVALIDARG;
+    V_VT(pvarID) = VT_EMPTY;
+    return S_OK;
 }
 
 static HRESULT WINAPI Window_get_accDefaultAction(IAccessible *iface,
         VARIANT varID, BSTR *pszDefaultAction)
 {
     Window *This = impl_from_Window(iface);
-    FIXME("(%p)->(%s %p)\n", This, debugstr_variant(&varID), pszDefaultAction);
-    return E_NOTIMPL;
+    IAccessible *acc = NULL;
+    VARIANT self = { 0 };
+    LONG child;
+    HRESULT hr;
+
+    if (!pszDefaultAction)
+        return E_INVALIDARG;
+    *pszDefaultAction = NULL;
+    child = window_convert_child_id(&varID);
+    if (child == CHILDID_SELF)
+        return S_OK;
+    if (child < 1 || child > 7)
+        return E_INVALIDARG;
+    hr = window_get_part(This->hwnd, child, &acc);
+    if (FAILED(hr) || !acc)
+        return FAILED(hr) ? hr : E_FAIL;
+    V_VT(&self) = VT_I4;
+    V_I4(&self) = CHILDID_SELF;
+    hr = IAccessible_get_accDefaultAction(acc, self, pszDefaultAction);
+    IAccessible_Release(acc);
+    return hr;
 }
 
 static HRESULT WINAPI Window_accSelect(IAccessible *iface, LONG flagsSelect, VARIANT varID)
@@ -259,17 +456,76 @@ static HRESULT WINAPI Window_accLocation(IAccessible *iface, LONG *pxLeft,
         LONG *pyTop, LONG *pcxWidth, LONG *pcyHeight, VARIANT varID)
 {
     Window *This = impl_from_Window(iface);
-    FIXME("(%p)->(%p %p %p %p %s)\n", This, pxLeft, pyTop,
+    IAccessible *acc = NULL;
+    VARIANT self = { 0 };
+    RECT rect;
+    LONG child;
+    HRESULT hr;
+
+    TRACE("(%p)->(%p %p %p %p %s)\n", This, pxLeft, pyTop,
             pcxWidth, pcyHeight, debugstr_variant(&varID));
-    return E_NOTIMPL;
+
+    if (!pxLeft || !pyTop || !pcxWidth || !pcyHeight)
+        return E_INVALIDARG;
+    child = window_convert_child_id(&varID);
+    if (child == CHILDID_SELF)
+    {
+        if (!GetWindowRect(This->hwnd, &rect))
+            return E_FAIL;
+        *pxLeft = rect.left;
+        *pyTop = rect.top;
+        *pcxWidth = rect.right - rect.left;
+        *pcyHeight = rect.bottom - rect.top;
+        return S_OK;
+    }
+    if (child < 1 || child > 7)
+        return E_INVALIDARG;
+
+    hr = window_get_part(This->hwnd, child, &acc);
+    if (FAILED(hr) || !acc)
+        return FAILED(hr) ? hr : E_FAIL;
+    V_VT(&self) = VT_I4;
+    V_I4(&self) = CHILDID_SELF;
+    hr = IAccessible_accLocation(acc, pxLeft, pyTop, pcxWidth, pcyHeight, self);
+    IAccessible_Release(acc);
+    return hr;
 }
 
 static HRESULT WINAPI Window_accNavigate(IAccessible *iface,
         LONG navDir, VARIANT varStart, VARIANT *pvarEnd)
 {
     Window *This = impl_from_Window(iface);
-    FIXME("(%p)->(%ld %s %p)\n", This, navDir, debugstr_variant(&varStart), pvarEnd);
-    return E_NOTIMPL;
+    LONG child;
+
+    if (!pvarEnd)
+        return E_INVALIDARG;
+    V_VT(pvarEnd) = VT_EMPTY;
+    child = window_convert_child_id(&varStart);
+    if (child < 0)
+        return E_INVALIDARG;
+
+    if (navDir == NAVDIR_UP)
+    {
+        IDispatch *parent = NULL;
+        HRESULT hr = IAccessible_get_accParent(iface, &parent);
+        if (SUCCEEDED(hr) && parent)
+        {
+            V_VT(pvarEnd) = VT_DISPATCH;
+            V_DISPATCH(pvarEnd) = parent;
+        }
+        return hr;
+    }
+
+    if (child == CHILDID_SELF && (navDir == NAVDIR_FIRSTCHILD || navDir == NAVDIR_LASTCHILD))
+        return window_get_part_variant(This, navDir == NAVDIR_FIRSTCHILD ? 1 : 7, pvarEnd);
+
+    if ((navDir == NAVDIR_NEXT || navDir == NAVDIR_PREVIOUS) && child >= 1 && child <= 7)
+    {
+        child += navDir == NAVDIR_NEXT ? 1 : -1;
+        return window_get_part_variant(This, child, pvarEnd);
+    }
+
+    return S_OK;
 }
 
 static HRESULT WINAPI Window_accHitTest(IAccessible *iface, LONG x, LONG y, VARIANT *v)
@@ -310,8 +566,24 @@ static HRESULT WINAPI Window_accHitTest(IAccessible *iface, LONG x, LONG y, VARI
 static HRESULT WINAPI Window_accDoDefaultAction(IAccessible *iface, VARIANT varID)
 {
     Window *This = impl_from_Window(iface);
-    FIXME("(%p)->(%s)\n", This, debugstr_variant(&varID));
-    return E_NOTIMPL;
+    IAccessible *acc = NULL;
+    VARIANT self = { 0 };
+    LONG child;
+    HRESULT hr;
+
+    child = window_convert_child_id(&varID);
+    if (child == CHILDID_SELF)
+        return E_NOTIMPL;
+    if (child < 1 || child > 7)
+        return E_INVALIDARG;
+    hr = window_get_part(This->hwnd, child, &acc);
+    if (FAILED(hr) || !acc)
+        return FAILED(hr) ? hr : E_FAIL;
+    V_VT(&self) = VT_I4;
+    V_I4(&self) = CHILDID_SELF;
+    hr = IAccessible_accDoDefaultAction(acc, self);
+    IAccessible_Release(acc);
+    return hr;
 }
 
 static HRESULT WINAPI Window_put_accName(IAccessible *iface, VARIANT varID, BSTR pszName)
@@ -434,29 +706,61 @@ static HRESULT WINAPI Window_EnumVARIANT_Next(IEnumVARIANT *iface,
         ULONG celt, VARIANT *rgVar, ULONG *pCeltFetched)
 {
     Window *This = impl_from_Window_EnumVARIANT(iface);
-    FIXME("(%p)->(%lu %p %p)\n", This, celt, rgVar, pCeltFetched);
-    return E_NOTIMPL;
+    ULONG fetched = 0;
+    HRESULT hr;
+
+    if (!rgVar)
+        return E_INVALIDARG;
+    while (fetched < celt && This->enum_pos < 7)
+    {
+        VariantInit(&rgVar[fetched]);
+        hr = window_get_part_variant(This, This->enum_pos + 1, &rgVar[fetched]);
+        if (FAILED(hr))
+            return hr;
+        This->enum_pos++;
+        fetched++;
+    }
+    if (pCeltFetched)
+        *pCeltFetched = fetched;
+    return fetched == celt ? S_OK : S_FALSE;
 }
 
 static HRESULT WINAPI Window_EnumVARIANT_Skip(IEnumVARIANT *iface, ULONG celt)
 {
     Window *This = impl_from_Window_EnumVARIANT(iface);
-    FIXME("(%p)->(%lu)\n", This, celt);
-    return E_NOTIMPL;
+
+    if (This->enum_pos + celt > 7)
+    {
+        This->enum_pos = 7;
+        return S_FALSE;
+    }
+    This->enum_pos += celt;
+    return S_OK;
 }
 
 static HRESULT WINAPI Window_EnumVARIANT_Reset(IEnumVARIANT *iface)
 {
     Window *This = impl_from_Window_EnumVARIANT(iface);
-    FIXME("(%p)\n", This);
-    return E_NOTIMPL;
+
+    This->enum_pos = 0;
+    return S_OK;
 }
 
 static HRESULT WINAPI Window_EnumVARIANT_Clone(IEnumVARIANT *iface, IEnumVARIANT **ppEnum)
 {
     Window *This = impl_from_Window_EnumVARIANT(iface);
-    FIXME("(%p)->(%p)\n", This, ppEnum);
-    return E_NOTIMPL;
+    Window *clone;
+    HRESULT hr;
+
+    if (!ppEnum)
+        return E_INVALIDARG;
+    *ppEnum = NULL;
+    hr = create_window_object(This->hwnd, &IID_IEnumVARIANT, (void **)ppEnum);
+    if (FAILED(hr) || !*ppEnum)
+        return FAILED(hr) ? hr : E_FAIL;
+    clone = impl_from_Window_EnumVARIANT(*ppEnum);
+    clone->enum_pos = This->enum_pos;
+    return S_OK;
 }
 
 static const IEnumVARIANTVtbl WindowEnumVARIANTVtbl = {

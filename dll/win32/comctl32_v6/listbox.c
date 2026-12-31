@@ -2751,6 +2751,9 @@ static LRESULT CALLBACK LISTBOX_WindowProc( HWND hwnd, UINT msg, WPARAM wParam, 
 
     switch(msg)
     {
+    case LBCB_GETCOMBOBOX:
+        return lphc ? (LRESULT)lphc->self : 0;
+
     case LB_RESETCONTENT:
         LISTBOX_ResetContent( descr );
         LISTBOX_UpdateScroll( descr );

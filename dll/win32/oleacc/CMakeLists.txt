@@ -11,8 +11,10 @@ list(APPEND SOURCE
     cursor.c
     dawrapper.c
     main.c
+    monthcalpart.c
     propservice.c
-    window.c)
+    window.c
+    windowpart.c)
 
 list(APPEND PCH_SKIP_SOURCE
     guid.c
