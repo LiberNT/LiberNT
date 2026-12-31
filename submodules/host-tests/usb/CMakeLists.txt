@@ -56,6 +56,7 @@ host_c_test(NAME usb.usbport_services SOURCE t_usbport_services.c COMPONENT usbp
 host_c_test(NAME usb.usbport_restore SOURCE t_usbport_restore.c COMPONENT usbport LIBS pthread)
 host_c_test(NAME usb.usbport_remove_device SOURCE t_usbport_remove_device.c COMPONENT usbport LIBS pthread)
 host_c_test(NAME usb.usbport_tt SOURCE t_usbport_tt.c COMPONENT usbport LIBS pthread)
+host_c_test(NAME usb.usbport_config SOURCE t_usbport_config.c COMPONENT usbport LIBS pthread)
 host_c_test(NAME usb.ufx_notification SOURCE t_ufx_notification.c COMPONENT ufx01000)
 host_c_test(NAME usb.usbhub_pdo_list SOURCE t_usbhub_pdo_list.c COMPONENT usbhub)
 host_c_test(NAME usb.usbhub_boot_reattach SOURCE t_usbhub_boot_reattach.c COMPONENT usbhub)

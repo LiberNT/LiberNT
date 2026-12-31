@@ -14,6 +14,7 @@
 #include "drivers/usb/usbport/devhandle.c"
 #include "drivers/usb/usbport/restore.c"
 #include "drivers/usb/usbport/tt.c"
+#include "drivers/usb/usbport/config.c"
 #include "drivers/usb/usbport/device.c"
 #include "drivers/usb/usbport/usb2.c"
 #undef ExAllocatePoolWithTag
@@ -36,6 +37,7 @@ static ULONG SubmittedCount;
 /* What the devices and the miniport answer */
 typedef USBD_STATUS CONTROL_HOOK(PUSBPORT_ENDPOINT Endpoint, PUSB_DEFAULT_PIPE_SETUP_PACKET Setup, PULONG Length);
 static CONTROL_HOOK *ControlHook;
+static PUCHAR ControlData; /* the caller's buffer of the request that ControlHook answers */
 static MPSTATUS ReopenStatus;
 static USHORT FailedOpen; /* the endpoint address that OpenEndpoint refuses */
 
@@ -162,6 +164,7 @@ static VOID Serve(VOID)
         }
         Submitted[i] = Submitted[--SubmittedCount];
         Length = Parameters->TransferBufferLength;
+        ControlData = CONTAINING_RECORD(Parameters, USBPORT_TRANSFER, TransferParameters)->Urb->UrbControlTransfer.TransferBuffer;
         Status = AnswerControl(Endpoint, (PUSB_DEFAULT_PIPE_SETUP_PACKET)&Parameters->SetupPacket, &Length);
         KeAcquireSpinLock(&Extension->MiniportSpinLock, &OldIrql);
         USBPORT_MiniportCompleteTransfer(Controller.Miniport, Endpoint + 1, Parameters, Status, Length);
@@ -172,6 +175,49 @@ static VOID Serve(VOID)
     NextFrame();
     USBPORT_WorkerThreadHandler(&Fdo);
 }
+
+PMDL NTAPI IoAllocateMdl(PVOID VirtualAddress, ULONG Length, BOOLEAN SecondaryBuffer, BOOLEAN ChargeQuota, PIRP Irp)
+{
+    SIZE_T Size = sizeof(MDL) + ADDRESS_AND_SIZE_TO_SPAN_PAGES(VirtualAddress, Length) * sizeof(PFN_NUMBER);
+    PMDL Mdl = USBPORT_AllocPoolWithTagDbg(NonPagedPool, Size, USB_PORT_TAG, __FILE__, __LINE__);
+
+    if (!Mdl)
+        return NULL;
+    memset(Mdl, 0, Size); /* pages that every controller reaches */
+    Mdl->StartVa = PAGE_ALIGN(VirtualAddress);
+    Mdl->ByteOffset = BYTE_OFFSET(VirtualAddress);
+    Mdl->ByteCount = Length;
+    return Mdl;
+}
+
+VOID NTAPI IoFreeMdl(PMDL Mdl)
+{
+    USBPORT_FreePoolWithTagDbg(Mdl, USB_PORT_TAG, __FILE__, __LINE__);
+}
+
+/* The controller sees the memory as it is */
+static NTSTATUS NTAPI GetChannel(PDMA_ADAPTER DmaAdapter, PDEVICE_OBJECT DeviceObject, ULONG Count, PDRIVER_CONTROL Routine, PVOID Context)
+{
+    HOST_CHECK(DmaAdapter == &Adapter && KeGetCurrentIrql() == DISPATCH_LEVEL && !HeldCount);
+    HOST_CHECK(Routine(DeviceObject, NULL, &Adapter, Context) == DeallocateObjectKeepRegisters);
+    return STATUS_SUCCESS;
+}
+
+static PHYSICAL_ADDRESS NTAPI MapPage(PDMA_ADAPTER DmaAdapter, PMDL Mdl, PVOID MapRegisterBase, PVOID CurrentVa, PULONG Length, BOOLEAN WriteToDevice)
+{
+    PHYSICAL_ADDRESS Address;
+
+    Address.QuadPart = (ULONG_PTR)CurrentVa;
+    *Length = min(*Length, PAGE_SIZE - BYTE_OFFSET(CurrentVa));
+    return Address;
+}
+
+static BOOLEAN NTAPI FlushPages(PDMA_ADAPTER DmaAdapter, PMDL Mdl, PVOID MapRegisterBase, PVOID CurrentVa, ULONG Length, BOOLEAN WriteToDevice)
+{
+    return TRUE;
+}
+
+static VOID NTAPI FreeRegisters(PDMA_ADAPTER DmaAdapter, PVOID MapRegisterBase, ULONG Count) {}
 
 static VOID SetSignal(PRKEVENT Event)
 {
@@ -228,6 +274,11 @@ static VOID StartBus(ULONG MiniportFlags, ULONG BusBandwidth)
     Packet->ReopenEndpoint = ReopenAtDevice;
     Packet->SetEndpointDataToggle = SetToggle;
     Packet->RemoveUsbDevice = RemoveFromController;
+    AdapterOperations.AllocateAdapterChannel = GetChannel;
+    AdapterOperations.MapTransfer = MapPage;
+    AdapterOperations.FlushAdapterBuffers = FlushPages;
+    AdapterOperations.FreeMapRegisters = FreeRegisters;
+    Extension->NumberMapRegs = 64;
     if (MiniportFlags & USB_MINIPORT_FLAGS_USB2)
     {
         USB2_InitController(&Usb2);
@@ -306,7 +357,7 @@ static PUSBPORT_INTERFACE_HANDLE AddInterface(PUSBPORT_DEVICE_HANDLE Device, UCH
     }
     Handle = USBPORT_AllocPoolWithTagDbg(NonPagedPool, sizeof(*Handle) + MAX_PIPES * sizeof(USBPORT_PIPE_HANDLE), USB_PORT_TAG, __FILE__, __LINE__);
     memset(Handle, 0, sizeof(*Handle) + MAX_PIPES * sizeof(USBPORT_PIPE_HANDLE));
-    Handle->AlternateSetting = Setting != 0;
+    Handle->HasAlternates = Setting != 0;
     Handle->InterfaceDescriptor.bInterfaceNumber = Number;
     Handle->InterfaceDescriptor.bAlternateSetting = Setting;
     Handle->InterfaceDescriptor.bNumEndpoints = (UCHAR)Count;

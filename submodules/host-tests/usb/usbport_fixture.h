@@ -92,7 +92,8 @@ static VOID Record(PCSTR Format, ...)
  */
 typedef struct _GUARDED_BLOCK
 {
-    PUCHAR Base;
+    PUCHAR Base; /* what the driver gets */
+    PUCHAR Pages;
     SIZE_T Length;
 } GUARDED_BLOCK;
 
@@ -230,7 +231,7 @@ static VOID CheckLockOrder(VOID)
     }
 }
 
-/* A freed block stays unreadable, so that a late access faults */
+/* A freed block stays unreadable, so that a late access faults. One behind the end of a small block does as well. */
 PVOID NTAPI USBPORT_AllocPoolWithTagDbg(POOL_TYPE PoolType, SIZE_T NumberOfBytes, ULONG Tag, PCSTR File, ULONG Line)
 {
     GUARDED_BLOCK *Block;
@@ -243,8 +244,12 @@ PVOID NTAPI USBPORT_AllocPoolWithTagDbg(POOL_TYPE PoolType, SIZE_T NumberOfBytes
         HostFail("too many blocks");
     Block = &Blocks[BlockCount];
     Block->Length = (NumberOfBytes + 0xFFF) & ~(SIZE_T)0xFFF;
-    Block->Base = mmap(NULL, Block->Length, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    memset(Block->Base, 0xA5, Block->Length);
+    Block->Pages = mmap(NULL, Block->Length + PAGE_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    memset(Block->Pages, 0xA5, Block->Length);
+    mprotect(Block->Pages + Block->Length, PAGE_SIZE, PROT_NONE);
+    Block->Base = Block->Pages;
+    if (NumberOfBytes < PAGE_SIZE)
+        Block->Base += PAGE_SIZE - ((NumberOfBytes + 15) & ~(SIZE_T)15);
     BlockCount++;
     PoolBlocks++;
     pthread_mutex_unlock(&Bookkeeping);
@@ -259,7 +264,7 @@ VOID NTAPI USBPORT_FreePoolWithTagDbg(PVOID P, ULONG Tag, PCSTR File, ULONG Line
         ;
     if (i == BlockCount)
         HostFail("%p was never allocated", P);
-    if (*(volatile UCHAR *)P, mprotect(P, Blocks[i].Length, PROT_NONE))
+    if (*(volatile UCHAR *)P, mprotect(Blocks[i].Pages, Blocks[i].Length, PROT_NONE))
         HostFail("cannot guard a freed block");
     PoolBlocks--;
 }
