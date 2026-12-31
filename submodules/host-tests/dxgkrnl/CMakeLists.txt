@@ -33,6 +33,8 @@ host_c_test(NAME dxgkrnl.flip_source_size SOURCE t_flip_source_size.c COMPONENT 
 host_c_test(NAME dxgkrnl.detached_ownership SOURCE t_detached_ownership.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.redirection_placement SOURCE t_redirection_placement.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.surface_size SOURCE t_surface_size.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.rpi5vc4_panel_turn SOURCE t_rpi5vc4_panel_turn.c COMPONENT softgpu
+            INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/drivers/directx/rpi5vc4)
 host_c_test(NAME dxgkrnl.rpi5vc4_surface_size SOURCE t_rpi5vc4_surface_size.c COMPONENT softgpu
             INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/drivers/directx/rpi5vc4)
 host_c_test(NAME dxgkrnl.window_blt_open SOURCE t_window_blt_open.c COMPONENT dxgkrnl)
