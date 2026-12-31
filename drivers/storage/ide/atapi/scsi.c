@@ -1,7 +1,8 @@
 /*
- * PROJECT:     LiberNT ATA Port Driver
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     What the class drivers ask of a device
+ * PROJECT:     ReactOS ATA Port Driver
+ * LICENSE:     MIT (https://spdx.org/licenses/MIT)
+ * PURPOSE:     SCSI I/O queue and requests handling
+ * COPYRIGHT:   Copyright 2026 Dmitry Borisov <di.sean@protonmail.com>
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 

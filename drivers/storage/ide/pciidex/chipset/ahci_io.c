@@ -1,7 +1,8 @@
 /*
- * PROJECT:     LiberNT ATA Bus Driver
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Commands of an AHCI port: slots, command tables, start and completion
+ * PROJECT:     ReactOS ATA Bus Driver
+ * LICENSE:     MIT (https://spdx.org/licenses/MIT)
+ * PURPOSE:     AHCI I/O request handling
+ * COPYRIGHT:   Copyright 2026 Dmitry Borisov <di.sean@protonmail.com>
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 

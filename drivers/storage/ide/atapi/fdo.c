@@ -1,7 +1,8 @@
 /*
- * PROJECT:     LiberNT ATA Port Driver
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     PnP requests of a channel
+ * PROJECT:     ReactOS ATA Port Driver
+ * LICENSE:     MIT (https://spdx.org/licenses/MIT)
+ * PURPOSE:     ATA channel device object (FDO) dispatch routines
+ * COPYRIGHT:   Copyright 2026 Dmitry Borisov <di.sean@protonmail.com>
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 

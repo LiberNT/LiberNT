@@ -1,7 +1,8 @@
 /*
- * PROJECT:     LiberNT ATA Port Driver
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Power requests of the devices and of the channel
+ * PROJECT:     ReactOS ATA Port Driver
+ * LICENSE:     MIT (https://spdx.org/licenses/MIT)
+ * PURPOSE:     Power management
+ * COPYRIGHT:   Copyright 2026 Dmitry Borisov <di.sean@protonmail.com>
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 

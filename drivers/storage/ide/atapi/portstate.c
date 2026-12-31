@@ -1,7 +1,8 @@
 /*
- * PROJECT:     LiberNT ATA Port Driver
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The thread of a port: resets, scans, configuration, error handling and power changes
+ * PROJECT:     ReactOS ATA Port Driver
+ * LICENSE:     MIT (https://spdx.org/licenses/MIT)
+ * PURPOSE:     Port state machine core logic
+ * COPYRIGHT:   Copyright 2026 Dmitry Borisov <di.sean@protonmail.com>
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
