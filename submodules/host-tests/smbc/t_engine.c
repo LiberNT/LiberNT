@@ -2823,6 +2823,20 @@ static void TestHeldChange(void)
     HOST_CHECK(Only()->HeldCount == 3);
     Stop();
 
+    /* the server deletes a file when its streams are closed too */
+    Leases();
+    ReadAndClose("f:s");
+    ReadAndClose("f");
+    ReadAndClose("fs");
+    Journal[0] = 0;
+    HOST_CHECK(OpenAs("F", DELETE | SYNCHRONIZE, SHARE_ALL, FILE_OPEN, 0, &Change) == SMBC_STATUS_SUCCESS);
+    SAW("-close -close F ");
+    HOST_CHECK(Only()->HeldCount == 1);
+    ReadAndClose("f:s");
+    HOST_CHECK(Only()->HeldCount == 1);
+    CloseHandleOf(Change);
+    Stop();
+
     /* a reader that was there before the change knows the size from before it; the server breaks no lease for its own key */
     Leases();
     First = Reader("f");

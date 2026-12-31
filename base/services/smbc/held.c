@@ -68,13 +68,14 @@ SmbcMayChange(const SMB2_CREATE_PARAMS *Params)
            (Params->CreateOptions & FILE_DELETE_ON_CLOSE) != 0;
 }
 
-/* Path is Above, or below it */
+/* Path is Above, a stream of it, or below it */
 BOOL
 SmbcPathBelow(PCSTR Path, PCSTR Above)
 {
     size_t Length = strlen(Above);
 
-    return Length == 0 || (_strnicmp(Path, Above, Length) == 0 && (Path[Length] == 0 || Path[Length] == '\\'));
+    return Length == 0 || (_strnicmp(Path, Above, Length) == 0 && (Path[Length] == 0 || Path[Length] == '\\' ||
+                                                                   Path[Length] == ':'));
 }
 
 static uint64_t

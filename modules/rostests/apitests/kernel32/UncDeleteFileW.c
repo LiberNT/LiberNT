@@ -30,6 +30,37 @@ CreateScratch(
     return File;
 }
 
+static
+void
+Test_StreamThatWasRead(void)
+{
+    WCHAR Path[MAX_PATH], Stream[MAX_PATH + 8];
+    CHAR Byte = 'x';
+    DWORD Count;
+    HANDLE File;
+
+    ok(UncScratchPath(Path, _countof(Path), L"delete-stream"), "build the scratch path\n");
+    swprintf(Stream, _countof(Stream), L"%ls:s", Path);
+    File = CreateFileW(Stream, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+    {
+        skip("The share has no named streams, error %lu\n", GetLastError());
+        return;
+    }
+    ok(WriteFile(File, &Byte, 1, &Count, NULL) && Count == 1, "error %lu\n", GetLastError());
+    CloseHandle(File);
+    File = CreateFileW(Stream, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "error %lu\n", GetLastError());
+    ok(ReadFile(File, &Byte, 1, &Count, NULL) && Count == 1, "error %lu\n", GetLastError());
+    CloseHandle(File);
+
+    ok(DeleteFileW(Path), "error %lu\n", GetLastError());
+    File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "the name is not free again: error %lu\n", GetLastError());
+    CloseHandle(File);
+    DeleteFileW(Path);
+}
+
 START_TEST(UncDeleteFileW)
 {
     WCHAR Root[MAX_PATH], Path[MAX_PATH];
@@ -88,6 +119,8 @@ START_TEST(UncDeleteFileW)
     SetLastError(0xdeadbeef);
     Result = DeleteFileW(Path);
     ok(Result != FALSE, "DeleteFileW after closing the handle failed: %lu\n", GetLastError());
+
+    Test_StreamThatWasRead();
 
     /* a file open with FILE_SHARE_DELETE can be deleted */
     ok(UncScratchPath(Path, _countof(Path), L"delete-shared"), "build the scratch path\n");
