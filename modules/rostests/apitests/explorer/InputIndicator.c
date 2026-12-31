@@ -53,6 +53,7 @@ START_TEST(InputIndicator)
     ok(FindEntry(TH32CS_SNAPMODULE, ShellId, L"InputSwitch.dll"), "The shell has not loaded InputSwitch.dll\n");
 
     HWND Indicator = FindWindowW(L"Indicator", NULL);
+    ok(Indicator || !is_reactos(), "The shell has not started the indicator\n");
     GetWindowThreadProcessId(Indicator, &IndicatorId);
     ok(!Indicator || IndicatorId == ShellId, "Process %lu owns the indicator, not %lu\n", IndicatorId, ShellId);
 
