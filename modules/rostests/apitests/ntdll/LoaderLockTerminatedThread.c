@@ -83,12 +83,15 @@ static BOOL TestCall(PCSTR Name, LPTHREAD_START_ROUTINE Function)
         return FALSE;
 
     TerminatedCount = 0;
-    Threads[1] = NULL;
+    Threads[0] = Threads[1] = NULL;
     Stop = CreateEventW(NULL, FALSE, FALSE, NULL);
     Exiting = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(Stop && Exiting, "%s: CreateEventW: %lu\n", Name, GetLastError());
+    if (!Stop || !Exiting)
+        goto Cleanup;
     Threads[0] = CreateThread(NULL, 0, ExitingThread, NULL, 0, NULL);
-    ok(Stop && Exiting && Threads[0], "%s: Setup failed: %lu\n", Name, GetLastError());
-    if (!Stop || !Exiting || !Threads[0])
+    ok(Threads[0] != NULL, "%s: CreateThread: %lu\n", Name, GetLastError());
+    if (!Threads[0])
         goto Cleanup;
     Wait = WaitForSingleObject(Exiting, 10000);
     ok(Wait == WAIT_OBJECT_0, "%s: The first thread does not start: %lu\n", Name, Wait);
@@ -117,8 +120,16 @@ static BOOL TestCall(PCSTR Name, LPTHREAD_START_ROUTINE Function)
     for (i = 0; i < 4; i++)
     {
         Thread = CreateThread(NULL, 0, EmptyThread, NULL, 0, NULL);
+        ok(Thread != NULL, "%s: New thread %lu: CreateThread: %lu\n", Name, i, GetLastError());
+        if (!Thread)
+        {
+            Success = FALSE;
+            break;
+        }
         Wait = WaitForSingleObject(Thread, 3000);
         ok(Wait == WAIT_OBJECT_0, "%s: New thread %lu does not end\n", Name, i);
+        if (Wait != WAIT_OBJECT_0)
+            Success = FALSE;
         CloseHandle(Thread);
     }
 
