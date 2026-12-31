@@ -128,6 +128,53 @@ W32kCreateGdiSharedMemory(VOID)
     return STATUS_SUCCESS;
 }
 
+VOID
+W32kCountDisplayChange(VOID)
+{
+    PAGED_CODE();
+    ASSERT(W32kGdiShared != NULL);
+    InterlockedIncrement((PLONG)&W32kGdiShared->DisplaySettingsUniqueness);
+}
+
+/* The counter of this session at an address that is valid in every context; it stays there until the machine stops */
+PLONG
+W32kMapAdapterCounter(VOID)
+{
+    PVOID Counter;
+    PVOID Mapped;
+    PMDL Mdl;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+    ASSERT(W32kGdiShared != NULL);
+
+    Counter = &W32kGdiShared->AdapterPopulationUniqueness;
+    Mdl = IoAllocateMdl(Counter, sizeof(LONG), FALSE, FALSE, NULL);
+    if (Mdl == NULL)
+        return NULL;
+    _SEH2_TRY
+    {
+        MmProbeAndLockPages(Mdl, KernelMode, IoWriteAccess);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        IoFreeMdl(Mdl);
+        return NULL;
+    }
+    Mapped = MmGetSystemAddressForMdlSafe(Mdl, NormalPagePriority | MdlMappingNoExecute);
+    if (Mapped == NULL)
+    {
+        MmUnlockPages(Mdl);
+        IoFreeMdl(Mdl);
+    }
+    return Mapped;
+}
+
 NTSTATUS
 W32kInitializeGdiHandles(VOID)
 {

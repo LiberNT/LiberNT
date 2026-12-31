@@ -403,8 +403,21 @@ W32kDisplayAdapterChanged(
 {
     PDEVICE_INTERFACE_CHANGE_NOTIFICATION Change = Notification;
 
+    PW32K_DISPLAY_SIGNALS Signals;
+    PLIST_ENTRY Entry;
+
     PAGED_CODE();
     UNREFERENCED_PARAMETER(Context);
+
+    /* TODO: the counter of a session that has no display */
+    W32kLockDisplayDevices(FALSE);
+    for (Entry = W32kDisplaySessions.Flink; Entry != &W32kDisplaySessions; Entry = Entry->Flink)
+    {
+        Signals = CONTAINING_RECORD(Entry, W32K_DISPLAY_SIGNALS, Link);
+        if (Signals->Adapters != NULL)
+            InterlockedIncrement(Signals->Adapters);
+    }
+    W32kUnlockDisplayDevices();
 
     /* The adapter can still be starting here, with the locks of its start held: a worker opens it */
     if (IsEqualGUID(&Change->Event, &GUID_DEVICE_INTERFACE_ARRIVAL) &&

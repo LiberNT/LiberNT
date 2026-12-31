@@ -1251,6 +1251,12 @@ W32kDxProducerAction(
         case DWM_DX_SURFACE_UNREGISTER:
             if (Source->Thread->Process->Process != PsGetCurrentProcess() && Dx->Producer != PsGetCurrentProcess())
                 return STATUS_ACCESS_DENIED;
+            /* A child gives back the surface it reserved for a first frame that never came */
+            if (Redirection->Child && Dx->GlobalShare == 0 && Request->GlobalShare == 0)
+            {
+                W32kDeleteRedirection(State, Redirection);
+                return STATUS_SUCCESS;
+            }
             if (!W32kIsSameDxResource(Dx, Request) || Dx->Generation != Request->Generation)
                 return STATUS_NOT_FOUND;
             if (!(Dx->Flags & DWM_DX_PUBLISH_RETAINED) && Dx->IssuedUpdateId > Dx->ConsumedUpdateId)

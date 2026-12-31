@@ -124,6 +124,8 @@ NTSTATUS W32kPowerEventCallout(_Inout_ PW32_POWER_EVENT_CALLOUT Parameters);
 VOID W32kSetPowerRequestEvent(_In_opt_ PKEVENT Event);
 VOID W32kReportConsoleInput(VOID);
 NTSTATUS W32kInitializeGdiHandles(VOID);
+VOID W32kCountDisplayChange(VOID);
+PLONG W32kMapAdapterCounter(VOID);
 NTSTATUS W32kEngInitialize(VOID);
 NTSTATUS W32kStartDisplayDevices(VOID);
 NTSTATUS W32kInitializeDisplayDevices(_In_ PDRIVER_OBJECT DriverObject);

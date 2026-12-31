@@ -42,6 +42,7 @@ typedef struct _W32K_DISPLAY_SIGNALS
     LONG Unplugged;
     KTIMER UnpluggedTimer;
     KDPC UnpluggedDpc;
+    volatile LONG *Adapters;
 } W32K_DISPLAY_SIGNALS, *PW32K_DISPLAY_SIGNALS;
 
 NTSTATUS W32kInitializeDisplayLayout(VOID);

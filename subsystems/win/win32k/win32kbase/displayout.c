@@ -92,6 +92,8 @@ W32kStartWatchingDisplays(VOID)
 {
     PAGED_CODE();
     ASSERT(W32kDisplaySignals != NULL);
+    ASSERT(W32kDisplaySignals->Adapters == NULL);
+    W32kDisplaySignals->Adapters = W32kMapAdapterCounter();
     W32kWatchDisplayDevices(W32kDisplaySignals);
 }
 
@@ -446,6 +448,7 @@ W32kApplyDisplayLayout(
         W32kLeavePdev(OldPdevs[Index]);
     }
     W32kFreeDisplayLayout(Old);
+    W32kCountDisplayChange();
     return DISP_CHANGE_SUCCESSFUL;
 }
 
