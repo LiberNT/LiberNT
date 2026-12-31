@@ -41,12 +41,7 @@
 #define TAG_AFD_DATA_BUFFER                'BdfA'
 #define TAG_AFD_TRANSPORT_ADDRESS          'tdfA'
 #define TAG_AFD_SOCKET_CONTEXT             'XdfA'
-#define TAG_AFD_CONNECT_DATA               'cdfA'
-#define TAG_AFD_DISCONNECT_DATA            'ddfA'
-
-#define TAG_AFD_CONNECT_OPTIONS            'ocfA'
-#define TAG_AFD_DISCONNECT_OPTIONS         'odfA'
-#define TAG_AFD_SUPER_CONNECT_BUFFER       'sdfA'
+#define TAG_AFD_CONNECT_BYTES              'cdfA'
 #define TAG_AFD_ACCEPT_QUEUE               'qafA'
 #define TAG_AFD_POLL_HANDLE                'hpfA'
 #define TAG_AFD_FCB                        'cffA'
@@ -120,7 +115,6 @@ typedef struct IPADDR_ENTRY {
 #define FUNCTION_ACCEPT                 4
 #define FUNCTION_DISCONNECT             5
 #define FUNCTION_CLOSE                  6
-#define FUNCTION_CONNECTEX              7
 #define FUNCTION_RECV_OOB               8
 #define FUNCTION_ADDRESS_LIST_CHANGE    9
 #define MAX_FUNCTIONS                   10
@@ -242,6 +236,19 @@ typedef struct _AFD_DATA_WINDOW {
     UINT BytesUsed, Size, Content;
 } AFD_DATA_WINDOW, *PAFD_DATA_WINDOW;
 
+/* What goes with the begin and the end of a connection */
+#define AFD_CONNECT_DATA       0
+#define AFD_CONNECT_OPTIONS    1
+#define AFD_DISCONNECT_DATA    2
+#define AFD_DISCONNECT_OPTIONS 3
+#define AFD_BYTES_KINDS        4
+
+typedef struct _AFD_BYTES
+{
+    PVOID Data;
+    ULONG Length;
+} AFD_BYTES, *PAFD_BYTES;
+
 typedef struct _AFD_STORED_DATAGRAM {
     LIST_ENTRY ListEntry;
     NTSTATUS Status;
@@ -305,20 +312,7 @@ typedef struct _AFD_FCB {
     NTSTATUS PollStatus[FD_MAX_EVENTS];
     NTSTATUS LastReceiveStatus;
     UINT ContextSize;
-    PVOID ConnectData;
-    UINT FilledConnectData;
-    UINT ConnectDataSize;
-    PVOID DisconnectData;
-    UINT FilledDisconnectData;
-    UINT DisconnectDataSize;
-    PVOID ConnectOptions;
-    UINT FilledConnectOptions;
-    UINT ConnectOptionsSize;
-    PVOID DisconnectOptions;
-    UINT FilledDisconnectOptions;
-    UINT DisconnectOptionsSize;
-    PVOID OnConnectSendBuffer;
-    UINT OnConnectSendBufferSize;
+    AFD_BYTES SentBytes[AFD_BYTES_KINDS], ReceivedBytes[AFD_BYTES_KINDS];
     LIST_ENTRY PendingIrpList[MAX_FUNCTIONS];
     LIST_ENTRY DatagramList;
     LIST_ENTRY PendingConnections;
@@ -327,35 +321,6 @@ typedef struct _AFD_FCB {
     PIRP SuperAcceptIrp;
     PFILE_OBJECT SuperAcceptListener;
 } AFD_FCB, *PAFD_FCB;
-
-/* connect.c */
-
-NTSTATUS MakeSocketIntoConnection( PAFD_FCB FCB );
-NTSTATUS WarmSocketForConnection( PAFD_FCB FCB );
-NTSTATUS NTAPI
-AfdStreamSocketConnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
-                       PIO_STACK_LOCATION IrpSp);
-NTSTATUS NTAPI
-AfdStreamSocketSuperConnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
-		                    PIO_STACK_LOCATION IrpSp);
-NTSTATUS NTAPI
-AfdGetConnectData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
-	          PIO_STACK_LOCATION IrpSp);
-NTSTATUS NTAPI
-AfdSetConnectData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
-                  PIO_STACK_LOCATION IrpSp);
-NTSTATUS NTAPI
-AfdSetConnectDataSize(PDEVICE_OBJECT DeviceObject, PIRP Irp,
-                      PIO_STACK_LOCATION IrpSp);
-NTSTATUS NTAPI
-AfdGetConnectOptions(PDEVICE_OBJECT DeviceObject, PIRP Irp,
-	             PIO_STACK_LOCATION IrpSp);
-NTSTATUS NTAPI
-AfdSetConnectOptions(PDEVICE_OBJECT DeviceObject, PIRP Irp,
-                     PIO_STACK_LOCATION IrpSp);
-NTSTATUS NTAPI
-AfdSetConnectOptionsSize(PDEVICE_OBJECT DeviceObject, PIRP Irp,
-                         PIO_STACK_LOCATION IrpSp);
 
 /* info.c */
 

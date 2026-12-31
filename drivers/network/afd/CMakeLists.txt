@@ -9,9 +9,9 @@ list(APPEND SOURCE
     afd/addresslist.c
     afd/bind.c
     afd/connect.c
+    afd/connectdata.c
     afd/context.c
     afd/disconnect.c
-    afd/disconnectdata.c
     afd/dispatch.c
     afd/endpoint.c
     afd/events.c

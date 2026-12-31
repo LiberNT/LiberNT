@@ -47,13 +47,6 @@ AfdFindCreatePacket(PFILE_FULL_EA_INFORMATION Attribute, PAFD_CREATE_PACKET *Fou
 }
 
 static VOID
-AfdFreeIfSet(PVOID Block, ULONG Tag)
-{
-    if (Block)
-        ExFreePoolWithTag(Block, Tag);
-}
-
-static VOID
 AfdFreeSocket(PAFD_FCB FCB)
 {
     if (FCB->EventSelect)
@@ -76,13 +69,9 @@ AfdFreeSocket(PAFD_FCB FCB)
     AfdFreeIfSet(FCB->ConnectReturnInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
     AfdFreeIfSet(FCB->ListenIrp.ConnectionCallInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
     AfdFreeIfSet(FCB->ListenIrp.ConnectionReturnInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
-    AfdFreeIfSet(FCB->ConnectData, TAG_AFD_CONNECT_DATA);
-    AfdFreeIfSet(FCB->ConnectOptions, TAG_AFD_CONNECT_OPTIONS);
-    AfdFreeIfSet(FCB->DisconnectData, TAG_AFD_DISCONNECT_DATA);
-    AfdFreeIfSet(FCB->DisconnectOptions, TAG_AFD_DISCONNECT_OPTIONS);
+    AfdFreeBytes(FCB);
     AfdFreeIfSet(FCB->LocalAddress, TAG_AFD_TRANSPORT_ADDRESS);
     AfdFreeIfSet(FCB->RemoteAddress, TAG_AFD_TRANSPORT_ADDRESS);
-    AfdFreeIfSet(FCB->OnConnectSendBuffer, TAG_AFD_SUPER_CONNECT_BUFFER);
     AfdFreeIfSet(FCB->TdiDeviceName.Buffer, TAG_AFD_TRANSPORT_ADDRESS);
     if (FCB->ReceiveWorkItem)
         IoFreeWorkItem(FCB->ReceiveWorkItem);
@@ -238,6 +227,7 @@ AfdRundownTransport(PAFD_FCB FCB)
             IoCancelIrp(Requests[Index]->InFlightRequest);
         }
     }
+    (void)AfdStopConnecting(FCB);
     AfdAnswerPolls(FCB);
 
     /* A listening address does not close as long as it has connections */

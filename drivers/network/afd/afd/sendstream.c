@@ -354,6 +354,36 @@ AfdStartAfterSend(PAFD_FCB FCB, ULONG Length)
     return Status;
 }
 
+/* The data that came with a connect, nothing was sent on the connection before. The caller keeps a reference to the socket */
+VOID
+AfdSendWithConnect(PAFD_FCB FCB, PIRP Irp)
+{
+    PAFD_OUTGOING Send = AfdSendOf(Irp);
+    const ULONG Length = Send->Length;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    ASSERT(!FCB->Send.BytesUsed && IsListEmpty(&FCB->PendingIrpList[FUNCTION_SEND]));
+
+    if (AfdStreamBroken(FCB))
+    {
+        Status = AfdBrokenStatus(FCB);
+    }
+    else if (Length)
+    {
+        AfdTakeSend(FCB, Send);
+        if (Send->Taken < Length)
+        {
+            (void)QueueUserModeIrp(FCB, Irp, FUNCTION_SEND);
+            AfdReportRoom(FCB);
+            (void)AfdStartAfterSend(FCB, FCB->Send.BytesUsed);
+            return;
+        }
+        AfdReportRoom(FCB);
+        Status = AfdStartAfterSend(FCB, Length);
+    }
+    AfdFinishSend(Irp, Status, NT_SUCCESS(Status) ? Length : 0);
+}
+
 NTSTATUS NTAPI
 AfdConnectedSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp, BOOLEAN Short)
 {

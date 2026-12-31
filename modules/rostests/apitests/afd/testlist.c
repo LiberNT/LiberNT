@@ -4,6 +4,8 @@
 extern void func_accepthandle(void);
 extern void func_AfdCreatePacket(void);
 extern void func_bind(void);
+extern void func_connect(void);
+extern void func_connectdata(void);
 extern void func_context(void);
 extern void func_poll(void);
 extern void func_send(void);
@@ -18,6 +20,8 @@ const struct test winetest_testlist[] =
     { "accepthandle", func_accepthandle },
     { "AfdCreatePacket", func_AfdCreatePacket },
     { "bind", func_bind },
+    { "connect", func_connect },
+    { "connectdata", func_connectdata },
     { "context", func_context },
     { "poll", func_poll },
     { "send", func_send },

@@ -216,7 +216,7 @@ TransportHandles(VOID)
         HOST_CHECK(Control(Socket, IOCTL_AFD_GET_TDI_HANDLES, &Which, sizeof(Which), &Handles, sizeof(Handles), &Information) ==
                    (Known ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER));
         HOST_CHECK(Information == (Known ? sizeof(Handles) : 0));
-        HOST_CHECK(Handles.TdiAddressHandle == (Known ? NULL : (HANDLE)0x55));
+        HOST_CHECK(Handles.TdiAddressHandle == (!Known ? (HANDLE)0x55 : Which & AFD_ADDRESS_HANDLE ? (HANDLE)&Socket->Transport : NULL));
         HOST_CHECK(Handles.TdiConnectionHandle == (!Known ? (HANDLE)0x55 : Which & AFD_CONNECTION_HANDLE ? (HANDLE)&Socket->Transport : NULL));
     }
     Which = AFD_ADDRESS_HANDLE;
@@ -230,7 +230,7 @@ TransportHandles(VOID)
     Handles32.TdiAddressHandle = Handles32.TdiConnectionHandle = 0x55;
     HOST_CHECK(Control(Socket, IOCTL_AFD_GET_TDI_HANDLES, &Which, sizeof(Which), &Handles32, sizeof(Handles32), &Information) ==
                STATUS_SUCCESS && Information == sizeof(Handles32));
-    HOST_CHECK(!Handles32.TdiAddressHandle && !Handles32.TdiConnectionHandle);
+    HOST_CHECK(Handles32.TdiAddressHandle == HandleToUlong(&Socket->Transport) && !Handles32.TdiConnectionHandle);
     HOST_CHECK(Control(Socket, IOCTL_AFD_GET_TDI_HANDLES, &Which, sizeof(Which), &Handles32, sizeof(Handles32) - 1, NULL) ==
                STATUS_BUFFER_TOO_SMALL);
     Caller32 = FALSE;
@@ -244,8 +244,6 @@ TransportHandles(VOID)
     HOST_CHECK(HandleAttributes & OBJ_KERNEL_HANDLE);
     Closed = HandlesClosed;
     Which = AFD_ADDRESS_HANDLE | AFD_CONNECTION_HANDLE;
-    ObReferenceObject(&Socket->Transport);
-    Socket->Fcb->AddressFile.Object = &Socket->Transport;
     HOST_CHECK(Control(Socket, IOCTL_AFD_GET_TDI_HANDLES, &Which, sizeof(Which), (PVOID)8, sizeof(Handles), &Information) ==
                STATUS_ACCESS_VIOLATION && Information == 0);
     HOST_CHECK(HandlesClosed == Closed + 2);
@@ -288,33 +286,6 @@ Accepting(VOID)
         CloseSocket(Socket);
         CloseSocket(Listener);
     }
-}
-
-/* Bytes that go with the end, and those the peer has sent with its own */
-static VOID
-DisconnectBytes(ULONG Set, ULONG SetSize, ULONG Get)
-{
-    PTEST_SOCKET Socket = ConnectedSocket(0);
-    ULONG_PTR Information = 5;
-    CHAR Data[16] = "";
-    ULONG Size = 8;
-
-    HOST_CHECK(Control(Socket, Get, NULL, 0, Data, sizeof(Data), &Information) == STATUS_INVALID_PARAMETER && Information == 0);
-    HOST_CHECK(Control(Socket, SetSize, &Size, 3, NULL, 0, NULL) == STATUS_BUFFER_TOO_SMALL);
-    HOST_CHECK(Control(Socket, Set, NULL, 0, NULL, 0, NULL) == STATUS_NO_MEMORY);
-    HOST_CHECK(Control(Socket, SetSize, NULL, 0, NULL, 0, NULL) == STATUS_NO_MEMORY);
-    HOST_CHECK(Control(Socket, SetSize, &Size, sizeof(Size), NULL, 0, NULL) == STATUS_SUCCESS);
-    HOST_CHECK(Control(Socket, Get, NULL, 0, Data, sizeof(Data), &Information) == STATUS_SUCCESS && Information == 0);
-    HOST_CHECK(Control(Socket, Set, "bye", 3, NULL, 0, NULL) == STATUS_SUCCESS);
-    HOST_CHECK(Control(Socket, Get, NULL, 0, Data, sizeof(Data), &Information) == STATUS_SUCCESS && Information == 0);
-    HOST_CHECK(Control(Socket, SetSize, &Size, sizeof(Size), NULL, 0, NULL) == STATUS_SUCCESS);
-
-    /* What the transport hands out with the end, as much as there is room for */
-    Socket->PeerBytes = "0123456789";
-    HOST_CHECK(Disconnect(Socket, AFD_DISCONNECT_SEND) == STATUS_SUCCESS);
-    HOST_CHECK(Control(Socket, Get, NULL, 0, Data, 4, &Information) == STATUS_SUCCESS && Information == 4 && !strcmp(Data, "0123"));
-    HOST_CHECK(Control(Socket, Get, NULL, 0, Data, 16, &Information) == STATUS_SUCCESS && Information == 8 && !strcmp(Data, "01234567"));
-    CloseSocket(Socket);
 }
 
 static VOID
@@ -433,8 +404,6 @@ TestDriver(VOID)
     LoopbackHint();
     TransportHandles();
     Accepting();
-    DisconnectBytes(IOCTL_AFD_SET_DISCONNECT_DATA, IOCTL_AFD_SET_DISCONNECT_DATA_SIZE, IOCTL_AFD_GET_DISCONNECT_DATA);
-    DisconnectBytes(IOCTL_AFD_SET_DISCONNECT_OPTIONS, IOCTL_AFD_SET_DISCONNECT_OPTIONS_SIZE, IOCTL_AFD_GET_DISCONNECT_OPTIONS);
     AddressChanges();
     Cancelling();
     FastPath();

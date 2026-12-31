@@ -36,13 +36,17 @@ ProbeForWrite(PVOID Target, SIZE_T Length, ULONG Alignment)
 }
 
 PIRP NTAPI
+__real_IoBuildDeviceIoControlRequest(ULONG Code, PDEVICE_OBJECT Device, PVOID Input, ULONG InputLength, PVOID Output, ULONG OutputLength,
+                                     BOOLEAN Internal, PKEVENT Event, PIO_STATUS_BLOCK Io);
+
+PIRP NTAPI
 __wrap_IoBuildDeviceIoControlRequest(ULONG Code, PDEVICE_OBJECT Device, PVOID Input, ULONG InputLength, PVOID Output, ULONG OutputLength,
                                      BOOLEAN Internal, PKEVENT Event, PIO_STATUS_BLOCK Io)
 {
     PIO_STACK_LOCATION Stack;
 
     if (Device != AnswerDevice)
-        return NULL;
+        return __real_IoBuildDeviceIoControlRequest(Code, Device, Input, InputLength, Output, OutputLength, Internal, Event, Io);
     if (Question)
         IoFreeIrp(Question);
     Question = IoAllocateIrp(1, FALSE);
@@ -469,7 +473,7 @@ Names(VOID)
     HOST_CHECK(SocketName(Socket, Output, sizeof(Output)) == STATUS_SUCCESS && Questions == 1);
     HOST_CHECK(!memcmp(Output, Address, AddressLength));
     RefusingFile = &Socket->Transport;
-    HOST_CHECK(SocketName(Socket, Output, sizeof(Output)) == STATUS_INVALID_CONNECTION && Questions == 1);
+    HOST_CHECK(SocketName(Socket, Output, sizeof(Output)) == STATUS_INVALID_CONNECTION && Questions == 2);
     Socket->Fcb->AddressFile.Object = &Other->Transport;
     HOST_CHECK(SocketName(Socket, Output, sizeof(Output)) == STATUS_SUCCESS && Questions == 2);
     RefusingFile = &Other->Transport;

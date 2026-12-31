@@ -8,6 +8,7 @@
 #pragma once
 
 #include "afd.h"
+#include <ws2ipdef.h>
 #include <hostrt.h>
 
 #define QUEUE_SIZE   0x40000
@@ -48,8 +49,12 @@ typedef struct _TEST_SOCKET
     USHORT SentPort;
     UCHAR SentControl[128];
 
-    /* Bytes that come back with a disconnect */
+    /* Bytes that come back with a connect or a disconnect */
     const CHAR *PeerBytes;
+
+    /* A connect that waits for its answer, what the driver gave with it, and what goes back */
+    PIRP Connecting;
+    PTDI_CONNECTION_INFORMATION Call, Return;
 
     /* Only for a connection that a listener has opened. It stays with the test when a socket accepts it */
     struct _TEST_SOCKET *Listener;
@@ -110,6 +115,14 @@ extern UCHAR OpenedName[64];
 extern ULONG OpenedLength, OpenedShare;
 extern LONG OpenAddresses;
 
+/* The socket that is connected over its own transport file, and what the transport answers to a connect. STATUS_PENDING: it waits */
+extern PTEST_SOCKET Joining;
+extern NTSTATUS ConnectStatus;
+
+/* The way to every address, and the source it gives */
+extern NTSTATUS RouteStatus;
+extern SOCKADDR_INET RouteSource;
+
 /* What the transport answers when a listener opens a connection, associates it, listens on it or asks for its address */
 extern NTSTATUS OpenStatus, AssociateStatus, ListenStatus, AddressStatus;
 extern ULONG AddressQuestions, OpenConnections;
@@ -162,6 +175,10 @@ ULONG MakeAddress(PTRANSPORT_ADDRESS Address, USHORT Type, USHORT Number, BOOLEA
 PTEST_SOCKET Connect(PTEST_SOCKET Listener, USHORT Number);
 VOID FailListen(PTEST_SOCKET Listener, NTSTATUS Status);
 
+/* The connection over which a socket tries to connect or has connected, NULL if there is none. The transport answers it */
+PTEST_SOCKET Attempt(PTEST_SOCKET Socket);
+VOID AnswerConnect(PTEST_SOCKET Connection, NTSTATUS Status);
+
 /* The driver has closed every connection */
 VOID ForgetConnections(VOID);
 
@@ -209,6 +226,9 @@ VOID ProbeSystem(const VOID *Address, SIZE_T Length);
 /* The parts of the test */
 VOID TestBinding(VOID);
 VOID TestContext(VOID);
+VOID TestConnecting(VOID);
+VOID TestConnectEx(VOID);
+VOID TestConnectBytes(VOID);
 VOID TestStream(VOID);
 VOID TestPolling(VOID);
 VOID TestEnding(VOID);

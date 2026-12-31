@@ -7,6 +7,13 @@
 
 #pragma once
 
+static inline VOID
+AfdFreeIfSet(PVOID Block, ULONG Tag)
+{
+    if (Block)
+        ExFreePoolWithTag(Block, Tag);
+}
+
 /* endpoint.c: these lock the socket themselves */
 NTSTATUS AfdCreateSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp);
 NTSTATUS AfdCleanupSocket(PIRP Irp, PIO_STACK_LOCATION IrpSp);
@@ -25,19 +32,26 @@ NTSTATUS AfdSetContext(PIRP Irp, PIO_STACK_LOCATION IrpSp);
 NTSTATUS AfdGetContext(PIRP Irp, PIO_STACK_LOCATION IrpSp);
 NTSTATUS AfdGetContextSize(PIRP Irp, PIO_STACK_LOCATION IrpSp);
 
+/* connect.c: only the request locks the socket itself */
+NTSTATUS AfdConnect(PIRP Irp, PIO_STACK_LOCATION IrpSp);
+NTSTATUS AfdSetPeer(PAFD_FCB FCB, PTRANSPORT_ADDRESS Address);
+VOID AfdForgetPeer(PAFD_FCB FCB);
+NTSTATUS AfdOpenConnection(PAFD_FCB FCB);
+NTSTATUS AfdStartStream(PAFD_FCB FCB);
+BOOLEAN AfdStopConnecting(PAFD_FCB FCB);
+
+/* connectdata.c: only the request locks the socket itself */
+NTSTATUS AfdConnectBytes(PIRP Irp, PIO_STACK_LOCATION IrpSp);
+VOID AfdOfferBytes(PAFD_FCB FCB, BOOLEAN AtEnd);
+VOID AfdTakeBytes(PAFD_FCB FCB, BOOLEAN AtEnd);
+VOID AfdFreeBytes(PAFD_FCB FCB);
+
 /* disconnect.c */
 NTSTATUS AfdDisconnect(PIRP Irp, PIO_STACK_LOCATION IrpSp);
 KDEFERRED_ROUTINE AfdDrainTimeout;
 VOID AfdAbortConnection(PAFD_FCB FCB, BOOLEAN TellPeer);
-VOID AfdRefuseData(PAFD_FCB FCB);
+VOID AfdResetPeer(PAFD_FCB FCB);
 VOID AfdCloseStream(PAFD_FCB FCB);
-
-/* disconnectdata.c: these lock the socket themselves */
-NTSTATUS AfdGetDisconnectBytes(PIRP Irp, PIO_STACK_LOCATION IrpSp, BOOLEAN Options);
-NTSTATUS AfdSetDisconnectBytes(PIRP Irp, PIO_STACK_LOCATION IrpSp, BOOLEAN Options);
-NTSTATUS AfdSetDisconnectBytesSize(PIRP Irp, PIO_STACK_LOCATION IrpSp, BOOLEAN Options);
-VOID AfdOfferDisconnectBytes(PAFD_FCB FCB);
-VOID AfdTakeDisconnectBytes(PAFD_FCB FCB);
 
 /* addresslist.c: these lock the socket themselves */
 VOID AfdStartAddressList(VOID);

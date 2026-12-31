@@ -6,6 +6,7 @@ list(APPEND SOURCE
     accepthandle.c
     AfdHelpers.c
     bind.c
+    connect.c
     gracefulclose.c
     udpdelivery.c
     poll.c

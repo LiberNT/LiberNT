@@ -68,7 +68,7 @@ AfdAwaitPeer(PAFD_FCB FCB)
     const ULONG Type = FCB->LocalAddress->Address[0].AddressType;
     NTSTATUS Status;
 
-    Status = WarmSocketForConnection(FCB);
+    Status = AfdOpenConnection(FCB);
     if (NT_SUCCESS(Status))
         Status = TdiBuildNullConnectionInfoInPlace(FCB->ListenIrp.ConnectionCallInfo, Type);
     if (NT_SUCCESS(Status))

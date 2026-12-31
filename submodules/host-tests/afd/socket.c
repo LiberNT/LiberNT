@@ -6,6 +6,8 @@
  */
 
 #include "socket.h"
+#define IPHLPAPI_DLL_LINKAGE
+#include <netioapi.h>
 
 DRIVER_INITIALIZE DriverEntry;
 
@@ -22,6 +24,9 @@ BOOLEAN MovePages;
 VOID (*OnProbe)(const VOID *Address, SIZE_T Length);
 PTEST_SOCKET Binding;
 NTSTATUS BindStatus, HandleStatus;
+PTEST_SOCKET Joining;
+NTSTATUS ConnectStatus = STATUS_PENDING, RouteStatus;
+SOCKADDR_INET RouteSource;
 UCHAR OpenedName[64];
 ULONG OpenedLength, OpenedShare;
 LONG OpenAddresses;
@@ -152,6 +157,11 @@ ZwCreateFile(PHANDLE Handle, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes, 
     PFILE_FULL_EA_INFORMATION Attribute = Ea;
 
     HOST_CHECK(Attributes->Attributes & OBJ_KERNEL_HANDLE);
+    if (Joining && !strcmp(Attribute->EaName, TdiConnectionContext))
+    {
+        *Handle = &Joining->Transport;
+        return STATUS_SUCCESS;
+    }
     if (!Binding && !strcmp(Attribute->EaName, TdiConnectionContext))
         return OpenConnection(Handle);
     if (!Binding)
@@ -184,7 +194,7 @@ ZwClose(HANDLE Handle)
         Connection = CONTAINING_RECORD(Entry, TEST_SOCKET, Link);
         if (Handle != &Connection->Transport)
             continue;
-        HOST_CHECK(!Connection->Closed && !Connection->Associated && !Connection->Listen);
+        HOST_CHECK(!Connection->Closed && !Connection->Associated && !Connection->Listen && !Connection->Connecting);
         HOST_CHECK(!Connection->Waiting && !Connection->Send && !Connection->Disconnecting);
         Connection->Closed = TRUE;
         OpenConnections--;
@@ -219,7 +229,7 @@ IoBuildDeviceIoControlRequest(ULONG Code, PDEVICE_OBJECT Device, PVOID Input, UL
 {
     PIRP Irp;
 
-    if (IsListEmpty(&Connections) || Device != TransportDevice || !Internal)
+    if ((IsListEmpty(&Connections) && !Joining) || Device != TransportDevice || !Internal)
         return NULL;
     Irp = IoAllocateIrp(1, FALSE);
     if (!Irp)
@@ -443,6 +453,21 @@ FinishDisconnect(PTEST_SOCKET Socket, NTSTATUS Status)
     CompleteTransport(Irp, Status, 0);
 }
 
+VOID
+AnswerConnect(PTEST_SOCKET Connection, NTSTATUS Status)
+{
+    PIRP Irp = Connection->Connecting;
+
+    Connection->Connecting = NULL;
+    Connection->Connected = NT_SUCCESS(Status);
+    if (Connection->PeerBytes)
+    {
+        Connection->Return->UserData = Connection->Return->Options = (PVOID)Connection->PeerBytes;
+        Connection->Return->UserDataLength = Connection->Return->OptionsLength = (LONG)strlen(Connection->PeerBytes);
+    }
+    CompleteTransport(Irp, Status, 0);
+}
+
 static VOID NTAPI
 CancelTransport(PDEVICE_OBJECT Device, PIRP Irp)
 {
@@ -456,6 +481,8 @@ CancelTransport(PDEVICE_OBJECT Device, PIRP Irp)
         Socket->Listen = NULL;
         CompleteTransport(Irp, STATUS_CANCELLED, 0);
     }
+    else if (Socket->Connecting == Irp)
+        AnswerConnect(Socket, STATUS_CANCELLED);
     else if (Socket->Send == Irp)
         FinishSend(Socket, STATUS_CANCELLED);
     else if (Socket->Disconnecting == Irp)
@@ -497,6 +524,8 @@ DisconnectTransport(PTEST_SOCKET Socket, PIRP Irp)
     if (Socket->DisconnectFlags == TDI_DISCONNECT_ABORT)
     {
         Socket->Aborted = TRUE;
+        if (Socket->Connecting)
+            AnswerConnect(Socket, STATUS_CONNECTION_RESET);
         if (Socket->Send)
             FinishSend(Socket, STATUS_CONNECTION_RESET);
         if (Socket->Waiting)
@@ -644,6 +673,49 @@ StartListen(PTEST_SOCKET Connection, PIRP Irp, PIO_STACK_LOCATION Stack)
     return Hold(&Connection->Listen, Irp);
 }
 
+static NTSTATUS
+StartConnect(PTEST_SOCKET Connection, PIRP Irp, PIO_STACK_LOCATION Stack)
+{
+    PTDI_REQUEST_KERNEL Request = (PTDI_REQUEST_KERNEL)&Stack->Parameters;
+
+    HOST_CHECK(Connection->Associated && !Connection->Connected && !Connection->Closed && !Connection->Aborted);
+    Connection->Call = Request->RequestConnectionInformation;
+    Connection->Return = Request->ReturnConnectionInformation;
+    Connection->Connecting = Irp;
+    if (ConnectStatus == STATUS_PENDING)
+    {
+        Connection->Connecting = NULL;
+        return Hold(&Connection->Connecting, Irp);
+    }
+    AnswerConnect(Connection, ConnectStatus);
+    return ConnectStatus;
+}
+
+PTEST_SOCKET
+Attempt(PTEST_SOCKET Socket)
+{
+    PTEST_SOCKET Connection, Found = NULL;
+    PLIST_ENTRY Entry;
+
+    for (Entry = Connections.Flink; Entry != &Connections; Entry = Entry->Flink)
+    {
+        Connection = CONTAINING_RECORD(Entry, TEST_SOCKET, Link);
+        if (Connection->Listener != Socket || (!Connection->Connecting && !Connection->Connected))
+            continue;
+        HOST_CHECK(!Found);
+        Found = Connection;
+    }
+    return Found;
+}
+
+NETIO_STATUS NETIOAPI_API_
+GetBestRoute2(NET_LUID *Luid, NET_IFINDEX Index, const SOCKADDR_INET *Source, const SOCKADDR_INET *Destination, ULONG Options,
+              PMIB_IPFORWARD_ROW2 Route, SOCKADDR_INET *Best)
+{
+    *Best = RouteSource;
+    return RouteStatus;
+}
+
 static PTEST_SOCKET
 ListeningConnection(PTEST_SOCKET Listener)
 {
@@ -699,7 +771,7 @@ ForgetConnections(VOID)
     while (!IsListEmpty(&Connections))
     {
         Connection = CONTAINING_RECORD(RemoveHeadList(&Connections), TEST_SOCKET, Link);
-        if (Connection->Listen || Connection->Waiting)
+        if (Connection->Listen || Connection->Waiting || Connection->Connecting)
             HostFail("the transport still works for a connection");
         free(Connection->Sent);
         free(Connection->Queue);
@@ -722,6 +794,8 @@ DispatchTransport(PDEVICE_OBJECT Device, PIRP Irp)
         return ConnectionRequest(Socket, Irp, Stack);
     if (Stack->MinorFunction == TDI_LISTEN)
         return StartListen(Socket, Irp, Stack);
+    if (Stack->MinorFunction == TDI_CONNECT)
+        return StartConnect(Socket, Irp, Stack);
     if (Stack->MinorFunction == TDI_DISCONNECT)
         return DisconnectTransport(Socket, Irp);
     if (Stack->MinorFunction == TDI_SEND)
@@ -1168,28 +1242,6 @@ NewSocket(ULONG Flags)
     return Socket;
 }
 
-/* As the driver makes one when its transport has connected it */
-PTEST_SOCKET
-ConnectedSocket(ULONG Window)
-{
-    PTEST_SOCKET Socket = NewSocket(0);
-    PAFD_FCB Fcb = Socket->Fcb;
-
-    if (Window)
-        Fcb->Recv.Size = Window;
-    Fcb->Connection.Object = &Socket->Transport;
-    ObReferenceObject(&Socket->Transport);
-    Fcb->RemoteAddress = TaBuildNullTransportAddress(TDI_ADDRESS_TYPE_IP);
-    HOST_CHECK(TdiBuildConnectionInfo(&Fcb->ConnectCallInfo, Fcb->RemoteAddress) == STATUS_SUCCESS);
-    HOST_CHECK(TdiBuildConnectionInfo(&Fcb->ConnectReturnInfo, Fcb->RemoteAddress) == STATUS_SUCCESS);
-    HOST_CHECK(SocketAcquireStateLock(Fcb));
-    HOST_CHECK(MakeSocketIntoConnection(Fcb) == STATUS_SUCCESS);
-    Fcb->PollState &= ~AFD_EVENT_CONNECT;
-    SocketStateUnlock(Fcb);
-    Socket->References = HostObjectReferences;
-    return Socket;
-}
-
 LONG
 Held(PTEST_SOCKET Socket)
 {
@@ -1221,6 +1273,36 @@ Bind(PTEST_SOCKET Socket, PTRANSPORT_ADDRESS Address, ULONG Length)
     HOST_CHECK(IoCallDriver(Afd, Irp) == STATUS_SUCCESS);
     Binding = NULL;
     IoFreeIrp(Irp);
+}
+
+/* Its connection has no file of its own, so everything the transport does for it is found in the socket */
+PTEST_SOCKET
+ConnectedSocket(ULONG Window)
+{
+    const NTSTATUS Answer = ConnectStatus;
+    PTEST_SOCKET Socket = NewSocket(0);
+    TA_IP_ADDRESS Address;
+    union
+    {
+        AFD_CONNECT_INFO Info;
+        UCHAR Space[64];
+    } Request = { 0 };
+    CALL Call;
+
+    SetAddress(&Address, 1000);
+    Bind(Socket, (PTRANSPORT_ADDRESS)&Address, sizeof(Address));
+    if (Window)
+        Socket->Fcb->Recv.Size = Window;
+    SetAddress((PTA_IP_ADDRESS)&Request.Info.RemoteAddress, 80);
+    Joining = Socket;
+    ConnectStatus = STATUS_SUCCESS;
+    SubmitBuffers(&Call, Socket, IOCTL_AFD_CONNECT, &Request, FIELD_OFFSET(AFD_CONNECT_INFO, RemoteAddress) + sizeof(Address), NULL, 0);
+    ConnectStatus = Answer;
+    Joining = NULL;
+    HOST_CHECK(Done(&Call) == STATUS_SUCCESS);
+    Socket->Fcb->PollState &= ~AFD_EVENT_CONNECT;
+    Socket->References = HostObjectReferences;
+    return Socket;
 }
 
 PTEST_SOCKET

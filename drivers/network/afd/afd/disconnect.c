@@ -87,7 +87,7 @@ AfdSendEnd(PAFD_FCB FCB)
     }
     else
     {
-        AfdOfferDisconnectBytes(FCB);
+        AfdOfferBytes(FCB, TRUE);
         Status = TdiDisconnect(&FCB->DisconnectIrp.InFlightRequest, FCB->Connection.Object, &FCB->DisconnectTimeout,
                                TDI_DISCONNECT_RELEASE, AfdEndSent, FCB, FCB->ConnectCallInfo, FCB->ConnectReturnInfo);
     }
@@ -99,12 +99,21 @@ AfdSendEnd(PAFD_FCB FCB)
 static VOID
 AfdSendAbort(PAFD_FCB FCB)
 {
+    PTDI_CONNECTION_INFORMATION Call = NULL, Return = NULL;
+
     ASSERT(!FCB->DisconnectIrp.InFlightRequest);
 
+    /* A connect that is under way has both blocks */
+    if (!FCB->ConnectIrp.InFlightRequest)
+    {
+        AfdOfferBytes(FCB, TRUE);
+        Call = FCB->ConnectCallInfo;
+        Return = FCB->ConnectReturnInfo;
+    }
+
     /* FIXME: without memory for the request the peer learns of it only when the socket is closed */
-    AfdOfferDisconnectBytes(FCB);
     (void)TdiDisconnect(&FCB->DisconnectIrp.InFlightRequest, FCB->Connection.Object, &FCB->DisconnectTimeout, TDI_DISCONNECT_ABORT,
-                        AfdAbortSent, FCB, FCB->ConnectCallInfo, FCB->ConnectReturnInfo);
+                        AfdAbortSent, FCB, Call, Return);
     AfdReleaseSocket(FCB);
 }
 
@@ -132,7 +141,7 @@ AfdEndSent(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
     else
     {
         if (NT_SUCCESS(Irp->IoStatus.Status))
-            AfdTakeDisconnectBytes(FCB);
+            AfdTakeBytes(FCB, TRUE);
         AfdFinishEnd(FCB, Irp->IoStatus.Status);
     }
     SocketStateUnlock(FCB);
@@ -202,9 +211,9 @@ AfdAbortConnection(PAFD_FCB FCB, BOOLEAN TellPeer)
     }
 }
 
-/* Data came for a connection that this side has given up, so its peer does not know that yet */
+/* For a connection that this side has given up already, or has not got yet */
 VOID
-AfdRefuseData(PAFD_FCB FCB)
+AfdResetPeer(PAFD_FCB FCB)
 {
     if (!FCB->DisconnectIrp.InFlightRequest)
         AfdSendAbort(FCB);
@@ -331,13 +340,8 @@ AfdShutDownDatagrams(PAFD_FCB FCB, ULONG Type)
         FCB->ReceiveShutdown = TRUE;
     if (Type & AFD_DISCONNECT_SEND)
         FCB->SendClosed = TRUE;
-    if ((Type & AFD_DISCONNECT_DATAGRAM) && FCB->RemoteAddress)
-    {
-        ExFreePoolWithTag(FCB->RemoteAddress, TAG_AFD_TRANSPORT_ADDRESS);
-        FCB->RemoteAddress = NULL;
-        FCB->ConnectedSourceAddress = FCB->ConnectedSourceScope = 0;
-        RtlZeroMemory(FCB->ConnectedSource6, sizeof(FCB->ConnectedSource6));
-    }
+    if (Type & AFD_DISCONNECT_DATAGRAM)
+        AfdForgetPeer(FCB);
 }
 
 NTSTATUS

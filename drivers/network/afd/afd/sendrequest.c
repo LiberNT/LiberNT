@@ -221,32 +221,48 @@ AfdLockSendBuffers(PIRP Irp, const AFD_SEND_PARAMETERS *Parameters, PAFD_OUTGOIN
     return Status;
 }
 
-NTSTATUS
-AfdCaptureSend(PIRP Irp, const AFD_SEND_PARAMETERS *Parameters, PAFD_OUTGOING *Send)
+static NTSTATUS
+AfdNewSend(PIRP Irp, PAFD_OUTGOING *Send)
 {
-    PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
-    AFD_WSABUF Written;
-    PMDL Last = NULL;
-    NTSTATUS Status;
-
     *Send = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(**Send), TAG_AFD_WSA_BUFFER);
     if (!*Send)
         return STATUS_INSUFFICIENT_RESOURCES;
     RtlZeroMemory(*Send, sizeof(**Send));
-    (*Send)->AfdFlags = Parameters->AfdFlags;
-    (*Send)->TdiFlags = Parameters->TdiFlags;
     Irp->Tail.Overlay.DriverContext[0] = *Send;
+    return STATUS_SUCCESS;
+}
+
+/* One buffer, which may be empty */
+NTSTATUS
+AfdCaptureBuffer(PIRP Irp, PVOID Data, ULONG Length, PAFD_OUTGOING *Send)
+{
+    const AFD_WSABUF Buffer = { Length, Data };
+    PMDL Last = NULL;
+    NTSTATUS Status = AfdNewSend(Irp, Send);
+
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = AfdLockSendBuffer(*Send, &Last, &Buffer, Irp->RequestorMode);
+    if (!NT_SUCCESS(Status))
+        AfdReleaseSend(Irp);
+    return Status;
+}
+
+NTSTATUS
+AfdCaptureSend(PIRP Irp, const AFD_SEND_PARAMETERS *Parameters, PAFD_OUTGOING *Send)
+{
+    PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
+    NTSTATUS Status;
 
     if (IrpSp->MajorFunction == IRP_MJ_WRITE)
-    {
-        Written.buf = Irp->UserBuffer;
-        Written.len = IrpSp->Parameters.Write.Length;
-        Status = AfdLockSendBuffer(*Send, &Last, &Written, Irp->RequestorMode);
-    }
-    else
-    {
-        Status = AfdLockSendBuffers(Irp, Parameters, *Send);
-    }
+        return AfdCaptureBuffer(Irp, Irp->UserBuffer, IrpSp->Parameters.Write.Length, Send);
+
+    Status = AfdNewSend(Irp, Send);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    (*Send)->AfdFlags = Parameters->AfdFlags;
+    (*Send)->TdiFlags = Parameters->TdiFlags;
+    Status = AfdLockSendBuffers(Irp, Parameters, *Send);
     if (!NT_SUCCESS(Status))
         AfdReleaseSend(Irp);
     return Status;

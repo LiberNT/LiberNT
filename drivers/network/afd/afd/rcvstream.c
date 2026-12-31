@@ -127,7 +127,7 @@ AfdTakeArrival(PAFD_FCB FCB, NTSTATUS Status, ULONG_PTR Length)
     if (AfdHasAborted(FCB))
     {
         if (NT_SUCCESS(Status) && Length)
-            AfdRefuseData(FCB);
+            AfdResetPeer(FCB);
         return;
     }
 

@@ -58,9 +58,8 @@ AfdControl(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
         case IOCTL_AFD_BIND:
             return AfdBindSocket(Irp, IrpSp);
         case IOCTL_AFD_CONNECT:
-            return AfdStreamSocketConnect(DeviceObject, Irp, IrpSp);
         case IOCTL_AFD_SUPER_CONNECT:
-            return AfdStreamSocketSuperConnect(DeviceObject, Irp, IrpSp);
+            return AfdConnect(Irp, IrpSp);
         case IOCTL_AFD_START_LISTEN:
             return AfdListenSocket(DeviceObject, Irp, IrpSp);
         case IOCTL_AFD_WAIT_FOR_LISTEN:
@@ -116,29 +115,18 @@ AfdControl(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
             return AfdSetLoopbackFastPath(Irp, IrpSp);
 
         case IOCTL_AFD_GET_CONNECT_DATA:
-            return AfdGetConnectData(DeviceObject, Irp, IrpSp);
         case IOCTL_AFD_SET_CONNECT_DATA:
-            return AfdSetConnectData(DeviceObject, Irp, IrpSp);
         case IOCTL_AFD_SET_CONNECT_DATA_SIZE:
-            return AfdSetConnectDataSize(DeviceObject, Irp, IrpSp);
         case IOCTL_AFD_GET_CONNECT_OPTIONS:
-            return AfdGetConnectOptions(DeviceObject, Irp, IrpSp);
         case IOCTL_AFD_SET_CONNECT_OPTIONS:
-            return AfdSetConnectOptions(DeviceObject, Irp, IrpSp);
         case IOCTL_AFD_SET_CONNECT_OPTIONS_SIZE:
-            return AfdSetConnectOptionsSize(DeviceObject, Irp, IrpSp);
         case IOCTL_AFD_GET_DISCONNECT_DATA:
-            return AfdGetDisconnectBytes(Irp, IrpSp, FALSE);
         case IOCTL_AFD_SET_DISCONNECT_DATA:
-            return AfdSetDisconnectBytes(Irp, IrpSp, FALSE);
         case IOCTL_AFD_SET_DISCONNECT_DATA_SIZE:
-            return AfdSetDisconnectBytesSize(Irp, IrpSp, FALSE);
         case IOCTL_AFD_GET_DISCONNECT_OPTIONS:
-            return AfdGetDisconnectBytes(Irp, IrpSp, TRUE);
         case IOCTL_AFD_SET_DISCONNECT_OPTIONS:
-            return AfdSetDisconnectBytes(Irp, IrpSp, TRUE);
         case IOCTL_AFD_SET_DISCONNECT_OPTIONS_SIZE:
-            return AfdSetDisconnectBytesSize(Irp, IrpSp, TRUE);
+            return AfdConnectBytes(Irp, IrpSp);
 
         /* TODO: the data of a connection that waits to be accepted, and socket groups */
         case IOCTL_AFD_GET_PENDING_CONNECT_DATA:

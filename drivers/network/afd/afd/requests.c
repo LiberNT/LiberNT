@@ -16,10 +16,11 @@ AfdIsControl(PIO_STACK_LOCATION IrpSp, ULONG Code)
     return IrpSp->MajorFunction == IRP_MJ_DEVICE_CONTROL && IrpSp->Parameters.DeviceIoControl.IoControlCode == Code;
 }
 
+/* A connect with data has them captured like a send, and becomes one when the transport has connected */
 static BOOLEAN
 AfdIsSend(PIO_STACK_LOCATION IrpSp)
 {
-    return IrpSp->MajorFunction == IRP_MJ_WRITE || AfdIsControl(IrpSp, IOCTL_AFD_SEND);
+    return IrpSp->MajorFunction == IRP_MJ_WRITE || AfdIsControl(IrpSp, IOCTL_AFD_SEND) || AfdIsControl(IrpSp, IOCTL_AFD_SUPER_CONNECT);
 }
 
 /* Only a receive with a place for the address has buffers behind those of the data */
@@ -79,8 +80,9 @@ AfdCancelWaiting(PAFD_FCB FCB, UINT Function)
     }
 }
 
-static BOOLEAN
-AfdRemoveWaiting(PAFD_FCB FCB, PIRP Irp)
+/* A request that is in no list any more was completed meanwhile and must not be touched. Those have no function */
+static UINT
+AfdWaitsFor(PAFD_FCB FCB, PIRP Irp)
 {
     PLIST_ENTRY List, Entry;
     UINT Function;
@@ -91,21 +93,32 @@ AfdRemoveWaiting(PAFD_FCB FCB, PIRP Irp)
         for (Entry = List->Flink; Entry != List; Entry = Entry->Flink)
         {
             if (CONTAINING_RECORD(Entry, IRP, Tail.Overlay.ListEntry) == Irp)
-            {
-                RemoveEntryList(Entry);
-                return TRUE;
-            }
+                return Function;
         }
     }
-    return FALSE;
+    return MAX_FUNCTIONS;
 }
 
-/* A request that is in no list any more was completed meanwhile and must not be touched */
+static VOID
+AfdCancelRequest(PAFD_FCB FCB, PIRP Irp, UINT Function)
+{
+    /* It ends with the answer of the transport */
+    if (Function == FUNCTION_CONNECT && AfdStopConnecting(FCB))
+        return;
+
+    RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
+    if (Function == FUNCTION_SEND)
+        AfdCancelSend(FCB, Irp);
+    else
+        AfdEndRequest(FCB, Irp, STATUS_CANCELLED);
+}
+
 VOID NTAPI
 AfdCancelHandler(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
     PFILE_OBJECT FileObject = IoGetCurrentIrpStackLocation(Irp)->FileObject;
     PAFD_FCB FCB = FileObject->FsContext;
+    UINT Function;
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
@@ -114,13 +127,9 @@ AfdCancelHandler(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 
     if (SocketAcquireStateLock(FCB))
     {
-        if (AfdRemoveWaiting(FCB, Irp))
-        {
-            if (AfdIsSend(IoGetCurrentIrpStackLocation(Irp)))
-                AfdCancelSend(FCB, Irp);
-            else
-                AfdEndRequest(FCB, Irp, STATUS_CANCELLED);
-        }
+        Function = AfdWaitsFor(FCB, Irp);
+        if (Function != MAX_FUNCTIONS)
+            AfdCancelRequest(FCB, Irp, Function);
         SocketStateUnlock(FCB);
     }
     ObDereferenceObject(FileObject);

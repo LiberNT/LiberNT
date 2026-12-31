@@ -7,6 +7,7 @@
 
 #include "afd.h"
 #include "accept.h"
+#include "endpoint.h"
 #include "receive.h"
 
 static BOOLEAN
@@ -32,31 +33,14 @@ AfdLockNewSocket(PAFD_FCB New)
 NTSTATUS
 AfdTakeConnection(PAFD_FCB New, PAFD_TDI_OBJECT_QELT Connection)
 {
-    PTRANSPORT_ADDRESS Peer = Connection->ConnInfo->RemoteAddress, Address;
-    PTDI_CONNECTION_INFORMATION Call = NULL, Return = NULL;
-    NTSTATUS Status;
+    NTSTATUS Status = AfdSetPeer(New, Connection->ConnInfo->RemoteAddress);
 
-    Address = TaCopyTransportAddress(Peer);
-    Status = Address ? TdiBuildConnectionInfo(&Call, Peer) : STATUS_NO_MEMORY;
-    if (NT_SUCCESS(Status))
-        Status = TdiBuildConnectionInfo(&Return, Peer);
     if (!NT_SUCCESS(Status))
-    {
-        if (Address)
-            ExFreePoolWithTag(Address, TAG_AFD_TRANSPORT_ADDRESS);
-        if (Call)
-            ExFreePoolWithTag(Call, TAG_AFD_TDI_CONNECTION_INFORMATION);
         return Status;
-    }
-
-    ASSERT(!New->RemoteAddress && !New->ConnectCallInfo && !New->ConnectReturnInfo);
-    New->RemoteAddress = Address;
-    New->ConnectCallInfo = Call;
-    New->ConnectReturnInfo = Return;
     New->Connection = Connection->Object;
     RemoveEntryList(&Connection->ListEntry);
     AfdFreeQueuedConnection(Connection, FALSE);
-    return MakeSocketIntoConnection(New);
+    return AfdStartStream(New);
 }
 
 static NTSTATUS

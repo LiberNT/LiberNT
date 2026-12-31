@@ -35,6 +35,7 @@ typedef struct _AFD_SEND_PARAMETERS
 /* sendrequest.c: from a send that was captured until it is finished, its packet leads to it */
 NTSTATUS AfdReadSendParameters(PIRP Irp, PIO_STACK_LOCATION IrpSp, PAFD_SEND_PARAMETERS Parameters);
 NTSTATUS AfdCaptureSend(PIRP Irp, const AFD_SEND_PARAMETERS *Parameters, PAFD_OUTGOING *Send);
+NTSTATUS AfdCaptureBuffer(PIRP Irp, PVOID Data, ULONG Length, PAFD_OUTGOING *Send);
 PAFD_OUTGOING AfdSendOf(PIRP Irp);
 VOID AfdCopySend(const AFD_OUTGOING *Send, ULONG Skip, PVOID Target, ULONG Length);
 BOOLEAN AfdGatherSend(PAFD_OUTGOING Send);
@@ -43,6 +44,7 @@ VOID AfdFinishSend(PIRP Irp, NTSTATUS Status, ULONG_PTR Information);
 
 /* sendstream.c: the packet was taken out of the list of those that wait */
 VOID AfdCancelSend(PAFD_FCB FCB, PIRP Irp);
+VOID AfdSendWithConnect(PAFD_FCB FCB, PIRP Irp);
 
 /* senddgram.c: unlocks the socket */
 NTSTATUS AfdSendToPeer(PAFD_FCB FCB, PIRP Irp, PIO_STACK_LOCATION IrpSp);
