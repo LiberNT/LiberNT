@@ -5,94 +5,98 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdint.h>
-#include "hostcheck.h"
+#ifndef DEVMGR_NATIVE_WINDOWS
+#include <hostatl.h>
+#endif
+#include "dll/win32/devmgr/precomp.h"
 
-unsigned int HostChecks, HostCheckFailures;
+#ifndef DEVMGR_NATIVE_WINDOWS
+#include <hostkernel32.h>
 
-#define _In_
-using VOID = void;
-using UINT = unsigned int;
-using LRESULT = intptr_t;
-using LPNMHDR = void *;
-using HTREEITEM = void *;
-using LPWSTR = wchar_t *;
-using ViewType = int;
-enum { FALSE, TRUE };
-struct POINT { int x, y; };
-#include "hit_test.inc"
-
-struct CNode
+extern "C"
 {
-    LPWSTR m_DeviceId;
-#include "node.inc"
-};
-
-struct CDeviceView
+extern const GUID GUID_NULL = {};
+VOID WINAPI InitializeCriticalSection(LPCRITICAL_SECTION) {}
+VOID WINAPI DeleteCriticalSection(LPCRITICAL_SECTION) {}
+BOOL WINAPI GetModuleHandleExW(DWORD, LPCWSTR, HMODULE *Module)
 {
-    void *m_hTreeView = this;
-    HTREEITEM Item = this;
-    CNode *Selected = nullptr;
-    UINT Flags = TVHT_ONITEMLABEL;
-    intptr_t Result = 1;
-    int Calls = 0;
-    const wchar_t *DeviceId = nullptr;
+    *Module = reinterpret_cast<HMODULE>(1);
+    return TRUE;
+}
+VOID WINAPI OutputDebugStringA(LPCSTR) {}
+uintptr_t __cdecl _beginthreadex(void *, unsigned, unsigned (__stdcall *)(void *), void *, unsigned, unsigned *)
+{
+    abort();
+}
+}
+#endif
 
-    CNode *GetSelectedNode() { return Selected; }
-    void GetCursorPos(POINT *Point) { *Point = {}; }
-    void ScreenToClient(void *, POINT *) {}
+static void *Selected;
+static UINT Flags = TVHT_ONITEMLABEL;
+static HTREEITEM Item;
 
-    HTREEITEM TreeView_HitTest(void *, TVHITTESTINFO *Hit)
+static LRESULT TreeMessage(HWND, UINT Message, WPARAM, LPARAM Param)
+{
+    switch (Message)
     {
-        Hit->flags = Flags;
-        Hit->hItem = Item;
-        return Item;
+        case TVM_HITTEST:
+        {
+            TVHITTESTINFO *Hit = reinterpret_cast<TVHITTESTINFO *>(Param);
+            Hit->flags = Flags;
+            Hit->hItem = Item;
+            return reinterpret_cast<LRESULT>(Item);
+        }
+        case TVM_GETNEXTITEM:
+            return reinterpret_cast<LRESULT>(Item);
+        case TVM_GETITEMW:
+            reinterpret_cast<TVITEMW *>(Param)->lParam = reinterpret_cast<LPARAM>(Selected);
+            return TRUE;
+        default:
+            return 0;
     }
+}
 
-    intptr_t DevicePropertiesExW(void *Parent, const wchar_t *, const wchar_t *Id, UINT, int)
-    {
-        HOST_CHECK(Parent == m_hTreeView);
-        ++Calls;
-        DeviceId = Id;
-        return Result;
-    }
-
-#include "view.inc"
-};
-
-#include "double_click.inc"
+#define SendMessageW TreeMessage
+#define ScreenToClient(Window, Point) TRUE
+#include "view.h"
+#undef ScreenToClient
+#undef SendMessageW
 
 int main()
 {
-    wchar_t Id[] = L"ROOT\\TEST\\0000";
-    CNode Device = { Id }, Category = { nullptr };
-    CDeviceView View;
-    View.Selected = &Device;
+    WCHAR Id[] = L"ROOT\\TEST\\0000";
+    TestNode Device(Id), Category(nullptr);
+    CDeviceView View(nullptr);
+    Item = reinterpret_cast<HTREEITEM>(&Device);
+    Result = 1;
+    Selected = &Device;
     HOST_CHECK(View.OnDoubleClick(nullptr) != 0);
-    HOST_CHECK(View.Calls == 1 && View.DeviceId == Id);
+    HOST_CHECK(Calls == 1 && DeviceId == Id);
 
-    View.Flags = TVHT_ONITEMICON;
-    View.Result = 0;
+    Flags = TVHT_ONITEMICON;
+    Result = 0;
     HOST_CHECK(View.OnDoubleClick(nullptr) != 0);
-    HOST_CHECK(View.Calls == 2);
+    HOST_CHECK(Calls == 2);
 
-    View.Result = -1;
+    Result = -1;
     HOST_CHECK(View.OnDoubleClick(nullptr) != 0);
-    HOST_CHECK(View.Calls == 3);
+    HOST_CHECK(Calls == 3);
 
-    View.Flags = TVHT_ONITEMLABEL;
-    View.Selected = &Category;
+    Flags = TVHT_ONITEMLABEL;
+    Selected = &Category;
     HOST_CHECK(View.OnDoubleClick(nullptr) == 0);
-    View.Selected = nullptr;
+    Selected = nullptr;
     HOST_CHECK(View.OnDoubleClick(nullptr) == 0);
-    View.Selected = &Device;
-    View.Flags = TVHT_ONITEMBUTTON;
+    Selected = &Device;
+    Flags = TVHT_ONITEMBUTTON;
     HOST_CHECK(View.OnDoubleClick(nullptr) == 0);
-    View.Flags = TVHT_ONITEMRIGHT;
+    Flags = TVHT_ONITEMRIGHT;
     HOST_CHECK(View.OnDoubleClick(nullptr) == 0);
-    View.Item = nullptr;
-    View.Flags = TVHT_NOWHERE;
+    Item = nullptr;
+    Flags = TVHT_NOWHERE;
     HOST_CHECK(View.OnDoubleClick(nullptr) == 0);
-    HOST_CHECK(View.Calls == 3);
+    HOST_CHECK(Calls == 3);
+    Selected = nullptr;
+    DeviceId = nullptr;
     return HOST_CHECK_DONE();
 }

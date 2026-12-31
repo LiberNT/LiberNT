@@ -245,6 +245,7 @@ E1000IgcStartQueues(
         RxDesc->Length = 0;
         RxDesc->Vlan = 0;
     }
+    RxQueue->CleanedCount = 0;
     NdisReleaseSpinLock(&RxQueue->Lock);
     KeMemoryBarrier();
 

@@ -765,6 +765,10 @@ HRESULT WINAPI CoGetObject(LPCWSTR pszName, BIND_OPTS *pBindOptions,
                 hr = IMoniker_BindToObject(pmk, pbc, NULL, riid, ppv);
                 IMoniker_Release(pmk);
             }
+#ifdef __LIBERNT__
+            else if (pmk)
+                IMoniker_Release(pmk);
+#endif
         }
 
         IBindCtx_Release(pbc);

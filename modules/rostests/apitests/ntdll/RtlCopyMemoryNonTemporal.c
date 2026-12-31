@@ -47,20 +47,14 @@ START_TEST(RtlCopyMemoryNonTemporal)
         return;
     }
 
-    if (!pRtlCopyMemoryNonTemporal)
-    {
-        skip("RtlCopyMemoryNonTemporal is not exported\n");
-        return;
-    }
-    CheckCopies(pRtlCopyMemoryNonTemporal, "RtlCopyMemoryNonTemporal");
+    ok(pRtlCopyMemoryNonTemporal != NULL, "RtlCopyMemoryNonTemporal is missing from 64-bit ntdll\n");
+    if (pRtlCopyMemoryNonTemporal)
+        CheckCopies(pRtlCopyMemoryNonTemporal, "RtlCopyMemoryNonTemporal");
 
     KernelBase = GetModuleHandleW(L"kernelbase.dll");
     pCopyMemoryNonTemporal = KernelBase ? (FN_CopyMemoryNonTemporal)GetProcAddress(KernelBase, "CopyMemoryNonTemporal")
                                         : NULL;
-    if (!pCopyMemoryNonTemporal)
-    {
-        skip("CopyMemoryNonTemporal is not exported by kernelbase\n");
-        return;
-    }
-    CheckCopies(pCopyMemoryNonTemporal, "CopyMemoryNonTemporal");
+    ok(pCopyMemoryNonTemporal != NULL, "CopyMemoryNonTemporal is missing from 64-bit kernelbase\n");
+    if (pCopyMemoryNonTemporal)
+        CheckCopies(pCopyMemoryNonTemporal, "CopyMemoryNonTemporal");
 }

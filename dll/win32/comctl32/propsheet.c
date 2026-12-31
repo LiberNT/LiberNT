@@ -111,6 +111,10 @@ typedef struct tagPropPageInfo
   LPCWSTR pszText;
   BOOL hasHelp;
   BOOL hasIcon;
+#ifdef __LIBERNT__
+  BOOL hasFont;
+  SIZE size;
+#endif
 } PropPageInfo;
 
 typedef struct tagPropSheetInfo
@@ -135,6 +139,9 @@ typedef struct tagPropSheetInfo
   int height;
   HIMAGELIST hImageList;
   BOOL ended;
+#ifdef __LIBERNT__
+  BOOL applied;
+#endif
   INT result;
 } PropSheetInfo;
 
@@ -158,7 +165,9 @@ static const WCHAR PropSheetInfoStr[] = L"PropertySheetInfo";
 
 /* Wizard metrics specified in DLUs */
 #define WIZARD_PADDING 7
+#ifndef __LIBERNT__
 #define WIZARD_HEADER_HEIGHT 36
+#endif
                          	
 /******************************************************************************
  * Prototypes
@@ -628,6 +637,38 @@ static VOID PROPSHEET_UnImplementedFlags(DWORD dwFlags)
 }
 #undef add_flag
 
+#ifdef __LIBERNT__
+static void PROPSHEET_GetPageInsets(const PropSheetInfo * psInfo, HWND hwndDlg,
+                                    HPROPSHEETPAGE hpsp, RECT *insets)
+{
+    BOOL header = (psInfo->ppshheader.dwFlags & (PSH_WIZARD97_NEW | PSH_WIZARD97_OLD)) &&
+                  (psInfo->ppshheader.dwFlags & PSH_HEADER) &&
+                  !(HPSP_get_flags(hpsp) & PSP_HIDEHEADER);
+
+    SetRectEmpty(insets);
+    if (!(psInfo->ppshheader.dwFlags & INTRNL_ANY_WIZARD))
+        return;
+
+    if (header || (psInfo->ppshheader.dwFlags & PSH_WIZARD))
+    {
+        SetRect(insets, WIZARD_PADDING, WIZARD_PADDING, WIZARD_PADDING, WIZARD_PADDING);
+        MapDialogRect(hwndDlg, insets);
+    }
+
+    if (header)
+    {
+        HWND hwndChild = GetDlgItem(hwndDlg, IDC_SUNKEN_LINEHEADER);
+        RECT r;
+
+        if (hwndChild && GetClientRect(hwndChild, &r))
+        {
+            MapWindowPoints(hwndChild, hwndDlg, (LPPOINT) &r, 2);
+            insets->top += r.bottom + 1;
+        }
+    }
+}
+#endif
+
 /******************************************************************************
  *            PROPSHEET_GetPageRect
  *
@@ -636,6 +677,17 @@ static VOID PROPSHEET_UnImplementedFlags(DWORD dwFlags)
 static void PROPSHEET_GetPageRect(const PropSheetInfo * psInfo, HWND hwndDlg,
                                   RECT *rc, HPROPSHEETPAGE hpsp)
 {
+#ifdef __LIBERNT__
+    if (psInfo->ppshheader.dwFlags & INTRNL_ANY_WIZARD) {
+        RECT insets;
+
+        PROPSHEET_GetPageInsets(psInfo, hwndDlg, hpsp, &insets);
+        rc->left = insets.left;
+        rc->top = insets.top;
+        rc->right = psInfo->width - insets.right;
+        rc->bottom = psInfo->height - insets.bottom;
+    } else {
+#else
     if (psInfo->ppshheader.dwFlags & INTRNL_ANY_WIZARD) {     
         HWND hwndChild;
         RECT r;
@@ -665,6 +717,7 @@ static void PROPSHEET_GetPageRect(const PropSheetInfo * psInfo, HWND hwndDlg,
             rc->top += r.bottom + 1;
         }
     } else {
+#endif
         HWND hwndTabCtrl = GetDlgItem(hwndDlg, IDC_TABCONTROL);
         GetClientRect(hwndTabCtrl, rc);
         SendMessageW(hwndTabCtrl, TCM_ADJUSTRECT, FALSE, (LPARAM)rc);
@@ -708,6 +761,9 @@ static void PROPSHEET_CollectSheetInfoCommon(PropSheetInfo * psInfo, DWORD dwFla
   if (psInfo->active_page < 0 || psInfo->active_page >= psInfo->nPages)
      psInfo->active_page = 0;
 
+#ifdef __LIBERNT__
+  psInfo->applied = FALSE;
+#endif
   psInfo->result = 0;
   psInfo->hImageList = 0;
   psInfo->activeValid = FALSE;
@@ -794,6 +850,61 @@ static void PROPSHEET_CollectSheetInfoW(LPCPROPSHEETHEADERW lppsh,
   PROPSHEET_CollectSheetInfoCommon(psInfo, dwFlags);
 }
 
+#ifdef __LIBERNT__
+static void PROPSHEET_GetTemplateSize(BOOL extended, const WORD *font,
+                                      int width, int height, SIZE *size)
+{
+  DWORD units = GetDialogBaseUnits();
+  LONG xBaseUnit = LOWORD(units);
+  LONG yBaseUnit = HIWORD(units);
+  HDC hdc = GetDC(0);
+  HFONT hFont = NULL;
+
+  if (font[0] == 0x7fff)
+  {
+    NONCLIENTMETRICSW metrics;
+
+    metrics.cbSize = sizeof(metrics);
+    if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0))
+      hFont = CreateFontIndirectW(&metrics.lfMessageFont);
+  }
+  else
+  {
+    WORD weight = FW_DONTCARE;
+    BYTE italic = FALSE;
+    const WCHAR *face = (const WCHAR *)&font[1];
+
+    if (extended)
+    {
+      weight = font[1];
+      italic = LOBYTE(font[2]);
+      face = (const WCHAR *)&font[3];
+    }
+    hFont = CreateFontW(-MulDiv(font[0], GetDeviceCaps(hdc, LOGPIXELSY), 72), 0, 0, 0, weight, italic,
+                        FALSE, FALSE, DEFAULT_CHARSET, 0, 0, PROOF_QUALITY, FF_DONTCARE, face);
+  }
+
+  if (hFont)
+  {
+    HFONT hOldFont = SelectObject(hdc, hFont);
+    LONG charHeight;
+    LONG charWidth = GdiGetCharDimensions(hdc, NULL, &charHeight);
+
+    if (charWidth)
+    {
+      xBaseUnit = charWidth;
+      yBaseUnit = charHeight;
+    }
+    SelectObject(hdc, hOldFont);
+    DeleteObject(hFont);
+  }
+  ReleaseDC(0, hdc);
+
+  size->cx = MulDiv(width, xBaseUnit, 4);
+  size->cy = MulDiv(height, yBaseUnit, 8);
+}
+#endif
+
 /******************************************************************************
  *            PROPSHEET_CollectPageInfo
  *
@@ -807,6 +918,10 @@ static BOOL PROPSHEET_CollectPageInfo(HPROPSHEETPAGE hpsp,
   const DLGTEMPLATE* pTemplate;
   const WORD*  p;
   DWORD dwFlags;
+#ifdef __LIBERNT__
+  DWORD style;
+  BOOL extended;
+#endif
   int width, height;
 
   if (!hpsp)
@@ -841,7 +956,17 @@ static BOOL PROPSHEET_CollectPageInfo(HPROPSHEETPAGE hpsp,
 
   p = (const WORD *)pTemplate;
 
+#ifdef __LIBERNT__
+  extended = ((const MyDLGTEMPLATEEX*)pTemplate)->signature == 0xFFFF;
+  if (extended)
+    style = ((const MyDLGTEMPLATEEX*)pTemplate)->style;
+  else
+    style = pTemplate->style;
+
+  if (extended)
+#else
   if (((const MyDLGTEMPLATEEX*)pTemplate)->signature == 0xFFFF)
+#endif
   {
     /* DLGTEMPLATEEX (not defined in any std. header file) */
 
@@ -868,6 +993,7 @@ static BOOL PROPSHEET_CollectPageInfo(HPROPSHEETPAGE hpsp,
   if (HPSP_get_flags(hpsp) & (PSP_USEHEADERTITLE | PSP_USEHEADERSUBTITLE))
     psInfo->ppshheader.dwFlags |= PSH_HEADER;
 
+#ifndef __LIBERNT__
   /* Special calculation for interior wizard pages so the largest page is
    * calculated correctly. We need to add all the padding and space occupied
    * by the header so the width and height sums up to the whole wizard client
@@ -894,6 +1020,7 @@ static BOOL PROPSHEET_CollectPageInfo(HPROPSHEETPAGE hpsp,
       if (height > psInfo->height)
         psInfo->height = height;
   }
+#endif
 
   /* menu */
   switch ((WORD)*p)
@@ -926,6 +1053,20 @@ static BOOL PROPSHEET_CollectPageInfo(HPROPSHEETPAGE hpsp,
   /* Extract the caption */
   psInfo->proppage[index].pszText = p;
   TRACE("Tab %d %s\n",index,debugstr_w( p ));
+
+#ifdef __LIBERNT__
+  psInfo->proppage[index].hasFont = (style & DS_SETFONT) != 0;
+  if (psInfo->proppage[index].hasFont)
+  {
+    PROPSHEET_GetTemplateSize(extended, p + lstrlenW(p) + 1, width, height,
+                              &psInfo->proppage[index].size);
+  }
+  else
+  {
+    psInfo->proppage[index].size.cx = width;
+    psInfo->proppage[index].size.cy = height;
+  }
+#endif
 
   if (dwFlags & PSP_USETITLE)
       psInfo->proppage[index].pszText = HPSP_get_title(hpsp, p);
@@ -1049,6 +1190,30 @@ static INT_PTR PROPSHEET_CreateDialog(PropSheetInfo* psInfo)
   return ret;
 }
 
+#ifdef __LIBERNT__
+static BOOL PROPSHEET_UpdatePageArea(HWND hwndDlg, PropSheetInfo* psInfo)
+{
+  int i;
+
+  psInfo->width = 0;
+  psInfo->height = 0;
+  for (i = 0; i < psInfo->nPages; i++)
+  {
+    RECT insets, page;
+
+    if (!psInfo->proppage[i].hpage)
+      continue;
+    SetRect(&page, 0, 0, psInfo->proppage[i].size.cx, psInfo->proppage[i].size.cy);
+    if (!psInfo->proppage[i].hasFont)
+      MapDialogRect(hwndDlg, &page);
+    PROPSHEET_GetPageInsets(psInfo, hwndDlg, psInfo->proppage[i].hpage, &insets);
+    psInfo->width = max(psInfo->width, page.right + insets.left + insets.right);
+    psInfo->height = max(psInfo->height, page.bottom + insets.top + insets.bottom);
+  }
+  return psInfo->width && psInfo->height;
+}
+#endif
+
 /******************************************************************************
  *            PROPSHEET_SizeMismatch
  *
@@ -1070,7 +1235,9 @@ static BOOL PROPSHEET_SizeMismatch(HWND hwndDlg, const PropSheetInfo* psInfo)
    * Biggest page size.
    */
   SetRect(&rcPage, 0, 0, psInfo->width, psInfo->height);
+#ifndef __LIBERNT__
   MapDialogRect(hwndDlg, &rcPage);
+#endif
   TRACE("biggest page %s\n", wine_dbgstr_rect(&rcPage));
 
   if ( (rcPage.right - rcPage.left) != (rcOrigTab.right - rcOrigTab.left) )
@@ -1093,7 +1260,9 @@ static BOOL PROPSHEET_AdjustSize(HWND hwndDlg, PropSheetInfo* psInfo, const POIN
   RECT rc,tabRect;
   int buttonHeight;
   PADDING_INFO padding = PROPSHEET_GetPaddingInfo(hwndDlg);
+#ifndef __LIBERNT__
   RECT units;
+#endif
   LONG style;
 
   /* Get the height of buttons */
@@ -1104,12 +1273,14 @@ static BOOL PROPSHEET_AdjustSize(HWND hwndDlg, PropSheetInfo* psInfo, const POIN
    * Biggest page size.
    */
   SetRect(&rc, 0, 0, psInfo->width, psInfo->height);
+#ifndef __LIBERNT__
   MapDialogRect(hwndDlg, &rc);
 
   /* retrieve the dialog units */
   units.left = units.right = 4;
   units.top = units.bottom = 8;
   MapDialogRect(hwndDlg, &units);
+#endif
 
   /*
    * Resize the tab control.
@@ -1121,13 +1292,21 @@ static BOOL PROPSHEET_AdjustSize(HWND hwndDlg, PropSheetInfo* psInfo, const POIN
   if ((rc.bottom - rc.top) < (tabRect.bottom - tabRect.top))
   {
       rc.bottom = rc.top + tabRect.bottom - tabRect.top;
+#ifdef __LIBERNT__
+      psInfo->height = rc.bottom - rc.top;
+#else
       psInfo->height = MulDiv((rc.bottom - rc.top),8,units.top);
+#endif
   }
 
   if ((rc.right - rc.left) < (tabRect.right - tabRect.left))
   {
       rc.right = rc.left + tabRect.right - tabRect.left;
+#ifdef __LIBERNT__
+      psInfo->width  = rc.right - rc.left;
+#else
       psInfo->width  = MulDiv((rc.right - rc.left),4,units.left);
+#endif
   }
 
   SendMessageW(hwndTabCtrl, TCM_ADJUSTRECT, TRUE, (LPARAM)&rc);
@@ -1177,7 +1356,9 @@ static BOOL PROPSHEET_AdjustSizeWizard(HWND hwndDlg, const PropSheetInfo* psInfo
 
   /* Biggest page size */
   SetRect(&rc, 0, 0, psInfo->width, psInfo->height);
+#ifndef __LIBERNT__
   MapDialogRect(hwndDlg, &rc);
+#endif
 
   TRACE("Biggest page %s\n", wine_dbgstr_rect(&rc));
 
@@ -1954,10 +2135,22 @@ static BOOL PROPSHEET_Apply(HWND hwndDlg, LPARAM lParam)
     }
   }
 
+#ifdef __LIBERNT__
+  psInfo->applied = TRUE;
+  if (!psInfo->result)
+      psInfo->result = IDOK;
+  if (lParam || psInfo->result == ID_PSRESTARTWINDOWS || psInfo->result == ID_PSREBOOTSYSTEM)
+  {
+      psInfo->activeValid = FALSE;
+      if (!psInfo->isModeless)
+          psInfo->ended = TRUE;
+  }
+#else
   if(lParam)
   {
      psInfo->activeValid = FALSE;
   }
+#endif
   else if(psInfo->active_page >= 0)
   {
      psn.hdr.code = PSN_SETACTIVE;
@@ -2004,6 +2197,10 @@ static void PROPSHEET_Cancel(HWND hwndDlg, LPARAM lParam)
        SendMessageW(hwndPage, WM_NOTIFY, 0, (LPARAM) &psn);
   }
 
+#ifdef __LIBERNT__
+  if (!psInfo->applied)
+      psInfo->result = 0;
+#endif
   if (psInfo->isModeless)
   {
      /* makes PSM_GETCURRENTPAGEHWND return NULL */
@@ -2890,41 +3087,12 @@ static LRESULT PROPSHEET_IndexToId(HWND hwndDlg, int iPageIndex)
 static LRESULT PROPSHEET_GetResult(HWND hwndDlg)
 {
     PropSheetInfo * psInfo = GetPropW(hwndDlg, PropSheetInfoStr);
+#ifdef __LIBERNT__
+    if (!psInfo || (psInfo->activeValid && !psInfo->ended))
+        return -1;
+#endif
     return psInfo->result;
 }
-
-#ifdef __LIBERNT__
-static BOOL PROPSHEET_GetPageTemplateSize(HPROPSHEETPAGE hpsp, const PropSheetInfo *psInfo, int *width, int *height)
-{
-  const DLGTEMPLATE *pTemplate = HPSP_load_template(hpsp, NULL);
-  DWORD dwFlags = HPSP_get_flags(hpsp);
-  const WORD *p;
-
-  if (!pTemplate)
-    return FALSE;
-  p = (const WORD *)pTemplate;
-  if (((const MyDLGTEMPLATEEX*)pTemplate)->signature == 0xFFFF)
-    p += 8;
-  else
-    p += 4;
-  p += 3;
-  *width = (WORD)p[0];
-  *height = (WORD)p[1];
-  if ((psInfo->ppshheader.dwFlags & (PSH_WIZARD97_OLD | PSH_WIZARD97_NEW)) &&
-      (psInfo->ppshheader.dwFlags & PSH_HEADER) &&
-      !(dwFlags & PSP_HIDEHEADER))
-  {
-    *height += 2 * WIZARD_PADDING + WIZARD_HEADER_HEIGHT;
-    *width += 2 * WIZARD_PADDING;
-  }
-  if (psInfo->ppshheader.dwFlags & PSH_WIZARD)
-  {
-    *height += 2 * WIZARD_PADDING;
-    *width += 2 * WIZARD_PADDING;
-  }
-  return TRUE;
-}
-#endif
 
 /******************************************************************************
  *            PROPSHEET_RecalcPageSizes
@@ -2933,22 +3101,11 @@ static BOOL PROPSHEET_RecalcPageSizes(HWND hwndDlg)
 {
 #ifdef __LIBERNT__
     PropSheetInfo *psInfo = GetPropW(hwndDlg, PropSheetInfoStr);
-    int i, width, height, maxWidth = 0, maxHeight = 0;
 
     if (!psInfo)
         return FALSE;
-    for (i = 0; i < psInfo->nPages; i++)
-    {
-        if (!psInfo->proppage[i].hpage ||
-            !PROPSHEET_GetPageTemplateSize(psInfo->proppage[i].hpage, psInfo, &width, &height))
-            continue;
-        maxWidth = max(maxWidth, width);
-        maxHeight = max(maxHeight, height);
-    }
-    if (!maxWidth || !maxHeight)
+    if (!PROPSHEET_UpdatePageArea(hwndDlg, psInfo))
         return FALSE;
-    psInfo->width = maxWidth;
-    psInfo->height = maxHeight;
     if (psInfo->ppshheader.dwFlags & INTRNL_ANY_WIZARD)
     {
         PROPSHEET_AdjustSizeWizard(hwndDlg, psInfo, NULL);
@@ -3457,6 +3614,9 @@ static BOOL PROPSHEET_DoCommand(HWND hwnd, WORD wID)
 	    if (PROPSHEET_Apply(hwnd, wID == IDOK ? 1: 0) == FALSE)
 		break;
 
+#ifdef __LIBERNT__
+	    if (wID == IDC_APPLY_BUTTON)
+#else
 	    if (wID == IDOK)
 		{
                     PropSheetInfo* psInfo = GetPropW(hwnd, PropSheetInfoStr);
@@ -3473,6 +3633,7 @@ static BOOL PROPSHEET_DoCommand(HWND hwnd, WORD wID)
                         psInfo->ended = TRUE;
 		}
 	    else
+#endif
 		EnableWindow(hwndApplyBtn, FALSE);
 
 	    break;
@@ -3707,6 +3868,10 @@ PROPSHEET_DialogProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
        */
       psInfo->hwnd = hwnd;
       SetWindowLongPtrW(hwnd, DWLP_USER, (DWORD_PTR)psInfo);
+
+#ifdef __LIBERNT__
+      PROPSHEET_UpdatePageArea(hwnd, psInfo);
+#endif
 
       if (psInfo->ppshheader.dwFlags & INTRNL_ANY_WIZARD)
       {

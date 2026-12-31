@@ -35,38 +35,18 @@ static int CountHints(const char *Path, int Print)
     return Count;
 }
 
-static int Wired(FILE *Wiring, const char *Name)
-{
-    char Key[32];
-    int Present;
-
-    rewind(Wiring);
-    while (fscanf(Wiring, "%31s %d", Key, &Present) == 2)
-        if (!strcmp(Key, Name))
-            return Present;
-    return 0;
-}
-
-/* argv: wiring file, the probe's assembly without and with the pool alignment options */
+/* argv: the probe's assembly without the pool alignment options, as a kernel module and as a UEFI application */
 int main(int argc, char **argv)
 {
-    FILE *Wiring;
-    int Plain, Pool;
+    int Plain, Kernel, Efi;
 
     if (argc != 4)
         return 2;
-    Wiring = fopen(argv[1], "r");
-    HOST_CHECK_MSG(Wiring != NULL, "cannot open %s", argv[1]);
-    if (!Wiring)
-        return HOST_CHECK_DONE();
-    HOST_CHECK_MSG(Wired(Wiring, "Function"), "sdk/cmake/CMakeMacros.cmake has no add_pool_alignment_options");
-    HOST_CHECK_MSG(Wired(Wiring, "Kernel"), "set_module_type does not give kernel-mode modules the pool alignment options");
-    HOST_CHECK_MSG(Wired(Wiring, "Efi"), "bootloader_efi_application does not give UEFI applications the pool alignment options");
-    fclose(Wiring);
-
-    Plain = CountHints(argv[2], 0);
-    Pool = CountHints(argv[3], 1);
+    Plain = CountHints(argv[1], 0);
+    Kernel = CountHints(argv[2], 1);
+    Efi = CountHints(argv[3], 1);
     HOST_CHECK_MSG(Plain > 0, "the probe compiles to no hinted NEON access without the pool alignment options; it reproduces nothing");
-    HOST_CHECK_MSG(Pool == 0, "the pool alignment options still emit %d hinted NEON accesses", Pool);
+    HOST_CHECK_MSG(Kernel == 0, "set_module_type compiles a kernel-mode module with %d hinted NEON accesses", Kernel);
+    HOST_CHECK_MSG(Efi == 0, "bootloader_efi_application compiles a UEFI application with %d hinted NEON accesses", Efi);
     return HOST_CHECK_DONE();
 }

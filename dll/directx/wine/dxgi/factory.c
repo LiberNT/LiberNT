@@ -28,6 +28,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(dxgi);
 ULONG WINAPI DrvQueryAdapterPopulationUniqueness(void);
 
 #ifdef __LIBERNT__
+#include "factory_status.h"
+
 static HRESULT dxgi_factory_create_warp_adapter(unsigned int flags, REFIID iid, void **adapter);
 #endif
 
@@ -101,7 +103,7 @@ static ULONG STDMETHODCALLTYPE dxgi_factory_Release(IWineDXGIFactory *iface)
         if (factory->device_window)
             DestroyWindow(factory->device_window);
 
-#if !defined(__LIBERNT__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if !defined(__LIBERNT__) || !defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
         wined3d_decref(factory->wined3d);
 #endif
         dxgi_private_store_cleanup(&factory->private_store);
@@ -157,7 +159,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_GetParent(IWineDXGIFactory *iface,
     return E_NOINTERFACE;
 }
 
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
 static HRESULT dxgi_factory_enum_adapter(IWineDXGIFactory *iface, UINT adapter_idx,
         DXGI_GPU_PREFERENCE preference, IDXGIAdapter1 **adapter)
 #else
@@ -167,7 +169,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapters1(IWineDXGIFactory *if
 {
     struct dxgi_factory *factory = impl_from_IWineDXGIFactory(iface);
     struct dxgi_adapter *adapter_object;
-#if !defined(__LIBERNT__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if !defined(__LIBERNT__) || !defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
     UINT adapter_count;
 #else
     DXGI_GPU_PREFERENCE user_preference = dxgi_get_user_gpu_preference();
@@ -181,7 +183,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapters1(IWineDXGIFactory *if
     if (!adapter)
         return DXGI_ERROR_INVALID_CALL;
 
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
     if (user_preference != DXGI_GPU_PREFERENCE_UNSPECIFIED)
         preference = user_preference;
     if (FAILED(hr = dxgi_get_wddm_adapter(factory, adapter_idx, preference, &adapter_idx, &luid, &foreign)))
@@ -193,7 +195,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapters1(IWineDXGIFactory *if
 #endif
     {
         *adapter = NULL;
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
         return hr;
 #else
         return DXGI_ERROR_NOT_FOUND;
@@ -205,7 +207,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapters1(IWineDXGIFactory *if
         *adapter = NULL;
         return hr;
     }
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
     adapter_object->wddm_luid = luid;
     adapter_object->wddm_foreign = foreign;
 #endif
@@ -217,7 +219,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapters1(IWineDXGIFactory *if
     return S_OK;
 }
 
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
 static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapters1(IWineDXGIFactory *iface,
         UINT adapter_idx, IDXGIAdapter1 **adapter)
 {
@@ -304,7 +306,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_MakeWindowAssociation(IWineDXGIFac
 
     if (!window)
     {
-#if !defined(__LIBERNT__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if !defined(__LIBERNT__) || !defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
         wined3d_unregister_windows(factory->wined3d);
 #endif
 #ifdef __LIBERNT__
@@ -313,7 +315,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_MakeWindowAssociation(IWineDXGIFac
         return S_OK;
     }
 
-#if !defined(__LIBERNT__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if !defined(__LIBERNT__) || !defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
     if (!wined3d_register_window(factory->wined3d, window, NULL, flags))
         return E_FAIL;
 #else
@@ -380,12 +382,34 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChain(IWineDXGIFactory *
 static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSoftwareAdapter(IWineDXGIFactory *iface,
         HMODULE swrast, IDXGIAdapter **adapter)
 {
+    struct dxgi_factory *factory = impl_from_IWineDXGIFactory(iface);
+    struct dxgi_adapter *adapter_object;
+    HMODULE pinned = NULL;
+    HRESULT hr;
+
+    TRACE("iface %p, swrast %p, adapter %p.\n", iface, swrast, adapter);
+
+    if (adapter)
+        *adapter = NULL;
     if (!swrast || !adapter)
         return DXGI_ERROR_INVALID_CALL;
 
-    FIXME("iface %p, swrast %p, adapter %p stub!\n", iface, swrast, adapter);
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCWSTR)swrast, &pinned))
+        return E_INVALIDARG;
 
-    return E_NOTIMPL;
+    if (FAILED(hr = dxgi_adapter_create(factory, 0, &adapter_object)))
+    {
+        FreeLibrary(pinned);
+        return hr;
+    }
+
+#ifdef __LIBERNT__
+    adapter_object->software_module = pinned;
+#else
+    FreeLibrary(pinned);
+#endif
+    *adapter = (IDXGIAdapter *)&adapter_object->IWineDXGIAdapter_iface;
+    return S_OK;
 }
 
 static BOOL STDMETHODCALLTYPE dxgi_factory_IsCurrent(IWineDXGIFactory *iface)
@@ -426,6 +450,14 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForHwnd(IWineDXGIFa
 
     if (!dxgi_validate_swapchain_desc(desc))
         return DXGI_ERROR_INVALID_CALL;
+#ifdef __LIBERNT__
+    if (desc->Scaling == DXGI_SCALING_ASPECT_RATIO_STRETCH || desc->AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED
+            || desc->AlphaMode == DXGI_ALPHA_MODE_STRAIGHT)
+    {
+        WARN("Scaling %#x or alpha mode %#x requires a composition swapchain.\n", desc->Scaling, desc->AlphaMode);
+        return DXGI_ERROR_INVALID_CALL;
+    }
+#endif
 
     if (!fullscreen_desc || !dxgi_validate_swapchain_fullscreen_desc(fullscreen_desc))
     {
@@ -490,6 +522,10 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_RegisterOcclusionStatusWindow(IWin
 
     TRACE("iface %p, window %p, message %#x, cookie %p.\n", iface, window, message, cookie);
 
+#ifdef __LIBERNT__
+    if (!dxgi_factory_status_message(message))
+        return DXGI_ERROR_INVALID_CALL;
+#endif
     if (SUCCEEDED(hr = dxgi_status_list_add_window(&factory->occlusion, window, message, cookie)))
         dxgi_status_watch_display(&factory->occlusion, &factory->display_watch);
     return hr;
@@ -502,6 +538,10 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_RegisterStereoStatusEvent(IWineDXG
 
     TRACE("iface %p, event %p, cookie %p.\n", iface, event, cookie);
 
+#ifdef __LIBERNT__
+    if (!cookie || !dxgi_factory_status_event(event))
+        return DXGI_ERROR_INVALID_CALL;
+#endif
     /* TODO: signal changes once windowed stereo can be enabled */
     return dxgi_status_list_add_event(&factory->stereo, event, TRUE, cookie);
 }
@@ -522,6 +562,10 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_RegisterStereoStatusWindow(IWineDX
 
     TRACE("iface %p, window %p, message %#x, cookie %p.\n", iface, window, message, cookie);
 
+#ifdef __LIBERNT__
+    if (!dxgi_factory_status_message(message))
+        return DXGI_ERROR_INVALID_CALL;
+#endif
     return dxgi_status_list_add_window(&factory->stereo, window, message, cookie);
 }
 
@@ -533,6 +577,10 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_RegisterOcclusionStatusEvent(IWine
 
     TRACE("iface %p, event %p, cookie %p.\n", iface, event, cookie);
 
+#ifdef __LIBERNT__
+    if (!cookie || !dxgi_factory_status_event(event))
+        return DXGI_ERROR_INVALID_CALL;
+#endif
     if (SUCCEEDED(hr = dxgi_status_list_add_event(&factory->occlusion, event, TRUE, cookie)))
         dxgi_status_watch_display(&factory->occlusion, &factory->display_watch);
     return hr;
@@ -748,7 +796,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapterByGpuPreference(IWineDX
     TRACE("iface %p, adapter_idx %u, gpu_preference %#x, iid %s, adapter %p.\n",
             iface, adapter_idx, gpu_preference, debugstr_guid(iid), adapter);
 
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
     if (FAILED(hr = dxgi_factory_enum_adapter(iface, adapter_idx, gpu_preference, &adapter_object)))
         return hr;
 #else
@@ -931,7 +979,7 @@ static CRITICAL_SECTION dxgi_driver_call_cs = { &dxgi_driver_call_cs_debug, -1, 
  * thread may hold the WineD3D lock while it waits on that driver. */
 void dxgi_factory_lock(const struct dxgi_factory *factory)
 {
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
     (void)factory;
     dxgi_lock();
 #else
@@ -948,7 +996,7 @@ void dxgi_factory_lock(const struct dxgi_factory *factory)
 
 void dxgi_factory_unlock(const struct dxgi_factory *factory)
 {
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
     (void)factory;
     dxgi_unlock();
 #else
@@ -963,7 +1011,7 @@ void dxgi_factory_unlock(const struct dxgi_factory *factory)
 #endif
 }
 
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
 static HRESULT dxgi_factory_init(struct dxgi_factory *factory, BOOL extended)
 {
     factory->IWineDXGIFactory_iface.lpVtbl = &dxgi_factory_vtbl;
@@ -1188,6 +1236,20 @@ BOOL WINAPI RosDxgiIsNullAdapter(IDXGIAdapter *iface)
     adapter = CONTAINING_RECORD(wine_adapter, struct dxgi_adapter, IWineDXGIAdapter_iface);
     IWineDXGIAdapter_Release(wine_adapter);
     return adapter->factory && adapter->factory->null_driver;
+}
+
+HMODULE WINAPI RosDxgiGetSoftwareModule(IDXGIAdapter *iface)
+{
+    IWineDXGIAdapter *wine_adapter;
+    struct dxgi_adapter *adapter;
+
+    if (!iface)
+        return NULL;
+    if (FAILED(IDXGIAdapter_QueryInterface(iface, &IID_IWineDXGIAdapter, (void **)&wine_adapter)))
+        return NULL;
+    adapter = CONTAINING_RECORD(wine_adapter, struct dxgi_adapter, IWineDXGIAdapter_iface);
+    IWineDXGIAdapter_Release(wine_adapter);
+    return adapter->software_module;
 }
 #endif
 

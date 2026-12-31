@@ -623,8 +623,6 @@ extern BOOLEAN CmpProfileLoaded;
 
 extern PCMHIVE CmiVolatileHive;
 
-extern BOOLEAN CmpHoldLazyFlush;
-
 extern ULONG CmpLazyFlushIntervalInSeconds;
 
 extern ULONG CmpLazyFlushHiveCount;
@@ -1117,6 +1115,11 @@ BOOLEAN
 CmpIsHardwareTree(
     _In_ PCM_KEY_CONTROL_BLOCK Kcb);
 
+ULONG
+NTAPI
+CmpGetNameLength(
+    _In_ PCM_KEY_CONTROL_BLOCK Kcb);
+
 PUNICODE_STRING
 NTAPI
 CmpConstructName(
@@ -1336,6 +1339,10 @@ CmpLockRegistryExclusive(VOID);
 VOID
 NTAPI
 CmpSetGlobalQuotaAllowed(VOID);
+
+ULONG
+NTAPI
+CmpQueryGlobalQuotaUsed(VOID);
 
 BOOLEAN
 NTAPI

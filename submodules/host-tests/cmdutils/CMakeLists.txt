@@ -3,40 +3,20 @@
 # PURPOSE:     Exercise the bounded command runner with controlled child outcomes
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-set(runner "${CMAKE_CURRENT_BINARY_DIR}/runner.h")
-host_extract("${runner}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/apitests/cmdutils/run.c"
-    BLOCKS "#define TOOL_BOUND_MS" "#define TOOL_BOUND_MS"
-    FUNCTIONS RunToolBounded)
-add_executable(cmdutils_capture capture.c "${runner}")
-target_include_directories(cmdutils_capture PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-add_test(NAME cmdutils.capture COMMAND cmdutils_capture)
+set(apitests "${LIBERNT_HOST_SOURCE_ROOT}/modules/rostests/apitests")
+host_c_test(NAME cmdutils.capture SOURCE capture.c INCLUDES "${apitests}/include")
+host_c_test(NAME cmdutils.comp_fixture SOURCE comp_fixture.c INCLUDES "${apitests}/include" SOURCES "${apitests}/cmdutils/run.c")
 
-set(tool "${REACTOS_HOST_SOURCE_ROOT}/base/applications/cmdutils/reg")
-set(prompt "${CMAKE_CURRENT_BINARY_DIR}/prompt.h")
-host_extract("${prompt}" SOURCE "${tool}/reg.c" FUNCTIONS ask_confirm)
-add_executable(cmdutils_prompt prompt.c "${prompt}")
-target_include_directories(cmdutils_prompt PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-
-set(local "${tool}/lang/tr-TR.rc")
-set(fallback "${tool}/lang/libernt-en-US.rc")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${local}" "${fallback}")
-file(STRINGS "${local}" answers REGEX "^ +STRING_(YES|NO),")
-file(STRINGS "${fallback}" messages REGEX "^ +STRING_LNT_(CONFIRM_KEYS|OVERWRITE_VALUE),")
-foreach(entry IN LISTS answers messages)
-    string(REGEX REPLACE "^ +([A-Z_]+), +" "\\1=L" definition "${entry}")
-    target_compile_definitions(cmdutils_prompt PRIVATE "${definition}")
-endforeach()
-add_test(NAME cmdutils.prompt COMMAND cmdutils_prompt)
-
-set(cmdtests "${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/apitests/cmdutils")
-set(folder "${CMAKE_CURRENT_BINARY_DIR}/folder.h")
-set(groups "${CMAKE_CURRENT_BINARY_DIR}/groups.h")
-host_extract("${folder}" SOURCE "${cmdtests}/run.c" FUNCTIONS CreateTestFolder)
-host_extract("${groups}" SOURCE "${cmdtests}/comp.c"
-    BLOCKS "typedef struct _COMP_TEST" "static WCHAR Folder"
-    FUNCTIONS TestCompare TestSetsAndAnswers TestCountsAndLineEnds TestRepeatedSwitches
-              TestLineTotalsAndNames TestPromptOptions TestCodePages
-    FROM "START_TEST(comp)")
-add_executable(cmdutils_comp_fixture comp_fixture.c "${folder}" "${groups}")
-target_include_directories(cmdutils_comp_fixture PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-add_test(NAME cmdutils.comp_fixture COMMAND cmdutils_comp_fixture)
+set(tools "${LIBERNT_HOST_SOURCE_ROOT}/base/applications/cmdutils")
+host_c_test(NAME cmdutils.fc_output SOURCE fc_output.c)
+host_c_test(NAME cmdutils.fc_sets SOURCE fc_sets.c)
+host_c_test(NAME cmdutils.choice_pipe SOURCE choice_pipe.c)
+host_c_test(NAME cmdutils.replace_time SOURCE replace_time.c DEFINES UNICODE _UNICODE
+            INCLUDES "${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/conutils")
+host_c_test(NAME cmdutils.sort_output SOURCE sort_output.c DEFINES _WIN32_WINNT=0xA00)
+host_c_test(NAME cmdutils.xcopy_restartable SOURCE xcopy_restartable.c DEFINES __WINESRC__)
+if(HOSTWDK_WINDRES AND HOSTWDK_RC_CLANG)
+    # reg.c passes the address of a va_list parameter, which has another type where va_list is an array
+    host_c_test(NAME cmdutils.prompt SOURCE prompt.c DEFINES __WINESRC__ OPTIONS -Wno-incompatible-pointer-types)
+    host_resources(cmdutils.prompt ${tools}/reg/reg.rc LANGUAGE_TR_TR LANGUAGE_EN_US)
+endif()

@@ -106,7 +106,7 @@ ElfCreateEventLogHandle(PLOGHANDLE* LogHandle,
     /* If Creating, default to the Application Log in case we fail, as documented on MSDN */
     if (Create)
     {
-        pEventSource = GetEventSourceByName(LogName->Buffer);
+        pEventSource = FindEventSource(LogName->Buffer);
         DPRINT("EventSource: %p\n", pEventSource);
         if (pEventSource)
         {
@@ -138,7 +138,7 @@ ElfCreateEventLogHandle(PLOGHANDLE* LogHandle,
 
         if (pLogHandle->LogFile == NULL)
         {
-            pEventSource = GetEventSourceByName(LogName->Buffer);
+            pEventSource = FindEventSource(LogName->Buffer);
             if (pEventSource)
                 pLogHandle->LogFile = pEventSource->LogFile;
         }

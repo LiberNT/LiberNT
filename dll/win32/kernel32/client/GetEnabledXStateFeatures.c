@@ -1,6 +1,12 @@
-#include "k32_api.h"
+/*
+ * PROJECT:     LiberNT Win32 Base API
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     GetEnabledXStateFeatures
+ * COPYRIGHT:   Adapted from Wine 11.14 dlls/kernelbase/memory.c
+ *              Copyright 1997 Alexandre Julliard
+ */
 
-/* Taken from Wine 11.14 kernelbase/memory.c. */
+#include "k32_api.h"
 
 NTSYSAPI
 ULONG64

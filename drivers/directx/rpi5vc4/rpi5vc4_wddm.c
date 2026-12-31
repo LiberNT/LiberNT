@@ -2481,6 +2481,10 @@ Rpi5Vc4DdiCreateAllocation(
         {
             Size = AllocationData->Size;
         }
+        else if (Info->Size == 0 && StandardAllocation && ResourceDataValid && ResourceData->AllocationSize != 0)
+        {
+            Size = ResourceData->AllocationSize;
+        }
         /* Kernel present copies reach only the slab, so a CPU-visible GDI
          * staging surface, which a present copy fills for the CPU, lives
          * there as well. */

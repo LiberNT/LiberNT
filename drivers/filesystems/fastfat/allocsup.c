@@ -3802,6 +3802,7 @@ Arguments:
     ULONG WasWait = TRUE;
     BOOLEAN RegularOperation = TRUE;
     BOOLEAN CleaningOperation = FALSE;
+    NTSTATUS CleanStatus = STATUS_SUCCESS;
     BOOLEAN ReleaseMutex = FALSE;
 
     PAGED_CODE();
@@ -4112,12 +4113,24 @@ Arguments:
              FlagOn(Vcb->VcbState, VCB_STATE_FLAG_MOUNT_IN_PROGRESS)) &&
              Bcb) {
 
-            IO_STATUS_BLOCK IgnoreStatus;
+            IO_STATUS_BLOCK Iosb;
 
             CcRepinBcb( Bcb );
             CcUnpinData( Bcb );
             DbgDoit( IrpContext->PinCount -= 1 );
-            CcUnpinRepinnedBcb( Bcb, TRUE, &IgnoreStatus );
+            CcUnpinRepinnedBcb( Bcb, TRUE, &Iosb );
+
+            //
+            //  The write-through result is only meaningful once the pin is
+            //  released.  Capture it here and report it below, outside the
+            //  unwind scope, so the failure cannot be mistaken for the
+            //  successful end of the cleaning operation.
+            //
+
+            if (CleaningOperation) {
+
+                CleanStatus = Iosb.Status;
+            }
 
         } else {
 
@@ -4126,6 +4139,18 @@ Arguments:
 
         DebugTrace(-1, Dbg, "FatSetFatEntry -> (VOID)\n", 0);
     } _SEH2_END;
+
+    //
+    //  A clean marker that could not be written through is not on the disk.
+    //  The in-memory entry keeps its state: a later flush writes the same
+    //  value the write-through should have written, and the caller retries
+    //  the whole transition.
+    //
+
+    if (!NT_SUCCESS( CleanStatus )) {
+
+        FatNormalizeAndRaiseStatus( IrpContext, CleanStatus );
+    }
 
     return;
 }

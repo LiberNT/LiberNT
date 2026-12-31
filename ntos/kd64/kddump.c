@@ -8,6 +8,7 @@
 #include <ntoskrnl.h>
 #include <internal/kdlink.h>
 #include <internal/dump.h>
+#include <ioevent.h>
 #include <ntdddisk.h>
 #include <ntddstor.h>
 #define NDEBUG
@@ -486,9 +487,16 @@ static VOID KdpQueryCrashControlPolicy(_Out_ PULONG DumpType, _Out_ PBOOLEAN Inc
     }
 }
 
+static EX_PUSH_LOCK KdpBootDumpLock;
+static UNICODE_STRING KdpBootDumpDevice;
+static PVOID KdpBootDumpWatch;
+static BOOLEAN KdpBootDumpArmed;
+static BOOLEAN KdpBootDumpHeld;
+
 static VOID KdpCleanupCrashDumpTarget(VOID)
 {
     KdpCrashDumpState.Initialized = FALSE;
+    KdpBootDumpArmed = FALSE;
     if (KdpCrashDumpState.RetrievalPointers != NULL)
         ExFreePoolWithTag(KdpCrashDumpState.RetrievalPointers, TAG_CRASH_DUMP);
     if (KdpCrashDumpState.IoEventHandle != NULL)
@@ -803,7 +811,7 @@ Failure:
     return FALSE;
 }
 
-BOOLEAN NTAPI KdpReleaseCrashDumpFile(VOID)
+static BOOLEAN KdpReleaseCrashDumpFileLocked(VOID)
 {
     PAGED_CODE();
 
@@ -814,6 +822,21 @@ BOOLEAN NTAPI KdpReleaseCrashDumpFile(VOID)
     KdpCrashDumpInitializationStage = "replacing the paging file";
     KdpCrashDumpInitializationStatus = STATUS_DEVICE_NOT_READY;
     return TRUE;
+}
+
+BOOLEAN NTAPI KdpReleaseCrashDumpFile(VOID)
+{
+    BOOLEAN Released;
+
+    PAGED_CODE();
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusive(&KdpBootDumpLock);
+    KdpBootDumpHeld = FALSE;
+    Released = KdpReleaseCrashDumpFileLocked();
+    ExReleasePushLockExclusive(&KdpBootDumpLock);
+    KeLeaveCriticalRegion();
+    return Released;
 }
 
 static NTSTATUS KdpSizeBootDumpFile(_In_ HANDLE FileHandle)
@@ -858,7 +881,7 @@ static NTSTATUS KdpSizeBootDumpFile(_In_ HANDLE FileHandle)
     return STATUS_DISK_FULL;
 }
 
-BOOLEAN NTAPI KdpInitializeBootPageFileCrashDump(_In_ PCUNICODE_STRING BootDeviceName)
+static BOOLEAN KdpArmBootDump(_In_ PCUNICODE_STRING BootDeviceName)
 {
     static const UNICODE_STRING PageFileName = RTL_CONSTANT_STRING(L"\\pagefile.sys");
     OBJECT_ATTRIBUTES ObjectAttributes;
@@ -957,6 +980,65 @@ Failure:
     if (FilePath.Buffer != NULL)
         ExFreePoolWithTag(FilePath.Buffer, TAG_CRASH_DUMP);
     return FALSE;
+}
+
+/* The dump file is the kernel's own handle on the boot volume; the startup check needs that volume to itself. */
+static NTSTATUS NTAPI KdpBootDumpVolumeChange(_In_ PVOID NotificationStructure, _Inout_opt_ PVOID Context)
+{
+    PTARGET_DEVICE_CUSTOM_NOTIFICATION Notification = NotificationStructure;
+
+    UNREFERENCED_PARAMETER(Context);
+    PAGED_CODE();
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusive(&KdpBootDumpLock);
+    if (IsEqualGUID(&Notification->Event, &GUID_IO_VOLUME_LOCK))
+    {
+        if (KdpBootDumpArmed && KdpReleaseCrashDumpFileLocked())
+            KdpBootDumpHeld = TRUE;
+    }
+    else if (KdpBootDumpHeld &&
+             (IsEqualGUID(&Notification->Event, &GUID_IO_VOLUME_UNLOCK) ||
+              IsEqualGUID(&Notification->Event, &GUID_IO_VOLUME_LOCK_FAILED)))
+    {
+        KdpBootDumpHeld = FALSE;
+        KdpBootDumpArmed = KdpArmBootDump(&KdpBootDumpDevice);
+    }
+    ASSERT(!KdpBootDumpHeld || !KdpBootDumpArmed);
+    ExReleasePushLockExclusive(&KdpBootDumpLock);
+    KeLeaveCriticalRegion();
+    return STATUS_SUCCESS;
+}
+
+BOOLEAN NTAPI KdpInitializeBootPageFileCrashDump(_In_ PCUNICODE_STRING BootDeviceName)
+{
+    BOOLEAN Armed;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(KdpBootDumpWatch == NULL);
+    ASSERT(KdpBootDumpDevice.Buffer == NULL);
+
+    if (KdpCrashDumpState.Initialized)
+        return TRUE;
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusive(&KdpBootDumpLock);
+    Armed = KdpArmBootDump(BootDeviceName);
+    if (Armed)
+    {
+        ASSERT(KdpCrashDumpState.FileObject != NULL);
+        Status = RtlDuplicateUnicodeString(0, BootDeviceName, &KdpBootDumpDevice);
+        if (NT_SUCCESS(Status))
+            Status = IoRegisterPlugPlayNotification(EventCategoryTargetDeviceChange, 0, KdpCrashDumpState.FileObject, IopRootDriverObject,
+                                                    KdpBootDumpVolumeChange, NULL, &KdpBootDumpWatch);
+        KdpBootDumpArmed = NT_SUCCESS(Status);
+        if (!NT_SUCCESS(Status))
+            DPRINT1("KD: The crash dump file keeps the boot volume open when it is locked (0x%08lx)\n", Status);
+    }
+    ExReleasePushLockExclusive(&KdpBootDumpLock);
+    KeLeaveCriticalRegion();
+    return Armed;
 }
 
 static NTSTATUS KdpBuildCrashLogPath(_Out_writes_bytes_(PathSize) PWCHAR Path, _In_ SIZE_T PathSize)
@@ -1622,7 +1704,7 @@ NTSTATUS NTAPI KdpWriteCrashDump(VOID)
         goto Exit;
     }
 
-    RtlCopyMemory(KdpCrashDumpState.Header->Comment, "ReactOS crash dump", sizeof("ReactOS crash dump"));
+    RtlCopyMemory(KdpCrashDumpState.Header->Comment, "LiberNT crash dump", sizeof("LiberNT crash dump"));
 
     if (KdpCrashDumpState.DumpType != DUMP_TYPE_FULL)
     {
@@ -1995,7 +2077,7 @@ NTSTATUS NTAPI KdpWriteLiveKernelDump(_In_ PSYSDBG_LIVEDUMP_CONTROL Control, _In
     Header->BugCheckParameter3 = Control->BugCheckParam3;
     Header->BugCheckParameter4 = Control->BugCheckParam4;
     Header->Attributes.LiveDumpGeneratedDump = TRUE;
-    RtlCopyMemory(Header->Comment, "ReactOS live kernel dump", sizeof("ReactOS live kernel dump"));
+    RtlCopyMemory(Header->Comment, "LiberNT live kernel dump", sizeof("LiberNT live kernel dump"));
 
     /* Live dumps carry only the in-use pages: kernel-space ones by default,
      * user-space ones as well when the caller asked for them */

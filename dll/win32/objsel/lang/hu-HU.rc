@@ -1,0 +1,64 @@
+/*
+ * PROJECT:     LiberNT Object Picker
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Hungarian resource file
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_HUNGARIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_RIGHT_TO_LEFT "0"
+    IDS_SELECT_USERS "Felhasználók kiválasztása"
+    IDS_SELECT_GROUPS "Csoportok kiválasztása"
+    IDS_SELECT_BOTH "Felhasználók vagy csoportok kiválasztása"
+    IDS_SELECT_USER "Felhasználó kiválasztása"
+    IDS_SELECT_GROUP "Csoport kiválasztása"
+    IDS_SELECT_ONE "Felhasználó vagy csoport kiválasztása"
+    IDS_ADVANCED_TITLE "%1 (Speciális)"
+    IDS_NOT_FOUND_TITLE "A név nem található"
+    IDS_MULTIPLE_TITLE "Több név található"
+    IDS_TYPES_TITLE "Objektumtípusok"
+    IDS_LOCATIONS_TITLE "Helyek"
+    IDS_KINDS + 1 "Felhasználók"
+    IDS_KINDS + 2 "Csoportok"
+    IDS_KINDS + 3 "Felhasználók vagy Csoportok"
+    IDS_KINDS + 4 "Beépített rendszerbiztonsági tagok"
+    IDS_KINDS + 5 "Felhasználók vagy Beépített rendszerbiztonsági tagok"
+    IDS_KINDS + 6 "Csoportok vagy Beépített rendszerbiztonsági tagok"
+    IDS_KINDS + 7 "Felhasználók, Csoportok vagy Beépített rendszerbiztonsági tagok"
+    IDS_LABEL_TYPES "&Válassza ki az objektum típusát:"
+    IDS_LABEL_LOCATION "&Erről a helyről:"
+    IDS_LABEL_NAMES "&Írja be a kijelölendő objektumok nevét:"
+    IDS_LABEL_NAME "&Írja be az objektum nevét:"
+    IDS_BUTTON_TYPES "&Objektumtípusok..."
+    IDS_BUTTON_LOCATIONS "&Helyek..."
+    IDS_BUTTON_CHECK "&Névellenőrzés"
+    IDS_BUTTON_ADVANCED "&Speciális..."
+    IDS_BUTTON_FIND "&Keresés"
+    IDS_BUTTON_STOP "&Leállítás"
+    IDS_BUTTON_OK "OK"
+    IDS_BUTTON_CANCEL "Mégse"
+    IDS_BUTTON_CLOSE "Bezárás"
+    IDS_CORRECT "Az objektum adatainak &javítása és új keresés"
+    IDS_REMOVE """%1"" &eltávolítása a kijelölésből"
+    IDS_MATCHES "Egyező &nevek:"
+    IDS_RESULTS "Keresési e&redmények:"
+    IDS_TYPES_TOP "Válassza ki a keresendő objektumok típusát."
+    IDS_TYPES_LIST "&Objektumtípusok:"
+    IDS_LOCATIONS_TOP "Válassza ki a helyet, ahol keresni szeretne."
+    IDS_LOCATIONS_LIST "&Hely:"
+    IDS_COLUMN_NAME "Név"
+    IDS_COLUMN_FOLDER "Mappa"
+    IDS_NOT_FOUND "A(z) ""%1"" nevű objektum nem található. Ellenőrizze az objektumtípusokat, a helyet és a név helyesírását, vagy távolítsa el az objektumot a kijelölésből."
+    IDS_OTHER_PLACE "A következő objektum nem a kiválasztott helyről származik, ezért nem érvényes:\n%1"
+    IDS_MULTIPLE "Több objektum neve egyezik ezzel: ""%1"". Válasszon ki egy vagy több nevet a listából, vagy írja be újra a nevet."
+    IDS_ONE_NAME "Csak egy név adható meg, és a név nem tartalmazhat pontosvesszőt. Írjon be egy érvényes nevet."
+    IDS_CHECKING "Nevek ellenőrzése..."
+    IDS_SEARCHING "Keresés..."
+    IDS_FOUND "Találatok: %1!Iu!"
+    IDS_NO_ANSWER "A nevek nem ellenőrizhetők itt: %1.\n%2"
+    IDS_CANNOT_LIST "%1 nem jeleníti meg az összes felhasználót és csoportot. A nevet ettől még beírhatja.\n%2"
+    IDS_NO_MEMORY "Nincs elég memória a kereséshez."
+END

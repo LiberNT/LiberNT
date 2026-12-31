@@ -10,1388 +10,881 @@
  *                  Pierre Schweitzer (pierre@reactos.org)
  * UPDATE HISTORY:
  *                  Created 01/11/98
- */
-//WINE copyright notice:
-/*
- * DOS drives handling functions
- *
- * Copyright 1993 Erik Bos
- * Copyright 1996 Alexandre Julliard
+ * COPYRIGHT:       Copyright 2026 LiberNT
  */
 
 #include <k32.h>
+#include <mountmgr.h>
+
 #define NDEBUG
 #include <debug.h>
 
-
-/*
- * @implemented
- */
-BOOL
-WINAPI
-GetVolumeInformationA(IN LPCSTR lpRootPathName,
-                      IN LPSTR lpVolumeNameBuffer,
-                      IN DWORD nVolumeNameSize,
-                      OUT LPDWORD lpVolumeSerialNumber OPTIONAL,
-                      OUT LPDWORD lpMaximumComponentLength OPTIONAL,
-                      OUT LPDWORD lpFileSystemFlags OPTIONAL,
-                      OUT LPSTR lpFileSystemNameBuffer OPTIONAL,
-                      IN DWORD nFileSystemNameSize)
+typedef struct _FIND_VOLUME
 {
-    BOOL Ret;
-    NTSTATUS Status;
-    PUNICODE_STRING RootPathNameU;
-    ANSI_STRING VolumeName, FileSystemName;
-    UNICODE_STRING VolumeNameU, FileSystemNameU;
+    ULONG Next;
+    PMOUNTMGR_MOUNT_POINTS Points;
+} FIND_VOLUME, *PFIND_VOLUME;
 
-    /* If no root path provided, default to \ */
-    if (lpRootPathName == NULL)
-    {
-        lpRootPathName = "\\";
-    }
+typedef struct _VOLUME_QUERY
+{
+    PFILE_FS_VOLUME_INFORMATION Volume;
+    PFILE_FS_ATTRIBUTE_INFORMATION Attributes;
+} VOLUME_QUERY, *PVOLUME_QUERY;
 
-    /* Convert root path to unicode */
-    RootPathNameU = Basep8BitStringToStaticUnicodeString(lpRootPathName);
-    if (RootPathNameU == NULL)
-    {
+/* \??\UNC\server\share\ */
+static BOOL
+BasepIsUncRoot(
+    _In_ PCUNICODE_STRING NtPath)
+{
+    static const UNICODE_STRING Prefix = RTL_CONSTANT_STRING(L"\\??\\UNC\\");
+    ULONG Length = NtPath->Length / sizeof(WCHAR), Start, i, Parts = 0;
+
+    if (!RtlPrefixUnicodeString(&Prefix, NtPath, TRUE))
         return FALSE;
-    }
-
-    /* Init all our STRINGS (U/A) */
-    VolumeNameU.Buffer = NULL;
-    VolumeNameU.MaximumLength = 0;
-    FileSystemNameU.Buffer = NULL;
-    FileSystemNameU.MaximumLength = 0;
-
-    VolumeName.Buffer = lpVolumeNameBuffer;
-    VolumeName.MaximumLength = nVolumeNameSize + 1;
-    FileSystemName.Buffer = lpFileSystemNameBuffer;
-    FileSystemName.MaximumLength = nFileSystemNameSize + 1;
-
-    /* Assume failure for now */
-    Ret = FALSE;
-
-    /* If caller wants volume name, allocate a buffer to receive it */
-    if (lpVolumeNameBuffer != NULL)
+    for (Start = i = Prefix.Length / sizeof(WCHAR); i < Length; i++)
     {
-        VolumeNameU.MaximumLength = sizeof(WCHAR) * (nVolumeNameSize + 1);
-        VolumeNameU.Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0,
-	                                         VolumeNameU.MaximumLength);
-        if (VolumeNameU.Buffer == NULL)
-        {
-            SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-            goto CleanAndQuit;
-        }
+        if (NtPath->Buffer[i] != L'\\')
+            continue;
+        if (i == Start)
+            return FALSE;
+        Start = i + 1;
+        Parts++;
     }
-
-    /* If caller wants file system name, allocate a buffer to receive it */
-    if (lpFileSystemNameBuffer != NULL)
-    {
-        FileSystemNameU.MaximumLength = sizeof(WCHAR) * (nFileSystemNameSize + 1);
-        FileSystemNameU.Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0,
-	                                             FileSystemNameU.MaximumLength);
-        if (FileSystemNameU.Buffer == NULL)
-        {
-            SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-            goto CleanAndQuit;
-        }
-    }
-
-    /* Call W */
-    Ret = GetVolumeInformationW(RootPathNameU->Buffer,  VolumeNameU.Buffer,
-                                nVolumeNameSize, lpVolumeSerialNumber,
-                                lpMaximumComponentLength, lpFileSystemFlags,
-                                FileSystemNameU.Buffer, nFileSystemNameSize);
-    /* If it succeed, convert back to ANSI */
-    if (Ret)
-    {
-        if (lpVolumeNameBuffer != NULL)
-        {
-            RtlInitUnicodeString(&VolumeNameU, VolumeNameU.Buffer);
-            Status = RtlUnicodeStringToAnsiString(&VolumeName, &VolumeNameU, FALSE);
-            if (!NT_SUCCESS(Status))
-            {
-                BaseSetLastNTError(Status);
-                Ret = FALSE;
-
-                goto CleanAndQuit;
-            }
-        }
-
-        if (lpFileSystemNameBuffer != NULL)
-        {
-            RtlInitUnicodeString(&FileSystemNameU, FileSystemNameU.Buffer);
-            Status = RtlUnicodeStringToAnsiString(&FileSystemName, &FileSystemNameU, FALSE);
-            if (!NT_SUCCESS(Status))
-            {
-                BaseSetLastNTError(Status);
-                Ret = FALSE;
-
-                goto CleanAndQuit;
-            }
-        }
-    }
-
-    /* Clean and quit */
-CleanAndQuit:
-    if (VolumeNameU.Buffer != NULL)
-    {
-        RtlFreeHeap(RtlGetProcessHeap(), 0, VolumeNameU.Buffer);
-    }
-
-    if (FileSystemNameU.Buffer != NULL)
-    {
-        RtlFreeHeap(RtlGetProcessHeap(), 0, FileSystemNameU.Buffer);
-    }
-
-    return Ret;
+    return Start == Length && Parts == 2;
 }
 
-static
-BOOL
-IsUncRootPath(IN PUNICODE_STRING NtPathName)
+static BOOL
+BasepIsDosDeviceRoot(
+    _In_ PCUNICODE_STRING NtPath)
 {
-    UNICODE_STRING UncPrefix = RTL_CONSTANT_STRING(L"\\??\\UNC\\");
-    PCWSTR Name, End, Component;
-    ULONG Components = 0;
+    UNICODE_STRING Name = *NtPath;
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Link;
 
-    if (!RtlPrefixUnicodeString(&UncPrefix, NtPathName, TRUE))
+    if (Name.Length < sizeof(WCHAR) || Name.Buffer[Name.Length / sizeof(WCHAR) - 1] != L'\\')
         return FALSE;
-
-    Name = NtPathName->Buffer + UncPrefix.Length / sizeof(WCHAR);
-    End = NtPathName->Buffer + NtPathName->Length / sizeof(WCHAR);
-    while (Name < End)
-    {
-        Component = Name;
-        while (Name < End && *Name != L'\\')
-            Name++;
-        if (Name == Component || Name == End)
-            return FALSE;
-        Components++;
-        Name++;
-    }
-
-    return Components == 2;
-}
-
-/*
- * @implemented
- */
-BOOL
-IsThisARootDirectory(IN HANDLE VolumeHandle,
-                     IN PUNICODE_STRING NtPathName)
-{
-    NTSTATUS Status;
-    IO_STATUS_BLOCK IoStatusBlock;
-    struct
-    {
-        FILE_NAME_INFORMATION;
-        WCHAR Buffer[MAX_PATH];
-    } FileNameInfo;
-
-    if (NtPathName != NULL && IsUncRootPath(NtPathName))
-        return TRUE;
-
-    /* If we have a handle, query the name */
-    if (VolumeHandle)
-    {
-        Status = NtQueryInformationFile(VolumeHandle, &IoStatusBlock, &FileNameInfo, sizeof(FileNameInfo), FileNameInformation);
-        if (!NT_SUCCESS(Status))
-        {
-            return FALSE;
-        }
-
-        /* Check we properly end with a \ */
-        if (FileNameInfo.FileName[FileNameInfo.FileNameLength / sizeof(WCHAR) - 1] != L'\\')
-        {
-            return FALSE;
-        }
-
-        if (FileNameInfo.FileNameLength == sizeof(WCHAR))
-        {
-            return TRUE;
-        }
-    }
-
-    /* If we have a path */
-    if (NtPathName != NULL)
-    {
-        HANDLE LinkHandle;
-        WCHAR Buffer[512];
-        ULONG ReturnedLength;
-        UNICODE_STRING LinkTarget;
-        OBJECT_ATTRIBUTES ObjectAttributes;
-
-        NtPathName->Length -= sizeof(WCHAR);
-
-        InitializeObjectAttributes(&ObjectAttributes, NtPathName,
-                                   OBJ_CASE_INSENSITIVE,
-                                   NULL, NULL);
-
-        /* Try to see whether that's a symbolic name */
-        Status = NtOpenSymbolicLinkObject(&LinkHandle, SYMBOLIC_LINK_QUERY, &ObjectAttributes);
-        NtPathName->Length += sizeof(WCHAR);
-        if (!NT_SUCCESS(Status))
-        {
-            return FALSE;
-        }
-
-        /* If so, query the target */
-        LinkTarget.Buffer = Buffer;
-        LinkTarget.Length = 0;
-        LinkTarget.MaximumLength = sizeof(Buffer);
-
-        Status = NtQuerySymbolicLinkObject(LinkHandle, &LinkTarget, &ReturnedLength);
-        NtClose(LinkHandle);
-        /* A root directory (NtName) is a symbolic link */
-        if (!NT_SUCCESS(Status))
-        {
-            return FALSE;
-        }
-    }
-
+    Name.Length -= sizeof(WCHAR);
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(NtOpenSymbolicLinkObject(&Link, SYMBOLIC_LINK_QUERY, &Attributes)))
+        return FALSE;
+    NtClose(Link);
     return TRUE;
 }
 
-/*
- * @implemented
- */
 BOOL
-WINAPI
-GetVolumeInformationW(IN LPCWSTR lpRootPathName,
-                      IN LPWSTR lpVolumeNameBuffer,
-                      IN DWORD nVolumeNameSize,
-                      OUT LPDWORD lpVolumeSerialNumber OPTIONAL,
-                      OUT LPDWORD lpMaximumComponentLength OPTIONAL,
-                      OUT LPDWORD lpFileSystemFlags OPTIONAL,
-                      OUT LPWSTR lpFileSystemNameBuffer OPTIONAL,
-                      IN DWORD nFileSystemNameSize)
+IsThisARootDirectory(
+    _In_opt_ HANDLE VolumeHandle,
+    _In_opt_ PUNICODE_STRING NtPathName)
 {
-    BOOL Ret;
+    FILE_NAME_INFORMATION Name;
+    IO_STATUS_BLOCK Io;
     NTSTATUS Status;
-    HANDLE VolumeHandle;
-    LPCWSTR RootPathName;
-    UNICODE_STRING NtPathName;
-    IO_STATUS_BLOCK IoStatusBlock;
-    OBJECT_ATTRIBUTES ObjectAttributes;
-    PFILE_FS_VOLUME_INFORMATION VolumeInfo;
-    PFILE_FS_ATTRIBUTE_INFORMATION VolumeAttr;
-    ULONG OldMode, VolumeInfoSize, VolumeAttrSize;
 
-    /* If no root path provided, default to \ */
-    if (lpRootPathName == NULL)
-    {
-        RootPathName = L"\\";
-    }
-    else
-    {
-        RootPathName = lpRootPathName;
-    }
+    if (NtPathName && (BasepIsUncRoot(NtPathName) || BasepIsDosDeviceRoot(NtPathName)))
+        return TRUE;
+    if (!VolumeHandle)
+        return FALSE;
 
-    /* Convert length to bytes */
-    nVolumeNameSize *= sizeof(WCHAR);
-    nFileSystemNameSize *= sizeof(WCHAR);
+    /* The root is the only name of one character, longer ones overflow the buffer */
+    Status = NtQueryInformationFile(VolumeHandle, &Io, &Name, sizeof(Name), FileNameInformation);
+    return (NT_SUCCESS(Status) || Status == STATUS_BUFFER_OVERFLOW) && Name.FileNameLength == sizeof(WCHAR) &&
+           Name.FileName[0] == L'\\';
+}
 
-    /* Convert to NT name */
-    if (!RtlDosPathNameToNtPathName_U(RootPathName, &NtPathName, NULL, NULL))
+/* Opens the root of a volume, which is the one of the current directory without a path */
+static BOOL
+BasepOpenVolumeRoot(
+    _In_opt_ PCWSTR Path,
+    _In_ BOOLEAN AcceptDevice,
+    _Out_ PHANDLE Volume,
+    _Out_ PUNICODE_STRING NtPath)
+{
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK Io;
+    NTSTATUS Status;
+
+    if (!RtlDosPathNameToNtPathName_U(Path ? Path : L"\\", NtPath, NULL, NULL))
     {
         SetLastError(ERROR_PATH_NOT_FOUND);
         return FALSE;
     }
+    ASSERT(NtPath->Length);
 
-    /* Check we really end with a backslash */
-    if (NtPathName.Buffer[(NtPathName.Length / sizeof(WCHAR)) - 1] != L'\\')
+    Status = STATUS_OBJECT_NAME_INVALID;
+    if (NtPath->Buffer[NtPath->Length / sizeof(WCHAR) - 1] == L'\\')
     {
-        RtlFreeHeap(RtlGetProcessHeap(), 0, NtPathName.Buffer);
-        BaseSetLastNTError(STATUS_OBJECT_NAME_INVALID);
-        return FALSE;
-    }
-
-    /* Try to open the received path */
-    InitializeObjectAttributes(&ObjectAttributes, &NtPathName,
-                                OBJ_CASE_INSENSITIVE,
-                                NULL, NULL);
-
-    /* No errors to the user */
-    RtlSetThreadErrorMode(RTL_SEM_FAILCRITICALERRORS, &OldMode);
-    Status = NtOpenFile(&VolumeHandle, SYNCHRONIZE, &ObjectAttributes, &IoStatusBlock, 0, FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_FOR_BACKUP_INTENT);
-    RtlSetThreadErrorMode(OldMode, NULL);
-    if (!NT_SUCCESS(Status))
-    {
-        RtlFreeHeap(RtlGetProcessHeap(), 0, NtPathName.Buffer);
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
-
-    /* Check whether that's a root directory */
-    if (!IsThisARootDirectory(VolumeHandle, &NtPathName))
-    {
-        RtlFreeHeap(RtlGetProcessHeap(), 0, NtPathName.Buffer);
-        NtClose(VolumeHandle);
-        SetLastError(ERROR_DIR_NOT_ROOT);
-        return FALSE;
-    }
-
-    RtlFreeHeap(RtlGetProcessHeap(), 0, NtPathName.Buffer);
-
-    /* Assume we don't need to query FileFsVolumeInformation */
-    VolumeInfo = NULL;
-    /* If user wants volume name, allocate a buffer to query it */
-    if (lpVolumeNameBuffer != NULL)
-    {
-        VolumeInfoSize = nVolumeNameSize + sizeof(FILE_FS_VOLUME_INFORMATION);
-    }
-    /* If user just wants the serial number, allocate a dummy buffer */
-    else if (lpVolumeSerialNumber != NULL)
-    {
-        VolumeInfoSize = MAX_PATH * sizeof(WCHAR) + sizeof(FILE_FS_VOLUME_INFORMATION);
-    }
-    /* Otherwise, nothing to query */
-    else
-    {
-        VolumeInfoSize = 0;
-    }
-
-    /* If we're to query, allocate a big enough buffer */
-    if (VolumeInfoSize != 0)
-    {
-        VolumeInfo = RtlAllocateHeap(RtlGetProcessHeap(), 0, VolumeInfoSize);
-        if (VolumeInfo == NULL)
+        InitializeObjectAttributes(&Attributes, NtPath, OBJ_CASE_INSENSITIVE, NULL, NULL);
+        Status = NtOpenFile(Volume, FILE_READ_ATTRIBUTES | SYNCHRONIZE, &Attributes, &Io, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                            FILE_SYNCHRONOUS_IO_NONALERT | FILE_DIRECTORY_FILE);
+        if (NT_SUCCESS(Status))
         {
-            NtClose(VolumeHandle);
-            BaseSetLastNTError(STATUS_NO_MEMORY);
+            if (IsThisARootDirectory(*Volume, AcceptDevice ? NtPath : NULL))
+                return TRUE;
+            NtClose(*Volume);
+            RtlFreeUnicodeString(NtPath);
+            SetLastError(ERROR_DIR_NOT_ROOT);
             return FALSE;
         }
     }
-
-    /* Assume we don't need to query FileFsAttributeInformation */
-    VolumeAttr = NULL;
-    /* If user wants filesystem name, allocate a buffer to query it */
-    if (lpFileSystemNameBuffer != NULL)
-    {
-        VolumeAttrSize = nFileSystemNameSize + sizeof(FILE_FS_ATTRIBUTE_INFORMATION);
-    }
-    /* If user just wants max compo len or flags, allocate a dummy buffer */
-    else if (lpMaximumComponentLength != NULL || lpFileSystemFlags != NULL)
-    {
-        VolumeAttrSize = MAX_PATH * sizeof(WCHAR) + sizeof(FILE_FS_ATTRIBUTE_INFORMATION);
-    }
-    else
-    {
-        VolumeAttrSize = 0;
-    }
-
-    /* If we're to query, allocate a big enough buffer */
-    if (VolumeAttrSize != 0)
-    {
-        VolumeAttr = RtlAllocateHeap(RtlGetProcessHeap(), 0, VolumeAttrSize);
-        if (VolumeAttr == NULL)
-        {
-            if (VolumeInfo != NULL)
-            {
-                RtlFreeHeap(RtlGetProcessHeap(), 0, VolumeInfo);
-            }
-
-            NtClose(VolumeHandle);
-            BaseSetLastNTError(STATUS_NO_MEMORY);
-            return FALSE;
-        }
-    }
-
-    /* Assume we'll fail */
-    Ret = FALSE;
-
-    /* If we're to query FileFsVolumeInformation, do it now! */
-    if (VolumeInfo != NULL)
-    {
-        Status = NtQueryVolumeInformationFile(VolumeHandle, &IoStatusBlock, VolumeInfo, VolumeInfoSize, FileFsVolumeInformation);
-        if (!NT_SUCCESS(Status))
-        {
-            BaseSetLastNTError(Status);
-            goto CleanAndQuit;
-        }
-    }
-
-    /* If we're to query FileFsAttributeInformation, do it now! */
-    if (VolumeAttr != NULL)
-    {
-        Status = NtQueryVolumeInformationFile(VolumeHandle, &IoStatusBlock, VolumeAttr, VolumeAttrSize, FileFsAttributeInformation);
-        if (!NT_SUCCESS(Status))
-        {
-            BaseSetLastNTError(Status);
-            goto CleanAndQuit;
-        }
-    }
-
-    /* If user wants volume name */
-    if (lpVolumeNameBuffer != NULL)
-    {
-        /* Check its buffer can hold it (+ 0) */
-        if (VolumeInfo->VolumeLabelLength >= nVolumeNameSize)
-        {
-            SetLastError(ERROR_BAD_LENGTH);
-            goto CleanAndQuit;
-        }
-
-        /* Copy and zero */
-        RtlCopyMemory(lpVolumeNameBuffer, VolumeInfo->VolumeLabel, VolumeInfo->VolumeLabelLength);
-        lpVolumeNameBuffer[VolumeInfo->VolumeLabelLength / sizeof(WCHAR)] = UNICODE_NULL;
-    }
-
-    /* If user wants wants serial number, return it */
-    if (lpVolumeSerialNumber != NULL)
-    {
-        *lpVolumeSerialNumber = VolumeInfo->VolumeSerialNumber;
-    }
-
-    /* If user wants filesystem name */
-    if (lpFileSystemNameBuffer != NULL)
-    {
-        /* Check its buffer can hold it (+ 0) */
-        if (VolumeAttr->FileSystemNameLength >= nFileSystemNameSize)
-        {
-            SetLastError(ERROR_BAD_LENGTH);
-            goto CleanAndQuit;
-        }
-
-        /* Copy and zero */
-        RtlCopyMemory(lpFileSystemNameBuffer, VolumeAttr->FileSystemName, VolumeAttr->FileSystemNameLength);
-        lpFileSystemNameBuffer[VolumeAttr->FileSystemNameLength / sizeof(WCHAR)] = UNICODE_NULL;
-    }
-
-    /* If user wants wants max compo len, return it */
-    if (lpMaximumComponentLength != NULL)
-    {
-        *lpMaximumComponentLength = VolumeAttr->MaximumComponentNameLength;
-    }
-
-    /* If user wants wants FS flags, return them */
-    if (lpFileSystemFlags != NULL)
-    {
-        *lpFileSystemFlags = VolumeAttr->FileSystemAttributes;
-    }
-
-    /* We did it! */
-    Ret = TRUE;
-
-CleanAndQuit:
-    NtClose(VolumeHandle);
-
-    if (VolumeInfo != NULL)
-    {
-        RtlFreeHeap(RtlGetProcessHeap(), 0, VolumeInfo);
-    }
-
-    if (VolumeAttr != NULL)
-    {
-        RtlFreeHeap(RtlGetProcessHeap(), 0, VolumeAttr);
-    }
-
-    return Ret;
+    RtlFreeUnicodeString(NtPath);
+    BaseSetLastNTError(Status);
+    return FALSE;
 }
 
-/*
- * @implemented
- */
-BOOL
-WINAPI
-SetVolumeLabelA(IN LPCSTR lpRootPathName,
-                IN LPCSTR lpVolumeName OPTIONAL) /* NULL if deleting label */
+static VOID
+BasepFreeVolumeQuery(
+    _In_ PVOLUME_QUERY Query)
 {
-    BOOL Ret;
-    UNICODE_STRING VolumeNameU;
-    PUNICODE_STRING RootPathNameU;
-
-    if (lpRootPathName == NULL)
-    {
-        lpRootPathName = "\\";
-    }
-
-    RootPathNameU = Basep8BitStringToStaticUnicodeString(lpRootPathName);
-    if (RootPathNameU == NULL)
-    {
-        return FALSE;
-    }
-
-    if (lpVolumeName != NULL)
-    {
-        if (!Basep8BitStringToDynamicUnicodeString(&VolumeNameU, lpVolumeName))
-        {
-            return FALSE;
-        }
-    }
-    else
-    {
-        VolumeNameU.Buffer = NULL;
-    }
-
-    Ret = SetVolumeLabelW(RootPathNameU->Buffer, VolumeNameU.Buffer);
-    RtlFreeUnicodeString(&VolumeNameU);
-    return Ret;
+    if (Query->Volume)
+        RtlFreeHeap(RtlGetProcessHeap(), 0, Query->Volume);
+    if (Query->Attributes)
+        RtlFreeHeap(RtlGetProcessHeap(), 0, Query->Attributes);
 }
 
-/*
- * @implemented
- */
-BOOL
-WINAPI
-SetVolumeLabelW(IN LPCWSTR lpRootPathName,
-                IN LPCWSTR lpVolumeName OPTIONAL) /* NULL if deleting label */
+static PVOID
+BasepQueryVolume(
+    _In_ HANDLE Volume,
+    _In_ FS_INFORMATION_CLASS Class,
+    _In_ ULONG HeaderSize,
+    _In_ ULONG TextSize)
 {
-    BOOL Ret;
+    /* A size that wraps leaves less than the header, which the query refuses */
+    ULONG Size = HeaderSize + TextSize;
+    IO_STATUS_BLOCK Io;
     NTSTATUS Status;
-    PWSTR VolumeRoot;
-    HANDLE VolumeHandle;
-    WCHAR VolumeGuid[MAX_PATH];
-    IO_STATUS_BLOCK IoStatusBlock;
-    OBJECT_ATTRIBUTES ObjectAttributes;
-    PFILE_FS_LABEL_INFORMATION FsLabelInfo;
-    UNICODE_STRING VolumeName, NtVolumeName;
+    PVOID Buffer;
 
-    /* If no root path provided, default to \ */
-    VolumeRoot = L"\\";
-
-    /* If user wants to set a label, make it a string */
-    if (lpVolumeName != NULL)
-    {
-        RtlInitUnicodeString(&VolumeName, lpVolumeName);
-    }
-    else
-    {
-        VolumeName.Length = 0;
-        VolumeName.MaximumLength = 0;
-        VolumeName.Buffer = NULL;
-    }
-
-    /* If we received a volume, try to get its GUID name */
-    if (lpRootPathName != NULL)
-    {
-        Ret = GetVolumeNameForVolumeMountPointW(lpRootPathName, VolumeGuid, MAX_PATH);
-    }
-    else
-    {
-        Ret = FALSE;
-    }
-
-    /* If we got the GUID name, use it */
-    if (Ret)
-    {
-        VolumeRoot = VolumeGuid;
-    }
-    else
-    {
-        /* Otherwise, use the name provided by the caller */
-        if (lpRootPathName != NULL)
-        {
-            VolumeRoot = (PWSTR)lpRootPathName;
-        }
-    }
-
-    /* Convert to a NT path */
-    if (!RtlDosPathNameToNtPathName_U(VolumeRoot, &NtVolumeName, NULL, NULL))
-    {
-        SetLastError(ERROR_PATH_NOT_FOUND);
-        return FALSE;
-    }
-
-
-    /* Check we really end with a backslash */
-    if (NtVolumeName.Buffer[(NtVolumeName.Length / sizeof(WCHAR)) - 1] != L'\\')
-    {
-        RtlFreeHeap(RtlGetProcessHeap(), 0, NtVolumeName.Buffer);
-        BaseSetLastNTError(STATUS_OBJECT_NAME_INVALID);
-        return FALSE;
-    }
-
-    /* Try to open the root directory */
-    InitializeObjectAttributes(&ObjectAttributes, &NtVolumeName,
-                               OBJ_CASE_INSENSITIVE, NULL, NULL);
-
-    Status = NtOpenFile(&VolumeHandle, SYNCHRONIZE | FILE_WRITE_DATA,
-                        &ObjectAttributes, &IoStatusBlock,
-                        FILE_SHARE_READ | FILE_SHARE_WRITE,
-                        FILE_SYNCHRONOUS_IO_NONALERT);
+    Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, max(Size, HeaderSize));
+    Status = Buffer ? NtQueryVolumeInformationFile(Volume, &Io, Buffer, Size, Class) : STATUS_NO_MEMORY;
     if (!NT_SUCCESS(Status))
     {
-        RtlFreeHeap(RtlGetProcessHeap(), 0, NtVolumeName.Buffer);
+        if (Buffer)
+            RtlFreeHeap(RtlGetProcessHeap(), 0, Buffer);
         BaseSetLastNTError(Status);
-        return FALSE;
+        return NULL;
     }
+    return Buffer;
+}
 
-    /* Validate it's really a root path */
-    if (!IsThisARootDirectory(VolumeHandle, NULL))
+static BOOL
+BasepGetVolumeInformation(
+    _In_opt_ PCWSTR RootPath,
+    _In_ BOOL NeedVolume,
+    _In_ BOOL NeedAttributes,
+    _In_ ULONG LabelSize,
+    _In_ ULONG FileSystemSize,
+    _Out_ PVOLUME_QUERY Query)
+{
+    UNICODE_STRING NtPath;
+    HANDLE Volume;
+    BOOL Result = TRUE;
+
+    RtlZeroMemory(Query, sizeof(*Query));
+    if (!BasepOpenVolumeRoot(RootPath, TRUE, &Volume, &NtPath))
+        return FALSE;
+    RtlFreeUnicodeString(&NtPath);
+    if (NeedVolume)
     {
-        RtlFreeHeap(RtlGetProcessHeap(), 0, NtVolumeName.Buffer);
-        NtClose(VolumeHandle);
-        SetLastError(ERROR_DIR_NOT_ROOT);
+        Query->Volume = BasepQueryVolume(Volume, FileFsVolumeInformation, sizeof(*Query->Volume), LabelSize);
+        Result = Query->Volume != NULL;
+    }
+    if (Result && NeedAttributes)
+    {
+        Query->Attributes = BasepQueryVolume(Volume, FileFsAttributeInformation, sizeof(*Query->Attributes), FileSystemSize);
+        Result = Query->Attributes != NULL;
+    }
+    NtClose(Volume);
+    if (!Result)
+        BasepFreeVolumeQuery(Query);
+    return Result;
+}
+
+static BOOL
+BasepCopyVolumeText(
+    _Out_writes_bytes_(TextSize) PWSTR Text,
+    _In_ ULONG TextSize,
+    _In_reads_bytes_(Length) PCWSTR Source,
+    _In_ ULONG Length)
+{
+    if (Length >= TextSize)
+    {
+        SetLastError(ERROR_BAD_LENGTH);
+        return FALSE;
+    }
+    RtlCopyMemory(Text, Source, Length);
+    Text[Length / sizeof(WCHAR)] = UNICODE_NULL;
+    return TRUE;
+}
+
+BOOL
+WINAPI
+GetVolumeInformationW(
+    LPCWSTR lpRootPathName,
+    LPWSTR lpVolumeNameBuffer,
+    DWORD nVolumeNameSize,
+    LPDWORD lpVolumeSerialNumber,
+    LPDWORD lpMaximumComponentLength,
+    LPDWORD lpFileSystemFlags,
+    LPWSTR lpFileSystemNameBuffer,
+    DWORD nFileSystemNameSize)
+{
+    ULONG LabelSize = lpVolumeNameBuffer ? nVolumeNameSize * sizeof(WCHAR) : MAX_PATH * sizeof(WCHAR);
+    ULONG FileSystemSize = lpFileSystemNameBuffer ? nFileSystemNameSize * sizeof(WCHAR) : MAX_PATH * sizeof(WCHAR);
+    VOLUME_QUERY Query;
+    BOOL Result = TRUE;
+
+    if (!BasepGetVolumeInformation(lpRootPathName, lpVolumeNameBuffer || lpVolumeSerialNumber,
+                                   lpFileSystemNameBuffer || lpMaximumComponentLength || lpFileSystemFlags,
+                                   LabelSize, FileSystemSize, &Query))
+    {
         return FALSE;
     }
 
-    /* Done */
-    NtClose(VolumeHandle);
+    if (lpVolumeNameBuffer)
+        Result = BasepCopyVolumeText(lpVolumeNameBuffer, LabelSize, Query.Volume->VolumeLabel, Query.Volume->VolumeLabelLength);
+    if (Result && lpVolumeSerialNumber)
+        *lpVolumeSerialNumber = Query.Volume->VolumeSerialNumber;
+    if (Result && lpFileSystemNameBuffer)
+    {
+        Result = BasepCopyVolumeText(lpFileSystemNameBuffer, FileSystemSize, Query.Attributes->FileSystemName,
+                                     Query.Attributes->FileSystemNameLength);
+    }
+    if (Result && lpMaximumComponentLength)
+        *lpMaximumComponentLength = Query.Attributes->MaximumComponentNameLength;
+    if (Result && lpFileSystemFlags)
+        *lpFileSystemFlags = Query.Attributes->FileSystemAttributes;
+    BasepFreeVolumeQuery(&Query);
+    return Result;
+}
 
-    /* Now, open the volume to perform the label change */
-    NtVolumeName.Length -= sizeof(WCHAR);
-    InitializeObjectAttributes(&ObjectAttributes, &NtVolumeName,
-                               OBJ_CASE_INSENSITIVE, NULL, NULL);
+static BOOL
+BasepCopyVolumeTextA(
+    _Out_writes_z_(TextSize) PSTR Text,
+    _In_ ULONG TextSize,
+    _In_ PWSTR Source,
+    _In_ ULONG Length)
+{
+    UNICODE_STRING String;
+    ANSI_STRING Ansi;
+    NTSTATUS Status;
 
-    Status = NtOpenFile(&VolumeHandle, SYNCHRONIZE | FILE_WRITE_DATA,
-                        &ObjectAttributes, &IoStatusBlock,
-                        FILE_SHARE_READ | FILE_SHARE_WRITE,
+    String.Buffer = Source;
+    String.Length = String.MaximumLength = (USHORT)Length;
+    Ansi.Buffer = Text;
+    Ansi.Length = 0;
+    Ansi.MaximumLength = (USHORT)(TextSize + 1);
+    Status = RtlUnicodeStringToAnsiString(&Ansi, &String, FALSE);
+    if (NT_SUCCESS(Status))
+        return TRUE;
+    BaseSetLastNTError(Status);
+    return FALSE;
+}
+
+BOOL
+WINAPI
+GetVolumeInformationA(
+    LPCSTR lpRootPathName,
+    LPSTR lpVolumeNameBuffer,
+    DWORD nVolumeNameSize,
+    LPDWORD lpVolumeSerialNumber,
+    LPDWORD lpMaximumComponentLength,
+    LPDWORD lpFileSystemFlags,
+    LPSTR lpFileSystemNameBuffer,
+    DWORD nFileSystemNameSize)
+{
+    ULONG LabelSize = lpVolumeNameBuffer ? nVolumeNameSize * sizeof(WCHAR) : MAX_PATH * sizeof(WCHAR);
+    ULONG FileSystemSize = lpFileSystemNameBuffer ? nFileSystemNameSize * sizeof(WCHAR) : MAX_PATH * sizeof(WCHAR);
+    PWSTR RootPath = NULL;
+    VOLUME_QUERY Query;
+    BOOL Result;
+
+    if (lpRootPathName)
+    {
+        RootPath = FilenameA2W(lpRootPathName);
+        if (!RootPath)
+            return FALSE;
+    }
+    Result = BasepGetVolumeInformation(RootPath, lpVolumeNameBuffer || lpVolumeSerialNumber,
+                                       lpFileSystemNameBuffer || lpMaximumComponentLength || lpFileSystemFlags,
+                                       LabelSize, FileSystemSize, &Query);
+    RtlFreeHeap(RtlGetProcessHeap(), 0, RootPath);
+    if (!Result)
+        return FALSE;
+
+    if (lpVolumeNameBuffer && Query.Volume->VolumeLabelLength >= LabelSize)
+    {
+        SetLastError(ERROR_BAD_LENGTH);
+        Result = FALSE;
+    }
+    if (Result && lpVolumeSerialNumber)
+        *lpVolumeSerialNumber = Query.Volume->VolumeSerialNumber;
+    if (Result && lpFileSystemNameBuffer && Query.Attributes->FileSystemNameLength >= FileSystemSize)
+    {
+        SetLastError(ERROR_BAD_LENGTH);
+        Result = FALSE;
+    }
+    if (Result && lpMaximumComponentLength)
+        *lpMaximumComponentLength = Query.Attributes->MaximumComponentNameLength;
+    if (Result && lpFileSystemFlags)
+        *lpFileSystemFlags = Query.Attributes->FileSystemAttributes;
+    if (Result && lpVolumeNameBuffer)
+    {
+        Result = BasepCopyVolumeTextA(lpVolumeNameBuffer, nVolumeNameSize, Query.Volume->VolumeLabel,
+                                      Query.Volume->VolumeLabelLength);
+    }
+    if (Result && lpFileSystemNameBuffer)
+    {
+        Result = BasepCopyVolumeTextA(lpFileSystemNameBuffer, nFileSystemNameSize, Query.Attributes->FileSystemName,
+                                      Query.Attributes->FileSystemNameLength);
+    }
+    BasepFreeVolumeQuery(&Query);
+    return Result;
+}
+
+BOOL
+WINAPI
+SetVolumeLabelW(
+    LPCWSTR lpRootPathName,
+    LPCWSTR lpVolumeName)
+{
+    SIZE_T Length = lpVolumeName ? wcslen(lpVolumeName) * sizeof(WCHAR) : 0;
+    WCHAR VolumeName[MAX_PATH];
+    PFILE_FS_LABEL_INFORMATION Label;
+    OBJECT_ATTRIBUTES Attributes;
+    UNICODE_STRING NtPath;
+    IO_STATUS_BLOCK Io;
+    NTSTATUS Status;
+    HANDLE Volume;
+
+    if (!BasepOpenVolumeRoot(lpRootPathName, FALSE, &Volume, &NtPath))
+        return FALSE;
+    NtClose(Volume);
+
+    /* The label belongs to the volume itself, which is the path without its last backslash */
+    NtPath.Length -= sizeof(WCHAR);
+    InitializeObjectAttributes(&Attributes, &NtPath, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = NtOpenFile(&Volume, FILE_WRITE_DATA | SYNCHRONIZE, &Attributes, &Io, FILE_SHARE_READ | FILE_SHARE_WRITE,
                         FILE_SYNCHRONOUS_IO_NONALERT);
-
-    RtlFreeHeap(RtlGetProcessHeap(), 0, NtVolumeName.Buffer);
-
-    if (!NT_SUCCESS(Status))
+    RtlFreeUnicodeString(&NtPath);
+    if (NT_SUCCESS(Status) && Length > MAXUSHORT)
     {
-        BaseSetLastNTError(Status);
-        return FALSE;
+        NtClose(Volume);
+        Status = STATUS_INVALID_VOLUME_LABEL;
     }
-
-    /* Assume success */
-    Ret = TRUE;
-
-    /* Allocate a buffer that can hold new label and its size */
-    FsLabelInfo = RtlAllocateHeap(RtlGetProcessHeap(), 0, sizeof(FILE_FS_LABEL_INFORMATION) + VolumeName.Length);
-    if (FsLabelInfo != NULL)
+    else if (NT_SUCCESS(Status))
     {
-        /* Copy name and set its size */
-        RtlCopyMemory(FsLabelInfo->VolumeLabel, VolumeName.Buffer, VolumeName.Length);
-        FsLabelInfo->VolumeLabelLength = VolumeName.Length;
-
-        /* And finally, set new label */
-        Status = NtSetVolumeInformationFile(VolumeHandle, &IoStatusBlock, FsLabelInfo, sizeof(FILE_FS_LABEL_INFORMATION) + VolumeName.Length, FileFsLabelInformation);
-    }
-    else
-    {
-        /* Allocation failed */
+        Label = RtlAllocateHeap(RtlGetProcessHeap(), 0, sizeof(*Label) + Length);
         Status = STATUS_NO_MEMORY;
+        if (Label)
+        {
+            Label->VolumeLabelLength = (ULONG)Length;
+            RtlCopyMemory(Label->VolumeLabel, lpVolumeName, Length);
+            Status = NtSetVolumeInformationFile(Volume, &Io, Label, sizeof(*Label) + (ULONG)Length, FileFsLabelInformation);
+            RtlFreeHeap(RtlGetProcessHeap(), 0, Label);
+        }
+        NtClose(Volume);
     }
-
-    /* In case of failure, set status and mark failure */
     if (!NT_SUCCESS(Status))
     {
         BaseSetLastNTError(Status);
-        Ret = FALSE;
+        return FALSE;
     }
 
-    /* We're done */
-    NtClose(VolumeHandle);
-
-    /* Free buffer if required */
-    if (FsLabelInfo != NULL)
-    {
-        RtlFreeHeap(RtlGetProcessHeap(), 0, FsLabelInfo);
-    }
-
-    return Ret;
+    /* Callers see the last error of this lookup after a success */
+    if (lpRootPathName)
+        GetVolumeNameForVolumeMountPointW(lpRootPathName, VolumeName, RTL_NUMBER_OF(VolumeName));
+    return TRUE;
 }
 
-/*
- * @implemented (Wine 13 sep 2008)
- */
-HANDLE
+BOOL
 WINAPI
-FindFirstVolumeW(IN LPWSTR volume,
-                 IN DWORD len)
+SetVolumeLabelA(
+    LPCSTR lpRootPathName,
+    LPCSTR lpVolumeName)
 {
-    DWORD size = 1024;
-    DWORD br;
-    HANDLE mgr = CreateFileW( MOUNTMGR_DOS_DEVICE_NAME, 0, FILE_SHARE_READ|FILE_SHARE_WRITE,
-                              NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, INVALID_HANDLE_VALUE );
-    if (mgr == INVALID_HANDLE_VALUE) return INVALID_HANDLE_VALUE;
+    PWSTR RootPath = NULL;
+    UNICODE_STRING VolumeName = { 0 };
+    BOOL Result;
 
-    for (;;)
+    if (lpRootPathName)
     {
-        MOUNTMGR_MOUNT_POINT input;
-        MOUNTMGR_MOUNT_POINTS *output;
+        RootPath = FilenameA2W(lpRootPathName);
+        if (!RootPath)
+            return FALSE;
+    }
+    Result = (!lpVolumeName || Basep8BitStringToDynamicUnicodeString(&VolumeName, lpVolumeName)) &&
+             SetVolumeLabelW(RootPath, VolumeName.Buffer);
+    RtlFreeUnicodeString(&VolumeName);
+    RtlFreeHeap(RtlGetProcessHeap(), 0, RootPath);
+    return Result;
+}
 
-        if (!(output = RtlAllocateHeap( RtlGetProcessHeap(), 0, size )))
-        {
-            SetLastError( ERROR_NOT_ENOUGH_MEMORY );
-            break;
-        }
-        memset( &input, 0, sizeof(input) );
+static BOOL
+BasepTakeVolume(
+    _Inout_ PFIND_VOLUME Find,
+    _Out_writes_z_(Size) PWSTR VolumeName,
+    _In_ DWORD Size)
+{
+    PMOUNTMGR_MOUNT_POINT Point;
+    UNICODE_STRING Link;
 
-        if (!DeviceIoControl( mgr, IOCTL_MOUNTMGR_QUERY_POINTS, &input, sizeof(input),
-                              output, size, &br, NULL ))
-        {
-            if (GetLastError() != ERROR_MORE_DATA) break;
-            size = output->Size;
-            RtlFreeHeap( RtlGetProcessHeap(), 0, output );
+    for (; Find->Next < Find->Points->NumberOfMountPoints; Find->Next++)
+    {
+        Point = &Find->Points->MountPoints[Find->Next];
+        Link.Buffer = (PWSTR)((PUCHAR)Find->Points + Point->SymbolicLinkNameOffset);
+        Link.Length = Link.MaximumLength = Point->SymbolicLinkNameLength;
+        if (!Point->SymbolicLinkNameOffset || !MOUNTMGR_IS_NT_VOLUME_NAME(&Link))
             continue;
-        }
-        CloseHandle( mgr );
-        /* abuse the Size field to store the current index */
-        output->Size = 0;
-        if (!FindNextVolumeW( output, volume, len ))
-        {
-            RtlFreeHeap( RtlGetProcessHeap(), 0, output );
-            return INVALID_HANDLE_VALUE;
-        }
-        return (HANDLE)output;
+
+        /* A name that does not fit stays the next one */
+        if (!BasepCopyVolumeName(&Link, VolumeName, Size))
+            return FALSE;
+        Find->Next++;
+        return TRUE;
     }
-    CloseHandle( mgr );
-    return INVALID_HANDLE_VALUE;
+    SetLastError(ERROR_NO_MORE_FILES);
+    return FALSE;
 }
 
-/*
- * @implemented (Wine 13 sep 2008)
- */
 HANDLE
 WINAPI
-FindFirstVolumeA(IN LPSTR volume,
-                 IN DWORD len)
+FindFirstVolumeW(
+    LPWSTR lpszVolumeName,
+    DWORD cchBufferLength)
 {
-    WCHAR *buffer = NULL;
-    HANDLE handle;
+    MOUNTMGR_MOUNT_POINT Every = { 0 };
+    PFIND_VOLUME Find;
+    DWORD Error;
 
-    buffer = RtlAllocateHeap( RtlGetProcessHeap(), 0, len * sizeof(WCHAR) );
-
-    if (!buffer)
+    Find = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Find));
+    if (!Find)
     {
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return INVALID_HANDLE_VALUE;
     }
+    Find->Points = BasepQueryMountManager(IOCTL_MOUNTMGR_QUERY_POINTS, &Every, sizeof(Every));
+    if (Find->Points && BasepTakeVolume(Find, lpszVolumeName, cchBufferLength))
+        return (HANDLE)Find;
 
-    handle = FindFirstVolumeW( buffer, len );
-
-    if (handle != INVALID_HANDLE_VALUE)
-    {
-        if (!WideCharToMultiByte( CP_ACP, 0, buffer, -1, volume, len, NULL, NULL ))
-        {
-            FindVolumeClose( handle );
-            handle = INVALID_HANDLE_VALUE;
-        }
-    }
-    RtlFreeHeap( RtlGetProcessHeap(), 0, buffer );
-    return handle;
+    Error = GetLastError();
+    FindVolumeClose((HANDLE)Find);
+    SetLastError(Error);
+    return INVALID_HANDLE_VALUE;
 }
 
-/*
- * @implemented (Wine 13 sep 2008)
- */
 BOOL
 WINAPI
-FindVolumeClose(IN HANDLE hFindVolume)
+FindNextVolumeW(
+    HANDLE hFindVolume,
+    LPWSTR lpszVolumeName,
+    DWORD cchBufferLength)
 {
-    return RtlFreeHeap(RtlGetProcessHeap(), 0, hFindVolume);
+    if (!hFindVolume || hFindVolume == INVALID_HANDLE_VALUE)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    return BasepTakeVolume(hFindVolume, lpszVolumeName, cchBufferLength);
 }
 
-/*
- * @implemented
- */
 BOOL
 WINAPI
-GetVolumePathNameW(IN LPCWSTR lpszFileName,
-                   IN LPWSTR lpszVolumePathName,
-                   IN DWORD cchBufferLength)
+FindVolumeClose(
+    HANDLE hFindVolume)
 {
-    BOOL MountPoint;
-    DWORD FullPathLen;
-    WCHAR OldFilePart;
-    UNICODE_STRING FullPath;
-    PWSTR FullPathBuf, FilePart, VolumeNameBuf;
+    PFIND_VOLUME Find = hFindVolume;
 
-    /* Probe for full path len */
-    FullPathLen = GetFullPathNameW(lpszFileName, 0, NULL, NULL);
-    if (FullPathLen == 0)
+    if (!hFindVolume || hFindVolume == INVALID_HANDLE_VALUE)
     {
+        SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-
-    /* Allocate a big enough buffer to receive it */
-    FullPathBuf = RtlAllocateHeap(RtlGetProcessHeap(), 0, (FullPathLen + 10) * sizeof(WCHAR));
-    if (FullPathBuf == NULL)
-    {
-        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-        return FALSE;
-    }
-
-    /* And get full path name */
-    if (GetFullPathNameW(lpszFileName, FullPathLen + 10, FullPathBuf, &FilePart) == 0)
-    {
-        RtlFreeHeap(RtlGetProcessHeap(), 0, FullPathBuf);
-        return FALSE;
-    }
-
-    /* Make a string out of it */
-    RtlInitUnicodeString(&FullPath, FullPathBuf);
-    /* We will finish our string with '\', for ease of the parsing after */
-    if (FullPath.Buffer[(FullPath.Length / sizeof(WCHAR)) - 1] != L'\\')
-    {
-        FullPath.Length += sizeof(WCHAR);
-        FullPath.Buffer[(FullPath.Length / sizeof(WCHAR)) - 1] = L'\\';
-        FullPath.Buffer[FullPath.Length / sizeof(WCHAR)] = UNICODE_NULL;
-    }
-
-    /* Allocate a buffer big enough to receive our volume name */
-    VolumeNameBuf = RtlAllocateHeap(RtlGetProcessHeap(), 0, 0x2000 * sizeof(WCHAR));
-    if (VolumeNameBuf == NULL)
-    {
-        RtlFreeHeap(RtlGetProcessHeap(), 0, FullPathBuf);
-        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-        return FALSE;
-    }
-
-    /* We don't care about file part: we added an extra backslash, so there's no
-     * file, we're back at the dir level.
-     * We'll recompute file part afterwards
-     */
-    FilePart = NULL;
-    /* Keep track of the letter we could drop to shorten the string */
-    OldFilePart = UNICODE_NULL;
-    /* As long as querying volume name fails, keep looping */
-    while (!BasepGetVolumeNameForVolumeMountPoint(FullPath.Buffer, VolumeNameBuf, 0x2000u, &MountPoint))
-    {
-        USHORT LastSlash;
-
-        /* Not a mount point, but opening returning access denied? Assume it's one, just not
-         * a reparse backed one (classic mount point, a device)!
-         */
-        if (!MountPoint && GetLastError() == ERROR_ACCESS_DENIED)
-        {
-            MountPoint = TRUE;
-        }
-
-        /* BasepGetVolumeNameForVolumeMountPoint failed, but returned a volume name.
-         * This can happen when we are given a reparse point where MountMgr could find associated
-         * volume name which is not a valid DOS volume
-         * A valid DOS name always starts with \\
-         */
-        if (VolumeNameBuf[0] != UNICODE_NULL && (FullPath.Buffer[0] != L'\\' || FullPath.Buffer[1] != L'\\'))
-        {
-            CHAR RootPathName[4];
-
-            /* Construct a simple <letter>:\ string to get drive type */
-            RootPathName[0] = FullPath.Buffer[0];
-            RootPathName[1] = ':';
-            RootPathName[2] = '\\';
-            RootPathName[3] = ANSI_NULL;
-
-            /* If we weren't given a drive letter actually, or if that's not a remote drive
-             * Note: in this code path, we're recursive and stop fail loop
-             */
-            if (FullPath.Buffer[1] != L':' || GetDriveTypeA(RootPathName) != DRIVE_REMOTE)
-            {
-                BOOL Ret;
-
-                /* We won't need the full path, we'll now work with the returned volume name */
-                RtlFreeHeap(RtlGetProcessHeap(), 0, FullPathBuf);
-                /* If it wasn't an NT name which was returned */
-                if ((VolumeNameBuf[0] != L'\\') || (VolumeNameBuf[1] != L'?') ||
-                    (VolumeNameBuf[2] != L'?') || (VolumeNameBuf[3] != L'\\'))
-                {
-                    PWSTR GlobalPath;
-                    UNICODE_STRING GlobalRoot;
-
-                    /* Create a new name in the NT namespace (from Win32) */
-                    RtlInitUnicodeString(&FullPath, VolumeNameBuf);
-                    RtlInitUnicodeString(&GlobalRoot, L"\\\\?\\GLOBALROOT");
-
-                    /* We allocate a buffer than can contain both the namespace and the volume name */
-                    GlobalPath = RtlAllocateHeap(RtlGetProcessHeap(), 0, FullPath.Length + GlobalRoot.Length);
-                    if (GlobalPath == NULL)
-                    {
-                        RtlFreeHeap(RtlGetProcessHeap(), 0, VolumeNameBuf);
-                        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-                        return FALSE;
-                    }
-
-                    /* Fill in the new query name */
-                    RtlCopyMemory(GlobalPath, GlobalRoot.Buffer, GlobalRoot.Length);
-                    RtlCopyMemory((PVOID)((ULONG_PTR)GlobalPath + GlobalRoot.Length), FullPath.Buffer, FullPath.Length);
-                    GlobalPath[(FullPath.Length + GlobalRoot.Length) / sizeof(WCHAR)] = UNICODE_NULL;
-
-                    /* Give it another try */
-                    Ret = GetVolumePathNameW(GlobalPath, lpszVolumePathName, cchBufferLength);
-
-                    RtlFreeHeap(RtlGetProcessHeap(), 0, GlobalPath);
-                }
-                else
-                {
-                    /* If we don't have a drive letter in the Win32 name space \\.\<letter>: */
-                    if ((VolumeNameBuf[4] != UNICODE_NULL) && (VolumeNameBuf[5] != L':'))
-                    {
-                        /* Shit our starting \\ */
-                        RtlInitUnicodeString(&FullPath, VolumeNameBuf);
-                        RtlMoveMemory(VolumeNameBuf, (PVOID)((ULONG_PTR)VolumeNameBuf + (2 * sizeof(WCHAR))), FullPath.Length - (3 * sizeof(WCHAR)));
-                    }
-                    /* Otherwise, just make sure we're double \ at the being to query again with the
-                     * proper namespace
-                     */
-                    else
-                    {
-                        VolumeNameBuf[1] = L'\\';
-                    }
-
-                    /* Give it another try */
-                    Ret = GetVolumePathNameW(VolumeNameBuf, lpszVolumePathName, cchBufferLength);
-                }
-
-                /* And done! */
-                RtlFreeHeap(RtlGetProcessHeap(), 0, VolumeNameBuf);
-                return Ret;
-            }
-        }
-
-        /* No mount point but with a file part? Restore filepart and exit */
-        if (!MountPoint && FilePart != NULL)
-        {
-            FilePart[0] = OldFilePart;
-            RtlInitUnicodeString(&FullPath, FullPathBuf);
-            break;
-        }
-
-        /* We cannot go down the path any longer, too small */
-        if (FullPath.Length <= sizeof(WCHAR))
-        {
-            break;
-        }
-
-        /* Prepare the next split */
-        LastSlash = (FullPath.Length / sizeof(WCHAR)) - 2;
-        if (FullPath.Length / sizeof(WCHAR) != 2)
-        {
-            do
-            {
-                if (FullPath.Buffer[LastSlash] == L'\\')
-                {
-                    break;
-                }
-
-                --LastSlash;
-            } while (LastSlash != 0);
-        }
-
-        /* We couldn't split path, quit */
-        if (LastSlash == 0)
-        {
-            break;
-        }
-
-        /* If that's a mount point, keep track of the directory name */
-        if (MountPoint)
-        {
-            FilePart = &FullPath.Buffer[LastSlash + 1];
-            OldFilePart = FilePart[0];
-            /* And null terminate the string */
-            FilePart[0] = UNICODE_NULL;
-        }
-        /* Otherwise, just null terminate the string */
-        else
-        {
-            FullPath.Buffer[LastSlash + 1] = UNICODE_NULL;
-        }
-
-        /* We went down a bit in the path, fix the string and retry */
-        RtlInitUnicodeString(&FullPath, FullPathBuf);
-    }
-
-    /* Once here, we'll return something from the full path buffer, so release
-     * output buffer
-     */
-    RtlFreeHeap(RtlGetProcessHeap(), 0, VolumeNameBuf);
-
-    /* Not a mount point, bail out */
-    if (!MountPoint && FilePart == NULL)
-    {
-        RtlFreeHeap(RtlGetProcessHeap(), 0, FullPathBuf);
-        return FALSE;
-    }
-
-    /* Make sure we have enough room to copy our volume */
-    if ((cchBufferLength * sizeof(WCHAR)) < FullPath.Length + sizeof(UNICODE_NULL))
-    {
-        RtlFreeHeap(RtlGetProcessHeap(), 0, FullPathBuf);
-        SetLastError(ERROR_FILENAME_EXCED_RANGE);
-        return FALSE;
-    }
-
-    /* Copy and null terminate */
-    RtlCopyMemory(lpszVolumePathName, FullPath.Buffer, FullPath.Length);
-    lpszVolumePathName[FullPath.Length / sizeof(WCHAR)] = UNICODE_NULL;
-
-    RtlFreeHeap(RtlGetProcessHeap(), 0, FullPathBuf);
-
-    /* Done! */
+    if (Find->Points)
+        RtlFreeHeap(RtlGetProcessHeap(), 0, Find->Points);
+    RtlFreeHeap(RtlGetProcessHeap(), 0, Find);
     return TRUE;
 }
 
-/*
- * @implemented
- */
+/* The names hold only ASCII characters */
+static VOID
+BasepNarrowVolumeName(
+    _Out_writes_(BASEP_VOLUME_NAME_SIZE) PSTR Ansi,
+    _In_reads_(BASEP_VOLUME_NAME_SIZE) PCWSTR Name)
+{
+    ULONG i;
+
+    for (i = 0; i < BASEP_VOLUME_NAME_SIZE; i++)
+        Ansi[i] = (CHAR)Name[i];
+}
+
+HANDLE
+WINAPI
+FindFirstVolumeA(
+    LPSTR lpszVolumeName,
+    DWORD cchBufferLength)
+{
+    WCHAR VolumeName[BASEP_VOLUME_NAME_SIZE];
+    HANDLE Find;
+
+    Find = FindFirstVolumeW(VolumeName, min(cchBufferLength, RTL_NUMBER_OF(VolumeName)));
+    if (Find != INVALID_HANDLE_VALUE)
+        BasepNarrowVolumeName(lpszVolumeName, VolumeName);
+    return Find;
+}
+
 BOOL
 WINAPI
-FindNextVolumeA(IN HANDLE handle,
-                IN LPSTR volume,
-                IN DWORD len)
+FindNextVolumeA(
+    HANDLE hFindVolume,
+    LPSTR lpszVolumeName,
+    DWORD cchBufferLength)
 {
-    WCHAR *buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, len * sizeof(WCHAR));
-    BOOL ret;
+    WCHAR VolumeName[BASEP_VOLUME_NAME_SIZE];
 
-    if (!buffer)
+    if (!FindNextVolumeW(hFindVolume, VolumeName, min(cchBufferLength, RTL_NUMBER_OF(VolumeName))))
+        return FALSE;
+    BasepNarrowVolumeName(lpszVolumeName, VolumeName);
+    return TRUE;
+}
+
+/* Returns the characters up to the end of the given number of components, or 0 */
+static ULONG
+BasepComponentsLength(
+    _In_ PCWSTR Path,
+    _In_ ULONG Start,
+    _In_ ULONG Components)
+{
+    ULONG i = Start;
+
+    for (; Components; Components--)
+    {
+        Start = i;
+        while (Path[i] && Path[i] != L'\\')
+            i++;
+        if (i == Start || !Path[i])
+            return 0;
+        i++;
+    }
+    return i;
+}
+
+/* Takes a full path that ends in a backslash */
+static ULONG
+BasepPathRootLength(
+    _In_ PCWSTR Path,
+    _Out_ PBOOLEAN Unc)
+{
+    *Unc = FALSE;
+    if (Path[0] != L'\\')
+        return Path[1] == L':' && Path[2] == L'\\' ? 3 : 0;
+    if (Path[1] != L'\\')
+        return 0;
+    if ((Path[2] != L'?' && Path[2] != L'.') || Path[3] != L'\\')
+    {
+        *Unc = TRUE;
+        return BasepComponentsLength(Path, 2, 2);
+    }
+    if (!_wcsnicmp(Path + 4, L"UNC\\", 4))
+    {
+        *Unc = TRUE;
+        return BasepComponentsLength(Path, 8, 2);
+    }
+    return BasepComponentsLength(Path, 4, 1);
+}
+
+static BOOL
+BasepIsRootThere(
+    _In_ PCWSTR Path)
+{
+    OBJECT_ATTRIBUTES Attributes;
+    UNICODE_STRING NtPath;
+    IO_STATUS_BLOCK Io;
+    NTSTATUS Status;
+    HANDLE Root;
+
+    if (!RtlDosPathNameToNtPathName_U(Path, &NtPath, NULL, NULL))
+        return FALSE;
+    InitializeObjectAttributes(&Attributes, &NtPath, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = NtOpenFile(&Root, FILE_READ_ATTRIBUTES, &Attributes, &Io, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0);
+    RtlFreeUnicodeString(&NtPath);
+    if (NT_SUCCESS(Status))
+        NtClose(Root);
+    return NT_SUCCESS(Status);
+}
+
+/* Cuts the path back to the closest mount point or root above it */
+static BOOL
+BasepCutToVolumePath(
+    _Inout_ PWSTR Path,
+    _In_ ULONG Length)
+{
+    WCHAR VolumeName[BASEP_VOLUME_NAME_SIZE];
+    ULONG Root;
+    BOOLEAN Unc;
+
+    Root = BasepPathRootLength(Path, &Unc);
+    if (!Root)
+    {
+        SetLastError(ERROR_INVALID_NAME);
+        return FALSE;
+    }
+    ASSERT(Root <= Length);
+    for (; !Unc && Length > Root; Length--)
+    {
+        Path[Length] = UNICODE_NULL;
+        if (Path[Length - 1] == L'\\' && GetVolumeNameForVolumeMountPointW(Path, VolumeName, RTL_NUMBER_OF(VolumeName)))
+            return TRUE;
+    }
+    Path[Root] = UNICODE_NULL;
+    if (!Unc && GetVolumeNameForVolumeMountPointW(Path, VolumeName, RTL_NUMBER_OF(VolumeName)))
+        return TRUE;
+
+    /* A network drive has no volume name, and other devices only have to open */
+    if (Root == 3)
+        return GetDriveTypeW(Path) == DRIVE_REMOTE;
+    SetLastError(ERROR_INVALID_NAME);
+    return BasepIsRootThere(Path);
+}
+
+BOOL
+WINAPI
+GetVolumePathNameW(
+    LPCWSTR lpszFileName,
+    LPWSTR lpszVolumePathName,
+    DWORD cchBufferLength)
+{
+    ULONG Size, Length;
+    PWSTR Path;
+    BOOL Result;
+
+    if (!lpszFileName || !lpszVolumePathName || !cchBufferLength)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    *lpszVolumePathName = UNICODE_NULL;
+
+    Size = RtlGetFullPathName_U(lpszFileName, 0, NULL, NULL);
+    if (!Size)
+    {
+        SetLastError(ERROR_INVALID_NAME);
+        return FALSE;
+    }
+    Path = RtlAllocateHeap(RtlGetProcessHeap(), 0, Size + sizeof(L"\\"));
+    if (!Path)
     {
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return FALSE;
     }
-
-    if ((ret = FindNextVolumeW( handle, buffer, len )))
+    Length = RtlGetFullPathName_U(lpszFileName, Size, Path, NULL) / sizeof(WCHAR);
+    if (!Length || Length * sizeof(WCHAR) >= Size)
     {
-        if (!WideCharToMultiByte( CP_ACP, 0, buffer, -1, volume, len, NULL, NULL )) ret = FALSE;
-    }
-
-    RtlFreeHeap(RtlGetProcessHeap(), 0, buffer);
-    return ret;
-}
-
-/*
- * @implemented
- */
-BOOL
-WINAPI
-FindNextVolumeW(IN HANDLE handle,
-                IN LPWSTR volume,
-                IN DWORD len)
-{
-    MOUNTMGR_MOUNT_POINTS *data = handle;
-
-    while (data->Size < data->NumberOfMountPoints)
-    {
-        static const WCHAR volumeW[] = {'\\','?','?','\\','V','o','l','u','m','e','{',};
-        WCHAR *link = (WCHAR *)((char *)data + data->MountPoints[data->Size].SymbolicLinkNameOffset);
-        DWORD size = data->MountPoints[data->Size].SymbolicLinkNameLength;
-        data->Size++;
-        /* skip non-volumes */
-        if (size < sizeof(volumeW) || memcmp( link, volumeW, sizeof(volumeW) )) continue;
-        if (size + sizeof(WCHAR) >= len * sizeof(WCHAR))
-        {
-            SetLastError( ERROR_FILENAME_EXCED_RANGE );
-            return FALSE;
-        }
-        memcpy( volume, link, size );
-        volume[1] = '\\';  /* map \??\ to \\?\ */
-        volume[size / sizeof(WCHAR)] = '\\';  /* Windows appends a backslash */
-        volume[size / sizeof(WCHAR) + 1] = 0;
-        DPRINT( "returning entry %u %s\n", data->Size - 1, volume );
-        return TRUE;
-    }
-    SetLastError( ERROR_NO_MORE_FILES );
-    return FALSE;
-}
-
-/*
- * @implemented
- */
-BOOL
-WINAPI
-GetVolumePathNamesForVolumeNameA(IN LPCSTR lpszVolumeName,
-                                 IN LPSTR lpszVolumePathNames,
-                                 IN DWORD cchBufferLength,
-                                 OUT PDWORD lpcchReturnLength)
-{
-    BOOL Ret;
-    NTSTATUS Status;
-    DWORD cchReturnLength;
-    ANSI_STRING VolumePathName;
-    PUNICODE_STRING VolumeNameU;
-    UNICODE_STRING VolumePathNamesU;
-
-    /* Convert volume name to unicode */
-    VolumeNameU = Basep8BitStringToStaticUnicodeString(lpszVolumeName);
-    if (VolumeNameU == NULL)
-    {
+        RtlFreeHeap(RtlGetProcessHeap(), 0, Path);
+        SetLastError(ERROR_INVALID_NAME);
         return FALSE;
     }
-
-    /* Initialize the strings we'll use later on */
-    VolumePathName.Length = 0;
-    VolumePathName.MaximumLength = cchBufferLength;
-    VolumePathName.Buffer = lpszVolumePathNames;
-
-    VolumePathNamesU.Length = 0;
-    VolumePathNamesU.MaximumLength = sizeof(WCHAR) * cchBufferLength;
-    /* If caller provided a non 0 sized string, allocate a buffer for our unicode string */
-    if (VolumePathNamesU.MaximumLength != 0)
+    if (Path[Length - 1] != L'\\')
     {
-        VolumePathNamesU.Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, VolumePathNamesU.MaximumLength);
-        if (VolumePathNamesU.Buffer == NULL)
+        Path[Length++] = L'\\';
+        Path[Length] = UNICODE_NULL;
+    }
+
+    Result = BasepCutToVolumePath(Path, Length);
+    if (Result)
+    {
+        /* The backslash at the end is left out when only it does not fit */
+        Length = (ULONG)wcslen(Path);
+        if (Length == cchBufferLength)
+            Length--;
+        if (Length < cchBufferLength)
         {
-            SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-            return FALSE;
+            RtlCopyMemory(lpszVolumePathName, Path, Length * sizeof(WCHAR));
+            lpszVolumePathName[Length] = UNICODE_NULL;
         }
-    }
-    else
-    {
-        VolumePathNamesU.Buffer = NULL;
-    }
-
-    /* Call the -W implementation */
-    Ret = GetVolumePathNamesForVolumeNameW(VolumeNameU->Buffer, VolumePathNamesU.Buffer,
-                                           cchBufferLength, &cchReturnLength);
-    /* Call succeed, we'll return the total length */
-    if (Ret)
-    {
-        VolumePathNamesU.Length = sizeof(WCHAR) * cchReturnLength;
-    }
-    else
-    {
-        /* Else, if we fail for anything else than too small buffer, quit */
-        if (GetLastError() != ERROR_MORE_DATA)
-        {
-            if (VolumePathNamesU.Buffer != NULL)
-            {
-                RtlFreeHeap(RtlGetProcessHeap(), 0, VolumePathNamesU.Buffer);
-            }
-
-            return FALSE;
-        }
-
-        /* Otherwise, we'll just copy as much as we can */
-        VolumePathNamesU.Length = sizeof(WCHAR) * cchBufferLength;
-    }
-
-    /* Convert our output string back to ANSI */
-    Status = RtlUnicodeStringToAnsiString(&VolumePathName, &VolumePathNamesU, FALSE);
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-
-        if (VolumePathNamesU.Buffer != NULL)
-        {
-            RtlFreeHeap(RtlGetProcessHeap(), 0, VolumePathNamesU.Buffer);
-        }
-
-        return FALSE;
-    }
-
-    /* If caller wants return length, two cases... */
-    if (lpcchReturnLength != NULL)
-    {
-        /* We succeed: return the copied length */
-        if (Ret)
-        {
-            *lpcchReturnLength = VolumePathName.Length;
-        }
-        /* We failed, return the size we would have loved having! */
         else
         {
-            *lpcchReturnLength = sizeof(WCHAR) * cchReturnLength;
+            SetLastError(ERROR_FILENAME_EXCED_RANGE);
+            Result = FALSE;
         }
     }
-
-    /* Release our buffer if allocated */
-    if (VolumePathNamesU.Buffer != NULL)
-    {
-        RtlFreeHeap(RtlGetProcessHeap(), 0, VolumePathNamesU.Buffer);
-    }
-
-    return Ret;
+    RtlFreeHeap(RtlGetProcessHeap(), 0, Path);
+    return Result;
 }
 
-
-/*
- * @implemented
- */
 BOOL
 WINAPI
-GetVolumePathNamesForVolumeNameW(IN LPCWSTR lpszVolumeName,
-                                 IN LPWSTR lpszVolumePathNames,
-                                 IN DWORD cchBufferLength,
-                                 OUT PDWORD lpcchReturnLength)
+GetVolumePathNameA(
+    LPCSTR lpszFileName,
+    LPSTR lpszVolumePathName,
+    DWORD cchBufferLength)
 {
-    BOOL Ret;
-    PWSTR MultiSz;
-    DWORD BytesReturned;
-    HANDLE MountMgrHandle;
-    UNICODE_STRING VolumeName;
-    PMOUNTMGR_TARGET_NAME TargetName;
-    PMOUNTMGR_VOLUME_PATHS VolumePaths;
-    ULONG BufferSize, CharsInMgr, CharsInOutput, Paths;
+    PWSTR FileName;
+    UNICODE_STRING Path;
+    ANSI_STRING Ansi;
+    NTSTATUS Status;
+    ULONG Size;
+    BOOL Result;
 
-    /* First look that our volume name looks somehow correct */
-    RtlInitUnicodeString(&VolumeName, lpszVolumeName);
-    if (VolumeName.Buffer[(VolumeName.Length / sizeof(WCHAR)) - 1] != L'\\')
+    if (!lpszVolumePathName || !cchBufferLength)
     {
-        BaseSetLastNTError(STATUS_OBJECT_NAME_INVALID);
+        SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
+    if (!lpszFileName)
+    {
+        SetLastError(ERROR_INVALID_NAME);
+        return FALSE;
+    }
+    FileName = FilenameA2W(lpszFileName);
+    if (!FileName)
+        return FALSE;
 
-    /* Validate it's a DOS volume name finishing with a backslash */
-    if (!MOUNTMGR_IS_DOS_VOLUME_NAME_WB(&VolumeName))
+    Size = min(cchBufferLength, UNICODE_STRING_MAX_CHARS);
+    Path.Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, Size * sizeof(WCHAR));
+    if (!Path.Buffer)
+    {
+        RtlFreeHeap(RtlGetProcessHeap(), 0, FileName);
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    Result = GetVolumePathNameW(FileName, Path.Buffer, Size);
+    RtlFreeHeap(RtlGetProcessHeap(), 0, FileName);
+    if (Result)
+    {
+        RtlInitUnicodeString(&Path, Path.Buffer);
+        Ansi.Buffer = lpszVolumePathName;
+        Ansi.Length = 0;
+        Ansi.MaximumLength = (USHORT)Size;
+        if (RtlUnicodeStringToAnsiSize(&Path) > cchBufferLength)
+            Status = STATUS_NAME_TOO_LONG;
+        else
+            Status = RtlUnicodeStringToAnsiString(&Ansi, &Path, FALSE);
+        if (!NT_SUCCESS(Status))
+        {
+            BaseSetLastNTError(Status);
+            Result = FALSE;
+        }
+    }
+    RtlFreeHeap(RtlGetProcessHeap(), 0, Path.Buffer);
+    return Result;
+}
+
+static VOID
+BasepPutPathCharacter(
+    _Out_writes_(Size) PWSTR Buffer,
+    _In_ ULONG Size,
+    _Inout_ PULONG Used,
+    _In_ WCHAR Character)
+{
+    if (*Used < Size)
+        Buffer[*Used] = Character;
+    ++*Used;
+}
+
+BOOL
+WINAPI
+GetVolumePathNamesForVolumeNameW(
+    LPCWSTR lpszVolumeName,
+    LPWCH lpszVolumePathNames,
+    DWORD cchBufferLength,
+    PDWORD lpcchReturnLength)
+{
+    union
+    {
+        MOUNTMGR_TARGET_NAME Target;
+        WCHAR Text[sizeof(MOUNTMGR_TARGET_NAME) + BASEP_VOLUME_NAME_SIZE];
+    } Input;
+    PMOUNTMGR_VOLUME_PATHS Paths;
+    ULONG Used = 0, Extra = 0;
+    UNICODE_STRING Name;
+    PCWSTR Path;
+
+    RtlInitUnicodeString(&Name, lpszVolumeName);
+    if (lpszVolumeName && (!Name.Length || Name.Buffer[Name.Length / sizeof(WCHAR) - 1] != L'\\'))
+    {
+        SetLastError(ERROR_INVALID_NAME);
+        return FALSE;
+    }
+    if (!lpszVolumeName || (cchBufferLength && !lpszVolumePathNames) || !MOUNTMGR_IS_DOS_VOLUME_NAME_WB(&Name))
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
 
-    /* Allocate an input MOUNTMGR_TARGET_NAME */
-    TargetName = RtlAllocateHeap(RtlGetProcessHeap(), 0, MAX_PATH * sizeof(WCHAR) + sizeof(USHORT));
-    if (TargetName == NULL)
-    {
-        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+    Input.Target.DeviceNameLength = Name.Length - sizeof(WCHAR);
+    RtlCopyMemory(Input.Target.DeviceName, Name.Buffer, Input.Target.DeviceNameLength);
+    Input.Target.DeviceName[1] = L'?';
+    Paths = BasepQueryMountManager(IOCTL_MOUNTMGR_QUERY_DOS_VOLUME_PATHS, &Input,
+                                   FIELD_OFFSET(MOUNTMGR_TARGET_NAME, DeviceName) + Input.Target.DeviceNameLength);
+    if (!Paths)
         return FALSE;
-    }
 
-    /* And fill it */
-    RtlZeroMemory(TargetName, MAX_PATH * sizeof(WCHAR) + sizeof(USHORT));
-    TargetName->DeviceNameLength = VolumeName.Length - sizeof(WCHAR);
-    RtlCopyMemory(TargetName->DeviceName, VolumeName.Buffer, TargetName->DeviceNameLength);
-    TargetName->DeviceName[1] = L'?';
-
-    /* Open the mount manager */
-    MountMgrHandle = CreateFileW(MOUNTMGR_DOS_DEVICE_NAME, 0,
-                                 FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
-                                 OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
-                                 INVALID_HANDLE_VALUE);
-    if (MountMgrHandle == INVALID_HANDLE_VALUE)
+    for (Path = Paths->MultiSz; *Path; Path++)
     {
-        RtlFreeHeap(RtlGetProcessHeap(), 0, TargetName);
+        for (; *Path; Path++)
+            BasepPutPathCharacter(lpszVolumePathNames, cchBufferLength, &Used, *Path);
+        if (Path[-1] != L'\\')
+            BasepPutPathCharacter(lpszVolumePathNames, cchBufferLength, &Used, L'\\');
+
+        /* A path that ends right at the end of the buffer asks for one more character */
+        if (Used == cchBufferLength)
+            Extra++;
+        BasepPutPathCharacter(lpszVolumePathNames, cchBufferLength, &Used, UNICODE_NULL);
+    }
+    BasepPutPathCharacter(lpszVolumePathNames, cchBufferLength, &Used, UNICODE_NULL);
+    RtlFreeHeap(RtlGetProcessHeap(), 0, Paths);
+
+    if (lpcchReturnLength)
+        *lpcchReturnLength = Used + Extra;
+    if (Used <= cchBufferLength)
+        return TRUE;
+    SetLastError(ERROR_MORE_DATA);
+    return FALSE;
+}
+
+BOOL
+WINAPI
+GetVolumePathNamesForVolumeNameA(
+    LPCSTR lpszVolumeName,
+    LPCH lpszVolumePathNames,
+    DWORD cchBufferLength,
+    PDWORD lpcchReturnLength)
+{
+    DWORD Needed = 0, Error;
+    PWSTR VolumeName, Names = NULL;
+    ULONG Length = 0;
+    BOOL Result;
+
+    VolumeName = FilenameA2W(lpszVolumeName);
+    if (!VolumeName)
         return FALSE;
-    }
-
-    /* Allocate an initial output buffer, just to get length */
-    VolumePaths = RtlAllocateHeap(RtlGetProcessHeap(), 0, sizeof(MOUNTMGR_VOLUME_PATHS));
-    if (VolumePaths == NULL)
+    if (cchBufferLength && lpszVolumePathNames)
     {
-        CloseHandle(MountMgrHandle);
-        RtlFreeHeap(RtlGetProcessHeap(), 0, TargetName);
-        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-        return FALSE;
-    }
-
-    /* Query the paths */
-    Ret = DeviceIoControl(MountMgrHandle, IOCTL_MOUNTMGR_QUERY_DOS_VOLUME_PATHS,
-                          TargetName, MAX_PATH * sizeof(WCHAR) + sizeof(USHORT),
-                          VolumePaths, sizeof(MOUNTMGR_VOLUME_PATHS), &BytesReturned,
-                          NULL);
-    /* Loop until we can query everything */
-    while (!Ret)
-    {
-        /* If failed for another reason than too small buffer, fail */
-        if (GetLastError() != ERROR_MORE_DATA)
+        Names = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, (SIZE_T)cchBufferLength * sizeof(WCHAR));
+        if (!Names)
         {
-            CloseHandle(MountMgrHandle);
-            RtlFreeHeap(RtlGetProcessHeap(), 0, TargetName);
-            RtlFreeHeap(RtlGetProcessHeap(), 0, VolumePaths);
-            return FALSE;
-        }
-
-        /* Get the required length */
-        BufferSize = VolumePaths->MultiSzLength + sizeof(MOUNTMGR_VOLUME_PATHS);
-
-        /* And reallocate our output buffer (big enough this time) */
-        RtlFreeHeap(RtlGetProcessHeap(), 0, VolumePaths);
-        VolumePaths = RtlAllocateHeap(RtlGetProcessHeap(), 0, BufferSize);
-        if (VolumePaths == NULL)
-        {
-            CloseHandle(MountMgrHandle);
-            RtlFreeHeap(RtlGetProcessHeap(), 0, TargetName);
+            RtlFreeHeap(RtlGetProcessHeap(), 0, VolumeName);
             SetLastError(ERROR_NOT_ENOUGH_MEMORY);
             return FALSE;
         }
-
-        /* Query again the mount mgr */
-        Ret = DeviceIoControl(MountMgrHandle, IOCTL_MOUNTMGR_QUERY_DOS_VOLUME_PATHS,
-                              TargetName, MAX_PATH * sizeof(WCHAR) + sizeof(USHORT),
-                              VolumePaths, BufferSize, &BytesReturned, NULL);
     }
 
-    /* We're done, no need for input nor mount mgr any longer */
-    CloseHandle(MountMgrHandle);
-    RtlFreeHeap(RtlGetProcessHeap(), 0, TargetName);
-
-    /* Initialize:
-     - Number of paths we saw (useful to count extra \)
-     - Progress in mount mgr output
-     - Progress in output buffer
-     - Direct buffer to returned MultiSz
-    */
-    Paths = 0;
-    CharsInMgr = 0;
-    CharsInOutput = 0;
-    MultiSz = VolumePaths->MultiSz;
-
-    /* If we have an output buffer */
-    if (cchBufferLength != 0)
+    Result = GetVolumePathNamesForVolumeNameW(VolumeName, Names, cchBufferLength, &Needed);
+    Error = GetLastError();
+    if (Result || Error == ERROR_MORE_DATA)
     {
-        /* Loop on the output to recopy it back to the caller
-         * Note that we loop until -1 not to handle last 0 (will be done later on)
-         */
-        for (; (CharsInMgr < VolumePaths->MultiSzLength / sizeof(WCHAR) - 1) && (CharsInOutput < cchBufferLength);
-             ++CharsInMgr, ++CharsInOutput)
+        /* There is always a NUL of its own behind the converted names */
+        if (Names)
         {
-            /* When we reach the end of a path */
-            if (MultiSz[CharsInMgr] == UNICODE_NULL)
-            {
-                /* On path done (count), add an extra \ at the end */
-                ++Paths;
-                lpszVolumePathNames[CharsInOutput] = L'\\';
-                ++CharsInOutput;
-                /* Make sure we don't overflow */
-                if (CharsInOutput == cchBufferLength)
-                {
-                    break;
-                }
-            }
-
-            /* Copy the char to the caller
-             * So, in case we're in the end of a path, we wrote two chars to
-             * the output buffer: \\ and \0
-             */
-            lpszVolumePathNames[CharsInOutput] = MultiSz[CharsInMgr];
+            RtlUnicodeToMultiByteN(lpszVolumePathNames, cchBufferLength - 1, &Length, Names,
+                                   min(Needed, cchBufferLength) * sizeof(WCHAR));
+            lpszVolumePathNames[Length] = ANSI_NULL;
         }
+        if (lpcchReturnLength)
+            *lpcchReturnLength = Result ? Length : Needed * sizeof(WCHAR);
     }
-
-    /* If output buffer was too small (ie, we couldn't parse all the input buffer) */
-    if (CharsInMgr < VolumePaths->MultiSzLength / sizeof(WCHAR) - 1)
-    {
-        /* Keep looping on it, to count the number of extra \ that will be required
-         * So that on the next call, caller can allocate enough space
-         */
-        for (; CharsInMgr < VolumePaths->MultiSzLength / sizeof(WCHAR) - 1; ++CharsInMgr)
-        {
-            if (MultiSz[CharsInMgr] == UNICODE_NULL)
-            {
-                ++Paths;
-            }
-        }
-    }
-
-    /* If we couldn't write as much as we wanted to the output buffer
-     * This handles the case where we could write everything excepted the
-     * terminating \0 for multi SZ
-     */
-    if (CharsInOutput >= cchBufferLength)
-    {
-        /* Fail and set appropriate error code */
-        Ret = FALSE;
-        SetLastError(ERROR_MORE_DATA);
-        /* If caller wants to know how many chars to allocate, return it */
-        if (lpcchReturnLength != NULL)
-        {
-            /* It's amount of extra \ + number of chars in MultiSz (including double \0) */
-            *lpcchReturnLength = Paths + (VolumePaths->MultiSzLength / sizeof(WCHAR));
-        }
-    }
-    else
-    {
-        /* It succeed so terminate the multi SZ (second \0) */
-        lpszVolumePathNames[CharsInOutput] = UNICODE_NULL;
-        Ret = TRUE;
-
-        /* If caller wants the amount of chars written, return it */
-        if (lpcchReturnLength != NULL)
-        {
-            /* Including the terminating \0 we just added */
-            *lpcchReturnLength = CharsInOutput + 1;
-        }
-    }
-
-    /* Free last bits */
-    RtlFreeHeap(RtlGetProcessHeap(), 0, VolumePaths);
-
-    /* And return */
-    return Ret;
+    RtlFreeHeap(RtlGetProcessHeap(), 0, Names);
+    RtlFreeHeap(RtlGetProcessHeap(), 0, VolumeName);
+    SetLastError(Error);
+    return Result;
 }
-
-/* EOF */

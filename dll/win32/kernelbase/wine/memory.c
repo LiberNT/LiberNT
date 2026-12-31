@@ -23,7 +23,6 @@
 #include <string.h>
 #include <limits.h>
 #include <sys/types.h>
-
 #include "ntstatus.h"
 #define WIN32_NO_STATUS
 #include "windef.h"
@@ -32,82 +31,17 @@
 #include "winternl.h"
 #include "winerror.h"
 #include "ddk/wdm.h"
-
 #include "kernelbase.h"
 #include "wine/exception.h"
 #include "wine/debug.h"
 
-WINE_DEFAULT_DEBUG_CHANNEL(heap);
-WINE_DECLARE_DEBUG_CHANNEL(virtual);
+WINE_DEFAULT_DEBUG_CHANNEL(virtual);
 WINE_DECLARE_DEBUG_CHANNEL(globalmem);
-
-
-
-static CROSS_PROCESS_WORK_LIST *open_cross_process_connection( HANDLE process )
-{
-#ifdef __aarch64__
-    CROSS_PROCESS_WORK_LIST *list;
-    HANDLE section;
-
-    RtlOpenCrossProcessEmulatorWorkConnection( process, &section, (void **)&list );
-    if (section) NtClose( section );
-    return list;
-#else
-    return NULL;
-#endif
-}
-
-static void close_cross_process_connection( CROSS_PROCESS_WORK_LIST *list )
-{
-    if (list) NtUnmapViewOfSection( GetCurrentProcess(), list );
-}
-
-static void send_cross_process_notification( CROSS_PROCESS_WORK_LIST *list, UINT id,
-                                             const void *addr, SIZE_T size, int nb_args, ... )
-{
-#ifdef __aarch64__
-    CROSS_PROCESS_WORK_ENTRY *entry;
-    void *unused;
-    va_list args;
-    int i;
-
-    if (!list) return;
-    if ((entry = RtlWow64PopCrossProcessWorkFromFreeList( &list->free_list )))
-    {
-        entry->id = id;
-        entry->addr = (ULONG_PTR)addr;
-        entry->size = size;
-        if (nb_args)
-        {
-            va_start( args, nb_args );
-            for (i = 0; i < nb_args; i++) entry->args[i] = va_arg( args, int );
-            va_end( args );
-        }
-        RtlWow64PushCrossProcessWorkOntoWorkList( &list->work_list, entry, &unused );
-    }
-#endif
-}
 
 
 /***********************************************************************
  * Virtual memory functions
  ***********************************************************************/
-
-static const SIZE_T page_mask = 0xfff;
-#define ROUND_ADDR(addr) ((void *)((UINT_PTR)(addr) & ~page_mask))
-#define ROUND_SIZE(addr,size) (((SIZE_T)(size) + ((UINT_PTR)(addr) & page_mask) + page_mask) & ~page_mask)
-
-/***********************************************************************
- *             DiscardVirtualMemory   (kernelbase.@)
- */
-DWORD WINAPI DECLSPEC_HOTPATCH DiscardVirtualMemory( void *addr, SIZE_T size )
-{
-    NTSTATUS status;
-    LPVOID ret = addr;
-
-    status = NtAllocateVirtualMemory( GetCurrentProcess(), &ret, 0, &size, MEM_RESET, PAGE_NOACCESS );
-    return RtlNtStatusToDosError( status );
-}
 
 
 /***********************************************************************
@@ -115,155 +49,11 @@ DWORD WINAPI DECLSPEC_HOTPATCH DiscardVirtualMemory( void *addr, SIZE_T size )
  */
 BOOL WINAPI DECLSPEC_HOTPATCH FlushViewOfFile( const void *base, SIZE_T size )
 {
-    NTSTATUS status = NtFlushVirtualMemory( GetCurrentProcess(), &base, &size, 0 );
+    IO_STATUS_BLOCK iosb;
+    NTSTATUS status = NtFlushVirtualMemory( GetCurrentProcess(), &base, &size, &iosb );
 
     if (status == STATUS_NOT_MAPPED_DATA) status = STATUS_SUCCESS;
     return set_ntstatus( status );
-}
-
-
-/****************************************************************************
- *           FlushInstructionCache   (kernelbase.@)
- */
-BOOL WINAPI DECLSPEC_HOTPATCH FlushInstructionCache( HANDLE process, LPCVOID addr, SIZE_T size )
-{
-    CROSS_PROCESS_WORK_LIST *list;
-
-    if ((list = open_cross_process_connection( process )))
-    {
-        send_cross_process_notification( list, CrossProcessFlushCache, addr, size, 0 );
-        close_cross_process_connection( list );
-    }
-    return set_ntstatus( NtFlushInstructionCache( process, addr, size ));
-}
-
-
-/***********************************************************************
- *          GetLargePageMinimum   (kernelbase.@)
- */
-SIZE_T WINAPI GetLargePageMinimum(void)
-{
-    return 2 * 1024 * 1024;
-}
-
-
-static void fill_system_info( SYSTEM_INFO *si, const SYSTEM_BASIC_INFORMATION *basic_info,
-                              const SYSTEM_CPU_INFORMATION *cpu_info )
-{
-    si->wProcessorArchitecture      = cpu_info->ProcessorArchitecture;
-    si->wReserved                   = 0;
-    si->dwPageSize                  = basic_info->PageSize;
-    si->lpMinimumApplicationAddress = basic_info->LowestUserAddress;
-    si->lpMaximumApplicationAddress = basic_info->HighestUserAddress;
-    si->dwActiveProcessorMask       = basic_info->ActiveProcessorsAffinityMask;
-    si->dwNumberOfProcessors        = basic_info->NumberOfProcessors;
-    si->dwAllocationGranularity     = basic_info->AllocationGranularity;
-    si->wProcessorLevel             = cpu_info->ProcessorLevel;
-    si->wProcessorRevision          = cpu_info->ProcessorRevision;
-
-    switch (cpu_info->ProcessorArchitecture)
-    {
-    case PROCESSOR_ARCHITECTURE_INTEL:
-        switch (cpu_info->ProcessorLevel)
-        {
-        case 3:  si->dwProcessorType = PROCESSOR_INTEL_386;     break;
-        case 4:  si->dwProcessorType = PROCESSOR_INTEL_486;     break;
-        case 5:
-        case 6:  si->dwProcessorType = PROCESSOR_INTEL_PENTIUM; break;
-        default: si->dwProcessorType = PROCESSOR_INTEL_PENTIUM; break;
-        }
-        break;
-    case PROCESSOR_ARCHITECTURE_AMD64:
-        si->dwProcessorType = PROCESSOR_AMD_X8664;
-        break;
-    case PROCESSOR_ARCHITECTURE_ARM:
-        switch (cpu_info->ProcessorLevel)
-        {
-        case 4:  si->dwProcessorType = PROCESSOR_ARM_7TDMI;     break;
-        default: si->dwProcessorType = PROCESSOR_ARM920;
-        }
-        break;
-    case PROCESSOR_ARCHITECTURE_ARM64:
-        si->dwProcessorType = 0;
-        break;
-    default:
-        FIXME( "Unknown processor architecture %x\n", cpu_info->ProcessorArchitecture );
-        si->dwProcessorType = 0;
-        break;
-    }
-}
-
-
-/***********************************************************************
- *          GetNativeSystemInfo   (kernelbase.@)
- */
-void WINAPI DECLSPEC_HOTPATCH GetNativeSystemInfo( SYSTEM_INFO *si )
-{
-    SYSTEM_BASIC_INFORMATION basic_info;
-    SYSTEM_CPU_INFORMATION cpu_info;
-
-    if (is_wow64)
-    {
-        USHORT current_machine, native_machine;
-
-        RtlWow64GetProcessMachines( 0, &current_machine, &native_machine );
-        if (native_machine != IMAGE_FILE_MACHINE_AMD64)
-        {
-            GetSystemInfo( si );
-            si->wProcessorArchitecture = PROCESSOR_ARCHITECTURE_AMD64;
-            return;
-        }
-    }
-
-    if (!set_ntstatus( RtlGetNativeSystemInformation( SystemBasicInformation,
-                                                      &basic_info, sizeof(basic_info), NULL )) ||
-        !set_ntstatus( RtlGetNativeSystemInformation( SystemCpuInformation,
-                                                      &cpu_info, sizeof(cpu_info), NULL )))
-        return;
-
-    fill_system_info( si, &basic_info, &cpu_info );
-}
-
-
-/***********************************************************************
- *          GetSystemInfo   (kernelbase.@)
- */
-void WINAPI DECLSPEC_HOTPATCH GetSystemInfo( SYSTEM_INFO *si )
-{
-    SYSTEM_BASIC_INFORMATION basic_info;
-    SYSTEM_CPU_INFORMATION cpu_info;
-
-    if (!set_ntstatus( NtQuerySystemInformation( SystemBasicInformation,
-                                                 &basic_info, sizeof(basic_info), NULL )) ||
-        !set_ntstatus( NtQuerySystemInformation( SystemCpuInformation,
-                                                 &cpu_info, sizeof(cpu_info), NULL )))
-        return;
-
-    fill_system_info( si, &basic_info, &cpu_info );
-}
-
-
-/***********************************************************************
- *          GetSystemFileCacheSize   (kernelbase.@)
- */
-BOOL WINAPI DECLSPEC_HOTPATCH GetSystemFileCacheSize( SIZE_T *mincache, SIZE_T *maxcache, DWORD *flags )
-{
-    FIXME( "stub: %p %p %p\n", mincache, maxcache, flags );
-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
-    return FALSE;
-}
-
-
-/***********************************************************************
- *             GetWriteWatch   (kernelbase.@)
- */
-UINT WINAPI DECLSPEC_HOTPATCH GetWriteWatch( DWORD flags, void *base, SIZE_T size, void **addresses,
-                                             ULONG_PTR *count, ULONG *granularity )
-{
-    if (!set_ntstatus( NtGetWriteWatch( GetCurrentProcess(), flags, base, size,
-                                        addresses, count, granularity )))
-        return ~0u;
-    return 0;
 }
 
 
@@ -285,14 +75,17 @@ LPVOID WINAPI DECLSPEC_HOTPATCH MapViewOfFileEx( HANDLE handle, DWORD access, DW
 {
     NTSTATUS status;
     LARGE_INTEGER offset;
-    ULONG protect;
-    BOOL exec;
+    ULONG protect, type = 0;
+    BOOL exec, no_targets;
 
     offset.u.LowPart  = offset_low;
     offset.u.HighPart = offset_high;
 
-    exec = access & FILE_MAP_EXECUTE;
-    access &= ~FILE_MAP_EXECUTE;
+    exec = (access & FILE_MAP_EXECUTE) != 0;
+    no_targets = (access & FILE_MAP_TARGETS_INVALID) != 0;
+    if (access & FILE_MAP_RESERVE) type |= MEM_RESERVE;
+    if (access & FILE_MAP_LARGE_PAGES) type |= MEM_LARGE_PAGES;
+    access &= ~(FILE_MAP_EXECUTE | FILE_MAP_TARGETS_INVALID | FILE_MAP_RESERVE | FILE_MAP_LARGE_PAGES);
 
     if (access == FILE_MAP_COPY)
         protect = exec ? PAGE_EXECUTE_WRITECOPY : PAGE_WRITECOPY;
@@ -301,9 +94,10 @@ LPVOID WINAPI DECLSPEC_HOTPATCH MapViewOfFileEx( HANDLE handle, DWORD access, DW
     else if (access & FILE_MAP_READ)
         protect = exec ? PAGE_EXECUTE_READ : PAGE_READONLY;
     else protect = PAGE_NOACCESS;
+    if (no_targets) protect |= PAGE_TARGETS_INVALID;
 
     if ((status = NtMapViewOfSection( handle, GetCurrentProcess(), &addr, 0, 0, &offset,
-                                      &count, ViewShare, 0, protect )) < 0)
+                                      &count, ViewShare, type, protect )) < 0)
     {
         SetLastError( RtlNtStatusToDosError(status) );
         addr = NULL;
@@ -313,41 +107,45 @@ LPVOID WINAPI DECLSPEC_HOTPATCH MapViewOfFileEx( HANDLE handle, DWORD access, DW
 
 
 /***********************************************************************
- *             MapViewOfFileFromApp   (kernelbase.@)
+ *             UnmapViewOfFile   (kernelbase.@)
  */
-LPVOID WINAPI DECLSPEC_HOTPATCH MapViewOfFileFromApp( HANDLE handle, ULONG access, ULONG64 offset, SIZE_T size )
+BOOL WINAPI DECLSPEC_HOTPATCH UnmapViewOfFile( const void *addr )
 {
-    return MapViewOfFile( handle, access, offset << 32, offset, size );
+    return UnmapViewOfFileEx( (void *)addr, 0 );
 }
 
+
 /***********************************************************************
- *             MapViewOfFile3   (kernelbase.@)
+ *             UnmapViewOfFileEx   (kernelbase.@)
  */
-LPVOID WINAPI DECLSPEC_HOTPATCH MapViewOfFile3( HANDLE handle, HANDLE process, PVOID baseaddr, ULONG64 offset,
-        SIZE_T size, ULONG alloc_type, ULONG protection, MEM_EXTENDED_PARAMETER *params, ULONG params_count )
+BOOL WINAPI DECLSPEC_HOTPATCH UnmapViewOfFileEx( void *addr, ULONG flags )
 {
-    LARGE_INTEGER off;
-    void *addr;
+    NTSTATUS status;
 
-    if (!process) process = GetCurrentProcess();
-
-    addr = baseaddr;
-    off.QuadPart = offset;
-    if (!set_ntstatus( NtMapViewOfSectionEx( handle, process, &addr, &off, &size, alloc_type, protection,
-            params, params_count )))
+    /* the transient boost only hints how soon the pages may be trimmed */
+    if (flags & ~MEM_UNMAP_WITH_TRANSIENT_BOOST)
     {
-        return NULL;
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
     }
-    return addr;
+    status = NtUnmapViewOfSection( GetCurrentProcess(), addr );
+    if ((status == STATUS_INVALID_PAGE_PROTECTION || status == STATUS_UNABLE_TO_FREE_VM) &&
+        RtlFlushSecureMemoryCache( addr, 0 ))
+        status = NtUnmapViewOfSection( GetCurrentProcess(), addr );
+    return set_ntstatus( status );
 }
 
+
 /***********************************************************************
- *	       ReadProcessMemory   (kernelbase.@)
+ *             GetWriteWatch   (kernelbase.@)
  */
-BOOL WINAPI DECLSPEC_HOTPATCH ReadProcessMemory( HANDLE process, const void *addr, void *buffer,
-                                                 SIZE_T size, SIZE_T *bytes_read )
+UINT WINAPI DECLSPEC_HOTPATCH GetWriteWatch( DWORD flags, void *base, SIZE_T size, void **addresses,
+                                             ULONG_PTR *count, ULONG *granularity )
 {
-    return set_ntstatus( NtReadVirtualMemory( process, addr, buffer, size, bytes_read ));
+    if (!set_ntstatus( NtGetWriteWatch( GetCurrentProcess(), flags, base, size,
+                                        addresses, count, granularity )))
+        return ~0u;
+    return 0;
 }
 
 
@@ -362,50 +160,12 @@ UINT WINAPI DECLSPEC_HOTPATCH ResetWriteWatch( void *base, SIZE_T size )
 }
 
 
-/***********************************************************************
- *          SetSystemFileCacheSize   (kernelbase.@)
- */
-BOOL WINAPI DECLSPEC_HOTPATCH SetSystemFileCacheSize( SIZE_T mincache, SIZE_T maxcache, DWORD flags )
+static BOOL flush_secure_cache( HANDLE process, NTSTATUS status, void *addr, SIZE_T size )
 {
-    FIXME( "stub: %Id %Id %ld\n", mincache, maxcache, flags );
-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
-    return FALSE;
-}
-
-
-/***********************************************************************
- *             UnmapViewOfFile   (kernelbase.@)
- */
-BOOL WINAPI DECLSPEC_HOTPATCH UnmapViewOfFile( const void *addr )
-{
-    if (GetVersion() & 0x80000000)
-    {
-        MEMORY_BASIC_INFORMATION info;
-        if (!VirtualQuery( addr, &info, sizeof(info) ) || info.AllocationBase != addr)
-        {
-            SetLastError( ERROR_INVALID_ADDRESS );
-            return FALSE;
-        }
-    }
-    return set_ntstatus( NtUnmapViewOfSection( GetCurrentProcess(), (void *)addr ));
-}
-
-
-/***********************************************************************
- *             UnmapViewOfFile2   (kernelbase.@)
- */
-BOOL WINAPI DECLSPEC_HOTPATCH UnmapViewOfFile2( HANDLE process, void *addr, ULONG flags )
-{
-    return set_ntstatus( NtUnmapViewOfSectionEx( process, addr, flags ));
-}
-
-
-/***********************************************************************
- *             UnmapViewOfFileEx   (kernelbase.@)
- */
-BOOL WINAPI DECLSPEC_HOTPATCH UnmapViewOfFileEx( void *addr, ULONG flags )
-{
-    return set_ntstatus( NtUnmapViewOfSectionEx( GetCurrentProcess(), addr, flags ));
+    if (process != GetCurrentProcess()) return FALSE;
+    if (status != STATUS_INVALID_PAGE_PROTECTION && status != STATUS_UNABLE_TO_FREE_VM &&
+        status != STATUS_UNABLE_TO_DECOMMIT_VM) return FALSE;
+    return RtlFlushSecureMemoryCache( addr, size );
 }
 
 
@@ -418,94 +178,58 @@ LPVOID WINAPI DECLSPEC_HOTPATCH VirtualAlloc( void *addr, SIZE_T size, DWORD typ
 }
 
 
+static void *virtual_alloc( HANDLE process, void *addr, SIZE_T size, DWORD type, DWORD protect,
+                            MEM_EXTENDED_PARAMETER *node )
+{
+    void *ret = addr;
+    NTSTATUS status;
+
+    if (addr && (ULONG_PTR)addr < 0x10000)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return NULL;
+    }
+
+    if (node) status = NtAllocateVirtualMemoryEx( process, &ret, &size, type, protect, node, 1 );
+    else status = NtAllocateVirtualMemory( process, &ret, 0, &size, type, protect );
+    if (!set_ntstatus( status )) return NULL;
+
+    if ((protect & PAGE_TARGETS_INVALID) && process == GetCurrentProcess())
+    {
+        status = RtlRegisterCfgTargetRange( ret, size );
+        if (!set_ntstatus( status ))
+        {
+            size = 0;
+            NtFreeVirtualMemory( process, &ret, &size, MEM_RELEASE );
+            return NULL;
+        }
+    }
+    return ret;
+}
+
+
 /***********************************************************************
  *             VirtualAllocEx   (kernelbase.@)
  */
 LPVOID WINAPI DECLSPEC_HOTPATCH VirtualAllocEx( HANDLE process, void *addr, SIZE_T size,
                                                 DWORD type, DWORD protect )
 {
-    LPVOID ret = addr;
-
-    if (!set_ntstatus( NtAllocateVirtualMemory( process, &ret, 0, &size, type, protect ))) return NULL;
-    return ret;
+    return virtual_alloc( process, addr, size, type, protect, NULL );
 }
 
 
 /***********************************************************************
- *             VirtualAlloc2   (kernelbase.@)
+ *             VirtualAllocExNuma   (kernelbase.@)
  */
-LPVOID WINAPI DECLSPEC_HOTPATCH VirtualAlloc2( HANDLE process, void *addr, SIZE_T size,
-                                               DWORD type, DWORD protect,
-                                               MEM_EXTENDED_PARAMETER *parameters, ULONG count )
+LPVOID WINAPI DECLSPEC_HOTPATCH VirtualAllocExNuma( HANDLE process, void *addr, SIZE_T size,
+                                                    DWORD type, DWORD protect, DWORD node )
 {
-    LPVOID ret = addr;
+    MEM_EXTENDED_PARAMETER param = {0};
 
-    if (!process) process = GetCurrentProcess();
-    if (!set_ntstatus( NtAllocateVirtualMemoryEx( process, &ret, &size, type, protect, parameters, count )))
-        return NULL;
-    return ret;
-}
-
-static BOOL is_exec_prot( DWORD protect )
-{
-    return protect == PAGE_EXECUTE || protect == PAGE_EXECUTE_READ || protect == PAGE_EXECUTE_READWRITE
-            || protect == PAGE_EXECUTE_WRITECOPY;
-}
-
-/***********************************************************************
- *             VirtualAlloc2FromApp   (kernelbase.@)
- */
-LPVOID WINAPI DECLSPEC_HOTPATCH VirtualAlloc2FromApp( HANDLE process, void *addr, SIZE_T size,
-        DWORD type, DWORD protect, MEM_EXTENDED_PARAMETER *parameters, ULONG count )
-{
-    LPVOID ret = addr;
-
-    TRACE_(virtual)( "addr %p, size %p, type %#lx, protect %#lx, params %p, count %lu.\n", addr, (void *)size, type, protect,
-            parameters, count );
-
-    if (is_exec_prot( protect ))
-    {
-        SetLastError( ERROR_INVALID_PARAMETER );
-        return NULL;
-    }
-
-    if (!process) process = GetCurrentProcess();
-    if (!set_ntstatus( NtAllocateVirtualMemoryEx( process, &ret, &size, type, protect, parameters, count )))
-        return NULL;
-    return ret;
-}
-
-
-/***********************************************************************
- *             VirtualAllocFromApp   (kernelbase.@)
- */
-LPVOID WINAPI DECLSPEC_HOTPATCH VirtualAllocFromApp( void *addr, SIZE_T size,
-                                                DWORD type, DWORD protect )
-{
-    LPVOID ret = addr;
-
-    TRACE_(virtual)( "addr %p, size %p, type %#lx, protect %#lx.\n", addr, (void *)size, type, protect );
-
-    if (is_exec_prot( protect ))
-    {
-        SetLastError( ERROR_INVALID_PARAMETER );
-        return NULL;
-    }
-
-    if (!set_ntstatus( NtAllocateVirtualMemory( GetCurrentProcess(), &ret, 0, &size, type, protect ))) return NULL;
-    return ret;
-}
-
-
-/***********************************************************************
- *             PrefetchVirtualMemory   (kernelbase.@)
- */
-BOOL WINAPI DECLSPEC_HOTPATCH PrefetchVirtualMemory( HANDLE process, ULONG_PTR count,
-                                                     WIN32_MEMORY_RANGE_ENTRY *addresses, ULONG flags )
-{
-    return set_ntstatus( NtSetInformationVirtualMemory( process, VmPrefetchInformation,
-                                                        count, (PMEMORY_RANGE_ENTRY)addresses,
-                                                        &flags, sizeof(flags) ));
+    if (node == NUMA_NO_PREFERRED_NODE) return virtual_alloc( process, addr, size, type, protect, NULL );
+    param.Type = MemExtendedParameterNumaNode;
+    param.ULong = node;
+    return virtual_alloc( process, addr, size, type, protect, &param );
 }
 
 
@@ -523,13 +247,26 @@ BOOL WINAPI DECLSPEC_HOTPATCH VirtualFree( void *addr, SIZE_T size, DWORD type )
  */
 BOOL WINAPI DECLSPEC_HOTPATCH VirtualFreeEx( HANDLE process, void *addr, SIZE_T size, DWORD type )
 {
+    void *base = addr;
+    SIZE_T region = size;
+    NTSTATUS status;
+
     if (type == MEM_RELEASE && size)
     {
         WARN( "Trying to release memory with specified size.\n" );
         SetLastError( ERROR_INVALID_PARAMETER );
         return FALSE;
     }
-    return set_ntstatus( NtFreeVirtualMemory( process, &addr, &size, type ));
+
+    status = NtFreeVirtualMemory( process, &base, &region, type );
+    if (status && flush_secure_cache( process, status, addr, size ))
+    {
+        base = addr;
+        region = size;
+        status = NtFreeVirtualMemory( process, &base, &region, type );
+    }
+    if (!status && (type & MEM_RELEASE) && process == GetCurrentProcess()) RtlUnregisterCfgTargetRange( addr );
+    return set_ntstatus( status );
 }
 
 
@@ -557,11 +294,20 @@ BOOL WINAPI DECLSPEC_HOTPATCH VirtualProtect( void *addr, SIZE_T size, DWORD new
 BOOL WINAPI DECLSPEC_HOTPATCH VirtualProtectEx( HANDLE process, void *addr, SIZE_T size,
                                                 DWORD new_prot, DWORD *old_prot )
 {
-    DWORD prot;
+    void *base = addr;
+    SIZE_T region = size;
+    NTSTATUS status;
 
-    /* Win9x allows passing NULL as old_prot while this fails on NT */
-    if (!old_prot && (GetVersion() & 0x80000000)) old_prot = &prot;
-    return set_ntstatus( NtProtectVirtualMemory( process, &addr, &size, new_prot, old_prot ));
+    if (!old_prot) return set_ntstatus( STATUS_ACCESS_VIOLATION );
+
+    status = NtProtectVirtualMemory( process, &base, &region, new_prot, old_prot );
+    if (status && flush_secure_cache( process, status, base, region ))
+    {
+        base = addr;
+        region = size;
+        status = NtProtectVirtualMemory( process, &base, &region, new_prot, old_prot );
+    }
+    return set_ntstatus( status );
 }
 
 
@@ -598,114 +344,6 @@ BOOL WINAPI DECLSPEC_HOTPATCH VirtualUnlock( void *addr, SIZE_T size )
 
 
 /***********************************************************************
- *             WriteProcessMemory    (kernelbase.@)
- */
-BOOL WINAPI DECLSPEC_HOTPATCH WriteProcessMemory( HANDLE process, void *addr, const void *buffer,
-                                                  SIZE_T size, SIZE_T *bytes_written )
-{
-    CROSS_PROCESS_WORK_LIST *list = open_cross_process_connection( process );
-    DWORD old_prot, prot = PAGE_TARGETS_NO_UPDATE | PAGE_ENCLAVE_NO_CHANGE;
-    MEMORY_BASIC_INFORMATION info;
-    void *base_addr;
-    SIZE_T region_size;
-    NTSTATUS status, status2;
-
-    if (!VirtualQueryEx( process, addr, &info, sizeof(info) ))
-    {
-        close_cross_process_connection( list );
-        return FALSE;
-    }
-
-    switch (info.Protect & ~(PAGE_GUARD | PAGE_NOCACHE))
-    {
-    case PAGE_READWRITE:
-    case PAGE_WRITECOPY:
-    case PAGE_EXECUTE_READWRITE:
-    case PAGE_EXECUTE_WRITECOPY:
-        /* already writable */
-        if ((status = NtWriteVirtualMemory( process, addr, buffer, size, bytes_written ))) break;
-        send_cross_process_notification( list, CrossProcessFlushCache, addr, size, 0 );
-        NtFlushInstructionCache( process, addr, size );
-        break;
-
-    case PAGE_EXECUTE:
-    case PAGE_EXECUTE_READ:
-        /* make it writable */
-        base_addr = ROUND_ADDR( addr );
-        region_size = ROUND_SIZE( addr, size );
-        region_size = min( region_size,  (char *)info.BaseAddress + info.RegionSize - (char *)base_addr );
-        prot |= (info.Type == MEM_PRIVATE) ? PAGE_EXECUTE_READWRITE : PAGE_EXECUTE_WRITECOPY;
-
-        send_cross_process_notification( list, CrossProcessPreVirtualProtect,
-                                         base_addr, region_size, 1, prot );
-        status = NtProtectVirtualMemory( process, &base_addr, &region_size, prot, &old_prot );
-        send_cross_process_notification( list, CrossProcessPostVirtualProtect,
-                                         base_addr, region_size, 2, prot, status );
-        if (status) break;
-
-        status = NtWriteVirtualMemory( process, addr, buffer, size, bytes_written );
-        if (!status)
-        {
-            send_cross_process_notification( list, CrossProcessFlushCache, addr, size, 0 );
-            NtFlushInstructionCache( process, addr, size );
-        }
-
-        prot = PAGE_TARGETS_NO_UPDATE | PAGE_ENCLAVE_NO_CHANGE | old_prot;
-        send_cross_process_notification( list, CrossProcessPreVirtualProtect,
-                                         base_addr, region_size, 1, prot );
-        status2 = NtProtectVirtualMemory( process, &base_addr, &region_size, prot, &old_prot );
-        send_cross_process_notification( list, CrossProcessPostVirtualProtect,
-                                         base_addr, region_size, 2, prot, status2 );
-        break;
-
-    default:
-        /* not writable */
-        status = STATUS_ACCESS_VIOLATION;
-        break;
-    }
-
-    close_cross_process_connection( list );
-    return set_ntstatus( status );
-}
-
-
-/* IsBadStringPtrA replacement for kernelbase, to catch exception in debug traces. */
-BOOL WINAPI IsBadStringPtrA( LPCSTR str, UINT_PTR max )
-{
-    if (!str) return TRUE;
-    __TRY
-    {
-        volatile const char *p = str;
-        while (p != str + max) if (!*p++) break;
-    }
-    __EXCEPT_PAGE_FAULT
-    {
-        return TRUE;
-    }
-    __ENDTRY
-    return FALSE;
-}
-
-
-/* IsBadStringPtrW replacement for kernelbase, to catch exception in debug traces. */
-BOOL WINAPI IsBadStringPtrW( LPCWSTR str, UINT_PTR max )
-{
-    if (!str) return TRUE;
-    __TRY
-    {
-        volatile const WCHAR *p = str;
-        while (p != str + max) if (!*p++) break;
-    }
-    __EXCEPT_PAGE_FAULT
-    {
-        return TRUE;
-    }
-    __ENDTRY
-    return FALSE;
-}
-
-
-/***********************************************************************
  * Heap functions
  ***********************************************************************/
 
@@ -724,7 +362,13 @@ SIZE_T WINAPI DECLSPEC_HOTPATCH HeapCompact( HANDLE heap, DWORD flags )
  */
 HANDLE WINAPI DECLSPEC_HOTPATCH HeapCreate( DWORD flags, SIZE_T init_size, SIZE_T max_size )
 {
-    HANDLE ret = RtlCreateHeap( flags, NULL, max_size, init_size, NULL, NULL );
+    HANDLE ret;
+
+    flags &= HEAP_GENERATE_EXCEPTIONS | HEAP_NO_SERIALIZE | HEAP_CREATE_ENABLE_EXECUTE;
+    if (!max_size) flags |= HEAP_GROWABLE;
+    else if (init_size > max_size) max_size = init_size;
+
+    ret = RtlCreateHeap( flags | HEAP_CLASS_1, NULL, max_size, init_size, NULL, NULL );
     if (!ret) SetLastError( ERROR_NOT_ENOUGH_MEMORY );
     return ret;
 }
@@ -770,6 +414,60 @@ BOOL WINAPI HeapSetInformation( HANDLE heap, HEAP_INFORMATION_CLASS infoclass, P
 
 
 /***********************************************************************
+ *           HeapSummary   (kernelbase.@)
+ */
+BOOL WINAPI HeapSummary( HANDLE heap, DWORD flags, LPHEAP_SUMMARY heap_summary )
+{
+    SIZE_T allocated = 0;
+    SIZE_T committed = 0;
+    SIZE_T uncommitted = 0;
+    PROCESS_HEAP_ENTRY entry;
+    DWORD error = GetLastError();
+
+    if (heap_summary->cb != sizeof(*heap_summary))
+    {
+        /* needs to be set to the exact size by the caller */
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+
+    memset( &entry, 0, sizeof(entry) );
+
+    if (!HeapLock( heap ))
+        return FALSE;
+
+    while (HeapWalk( heap, &entry ))
+    {
+        if (entry.wFlags & PROCESS_HEAP_ENTRY_BUSY)
+        {
+            allocated += entry.cbData;
+        }
+        else if (entry.wFlags & PROCESS_HEAP_REGION)
+        {
+            committed += entry.Region.dwCommittedSize;
+            uncommitted += entry.Region.dwUnCommittedSize;
+        }
+    }
+
+    if (GetLastError() != ERROR_NO_MORE_ITEMS)
+    {
+        /* HeapWalk unsuccessful */
+        HeapUnlock( heap );
+        return FALSE;
+    }
+
+    HeapUnlock( heap );
+    heap_summary->cbAllocated = allocated;
+    heap_summary->cbCommitted = committed;
+    heap_summary->cbReserved = committed + uncommitted;
+    heap_summary->cbMaxReserve = heap_summary->cbReserved;
+    SetLastError( error );
+
+    return TRUE;
+}
+
+
+/***********************************************************************
  *           HeapUnlock   (kernelbase.@)
  */
 BOOL WINAPI HeapUnlock( HANDLE heap )
@@ -784,6 +482,24 @@ BOOL WINAPI HeapUnlock( HANDLE heap )
 BOOL WINAPI DECLSPEC_HOTPATCH HeapValidate( HANDLE heap, DWORD flags, LPCVOID ptr )
 {
     return RtlValidateHeap( heap, flags, ptr );
+}
+
+
+/***********************************************************************
+ *           GetProcessHeap   (kernelbase.@)
+ */
+HANDLE WINAPI GetProcessHeap(void)
+{
+    return NtCurrentTeb()->Peb->ProcessHeap;
+}
+
+
+/***********************************************************************
+ *           GetProcessHeaps   (kernelbase.@)
+ */
+DWORD WINAPI DECLSPEC_HOTPATCH GetProcessHeaps( DWORD count, HANDLE *heaps )
+{
+    return RtlGetProcessHeaps( count, heaps );
 }
 
 
@@ -930,9 +646,20 @@ static inline void *unsafe_ptr_from_HLOCAL( HLOCAL handle )
 
 void init_global_data(void)
 {
-    global_data.mem_entries = VirtualAlloc( NULL, MAX_MEM_HANDLES * sizeof(struct mem_entry), MEM_COMMIT, PAGE_READWRITE );
+    global_data.mem_entries = VirtualAlloc( NULL, MAX_MEM_HANDLES * sizeof(struct mem_entry), MEM_RESERVE, PAGE_READWRITE );
     if (!(next_free_mem = global_data.mem_entries)) ERR( "Failed to allocate kernelbase global handle table\n" );
-    global_data.mem_entries_end = global_data.mem_entries + MAX_MEM_HANDLES;
+    global_data.mem_entries_end = global_data.mem_entries;
+}
+
+static BOOL grow_mem_entries(void)
+{
+    static const SIZE_T step = 0x1000;
+    struct mem_entry *end = global_data.mem_entries_end;
+
+    if (!end || end == global_data.mem_entries + MAX_MEM_HANDLES) return FALSE;
+    if (!VirtualAlloc( end, step, MEM_COMMIT, PAGE_READWRITE )) return FALSE;
+    global_data.mem_entries_end = end + step / sizeof(*end);
+    return TRUE;
 }
 
 /***********************************************************************
@@ -945,6 +672,23 @@ void *WINAPI KernelBaseGetGlobalData(void)
 }
 
 
+static HLOCAL local_alloc( UINT flags, SIZE_T size );
+
+/* Freeing or reallocating a pointer that is not even readable ends the process */
+static void probe_block( HLOCAL handle )
+{
+    if (!handle) return;
+    __TRY
+    {
+        (void)*((volatile const BYTE *)handle - 1);
+    }
+    __EXCEPT_PAGE_FAULT
+    {
+        __fastfail( FAST_FAIL_INVALID_ARG );
+    }
+    __ENDTRY
+}
+
 /***********************************************************************
  *           GlobalAlloc   (kernelbase.@)
  */
@@ -955,8 +699,14 @@ HGLOBAL WINAPI DECLSPEC_HOTPATCH GlobalAlloc( UINT flags, SIZE_T size )
 
     /* LocalAlloc allows a 0-size fixed block, but GlobalAlloc doesn't */
     if (!(flags & GMEM_MOVEABLE) && !size) size = 1;
+    if (flags & ~GMEM_VALID_FLAGS)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return 0;
+    }
+    flags &= ~(GMEM_NOT_BANKED | GMEM_NOTIFY);
 
-    handle = LocalAlloc( flags, size );
+    handle = local_alloc( flags, size );
 
     if ((mem = unsafe_mem_from_HLOCAL( handle )) && (flags & GMEM_DDESHARE))
         mem->flags |= MEM_FLAG_DDESHARE;
@@ -979,6 +729,17 @@ HGLOBAL WINAPI DECLSPEC_HOTPATCH GlobalFree( HLOCAL handle )
  */
 HLOCAL WINAPI DECLSPEC_HOTPATCH LocalAlloc( UINT flags, SIZE_T size )
 {
+    if (flags & ~LMEM_VALID_FLAGS)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return 0;
+    }
+    return local_alloc( flags, size );
+}
+
+
+static HLOCAL local_alloc( UINT flags, SIZE_T size )
+{
     DWORD heap_flags = 0x200 | HEAP_ADD_USER_INFO;
     HANDLE heap = GetProcessHeap();
     struct mem_entry *mem;
@@ -991,14 +752,14 @@ HLOCAL WINAPI DECLSPEC_HOTPATCH LocalAlloc( UINT flags, SIZE_T size )
 
     if (!(flags & LMEM_MOVEABLE)) /* pointer */
     {
-        ptr = HeapAlloc( heap, heap_flags, size );
-        if (ptr) RtlSetUserValueHeap( heap, heap_flags, ptr, ptr );
+        ptr = HeapAlloc( heap, heap_flags & HEAP_ZERO_MEMORY, size );
         TRACE_(globalmem)( "return %p\n", ptr );
         return ptr;
     }
 
     RtlLockHeap( heap );
-    if ((mem = next_free_mem) < global_data.mem_entries || mem >= global_data.mem_entries_end)
+    mem = next_free_mem;
+    if (mem == global_data.mem_entries_end && !grow_mem_entries())
         mem = NULL;
     else
     {
@@ -1046,6 +807,8 @@ HLOCAL WINAPI DECLSPEC_HOTPATCH LocalFree( HLOCAL handle )
 
     TRACE_(globalmem)( "handle %p\n", handle );
 
+    if (unsafe_ptr_from_HLOCAL( handle )) probe_block( handle );
+
     RtlLockHeap( heap );
     if ((ptr = unsafe_ptr_from_HLOCAL( handle )) &&
         HeapValidate( heap, HEAP_NO_SERIALIZE, ptr ))
@@ -1084,16 +847,8 @@ LPVOID WINAPI DECLSPEC_HOTPATCH LocalLock( HLOCAL handle )
     if (!handle) return NULL;
     if ((ret = unsafe_ptr_from_HLOCAL( handle )))
     {
-        __TRY
-        {
-            volatile char *p = ret;
-            *p |= 0;
-        }
-        __EXCEPT_PAGE_FAULT
-        {
-            return NULL;
-        }
-        __ENDTRY
+        /* Windows hands every other fixed pointer back without reading it */
+        if ((ULONG64)(ULONG_PTR)ret >> 47 == 0x1ffff) return NULL;
         return ret;
     }
 
@@ -1119,7 +874,7 @@ LPVOID WINAPI DECLSPEC_HOTPATCH LocalLock( HLOCAL handle )
  */
 HLOCAL WINAPI DECLSPEC_HOTPATCH LocalReAlloc( HLOCAL handle, SIZE_T size, UINT flags )
 {
-    DWORD heap_flags = 0x200 | HEAP_ADD_USER_INFO | HEAP_NO_SERIALIZE;
+    DWORD heap_flags = 0x200 | HEAP_ADD_USER_INFO;
     HANDLE heap = GetProcessHeap();
     struct mem_entry *mem;
     HLOCAL ret = 0;
@@ -1127,7 +882,14 @@ HLOCAL WINAPI DECLSPEC_HOTPATCH LocalReAlloc( HLOCAL handle, SIZE_T size, UINT f
 
     TRACE_(globalmem)( "handle %p, size %#Ix, flags %#x\n", handle, size, flags );
 
+    if ((flags & ~(LMEM_VALID_FLAGS | LMEM_MODIFY)) ||
+        (flags & (LMEM_DISCARDABLE | LMEM_MODIFY)) == LMEM_DISCARDABLE)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return 0;
+    }
     if (flags & LMEM_ZEROINIT) heap_flags |= HEAP_ZERO_MEMORY;
+    if (unsafe_ptr_from_HLOCAL( handle )) probe_block( handle );
 
     RtlLockHeap( heap );
     if ((ptr = unsafe_ptr_from_HLOCAL( handle )) &&
@@ -1137,10 +899,10 @@ HLOCAL WINAPI DECLSPEC_HOTPATCH LocalReAlloc( HLOCAL handle, SIZE_T size, UINT f
         else if (flags & LMEM_DISCARDABLE) SetLastError( ERROR_INVALID_PARAMETER );
         else
         {
+            heap_flags &= HEAP_ZERO_MEMORY;
             if (!(flags & LMEM_MOVEABLE)) heap_flags |= HEAP_REALLOC_IN_PLACE_ONLY;
             ret = HeapReAlloc( heap, heap_flags, ptr, size );
-            if (ret) RtlSetUserValueHeap( heap, heap_flags, ret, ret );
-            else SetLastError( ERROR_NOT_ENOUGH_MEMORY );
+            if (!ret) SetLastError( ERROR_NOT_ENOUGH_MEMORY );
         }
     }
     else if ((mem = unsafe_mem_from_HLOCAL( handle )))
@@ -1228,57 +990,6 @@ BOOL WINAPI DECLSPEC_HOTPATCH LocalUnlock( HLOCAL handle )
 
 
 /***********************************************************************
- * Memory resource functions
- ***********************************************************************/
-
-
-/***********************************************************************
- *           CreateMemoryResourceNotification   (kernelbase.@)
- */
-HANDLE WINAPI DECLSPEC_HOTPATCH CreateMemoryResourceNotification( MEMORY_RESOURCE_NOTIFICATION_TYPE type )
-{
-    HANDLE ret;
-    UNICODE_STRING nameW;
-    OBJECT_ATTRIBUTES attr;
-
-    switch (type)
-    {
-    case LowMemoryResourceNotification:
-        RtlInitUnicodeString( &nameW, L"\\KernelObjects\\LowMemoryCondition" );
-        break;
-    case HighMemoryResourceNotification:
-        RtlInitUnicodeString( &nameW, L"\\KernelObjects\\HighMemoryCondition" );
-        break;
-    default:
-        SetLastError( ERROR_INVALID_PARAMETER );
-        return 0;
-    }
-
-    InitializeObjectAttributes( &attr, &nameW, 0, 0, NULL );
-    if (!set_ntstatus( NtOpenEvent( &ret, EVENT_ALL_ACCESS, &attr ))) return 0;
-    return ret;
-}
-
-/***********************************************************************
- *          QueryMemoryResourceNotification   (kernelbase.@)
- */
-BOOL WINAPI DECLSPEC_HOTPATCH QueryMemoryResourceNotification( HANDLE handle, BOOL *state )
-{
-    switch (WaitForSingleObject( handle, 0 ))
-    {
-    case WAIT_OBJECT_0:
-        *state = TRUE;
-        return TRUE;
-    case WAIT_TIMEOUT:
-        *state = FALSE;
-        return TRUE;
-    }
-    SetLastError( ERROR_INVALID_PARAMETER );
-    return FALSE;
-}
-
-
-/***********************************************************************
  * Physical memory functions
  ***********************************************************************/
 
@@ -1289,9 +1000,25 @@ BOOL WINAPI DECLSPEC_HOTPATCH QueryMemoryResourceNotification( HANDLE handle, BO
 BOOL WINAPI DECLSPEC_HOTPATCH AllocateUserPhysicalPages( HANDLE process, ULONG_PTR *pages,
                                                          ULONG_PTR *userarray )
 {
-    FIXME( "stub: %p %p %p\n", process, pages, userarray );
-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
-    return FALSE;
+    return set_ntstatus( NtAllocateUserPhysicalPages( process, pages, userarray ));
+}
+
+
+/***********************************************************************
+ *             AllocateUserPhysicalPagesNuma   (kernelbase.@)
+ */
+BOOL WINAPI DECLSPEC_HOTPATCH AllocateUserPhysicalPagesNuma( HANDLE process, ULONG_PTR *pages,
+                                                             ULONG_PTR *userarray, DWORD node )
+{
+    ULONG highest;
+
+    if (node != NUMA_NO_PREFERRED_NODE && (!GetNumaHighestNodeNumber( &highest ) || node > highest))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    /* TODO: the preferred node does not steer the frame choice; any node is used */
+    return AllocateUserPhysicalPages( process, pages, userarray );
 }
 
 
@@ -1301,29 +1028,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH AllocateUserPhysicalPages( HANDLE process, ULONG_P
 BOOL WINAPI DECLSPEC_HOTPATCH FreeUserPhysicalPages( HANDLE process, ULONG_PTR *pages,
                                                      ULONG_PTR *userarray )
 {
-    FIXME( "stub: %p %p %p\n", process, pages, userarray );
-    *pages = 0;
-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
-    return FALSE;
-}
-
-
-/***********************************************************************
- *             GetPhysicallyInstalledSystemMemory   (kernelbase.@)
- */
-BOOL WINAPI DECLSPEC_HOTPATCH GetPhysicallyInstalledSystemMemory( ULONGLONG *memory )
-{
-    MEMORYSTATUSEX status;
-
-    if (!memory)
-    {
-        SetLastError( ERROR_INVALID_PARAMETER );
-        return FALSE;
-    }
-    status.dwLength = sizeof(status);
-    GlobalMemoryStatusEx( &status );
-    *memory = status.ullTotalPhys / 1024;
-    return TRUE;
+    return set_ntstatus( NtFreeUserPhysicalPages( process, pages, userarray ));
 }
 
 
@@ -1332,55 +1037,44 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetPhysicallyInstalledSystemMemory( ULONGLONG *mem
  */
 BOOL WINAPI DECLSPEC_HOTPATCH GlobalMemoryStatusEx( MEMORYSTATUSEX *status )
 {
-    static MEMORYSTATUSEX cached_status;
-    static DWORD last_check;
     SYSTEM_BASIC_INFORMATION basic_info;
     SYSTEM_PERFORMANCE_INFORMATION perf_info;
-    VM_COUNTERS_EX vmc;
+    QUOTA_LIMITS quota;
+    VM_COUNTERS vmc;
+    ULONGLONG commit_left, quota_left;
 
     if (status->dwLength != sizeof(*status))
     {
         SetLastError( ERROR_INVALID_PARAMETER );
         return FALSE;
     }
-    if ((NtGetTickCount() - last_check) < 1000)
-    {
-	*status = cached_status;
-	return TRUE;
-    }
-    last_check = NtGetTickCount();
 
     if (!set_ntstatus( NtQuerySystemInformation( SystemBasicInformation,
                                                  &basic_info, sizeof(basic_info), NULL )) ||
         !set_ntstatus( NtQuerySystemInformation( SystemPerformanceInformation,
-                                                 &perf_info, sizeof(perf_info), NULL)) ||
+                                                 &perf_info, sizeof(perf_info), NULL )) ||
+        !set_ntstatus( NtQueryInformationProcess( GetCurrentProcess(), ProcessQuotaLimits,
+                                                  &quota, sizeof(quota), NULL )) ||
         !set_ntstatus( NtQueryInformationProcess( GetCurrentProcess(), ProcessVmCounters,
                                                   &vmc, sizeof(vmc), NULL )))
         return FALSE;
 
-    status->dwMemoryLoad     = 0;
     status->ullTotalPhys     = basic_info.MmNumberOfPhysicalPages;
-    status->ullAvailPhys     = perf_info.AvailablePages;
-    status->ullTotalPageFile = perf_info.TotalCommitLimit;
-    status->ullAvailPageFile = status->ullTotalPageFile - perf_info.TotalCommittedPages;
+    status->ullAvailPhys     = min( perf_info.AvailablePages, basic_info.MmNumberOfPhysicalPages );
+    status->dwMemoryLoad     = (status->ullTotalPhys - status->ullAvailPhys) * 100 / status->ullTotalPhys;
+    status->ullTotalPageFile = min( quota.PagefileLimit, perf_info.TotalCommitLimit );
+    commit_left = perf_info.TotalCommitLimit > perf_info.TotalCommittedPages ?
+                  perf_info.TotalCommitLimit - perf_info.TotalCommittedPages : 0;
+    quota_left  = quota.PagefileLimit > vmc.PagefileUsage ? quota.PagefileLimit - vmc.PagefileUsage : 0;
+    status->ullAvailPageFile = min( commit_left, quota_left );
     status->ullTotalVirtual  = (ULONG_PTR)basic_info.HighestUserAddress - (ULONG_PTR)basic_info.LowestUserAddress + 1;
-    status->ullAvailVirtual  = status->ullTotalVirtual - (ULONGLONG)vmc.WorkingSetSize /* approximate */;
+    status->ullAvailVirtual  = status->ullTotalVirtual > vmc.VirtualSize ? status->ullTotalVirtual - vmc.VirtualSize : 0;
     status->ullAvailExtendedVirtual = 0;
 
     status->ullTotalPhys     *= basic_info.PageSize;
     status->ullAvailPhys     *= basic_info.PageSize;
     status->ullTotalPageFile *= basic_info.PageSize;
     status->ullAvailPageFile *= basic_info.PageSize;
-
-    if (status->ullTotalPhys)
-        status->dwMemoryLoad = (status->ullTotalPhys - status->ullAvailPhys) / (status->ullTotalPhys / 100);
-
-    TRACE_(virtual)( "MemoryLoad %lu, TotalPhys %I64u, AvailPhys %I64u, TotalPageFile %I64u, "
-                     "AvailPageFile %I64u, TotalVirtual %I64u, AvailVirtual %I64u\n",
-                     status->dwMemoryLoad, status->ullTotalPhys, status->ullAvailPhys, status->ullTotalPageFile,
-                     status->ullAvailPageFile, status->ullTotalVirtual, status->ullAvailVirtual );
-
-    cached_status = *status;
     return TRUE;
 }
 
@@ -1390,443 +1084,5 @@ BOOL WINAPI DECLSPEC_HOTPATCH GlobalMemoryStatusEx( MEMORYSTATUSEX *status )
  */
 BOOL WINAPI DECLSPEC_HOTPATCH MapUserPhysicalPages( void *addr, ULONG_PTR page_count, ULONG_PTR *pages )
 {
-    FIXME( "stub: %p %Iu %p\n", addr, page_count, pages );
-    *pages = 0;
-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
-    return FALSE;
-}
-
-
-/***********************************************************************
- * NUMA functions
- ***********************************************************************/
-
-
-/***********************************************************************
- *             AllocateUserPhysicalPagesNuma   (kernelbase.@)
- */
-BOOL WINAPI DECLSPEC_HOTPATCH AllocateUserPhysicalPagesNuma( HANDLE process, ULONG_PTR *pages,
-                                                             ULONG_PTR *userarray, DWORD node )
-{
-    if (node) FIXME( "Ignoring preferred node %lu\n", node );
-    return AllocateUserPhysicalPages( process, pages, userarray );
-}
-
-
-/***********************************************************************
- *             CreateFileMappingNumaW   (kernelbase.@)
- */
-HANDLE WINAPI DECLSPEC_HOTPATCH CreateFileMappingNumaW( HANDLE file, LPSECURITY_ATTRIBUTES sa,
-                                                        DWORD protect, DWORD size_high, DWORD size_low,
-                                                        LPCWSTR name, DWORD node )
-{
-    if (node) FIXME( "Ignoring preferred node %lu\n", node );
-    return CreateFileMappingW( file, sa, protect, size_high, size_low, name );
-}
-
-
-/***********************************************************************
- *           GetLogicalProcessorInformation   (kernelbase.@)
- */
-BOOL WINAPI DECLSPEC_HOTPATCH GetLogicalProcessorInformation( SYSTEM_LOGICAL_PROCESSOR_INFORMATION *buffer,
-                                                              DWORD *len )
-{
-    NTSTATUS status;
-
-    if (!len)
-    {
-        SetLastError( ERROR_INVALID_PARAMETER );
-        return FALSE;
-    }
-    status = NtQuerySystemInformation( SystemLogicalProcessorInformation, buffer, *len, len );
-    if (status == STATUS_INFO_LENGTH_MISMATCH) status = STATUS_BUFFER_TOO_SMALL;
-    return set_ntstatus( status );
-}
-
-
-/***********************************************************************
- *           GetLogicalProcessorInformationEx   (kernelbase.@)
- */
-BOOL WINAPI DECLSPEC_HOTPATCH GetLogicalProcessorInformationEx( LOGICAL_PROCESSOR_RELATIONSHIP relationship,
-                                            SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX *buffer, DWORD *len )
-{
-    NTSTATUS status;
-
-    if (!len)
-    {
-        SetLastError( ERROR_INVALID_PARAMETER );
-        return FALSE;
-    }
-    status = NtQuerySystemInformationEx( SystemLogicalProcessorInformationEx, &relationship,
-                                         sizeof(relationship), buffer, *len, len );
-    if (status == STATUS_INFO_LENGTH_MISMATCH) status = STATUS_BUFFER_TOO_SMALL;
-    return set_ntstatus( status );
-}
-
-
-/***********************************************************************
- *           GetSystemCpuSetInformation   (kernelbase.@)
- */
-BOOL WINAPI GetSystemCpuSetInformation(SYSTEM_CPU_SET_INFORMATION *info, ULONG buffer_length, ULONG *return_length,
-                                            HANDLE process, ULONG flags)
-{
-    if (flags)
-        FIXME("Unsupported flags %#lx.\n", flags);
-
-    *return_length = 0;
-
-    return set_ntstatus( NtQuerySystemInformationEx( SystemCpuSetInformation, &process, sizeof(process), info,
-            buffer_length, return_length ));
-}
-
-
-/***********************************************************************
- *           SetThreadSelectedCpuSets   (kernelbase.@)
- */
-BOOL WINAPI SetThreadSelectedCpuSets(HANDLE thread, const ULONG *cpu_set_ids, ULONG count)
-{
-    FIXME( "thread %p, cpu_set_ids %p, count %lu stub.\n", thread, cpu_set_ids, count );
-
-    return TRUE;
-}
-
-
-/***********************************************************************
- *           SetProcessDefaultCpuSets   (kernelbase.@)
- */
-BOOL WINAPI SetProcessDefaultCpuSets(HANDLE process, const ULONG *cpu_set_ids, ULONG count)
-{
-    FIXME( "process %p, cpu_set_ids %p, count %lu stub.\n", process, cpu_set_ids, count );
-
-    return TRUE;
-}
-
-
-/**********************************************************************
- *             GetNumaHighestNodeNumber   (kernelbase.@)
- */
-BOOL WINAPI DECLSPEC_HOTPATCH GetNumaHighestNodeNumber( ULONG *node )
-{
-    FIXME( "semi-stub: %p\n", node );
-    *node = 0;
-    return TRUE;
-}
-
-
-/**********************************************************************
- *             GetNumaNodeProcessorMaskEx   (kernelbase.@)
- */
-BOOL WINAPI DECLSPEC_HOTPATCH GetNumaNodeProcessorMaskEx( USHORT node, GROUP_AFFINITY *mask )
-{
-    FIXME( "stub: %hu %p\n", node, mask );
-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
-    return FALSE;
-}
-
-
-/***********************************************************************
- *             GetNumaProximityNodeEx   (kernelbase.@)
- */
-BOOL WINAPI DECLSPEC_HOTPATCH GetNumaProximityNodeEx( ULONG proximity_id, USHORT *node )
-{
-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
-    return FALSE;
-}
-
-
-/***********************************************************************
- *             MapViewOfFileExNuma   (kernelbase.@)
- */
-LPVOID WINAPI DECLSPEC_HOTPATCH MapViewOfFileExNuma( HANDLE handle, DWORD access, DWORD offset_high,
-                                                     DWORD offset_low, SIZE_T count, LPVOID addr,
-                                                     DWORD node )
-{
-    if (node) FIXME( "Ignoring preferred node %lu\n", node );
-    return MapViewOfFileEx( handle, access, offset_high, offset_low, count, addr );
-}
-
-
-/***********************************************************************
- *             VirtualAllocExNuma   (kernelbase.@)
- */
-LPVOID WINAPI DECLSPEC_HOTPATCH VirtualAllocExNuma( HANDLE process, void *addr, SIZE_T size,
-                                                    DWORD type, DWORD protect, DWORD node )
-{
-    if (node) FIXME( "Ignoring preferred node %lu\n", node );
-    return VirtualAllocEx( process, addr, size, type, protect );
-}
-
-
-/***********************************************************************
- *             QueryVirtualMemoryInformation   (kernelbase.@)
- */
-BOOL WINAPI DECLSPEC_HOTPATCH QueryVirtualMemoryInformation( HANDLE process, const void *addr,
-        WIN32_MEMORY_INFORMATION_CLASS info_class, void *info, SIZE_T size, SIZE_T *ret_size)
-{
-    switch (info_class)
-    {
-        case MemoryRegionInfo:
-            return set_ntstatus( NtQueryVirtualMemory( process, addr, MemoryRegionInformation, info, size, ret_size ));
-        default:
-            FIXME("Unsupported info class %u.\n", info_class);
-            return FALSE;
-    }
-}
-
-
-/***********************************************************************
- * CPU functions
- ***********************************************************************/
-
-
-/***********************************************************************
- *             InitializeContext2         (kernelbase.@)
- */
-BOOL WINAPI InitializeContext2( void *buffer, DWORD context_flags, CONTEXT **context, DWORD *length,
-        ULONG64 compaction_mask )
-{
-    ULONG orig_length;
-    NTSTATUS status;
-
-    TRACE( "buffer %p, context_flags %#lx, context %p, ret_length %p, compaction_mask %s.\n",
-            buffer, context_flags, context, length, wine_dbgstr_longlong(compaction_mask) );
-
-    orig_length = *length;
-
-    if ((status = RtlGetExtendedContextLength2( context_flags, length, compaction_mask )))
-    {
-        if (status == STATUS_NOT_SUPPORTED && context_flags & 0x40)
-        {
-            context_flags &= ~0x40;
-            status = RtlGetExtendedContextLength2( context_flags, length, compaction_mask );
-        }
-
-        if (status)
-            return set_ntstatus( status );
-    }
-
-    if (!buffer || orig_length < *length)
-    {
-        SetLastError( ERROR_INSUFFICIENT_BUFFER );
-        return FALSE;
-    }
-
-    if ((status = RtlInitializeExtendedContext2( buffer, context_flags, (CONTEXT_EX **)context, compaction_mask )))
-        return set_ntstatus( status );
-
-    *context = (CONTEXT *)((BYTE *)*context + (*(CONTEXT_EX **)context)->Legacy.Offset);
-
-    return TRUE;
-}
-
-/***********************************************************************
- *             InitializeContext               (kernelbase.@)
- */
-BOOL WINAPI InitializeContext( void *buffer, DWORD context_flags, CONTEXT **context, DWORD *length )
-{
-    return InitializeContext2( buffer, context_flags, context, length, ~(ULONG64)0 );
-}
-
-/***********************************************************************
- *           CopyContext                       (kernelbase.@)
- */
-BOOL WINAPI CopyContext( CONTEXT *dst, DWORD context_flags, CONTEXT *src )
-{
-    return set_ntstatus( RtlCopyContext( dst, context_flags, src ));
-}
-
-
-#if defined(__x86_64__)
-
-/***********************************************************************
- *             GetEnabledXStateFeatures   (kernelbase.@)
- */
-DWORD64 WINAPI GetEnabledXStateFeatures(void)
-{
-    TRACE( "\n" );
-    return RtlGetEnabledExtendedFeatures( ~(ULONG64)0 );
-}
-
-/***********************************************************************
- *           LocateXStateFeature   (kernelbase.@)
- */
-void * WINAPI LocateXStateFeature( CONTEXT *context, DWORD feature_id, DWORD *length )
-{
-    if (!(context->ContextFlags & CONTEXT_AMD64))
-        return NULL;
-
-    if (feature_id >= 2)
-        return ((context->ContextFlags & CONTEXT_XSTATE) == CONTEXT_XSTATE)
-                ? RtlLocateExtendedFeature( (CONTEXT_EX *)(context + 1), feature_id, length ) : NULL;
-
-    if (feature_id == 1)
-    {
-        if (length)
-            *length = sizeof(M128A) * 16;
-
-        return &context->FltSave.XmmRegisters;
-    }
-
-    if (length)
-        *length = offsetof(XSAVE_FORMAT, XmmRegisters);
-
-    return &context->FltSave;
-}
-
-/***********************************************************************
- *           SetXStateFeaturesMask (kernelbase.@)
- */
-BOOL WINAPI SetXStateFeaturesMask( CONTEXT *context, DWORD64 feature_mask )
-{
-    if (!(context->ContextFlags & CONTEXT_AMD64))
-        return FALSE;
-
-    if (feature_mask & 0x3)
-        context->ContextFlags |= CONTEXT_FLOATING_POINT;
-
-    if ((context->ContextFlags & CONTEXT_XSTATE) != CONTEXT_XSTATE)
-        return !(feature_mask & ~(DWORD64)3);
-
-    RtlSetExtendedFeaturesMask( (CONTEXT_EX *)(context + 1), feature_mask );
-    return TRUE;
-}
-
-/***********************************************************************
- *           GetXStateFeaturesMask (kernelbase.@)
- */
-BOOL WINAPI GetXStateFeaturesMask( CONTEXT *context, DWORD64 *feature_mask )
-{
-    if (!(context->ContextFlags & CONTEXT_AMD64))
-        return FALSE;
-
-    *feature_mask = (context->ContextFlags & CONTEXT_FLOATING_POINT) == CONTEXT_FLOATING_POINT
-            ? 3 : 0;
-
-    if ((context->ContextFlags & CONTEXT_XSTATE) == CONTEXT_XSTATE)
-        *feature_mask |= RtlGetExtendedFeaturesMask( (CONTEXT_EX *)(context + 1) );
-
-    return TRUE;
-}
-
-#elif defined(__i386__)
-
-/***********************************************************************
- *             GetEnabledXStateFeatures   (kernelbase.@)
- */
-DWORD64 WINAPI GetEnabledXStateFeatures(void)
-{
-    TRACE( "\n" );
-    return RtlGetEnabledExtendedFeatures( ~(ULONG64)0 );
-}
-
-/***********************************************************************
- *           LocateXStateFeature   (kernelbase.@)
- */
-void * WINAPI LocateXStateFeature( CONTEXT *context, DWORD feature_id, DWORD *length )
-{
-    if (!(context->ContextFlags & CONTEXT_i386))
-        return NULL;
-
-    if (feature_id >= 2)
-        return ((context->ContextFlags & CONTEXT_XSTATE) == CONTEXT_XSTATE)
-                ? RtlLocateExtendedFeature( (CONTEXT_EX *)(context + 1), feature_id, length ) : NULL;
-
-    if (feature_id == 1)
-    {
-        if (length)
-            *length = sizeof(M128A) * 8;
-
-        return (BYTE *)&context->ExtendedRegisters + offsetof(XSAVE_FORMAT, XmmRegisters);
-    }
-
-    if (length)
-        *length = offsetof(XSAVE_FORMAT, XmmRegisters);
-
-    return &context->ExtendedRegisters;
-}
-
-/***********************************************************************
- *           SetXStateFeaturesMask (kernelbase.@)
- */
-BOOL WINAPI SetXStateFeaturesMask( CONTEXT *context, DWORD64 feature_mask )
-{
-    if (!(context->ContextFlags & CONTEXT_i386))
-        return FALSE;
-
-    if (feature_mask & 0x3)
-        context->ContextFlags |= CONTEXT_EXTENDED_REGISTERS;
-
-    if ((context->ContextFlags & CONTEXT_XSTATE) != CONTEXT_XSTATE)
-        return !(feature_mask & ~(DWORD64)3);
-
-    RtlSetExtendedFeaturesMask( (CONTEXT_EX *)(context + 1), feature_mask );
-    return TRUE;
-}
-
-/***********************************************************************
- *           GetXStateFeaturesMask (kernelbase.@)
- */
-BOOL WINAPI GetXStateFeaturesMask( CONTEXT *context, DWORD64 *feature_mask )
-{
-    if (!(context->ContextFlags & CONTEXT_i386))
-        return FALSE;
-
-    *feature_mask = (context->ContextFlags & CONTEXT_EXTENDED_REGISTERS) == CONTEXT_EXTENDED_REGISTERS
-            ? 3 : 0;
-
-    if ((context->ContextFlags & CONTEXT_XSTATE) == CONTEXT_XSTATE)
-        *feature_mask |= RtlGetExtendedFeaturesMask( (CONTEXT_EX *)(context + 1) );
-
-    return TRUE;
-}
-#endif
-
-/***********************************************************************
- * Firmware functions
- ***********************************************************************/
-
-static UINT get_firmware_table( DWORD provider, SYSTEM_FIRMWARE_TABLE_ACTION action, DWORD id,
-                                void *buffer, DWORD size )
-{
-    SYSTEM_FIRMWARE_TABLE_INFORMATION *info;
-    ULONG buffer_size = offsetof( SYSTEM_FIRMWARE_TABLE_INFORMATION, TableBuffer ) + size;
-    NTSTATUS status;
-
-    if (!(info = RtlAllocateHeap( GetProcessHeap(), 0, buffer_size )))
-    {
-        SetLastError( ERROR_OUTOFMEMORY );
-        return 0;
-    }
-
-    info->ProviderSignature = provider;
-    info->Action = action;
-    info->TableID = id;
-
-    status = NtQuerySystemInformation( SystemFirmwareTableInformation, info, buffer_size, &buffer_size );
-    set_ntstatus(status);
-    buffer_size -= offsetof( SYSTEM_FIRMWARE_TABLE_INFORMATION, TableBuffer );
-    if (buffer_size <= size) memcpy( buffer, info->TableBuffer, buffer_size );
-
-    HeapFree( GetProcessHeap(), 0, info );
-    return NT_SUCCESS(status) || status == STATUS_BUFFER_TOO_SMALL ? buffer_size : 0;
-}
-
-/***********************************************************************
- *             EnumSystemFirmwareTables   (kernelbase.@)
- */
-UINT WINAPI EnumSystemFirmwareTables( DWORD provider, void *buffer, DWORD size )
-{
-    TRACE( "(0x%08lx, %p, %ld)\n", provider, buffer, size );
-
-    return get_firmware_table( provider, SystemFirmwareTable_Enumerate, 0, buffer, size );
-}
-
-/***********************************************************************
- *             GetSystemFirmwareTable   (kernelbase.@)
- */
-UINT WINAPI GetSystemFirmwareTable( DWORD provider, DWORD id, void *buffer, DWORD size )
-{
-    TRACE( "(0x%08lx, 0x%08lx, %p, %ld)\n", provider, id, buffer, size );
-
-    return get_firmware_table( provider, SystemFirmwareTable_Get, id, buffer, size );
+    return set_ntstatus( NtMapUserPhysicalPages( addr, page_count, pages ));
 }

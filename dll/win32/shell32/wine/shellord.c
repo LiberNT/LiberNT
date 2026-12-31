@@ -4492,16 +4492,13 @@ HPSXA WINAPI SHCreatePropSheetExtArrayEx(HKEY hKey, LPCWSTR pszSubKey, UINT max_
                     break;
                 }
 
-                /* The CLSID is stored either in the key itself or in its default value. */
-                if (FAILED(lRet = SHCLSIDFromStringW(szHandler, &clsid)))
+                lRet = E_FAIL;
+                dwClsidSize = sizeof(szClsidHandler);
+                if (SHGetValueW(hkPropSheetHandlers, szHandler, NULL, NULL, szClsidHandler, &dwClsidSize) == ERROR_SUCCESS)
                 {
-                    dwClsidSize = sizeof(szClsidHandler);
-                    if (SHGetValueW(hkPropSheetHandlers, szHandler, NULL, NULL, szClsidHandler, &dwClsidSize) == ERROR_SUCCESS)
-                    {
-                        /* Force a NULL-termination and convert the string */
-                        szClsidHandler[(sizeof(szClsidHandler) / sizeof(szClsidHandler[0])) - 1] = 0;
-                        lRet = SHCLSIDFromStringW(szClsidHandler, &clsid);
-                    }
+                    /* Force a NULL-termination and convert the string */
+                    szClsidHandler[(sizeof(szClsidHandler) / sizeof(szClsidHandler[0])) - 1] = 0;
+                    lRet = IIDFromString(szClsidHandler, &clsid);
                 }
 
                 if (SUCCEEDED(lRet))

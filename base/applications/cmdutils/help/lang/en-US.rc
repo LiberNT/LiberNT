@@ -4,71 +4,85 @@ LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 
 STRINGTABLE
 BEGIN
-    IDS_NO_ENTRY "This command is not supported by the help utility.\nTry ""%s /?"".\n"
-END
-
-STRINGTABLE
-BEGIN
-    IDS_USAGE "Provides Help information for LiberNT commands.\n\n\
-HELP [command]\n\n\
-  command - Display help information for this command.\n"
-    IDS_HELP1 "List of all available commands (+ description)\n\n\
-  help command\n\
-  command /?     For more information on a specific command\n\n\
-?        List all available commands (without description).\n\
-ALIAS    Sets, removes or shows aliases.\n\
-ATTRIB   Displays or changes file attributes.\n\
-BEEP     Beep the speaker.\n\
-CALL     Calls one batch program from another.\n\
-CD       Displays the name of or changes the current directory.\n\
-CHCP     Displays or sets the active code page number.\n\
-CHOICE   Waits for the user to choose one of a set of choices.\n\
-CLS      Clears the screen.\n\
-CMD      Starts a new instance of the LiberNT command interpreter.\n\
-COLOR    Sets the default console foreground and background colors.\n\
-COPY     Copies one or more files to another location.\n\
-DATE     Displays or sets the date.\n\
-DELETE   Deletes one or more files.\n\
-DIR      Displays a list of files and subdirectories in a directory.\n\
-ECHO     Displays messages, or turns command echoing on or off.\n\
-ERASE    Deletes one or more files.\n\
-EXIT     Quits the CMD.EXE program (command interpreter).\n\
-FOR      Runs a specified command for each file in a set of files.\n\
-FREE     (free) disc space.\n\
-GOTO     Directs the LiberNT command interpreter to a labeled line in\n\
-         a batch program.\n\
-HELP     Provides Help information for LiberNT commands.\n\
-HISTORY  Lists all commands which have been used.\n\
-IF       Performs conditional processing in batch programs.\n\
-LABEL    Creates, changes, or deletes the volume label of a disk.\n\
-MD       Creates a directory.\n\
-MKDIR    Creates a directory.\n\
-MKLINK   Creates a filesystem link object.\n\
-MOVE     Moves one or more files from one directory to another\n\
-         directory.\n\
-PATH     Displays or sets a search path for executable files.\n\
-PAUSE    Suspends processing of a batch file and displays a message.\n\
-POPD     Restores the previous value of the current directory saved by\n\
-         PUSHD.\n\
-PROMPT   Changes the command prompt.\n\
-PUSHD    Saves the current directory then changes it.\n\
-RD       Removes a directory.\n\
-REM      Records comments (remarks) in batch files.\n\
-REN      Renames a file or files.\n\
-RENAME   Renames a file or files.\n\
-REPLACE  Replaces files.\n\
-RMDIR    Removes a directory.\n\
-SCREEN   Move cursor and optionally print text.\n\
-SET      Displays, sets, or removes LiberNT environment variables.\n\
-SHIFT    Shifts the position of replaceable parameters in batch files.\n"
-    IDS_HELP2 "START    Starts a separate window to run a specified program or command.\n\
-         Executes command.\n\
-TIME     Displays or sets the system time.\n\
-TIMER    Allow the use of ten stopwatches.\n\
-TITLE    Sets the window title for a CMD.EXE session.\n\
-TYPE     Displays the contents of a text file.\n\
-VER      Displays the LiberNT version.\n\
-VERIFY   Tells LiberNT whether to verify that your files are written\n\
-         correctly to a disk.\n\
-VOL      Displays a disk volume label and serial number.\n"
+    IDS_NO_ENTRY "This command is not supported by the help utility.  Try ""%s /?"".\n"
+    IDS_USAGE "Display a summary of commands or look up a single command.\n\nHELP [command]\n"
+    IDS_ASSOC "Manage file name associations."
+    IDS_ATTRIB "Read or change file attributes."
+    IDS_CALL "Invoke another batch file or a subroutine."
+    IDS_CD "Show or change the current directory."
+    IDS_CHCP "Show or change the console code page."
+    IDS_CHDIR "Show or change the current directory."
+    IDS_CHOICE "Read a choice from a list of keys."
+    IDS_CLS "Clear the console."
+    IDS_CMD "Open a command interpreter."
+    IDS_COLOR "Set the console text and background colors."
+    IDS_COPY "Copy files."
+    IDS_DATE "Show or set the date."
+    IDS_DEL "Delete files."
+    IDS_DIR "List directory entries."
+    IDS_ECHO "Write a message or control command echoing."
+    IDS_ERASE "Delete files."
+    IDS_EXIT "Leave a command interpreter or batch script."
+    IDS_FOR "Repeat a command for each item in a set."
+    IDS_GOTO "Continue a batch file at a label."
+    IDS_HELP "List commands or show help for a topic."
+    IDS_IF "Run a command when a condition holds."
+    IDS_LABEL "Manage a volume label."
+    IDS_MD "Create a directory."
+    IDS_MKDIR "Create a directory."
+    IDS_MKLINK "Create a link or directory junction."
+    IDS_MOVE "Move or rename files and directories."
+    IDS_PATH "Show or set the executable search path."
+    IDS_PAUSE "Wait for a key in a batch file."
+    IDS_POPD "Return to the last saved directory."
+    IDS_PROMPT "Change the command prompt."
+    IDS_PUSHD "Save the current directory and switch directories."
+    IDS_RD "Remove a directory."
+    IDS_REM "Add a remark to a batch file."
+    IDS_REN "Rename files or directories."
+    IDS_RENAME "Rename files or directories."
+    IDS_REPLACE "Replace files in a destination directory."
+    IDS_RMDIR "Remove a directory."
+    IDS_SET "Display or set environment variables."
+    IDS_SHIFT "Shift batch parameters."
+    IDS_START "Start a program or open a document."
+    IDS_TIME "Show or set the time."
+    IDS_TITLE "Change the console window title."
+    IDS_TYPE "Print the contents of text files."
+    IDS_VER "Show the system version."
+    IDS_VERIFY "Show or set write verification."
+    IDS_VOL "Show a volume label and serial number."
+    IDS_BCDEDIT "Inspect or update the boot configuration."
+    IDS_BREAK "Control extended Ctrl+C checking."
+    IDS_CACLS "Display or edit file permissions."
+    IDS_CHKDSK "Check a volume for file system errors."
+    IDS_CLIP "Copy redirected text to the clipboard."
+    IDS_COMP "Compare files byte by byte."
+    IDS_DISKPART "Manage disks, partitions and volumes."
+    IDS_DOSKEY "Manage command history, editing and macros."
+    IDS_DRIVERQUERY "List installed drivers."
+    IDS_ENDLOCAL "End a local environment in a batch file."
+    IDS_FC "Compare files and display differences."
+    IDS_FIND "Find lines containing a string."
+    IDS_FINDSTR "Find lines matching a pattern."
+    IDS_FORMAT "Format a volume."
+    IDS_FSUTIL "Query or change file system settings."
+    IDS_FTYPE "Manage open commands for file types."
+    IDS_ICACLS "Display or change access control lists."
+    IDS_MODE "Configure a console or device."
+    IDS_MORE "Display one screen of text at a time."
+    IDS_ROBOCOPY "Copy directory trees."
+    IDS_SC "Query or control services."
+    IDS_SCHTASKS "Manage scheduled tasks."
+    IDS_SETLOCAL "Start a local environment in a batch file."
+    IDS_SHUTDOWN "Shut down or restart the computer."
+    IDS_SORT "Sort lines of text."
+    IDS_SUBST "Assign a drive letter to a directory."
+    IDS_SYSTEMINFO "Display system information."
+    IDS_TASKKILL "End a process."
+    IDS_TASKLIST "List running processes."
+    IDS_TIMEOUT "Wait for a key or a specified number of seconds."
+    IDS_TREE "Show the directory hierarchy."
+    IDS_WHERE "Look up files by name."
+    IDS_XCOPY "Copy files and directory trees."
 END

@@ -587,18 +587,104 @@ Test_RtlFindFirstRunClear(void)
 void
 Test_RtlFindLastBackwardRunClear(void)
 {
+    static const struct
+    {
+        ULONG From;
+        ULONG Start;
+        ULONG Length;
+    } Cases[] =
+    {
+        {0, 0, 1},
+        {1, 0, 1},
+        {2, 2, 1},
+        {14, 2, 13},
+        {16, 2, 14},
+        {30, 17, 13},
+        {31, 31, 1},
+        {32, 31, 2},
+        {36, 31, 3},
+        {37, 37, 0},
+    };
+    ULONG Buffer[] = {0x40010002, 0xff00fffc};
+    RTL_BITMAP Bitmap;
+    ULONG i, Start, Length;
+
+    RtlInitializeBitMap(&Bitmap, Buffer, 37);
+    for (i = 0; i < ARRAY_SIZE(Cases); ++i)
+    {
+        Start = MAXULONG;
+        Length = RtlFindLastBackwardRunClear(&Bitmap, Cases[i].From, &Start);
+        ok(Length == Cases[i].Length && Start == Cases[i].Start,
+           "From %lu got %lu bits at %lu, expected %lu at %lu\n",
+           Cases[i].From, Length, Start, Cases[i].Length, Cases[i].Start);
+    }
 }
 
 void
 Test_RtlFindClearRuns(void)
 {
+    ULONG Buffer = 0xd1bb86fe;
+    RTL_BITMAP Bitmap;
+    RTL_BITMAP_RUN Runs[4];
+    ULONG Count;
+
+    RtlInitializeBitMap(&Bitmap, &Buffer, 32);
+    memset(Runs, 0xcc, sizeof(Runs));
+    Count = RtlFindClearRuns(&Bitmap, Runs, 2, FALSE);
+    ok_int(Count, 2);
+    ok_int(Runs[0].StartingIndex, 0);
+    ok_int(Runs[0].NumberOfBits, 1);
+    ok_int(Runs[1].StartingIndex, 8);
+    ok_int(Runs[1].NumberOfBits, 1);
+    ok_hex(Runs[2].StartingIndex, 0xcccccccc);
+
+    Count = RtlFindClearRuns(&Bitmap, Runs, 2, TRUE);
+    ok_int(Count, 2);
+    ok_int(Runs[0].StartingIndex, 11);
+    ok_int(Runs[0].NumberOfBits, 4);
+    ok_int(Runs[1].StartingIndex, 25);
+    ok_int(Runs[1].NumberOfBits, 3);
+    ok_hex(Runs[2].StartingIndex, 0xcccccccc);
+
+    Count = RtlFindClearRuns(&Bitmap, Runs, 3, TRUE);
+    ok_int(Count, 3);
+    ok_int(Runs[2].StartingIndex, 0);
+    ok_int(Runs[2].NumberOfBits, 1);
+    ok_hex(Runs[3].StartingIndex, 0xcccccccc);
+    ok_hex(Buffer, 0xd1bb86fe);
+
+    Buffer = 0x95;
+    RtlInitializeBitMap(&Bitmap, &Buffer, 7);
+    Count = RtlFindClearRuns(&Bitmap, Runs, 1, FALSE);
+    ok_int(Count, 1);
+    ok_int(Runs[0].StartingIndex, 5);
+    ok_int(Runs[0].NumberOfBits, 2);
+
+    Buffer = 0x94;
+    RtlInitializeBitMap(&Bitmap, &Buffer, 8);
+    Count = RtlFindClearRuns(&Bitmap, Runs, 3, FALSE);
+    ok_int(Count, 3);
+    ok_int(Runs[0].StartingIndex, 0);
+    ok_int(Runs[1].StartingIndex, 5);
+    ok_int(Runs[2].StartingIndex, 3);
 }
 
 void
 Test_RtlFindLongestRunClear(void)
 {
-}
+    ULONG Buffer = 0xcccccccc;
+    RTL_BITMAP Bitmap;
+    ULONG Start = MAXULONG;
 
+    RtlInitializeBitMap(&Bitmap, &Buffer, 32);
+    ok_int(RtlFindLongestRunClear(&Bitmap, &Start), 2);
+    ok_int(Start, 0);
+
+    Buffer = MAXULONG;
+    Start = MAXULONG;
+    ok_int(RtlFindLongestRunClear(&Bitmap, &Start), 0);
+    ok_int(Start, 0);
+}
 
 START_TEST(RtlBitmapApi)
 {

@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include "handoff.h"
 
 typedef struct _ALPC_CONTEXT_ATTR32
 {
@@ -124,6 +125,7 @@ AlpcpReplyToMessage(
     _In_ PVOID Data,
     _In_opt_ PALPC_MESSAGE_ATTRIBUTES SendAttributes,
     _In_ KPROCESSOR_MODE PreviousMode,
+    _In_ BOOLEAN Handoff,
     _Out_opt_ PKALPC_MESSAGE *ContinueMessage)
 {
     NTSTATUS Status;
@@ -194,6 +196,7 @@ AlpcpReplyToMessage(
     if (!Message ||
         (Message->State & ALPC_MSG_STATE_CONNECTION) ||
         (Message->PortMessage.CallbackId != Header->CallbackId) ||
+        ((Message->State & (ALPC_MSG_STATE_CALLBACK | ALPC_MSG_STATE_CALLBACK_RECEIVED)) == ALPC_MSG_STATE_CALLBACK) ||
         Message->ActiveCallback)
     {
         AlpcpReleasePortLock(Port);
@@ -209,7 +212,7 @@ AlpcpReplyToMessage(
         return STATUS_PORT_MESSAGE_TOO_LONG;
     }
     AlpcpRemovePending(Message);
-    Message->State |= ALPC_MSG_STATE_REPLY_IN_PROGRESS;
+    InterlockedOr((PLONG)&Message->State, ALPC_MSG_STATE_REPLY_IN_PROGRESS);
     AlpcpReleasePortLock(Port);
 
     if ((CapturedMessage.Attributes.ViewFlags & ALPC_VIEWFLG_UNMAP_EXISTING) && Message->Attributes.View) AlpcpDeleteView(Message->Attributes.View);
@@ -225,33 +228,19 @@ AlpcpReplyToMessage(
     if (Buffer) ExFreePoolWithTag(Buffer, 'RcpA');
 
     AlpcpAcquirePortLock(Port);
-    Message->State &= ~ALPC_MSG_STATE_REPLY_IN_PROGRESS;
+    InterlockedAnd((PLONG)&Message->State, ~ALPC_MSG_STATE_REPLY_IN_PROGRESS);
     if (Message->State & ALPC_MSG_STATE_CANCELED)
     {
         AlpcpCompleteWithStatus(Message, ALPC_MSG_STATE_CANCELED | ALPC_MSG_STATE_DISCONNECTED, STATUS_MESSAGE_LOST);
         AlpcpReleasePortLock(Port);
         return STATUS_REQUEST_CANCELED;
     }
-    if (Message->CallbackParent &&
-        Message->CallbackParent->ActiveCallback == Message)
-    {
-        PKALPC_MESSAGE Parent = Message->CallbackParent;
-
-        Parent->ActiveCallback = NULL;
-        Message->CallbackParent = NULL;
-        if (Message->ServerThread)
-        {
-            AlpcpReplaceThreadMessage(Message->ServerThread, Message, NULL);
-        }
-        Parent->WaitingThread = NULL;
-        AlpcpRemovePending(Parent);
-        AlpcpFreeMessage(Parent);
-    }
+    AlpcpFinishCallback(Message, FALSE);
     ReplyPort = Message->ReplyPort;
     if (ReplyPort)
     {
         Message->ReplyPort = NULL;
-        Message->State |= ALPC_MSG_STATE_REPLIED;
+        InterlockedOr((PLONG)&Message->State, ALPC_MSG_STATE_REPLIED);
         if (ReplyPort->Flags & ALPC_PORT_FLAG_CLOSED)
         {
             AlpcpFreeMessage(Message);
@@ -266,7 +255,7 @@ AlpcpReplyToMessage(
     }
     else
     {
-        AlpcpCompleteReply(Message);
+        AlpcpCompleteReplyEx(Message, Handoff);
         AlpcpReleasePortLock(Port);
     }
     return STATUS_SUCCESS;
@@ -287,7 +276,9 @@ AlpcpDeliverCallbackMessage(
 
     AlpcpAcquirePortLock(Port);
     Parent = AlpcpFindPendingMessageForReply(Port, Header->MessageId, &Header->ClientId);
+    /* TODO: Windows 11 delivers a callback to a thread that connects, and its connect returns it */
     if (!Parent ||
+        (Parent->State & ALPC_MSG_STATE_CONNECTION) ||
         (Parent->ServerThread != CurrentThread) ||
         (Parent->PortMessage.CallbackId != Header->CallbackId) ||
         Parent->ActiveCallback ||
@@ -308,7 +299,7 @@ AlpcpDeliverCallbackMessage(
         return STATUS_PORT_DISCONNECTED;
     }
 
-    Callback->State |= ALPC_MSG_STATE_CALLBACK;
+    InterlockedOr((PLONG)&Callback->State, ALPC_MSG_STATE_CALLBACK);
     Callback->OwnerPort = TargetPort;
     Callback->QueuePort = TargetPort;
     Callback->CallbackParent = Parent;
@@ -408,9 +399,9 @@ AlpcpQueueNewMessage(
     Message->PortMessage.CallbackId = 0;
     AlpcpSetMessageSenderPort(Message, Port);
     Message->State = (PreviousMode == KernelMode) ? ALPC_MSG_STATE_KERNEL : 0;
-    if (LpcMode) Message->State |= ALPC_MSG_STATE_LPC_MODE;
-    if (Synchronous) Message->State |= ALPC_MSG_STATE_SYNC;
-    if (AsyncRequest) Message->State |= ALPC_MSG_STATE_SYNC | ALPC_MSG_STATE_ASYNC_REPLY;
+    if (LpcMode) InterlockedOr((PLONG)&Message->State, ALPC_MSG_STATE_LPC_MODE);
+    if (Synchronous) InterlockedOr((PLONG)&Message->State, ALPC_MSG_STATE_SYNC);
+    if (AsyncRequest) InterlockedOr((PLONG)&Message->State, ALPC_MSG_STATE_SYNC | ALPC_MSG_STATE_ASYNC_REPLY);
 
     Status = AlpcpCopyIn(&Message->PortMessage + 1, Data, (USHORT)Header->u1.s1.DataLength, PreviousMode);
     if (!NT_SUCCESS(Status))
@@ -529,7 +520,7 @@ AlpcpReturnMessageToQueue(
     {
         ASSERT(!(Message->State & ALPC_MSG_STATE_CANCELED));
         Message->QueuePort = Port;
-        Message->State |= ALPC_MSG_STATE_QUEUED;
+        InterlockedOr((PLONG)&Message->State, ALPC_MSG_STATE_QUEUED);
         InsertHeadList(&Port->MainQueue, &Message->Entry);
         Port->MainQueueLength++;
         if (Port->Flags & ALPC_PORT_FLAG_WAITABLE) KeSetEvent(&Port->WaitEvent, IO_NO_INCREMENT, FALSE);
@@ -569,6 +560,7 @@ AlpcpReceiveToUser(
     Message = AlpcpFindThreadCallback(Port, Thread);
     if (!Message && (ReceivePort != Port)) Message = AlpcpFindThreadCallback(ReceivePort, Thread);
     ThreadCallback = (Message != NULL);
+    if (ThreadCallback) InterlockedAnd((PLONG)&Message->State, ~ALPC_MSG_STATE_CALLBACK_RECEIVED);
     AlpcpReleasePortLock(Port);
 
     if (!ThreadCallback)
@@ -580,7 +572,9 @@ AlpcpReceiveToUser(
     if (AvailableLength < (USHORT)Message->PortMessage.u1.s1.TotalLength)
     {
         if (!ThreadCallback) return AlpcpReturnMessageToQueue(ReceivePort, Message, BufferLength, PreviousMode);
-        return AlpcpDeliverToUser(Port, Message, ReceiveMessage, BufferLength, AvailableLength, ReceiveAttributes, UserReceiveAttributes, PreviousMode);
+        Status = AlpcpDeliverToUser(Port, Message, ReceiveMessage, BufferLength, AvailableLength, ReceiveAttributes, UserReceiveAttributes, PreviousMode);
+        AlpcpMarkCallbackReceived(Port, Message);
+        return Status;
     }
 
     if (ThreadCallback)
@@ -603,6 +597,7 @@ AlpcpReceiveToUser(
     }
 
     Status = AlpcpDeliverToUser(Port, Message, ReceiveMessage, BufferLength, AvailableLength, ReceiveAttributes, UserReceiveAttributes, PreviousMode);
+    if (ThreadCallback && NT_SUCCESS(Status)) AlpcpMarkCallbackReceived(Port, Message);
 
     if (Canceled && NT_SUCCESS(Status) &&
         ((Message->State & (ALPC_MSG_STATE_CONNECTION | ALPC_MSG_STATE_SYNC)) == ALPC_MSG_STATE_SYNC))
@@ -734,7 +729,7 @@ AlpcpSendWaitReceivePort(
 
         if ((Flags & ALPC_MSGFLG_REPLY_MESSAGE) && Header.MessageId)
         {
-            Status = AlpcpReplyToMessage(Port, &Header, SendMessage + 1, SendAttributes, PreviousMode, &ContinueMessage);
+            Status = AlpcpReplyToMessage(Port, &Header, SendMessage + 1, SendAttributes, PreviousMode, ReceiveMessage == NULL, &ContinueMessage);
             if (!NT_SUCCESS(Status)) goto Exit;
 
             if (ContinueMessage)
@@ -757,6 +752,8 @@ AlpcpSendWaitReceivePort(
                     Status = AlpcpDeliverToUser(Port, ReceivedMessage, ReceiveMessage, BufferLength, AvailableLength, ReceiveAttributes, ReceiveMessageAttributes, PreviousMode);
                     if (ReceivedMessage == ContinueMessage)
                         AlpcpFreeMessage(ContinueMessage);
+                    else
+                        AlpcpMarkCallbackReceived(Port, ReceivedMessage);
                     goto Exit;
                 }
             }
@@ -774,6 +771,7 @@ AlpcpSendWaitReceivePort(
                 if (ReceivedMessage && ReceivedMessage != Message)
                 {
                     Status = AlpcpDeliverToUser(Port, ReceivedMessage, ReceiveMessage, BufferLength, AvailableLength, ReceiveAttributes, ReceiveMessageAttributes, PreviousMode);
+                    AlpcpMarkCallbackReceived(Port, ReceivedMessage);
                     goto Exit;
                 }
 

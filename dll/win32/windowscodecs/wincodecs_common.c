@@ -156,6 +156,13 @@ HRESULT write_source(IWICBitmapFrameEncode *iface,
     }
 
     stride = (bpp * width + 7)/8;
+#ifdef __LIBERNT__
+    if (stride && (UINT)prc->Height > UINT_MAX / stride)
+    {
+        IWICBitmapSource_Release(converted_source);
+        return WINCODEC_ERR_VALUEOVERFLOW;
+    }
+#endif
 
     pixeldata = malloc(stride * prc->Height);
     if (!pixeldata)

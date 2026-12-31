@@ -97,6 +97,7 @@ static WCHAR Second[COMP_PATH_LENGTH];
 static WCHAR Pattern[COMP_PATH_LENGTH];
 static WCHAR Name1[COMP_PATH_LENGTH];
 static WCHAR Name2[COMP_PATH_LENGTH];
+static WCHAR CaseFold[256];
 static COMP_READER Reader1;
 static COMP_READER Reader2;
 
@@ -278,12 +279,38 @@ NextByte(PCOMP_READER Reader)
     return Reader->Buffer[Reader->Used++];
 }
 
-static int
-FoldCase(const COMP_OPTIONS *Options, int Byte)
+static VOID
+PrepareCaseFold(VOID)
 {
-    if (Options->IgnoreCase && Byte >= 'a' && Byte <= 'z')
-        return Byte - ('a' - 'A');
-    return Byte;
+    static BOOL Prepared;
+    BOOL FoldExtended;
+    UINT Byte;
+
+    if (Prepared)
+        return;
+
+    FoldExtended = GetOEMCP() == 437;
+    for (Byte = 0; Byte < ARRAYSIZE(CaseFold); ++Byte)
+    {
+        WCHAR Key = (WCHAR)Byte;
+
+        if (Byte >= 'a' && Byte <= 'z')
+            Key -= 'a' - 'A';
+        else if (FoldExtended && Byte > 0x7F)
+        {
+            CHAR Character = (CHAR)Byte;
+            WCHAR Wide;
+
+            if (MultiByteToWideChar(CP_OEMCP, MB_ERR_INVALID_CHARS, &Character, 1, &Wide, 1) == 1 &&
+                Wide > 0xFF)
+            {
+                CharUpperBuffW(&Wide, 1);
+                Key = Wide;
+            }
+        }
+        CaseFold[Byte] = Key;
+    }
+    Prepared = TRUE;
 }
 
 static VOID
@@ -343,6 +370,9 @@ CompareContents(const COMP_OPTIONS *Options)
     ULONG Mismatches = 0;
     int Byte1, Byte2;
 
+    if (Options->IgnoreCase)
+        PrepareCaseFold();
+
     for (;;)
     {
         Byte1 = NextByte(&Reader1);
@@ -370,7 +400,8 @@ CompareContents(const COMP_OPTIONS *Options)
             PrintLineTotal(Byte1 == COMP_BYTE_END ? IDS_FILE1_SHORT : IDS_FILE2_SHORT, Line);
             return COMP_FAILED;
         }
-        if (FoldCase(Options, Byte1) != FoldCase(Options, Byte2))
+        if (Byte1 != Byte2 &&
+            (!Options->IgnoreCase || CaseFold[Byte1] != CaseFold[Byte2]))
         {
             ReportMismatch(Options, Offset, Line, Byte1, Byte2);
             if (++Mismatches == COMP_MISMATCH_LIMIT)
@@ -746,16 +777,60 @@ ApplySwitch(ULONG Seen, PCOMP_OPTIONS Options)
         Print(STD_OUTPUT_HANDLE, IDS_LINE_FORMAT);
 }
 
+static PCWSTR
+SkipArgument(PCWSTR Text, PBOOL HasQuote)
+{
+    BOOL InQuotes = FALSE, Escaped = FALSE;
+
+    *HasQuote = FALSE;
+    while (*Text && (InQuotes || (*Text != L' ' && *Text != L'\t')))
+    {
+        if (*Text == L'"')
+        {
+            *HasQuote = TRUE;
+            if (!Escaped)
+            {
+                if (InQuotes && Text[1] == L'"')
+                    ++Text;
+                InQuotes = !InQuotes;
+            }
+        }
+        Escaped = *Text == L'\\' && !Escaped;
+        ++Text;
+    }
+    return Text;
+}
+
+static int
+ReportQuotedSwitch(PCWSTR Text, size_t Length)
+{
+    PWSTR Switch = malloc((Length + 1) * sizeof(WCHAR));
+
+    if (Switch)
+    {
+        memcpy(Switch, Text, Length * sizeof(WCHAR));
+        Switch[Length] = UNICODE_NULL;
+        Print(STD_OUTPUT_HANDLE, IDS_INVALID_SWITCH, Switch);
+        free(Switch);
+    }
+    return COMP_FAILED;
+}
+
 static int
 ParseCommandLine(int Count, WCHAR **Arguments, PCOMP_OPTIONS Options, PCWSTR *Names, ULONG *NameCount,
                  BOOL *AnySwitch)
 {
     ULONG Seen = 0, Index, Switch;
+    BOOL HasQuote;
+    PCWSTR Raw = SkipArgument(GetCommandLineW(), &HasQuote);
     int Argument;
 
     for (Argument = 1; Argument < Count; ++Argument)
     {
         PCWSTR Text = Arguments[Argument];
+        PCWSTR Start = Raw + wcsspn(Raw, L" \t");
+
+        Raw = SkipArgument(Start, &HasQuote);
 
         if (Text[0] != L'/')
         {
@@ -766,6 +841,13 @@ ParseCommandLine(int Count, WCHAR **Arguments, PCOMP_OPTIONS Options, PCWSTR *Na
             }
             Names[(*NameCount)++] = Text;
             continue;
+        }
+        if (HasQuote)
+        {
+            if (*Start == L'/')
+                return ReportQuotedSwitch(Start, Raw - Start);
+            Print(STD_OUTPUT_HANDLE, IDS_SYNTAX);
+            return COMP_FAILED;
         }
         *AnySwitch = TRUE;
         if (!wcscmp(Text, L"/?"))

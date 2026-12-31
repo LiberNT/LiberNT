@@ -310,6 +310,11 @@ unsigned char * WINAPI NdrInterfacePointerMarshall(PMIDL_STUB_MESSAGE pStubMsg,
   const IID *riid = get_ip_iid(pStubMsg, pMemory, pFormat);
   LPSTREAM stream;
   HRESULT hr;
+#ifdef __LIBERNT__
+  IID iid;
+
+  riid = memcpy(&iid, riid, sizeof(iid));
+#endif
 
   TRACE("(%p,%p,%p)\n", pStubMsg, pMemory, pFormat);
   pStubMsg->MaxCount = 0;
@@ -386,6 +391,11 @@ void WINAPI NdrInterfacePointerBufferSize(PMIDL_STUB_MESSAGE pStubMsg,
 {
   const IID *riid = get_ip_iid(pStubMsg, pMemory, pFormat);
   ULONG size = 0;
+#ifdef __LIBERNT__
+  IID iid;
+
+  riid = memcpy(&iid, riid, sizeof(iid));
+#endif
 
   TRACE("(%p,%p,%p)\n", pStubMsg, pMemory, pFormat);
   CoGetMarshalSizeMax(&size, riid, (IUnknown *)pMemory,

@@ -6,4 +6,4 @@
 add_executable(timeout timeout.c timeout.rc)
 set_module_type(timeout win32cui UNICODE)
 add_importlibs(timeout lntcmd msvcrt kernel32)
-add_cd_file(TARGET timeout DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET timeout DESTINATION libernt/system32 FOR all)

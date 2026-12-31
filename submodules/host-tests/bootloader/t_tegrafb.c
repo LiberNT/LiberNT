@@ -5,7 +5,8 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "tegrafb.h"
+#include "bootloader/board/tegra/tegrafbcore.c"
+#include <hostcheck.h>
 
 static int Checks;
 static int Failures;

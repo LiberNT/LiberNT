@@ -1,0 +1,29 @@
+/*
+ * PROJECT:     LiberNT KernelBase
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Names of language groups, ga-IE
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_IRISH, SUBLANG_IRISH_IRELAND
+
+STRINGTABLE
+BEGIN
+    1 "Iarthar na hEorpa agus na Stáit Aontaithe"
+    2 "Lár na hEorpa"
+    3 "Mhuir Bhailt"
+    4 "Gréigis"
+    5 "Coireallach"
+    6 "Tuircice"
+    7 "Seapáinis"
+    8 "Cóiréis"
+    9 "Sínis Traidisiúnta"
+    10 "Sínis simplithe"
+    11 "Téalainnis"
+    12 "Eabhrais"
+    13 "Araibis"
+    14 "Vítneaimis"
+    15 "Indic"
+    16 "Seoirsis"
+    17 "Airméinis"
+END

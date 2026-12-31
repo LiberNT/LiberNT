@@ -109,10 +109,6 @@ FASTCALL
 UserRequestConsoleDisplayState(
     _In_ MONITOR_DISPLAY_STATE State);
 
-VOID
-FASTCALL
-UserConsoleDisplayInput(VOID);
-
 //
 // Power Callout locking mechanism
 //

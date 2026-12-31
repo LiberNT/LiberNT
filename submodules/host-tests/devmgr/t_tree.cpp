@@ -5,50 +5,9 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <windows.h>
-#include <commctrl.h>
-#include <uxtheme.h>
-#include "hostcheck.h"
+#include "view.h"
 
-unsigned int HostChecks, HostCheckFailures;
-
-struct CNode
-{
-    LPWSTR m_DeviceId;
-#include "node.inc"
-};
-
-using ViewType = int;
-struct CDeviceView
-{
-    HWND m_hTreeView;
-    POINT Click;
-    unsigned Calls;
-    LPCWSTR DeviceId;
-
-    void GetCursorPos(POINT *Point)
-    {
-        *Point = Click;
-        ClientToScreen(m_hTreeView, Point);
-    }
-
-    INT_PTR DevicePropertiesExW(HWND Parent, LPCWSTR, LPCWSTR Id, DWORD, BOOL)
-    {
-        HOST_CHECK(Parent == m_hTreeView);
-        ++Calls;
-        DeviceId = Id;
-        return 0;
-    }
-
-    CNode *GetSelectedNode();
-    CNode *GetNode(LPTV_ITEMW Item);
-#include "view.inc"
-};
-
-#include "selection.inc"
-#include "double_click.inc"
-
-static CDeviceView View;
+static CDeviceView View(nullptr);
 
 static LRESULT CALLBACK ParentProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
 {
@@ -94,16 +53,16 @@ static void TestClick(HTREEITEM Other, HTREEITEM Target, CNode *Device, bool Exp
     TVHITTESTINFO Hit = {};
     Hit.pt = { (Label.left + Label.right) / 2, (Label.top + Label.bottom) / 2 };
     HOST_CHECK(TreeView_HitTest(Tree, &Hit) == Target && Hit.flags == TVHT_ONITEMLABEL);
-    View.Click = Hit.pt;
-    View.Calls = 0;
-    View.DeviceId = nullptr;
+    Click = Hit.pt;
+    Calls = 0;
+    DeviceId = nullptr;
     LPARAM Point = MAKELPARAM(Hit.pt.x, Hit.pt.y);
     SendMessageW(Tree, WM_LBUTTONDOWN, MK_LBUTTON, Point);
     SendMessageW(Tree, WM_LBUTTONUP, 0, Point);
     HOST_CHECK(TreeView_GetSelection(Tree) == Target);
     SendMessageW(Tree, WM_LBUTTONDBLCLK, MK_LBUTTON, Point);
     SendMessageW(Tree, WM_LBUTTONUP, 0, Point);
-    HOST_CHECK(View.Calls == 1 && View.DeviceId == Device->GetDeviceId());
+    HOST_CHECK(Calls == 1 && DeviceId == Device->GetDeviceId());
     HOST_CHECK(TreeView_GetSelection(Tree) == Target);
     bool AfterCancel = IsExpanded(Tree, Target);
     HOST_CHECK(AfterCancel == Expanded);
@@ -116,12 +75,12 @@ static void TestClick(HTREEITEM Other, HTREEITEM Target, CNode *Device, bool Exp
         HOST_CHECK_MSG(false, "Missing expand button");
         return;
     }
-    View.Click = Hit.pt;
+    Click = Hit.pt;
     Point = MAKELPARAM(Hit.pt.x, Hit.pt.y);
     SendMessageW(Tree, WM_LBUTTONDOWN, MK_LBUTTON, Point);
     SendMessageW(Tree, WM_LBUTTONUP, 0, Point);
     HOST_CHECK(IsExpanded(Tree, Target) != AfterCancel);
-    HOST_CHECK(View.Calls == 1);
+    HOST_CHECK(Calls == 1);
 }
 
 int main()
@@ -138,7 +97,7 @@ int main()
     HOST_CHECK(Parent != nullptr);
     if (Parent)
     {
-        View.m_hTreeView = CreateWindowExW(WS_EX_CLIENTEDGE, WC_TREEVIEWW, nullptr,
+        TreeWindow = View.m_hTreeView = CreateWindowExW(WS_EX_CLIENTEDGE, WC_TREEVIEWW, nullptr,
             WS_CHILD | WS_VISIBLE | WS_BORDER | TVS_HASLINES | TVS_HASBUTTONS |
             TVS_SHOWSELALWAYS | TVS_LINESATROOT | TVS_DISABLEDRAGDROP,
             0, 0, 320, 200, Parent, nullptr, Class.hInstance, nullptr);
@@ -147,7 +106,7 @@ int main()
         {
             SetWindowTheme(View.m_hTreeView, L"explorer", nullptr);
             WCHAR Ids[][16] = {L"ROOT\\TEST\\0000", L"ROOT\\TEST\\0001", L"ROOT\\TEST\\0002"};
-            CNode Nodes[] = {{Ids[0]}, {Ids[1]}, {Ids[2]}};
+            TestNode Nodes[] = {TestNode(Ids[0]), TestNode(Ids[1]), TestNode(Ids[2])};
             HTREEITEM Other = Insert(TVI_ROOT, &Nodes[0]);
             HTREEITEM Target = Insert(TVI_ROOT, &Nodes[1]);
             HTREEITEM Child = Insert(Target, &Nodes[2]);
@@ -157,6 +116,8 @@ int main()
                 TestClick(Other, Target, &Nodes[1], false);
                 TestClick(Other, Target, &Nodes[1], true);
             }
+            TreeView_DeleteAllItems(TreeWindow);
+            DeviceId = nullptr;
         }
         DestroyWindow(Parent);
     }

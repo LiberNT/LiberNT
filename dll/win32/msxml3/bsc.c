@@ -47,7 +47,71 @@ struct bsc_t {
     IBinding *binding;
     IStream *memstream;
     HRESULT hres;
+#ifdef __LIBERNT__
+    IUri *origin;
+    bool refused;
+#endif
 };
+
+#ifdef __LIBERNT__
+static HRESULT compare_uri_property(IUri *left, IUri *right, Uri_PROPERTY property)
+{
+    BSTR first = NULL, second = NULL;
+    HRESULT hr;
+
+    if (SUCCEEDED(hr = IUri_GetPropertyBSTR(left, property, &first, 0))
+            && SUCCEEDED(hr = IUri_GetPropertyBSTR(right, property, &second, 0)))
+    {
+        hr = first && second && !wcsicmp(first, second) ? S_OK : E_ACCESSDENIED;
+    }
+    SysFreeString(first);
+    SysFreeString(second);
+    return hr;
+}
+
+static HRESULT compare_uri_storage(IUri *left, IUri *right)
+{
+    BSTR first = NULL, second = NULL;
+    const WCHAR *end;
+    HRESULT hr;
+
+    if (SUCCEEDED(hr = IUri_GetPropertyBSTR(left, Uri_PROPERTY_ABSOLUTE_URI, &first, 0))
+            && SUCCEEDED(hr = IUri_GetPropertyBSTR(right, Uri_PROPERTY_ABSOLUTE_URI, &second, 0)))
+    {
+        end = first ? wcsstr(first, L"::") : NULL;
+        hr = end && second && !wcsnicmp(first, second, end - first + 2) ? S_OK : E_ACCESSDENIED;
+    }
+    SysFreeString(first);
+    SysFreeString(second);
+    return hr;
+}
+
+HRESULT check_uri_origin(IUri *origin, IUri *uri)
+{
+    DWORD scheme, origin_scheme;
+    HRESULT hr;
+
+    if (!origin || !uri)
+        return E_ACCESSDENIED;
+
+    if (FAILED(hr = IUri_GetScheme(uri, &scheme)) || FAILED(hr = IUri_GetScheme(origin, &origin_scheme)))
+        return hr;
+
+    if (scheme != origin_scheme)
+        return E_ACCESSDENIED;
+
+    switch (scheme)
+    {
+    case URL_SCHEME_HTTP:
+    case URL_SCHEME_HTTPS:
+    case URL_SCHEME_FTP:
+    case URL_SCHEME_FILE:
+        return compare_uri_property(origin, uri, Uri_PROPERTY_HOST);
+    default:
+        return compare_uri_storage(origin, uri);
+    }
+}
+#endif
 
 static inline bsc_t *impl_from_IBindStatusCallback( IBindStatusCallback *iface )
 {
@@ -97,6 +161,10 @@ static ULONG WINAPI bsc_Release(
             IBinding_Release(bsc->binding);
         if (bsc->memstream)
             IStream_Release(bsc->memstream);
+#ifdef __LIBERNT__
+        if (bsc->origin)
+            IUri_Release(bsc->origin);
+#endif
         free(bsc);
     }
 
@@ -144,6 +212,23 @@ static HRESULT WINAPI bsc_OnProgress(
         ULONG ulStatusCode,
         LPCWSTR szStatusText)
 {
+#ifdef __LIBERNT__
+    bsc_t *bsc = impl_from_IBindStatusCallback(iface);
+    IUri *uri = NULL;
+
+    if (ulStatusCode == BINDSTATUS_REDIRECTING && bsc->origin)
+    {
+        if (!szStatusText || FAILED(CreateUri(szStatusText, 0, 0, &uri)))
+            uri = NULL;
+        if (FAILED(check_uri_origin(bsc->origin, uri)))
+        {
+            WARN("Refused the redirection to %s.\n", debugstr_w(szStatusText));
+            bsc->refused = true;
+        }
+        if (uri)
+            IUri_Release(uri);
+    }
+#endif
     return S_OK;
 }
 
@@ -161,6 +246,11 @@ static HRESULT WINAPI bsc_OnStopBinding(
         IBinding_Release(This->binding);
         This->binding = NULL;
     }
+
+#ifdef __LIBERNT__
+    if (This->refused)
+        return S_OK;
+#endif
 
     if(This->obj && SUCCEEDED(hresult)) {
         HGLOBAL hglobal;
@@ -203,6 +293,11 @@ static HRESULT WINAPI bsc_OnDataAvailable(
 
     TRACE("%p, %lx, %lu, %p, %p.\n", iface, grfBSCF, dwSize, pformatetc, pstgmed);
 
+#ifdef __LIBERNT__
+    if (bsc->refused)
+        return E_ACCESSDENIED;
+
+#endif
     do
     {
         hr = IStream_Read(pstgmed->pstm, buf, sizeof(buf), &read);
@@ -296,8 +391,19 @@ HRESULT create_moniker_from_url(LPCWSTR url, IMoniker **mon)
     return hr;
 }
 
+#ifdef __LIBERNT__
 HRESULT bind_url(IMoniker *mon, HRESULT (*onDataAvailable)(void*,char*,DWORD),
         void *obj, bsc_t **ret)
+{
+    return bind_url_from(mon, NULL, onDataAvailable, obj, ret);
+}
+
+HRESULT bind_url_from(IMoniker *mon, IUri *origin, HRESULT (*onDataAvailable)(void*,char*,DWORD),
+        void *obj, bsc_t **ret)
+#else
+HRESULT bind_url(IMoniker *mon, HRESULT (*onDataAvailable)(void*,char*,DWORD),
+        void *obj, bsc_t **ret)
+#endif
 {
     bsc_t *bsc;
     IBindCtx *pbc;
@@ -322,6 +428,11 @@ HRESULT bind_url(IMoniker *mon, HRESULT (*onDataAvailable)(void*,char*,DWORD),
     bsc->binding = NULL;
     bsc->memstream = NULL;
     bsc->hres = S_OK;
+#ifdef __LIBERNT__
+    bsc->refused = false;
+    if ((bsc->origin = origin))
+        IUri_AddRef(origin);
+#endif
 
     hr = RegisterBindStatusCallback(pbc, &bsc->IBindStatusCallback_iface, NULL, 0);
     if(SUCCEEDED(hr))
@@ -333,6 +444,11 @@ HRESULT bind_url(IMoniker *mon, HRESULT (*onDataAvailable)(void*,char*,DWORD),
         IBindCtx_Release(pbc);
     }
 
+#ifdef __LIBERNT__
+    if (bsc->refused)
+        hr = E_ACCESSDENIED;
+
+#endif
     if(FAILED(hr))
     {
         IBindStatusCallback_Release(&bsc->IBindStatusCallback_iface);

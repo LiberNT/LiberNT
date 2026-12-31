@@ -1,0 +1,34 @@
+/*
+ * PROJECT:     LiberNT Capture
+ * LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
+ * PURPOSE:     Resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <windef.h>
+#include <winuser.rh>
+
+#include "resource.h"
+
+#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Capture"
+#define REACTOS_STR_INTERNAL_NAME     "capture"
+#define REACTOS_STR_ORIGINAL_FILENAME "capture.exe"
+#include <libernt/version.rc>
+
+LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
+
+IDI_CAPTURE ICON "res/capture.ico"
+1 RT_MANIFEST "capture.exe.manifest"
+
+IDR_LICENSE_FLUENT RCDATA "res/LICENSE-fluent.txt"
+#include "icons.rc"
+
+/* UTF-8 */
+#pragma code_page(65001)
+
+#ifdef LANGUAGE_EN_US
+    #include "lang/en-US.rc"
+#endif
+#ifdef LANGUAGE_ZH_CN
+    #include "lang/zh-CN.rc"
+#endif
