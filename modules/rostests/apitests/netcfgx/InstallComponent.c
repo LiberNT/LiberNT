@@ -44,6 +44,8 @@ typedef struct _PACKAGE
     PCWSTR Section;
     PCWSTR Marker;
     DWORD Characteristics;
+    BOOL NoClassGuid;
+    PCSTR DriverVer;
 } PACKAGE;
 
 static const PACKAGE Packages[] =
@@ -82,6 +84,48 @@ static const PACKAGE Packages[] =
       L"J.ndi", L"top", 0x8 },
 };
 
+#define INF_ID "{0B7C1E9A-52D4-4F6E-8A13-C95E20D7F481}"
+#define MODELS(Section, Id) "%P%=M," NATIVE "\r\n[M." NATIVE "]\r\n%D%=" Section "," Id "\r\n"
+#define NDI_ID(Section, Characteristics, Marker) \
+    "[" Section "]\r\nCharacteristics=" Characteristics "\r\nAddReg=" Section ".Reg\r\n" \
+    "NetCfgInstanceId=\"" INF_ID "\"\r\n" NDI_REG(Section, Marker)
+#define OLDER "06/21/2020,1.0.0.0"
+#define NEWER "12/30/2026,2.0.0.0"
+
+/* The INFs are copied in this order and offer the same component */
+typedef struct _SELECTION
+{
+    PCWSTR Id;
+    ULONG Selected;
+    PACKAGE Packages[2];
+} SELECTION;
+
+static const SELECTION Selections[] =
+{
+    { L"lnt_k", 0,
+      { { L"lnt_k1", MODELS("K1.ndi", "lnt_k") NDI_ID("K1.ndi", "0x20", "first"), L"K1.ndi", L"first", 0x20, TRUE },
+        { L"lnt_k2", MODELS("K2.ndi", "lnt_k") NDI("K2.ndi", "0x8", "second"), L"K2.ndi", L"second", 0x8 } } },
+    { L"lnt_l", 0,
+      { { L"lnt_l1", MODELS("L1.ndi", "lnt_l") NDI_ID("L1.ndi", "0x8", "first"), L"L1.ndi", L"first", 0x8 } } },
+    { L"lnt_m", 0,
+      { { L"lnt_m1", MODELS("M1.ndi", "lnt_m") NDI_ID("M1.ndi", "0x20", "first"), L"M1.ndi", L"first", 0x20 } } },
+    { L"lnt_o", 1,
+      { { L"lnt_o1", MODELS("O1.ndi", "lnt_o") NDI("O1.ndi", "0x8", "first"), L"O1.ndi", L"first", 0x8, FALSE, OLDER },
+        { L"lnt_o2", MODELS("O2.ndi", "lnt_o") NDI("O2.ndi", "0x20", "second"), L"O2.ndi", L"second", 0x20, FALSE, NEWER } } },
+    { L"lnt_p", 0,
+      { { L"lnt_p1", MODELS("P1.ndi", "lnt_p") NDI("P1.ndi", "0x8", "first"), L"P1.ndi", L"first", 0x8, FALSE, NEWER },
+        { L"lnt_p2", MODELS("P2.ndi", "lnt_p") NDI("P2.ndi", "0x20", "second"), L"P2.ndi", L"second", 0x20, FALSE, OLDER } } },
+    { L"lnt_q", 0,
+      { { L"lnt_q1", MODELS("Q1.ndi", "lnt_q") NDI("Q1.ndi", "0x8", "first"), L"Q1.ndi", L"first", 0x8 },
+        { L"lnt_q2", MODELS("Q2.ndi", "lnt_q") NDI("Q2.ndi", "0x20", "second"), L"Q2.ndi", L"second", 0x20 } } },
+    { L"lnt_s", 0,
+      { { L"lnt_s1", MODELS("S1.ndi", "lnt_s") NDI_ID("S1.ndi", "0x28", "first"), L"S1.ndi", L"first", 0x28 } } },
+    { L"lnt_t", 0,
+      { { L"lnt_t1", MODELS("T1.ndi", "lnt_t") NDI_ID("T1.ndi", "0x0", "first"), L"T1.ndi", L"first", 0 } } },
+    { L"lnt_u", 0,
+      { { L"lnt_u1", MODELS("U1.ndi", "lnt_u") NDI_ID("U1.ndi", "0xA0", "first"), L"U1.ndi", L"first", 0xA0 } } },
+};
+
 static INetCfg *NetCfg;
 static INetCfgClassSetup *Setup;
 
@@ -95,9 +139,10 @@ static BOOL WritePackage(PCWSTR Directory, const PACKAGE *Package)
 
     _snprintf(Text, sizeof(Text),
               "[Version]\r\nSignature=\"$Windows NT$\"\r\nClass=NetService\r\n"
-              "ClassGUID={4D36E974-E325-11CE-BFC1-08002BE10318}\r\nProvider=%%P%%\r\nCatalogFile=lnt.cat\r\n"
-              "DriverVer=12/31/2026,1.0.0.0\r\n[Manufacturer]\r\n%s[Strings]\r\nP=\"LiberNT test\"\r\nD=\"LiberNT %ls\"\r\n",
-              Package->Body, Package->Id);
+              "%sProvider=%%P%%\r\nCatalogFile=lnt.cat\r\n"
+              "DriverVer=%s\r\n[Manufacturer]\r\n%s[Strings]\r\nP=\"LiberNT test\"\r\nD=\"LiberNT %ls\"\r\n",
+              Package->NoClassGuid ? "" : "ClassGUID={4D36E974-E325-11CE-BFC1-08002BE10318}\r\n",
+              Package->DriverVer ? Package->DriverVer : "12/31/2026,1.0.0.0", Package->Body, Package->Id);
     _snwprintf(Path, ARRAYSIZE(Path), L"%s\\%s", Directory, Package->Id);
     CreateDirectoryW(Path, NULL);
     _snwprintf(Path, ARRAYSIZE(Path), L"%s\\%s\\%s.inf", Directory, Package->Id, Package->Id);
@@ -449,6 +494,76 @@ static void TestBindings(void)
     ok_hex(INetCfg_Apply(NetCfg), S_OK);
 }
 
+static void InstallSelection(const SELECTION *Selection)
+{
+    const PACKAGE *Package = &Selection->Packages[Selection->Selected];
+    INetCfgComponent *Component = NULL;
+    OBO_TOKEN Token = { OBO_USER };
+    DWORD Characteristics = ~0u, Size = sizeof(Characteristics);
+    WCHAR Name[100] = L"", Section[100] = L"";
+    HKEY Key;
+
+    ok_hex(INetCfgClassSetup_Install(Setup, Selection->Id, &Token, 0, 0, NULL, NULL, &Component), S_OK);
+    ok_hex(INetCfg_Apply(NetCfg), S_OK);
+    if (OpenInstance(Selection->Id, Name, ARRAYSIZE(Name), &Key))
+    {
+        RegQueryValueExW(Key, L"Characteristics", NULL, NULL, (PBYTE)&Characteristics, &Size);
+        Size = sizeof(Section);
+        RegGetValueW(Key, NULL, L"InfSection", RRF_RT_REG_SZ, NULL, Section, &Size);
+        trace("Instance %ls, Characteristics 0x%lx, section %ls\n", Name, Characteristics, Section);
+        ok(_wcsicmp(Name, L"" INF_ID), "The instance has the GUID of the INF\n");
+        ok_hex(Characteristics, Package->Characteristics);
+        CheckValue(Key, NULL, L"InfSection", Package->Section);
+        CheckValue(Key, L"Ndi", L"Marker", Package->Marker);
+        RegCloseKey(Key);
+    }
+    else
+    {
+        ok(FALSE, "Not installed\n");
+    }
+    if (Component)
+    {
+        ok_hex(INetCfgClassSetup_DeInstall(Setup, Component, &Token, NULL), S_OK);
+        ok_hex(INetCfg_Apply(NetCfg), S_OK);
+        INetCfgComponent_Release(Component);
+    }
+}
+
+static void TestSelection(PCWSTR Directory, const SELECTION *Selection)
+{
+    WCHAR Path[MAX_PATH], Copied[2][MAX_PATH], *FileName[2] = { NULL };
+    BOOL Plain[2] = { FALSE };
+    ULONG i;
+
+    for (i = 0; i < 2 && Selection->Packages[i].Id; i++)
+    {
+        _snwprintf(Path, ARRAYSIZE(Path), L"%s\\%s\\%s.inf", Directory, Selection->Packages[i].Id, Selection->Packages[i].Id);
+        if (SetupCopyOEMInfW(Path, NULL, SPOST_PATH, 0, Copied[i], MAX_PATH, NULL, &FileName[i]))
+        {
+            trace("%ls is %ls\n", Selection->Packages[i].Id, FileName[i]);
+            continue;
+        }
+        trace("SetupCopyOEMInfW refused %ls with 0x%08lx, copying the file\n", Selection->Packages[i].Id, GetLastError());
+        FileName[i] = NULL;
+        GetWindowsDirectoryW(Copied[i], MAX_PATH);
+        wcscat(Copied[i], L"\\inf\\");
+        wcscat(Copied[i], Selection->Packages[i].Id);
+        wcscat(Copied[i], L".inf");
+        Plain[i] = CopyFileW(Path, Copied[i], FALSE);
+        ok(Plain[i], "CopyFileW failed with %lu\n", GetLastError());
+    }
+
+    InstallSelection(Selection);
+
+    for (i = 0; i < 2; i++)
+    {
+        if (FileName[i])
+            SetupUninstallOEMInfW(FileName[i], SUOI_FORCEDELETE, NULL);
+        else if (Plain[i])
+            DeleteFileW(Copied[i]);
+    }
+}
+
 static void RunPackages(PCWSTR Directory)
 {
     WCHAR Path[MAX_PATH], Copied[ARRAYSIZE(Packages)][MAX_PATH], *FileName[ARRAYSIZE(Packages)] = { NULL };
@@ -470,6 +585,12 @@ static void RunPackages(PCWSTR Directory)
     ok(Component == NULL, "Got component %p\n", Component);
 
     TestBindings();
+    for (i = 0; i < ARRAYSIZE(Selections); i++)
+    {
+        winetest_push_context("%ls", Selections[i].Id);
+        TestSelection(Directory, &Selections[i]);
+        winetest_pop_context();
+    }
 
     for (i = 0; i < ARRAYSIZE(Packages); i++)
     {
@@ -507,6 +628,11 @@ START_TEST(InstallComponent)
     {
         for (i = 0; i < ARRAYSIZE(Packages); i++)
             ok(WritePackage(Directory, &Packages[i]), "No INF for %ls\n", Packages[i].Id);
+        for (i = 0; i < 2 * ARRAYSIZE(Selections); i++)
+        {
+            const PACKAGE *Package = &Selections[i / 2].Packages[i % 2];
+            ok(!Package->Id || WritePackage(Directory, Package), "No INF for %ls\n", Package->Id);
+        }
         if (Argc > 3)
             return;
     }
@@ -545,6 +671,16 @@ START_TEST(InstallComponent)
         for (i = 0; i < ARRAYSIZE(Packages); i++)
         {
             _snwprintf(Path, ARRAYSIZE(Path), L"%s\\%s\\%s.inf", Directory, Packages[i].Id, Packages[i].Id);
+            DeleteFileW(Path);
+            *wcsrchr(Path, L'\\') = UNICODE_NULL;
+            RemoveDirectoryW(Path);
+        }
+        for (i = 0; i < 2 * ARRAYSIZE(Selections); i++)
+        {
+            const PACKAGE *Package = &Selections[i / 2].Packages[i % 2];
+            if (!Package->Id)
+                continue;
+            _snwprintf(Path, ARRAYSIZE(Path), L"%s\\%s\\%s.inf", Directory, Package->Id, Package->Id);
             DeleteFileW(Path);
             *wcsrchr(Path, L'\\') = UNICODE_NULL;
             RemoveDirectoryW(Path);

@@ -22,6 +22,8 @@ typedef struct _COMPONENT_INFO
     PWSTR pszClassGuid;
     PWSTR pszInstanceId;
     DWORD dwCharacteristics;
+    DWORD dwDriverDate;
+    DWORDLONG dwlDriverVersion;
 } COMPONENT_INFO, *PCOMPONENT_INFO;
 
 
@@ -249,6 +251,18 @@ done:
 
 static
 PWSTR
+DuplicateString(
+    _In_ PCWSTR pszString)
+{
+    PWSTR pszCopy = HeapAlloc(GetProcessHeap(), 0, (wcslen(pszString) + 1) * sizeof(WCHAR));
+
+    if (pszCopy)
+        wcscpy(pszCopy, pszString);
+    return pszCopy;
+}
+
+static
+PWSTR
 GetInfString(
     _In_ PINFCONTEXT pContext,
     _In_ DWORD dwField)
@@ -283,6 +297,92 @@ GetModelsSection(
 }
 
 static
+VOID
+FreeComponentInfo(
+    _Inout_ PCOMPONENT_INFO pComponentInfo)
+{
+    HeapFree(GetProcessHeap(), 0, pComponentInfo->pszFullInfPath);
+    HeapFree(GetProcessHeap(), 0, pComponentInfo->pszInfPath);
+    HeapFree(GetProcessHeap(), 0, pComponentInfo->pszInfSection);
+    HeapFree(GetProcessHeap(), 0, pComponentInfo->pszComponentId);
+    HeapFree(GetProcessHeap(), 0, pComponentInfo->pszDescription);
+    HeapFree(GetProcessHeap(), 0, pComponentInfo->pszClassGuid);
+    HeapFree(GetProcessHeap(), 0, pComponentInfo->pszInstanceId);
+    ZeroMemory(pComponentInfo, sizeof(*pComponentInfo));
+}
+
+static
+PWSTR
+GetClassGuid(
+    _In_ HINF hInf)
+{
+    WCHAR szClass[MAX_CLASS_NAME_LEN], szGuid[40];
+    INFCONTEXT Context;
+    DWORD dwCount;
+    GUID Guid;
+
+    if (SetupFindFirstLineW(hInf, L"Version", L"ClassGuid", &Context))
+        return GetInfString(&Context, 1);
+
+    if (!SetupFindFirstLineW(hInf, L"Version", L"Class", &Context) ||
+        !SetupGetStringFieldW(&Context, 1, szClass, ARRAYSIZE(szClass), NULL) ||
+        !SetupDiClassGuidsFromNameW(szClass, &Guid, 1, &dwCount) || dwCount == 0 ||
+        !StringFromGUID2(&Guid, szGuid, ARRAYSIZE(szGuid)))
+        return NULL;
+
+    return DuplicateString(szGuid);
+}
+
+/* DriverVer = mm/dd/yyyy,w.x.y.z */
+static
+VOID
+ReadDriverVersion(
+    _In_ HINF hInf,
+    _Inout_ PCOMPONENT_INFO pComponentInfo)
+{
+    WCHAR szValue[LINE_LEN];
+    INFCONTEXT Context;
+    DWORD dwParts[4] = { 0 };
+    PWSTR pszPart;
+    ULONG i;
+
+    if (!SetupFindFirstLineW(hInf, L"Version", L"DriverVer", &Context))
+        return;
+
+    if (SetupGetStringFieldW(&Context, 1, szValue, ARRAYSIZE(szValue), NULL))
+    {
+        for (i = 0, pszPart = szValue; i < 3 && *pszPart; i++)
+        {
+            dwParts[i] = wcstoul(pszPart, &pszPart, 10);
+            if (*pszPart)
+                pszPart++;
+        }
+        pComponentInfo->dwDriverDate = (dwParts[2] & 0xffff) << 16 | (dwParts[0] & 0xff) << 8 | (dwParts[1] & 0xff);
+    }
+
+    if (SetupGetStringFieldW(&Context, 2, szValue, ARRAYSIZE(szValue), NULL))
+    {
+        for (i = 0, pszPart = szValue; i < 4; i++)
+        {
+            pComponentInfo->dwlDriverVersion = pComponentInfo->dwlDriverVersion << 16 | (wcstoul(pszPart, &pszPart, 10) & 0xffff);
+            if (*pszPart)
+                pszPart++;
+        }
+    }
+}
+
+static
+BOOL
+IsNewer(
+    _In_ const COMPONENT_INFO *pInfo,
+    _In_ const COMPONENT_INFO *pOther)
+{
+    if (pInfo->dwDriverDate != pOther->dwDriverDate)
+        return pInfo->dwDriverDate > pOther->dwDriverDate;
+    return pInfo->dwlDriverVersion > pOther->dwlDriverVersion;
+}
+
+static
 BOOL
 ReadComponentInfo(
     _In_ HINF hInf,
@@ -296,22 +396,25 @@ ReadComponentInfo(
         !SetupDiGetActualSectionToInstallW(hInf, szSection, szActualSection, ARRAYSIZE(szActualSection), NULL, NULL))
         return FALSE;
 
-    pComponentInfo->pszInfSection = HeapAlloc(GetProcessHeap(), 0, (wcslen(szActualSection) + 1) * sizeof(WCHAR));
-    if (pComponentInfo->pszInfSection)
-        wcscpy(pComponentInfo->pszInfSection, szActualSection);
-
+    pComponentInfo->pszInfSection = DuplicateString(szActualSection);
     pComponentInfo->pszDescription = GetInfString(pDevContext, 0);
 
-    if (SetupFindFirstLineW(hInf, L"Version", L"ClassGuid", &Context))
-        pComponentInfo->pszClassGuid = GetInfString(&Context, 1);
-
-    if (SetupFindFirstLineW(hInf, szActualSection, L"NetCfgInstanceId", &Context))
-        pComponentInfo->pszInstanceId = GetInfString(&Context, 1);
+    pComponentInfo->pszClassGuid = GetClassGuid(hInf);
+    ReadDriverVersion(hInf, pComponentInfo);
 
     if (SetupFindFirstLineW(hInf, szActualSection, L"Characteristics", &Context))
         SetupGetIntField(&Context, 1, (PINT)&pComponentInfo->dwCharacteristics);
 
-    return pComponentInfo->pszInfSection && pComponentInfo->pszDescription && pComponentInfo->pszClassGuid;
+    /* Other components do not choose their instance */
+    if ((pComponentInfo->dwCharacteristics & NCF_LW_FILTER) &&
+        SetupFindFirstLineW(hInf, szActualSection, L"NetCfgInstanceId", &Context))
+        pComponentInfo->pszInstanceId = GetInfString(&Context, 1);
+
+    if (pComponentInfo->pszInfSection && pComponentInfo->pszDescription && pComponentInfo->pszClassGuid)
+        return TRUE;
+
+    FreeComponentInfo(pComponentInfo);
+    return FALSE;
 }
 
 static
@@ -366,6 +469,7 @@ ScanForInfFile(
     WCHAR szFullInfName[MAX_PATH];
     WCHAR szPathBuffer[MAX_PATH];
     WIN32_FIND_DATAW fdw;
+    COMPONENT_INFO Candidate;
     HANDLE hFindFile = INVALID_HANDLE_VALUE;
     BOOL bFound = FALSE;
 
@@ -379,12 +483,9 @@ ScanForInfFile(
     if (hFindFile == INVALID_HANDLE_VALUE)
         return FALSE;
 
-    for (;;)
+    /* The newest driver version wins, and the first INF of those with the same version */
+    do
     {
-        if (wcscmp(fdw.cFileName, L".") == 0 ||
-            wcscmp(fdw.cFileName, L"..") == 0)
-            continue;
-
         TRACE("FileName: %S\n", fdw.cFileName);
 
         wcscpy(szFullInfName, szInfPath);
@@ -392,38 +493,31 @@ ScanForInfFile(
         wcscat(szFullInfName, fdw.cFileName);
 
         TRACE("Full Inf Name: %S\n", szFullInfName);
-        if (CheckInfFile(szFullInfName,
-                         pszComponentId,
-                         pComponentInfo))
+        ZeroMemory(&Candidate, sizeof(Candidate));
+        if (!CheckInfFile(szFullInfName, pszComponentId, &Candidate))
+            continue;
+
+        if (bFound && !IsNewer(&Candidate, pComponentInfo))
         {
-            pComponentInfo->pszFullInfPath = HeapAlloc(GetProcessHeap(),
-                                                       0,
-                                                       (wcslen(szFullInfName) + 1) * sizeof(WCHAR));
-            if (pComponentInfo->pszFullInfPath)
-                wcscpy(pComponentInfo->pszFullInfPath, szFullInfName);
-
-            pComponentInfo->pszInfPath = HeapAlloc(GetProcessHeap(),
-                                                   0,
-                                                   (wcslen(fdw.cFileName) + 1) * sizeof(WCHAR));
-            if (pComponentInfo->pszInfPath)
-                wcscpy(pComponentInfo->pszInfPath, fdw.cFileName);
-
-            pComponentInfo->pszComponentId = HeapAlloc(GetProcessHeap(),
-                                                       0,
-                                                       (wcslen(pszComponentId) + 1) * sizeof(WCHAR));
-            if (pComponentInfo->pszComponentId)
-                wcscpy(pComponentInfo->pszComponentId, pszComponentId);
-
-            bFound = TRUE;
-            break;
+            FreeComponentInfo(&Candidate);
+            continue;
         }
 
-        if (!FindNextFileW(hFindFile, &fdw))
-            break;
-    }
+        Candidate.pszFullInfPath = DuplicateString(szFullInfName);
+        Candidate.pszInfPath = DuplicateString(fdw.cFileName);
+        Candidate.pszComponentId = DuplicateString(pszComponentId);
+        if (!Candidate.pszFullInfPath || !Candidate.pszInfPath || !Candidate.pszComponentId)
+        {
+            FreeComponentInfo(&Candidate);
+            continue;
+        }
 
-    if (hFindFile != INVALID_HANDLE_VALUE)
-        FindClose(hFindFile);
+        FreeComponentInfo(pComponentInfo);
+        *pComponentInfo = Candidate;
+        bFound = TRUE;
+    } while (FindNextFileW(hFindFile, &fdw));
+
+    FindClose(hFindFile);
 
     return bFound;
 }
@@ -522,20 +616,6 @@ HresultFromSetupError(
     if ((dwError & dwSetupMask) == dwSetupMask)
         return MAKE_HRESULT(SEVERITY_ERROR, FACILITY_SETUPAPI, dwError & 0xffff);
     return dwError == ERROR_SUCCESS ? E_FAIL : HRESULT_FROM_WIN32(dwError);
-}
-
-static
-VOID
-FreeComponentInfo(
-    _In_ PCOMPONENT_INFO pComponentInfo)
-{
-    HeapFree(GetProcessHeap(), 0, pComponentInfo->pszFullInfPath);
-    HeapFree(GetProcessHeap(), 0, pComponentInfo->pszInfPath);
-    HeapFree(GetProcessHeap(), 0, pComponentInfo->pszInfSection);
-    HeapFree(GetProcessHeap(), 0, pComponentInfo->pszComponentId);
-    HeapFree(GetProcessHeap(), 0, pComponentInfo->pszDescription);
-    HeapFree(GetProcessHeap(), 0, pComponentInfo->pszClassGuid);
-    HeapFree(GetProcessHeap(), 0, pComponentInfo->pszInstanceId);
 }
 
 static
