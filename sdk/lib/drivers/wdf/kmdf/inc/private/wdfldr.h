@@ -15,16 +15,17 @@
 typedef ULONG WDF_MAJOR_VERSION, WDF_MINOR_VERSION, WDF_BUILD_NUMBER;
 
 typedef PVOID WDF_COMPONENT_GLOBALS, *PWDF_COMPONENT_GLOBALS;
-typedef struct _WDF_BIND_INFO *PWDF_BIND_INFO;
-typedef struct _WDF_LIBRARY_INFO *PWDF_LIBRARY_INFO;
 typedef struct _WDF_CLASS_BIND_INFO *PWDF_CLASS_BIND_INFO;
+typedef struct _WDF_LIBRARY_INFO WDF_LIBRARY_INFO, *PWDF_LIBRARY_INFO;
+typedef struct _WDF_BIND_INFO WDF_BIND_INFO, *PWDF_BIND_INFO;
 
 /* The caller names the interface it wants and has the room for it behind the header */
-typedef struct _WDF_INTERFACE_HEADER
+typedef struct _WDF_INTERFACE_HEADER WDF_INTERFACE_HEADER, *PWDF_INTERFACE_HEADER;
+struct _WDF_INTERFACE_HEADER
 {
-    const GUID *InterfaceType;
+    LPCGUID InterfaceType;
     ULONG InterfaceSize;
-} WDF_INTERFACE_HEADER, *PWDF_INTERFACE_HEADER;
+};
 
 typedef NTSTATUS NTAPI WDF_LDR_DIAGNOSTICS_VALUE(_In_ PUNICODE_STRING ValueName, _Out_ PULONG Value);
 typedef WDF_LDR_DIAGNOSTICS_VALUE *PWDF_LDR_DIAGNOSTICS_VALUE_BY_NAME_AS_ULONG;
@@ -72,8 +73,8 @@ typedef VOID (NTAPI *WDF_CLASS_FUNCTION)(VOID);
 typedef struct _WDF_CLASS_BIND_INFO
 {
     ULONG Size;
-    PWCHAR ClassName;
-    WDF_CLASS_VERSION Version;
+    PWSTR ClassName;
+    struct _WDF_CLASS_VERSION Version;
     WDF_CLASS_FUNCTION *FunctionTable;
     ULONG FunctionTableCount;
     PVOID ClassBindInfo;

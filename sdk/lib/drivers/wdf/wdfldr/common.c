@@ -51,7 +51,7 @@ StringCopy(
     if (!NT_SUCCESS(Status))
         return Status;
 
-    Copy->Buffer = ExAllocatePoolZero(PagedPool, Size, WDFLDR_TAG);
+    Copy->Buffer = ExAllocatePoolZero(PagedPool, Size, LOADER_TAG);
     if (!Copy->Buffer)
         return STATUS_INSUFFICIENT_RESOURCES;
 
@@ -90,7 +90,7 @@ ServiceReadImageName(
     }
 
     if (Value)
-        ExFreePoolWithTag(Value, WDFLDR_TAG);
+        ExFreePoolWithTag(Value, LOADER_TAG);
 
     if (NT_SUCCESS(Status))
         LoaderDetail("The image of %wZ is %wZ\n", Service, Image);
@@ -116,13 +116,13 @@ ImageQueryLoaded(
         if (!NT_SUCCESS(Status))
             break;
 
-        *Modules = ExAllocatePoolZero(PagedPool, Size, WDFLDR_TAG);
+        *Modules = ExAllocatePoolZero(PagedPool, Size, LOADER_TAG);
         if (!*Modules)
             return STATUS_INSUFFICIENT_RESOURCES;
 
         Status = AuxKlibQueryModuleInformation(&Size, sizeof(**Modules), *Modules);
         if (!NT_SUCCESS(Status))
-            ExFreePoolWithTag(*Modules, WDFLDR_TAG);
+            ExFreePoolWithTag(*Modules, LOADER_TAG);
     }
 
     *Count = Size / sizeof(**Modules);
@@ -166,7 +166,7 @@ ImageFind(
                 *Size = Modules[i].ImageSize;
             }
 
-            ExFreePoolWithTag(Modules, WDFLDR_TAG);
+            ExFreePoolWithTag(Modules, LOADER_TAG);
         }
 
         RtlFreeAnsiString(&Name);
@@ -188,12 +188,12 @@ DriverFree(
     DriverCloseDevice(Driver);
 
     if (Driver->Image.Buffer)
-        ExFreePoolWithTag(Driver->Image.Buffer, WDFLDR_TAG);
+        ExFreePoolWithTag(Driver->Image.Buffer, LOADER_TAG);
     if (Driver->Service.Buffer)
-        ExFreePoolWithTag(Driver->Service.Buffer, WDFLDR_TAG);
+        ExFreePoolWithTag(Driver->Service.Buffer, LOADER_TAG);
 
     ExDeleteResourceLite(&Driver->ClientLock);
-    ExFreePoolWithTag(Driver, WDFLDR_TAG);
+    ExFreePoolWithTag(Driver, LOADER_TAG);
 }
 
 /* The first reference is the one of the list that the caller puts the driver into */
@@ -210,14 +210,14 @@ DriverCreate(
 
     *Module = NULL;
 
-    Driver = ExAllocatePoolZero(NonPagedPool, Size, WDFLDR_TAG);
+    Driver = ExAllocatePoolZero(NonPagedPool, Size, LOADER_TAG);
     if (!Driver)
         return STATUS_INSUFFICIENT_RESOURCES;
 
     Status = ExInitializeResourceLite(&Driver->ClientLock);
     if (!NT_SUCCESS(Status))
     {
-        ExFreePoolWithTag(Driver, WDFLDR_TAG);
+        ExFreePoolWithTag(Driver, LOADER_TAG);
         return Status;
     }
 

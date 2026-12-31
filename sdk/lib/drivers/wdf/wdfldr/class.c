@@ -237,7 +237,7 @@ ClassGet(
         return Status;
 
     Status = ClassFindForClient(BindInfo->Module, &Service, &Class, &IsNew);
-    ExFreePoolWithTag(Service.Buffer, WDFLDR_TAG);
+    ExFreePoolWithTag(Service.Buffer, LOADER_TAG);
     if (!NT_SUCCESS(Status))
         return Status;
 
@@ -320,7 +320,7 @@ ClassRemoveUse(
     RemoveEntryList(&Use->InClient);
     LoaderUnlock(LibraryLock);
 
-    ExFreePoolWithTag(Use, WDFLDR_TAG);
+    ExFreePoolWithTag(Use, LOADER_TAG);
 }
 
 NTSTATUS
@@ -333,7 +333,7 @@ ClassAddClient(
     PCLASS_USE Use;
     NTSTATUS Status;
 
-    Use = ExAllocatePoolZero(NonPagedPool, sizeof(*Use), WDFLDR_TAG);
+    Use = ExAllocatePoolZero(NonPagedPool, sizeof(*Use), LOADER_TAG);
     if (!Use)
         return STATUS_INSUFFICIENT_RESOURCES;
 
@@ -342,7 +342,7 @@ ClassAddClient(
     Status = ClassGet(BindInfo, ClassBindInfo);
     if (!NT_SUCCESS(Status))
     {
-        ExFreePoolWithTag(Use, WDFLDR_TAG);
+        ExFreePoolWithTag(Use, LOADER_TAG);
         return Status;
     }
 
@@ -350,7 +350,7 @@ ClassAddClient(
 
     Status = ClassAddUse(Class, BindInfo, Use);
     if (!NT_SUCCESS(Status))
-        ExFreePoolWithTag(Use, WDFLDR_TAG);
+        ExFreePoolWithTag(Use, LOADER_TAG);
     else if (Class->Interface)
         Status = Class->Interface->ClassLibraryBindClient(ClassBindInfo, Globals);
     else

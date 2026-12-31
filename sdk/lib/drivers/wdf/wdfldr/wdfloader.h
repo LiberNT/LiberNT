@@ -15,7 +15,7 @@
 #include <ntintsafe.h>
 #include <ntstrsafe.h>
 
-#define WDFLDR_TAG 'LfdW'
+#define LOADER_TAG 'LfdW'
 
 /* Each kind of message has a value in the Diagnostics key that switches it on */
 #define LOADER_ERRORS   0x1 /* DbgPrintOn */
@@ -58,7 +58,7 @@ typedef struct _LIBRARY_MODULE
 {
     LOADER_DRIVER Driver;
     PWDF_LIBRARY_INFO Interface;
-    WDF_VERSION Version;
+    WDF_VERSION Version; /* That of the driver file, the interface has its own */
     LIST_ENTRY ClassList;
 } LIBRARY_MODULE;
 

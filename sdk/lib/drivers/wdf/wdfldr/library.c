@@ -227,9 +227,9 @@ ClientFree(
     _In_ PLIBRARY_CLIENT Client)
 {
     if (Client->Image.Buffer)
-        ExFreePoolWithTag(Client->Image.Buffer, WDFLDR_TAG);
+        ExFreePoolWithTag(Client->Image.Buffer, LOADER_TAG);
 
-    ExFreePoolWithTag(Client, WDFLDR_TAG);
+    ExFreePoolWithTag(Client, LOADER_TAG);
 }
 
 /* A client whose service has no image path is accepted, it only stays without a name */
@@ -243,7 +243,7 @@ ClientCreate(
     PLIBRARY_CLIENT New;
     NTSTATUS Status = STATUS_SUCCESS;
 
-    New = ExAllocatePoolZero(NonPagedPool, sizeof(*New), WDFLDR_TAG);
+    New = ExAllocatePoolZero(NonPagedPool, sizeof(*New), LOADER_TAG);
     if (!New)
         return STATUS_INSUFFICIENT_RESOURCES;
 
@@ -370,6 +370,6 @@ LibraryOfClient(
         }
     }
 
-    ExFreePoolWithTag(Image.Buffer, WDFLDR_TAG);
+    ExFreePoolWithTag(Image.Buffer, LOADER_TAG);
     return Status;
 }

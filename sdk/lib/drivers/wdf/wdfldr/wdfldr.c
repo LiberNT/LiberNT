@@ -235,7 +235,7 @@ WdfVersionBind(
         return Status;
 
     Status = LibraryGet(&Service, &Library);
-    ExFreePoolWithTag(Service.Buffer, WDFLDR_TAG);
+    ExFreePoolWithTag(Service.Buffer, LOADER_TAG);
     if (!NT_SUCCESS(Status))
         return Status;
 

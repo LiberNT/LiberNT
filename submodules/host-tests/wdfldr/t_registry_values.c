@@ -97,8 +97,8 @@ static VOID CheckPath(PCSTR What, ULONG Type, PCWSTR Value, ULONG Length, NTSTAT
             HOST_CHECK_MSG(!Path.Buffer && !Path.Length, "%s: a path came back with the failure", What);
         }
         if (Path.Buffer)
-            ExFreePoolWithTag(Path.Buffer, WDFLDR_TAG);
-        ExFreePoolWithTag(Info, WDFLDR_TAG);
+            ExFreePoolWithTag(Path.Buffer, LOADER_TAG);
+        ExFreePoolWithTag(Info, LOADER_TAG);
         HOST_CHECK(HostPoolAllocations - HostPoolFrees == Blocks);
     }
     AfterValue = UNICODE_NULL;
@@ -114,7 +114,7 @@ static VOID CheckVersion(PCSTR What, PCWSTR ExpectedPath)
     HOST_CHECK(ServiceOfLibrary(&Info, &Path) == STATUS_SUCCESS);
     HOST_CHECK_MSG(RtlEqualUnicodeString(&Path, &Wanted, FALSE), "%s: a path of %u bytes instead of %u", What, Path.Length, Wanted.Length);
     if (Path.Buffer)
-        ExFreePoolWithTag(Path.Buffer, WDFLDR_TAG);
+        ExFreePoolWithTag(Path.Buffer, LOADER_TAG);
     HOST_CHECK_MSG(HostPoolAllocations - HostPoolFrees == Blocks && OpenKeys == 0, "%s: memory or a key was left behind", What);
 }
 
@@ -183,7 +183,7 @@ int main(void)
     Queries = 0;
     GrowingQueries = 2;
     HOST_CHECK(RegistryReadValue((HANDLE)1, &Name, &Info) == STATUS_SUCCESS && Queries == 6);
-    ExFreePoolWithTag(Info, WDFLDR_TAG);
+    ExFreePoolWithTag(Info, LOADER_TAG);
     HostPoolFailAfter = 0;
     HOST_CHECK(RegistryReadValue((HANDLE)1, &Name, &Info) == STATUS_INSUFFICIENT_RESOURCES && !Info);
     HostPoolFailAfter = -1;

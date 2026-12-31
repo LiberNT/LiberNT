@@ -75,7 +75,7 @@ RegistryReadValue(
         if (Status != STATUS_BUFFER_TOO_SMALL)
             break;
 
-        *Value = ExAllocatePoolZero(PagedPool, Length, WDFLDR_TAG);
+        *Value = ExAllocatePoolZero(PagedPool, Length, LOADER_TAG);
         if (!*Value)
             return STATUS_INSUFFICIENT_RESOURCES;
 
@@ -83,7 +83,7 @@ RegistryReadValue(
         if (NT_SUCCESS(Status))
             return Status;
 
-        ExFreePoolWithTag(*Value, WDFLDR_TAG);
+        ExFreePoolWithTag(*Value, LOADER_TAG);
         if (Status != STATUS_BUFFER_TOO_SMALL)
             break;
     }
@@ -135,7 +135,7 @@ ServicePrintPath(
     if (Size > UNICODE_STRING_MAX_BYTES)
         return STATUS_INVALID_PARAMETER;
 
-    Service->Buffer = ExAllocatePoolZero(PagedPool, Size, WDFLDR_TAG);
+    Service->Buffer = ExAllocatePoolZero(PagedPool, Size, LOADER_TAG);
     if (!Service->Buffer)
         return STATUS_INSUFFICIENT_RESOURCES;
 
@@ -149,7 +149,7 @@ ServicePrintPath(
     }
     else
     {
-        ExFreePoolWithTag(Service->Buffer, WDFLDR_TAG);
+        ExFreePoolWithTag(Service->Buffer, LOADER_TAG);
         Service->Buffer = NULL;
     }
 
@@ -188,7 +188,7 @@ ServiceFromVersionKey(
         return Status;
 
     Status = ServiceFromValue(Value, Service);
-    ExFreePoolWithTag(Value, WDFLDR_TAG);
+    ExFreePoolWithTag(Value, LOADER_TAG);
     return Status;
 }
 
