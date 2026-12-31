@@ -80,39 +80,6 @@ USBPORT_IsEndpointIdle(
     return IsIdle;
 }
 
-static
-VOID
-USBPORT_ReleaseTt(
-    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
-    _In_ PUSBPORT_ENDPOINT Endpoint)
-{
-    PUSB2_TT_EXTENSION TtExtension;
-    ULONG Frame;
-    KIRQL OldIrql;
-
-    KeAcquireSpinLock(&FdoExtension->TtSpinLock, &OldIrql);
-
-    TtExtension = Endpoint->TtExtension;
-    if (TtExtension)
-    {
-        RemoveEntryList(&Endpoint->TtLink);
-        Endpoint->TtLink.Flink = NULL;
-        Endpoint->TtLink.Blink = NULL;
-
-        if ((TtExtension->Flags & USB2_TT_EXTENSION_FLAG_DELETED) && IsListEmpty(&TtExtension->EndpointList))
-        {
-            USBPORT_UpdateAllocatedBwTt(TtExtension);
-
-            for (Frame = 0; Frame < USB2_FRAMES; Frame++)
-                FdoExtension->Bandwidth[Frame] += TtExtension->MaxBandwidth;
-
-            ExFreePoolWithTag(TtExtension, USB_PORT_TAG);
-        }
-    }
-
-    KeReleaseSpinLock(&FdoExtension->TtSpinLock, OldIrql);
-}
-
 VOID
 NTAPI
 USBPORT_ClosePipe(

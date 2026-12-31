@@ -48,14 +48,6 @@ VOID NTAPI USBPORT_DumpingTtEndpoint(_In_ PUSB2_TT_ENDPOINT TtEndpoint);
 
 /* device.c */
 NTSTATUS NTAPI USBPORT_HandleSelectConfiguration(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp, _In_ PURB Urb);
-VOID NTAPI USBPORT_AddDeviceHandle(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle);
-VOID NTAPI USBPORT_RemoveDeviceHandle(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle);
-VOID NTAPI USBPORT_DetachChildDeviceHandles(
-    _In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE HubDeviceHandle,
-    _In_opt_ PUSBPORT_DEVICE_HANDLE NewHubDeviceHandle);
-VOID NTAPI USBPORT_NotifyMiniportRemoveDevice(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle);
-BOOLEAN NTAPI USBPORT_ValidateDeviceHandle(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle);
-BOOLEAN NTAPI USBPORT_HoldDeviceHandle(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle);
 NTSTATUS NTAPI USBPORT_CreateDevice(
     _Out_ PUSB_DEVICE_HANDLE *pUsbdDeviceHandle, _In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE HubDeviceHandle,
     _In_ USHORT PortStatus, _In_ USHORT Port);
@@ -64,17 +56,24 @@ NTSTATUS NTAPI USBPORT_GetUsbDescriptor(
     _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _In_ PDEVICE_OBJECT FdoDevice, _In_ UCHAR Type,
     _Out_writes_bytes_(*ConfigDescSize) PUCHAR ConfigDesc, _Inout_ PULONG ConfigDescSize);
 NTSTATUS NTAPI USBPORT_HandleSelectInterface(_In_ PDEVICE_OBJECT FdoDevice, _In_ PIRP Irp, _In_ PURB Urb);
-NTSTATUS NTAPI USBPORT_RemoveDevice(_In_ PDEVICE_OBJECT FdoDevice, _Inout_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _In_ ULONG Flags);
 NTSTATUS NTAPI USBPORT_SendSetupPacket(
     _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _In_ PDEVICE_OBJECT FdoDevice, _In_ PUSB_DEFAULT_PIPE_SETUP_PACKET SetupPacket,
     _Inout_opt_ PVOID Buffer, _In_ ULONG Length, _Out_opt_ PULONG TransferedLen, _Out_opt_ PUSBD_STATUS pUSBDStatus);
-NTSTATUS NTAPI USBPORT_RestoreDevice(
-    _In_ PDEVICE_OBJECT FdoDevice, _Inout_ PUSBPORT_DEVICE_HANDLE OldDeviceHandle,
-    _Inout_ PUSBPORT_DEVICE_HANDLE NewDeviceHandle);
-NTSTATUS NTAPI USBPORT_Initialize20Hub(
-    _In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE HubDeviceHandle, _In_ ULONG TtCount);
-NTSTATUS NTAPI USBPORT_InitializeRootHubTts(
-    _In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE RootHubDeviceHandle, _In_ ULONG NumberOfPorts);
+VOID NTAPI USBPORT_CloseConfiguration(_In_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _In_ PDEVICE_OBJECT FdoDevice);
+
+/* devhandle.c */
+VOID NTAPI USBPORT_AddDeviceHandle(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle);
+VOID NTAPI USBPORT_RemoveDeviceHandle(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle);
+BOOLEAN NTAPI USBPORT_ValidateDeviceHandle(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle);
+BOOLEAN NTAPI USBPORT_HoldDeviceHandle(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle);
+USHORT USBPORT_AllocateUsbAddress(_In_ PDEVICE_OBJECT FdoDevice);
+VOID USBPORT_FreeUsbAddress(_In_ PDEVICE_OBJECT FdoDevice, _In_ USHORT DeviceAddress);
+VOID NTAPI USBPORT_NotifyMiniportRemoveDevice(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle);
+BOOLEAN USBPORT_RetireDevice(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle);
+VOID USBPORT_DeleteDevice(
+    _In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
+    _In_opt_ PUSBPORT_DEVICE_HANDLE NewDeviceHandle);
+NTSTATUS NTAPI USBPORT_RemoveDevice(_In_ PDEVICE_OBJECT FdoDevice, _Inout_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _In_ ULONG Flags);
 
 /* dispatch.c */
 DRIVER_DISPATCH USBPORT_Dispatch;
@@ -192,6 +191,9 @@ NTSTATUS NTAPI USBPORT_OpenPipe(
 NTSTATUS NTAPI USBPORT_ReopenPipe(_In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_ENDPOINT Endpoint);
 VOID NTAPI USBPORT_AddPipeHandle(_In_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _In_ PUSBPORT_PIPE_HANDLE PipeHandle);
 VOID NTAPI USBPORT_RemovePipeHandle(_In_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _In_ PUSBPORT_PIPE_HANDLE PipeHandle);
+PUSBPORT_ENDPOINT USBPORT_PinEndpoint(_In_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _In_ ULONG Number);
+VOID USBPORT_MovePipes(
+    _In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE OldDeviceHandle, _In_ PUSBPORT_DEVICE_HANDLE NewDeviceHandle);
 BOOLEAN NTAPI USBPORT_ValidatePipeHandle(_In_ PUSBPORT_DEVICE_HANDLE DeviceHandle, _In_opt_ PUSBPORT_PIPE_HANDLE PipeHandle);
 
 /* pnp.c */
@@ -213,6 +215,11 @@ VOID NTAPI USBPORT_HcQueueWakeDpc(_In_ PDEVICE_OBJECT FdoDevice);
 VOID NTAPI USBPORT_QueueTransferUrb(_In_ PURB Urb);
 VOID NTAPI USBPORT_FlushAllEndpoints(_In_ PDEVICE_OBJECT FdoDevice);
 VOID NTAPI USBPORT_FlushPendingTransfers(_In_ PUSBPORT_ENDPOINT Endpoint);
+
+/* restore.c */
+NTSTATUS NTAPI USBPORT_RestoreDevice(
+    _In_ PDEVICE_OBJECT FdoDevice, _Inout_ PUSBPORT_DEVICE_HANDLE OldDeviceHandle,
+    _Inout_ PUSBPORT_DEVICE_HANDLE NewDeviceHandle);
 
 /* roothub.c */
 VOID NTAPI USBPORT_RootHubEndpointWorker(_In_ PUSBPORT_ENDPOINT Endpoint);
@@ -257,6 +264,20 @@ VOID NTAPI USBPORT_CancelSplitTransfer(_In_ PUSBPORT_TRANSFER SplitTransfer);
 VOID USBPORT_StartTimer(_In_ PDEVICE_OBJECT FdoDevice, _In_ ULONG Period);
 VOID USBPORT_StopControllerTimer(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension);
 VOID USBPORT_SuspendTimer(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension, _In_ ULONG TimerFlags);
+
+/* tt.c */
+PUSB2_TT_EXTENSION NTAPI USBPORT_GetTt(
+    _In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE HubDeviceHandle, _Inout_ PUSHORT Port,
+    _Out_ PUSBPORT_DEVICE_HANDLE *TtHubDeviceHandle);
+VOID USBPORT_RemoveTts(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension, _Inout_ PUSBPORT_DEVICE_HANDLE HubDeviceHandle);
+VOID USBPORT_MoveTts(
+    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension, _Inout_ PUSBPORT_DEVICE_HANDLE OldDeviceHandle,
+    _Inout_ PUSBPORT_DEVICE_HANDLE NewDeviceHandle);
+VOID USBPORT_ReleaseTt(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension, _In_ PUSBPORT_ENDPOINT Endpoint);
+NTSTATUS NTAPI USBPORT_InitializeRootHubTts(
+    _In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE RootHubDeviceHandle, _In_ ULONG NumberOfPorts);
+NTSTATUS NTAPI USBPORT_Initialize20Hub(
+    _In_ PDEVICE_OBJECT FdoDevice, _In_ PUSBPORT_DEVICE_HANDLE HubDeviceHandle, _In_ ULONG TtCount);
 
 /* ttclear.c */
 NTSTATUS USBPORT_StartTtClear(_In_ PDEVICE_OBJECT FdoDevice);

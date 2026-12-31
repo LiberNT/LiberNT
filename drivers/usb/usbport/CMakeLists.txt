@@ -10,6 +10,7 @@ list(APPEND SOURCE
     companion.c
     complete.c
     debug.c
+    devhandle.c
     device.c
     dispatch.c
     done.c
@@ -29,12 +30,14 @@ list(APPEND SOURCE
     pnp.c
     power.c
     queue.c
+    restore.c
     roothub.c
     services.c
     split.c
     streams.c
     timer.c
     transfer.c
+    tt.c
     ttclear.c
     urb.c
     usb2.c

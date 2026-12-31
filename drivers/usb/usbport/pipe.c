@@ -67,6 +67,39 @@ USBPORT_ValidatePipeHandle(
     return IsFound;
 }
 
+/*
+ * Returns the endpoint of pipe Number of the device, or NULL behind the last one. The caller ends its use with
+ * USBPORT_ReleaseEndpointPin, the pipe can be closed meanwhile. Streams have no endpoint of their own.
+ */
+PUSBPORT_ENDPOINT
+USBPORT_PinEndpoint(
+    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
+    _In_ ULONG Number)
+{
+    PUSBPORT_ENDPOINT Endpoint = NULL;
+    PUSBPORT_PIPE_HANDLE PipeHandle;
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&USBPORT_PipeListSpinLock, &OldIrql);
+
+    for (Entry = DeviceHandle->PipeHandleList.Flink; Entry != &DeviceHandle->PipeHandleList; Entry = Entry->Flink)
+    {
+        PipeHandle = CONTAINING_RECORD(Entry, USBPORT_PIPE_HANDLE, PipeLink);
+
+        if (PipeHandle->BasePipe || (PipeHandle->Flags & PIPE_HANDLE_FLAG_NULL_PACKET_SIZE) || Number-- != 0)
+            continue;
+
+        Endpoint = PipeHandle->Endpoint;
+        InterlockedIncrement(&Endpoint->TimeoutPin);
+        break;
+    }
+
+    KeReleaseSpinLock(&USBPORT_PipeListSpinLock, OldIrql);
+
+    return Endpoint;
+}
+
 VOID
 NTAPI
 USBPORT_ComputeTopologyProperties(
@@ -164,6 +197,21 @@ USBPORT_GetPeriod(
     return DeviceSpeed == UsbLowSpeed ? max(Period, ENDPOINT_INTERRUPT_8ms) : Period;
 }
 
+/* What changes when the device gets another address */
+static
+VOID
+USBPORT_SetAddressProperties(
+    _In_ PUSBPORT_DEVICE_HANDLE DeviceHandle,
+    _Inout_ PUSBPORT_ENDPOINT Endpoint)
+{
+    PUSBPORT_ENDPOINT_PROPERTIES Properties = &Endpoint->EndpointProperties;
+
+    Properties->DeviceAddress = DeviceHandle->DeviceAddress;
+    Properties->PortNumber = DeviceHandle->PortNumber;
+    Properties->HubAddr = Endpoint->TtExtension ? Endpoint->TtExtension->DeviceAddress : MAXUSHORT;
+    USBPORT_ComputeTopologyProperties(DeviceHandle, Properties);
+}
+
 static
 VOID
 USBPORT_InitializeProperties(
@@ -174,11 +222,8 @@ USBPORT_InitializeProperties(
     PUSB_ENDPOINT_DESCRIPTOR Descriptor = &PipeHandle->EndpointDescriptor;
     PUSBPORT_ENDPOINT_PROPERTIES Properties = &Endpoint->EndpointProperties;
 
-    Properties->DeviceAddress = DeviceHandle->DeviceAddress;
     Properties->DeviceSpeed = DeviceHandle->DeviceSpeed;
-    Properties->PortNumber = DeviceHandle->PortNumber;
-    Properties->HubAddr = Endpoint->TtExtension ? Endpoint->TtExtension->DeviceAddress : MAXUSHORT;
-    USBPORT_ComputeTopologyProperties(DeviceHandle, Properties);
+    USBPORT_SetAddressProperties(DeviceHandle, Endpoint);
 
     Properties->EndpointAddress = Descriptor->bEndpointAddress;
     Properties->Direction = USB_ENDPOINT_DIRECTION_OUT(Descriptor->bEndpointAddress);
@@ -606,6 +651,7 @@ USBPORT_ReplaceInMiniport(
     KIRQL OldIrql;
 
     MiniportCloseEndpoint(FdoDevice, Endpoint);
+    InterlockedAnd((PLONG)&Endpoint->Flags, ~ENDPOINT_FLAG_NUKE);
     RtlZeroMemory(Endpoint + 1, Packet->MiniPortEndpointSize);
 
     if (Endpoint->HeaderBuffer)
@@ -635,6 +681,19 @@ USBPORT_ReplaceInMiniport(
     return MP_STATUS_SUCCESS;
 }
 
+/* No worker visits the endpoint until USBPORT_ReleaseEndpointLock */
+static
+VOID
+USBPORT_LockEndpoint(
+    _In_ PUSBPORT_ENDPOINT Endpoint)
+{
+    while (InterlockedIncrement(&Endpoint->LockCounter) != 0)
+    {
+        USBPORT_ReleaseEndpointLock(Endpoint);
+        USBPORT_Wait(Endpoint->FdoDevice, 1);
+    }
+}
+
 /* The endpoint gets a new miniport side for the packet size and the address that its properties now have */
 NTSTATUS
 NTAPI
@@ -647,11 +706,7 @@ USBPORT_ReopenPipe(
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
 
-    while (InterlockedIncrement(&Endpoint->LockCounter) != 0)
-    {
-        USBPORT_ReleaseEndpointLock(Endpoint);
-        USBPORT_Wait(FdoDevice, 1);
-    }
+    USBPORT_LockEndpoint(Endpoint);
 
     if (USBPORT_IsEndpointLost(Endpoint))
     {
@@ -669,4 +724,90 @@ USBPORT_ReopenPipe(
     USBPORT_ReleaseEndpointLock(Endpoint);
 
     return Status;
+}
+
+/* Returns FALSE when the miniport cannot give the endpoint another address in place */
+static
+BOOLEAN
+USBPORT_ChangeAddressInMiniport(
+    _In_ PUSBPORT_DEVICE_EXTENSION FdoExtension,
+    _In_ PUSBPORT_ENDPOINT Endpoint)
+{
+    PUSBPORT_REGISTRATION_PACKET Packet = &FdoExtension->MiniPortInterface->Packet;
+    BOOLEAN IsChanged = FALSE;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&FdoExtension->MiniportSpinLock, &OldIrql);
+
+    if (!USBPORT_IsEndpointLost(Endpoint) && Packet->ReopenEndpoint)
+    {
+        IsChanged = Packet->ReopenEndpoint(FdoExtension->MiniPortExt,
+                                           &Endpoint->EndpointProperties,
+                                           Endpoint + 1) == MP_STATUS_SUCCESS;
+    }
+
+    /* The reset has put the device to DATA0 and has ended a halt */
+    if (IsChanged)
+    {
+        Packet->SetEndpointDataToggle(FdoExtension->MiniPortExt, Endpoint + 1, 0);
+        Packet->SetEndpointStatus(FdoExtension->MiniPortExt, Endpoint + 1, USBPORT_ENDPOINT_RUN);
+    }
+
+    KeReleaseSpinLock(&FdoExtension->MiniportSpinLock, OldIrql);
+
+    return IsChanged;
+}
+
+/*
+ * An endpoint that the miniport does not open again stays closed, its transfers wait until they are aborted.
+ * FIXME: an endpoint that the miniport does not take out of the schedule keeps the old address
+ */
+static
+VOID
+USBPORT_MoveEndpoint(
+    _In_ PDEVICE_OBJECT FdoDevice,
+    _In_ PUSBPORT_DEVICE_HANDLE NewDeviceHandle,
+    _In_ PUSBPORT_ENDPOINT Endpoint)
+{
+    USBPORT_LockEndpoint(Endpoint);
+
+    Endpoint->DeviceHandle = NewDeviceHandle;
+    USBPORT_SetAddressProperties(NewDeviceHandle, Endpoint);
+
+    if (!USBPORT_ChangeAddressInMiniport(FdoDevice->DeviceExtension, Endpoint) &&
+        (USBPORT_IsEndpointLost(Endpoint) || USBPORT_RemoveFromSchedule(FdoDevice, Endpoint)))
+    {
+        USBPORT_ReplaceInMiniport(FdoDevice, Endpoint);
+    }
+
+    InterlockedAnd((PLONG)&Endpoint->Flags, ~ENDPOINT_FLAG_ABORTING);
+
+    USBPORT_ReleaseEndpointLock(Endpoint);
+}
+
+/* All pipes but the default one. Nobody uses the old handle any more, and the caller holds DeviceSemaphore. */
+VOID
+USBPORT_MovePipes(
+    _In_ PDEVICE_OBJECT FdoDevice,
+    _In_ PUSBPORT_DEVICE_HANDLE OldDeviceHandle,
+    _In_ PUSBPORT_DEVICE_HANDLE NewDeviceHandle)
+{
+    PUSBPORT_PIPE_HANDLE PipeHandle;
+    PLIST_ENTRY Entry, Next;
+
+    for (Entry = OldDeviceHandle->PipeHandleList.Flink; Entry != &OldDeviceHandle->PipeHandleList; Entry = Next)
+    {
+        Next = Entry->Flink;
+        PipeHandle = CONTAINING_RECORD(Entry, USBPORT_PIPE_HANDLE, PipeLink);
+
+        if (PipeHandle == &OldDeviceHandle->PipeHandle)
+            continue;
+
+        USBPORT_RemovePipeHandle(OldDeviceHandle, PipeHandle);
+
+        if (!PipeHandle->BasePipe && !(PipeHandle->Flags & PIPE_HANDLE_FLAG_NULL_PACKET_SIZE))
+            USBPORT_MoveEndpoint(FdoDevice, NewDeviceHandle, PipeHandle->Endpoint);
+
+        USBPORT_AddPipeHandle(NewDeviceHandle, PipeHandle);
+    }
 }
