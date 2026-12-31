@@ -17318,7 +17318,7 @@
                                  [...record.addedNodes, ...record.removedNodes].some(holdsStyle)))
                 watch.styles = null;
             if (record.type === "childList")
-                watch.fields = watch.sheets = null;
+                watch.fields = watch.sheets = watch.styleElements = null;
             else if (/^(link|style)$/.test((record.target.nodeType === 3 ? record.target.parentNode || {} : record.target).localName))
                 watch.sheets = null;
         }
@@ -17326,7 +17326,7 @@
     const renderWatch = doc => {
         let watch = renderWatches.get(doc);
         if (!watch) {
-            watch = { observer: null, version: 0, seen: {}, fields: null, sheets: null, styles: null, base: undefined, names: null, parts: null, gone: [], states: new WeakMap(), target: null, images: false, newFrames: true };
+            watch = { observer: null, version: 0, seen: {}, fields: null, sheets: null, styleElements: null, styles: null, base: undefined, names: null, parts: null, gone: [], states: new WeakMap(), target: null, images: false, newFrames: true };
             try {
                 watch.observer = new renderObserverClass(records => noteRecords(watch, records));
                 watch.observer.observe(doc, { attributes: true, childList: true, subtree: true, characterData: true });
@@ -17351,7 +17351,9 @@
         } catch (e) {
             parts.push("?");
         }
-        for (const el of doc.querySelectorAll("style"))
+        if (!watch.styleElements)
+            watch.styleElements = [...doc.querySelectorAll("style")];
+        for (const el of watch.styleElements)
             parts.push(String(sheetEditCount(el)));
         return parts.join("");
     };
