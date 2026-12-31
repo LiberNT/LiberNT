@@ -101,6 +101,8 @@ typedef struct _WB_RESPONSE
     char *Body;
     SIZE_T Length;
     BOOL WantHeaders;
+    LNTWEB_RECEIVE_ROUTINE Receive;
+    PVOID Receiver;
     char *Headers;
     BOOL Download;
     BOOL Source;
@@ -309,6 +311,44 @@ ReadToMemory(HINTERNET Request, WB_RESPONSE *Response, LONG Progress)
         Response->Body[Response->Length] = 0;
         ReportProgress(Progress, Response->Length);
     }
+}
+
+static DWORD
+ReadToReceiver(HINTERNET Request, WB_RESPONSE *Response)
+{
+    DWORD Available, Error = NO_ERROR, Read;
+    char *Buffer;
+
+    if (!Response->Receive(Response->Receiver, Response->Status, Response->Headers ? Response->Headers : "", NULL, 0))
+        return ERROR_CANCELLED;
+    Buffer = malloc(WB_READ_CHUNK);
+    if (!Buffer)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    for (;;)
+    {
+        Available = Read = 0;
+        if (!WinHttpQueryDataAvailable(Request, &Available) ||
+            (Available && !WinHttpReadData(Request, Buffer, min(Available, WB_READ_CHUNK), &Read)))
+        {
+            Error = GetLastError();
+            break;
+        }
+        if (!Read)
+            break;
+        if (Response->Length + Read > WB_MAX_BODY)
+        {
+            Error = ERROR_FILE_TOO_LARGE;
+            break;
+        }
+        Response->Length += Read;
+        if (!Response->Receive(Response->Receiver, Response->Status, NULL, Buffer, Read))
+        {
+            Error = ERROR_CANCELLED;
+            break;
+        }
+    }
+    free(Buffer);
+    return Error;
 }
 
 static DWORD
@@ -572,7 +612,7 @@ HttpFetch(PCWSTR Url, PCWSTR Method, const char *Body, DWORD BodyLength, PCWSTR 
         Error = StartDownload(&Request, Progress, Response);
         goto Cleanup;
     }
-    Error = ReadToMemory(Request, Response, Progress);
+    Error = Response->Receive ? ReadToReceiver(Request, Response) : ReadToMemory(Request, Response, Progress);
 
 Cleanup:
     if (Request && Progress)
@@ -1246,7 +1286,7 @@ ReportLoad(PCWSTR Url, DWORD Error, const WB_RESPONSE *Response)
 {
     WCHAR Format[WB_TEXT_LENGTH], Text[WB_URL_LENGTH + WB_TEXT_LENGTH];
 
-    if (Error == NO_ERROR && Response->Status < 400)
+    if (Error == ERROR_CANCELLED || (Error == NO_ERROR && Response->Status < 400))
         return;
     LoadText(Error == NO_ERROR ? IDS_NOT_LOADED_STATUS : IDS_NOT_LOADED, Format, ARRAYSIZE(Format));
     StringCchPrintfW(Text, ARRAYSIZE(Text), Format, Url, Error == NO_ERROR ? Response->Status : Error);
@@ -1293,39 +1333,64 @@ HostFetch(PVOID Context, PCSTR Url, PSTR *Data, SIZE_T *Length)
     return Fetched;
 }
 
+static BOOL
+RunRequest(PCSTR Method, PCSTR Url, PCSTR Headers, PCSTR Body, SIZE_T BodyLength, WB_RESPONSE *Response)
+{
+    PWSTR WideUrl = Utf8ToWide(Url), WideMethod = Utf8ToWide(Method);
+    PWSTR WideHeaders = Headers && Headers[0] ? Utf8ToWide(Headers) : NULL;
+    DWORD Error = ERROR_INVALID_PARAMETER;
+
+    if (WideUrl && WideMethod && WideMethod[0] && (!Headers || !Headers[0] || WideHeaders) && BodyLength <= WB_MAX_BODY)
+    {
+        Response->WantHeaders = TRUE;
+        Error = HttpFetch(WideUrl, WideMethod, Body, (DWORD)BodyLength, WideHeaders, FALSE, 0, Response);
+        ReportLoad(WideUrl, Error, Response);
+    }
+    free(WideUrl);
+    free(WideMethod);
+    free(WideHeaders);
+    return Error == NO_ERROR;
+}
+
 static BOOL CALLBACK
 HostRequest(PVOID Context, PCSTR Method, PCSTR Url, PCSTR Headers, PCSTR Body, SIZE_T BodyLength, ULONG *Status,
             PSTR *ResponseHeaders, PSTR *Data, SIZE_T *Length)
 {
     WB_RESPONSE *Response = calloc(1, sizeof(*Response));
-    PWSTR WideUrl = Utf8ToWide(Url), WideMethod = Utf8ToWide(Method);
-    PWSTR WideHeaders = Headers && Headers[0] ? Utf8ToWide(Headers) : NULL;
-    BOOL Done = FALSE;
-    DWORD Error;
+    BOOL Done;
 
     UNREFERENCED_PARAMETER(Context);
 
-    if (Response && WideUrl && WideMethod && WideMethod[0] && (!Headers || !Headers[0] || WideHeaders) &&
-        BodyLength <= WB_MAX_BODY)
+    Done = Response && RunRequest(Method, Url, Headers, Body, BodyLength, Response);
+    if (Done)
     {
-        Response->WantHeaders = TRUE;
-        Error = HttpFetch(WideUrl, WideMethod, Body, (DWORD)BodyLength, WideHeaders, FALSE, 0, Response);
-        ReportLoad(WideUrl, Error, Response);
-        if (Error == NO_ERROR)
-        {
-            *Status = Response->Status;
-            *ResponseHeaders = Response->Headers;
-            *Data = Response->Body;
-            *Length = Response->Length;
-            Response->Headers = NULL;
-            Response->Body = NULL;
-            Done = TRUE;
-        }
+        *Status = Response->Status;
+        *ResponseHeaders = Response->Headers;
+        *Data = Response->Body;
+        *Length = Response->Length;
+        Response->Headers = NULL;
+        Response->Body = NULL;
     }
     FreeResponse(Response);
-    free(WideUrl);
-    free(WideMethod);
-    free(WideHeaders);
+    return Done;
+}
+
+static BOOL CALLBACK
+HostStream(PVOID Context, PCSTR Method, PCSTR Url, PCSTR Headers, PCSTR Body, SIZE_T BodyLength,
+           LNTWEB_RECEIVE_ROUTINE Receive, PVOID Receiver)
+{
+    WB_RESPONSE *Response = calloc(1, sizeof(*Response));
+    BOOL Done;
+
+    UNREFERENCED_PARAMETER(Context);
+
+    if (Response)
+    {
+        Response->Receive = Receive;
+        Response->Receiver = Receiver;
+    }
+    Done = Response && RunRequest(Method, Url, Headers, Body, BodyLength, Response);
+    FreeResponse(Response);
     return Done;
 }
 
@@ -2074,7 +2139,7 @@ MainProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
         {
             static const LNTWEB_HOST Host = { sizeof(LNTWEB_HOST), NULL,        HostFetch,          HostFree,
                                               HostNavigate,        HostRequest, WB_USER_AGENT_TEXT, HostHover,
-                                              HostSave,            HostMenu,            HostConsole };
+                                              HostSave,            HostMenu,            HostConsole,        HostStream };
             static const BOOKMARKS_HOST Bookmarks = { OpenBookmark, HoverBookmark, BookmarksChanged };
             HMODULE Web = LoadLibraryW(L"lntweb.dll");
             PFN_LNTWEB_CREATE CreateView = Web ? (PFN_LNTWEB_CREATE)GetProcAddress(Web, "LntWebCreate") : NULL;

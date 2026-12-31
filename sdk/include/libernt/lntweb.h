@@ -18,6 +18,11 @@ typedef VOID (CALLBACK *LNTWEB_NAVIGATE_ROUTINE)(PVOID Context, PCSTR Url, PCSTR
 typedef BOOL (CALLBACK *LNTWEB_REQUEST_ROUTINE)(PVOID Context, PCSTR Method, PCSTR Url, PCSTR Headers, PCSTR Body,
                                                 SIZE_T BodyLength, ULONG *Status, PSTR *ResponseHeaders, PSTR *Data,
                                                 SIZE_T *Length);
+/* The first call brings the status and the headers, the later ones the data; FALSE ends the request */
+typedef BOOL (CALLBACK *LNTWEB_RECEIVE_ROUTINE)(PVOID Receiver, ULONG Status, PCSTR Headers, PCSTR Data, SIZE_T Length);
+/* Returns when the request has ended, with TRUE for a complete answer; every call comes from a thread of its own */
+typedef BOOL (CALLBACK *LNTWEB_STREAM_ROUTINE)(PVOID Context, PCSTR Method, PCSTR Url, PCSTR Headers, PCSTR Body,
+                                               SIZE_T BodyLength, LNTWEB_RECEIVE_ROUTINE Receive, PVOID Receiver);
 typedef VOID (CALLBACK *LNTWEB_HOVER_ROUTINE)(PVOID Context, PCSTR Url);
 typedef VOID (CALLBACK *LNTWEB_SAVE_ROUTINE)(PVOID Context, PCSTR Url, PCSTR Name);
 typedef VOID (CALLBACK *LNTWEB_MENU_ROUTINE)(PVOID Context, PCSTR Link, PCSTR Image);
@@ -42,6 +47,7 @@ typedef struct _LNTWEB_HOST
     LNTWEB_SAVE_ROUTINE Save;
     LNTWEB_MENU_ROUTINE Menu;
     LNTWEB_CONSOLE_ROUTINE Console;
+    LNTWEB_STREAM_ROUTINE Stream;
 } LNTWEB_HOST, *PLNTWEB_HOST;
 
 typedef HWND (WINAPI *PFN_LNTWEB_CREATE)(HWND Parent, INT Id, const LNTWEB_HOST *Host);

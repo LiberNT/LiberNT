@@ -46,8 +46,10 @@ list(APPEND SOURCE
     TextareaInForm.c
     ViewBinary.c
     ViewFonts.c
+    ViewParallel.c
     ViewReply.c
     ViewScripts.c
+    ViewStream.c
     XMLHttpRequestSync.c
     testlist.c)
 

@@ -36,6 +36,14 @@ namespace lntweb
 
 struct RequestQueue;
 
+enum class RequestPart
+{
+    Whole,
+    Head,
+    Data,
+    End,
+};
+
 struct RequestJob
 {
     LNTWEB_HOST Host = {};
@@ -53,6 +61,7 @@ struct RequestJob
     int Width = 0, Height = 0;
     HANDLE Started = nullptr;
     std::string Text;
+    RequestPart Part = RequestPart::Whole;
 
     ~RequestJob()
     {
@@ -80,8 +89,27 @@ struct RequestQueue
     }
 
     SRWLOCK Lock = SRWLOCK_INIT;
+    void Add(RequestJob *Job)
+    {
+        AcquireSRWLockExclusive(&Lock);
+        Gate.Posted(this);
+        Finished.push_back(Job);
+        ReleaseSRWLockExclusive(&Lock);
+        SetEvent(Wake);
+    }
+
+    bool Wants(int32_t Id)
+    {
+        AcquireSRWLockShared(&Lock);
+        bool Wanted = !Closed && !Stopped.count(Id);
+        ReleaseSRWLockShared(&Lock);
+        return Wanted;
+    }
+
     HANDLE Wake = nullptr;
     std::deque<RequestJob *> Finished;
+    std::set<int32_t> Stopped;
+    bool Closed = false;
 };
 
 class Script
@@ -155,6 +183,7 @@ private:
     std::string Serialize(LONG &Stamp);
     void FireTimers();
     void FinishRequests();
+    void ReceiveRequest(const RequestJob &Job);
     void CloseSyncSends();
     void Render(bool First);
     void Post(const std::string &Text, bool Scripted, bool Rerender, LONG Stamp);
@@ -647,11 +676,53 @@ RequestThread(LPVOID Parameter)
         Job->Text = DecodeScriptText(std::string(Job->Data, Job->Length));
     if (SUCCEEDED(Com))
         CoUninitialize();
-    AcquireSRWLockExclusive(&Queue->Lock);
-    Gate.Posted(Queue.get());
-    Queue->Finished.push_back(Job);
-    ReleaseSRWLockExclusive(&Queue->Lock);
-    SetEvent(Queue->Wake);
+    Queue->Add(Job);
+    return 0;
+}
+
+static BOOL CALLBACK
+ReceivePart(PVOID Receiver, ULONG Status, PCSTR Headers, PCSTR Data, SIZE_T Length)
+{
+    const RequestJob *Request = (const RequestJob *)Receiver;
+
+    assert(Request && Request->Queue && Request->Id > 0);
+    if (!Request->Queue->Wants(Request->Id))
+        return FALSE;
+    try
+    {
+        std::unique_ptr<RequestJob> Job(new RequestJob);
+
+        Job->Id = Request->Id;
+        Job->Part = Headers ? RequestPart::Head : RequestPart::Data;
+        Job->Status = Status;
+        if (Headers)
+            Job->Text = Headers;
+        else
+            Job->Text.assign(Data, Length);
+        Request->Queue->Add(Job.get());
+        (void)Job.release();
+    }
+    catch (const std::bad_alloc &)
+    {
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static DWORD WINAPI
+StreamThread(LPVOID Parameter)
+{
+    RequestJob *Job = (RequestJob *)Parameter;
+    std::shared_ptr<RequestQueue> Queue = Job->Queue;
+    HRESULT Com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+
+    assert(Queue && Job->Host.Stream && Job->Part == RequestPart::End);
+    Job->Done = Job->Host.Stream(Job->Host.Context, Job->Method.c_str(), Job->Url.c_str(), Job->Headers.c_str(),
+                                 Job->HasBody ? Job->Body.c_str() : nullptr, Job->Body.size(), ReceivePart, Job);
+    if (SUCCEEDED(Com))
+        CoUninitialize();
+    Job->Queue.reset();
+    Queue->Add(Job);
     return 0;
 }
 
@@ -681,11 +752,7 @@ LoadPicture(LPVOID Parameter)
         plutovg_surface_destroy(Found.Surface);
     if (SUCCEEDED(Com))
         CoUninitialize();
-    AcquireSRWLockExclusive(&Queue->Lock);
-    Gate.Posted(Queue.get());
-    Queue->Finished.push_back(Job);
-    ReleaseSRWLockExclusive(&Queue->Lock);
-    SetEvent(Queue->Wake);
+    Queue->Add(Job);
 }
 
 static DWORD WINAPI
@@ -788,7 +855,8 @@ NativeRequest(JSContext *Context, JSValueConst, int Count, JSValueConst *Argumen
         RequestJob *Job;
         HANDLE Thread;
 
-        if (!Self->Host.Request)
+        bool Stream = Self->Host.Stream && Count > 6 && JS_ToBool(Context, Arguments[6]) > 0;
+        if (!Stream && !Self->Host.Request)
             return JS_NULL;
         if (!OpenRequestQueue(Self))
             return JS_NULL;
@@ -804,9 +872,12 @@ NativeRequest(JSContext *Context, JSValueConst, int Count, JSValueConst *Argumen
         Job->Id = Id;
         Job->Queue = Self->Requests;
         Job->ScriptText = Count > 5 && JS_ToBool(Context, Arguments[5]) > 0;
-        HANDLE Started = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (Stream)
+            Job->Part = RequestPart::End;
+        /* The requests of the MSHTML document start in the order of the calls, those of a browser page do not wait */
+        HANDLE Started = Self->Info.Browser ? nullptr : CreateEventW(nullptr, TRUE, FALSE, nullptr);
         Job->Started = Started;
-        Thread = CreateThread(nullptr, 0, RequestThread, Job, 0, nullptr);
+        Thread = CreateThread(nullptr, 0, Stream ? StreamThread : RequestThread, Job, 0, nullptr);
         if (!Thread)
         {
             if (Started)
@@ -841,6 +912,20 @@ NativeRequest(JSContext *Context, JSValueConst, int Count, JSValueConst *Argumen
     if (!Done)
         return JS_NULL;
     return RequestResult(Self, Context, Status, Headers, Data, Length);
+}
+
+static JSValue
+NativeStopRequest(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    Script *Self = Owner(Context);
+    int32_t Id = 0;
+
+    if (Count < 1 || JS_ToInt32(Context, &Id, Arguments[0]))
+        return JS_ThrowTypeError(Context, "no request");
+    AcquireSRWLockExclusive(&Self->Requests->Lock);
+    Self->Requests->Stopped.insert(Id);
+    ReleaseSRWLockExclusive(&Self->Requests->Lock);
+    return JS_UNDEFINED;
 }
 
 static JSValue
@@ -2029,6 +2114,7 @@ Script::Install()
         { "menu", NativeMenu, 2 },
         { "request", NativeRequest, 4 },
         { "syncSend", NativeSyncSend, 1 },
+        { "stopRequest", NativeStopRequest, 1 },
         { "encodeText", NativeEncodeText, 1 },
         { "decodeText", NativeDecodeText, 2 },
         { "storage", NativeStorage, 5 },
@@ -2375,6 +2461,37 @@ Script::FireTimers()
 }
 
 void
+Script::ReceiveRequest(const RequestJob &Job)
+{
+    JSValue Arguments[2] = { JS_NewInt32(Context, Job.Id), JS_UNDEFINED };
+
+    assert(Job.Part != RequestPart::Whole && Job.Id > 0);
+    Task.Start(Clock());
+    if (Job.Part == RequestPart::Head)
+    {
+        Arguments[1] = JS_NewObject(Context);
+        JS_SetPropertyStr(Context, Arguments[1], "status", JS_NewInt32(Context, (int32_t)Job.Status));
+        JS_SetPropertyStr(Context, Arguments[1], "headers", JS_NewStringLen(Context, Job.Text.data(), Job.Text.size()));
+    }
+    else if (Job.Part == RequestPart::Data)
+    {
+        Arguments[1] = JS_NewArrayBufferCopy(Context, (const uint8_t *)Job.Text.data(), Job.Text.size());
+    }
+    else
+    {
+        Arguments[1] = JS_NewBool(Context, Job.Done);
+        AcquireSRWLockExclusive(&Requests->Lock);
+        Requests->Stopped.erase(Job.Id);
+        ReleaseSRWLockExclusive(&Requests->Lock);
+    }
+    JS_FreeValue(Context, CallGlobal("__lntRequestPart", 2, Arguments));
+    JS_FreeValue(Context, Arguments[0]);
+    JS_FreeValue(Context, Arguments[1]);
+    DrainJobs();
+    Dirty = true;
+}
+
+void
 Script::FinishRequests()
 {
     std::deque<RequestJob *> Finished;
@@ -2390,6 +2507,11 @@ Script::FinishRequests()
         {
             if (Cache->FinishPicture())
                 Dirty = NewPictures = true;
+        }
+        else if (Job->Part != RequestPart::Whole)
+        {
+            if (!Stopping)
+                ReceiveRequest(*Job);
         }
         else if (!Stopping)
         {
@@ -2612,6 +2734,9 @@ Script::Run()
             Draw(false);
     }
 
+    AcquireSRWLockExclusive(&Requests->Lock);
+    Requests->Closed = true;
+    ReleaseSRWLockExclusive(&Requests->Lock);
     Cache->DropAhead();
     Gate.Remove(this);
     if (Context)

@@ -34,7 +34,7 @@ static char NavigateType[128];
 static int Navigations;
 static char RequestLine[2048];
 static int Requests;
-static int PendingRequest, BinaryRequest;
+static int PendingRequest, BinaryRequest, StoppedRequest;
 static char *Layout;
 static size_t LayoutLength;
 
@@ -253,6 +253,15 @@ NativeRandom(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arg
         return JS_EXCEPTION;
     memset(Bytes, 0x5a, sizeof(Bytes));
     return JS_NewArrayBufferCopy(Context, Bytes, Length);
+}
+
+static JSValue
+NativeStopRequest(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    (void)This;
+    if (Count < 1 || JS_ToInt32(Context, &StoppedRequest, Arguments[0]))
+        return JS_EXCEPTION;
+    return JS_UNDEFINED;
 }
 
 static JSValue
@@ -673,6 +682,7 @@ Open(JSRuntime **Runtime, const char *Library, size_t LibraryLength, const char 
     JS_SetPropertyStr(Context, Native, "menu", JS_NewCFunction(Context, NativeMenu, "menu", 2));
     JS_SetPropertyStr(Context, Native, "request", JS_NewCFunction(Context, NativeRequest, "request", 4));
     JS_SetPropertyStr(Context, Native, "random", JS_NewCFunction(Context, NativeRandom, "random", 1));
+    JS_SetPropertyStr(Context, Native, "stopRequest", JS_NewCFunction(Context, NativeStopRequest, "stopRequest", 1));
     JS_SetPropertyStr(Context, Native, "encodeText", JS_NewCFunction(Context, NativeEncodeText, "encodeText", 1));
     JS_SetPropertyStr(Context, Native, "decodeText", JS_NewCFunction(Context, NativeDecodeText, "decodeText", 2));
     JS_SetPropertyStr(Context, Native, "fetch", JS_NewCFunction(Context, NativeFetch, "fetch", 1));
@@ -2120,6 +2130,96 @@ TestBinaryBodies(const char *Library, size_t LibraryLength, const char *Bootstra
 }
 
 static void
+TestStreams(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] = "<!DOCTYPE html><html><head><script>1</script></head><body></body></html>";
+    static const char Setup[] =
+        "var out = '', say = f => { out = ''; f().then(v => out = String(v), e => out = 'failed ' + e.name); };"
+        "var all = async s => { const list = []; for await (const c of s) list.push(c); return list.join(); };"
+        "var count = (n, log = []) => { let i = 0; return new ReadableStream({ pull(c) { log.push('p'); if (i === n) c.close(); else c.enqueue(++i); }, cancel(r) { log.push('c' + r); } }); };";
+    static const struct { const char *Code, *Expected; } Cases[] = {
+        { "async () => all(count(3))", "1,2,3" },
+        { "async () => { const r = count(1).getReader(), a = await r.read(), b = await r.read(); await r.closed; return [a.value, a.done, b.value, b.done]; }", "1,false,,true" },
+        { "async () => { const log = [], s = count(9, log); for await (const c of s) if (c === 2) break; return log.join('') + ' ' + s.locked; }", "pppcundefined false" },
+        { "async () => { const log = [], r = count(9, log).getReader(); await r.cancel('x'); return log.join('') + ' ' + (await r.read()).done; }", "cx true" },
+        { "async () => { const s = count(1); s.getReader(); try { s.getReader(); } catch (e) { return e.name + ' ' + s.locked; } }", "TypeError true" },
+        { "async () => { const r = count(1).getReader(); r.releaseLock(); return r.read().catch(e => e.name); }", "TypeError" },
+        { "async () => { const r = new ReadableStream({ start(c) { c.enqueue(1); c.error(new RangeError()); } }).getReader(); return r.read(); }", "failed RangeError" },
+        { "async () => { const r = new ReadableStream({ pull() { throw new RangeError(); } }).getReader(); return r.read(); }", "failed RangeError" },
+        { "async () => { let c; new ReadableStream({ start(k) { c = k; } }, { highWaterMark: 5, size: x => x.length }); c.enqueue('abc'); const a = c.desiredSize; c.close(); try { c.enqueue('a'); } catch (e) { return a + ' ' + e.name; } }", "2 TypeError" },
+        { "async () => { const [a, b] = count(3).tee(); return (await all(a)) + '|' + (await all(b)); }", "1,2,3|1,2,3" },
+        { "async () => { const [a, b] = count(3).tee(); return (await Promise.all([all(a), all(b)])).join('|'); }", "1,2,3|1,2,3" },
+        { "async () => { const log = [], [a, b] = count(3, log).tee(); await Promise.all([a.cancel(1), b.cancel(2)]); return log.filter(x => x[0] === 'c').join(); }", "c1,2" },
+        { "async () => { const log = []; await count(3).pipeTo(new WritableStream({ write(x) { log.push(x); }, close() { log.push('end'); } })); return log; }", "1,2,3,end" },
+        { "async () => { const s = count(9); await s.pipeTo(new WritableStream({ write(x) { if (x === 2) throw new RangeError(); } })); }", "failed RangeError" },
+        { "async () => { const stop = new AbortController(), p = new ReadableStream({}).pipeTo(new WritableStream(), { signal: stop.signal }); stop.abort(); return p; }", "failed AbortError" },
+        { "async () => all(count(3).pipeThrough(new TransformStream({ transform(x, c) { c.enqueue(x * 2); if (x === 2) c.enqueue('+'); }, flush(c) { c.enqueue('end'); } })))", "2,4,+,6,end" },
+        { "async () => all(count(4).pipeThrough(new TransformStream({ transform(x, c) { if (x % 2 === 0) c.enqueue(x); } })))", "2,4" },
+        { "async () => all(count(3).pipeThrough(new TransformStream({ transform() { throw new RangeError(); } })))", "failed RangeError" },
+        { "async () => all(count(9).pipeThrough(new TransformStream({ transform(x, c) { c.enqueue(x); if (x === 2) c.terminate(); } })))", "1,2" },
+        { "async () => all(ReadableStream.from([new Uint8Array([0xe2, 0x82]), new Uint8Array([0xac, 65])]).pipeThrough(new TextDecoderStream()))", "\xe2\x82\xac" "A" },
+        { "async () => (await all(ReadableStream.from(['a\\ud83d', '\\ude00']).pipeThrough(new TextEncoderStream())))", "97,240,159,152,128" },
+        { "async () => { const w = new WritableStream({ write: () => new Promise(() => {}) }).getWriter(); await w.ready; const a = w.desiredSize; w.write(1); return a + ' ' + w.desiredSize; }", "1 0" },
+        { "async () => { const w = new WritableStream().getWriter(); await w.close(); await w.closed; return w.write(1); }", "failed TypeError" },
+        { "async () => { const r = new Response('ab'); const s = r.body; return [s === r.body, r.bodyUsed, await r.text(), r.bodyUsed].join(); }", "true,false,ab,true" },
+        { "async () => { const r = new Response('ab'); await r.body.getReader().read(); return r.bodyUsed + ' ' + await r.text().catch(e => e.name); }", "true TypeError" },
+        { "async () => { const r = new Response(ReadableStream.from([new Uint8Array([65]), new Uint8Array([66])])), c = r.clone(); return await r.text() + await c.text(); }", "ABAB" },
+        { "async () => { const r = new Response('ab'); await r.text(); return (r.body !== null) + ' ' + await r.text().catch(e => e.name); }", "true TypeError" },
+        { "async () => new Response(null).body + ' ' + await new Response(null).text()", "null " },
+        { "async () => { const r = new Request('https://portal.example/a', { method: 'POST', body: 'xy' }); return new Request(r).text(); }", "xy" },
+        { "async () => { const b = new Response('q'); b.body; return JSON.stringify([b.bodyUsed, (await b.clone().text()), await b.text()]); }", "[false,\"q\",\"q\"]" },
+    };
+    static const struct { const char *Code, *Parts[4], *Expected; bool Stopped; } Requests[] = {
+        { "async () => { const r = await fetch(url); out = r.status + r.headers.get('a'); return r.text(); }", { "head", "new Uint8Array([65, 0xe2]).buffer", "new Uint8Array([0x82, 0xac]).buffer", "true" }, "A\xe2\x82\xac", false },
+        { "async () => { const r = (await fetch(url)).body.getReader(); return String((await r.read()).value); }", { "head", "new Uint8Array([7]).buffer" }, "7", false },
+        { "async () => (await fetch(url)).text()", { "head", "new Uint8Array([7]).buffer", "false" }, "failed TypeError", false },
+        { "async () => (await fetch(url)).text()", { "false" }, "failed TypeError", false },
+        { "async () => { const r = (await fetch(url)).body.getReader(); await r.read(); await r.cancel(); return 'stop'; }", { "head", "new Uint8Array([7]).buffer", "new Uint8Array([7]).buffer", "false" }, "stop", true },
+        { "async () => { const c = new AbortController(); const p = fetch(url, { signal: c.signal }); c.abort(); return p; }", { "false" }, "failed AbortError", true },
+        { "async () => { const c = new AbortController(), r = await fetch(url, { signal: c.signal }); c.abort(); return r.text(); }", { "head" }, "failed AbortError", true },
+        { "async () => { const c = new AbortController(), t = await (await fetch(url, { signal: c.signal })).text(); c.abort(); return t; }", { "head", "new Uint8Array([65]).buffer", "true" }, "A", false },
+        { "async () => { const r = await fetch(url, { method: 'HEAD' }); return r.body; }", { "head", "true" }, "null", false },
+        { "async () => { const r = await fetch(url), c = r.clone(); return await r.text() + await c.text(); }", { "head", "new Uint8Array([65]).buffer", "true" }, "AA", false },
+    };
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char Code[1024], *Value;
+    size_t Index, Part;
+
+    LoadPage(Runtime, Context, Page, "https://portal.example/", true);
+    Run(Context, Setup);
+    for (Index = 0; Index < sizeof(Cases) / sizeof(Cases[0]); Index++)
+    {
+        snprintf(Code, sizeof(Code), "say(%s);", Cases[Index].Code);
+        Run(Context, Code);
+        Drain(Runtime);
+        Value = Query(Context, "out");
+        CHECK(strcmp(Value, Cases[Index].Expected) == 0, "%s gave %s", Cases[Index].Code, Value);
+        free(Value);
+    }
+    Run(Context, "var url = 'https://portal.example/binary', head = { status: 200, headers: 'HTTP/1.1 200 OK\\r\\na: b\\r\\n' };");
+    for (Index = 0; Index < sizeof(Requests) / sizeof(Requests[0]); Index++)
+    {
+        BinaryRequest = StoppedRequest = 0;
+        snprintf(Code, sizeof(Code), "say(%s);", Requests[Index].Code);
+        Run(Context, Code);
+        Drain(Runtime);
+        CHECK(BinaryRequest != 0, "%s sent nothing", Requests[Index].Code);
+        for (Part = 0; Part < 4 && Requests[Index].Parts[Part]; Part++)
+        {
+            snprintf(Code, sizeof(Code), "__lntRequestPart(%d, %s)", BinaryRequest, Requests[Index].Parts[Part]);
+            Run(Context, Code);
+            Drain(Runtime);
+        }
+        Value = Query(Context, "out");
+        CHECK(strcmp(Value, Requests[Index].Expected) == 0, "%s gave %s", Requests[Index].Code, Value);
+        CHECK(StoppedRequest == (Requests[Index].Stopped ? BinaryRequest : 0), "%s stopped request %d", Requests[Index].Code, StoppedRequest);
+        free(Value);
+    }
+    Close(Runtime, Context);
+}
+
+static void
 TestScriptError(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char LongPage[] =
@@ -2332,6 +2432,7 @@ main(int argc, char **argv)
     TestInterfaceNames(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestDocumentMembers(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestBinaryBodies(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestStreams(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestScriptError(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestStyleChange(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestReplacedFunctions(Library, LibraryLength, Bootstrap, BootstrapLength);

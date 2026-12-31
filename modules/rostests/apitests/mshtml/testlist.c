@@ -102,8 +102,10 @@ extern void func_StorageEvent(void);
 extern void func_TextareaInForm(void);
 extern void func_ViewBinary(void);
 extern void func_ViewFonts(void);
+extern void func_ViewParallel(void);
 extern void func_ViewReply(void);
 extern void func_ViewScripts(void);
+extern void func_ViewStream(void);
 extern void func_XMLHttpRequestSync(void);
 
 const struct test winetest_testlist[] =
@@ -209,8 +211,10 @@ const struct test winetest_testlist[] =
     { "TextareaInForm", func_TextareaInForm },
     { "ViewBinary", func_ViewBinary },
     { "ViewFonts", func_ViewFonts },
+    { "ViewParallel", func_ViewParallel },
     { "ViewReply", func_ViewReply },
     { "ViewScripts", func_ViewScripts },
+    { "ViewStream", func_ViewStream },
     { "XMLHttpRequestSync", func_XMLHttpRequestSync },
     { 0, 0 }
 };
