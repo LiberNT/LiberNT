@@ -26,6 +26,18 @@
 namespace lntweb
 {
 
+inline const wchar_t *
+GenericFace(const std::string &Family)
+{
+    if (Family == "serif")
+        return L"Times New Roman";
+    if (Family == "sans-serif")
+        return L"Arial";
+    if (Family == "monospace")
+        return L"Courier New";
+    return nullptr;
+}
+
 inline bool
 IsClear(litehtml::element::ptr Element)
 {

@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <fstream>
 #include <iterator>
 
@@ -328,6 +329,23 @@ TestPrefixedMask()
 }
 
 static void
+TestGenericFaces()
+{
+    auto Is = [](const char *Family, const wchar_t *Expected)
+    {
+        const wchar_t *Face = lntweb::GenericFace(Family);
+        return Face && !wcscmp(Face, Expected);
+    };
+
+    if (!Is("serif", L"Times New Roman") || !Is("sans-serif", L"Arial") || !Is("monospace", L"Courier New") ||
+        lntweb::GenericFace("system-ui"))
+    {
+        printf("generic font families: wrong face\n");
+        Failures++;
+    }
+}
+
+static void
 TestClearFields()
 {
     TestContainer Container;
@@ -382,6 +400,7 @@ main(int argc, char **argv)
     TestOpacity();
     TestPrefixedMask();
     TestClearFields();
+    TestGenericFaces();
     printf("lntweb.layout: %d failures\n", Failures);
     return Failures ? 1 : 0;
 }

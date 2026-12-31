@@ -6,6 +6,7 @@
  */
 
 #include "lntwebp.h"
+#include "pagestyle.h"
 
 #include <objbase.h>
 #include <shlwapi.h>
@@ -610,17 +611,12 @@ Container::PickFace(const std::string &Families, int &Weight, bool &Italic)
             Italic = Best->Italic;
             return Best->Face;
         }
-        if (Lower == "serif")
+        if (const wchar_t *Generic = GenericFace(Lower))
         {
-            Result = L"Times New Roman";
+            Result = Generic;
             break;
         }
-        if (Lower == "monospace")
-        {
-            Result = L"Courier New";
-            break;
-        }
-        if (Lower == "sans-serif" || Lower == "system-ui" || Lower == "-apple-system" || Lower == "blinkmacsystemfont" ||
+        if (Lower == "system-ui" || Lower == "-apple-system" || Lower == "blinkmacsystemfont" ||
             Lower == "ui-sans-serif")
         {
             break;
