@@ -2572,6 +2572,58 @@ Cc3CloseCutFile(ULONG64 Size, BOOLEAN PinAccess)
     WorldDestroy(&Test->World);
 }
 
+/* A file was filled through a view and is no longer cached. It is cut and grows again, its pages written to the disk before or not. */
+static
+void
+Cc3CutWithoutMap(ULONG64 Kept, BOOLEAN Written)
+{
+    CC3_REOPENED_FILE File;
+    CC3_TEST_FILE *Test = &File.Test;
+    UCHAR Expected[4 * PAGE_SIZE] = {0}, Data[4 * PAGE_SIZE];
+    CCMM_MOVE Move = { &Test->World, 0, Data, 0, FALSE };
+    IO_STATUS_BLOCK IoStatus;
+    CC_FILE_SIZES Sizes;
+    MI_ADDRESS_SPACE Space;
+    ULONG64 Base = 0, ViewSize = 0;
+
+    Cc3ReopenedFileCreate(&File, 4 * PAGE_SIZE, FALSE);
+    ProcessCreate(&Test->World, &Space);
+    WorldAttach(&Test->World, 0, &Space);
+    CHECK(NT_SUCCESS(MiMapView(&Space, Test->File.Segment, &Base, 0, &ViewSize, MI_PROT_READWRITE, 0)));
+    memset(Data, 0xD5, sizeof(Data));
+    CHECK(NT_SUCCESS(UserWrite(&Test->World, 0, Base, Data, sizeof(Data))));
+    CHECK(NT_SUCCESS(MiUnmapView(&Space, Base)));
+    WorldAttach(&Test->World, 0, NULL);
+    ProcessDestroy(&Test->World, &Space);
+    CHECK(CcUninitializeCacheMap(&File.Handles[0], NULL, NULL));
+    CcNtExpireClosedMaps();
+    CHECK(Test->Pointers.SharedCacheMap == NULL && MiSegmentTryReference(Test->File.Segment));
+    if (Written)
+    {
+        CcFlushCache(&Test->Pointers, NULL, 0, &IoStatus);
+        CHECK(IoStatus.Status == STATUS_SUCCESS);
+        Cc3ExpectBackingPage(Test, 3 * PAGE_SIZE, 0xD5);
+    }
+
+    memset(Expected, 0xD5, Kept);
+    memset(Test->File.File.Data + Kept, 0, 4 * PAGE_SIZE - Kept);
+    File.Handles[1].SectionObjectPointer = &Test->Pointers;
+    Sizes.AllocationSize.QuadPart = Sizes.FileSize.QuadPart = Sizes.ValidDataLength.QuadPart = Kept;
+    CHECK(CcSetFileSizesEx(&File.Handles[1], &Sizes) == STATUS_SUCCESS);
+    Sizes.AllocationSize.QuadPart = Sizes.FileSize.QuadPart = Sizes.ValidDataLength.QuadPart = 4 * PAGE_SIZE;
+    CHECK(CcSetFileSizesEx(&File.Handles[1], &Sizes) == STATUS_SUCCESS);
+
+    Cc3OpenCached(&File, 1, 4 * PAGE_SIZE, FALSE);
+    MiSegmentDereference(Test->File.Segment);
+    CHECK(NT_SUCCESS(CcCopyRange(&Test->NtMap->Map, 0, sizeof(Data), FALSE, CcmmMove, &Move, NULL)));
+    CHECK(memcmp(Data, Expected, sizeof(Data)) == 0);
+    Cc3ExpectCachedPage(Test, 3 * PAGE_SIZE, 0);
+    CcFlushCache(&Test->Pointers, NULL, 0, &IoStatus);
+    CHECK(IoStatus.Status == STATUS_SUCCESS);
+    CHECK(memcmp(Test->File.File.Data, Expected, sizeof(Expected)) == 0);
+    Cc3ReopenedFileDestroy(&File);
+}
+
 static
 void
 Cc3GrowthAfterCutShowsZeros(void)
@@ -3213,6 +3265,12 @@ TestCcOnMm(void)
     Cc3CloseCutFile(0, FALSE);
     Cc3CloseCutFile(0, TRUE);
     Cc3CloseCutFile(PAGE_SIZE, TRUE);
+    Cc3CutWithoutMap(0, FALSE);
+    Cc3CutWithoutMap(0, TRUE);
+    Cc3CutWithoutMap(100, FALSE);
+    Cc3CutWithoutMap(100, TRUE);
+    Cc3CutWithoutMap(2 * PAGE_SIZE, FALSE);
+    Cc3CutWithoutMap(2 * PAGE_SIZE + 512, TRUE);
     Cc3CloseLeavesMappedPage(Cc3CloseExpired);
     Cc3CloseLeavesMappedPage(Cc3CloseAfterRead);
     Cc3CloseLeavesMappedPage(Cc3CloseSectionInUse);

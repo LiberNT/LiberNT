@@ -168,23 +168,32 @@ CcInitializeCacheMapEx2(
 
 static
 BOOLEAN
+CcNtCutSegment(
+    _Inout_ PMI_SEGMENT Segment,
+    _In_ ULONG64 NewFileSize,
+    _In_ BOOLEAN Discard)
+{
+    BOOLEAN Purged = MiSegmentCut(Segment, ROUND_UP(NewFileSize, (ULONG64)PAGE_SIZE), Discard);
+
+    MiSegmentZeroPageTail(Segment, NewFileSize);
+    return Purged;
+}
+
+static
+BOOLEAN
 CcNtCutMap(
     _Inout_ PCC_NT_MAP NtMap,
     _In_ ULONG64 NewFileSize)
 {
-    PMI_SEGMENT Segment = NtMap->Control->Segment;
-    ULONG64 Boundary = (NewFileSize + PAGE_SIZE - 1) & ~((ULONG64)PAGE_SIZE - 1);
+    ULONG64 Boundary = ROUND_UP(NewFileSize, (ULONG64)PAGE_SIZE);
     ULONG64 ViewStart = Boundary & ~(ULONG64)CC_VIEW_MASK;
     BOOLEAN Detached;
-    BOOLEAN Purged;
 
     CC_ASSERT(!NtMap->PinAccess && NewFileSize < NtMap->Map.FileSize);
     CcDirtyDiscard(&NtMap->Map, Boundary, (ULONG64)-1);
     Detached = (BOOLEAN)(CcBcbTruncateDetach(&NtMap->Map, ViewStart, Boundary) &&
                          CcMapDetachViews(&NtMap->Map, Boundary, (ULONG64)-1));
-    Purged = MiSegmentCut(Segment, Boundary, Detached);
-    MiSegmentZeroPageTail(Segment, NewFileSize);
-    return Purged;
+    return CcNtCutSegment(NtMap->Control->Segment, NewFileSize, Detached);
 }
 
 BOOLEAN
@@ -255,7 +264,18 @@ CcNtSetFileSizes(
 
     *Purged = TRUE;
     if (NtMap == NULL)
+    {
+        PMI_CONTROL_AREA Control = NULL;
+
+        if (FileObject->SectionObjectPointer != NULL)
+            Control = MiReferenceDataControlArea(FileObject->SectionObjectPointer);
+        if (Control != NULL)
+        {
+            *Purged = CcNtCutSegment(Control->Segment, NewFileSize, TRUE);
+            MiDereferenceControlArea(Control);
+        }
         return STATUS_SUCCESS;
+    }
 
     SectionSize = CcNtSectionSize(FileSizes);
     if (SectionSize < NtMap->Map.SectionSize)
