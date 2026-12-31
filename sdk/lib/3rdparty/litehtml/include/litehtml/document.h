@@ -54,10 +54,14 @@ namespace litehtml
         std::shared_ptr<css> rules;
         std::vector<std::int64_t> orders; // of the first rule of each sheet
 
+        bool same_settings(const parsed_stylesheets& other) const
+        {
+            return mode == other.mode && default_font_size == other.default_font_size && point == other.point;
+        }
+
         bool same_input(const parsed_stylesheets& other) const
         {
-            return mode == other.mode && default_font_size == other.default_font_size && point == other.point &&
-                   sheets == other.sheets;
+            return same_settings(other) && sheets == other.sheets;
         }
     };
 
@@ -404,6 +408,7 @@ namespace litehtml
         std::shared_ptr<parsed_stylesheets> collect_sheets() const;
         void         parse_sheet(litehtml::css& rules, const css_text& sheet);
         void         parse_sheets(parsed_stylesheets& parsed);
+        bool         parse_changed_sheets(const parsed_stylesheets& old, parsed_stylesheets& parsed);
         bool         order_sheets(const elements_list& fresh);
         bool         add_sheets(litehtml::css& added);
         bool         find_restyled(source_node& parent, const litehtml::css& added);

@@ -3,6 +3,7 @@
 
 #include <cassert>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -261,8 +262,9 @@ namespace litehtml
         // added, which can only be used to look them up. Nothing changes when this fails.
         bool share_more(const std::shared_ptr<const css>& rules, css& added, media_query_list_list::vector& lists);
 
-        // Sorts the rules of added, which must not have layers, into those of origin.
-        static std::shared_ptr<css> join(const std::shared_ptr<const css>& origin, css& added);
+        // Sorts the rules of added, which must not have layers, into those of origin that are kept.
+        static std::shared_ptr<css> join(const std::shared_ptr<const css>& origin, css& added,
+                                         const std::function<bool(const css_selector::ptr&)>& keep);
 
         // Rules that are parsed from now on come after all rules with a lower order.
         void set_next_order(std::int64_t order)

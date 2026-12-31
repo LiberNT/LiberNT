@@ -586,10 +586,12 @@ namespace litehtml
         return true;
     }
 
-    std::shared_ptr<css> css::join(const std::shared_ptr<const css>& origin, css& added)
+    std::shared_ptr<css> css::join(const std::shared_ptr<const css>& origin, css& added,
+                                   const std::function<bool(const css_selector::ptr&)>& keep)
     {
         assert(origin && origin->m_lookup.built() && !origin->m_origin && !added.m_origin && !added.has_layers());
-        auto joined = std::make_shared<css>();
+        auto                 joined = std::make_shared<css>();
+        css_selector::vector kept;
 
         joined->m_cascade_scope     = origin->m_cascade_scope;
         joined->m_has_import        = origin->m_has_import || added.m_has_import;
@@ -601,9 +603,11 @@ namespace litehtml
         {
             selector->m_layer = nullptr;
         }
-        joined->m_selectors.reserve(origin->m_selectors.size() + added.m_selectors.size());
-        std::merge(origin->m_selectors.begin(), origin->m_selectors.end(), added.m_selectors.begin(),
-                   added.m_selectors.end(), std::back_inserter(joined->m_selectors),
+        kept.reserve(origin->m_selectors.size());
+        std::copy_if(origin->m_selectors.begin(), origin->m_selectors.end(), std::back_inserter(kept), keep);
+        joined->m_selectors.reserve(kept.size() + added.m_selectors.size());
+        std::merge(kept.begin(), kept.end(), added.m_selectors.begin(), added.m_selectors.end(),
+                   std::back_inserter(joined->m_selectors),
                    [&](const css_selector::ptr& v1, const css_selector::ptr& v2) { return joined->is_before(*v1, *v2); });
         joined->m_lookup.build(joined->m_selectors);
         return joined;

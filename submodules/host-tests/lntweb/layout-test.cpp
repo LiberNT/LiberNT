@@ -1300,6 +1300,125 @@ TestRepeatedSheets(void)
     }
 }
 
+/* When a new page has other style sheets than the last one, only the sheets that the last one did not have are read */
+static void
+TestChangedSheets(void)
+{
+#define COLOR ";color:testcolor}"
+    static const std::map<char, std::pair<const char *, int>> Sheets =
+    {
+        { 'a', { "#a{height:30px" COLOR, 30 } },
+        { 'b', { "#a{height:40px" COLOR, 40 } },
+        { 'c', { "#a{height:50px" COLOR, 50 } },
+        { 'm', { "@media (max-width:1500px){#a{height:60px" COLOR "}", 60 } },
+        { 'l', { "@layer x{#a{height:70px" COLOR "}", 0 } },
+        { 'k', { "@layer y{#a{height:80px" COLOR "}", 0 } },
+    };
+#undef COLOR
+    static const struct { const char *Page; int Read; } Pages[] =
+    {
+        { "a", 1 }, { "abc", 2 }, { "cabc", 1 }, { "mabc", 1 }, { "mac", 0 }, { "macb", 1 }, { "cb", 0 }, { "bc", 1 }, { "am", 2 },
+        { "lakb", 4 }, { "clakb", 1 }, { "clamkb", 1 }, { "clamk", 0 }, { "lakbm", 2 }, { "akbm", 4 },
+    };
+    SheetStore Store;
+    StoreContainer Container(Store, 1000);
+    litehtml::document::ptr Document;
+    unsigned Seed = 11;
+    int Before = 0, Single = 0;
+    auto Random = [&Seed](size_t Limit) { return (Seed = Seed * 1103515245 + 12345) / 65536 % Limit; };
+
+    for (const auto &Page : Pages)
+    {
+        std::string Html = "<!DOCTYPE html><style>body{margin:0}</style>";
+        int Height = 0;
+
+        for (const char *Name = Page.Page; *Name; Name++)
+        {
+            Html += std::string("<style>") + Sheets.at(*Name).first + "</style>";
+            Height = Sheets.at(*Name).second ? Sheets.at(*Name).second : Height;
+        }
+        Document = Load(Container, Html + "<div id=a></div>");
+        EXPECT("#a", 0, 0, 1000, Height);
+        Single = Single ? Single : Store.Colors;
+        if (Single == 0 || Store.Colors - Before != Page.Read * Single)
+        {
+            printf("%s: %d color values were read, not %d\n", Page.Page, Store.Colors - Before, Page.Read * Single);
+            Failures++;
+        }
+        Before = Store.Colors;
+    }
+
+    for (int Height : { 80, 70, 80 })
+    {
+        Document = Load(Container, std::string("<!DOCTYPE html><style>body{margin:0}</style><style>") +
+                                   (Height == 70 ? "@layer y,x;" : "") + "</style><style>" + Sheets.at('l').first +
+                                   "</style><style>" + Sheets.at('k').first + "</style><div id=a></div>");
+        EXPECT("#a", 0, 0, 1000, Height);
+    }
+
+    for (int Round = 0; Round < 10; Round++)
+    {
+        SheetStore Kept, Apart;
+        std::vector<std::string> List = { RandomSheet(Seed), RandomSheet(Seed), RandomSheet(Seed) };
+        std::unique_ptr<StoreContainer> LastContainer;
+        litehtml::document::ptr Last;
+        std::string LastHtml;
+
+        for (int Step = 0; Step < 15; Step++)
+        {
+            std::unique_ptr<StoreContainer> Now(new StoreContainer(Kept, 1000));
+            std::string Html = "<!DOCTYPE html>", Found, Expected;
+            TestContainer Fresh;
+
+            for (const std::string &Sheet : List)
+                Html += "<style>" + Sheet + "</style>";
+            Html += "<div id=a class=k>a</div><div id=b>b<div class=k>c</div></div><div>d</div>";
+            litehtml::document::ptr Next = Load(*Now, Html);
+            Styles(Next->root(), Found);
+            Styles(Load(Fresh, Html)->root(), Expected);
+            if (Found != Expected)
+            {
+                printf("round %d step %d: %s\n", Round, Step, Html.c_str());
+                Fail(__LINE__, "a page with changed style sheets is not the new one");
+                return;
+            }
+            if (Last)
+            {
+                StoreContainer Narrow(Apart, 400);
+
+                Found.clear();
+                Expected.clear();
+                LastContainer->Width = 400;
+                Last->media_changed();
+                Last->render(1000);
+                Styles(Last->root(), Found);
+                Apart = SheetStore();
+                Styles(Load(Narrow, LastHtml)->root(), Expected);
+                if (Found != Expected)
+                {
+                    printf("round %d step %d: %s\n", Round, Step, LastHtml.c_str());
+                    Fail(__LINE__, "the style sheets of a new page changed the last one");
+                    return;
+                }
+            }
+            Last = std::move(Next);
+            LastContainer = std::move(Now);
+            LastHtml = Html;
+            for (size_t Changes = 1 + Random(2); Changes > 0; Changes--)
+            {
+                const size_t Place = Random(List.size() + 1);
+
+                if (Random(3) == 0 && Place < List.size())
+                    List.erase(List.begin() + Place);
+                else if (Random(2) && Place < List.size())
+                    List[Place] = RandomSheet(Seed);
+                else
+                    List.insert(List.begin() + Place, !List.empty() && Random(3) == 0 ? std::string(List[Random(List.size())]) : RandomSheet(Seed));
+            }
+        }
+    }
+}
+
 /* Lists the drawing calls and draws them into a picture in which every call leaves a trace */
 class PictureContainer : public TestContainer
 {
@@ -1992,6 +2111,7 @@ main(int argc, char **argv)
     TestMatchesOnce();
     TestSameStyles();
     TestRepeatedSheets();
+    TestChangedSheets();
     printf("lntweb.layout: %d failures\n", Failures);
     return Failures ? 1 : 0;
 }
