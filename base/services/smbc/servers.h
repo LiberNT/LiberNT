@@ -108,9 +108,16 @@ SmbcDiscoveryFind(const WCHAR *Name);
 VOID
 SmbcDiscoveryStop(VOID);
 
-/* one cycle now, to the configured targets; the devices whose names were read */
-ULONG
-SmbcDiscoveryProbe(VOID);
+/* what became of one search */
+typedef struct _SMBC_DISCOVERY_REPORT {
+    ULONG Questions, Unsent;       /* the Probe, to each network and protocol of this computer */
+    ULONG Answers, Refused;        /* the datagrams that came back */
+    ULONG Devices, Nameless;       /* who answered, with a name that was read and without one */
+} SMBC_DISCOVERY_REPORT, *PSMBC_DISCOVERY_REPORT;
+
+/* one cycle now, to the configured targets */
+VOID
+SmbcDiscoveryProbe(PSMBC_DISCOVERY_REPORT Report);
 
 #ifdef __cplusplus
 }

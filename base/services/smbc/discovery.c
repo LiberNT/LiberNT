@@ -68,6 +68,7 @@ C_ASSERT(SMBC_WSD_TARGETS_MAX <= FD_SETSIZE);
 /* ---- the clock, the UUID, the sockets ----------------------------------------------------------- */
 
 static LONG g_WsdStopped;   /* the service ends: a search that runs ends early */
+static SMBC_DISCOVERY_REPORT g_WsdReport;   /* of the search that runs, or of the last one */
 
 static ULONGLONG
 SmbcWsdNow(void)
@@ -277,7 +278,10 @@ SmbcWsdGet(const char *XAddr, const char *Sender, const char *Endpoint, ULONGLON
     }
     Deadline = min(End, SmbcWsdNow() + SMBC_WSD_HTTP_MS);
     if (SmbcWsdSendAll(Sock, Request, (size_t)Length, Deadline))
+    {
+        SmbcLog("smbc: wsd: %s did not take the Get\n", HostHeader);
         goto out;
+    }
     /* the reply: the headers, then the body by its Content-Length, until the deadline or the close */
     while (Used < sizeof(Reply) - 1)
     {
@@ -308,10 +312,15 @@ SmbcWsdGet(const char *XAddr, const char *Sender, const char *Endpoint, ULONGLON
     {
         if (Status > 0)
             SmbcLog("smbc: wsd: %s answered %d to the Get\n", HostHeader, Status);
+        else
+            SmbcLog("smbc: wsd: %s gave no whole reply to the Get, %lu bytes\n", HostHeader, (ULONG)Used);
         goto out;
     }
     if (SmbcWsdParseGetResponse(Reply + BodyStart, BodyLength, MessageId, Device) != 0)
+    {
+        SmbcLog("smbc: wsd: %s gave a reply that names no computer, %lu bytes\n", HostHeader, (ULONG)BodyLength);
         goto out;
+    }
     SmbcWsdLogNamespaces(Reply + BodyStart, BodyLength);
     /* the interface of a link-local address is for this computer alone, and the header went without it */
     if (strchr(Host, '%') != NULL)
@@ -426,9 +435,12 @@ SmbcWsdSendTargets(const SOCKET *Sockets, int Family, const SMBC_WSD_TARGET *Tar
                                   : SmbcWsdBuildProbe(Envelope, sizeof(Envelope), Own);
         assert(Length > 0);
         if (sendto(Sockets[i], Envelope, Length, 0, (const struct sockaddr *)&Targets[i].Address, Targets[i].Length) > 0)
+        {
             Sent++;
-        else
-            SmbcLog("smbc: wsd: a message to a target did not go out\n");
+            continue;
+        }
+        SmbcLog("smbc: wsd: question %lu did not go out over %s: %d\n", (ULONG)i, Family == AF_INET ? "IPv4" : "IPv6",
+                WSAGetLastError());
     }
     return Sent;
 }
@@ -549,20 +561,28 @@ SmbcWsdReceive(SOCKET Sock, const SMBC_WSD_NETWORK *Network, PSMBC_WSD_PROBE Pro
 
     if (Length <= 0)
         return;
-    if (!SmbcWsdNeighbour(&From, Network))
+    if (getnameinfo((struct sockaddr *)&From, FromLength, Sender, sizeof(Sender), NULL, 0, NI_NUMERICHOST) != 0)
+        strcpy(Sender, "?");
+    if (Sender[0] == '?' || !SmbcWsdNeighbour(&From, Network))
     {
-        SmbcLog("smbc: wsd: an answer from outside of the network was ignored\n");
+        SmbcLog("smbc: wsd: an answer from outside of the network was ignored: %s\n", Sender);
+        g_WsdReport.Refused++;
         return;
     }
-    if (getnameinfo((struct sockaddr *)&From, FromLength, Sender, sizeof(Sender), NULL, 0, NI_NUMERICHOST) != 0)
-        return;
     Fed = SmbcWsdProbeFeed(Probe, Sender, Packet, (size_t)Length);
     if (Fed == 0)
         Fed = SmbcWsdResolveFeed(Probe, Sender, Packet, (size_t)Length);
     if (Fed < 0)
-        SmbcLog("smbc: wsd: a malformed answer was ignored\n");
+    {
+        SmbcLog("smbc: wsd: a malformed answer was ignored: %s\n", Sender);
+        g_WsdReport.Refused++;
+    }
     else if (Fed > 0)
+    {
+        SmbcLog("smbc: wsd: an answer from %s\n", Sender);
         SmbcWsdLogNamespaces(Packet, (size_t)Length);
+        g_WsdReport.Answers++;
+    }
 }
 
 /* a device whose names were read; TRUE when no other one is wanted */
@@ -620,6 +640,7 @@ SmbcDiscoveryCycle(const SMBC_WSD_NETWORK *Network, ULONG WindowMs, ULONGLONG En
     BOOL Over = FALSE;
     size_t i;
 
+    memset(&g_WsdReport, 0, sizeof(g_WsdReport));
     if (Count == 0)
         return 0;
     SmbcWsdUuid(Uuid);
@@ -630,6 +651,9 @@ SmbcDiscoveryCycle(const SMBC_WSD_NETWORK *Network, ULONG WindowMs, ULONGLONG En
     SmbcWsdOpenTargets(Targets, Count, Sockets);
     Sent = SmbcWsdSendTargets(Sockets, AF_INET, Targets, Count, MessageId, NULL) +
            SmbcWsdSendTargets(Sockets, AF_INET6, Targets, Count, MessageId, NULL);
+    assert(Sent <= Count);
+    g_WsdReport.Questions = Sent;
+    g_WsdReport.Unsent = (ULONG)Count - Sent;
     if (Sent == 0)
     {
         for (i = 0; i < Count; i++)
@@ -678,6 +702,8 @@ SmbcDiscoveryCycle(const SMBC_WSD_NETWORK *Network, ULONG WindowMs, ULONGLONG En
     SmbcWsdProbeEnd(&Probe);
     if (!Over)
         SmbcWsdResolve(&Probe, End, Found, Context, &FoundCount);
+    g_WsdReport.Devices = (ULONG)FoundCount;
+    g_WsdReport.Nameless = SmbcWsdProbeNameless(&Probe);
     return FoundCount;
 }
 
@@ -982,11 +1008,13 @@ SmbcDiscoveryRun(PCWSTR Name)
     return (ULONG)Found;
 }
 
-ULONG
-SmbcDiscoveryProbe(VOID)
+VOID
+SmbcDiscoveryProbe(PSMBC_DISCOVERY_REPORT Report)
 {
     SmbcWsdReadSettings();
-    return SmbcDiscoveryRun(NULL);
+    memset(&g_WsdReport, 0, sizeof(g_WsdReport));
+    SmbcDiscoveryRun(NULL);
+    *Report = g_WsdReport;
 }
 
 /* the caller holds g_WsdLock */

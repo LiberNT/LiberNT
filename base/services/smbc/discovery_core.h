@@ -606,6 +606,22 @@ SmbcWsdProbeNamed(const SMBC_WSD_PROBE *Probe, const SMBC_WSD_MATCH *Match)
     return 0;
 }
 
+/* the devices that answered and whose names were read at none of their addresses */
+static inline unsigned int
+SmbcWsdProbeNameless(const SMBC_WSD_PROBE *Probe)
+{
+    unsigned int Nameless = 0;
+    size_t i, First;
+
+    for (i = 0; i < Probe->Count; i++)
+    {
+        for (First = 0; strcmp(Probe->Matches[First].Endpoint, Probe->Matches[i].Endpoint) != 0; First++)
+            ;
+        Nameless += First == i && !SmbcWsdProbeNamed(Probe, &Probe->Matches[i]);
+    }
+    return Nameless;
+}
+
 /* whether the device of Match said another address too, which was not asked yet */
 static inline int
 SmbcWsdProbeElsewhere(const SMBC_WSD_PROBE *Probe, const SMBC_WSD_MATCH *Match)

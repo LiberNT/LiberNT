@@ -227,6 +227,7 @@ SmbcServersConsole(int argc, char **argv, int *Result)
 {
     WSADATA Data;
     WCHAR Server[SMBC_MAX_NAME + 1];
+    SMBC_DISCOVERY_REPORT Report;
 
     *Result = 0;
     if (argc < 2)
@@ -243,7 +244,11 @@ SmbcServersConsole(int argc, char **argv, int *Result)
         if (argc != 2)
             goto usage;
         WSAStartup(MAKEWORD(2, 2), &Data);
-        fprintf(stderr, "smbc: %lu devices answered the probe\n", SmbcDiscoveryProbe());
+        SmbcLogToConsole();
+        SmbcDiscoveryProbe(&Report);
+        fprintf(stderr, "smbc: %lu questions sent, %lu could not be sent\n", Report.Questions, Report.Unsent);
+        fprintf(stderr, "smbc: %lu answers taken, %lu refused\n", Report.Answers, Report.Refused);
+        fprintf(stderr, "smbc: %lu devices found, %lu more answered without giving a name\n", Report.Devices, Report.Nameless);
         *Result = SmbcConsoleServers();
         WSACleanup();
         return TRUE;

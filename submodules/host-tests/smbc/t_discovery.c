@@ -57,7 +57,9 @@ typedef struct _NETWORK_DEVICE {
 static ULONGLONG Clock;
 static int OpenSockets, Unreachable, Deaf;
 static PCSTR Dead;    /* no computer of this network can be connected to */
+static BOOL NoSend;
 static ULONGLONG AwakeAt;    /* nobody can be connected to before */
+static char Logged[4096];
 static struct { char Text[4096], Sender[64]; int Family; ULONGLONG At; SOCKET To; } Datagram[96];
 /* the sockets of a search, each with the address it is bound to; the one that asks gets the answers */
 static struct { int Family; ULONG Bound, Interface; BOOL Open; } Probing[16];
@@ -138,7 +140,15 @@ static SOCKET ReadySocket(void)
 static BOOL CallOver;
 static ULONGLONG OverAt;
 BOOL SmbcCallOver(VOID) { return CallOver; }
-VOID SmbcLog(const char *Format, ...) { UNREFERENCED_PARAMETER(Format); }
+VOID SmbcLog(const char *Format, ...)
+{
+    size_t Used = strlen(Logged);
+    va_list Arguments;
+
+    va_start(Arguments, Format);
+    vsnprintf(Logged + Used, sizeof(Logged) - Used, Format, Arguments);
+    va_end(Arguments);
+}
 ULONG WINAPI GetTickCount(VOID) { return (ULONG)Clock; }
 ULONGLONG WINAPI GetTickCount64(VOID) { return Clock; }
 int WSAAPI WSAGetLastError(VOID) { return WSAEWOULDBLOCK; }
@@ -386,6 +396,7 @@ int WSAAPI sendto(SOCKET Socket, const char *Buffer, int Length, int Flags, cons
     Source4 = Probing[Socket - PROBE_SOCKET].Bound != 0 ? Probing[Socket - PROBE_SOCKET].Bound : 0xC0000202;
     HOST_CHECK(Probing[Socket - PROBE_SOCKET].Bound == 0 || Probing[Socket - PROBE_SOCKET].Bound == Probing[Socket - PROBE_SOCKET].Interface);
     HOST_CHECK(((const struct sockaddr_in *)To)->sin_port == htons(SMBC_WSD_PORT_WIRE));
+    if (NoSend && To->sa_family == AF_INET6) return SOCKET_ERROR;
     memcpy(Probe, Buffer, Length);
     Probe[Length] = 0;
     MessageIdOf(Probe, Id);
@@ -1061,6 +1072,38 @@ static void TestAddresses(void)
     Apart = FALSE;
 }
 
+/* a search that finds nothing says where it ended */
+static void TestReport(void)
+{
+    static const NETWORK_DEVICE Wsdd[] = { WSDD("21") };
+    static const NETWORK_DEVICE Stranger[] = { { "urn:uuid:" UUID_OF("21"), "203.0.113.9", AF_INET, TRUE, "http://203.0.113.9:5357/" UUID_OF("21"), NULL } };
+    static const NETWORK_DEVICE Markup[] = { { "urn:x&lt;/a:Address&gt;", "192.0.2.21", AF_INET, TRUE, NULL, NULL } };
+    static const struct { const NETWORK_DEVICE *List; PCSTR Dead; BOOL NoSend; SMBC_DISCOVERY_REPORT Report; PCSTR Logged; } Cases[] =
+    {
+        { Wsdd, NULL, FALSE, { 3, 0, 2, 0, 1, 0 }, "an answer from 192.0.2.21\n" },
+        { Wsdd, "192.0.2.", FALSE, { 3, 0, 2, 0, 0, 1 }, "cannot connect to 192.0.2.21:5357\n" },
+        { Wsdd, NULL, TRUE, { 2, 1, 2, 0, 1, 0 }, "question 2 did not go out over IPv6: " },
+        { Stranger, NULL, FALSE, { 3, 0, 0, 2, 0, 0 }, "from outside of the network was ignored: 203.0.113.9\n" },
+        { Markup, NULL, FALSE, { 3, 0, 0, 2, 0, 0 }, "a malformed answer was ignored: 192.0.2.21\n" },
+    };
+    SMBC_DISCOVERY_REPORT Got;
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); i++)
+    {
+        Dead = Cases[i].Dead;
+        NoSend = Cases[i].NoSend;
+        Logged[0] = 0;
+        CycleOf(Cases[i].List, 1, FALSE);
+        Got = g_WsdReport;
+        HOST_CHECK_MSG(memcmp(&Got, &Cases[i].Report, sizeof(Got)) == 0, "case %u: %u sent, %u not, %u taken, %u refused, %u found, %u nameless", i,
+                       Got.Questions, Got.Unsent, Got.Answers, Got.Refused, Got.Devices, Got.Nameless);
+        HOST_CHECK_MSG(strstr(Logged, Cases[i].Logged) != NULL, "case %u: %s", i, Logged);
+    }
+    Dead = NULL;
+    NoSend = FALSE;
+}
+
 /* a device that needs longer than its first turn is found all the same */
 static void TestSlow(void)
 {
@@ -1292,6 +1335,7 @@ int main(void)
     TestCrowd();
     TestNetworks();
     TestAddresses();
+    TestReport();
     TestSlow();
     TestNetwork();
     TestRemember();

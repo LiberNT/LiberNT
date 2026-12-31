@@ -19,6 +19,7 @@ static SRWLOCK g_LogLock = SRWLOCK_INIT;
 static WCHAR g_LogPath[MAX_PATH], g_LogOldPath[MAX_PATH];
 static HANDLE g_LogFile = INVALID_HANDLE_VALUE;
 static ULONG g_LogSize;
+static BOOL g_LogConsole;
 
 HANDLE
 SmbcLogCreateFile(PCWSTR Path, DWORD Access, DWORD Disposition)
@@ -74,6 +75,13 @@ SmbcLogClose(VOID)
     ReleaseSRWLockExclusive(&g_LogLock);
 }
 
+/* a command that says on its own console what it does, before it starts a thread */
+VOID
+SmbcLogToConsole(VOID)
+{
+    g_LogConsole = TRUE;
+}
+
 VOID
 SmbcLog(const char *Format, ...)
 {
@@ -93,6 +101,8 @@ SmbcLog(const char *Format, ...)
         Text[sizeof(Text) - 1] = 0;
     }
     OutputDebugStringA(Text + Start);
+    if (g_LogConsole)
+        fputs(Text + Start, stderr);
     Length += Start;
 
     AcquireSRWLockExclusive(&g_LogLock);

@@ -5,7 +5,18 @@
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
+#include <stdio.h>
+static char Console[64];
+static unsigned int ConsoleLines;
+static int ToConsole(const char *Text, FILE *Stream)
+{
+    ConsoleLines += Stream == stderr;
+    snprintf(Console, sizeof(Console), "%s", Text);
+    return 0;
+}
+#define fputs ToConsole
 #include "base/services/smbc/log.c"
+#undef fputs
 #include <hostcheck.h>
 
 typedef struct _LOG_FILE {
@@ -166,5 +177,11 @@ int main(void)
         SmbcLog("line 6\n");
     HOST_CHECK(!New.Open && Moves == 5);
     SmbcLogClose();
+
+    /* a command says it to its user as well */
+    HOST_CHECK(ConsoleLines == 0);
+    SmbcLogToConsole();
+    SmbcLog("line %d\n", 7);
+    HOST_CHECK(ConsoleLines == 1 && strcmp(Console, "line 7\n") == 0);
     return HOST_CHECK_DONE();
 }
