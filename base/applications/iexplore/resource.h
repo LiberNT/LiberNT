@@ -37,9 +37,21 @@
 #define IDS_WEB_PAGES       127
 #define IDS_SUBMIT          128
 #define IDS_NO_SCRIPTS      129
+#define IDS_SAVE_LINK       130
+#define IDS_SAVE_PICTURE    131
+#define IDS_SEARCH_ENGINE   132
+#define IDS_GOOGLE          133
+#define IDS_DUCKDUCKGO      134
 
 #define IDM_NEW_WINDOW      201
 #define IDM_SAVE            202
 #define IDM_SOURCE          203
 #define IDM_COPY            204
 #define IDM_ABOUT           205
+#define IDM_SAVE_LINK       206
+#define IDM_SAVE_PICTURE    207
+#define IDM_GOOGLE          208
+#define IDM_DUCKDUCKGO      209
+
+#define IDR_GOOGLE          301
+#define IDR_DUCKDUCKGO      302

@@ -1,0 +1,9 @@
+Search engine logos, downloaded unmodified on 2026-12-24 and shown only to name the engine they belong to.
+They are trademarks of their owners and are not covered by the LiberNT license.
+
+google.ico
+  Source: https://www.google.com/favicon.ico
+  SHA256: 6da5620880159634213e197fafca1dde0272153be3e4590818533fab8d040770
+duckduckgo.ico
+  Source: https://duckduckgo.com/favicon.ico
+  SHA256: d994f806b1e4225b50be5ab681b2cecf845cc216a19a432d878cea3cb815bafd

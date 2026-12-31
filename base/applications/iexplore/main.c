@@ -13,6 +13,8 @@
 #include <wingdi.h>
 #include <winuser.h>
 #include <winhttp.h>
+#include <objbase.h>
+#include <gdiplus.h>
 #include <commctrl.h>
 #include <commdlg.h>
 #include <shellapi.h>
@@ -22,6 +24,7 @@
 #include <libernt/lntweb.h>
 
 #include "browser.h"
+#include "glyph.h"
 #include "plainview.h"
 #include "resource.h"
 
@@ -46,6 +49,20 @@
 #define WB_ID_STATUS 106
 #define WB_ID_MENU 107
 #define WB_ID_PROGRESS 108
+#define WB_ID_ENGINE 109
+#define WB_SETTINGS_KEY L"Software\\LiberNT\\Web Browser"
+#define WB_ENGINE_VALUE L"SearchEngine"
+#define WB_BAR_HEIGHT 48
+#define WB_BAR_ITEM 34
+#define WB_BAR_ICON 16
+#define WB_BAR_ARROW 12
+#define WB_ENGINE_WIDTH 40
+#define WB_ENGINE_HEIGHT 26
+#define WB_COLOR_ICON RGB(33, 33, 33)
+#define WB_COLOR_ICON_DISABLED RGB(170, 170, 170)
+#define WB_COLOR_HOT RGB(222, 222, 222)
+#define WB_COLOR_PRESSED RGB(204, 204, 204)
+#define WB_COLOR_FOCUS RGB(140, 140, 140)
 #define WB_TIMER_PROGRESS 1
 #define WB_TIMER_ANIMATE 2
 
@@ -59,6 +76,8 @@ typedef struct _WB_REQUEST
     DWORD BodyLength;
     PWSTR Headers;
     BOOL Source;
+    BOOL Save;
+    PWSTR Name;
 } WB_REQUEST;
 
 typedef struct _WB_RESPONSE
@@ -76,6 +95,8 @@ typedef struct _WB_RESPONSE
     char *Headers;
     BOOL Download;
     BOOL Source;
+    BOOL Save;
+    WCHAR Name[MAX_PATH];
     WCHAR TempFile[MAX_PATH];
 } WB_RESPONSE;
 
@@ -86,10 +107,19 @@ static HWND BackButton;
 static HWND ForwardButton;
 static HWND ReloadButton;
 static HWND MenuButton;
+static HWND EngineButton;
 static HWND Progress;
 static HWND StatusBar;
 static HWND WebWindow;
 static HFONT UiFont;
+static HWND HotButton;
+static RECT AddressFrame;
+static HICON BarIcons[5][2];
+static HICON EngineIcons[2];
+static HICON ArrowIcon;
+static HWND ToolTips;
+static BOOL EngineMenuOpen;
+static BROWSER_SEARCH SearchEngine;
 static PFN_LNTWEB_LOAD WebLoad;
 static HINTERNET Session;
 static LONG NavigationSequence;
@@ -222,7 +252,7 @@ ShouldDownload(const WB_RESPONSE *Response)
 
     if (Response->Status < 200 || Response->Status >= 300)
         return FALSE;
-    if (!_wcsnicmp(Response->Disposition, L"attachment", 10))
+    if (Response->Save || !_wcsnicmp(Response->Disposition, L"attachment", 10))
         return TRUE;
     if (!WideCharToMultiByte(CP_UTF8, 0, Response->ContentType, -1, ContentType, sizeof(ContentType), NULL, NULL))
         ContentType[0] = 0;
@@ -550,6 +580,9 @@ NavigateThread(LPVOID Context)
         Response->Sequence = Request->Sequence;
         Response->Push = Request->Push;
         Response->Source = Request->Source;
+        Response->Save = Request->Save;
+        if (Request->Name)
+            StringCchCopyW(Response->Name, ARRAYSIZE(Response->Name), Request->Name);
         StringCchCopyW(Response->Url, ARRAYSIZE(Response->Url), Request->Url);
         Response->Error = HttpFetch(Request->Url, Request->Method, Request->Body, Request->BodyLength, Request->Headers,
                                     !Request->Source, Request->Sequence, Response);
@@ -560,6 +593,7 @@ NavigateThread(LPVOID Context)
     free(Request->Method);
     free(Request->Body);
     free(Request->Headers);
+    free(Request->Name);
     free(Request);
     return 0;
 }
@@ -584,6 +618,7 @@ SetLoading(BOOL Value)
     Loading = Value;
     LoadText(Value ? IDS_STOP : IDS_RELOAD, Text, ARRAYSIZE(Text));
     SetWindowTextW(ReloadButton, Text);
+    InvalidateRect(ReloadButton, NULL, FALSE);
     ProgressPhase = 0;
     ShowWindow(Progress, Value ? SW_SHOWNA : SW_HIDE);
     if (Value)
@@ -621,7 +656,8 @@ ProgressProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             Part.left = ProgressPhase % Span - Width;
             Part.right = Part.left + Width;
         }
-        FillRect(Dc, &Part, GetSysColorBrush(COLOR_HIGHLIGHT));
+        SetDCBrushColor(Dc, WB_COLOR_FOCUS);
+        FillRect(Dc, &Part, GetStockObject(DC_BRUSH));
         EndPaint(Hwnd, &Paint);
         return 0;
     }
@@ -683,8 +719,12 @@ Stop(void)
 static void
 UpdateButtons(void)
 {
+    HWND Focus = GetFocus();
+
     EnableWindow(BackButton, HistoryIndex > 0);
     EnableWindow(ForwardButton, HistoryIndex >= 0 && HistoryIndex < HistoryCount - 1);
+    if (Focus && !IsWindowEnabled(Focus) && (Focus == BackButton || Focus == ForwardButton))
+        SetFocus(WebWindow);
 }
 
 static void
@@ -755,15 +795,28 @@ static void
 SaveDownload(WB_RESPONSE *Response)
 {
     WCHAR Filter[WB_TEXT_LENGTH + 8], Target[MAX_PATH] = L"";
-    char Disposition[WB_TEXT_LENGTH], *Url = WideToUtf8(Response->Url), Name[MAX_PATH];
+    char Disposition[WB_TEXT_LENGTH], ContentType[WB_TEXT_LENGTH], *Url = WideToUtf8(Response->Url), Name[MAX_PATH];
     PWSTR WideName;
     OPENFILENAMEW Dialog;
     size_t Length;
 
     if (!WideCharToMultiByte(CP_UTF8, 0, Response->Disposition, -1, Disposition, sizeof(Disposition), NULL, NULL))
         Disposition[0] = 0;
-    BrowserFileName(Disposition, Url, Name, sizeof(Name));
+    if (Response->Name[0] && !StrStrIW(Response->Disposition, L"filename"))
+    {
+        char *Suggested = WideToUtf8(Response->Name);
+        BrowserSuggestedName(Suggested, Url, Name, sizeof(Name));
+        free(Suggested);
+    }
+    else
+    {
+        BrowserFileName(Disposition, Url, Name, sizeof(Name));
+    }
     free(Url);
+    if (!WideCharToMultiByte(CP_UTF8, 0, Response->ContentType, -1, ContentType, sizeof(ContentType), NULL, NULL))
+        ContentType[0] = 0;
+    if (BrowserContentKind(ContentType) == BrowserContentHtml && !strchr(Name, '.'))
+        StringCchCatA(Name, sizeof(Name), ".html");
     WideName = Utf8ToWide(Name);
     if (WideName)
         StringCchCopyW(Target, ARRAYSIZE(Target), WideName);
@@ -807,6 +860,12 @@ ShowResponse(WB_RESPONSE *Response)
     WCHAR Shown[WB_URL_LENGTH];
 
     SetLoading(FALSE);
+    if (Response->Save && !Response->Download)
+    {
+        SetWindowTextW(AddressBox, CurrentUrl);
+        SetStatus(IDS_SAVE_FAILED, NULL);
+        return;
+    }
     if (Response->Error != NO_ERROR)
     {
         ShowMessage(Response->Error == ERROR_WINHTTP_SECURE_FAILURE ? IDS_CERTIFICATE : IDS_LOAD_FAILED, Response->Url,
@@ -859,7 +918,13 @@ ShowResponse(WB_RESPONSE *Response)
             if (Text)
             {
                 BrowserTitle(Text, TextLength, Title, sizeof(Title));
-                ShowPage(Text, TextLength, Response->Url);
+                Utf8Url = WideToUtf8(Response->Url);
+                Page = BrowserSearchPage(Text, TextLength, Utf8Url, &PageLength);
+                free(Utf8Url);
+                if (Page)
+                    ShowPage(Page, PageLength, Response->Url);
+                else
+                    ShowPage(Text, TextLength, Response->Url);
             }
             break;
 
@@ -913,11 +978,57 @@ ShowResponse(WB_RESPONSE *Response)
     SetStatus(IDS_DONE, NULL);
 }
 
+static BOOL
+StartRequest(WB_REQUEST *Request)
+{
+    URL_COMPONENTSW Parts = { sizeof(Parts) };
+    WCHAR Host[256] = L"";
+    HANDLE Thread;
+
+    InterlockedExchange64(&ProgressRead, 0);
+    InterlockedExchange64(&ProgressTotal, 0);
+    Parts.lpszHostName = Host;
+    Parts.dwHostNameLength = ARRAYSIZE(Host);
+    WinHttpCrackUrl(Request->Url, 0, 0, &Parts);
+    SetStatus(IDS_LOADING, Host[0] ? Host : Request->Url);
+    SetLoading(TRUE);
+    Thread = CreateThread(NULL, 0, NavigateThread, Request, 0, NULL);
+    if (!Thread)
+        return FALSE;
+    CloseHandle(Thread);
+    return TRUE;
+}
+
+static void
+SaveTarget(PCWSTR Url, PCWSTR Name)
+{
+    WB_REQUEST *Request;
+
+    if (!StartsWithNoCase(Url, L"http://") && !StartsWithNoCase(Url, L"https://"))
+        return;
+    Request = calloc(1, sizeof(*Request));
+    if (!Request)
+        return;
+    Request->Save = TRUE;
+    Request->Sequence = InterlockedIncrement(&NavigationSequence);
+    AbortActive();
+    Request->Url = _wcsdup(Url);
+    Request->Method = _wcsdup(L"GET");
+    Request->Name = Name ? _wcsdup(Name) : NULL;
+    if (Request->Url && Request->Method && StartRequest(Request))
+        return;
+    SetLoading(FALSE);
+    SetStatus(IDS_SAVE_FAILED, NULL);
+    free(Request->Url);
+    free(Request->Method);
+    free(Request->Name);
+    free(Request);
+}
+
 static void
 Navigate(PCWSTR Url, const char *Body, SIZE_T BodyLength, PCWSTR ContentType, BOOL Push)
 {
     WB_REQUEST *Request;
-    HANDLE Thread;
 
     if (!_wcsicmp(Url, L"about:blank"))
     {
@@ -968,23 +1079,8 @@ Navigate(PCWSTR Url, const char *Body, SIZE_T BodyLength, PCWSTR ContentType, BO
         goto Failed;
 
     SetWindowTextW(AddressBox, Url);
-    InterlockedExchange64(&ProgressRead, 0);
-    InterlockedExchange64(&ProgressTotal, 0);
-    {
-        URL_COMPONENTSW Parts = { sizeof(Parts) };
-        WCHAR Host[256] = L"";
-        Parts.lpszHostName = Host;
-        Parts.dwHostNameLength = ARRAYSIZE(Host);
-        WinHttpCrackUrl(Request->Url, 0, 0, &Parts);
-        SetStatus(IDS_LOADING, Host[0] ? Host : Request->Url);
-    }
-    SetLoading(TRUE);
-    Thread = CreateThread(NULL, 0, NavigateThread, Request, 0, NULL);
-    if (Thread)
-    {
-        CloseHandle(Thread);
+    if (StartRequest(Request))
         return;
-    }
 
 Failed:
     SetLoading(FALSE);
@@ -1016,7 +1112,7 @@ GoToAddress(void)
         return;
     GetWindowTextW(AddressBox, Text, Length + 1);
     Utf8 = WideToUtf8(Text);
-    if (Utf8 && BrowserNormalizeUrl(Utf8, Url, sizeof(Url)))
+    if (Utf8 && (BrowserSearchUrl(SearchEngine, Utf8, Url, sizeof(Url)) || BrowserNormalizeUrl(Utf8, Url, sizeof(Url))))
     {
         NavigateUtf8(Url, TRUE);
         SetFocus(WebWindow);
@@ -1132,6 +1228,54 @@ HostHover(PVOID Context, PCSTR Url)
 
     SendMessageW(StatusBar, SB_SETTEXTW, 0, (LPARAM)(Wide ? Wide : StatusBase));
     free(Wide);
+}
+
+static VOID CALLBACK
+HostSave(PVOID Context, PCSTR Url, PCSTR Name)
+{
+    PWSTR WideUrl = Utf8ToWide(Url), WideName = Name && Name[0] ? Utf8ToWide(Name) : NULL;
+
+    UNREFERENCED_PARAMETER(Context);
+
+    if (WideUrl)
+        SaveTarget(WideUrl, WideName);
+    free(WideUrl);
+    free(WideName);
+}
+
+static VOID CALLBACK
+HostMenu(PVOID Context, PCSTR Link, PCSTR Image)
+{
+    PWSTR WideLink = Link ? Utf8ToWide(Link) : NULL, WideImage = Image ? Utf8ToWide(Image) : NULL;
+    HMENU Menu = CreatePopupMenu();
+    WCHAR Text[WB_TEXT_LENGTH];
+    POINT Point;
+    UINT Command = 0;
+
+    UNREFERENCED_PARAMETER(Context);
+
+    if (Menu && GetCursorPos(&Point))
+    {
+        if (WideLink)
+        {
+            LoadText(IDS_SAVE_LINK, Text, ARRAYSIZE(Text));
+            AppendMenuW(Menu, MF_STRING, IDM_SAVE_LINK, Text);
+        }
+        if (WideImage)
+        {
+            LoadText(IDS_SAVE_PICTURE, Text, ARRAYSIZE(Text));
+            AppendMenuW(Menu, MF_STRING, IDM_SAVE_PICTURE, Text);
+        }
+        if (GetMenuItemCount(Menu) > 0)
+            Command = TrackPopupMenuEx(Menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, Point.x, Point.y, MainWindow,
+                                       NULL);
+    }
+    if (Menu)
+        DestroyMenu(Menu);
+    if (Command)
+        SaveTarget(Command == IDM_SAVE_LINK ? WideLink : WideImage, NULL);
+    free(WideLink);
+    free(WideImage);
 }
 
 static void
@@ -1285,6 +1429,290 @@ ShowMenu(void)
     DestroyMenu(Menu);
 }
 
+static HICON
+LoadLogo(UINT Id, int Size)
+{
+    HRSRC Resource = FindResourceW(Instance, MAKEINTRESOURCEW(Id), (PCWSTR)RT_RCDATA);
+    HGLOBAL Loaded = Resource ? LoadResource(Instance, Resource) : NULL;
+    const BYTE *Data = Loaded ? LockResource(Loaded) : NULL;
+    DWORD Length = Data ? SizeofResource(Instance, Resource) : 0, Bytes = 0, Offset = 0;
+    int Best = 0;
+
+    if (Length < 6)
+        return NULL;
+    for (DWORD Index = 0; Index < *(const WORD *)(Data + 4) && 6 + (Index + 1) * 16 <= Length; Index++)
+    {
+        const BYTE *Entry = Data + 6 + Index * 16;
+        int Width = Entry[0] ? Entry[0] : 256;
+
+        if (!Best || (Best < Size ? Width > Best : Width >= Size && Width < Best))
+        {
+            Best = Width;
+            Bytes = *(const UNALIGNED DWORD *)(Entry + 8);
+            Offset = *(const UNALIGNED DWORD *)(Entry + 12);
+        }
+    }
+    if (!Bytes || Offset > Length || Bytes > Length - Offset)
+        return NULL;
+    return CreateIconFromResourceEx((PBYTE)Data + Offset, Bytes, TRUE, 0x00030000, Size, Size, LR_DEFAULTCOLOR);
+}
+
+static HBITMAP
+IconBitmap(HICON Icon, int Size)
+{
+    BITMAPINFO Info = { { sizeof(Info.bmiHeader), Size, -Size, 1, 32, BI_RGB } };
+    HDC Dc = CreateCompatibleDC(NULL);
+    PVOID Bits;
+    HBITMAP Bitmap = Dc && Icon ? CreateDIBSection(Dc, &Info, DIB_RGB_COLORS, &Bits, NULL, 0) : NULL;
+
+    if (Bitmap)
+    {
+        HGDIOBJ Old = SelectObject(Dc, Bitmap);
+        DrawIconEx(Dc, 0, 0, Icon, Size, Size, 0, NULL, DI_NORMAL);
+        SelectObject(Dc, Old);
+    }
+    if (Dc)
+        DeleteDC(Dc);
+    return Bitmap;
+}
+
+static void
+ShowEngine(void)
+{
+    WCHAR Format[WB_TEXT_LENGTH], Name[WB_TEXT_LENGTH], Text[WB_TEXT_LENGTH];
+
+    LoadText(IDS_SEARCH_ENGINE, Format, ARRAYSIZE(Format));
+    LoadText(SearchEngine == BrowserSearchDuckDuckGo ? IDS_DUCKDUCKGO : IDS_GOOGLE, Name, ARRAYSIZE(Name));
+    StringCchPrintfW(Text, ARRAYSIZE(Text), Format, Name);
+    SetWindowTextW(EngineButton, Text);
+    InvalidateRect(EngineButton, NULL, FALSE);
+}
+
+static void
+LoadEngine(void)
+{
+    DWORD Type, Value, Size = sizeof(Value);
+
+    if (SHGetValueW(HKEY_CURRENT_USER, WB_SETTINGS_KEY, WB_ENGINE_VALUE, &Type, &Value, &Size) == ERROR_SUCCESS &&
+        Type == REG_DWORD && Value == BrowserSearchDuckDuckGo)
+    {
+        SearchEngine = BrowserSearchDuckDuckGo;
+    }
+    ShowEngine();
+}
+
+static void
+ChooseEngine(void)
+{
+    static const UINT Items[] = { IDM_GOOGLE, IDS_GOOGLE, IDM_DUCKDUCKGO, IDS_DUCKDUCKGO };
+    HBITMAP Logos[ARRAYSIZE(EngineIcons)];
+    HMENU Menu = CreatePopupMenu();
+    WCHAR Text[WB_TEXT_LENGTH];
+    RECT Button;
+    UINT Command;
+    DWORD Value;
+
+    if (!Menu)
+        return;
+    SetFocus(AddressBox);
+    for (size_t Index = 0; Index < ARRAYSIZE(Logos); Index++)
+    {
+        MENUITEMINFOW Item = { sizeof(Item), MIIM_BITMAP };
+
+        LoadText(Items[Index * 2 + 1], Text, ARRAYSIZE(Text));
+        AppendMenuW(Menu, MF_STRING, Items[Index * 2], Text);
+        Logos[Index] = IconBitmap(EngineIcons[Index], Scale(WB_BAR_ICON));
+        Item.hbmpItem = Logos[Index];
+        if (Logos[Index])
+            SetMenuItemInfoW(Menu, Items[Index * 2], FALSE, &Item);
+    }
+    CheckMenuRadioItem(Menu, IDM_GOOGLE, IDM_DUCKDUCKGO,
+                       SearchEngine == BrowserSearchDuckDuckGo ? IDM_DUCKDUCKGO : IDM_GOOGLE, MF_BYCOMMAND);
+    GetWindowRect(EngineButton, &Button);
+    EngineMenuOpen = TRUE;
+    SendMessageW(ToolTips, TTM_ACTIVATE, FALSE, 0);
+    Command = TrackPopupMenuEx(Menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTBUTTON, Button.left, Button.bottom, MainWindow,
+                               NULL);
+    SendMessageW(ToolTips, TTM_ACTIVATE, TRUE, 0);
+    EngineMenuOpen = FALSE;
+    DestroyMenu(Menu);
+    for (size_t Index = 0; Index < ARRAYSIZE(Logos); Index++)
+    {
+        if (Logos[Index])
+            DeleteObject(Logos[Index]);
+    }
+    if (!Command)
+        return;
+    SearchEngine = Command == IDM_DUCKDUCKGO ? BrowserSearchDuckDuckGo : BrowserSearchGoogle;
+    Value = SearchEngine;
+    SHSetValueW(HKEY_CURRENT_USER, WB_SETTINGS_KEY, WB_ENGINE_VALUE, REG_DWORD, &Value, sizeof(Value));
+    ShowEngine();
+}
+
+static void
+FillRound(GpGraphics *Graphics, int X, int Y, int Width, int Height, ARGB Color)
+{
+    GpPath *Path = NULL;
+    GpSolidFill *Brush = NULL;
+    REAL Size = (REAL)min(Width, Height);
+
+    if (GdipCreatePath(FillModeAlternate, &Path) == Ok && GdipCreateSolidFill(Color, &Brush) == Ok)
+    {
+        GdipAddPathArc(Path, (REAL)X, (REAL)Y, Size, Size, 90.0f, 180.0f);
+        GdipAddPathArc(Path, (REAL)(X + Width) - Size, (REAL)Y, Size, Size, 270.0f, 180.0f);
+        GdipClosePathFigure(Path);
+        GdipFillPath(Graphics, (GpBrush *)Brush, Path);
+    }
+    if (Brush)
+        GdipDeleteBrush((GpBrush *)Brush);
+    if (Path)
+        GdipDeletePath(Path);
+}
+
+static ARGB
+Opaque(COLORREF Color)
+{
+    return 0xFF000000 | (GetRValue(Color) << 16) | (GetGValue(Color) << 8) | GetBValue(Color);
+}
+
+static GpGraphics *
+OpenGraphics(HDC Dc)
+{
+    GpGraphics *Graphics = NULL;
+
+    if (GdipCreateFromHDC(Dc, &Graphics) != Ok)
+        return NULL;
+    GdipSetSmoothingMode(Graphics, SmoothingModeAntiAlias);
+    GdipSetPixelOffsetMode(Graphics, PixelOffsetModeHalf);
+    return Graphics;
+}
+
+static void
+DrawBar(HDC Dc)
+{
+    int Left = AddressFrame.left, Top = AddressFrame.top;
+    int Width = AddressFrame.right - Left, Height = AddressFrame.bottom - Top;
+    int Line = Scale(1);
+    GpGraphics *Graphics;
+    RECT Bar;
+
+    GetClientRect(MainWindow, &Bar);
+    Bar.bottom = Scale(WB_BAR_HEIGHT);
+    FillRect(Dc, &Bar, GetSysColorBrush(COLOR_BTNFACE));
+    if (Width <= Height || !(Graphics = OpenGraphics(Dc)))
+        return;
+    FillRound(Graphics, Left - Line, Top - Line, Width + 2 * Line, Height + 2 * Line, Opaque(WB_COLOR_PRESSED));
+    FillRound(Graphics, Left, Top, Width, Height, Opaque(GetSysColor(COLOR_WINDOW)));
+    GdipDeleteGraphics(Graphics);
+}
+
+static void
+DrawEngine(const DRAWITEMSTRUCT *Item)
+{
+    int Width = Item->rcItem.right, Height = Item->rcItem.bottom, Size = Scale(WB_BAR_ICON), Arrow = Scale(WB_BAR_ARROW);
+    int Edge = Scale(4);
+    GpGraphics *Graphics;
+
+    FillRect(Item->hDC, &Item->rcItem, GetSysColorBrush(COLOR_WINDOW));
+    if ((Item->itemState & (ODS_FOCUS | ODS_NOFOCUSRECT)) == ODS_FOCUS && (Graphics = OpenGraphics(Item->hDC)))
+    {
+        int Inset = Scale(2);
+        FillRound(Graphics, 0, 0, Width, Height, Opaque(WB_COLOR_FOCUS));
+        FillRound(Graphics, Inset, Inset, Width - 2 * Inset, Height - 2 * Inset, Opaque(GetSysColor(COLOR_WINDOW)));
+        GdipDeleteGraphics(Graphics);
+    }
+    if (EngineIcons[SearchEngine])
+        DrawIconEx(Item->hDC, Edge, (Height - Size) / 2, EngineIcons[SearchEngine], Size, Size, 0, NULL, DI_NORMAL);
+    if (ArrowIcon)
+        DrawIconEx(Item->hDC, Width - Edge - Arrow, (Height - Arrow) / 2, ArrowIcon, Arrow, Arrow, 0, NULL, DI_NORMAL);
+}
+
+static void
+DrawButton(const DRAWITEMSTRUCT *Item)
+{
+    int Width = Item->rcItem.right, Height = Item->rcItem.bottom, Size = Scale(WB_BAR_ICON), Icon = 0;
+    BOOL Disabled = (Item->itemState & ODS_DISABLED) != 0, Pressed = (Item->itemState & ODS_SELECTED) != 0;
+    GpGraphics *Graphics;
+
+    switch (Item->CtlID)
+    {
+        case WB_ID_BACK: Icon = 0; break;
+        case WB_ID_FORWARD: Icon = 1; break;
+        case WB_ID_RELOAD: Icon = Loading ? 3 : 2; break;
+        case WB_ID_MENU: Icon = 4; break;
+    }
+    FillRect(Item->hDC, &Item->rcItem, GetSysColorBrush(COLOR_BTNFACE));
+    Graphics = OpenGraphics(Item->hDC);
+    if (Graphics)
+    {
+        int Inset = Scale(2);
+        if ((Item->itemState & (ODS_FOCUS | ODS_NOFOCUSRECT)) == ODS_FOCUS)
+        {
+            FillRound(Graphics, 0, 0, Width, Height, Opaque(WB_COLOR_FOCUS));
+            FillRound(Graphics, Inset, Inset, Width - 2 * Inset, Height - 2 * Inset, Opaque(GetSysColor(COLOR_BTNFACE)));
+        }
+        if (!Disabled && (Pressed || HotButton == Item->hwndItem))
+        {
+            FillRound(Graphics, Inset, Inset, Width - 2 * Inset, Height - 2 * Inset,
+                      Opaque(Pressed ? WB_COLOR_PRESSED : WB_COLOR_HOT));
+        }
+        GdipDeleteGraphics(Graphics);
+    }
+    if (BarIcons[Icon][Disabled])
+    {
+        DrawIconEx(Item->hDC, (Width - Size) / 2, (Height - Size) / 2, BarIcons[Icon][Disabled], Size, Size, 0, NULL,
+                   DI_NORMAL);
+    }
+}
+
+static LRESULT CALLBACK
+ButtonProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam, UINT_PTR Id, DWORD_PTR Data)
+{
+    UNREFERENCED_PARAMETER(Id);
+    UNREFERENCED_PARAMETER(Data);
+
+    if (Message == WM_MOUSEMOVE && HotButton != Hwnd)
+    {
+        TRACKMOUSEEVENT Track = { sizeof(Track), TME_LEAVE, Hwnd, 0 };
+        HotButton = Hwnd;
+        TrackMouseEvent(&Track);
+        InvalidateRect(Hwnd, NULL, FALSE);
+    }
+    else if (Message == WM_MOUSELEAVE && HotButton == Hwnd)
+    {
+        HotButton = NULL;
+        InvalidateRect(Hwnd, NULL, FALSE);
+    }
+    return DefSubclassProc(Hwnd, Message, WParam, LParam);
+}
+
+static void
+InstallBar(void)
+{
+    static const PCWSTR Names[] = { L"arrow_left_16_regular", L"arrow_right_16_regular", L"arrow_clockwise_16_regular",
+                                    L"dismiss_16_regular", L"navigation_16_regular" };
+    HWND Buttons[] = { BackButton, ForwardButton, ReloadButton, MenuButton, EngineButton };
+
+    ToolTips = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL, WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP, 0, 0, 0, 0,
+                               MainWindow, NULL, Instance, NULL);
+    for (size_t Index = 0; Index < ARRAYSIZE(Names); Index++)
+    {
+        BarIcons[Index][FALSE] = GlyphCreate(Names[Index], Scale(WB_BAR_ICON), WB_COLOR_ICON);
+        BarIcons[Index][TRUE] = GlyphCreate(Names[Index], Scale(WB_BAR_ICON), WB_COLOR_ICON_DISABLED);
+    }
+    EngineIcons[BrowserSearchGoogle] = LoadLogo(IDR_GOOGLE, Scale(WB_BAR_ICON));
+    EngineIcons[BrowserSearchDuckDuckGo] = LoadLogo(IDR_DUCKDUCKGO, Scale(WB_BAR_ICON));
+    ArrowIcon = GlyphCreate(L"chevron_down_12_regular", Scale(WB_BAR_ARROW), WB_COLOR_FOCUS);
+    for (size_t Index = 0; Index < ARRAYSIZE(Buttons); Index++)
+    {
+        TTTOOLINFOW Tool = { sizeof(Tool), TTF_IDISHWND | TTF_SUBCLASS, MainWindow, (UINT_PTR)Buttons[Index] };
+        Tool.lpszText = LPSTR_TEXTCALLBACKW;
+        SetWindowSubclass(Buttons[Index], ButtonProc, 1, 0);
+        if (ToolTips)
+            SendMessageW(ToolTips, TTM_ADDTOOLW, 0, (LPARAM)&Tool);
+    }
+}
+
 static LRESULT CALLBACK
 AddressProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam, UINT_PTR Id, DWORD_PTR Data)
 {
@@ -1328,7 +1756,10 @@ static void
 Layout(void)
 {
     RECT Client;
-    int Bar = Scale(34), Button = Scale(76), Gap = Scale(4), Status = Scale(22), X = Gap;
+    int Bar = Scale(WB_BAR_HEIGHT), Button = Scale(WB_BAR_ITEM), Gap = Scale(6), Status = Scale(22), X = Scale(8);
+    int Top = (Bar - Button) / 2, Line = Button / 2, Side = Button / 2, Icon = Scale(8 + WB_ENGINE_WIDTH + 4);
+    TEXTMETRICW Metrics;
+    HDC Dc;
 
     RECT StatusRect = { 0 };
     int Parts[2];
@@ -1340,14 +1771,29 @@ Layout(void)
     Parts[0] = max(Client.right - Scale(150), 0);
     Parts[1] = -1;
     SendMessageW(StatusBar, SB_SETPARTS, 2, (LPARAM)Parts);
-    MoveWindow(BackButton, X, Gap, Button, Bar - 2 * Gap, TRUE);
+    Dc = GetDC(AddressBox);
+    if (Dc)
+    {
+        HGDIOBJ Old = SelectObject(Dc, UiFont ? UiFont : GetStockObject(DEFAULT_GUI_FONT));
+        if (GetTextMetricsW(Dc, &Metrics))
+            Line = min(Metrics.tmHeight, Button);
+        SelectObject(Dc, Old);
+        ReleaseDC(AddressBox, Dc);
+    }
+    MoveWindow(BackButton, X, Top, Button, Button, TRUE);
     X += Button + Gap;
-    MoveWindow(ForwardButton, X, Gap, Button, Bar - 2 * Gap, TRUE);
+    MoveWindow(ForwardButton, X, Top, Button, Button, TRUE);
     X += Button + Gap;
-    MoveWindow(ReloadButton, X, Gap, Button, Bar - 2 * Gap, TRUE);
-    X += Button + Gap;
-    MoveWindow(AddressBox, X, Gap, max(Client.right - X - 2 * Gap - Button, 0), Bar - 2 * Gap, TRUE);
-    MoveWindow(MenuButton, max(Client.right - Gap - Button, X), Gap, Button, Bar - 2 * Gap, TRUE);
+    MoveWindow(ReloadButton, X, Top, Button, Button, TRUE);
+    X += Button + 2 * Gap;
+    SetRect(&AddressFrame, X, Top, max(Client.right - Scale(8) - Button - 2 * Gap, X), Top + Button);
+    MoveWindow(EngineButton, X + Scale(8), Top + (Button - Scale(WB_ENGINE_HEIGHT)) / 2, Scale(WB_ENGINE_WIDTH),
+               Scale(WB_ENGINE_HEIGHT), TRUE);
+    MoveWindow(AddressBox, X + Icon, Top + (Button - Line) / 2, max(AddressFrame.right - X - Icon - Side, 0), Line, TRUE);
+    MoveWindow(MenuButton, max(Client.right - Scale(8) - Button, X), Top, Button, Button, TRUE);
+    Client.bottom = Bar;
+    InvalidateRect(MainWindow, &Client, FALSE);
+    GetClientRect(MainWindow, &Client);
     MoveWindow(Progress, 0, Bar - Scale(3), Client.right, Scale(3), TRUE);
     if (WebWindow)
         MoveWindow(WebWindow, 0, Bar, Client.right, max(Client.bottom - Bar - Status, 0), TRUE);
@@ -1361,18 +1807,20 @@ MainProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
         case WM_CREATE:
         {
             static const LNTWEB_HOST Host = { sizeof(LNTWEB_HOST), NULL,        HostFetch,          HostFree,
-                                              HostNavigate,        HostRequest, WB_USER_AGENT_TEXT, HostHover };
+                                              HostNavigate,        HostRequest, WB_USER_AGENT_TEXT, HostHover,
+                                              HostSave,            HostMenu };
             HMODULE Web = LoadLibraryW(L"lntweb.dll");
             PFN_LNTWEB_CREATE CreateView = Web ? (PFN_LNTWEB_CREATE)GetProcAddress(Web, "LntWebCreate") : NULL;
 
             MainWindow = Hwnd;
             WebLoad = Web ? (PFN_LNTWEB_LOAD)GetProcAddress(Web, "LntWebLoad") : NULL;
-            BackButton = CreateChild(WC_BUTTONW, IDS_BACK, WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, 0, WB_ID_BACK);
-            ForwardButton = CreateChild(WC_BUTTONW, IDS_FORWARD, WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, 0,
+            BackButton = CreateChild(WC_BUTTONW, IDS_BACK, WS_TABSTOP | BS_OWNERDRAW | WS_DISABLED, 0, WB_ID_BACK);
+            ForwardButton = CreateChild(WC_BUTTONW, IDS_FORWARD, WS_TABSTOP | BS_OWNERDRAW | WS_DISABLED, 0,
                                         WB_ID_FORWARD);
-            ReloadButton = CreateChild(WC_BUTTONW, IDS_RELOAD, WS_TABSTOP | BS_PUSHBUTTON, 0, WB_ID_RELOAD);
-            AddressBox = CreateChild(WC_EDITW, 0, WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, WB_ID_ADDRESS);
-            MenuButton = CreateChild(WC_BUTTONW, IDS_MENU, WS_TABSTOP | BS_PUSHBUTTON, 0, WB_ID_MENU);
+            ReloadButton = CreateChild(WC_BUTTONW, IDS_RELOAD, WS_TABSTOP | BS_OWNERDRAW, 0, WB_ID_RELOAD);
+            EngineButton = CreateChild(WC_BUTTONW, 0, WS_TABSTOP | BS_OWNERDRAW, 0, WB_ID_ENGINE);
+            AddressBox = CreateChild(WC_EDITW, 0, WS_TABSTOP | ES_AUTOHSCROLL, 0, WB_ID_ADDRESS);
+            MenuButton = CreateChild(WC_BUTTONW, IDS_MENU, WS_TABSTOP | BS_OWNERDRAW, 0, WB_ID_MENU);
             Progress = CreateChild(WB_PROGRESS_CLASS_NAME, 0, 0, 0, WB_ID_PROGRESS);
             StatusBar = CreateChild(STATUSCLASSNAMEW, 0, SBARS_SIZEGRIP, 0, WB_ID_STATUS);
             if (Progress)
@@ -1385,11 +1833,13 @@ MainProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
                 WebLoad = PlainViewLoad;
                 WebWindow = PlainViewCreate(Hwnd, WB_ID_VIEW, &Host);
             }
-            if (!WebWindow || !BackButton || !ForwardButton || !ReloadButton || !AddressBox || !MenuButton || !Progress ||
-                !StatusBar)
+            if (!WebWindow || !BackButton || !ForwardButton || !ReloadButton || !AddressBox || !MenuButton ||
+                !EngineButton || !Progress || !StatusBar)
             {
                 return -1;
             }
+            InstallBar();
+            LoadEngine();
             Layout();
             return 0;
         }
@@ -1397,6 +1847,42 @@ MainProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
         case WM_SIZE:
             Layout();
             return 0;
+
+        case WM_PAINT:
+        {
+            PAINTSTRUCT Paint;
+            HDC Dc = BeginPaint(Hwnd, &Paint);
+            if (Dc)
+                DrawBar(Dc);
+            EndPaint(Hwnd, &Paint);
+            return 0;
+        }
+
+        case WM_DRAWITEM:
+            if (WParam == WB_ID_ENGINE)
+                DrawEngine((const DRAWITEMSTRUCT *)LParam);
+            else
+                DrawButton((const DRAWITEMSTRUCT *)LParam);
+            return TRUE;
+
+        case WM_LBUTTONDOWN:
+        {
+            POINT Point = { (short)LOWORD(LParam), (short)HIWORD(LParam) };
+            if (PtInRect(&AddressFrame, Point))
+                SetFocus(AddressBox);
+            return 0;
+        }
+
+        case WM_NOTIFY:
+        {
+            NMTTDISPINFOW *Info = (NMTTDISPINFOW *)LParam;
+            if (Info->hdr.code != TTN_GETDISPINFOW)
+                break;
+            Info->szText[0] = 0;
+            if (!EngineMenuOpen)
+                GetWindowTextW((HWND)Info->hdr.idFrom, Info->szText, ARRAYSIZE(Info->szText));
+            return 0;
+        }
 
         case WM_SETFOCUS:
             if (WebWindow)
@@ -1415,6 +1901,7 @@ MainProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
                         Reload();
                     return 0;
                 case WB_ID_MENU: ShowMenu(); return 0;
+                case WB_ID_ENGINE: ChooseEngine(); return 0;
                 case IDM_NEW_WINDOW: NewWindow(); return 0;
                 case IDM_SAVE: SavePage(); return 0;
                 case IDM_SOURCE: ViewSource(); return 0;
@@ -1478,6 +1965,11 @@ HandleShortcut(const MSG *Message)
         GoHistory(Message->wParam == VK_LEFT ? -1 : 1);
         return TRUE;
     }
+    if (Message->message == WM_SYSKEYDOWN && Message->wParam == VK_DOWN && Message->hwnd == AddressBox)
+    {
+        ChooseEngine();
+        return TRUE;
+    }
     if ((Message->message == WM_KEYDOWN && (Message->wParam == VK_F6 || (Control && Message->wParam == 'L'))) ||
         (Message->message == WM_SYSKEYDOWN && Message->wParam == 'D'))
     {
@@ -1508,6 +2000,7 @@ wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLine, int nSh
     Instance = hInstance;
     InitializeCriticalSection(&RequestLock);
     InitCommonControlsEx(&Controls);
+    GlyphStartup();
     Screen = GetDC(NULL);
     if (Screen)
     {
@@ -1576,5 +2069,6 @@ wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLine, int nSh
     WinHttpCloseHandle(Session);
     if (UiFont)
         DeleteObject(UiFont);
+    GlyphShutdown();
     return (int)Message.wParam;
 }

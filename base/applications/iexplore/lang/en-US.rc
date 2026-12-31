@@ -39,4 +39,9 @@ BEGIN
     IDS_WEB_PAGES "Web pages"
     IDS_SUBMIT "Submit"
     IDS_NO_SCRIPTS "This page uses scripts, which this build of the browser does not run, so parts of it may be missing."
+    IDS_SAVE_LINK "Save &link as..."
+    IDS_SAVE_PICTURE "Save &picture as..."
+    IDS_SEARCH_ENGINE "Search engine: %s"
+    IDS_GOOGLE "Google"
+    IDS_DUCKDUCKGO "DuckDuckGo"
 END

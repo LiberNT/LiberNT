@@ -15,6 +15,9 @@
 #include <libernt/version.rc>
 #include <libernt/manifest_exe.rc>
 
+IDR_GOOGLE RCDATA "res/google.ico"
+IDR_DUCKDUCKGO RCDATA "res/duckduckgo.ico"
+
 #pragma code_page(65001)
 
 #ifdef LANGUAGE_EN_US
