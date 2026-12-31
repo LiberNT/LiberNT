@@ -1,8 +1,8 @@
 /*
  * PROJECT:     LiberNT Web View
- * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Default page styles added to those of litehtml
- * COPYRIGHT:   Copyright 2026 Sabaoon Ullah <165472223+sabaoongfx@users.noreply.github.com>
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #pragma once

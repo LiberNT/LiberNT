@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     A page that is slow to draw leaves time to show it
- * COPYRIGHT:   Copyright 2026 Sabaoon Ullah <165472223+sabaoongfx@users.noreply.github.com>
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "renderpace.h"

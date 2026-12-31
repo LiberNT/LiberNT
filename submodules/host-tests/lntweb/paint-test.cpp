@@ -1,8 +1,8 @@
 /*
  * PROJECT:     LiberNT host-native tests
- * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Test the web view drawing that needs no Windows API
- * COPYRIGHT:   Copyright 2026 Sabaoon Ullah <165472223+sabaoongfx@users.noreply.github.com>
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "effects.h"
