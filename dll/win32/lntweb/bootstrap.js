@@ -1376,7 +1376,15 @@
                 return typeof inherited === "string" && inherited ? inherited : pageUrl.href;
             };
             Object.defineProperty(document, "baseURI", { configurable: true, get: () => {
-                const base = document.querySelector("base[href]");
+                const watch = browserPage && renderWatches.get(document);
+                let base;
+                if (watch && watch.observer) {
+                    noteRecords(watch, watch.observer.takeRecords());
+                    if (watch.base === undefined)
+                        watch.base = document.querySelector("base[href]");
+                    base = watch.base;
+                } else
+                    base = document.querySelector("base[href]");
                 return base ? new URL(base.getAttribute("href"), pageBase()).href : pageBase();
             } });
         } catch (e) {}
@@ -17210,7 +17218,10 @@
                 for (const node of record.type === "childList" ? record.addedNodes : [record.target])
                     noteNames(watch.names, node, record.type === "childList");
         watch.version += records.length;
+        const holdsBase = node => node.localName === "base" || !!node.firstElementChild && !!node.querySelector("base");
         for (const record of records) {
+            if (watch.base !== undefined && (record.target.localName === "base" || [...record.addedNodes, ...record.removedNodes].some(holdsBase)))
+                watch.base = undefined;
             if (record.type === "childList")
                 watch.fields = watch.sheets = null;
             else if (/^(link|style)$/.test((record.target.nodeType === 3 ? record.target.parentNode || {} : record.target).localName))
@@ -17220,7 +17231,7 @@
     const renderWatch = doc => {
         let watch = renderWatches.get(doc);
         if (!watch) {
-            watch = { observer: null, version: 0, seen: {}, fields: null, sheets: null, names: null, parts: null, gone: [], states: new WeakMap(), target: null, images: false };
+            watch = { observer: null, version: 0, seen: {}, fields: null, sheets: null, base: undefined, names: null, parts: null, gone: [], states: new WeakMap(), target: null, images: false };
             try {
                 watch.observer = new renderObserverClass(records => noteRecords(watch, records));
                 watch.observer.observe(doc, { attributes: true, childList: true, subtree: true, characterData: true });

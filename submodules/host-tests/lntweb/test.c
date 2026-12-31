@@ -2834,6 +2834,48 @@ TestDefineErrors(const char *Library, size_t LibraryLength, const char *Bootstra
 #undef DEFINE_ERROR
 }
 
+/* The address that relative ones are resolved against follows the page, but the page is not searched for it each time */
+static void
+TestBaseAddress(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const struct { const char *Change, *Expected; } Cases[] =
+    {
+        { "0", "https://portal.example/dir/page" },
+        { "document.body.append(make('b', 'one/'))", "https://portal.example/dir/one/" },
+        { "document.head.append(make('h', 'two/'))", "https://portal.example/dir/two/" },
+        { "h.setAttribute('href', 'three/')", "https://portal.example/dir/three/" },
+        { "h.href = '/four/'", "https://portal.example/four/" },
+        { "h.removeAttribute('href')", "https://portal.example/dir/one/" },
+        { "b.remove()", "https://portal.example/dir/page" },
+        { "h.setAttribute('href', 'five/')", "https://portal.example/dir/five/" },
+        { "document.head.innerHTML = ''", "https://portal.example/dir/page" },
+        { "document.body.innerHTML = '<div id=d><p><base href=six/></p></div>'", "https://portal.example/dir/six/" },
+        { "keep = d; d.remove()", "https://portal.example/dir/page" },
+        { "document.body.append(keep)", "https://portal.example/dir/six/" },
+        { "d.firstChild.replaceChildren('text')", "https://portal.example/dir/page" },
+        { "document.body.append('text'); document.body.title = 'x'", "https://portal.example/dir/page" },
+    };
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char Code[512], *Value;
+
+    LoadPage(Runtime, Context, "<!DOCTYPE html><html><head></head><body><p>text</p></body></html>", "https://portal.example/dir/page", true);
+    Run(Context, "var keep, make = (id, href) => { const base = document.createElement('base'); base.id = id; base.setAttribute('href', href); return base; };"
+                 "for (const id of ['b', 'h', 'd']) Object.defineProperty(globalThis, id, { configurable: true, get: () => document.getElementById(id) });");
+    for (size_t Index = 0; Index < sizeof(Cases) / sizeof(Cases[0]); Index++)
+    {
+        snprintf(Code, sizeof(Code), "(() => { %s; return document.baseURI; })()", Cases[Index].Change);
+        Value = Query(Context, Code);
+        CHECK(strcmp(Value, Cases[Index].Expected) == 0, "after %s the base is %s", Cases[Index].Change, Value);
+        free(Value);
+    }
+    Value = Query(Context, "(() => { let searches = 0; const search = document.querySelector; document.querySelector = function (s) { searches++; return search.call(this, s); };"
+                           " for (let n = 0; n < 50; n++) { document.body.title = 'title ' + n; document.body.append('text'); document.baseURI; } return searches; })()");
+    CHECK(atoi(Value) <= 1, "the page was searched %s times", Value);
+    free(Value);
+    Close(Runtime, Context);
+}
+
 /* An async script of a browser page holds up the load event only */
 static void
 TestAsyncScripts(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
@@ -3880,6 +3922,7 @@ main(int argc, char **argv)
     TestShownEarly(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestAsyncScripts(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestDefineErrors(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestBaseAddress(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestPageParts(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestPageSelectors(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestElementProperties(Library, LibraryLength, Bootstrap, BootstrapLength);
