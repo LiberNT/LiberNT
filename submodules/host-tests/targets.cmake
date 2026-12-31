@@ -64,6 +64,10 @@ if(TARGET rpcrt4_epm_c_header)
     add_dependencies(host_tests_build rpcrt4_epm_c_header)
 endif()
 
+if(TARGET wlanapi_wlansvc_c_header)
+    add_dependencies(host_tests_build wlanapi_wlansvc_c_header)
+endif()
+
 if(TARGET bugcodes)
     add_dependencies(host_tests_build bugcodes)
 endif()
