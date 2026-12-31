@@ -1007,11 +1007,22 @@ namespace litehtml
 
             update.changed_elements.push_back(shared_from_this());
 
+            const auto layout_signature = [this]() {
+                std::string signature = css().layout_signature();
+                for(const auto& child : m_children)
+                {
+                    if(is_one_of(child->tag(), __tag_before_, __tag_after_))
+                    {
+                        signature += child->css().layout_signature();
+                    }
+                }
+                return signature;
+            };
             const size_t old_children = m_children.size();
             std::string  old_layout;
             if(!update.layout_changed)
             {
-                old_layout = css().layout_signature();
+                old_layout = layout_signature();
             }
 
             std::vector<std::pair<element::ptr, style_display>> old_displays;
@@ -1042,7 +1053,7 @@ namespace litehtml
                 // ::before/::after elements can be added or removed by refresh_styles (content: none).
                 update.render_tree_changed = true;
             }
-            if(!update.layout_changed && css().layout_signature() != old_layout)
+            if(!update.layout_changed && layout_signature() != old_layout)
             {
                 update.layout_changed = true;
             }

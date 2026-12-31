@@ -178,8 +178,8 @@ namespace litehtml
         void draw_box_shadows(uint_ptr hdc, const position& box, const border_radiuses& radius, bool inset,
                               const clipping* clip_chain) const;
         std::string  get_list_marker_text(int index);
-        element::ptr get_element_before(const style& style, bool create);
-        element::ptr get_element_after(const style& style, bool create);
+        void         add_used_style(std::size_t index, int apply);
+        void         add_generated_style(std::size_t index, bool after);
         // Matches a ::selection rule against this element and adds its allowed declarations.
         // Returns whether the rule matched.
         bool apply_selection_rule(const css_selector& selector);

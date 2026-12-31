@@ -984,6 +984,89 @@ TestGeneratedContent(void)
     }
 }
 
+/* A letter is 10 pixels wide. Edge 159 on Windows 11 gives the same numbers of letters and pixels, with :checked instead of :hover */
+static void
+TestGeneratedRules(void)
+{
+    static const struct { const char *Rules; int Wide, Narrow; } Cases[] =
+    {
+        { ".k::before{content:'x';padding-left:9px}*::before{padding-left:3px}", 29, 29 },
+        { "*::before{padding-left:3px}.k::before{content:'x';padding-left:9px}", 29, 29 },
+        { ".k::before{content:'x';padding-left:9px}::before{padding-left:3px;padding-right:5px}", 34, 34 },
+        { ".k::before{content:'x'}*::before{padding-left:3px;color:red}", 23, 23 },
+        { "*::before{content:'x'}", 20, 20 },
+        { "::after{content:'xx'}", 30, 30 },
+        { "::before{content:'x'}.k::before{content:none}", 10, 10 },
+        { "#a::before{content:none}.k::before{content:'x'}", 10, 10 },
+        { ".k::before{padding-left:9px}#a::before{content:'x'}", 29, 29 },
+        { ".k::before{content:none;padding-left:4px}.k::before{content:'x'}", 24, 24 },
+        { ".k::after{content:'x'}*::after{content:'yy'}", 20, 20 },
+        { "body>::before{content:'x'}", 20, 20 },
+        { "div>::before{content:'x'}", 10, 10 },
+        { ".k ::before{content:'x'}", 10, 10 },
+        { "body ::before{content:'x'}", 20, 20 },
+        { "::before{--c:'xx'}.k::before{content:var(--c)}", 30, 30 },
+        { "@media(max-width:500px){.k::before{content:'x';padding-left:27px}}", 10, 47 },
+        { "@media(max-width:500px){.k::after{content:'x'}}.k::after{padding-left:7px}", 10, 27 },
+        { "@media(min-width:500px){.k::before{content:'x';padding-left:27px}}", 47, 10 },
+        { ".k::before{content:'x'}@media(max-width:500px){.k::before{content:none}}", 20, 10 },
+        { "@media(max-width:500px){.k::before{content:'x'}}*::before{padding-left:3px}", 10, 23 },
+        { "@media(max-width:500px){::before{content:'x'}}", 10, 20 },
+    };
+    static const struct { const char *Rules; int Away, Over; } Hovers[] =
+    {
+        { ".k:hover::before{content:'x';padding-left:4px}", 10, 24 },
+        { ".k:hover::after{content:'x'}", 10, 20 },
+        { ".k::before{content:'x'}.k:hover::before{padding-left:4px}", 20, 24 },
+        { ".k:hover::before{padding-left:4px}.k::before{content:'x'}", 20, 24 },
+        { ".k::before{content:'x'}.k:hover::before{content:none}", 20, 10 },
+        { ".k::before{content:'x'}.k:hover::before{content:'yyy'}", 20, 40 },
+        { ".k:hover::before{color:red}.k::before{padding-left:3px}", 10, 10 },
+    };
+    const auto Page = [](const char *Rules)
+    {
+        return std::string("<!DOCTYPE html><style>body{margin:0}div{float:left}") + Rules + "</style><div id=a class=k>a</div>";
+    };
+    const auto Nothing = [](const litehtml::position &) {};
+    litehtml::document::ptr Document;
+
+    for (const auto &Case : Cases)
+    {
+        SheetStore Store;
+        StoreContainer Container(Store, 1000);
+
+        Document = Load(Container, Page(Case.Rules));
+        for (int Width : { 1000, 400, 1000 })
+        {
+            Container.Width = Width;
+            Document->media_changed();
+            Document->render(1000);
+            EXPECT("#a", 0, -1, Width == 400 ? Case.Narrow : Case.Wide, 20);
+        }
+        Document.reset();
+    }
+    for (const char *Tag : { "br", "wbr" })
+    {
+        TestContainer Container;
+
+        Document = Load(Container, std::string("<!DOCTYPE html><style>body{margin:0}#a{float:left}") + Tag + "::before{content:'xxx'}</style><div id=a>a<" + Tag + "></div>");
+        EXPECT("#a", 0, 0, 10, 20);
+        Document.reset();
+    }
+    for (const auto &Case : Hovers)
+    {
+        TestContainer Container;
+
+        Document = Load(Container, Page(Case.Rules));
+        EXPECT("#a", 0, 0, Case.Away, 20);
+        Document->on_mouse_over(5, 5, 5, 5, Nothing);
+        EXPECT("#a", 0, 0, Case.Over, 20);
+        Document->on_mouse_leave(Nothing);
+        EXPECT("#a", 0, 0, Case.Away, 20);
+        Document.reset();
+    }
+}
+
 static size_t
 Looks(const SheetStore &Store)
 {
@@ -1897,6 +1980,7 @@ main(int argc, char **argv)
     TestSharedSheets();
     TestGeneratedOnce();
     TestGeneratedContent();
+    TestGeneratedRules();
     TestLaidOutOnce();
     TestDrawnAgain();
     TestColumnsAgain();
