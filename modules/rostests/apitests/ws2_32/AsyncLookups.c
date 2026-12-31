@@ -18,11 +18,11 @@
 #define PATIENCE     10000
 #define QUIET        500
 
-typedef enum { ProtocolByName, ProtocolByNumber, ServiceByPort, HostByName, HostByAddress, LookupCount } LOOKUP;
+typedef enum { ProtocolByName, ProtocolByNumber, ServiceByName, ServiceByPort, HostByName, HostByAddress, LookupCount } LOOKUP;
 
 static const char *const Names[LookupCount] =
 {
-    "protocol by name", "protocol by number", "service by port", "host by name", "host by address"
+    "protocol by name", "protocol by number", "service by name", "service by port", "host by name", "host by address"
 };
 static const char LocalAddress[4] = { 127, 0, 0, 1 };
 static HWND Window;
@@ -40,6 +40,8 @@ Ask(LOOKUP Lookup, int Length)
             return WSAAsyncGetProtoByName(Window, ANSWER, "udp", Buffer, Length);
         case ProtocolByNumber:
             return WSAAsyncGetProtoByNumber(Window, ANSWER, UDP_NUMBER, Buffer, Length);
+        case ServiceByName:
+            return WSAAsyncGetServByName(Window, ANSWER, "ftp", "tcp", Buffer, Length);
         case ServiceByPort:
             return WSAAsyncGetServByPort(Window, ANSWER, htons(FTP_PORT), "tcp", Buffer, Length);
         case HostByName:
@@ -92,6 +94,7 @@ SizeOfAnswer(LOOKUP Lookup)
             Protocol = getprotobynumber(UDP_NUMBER);
             return Protocol ? sizeof(*Protocol) + (ULONG)strlen(Protocol->p_name) + 1 + SizeOfList(Protocol->p_aliases) : 0;
 
+        case ServiceByName:
         case ServiceByPort:
             Service = getservbyport(htons(FTP_PORT), "tcp");
             return Service ? sizeof(*Service) + (ULONG)strlen(Service->s_name) + 1 + (ULONG)strlen(Service->s_proto) + 1 +
@@ -134,7 +137,7 @@ CheckContents(LOOKUP Lookup, ULONG Size)
             ok_long(SizeOfList(Protocol->p_aliases), SizeOfList(RealProtocol->p_aliases));
         }
     }
-    else if (Lookup == ServiceByPort)
+    else if (Lookup == ServiceByName || Lookup == ServiceByPort)
     {
         ok(IsInside(Service->s_name, Size) && IsInside(Service->s_aliases, Size), "%s: pointers out of the buffer\n", Names[Lookup]);
         ok(IsInside(Service->s_proto, Size), "%s: the protocol is at %p\n", Names[Lookup], Service->s_proto);
@@ -216,13 +219,74 @@ TestAnswers(void)
 }
 
 static void
-TestUnknownName(void)
+CheckUnknown(const char *What, HANDLE Task)
 {
+    MSG Message;
+
+    ok(Task != NULL, "%s: error %d\n", What, WSAGetLastError());
+    if (!Task)
+        return;
+
+    if (!WaitForAnswer(&Message, PATIENCE))
+    {
+        ok(FALSE, "%s: no answer\n", What);
+        return;
+    }
+
+    ok((HANDLE)Message.wParam == Task, "%s: answer for %Ix, not %p\n", What, (size_t)Message.wParam, Task);
+    ok(Message.lParam == WSAMAKEASYNCREPLY(0, WSANO_DATA), "%s: size %u error %u\n", What, WSAGETASYNCBUFLEN(Message.lParam),
+       WSAGETASYNCERROR(Message.lParam));
+    ok((UCHAR)Buffer[0] == UNTOUCHED, "%s: the buffer has changed\n", What);
+}
+
+/* A system without the file of the services cannot tell whether it knows one */
+static BOOL
+HasServices(void)
+{
+    return getservbyname("ftp", "tcp") || WSAGetLastError() != WSANO_RECOVERY;
+}
+
+static void
+TestUnknownNames(void)
+{
+    memset(Buffer, UNTOUCHED, sizeof(Buffer));
+    CheckUnknown("no such protocol", WSAAsyncGetProtoByName(Window, ANSWER, "no such protocol", Buffer, sizeof(Buffer)));
+    if (HasServices())
+    {
+        CheckUnknown("no such service", WSAAsyncGetServByName(Window, ANSWER, "nosuchservice", "tcp", Buffer, sizeof(Buffer)));
+        CheckUnknown("empty service", WSAAsyncGetServByName(Window, ANSWER, "", "tcp", Buffer, sizeof(Buffer)));
+
+        /* The name of a protocol is no service */
+        CheckUnknown("service udp", WSAAsyncGetServByName(Window, ANSWER, "udp", "tcp", Buffer, sizeof(Buffer)));
+    }
+    else
+    {
+        skip("No file of services\n");
+    }
+
+    WSASetLastError(0);
+    ok(!WSAAsyncGetHostByAddr(Window, ANSWER, LocalAddress, -1, AF_INET, Buffer, sizeof(Buffer)), "A length of -1 is accepted\n");
+    ok_int(WSAGetLastError(), WSAENOBUFS);
+}
+
+/* The name is copied with the call. Without a protocol the first service of that name is found */
+static void
+TestServiceName(void)
+{
+    struct servent *Service = (PVOID)Buffer;
+    char Name[] = "ftp";
     MSG Message;
     HANDLE Task;
 
+    if (!getservbyname("ftp", NULL))
+    {
+        skip("ftp is unknown, error %d\n", WSAGetLastError());
+        return;
+    }
+
     memset(Buffer, UNTOUCHED, sizeof(Buffer));
-    Task = WSAAsyncGetProtoByName(Window, ANSWER, "no such protocol", Buffer, sizeof(Buffer));
+    Task = WSAAsyncGetServByName(Window, ANSWER, Name, NULL, Buffer, sizeof(Buffer));
+    memset(Name, 'x', sizeof(Name) - 1);
     ok(Task != NULL, "Error %d\n", WSAGetLastError());
     if (!WaitForAnswer(&Message, PATIENCE))
     {
@@ -230,14 +294,12 @@ TestUnknownName(void)
         return;
     }
 
-    ok((HANDLE)Message.wParam == Task, "Answer for %Ix, not %p\n", (size_t)Message.wParam, Task);
-    ok_int(WSAGETASYNCERROR(Message.lParam), WSANO_DATA);
-    ok_int(WSAGETASYNCBUFLEN(Message.lParam), 0);
-    ok_hex((UCHAR)Buffer[0], UNTOUCHED);
-
-    WSASetLastError(0);
-    ok(!WSAAsyncGetHostByAddr(Window, ANSWER, LocalAddress, -1, AF_INET, Buffer, sizeof(Buffer)), "A length of -1 is accepted\n");
-    ok_int(WSAGetLastError(), WSAENOBUFS);
+    ok_int(WSAGETASYNCERROR(Message.lParam), 0);
+    if (!WSAGETASYNCERROR(Message.lParam))
+    {
+        ok_str(Service->s_name, "ftp");
+        ok_int(Service->s_port, htons(FTP_PORT));
+    }
 }
 
 static void
@@ -432,7 +494,8 @@ START_TEST(AsyncLookups)
     CheckCancel("Without a request before", NULL, WSAEINVAL);
     CheckCancel("Without a request before, unknown handle", UNKNOWN_TASK, WSAEINVAL);
     TestAnswers();
-    TestUnknownName();
+    TestUnknownNames();
+    TestServiceName();
     TestCancel();
     if (SetPostRoutine && Posting && GoOn)
     {
