@@ -8,12 +8,19 @@
 #include <apitest.h>
 #include <shlobj.h>
 #include <shlwapi.h>
+#include <strsafe.h>
 
-#define EXTENSION L".lntkind"
-#define CLASS_KEY L"Software\\Classes\\" EXTENSION
-#define SYSTEM_KEY L"Software\\Classes\\SystemFileAssociations\\" EXTENSION
 #define NOT_FOUND HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)
 #define THIRTYNINE L"abcdefghijabcdefghijabcdefghijabcdefghi"
+
+typedef struct _TEST_KEY
+{
+    WCHAR Path[80];
+    BOOL Owned;
+} TEST_KEY;
+
+static WCHAR OwnExtension[16];
+static TEST_KEY ClassKey, SystemKey;
 
 static VOID
 CheckKind(
@@ -45,14 +52,75 @@ CheckKind(
 
 #define KIND(Extension, Result, Type, Flags, Name) CheckKind(__LINE__, Extension, Result, Type, Flags, Name)
 
+static BOOL
+IsFree(
+    _In_ PCWSTR Path)
+{
+    HKEY Key;
+    LSTATUS Error = RegOpenKeyExW(HKEY_CLASSES_ROOT, Path, 0, READ_CONTROL, &Key);
+
+    if (Error == ERROR_SUCCESS)
+        RegCloseKey(Key);
+    return Error == ERROR_FILE_NOT_FOUND;
+}
+
+/* An extension that neither the system nor a user knows */
+static BOOL
+ChooseExtension(VOID)
+{
+    const DWORD First = GetTickCount();
+    WCHAR Path[80];
+    ULONG Try;
+
+    for (Try = 0; Try < 100; Try++)
+    {
+        StringCchPrintfW(OwnExtension, ARRAYSIZE(OwnExtension), L".lnt%08lx", First + Try);
+        StringCchPrintfW(Path, ARRAYSIZE(Path), L"SystemFileAssociations\\%ls", OwnExtension);
+        if (!IsFree(OwnExtension) || !IsFree(Path))
+            continue;
+        StringCchPrintfW(ClassKey.Path, ARRAYSIZE(ClassKey.Path), L"Software\\Classes\\%ls", OwnExtension);
+        StringCchPrintfW(SystemKey.Path, ARRAYSIZE(SystemKey.Path), L"Software\\Classes\\%ls", Path);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+/* Only a key that this test has made is written to and deleted */
 static VOID
 Register(
-    _In_ PCWSTR Key,
+    _Inout_ TEST_KEY *Key,
     _In_ PCWSTR Word)
 {
-    LSTATUS Error = SHSetValueW(HKEY_LOCAL_MACHINE, Key, L"PerceivedType", REG_SZ, Word, (wcslen(Word) + 1) * sizeof(WCHAR));
+    DWORD Disposition = 0;
+    LSTATUS Error;
+    HKEY Handle;
 
-    ok(Error == ERROR_SUCCESS, "SHSetValueW failed %ld\n", Error);
+    Error = RegCreateKeyExW(HKEY_LOCAL_MACHINE, Key->Path, 0, NULL, 0, KEY_SET_VALUE, NULL, &Handle, &Disposition);
+    ok(Error == ERROR_SUCCESS, "RegCreateKeyExW failed %ld\n", Error);
+    if (Error != ERROR_SUCCESS)
+        return;
+    if (Disposition == REG_CREATED_NEW_KEY)
+        Key->Owned = TRUE;
+    ok(Key->Owned, "%ls is of someone else\n", Key->Path);
+    if (Key->Owned)
+    {
+        Error = RegSetValueExW(Handle, L"PerceivedType", 0, REG_SZ, (const BYTE *)Word, (DWORD)((wcslen(Word) + 1) * sizeof(WCHAR)));
+        ok(Error == ERROR_SUCCESS, "RegSetValueExW failed %ld\n", Error);
+    }
+    RegCloseKey(Handle);
+}
+
+static VOID
+Remove(
+    _Inout_ TEST_KEY *Key)
+{
+    LSTATUS Error;
+
+    if (!Key->Owned)
+        return;
+    Error = RegDeleteKeyW(HKEY_LOCAL_MACHINE, Key->Path);
+    ok(Error == ERROR_SUCCESS, "RegDeleteKeyW failed %ld\n", Error);
+    Key->Owned = FALSE;
 }
 
 static VOID
@@ -71,7 +139,7 @@ BuiltIn(VOID)
     KIND(L".cpl", S_OK, PERCEIVED_TYPE_SYSTEM, PERCEIVEDFLAG_HARDCODED, L"system");
     KIND(L".bas", S_OK, PERCEIVED_TYPE_APPLICATION, PERCEIVEDFLAG_HARDCODED, L"application");
     KIND(L".vb", S_OK, PERCEIVED_TYPE_APPLICATION, PERCEIVEDFLAG_HARDCODED, L"application");
-    KIND(EXTENSION, NOT_FOUND, PERCEIVED_TYPE_UNSPECIFIED, PERCEIVEDFLAG_UNDEFINED, NULL);
+    KIND(OwnExtension, NOT_FOUND, PERCEIVED_TYPE_UNSPECIFIED, PERCEIVEDFLAG_UNDEFINED, NULL);
 }
 
 static VOID
@@ -103,31 +171,34 @@ Registered(VOID)
 
     for (Index = 0; Index < RTL_NUMBER_OF(Words); Index++)
     {
-        Register(CLASS_KEY, Words[Index].Word);
-        KIND(EXTENSION, S_OK, Words[Index].Type, Words[Index].Flags, Words[Index].Name);
+        Register(&ClassKey, Words[Index].Word);
+        KIND(OwnExtension, S_OK, Words[Index].Type, Words[Index].Flags, Words[Index].Name);
     }
-    ok_hr(AssocGetPerceivedType(EXTENSION, &Type, &Flags, NULL), S_OK);
+    ok_hr(AssocGetPerceivedType(OwnExtension, &Type, &Flags, NULL), S_OK);
     ok_int(Type, PERCEIVED_TYPE_CUSTOM);
 
     /* The key of the class counts first, also with an own word, and a word that is too long is none */
-    Register(SYSTEM_KEY, L"audio");
-    KIND(EXTENSION, S_OK, PERCEIVED_TYPE_CUSTOM, PERCEIVEDFLAG_SOFTCODED, THIRTYNINE);
-    Register(CLASS_KEY, THIRTYNINE L"j");
-    KIND(EXTENSION, S_OK, PERCEIVED_TYPE_AUDIO, PERCEIVEDFLAG_SOFTCODED, L"audio");
-    Register(SYSTEM_KEY, THIRTYNINE L"j");
-    KIND(EXTENSION, HRESULT_FROM_WIN32(ERROR_MORE_DATA), PERCEIVED_TYPE_UNSPECIFIED, PERCEIVEDFLAG_UNDEFINED, NULL);
-    SHDeleteKeyW(HKEY_LOCAL_MACHINE, SYSTEM_KEY);
-    KIND(EXTENSION, NOT_FOUND, PERCEIVED_TYPE_UNSPECIFIED, PERCEIVEDFLAG_UNDEFINED, NULL);
-    SHDeleteKeyW(HKEY_LOCAL_MACHINE, CLASS_KEY);
-    Register(SYSTEM_KEY, L"Own Word");
-    KIND(EXTENSION, S_OK, PERCEIVED_TYPE_CUSTOM, PERCEIVEDFLAG_SOFTCODED, L"Own Word");
-    SHDeleteKeyW(HKEY_LOCAL_MACHINE, SYSTEM_KEY);
+    Register(&SystemKey, L"audio");
+    KIND(OwnExtension, S_OK, PERCEIVED_TYPE_CUSTOM, PERCEIVEDFLAG_SOFTCODED, THIRTYNINE);
+    Register(&ClassKey, THIRTYNINE L"j");
+    KIND(OwnExtension, S_OK, PERCEIVED_TYPE_AUDIO, PERCEIVEDFLAG_SOFTCODED, L"audio");
+    Register(&SystemKey, THIRTYNINE L"j");
+    KIND(OwnExtension, HRESULT_FROM_WIN32(ERROR_MORE_DATA), PERCEIVED_TYPE_UNSPECIFIED, PERCEIVEDFLAG_UNDEFINED, NULL);
+    Remove(&SystemKey);
+    KIND(OwnExtension, NOT_FOUND, PERCEIVED_TYPE_UNSPECIFIED, PERCEIVEDFLAG_UNDEFINED, NULL);
+    Remove(&ClassKey);
+    Register(&SystemKey, L"Own Word");
+    KIND(OwnExtension, S_OK, PERCEIVED_TYPE_CUSTOM, PERCEIVEDFLAG_SOFTCODED, L"Own Word");
+    Remove(&SystemKey);
 }
 
 START_TEST(AssocGetPerceivedType)
 {
-    SHDeleteKeyW(HKEY_LOCAL_MACHINE, CLASS_KEY);
-    SHDeleteKeyW(HKEY_LOCAL_MACHINE, SYSTEM_KEY);
+    if (!ChooseExtension())
+    {
+        skip("no free extension\n");
+        return;
+    }
     BuiltIn();
     Registered();
 }
