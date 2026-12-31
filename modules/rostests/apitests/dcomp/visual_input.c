@@ -33,7 +33,8 @@ static const GUID IID_Device = {0xc37ea93a, 0xe7aa, 0x450d, {0xb1, 0x6f, 0x97, 0
 static const GUID IID_VisualPartner = {0x2c4eef28, 0x1bc0, 0x4736, {0xb7, 0xdd, 0xb6, 0x26, 0x92, 0xf9, 0xbd, 0x67}};
 
 /* Slots of the composition interfaces, whose declarations are for C++ only */
-#include "slotcall.h"
+#define CALL(Object, Slot, ...) \
+    ((HRESULT (STDMETHODCALLTYPE *)(void *, ...))(*(void ***)(Object))[Slot])(Object, ##__VA_ARGS__)
 #define CALL_FLOAT(Object, Slot, Value) \
     ((HRESULT (STDMETHODCALLTYPE *)(void *, FLOAT))(*(void ***)(Object))[Slot])(Object, Value)
 #define CALL_DATA(Object, Slot, Data) \
