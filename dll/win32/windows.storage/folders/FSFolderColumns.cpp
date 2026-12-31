@@ -163,11 +163,11 @@ HRESULT WINAPI CFSFolder::GetDetailsEx(PCUITEMID_CHILD pidl, const SHCOLUMNID *p
                 V_UI8(pv) = _GetItemSize(pidl);
                 return S_OK;
             case PID_STG_ATTRIBUTES:
-                V_VT(pv) = VT_UI4;
                 V_UI4(pv) = File.uFileAttribs;
+                pv->vt = VT_UI4;
                 return S_OK;
             case PID_STG_WRITETIME:
-                V_VT(pv) = VT_DATE;
+                pv->vt = VT_DATE;
                 if (DosDateTimeToVariantTime(File.uFileDate, File.uFileTime, &V_DATE(pv)))
                     return S_OK;
                 break;
@@ -218,7 +218,9 @@ HRESULT WINAPI CFSFolder::CompareIDs(LPARAM lParam, PCUIDLIST_RELATIVE pidl1, PC
             Result = CompareValues(WriteTime(pidl1), WriteTime(pidl2));
             break;
         case SHFSF_COL_FATTS:
-            return SHELL32_CompareDetails(this, lParam, pidl1, pidl2);
+            /* The letters are compared, not the bits */
+            hr = SHELL32_CompareDetails(this, lParam, pidl1, pidl2);
+            return hr;
         default:
             break;
     }

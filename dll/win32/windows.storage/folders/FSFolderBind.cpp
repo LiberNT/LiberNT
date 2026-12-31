@@ -191,7 +191,7 @@ HRESULT CFSFolder::_GetIconHandler(LPCITEMIDLIST pidl, REFIID riid, LPVOID *ppvO
 HRESULT WINAPI CFSFolder::GetUIObjectOf(HWND hwndOwner, UINT cidl, PCUITEMID_CHILD_ARRAY apidl, REFIID riid,
                                         UINT *prgfInOut, LPVOID *ppvOut)
 {
-    HRESULT hr;
+    HRESULT hr = S_FALSE;
 
     if (!ppvOut)
         return E_INVALIDARG;
@@ -199,12 +199,11 @@ HRESULT WINAPI CFSFolder::GetUIObjectOf(HWND hwndOwner, UINT cidl, PCUITEMID_CHI
     if (cidl && !apidl)
         return E_INVALIDARG;
 
-    if (cidl == 1 && _ILIsValue(apidl[0]))
-    {
-        hr = _CreateExtensionUIObject(apidl[0], riid, ppvOut);
-        if (hr != S_FALSE)
-            return hr;
-    }
+    /* An extension may answer for a single file */
+    if (cidl == 1 && _ILIsValue(*apidl))
+        hr = _CreateExtensionUIObject(*apidl, riid, ppvOut);
+    if (hr != S_FALSE)
+        return hr;
 
     if (IsEqualIID(riid, IID_IDataObject))
     {
@@ -214,10 +213,13 @@ HRESULT WINAPI CFSFolder::GetUIObjectOf(HWND hwndOwner, UINT cidl, PCUITEMID_CHI
     }
     if (IsEqualIID(riid, IID_IContextMenu) && cidl)
     {
-        CRegKeyHandleArray keys;
-        AddFSClassKeysToArray(cidl, apidl, keys, keys);
-        DEFCONTEXTMENU dcm = { hwndOwner, this, m_pidlRoot, this, cidl, apidl, NULL, keys, keys };
-        return SHCreateDefaultContextMenu(&dcm, riid, ppvOut);
+        CRegKeyHandleArray Classes;
+        DEFCONTEXTMENU Menu = { hwndOwner, this, m_pidlRoot, this, cidl, apidl };
+
+        AddFSClassKeysToArray(cidl, apidl, Classes, Classes);
+        Menu.cKeys = Classes.cKeys;
+        Menu.aKeys = Classes.hKeys;
+        return SHCreateDefaultContextMenu(&Menu, riid, ppvOut);
     }
     if ((IsEqualIID(riid, IID_IExtractIconA) || IsEqualIID(riid, IID_IExtractIconW)) && cidl == 1)
     {

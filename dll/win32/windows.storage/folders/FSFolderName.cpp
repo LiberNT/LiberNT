@@ -71,8 +71,8 @@ HRESULT CFSFolder::_CreateIDListFromName(LPCWSTR pszName, DWORD attrs, IBindCtx 
 
     UNREFERENCED_PARAMETER(pbc);
     *ppidl = NULL;
-    if (PathIsDosDevice(pszName))
-        return HRESULT_FROM_WIN32(ERROR_BAD_DEVICE);
+    if (PathIsDosDevice(pszName) != FALSE)
+        return __HRESULT_FROM_WIN32(ERROR_BAD_DEVICE);
     if (attrs != INVALID_FILE_ATTRIBUTES)
     {
         Data.dwFileAttributes = attrs;

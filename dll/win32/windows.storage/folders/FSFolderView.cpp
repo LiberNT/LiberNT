@@ -35,10 +35,13 @@ HRESULT WINAPI CFSFolder::CreateViewObject(HWND hwndOwner, REFIID riid, LPVOID *
 
     if (IsEqualIID(riid, IID_IContextMenu))
     {
-        CRegKeyHandleArray keys;
-        AddClassKeyToArray(L"Directory\\Background", keys, keys);
-        DEFCONTEXTMENU dcm = { hwndOwner, this, m_pidlRoot, this, 0, NULL, NULL, keys, keys };
-        return SHCreateDefaultContextMenu(&dcm, riid, ppvOut);
+        CRegKeyHandleArray Classes;
+        DEFCONTEXTMENU Menu = { hwndOwner, this, m_pidlRoot, this };
+
+        AddClassKeyToArray(L"Directory\\Background", Classes, Classes);
+        Menu.cKeys = Classes.cKeys;
+        Menu.aKeys = Classes.hKeys;
+        return SHCreateDefaultContextMenu(&Menu, riid, ppvOut);
     }
     if (!DropTarget && !IsEqualIID(riid, IID_IShellView))
         return E_INVALIDARG;
@@ -121,9 +124,8 @@ HRESULT WINAPI CFSFolder::GetCustomViewInfo(ULONG unknown, SFVM_CUSTOMVIEWINFO_D
         return E_POINTER;
     if (data->cbSize != sizeof(*data))
         return E_INVALIDARG;
+    data->clrText = data->clrTextBack = CLR_INVALID;
     data->hbmBack = NULL;
-    data->clrText = CLR_INVALID;
-    data->clrTextBack = CLR_INVALID;
 
     if (!SHGetPathFromIDListW(m_pidlRoot, Folder) || !PathIsDirectoryW(Folder))
         return E_INVALIDARG;

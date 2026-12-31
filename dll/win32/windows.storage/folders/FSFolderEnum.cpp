@@ -8,6 +8,8 @@
 #include <precomp.h>
 #include "FSFolder.h"
 
+#define OFFERS(Interface) COM_INTERFACE_ENTRY_IID(IID_##Interface, Interface)
+
 class CFileSysEnum :
     public CEnumIDListBase
 {
@@ -197,7 +199,7 @@ public:
     }
 
     BEGIN_COM_MAP(CFileSysEnum)
-        COM_INTERFACE_ENTRY_IID(IID_IEnumIDList, IEnumIDList)
+        OFFERS(IEnumIDList)
     END_COM_MAP()
 };
 
