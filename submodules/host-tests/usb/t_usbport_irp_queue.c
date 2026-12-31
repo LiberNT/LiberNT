@@ -11,7 +11,6 @@
 #include <setjmp.h>
 #include <stdlib.h>
 #include <string.h>
-#undef ExAllocatePoolWithTag
 
 #define TABLE_SIZE 0x200
 
@@ -29,7 +28,7 @@ static ULONG Tables;
 static jmp_buf BugCheck;
 static ULONG_PTR BugCheckValues[5];
 
-PVOID NTAPI USBPORT_AllocPoolWithTagDbg(POOL_TYPE PoolType, SIZE_T NumberOfBytes, ULONG Tag, PCSTR File, ULONG Line)
+PVOID NTAPI ExAllocatePoolWithTag(POOL_TYPE PoolType, SIZE_T NumberOfBytes, ULONG Tag)
 {
     PVOID Block;
 

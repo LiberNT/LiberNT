@@ -211,7 +211,7 @@ static VOID DeleteOnRelease(PKSPIN_LOCK Lock)
     if (Lock == &Extension->EndpointListSpinLock)
     {
         ReleaseHook = NULL;
-        USBPORT_FreePoolWithTagDbg(Deleted, USB_PORT_TAG, __FILE__, __LINE__);
+        ExFreePoolWithTag(Deleted, USB_PORT_TAG);
     }
 }
 

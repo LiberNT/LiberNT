@@ -273,7 +273,7 @@ static VOID TestSharedEndpoint(VOID)
     Base->StreamCount = 4;
     for (i = 0; i < 4; i++)
     {
-        Stream = USBPORT_AllocPoolWithTagDbg(NonPagedPool, sizeof(*Stream), USB_PORT_TAG, __FILE__, __LINE__);
+        Stream = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Stream), USB_PORT_TAG);
         memset(Stream, 0, sizeof(*Stream));
         Stream->Endpoint = Base->Endpoint;
         Stream->BasePipe = Base;

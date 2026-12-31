@@ -22,7 +22,6 @@
 #include "drivers/usb/usbport/dispatch.c"
 #include "usbport_endpoint.h"
 #include "drivers/usb/usbport/pnp.c"
-#include "drivers/usb/usbport/debug.c"
 #include <hostrt.h>
 
 static USBPORT_DEVICE_EXTENSION Controller;

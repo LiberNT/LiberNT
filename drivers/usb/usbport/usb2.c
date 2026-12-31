@@ -1975,9 +1975,6 @@ USBPORT_AllocateBandwidthUSB2(IN PDEVICE_OBJECT FdoDevice,
             }
         }
 
-        USBPORT_DumpingEndpointProperties(EndpointProperties);
-        USBPORT_DumpingTtEndpoint(Endpoint->TtEndpoint);
-
         if (AllocedBusTime >= (USB2_FS_MAX_PERIODIC_ALLOCATION / 2))
         {
             DPRINT1("USBPORT_AllocateBandwidthUSB2: AllocedBusTime >= 0.5 * MAX_ALLOCATION \n");

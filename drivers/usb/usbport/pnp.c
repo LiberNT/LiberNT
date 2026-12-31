@@ -11,9 +11,6 @@
 #define NDEBUG
 #include <debug.h>
 
-#define NDEBUG_USBPORT_CORE
-#include "usbdebug.h"
-
 IO_COMPLETION_ROUTINE USBPORT_FdoStartCompletion;
 
 
@@ -782,11 +779,6 @@ USBPORT_QueryCapabilities(IN PDEVICE_OBJECT FdoDevice,
     {
         KeWaitForSingleObject(&Event, Suspended, KernelMode, FALSE, NULL);
         Status = Irp->IoStatus.Status;
-    }
-
-    if (NT_SUCCESS(Status) && Capabilities)
-    {
-        USBPORT_DumpingCapabilities(Capabilities);
     }
 
     IoFreeIrp(Irp);
@@ -2623,13 +2615,6 @@ USBPORT_GetDeviceHwIds(IN PDEVICE_OBJECT FdoDevice,
                          Prefix);
 
     Length = (sizeof(Buffer) - Remaining + 2 * sizeof(UNICODE_NULL));
-
-     /* for debug only */
-    if (FALSE)
-    {
-        DPRINT("Hardware IDs:\n");
-        USBPORT_DumpingIDs(Buffer);
-    }
 
     Id = ExAllocatePoolWithTag(PagedPool, Length, USB_PORT_TAG);
 

@@ -39,7 +39,9 @@
 /* The first parameter of BUGCODE_USB_DRIVER */
 #define USBPORT_BUGCODE_INTERNAL_ERROR 1
 #define USBPORT_BUGCODE_DOUBLE_SUBMIT  2
+#define USBPORT_BUGCODE_MINIPORT       3
 #define USBPORT_BUGCODE_IRP_PENDING    4
+#define USBPORT_BUGCODE_ASSERTION      7
 
 #define USBPORT_RECIPIENT_PORT BMREQUEST_TO_OTHER
 
@@ -177,14 +179,6 @@
             DPRINT1("%s needs PASSIVE_LEVEL, not %lu\n", Tag, (ULONG)KeGetCurrentIrql()); \
         ASSERT(KeGetCurrentIrql() <= PASSIVE_LEVEL); \
     } while (0)
-
-PVOID USBPORT_AllocPoolWithTagDbg(_In_ POOL_TYPE PoolType, _In_ SIZE_T NumberOfBytes, _In_ ULONG Tag, _In_ PCSTR File, _In_ ULONG Line);
-VOID USBPORT_FreePoolWithTagDbg(_In_ PVOID P, _In_ ULONG Tag, _In_ PCSTR File, _In_ ULONG Line);
-
-#define ExAllocatePoolWithTag(PoolType, NumberOfBytes, Tag) \
-    USBPORT_AllocPoolWithTagDbg((PoolType), (NumberOfBytes), (Tag), __FILE__, __LINE__)
-#define ExFreePoolWithTag(P, Tag) \
-    USBPORT_FreePoolWithTagDbg((P), (Tag), __FILE__, __LINE__)
 #else
 #define USBPORT_LOG_IRQL(Tag) ((void)0)
 #define USBPORT_ASSERT_PASSIVE(Tag) ((void)0)

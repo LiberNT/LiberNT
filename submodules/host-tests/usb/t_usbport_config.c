@@ -384,10 +384,10 @@ static VOID TestInvalidRequest(VOID)
     Describe(Disk, sizeof(Disk));
     PrepareUrb(DiskAndNone + 1, 1);
     HOST_CHECK(Request.Urb.UrbHeader.Length % 16 == 0);
-    Last = USBPORT_AllocPoolWithTagDbg(NonPagedPool, Request.Urb.UrbHeader.Length, USB_PORT_TAG, __FILE__, __LINE__);
+    Last = ExAllocatePoolWithTag(NonPagedPool, Request.Urb.UrbHeader.Length, USB_PORT_TAG);
     memcpy(Last, &Request, Request.Urb.UrbHeader.Length);
     HOST_CHECK(!NT_SUCCESS(USBPORT_HandleSelectConfiguration(&Fdo, NULL, Last)) && Last->UrbHeader.Status == USBD_STATUS_INVALID_CONFIGURATION_DESCRIPTOR);
-    USBPORT_FreePoolWithTagDbg(Last, USB_PORT_TAG, __FILE__, __LINE__);
+    ExFreePoolWithTag(Last, USB_PORT_TAG);
 
     /* What follows the last interface does not matter */
     Describe(Disk, sizeof(Disk));

@@ -33,8 +33,8 @@ static VOID Add(ULONG Flags)
     ULONG Number = TransferCount++;
     PUSBPORT_TRANSFER Transfer;
 
-    Transfer = USBPORT_AllocPoolWithTagDbg(NonPagedPool, sizeof(*Transfer) + sizeof(USBPORT_MINIPORT_TRANSFER_HEADER) + MINIPORT_TRANSFER_SIZE,
-                                           USB_PORT_TAG, __FILE__, __LINE__);
+    Transfer = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Transfer) + sizeof(USBPORT_MINIPORT_TRANSFER_HEADER) + MINIPORT_TRANSFER_SIZE,
+                                           USB_PORT_TAG);
     memset(Transfer, 0, sizeof(*Transfer));
     Transfer->PortTransferLength = sizeof(*Transfer);
     USBPORT_InitializeMiniportTransfer(Transfer);

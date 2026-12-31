@@ -216,3 +216,77 @@ USBPORT_InvalidateEndpoint(
 
     return 0;
 }
+
+/* For miniports that are built for debugging: like in a release build, nothing is printed and nobody stops */
+ULONG
+USBPORT_DbgPrint(
+    _In_ PVOID MiniPortExtension,
+    _In_ ULONG Level,
+    _In_ PCH Format,
+    ...)
+{
+    UNREFERENCED_PARAMETER(MiniPortExtension);
+    UNREFERENCED_PARAMETER(Level);
+    UNREFERENCED_PARAMETER(Format);
+
+    return 0;
+}
+
+ULONG
+NTAPI
+USBPORT_TestDebugBreak(
+    _In_ PVOID MiniPortExtension)
+{
+    UNREFERENCED_PARAMETER(MiniPortExtension);
+
+    return 0;
+}
+
+ULONG
+NTAPI
+USBPORT_AssertFailure(
+    _In_ PVOID MiniPortExtension,
+    _In_ PVOID FailedAssertion,
+    _In_ PVOID FileName,
+    _In_ ULONG LineNumber,
+    _In_opt_ PCHAR Message)
+{
+    UNREFERENCED_PARAMETER(MiniPortExtension);
+    UNREFERENCED_PARAMETER(FailedAssertion);
+    UNREFERENCED_PARAMETER(LineNumber);
+
+    KeBugCheckEx(BUGCODE_USB_DRIVER, USBPORT_BUGCODE_ASSERTION, 0, (ULONG_PTR)Message, (ULONG_PTR)FileName);
+}
+
+/* The hardware does something that the miniport cannot go on with */
+VOID
+NTAPI
+USBPORT_BugCheck(
+    _In_ PVOID MiniPortExtension)
+{
+    PUSBPORT_DEVICE_EXTENSION FdoExtension = (PUSBPORT_DEVICE_EXTENSION)MiniPortExtension - 1;
+    ULONG PciId = ((ULONG)FdoExtension->VendorID << 16) | FdoExtension->DeviceID;
+
+    KeBugCheckEx(BUGCODE_USB_DRIVER, USBPORT_BUGCODE_MINIPORT, PciId, 0, 0);
+}
+
+ULONG
+NTAPI
+USBPORT_LogEntry(
+    _In_ PVOID MiniPortExtension,
+    _In_ ULONG DriverTag,
+    _In_ ULONG EnumTag,
+    _In_ ULONG P1,
+    _In_ ULONG P2,
+    _In_ ULONG P3)
+{
+    UNREFERENCED_PARAMETER(MiniPortExtension);
+    UNREFERENCED_PARAMETER(DriverTag);
+    UNREFERENCED_PARAMETER(EnumTag);
+    UNREFERENCED_PARAMETER(P1);
+    UNREFERENCED_PARAMETER(P2);
+    UNREFERENCED_PARAMETER(P3);
+
+    /* TODO: keep the entries in a ring, and name the last one in a bug check */
+    return 0;
+}

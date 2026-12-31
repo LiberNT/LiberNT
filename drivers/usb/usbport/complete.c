@@ -98,9 +98,6 @@ USBPORT_CompleteTransfer(
 
     if (Irp)
     {
-        if (!NT_SUCCESS(Status))
-            USBPORT_DumpingURB(Urb);
-
         Irp->IoStatus.Status = Status;
         Irp->IoStatus.Information = 0;
 

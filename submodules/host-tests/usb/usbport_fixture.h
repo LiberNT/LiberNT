@@ -35,8 +35,6 @@
 #include <stdarg.h>
 #include <string.h>
 #include <sys/mman.h>
-#undef ExAllocatePoolWithTag
-#undef ExFreePoolWithTag
 
 #define MINIPORT_ENDPOINT_SIZE 64
 #define MINIPORT_TRANSFER_SIZE 32
@@ -232,11 +230,11 @@ static VOID CheckLockOrder(VOID)
 }
 
 /* A freed block stays unreadable, so that a late access faults. One behind the end of a small block does as well. */
-PVOID NTAPI USBPORT_AllocPoolWithTagDbg(POOL_TYPE PoolType, SIZE_T NumberOfBytes, ULONG Tag, PCSTR File, ULONG Line)
+PVOID NTAPI ExAllocatePoolWithTag(POOL_TYPE PoolType, SIZE_T NumberOfBytes, ULONG Tag)
 {
     GUARDED_BLOCK *Block;
 
-    HOST_CHECK(Tag == USB_PORT_TAG);
+    HOST_CHECK(Tag == USB_PORT_TAG || Tag == 'kroW'); /* a work item of the runtime */
     if (HostPoolFailAfter >= 0 && HostPoolFailAfter-- == 0)
         return NULL;
     pthread_mutex_lock(&Bookkeeping);
@@ -256,7 +254,7 @@ PVOID NTAPI USBPORT_AllocPoolWithTagDbg(POOL_TYPE PoolType, SIZE_T NumberOfBytes
     return Block->Base;
 }
 
-VOID NTAPI USBPORT_FreePoolWithTagDbg(PVOID P, ULONG Tag, PCSTR File, ULONG Line)
+VOID NTAPI ExFreePoolWithTag(PVOID P, ULONG Tag)
 {
     ULONG i;
 
@@ -271,7 +269,7 @@ VOID NTAPI USBPORT_FreePoolWithTagDbg(PVOID P, ULONG Tag, PCSTR File, ULONG Line
 
 VOID NTAPI ExFreePool(PVOID P)
 {
-    USBPORT_FreePoolWithTagDbg(P, USB_PORT_TAG, __FILE__, __LINE__);
+    ExFreePoolWithTag(P, USB_PORT_TAG);
 }
 
 static PVOID NTAPI AllocateBuffer(PDMA_ADAPTER DmaAdapter, ULONG Length, PPHYSICAL_ADDRESS LogicalAddress, BOOLEAN Cached)

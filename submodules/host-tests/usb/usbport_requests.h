@@ -9,12 +9,8 @@
 
 #include "usbport_devices.h"
 #include <pseh/pseh2.h>
-#define ExAllocatePoolWithTag(Type, Size, Tag) USBPORT_AllocPoolWithTagDbg(Type, Size, Tag, __FILE__, __LINE__)
-#define ExFreePoolWithTag(P, Tag) USBPORT_FreePoolWithTagDbg(P, Tag, __FILE__, __LINE__)
 #include "drivers/usb/usbport/piperequest.c"
 #include "drivers/usb/usbport/urb.c"
-#undef ExAllocatePoolWithTag
-#undef ExFreePoolWithTag
 
 #define URB_ROOM   0x100
 #define FILL       0x5A
@@ -144,7 +140,7 @@ static VOID End(VOID)
     for (i = 0; i < RTL_NUMBER_OF(Clients); i++)
     {
         if (Clients[i].Urb)
-            USBPORT_FreePoolWithTagDbg(Clients[i].Urb, USB_PORT_TAG, __FILE__, __LINE__);
+            ExFreePoolWithTag(Clients[i].Urb, USB_PORT_TAG);
         Clients[i].Urb = NULL;
     }
     Extension->TimerFlags &= ~USBPORT_TMFLAG_RH_SUSPENDED;
@@ -202,8 +198,8 @@ static PURB Make(CLIENT *Client, USHORT Function, USHORT Length, SIZE_T Room)
     PURB Urb;
 
     if (Client->Urb)
-        USBPORT_FreePoolWithTagDbg(Client->Urb, USB_PORT_TAG, __FILE__, __LINE__);
-    Urb = USBPORT_AllocPoolWithTagDbg(NonPagedPool, Room ? Room : Length, USB_PORT_TAG, __FILE__, __LINE__);
+        ExFreePoolWithTag(Client->Urb, USB_PORT_TAG);
+    Urb = ExAllocatePoolWithTag(NonPagedPool, Room ? Room : Length, USB_PORT_TAG);
     memset(Urb, 0, Room ? Room : Length);
     Urb->UrbHeader.Function = Function;
     Urb->UrbHeader.Length = Length;
