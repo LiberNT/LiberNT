@@ -92,6 +92,7 @@ typedef struct _PROPSHEETPAGEW {
     UINT *pcRefParent;
 } PROPSHEETPAGEW, *LPPROPSHEETPAGE;
 #define GWLP_USERDATA (-21)
+#define DWLP_USER 0x0
 
 static inline LONG_PTR GetWindowLongPtrW(HWND hwnd, int index);
 static inline LONG_PTR SetWindowLongPtrW(HWND hwnd, int index, LONG_PTR value);

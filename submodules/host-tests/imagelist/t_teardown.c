@@ -50,6 +50,14 @@ void TV2_AddDependantsToTree(PDEPENDDATA data, HTREEITEM item, LPWSTR service) {
 INT_PTR CALLBACK DependenciesPageProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam);
 INT_PTR CALLBACK DependenciesPageProc_ref(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam);
 
+/* the extracted inetcpl teardowns: verbatim slices compiled per revision */
+INT_PTR inetcpl_ondestroy_current(HWND hsec, HWND hlv, HIMAGELIST himl);
+INT_PTR inetcpl_ondestroy_reference(HWND hsec, HWND hlv, HIMAGELIST himl);
+void LvTestComReset(void);
+extern unsigned GuiComZoneDestroyEnumCalls;
+extern unsigned GuiComZoneReleaseCalls;
+extern unsigned GuiComSecReleaseCalls;
+
 /* ================= oracle ================= */
 
 /* every control that ever attached the list must detach (or be destroyed)
@@ -167,10 +175,76 @@ Test_ServmanBothTrees(void)
     return pass;
 }
 
+/* ---- list views: control owns the attached list, destruction exactly once ---- */
+
+typedef INT_PTR (*OnDestroyFn)(HWND, HWND, HIMAGELIST);
+
+static int
+Test_InetcplListviewImpl(OnDestroyFn ondestroy, const char *label)
+{
+    /* fixture: the zones list view without LVS_SHAREIMAGELISTS, the zone
+       image list attached — the state initdialog leaves behind */
+    ModelReset();
+    LvTestComReset();
+    HWND hsec = (HWND)(uintptr_t)0xD200;
+    HWND hlv = gui_create_control(GuiCtlList, 0);
+    HIMAGELIST himl = ImageList_Create(16, 16, 0, 1, 1);
+    SendMessageW(hlv, LVM_SETIMAGELIST, LVSIL_NORMAL, (LPARAM)(uintptr_t)himl);
+    GuiLogLen = 0;
+
+    /* the real dialog teardown order: the child controls are destroyed
+       before the dialog receives WM_NCDESTROY. The non-share-styled list
+       view therefore destroys its attached image list first, and the
+       production WM_NCDESTROY teardown runs after that. */
+    GuiSite = "control-death";
+    DestroyWindow(hlv);
+    GuiSite = "ncdestroy-teardown";
+    ondestroy(hsec, hlv, himl);
+
+    /* oracle: destruction exactly once across the whole lifecycle */
+    GUI_IMAGELIST *l = gui_list(himl);
+    int count = l ? l->destroyCount : -1;
+    int pass = (count == 1);
+    if (pass)
+        printf("%s: PASS destruction exactly once across the lifecycle\n", label);
+    else
+        printf("%s: FAIL image list destroyed %d times across the lifecycle, want exactly 1\n",
+               label, count);
+
+    /* the COM cleanup proves the extracted teardown really ran end to end */
+    if (GuiComZoneDestroyEnumCalls != 1 || GuiComZoneReleaseCalls != 1 || GuiComSecReleaseCalls != 1) {
+        printf("%s: FAIL COM cleanup calls enum-destroy=%u zone-release=%u sec-release=%u, want 1/1/1\n",
+               label, GuiComZoneDestroyEnumCalls, GuiComZoneReleaseCalls, GuiComSecReleaseCalls);
+        pass = 0;
+    }
+    return pass;
+}
+
+static int
+Test_InetcplListview(void)
+{
+    int pass = 1;
+
+    /* the fixed file: no manual destroy, the control alone destroys once */
+    pass &= Test_InetcplListviewImpl(inetcpl_ondestroy_current, "inetcpl-security");
+
+    /* the pre-fix reference: the manual destroy in WM_NCDESTROY runs after
+       the control already destroyed the list — the oracle must fail with a
+       destruction count of two, proving it discriminates the double free */
+    if (Test_InetcplListviewImpl(inetcpl_ondestroy_reference, "inetcpl-reference-expect-fail")) {
+        printf("inetcpl-reference: FAIL the pre-fix teardown passed the oracle, the check is blind\n");
+        pass = 0;
+    } else {
+        printf("inetcpl-reference: PASS the pre-fix teardown double-destroys, as expected\n");
+    }
+    return pass;
+}
+
 int main(void)
 {
     int pass = 1;
     pass &= Test_ServmanBothTrees();
+    pass &= Test_InetcplListview();
     printf("imagelist-teardown: %s\n", pass ? "all driven teardown orderings hold" : "FAILURES");
     return pass ? 0 : 1;
 }
