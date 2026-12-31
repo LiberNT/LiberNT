@@ -3166,6 +3166,8 @@ DxgkpHotPlugRebuildWorker(
     BOOLEAN AwaitsEnumeration;
     BOOLEAN ChildrenRead = FALSE;
     BOOLEAN PassReadChildren;
+    BOOLEAN MonitorsReleased;
+    BOOLEAN Finished;
     KIRQL OldIrql;
     NTSTATUS Status;
 
@@ -3241,14 +3243,14 @@ DxgkpHotPlugRebuildWorker(
             DXGKRNL_ERR("DxgkpHotPlugRebuildWorker: adapter %p generation %I64d rebuild retired after %lu retries with 0x%08lX\n", Adapter, ObservedGeneration, RetryCount, Status);
         ASSERT(Adapter->HotPlugRebuiltGeneration < ObservedGeneration);
         Adapter->HotPlugRebuiltGeneration = ObservedGeneration;
-        if (InterlockedCompareExchange(&Adapter->ConnectorChangePending, 0, 0) != 0 ||
-            !DxgkHotPlugWorkCoreCompleteLocked(&Adapter->HotPlugGeneration, &Adapter->HotPlugWorkActive, ObservedGeneration, TRUE))
-        {
-            KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
-            continue;
-        }
+        MonitorsReleased = DxgkPnpReleaseRebuiltMonitorsLocked(Adapter);
+        Finished = InterlockedCompareExchange(&Adapter->ConnectorChangePending, 0, 0) == 0 &&
+                   DxgkHotPlugWorkCoreCompleteLocked(&Adapter->HotPlugGeneration, &Adapter->HotPlugWorkActive, ObservedGeneration, TRUE);
         KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
-        break;
+        if (MonitorsReleased)
+            IoInvalidateDeviceRelations(Adapter->PhysicalDeviceObject, BusRelations);
+        if (Finished)
+            break;
     }
     if (ChildrenRead)
         DxgkpSharedPowerEnableInterface(Adapter);

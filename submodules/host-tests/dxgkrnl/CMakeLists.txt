@@ -18,6 +18,7 @@ host_c_test(NAME dxgkrnl.many_source_modes SOURCE t_many_source_modes.c COMPONEN
 host_c_test(NAME dxgkrnl.off_desktop_mode SOURCE t_off_desktop_mode.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.child_status SOURCE t_child_status.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.children_at_start SOURCE t_children_at_start.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.monitor_after_rebuild SOURCE t_monitor_after_rebuild.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.replugged_monitor_power SOURCE t_replugged_monitor_power.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.source_display_surfaces SOURCE t_source_display_surfaces.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.display_arrival SOURCE t_display_arrival.c COMPONENT dxgkrnl)

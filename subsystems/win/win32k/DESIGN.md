@@ -391,7 +391,9 @@ share: the USER handle table, object references and the thread lock chain.
   the mode-change lock; anything that keeps a display longer holds a reference.
 - The graphics kernel reports monitors with its own locks held, so the callout
   only sets signals and the raw input thread of the session does the work
-  (`W32kProcessDisplayChanges`). An unplugged display waits a moment before it
+  (`W32kProcessDisplayChanges`). A monitor's device appears only after the
+  graphics kernel has rebuilt the displays for it, so a program that hears of a
+  monitor finds its modes. An unplugged display waits a moment before it
   leaves, because a monitor that changes its size goes away and comes back.
   The desktop never loses its last display.
 - The layout of a set of connected displays is remembered when a monitor of it
