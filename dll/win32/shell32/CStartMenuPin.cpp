@@ -11,6 +11,7 @@
 #include <taskbarpinlock.h>
 #include <taskbarpinnotify.h>
 #include <taskbarpinicon.h>
+#include <libernt/netfolder.h>
 
 enum
 {
@@ -38,9 +39,12 @@ NormalizePinPath(PCWSTR pszPath, CStringW &Path)
     else
         Path = pszExpanded;
 
-    cch = GetLongPathNameW(Path, szLong, _countof(szLong));
-    if (cch && cch < _countof(szLong))
-        Path = szLong;
+    if (!LntIsSlowPath(Path))
+    {
+        cch = GetLongPathNameW(Path, szLong, _countof(szLong));
+        if (cch && cch < _countof(szLong))
+            Path = szLong;
+    }
 
     PathRemoveBackslashW(Path.GetBuffer());
     Path.ReleaseBuffer();
@@ -60,6 +64,9 @@ ResolvePinTarget(PCWSTR pszPath, CStringW &Target)
         Target = Source;
         return TRUE;
     }
+    /* TODO: a shortcut on a share is not offered for the taskbar, because its server may not answer */
+    if (LntIsSlowPath(Source))
+        return FALSE;
 
     CComPtr<IShellLinkW> Link;
     HRESULT hr = Link.CoCreateInstance(CLSID_ShellLink, IID_IShellLinkW, NULL, CLSCTX_INPROC_SERVER);
@@ -81,16 +88,19 @@ IsTaskbarPinnable(PCWSTR pszSource, CStringW *pTarget)
 {
     CStringW Target;
 
-    if (!pszSource || PathIsDirectoryW(pszSource) ||
+    if (!pszSource || (!LntIsSlowPath(pszSource) && PathIsDirectoryW(pszSource)) ||
         !ResolvePinTarget(pszSource, Target) ||
         lstrcmpiW(PathFindExtensionW(Target), L".exe") != 0)
     {
         return FALSE;
     }
 
-    DWORD Attributes = GetFileAttributesW(Target);
-    if (Attributes == INVALID_FILE_ATTRIBUTES || (Attributes & FILE_ATTRIBUTE_DIRECTORY))
-        return FALSE;
+    if (!LntIsSlowPath(Target))
+    {
+        DWORD Attributes = GetFileAttributesW(Target);
+        if (Attributes == INVALID_FILE_ATTRIBUTES || (Attributes & FILE_ATTRIBUTE_DIRECTORY))
+            return FALSE;
+    }
 
     WCHAR szKey[MAX_PATH];
     StringCchPrintfW(szKey, _countof(szKey), L"Applications\\%s", PathFindFileNameW(Target));

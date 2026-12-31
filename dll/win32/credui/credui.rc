@@ -20,9 +20,6 @@
 
 #include "credui_resources.h"
 
-/* @makedep: banner.bmp */
-IDB_BANNER BITMAP "res/banner.bmp"
-
 #include <libernt/manifest_hosted.rc>
 
 #ifdef __LIBERNT__
@@ -31,6 +28,10 @@ IDB_BANNER BITMAP "res/banner.bmp"
 
 /* UTF-8 */
 #pragma code_page(65001)
+
+#ifdef __LIBERNT__
+#include "logon.rc"
+#endif
 
 #ifdef LANGUAGE_DA_DK
     #include "lang/credui_Da.rc"

@@ -852,9 +852,29 @@ typedef struct _FILE_REMOTE_PROTOCOL_INFO {
     struct {
         ULONG Reserved[8];
     } GenericReserved;
+#if (_WIN32_WINNT < _WIN32_WINNT_WIN8)
     struct {
         ULONG Reserved[16];
     } ProtocolSpecificReserved;
+#endif
+#if (_WIN32_WINNT >= _WIN32_WINNT_WIN8)
+    union {
+        struct {
+            struct {
+                ULONG Capabilities;
+            } Server;
+            struct {
+                ULONG Capabilities;
+#if (NTDDI_VERSION >= NTDDI_WIN10_NI)
+                ULONG ShareFlags;
+#else
+                ULONG CachingFlags;
+#endif
+            } Share;
+        } Smb2;
+        ULONG Reserved[16];
+    } ProtocolSpecific;
+#endif
 } FILE_REMOTE_PROTOCOL_INFO, *PFILE_REMOTE_PROTOCOL_INFO;
 
 typedef struct _FILE_STREAM_INFO {
@@ -4236,6 +4256,12 @@ WCHAR * CDECL wine_get_dos_file_name(LPCSTR str);
 #endif
 #ifndef RPI_FLAG_SMB2_SHARECAP_TIMEWARP
 #define RPI_FLAG_SMB2_SHARECAP_TIMEWARP 0x00000002
+#endif
+#ifndef RPI_SMB2_SHAREFLAG_ENCRYPT_DATA
+#define RPI_SMB2_SHAREFLAG_ENCRYPT_DATA 0x00000001
+#endif
+#ifndef RPI_SMB2_SHAREFLAG_COMPRESS_DATA
+#define RPI_SMB2_SHAREFLAG_COMPRESS_DATA 0x00000002
 #endif
 #ifndef RPI_SMB2_FLAG_SERVERCAP_DFS
 #define RPI_SMB2_FLAG_SERVERCAP_DFS 0x00000001

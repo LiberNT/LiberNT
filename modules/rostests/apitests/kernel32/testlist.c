@@ -312,6 +312,7 @@ extern void func_OpenFileModes(void);
 extern void func_LoaderLock(void);
 extern void func_PagingFileOpen(void);
 extern void func_PrivMoveFileIdentityW(void);
+extern void func_ProfileWait(void);
 extern void func_RenameAsyncHandle(void);
 extern void func_RenameDirectoryOldPath(void);
 extern void func_RenameReplaceRestore(void);
@@ -331,6 +332,7 @@ extern void func_SecureMemoryCache(void);
 extern void func_SetThreadIdealProcessor(void);
 extern void func_SetThreadStackGuarantee(void);
 extern void func_SetUnhandledExceptionFilter(void);
+extern void func_SilentServers(void);
 extern void func_StackProbeExports(void);
 extern void func_SetWaitableTimerEx(void);
 extern void func_WaitableTimerHighResolution(void);
@@ -389,6 +391,27 @@ extern void func_TimerResolutionSleep(void);
 extern void func_ThreadContextInCallback(void);
 extern void func_UEFIBootOption(void);
 extern void func_UEFIFirmware(void);
+extern void func_UncCopyFileW(void);
+extern void func_UncCreateFileW(void);
+extern void func_UncDeleteFileW(void);
+extern void func_UncDfs(void);
+extern void func_UncFindFirstFileW(void);
+extern void func_UncGetFileAttributesW(void);
+extern void func_UncGetFileInformationByHandle(void);
+extern void func_UncLargeRequest(void);
+extern void func_UncLinks(void);
+extern void func_UncLockFileEx(void);
+extern void func_UncMoveFileExW(void);
+extern void func_UncNamedPipe(void);
+extern void func_UncReadDirectoryChangesW(void);
+extern void func_UncOtherClient(void);
+extern void func_UncReadFile(void);
+extern void func_UncPreviousVersions(void);
+extern void func_UncRelative(void);
+extern void func_UncServerCopy(void);
+extern void func_UncSetFilePointerEx(void);
+extern void func_UncTwoHandles(void);
+extern void func_UncWriteFile(void);
 extern void func_VolumeMountPoints(void);
 extern void func_WaitFileHandle(void);
 extern void func_WaitForMultipleObjects(void);
@@ -754,6 +777,7 @@ const struct test winetest_testlist[] =
     { "SetThreadIdealProcessor",     func_SetThreadIdealProcessor },
     { "SetThreadStackGuarantee",     func_SetThreadStackGuarantee },
     { "SetUnhandledExceptionFilter", func_SetUnhandledExceptionFilter },
+    { "SilentServers",               func_SilentServers },
     { "StackProbeExports",           func_StackProbeExports },
     { "SetWaitableTimerEx",          func_SetWaitableTimerEx },
     { "WaitableTimerHighResolution", func_WaitableTimerHighResolution },
@@ -805,6 +829,7 @@ const struct test winetest_testlist[] =
     { "CalendarInfoOutput",           func_CalendarInfoOutput },
     { "LocalFileTimeConversion",      func_LocalFileTimeConversion },
     { "ProcessPowerThrottling",      func_ProcessPowerThrottling },
+    { "ProfileWait",                 func_ProfileWait },
     { "TransactedFileApis",          func_TransactedFileApis },
     { "ProcessorEfficiency",         func_ProcessorEfficiency },
     { "TunnelCache",                 func_TunnelCache },
@@ -813,6 +838,27 @@ const struct test winetest_testlist[] =
     { "ThreadContextInCallback",     func_ThreadContextInCallback },
     { "UEFIBootOption",              func_UEFIBootOption },
     { "UEFIFirmware",                func_UEFIFirmware },
+    { "UncCopyFileW", func_UncCopyFileW },
+    { "UncCreateFileW", func_UncCreateFileW },
+    { "UncDeleteFileW", func_UncDeleteFileW },
+    { "UncDfs", func_UncDfs },
+    { "UncFindFirstFileW", func_UncFindFirstFileW },
+    { "UncGetFileAttributesW", func_UncGetFileAttributesW },
+    { "UncGetFileInformationByHandle", func_UncGetFileInformationByHandle },
+    { "UncLargeRequest", func_UncLargeRequest },
+    { "UncLinks", func_UncLinks },
+    { "UncLockFileEx", func_UncLockFileEx },
+    { "UncMoveFileExW", func_UncMoveFileExW },
+    { "UncNamedPipe", func_UncNamedPipe },
+    { "UncReadDirectoryChangesW", func_UncReadDirectoryChangesW },
+    { "UncOtherClient", func_UncOtherClient },
+    { "UncReadFile", func_UncReadFile },
+    { "UncPreviousVersions", func_UncPreviousVersions },
+    { "UncRelative", func_UncRelative },
+    { "UncServerCopy", func_UncServerCopy },
+    { "UncSetFilePointerEx", func_UncSetFilePointerEx },
+    { "UncTwoHandles", func_UncTwoHandles },
+    { "UncWriteFile", func_UncWriteFile },
     { "VolumeMountPoints",           func_VolumeMountPoints },
     { "WaitFileHandle",              func_WaitFileHandle },
     { "WaitForMultipleObjects",      func_WaitForMultipleObjects },

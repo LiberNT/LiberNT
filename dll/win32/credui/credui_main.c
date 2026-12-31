@@ -30,17 +30,22 @@
 #include "commctrl.h"
 
 #include "credui_resources.h"
+#ifdef __LIBERNT__
+#include "logondlg.h"
+#endif
 
 #include "wine/debug.h"
 #include "wine/list.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(credui);
 
+#ifndef __LIBERNT__
 #define TOOLID_INCORRECTPASSWORD    1
 #define TOOLID_CAPSLOCKON           2
 
 #define ID_CAPSLOCKPOP              1
 
+#endif
 struct pending_credentials
 {
     struct list entry;
@@ -50,7 +55,11 @@ struct pending_credentials
     BOOL generic;
 };
 
+#ifdef __LIBERNT__
+HINSTANCE hinstCredUI;
+#else
 static HINSTANCE hinstCredUI;
+#endif
 
 static struct list pending_credentials_list = LIST_INIT(pending_credentials_list);
 
@@ -125,6 +134,7 @@ static DWORD save_credentials(PCWSTR pszTargetName, PCWSTR pszUsername,
     }
 }
 
+#ifndef __LIBERNT__
 struct cred_dialog_params
 {
     PCWSTR pszTargetName;
@@ -554,6 +564,7 @@ static INT_PTR CALLBACK CredDialogProc(HWND hwndDlg, UINT uMsg, WPARAM wParam,
     }
 }
 
+#endif
 static BOOL find_existing_credential(const WCHAR *target, WCHAR *username, ULONG len_username,
                                      WCHAR *password, ULONG len_password)
 {
@@ -664,6 +675,125 @@ HINSTANCE credui_instance(void)
 /******************************************************************************
  *           CredUIPromptForCredentialsW [CREDUI.@]
  */
+#ifdef __LIBERNT__
+DWORD WINAPI CredUIPromptForCredentialsW(PCREDUI_INFOW pUIInfo,
+                                         PCWSTR pszTargetName,
+                                         PCtxtHandle Reserved,
+                                         DWORD dwAuthError,
+                                         PWSTR pszUsername,
+                                         ULONG ulUsernameMaxChars,
+                                         PWSTR pszPassword,
+                                         ULONG ulPasswordMaxChars, PBOOL pfSave,
+                                         DWORD dwFlags)
+{
+    LOGON_PROMPT *prompt;
+    DWORD result;
+    BOOL save;
+
+    TRACE("(%p, %s, %p, %ld, %s, %ld, %p, %ld, %p, 0x%08lx)\n", pUIInfo,
+          debugstr_w(pszTargetName), Reserved, dwAuthError, debugstr_w(pszUsername),
+          ulUsernameMaxChars, pszPassword, ulPasswordMaxChars, pfSave, dwFlags);
+
+    if ((dwFlags & (CREDUI_FLAGS_ALWAYS_SHOW_UI|CREDUI_FLAGS_GENERIC_CREDENTIALS)) == CREDUI_FLAGS_ALWAYS_SHOW_UI)
+        return ERROR_INVALID_FLAGS;
+
+    if (!pszTargetName)
+        return ERROR_INVALID_PARAMETER;
+
+    if ((dwFlags & CREDUI_FLAGS_SHOW_SAVE_CHECK_BOX) && !pfSave)
+        return ERROR_INVALID_PARAMETER;
+
+    if (!(dwFlags & CREDUI_FLAGS_ALWAYS_SHOW_UI) &&
+        !(dwFlags & CREDUI_FLAGS_INCORRECT_PASSWORD) &&
+        find_existing_credential(pszTargetName, pszUsername, ulUsernameMaxChars, pszPassword, ulPasswordMaxChars))
+        return ERROR_SUCCESS;
+
+    if (!(prompt = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*prompt))))
+        return ERROR_NOT_ENOUGH_MEMORY;
+    prompt->Target = pszTargetName;
+    if (pUIInfo)
+    {
+        prompt->Owner = pUIInfo->hwndParent;
+        prompt->Heading = pUIInfo->pszCaptionText;
+        prompt->Message = pUIInfo->pszMessageText;
+    }
+    prompt->Error = dwAuthError;
+    if (!prompt->Error && (dwFlags & CREDUI_FLAGS_INCORRECT_PASSWORD))
+        prompt->Error = ERROR_LOGON_FAILURE;
+    prompt->KeepUser = (dwFlags & CREDUI_FLAGS_KEEP_USERNAME) != 0;
+    prompt->ShowSave = !(dwFlags & CREDUI_FLAGS_PERSIST) &&
+                       (!(dwFlags & CREDUI_FLAGS_DO_NOT_PERSIST) || (dwFlags & CREDUI_FLAGS_SHOW_SAVE_CHECK_BOX));
+    prompt->Save = pfSave ? *pfSave : FALSE;
+    lstrcpynW(prompt->User, pszUsername, min(ulUsernameMaxChars, ARRAY_SIZE(prompt->User)));
+    lstrcpynW(prompt->Password, pszPassword, min(ulPasswordMaxChars, ARRAY_SIZE(prompt->Password)));
+
+    result = ShowLogonPrompt(prompt);
+    if (result == ERROR_SUCCESS)
+    {
+        if (!(dwFlags & CREDUI_FLAGS_GENERIC_CREDENTIALS) && !wcschr(prompt->User, '\\') && !wcschr(prompt->User, '@'))
+            _snwprintf(pszUsername, ulUsernameMaxChars, L"%s\\%s", pszTargetName, prompt->User);
+        else
+            lstrcpynW(pszUsername, prompt->User, ulUsernameMaxChars);
+        if (ulUsernameMaxChars)
+            pszUsername[ulUsernameMaxChars - 1] = 0;
+        lstrcpynW(pszPassword, prompt->Password, ulPasswordMaxChars);
+        if (pfSave && prompt->ShowSave)
+            *pfSave = prompt->Save;
+    }
+    save = prompt->Save || (dwFlags & CREDUI_FLAGS_PERSIST);
+    SecureZeroMemory(prompt, sizeof(*prompt));
+    HeapFree(GetProcessHeap(), 0, prompt);
+    if (result != ERROR_SUCCESS)
+        return result;
+
+    if (save)
+    {
+        if (dwFlags & CREDUI_FLAGS_EXPECT_CONFIRMATION)
+        {
+            BOOL found = FALSE;
+            struct pending_credentials *entry;
+            int len;
+
+            EnterCriticalSection(&csPendingCredentials);
+
+            /* find existing pending credentials for the same target and overwrite */
+            /* FIXME: is this correct? */
+            LIST_FOR_EACH_ENTRY(entry, &pending_credentials_list, struct pending_credentials, entry)
+                if (!lstrcmpW(pszTargetName, entry->pszTargetName))
+                {
+                    found = TRUE;
+                    HeapFree(GetProcessHeap(), 0, entry->pszUsername);
+                    SecureZeroMemory(entry->pszPassword, lstrlenW(entry->pszPassword) * sizeof(WCHAR));
+                    HeapFree(GetProcessHeap(), 0, entry->pszPassword);
+                }
+
+            if (!found)
+            {
+                entry = HeapAlloc(GetProcessHeap(), 0, sizeof(*entry));
+                len = lstrlenW(pszTargetName);
+                entry->pszTargetName = HeapAlloc(GetProcessHeap(), 0, (len + 1)*sizeof(WCHAR));
+                memcpy(entry->pszTargetName, pszTargetName, (len + 1)*sizeof(WCHAR));
+                list_add_tail(&pending_credentials_list, &entry->entry);
+            }
+
+            len = lstrlenW(pszUsername);
+            entry->pszUsername = HeapAlloc(GetProcessHeap(), 0, (len + 1)*sizeof(WCHAR));
+            memcpy(entry->pszUsername, pszUsername, (len + 1)*sizeof(WCHAR));
+            len = lstrlenW(pszPassword);
+            entry->pszPassword = HeapAlloc(GetProcessHeap(), 0, (len + 1)*sizeof(WCHAR));
+            memcpy(entry->pszPassword, pszPassword, (len + 1)*sizeof(WCHAR));
+            entry->generic = (dwFlags & CREDUI_FLAGS_GENERIC_CREDENTIALS) != 0;
+
+            LeaveCriticalSection(&csPendingCredentials);
+        }
+        else if (!(dwFlags & CREDUI_FLAGS_DO_NOT_PERSIST))
+            result = save_credentials(pszTargetName, pszUsername, pszPassword,
+                                      (dwFlags & CREDUI_FLAGS_GENERIC_CREDENTIALS) != 0);
+    }
+
+    return result;
+}
+#else
 DWORD WINAPI CredUIPromptForCredentialsW(PCREDUI_INFOW pUIInfo,
                                          PCWSTR pszTargetName,
                                          PCtxtHandle Reserved,
@@ -780,6 +910,7 @@ DWORD WINAPI CredUIPromptForCredentialsW(PCREDUI_INFOW pUIInfo,
 
     return result;
 }
+#endif
 
 /******************************************************************************
  *           CredUIConfirmCredentialsW [CREDUI.@]
@@ -1061,6 +1192,7 @@ ULONG SEC_ENTRY SspiPromptForCredentialsW( PCWSTR target, void *info,
     return ret;
 }
 
+#ifndef __LIBERNT__
 /******************************************************************************
  * CredUIPromptForWindowsCredentialsW [CREDUI.@]
  */
@@ -1094,3 +1226,5 @@ BOOL  WINAPI CredUnPackAuthenticationBufferW( DWORD flags, void *buf, DWORD size
            domain, len_domain, password, len_password );
     return ERROR_CALL_NOT_IMPLEMENTED;
 }
+
+#endif

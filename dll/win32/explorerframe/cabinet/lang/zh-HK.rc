@@ -68,4 +68,10 @@ BEGIN
     IDS_CAB_PINNED "已釘選"
     IDS_CAB_LOCATION "位置"
     IDS_CAB_NEW_FOLDER "新增資料夾"
+    IDS_CAB_MAP_DRIVE "連線網路磁碟機"
+    IDS_CAB_DISCONNECT_DRIVE "中斷網路磁碟機連線"
+    IDS_CAB_CONNECTING "正在連線到 %s..."
+    IDS_CAB_CANNOT_OPEN "無法開啟 %s"
+    IDS_CAB_STOPPED "已停止開啟 %s"
+    IDS_CAB_TRY_AGAIN "再試一次"
 END

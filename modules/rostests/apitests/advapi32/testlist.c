@@ -47,6 +47,7 @@ extern void func_LocalSystemPrivileges(void);
 extern void func_LockServiceDatabase(void);
 extern void func_TokenDefaultDacl(void);
 extern void func_LookupAccountName(void);
+extern void func_LookupAccountRemote(void);
 extern void func_ServiceAccountName(void);
 extern void func_LookupAccountSid(void);
 extern void func_MachineGuid(void);
@@ -129,6 +130,7 @@ extern void func_TokenBnoIsolation(void);
 extern void func_TokenLinkedToken(void);
 extern void func_TraceEvents(void);
 extern void func_TraceGuids(void);
+extern void func_UncFileSecurity(void);
 extern void func_UserHiveAccess(void);
 
 extern void func_AuditPolicy(void);
@@ -139,6 +141,7 @@ extern void func_ServiceDynamic(void);
 extern void func_ServiceWait(void);
 extern void func_TraceEnable(void);
 extern void func_TraceQueryInformation(void);
+extern void func_CredEnumerate(void);
 extern void func_CredProtect(void);
 extern void func_SddlNullAcl(void);
 extern void func_SetSecurityInfoKey(void);
@@ -190,6 +193,7 @@ const struct test winetest_testlist[] =
     { "LocalSystemPrivileges", func_LocalSystemPrivileges },
     { "LockServiceDatabase" , func_LockServiceDatabase },
     { "LookupAccountName", func_LookupAccountName },
+    { "LookupAccountRemote", func_LookupAccountRemote },
     { "ServiceAccountName", func_ServiceAccountName },
     { "LookupAccountSid", func_LookupAccountSid },
     { "MachineGuid", func_MachineGuid },
@@ -272,6 +276,7 @@ const struct test winetest_testlist[] =
     { "TokenLinkedToken", func_TokenLinkedToken },
     { "TraceEvents", func_TraceEvents },
     { "TraceGuids", func_TraceGuids },
+    { "UncFileSecurity", func_UncFileSecurity },
     { "UserHiveAccess", func_UserHiveAccess },
     { "AuditPolicy", func_AuditPolicy },
     { "DefaultEnvironment", func_DefaultEnvironment },
@@ -281,6 +286,7 @@ const struct test winetest_testlist[] =
     { "ServiceWait", func_ServiceWait },
     { "TraceEnable", func_TraceEnable },
     { "TraceQueryInformation", func_TraceQueryInformation },
+    { "CredEnumerate", func_CredEnumerate },
     { "CredProtect", func_CredProtect },
     { "SddlNullAcl", func_SddlNullAcl },
     { "SetSecurityInfoKey", func_SetSecurityInfoKey },

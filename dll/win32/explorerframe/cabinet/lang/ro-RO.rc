@@ -68,4 +68,10 @@ BEGIN
     IDS_CAB_PINNED "Fixate"
     IDS_CAB_LOCATION "Locație"
     IDS_CAB_NEW_FOLDER "Folder nou"
+    IDS_CAB_MAP_DRIVE "Mapare unitate de rețea"
+    IDS_CAB_DISCONNECT_DRIVE "Deconectare unitate de rețea"
+    IDS_CAB_CONNECTING "Se conectează la %s..."
+    IDS_CAB_CANNOT_OPEN "Nu se poate deschide %s"
+    IDS_CAB_STOPPED "Deschiderea %s a fost oprită"
+    IDS_CAB_TRY_AGAIN "Reîncercați"
 END

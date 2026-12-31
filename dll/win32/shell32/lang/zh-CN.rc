@@ -743,6 +743,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "设备和驱动器"
     IDS_COMPUTER_SYSTEM_LOCATIONS "系统位置"
     IDS_COMPUTER_FREE_SPACE "%s 可用，共 %s"
+    IDS_NETWORK_ONLINE "联机"
+    IDS_NETWORK_NOT_REACHABLE "无法访问"
     IDS_COMPUTER_FOLDERS "文件夹"
 
     /* special folders */
@@ -952,6 +954,10 @@ BEGIN
     IDS_OPEN_VERB "打开(&O)"
     IDS_OPEN_NEW_WINDOW_VERB "在新窗口中打开(&E)"
     IDS_FOLDER_EMPTY "此文件夹为空。"
+    IDS_NETWORK_ERROR "网络错误"
+    IDS_NETWORK_CANNOT_ACCESS "无法访问 %s"
+    IDS_NETWORK_CHECK_NAME "请检查名称的拼写。如果拼写正确，则网络可能有问题。"
+    IDS_NETWORK_ERROR_CODE "错误代码: 0x%08X"
     IDS_EXPLORE_VERB "资源管理器(&X)"
     IDS_RUNAS_VERB "运行方式..."
     IDS_EDIT_VERB "编辑"

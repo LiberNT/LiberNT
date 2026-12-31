@@ -145,6 +145,8 @@ NTSTATUS
 UserProcessCreate(PEPROCESS Process)
 {
     PPROCESSINFO ppiCurrent = PsGetProcessWin32Process(Process);
+    NTSTATUS Status;
+
     ASSERT(ppiCurrent);
 
     InitializeListHead(&ppiCurrent->DriverObjListHead);
@@ -179,6 +181,11 @@ UserProcessCreate(PEPROCESS Process)
     ppiCurrent->peProcess = Process;
     ppiCurrent->W32Pid = HandleToUlong(PsGetProcessId(Process));
     InitializeListHead(&ppiCurrent->MsgFilterList);
+
+    /* A process without a session starts all the same, and gets no message that is for one session only */
+    Status = GetProcessLuid(NULL, Process, &ppiCurrent->luidSession);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("No logon session for process 0x%lx, status 0x%08lx\n", ppiCurrent->W32Pid, Status);
 
     /* Setup process flags */
     ppiCurrent->W32PF_flags |= W32PF_PROCESSCONNECTED;

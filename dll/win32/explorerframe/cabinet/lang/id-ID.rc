@@ -68,4 +68,10 @@ BEGIN
     IDS_CAB_PINNED "Disematkan"
     IDS_CAB_LOCATION "Lokasi"
     IDS_CAB_NEW_FOLDER "Folder baru"
+    IDS_CAB_MAP_DRIVE "Petakan drive jaringan"
+    IDS_CAB_DISCONNECT_DRIVE "Putuskan drive jaringan"
+    IDS_CAB_CONNECTING "Menyambungkan ke %s..."
+    IDS_CAB_CANNOT_OPEN "Tidak dapat membuka %s"
+    IDS_CAB_STOPPED "Pembukaan %s dihentikan"
+    IDS_CAB_TRY_AGAIN "Coba lagi"
 END

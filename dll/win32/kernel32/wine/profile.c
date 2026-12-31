@@ -77,8 +77,17 @@ typedef struct tagPROFILESECTION
 } PROFILESECTION;
 
 
+#ifdef __LIBERNT__
+/* PROFILE_CritSect protects next and refs, the lock of the file the rest. filename does not change. */
+typedef struct tagPROFILE
+{
+    struct tagPROFILE *next;
+    LONG             refs;
+    CRITICAL_SECTION lock;
+#else
 typedef struct
 {
+#endif
     BOOL             changed;
     PROFILESECTION  *section;
     WCHAR           *filename;
@@ -89,10 +98,15 @@ typedef struct
 
 #define N_CACHED_PROFILES 10
 
+#ifdef __LIBERNT__
+/* Cached profile files, the last one used first */
+static PROFILE *Profiles;
+#else
 /* Cached profile files */
 static PROFILE *MRUProfile[N_CACHED_PROFILES]={NULL};
 
 #define CurProfile (MRUProfile[0])
+#endif
 
 /* Check for comments in profile */
 #define IS_ENTRY_COMMENT(str)  ((str)[0] == ';')
@@ -577,9 +591,15 @@ static BOOL PROFILE_DeleteKey( PROFILESECTION **section,
  *
  * Delete all keys from a profile tree.
  */
+#ifdef __LIBERNT__
+static void PROFILE_DeleteAllKeys( PROFILE *ini, LPCWSTR section_name)
+{
+    PROFILESECTION **section= &ini->section;
+#else
 static void PROFILE_DeleteAllKeys( LPCWSTR section_name)
 {
     PROFILESECTION **section= &CurProfile->section;
+#endif
     while (*section)
     {
         if ((*section)->has_header && !wcsicmp( (*section)->name, section_name ))
@@ -591,7 +611,11 @@ static void PROFILE_DeleteAllKeys( LPCWSTR section_name)
 		*key = to_del->next;
                 HeapFree( GetProcessHeap(), 0, to_del->value);
 		HeapFree( GetProcessHeap(), 0, to_del );
+#ifdef __LIBERNT__
+		ini->changed =TRUE;
+#else
 		CurProfile->changed =TRUE;
+#endif
             }
         }
         section = &(*section)->next;
@@ -679,6 +703,35 @@ static PROFILEKEY *PROFILE_Find( PROFILESECTION **section, LPCWSTR section_name,
 }
 
 
+#ifdef __LIBERNT__
+/***********************************************************************
+ *           PROFILE_FlushFile
+ *
+ * Write a profile to disk if changed.
+ */
+static BOOL PROFILE_FlushFile( PROFILE *ini )
+{
+    HANDLE hFile = NULL;
+    FILETIME LastWriteTime;
+
+    if (!ini->changed) return TRUE;
+
+    hFile = CreateFileW(ini->filename, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                        NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+
+    if (hFile == INVALID_HANDLE_VALUE)
+    {
+        WARN("could not save profile file %s (error was %ld)\n", debugstr_w(ini->filename), GetLastError());
+        return FALSE;
+    }
+
+    TRACE("Saving %s\n", debugstr_w(ini->filename));
+    PROFILE_Save( hFile, ini->section, ini->encoding );
+    if(GetFileTime(hFile, NULL, NULL, &LastWriteTime))
+       ini->LastWriteTime=LastWriteTime;
+    CloseHandle( hFile );
+    ini->changed = FALSE;
+#else
 /***********************************************************************
  *           PROFILE_FlushFile
  *
@@ -712,10 +765,111 @@ static BOOL PROFILE_FlushFile(void)
        CurProfile->LastWriteTime=LastWriteTime;
     CloseHandle( hFile );
     CurProfile->changed = FALSE;
+#endif
     return TRUE;
 }
 
 
+#ifdef __LIBERNT__
+/***********************************************************************
+ *           PROFILE_Forget
+ *
+ * Drop what is known of the contents of a profile.
+ */
+static void PROFILE_Forget( PROFILE *ini )
+{
+    PROFILE_Free( ini->section );
+    ini->changed = FALSE;
+    ini->section = NULL;
+    ini->encoding = ENCODING_ANSI;
+    ZeroMemory(&ini->LastWriteTime, sizeof(ini->LastWriteTime));
+}
+
+/***********************************************************************
+ *           PROFILE_Acquire
+ *
+ * Find or create the cache entry of a file and lock it. Only calls for the same file wait for each other,
+ * because a file on a server can take long.
+ */
+static PROFILE *PROFILE_Acquire( const WCHAR *path )
+{
+    PROFILE *ini, **link;
+
+    EnterCriticalSection( &PROFILE_CritSect );
+    for (link = &Profiles; (ini = *link); link = &ini->next)
+        if (!wcsicmp( path, ini->filename )) break;
+
+    if (ini)
+        *link = ini->next;
+    else if ((ini = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*ini) )))
+    {
+        if ((ini->filename = HeapAlloc( GetProcessHeap(), 0, (lstrlenW(path) + 1) * sizeof(WCHAR) )))
+        {
+            lstrcpyW( ini->filename, path );
+            InitializeCriticalSection( &ini->lock );
+            PROFILE_Forget( ini );
+        }
+        else
+        {
+            HeapFree( GetProcessHeap(), 0, ini );
+            ini = NULL;
+        }
+    }
+    if (ini)
+    {
+        ini->next = Profiles;
+        Profiles = ini;
+        ini->refs++;
+    }
+    LeaveCriticalSection( &PROFILE_CritSect );
+
+    if (ini) EnterCriticalSection( &ini->lock );
+    else SetLastError( ERROR_NOT_ENOUGH_MEMORY );
+    return ini;
+}
+
+/***********************************************************************
+ *           PROFILE_Trim
+ *
+ * Remove the oldest unused cache entries. PROFILE_CritSect must be held.
+ */
+static void PROFILE_Trim( int keep )
+{
+    PROFILE **link = &Profiles, *old;
+    int count = 0;
+
+    while ((old = *link))
+    {
+        ASSERT(old->refs >= 0);
+        if (++count <= keep || old->refs)
+        {
+            link = &old->next;
+            continue;
+        }
+        *link = old->next;
+        PROFILE_Forget( old );
+        DeleteCriticalSection( &old->lock );
+        HeapFree( GetProcessHeap(), 0, old->filename );
+        HeapFree( GetProcessHeap(), 0, old );
+    }
+}
+
+/***********************************************************************
+ *           PROFILE_Release
+ *
+ * Unlock a cache entry. A change that could not be written is dropped.
+ */
+static void PROFILE_Release( PROFILE *ini )
+{
+    if (ini->changed) PROFILE_Forget( ini );
+    LeaveCriticalSection( &ini->lock );
+
+    EnterCriticalSection( &PROFILE_CritSect );
+    ASSERT(ini->refs > 0);
+    ini->refs--;
+    PROFILE_Trim( N_CACHED_PROFILES );
+    LeaveCriticalSection( &PROFILE_CritSect );
+#else
 /***********************************************************************
  *           PROFILE_ReleaseFile
  *
@@ -731,6 +885,7 @@ static void PROFILE_ReleaseFile(void)
     CurProfile->filename  = NULL;
     CurProfile->encoding = ENCODING_ANSI;
     ZeroMemory(&CurProfile->LastWriteTime, sizeof(CurProfile->LastWriteTime));
+#endif
 }
 
 /***********************************************************************
@@ -757,6 +912,22 @@ static BOOL is_not_current(FILETIME *ft)
     return ftll + 21000000 < now.QuadPart;
 }
 
+#ifdef __LIBERNT__
+/***********************************************************************
+ *           PROFILE_Open
+ *
+ * Open a profile file, checking the cached file first. The caller has to give it back with PROFILE_Release.
+ */
+static PROFILE *PROFILE_Open( LPCWSTR filename, BOOL write_access )
+{
+    WCHAR buffer[MAX_PATH];
+    HANDLE hFile = INVALID_HANDLE_VALUE;
+    FILETIME LastWriteTime;
+    PROFILE *ini;
+    DWORD error;
+
+    ZeroMemory(&LastWriteTime, sizeof(LastWriteTime));
+#else
 /***********************************************************************
  *           PROFILE_Open
  *
@@ -785,6 +956,7 @@ static BOOL PROFILE_Open( LPCWSTR filename, BOOL write_access )
           MRUProfile[i]->encoding=ENCODING_ANSI;
           ZeroMemory(&MRUProfile[i]->LastWriteTime, sizeof(FILETIME));
        }
+#endif
 
     if (!filename)
         filename = L"win.ini";
@@ -797,7 +969,11 @@ static BOOL PROFILE_Open( LPCWSTR filename, BOOL write_access )
         if (!filename[0])
         {
             SetLastError( ERROR_ACCESS_DENIED );
+#ifdef __LIBERNT__
+            return NULL;
+#else
             return FALSE;
+#endif
         }
         GetWindowsDirectoryW( windirW, MAX_PATH );
         lstrcpyW(buffer, windirW);
@@ -812,6 +988,39 @@ static BOOL PROFILE_Open( LPCWSTR filename, BOOL write_access )
 
     TRACE("path: %s\n", debugstr_w(buffer));
 
+#ifdef __LIBERNT__
+    if (!(ini = PROFILE_Acquire( buffer ))) return NULL;
+
+    hFile = CreateFileW(buffer, GENERIC_READ | (write_access ? GENERIC_WRITE : 0),
+                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+
+    if (hFile == INVALID_HANDLE_VALUE)
+    {
+        error = GetLastError();
+        WARN("Error %ld opening file %s\n", error, debugstr_w(buffer));
+        if (error != ERROR_FILE_NOT_FOUND)
+        {
+            PROFILE_Release( ini );
+            ini = NULL;
+        }
+        else PROFILE_Forget( ini );  /* Does not exist yet, we will create it in PROFILE_FlushFile */
+        SetLastError( error );
+        return ini;
+    }
+
+    GetFileTime(hFile, NULL, NULL, &LastWriteTime);
+    if (!memcmp( &ini->LastWriteTime, &LastWriteTime, sizeof(FILETIME) ) && is_not_current(&LastWriteTime))
+        TRACE("(%s): already opened\n", debugstr_w(buffer));
+    else
+    {
+        PROFILE_Forget( ini );
+        ini->section = PROFILE_Load(hFile, &ini->encoding);
+        ini->LastWriteTime = LastWriteTime;
+    }
+    CloseHandle(hFile);
+    return ini;
+#else
     hFile = CreateFileW(buffer, GENERIC_READ | (write_access ? GENERIC_WRITE : 0),
                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
                         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -888,6 +1097,7 @@ static BOOL PROFILE_Open( LPCWSTR filename, BOOL write_access )
         WARN("profile file %s not found\n", debugstr_w(buffer) );
     }
     return TRUE;
+#endif
 }
 
 
@@ -902,6 +1112,21 @@ static INT PROFILE_GetSection( const WCHAR *filename, LPCWSTR section_name,
 {
     PROFILESECTION *section;
     PROFILEKEY *key;
+#ifdef __LIBERNT__
+    PROFILE *ini;
+
+    if(!buffer) return 0;
+
+    TRACE("%s,%p,%u\n", debugstr_w(section_name), buffer, len);
+
+    if (!(ini = PROFILE_Open( filename, FALSE )))
+    {
+        buffer[0] = 0;
+        return 0;
+    }
+
+    for (section = ini->section; section; section = section->next)
+#else
 
     if(!buffer) return 0;
 
@@ -917,6 +1142,7 @@ static INT PROFILE_GetSection( const WCHAR *filename, LPCWSTR section_name,
     }
 
     for (section = CurProfile->section; section; section = section->next)
+#endif
     {
         if (section->has_header && !wcsicmp( section->name, section_name ))
         {
@@ -941,7 +1167,11 @@ static INT PROFILE_GetSection( const WCHAR *filename, LPCWSTR section_name,
             }
             *buffer = '\0';
 
+#ifdef __LIBERNT__
+            PROFILE_Release( ini );
+#else
             LeaveCriticalSection( &PROFILE_CritSect );
+#endif
 
             if (len <= 1)
                 /*If either lpszSection or lpszKey is NULL and the supplied
@@ -958,12 +1188,52 @@ static INT PROFILE_GetSection( const WCHAR *filename, LPCWSTR section_name,
     }
     buffer[0] = buffer[1] = '\0';
 
+#ifdef __LIBERNT__
+    PROFILE_Release( ini );
+#else
     LeaveCriticalSection( &PROFILE_CritSect );
+#endif
 
     SetLastError( ERROR_FILE_NOT_FOUND );
     return 0;
 }
 
+#ifdef __LIBERNT__
+static BOOL PROFILE_DeleteSection( const WCHAR *filename, const WCHAR *name )
+{
+    PROFILESECTION **section;
+    PROFILE *ini;
+
+    if (!(ini = PROFILE_Open( filename, TRUE ))) return FALSE;
+
+    for (section = &ini->section; *section; section = &(*section)->next)
+    {
+        if ((*section)->has_header && !wcsicmp( (*section)->name, name ))
+        {
+            PROFILESECTION *to_del = *section;
+            *section = to_del->next;
+            to_del->next = NULL;
+            PROFILE_Free( to_del );
+            ini->changed = TRUE;
+            PROFILE_FlushFile( ini );
+            break;
+        }
+    }
+
+    if (!ini->section)
+    {
+        ini->changed = TRUE;
+        if (!PROFILE_FlushFile( ini ))
+        {
+            PROFILE_Release( ini );
+            return FALSE;
+        }
+    }
+
+    PROFILE_Release( ini );
+    return TRUE;
+}
+#else
 static BOOL PROFILE_DeleteSection( const WCHAR *filename, const WCHAR *name )
 {
     PROFILESECTION **section;
@@ -1003,10 +1273,15 @@ static BOOL PROFILE_DeleteSection( const WCHAR *filename, const WCHAR *name )
     LeaveCriticalSection( &PROFILE_CritSect );
     return TRUE;
 }
+#endif
 
 
 /* See GetPrivateProfileSectionNamesA for documentation */
+#ifdef __LIBERNT__
+static INT PROFILE_GetSectionNames( const PROFILE *ini, LPWSTR buffer, UINT len )
+#else
 static INT PROFILE_GetSectionNames( LPWSTR buffer, UINT len )
+#endif
 {
     LPWSTR buf;
     UINT buflen,tmplen;
@@ -1023,7 +1298,11 @@ static INT PROFILE_GetSectionNames( LPWSTR buffer, UINT len )
 
     buflen=len-1;
     buf=buffer;
+#ifdef __LIBERNT__
+    section = ini->section;
+#else
     section = CurProfile->section;
+#endif
     while ((section!=NULL)) {
         if (section->name[0]) {
             tmplen = lstrlenW(section->name)+1;
@@ -1051,6 +1330,21 @@ static INT PROFILE_GetSectionNames( LPWSTR buffer, UINT len )
  *
  * Set a profile string.
  */
+#ifdef __LIBERNT__
+static BOOL PROFILE_SetString( PROFILE *ini, LPCWSTR section_name, LPCWSTR key_name,
+                               LPCWSTR value, BOOL create_always )
+{
+    if (!value)  /* Delete a key */
+    {
+        TRACE("(%s,%s)\n", debugstr_w(section_name), debugstr_w(key_name) );
+        ini->changed |= PROFILE_DeleteKey( &ini->section,
+                                               section_name, key_name );
+        return TRUE;          /* same error handling as above */
+    }
+    else  /* Set the key value */
+    {
+        PROFILEKEY *key = PROFILE_Find(&ini->section, section_name,
+#else
 static BOOL PROFILE_SetString( LPCWSTR section_name, LPCWSTR key_name,
                                LPCWSTR value, BOOL create_always )
 {
@@ -1064,6 +1358,7 @@ static BOOL PROFILE_SetString( LPCWSTR section_name, LPCWSTR key_name,
     else  /* Set the key value */
     {
         PROFILEKEY *key = PROFILE_Find(&CurProfile->section, section_name,
+#endif
                                         key_name, TRUE, create_always );
         TRACE("(%s,%s,%s):\n",
               debugstr_w(section_name), debugstr_w(key_name), debugstr_w(value) );
@@ -1086,7 +1381,11 @@ static BOOL PROFILE_SetString( LPCWSTR section_name, LPCWSTR key_name,
         else TRACE("  creating key\n" );
         key->value = HeapAlloc( GetProcessHeap(), 0, (lstrlenW(value)+1) * sizeof(WCHAR) );
         lstrcpyW( key->value, value );
+#ifdef __LIBERNT__
+        ini->changed = TRUE;
+#else
         CurProfile->changed = TRUE;
+#endif
     }
     return TRUE;
 }
@@ -1617,6 +1916,9 @@ INT WINAPI GetPrivateProfileStringW( LPCWSTR section, LPCWSTR entry,
     LPWSTR	defval_tmp = NULL;
     const WCHAR *p;
     HKEY key;
+#ifdef __LIBERNT__
+    PROFILE *ini;
+#endif
     DWORD last_error = GetLastError();
 
     TRACE("%s,%s,%s,%p,%u,%s\n", debugstr_w(section), debugstr_w(entry),
@@ -1674,6 +1976,21 @@ INT WINAPI GetPrivateProfileStringW( LPCWSTR section, LPCWSTR entry,
     }
     else
     {
+#ifdef __LIBERNT__
+        if ((ini = PROFILE_Open( filename, FALSE )))
+        {
+            PROFILEKEY *key = PROFILE_Find( &ini->section, section, entry, FALSE, FALSE );
+            PROFILE_CopyEntry( buffer, (key && key->value) ? key->value : def_val, len );
+            TRACE("-> %s\n", debugstr_w( buffer ));
+            ret = lstrlenW( buffer );
+            PROFILE_Release( ini );
+        }
+        else
+        {
+           lstrcpynW( buffer, def_val, len );
+           ret = lstrlenW( buffer );
+        }
+#else
         EnterCriticalSection( &PROFILE_CritSect );
 
         if (PROFILE_Open( filename, FALSE ))
@@ -1690,6 +2007,7 @@ INT WINAPI GetPrivateProfileStringW( LPCWSTR section, LPCWSTR entry,
         }
 
         LeaveCriticalSection( &PROFILE_CritSect );
+#endif
     }
 
     HeapFree(GetProcessHeap(), 0, defval_tmp);
@@ -1948,6 +2266,74 @@ INT WINAPI GetProfileSectionW( LPCWSTR section, LPWSTR buffer, DWORD len )
 /***********************************************************************
  *           WritePrivateProfileStringW   (KERNEL32.@)
  */
+#ifdef __LIBERNT__
+BOOL WINAPI WritePrivateProfileStringW( LPCWSTR section, LPCWSTR entry,
+					LPCWSTR string, LPCWSTR filename )
+{
+    BOOL ret = FALSE;
+    HKEY key;
+    PROFILE *ini;
+
+    TRACE("(%s, %s, %s, %s)\n", debugstr_w(section), debugstr_w(entry), debugstr_w(string), debugstr_w(filename));
+
+    if (!section && !entry && !string) /* documented "file flush" case */
+    {
+#ifdef __LIBERNT__
+        HKEY mapping = filename ? open_file_mapping_key( filename ) : NULL;
+#endif
+        if (!filename)
+        {
+            EnterCriticalSection( &PROFILE_CritSect );
+            PROFILE_Trim( 0 );
+            LeaveCriticalSection( &PROFILE_CritSect );
+        }
+        else if ((ini = PROFILE_Open( filename, TRUE )))
+        {
+            PROFILE_Forget( ini );
+            PROFILE_Release( ini );
+        }
+#ifdef __LIBERNT__
+        if (mapping)
+        {
+            RegCloseKey( mapping );
+            return TRUE;
+        }
+#endif
+        return FALSE;
+    }
+    if (!entry) return delete_section( filename, section );
+
+    if (get_mapped_section_key( filename, section, entry, TRUE, &key ))
+    {
+        LSTATUS res;
+
+        if (string)
+            res = RegSetValueExW( key, entry, 0, REG_SZ, (const BYTE *)string,
+                                  (lstrlenW( string ) + 1) * sizeof(WCHAR) );
+        else
+            res = RegDeleteValueW( key, entry );
+        RegCloseKey( key );
+        if (res) SetLastError( res );
+        return !res;
+    }
+
+    if ((ini = PROFILE_Open( filename, TRUE )))
+    {
+        if (!section)
+            SetLastError(ERROR_FILE_NOT_FOUND);
+        else
+            ret = PROFILE_SetString( ini, section, entry, string, FALSE);
+        if (ret)
+        {
+            ini->changed |= ini->section == NULL;
+            ret = PROFILE_FlushFile( ini );
+        }
+        PROFILE_Release( ini );
+    }
+
+    return ret;
+}
+#else
 BOOL WINAPI WritePrivateProfileStringW( LPCWSTR section, LPCWSTR entry,
 					LPCWSTR string, LPCWSTR filename )
 {
@@ -2010,6 +2396,7 @@ BOOL WINAPI WritePrivateProfileStringW( LPCWSTR section, LPCWSTR entry,
     LeaveCriticalSection( &PROFILE_CritSect );
     return ret;
 }
+#endif
 
 /***********************************************************************
  *           WritePrivateProfileStringA   (KERNEL32.@)
@@ -2041,6 +2428,95 @@ BOOL WINAPI DECLSPEC_HOTPATCH WritePrivateProfileStringA( LPCSTR section, LPCSTR
 /***********************************************************************
  *           WritePrivateProfileSectionW   (KERNEL32.@)
  */
+#ifdef __LIBERNT__
+BOOL WINAPI WritePrivateProfileSectionW( LPCWSTR section,
+                                         LPCWSTR string, LPCWSTR filename )
+{
+    BOOL ret = FALSE;
+    LPWSTR p;
+    HKEY key, section_key;
+    PROFILE *ini;
+
+    if (!section && !string)
+    {
+        if (!filename)
+        {
+            EnterCriticalSection( &PROFILE_CritSect );
+            PROFILE_Trim( 0 );
+            LeaveCriticalSection( &PROFILE_CritSect );
+        }
+        else if ((ini = PROFILE_Open( filename, TRUE )))
+        {
+            PROFILE_Forget( ini );
+            PROFILE_Release( ini );
+        }
+        return FALSE;
+    }
+    if (!string) return delete_section( filename, section );
+
+    if ((key = open_file_mapping_key( filename )))
+    {
+        /* replace existing entries, but only if they are mapped, and do not
+         * delete any keys */
+
+        const WCHAR *entry, *p;
+
+        for (entry = string; *entry; entry += lstrlenW( entry ) + 1)
+        {
+            if ((p = wcschr( entry, '=' )))
+            {
+                WCHAR *entry_copy;
+                p++;
+                if (!(entry_copy = HeapAlloc( GetProcessHeap(), 0, (p - entry) * sizeof(WCHAR) )))
+                {
+                    SetLastError( ERROR_NOT_ENOUGH_MEMORY );
+                    RegCloseKey( key );
+                    return FALSE;
+                }
+                lstrcpynW( entry_copy, entry, p - entry );
+                if (get_mapped_section_key( filename, section, entry_copy, TRUE, &section_key ))
+                {
+                    LSTATUS res = RegSetValueExW( section_key, entry_copy, 0, REG_SZ, (const BYTE *)p,
+                                                  (lstrlenW( p ) + 1) * sizeof(WCHAR) );
+                    RegCloseKey( section_key );
+                    if (res)
+                    {
+                        HeapFree( GetProcessHeap(), 0, entry_copy );
+                        SetLastError( res );
+                        RegCloseKey( key );
+                        return FALSE;
+                    }
+                }
+                HeapFree( GetProcessHeap(), 0, entry_copy );
+            }
+        }
+        RegCloseKey( key );
+        return TRUE;
+    }
+
+    if ((ini = PROFILE_Open( filename, TRUE )))
+    {
+        PROFILE_DeleteAllKeys(ini, section);
+        ret = TRUE;
+        while (*string && ret)
+        {
+            WCHAR *buf = HeapAlloc( GetProcessHeap(), 0, (lstrlenW( string ) + 1) * sizeof(WCHAR) );
+            lstrcpyW( buf, string );
+            if ((p = wcschr( buf, '=')))
+            {
+                *p = '\0';
+                ret = PROFILE_SetString( ini, section, buf, p+1, TRUE );
+            }
+            HeapFree( GetProcessHeap(), 0, buf );
+            string += lstrlenW( string ) + 1;
+        }
+        if (ret) ret = PROFILE_FlushFile( ini );
+        PROFILE_Release( ini );
+    }
+
+    return ret;
+}
+#else
 BOOL WINAPI WritePrivateProfileSectionW( LPCWSTR section,
                                          LPCWSTR string, LPCWSTR filename )
 {
@@ -2124,6 +2600,7 @@ BOOL WINAPI WritePrivateProfileSectionW( LPCWSTR section,
     LeaveCriticalSection( &PROFILE_CritSect );
     return ret;
 }
+#endif
 
 /***********************************************************************
  *           WritePrivateProfileSectionA   (KERNEL32.@)
@@ -2221,6 +2698,9 @@ DWORD WINAPI GetPrivateProfileSectionNamesW( LPWSTR buffer, DWORD size,
 {
     DWORD ret = 0;
     HKEY key;
+#ifdef __LIBERNT__
+    PROFILE *ini;
+#endif
 
     if ((key = open_file_mapping_key( filename )))
     {
@@ -2237,12 +2717,20 @@ DWORD WINAPI GetPrivateProfileSectionNamesW( LPWSTR buffer, DWORD size,
         RegCloseKey( key );
     }
 
+#ifdef __LIBERNT__
+    if ((ini = PROFILE_Open( filename, FALSE )))
+    {
+        ret += PROFILE_GetSectionNames( ini, buffer + ret, size - ret );
+        PROFILE_Release( ini );
+    }
+#else
     RtlEnterCriticalSection( &PROFILE_CritSect );
 
     if (PROFILE_Open( filename, FALSE ))
         ret += PROFILE_GetSectionNames( buffer + ret, size - ret );
 
     RtlLeaveCriticalSection( &PROFILE_CritSect );
+#endif
 
     return ret;
 }

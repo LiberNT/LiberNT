@@ -75,8 +75,7 @@ STDAPI DllUnregisterServer()
     return S_OK;
 }
 
-EXTERN_C
-BOOL WINAPI GetExeFromLnk(PCWSTR pszLnk, PWSTR pszExe, size_t cchSize)
+static BOOL ReadLinkTarget(PCWSTR pszLnk, PWSTR pszTarget, size_t cchSize, BOOL bResolve)
 {
     CCoInit init;
     if (FAILED_UNEXPECTEDLY(init.hr))
@@ -90,8 +89,21 @@ BOOL WINAPI GetExeFromLnk(PCWSTR pszLnk, PWSTR pszExe, size_t cchSize)
     if (FAILED_UNEXPECTEDLY(spShellLink->QueryInterface(IID_PPV_ARG(IPersistFile, &spPersistFile))))
         return FALSE;
 
-    if (FAILED_UNEXPECTEDLY(spPersistFile->Load(pszLnk, STGM_READ)) || FAILED_UNEXPECTEDLY(spShellLink->Resolve(NULL, SLR_NO_UI | SLR_NOUPDATE | SLR_NOSEARCH)))
+    if (FAILED_UNEXPECTEDLY(spPersistFile->Load(pszLnk, STGM_READ)))
+        return FALSE;
+    if (bResolve && FAILED_UNEXPECTEDLY(spShellLink->Resolve(NULL, SLR_NO_UI | SLR_NOUPDATE | SLR_NOSEARCH)))
         return FALSE;
 
-    return !FAILED_UNEXPECTEDLY(spShellLink->GetPath(pszExe, cchSize, NULL, SLGP_RAWPATH));
+    return !FAILED_UNEXPECTEDLY(spShellLink->GetPath(pszTarget, cchSize, NULL, SLGP_RAWPATH));
+}
+
+EXTERN_C
+BOOL WINAPI GetExeFromLnk(PCWSTR pszLnk, PWSTR pszExe, size_t cchSize)
+{
+    return ReadLinkTarget(pszLnk, pszExe, cchSize, TRUE);
+}
+
+BOOL GetStoredLinkTarget(PCWSTR pszLnk, PWSTR pszTarget, size_t cchSize)
+{
+    return ReadLinkTarget(pszLnk, pszTarget, cchSize, FALSE);
 }

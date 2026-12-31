@@ -214,7 +214,12 @@ typedef struct tagFileStruct
  * to the FileStructW member. */
 typedef struct tagFileStructW {
     WORD cbLen;
+#ifdef __LIBERNT__
+    BYTE dummy1[2];
+    DWORD dwFileSizeHigh; /* only in the lists made here, which leave cbNameOffset zero */
+#else
     BYTE dummy1[6];
+#endif
     WORD uCreationDate;
     WORD uCreationTime;
     WORD uLastAccessDate;
@@ -237,6 +242,22 @@ static __inline LPCWSTR _ILGetFileStructName(const FileStructW *pFileStructW)
 
     return (LPCWSTR)((const BYTE *)pFileStructW + cbOffset);
 }
+
+#ifdef __LIBERNT__
+/* entries of desktop.ini that an item of a slow folder carries behind wszName, one string after the other */
+typedef enum
+{
+    ItemLocalizedName,
+    ItemClass,
+    ItemViewClass,
+    ItemFolderType,
+    ItemClass2,
+    ItemIconFile,
+    ItemIconIndex,
+    ItemIconResource,
+    ItemStrings
+} ITEM_STRING;
+#endif
 
 typedef struct tagValueW
 {
@@ -351,6 +372,10 @@ LPPIDLDATA	_ILGetDataPointer	(LPCITEMIDLIST) DECLSPEC_HIDDEN;
 LPSTR		_ILGetTextPointer	(LPCITEMIDLIST) DECLSPEC_HIDDEN;
 IID		*_ILGetGUIDPointer	(LPCITEMIDLIST pidl) DECLSPEC_HIDDEN;
 FileStructW     *_ILGetFileStructW      (LPCITEMIDLIST pidl) DECLSPEC_HIDDEN;
+#ifdef __LIBERNT__
+BOOL            _ILGetItemStringW       (LPCITEMIDLIST pidl, ITEM_STRING Which, LPWSTR pOut, UINT uOutSize) DECLSPEC_HIDDEN;
+LPITEMIDLIST    _ILCreateFromFindDataExW(const WIN32_FIND_DATAW *wfd, const LPCWSTR Strings[ItemStrings]) DECLSPEC_HIDDEN;
+#endif
 
 /*
  * debug helper

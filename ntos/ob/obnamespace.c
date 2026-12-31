@@ -453,9 +453,14 @@ static
 NTSTATUS
 ObpRestartWalk(
     _Inout_ POBP_WALK Walk,
+    _In_ POBJECT_TYPE FoundType,
     _In_ PUNICODE_STRING ObjectName)
 {
-    if (Walk->Reparse == 0) return STATUS_OBJECT_NAME_NOT_FOUND;
+    if (Walk->Reparse == 0)
+    {
+        return FoundType == IoFileObjectType || FoundType == IoDeviceObjectType ? STATUS_REPARSE_POINT_NOT_RESOLVED
+                                                                                : STATUS_OBJECT_NAME_NOT_FOUND;
+    }
     Walk->Reparse--;
 
     if (ObjectName->Length == 0 ||
@@ -683,7 +688,7 @@ ObpLookupObjectName(
 
             if (Status == STATUS_REPARSE)
             {
-                Status = ObpRestartWalk(&Walk, ObjectName);
+                Status = ObpRestartWalk(&Walk, FoundType, ObjectName);
                 continue;
             }
 
@@ -791,7 +796,7 @@ ObpLookupObjectName(
 
             if (Status == STATUS_REPARSE)
             {
-                Status = ObpRestartWalk(&Walk, ObjectName);
+                Status = ObpRestartWalk(&Walk, FoundType, ObjectName);
                 continue;
             }
 

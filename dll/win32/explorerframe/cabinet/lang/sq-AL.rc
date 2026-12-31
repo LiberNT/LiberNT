@@ -68,4 +68,10 @@ BEGIN
     IDS_CAB_PINNED "Të fiksuara"
     IDS_CAB_LOCATION "Vendndodhja"
     IDS_CAB_NEW_FOLDER "Dosje e re"
+    IDS_CAB_MAP_DRIVE "Lidh diskun e rrjetit"
+    IDS_CAB_DISCONNECT_DRIVE "Shkëput diskun e rrjetit"
+    IDS_CAB_CONNECTING "Duke u lidhur me %s..."
+    IDS_CAB_CANNOT_OPEN "%s nuk mund të hapet"
+    IDS_CAB_STOPPED "Hapja e %s u ndal"
+    IDS_CAB_TRY_AGAIN "Provo përsëri"
 END

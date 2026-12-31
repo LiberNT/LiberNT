@@ -632,6 +632,22 @@ static void test_dir_double_backslash(void)
     delete_file("unc.txt");
 }
 
+/* MD creates what is missing below the root of a path with the \\?\ prefix, and does not take the prefix for a directory */
+static void test_md_prefixed_path(void)
+{
+    char cmdline[2 * MAX_PATH], path[MAX_PATH];
+    DWORD attributes;
+
+    StringCbPrintfA(cmdline, sizeof(cmdline), "cmd /c \"md \\\\?\\%s\\md1\\md2\"", s_dir);
+    check_cmd(__LINE__, cmdline, NULL, 0, "", TRUE);
+    StringCbPrintfA(path, sizeof(path), "%s\\md1\\md2", s_dir);
+    attributes = GetFileAttributesA(path);
+    ok(attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY), "%s was not made\n", path);
+    RemoveDirectoryA(path);
+    StringCbPrintfA(path, sizeof(path), "%s\\md1", s_dir);
+    RemoveDirectoryA(path);
+}
+
 /* Without /O, DIR lists in enumeration order and prints each link's own print name, not the tail of a longer one */
 static void test_dir_symlink_target(void)
 {
@@ -1009,6 +1025,7 @@ START_TEST(script)
     test_external_help();
     test_external_label();
     test_dir_double_backslash();
+    test_md_prefixed_path();
     test_dir_symlink_target();
     test_start_passes_arguments_verbatim();
     test_nul_bytes();

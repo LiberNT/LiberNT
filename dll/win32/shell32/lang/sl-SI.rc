@@ -735,6 +735,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "Naprave in pogoni"
     IDS_COMPUTER_SYSTEM_LOCATIONS "Sistemska mesta"
     IDS_COMPUTER_FREE_SPACE "%s prosto od %s"
+    IDS_NETWORK_ONLINE "Na spletu"
+    IDS_NETWORK_NOT_REACHABLE "Ni dosegljiv"
     IDS_COMPUTER_FOLDERS "Mape"
 
     /* special folders */
@@ -942,6 +944,10 @@ BEGIN
     IDS_OPEN_VERB "&Open"
     IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
     IDS_FOLDER_EMPTY "Ta mapa je prazna."
+    IDS_NETWORK_ERROR "Napaka omrežja"
+    IDS_NETWORK_CANNOT_ACCESS "Dostop do %s ni mogoč"
+    IDS_NETWORK_CHECK_NAME "Preverite črkovanje imena. Če je pravilno, je morda težava v omrežju."
+    IDS_NETWORK_ERROR_CODE "Koda napake: 0x%08X"
     IDS_EXPLORE_VERB "E&xplore"
     IDS_RUNAS_VERB "Run as..."
     IDS_EDIT_VERB "Edit"

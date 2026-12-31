@@ -63,6 +63,18 @@ BroadcastToWindow(
 
 static
 BOOL
+BroadcastReachesWindow(
+    _In_ const BROADCAST_STATE *State,
+    _In_ PWND Window)
+{
+    ASSERT(Window->head.pti && Window->head.pti->ppi);
+    if (!(State->Parm.flags & BSF_LUID))
+        return TRUE;
+    return RtlEqualLuid(&Window->head.pti->ppi->luidSession, &State->Parm.luid);
+}
+
+static
+BOOL
 BroadcastToDesktop(
     _Inout_ PBROADCAST_STATE State,
     _In_ PDESKTOP Desktop,
@@ -83,7 +95,8 @@ BroadcastToDesktop(
     if (!List)
         return TRUE;
 
-    Continue = BroadcastToWindow(State, UserHMGetHandle(DesktopWindow), Msg, wParam, lParam);
+    if (BroadcastReachesWindow(State, DesktopWindow))
+        Continue = BroadcastToWindow(State, UserHMGetHandle(DesktopWindow), Msg, wParam, lParam);
     for (Index = 0; Continue && List[Index]; Index++)
     {
         PWND Window = UserGetWindowObject(List[Index]);
@@ -91,6 +104,8 @@ BroadcastToDesktop(
         if (!Window)
             continue;
         if (Window->fnid == FNID_MENU || Window->pcls->atomClassName == gpsi->atomSysClass[ICLS_SWITCH])
+            continue;
+        if (!BroadcastReachesWindow(State, Window))
             continue;
         if ((State->Parm.flags & BSF_IGNORECURRENTTASK) && Window->head.pti == gptiCurrent)
             continue;
@@ -191,7 +206,6 @@ co_UserBroadcastSystemMessage(
     }
     _SEH2_END;
 
-    /* TODO: BSF_LUID does not restrict delivery to the windows of the given logon session */
     State.Result = TRUE;
     State.SendFlags = SMTO_NORMAL;
     if (State.Parm.flags & (BSF_FORCEIFHUNG | BSF_NOHANG))

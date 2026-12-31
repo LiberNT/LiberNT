@@ -1,0 +1,64 @@
+/*
+ * PROJECT:     LiberNT Credential Command
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English (United States) strings
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+ */
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+STRINGTABLE
+BEGIN
+    IDS_HELP "\n\
+Lists, saves and deletes the user names and passwords that LiberNT uses for you.\n\
+\n\
+CMDKEY {/add | /generic}:target {/user:name [/pass[:password]] | /smartcard}\n\
+CMDKEY /delete{:target | /ras}\n\
+CMDKEY /list[:target]\n\
+\n\
+  /add        Saves a login for a server, for example a NAS.\n\
+  /generic    Saves a login for a program.\n\
+  /user       The user name.\n\
+  /pass       The password. Without one, CMDKEY asks for it.\n\
+  /smartcard  Takes the login from a smart card.\n\
+  /delete     Deletes the logins of a target, or with /ras those of dial-up and VPN.\n\
+  /list       Shows the saved logins. Passwords are never shown.\n\
+\n\
+Examples:\n\
+\n\
+     cmdkey /list\n\
+     cmdkey /list:nas\n\
+     cmdkey /add:nas /user:alice /pass\n\
+     cmdkey /generic:program /user:alice /pass\n\
+     cmdkey /delete:nas\n"
+    IDS_INCORRECT "\nThe command line parameters are incorrect.\n"
+    IDS_USAGE "\nUsage:\n\n"
+    IDS_USAGE_ADD "  To save a login for a server:\n\
+     cmdkey /add:target /user:name /pass:password\n\
+     cmdkey /add:target /user:name /pass\n\
+     cmdkey /add:target /user:name\n\
+     cmdkey /add:target /smartcard\n"
+    IDS_USAGE_GENERIC "  To save a login for a program:\n\
+     cmdkey /generic:target /user:name /pass:password\n\
+     cmdkey /generic:target /user:name /pass\n\
+     cmdkey /generic:target /user:name\n\
+     cmdkey /generic:target /smartcard\n"
+    IDS_USAGE_DELETE "  To delete saved logins:\n     cmdkey /delete:target\n     cmdkey /delete /ras\n"
+    IDS_USAGE_LIST "  To show saved logins:\n     cmdkey /list:target\n     cmdkey /list\n"
+    IDS_PREFIX "\nCMDKEY: "
+    IDS_NEEDS_USER "\nCMDKEY: Name the user with /user:name, or use /smartcard.\n"
+    IDS_PASSWORD "Enter the password for '%s' to connect to '%s': "
+    IDS_ADDED "\nCMDKEY: Credential added successfully.\n"
+    IDS_DELETED "\nCMDKEY: Credential deleted successfully.\n"
+    IDS_LIST_ALL "\nCurrently stored credentials:\n\n"
+    IDS_LIST_NAME "\nCurrently stored credentials for %s:\n\n"
+    IDS_NONE "* NONE *\n"
+    IDS_TARGET "    Target: %s\n"
+    IDS_TYPE_GENERIC "    Type: Generic \n"
+    IDS_TYPE_DOMAIN "    Type: Domain Password\n"
+    IDS_TYPE_OTHER "    Type: %lu\n"
+    IDS_USER "    User: %s\n"
+    IDS_SESSION "    Saved for this logon only\n"
+    IDS_MACHINE "    Local machine persistence\n"
+    IDS_END "    \n"
+END

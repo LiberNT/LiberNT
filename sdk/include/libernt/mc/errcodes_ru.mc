@@ -1222,6 +1222,13 @@ Language=Russian
 Смонтированная файловая система не поддерживает расширенные атрибуты.
 .
 
+MessageId=0x180
+Severity=Success
+Facility=System
+Language=Russian
+Сервер поддерживает только устаревший и небезопасный протокол SMB1. Этот компьютер подключается по SMB2 или более новой версии.
+.
+
 MessageId=0x21A
 Severity=Success
 Facility=System
@@ -1885,6 +1892,13 @@ Severity=Success
 Facility=System
 Language=Russian
 Компьютер заблокирован и не может завершить работу без режима принудительного завершения.
+.
+
+MessageId=0x4F8
+Severity=Success
+Facility=System
+Language=Russian
+Сервер принял пользователя только как гостя, а политика безопасности этого компьютера не разрешает гостевой доступ без пароля.
 .
 
 MessageId=0x4F9
@@ -2845,3 +2859,18 @@ Facility=System
 Language=Russian
 Класс не существует.
 .
+
+MessageId=0xBD0
+Severity=Success
+Facility=System
+Language=Russian
+Запрос сетевой учетной записи был отменен.
+.
+
+MessageId=0xBD1
+Severity=Success
+Facility=System
+Language=Russian
+Почтовые слоты на других компьютерах больше не поддерживаются.
+.
+

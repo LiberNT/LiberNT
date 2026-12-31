@@ -68,4 +68,10 @@ BEGIN
     IDS_CAB_PINNED "Fästa"
     IDS_CAB_LOCATION "Plats"
     IDS_CAB_NEW_FOLDER "Ny mapp"
+    IDS_CAB_MAP_DRIVE "Anslut nätverksenhet"
+    IDS_CAB_DISCONNECT_DRIVE "Koppla från nätverksenhet"
+    IDS_CAB_CONNECTING "Ansluter till %s..."
+    IDS_CAB_CANNOT_OPEN "Det går inte att öppna %s"
+    IDS_CAB_STOPPED "Öppnandet av %s stoppades"
+    IDS_CAB_TRY_AGAIN "Försök igen"
 END

@@ -228,6 +228,8 @@ typedef enum _LOGON_STATE
 #define LockWorkstation(Session)
 #define UnlockWorkstation(Session)
 
+#include "netdrives.h"
+
 typedef struct _WLSESSION
 {
     GINAINSTANCE Gina;
@@ -247,6 +249,7 @@ typedef struct _WLSESSION
     HDESK ScreenSaverDesktop;
     LUID LogonId;
     HANDLE UserToken;
+    NETWORK_DRIVES NetworkDrives;
     HANDLE hProfileInfo;
     LOGON_STATE LogonState;
     DWORD DialogTimeout; /* Timeout for dialog boxes, in seconds */

@@ -19,11 +19,13 @@ list(APPEND SOURCE
     PageScroll.c
     RemoteDesktopPage.c
     ScrollMotion.c
+    ServersPage.c
     SettingsBroadcast.c
     SettingsChoiceCommit.c
     SettingsChrome.c
     SettingsColdFocus.c
     SettingsEarzuText.c
+    SettingsEnterKey.c
     SettingsGlassBand.c
     SettingsControls.c
     SettingsNavText.c
@@ -45,7 +47,7 @@ target_include_directories(systemsettings_apitest PRIVATE ${LIBERNT_SOURCE_DIR}/
                            ${LIBERNT_SOURCE_DIR}/subsystems/win/win32k)
 target_link_libraries(systemsettings_apitest wine uuid cppstl cpprt)
 set_module_type(systemsettings_apitest win32cui)
-add_importlibs(systemsettings_apitest msi advapi32 ole32 oleacc oleaut32 user32 gdi32 comctl32 shell32 shlwapi powrprof uxtheme dwmapi msvcrt kernel32 netapi32)
+add_importlibs(systemsettings_apitest msi mpr advapi32 ole32 oleacc oleaut32 user32 gdi32 comctl32 shell32 shlwapi powrprof uxtheme dwmapi msvcrt kernel32 netapi32)
 add_rostests_file(TARGET systemsettings_apitest)
 
 add_executable(contrast_palette_probe contrast_palette_probe.c)

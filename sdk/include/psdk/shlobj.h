@@ -368,6 +368,20 @@ BOOL         WINAPI IsUserAnAdmin(void);
 #define SHPPFW_NOWRITECHECK     0x00000008
 #define SHPPFW_MEDIACHECKONLY   0x00000010
 
+/* SHValidateUNC flags */
+#define VALIDATEUNC_CONNECT 0x0001
+#define VALIDATEUNC_NOUI    0x0002
+#define VALIDATEUNC_PRINT   0x0004
+#define VALIDATEUNC_PERSIST 0x0008
+#define VALIDATEUNC_VALID   0x000F
+
+BOOL
+WINAPI
+SHValidateUNC(
+  _In_opt_ HWND hwndOwner,
+  _Inout_ PWSTR pszFile,
+  UINT fConnect);
+
 /* SHObjectProperties flags */
 #define SHOP_PRINTERNAME 0x01
 #define SHOP_FILEPATH    0x02

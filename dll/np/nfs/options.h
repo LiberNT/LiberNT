@@ -58,8 +58,13 @@ typedef struct _CONNECTION_INFO {
 	PCONNECTION_BUFFER		Buffer;
 } CONNECTION_INFO, *PCONNECTION_INFO;
 
+#ifdef __LIBERNT__
+#define MAX_CONNECTION_BUFFER_SIZE(EaSize) ( \
+	sizeof(CONNECTION_BUFFER) + MAX_PATH * sizeof(WCHAR) + (EaSize) )
+#else
 #define MAX_CONNECTION_BUFFER_SIZE(EaSize) ( \
 	sizeof(CONNECTION_BUFFER) + MAX_PATH + (EaSize) )
+#endif
 
 
 /* options.c */

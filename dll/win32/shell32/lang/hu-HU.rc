@@ -734,6 +734,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "Eszközök és meghajtók"
     IDS_COMPUTER_SYSTEM_LOCATIONS "Rendszerhelyek"
     IDS_COMPUTER_FREE_SPACE "%s szabad, összesen %s"
+    IDS_NETWORK_ONLINE "Elérhető"
+    IDS_NETWORK_NOT_REACHABLE "Nem érhető el"
     IDS_COMPUTER_FOLDERS "Mappák"
 
     /* special folders */
@@ -941,6 +943,10 @@ BEGIN
     IDS_OPEN_VERB "&Megnyitás"
     IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
     IDS_FOLDER_EMPTY "Ez a mappa üres."
+    IDS_NETWORK_ERROR "Hálózati hiba"
+    IDS_NETWORK_CANNOT_ACCESS "A következő nem érhető el: %s"
+    IDS_NETWORK_CHECK_NAME "Ellenőrizze a név helyesírását. Ha helyes, akkor lehet, hogy a hálózattal van probléma."
+    IDS_NETWORK_ERROR_CODE "Hibakód: 0x%08X"
     IDS_EXPLORE_VERB "&Intéző"
     IDS_RUNAS_VERB "Futtatás mint..."
     IDS_EDIT_VERB "Szerkesztés"

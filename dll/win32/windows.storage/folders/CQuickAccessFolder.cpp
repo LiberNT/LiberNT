@@ -7,6 +7,7 @@
 
 #include <precomp.h>
 #include "CQuickAccessFolder.h"
+#include <libernt/netfolder.h>
 
 #define QUICKACCESS_APPID     L"Microsoft.Windows.Explorer"
 #define QUICKACCESS_FOLDER    L"AutomaticDestinations"
@@ -303,6 +304,15 @@ IsInQuickAccess(IShellItem *Item)
 }
 
 static HRESULT
+ParsePinName(PCWSTR Name, PIDLIST_ABSOLUTE *Pidl)
+{
+    if (!LntIsSlowPath(Name))
+        return SHParseDisplayName(Name, NULL, Pidl, 0, NULL);
+    *Pidl = SHELL32_CreateSimpleIDListFromPath(Name, FILE_ATTRIBUTE_DIRECTORY);
+    return *Pidl ? S_OK : E_OUTOFMEMORY;
+}
+
+static HRESULT
 ResolvePinTarget(IShellItem *Item, PIDLIST_ABSOLUTE *Pidl)
 {
     PWSTR Name = NULL;
@@ -311,7 +321,7 @@ ResolvePinTarget(IShellItem *Item, PIDLIST_ABSOLUTE *Pidl)
     *Pidl = NULL;
     if (SUCCEEDED(Item->GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING, &Name)))
     {
-        hr = SHParseDisplayName(Name, NULL, Pidl, 0, NULL);
+        hr = ParsePinName(Name, Pidl);
         CoTaskMemFree(Name);
         if (SUCCEEDED(hr))
             return hr;
@@ -323,7 +333,7 @@ static HRESULT
 QuickAccessInsertPins(IShellItemArray *Items, PCWSTR AnchorName, bool After, bool Move)
 {
     CComHeapPtr<ITEMIDLIST> Anchor;
-    HRESULT hr = SHParseDisplayName(AnchorName, NULL, &Anchor, 0, NULL);
+    HRESULT hr = ParsePinName(AnchorName, &Anchor);
     if (FAILED(hr))
         return hr;
 

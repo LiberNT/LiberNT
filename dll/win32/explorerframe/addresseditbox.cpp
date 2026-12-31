@@ -73,7 +73,7 @@ HRESULT STDMETHODCALLTYPE CAddressEditBox::Init(HWND comboboxEx, HWND editContro
 HRESULT STDMETHODCALLTYPE CAddressEditBox::SetCurrentDir(PCWSTR pszPath)
 {
     m_pidlLastParsed.Free();
-    m_pidlLastParsed.Attach(ILCreateFromPathW(pszPath));
+    m_pidlLastParsed.Attach(LntIsSlowPath(pszPath) ? SHSimpleIDListFromPath(pszPath) : ILCreateFromPathW(pszPath));
     return m_pidlLastParsed ? S_OK : E_OUTOFMEMORY;
 }
 
@@ -163,7 +163,7 @@ BOOL CAddressEditBox::ExecuteCommandLine()
     CComHeapPtr<ITEMIDLIST> pidl;
     if (SUCCEEDED(GetAbsolutePidl(&pidl)))
     {
-        if (SHGetPathFromIDListW(pidl, dir) && PathIsDirectoryW(dir))
+        if (SHGetPathFromIDListW(pidl, dir) && (LntIsSlowPath(dir) || PathIsDirectoryW(dir)))
             info.lpDirectory = dir;
     }
 
@@ -172,6 +172,33 @@ BOOL CAddressEditBox::ExecuteCommandLine()
 
     RefreshAddress();
     return TRUE;
+}
+
+/* A window of its own waits for a server, not the box */
+BOOL CAddressEditBox::OpenSlowPath()
+{
+    CComHeapPtr<WCHAR> input;
+    WCHAR path[MAX_PATH];
+
+    if (m_pidlLastParsed)
+    {
+        if (!SHGetPathFromIDListW(m_pidlLastParsed, path))
+            return FALSE;
+    }
+    else
+    {
+        if (!GetComboBoxText(input) || !SHExpandEnvironmentStringsW(input, path, _countof(path)))
+            return FALSE;
+        PathRemoveBlanksW(path);
+        PathUnquoteSpacesW(path);
+    }
+    if (!LntIsSlowPath(path))
+        return FALSE;
+
+    EXPLORER_CMDLINE_PARSE_RESULTS results = { path };
+    results.dwFlags = SH_EXPLORER_CMDLINE_FLAG_STRING;
+    results.nCmdShow = SW_SHOWNORMAL;
+    return SHCreateFromDesktop(&results);
 }
 
 HRESULT STDMETHODCALLTYPE CAddressEditBox::ParseNow(long paramC)
@@ -300,6 +327,12 @@ HRESULT STDMETHODCALLTYPE CAddressEditBox::Execute(long paramC)
     /*
      * Parse the path if it wasn't parsed
      */
+    if (OpenSlowPath())
+    {
+        m_pidlLastParsed.Free();
+        return RefreshAddress();
+    }
+
     if (!m_pidlLastParsed)
     {
         hr = ParseNow(0);

@@ -5,6 +5,7 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
+#define COBJMACROS
 #include <apitest.h>
 #include <windows.h>
 #include <shellapi.h>
@@ -12,16 +13,23 @@
 #include <libernt/lnttheme.h>
 #include <libernt/colorscheme.h>
 #include <shlobj.h>
+#include <shlwapi.h>
 #include <commctrl.h>
 #include <uxtheme.h>
 #include <vssym32.h>
 #include <strsafe.h>
+#include "../include/waitlimit.h"
 
 #define IDC_CABINET_NAVBAR 103
 #define IDC_CABINET_COMMANDS 107
 #define IDC_CABINET_STATUS 108
 #define IDC_CABINET_DETAILSBAR 110
 #define IDC_CABINET_VIEWBAR 111
+#define IDC_COMMAND_CUT 0x406
+#define IDC_COMMAND_COPY 0x407
+#define IDC_COMMAND_RENAME 0x409
+#define IDC_COMMAND_DELETE 0x40A
+#define WM_CABINET_STATUS (WM_APP + 1)
 
 typedef HRESULT(WINAPI *PFN_APPLY)(PCWSTR);
 typedef HRESULT(WINAPI *PFN_CLEAR)(VOID);
@@ -1333,6 +1341,153 @@ CabinetEvent(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Chi
     PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0);
 }
 
+/* The names and attributes of what a folder holds */
+typedef struct _FOLDER_ITEM
+{
+    WCHAR Name[MAX_PATH];
+    SFGAOF Attributes;
+} FOLDER_ITEM;
+
+static UINT
+ReadFolder(PCWSTR Path, FOLDER_ITEM *Items, UINT Limit)
+{
+    PIDLIST_ABSOLUTE Folder = NULL;
+    IShellFolder *Shell = NULL;
+    IEnumIDList *Enum = NULL;
+    PITEMID_CHILD Child;
+    STRRET Name;
+    UINT Count = 0;
+
+    if (SUCCEEDED(SHParseDisplayName(Path, NULL, &Folder, 0, NULL)) &&
+        SUCCEEDED(SHBindToObject(NULL, Folder, NULL, &IID_IShellFolder, (void **)&Shell)) &&
+        IShellFolder_EnumObjects(Shell, NULL, SHCONTF_FOLDERS | SHCONTF_NONFOLDERS, &Enum) == S_OK)
+    {
+        while (Count < Limit && IEnumIDList_Next(Enum, 1, &Child, NULL) == S_OK)
+        {
+            Items[Count].Attributes = SFGAO_CANCOPY | SFGAO_CANMOVE | SFGAO_CANRENAME | SFGAO_CANDELETE;
+            if (SUCCEEDED(IShellFolder_GetDisplayNameOf(Shell, Child, SHGDN_INFOLDER, &Name)) &&
+                SUCCEEDED(StrRetToBufW(&Name, Child, Items[Count].Name, _countof(Items[Count].Name))) &&
+                SUCCEEDED(IShellFolder_GetAttributesOf(Shell, 1, (PCUITEMID_CHILD *)&Child, &Items[Count].Attributes)))
+                Count++;
+            CoTaskMemFree(Child);
+        }
+    }
+    if (Enum)
+        IEnumIDList_Release(Enum);
+    if (Shell)
+        IShellFolder_Release(Shell);
+    CoTaskMemFree(Folder);
+    return Count;
+}
+
+static VOID CALLBACK
+ItemAdded(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child, DWORD Thread, DWORD Time)
+{
+    UNREFERENCED_PARAMETER(Hook);
+    UNREFERENCED_PARAMETER(Event);
+    UNREFERENCED_PARAMETER(Window);
+    UNREFERENCED_PARAMETER(Child);
+    UNREFERENCED_PARAMETER(Thread);
+    UNREFERENCED_PARAMETER(Time);
+    if (Object == OBJID_CLIENT)
+        PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0);
+}
+
+/* Cut, Copy, Rename and Delete are on when every selected item allows them */
+static void
+CheckItemCommands(HWND Window, PCWSTR Path)
+{
+    static const struct
+    {
+        UINT Command;
+        SFGAOF Attribute;
+        PCSTR Name;
+    } Buttons[] =
+    {
+        { IDC_COMMAND_CUT, SFGAO_CANMOVE, "Cut" }, { IDC_COMMAND_COPY, SFGAO_CANCOPY, "Copy" },
+        { IDC_COMMAND_RENAME, SFGAO_CANRENAME, "Rename" }, { IDC_COMMAND_DELETE, SFGAO_CANDELETE, "Delete" },
+    };
+    struct
+    {
+        LVITEMW Item;
+        WCHAR Text[MAX_PATH];
+    } Local, *Remote = NULL;
+    static FOLDER_ITEM Items[64];
+    HWND Commands = GetDlgItem(Window, IDC_CABINET_COMMANDS), Host = FindClass(Window, L"ExplorerBrowserControl");
+    HWND View = Host ? FindClass(Host, L"SHELLDLL_DefView") : NULL, List = View ? FindClass(View, WC_LISTVIEWW) : NULL;
+    UINT Count = ReadFolder(Path, Items, _countof(Items)), Rows, Row, i, Checked = 0;
+    SFGAOF All = ~0u;
+    DWORD Process = 0;
+    HANDLE Handle = NULL;
+    SIZE_T Done;
+    ULONGLONG End = GetTickCount64() + WAIT_LIMIT;
+    HWINEVENTHOOK Hook;
+    MSG Message;
+
+    if (List && GetWindowThreadProcessId(List, &Process))
+        Handle = OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE, FALSE, Process);
+    if (Handle)
+        Remote = VirtualAllocEx(Handle, NULL, sizeof(*Remote), MEM_COMMIT, PAGE_READWRITE);
+    ok(Remote != NULL && Count != 0, "The items of %ls could not be read\n", Path);
+    /* the folder is read in the background */
+    Hook = SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_CREATE, NULL, ItemAdded, Process, 0, WINEVENT_OUTOFCONTEXT);
+    while (Remote && Hook && (UINT)SendMessageW(List, LVM_GETITEMCOUNT, 0, 0) < Count)
+    {
+        if (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&Message);
+        else if (WaitWithMessages(0, NULL, QS_ALLINPUT, End) != WAIT_OBJECT_0)
+        {
+            ok(FALSE, "The list of %ls does not get its %u items\n", Path, Count);
+            break;
+        }
+    }
+    if (Hook)
+        UnhookWinEvent(Hook);
+    Rows = Remote ? (UINT)SendMessageW(List, LVM_GETITEMCOUNT, 0, 0) : 0;
+    for (Row = 0; Row <= Rows && Rows != 0; Row++)
+    {
+        BOOL Everything = Row == Rows;
+
+        ZeroMemory(&Local, sizeof(Local));
+        Local.Item.stateMask = LVIS_SELECTED;
+        WriteProcessMemory(Handle, Remote, &Local, sizeof(Local), &Done);
+        SendMessageW(List, LVM_SETITEMSTATE, (WPARAM)-1, (LPARAM)&Remote->Item);
+        Local.Item.state = LVIS_SELECTED;
+        Local.Item.pszText = Remote->Text;
+        Local.Item.cchTextMax = _countof(Local.Text);
+        WriteProcessMemory(Handle, Remote, &Local, sizeof(Local), &Done);
+        SendMessageW(List, LVM_SETITEMSTATE, Everything ? (WPARAM)-1 : Row, (LPARAM)&Remote->Item);
+        if (!Everything)
+        {
+            SendMessageW(List, LVM_GETITEMTEXTW, Row, (LPARAM)&Remote->Item);
+            ReadProcessMemory(Handle, Remote, &Local, sizeof(Local), &Done);
+            Local.Text[_countof(Local.Text) - 1] = 0;
+            for (i = 0; i < Count && lstrcmpW(Items[i].Name, Local.Text); i++)
+                ;
+            ok(i < Count, "%ls is not in %ls\n", Local.Text, Path);
+            if (i == Count)
+                continue;
+            All &= Items[i].Attributes;
+            Checked++;
+        }
+        SendMessageW(Window, WM_CABINET_STATUS, 0, 0);
+        for (UINT b = 0; b < _countof(Buttons); b++)
+        {
+            BOOL Allowed = ((Everything ? All : Items[i].Attributes) & Buttons[b].Attribute) != 0;
+
+            if (Buttons[b].Command == IDC_COMMAND_RENAME && Everything && Rows > 1)
+                Allowed = FALSE;
+            ok(!SendMessageW(Commands, TB_ISBUTTONENABLED, Buttons[b].Command, 0) == !Allowed, "%s is %s for %ls\n",
+               Buttons[b].Name, Allowed ? "off" : "on", Everything ? L"all items" : Items[i].Name);
+        }
+    }
+    ok(Checked != 0, "No item of %ls was checked\n", Path);
+    if (Remote)
+        VirtualFreeEx(Handle, Remote, 0, MEM_RELEASE);
+    if (Handle)
+        CloseHandle(Handle);
+}
+
 START_TEST(FilesComputer)
 {
     HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
@@ -1374,6 +1529,7 @@ START_TEST(FilesComputer)
            !SendMessageW(Commands, TB_ISBUTTONENABLED, IDC_COMMAND_VIEW, 0),
        "Sort and View stay enabled on This PC\n");
     ok(!IsWindowVisible(GetDlgItem(Window, IDC_CABINET_VIEWBAR)), "This PC shows the status bar view toggles\n");
+    CheckItemCommands(Window, L"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}");
 
 Done:
     if (Window)

@@ -748,80 +748,6 @@ PlayEventSound(
     return bRet;
 }
 
-static
-VOID
-RestoreAllConnections(
-    _In_ PWLSESSION Session)
-{
-    DWORD dRet;
-    HANDLE hEnum;
-    LPNETRESOURCE lpRes;
-    DWORD dSize = 0x1000;
-    DWORD dCount = -1;
-    LPNETRESOURCE lpCur;
-    BOOL UserProfile;
-
-    UserProfile = (Session && Session->UserToken);
-    if (!UserProfile)
-        return;
-
-    if (!ImpersonateLoggedOnUser(Session->UserToken))
-    {
-        ERR("WL: ImpersonateLoggedOnUser() failed with error %lu\n", GetLastError());
-        return;
-    }
-
-    dRet = WNetOpenEnum(RESOURCE_REMEMBERED, RESOURCETYPE_DISK, 0, NULL, &hEnum);
-    if (dRet != WN_SUCCESS)
-    {
-        ERR("Failed to open enumeration: %lu\n", dRet);
-        goto quit;
-    }
-
-    lpRes = HeapAlloc(GetProcessHeap(), 0, dSize);
-    if (!lpRes)
-    {
-        ERR("Failed to allocate memory\n");
-        WNetCloseEnum(hEnum);
-        goto quit;
-    }
-
-    do
-    {
-        dSize = 0x1000;
-        dCount = -1;
-
-        ZeroMemory(lpRes, dSize);
-        dRet = WNetEnumResource(hEnum, &dCount, lpRes, &dSize);
-        if (dRet == WN_SUCCESS || dRet == WN_MORE_DATA)
-        {
-            lpCur = lpRes;
-            for (; dCount; dCount--)
-            {
-                WNetAddConnection(lpCur->lpRemoteName, NULL, lpCur->lpLocalName);
-                lpCur++;
-            }
-        }
-    } while (dRet != WN_NO_MORE_ENTRIES);
-
-    HeapFree(GetProcessHeap(), 0, lpRes);
-    WNetCloseEnum(hEnum);
-
-quit:
-    RevertToSelf();
-}
-
-static
-VOID
-CloseAllConnections(
-    _In_ PWLSESSION Session)
-{
-    if (!Session->UserToken || !ImpersonateLoggedOnUser(Session->UserToken))
-        return;
-    WNetClearConnections(NULL);
-    RevertToSelf();
-}
-
 /**
  * @brief
  * Frees the Profile information structure (WLX_PROFILE_V1_0
@@ -988,7 +914,8 @@ HandleLogon(
     CallNotificationDlls(Session, LogonHandler);
 
     /* Connect remote resources */
-    RestoreAllConnections(Session);
+    if (!NetworkDrivesStart(&Session->NetworkDrives, Session->UserToken))
+        WARN("WL: the network drives do not come back: %lu\n", GetLastError());
 
     /* Start the user shell */
     CallNotificationDlls(Session, StartShellHandler);
@@ -1027,6 +954,7 @@ cleanup:
     if (!ret)
     {
         RemoveStatusMessage(Session);
+        NetworkDrivesStop(&Session->NetworkDrives);
         RtlFreeHeap(RtlGetProcessHeap(), 0, Session->UserName);
         RtlFreeHeap(RtlGetProcessHeap(), 0, Session->Domain);
         Session->UserName = Session->Domain = NULL;
@@ -1347,7 +1275,6 @@ HandleLogoff(
     _In_ DWORD wlxAction)
 {
     PSECURITY_ATTRIBUTES psa;
-    HANDLE hThread;
     NTSTATUS Status;
 
     StopDesktopCompositorWatch(Session);
@@ -1382,22 +1309,14 @@ HandleLogoff(
 
     PlayLogoffShutdownSound(Session, WLX_SHUTTINGDOWN(wlxAction));
 
-    /* Close all user network connections */
+    /* Kill remaining COM processes that may have been started by logoff scripts, and close all user network connections */
     DisplayStatusMessage(Session, Session->WinlogonDesktop, IDS_CLOSINGNETWORKCONNECTIONS);
-    CloseAllConnections(Session);
+    NetworkDrivesClose(&Session->NetworkDrives, KillComProcesses, psa, Session->UserToken);
     // TODO: Do any other user-specific network-related cleaning:
     // user-added NetAPI message aliases; user cached credentials (remote login)...
 
     SetWindowStationUser(Session->InteractiveWindowStation,
                          &LuidNone, NULL, 0);
-
-    /* Kill remaining COM processes that may have been started by logoff scripts */
-    hThread = CreateThread(psa, 0, KillComProcesses, (PVOID)Session->UserToken, 0, NULL);
-    if (hThread)
-    {
-        WaitForSingleObject(hThread, INFINITE);
-        CloseHandle(hThread);
-    }
 
     /* We're done with the SECURITY_DESCRIPTOR */
     DestroyLogoffSecurityAttributes(psa);

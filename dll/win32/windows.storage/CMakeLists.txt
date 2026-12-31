@@ -65,6 +65,7 @@ list(APPEND SHELL_SOURCE
     shellmodule.cpp)
 
 list(APPEND SHELL_WINE_SOURCE
+    drivestate.c
     wine/classes.c
     wine/pidl.c
     wine/shellpath.c

@@ -34,6 +34,7 @@ class CNetFolder :
     private:
         /* both paths are parsible from the desktop */
         LPITEMIDLIST pidlRoot;  /* absolute pidl */
+        WCHAR m_Server[MAX_PATH];   /* empty for the folder of the network */
     public:
         CNetFolder();
         ~CNetFolder();
@@ -82,6 +83,21 @@ class CNetFolder :
         COM_INTERFACE_ENTRY_IID(IID_IPersistFolder2, IPersistFolder2)
         COM_INTERFACE_ENTRY_IID(IID_IPersist, IPersist)
         COM_INTERFACE_ENTRY_IID(IID_IContextMenuCB, IContextMenuCB)
+        END_COM_MAP()
+};
+
+class CNetFolderViewCB :
+    public CComObjectRootEx<CComMultiThreadModelNoCS>,
+    public IShellFolderViewCB
+{
+    public:
+        // IShellFolderViewCB
+        STDMETHODIMP MessageSFVCB(UINT uMsg, WPARAM wParam, LPARAM lParam) override;
+
+        DECLARE_NO_REGISTRY()
+        DECLARE_NOT_AGGREGATABLE(CNetFolderViewCB)
+        BEGIN_COM_MAP(CNetFolderViewCB)
+        COM_INTERFACE_ENTRY_IID(IID_IShellFolderViewCB, IShellFolderViewCB)
         END_COM_MAP()
 };
 

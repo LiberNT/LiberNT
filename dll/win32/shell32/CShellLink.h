@@ -93,6 +93,7 @@ private:
     LPWSTR sComponent;
 
     LPWSTR        m_sLinkPath;
+    CComHeapPtr<WCHAR> m_pszLatePath; /* the shortcut whose server did not answer in time for the menu */
 
     CComPtr<IUnknown>    m_site;
     CComPtr<IDropTarget> m_DropTarget;
@@ -113,11 +114,14 @@ private:
     HRESULT WriteAdvertiseInfo(LPCWSTR string, DWORD dwSig);
     HRESULT SetTargetFromPIDLOrPath(LPCITEMIDLIST pidl, LPCWSTR pszFile);
     BOOL GetTargetPath(PWSTR Path);
-    HRESULT ResolveTarget(PWSTR Path);
+    HRESULT ResolveTarget(PWSTR Path, DWORD Limit);
+    HRESULT ResolveInTime(HWND hwnd, DWORD fFlags, DWORD Limit);
 
     HRESULT EnsurePropertyStore();
     HRESULT DoOpen(LPCMINVOKECOMMANDINFO lpici, PCWSTR pszVerb = NULL);
     HRESULT DoOpenFileLocation();
+    HRESULT LoadInTime(PCWSTR Path);
+    HRESULT InvokeLate(LPCMINVOKECOMMANDINFO Info, UINT Command, PCWSTR Path);
 
 public:
     CShellLink();

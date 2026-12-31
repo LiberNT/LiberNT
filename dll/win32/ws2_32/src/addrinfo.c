@@ -12,6 +12,7 @@
 
 #include <ws2tcpip.h>
 #include <strsafe.h>
+#include <ipv6literal.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -119,6 +120,8 @@ ParseV6Address(IN PCWSTR AddressString,
 
     if (!AddressString)
         return FALSE;
+    if (Ipv6LiteralToAddress(AddressString, pAddress, pScopeId))
+        return TRUE;
     return NT_SUCCESS(RtlIpv6StringToAddressExW(AddressString, pAddress, pScopeId, &Port));
 }
 
@@ -203,6 +206,23 @@ NewAddrInfo(IN INT SocketType,
 
     /* Return it */
     return AddrInfo;
+}
+
+static
+INT
+SetNumericCanonicalName(IN OUT PADDRINFOW AddrInfo)
+{
+    WCHAR Text[INET6_ADDRSTRLEN];
+    DWORD Length = ARRAYSIZE(Text);
+
+    if (WSAAddressToStringW(AddrInfo->ai_addr, (DWORD)AddrInfo->ai_addrlen, NULL, Text, &Length) == SOCKET_ERROR)
+        return EAI_FAIL;
+    Length = (DWORD)(wcslen(Text) + 1) * sizeof(WCHAR);
+    AddrInfo->ai_canonname = HeapAlloc(WsSockHeap, 0, Length);
+    if (!AddrInfo->ai_canonname)
+        return EAI_MEMORY;
+    RtlCopyMemory(AddrInfo->ai_canonname, Text, Length);
+    return 0;
 }
 
 static
@@ -616,7 +636,6 @@ GetAddrInfoW(IN PCWSTR pszNodeName,
     BOOL bClone = FALSE;
     WORD wTcpPort = 0;
     WORD wUdpPort = 0;
-    WCHAR CanonicalName[0x42];
     CHAR AnsiServiceName[256];
     DPRINT("GetAddrInfoW: %S, %S, %p, %p\n", pszNodeName, pszServiceName, ptHints, pptResult);
 
@@ -770,7 +789,12 @@ GetAddrInfoW(IN PCWSTR pszNodeName,
 
         *pptResult = NewAddrInfo6(iSocketType, iProtocol, wPort, &Ip6Address, ScopeId);
         if (!(*pptResult)) iError = EAI_MEMORY;
-        else if (pszNodeName) (*pptResult)->ai_flags |= AI_NUMERICHOST;
+        else if (pszNodeName)
+        {
+            (*pptResult)->ai_flags |= AI_NUMERICHOST;
+            if (iFlags & AI_CANONNAME)
+                iError = SetNumericCanonicalName(*pptResult);
+        }
     }
     else if ((!pszNodeName) || (iFamily != PF_INET6 && ParseV4Address(pszNodeName, &dwAddress)))
     {
@@ -813,36 +837,8 @@ GetAddrInfoW(IN PCWSTR pszNodeName,
             /* Set AI_NUMERICHOST since this is a numeric string */
             (*pptResult)->ai_flags |= AI_NUMERICHOST;
 
-            /* Check if the canonical name was requested */
             if (iFlags & AI_CANONNAME)
-            {
-                /* Get the canonical name */
-                GetNameInfoW((*pptResult)->ai_addr,
-                             (socklen_t)(*pptResult)->ai_addrlen,
-                             CanonicalName,
-                             0x41,
-                             NULL,
-                             0,
-                             2);
-
-                /* Allocate memory for a copy */
-                (*pptResult)->ai_canonname = HeapAlloc(WsSockHeap,
-                                                       0,
-                                                       wcslen(CanonicalName));
-
-                if (!(*pptResult)->ai_canonname)
-                {
-                    /* No memory for the copy */
-                    iError = EAI_MEMORY;
-                }
-                else
-                {
-                    /* Duplicate the string */
-                    RtlMoveMemory((*pptResult)->ai_canonname,
-                                  CanonicalName,
-                                  wcslen(CanonicalName));
-                }
-            }
+                iError = SetNumericCanonicalName(*pptResult);
         }
     }
     else if (iFlags & AI_NUMERICHOST)

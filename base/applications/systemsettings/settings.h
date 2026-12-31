@@ -66,6 +66,7 @@ enum class PageId
     AdapterDns,
     Vpn,
     Proxy,
+    Servers,
     NetworkAdvanced,
     Personalization,
     Background,
@@ -395,6 +396,7 @@ struct PageInfo
 };
 
 const PageInfo *FindPage(PageId id);
+std::vector<const PageInfo *> PageTrail(const PageInfo *page, const std::wstring &param);
 bool PageAvailable(const PageInfo *info);
 const PageInfo *PageTable(UINT *count);
 
@@ -470,6 +472,7 @@ void ApplyNetworkAssignment(SettingsHost *host, const std::wstring &name, bool d
                             const std::vector<std::wstring> &values, Settings::RowCallback<void> done);
 void BuildVpn(PageBuilder &page);
 void BuildProxy(PageBuilder &page);
+void BuildServers(PageBuilder &page);
 void BuildNetworkAdvanced(PageBuilder &page);
 void BuildPersonalization(PageBuilder &page);
 void BuildBackground(PageBuilder &page);

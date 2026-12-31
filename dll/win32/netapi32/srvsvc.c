@@ -9,7 +9,29 @@
 /* INCLUDES ******************************************************************/
 
 #include "netapi32.h"
+#include <stdio.h>
+#include <string.h>
+#include <wchar.h>
+#include <lmcons.h>
+#include <stdlib.h>
+#include <winerror.h>
+#include "mapping_control.h"
+#include "mapping_client.h"
+#include "mapping_record.h"
 #include "srvsvc_c.h"
+
+/* lmshare.h's share types (it cannot be included here: srvsvc_c.h defines the same structs) */
+#ifndef STYPE_DISKTREE
+#define STYPE_DISKTREE  0
+#define STYPE_PRINTQ    1
+#define STYPE_DEVICE    2
+#define STYPE_IPC       3
+#define STYPE_SPECIAL   0x80000000
+#endif
+/* winerror.h of this tree has no ERROR_BAD_NET_PATH (53: the network path was not found) */
+#ifndef ERROR_BAD_NET_PATH
+#define ERROR_BAD_NET_PATH 53
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(netapi32);
 
@@ -967,6 +989,20 @@ NetShareDelSticky(
     return status;
 }
 
+/* the local computer's name, with or without its leading backslashes: its shares are the
+ * local srvsvc's, not a server the engine reaches */
+static BOOL
+NetShareEnumIsLocal(LMSTR servername)
+{
+    WCHAR Computer[MAX_COMPUTERNAME_LENGTH + 1];
+    DWORD Size = ARRAYSIZE(Computer);
+
+    if (servername[0] == L'\\' && servername[1] == L'\\')
+        servername += 2;
+    return GetComputerNameW(Computer, &Size) && _wcsicmp(servername, Computer) == 0;
+}
+
+#include "engineshares.c"
 
 NET_API_STATUS
 WINAPI
@@ -996,6 +1032,16 @@ NetShareEnum(
     *bufptr = NULL;
     *entriesread = 0;
     *totalentries = 0;
+
+    if (servername != NULL && level <= 1 && !NetShareEnumIsLocal(servername))
+    {
+        /* the engine lists a remote server where the srvsvc pipe cannot be reached; the RPC
+         * only when the engine did not answer */
+        status = NetShareEnumFromEngine(servername, level, bufptr, prefmaxlen, entriesread, totalentries,
+                                        resume_handle);
+        if (status != ERROR_GEN_FAILURE)
+            return status;
+    }
 
     EnumStruct.Level = level;
     switch (level)

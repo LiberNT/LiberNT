@@ -741,6 +741,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "裝置和磁碟機"
     IDS_COMPUTER_SYSTEM_LOCATIONS "系統位置"
     IDS_COMPUTER_FREE_SPACE "%s 可用，共 %s"
+    IDS_NETWORK_ONLINE "線上"
+    IDS_NETWORK_NOT_REACHABLE "無法連線"
     IDS_COMPUTER_FOLDERS "資料夾"
 
     /* special folders */
@@ -950,6 +952,10 @@ BEGIN
     IDS_OPEN_VERB "開啟(&O)"
     IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
     IDS_FOLDER_EMPTY "這個資料夾是空的。"
+    IDS_NETWORK_ERROR "網路錯誤"
+    IDS_NETWORK_CANNOT_ACCESS "無法存取 %s"
+    IDS_NETWORK_CHECK_NAME "請檢查名稱的拼字。如果拼字正確，則您的網路可能有問題。"
+    IDS_NETWORK_ERROR_CODE "錯誤碼: 0x%08X"
     IDS_EXPLORE_VERB "檔案總管(&X)"
     IDS_RUNAS_VERB "執行身分..."
     IDS_EDIT_VERB "編輯"

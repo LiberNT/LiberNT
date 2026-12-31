@@ -344,6 +344,7 @@ list(APPEND SOURCE
     SetThreadIdealProcessor.c
     SetThreadStackGuarantee.c
     SetUnhandledExceptionFilter.c
+    SilentServers.c
     StackProbeExports.c
     SetWaitableTimerEx.c
     WaitableTimerHighResolution.c
@@ -385,6 +386,7 @@ list(APPEND SOURCE
     ThreadPreferredUILanguages.c
     LocaleDisplayName.c
     ProcessPowerThrottling.c
+    ProfileWait.c
     TimerPeriodRequests.c
     TimerResolutionSleep.c
     ThreadContextInCallback.c
@@ -393,6 +395,27 @@ list(APPEND SOURCE
     TunnelCache.c
     UEFIBootOption.c
     UEFIFirmware.c
+    UncCopyFileW.c
+    UncCreateFileW.c
+    UncDeleteFileW.c
+    UncDfs.c
+    UncFindFirstFileW.c
+    UncGetFileAttributesW.c
+    UncGetFileInformationByHandle.c
+    UncLargeRequest.c
+    UncLinks.c
+    UncLockFileEx.c
+    UncMoveFileExW.c
+    UncNamedPipe.c
+    UncReadDirectoryChangesW.c
+    UncOtherClient.c
+    UncReadFile.c
+    UncPreviousVersions.c
+    UncRelative.c
+    UncServerCopy.c
+    UncSetFilePointerEx.c
+    UncTwoHandles.c
+    UncWriteFile.c
     VolumeMountPoints.c
     WaitFileHandle.c
     WaitForMultipleObjects.c

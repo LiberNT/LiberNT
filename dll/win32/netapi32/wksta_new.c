@@ -648,15 +648,19 @@ NetUseAdd(
     _Out_ LPDWORD ParmError)
 {
     NET_API_STATUS status = 0;
+    USE_INFO Info;
 
     TRACE("NetUseAdd(%s %d %p %p)\n", debugstr_w(UncServerName),
           Level, Buf, ParmError);
+
+    /* The service gets the union that points to the caller's structure */
+    Info.UseInfo1 = Level <= 2 ? (LPUSE_INFO_1)Buf : NULL;
 
     RpcTryExcept
     {
         status = NetrUseAdd(UncServerName,
                             Level,
-                            (LPUSE_INFO)Buf,
+                            &Info,
                             ParmError);
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
@@ -665,6 +669,8 @@ NetUseAdd(
     }
     RpcEndExcept;
 
+    if (status == NERR_Success && Info.UseInfo1->ui1_local != NULL && Info.UseInfo1->ui1_local[0] != 0)
+        DefineDosDeviceW(DDD_LUID_BROADCAST_DRIVE, Info.UseInfo1->ui1_local, NULL);
     return status;
 }
 

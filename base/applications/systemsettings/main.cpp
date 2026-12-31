@@ -11,6 +11,7 @@
 #include "arrangectl.h"
 #include "scrollmotion.h"
 #include "scrollpage.h"
+#include "enterkey.h"
 #include "refreshgate.h"
 #include "shadow.h"
 #include <winsock2.h>
@@ -1358,9 +1359,9 @@ private:
 
         if (!info || m_Page == PageId::Search)
             return parts;
-        for (info = FindPage(info->Parent); info; info = FindPage(info->Parent))
-            parts.insert(parts.begin(), std::make_pair(info->Id, info->Id == PageId::Adapter && !m_AdapterTitle.empty() ?
-                                                     m_AdapterTitle : Str(info->Title)));
+        for (const PageInfo *part : PageTrail(info, m_Param))
+            parts.push_back(std::make_pair(part->Id, part->Id == PageId::Adapter && !m_AdapterTitle.empty() ?
+                                                     m_AdapterTitle : Str(part->Title)));
         return parts;
     }
 
@@ -5456,24 +5457,28 @@ SelfTestPage(LPCWSTR uri)
 }
 
 static int
-ListSettingRows(LPCWSTR uri)
+ListSettingRows(LPCWSTR uri, LPCWSTR param)
 {
     static const LPCWSTR Kinds[] = { L"Hero", L"Info", L"Navigate", L"Toggle", L"Choice",
                                      L"Slider", L"Button", L"Link", L"Text" };
-    std::wstring pageUri = uri ? uri : L"", param;
+    std::wstring pageUri = uri ? uri : L"", pageParam = param ? param : L"";
     size_t query = pageUri.find(L'?');
     if (query != std::wstring::npos)
     {
-        param = pageUri.substr(query + 1);
+        pageParam = pageUri.substr(query + 1);
         pageUri.resize(query);
     }
     DumpHost host;
-    PageBuilder page(&host, param, false);
+    PageBuilder page(&host, pageParam, false);
     const PageInfo *info = SelfTestPage(pageUri.c_str());
+    std::wstring trail;
 
     if (!info)
         return 1;
     info->Build(page);
+    for (const PageInfo *part : PageTrail(info, pageParam))
+        trail += (trail.empty() ? L"" : L" > ") + Str(part->Title);
+    OutputDebugStringW(Printf(L"SETTRAIL:  | Trail | %s | \r\n", trail.c_str()).c_str());
     for (const SettingGroup &group : page.Groups)
     {
         for (const SettingRow &row : group.Rows)
@@ -5486,6 +5491,10 @@ ListSettingRows(LPCWSTR uri)
                 value = Printf(L"%d", row.Position);
             else if (row.Kind == RowKind::Toggle)
                 value = row.Checked ? L"on" : L"off";
+            else if (row.Kind == RowKind::Button || row.Kind == RowKind::Navigate)
+                value = row.Detail;
+            else if (row.Kind == RowKind::Info)
+                value = row.Value;
             OutputDebugStringW(Printf(L"SETROWS: %s | %s | %s | %s%s\r\n", group.Title.c_str(),
                                       Kinds[(int)row.Kind], row.Title.c_str(), value.c_str(),
                                       row.Enabled ? L"" : L" (disabled)").c_str());
@@ -5513,6 +5522,34 @@ SlideSettingRow(LPCWSTR uri, LPCWSTR title, LPCWSTR value)
                 continue;
             row.Change(_wtoi(value));
             return 0;
+        }
+    }
+    return 2;
+}
+
+static int
+PressSettingRow(LPCWSTR uri, LPCWSTR title, LPCWSTR param)
+{
+    DumpHost host;
+    PageBuilder page(&host, param, false);
+    const PageInfo *info = SelfTestPage(uri);
+
+    if (!info)
+        return 1;
+    info->Build(page);
+    for (const SettingGroup &group : page.Groups)
+    {
+        for (const SettingRow &row : group.Rows)
+        {
+            if (row.Title != title)
+                continue;
+            if (row.Kind == RowKind::Button && row.Invoke)
+                row.Invoke(0);
+            else if (row.Kind == RowKind::Toggle && row.Change)
+                row.Change(!row.Checked);
+            else
+                continue;
+            return ListSettingRows(uri, param);
         }
     }
     return 2;
@@ -5630,7 +5667,13 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
         else if (!lstrcmpiW(argv[2], L"settings-rows") && argc >= 4)
         {
             CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-            failures = ListSettingRows(argv[3]);
+            failures = ListSettingRows(argv[3], argc >= 5 ? argv[4] : L"");
+            CoUninitialize();
+        }
+        else if (!lstrcmpiW(argv[2], L"settings-press") && argc >= 5)
+        {
+            CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+            failures = PressSettingRow(argv[3], argv[4], argc >= 6 ? argv[5] : L"");
             CoUninitialize();
         }
         else if (!lstrcmpiW(argv[2], L"settings-slide") && argc >= 6)
@@ -5680,6 +5723,8 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
     while (window.NextMessage(msg))
     {
         if (msg.message == WM_KEYDOWN && msg.wParam == VK_TAB && IsDialogMessageW(window.Window(), &msg))
+            continue;
+        if (SettingsEnterKey(&msg))
             continue;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);

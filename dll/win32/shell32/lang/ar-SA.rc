@@ -737,6 +737,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "الأجهزة ومحركات الأقراص"
     IDS_COMPUTER_SYSTEM_LOCATIONS "مواقع النظام"
     IDS_COMPUTER_FREE_SPACE "%s متوفرة من %s"
+    IDS_NETWORK_ONLINE "متصل"
+    IDS_NETWORK_NOT_REACHABLE "لا يمكن الوصول إليه"
     IDS_COMPUTER_FOLDERS "المجلدات"
 
     /* special folders */
@@ -950,6 +952,10 @@ BEGIN
     IDS_OPEN_VERB "&فتح"
     IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
     IDS_FOLDER_EMPTY "هذا المجلد فارغ."
+    IDS_NETWORK_ERROR "خطأ في الشبكة"
+    IDS_NETWORK_CANNOT_ACCESS "يتعذر الوصول إلى %s"
+    IDS_NETWORK_CHECK_NAME "تحقق من تهجئة الاسم. وإلا، فقد تكون هناك مشكلة في شبكتك."
+    IDS_NETWORK_ERROR_CODE "رمز الخطأ: 0x%08X"
     IDS_EXPLORE_VERB "ا&ستكشاف"
     IDS_RUNAS_VERB "تشغيل كـ..."
     IDS_EDIT_VERB "تحرير"

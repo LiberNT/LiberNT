@@ -29,6 +29,11 @@ list(APPEND PCH_SKIP_SOURCE
     cabinet/automation.cpp
     cabinet/bands.cpp
     cabinet/entry.cpp
+    cabinet/backgroundjob.cpp
+    cabinet/foldergate.cpp
+    cabinet/folderopen.cpp
+    cabinet/folderpage.cpp
+    cabinet/folderwait.c
     cabinet/pindrop.cpp
     cabinet/reuse.cpp
     cabinet/site.cpp

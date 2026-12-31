@@ -10,3 +10,4 @@ host_c_test(NAME kernel32.copy_restart SOURCE t_copy_restart.c COMPONENT kernel3
 host_c_test(NAME kernel32.copy_restart_streams SOURCE t_copy_restart_streams.c COMPONENT kernel32)
 host_c_test(NAME kernel32.temp_file_name SOURCE t_temp_file_name.c COMPONENT kernel32)
 host_c_test(NAME kernel32.unhandled_log SOURCE t_unhandled_log.c COMPONENT kernel32)
+host_c_test(NAME kernel32.server_copy SOURCE t_server_copy.c)

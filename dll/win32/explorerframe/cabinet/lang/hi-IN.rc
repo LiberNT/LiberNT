@@ -68,4 +68,10 @@ BEGIN
     IDS_CAB_PINNED "पिन किए गए"
     IDS_CAB_LOCATION "स्थान"
     IDS_CAB_NEW_FOLDER "नया फ़ोल्डर"
+    IDS_CAB_MAP_DRIVE "नेटवर्क ड्राइव मैप करें"
+    IDS_CAB_DISCONNECT_DRIVE "नेटवर्क ड्राइव डिस्कनेक्ट करें"
+    IDS_CAB_CONNECTING "%s से कनेक्ट हो रहा है..."
+    IDS_CAB_CANNOT_OPEN "%s नहीं खोला जा सकता"
+    IDS_CAB_STOPPED "%s खोलना रोक दिया गया"
+    IDS_CAB_TRY_AGAIN "फिर से प्रयास करें"
 END

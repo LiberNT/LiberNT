@@ -7,6 +7,7 @@
 
 #include <k32.h>
 #include "../../include/fileops.h"
+#include "servercopy.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -30,6 +31,7 @@ typedef struct _COPY_CONTEXT
     LARGE_INTEGER TotalCopied;
     ULONG StreamNumber;
     BOOLEAN KeepDestination;
+    BOOLEAN Unbuffered;
     PVOID Buffer;
     /* The saved position and the file that holds it, for a restartable copy only */
     PCOPY_RESTART_STATE Restart;
@@ -117,11 +119,12 @@ CopyData(
     PCOPY_RESTART_STATE Restart = Context->Restart;
     const ULONG Chunk = Restart ? COPY_RESTART_CHUNK_SIZE : COPY_CHUNK_SIZE;
     FILE_END_OF_FILE_INFORMATION End;
-    LARGE_INTEGER Offset;
+    LARGE_INTEGER Offset, StreamSize;
+    SRV_COPYCHUNK_COPY ServerCopy;
     IO_STATUS_BLOCK Io;
     NTSTATUS Status;
     ULONG Length, Read, Written;
-    BOOL AtEnd = FALSE;
+    BOOL AtEnd = FALSE, OnServer;
 
     ASSERT(Alignment != 0);
     ASSERT(Chunk % Alignment == 0);
@@ -148,13 +151,29 @@ CopyData(
         return FALSE;
     }
 
+    StreamSize.QuadPart = Size;
+    /* Windows 11 copies the data itself when it is not to be buffered: the locks of the files count then */
+    OnServer = !Restart && !Context->Unbuffered && Copied < Size && CopyGetServerKey(Source, Destination, &ServerCopy);
+
     while (Copied < Size && !AtEnd)
     {
+        Offset.QuadPart = Copied;
+        OnServer = OnServer && CopyOnServer(Destination, &ServerCopy, Offset, StreamSize, &Read);
+        if (OnServer)
+        {
+            ASSERT(Read != 0);
+            ASSERT(Read <= Size - Copied);
+            Copied += Read;
+            Context->TotalCopied.QuadPart += Read;
+            if (!ReportProgress(Context, CALLBACK_CHUNK_FINISHED, Size, Copied, Source, Destination))
+                return FALSE;
+            continue;
+        }
+
         Length = (ULONG)min(Size - Copied, Chunk);
         Length = (Length + Alignment - 1) / Alignment * Alignment;
         ASSERT(Length <= Chunk);
 
-        Offset.QuadPart = Copied;
         Status = NtReadFile(Source, NULL, NULL, NULL, &Io, Context->Buffer, Length, &Offset, NULL);
         if (Status == STATUS_PENDING)
         {
@@ -657,6 +676,7 @@ BasepCopyFile(
         return FALSE;
     }
 
+    Context.Unbuffered = Unbuffered != FALSE;
     IsStream = IsStreamHandle(Source) || (lpNewFileName && IsStreamName(lpNewFileName, wcslen(lpNewFileName)));
     Alignment = Unbuffered ? GetReadAlignment(Source) : 1;
     if (!FailIfExists && (Written || IsStream) && lpNewFileName && IsSameFile(Source, lpNewFileName, IsStream))

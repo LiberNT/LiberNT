@@ -121,6 +121,10 @@ Return Value:
     if (*phMemory == NULL)
     {
         dwStatus = GetLastError();
+#ifdef __LIBERNT__
+        if (dwStatus == ERROR_FILE_NOT_FOUND)
+            dwStatus = WN_NOT_CONNECTED;
+#endif
         DbgP((TEXT("OpenSharedMemory:  OpenFileMapping failed\n")));
         goto OpenSharedMemoryAbort2;
     }
@@ -329,6 +333,10 @@ SendTo_NFS41Driver(
     else
     {
         Status = GetLastError( );
+#ifdef __LIBERNT__
+        if (Status == ERROR_FILE_NOT_FOUND)
+            Status = WN_NO_NETWORK;
+#endif
         DbgP((L"[aglo] SendTo_NFS41Driver: error %08lx opening device \n", Status));
     }
     DbgP((L"[aglo] returned from SendTo_NFS41Driver %08lx\n", Status));
@@ -493,6 +501,12 @@ NPAddConnection3(
     ServerName[0] = L'\\';
     i = 1;
     for(;;) {
+#ifdef __LIBERNT__
+        if (i == MAX_PATH) {
+            Status = WN_BAD_NETNAME;
+            goto out;
+        }
+#endif
         /* convert servername ending unix slash to windows slash */
         if (p[i] == L'/')
             p[i] = L'\\';

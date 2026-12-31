@@ -68,4 +68,10 @@ BEGIN
     IDS_CAB_PINNED "Καρφιτσωμένα"
     IDS_CAB_LOCATION "Τοποθεσία"
     IDS_CAB_NEW_FOLDER "Νέος φάκελος"
+    IDS_CAB_MAP_DRIVE "Αντιστοίχιση μονάδας δίσκου δικτύου"
+    IDS_CAB_DISCONNECT_DRIVE "Αποσύνδεση μονάδας δίσκου δικτύου"
+    IDS_CAB_CONNECTING "Σύνδεση με %s..."
+    IDS_CAB_CANNOT_OPEN "Δεν είναι δυνατό το άνοιγμα του %s"
+    IDS_CAB_STOPPED "Το άνοιγμα του %s διακόπηκε"
+    IDS_CAB_TRY_AGAIN "Δοκιμάστε ξανά"
 END

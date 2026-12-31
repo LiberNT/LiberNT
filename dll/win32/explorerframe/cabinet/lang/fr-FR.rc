@@ -68,4 +68,10 @@ BEGIN
     IDS_CAB_PINNED "Épinglés"
     IDS_CAB_LOCATION "Emplacement"
     IDS_CAB_NEW_FOLDER "Nouveau dossier"
+    IDS_CAB_MAP_DRIVE "Connecter un lecteur réseau"
+    IDS_CAB_DISCONNECT_DRIVE "Déconnecter un lecteur réseau"
+    IDS_CAB_CONNECTING "Connexion à %s..."
+    IDS_CAB_CANNOT_OPEN "Impossible d'ouvrir %s"
+    IDS_CAB_STOPPED "L'ouverture de %s a été arrêtée"
+    IDS_CAB_TRY_AGAIN "Réessayer"
 END

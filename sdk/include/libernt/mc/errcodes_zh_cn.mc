@@ -1203,6 +1203,13 @@ Language=Chinese
 映像文件 %1 具有强签名，无法修改。
 .
 
+MessageId=0xE5
+Severity=Success
+Facility=System
+Language=Chinese
+管道位于本地计算机上。
+.
+
 MessageId=0xE6
 Severity=Success
 Facility=System
@@ -1383,6 +1390,13 @@ Severity=Success
 Facility=System
 Language=Chinese
 找不到指定的作用域。
+.
+
+MessageId=0x180
+Severity=Success
+Facility=System
+Language=Chinese
+服务器仅提供过时且不安全的 SMB1 协议。此计算机使用 SMB2 或更高版本进行连接。
 .
 
 MessageId=0x1E7
@@ -4290,6 +4304,13 @@ Language=Chinese
 计算机已锁定，如果不使用强制选项，则无法关机。
 .
 
+MessageId=0x4F8
+Severity=Success
+Facility=System
+Language=Chinese
+服务器仅以来宾身份接受该用户，而此计算机的安全策略不允许无密码的来宾访问。
+.
+
 MessageId=0x4F9
 Severity=Success
 Facility=System
@@ -5527,6 +5548,27 @@ Severity=Success
 Facility=System
 Language=Chinese
 监视器句柄无效。
+.
+
+MessageId=0x5B6
+Severity=Success
+Facility=System
+Language=Chinese
+大小参数不正确。
+.
+
+MessageId=0x5B7
+Severity=Success
+Facility=System
+Language=Chinese
+无法跟随该符号链接，因为其类型已禁用。
+.
+
+MessageId=0x5B8
+Severity=Success
+Facility=System
+Language=Chinese
+此应用程序不支持对符号链接执行当前操作。
 .
 
 MessageId=0x5DC
@@ -7326,6 +7368,20 @@ Severity=Success
 Facility=System
 Language=Chinese
 已知该打印机驱动程序会损害系统。
+.
+
+MessageId=0xBD0
+Severity=Success
+Facility=System
+Language=Chinese
+对网络帐户的请求已取消。
+.
+
+MessageId=0xBD1
+Severity=Success
+Facility=System
+Language=Chinese
+不再支持其他计算机上的邮槽。
 .
 
 MessageId=0xFA0

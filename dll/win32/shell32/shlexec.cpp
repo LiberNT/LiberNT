@@ -21,6 +21,7 @@
  */
 
 #include "precomp.h"
+#include "netconnect.h"
 #include <winbase_undoc.h>
 #include <undocshell.h>
 
@@ -2371,11 +2372,13 @@ static BOOL ShellExecute_ShellLinkWithProcess(LPSHELLEXECUTEINFOW psei)
 
     CComPtr<IPersistFile> file;
     if (FAILED(link->QueryInterface(IID_PPV_ARG(IPersistFile, &file))) ||
-        FAILED(file->Load(psei->lpFile, STGM_READ)) ||
-        link->Resolve(psei->hwnd, SLR_NO_UI) != S_OK)
+        FAILED(file->Load(psei->lpFile, STGM_READ)))
     {
         return FALSE;
     }
+    HRESULT hr = link->Resolve(psei->hwnd, MAKELONG(SLR_NO_UI, 0xFFFE));
+    if (hr != S_OK && hr != HRESULT_FROM_WIN32(ERROR_TIMEOUT))
+        return FALSE;
 
     WCHAR target[MAX_PATH], args[MAX_PATH * 4], dir[MAX_PATH], expanded[MAX_PATH];
     INT show = SW_SHOWNORMAL;
@@ -2723,6 +2726,26 @@ static BOOL SHELL_execute(LPSHELLEXECUTEINFOW sei, SHELL_ExecuteW32 execfunc)
         if (SUCCEEDED(hr) && SHELL_InvokePidl(&sei_tmp, pidlParsed))
         {
             sei_tmp.hInstApp = (HINSTANCE)UlongToHandle(42);
+            return TRUE;
+        }
+    }
+
+    WCHAR szRoot[MAX_PATH];
+    PCWSTR pszRest;
+    if (!(sei_tmp.fMask & SEE_MASK_IDLIST) && NetSplitName(sei_tmp.lpFile, szRoot, _countof(szRoot), &pszRest) &&
+        GetFileAttributesW(sei_tmp.lpFile) == INVALID_FILE_ATTRIBUTES)
+    {
+        CComHeapPtr<ITEMIDLIST> pidlServer;
+
+        if (!SHValidateUNC(sei_tmp.hwnd, szRoot, (sei_tmp.fMask & SEE_MASK_FLAG_NO_UI) ? VALIDATEUNC_NOUI : 0))
+        {
+            sei->hInstApp = (HINSTANCE)SE_ERR_FNF;
+            return FALSE;
+        }
+        if (NetIsServerName(szRoot) && SUCCEEDED(SHParseDisplayName(szRoot, NULL, &pidlServer, 0, NULL)) &&
+            SHELL_InvokePidl(&sei_tmp, pidlServer))
+        {
+            sei->hInstApp = (HINSTANCE)UlongToHandle(42);
             return TRUE;
         }
     }
@@ -3086,6 +3109,114 @@ ShellExecuteExA(LPSHELLEXECUTEINFOA sei)
     return ret;
 }
 
+struct CSlowExecute
+{
+    SHELLEXECUTEINFOW Info;
+    CComHeapPtr<WCHAR> Verb, File, Parameters, Directory, Class;
+    CComHeapPtr<ITEMIDLIST> Pidl;
+    CRegKey Key;
+};
+
+static DWORD WINAPI
+SHELL_SlowExecuteThread(LPVOID Parameter)
+{
+    CSlowExecute *Execute = (CSlowExecute *)Parameter;
+
+    ShellExecuteExW(&Execute->Info);
+    delete Execute;
+    return 0;
+}
+
+static BOOL
+SHELL_IsSlowText(PCWSTR Text)
+{
+    WCHAR Path[MAX_PATH];
+    DWORD Length = ExpandEnvironmentStringsW(Text, Path, _countof(Path));
+
+    return LntIsSlowPath(Length && Length <= _countof(Path) ? Path : Text);
+}
+
+/* IPersistFile would look for the target in the working directory, which another computer can keep */
+static BOOL
+SHELL_IsSlowLink(PCWSTR File)
+{
+    CComPtr<IShellLinkW> Link;
+    CComPtr<IPersistStream> Persist;
+    CComPtr<IStream> Stream;
+    WCHAR Path[MAX_PATH];
+
+    if (FAILED(SHCreateStreamOnFileEx(File, STGM_READ | STGM_SHARE_DENY_NONE, 0, FALSE, NULL, &Stream)) ||
+        FAILED(CoCreateInstance(CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARG(IShellLinkW, &Link))) ||
+        FAILED(Link->QueryInterface(IID_PPV_ARG(IPersistStream, &Persist))) || FAILED(Persist->Load(Stream)))
+        return FALSE;
+    return (Link->GetPath(Path, _countof(Path), NULL, SLGP_RAWPATH) == S_OK && SHELL_IsSlowText(Path)) ||
+           (Link->GetWorkingDirectory(Path, _countof(Path)) == S_OK && SHELL_IsSlowText(Path));
+}
+
+static BOOL
+SHELL_IsSlowToExecute(const SHELLEXECUTEINFOW *sei)
+{
+    WCHAR Path[MAX_PATH];
+
+    if ((sei->lpFile && LntIsSlowPath(sei->lpFile)) || (sei->lpDirectory && LntIsSlowPath(sei->lpDirectory)))
+        return TRUE;
+    if (sei->lpFile && !_wcsicmp(PathFindExtensionW(sei->lpFile), L".lnk") && SHELL_IsSlowLink(sei->lpFile))
+        return TRUE;
+    if (!(sei->fMask & SEE_MASK_IDLIST) || !sei->lpIDList || !SHGetPathFromIDListW((PCIDLIST_ABSOLUTE)sei->lpIDList, Path))
+        return FALSE;
+    return LntIsSlowPath(Path) || (!_wcsicmp(PathFindExtensionW(Path), L".lnk") && SHELL_IsSlowLink(Path));
+}
+
+/* FALSE where the caller has to wait after all */
+static BOOL
+SHELL_ExecuteSlow(LPSHELLEXECUTEINFOW sei)
+{
+    const ULONG Waiting = SEE_MASK_NOASYNC | SEE_MASK_NOCLOSEPROCESS | SEE_MASK_WAITFORINPUTIDLE | SEE_MASK_FLAG_HINST_IS_SITE |
+                          (SEE_MASK_INVOKEIDLIST & ~SEE_MASK_IDLIST);
+    const ULONG Title = SEE_MASK_HASLINKNAME | SEE_MASK_HASTITLE;
+    CSlowExecute *Execute;
+    BOOL Copied;
+
+    if (!(sei->fMask & SEE_MASK_ASYNCOK) || (sei->fMask & Waiting) || !SHELL_IsSlowToExecute(sei))
+        return FALSE;
+    Execute = new CSlowExecute();
+    if (!Execute)
+        return FALSE;
+    Execute->Info = *sei;
+    Execute->Info.fMask = (sei->fMask & ~SEE_MASK_ASYNCOK) | SEE_MASK_NOASYNC;
+    Copied = (!sei->lpVerb || SUCCEEDED(SHStrDupW(sei->lpVerb, &Execute->Verb))) &&
+             (!sei->lpFile || SUCCEEDED(SHStrDupW(sei->lpFile, &Execute->File))) &&
+             (!sei->lpParameters || SUCCEEDED(SHStrDupW(sei->lpParameters, &Execute->Parameters))) &&
+             (!sei->lpDirectory || SUCCEEDED(SHStrDupW(sei->lpDirectory, &Execute->Directory)));
+    Execute->Info.lpClass = NULL;
+    if (Copied && sei->lpClass && ((sei->fMask & Title) || (sei->fMask & SEE_MASK_CLASSKEY) == SEE_MASK_CLASSNAME))
+    {
+        Copied = SUCCEEDED(SHStrDupW(sei->lpClass, &Execute->Class));
+        Execute->Info.lpClass = Execute->Class;
+    }
+    if (Copied && (sei->fMask & SEE_MASK_IDLIST) && sei->lpIDList)
+    {
+        Execute->Pidl.Attach(ILClone((LPCITEMIDLIST)sei->lpIDList));
+        Copied = Execute->Pidl != NULL;
+    }
+    if (Copied && (sei->fMask & SEE_MASK_CLASSKEY) == SEE_MASK_CLASSKEY && sei->hkeyClass)
+        Copied = Execute->Key.Open(sei->hkeyClass, L"", KEY_READ) == ERROR_SUCCESS;
+    Execute->Info.lpVerb = Execute->Verb;
+    Execute->Info.lpFile = Execute->File;
+    Execute->Info.lpParameters = Execute->Parameters;
+    Execute->Info.lpDirectory = Execute->Directory;
+    Execute->Info.lpIDList = (LPITEMIDLIST)Execute->Pidl;
+    Execute->Info.hkeyClass = Execute->Key;
+    if (!Copied || !SHCreateThread(SHELL_SlowExecuteThread, Execute, CTF_COINIT | CTF_PROCESS_REF, NULL))
+    {
+        delete Execute;
+        return FALSE;
+    }
+    sei->hProcess = NULL;
+    sei->hInstApp = (HINSTANCE)UlongToHandle(42);
+    return TRUE;
+}
+
 /*************************************************************************
  * ShellExecuteExW                [SHELL32.293]
  */
@@ -3104,6 +3235,9 @@ ShellExecuteExW(LPSHELLEXECUTEINFOW sei)
         SetLastError(ERROR_ACCESS_DENIED);
         return FALSE;
     }
+
+    if (SHELL_ExecuteSlow(sei))
+        return TRUE;
 
     hrCoInit = SHCoInitializeAnyApartment();
 

@@ -54,6 +54,8 @@ class CFSDropTarget :
         BOOL _HasFileContents(IDataObject *pDataObject);
         HRESULT _CopyFileContents(IDataObject *pDataObject);
         BOOL _GetUniqueFileName(LPCWSTR pwszBasePath, LPCWSTR pwszExt, LPWSTR pwszTarget, BOOL bShortcut);
+        BOOL _StartDropThread(IDataObject *pDataObject, DWORD dwKeyState, POINTL pt, DWORD dwEffect);
+        HRESULT _CopyDataObject(IDataObject *pDataObject, IDataObject **ppCopy);
         static DWORD WINAPI _DoDropThreadProc(LPVOID lpParameter);
         HRESULT _GetEffectFromMenu(IDataObject *pDataObject, POINTL pt, DWORD *pdwEffect, DWORD dwAvailableEffects);
         HRESULT _RepositionItems(IShellFolderView *psfv, IDataObject *pDataObject, POINTL pt);

@@ -742,6 +742,8 @@ BEGIN
     IDS_COMPUTER_DEVICES_AND_DRIVES "Pajisjet dhe disqet"
     IDS_COMPUTER_SYSTEM_LOCATIONS "Vendndodhjet e sistemit"
     IDS_COMPUTER_FREE_SPACE "%s të lira nga %s"
+    IDS_NETWORK_ONLINE "Në linjë"
+    IDS_NETWORK_NOT_REACHABLE "I paarritshëm"
     IDS_COMPUTER_FOLDERS "Dosjet"
 
     /* special folders */
@@ -949,6 +951,10 @@ BEGIN
     IDS_OPEN_VERB "&Hap"
     IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
     IDS_FOLDER_EMPTY "Kjo dosje është bosh."
+    IDS_NETWORK_ERROR "Gabim rrjeti"
+    IDS_NETWORK_CANNOT_ACCESS "Nuk mund të hyhet në %s"
+    IDS_NETWORK_CHECK_NAME "Kontrolloni drejtshkrimin e emrit. Përndryshe, mund të ketë një problem me rrjetin tuaj."
+    IDS_NETWORK_ERROR_CODE "Kodi i gabimit: 0x%08X"
     IDS_EXPLORE_VERB "&Eksplorer"
     IDS_RUNAS_VERB "Ekzekuto Si..."
     IDS_EDIT_VERB "Modifiko"
