@@ -15,9 +15,9 @@ extern PLDR_MANIFEST_PROBER_ROUTINE LdrpManifestProberRoutine;
 VOID
 NTAPI
 LdrSetDllManifestProber(
-    _In_ PLDR_MANIFEST_PROBER_ROUTINE Routine)
+    _In_ PLDR_MANIFEST_PROBER_ROUTINE Prober)
 {
-    LdrpManifestProberRoutine = Routine;
+    LdrpManifestProberRoutine = Prober;
 }
 
 /* The callback is never called */
@@ -67,10 +67,10 @@ LdrFlushAlternateResourceModules(VOID)
 PIMAGE_BASE_RELOCATION
 NTAPI
 LdrProcessRelocationBlock(
-    _In_ ULONG_PTR Address,
+    _In_ ULONG_PTR Page,
     _In_ ULONG Count,
-    _In_ PUSHORT TypeOffset,
+    _In_ PUSHORT Entries,
     _In_ LONG_PTR Delta)
 {
-    return LdrProcessRelocationBlockLongLong(Address, Count, TypeOffset, Delta);
+    return LdrProcessRelocationBlockLongLong(Page, Count, Entries, Delta);
 }

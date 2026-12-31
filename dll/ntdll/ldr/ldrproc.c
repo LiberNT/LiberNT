@@ -144,7 +144,7 @@ LdrpInitializeForwardedDll(VOID)
 {
     PLIST_ENTRY Head = &NtCurrentPeb()->Ldr->InInitializationOrderModuleList;
     PLDR_DATA_TABLE_ENTRY LdrEntry;
-    NTSTATUS Status;
+    NTSTATUS Result;
 
     LdrEntry = CONTAINING_RECORD(Head->Blink, LDR_DATA_TABLE_ENTRY, InInitializationOrderLinks);
     if (IsListEmpty(Head) || LdrpIsModuleReady(LdrEntry))
@@ -152,20 +152,20 @@ LdrpInitializeForwardedDll(VOID)
 
     _SEH2_TRY
     {
-        Status = LdrpRunInitializeRoutines(NULL);
+        Result = LdrpRunInitializeRoutines(NULL);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
-        Status = _SEH2_GetExceptionCode();
+        Result = _SEH2_GetExceptionCode();
     }
     _SEH2_END;
 
-    if (!NT_SUCCESS(Status))
+    if (!NT_SUCCESS(Result))
     {
-        DPRINT1("Initialization routine failed with 0x%08x\n", Status);
+        DPRINT1("Initialization routine failed with 0x%08x\n", Result);
         LdrUnloadDll(LdrEntry->DllBase);
     }
-    return Status;
+    return Result;
 }
 
 /* The caller holds the loader lock, or the process has a single thread yet */

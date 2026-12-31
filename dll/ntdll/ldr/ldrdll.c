@@ -112,7 +112,7 @@ NTAPI
 LdrDisableThreadCalloutsForDll(
     _In_ PVOID BaseAddress)
 {
-    PLDR_DATA_TABLE_ENTRY LdrEntry;
+    PLDR_DATA_TABLE_ENTRY Library;
     ULONG_PTR Cookie;
     NTSTATUS Status;
 
@@ -124,11 +124,11 @@ LdrDisableThreadCalloutsForDll(
         return Status;
 
     Status = STATUS_DLL_NOT_FOUND;
-    if (LdrpCheckForLoadedDllHandle(BaseAddress, &LdrEntry))
+    if (LdrpCheckForLoadedDllHandle(BaseAddress, &Library))
     {
         /* The callbacks of the thread local storage are still needed */
-        if (LdrEntry->TlsIndex == 0)
-            LdrEntry->Flags |= LDRP_DONT_CALL_FOR_THREADS;
+        if (Library->TlsIndex == 0)
+            Library->Flags |= LDRP_DONT_CALL_FOR_THREADS;
         Status = STATUS_SUCCESS;
     }
     LdrUnlockLoaderLock(0, Cookie);

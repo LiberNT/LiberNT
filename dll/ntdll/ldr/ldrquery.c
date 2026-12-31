@@ -115,7 +115,7 @@ LdrpDescribeModule(
 static
 NTSTATUS
 LdrpDescribeModules(
-    _Out_writes_bytes_to_(Size, *RequiredSize) PRTL_PROCESS_MODULES ModuleInformation,
+    _Out_writes_bytes_to_(Size, *RequiredSize) PRTL_PROCESS_MODULES Report,
     _In_ ULONG Size,
     _Out_ PULONG RequiredSize)
 {
@@ -127,7 +127,7 @@ LdrpDescribeModules(
     if (Size < *RequiredSize)
         Status = STATUS_INFO_LENGTH_MISMATCH;
     else
-        ModuleInformation->NumberOfModules = 0;
+        Report->NumberOfModules = 0;
 
     for (Link = Head->Flink; Link != Head; Link = Link->Flink)
     {
@@ -139,14 +139,14 @@ LdrpDescribeModules(
         else
         {
             Status = LdrpDescribeModule(CONTAINING_RECORD(Link, LDR_DATA_TABLE_ENTRY, InLoadOrderLinks),
-                                        &ModuleInformation->Modules[Count]);
+                                        &Report->Modules[Count]);
             if (!NT_SUCCESS(Status))
                 return Status;
         }
 
         Count++;
         if (Size >= sizeof(RTL_PROCESS_MODULES))
-            ModuleInformation->NumberOfModules = Count;
+            Report->NumberOfModules = Count;
     }
     return Status;
 }

@@ -59,10 +59,20 @@ LdrpGetShimEngineFunction(
     return Address;
 }
 
-/* An engine without one of its entry points is not used */
+static
 VOID
-NTAPI
-LdrpGetShimEngineInterface(VOID)
+LdrpSetShimEngine(
+    _In_opt_ PVOID Engine,
+    _In_ BOOLEAN IsReady)
+{
+    g_pShimEngineModule = Engine;
+    g_ShimsEnabled = IsReady;
+}
+
+/* An engine without one of its entry points is not used */
+static
+VOID
+LdrpConnectShimEngine(VOID)
 {
     PVOID Addresses[RTL_NUMBER_OF(LdrpShimEntryPoints)];
     ULONG i;
@@ -79,22 +89,22 @@ LdrpGetShimEngineInterface(VOID)
 
     for (i = 0; i < RTL_NUMBER_OF(LdrpShimEntryPoints); i++)
         *LdrpShimEntryPoints[i].Pointer = RtlEncodeSystemPointer(Addresses[i]);
-    g_ShimsEnabled = TRUE;
+    LdrpSetShimEngine(g_pShimEngineModule, TRUE);
 }
 
 static
 VOID
-LdrpRunShimEngineInitRoutine(
+LdrpCallShimEngine(
     _In_ ULONG Reason)
 {
-    PLDR_DATA_TABLE_ENTRY LdrEntry;
+    PLDR_DATA_TABLE_ENTRY Engine;
 
-    if (!LdrpCheckForLoadedDllHandle(g_pShimEngineModule, &LdrEntry) || LdrEntry->EntryPoint == NULL)
+    if (!LdrpCheckForLoadedDllHandle(g_pShimEngineModule, &Engine) || Engine->EntryPoint == NULL)
         return;
 
     _SEH2_TRY
     {
-        LdrpCallInitRoutine(LdrEntry->EntryPoint, LdrEntry->DllBase, Reason, NULL);
+        LdrpCallInitRoutine(Engine->EntryPoint, Engine->DllBase, Reason, NULL);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -118,9 +128,9 @@ LdrpLoadShimEngine(
     if (!NT_SUCCESS(LdrpLoadDll(FALSE, NULL, NULL, &Name, &Module, FALSE, LoadReasonDynamicLoad, NULL)))
         return;
 
-    g_pShimEngineModule = Module;
-    LdrpRunShimEngineInitRoutine(DLL_PROCESS_ATTACH);
-    LdrpGetShimEngineInterface();
+    LdrpSetShimEngine(Module, FALSE);
+    LdrpCallShimEngine(DLL_PROCESS_ATTACH);
+    LdrpConnectShimEngine();
     if (g_ShimsEnabled)
         ((PSE_INSTALL_BEFORE_INIT)RtlDecodeSystemPointer(g_pfnSE_InstallBeforeInit))(ProcessImage, pShimData);
 }
@@ -129,11 +139,13 @@ VOID
 NTAPI
 LdrpUnloadShimEngine(VOID)
 {
-    /* Unloading a module calls the engine */
-    g_ShimsEnabled = FALSE;
-    LdrpRunShimEngineInitRoutine(DLL_PROCESS_DETACH);
-    LdrUnloadDll(g_pShimEngineModule);
-    g_pShimEngineModule = NULL;
+    PVOID Engine = g_pShimEngineModule;
+
+    /* Unloading a module calls the engine, so it is switched off before */
+    LdrpSetShimEngine(Engine, FALSE);
+    LdrpCallShimEngine(DLL_PROCESS_DETACH);
+    LdrUnloadDll(Engine);
+    LdrpSetShimEngine(NULL, FALSE);
 }
 
 BOOLEAN
@@ -141,15 +153,15 @@ NTAPI
 LdrInitShimEngineDynamic(
     _In_ PVOID BaseAddress)
 {
-    ULONG_PTR Cookie;
+    ULONG_PTR LockCookie;
 
-    if (!NT_SUCCESS(LdrLockLoaderLock(0, NULL, &Cookie)))
+    if (!NT_SUCCESS(LdrLockLoaderLock(0, NULL, &LockCookie)))
         return FALSE;
     if (g_pShimEngineModule == NULL)
     {
-        g_pShimEngineModule = BaseAddress;
-        LdrpGetShimEngineInterface();
+        LdrpSetShimEngine(BaseAddress, FALSE);
+        LdrpConnectShimEngine();
     }
-    LdrUnlockLoaderLock(0, Cookie);
+    LdrUnlockLoaderLock(0, LockCookie);
     return TRUE;
 }
