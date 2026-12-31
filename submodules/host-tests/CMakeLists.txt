@@ -11,6 +11,8 @@ include(CTest)
 get_filename_component(REACTOS_HOST_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 include(hostwdk/hostwdk.cmake)
 host_c_test(NAME hostwdk.complete_twice SOURCE hostwdk/t_complete_twice.c)
+host_c_test(NAME dwrite.cache_publication SOURCE dwrite/t_cache_publication.c COMPONENT dwrite
+    DEFINES _WINE __WINESRC__)
 
 if(BUILD_TESTING)
     add_subdirectory(aclui)
